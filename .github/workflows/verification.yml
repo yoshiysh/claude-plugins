@@ -182,7 +182,8 @@ jobs:
         with:
           path: plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/node_modules
           key: runtime-deps-${{ runner.os }}-${{ hashFiles('plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/package-lock.json') }}
-      # plugin が同梱する Rust の crate（plugins/*/crates/*。formal-method-core など）を make test-rust で検査する。
+      # plugin が同梱する Rust の crate（plugins/*/crates/*。formal-method-core・prd-graph など）を make test-rust で検査する。
+      # prd-spec の doc_check は既存文書の改訂で prd-graph を呼ぶので、unittest の前に toolchain を置く。
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: '1.99.0'
