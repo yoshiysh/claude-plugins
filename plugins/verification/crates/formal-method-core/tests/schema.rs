@@ -1,17 +1,25 @@
 //! SP-264-003: schema を 1 つのファイルを正本にし、値を src に写さない。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{MANIFEST_DIR, SUBCOMMANDS, run_env, schema, strs, temp_path};
 use serde_json::{Value, json};
 
-const STAGE: [&str; 7] = ["受付", "洗い出し", "モデル化", "計画", "実行", "確認", "集約"];
+const STAGE: [&str; 7] = [
+    "受付",
+    "洗い出し",
+    "モデル化",
+    "計画",
+    "実行",
+    "確認",
+    "集約",
+];
 const CONFIRMATION_RESULT: [&str; 3] = ["成り立つ", "成り立たない", "確認できず"];
-const ASSUMPTION_BASIS_KIND: [&str; 4] =
-    ["他の部分の保証", "依頼の要求・制約", "共同不変条件", "確認できない前提"];
+const ASSUMPTION_BASIS_KIND: [&str; 4] = [
+    "他の部分の保証",
+    "依頼の要求・制約",
+    "共同不変条件",
+    "確認できない前提",
+];
 const MAPPING_RELATION: [&str; 4] = ["形式化", "形式検証でない確認", "範囲外", "対応なし"];
 
 fn pascal(sub: &str) -> String {
@@ -82,7 +90,11 @@ fn roles_name_exactly_five_values_of_their_enums() {
         ]
     );
     let expect = [
-        ("relation_nonformal", "MappingRelation", "形式検証でない確認"),
+        (
+            "relation_nonformal",
+            "MappingRelation",
+            "形式検証でない確認",
+        ),
         ("basis_other_part", "AssumptionBasisKind", "他の部分の保証"),
         ("result_holds", "ConfirmationResult", "成り立つ"),
         ("result_fails", "ConfirmationResult", "成り立たない"),
@@ -92,7 +104,10 @@ fn roles_name_exactly_five_values_of_their_enums() {
         let r = &roles[name];
         assert_eq!(r["enum"], json!(enum_name), "{name} の enum");
         assert_eq!(r["value"], json!(value), "{name} の value");
-        assert!(enum_of(&s, enum_name).iter().any(|v| v == value), "{name} は列挙の値");
+        assert!(
+            enum_of(&s, enum_name).iter().any(|v| v == value),
+            "{name} は列挙の値"
+        );
     }
 }
 
@@ -105,6 +120,7 @@ fn texts_hold_the_fixed_sentences() {
         t["external_reference_template"],
         json!("本文が参照する外部の ID {id}（{file}:L{line}）")
     );
+    assert_eq!(t["worklog_schema"], json!("formal-method.worklog/1"));
 }
 
 fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -199,7 +215,12 @@ fn src_does_not_copy_schema_values() {
     let s = schema();
     let x = &s["x-core"];
     let mut forbidden: Vec<String> = Vec::new();
-    for name in ["Stage", "ConfirmationResult", "AssumptionBasisKind", "MappingRelation"] {
+    for name in [
+        "Stage",
+        "ConfirmationResult",
+        "AssumptionBasisKind",
+        "MappingRelation",
+    ] {
         forbidden.extend(enum_of(&s, name));
     }
     for r in x["roles"].as_object().expect("roles").values() {
@@ -220,11 +241,7 @@ fn src_does_not_copy_schema_values() {
             for v in &forbidden {
                 // リテラル全体が値と同じものを写しと見なす（「確認」「計画」のような短い値を部分で禁じると、
                 // 値でない日本語のエラーの文まで書けなくなる。固定の文は {id} を埋める前の形で比べる）
-                assert!(
-                    lit != *v,
-                    "{} のリテラルに schema の値 {v}",
-                    f.display()
-                );
+                assert!(lit != *v, "{} のリテラルに schema の値 {v}", f.display());
             }
         }
     }

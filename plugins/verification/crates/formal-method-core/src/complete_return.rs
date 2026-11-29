@@ -8,8 +8,6 @@ use crate::schema;
 use crate::types::{self, CompleteReturnInput, CompleteReturnOutput};
 use serde_json::{Map, Value};
 
-/// 作業記録の `schema` の値。
-const WORKLOG_SCHEMA: &str = "formal-method.worklog/1";
 /// task の `stage` が属する列挙（`$defs` の名前）。
 const STAGE_ENUM: &str = "Stage";
 
@@ -20,7 +18,7 @@ pub fn run(input: Value) -> Result<Value, InputError> {
     let mut problems = Vec::new();
     let mut worklog = input.worklog;
     let worklog_fields = [
-        ("schema", WORKLOG_SCHEMA),
+        ("schema", schema::text("worklog_schema")),
         ("role", task.role.as_str()),
         ("task_id", task.task_id.as_str()),
         ("stage", task.stage.as_str()),

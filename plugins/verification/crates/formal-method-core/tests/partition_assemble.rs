@@ -1,8 +1,4 @@
 //! SP-264-023: `partition-assemble`。分割の adopted・parts・境界の向きと共有の記号を候補と辺から決める。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, assert_input_error_value, call, role};
@@ -55,7 +51,12 @@ fn edge_ids(v: &Value) -> Vec<String> {
     v.as_array()
         .expect("配列")
         .iter()
-        .map(|x| x.as_str().or_else(|| x["edge_id"].as_str()).expect("edge_id").to_string())
+        .map(|x| {
+            x.as_str()
+                .or_else(|| x["edge_id"].as_str())
+                .expect("edge_id")
+                .to_string()
+        })
         .collect()
 }
 
@@ -83,7 +84,11 @@ fn adopting_two_candidates_builds_parts_and_the_crossing_boundary() {
         ])
     );
     let b = out["boundaries"].as_array().expect("boundaries");
-    assert_eq!(b.len(), 1, "跨ぐのは e1 だけ（e2 は部分の中、e3 は部分の無い節点を指す）");
+    assert_eq!(
+        b.len(),
+        1,
+        "跨ぐのは e1 だけ（e2 は部分の中、e3 は部分の無い節点を指す）"
+    );
     assert_eq!(b[0]["edge_id"], json!("e1"));
     // producer は to の節点の部分、consumer は from の節点の部分
     assert_eq!(b[0]["producer"], json!("c1"));
@@ -92,7 +97,10 @@ fn adopting_two_candidates_builds_parts_and_the_crossing_boundary() {
     // 前提・保証・出どころ・責任は下書きから写す
     assert_eq!(b[0]["assumption"], json!("e1 の前提"));
     assert_eq!(b[0]["guarantee"], json!("e1 の保証"));
-    assert_eq!(b[0]["assumption_basis"], json!({ "kind": role("basis_other_part"), "contract_id": "K1" }));
+    assert_eq!(
+        b[0]["assumption_basis"],
+        json!({ "kind": role("basis_other_part"), "contract_id": "K1" })
+    );
     assert_eq!(b[0]["responsible"], json!(["K1"]));
     assert_eq!(out["missing_boundaries"], json!([]));
     assert_eq!(out["extra_boundaries"], json!([]));
@@ -130,12 +138,22 @@ fn adopting_none_is_not_adopted_and_empty() {
 #[test]
 fn missing_and_extra_draft_boundaries_are_reported() {
     // 下書きの欠けは boundary-missing、跨がない辺の下書きは boundary-edge の欠陥に CLI がする
-    let out = call(SUB, &input(&["c1", "c2"], json!([draft_boundary("e2"), draft_boundary("e3")])));
+    let out = call(
+        SUB,
+        &input(
+            &["c1", "c2"],
+            json!([draft_boundary("e2"), draft_boundary("e3")]),
+        ),
+    );
     assert_eq!(edge_ids(&out["missing_boundaries"]), ["e1"]);
     let mut extra = edge_ids(&out["extra_boundaries"]);
     extra.sort();
     assert_eq!(extra, ["e2", "e3"]);
-    assert_eq!(out["boundaries"], json!([]), "下書きの無い辺に境界を出さない");
+    assert_eq!(
+        out["boundaries"],
+        json!([]),
+        "下書きの無い辺に境界を出さない"
+    );
 }
 
 #[test]
@@ -149,5 +167,11 @@ fn candidate_spanning_two_models_is_an_input_error() {
 #[test]
 fn same_input_gives_same_bytes() {
     // 組み立ては入力だけで決まる
-    assert_deterministic(SUB, &input(&["c1", "c2"], json!([draft_boundary("e1"), draft_boundary("e2")])));
+    assert_deterministic(
+        SUB,
+        &input(
+            &["c1", "c2"],
+            json!([draft_boundary("e1"), draft_boundary("e2")]),
+        ),
+    );
 }

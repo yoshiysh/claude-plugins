@@ -1,6 +1,9 @@
 // 担当の下書きと実行体 formal-method-core の骨組みから、今の型のファイルを組み立てる純粋な関数（#264。spec §2.4 の冒頭）。
 // ファイルの読み書きはしない。欠陥の key は今の照合の key の形に合わせ、修正の巡（REVISE_ROUNDS_MAX）に乗せる。
 import { defect } from './checks/common.mjs';
+import { coreRole } from './core-schema.mjs';
+
+const NONFORMAL = coreRole('relation_nonformal');
 
 // 対応表（SP-264-025）。draft は MappingDraft（形を照らした後）、skeleton は mapping-rows の出力、
 // ctx は { model_id（context.model_id）, property_ids（そのモデルの性質。extra_rows の property_id の照合） }。
@@ -21,8 +24,11 @@ export function assembleMapping(draft, skeleton, { model_id, property_ids }) {
     const d = byRow.get(s.row_id);
     if (!d) { defects.push(defect('reference', `map-row-missing:${s.row_id}`, `骨組みの行 ${s.row_id}（性質 ${s.property_id} の出所）の書き込みが対応表の下書きの rows に無い`)); continue; }
     // 骨組みが関係を決めた行（形式化できない性質）は骨組みの関係と理由を使う。他は作成役の関係と理由
+    // 下書きの relation は形式化できる性質の行だけが書き、形式検証でない確認は書けない（artifact-formats.md「MappingDraft」）
     const fixed = s.relation !== null;
+    if (fixed && d.relation !== undefined) { defects.push(defect('reference', `map-row-relation-fixed:${s.row_id}`, `骨組みが関係を決めた行 ${s.row_id}（形式化できない性質）に下書きが relation を書いた`)); continue; }
     if (!fixed && d.relation === undefined) { defects.push(defect('reference', `map-row-relation:${s.row_id}`, `形式化できる性質の行 ${s.row_id} に relation が無い`)); continue; }
+    if (!fixed && d.relation === NONFORMAL) { defects.push(defect('reference', `map-row-relation-nonformal:${s.row_id}`, `形式化できる性質の行 ${s.row_id} の relation が ${NONFORMAL}（形式化・範囲外・対応なしのどれか）`)); continue; }
     rows.push({ source: s.source, property_id: s.property_id, model_element: d.model_element, relation: fixed ? s.relation : d.relation, reason: fixed ? s.reason : d.reason });
   }
   const props = new Set(property_ids);

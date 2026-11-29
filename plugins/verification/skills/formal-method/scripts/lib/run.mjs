@@ -589,7 +589,17 @@ export class Run {
   // モデルごとに model-author の task を 1 つ出して 1 体に順に claim させる（SP-264-012）。対応表の location の行は mapping-rows の骨組み
   // （views/mapping-rows-<model_id>.json。DD-16）で渡し、担当の下書き（MappingDraft）と結んで assembled/<task_id>/mapping.json に組み立てる（SP-264-025）
   async modelling() {
-    const eligible = this.inventoryProperties().filter((p) => !this.blockedBy.has(p.id));
+    // 欠陥が残ったまま受理された inventory（抽出の欠陥が残った場合）を実行体へ渡すと、実行体が exit 2 で終わり run 全体が止まる。
+    // 実行体の入力の前提（性質の id の一意・source_ids が空でなく重ならない）を満たさない性質だけを、モデル化の対象から外して未確認に残す
+    const seenProps = new Set();
+    const eligible = [];
+    for (const p of this.inventoryProperties().filter((x) => !this.blockedBy.has(x.id))) {
+      const sourceIds = Array.isArray(p.source_ids) ? [...new Set(p.source_ids)] : [];
+      if (seenProps.has(p.id)) { this.log().unconfirmed.push(`性質 ${p.id} の id が重なるので、2 つ目をモデル化の対象から外した`); continue; }
+      if (sourceIds.length === 0) { this.log().unconfirmed.push(`性質 ${p.id} の出所（source_ids）が空なので、モデル化の対象から外した`); continue; }
+      seenProps.add(p.id);
+      eligible.push({ ...p, source_ids: sourceIds });
+    }
     if (eligible.length === 0) {
       this.notCreatedFor('model-author', '対象にする性質が無いのでモデル作成役を出さなかった');
       this.log().results.push('対象にする性質が無いので、モデル作成役を出さなかった。');

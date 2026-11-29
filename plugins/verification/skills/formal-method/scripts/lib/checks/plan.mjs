@@ -116,7 +116,8 @@ export function planCheck(plan, mutations, ctx) {
   for (const mpId of gaps.missingSanity) out.push(defect('other', `missing-sanity:${mpId}`, `モデルの性質 ${mpId} の sanity が計画に無い`));
   for (const [id, x] of [...contracts, ...conds]) {
     const inv = parentsOf(x.derived_from);
-    if (inv.length > 0 && inv.every(noTool)) continue;
+    // 除く集合は checkGaps・plan-skeleton の is_excluded と同じ式（問いに依存するか道具が無い）。片方だけ変えない
+    if (inv.length > 0 && inv.every((pid) => ctx.blocked.has(pid) || noTool(pid))) continue;
     const kind = contracts.has(id) ? 'contract' : 'composition';
     if (!plan.checks.some((c) => c.kind === kind && c.target_id === id)) out.push(defect('other', `missing-check:${id}`, `${kind === 'contract' ? '契約' : '合成の条件'} ${id} の検査が計画に無い`));
   }

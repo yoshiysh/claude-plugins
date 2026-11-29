@@ -25,6 +25,7 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// 除く性質: `inventory_property_ids` の全てが除かれるモデルの性質（今の `checkGaps` と同じ）。
+    /// `excluded` は問いに依存するか道具が無い性質で、`checks/plan.mjs` の契約・合成の条件の `missing-check` も同じ式で除く。
     fn is_excluded(&self, mp_id: &str) -> bool {
         let Some(p) = self.properties.get(mp_id) else {
             return false;

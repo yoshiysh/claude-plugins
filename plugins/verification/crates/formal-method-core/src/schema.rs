@@ -23,7 +23,11 @@ const ROLE_NAMES: [&str; 5] = [
 ];
 
 /// 実行体が出す固定の文（`x-core.texts` の鍵）。起動の時に全てを確かめる。
-const TEXT_NAMES: [&str; 2] = ["unread_non_text", "external_reference_template"];
+const TEXT_NAMES: [&str; 3] = [
+    "unread_non_text",
+    "external_reference_template",
+    "worklog_schema",
+];
 
 /// schema から取り出した値。
 #[derive(Debug)]

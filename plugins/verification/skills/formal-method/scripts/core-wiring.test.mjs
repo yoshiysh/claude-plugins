@@ -211,6 +211,16 @@ test('SP-264-090: U6 の後、2 つの plugin.json の version は 0.2.0', { ski
   assert.equal(pluginVersion('.codex-plugin'), '0.2.0');
 });
 
+test('SP-264-003: install のコマンドの tag は SKILL.md・cli-contract.md とも x-core.tag_prefix と x-core.version の組と一致する', () => {
+  const { tag_prefix: prefix, version } = JSON.parse(read(join(SKILL, 'references', 'core.schema.json')))['x-core'];
+  const want = `${prefix}${version}`;
+  for (const [name, doc] of [['SKILL.md', SKILL_DOC()], ['cli-contract.md', CLI_CONTRACT()]]) {
+    const tags = [...doc.matchAll(/--tag (formal-method-core-v[^\s`]+)/g)].map((m) => m[1]);
+    assert.ok(tags.length > 0, `${name} に install の tag が無い`);
+    for (const t of tags) assert.equal(t, want, `${name} の install の tag が x-core の版と違う`);
+  }
+});
+
 test('SP-264-090: U6 の後、cli-contract.md の「実行体」の節は install のコマンドと core.schema.json へのリンクを持つ', { skip: !U6_STARTED && 'U6 の前' }, () => {
   const sec = coreSection(CLI_CONTRACT());
   assert.ok(sec !== null, 'cli-contract.md に「## 実行体」の節が無い');

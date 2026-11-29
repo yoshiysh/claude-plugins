@@ -1,10 +1,6 @@
 //! SP-264-026: `extract-skeleton`。走査の範囲（scanned）と、ID の形の外部の参照の下書きを決める。
 //! 入力の files の要素は `{ path, text, lines }` と読む: text はテキストのファイルか（bool）、
 //! lines は受付で固定した行数（テキストでなければ null）。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, call, text};
@@ -59,7 +55,10 @@ fn whole_file_scope_has_null_span() {
     // 範囲の指定が無いファイルは全体を読んだ記録（span: null）
     let scope = json!([{ "file": "a.md", "spans": null }, { "file": "d.md", "spans": null }]);
     let out = call(SUB, &input(scope, json!([])));
-    assert_eq!(out["scanned"], json!([read("a.md", Value::Null), read("d.md", Value::Null)]));
+    assert_eq!(
+        out["scanned"],
+        json!([read("a.md", Value::Null), read("d.md", Value::Null)])
+    );
 }
 
 #[test]
@@ -79,15 +78,23 @@ fn external_references_become_drafts_in_id_order() {
             .replace("{file}", file)
             .replace("{line}", &line.to_string())
     };
-    let deps = out["external_dependencies"].as_array().expect("external_dependencies");
+    let deps = out["external_dependencies"]
+        .as_array()
+        .expect("external_dependencies");
     assert_eq!(deps.len(), 2, "同じ id は 1 つ");
     assert_eq!(deps[0]["id"], json!("X-1"));
     assert_eq!(deps[0]["text"], json!(fill("X-1", "c.md", 2)));
-    assert_eq!(deps[0]["source"], json!({ "target_id": "T1", "file": "c.md", "span": "L2-L2" }));
+    assert_eq!(
+        deps[0]["source"],
+        json!({ "target_id": "T1", "file": "c.md", "span": "L2-L2" })
+    );
     // 同じ id は最初の参照
     assert_eq!(deps[1]["id"], json!("X-2"));
     assert_eq!(deps[1]["text"], json!(fill("X-2", "a.md", 4)));
-    assert_eq!(deps[1]["source"], json!({ "target_id": "T1", "file": "a.md", "span": "L4-L4" }));
+    assert_eq!(
+        deps[1]["source"],
+        json!({ "target_id": "T1", "file": "a.md", "span": "L4-L4" })
+    );
 }
 
 #[test]

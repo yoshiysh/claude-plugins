@@ -287,6 +287,8 @@ Identity = { "pid": integer, "started_at": string, "nonce": string }
 | `<run_id>/request.json` | `run-daemon` | 受け付けた依頼の正規形（[依頼](artifact-formats.md#依頼request)） |
 | `<run_id>/targets/<target_id>/manifest.json` | `run-daemon` | 対象の集まりの一覧（ファイルごとの元の絶対パス・作業ツリーからの相対パス・指紋。[成果物の形式の Manifest](artifact-formats.md#依頼request)）。対象の写しは作らない |
 | `<run_id>/views/<unit_id>.json` | `run-daemon` | 確認役・原因の分類役に渡す資料の写し（`fidelity`・`nonformal` の unit の分の inventory と、主題が問いの原因の分類役の問いの本文。[成果物の形式の担当に渡す資料](artifact-formats.md#claim-の-task)） |
+| `<run_id>/views/mapping-rows-<model_id>.json` | `run-daemon` | モデル作成役に渡す対応表の骨組み（実行体 `mapping-rows` の出力そのもの。台帳の `kind: "material_view"`。[成果物の形式の mapping](artifact-formats.md)） |
+| `<run_id>/assembled/<task_id>/<kind>.json` | `run-daemon` | 担当の下書きと実行体の骨組みから組み立てた成果物（`kind` は `inventory`・`mapping`・`partitions`・`plan`・`mutations`）。台帳の `producer` はその task。担当の attempt の領域の下書きは置き換えない（[成果物の形式](artifact-formats.md#担当の返り値)） |
 | `<run_id>/document-rules/<指紋>.md` | `run-daemon` | 適用した文書の一般規約の不変の写し |
 | `<run_id>/inbox/<call_id>.json` | client（`close`。link） | [受け箱](#受け箱) |
 | `<run_id>/requests/<call_id>/<req_id>.json` | client（`claim`・`query`・`submit`。link） | [依頼と応答](#依頼と応答)の依頼。受け渡しの口で、記録（`RecordKind`）に数えない。呼び出しを閉じた後、次の呼び出しを開くときか集約で、`run-daemon` が `requests/<call_id>/` ごと消す |

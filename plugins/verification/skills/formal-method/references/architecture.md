@@ -1,8 +1,8 @@
 # 設計: formal-method の内部の仕組み
 
-仕様（`docs/specifications/formal-method.md` の SP-FORMALMETHOD-001・003〜015、AC-01〜21）が扱わないことを、この文書で決める。扱わないこととは、役割の配置、処理の順序、内部の状態と保存の手順である。
+仕様（`docs/specifications/formal-method.md` の SP-FORMALMETHOD-001・003〜015、AC-01〜23）が扱わないことを、この文書で決める。扱わないこととは、役割の配置、処理の順序、内部の状態と保存の手順である。
 
-依頼元から見た振る舞いの正本は仕様、作業記録の正本は `docs/requirements/bp-designed-skill.md` の PR-BPDESIGNEDSKILL-028・029・032・034・035・036・040 であり、ここには写さない。値・列挙・形の正本は [成果物の形式](artifact-formats.md)（手順・配置・定数は [CLI 契約](cli-contract.md)）で、`scripts/lib/schemas.mjs` はそれを機械に写した検査器である。この文書は形の決め方と理由だけを持つ。検証は [検証計画](verification-plan.md) が持つ。
+依頼元から見た振る舞いの正本は仕様、作業記録の正本は `docs/requirements/bp-designed-skill.md` の PR-BPDESIGNEDSKILL-028・029・032・034・035・036・040 であり、ここには写さない。値・形の正本は [成果物の形式](artifact-formats.md)（手順・配置・定数は [CLI 契約](cli-contract.md)）で、`scripts/lib/schemas.mjs` はそれを機械に写した検査器である。ただし、実行体 `formal-method-core` と CLI が共に読む列挙（`Stage`・`ConfirmationResult` ほか）と下書きの型の欄は、[core.schema.json](core.schema.json) の `$defs` が正本で、`schemas.mjs` は実行時にそれを読む。この文書は形の決め方と理由だけを持つ。検証は [検証計画](verification-plan.md) が持つ。
 
 以下、仕様項目は `SP-NNN`、作業記録の要求は `PR-NNN` と略す。
 
@@ -888,7 +888,7 @@ SP-FORMALMETHOD-012 の静的な確認の表を、CLI の決定的な確認と�
 | 7 つのコマンド（司令塔の 4 つと担当の 3 つ）の入力・出力・終了コードと誤りの code（値の正本は `cli-contract.md` の誤りと終了コードの表。ここには写さない） | `cli-contract.md` | [司令塔と CLI の分担](#司令塔と-cli-の分担) |
 | `status.json` の形（`seq` は 1 から、`action` の 3 種、`daemon` の識別）と、`start` の `working` の `status_seq: 0` | `cli-contract.md`・`schemas.mjs` | 同上 |
 | 起動の手順、受け箱の公開、依頼と応答、salvage の規則 1〜5、salvage の印、結果と台帳の保存の失敗の表、生死の判定 | `cli-contract.md` | [司令塔と CLI の分担](#司令塔と-cli-の分担)、[保存と排他](#保存と排他) |
-| run の領域の配置: `run.lock`・`status.json`・`inbox/`・`requests/`・`responses/`・`calls/<call_id>/`（`args.json`・`tasks.json`）・`formal-method-cli.mjs`（役の入口）・`attempts/<task_id>/`（`return.json`・作業記録・成果物）・`checks/<id>/`・`children/`・`result.json`・`report.md`・`ledger.json`・`salvage.mark`・`salvage-ledger.json`・`document-rules/`、root の `index/<run_id>.json` と `.tmp-<run_id>-<nonce>/` | `cli-contract.md` | [保存と排他](#保存と排他) |
+| run の領域の配置: `run.lock`・`status.json`・`inbox/`・`requests/`・`responses/`・`calls/<call_id>/`（`args.json`・`tasks.json`）・`formal-method-cli.mjs`（役の入口）・`attempts/<task_id>/`（`return.json`・作業記録・成果物）・`checks/<id>/`・`children/`・`result.json`・`report.md`・`ledger.json`・`salvage.mark`・`salvage-ledger.json`・`document-rules/`、`assembled/<task_id>/<kind>.json`（組み立てた成果物）、`views/`（確認役・モデル作成役の資料の写し。`views/mapping-rows-<model_id>.json` を含む）、root の `index/<run_id>.json` と `.tmp-<run_id>-<nonce>/` | `cli-contract.md` | [保存と排他](#保存と排他) |
 | 構造の契約: `run.lock` を消すのは `scripts/lib/store.mjs` の `releaseOwnLock` だけで、nonce の照合の後にだけ消す | `cli-contract.md` | [保存と排他](#保存と排他) |
 | 結果の形（キーの言語、全ての欄、`properties[]`・`models[].behavior`・`decomposition`・`confirmations`・`records`・`stop_report`・`performance`） | `schemas.mjs`（`RESULT`）・`cli-contract.md` | [結果の構造](#結果の構造)、[依存グラフと合成](#依存グラフと合成)、[性能の記録・比較・改善](#性能の記録比較改善) |
 | 検査の終わり方（`end`）の欄と値、`classifyCheck`・`aggregateProperty`・`decideStatus` の入出力 | `schemas.mjs`・`cli-contract.md` | [結果の構造](#結果の構造)、[判定の集約](#判定の集約) |
@@ -896,7 +896,8 @@ SP-FORMALMETHOD-012 の静的な確認の表を、CLI の決定的な確認と�
 | 担当の成果物と返り値の形（inventory、model（guard と update は SMT-LIB の項）、mapping、partitions（契約・前提の出どころ・対応）、plan（`depends_on`、道具の時間の上限）、mutations、作成役と独立検証者の返り値） | `artifact-formats.md`・`schemas.mjs` | [段と処理の順序](#段と処理の順序)、[依存グラフと合成](#依存グラフと合成)、[担当の起動](#担当の起動) |
 | claim の Task の形、依頼と応答、Workflow の返り値（`{agents, tokens}`） | `cli-contract.md`・`artifact-formats.md`・`schemas.mjs` | [担当の起動](#担当の起動) |
 | 作業記録の欄（PR-028 の 9 項目）と記録台帳の欄 | `artifact-formats.md`・`schemas.mjs` | [作業記録と記録台帳](#作業記録と記録台帳) |
-| 段の名前と定数 | `artifact-formats.md`（`Stage`）・`cli-contract.md`（定数）。機械の写しは `schemas.mjs` | 下の文 |
+| 段の名前と列挙・下書きの型の欄 | `core.schema.json`（`$defs/Stage` ほか。正本）。`artifact-formats.md` は名前で参照する。`schemas.mjs` は実行時に読む（写しを持たない） | 下の文 |
+| 定数 | `cli-contract.md`（定数）。機械の写しは `schemas.mjs` | 下の文 |
 
 定数の名前・値・関係の正本は [CLI 契約の定数](cli-contract.md#定数) で、ここには写さない。値は `schemas.mjs` に写し、関係を unit で検査する。
 

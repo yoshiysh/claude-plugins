@@ -52,6 +52,8 @@ RecordKind  = "request" | "target_snapshot" | "document_rules" | "inventory" | "
             | "plan" | "mutations" | "query" | "execution_evidence" | "worklog" | "review_record" | "judgments" | "ledger"
             | "result" | "report" | "salvage_worklog" | "salvage_ledger"
 ExecKind    = "property" | "composition" | "contract" | "sanity" | "mutation" | "replay" | "ablation"   // ablation は静的な確認の実行
+Stage       = <core.schema.json の $defs/Stage の値>                      // 段の順。値は schema が正本
+ConfirmationResult = <core.schema.json の $defs/ConfirmationResult の値>   // 確認の結果。値は schema が正本
 ```
 
 - `Measure` の値は 0 を含めて実測値だけで、取れなかった値を 0 で表さない（SP-013）。
@@ -488,7 +490,7 @@ Judgment = {                               // 判断を要する項目（SP-012�
 - **意味の確認の作り方**: 意味の確認は、`context.perspective` が非 null の task（抽出・形式化でない確認・忠実さ・合成の検証者。原因の分類役は含まない）ごとに、CLI が `confirmations.meaning` に 1 つ作る。加えて、忠実さの task ごとに、そのモデルの判断を要する項目 1 つにつき `kind: judgment` の確認を 1 つ作る。
   - `judgment` の欄: `item` = `Judgment.id`、`property_ids`・`model_property_id`・`plan_id` = その `Judgment` の値、`result` = 返り値の `judgments[]` のその `id` の `result`、`reason` = その `note`（空なら結果の文）、`checker`・`materials` = その忠実さの確認と同じ、`end: null`。task が `担当の失敗` になったとき・担当を出さなかったときは、その忠実さの確認と同じく `確認できず` と同じ `reason` で作る。`確認できず` の `judgment` は `unverified[]` にも `item` = `Judgment.id` で写す。
   - 共通の欄: `kind` = `context.perspective`、`item` = `unit_id`、`checker` = その `task_id`（担当を出さなかった unit は `"cli"`）、`plan_id: null`、`end: null`、`materials` = （担当を出さなかった unit と、`query` を流さなかった担当は `[]`。他は）task の `input_refs` の各 `ref` と、各 ref が指すファイルの、担当の最初の `query` の時点で取った指紋（ディレクトリの ref は [claim の Task](#claim-の-task)の「ディレクトリの ref の指紋」で展開する。`run-daemon` が控え、後で取り直さない）。`property_ids`・`model_property_id` は下の表の「関わる性質」。
-  - 正常に返ったとき: `result` は `ReviewReturn.result`、`reason` は空でない文。
+  - 正常に返ったとき: `result` は CLI が実行体 `review-tally` で `findings`・`items` から集計した値（[確認の結果の集計](#担当の返り値)）、`reason` は空でない文。
   - task が `担当の失敗` になったとき（[担当の返り値](#担当の返り値)。取ったまま出さなかった担当を含む）: `result: "確認できず"`、`reason` は停止の理由 `担当の失敗` の `detail` と同じ文。返り値は使わない。理由: 確認を作らないと、確かめるはずだった unit が結果から消え、「確認が要らなかった」と区別できない。`Confirmation.result` に `未確認` の値は無く、確かめられなかったことは `確認できず` で表す。
   - 担当を出さなかったとき（確認の段で組み立てた unit のうち、確認の段の中で時間の上限に達して後の呼び出しを開かなかったか、attempt の領域・`calls/<call_id>/` の記録を保存できなかったもの。確認の段に入らずに止まった run では、意味の確認を作らない。原因は、確認の段に入らずに止まった run でも、全ての反例と `対応できていない` 組合せについて、[担当の返り値](#担当の返り値)の「原因の分類役を出さなかったとき」と同じ形（`cause: "原因未確認"`・`classified_by: "cli"`・`grounds` は止まった理由の文）で作る（全ての反例と組合せが `causes` を持つ規則を保つ）。[CLI 契約の時間の上限が小さい依頼](cli-contract.md#定数)）: `result: "確認できず"`、`checker: "cli"`、`materials: []`、`reason` は出さなかった理由の文。`担当の失敗` は記録しない（停止の理由は `時間の上限` か `保存の失敗` が持つ）。理由: 確かめる者がいなかったことを、task_id の無い値で区別する。
   - `result` が `確認できず` の意味の確認は、`unverified[]` にも `item` = `unit_id`、`reason` = 同じ文で写す。正本は `Confirmation` である（`unverified[]` は SP-003 の未検証・未確認の欄として機械的に読むための写し）。`stop_report` があれば、`unconfirmed_scope` に `unit_id` が入る。
@@ -808,6 +810,7 @@ MappingFile = { schema: "formal-method.mapping/1",
   model_id: Id,                            // 対応付けるモデル。モデルごとに 1 つの MappingFile
   rows: [{ source: Pointer, property_id: Id, model_element: string,
            relation: "形式化" | "形式検証でない確認" | "範囲外" | "対応なし", reason: string | null }] }
+// 下書きの型の欄の正本は core.schema.json の `$defs`（<Name>Draft）。ここの型ブロックはその写しで、欄の名前の食い違いは scripts/draft-types-sync.test.mjs が検出する
 MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成役が書く形
   rows: [{ row_id: string, model_element: string,           // row_id は骨組みの行の "<性質の id>/<要素の id>"
            relation?: <MappingFile.rows の relation と同じ値>,   // 形式化できる性質の行だけが書く（形式化・範囲外・対応なしのどれか）
@@ -824,7 +827,7 @@ MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成�
 - **対応表の骨組み**: CLI は実行体 `mapping-rows` でモデルごとに対応表の `location` の行の骨組みを作り、`views/mapping-rows-<model_id>.json`（実行体の出力そのもの。台帳の `kind: "material_view"`）としてその task の資料に入れる。骨組みは性質ごと（id の順）、その `source_ids` の要素ごとに 1 行で、`row_id`・`source`（要素の出所の `location`）・`property_id` を決め、形式化できない性質の行は `relation` を `形式検証でない確認`、`reason` を `nonformal_reason` に決める。
   - モデル作成役は骨組みの行ごとに `rows` を 1 つ書き、`model_element` と `reason`（と形式化できる性質の行の `relation`）だけを書く。`source`・`property_id`・`model_id` は書かない。
   - 目標・既知の要求・対象を出所にする行は `extra_rows` に書く。`source.kind` が `location` の行を `extra_rows` に書いてはならない。
-  - CLI は骨組みと `rows` を `row_id` で結び、`extra_rows` を後ろにつないで `MappingFile` を組み立てる（`model_id` は `context.model_id`）。骨組みの行に `rows` の要素が無い、骨組みに無い `row_id` がある、`rows` の `row_id` が重なる、形式化できる性質の行に `relation` が無い、`extra_rows` に `location` の行がある、`extra_rows` の `property_id` がそのモデルの性質に無い、のどれも `reference` の欠陥（修正の巡の対象）。
+  - CLI は骨組みと `rows` を `row_id` で結び、`extra_rows` を後ろにつないで `MappingFile` を組み立てる（`model_id` は `context.model_id`）。骨組みの行に `rows` の要素が無い、骨組みに無い `row_id` がある、`rows` の `row_id` が重なる、形式化できる性質の行に `relation` が無い、形式化できる性質の行の `relation` が `形式検証でない確認`、骨組みが関係を決めた行（形式化できない性質）に `relation` がある、`extra_rows` に `location` の行がある、`extra_rows` の `property_id` がそのモデルの性質に無い、のどれも `reference` の欠陥（修正の巡の対象）。
 - 理由: モデルの数と分け方は inventory の `source_ids` から決定的に決まる（`partition-models`）。task の前に数が決まるので、モデルごとに task を出せる。1 体に 1 つのモデルだけを書かせると、担当の責務が 1 つになる。起動は 1 体にまとめるので、起動の数は増えない。
 - 退けた案: model-author が 1 つの task で全てのモデルを作り分け方を決める（分け方が作るたびに揺れ、照合の欠陥と修正の巡が増える。#264）。
 
@@ -884,7 +887,7 @@ MutationsDraft = { schema: "formal-method.mutations-draft/1",
 
 ```text
 PlanFile = { schema: "formal-method.plan/1",
-  selection: [{ property_id: Id, candidates: [Candidate]+, chosen: { technique: string, tool: string }, reason: string }],   // chosen.tool は下の「道具の名前」
+  selection: [{ property_id: Id, candidates: [Candidate]+, chosen: { technique: string, tool: string }, reason: string }],   // chosen.tool は上の「道具の名前」
   checks: [{ id: Id, kind: "property" | "composition" | "contract", target_id: Id,   // property_id / condition_id / contract_id
              model_id: Id, input_refs: [Ref]+, expected: "unsat" | "sat",
              assumptions: [string], scope: string, tool_time_limit_seconds: int≥1, depends_on: [Id] }],

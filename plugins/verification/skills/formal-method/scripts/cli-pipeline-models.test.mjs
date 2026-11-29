@@ -58,7 +58,7 @@ test('artifact-formats 確認 SP-FORMALMETHOD-012: 正常に返った照合役�
     assert.equal(confs.length, 1, `${task.task_id} の意味の確認がちょうど 1 つ`);
     const conf = confs[0];
     assertConfirmationCommon(conf, task, harness);
-    assert.equal(conf.result, reviews[c.perspective] ?? '成り立つ', `${c.unit_id} の result は ReviewReturn.result`);
+    assert.equal(conf.result, reviews[c.perspective] ?? '成り立つ', `${c.unit_id} の result は CLI の review-tally の集計`);
     assert.equal(typeof conf.reason, 'string');
     assert.ok(conf.reason.trim().length > 0, 'reason は空でない文');
     if (conf.result === '確認できず') {

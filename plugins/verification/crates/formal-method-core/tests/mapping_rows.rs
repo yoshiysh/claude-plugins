@@ -1,8 +1,4 @@
 //! SP-264-025: `mapping-rows`。対応表の `location` の行の骨組みを、性質の `source_ids` から決める。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, assert_input_error_value, call, role};
@@ -35,7 +31,10 @@ fn one_location_row_per_property_and_source() {
     let out = call(SUB, &sample());
     assert_conforms(&out, "MappingRowsOutput");
     let rows = out["rows"].as_array().expect("rows");
-    let ids: Vec<&str> = rows.iter().map(|r| r["row_id"].as_str().expect("row_id")).collect();
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|r| r["row_id"].as_str().expect("row_id"))
+        .collect();
     // 性質の id の順、その中は source_ids の並びのまま
     assert_eq!(ids, ["P1/E2", "P1/E1", "P2/E3"]);
     assert_eq!(

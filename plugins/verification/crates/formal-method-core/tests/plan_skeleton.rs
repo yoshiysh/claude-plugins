@@ -1,8 +1,4 @@
 //! SP-264-020: `plan-skeleton`。計画の検査と sanity の列挙・id・参照・依存をモデルと分割から決める。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, call, role, strs};
@@ -69,11 +65,19 @@ fn input(partitions: Value, excluded: &[&str], targets: Value) -> Value {
 }
 
 fn ids(v: &Value) -> Vec<String> {
-    v.as_array().expect("配列").iter().map(|x| x["id"].as_str().expect("id").to_string()).collect()
+    v.as_array()
+        .expect("配列")
+        .iter()
+        .map(|x| x["id"].as_str().expect("id").to_string())
+        .collect()
 }
 
 fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
-    v.as_array().expect("配列").iter().find(|x| x["id"] == json!(id)).unwrap_or_else(|| panic!("{id} が無い"))
+    v.as_array()
+        .expect("配列")
+        .iter()
+        .find(|x| x["id"] == json!(id))
+        .unwrap_or_else(|| panic!("{id} が無い"))
 }
 
 #[test]
@@ -93,7 +97,10 @@ fn property_checks_and_sanity_follow_the_model() {
     assert_eq!(c["tool_time_limit_seconds"], json!(30));
     assert_eq!(c["assumptions"], json!(["M1.p1 の前提"]));
     assert_eq!(c["scope"], json!("s1"));
-    assert_eq!(find(&out["checks"], "prop-M1.p2")["tool_time_limit_seconds"], json!(40));
+    assert_eq!(
+        find(&out["checks"], "prop-M1.p2")["tool_time_limit_seconds"],
+        json!(40)
+    );
     // sanity は sanity[] の 1 始まりの位置で名付ける
     assert_eq!(ids(&out["sanity"]), ["sanity-M1.p1-1"]);
     let s = find(&out["sanity"], "sanity-M1.p1-1");
@@ -129,7 +136,13 @@ fn contract_and_composition_checks_depend_in_the_boundary_direction() {
     // モデルの中で property → contract → composition、各々宣言の順
     assert_eq!(
         ids(&out["checks"]),
-        ["prop-M1.p1", "prop-M1.p2", "contract-K1", "contract-K2", "comp-C1"]
+        [
+            "prop-M1.p1",
+            "prop-M1.p2",
+            "contract-K1",
+            "contract-K2",
+            "comp-C1"
+        ]
     );
     let k1 = find(&out["checks"], "contract-K1");
     assert_eq!(k1["kind"], json!("contract"));
@@ -139,7 +152,10 @@ fn contract_and_composition_checks_depend_in_the_boundary_direction() {
     assert_eq!(k1["expected"], json!("unsat"));
     // e2 の出どころは他の部分の保証でないので、K1 は何も待たない
     assert_eq!(k1["depends_on"], json!([]));
-    assert_eq!(find(&out["checks"], "contract-K2")["depends_on"], json!(["contract-K1"]));
+    assert_eq!(
+        find(&out["checks"], "contract-K2")["depends_on"],
+        json!(["contract-K1"])
+    );
     let c1 = find(&out["checks"], "comp-C1");
     assert_eq!(c1["kind"], json!("composition"));
     assert_eq!(c1["input_refs"], json!(["attempts/t2/c1.smt2"]));
@@ -151,24 +167,40 @@ fn contract_and_composition_checks_depend_in_the_boundary_direction() {
 fn checks_not_emitted_are_not_depended_on() {
     // K1 は除く性質から導いたので出さない。出していない検査を待つと計画が閉じない
     let out = call(SUB, &input(partitions(), &["P1"], all_targets()));
-    assert_eq!(ids(&out["checks"]), ["prop-M1.p2", "contract-K2", "comp-C1"]);
+    assert_eq!(
+        ids(&out["checks"]),
+        ["prop-M1.p2", "contract-K2", "comp-C1"]
+    );
     assert_eq!(find(&out["checks"], "contract-K2")["depends_on"], json!([]));
-    assert_eq!(find(&out["checks"], "comp-C1")["depends_on"], json!(["contract-K2"]));
+    assert_eq!(
+        find(&out["checks"], "comp-C1")["depends_on"],
+        json!(["contract-K2"])
+    );
 }
 
 #[test]
 fn missing_targets_are_reported_and_not_emitted() {
     // targets の欠けは担当の欠陥（CLI が other にする）。値を推定で埋めない
-    let targets = json!([target("M1.p1", 30, "s1"), target("K2", 60, "k2"), target("C1", 70, "c1")]);
+    let targets = json!([
+        target("M1.p1", 30, "s1"),
+        target("K2", 60, "k2"),
+        target("C1", 70, "c1")
+    ]);
     let out = call(SUB, &input(partitions(), &[], targets));
     // missing_targets の要素は target_id と読む（検査の id でも同じ対象を指すので、どちらも受ける）
     let missing = strs(&out["missing_targets"]);
     assert_eq!(missing.len(), 2, "{missing:?}");
     for (target_id, check_id) in [("K1", "contract-K1"), ("M1.p2", "prop-M1.p2")] {
-        assert!(missing.iter().any(|x| x == target_id || x == check_id), "{missing:?}");
+        assert!(
+            missing.iter().any(|x| x == target_id || x == check_id),
+            "{missing:?}"
+        );
     }
     let got = ids(&out["checks"]);
-    assert!(!got.iter().any(|x| x == "prop-M1.p2" || x == "contract-K1"), "{got:?}");
+    assert!(
+        !got.iter().any(|x| x == "prop-M1.p2" || x == "contract-K1"),
+        "{got:?}"
+    );
 }
 
 #[test]

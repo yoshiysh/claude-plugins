@@ -16,6 +16,7 @@ RefHash     = { ref: Ref, hash: Sha256 | "unreadable", spans?: [{ span: Span, ha
 Span        = string                       // "L<開始>-L<終了>"。1 始まり、両端を含む、開始 ≤ 終了
 FilePath    = string                       // 対象の根からの相対 path。"/" 区切り、"." と ".." を含まない。単一のファイルの対象では、そのファイル名。除いたディレクトリを指すときだけ末尾に "/" を付ける
 SourceRef   = { target_id: Id, file: FilePath, span: Span }
+Stage       = <core.schema.json の $defs/Stage の値>                      // 段の順。値は schema が正本
 ```
 
 ## 依頼（Request）

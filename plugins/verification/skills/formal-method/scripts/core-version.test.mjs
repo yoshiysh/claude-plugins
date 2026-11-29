@@ -65,7 +65,7 @@ const CASES = [
   ['0 でない終了コード', (dir) => fakeCore(dir, `echo 'formal-method-core ${X.version}'\nexit 1`)],
 ];
 for (const [name, make] of CASES) {
-  test(`SP-264-002: ${name} なら run を始めず 起動の失敗 の停止を返す`, async (t) => {
+  test(`SP-264-002 SP-FORMALMETHOD-015 AC-23: ${name} なら run を始めず 起動の失敗 の停止を返す`, async (t) => {
     const ws = workspace();
     t.after(() => removeTree(ws));
     const bin = make(join(ws, '..', `${ws.split('/').pop()}-core`));
@@ -76,7 +76,7 @@ for (const [name, make] of CASES) {
   });
 }
 
-test('SP-264-002: --version が上限（version_timeout_ms）までに終わらなければ、子を止めてから 起動の失敗 の停止を返す', async (t) => {
+test('SP-264-002 SP-FORMALMETHOD-015 AC-23: --version が上限（version_timeout_ms）までに終わらなければ、子を止めてから 起動の失敗 の停止を返す', async (t) => {
   const ws = workspace();
   const dir = join(ws, '..', `${ws.split('/').pop()}-core`);
   t.after(() => { removeTree(ws); removeTree(dir); });

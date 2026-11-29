@@ -118,4 +118,10 @@ export const CASE_PLAN = {
       { id: 'model-clauses:名前の欠け・重なり・出所の無い規則・知らない外部の依存・宣言の無い範囲の変数', layer: 'auto' }],
     boundary: [{ id: 'cli-pipeline-static:前提を 1 つずつ外す再検査が ABLATION_PER_PROPERTY_MAX を超える', layer: 'auto' }, { id: 'cli-pipeline-static:前提の無い性質は前提と否定だけを否定だけの答えで決める', layer: 'auto' }],
   },
+  'AC-23': {
+    normal: [{ id: 'core-version:版の合う実行体なら従来どおり run が始まる', layer: 'auto' }],
+    recovery: { notApplicable: '実行体の欠けは run を始める前の停止で、run の中で回復する経路を持たない（install の手順を停止の報告で示す）' },
+    error: [{ id: 'core-version:実行体が無い・版が違う・0 でない終了コードなら run を始めず 起動の失敗 の停止を返す', layer: 'auto' }],
+    boundary: [{ id: 'core-version:--version が上限（version_timeout_ms）までに終わらなければ、子を止めてから 起動の失敗 の停止を返す', layer: 'auto' }],
+  },
 };

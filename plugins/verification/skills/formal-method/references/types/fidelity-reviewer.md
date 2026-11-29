@@ -16,6 +16,8 @@ RefHash     = { ref: Ref, hash: Sha256 | "unreadable", spans?: [{ span: Span, ha
 Span        = string                       // "L<開始>-L<終了>"。1 始まり、両端を含む、開始 ≤ 終了
 FilePath    = string                       // 対象の根からの相対 path。"/" 区切り、"." と ".." を含まない。単一のファイルの対象では、そのファイル名。除いたディレクトリを指すときだけ末尾に "/" を付ける
 SourceRef   = { target_id: Id, file: FilePath, span: Span }
+Stage       = <core.schema.json の $defs/Stage の値>                      // 段の順。値は schema が正本
+ConfirmationResult = <core.schema.json の $defs/ConfirmationResult の値>   // 確認の結果。値は schema が正本
 ```
 
 ## 依頼（Request）
@@ -189,6 +191,7 @@ MappingFile = { schema: "formal-method.mapping/1",
   model_id: Id,                            // 対応付けるモデル。モデルごとに 1 つの MappingFile
   rows: [{ source: Pointer, property_id: Id, model_element: string,
            relation: "形式化" | "形式検証でない確認" | "範囲外" | "対応なし", reason: string | null }] }
+// 下書きの型の欄の正本は core.schema.json の `$defs`（<Name>Draft）。ここの型ブロックはその写しで、欄の名前の食い違いは scripts/draft-types-sync.test.mjs が検出する
 ```
 
 ## 担当の返り値

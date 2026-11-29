@@ -716,7 +716,7 @@
       "properties": {
         "schema": { "const": "formal-method.mapping-draft/1" },
         "rows": {
-          "description": "骨組みの行（mapping-rows の出力）ごとに 1 つ。relation は形式化できる性質の行だけが書く",
+          "description": "骨組みの行（mapping-rows の出力）ごとに 1 つ。relation は形式化できる性質の行だけが書き、形式検証でない確認は書けない（骨組みが関係を決めた行の relation と、形式化できる性質の行の形式検証でない確認は reference の欠陥）",
           "type": "array",
           "items": {
             "type": "object",
@@ -780,6 +780,7 @@
     },
     "texts": {
       "unread_non_text": "テキストでないファイル",
+      "worklog_schema": "formal-method.worklog/1",
       "external_reference_template": "本文が参照する外部の ID {id}（{file}:L{line}）"
     }
   }

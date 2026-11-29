@@ -19,6 +19,7 @@ SourceRef   = { target_id: Id, file: FilePath, span: Span }
 Measure     = { value: number, unit: "ms" | "bytes" | "count" | "tokens" }
             | { status: "取得できず", reason: string }
             | { status: "該当なし", reason: string }
+Stage       = <core.schema.json の $defs/Stage の値>                      // 段の順。値は schema が正本
 ```
 
 ## 依頼（Request）
@@ -230,6 +231,7 @@ MappingFile = { schema: "formal-method.mapping/1",
   model_id: Id,                            // 対応付けるモデル。モデルごとに 1 つの MappingFile
   rows: [{ source: Pointer, property_id: Id, model_element: string,
            relation: "形式化" | "形式検証でない確認" | "範囲外" | "対応なし", reason: string | null }] }
+// 下書きの型の欄の正本は core.schema.json の `$defs`（<Name>Draft）。ここの型ブロックはその写しで、欄の名前の食い違いは scripts/draft-types-sync.test.mjs が検出する
 ```
 
 ## partitions（分割作成役。候補が 2 つ以上のときだけ）
@@ -276,7 +278,7 @@ MutationsDraft = { schema: "formal-method.mutations-draft/1",
 
 ```text
 PlanFile = { schema: "formal-method.plan/1",
-  selection: [{ property_id: Id, candidates: [Candidate]+, chosen: { technique: string, tool: string }, reason: string }],   // chosen.tool は下の「道具の名前」
+  selection: [{ property_id: Id, candidates: [Candidate]+, chosen: { technique: string, tool: string }, reason: string }],   // chosen.tool は上の「道具の名前」
   checks: [{ id: Id, kind: "property" | "composition" | "contract", target_id: Id,   // property_id / condition_id / contract_id
              model_id: Id, input_refs: [Ref]+, expected: "unsat" | "sat",
              assumptions: [string], scope: string, tool_time_limit_seconds: int≥1, depends_on: [Id] }],

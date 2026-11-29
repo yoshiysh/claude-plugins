@@ -1,8 +1,4 @@
 //! SP-264-010・011: `partition-models`。性質を `source_ids` の連結成分で分け、`model_id` を前回の割り当てで決める。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, assert_input_error_value, call, strs};
@@ -89,9 +85,15 @@ fn sorted(mut v: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
 fn properties_without_shared_sources_go_to_separate_models() {
     // 出所を共有しない性質を 1 つのモデルにまとめる理由は無い。
     // external_dependencies は入力に欄が無いので辺にならない（共有しない 2 組で確かめる）
-    let inp = input(props(&[("P1", &["E1"], true), ("P2", &["E2"], true)]), json!([]));
+    let inp = input(
+        props(&[("P1", &["E1"], true), ("P2", &["E2"], true)]),
+        json!([]),
+    );
     let got = run_models(&inp);
-    let want = sorted(vec![m(&hashed(&["P1"]), &["P1"]), m(&hashed(&["P2"]), &["P2"])]);
+    let want = sorted(vec![
+        m(&hashed(&["P1"]), &["P1"]),
+        m(&hashed(&["P2"]), &["P2"]),
+    ]);
     assert_eq!(got, want);
 }
 
@@ -99,18 +101,29 @@ fn properties_without_shared_sources_go_to_separate_models() {
 fn chain_through_shared_sources_is_one_model() {
     // P1 と P3 は直接は共有しないが、P2 を介して同じ成分になる
     let inp = input(
-        props(&[("P1", &["E1"], true), ("P2", &["E1", "E2"], true), ("P3", &["E2"], true)]),
+        props(&[
+            ("P1", &["E1"], true),
+            ("P2", &["E1", "E2"], true),
+            ("P3", &["E2"], true),
+        ]),
         json!([]),
     );
     let got = run_models(&inp);
-    assert_eq!(got, vec![m(&hashed(&["P1", "P2", "P3"]), &["P1", "P2", "P3"])]);
+    assert_eq!(
+        got,
+        vec![m(&hashed(&["P1", "P2", "P3"]), &["P1", "P2", "P3"])]
+    );
 }
 
 #[test]
 fn nonformal_component_joins_the_smallest_model_id() {
     // 形式化できない性質もちょうど 1 つの対応表に行を持つ。model_id は形式の成分だけで決まる
     let inp = input(
-        props(&[("P1", &["E1"], true), ("P2", &["E2"], true), ("P3", &["E3"], false)]),
+        props(&[
+            ("P1", &["E1"], true),
+            ("P2", &["E2"], true),
+            ("P3", &["E3"], false),
+        ]),
         json!([]),
     );
     let got = run_models(&inp);
@@ -126,7 +139,10 @@ fn nonformal_component_joins_the_smallest_model_id() {
 #[test]
 fn all_nonformal_is_one_model() {
     // 今の CLI は形式化できない性質だけでも model-author を 1 体出す
-    let inp = input(props(&[("P1", &["E1"], false), ("P2", &["E2"], false)]), json!([]));
+    let inp = input(
+        props(&[("P1", &["E1"], false), ("P2", &["E2"], false)]),
+        json!([]),
+    );
     let got = run_models(&inp);
     assert_eq!(got, vec![m(&hashed(&["P1", "P2"]), &["P1", "P2"])]);
 }
@@ -141,7 +157,10 @@ fn empty_source_ids_is_an_input_error() {
 #[test]
 fn duplicated_property_id_is_an_input_error() {
     // 同じ id の性質は 2 つのモデルに入りうる
-    let inp = input(props(&[("P1", &["E1"], true), ("P1", &["E2"], true)]), json!([]));
+    let inp = input(
+        props(&[("P1", &["E1"], true), ("P1", &["E2"], true)]),
+        json!([]),
+    );
     assert_input_error_value(SUB, &inp);
 }
 
@@ -162,11 +181,19 @@ fn inconsistent_previous_is_an_input_error() {
 fn input_order_does_not_change_output() {
     // 洗い出しの並びが揺れても、モデルの分け方と id は変わらない
     let a = input(
-        props(&[("P1", &["E1"], true), ("P2", &["E1", "E2"], true), ("P3", &["E3"], false)]),
+        props(&[
+            ("P1", &["E1"], true),
+            ("P2", &["E1", "E2"], true),
+            ("P3", &["E3"], false),
+        ]),
         prev(&[("A", &["P1"]), ("B", &["P3"])]),
     );
     let b = input(
-        props(&[("P3", &["E3"], false), ("P2", &["E2", "E1"], true), ("P1", &["E1"], true)]),
+        props(&[
+            ("P3", &["E3"], false),
+            ("P2", &["E2", "E1"], true),
+            ("P1", &["E1"], true),
+        ]),
         prev(&[("B", &["P3"]), ("A", &["P1"])]),
     );
     assert_eq!(call(SUB, &a).to_string(), call(SUB, &b).to_string());
@@ -180,7 +207,10 @@ fn same_input_gives_same_bytes() {
         prev(&[("A", &["P1"])]),
     );
     assert_deterministic(SUB, &inp);
-    let empty = input(props(&[("P1", &["E1"], true), ("P2", &["E2"], true)]), json!([]));
+    let empty = input(
+        props(&[("P1", &["E1"], true), ("P2", &["E2"], true)]),
+        json!([]),
+    );
     assert_deterministic(SUB, &empty);
     assert_eq!(run_models(&empty), run_models(&empty));
 }
@@ -208,7 +238,11 @@ fn component_with_an_added_property_keeps_previous_id() {
 #[test]
 fn merged_component_keeps_the_most_overlapping_id() {
     // 併合は大きく重なる方の id を保ち、残りの前回の id は使わない
-    let ps = props(&[("P1", &["E1"], true), ("P2", &["E1"], true), ("P3", &["E1"], true)]);
+    let ps = props(&[
+        ("P1", &["E1"], true),
+        ("P2", &["E1"], true),
+        ("P3", &["E1"], true),
+    ]);
     let inp = input(ps.clone(), prev(&[("Z", &["P1", "P2"]), ("B", &["P3"])]));
     assert_eq!(run_models(&inp), vec![m("Z", &["P1", "P2", "P3"])]);
     // 重なりが同じなら小さい id
@@ -220,7 +254,11 @@ fn merged_component_keeps_the_most_overlapping_id() {
 fn split_component_gives_the_new_part_a_hashed_id() {
     // 分割は大きく重なる方が前回の id を保ち、他は m-<h> の 14 文字になる
     let inp = input(
-        props(&[("P1", &["E1"], true), ("P2", &["E1"], true), ("P3", &["E3"], true)]),
+        props(&[
+            ("P1", &["E1"], true),
+            ("P2", &["E1"], true),
+            ("P3", &["E3"], true),
+        ]),
         prev(&[("A", &["P1", "P2", "P3"])]),
     );
     let got = run_models(&inp);

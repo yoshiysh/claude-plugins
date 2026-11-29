@@ -1,10 +1,6 @@
 //! SP-264-027: `omission-candidates`。モデルが引かず、対応表のどの行も触れない要素を漏れの候補にする。
 //! 「触れる」は今の omissionDefects（checks/model.mjs）の定め: target の行はその対象の要素、
 //! location の行は同じ対象・同じファイルで span が重なるか span が無い。goal・known_requirement の行は触れない。
-// このテストは cargo の無い環境で手で書いた。rustfmt の形の差で `cargo fmt --check` が落ちないよう、
-// ファイルの整形を外す（crate の根の inner 属性。rustfmt::skip を inner に直接書くのは安定版で使えない）。
-#![cfg_attr(rustfmt, rustfmt::skip)]
-#[rustfmt::skip]
 mod common;
 
 use common::{assert_conforms, assert_deterministic, call};
@@ -18,7 +14,9 @@ fn el(id: &str, target: &str, file: &str, span: &str) -> Value {
 
 fn loc(target: &str, file: &str, span: Option<&str>) -> Value {
     match span {
-        Some(s) => json!({ "source": { "kind": "location", "target_id": target, "file": file, "span": s } }),
+        Some(s) => {
+            json!({ "source": { "kind": "location", "target_id": target, "file": file, "span": s } })
+        }
         None => json!({ "source": { "kind": "location", "target_id": target, "file": file } }),
     }
 }
@@ -65,7 +63,10 @@ fn only_uncited_untouched_elements_are_candidates() {
     // E3・E5 は重ならず、E7 は別の対象、E8 は goal の行しか無い
     assert_eq!(candidate_ids(&out), ["E3", "E5", "E7", "E8"]);
     let e3 = &out["candidates"][0];
-    assert_eq!(e3["source"], json!({ "target_id": "T1", "file": "a.md", "span": "L8-L9" }));
+    assert_eq!(
+        e3["source"],
+        json!({ "target_id": "T1", "file": "a.md", "span": "L8-L9" })
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 import {
   str, str0, bool, num, int, intGe, lit, nullable, re, arr, arr1, tuple, obj, oneOf, any, validate, conforms,
 } from './check-shape.mjs';
-import { coreEnum } from './core-schema.mjs';
+import { coreEnum, CORE } from './core-schema.mjs';
 
 // ---- 定数 ----
 export const CALL_MAX_MS = 240000;
@@ -60,7 +60,7 @@ export const MEANING_KINDS = Object.freeze([...PERSPECTIVES, 'judgment']);
 export const CAUSES = Object.freeze(['要求の不足', '形式モデルの欠陥', '分類処理の欠陥', '対象が性質を満たさない', '原因未確認']);
 export const RESULT_SCHEMA = 'formal-method.result/2';
 export const LEDGER_SCHEMA = 'formal-method.ledger/2';
-export const WORKLOG_SCHEMA = 'formal-method.worklog/1';
+export const WORKLOG_SCHEMA = CORE.texts.worklog_schema; // 正本は core.schema.json の x-core.texts（実行体と同じ値を読む）
 export const STATUS_ACTIONS = Object.freeze(['run_agents', 'working', 'terminal']);
 const GOAL_KINDS = ['目標', '完了', '停止', '再開先'];
 const CHECK_KINDS = ['property', 'composition', 'contract'];

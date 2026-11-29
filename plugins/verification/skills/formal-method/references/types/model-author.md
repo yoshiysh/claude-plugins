@@ -16,6 +16,7 @@ RefHash     = { ref: Ref, hash: Sha256 | "unreadable", spans?: [{ span: Span, ha
 Span        = string                       // "L<開始>-L<終了>"。1 始まり、両端を含む、開始 ≤ 終了
 FilePath    = string                       // 対象の根からの相対 path。"/" 区切り、"." と ".." を含まない。単一のファイルの対象では、そのファイル名。除いたディレクトリを指すときだけ末尾に "/" を付ける
 SourceRef   = { target_id: Id, file: FilePath, span: Span }
+Stage       = <core.schema.json の $defs/Stage の値>                      // 段の順。値は schema が正本
 ```
 
 ## 依頼（Request）
@@ -184,6 +185,7 @@ MappingFile = { schema: "formal-method.mapping/1",
   model_id: Id,                            // 対応付けるモデル。モデルごとに 1 つの MappingFile
   rows: [{ source: Pointer, property_id: Id, model_element: string,
            relation: "形式化" | "形式検証でない確認" | "範囲外" | "対応なし", reason: string | null }] }
+// 下書きの型の欄の正本は core.schema.json の `$defs`（<Name>Draft）。ここの型ブロックはその写しで、欄の名前の食い違いは scripts/draft-types-sync.test.mjs が検出する
 MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成役が書く形
   rows: [{ row_id: string, model_element: string,           // row_id は骨組みの行の "<性質の id>/<要素の id>"
            relation?: <MappingFile.rows の relation と同じ値>,   // 形式化できる性質の行だけが書く（形式化・範囲外・対応なしのどれか）
@@ -200,7 +202,7 @@ MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成�
 - **対応表の骨組み**: CLI は実行体 `mapping-rows` でモデルごとに対応表の `location` の行の骨組みを作り、`views/mapping-rows-<model_id>.json`（実行体の出力そのもの。台帳の `kind: "material_view"`）としてその task の資料に入れる。骨組みは性質ごと（id の順）、その `source_ids` の要素ごとに 1 行で、`row_id`・`source`（要素の出所の `location`）・`property_id` を決め、形式化できない性質の行は `relation` を `形式検証でない確認`、`reason` を `nonformal_reason` に決める。
   - モデル作成役は骨組みの行ごとに `rows` を 1 つ書き、`model_element` と `reason`（と形式化できる性質の行の `relation`）だけを書く。`source`・`property_id`・`model_id` は書かない。
   - 目標・既知の要求・対象を出所にする行は `extra_rows` に書く。`source.kind` が `location` の行を `extra_rows` に書いてはならない。
-  - CLI は骨組みと `rows` を `row_id` で結び、`extra_rows` を後ろにつないで `MappingFile` を組み立てる（`model_id` は `context.model_id`）。骨組みの行に `rows` の要素が無い、骨組みに無い `row_id` がある、`rows` の `row_id` が重なる、形式化できる性質の行に `relation` が無い、`extra_rows` に `location` の行がある、`extra_rows` の `property_id` がそのモデルの性質に無い、のどれも `reference` の欠陥（修正の巡の対象）。
+  - CLI は骨組みと `rows` を `row_id` で結び、`extra_rows` を後ろにつないで `MappingFile` を組み立てる（`model_id` は `context.model_id`）。骨組みの行に `rows` の要素が無い、骨組みに無い `row_id` がある、`rows` の `row_id` が重なる、形式化できる性質の行に `relation` が無い、形式化できる性質の行の `relation` が `形式検証でない確認`、骨組みが関係を決めた行（形式化できない性質）に `relation` がある、`extra_rows` に `location` の行がある、`extra_rows` の `property_id` がそのモデルの性質に無い、のどれも `reference` の欠陥（修正の巡の対象）。
 - 理由: モデルの数と分け方は inventory の `source_ids` から決定的に決まる（`partition-models`）。task の前に数が決まるので、モデルごとに task を出せる。1 体に 1 つのモデルだけを書かせると、担当の責務が 1 つになる。起動は 1 体にまとめるので、起動の数は増えない。
 - 退けた案: model-author が 1 つの task で全てのモデルを作り分け方を決める（分け方が作るたびに揺れ、照合の欠陥と修正の巡が増える。#264）。
 

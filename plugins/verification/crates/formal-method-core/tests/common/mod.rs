@@ -1,6 +1,5 @@
 //! テストの補助。実行体を黒箱として起動し、出力を schema の `$defs` と照らす（DD-10）。
 //! lib の API は仕様に無いので呼ばない。
-// 整形は各テストの `#[rustfmt::skip] mod common;` で外す（cargo の無い環境で手で書いたため）。
 #![allow(dead_code)]
 
 use serde_json::Value;
@@ -203,6 +202,10 @@ pub fn strs(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap_or_else(|| panic!("配列でない: {v}"))
         .iter()
-        .map(|x| x.as_str().unwrap_or_else(|| panic!("文字列でない: {x}")).to_string())
+        .map(|x| {
+            x.as_str()
+                .unwrap_or_else(|| panic!("文字列でない: {x}"))
+                .to_string()
+        })
         .collect()
 }
