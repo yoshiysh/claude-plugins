@@ -1,0 +1,37 @@
+name: Sync main
+
+# main へ push されたら、この PC の ~/github/claude-plugins を最新にしてビルドする。
+# 自己ホスト runner（ラベル claude-plugins-sync）だけが拾う。pull_request 系のトリガーは使わない。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: [self-hosted, linux, claude-plugins-sync]
+    timeout-minutes: 30
+    steps:
+      - name: Pull main and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$HOME/github/claude-plugins"
+          cd "$repo"
+          branch="$(git branch --show-current)"
+          if [ "$branch" != "main" ]; then
+            echo "::warning::$repo is on '${branch:-detached HEAD}', not main. Skipped."
+            exit 0
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::warning::$repo has uncommitted changes. Skipped."
+            exit 0
+          fi
+          git pull --ff-only origin main
+          make runtime-deps core-bin
