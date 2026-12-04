@@ -1,0 +1,98 @@
+---
+name: coverage-search
+description: >
+  対象 repo のファイルの特定を求める依頼に使う。依頼の言葉（設計書・仕様書の用語など）とコードの名前・パスがずれる repo で、
+  用語とコードの名前とパスの対応表を run の頭に対象ツリーの現物から作り、対応ごとに裏取り（その用語で実際に探す手順を踏み、
+  対応先のファイルに着くことを確かめること）を通過した対応だけを使ってファイルを特定し、使った対応を根拠として添えて返す。
+  対応が作れなかった用語は開示する。対象外: 対象の全体を観点ごとに検査する網羅検査の依頼と、ファイルの編集・修正の依頼。
+  網羅の保証はしない（Use when a request asks to locate the implementation file for a term in a repository whose vocabulary differs from its code names）。
+---
+
+# Coverage search
+
+## 目次
+
+- [目的](#目的)
+- [始める前に決めること](#始める前に決めること)
+- [手順](#手順)
+- [Workflow を呼ぶ](#workflow-を呼ぶ)
+- [止まったとき](#止まったとき)
+- [役とモデル](#役とモデル)
+- [状態と開示の呼び方](#状態と開示の呼び方)
+
+## 目的
+
+依頼の言葉から、対象 repo のファイルを特定して返す。返すのは、特定したパスと根拠（使った対応）、それと対応が作れなかった用語の開示。そのために次の形を取る。
+
+- 対応表（用語とコードの名前とパスの対応の一覧）は、run の頭に対象ツリーの現物から作る。run をまたいで持ち越さない（持ち越しは CLI の `init` が拒否する。対応表と裏取りの契約の正は [references/map.md](references/map.md)）。
+- ファイルの列挙・パスの実在の照合・対応の状態の遷移は CLI が決定的に行い、AI の判断は用語とコードの名前の対応の提案だけに置く。
+- 誤った対応は、対応が無いことより悪い。裏取りを通過していない対応は使わない。
+- 対応が作れなかった用語は、無かったことにせず開示する。
+- 網羅の検査（対象の全体を観点ごとに確かめること）は coverage-audit の領分で、このスキルは担わない。使い分けは、作業中のファイルの特定がこのスキル、最終の検査が coverage-audit。
+
+効果の実測は 1 repo の範囲でしか無い。用語とファイルパスの対応表を置いた測定（出典: Happy Elements の記事 https://zenn.dev/happy_elements/articles/ba33693ccc1228 。Claude Code・1 repo・7 依頼での測定）では、設計書の用語とコードの名前がずれる機能のファイル特定が中央値で 25.1 秒から 7.6 秒になり、誤った対応の表は無対応より悪い結果だった。どの repo でも同じ効果になるとは書かない。
+
+## 始める前に決めること
+
+- 対象 repo: 依頼から 1 つに定める。
+- 探す用語: 依頼の言葉から定める。用語の出所になるファイル（設計書・仕様書・用語集など、対象ツリーの中のファイル）があれば、そのファイルを出所として使う（手順の 3）。
+- stateDir: 対応表の置き場。対象 repo の作業ツリーの外に、この run 専用の新しいディレクトリを置く。置き場は「作業ツリーの外」という性質で決め、呼ぶ側の scratchpad や OS の一時ディレクトリの下はその例。
+
+## 手順
+
+CLI は `node [SKILL_DIR]/scripts/search-cli.mjs`（以下 `CLI`）。出力は JSON。どのコマンドも、拒否は終了状態 2 で理由が `problems` に載る。終了状態 3 は lock の待ちが切れたもので、state は変わっていないので、同じコマンドを流し直してよい。
+
+1. 対象 repo と探す用語を決める。どちらか一方でも定まらなければ、ファイルの特定に進まず、何が定まらないかを問い返して止まる。完了条件: 対象 repo の path と探す用語が依頼から言えること。
+2. stateDir を決める（「始める前に決めること」）。完了条件: 作業ツリーの外の、新しい stateDir の path が定まること。
+3. 用語を抽出する。用語の出所になるファイルがあれば、呼ぶ側がそのファイルを読んで用語を抜き出す（CLI は抽出をしない）。抽出した用語は次の段の `init` に `--term` で渡し、出所のファイルは `--vocabulary` で渡して出所として記録させる。完了条件: `--term` で渡す用語の一覧が定まること。
+4. `CLI init --state <stateDir> --repo <対象 repo> --term <用語> [--term <用語> ...] [--vocabulary <file> ...]` を流す。終了状態 2 で拒否されたら、`problems` を材料に何が定まらないかを問い返して止まる（拒否された init を繰り返さない）。完了条件: 終了状態 0 で、列挙と写しが済んでいること。
+5. `CLI next --state <stateDir>` を流し、`stop` が返るまで次を繰り返す。`args_path` が返れば、そのファイルの中身（JSON object）をそのまま args にして「Workflow を呼ぶ」の callsite で Workflow を 1 回流し、返り値をそのまま JSON でファイルに保存して `CLI ingest --state <stateDir> --call <next の call> --result <file>` を流す。開いた呼び出しがある間の `next` は同じ呼び出しの args を返すので、Workflow が途中で落ちたらこの段からやり直せば続きから進む。完了条件: `next` が `stop` を返すこと。
+6. 用語ごとに `CLI query --state <stateDir> --term <用語>` を流し、結果を返す。完了条件: 全ての用語について、パスと根拠か、対応が作れなかった旨の開示を返したこと。
+   - `found` の用語は、パスと、使った対応（用語・コードの名前・パス。query の `basis`）を根拠として添えて返す。query の `paths` は、主たる対応（その機能の実体があるファイルへの対応）のパスが先頭で、残りは対応の順序で並ぶ。答えでは先頭のパスを主たるファイルとして挙げ、並べ替えない。
+   - `not_found` の用語は、パスを返さず、対応が作れなかった旨を開示する。通常の検索で探し直さない。
+   - 開示の形は `CLI status --state <stateDir>` の形に揃える（「状態と開示の呼び方」）。
+   - 依頼が「特定したファイルを修正する」までの複合依頼でも、この手順は特定の結果を返すところまでで止まる（修正は呼ぶ側の仕事）。
+
+## Workflow を呼ぶ
+
+> **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら
+> native を 1 回だけ使う。native が存在しない Codex では `workflow:dynamic-workflow-runner` を
+> 内部互換層として使い、ユーザーに runner の指定を求めない。native を試行後に error / timeout /
+> invalid result となった場合は runner へ fallback しない（`next` からやり直す）。human gate は caller が持ち、
+> runner 内 gate に移さない。caller が所有する前処理は「手順」の 1〜4、成功後処理は 5 の ingest。
+>
+> **Codex classification: workspace-write**（役が `stateDir` に結果のファイルを書くため。host は `workspace.mode: "workspace-write"` を設定する）。runner request の `requirements` と `limits` は source の
+> `meta.requirements`・`meta.limits` をそのまま使い、SKILL.md に値を写さない。
+> 役は `stateDir` の入口（`<stateDir>/search-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir` の下に書く。
+
+```js
+Workflow({
+  scriptPath: "[SKILL_DIR]/scripts/coverage-search.js",
+  args: <next の args_path のファイルの中身（JSON object）をそのまま>
+})
+```
+
+args は `{state, callId, stage, rows}` だけで、stage はその呼び出しの段（propose か verify）、行は `{id, role, model, effort}`。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、役が `claim` で CLI から取る。役の結果も返り値で運ばず、役が結果のファイルを書いて `submit` で対応表に入る。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
+
+1 回の Workflow は、args の段の行だけを起動する。段の順序と次の段の決定は CLI の `next` が持つ。
+
+## 止まったとき
+
+`next` の `stop` には 2 種類ある。
+
+| stop | 返すもの | 続け方 |
+|---|---|---|
+| 通常の完了（`stop: true` で理由が無い） | 手順の 6 の結果（特定したパスと根拠、対応が作れなかった用語の開示）。あわせて `status` の開示項目（用語の総数、状態ごとの対応の件数） | 対象ツリーが変わったら、新しい stateDir で `init` から作り直す |
+| `budget_exhausted` | ここまでの結果と、run 全体の起動数の上限に達して止まった旨。裏取りを通過していない対応は使わず、その用語は対応が作れなかった側に倒して開示する | 上限を変える場合は、新しい stateDir で `init --max-agents-total <N>` からやり直す |
+
+query の `not_found` には理由が 2 つある。`no_correspondence` は、`init` に登録された用語だが使用可の対応が無いもので、開示一覧（「対応が作れなかった用語」）に載る側。`unregistered` は、`init` に登録されていない用語で、開示一覧に載せない（その用語が要るなら、用語を足して新しい stateDir で `init` からやり直す）。
+
+## 役とモデル
+
+役の名前、モデルと effort の組、その理由は `scripts/roles.json` が正本で、SKILL.md の側で値を固定しない。対応を出す役（proposer）と確かめる役（verifier）は別のモデルにする。同じ盲点で通さないため。
+
+## 状態と開示の呼び方
+
+対応の状態は 4 つで呼び分ける。提案済み（提案されたが裏取りをまだ通過していない）、使用可（裏取りを通過した）、却下（裏取りに落ちた）、無効（依った写しの hash が変わった）。query が使えるのは使用可だけ。別の状態名を状態の意味で使わない。
+
+開示の形は、「対応が作れなかった用語」の見出しの下に、裏取りに落ちた用語と、提案が作れなかった用語を分けて載せる形とする。対応表と裏取りの契約（形式・欄・照合・状態・開示の形）の正は [references/map.md](references/map.md)。
