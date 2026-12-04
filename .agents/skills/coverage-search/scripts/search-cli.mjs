@@ -132,13 +132,20 @@ function writeSnap(dir, hash, buf) {
   const file = snapPath(dir, hash)
   if (!existsSync(file)) writeAtomic(file, buf)
 }
+function readMap(mp) {
+  let map
+  try { map = JSON.parse(read(mp)) } catch { return { problem: 'unreadable' } }
+  if (map === null || typeof map !== 'object' || map.format !== MAP_FORMAT) return { problem: 'format', format: map && map.format }
+  if (!Array.isArray(map.entries)) return { problem: 'entries' }
+  return { map }
+}
 function load(dir) {
   const mp = path.join(dir, MAP_NAME)
   if (!existsSync(mp)) throw new Fail(`対応表が無い: ${mp}（init を先に流す）`)
-  let map
-  try { map = JSON.parse(read(mp)) } catch { throw new Fail(`対応表が読めない: ${mp}`) }
-  if (map.format !== MAP_FORMAT) throw new Fail(`対応表の形式が ${MAP_FORMAT} と違う: ${map.format}（新しい stateDir で init からやり直す）`)
-  if (!Array.isArray(map.entries)) throw new Fail(`対応表の形式が古い（対応の一覧を持たない）: ${mp}`)
+  const { map, problem, format } = readMap(mp)
+  if (problem === 'unreadable') throw new Fail(`対応表が読めない: ${mp}`)
+  if (problem === 'format') throw new Fail(`対応表の形式が ${MAP_FORMAT} と違う: ${format}（新しい stateDir で init からやり直す）`)
+  if (problem === 'entries') throw new Fail(`対応表の形式が古い（対応の一覧を持たない）: ${mp}`)
   let files, meta
   try { files = JSON.parse(read(path.join(dir, FILES_NAME))); meta = JSON.parse(read(path.join(dir, META_NAME))) } catch { throw new Fail(`state が読めない: ${dir}（files.json か meta.json が壊れている）`) }
   return { dir, meta, files, map }
@@ -195,8 +202,16 @@ function effectiveEntries(S) {
 
 // repo の鍵: git の common dir（git でなければ repo）の実体パスで決める。同じ repo の別 worktree は同じ鍵になる。
 // git でない扱いは、git が無い（ENOENT）か、git が「not a git repository」で終わった場合だけ。
+// hook の中などで repo の場所を決める GIT_ 系の変数が設定されていても、鍵を --repo で決めるために外す。
+// GIT_CEILING_DIRECTORIES は探索の上限を決める利用者の設定で、repo を別の場所へ向けないので残す。
+const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_IMPLICIT_WORK_TREE']
+function gitEnv() {
+  const env = { ...process.env, LC_ALL: 'C' }
+  for (const k of GIT_LOCATION_VARS) delete env[k]
+  return env
+}
 function repoKey(repoReal) {
-  const r = spawnSync('git', ['-C', repoReal, 'rev-parse', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } })
+  const r = spawnSync('git', ['-C', repoReal, 'rev-parse', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() })
   const notGit = (r.error && r.error.code === 'ENOENT') || (!r.error && r.status !== 0 && /not a git repository/.test(r.stderr))
   if (notGit) return `${path.basename(repoReal)}-${sha(repoReal).slice(0, 12)}`
   if (r.error || r.status !== 0 || !r.stdout.trim()) throw new Fail(`repo の鍵を作れない: git rev-parse --git-common-dir が失敗した（${r.error ? r.error.message : `終了状態 ${r.status}: ${(r.stderr || '').trim()}`}）`)
@@ -210,9 +225,8 @@ function latestRun(keyDir) {
 }
 function readPriorMap(dir) {
   const mp = path.join(dir, MAP_NAME)
-  let map = null
-  try { map = JSON.parse(read(mp)) } catch { map = null }
-  if (!map || map.format !== MAP_FORMAT || !Array.isArray(map.entries)) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う: ${mp}（置き場の古い run を消すか、別の --store で始める）`] })
+  const { map, problem } = readMap(mp)
+  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${mp}（置き場の古い run を消すか、別の --store で始める）`] })
   return map
 }
 const DECIDED = (e) => e.status === 'verified' || (e.status === 'rejected' && e.evidence && (e.evidence.kind === 'deterministic' || e.evidence.kind === 'verifier'))
