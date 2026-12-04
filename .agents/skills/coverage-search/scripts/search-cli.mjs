@@ -3,11 +3,12 @@
 // 読み書きする）→ ingest を繰り返し、next が止まる条件を返したら終わる。役の出力は返り値・
 // args・prompt で運ばず、submit で対応表に入る。query と search と status は読み取りだけ。
 // 照合の決定は search-core.mjs が持ち、ここは状態と手順を持つ。
-import { randomUUID } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { MAP_FORMAT, MAX_AGENTS_PER_CALL, commonContextBytes, enumerateTree, extractNames, nameAppearsIn, normalizeTerm, packBundles, rankCandidates, sha, termBytes } from './search-core.mjs'
+import { MAP_FORMAT, MAX_AGENTS_PER_CALL, cmpStr, commonContextBytes, enumerateTree, extractNames, nameAppearsIn, normalizeTerm, packBundles, rankCandidates, sha, termBytes } from './search-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const MAP_NAME = 'map.json'
@@ -23,7 +24,7 @@ const META_NAME = 'meta.json'
 export class Fail extends Error { constructor(msg, extra = {}) { super(msg); this.extra = extra } }
 const MULTI = ['term', 'vocabulary']
 const KNOWN = {
-  init: ['state', 'repo', 'term', 'vocabulary', 'roles', 'max-agents-total'],
+  init: ['state', 'store', 'repo', 'term', 'vocabulary', 'roles', 'max-agents-total'],
   next: ['state'], claim: ['state', 'call', 'worker'], submit: ['state', 'call', 'worker', 'result'],
   ingest: ['state', 'call', 'result'], query: ['state', 'term'], search: ['state', 'name', 'limit'], status: ['state'],
 }
@@ -131,13 +132,20 @@ function writeSnap(dir, hash, buf) {
   const file = snapPath(dir, hash)
   if (!existsSync(file)) writeAtomic(file, buf)
 }
+function readMap(mp) {
+  let map
+  try { map = JSON.parse(read(mp)) } catch { return { problem: 'unreadable' } }
+  if (map === null || typeof map !== 'object' || map.format !== MAP_FORMAT) return { problem: 'format', format: map && map.format }
+  if (!Array.isArray(map.entries)) return { problem: 'entries' }
+  return { map }
+}
 function load(dir) {
   const mp = path.join(dir, MAP_NAME)
   if (!existsSync(mp)) throw new Fail(`対応表が無い: ${mp}（init を先に流す）`)
-  let map
-  try { map = JSON.parse(read(mp)) } catch { throw new Fail(`対応表が読めない: ${mp}`) }
-  if (map.format !== MAP_FORMAT) throw new Fail(`対応表の形式が ${MAP_FORMAT} と違う: ${map.format}（新しい stateDir で init からやり直す）`)
-  if (!Array.isArray(map.entries)) throw new Fail(`対応表の形式が古い（対応の一覧を持たない）: ${mp}`)
+  const { map, problem, format } = readMap(mp)
+  if (problem === 'unreadable') throw new Fail(`対応表が読めない: ${mp}`)
+  if (problem === 'format') throw new Fail(`対応表の形式が ${MAP_FORMAT} と違う: ${format}（新しい stateDir で init からやり直す）`)
+  if (problem === 'entries') throw new Fail(`対応表の形式が古い（対応の一覧を持たない）: ${mp}`)
   let files, meta
   try { files = JSON.parse(read(path.join(dir, FILES_NAME))); meta = JSON.parse(read(path.join(dir, META_NAME))) } catch { throw new Fail(`state が読めない: ${dir}（files.json か meta.json が壊れている）`) }
   return { dir, meta, files, map }
@@ -192,9 +200,61 @@ function effectiveEntries(S) {
   return S.map.entries.map((e) => ((e.status === 'proposed' || e.status === 'verified') && e.paths.some((p) => set.has(p)) ? { ...e, status: 'invalid' } : e))
 }
 
+// repo の鍵: git の common dir（git でなければ repo）の実体パスで決める。同じ repo の別 worktree は同じ鍵になる。
+// git でない扱いは、git が無い（ENOENT）か、git が「not a git repository」で終わった場合だけ。
+// hook の中などで repo の場所を決める GIT_ 系の変数が設定されていても、鍵を --repo で決めるために外す。
+// GIT_CEILING_DIRECTORIES は探索の上限を決める利用者の設定で、repo を別の場所へ向けないので残す。
+const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX', 'GIT_IMPLICIT_WORK_TREE']
+function gitEnv() {
+  const env = { ...process.env, LC_ALL: 'C' }
+  for (const k of GIT_LOCATION_VARS) delete env[k]
+  return env
+}
+function repoKey(repoReal) {
+  const r = spawnSync('git', ['-C', repoReal, 'rev-parse', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() })
+  const notGit = (r.error && r.error.code === 'ENOENT') || (!r.error && r.status !== 0 && /not a git repository/.test(r.stderr))
+  if (notGit) return `${path.basename(repoReal)}-${sha(repoReal).slice(0, 12)}`
+  if (r.error || r.status !== 0 || !r.stdout.trim()) throw new Fail(`repo の鍵を作れない: git rev-parse --git-common-dir が失敗した（${r.error ? r.error.message : `終了状態 ${r.status}: ${(r.stderr || '').trim()}`}）`)
+  const base = realpathSync(path.resolve(repoReal, r.stdout.trim()))
+  return `${path.basename(path.dirname(base))}-${sha(base).slice(0, 12)}`
+}
+function latestRun(keyDir) {
+  if (!existsSync(keyDir)) return null
+  const runs = readdirSync(keyDir, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(path.join(keyDir, d.name, MAP_NAME))).map((d) => d.name).sort(cmpStr)
+  return runs.length ? realpathSync(path.join(keyDir, runs[runs.length - 1])) : null
+}
+function readPriorMap(dir) {
+  const mp = path.join(dir, MAP_NAME)
+  const { map, problem } = readMap(mp)
+  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${mp}（この最新の run を ${path.dirname(dir)} の外へ退けるか、別の --store で始める）`] })
+  return map
+}
+const DECIDED = (e) => e.status === 'verified' || (e.status === 'rejected' && e.evidence && (e.evidence.kind === 'deterministic' || e.evidence.kind === 'verifier'))
+function carryEntries(prior, found) {
+  const now = new Map(found.map((f) => [f.path, f.hash]))
+  const byTerm = new Map()
+  for (const e of prior.entries) { if (!byTerm.has(e.normalized_term)) byTerm.set(e.normalized_term, []); byTerm.get(e.normalized_term).push(e) }
+  const ok = new Set()
+  for (const [nt, es] of byTerm) {
+    const verified = es.filter((e) => e.status === 'verified')
+    if (!verified.length || !es.every(DECIDED)) continue
+    if (verified.every((e) => e.hashes && e.paths.every((p) => e.hashes[p] !== undefined) && Object.entries(e.hashes).every(([p, h]) => now.get(p) === h))) ok.add(nt)
+  }
+  return prior.entries.filter((e) => e.status === 'verified' && ok.has(e.normalized_term))
+}
+function carriedSummary(S, entries) {
+  const carried = entries.filter((e) => e.carried_from)
+  const nts = new Set(carried.map((e) => e.normalized_term))
+  return {
+    from: carried.length ? carried[0].carried_from.state : null,
+    terms: S.meta.terms.filter((t) => nts.has(t.normalized_term)).map((t) => t.term),
+    entries: { verified: carried.filter((e) => e.status === 'verified').length, invalid: carried.filter((e) => e.status === 'invalid').length },
+  }
+}
+
 function cmdInit(o) {
-  const dir = path.resolve(need(o, 'state'))
   const problems = []
+  if (!!o.state === !!o.store) throw new Fail('init の入力が定まらない', { problems: ['--state か --store のどちらか 1 つが要る（持ち越すなら --store、1 回きりなら --state）'] })
   const repoRaw = need(o, 'repo')
   const repoAbs = path.resolve(repoRaw)
   let repoReal = null
@@ -209,17 +269,32 @@ function cmdInit(o) {
     terms.push({ term: t, normalized_term: nt })
   }
   if (!terms.length) problems.push('探す用語が 0 件（--term が要る）')
-  if (repoReal) {
+  let dir = o.state ? path.resolve(o.state) : null
+  let key = null
+  let priorDir = null
+  let prior = null
+  if (o.store && repoReal) {
+    key = repoKey(repoReal)
+    const keyDir = path.join(path.resolve(o.store), key)
+    dir = path.join(keyDir, `${new Date().toISOString().replace(/[-:.]/g, '')}-${randomBytes(3).toString('hex')}`)
+    priorDir = latestRun(keyDir)
+  }
+  if (repoReal && dir) {
     const sReal = absReal(dir)
     if (sReal === repoReal || sReal.startsWith(repoReal + path.sep)) problems.push(`stateDir が対象 repo のツリーの中にある: ${dir}（対応表は作業ツリーの外に保存する）`)
   }
-  if (existsSync(path.join(dir, MAP_NAME))) problems.push(`stateDir に対応表が既にある: ${path.join(dir, MAP_NAME)}（対応表は run をまたいで持ち越さない。新しい stateDir で init する）`)
+  if (o.state && existsSync(path.join(dir, MAP_NAME))) problems.push(`stateDir に対応表が既にある: ${path.join(dir, MAP_NAME)}（--state の run は持ち越さない。持ち越すなら --store で新しい run を作る）`)
   if (problems.length) throw new Fail('init の入力が定まらない', { problems })
+  if (priorDir) prior = readPriorMap(priorDir)
   const roles = { ...JSON.parse(read(path.join(HERE, 'roles.json'))), ...(o.roles ? JSON.parse(read(o.roles)) : {}) }
   for (const k of ['proposer', 'verifier']) if (!roles[k] || !roles[k].model || !roles[k].effort) throw new Fail(`roles に ${k} の model と effort が要る`)
   const maxAgents = posInt(o, 'max-agents-total') ?? 32
+  if (o.store) {
+    mkdirSync(path.dirname(dir), { recursive: true })
+    try { mkdirSync(dir) } catch (e) { if (e.code === 'EEXIST') throw new Fail(`作る stateDir が既にある: ${dir}（流し直す）`); throw e }
+  }
   return withLock(dir, () => {
-    if (existsSync(path.join(dir, MAP_NAME))) throw new Fail('stateDir に対応表が既にある（対応表は run をまたいで持ち越さない）')
+    if (existsSync(path.join(dir, MAP_NAME))) throw new Fail('stateDir に対応表が既にある（持ち越すなら --store で新しい run を作る）')
     const found = enumerateTree(repoReal)
     for (const f of found) writeSnap(dir, f.hash, readFileSync(path.join(repoReal, f.path)))
     const S = {
@@ -231,9 +306,18 @@ function cmdInit(o) {
       files: { files: found.map((f) => ({ path: f.path, hash: f.hash, size: f.size })) },
       map: { format: MAP_FORMAT, entries: [] },
     }
+    for (const e of prior ? carryEntries(prior, found) : []) {
+      let t = termObj(S, e.normalized_term)
+      if (!t) { t = { term: e.term, normalized_term: e.normalized_term }; S.meta.terms.push(t) }
+      S.meta.entry_seq += 1
+      S.map.entries.push({
+        id: `M${S.meta.entry_seq}`, term: t.term, normalized_term: e.normalized_term, names: e.names, paths: e.paths,
+        status: 'verified', evidence: e.evidence, assignment: null, hashes: e.hashes, carried_from: { state: priorDir, entry: e.id },
+      })
+    }
     save(dir, S)
     writeLauncher(dir)
-    return { ok: true, state: dir, repo: repoReal, files: found.length, terms: terms.map((t) => t.term) }
+    return { ok: true, state: dir, ...(key ? { key } : {}), repo: repoReal, files: found.length, terms: S.meta.terms.map((t) => t.term), carried: carriedSummary(S, S.map.entries) }
   })
 }
 
@@ -297,7 +381,8 @@ function cmdNext(o) {
     if (open) { save(dir, S); return { ok: true, call: open.id, stage: open.stage, args_path: open.args_path, rows: open.rows.length } }
     const remaining = S.meta.max_agents_total - S.meta.agents_launched
     const assignedTerms = new Set(S.meta.assignments.filter((a) => a.stage === 'propose').flatMap((a) => a.terms))
-    const unproposed = S.meta.terms.filter((t) => !assignedTerms.has(t.normalized_term))
+    const carriedTerms = new Set(S.map.entries.filter((e) => e.carried_from).map((e) => e.normalized_term))
+    const unproposed = S.meta.terms.filter((t) => !assignedTerms.has(t.normalized_term) && !carriedTerms.has(t.normalized_term))
     if (unproposed.length && !S.meta.propose_closed) {
       if (remaining <= 0) {
         S.meta.propose_closed = true
@@ -420,6 +505,7 @@ function submitPropose(S, a, res) {
       S.map.entries.push({
         id: `M${S.meta.entry_seq}`, term: termObj(S, nt).term, normalized_term: nt,
         names: [...p.names], paths: [...p.paths], status: 'proposed', evidence: null, assignment: a.id,
+        hashes: Object.fromEntries(p.paths.map((x) => [x, res.basis_hashes[x]])), carried_from: null,
       })
       n++
     }
@@ -568,7 +654,7 @@ function cmdQuery(o) {
   const paths = [...new Set(verified.flatMap((e) => e.paths))]
   return {
     ok: true, status: 'found', term: t.term, paths,
-    basis: verified.map((e) => ({ term: e.term, names: e.names, paths: e.paths })),
+    basis: verified.map((e) => ({ term: e.term, names: e.names, paths: e.paths, carried_from: e.carried_from })),
   }
 }
 
@@ -613,6 +699,7 @@ function cmdStatus(o) {
   return {
     ok: true, total_terms: S.meta.terms.length, by_status: byStatus,
     failed_terms: { heading: '対応が作れなかった用語', rejected, no_proposal: noProposal, invalid, proposed },
+    carried: carriedSummary(S, eff),
     agents_launched: S.meta.agents_launched, max_agents_total: S.meta.max_agents_total,
   }
 }
