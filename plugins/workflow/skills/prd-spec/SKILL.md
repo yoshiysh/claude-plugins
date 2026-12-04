@@ -196,12 +196,15 @@ Claude Code で Workflow ツールが無いときは、有効にする方法（P
 `disableWorkflows` の設定か環境変数 `CLAUDE_CODE_DISABLE_WORKFLOWS`）を伝えて終える。runner には回さない（runner は Codex の前提で、
 Claude Code の中で混ぜると W を 2 つの経路で書く）。
 
+doc_check は静的な検査と、既存の文書を改訂する run（entry が existing）の影響の範囲に `scripts/prd-graph`（Rust）を使う。binary が無いか crate の source より古ければ cargo で作り直すので、Rust の toolchain（crate の `crates/prd-graph/Cargo.toml` の `rust-version` 以上）が要る（初回は crates.io から依存を取る。無ければ doc_check が理由を出して止まる）。
+
 1 run の agent は 25 体を超えることが多く、本家の進捗の行に `Large workflow` の警告が出ることがある（体数と費用の実測は
 `references/telemetry.md`）。
 
 native Workflow が現在の tool inventory に無い Codex では、この active callsite から `workflow:dynamic-workflow-runner` を内部利用する。native を試行して失敗した call は runner で実行し直さない。ユーザーに runner の指定を要求しない。
 
 host はこの workflow plugin の canonical root を `trustedPluginRoots` に明示し、W を worker `cwd` にして `workspace.mode: "workspace-write"` と `requirements: ["workspace-write"]` を設定する。source の model label に対応する `modelMap` と call 数・並行数・期限を明示する。
+worker はネットワークが無く、plugin root に書けないので、wrapper が worker の中で cargo build できない。host は run の前に `cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml` で `prd-graph` を作っておく（source より新しい binary があれば wrapper は build しない）。
 対象リポジトリ・適用する規則の絶対パスは入力として運ぶ。worker は親会話を継承しない。native の auto mode・allow rule・cache TTL を Codex に要求しない。
 [runner の名前付き実行契約](../dynamic-workflow-runner/scripts/runtime/NAMED.md) の request 形式と照合・上限に従う。ゲートの返却・回答・保存はこの caller が持つ。
 Codex の質問UIで問いを逐語搬送できない場合は、`questions_path` の原文を表示して通常の返答を受ける。モデルで問いを作り直さない。

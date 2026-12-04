@@ -28,7 +28,7 @@ REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 
 NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check runtime-deps core-bin traceability traceability-complete
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check runtime-deps core-bin traceability traceability-complete setup-formal
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -125,3 +125,8 @@ portability:
 
 # 公開前にまとめて見たいときの入口。
 check: test portability
+
+# 形式検証の道具（TLA+・Z3）を versions.mk の版で tools/formal/ に置く。合否ゲートには入れない（CI は job ごとに同じ版を取る）。
+# 引数なしの make が外部から道具を取りに行かないよう、ファイルの末尾に置く。
+setup-formal:
+	@sh scripts/setup_formal.sh

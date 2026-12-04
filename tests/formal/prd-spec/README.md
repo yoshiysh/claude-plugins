@@ -49,7 +49,7 @@ stateDiagram-v2
 
 ## 手動実行（TLC）
 
-TLC (`tla2tools.jar` v1.7.4) を用いて手動でモデル検査を行う場合:
+TLC (`tla2tools.jar`。版は root の `versions.mk` が正本で、`make setup-formal` が `tools/formal/` に置く) を用いて手動でモデル検査を行う場合:
 
 ```bash
 java -cp /path/to/tla2tools.jar tlc2.TLC PrdSpec.tla -config PrdSpec.cfg

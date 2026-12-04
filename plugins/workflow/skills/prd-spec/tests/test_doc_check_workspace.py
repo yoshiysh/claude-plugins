@@ -237,7 +237,7 @@ class SnapshotAndDiff(_Workspace):
         self.assertEqual(set(out), {"changed", "added", "removed", "path", "tree_digest"})
         r = _run(self.ws, "doc")
         doc = stdout_body(r.stdout)
-        self.assertEqual(set(doc), {"findings", "blocking", "degraded", "fixed_findings", "not_checked", "path", "digest", "tree_digest", "flow_refs"})
+        self.assertEqual(set(doc), {"findings", "blocking", "degraded", "fixed_findings", "preexisting_findings", "not_checked", "path", "digest", "tree_digest", "flow_refs"})
         self.assertNotIn("issue", r.stdout)
         del doc["flow_refs"]
         self.assertNotIn("PR-AUTH", json.dumps(doc))
@@ -252,6 +252,21 @@ class SnapshotAndDiff(_Workspace):
 
 @unittest.skipUnless(shutil.which("node"), "node が無い環境ではスキップ")
 class DocChecks(_Workspace):
+    def test_prd_graphの静的な検査の指摘がdocに届く(self):
+        # 決定が名指す項目に決定の trace が無い・略記の ID。どちらも監査役が言い直していた型で、prd-graph check が拾う。
+        dec = self.ws / "decisions.json"
+        body = json.loads(dec.read_text())
+        body["decisions"].append({**body["decisions"][0], "id": "D-004", "value": "SP-AUTH-001 は監査の記録を残す"})
+        dec.write_text(json.dumps(body, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        doc = self.ws / "specifications-auth.md"
+        doc.write_text(doc.read_text().replace("応答を返さなければならない。", "応答を返さなければならない。UTH003 と同じ形にする。UTH002 は PR と SP のどちらの略記か決まらない。"))
+        out = _ok(self.ws, "doc")
+        found = {f["id"]: f for f in json.loads((self.ws / out["path"]).read_text())["findings"]}
+        self.assertEqual(found["ST-DECISION-UNAPPLIED-D-004"]["location"], "SP-AUTH-001")
+        self.assertEqual(found["ST-ABBREV-ID-SP-AUTH-001-UTH003"]["document"], "specifications/auth")
+        self.assertIn("PR-AUTH-003", found["ST-ABBREV-ID-SP-AUTH-001-UTH003"]["fix"])
+        self.assertNotIn("ST-ABBREV-ID-SP-AUTH-001-UTH002", found, "当たる ID が 2 つ以上なら拾わない")
+
     def test_既定の_fixture_で拾うものと拾わないもの(self):
         out = _ok(self.ws, "doc")
         ids = _findings(self.ws)
@@ -1322,6 +1337,124 @@ class CarriedTbd(_Workspace):
         out = _ok(ws, "index", "--req-dir", "docs/requirements", "--open-tbd", "TBD-RAUTH-002")
         self.assertEqual((out["open_tbd_files"], out["open_tbd_clear"]), ([], ["requirements/auth"]))
 
+    def test_入口から変わらない既存の項目の機械検査は既存の指摘としてblockingに数えない(self):
+        # 改訂していない既存の項目には trace が無い。数えると、根拠を捏造しない限り blocking が 0 にならない（実 run で 117 件が残った）。
+        repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
+        spec = repo / "docs/specifications/auth.md"
+        spec.write_text(spec.read_text().replace("応答を返さなければならない。", "応答などを返さなければならない。"))
+        ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
+        reset = _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self.assertEqual(reset["entry"], ["specifications/auth"], "固定の文書は書き換えないので入口を持たない")
+        self.assertEqual(sorted(k for k in json.loads((ws / "checks/entry.json").read_text())["specifications/auth"] if k.startswith("SP-")), ["SP-AUTH-001", "SP-AUTH-002"])
+        self._intake(ws)
+        # writer が SP-AUTH-002 だけを改訂し、その項目の trace だけを申告した。
+        doc = ws / "specifications-auth.md"
+        doc.write_text(doc.read_text().replace("PR-AUTH-002 と PR-AUTH-009 を実現する。", "PR-AUTH-002 と PR-AUTH-009 を実現する。承認を記録しなければならない。"))
+        meta = ws / "specifications-auth.meta.json"
+        meta.write_text(json.dumps({"tbd": [], "trace": [{"item_id": "SP-AUTH-002", "kind": "flow", "ref": "F-003"}]}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        out = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        found = {f["id"]: f for f in json.loads((ws / out["path"]).read_text())["findings"]}
+        self.assertTrue(found["ST-NO-EVIDENCE-SP-AUTH-001"].get("preexisting"), "改訂していない項目の trace の無さは既存の指摘")
+        self.assertTrue(found["ST-AMBIGUOUS-specifications/auth-SP-AUTH-001-など"].get("preexisting"), "改訂前からある曖昧語も既存の指摘")
+        self.assertEqual(json.loads((ws / "checks/impact.json").read_text())["changed"], ["SP-AUTH-002"])
+        self.assertEqual(out["preexisting_findings"], 2)
+        counted = [i for i, f in found.items() if not f.get("preexisting") and f["document"] == "specifications/auth"]
+        self.assertEqual(out["blocking"], len(counted))
+        # 同じ項目を改訂したら、その項目の指摘は今回の改訂の分として数える。
+        doc.write_text(doc.read_text().replace("応答などを返さなければならない。", "応答などを必ず返さなければならない。"))
+        again = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        found = {f["id"]: f for f in json.loads((ws / again["path"]).read_text())["findings"]}
+        self.assertFalse(found["ST-NO-EVIDENCE-SP-AUTH-001"].get("preexisting"), "改訂した項目は trace を申告しなければならない")
+        self.assertFalse(found["ST-AMBIGUOUS-specifications/auth-SP-AUTH-001-など"].get("preexisting"))
+        self.assertEqual((again["preexisting_findings"], again["blocking"]), (0, out["blocking"] + 2))
+
+    def _entry_ws(self):
+        repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
+        spec = repo / "docs/specifications/auth.md"
+        spec.write_text(spec.read_text().replace("応答を返さなければならない。", "応答などを返さなければならない。"))
+        ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
+        reset = _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self._intake(ws)
+        return ws, reset
+
+    def test_用語表の参照先を改訂して語が消えた指摘は既存の指摘にしない(self):
+        # 用語表の節は ID を持たず影響の範囲に入らないが、参照先の SP- を改訂して語を消したなら、この run が原因である。
+        repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
+        spec = repo / "docs/specifications/auth.md"
+        spec.write_text(spec.read_text()
+                        .replace("PR-AUTH-002 と PR-AUTH-009 を実現する。", "PR-AUTH-002 と PR-AUTH-009 を実現する。承認を記録しなければならない。")
+                        .replace("## トレーサビリティ表", "## 用語\n\n| 用語 | 説明 |\n|---|---|\n| 承認 | 定義は SP-AUTH-002 |\n| 失効 | 定義は SP-AUTH-001 |\n\n## トレーサビリティ表"))
+        ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
+        _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self._intake(ws)
+        doc = ws / "specifications-auth.md"
+        doc.write_text(doc.read_text().replace("承認を記録しなければならない。", ""))
+        out = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        found = {f["id"]: f for f in json.loads((ws / out["path"]).read_text())["findings"] if f["id"].startswith("ST-GLOSSARY-BACKREF-")}
+        changed = [k for k in found if k.endswith("-承認-SP-AUTH-002")]
+        kept = [k for k in found if k.endswith("-失効-SP-AUTH-001")]
+        self.assertEqual((len(changed), len(kept)), (1, 1), sorted(found))
+        self.assertFalse(found[changed[0]].get("preexisting"), "改訂した参照先で消えた語は数える")
+        self.assertTrue(found[kept[0]].get("preexisting"), "入口から語の無い変わらない参照先は既存の指摘")
+
+    def _put_trace(self, ws, items):
+        meta = ws / "specifications-auth.meta.json"
+        meta.write_text(json.dumps({"tbd": [], "trace": [{"item_id": i, "kind": "flow", "ref": "F-003"} for i in items]}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+
+    def test_この_runで付けたtraceは本文が同じでも項目の変更に数える(self):
+        # 入口の直後は trace が空なので、trace を付けた項目はこの run が触った項目である。trace が原因の指摘（発生源・flow の参照）を隠さない。
+        ws, _ = self._entry_ws()
+        self._put_trace(ws, ["SP-AUTH-001"])
+        out = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        self.assertEqual(json.loads((ws / out["impact"]["path"]).read_text())["changed"], ["SP-AUTH-001"])
+        found = {f["id"]: f for f in json.loads((ws / out["path"]).read_text())["findings"]}
+        self.assertFalse(found["ST-AMBIGUOUS-specifications/auth-SP-AUTH-001-など"].get("preexisting"))
+        self.assertTrue(found["ST-NO-EVIDENCE-SP-AUTH-002"].get("preexisting"))
+
+    def test_同じIDの見出しの2つ目の区間の改訂も項目の変更に数える(self):
+        ws, _ = self._entry_ws()
+        doc = ws / "specifications-auth.md"
+        doc.write_text(doc.read_text().replace("## トレーサビリティ表", "#### SP-AUTH-001 ログイン処理（続き）\n\n記録を残さなければならない。\n\n## トレーサビリティ表"))
+        before = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        self.assertEqual(json.loads((ws / before["impact"]["path"]).read_text())["changed"], ["SP-AUTH-001"])
+
+    def test_resetを流し直しても入口は同じでdocの入口のdigestと一致する(self):
+        ws, reset = self._entry_ws()
+        entry = (ws / "checks/entry.json").read_bytes()
+        again = _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self.assertEqual(((ws / "checks/entry.json").read_bytes(), again["entry_digest"]), (entry, reset["entry_digest"]))
+        self._intake(ws)
+        self.assertEqual(_ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")["entry_digest"], reset["entry_digest"])
+        self.assertEqual(_ok(ws, "doc", "--doc", "specifications/auth", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")["impact"]["path"], "checks/impact.specifications__auth.json", "--doc ごとに分ける")
+
+    def test_変わらない節の略記は既存の指摘で当てていない決定は既存の指摘にしない(self):
+        # 略記は区間の本文で決まるので、変わらない節なら改訂の誤りではない。決定の未反映は改訂していないこと自体が誤りなので数える。
+        repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
+        spec = repo / "docs/specifications/auth.md"
+        spec.write_text(spec.read_text().replace("応答を返さなければならない。", "応答を返さなければならない。UTH003 に従う。"))
+        ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
+        _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self._intake(ws)
+        dec = ws / "decisions.json"
+        body = json.loads((self.ws / "decisions.json").read_text())
+        body["decisions"].append({**body["decisions"][0], "id": "D-004", "value": "SP-AUTH-002 は承認を記録する"})
+        dec.write_text(json.dumps(body, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        out = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        found = {f["id"]: f for f in json.loads((ws / out["path"]).read_text())["findings"]}
+        self.assertTrue(found["ST-ABBREV-ID-SP-AUTH-001-UTH003"].get("preexisting"))
+        self.assertFalse(found["ST-DECISION-UNAPPLIED-D-004"].get("preexisting"))
+        # 覆された決定は当てなくてよい。
+        res = ws / "resolutions.json"
+        res.write_text(json.dumps({"resolutions": [{"id": "RS-001", "about": {"open": "O-001"}, "ruling": "internal", "value": "v", "why": "w", "supersedes": "D-004"}]}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        again = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        self.assertNotIn("ST-DECISION-UNAPPLIED-D-004", [f["id"] for f in json.loads((ws / again["path"]).read_text())["findings"]])
+
+    def test_入口の無いrunは影響の範囲を求めず全ての指摘を数える(self):
+        out = _ok(self.ws, "doc", "--open-tbd", "")
+        self.assertNotIn("impact", out)
+        self.assertEqual(out["preexisting_findings"], 0)
+        self.assertFalse((self.ws / "checks/impact.json").exists())
+
     def test_書き換えてよい既存文書の写しはtraceを未検査のままmetaのtbdになりstrayに出ない(self):
         repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
         ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
@@ -1335,7 +1468,11 @@ class CarriedTbd(_Workspace):
         self._intake(ws)
         after = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
         no_evidence = lambda o: [f for f in json.loads((ws / o["path"]).read_text())["findings"] if "NO-EVIDENCE" in f["id"]]
-        self.assertEqual((no_evidence(after), after["blocking"]), ([], before["blocking"]), "写しを持つだけで全項目が根拠なしにならない")
+        self.assertEqual((no_evidence(after), after["blocking"] + after["preexisting_findings"]), ([], before["blocking"]), "写しを持つだけで全項目が根拠なしにならない")
+        self.assertEqual(after["preexisting_findings"], 1, "reset の後は何も変えていないので、項目の本文だけで決まる指摘は既存の指摘になる")
+        self.assertEqual(sorted(f["id"] for f in json.loads((ws / after["path"]).read_text())["findings"] if f["id"].startswith("ST-TBD-ASSERT-") and not f.get("preexisting")),
+                         ["ST-TBD-ASSERT-requirements/auth-TBD-RAUTH-001-PR-AUTH-002", "ST-TBD-ASSERT-requirements/auth-TBD-RAUTH-002-PR-AUTH-003"],
+                         "開いている TBD は prd-graph の事実に無いので、TBD に触れる断定は既存の指摘にしない")
         self.assertEqual(_ok(ws, "tree-digest")["stray"]["count"], 0)
 
     def test_写しの形が違えばresetは何も消さない(self):
