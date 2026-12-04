@@ -126,7 +126,7 @@ coverage-audit の層は `LAYER_MAP` で 3 つに写す（方針・要求 → �
 
 このリポジトリの Workflow の設計の型（`docs/design/skill-design-patterns.md`）から、次の点を変えている。
 
-- 運搬役を置かない。状態を書くのは CLI だけという点は守り、役が `claim`・`query`・`submit` で CLI を直接流す（内容を返り値と args で運ばない）。1 回の Workflow は、CLI が台帳に記録した次の波がある間、波を順に流す。役が返すのは CLI が記録した次の波の印（`next_wave` の id と行）か止まる印（`halt`）だけで、CLI が次の `claim` で台帳の記録に照らす（制御の印は内容でないので、運搬役にならない）。運搬役の失敗・写し違いの欠陥を作らないため（coverage-audit と同じ。設計は `docs/design/coverage-ledger-method.md` の「台帳と見たの記録」）。
+- 運搬役を置かない。状態を書くのは CLI だけという点は守り、役が `claim`・`query`・`submit` で CLI を直接流す（内容を返り値と args で運ばない）。1 回の Workflow は、CLI が台帳に記録した次の波がある間、波を順に流す。役が返すのは CLI が記録した次の波の印（`next_wave` の id と行）か止まる印（`halt`）だけで（`--call-boundary stage` では段の違う波を記録せず `halt` を返す）、CLI が次の `claim` で台帳の記録に照らす（制御の印は内容でないので、運搬役にならない）。運搬役の失敗・写し違いの欠陥を作らないため（coverage-audit と同じ。設計は `docs/design/coverage-ledger-method.md` の「台帳と見たの記録」）。
 - 書き込む役（テストの担当・実装の担当）と書き込ませない役（設計の役・振り返りの役・検査の役）を、1 回の Workflow の波に並べる（`docs/design/skill-design-patterns.md` の、波に並べてよい条件に従う。1 つの波には段を 1 つだけ置く）。Claude Code の native Workflow では、permission rules が全ての subagent に同じく効くので、run を分けても書き込みは止められないが、どの役の段の書き込みかの切り分けは波ごとの照合が代わる。Codex runner では run ごとの権限（read-only か workspace-write か）で書かない役の run の書き込みを止められるが、分けると段ごとに呼び出しが増えるので、事後の検出に頼る。どの波も起動の時点の hash で受け持ちの外の変更を照らし、段の付いた `write_outside` の出来事に残して、その単位を書く段で書き直させる。残る危険: 照らすのは事後で、書き込ませない役の Bash 経由の書き込みそのものは止められない（見ていないファイルの変更も検出しない）。
 - 状態の寿命を 1 run でなく、run をまたぐものにする（利用者の決定）。
 - 探索グラフは、作る作業の形ではなく振り返りに使う。作る作業は試すものの集合（単位）が方式設計で決まるので、設計と実装の段の並びは固定集合の反復型で、戻りは層への戻しだけ。
