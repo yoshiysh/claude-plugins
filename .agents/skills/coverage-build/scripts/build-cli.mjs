@@ -27,10 +27,10 @@ const CHECK_TIMEOUT_MS = 1800000
 class Busy extends Fail { constructor(msg, extra = {}) { super(msg, { ...extra, busy: true }) } }
 const MULTI = ['input', 'target', 'check', 'task', 'fact']
 const KNOWN = {
-  init: ['state', 'mode', 'repo', 'goal', 'request', 'decisions', 'criteria', 'constraints', 'input', 'target', 'check', 'roles', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases'],
+  init: ['state', 'mode', 'repo', 'goal', 'request', 'decisions', 'criteria', 'constraints', 'input', 'target', 'check', 'roles', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'call-boundary'],
   next: ['state'], ingest: ['state', 'call', 'result'], 'run-checks': ['state'], status: ['state'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'], query: ['state', 'call', 'worker', 'task', 'fact'], submit: ['state', 'call', 'worker'],
-  hint: ['state', 'text'], answer: ['state', 'id', 'text', 'file'], dismiss: ['state', 'id', 'text'], config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'audit-max-cycles', 'audit-max-agents-total'],
+  hint: ['state', 'text'], answer: ['state', 'id', 'text', 'file'], dismiss: ['state', 'id', 'text'], config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'audit-max-cycles', 'audit-max-agents-total', 'call-boundary'],
 }
 function parse(argv) {
   const o = { _: [] }
@@ -70,6 +70,16 @@ function auditPhasesOf(o) {
   if (!xs.length || bad.length) throw new Fail(`--audit-phases は ${AUDIT_PHASES.join('・')} をカンマで並べたもの（知らない段: ${bad.join(', ') || '空'}）`)
   return AUDIT_PHASES.filter((p) => xs.includes(p))
 }
+// 呼び出しの区切り方（--call-boundary）。none: 1 つの呼び出しが段をまたいで波をつなぐ。stage: 段（next の step。design・audit:design・tests・implement・retro など）
+// の違う波へは進まず、claim が halt を返す（同じ段の波はつなぐ）。呼ぶ側が段ごとに runner を選べるようにする。古い台帳（欄が無い）は none。
+const CALL_BOUNDARIES = ['none', 'stage']
+function callBoundaryOf(o) {
+  if (o['call-boundary'] === undefined) return null
+  if (!CALL_BOUNDARIES.includes(o['call-boundary'])) throw new Fail(`--call-boundary は ${CALL_BOUNDARIES.join('・')} のどれか: ${o['call-boundary']}`)
+  return o['call-boundary']
+}
+// 段の名前（next の出力の step と同じ形）。d は decide の決定、W は波（どちらも step と phase を持つ）。
+const stageOf = (x) => (x.step === 'audit' ? `audit:${x.phase}` : x.step)
 const ledgerPath = (dir) => path.join(dir, 'build.json')
 function load(dir) {
   if (!existsSync(ledgerPath(dir))) throw new Fail(`台帳が無い: ${ledgerPath(dir)}（init を先に流す）`)
@@ -384,6 +394,7 @@ function cmdInit(o) {
   })
   if (mode === 'review' && checks.length) throw new Fail('review は check を流さない（実装しないので）')
   const auditPhases = auditPhasesOf(o)
+  const callBoundary = callBoundaryOf(o) || 'none'
   const roles = { ...JSON.parse(read(path.join(HERE, 'roles.json'))), ...(o.roles ? JSON.parse(read(o.roles)) : {}) }
   const text = {
     goal: read(need(o, 'goal')).trim(), request: read(need(o, 'request')).trim(), decisions: o.decisions ? read(o.decisions).trim() : null,
@@ -395,12 +406,12 @@ function cmdInit(o) {
   if (g.problems.length || pp.length) throw new Fail('目標・基準・制約に、引用か path の照合を通らない項目がある（台帳は作っていない。直して init をやり直す）', { problems: [...g.problems, ...pp] })
   const L = newLedger({
     mode, repo, goal: text.goal, goalItems: g.goal, request: text.request, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints,
-    inputs, targets, checks, config: posInts(o, LIMIT_KEYS), roles, auditPhases,
+    inputs, targets, checks, config: posInts(o, LIMIT_KEYS), roles, auditPhases, callBoundary,
   })
   mkdirSync(dir, { recursive: true })
   save(dir, L)
   writeBuildLauncher(dir)
-  return { ok: true, state: dir, mode, audit_phases: L.audit_phases, hint: `ヒントは node ${path.join(HERE, 'build-cli.mjs')} hint --state ${dir} --text "..." で足せる（実行中も止まっている間も）` }
+  return { ok: true, state: dir, mode, audit_phases: L.audit_phases, call_boundary: L.call_boundary, hint: `ヒントは node ${path.join(HERE, 'build-cli.mjs')} hint --state ${dir} --text "..." で足せる（実行中も止まっている間も）` }
 }
 
 // ---------------- 呼び出し（next が開き、波を claim が進め、ingest が閉じる） ----------------
@@ -514,6 +525,7 @@ function nextWaveOf(L, dir, P, d) {
   for (let guard = 0; guard < 20; guard++) {
     if (d.stop) return halt(`台帳が止まる条件に当たった（${d.stop}: ${(d.reasons || []).join(' / ')}）。新しい波は起動しない。呼ぶ側は ingest の後の next で結果を受け取る`)
     if (d.step === 'checks') return halt('機械の検査（check）を流す段に来た。check は Workflow の外で流すので、新しい波は起動しない。呼ぶ側は ingest の後の next で checks を受け取り、run-checks を流してから次の呼び出しへ進む')
+    if ((L.call_boundary || 'none') === 'stage' && stageOf(d) !== stageOf(P)) return halt(`段の区切り（--call-boundary stage）: 次の波の段 ${stageOf(d)} は、この呼び出しの段 ${stageOf(P)} と違う。新しい波は起動しない。呼ぶ側は ingest の後の next で、その段の呼び出しを開く`)
     const lim = callLimit(L, P)
     if (lim) return halt(lim)
     const tags = { ...P.tags }
@@ -1020,7 +1032,7 @@ function cmdStatus(o) {
     mode: L.mode, cycle: L.cycle, stopped: L.stopped, pending: L.pending, goal_checked: L.goal.checked,
     units: unitList(L).map((u) => ({ id: u.id, kind: u.kind, title: u.title, designed: !!u.design_hash && !u.need_design, tests: u.kind === 'code' ? u.tests_for === u.design_hash : null, implemented: u.impl_for === u.design_hash, rounds: u.rounds })),
     audits: Object.fromEntries(PHASES.filter((p) => L.audits[p]).map((p) => [p, { cycle: L.audits[p].cycle, findings: L.audits[p].findings, not_seen: L.audits[p].not_seen, references: L.audits[p].references || [], metrics: L.audits[p].metrics || null }])),
-    audit_phases: L.audit_phases, skipped_audits: skippedAudits(L), audit_halt: L.audit_halt || null,
+    audit_phases: L.audit_phases, call_boundary: L.call_boundary || 'none', skipped_audits: skippedAudits(L), audit_halt: L.audit_halt || null,
     checks: L.checks_run, routes: L.routes, facts: L.facts.map((f) => ({ id: f.id, layer: f.layer, cause: f.cause, basis: f.basis })),
     human: L.human.map((h) => ({ ...h, answered: L.answers.some((a) => a.id === h.id) })), notes: L.notes,
     events_not_in_retro: dueEvents(L).map((e) => ({ id: e.id, stage: e.stage, kind: e.kind })), agents_by_role: roles, calls: L.calls,
@@ -1105,15 +1117,17 @@ function cmdConfig(o) {
   const config = posInts(o, LIMIT_KEYS)
   const auditConfig = posInts(o, AUDIT_LIMIT_KEYS)
   const phases = auditPhasesOf(o)
+  const boundary = callBoundaryOf(o)
   return withLock(dir, () => {
     const L = load(dir)
     Object.assign(L.config, config)
     if (phases) L.audit_phases = phases
+    if (boundary) L.call_boundary = boundary
     L.audit_config = { ...(L.audit_config || {}), ...auditConfig }
     // 検査の台帳が既にあれば今渡す（無ければ、init の後に ensureFrame が渡す）。
     if (Object.keys(auditConfig).length) applyAuditConfig(L, dir)
     save(dir, L)
-    return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, skipped_audits: skippedAudits(L) }
+    return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, call_boundary: L.call_boundary || 'none', skipped_audits: skippedAudits(L) }
   })
 }
 

@@ -88,10 +88,10 @@ CLI は `node [SKILL_DIR]/scripts/build-cli.mjs`（以下 `CLI`）。出力は J
    ```bash
    CLI init --state <stateDir> --mode create|update|review --repo <作業ツリーの絶対パス> --goal goal.md --request request.md \
      [--decisions decisions.md] [--criteria criteria.md] [--constraints constraints.md] [--input <file> ...] [--target <file> ...] [--check '<argv JSON>' ...] \
-     [--roles roles.json] [--max-cycles N] [--max-agents-total N] [--max-unit-rounds N] [--audit-phases baseline,design,impl]
+     [--roles roles.json] [--max-cycles N] [--max-agents-total N] [--max-unit-rounds N] [--audit-phases baseline,design,impl] [--call-boundary none|stage]
    ```
 
-   数の引数は正の整数だけを受け付け、省いた値は `scripts/build-core.mjs` の `DEFAULT_CONFIG`。`--audit-phases` は検査を挟む段（baseline・design・impl をカンマで並べる。既定は全て）で、外した段は status と停止の報告の `skipped_audits` に段ごとの理由つきで出る（実行の途中でも `CLI config --audit-phases ...` で変えられる）。読めないファイル、引用の照合を通らない項目、`--repo` に実在するのに `--target` にも `--input` にも無いファイルの path を本文に書いた項目（`problems`）があれば、台帳を作らずに拒否する。出力の `hint` の文を利用者に示す（ヒントは run の途中でも `CLI hint --state <stateDir> --text "..."` で足せ、次の波の役の query に入る）。
+   数の引数は正の整数だけを受け付け、省いた値は `scripts/build-core.mjs` の `DEFAULT_CONFIG`。`--audit-phases` は検査を挟む段（baseline・design・impl をカンマで並べる。既定は全て）で、外した段は status と停止の報告の `skipped_audits` に段ごとの理由つきで出る（実行の途中でも `CLI config --audit-phases ...` で変えられる）。`--call-boundary` は 1 回の呼び出しの区切り方で、既定の `none` は段をまたいで波をつなぐ。`stage` にすると、呼び出しは段（`next` の出力の `step`。`design`・`audit:design`・`tests`・`implement`・`retro` など）の違う波へ進まず、最後の `claim` が `halt` を返す。次の `next` がその段の呼び出しを開くので、呼ぶ側は段ごとに Workflow の runner を選べる（例: 作る段と検査の段で別のモデルの提供元）。同じ段の波はつなぐ。`--mode` とは別の設定で、`CLI config --call-boundary ...` で途中でも変えられる。読めないファイル、引用の照合を通らない項目、`--repo` に実在するのに `--target` にも `--input` にも無いファイルの path を本文に書いた項目（`problems`）があれば、台帳を作らずに拒否する。出力の `hint` の文を利用者に示す（ヒントは run の途中でも `CLI hint --state <stateDir> --text "..."` で足せ、次の波の役の query に入る）。
 2. `CLI next --state <stateDir>` を流し、出力に従う。
 
    | 出力 | 司令塔の処理 |

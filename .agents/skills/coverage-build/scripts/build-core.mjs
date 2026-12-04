@@ -39,13 +39,13 @@ export const readGoalFiles = C.readGoalFiles
 export const goalIds = (L) => [...L.goal.items, ...L.criteria, ...L.constraints].map((c) => c.id)
 export const goalSources = (L) => C.citeSources({ request: L.request, ...(L.decisions != null ? { decisions: L.decisions } : {}) })
 
-export function newLedger({ mode, repo, goal, goalItems, request, decisions, criteria, constraints, inputs, targets, checks, config, roles, auditPhases = null }) {
+export function newLedger({ mode, repo, goal, goalItems, request, decisions, criteria, constraints, inputs, targets, checks, config, roles, auditPhases = null, callBoundary = 'none' }) {
   return {
     version: 1, rev: 0, mode, repo, cycle: 1, goal: { text: goal, items: goalItems, checked: false, problems: [] }, request, decisions, criteria, constraints, inputs, targets, checks,
     config: { ...DEFAULT_CONFIG, ...config }, roles, arch: null, need_arch: mode !== 'review', arch_rounds: 0, arch_causes: [], units: {}, audits: {}, baseline: null,
     checks_run: null, events: [], facts: [], intents: [], retro: { rounds: 0, dry: 0, due: false, open: null }, human: [], answers: [], notes: [], routes: [], pending_redo: null,
     attempts: {}, env_attempts: {}, fail_streak: 0, agents: [], calls: [], call_seq: 0, hints_read: [], pending: null, stopped: null, audit_frame: null, audit_events_seen: [], audit_groups: {},
-    wave_seq: 0, audit_phases: auditPhases || [...AUDIT_PHASES], audit_halt: null,
+    wave_seq: 0, audit_phases: auditPhases || [...AUDIT_PHASES], audit_halt: null, call_boundary: callBoundary,
   }
 }
 
