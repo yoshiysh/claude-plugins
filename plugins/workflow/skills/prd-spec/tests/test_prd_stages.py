@@ -6023,6 +6023,27 @@ class BoundaryKind(unittest.TestCase):
         strip = lambda ls: [l for l in ls if not l.startswith("flow-check")]
         self.assertEqual([l for r in runs for l in strip(r["labels"])], strip(full["labels"]))
 
+    def test_kindで段8が収束せずに輪を出るとcheckのrunでresolver_finalだけが監査の外の役として走る(self):
+        last = MAX_AUDIT_PASSES + 1
+        spec = {"findings": new_item_each_round(last)}
+        a, runs = args(boundary="kind"), []
+        for _ in range(4 * last):
+            r = run({"args": a, **spec, "world": self.world})
+            runs.append(r)
+            if r["result"]["status"] != "continue":
+                break
+            a = r["result"]["next_args"]
+        res = runs[-1]["result"]
+        self.assertEqual((res["status"], res["stop_reason"]), ("blocked", "pass_limit"), res.get("reason"))
+        self.assertEqual(runs[-2]["result"]["next_kind"], "check", "輪を出るのは段 8（check）の run")
+        kinds = ["make"] + [x["result"]["next_kind"] for x in runs[:-1]]
+        for kind, r in zip(kinds, runs):
+            if kind != "check":
+                continue
+            others = [l for l in r["labels"] if not l.startswith(("flow-check",) + self.CHECK_ROLES)]
+            # 監査の外の役は、輪を出る最後の check の run の resolver:final だけ（STAGE_KIND の注記の割り切り）。
+            self.assertEqual(others, ["resolver:final"] if r is runs[-1] else [], (kind, r["labels"]))
+
     def test_boundaryの値はnoneかkindだけで既定はnone(self):
         self.assertEqual(value("BOUNDARIES"), ["none", "kind"])
         self.assertIn("args.boundary は none / kind のどれかです", run({"args": args(boundary="stage")})["error"] or "")

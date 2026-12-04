@@ -670,8 +670,11 @@ const STOP_REASONS = ['pass_limit', 'no_progress', 'budget', 'upstream_gap']
 // BOUNDARIES: args.boundary の値。none は段をまたいで 1 回の run で進める。kind は、次の段の種類（STAGE_KIND）が今の run で最後に流した段の種類と
 // 違えば、その段を始めずに status continue で返す（next_args はその段から始める）。呼ぶ側が作る段と確かめる段で別の runner を選べるようにする。
 const BOUNDARIES = ['none', 'kind']
-// STAGE_KIND: 段の種類。check は監査の役（implementer・grounding・crossDoc）だけを起動する段、make はそれ以外の役を起動する段。段 9 は役を起動しないので種類を持たない。
-// 裁定の独立した検証（verifier）は、裁定と同じ段の中で差し戻しを 1 回挟んで回るので、段の境界では分けない（make の段に入る）。
+// STAGE_KIND: 段の種類。check は監査の役（implementer・grounding・crossDoc）を起動する段、make はそれ以外の役を起動する段。段 9 は役を起動しないので種類を持たない。
+// 区切りは段の境界だけで、段の中の起動は分けない。そのため次は種類と違う run で走る（next_args で続けられる段の境界が無いので、割り切っている）:
+// - make の段の中の裁定の独立した検証（verifier）。裁定と同じ段の中で差し戻しを 1 回挟んで回る。
+// - check の段 8 が輪を出るとき（pass_limit・no_progress）の finalHold の resolver（resolver:final）。この run は next_args の無い blocked で終わる。
+// - check の段から始めた run の入口の照合（enterFromDisk → verifyLeft）が、不合格の要素を直す resolver・flow-framer を起動するとき（所有表の外の書き込みがあったときだけ）。
 const STAGE_KIND = { 1: 'make', 2: 'make', 3: 'make', '3a': 'make', '3b': 'make', 4: 'make', 5: 'check', 6: 'make', "3a'": 'make', 7: 'make', 8: 'check', 9: null }
 
 // SKIP_FACTS: 返り値の skipped の fact の閉集合（references/workflow-io.md §3。tests が照合する）。skipped は制御の流れの記録なので、

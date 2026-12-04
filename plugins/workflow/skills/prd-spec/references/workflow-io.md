@@ -17,7 +17,7 @@
 | `from` | 始める段（省略時 `1`）。`1` / `2` / `3` / `3a` / `3b` / `4` / `5` / `6` / `3a'` / `7` / `8` / `9` |
 | `state` | `from` が `1` 以外のとき要る。前の run の `next_args` ごと渡す（§3） |
 | `role_opts` | 任意。役割ごとの `{ model, effort }` の上書き（§2） |
-| `boundary` | 任意。`none`（既定。段をまたいで 1 回の run で進める）か `kind`。`kind` では、次の段の種類（`prd-spec.js` の `STAGE_KIND`。監査の段 5・8 は `check`、役を起動するほかの段は `make`、段 9 は種類なし）がその run で最後に流した段の種類と違えば、その段を始めずに `continue` で返す。呼ぶ側は `next_args` を別の runner（別のモデルの提供元など）で起動できる。裁定の検証（verifier）は裁定と同じ段の中で回るので `make` の段に入る。`next_args` に載り、`state_hash` には数えない |
+| `boundary` | 任意。`none`（既定。段をまたいで 1 回の run で進める）か `kind`。`kind` では、次の段の種類（`prd-spec.js` の `STAGE_KIND`。監査の段 5・8 は `check`、役を起動するほかの段は `make`、段 9 は種類なし）がその run で最後に流した段の種類と違えば、その段を始めずに `continue` で返す。呼ぶ側は `next_args` を別の runner（別のモデルの提供元など）で起動できる。区切るのは段の境界だけなので、段の中の起動は種類と違う run で走る（裁定の検証 verifier は `make` の run で、段 8 が収束せずに輪を出るときの `resolver:final` と、check の段から始めた run の入口で不合格の要素を直す resolver・flow-framer は `check` の run で走る。後の 2 つは `prd-spec.js` の `STAGE_KIND` の注記）。`next_args` に載り、`state_hash` には数えない |
 | `gates_answered` | 任意。`{ <ゲート（`g1`〜`g<MAX_GATES>`）>: [<そのゲートの needs_answers の question_ids>] }`。形が違えば agent を起動する前に止まる。いつ何を足すかは SKILL.md「## 中継」の「呼び直し」が正。ゲートを越える条件は prd-spec.js の `needsAnswers`。`next_args` には載らず、`state_hash` にも数えない |
 
 args は JSON の値（オブジェクト）で渡す。JSON を文字列にした args を受けると、run は agent を起動する前に止まる（呼び出し側の誤りを黙って救わない）。
