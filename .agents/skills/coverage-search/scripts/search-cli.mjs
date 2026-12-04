@@ -226,7 +226,7 @@ function latestRun(keyDir) {
 function readPriorMap(dir) {
   const mp = path.join(dir, MAP_NAME)
   const { map, problem } = readMap(mp)
-  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${mp}（置き場の古い run を消すか、別の --store で始める）`] })
+  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${mp}（この最新の run を ${path.dirname(dir)} の外へ退けるか、別の --store で始める）`] })
   return map
 }
 const DECIDED = (e) => e.status === 'verified' || (e.status === 'rejected' && e.evidence && (e.evidence.kind === 'deterministic' || e.evidence.kind === 'verifier'))
