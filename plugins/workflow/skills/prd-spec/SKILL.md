@@ -41,7 +41,7 @@ workspace を用意し、保存することだけである。** 決定・問い�
 
 ## 流れ
 
-`/workflow:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数 `MAX_GATES` の内で開く）だけである。問いが 0 件なら 1 回で終わる。
+`/workflow:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数 `MAX_GATES` の内で開く）だけである。問いが 0 件なら 1 回で終わる。ただし args の `boundary` を `kind` にすると、作る段と監査の段の境界でも `continue` で返る（`references/workflow-io.md` §1）。
 
 | 段 | 何をするか |
 |---|---|
@@ -121,7 +121,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
   要求文書の改訂（`entry: existing`）を先に走らせてから仕様書を起こし直すことを伝える。
   ここで答えをもらって仕様書の run に渡すと、要求文書に無い判断が仕様書にだけ入る。
 - **Workflow が例外で終わった、または `reason` が「script の不変条件に反しました」**: `references/workflow-io.md` §5 に従う。
-- **`continue`**（args の `boundary` が `kind` のときだけ）: 段の種類が変わる境界で run が返った。`next_kind`（`make` | `check`）の段を、返った `next_args` を変えずに同じ名前で起動する（runner は呼ぶ側が種類ごとに選んでよい）。`gates_answered` は足さない。
+- **`continue`**（args の `boundary` が `kind` のときだけ）: 段の種類が変わる境界で run が返った。`next_kind`（`make` | `check`）の段を、下の「呼び直し」のとおりに `next_args` で呼び直す（runner は呼ぶ側が種類ごとに選んでよい。段の中で種類と違う役が走る例外は `references/workflow-io.md` §1 の `boundary`）。
 - **`done`**: 下の「保存」へ進む。
 
 **呼び直し**（resume と `next_args` の使い分けは、ここにだけ書く）:
@@ -140,7 +140,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
   agent のプロンプトか opts が変わり、そこから後が live で走る（`skillDir` はすべてのプロンプトに入るので、段 1 の入口の reset から走り直し、
   書いた回答ごと W を S0 の直後に戻す）。W を手で変えてもプロンプトは変わらないが、保存された結果が今の W と合わなくなり、
   script はそれに気づかない。変えたときは `next_args` で呼び直す。
-- **`next_args` で呼び直すのは次のときだけ**: `resumable` が false（失敗した agent が無い blocked と、回答のファイルの検査に落ちた
+- **`next_args` で呼び直すのは次のときだけ**: `resumable` が false（`continue` と、失敗した agent が無い blocked と、回答のファイルの検査に落ちた
   needs_answers。resume すると保存された結果が同じ理由で同じ所に戻る）、resume が起動の前に拒まれた（別のセッションの `runId`・
   plugin の更新の後・Workflow ツールのエラー）、上の理由で args か W を変えた。`next_args` は変えずに渡す（どの段から始めるかは `next_args.from` が決め、状態は W と `next_args.state` に
   ある。`references/workflow-io.md` §3）。`next_args` で起動する（resume しない）ときは `gates_answered` を足さない（回答は answers にあり、`from` がゲートの後の段から始める）。
