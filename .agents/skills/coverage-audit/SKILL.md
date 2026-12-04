@@ -45,12 +45,13 @@ description: >
 |---|---|
 | request.md | 依頼文（利用者の言葉のまま） |
 | decisions.md（任意） | 利用者が会話で決めたこと。利用者の言葉のまま 1 行 1 件で `- ...` |
+| spec.md（任意。`--spec`） | 監査済みの仕様の本文（例: 仕様の監査を通った仕様書）。目標・基準・制約の引用元にでき、目標の照合で成果の出どころになる。決定の記録は利用者の言葉のままにするので、仕様はこちらで渡す |
 | goal.md | 検査の目標（何が満たされているかを確かめるのか）。1 行 1 件で `- G1: ...` |
 | criteria.md（任意） | 受け入れ基準（対象が満たすべきこと。照らす仕様・規準もここに書く）。1 行 1 件で `- AC1: ...` |
 | constraints.md（任意） | 制約（検査の進め方で守ること）。1 行 1 件で `- D1: ...` |
 | lenses.json（任意） | 利用者が決めた観点 `[{id, name, procedure}]`。procedure は「何を列挙し、何と照らすか」の手続き。全ての単位に渡す観点は、この観点、仕組みの標準の観点（`scripts/ledger-core.mjs` の `STANDARD_LENSES`。観点を絞らない通読を含む）、計画役の提案を合わせたものになる。呼ぶ側の観点だけでは呼ぶ側の死角を共有するため |
 
-goal.md・criteria.md・constraints.md の各行の末尾に、request.md か decisions.md からの逐語の引用を `〔request: …〕` か `〔decisions: …〕` で 1 つ以上付ける。引用は 12 字以上にする（decisions.md の 1 行の全体、または request.md の空でない 1 行の全体〔前後の空白を除く〕を引くときは短くてよい）。引用の中に `〔` `〕` は書けない。`- ` で始まらない行（見出しと空行を除く）、引用の無い項目、引用元に逐語で無い引用は init が拒否する。指示語は固有名に置き換える。
+goal.md・criteria.md・constraints.md の各行の末尾に、request.md・decisions.md・spec.md（`--spec` を渡したときだけ）からの逐語の引用を `〔request: …〕`・`〔decisions: …〕`・`〔spec: …〕` で 1 つ以上付ける。引用は 12 字以上にする（decisions.md の 1 行の全体、または request.md・spec.md の空でない 1 行の全体〔前後の空白を除く。spec.md の `- ` で始まる行は `- ` と行頭の ID を除いた本文も 1 行の全体〕を引くときは短くてよい）。引用の中に `〔` `〕` は書けない。`- ` で始まらない行（見出しと空行を除く）、引用の無い項目、引用元に逐語で無い引用、`--spec` を渡していないのに `〔spec: …〕` を引く項目は init が拒否する。指示語は固有名に置き換える。
 
 | ファイル | 例（1 行が 1 件） |
 |---|---|
@@ -66,7 +67,7 @@ goal.md・criteria.md・constraints.md の各行の末尾に、request.md か de
 coverage-build から呼ばれたときは、coverage-build の CLI が同じ process でこの台帳の init・reframe を流す（`scripts/ledger-cli.mjs` の関数を import する）。台帳は coverage-build の段（`--phase`）をまたいで 1 つに固定する。
 - `--goal-checked coverage-build` は、coverage-build が目標を照合済みである印。この印があると init は引用を照らさず、計画役も目標の照合をしない（目標のファイルの先頭の、検査の段を述べる文も受け付ける）。利用者が単独で呼ぶときは付けない。
 - 印のある台帳は振り返りを作らない。出来事は `status` の `events` で返し、coverage-build の探索グラフが受ける（振り返りを 1 か所に寄せるため）。束ねは全体の段の意図なので残る。
-- 段が変わると `reframe` で目標の冒頭の文・目標・基準・制約・依頼文・決定の記録・観点・対象と段を差し替える（下の「手順」）。
+- 段が変わると `reframe` で目標の冒頭の文・目標・基準・制約・依頼文・決定の記録・仕様・観点・対象と段を差し替える（下の「手順」）。
 
 ## 手順
 
@@ -76,7 +77,7 @@ CLI は `node [SKILL_DIR]/scripts/ledger-cli.mjs`（以下 `CLI`）。出力は 
 
    ```bash
    CLI init --state <stateDir> --goal goal.md --request request.md \
-     --target <file> [--target <file> ...] [--decisions decisions.md] [--criteria criteria.md] [--constraints constraints.md] [--lenses lenses.json] \
+     --target <file> [--target <file> ...] [--decisions decisions.md] [--spec spec.md] [--criteria criteria.md] [--constraints constraints.md] [--lenses lenses.json] \
      [--context <file> ...] [--repo <dir>] [--max-cycles N] [--max-agents-total N] [--roles roles.json] [--seeds seeds.json] [--link <正規表現>]
    ```
 
@@ -85,12 +86,12 @@ CLI は `node [SKILL_DIR]/scripts/ledger-cli.mjs`（以下 `CLI`）。出力は 
    印（`--goal-checked coverage-build`）と段のある台帳は、段が変わったら init をやり直さずに `reframe` で差し替える。
 
    ```bash
-   CLI reframe --state <stateDir> --goal goal.md --request request.md [--decisions decisions.md] [--criteria criteria.md] [--constraints constraints.md] \
+   CLI reframe --state <stateDir> --goal goal.md --request request.md [--decisions decisions.md] [--spec spec.md] [--criteria criteria.md] [--constraints constraints.md] \
      [--lenses lenses.json] --target <file> [--target <file> ...] [--context <file> ...] [--repo <dir>] --phase <段> [--link <正規表現>]
    ```
 
    reframe は印を残して枠を差し替える。`--context` は渡したものに差し替わる（渡さなければ参照は無くなる）。`--lenses` を渡せば利用者の観点を差し替え、渡さなければ今の利用者の観点を保つ。`--link` も枠の一部で、渡さなければ null に戻る。
-   - 同じ段で、手続き（利用者の観点・目標・基準・制約・決定の記録・link）が前と同じなら、出力は `kept: true` になる。全てを読み直しにせず、次の `next` が内容の変わった単位だけを読み直す（止まった後なら新しい回を始める）。
+   - 同じ段で、手続き（利用者の観点・目標・基準・制約・決定の記録・仕様・link）が前と同じなら、出力は `kept: true` になる。全てを読み直しにせず、次の `next` が内容の変わった単位だけを読み直す（止まった後なら新しい回を始める）。
    - それ以外は、出ていく段の `status` の節（指摘・束ね・出来事）を `phase_records` に写してから、計画・回答・試行を捨て、全ての単位を読み直しにする（中身が同じでも読み直す）。
 
    起動数の上限は段の始まり（init か、`kept` でない reframe）から、周の上限は今の回の始まりから数える。印の無い台帳・`--phase` の無い reframe・照合を通らない項目・読めない対象は、台帳を変えずに拒否する。
@@ -159,7 +160,7 @@ args は `{state, callId, wave}` だけで、`wave` は最初の波 `{id, rows}`
 | stop | 返すもの | 続け方 |
 |---|---|---|
 | complete | 確かめた指摘（結ぶ目標か基準・原因の層・path・引用つき）、参考、見られなかった単位（`skip`）とその理由、全文レビューの読まなかった単位（`full_review.unread`。`skip` と別）と失敗の理由、判定できなかった意図（`undecided`）とその理由、盲点が相関しうることの開示 | 対象が変わったら同じ台帳で `next`（変わった単位だけ読み直し、関係する意図を開き直し、新しい周で束ねと、単独のときは振り返りを通す） |
-| needs_input | `reasons` と、決めること（`questions`・`upper`・`upper_groups`・`unverifiable`・`stuck`・`plan_defects`・`target_gaps`・`goal_gaps`）を判断材料つきで。`plan_defects` で止まった `reasons` は、2 巡で終わらなかったこと（目標の書き方か観点の作り方を疑う）と、残った欠陥と検証の答えの引用を挙げる。`target_gaps` は `{id: P<n>, goal_id, reason}`（受け持てる単位が対象に無い目標の部分）。`goal_gaps` は、どの項目にも受け止められていない成果とその引用（その回の計画は使われていない）。`upper_groups` の根本原因・層は `status` の `groups` で分かる | 利用者の回答を `CLI answer --state <stateDir> --id <id> --text "..."` で足して `next`。`upper_groups` は群の id（`G<周>-<id>`）、`upper`・`unverifiable` は指摘の id、`stuck` は `attempts:<キー>`（キーは `plan`・`unit_verify`）。`plan_defects`・`target_gaps` は各件の id（`P<n>`。今の欠陥だけを指せ、台帳に無い id は拒否する）に、直し方や受け入れ方を答える。質問と `P<n>` への回答は利用者の言葉として決定の記録に足し、その行を引用する制約になり、計画の段をもう 1 巡だけ回す（欠陥が残れば、また止まる。答えずに上限だけを変えても回らない）。対象に無いものを目標が求めているなら、目標を直すか対象・参照を足す。目標・受け入れ基準・制約・決定の記録を直すときは `--id goal`・`criteria`・`constraints`・`decisions` と `--file <直したファイル>`（中身を置き換え、引用を照らし直し、`plan` の試行を戻して目標の照合からやり直す。照合を通らなければ台帳を変えずに拒否する。coverage-build から渡された台帳では拒否する。coverage-build の台帳で直すと、coverage-build の CLI が次に検査の段の波を作るときに reframe で差し替える） |
+| needs_input | `reasons` と、決めること（`questions`・`upper`・`upper_groups`・`unverifiable`・`stuck`・`plan_defects`・`target_gaps`・`goal_gaps`）を判断材料つきで。`plan_defects` で止まった `reasons` は、2 巡で終わらなかったこと（目標の書き方か観点の作り方を疑う）と、残った欠陥と検証の答えの引用を挙げる。`target_gaps` は `{id: P<n>, goal_id, reason}`（受け持てる単位が対象に無い目標の部分）。`goal_gaps` は、どの項目にも受け止められていない成果とその引用（その回の計画は使われていない）。`upper_groups` の根本原因・層は `status` の `groups` で分かる | 利用者の回答を `CLI answer --state <stateDir> --id <id> --text "..."` で足して `next`。`upper_groups` は群の id（`G<周>-<id>`）、`upper`・`unverifiable` は指摘の id、`stuck` は `attempts:<キー>`（キーは `plan`・`unit_verify`）。`plan_defects`・`target_gaps` は各件の id（`P<n>`。今の欠陥だけを指せ、台帳に無い id は拒否する）に、直し方や受け入れ方を答える。質問と `P<n>` への回答は利用者の言葉として決定の記録に足し、その行を引用する制約になり、計画の段をもう 1 巡だけ回す（欠陥が残れば、また止まる。答えずに上限だけを変えても回らない）。対象に無いものを目標が求めているなら、目標を直すか対象・参照を足す。目標・受け入れ基準・制約・決定の記録・仕様を直すときは `--id goal`・`criteria`・`constraints`・`decisions`・`spec` と `--file <直したファイル>`（中身を置き換え、引用を照らし直し、`plan` の試行を戻して目標の照合からやり直す。照合を通らなければ台帳を変えずに拒否する。coverage-build から渡された台帳では拒否する。coverage-build の台帳で直すと、coverage-build の CLI が次に検査の段の波を作るときに reframe で差し替える） |
 | limit | どの上限か（起動数か、今の回の始まりから数えた周）、ここまでの結果と開いたままの意図 | 利用者が上限を変えるなら `CLI config --state <stateDir> --max-cycles N` か `--max-agents-total N` の後で `next` |
 | blocked | `cause`（input・target・failure）と理由。failure には、役が 1 件も提出しない・claim しない呼び出しが続いたもの（役が Bash で CLI を流せない・`stateDir` に書けないなど）を含む。役が返らなかった呼び出しでも、受理か提出があれば環境の失敗に数えない（1 体の時間の上限に当たった残りは次の呼び出しが取る） | 原因を直して `next`（環境の失敗で増えた試行は戻る） |
 

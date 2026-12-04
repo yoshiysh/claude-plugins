@@ -62,6 +62,7 @@ review は直さず、出来事ごとに戻す先の層を報告して終わる�
 |---|---|
 | request.md | 依頼文（利用者の言葉のまま） |
 | decisions.md（任意） | 利用者が会話で決めたこと。利用者の言葉のまま 1 行 1 件で `- ...` |
+| spec.md（任意。`--spec`） | 監査済みの仕様の本文（例: 仕様の監査を通った仕様書）。目標・基準・制約の引用元にでき、目標の照合で成果の出どころになる。決定の記録は利用者の言葉のままにするので、仕様はこちらで渡す |
 | goal.md | 目標。1 行 1 件で `- G1: ...` |
 | criteria.md（任意） | 受け入れ基準。1 行 1 件で `- AC1: ...` |
 | constraints.md（任意） | 制約。1 行 1 件で `- D1: ...` |
@@ -69,7 +70,7 @@ review は直さず、出来事ごとに戻す先の層を報告して終わる�
 | `--target`（update・review。複数可） | 既にある対象のファイル |
 | `--check`（任意・複数可） | 実装の後に流す check の argv の JSON 配列（例 `'["node","--test","x.test.mjs"]'`）。shell を通さず、cwd は `--repo` |
 
-goal.md・criteria.md・constraints.md の各行の末尾に、request.md か decisions.md からの逐語の引用を `〔request: …〕` か `〔decisions: …〕` で 1 つ以上付ける。引用は 12 字以上にする（decisions.md の 1 行の全体、または request.md の空でない 1 行の全体〔前後の空白を除く〕を引くときは短くてよい）。引用の中に `〔` `〕` は書けない。`- ` で始まらない行（見出しと空行を除く）、引用の無い項目、引用元に逐語で無い引用は init が拒否する。指示語は固有名に置き換える。
+goal.md・criteria.md・constraints.md の各行の末尾に、request.md・decisions.md・spec.md（`--spec` を渡したときだけ）からの逐語の引用を `〔request: …〕`・`〔decisions: …〕`・`〔spec: …〕` で 1 つ以上付ける。引用は 12 字以上にする（decisions.md の 1 行の全体、または request.md・spec.md の空でない 1 行の全体〔前後の空白を除く。spec.md の `- ` で始まる行は `- ` と行頭の ID を除いた本文も 1 行の全体〕を引くときは短くてよい）。引用の中に `〔` `〕` は書けない。`- ` で始まらない行（見出しと空行を除く）、引用の無い項目、引用元に逐語で無い引用、`--spec` を渡していないのに `〔spec: …〕` を引く項目は init が拒否する。指示語は固有名に置き換える。
 
 | ファイル | 例（1 行が 1 件） |
 |---|---|
@@ -87,7 +88,7 @@ CLI は `node [SKILL_DIR]/scripts/build-cli.mjs`（以下 `CLI`）。出力は J
 
    ```bash
    CLI init --state <stateDir> --mode create|update|review --repo <作業ツリーの絶対パス> --goal goal.md --request request.md \
-     [--decisions decisions.md] [--criteria criteria.md] [--constraints constraints.md] [--input <file> ...] [--target <file> ...] [--check '<argv JSON>' ...] \
+     [--decisions decisions.md] [--spec spec.md] [--criteria criteria.md] [--constraints constraints.md] [--input <file> ...] [--target <file> ...] [--check '<argv JSON>' ...] \
      [--roles roles.json] [--max-cycles N] [--max-agents-total N] [--max-unit-rounds N] [--audit-phases baseline,design,impl]
    ```
 
@@ -148,7 +149,7 @@ args は `{state, callId, wave}` だけで（`wave` は最初の波 `{id, rows}`
 | stop | 返すもの | 続け方 |
 |---|---|---|
 | complete | create・update: 単位ごとの成果物の path、レビューで見ていない単位（`audits.*.not_seen`）、外した検査の段（`skipped_audits`）、check の結果、進め方の気づき（`notes`）。review: 出来事ごとに戻す先の層（`routes`）。盲点が相関しうること（どの役も Anthropic のモデル） | 対象が変わったら同じ台帳で `next`（変わったものだけを見直す） |
-| needs_input | `reasons` と、決めること（`human`・`questions`・`stuck`・`goal_gaps`、検査が止まったときは `audit`）を判断材料つきで。`goal_gaps` は、どの項目にも受け止められていない成果とその引用 | 利用者の判断を `CLI answer --state <stateDir> --id <id> --text "..."`（回答を利用者の言葉として決定の記録に足し、その行を引用する制約にして、方式設計からやり直す）か `CLI dismiss ...`（直さない判断を記録するだけ）で足して `next`。`audit.ids` の id（検査の計画の欠陥 `P<n>`・質問・`attempts:<キー>`）への `answer` は CLI が検査の台帳に渡す。目標・受け入れ基準・制約・決定の記録を直すときは `--id goal`・`criteria`・`constraints`・`decisions` と `--file <直したファイル>`（中身を置き換え、引用と path を照らし直し、目標の照合からやり直す。照合を通らなければ台帳を変えずに拒否する）。`stuck` は `--id attempts:<キー>`、やり直しの上限は `human` に出る `--id rounds:<単位>#<周>`（超えた回ごとに別の id）。周の上限は `human` に出る `--id cycles#<周>`（`text` が待っているやり直し。answer・dismiss の扱いは references/ledger.md の「止める条件」） |
+| needs_input | `reasons` と、決めること（`human`・`questions`・`stuck`・`goal_gaps`、検査が止まったときは `audit`）を判断材料つきで。`goal_gaps` は、どの項目にも受け止められていない成果とその引用 | 利用者の判断を `CLI answer --state <stateDir> --id <id> --text "..."`（回答を利用者の言葉として決定の記録に足し、その行を引用する制約にして、方式設計からやり直す）か `CLI dismiss ...`（直さない判断を記録するだけ）で足して `next`。`audit.ids` の id（検査の計画の欠陥 `P<n>`・質問・`attempts:<キー>`）への `answer` は CLI が検査の台帳に渡す。目標・受け入れ基準・制約・決定の記録・仕様を直すときは `--id goal`・`criteria`・`constraints`・`decisions`・`spec` と `--file <直したファイル>`（中身を置き換え、引用と path を照らし直し、目標の照合からやり直す。照合を通らなければ台帳を変えずに拒否する）。`stuck` は `--id attempts:<キー>`、やり直しの上限は `human` に出る `--id rounds:<単位>#<周>`（超えた回ごとに別の id）。周の上限は `human` に出る `--id cycles#<周>`（`text` が待っているやり直し。answer・dismiss の扱いは references/ledger.md の「止める条件」） |
 | limit | 起動数の上限（`max_agents_total` は build の役と検査の役の起動を合わせた、1 回の run の費用の上限）、ここまでの結果（周の上限は needs_input の `cycles#<周>`）。検査の上限なら `audit`（`audit.then` に続け方） | 利用者が上限を変えるなら `CLI config --state <stateDir> --max-agents-total N`（か `--max-cycles`・`--max-unit-rounds`。周の上限を上げても、保留したやり直しは `cycles#<周>` に答えるまで当たらない）の後で `next`。検査の上限は `CLI config --state <stateDir> --audit-max-agents-total N`（周は `--audit-max-cycles N`）で上げ、`next` は検査の台帳から止まった理由を読み直す |
 | blocked | `cause`（input・failure・audit）と理由。audit は検査が blocked で止まったときで、`audit` に検査の理由と status の path | 原因を直して `next` |
 

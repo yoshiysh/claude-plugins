@@ -19,8 +19,8 @@ const WORKFLOW = WORKFLOW_SOURCE
 export class Fail extends Error { constructor(msg, extra = {}) { super(msg); this.extra = extra } }
 const MULTI = ['target', 'context', 'fact', 'task']
 const KNOWN = {
-  init: ['state', 'goal', 'request', 'decisions', 'criteria', 'goal-checked', 'target', 'context', 'repo', 'constraints', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link'],
-  reframe: ['state', 'goal', 'request', 'decisions', 'criteria', 'constraints', 'target', 'context', 'repo', 'phase', 'link', 'lenses'],
+  init: ['state', 'goal', 'request', 'decisions', 'spec', 'criteria', 'goal-checked', 'target', 'context', 'repo', 'constraints', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link'],
+  reframe: ['state', 'goal', 'request', 'decisions', 'spec', 'criteria', 'constraints', 'target', 'context', 'repo', 'phase', 'link', 'lenses'],
   next: ['state'], ingest: ['state', 'call', 'result'], status: ['state'], hint: ['state', 'text'], answer: ['state', 'id', 'text', 'file'], config: ['state', 'max-cycles', 'max-agents-total', 'workers'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'], submit: ['state', 'call', 'worker'], query: ['state', 'call', 'worker', 'task', 'fact'],
 }
@@ -215,10 +215,10 @@ function linkOf(o) {
   try { new RegExp(o.link, 'g') } catch (e) { throw new Fail(`--link が正規表現として作れない: ${o.link}（${e.message}）`) }
   return o.link
 }
-// 目標の冒頭の文・依頼文・決定の記録・基準・制約のファイルを読む（init と reframe で同じ形）。
+// 目標の冒頭の文・依頼文・決定の記録・監査済みの仕様・基準・制約のファイルを読む（init と reframe で同じ形）。
 function frameText(o) {
   return {
-    goal: read(need(o, 'goal')).trim(), request: read(need(o, 'request')).trim(), decisions: o.decisions ? read(o.decisions).trim() : null,
+    goal: read(need(o, 'goal')).trim(), request: read(need(o, 'request')).trim(), decisions: o.decisions ? read(o.decisions).trim() : null, spec: o.spec ? read(o.spec).trim() : null,
     criteria: o.criteria ? read(o.criteria) : '', constraints: o.constraints ? read(o.constraints) : '',
   }
 }
@@ -246,7 +246,7 @@ function cmdInit(o) {
   const pp = checkedBy ? [] : framePathProblems(g, { repo, targets, contexts })
   if (g.problems.length || pp.length) throw new Fail('目標・基準・制約に、引用か path の照合を通らない項目がある（台帳は作っていない。直して init をやり直す）', { problems: [...g.problems, ...pp] })
   const L = newLedger({
-    goal: text.goal, goalItems: g.goal, checkedBy, phase, link, request: text.request, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints,
+    goal: text.goal, goalItems: g.goal, checkedBy, phase, link, request: text.request, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints,
     targets, contexts, repo, lenses, config, roles, seeds: o.seeds ? JSON.parse(read(o.seeds)).map((s) => ({ ...s, path: abs(s.path) })) : [],
   })
   checkWorkers(L.config)
@@ -266,10 +266,10 @@ function readLenses(o) {
   for (const l of lenses) if (!l || !l.id || !l.name || !l.procedure) throw new Fail(`観点の形が不正: ${JSON.stringify(l)}`)
   return lenses
 }
-// 検査の手続きの指紋: 利用者の観点・目標・基準・制約・決定の記録・link。同じなら、同じ段の reframe で読みを持ち越せる。
+// 検査の手続きの指紋: 利用者の観点・目標・基準・制約・決定の記録・仕様・link。同じなら、同じ段の reframe で読みを持ち越せる。
 const procedureSig = (L) => sha(JSON.stringify([
   L.lenses.filter((l) => l.origin === 'user').map((l) => [l.id, l.name, l.procedure]), L.goal.text, L.goal.items.map((x) => [x.id, x.text]),
-  L.criteria.map((x) => [x.id, x.text]), L.constraints.map((x) => [x.id, x.text]), L.decisions ?? null, L.link ?? null,
+  L.criteria.map((x) => [x.id, x.text]), L.constraints.map((x) => [x.id, x.text]), L.decisions ?? null, L.link ?? null, ...(L.spec != null ? [L.spec] : []),
 ]))
 // reframe: 既にある台帳の目標の冒頭の文・目標・基準・制約・依頼文・決定の記録・対象と段を差し替える（台帳と置き場は 1 つのまま）。
 // 照合済みの印（coverage-build が目標を照合して渡した台帳）のある台帳だけを受け、印は残す。印の無い台帳の目標は answer で直す。
@@ -299,7 +299,7 @@ function cmdReframe(o) {
     const from = L.phase
     const before = procedureSig(L)
     const sec = phaseSection(L)
-    Object.assign(L, { goal: { ...L.goal, text: text.goal, items: g.goal, problems: [] }, request: text.request, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints, targets, contexts, repo, link })
+    Object.assign(L, { goal: { ...L.goal, text: text.goal, items: g.goal, problems: [] }, request: text.request, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints, targets, contexts, repo, link })
     if (lenses) L.lenses = [...lenses.map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, origin: 'user' })), ...L.lenses.filter((l) => l.origin !== 'user')]
     // 同じ段で手続き（観点・目標・基準・制約・決定の記録・link）が同じ reframe は、全てを読み直しにしない（設計「再レビューと持ち越し」）。
     // 対象の差し替えは次の next の refresh が指紋で読み直す単位を決め、止まった後なら新しい回を始める（prior と持ち越しが効く）。
@@ -1154,7 +1154,7 @@ function inputsOf(L, dir, t) {
   if (t.kind === 'plan') {
     return {
       ...base, index: indexRows(L), given_lenses: givenLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })),
-      ...(t.goalCheck ? { request: L.request, decisions: L.decisions, item_ids: goalIds(L) } : {}),
+      ...(t.goalCheck ? { request: L.request, decisions: L.decisions, ...(L.spec != null ? { spec: L.spec } : {}), item_ids: goalIds(L) } : {}),
       ...(t.again ? { previous_plan: L.plan, defects: L.plan_defects.map((x, i) => ({ index: i, ...x })), answers: L.answers.filter((a) => t.answerIds.includes(a.id)) } : {}),
     }
   }
@@ -1464,17 +1464,17 @@ function cmdAnswer(o) {
 function answer(dir, o) {
   const L = load(dir)
   const id = need(o, 'id')
-  // 目標・受け入れ基準・制約・決定の記録はファイルの中身を置き換え、引用を照らし直してから目標の照合をやり直す。
-  if (['goal', 'criteria', 'constraints', 'decisions'].includes(id)) {
+  // 目標・受け入れ基準・制約・決定の記録・監査済みの仕様（spec）はファイルの中身を置き換え、引用を照らし直してから目標の照合をやり直す。
+  if (['goal', 'criteria', 'constraints', 'decisions', 'spec'].includes(id)) {
     if (L.goal.checked_by) throw new Fail(`この台帳の目標は ${L.goal.checked_by} が照合して渡した。${L.goal.checked_by} の台帳で直す`)
     const body = o.file ? read(o.file) : need(o, 'text')
     const itemsText = (xs) => xs.map((c) => `- ${c.id}: ${c.text}${c.cites.map((q) => ` 〔${q.source}: ${q.quote}〕`).join('')}`).join('\n')
-    const text = { goal: L.goal.text, request: L.request, decisions: L.decisions, criteria: itemsText(L.criteria), constraints: itemsText(L.constraints), [id]: ['goal', 'decisions'].includes(id) ? body.trim() : body }
+    const text = { goal: L.goal.text, request: L.request, decisions: L.decisions, spec: L.spec ?? null, criteria: itemsText(L.criteria), constraints: itemsText(L.constraints), [id]: ['goal', 'decisions', 'spec'].includes(id) ? body.trim() : body }
     const g = readGoalFiles(text)
     // 目標・基準・制約の本文の path は、init の --repo（無ければ init の cwd）を基準に照らす。
     const pp = framePathProblems(g, { repo: L.repo, targets: L.targets, contexts: L.contexts })
     if (g.problems.length || pp.length) throw new Fail(`直した ${id} が引用か path の照合を通らない（台帳は変えていない）`, { problems: [...g.problems, ...pp] })
-    Object.assign(L, { goal: { text: text.goal, items: g.goal, checked: false, checked_by: null, problems: [] }, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints })
+    Object.assign(L, { goal: { text: text.goal, items: g.goal, checked: false, checked_by: null, problems: [] }, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints })
     // 目標の照合は計画役が担うので、計画の段の試行を戻す（照合の外れで stuck になっていても、直した目標で照合し直せる）。
     clear(L, 'plan')
     // 基準・制約の id が変われば、計画の受け皿が合わなくなる。静的な欠陥として計画役に直させる。
