@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const MAP_FORMAT = 'coverage-search.map/1'
+export const MAP_FORMAT = 'coverage-search.map/2'
 export const sha = (buf) => createHash('sha256').update(buf).digest('hex')
 export const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 

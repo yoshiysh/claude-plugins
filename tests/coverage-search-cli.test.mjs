@@ -1,5 +1,5 @@
 // coverage-search の CLI（scripts/search-cli.mjs）の決定性・正規化・query・裏取りの
-// 記録・持ち越しの拒否を、子プロセスとして流して確かめる。
+// 記録・対応表の持ち越し（init --store）を、子プロセスとして流して確かめる。
 // 題材 fixture の固定（13 ケースの内訳と前提）もここで照らす。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -103,7 +103,7 @@ test('init: 列挙は .git と node_modules と 0 バイトを除き、辞書順
   assert.deepEqual(f1.files.map((f) => f.path), ['a/one.ts', 'b/two.ts'])
   const st = initOk(t, repo, ['one'])
   const map = readJson(path.join(st, 'map.json'))
-  assert.equal(map.format, 'coverage-search.map/1')
+  assert.equal(map.format, 'coverage-search.map/2')
   assert.deepEqual(map.entries, [])
   for (const f of f1.files) assert.ok(existsSync(path.join(st, 'snap', `${f.hash}.txt`)), `写しがある: ${f.path}`)
 })
@@ -117,12 +117,14 @@ test('init: stateDir が対象ツリーの中なら、state を作らず終了�
   assert.ok(!existsSync(path.join(inside, 'map.json')))
 })
 
-test('init: 対応表が既にある stateDir は持ち越しとして拒否する', (t) => {
+test('init: 対応表が既にある --state は拒否し、持ち越すなら --store で新しい run を作るよう案内する', (t) => {
   const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
   const st = initOk(t, repo, ['a'])
+  const before = readFileSync(path.join(st, 'map.json'), 'utf8')
   const r = run(['init', '--state', st, '--repo', repo, '--term', 'a'])
   assert.equal(r.status, 2, r.stdout)
-  assert.ok(r.body.problems.join(' ').includes('持ち越さない') || r.body.problems.join(' ').includes('既にある'))
+  assert.ok(r.body.problems.join(' ').includes('--store'), r.stdout)
+  assert.equal(readFileSync(path.join(st, 'map.json'), 'utf8'), before, '既存の対応表を変えない')
 })
 
 test('init: 用語 0 件と実在しない repo を拒否する', (t) => {
@@ -666,3 +668,449 @@ test('status: 割り当て済みで提出待ちの用語は no_proposal に入�
   const stt2 = run(['status', '--state', st])
   assert.deepEqual(stt2.body.failed_terms.no_proposal, ['thing'])
 })
+
+// ---- 対応表の持ち越し（init --store）----
+// 前の表は本物の CLI の経路で作る。経路で作れない形だけを手で書き換え、その箇所に理由を書く。
+
+const storeRoot = (t) => tmp(t, 'cs-store-')
+// --store 付きの init。出力の state が <root>/<key>/ の直下にあることも照らす。
+function initStore(t, repo, terms, root) {
+  const r = run(['init', '--store', root, '--repo', repo, ...terms.flatMap((x) => ['--term', x])])
+  assert.equal(r.status, 0, r.stdout)
+  assert.equal(path.dirname(r.body.state), path.join(root, r.body.key), r.stdout)
+  // 名前は <YYYYMMDDTHHMMSSmmmZ>-<6 桁の乱数 hex>（辞書順が新しさの順になる形）。
+  assert.match(path.basename(r.body.state), /^\d{8}T\d{9}Z-[0-9a-f]{6}$/)
+  return r.body
+}
+function query(st, term) {
+  const q = run(['query', '--state', st, '--term', term])
+  assert.equal(q.status, 0, q.stdout)
+  return q.body
+}
+function status(st) {
+  const s = run(['status', '--state', st])
+  assert.equal(s.status, 0, s.stdout)
+  return s.body
+}
+// query の「同じ結果」: 由来（carried_from）は比べない（由来は別に照らすため）。
+const sameQuery = (q) => ({ status: q.status, reason: q.reason, paths: q.paths, basis: (q.basis || []).map((b) => ({ term: b.term, names: b.names, paths: b.paths })) })
+// 最初の next が提案に回す用語（照合キー、並べ替え）。止まれば空。claim は state を変えないので、
+// この後に proposeRound を流すと同じ呼び出しが返る。
+function proposalTerms(st) {
+  const nx = run(['next', '--state', st])
+  assert.equal(nx.status, 0, nx.stdout)
+  if (nx.body.stop) return []
+  assert.equal(nx.body.stage, 'propose', nx.stdout)
+  const out = []
+  for (let i = 1; i <= nx.body.rows; i++) {
+    const cl = run(['claim', '--state', st, '--call', nx.body.call, '--worker', `w${i}`])
+    assert.equal(cl.status, 0, cl.stdout)
+    out.push(...cl.body.terms.map((x) => x.normalized_term))
+  }
+  return out.sort()
+}
+// 前の run を --store で流し切る。reject の名前の対応は裏取り役が着かない（判断による rejected）、
+// noSubmit なら裏取りの呼び出しを提出なしで閉じる。
+function priorRun(t, repo, root, terms, props, { reject = [], noSubmit = false } = {}) {
+  const init = initStore(t, repo, terms, root)
+  const st = init.state
+  proposeRound(t, st, props)
+  const nx = run(['next', '--state', st])
+  assert.equal(nx.status, 0, nx.stdout)
+  if (!nx.body.stop) {
+    assert.equal(nx.body.stage, 'verify')
+    if (noSubmit) assert.equal(run(['ingest', '--state', st, '--call', nx.body.call]).status, 0)
+    else {
+      const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+      verifyRound(t, st, (e) => (reject.includes(e.names[0]) ? null : byId[e.id].paths[0]))
+    }
+    assert.equal(run(['next', '--state', st]).body.stop, true)
+  }
+  return init
+}
+// 前の stateDir に書かないことの照合用: 直下のファイル一覧と map・meta・files の中身。
+const stateBytes = (st) => ({ list: readdirSync(st).sort(), ...Object.fromEntries(['map.json', 'meta.json', 'files.json'].map((f) => [f, readFileSync(path.join(st, f), 'utf8')])) })
+// 不変条件: 全ての対応が hashes と carried_from を持ち、hashes は paths の全てについての写しの hash。
+// carried_from 付きの対応は verified・assignment null で、hashes が新しい files.json と等しい。
+function assertCarriedInvariant(st) {
+  const files = new Map(readJson(path.join(st, 'files.json')).files.map((f) => [f.path, f.hash]))
+  for (const e of readJson(path.join(st, 'map.json')).entries) {
+    assert.ok('hashes' in e && 'carried_from' in e, `${e.id}: hashes と carried_from を持つ`)
+    assert.deepEqual(Object.keys(e.hashes).sort(), [...e.paths].sort(), `${e.id}: hashes は paths の全てを持つ`)
+    if (e.carried_from === null) continue
+    assert.equal(e.status, 'verified', `${e.id}: 持ち越した対応は verified`)
+    assert.equal(e.assignment, null, `${e.id}: 持ち越した対応の assignment は null`)
+    for (const p of e.paths) assert.equal(e.hashes[p], files.get(p), `${e.id}: ${p} の hash が今の files.json と等しい`)
+  }
+}
+
+const AB_FILES = {
+  'src/a.ts': 'export class AService { run() { return 1 } }\n',
+  'src/ui/aView.tsx': 'export const AView = () => null\n',
+  'src/b.ts': 'export class BService { run() { return 1 } }\n',
+}
+// a は主（a.ts）と従（aView.tsx）の 2 件、b は 1 件。
+const abProps = (a = 'a') => ({
+  [a]: [{ names: ['AService'], paths: ['src/a.ts'] }, { names: ['AView'], paths: ['src/ui/aView.tsx'] }],
+  b: [{ names: ['BService'], paths: ['src/b.ts'] }],
+})
+
+test('持ち越し: ツリーが変わらなければ、2 回目・3 回目の run は役を 0 体で、前と同じ query を返し、前の stateDir に書かない', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  const r1 = priorRun(t, repo, root, ['a', 'b'], abProps())
+  assert.deepEqual(r1.carried, { from: null, terms: [], entries: { verified: 0, invalid: 0 } }, '置き場が空なら持ち越さない')
+  const q1 = { a: sameQuery(query(r1.state, 'a')), b: sameQuery(query(r1.state, 'b')) }
+  assert.deepEqual(q1.a.paths, ['src/a.ts', 'src/ui/aView.tsx'])
+  const before = stateBytes(r1.state)
+  let prev = r1
+  for (const label of ['run2', 'run3']) {
+    const r = initStore(t, repo, ['a', 'b'], root)
+    assert.equal(r.key, r1.key, label)
+    assert.notEqual(r.state, prev.state, `${label}: 新しい stateDir を作る`)
+    assert.equal(r.carried.from, realpathSync(prev.state), `${label}: 辞書順で最後（最新）の run の表から持ち越す`)
+    assert.deepEqual(r.carried.terms, ['a', 'b'], label)
+    const nx = run(['next', '--state', r.state])
+    assert.equal(nx.body.stop, true, `${label}: 最初の next で止まる`)
+    assert.equal(status(r.state).agents_launched, 0, label)
+    assert.deepEqual(sameQuery(query(r.state, 'a')), q1.a, label)
+    assert.deepEqual(sameQuery(query(r.state, 'b')), q1.b, label)
+    assertCarriedInvariant(r.state)
+    prev = r
+  }
+  assert.deepEqual(stateBytes(r1.state), before, '前の stateDir の map・meta・files を書き換えない')
+})
+
+test('持ち越し --state だけの run: 持ち越さず、status の carried は空', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const st = initOk(t, repo, ['a'])
+  assert.deepEqual(status(st).carried, { from: null, terms: [], entries: { verified: 0, invalid: 0 } })
+})
+
+test('持ち越し 前の表の選び方: map.json の無いディレクトリは辞書順で後でも選ばない', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  const r1 = priorRun(t, repo, root, ['a', 'b'], abProps())
+  mkdirSync(path.join(root, r1.key, '99991231T235959999Z-ffffff'))
+  const r2 = initStore(t, repo, ['a', 'b'], root)
+  assert.equal(r2.carried.from, realpathSync(r1.state))
+  assert.deepEqual(r2.carried.terms, ['a', 'b'])
+})
+
+test('持ち越し: 1 ファイルを変えると、それに触れる用語と前の not_found の用語だけが提案に回り、他は持ち越される', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  const r1 = priorRun(t, repo, root, ['a', 'b', 'zzz'], { ...abProps(), zzz: [] })
+  writeFileSync(path.join(repo, 'src/b.ts'), 'export class BService { run() { return 2 } }\n')
+  const r2 = initStore(t, repo, ['a', 'b', 'zzz'], root)
+  assert.deepEqual(r2.carried.terms, ['a'])
+  assert.deepEqual(proposalTerms(r2.state), ['b', 'zzz'])
+  proposeRound(t, r2.state, { b: [{ names: ['BService'], paths: ['src/b.ts'] }], zzz: [] })
+  const byId = Object.fromEntries(readJson(path.join(r2.state, 'map.json')).entries.map((e) => [e.id, e]))
+  verifyRound(t, r2.state, (e) => byId[e.id].paths[0])
+  assert.equal(run(['next', '--state', r2.state]).body.stop, true)
+  const qa = query(r2.state, 'a')
+  assert.deepEqual(sameQuery(qa), sameQuery(query(r1.state, 'a')))
+  assert.ok(qa.basis.every((b) => b.carried_from !== null), 'a は持ち越した対応')
+  const qb = query(r2.state, 'b')
+  assert.equal(qb.status, 'found')
+  assert.ok(qb.basis.every((b) => b.carried_from === null), 'b はこの run の対応')
+  assertCarriedInvariant(r2.state)
+})
+
+test('持ち越し: 今回の --term に無い用語も持ち越して登録して貯め、status から頼んだ用語と区別できる', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  const r1 = priorRun(t, repo, root, ['a', 'b'], abProps())
+  const q1 = { a: sameQuery(query(r1.state, 'a')), b: sameQuery(query(r1.state, 'b')) }
+  const requested = ['c']
+  const r2 = initStore(t, repo, requested, root)
+  assert.deepEqual(r2.carried.terms, ['a', 'b'])
+  assert.deepEqual(readJson(path.join(r2.state, 'meta.json')).terms.map((x) => x.normalized_term), ['c', 'a', 'b'], '--term の順の後に、持ち越した用語を前の表の順で続ける')
+  assert.deepEqual(proposalTerms(r2.state), ['c'])
+  proposeRound(t, r2.state, { c: [] })
+  assert.equal(run(['next', '--state', r2.state]).body.stop, true)
+  // 答えは今回の --term に絞る。status の carried.terms から、持ち越しだけで
+  // 登録した用語（今回の --term に無いもの）を区別できる。
+  const st2 = status(r2.state)
+  assert.equal(st2.total_terms, 3)
+  assert.deepEqual(st2.carried.terms, ['a', 'b'])
+  assert.deepEqual(st2.carried.terms.filter((x) => !requested.includes(x)), ['a', 'b'], '持ち越しだけで登録した用語')
+  assert.deepEqual(st2.failed_terms.no_proposal, ['c'])
+  const r3 = initStore(t, repo, ['a', 'b'], root)
+  assert.equal(r3.carried.from, realpathSync(r2.state), '最新の run（run2）の表から持ち越す')
+  assert.deepEqual(r3.carried.terms, ['a', 'b'])
+  assert.equal(run(['next', '--state', r3.state]).body.stop, true)
+  assert.equal(status(r3.state).agents_launched, 0)
+  assert.deepEqual(sameQuery(query(r3.state, 'a')), q1.a)
+  assert.deepEqual(sameQuery(query(r3.state, 'b')), q1.b)
+  // 世代を重ねても、持ち越した対応の carried_from は直前の run を指す。
+  for (const b of query(r3.state, 'a').basis) assert.equal(b.carried_from.state, realpathSync(r2.state))
+  assertCarriedInvariant(r3.state)
+})
+
+test('持ち越し: 前の run の途中で主が無効になった用語は何も持ち越さない', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  const r1 = priorRun(t, repo, root, ['a'], { a: abProps().a })
+  writeFileSync(path.join(repo, 'src/a.ts'), 'export class AService { run() { return 2 } }\n')
+  assert.equal(run(['next', '--state', r1.state]).body.stop, true)
+  const before = readJson(path.join(r1.state, 'map.json')).entries.map((e) => [e.names[0], e.status])
+  assert.deepEqual(before, [['AService', 'invalid'], ['AView', 'verified']], '前提: 主だけが run の中で無効')
+  const r2 = initStore(t, repo, ['a'], root)
+  assert.deepEqual(r2.carried.terms, [])
+  assert.deepEqual(proposalTerms(r2.state), ['a'])
+})
+
+test('持ち越し: 前の run の後で主のファイルが変わった用語も何も持ち越さない', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  priorRun(t, repo, root, ['a'], { a: abProps().a })
+  writeFileSync(path.join(repo, 'src/a.ts'), 'export class AService { run() { return 2 } }\n')
+  const r2 = initStore(t, repo, ['a'], root)
+  assert.deepEqual(r2.carried.terms, [])
+  assert.deepEqual(proposalTerms(r2.state), ['a'])
+})
+
+// run をまたぐ遷移: 今回頼むか・前に verified があるか・その hash が一致するか・他の対応の状態、の組合せを 1 行 1 ケースで照らす。
+const X_FILES = {
+  'src/x.ts': 'export class XService { run() { return 1 } }\n',
+  'src/ui/xView.tsx': 'export const XView = () => null\n',
+  'src/z.ts': 'export const zed = 1\n',
+}
+const XP = { names: ['XService'], paths: ['src/x.ts'] }
+const XS = { names: ['XView'], paths: ['src/ui/xView.tsx'] }
+// 1 件で 2 つのファイルに依る対応。
+const XM = { names: ['XService'], paths: ['src/x.ts', 'src/ui/xView.tsx'] }
+// verified と提出なしの rejected・proposed が同じ用語に並ぶ表は本物の CLI では作れない
+// （1 用語の対応は同じ提案の担当から生まれ、提出は担当ごとに全部か無し）ので、この 2 種だけ前の map.json を手で書き換える。
+const handEdit = (kind) => ({ repo, st1 }) => {
+  const mp = path.join(st1, 'map.json')
+  const m = readJson(mp)
+  const e = m.entries.find((x) => x.names[0] === 'XView')
+  assert.equal(e.status, 'verified')
+  if (kind === 'no_submit') { e.status = 'rejected'; e.evidence = { kind: 'no_submit', reason: '提出なし', searches: 0, arrived_path: null } } else { e.status = 'proposed'; e.evidence = null }
+  writeFileSync(mp, JSON.stringify(m, null, 1))
+}
+const invalidateInRun = ({ repo, st1 }) => {
+  writeFileSync(path.join(repo, 'src/x.ts'), 'export class XService { run() { return 2 } }\n')
+  assert.equal(run(['next', '--state', st1]).body.stop, true)
+  assert.equal(readJson(path.join(st1, 'map.json')).entries.find((e) => e.names[0] === 'XService').status, 'invalid', '前提: 主が run の中で無効')
+}
+// 前の run の後で x.ts を変え、前の files.json も今の hash に書き換える（files.json だけが
+// 先に保存された状態の模擬。照合が対応の hashes で行われ、files.json に依らないことを照らす）。
+const changeAfter = ({ repo, st1 }) => {
+  writeFileSync(path.join(repo, 'src/x.ts'), 'export class XService { run() { return 2 } }\n')
+  const now = enumerateTree(repo).find((f) => f.path === 'src/x.ts')
+  const fp = path.join(st1, 'files.json')
+  const files = readJson(fp)
+  const f = files.files.find((x) => x.path === 'src/x.ts')
+  f.hash = now.hash
+  f.size = now.size
+  writeFileSync(fp, JSON.stringify(files, null, 1))
+}
+const removeAfter = ({ repo }) => rmSync(path.join(repo, 'src/x.ts'))
+const changeView = ({ repo }) => writeFileSync(path.join(repo, 'src/ui/xView.tsx'), 'export const XView = () => 1\n')
+// 本物の CLI は対応の paths の全てについて hashes を書くので、一部が欠けた表は手で書き換える。
+const dropHash = ({ st1 }) => {
+  const mp = path.join(st1, 'map.json')
+  const m = readJson(mp)
+  const e = m.entries.find((x) => x.paths.length === 2)
+  assert.equal(e.status, 'verified')
+  delete e.hashes['src/ui/xView.tsx']
+  writeFileSync(mp, JSON.stringify(m, null, 1))
+}
+
+const CARRY_ROWS = [
+  { name: '主と従が verified で一致、今回も頼む → 全て持ち越し、提案に回さない', run1: ['x'], props: { x: [XP, XS] }, run2: ['x'], copied: ['XService', 'XView'], carried: ['x'], registered: ['x'], propose: [] },
+  { name: '主が判断で rejected・従が verified で一致 → verified だけ持ち越す', run1: ['x'], props: { x: [XP, XS] }, reject: ['XService'], run2: ['x'], copied: ['XView'], carried: ['x'], registered: ['x'], propose: [] },
+  { name: 'verified と提出なしの rejected が並ぶ → 何も持ち越さず提案に回す', run1: ['x'], props: { x: [XP, XS] }, after: handEdit('no_submit'), run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: 'verified と proposed が並ぶ → 何も持ち越さず提案に回す', run1: ['x'], props: { x: [XP, XS] }, after: handEdit('proposed'), run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: 'verified と run の中の invalid が並ぶ → 何も持ち越さず提案に回す', run1: ['x'], props: { x: [XP, XS] }, after: invalidateInRun, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: 'verified の依ったファイルの内容が変わった（前の files.json も今の hash）→ 持ち越さない', run1: ['x'], props: { x: [XP] }, after: changeAfter, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: 'verified の依ったファイルが消えた → 持ち越さない', run1: ['x'], props: { x: [XP] }, after: removeAfter, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: 'verified 2 件のうち 1 件のファイルだけ変わった → 一致した 1 件も持ち越さない', run1: ['x'], props: { x: [XP, XS] }, after: changeView, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: '前の表に無い新しい用語 → 提案に回す', run1: ['x'], props: { x: [XP] }, run2: ['x', 'y'], copied: ['XService'], carried: ['x'], registered: ['x', 'y'], propose: ['y'] },
+  { name: '前は判断による rejected だけ → 提案に回す', run1: ['y'], props: { y: [XP] }, reject: ['XService'], run2: ['y'], copied: [], carried: [], registered: ['y'], propose: ['y'] },
+  { name: '前は提案なし → 提案に回す', run1: ['y'], props: { y: [] }, run2: ['y'], copied: [], carried: [], registered: ['y'], propose: ['y'] },
+  { name: '前は提出なしの rejected だけ → 提案に回す', run1: ['y'], props: { y: [XP] }, noSubmit: true, run2: ['y'], copied: [], carried: [], registered: ['y'], propose: ['y'] },
+  { name: '今回頼まない用語の verified が一致 → 持ち越して登録し、提案に回さない', run1: ['x'], props: { x: [XP, XS] }, run2: ['z'], copied: ['XService', 'XView'], carried: ['x'], registered: ['z', 'x'], propose: ['z'] },
+  { name: '今回頼まない用語で判断による rejected と verified → verified だけ持ち越して登録', run1: ['x'], props: { x: [XP, XS] }, reject: ['XService'], run2: ['z'], copied: ['XView'], carried: ['x'], registered: ['z', 'x'], propose: ['z'] },
+  { name: '今回頼まない用語に提出なしの rejected が並ぶ → 登録しない', run1: ['x'], props: { x: [XP, XS] }, after: handEdit('no_submit'), run2: ['z'], copied: [], carried: [], registered: ['z'], propose: ['z'] },
+  { name: '今回頼まない用語に proposed が並ぶ → 登録しない', run1: ['x'], props: { x: [XP, XS] }, after: handEdit('proposed'), run2: ['z'], copied: [], carried: [], registered: ['z'], propose: ['z'] },
+  { name: '今回頼まない用語に invalid が並ぶ → 登録しない', run1: ['x'], props: { x: [XP, XS] }, after: invalidateInRun, run2: ['z'], copied: [], carried: [], registered: ['z'], propose: ['z'] },
+  { name: '今回頼まない用語のファイルが変わった → 登録しない', run1: ['x'], props: { x: [XP] }, after: changeAfter, run2: ['z'], copied: [], carried: [], registered: ['z'], propose: ['z'] },
+  { name: '今回頼まない用語で前に verified が無い → 登録しない', run1: ['w'], props: { w: [XP] }, reject: ['XService'], run2: ['z'], copied: [], carried: [], registered: ['z'], propose: ['z'] },
+  { name: '依った hashes に paths の一部が欠けた前の表 → 持ち越さない', run1: ['x'], props: { x: [XM] }, after: dropHash, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+  { name: '2 つのファイルに依る 1 件の対応で一部のファイルだけ変わった → 持ち越さない', run1: ['x'], props: { x: [XM] }, after: changeView, run2: ['x'], copied: [], carried: [], registered: ['x'], propose: ['x'] },
+]
+for (const row of CARRY_ROWS) {
+  test(`持ち越しの遷移: ${row.name}（run1 ${row.run1.join(',')} → run2 --term ${row.run2.join(',')}）`, (t) => {
+    const repo = mkRepo(t, X_FILES)
+    const root = storeRoot(t)
+    const r1 = priorRun(t, repo, root, row.run1, row.props, { reject: row.reject || [], noSubmit: !!row.noSubmit })
+    if (row.after) row.after({ repo, st1: r1.state })
+    const prevEntries = readJson(path.join(r1.state, 'map.json')).entries
+    const r2 = initStore(t, repo, row.run2, root)
+    assert.deepEqual(r2.carried.terms, row.carried, '持ち越した用語')
+    const copied = readJson(path.join(r2.state, 'map.json')).entries.filter((e) => e.carried_from !== null)
+    assert.deepEqual(copied.map((e) => e.names[0]), row.copied, '写した対応（前の表の順）')
+    for (const e of copied) {
+      const src = prevEntries.find((p) => p.id === e.carried_from.entry)
+      assert.ok(src, `${e.id}: carried_from.entry が前の表の対応を指す`)
+      assert.equal(e.carried_from.state, realpathSync(r1.state))
+      assert.deepEqual([e.names, e.paths, e.hashes, e.evidence], [src.names, src.paths, src.hashes, src.evidence], `${e.id}: 前の値のまま`)
+    }
+    assert.deepEqual(readJson(path.join(r2.state, 'meta.json')).terms.map((x) => x.normalized_term), row.registered, '登録された用語')
+    assert.deepEqual(proposalTerms(r2.state), row.propose, '最初の next が提案に回す用語')
+    assertCarriedInvariant(r2.state)
+  })
+}
+
+test('持ち越しの鍵: 同じ repo の別 worktree は同じ鍵で持ち越し、同じ名前の別 repo は鍵が違い持ち越さない', (t) => {
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=cs', '-c', 'user.email=cs@example.invalid', '-c', 'commit.gpgsign=false', '-C', cwd, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  const mkGitRepo = () => {
+    const d = path.join(tmp(t, 'cs-git-'), 'proj')
+    for (const [p, content] of Object.entries(X_FILES)) {
+      mkdirSync(path.dirname(path.join(d, p)), { recursive: true })
+      writeFileSync(path.join(d, p), content)
+    }
+    git(d, 'init', '-q')
+    return d
+  }
+  const main = mkGitRepo()
+  git(main, 'add', '-A')
+  git(main, 'commit', '-q', '-m', 'init')
+  const wt = path.join(tmp(t, 'cs-wt-'), 'proj-wt')
+  git(main, 'worktree', 'add', '-q', wt)
+  const other = mkGitRepo()
+  const root = storeRoot(t)
+  const r1 = priorRun(t, main, root, ['x'], { x: [XP] })
+  const rw = initStore(t, wt, ['x'], root)
+  assert.equal(rw.key, r1.key, 'worktree は本体と同じ鍵')
+  assert.equal(rw.carried.from, realpathSync(r1.state))
+  assert.deepEqual(rw.carried.terms, ['x'])
+  assert.deepEqual(proposalTerms(rw.state), [])
+  const ro = initStore(t, other, ['x'], root)
+  for (const k of [r1.key, ro.key]) assert.match(k, /^proj-[0-9a-f]{12}$/)
+  assert.notEqual(ro.key, r1.key, '同じ名前の別 repo は鍵が違う')
+  assert.equal(ro.carried.from, null)
+  assert.deepEqual(ro.carried.terms, [])
+})
+
+test('持ち越し: 新しく足した用語だけが、持ち越した表に加えて提案に回る', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  priorRun(t, repo, root, ['a', 'b'], abProps())
+  const r2 = initStore(t, repo, ['a', 'b', 'c'], root)
+  assert.deepEqual(r2.carried.terms, ['a', 'b'])
+  assert.deepEqual(proposalTerms(r2.state), ['c'])
+})
+
+test('持ち越し: 持ち越した対応とこの run の対応が、query の根拠と status の carried から区別できる', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  // run1 は表記 A、run2 は a で頼む（照合キーは同じ）。
+  const r1 = priorRun(t, repo, root, ['A', 'b'], abProps('A'))
+  const prev = readJson(path.join(r1.state, 'map.json')).entries
+  // この run で作った対応は hashes（依った写しの hash）を持ち、carried_from は null。
+  const files1 = new Map(readJson(path.join(r1.state, 'files.json')).files.map((f) => [f.path, f.hash]))
+  for (const e of prev) {
+    assert.equal(e.carried_from, null)
+    assert.deepEqual(e.hashes, Object.fromEntries(e.paths.map((p) => [p, files1.get(p)])))
+  }
+  writeFileSync(path.join(repo, 'src/b.ts'), 'export class BService { run() { return 2 } }\n')
+  const r2 = initStore(t, repo, ['a', 'b'], root)
+  const expectCarried = { from: realpathSync(r1.state), terms: ['a'], entries: { verified: 2, invalid: 0 } }
+  assert.deepEqual(r2.carried, expectCarried, 'init の出力')
+  proposeRound(t, r2.state, { b: [{ names: ['BService'], paths: ['src/b.ts'] }] })
+  const byId = Object.fromEntries(readJson(path.join(r2.state, 'map.json')).entries.map((e) => [e.id, e]))
+  verifyRound(t, r2.state, (e) => byId[e.id].paths[0])
+  const qa = query(r2.state, 'a')
+  assert.deepEqual(qa.basis.map((b) => b.term), ['a', 'a'], '今回の --term の表記に揃える')
+  const prevA = prev.filter((e) => e.normalized_term === 'a' && e.status === 'verified')
+  assert.deepEqual(qa.basis.map((b) => b.carried_from), prevA.map((e) => ({ state: realpathSync(r1.state), entry: e.id })))
+  assert.deepEqual(query(r2.state, 'b').basis.map((b) => b.carried_from), [null])
+  const st = status(r2.state)
+  assert.deepEqual(st.carried, expectCarried, 'status')
+  assert.deepEqual(st.by_status, { proposed: 0, verified: 3, rejected: 0, invalid: 0 }, 'by_status は由来を問わずに数える')
+  assertCarriedInvariant(r2.state)
+})
+
+test('持ち越し: 持ち越した対応も run の中でファイルが変われば無効になり、carried.entries と開示に出る', (t) => {
+  const repo = mkRepo(t, AB_FILES)
+  const root = storeRoot(t)
+  priorRun(t, repo, root, ['a', 'b'], abProps())
+  const r2 = initStore(t, repo, ['a', 'b'], root)
+  assert.deepEqual(status(r2.state).carried.entries, { verified: 3, invalid: 0 })
+  // a の 2 件（主と従）が依ったファイルを両方変える。b の 1 件は使用可のまま。
+  writeFileSync(path.join(repo, 'src/a.ts'), 'export class AService { run() { return 2 } }\n')
+  writeFileSync(path.join(repo, 'src/ui/aView.tsx'), 'export const AView = () => 1\n')
+  const st = status(r2.state)
+  assert.deepEqual(st.carried.entries, { verified: 1, invalid: 2 })
+  assert.deepEqual(st.failed_terms.invalid, ['a'])
+  assert.equal(query(r2.state, 'a').status, 'not_found')
+  // 持ち越した用語は、run の中で無効になってもその run では再提案しない。
+  assert.equal(run(['next', '--state', r2.state]).body.stop, true)
+})
+
+test('持ち越しの限界: 旧ファイルが変わらなければ、新しいファイルを足しても旧ファイルへの対応が持ち越される', (t) => {
+  const repo = mkRepo(t, { 'src/old.ts': 'export class ThingService { run() { return 1 } }\n' })
+  const root = storeRoot(t)
+  priorRun(t, repo, root, ['thing'], { thing: [{ names: ['ThingService'], paths: ['src/old.ts'] }] })
+  writeFileSync(path.join(repo, 'src/new.ts'), 'export class ThingService2 { run() { return 2 } }\n')
+  const r2 = initStore(t, repo, ['thing'], root)
+  assert.deepEqual(r2.carried.terms, ['thing'])
+  assert.deepEqual(query(r2.state, 'thing').paths, ['src/old.ts'])
+  assert.ok(readJson(path.join(r2.state, 'files.json')).files.some((f) => f.path === 'src/new.ts'), '追加されたファイルは列挙に入る')
+})
+
+// 拒否: 終了状態 2 で、置き場の下に何も作らない。理由の文面も照らす。
+// 置き場の下の全てのエントリ（空のディレクトリも数える）。置き場が無ければ空。
+const treeUnder = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).sort() : [])
+
+test('持ち越しの拒否: --state と --store の両方、またはどちらも無い', (t) => {
+  const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
+  const root = storeRoot(t)
+  const st = stateIn(t)
+  const both = run(['init', '--state', st, '--store', root, '--repo', repo, '--term', 'a'])
+  assert.equal(both.status, 2, both.stdout)
+  const bothMsg = both.body.problems.join(' ')
+  assert.ok(bothMsg.includes('--state') && bothMsg.includes('--store') && !bothMsg.includes('受け付けない引数'), both.stdout)
+  assert.ok(!existsSync(path.join(st, 'map.json')))
+  assert.deepEqual(treeUnder(root), [])
+  const neither = run(['init', '--repo', repo, '--term', 'a'])
+  assert.equal(neither.status, 2, neither.stdout)
+  const neitherMsg = neither.body.problems.join(' ')
+  assert.ok(neitherMsg.includes('--state') && neitherMsg.includes('--store'), neither.stdout)
+})
+
+test('持ち越しの拒否: --store が対象 repo のツリーの中なら stateDir を作らない', (t) => {
+  const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
+  const root = path.join(repo, '.cs-store')
+  const r = run(['init', '--store', root, '--repo', repo, '--term', 'a'])
+  assert.equal(r.status, 2, r.stdout)
+  assert.ok(r.body.problems.join(' ').includes('ツリーの中'), r.stdout)
+  assert.deepEqual(treeUnder(root), [])
+})
+
+for (const [name, write] of [
+  ['形式名が /1', (mp) => { const m = readJson(mp); m.format = 'coverage-search.map/1'; writeFileSync(mp, JSON.stringify(m)) }],
+  ['JSON として読めない', (mp) => writeFileSync(mp, '{')],
+  ['entries が配列でない', (mp) => { const m = readJson(mp); m.entries = {}; writeFileSync(mp, JSON.stringify(m)) }],
+]) {
+  test(`持ち越しの拒否: 選んだ前の表が${name}なら、stateDir を作らずに拒否する`, (t) => {
+    const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
+    const root = storeRoot(t)
+    const r1 = initStore(t, repo, ['a'], root)
+    write(path.join(r1.state, 'map.json'))
+    const before = readdirSync(path.join(root, r1.key)).sort()
+    const r = run(['init', '--store', root, '--repo', repo, '--term', 'a'])
+    assert.equal(r.status, 2, r.stdout)
+    assert.ok(r.body.problems.join(' ').includes('形式'), r.stdout)
+    assert.deepEqual(readdirSync(path.join(root, r1.key)).sort(), before, '置き場に新しいディレクトリを残さない')
+  })
+}
