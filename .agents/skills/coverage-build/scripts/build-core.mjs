@@ -37,11 +37,11 @@ const arr = (a) => (Array.isArray(a) ? a : [])
 
 export const readGoalFiles = C.readGoalFiles
 export const goalIds = (L) => [...L.goal.items, ...L.criteria, ...L.constraints].map((c) => c.id)
-export const goalSources = (L) => C.citeSources({ request: L.request, ...(L.decisions != null ? { decisions: L.decisions } : {}) })
+export const goalSources = (L) => C.citeSources({ request: L.request, ...(L.decisions != null ? { decisions: L.decisions } : {}), ...(L.spec != null ? { spec: L.spec } : {}) })
 
-export function newLedger({ mode, repo, goal, goalItems, request, decisions, criteria, constraints, inputs, targets, checks, config, roles, auditPhases = null, callBoundary = 'none' }) {
+export function newLedger({ mode, repo, goal, goalItems, request, decisions, spec = null, criteria, constraints, inputs, targets, checks, config, roles, auditPhases = null, callBoundary = 'none' }) {
   return {
-    version: 1, rev: 0, mode, repo, cycle: 1, goal: { text: goal, items: goalItems, checked: false, problems: [] }, request, decisions, criteria, constraints, inputs, targets, checks,
+    version: 1, rev: 0, mode, repo, cycle: 1, goal: { text: goal, items: goalItems, checked: false, problems: [] }, request, decisions, spec, criteria, constraints, inputs, targets, checks,
     config: { ...DEFAULT_CONFIG, ...config }, roles, arch: null, need_arch: mode !== 'review', arch_rounds: 0, arch_causes: [], units: {}, audits: {}, baseline: null,
     checks_run: null, events: [], facts: [], intents: [], retro: { rounds: 0, dry: 0, due: false, open: null }, human: [], answers: [], notes: [], routes: [], pending_redo: null,
     attempts: {}, env_attempts: {}, fail_streak: 0, agents: [], calls: [], call_seq: 0, hints_read: [], pending: null, stopped: null, audit_frame: null, audit_events_seen: [], audit_groups: {},
@@ -229,7 +229,7 @@ export function decide(L, { keys = {}, missing = [] } = {}) {
   // 検査（coverage-audit）が取り込めない形で止まった（利用者への問い・試行の上限・計画の欠陥・blocked・limit）。検査の停止の種類と理由をそのまま返す。
   const H = L.audit_halt
   if (H) return stop(H.stop === 'needs_input' || H.stop === 'limit' ? H.stop : 'blocked', [`coverage-audit の検査（段 ${H.phase}）が ${H.stop} で止まった`, ...arr(H.reasons)], { ...(H.stop === 'needs_input' || H.stop === 'limit' ? {} : { cause: 'audit' }), audit: H })
-  if (L.goal.problems.length) return stop('needs_input', ['依頼文・決定の記録が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
+  if (L.goal.problems.length) return stop('needs_input', ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
   const stuck = Object.entries(L.attempts).filter(([, n]) => n >= MAX_ATTEMPTS).map(([k]) => k)
   if (stuck.length) return stop('needs_input', ['試行の上限まで欠けた段がある'], { stuck })
   const human = L.human.filter((h) => open(L, h))

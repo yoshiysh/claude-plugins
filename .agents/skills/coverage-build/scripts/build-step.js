@@ -295,7 +295,7 @@ const checkJudge = (rep) => (!rep || typeof rep.accept !== 'boolean' || !isStr(r
 // （2 つのスキルは互いのファイルを読まないので写しを置く。一致は tests/coverage-build-goalmap.test.mjs が照らす）。norm・isStr・arr だけを使う。
 const CITE_MIN = 12
 const CITE_TAIL = /〔\s*([A-Za-z]+)\s*[:：]\s*([^〔〕]*?)\s*〕\s*$/
-// 1 行 1 件:「- ID: 本文 〔request: 逐語の引用〕」。引用は行の末尾に 1 つ以上並べ、引用元は request（依頼文）か decisions（決定の記録）。
+// 1 行 1 件:「- ID: 本文 〔request: 逐語の引用〕」。引用は行の末尾に 1 つ以上並べ、引用元は request（依頼文）か decisions（決定の記録）か spec（監査済みの仕様。渡されたときだけ）。
 // 空行と見出しの行は読み飛ばし、それ以外の「- 」で始まらない行は prose に行番号を返す（受け付けるかは呼び出し側が決める）。
 function parseCited(text, prefix) {
   const items = []
@@ -318,27 +318,27 @@ function parseCited(text, prefix) {
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`${prefix} の id が重複している: ${id}`)
   return { items, problems, prose }
 }
-// 引用元の本文。sources は { request: 文字列, decisions: 文字列 }（decisions は無ければ省く）。
-// 短い引用は、引用元の 1 件（依頼文の全体か、依頼文の空でない 1 行、決定の記録の 1 行）の全体を引くときだけ受け付ける（前後の空白は除く）。
+// 引用元の本文。sources は { request: 文字列, decisions: 文字列, spec: 文字列 }（decisions と spec は無ければ省く）。
+// 短い引用は、引用元の 1 件（依頼文・仕様の全体か、依頼文・仕様の空でない 1 行、決定の記録の 1 行）の全体を引くときだけ受け付ける（前後の空白は除く）。
 function citeSources(sources) {
   const out = {}
   for (const [k, t] of Object.entries(sources || {})) {
     if (typeof t !== 'string') continue
-    const bullets = t.split('\n').map((l) => /^-\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].replace(/^[A-Z][A-Z0-9]*\d[:：]\s*/, ''))
-    const rows = k === 'request' ? t.split('\n').filter((l) => l.trim()) : []
+    const bullets = t.split('\n').map((l) => /^-\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].replace(/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*[:：]\s*/, ''))
+    const rows = k === 'request' || k === 'spec' ? t.split('\n').filter((l) => l.trim()) : []
     out[k] = { text: norm(t), whole: [norm(t), ...[...bullets, ...rows].map(norm)] }
   }
   return out
 }
 // 目標の照合役に渡す引用の規則の文（citeProblem が受け付ける引用を述べる。字数は CITE_MIN から作る）。両スキルの goal_checker の prompt が埋め込む。
-const CITE_RULE = `引用は ${CITE_MIN} 字以上にする。${CITE_MIN} 字未満の短い引用は、引用元の 1 件の全体を引くときだけ受け付ける。1 件とは、依頼文の全体、依頼文の空でない 1 行、決定の記録の 1 行で、決定の記録では行頭の「- 」を除く。決定の記録の短い行は、その行の全体を引く。`
+const CITE_RULE = `引用は ${CITE_MIN} 字以上にする。${CITE_MIN} 字未満の短い引用は、引用元の 1 件の全体を引くときだけ受け付ける。1 件とは、依頼文の全体、依頼文の空でない 1 行、決定の記録の 1 行で、決定の記録では行頭の「- 」を除く。決定の記録の短い行は、その行の全体を引く。仕様（spec。渡されたときだけ）は依頼文と同じく、仕様の全体と空でない 1 行の全体を 1 件とし、「- 」で始まる行では「- 」と行頭の ID を除いた本文も 1 件とする。`
 function citeProblem(c, src) {
   const s = src[c && c.source]
-  if (!s) return `引用元が ${Object.keys(src).join('・')} のどれでもない: ${c && c.source}`
+  if (!s) return `引用元が ${Object.keys(src).join('・')} のどれでもない: ${c && c.source}${c && c.source === 'spec' ? '（spec は --spec で仕様を渡したときだけ引ける）' : ''}`
   const n = norm(c.quote)
   if (!n) return '引用が空'
   if (!s.text.includes(n)) return `引用が ${c.source} に逐語で無い: ${n.slice(0, 40)}`
-  if (n.length < CITE_MIN && !s.whole.includes(n)) return `引用が ${CITE_MIN} 字未満（引用元の 1 件の全体を引くときを除く。依頼文は空でない 1 行の全体も 1 件）: ${n}`
+  if (n.length < CITE_MIN && !s.whole.includes(n)) return `引用が ${CITE_MIN} 字未満（引用元の 1 件の全体を引くときを除く。依頼文と仕様は空でない 1 行の全体も 1 件）: ${n}`
   return null
 }
 // 項目ごとに、引用が 1 つ以上あり、全ての引用が引用元に逐語であるか。
@@ -346,18 +346,18 @@ function checkCited(items, src) {
   const p = []
   for (const it of arr(items)) {
     if (!isStr(it.text)) p.push(`${it.id}: 本文が空`)
-    if (!arr(it.cites).length) p.push(`${it.id}: 引用が無い（行の末尾に〔request: …〕か〔decisions: …〕を付ける）`)
+    if (!arr(it.cites).length) p.push(`${it.id}: 引用が無い（行の末尾に〔request: …〕か〔decisions: …〕か〔spec: …〕を付ける）`)
     for (const c of arr(it.cites)) { const e = citeProblem(c, src); if (e) p.push(`${it.id}: ${e}`) }
   }
   return p
 }
-// 目標の照合役の返り値: 依頼文と決定の記録から求められている成果を引用つきで列挙し、受け止める項目の id を付ける。
+// 目標の照合役の返り値: 依頼文と決定の記録と仕様から求められている成果を引用つきで列挙し、受け止める項目の id を付ける。
 // src を渡すと引用も照らす（Workflow は本文を持たないので形と id だけ、CLI が引用まで照らす）。
 function checkGoalMap(rep, ids, src) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const os = arr(rep.outcomes)
-  if (!os.length) p.push('成果が 0 件（依頼文と決定の記録から、求められている成果を全て挙げる）')
+  if (!os.length) p.push('成果が 0 件（依頼文と決定の記録と仕様から、求められている成果を全て挙げる）')
   os.forEach((o, i) => {
     if (!isStr(o && o.outcome)) p.push(`outcomes[${i}]: outcome が空`)
     if (!arr(o && o.quotes).length) p.push(`outcomes[${i}]: 引用が無い`)
@@ -370,7 +370,7 @@ function checkGoalMap(rep, ids, src) {
 const goalGaps = (rep) => arr(rep && rep.outcomes).filter((o) => !arr(o.items).length).map((o) => ({ outcome: o.outcome, quotes: o.quotes }))
 // 目標・基準・制約のファイルを読み、引用を照らす（init と answer が使う。problems が空でなければ台帳を変えない）。
 // checkedBy（呼ぶ側のスキルが照合済み）のときは引用を照らさず、目標のファイルの「- 」で始まらない行を呼ぶ側の書いた検査の枠として受け付ける。
-function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null }, { checkedBy = null } = {}) {
+function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null, spec = null }, { checkedBy = null } = {}) {
   const g = parseCited(goal, 'G')
   const a = parseCited(criteria, 'AC')
   const d = parseCited(constraints, 'D')
@@ -380,12 +380,12 @@ function readGoalFiles({ goal, criteria = '', constraints = '', request, decisio
   const ids = all.map((x) => x.id)
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`目標・基準・制約の id が重なる: ${id}`)
   if (!g.items.length) problems.push('goal.md に目標が 1 件も無い')
-  if (!checkedBy) problems.push(...checkCited(all, citeSources({ request, ...(decisions != null ? { decisions } : {}) })))
+  if (!checkedBy) problems.push(...checkCited(all, citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) })))
   return { goal: g.items, criteria: a.items, constraints: d.items, problems }
 }
 // </goalmap>
 // 役の結果（担当の result_path に書く JSON）の形。役の prompt に載せ、CLI の submit が照合の式（check*）の前に形を照らす。
-const GOAL_SCHEMA = { type: 'object', properties: { outcomes: { type: 'array', items: { type: 'object', properties: { outcome: { type: 'string' }, quotes: { type: 'array', items: { type: 'object', properties: { source: { type: 'string', enum: ['request', 'decisions'] }, quote: { type: 'string' } }, required: ['source', 'quote'] } }, items: { type: 'array', items: { type: 'string' } } }, required: ['outcome', 'quotes', 'items'] } } }, required: ['outcomes'] }
+const GOAL_SCHEMA = { type: 'object', properties: { outcomes: { type: 'array', items: { type: 'object', properties: { outcome: { type: 'string' }, quotes: { type: 'array', items: { type: 'object', properties: { source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: { type: 'string' } }, required: ['source', 'quote'] } }, items: { type: 'array', items: { type: 'string' } } }, required: ['outcome', 'quotes', 'items'] } } }, required: ['outcomes'] }
 const ARCH_SCHEMA = {
   type: 'object',
   properties: {
@@ -497,7 +497,7 @@ ${returnRule()}`
 const READ_ONLY = '- repo のファイルを書かない・消さない。書いてよいのは担当の result_path だけ。'
 const BUILD_GUIDES = {
   goal_checker: `## あなたの役: 目標の照合役
-query の inputs の依頼文（request）と利用者の決定の記録（decisions）から、利用者が求めている成果を全て挙げる（件数は決めない。同じ成果を重ねない）。成果ごとに、根拠の逐語の引用（quotes。source は依頼文なら request、決定の記録なら decisions）と、その成果を受け止めている目標・受け入れ基準・制約の項目の id（items。inputs の item_ids から選ぶ）を返す。受け止めている項目が無ければ items を空にする。
+query の inputs の依頼文（request）と利用者の決定の記録（decisions）と監査済みの仕様（spec。あるときだけ）から、利用者が求めている成果を全て挙げる（件数は決めない。同じ成果を重ねない。仕様の項目も成果の出どころとして扱う）。成果ごとに、根拠の逐語の引用（quotes。source は依頼文なら request、決定の記録なら decisions、仕様なら spec）と、その成果を受け止めている目標・受け入れ基準・制約の項目の id（items。inputs の item_ids から選ぶ）を返す。受け止めている項目が無ければ items を空にする。
 項目が依頼に無いものを足したか・範囲を狭めたか・手順かは判定しない（項目ごとの引用は init が照らし済み）。
 ${CITE_RULE}
 ${READ_ONLY}`,
@@ -641,7 +641,7 @@ ${BOUNDARY_RULE}`
 const GUIDES = {
   plan: { query: true, text: `#### kind: plan（計画役。目標の照合と観点の計画を 1 体で担う）
 結果は { lenses, questions, constraint_map } に、次の 2 つを要るときだけ足す。
-- 目標の照合（query の inputs に item_ids があるときだけ）: inputs の request（依頼文）と decisions（決定の記録）から、利用者が求めている成果を全て挙げる（件数は決めない。同じ成果を重ねない）。outcomes: [{ outcome, quotes: [{ source: request|decisions, quote }], items: [項目の id] }]。items は、その成果を受け止めている目標・受け入れ基準・制約の項目の id（inputs の item_ids の中だけ）。受け止めている項目が無ければ items を空にする（その回の計画は使われず、利用者に返る）。項目が依頼に無いものを足したか・範囲を狭めたかは判定しない（項目ごとの引用は CLI が照らし済み）。outcomes の引用の規則:
+- 目標の照合（query の inputs に item_ids があるときだけ）: inputs の request（依頼文）と decisions（決定の記録）と spec（監査済みの仕様。あるときだけ）から、利用者が求めている成果を全て挙げる（件数は決めない。同じ成果を重ねない。仕様の項目も成果の出どころとして扱う）。outcomes: [{ outcome, quotes: [{ source: request|decisions|spec, quote }], items: [項目の id] }]。items は、その成果を受け止めている目標・受け入れ基準・制約の項目の id（inputs の item_ids の中だけ）。受け止めている項目が無ければ items を空にする（その回の計画は使われず、利用者に返る）。項目が依頼に無いものを足したか・範囲を狭めたかは判定しない（項目ごとの引用は CLI が照らし済み）。outcomes の引用の規則:
 ${CITE_RULE}
 - 計画の見直し（inputs に previous_plan があるとき）: defects（観点の検証役の閉じた問いの no と CLI の静的な照合から作った欠陥。index は配列の位置）と answers（利用者の回答）がある。欠陥の主張が正しいとは限らない。全ての欠陥について目標と対象に照らし、直した（fixed）か根拠を挙げて退けた（rejected）か、Q3 の欠陥で、その部分を受け持てる単位が対象に無い（no_target）かを、defect_responses: [{ defect_index, action: fixed|rejected|no_target, reason }] で返す。重さで選ばない。閉じた問いの答えから作った欠陥を rejected にしても、その観点は次の検証で同じ問いに答え直される。no_target は観点を直しても解けない欠陥なので、計画はやり直さず、理由が呼ぶ側に返る（reason に、対象に何が無いかを書く）。欠陥に関係しない観点は id も中身も変えない（変えた観点だけが確かめ直される）。
 ${PLAN_RULES}` },

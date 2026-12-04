@@ -249,15 +249,15 @@ function jsGroups(lines, size, max) {
 
 export const readGoalFiles = C.readGoalFiles
 export const goalIds = (L) => [...L.goal.items, ...L.criteria, ...L.constraints].map((c) => c.id)
-export const goalSources = (L) => C.citeSources({ request: L.request, ...(L.decisions != null ? { decisions: L.decisions } : {}) })
+export const goalSources = (L) => C.citeSources({ request: L.request, ...(L.decisions != null ? { decisions: L.decisions } : {}), ...(L.spec != null ? { spec: L.spec } : {}) })
 
-export function newLedger({ goal, goalItems, checkedBy = null, phase = null, link = null, request, decisions = null, criteria = [], constraints, targets, contexts = [], repo = null, lenses, config, roles, seeds }) {
+export function newLedger({ goal, goalItems, checkedBy = null, phase = null, link = null, request, decisions = null, spec = null, criteria = [], constraints, targets, contexts = [], repo = null, lenses, config, roles, seeds }) {
   return {
     // phase: 呼ぶ側の段（coverage-build の design・impl など）。phase_start: 今の段の始まりの周・起動数・出来事の数（上限と status の今の段はここから数える）。
     // phase_records: reframe で出ていった段の status の節（findings・groups・events）。
     // link: 関係する単位を結ぶ語の正規表現（文字列か null）。枠の一部で、init と reframe が置く（静的な検査に渡す。単位 3）。
     // assets: 単位（id → path・範囲・hash・写し・状態・試行・受理した読み）。facts: ファイルの段が足した事実（足すだけ。今の根拠は単位の受理した読みから導く）。
-    version: 2, rev: 0, cycle: 1, phase, link, phase_start: { cycle: 1, agents: 0, events: 0 }, phase_records: {}, goal: { text: goal, items: goalItems, checked: !!checkedBy, checked_by: checkedBy, problems: [] }, request, decisions, criteria, constraints,
+    version: 2, rev: 0, cycle: 1, phase, link, phase_start: { cycle: 1, agents: 0, events: 0 }, phase_records: {}, goal: { text: goal, items: goalItems, checked: !!checkedBy, checked_by: checkedBy, problems: [] }, request, decisions, spec, criteria, constraints,
     // contexts: 参照だけの資産のファイル（--context）。網羅に数えず、判定役・確認役・全文レビューの索引に載せる。repo: 目標の本文の path を照らす基準。
     config: { ...DEFAULT_CONFIG, ...config }, roles, targets, contexts, repo, seeds: seeds || [],
     // wave_seq: 波の id の連番（呼び出しをまたいで増やす）。target_gaps: 計画役が no_target を付けた Q3 の欠陥（部分を受け持てる単位が対象に無い）。
@@ -752,7 +752,7 @@ export function decide(L, { missingTargets = [] } = {}) {
   if (L.cycle - roundBase(L) + 1 > L.config.max_cycles) return stop('limit', [`周が上限 ${L.config.max_cycles} を超えた。上限を上げる入力で再開する`])
   const spent = L.agents.length - L.phase_start.agents
   if (spent >= L.config.max_agents_total) return stop('limit', [`起動数が上限 ${L.config.max_agents_total} に達した（${spent}）。上限を上げる入力で再開する`])
-  if (L.goal.problems.length && !L.goal.checked) return stop('needs_input', ['依頼文・決定の記録が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
+  if (L.goal.problems.length && !L.goal.checked) return stop('needs_input', ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
   // 計画の段（計画役・観点の検証）の試行の上限は利用者に返す。
   const stuck = Object.entries(L.attempts).filter(([, n]) => n >= MAX_ATTEMPTS).map(([k]) => k)
   if (stuck.length) return stop('needs_input', ['試行の上限まで欠けた段がある'], { stuck })

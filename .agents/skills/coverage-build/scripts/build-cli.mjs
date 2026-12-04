@@ -27,7 +27,7 @@ const CHECK_TIMEOUT_MS = 1800000
 class Busy extends Fail { constructor(msg, extra = {}) { super(msg, { ...extra, busy: true }) } }
 const MULTI = ['input', 'target', 'check', 'task', 'fact']
 const KNOWN = {
-  init: ['state', 'mode', 'repo', 'goal', 'request', 'decisions', 'criteria', 'constraints', 'input', 'target', 'check', 'roles', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'call-boundary'],
+  init: ['state', 'mode', 'repo', 'goal', 'request', 'decisions', 'spec', 'criteria', 'constraints', 'input', 'target', 'check', 'roles', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'call-boundary'],
   next: ['state'], ingest: ['state', 'call', 'result'], 'run-checks': ['state'], status: ['state'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'], query: ['state', 'call', 'worker', 'task', 'fact'], submit: ['state', 'call', 'worker'],
   hint: ['state', 'text'], answer: ['state', 'id', 'text', 'file'], dismiss: ['state', 'id', 'text'], config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'audit-max-cycles', 'audit-max-agents-total', 'call-boundary'],
@@ -173,7 +173,7 @@ const items = (xs) => xs.map((c) => `- ${c.id}: ${c.text}`).join('\n') || '- な
 const listFiles = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => /\.(json|md|log)$/.test(f)) : [])
 
 // ---------------- 検査（coverage-audit の関数を同じ process で流す） ----------------
-// coverage-audit の台帳は stateDir/audit/state の 1 つに固定する。台帳が無ければ init、あれば reframe で段と枠（目標・基準・制約・決定の記録・観点・対象・参照）を差し替える。
+// coverage-audit の台帳は stateDir/audit/state の 1 つに固定する。台帳が無ければ init、あれば reframe で段と枠（目標・基準・制約・決定の記録・仕様・観点・対象・参照）を差し替える。
 // 同じ段・同じ枠のまま（取り込みの前）なら reframe し直さない（途中の検査と、coverage-audit の answer で足した A<n> を消さないため）。取り込んだ後は枠の控えを消し、
 // 次にその段を検査するときは reframe する（coverage-audit は同じ段で手続きが同じなら、内容の変わった単位だけを読み直す）。
 // 目標はこのスキルが照合済みなので、init には照合済みの印（--goal-checked coverage-build）を付け、coverage-audit は照合を流さない。reframe は台帳の印を残す。
@@ -218,7 +218,7 @@ function frameOf(L, dir, phase) {
   const files = {
     'goal.md': `${AUDIT_FRAMES[phase].frame}\n\n${items(L.goal.items)}\n`, 'request.md': `${L.request}\n`,
     ...(criteria.length ? { 'criteria.md': `${items(criteria)}\n` } : {}), ...(L.constraints.length ? { 'constraints.md': `${items(L.constraints)}\n` } : {}),
-    ...(L.decisions != null ? { 'decisions.md': `${L.decisions}\n` } : {}),
+    ...(L.decisions != null ? { 'decisions.md': `${L.decisions}\n` } : {}), ...(L.spec != null ? { 'spec.md': `${L.spec}\n` } : {}),
     'lenses.json': `${JSON.stringify([AUDIT_FRAMES[phase].lens])}\n`,
   }
   return { targets, contexts, files, key: sha(C.canon({ phase, targets: [...targets].sort(), contexts: [...contexts].sort(), files })).slice(0, 16) }
@@ -235,7 +235,7 @@ function ensureFrame(L, dir, phase, P) {
   const inFile = (f) => path.join(inDir, f)
   // 設計レビューだけ、関係する資産を結ぶ id の型（境界の行・受け入れ・振る舞い）を --link で渡す。ほかの段では渡さない（reframe で link は null に戻る）。
   const argv = [
-    '--state', state, ...['goal', 'request', 'criteria', 'constraints', 'decisions'].flatMap((k) => (F.files[`${k}.md`] ? [`--${k}`, inFile(`${k}.md`)] : [])),
+    '--state', state, ...['goal', 'request', 'criteria', 'constraints', 'decisions', 'spec'].flatMap((k) => (F.files[`${k}.md`] ? [`--${k}`, inFile(`${k}.md`)] : [])),
     '--lenses', inFile('lenses.json'), ...F.targets.flatMap((f) => ['--target', f]), ...F.contexts.flatMap((f) => ['--context', f]),
     '--repo', L.repo, '--phase', phase, ...(phase === 'design' ? ['--link', C.LINK_PATTERN] : []),
   ]
@@ -398,7 +398,7 @@ function cmdInit(o) {
   const callBoundary = callBoundaryOf(o) || 'none'
   const roles = { ...JSON.parse(read(path.join(HERE, 'roles.json'))), ...(o.roles ? JSON.parse(read(o.roles)) : {}) }
   const text = {
-    goal: read(need(o, 'goal')).trim(), request: read(need(o, 'request')).trim(), decisions: o.decisions ? read(o.decisions).trim() : null,
+    goal: read(need(o, 'goal')).trim(), request: read(need(o, 'request')).trim(), decisions: o.decisions ? read(o.decisions).trim() : null, spec: o.spec ? read(o.spec).trim() : null,
     criteria: o.criteria ? read(o.criteria) : '', constraints: o.constraints ? read(o.constraints) : '',
   }
   const g = readGoalFiles(text)
@@ -406,7 +406,7 @@ function cmdInit(o) {
   const pp = framePathProblems(g, { repo, targets, contexts: inputs })
   if (g.problems.length || pp.length) throw new Fail('目標・基準・制約に、引用か path の照合を通らない項目がある（台帳は作っていない。直して init をやり直す）', { problems: [...g.problems, ...pp] })
   const L = newLedger({
-    mode, repo, goal: text.goal, goalItems: g.goal, request: text.request, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints,
+    mode, repo, goal: text.goal, goalItems: g.goal, request: text.request, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints,
     inputs, targets, checks, config: posInts(o, LIMIT_KEYS), roles, auditPhases, callBoundary,
   })
   mkdirSync(dir, { recursive: true })
@@ -910,7 +910,8 @@ function inputsOf(L, dir, P, t) {
   const hs = hints(dir).filter((h) => P.hints.includes(h.id))
   const base = { mode: L.mode, repo: L.repo, goal: L.goal.text, items: L.goal.items.map(itemOf), criteria: L.criteria.map(itemOf), constraints: L.constraints.map(itemOf), writing: path.join(SKILL_DIR, 'references', 'writing.md'), hints: hs }
   const said = { request: L.request, decisions: L.decisions }
-  if (t.kind === 'goal') return { ...base, ...said, item_ids: goalIds(L) }
+  // 監査済みの仕様は目標の照合役にだけ渡す（詳細設計の役の出力の spec と取り違えない。設計の役は仕様を引いた基準・制約から読む）。
+  if (t.kind === 'goal') return { ...base, ...said, ...(L.spec != null ? { spec: L.spec } : {}), item_ids: goalIds(L) }
   if (t.kind === 'arch') return { ...base, ...said, input_paths: archInputs(L, dir), cover_ids: coverIds(L), baseline: baselineOf(L), previous: L.arch ? archPath(dir) : null, causes: L.arch ? L.arch_causes || [] : [] }
   if (UNIT_TASKS.includes(t.kind)) {
     const u = L.units[t.unit]
@@ -1049,10 +1050,10 @@ function cmdHint(o) {
   return { ok: true, id }
 }
 
-// answer: 目標・受け入れ基準・制約・決定の記録はファイルの中身を置き換え、引用と path を照らし直してから目標の照合をやり直す。
+// answer: 目標・受け入れ基準・制約・決定の記録・監査済みの仕様（spec）はファイルの中身を置き換え、引用と path を照らし直してから目標の照合をやり直す。
 // それ以外の id への回答は、利用者の言葉として決定の記録に足し、その行を引用する制約にして方式設計からやり直す。dismiss は記録だけ。
 // 検査が利用者に返した id（検査の止まった記録 audit_halt の ids）への answer は、coverage-audit の台帳の answer に渡す。
-const GOAL_FILES = { goal: 'goal', criteria: 'criteria', constraints: 'constraints', decisions: 'decisions' }
+const GOAL_FILES = { goal: 'goal', criteria: 'criteria', constraints: 'constraints', decisions: 'decisions', spec: 'spec' }
 const itemsText = (xs) => xs.map((c) => `- ${c.id}: ${c.text}${c.cites.map((q) => ` 〔${q.source}: ${q.quote}〕`).join('')}`).join('\n')
 // 回答から作る制約の id: 目標・基準・制約の id に無い最小の A<n>（利用者が書いた A<n> や、coverage-build から渡った A<n> と重ねない）。
 const freeAnswerId = (ids) => { let n = 1; while (ids.includes(`A${n}`)) n++; return `A${n}` }
@@ -1066,11 +1067,11 @@ function answer(dir, o, dismiss) {
   if (id in GOAL_FILES) {
     if (dismiss) throw new Fail(`${id} は dismiss できない`)
     const body = o.file ? read(o.file) : need(o, 'text')
-    const text = { goal: L.goal.text, request: L.request, decisions: L.decisions, criteria: itemsText(L.criteria), constraints: itemsText(L.constraints), [id]: id === 'goal' || id === 'decisions' ? body.trim() : body }
+    const text = { goal: L.goal.text, request: L.request, decisions: L.decisions, spec: L.spec ?? null, criteria: itemsText(L.criteria), constraints: itemsText(L.constraints), [id]: ['goal', 'decisions', 'spec'].includes(id) ? body.trim() : body }
     const g = readGoalFiles(text)
     const pp = framePathProblems(g, { repo: L.repo, targets: L.targets, contexts: L.inputs })
     if (g.problems.length || pp.length) throw new Fail(`直した ${id} が引用か path の照合を通らない（台帳は変えていない）`, { problems: [...g.problems, ...pp] })
-    Object.assign(L, { goal: { text: text.goal, items: g.goal, checked: false, problems: [] }, decisions: text.decisions, criteria: g.criteria, constraints: g.constraints, need_arch: L.mode !== 'review' })
+    Object.assign(L, { goal: { text: text.goal, items: g.goal, checked: false, problems: [] }, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints, need_arch: L.mode !== 'review' })
     delete L.attempts.goal
     for (const p of ['design', 'impl', 'review']) delete L.audits[p] // 照らす目標・基準が変わったので、中身が同じでもレビューをやり直す
     save(dir, L)
