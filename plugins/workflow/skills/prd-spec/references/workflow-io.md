@@ -17,6 +17,7 @@
 | `from` | 始める段（省略時 `1`）。`1` / `2` / `3` / `3a` / `3b` / `4` / `5` / `6` / `3a'` / `7` / `8` / `9` |
 | `state` | `from` が `1` 以外のとき要る。前の run の `next_args` ごと渡す（§3） |
 | `role_opts` | 任意。役割ごとの `{ model, effort }` の上書き（§2） |
+| `boundary` | 任意。`none`（既定。段をまたいで 1 回の run で進める）か `kind`。`kind` では、次の段の種類（`prd-spec.js` の `STAGE_KIND`。監査の段 5・8 は `check`、役を起動するほかの段は `make`、段 9 は種類なし）がその run で最後に流した段の種類と違えば、その段を始めずに `continue` で返す。呼ぶ側は `next_args` を別の runner（別のモデルの提供元など）で起動できる。裁定の検証（verifier）は裁定と同じ段の中で回るので `make` の段に入る。`next_args` に載り、`state_hash` には数えない |
 | `gates_answered` | 任意。`{ <ゲート（`g1`〜`g<MAX_GATES>`）>: [<そのゲートの needs_answers の question_ids>] }`。形が違えば agent を起動する前に止まる。いつ何を足すかは SKILL.md「## 中継」の「呼び直し」が正。ゲートを越える条件は prd-spec.js の `needsAnswers`。`next_args` には載らず、`state_hash` にも数えない |
 
 args は JSON の値（オブジェクト）で渡す。JSON を文字列にした args を受けると、run は agent を起動する前に止まる（呼び出し側の誤りを黙って救わない）。
@@ -41,7 +42,7 @@ stdout の digest を突き合わせる（flow は `doc_check flow` の `content
 
 ```json
 {
-  "status": "done | needs_answers | blocked",
+  "status": "done | needs_answers | blocked | continue",
   "questions_path": "needs_answers と、stop_reason が upstream_gap の blocked のとき W/questions.md（司令塔が doc_check questions で導出してから見せる）",
   "questions_json_path": "needs_answers と、stop_reason が upstream_gap の blocked のとき W/questions.json（選択式で出すための同じ問い）",
   "gate": "needs_answers のときそのゲート（開いた順に g1・g2・…。MAX_GATES まで）",
@@ -51,7 +52,8 @@ stdout の digest を突き合わせる（flow は `doc_check flow` の `content
   "remaining_blocking": ["stop_reason が pass_limit か no_progress の blocked のとき、本文に反映されていない blocking の指摘の ID（hold の文案にしたものを含む）"],
   "carried_blocking": ["stop_reason が pass_limit か no_progress の blocked のとき、remaining_blocking のうち最後のパスの監査が出したのではなく前のパスから持ち越した ID"],
   "doc_blocking": "stop_reason が pass_limit か no_progress の blocked のとき、残った doc_check の blocking の件数",
-  "next_args": "needs_answers と、やり直せる blocked のとき。次の run の args（渡し方は下の 1 つ目の項）",
+  "next_args": "needs_answers と、やり直せる blocked と、continue のとき。次の run の args（渡し方は下の 1 つ目の項）",
+  "next_kind": "continue のとき、next_args が始める段の種類（make | check）",
   "tree_digest": "最後の監査が見た木の digest（done のとき）",
   "open_tbd": ["開いている TBD の ID"],
   "holds": ["本文に反映した保持規則の resolution の ID（writer に渡したもの）"],
@@ -64,14 +66,14 @@ stdout の digest を突き合わせる（flow は `doc_check flow` の `content
   "passes": "改稿と監査のパスの数",
   "item_routes": { "requirements/auth#PR-AUTH-003": "再発で経路を変えた項目の今の経路（decision | hold | exhausted）" },
   "skipped": [{ "step": "起動しなかった agent の label（verifier:3a'v など）", "fact": "外した事実の符号: `unchanged`・`carried_only`（値の集合は prd-spec.js の SKIP_FACTS）", "ids": ["根拠の ID（unchanged は候補の選択で当たった回答、carried_only は 3a から持ち越した問い）"] }],
-  "reason": "blocked のときの理由。needs_answers でも、gates_answered の問いが今の問いと違ったときと、回答のファイルの検査に落ちたときはその理由",
+  "reason": "blocked と continue のときの理由。needs_answers でも、gates_answered の問いが今の問いと違ったときと、回答のファイルの検査に落ちたときはその理由",
   "resumable": "resumeFromRunId で呼び直して進むか。needs_answers は回答のファイルの検査（flow-check の doc_check answers）に落ちたときのほか true、blocked は next_args があり、結果を返さずに終わった agent があるか stop_reason が budget のときだけ true（完了した agent は resume で保存された結果を返すので、それ以外の blocked は同じ所で同じ理由を返す）"
 }
 ```
 
 - **`next_args` は完成形で、司令塔は変えずに渡す。** SKILL.md とこの文書で「`next_args` を渡す」と書いたところは、すべてこの規則による。
   回答は `answers_path` に逐語で書き、`next_args` には入れない。変えてよいのは run のデータではない環境の欄の
-  `skillDir`（plugin の更新で版のパスが変わる）と `role_opts`（レート制限などで役の配分を変える）だけである（`prd-spec.js` の `ENV_ARGS`）。
+  `skillDir`（plugin の更新で版のパスが変わる）と `role_opts`（レート制限などで役の配分を変える）と `boundary`（段の種類で run を区切るか）だけである（`prd-spec.js` の `ENV_ARGS`）。
   `state_hash` はそれ以外の欄すべての hash で、合わなければ（打ち直しでどれかの値が変わった）run は agent を起動する前に止まる。
   最上位の欄の空の配列・オブジェクトは、欄が無いのと同じに扱う。`state` は plain JSON で、Map・Set を含まない（runtime の境界を越えると中身が失われる）。
 - **呼び直しは resume か `next_args`**（使い分けは SKILL.md「## 中継」の「呼び直し」が正）。`next_args` の経路では、状態は W のファイルと

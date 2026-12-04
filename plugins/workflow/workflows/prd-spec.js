@@ -389,7 +389,7 @@ function fnv(text) {
 // ENV_ARGS: 司令塔が next_args で変えてよい欄（run のデータではない環境。どれを変えてよいかは references/workflow-io.md §3）。
 // nextArgsHash はこれと state_hash の外をすべて覆う。state だけを覆うと workspace・existing_docs・from の写し間違いが通る。
 // 最上位の空の配列・オブジェクトは欄が無いのと同じに扱う（この script がそう読むので、打ち直しで [] を落としても意味は変わらない）。
-const ENV_ARGS = ['skillDir', 'role_opts']
+const ENV_ARGS = ['skillDir', 'role_opts', 'boundary']
 // RESUME_ARGS: resumeFromRunId で呼び直すときに元の run の args へ足す欄。next_args には載らないので hash の外に置く（入れると、next_args から
 // 始めた run の resume が state_hash で止まる）。
 const RESUME_ARGS = ['gates_answered']
@@ -667,6 +667,12 @@ const NOT_RUN = `応答しませんでした（${NOT_RUN_WHY}。この段から�
 // STOP_REASONS: 返り値の stop_reason の閉集合（references/workflow-io.md §3。tests が照合する）。budget は token の目標（budget.total）に
 // 達して agent を起動できなくなったとき。upstream_gap は仕様書だけを書く run（specOnly）で、初稿の監査の裁定（段 6）までに価値の問いが出たとき。
 const STOP_REASONS = ['pass_limit', 'no_progress', 'budget', 'upstream_gap']
+// BOUNDARIES: args.boundary の値。none は段をまたいで 1 回の run で進める。kind は、次の段の種類（STAGE_KIND）が今の run で最後に流した段の種類と
+// 違えば、その段を始めずに status continue で返す（next_args はその段から始める）。呼ぶ側が作る段と確かめる段で別の runner を選べるようにする。
+const BOUNDARIES = ['none', 'kind']
+// STAGE_KIND: 段の種類。check は監査の役（implementer・grounding・crossDoc）だけを起動する段、make はそれ以外の役を起動する段。段 9 は役を起動しないので種類を持たない。
+// 裁定の独立した検証（verifier）は、裁定と同じ段の中で差し戻しを 1 回挟んで回るので、段の境界では分けない（make の段に入る）。
+const STAGE_KIND = { 1: 'make', 2: 'make', 3: 'make', '3a': 'make', '3b': 'make', 4: 'make', 5: 'check', 6: 'make', "3a'": 'make', 7: 'make', 8: 'check', 9: null }
 
 // SKIP_FACTS: 返り値の skipped の fact の閉集合（references/workflow-io.md §3。tests が照合する）。skipped は制御の流れの記録なので、
 // W の状態の所見（notices）に混ぜず、state にも載せない（next_args を増やさない）。
@@ -862,9 +868,11 @@ const W = String(input.workspace || '').replace(/\/+$/, '')
 const SKILL_DIR = String(input.skillDir || '').replace(/\/+$/, '')
 const ENTRY = input.entry || 'new'
 const FROM = String(input.from || '1')
+const BOUNDARY = input.boundary === undefined ? 'none' : input.boundary
 if (!W.startsWith('/')) throw new Error('args.workspace に workspace の絶対パスを渡してください（S0 で作ったもの）')
 if (!SKILL_DIR.startsWith('/')) throw new Error('args.skillDir にこのスキルの絶対パスを渡してください')
 if (!ENTRIES.includes(ENTRY)) throw new Error(`args.entry は ${ENTRIES.join(' / ')} のどれかです（既存文書の監査と改訂は existing）: "${ENTRY}"`)
+if (!BOUNDARIES.includes(BOUNDARY)) throw new Error(`args.boundary は ${BOUNDARIES.join(' / ')} のどれかです: "${BOUNDARY}"`)
 if (!STAGES.includes(FROM)) throw new Error(`args.from は段の境界（${STAGES.join(' / ')}）のどれかです: "${FROM}"`)
 const EXISTING = Array.isArray(input.existing_docs) ? input.existing_docs : []
 const badDocs = EXISTING.filter((d) => !d || typeof d !== 'object' || typeof d.key !== 'string' || !DOC_KEY.test(d.key) || typeof d.fixed !== 'boolean')
@@ -904,7 +912,7 @@ if (FROM !== '1' && canonicalText(Object.keys(state.fixed_sha || {})) !== canoni
   throw new Error(`args.state.fixed_sha（固定の文書 ${list(FIXED_KEYS)} の段 1 の入口の sha256）が existing_docs と合いません。返った next_args を変えずに渡すか、段 1 から始めてください`)
 }
 
-const BASE_ARGS = { workspace: W, skillDir: SKILL_DIR, entry: ENTRY, existing_docs: EXISTING, role_opts: input.role_opts || {} }
+const BASE_ARGS = { workspace: W, skillDir: SKILL_DIR, entry: ENTRY, existing_docs: EXISTING, role_opts: input.role_opts || {}, ...(BOUNDARY !== 'none' ? { boundary: BOUNDARY } : {}) }
 const argsFrom = (from, st) => {
   const out = { ...BASE_ARGS, from, state: JSON.parse(JSON.stringify(st)) }
   return { ...out, state_hash: nextArgsHash(out) }
@@ -3149,7 +3157,14 @@ async function enterFromDisk(from) {
 
 let next = FROM
 let outcome = null
+// ranKind: この run で最後に流した段の種類（args.boundary が kind のときの区切りに使う）。
+let ranKind = null
 while (outcome === null) {
+  // 段の境界で返すので、next_args は次の段から始める（budget の止まりと同じ。段を出た run の台帳は戻さない）。
+  if (BOUNDARY === 'kind' && ranKind && STAGE_KIND[next] && STAGE_KIND[next] !== ranKind) {
+    outcome = finish('continue', { reason: `段の種類の区切り（boundary: kind）: 段 ${next} は ${STAGE_KIND[next]} の段なので、この run（${ranKind}）では始めません。next_args で段 ${next} から続ける`, next_args: nextArgs(next), next_kind: STAGE_KIND[next] })
+    break
+  }
   // 段の境界で止めるので、next_args は次の段から始める（その段の token を決める前。段を出た run の台帳は戻さない）。
   if (budgetOut()) {
     outcome = finish('blocked', { reason: `token の目標（budget.total）に達したので、段 ${next} を始めません。目標を上げて段 ${next} から続ける（呼び直し方は SKILL.md「## 中継」）`, stop_reason: 'budget', next_args: nextArgs(next) })
@@ -3168,6 +3183,7 @@ while (outcome === null) {
     phase(PHASE_OF[next])
     r = next !== FROM ? null : ENTRY_CHECK ? await enterFromDisk(FROM) : restorePending ? await restoreEntry(FROM) : null
     if (!r) r = await STAGE_FNS[next]()
+    if (STAGE_KIND[next]) ranKind = STAGE_KIND[next]
   } catch (e) {
     if (scriptDefect) r = null
     else if (e && e.budgetStop) r = blocked(e.message, running, { stop_reason: 'budget' })

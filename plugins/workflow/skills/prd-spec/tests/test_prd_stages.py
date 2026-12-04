@@ -5978,5 +5978,57 @@ class SameSessionResume(unittest.TestCase):
         self.assertTrue(run({"args": args(), "budget": {"total": 0}})["result"]["resumable"])
         self.assertFalse(run({"args": args()})["result"]["resumable"])
 
+@unittest.skipIf(shutil.which("node") is None, "node が無い環境ではスキップする")
+class BoundaryKind(unittest.TestCase):
+    """args.boundary が kind のとき、段の種類（make | check）が変わる境界で continue を返し、next_args で続けると none と同じ所で done になる。"""
+
+    SPEC = {"flow_open": 1, "ruled_at": {"3": ["RS-001"]}, "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001"}]}}
+    CHECK_ROLES = ("implementer:", "grounding:", "cross-doc", "crossDoc")
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.world = str(Path(self._tmp.name) / "world.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_kindでは段の種類が変わる境界でcontinueを返しnext_argsで続けるとdoneになる(self):
+        full = run({"args": args(), **self.SPEC})
+        self.assertEqual(full["result"]["status"], "done")
+        a, runs = args(boundary="kind"), []
+        for _ in range(20):
+            r = run({"args": a, **self.SPEC, "world": self.world})
+            runs.append(r)
+            if r["result"]["status"] != "continue":
+                break
+            a = r["result"]["next_args"]
+        res = [x["result"] for x in runs]
+        self.assertEqual(res[-1]["status"], "done", res[-1].get("reason"))
+        conts = res[:-1]
+        self.assertGreaterEqual(len(conts), 2, [x.get("next_kind") for x in res])
+        self.assertEqual(conts[0]["next_args"]["from"], "5")
+        for x in conts:
+            self.assertIn(x["next_kind"], ("make", "check"))
+            self.assertEqual(x["next_args"]["boundary"], "kind", "next_args が boundary を運ぶ")
+            self.assertFalse(x["resumable"])
+        # 種類は交互に変わり、check の run は監査の役（と機械の flow-check）だけを起動する。
+        kinds = ["make"] + [x["next_kind"] for x in conts]
+        self.assertTrue(all(p != q for p, q in zip(kinds, kinds[1:])), kinds)
+        for kind, r in zip(kinds, runs):
+            roles = [l for l in r["labels"] if not l.startswith("flow-check")]
+            self.assertTrue(roles, kind)
+            is_check = [l.startswith(self.CHECK_ROLES) for l in roles]
+            self.assertTrue(all(is_check) if kind == "check" else not any(is_check), (kind, r["labels"]))
+        # 区切っても起動する役は none の run と同じ（flow-check は段の入口の照合が足されるので比べない）。
+        strip = lambda ls: [l for l in ls if not l.startswith("flow-check")]
+        self.assertEqual([l for r in runs for l in strip(r["labels"])], strip(full["labels"]))
+
+    def test_boundaryの値はnoneかkindだけで既定はnone(self):
+        self.assertEqual(value("BOUNDARIES"), ["none", "kind"])
+        self.assertIn("args.boundary は none / kind のどれかです", run({"args": args(boundary="stage")})["error"] or "")
+        done = run({"args": args(boundary="none"), **self.SPEC})["result"]
+        self.assertEqual(done["status"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

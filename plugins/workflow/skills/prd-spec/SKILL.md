@@ -121,6 +121,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
   要求文書の改訂（`entry: existing`）を先に走らせてから仕様書を起こし直すことを伝える。
   ここで答えをもらって仕様書の run に渡すと、要求文書に無い判断が仕様書にだけ入る。
 - **Workflow が例外で終わった、または `reason` が「script の不変条件に反しました」**: `references/workflow-io.md` §5 に従う。
+- **`continue`**（args の `boundary` が `kind` のときだけ）: 段の種類が変わる境界で run が返った。`next_kind`（`make` | `check`）の段を、返った `next_args` を変えずに同じ名前で起動する（runner は呼ぶ側が種類ごとに選んでよい）。`gates_answered` は足さない。
 - **`done`**: 下の「保存」へ進む。
 
 **呼び直し**（resume と `next_args` の使い分けは、ここにだけ書く）:
