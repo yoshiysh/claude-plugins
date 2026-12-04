@@ -23,16 +23,15 @@ sha256_of() {
   fi
 }
 
-# fetch <url> <sha256> <出力先>: 作業の場所に落とし、sha256 が合ったときだけ出力先へ置く。
+# fetch <url> <sha256> <作業の場所の出力先>: 落として sha256 を照らす。合わなければ止まり、置き場へは移さない。
+# 置き場への移動は呼ぶ側が行う（同じ path への mv は GNU mv で失敗するので、ここでは移さない）。
 fetch() {
-  tmp="$work/$(basename -- "$3")"
-  curl -sSfL --retry 3 -o "$tmp" "$1"
-  got=$(sha256_of "$tmp")
+  curl -sSfL --retry 3 -o "$3" "$1"
+  got=$(sha256_of "$3")
   if [ "$got" != "$2" ]; then
     echo "setup-formal: $1 の sha256 が versions.mk と違います（${got}）。置かずに止めます" >&2
     exit 1
   fi
-  mv "$tmp" "$3"
 }
 
 case "$(uname -s)-$(uname -m)" in

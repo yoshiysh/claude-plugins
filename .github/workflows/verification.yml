@@ -31,9 +31,9 @@ jobs:
           if [ "$EVENT_NAME" = pull_request ]; then
             git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files"
             run_bp_prd=$(sh tests/formal/bp-prd/prd_sections.sh affected tests/formal/bp-prd/PRD.sections \
-              tests/formal/bp-prd/ .github/workflows/verification.yml < "$RUNNER_TEMP/changed-files")
+              tests/formal/bp-prd/ .github/workflows/verification.yml versions.mk < "$RUNNER_TEMP/changed-files")
 
-            if grep -E '^(tests/formal/formal-method-skill/|\.agents/skills/formal-method/|plugins/verification/skills/formal-method/|plugins/formal-method/|\.github/workflows/verification\.yml)' "$RUNNER_TEMP/changed-files" > /dev/null; then
+            if grep -E '^(tests/formal/formal-method-skill/|\.agents/skills/formal-method/|plugins/verification/skills/formal-method/|plugins/formal-method/|\.github/workflows/verification\.yml|versions\.mk$)' "$RUNNER_TEMP/changed-files" > /dev/null; then
               run_formal_skill=true
             else
               run_formal_skill=false
@@ -183,7 +183,7 @@ jobs:
           path: plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/node_modules
           key: runtime-deps-${{ runner.os }}-${{ hashFiles('plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/package-lock.json') }}
       # plugin が同梱する Rust の crate（plugins/*/crates/*。formal-method-core・prd-graph など）を make test-rust で検査する。
-      # prd-spec の doc_check は既存文書の改訂で prd-graph を呼ぶので、unittest の前に toolchain を置く。
+      # prd-spec の doc_check は全ての run で prd-graph を呼ぶので、unittest の前に toolchain を置く。
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: '1.99.0'
