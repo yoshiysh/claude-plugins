@@ -324,7 +324,7 @@ function citeSources(sources) {
   const out = {}
   for (const [k, t] of Object.entries(sources || {})) {
     if (typeof t !== 'string') continue
-    const bullets = t.split('\n').map((l) => /^-\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].replace(/^[A-Z][A-Z0-9]*\d[:：]\s*/, ''))
+    const bullets = t.split('\n').map((l) => /^-\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].replace(/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*[:：]\s*/, ''))
     const rows = k === 'request' || k === 'spec' ? t.split('\n').filter((l) => l.trim()) : []
     out[k] = { text: norm(t), whole: [norm(t), ...[...bullets, ...rows].map(norm)] }
   }

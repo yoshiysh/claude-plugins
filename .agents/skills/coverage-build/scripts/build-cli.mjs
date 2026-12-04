@@ -173,7 +173,7 @@ const items = (xs) => xs.map((c) => `- ${c.id}: ${c.text}`).join('\n') || '- な
 const listFiles = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => /\.(json|md|log)$/.test(f)) : [])
 
 // ---------------- 検査（coverage-audit の関数を同じ process で流す） ----------------
-// coverage-audit の台帳は stateDir/audit/state の 1 つに固定する。台帳が無ければ init、あれば reframe で段と枠（目標・基準・制約・決定の記録・観点・対象・参照）を差し替える。
+// coverage-audit の台帳は stateDir/audit/state の 1 つに固定する。台帳が無ければ init、あれば reframe で段と枠（目標・基準・制約・決定の記録・仕様・観点・対象・参照）を差し替える。
 // 同じ段・同じ枠のまま（取り込みの前）なら reframe し直さない（途中の検査と、coverage-audit の answer で足した A<n> を消さないため）。取り込んだ後は枠の控えを消し、
 // 次にその段を検査するときは reframe する（coverage-audit は同じ段で手続きが同じなら、内容の変わった単位だけを読み直す）。
 // 目標はこのスキルが照合済みなので、init には照合済みの印（--goal-checked coverage-build）を付け、coverage-audit は照合を流さない。reframe は台帳の印を残す。

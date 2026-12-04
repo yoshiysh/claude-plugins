@@ -30,6 +30,14 @@ test('init --spec: 〔spec: …〕の逐語の引用を受け、短い引用は�
   assert.deepEqual(L.criteria.find((c) => c.id === 'AC2').cites, [{ source: 'spec', quote: '入力が負の数なら 0 を返す' }])
 })
 
+test('init --spec: ハイフンや小文字を含む ID（RS-004:・sp-auth-1:）の箇条も、ID を除いた本文の全体なら 12 字未満で引ける', (t) => {
+  const spec = '# 仕様\n\n- RS-004: 結果は整数で返す\n- sp-auth-1: 負なら 0 を返す\n'
+  const criteria = '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 整数 〔spec: 結果は整数で返す〕\n- AC3: 負なら 0 〔spec: 負なら 0 を返す〕\n'
+  const { state, r } = initWithSpec(t, { spec, criteria })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  assert.deepEqual(ledger(state).criteria.slice(1).map((c) => c.cites), [[{ source: 'spec', quote: '結果は整数で返す' }], [{ source: 'spec', quote: '負なら 0 を返す' }]])
+})
+
 test('init: --spec が無いのに〔spec: …〕を書いた行と、仕様に逐語で無い引用・12 字未満の部分の引用を拒否し、台帳を作らない', (t) => {
   const a = initWithSpec(t, { withSpec: false })
   assert.equal(a.r.code, 2)

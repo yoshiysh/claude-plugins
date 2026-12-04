@@ -90,5 +90,18 @@ test('--goal-checked coverage-build: 仕様を引く基準の台帳を受けて�
   const rf = cli('reframe', '--state', state, '--goal', path.join(d, 'goal.md'), '--request', path.join(d, 'request.md'), '--criteria', path.join(d, 'criteria-spec.md'),
     '--spec', path.join(d, 'spec-new.md'), '--target', paths['a.md'], '--phase', 'design')
   assert.equal(rf.code, 0, JSON.stringify(rf))
+  assert.equal(rf.kept, false, '仕様の変更は手続きの指紋を変えるので、同じ段でも全てを読み直す')
   assert.equal(ledger(state).spec, next.trim())
+  const same = cli('reframe', '--state', state, '--goal', path.join(d, 'goal.md'), '--request', path.join(d, 'request.md'), '--criteria', path.join(d, 'criteria-spec.md'),
+    '--spec', path.join(d, 'spec-new.md'), '--target', paths['a.md'], '--phase', 'design')
+  assert.equal(same.code, 0, JSON.stringify(same))
+  assert.equal(same.kept, true, '同じ仕様のままの同じ段の reframe は読みを持ち越す')
+})
+
+test('init --spec: ハイフンや小文字を含む ID（RS-004:・sp-auth-1:）の箇条も、ID を除いた本文の全体なら 12 字未満で引ける', (t) => {
+  const spec = '# 仕様\n\n- RS-004: 節ごとに読む\n- sp-auth-1: 指摘を返す\n'
+  const criteria = '- AC1: 節ごとに読む 〔spec: 節ごとに読む〕\n- AC2: 指摘を返す 〔spec: 指摘を返す〕\n'
+  const { state, r } = initWithSpec(t, { spec, criteria })
+  assert.equal(r.code, 0, JSON.stringify(r))
+  assert.deepEqual(ledger(state).criteria.map((c) => c.cites), [[{ source: 'spec', quote: '節ごとに読む' }], [{ source: 'spec', quote: '指摘を返す' }]])
 })
