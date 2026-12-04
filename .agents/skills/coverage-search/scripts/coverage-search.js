@@ -1,9 +1,6 @@
 export const meta = {
   name: 'coverage-search',
-  // description は、dynamic-workflow-runner の readSourceMetadata が name と description の
-  // 両方を必須とするため追加したもの（runner 経由で起動する際の要件）。振る舞いの正本は
-  // SKILL.md と SPEC で、この文面は runner に読ませる要約にすぎない。
-  description: '対応表を作る 1 つの段の行を起動する。args の段（propose か verify）の行ごとに役を 1 体起動し、役は stateDir の入口で claim して担当を取り、結果ファイルを書いて submit で対応表に出す。段の順序と次の段の決定は CLI の next が持つ。返すのは起動の記録と tokens だけ',
+  description: '対応表を作る 1 つの段の行を起動する。args の段（propose か verify）の行ごとに役を 1 体起動する。提案役は stateDir の入口で claim して担当を取り、結果ファイルを書いて submit で対応表に出す。裏取り役は役用ディレクトリ（stateDir/verify/<callId>-<worker>/）で担当を取り、結果ファイルだけを書く（提出は呼ぶ側が ingest で行う）。段の順序と次の段の決定は CLI の next が持つ。返すのは起動の記録と tokens だけ',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'propose', detail: '対応付け役が、用語の詰め合わせごとに、用語とコードの名前とパスの対応を提案する（用語ごとに主たる対応を 1 件定めて先頭に置く。提案のパスは列挙されたファイルの中からだけ選ぶ）' },
@@ -13,6 +10,7 @@ export const meta = {
 }
 
 // native Workflow は本体に meta を渡さないので、本体が実行に使う limits の写しを置く（一致は tests/coverage-search-workflow.test.mjs が照らす）。
+// 1 回の呼び出しの起動数の上限は、この LIMITS が正で、CLI（search-core.mjs）はここから値を導く（CLI の側に数値の写しは無い）。
 const LIMITS = { maxAgents: 8, concurrency: 8, timeoutMs: 12000000, agentTimeoutMs: 600000, maxOutputBytes: 4000000 }
 const STAGES = ['propose', 'verify']
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
@@ -30,14 +28,16 @@ const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 const cliOf = (state) => `${String(state).replace(/[\\/]+$/, '')}/search-cli.mjs`
 // 結果ファイルの置き場の規約: stateDir の results の下に、呼び出しと worker で 1 つに定まる名前で置く。
 const resultOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/results/${callId}-${worker}.json`
+// 裏取り役の作業ディレクトリの規約: stateDir の verify の下に、呼び出しと worker で 1 つに定まる名前で置く（中身は CLI の next が用意する）。
+const workOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/verify/${callId}-${worker}`
 
 const COMMON = `
 ## 共通の前提
 - 目的: 依頼の言葉（用語）から対象 repo のファイルを特定するための対応表を作る。あなたはその中の 1 つの役で、取った担当だけを行う。
-- 対応表を書くのは CLI だけ。あなたの入力は claim の出力にあり、出力は結果の JSON を決められた置き場に書いて submit で出す。返り値で内容を返さない。
+- 対応表を書くのは CLI だけ。あなたの入力は、段ごとに定められた取り方（claim の出力、または作業ディレクトリの assignment.json）で取り、出力は結果の JSON を決められた置き場に書く。返り値で内容を返さない。
 - 対象 repo の本体と写しを変えない。書いてよいのは、あなたの結果ファイルだけ。
 - 読めなかったもの・決められなかったものは推測で埋めない。CLI の出力に無いことを前提にしない。
-- どの命令（claim・submit・search）も、終了状態 3 で返ったら（lock の待ちが切れた）、同じ命令を流し直す（担当は失われない）。
+- 命令が終了状態 3 で返ったら（lock の待ちが切れた）、同じ命令を流し直す（担当は失われない）。
 `
 const PROPOSE_GUIDE = `### 手順（段: propose。対応の提案）
 1. 取る命令を流す。出力の terms が担当の用語（term が原文、normalized_term が照合キー）、files が列挙されたファイルの一覧（path と hash と、写しの置き場 snap）、names が写しから抽出されたコードの名前の一覧。
@@ -50,19 +50,36 @@ const PROPOSE_GUIDE = `### 手順（段: propose。対応の提案）
 ### 結果の形（結果ファイルに書く JSON）
 { terms: [{ term, proposals: [{ names: [...], paths: [...] }] }], basis_hashes: { <path>: <hash> } }
 - terms は担当の用語の全てについてちょうど 1 つずつ。term は claim の出力の term の原文をそのまま書く。
-- basis_hashes は、提案の paths に挙げた全てのファイルについて、依った写しの hash（claim の出力の files の hash）を path ごとに書く（依った hash が今の hash と違う提出は受け付けない）。`
+- basis_hashes は、提案の paths に挙げた全てのファイルについて、依った写しの hash（claim の出力の files の hash）を path ごとに書く（依った hash が今の hash と違う提出は受け付けない。hash が違うと言われたら、取る命令を流し直して今の hash を取り直してから書き直す）。`
 const VERIFY_GUIDE = `### 手順（段: verify。裏取り）
-1. 取る命令を流す。出力の entries が担当の対応（id と term と names）。対応のパスは渡されない（伏せられている）。パスを推測で埋めない。
-2. 対応ごとに、CLI の search を使って、用語とコードの名前から対応先のファイルを実際に探す。search の命令は「node <stateDir の入口> search --state <state> --name <コードの名前>」で、入口と state は取る命令と同じものを書く。検索は対応ごとに最大 5 回まで（名前を変えて探してよい）。
-3. 探して着いたパス（候補の先頭ではなく、自分が対応先だと判断したパス）を結果に書く。5 回探しても着かなければ、着いたパスは null にする。着いたパスと対応のパスが一致したときだけ裏取り通過になる判定は CLI の側にあるので、判定そのものは書かない。
+1. 作業ディレクトリの assignment.json を Read で読む。entries が担当の対応（id と term と names）。対応のパスは作業ディレクトリのどこにも無い（伏せられている）。パスを推測で埋めない。
+2. 作業ディレクトリの外は読まない。特に、stateDir 本体の map.json（対応表）・meta.json・files.json と、上のディレクトリのファイルは、読まない対象として明記する（対応のパスはそこから写さない）。
+3. 対応ごとに、CLI の search を使って、用語とコードの名前から対応先のファイルを実際に探す。search の命令は「node <作業ディレクトリ>/search-cli.mjs search --state <作業ディレクトリ> --name <コードの名前>」。検索は対応ごとに最大 5 回まで（名前を変えて探してよい）。
+4. 探して着いたパス（候補の先頭ではなく、自分が対応先だと判断したパス）を結果に書く。5 回探しても着かなければ、着いたパスは null にする。着いたパスと対応のパスが一致したときだけ裏取り通過になる判定は CLI の側にあるので、判定そのものは書かない。
 ### 結果の形（結果ファイルに書く JSON）
 { verdicts: [{ entry, searches, arrived_path }] }
-- verdicts は担当の対応の全てについてちょうど 1 つずつ。entry は対応の id、searches はその対応に使った検索の回数（0 から 5）、arrived_path は着いたパスか null。`
+- verdicts は担当の対応の全てについてちょうど 1 つずつ。entry は対応の id、searches はその対応に使った検索の回数（0 から 5）、arrived_path は着いたパスか null。
+- 結果ファイルは作業ディレクトリの result.json に書く。submit は流さない（提出は呼ぶ側が ingest で行う）。`
 const GUIDES = { propose: PROPOSE_GUIDE, verify: VERIFY_GUIDE }
 
 const WORKER_SCHEMA = { type: 'object', properties: { notes: { type: 'array', items: { type: 'string' } } }, required: ['notes'] }
 
-const promptOf = (w) => `${COMMON}
+const promptOf = (w) => {
+  // 裏取り役は役用ディレクトリで動く。stateDir 本体（対応表のある場所）は prompt に渡さない。
+  if (A.stage === 'verify') {
+    const wd = workOf(A.state, A.callId, w.id)
+    return `${COMMON}
+## あなたの役（${w.role}、worker ${w.id}、段 verify）
+### 作業ディレクトリ（担当・写し・search の入口はここにだけある）
+${wd}
+### 手順と結果の形
+${VERIFY_GUIDE}
+### 結果の置き場
+結果の JSON は ${wd}/result.json に Write で書く。submit は流さない（提出は呼ぶ側が ingest で行う）。
+### 返り値
+気づいたこと（notes。命令が流せなかったことなど）だけ。内容（対応・判定）は返り値に書かない。`
+  }
+  return `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${A.stage}）
 ### 担当を取る命令（この行をそのまま Bash で流す。出力は JSON）
 node ${sq(cliOf(A.state))} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
@@ -74,6 +91,7 @@ node ${sq(cliOf(A.state))} submit --state ${sq(A.state)} --call ${sq(A.callId)} 
 submit の出力が ok でなければ、problems の理由を読んで結果ファイルを書き直し、同じ submit の行を流し直す。
 ### 返り値
 気づいたこと（notes。命令が流せなかった・拒まれたことなど）だけ。内容（対応・判定）は返り値に書かない。`
+}
 
 // 行ごとに 1 体。モデルと effort は行の値（正本は roles.json で、CLI が行に写す）。agent の失敗（throw）も起動の記録に残す。
 async function launch(w) {

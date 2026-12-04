@@ -48,7 +48,7 @@ CLI は `node [SKILL_DIR]/scripts/search-cli.mjs`（以下 `CLI`）。出力は 
 4. `CLI init --state <stateDir> --repo <対象 repo> --term <用語> [--term <用語> ...] [--vocabulary <file> ...]` を流す。終了状態 2 で拒否されたら、`problems` を材料に何が定まらないかを問い返して止まる（拒否された init を繰り返さない）。完了条件: 終了状態 0 で、列挙と写しが済んでいること。
 5. `CLI next --state <stateDir>` を流し、`stop` が返るまで次を繰り返す。`args_path` が返れば、そのファイルの中身（JSON object）をそのまま args にして「Workflow を呼ぶ」の callsite で Workflow を 1 回流し、返り値をそのまま JSON でファイルに保存して `CLI ingest --state <stateDir> --call <next の call> --result <file>` を流す。開いた呼び出しがある間の `next` は同じ呼び出しの args を返すので、Workflow が途中で落ちたらこの段からやり直せば続きから進む。完了条件: `next` が `stop` を返すこと。
 6. 用語ごとに `CLI query --state <stateDir> --term <用語>` を流し、結果を返す。完了条件: 全ての用語について、パスと根拠か、対応が作れなかった旨の開示を返したこと。
-   - `found` の用語は、パスと、使った対応（用語・コードの名前・パス。query の `basis`）を根拠として添えて返す。query の `paths` は、主たる対応（その機能の実体があるファイルへの対応）のパスが先頭で、残りは対応の順序で並ぶ。答えでは先頭のパスを主たるファイルとして挙げ、並べ替えない。
+   - `found` の用語は、パスと、使った対応（用語・コードの名前・パス。query の `basis`）を根拠として添えて返す。query の `paths` は、主たる対応（その機能の実体があるファイルへの対応）が使用可のときはそのパスが先頭で、残りは対応の順序で並ぶ。主たる対応が使用可でないとき（裏取りに落ちた・無効になった）は、使用可の対応の順序で並ぶので、先頭を主たるファイルとは呼ばない。答えでは、先頭のパスを主たるファイルとして挙げるのは主たる対応が使用可のときに限り、並べ替えない。
    - `not_found` の用語は、パスを返さず、対応が作れなかった旨を開示する。通常の検索で探し直さない。
    - 開示の形は `CLI status --state <stateDir>` の形に揃える（「状態と開示の呼び方」）。
    - 依頼が「特定したファイルを修正する」までの複合依頼でも、この手順は特定の結果を返すところまでで止まる（修正は呼ぶ側の仕事）。
@@ -63,7 +63,8 @@ CLI は `node [SKILL_DIR]/scripts/search-cli.mjs`（以下 `CLI`）。出力は 
 >
 > **Codex classification: workspace-write**（役が `stateDir` に結果のファイルを書くため。host は `workspace.mode: "workspace-write"` を設定する）。runner request の `requirements` と `limits` は source の
 > `meta.requirements`・`meta.limits` をそのまま使い、SKILL.md に値を写さない。
-> 役は `stateDir` の入口（`<stateDir>/search-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir` の下に書く。
+> 提案役は `stateDir` の入口（`<stateDir>/search-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir` の下に書く。
+> 裏取り役は役用ディレクトリ（`<stateDir>/verify/<callId>-<worker>/`。CLI の `next` が用意する）で動き、担当（`assignment.json`）と写しと `search` の入口だけを使い、結果のファイルだけを書く。提出は呼ぶ側が `ingest` で行う（裏取り役の作業集合に対応のパスを含めないため）。
 
 ```js
 Workflow({
@@ -72,7 +73,7 @@ Workflow({
 })
 ```
 
-args は `{state, callId, stage, rows}` だけで、stage はその呼び出しの段（propose か verify）、行は `{id, role, model, effort}`。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、役が `claim` で CLI から取る。役の結果も返り値で運ばず、役が結果のファイルを書いて `submit` で対応表に入る。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
+args は `{state, callId, stage, rows}` だけで、stage はその呼び出しの段（propose か verify）、行は `{id, role, model, effort}`。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、提案役は `claim` で、裏取り役は役用ディレクトリの `assignment.json` で取る。役の結果も返り値で運ばず、結果のファイルに書く（対応表への提出は、提案役は `submit`、裏取り役は呼ぶ側の `ingest` が行う）。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
 
 1 回の Workflow は、args の段の行だけを起動する。段の順序と次の段の決定は CLI の `next` が持つ。
 
@@ -85,7 +86,7 @@ args は `{state, callId, stage, rows}` だけで、stage はその呼び出し�
 | 通常の完了（`stop: true` で理由が無い） | 手順の 6 の結果（特定したパスと根拠、対応が作れなかった用語の開示）。あわせて `status` の開示項目（用語の総数、状態ごとの対応の件数） | 対象ツリーが変わったら、新しい stateDir で `init` から作り直す |
 | `budget_exhausted` | ここまでの結果と、run 全体の起動数の上限に達して止まった旨。裏取りを通過していない対応は使わず、その用語は対応が作れなかった側に倒して開示する | 上限を変える場合は、新しい stateDir で `init --max-agents-total <N>` からやり直す |
 
-query の `not_found` には理由が 2 つある。`no_correspondence` は、`init` に登録された用語だが使用可の対応が無いもので、開示一覧（「対応が作れなかった用語」）に載る側。`unregistered` は、`init` に登録されていない用語で、開示一覧に載せない（その用語が要るなら、用語を足して新しい stateDir で `init` からやり直す）。
+query の `not_found` には理由が 2 つある。`no_correspondence` は、`init` に登録された用語だが使用可の対応が無いもので、開示一覧（「対応が作れなかった用語」）のいずれかの区分（裏取りに落ちた／提案が作れなかった／無効になった／裏取りが終わっていない）に載る側。`unregistered` は、`init` に登録されていない用語で、開示一覧に載せない（その用語が要るなら、用語を足して新しい stateDir で `init` からやり直す）。
 
 ## 役とモデル
 
@@ -95,4 +96,4 @@ query の `not_found` には理由が 2 つある。`no_correspondence` は、`i
 
 対応の状態は 4 つで呼び分ける。提案済み（提案されたが裏取りをまだ通過していない）、使用可（裏取りを通過した）、却下（裏取りに落ちた）、無効（依った写しの hash が変わった）。query が使えるのは使用可だけ。別の状態名を状態の意味で使わない。
 
-開示の形は、「対応が作れなかった用語」の見出しの下に、裏取りに落ちた用語と、提案が作れなかった用語を分けて載せる形とする。対応表と裏取りの契約（形式・欄・照合・状態・開示の形）の正は [references/map.md](references/map.md)。
+開示の形は、「対応が作れなかった用語」の見出しの下に、裏取りに落ちた用語、提案が作れなかった用語、無効になった用語、裏取りが終わっていない用語を分けて載せる形とする。使用可の対応が無い用語は、この 4 つの区分のどれかに必ず載る。対応表と裏取りの契約（形式・欄・照合・状態・開示の形）の正は [references/map.md](references/map.md)。

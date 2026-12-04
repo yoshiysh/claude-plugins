@@ -1,4 +1,4 @@
-// coverage-search の Workflow source（scripts/coverage-search.js）の形と段構成を確かめる（SP-COVSEARCH-034）。
+// coverage-search の Workflow source（scripts/coverage-search.js）の形と段構成を確かめる。
 // meta と本体の literal の写しの一致、args の検査、tokens の差、本物の CLI と偽の役での
 // propose → verify → query の流れ、runner（Codex）でも流れることを見る。
 import test from 'node:test'
@@ -10,6 +10,7 @@ import path from 'node:path'
 import { Workflow } from '../plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/runtime.mjs'
 import { readSourceMetadata } from '../plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/source.mjs'
 import { bodyLiteral, bodyMetaReferences } from './helpers/workflow-source.mjs'
+import { WORKFLOW_LIMITS } from '../.agents/skills/coverage-search/scripts/search-core.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILL = path.join(ROOT, '.agents', 'skills', 'coverage-search')
@@ -74,31 +75,38 @@ function runScript(args, agentFn, { budget } = {}) {
   return runBody(agentFn, parallel, pipeline, () => {}, () => {}, args, budget)
 }
 
-// 役の偽物: prompt の claim の命令をそのまま流して担当を取り、結果ファイルを書いて submit の命令を流す。
+// 役の偽物: 提案役は prompt の claim の命令をそのまま流して担当を取り、結果ファイルを
+// 書いて submit の命令を流す。裏取り役は役用ディレクトリで assignment.json を読み、
+// そのディレクトリの入口で search を流し、結果ファイルだけを書く（提出は ingest）。
 const PROPOSALS = { 'あとで買う': [{ names: ['wishlist'], paths: ['src/wishlist.ts'] }] }
 function fakeAgent(log = []) {
   const fn = async (prompt, opts) => {
     const entry = { label: opts.label, phase: opts.phase, model: opts.model, effort: opts.effort, prompt }
     log.push(entry)
+    if (opts.phase === 'verify') {
+      const wd = prompt.split('\n').map((l) => l.trim()).find((l) => /\/verify\/[^/]+$/.test(l))
+      assert.ok(wd, 'prompt に作業ディレクトリがある')
+      const assignment = JSON.parse(readFileSync(path.join(wd, 'assignment.json'), 'utf8'))
+      entry.claim = assignment
+      const result = {
+        verdicts: assignment.entries.map((e) => {
+          const s = runArgv(['node', path.join(wd, 'search-cli.mjs'), 'search', '--state', wd, '--name', e.names[0]])
+          assert.equal(s.status, 0, s.stdout)
+          const body = JSON.parse(s.stdout)
+          return { entry: e.id, searches: 1, arrived_path: body.candidates.length ? body.candidates[0].path : null }
+        }),
+      }
+      writeFileSync(path.join(wd, 'result.json'), JSON.stringify(result))
+      return { notes: [] }
+    }
     const claimArgv = shellWords(prompt.split('\n').find((l) => l.includes(' claim --state ')))
     const cl = runArgv(claimArgv)
     assert.equal(cl.status, 0, cl.stdout)
     const claim = JSON.parse(cl.stdout)
     entry.claim = claim
-    let result
-    if (claim.stage === 'propose') {
-      result = {
-        terms: claim.terms.map((tm) => ({ term: tm.term, proposals: PROPOSALS[tm.term] || [] })),
-        basis_hashes: Object.fromEntries(claim.files.map((f) => [f.path, f.hash])),
-      }
-    } else {
-      result = {
-        verdicts: claim.entries.map((e) => {
-          const s = cli('search', '--state', claim.state, '--name', e.names[0])
-          assert.equal(s.status, 0, s.stdout)
-          return { entry: e.id, searches: 1, arrived_path: s.body.candidates.length ? s.body.candidates[0].path : null }
-        }),
-      }
+    const result = {
+      terms: claim.terms.map((tm) => ({ term: tm.term, proposals: PROPOSALS[tm.term] || [] })),
+      basis_hashes: Object.fromEntries(claim.files.map((f) => [f.path, f.hash])),
     }
     const submitArgv = shellWords(prompt.split('\n').find((l) => l.includes(' submit --state ')))
     const resultPath = submitArgv[submitArgv.indexOf('--result') + 1]
@@ -136,6 +144,7 @@ test('meta: name と phases と requirements が固定の形で、limits の写�
   for (const p of META.phases) assert.ok(typeof p.detail === 'string' && p.detail.length > 0)
   assert.deepEqual({ ...META.limits }, { maxAgents: 8, concurrency: 8, timeoutMs: 12000000, agentTimeoutMs: 600000, maxOutputBytes: 4000000 })
   assert.deepEqual(bodyLiteral(SRC, 'LIMITS'), { ...META.limits }, '本体の LIMITS は meta.limits の写し')
+  assert.deepEqual(WORKFLOW_LIMITS, { ...META.limits }, 'CLI（search-core.mjs）が Workflow source から導く LIMITS も一致する（CLI の側に数値の写しは無い）')
   assert.deepEqual(bodyMetaReferences(SRC), [], 'native Workflow は本体に meta を渡さないので、本体は meta を参照しない')
 })
 
@@ -217,7 +226,8 @@ test('流れ: 本物の CLI と偽の役で propose → verify → query まで�
   )
   const vc = log[1].claim
   assert.deepEqual(vc.entries.map((e) => e.names), [['wishlist']])
-  assert.ok(!('paths' in vc.entries[0]), '裏取り役の claim はパスを伏せる')
+  assert.ok(!('paths' in vc.entries[0]), '裏取り役の担当（assignment.json）はパスを伏せる')
+  assert.ok(existsSync(path.join(state, 'verify', `${args2.callId}-w1`, 'result.json')), '裏取りの結果ファイルは役用ディレクトリにある（提出は ingest が行う）')
   ingestCall(t, state, args2.callId, r2)
 
   const fin = cli('next', '--state', state)
@@ -249,4 +259,25 @@ test('runner: Codex の runner でも propose の呼び出しが流れ、tokens 
   assert.equal(map.entries.length, 1)
   assert.equal(map.entries[0].status, 'proposed')
   assert.ok(existsSync(path.join(state, 'results', `${args1.callId}-w1.json`)), '結果ファイルが規約の置き場にある')
+})
+
+test('verify の prompt: 役用ディレクトリで動き、submit の命令を含まず、読まない対象を明記する', async (t) => {
+  const { state } = project(t)
+  const log = []
+  const agentFn = fakeAgent(log)
+  const n1 = cli('next', '--state', state)
+  const args1 = JSON.parse(readFileSync(n1.body.args_path, 'utf8'))
+  const r1 = await runScript(args1, agentFn)
+  ingestCall(t, state, args1.callId, r1)
+  const n2 = cli('next', '--state', state)
+  assert.equal(n2.body.stage, 'verify')
+  const args2 = JSON.parse(readFileSync(n2.body.args_path, 'utf8'))
+  let prompt = null
+  const capture = async (p) => { prompt = p; return { notes: [] } }
+  await runScript(args2, capture)
+  assert.ok(prompt.includes(path.join(state, 'verify', `${args2.callId}-w1`)), '作業ディレクトリが prompt にある')
+  assert.ok(prompt.includes('assignment.json'), '担当は assignment.json で取る')
+  assert.ok(!prompt.includes(' submit --state '), '裏取り役の prompt に submit の命令は無い（提出は呼ぶ側の ingest）')
+  assert.ok(!prompt.includes(' claim --state '), '裏取り役の prompt に claim の命令も無い')
+  assert.ok(prompt.includes('map.json') && prompt.includes('読まない'), '読まない対象（stateDir 本体の map.json など）が明記されている')
 })

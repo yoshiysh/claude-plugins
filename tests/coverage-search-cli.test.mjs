@@ -1,12 +1,13 @@
 // coverage-search の CLI（scripts/search-cli.mjs）の決定性・正規化・query・裏取りの
-// 記録・持ち越しの拒否を、子プロセスとして流して確かめる（SP-COVSEARCH-034）。
-// 題材 fixture の固定（SP-COVSEARCH-024・025）もここで照らす。
+// 記録・持ち越しの拒否を、子プロセスとして流して確かめる。
+// 題材 fixture の固定（13 ケースの内訳と前提）もここで照らす。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { MAX_AGENTS_PER_CALL, commonContextBytes, enumerateTree, extractNames, termBytes } from '../.agents/skills/coverage-search/scripts/search-core.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CLI = path.join(ROOT, '.agents', 'skills', 'coverage-search', 'scripts', 'search-cli.mjs')
@@ -157,7 +158,7 @@ test('一連の流れ: 提案 → 決定的な照合 → 裏取り → query と
   // 提案の段。開いた呼び出しがある間、next は同じ呼び出しを返し、裏取りの段は始まらない。
   const nx = run(['next', '--state', st])
   assert.equal(nx.body.stage, 'propose')
-  assert.ok(nx.body.rows >= 1 && nx.body.rows <= 8)
+  assert.ok(nx.body.rows >= 1 && nx.body.rows <= MAX_AGENTS_PER_CALL)
   const args = readJson(nx.body.args_path)
   assert.equal(args.rows[0].model, 'opus')
   const nx2 = run(['next', '--state', st])
@@ -194,7 +195,7 @@ test('一連の流れ: 提案 → 決定的な照合 → 裏取り → query と
   assert.equal(sb2.status, 2, sb2.stdout)
   const ig = run(['ingest', '--state', st, '--call', nx.body.call])
   assert.equal(ig.status, 0, ig.stdout)
-  // 裏取りの段。SP-COVSEARCH-019 の決定的な照合で、名前が対応先に無い対応は既に落ちている。
+  // 裏取りの段。決定的な照合で、名前が対応先に無い対応は既に落ちている。
   const vx = run(['next', '--state', st])
   assert.equal(vx.body.stage, 'verify')
   const map = readJson(path.join(st, 'map.json'))
@@ -387,7 +388,7 @@ test('裏取り役の提出なしは、呼び出しが閉じた時点で裏取�
   assert.equal(run(['query', '--state', st, '--term', 'thing']).body.status, 'not_found')
 })
 
-test('題材 fixture: 13 ケースと正解表が SPEC の表と一致し、正解のパスが実在する', () => {
+test('題材 fixture: 13 ケースと正解表が固定の内訳と一致し、正解のパスが実在する', () => {
   const expected = readJson(path.join(SUBJECT, 'expected.json'))
   assert.equal(expected.length, 13)
   assert.deepEqual(expected.map((c) => c.id), Array.from({ length: 13 }, (_, i) => `CS-${String(i + 1).padStart(2, '0')}`))
@@ -405,7 +406,7 @@ test('題材 fixture: 13 ケースと正解表が SPEC の表と一致し、正�
   for (const p of ['src/domain/loyalty/points-balance.service.ts', 'src/jobs/loyalty/points-expiration.job.ts', 'src/domain/inventory/stock.service.ts', 'src/domain/support/returns-policy.ts', 'src/api/support.controller.ts', 'README.md', 'docs/architecture.md']) {
     assert.ok(existsSync(path.join(SUBJECT, p)), `題材にある: ${p}`)
   }
-  // SP-COVSEARCH-024 の前提: 用語集・対応表の類は置かず、ファイル総数は 84 件
+  // 題材の前提: 用語集・対応表の類は置かず、ファイル総数は 84 件
   // （expected.json を除く）。語彙のずれるケースの正解ファイルは用語の文字列を含まない。
   assert.ok(!existsSync(path.join(SUBJECT, 'docs', 'glossary.md')), '用語集は置かない')
   const allFiles = []
@@ -425,4 +426,243 @@ test('題材 fixture: 13 ケースと正解表が SPEC の表と一致し、正�
       assert.ok(!body.includes(c.term), `正解ファイルは用語「${c.term}」を含まない: ${p}`)
     }
   }
+})
+
+test('列挙: symlink はディレクトリを辿らず、ファイルは辿り、壊れたものは捨てる', (t) => {
+  const repo = mkRepo(t, {
+    'real/file.ts': 'export const x = 1\n',
+    'plain.ts': 'export const y = 1\n',
+  })
+  symlinkSync(path.join(repo, 'real'), path.join(repo, 'dirlink'))
+  symlinkSync(path.join(repo, 'plain.ts'), path.join(repo, 'filelink.ts'))
+  symlinkSync(path.join(repo, 'gone.ts'), path.join(repo, 'broken.ts'))
+  const st = initOk(t, repo, ['x'])
+  const files = readJson(path.join(st, 'files.json')).files.map((f) => f.path)
+  // dirlink の下（real/file.ts の二重計上）は無く、filelink.ts はリンクの path で入り、broken.ts は捨てられる。
+  assert.deepEqual(files, ['filelink.ts', 'plain.ts', 'real/file.ts'])
+})
+
+test('詰め合わせ: 共通分は 1 回だけ数える。用語が 33 件でも提案は 1 体に収まり、裏取りの段が予算切れにならない', (t) => {
+  const files = {}
+  for (let i = 0; i < 40; i++) {
+    const nn = String(i).padStart(2, '0')
+    files[`src/mod${nn}/feature-${nn}-service.ts`] = `export class Feature${nn}Service {\n  load() { return feature${nn}Helper() }\n}\nconst feature${nn}Helper = () => feature${nn}Value\nconst feature${nn}Value = ${i}\n`
+  }
+  const repo = mkRepo(t, files)
+  const found = enumerateTree(repo)
+  const names = extractNames(found)
+  const common = commonContextBytes(found.map((f) => f.path), names)
+  const terms = Array.from({ length: 33 }, (_, i) => `t${i + 1}`)
+  const sum = terms.reduce((a, x) => a + termBytes(x), 0)
+  assert.ok(common > sum + 200, `前提: 共通分 ${common} が用語の合計 ${sum} より大きい`)
+  // 線は共通分 + 用語の合計 + 余り。共通分を用語ごとに重ねて数えると 1 用語ずつに割れる線。
+  const line = common + sum + 200
+  const rolesFile = path.join(tmp(t, 'cs-roles-'), 'roles.json')
+  writeFileSync(rolesFile, JSON.stringify({
+    proposer: { model: 'opus', effort: 'medium', context_tokens: line * 2 },
+    verifier: { model: 'sonnet', effort: 'high', context_tokens: 1000000 },
+  }))
+  const st = stateIn(t)
+  const r = run(['init', '--state', st, '--repo', repo, '--roles', rolesFile, ...terms.flatMap((x) => ['--term', x])])
+  assert.equal(r.status, 0, r.stdout)
+  proposeRound(t, st, { t1: [{ names: ['Feature00Service'], paths: ['src/mod00/feature-00-service.ts'] }] })
+  const meta = readJson(path.join(st, 'meta.json'))
+  assert.equal(meta.agents_launched, 1, '提案の段は 1 体で済む')
+  const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+  // 既定の上限 32 の残りで裏取りの段が始まる（verifyRound が段を照らす）。
+  verifyRound(t, st, (e) => byId[e.id].paths[0])
+  const fin = run(['next', '--state', st])
+  assert.equal(fin.body.stop, true)
+  const q = run(['query', '--state', st, '--term', 't1'])
+  assert.equal(q.body.status, 'found')
+})
+
+test('詰め合わせ: 共通分だけで線を超えるときは、用語 1 件ずつの詰め合わせになる', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const found = enumerateTree(repo)
+  const common = commonContextBytes(found.map((f) => f.path), extractNames(found))
+  assert.ok(common > 50, `前提: 共通分 ${common} が線 50 を超える`)
+  const rolesFile = path.join(tmp(t, 'cs-roles-'), 'roles.json')
+  writeFileSync(rolesFile, JSON.stringify({
+    proposer: { model: 'opus', effort: 'medium', context_tokens: 100 },
+    verifier: { model: 'sonnet', effort: 'high', context_tokens: 1000000 },
+  }))
+  const st = stateIn(t)
+  const r = run(['init', '--state', st, '--repo', repo, '--roles', rolesFile, '--term', 'alpha', '--term', 'beta', '--term', 'gamma'])
+  assert.equal(r.status, 0, r.stdout)
+  const nx = run(['next', '--state', st])
+  assert.equal(nx.body.stage, 'propose')
+  assert.equal(nx.body.rows, 3, '分けても共通分は減らないので、用語 1 件ずつが最小の単位')
+  for (let i = 1; i <= 3; i++) {
+    const cl = run(['claim', '--state', st, '--call', nx.body.call, '--worker', `w${i}`])
+    assert.equal(cl.body.terms.length, 1)
+  }
+})
+
+test('裏取りの作業集合: 役用ディレクトリに対応のパスは無く、結果ファイルは ingest が提出する', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st = initOk(t, repo, ['thing'])
+  proposeRound(t, st, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
+  const vx = run(['next', '--state', st])
+  assert.equal(vx.body.stage, 'verify')
+  const wd = path.join(st, 'verify', `${vx.body.call}-w1`)
+  const assignment = readJson(path.join(wd, 'assignment.json'))
+  assert.equal(assignment.entries.length, 1)
+  assert.deepEqual(Object.keys(assignment.entries[0]).sort(), ['id', 'names', 'term'])
+  // 役用ディレクトリのどの JSON にも、対応（用語と paths の組）は存在しない。
+  assert.deepEqual(readJson(path.join(wd, 'map.json')).entries, [])
+  for (const f of readdirSync(wd).filter((x) => x.endsWith('.json'))) {
+    const doc = JSON.parse(readFileSync(path.join(wd, f), 'utf8'))
+    const walk = (v) => {
+      if (Array.isArray(v)) return v.forEach(walk)
+      if (v && typeof v === 'object') {
+        assert.ok(!('paths' in v && 'term' in v), `${f}: 対応の形（term と paths の組）が作業集合に無い`)
+        Object.values(v).forEach(walk)
+      }
+    }
+    walk(doc)
+  }
+  // search は役用ディレクトリを state として流れる。
+  const sr = run(['search', '--state', wd, '--name', 'thing'])
+  assert.equal(sr.status, 0, sr.stdout)
+  assert.equal(sr.body.candidates[0].path, 'src/thing.ts')
+  // 役は結果ファイルだけを書き、提出は ingest が行う。
+  writeFileSync(path.join(wd, 'result.json'), JSON.stringify({ verdicts: [{ entry: assignment.entries[0].id, searches: 1, arrived_path: 'src/thing.ts' }] }))
+  const ig = run(['ingest', '--state', st, '--call', vx.body.call])
+  assert.equal(ig.status, 0, ig.stdout)
+  assert.equal(ig.body.submitted_results, 1)
+  assert.equal(readJson(path.join(st, 'map.json')).entries[0].status, 'verified')
+  assert.equal(run(['query', '--state', st, '--term', 'thing']).body.status, 'found')
+})
+
+test('query と status: 主たる対応が落ちたら先頭は次の使用可の対応になり、開示の区分が用語を漏らさない', (t) => {
+  const repo = mkRepo(t, {
+    'src/domain/thing/thing.service.ts': 'export class ThingService { state() { return "on" } }\n',
+    'src/ui/ThingView.tsx': 'export const ThingView = () => null\n',
+  })
+  const st = initOk(t, repo, ['ものの状態'])
+  proposeRound(t, st, {
+    'ものの状態': [
+      { names: ['ThingService'], paths: ['src/domain/thing/thing.service.ts'] },
+      { names: ['ThingView'], paths: ['src/ui/ThingView.tsx'] },
+    ],
+  })
+  const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+  verifyRound(t, st, (e) => (byId[e.id].names[0] === 'ThingService' ? null : byId[e.id].paths[0]))
+  const q = run(['query', '--state', st, '--term', 'ものの状態'])
+  assert.equal(q.body.status, 'found')
+  assert.deepEqual(q.body.paths, ['src/ui/ThingView.tsx'], '主たる対応が落ちたので、先頭は使用可の従の対応')
+  const stt = run(['status', '--state', st])
+  for (const k of ['rejected', 'no_proposal', 'invalid', 'proposed']) assert.deepEqual(stt.body.failed_terms[k], [], `${k} に用語は載らない（使用可がある）`)
+
+  // 無効だけの用語は invalid の区分に載る。
+  const repo2 = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st2 = initOk(t, repo2, ['thing'])
+  proposeRound(t, st2, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
+  const byId2 = Object.fromEntries(readJson(path.join(st2, 'map.json')).entries.map((e) => [e.id, e]))
+  verifyRound(t, st2, (e) => byId2[e.id].paths[0])
+  assert.equal(run(['query', '--state', st2, '--term', 'thing']).body.status, 'found')
+  writeFileSync(path.join(repo2, 'src/thing.ts'), 'export const thing = 2\n')
+  const stt2 = run(['status', '--state', st2])
+  assert.deepEqual(stt2.body.failed_terms.invalid, ['thing'])
+  assert.equal(run(['query', '--state', st2, '--term', 'thing']).body.status, 'not_found')
+
+  // 提案済みだけの用語は proposed の区分に載る。
+  const repo3 = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st3 = initOk(t, repo3, ['thing'])
+  proposeRound(t, st3, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
+  const stt3 = run(['status', '--state', st3])
+  assert.deepEqual(stt3.body.failed_terms.proposed, ['thing'])
+  assert.deepEqual(stt3.body.failed_terms.no_proposal, [])
+})
+
+test('裏取りの提出: 途中で対象ファイルが変わって対応が無効になっても、提出は詰まらない', (t) => {
+  const setup = () => {
+    const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+    const st = initOk(t, repo, ['thing'])
+    proposeRound(t, st, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
+    const vx = run(['next', '--state', st])
+    assert.equal(vx.body.stage, 'verify')
+    const vc = run(['claim', '--state', st, '--call', vx.body.call, '--worker', 'w1'])
+    return { repo, st, call: vx.body.call, entry: vc.body.entries[0].id }
+  }
+  // verdicts に無効になった対応を含める場合。
+  const a = setup()
+  writeFileSync(path.join(a.repo, 'src/thing.ts'), 'export const thing = 2\n')
+  const rf1 = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
+  writeFileSync(rf1, JSON.stringify({ verdicts: [{ entry: a.entry, searches: 1, arrived_path: 'src/thing.ts' }] }))
+  const sb1 = run(['submit', '--state', a.st, '--call', a.call, '--worker', 'w1', '--result', rf1])
+  assert.equal(sb1.status, 0, sb1.stdout)
+  assert.deepEqual(sb1.body.recorded, { verified: 0, rejected: 0 })
+  assert.equal(readJson(path.join(a.st, 'map.json')).entries[0].status, 'invalid')
+  // verdicts から無効になった対応を外す場合。
+  const b = setup()
+  writeFileSync(path.join(b.repo, 'src/thing.ts'), 'export const thing = 2\n')
+  const rf2 = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
+  writeFileSync(rf2, JSON.stringify({ verdicts: [] }))
+  const sb2 = run(['submit', '--state', b.st, '--call', b.call, '--worker', 'w1', '--result', rf2])
+  assert.equal(sb2.status, 0, sb2.stdout)
+  assert.deepEqual(sb2.body.recorded, { verified: 0, rejected: 0 })
+})
+
+test('提出の拒否: refresh の結果は保存され、claim が今の hash を返すので提出し直せる', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st = initOk(t, repo, ['thing'])
+  const nx = run(['next', '--state', st])
+  const cl = run(['claim', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
+  const oldHash = cl.body.files[0].hash
+  writeFileSync(path.join(repo, 'src/thing.ts'), 'export const thing = 2\n')
+  const mk = (hash) => {
+    const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
+    writeFileSync(rf, JSON.stringify({ terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: ['src/thing.ts'] }] }], basis_hashes: { 'src/thing.ts': hash } }))
+    return rf
+  }
+  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', mk(oldHash)])
+  assert.equal(sb.status, 2, sb.stdout)
+  assert.ok(sb.body.problems.join(' ').includes('hash'))
+  // 拒否されても、files.json の hash は今の内容に更新されて保存されている。
+  const saved = readJson(path.join(st, 'files.json')).files[0]
+  assert.notEqual(saved.hash, oldHash)
+  const cl2 = run(['claim', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
+  assert.equal(cl2.body.files[0].hash, saved.hash)
+  const sb2 = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', mk(saved.hash)])
+  assert.equal(sb2.status, 0, sb2.stdout)
+})
+
+test('結果ファイルの形: proposals の形が違っても TypeError でなく終了状態 2 で理由を返す', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st = initOk(t, repo, ['thing'])
+  const nx = run(['next', '--state', st])
+  const submit = (res) => {
+    const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
+    writeFileSync(rf, JSON.stringify(res))
+    return run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', rf])
+  }
+  const r1 = submit({ terms: [{ term: 'thing', proposals: {} }], basis_hashes: {} })
+  assert.equal(r1.status, 2, r1.stdout)
+  assert.ok(r1.body.problems.join(' ').includes('proposals は配列が要る'))
+  assert.ok(!r1.stdout.includes('TypeError'))
+  const r2 = submit({ terms: [{ term: 'thing', proposals: [null] }], basis_hashes: {} })
+  assert.equal(r2.status, 2, r2.stdout)
+  assert.ok(r2.body.problems.join(' ').includes('提案はオブジェクトが要る'))
+  const r3 = submit({ terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: {} }] }], basis_hashes: {} })
+  assert.equal(r3.status, 2, r3.stdout)
+  assert.ok(r3.body.problems.join(' ').includes('paths は空でない文字列の配列が要る'))
+  assert.ok(!r3.stdout.includes('TypeError'))
+})
+
+test('status: 割り当て済みで提出待ちの用語は no_proposal に入らず、確定して初めて入る', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st = stateIn(t)
+  const r = run(['init', '--state', st, '--repo', repo, '--term', 'thing', '--max-agents-total', '1'])
+  assert.equal(r.status, 0, r.stdout)
+  const nx = run(['next', '--state', st])
+  assert.equal(nx.body.stage, 'propose')
+  // 呼び出しが開いていて担当は提出待ち。予算を使い切っていても「提案が作れなかった」には入らない。
+  const stt = run(['status', '--state', st])
+  assert.deepEqual(stt.body.failed_terms.no_proposal, [])
+  const ig = run(['ingest', '--state', st, '--call', nx.body.call])
+  assert.equal(ig.status, 0, ig.stdout)
+  const stt2 = run(['status', '--state', st])
+  assert.deepEqual(stt2.body.failed_terms.no_proposal, ['thing'])
 })

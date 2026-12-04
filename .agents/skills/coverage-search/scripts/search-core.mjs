@@ -1,15 +1,34 @@
 // coverage-search の決定的な照合の正本。列挙・正規化・写しの hash・名前の照合・
-// search の順位付け・詰め合わせはここに置き、AI の判断は対応の提案だけに残す
-// （SP-COVSEARCH-002）。状態の読み書きと lock は search-cli.mjs が持つ。
+// search の順位付け・詰め合わせはここに置き、AI の判断は対応の提案だけに残す。
+// 状態の読み書きと lock は search-cli.mjs が持つ。
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const MAP_FORMAT = 'coverage-search.map/1'
 export const sha = (buf) => createHash('sha256').update(buf).digest('hex')
 export const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
-// SP-COVSEARCH-005: 照合キーは NFC → 前後の空白の除去 → 連続する空白の 1 つへの置換 →
+// Workflow source の置き場は公開の前後で変わる: 未公開の間は呼ぶ core（metaUrl）の隣、
+// 公開した後は plugin の workflows/（skills/<name>/scripts/ から 3 つ上）。先に見つかった方を返す。
+// coverage-audit の ledger-core.mjs と同じ規則の写し（写しを保つ理由は search-cli.mjs の
+// launcher の写しの注記と同じで、このスキルを独立した配布単位として保つため）。
+export function workflowSource(file, metaUrl) {
+  const candidates = [file, `../../../workflows/${file}`].map((p) => fileURLToPath(new URL(p, metaUrl)))
+  const found = candidates.find((p) => existsSync(p))
+  if (!found) throw new Error(`Workflow source ${file} が見つかりません: ${candidates.join(', ')}`)
+  return found
+}
+export const WORKFLOW_SOURCE = workflowSource('coverage-search.js', import.meta.url)
+// 1 回の呼び出しの起動数の上限の正は Workflow source の LIMITS で、CLI はここから導く
+// （CLI の側に数値の写しを持たない。coverage-audit・coverage-build と同じ形）。
+const LIMITS_LITERAL = readFileSync(WORKFLOW_SOURCE, 'utf8').match(/const LIMITS = (\{[^}]*\})/)
+if (!LIMITS_LITERAL) throw new Error(`Workflow source ${WORKFLOW_SOURCE} に LIMITS が無い`)
+export const WORKFLOW_LIMITS = new Function(`return (${LIMITS_LITERAL[1]})`)()
+export const MAX_AGENTS_PER_CALL = WORKFLOW_LIMITS.maxAgents
+
+// 照合キーは NFC → 前後の空白の除去 → 連続する空白の 1 つへの置換 →
 // 英字の大文字から小文字への変換の順で作る。
 export function normalizeTerm(s) {
   return String(s).normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -33,8 +52,8 @@ export function countOccurrences(content, name) {
   }
 }
 
-// SP-COVSEARCH-005・013: パスに対する名前の照合は、名前が完全なパス要素
-// （ディレクトリ名、または拡張子を除いたファイル名）として現れることを要する。
+// パスに対する名前の照合は、名前が完全なパス要素（ディレクトリ名、拡張子つきの
+// ファイル名そのもの、または拡張子を除いたファイル名）として現れることを要する。
 export function pathElementMatch(relPath, name) {
   const parts = relPath.split('/')
   for (let i = 0; i < parts.length - 1; i++) if (parts[i] === name) return true
@@ -44,8 +63,10 @@ export function pathElementMatch(relPath, name) {
   return dot > 0 && base.slice(0, dot) === name
 }
 
-// SP-COVSEARCH-007: 列挙は .git/ と node_modules/ の下と 0 バイトのファイルを除き、
-// パスの辞書順。同じツリーでは毎回同じ結果になる。
+// 列挙は .git/ と node_modules/ の下と 0 バイトのファイルを除き、パスの辞書順。
+// symlink は、ディレクトリを指すものは辿らない（循環を避けるため。その下のファイルは
+// 列挙されない）。ファイルを指すものは辿り、リンクの path で列挙する。壊れた symlink
+// など通常のファイルに解決しないものは捨てる。同じツリーでは毎回同じ結果になる。
 const SKIP_DIRS = new Set(['.git', 'node_modules'])
 export function enumerateTree(repo) {
   const rels = []
@@ -86,7 +107,7 @@ export function extractNames(files) {
   return [...set].sort(cmpStr)
 }
 
-// SP-COVSEARCH-013: 第 1 にパス要素の一致（パスの短い順、同点は辞書順）、
+// 第 1 にパス要素の一致（パスの短い順、同点は辞書順）、
 // 第 2 に内容の識別子の完全一致（出現回数の多い順、同数は辞書順）。limit 以下だけ返す。
 export function rankCandidates(files, name, limit = 20) {
   const tier1 = []
@@ -103,8 +124,8 @@ export function rankCandidates(files, name, limit = 20) {
   return [...tier1, ...tier2].slice(0, Math.max(0, limit))
 }
 
-// SP-COVSEARCH-019: 裏取り役の判定に先立つ決定的な照合。対応の名前のいずれかが、
-// SP-COVSEARCH-013 の候補の基準と同じ基準で、対応先ファイルのどれかに現れること。
+// 裏取り役の判定に先立つ決定的な照合。対応の名前のいずれかが、
+// search の候補の基準と同じ基準で、対応先ファイルのどれかに現れること。
 export function nameAppearsIn(names, paths, byPath) {
   return names.some((name) => paths.some((p) => {
     const f = byPath.get(p)
@@ -112,8 +133,8 @@ export function nameAppearsIn(names, paths, byPath) {
   }))
 }
 
-// SP-COVSEARCH-016: 詰め合わせ。用語の候補文脈のバイト数の和が線に収まる所まで、
-// 順序を保って詰める。1 件が線を超えるときは、その 1 件だけで 1 つの詰め合わせにする。
+// 詰め合わせ。バイト数の和が線に収まる所まで、順序を保って詰める。
+// 1 件が線を超えるときは、その 1 件だけで 1 つの詰め合わせにする。
 export function packBundles(items, bytesOf, line) {
   const bundles = []
   let cur = []
@@ -128,8 +149,18 @@ export function packBundles(items, bytesOf, line) {
   return bundles
 }
 
-// 用語 1 件の候補文脈のバイト数。対応付け役がその用語のために持つ文脈
-// （写しの一覧と名前の候補と用語そのもの）を JSON にした大きさで測る。
-export function termContextBytes(term, filePaths, names) {
-  return Buffer.byteLength(JSON.stringify({ term, files: filePaths, names }))
+// 候補文脈の共通分のバイト数。全ファイルの一覧と全 names は、担当の用語によらず
+// 全ての提案役が claim で受け取る。詰め合わせの見積もりでは、この共通分は用語ごとに
+// 重ねて数えず、1 回だけ数えて線から差し引く（差し引いた残りに収まるのは用語そのもの
+// の分だけ）。共通分だけで線を超えるときは、線から差し引いた残りが 0 以下になり、
+// packBundles は用語 1 件ずつの詰め合わせにする。分けても役が受け取る共通分は
+// 減らないので、用語 1 件が最小の単位になる。
+export function commonContextBytes(filePaths, names) {
+  return Buffer.byteLength(JSON.stringify({ files: filePaths, names }))
+}
+
+// 用語 1 件分のバイト数。共通分を差し引いた線に対して、用語ごとに数えるのは
+// 用語そのものだけ。
+export function termBytes(term) {
+  return Buffer.byteLength(JSON.stringify({ term }))
 }
