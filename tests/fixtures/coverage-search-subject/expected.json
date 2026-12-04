@@ -1,0 +1,100 @@
+[
+  {
+    "expected_paths": [
+      "src/domain/cart/wishlist.service.ts"
+    ],
+    "id": "CS-01",
+    "term": "あとで買う",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/loyalty/points-expiration.service.ts"
+    ],
+    "id": "CS-02",
+    "term": "ポイント失効",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/inventory/reservation.service.ts"
+    ],
+    "id": "CS-03",
+    "term": "在庫の引き当て",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/support/returns-intake.service.ts"
+    ],
+    "id": "CS-04",
+    "term": "返品受付",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/customer/bookmarks.service.ts"
+    ],
+    "id": "CS-05",
+    "term": "お気に入り",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/catalog/availability.service.ts"
+    ],
+    "id": "CS-06",
+    "term": "売り切れ表示",
+    "type": "語彙のずれる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/search/search.service.ts"
+    ],
+    "id": "CS-07",
+    "term": "検索",
+    "type": "名前から分かる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/catalog/product.service.ts"
+    ],
+    "id": "CS-08",
+    "term": "商品",
+    "type": "名前から分かる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/auth/session.service.ts"
+    ],
+    "id": "CS-09",
+    "term": "認証",
+    "type": "名前から分かる"
+  },
+  {
+    "expected_paths": [
+      "src/domain/fulfillment/shipping.service.ts"
+    ],
+    "id": "CS-10",
+    "term": "配送",
+    "type": "名前から分かる"
+  },
+  {
+    "expected_paths": [],
+    "id": "CS-11",
+    "term": "ギフト包装",
+    "type": "対応の無い"
+  },
+  {
+    "expected_paths": [],
+    "id": "CS-12",
+    "term": "定期購入",
+    "type": "対応の無い"
+  },
+  {
+    "expected_paths": [],
+    "id": "CS-13",
+    "term": "店舗受け取り",
+    "type": "対応の無い"
+  }
+]
