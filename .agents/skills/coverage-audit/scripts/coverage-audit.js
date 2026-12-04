@@ -239,14 +239,14 @@ function citeSources(sources) {
   return out
 }
 // 目標の照合役に渡す引用の規則の文（citeProblem が受け付ける引用を述べる。字数は CITE_MIN から作る）。両スキルの goal_checker の prompt が埋め込む。
-const CITE_RULE = `引用は ${CITE_MIN} 字以上にする。${CITE_MIN} 字未満の短い引用は、引用元の 1 件の全体を引くときだけ受け付ける。1 件とは、依頼文の全体、依頼文の空でない 1 行、決定の記録の 1 行で、決定の記録では行頭の「- 」を除く。決定の記録の短い行は、その行の全体を引く。仕様（spec。渡されたときだけ）は依頼文と同じく、仕様の全体と空でない 1 行の全体を 1 件とする。`
+const CITE_RULE = `引用は ${CITE_MIN} 字以上にする。${CITE_MIN} 字未満の短い引用は、引用元の 1 件の全体を引くときだけ受け付ける。1 件とは、依頼文の全体、依頼文の空でない 1 行、決定の記録の 1 行で、決定の記録では行頭の「- 」を除く。決定の記録の短い行は、その行の全体を引く。仕様（spec。渡されたときだけ）は依頼文と同じく、仕様の全体と空でない 1 行の全体を 1 件とし、「- 」で始まる行では「- 」と行頭の ID を除いた本文も 1 件とする。`
 function citeProblem(c, src) {
   const s = src[c && c.source]
   if (!s) return `引用元が ${Object.keys(src).join('・')} のどれでもない: ${c && c.source}${c && c.source === 'spec' ? '（spec は --spec で仕様を渡したときだけ引ける）' : ''}`
   const n = norm(c.quote)
   if (!n) return '引用が空'
   if (!s.text.includes(n)) return `引用が ${c.source} に逐語で無い: ${n.slice(0, 40)}`
-  if (n.length < CITE_MIN && !s.whole.includes(n)) return `引用が ${CITE_MIN} 字未満（引用元の 1 件の全体を引くときを除く。依頼文は空でない 1 行の全体も 1 件）: ${n}`
+  if (n.length < CITE_MIN && !s.whole.includes(n)) return `引用が ${CITE_MIN} 字未満（引用元の 1 件の全体を引くときを除く。依頼文と仕様は空でない 1 行の全体も 1 件）: ${n}`
   return null
 }
 // 項目ごとに、引用が 1 つ以上あり、全ての引用が引用元に逐語であるか。

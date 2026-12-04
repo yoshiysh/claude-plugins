@@ -49,6 +49,8 @@ test('init: --spec が無いのに〔spec: …〕を書いた行と、仕様に�
 
 test('answer --id spec: 仕様を置き換えて引用を照らし直し、通らなければ台帳を変えない。通れば目標の照合からやり直す', (t) => {
   const { d, state } = initWithSpec(t)
+  // 照合済みの台帳として置き、answer が照合の印を戻すことを見る。
+  writeFileSync(path.join(state, 'build.json'), JSON.stringify({ ...ledger(state), goal: { ...ledger(state).goal, checked: true } }))
   // 引いている行を消した仕様は、基準の引用が逐語で無くなるので拒否する。
   writeFileSync(path.join(d, 'spec-bad.md'), '# 仕様\n\n- R2: 結果は整数で返す\n')
   const before = readFileSync(path.join(state, 'build.json'), 'utf8')
@@ -63,6 +65,7 @@ test('answer --id spec: 仕様を置き換えて引用を照らし直し、通�
   const L = ledger(state)
   assert.equal(L.spec, next.trim())
   assert.equal(L.goal.checked, false, '目標の照合からやり直す')
+  assert.deepEqual(L.criteria.map((c) => c.id), ['AC1', 'AC2', 'AC3'], '基準はそのまま残る')
 })
 
 test('目標の照合: 役に仕様を渡し、仕様にある要求がどの項目にも受け止められていなければ goal_gaps で返す', async (t) => {
@@ -80,12 +83,18 @@ test('目標の照合: 役に仕様を渡し、仕様にある要求がどの項
   assert.equal(g.inputs.spec, SPEC.trim(), '目標の照合役の入力に仕様が載る')
 })
 
-test('coverage-audit の台帳を init するときに仕様を渡し、照合済みの台帳にも仕様が固定される', async (t) => {
-  const { state } = initWithSpec(t)
+test('coverage-audit の台帳を init するときに仕様を渡し、照合済みの台帳にも仕様が固定される。answer --id spec の差し替えは次の検査の reframe で届く', async (t) => {
+  const { d, state } = initWithSpec(t)
   const { stop } = await drive(state, mockAgent({}))
   assert.equal(stop.stop, 'complete', JSON.stringify(stop))
   const A = JSON.parse(readFileSync(path.join(state, 'audit', 'state', 'ledger.json'), 'utf8'))
   assert.equal(A.spec, SPEC.trim())
   assert.equal(A.goal.checked_by, 'coverage-build')
   assert.equal(readFileSync(path.join(state, 'audit', 'in', 'impl', 'spec.md'), 'utf8'), `${SPEC.trim()}\n`, '段の枠に仕様のファイルを置いて --spec で渡す')
+  const next = `${SPEC}- R3: 入力が 100 を超えたら 100 を返す\n`
+  writeFileSync(path.join(d, 'spec-new.md'), next)
+  assert.equal(cli('answer', '--state', state, '--id', 'spec', '--file', path.join(d, 'spec-new.md')).code, 0)
+  const again = await drive(state, mockAgent({}))
+  assert.equal(again.stop.stop, 'complete', JSON.stringify(again.stop))
+  assert.equal(JSON.parse(readFileSync(path.join(state, 'audit', 'state', 'ledger.json'), 'utf8')).spec, next.trim(), '差し替えた仕様が検査の台帳に届く')
 })

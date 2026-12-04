@@ -896,8 +896,9 @@ const readableOf = (L, dir) => [...designFiles(L, dir), ...ownedPaths(L).map((p)
 function inputsOf(L, dir, P, t) {
   const hs = hints(dir).filter((h) => P.hints.includes(h.id))
   const base = { mode: L.mode, repo: L.repo, goal: L.goal.text, items: L.goal.items.map(itemOf), criteria: L.criteria.map(itemOf), constraints: L.constraints.map(itemOf), writing: path.join(SKILL_DIR, 'references', 'writing.md'), hints: hs }
-  const said = { request: L.request, decisions: L.decisions, ...(L.spec != null ? { spec: L.spec } : {}) }
-  if (t.kind === 'goal') return { ...base, ...said, item_ids: goalIds(L) }
+  const said = { request: L.request, decisions: L.decisions }
+  // 監査済みの仕様は目標の照合役にだけ渡す（詳細設計の役の出力の spec と取り違えない。設計の役は仕様を引いた基準・制約から読む）。
+  if (t.kind === 'goal') return { ...base, ...said, ...(L.spec != null ? { spec: L.spec } : {}), item_ids: goalIds(L) }
   if (t.kind === 'arch') return { ...base, ...said, input_paths: archInputs(L, dir), cover_ids: coverIds(L), baseline: baselineOf(L), previous: L.arch ? archPath(dir) : null, causes: L.arch ? L.arch_causes || [] : [] }
   if (UNIT_TASKS.includes(t.kind)) {
     const u = L.units[t.unit]

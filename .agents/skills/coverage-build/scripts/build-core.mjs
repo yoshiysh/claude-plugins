@@ -229,7 +229,7 @@ export function decide(L, { keys = {}, missing = [] } = {}) {
   // 検査（coverage-audit）が取り込めない形で止まった（利用者への問い・試行の上限・計画の欠陥・blocked・limit）。検査の停止の種類と理由をそのまま返す。
   const H = L.audit_halt
   if (H) return stop(H.stop === 'needs_input' || H.stop === 'limit' ? H.stop : 'blocked', [`coverage-audit の検査（段 ${H.phase}）が ${H.stop} で止まった`, ...arr(H.reasons)], { ...(H.stop === 'needs_input' || H.stop === 'limit' ? {} : { cause: 'audit' }), audit: H })
-  if (L.goal.problems.length) return stop('needs_input', ['依頼文・決定の記録が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
+  if (L.goal.problems.length) return stop('needs_input', ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { goal_gaps: L.goal.problems })
   const stuck = Object.entries(L.attempts).filter(([, n]) => n >= MAX_ATTEMPTS).map(([k]) => k)
   if (stuck.length) return stop('needs_input', ['試行の上限まで欠けた段がある'], { stuck })
   const human = L.human.filter((h) => open(L, h))

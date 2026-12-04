@@ -271,7 +271,7 @@ const procedureSig = (L) => sha(JSON.stringify([
   L.lenses.filter((l) => l.origin === 'user').map((l) => [l.id, l.name, l.procedure]), L.goal.text, L.goal.items.map((x) => [x.id, x.text]),
   L.criteria.map((x) => [x.id, x.text]), L.constraints.map((x) => [x.id, x.text]), L.decisions ?? null, L.link ?? null, ...(L.spec != null ? [L.spec] : []),
 ]))
-// reframe: 既にある台帳の目標の冒頭の文・目標・基準・制約・依頼文・決定の記録・対象と段を差し替える（台帳と置き場は 1 つのまま）。
+// reframe: 既にある台帳の目標の冒頭の文・目標・基準・制約・依頼文・決定の記録・仕様・対象と段を差し替える（台帳と置き場は 1 つのまま）。
 // 照合済みの印（coverage-build が目標を照合して渡した台帳）のある台帳だけを受け、印は残す。印の無い台帳の目標は answer で直す。
 // 出ていく段の status の節を phase_records に写し、全ての単位を読み直しにして計画から作り直す（中身が同じでも読み直す）。
 function cmdReframe(o) {
@@ -301,7 +301,7 @@ function cmdReframe(o) {
     const sec = phaseSection(L)
     Object.assign(L, { goal: { ...L.goal, text: text.goal, items: g.goal, problems: [] }, request: text.request, decisions: text.decisions, spec: text.spec, criteria: g.criteria, constraints: g.constraints, targets, contexts, repo, link })
     if (lenses) L.lenses = [...lenses.map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, origin: 'user' })), ...L.lenses.filter((l) => l.origin !== 'user')]
-    // 同じ段で手続き（観点・目標・基準・制約・決定の記録・link）が同じ reframe は、全てを読み直しにしない（設計「再レビューと持ち越し」）。
+    // 同じ段で手続き（観点・目標・基準・制約・決定の記録・仕様・link）が同じ reframe は、全てを読み直しにしない（設計「再レビューと持ち越し」）。
     // 対象の差し替えは次の next の refresh が指紋で読み直す単位を決め、止まった後なら新しい回を始める（prior と持ち越しが効く）。
     // phase.json の段の始まりに reframes を数えて書き、呼ぶ側が同じ reframe を二重に発行しないようにする。
     const keep = from === phase && procedureSig(L) === before
@@ -1150,7 +1150,7 @@ function indexRows(L, ids = null) {
 }
 function inputsOf(L, dir, t) {
   const base = { goal: L.goal.text, items: L.goal.items.map(item), criteria: L.criteria.map(item), constraints: L.constraints.map(item), hints: hintsOf(dir, L.pending.hints) }
-  // 計画役: 計画の入力に、目標の照合が要るとき（照合済みでない）だけ依頼文・決定の記録・項目の id を、計画の見直しのときだけ前の計画・欠陥・回答を足す。
+  // 計画役: 計画の入力に、目標の照合が要るとき（照合済みでない）だけ依頼文・決定の記録・仕様（あれば）・項目の id を、計画の見直しのときだけ前の計画・欠陥・回答を足す。
   if (t.kind === 'plan') {
     return {
       ...base, index: indexRows(L), given_lenses: givenLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })),

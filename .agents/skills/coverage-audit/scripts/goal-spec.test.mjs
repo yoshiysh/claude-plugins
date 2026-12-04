@@ -47,6 +47,8 @@ test('init: --spec が無いのに〔spec: …〕を書いた行と、仕様に�
 
 test('answer --id spec: 仕様を置き換えて引用を照らし直し、通らなければ台帳を変えない。通れば目標の照合からやり直す', (t) => {
   const { d, state } = initWithSpec(t)
+  // 照合済みの台帳として置き、answer が照合の印を戻すことを見る。
+  writeFileSync(path.join(state, 'ledger.json'), JSON.stringify({ ...ledger(state), goal: { ...ledger(state).goal, checked: true } }))
   writeFileSync(path.join(d, 'spec-bad.md'), '# 仕様\n\n- R2: 節ごとに読む\n')
   const before = readFileSync(path.join(state, 'ledger.json'), 'utf8')
   const bad = cli('answer', '--state', state, '--id', 'spec', '--file', path.join(d, 'spec-bad.md'))
