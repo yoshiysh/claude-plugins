@@ -1377,6 +1377,26 @@ class CarriedTbd(_Workspace):
         self._intake(ws)
         return ws, reset
 
+    def test_用語表の参照先を改訂して語が消えた指摘は既存の指摘にしない(self):
+        # 用語表の節は ID を持たず影響の範囲に入らないが、参照先の SP- を改訂して語を消したなら、この run が原因である。
+        repo, _ = self._save("TBD-RAUTH-001,TBD-RAUTH-002")
+        spec = repo / "docs/specifications/auth.md"
+        spec.write_text(spec.read_text()
+                        .replace("PR-AUTH-002 と PR-AUTH-009 を実現する。", "PR-AUTH-002 と PR-AUTH-009 を実現する。承認を記録しなければならない。")
+                        .replace("## トレーサビリティ表", "## 用語\n\n| 用語 | 説明 |\n|---|---|\n| 承認 | 定義は SP-AUTH-002 |\n| 失効 | 定義は SP-AUTH-001 |\n\n## トレーサビリティ表"))
+        ws = self._next_ws(repo, [("requirements", "auth"), ("specifications", "auth")])
+        _ok(ws, "reset", "--keep", "requirements/auth,specifications/auth", "--fixed", "requirements/auth")
+        self._intake(ws)
+        doc = ws / "specifications-auth.md"
+        doc.write_text(doc.read_text().replace("承認を記録しなければならない。", ""))
+        out = _ok(ws, "doc", "--open-tbd", "TBD-RAUTH-001,TBD-RAUTH-002")
+        found = {f["id"]: f for f in json.loads((ws / out["path"]).read_text())["findings"] if f["id"].startswith("ST-GLOSSARY-BACKREF-")}
+        changed = [k for k in found if k.endswith("-承認-SP-AUTH-002")]
+        kept = [k for k in found if k.endswith("-失効-SP-AUTH-001")]
+        self.assertEqual((len(changed), len(kept)), (1, 1), sorted(found))
+        self.assertFalse(found[changed[0]].get("preexisting"), "改訂した参照先で消えた語は数える")
+        self.assertTrue(found[kept[0]].get("preexisting"), "入口から語の無い変わらない参照先は既存の指摘")
+
     def _put_trace(self, ws, items):
         meta = ws / "specifications-auth.meta.json"
         meta.write_text(json.dumps({"tbd": [], "trace": [{"item_id": i, "kind": "flow", "ref": "F-003"} for i in items]}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")

@@ -57,7 +57,7 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" JAVA=/path/to/java RUSTC=/path/to/ru
 `JAVA` と `RUSTC` は省略すれば PATH の `java` と `rustc`。指定した jar の SHA-256 が違えば停止する。各検査の TLC 作業ディレクトリは repo 外の一時領域に置く。終了時と中断時に削除する。図の投影元である状態全体の DOT を保存するには、出力先の**絶対パス**を指定する。
 
 ```bash
-TLC_DOT=/path/to/state-graph.dot TLA2TOOLS=/path/to/tools/tla2tools.jar tests/formal/bp-prd/check.sh
+TLC_DOT=/path/to/state-graph.dot TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/bp-prd/check.sh
 ```
 
 `TLC_DOT` の図は到達した状態変数の組を含むため大きい。Graphviz の `dot -Tsvg state-graph.dot -o state-graph.svg` で描画できる。README の射影は `project_graph.rs` の出力を囲みの内側に置き、`check.sh` の比較を通す。図だけを編集しても検査は通らない。

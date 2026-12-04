@@ -30,6 +30,11 @@ const ID_IN_TEXT = {
   requirements: /\bPR-[A-Z][A-Z0-9]*-\d+\b/g,
   specifications: /\bSP-[A-Z][A-Z0-9]*-\d+\b/g,
 }
+// ANY_ID_IN_TEXT・idsIn: 種別を問わない本文中の ID。影響の範囲の辺（impactOf）と静的な検査の事実（graphCheck）が同じ集合を使うよう、1 か所に置く。
+const ANY_ID_IN_TEXT = new RegExp(Object.values(ID_IN_TEXT).map((r) => r.source).join('|'), 'g')
+function idsIn(text, self) {
+  return [...new Set(String(text).match(ANY_ID_IN_TEXT) || [])].filter((x) => x !== self).sort()
+}
 
 // newlineCount: `wc -l` と同じ数え方（改行の数）。lineTotal と違い、末尾に改行の無い最終行を数えない。
 function newlineCount(md) {
@@ -579,6 +584,14 @@ function tablesOf(sec) {
 // 拾う。宣言の書き出し（「対象の状態:」「条件の値:」など）の行と空の `>` 行は新しい段落を始める —
 // 続けて並べた 2 つの宣言を 1 つに連結すると、状態の軸の末尾にイベントの宣言が混ざる。
 const AXIS_START = /^(対象[^:：]{0,6}(状態|イベント)|条件の値)\s*[:：]/
+// conditionDecls: 節の「> 条件の値: 名前 = 値, …」の宣言を [{ name, values }] で返す。判定表の検査（decisionCheck）と
+// prd-graph に渡す事実（graphCheck）の両方がこれを使い、書式の解析を 1 か所に保つ。
+function conditionDecls(sec) {
+  return quoteParagraphs(sec)
+    .map((p) => /^条件の値\s*[:：]\s*(.+?)\s*=\s*(.+)$/.exec(p))
+    .filter(Boolean)
+    .map((m) => ({ name: m[1].trim(), values: splitAxis(m[2]) }))
+}
 function quoteParagraphs(sec) {
   const paras = []
   let cur = null
@@ -808,11 +821,7 @@ function stateCheck(d, sec, out, fallbackEdges) {
 const DT_WILDCARD = /^(\*|—|-|–|任意)?$/
 const DT_MAX_COMBOS = 4096
 function decisionCheck(d, sec, out, notChecked) {
-  const domains = new Map()
-  for (const p of quoteParagraphs(sec)) {
-    const m = /^条件の値\s*[:：]\s*(.+?)\s*=\s*(.+)$/.exec(p)
-    if (m) domains.set(m[1].trim(), splitAxis(m[2]))
-  }
+  const domains = new Map(conditionDecls(sec).map((c) => [c.name, c.values]))
   const seenLabels = new Map()
   for (const t of tablesOf(sec)) {
     const condCols = t.header.map((c, i) => ({ i, m: /^条件\s*[:：]\s*(.+)$/.exec(c) })).filter((x) => x.m)
@@ -2434,14 +2443,13 @@ const NEVER_PREEXISTING = ['ST-TBD-ASSERT-', 'ST-FLOW-UNKNOWN-REF-', 'ST-DECISIO
 // prd-graph には解析済みの事実だけを渡す。
 const GRAPH_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prd-graph')
 function impactOf(ws, docs, entry, name) {
-  const ids = new RegExp(`${ID_IN_TEXT.requirements.source}|${ID_IN_TEXT.specifications.source}`, 'g')
   const facts = {
     entry,
     docs: docs.map((d) => ({
       key: d.key,
       fixed: Boolean(d.fixed),
       // ID を持たない節（表など）は変わったかだけを見て、辺を持たせない。表は多くの ID を並べるので、辺にすると 1 行の改訂が全ての項目に波及する。
-      items: [...itemDigests(d)].map(([id, v]) => ({ id, digest: v.digest, refs: v.secs[0].id ? [...new Set(v.secs.flatMap((s) => s.text.match(ids) || []))].filter((x) => x !== id).sort() : [] })),
+      items: [...itemDigests(d)].map(([id, v]) => ({ id, digest: v.digest, refs: v.secs[0].id ? idsIn(v.secs.map((s) => s.text).join('\n'), id) : [] })),
       links: d.traceability || [],
     })),
   }
@@ -2455,15 +2463,9 @@ function impactOf(ws, docs, entry, name) {
 // （区間・表・「> 条件の値:」・本文中の ID・用語表の行）はここで doc_check の解析を使って済ませ、Rust には解析済みの値を渡す。
 // Rust の側が文字を読むのは、略記の ID と欄の数の検査だけ。
 function graphCheck(docs, ledgers, flow, impact) {
-  const ids = new RegExp(`${ID_IN_TEXT.requirements.source}|${ID_IN_TEXT.specifications.source}`, 'g')
-  const idsOf = (text, self) => [...new Set(String(text).match(ids) || [])].filter((x) => x !== self).sort()
+  const idsOf = idsIn
   const trace = (d) => (d.meta && Array.isArray(d.meta.trace) ? d.meta.trace : []).filter((t) => t && t.item_id).map((t) => ({ item_id: t.item_id, kind: String(t.kind || ''), ref: t.ref == null ? null : String(t.ref) }))
   const changed = impact ? impact.changed : docs.filter((d) => !d.fixed).flatMap((d) => d.ids)
-  const conditionsOf = (sec) =>
-    quoteParagraphs(sec)
-      .map((p) => /^条件の値\s*[:：]\s*(.+?)\s*=\s*(.+)$/.exec(p))
-      .filter(Boolean)
-      .map((m) => ({ name: m[1].trim(), values: splitAxis(m[2]) }))
   // 用語表: 見出しに「用語」を含む節の表の行のうち、定義の所在を「定義は <ID>」と示すもの。
   const glossaryOf = (d, secs) =>
     secs
@@ -2473,7 +2475,7 @@ function graphCheck(docs, ledgers, flow, impact) {
           t.rows.flatMap((r) => {
             const term = String(r.cells[0] || '').replace(/^`|`$/g, '').trim()
             const def = r.cells.slice(1).find((c) => String(c).includes('定義は'))
-            const target = def ? (String(def).slice(String(def).indexOf('定義は')).match(ids) || [])[0] : null
+            const target = def ? (String(def).slice(String(def).indexOf('定義は')).match(ANY_ID_IN_TEXT) || [])[0] : null
             return term && target ? [{ section: `${d.key}${sec.key}`, term, target }] : []
           })
         )
@@ -2486,7 +2488,7 @@ function graphCheck(docs, ledgers, flow, impact) {
       return {
         key: d.key,
         fixed: Boolean(d.fixed),
-        sections: secs.map((sec) => ({ key: sec.id ? sec.key : `${d.key}${sec.key}`, id: sec.id, body: sec.lines.slice(1).join('\n'), ids: idsOf(sec.lines.slice(1).join('\n'), sec.id), conditions: conditionsOf(sec) })),
+        sections: secs.map((sec) => ({ key: sec.id ? sec.key : `${d.key}${sec.key}`, id: sec.id, body: sec.lines.slice(1).join('\n'), ids: idsOf(sec.lines.slice(1).join('\n'), sec.id), conditions: conditionDecls(sec) })),
         trace: trace(d),
         glossary: glossaryOf(d, secs),
       }
@@ -4067,6 +4069,8 @@ function wsDoc(ws, opts) {
     for (const f of expanded.findings) {
       if (!entry[f.document] || !Object.hasOwn(entry[f.document], f.location) || changed.has(f.location)) continue
       if (NEVER_PREEXISTING.some((p) => f.id.startsWith(p))) continue
+      // 用語表の節は ID を持たず辺も無いので影響の範囲に入らない。参照先（ID の末尾の SP-）が影響の範囲にあれば、その改訂が原因でありうる。
+      if (f.id.startsWith('ST-GLOSSARY-BACKREF-') && hit.has((f.id.match(ANY_ID_IN_TEXT) || []).at(-1))) continue
       if (ITEM_LOCAL.some((p) => f.id.startsWith(p)) || !hit.has(f.location)) f.preexisting = true
     }
   }

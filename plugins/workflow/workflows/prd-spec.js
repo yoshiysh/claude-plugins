@@ -2324,8 +2324,10 @@ async function resetEntry() {
 
 // entryMoved: 段 1 の入口で reset が返した entry_digest と、監査の doc_check の entry_digest が違えば、入口が書き換わっている。
 // 入口はどの指摘を blocking から外すかを決めるので、書き換わったまま数えると、生成者が自分の指摘を既存の指摘にできる。
+// reset が入口を書かなかった run（新しく書く文書だけ・残した文書が全て固定）では、reset が entry.json を消しているので、doc が入口の
+// digest を返すなら W に後から置かれたもの。照らす値が無いからと通すと、置いた入口で指摘を既存の指摘にできる。
 function entryMoved(docCheck) {
-  if (!state.entry_digest) return null
+  if (!state.entry_digest) return docCheck && docCheck.entry_digest ? `段 1 の reset は入口（checks/entry.json）を書かなかったのに、監査の doc_check が入口の digest ${docCheck.entry_digest} を返しました。既存の指摘を決める入口が W に混入しているので、数えた blocking を信用できません。段 1 からやり直してください` : null
   if (docCheck && docCheck.entry_digest === state.entry_digest) return null
   return `監査の doc_check の入口（checks/entry.json）の digest が段 1 の reset の値 ${state.entry_digest} と違います（${docCheck ? docCheck.entry_digest || '無い' : 'doc_check の stdout が無い'}）。既存の指摘を決める入口が書き換わっているので、数えた blocking を信用できません。段 1 からやり直してください`
 }

@@ -1566,6 +1566,11 @@ class Stages(unittest.TestCase):
                 self.assertEqual(r["status"], "blocked")
                 self.assertIn("checks/entry.json", r["reason"])
                 self.assertIsNone(r.get("next_args"), "段をやり直しても同じ入口なので再開させない")
+        # reset が入口を書かなかった run（entry_digest が無い）で doc が入口を返すなら、W に後から置かれた入口なので止める。
+        finding = {"id": "r1-im-specifications__x-001", "doc": "specifications/x", "item_id": "SP-X-001"}
+        r = run({**self._expand(), "entry_digest_at": {"r1": "e9"}, "findings": {"implementer:r1": [finding]}, "writer_changed": ["SP-X-001"]})["result"]
+        self.assertEqual(r["status"], "blocked")
+        self.assertIn("書かなかった", r["reason"])
 
     def test_固定の文書のsha256を返さないresetと基準の無い再開は止める(self):
         r = run({**self._expand(), "reset_no_fixed_sha": True})

@@ -23,7 +23,7 @@ TLA2TOOLS=/absolute/path/to/tla2tools.jar sh tests/formal/formal-method-skill/ch
 Z3=/absolute/path/to/z3 python3 -I tests/formal/formal-method-skill/z3_streams.py
 ```
 
-- TLC は `tests/formal/bp-prd/check.sh` と同じ v1.7.4 を使い、`check.sh` が jar の SHA-256 を照合する。
+- TLC は `tests/formal/bp-prd/check.sh` と同じ版（root の `versions.mk` が正本）を使い、`check.sh` が jar の SHA-256 を照合する。
 - `check.sh` は 1 ケースごとに JSON を 1 行出す。持つ項目は `id`・`module`・`kind`・`properties`・`expect`・`observed`・`violated`・`match`・`exit`・`states_generated`・`distinct_states`・`config`・`trace`。最後に集計の行を出す。
   - `kind` は `baseline`（成り立つ）、`witness`（到達の証人。名指しした不変条件が破れる＝その状態に届く）、`mutation`（変異。名指しした性質の反例が出る）、`finding`・`limit`（下の「発見」。性質が成り立つことを期待して回し、反例が出る）。
   - 期待と違うケースが 1 つでもあれば exit 1。`finding`・`limit` の反例も期待と違うものとして数える。設計か性質のどちらを直すかを依頼者が決めるまで、緑にしない。
