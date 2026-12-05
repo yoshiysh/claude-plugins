@@ -64,6 +64,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
 
+持ち主の導出と `stateDir` の在ることは `openLedger` で照らして拒み、置き場そのものの symlink は、その置き場に触れる最初の操作で拒む。必須の引数（`load` の `validate`、各枠の hook の関数、`writeLauncher` の `cliPath`・`name`、`lineOf` の `roleNames`、`submitCmd` の `cliPath`）が欠ければ `LedgerError`。`init`・`load`・`save` は lock を取らず（呼ぶ側が `withLock` で囲む）、`addHint` と `ingest`・`claim`・`submit` は自分で lock を取る。
+
 手がかりは持ち主の名前と置き場の path を外へ出さない（`writeSnap` などが返す path は役の prompt に載せるためのもので、静的な検査はそれを `node:fs` に渡すことを INV-2 の違反にする）。
 
 **台帳の共通の枠。** `load` と `init` が照らすのは、呼び出しの枠が読み書きする欄だけ: `version`（整数）・`rev`（整数）・`cycle`（1 以上の整数）・`pending`（null か object で `call_id` を持つ）・`calls`・`agents`・`events`（配列）・`fail_streak`（整数）・`wave_seq`（整数）・`hints_read`（配列）・`stopped`（null か `{ stop, reasons }`）。ほかの欄はスキルの `validate` が照らす。今の `load`（`ledger-cli.mjs:56`）の形式の検査のうち、目標の項目・計画・観点・意図・全文レビューなどの欄の検査は audit の欄なので、S3 で audit の `validate` に移る。
@@ -92,7 +94,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `lineOf(roles, roleNames) → bytes` | `roles` の `roleNames` の `context_tokens` の最小から線を導く（式は今の `ledger-core.mjs:38`）。`roleNames` は必須で、audit の役の名前の既定値を持たない |
 | `packUnitsTo(ids, bytesOf, max)` | 今のまま（`ledger-core.mjs:673`） |
 | `launchMismatches(P, agents)`・`unwrap(v)`・`claimRow(P, row)`・`sq(s)`・`submitCmd(stateDir, call, worker, cliPath)` | 今のまま。`submitCmd` の `cliPath` は必須 |
-| `recordCall(L, P, res, failed)`・`closeCall(L, closeWave)` | 今の形。`closeWave` はスキルの波の締め（担当の試行の数え方はスキルの領域）を渡す |
+| `recordCall(L, P, res, failed)`・`closeCall(L, closeWave, info = {})` | 今の形。`closeWave` はスキルの波の締め（担当の試行の数え方はスキルの領域）を渡し、`closeWave(L, info)` で呼ぶ（`ingest` は `info` に今の `{ env, lost }` を渡す） |
 | `waveProgress(P, progressOf)`・`noProgress(P, agents, progressOf)` | 段の名前を ledger が持たないよう、`progressOf(step)` が `'always'`・`'claims'`・`'submits'`・`'accepted'` のどれを進みとするかを返す（今の `FULL_REVIEW`・`'global'`・`READ_STEPS` の分岐を audit が渡す） |
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
@@ -109,7 +111,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `query` | lock なしの `load` → 照合 → `inputs` の結果を返す | `validate`・`inputs(L, P, row, argv)` |
 | `submit` | lock → `load` → 照合 → `resultPath` のファイルを読む → `accept` → `save` | `validate`・`accept(L, P, row, result)` |
 
-枠の引数 `argv` は各スキルの CLI が解いた `{ call, worker, wave, model, effort, stage, task }` の object で、CLI の引数の解き方はスキルが持つ。
+枠の引数 `argv` は各スキルの CLI が解いた `{ call, worker, wave, model, effort, stage, task }` の object（値は文字列）で、CLI の引数の解き方はスキルが持つ。
+
+- `ingest` は保存した台帳を返す。`claim`・`query`・`submit` は `take`・`inputs`・`accept` の返り値をそのまま返す。
+- `claim` の照合は `claimRow`。`take` の第 3 引数はその返り値 `{ at, w }`（前の波・次の波の扱いはスキルが決める）。`query`・`submit` は、`call` が開いた呼び出しで、`worker` が今の波の行にあることを照らし、その行を第 3 引数に渡す。
+- `submit` は `resultPath(call, worker, argv.task)` のファイルを読み、無いか JSON でなければ `null` を `accept` に渡す（欠けと崩れの数え方はスキルの領域）。
+- `promote(L, P)` は記録した次の波の起動が結果にあるときだけ呼ぶ。
 
 ## 移設元の写し先
 
@@ -123,7 +130,7 @@ loom.md「スキル ledger」の移設元の一覧を、今の HEAD の行で確
 | 同 `:91-134` lock | `Ledger.withLock` と `openLedger` の `lockWaitMs`・`staleIsBusy` | `LOCK_*` と `lockRefusal` は export しない |
 | 同 `:135` `save` | `Ledger.save(L, { derive })` | `board(L)` は audit の `derive` に残す |
 | 同 `:157` `writeSnap` | `Ledger.writeSnap` | — |
-| 同 `:788` `closeCall` | `closeCall(L, closeWave)` | `closeWave`（`:729`）は担当の試行の数え方を持つので audit に残す |
+| 同 `:788` `closeCall` | `closeCall(L, closeWave, info = {})` | `closeWave`（`:729`）は担当の試行の数え方を持つので audit に残す |
 | 同 `:852` `waveProgress`・`:923` `noProgress` | 同名（`progressOf` を受ける） | 段の名前の分岐を写さない |
 | 同 `:892` `launchMismatches`・`:903` `recordCall`・`:914` `unwrap`・`:1001` `claimRow` | 同名 | `recordCall` の出来事は共通の形で書く |
 | 同 `:973-975` `sq`・`resultPath`・`submitCmd` | `sq`・`Ledger.resultPath`・`submitCmd` | 既定の CLI path を写さない |
@@ -148,10 +155,17 @@ loom.md「スキル ledger」の移設元の一覧を、今の HEAD の行で確
 
 - その形が見つからない（tests/ などのスキルの外の file からの呼び出し）。
 - 持ち主の名前が `^[a-z0-9][a-z0-9-]*$` に合わないか、予約の名前（`out`・`ledger`）。`out` は契約ファイルの置き場と、`ledger` は台帳を持たない ledger 自身と重なるため。
+- path に `skills/<名前>/scripts` の形が 2 つ以上ある（`skills/goal/scripts/skills/design/scripts/x.mjs` のように入れ子にすると、外側のスキルが内側の名前を名乗れるため）。
 
 持ち主のディレクトリが ledger の兄弟か（realpath した親が同じか）は照らさない。照らすと、loom の 11 のスキルを一度に公開しない限り、公開した ledger から見て未公開の兄弟（`.agents/skills/` の実体）が全て拒まれる。一方で守れるものは INV-1 の静的な検査より多くない。loom のスキルが import してよいのは ledger の api.mjs だけで、持ち主は呼んだ file の位置からしか導かれず、別の plugin のスキルは同じ plugin の外なので相対 path の import が install 先で解けない。
 
 **path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`）が symlink なら拒む。`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+
+**書き込みの経路。** 名前の照合の後の書き込みも、symlink を辿って外へ出さない。
+
+- atomic な書き込み（台帳・写し・launcher・契約ファイルなど）は、一時ファイルを乱数の接尾辞の名前で排他的に（`wx`）作ってから rename する。予測できる一時ファイルの名前に symlink を置かれても、外へ書かない。
+- 台帳 `ledger.json` の読み書きも、上の path の照合を通す（`load` が symlink 越しに読まない）。
+- `<stateDir>/log.tsv` も保証に含める。読み書きの前に lstat し、在って通常のファイルでなければ（symlink を含む）拒み、無ければ作る。追記は symlink を辿らない open（`O_NOFOLLOW`）で行う。`appendOwn` と `hints.jsonl` の追記も同じ open で行う。
 
 **lock。** 台帳は持ち主の置き場の lock（既定 `ledger.lock`）で、判断ログは全てのスキルが追記する共有のファイルなので `<stateDir>/log.lock` で直列にする（通し番号を重ねないため）。lock の実装は今の `withLock` と同じ（`openSync` の `wx`、token、自分の token のときだけ消す）。
 
@@ -164,7 +178,7 @@ loom.md「スキル ledger」の移設元の一覧を、今の HEAD の行で確
 | 型 | 書き方 |
 |---|---|
 | 文字列 | `{ type: 'string', min?: 1, enum?: [...], pattern?: RegExp }` |
-| 整数・数 | `{ type: 'int', min? }`・`{ type: 'number' }` |
+| 整数・数 | `{ type: 'int', min?, enum?: [...] }`・`{ type: 'number' }` |
 | 真偽・null | `{ type: 'bool' }`・`{ type: 'null' }` |
 | 配列 | `{ type: 'array', items }` |
 | object | `{ type: 'object', fields: { 名前: スキーマ }, optional?: [名前] }`。`fields` に無い欄は問題にする（閉じている） |
@@ -174,17 +188,17 @@ loom.md「スキル ledger」の移設元の一覧を、今の HEAD の行で確
 
 | 欄 | 形 |
 |---|---|
-| `schema` | 整数（S1 は 1） |
+| `schema` | 整数（S1 は 1 だけを受ける） |
 | `cycle` | 1 以上の整数 |
 | `stopped` | null（動いている）か `{ stop: 'complete' \| 'needs_input' \| 'blocked' \| 'limit', reasons: [文字列], cause?: 文字列 }` |
 | `questions` | `[{ id, text }]`（回答を待つ問い。回答は止まったスキルの CLI が受ける） |
-| `pending` | null か `{ call_id, step, wave }` |
+| `pending` | null か `{ call_id: 空でない文字列, step: 空でない文字列, wave: 1 以上の整数 }` |
 | `events` | 出来事の配列（上の「出来事の形」） |
-| `calls` | `[{ call_id, agents, failed, tokens: 整数 \| null }]` |
+| `calls` | `[{ call_id: 空でない文字列, agents: 0 以上の整数, failed: 0 以上の整数, tokens: 0 以上の整数 \| null }]` |
 | `agents_total` | 整数（loom が流れ全体の起動数を足す元） |
 | `unseen` | `[{ what, why }]`（見ていないもの） |
 
-**スキル固有の欄の登録。** 登録簿は `contracts.mjs` の配列で、項は `{ kind, dir, file, schema }`。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
+**スキル固有の欄の登録。** 登録簿は `contracts.mjs` が `REGISTRY` の名前で export する配列で（api.mjs は export しない。S1a の ledger の `contracts.test.mjs` が `./contracts.mjs` から読み、INV-3(a) のスキーマのテストを流す）、項は `{ kind, dir, file, schema, status }`（`status` は status の種類か）。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
 
 **S1 で登録する種類。**
 
@@ -200,7 +214,7 @@ design の `units.json`、audit の `phase.json`、probe の問いと答え、re
 
 | 欄 | 形 |
 |---|---|
-| `schema` | 整数（1） |
+| `schema` | 整数（1 だけを受ける） |
 | `text` | 文字列（目標の冒頭の文） |
 | `goal`・`criteria`・`constraints`・`decisions` | `[{ id: /^[A-Z][A-Z0-9]*\d$/, text: 空でない文字列, cites: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（今の `parseCited` の項の形） |
 | `sources` | `{ request: 文字列, decisions: 文字列 \| null, spec: 文字列 \| null }`（引用元ごとの内容の sha256。版の指紋） |
@@ -224,6 +238,8 @@ design の `units.json`、audit の `phase.json`、probe の問いと答え、re
 | `decision` | 判断の短い文。タブ・改行を含まず 200 字まで |
 | `pointers` | 空白で区切ったポインタ（1 つ以上。`entry.pointers` は文字列の配列で受け、各要素は空白・タブを含まない） |
 | `retracts` | `retract` の行だけ、打ち消す行の `seq`。ほかは空 |
+
+`log.tsv` は見出しの行を持たず、行末は `\n`（file の n 行目が `seq` n の行）。`readLog` の行の値は、`seq` が数、`pointers` が文字列の配列、`retracts`・`retracted_by` が数か null、ほかは文字列。
 
 `skill` の列を置くのは、`id:` のポインタを書いた持ち主の台帳で解くため。契約ファイルではないので INV-3(a) の「欄を置かない」の外だが、これを読んで値を比べるコードは INV-3(c) の検査に当たる（読み出しの返す値が出どころになる）。
 
@@ -259,7 +275,7 @@ design の `units.json`、audit の `phase.json`、probe の問いと答え、re
 | `status` でスキーマに合わない契約ファイルがある | 2。上の形のまま `ok: false` にし、`invalid` に載せる（合う契約ファイルは `statuses` に載せる。人が全体を見られるように、1 つの崩れで止めない） |
 | `log` で行の照合に落ちる | 2。`{ ok: false, error }`（`error` は行の番号と理由） |
 | stateDir が無い・引数の誤り | 2。`{ ok: false, error }` |
-| それ以外の例外 | 1。`{ ok: false, error }` |
+| それ以外の例外（`LedgerError` でない例外。`log.tsv` を読めないなど。`status` の読めない契約ファイルは `invalid` に載せる） | 1。`{ ok: false, error }` |
 
 ## 写しの正本と一致のテスト
 
@@ -322,6 +338,8 @@ INV-2 と INV-3 は、呼び出しの引数がどの式か・比較の両辺の�
 | 上のどれでもない | 違反。理由「兄弟のスキルか外のファイルの import」、直し方「ledger の api.mjs が export する口を使うか、自分の scripts に置く。兄弟のファイルを読むテストはリポジトリ直下の tests/ へ移す」 |
 | 文字列の literal でない（式・式を含む template） | 違反。理由「指定子を静的に照らせない」、直し方「文字列の literal で書く。一時ディレクトリの fixture は子プロセスで流す」 |
 
+表の行は上から当てる。ただし `<ledger>/scripts/api.mjs` へ解ける指定子は、ledger 自身の file でも「自分のスキルの中」より先に api.mjs の行を当てる（ledger のテストも api.mjs を名前つきの静的な import で読む）。
+
 INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as` の別名を含む）の参照で照らす。名前つき以外の形を INV-1 で断つので、`api.openLedger(new URL('../../goal/scripts/x.mjs', import.meta.url).href, dir)` のような形はそもそも INV-1 の違反になる。
 
 ### INV-2 台帳の持ち主
@@ -370,6 +388,8 @@ INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`�
 | S1b | 検査器の fixture（INV-1〜INV-3 の当たるべき形と当たってはいけない形） | `tests/loom-inv.test.mjs`（fixture は一時ディレクトリに作る。表は `tests/helpers/loom-inv-fixtures.mjs`） | acorn を読む |
 | S1b | 検査器を coverage-* に当てた結果と既知の結合の一覧の一致 | 同上 | coverage-* を読む |
 | S1b | 実物の `.agents/skills/` の loom の名前のスキル（loom.md の決定 3 の 11 のうち在るもの。S1 では ledger だけ）に INV-1〜INV-3 を当てて違反 0 件。S2 以降もスキルが足されるたびに効く常設のテスト | 同上 | loom のスキルのファイルを読む |
+
+ledger のテストの道具 `scripts/test-harness.mjs` は node の組込みだけを import し、テストとともに配布物に入る（公開済みのスキルも `scripts/*.test.mjs` と `scripts/bp/fixtures/harness.mjs` を配布物に持つ。読まれても何も書かない）。
 
 fixture を一時ディレクトリに作るのは、リポジトリに置いた fixture の scripts が quick_validate・参照の検査・`*.test.mjs` の発見に拾われないようにするため。
 

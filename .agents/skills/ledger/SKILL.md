@@ -35,11 +35,11 @@ API の形・置き場の保証・契約ファイルのスキーマ・判断ロ�
 
 ## 人が読む
 
-stateDir の各スキルの status（止まった理由・問い・起動の数）と判断ログ（打ち消された行の印つき）を読むだけの CLI を、このスキルの `scripts/ledger-cli.mjs` に置く。
+stateDir の各スキルの status（止まった理由・問い・起動の数）と判断ログ（打ち消された行の印つき）を読むだけの CLI を `[SKILL_DIR]/scripts/ledger-cli.mjs` に置く。
 
 ```bash
-node <このスキルのディレクトリ>/scripts/ledger-cli.mjs status --state <stateDir>
-node <このスキルのディレクトリ>/scripts/ledger-cli.mjs log --state <stateDir>
+node [SKILL_DIR]/scripts/ledger-cli.mjs status --state <stateDir>
+node [SKILL_DIR]/scripts/ledger-cli.mjs log --state <stateDir>
 ```
 
 出力は 1 つの JSON で、スキーマに合わない契約ファイルや照合に落ちる判断ログの行があれば終了状態 2 で知らせる（形と終了状態の全ては [references/api.md](references/api.md) の「人が読む CLI」）。止まったスキルへの回答・ヒント・上限の変更は、止まったスキルの CLI が受ける。この CLI は何も書かない。

@@ -1,0 +1,308 @@
+// 契約ファイルの読み書きと拒否（references/api.md「契約ファイル」、INV-4、INV-3(a) のうち API で照らせる側）。完了の条件 4 の
+// 「スキーマに合わない契約ファイルを readContract・listContracts・writeContract が拒み、登録簿に無い名前を writeContract が拒む」。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
+import { REGISTRY } from './contracts.mjs'
+import { makeState, skillFile, tmpRoot, validGoal, validStatus } from './test-harness.mjs'
+
+const isLE = (e) => e instanceof LedgerError
+const clone = (v) => JSON.parse(JSON.stringify(v))
+
+function setup(t) {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const as = (owner) => openLedger(skillFile(root, owner), state)
+  return { root, state, as }
+}
+// 手で書いた契約ファイル（書く口を通さない崩れ）。
+function handWrite(state, owner, file, data) {
+  mkdirSync(path.join(state, 'out', owner), { recursive: true })
+  writeFileSync(path.join(state, 'out', owner, file), typeof data === 'string' ? data : JSON.stringify(data))
+}
+// path（[鍵, ...]）の値を変える。value が undefined なら消す。
+function mutate(obj, keys, value) {
+  const x = clone(obj)
+  let cur = x
+  for (const k of keys.slice(0, -1)) cur = cur[k]
+  const last = keys[keys.length - 1]
+  if (value === undefined) delete cur[last]
+  else cur[last] = value
+  return x
+}
+
+// 登録簿（api.md「S1 で登録する種類」）: 持ち主・file・種類。
+const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
+
+// ---------------- 正しい契約ファイルの往復 ----------------
+
+for (const [owner, kind] of Object.entries(STATUS_OWNERS)) {
+  test(`${owner} は out/${owner}/status.json を書け、readContract(stateDir, KIND.${kind}) が同じ値で読む`, (t) => {
+    const { state, as } = setup(t)
+    const data = validStatus()
+    as(owner).writeContract('status.json', data)
+    assert.ok(existsSync(path.join(state, 'out', owner, 'status.json')))
+    assert.deepEqual(readContract(state, KIND[kind]), data)
+  })
+}
+
+test('goal は out/goal/goal.json を書け、readContract(stateDir, KIND.GOAL) が同じ値で読む', (t) => {
+  const { state, as } = setup(t)
+  as('goal').writeContract('goal.json', validGoal())
+  assert.deepEqual(readContract(state, KIND.GOAL), validGoal())
+})
+
+test('audit は out/audit/status-<label>.json を書け、readContract は file を渡して読み、listContracts は名前の型に合う全てを読む', (t) => {
+  const { state, as } = setup(t)
+  const A = as('audit')
+  A.writeContract('status-design.json', validStatus({ cycle: 1 }))
+  A.writeContract('status-impl_2.json', validStatus({ cycle: 2 }))
+  handWrite(state, 'audit', 'notes.txt', 'not a contract')
+  assert.deepEqual(readContract(state, KIND.AUDIT_STATUS, { file: 'status-design.json' }), validStatus({ cycle: 1 }))
+  const all = listContracts(state, KIND.AUDIT_STATUS).sort((a, b) => a.file.localeCompare(b.file))
+  assert.deepEqual(all, [{ file: 'status-design.json', data: validStatus({ cycle: 1 }) }, { file: 'status-impl_2.json', data: validStatus({ cycle: 2 }) }])
+})
+
+test('readContract は無い契約ファイルに null を返し、listContracts は空の配列を返す', (t) => {
+  const { state } = setup(t)
+  assert.equal(readContract(state, KIND.GOAL_STATUS), null)
+  assert.equal(readContract(state, KIND.GOAL), null)
+  assert.equal(readContract(state, KIND.AUDIT_STATUS, { file: 'status-design.json' }), null)
+  assert.deepEqual(listContracts(state, KIND.AUDIT_STATUS), [])
+})
+
+test('名前の型の種類（AUDIT_STATUS）を file なしで readContract すると拒み、型に合わない file（外へ出る名前を含む）も拒む', (t) => {
+  const { state, as } = setup(t)
+  as('goal').writeContract('status.json', validStatus())
+  assert.throws(() => readContract(state, KIND.AUDIT_STATUS), isLE)
+  for (const file of ['status.json', 'status-Bad.json', '../goal/status.json', 'status-a/b.json']) {
+    assert.throws(() => readContract(state, KIND.AUDIT_STATUS, { file }), isLE, file)
+  }
+})
+
+test('removeContract は自分の契約ファイルを消し、その後の readContract は null', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  G.writeContract('status.json', validStatus())
+  G.removeContract('status.json')
+  assert.ok(!existsSync(path.join(state, 'out', 'goal', 'status.json')))
+  assert.equal(readContract(state, KIND.GOAL_STATUS), null)
+})
+
+// ---------------- 登録簿に無い名前の書き込み ----------------
+
+const UNREGISTERED = [
+  ['goal が登録の無い file', 'goal', 'other.json', validStatus()],
+  ['design が goal の file 名', 'design', 'goal.json', validGoal()],
+  ['audit が段の無い status.json', 'audit', 'status.json', validStatus()],
+  ['audit が型に合わない label', 'audit', 'status-Bad.json', validStatus()],
+  ['audit が空の label', 'audit', 'status-.json', validStatus()],
+  ['登録簿に無い持ち主', 'fixture-a', 'status.json', validStatus()],
+  ['自分の置き場の外へ出る file', 'goal', '../design/status.json', validStatus()],
+  ['絶対 path の file', 'goal', '/tmp/status.json', validStatus()],
+]
+for (const [what, owner, file, data] of UNREGISTERED) {
+  test(`writeContract は登録簿に無い名前を書かずに拒む（${what}）`, (t) => {
+    const { state, as } = setup(t)
+    assert.throws(() => as(owner).writeContract(file, data), isLE)
+    assert.ok(!existsSync(path.join(state, 'out')) || !existsSync(path.join(state, 'out', owner, path.basename(file))))
+    assert.ok(!existsSync(path.join(state, 'out', 'design', 'status.json')))
+  })
+}
+
+// ---------------- スキーマに合わない契約ファイル（INV-4） ----------------
+
+// status の共通の欄の崩れ。閉じた object なので、どの入れ子の object に欄を足しても合わない。
+const BAD_STATUS = [
+  ['schema が無い', ['schema'], undefined],
+  ['schema が整数でない', ['schema'], '1'],
+  ['schema が 2（S1 は 1 だけ）', ['schema'], 2],
+  ['pending.call_id が空', ['pending', 'call_id'], ''],
+  ['pending.step が空', ['pending', 'step'], ''],
+  ['pending.step が文字列でない', ['pending', 'step'], 1],
+  ['pending.wave が 0', ['pending', 'wave'], 0],
+  ['pending.wave が文字列', ['pending', 'wave'], '1'],
+  ['pending.wave が整数でない', ['pending', 'wave'], 1.5],
+  ['pending が wave を持たない', ['pending', 'wave'], undefined],
+  ['pending に知らない欄がある', ['pending', 'extra'], 1],
+  ['pending が文字列', ['pending'], 'c1'],
+  ['calls の項の call_id が空', ['calls', 0, 'call_id'], ''],
+  ['calls の項の agents が負', ['calls', 0, 'agents'], -1],
+  ['calls の項の agents が整数でない', ['calls', 0, 'agents'], 1.5],
+  ['calls の項の agents が文字列', ['calls', 0, 'agents'], '2'],
+  ['calls の項の call_id が文字列でない', ['calls', 0, 'call_id'], 1],
+  ['calls の項の failed が負', ['calls', 0, 'failed'], -1],
+  ['calls の項の failed が文字列', ['calls', 0, 'failed'], '0'],
+  ['calls の項の tokens が負', ['calls', 0, 'tokens'], -1],
+  ['calls の項の tokens が文字列', ['calls', 0, 'tokens'], '100'],
+  ['calls の項が tokens を持たない', ['calls', 0, 'tokens'], undefined],
+  ['calls の項に知らない欄がある', ['calls', 0, 'extra'], 1],
+  ['cycle が 0', ['cycle'], 0],
+  ['stopped.stop が閉じた集合の外', ['stopped', 'stop'], 'done'],
+  ['stopped.reasons が文字列の配列でない', ['stopped', 'reasons'], [1]],
+  ['stopped.cause が文字列でない', ['stopped', 'cause'], 3],
+  ['questions が配列でない', ['questions'], {}],
+  ['events が配列でない', ['events'], null],
+  ['agents_total が整数でない', ['agents_total'], 1.5],
+  ['unseen の項が why を持たない', ['unseen', 0, 'why'], undefined],
+  ['上の欄に知らない欄がある', ['extra'], 1],
+  ['上の欄に「誰が」の欄がある', ['checked_by'], 'loom'],
+  ['stopped に知らない欄がある', ['stopped', 'extra'], 1],
+  ['questions の項に知らない欄がある', ['questions', 0, 'extra'], 1],
+  ['events の項に知らない欄がある', ['events', 0, 'extra'], 1],
+  ['unseen の項に知らない欄がある', ['unseen', 0, 'extra'], 1],
+]
+const GOOD_STATUS = [
+  ['動いている（stopped が null）', ['stopped'], null],
+  ['stopped が cause を持つ', ['stopped', 'cause'], '環境'],
+  ['stopped.stop が complete', ['stopped', 'stop'], 'complete'],
+  ['stopped.stop が blocked', ['stopped', 'stop'], 'blocked'],
+  ['stopped.stop が limit', ['stopped', 'stop'], 'limit'],
+  ['問いが空', ['questions'], []],
+  ['pending が null', ['pending'], null],
+  ['calls が空', ['calls'], []],
+  ['calls の項の tokens が null', ['calls', 0, 'tokens'], null],
+  ['calls の項の agents・failed・tokens が 0', ['calls', 0], { call_id: 'c2', agents: 0, failed: 0, tokens: 0 }],
+]
+for (const [what, keys, value] of BAD_STATUS) {
+  test(`status のスキーマに合わない（${what}）: writeContract は書かずに拒み、手で書いた file を readContract・listContracts が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const bad = mutate(validStatus(), keys, value)
+    assert.throws(() => as('goal').writeContract('status.json', bad), isLE)
+    assert.ok(!existsSync(path.join(state, 'out', 'goal', 'status.json')))
+    handWrite(state, 'goal', 'status.json', bad)
+    assert.throws(() => readContract(state, KIND.GOAL_STATUS), isLE)
+    handWrite(state, 'audit', 'status-design.json', bad)
+    assert.throws(() => listContracts(state, KIND.AUDIT_STATUS), isLE)
+  })
+}
+for (const [what, keys, value] of GOOD_STATUS) {
+  test(`status のスキーマに合う（${what}）: 書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    const good = mutate(validStatus(), keys, value)
+    as('goal').writeContract('status.json', good)
+    assert.deepEqual(readContract(state, KIND.GOAL_STATUS), good)
+  })
+}
+
+test('JSON として読めない契約ファイルを readContract は LedgerError で拒む', (t) => {
+  const { state } = setup(t)
+  handWrite(state, 'goal', 'status.json', '{ not json')
+  assert.throws(() => readContract(state, KIND.GOAL_STATUS), isLE)
+})
+
+// goal の契約の崩れ（api.md「goal の契約」）。
+const BAD_GOAL = [
+  ['schema が無い', ['schema'], undefined],
+  ['schema が 2（1 だけを受ける）', ['schema'], 2],
+  ['text が文字列でない', ['text'], null],
+  ['項の id が小文字で始まる', ['goal', 0, 'id'], 'g1'],
+  ['項の id が数字で終わらない', ['goal', 0, 'id'], 'G'],
+  ['項の text が空', ['criteria', 0, 'text'], ''],
+  ['引用の source が閉じた集合の外', ['goal', 0, 'cites', 0, 'source'], 'memo'],
+  ['引用の quote が空', ['decisions', 0, 'cites', 0, 'quote'], ''],
+  ['constraints が配列でない', ['constraints'], {}],
+  ['sources.request が null', ['sources', 'request'], null],
+  ['sources.spec が数', ['sources', 'spec'], 1],
+  ['version が文字列でない', ['version'], 1],
+  ['unmet が配列でない', ['unmet'], null],
+  ['上の欄に知らない欄がある', ['extra'], 1],
+  ['項に知らない欄がある', ['goal', 0, 'extra'], 1],
+  ['引用に知らない欄がある', ['goal', 0, 'cites', 0, 'extra'], 1],
+  ['sources に知らない欄がある', ['sources', 'extra'], 'x'],
+]
+for (const [what, keys, value] of BAD_GOAL) {
+  test(`goal の契約のスキーマに合わない（${what}）: writeContract は書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const bad = mutate(validGoal(), keys, value)
+    assert.throws(() => as('goal').writeContract('goal.json', bad), isLE)
+    assert.ok(!existsSync(path.join(state, 'out', 'goal', 'goal.json')))
+    handWrite(state, 'goal', 'goal.json', bad)
+    assert.throws(() => readContract(state, KIND.GOAL), isLE)
+  })
+}
+
+test('goal の契約: unmet の項 { text, why } は受け、項に知らない欄があれば拒む（意味の照合は ledger でなく audit が持つ）', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const withUnmet = validGoal({ unmet: [{ text: '受け止められていない成果', why: '項目が無い' }] })
+  G.writeContract('goal.json', withUnmet)
+  assert.deepEqual(readContract(state, KIND.GOAL), withUnmet)
+  assert.throws(() => G.writeContract('goal.json', validGoal({ unmet: [{ text: 'x', why: 'y', extra: 1 }] })), isLE)
+  assert.deepEqual(readContract(state, KIND.GOAL), withUnmet, '拒んだ書き込みは前の file を変えない')
+})
+
+test('writeContract が拒んだときは、前に書いた正しい契約ファイルを変えない', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  G.writeContract('status.json', validStatus())
+  const before = readFileSync(path.join(state, 'out', 'goal', 'status.json'), 'utf8')
+  assert.throws(() => G.writeContract('status.json', validStatus({ extra: 1 })), isLE)
+  assert.equal(readFileSync(path.join(state, 'out', 'goal', 'status.json'), 'utf8'), before)
+})
+
+// loom を除く全ての status の種類（audit は名前の型）で、閉じた object に欄を足すと書く口が拒む。
+const CLOSED_TARGETS = [...Object.keys(STATUS_OWNERS).filter((o) => o !== 'loom').map((o) => [o, 'status.json']), ['audit', 'status-x.json']]
+for (const [owner, file] of CLOSED_TARGETS) {
+  test(`閉じたスキーマ（${owner} の ${file}）: 上の欄・「誰が」の欄・入れ子の object の知らない欄を足した status を writeContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const W = as(owner)
+    for (const bad of [validStatus({ extra: 1 }), validStatus({ checked_by: 'loom' }), mutate(validStatus(), ['stopped', 'extra'], 1), mutate(validStatus(), ['events', 0, 'extra'], 1)]) {
+      assert.throws(() => W.writeContract(file, bad), isLE)
+    }
+    assert.ok(!existsSync(path.join(state, 'out', owner, file)))
+    W.writeContract(file, validStatus())
+    assert.ok(existsSync(path.join(state, 'out', owner, file)), '正しい status は書ける')
+  })
+}
+
+// ---------------- INV-3(a) のスキーマのテスト: 登録簿（contracts.mjs の REGISTRY）の loom を除く全てのスキーマを辿る ----------------
+
+const WHO = /(^|_)(by|caller)(_|$)/
+const OBJECT_KEYS = ['type', 'fields', 'optional']
+// スキーマを辿り、閉じていない object と「誰が」の欄の名前を { path, why } で返す。visit は辿った object の数を数える。
+function schemaProblems(schema, at, seen = { objects: 0 }) {
+  const out = []
+  if (!schema || typeof schema !== 'object') return [{ path: at, why: 'スキーマが object でない' }]
+  if (schema.anyOf) {
+    schema.anyOf.forEach((s, i) => out.push(...schemaProblems(s, `${at}|${i}`, seen)))
+    return out
+  }
+  if (schema.type === 'array') return schemaProblems(schema.items, `${at}[]`, seen)
+  if (schema.type !== 'object') return out
+  seen.objects++
+  const extra = Object.keys(schema).filter((k) => !OBJECT_KEYS.includes(k))
+  if (extra.length) out.push({ path: at, why: `閉じた object の書き方の外の鍵: ${extra.join(',')}` })
+  if (!schema.fields || typeof schema.fields !== 'object' || Array.isArray(schema.fields)) out.push({ path: at, why: 'fields が無い（閉じていない）' })
+  for (const o of schema.optional || []) if (!schema.fields || !Object.hasOwn(schema.fields, o)) out.push({ path: at, why: `optional の ${o} が fields に無い` })
+  for (const [k, s] of Object.entries(schema.fields || {})) {
+    if (WHO.test(k)) out.push({ path: `${at}.${k}`, why: '欄の名前が「誰が」を表す' })
+    out.push(...schemaProblems(s, `${at}.${k}`, seen))
+  }
+  return out
+}
+
+test('INV-3(a): 登録簿の loom を除く全てのスキーマは、全ての object が閉じていて、欄の名前に by・caller の語が無い', () => {
+  assert.ok(Array.isArray(REGISTRY) && REGISTRY.length > 0)
+  const targets = REGISTRY.filter((e) => e.dir !== 'loom')
+  assert.deepEqual(targets.map((e) => e.kind).sort(), Object.keys(KIND).filter((k) => k !== 'LOOM_STATUS').sort(), 'loom を除く全ての種類を辿る')
+  for (const e of targets) {
+    const seen = { objects: 0 }
+    assert.deepEqual(schemaProblems(e.schema, e.kind, seen), [], e.kind)
+    assert.ok(seen.objects > 1, `${e.kind} の入れ子の object も辿った（${seen.objects}）`)
+  }
+})
+
+test('INV-3(a) の走査の道具自身: 開いた object・fields の無い object・入れ子の checked_by・caller_id の欄を見つける', () => {
+  const closed = { type: 'object', fields: { a: { type: 'string' } } }
+  assert.deepEqual(schemaProblems(closed, '$'), [])
+  const cases = [
+    { type: 'object', fields: {}, additional: true },
+    { type: 'object' },
+    { type: 'object', fields: { items: { type: 'array', items: { type: 'object', fields: { checked_by: { type: 'string' } } } } } },
+    { type: 'object', fields: { x: { anyOf: [{ type: 'null' }, { type: 'object', fields: { caller_id: { type: 'string' } } }] } } },
+  ]
+  for (const c of cases) assert.ok(schemaProblems(c, '$').length > 0, JSON.stringify(c))
+})

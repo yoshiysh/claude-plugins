@@ -1,0 +1,133 @@
+// ledger のテストだけが使う道具: 一時ディレクトリ、持ち主を導ける位置の fixture の file、正しい共通の枠と契約ファイルの見本、
+// ledger の scripts の写しと、その写しを名前つきで import する fixture を子プロセスで流す口（references/api.md「置き場」「テストの置き場」）。
+// INV-1 に従い、import するのは node の組込みだけ。fixture の file はテストが計算した path を import() で読まず、子プロセスで流す。
+import { spawn, spawnSync } from 'node:child_process'
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+// 本物の ledger の scripts（symlink 越しでも実体）。
+export const LEDGER_SCRIPTS = realpathSync(import.meta.dirname)
+
+// realpath にした一時ディレクトリ（macOS の /var は /private/var への symlink で、ledger が返す path は realpath のため）。
+export function tmpRoot(t, prefix = 'ledger-test-') {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  return d
+}
+
+// <root>/<base>/<name>/scripts/<file> を作り、その file:// URL を返す（openLedger の metaUrl。中身は読まれない）。
+export function skillFile(root, name, { base = 'skills', file = 'x.mjs' } = {}) {
+  const dir = path.join(root, base, name, 'scripts')
+  mkdirSync(dir, { recursive: true })
+  const f = path.join(dir, file)
+  writeFileSync(f, '// fixture\n')
+  return pathToFileURL(f).href
+}
+
+export function makeState(root, name = 'state') {
+  const d = path.join(root, name)
+  mkdirSync(d, { recursive: true })
+  return d
+}
+
+// 台帳の共通の枠（api.md「台帳の共通の枠」）の正しい見本。
+export const frame = (extra = {}) => ({ version: 1, rev: 0, cycle: 1, pending: null, calls: [], agents: [], events: [], fail_streak: 0, wave_seq: 0, hints_read: [], stopped: null, ...extra })
+
+// status の共通の欄（api.md「共通の欄」）の正しい見本。pending と calls は null や [] でない有効な値にする（各欄の型と範囲を崩すケースの元）。
+export const validStatus = (extra = {}) => ({
+  schema: 1,
+  cycle: 1,
+  stopped: { stop: 'needs_input', reasons: ['問いに答えが要る'] },
+  questions: [{ id: 'Q1', text: '対象はどれか' }],
+  pending: { call_id: 'c1', step: 'design', wave: 1 },
+  events: [{ id: 'E1', cycle: 1, stage: 'design', kind: 'blocked', text: '止まった', ref: null, unit: null }],
+  calls: [{ call_id: 'c1', agents: 2, failed: 0, tokens: 100 }],
+  agents_total: 3,
+  unseen: [{ what: 'a.md', why: '読めなかった' }],
+  ...extra,
+})
+
+const HEX = 'a'.repeat(64)
+// goal の契約（api.md「goal の契約」）の正しい見本。
+export const validGoal = (extra = {}) => ({
+  schema: 1,
+  text: '目標の冒頭の文',
+  goal: [{ id: 'G1', text: '利用者が結果を受け取る', cites: [{ source: 'request', quote: '結果を受け取りたい' }] }],
+  criteria: [{ id: 'AC1', text: '結果が 1 つ返る', cites: [{ source: 'spec', quote: '1 つ返す' }] }],
+  constraints: [],
+  decisions: [{ id: 'D1', text: '形は JSON', cites: [{ source: 'decisions', quote: 'JSON にする' }] }],
+  sources: { request: HEX, decisions: HEX, spec: null },
+  version: 'v-0001',
+  unmet: [],
+  ...extra,
+})
+
+// dir の下のファイル（symlink は辿らずに 1 つのファイルとして数える）を、dir からの相対 path の集合で返す。
+export function walkFiles(dir) {
+  const out = new Set()
+  const rec = (d) => {
+    for (const e of readdirSync(d)) {
+      const p = path.join(d, e)
+      const st = lstatSync(p)
+      if (st.isDirectory()) rec(p)
+      else out.add(path.relative(dir, p))
+    }
+  }
+  rec(dir)
+  return out
+}
+
+// ledger の scripts を <skillDir>/scripts へ写す（テストとこの道具は写さない）。
+export function copyLedger(skillDir) {
+  cpSync(LEDGER_SCRIPTS, path.join(skillDir, 'scripts'), { recursive: true, filter: (p) => !p.endsWith('.test.mjs') && path.basename(p) !== 'test-harness.mjs' })
+}
+
+// 兄弟の fixture スキルの file の中身。ledger の api.mjs を文字列の literal の指定子で、名前つきで import し、body を流して結果を標準出力の JSON で返す。
+// body は async 関数の本体で、input（argv[2] の JSON）を読める。openLedger の第 1 引数には import.meta.url をそのまま書く。
+export const fixtureText = (body) => `import { openLedger, readContract, listContracts, readLog, KIND, LedgerError } from '../../ledger/scripts/api.mjs'
+const input = JSON.parse(process.argv[2] || '{}')
+try {
+  const out = await (async () => {
+${body}
+  })()
+  process.stdout.write(JSON.stringify({ ok: true, out: out === undefined ? null : out }))
+} catch (e) {
+  process.stdout.write(JSON.stringify({ ok: false, ledgerError: e instanceof LedgerError, message: String((e && e.message) || e), busy: !!(e && e.extra && e.extra.busy) }))
+}
+`
+
+export function writeFixture(skillDir, body, file = 'run.mjs') {
+  mkdirSync(path.join(skillDir, 'scripts'), { recursive: true })
+  const f = path.join(skillDir, 'scripts', file)
+  writeFileSync(f, fixtureText(body))
+  return f
+}
+
+// fixture を子プロセスで流し、{ status, stderr, result } を返す（result は標準出力の JSON。読めなければ null）。
+export function runFixture(file, input = {}) {
+  const r = spawnSync(process.execPath, [file, JSON.stringify(input)], { encoding: 'utf8' })
+  let result = null
+  try { result = JSON.parse(r.stdout) } catch { result = null }
+  return { status: r.status, stderr: r.stderr, stdout: r.stdout, result }
+}
+
+// 同じ fixture を並べて流す（判断ログの log.lock の直列を確かめる）。
+export function runFixtureAsync(file, input = {}) {
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [file, JSON.stringify(input)])
+    let stdout = ''
+    let stderr = ''
+    c.stdout.on('data', (b) => { stdout += b })
+    c.stderr.on('data', (b) => { stderr += b })
+    c.on('close', (status) => {
+      let result = null
+      try { result = JSON.parse(stdout) } catch { result = null }
+      resolve({ status, stderr, stdout, result })
+    })
+  })
+}
+
+// LedgerError で拒まれることを照らす。
+export const isLedgerError = (LedgerError) => (e) => e instanceof LedgerError

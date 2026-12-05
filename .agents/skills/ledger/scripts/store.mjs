@@ -1,0 +1,282 @@
+// 持ち主の導出、置き場の中の path の照合、atomic な書き込み、lock、台帳の読み書き、写し、launcher、ヒント
+// （references/api.md「置き場と、外へ書かないことの保証」「Ledger の操作」）。兄弟のスキルは import しない（api.mjs から使う）。
+import { createHash, randomUUID } from 'node:crypto'
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// extra.busy が true なら lock の待ち切れ（流し直せば通りうる）。
+export class LedgerError extends Error {
+  constructor(message, extra = {}) {
+    super(message)
+    this.name = 'LedgerError'
+    this.extra = extra
+  }
+}
+
+export const OWNER_RE = /^[a-z0-9][a-z0-9-]*$/
+const RESERVED = ['out', 'ledger']
+export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
+const isFn = (f) => typeof f === 'function'
+export function needFn(f, what) {
+  if (!isFn(f)) throw new LedgerError(`${what} が関数でない（必須）`)
+  return f
+}
+
+// skills/<name>/scripts の形がちょうど 1 つの path だけを受ける（入れ子にした位置から内側の名前を名乗らせない）。
+export function ownerOf(metaUrl) {
+  let file
+  try { file = realpathSync(fileURLToPath(metaUrl)) } catch (e) { throw new LedgerError(`呼んだ file の path を解けない: ${metaUrl}（${e.message}）`) }
+  const parts = file.split(path.sep)
+  const at = []
+  for (let i = parts.length - 2; i >= 2; i--) if (parts[i] === 'scripts' && parts[i - 2] === 'skills') at.push(i - 1)
+  if (!at.length) throw new LedgerError(`スキルの scripts の外からの呼び出し（skills/<name>/scripts/ の下に無い）: ${file}`)
+  if (at.length > 1) throw new LedgerError(`skills/<name>/scripts の形が path に ${at.length} つある（入れ子の位置からは開けない）: ${file}`)
+  const owner = parts[at[0]]
+  if (!OWNER_RE.test(owner)) throw new LedgerError(`持ち主の名前が ${OWNER_RE} に合わない: ${owner}`)
+  if (RESERVED.includes(owner)) throw new LedgerError(`持ち主の名前 ${owner} は予約の名前（${RESERVED.join('・')}）`)
+  return owner
+}
+
+export function realState(stateDir) {
+  if (typeof stateDir !== 'string' || !stateDir) throw new LedgerError('stateDir が文字列でない')
+  let real
+  try { real = realpathSync(stateDir) } catch { throw new LedgerError(`stateDir が無い: ${stateDir}（作るのは loom か利用者）`) }
+  if (!statSync(real).isDirectory()) throw new LedgerError(`stateDir がディレクトリでない: ${stateDir}`)
+  return real
+}
+
+export function checkRel(rel) {
+  if (typeof rel !== 'string' || !rel) throw new LedgerError('置き場の中の名前が空')
+  if (rel.includes('\0')) throw new LedgerError('置き場の中の名前が \\0 を含む')
+  if (path.isAbsolute(rel)) throw new LedgerError(`置き場の中の名前が絶対 path: ${rel}`)
+  const n = path.normalize(rel)
+  if (n.split(/[\\/]/).includes('..') || n === '.' || n === '') throw new LedgerError(`置き場の外へ出る名前: ${rel}`)
+  return n
+}
+export function checkSegment(s, what) {
+  if (typeof s !== 'string' || !s || s.includes('/') || s.includes('\\') || s.includes('\0') || s === '.' || s === '..') throw new LedgerError(`${what} が 1 つの名前でない: ${s}`)
+  return s
+}
+
+const inside = (root, p) => p === root || p.startsWith(root + path.sep)
+// 置き場（area = <state>/<rel>）を、symlink でないディレクトリとして用意し、その path を返す。create が false なら作らない（無ければ null）。
+function area(state, relArea, create) {
+  const dir = path.join(state, relArea)
+  let st = null
+  try { st = lstatSync(dir) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  if (st && st.isSymbolicLink()) throw new LedgerError(`置き場そのものが symlink: ${dir}`)
+  if (st && !st.isDirectory()) throw new LedgerError(`置き場がディレクトリでない: ${dir}`)
+  if (!st) {
+    if (!create) return null
+    // 途中（out）が symlink でも外へ作らないよう、作る前に祖先の実体を照らす。
+    guard(state, dir)
+    mkdirSync(dir, { recursive: true })
+  }
+  if (realpathSync(dir) !== dir) throw new LedgerError(`置き場の実体が stateDir の中の同じ path でない: ${dir}`)
+  return dir
+}
+// target の存在する最も深い祖先（target 自身を含む。symlink は辿らずに在るとみなす）の実体が root の中にあることを照らす。
+function guard(root, target) {
+  let p = target
+  for (;;) {
+    let st = null
+    try { st = lstatSync(p) } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw e }
+    if (st) break
+    const up = path.dirname(p)
+    if (up === p) break
+    p = up
+  }
+  let real
+  try { real = realpathSync(p) } catch { throw new LedgerError(`置き場の中の symlink の先が無い: ${p}`) }
+  if (!inside(root, real)) throw new LedgerError(`置き場の外へ出る path（symlink を通る）: ${target}`)
+}
+function within(dir, rel) {
+  const target = path.join(dir, checkRel(rel))
+  guard(dir, target)
+  return target
+}
+
+// 一時ファイルは乱数の名前を排他的に作る（予測できる名前に置かれた symlink を辿らない）。rename は file の symlink を辿らずに置き換える。
+export function writeAtomic(file, text) {
+  mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${randomUUID()}.tmp`
+  writeFileSync(tmp, text, { flag: 'wx' })
+  renameSync(tmp, file)
+}
+// 通常のファイルでなければ（symlink を含む）拒み、無ければ作って、symlink を辿らない open で追記する。
+export function appendNoFollow(file, text) {
+  regularOrMissing(file)
+  const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o644)
+  try { writeSync(fd, text) } finally { closeSync(fd) }
+}
+export function regularOrMissing(file) {
+  let st = null
+  try { st = lstatSync(file) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  if (st && !st.isFile()) throw new LedgerError(`通常のファイルでない（symlink を含む）: ${file}`)
+  return !!st
+}
+
+// lock: openSync の wx で取り、取得ごとの token を書き、自分の token のときだけ消す。古い lock は奪わない。
+const LOCK_STALE_MS = 60000
+const LOCK_SLEEP_MS = 20
+const nap = new Int32Array(new SharedArrayBuffer(4))
+export function lockFile(file, fn, { waitMs, staleIsBusy }) {
+  const t0 = Date.now()
+  let fd = null
+  while (fd === null) {
+    try { fd = openSync(file, 'wx') } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      let age = null
+      try { age = Date.now() - statSync(file).mtimeMs } catch (e2) { if (e2.code === 'ENOENT') continue; throw e2 }
+      if (Date.now() - t0 >= waitMs) {
+        if (age > LOCK_STALE_MS && !staleIsBusy) throw new LedgerError(`lock を ${waitMs}ms 待っても取れない: ${file}（mtime が ${LOCK_STALE_MS / 1000} 秒より前で、落ちた process の lock が残っている可能性がある。この置き場を使う CLI が動いていないことを確かめてから、${file} を手で消して流し直す）`)
+        throw new LedgerError(`lock を ${waitMs}ms 待っても取れない: ${file}（他の process が書いている。終わってから流し直す）`, { busy: true })
+      }
+      Atomics.wait(nap, 0, 0, LOCK_SLEEP_MS)
+    }
+  }
+  const token = `${process.pid}-${randomUUID()}`
+  let open = true
+  try {
+    writeSync(fd, token)
+    closeSync(fd)
+    open = false
+  } catch (e) {
+    if (open) try { closeSync(fd) } catch { /* 元の例外を投げる */ }
+    rmSync(file, { force: true })
+    throw e
+  }
+  try {
+    return fn()
+  } finally {
+    let held = null
+    try { held = readFileSync(file, 'utf8') } catch (e) { if (e.code !== 'ENOENT') throw e }
+    if (held === token) rmSync(file, { force: true })
+  }
+}
+
+// 台帳の共通の枠（呼び出しの枠が読み書きする欄だけ）。問題の文の配列を返す。
+const isInt = (v) => Number.isInteger(v)
+export function frameProblems(L) {
+  if (!L || typeof L !== 'object' || Array.isArray(L)) return ['台帳が object でない']
+  const p = []
+  for (const k of ['version', 'rev', 'fail_streak', 'wave_seq']) if (!isInt(L[k])) p.push(`${k} が整数でない`)
+  if (!isInt(L.cycle) || L.cycle < 1) p.push('cycle が 1 以上の整数でない')
+  if (!(L.pending === null || (L.pending && typeof L.pending === 'object' && !Array.isArray(L.pending) && Object.hasOwn(L.pending, 'call_id')))) p.push('pending が null か call_id を持つ object でない')
+  for (const k of ['calls', 'agents', 'events', 'hints_read']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
+  if (!(L.stopped === null || (L.stopped && typeof L.stopped === 'object' && !Array.isArray(L.stopped) && Object.hasOwn(L.stopped, 'stop') && Object.hasOwn(L.stopped, 'reasons')))) p.push('stopped が null か { stop, reasons } でない')
+  return p
+}
+
+// 持ち主の台帳の置き場の操作。持ち主の名前と置き場の path は返す手がかりに出さない（api.mjs が必要な操作だけを選ぶ）。
+export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy = false } = {}) {
+  const owner = ownerOf(metaUrl)
+  const state = realState(stateDir)
+  const own = (create = true) => area(state, owner, create)
+  const out = (create = true) => area(state, path.join('out', owner), create)
+  const ledgerFile = () => within(own(), 'ledger.json')
+  const lockOpts = { waitMs: lockWaitMs, staleIsBusy }
+
+  const withLock = (fn, { name = 'ledger.lock' } = {}) => {
+    needFn(fn, 'withLock の fn')
+    return lockFile(within(own(), name), fn, lockOpts)
+  }
+  const checkFrame = (L, where) => {
+    const p = frameProblems(L)
+    if (p.length) throw new LedgerError(`${where}: 台帳の共通の枠に合わない（${p.join(' / ')}）`)
+  }
+  const init = (L) => {
+    checkFrame(L, 'init')
+    const f = ledgerFile()
+    if (existsSync(f)) throw new LedgerError(`台帳が既にある: ${f}（新しい stateDir で init する）`)
+    writeAtomic(f, JSON.stringify(L, null, 1))
+  }
+  const load = (validate) => {
+    needFn(validate, 'load の validate')
+    const f = ledgerFile()
+    if (!existsSync(f)) throw new LedgerError(`台帳が無い: ${f}（init を先に流す）`)
+    let L
+    try { L = JSON.parse(readFileSync(f, 'utf8')) } catch (e) { throw new LedgerError(`台帳を JSON として読めない: ${f}（${e.message}）。新しい stateDir で init からやり直す`) }
+    const p = frameProblems(L)
+    if (!p.length) {
+      const v = validate(L)
+      if (!Array.isArray(v)) p.push('validate が問題の配列を返さない')
+      else p.push(...v)
+    }
+    if (p.length) throw new LedgerError(`台帳の形式が合わない: ${f}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
+    return L
+  }
+  const save = (L, { derive } = {}) => {
+    if (derive !== undefined) needFn(derive, 'save の derive')(L)
+    L.rev += 1
+    checkFrame(L, 'save')
+    writeAtomic(ledgerFile(), JSON.stringify(L, null, 1))
+  }
+  const writeSnap = (text) => {
+    const name = sha16(text)
+    const file = within(own(), path.join('snap', `${name}.txt`))
+    if (!existsSync(file) || sha16(readFileSync(file, 'utf8')) !== name) writeAtomic(file, String(text))
+    return file
+  }
+  const readOwn = (rel) => {
+    const dir = own(false)
+    const n = checkRel(rel)
+    if (!dir) throw new LedgerError(`置き場に無い: ${n}`)
+    return readFileSync(within(dir, n), 'utf8')
+  }
+  const writeOwn = (rel, text) => writeAtomic(within(own(), rel), String(text))
+  const appendOwn = (rel, line) => {
+    const f = within(own(), rel)
+    mkdirSync(path.dirname(f), { recursive: true })
+    appendNoFollow(f, `${String(line)}\n`)
+  }
+  const writeLauncher = (cliPath, name) => {
+    if (typeof cliPath !== 'string' || !path.isAbsolute(cliPath)) throw new LedgerError(`writeLauncher の cliPath が絶対 path でない（必須）: ${cliPath}`)
+    if (typeof name !== 'string' || !name) throw new LedgerError('writeLauncher の name が無い（必須）')
+    const f = within(own(), name)
+    writeAtomic(f, `// 生成物: 書き直される入口。本物の CLI を流すだけ。\nimport { runMain } from ${JSON.stringify(pathToFileURL(cliPath).href)}\nrunMain(process.argv.slice(2))\n`)
+    return f
+  }
+  const resultPath = (call, worker, taskId) => {
+    if (typeof taskId !== 'string' || !taskId) throw new LedgerError('resultPath の taskId が文字列でない')
+    return path.join(state, owner, 'results', checkSegment(call, 'call'), checkSegment(worker, 'worker'), `${sha16(taskId)}.json`)
+  }
+  const hintsFile = () => within(own(), 'hints.jsonl')
+  const hints = () => {
+    const f = hintsFile()
+    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  }
+  const addHint = (text) => withLock(() => {
+    if (typeof text !== 'string' || !text.trim()) throw new LedgerError('ヒントの文が空')
+    const L = load(() => [])
+    if (L.stopped && L.stopped.stop === 'complete') throw new LedgerError('完了した台帳にはヒントを足せない（読まれない）')
+    const id = `H${hints().length + 1}`
+    appendNoFollow(hintsFile(), `${JSON.stringify({ id, text })}\n`)
+    return id
+  })
+  // file の照合と登録簿・スキーマの照合は呼ぶ側。
+  const writeOut = (file, text) => writeAtomic(within(out(), file), text)
+  const removeOut = (file) => {
+    const dir = out(false)
+    if (dir) rmSync(within(dir, file), { force: true })
+  }
+  // 判断ログの id: のポインタを解く元（自分の台帳と自分の契約ファイルの JSON）。
+  const ownJson = () => {
+    const docs = []
+    const read = (f) => { try { docs.push(JSON.parse(readFileSync(f, 'utf8'))) } catch { /* 読めないものは解く元にしない */ } }
+    const dir = own(false)
+    if (dir && existsSync(path.join(dir, 'ledger.json'))) read(within(dir, 'ledger.json'))
+    const o = out(false)
+    if (o) for (const f of readdirSafe(o)) if (f.endsWith('.json')) read(within(o, f))
+    return docs
+  }
+  const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
+  return {
+    owner, state, withLock, init, load, save, writeSnap, readOwn, writeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    writeOut, removeOut, ownJson, logLock,
+  }
+}
+function readdirSafe(dir) {
+  try { return readdirSync(dir).sort() } catch { return [] }
+}
