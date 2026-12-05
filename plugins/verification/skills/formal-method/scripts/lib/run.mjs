@@ -587,7 +587,7 @@ export class Run {
 
   // ---- モデル化 ----
   // モデルの数と分け方は実行体の partition-models が inventory の source_ids から決め（SP-264-010・011。この変更では previous: []）、
-  // モデルごとに model-author の task を 1 つ出して 1 体に順に claim させる（SP-264-012）。対応表の location の行は mapping-rows の骨組み
+  // モデルごとに model-author の task を 1 つ出し、MODEL_CHAIN_MAX 件以下の束ごとに 1 体に順に claim させる（SP-264-012）。対応表の location の行は mapping-rows の骨組み
   // （views/mapping-rows-<model_id>.json。DD-16）で渡し、担当の下書き（MappingDraft）と結んで assembled/<task_id>/mapping.json に組み立てる（SP-264-025）
   async modelling() {
     // 欠陥が残ったまま受理された inventory（抽出の欠陥が残った場合）を実行体へ渡すと、実行体が exit 2 で終わり run 全体が止まる。
@@ -732,12 +732,12 @@ export class Run {
       return [...refs].map(([ref, name]) => ({ name, ref }));
     };
     const modelInputs = this.models.flatMap((m) => [{ name: `model-${m.id}`, ref: m.ref }, { name: `mapping-${m.id}`, ref: m.mapping.ref }, ...queryInputs(m)]);
-    // 分割（候補が 2 つ以上のとき）とモデルごとの計画は、1 体の worker が順に担う。計画の担当は前の担当が閉じてから claim に出る（依存つきの担当の鎖）。
+    // 分割（候補が 2 つ以上のとき）とモデルごとの計画は、束ごとに 1 体の worker が順に担う（分割は最初の束の体）。計画の担当は前の担当が閉じてから claim に出る（依存つきの担当の鎖）。
     // 分割の結果は閉じた時点で受け取り（settle）、計画の担当の資料と照合に使う（SP-264-012）
     let partitionItem = null;
     if (this.candidates.length >= 2 && this.models.length) {
       const unit = this.partitionUnit(modelInputs);
-      this.log().actions.push('分割の候補が 2 つ以上あるので、分割と計画を順に担う 1 体の worker に分割の担当を出し、実行体 formal-method-core の partition-assemble で下書きから組み立てた分割を照らした。');
+      this.log().actions.push('分割の候補が 2 つ以上あるので、最初の計画の束を担う worker に先に分割の担当を出し、実行体 formal-method-core の partition-assemble で下書きから組み立てた分割を照らした。');
       partitionItem = { spec: unit.spec(), check: unit.check, settle: (r) => this.settleAuthor(unit, r), revoke: unit.revoke };
     }
     // 計画はモデルごとに 1 つの task（DD-15）。そのモデルの性質に形式化できる必要な性質が無いモデルには出さない
@@ -754,7 +754,7 @@ export class Run {
     if (planned.length === 0) this.notCreatedFor('plan-author', '計画する形式化できる性質が無いので計画作成役を出さなかった');
     else {
       const split = bundles.length > 1 ? `、モデルの順の連続した ${PLAN_CHAIN_MAX} 件以下の束 ${bundles.length} つに分けて、束ごとに呼び出しを順に開いて 1 体ずつに` : '';
-      this.log().actions.push(`${partitionItem ? '分割の担当が閉じた後、同じ worker に' : '1 体の worker に'}モデルごとの計画の担当 ${planned.length} 件を${split}順に出し、実行体 formal-method-core の plan-skeleton の骨組みと下書きから組み立てた計画を、そのモデルに限った文脈で照らした。`);
+      this.log().actions.push(`${partitionItem ? '分割の担当が閉じた後、' : ''}モデルごとの計画の担当 ${planned.length} 件を${split}順に出し、実行体 formal-method-core の plan-skeleton の骨組みと下書きから組み立てた計画を、そのモデルに限った文脈で照らした。`);
     }
     if (bundles.length === 0 && partitionItem) await runWorkers(this, [{ items: [partitionItem] }]);
     // 束の items は前の呼び出しが閉じた後に組み立てる（束の先頭の spec はその場で評価するので、前の束の分割と受理を見るため）。
