@@ -324,11 +324,14 @@ INV-2 と INV-3 は、呼び出しの引数がどの式か・比較の両辺の�
 
 - `skills` は兄弟とみなすスキルのディレクトリ名、`ledger` は ledger のディレクトリ名か null（無いものとみなす）、`invariants` は当てる不変条件。
 - 違反は `{ inv, file, line, end_line, reason, fix, key? }`。`file` は `skillsRoot` からの相対、`line` は違反の式か文の始まりの行。`reason` は何がなぜ違反か、`fix` は直し方の 1 文（下の各表）。
-- 対象は各スキルの `scripts/` の下の全ての `.mjs`・`.js`（テストと fixture を含む）。ledger のディレクトリには INV-1 だけを当てる（INV-2・INV-3 は ledger を外す。ledger は置き場と種類の対応を持つ登録簿で、持ち主を `import.meta.url` からしか導かないことで縛る。loom.md の INV-3 の行）。INV-3 は loom（router）も外す。並びの表で下のスキルの名前を持つのが loom の責務で、呼ばれる側が呼ぶ側を知らないという禁止に当たらないため（loom.md の INV-3 の表の下の段落）。
+- 対象は各スキルの `scripts/` の下の全ての `.mjs`・`.js`（テストと fixture を含む。scripts の中の symlink のディレクトリは辿らない）。ledger のディレクトリには INV-1 だけを当てる（INV-2・INV-3 は ledger を外す。ledger は置き場と種類の対応を持つ登録簿で、持ち主を `import.meta.url` からしか導かないことで縛る。loom.md の INV-3 の行）。INV-3 は loom（router）も外す。並びの表で下のスキルの名前を持つのが loom の責務で、呼ばれる側が呼ぶ側を知らないという禁止に当たらないため（loom.md の INV-3 の表の下の段落）。
+- `inv` は `INV-1`・`INV-2`・`INV-3(a)`・`INV-3(b)`・`INV-3(c)` のどれか。`invariants` は番号（`INV-3` なら (a)〜(c) の全て）で渡す。`end_line` は違反の式か文の終わりの行（4 行の import は始まりと終わりの行）。同じ `inv`・`file`・`line`（(a) は同じ `key`）の違反は 1 件にまとめ、`file`・`line`・`inv` の順に並べる。
+- loom（router）はディレクトリ名 `loom` で見分ける。`SURFACE` の名前は、ledger の `api.mjs` を実行せずに AST から読む（`export const SURFACE` の object の literal）。`ledger` が null なら名前は無く、api.mjs の束縛を使う規則（INV-2 の `openLedger` と stateDir の出どころ、INV-3(b)）は当たらない。
+- reason と fix の文は INV-1 の表と各規則の「直し方」の文を使う。表に文の無い規則は次の文にする: INV-2 の `openLedger` の参照は理由「呼び出しの callee 以外で参照する（別名・引数・object への格納は、呼ぶ file と持ち主の結びを切る）」、`node:fs` の path の引数は理由「stateDir の中を node:fs で直に開く」、INV-3(c) は理由「CLI の引数・契約ファイル・自分の台帳の欄から来た値（根）を兄弟のスキル名と比べる」、INV-3(a) は理由「呼ぶ側を表す値の入口（key）が兄弟のスキル名との比較の出どころになる」と直し方「呼ぶ側を示す引数・欄を置かない」、INV-3(b) は理由「種類の定数を読み出しの引数の外で使う」。
 
 ### INV-1 import
 
-辺として拾うもの: `ImportDeclaration`・`source` を持つ `ExportNamedDeclaration` と `ExportAllDeclaration`・`ImportExpression`・`require(...)` と `createRequire(...)(...)` の呼び出し。
+辺として拾うもの: `ImportDeclaration`・`source` を持つ `ExportNamedDeclaration` と `ExportAllDeclaration`・`ImportExpression`・`require(...)` と `createRequire(...)(...)` の呼び出し・`createRequire(...)` で初期化した束縛の呼び出し（`const req = createRequire(import.meta.url); req('x')`）。
 
 | 指定子 | 判定 |
 |---|---|
@@ -348,10 +351,11 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 |---|---|
 | `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
 | 同じ関数の、呼び出しの callee 以外の参照（別名・引数に渡す・object に入れる） | 違反（呼ぶ file と持ち主の結びを切る経路のため） |
-| `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require` は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
+| `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require`（`createRequire(...)` で初期化した束縛を含む）・`process.getBuiltinModule` と、`node:fs` の `promises` の名前つきの import（`promises.writeFile` のように object 越しに呼べる）は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
+| 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
-**stateDir の出どころ。** 旗の名前で決めない。`openLedger` の第 2 引数と、`SURFACE.read` の関数（`readContract`・`listContracts`・`readLog`）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。
+**stateDir の出どころ。** 旗の名前で決めない。`openLedger` の第 2 引数と、`SURFACE.read` の関数（`readContract`・`listContracts`・`readLog`）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
 
 ### INV-3 呼ぶ側の名前
 
@@ -362,18 +366,18 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
   - CLI: `process.argv` とそこから `slice` などで作った配列。その配列をそのまま渡した、同じスキルの関数の呼び出しの返り値を「解いた引数の object」とし、その object の欄の読み出し（`o['goal-checked']`・`o.phase`）に `--<欄>` の印を付ける。
   - 契約ファイル: `SURFACE.read` の関数の返り値（`contract:<種類>` の印）。
   - 自分の台帳の欄: 上の印の付いた値を object の literal の欄か代入で書いた欄の path（object の literal の入れ子の鍵の並び。今の `newLedger` の `goal: { checked_by: checkedBy }` は `goal.checked_by`）を記録し、欄の読み出しの鍵の並びの末尾がその path と等しい式に `field:<path>` の印を付ける。
-  - 伝わる所: `const`・`let` の初期化と識別子への代入、`??`・`||`・`&&`・三項の枝、同じスキルの関数への位置引数と object の分割代入の引数（`{ init: cmdInit, ... }[cmd](o)` の振り分けの表を含む）、仮引数の欄を返す関数の返り値（`need(o, 'state')` は `--state`）、`node:path` の関数の返り値。
+  - 伝わる所（下の列挙に加え、`const` の object の分割代入は解いた引数の object の欄の印を受け、配列の分割代入（`const [, , cmd] = process.argv`・仮引数の配列の型）の要素は配列の要素と同じ印を受け、`+` の連結は両辺の印を受け継ぎ、式を含む template literal は式の印を受け継ぎ、契約ファイルの値の欄の読み出しは `contract:` の印を受け継ぐ）: `const`・`let` の初期化と識別子への代入、`??`・`||`・`&&`・三項の枝、同じスキルの関数への位置引数と object の分割代入の引数（`{ init: cmdInit, ... }[cmd](o)` の振り分けの表を含む）、仮引数の欄を返す関数の返り値（`need(o, 'state')` は `--state`）、`node:path` の関数の返り値。
   - 伝わらない所: callback の仮引数、`for...of` の変数、配列のメソッドの返り値、それ以外の関数の返り値、ほかのスキル。
 - 自分の literal から書いた台帳の欄（audit の意図の種類 `'goal'` など）は出どころにしない。loom.md の INV-3 の中身（CLI の引数か契約ファイルから来た値を、兄弟のスキル名と比べない）を、台帳を経由した値まで追って照らす形。
 - 直し方「呼ぶ側で振る舞いを変えず、振る舞いの違いを入力の性質（契約の欄の値・CLI の意味の引数）で受ける。比べる値は自分の literal から書いた自分の台帳の欄から取る」。
 
-**(a) 欄。** loom のスキルについては上の「契約ファイル」のスキーマのテストで照らす。スキーマを持たない coverage-* に当てるときは、(c) の違反の出どころの根（CLI の欄の名前 `--<欄>`、台帳の欄の path）を (a) の違反として `key` に入れて返す（1 つの根は 1 件）。
+**(a) 欄。** loom のスキルについては上の「契約ファイル」のスキーマのテストで照らす。スキーマを持たない coverage-* に当てるときは、(c) の違反の出どころの根（CLI の欄の名前 `--<欄>`、台帳の欄の path）を (a) の違反として `key` に入れて返す（1 つの根は 1 件）。`file`・`line`・`end_line` は、その根を持つ最初の (c) の違反の位置。契約ファイルと `process.argv` の要素から来た値も (c) の出どころにするが、(a) の根にはしない。検査器はスキルを見分けず、loom のスキルにも同じ形で (a) を返す（(c) の違反と同時に出る）。
 
 **(b) 種類の定数。** `SURFACE.kinds` の値（ledger の api.mjs から import した `KIND`）とその欄の参照で、`SURFACE.read` の関数の呼び出しの第 2 引数の位置にないものは違反。比較・代入・object への格納・書き込みの操作の引数を含む。直し方「種類の定数は読み出しの引数にだけ渡す。書き込みは自分の契約ファイルの名前で行う」。
 
 ### 限界（検査が拾わない形）
 
-INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`・`Map` の鍵による比較、callback と繰り返しの変数を通る値、同じ file の外で定めた名前の定数、ほかのスキルを経由する値。INV-2: `node:child_process` に path を渡す形（`spawnSync('cat', [path.join(dir, ...)])` など、子プロセスに stateDir の中を開かせる）、環境変数を通る path、stateDir の束縛とも CLI の印ともつながらない値（例：stateDir を文字列として台帳に書き、読み戻した値）。名前を変えたすり抜けはレビューが見る。拾わない形を広げないため、(a) のスキーマのテストと INV-2（呼ぶ側を示す欄も他の台帳を開く口も無い）が、比べる元の値そのものが入る経路を断つ。
+INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`・`Map` の鍵による比較、callback と繰り返しの変数を通る値、同じ file の外で定めた名前の定数、ほかのスキルを経由する値。INV-2: `node:child_process` に path を渡す形（`spawnSync('cat', [path.join(dir, ...)])` など、子プロセスに stateDir の中を開かせる）、環境変数を通る path、stateDir の束縛とも CLI の印ともつながらない値（例：stateDir を文字列として台帳に書き、読み戻した値。`openLedger(import.meta.url, process.argv[2])` のように識別子でも解いた引数の object の欄でもない式を渡した stateDir も追えず、`writeFileSync(process.argv[2] + '/x')` は拾わない）。名前を変えたすり抜けはレビューが見る。拾わない形を広げないため、(a) のスキーマのテストと INV-2（呼ぶ側を示す欄も他の台帳を開く口も無い）が、比べる元の値そのものが入る経路を断つ。
 
 ## テストの置き場
 
@@ -387,7 +391,7 @@ INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`�
 | S1a | ledger に移す Workflow script が無いこと（`inspect_workflow_scripts` が空）と、公開後の形（`plugins/loom/skills/{ledger,<fixture>}`）で兄弟の import が解けること | `tests/loom-publish-layout.test.mjs` | 公開の操作のファイルを読む |
 | S1b | 検査器の fixture（INV-1〜INV-3 の当たるべき形と当たってはいけない形） | `tests/loom-inv.test.mjs`（fixture は一時ディレクトリに作る。表は `tests/helpers/loom-inv-fixtures.mjs`） | acorn を読む |
 | S1b | 検査器を coverage-* に当てた結果と既知の結合の一覧の一致 | 同上 | coverage-* を読む |
-| S1b | 実物の `.agents/skills/` の loom の名前のスキル（loom.md の決定 3 の 11 のうち在るもの。S1 では ledger だけ）に INV-1〜INV-3 を当てて違反 0 件。S2 以降もスキルが足されるたびに効く常設のテスト | 同上 | loom のスキルのファイルを読む |
+| S1b | 実物の `.agents/skills/` の loom の名前のスキルに INV-1〜INV-3 を当てて違反 0 件。兄弟の名前の集合（`skills`）には loom.md の決定 3 の 11 の名前を全て渡し（無いスキルとの比較も拾うため）、無いディレクトリは検査器が空として扱う（S1 で中身があるのは ledger だけ）。S2 以降もスキルが足されるたびに効く常設のテスト | 同上 | loom のスキルのファイルを読む |
 
 ledger のテストの道具 `scripts/test-harness.mjs` は node の組込みだけを import し、テストとともに配布物に入る（公開済みのスキルも `scripts/*.test.mjs` と `scripts/bp/fixtures/harness.mjs` を配布物に持つ。読まれても何も書かない）。
 
@@ -401,7 +405,7 @@ fixture を一時ディレクトリに作るのは、リポジトリに置いた
    - INV-3(a)（`key`。2 件）: `--goal-checked`、`goal.checked_by`。
    - INV-3(b): 0 件。
    - 拾わないことも同じテストで照らす: `waves-audit.test.mjs:151`（path の文字列との比較）、`lock.test.mjs:35`（template literal の中の import の文）、`assert.equal(..., 'coverage-build')` の 4 か所（`coverage-build/scripts/build.test.mjs:381`・`:506`、`coverage-build/scripts/goal-spec.test.mjs:100`、`coverage-audit/scripts/reframe.test.mjs:83`）、テストの argv の `'--goal-checked', 'coverage-build'`、注釈の中の名前。
-2. （S1b）INV-2 は coverage-* との一致に含めない。ledger が無いとみなすと coverage-* が `stateDir` を `node:fs` で読み書きする全ての箇所が当たり、既知の一覧に INV-2 の行は無いため。件数は記録だけし、強さは fixture で示す（3）。
+2. （S1b）INV-2 は coverage-* との一致に含めない。既知の一覧に INV-2 の行は無いため。ledger が無いとみなすと stateDir の出どころ（`openLedger` と読み出しの口の引数）が無いので path の引数の規則は当たらず、当たるのは `node:fs` の import の形の規則だけ（今の HEAD で `coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`、`coverage-build/scripts/lock.test.mjs:6` の 3 件）。件数は記録だけし、強さは fixture で示す（3）。
 3. （S1b）検査器の fixture（loom の 11 の名前の兄弟と ledger を一時ディレクトリに作る）で、次が当たり、次が当たらない。
    - 当たる: 兄弟の scripts の import、ledger の api.mjs 以外の import、式の指定子、api.mjs の namespace import・default import・literal の指定子の動的な `import()`・`require`・再 export、`api.openLedger(new URL('../../goal/scripts/x.mjs', import.meta.url).href, dir)`、`import fs from 'node:fs'` と `import * as fs from 'node:fs'` と `await import('node:fs')`、`--dir` のような別の名前の旗で受けて `openLedger` の第 2 引数に渡した値から `path.join` で作った path を `writeFileSync` に渡す、`openLedger` に `import.meta.url` 以外を渡す・別名にする、`--state` から作った path を `writeFileSync` に渡す、CLI の引数を書いた自分の台帳の欄を `'design'` と比べる（614 の形）、CLI の引数を `'loom:goal'` と比べる（241 の形）、契約ファイルの値を `'test'` と比べる、`KIND.GOAL` を比べる・変数に入れる。
    - 当たらない（違反 0 件）: audit の意図の種類 `'goal'` を自分の literal で台帳に書いて比べる、段のラベル `'design'` を `status-${label}.json` と object の鍵にだけ使う、`import test from 'node:test'` と `test('design ...')`、`readContract(stateDir, KIND.GOAL)`、`openLedger(import.meta.url, stateDir)`。
