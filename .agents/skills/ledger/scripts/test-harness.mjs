@@ -63,6 +63,8 @@ export const validGoal = (extra = {}) => ({
   unmet: [],
   ...extra,
 })
+// goal の契約の unmet の項（受け止められていない成果。goal の references/design.md「ledger の変更」）の正しい見本。
+export const validUnmet = (extra = {}) => ({ id: 'O1', outcome: '受け止められていない成果', quotes: [{ source: 'request', quote: '結果を受け取りたい' }], ...extra })
 
 // dir の下のファイル（symlink は辿らずに 1 つのファイルとして数える）を、dir からの相対 path の集合で返す。
 export function walkFiles(dir) {

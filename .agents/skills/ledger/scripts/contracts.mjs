@@ -68,7 +68,8 @@ export function statusSchema(own = {}) {
     ...own,
   })
 }
-const CITED = list(obj({ id: { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }, text, cites: list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text })) }))
+const QUOTES = list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text }))
+const CITED = list(obj({ id: { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }, text, cites: QUOTES }))
 export const GOAL_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   text,
@@ -78,7 +79,7 @@ export const GOAL_SCHEMA = obj({
   decisions: CITED,
   sources: obj({ request: text, decisions: orNull(text), spec: orNull(text) }),
   version: text,
-  unmet: list(obj({ text: str, why: str })),
+  unmet: list(obj({ id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES })),
 })
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。

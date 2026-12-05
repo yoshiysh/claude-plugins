@@ -1,0 +1,278 @@
+# goal の詳細設計（S2）
+
+loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loom.md`（以下 loom.md）の「スキル goal」「台帳の置き場と契約ファイル」「Workflow source の写し」が正本で、この文書はそれを覆さない。ledger の API・契約ファイルの照合器・不変条件の検査は ledger の `references/api.md`（以下 api.md）が正本。
+
+## 目次
+
+- [ファイル構成](#ファイル構成)
+- [台帳](#台帳)
+- [CLI](#cli)
+- [次の 1 手](#次の-1-手)
+- [役と波](#役と波)
+- [回答](#回答)
+- [契約ファイル](#契約ファイル)
+- [照合の正本と写し](#照合の正本と写し)
+- [目標に書くことの規則の置き場](#目標に書くことの規則の置き場)
+- [移設元の写し先](#移設元の写し先)
+- [ledger の変更](#ledger-の変更)
+- [テストの置き場](#テストの置き場)
+- [同じ入力で同じ結果になることの照らし方](#同じ入力で同じ結果になることの照らし方)
+- [完了の条件](#完了の条件)
+- [規模の見積もりと分割](#規模の見積もりと分割)
+
+## ファイル構成
+
+| ファイル | 中身 |
+|---|---|
+| `SKILL.md` | 入口。入力の作り方（目標に書くことの規則の唯一の置き場）・手順・停止と回答 |
+| Workflow source `goal-run.js`（未公開の間は `scripts/` の下、公開後は plugin の `workflows/`） | Workflow source。`meta`（`name: 'goal-run'`）、`// <checks>` 区間（`<ledger-checks>` の写し・`<goalmap>` の正本・`OUTCOMES_SCHEMA` と結果の形の照合 `shapeProblems`）、役の手引き、`promptFor`、`rowsOk`、`<wave-loop>` の写し |
+| `scripts/goal-core.mjs` | 台帳を読み書きしない処理: `<checks>` 区間の読み込み（`C`）、`framePathProblems`、`decisionItems`、版の指紋、契約と status の組み立て、台帳の固有の欄の形の照合。export は `C`（`parseCited`・`citeSources`・`CITE_MIN`・`CITE_RULE`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`・`OUTCOMES_SCHEMA`・`shapeProblems`）と `framePathProblems` ほか CLI が使う関数 |
+| `scripts/goal-cli.mjs` | CLI。export は `main`（テストと同じ process から呼ぶ）と `runMain`（stateDir の入口が呼ぶ）。引数の解析、`openLedger(import.meta.url, stateDir)` の手がかりでの台帳の読み書き、入力ファイルの読み込み、ledger の呼び出しの枠への hook |
+| `scripts/roles.json` | 役 `goal_checker` のモデル・effort・理由（今の coverage-build の値: sonnet・medium） |
+| `scripts/test-harness.mjs` | goal のテストの道具（下の「テストの置き場」） |
+| `scripts/*.test.mjs` | goal 単体のテスト |
+
+- 兄弟のコードは `../../ledger/scripts/api.mjs` だけを名前つきの静的な import で読む（INV-1）。`isStr`・`arr` は api.mjs が export しないので、`<goalmap>` が使う `norm`・`isStr`・`arr` は CLI も Workflow も `<checks>` 区間の `<ledger-checks>` の写しから取る。
+- `goal-cli.mjs`・`goal-core.mjs` は Workflow source を相対 path で読まず、api.mjs の `workflowSource('goal-run.js', import.meta.url)` で探す（公開で `workflows/` へ移っても解ける。repository-operations「plugin 間でスキルは共有できない」の 3 つ目の条件）。
+- `meta.name` は `goal-run`。スキル名 `goal` と重ねない（best-practices §13「script の置き場」）。
+
+## 台帳
+
+`openLedger(import.meta.url, stateDir)` の手がかりで `<stateDir>/goal/ledger.json` を読み書きする。共通の枠（api.md「台帳の共通の枠」）に次の欄を足し、`load(validate)` の `validate` が形を照らす。
+
+| 欄 | 形と意味 |
+|---|---|
+| `repo` | 絶対 path。path の照合の基準 |
+| `targets`・`contexts` | 絶対 path の配列 |
+| `texts` | `{ goal, request, decisions, spec, criteria, constraints }`。今効いている本文（`goal`・`request`・`decisions`・`spec` は前後の空白を除く。`decisions`・`spec` は無ければ null。`criteria`・`constraints` は項目から作った本文） |
+| `items` | `{ goal, criteria, constraints }`。`readGoalFiles` が返した項目 `{ id, text, cites }` |
+| `inputs` | `{ goal, request, decisions, spec, criteria, constraints }` の各値が `{ path, sha } \| null`。受け付けた時のファイルの path と生のバイトの sha256。`next` が変化を照らすのはこれだけ |
+| `match` | `{ done: bool, unmet: [{ id, outcome, quotes }], answered: ['O<n>'] }`。照合役の提出を受理したら `done` が真。`answered` は答えた `O<n>` の id（下の「回答」） |
+| `task` | `{ claimed: bool, done: bool }`。今の呼び出しの照合の担当 |
+| `attempts` | 照合役の提出が照合に落ちた回数（整数） |
+| `answers` | `[{ id: 'N<n>', target, path \| null }]`。受け付けた回答（判断ログの `id:` のポインタが解ける先） |
+| `roles` | `roles.json` と `--roles` を合わせた値 |
+| `questions` | `next` が止まったときの問い（`O<n>`・`attempts:goal`）。status の `questions` に写し、呼び出しを開くときと回答を受け付けたときに空にする |
+
+`texts` と `inputs` を分けるのは、回答で台帳の本文だけが変わったとき（`O<n>` への回答が決定の記録に行を足すなど）、ファイルの hash と本文を比べると毎回変化に見えるため。本文が台帳だけのものになったら、その `inputs` の値を null にし、以後の変化は回答で受ける。
+
+## CLI
+
+`node goal-cli.mjs <command> --state <stateDir> ...`。出力は標準出力の 1 つの JSON。コマンドの振り分けは名前から関数への表で引き、コマンド名や回答の id を兄弟のスキル名と比べない（INV-3(c)）。
+
+| コマンド | 引数 | 成功の出力 |
+|---|---|---|
+| `init` | `--goal --request`（必須）、`--decisions --spec --criteria --constraints`、`--target`・`--context`（複数可）、`--repo`（無ければ cwd）、`--roles` | `{ ok, state }`。台帳と `status.json` を作る |
+| `next` | — | 止まるなら `{ stop, reasons, questions, cause?, problems?, missing?, version? }`、照合の呼び出しを開くなら `{ step: 'goal', call_id, args, estimate_agents: 1 }` |
+| `ingest` | `--call --result` | `{ ok, rejected }`（`rejected` はこの呼び出しで照合に落ちた提出の理由） |
+| `claim` | `--call --worker --wave --model --effort --stage` | 担当 `{ ok, task: { id: 'goal', query_cmd, result_path, submit_cmd } }` か `{ ok, done: true }` |
+| `query` | `--call --worker`（`--task` は受けて使わない） | `{ ok, task: 'goal', inputs }`（`inputs` は照合役の入力。下の「役と波」） |
+| `submit` | `--call --worker --task` | `{ ok, problems, dropped }` |
+| `answer` | `--id`、`--file` か `--text` | `{ ok, next: 'next を流す' }` |
+| `status` | — | `status.json` と同じ中身（書かない） |
+
+**init。** 次のどれかに当たれば、台帳を作らずに拒む。
+- `stateDir` が無い・既に台帳がある。
+- 入力・対象・参照のファイルが読めない（`stop: 'blocked'`・`cause: 'input'`・`missing`）。
+- 入力ファイル（goal・request・decisions・spec・criteria・constraints）の `path.resolve` か `realpathSync` が `path.resolve(stateDir)` の中にある（`stateDir` を `node:fs` に渡さずに照らす。INV-2 の静的な検査が `stateDir` の値を `node:fs` の引数に取ることを違反にするため。`stateDir` を symlink で渡したときに見逃す形は限界として残る）。
+- `readGoalFiles` か `framePathProblems` の問題（`problems`）。
+
+**終了状態。** 成功 0。拒否（`LedgerError` と CLI の拒否）は 2 で `{ ok: false, error, ...extra }`（`problems`・`missing`・`stop`・`cause` は extra）。lock の待ち切れ（`busy`）は 3。それ以外の例外は 1。今の coverage-* の CLI と同じ写し方で、今のテストの `{ code: 2, problems }` の照らし方をそのまま使える。
+
+**呼び方。** `main(argv)` は同期で `{ code, output }` を返し、標準出力に書かない（テストは同じ process で呼ぶ）。直接起動されたときと stateDir の入口（`writeLauncher` が書く `runMain` の呼び出し）からは、`runMain` が `output` を 1 行の JSON で書き、`code` を終了状態にする。`next` が止まったときの終了状態は 0（止まるのは正しい結果で、拒否でない）。`init` の読めない入力は台帳を作らない拒否なので 2。受けない引数と値の無い旗は 2 で拒む。
+
+**`--roles`。** `roles.json` の役ごとの値に、`--roles` のファイルの同じ役の値を浅く重ねる（`{ ...既定[役], ...上書き[役] }`）。`roles.json` に無い役の名前と、重ねた後の `model`・`effort` が空の役は 2 で拒む。ファイルが JSON として読めないとき、ファイル全体が object でない（null・配列・文字列など）とき、役の値が object でない（文字列・null など。既定の値を残したまま黙って受けない）ときも 2 で拒む。
+
+**判断ログ。** 受け付けた `answer` だけを `log({ kind: 'answer', decision: 'answer <id>', pointers: ['id:N<n>'] })` で 1 行書く（台帳を保存した後。ポインタが解けるため）。照合役の提出は台帳にあるので写さない。
+
+## 次の 1 手
+
+`next` は lock の中で、上から最初に当たる行で決める。止まるときは `L.stopped` に入れて保存し、`status.json` を書く。
+
+| 順 | 条件 | 結果 |
+|---|---|---|
+| 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
+| 2 | `inputs` の path のどれかが読めない | `blocked`・`cause: 'input'` |
+| 3 | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
+| 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
+| 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
+| 5 | `match.done` で `unmet` が 0 件 | `goal.json` を書いて `complete` |
+| 6 | `match.done` で `unmet` がある | `goal.json`（`unmet` つき）を書いて `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` |
+| 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` |
+| 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
+
+引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。audit と design が古い目標で進まないことは、変化を見つけた時に `goal.json` を消すことと、下流が契約の `version` を記録して照らすことで保つ。
+
+## 役と波
+
+1 回の呼び出しは役 `goal_checker` の 1 行の 1 つの波だけを流す。
+
+- **開く。** `pending` を `{ call_id: 'C<n>', step: 'goal', wave_id: 1, workers: [行], launched: [{ id: 1, step: 'goal', workers: [行] }], next: null, claims: 0, submits: 0, accepted: 0, hints: [], args, events_at }` にする（`args` は下の args で、`next` の 1 が同じ値を返す。`events_at` は開いた時の出来事の数で、`ingest` がこの呼び出しの `rejected_output` を `rejected` に返す）。行は `{ id: 'W1', role: 'goal_checker', model, effort, stage: 'goal' }`（model と effort は台帳の `roles` から写す）。`writeLauncher(goal-cli.mjs の絶対 path, 'goal-cli.mjs')` で役の入口を書き直す。`args` は `{ state, callId, wave: { id: 1, rows: [行] }, cli: 入口の path }`（`<wave-loop>` が照らすのは `state`・`callId`・`wave` だけで、`cli` は `promptFor` が claim の命令に使う）。
+- **claim**（`Ledger.claim` の `take`）: `task.done` か `match.done` なら `{ done: true }`。それ以外は `task.claimed` を真にし、`P.claims` を 1 増やし、担当（`result_path` は `Ledger.resultPath(call, 'W1', 'goal')`、`submit_cmd` は `submitCmd(state, call, 行, 入口の path)`、`query_cmd` は `submit_cmd` と同じ形で `submit` を `query` に替えたもの、つまり `[process.execPath, 入口の path, 'query', '--state', state, '--call', call, '--worker', 'W1']` の各要素を `sq` で囲んで空白でつないだ文）を返す。次の波は作らない。`submit_cmd` は ledger の `submitCmd` のままで `--task` を持たず、役が末尾に `--task <task の id>` を足して流す（手順の文に書く）。役の prompt の claim の命令は 1 行の `node <sq(cli)> claim --state <sq(state)> --call <sq(callId)> --worker <sq(行の id)> --wave <sq(波の id)> --model <sq> --effort <sq> --stage <sq>` で、値は args と行から埋める。
+- **query**（`inputs`）: `{ goal: texts.goal, items, criteria, constraints, request, decisions, spec?, item_ids }`。`items`・`criteria`・`constraints` は `{ id, text }`、`item_ids` は目標・基準・制約の全ての id、`spec` は在るときだけ。今の build の照合役の入力（`build-cli.mjs` の `inputsOf` の `goal`）から、照合に使わない `mode`・`repo`・`writing`・`hints` を除いたもの。
+- **submit**（`accept`）: 最初に、取っていない（`task.claimed` が偽）か出し終えた（`task.done` が真）担当の提出を終了状態 2 で拒む。拒んだ提出は `P.submits` に数えず、台帳を変えない。それ以外は `P.submits` を 1 増やしてから照らす（結果が無い・照合に落ちる提出も提出に数える）。結果の形を `OUTCOMES_SCHEMA` で、中身を `checkGoalMap(result, item_ids, citeSources(texts))` で照らす。問題があれば `attempts` を 1 増やし、出来事 `rejected_output` を足し、`attempts` が上限に達したら `task.done` を真にして `{ ok: false, problems, dropped: true }`、達しなければ `{ ok: false, problems, dropped: false }`（同じ体が直して出し直す）。通れば `match = { done: true, unmet: goalGaps(result) に O1 から id を振ったもの }`、`task.done` を真にし、`P.accepted` を 1 増やして `{ ok: true }`。結果が無いか JSON でなければ `['結果のファイルが無いか JSON でない']` を問題として同じ扱い。
+- **ingest** の hook: `progressOf` は `'submits'`。ledger は `P.claims`・`P.submits`・`P.accepted` を自分では増やさず（`noProgress`・`recordCall` は読むだけ）、上の `take` と `accept` が増やすので、受け付けた提出（照合に落ちたものを含み、冒頭で拒んだものを除く）が 1 つでもある呼び出しは環境の失敗に数えず `fail_streak` を 0 に戻し、提出が無い呼び出しだけが `fail_streak` を増やす。照合に落ちて呼び出しを開き直す流れは、`fail_streak` でなく `attempts` で止まる（`attempts:goal` の needs_input）。`promote` は何もしない（次の波を記録しないので呼ばれない。必須の hook なので関数は渡す）。`closeWave` は `task.claimed` を偽に戻す（担当を次の呼び出しに残す）。`derive` は渡さない。
+
+**役の手引き。** `goal-run.js` の `GUIDES.goal_checker` に今の build の `BUILD_GUIDES.goal_checker` の文（照合しないことの範囲を含む）と `CITE_RULE` を置き、claim → query → 結果を書く → submit → claim の手順の文を足す。手引きにも args にも依頼文・項目の本文を載せず、役が query で引く。
+
+**上限。** 起動は 1 呼び出し 1 体で、照合に落ちた提出の上限（`attempts`）と環境の失敗の上限（`fail_streak`）で止まるので、起動数の上限の欄を持たない。各呼び出しの起動の記録は ledger の `recordCall` が `agents`・`calls` に残し、status の `agents_total` で loom が合計する。
+
+## 回答
+
+`answer` は lock の中で照らし、通らなければ台帳を変えずに拒む。受け付けたら `answers` に足し、`goal.json` を消して保存し、判断ログに 1 行書く。
+
+照らす本文は、台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文（`next` の 3 と同じ読み直し）に回答を当てたもの。引用元の変化で `blocked` になった後も、新しい引用元の文言を引く直しを受けられる。通ったら、読み直した入力の sha も台帳に入れ、出来事 `sources_changed` を足す（回答が `inputs` を決める欄は除く）。
+
+`O<n>` への回答は照合の結果（`unmet`）を捨てず、答えた id を `answered` に足す。並んだ問いに続けて答えられ、同じ id への二度目の回答だけを拒む。照合のやり直しは次の `next` が呼び出しを開くときに 1 回だけ行う（成果 1 件ごとに照合役を起動し直さない）。`O<n>` への回答は残りの問いを `questions` に残し、問いが無くなったら `stopped` を null にする。ほかの回答は `questions` を空にし `stopped` を null にする。
+
+| id | 受け付けの照合 | 当てる中身 |
+|---|---|---|
+| `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file` か `--text`（どちらか 1 つ）。差し替えた本文で `readGoalFiles` と `framePathProblems` を照らす | 本文と項目を差し替え、`--file` なら `inputs[id] = { path, sha }`、`--text` なら null。`match`・`task`・`attempts` を戻す |
+| `O<n>`（今の `unmet` にあり、まだ答えていない id だけ） | `--text` が要る | 決定の記録に `- O<n> への利用者の回答: <text>`（改行は空白に）を足し、その行の全体を引く制約（本文も引用も `O<n> への利用者の回答: <text>`）を、目標・基準・制約の id に無い最小の `A<n>` で足す（今の build の `freeAnswerId`）。足した本文を `readGoalFiles` で照らし、通らなければ（回答の文が `〔`・`〕` を含んで引用の形を崩すなど）台帳を変えずに拒む。`inputs.decisions`・`inputs.constraints` を null。`answered` に id を足す（`match` は戻さない） |
+| `attempts:goal` | `--text` が要る | `attempts` を 0、`task` を戻す |
+
+`request` は回答で変えない（依頼文は利用者の言葉で、変わったら `next` の変化の照合が受ける）。
+
+他のスキルが利用者に返した目標・方針の層の問い（audit の上の層の指摘、retro の戻す先が目標のもの）への回答は、goal がその問いの id を知らないので id では受けない。loom（S9）が利用者の言葉の行を足した決定の記録を作り、`answer --id decisions --file` で流す。足した行を引く項目が無ければ照合役が受け止められていない成果として返し、`O<n>` の回答か項目の直しで受ける。dismiss は持たない（goal の問いはどれも直すか答えるもので、直さずに進める先が無い）。
+
+## 契約ファイル
+
+**`out/goal/goal.json`**（`KIND.GOAL`）。`next` の 5・6 で `writeContract('goal.json', …)` が書く。
+
+| 欄 | 中身 |
+|---|---|
+| `schema` | 1 |
+| `text` | `texts.goal` |
+| `goal`・`criteria`・`constraints` | `items` の各項目 `{ id, text, cites }` |
+| `decisions` | `decisionItems(texts.decisions)`: 決定の記録の `- ` の各行を `{ id, text, cites: [] }` にする。`id` は行頭の id（`parseCited` と同じ形）か `K<n>`、`text` は id を除いた行の本文をそのまま（引用の末尾を引用として切り出さない。利用者の言葉の末尾の `〔…〕` を引用元の閉集合に入らない引用として読み、スキーマで落とさないため）。本文が空の行（`- ` だけの行と、`- K1:` のように行頭の id だけで本文が空の行）は引用元の 1 件にもならず、載せると契約のスキーマが空の本文を拒むので、契約に載せずに飛ばす（init と answer は拒まない）。飛ばした行の id は利用者の id に数えず、飛ばした行は `K<n>` を消費しない。自動の id は、利用者が書いた行頭の id と重ならない最小の `K<n>` を、行の順に振る（`freeAnswerId` と同じ形）。決定の記録が無ければ `[]` |
+| `sources` | `{ request, decisions, spec }`: `texts` の各本文の sha256（無ければ null） |
+| `version` | `sha256(canon({ text, goal, criteria, constraints, decisions, sources }))`（`canon` は api.mjs）。設計と検査が拠った目標を照らす指紋 |
+| `unmet` | `match.unmet`（`{ id: 'O<n>', outcome, quotes }`。この形は下の「ledger の変更」）。`quotes` は `goalGaps` の成果の引用を `{ source, quote }` に絞ったもの。`checkGoalMap` が引用 0 件の成果を拒むので、受理した提出から作る `quotes` は空にならない（契約のスキーマは `[]` を拒まず、空でないことは照合の側が守る） |
+
+受け止められていない成果が 0 件であることは audit の init が照らし（api.md）、goal は形だけを守る。0 件でない契約も書くのは、読む側の 0 件の照合を、契約が無いことでなく中身で照らすため。
+
+**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄だけで足りる: `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。受け止められていない成果の中身は `goal.json` の `unmet` が持つので、status に固有の欄を足さない。
+
+## 照合の正本と写し
+
+`<goalmap>`（`parseCited`・`citeSources`・`CITE_MIN`・`CITE_RULE`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`）の正本は `goal-run.js` の `<checks>` 区間の中の 1 か所にする。CLI は `goal-core.mjs` で区間を `new Function` で読み込んで使い、写しを持たない（今の各 core の形。loom.md「Workflow source の写し」）。
+
+- `<goalmap>` は ledger の写しの区間（`<wave-loop>`・`<ledger-checks>`）ではない。loom のスキルで目標の照合を持つのは goal だけなので、写しは無く、一致のテストも要らない。
+- 今の文から変えるのは 2 点だけ。`readGoalFiles` の第 2 引数 `{ checkedBy }` とその分岐を除く（照合済みの印は loom.md の結論で廃した結合で、goal は常に照らす）。区間の頭の注釈を goal の文にする。それ以外の文（規則の文・照合の式・問題の文）は変えない。
+- `<goalmap>` が使う `norm`・`isStr`・`arr` は、同じ `<checks>` 区間に置く `<ledger-checks>` の写しの名前を使う（`tests/loom-copies.test.mjs` は、区間の外のトップレベルに正本の区間の名前を宣言する source を落とす）。
+- `framePathProblems`（`PATH_TOKEN`・`pathWords` を含む）は Workflow が使わないので `goal-core.mjs` に置く。文は今の `coverage-audit/scripts/ledger-cli.mjs` のまま。
+
+今の coverage-* の `<goalmap>` の 2 つの写しと `tests/coverage-build-goalmap.test.mjs` は S10 まで変えない。
+
+## 目標に書くことの規則の置き場
+
+「目標には利用者の達成したいことだけを書く」は、goal の `SKILL.md` の「入力を作る」の 1 か所に置く。目標のファイルを書くのは goal を読む司令塔だけで、loom・audit・design の SKILL.md は契約が無ければ `loom:goal` を呼ぶので、規則の文を持たない（持てば写しになる）。照合役は手段か否かを判定しない（今の照合役と同じ範囲）。この規則は判断なので静的な検査に置かない。
+
+## 移設元の写し先
+
+| 移設元 | 写し先 | 変える点 |
+|---|---|---|
+| `coverage-build/scripts/build-step.js:294-386`・`coverage-audit/scripts/coverage-audit.js:202-294` `<goalmap>` | `goal-run.js` の `<checks>` | `checkedBy` を除く |
+| `build-step.js:388` `GOAL_SCHEMA`（役の結果の形） | `goal-run.js` の `OUTCOMES_SCHEMA` | 名前だけ（ledger の契約の `GOAL_SCHEMA` と取り違えない） |
+| `build-step.js:499` `BUILD_GUIDES.goal_checker` | `goal-run.js` の `GUIDES.goal_checker` | — |
+| `coverage-build/scripts/build-core.mjs:287-293` `submitGoal` | `goal-cli.mjs` の submit の `accept` | 試行と `unmet` の id を足す |
+| `coverage-audit/scripts/ledger-cli.mjs:182` `framePathProblems` | `goal-core.mjs` | — |
+| `build-cli.mjs:378` `cmdInit` の目標の部分・`ledger-cli.mjs:219` `frameText` | `goal-cli.mjs` の `init` | `--mode`・`--check`・`--input` を持たない。参照は `--context`。`--repo` は省けば cwd |
+| `build-cli.mjs:1060` `cmdAnswer` の `goal`・`criteria`・`constraints`・`decisions`・`spec` と回答から制約を作る部分（`freeAnswerId`） | `goal-cli.mjs` の `answer` | 回答から制約を作るのは `O<n>` への回答だけ |
+| `build-cli.mjs:914` `inputsOf` の照合役の入力 | `goal-cli.mjs` の query の `inputs` | `mode`・`repo`・`writing`・`hints` を除く |
+| `coverage-build/roles.json` の `goal_checker` | `scripts/roles.json` | — |
+| coverage-audit の計画役が兼ねる照合（`coverage-audit.js:405` の手引きの段落、`ledger-cli.mjs:1320-1332`） | goal の照合役の 1 か所 | 計画役の側は写さない（S3 で audit から除く） |
+
+## ledger の変更
+
+S2 の範囲で ledger を 1 点だけ変える。
+
+| 変更 | 置き場 | 理由 |
+|---|---|---|
+| `GOAL_SCHEMA.unmet` の項を `{ text, why }` から `{ id: /^O\d+$/, outcome: 空でない文字列, quotes: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }` にする | `ledger/scripts/contracts.mjs`、`references/api.md` の「goal の契約」の `unmet` の行、`scripts/contracts.test.mjs` の goal の契約の fixture | 照合の結果（`goalGaps` の `{ outcome, quotes }`）を、引用を文字列に潰さずに運ぶ。受け止められていない成果ごとの回答（`O<n>`）の id と、利用者に示す根拠の引用が契約から読めるようにする。欄の名前は INV-3(a) のスキーマのテストの語（`by`・`caller`）を含まない |
+
+`GOAL_STATUS` の固有の欄は足さない（上の「契約ファイル」）。S3 が `unmet` の件数を照らす形は変わらない。
+
+## テストの置き場
+
+テストは実装より先に、実装と別の担当が書く。INV-1 により goal の `scripts/` の中のテストは coverage-* を読めないので、今の実装と比べるテストは `tests/` に置く。
+
+| テスト | 置き場 | 中身 |
+|---|---|---|
+| 照合の関数 | `scripts/goalmap.test.mjs` | `<checks>` を読み込んだ `C` の関数に、移設元のケースの入力と期待を値で写して照らす |
+| CLI | `scripts/cli.test.mjs` | init の受理と拒否、path の照合、`stateDir` の中の入力の拒否（`stateDir` の中に入力ファイルを置くのは道具の関数の中だけで行い、その道具を使うテストは、同じテストの中で `readContract` などの読み出しの口に `stateDir` を渡さない。INV-2 の検査が読み出しの口に渡した値を `stateDir` とみなし、それを `node:fs` に渡すことを違反にするため）、決定の記録の空の行と行頭の id と重ならない `K<n>`、回答、引用元の変化（`next` の 2・3）、契約ファイルの形（`readContract(stateDir, KIND.GOAL)` と `KIND.GOAL_STATUS` で読む） |
+| 流れ | `scripts/flow.test.mjs` | 本物の `goal-run.js` を native と同じ注入で流し、偽の役が claim・query・submit を CLI で流す。成果の受け止め・偽の引用・実在しない id・試行の上限・提出がある呼び出しは `fail_streak` を増やさない（照合に 1 回落ちて呼び出しを開き直しても blocked にならず、2 回落ちたら `attempts:goal` の needs_input になる）・提出の無い呼び出しが 2 回続けば blocked（failure）・仕様の受け渡し・役の prompt に載る規則の文・`CITE_MIN` を変えると prompt が変わること・`O<n>` への回答 |
+| 道具 | `scripts/test-harness.mjs` | 一時ディレクトリ、入力ファイルを `stateDir` の外の兄弟のディレクトリに置く `setup`、`main` を呼ぶ `cli`、Workflow を流す `drive` |
+| 今の実装との突き合わせ | `tests/loom-goal-parity.test.mjs` | 下の節。coverage-* を読むので S10 で coverage-* と一緒に消す |
+| 不変条件 | `tests/loom-inv.test.mjs`（既存の常設のテスト） | goal の scripts の全ての file に INV-1〜INV-3 を当てて違反 0 件 |
+| 写し | `tests/loom-copies.test.mjs`（既存） | `goal-run.js` の `<wave-loop>` と `<ledger-checks>` が正本と同じ文 |
+
+goal のテストは台帳の中を開かず、CLI の出力と読み出しの口（`readContract`・`readLog`）だけで振る舞いを照らす（INV-2: `stateDir` の値を `node:fs` に渡さない。`stateDir` の `mkdirSync` は道具の中だけで行い、テストの file は `stateDir` を、CLI の引数、読み出しの口（`readContract`・`readLog`）、`stateDir` の中に入力を置く道具の関数（`putInState`・`linkIntoState`）にだけ渡す）。
+
+## 同じ入力で同じ結果になることの照らし方
+
+coverage-* を変えずに、同じ入力を両方に流して比べる。比べるのは照合の結果（受理か拒否・問題の文・受け止められていない成果）で、台帳の形と停止の名前の違い（build の `stuck: ['goal']` と goal の `attempts:goal`、`goal_gaps` と `unmet`）は対応表で写してから比べる。
+
+**写すケース**（`scripts/*.test.mjs` に値で写し、`tests/loom-goal-parity.test.mjs` で両方に流す）。
+
+| 移設元 | ケース |
+|---|---|
+| `coverage-build/scripts/goal-spec.test.mjs` | 25・33・41・58・79 |
+| `coverage-audit/scripts/goal-spec.test.mjs` | 29・37・48・67・101 |
+| `coverage-build/scripts/build.test.mjs` | 285・307・320・337・388。365・468 は質問への回答を `O<n>` への回答に置き換えて写す（制約の引用が決定の記録の行であること、`A<n>` が既にある id と重ならないこと） |
+| `coverage-build/scripts/waves-audit.test.mjs` | 108・122・136（`--input` を `--context` に置き換える） |
+| `coverage-audit/scripts/frame-paths.test.mjs` | 53・61・71・79 |
+| `tests/coverage-build-goalmap.test.mjs` | 83（規則の文が prompt に載る）・88（規則の文が区間の 1 か所にあり、`CITE_MIN` を変えると prompt の字数が変わる）・110（`citeProblem` の受け付けと拒否）。照合役の側だけを写す |
+
+写さないもの: build の goal-spec の 94（coverage-audit の台帳へ仕様を渡す。検査への受け渡しは S3）、audit の goal-spec の 84（`--goal-checked` と reframe。goal は照合済みの印を持たない）、frame-paths の 88（同じ）、build.test.mjs の 376（検査への照合済みの印の受け渡し）、`tests/coverage-build-goalmap.test.mjs` の 22・103（2 つの写しの一致。goal の写しは 1 つ）。
+
+**今の 2 つの実装が食い違う点と goal の選択。**
+
+| 点 | build | audit | goal | 写すケース |
+|---|---|---|---|---|
+| `--repo` | 必須 | 省けば cwd | 省けば cwd | frame-paths の 79 |
+| 読む材料・参照の旗 | `--input` | `--context` | `--context`（path の照合の問題の文は両方とも `--context` と書くので、文は変わらない） | waves-audit の 122 は `--context` で流す |
+| 受け止められていない成果の id | 無い | 無い | `O<n>`（`goalGaps` の並びの順に 1 から） | 比べるときは id を除いて `{ outcome, quotes }` の並びで比べる |
+| 決定の記録の本文が空の行 | 受ける | 受ける | 受ける（契約の `decisions` には載せない） | 突き合わせの init のケースに含め、終了状態と `problems` が同じこと、goal の契約の `decisions` に空の項目が無いことを照らす |
+
+**突き合わせのテスト（`tests/loom-goal-parity.test.mjs`）。**
+1. 関数: coverage-build の `WORKFLOW_SOURCE` と goal の `goal-run.js` の `<checks>` 区間をそれぞれ `new Function` で読み込み、写したケースの入力（依頼文・決定の記録・仕様・目標・基準・制約の本文と、照合役の返り値）で `parseCited`・`citeSources`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`（第 2 引数なし）の返り値が `deepEqual`、`CITE_RULE` と `CITE_MIN` が同じ値。`framePathProblems` は coverage-audit の export と goal の `goal-core.mjs` の export に同じ項目と対象・参照を渡して同じ配列。
+2. init: 写したケースの入力ファイルで、coverage-audit の CLI の `init`（`--goal-checked` なし。audit は `--target` が要るので、両方に同じ対象を渡す）と goal の `init` の終了状態と `problems` が同じ。build から写したケースは coverage-build の `init --mode create`（`--input X` は goal では `--context X`）と比べる。
+3. 照合の流れ: 同じ照合役の返り値（成果を全て受け止める・受け止めない成果がある・偽の引用・実在しない id）で、coverage-build を目標の照合の段の停止まで流した結果と goal の `next` の結果が対応表どおり。
+
+| coverage-build | goal |
+|---|---|
+| `goal.checked` が真で次の段へ進む | `complete`、`goal.json` の `unmet` が `[]` |
+| `needs_input` の `goal_gaps` | `needs_input`、`goal.json` の `unmet` から id を除いた並びが `goal_gaps` と同じ、`questions` の id が `O1`… |
+| `needs_input` の `stuck: ['goal']`、出来事 `rejected_output` の文 | `needs_input`、`questions` が `attempts:goal`、`status.json` の出来事 `rejected_output` の文が同じ問題を含む |
+
+## 完了の条件
+
+1. `tests/loom-goal-parity.test.mjs` の 1〜3 が通る。
+2. goal の `scripts/*.test.mjs` が通る（写したケースを含む）。
+3. `tests/loom-inv.test.mjs` の常設のテスト（実物の `.agents/skills/` の loom の名前のスキルに INV-1〜INV-3 を当てて違反 0 件）が、goal を含めて通る。
+4. `tests/loom-copies.test.mjs` が `goal-run.js` について通る（役を持つので Workflow source があり、`<wave-loop>` と `<ledger-checks>` が正本と同じ文）。
+5. 上の「ledger の変更」を当てた ledger のテストが通る（`unmet` の新しい形を受け、`{ text, why }` の形を拒む）。
+6. 次の 2 つの出力がどちらも空（coverage-* は S10 まで動く。commit した変更も拾うよう、main との分岐点からの差分で照らす）。
+   ```bash
+   git diff --stat "$(git merge-base main HEAD)" -- .agents/skills/coverage-audit .agents/skills/coverage-build .agents/skills/coverage-search
+   git status --porcelain -- .agents/skills/coverage-audit .agents/skills/coverage-build .agents/skills/coverage-search
+   ```
+7. `make test` が通る（coverage-* の今のテスト、ledger のテスト、goal のテストの全て）。
+
+## 規模の見積もりと分割
+
+| ファイル | 行数の目安 |
+|---|---|
+| `goal-run.js` | 260（`<ledger-checks>` 55・`<goalmap>` 90・`<wave-loop>` 45 を含む） |
+| `scripts/goal-core.mjs` | 150 |
+| `scripts/goal-cli.mjs` | 320 |
+| `scripts/roles.json` | 3 |
+| `scripts/test-harness.mjs` | 110 |
+| `scripts/goalmap.test.mjs`・`cli.test.mjs`・`flow.test.mjs` | 120・320・260 |
+| `tests/loom-goal-parity.test.mjs` | 260 |
+| ledger の変更（`contracts.mjs`・`contracts.test.mjs`・`api.md`） | 20 |
+
+新しいファイル 9 つ（SKILL.md と設計を除く）、変える ledger のファイル 3 つ、合わせて約 1800 行。
+
+**分割しない。** 照合の正本・CLI・Workflow は同じ台帳と `<checks>` 区間を共有し、分けると片方だけでは完了の条件（突き合わせのテストと INV の常設のテスト）を照らせない。順序は、ledger の変更 → テスト（別の担当が先に書く）→ 実装 の 1 つの作業にする。ledger の変更は小さく goal の外に閉じるので、テストの担当が書き始める前に当てる。
