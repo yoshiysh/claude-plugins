@@ -8,9 +8,9 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFile
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LedgerError, openLedger, readLog } from './api.mjs'
-import { copyLedger, frame, makeState, runFixture, skillFile, tmpRoot, validGoal, validStatus, walkFiles, writeFixture } from './test-harness.mjs'
+import { copyLedger, frame, isLedgerError, makeState, runFixture, skillFile, tmpRoot, validGoal, validStatus, walkFiles, writeFixture } from './test-harness.mjs'
 
-const isLE = (e) => e instanceof LedgerError
+const isLE = isLedgerError(LedgerError)
 const sha16 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16)
 const ledgerJson = (state, owner) => JSON.parse(readFileSync(path.join(state, owner, 'ledger.json'), 'utf8'))
 

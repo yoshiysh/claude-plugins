@@ -127,7 +127,8 @@ const INV1_ROW_OF_CASE = {
   'api.mjs の namespace import': 'api',
   'api.mjs の default import': 'api',
   'api.mjs の literal の指定子の動的な import()': 'api',
-  'api.mjs の require と createRequire(...)(...)': 'api',
+  'api.mjs の require': 'api',
+  'api.mjs の default を名前つきの形（{ default as x }）で import する': 'api',
   'api.mjs の再 export（名前つきと全て）': 'api',
 }
 

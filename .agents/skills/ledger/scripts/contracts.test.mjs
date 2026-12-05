@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-import { makeState, skillFile, tmpRoot, validGoal, validStatus } from './test-harness.mjs'
+import { isLedgerError, makeState, skillFile, tmpRoot, validGoal, validStatus } from './test-harness.mjs'
 
-const isLE = (e) => e instanceof LedgerError
+const isLE = isLedgerError(LedgerError)
 const clone = (v) => JSON.parse(JSON.stringify(v))
 
 function setup(t) {
@@ -198,6 +198,7 @@ const BAD_GOAL = [
   ['schema が無い', ['schema'], undefined],
   ['schema が 2（1 だけを受ける）', ['schema'], 2],
   ['text が文字列でない', ['text'], null],
+  ['text が空', ['text'], ''],
   ['項の id が小文字で始まる', ['goal', 0, 'id'], 'g1'],
   ['項の id が数字で終わらない', ['goal', 0, 'id'], 'G'],
   ['項の text が空', ['criteria', 0, 'text'], ''],
@@ -205,8 +206,10 @@ const BAD_GOAL = [
   ['引用の quote が空', ['decisions', 0, 'cites', 0, 'quote'], ''],
   ['constraints が配列でない', ['constraints'], {}],
   ['sources.request が null', ['sources', 'request'], null],
+  ['sources.request が空', ['sources', 'request'], ''],
   ['sources.spec が数', ['sources', 'spec'], 1],
   ['version が文字列でない', ['version'], 1],
+  ['version が空', ['version'], ''],
   ['unmet が配列でない', ['unmet'], null],
   ['上の欄に知らない欄がある', ['extra'], 1],
   ['項に知らない欄がある', ['goal', 0, 'extra'], 1],

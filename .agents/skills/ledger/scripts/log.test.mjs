@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { LedgerError, openLedger, readLog } from './api.mjs'
-import { copyLedger, frame, makeState, runFixtureAsync, skillFile, tmpRoot, validStatus, writeFixture } from './test-harness.mjs'
+import { copyLedger, frame, isLedgerError, makeState, runFixtureAsync, skillFile, tmpRoot, validStatus, writeFixture } from './test-harness.mjs'
 
-const isLE = (e) => e instanceof LedgerError
+const isLE = isLedgerError(LedgerError)
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const logFile = (state) => path.join(state, 'log.tsv')
 const readText = (state) => (existsSync(logFile(state)) ? readFileSync(logFile(state), 'utf8') : null)

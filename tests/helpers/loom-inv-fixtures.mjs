@@ -57,15 +57,12 @@ export const CASES = [
     files: { 'goal/scripts/a.mjs': src("export const api = await import('../../ledger/scripts/api.mjs') // ←INV-1") },
   },
   {
-    name: 'api.mjs の require と createRequire(...)(...)',
-    files: {
-      'goal/scripts/a.cjs.mjs': src(
-        "import { createRequire } from 'node:module'",
-        'const require = createRequire(import.meta.url)',
-        "export const a = require('../../ledger/scripts/api.mjs') // ←INV-1",
-        "export const b = createRequire(import.meta.url)('../../ledger/scripts/api.mjs') // ←INV-1",
-      ),
-    },
+    name: 'api.mjs の require',
+    files: { 'goal/scripts/a.mjs': src("export const a = require('../../ledger/scripts/api.mjs') // ←INV-1") },
+  },
+  {
+    name: 'api.mjs の default を名前つきの形（{ default as x }）で import する',
+    files: { 'goal/scripts/a.mjs': src("import { default as x } from '../../ledger/scripts/api.mjs' // ←INV-1", 'export const y = x') },
   },
   {
     name: 'api.mjs の再 export（名前つきと全て）',
@@ -109,9 +106,8 @@ export const CASES = [
         "import fs from 'node:fs' // ←INV-2",
         "import * as fs2 from 'node:fs' // ←INV-2",
         "import fsp from 'node:fs/promises' // ←INV-2",
-        "import { createRequire } from 'node:module'",
         "const fs3 = await import('node:fs') // ←INV-2",
-        "const fs4 = createRequire(import.meta.url)('node:fs') // ←INV-2",
+        "const fs4 = require('node:fs') // ←INV-2",
         'export const all = [fs, fs2, fsp, fs3, fs4]',
       ),
     },
@@ -290,15 +286,12 @@ export const CASES = [
     },
   },
   {
-    name: '（h1）createRequire の返り値を束縛した関数で兄弟のファイルと node:fs を読む',
+    name: '（h1）node:module から名前つきで取った createRequire を使う',
     files: {
       'goal/scripts/a.mjs': src(
-        "import { createRequire } from 'node:module'",
-        'const req = createRequire(import.meta.url)',
-        "export const x = req('../../design/scripts/core.mjs') // ←INV-1",
-        "export const fs = req('node:fs') // ←INV-2",
+        "import { createRequire } from 'node:module' // ←INV-1",
+        'export const req = createRequire(import.meta.url) // ←INV-1',
       ),
-      'design/scripts/core.mjs': src('export const x = 1'),
     },
   },
   {
@@ -333,6 +326,70 @@ export const CASES = [
   {
     name: '（h2）process.getBuiltinModule で node:fs を読む',
     files: { 'goal/scripts/a.mjs': src("export const fs = process.getBuiltinModule('node:fs') // ←INV-2") },
+  },
+  // ---------------- 別名と namespace を通した node:fs と createRequire（当たる側） ----------------
+  {
+    name: 'node:fs と node:fs/promises の default を名前つきの形（{ default as fs }）で import する',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import { default as fs } from 'node:fs' // ←INV-2",
+        "import { default as fsp } from 'node:fs/promises' // ←INV-2",
+        'export const all = [fs, fsp]',
+      ),
+    },
+  },
+  {
+    name: 'createRequire を別名 cr で import する',
+    files: { 'goal/scripts/a.mjs': src("import { createRequire as cr } from 'node:module' // ←INV-1", 'export const x = cr') },
+  },
+  {
+    name: 'node:module の namespace の createRequire で兄弟のファイルを読む',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import * as mod from 'node:module'",
+        "export const x = mod.createRequire(import.meta.url)('../../design/scripts/core.mjs') // ←INV-1",
+      ),
+      'design/scripts/core.mjs': src('export const x = 1'),
+    },
+  },
+  {
+    name: '（c1）動的な import の返り値を分割代入して createRequire を取る',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "const { createRequire } = await import('node:module') // ←INV-1",
+        'export const req = createRequire(import.meta.url) // ←INV-1',
+      ),
+    },
+  },
+  {
+    name: '（c2）node:module の namespace を分割代入して createRequire を取る',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import * as m from 'node:module'",
+        'const { createRequire } = m // ←INV-1',
+        'export const req = createRequire(import.meta.url) // ←INV-1',
+      ),
+    },
+  },
+  {
+    name: "（c3）node:module の namespace の createRequire を別名にする（m.createRequire と m['createRequire']）",
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import * as m from 'node:module'",
+        'const cr = m.createRequire // ←INV-1',
+        "const cr2 = m['createRequire'] // ←INV-1",
+        'export const all = [cr, cr2]',
+      ),
+    },
+  },
+  {
+    name: 'createRequire と名付けた自作の関数',
+    files: {
+      'goal/scripts/a.mjs': src(
+        'function createRequire() { return () => 0 } // ←INV-1',
+        'export const req = createRequire() // ←INV-1',
+      ),
+    },
   },
   // ---------------- 当たらない（違反 0 件） ----------------
   {

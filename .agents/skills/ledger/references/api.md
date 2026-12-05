@@ -10,6 +10,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 - [置き場と、外へ書かないことの保証](#置き場と外へ書かないことの保証)
 - [契約ファイル](#契約ファイル)
 - [判断ログ](#判断ログ)
+- [人が読む CLI](#人が読む-cli)
 - [写しの正本と一致のテスト](#写しの正本と一致のテスト)
 - [不変条件の静的な検査](#不変条件の静的な検査)
 - [テストの置き場](#テストの置き場)
@@ -120,7 +121,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ## 移設元の写し先
 
-loom.md「スキル ledger」の移設元の一覧を、今の HEAD の行で確かめた（ずれは無い）。写した後も coverage-* の移設元は変えない（S10 まで動く）。
+写した後も coverage-* の移設元は変えない（S10 まで動く）。
 
 | 移設元 | 写し先 | 写さないもの・変える点と理由 |
 |---|---|---|
@@ -215,10 +216,10 @@ design の `units.json`、audit の `phase.json`、probe の問いと答え、re
 | 欄 | 形 |
 |---|---|
 | `schema` | 整数（1 だけを受ける） |
-| `text` | 文字列（目標の冒頭の文） |
+| `text` | 空でない文字列（目標の冒頭の文） |
 | `goal`・`criteria`・`constraints`・`decisions` | `[{ id: /^[A-Z][A-Z0-9]*\d$/, text: 空でない文字列, cites: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（今の `parseCited` の項の形） |
-| `sources` | `{ request: 文字列, decisions: 文字列 \| null, spec: 文字列 \| null }`（引用元ごとの内容の sha256。版の指紋） |
-| `version` | 文字列（項と `sources` から作る指紋） |
+| `sources` | `{ request: 空でない文字列, decisions: 空でない文字列 \| null, spec: 空でない文字列 \| null }`（引用元ごとの内容の sha256。版の指紋） |
+| `version` | 空でない文字列（項と `sources` から作る指紋） |
 | `unmet` | `[{ text, why }]`（受け止められていない成果） |
 
 `unmet` が 0 件であることを init で照らすのは audit で、ledger は形だけを照らす（ledger が goal の意味を持たないため）。
@@ -316,7 +317,7 @@ S1 の時点では loom の Workflow source が無いので、上の 3 つは空
 
 INV-2 と INV-3 は、呼び出しの引数がどの式か・比較の両辺の値がどこから来たかという式の構造を読む。parser は、`tests/bp-script-shared.test.mjs` などが既に使う acorn（`plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime` に版を固定して置かれ、`make test` が前提の `runtime-deps` で入れる）を `createRequire` で読む。検査器を ledger の scripts に置かないのはこのため（別の plugin の package の import は INV-1 の違反で、配布物にも入る）。検査器は兄弟のスキルのファイルを読むので、どのみち loom.md の規則でリポジトリ直下の `tests/` に置く。
 
-試作（acorn で coverage-* の scripts の 55 ファイルを parse し、下の INV-1 と INV-3(c) の規則を当てた。成果物には含めない）で、parse の失敗 0、INV-1 が 14 件、INV-3(c) が 4 件で、loom.md の一覧と一致した。parse の option は `ecmaVersion: 'latest'`・`sourceType: 'module'`・`allowReturnOutsideFunction`・`allowAwaitOutsideFunction`・`allowHashBang`（Workflow source は関数の外に `await` と `return` を持つ）。
+parse の option は `ecmaVersion: 'latest'`・`sourceType: 'module'`・`allowReturnOutsideFunction`・`allowAwaitOutsideFunction`・`allowHashBang`（Workflow source は関数の外に `await` と `return` を持つ）。
 
 ### 検査器の形
 
@@ -332,6 +333,8 @@ INV-2 と INV-3 は、呼び出しの引数がどの式か・比較の両辺の�
 ### INV-1 import
 
 辺として拾うもの: `ImportDeclaration`・`source` を持つ `ExportNamedDeclaration` と `ExportAllDeclaration`・`ImportExpression`・`require(...)` と `createRequire(...)(...)` の呼び出し・`createRequire(...)` で初期化した束縛の呼び出し（`const req = createRequire(import.meta.url); req('x')`）。
+
+これとは別に、loom のスキルの scripts では名前 `createRequire` の出現そのものを、束縛を問わず INV-1 の違反とする。数える出現は、識別子・import と export の specifier・分割代入の鍵・member の property・計算した member の文字列の literal（`m['createRequire']`）。理由「createRequire の名前を使う（loom のスキルは ledger の api.mjs と組込みの import で足り、createRequire を通る import は束縛を追っても漏れる）」、直し方「createRequire を使わず、静的な import で読む。別の package が要るテストはリポジトリ直下の tests/ へ移す」。束縛で見分けると、別名・再代入・object 越しの受け渡しのたびに追う形が増えて漏れるので、名前で落とす。
 
 | 指定子 | 判定 |
 |---|---|
@@ -351,7 +354,7 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 |---|---|
 | `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
 | 同じ関数の、呼び出しの callee 以外の参照（別名・引数に渡す・object に入れる） | 違反（呼ぶ file と持ち主の結びを切る経路のため） |
-| `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require`（`createRequire(...)` で初期化した束縛を含む）・`process.getBuiltinModule` と、`node:fs` の `promises` の名前つきの import（`promises.writeFile` のように object 越しに呼べる）は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
+| `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require`（`createRequire(...)` で初期化した束縛を含む）・`process.getBuiltinModule` と、`node:fs`・`node:fs/promises` の `promises`・`default` の名前つきの import（`import { default as fs }`。`promises.writeFile`・`fs.writeFileSync` のように object 越しに呼べる）は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
@@ -377,7 +380,7 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 
 ### 限界（検査が拾わない形）
 
-INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`・`Map` の鍵による比較、callback と繰り返しの変数を通る値、同じ file の外で定めた名前の定数、ほかのスキルを経由する値。INV-2: `node:child_process` に path を渡す形（`spawnSync('cat', [path.join(dir, ...)])` など、子プロセスに stateDir の中を開かせる）、環境変数を通る path、stateDir の束縛とも CLI の印ともつながらない値（例：stateDir を文字列として台帳に書き、読み戻した値。`openLedger(import.meta.url, process.argv[2])` のように識別子でも解いた引数の object の欄でもない式を渡した stateDir も追えず、`writeFileSync(process.argv[2] + '/x')` は拾わない）。名前を変えたすり抜けはレビューが見る。拾わない形を広げないため、(a) のスキーマのテストと INV-2（呼ぶ側を示す欄も他の台帳を開く口も無い）が、比べる元の値そのものが入る経路を断つ。
+INV-1: 名前 `createRequire` は束縛を問わず落とすので、自作の関数にこの名前を付けても当たる。`m['create' + 'Require']` のように名前を組み立てる形は拾わない。INV-3(c): `assert.equal`・`Object.is`・`Array.prototype.includes`・`Set.has`・`Map` の鍵による比較、callback と繰り返しの変数を通る値、同じ file の外で定めた名前の定数、ほかのスキルを経由する値。INV-2: `node:child_process` に path を渡す形（`spawnSync('cat', [path.join(dir, ...)])` など、子プロセスに stateDir の中を開かせる）、環境変数を通る path、stateDir の束縛とも CLI の印ともつながらない値（例：stateDir を文字列として台帳に書き、読み戻した値。`openLedger(import.meta.url, process.argv[2])` のように識別子でも解いた引数の object の欄でもない式を渡した stateDir も追えず、`writeFileSync(process.argv[2] + '/x')` は拾わない）。名前を変えたすり抜けはレビューが見る。拾わない形を広げないため、(a) のスキーマのテストと INV-2（呼ぶ側を示す欄も他の台帳を開く口も無い）が、比べる元の値そのものが入る経路を断つ。
 
 ## テストの置き場
 
@@ -399,7 +402,7 @@ fixture を一時ディレクトリに作るのは、リポジトリに置いた
 
 ## 完了の条件
 
-1. （S1b）検査器を `{ skills: ['coverage-audit', 'coverage-build', 'coverage-search'], ledger: null, invariants: ['INV-1', 'INV-3'] }` で当てた結果が、次の集合と多くも少なくもなく一致する（loom.md「結合の禁止と不変条件」の一覧。今の HEAD で `grep -n "coverage-audit/"` と `grep -n "coverage-build"` をやり直し、行のずれは無かった）。
+1. （S1b）検査器を `{ skills: ['coverage-audit', 'coverage-build', 'coverage-search'], ledger: null, invariants: ['INV-1', 'INV-3'] }` で当てた結果が、次の集合と多くも少なくもなく一致する（loom.md「結合の禁止と不変条件」の一覧）。
    - INV-1（`file:始まりの行`。14 件）: `coverage-build/scripts/build-cli.mjs:14`（14-17 の 4 行の文）・`:18`、`build-core.mjs:6`・`:20`、`board-fixture.mjs:51`・`:52`、`waves.test.mjs:396`・`:422`・`:438`・`:460`・`:470`、`waves-review.test.mjs:12`・`:13`、`waves-audit.test.mjs:10`。
    - INV-3(c)（4 件）: `coverage-audit/scripts/ledger-cli.mjs:241`・`:614`・`:618`・`:813`。
    - INV-3(a)（`key`。2 件）: `--goal-checked`、`goal.checked_by`。
@@ -421,20 +424,7 @@ fixture を一時ディレクトリに作るのは、リポジトリに置いた
 
 ## 規模の見積もりと分割
 
-| 塊 | ファイル | おおよその行数 |
-|---|---|---|
-| 土台 | `api.mjs`（60）・`store.mjs`（230）・`calls.mjs`（220）・`canon.mjs`（110）・`ledger-cli.mjs`（60） | 680 |
-| 契約ファイル | `contracts.mjs`（照合器・共通の欄・goal・登録簿。170） | 170 |
-| 判断ログ | `log.mjs`（120） | 120 |
-| ledger のテスト | `scripts/*.test.mjs` 4〜5 本 | 650 |
-| 写しと公開の形のテスト | `tests/loom-copies.test.mjs`（130）・`tests/loom-publish-layout.test.mjs`（80） | 210 |
-| 静的な検査 | `tests/helpers/loom-inv.mjs`（420）・`tests/helpers/loom-inv-fixtures.mjs`（200）・`tests/loom-inv.test.mjs`（150） | 770 |
-
-合わせて 14〜15 ファイル、約 2600 行。
-
-**分割: (S1a) 台帳の土台・契約ファイル・判断ログ → (S1b) INV の静的な検査 の順に、この作業の中で続けて実装する（司令塔の判断）。** 各テストと完了の条件の属する段は、上の表と一覧の各行に付けた。
+**分割: (S1a) 台帳の土台・契約ファイル・判断ログ → (S1b) INV の静的な検査 の順に、この作業の中で続けて実装する（司令塔の判断）。** 各テストと完了の条件の属する段は、一覧の各行に付けた。
 
 - S1b が S1a から知る必要があるのは `SURFACE` の名前（書き込みの口・読み出しの口・種類の定数）だけで、依存が細い。S1b は `tests/` と acorn だけで閉じ、ledger の実装の中身を読まない。
-- 割った両方が単独で完了の条件を持てる。S1a は完了の条件の 4〜7、S1b は 1〜3・6〜8。
-- 1 つにすると約 2600 行で、テストを先に別の担当が書く運用では、2 つの性質の違う塊（実行時の保証と静的な解析）を 1 体の文脈に詰めることになる。分けても起動の数は担当の数だけで、独立した検証の単位が 2 つになる。
 - S1a を先にするのは、S1b の常設のテスト（完了の条件 8）が本物の ledger の scripts に当たるため。

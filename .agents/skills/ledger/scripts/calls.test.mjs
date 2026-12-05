@@ -10,9 +10,9 @@ import {
   addEvent, canon, claimRow, closeCall, fenceMask, freshFile, hashFiles, launchMismatches, lineOf, noProgress, norm,
   openLedger, outsideChanges, packUnitsTo, quoteProblem, recordCall, sq, submitCmd, unwrap, waveProgress, workflowSource,
 } from './api.mjs'
-import { frame, makeState, skillFile, tmpRoot } from './test-harness.mjs'
+import { frame, isLedgerError, makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
-const isLE = (e) => e instanceof LedgerError
+const isLE = isLedgerError(LedgerError)
 const ROW = { id: 'w1', role: 'reader', model: 'm1', effort: 'low', stage: 'read' }
 // 開いた呼び出し（今の波 1 を起動済み）。
 const pendingOf = (extra = {}) => ({

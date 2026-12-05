@@ -22,6 +22,7 @@ const TEXT = {
     api: ['手がかりの口と種類の定数を名前で束縛しないと、INV-2 と INV-3(b) の検査が呼び出しを見つけられない', 'api.mjs は名前つきの静的な import で読む'],
     other: ['兄弟のスキルか外のファイルの import', 'ledger の api.mjs が export する口を使うか、自分の scripts に置く。兄弟のファイルを読むテストはリポジトリ直下の tests/ へ移す'],
     expr: ['指定子を静的に照らせない', '文字列の literal で書く。一時ディレクトリの fixture は子プロセスで流す'],
+    createRequire: ['createRequire の名前を使う（loom のスキルは ledger の api.mjs と組込みの import で足り、createRequire を通る import は束縛を追っても漏れる）', 'createRequire を使わず、静的な import で読む。別の package が要るテストはリポジトリ直下の tests/ へ移す'],
   },
   inv2: {
     meta: ['openLedger の第 1 引数が import.meta.url そのものでない（呼んだ file 以外から持ち主を導ける）', '第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない'],
@@ -134,6 +135,16 @@ function isReference(node, parent) {
   }
 }
 
+const calleeName = (c) => (c.type === 'Identifier' ? c.name : c.type === 'MemberExpression' ? propName(c) : null)
+// createRequire の名前の出現（識別子・specifier・分割代入の鍵・member の property・計算した member の文字列の literal）。
+function namesCreateRequire(n) {
+  if (n.type === 'Identifier') return n.name === 'createRequire'
+  if (n.type === 'Literal' && n.value === 'createRequire') {
+    const p = n.__parent
+    return !!p && ((p.type === 'MemberExpression' && p.computed && p.property === n) || (p.type === 'Property' && p.key === n) || ((p.type === 'ImportSpecifier' || p.type === 'ExportSpecifier') && p.local !== n))
+  }
+  return false
+}
 const literalString = (n) => {
   if (!n) return null
   if (n.type === 'Literal' && typeof n.value === 'string') return n.value
@@ -385,15 +396,15 @@ function analyzeSkill(ctx, name) {
     const v = literalString(specNode)
     if (v === null) { if (want('INV-1')) push('INV-1', file, node, TEXT.inv1.expr); return }
     if (v.startsWith('node:') ? isBuiltin(v) : FS_MODULES.includes(v) || PATH_MODULES.includes(v)) {
-      // node:fs の promises を名前で受けると、promises.writeFile のように object 越しに呼べる。
-      const objectForm = node.type !== 'ImportDeclaration' || node.specifiers.some((s) => s.type !== 'ImportSpecifier' || (s.imported.name ?? s.imported.value) === 'promises')
+      // node:fs の promises と default を名前で受けると、promises.writeFile・fs.writeFileSync のように object 越しに呼べる。
+      const objectForm = node.type !== 'ImportDeclaration' || node.specifiers.some((s) => s.type !== 'ImportSpecifier' || ['promises', 'default'].includes(s.imported.name ?? s.imported.value))
       if (FS_MODULES.includes(v) && want('INV-2') && objectForm) push('INV-2', file, node, TEXT.inv2.fsForm)
       if (!v.startsWith('node:') && want('INV-1')) push('INV-1', file, node, TEXT.inv1.other)
       return
     }
     if (!want('INV-1')) return
     if (isApi(file, v)) {
-      const named = node.type === 'ImportDeclaration' && node.specifiers.length > 0 && node.specifiers.every((s) => s.type === 'ImportSpecifier')
+      const named = node.type === 'ImportDeclaration' && node.specifiers.length > 0 && node.specifiers.every((s) => s.type === 'ImportSpecifier' && (s.imported.name ?? s.imported.value) !== 'default')
       if (!named) push('INV-1', file, node, TEXT.inv1.api)
       return
     }
@@ -401,19 +412,20 @@ function analyzeSkill(ctx, name) {
     push('INV-1', file, node, TEXT.inv1.other)
   }
 
-  // require の名前、createRequire(...)(...)、createRequire(...) で初期化した束縛の呼び出し。
-  const isCreateRequire = (c) => c && c.type === 'CallExpression' && c.callee.type === 'Identifier' && c.callee.name === 'createRequire'
+  // require の辺: require の名前の呼び出し、createRequire(...)(...)、createRequire(...) で初期化した束縛の呼び出し（字面で見る。createRequire の名前は別に INV-1 で断つ）。
+  const isCreateRequireCall = (c) => !!c && c.type === 'CallExpression' && calleeName(c.callee) === 'createRequire'
   function isRequireCall(n, scope) {
     const c = n.callee
-    if (isCreateRequire(c)) return true
+    if (isCreateRequireCall(c)) return true
     if (c.type !== 'Identifier') return false
     if (c.name === 'require') return true
     const b = resolve(c.name, scope)
-    return !!(b && isCreateRequire(b.init))
+    return !!(b && isCreateRequireCall(b.init))
   }
 
   function check(file) {
     return (n, scope) => {
+      if (want('INV-1') && namesCreateRequire(n)) push('INV-1', file, n, TEXT.inv1.createRequire)
       if (n.type === 'ImportDeclaration' || ((n.type === 'ExportNamedDeclaration' || n.type === 'ExportAllDeclaration') && n.source)) checkEdge(file, n, n.source)
       else if (n.type === 'ImportExpression') checkEdge(file, n, n.source)
       else if (n.type === 'CallExpression' && isRequireCall(n, scope)) checkEdge(file, n, n.arguments[0])
