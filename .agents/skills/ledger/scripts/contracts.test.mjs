@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-import { isLedgerError, makeState, skillFile, tmpRoot, validGoal, validStatus } from './test-harness.mjs'
+import { isLedgerError, makeState, skillFile, tmpRoot, validGoal, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -227,15 +227,44 @@ for (const [what, keys, value] of BAD_GOAL) {
   })
 }
 
-test('goal の契約: unmet の項 { text, why } は受け、項に知らない欄があれば拒む（意味の照合は ledger でなく audit が持つ）', (t) => {
+test('goal の契約: unmet の項 { id: O<n>, outcome, quotes } を受けて同じ値で読め、前の形 { text, why } は拒む', (t) => {
   const { state, as } = setup(t)
   const G = as('goal')
-  const withUnmet = validGoal({ unmet: [{ text: '受け止められていない成果', why: '項目が無い' }] })
+  const withUnmet = validGoal({ unmet: [validUnmet(), validUnmet({ id: 'O12', outcome: '二つ目の成果', quotes: [{ source: 'decisions', quote: 'JSON にする' }, { source: 'spec', quote: '1 つ返す' }] })] })
   G.writeContract('goal.json', withUnmet)
   assert.deepEqual(readContract(state, KIND.GOAL), withUnmet)
-  assert.throws(() => G.writeContract('goal.json', validGoal({ unmet: [{ text: 'x', why: 'y', extra: 1 }] })), isLE)
+  assert.throws(() => G.writeContract('goal.json', validGoal({ unmet: [{ text: '受け止められていない成果', why: '項目が無い' }] })), isLE)
   assert.deepEqual(readContract(state, KIND.GOAL), withUnmet, '拒んだ書き込みは前の file を変えない')
+  handWrite(state, 'goal', 'goal.json', validGoal({ unmet: [{ text: '受け止められていない成果', why: '項目が無い' }] }))
+  assert.throws(() => readContract(state, KIND.GOAL), isLE, '手で書いた前の形も readContract が拒む')
 })
+
+// unmet の項の崩れ（goal の references/design.md「ledger の変更」）。
+const BAD_UNMET = [
+  ['id が O で始まらない', ['id'], 'G1'],
+  ['id が O の後に数字を持たない', ['id'], 'O'],
+  ['id が文字列でない', ['id'], 1],
+  ['id が無い', ['id'], undefined],
+  ['outcome が空', ['outcome'], ''],
+  ['outcome が無い', ['outcome'], undefined],
+  ['quotes が配列でない', ['quotes'], {}],
+  ['quotes が無い', ['quotes'], undefined],
+  ['引用の source が閉じた集合の外', ['quotes', 0, 'source'], 'memo'],
+  ['引用の quote が空', ['quotes', 0, 'quote'], ''],
+  ['引用の quote が文字列でない', ['quotes', 0, 'quote'], null],
+  ['項に知らない欄がある', ['extra'], 1],
+  ['引用に知らない欄がある', ['quotes', 0, 'extra'], 1],
+]
+for (const [what, keys, value] of BAD_UNMET) {
+  test(`goal の契約の unmet の項が合わない（${what}）: writeContract は書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const bad = validGoal({ unmet: [mutate(validUnmet(), keys, value)] })
+    assert.throws(() => as('goal').writeContract('goal.json', bad), isLE)
+    assert.ok(!existsSync(path.join(state, 'out', 'goal', 'goal.json')))
+    handWrite(state, 'goal', 'goal.json', bad)
+    assert.throws(() => readContract(state, KIND.GOAL), isLE)
+  })
+}
 
 test('writeContract が拒んだときは、前に書いた正しい契約ファイルを変えない', (t) => {
   const { state, as } = setup(t)

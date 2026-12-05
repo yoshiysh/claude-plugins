@@ -1,0 +1,560 @@
+// goal の CLI のテスト（references/design.md「CLI」「次の 1 手」「回答」「契約ファイル」「テストの置き場」）。
+// 振る舞いは CLI の出力と読み出しの口（readContract・readLog）だけで照らし、台帳の中を開かない。名前の頭の [file:line] は写した移設元のケース。
+// INV-2: 読み出しの口に渡す stateDir の束縛は、CLI の引数と読み出しの口にだけ渡す（node:fs と道具の関数に渡さない）。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { C, framePathProblems } from './goal-core.mjs'
+import { DEFAULT_FILES, REQUEST, cli, fakeAgent, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
+
+const sha = (s) => createHash('sha256').update(s).digest('hex')
+const gapAgent = (outcomes) => fakeAgent(() => ({ outcomes }))
+const ALL_RECEIVED = (q) => ({ outcomes: [{ outcome: '依頼の全体', quotes: [{ source: 'request', quote: q.request }], items: q.item_ids }] })
+const GAP = [
+  { outcome: '値を計算する関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G1'] },
+  { outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] },
+]
+
+// ---------------- init ----------------
+
+test('init: 台帳と status.json を作り { ok, state } を返す。status は共通の欄だけで、目標の契約はまだ無い', (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  assert.equal(s.r.ok, true)
+  assert.equal(typeof s.r.state, 'string')
+  const st = readContract(s.state, KIND.GOAL_STATUS)
+  assert.ok(st, 'init が status.json を書く')
+  assert.equal(st.cycle, 1)
+  assert.deepEqual(st.unseen, [])
+  assert.equal(st.pending, null)
+  assert.equal(st.agents_total, 0)
+  assert.equal(readContract(s.state, KIND.GOAL), null, '照合の前は goal.json が無い')
+  const status = cli('status', '--state', s.state)
+  assert.equal(status.code, 0)
+  const { code, ...rest } = status
+  assert.deepEqual(rest, st, 'status は status.json と同じ中身')
+})
+
+test('init: stateDir が無い・既に台帳がある stateDir を拒む（終了状態 2、{ ok: false, error }）', (t) => {
+  const s = setup(t)
+  const again = cli(...s.initArgv)
+  assert.equal(again.code, 2, JSON.stringify(again))
+  assert.equal(again.ok, false)
+  assert.equal(typeof again.error, 'string')
+  const missing = cli(...s.initArgv.map((x) => (x === s.state ? path.join(s.d, 'none') : x)))
+  assert.equal(missing.code, 2, JSON.stringify(missing))
+  assert.equal(missing.ok, false)
+})
+
+test('init: --goal か --request が無ければ拒む', (t) => {
+  const s = setup(t, { init: false })
+  const drop = (flag) => { const a = [...s.initArgv]; const i = a.indexOf(flag); a.splice(i, 2); return a }
+  for (const flag of ['--goal', '--request']) {
+    const r = cli(...drop(flag))
+    assert.equal(r.code, 2, `${flag}: ${JSON.stringify(r)}`)
+  }
+  assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない（同じ stateDir の正しい init が通る）')
+})
+
+test('init: 入力・対象・参照のファイルが読めなければ blocked（cause: input）と missing で拒み、台帳を作らない', (t) => {
+  const s = setup(t, { init: false })
+  const none = path.join(s.dir, 'none.md')
+  for (const [flag, replaced] of [['--decisions', s.p('decisions.md')], ['--goal', s.p('goal.md')], ['--target', null], ['--context', null]]) {
+    const a = replaced ? s.initArgv.map((x) => (x === replaced ? none : x)) : [...s.initArgv, flag, none]
+    const r = cli(...a)
+    assert.equal(r.code, 2, `${flag}: ${JSON.stringify(r)}`)
+    assert.equal(r.stop, 'blocked', flag)
+    assert.equal(r.cause, 'input', flag)
+    assert.ok(JSON.stringify(r.missing).includes(none), `${flag}: missing に読めないファイル: ${JSON.stringify(r)}`)
+  }
+  assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない')
+})
+
+test('init: stateDir の中の入力ファイル（path と、外の symlink から realpath で中に解けるもの）を拒み、台帳を作らない', (t) => {
+  const s = setup(t, { init: false })
+  for (const [name, flag] of [['goal.md', '--goal'], ['request.md', '--request'], ['decisions.md', '--decisions'], ['criteria.md', '--criteria'], ['constraints.md', '--constraints']]) {
+    const inside = putInState(s.state, `inputs/${name}`, DEFAULT_FILES[name])
+    const r = cli(...s.initArgv.map((x) => (x === s.p(name) ? inside : x)))
+    assert.equal(r.code, 2, `${flag}: ${JSON.stringify(r)}`)
+  }
+  const spec = putInState(s.state, 'inputs/spec.md', '# 仕様\n\n- R1: 入力が負の数なら 0 を返す\n')
+  assert.equal(cli(...s.initArgv, '--spec', spec).code, 2, '--spec も stateDir の中を拒む')
+  putInState(s.state, 'inputs/goal-link-target.md', DEFAULT_FILES['goal.md'])
+  const link = linkIntoState(s.state, 'inputs/goal-link-target.md', path.join(s.dir, 'goal-link.md'))
+  const viaLink = cli(...s.initArgv.map((x) => (x === s.p('goal.md') ? link : x)))
+  assert.equal(viaLink.code, 2, `realpath が stateDir の中なら拒む: ${JSON.stringify(viaLink)}`)
+  assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない')
+})
+
+test('[coverage-build/scripts/build.test.mjs:285] init: 引用の無い項目と、依頼文・決定の記録に無い引用を拒否し、台帳を作らない', (t) => {
+  const s = setup(t, { init: false })
+  const cases = [
+    ['no-cite', '- G1: 値を計算する関数と、その使い方の文書\n', /G1: 引用が無い/],
+    ['fake', '- G1: 値を計算する関数と、その使い方の文書 〔request: 依頼文のどこにも無い架空の一文である〕\n', /request に逐語で無い/],
+    ['bad-src', '- G1: 値を計算する関数 〔memo: 値を計算する関数を作り、使い方を書いてほしい〕\n', /引用元が/],
+    ['prose', '値を計算する関数と、その使い方の文書\n', /「- 」で始まらない/],
+  ]
+  for (const [name, text, re] of cases) {
+    const g = put(s.dir, `goal-${name}.md`, text)
+    const r = cli('init', '--state', s.state, '--repo', s.repo, '--request', s.p('request.md'), '--decisions', s.p('decisions.md'), '--goal', g)
+    assert.equal(r.code, 2, name)
+    assert.match(JSON.stringify(r.problems || r.error), re, name)
+  }
+  const cBad = put(s.dir, 'c-bad.md', '- D1: 依存を足さない 〔decisions: 依存を足さない〕\n')
+  const r = cli('init', '--state', s.state, '--repo', s.repo, '--request', s.p('request.md'), '--goal', s.p('goal.md'), '--constraints', cBad)
+  assert.equal(r.code, 2, '決定の記録を渡さずに decisions を引けない')
+  assert.match(JSON.stringify(r.problems), /D1: 引用元が/)
+  assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない')
+})
+
+test('[coverage-build/scripts/build.test.mjs:388] init: 依頼文の空でない 1 行の全体は短くても引ける（前後の空白を除く）', (t) => {
+  const s = setup(t, { files: { 'request.md': '値を計算する関数を作り、使い方を書いてほしい。\n\n  直してやり直す  \nなお依存は足さない\n', 'goal.md': '- G1: 直してやり直す 〔request: 直してやり直す〕\n', 'decisions.md': null, 'criteria.md': null, 'constraints.md': null } })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+})
+
+// ---------------- 仕様（--spec） ----------------
+
+const SPEC = '# 仕様\n\n- R1: 入力が負の数なら 0 を返す\n- R2: 結果は整数で返す\n'
+const SPEC_CRITERIA = '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 入力が負の数なら 0 を返す 〔spec: 入力が負の数なら 0 を返す〕\n- AC3: 結果は整数 〔spec: 結果は整数で返す〕\n'
+const withSpec = (t, { spec = SPEC, criteria = SPEC_CRITERIA, init = true } = {}) => setup(t, { files: { 'spec.md': spec, 'criteria.md': criteria }, init })
+
+test('[coverage-build/scripts/goal-spec.test.mjs:25] init --spec: 〔spec: …〕の逐語の引用を受け、短い引用は仕様の 1 行の全体（「- 」と ID を除く）なら受ける。照合の後の契約に仕様の指紋が載る', async (t) => {
+  const s = withSpec(t)
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const g = readContract(s.state, KIND.GOAL)
+  assert.deepEqual(g.criteria.find((c) => c.id === 'AC2').cites, [{ source: 'spec', quote: '入力が負の数なら 0 を返す' }])
+  assert.equal(g.sources.spec, sha(SPEC.trim()))
+})
+
+test('[coverage-build/scripts/goal-spec.test.mjs:33] init --spec: ハイフンや小文字を含む ID（RS-004:・sp-auth-1:）の箇条も、ID を除いた本文の全体なら 12 字未満で引ける', async (t) => {
+  const spec = '# 仕様\n\n- RS-004: 結果は整数で返す\n- sp-auth-1: 負なら 0 を返す\n'
+  const criteria = '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 整数 〔spec: 結果は整数で返す〕\n- AC3: 負なら 0 〔spec: 負なら 0 を返す〕\n'
+  const s = withSpec(t, { spec, criteria })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.slice(1).map((c) => c.cites), [[{ source: 'spec', quote: '結果は整数で返す' }], [{ source: 'spec', quote: '負なら 0 を返す' }]])
+})
+
+test('[coverage-build/scripts/goal-spec.test.mjs:41] init: --spec が無いのに〔spec: …〕を書いた行と、仕様に逐語で無い引用・12 字未満の部分の引用を拒否し、台帳を作らない', (t) => {
+  const s = setup(t, { init: false, files: { 'criteria.md': SPEC_CRITERIA } })
+  const a = cli(...s.initArgv)
+  assert.equal(a.code, 2)
+  assert.match(JSON.stringify(a.problems), /AC2: 引用元が request・decisions のどれでもない: spec（spec は --spec で仕様を渡したときだけ引ける）/)
+  const spec = put(s.dir, 'spec.md', SPEC)
+  for (const [name, criteria, re] of [
+    ['fake', '- AC2: 負の数 〔spec: 仕様のどこにも無い架空の一文である〕\n', /AC2: 引用が spec に逐語で無い/],
+    ['short', '- AC2: 負の数 〔spec: 負の数なら 0〕\n', /AC2: 引用が 12 字未満/],
+  ]) {
+    const c = put(s.dir, `criteria-${name}.md`, criteria)
+    const b = cli(...s.initArgv.map((x) => (x === s.p('criteria.md') ? c : x)), '--spec', spec)
+    assert.equal(b.code, 2, name)
+    assert.match(JSON.stringify(b.problems), re, name)
+  }
+  const ok = cli(...s.initArgv.map((x) => (x === s.p('criteria.md') ? put(s.dir, 'criteria-ok.md', DEFAULT_FILES['criteria.md']) : x)))
+  assert.equal(ok.code, 0, '拒んだ init は台帳を作らない')
+})
+
+test('[coverage-audit/scripts/goal-spec.test.mjs:29・37・101] init --spec: 監査の依頼の形でも、仕様の 1 行の全体は受け、--spec の無い〔spec: …〕と逐語で無い引用は拒む', (t) => {
+  const AUDIT_REQUEST = '対象の文書を観点ごとにレビューしてほしい'
+  const AUDIT_SPEC = '# 仕様\n\n- R1: 指摘ごとに本文の逐語の引用を付ける\n- R2: 節ごとに読む\n'
+  const goal = `- G1: 対象の文書を観点ごとに確かめた指摘の一覧 〔request: ${AUDIT_REQUEST}〕\n`
+  const criteria = '- AC1: 指摘ごとに本文の引用を付ける 〔spec: 指摘ごとに本文の逐語の引用を付ける〕\n- AC2: 節ごとに読む 〔spec: 節ごとに読む〕\n'
+  const base = { 'request.md': AUDIT_REQUEST, 'goal.md': goal, 'criteria.md': criteria, 'decisions.md': null, 'constraints.md': null }
+  const a = setup(t, { files: { ...base, 'spec.md': AUDIT_SPEC } })
+  assert.equal(a.r.code, 0, JSON.stringify(a.r))
+  const b = setup(t, { files: base })
+  assert.equal(b.r.code, 2)
+  assert.match(JSON.stringify(b.r.problems), /AC1: 引用元が request のどれでもない: spec（spec は --spec で仕様を渡したときだけ引ける）/)
+  const c = setup(t, { files: { ...base, 'spec.md': AUDIT_SPEC, 'criteria.md': '- AC1: 引用 〔spec: 仕様のどこにも無い架空の一文である〕\n' } })
+  assert.equal(c.r.code, 2)
+  assert.match(JSON.stringify(c.r.problems), /AC1: 引用が spec に逐語で無い/)
+  const spec2 = '# 仕様\n\n- RS-004: 節ごとに読む\n- sp-auth-1: 指摘を返す\n'
+  const d = setup(t, { files: { ...base, 'spec.md': spec2, 'criteria.md': '- AC1: 節ごとに読む 〔spec: 節ごとに読む〕\n- AC2: 指摘を返す 〔spec: 指摘を返す〕\n' } })
+  assert.equal(d.r.code, 0, JSON.stringify(d.r))
+})
+
+// ---------------- path の照合 ----------------
+
+// coverage-audit の frame-paths.test.mjs の repo の形: src/doc.md（対象）・src/extra.md（対象でない実在のファイル）・ref/decision.md（参照）。
+const FP_REQUEST = '対象の文書を観点ごとにレビューしてほしい'
+const fpCite = (text) => text.split('\n').filter((l) => l.trim()).map((l) => `${l} 〔request: ${FP_REQUEST}〕`).join('\n') + '\n'
+function fpRepo(t) {
+  const s = setup(t, { init: false, files: { 'request.md': FP_REQUEST, 'decisions.md': null, 'criteria.md': null, 'constraints.md': null, 'material.md': null } })
+  const doc = put(path.join(s.repo, 'src'), 'doc.md', '# 文書\n\n## 節\nこの節は対象の文書の主張を一つだけ述べる本文の行である。\n')
+  const extra = put(path.join(s.repo, 'src'), 'extra.md', '# 別\n\nこの文書は対象に渡さない別の文書の本文の行である。\n')
+  const ref = put(path.join(s.repo, 'ref'), 'decision.md', '# 参照\n\n## 決定\n参照の文書は、書き込みの前に必ず lock を取ると決めている。\n')
+  let n = 0
+  const init = ({ goal = '- G1: 対象の文書を観点ごとに確かめた指摘の一覧', criteria = null, constraints = null, extra: more = [], repoArg = true } = {}) => {
+    n++
+    const argv = ['init', '--state', newState(s.d, `fp-${n}`), '--goal', put(s.dir, `goal-${n}.md`, fpCite(goal)), '--request', s.p('request.md'),
+      ...(criteria ? ['--criteria', put(s.dir, `criteria-${n}.md`, fpCite(criteria))] : []),
+      ...(constraints ? ['--constraints', put(s.dir, `constraints-${n}.md`, fpCite(constraints))] : []),
+      '--target', doc, ...(repoArg ? ['--repo', s.repo] : []), ...more]
+    return { argv, out: cli(...argv) }
+  }
+  return { s, doc, extra, ref, init }
+}
+const mentions = (out, word) => JSON.stringify(out.problems || []).includes(word)
+
+test('[coverage-audit/scripts/frame-paths.test.mjs:53] path の照合（init）: 目標の本文が、repo に実在し --target にも --context にも無い path を挙げれば problems で拒む', (t) => {
+  const r = fpRepo(t)
+  const { out } = r.init({ goal: '- G1: src/extra.md の手順も確かめた指摘の一覧' })
+  assert.equal(out.code, 2, JSON.stringify(out))
+  assert.ok(mentions(out, 'src/extra.md'), JSON.stringify(out))
+})
+
+test('[coverage-audit/scripts/frame-paths.test.mjs:61] path の照合（init）: 基準・制約の本文の path も照らす', (t) => {
+  const r = fpRepo(t)
+  const a = r.init({ criteria: '- AC1: 指摘は src/extra.md の規則にも結ぶ' })
+  assert.equal(a.out.code, 2, JSON.stringify(a.out))
+  assert.ok(mentions(a.out, 'src/extra.md'))
+  const c = r.init({ constraints: '- D1: src/extra.md の形を変えない' })
+  assert.equal(c.out.code, 2, JSON.stringify(c.out))
+  assert.ok(mentions(c.out, 'src/extra.md'))
+})
+
+test('[coverage-audit/scripts/frame-paths.test.mjs:71] path の照合（init）: 実在しない path は照らさず、--target か --context にある path は受け付ける', (t) => {
+  const r = fpRepo(t)
+  assert.equal(r.init({ goal: '- G1: src/none.md の手順も確かめた指摘の一覧' }).out.code, 0, '実在しない path は照らさない')
+  assert.equal(r.init({ goal: '- G1: src/doc.md の手順を確かめた指摘の一覧' }).out.code, 0, '対象の path は受け付ける')
+  assert.equal(r.init({ goal: '- G1: ref/decision.md の決定に照らした指摘の一覧', extra: ['--context', r.ref] }).out.code, 0, '参照に渡した path は受け付ける')
+  assert.equal(r.init({ goal: '- G1: src/extra.md の手順も確かめた指摘の一覧', extra: ['--context', r.extra] }).out.code, 0)
+})
+
+test('[coverage-audit/scripts/frame-paths.test.mjs:79] path の照合（init）: --repo が無ければ cwd を基準にする', (t) => {
+  const r = fpRepo(t)
+  const g = put(r.s.dir, 'goal-cwd.md', fpCite('- G1: src/extra.md の手順も確かめた指摘の一覧'))
+  const p = spawnSync(process.execPath, [path.join(import.meta.dirname, 'goal-cli.mjs'), 'init', '--state', newState(r.s.d, 'state-cwd'), '--goal', g, '--request', r.s.p('request.md'), '--target', r.doc], { cwd: r.s.repo, encoding: 'utf8' })
+  assert.equal(p.status, 2, p.stdout + p.stderr)
+  assert.match(p.stdout, /src\/extra\.md/)
+})
+
+// coverage-build の waves-audit.test.mjs の形（目標の本文に repo の path を書く。--input は --context に置き換える）。
+function pathGoal(s, word, { criteria = false } = {}) {
+  put(s.dir, 'request-p.md', `${word} の値を直してほしい`)
+  put(s.dir, 'goal-p.md', criteria ? `- G1: 依頼の値を直す 〔request: ${word} の値を直してほしい〕\n` : `- G1: ${word} の値を直す 〔request: ${word} の値を直してほしい〕\n`)
+  if (criteria) put(s.dir, 'criteria-p.md', `- AC1: ${word} の値を直す 〔request: ${word} の値を直してほしい〕\n`)
+  return ['--repo', s.repo, '--goal', s.p('goal-p.md'), '--request', s.p('request-p.md'), ...(criteria ? ['--criteria', s.p('criteria-p.md')] : [])]
+}
+const linesOf = (text) => text.split('\n').filter((l) => l.startsWith('- ')).map((l) => { const m = /^- (\w+): (.*?)\s*〔/.exec(l); return { id: m[1], text: m[2] } })
+
+test('[coverage-build/scripts/waves-audit.test.mjs:108] path の照合（init）: 本文の path が repo に実在するのに --target・--context に無ければ拒み、問題の文は framePathProblems と同じ', (t) => {
+  for (const criteria of [false, true]) {
+    const s = setup(t, { init: false })
+    const argv = pathGoal(s, 'src/old.mjs', { criteria })
+    const r = cli('init', '--state', s.state, ...argv)
+    assert.equal(r.code, 2, JSON.stringify(r))
+    assert.ok(Array.isArray(r.problems) && r.problems.some((p) => p.includes('src/old.mjs')), JSON.stringify(r))
+    const goal = linesOf(`- G1: ${criteria ? '依頼の値を直す' : 'src/old.mjs の値を直す'} 〔x〕\n`)
+    const want = framePathProblems({ goal, criteria: criteria ? linesOf('- AC1: src/old.mjs の値を直す 〔x〕\n') : [], constraints: [] }, { repo: s.repo, targets: [], contexts: [] })
+    assert.ok(want.length && want.every((p) => r.problems.includes(p)), `framePathProblems の文をそのまま返す: ${JSON.stringify({ want, got: r.problems })}`)
+    assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない')
+  }
+})
+
+test('[coverage-build/scripts/waves-audit.test.mjs:122] path の照合（init）: --context にある path・--target にある path・repo に実在しない path は拒まない', (t) => {
+  for (const [name, mk] of [
+    ['context', (s) => [...pathGoal(s, 'src/old.mjs'), '--context', path.join(s.repo, 'src', 'old.mjs')]],
+    ['target', (s) => [...pathGoal(s, 'src/old.mjs'), '--target', path.join(s.repo, 'src', 'old.mjs')]],
+    ['missing', (s) => pathGoal(s, 'src/none.mjs')],
+  ]) {
+    const s = setup(t, { init: false })
+    const r = cli('init', '--state', s.state, ...mk(s))
+    assert.equal(r.code, 0, `${name}: ${JSON.stringify(r)}`)
+  }
+})
+
+test('[coverage-build/scripts/waves-audit.test.mjs:136] path の照合（answer --file）: 直した目標の本文の path が repo に実在するのに --target・--context に無ければ拒み、台帳を変えない', (t) => {
+  const s = setup(t)
+  const before = cli('status', '--state', s.state)
+  const g = put(s.dir, 'goal-new.md', `- G1: 値を計算する関数と、その使い方の文書 〔request: ${REQUEST}〕\n- G2: src/old.mjs も直す 〔request: ${REQUEST}〕\n`)
+  const r = cli('answer', '--state', s.state, '--id', 'goal', '--file', g)
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.ok(Array.isArray(r.problems) && r.problems.some((p) => p.includes('src/old.mjs')), JSON.stringify(r))
+  assert.deepEqual(cli('status', '--state', s.state), before)
+})
+
+// ---------------- 決定の記録（契約の decisions） ----------------
+
+test('契約の decisions: 行頭の id はそのまま、無い行は利用者の id と重ならない最小の K<n> を行の順に振り、本文が空の行（「- 」だけ・id だけ）は載せない。末尾の〔…〕は本文に残す', async (t) => {
+  const decisions = [
+    '- K1: 利用者が id を付けた決定の行',
+    '- 入力が 1 なら 2 を返す',
+    '- K2: 二つ目の id つきの決定の行',
+    '- 依存を足さない',
+    '- 末尾に括弧の引用を持つ利用者の言葉 〔memo: 利用者の言葉の末尾〕',
+    '- ',
+    '- K9:',
+  ].join('\n') + '\n'
+  const s = setup(t, { files: { 'decisions.md': decisions } })
+  assert.equal(s.r.code, 0, `本文が空の行があっても init は拒まない: ${JSON.stringify(s.r)}`)
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.deepEqual(readContract(s.state, KIND.GOAL).decisions, [
+    { id: 'K1', text: '利用者が id を付けた決定の行', cites: [] },
+    { id: 'K3', text: '入力が 1 なら 2 を返す', cites: [] },
+    { id: 'K2', text: '二つ目の id つきの決定の行', cites: [] },
+    { id: 'K4', text: '依存を足さない', cites: [] },
+    { id: 'K5', text: '末尾に括弧の引用を持つ利用者の言葉 〔memo: 利用者の言葉の末尾〕', cites: [] },
+  ])
+})
+
+test('契約の decisions: 決定の記録が無ければ []、sources.decisions は null', async (t) => {
+  const s = setup(t, { files: { 'decisions.md': null, 'criteria.md': null, 'constraints.md': null } })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const g = readContract(s.state, KIND.GOAL)
+  assert.deepEqual(g.decisions, [])
+  assert.equal(g.sources.decisions, null)
+  assert.equal(g.sources.spec, null)
+})
+
+// ---------------- 契約ファイルの形 ----------------
+
+test('契約ファイル: complete で goal.json を書き、text・項目・sources・version（canon の指紋）・unmet を持つ。status は stopped・calls・agents_total を持つ', async (t) => {
+  const s = setup(t)
+  const { stop, steps } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.equal(steps.length, 1, '照合の呼び出しは 1 回')
+  const g = readContract(s.state, KIND.GOAL)
+  assert.equal(g.schema, 1)
+  assert.equal(g.text, DEFAULT_FILES['goal.md'].trim())
+  assert.deepEqual(g.goal, [{ id: 'G1', text: '値を計算する関数と、その使い方の文書', cites: [{ source: 'request', quote: REQUEST }] }])
+  assert.deepEqual(g.criteria, [{ id: 'AC1', text: '入力が 1 なら 2 を返す', cites: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }] }])
+  assert.deepEqual(g.constraints, [{ id: 'D1', text: '依存を足さない', cites: [{ source: 'decisions', quote: '依存を足さない' }] }])
+  assert.deepEqual(g.sources, { request: sha(REQUEST.trim()), decisions: sha(DEFAULT_FILES['decisions.md'].trim()), spec: null })
+  assert.deepEqual(g.unmet, [])
+  const { text, goal, criteria, constraints, decisions, sources } = g
+  assert.equal(g.version, sha(canon({ text, goal, criteria, constraints, decisions, sources })), 'version は sha256(canon({ text, goal, criteria, constraints, decisions, sources }))')
+  const st = readContract(s.state, KIND.GOAL_STATUS)
+  assert.equal(st.stopped.stop, 'complete')
+  assert.equal(st.pending, null)
+  assert.deepEqual(st.questions, [])
+  assert.deepEqual(st.unseen, [])
+  assert.equal(st.cycle, 1)
+  assert.equal(st.calls.length, 1)
+  assert.equal(st.calls[0].call_id, steps[0].call)
+  assert.equal(st.agents_total, 1)
+})
+
+test('next: 開いた呼び出しがあれば同じ call_id の args を返す（Workflow が落ちたら next からやり直せる）', (t) => {
+  const s = setup(t)
+  const a = cli('next', '--state', s.state)
+  assert.equal(a.code, 0, JSON.stringify(a))
+  assert.equal(a.step, 'goal')
+  assert.equal(a.estimate_agents, 1)
+  assert.equal(a.args.state, s.state)
+  assert.equal(a.args.callId, a.call_id)
+  assert.equal(a.args.wave.id, 1)
+  assert.deepEqual(a.args.wave.rows.map((w) => [w.id, w.role, w.stage]), [['W1', 'goal_checker', 'goal']])
+  assert.match(a.args.cli, /goal-cli\.mjs$/)
+  const b = cli('next', '--state', s.state)
+  assert.equal(b.call_id, a.call_id)
+  assert.deepEqual(b.args, a.args)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).pending.call_id, a.call_id, 'status の pending に開いた呼び出し')
+})
+
+test('roles: 照合役の行の model と effort は roles.json（sonnet・medium）の値で、--roles で上書きできる', (t) => {
+  const s = setup(t)
+  const row = cli('next', '--state', s.state).args.wave.rows[0]
+  assert.deepEqual([row.model, row.effort], ['sonnet', 'medium'])
+  const roles = put(path.join(path.dirname(s.dir), 'roles'), 'roles.json', JSON.stringify({ goal_checker: { model: 'opus', effort: 'high', why: 'テストで上書きする' } }))
+  const o = setup(t, { args: ['--roles', roles] })
+  assert.equal(o.r.code, 0, JSON.stringify(o.r))
+  const row2 = cli('next', '--state', o.state).args.wave.rows[0]
+  assert.deepEqual([row2.model, row2.effort], ['opus', 'high'])
+})
+
+// ---------------- 回答 ----------------
+
+test('[coverage-build/scripts/build.test.mjs:337] answer: 基準・制約・決定の記録を直せ、直したら照合からやり直す。引用が合わない直しは台帳を変えずに拒否する', async (t) => {
+  const s = setup(t)
+  let gap = true
+  const agent = fakeAgent(() => (gap ? { outcomes: [{ outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] }] } : undefined))
+  const first = await s.drive(agent)
+  assert.equal(first.stop.stop, 'needs_input')
+  const bad = put(s.dir, 'bad.md', '- D1: 依存を足さない 〔decisions: 決定の記録に無い架空の決定の文〕\n')
+  const before = cli('status', '--state', s.state)
+  const goalBefore = readContract(s.state, KIND.GOAL)
+  const r = cli('answer', '--state', s.state, '--id', 'constraints', '--file', bad)
+  assert.equal(r.code, 2)
+  assert.deepEqual(cli('status', '--state', s.state), before, '拒否した直しは台帳を変えない')
+  assert.deepEqual(readContract(s.state, KIND.GOAL), goalBefore, '拒否した直しは契約を消さない')
+  const c2 = put(s.dir, 'c2.md', '- D1: 依存を足さない 〔decisions: 依存を足さない〕\n- D2: 標準のモジュールだけを使う 〔decisions: 標準のモジュールだけを使う〕\n')
+  const dec2 = put(s.dir, 'dec2.md', '- 入力が 1 なら 2 を返す\n- 依存を足さない\n- 標準のモジュールだけを使う\n')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--file', c2).code, 2, '決定の記録に無い引用は、決定の記録を先に直すまで拒否する')
+  const okDec = cli('answer', '--state', s.state, '--id', 'decisions', '--file', dec2)
+  assert.equal(okDec.code, 0, JSON.stringify(okDec))
+  assert.equal(okDec.ok, true)
+  assert.equal(okDec.next, 'next を流す')
+  assert.equal(readContract(s.state, KIND.GOAL), null, '受け付けた回答は goal.json を消す')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--file', c2).code, 0)
+  const ac2 = put(s.dir, 'ac2.md', '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'criteria', '--file', ac2).code, 0)
+  gap = false
+  const second = await s.drive(agent)
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.ok(second.steps.length >= 1, '直した後は照合の呼び出しからやり直す')
+  assert.deepEqual(readContract(s.state, KIND.GOAL).constraints.map((c) => c.id), ['D1', 'D2'])
+})
+
+test('[coverage-build/scripts/goal-spec.test.mjs:58] answer --id spec: 仕様を置き換えて引用を照らし直し、通らなければ台帳を変えない。通れば照合からやり直し、契約の指紋が新しい仕様になる', async (t) => {
+  const s = withSpec(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const before = cli('status', '--state', s.state)
+  const bad = cli('answer', '--state', s.state, '--id', 'spec', '--file', put(s.dir, 'spec-bad.md', '# 仕様\n\n- R2: 結果は整数で返す\n'))
+  assert.equal(bad.code, 2)
+  assert.match(JSON.stringify(bad.problems), /AC2: 引用が spec に逐語で無い/)
+  assert.deepEqual(cli('status', '--state', s.state), before, '台帳を変えない')
+  assert.ok(readContract(s.state, KIND.GOAL), '拒んだ回答は契約を消さない')
+  const next = `${SPEC}- R3: 入力が 100 を超えたら 100 を返す\n`
+  const ok = cli('answer', '--state', s.state, '--id', 'spec', '--file', put(s.dir, 'spec-new.md', next))
+  assert.equal(ok.code, 0, JSON.stringify(ok))
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  const again = await s.drive(fakeAgent())
+  assert.equal(again.stop.stop, 'complete', JSON.stringify(again.stop))
+  assert.equal(again.steps.length, 1, '目標の照合からやり直す')
+  const g = readContract(s.state, KIND.GOAL)
+  assert.equal(g.sources.spec, sha(next.trim()))
+  assert.deepEqual(g.criteria.map((c) => c.id), ['AC1', 'AC2', 'AC3'], '基準はそのまま残る')
+})
+
+test('[coverage-audit/scripts/goal-spec.test.mjs:48] answer --id spec: 監査の依頼の形でも、引いている行を消した仕様は拒み、行を足した仕様は受ける', (t) => {
+  const AUDIT_REQUEST = '対象の文書を観点ごとにレビューしてほしい'
+  const AUDIT_SPEC = '# 仕様\n\n- R1: 指摘ごとに本文の逐語の引用を付ける\n- R2: 節ごとに読む\n'
+  const s = setup(t, { files: { 'request.md': AUDIT_REQUEST, 'goal.md': `- G1: 対象の文書を観点ごとに確かめた指摘の一覧 〔request: ${AUDIT_REQUEST}〕\n`, 'criteria.md': '- AC1: 指摘ごとに本文の引用を付ける 〔spec: 指摘ごとに本文の逐語の引用を付ける〕\n- AC2: 節ごとに読む 〔spec: 節ごとに読む〕\n', 'spec.md': AUDIT_SPEC, 'decisions.md': null, 'constraints.md': null } })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const before = cli('status', '--state', s.state)
+  const bad = cli('answer', '--state', s.state, '--id', 'spec', '--file', put(s.dir, 'spec-bad.md', '# 仕様\n\n- R2: 節ごとに読む\n'))
+  assert.equal(bad.code, 2)
+  assert.match(JSON.stringify(bad.problems), /AC1: 引用が spec に逐語で無い/)
+  assert.deepEqual(cli('status', '--state', s.state), before)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'spec', '--file', put(s.dir, 'spec-new.md', `${AUDIT_SPEC}- R3: 見ていない所を返す\n`)).code, 0)
+})
+
+test('answer: --file と --text はどちらか 1 つ。両方・どちらも無い回答は台帳を変えずに拒む', (t) => {
+  const s = setup(t)
+  const before = cli('status', '--state', s.state)
+  const f = put(s.dir, 'c-same.md', DEFAULT_FILES['constraints.md'])
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--file', f, '--text', DEFAULT_FILES['constraints.md']).code, 2)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints').code, 2)
+  assert.deepEqual(cli('status', '--state', s.state), before)
+})
+
+test('answer: 受け付けた回答だけを判断ログに 1 行（kind answer・decision answer <id>・pointers id:N<n>）書く', (t) => {
+  const s = setup(t)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--file', put(s.dir, 'bad.md', '- D1: x 〔decisions: 決定の記録に無い架空の決定の文〕\n')).code, 2)
+  assert.deepEqual(readLog(s.state), [], '拒んだ回答は書かない')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'criteria', '--file', put(s.dir, 'ac-new.md', DEFAULT_FILES['criteria.md'])).code, 0)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--text', DEFAULT_FILES['constraints.md']).code, 0)
+  const rows = readLog(s.state)
+  assert.equal(rows.length, 2)
+  assert.deepEqual(rows.map((r) => [r.skill, r.kind, r.decision]), [['goal', 'answer', 'answer criteria'], ['goal', 'answer', 'answer constraints']])
+  for (const r of rows) {
+    assert.equal(r.pointers.length, 1)
+    assert.match(r.pointers[0], /^id:N\d+$/)
+  }
+  assert.notEqual(rows[0].pointers[0], rows[1].pointers[0])
+})
+
+test('answer --text: 本文は台帳のものになり、元のファイルを後で直しても next は照らさない', async (t) => {
+  const s = setup(t)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'criteria', '--text', DEFAULT_FILES['criteria.md']).code, 0)
+  writeFileSync(s.p('criteria.md'), '- AC1: 入力が 1 なら 2 を返す 〔decisions: 決定の記録に無い架空の決定の文〕\n')
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', `--text で直した本文の元ファイルは照らさない: ${JSON.stringify(stop)}`)
+  assert.ok(!readContract(s.state, KIND.GOAL_STATUS).events.some((e) => e.kind === 'sources_changed'))
+})
+
+test('[coverage-build/scripts/build.test.mjs:365 を O<n> への回答に置き換え] answer --id O<n>: 回答を決定の記録の行に足し、その行の全体を引く制約にする（引用の無い項目を作らない）', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(gapAgent(GAP))
+  assert.equal(first.stop.stop, 'needs_input', JSON.stringify(first.stop))
+  assert.deepEqual(first.stop.questions.map((q) => q.id), ['O1'])
+  const r = cli('answer', '--state', s.state, '--id', 'O1', '--text', '依存は足さない\nと決めた')
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const second = await s.drive(fakeAgent())
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  const g = readContract(s.state, KIND.GOAL)
+  const line = 'O1 への利用者の回答: 依存は足さない と決めた'
+  assert.ok(g.decisions.some((x) => x.text === line), `決定の記録に回答の行（改行は空白に）: ${JSON.stringify(g.decisions)}`)
+  const a = g.constraints.find((c) => c.id === 'A1')
+  assert.ok(a, `回答から制約 A1 を作る: ${JSON.stringify(g.constraints)}`)
+  assert.ok(a.cites.length && a.cites.every((c) => c.source === 'decisions'))
+  assert.deepEqual(C.checkCited(g.constraints, C.citeSources({ request: REQUEST, decisions: `${DEFAULT_FILES['decisions.md'].trim()}\n- ${line}` })), [], '制約の引用は回答の行を逐語で引く')
+})
+
+test('[coverage-build/scripts/build.test.mjs:468 を O<n> への回答に置き換え] answer --id O<n>: 回答から作る制約の id は、既にある目標・基準・制約の id と重ならない', async (t) => {
+  const s = setup(t)
+  const c = put(s.dir, 'c-a1.md', '- D1: 依存を足さない 〔decisions: 依存を足さない〕\n- A1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'constraints', '--file', c).code, 0)
+  const first = await s.drive(gapAgent(GAP))
+  assert.equal(first.stop.stop, 'needs_input', JSON.stringify(first.stop))
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--text', 'check を直す').code, 0)
+  const second = await s.drive(fakeAgent())
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.deepEqual(readContract(s.state, KIND.GOAL).constraints.map((x) => x.id), ['D1', 'A1', 'A2'])
+})
+
+test('answer --id O<n>: 今の unmet に無い id と、--text の無い回答を拒む', async (t) => {
+  const s = setup(t)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--text', 'まだ問いが無い').code, 2, '照合の前は O<n> が無い')
+  const first = await s.drive(gapAgent(GAP))
+  assert.equal(first.stop.stop, 'needs_input')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O2', '--text', '無い問い').code, 2)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O1').code, 2, '--text が要る')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--file', put(s.dir, 'o1.md', '回答')).code, 2, '--file では受けない')
+})
+
+// ---------------- 引用元の変化（next の 2・3） ----------------
+
+test('next: 受け付けた入力ファイルが読めなければ blocked（cause: input）', (t) => {
+  const s = setup(t)
+  rmSync(s.p('request.md'))
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.stop, 'blocked')
+  assert.equal(n.cause, 'input')
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).stopped.stop, 'blocked')
+})
+
+test('next: 引用元が変わり照合を通れば、goal.json を消し、出来事 sources_changed を足して照合の呼び出しを開き直す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  writeFileSync(s.p('criteria.md'), '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 依存を足さない 〔decisions: 依存を足さない〕\n')
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.step, 'goal', JSON.stringify(n))
+  assert.equal(readContract(s.state, KIND.GOAL), null, '変化を見つけたら goal.json を消す')
+  assert.ok(readContract(s.state, KIND.GOAL_STATUS).events.some((e) => e.kind === 'sources_changed'))
+  const again = await s.drive(fakeAgent())
+  assert.equal(again.stop.stop, 'complete', JSON.stringify(again.stop))
+  assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.map((c) => c.id), ['AC1', 'AC2'], '本文と項目を差し替える')
+})
+
+test('next: 引用元が変わり照合を通らなければ、本文を変えずに goal.json を消して blocked（cause: input・problems）。元に戻せば前の照合で complete', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const version = readContract(s.state, KIND.GOAL).version
+  writeFileSync(s.p('request.md'), '依頼文を書き換えて、目標の引用が逐語で無くなる')
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'input')
+  assert.match(JSON.stringify(n.problems), /G1: 引用が request に逐語で無い/)
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  writeFileSync(s.p('request.md'), REQUEST)
+  const back = cli('next', '--state', s.state)
+  assert.equal(back.stop, 'complete', `本文と照合の結果は残っている: ${JSON.stringify(back)}`)
+  assert.equal(readContract(s.state, KIND.GOAL).version, version)
+})

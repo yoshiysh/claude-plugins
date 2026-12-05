@@ -220,7 +220,7 @@ design の `units.json`、audit の `phase.json`、probe の問いと答え、re
 | `goal`・`criteria`・`constraints`・`decisions` | `[{ id: /^[A-Z][A-Z0-9]*\d$/, text: 空でない文字列, cites: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（今の `parseCited` の項の形） |
 | `sources` | `{ request: 空でない文字列, decisions: 空でない文字列 \| null, spec: 空でない文字列 \| null }`（引用元ごとの内容の sha256。版の指紋） |
 | `version` | 空でない文字列（項と `sources` から作る指紋） |
-| `unmet` | `[{ text, why }]`（受け止められていない成果） |
+| `unmet` | `[{ id: /^O\d+$/, outcome: 空でない文字列, quotes: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（受け止められていない成果。`id` は利用者が回答で指す番号、`outcome` と `quotes` は照らす役が挙げた成果とその根拠の引用） |
 
 `unmet` が 0 件であることを init で照らすのは audit で、ledger は形だけを照らす（ledger が goal の意味を持たないため）。
 
