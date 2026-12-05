@@ -47,7 +47,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | `texts` | `{ goal, request, decisions, spec, criteria, constraints }`。今効いている本文（`goal`・`request`・`decisions`・`spec` は前後の空白を除く。`decisions`・`spec` は無ければ null。`criteria`・`constraints` は項目から作った本文） |
 | `items` | `{ goal, criteria, constraints }`。`readGoalFiles` が返した項目 `{ id, text, cites }` |
 | `inputs` | `{ goal, request, decisions, spec, criteria, constraints }` の各値が `{ path, sha } \| null`。受け付けた時のファイルの path と生のバイトの sha256。`next` が変化を照らすのはこれだけ |
-| `match` | `{ done: bool, unmet: [{ id, outcome, quotes }] }`。照合役の提出を受理したら `done` が真 |
+| `match` | `{ done: bool, unmet: [{ id, outcome, quotes }], answered: ['O<n>'] }`。照合役の提出を受理したら `done` が真。`answered` は答えた `O<n>` の id（下の「回答」） |
 | `task` | `{ claimed: bool, done: bool }`。今の呼び出しの照合の担当 |
 | `attempts` | 照合役の提出が照合に落ちた回数（整数） |
 | `answers` | `[{ id: 'N<n>', target, path \| null }]`。受け付けた回答（判断ログの `id:` のポインタが解ける先） |
@@ -81,7 +81,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 **呼び方。** `main(argv)` は同期で `{ code, output }` を返し、標準出力に書かない（テストは同じ process で呼ぶ）。直接起動されたときと stateDir の入口（`writeLauncher` が書く `runMain` の呼び出し）からは、`runMain` が `output` を 1 行の JSON で書き、`code` を終了状態にする。`next` が止まったときの終了状態は 0（止まるのは正しい結果で、拒否でない）。`init` の読めない入力は台帳を作らない拒否なので 2。受けない引数と値の無い旗は 2 で拒む。
 
-**`--roles`。** `roles.json` の役ごとの値に、`--roles` のファイルの同じ役の値を浅く重ねる（`{ ...既定[役], ...上書き[役] }`）。`roles.json` に無い役の名前と、重ねた後の `model`・`effort` が空の役は 2 で拒む。
+**`--roles`。** `roles.json` の役ごとの値に、`--roles` のファイルの同じ役の値を浅く重ねる（`{ ...既定[役], ...上書き[役] }`）。`roles.json` に無い役の名前と、重ねた後の `model`・`effort` が空の役は 2 で拒む。ファイルが JSON として読めないとき、ファイル全体が object でない（null・配列・文字列など）とき、役の値が object でない（文字列・null など。既定の値を残したまま黙って受けない）ときも 2 で拒む。
 
 **判断ログ。** 受け付けた `answer` だけを `log({ kind: 'answer', decision: 'answer <id>', pointers: ['id:N<n>'] })` で 1 行書く（台帳を保存した後。ポインタが解けるため）。照合役の提出は台帳にあるので写さない。
 
@@ -93,8 +93,9 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 |---|---|---|
 | 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
 | 2 | `inputs` の path のどれかが読めない | `blocked`・`cause: 'input'` |
-| 3 | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
+| 3 | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
 | 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
+| 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
 | 5 | `match.done` で `unmet` が 0 件 | `goal.json` を書いて `complete` |
 | 6 | `match.done` で `unmet` がある | `goal.json`（`unmet` つき）を書いて `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` |
 | 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` |
@@ -109,8 +110,8 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 - **開く。** `pending` を `{ call_id: 'C<n>', step: 'goal', wave_id: 1, workers: [行], launched: [{ id: 1, step: 'goal', workers: [行] }], next: null, claims: 0, submits: 0, accepted: 0, hints: [], args, events_at }` にする（`args` は下の args で、`next` の 1 が同じ値を返す。`events_at` は開いた時の出来事の数で、`ingest` がこの呼び出しの `rejected_output` を `rejected` に返す）。行は `{ id: 'W1', role: 'goal_checker', model, effort, stage: 'goal' }`（model と effort は台帳の `roles` から写す）。`writeLauncher(goal-cli.mjs の絶対 path, 'goal-cli.mjs')` で役の入口を書き直す。`args` は `{ state, callId, wave: { id: 1, rows: [行] }, cli: 入口の path }`（`<wave-loop>` が照らすのは `state`・`callId`・`wave` だけで、`cli` は `promptFor` が claim の命令に使う）。
 - **claim**（`Ledger.claim` の `take`）: `task.done` か `match.done` なら `{ done: true }`。それ以外は `task.claimed` を真にし、`P.claims` を 1 増やし、担当（`result_path` は `Ledger.resultPath(call, 'W1', 'goal')`、`submit_cmd` は `submitCmd(state, call, 行, 入口の path)`、`query_cmd` は `submit_cmd` と同じ形で `submit` を `query` に替えたもの、つまり `[process.execPath, 入口の path, 'query', '--state', state, '--call', call, '--worker', 'W1']` の各要素を `sq` で囲んで空白でつないだ文）を返す。次の波は作らない。`submit_cmd` は ledger の `submitCmd` のままで `--task` を持たず、役が末尾に `--task <task の id>` を足して流す（手順の文に書く）。役の prompt の claim の命令は 1 行の `node <sq(cli)> claim --state <sq(state)> --call <sq(callId)> --worker <sq(行の id)> --wave <sq(波の id)> --model <sq> --effort <sq> --stage <sq>` で、値は args と行から埋める。
 - **query**（`inputs`）: `{ goal: texts.goal, items, criteria, constraints, request, decisions, spec?, item_ids }`。`items`・`criteria`・`constraints` は `{ id, text }`、`item_ids` は目標・基準・制約の全ての id、`spec` は在るときだけ。今の build の照合役の入力（`build-cli.mjs` の `inputsOf` の `goal`）から、照合に使わない `mode`・`repo`・`writing`・`hints` を除いたもの。
-- **submit**（`accept`）: 最初に `P.submits` を 1 増やす（結果が無い・照合に落ちる提出も提出に数える）。結果の形を `OUTCOMES_SCHEMA` で、中身を `checkGoalMap(result, item_ids, citeSources(texts))` で照らす。問題があれば `attempts` を 1 増やし、出来事 `rejected_output` を足し、`attempts` が上限に達したら `task.done` を真にして `{ ok: false, problems, dropped: true }`、達しなければ `{ ok: false, problems, dropped: false }`（同じ体が直して出し直す）。通れば `match = { done: true, unmet: goalGaps(result) に O1 から id を振ったもの }`、`task.done` を真にし、`P.accepted` を 1 増やして `{ ok: true }`。結果が無いか JSON でなければ `['結果のファイルが無いか JSON でない']` を問題として同じ扱い。
-- **ingest** の hook: `progressOf` は `'submits'`。ledger は `P.claims`・`P.submits`・`P.accepted` を自分では増やさず（`noProgress`・`recordCall` は読むだけ）、上の `take` と `accept` が増やすので、提出が 1 つでもある呼び出しは環境の失敗に数えず `fail_streak` を 0 に戻し、提出が無い呼び出しだけが `fail_streak` を増やす。照合に落ちて呼び出しを開き直す流れは、`fail_streak` でなく `attempts` で止まる（`attempts:goal` の needs_input）。`promote` は何もしない（次の波を記録しないので呼ばれない。必須の hook なので関数は渡す）。`closeWave` は `task.claimed` を偽に戻す（担当を次の呼び出しに残す）。`derive` は渡さない。
+- **submit**（`accept`）: 最初に、取っていない（`task.claimed` が偽）か出し終えた（`task.done` が真）担当の提出を終了状態 2 で拒む。拒んだ提出は `P.submits` に数えず、台帳を変えない。それ以外は `P.submits` を 1 増やしてから照らす（結果が無い・照合に落ちる提出も提出に数える）。結果の形を `OUTCOMES_SCHEMA` で、中身を `checkGoalMap(result, item_ids, citeSources(texts))` で照らす。問題があれば `attempts` を 1 増やし、出来事 `rejected_output` を足し、`attempts` が上限に達したら `task.done` を真にして `{ ok: false, problems, dropped: true }`、達しなければ `{ ok: false, problems, dropped: false }`（同じ体が直して出し直す）。通れば `match = { done: true, unmet: goalGaps(result) に O1 から id を振ったもの }`、`task.done` を真にし、`P.accepted` を 1 増やして `{ ok: true }`。結果が無いか JSON でなければ `['結果のファイルが無いか JSON でない']` を問題として同じ扱い。
+- **ingest** の hook: `progressOf` は `'submits'`。ledger は `P.claims`・`P.submits`・`P.accepted` を自分では増やさず（`noProgress`・`recordCall` は読むだけ）、上の `take` と `accept` が増やすので、受け付けた提出（照合に落ちたものを含み、冒頭で拒んだものを除く）が 1 つでもある呼び出しは環境の失敗に数えず `fail_streak` を 0 に戻し、提出が無い呼び出しだけが `fail_streak` を増やす。照合に落ちて呼び出しを開き直す流れは、`fail_streak` でなく `attempts` で止まる（`attempts:goal` の needs_input）。`promote` は何もしない（次の波を記録しないので呼ばれない。必須の hook なので関数は渡す）。`closeWave` は `task.claimed` を偽に戻す（担当を次の呼び出しに残す）。`derive` は渡さない。
 
 **役の手引き。** `goal-run.js` の `GUIDES.goal_checker` に今の build の `BUILD_GUIDES.goal_checker` の文（照合しないことの範囲を含む）と `CITE_RULE` を置き、claim → query → 結果を書く → submit → claim の手順の文を足す。手引きにも args にも依頼文・項目の本文を載せず、役が query で引く。
 
@@ -120,10 +121,14 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 `answer` は lock の中で照らし、通らなければ台帳を変えずに拒む。受け付けたら `answers` に足し、`goal.json` を消して保存し、判断ログに 1 行書く。
 
+照らす本文は、台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文（`next` の 3 と同じ読み直し）に回答を当てたもの。引用元の変化で `blocked` になった後も、新しい引用元の文言を引く直しを受けられる。通ったら、読み直した入力の sha も台帳に入れ、出来事 `sources_changed` を足す（回答が `inputs` を決める欄は除く）。
+
+`O<n>` への回答は照合の結果（`unmet`）を捨てず、答えた id を `answered` に足す。並んだ問いに続けて答えられ、同じ id への二度目の回答だけを拒む。照合のやり直しは次の `next` が呼び出しを開くときに 1 回だけ行う（成果 1 件ごとに照合役を起動し直さない）。`O<n>` への回答は残りの問いを `questions` に残し、問いが無くなったら `stopped` を null にする。ほかの回答は `questions` を空にし `stopped` を null にする。
+
 | id | 受け付けの照合 | 当てる中身 |
 |---|---|---|
 | `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file` か `--text`（どちらか 1 つ）。差し替えた本文で `readGoalFiles` と `framePathProblems` を照らす | 本文と項目を差し替え、`--file` なら `inputs[id] = { path, sha }`、`--text` なら null。`match`・`task`・`attempts` を戻す |
-| `O<n>`（今の `unmet` にある id だけ） | `--text` が要る | 決定の記録に `- O<n> への利用者の回答: <text>`（改行は空白に）を足し、その行の全体を引く制約（本文も引用も `O<n> への利用者の回答: <text>`）を、目標・基準・制約の id に無い最小の `A<n>` で足す（今の build の `freeAnswerId`）。足した本文を `readGoalFiles` で照らし、通らなければ（回答の文が `〔`・`〕` を含んで引用の形を崩すなど）台帳を変えずに拒む。`inputs.decisions`・`inputs.constraints` を null。`match`・`task` を戻す |
+| `O<n>`（今の `unmet` にあり、まだ答えていない id だけ） | `--text` が要る | 決定の記録に `- O<n> への利用者の回答: <text>`（改行は空白に）を足し、その行の全体を引く制約（本文も引用も `O<n> への利用者の回答: <text>`）を、目標・基準・制約の id に無い最小の `A<n>` で足す（今の build の `freeAnswerId`）。足した本文を `readGoalFiles` で照らし、通らなければ（回答の文が `〔`・`〕` を含んで引用の形を崩すなど）台帳を変えずに拒む。`inputs.decisions`・`inputs.constraints` を null。`answered` に id を足す（`match` は戻さない） |
 | `attempts:goal` | `--text` が要る | `attempts` を 0、`task` を戻す |
 
 `request` は回答で変えない（依頼文は利用者の言葉で、変わったら `next` の変化の照合が受ける）。
@@ -146,7 +151,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 受け止められていない成果が 0 件であることは audit の init が照らし（api.md）、goal は形だけを守る。0 件でない契約も書くのは、読む側の 0 件の照合を、契約が無いことでなく中身で照らすため。
 
-**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`answer` が台帳を保存するたびに書く。共通の欄だけで足りる: `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。受け止められていない成果の中身は `goal.json` の `unmet` が持つので、status に固有の欄を足さない。
+**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄だけで足りる: `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。受け止められていない成果の中身は `goal.json` の `unmet` が持つので、status に固有の欄を足さない。
 
 ## 照合の正本と写し
 
@@ -172,7 +177,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | `build-step.js:499` `BUILD_GUIDES.goal_checker` | `goal-run.js` の `GUIDES.goal_checker` | — |
 | `coverage-build/scripts/build-core.mjs:287-293` `submitGoal` | `goal-cli.mjs` の submit の `accept` | 試行と `unmet` の id を足す |
 | `coverage-audit/scripts/ledger-cli.mjs:182` `framePathProblems` | `goal-core.mjs` | — |
-| `build-cli.mjs:378` `cmdInit` の目標の部分・`ledger-cli.mjs:207` `frameText` | `goal-cli.mjs` の `init` | `--mode`・`--check`・`--input` を持たない。参照は `--context`。`--repo` は省けば cwd |
+| `build-cli.mjs:378` `cmdInit` の目標の部分・`ledger-cli.mjs:219` `frameText` | `goal-cli.mjs` の `init` | `--mode`・`--check`・`--input` を持たない。参照は `--context`。`--repo` は省けば cwd |
 | `build-cli.mjs:1060` `cmdAnswer` の `goal`・`criteria`・`constraints`・`decisions`・`spec` と回答から制約を作る部分（`freeAnswerId`） | `goal-cli.mjs` の `answer` | 回答から制約を作るのは `O<n>` への回答だけ |
 | `build-cli.mjs:914` `inputsOf` の照合役の入力 | `goal-cli.mjs` の query の `inputs` | `mode`・`repo`・`writing`・`hints` を除く |
 | `coverage-build/roles.json` の `goal_checker` | `scripts/roles.json` | — |
@@ -202,7 +207,7 @@ S2 の範囲で ledger を 1 点だけ変える。
 | 不変条件 | `tests/loom-inv.test.mjs`（既存の常設のテスト） | goal の scripts の全ての file に INV-1〜INV-3 を当てて違反 0 件 |
 | 写し | `tests/loom-copies.test.mjs`（既存） | `goal-run.js` の `<wave-loop>` と `<ledger-checks>` が正本と同じ文 |
 
-goal のテストは台帳の中を開かず、CLI の出力と `readContract` だけで振る舞いを照らす（INV-2: `stateDir` の値を `node:fs` に渡さない。`stateDir` の `mkdirSync` は道具の中だけで行い、テストの file は `stateDir` を CLI の引数と読み出しの口にだけ渡す）。
+goal のテストは台帳の中を開かず、CLI の出力と読み出しの口（`readContract`・`readLog`）だけで振る舞いを照らす（INV-2: `stateDir` の値を `node:fs` に渡さない。`stateDir` の `mkdirSync` は道具の中だけで行い、テストの file は `stateDir` を、CLI の引数、読み出しの口（`readContract`・`readLog`）、`stateDir` の中に入力を置く道具の関数（`putInState`・`linkIntoState`）にだけ渡す）。
 
 ## 同じ入力で同じ結果になることの照らし方
 

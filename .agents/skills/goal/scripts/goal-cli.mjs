@@ -61,6 +61,19 @@ const persist = (H, L) => { H.save(L); writeStatus(H, L) }
 
 // 台帳の本文から、readGoalFiles に渡す本文を作る（criteria・constraints は項目から戻す）。
 const checkTexts = (L) => ({ goal: L.texts.goal, request: L.texts.request, decisions: L.texts.decisions, spec: L.texts.spec, criteria: L.texts.criteria, constraints: L.texts.constraints })
+// 今の引用元: 台帳の本文を出発点に、受け付けた入力ファイル（inputs が null でないもの）のうち sha が変わったものだけを読み直した本文で上書きする。
+// 読めないファイルは読み直さない（next の 2 が受ける）。changed は [欄, 今の sha] の配列で、照らして通ったら呼ぶ側が inputs の sha を更新する。
+function currentTexts(L) {
+  const t = checkTexts(L)
+  const changed = INPUT_KEYS.filter((k) => L.inputs[k] && existsSync(L.inputs[k].path)).map((k) => [k, fileSha(L.inputs[k].path)]).filter(([k, h]) => h !== L.inputs[k].sha)
+  for (const [k] of changed) t[k] = textOf(k, read(L.inputs[k].path))
+  return { t, changed }
+}
+// 照らして通った本文の、読み直した入力の sha を台帳に入れる（except は回答が自分で inputs を決める欄）。
+function takeChanged(L, changed, except = []) {
+  for (const [k, h] of changed) if (!except.includes(k)) L.inputs[k].sha = h
+  if (changed.length) addEvent(L, { stage: STEP, kind: 'sources_changed', text: `引用元のファイルが変わった: ${changed.map(([k]) => k).join('・')}（目標の照合からやり直す）` })
+}
 // 本文を照らす。通れば項目、通らなければ problems つきで拒む。
 function checkFrame(t, L, message) {
   const g = C.readGoalFiles(t)
@@ -69,13 +82,17 @@ function checkFrame(t, L, message) {
   return g
 }
 // 照らし済みの本文と項目を台帳に入れ、照合をやり直す状態にする。
-function applyFrame(L, t, g) {
+function setFrame(L, t, g) {
   L.texts = { goal: t.goal, request: t.request, decisions: t.decisions, spec: t.spec, criteria: itemsText(g.criteria), constraints: itemsText(g.constraints) }
   L.items = { goal: g.goal, criteria: g.criteria, constraints: g.constraints }
+}
+function applyFrame(L, t, g) {
+  setFrame(L, t, g)
   resetMatch(L)
 }
+// answered は答えた O<n> の id（照合のやり直しは次の next が呼び出しを開くときまで遅らせる）。
 function resetMatch(L) {
-  L.match = { done: false, unmet: [] }
+  L.match = { done: false, unmet: [], answered: [] }
   L.task = { claimed: false, done: false }
   L.attempts = 0
 }
@@ -88,10 +105,14 @@ function rejectInside(stateArg, files) {
 function rolesOf(o) {
   const base = JSON.parse(read(path.join(HERE, 'roles.json')))
   if (o.roles === undefined) return base
-  const over = JSON.parse(read(o.roles))
+  let over
+  try { over = JSON.parse(read(o.roles)) } catch (e) { throw fail(`--roles のファイルを JSON として読めない: ${o.roles}（${e.message}）`) }
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObj(over)) throw fail('--roles のファイルは役の名前から { model, effort } への object')
   const out = { ...base }
   for (const [k, v] of Object.entries(over)) {
     if (!Object.hasOwn(base, k)) throw fail(`--roles に知らない役: ${k}（役は ${Object.keys(base).join('・')}）`)
+    if (!isObj(v)) throw fail(`--roles の役 ${k} の値が object でない`)
     out[k] = { ...base[k], ...v }
   }
   for (const [k, v] of Object.entries(out)) if (typeof v.model !== 'string' || !v.model || typeof v.effort !== 'string' || !v.effort) throw fail(`役 ${k} の model か effort が空`)
@@ -146,25 +167,24 @@ function cmdNext(o) {
     const missing = live.map((k) => L.inputs[k].path).filter((f) => !existsSync(f))
     if (missing.length) return stop(H, L, 'blocked', ['受け付けた入力ファイルが読めない（置き直して next を流す）'], { cause: 'input', extra: { missing } })
     // 3. 引用元の変化。照合を通れば差し替えてやり直し、通らなければ台帳の本文を変えずに止まる。
-    const changed = live.map((k) => [k, fileSha(L.inputs[k].path)]).filter(([k, h]) => h !== L.inputs[k].sha)
+    const { t, changed } = currentTexts(L)
     if (changed.length) {
-      const t = checkTexts(L)
-      for (const [k] of changed) t[k] = textOf(k, read(L.inputs[k].path))
       let g
       try { g = checkFrame(t, L, '') } catch (e) {
         H.removeContract(GOAL_FILE)
         return stop(H, L, 'blocked', [`引用元のファイルが変わり、引用か path の照合を通らない: ${changed.map(([k]) => L.inputs[k].path).join(', ')}（直すか元に戻して next を流す）`], { cause: 'input', extra: { problems: e.extra.problems } })
       }
       applyFrame(L, t, g)
-      for (const [k, h] of changed) L.inputs[k].sha = h
+      takeChanged(L, changed)
       H.removeContract(GOAL_FILE)
-      addEvent(L, { stage: STEP, kind: 'sources_changed', text: `引用元のファイルが変わった: ${changed.map(([k]) => k).join('・')}（目標の照合からやり直す）` })
     }
     // 4. 提出の無い呼び出しが続いた（環境の失敗）。止めるときに数を戻す。
     if (L.fail_streak >= 2) {
       L.fail_streak = 0
       return stop(H, L, 'blocked', ['照合役の提出が無い呼び出しが 2 回続いた（環境の失敗。原因を直して next を流す）'], { cause: 'failure' })
     }
+    // O<n> に答えた後は、照合をやり直す（答えた全ての回答を 1 回の照合で受ける）。
+    if (L.match.done && (L.match.answered || []).length) resetMatch(L)
     // 5・6. 照合済み。契約を書く。
     if (L.match.done) {
       const contract = contractOf(L)
@@ -278,22 +298,29 @@ function answerFrame(L, id, o) {
     rejectInside(need(o, 'state'), [file])
   }
   const raw = file ? read(file) : o.text
-  const t = { ...checkTexts(L), [id]: textOf(id, raw) }
+  const { t, changed } = currentTexts(L)
+  t[id] = textOf(id, raw)
   const g = checkFrame(t, L, `直した ${id} が引用か path の照合を通らない（台帳は変えていない）`)
   applyFrame(L, t, g)
+  takeChanged(L, changed, [id])
   L.inputs[id] = file ? { path: file, sha: fileSha(file) } : null
   return file
 }
 // 受け止められていない成果（O<n>）への回答: 決定の記録に行を足し、その行の全体を引く制約を足す。
+// 照合の結果（match.unmet）は捨てず、答えた id を記録する。並んだ問いに続けて答えられ、照合のやり直しは次の next が呼び出しを開くときに 1 回行う。
 function answerOutcome(L, id, o) {
   if (!L.match.done || !L.match.unmet.some((u) => u.id === id)) throw fail(`今の受け止められていない成果に無い id: ${id}`)
+  const answered = L.match.answered || []
+  if (answered.includes(id)) throw fail(`${id} には既に答えた（直すなら answer --id decisions か constraints で本文を直す）`)
   if (o.file !== undefined) throw fail(`${id} への回答は --text で渡す`)
   const said = `${id} への利用者の回答: ${need(o, 'text').replace(/\s*\n\s*/g, ' ').trim()}`
-  const t = checkTexts(L)
+  const { t, changed } = currentTexts(L)
   t.decisions = `${t.decisions != null ? `${t.decisions}\n` : ''}- ${said}`
   t.constraints = itemsText([...L.items.constraints, { id: freeAnswerId(allIds(L.items)), text: said, cites: [{ source: 'decisions', quote: said }] }])
   const g = checkFrame(t, L, `${id} への回答から作る制約が照合を通らない（台帳は変えていない）`)
-  applyFrame(L, t, g)
+  setFrame(L, t, g)
+  takeChanged(L, changed, ['decisions', 'constraints'])
+  L.match = { ...L.match, answered: [...answered, id] }
   L.inputs.decisions = null
   L.inputs.constraints = null
   return null
@@ -320,8 +347,9 @@ function cmdAnswer(o) {
     const file = answerOf(id)(L, id, o)
     const n = `N${L.answers.length + 1}`
     L.answers.push({ id: n, target: id, path: file })
-    L.stopped = null
-    L.questions = []
+    // O<n> への回答は、残りの問いを消さない（続けて答えられる）。
+    L.questions = /^O\d+$/.test(id) ? L.questions.filter((q) => q.id !== id) : []
+    if (!L.questions.length) L.stopped = null
     H.removeContract(GOAL_FILE)
     persist(H, L)
     H.log({ kind: 'answer', decision: `answer ${id}`, pointers: [`id:${n}`] })

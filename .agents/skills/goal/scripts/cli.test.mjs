@@ -13,7 +13,6 @@ import { DEFAULT_FILES, REQUEST, cli, fakeAgent, linkIntoState, newState, put, p
 
 const sha = (s) => createHash('sha256').update(s).digest('hex')
 const gapAgent = (outcomes) => fakeAgent(() => ({ outcomes }))
-const ALL_RECEIVED = (q) => ({ outcomes: [{ outcome: '依頼の全体', quotes: [{ source: 'request', quote: q.request }], items: q.item_ids }] })
 const GAP = [
   { outcome: '値を計算する関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G1'] },
   { outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] },
@@ -557,4 +556,78 @@ test('next: 引用元が変わり照合を通らなければ、本文を変え�
   const back = cli('next', '--state', s.state)
   assert.equal(back.stop, 'complete', `本文と照合の結果は残っている: ${JSON.stringify(back)}`)
   assert.equal(readContract(s.state, KIND.GOAL).version, version)
+})
+
+// ---------------- 複数の O<n> への回答・引用元の変化の後の回答 ----------------
+
+test('answer --id O<n>: 2 件の問い O1・O2 に続けて答えられ、同じ id への 2 回目の回答は拒む。次の next は照合を 1 回やり直し、2 つの回答から作った制約が契約に入る', async (t) => {
+  const s = setup(t)
+  const two = [...GAP, { outcome: '入力が 1 なら 2', quotes: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }], items: [] }]
+  const first = await s.drive(gapAgent(two))
+  assert.equal(first.stop.stop, 'needs_input', JSON.stringify(first.stop))
+  assert.deepEqual(first.stop.questions.map((q) => q.id), ['O1', 'O2'])
+  const a1 = cli('answer', '--state', s.state, '--id', 'O1', '--text', '依存は足さないと決めた')
+  assert.equal(a1.code, 0, JSON.stringify(a1))
+  const a2 = cli('answer', '--state', s.state, '--id', 'O2', '--text', '入力が 1 なら 2 を返すと決めた')
+  assert.equal(a2.code, 0, `O1 に答えた後も O2 に答えられる: ${JSON.stringify(a2)}`)
+  const again = cli('answer', '--state', s.state, '--id', 'O1', '--text', 'もう一度答える')
+  assert.equal(again.code, 2, `同じ id への 2 回目の回答は拒む: ${JSON.stringify(again)}`)
+  const second = await s.drive(fakeAgent())
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.equal(second.steps.length, 1, '照合を 1 回やり直す')
+  const g = readContract(s.state, KIND.GOAL)
+  const l1 = 'O1 への利用者の回答: 依存は足さないと決めた'
+  const l2 = 'O2 への利用者の回答: 入力が 1 なら 2 を返すと決めた'
+  for (const line of [l1, l2]) assert.ok(g.decisions.some((x) => x.text === line), `決定の記録に回答の行: ${line}`)
+  const made = g.constraints.filter((c) => /^A\d+$/.test(c.id))
+  assert.equal(made.length, 2, `2 つの回答から制約を 2 つ作る: ${JSON.stringify(g.constraints)}`)
+  assert.deepEqual(made.map((c) => c.id), ['A1', 'A2'])
+  assert.ok(made.every((c) => c.cites.length && c.cites.every((x) => x.source === 'decisions')))
+  const decisions = `${DEFAULT_FILES['decisions.md'].trim()}\n- ${l1}\n- ${l2}`
+  assert.deepEqual(C.checkCited(made, C.citeSources({ request: REQUEST, decisions })), [], '制約の引用は回答の行を逐語で引く')
+})
+
+const NEW_REQUEST = '値を計算する関数を作り、使い方の例も書いてほしい'
+const NEW_GOAL = `- G1: 値を計算する関数と、使い方の例の文書 〔request: ${NEW_REQUEST}〕\n`
+for (const owned of [false, true]) {
+  test(`answer --id goal --text: 引用元の request が変わって next が blocked になった後、新しい依頼文を引く目標の回答が通り、次の next は complete に進む${owned ? '（目標の本文が --text で台帳の持ち物になった後）' : ''}`, async (t) => {
+    const s = setup(t)
+    if (owned) assert.equal(cli('answer', '--state', s.state, '--id', 'goal', '--text', DEFAULT_FILES['goal.md']).code, 0)
+    const first = await s.drive(fakeAgent())
+    assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+    writeFileSync(s.p('request.md'), NEW_REQUEST)
+    const n = cli('next', '--state', s.state)
+    assert.equal(n.stop, 'blocked', JSON.stringify(n))
+    assert.equal(n.cause, 'input')
+    const r = cli('answer', '--state', s.state, '--id', 'goal', '--text', NEW_GOAL)
+    assert.equal(r.code, 0, `新しい依頼文を引く目標の回答が通る: ${JSON.stringify(r)}`)
+    const second = await s.drive(fakeAgent())
+    assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+    const g = readContract(s.state, KIND.GOAL)
+    assert.equal(g.text, NEW_GOAL.trim())
+    assert.deepEqual(g.goal[0].cites, [{ source: 'request', quote: NEW_REQUEST }])
+    assert.equal(g.sources.request, sha(NEW_REQUEST))
+  })
+}
+
+// ---------------- --roles の崩れ ----------------
+
+test('init --roles: 役の値が object でない（文字列・null）か、ファイル全体が null・配列なら終了状態 2 で拒み、台帳を作らず roles も変えない', (t) => {
+  const s = setup(t, { init: false })
+  const dir = path.join(path.dirname(s.dir), 'roles')
+  const cases = [
+    ['役の値が文字列', { goal_checker: 'opus' }],
+    ['役の値が null', { goal_checker: null }],
+    ['ファイル全体が null', null],
+    ['ファイル全体が配列', [{ goal_checker: { model: 'opus', effort: 'high' } }]],
+  ]
+  cases.forEach(([what, value], i) => {
+    const f = put(dir, `roles-${i}.json`, JSON.stringify(value))
+    const r = cli(...s.initArgv, '--roles', f)
+    assert.equal(r.code, 2, `${what}: ${JSON.stringify(r)}`)
+    assert.equal(r.ok, false, what)
+  })
+  assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない（同じ stateDir の正しい init が通る）')
+  const row = cli('next', '--state', s.state).args.wave.rows[0]
+  assert.deepEqual([row.model, row.effort], ['sonnet', 'medium'], 'roles は roles.json の値のまま')
 })

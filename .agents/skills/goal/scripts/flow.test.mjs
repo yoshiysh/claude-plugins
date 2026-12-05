@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, MAX_ATTEMPTS, readContract } from '../../ledger/scripts/api.mjs'
-import { DEFAULT_FILES, REQUEST, cli, fakeAgent, runWorkflow, setup, sourceText, words } from './test-harness.mjs'
+import { DEFAULT_FILES, REQUEST, claimArgv, cli, fakeAgent, runWorkflow, setup, sourceText, words } from './test-harness.mjs'
 
 const GAP = [
   { outcome: '値を計算する関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G1'] },
@@ -38,9 +38,7 @@ test('claim の担当: id は goal、query_cmd は submit_cmd と同じ形で su
   const n = cli('next', '--state', s.state)
   const seen = []
   const agent = async (prompt, opts) => {
-    const line = String(prompt).split('\n').find((l) => l.includes('goal-cli.mjs') && / claim /.test(` ${l} `))
-    const w = words(line)
-    const c = cli(...w.slice(w.indexOf('claim')))
+    const c = cli(...claimArgv(prompt))
     seen.push(c)
     return { notes: [] }
   }
