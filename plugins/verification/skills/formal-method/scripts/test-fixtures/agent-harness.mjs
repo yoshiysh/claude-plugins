@@ -628,7 +628,8 @@ export function makeHarness(scenario, hooks = {}) {
     const closed = new Set();
     let batch = c;
     let via = 'claim';
-    for (let guard = 0; guard < 40; guard += 1) {
+    // 上限は 1 体が順に受け持つ担当の数より十分大きくする（分割 + 計画 PLAN_CHAIN_MAX 件の鎖が harness の上限で切れないため）
+    for (let guard = 0; guard < 200; guard += 1) {
       call.claims.push({ worker: w.id, done: false, via, task_ids: batch.tasks.map((x) => x.task_id) });
       const got = [];
       for (const raw of batch.tasks) {

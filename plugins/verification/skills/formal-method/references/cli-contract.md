@@ -104,7 +104,7 @@ Identity = { "pid": integer, "started_at": string, "nonce": string }
 ```
 
 - `started_at` は OS が報告する process の開始時刻の文字列で、[生死の判定](#生死の判定)の「開始時刻の読み方」で読む。比べるときも、読んだ値の前後の空白を除いてから比べる。
-- `action: "run_agents"`: 司令塔は `args_path` の JSON をそのまま args にして担当を起動し、Workflow の完了か `deadline_wall_ms` の早い方で `close` を 1 回呼ぶ。起動する script と args の正本は SKILL.md の [担当の起動](../SKILL.md#担当の起動) で、司令塔は起動に `workflow_script` の値を使わない。
+- `action: "run_agents"`: 司令塔は `args_path` の JSON をそのまま args にして担当を起動し、Workflow の完了か `deadline_wall_ms` の早い方で `close` を 1 回呼ぶ。起動する script と args の正本は SKILL.md の [担当の起動](../SKILL.md#担当の起動) で、司令塔は名前で起動し、名前が見つからず何も起動しなかったときに限り `workflow_script`（CLI が自分の実体の位置から導いた、同じ版の script の絶対パス）を scriptPath にして 1 回起動する。
 - `action: "working"`: 司令塔は `wait` を呼ぶ。
 - `action: "terminal"`: 司令塔は結果を提示する（[SKILL.md の結果の提示](../SKILL.md#結果の提示)）。保存できたかは結果の `records` が示す。
   - **terminal の `result`**: 結果を `result.json` に公開し、そのファイルのバイト列がその結果だと確かめたとき（公開と再読込の照合に成功した、又は公開に負けて既にある結果を読んで形を確かめた）は、本文の代わりに `ResultRef` を置く。結果の正本は `path` のファイルで、Status は同じ本文を持たない（PR-BPDESIGNEDSKILL-032）。理由: 結果は大きくなり（実測で数 MB）、`wait` の出力をそのまま読む司令塔の文脈に入る。
@@ -411,7 +411,7 @@ PublishOutcome = {
 
 CLI は、入力から決定的に決まる骨組み（モデルの分け方、対応表・計画・分割・inventory の決まった欄、漏れの候補、確認の結果の集計、返り値と作業記録の文脈の値）を、Rust の実行体 `formal-method-core`（crate は `plugins/verification/crates/formal-method-core/`）に求める。入出力の型・列挙・上限・固定の文の正本は [core.schema.json](core.schema.json)（JSON Schema 2020-12。`$defs` に型、`x-core` に列挙の役・上限・文）で、この文書は型を写さない。
 
-- **install**: `cargo install --locked --git https://github.com/yoshiysh/claude-plugins.git --tag formal-method-core-v0.1.0 formal-method-core`。tag の版は `x-core.version` である（tag の形は `x-core.tag_prefix` と版）。
+- **install**: `cargo install --locked --path '<plugin の写しの絶対パス>/crates/formal-method-core'`。crate はこのスキルと同じ plugin の写しにあり、CLI は crate の絶対パスを自分の実体の位置（`SKILL_DIR` の realpath）から `../../crates/formal-method-core` で組んで、shell の単一引用符で包む。CLI と同じ tree の crate を入れるので、タグの付け忘れで install できない・別の版が入る、は起きない（版を上げない crate の変更は版の検査で見つからない）。crate の `package.version` は `x-core.version` と等しい（crate の `tests/schema.rs` と `scripts/core-version.test.mjs` が照らす）。
 - **探し方**: 環境変数 `FORMAL_METHOD_CORE_BIN` があればその path、無ければ `PATH` の `formal-method-core`（`x-core.binary`）を使う。
 - **版の検査**: `start` は、保存先の能力の確認（[起動の手順](#起動の手順)の 2）より前に、実行体を `--version` で起動する（待つ上限は `x-core.version_timeout_ms`）。標準出力の 1 行が `formal-method-core <x-core.version>` でなければ（見つからない、版が違う、上限までに終わらない、0 でない終了コードか signal で終わった）、run の領域を作らず `run-daemon` を起動せず、受付の段の `停止` の結果を `action: "terminal"` で返す。停止の理由は `起動の失敗` で、`detail` は理由と上の install のコマンドを含む。
 - **呼び方**: `formal-method-core <subcommand>` は標準入力の JSON（`$defs/<Subcommand>Input`）を読み、標準出力に 1 行の JSON（`$defs/<Subcommand>Output`）を出して exit 0 で終わる。入力が JSON でない・型に合わない・サブコマンドが定める誤りなら、理由を標準エラーに 1 行出し、標準出力に何も出さず exit 2 で終わる。同じ入力からはバイト列として同じ出力が出る。CLI は呼び出しを `scripts/lib/core.mjs` の `callCore` だけで行い、`x-core.call_timeout_ms` を超える・0 でない終了コード・出力が JSON でないときは `CoreError` を投げる。`run-daemon` はそれを中断の理由 `内部の誤り` で扱い、担当の修正の巡に回さない（exit 2 は CLI が渡した入力の不備なので）。
@@ -527,7 +527,7 @@ Linux（CI の ubuntu）の値は未測定で、F が CI で実測してこの�
 | `SALVAGE_RETRY_MS` | 10000 | 司令塔の呼び直しの間隔 |
 | `SALVAGE_RETRY_MAX` | 30 | 司令塔の呼び直しの上限。`SALVAGE_RETRY_MAX` × `SALVAGE_RETRY_MS` > `CALL_MAX_MS`（勝者の salvage が 1 回の呼出しで終わる時間より長く待つ） |
 | `LIVENESS_UNKNOWN_MAX` | 30 | 生死を判定できない状態が続いたときの、司令塔の待ちの上限（回数） |
-| `AGENT_BATCH_DEADLINE_MS` | 1800000 | 担当の呼び出しの内部の期限（30 分）。依頼の時間の上限があれば、run の期限 − `REPORT_RESERVE_MS` との早い方。1 回の呼び出しにつき 1 つで、体の数によらない。1 つの段の担当は体の数によらず 1 回の呼び出しで起動し（1 つの呼び出しの体の数の上限は持たない）、Workflow の同時実行の上限を超える体を runtime が待たせた時間もこの期限に入る（[architecture.md「未検証と限界」](architecture.md#未検証と限界)の担当の同時実行）。理由: モデル作成役は対象の全体を読んでモデルと対応表を書くので、数分では足りない。一方で、返らない担当が run を止め続けないよう有限にする。30 分は、確認の段の呼び出しを数回回しても、人が待てる長さに収まる |
+| `AGENT_BATCH_DEADLINE_MS` | 1800000 | 担当の呼び出しの内部の期限（30 分）。依頼の時間の上限があれば、run の期限 − `REPORT_RESERVE_MS` との早い方。1 回の呼び出しにつき 1 つで、体の数によらない。1 つの段の担当は体の数によらず 1 回の呼び出しで起動し（1 つの呼び出しの体の数の上限は持たない。例外は計画の段で、計画の task が `PLAN_CHAIN_MAX` を超えると束ごとに呼び出しを順に開く）、Workflow の同時実行の上限を超える体を runtime が待たせた時間もこの期限に入る（[architecture.md「未検証と限界」](architecture.md#未検証と限界)の担当の同時実行）。理由: モデル作成役は対象の全体を読んでモデルと対応表を書くので、数分では足りない。一方で、返らない担当が run を止め続けないよう有限にする。30 分は、確認の段の呼び出しを数回回しても、人が待てる長さに収まる |
 | `TOOL_TIME_LIMIT_MAX_S` | 600 | 道具の 1 回の実行の時間の上限（`-T`）の上限。`TOOL_TIME_LIMIT_MAX_S` × 1000 < `AGENT_BATCH_DEADLINE_MS`。理由: 時間の上限の無い依頼でも、実行の段が有限の時間で終わる。10 分を超える検査は、範囲を分けるべき大きさとみなす（計画作成役がそう分ける）。超えた検査は `時間切れ`（道具自身の時間の上限）になる。使った値は、各検査の `tool_time_limit` と結果の `verified_scope.internal_time_limits` に必ず出す |
 | `REPORT_RESERVE_MS` | 60000 | 集約と保存のために残す時間の上限。実際に残す時間は min(`REPORT_RESERVE_MS`, 時間の上限 × 1000 / 4) ms。担当の呼び出しの期限 = run の期限 − 残す時間 |
 | `REVISE_ROUNDS_MAX` | 2 | 作成役の修正の巡の上限 |
@@ -535,6 +535,8 @@ Linux（CI の ubuntu）の値は未測定で、F が CI で実測してこの�
 | `MEMORY_SAMPLE_MS` | 100 | 性能の記録のための常駐メモリの標本の間隔 |
 | `WORKER_CALL_MAX_MS` | 60000 | 担当の `claim`・`query`・`submit` が `run-daemon` の応答を待つ上限（[依頼と応答](#依頼と応答)）。< `CALL_MAX_MS` − `CLEANUP_BUDGET_MS`。理由: 担当の Bash の既定の timeout（120000）の半分で、命令が殺される前に `no_response` を返す |
 | `UNIT_MAX_BYTES` | 120000 | 1 体に詰める unit の資料の和集合のバイト数の上限（確認役と抽出役の詰め合わせ `packByUnion` と、原因の分類役の束の上限の初め）。範囲を渡す対象のファイルは渡す行だけを数える。値と根拠は表の下の「`UNIT_MAX_BYTES` の根拠」 |
+| `MODEL_CHAIN_MAX` | 16 | モデル作成役の 1 体が直列に受け持つモデルの task の数の上限。超えると、モデルの順の連続した束（`ceil(n / MODEL_CHAIN_MAX)` 個、大きさの差は 1 以下）に分け、同じ呼び出しで束ごとに 1 体を起動する。(150000 + (`MODEL_CHAIN_MAX` − 1) × 56000) × 1.5 ≤ `AGENT_BATCH_DEADLINE_MS`。値と根拠は表の下の「鎖の上限の根拠」 |
+| `PLAN_CHAIN_MAX` | 40 | 分割と計画の 1 体が直列に受け持つ計画の task の数の上限。超えると、モデルの順の連続した束（各 `PLAN_CHAIN_MAX` 以下、大きさの差は 1 以下）に分け、束ごとに呼び出しを順に 1 つずつ開く（各 1 体。分割の担当は 1 つ目の呼び出しの先頭）。(80000 + `PLAN_CHAIN_MAX` × 20000) × 1.5 ≤ `AGENT_BATCH_DEADLINE_MS`。値と根拠は表の下の「鎖の上限の根拠」 |
 | `ABLATION_PER_PROPERTY_MAX` | 12 | 1 つの性質の検査あたりの、静的な確認の道具の実行の上限（否定だけ・前提と否定だけ・規則と否定だけの 3 つと、前提を 1 つずつ外す再検査の和）。超える性質は前提ごとの再検査をせず、全ての前提を判断を要する項目にする（[architecture.md「静的な確認」](architecture.md#静的な確認)）。理由: 前提の数に比例して道具の実行が増え、同じ同時実行の数と期限を他の検査と分け合うため |
 
 **`UNIT_MAX_BYTES` の根拠**（値と根拠の正本はこの節。`architecture.md`・`schemas.mjs` はここを指す）: 文脈 200k token の 1/4（50k token）を資料に当てる。1 token あたりのバイト数は、run ba04a7 の担当 15 体の記録（Workflow の `agent-*.jsonl`）で実測した。
@@ -545,7 +547,13 @@ Linux（CI の ubuntu）の値は未測定で、F が CI で実測してこの�
 - 余裕の限界: 2.48 は和の比で、間ごとの中央値（2.56）に近い値である。比が 10% 点の 1.77 の資料なら、120,000 バイトは約 68k token になり、70k + 68k + 60k = 198k で 200k に近づく。1 件で上限を超える unit は単独の束になり、上限で抑えないので（run ba04a7 の m-apply の unit は約 160KB）、比によっては 200k を超えうる（[architecture.md「未検証と限界」](architecture.md#未検証と限界)の詰め合わせ）。
 - 前の値 100000 は coverage-audit の値を同じ値で持っていたもので、formal-method の資料では測っていなかった。今は formal-method の値として持ち、coverage-audit の値との一致は検査しない。
 
-表の定数のうち `UNIT_MAX_BYTES` を除く値は、根拠を実測していない（`UNIT_MAX_BYTES` だけは上の根拠のとおり実測で決めた）。値を変えるときは、表の関係の検査を通す。
+**鎖の上限の根拠**（`MODEL_CHAIN_MAX`・`PLAN_CHAIN_MAX`。値と根拠の正本はこの節）: 1 体の直列の鎖が `AGENT_BATCH_DEADLINE_MS` の期限に収まる長さにする。1 件の時間は run 4ff3f9 の worklog の mtime で実測した。
+- 実測: モデル化は 1 件目が約 150 秒（立ち上がりを含む）、以後約 56 秒/件（30 分の期限で 80 件中 32 件を受理し、残りが `担当の失敗` になった）。計画は分割の担当が約 80 秒、以後約 20 秒/件（32 件で約 10.5 分）。
+- 値: `MODEL_CHAIN_MAX` = 16 は 150 + 15 × 56 = 990 秒（約 16.5 分）、`PLAN_CHAIN_MAX` = 40 は 80 + 40 × 20 = 880 秒（約 14.7 分）。見積もりの 1.5 倍（1,485,000 ms・1,320,000 ms）が期限 1,800,000 ms に収まる。残りの余裕は、モデルごとの量の偏りと出し直し（`REVISE_ROUNDS_MAX`）に充てる。
+- 値を 2 つ持つのは、1 件の時間が 2 つの段で約 2.8 倍違い、1 つの値で縛ると計画の段で起動が不要に増えるためである。上限以下の段は今どおり 1 体なので、小さい run で起動は増えない。
+- 依頼の時間の上限が短く、呼び出しの期限が `AGENT_BATCH_DEADLINE_MS` より短いと、鎖は期限に収まらないことがある。残り時間から鎖を縮めることはしない（依頼が選んだ予算の内の話として扱う。[architecture.md「未検証と限界」](architecture.md#未検証と限界)）。
+
+表の定数のうち `UNIT_MAX_BYTES`・`MODEL_CHAIN_MAX`・`PLAN_CHAIN_MAX` を除く値は、根拠を実測していない（この 3 つは上の根拠のとおり実測で決めた）。値を変えるときは、表の関係の検査を通す。
 
 **検査に使える期限**: 担当の呼び出しの期限も道具の実行の期限も、run の期限 − 残す時間とする（残す時間は `REPORT_RESERVE_MS` の行）。この時点で実行中の道具は止め、終わり方は `stopped_by: "時間"`・`time_limit_hit: "依頼元"`（判定は `時間切れ`）とする。理由: 依頼元の時間の上限までに結果を返すには（SP-010・015）、集約と保存の時間をその上限の中に含めるしかない。そのため、検査に使える依頼元の時間の上限は、run の期限 − 残す時間である。
 

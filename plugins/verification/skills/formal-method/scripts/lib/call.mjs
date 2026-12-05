@@ -58,6 +58,22 @@ export function packByUnion(ids, filesOf, cap = UNIT_MAX_BYTES) {
   return out.map((x) => x.ids);
 }
 
+// 鎖の束: 0..count−1 を並びの順の連続した区切りに分ける。束の数は ceil(count / max)、各束は max 以下で、大きさの差は 1 以下（先の束が大きい）
+export function chainBundles(count, max) {
+  if (!(count > 0)) return [];
+  const k = Math.ceil(count / max);
+  const base = Math.floor(count / k);
+  const rem = count % k;
+  const out = [];
+  let next = 0;
+  for (let b = 0; b < k; b += 1) {
+    const size = base + (b < rem ? 1 : 0);
+    out.push(Array.from({ length: size }, (_, i) => next + i));
+    next += size;
+  }
+  return out;
+}
+
 // CLI の 1 回の呼び出しの命令（標準入力の 1 つの JSON）。via は CLI の path（本物か入口）。
 export const cliCommand = (via, command, input) => `printf '%s' ${sq(JSON.stringify(input))} | ${sq(process.execPath)} ${sq(via)} ${command}`;
 const refusal = (reason, text) => ({ ok: false, code: 'E_CALL', reason: text, detail: { reason } });

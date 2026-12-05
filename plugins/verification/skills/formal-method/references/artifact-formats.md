@@ -820,7 +820,7 @@ MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成�
 
 `check_ids` は計画の後に CLI が埋め、`Model.mapping` になる。
 
-- **モデルごとの task**: CLI は実行体 `partition-models` で、inventory の性質を `source_ids` の要素を共有するものの連結成分に分け、形式化できる性質を含む成分ごとに 1 つのモデルを決める（形式化できる性質を含まない成分の性質は、`model_id` が最も小さいモデルに入れる。形式化できる性質が 1 つも無ければ全てを 1 つのモデルにする）。モデルごとに model-author の task を 1 つ出し、`context.model_id` にそのモデルの id、`context.property_ids` にその性質を渡す。それらの task は 1 体の担当が順に受け持つ。
+- **モデルごとの task**: CLI は実行体 `partition-models` で、inventory の性質を `source_ids` の要素を共有するものの連結成分に分け、形式化できる性質を含む成分ごとに 1 つのモデルを決める（形式化できる性質を含まない成分の性質は、`model_id` が最も小さいモデルに入れる。形式化できる性質が 1 つも無ければ全てを 1 つのモデルにする）。モデルごとに model-author の task を 1 つ出し、`context.model_id` にそのモデルの id、`context.property_ids` にその性質を渡す。それらの task は、モデルの順の連続した `MODEL_CHAIN_MAX` 件以下の束ごとに 1 体の担当が順に受け持つ（[CLI 契約の定数](cli-contract.md#定数)）。
   - 各 task はモデルを 1 つと `MappingFile` の下書きを 1 つ返し、モデルの `model_id` は `context.model_id` である（違えば `reference` の欠陥）。
   - `model_id` は前回の割り当てとの重なりで決め、残りは `m-<h>`（性質の id を改行でつないだバイト列の SHA-256 の先頭 12 桁。前回か既に割り当てた id と重なれば 64 桁）とする。この版は前回の割り当てを渡さないので、全て `m-<h>` になる。
   - モデルの性質の id（`ModelFile.properties[].id`）は `context.model_property_id_prefix`（`<model_id>.`）で始める。始まらなければ `reference` の欠陥（`mp-prefix`）。`model_id` は `.` を含まず task の間で重ならないので、task をまたいでもモデルの性質の id は一意になる。
@@ -828,7 +828,7 @@ MappingDraft = { schema: "formal-method.mapping-draft/1",   // モデル作成�
   - モデル作成役は骨組みの行ごとに `rows` を 1 つ書き、`model_element` と `reason`（と形式化できる性質の行の `relation`）だけを書く。`source`・`property_id`・`model_id` は書かない。
   - 目標・既知の要求・対象を出所にする行は `extra_rows` に書く。`source.kind` が `location` の行を `extra_rows` に書いてはならない。
   - CLI は骨組みと `rows` を `row_id` で結び、`extra_rows` を後ろにつないで `MappingFile` を組み立てる（`model_id` は `context.model_id`）。骨組みの行に `rows` の要素が無い、骨組みに無い `row_id` がある、`rows` の `row_id` が重なる、形式化できる性質の行に `relation` が無い、形式化できる性質の行の `relation` が `形式検証でない確認`、骨組みが関係を決めた行（形式化できない性質）に `relation` がある、`extra_rows` に `location` の行がある、`extra_rows` の `property_id` がそのモデルの性質に無い、のどれも `reference` の欠陥（修正の巡の対象）。
-- 理由: モデルの数と分け方は inventory の `source_ids` から決定的に決まる（`partition-models`）。task の前に数が決まるので、モデルごとに task を出せる。1 体に 1 つのモデルだけを書かせると、担当の責務が 1 つになる。起動は 1 体にまとめるので、起動の数は増えない。
+- 理由: モデルの数と分け方は inventory の `source_ids` から決定的に決まる（`partition-models`）。task の前に数が決まるので、モデルごとに task を出せる。1 体に 1 つのモデルだけを書かせると、担当の責務が 1 つになる。起動は `MODEL_CHAIN_MAX` 件ごとに 1 体にまとめるので、起動の数はモデルの数ほどには増えない。
 - 退けた案: model-author が 1 つの task で全てのモデルを作り分け方を決める（分け方が作るたびに揺れ、照合の欠陥と修正の巡が増える。#264）。
 
 ### partitions（分割作成役。候補が 2 つ以上のときだけ）
@@ -865,7 +865,7 @@ MutationsDraft = { schema: "formal-method.mutations-draft/1",
   unavailable: [<MutationsFile.unavailable の要素と同じ形>] }
 ```
 
-- **モデルごとの task**: 計画作成役の task はモデルごとに 1 つで（分割作成役の task の後に、モデルの順に同じ 1 体が受け持つ）、`context.model_id` がそのモデル、`context.property_ids` はそのモデルに属する形式化できる性質である。`context.target_ids` は、そのモデルで検査を出しうる `target_id` の一覧（モデルの性質の id、続けて採った分割のうちそのモデルの契約と合成の条件の id）である。形式化できる性質を 1 つも持たないモデルには task を出さない。
+- **モデルごとの task**: 計画作成役の task はモデルごとに 1 つで（分割作成役の task の後に、モデルの順に同じ 1 体が受け持つ。計画の task が `PLAN_CHAIN_MAX` を超えると、モデルの順の連続した束ごとに呼び出しを順に開き、各 1 体が受け持つ）、`context.model_id` がそのモデル、`context.property_ids` はそのモデルに属する形式化できる性質である。`context.target_ids` は、そのモデルで検査を出しうる `target_id` の一覧（モデルの性質の id、続けて採った分割のうちそのモデルの契約と合成の条件の id）である。形式化できる性質を 1 つも持たないモデルには task を出さない。
 - **計画作成役が書くもの**: 手法の選択（`selection`）、`target_id` ごとの時間の上限・前提・範囲（`targets`）、変異（`mutations`・`unavailable`）だけである。検査と sanity の列挙・id・`model_id`・`expected` と、その他の決まった欄は CLI が骨組みから決める（下の「[計画と変異の組み立て（CLI）](#計画と変異の組み立てcli)」）。
   - `targets` は、検査を出す `target_id` ごとにちょうど 1 つ書く。sanity の時間の上限は、そのモデルの性質の要素の値を使う。`context.target_ids` に無い `target_id` は `reference` の欠陥、同じ `target_id` の重なりは `other` の欠陥、検査を出す `target_id` の要素の欠けは `other` の欠陥（その検査を出せない）で、どれも修正の巡の対象。
   - 変異の id は、同じ run の他のモデルの計画作成役が受理された変異の id と重ならない。重なれば `reference` の欠陥（修正の巡の対象）。
@@ -1010,7 +1010,7 @@ TaskContext = {
 | `cause-analyst` | null | `unit_id`・`subject` | `cause-counterexample-<id>`・`cause-combination-<model_id>-<n>`（`n` はその組の `Combinations.cells` の中の 0 から数えた位置を 10 進で書いたもの）・`cause-question-<id>` |
 
 - `extractor` の task は対象 1 つにつき 1 つで、`target_id` はその対象である。1 体の worker が 2 つ以上の対象の task を持つとき（資料の和集合が `UNIT_MAX_BYTES` に収まる対象を詰めたとき）、`claim` は対象の並びの最初の task だけを返し、後の task は前の task が閉じた（受理か失敗）`submit` の `next` で 1 つずつ返る（[architecture.md「担当の起動」](architecture.md#担当の起動)）。
-- `model-author` の task はモデルごとに 1 つ、`plan-author` の task も（形式化できる性質を持つ）モデルごとに 1 つで、どちらも段ごとに 1 体の worker が順に受け持つ（後の task は前の task が閉じた `submit` の `next` で返る）。モデル化の段には `UNIT_MAX_BYTES` の詰め分けを当てない。計画の段では、分割作成役の task の後に続く。
+- `model-author` の task はモデルごとに 1 つ、`plan-author` の task も（形式化できる性質を持つ）モデルごとに 1 つで、どちらも 1 体の worker が順に受け持つ（後の task は前の task が閉じた `submit` の `next` で返る）。1 体の鎖は、モデル化の段は `MODEL_CHAIN_MAX` 件、計画の段は `PLAN_CHAIN_MAX` 件までで、超えるとモデルの順の連続した束に分ける（モデル化は同じ呼び出しで束ごとに 1 体、計画は束ごとに呼び出しを順に開く）。モデル化の段には `UNIT_MAX_BYTES` の詰め分けを当てない。計画の段では、分割作成役の task の後に続く（束に分けたときは 1 つ目の束の先頭）。
 - 返り値の `perspective` は、CLI が `context.perspective` の値を入れる（担当は書かない）。
 - 組合せの `unit_id` に状態と出来事の名前を入れないのは、名前が `Id` の文字（英数字・「-」「_」「.」）に合うとは限らないためである。`cells` の順は宣言順で決まる（[形式モデル](#形式モデルと対応sp-005006)の `Combinations`）ので、位置は同じモデルから決定的に決まる。組合せの名前は `context.subject`（`state`・`event`）が持つ。
 - `PartitionsFile.decisions` は、`context.candidates` の全ての id を 1 つずつ持つ。

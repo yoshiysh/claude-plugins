@@ -66,8 +66,17 @@ fn x_core_has_the_fixed_fields() {
     let x = &schema()["x-core"];
     assert_eq!(x["binary"], json!("formal-method-core"));
     assert!(x["version"].is_string());
-    assert!(x["repository"].is_string());
-    assert!(x["tag_prefix"].is_string());
+    // install は同じ plugin の写しにある crate を path で入れる（タグを公開しない）。版は crate の package.version と同じ
+    assert_eq!(x["version"], json!(env!("CARGO_PKG_VERSION")));
+    // タグの組み立てに使っていた値は使い手が無いので持たない
+    assert!(
+        x.get("repository").is_none(),
+        "x-core.repository を持たない"
+    );
+    assert!(
+        x.get("tag_prefix").is_none(),
+        "x-core.tag_prefix を持たない"
+    );
     assert_eq!(x["version_timeout_ms"], json!(5000));
     assert_eq!(x["call_timeout_ms"], json!(60000));
 }
@@ -229,9 +238,7 @@ fn src_does_not_copy_schema_values() {
     for t in x["texts"].as_object().expect("texts").values() {
         forbidden.push(t.as_str().expect("text").to_string());
     }
-    for key in ["binary", "repository", "tag_prefix"] {
-        forbidden.push(x[key].as_str().expect("x-core の文字列").to_string());
-    }
+    forbidden.push(x["binary"].as_str().expect("x-core の文字列").to_string());
     let mut files = Vec::new();
     rust_sources(&std::path::Path::new(MANIFEST_DIR).join("src"), &mut files);
     assert!(!files.is_empty(), "src に .rs がある");
