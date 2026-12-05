@@ -1,0 +1,524 @@
+// 置き場と、外へ書かないことの保証（references/api.md「置き場と、外へ書かないことの保証」）と、手がかりの台帳の操作
+// （withLock・init・load・save・writeSnap・readOwn/writeOwn/appendOwn・writeLauncher・resultPath・addHint/hints）。完了の条件 4 の「置き場」の拒否の全て。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { LedgerError, openLedger, readLog } from './api.mjs'
+import { copyLedger, frame, isLedgerError, makeState, runFixture, skillFile, tmpRoot, validGoal, validStatus, walkFiles, writeFixture } from './test-harness.mjs'
+
+const isLE = isLedgerError(LedgerError)
+const sha16 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16)
+const ledgerJson = (state, owner) => JSON.parse(readFileSync(path.join(state, owner, 'ledger.json'), 'utf8'))
+
+// 持ち主 goal の手がかりを、一時ディレクトリに開く。
+function goalLedger(t, opts) {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  return { root, state, L: openLedger(skillFile(root, 'goal'), state, opts) }
+}
+
+// ---------------- 持ち主の導出 ----------------
+
+// 4 つの置き場の形。どれも <owner>/scripts/run.mjs から ../../ledger/scripts/api.mjs が解けるように ledger を兄弟に置く。
+const LAYOUTS = {
+  agents: (root) => ({ ledger: path.join(root, '.agents', 'skills', 'ledger'), skill: path.join(root, '.agents', 'skills', 'goal') }),
+  plugin: (root) => ({ ledger: path.join(root, 'plugins', 'loom', 'skills', 'ledger'), skill: path.join(root, 'plugins', 'loom', 'skills', 'goal') }),
+  install: (root) => ({ ledger: path.join(root, 'cache', 'market', 'loom', '0.1.0', 'skills', 'ledger'), skill: path.join(root, 'cache', 'market', 'loom', '0.1.0', 'skills', 'goal') }),
+}
+
+for (const [name, at] of Object.entries(LAYOUTS)) {
+  test(`持ち主の導出（${name} の形）: 子プロセスの fixture の import.meta.url から goal が導かれ、<stateDir>/goal/ に台帳ができる`, (t) => {
+    const root = tmpRoot(t)
+    const state = makeState(root)
+    const { ledger, skill } = at(root)
+    copyLedger(ledger)
+    const f = writeFixture(skill, 'const L = openLedger(import.meta.url, input.state)\nL.init(input.frame)\nreturn true')
+    const r = runFixture(f, { state, frame: frame() })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.result, { ok: true, out: true }, r.stdout)
+    assert.ok(existsSync(path.join(state, 'goal', 'ledger.json')))
+    assert.deepEqual([...walkFiles(state)].filter((p) => !p.startsWith(`goal${path.sep}`)), [], '持ち主の置き場の外にファイルは無い')
+  })
+}
+
+test('持ち主の導出（symlink の形）: .agents/skills/<name> が plugins/loom/skills/<name> への symlink でも、実体の名前 goal が導かれる', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const real = LAYOUTS.plugin(root)
+  copyLedger(real.ledger)
+  writeFixture(real.skill, 'const L = openLedger(import.meta.url, input.state)\nL.init(input.frame)\nreturn true')
+  const agents = path.join(root, '.agents', 'skills')
+  mkdirSync(agents, { recursive: true })
+  symlinkSync(path.relative(agents, real.ledger), path.join(agents, 'ledger'))
+  symlinkSync(path.relative(agents, real.skill), path.join(agents, 'goal'))
+  const r = runFixture(path.join(agents, 'goal', 'scripts', 'run.mjs'), { state, frame: frame() })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.result, { ok: true, out: true }, r.stdout)
+  assert.ok(existsSync(path.join(state, 'goal', 'ledger.json')))
+})
+
+test('持ち主の導出: 親の親が skills である最初の scripts の 1 つ上を持ち主にする（scripts の下の入れ子の file も同じ持ち主）', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const dir = path.join(root, 'skills', 'goal', 'scripts', 'sub')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'x.mjs'), '// fixture\n')
+  const L = openLedger(pathToFileURL(path.join(dir, 'x.mjs')).href, state)
+  L.init(frame())
+  assert.ok(existsSync(path.join(state, 'goal', 'ledger.json')))
+})
+
+// 拒む呼び出し元: スキルの外・予約の名前・名前の形に合わない。
+const BAD_OWNERS = [
+  ['スキルの外（tests/ の file）', (root) => {
+    const f = path.join(root, 'tests', 'x.mjs')
+    mkdirSync(path.dirname(f), { recursive: true })
+    writeFileSync(f, '// fixture\n')
+    return pathToFileURL(f).href
+  }],
+  ['scripts の外（skills/<name>/ の直下の file）', (root) => {
+    const f = path.join(root, 'skills', 'goal', 'x.mjs')
+    mkdirSync(path.dirname(f), { recursive: true })
+    writeFileSync(f, '// fixture\n')
+    return pathToFileURL(f).href
+  }],
+  ['予約の名前 out', (root) => skillFile(root, 'out')],
+  ['予約の名前 ledger', (root) => skillFile(root, 'ledger')],
+  ['大文字を含む名前', (root) => skillFile(root, 'Goal')],
+  ['- で始まる名前', (root) => skillFile(root, '-goal')],
+  ['_ を含む名前', (root) => skillFile(root, 'my_goal')],
+]
+for (const [what, urlOf] of BAD_OWNERS) {
+  test(`持ち主の導出の拒否（${what}）: openLedger が LedgerError で拒み、stateDir に何も作らない`, (t) => {
+    const root = tmpRoot(t)
+    const state = makeState(root)
+    const url = urlOf(root)
+    assert.throws(() => openLedger(url, state), isLE)
+    assert.deepEqual([...walkFiles(state)], [])
+  })
+}
+
+test('stateDir が無ければ作らずに拒む（拒むのは openLedger か最初の書き込み）', (t) => {
+  const root = tmpRoot(t)
+  const missing = path.join(root, 'no-state')
+  assert.throws(() => {
+    const L = openLedger(skillFile(root, 'goal'), missing)
+    L.init(frame())
+  }, isLE)
+  assert.ok(!existsSync(missing), 'stateDir を作らない')
+})
+
+// ---------------- 置き場の中の名前の照合 ----------------
+
+const BAD_RELS = [
+  ['空', ''],
+  ['絶対 path', '/tmp/x.txt'],
+  ['\\0 を含む', 'a\0b.txt'],
+  ['.. で始まる', '../x.txt'],
+  ['正規化しても .. が残る', 'a/../../x.txt'],
+  ['.. だけ', '..'],
+]
+for (const [what, rel] of BAD_RELS) {
+  test(`置き場の中の名前の拒否（${what}）: readOwn・writeOwn・appendOwn が LedgerError で拒み、何も書かない`, (t) => {
+    const { root, L } = goalLedger(t)
+    const before = walkFiles(root)
+    assert.throws(() => L.writeOwn(rel, 'x'), isLE, 'writeOwn')
+    assert.throws(() => L.appendOwn(rel, 'x'), isLE, 'appendOwn')
+    assert.throws(() => L.readOwn(rel), isLE, 'readOwn')
+    assert.deepEqual([...walkFiles(root)].sort(), [...before].sort())
+  })
+}
+
+test('置き場の中の名前: 正規化して .. の残らない名前（a/../b.txt）と入れ子の名前は受け、readOwn・writeOwn・appendOwn が往復する', (t) => {
+  const { state, L } = goalLedger(t)
+  L.writeOwn('design/a.md', '# a\n')
+  assert.equal(L.readOwn('design/a.md'), '# a\n')
+  assert.equal(readFileSync(path.join(state, 'goal', 'design', 'a.md'), 'utf8'), '# a\n')
+  L.writeOwn('a/../b.txt', 'b')
+  assert.equal(readFileSync(path.join(state, 'goal', 'b.txt'), 'utf8'), 'b')
+  L.appendOwn('notes.jsonl', '{"n":1}')
+  L.appendOwn('notes.jsonl', '{"n":2}')
+  const text = L.readOwn('notes.jsonl')
+  assert.ok(text.indexOf('{"n":1}') >= 0 && text.indexOf('{"n":1}') < text.indexOf('{"n":2}'), '追記の順に並ぶ')
+})
+
+test('置き場の中の外向きの symlink を通る書き込みは拒み、外に何も書かない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const outside = path.join(root, 'outside')
+  mkdirSync(outside)
+  L.writeOwn('keep.txt', 'k')
+  symlinkSync(outside, path.join(state, 'goal', 'link'))
+  assert.throws(() => L.writeOwn('link/x.txt', 'x'), isLE)
+  assert.throws(() => L.appendOwn('link/y.txt', 'y'), isLE)
+  assert.deepEqual([...walkFiles(outside)], [])
+})
+
+test('台帳の置き場そのもの（<stateDir>/<owner>）が symlink なら拒み、その先に何も書かない', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const elsewhere = path.join(root, 'elsewhere')
+  mkdirSync(elsewhere)
+  symlinkSync(elsewhere, path.join(state, 'goal'))
+  assert.throws(() => {
+    const L = openLedger(skillFile(root, 'goal'), state)
+    L.writeOwn('x.txt', 'x')
+  }, isLE)
+  assert.deepEqual([...walkFiles(elsewhere)], [])
+})
+
+test('契約ファイルの置き場そのもの（<stateDir>/out/<owner>）が symlink なら拒み、その先に何も書かない', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const elsewhere = path.join(root, 'elsewhere')
+  mkdirSync(elsewhere)
+  mkdirSync(path.join(state, 'out'))
+  symlinkSync(elsewhere, path.join(state, 'out', 'goal'))
+  assert.throws(() => {
+    const L = openLedger(skillFile(root, 'goal'), state)
+    L.writeContract('status.json', validStatus())
+  }, isLE)
+  assert.deepEqual([...walkFiles(elsewhere)], [])
+})
+
+// ---------------- INV-2 の実行の側: 兄弟の fixture スキル 2 つが全ての書き込みの操作を流す ----------------
+
+// 書き込みの操作の全て（api.md「Ledger の操作」）。log のポインタには在る path（stateDir）を使う。呼び出しの枠は claim・query・submit・ingest を流す
+// （ingest は開いた呼び出しを閉じるので最後に流す）。
+const ALL_WRITES = `const L = openLedger(import.meta.url, input.state)
+L.withLock(() => 1)
+L.init(input.frame)
+const D = L.load(() => [])
+L.save(D)
+L.writeSnap('写しの本文')
+L.writeOwn('design/a.md', '# a')
+L.appendOwn('notes.jsonl', '{"n":1}')
+L.readOwn('design/a.md')
+L.writeLauncher(input.cli, 'run-entry.mjs')
+L.resultPath('c1', 'w1', 't1')
+L.addHint('ヒント')
+L.hints()
+for (const c of input.contracts) L.writeContract(c.file, c.data)
+L.removeContract(input.contracts[0].file)
+L.writeContract(input.contracts[0].file, input.contracts[0].data)
+const seq = L.log({ kind: 'mode', decision: 'create を選んだ', pointers: ['path:' + input.state] })
+L.retract(seq, '誤り')
+const argv = { call: 'c1', worker: 'w1', wave: '1', model: 'm1', effort: 'low', stage: 'read' }
+L.claim(argv, { validate: () => [], take: () => ({}) })
+L.query(argv, { validate: () => [], inputs: () => ({}) })
+L.submit({ ...argv, task: 't1' }, { validate: () => [], accept: () => ({}) })
+L.ingest({ call: 'c1', resultFile: input.resultFile }, { validate: () => [], progressOf: () => 'submits', promote() {}, closeWave() {}, derive() {} })
+return true`
+
+test('INV-2: 兄弟の fixture スキル goal と design が全ての書き込みの操作を流しても、増えたファイルは自分の置き場・自分の out・log.tsv・log.lock の中だけ', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  copyLedger(path.join(root, 'skills', 'ledger'))
+  const cli = path.join(root, 'skills', 'goal', 'scripts', 'cli.mjs')
+  const sibs = {
+    goal: [{ file: 'status.json', data: validStatus() }, { file: 'goal.json', data: validGoal() }],
+    design: [{ file: 'status.json', data: validStatus() }],
+  }
+  const files = Object.fromEntries(Object.keys(sibs).map((s) => [s, writeFixture(path.join(root, 'skills', s), ALL_WRITES)]))
+  mkdirSync(path.dirname(cli), { recursive: true })
+  writeFileSync(cli, 'export function runMain() {}\n')
+  const row = { id: 'w1', role: 'reader', model: 'm1', effort: 'low', stage: 'read' }
+  const pending = { call_id: 'c1', step: 'read', wave_id: 1, workers: [row], launched: [{ id: 1, step: 'read', workers: [row] }], next: null, claims: 0, submits: 1, accepted: 0, prev_submits: 0, hints: [], reported: [] }
+  const resultFile = path.join(root, 'result.json')
+  writeFileSync(resultFile, JSON.stringify({ agents: [{ wave: 1, role: 'reader', label: 'reader-w1', model: 'm1', effort: 'low', stage: 'read', ok: true }], tokens: 1 }))
+  for (const [self, contracts] of Object.entries(sibs)) {
+    const before = walkFiles(root)
+    const r = runFixture(files[self], { state, frame: frame({ pending }), cli, contracts, resultFile })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.result, { ok: true, out: true }, r.stdout)
+    const added = [...walkFiles(root)].filter((p) => !before.has(p))
+    assert.ok(added.length > 0, `${self} は書いた`)
+    const stRel = path.relative(root, state)
+    const ok = (p) => {
+      const rel = path.relative(state, path.join(root, p))
+      if (rel.startsWith('..')) return false
+      return rel.startsWith(self + path.sep) || rel.startsWith(path.join('out', self) + path.sep) || rel === 'log.tsv' || rel === 'log.lock'
+    }
+    assert.deepEqual(added.filter((p) => !ok(p)), [], `${self} が ${stRel} の自分の置き場の外に書いたファイル`)
+    assert.ok(added.some((p) => p === path.join(stRel, 'out', self, 'status.json')), `${self} の status.json`)
+  }
+  assert.ok(existsSync(path.join(state, 'log.tsv')))
+})
+
+// ---------------- INV-2: 名前の照合の後の書き込みの経路（api.md「書き込みの経路」「持ち主の導出」） ----------------
+
+test('INV-2: <stateDir>/log.tsv が外のファイルへの symlink なら、log は LedgerError で拒み、readLog も拒み、外のファイルを変えない', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const outside = path.join(root, 'outside.tsv')
+  // 外のファイルは正しい 1 行を持つ（symlink を辿って読めば行として受かってしまう中身にし、読むときの拒否を照らす）。
+  const keep = `1\t${new Date(0).toISOString()}\tgoal\tmode\td\tpath:${state}\t\n`
+  writeFileSync(outside, keep)
+  symlinkSync(outside, path.join(state, 'log.tsv'))
+  const G = openLedger(skillFile(root, 'goal'), state)
+  assert.throws(() => G.log({ kind: 'mode', decision: 'd', pointers: [`path:${state}`] }), isLE)
+  assert.throws(() => readLog(state), isLE)
+  assert.equal(readFileSync(outside, 'utf8'), keep)
+})
+
+test('INV-2: log.tsv が無ければ readLog は [] を返し、作らない（作るのは書き込みのときだけ）', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  assert.deepEqual(readLog(state), [])
+  assert.ok(!existsSync(path.join(state, 'log.tsv')))
+})
+
+// 一時ファイルの名前として予測できるもの（今の pid と .tmp の接尾辞）に外への symlink を置く。どの名前を使うかには頼らず、外のファイルが変わらないことだけを照らす。
+function plantTmpLinks(root, file, tag) {
+  const outs = []
+  for (const [i, name] of [`${file}.${process.pid}.tmp`, `${file}.tmp`, `${file}.${process.pid}`].entries()) {
+    const o = path.join(root, `outside-${tag}-${i}.txt`)
+    writeFileSync(o, 'keep')
+    mkdirSync(path.dirname(name), { recursive: true })
+    symlinkSync(o, name)
+    outs.push(o)
+  }
+  return outs
+}
+test('INV-2: atomic な書き込みは、持ち主の置き場の中の外への symlink（予測できる一時ファイルの名前）越しに外へ書かない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  L.init(frame())
+  const outs = [
+    ...plantTmpLinks(root, path.join(state, 'goal', 'ledger.json'), 'ledger'),
+    ...plantTmpLinks(root, path.join(state, 'goal', 'a.txt'), 'own'),
+    ...plantTmpLinks(root, path.join(state, 'goal', 'snap', `${sha16('写し')}.txt`), 'snap'),
+    ...plantTmpLinks(root, path.join(state, 'out', 'goal', 'status.json'), 'out'),
+    ...plantTmpLinks(root, path.join(state, 'goal', 'entry.mjs'), 'launcher'),
+  ]
+  const ops = [
+    () => L.save(L.load(() => [])),
+    () => L.writeOwn('a.txt', 'x'),
+    () => L.writeSnap('写し'),
+    () => L.writeContract('status.json', validStatus()),
+    () => L.writeLauncher(path.join(root, 'cli.mjs'), 'entry.mjs'),
+  ]
+  for (const op of ops) {
+    try { op() } catch (e) { assert.ok(isLE(e), `拒むなら LedgerError: ${e && e.message}`) }
+  }
+  for (const o of outs) assert.equal(readFileSync(o, 'utf8'), 'keep', `${o} は変わらない`)
+  assert.equal(L.readOwn('a.txt'), 'x', '書き込み自体は置き場の中で済む')
+})
+
+test('INV-2: 台帳 ledger.json が symlink なら、先が正しい台帳でも load は LedgerError で拒み、save も外へ書かない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const outside = path.join(root, 'outside-ledger.json')
+  const text = JSON.stringify(frame({ mine: 'outside' }))
+  writeFileSync(outside, text)
+  mkdirSync(path.join(state, 'goal'), { recursive: true })
+  symlinkSync(outside, path.join(state, 'goal', 'ledger.json'))
+  assert.throws(() => L.load(() => []), isLE)
+  try { L.save(frame()) } catch (e) { assert.ok(isLE(e), e && e.message) }
+  assert.equal(readFileSync(outside, 'utf8'), text)
+})
+
+test('INV-2: appendOwn と hints.jsonl の追記は、symlink と通常でないファイルを LedgerError で拒み、外のファイルを変えない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  L.init(frame())
+  const outside = path.join(root, 'outside.jsonl')
+  writeFileSync(outside, 'keep')
+  symlinkSync(outside, path.join(state, 'goal', 'notes.jsonl'))
+  symlinkSync(outside, path.join(state, 'goal', 'hints.jsonl'))
+  mkdirSync(path.join(state, 'goal', 'dir.jsonl'))
+  assert.throws(() => L.appendOwn('notes.jsonl', 'x'), isLE)
+  assert.throws(() => L.appendOwn('dir.jsonl', 'x'), isLE)
+  assert.throws(() => L.addHint('h'), isLE)
+  assert.equal(readFileSync(outside, 'utf8'), 'keep')
+})
+
+test('INV-2: 入れ子の位置 skills/goal/scripts/skills/design/scripts/ の fixture から openLedger(import.meta.url, …) を呼ぶと LedgerError で拒み、何も書かない', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const nested = path.join(root, 'skills', 'goal', 'scripts', 'skills')
+  copyLedger(path.join(nested, 'ledger'))
+  const f = writeFixture(path.join(nested, 'design'), 'const L = openLedger(import.meta.url, input.state)\nL.init(input.frame)\nreturn true')
+  const r = runFixture(f, { state, frame: frame() })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.result && r.result.ok, false, r.stdout)
+  assert.equal(r.result.ledgerError, true, r.stdout)
+  assert.deepEqual([...walkFiles(state)], [])
+})
+
+// ---------------- lock ----------------
+
+test('withLock: fn を lock の中で流して返り値を返し、終わったら lock を消す。名前を渡せばその名前の lock を使う', (t) => {
+  const { state, L } = goalLedger(t)
+  const seen = L.withLock(() => existsSync(path.join(state, 'goal', 'ledger.lock')))
+  assert.equal(seen, true, 'fn の中で ledger.lock がある')
+  assert.ok(!existsSync(path.join(state, 'goal', 'ledger.lock')))
+  const named = L.withLock(() => existsSync(path.join(state, 'goal', 'build.lock')), { name: 'build.lock' })
+  assert.equal(named, true)
+  assert.ok(!existsSync(path.join(state, 'goal', 'build.lock')))
+})
+
+test('withLock: fn が投げても lock を消し、例外をそのまま投げる', (t) => {
+  const { state, L } = goalLedger(t)
+  assert.throws(() => L.withLock(() => { throw new Error('中の失敗') }), /中の失敗/)
+  assert.ok(!existsSync(path.join(state, 'goal', 'ledger.lock')))
+})
+
+test('withLock: 新しい lock が取れなければ lockWaitMs で busy の LedgerError にし、他の lock を消さない', (t) => {
+  const { state, L } = goalLedger(t, { lockWaitMs: 50 })
+  mkdirSync(path.join(state, 'goal'), { recursive: true })
+  const lock = path.join(state, 'goal', 'ledger.lock')
+  writeFileSync(lock, 'other-token')
+  let ran = false
+  assert.throws(() => L.withLock(() => { ran = true }), (e) => isLE(e) && e.extra && e.extra.busy === true)
+  assert.equal(ran, false)
+  assert.equal(readFileSync(lock, 'utf8'), 'other-token')
+})
+
+test('withLock: 古い lock は奪わず、staleIsBusy でなければ busy の無い LedgerError（手で消す案内）、staleIsBusy なら busy にする', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const url = skillFile(root, 'goal')
+  mkdirSync(path.join(state, 'goal'), { recursive: true })
+  const lock = path.join(state, 'goal', 'ledger.lock')
+  writeFileSync(lock, 'old-token')
+  const old = new Date(Date.now() - 3600 * 1000)
+  utimesSync(lock, old, old)
+  const plain = openLedger(url, state, { lockWaitMs: 50 })
+  assert.throws(() => plain.withLock(() => 1), (e) => isLE(e) && !(e.extra && e.extra.busy))
+  assert.equal(readFileSync(lock, 'utf8'), 'old-token', '古い lock も消さない')
+  const busy = openLedger(url, state, { lockWaitMs: 50, staleIsBusy: true })
+  assert.throws(() => busy.withLock(() => 1), (e) => isLE(e) && e.extra && e.extra.busy === true)
+  assert.ok(existsSync(lock))
+})
+
+// ---------------- init・load・save ----------------
+
+test('init は台帳 ledger.json を作り、既にあれば拒む', (t) => {
+  const { state, L } = goalLedger(t)
+  L.init(frame({ extra_field: 'スキルの欄' }))
+  assert.equal(ledgerJson(state, 'goal').extra_field, 'スキルの欄')
+  const before = readFileSync(path.join(state, 'goal', 'ledger.json'), 'utf8')
+  assert.throws(() => L.init(frame()), isLE)
+  assert.equal(readFileSync(path.join(state, 'goal', 'ledger.json'), 'utf8'), before)
+})
+
+// 共通の枠の欄ごとの崩れ（api.md「台帳の共通の枠」）。
+const BAD_FRAMES = [
+  ['version が整数でない', { version: '1' }],
+  ['rev が整数でない', { rev: 1.5 }],
+  ['cycle が 0', { cycle: 0 }],
+  ['cycle が整数でない', { cycle: '1' }],
+  ['pending が call_id を持たない object', { pending: { step: 'x' } }],
+  ['pending が文字列', { pending: 'c1' }],
+  ['calls が配列でない', { calls: {} }],
+  ['agents が配列でない', { agents: null }],
+  ['events が配列でない', { events: 'x' }],
+  ['fail_streak が整数でない', { fail_streak: null }],
+  ['wave_seq が整数でない', { wave_seq: '0' }],
+  ['hints_read が配列でない', { hints_read: {} }],
+  ['stopped が stop を持たない object', { stopped: { reasons: [] } }],
+  ['stopped が文字列', { stopped: 'complete' }],
+]
+for (const key of ['version', 'rev', 'cycle', 'pending', 'calls', 'agents', 'events', 'fail_streak', 'wave_seq', 'hints_read', 'stopped']) {
+  BAD_FRAMES.push([`${key} が無い`, { [key]: undefined }])
+}
+const withFrame = (patch) => {
+  const L = frame()
+  for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete L[k]; else L[k] = v }
+  return L
+}
+for (const [what, patch] of BAD_FRAMES) {
+  test(`共通の枠の崩れ（${what}）: init は書かずに拒み、手で書いた台帳を load は init からやり直す案内の LedgerError で拒む`, (t) => {
+    const { state, L } = goalLedger(t)
+    assert.throws(() => L.init(withFrame(patch)), isLE)
+    assert.ok(!existsSync(path.join(state, 'goal', 'ledger.json')))
+    mkdirSync(path.join(state, 'goal'), { recursive: true })
+    writeFileSync(path.join(state, 'goal', 'ledger.json'), JSON.stringify(withFrame(patch)))
+    assert.throws(() => L.load(() => []), (e) => isLE(e) && /init/.test(e.message))
+  })
+}
+
+test('load: 共通の枠が正しく validate が問題を返さなければ台帳を返し、validate には台帳を渡す', (t) => {
+  const { L } = goalLedger(t)
+  L.init(frame({ mine: { a: 1 } }))
+  let got = null
+  const D = L.load((x) => { got = x; return [] })
+  assert.deepEqual(D.mine, { a: 1 })
+  assert.deepEqual(got.mine, { a: 1 })
+})
+
+test('load: validate が問題の文を返せば、init からやり直す案内の LedgerError で拒む', (t) => {
+  const { L } = goalLedger(t)
+  L.init(frame())
+  assert.throws(() => L.load(() => ['スキルの欄が古い']), (e) => isLE(e) && /init/.test(e.message))
+})
+
+test('load: 台帳が無ければ LedgerError で拒む', (t) => {
+  const { L } = goalLedger(t)
+  assert.throws(() => L.load(() => []), isLE)
+})
+
+test('save: derive を先に流してから rev を 1 増やし、台帳を書く', (t) => {
+  const { state, L } = goalLedger(t)
+  L.init(frame())
+  const D = L.load(() => [])
+  const rev = D.rev
+  let revSeen = null
+  L.save(D, { derive: (x) => { revSeen = x.rev; x.board = '導いた写し' } })
+  const back = ledgerJson(state, 'goal')
+  assert.equal(revSeen, rev, 'derive は rev を増やす前に流れる')
+  assert.equal(back.rev, rev + 1)
+  assert.equal(back.board, '導いた写し')
+  const D2 = L.load(() => [])
+  L.save(D2)
+  assert.equal(ledgerJson(state, 'goal').rev, rev + 2, 'derive が無くても rev を 1 増やす')
+})
+
+// ---------------- 写し・launcher・結果の path・ヒント ----------------
+
+test('writeSnap: snap/<sha256 の先頭 16>.txt に書いて path を返し、同じ本文は同じ path、書き換わった写しは書き直す', (t) => {
+  const { state, L } = goalLedger(t)
+  const text = '担当が読む本文'
+  const p = L.writeSnap(text)
+  assert.equal(p, path.join(state, 'goal', 'snap', `${sha16(text)}.txt`))
+  assert.equal(readFileSync(p, 'utf8'), text)
+  assert.equal(L.writeSnap(text), p)
+  writeFileSync(p, '書き換えた')
+  assert.equal(L.writeSnap(text), p)
+  assert.equal(readFileSync(p, 'utf8'), text)
+})
+
+test('resultPath: results/<call>/<worker>/<sha256(taskId) の先頭 16>.json を自分の置き場の中で返す', (t) => {
+  const { state, L } = goalLedger(t)
+  assert.equal(L.resultPath('c1', 'w1', 'file:abc'), path.join(state, 'goal', 'results', 'c1', 'w1', `${sha16('file:abc')}.json`))
+})
+
+test('writeLauncher: 自分の置き場の <name> に、cliPath の runMain を argv で流す入口を書き直して path を返す', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const cli = path.join(root, 'cli dir', 'my-cli.mjs')
+  mkdirSync(path.dirname(cli), { recursive: true })
+  writeFileSync(cli, 'export function runMain(argv) { process.stdout.write(JSON.stringify(argv)) }\n')
+  const p = L.writeLauncher(cli, 'entry.mjs')
+  assert.equal(p, path.join(state, 'goal', 'entry.mjs'))
+  const r = spawnSync(process.execPath, [p, 'claim', '--call', "c'1"], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout), ['claim', '--call', "c'1"])
+  writeFileSync(p, '// 古い入口')
+  L.writeLauncher(cli, 'entry.mjs')
+  assert.equal(spawnSync(process.execPath, [p, 'x'], { encoding: 'utf8' }).stdout, '["x"]', '書き直す')
+})
+
+test('addHint・hints: hints.jsonl に H<n> の id で足して読み、完了した台帳には足さずに拒む', (t) => {
+  const { state, L } = goalLedger(t)
+  L.init(frame())
+  assert.equal(L.addHint('一つ目'), 'H1')
+  assert.equal(L.addHint('二つ目'), 'H2')
+  assert.deepEqual(L.hints().map((h) => [h.id, h.text]), [['H1', '一つ目'], ['H2', '二つ目']])
+  const D = L.load(() => [])
+  D.stopped = { stop: 'complete', reasons: ['終わった'] }
+  L.save(D)
+  const before = readFileSync(path.join(state, 'goal', 'hints.jsonl'), 'utf8')
+  assert.throws(() => L.addHint('三つ目'), isLE)
+  assert.equal(readFileSync(path.join(state, 'goal', 'hints.jsonl'), 'utf8'), before)
+})
