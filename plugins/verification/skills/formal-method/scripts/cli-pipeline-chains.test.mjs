@@ -7,6 +7,8 @@
 // 結合の側の 16・40 は契約の値を直に書く（schemas.mjs の値との一致は lib/schemas-constants.test.mjs が照らす）。
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { runScenario } from './test-fixtures/pipeline.mjs';
 import { resultInvariants } from './test-fixtures/result-schema.mjs';
 import { P, PART_SCENARIO } from './test-fixtures/pipeline-cases.mjs';
@@ -123,6 +125,48 @@ describe('cli-pipeline 鎖の上限', { concurrency: 2 }, () => {
     const all = harness.memory.calls.map((c) => c.callId);
     assert.ok(closed.indexOf(ids[0]) >= 0 && closed.indexOf(ids[0]) < all.indexOf(ids[1]), '1 つ目の計画の呼び出しを閉じてから 2 つ目を開く');
     assert.equal(all.indexOf(ids[1]), all.indexOf(ids[0]) + 1, '計画の呼び出しは続けて開く');
+    noAgentFailure(result);
+  });
+
+  test('architecture 担当の起動: 計画 41 件で 2 つ目の束の先頭のモデルの変異の id が 1 つ目の束の最後のモデルの受理済みの id と重なると、mutation-dup は 2 つ目の側に付き、2 つ目の plan-author だけが出し直し、直せば担当の失敗が無い', async (t) => {
+    // 計画の呼び出しは束ごとに順（鎖）なので、前の束のモデルの受理は後の束の照合の時点で planParts にある（cli-contract.md の PLAN_CHAIN_MAX）。
+    // 鎖の順は同時に 1 体だけが提出するので、plan-author の提出に来たモデルの順がそのままモデルの順。
+    // 21 番目に来たモデル（1 つ目の束の最後）の変異の id を控え、22 番目に来たモデル（2 つ目の束の先頭）の 1 回目の提出をその id に重ねる
+    const n = 41;
+    const [lastOfFirst, firstOfSecond] = [21, 22];
+    const order = [];
+    const idOf = new Map();
+    let dup = null;
+    const editMutationsDraft = (d, ctx) => {
+      if (!idOf.has(ctx.model_id)) { order.push(ctx.model_id); idOf.set(ctx.model_id, d.mutations[0].id); }
+      if (dup !== null || order.length < firstOfSecond || ctx.model_id !== order[firstOfSecond - 1]) return d;
+      dup = idOf.get(order[lastOfFirst - 1]);
+      return { ...d, mutations: d.mutations.map((m) => ({ ...m, id: dup })) };
+    };
+    const files = { 'target/spec.md': specWith(n - 1) };
+    const { result, harness, status } = await runScenario(t, { files, scenario: PART_SCENARIO({ properties: [...SM2_PROPS, ...extraProps(n - 1)], editMutationsDraft }) });
+    assert.deepEqual(resultInvariants(result), []);
+    assert.equal(order.length, n, `plan-author に来たモデルは 41 件: ${order.length}`);
+    assert.equal(typeof dup, 'string', '重ねた変異の id を決められた');
+
+    // 重ねた 2 つのモデルは、計画の呼び出しの 1 つ目の最後と 2 つ目の先頭にある
+    // （呼び出しの数・順は上のテストが照らす。ここは束ごとの 1 体の task の並びだけを見て、束の 2 体が同時に走る形でも照合の結果で落とす）
+    const rows = callsOf(harness, '計画').flatMap((c) => workerTasks(harness, c));
+    assert.equal(rows.length, 2, `計画の担当は束ごとに 1 体（${rows.length}）`);
+    const [first, second] = rows.map((ts) => ts.filter((x) => x.role === 'plan-author'));
+    const srcTask = first.at(-1);
+    const dupTask = second[0];
+    assert.equal(srcTask.context.model_id, order[lastOfFirst - 1], '重ね元は 1 つ目の束の最後のモデル');
+    assert.equal(dupTask.context.model_id, order[firstOfSecond - 1], '重ねたのは 2 つ目の束の先頭のモデル');
+
+    // mutation-dup の欠陥は 2 つ目の側に付き、2 つ目の plan-author だけが出し直す
+    const keys = JSON.parse(readFileSync(join(status.run_dir, 'ledger.json'), 'utf8')).revisions.flatMap((r) => r.defects.map((d) => d.key));
+    assert.ok(keys.includes(`mutation-dup:${dup}`), `mutation-dup:${dup} の欠陥がある: ${keys.join()}`);
+    const submitsOf = (task) => harness.memory.submits.filter((x) => x.task_id === task.task_id).length;
+    assert.ok(submitsOf(dupTask) >= 2, `2 つ目の束の先頭の plan-author が出し直す（${submitsOf(dupTask)} 回）`);
+    assert.equal(submitsOf(srcTask), 1, '1 つ目の束の最後の plan-author は出し直さない');
+    const revised = harness.memory.tasks.filter((x) => x.role === 'plan-author' && submitsOf(x) >= 2).map((x) => x.context.model_id);
+    assert.deepEqual(revised, [dupTask.context.model_id], '出し直すのは重ねたモデルの plan-author だけ');
     noAgentFailure(result);
   });
 });
