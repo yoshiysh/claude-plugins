@@ -2,6 +2,7 @@
 //! サブコマンドは入力の JSON（`$defs/<Subcommand>Input`）を読み、1 行の JSON（`$defs/<Subcommand>Output`）を返す。
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
+pub mod adapter_z3;
 pub mod checks_common;
 pub mod checks_compose;
 pub mod checks_det;
@@ -14,10 +15,14 @@ pub mod graph;
 pub mod intake;
 pub mod ledger;
 pub mod order;
+pub mod process;
 pub mod request;
+pub mod run_checks;
+pub mod scheduler;
 pub mod schema;
 pub mod secrets;
 pub mod sexpr;
+pub mod solver;
 pub mod storage;
 pub mod types;
 pub mod verdict;
@@ -34,8 +39,8 @@ mod review_tally;
 use error::InputError;
 use serde_json::Value;
 
-/// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294）。
-pub const SUBCOMMANDS: [&str; 21] = [
+/// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
+pub const SUBCOMMANDS: [&str; 22] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -57,6 +62,7 @@ pub const SUBCOMMANDS: [&str; 21] = [
     "check-det",
     "aggregate",
     "render",
+    "run-checks",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -94,6 +100,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "check-det" => checks_det::run_check_det,
         "aggregate" => checks_det::run_aggregate,
         "render" => checks_det::run_render,
+        "run-checks" => run_checks::run_checks,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)

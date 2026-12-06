@@ -1,7 +1,7 @@
 //! 判定の 3 関数（`scripts/lib/verdict.mjs` の Rust 移植、SP-FORMALMETHOD-011・015）。
 
 use crate::error::InputError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const CHECK_VERDICTS: [&str; 6] = ["成功", "反例", "未実行", "unknown", "時間切れ", "実行失敗"];
@@ -28,7 +28,7 @@ const UNMET_ORDER: [&str; 9] = [
     "実行できない検査",
 ];
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct End {
     pub started: bool,
@@ -37,6 +37,36 @@ pub struct End {
     pub unreadable_output: bool,
     pub stopped_by: Option<String>,
     pub time_limit_hit: Option<String>,
+}
+
+impl End {
+    /// 始めていない実行の終わり方（`NOT_STARTED_END`）。
+    pub fn not_started() -> Self {
+        Self {
+            started: false,
+            tool_result: "なし".to_string(),
+            abnormal_exit: false,
+            unreadable_output: false,
+            stopped_by: None,
+            time_limit_hit: None,
+        }
+    }
+
+    /// 停止した実行の終わり方（`STOPPED`）。
+    pub fn stopped(
+        stopped_by: &str,
+        time_limit_hit: Option<&str>,
+        unreadable_output: bool,
+    ) -> Self {
+        Self {
+            started: true,
+            tool_result: "なし".to_string(),
+            abnormal_exit: false,
+            unreadable_output,
+            stopped_by: Some(stopped_by.to_string()),
+            time_limit_hit: time_limit_hit.map(String::from),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
