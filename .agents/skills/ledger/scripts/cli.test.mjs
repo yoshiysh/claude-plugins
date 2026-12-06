@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { openLedger } from './api.mjs'
-import { makeState, skillFile, tmpRoot, validGoal, validStatus, walkFiles } from './test-harness.mjs'
+import { makeState, skillFile, tmpRoot, validAuditStatus, validGoal, validStatus, walkFiles } from './test-harness.mjs'
 
 const CLI = path.join(import.meta.dirname, 'ledger-cli.mjs')
 
@@ -36,7 +36,7 @@ test('status: 契約ファイルが無ければ { ok: true, statuses: [], invali
 test('status: 登録簿の status の種類の全てを読み、項は { kind（KIND の鍵の名前）, file, stopped, questions, pending, agents_total }。goal の契約は載せない。何も書かない', (t) => {
   const state = makeState(tmpRoot(t))
   const g = validStatus()
-  const a = validStatus({ stopped: null, questions: [], agents_total: 7 })
+  const a = validAuditStatus({ stopped: null, questions: [], agents_total: 7 })
   put(state, 'goal', 'status.json', g)
   put(state, 'goal', 'goal.json', validGoal())
   put(state, 'audit', 'status-design.json', a)
@@ -59,7 +59,7 @@ test('status: スキーマに合わない契約ファイルがあれば終了状
   const state = makeState(tmpRoot(t))
   put(state, 'goal', 'status.json', validStatus())
   put(state, 'design', 'status.json', validStatus({ checked_by: 'loom' }))
-  put(state, 'audit', 'status-impl.json', validStatus({ cycle: 0 }))
+  put(state, 'audit', 'status-impl.json', validAuditStatus({ cycle: 0 }))
   const before = snapshot(state)
   const { code, out } = run('status', '--state', state)
   assert.equal(code, 2)

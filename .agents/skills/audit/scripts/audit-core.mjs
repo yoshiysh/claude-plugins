@@ -1,0 +1,1154 @@
+// audit の台帳を読み書きしない処理（references/design.md「ファイル構成」「全体の段と probe の契約」「根拠の 5 段階と主張の種類」）。
+// 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import {
+  AUDIT_LAYERS, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, canon, fenceMask, lineOf, norm, packUnitsTo, quoteProblem, workflowSource,
+} from '../../ledger/scripts/api.mjs'
+
+export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
+const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
+export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, UPPER, SEVERITIES, DEFECT_ACTIONS, EVIDENCE_LEVELS, AUDIT_EVIDENCE_LEVELS, CLAIM_KINDS, isStr, arr, canon, norm, fenceMask, quoteProblem, unitKey, unitText, checkGoals, checkPlan, UNIT_QUESTIONS, ANSWERS, goalIdOf, checkUnitVerdict, unitDefects, checkGroups }`)()
+
+export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo }
+
+export const PLAN_ROUNDS = 1 // 計画のやり直しの上限（2 巡）
+export const MAX_FAIL_STREAK = 2 // 進みの無い呼び出しの連続上限
+export const READER_ROLES = ['file_reader', 'full_reviewer']
+export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 600 }
+export const FULL_REVIEW = 'full_review'
+export const SEEN_ANSWERS = ['found', 'checked', 'not_applicable']
+export const CONFIDENCES = ['high', 'medium', 'low']
+export const INTENT_KINDS = ['alias', 'subject', 'finding', 'premise', 'goal', 'confirm', 'group']
+export const VERDICTS = { subject: ['consistent', 'conflict'], finding: ['keep', 'drop'], premise: ['satisfied', 'unsatisfied'], goal: ['supported', 'gap'], confirm: ['agree', 'disagree', 'unverifiable'] }
+export const ALIAS_ANSWERS = ['yes', 'no', 'unsure']
+export const OMITTED_IDS_MAX = 40
+
+// 仕組みの標準の観点（全ての単位に渡す）。
+export const STANDARD_LENSES = [
+  { id: 'S1', name: '通読', procedure: '観点を絞らず単位の全文を目標・基準・制約に照らして読み、誤り・食い違い・抜け・曖昧な点を探す', origin: 'standard' },
+]
+
+export const sha = (s) => createHash('sha256').update(s).digest('hex')
+const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'h'
+export const rangeText = (text, start, end) => String(text ?? '').split('\n').slice(start - 1, end).join('\n')
+export const rangeHash = (text, start, end) => sha(rangeText(text, start, end)).slice(0, 16)
+
+// ---------------- 単位の分割 ----------------
+export function splitAssets(rel, text, max = UNIT_MAX_BYTES) {
+  const lines = text.split('\n')
+  const size = byteSizer(lines)
+  if (size(0, lines.length) <= max) {
+    if (!text.trim()) return []
+    return [{ id: rel, path: rel, heading: '', trail: [], kind: 'file', start: 1, end: lines.length, text, hash: sha(text).slice(0, 16) }]
+  }
+  const groups = /\.(md|markdown)$/i.test(rel) ? mdGroups(lines, size, max) : /\.m?js$/i.test(rel) ? jsGroups(lines, size, max) : plainGroups(lines, 0, lines.length, size, '', { n: 1 }, max)
+  const used = new Map()
+  return groups.map((g) => {
+    let id = `${rel}#${g.key}`
+    const k = (used.get(id) || 0) + 1
+    used.set(id, k)
+    if (k > 1) id += `~${k}`
+    const t = lines.slice(g.start, g.end).join('\n')
+    return { id, path: rel, heading: g.heading || '', trail: g.trail || [], kind: g.kind, start: g.start + 1, end: g.end, text: t, hash: sha(t).slice(0, 16) }
+  })
+}
+function byteSizer(lines) {
+  const pre = [0]
+  for (const l of lines) pre.push(pre[pre.length - 1] + Buffer.byteLength(l, 'utf8') + 1)
+  return (s, e) => (e > s ? pre[e] - pre[s] - 1 : 0)
+}
+function pack(pieces, size, sub, max = UNIT_MAX_BYTES) {
+  const out = []
+  let cur = null
+  for (const p of pieces) {
+    if (size(p.start, p.end) > max) {
+      if (cur) out.push(cur)
+      cur = null
+      out.push(...sub(p))
+      continue
+    }
+    if (cur && size(cur.start, p.end) <= max) { cur.end = p.end; continue }
+    if (cur) out.push(cur)
+    cur = { ...p }
+  }
+  if (cur) out.push(cur)
+  return out
+}
+const blank = (l) => !l.trim()
+function plainGroups(lines, start, end, size, prefix, seq, max = UNIT_MAX_BYTES) {
+  const at = (s, e) => ({ key: `${prefix}c${seq.n++}`, kind: 'lines', start: s, end: e })
+  const paras = []
+  for (let i = start, s = start; i < end; i++) if (i + 1 === end || (blank(lines[i]) && !blank(lines[i + 1] ?? ''))) { paras.push({ start: s, end: i + 1 }); s = i + 1 }
+  const byLine = (p) => pack(Array.from({ length: p.end - p.start }, (_, k) => ({ start: p.start + k, end: p.start + k + 1 })), size, (x) => [x], max)
+  return pack(paras, size, byLine, max).map((g) => at(g.start, g.end))
+}
+function mdGroups(lines, size, max) {
+  const fenced = fenceMask(lines)
+  const heads = []
+  const stack = []
+  lines.forEach((l, i) => {
+    const m = !fenced[i] && /^(#{1,6})\s+(.*)$/.exec(l)
+    if (!m) return
+    const lv = m[1].length
+    const h = m[2].trim()
+    while (stack.length && stack[stack.length - 1].lv >= lv) stack.pop()
+    stack.push({ lv, s: slug(h), h })
+    heads.push({ i, lv, key: stack.map((x) => x.s).join('/'), heading: h, trail: stack.map((x) => x.h) })
+  })
+  const headAt = new Map(heads.map((h) => [h.i, h]))
+  const seq = { n: 1 }
+  const label = (g) => {
+    const h = headAt.get(g.start)
+    return h ? { ...g, key: h.key, heading: h.heading, trail: h.trail, kind: 'section' } : { ...g, key: g.key || '_top', kind: g.kind || 'section' }
+  }
+  const split = (s, e) => {
+    const inner = heads.filter((h) => h.i > s && h.i < e)
+    if (!inner.length) {
+      const h = headAt.get(s)
+      return plainGroups(lines, s, e, size, h ? `${h.key}/` : '', seq, max)
+    }
+    const lv = Math.min(...inner.map((h) => h.lv))
+    const cuts = [s, ...inner.filter((h) => h.lv === lv).map((h) => h.i), e]
+    const pieces = cuts.slice(0, -1).map((c, k) => ({ start: c, end: cuts[k + 1] })).filter((p) => p.end > p.start)
+    return pack(pieces, size, (p) => split(p.start, p.end), max)
+  }
+  return split(0, lines.length).map(label)
+}
+function jsTopLevel(lines) {
+  const src = lines.join('\n')
+  const top = [true]
+  const cmt = [false]
+  const stack = []
+  let prev = ''
+  let word = ''
+  const regexAfter = /^(?:return|typeof|case|in|of|new|delete|void|throw|else|do|yield|await|instanceof)$/
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]
+    if (ch === '\n') { top.push(!stack.length); cmt.push(false); continue }
+    const inTmpl = stack[stack.length - 1] === '`'
+    if (inTmpl) {
+      if (ch === '\\') { if (src[i + 1] === '\n') { i++; top.push(false); cmt.push(false) } else i++; continue }
+      if (ch === '`') { stack.pop(); prev = '`'; word = ''; continue }
+      if (ch === '$' && src[i + 1] === '{') { stack.push('${'); i++; prev = '{'; word = '' }
+      continue
+    }
+    if (/\s/.test(ch)) continue
+    if (ch === '/' && src[i + 1] === '/') { while (i + 1 < src.length && src[i + 1] !== '\n') i++; continue }
+    if (ch === '/' && src[i + 1] === '*') {
+      i += 2
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) { if (src[i] === '\n') { top.push(false); cmt.push(true) } i++ }
+      i++
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      i++
+      while (i < src.length && src[i] !== ch && src[i] !== '\n') { if (src[i] === '\\') i++; i++ }
+      prev = ch; word = ''
+      continue
+    }
+    if (ch === '`') { stack.push('`'); continue }
+    if (ch === '/' && (!prev || /[(,=:[!&|?{};+\-*%<>~^]/.test(prev) || regexAfter.test(word))) {
+      let cls = false
+      i++
+      while (i < src.length && src[i] !== '\n') {
+        if (src[i] === '\\') { i += 2; continue }
+        if (src[i] === '[') cls = true
+        else if (src[i] === ']') cls = false
+        else if (src[i] === '/' && !cls) break
+        i++
+      }
+      while (/[a-z]/i.test(src[i + 1] || '')) i++
+      prev = ')'; word = ''
+      continue
+    }
+    if (ch === '{' || ch === '(' || ch === '[') stack.push(ch)
+    else if (ch === '}' || ch === ')' || ch === ']') stack.pop()
+    if (/[\w$]/.test(ch)) word = prev && /[\w$]/.test(prev) ? word + ch : ch
+    else word = ''
+    prev = ch
+  }
+  return { top, cmt }
+}
+const JS_DECL = /^(export\s+)?(?:(default)\b|(?:async\s+)?(function\b\s*\*?|class\b|const\b|let\b|var\b)\s*([A-Za-z_$][\w$]*)?)/
+const jsComment = (l) => /^\s*(\/\/|\/\*|\*)/.test(l)
+export function jsHeads(lines) {
+  const { top, cmt } = jsTopLevel(lines)
+  const isComment = (j) => cmt[j] || (top[j] && jsComment(lines[j]))
+  const heads = []
+  let last = -1
+  lines.forEach((l, i) => {
+    if (!top[i] || blank(l) || /^\s/.test(l) || jsComment(l) || /^[)\]}.,;:?+\-*/%&|=<>]/.test(l)) return
+    const m = JS_DECL.exec(l)
+    const name = m && m[2] ? 'default' : m && m[4] ? m[4] : null
+    if (!name && heads.length && !heads[heads.length - 1].name) { last = i; return }
+    let s = i
+    while (s - 1 > last && isComment(s - 1)) s--
+    heads.push({ name, kind: name ? (m[2] ? 'export' : m[3].replace(/[\s*]/g, '')) : 'chunk', start: s })
+    last = i
+  })
+  if (!heads.length) heads.push({ name: null, kind: 'chunk', start: 0 })
+  else if (heads[0].start > 0) { if (heads[0].name) heads.unshift({ name: null, kind: 'chunk', start: 0 }); else heads[0].start = 0 }
+  return heads
+}
+function jsGroups(lines, size, max) {
+  const heads = jsHeads(lines)
+  const seq = { n: 1 }
+  const pieces = heads.map((h, k) => ({ start: h.start, end: k + 1 < heads.length ? heads[k + 1].start : lines.length, key: h.name || `c${seq.n++}`, kind: h.kind }))
+  return pack(pieces, size, (p) => plainGroups(lines, p.start, p.end, size, `${p.key}/`, { n: 1 }, max), max)
+}
+
+// ---------------- 台帳の構築と段の切り替え ----------------
+export const goalIds = (L) => [...L.goal.items, ...L.goal.criteria, ...L.goal.constraints].map((x) => x.id)
+export const frameSigOf = ({ goalVersion, userLenses, link }) => sha(canon({ goalVersion, userLenses: userLenses || [], link: link || null })).slice(0, 16)
+
+export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], roles, seeds = [], config = {}, phase = null, link = null }) {
+  const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
+  return {
+    version: 1,
+    rev: 0,
+    cycle: 1,
+    round_start: 1,
+    phase,
+    phase_start: { cycle: 1, agents: 0, events: 0, reframes: 0 },
+    phase_records: [],
+    pending: null,
+    calls: [],
+    agents: [],
+    events: [],
+    fail_streak: 0,
+    wave_seq: 0,
+    hints_read: [],
+    stopped: null,
+    questions: [],
+    repo,
+    targets: [...targets],
+    contexts: [...contexts],
+    link,
+    seeds: [...seeds],
+    goal: {
+      version: goalContract.version,
+      text: goalContract.text,
+      items: goalContract.goal.map((x) => ({ ...x })),
+      criteria: goalContract.criteria.map((x) => ({ ...x })),
+      constraints: goalContract.constraints.map((x) => ({ ...x })),
+      decisions: goalContract.decisions.map((x) => ({ ...x })),
+    },
+    user_lenses: userLenses,
+    lenses: [...STANDARD_LENSES, ...userLenses],
+    plan: null,
+    plan_history: [],
+    plan_defects: [],
+    target_gaps: [],
+    plan_round: 0,
+    plan_verdicts: {},
+    plan_attempts: {},
+    plan_skipped: false,
+    plan_replan: false,
+    defect_seq: 0,
+    assets: {},
+    full_review: null,
+    facts: [],
+    static: [],
+    probe: { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0 },
+    findings: {},
+    groups: [],
+    answers: [],
+    config: { ...DEFAULT_CONFIG, ...config },
+    roles,
+    run_records: [],
+  }
+}
+
+function resetUnit(a, cycle) {
+  if (a.read) a.prior = { hash: a.read.hash, cycle: a.read.cycle }
+  a.state = 'unseen'
+  a.read = null
+  a.attempts = 0
+  a.env_attempts = 0
+  a.reason = null
+  a.cycle = cycle
+}
+
+export function startPhase(L, { goalContract, targets, contexts, repo, lenses, phase, link }) {
+  const curLabel = L.phase || 'default'
+  const prevEvents = phaseEvents(L)
+  const b = board(L)
+  L.phase_records.push({
+    phase: curLabel,
+    confirmed: b.findings.list.filter((f) => f.verdict === 'confirmed').length,
+    unverifiable: b.findings.list.filter((f) => f.verdict === 'unverifiable').length,
+    groups: b.groups.length,
+    events: prevEvents.length,
+  })
+  L.cycle += 1
+  L.round_start = L.cycle
+  L.phase = phase
+  L.phase_start = { cycle: L.cycle, agents: L.agents.length, events: L.events.length, reframes: 0 }
+  L.pending = null
+  L.stopped = null
+  L.questions = []
+  L.fail_streak = 0
+  L.repo = repo
+  L.targets = [...targets]
+  L.contexts = [...contexts]
+  L.link = link
+  L.goal = {
+    version: goalContract.version,
+    text: goalContract.text,
+    items: goalContract.goal.map((x) => ({ ...x })),
+    criteria: goalContract.criteria.map((x) => ({ ...x })),
+    constraints: goalContract.constraints.map((x) => ({ ...x })),
+    decisions: goalContract.decisions.map((x) => ({ ...x })),
+  }
+  if (lenses !== undefined) L.user_lenses = lenses.map((l) => ({ ...l, origin: 'user' }))
+  L.lenses = [...STANDARD_LENSES, ...L.user_lenses]
+  L.plan = null
+  L.plan_history = []
+  L.plan_defects = []
+  L.target_gaps = []
+  L.plan_round = 0
+  L.plan_verdicts = {}
+  L.plan_attempts = {}
+  L.plan_skipped = false
+  L.plan_replan = false
+  L.answers = []
+  L.full_review = null
+  L.probe = { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0 }
+  for (const a of Object.values(L.assets)) resetUnit(a, L.cycle)
+}
+
+export const phaseEvents = (L) => L.events.slice(L.phase_start ? L.phase_start.events : 0)
+export const targetLenses = (L) => L.lenses
+export const isTarget = (a) => !!a && !a.context
+export const lensesFor = (L) => targetLenses(L)
+export const lensSetVersion = (L) => sha(canon(targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })))).slice(0, 16)
+export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
+
+// ---------------- 持ち越し同期 ----------------
+export function refresh(L, nextUnits) {
+  const lver = lensSetVersion(L)
+  const nextIds = new Set(nextUnits.map((u) => u.id))
+  let changed = false
+  for (const id of Object.keys(L.assets)) {
+    if (!nextIds.has(id)) { delete L.assets[id]; changed = true }
+  }
+  for (const u of nextUnits) {
+    const cur = L.assets[u.id]
+    if (!cur) {
+      L.assets[u.id] = {
+        id: u.id, path: u.path, file: u.file, heading: u.heading || '', trail: u.trail || [], kind: u.kind || 'file',
+        start: u.start, end: u.end, hash: u.hash, bytes: u.bytes, context: !!u.context,
+        state: 'unseen', read: null, prior: null, attempts: 0, env_attempts: 0, reason: null, cycle: L.cycle,
+      }
+      if (!u.context) changed = true
+      continue
+    }
+    const contentChanged = cur.hash !== u.hash
+    const lensChanged = !u.context && cur.read && cur.read.lens_version !== lver
+    cur.path = u.path; cur.file = u.file; cur.heading = u.heading || ''; cur.trail = u.trail || []
+    cur.kind = u.kind || 'file'; cur.start = u.start; cur.end = u.end; cur.hash = u.hash; cur.bytes = u.bytes; cur.context = !!u.context
+    if (!u.context && (contentChanged || lensChanged)) {
+      resetUnit(cur, L.cycle)
+      changed = true
+    }
+  }
+  if (changed) {
+    L.probe.pending_bundle = null
+    if (L.stopped) {
+      L.cycle += 1
+      L.round_start = L.cycle
+      L.stopped = null
+      L.questions = []
+    }
+  }
+  return changed
+}
+
+export const factId = (type, parts) => `F-${type[0]}-${sha(canon(parts)).slice(0, 12)}`
+
+// ---------------- 根拠の段と主張の種類の照合 ----------------
+export function evidenceProblems(f, where, { allowExec = false } = {}) {
+  const p = []
+  const allowed = allowExec ? C.EVIDENCE_LEVELS : C.AUDIT_EVIDENCE_LEVELS
+  if (!C.CLAIM_KINDS.includes(f.claim_kind)) p.push(`${where}: claim_kind が ${C.CLAIM_KINDS.join('・')} のどれでもない: ${JSON.stringify(f.claim_kind)}`)
+  if (!Number.isInteger(f.evidence_level) || !allowed.includes(f.evidence_level)) {
+    p.push(`${where}: evidence_level が ${allowed.join('・')} の整数でない: ${JSON.stringify(f.evidence_level)}${!allowExec && (f.evidence_level === 4 || f.evidence_level === 5) ? '（audit は実行しないため 4・5 は付けられない）' : ''}`)
+  }
+  return p
+}
+
+// ---------------- ファイルの段の結果照合 ----------------
+export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
+  if (!rep || typeof rep !== 'object') return ['返り値が無い']
+  const p = []
+  const lIds = new Set(lenses.map((l) => l.id))
+  const seenMap = new Map()
+  if (!Array.isArray(rep.seen)) p.push('seen が配列でない')
+  for (const s of C.arr(rep.seen)) {
+    if (!s || typeof s !== 'object') { p.push('seen の要素が object でない'); continue }
+    if (!lIds.has(s.lens)) { p.push(`seen に知らない観点: ${s.lens}`); continue }
+    if (seenMap.has(s.lens)) p.push(`seen の観点の重複: ${s.lens}`)
+    seenMap.set(s.lens, s)
+    if (!SEEN_ANSWERS.includes(s.answer)) p.push(`seen(${s.lens}): answer が ${SEEN_ANSWERS.join('・')} のどれでもない`)
+    const e = quoteProblem(s.quote, unitText)
+    if (e) p.push(`seen(${s.lens}): ${e}`)
+  }
+  for (const id of lIds) if (!seenMap.has(id)) p.push(`seen に無い観点: ${id}`)
+
+  const foundLenses = new Set()
+  if (rep.findings !== undefined && !Array.isArray(rep.findings)) p.push('findings が配列でない')
+  C.arr(rep.findings).forEach((f, i) => {
+    const w = `findings[${i}]`
+    if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
+    if (!lIds.has(f.lens)) p.push(`${w}: 知らない観点: ${f.lens}`)
+    else foundLenses.add(f.lens)
+    if (!C.isStr(f.claim)) p.push(`${w}: claim が空`)
+    const e = quoteProblem(f.quote, unitText)
+    if (e) p.push(`${w}: ${e}`)
+    if (!obligationIds.includes(f.obligation)) p.push(`${w}: obligation が義務の id でない: ${f.obligation}`)
+    if (!CONFIDENCES.includes(f.confidence)) p.push(`${w}: confidence が不正`)
+    if (!C.SEVERITIES.includes(f.severity)) p.push(`${w}: severity が不正`)
+    if (!AUDIT_LAYERS.includes(f.layer)) p.push(`${w}: layer が不正: ${f.layer}`)
+    p.push(...evidenceProblems(f, w))
+  })
+  for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
+
+  if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
+  C.arr(rep.references).forEach((r, i) => {
+    if (!r || typeof r !== 'object') { p.push(`references[${i}] が object でない`); return }
+    if (!C.isStr(r.claim)) p.push(`references[${i}]: claim が空`)
+    const e = quoteProblem(r.quote, unitText)
+    if (e) p.push(`references[${i}]: ${e}`)
+  })
+  for (const k of ['guarantees', 'premises']) {
+    if (rep[k] !== undefined && !Array.isArray(rep[k])) p.push(`${k} が配列でない`)
+    C.arr(rep[k]).forEach((x, i) => {
+      if (!x || typeof x !== 'object') { p.push(`${k}[${i}] が object でない`); return }
+      if (!C.isStr(x.subject)) p.push(`${k}[${i}]: subject が空`)
+      const e = quoteProblem(x.quote, unitText)
+      if (e) p.push(`${k}[${i}]: ${e}`)
+      if (!CONFIDENCES.includes(x.confidence)) p.push(`${k}[${i}]: confidence が不正`)
+      if (x.obligation !== undefined && x.obligation !== null && !obligationIds.includes(x.obligation)) p.push(`${k}[${i}]: obligation が義務の id でない: ${x.obligation}`)
+    })
+  }
+  return p
+}
+
+export function factsOf(asset, readId, rep) {
+  const loc = (quote) => [{ unit: asset.id, file: asset.file, start: asset.start, end: asset.end, quote }]
+  const out = []
+  for (const f of C.arr(rep.findings)) {
+    const id = factId('finding', ['file', asset.id, readId, f.lens, norm(f.quote), norm(f.claim)])
+    out.push({
+      id, type: 'finding', origin: 'file', unit: asset.id, path: asset.path, paths: [asset.path],
+      file: asset.file, start: asset.start, end: asset.end, read: readId,
+      lens: f.lens, claim: f.claim, quote: f.quote, obligation: f.obligation,
+      confidence: f.confidence, severity: f.severity, layer: f.layer,
+      claim_kind: f.claim_kind, evidence_level: f.evidence_level,
+      locations: loc(f.quote),
+    })
+  }
+  for (const r of C.arr(rep.references)) {
+    const id = factId('reference', ['file', asset.id, readId, norm(r.quote), norm(r.claim)])
+    out.push({ id, type: 'reference', origin: 'file', unit: asset.id, path: asset.path, paths: [asset.path], file: asset.file, start: asset.start, end: asset.end, read: readId, claim: r.claim, quote: r.quote, locations: loc(r.quote) })
+  }
+  for (const g of C.arr(rep.guarantees)) {
+    const id = factId('guarantee', ['file', asset.id, readId, g.subject, norm(g.quote)])
+    out.push({ id, type: 'guarantee', origin: 'file', unit: asset.id, path: asset.path, file: asset.file, start: asset.start, end: asset.end, read: readId, subject: g.subject, quote: g.quote, confidence: g.confidence, obligation: g.obligation || null, locations: loc(g.quote) })
+  }
+  for (const p of C.arr(rep.premises)) {
+    const id = factId('premise', ['file', asset.id, readId, p.subject, norm(p.quote)])
+    out.push({ id, type: 'premise', origin: 'file', unit: asset.id, path: asset.path, file: asset.file, start: asset.start, end: asset.end, read: readId, subject: p.subject, quote: p.quote, confidence: p.confidence, obligation: p.obligation || null, locations: loc(p.quote) })
+  }
+  return out
+}
+
+// ---------------- 静的検査（--link） ----------------
+export function staticFacts(L, textOf) {
+  if (!L.link) return []
+  let re
+  try { re = new RegExp(L.link, 'g') } catch { return [] }
+  const targets = Object.values(L.assets).filter((a) => isTarget(a))
+  const allTexts = Object.values(L.assets).map((a) => ({ a, text: textOf(a) }))
+  const defined = new Set()
+  for (const { text } of allTexts) {
+    re.lastIndex = 0
+    for (let m; (m = re.exec(text));) defined.add(m[0])
+  }
+  const rangeRe = new RegExp(`(${L.link})\\s*[〜~\\-]\\s*(${L.link})`, 'g')
+  const out = []
+  for (const a of targets) {
+    const text = textOf(a)
+    rangeRe.lastIndex = 0
+    for (let m; (m = rangeRe.exec(text));) {
+      const m1 = /^(.*?)(\d+)$/.exec(m[1])
+      const m2 = /^(.*?)(\d+)$/.exec(m[2])
+      if (!m1 || !m2 || m1[1] !== m2[1]) continue
+      const [s, e] = [Number(m1[2]), Number(m2[2])]
+      if (!(e > s && e - s <= 200)) continue
+      for (let n = s; n <= e; n++) {
+        const refId = `${m1[1]}${String(n).padStart(m1[2].length, '0')}`
+        if (defined.has(refId)) continue
+        const id = factId('static', [a.id, a.hash, m[0], refId])
+        out.push({
+          id, type: 'static', origin: 'static', unit: a.id, path: a.path, paths: [a.path],
+          file: a.file, start: a.start, end: a.end, read: a.hash,
+          claim: `範囲参照 ${m[0]} に含まれる ${refId} がどのファイルにも存在しない`,
+          quote: m[0], obligation: null, confidence: 'high', severity: 'MEDIUM', layer: null,
+          claim_kind: 'doc_mismatch', evidence_level: 2,
+          locations: [{ unit: a.id, file: a.file, start: a.start, end: a.end, quote: m[0] }],
+        })
+      }
+    }
+  }
+  return out
+}
+
+// ---------------- 全文レビュー ----------------
+export const contextUnits = (L) => Object.values(L.assets).filter((a) => a.context).sort((a, b) => a.id.localeCompare(b.id))
+const unitOrder = (L) => Object.values(L.assets).filter((a) => isTarget(a)).sort((a, b) => {
+  const ai = L.targets.indexOf(a.path)
+  const bi = L.targets.indexOf(b.path)
+  return (ai === bi ? a.start - b.start : ai - bi) || a.id.localeCompare(b.id)
+})
+export const unitBytes = (a) => a.bytes || 0
+export function fullReviewScope(L) {
+  const ordered = unitOrder(L).map((a) => a.id)
+  if (!ordered.length) return { read: [], unread: [] }
+  const max = lineOf(L.roles, READER_ROLES)
+  const groups = packUnitsTo(ordered, (id) => unitBytes(L.assets[id]), max)
+  const read = groups[0] || []
+  return { read, unread: ordered.slice(read.length) }
+}
+export function syncFullReview(L) {
+  const scope = fullReviewScope(L)
+  const sig = sha(canon({ goal: L.goal.version, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]) })).slice(0, 16)
+  if (!scope.read.length) { L.full_review = null; return }
+  if (!L.full_review || L.full_review.sig !== sig) {
+    L.full_review = { state: 'open', sig, read: scope.read, unread: scope.unread, attempts: 0, read_id: null, reason: null, cause: null }
+  } else {
+    L.full_review.unread = scope.unread
+  }
+}
+export const fullReviewFacts = (L) => (L.full_review && L.full_review.state === 'read' && L.full_review.read_id ? L.facts.filter((f) => f.origin === FULL_REVIEW && f.read === L.full_review.read_id) : [])
+export const fullReviewStatus = (L) => {
+  const fr = L.full_review
+  if (!fr) return { read: [], unread: [], state: null, reason: null, cause: null }
+  return { read: fr.read || [], unread: fr.unread || [], state: fr.state || null, reason: fr.reason || null, cause: fr.cause || null }
+}
+
+// ---------------- 全体の段（意図の生成と確定の規則。実行は probe） ----------------
+const intentId = (kind, parts) => `I-${kind[0]}-${sha(canon([kind, ...parts])).slice(0, 12)}`
+const keyOf = (parts) => sha(canon(parts)).slice(0, 16)
+const subjectName = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, '')
+const closeNames = (a, b) => a !== b && a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))
+export const sampled = (f) => f.severity === 'HIGH' || parseInt(sha(f.id).slice(0, 2), 16) < 64
+export const fileFacts = (L) => L.facts.filter((f) => f.origin === 'file' && (() => { const a = L.assets[f.unit]; return a && !a.context && a.read && a.read.id === f.read })())
+export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filter(([, a]) => isTarget(a)).map(([id, a]) => [id, a.read ? a.read.id : null]).sort())).slice(0, 16)
+
+// audit が所有する probe への判定手引きの文。
+const LAYER_LIST = AUDIT_LAYERS.join('・')
+const SEV_LIST = C.SEVERITIES.join('・')
+const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
+const ADD_GUIDE = `added_findings の要素は { claim, quote, layer（${LAYER_LIST}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。`
+export const PROBE_GUIDES = {
+  alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
+  subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
+  finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}`,
+  premise: `前提が他の単位の保証で満たされているか判定する。verdict は satisfied・unsatisfied。満たす保証があれば satisfied、無ければ unsatisfied にして added_findings に指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
+  goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
+  confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}`,
+  group: `確定した指摘の事実を根本原因で束ねる。全ての key をちょうど 1 つの群か unassigned に入れる。layer は ${LAYER_LIST}。`,
+}
+
+// 意図の kind をリテラル定数で保持（INV-3(c) の誤検知を避けるため、契約ファイルから読んだ値とは比較しない）。
+const K_ALIAS = 'alias'
+const K_SUBJECT = 'subject'
+const K_PREMISE = 'premise'
+const K_FINDING = 'finding'
+const K_GOAL = 'goal'
+const K_CONFIRM = 'confirm'
+const K_GROUP = 'group'
+
+export function board(L) {
+  const phase = L.phase_start.cycle
+  const facts = new Map()
+  const put = (f) => { if (!facts.has(f.id)) facts.set(f.id, f) }
+  for (const f of fileFacts(L)) put(f)
+  for (const f of fullReviewFacts(L)) put(f)
+  for (const f of L.static || []) put(f)
+  const judgments = L.facts.filter((f) => f.type === 'judgment' && f.phase === phase)
+  const added = new Map(L.facts.filter((f) => f.type === 'finding' && f.judgment).map((f) => [f.id, f]))
+  const undec = new Map((L.probe && L.probe.undecided ? L.probe.undecided : []).map((u) => [`${u.id}|${u.key}`, u]))
+  const rs = readsSig(L)
+  const intents = []
+  const byId = new Map()
+
+  const add = (kind, keyParts, basis, extra = {}) => {
+    const id = intentId(kind, keyParts)
+    if (byId.has(id)) return byId.get(id)
+    const k = keyOf(basis.map((x) => { const f = facts.get(x); return `${x}@${(f && (f.read || f.judgment)) || ''}` }))
+    const valid = (j) => {
+      if (j.key !== k) return false
+      if (kind === K_GOAL) return j.verdict === 'supported' ? (j.support || []).every((s) => facts.has(s)) : j.reads === rs
+      if (kind === K_PREMISE && j.verdict === 'unsatisfied') return j.reads === rs
+      return true
+    }
+    const j = judgments.filter((x) => x.intent === id && valid(x)).at(-1) || null
+    const u = !j ? undec.get(`${id}|${k}`) || null : null
+    const it = { id, kind, basis: [...basis], key: k, state: j ? 'closed' : u ? 'undecided' : 'open', judgment: j, ...(u ? { reason: u.reason } : {}), related: [], omitted: 0, ...extra }
+    intents.push(it)
+    byId.set(id, it)
+    if (j) { put(j); for (const fid of j.added || []) if (added.has(fid)) put(added.get(fid)) }
+    return it
+  }
+
+  // 主語と名寄せ
+  const subj = new Map()
+  for (const f of facts.values()) if (f.type === 'guarantee' || f.type === 'premise') { const n = subjectName(f.subject); if (!subj.has(n)) subj.set(n, []); subj.get(n).push(f) }
+  const names = [...subj.keys()].sort()
+  const parent = new Map(names.map((n) => [n, n]))
+  const root = (n) => { while (parent.get(n) !== n) n = parent.get(n); return n }
+  const unsurePairs = []
+  const aliasOpen = new Set()
+  for (let i = 0; i < names.length; i++) for (let k = i + 1; k < names.length; k++) {
+    const [x, y] = [names[i], names[k]]
+    if (!closeNames(x, y)) continue
+    const it = add(K_ALIAS, [x, y], [...subj.get(x), ...subj.get(y)].map((f) => f.id), { names: [x, y] })
+    if (it.state === 'open') { aliasOpen.add(x); aliasOpen.add(y); continue }
+    const same = it.judgment && it.judgment.verdict
+    if (same === 'yes') parent.set(root(x), root(y))
+    else if (same !== 'no') unsurePairs.push([x, y])
+  }
+  const groups = new Map()
+  for (const n of names) { const r = root(n); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(n) }
+  const factsOfNames = (ns) => ns.flatMap((n) => subj.get(n))
+  const subjectSets = []
+  for (const ns of groups.values()) if (new Set(factsOfNames(ns).map((f) => f.unit)).size >= 2) subjectSets.push(ns)
+  for (const [x, y] of unsurePairs) subjectSets.push([...new Set([...groups.get(root(x)), ...groups.get(root(y))])])
+  const seenSets = new Set()
+  for (const ns of subjectSets) {
+    const sorted = [...ns].sort()
+    const sk = JSON.stringify(sorted)
+    if (seenSets.has(sk)) continue
+    seenSets.add(sk)
+    if (sorted.some((n) => aliasOpen.has(n))) continue
+    add(K_SUBJECT, sorted, factsOfNames(sorted).map((f) => f.id), { names: sorted })
+  }
+  for (const p of [...facts.values()].filter((f) => f.type === 'premise')) {
+    const n = subjectName(p.subject)
+    if (aliasOpen.has(n)) continue
+    const ns = groups.get(root(n))
+    const cands = factsOfNames(ns).filter((f) => f.type === 'guarantee' && f.unit !== p.unit)
+    if (cands.length) add(K_PREMISE, [p.id], [p.id, ...cands.map((f) => f.id)])
+  }
+  const base = [...facts.values()].filter((f) => (f.type === 'finding' && (f.origin === 'file' || f.origin === FULL_REVIEW)) || f.type === 'static')
+  for (const f of base) add(K_FINDING, [f.id], [f.id])
+  for (const g of [...L.goal.items, ...L.goal.criteria]) add(K_GOAL, [g.id], [], { item: g.id })
+
+  const all = [...facts.values()]
+  for (const it of intents) {
+    if (it.kind !== K_GOAL) continue
+    it.related = all.filter((f) => ['guarantee', 'premise', 'finding'].includes(f.type) && f.obligation === it.item).map((f) => f.id)
+    const left = all.filter((f) => f.type === 'guarantee' && f.obligation !== it.item).map((f) => f.id)
+    it.omitted = left.length
+    it.omitted_ids = left
+  }
+
+  const findings = deriveFindings(L, facts, intents)
+  const confirmedIds = findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
+  const bundles = (L.probe && Array.isArray(L.probe.groups) ? L.probe.groups : []).filter((g) => g.keys.some((k) => confirmedIds.includes(k)))
+  return { facts, intents, byId, findings, groups: bundles }
+}
+
+export function sameLocationPairs(facts) {
+  const fs = [...facts].filter((f) => f.type === 'finding')
+  const contains = (x, y) => !!x && !!y && (x.includes(y) || y.includes(x))
+  const out = []
+  for (const a of fs.filter((f) => f.origin === FULL_REVIEW)) {
+    for (const b of fs.filter((f) => f.origin === 'file')) {
+      const qb = norm(b.quote || '')
+      if ((a.locations || []).some((l) => l.unit === b.unit && contains(norm(l.quote || ''), qb))) out.push({ pair: [a.id, b.id], unit: b.unit })
+    }
+  }
+  return out
+}
+
+function deriveFindings(L, facts, intents) {
+  const byJudgment = new Map(intents.filter((i) => i.judgment).map((i) => [i.judgment.id, i]))
+  const unitsOf = (x) => (x ? (Array.isArray(x.locations) ? x.locations.map((l) => l.unit) : [x.unit]) : [])
+  const involved = (f) => {
+    const it = f.judgment ? byJudgment.get(f.judgment) : null
+    const ctx = it ? [...it.basis, ...it.related].flatMap((id) => unitsOf(facts.get(id))) : []
+    return [...new Set([...unitsOf(f), ...ctx])].filter(Boolean)
+  }
+  const out = []
+  const refs = []
+  const shape = (f, verdict, j, c, extra = {}) => {
+    const claim_kind = (c && c.claim_kind) || f.claim_kind || 'doc_mismatch'
+    const evidence_level = (c && c.evidence_level) || f.evidence_level || 2
+    const unverified = claim_kind === 'behavior' && evidence_level < 4
+    return {
+      id: f.id, verdict, claim: f.claim, quote: f.quote, paths: f.paths || [f.path],
+      obligation: f.obligation || (j && j.obligation) || (c && c.obligation) || null,
+      confidence: f.confidence || null, severity: f.severity || null,
+      layer: f.layer || (j && j.layer) || (c && c.layer) || null,
+      origin: f.origin, cycle: (j && j.cycle) || L.cycle,
+      claim_kind, evidence_level, unverified,
+      restored: !!extra.restored, dropped: !!extra.dropped,
+      units: involved(f),
+    }
+  }
+  const ref = (f, reason = null) => ({ id: f.id, claim: f.claim, quote: f.quote, origin: f.origin, paths: f.paths || [f.path], reason })
+  const onlyContext = (f) => { const us = unitsOf(f); return us.length > 0 && us.every((u) => L.assets[u] && L.assets[u].context) }
+  const pushConfirmed = (x, f) => (x.obligation && AUDIT_LAYERS.includes(x.layer) && !onlyContext(f) ? out.push(x) : refs.push(ref(x, onlyContext(f) ? '参照のみ' : '義務または層が未指定')))
+  const pushUnverif = (x, f) => (onlyContext(f) ? refs.push(ref(x, '参照のみ')) : out.push(x))
+
+  for (const it of intents) {
+    if (it.kind !== K_FINDING || !it.judgment) continue
+    const f = facts.get(it.basis[0])
+    if (!f) continue
+    const j = it.judgment
+    const c = j.confirm || null
+    const fr = f.origin === FULL_REVIEW
+    if (j.verdict === 'keep' && !fr) {
+      pushConfirmed(shape(f, 'confirmed', j, c), f)
+      continue
+    }
+    if (j.verdict === 'keep' && fr) {
+      if (!c) continue
+      if (c.verdict === 'agree') pushConfirmed(shape(f, 'confirmed', j, c), f)
+      else if (c.verdict === 'unverifiable') pushUnverif(shape(f, 'unverifiable', j, c), f)
+      continue
+    }
+    if (j.verdict === 'drop') {
+      if (!c) continue
+      if (c.verdict === 'disagree') pushConfirmed(shape(f, 'confirmed', j, c, { restored: true }), f)
+      else if (c.verdict === 'unverifiable') pushUnverif(shape(f, 'unverifiable', j, c, { dropped: true }), f)
+    }
+  }
+  for (const f of facts.values()) {
+    if (f.type !== 'finding' || !f.judgment) continue
+    const it = byJudgment.get(f.judgment)
+    const j = it && it.judgment
+    const c = (j && j.confirm) || null
+    if (!c) continue
+    if (c.verdict === 'agree') pushConfirmed(shape(f, 'confirmed', j, c), f)
+    else if (c.verdict === 'unverifiable') pushUnverif(shape(f, 'unverifiable', j, c), f)
+  }
+  for (const f of facts.values()) {
+    if (f.type === 'reference') refs.push(ref(f))
+  }
+  return { list: out, references: refs }
+}
+
+// ---------------- probe への問いの束の作成と答えの取り込み ----------------
+export function buildProbeQuery(L) {
+  const b = board(L)
+  const open = b.intents.filter((i) => i.state === 'open')
+  if (!open.length) return null
+  const openAliases = open.filter((i) => i.kind === K_ALIAS)
+  const chosen = openAliases.length ? openAliases : open
+  const isAliasWave = openAliases.length > 0
+  const stageLabel = isAliasWave ? 'alias' : 'global'
+  const bundleId = `b${L.cycle}-${(L.probe.rounds || 0) + 1}-${stageLabel}`
+  const pairs = sameLocationPairs(b.facts.values())
+  const units = Object.values(L.assets).sort((a, b2) => a.id.localeCompare(b2.id)).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context }))
+
+  const usedFacts = new Set()
+  const intents = chosen.map((it) => {
+    for (const fid of [...it.basis, ...(it.related || [])]) usedFacts.add(fid)
+    const relevantPairs = it.kind === K_FINDING ? pairs.filter((x) => x.pair.includes(it.basis[0])) : []
+    for (const x of relevantPairs) for (const fid of x.pair) usedFacts.add(fid)
+    let verifyMode = 'none'
+    if (it.kind === K_FINDING) {
+      const f = b.facts.get(it.basis[0])
+      if (f && f.origin === FULL_REVIEW) verifyMode = 'all'
+      else if (f && sampled(f)) verifyMode = 'sample'
+    } else if (it.kind === K_SUBJECT || it.kind === K_PREMISE || it.kind === K_GOAL) {
+      verifyMode = 'all'
+    }
+    const verdicts = it.kind === K_ALIAS ? ALIAS_ANSWERS : (VERDICTS[it.kind] || [])
+    const fileUnits = new Set()
+    if (it.kind === K_GOAL) for (const u of units) fileUnits.add(u.id)
+    else {
+      for (const fid of [...it.basis, ...(it.related || [])]) {
+        const f = b.facts.get(fid)
+        if (!f) continue
+        if (f.unit) fileUnits.add(f.unit)
+        for (const loc of f.locations || []) if (loc.unit) fileUnits.add(loc.unit)
+      }
+    }
+    const readable = units.filter((u) => fileUnits.has(u.id)).map(({ id, file, start, end }) => ({ id, file, start, end }))
+    const oIds = (it.omitted_ids || []).slice(0, OMITTED_IDS_MAX)
+    return {
+      id: it.id,
+      key: it.key,
+      kind: it.kind,
+      guide: PROBE_GUIDES[it.kind] || '',
+      verdicts: [...verdicts],
+      verify: { mode: verifyMode, confirm_guide: verifyMode === 'none' ? null : PROBE_GUIDES.confirm },
+      basis: [...it.basis],
+      related: [...(it.related || [])],
+      omitted: it.omitted || 0,
+      omitted_ids: oIds,
+      omitted_more: Math.max(0, (it.omitted_ids || []).length - oIds.length),
+      same_location: relevantPairs,
+      obligation: it.item || null,
+      readable_files: readable,
+    }
+  })
+
+  const facts = [...usedFacts].sort().map((id) => b.facts.get(id)).filter(Boolean).map((f) => ({
+    id: f.id, type: f.type, origin: f.origin, unit: f.unit || null,
+    claim: f.claim ?? null, quote: f.quote ?? null, subject: f.subject ?? null,
+    obligation: f.obligation ?? null, layer: f.layer ?? null, severity: f.severity ?? null,
+    confidence: f.confidence ?? null, claim_kind: f.claim_kind ?? null, evidence_level: f.evidence_level ?? null,
+    locations: (f.locations || []).map((l) => ({ unit: l.unit, file: l.file, start: l.start, end: l.end, quote: l.quote })),
+  }))
+
+  return {
+    bundle_id: bundleId,
+    stage_label: stageLabel,
+    query_file: `probe-query-${bundleId}.json`,
+    answer_file: `answer-${bundleId}.json`,
+    intent_ids: intents.map((i) => i.id),
+    data: {
+      schema: 1,
+      bundle_id: bundleId,
+      stage_label: stageLabel,
+      group: { enabled: !isAliasWave, guide: PROBE_GUIDES.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }' },
+      units,
+      facts,
+      intents,
+    },
+  }
+}
+
+export function applyProbeAnswer(L, answer, textOf) {
+  const b = board(L)
+  const pending = L.probe.pending_bundle
+  if (!pending) return { problems: ['取り込む問いの束が台帳に開いていない'] }
+  if (answer.bundle_id !== pending.id) return { problems: [`bundle_id が違う: 期待は ${pending.id}、答えは ${answer.bundle_id}`] }
+
+  const rs = readsSig(L)
+  const phase = L.phase_start.cycle
+  const problems = []
+  const newFacts = []
+  const newUndecided = []
+
+  const resolveLoc = (loc) => {
+    if (loc.unit) {
+      const a = L.assets[loc.unit]
+      if (!a) return { error: `存在しない単位: ${loc.unit}` }
+      const e = quoteProblem(loc.quote, textOf(a))
+      return e ? { error: `単位 ${loc.unit}: ${e}` } : { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: loc.quote }
+    }
+    const hits = Object.values(L.assets).filter((a) => !quoteProblem(loc.quote, textOf(a)))
+    if (hits.length === 1) {
+      const a = hits[0]
+      return { unit: a.id, path: a.path, file: a.file, start: a.start, end: a.end, quote: loc.quote }
+    }
+    return { error: hits.length === 0 ? `どの単位にも逐語で無い引用: ${loc.quote.slice(0, 30)}` : `複数の単位に一致するため unit の指定が要る: ${hits.map((a) => a.id).join(', ')}` }
+  }
+
+  for (const j of answer.judgments) {
+    const it = b.byId.get(j.intent_id)
+    if (!it) { problems.push(`知らない intent_id: ${j.intent_id}`); continue }
+    if (j.key !== it.key) { problems.push(`intent ${j.intent_id} の key が違う`); continue }
+    const allowedVerdicts = it.kind === K_ALIAS ? ALIAS_ANSWERS : (VERDICTS[it.kind] || [])
+    if (!allowedVerdicts.includes(j.verdict)) { problems.push(`intent ${j.intent_id} の verdict が閉集合の外: ${j.verdict}`); continue }
+    if (j.confirm && j.confirm.evidence_level != null && !C.AUDIT_EVIDENCE_LEVELS.includes(j.confirm.evidence_level)) {
+      problems.push(`intent ${j.intent_id} の confirm.evidence_level が 1〜3 でない: ${j.confirm.evidence_level}`)
+      continue
+    }
+
+    const jid = factId('judgment', [phase, it.id, it.key, j.verdict, norm(j.quote)])
+    const addedIds = []
+    for (const af of j.added_findings || []) {
+      const ep = evidenceProblems(af, `intent ${j.intent_id} の added_findings`)
+      if (ep.length) { problems.push(...ep); continue }
+      if (!C.isStr(af.claim)) { problems.push(`intent ${j.intent_id} の added_findings の claim が空`); continue }
+      if (!C.SEVERITIES.includes(af.severity)) { problems.push(`intent ${j.intent_id} の added_findings の severity が不正: ${af.severity}`); continue }
+      if (!CONFIDENCES.includes(af.confidence)) { problems.push(`intent ${j.intent_id} の added_findings の confidence が不正: ${af.confidence}`); continue }
+      if (!AUDIT_LAYERS.includes(af.layer)) { problems.push(`intent ${j.intent_id} の added_findings の layer が不正: ${af.layer}`); continue }
+      const locs = []
+      for (const loc of af.locations || []) {
+        const r = resolveLoc(loc)
+        if (r.error) problems.push(`intent ${j.intent_id}: ${r.error}`)
+        else locs.push(r)
+      }
+      if (!locs.length) { problems.push(`intent ${j.intent_id} の added_findings に有効な location が無い`); continue }
+      const fid = factId('finding', ['probe', jid, norm(af.quote), norm(af.claim)])
+      addedIds.push(fid)
+      newFacts.push({
+        id: fid, type: 'finding', origin: it.kind, judgment: jid,
+        unit: locs[0].unit, path: locs[0].path, paths: [...new Set(locs.map((l) => l.path))],
+        file: locs[0].file, start: locs[0].start, end: locs[0].end,
+        claim: af.claim, quote: af.quote,
+        obligation: it.item || af.obligation || null,
+        confidence: af.confidence, severity: af.severity, layer: af.layer,
+        claim_kind: af.claim_kind, evidence_level: af.evidence_level,
+        locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })),
+      })
+    }
+    newFacts.push({
+      id: jid, type: 'judgment', origin: 'probe', phase, cycle: L.cycle,
+      intent: it.id, key: it.key, verdict: j.verdict, summary: j.summary, quote: j.quote,
+      obligation: j.obligation || null, layer: j.layer || null,
+      support: j.support || [], added: addedIds, reads: rs,
+      confirm: j.confirm ? { ...j.confirm } : null,
+    })
+  }
+
+  for (const u of answer.undecided || []) {
+    const it = b.byId.get(u.intent_id)
+    if (!it) { problems.push(`undecided に知らない intent_id: ${u.intent_id}`); continue }
+    if (u.key !== it.key) { problems.push(`undecided ${u.intent_id} の key が違う`); continue }
+    newUndecided.push({ id: it.id, key: u.key, kind: it.kind, reason: u.reason })
+  }
+
+  if (problems.length) return { problems }
+
+  // 群の照合は L を書き換える前に仮のコピー上で行い、エラー時に部分変更しない（原子性）。
+  const mergedFacts = [...L.facts, ...newFacts.filter((f) => !L.facts.some((x) => x.id === f.id))]
+  const mergedUndec = [...L.probe.undecided, ...newUndecided.filter((u) => !L.probe.undecided.some((x) => x.id === u.id && x.key === u.key))]
+  let nextGroups = L.probe.groups
+  let nextSat = L.probe.saturation
+  if (answer.groups) {
+    const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
+    const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
+    const gp = C.checkGroups(answer.groups, confirmedIds)
+    if (gp.length) return { problems: gp }
+    nextGroups = (answer.groups.groups || []).map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
+    nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
+  }
+
+  L.facts = mergedFacts
+  L.probe.undecided = mergedUndec
+  L.probe.groups = nextGroups
+  L.probe.saturation = nextSat
+  L.probe.imported.push(pending.id)
+  L.probe.pending_bundle = null
+  L.probe.rounds = (L.probe.rounds || 0) + 1
+  return { problems: [] }
+}
+
+// ---------------- 計画・網羅・次の 1 手 ----------------
+export const needPlan = (L) => !L.user_lenses.length
+export const planWanted = (L) => !L.plan && !L.plan_skipped
+export const todoUnits = (L) => unitOrder(L).filter((a) => a.state === 'unseen').map((a) => a.id)
+
+export function coverage(L) {
+  const us = Object.values(L.assets).filter((a) => isTarget(a))
+  const seen = us.filter((a) => a.state === 'seen').length
+  const disclosed = us.filter((a) => a.state === 'disclosed').length
+  const unseen = us.filter((a) => a.state === 'unseen').length
+  return { total: us.length, seen, disclosed, unseen, ratio: us.length ? Number((seen / us.length).toFixed(4)) : 0 }
+}
+
+export function unverifiedPlanLenses(L) {
+  if (!L.plan || !Array.isArray(L.plan.lenses)) return []
+  return L.plan.lenses.filter((l) => !L.plan_verdicts[C.unitKey(l)])
+}
+
+export function decide(L) {
+  const b = board(L)
+  const answered = new Set((L.answers || []).map((a) => a.target))
+  const phaseAgents = L.agents.length - (L.phase_start ? L.phase_start.agents : 0)
+  if (L.fail_streak >= MAX_FAIL_STREAK) return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた（環境の失敗）`] }
+  if (L.cycle - L.round_start >= L.config.max_cycles) return { stop: 'limit', reasons: [`周の上限（${L.config.max_cycles}）に達した`] }
+  if (phaseAgents >= L.config.max_agents_total) return { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
+
+  // 計画の段
+  if (L.target_gaps.length) {
+    const open = L.target_gaps.filter((g) => !answered.has(g.id))
+    if (open.length) return { stop: 'needs_input', reasons: ['対象に受け持てる単位が無い目標の部分がある'], questions: open.map((g) => ({ id: g.id, text: `${g.goal_id}: ${g.reason}` })) }
+  }
+  const openPlanDefects = L.plan_defects.filter((d) => !answered.has(d.id))
+  if (openPlanDefects.length && L.plan_round > PLAN_ROUNDS) {
+    return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）` })) }
+  }
+  if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && needPlan(L)) {
+    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す' }] }
+  }
+  if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
+    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す' }] }
+  }
+  if (planWanted(L) || openPlanDefects.length || L.plan_replan) return { step: 'plan' }
+  if (L.plan) {
+    const openQ = (L.plan.questions || []).filter((q) => !answered.has(q.id))
+    if (openQ.length) return { stop: 'needs_input', reasons: ['計画役が利用者への質問を出した'], questions: openQ.map((q) => ({ id: q.id, text: `${q.question}（理由: ${q.why_value_judgment}）` })) }
+    if (unverifiedPlanLenses(L).length) return { step: 'unit_verify' }
+  }
+
+  // 対象の単位
+  const cov = coverage(L)
+  if (cov.total === 0) return { stop: 'blocked', cause: 'target', reasons: ['検査対象の単位が 0 件'] }
+
+  // 全文レビュー
+  if (L.full_review && L.full_review.state === 'open') return { step: FULL_REVIEW }
+
+  // ファイルの段
+  if (todoUnits(L).length) return { step: 'file' }
+  if (cov.seen === 0) return { stop: 'blocked', cause: 'failure', reasons: ['読みを受け付けた単位が 1 つも無い'] }
+
+  // 全体の段（probe 呼び出し）
+  if (b.intents.some((i) => i.state === 'open')) return { step: 'probe' }
+
+  // 上の層の確定指摘・群・検証不能
+  const upperGroups = b.groups.filter((g) => C.UPPER.includes(g.layer) && !answered.has(g.id))
+  const upperFindings = b.findings.list.filter((f) => f.verdict === 'confirmed' && C.UPPER.includes(f.layer) && !answered.has(f.id))
+  const unverif = b.findings.list.filter((f) => f.verdict === 'unverifiable' && !answered.has(f.id))
+  if (upperGroups.length || upperFindings.length || unverif.length) {
+    const qs = [
+      ...upperGroups.map((g) => ({ id: g.id, text: `上の層（${g.layer}）の群: ${g.root_cause}` })),
+      ...upperFindings.map((f) => ({ id: f.id, text: `上の層（${f.layer}）の指摘: ${f.claim}` })),
+      ...unverif.map((f) => ({ id: f.id, text: `検証不能の指摘: ${f.claim}` })),
+    ]
+    return { stop: 'needs_input', reasons: ['上の層（方針・要求）の指摘・群、または検証不能の指摘への判断が要る'], questions: qs }
+  }
+
+  return { stop: 'complete', reasons: ['全ての単位の検査と意図の判定が完了した'] }
+}
+
+// ---------------- 指標・較正・契約の組み立て ----------------
+export const carriedRead = (L, a) => !!(a && a.read && a.read.cycle < L.round_start)
+export function provenance(L, f) {
+  const us = (f.units || []).map((id) => L.assets[id]).filter(Boolean)
+  if (!us.length) return 'new'
+  if (us.every((a) => carriedRead(L, a))) return 'carried'
+  if (us.some((a) => a.prior && a.prior.hash === a.hash)) return 'missed'
+  if (us.some((a) => a.prior && a.prior.hash !== a.hash)) return 'fix'
+  return 'new'
+}
+export function calibration(L, confirmed) {
+  if (!L.seeds || !L.seeds.length) return null
+  const hit = []
+  const missed = []
+  for (const s of L.seeds) {
+    const ok = confirmed.some((f) => (!s.path || f.paths.includes(s.path)) && (!s.substring || f.claim.includes(s.substring) || f.quote.includes(s.substring)))
+    if (ok) hit.push(s.id || s.substring || s.path)
+    else missed.push(s.id || s.substring || s.path)
+  }
+  return { total: L.seeds.length, hit: hit.length, missed, recall: Number((hit.length / L.seeds.length).toFixed(4)) }
+}
+
+function dedupeFindings(L, list, groups) {
+  const map = new Map()
+  for (const f of list) {
+    const key = canon([f.verdict, [...(f.paths || [])].sort(), norm(f.quote), norm(f.claim), f.layer, f.origin])
+    const gIds = groups.filter((g) => g.keys.includes(f.id)).map((g) => g.id)
+    if (!map.has(key)) {
+      map.set(key, {
+        id: f.id, ids: [f.id], verdict: f.verdict, claim: f.claim, quote: f.quote,
+        layer: f.layer || null, obligation: f.obligation || null, severity: f.severity || null,
+        confidence: f.confidence || null, origin: f.origin, provenance: provenance(L, f),
+        paths: [...new Set(f.paths || [])], groups: gIds,
+        claim_kind: f.claim_kind, evidence_level: f.evidence_level,
+        unverified: !!f.unverified, restored: !!f.restored, dropped: !!f.dropped,
+      })
+    } else {
+      const cur = map.get(key)
+      if (!cur.ids.includes(f.id)) cur.ids.push(f.id)
+      for (const g of gIds) if (!cur.groups.includes(g)) cur.groups.push(g)
+    }
+  }
+  return [...map.values()]
+}
+
+export function statusOf(L) {
+  const b = board(L)
+  const confirmed = dedupeFindings(L, b.findings.list.filter((f) => f.verdict === 'confirmed'), b.groups)
+  const unverifiable = dedupeFindings(L, b.findings.list.filter((f) => f.verdict === 'unverifiable'), b.groups)
+  const vCounts = new Map()
+  const lCounts = new Map()
+  for (const f of [...confirmed, ...unverifiable]) {
+    vCounts.set(f.verdict, (vCounts.get(f.verdict) || 0) + 1)
+    if (f.layer) lCounts.set(f.layer, (lCounts.get(f.layer) || 0) + 1)
+  }
+  const units = unitOrder(L).map((a) => ({
+    id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, hash: a.hash,
+    state: a.state, reason: a.reason || null, carried: carriedRead(L, a),
+  }))
+  const context = contextUnits(L).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, hash: a.hash }))
+  const skip = units.filter((u) => u.state === 'disclosed').map((u) => ({ id: u.id, path: u.path, reason: u.reason || '' }))
+  const undecided = b.intents.filter((i) => i.state === 'undecided').map((i) => ({ id: i.id, key: i.key, kind: i.kind, reason: i.reason || '' }))
+  const fr = fullReviewStatus(L)
+  const unseen = [
+    ...skip.map((s) => ({ what: s.id, why: s.reason || '読めなかった' })),
+    ...undecided.map((u) => ({ what: u.id, why: u.reason || '判定できなかった' })),
+    ...fr.unread.map((id) => ({ what: `full_review:${id}`, why: '全文レビューの文脈に収まらなかった' })),
+  ]
+  const roleMap = new Map()
+  for (const a of L.agents) {
+    const r = roleMap.get(a.role) || { role: a.role, count: 0, failed: 0 }
+    r.count += 1
+    if (!a.ok) r.failed += 1
+    roleMap.set(a.role, r)
+  }
+  return {
+    schema: 1,
+    cycle: L.cycle,
+    stopped: L.stopped,
+    questions: L.questions || [],
+    pending: L.pending ? { call_id: L.pending.call_id, step: L.pending.step, wave: L.pending.wave_id } : null,
+    events: L.events,
+    calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
+    agents_total: L.agents.length,
+    unseen,
+    phase: L.phase,
+    goal_version: L.goal.version,
+    units,
+    context,
+    coverage: coverage(L),
+    skip,
+    full_review: fr,
+    findings: {
+      verdict_counts: [...vCounts.entries()].sort().map(([verdict, count]) => ({ verdict, count })),
+      layer_counts: [...lCounts.entries()].sort().map(([layer, count]) => ({ layer, count })),
+      confirmed,
+      unverifiable,
+    },
+    references: b.findings.references,
+    groups: b.groups.map((g) => ({ id: g.id, layer: g.layer, root_cause: g.root_cause, keys: g.keys })),
+    intents: b.intents.map((i) => ({ id: i.id, key: i.key, kind: i.kind, state: i.state })),
+    undecided,
+    phases: L.phase_records || [],
+    saturation: L.probe.saturation || [],
+    calibration: calibration(L, confirmed),
+    metrics: {
+      reads_new: units.filter((u) => u.state === 'seen' && !u.carried).length,
+      reads_carried: units.filter((u) => u.state === 'seen' && u.carried).length,
+      role_agents: [...roleMap.values()].sort((a, b2) => a.role.localeCompare(b2.role)),
+    },
+  }
+}
+
+export function phaseOf(L) {
+  return {
+    schema: 1,
+    phase: L.phase,
+    frame_sig: frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, link: L.link }),
+    phase_start: { ...L.phase_start },
+  }
+}
+
+// 台帳の固有の欄の照合。
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
+export function ledgerProblems(L) {
+  const p = []
+  if (typeof L.repo !== 'string') p.push('repo が文字列でない')
+  for (const k of ['targets', 'contexts', 'lenses', 'user_lenses', 'facts', 'answers', 'questions', 'phase_records']) {
+    if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
+  }
+  if (!isObj(L.goal) || typeof L.goal.version !== 'string' || !Array.isArray(L.goal.items)) p.push('goal が { version, items, ... } でない')
+  if (!isObj(L.assets)) p.push('assets が object でない')
+  if (!isObj(L.probe) || !Array.isArray(L.probe.imported)) p.push('probe が { imported, ... } でない')
+  if (!isObj(L.phase_start) || !Number.isInteger(L.phase_start.cycle)) p.push('phase_start が不正')
+  if (!isObj(L.config) || !Number.isInteger(L.config.max_cycles) || !Number.isInteger(L.config.max_agents_total)) p.push('config が不正')
+  if (!isObj(L.roles) || !['planner', 'unit_verifier', 'full_reviewer', 'file_reader'].every((r) => isObj(L.roles[r]))) p.push('roles に 4 役が揃っていない')
+  return p
+}

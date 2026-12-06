@@ -207,9 +207,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
 | `LOOM_STATUS`・`GOAL_STATUS`・`DESIGN_STATUS`・`TEST_STATUS`・`IMPLEMENT_STATUS`・`VERIFY_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
-| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `statusSchema({})` |
+| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録） |
+| `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
+| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
+| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
 
-design の `units.json`、audit の `phase.json`、probe の問いと答え、retro の `routes.json` は、それぞれの段が登録する（S1 で形を先に決めると、作る段の設計を ledger が先取りする）。goal の契約だけを S1 で入れるのは、S3 が S2 を待たず fixture の契約で進むため（loom.md「実装の順序」）。
+design の `units.json`、retro の `routes.json` は、それぞれの段が登録する（S1 で形を先に決めると、作る段の設計を ledger が先取りする）。goal の契約だけを S1 で入れるのは、S3 が S2 を待たず fixture の契約で進むため（loom.md「実装の順序」）。
 
 **goal の契約（`goal.json`）。**
 

@@ -1,0 +1,97 @@
+// audit-cli.mjs の単体テスト: init（goal 契約の性質照合）・reframe・config・hint・status・answer・判断ログ・--context。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { cli, putFile, setup, validGoalContract } from './test-harness.mjs'
+
+test('init: out/goal/goal.json が無ければ拒み、unmet が残る goal.json も拒む', (t) => {
+  const s1 = setup(t, { goal: null, init: false })
+  const r1 = cli(...s1.initArgv)
+  assert.equal(r1.code, 2)
+  assert.match(r1.error, /goal\.json/)
+
+  const s2 = setup(t, {
+    goal: validGoalContract({ unmet: [{ id: 'O1', outcome: '未対応の成果', quotes: [{ source: 'request', quote: '仕様どおりに動くか確かめて' }] }] }),
+    init: false,
+  })
+  const r2 = cli(...s2.initArgv)
+  assert.equal(r2.code, 2)
+  assert.match(r2.error, /unmet/)
+})
+
+test('init: goal.json が unmet 0 件なら受理し、phase.json と status-<label>.json を契約スキーマどおりに書く', (t) => {
+  const s = setup(t, { phase: 'design' })
+  assert.equal(s.r.code, 0)
+  assert.equal(s.r.phase, 'design')
+  const ph = readContract(s.state, KIND.AUDIT_PHASE)
+  assert.equal(ph.phase, 'design')
+  assert.equal(ph.phase_start.cycle, 1)
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-design.json' })
+  assert.equal(st.goal_version, 'goal-v1')
+  assert.equal(st.units.length, 1)
+  assert.equal(st.coverage.total, 1)
+})
+
+test('init: --phase 未指定なら status-default.json に書き、不正な --phase や --link は拒む', (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-default.json' })
+  assert.equal(st.phase, null)
+
+  const badPhase = setup(t, { phase: 'Bad/Phase', init: false })
+  assert.equal(cli(...badPhase.initArgv).code, 2)
+
+  const badLink = setup(t, { args: ['--link', '[unclosed'], init: false })
+  assert.equal(cli(...badLink.initArgv).code, 2)
+})
+
+test('reframe: 同段・同枠なら kept: true で持ち越し、別段や目標変更なら phase_records に退避して kept: false', (t) => {
+  const s = setup(t, { phase: 'design' })
+  assert.equal(s.r.code, 0)
+  const r1 = cli('reframe', '--state', s.state, '--phase', 'design', '--target', s.targetPaths[0])
+  assert.equal(r1.code, 0)
+  assert.equal(r1.kept, true)
+  assert.equal(readContract(s.state, KIND.AUDIT_PHASE).phase_start.reframes, 1)
+
+  const f2 = putFile(s.repo, 'impl.mjs', 'export const x = 1\n')
+  const r2 = cli('reframe', '--state', s.state, '--phase', 'impl', '--target', f2)
+  assert.equal(r2.code, 0)
+  assert.equal(r2.kept, false)
+  const ph = readContract(s.state, KIND.AUDIT_PHASE)
+  assert.equal(ph.phase, 'impl')
+  assert.equal(ph.phase_start.reframes, 0)
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st.phases.length, 1)
+  assert.equal(st.phases[0].phase, 'design')
+})
+
+test('config と hint: 上限変更は判断ログに残り、hint は H<n> で足せる', (t) => {
+  const s = setup(t, { phase: 'design' })
+  const h = cli('hint', '--state', s.state, '--text', '境界条件を重点的に見る')
+  assert.equal(h.code, 0)
+  assert.equal(h.id, 'H1')
+
+  const c = cli('config', '--state', s.state, '--max-cycles', '4', '--max-agents-total', '100')
+  assert.equal(c.code, 0)
+  assert.deepEqual(c.config, { max_cycles: 4, max_agents_total: 100 })
+  const rows = readLog(s.state)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'limit')
+  assert.equal(rows[0].skill, 'audit')
+})
+
+test('answer: 目標自体の修正（goal 等）は台帳に無い id として拒む', (t) => {
+  const s = setup(t)
+  const r = cli('answer', '--state', s.state, '--id', 'goal', '--text', '書き換え')
+  assert.equal(r.code, 2)
+})
+
+test('--context: 参照ファイルは units / coverage に数えず context に載せる', (t) => {
+  const s = setup(t, { contexts: { 'ref.md': '# 参照\n\n既存の規約。\n' } })
+  assert.equal(s.r.code, 0)
+  const st = cli('status', '--state', s.state)
+  assert.equal(st.code, 0)
+  assert.equal(st.units.length, 1)
+  assert.equal(st.context.length, 1)
+  assert.equal(st.coverage.total, 1)
+})

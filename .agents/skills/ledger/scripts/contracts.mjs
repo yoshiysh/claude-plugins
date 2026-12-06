@@ -82,12 +82,145 @@ export const GOAL_SCHEMA = obj({
   unmet: list(obj({ id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES })),
 })
 
+// audit と probe の契約（audit の references/design.md「契約ファイルと ledger の変更」）。
+const bool = { type: 'bool' }
+const num = { type: 'number' }
+const CLAIM_KIND = { type: 'string', enum: ['doc_mismatch', 'behavior'] }
+const EVIDENCE_LEVEL = { type: 'int', enum: [1, 2, 3, 4, 5] }
+const AUDIT_FINDING = obj({
+  id: text,
+  ids: list(text),
+  verdict: text,
+  claim: str,
+  quote: str,
+  layer: orNull(str),
+  obligation: orNull(str),
+  severity: orNull(str),
+  confidence: orNull(str),
+  origin: text,
+  provenance: orNull(str),
+  paths: list(text),
+  groups: list(text),
+  claim_kind: CLAIM_KIND,
+  evidence_level: EVIDENCE_LEVEL,
+  unverified: bool,
+  restored: bool,
+  dropped: bool,
+})
+export const AUDIT_STATUS_SCHEMA = statusSchema({
+  phase: orNull(str),
+  goal_version: text,
+  units: list(obj({ id: text, path: text, file: text, start: int0, end: int0, hash: text, state: { type: 'string', enum: ['unseen', 'seen', 'disclosed'] }, reason: orNull(str), carried: bool })),
+  context: list(obj({ id: text, path: text, file: text, start: int0, end: int0, hash: text })),
+  coverage: obj({ total: int0, seen: int0, disclosed: int0, unseen: int0, ratio: num }),
+  skip: list(obj({ id: text, path: text, reason: str })),
+  full_review: obj({ read: list(text), unread: list(text), state: orNull({ type: 'string', enum: ['open', 'read', 'failed'] }), reason: orNull(str), cause: orNull({ type: 'string', enum: ['lost', 'unsubmitted', 'rejected'] }) }),
+  findings: obj({
+    verdict_counts: list(obj({ verdict: text, count: int0 })),
+    layer_counts: list(obj({ layer: text, count: int0 })),
+    confirmed: list(AUDIT_FINDING),
+    unverifiable: list(AUDIT_FINDING),
+  }),
+  references: list(obj({ id: text, claim: str, quote: str, origin: text, paths: list(text), reason: orNull(str) })),
+  groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })),
+  intents: list(obj({ id: text, key: text, kind: text, state: { type: 'string', enum: ['open', 'closed', 'undecided'] } })),
+  undecided: list(obj({ id: text, key: text, kind: text, reason: str })),
+  phases: list(obj({ phase: text, confirmed: int0, unverifiable: int0, groups: int0, events: int0 })),
+  saturation: list(obj({ cycle: { type: 'int', min: 1 }, confirmed: int0, groups: int0 })),
+  calibration: orNull(obj({ total: int0, hit: int0, missed: list(text), recall: num })),
+  metrics: obj({ reads_new: int0, reads_carried: int0, role_agents: list(obj({ role: text, count: int0, failed: int0 })) }),
+})
+export const AUDIT_PHASE_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  phase: orNull(str),
+  frame_sig: text,
+  phase_start: obj({ cycle: { type: 'int', min: 1 }, agents: int0, events: int0, reframes: int0 }),
+})
+export const PROBE_QUERY_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  bundle_id: text,
+  stage_label: text,
+  group: obj({ enabled: bool, guide: str, schema_hint: str }),
+  units: list(obj({ id: text, path: text, file: text, start: int0, end: int0, context: bool })),
+  facts: list(obj({
+    id: text,
+    type: text,
+    origin: text,
+    unit: orNull(text),
+    claim: orNull(str),
+    quote: orNull(str),
+    subject: orNull(str),
+    obligation: orNull(str),
+    layer: orNull(str),
+    severity: orNull(str),
+    confidence: orNull(str),
+    claim_kind: orNull(str),
+    evidence_level: orNull(EVIDENCE_LEVEL),
+    locations: list(obj({ unit: text, file: text, start: int0, end: int0, quote: str })),
+  })),
+  intents: list(obj({
+    id: text,
+    key: text,
+    kind: text,
+    guide: text,
+    verdicts: list(text),
+    verify: obj({ mode: { type: 'string', enum: ['all', 'sample', 'none'] }, confirm_guide: orNull(str) }),
+    basis: list(text),
+    related: list(text),
+    omitted: int0,
+    omitted_ids: list(text),
+    omitted_more: int0,
+    same_location: list(obj({ pair: list(text), unit: text })),
+    obligation: orNull(text),
+    readable_files: list(obj({ id: text, file: text, start: int0, end: int0 })),
+  })),
+})
+export const PROBE_ANSWER_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  bundle_id: text,
+  judgments: list(obj({
+    intent_id: text,
+    key: text,
+    verdict: text,
+    summary: str,
+    quote: str,
+    support: list(text),
+    obligation: orNull(str),
+    layer: orNull(str),
+    added_findings: list(obj({
+      claim: text,
+      quote: str,
+      layer: text,
+      obligation: orNull(str),
+      severity: { type: 'string', enum: ['HIGH', 'MEDIUM', 'LOW'] },
+      confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+      claim_kind: CLAIM_KIND,
+      evidence_level: EVIDENCE_LEVEL,
+      locations: list(obj({ unit: orNull(text), quote: str })),
+    })),
+    confirm: orNull(obj({
+      verdict: { type: 'string', enum: ['agree', 'disagree', 'unverifiable'] },
+      quote: str,
+      reason: str,
+      obligation: orNull(str),
+      layer: orNull(str),
+      claim_kind: orNull(CLAIM_KIND),
+      evidence_level: orNull(EVIDENCE_LEVEL),
+    }, ['obligation', 'layer'])),
+  }, ['obligation', 'layer'])),
+  undecided: list(obj({ intent_id: text, key: text, reason: str })),
+  groups: orNull(obj({ groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })), unassigned: list(text) })),
+})
+
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
 const STATUS_DIRS = { LOOM_STATUS: 'loom', GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', TEST_STATUS: 'test', IMPLEMENT_STATUS: 'implement', VERIFY_STATUS: 'verify', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: statusSchema({}), status: true })),
-  { kind: 'AUDIT_STATUS', dir: 'audit', file: /^status-[a-z0-9_-]+\.json$/, schema: statusSchema({}), status: true },
+  { kind: 'AUDIT_STATUS', dir: 'audit', file: /^status-[a-z0-9_-]+\.json$/, schema: AUDIT_STATUS_SCHEMA, status: true },
+  { kind: 'AUDIT_PHASE', dir: 'audit', file: 'phase.json', schema: AUDIT_PHASE_SCHEMA, status: false },
+  { kind: 'PROBE_QUERY', dir: 'audit', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
+  { kind: 'PROBE_ANSWER', dir: 'probe', file: /^answer-[a-z0-9_-]+\.json$/, schema: PROBE_ANSWER_SCHEMA, status: false },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
