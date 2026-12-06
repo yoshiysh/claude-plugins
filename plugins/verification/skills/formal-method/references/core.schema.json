@@ -1074,7 +1074,7 @@
     "IntakeInput": {
       "description": "intake サブコマンドの入力（受付・対象指紋固定・out/request.json と out/manifest.json の確定）",
       "type": "object",
-      "required": ["state_dir", "run_id", "workspace", "request"],
+      "required": ["state_dir", "run_id", "workspace", "request", "created_at"],
       "properties": {
         "state_dir": { "$ref": "#/$defs/FilePath" },
         "run_id": { "$ref": "#/$defs/Id" },
@@ -1221,7 +1221,9 @@
       "basis_other_part": { "enum": "AssumptionBasisKind", "value": "他の部分の保証" },
       "result_holds": { "enum": "ConfirmationResult", "value": "成り立つ" },
       "result_fails": { "enum": "ConfirmationResult", "value": "成り立たない" },
-      "result_unknown": { "enum": "ConfirmationResult", "value": "確認できず" }
+      "result_unknown": { "enum": "ConfirmationResult", "value": "確認できず" },
+      "stage_intake": { "enum": "Stage", "value": "受付" },
+      "stage_aggregate": { "enum": "Stage", "value": "集約" }
     },
     "texts": {
       "unread_non_text": "テキストでないファイル",

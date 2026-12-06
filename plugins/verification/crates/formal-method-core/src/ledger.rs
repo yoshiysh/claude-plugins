@@ -1,21 +1,15 @@
 //! 契約台帳（`ledger.json`）、状態空間の鮮度判定（`status`）、判断ログ（`decisions.tsv`）。
 
-use crate::contract::{contract_def_name, contract_rel_path, validate_against_def};
+use crate::contract::{contract_def_name, contract_rel_path, multi_file_dir, validate_against_def};
 use crate::error::InputError;
 use crate::schema;
-use crate::storage::{
-    StateLock, StorageError, atomic_write, hash_file, sha256_bytes, write_checked,
-};
+use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
+use crate::types;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const MULTI_FILE_DIRS: [(&str, &str); 3] = [
-    ("model", "out/models"),
-    ("checks", "out/checks"),
-    ("reviews", "out/reviews"),
-];
 
 const TSV_HEADER: &str = "ts\tspace\tdecision\twhy\tevidence\tresult\n";
 
@@ -65,7 +59,7 @@ pub(crate) fn register_contracts_in_ledger(
 }
 
 fn collect_contract_files(state_dir: &Path, space: &str) -> Vec<String> {
-    if let Some((_, dir_rel)) = MULTI_FILE_DIRS.iter().find(|(s, _)| *s == space) {
+    if let Some(dir_rel) = multi_file_dir(space) {
         let dir = state_dir.join(dir_rel);
         let Ok(rd) = fs::read_dir(&dir) else {
             return Vec::new();
@@ -92,13 +86,19 @@ fn collect_contract_files(state_dir: &Path, space: &str) -> Vec<String> {
     Vec::new()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateDirInput {
+    state_dir: String,
+}
+
 /// `status` サブコマンド: `stateDir` 内の全状態空間を走査し、鮮度（fresh / stale / missing / invalid）と次の段を返す。
 pub fn run_status(input: Value) -> Result<Value, InputError> {
-    let state_dir_str = input
-        .get("state_dir")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
+    let parsed: StateDirInput = types::parse(input)?;
+    if parsed.state_dir.is_empty() {
+        return Err(InputError::new("state_dir が空でない文字列でない"));
+    }
+    let state_dir_str = parsed.state_dir.as_str();
     let state_dir = PathBuf::from(state_dir_str);
     let spaces = schema::enum_values("StateSpace")
         .ok_or_else(|| InputError::new("StateSpace 列挙が無い"))?;
@@ -163,6 +163,17 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 }
                 continue;
             }
+            let kind = val
+                .get("meta")
+                .and_then(|m| m.get("contract_kind"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if kind != space {
+                invalid_problems.push(format!(
+                    "{rel}: meta.contract_kind が {space} でなく {kind}"
+                ));
+                continue;
+            }
             if let Some(digests) = val
                 .get("meta")
                 .and_then(|m| m.get("input_digests"))
@@ -212,12 +223,11 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
 
 /// `ledger` サブコマンド（読み取り専用）: `ledger.json` の登録一覧と実ファイル指紋の整合性を返す。
 pub fn run_ledger(input: Value) -> Result<Value, InputError> {
-    let state_dir_str = input
-        .get("state_dir")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
-    let state_dir = PathBuf::from(state_dir_str);
+    let parsed: StateDirInput = types::parse(input)?;
+    if parsed.state_dir.is_empty() {
+        return Err(InputError::new("state_dir が空でない文字列でない"));
+    }
+    let state_dir = PathBuf::from(&parsed.state_dir);
     let ledger_path = state_dir.join("ledger.json");
     if !ledger_path.is_file() {
         return Ok(json!({
@@ -280,27 +290,28 @@ fn sanitize_tsv_cell(s: &str) -> String {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionLogInput {
+    state_dir: String,
+    action: String,
+    entry: Option<Value>,
+}
+
 /// `decision-log` サブコマンド: `decisions.tsv` への append-only 追記または読み取り。
 pub fn run_decision_log(input: Value) -> Result<Value, InputError> {
-    let obj = input
-        .as_object()
-        .ok_or_else(|| InputError::new("入力は object でなければならない"))?;
-    let state_dir_str = obj
-        .get("state_dir")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
-    let action = obj
-        .get("action")
-        .and_then(Value::as_str)
-        .ok_or_else(|| InputError::new("action は append か read でなければならない"))?;
-    let state_dir = PathBuf::from(state_dir_str);
+    let parsed: DecisionLogInput = types::parse(input)?;
+    if parsed.state_dir.is_empty() {
+        return Err(InputError::new("state_dir が空でない文字列でない"));
+    }
+    let state_dir = PathBuf::from(&parsed.state_dir);
     let tsv_path = state_dir.join("decisions.tsv");
 
-    match action {
+    match parsed.action.as_str() {
         "append" => {
-            let entry = obj
-                .get("entry")
+            let entry = parsed
+                .entry
+                .as_ref()
                 .ok_or_else(|| InputError::new("append には entry が必要"))?;
             let problems = validate_against_def("DecisionLogEntry", entry);
             if !problems.is_empty() {
@@ -323,7 +334,7 @@ pub fn run_decision_log(input: Value) -> Result<Value, InputError> {
                 .join("\t");
             body.push_str(&cols);
             body.push('\n');
-            atomic_write(&tsv_path, body.as_bytes()).map_err(|e| InputError::new(e.message()))?;
+            write_checked(&tsv_path, body.as_bytes()).map_err(|e| InputError::new(e.message()))?;
             let count = body.lines().count().saturating_sub(1);
             Ok(json!({
                 "ok": true,
@@ -332,6 +343,9 @@ pub fn run_decision_log(input: Value) -> Result<Value, InputError> {
             }))
         }
         "read" => {
+            if parsed.entry.is_some() {
+                return Err(InputError::new("read には entry を指定できない"));
+            }
             if !tsv_path.is_file() {
                 return Ok(json!({
                     "ok": true,
@@ -364,6 +378,6 @@ pub fn run_decision_log(input: Value) -> Result<Value, InputError> {
                 "entries": entries,
             }))
         }
-        _ => Err(InputError::new(format!("未知の action: {action}"))),
+        other => Err(InputError::new(format!("未知の action: {other}"))),
     }
 }

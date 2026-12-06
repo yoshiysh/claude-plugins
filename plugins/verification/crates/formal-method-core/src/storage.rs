@@ -119,31 +119,83 @@ pub fn write_checked(final_path: &Path, data: &[u8]) -> Result<String, StorageEr
 }
 
 /// 短時間の書き込み排他ロック（`state.lock`）。Drop で自動解放する。
+/// 異常終了（SIGKILL 等）で残ったロックは保持 pid の生存を確認して回収する。
 pub struct StateLock {
     path: PathBuf,
+}
+
+fn parse_lock_pid(path: &Path) -> Option<u32> {
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("pid=") {
+            return rest.trim().parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+/// Unix 環境で `kill -0 <pid>` によりプロセス生存を確認する。
+/// 判定不能な場合は安全側（生存扱い: true）に倒す。
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        match std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+        {
+            Ok(out) => {
+                if out.status.success() {
+                    true
+                } else {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    // EPERM（権限不足）なら別ユーザーの生存プロセスなので生きている扱い
+                    stderr.contains("Operation not permitted")
+                }
+            }
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
 }
 
 impl StateLock {
     pub fn acquire(state_dir: &Path) -> Result<Self, StorageError> {
         fs::create_dir_all(state_dir).map_err(|e| StorageError::Io(e.to_string()))?;
         let path = state_dir.join("state.lock");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    StorageError::LockBusy(path.display().to_string())
-                } else {
-                    StorageError::Io(e.to_string())
+        let max_attempts = 5;
+        for attempt in 0..max_attempts {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    let pid = std::process::id();
+                    let _ = writeln!(f, "pid={pid}");
+                    if !skip_fsync() {
+                        let _ = f.sync_all();
+                    }
+                    return Ok(Self { path });
                 }
-            })?;
-        let pid = std::process::id();
-        let _ = writeln!(f, "pid={pid}");
-        if !skip_fsync() {
-            let _ = f.sync_all();
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // 保持プロセスが既に死んでいれば stale lock として回収する
+                    if let Some(holder_pid) = parse_lock_pid(&path)
+                        && !is_pid_alive(holder_pid)
+                    {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    if attempt + 1 < max_attempts {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
+                Err(e) => return Err(StorageError::Io(e.to_string())),
+            }
         }
-        Ok(Self { path })
+        Err(StorageError::LockBusy(path.display().to_string()))
     }
 }
 

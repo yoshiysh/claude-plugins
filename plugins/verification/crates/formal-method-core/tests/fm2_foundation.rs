@@ -1,7 +1,7 @@
 //! FM-2 (#293): 受付・対象固定・契約 I/O・台帳・鮮度判定・判断ログ・AC-13・INV-V2・INV-V4 の統合テスト。
 mod common;
 
-use common::{assert_conforms, call, temp_path};
+use common::{assert_conforms, assert_input_error_value, call, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -37,6 +37,8 @@ fn sample_request(loc: &str) -> Value {
     })
 }
 
+const TS: &str = "2026-12-06T00:00:00Z";
+
 #[test]
 fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
     let ws = TempDir::new("fm2-ws");
@@ -50,7 +52,7 @@ fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
             "run_id": "run-001",
             "workspace": ws.path().to_str().unwrap(),
             "request": sample_request("spec.md"),
-            "created_at": "2026-12-06T00:00:00Z"
+            "created_at": TS
         }),
     );
     assert_conforms(&out, "IntakeOutput");
@@ -66,7 +68,6 @@ fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
     out_files.sort();
     assert_eq!(out_files, ["manifest.json", "request.json"]);
 
-    // validate-contract で両方 ok
     for (rel, space) in [
         ("out/request.json", "request"),
         ("out/manifest.json", "manifest"),
@@ -82,7 +83,6 @@ fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
         assert_eq!(v["ok"], json!(true), "{rel}: {v}");
     }
 
-    // ledger の整合性が取れている
     let led = call(
         "ledger",
         &json!({ "state_dir": state.path().to_str().unwrap() }),
@@ -92,7 +92,6 @@ fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
     assert_eq!(led["entries"].as_array().unwrap().len(), 2);
     assert_eq!(led["mismatches"].as_array().unwrap().len(), 0);
 
-    // status で request・manifest が fresh、次が inventory
     let st = call(
         "status",
         &json!({ "state_dir": state.path().to_str().unwrap() }),
@@ -107,76 +106,104 @@ fn intake_happy_path_writes_only_request_and_manifest_inv_v2() {
 }
 
 #[test]
-fn intake_rejects_invalid_requests_sp001() {
+fn intake_rejects_invalid_requests_sp001_with_exact_codes() {
     let ws = TempDir::new("fm2-ws-bad");
     let state = TempDir::new("fm2-state-bad");
     fs::write(ws.path().join("a.md"), "hello\n").unwrap();
 
-    let bad_cases = [
-        json!({ "targets": [], "goals": [{ "id": "g1", "text": "x" }] }),
-        json!({ "targets": [{ "id": "t1", "location": "a.md" }], "goals": [] }),
-        json!({
-            "targets": [
-                { "id": "t1", "location": "a.md" },
-                { "id": "t1", "location": "a.md" }
-            ],
-            "goals": [{ "id": "g1", "text": "x" }]
-        }),
-        json!({
-            "targets": [{ "id": "t1", "location": "a.md" }],
-            "goals": [{ "id": "g1", "text": "x" }],
-            "scope": { "include": [{ "kind": "target", "id": "t1" }], "exclude": [{ "item": { "kind": "goal", "id": "g1" } }] }
-        }),
-        json!({
-            "targets": [{ "id": "t1", "location": "a.md" }],
-            "goals": [{ "id": "g1", "text": "x" }],
-            "time_limit_seconds": 0
-        }),
-        json!({
-            "targets": [{ "id": "t1", "location": "https://example.com/spec.md" }],
-            "goals": [{ "id": "g1", "text": "x" }]
-        }),
-        json!({
-            "targets": [{
-                "id": "t1",
-                "location": "a.md",
-                "content_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-            }],
-            "goals": [{ "id": "g1", "text": "x" }]
-        }),
-        json!({
-            "targets": [{ "id": "t1", "location": "a.md" }],
-            "goals": [{
-                "id": "g1",
-                "text": "x",
-                "source": { "target_id": "t1", "file": "a.md", "span": "L1-L99" }
-            }]
-        }),
+    let bad_cases: [(&str, Value); 8] = [
+        (
+            "target_missing",
+            json!({ "targets": [], "goals": [{ "id": "g1", "text": "x" }] }),
+        ),
+        (
+            "goal_missing",
+            json!({ "targets": [{ "id": "t1", "location": "a.md" }], "goals": [] }),
+        ),
+        (
+            "duplicate_id",
+            json!({
+                "targets": [
+                    { "id": "t1", "location": "a.md" },
+                    { "id": "t1", "location": "a.md" }
+                ],
+                "goals": [{ "id": "g1", "text": "x" }]
+            }),
+        ),
+        (
+            "exclude_without_reason",
+            json!({
+                "targets": [{ "id": "t1", "location": "a.md" }],
+                "goals": [{ "id": "g1", "text": "x" }],
+                "scope": { "include": [{ "kind": "target", "id": "t1" }], "exclude": [{ "item": { "kind": "goal", "id": "g1" } }] }
+            }),
+        ),
+        (
+            "time_limit_invalid",
+            json!({
+                "targets": [{ "id": "t1", "location": "a.md" }],
+                "goals": [{ "id": "g1", "text": "x" }],
+                "time_limit_seconds": 0
+            }),
+        ),
+        (
+            "target_unavailable",
+            json!({
+                "targets": [{ "id": "t1", "location": "https://example.com/spec.md" }],
+                "goals": [{ "id": "g1", "text": "x" }]
+            }),
+        ),
+        (
+            "revision_mismatch",
+            json!({
+                "targets": [{
+                    "id": "t1",
+                    "location": "a.md",
+                    "content_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                }],
+                "goals": [{ "id": "g1", "text": "x" }]
+            }),
+        ),
+        (
+            "pointer_unresolved",
+            json!({
+                "targets": [{ "id": "t1", "location": "a.md" }],
+                "goals": [{
+                    "id": "g1",
+                    "text": "x",
+                    "source": { "target_id": "t1", "file": "a.md", "span": "L1-L99" }
+                }]
+            }),
+        ),
     ];
 
-    for req in bad_cases {
+    for (expected_code, req) in bad_cases {
         let out = call(
             "intake",
             &json!({
                 "state_dir": state.path().to_str().unwrap(),
                 "run_id": "run-bad",
                 "workspace": ws.path().to_str().unwrap(),
-                "request": req
+                "request": req,
+                "created_at": TS
             }),
         );
         assert_conforms(&out, "IntakeOutput");
         assert_eq!(out["ok"], json!(false));
         assert_eq!(out["ac13_fallback"], json!(false));
-        assert!(!out["problems"].as_array().unwrap().is_empty());
+        let probs = out["problems"].as_array().unwrap();
+        assert!(
+            probs.iter().any(|p| p["request_code"] == expected_code),
+            "期待した request_code={expected_code} が無い: {probs:?}"
+        );
         assert!(!state.path().join("out").exists());
     }
 }
 
 #[test]
-fn intake_ac13_unwritable_state_dir_returns_stop_result() {
+fn intake_ac13_unwritable_state_dir_returns_canonical_stop_result() {
     let ws = TempDir::new("fm2-ws-ac13");
     fs::write(ws.path().join("spec.md"), "ok\n").unwrap();
-    // ファイルを state_dir として渡すことで、確実にディレクトリ作成・書き込みを失敗させる（root 実行でも失敗する）
     let blocker = ws.path().join("not-a-dir");
     fs::write(&blocker, "blocker").unwrap();
 
@@ -186,29 +213,103 @@ fn intake_ac13_unwritable_state_dir_returns_stop_result() {
             "state_dir": blocker.to_str().unwrap(),
             "run_id": "run-ac13",
             "workspace": ws.path().to_str().unwrap(),
-            "request": sample_request("spec.md")
+            "request": sample_request("spec.md"),
+            "created_at": TS
         }),
     );
     assert_conforms(&out, "IntakeOutput");
     assert_eq!(out["ok"], json!(false));
     assert_eq!(out["ac13_fallback"], json!(true));
+    assert_eq!(out["contracts"].as_array().unwrap().len(), 0);
+
+    // 正本 Result（schemas.mjs / acceptanceStopResult）の全主要欄を照合
     let res = &out["result"];
+    assert_eq!(res["schema"], json!("formal-method.result/1"));
     assert_eq!(res["status"], json!("停止"));
-    assert!(res["records"]["unsaved"].as_array().unwrap().len() >= 2);
-    assert_eq!(res["stop_report"]["stage"], json!("受付"));
-    assert!(res["confirmations"]["deterministic"].is_array());
-    assert!(res["checks"].is_array());
+    assert_eq!(res["provisional"], json!(true));
+    assert!(res["verified_scope"]["internal_time_limits"].is_object());
+    assert_eq!(
+        res["verified_scope"]["extraction_coverage"]["complete"],
+        json!(false)
+    );
+    assert!(res["decomposition"]["composition_conditions"].is_array());
+    assert!(res["decomposition"]["correspondence"]["matched"].is_array());
+    assert_eq!(res["records"]["ledger_refs"], json!(["ledger.json"]));
+    assert_eq!(res["records"]["saved"].as_array().unwrap().len(), 0);
+    assert!(!res["records"]["unsaved"].as_array().unwrap().is_empty());
+
+    let sr = &res["stop_report"];
+    assert_eq!(sr["stage"], json!("受付"));
+    assert_eq!(sr["reasons"][0]["code"], json!("保存の失敗"));
+    assert_eq!(sr["reasons"][1]["code"], json!("記録の未保存"));
+    assert!(sr["artifacts_created"].is_array());
+    assert!(sr["artifacts_not_created"].is_array());
+    assert!(sr["checks_running"].is_array());
+    assert!(sr["checks_aborted"].is_array());
+    assert!(sr["unsaved"].is_array());
+    assert!(res["performance"]["location"].is_string());
+    assert!(res["performance"]["run"]["total_ms"].is_object());
+    assert!(res["performance"]["agent_calls"]["total"]["calls"].is_number());
 }
 
 #[test]
-fn validate_contract_enforces_schema_inv_v4() {
+fn intake_partial_save_distinguishes_saved_and_unsaved() {
+    let ws = TempDir::new("fm2-ws-partial");
+    let state = TempDir::new("fm2-state-partial");
+    fs::write(ws.path().join("spec.md"), "ok\n").unwrap();
+    // 壊れた ledger.json を置いておくことで、request・manifest 保存後の台帳登録だけを失敗させる
+    fs::write(state.path().join("ledger.json"), "{not-valid-json").unwrap();
+
+    let out = call(
+        "intake",
+        &json!({
+            "state_dir": state.path().to_str().unwrap(),
+            "run_id": "run-partial",
+            "workspace": ws.path().to_str().unwrap(),
+            "request": sample_request("spec.md"),
+            "created_at": TS
+        }),
+    );
+    assert_eq!(out["ok"], json!(false));
+    assert_eq!(out["ac13_fallback"], json!(true));
+    // request と manifest は実際に保存されたので contracts に載る
+    assert_eq!(out["contracts"].as_array().unwrap().len(), 2);
+    let res = &out["result"];
+    // records.saved と artifacts_created に保存済みの request が載り、unsaved からは外れる
+    assert_eq!(res["records"]["saved"].as_array().unwrap().len(), 1);
+    assert_eq!(res["records"]["saved"][0]["kind"], json!("request"));
+    assert_eq!(
+        res["stop_report"]["artifacts_created"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        !res["records"]["unsaved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["kind"] == "request")
+    );
+    assert!(
+        res["records"]["unsaved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["kind"] == "ledger")
+    );
+}
+
+#[test]
+fn validate_contract_enforces_schema_inv_v4_including_types_and_min_max_props() {
     let valid_plan = json!({
         "meta": {
             "schema_version": "0.1.0",
             "contract_kind": "plan",
             "run_id": "run-1",
             "input_digests": [],
-            "created_at": "2026-12-06T00:00:00Z"
+            "created_at": TS
         },
         "payload": {
             "selection": [],
@@ -226,8 +327,10 @@ fn validate_contract_enforces_schema_inv_v4() {
     // payload 内の余剰欄を拒む
     let mut extra_payload = valid_plan.clone();
     extra_payload["payload"]["unexpected"] = json!(1);
-    let bad1 = call("validate-contract", &json!({ "contract": extra_payload }));
-    assert_eq!(bad1["ok"], json!(false));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": extra_payload }))["ok"],
+        json!(false)
+    );
 
     // 必須欄欠損を拒む
     let mut missing_req = valid_plan.clone();
@@ -235,25 +338,156 @@ fn validate_contract_enforces_schema_inv_v4() {
         .as_object_mut()
         .unwrap()
         .remove("sanity");
-    let bad2 = call("validate-contract", &json!({ "contract": missing_req }));
-    assert_eq!(bad2["ok"], json!(false));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": missing_req }))["ok"],
+        json!(false)
+    );
 
-    // ContractMeta に producer（INV-V3 禁止・余剰欄）があると拒む
+    // 型不一致（run_id: 1、selection: "x"）を拒む
+    let mut bad_type1 = valid_plan.clone();
+    bad_type1["meta"]["run_id"] = json!(1);
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": bad_type1 }))["ok"],
+        json!(false)
+    );
+    let mut bad_type2 = valid_plan.clone();
+    bad_type2["payload"]["selection"] = json!("x");
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": bad_type2 }))["ok"],
+        json!(false)
+    );
+
+    // ContractMeta に producer があると拒む
     let mut with_producer = valid_plan.clone();
     with_producer["meta"]["producer"] = json!("fm-plan");
-    let bad3 = call("validate-contract", &json!({ "contract": with_producer }));
-    assert_eq!(bad3["ok"], json!(false));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": with_producer }))["ok"],
+        json!(false)
+    );
 
     // expected_space 不一致を拒む
-    let bad4 = call(
-        "validate-contract",
-        &json!({ "contract": valid_plan, "expected_space": "inventory" }),
+    assert_eq!(
+        call(
+            "validate-contract",
+            &json!({ "contract": valid_plan, "expected_space": "inventory" })
+        )["ok"],
+        json!(false)
     );
-    assert_eq!(bad4["ok"], json!(false));
+
+    // minProperties / maxProperties 違反（AssumptionBasis は 2 欄固定）を拒む
+    let make_partitions = |basis: Value| {
+        json!({
+            "meta": {
+                "schema_version": "0.1.0",
+                "contract_kind": "partitions",
+                "run_id": "run-1",
+                "input_digests": [],
+                "created_at": TS
+            },
+            "payload": {
+                "graph": {},
+                "candidates": [],
+                "decisions": [],
+                "adopted": true,
+                "parts": [],
+                "boundaries": [{
+                    "edge_id": "e1",
+                    "producer": "p1",
+                    "consumer": "p2",
+                    "shared_symbols": ["x"],
+                    "assumption": "a",
+                    "guarantee": "g",
+                    "assumption_basis": basis,
+                    "responsible": ["c1"]
+                }],
+                "contracts": [],
+                "composition_conditions": []
+            }
+        })
+    };
+    let ok_basis = make_partitions(json!({ "kind": "確認できない前提", "reason": "r" }));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": ok_basis }))["ok"],
+        json!(true)
+    );
+    let too_few = make_partitions(json!({ "kind": "確認できない前提" }));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": too_few }))["ok"],
+        json!(false)
+    );
+    let too_many = make_partitions(json!({
+        "kind": "確認できない前提",
+        "contract_id": "k1",
+        "reason": "r"
+    }));
+    assert_eq!(
+        call("validate-contract", &json!({ "contract": too_many }))["ok"],
+        json!(false)
+    );
 }
 
 #[test]
-fn status_detects_stale_downstream_when_upstream_changes() {
+fn subcommands_deny_unknown_fields_and_conflicting_args() {
+    let state = TempDir::new("fm2-deny");
+    let sd = state.path().to_str().unwrap();
+
+    // status / ledger: 未知の欄を exit 2 で拒む
+    assert_input_error_value("status", &json!({ "state_dir": sd, "foo": 1 }));
+    assert_input_error_value("ledger", &json!({ "state_dir": sd, "extra": true }));
+
+    // validate-contract: path と contract の同時指定、未知の欄を拒む
+    assert_input_error_value(
+        "validate-contract",
+        &json!({ "path": "a.json", "contract": {} }),
+    );
+    assert_input_error_value("validate-contract", &json!({ "contract": {}, "foo": 1 }));
+
+    // decision-log: read への entry 指定、未知の欄を拒む
+    assert_input_error_value(
+        "decision-log",
+        &json!({
+            "state_dir": sd,
+            "action": "read",
+            "entry": {
+                "ts": TS,
+                "space": "plan",
+                "decision": "d",
+                "why": "w",
+                "evidence": "e",
+                "result": "r"
+            }
+        }),
+    );
+    assert_input_error_value(
+        "decision-log",
+        &json!({ "state_dir": sd, "action": "read", "unknown": 1 }),
+    );
+
+    // intake: created_at 欠落および未知の欄を拒む
+    assert_input_error_value(
+        "intake",
+        &json!({
+            "state_dir": sd,
+            "run_id": "r1",
+            "workspace": sd,
+            "request": sample_request("spec.md")
+        }),
+    );
+    assert_input_error_value(
+        "intake",
+        &json!({
+            "state_dir": sd,
+            "run_id": "r1",
+            "workspace": sd,
+            "request": sample_request("spec.md"),
+            "created_at": TS,
+            "extra": 1
+        }),
+    );
+}
+
+#[test]
+fn status_detects_stale_downstream_and_contract_kind_mismatch() {
     let ws = TempDir::new("fm2-ws-stale");
     let state = TempDir::new("fm2-state-stale");
     fs::write(ws.path().join("spec.md"), "v1\n").unwrap();
@@ -265,16 +499,33 @@ fn status_detects_stale_downstream_when_upstream_changes() {
             "run_id": "run-stale",
             "workspace": ws.path().to_str().unwrap(),
             "request": sample_request("spec.md"),
-            "created_at": "2026-12-06T00:00:00Z"
+            "created_at": TS
         }),
     );
     assert_eq!(out["ok"], json!(true));
 
-    // 前段の out/request.json の内容だけを更新すると、out/manifest.json の input_digests と食い違い stale になる
+    // 前段変更で manifest が stale になる
     let req_path = state.path().join("out/request.json");
     let mut req_val: Value = serde_json::from_slice(&fs::read(&req_path).unwrap()).unwrap();
     req_val["payload"]["goals"][0]["text"] = json!("目標を更新した");
     fs::write(&req_path, serde_json::to_vec(&req_val).unwrap()).unwrap();
+
+    // out/plan.json に contract_kind: "inventory" を置くと invalid になる
+    let wrong_kind_plan = json!({
+        "meta": {
+            "schema_version": "0.1.0",
+            "contract_kind": "inventory",
+            "run_id": "run-stale",
+            "input_digests": [],
+            "created_at": TS
+        },
+        "payload": { "selection": [], "checks": [], "sanity": [], "mutations": [] }
+    });
+    fs::write(
+        state.path().join("out/plan.json"),
+        serde_json::to_vec(&wrong_kind_plan).unwrap(),
+    )
+    .unwrap();
 
     let st = call(
         "status",
@@ -282,14 +533,36 @@ fn status_detects_stale_downstream_when_upstream_changes() {
     );
     assert_eq!(st["next_space"], json!("manifest"));
     let spaces = st["spaces"].as_array().unwrap();
-    assert_eq!(spaces[0]["state"], json!("fresh"));
     assert_eq!(spaces[1]["space"], json!("manifest"));
     assert_eq!(spaces[1]["state"], json!("stale"));
-    assert!(!spaces[1]["problems"].as_array().unwrap().is_empty());
+    let plan_st = spaces.iter().find(|s| s["space"] == "plan").unwrap();
+    assert_eq!(plan_st["state"], json!("invalid"));
 }
 
 #[test]
-fn decision_log_appends_sanitizes_and_reads() {
+fn state_lock_recovers_stale_dead_pid_lock() {
+    let ws = TempDir::new("fm2-ws-lock");
+    let state = TempDir::new("fm2-state-lock");
+    fs::write(ws.path().join("spec.md"), "ok\n").unwrap();
+    // 存在しない PID の stale lock を残しておく
+    fs::write(state.path().join("state.lock"), "pid=999999\n").unwrap();
+
+    let out = call(
+        "intake",
+        &json!({
+            "state_dir": state.path().to_str().unwrap(),
+            "run_id": "run-lock",
+            "workspace": ws.path().to_str().unwrap(),
+            "request": sample_request("spec.md"),
+            "created_at": TS
+        }),
+    );
+    assert_eq!(out["ok"], json!(true));
+    assert!(!state.path().join("state.lock").exists());
+}
+
+#[test]
+fn decision_log_appends_sanitizes_reads_and_blocks_secrets() {
     let state = TempDir::new("fm2-state-dlog");
 
     let a1 = call(
@@ -298,7 +571,7 @@ fn decision_log_appends_sanitizes_and_reads() {
             "state_dir": state.path().to_str().unwrap(),
             "action": "append",
             "entry": {
-                "ts": "2026-12-06T00:00:00Z",
+                "ts": TS,
                 "space": "plan",
                 "decision": "=reuse\tplan\nline2",
                 "why": "input_digests matched",
@@ -310,6 +583,23 @@ fn decision_log_appends_sanitizes_and_reads() {
     assert_conforms(&a1, "DecisionLogOutput");
     assert_eq!(a1["ok"], json!(true));
     assert_eq!(a1["count"], json!(1));
+
+    // 秘密値を含む追記は write_checked が拒む（exit 2）
+    assert_input_error_value(
+        "decision-log",
+        &json!({
+            "state_dir": state.path().to_str().unwrap(),
+            "action": "append",
+            "entry": {
+                "ts": TS,
+                "space": "plan",
+                "decision": "d",
+                "why": "leak AKIAIOSFODNN7EXAMPLE",
+                "evidence": "out/plan.json",
+                "result": "fresh"
+            }
+        }),
+    );
 
     let rd = call(
         "decision-log",
@@ -330,7 +620,6 @@ fn secrets_scanner_blocks_secret_in_intake_request() {
     let state = TempDir::new("fm2-state-sec");
     fs::write(ws.path().join("spec.md"), "safe\n").unwrap();
 
-    // AWS Access Key ID 形式を含む依頼は秘密値走査で書き込みを拒み、AC-13 経路へ落ちる
     let out = call(
         "intake",
         &json!({
@@ -340,7 +629,8 @@ fn secrets_scanner_blocks_secret_in_intake_request() {
             "request": {
                 "targets": [{ "id": "t1", "location": "spec.md" }],
                 "goals": [{ "id": "g1", "text": "key=AKIAIOSFODNN7EXAMPLE" }]
-            }
+            },
+            "created_at": TS
         }),
     );
     assert_eq!(out["ok"], json!(false));

@@ -7,13 +7,14 @@ use crate::request::{
     RequestProblem, TargetFileMeta, TargetFilesIndex, check_pointers, check_request_shape,
     is_valid_id, normalize_request,
 };
-use crate::storage::{StateLock, sha256_bytes};
+use crate::storage::{StateLock, StorageError, sha256_bytes};
+use crate::types;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub struct FetchedFile {
@@ -475,100 +476,217 @@ fn workspace_rel_path(workspace: &Path, abs: &str) -> Option<String> {
     Some(rel.to_string_lossy().replace('\\', "/"))
 }
 
-fn now_iso_fallback() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("unix:{secs}")
+fn unavailable_measure(reason: &str) -> Value {
+    json!({ "value": Value::Null, "status": "取得できず", "reason": reason })
 }
 
-/// AC-13: 保存先に全く書けない場合に、契約ファイルを残さず SP-FORMALMETHOD-003 の全項目を持つ
+/// AC-13: 保存先に書けない（または途中で保存に失敗した）場合に、保存できた記録と保存できなかった記録を区別し、
+/// 正本（`scripts/lib/schemas.mjs` の `Result` / `result.mjs` の `acceptanceStopResult`）に準拠した
 /// `停止` 結果 JSON を組み立てて返す。
-fn build_ac13_stop_result(unsaved_reason: &str, targets: &[Value]) -> Value {
-    let intake_stage = crate::schema::enum_values("Stage")
-        .and_then(|v| v.first())
-        .map(String::as_str)
-        .unwrap_or("");
+fn build_ac13_stop_result(
+    unsaved_reason: &str,
+    saved_contracts: &[Value],
+    targets: &[Value],
+) -> Value {
+    let intake_stage = crate::schema::role("stage_intake");
+    let aggregate_stage = crate::schema::role("stage_aggregate");
+    let location = if std::env::var_os("CI").is_some() {
+        "CI"
+    } else {
+        "ローカル"
+    };
+    let why_perf = "受付で止まったので測っていない";
+    let m = unavailable_measure(why_perf);
+
+    let mut saved_records = Vec::new();
+    let mut artifacts_created = Vec::new();
+    let mut saved_request = false;
+    for c in saved_contracts {
+        if c["contract_kind"] == "request" {
+            saved_request = true;
+            saved_records.push(json!({
+                "kind": "request",
+                "ref": c["path"],
+                "hash": c["digest"],
+            }));
+            artifacts_created.push(json!({
+                "kind": "request",
+                "ref": c["path"],
+            }));
+        }
+    }
+
+    let all_kinds = [
+        "request",
+        "document_rules",
+        "worklog",
+        "ledger",
+        "result",
+        "report",
+    ];
+    let mut unsaved = Vec::new();
+    let mut unsaved_kinds = Vec::new();
+    let mut artifacts_not_created = Vec::new();
+    for kind in all_kinds {
+        if kind == "request" && saved_request {
+            continue;
+        }
+        unsaved.push(json!({
+            "kind": kind,
+            "ref": Value::Null,
+            "reason": unsaved_reason,
+        }));
+        unsaved_kinds.push(kind);
+        if kind == "request" || kind == "ledger" {
+            artifacts_not_created.push(json!({
+                "kind": kind,
+                "reason": unsaved_reason,
+            }));
+        }
+    }
+
+    let reasons = json!([
+        {
+            "code": "保存の失敗",
+            "stage": intake_stage,
+            "request_code": Value::Null,
+            "item": Value::Null,
+            "field": Value::Null,
+            "detail": unsaved_reason,
+        },
+        {
+            "code": "記録の未保存",
+            "stage": aggregate_stage,
+            "request_code": Value::Null,
+            "item": Value::Null,
+            "field": Value::Null,
+            "detail": "保存できなかった記録がある",
+        }
+    ]);
+
     json!({
+        "schema": "formal-method.result/1",
         "status": "停止",
+        "provisional": true,
         "verified_scope": {
             "targets": targets,
             "include": [],
             "exclude": [],
             "external_assumptions": [],
-            "unread": []
+            "unread": [],
+            "internal_time_limits": {
+                "agent_batch_deadline_ms": 1_800_000,
+                "tool_time_limit_max_s": 600,
+                "note": "内部の上限"
+            },
+            "extraction_coverage": {
+                "complete": false,
+                "reason": unsaved_reason
+            }
         },
         "properties": [],
         "checks": [],
         "models": [],
-        "decomposition": null,
+        "decomposition": {
+            "graph": { "nodes": [], "edges": [], "unconfirmed": [] },
+            "criteria": { "algorithm": "writer-merge-scc/1" },
+            "candidates": [],
+            "decisions": [],
+            "adopted": false,
+            "reason": "受付で止まった",
+            "parts": [],
+            "boundaries": [],
+            "contracts": [],
+            "composition_conditions": [],
+            "correspondence": { "matched": [], "unmatched": [], "excluded": [] }
+        },
+        "counterexamples": [],
+        "causes": [],
         "confirmations": {
             "deterministic": [],
             "meaning": [],
             "judgments": []
         },
         "unverified": [],
-        "counterexamples": [],
-        "causes": [],
         "questions": [],
         "records": {
-            "saved": [],
-            "unsaved": [
-                { "kind": "request", "ref": "out/request.json", "reason": unsaved_reason },
-                { "kind": "manifest", "ref": "out/manifest.json", "reason": unsaved_reason },
-                { "kind": "ledger", "ref": "ledger.json", "reason": unsaved_reason }
-            ]
+            "ledger_refs": ["ledger.json"],
+            "saved": saved_records,
+            "unsaved": unsaved
         },
         "stop_report": {
             "stage": intake_stage,
-            "reasons": [{ "code": "storage_unwritable", "detail": unsaved_reason }],
+            "reasons": reasons,
             "confirmed_scope": [],
             "unconfirmed_scope": [],
-            "created_artifacts": [],
-            "uncreated_artifacts": ["out/request.json", "out/manifest.json", "ledger.json"],
-            "running_checks": [],
-            "aborted_checks": [],
+            "artifacts_created": artifacts_created,
+            "artifacts_not_created": artifacts_not_created,
+            "checks_running": [],
+            "checks_aborted": [],
             "questions": [],
-            "unsaved_records": ["out/request.json", "out/manifest.json", "ledger.json"]
+            "unsaved": unsaved_kinds
         },
         "performance": {
-            "environment": if std::env::var_os("CI").is_some() { "CI" } else { "ローカル" },
-            "durations_ms": {},
-            "agent_calls": {}
+            "location": location,
+            "run": {
+                "total_ms": m,
+                "preparation_ms": m,
+                "build_ms": m,
+                "checks_ms": m,
+                "confirmation_ms": m,
+                "storage_ms": m,
+                "cpu_time_ms": m,
+                "peak_rss_bytes": m,
+                "cost": m,
+                "human_interventions": m,
+                "retries": m
+            },
+            "executions": [],
+            "findings": [],
+            "agent_calls": {
+                "calls": [],
+                "stages": [],
+                "total": {
+                    "calls": 0,
+                    "agents": m,
+                    "tokens": m
+                }
+            }
         }
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IntakeInput {
+    state_dir: String,
+    run_id: String,
+    workspace: String,
+    request: Value,
+    document_rules_path: Option<String>,
+    created_at: String,
+}
+
 /// `intake` サブコマンド（状態空間 0a `request` と 0b `manifest` の唯一の書き込み口: INV-V2）。
 pub fn run_intake(input: Value) -> Result<Value, InputError> {
-    let obj = input
-        .as_object()
-        .ok_or_else(|| InputError::new("入力は object でなければならない"))?;
-    let state_dir_str = obj
-        .get("state_dir")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
-    let run_id = obj
-        .get("run_id")
-        .and_then(Value::as_str)
-        .filter(|s| is_valid_id(s))
-        .ok_or_else(|| InputError::new("run_id が有効な Id でない"))?;
-    let workspace_str = obj
-        .get("workspace")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| InputError::new("workspace が空でない文字列でない"))?;
-    let req = obj
-        .get("request")
-        .ok_or_else(|| InputError::new("request が無い"))?;
-    let created_at = obj
-        .get("created_at")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .unwrap_or_else(now_iso_fallback);
+    let parsed: IntakeInput = types::parse(input)?;
+    if parsed.state_dir.is_empty() {
+        return Err(InputError::new("state_dir が空でない文字列でない"));
+    }
+    if !is_valid_id(&parsed.run_id) {
+        return Err(InputError::new("run_id が有効な Id でない"));
+    }
+    if parsed.workspace.is_empty() {
+        return Err(InputError::new("workspace が空でない文字列でない"));
+    }
+    if parsed.created_at.is_empty() {
+        return Err(InputError::new("created_at が空でない文字列でない"));
+    }
+    let state_dir_str = parsed.state_dir.as_str();
+    let run_id = parsed.run_id.as_str();
+    let workspace_str = parsed.workspace.as_str();
+    let req = &parsed.request;
+    let created_at = parsed.created_at;
 
     let (mut problems, unknown_keys) = check_request_shape(req);
     let workspace = PathBuf::from(workspace_str);
@@ -633,7 +751,7 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
     }
 
     // document_rules_digest（指定があればファイルから、無ければ空バイト列の SHA-256）
-    let doc_rules_digest = if let Some(p) = obj.get("document_rules_path").and_then(Value::as_str) {
+    let doc_rules_digest = if let Some(p) = parsed.document_rules_path.as_deref() {
         let bytes = fs::read(p)
             .map_err(|e| InputError::new(format!("document_rules_path を読めない: {e}")))?;
         sha256_bytes(&bytes)
@@ -711,8 +829,12 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
     let state_dir = PathBuf::from(state_dir_str);
     let lock = match StateLock::acquire(&state_dir) {
         Ok(l) => l,
+        Err(StorageError::LockBusy(msg)) => {
+            // 別プロセスがロック保持中の場合は保存先不備（AC-13）と区別してエラー終了する
+            return Err(InputError::new(format!("ロック取得失敗: {msg}")));
+        }
         Err(e) => {
-            let res = build_ac13_stop_result(&e.message(), &manifest_targets);
+            let res = build_ac13_stop_result(&e.message(), &[], &manifest_targets);
             return Ok(json!({
                 "ok": false,
                 "ac13_fallback": true,
@@ -724,39 +846,51 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
         }
     };
 
-    let req_write = write_fixed_contract(&state_dir, "request", None, &request_contract);
-    let (req_path, req_digest) = match req_write {
-        Ok(pair) => pair,
-        Err(e) => {
-            drop(lock);
-            let res = build_ac13_stop_result(&e.message(), &manifest_targets);
-            return Ok(json!({
-                "ok": false,
-                "ac13_fallback": true,
-                "problems": [],
-                "unknown_keys": unknown_keys,
-                "contracts": [],
-                "result": res,
-            }));
-        }
-    };
+    let mut saved_contracts: Vec<Value> = Vec::new();
 
-    let man_write = write_fixed_contract(&state_dir, "manifest", None, &manifest_contract);
-    let (man_path, man_digest) = match man_write {
-        Ok(pair) => pair,
-        Err(e) => {
-            drop(lock);
-            let res = build_ac13_stop_result(&e.message(), &manifest_targets);
-            return Ok(json!({
-                "ok": false,
-                "ac13_fallback": true,
-                "problems": [],
-                "unknown_keys": unknown_keys,
-                "contracts": [],
-                "result": res,
-            }));
-        }
-    };
+    let (req_path, req_digest) =
+        match write_fixed_contract(&state_dir, "request", None, &request_contract) {
+            Ok(pair) => pair,
+            Err(e) => {
+                drop(lock);
+                let res = build_ac13_stop_result(&e.message(), &saved_contracts, &manifest_targets);
+                return Ok(json!({
+                    "ok": false,
+                    "ac13_fallback": true,
+                    "problems": [],
+                    "unknown_keys": unknown_keys,
+                    "contracts": saved_contracts,
+                    "result": res,
+                }));
+            }
+        };
+    saved_contracts.push(json!({
+        "contract_kind": "request",
+        "path": req_path,
+        "digest": req_digest,
+    }));
+
+    let (man_path, man_digest) =
+        match write_fixed_contract(&state_dir, "manifest", None, &manifest_contract) {
+            Ok(pair) => pair,
+            Err(e) => {
+                drop(lock);
+                let res = build_ac13_stop_result(&e.message(), &saved_contracts, &manifest_targets);
+                return Ok(json!({
+                    "ok": false,
+                    "ac13_fallback": true,
+                    "problems": [],
+                    "unknown_keys": unknown_keys,
+                    "contracts": saved_contracts,
+                    "result": res,
+                }));
+            }
+        };
+    saved_contracts.push(json!({
+        "contract_kind": "manifest",
+        "path": man_path,
+        "digest": man_digest,
+    }));
 
     if let Err(e) = register_contracts_in_ledger(
         &state_dir,
@@ -777,13 +911,13 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
         ],
     ) {
         drop(lock);
-        let res = build_ac13_stop_result(&e.message(), &manifest_targets);
+        let res = build_ac13_stop_result(&e.message(), &saved_contracts, &manifest_targets);
         return Ok(json!({
             "ok": false,
             "ac13_fallback": true,
             "problems": [],
             "unknown_keys": unknown_keys,
-            "contracts": [],
+            "contracts": saved_contracts,
             "result": res,
         }));
     }
@@ -794,10 +928,7 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
         "ac13_fallback": false,
         "problems": [],
         "unknown_keys": unknown_keys,
-        "contracts": [
-            { "contract_kind": "request", "path": req_path, "digest": req_digest },
-            { "contract_kind": "manifest", "path": man_path, "digest": man_digest },
-        ],
+        "contracts": saved_contracts,
         "result": Value::Null,
     }))
 }

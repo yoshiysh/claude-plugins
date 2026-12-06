@@ -4,9 +4,21 @@ use crate::error::InputError;
 use crate::request::{is_valid_id, is_valid_sha256, parse_span};
 use crate::schema;
 use crate::storage::{StorageError, sha256_bytes, write_checked};
+use crate::types;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
+
+/// 複数ファイルを持つ状態空間のディレクトリ（正本。`contract_rel_path` と `ledger.rs` の両方がここを使う）。
+pub fn multi_file_dir(space: &str) -> Option<&'static str> {
+    match space {
+        "model" => Some("out/models"),
+        "checks" => Some("out/checks"),
+        "reviews" => Some("out/reviews"),
+        _ => None,
+    }
+}
 
 /// 状態空間のパス規則（docs/design/verification-split.md）。
 pub fn contract_rel_path(space: &str, item_id: Option<&str>) -> Result<String, InputError> {
@@ -24,12 +36,8 @@ pub fn contract_rel_path(space: &str, item_id: Option<&str>) -> Result<String, I
     if let Some(p) = single {
         return Ok(p.to_string());
     }
-    let dir = match space {
-        "model" => "out/models",
-        "checks" => "out/checks",
-        "reviews" => "out/reviews",
-        _ => return Err(InputError::new(format!("未知の状態空間: {space}"))),
-    };
+    let dir =
+        multi_file_dir(space).ok_or_else(|| InputError::new(format!("未知の状態空間: {space}")))?;
     let id = item_id
         .filter(|s| is_valid_id(s))
         .ok_or_else(|| InputError::new(format!("{space} には有効な item_id が要る")))?;
@@ -89,15 +97,21 @@ fn matches_type(t: &str, v: &Value) -> bool {
     }
 }
 
+/// pattern 照合（未知の pattern は fail-closed で false を返す）。
 fn check_pattern(pattern: &str, s: &str) -> bool {
     match pattern {
         "^[A-Za-z0-9._-]+$" => is_valid_id(s),
+        "^[A-Za-z0-9_-]+$" => {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }
         "^sha256:[0-9a-f]{64}$" => is_valid_sha256(s),
         "^L(\\d+)-L(\\d+)$" => parse_span(s).is_some(),
         "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" => s
             .split_once('/')
             .is_some_and(|(a, b)| is_valid_id(a) && is_valid_id(b)),
-        _ => true,
+        _ => false,
     }
 }
 
@@ -185,6 +199,16 @@ fn check_node(root: &Value, node: &Value, value: &Value, at: &str, problems: &mu
     }
 
     if let Some(obj) = value.as_object() {
+        if let Some(min_props) = node.get("minProperties").and_then(Value::as_u64)
+            && (obj.len() as u64) < min_props
+        {
+            problems.push(format!("{at}: 欄の数が {min_props} 未満"));
+        }
+        if let Some(max_props) = node.get("maxProperties").and_then(Value::as_u64)
+            && (obj.len() as u64) > max_props
+        {
+            problems.push(format!("{at}: 欄の数が {max_props} を超える"));
+        }
         if let Some(Value::Array(reqs)) = node.get("required") {
             for req in reqs {
                 if let Some(k) = req.as_str()
@@ -242,27 +266,38 @@ pub(crate) fn write_fixed_contract(
     Ok((rel, digest))
 }
 
-/// `validate-contract` サブコマンド（読み取り・検証専用）。
-/// 入力: `{ "path": "<file>" }` または `{ "contract": <JSON> }`（任意の `expected_space` を添えられる）。
-pub fn run_validate_contract(input: Value) -> Result<Value, InputError> {
-    let obj = input
-        .as_object()
-        .ok_or_else(|| InputError::new("入力は object でなければならない"))?;
-    let expected_space = obj.get("expected_space").and_then(Value::as_str);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ValidateContractInput {
+    path: Option<String>,
+    contract: Option<Value>,
+    expected_space: Option<String>,
+}
 
-    let (value, digest) = if let Some(path_str) = obj.get("path").and_then(Value::as_str) {
-        let bytes = fs::read(path_str)
-            .map_err(|e| InputError::new(format!("契約ファイルを読めない: {e}")))?;
-        let d = sha256_bytes(&bytes);
-        let v: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| InputError::new(format!("契約ファイルが JSON でない: {e}")))?;
-        (v, d)
-    } else if let Some(v) = obj.get("contract") {
-        let bytes = serde_json::to_vec(v)
-            .map_err(|e| InputError::new(format!("契約を JSON にできない: {e}")))?;
-        (v.clone(), sha256_bytes(&bytes))
-    } else {
-        return Err(InputError::new("path か contract のどちらかが必要"));
+/// `validate-contract` サブコマンド（読み取り・検証専用）。
+/// 入力: `{ "path": "<file>" }` または `{ "contract": <JSON> }`（排他。任意の `expected_space` を添えられる）。
+pub fn run_validate_contract(input: Value) -> Result<Value, InputError> {
+    let parsed: ValidateContractInput = types::parse(input)?;
+    let (value, digest) = match (parsed.path, parsed.contract) {
+        (Some(path_str), None) => {
+            let bytes = fs::read(&path_str)
+                .map_err(|e| InputError::new(format!("契約ファイルを読めない: {e}")))?;
+            let d = sha256_bytes(&bytes);
+            let v: Value = serde_json::from_slice(&bytes)
+                .map_err(|e| InputError::new(format!("契約ファイルが JSON でない: {e}")))?;
+            (v, d)
+        }
+        (None, Some(v)) => {
+            let bytes = serde_json::to_vec(&v)
+                .map_err(|e| InputError::new(format!("契約を JSON にできない: {e}")))?;
+            (v, sha256_bytes(&bytes))
+        }
+        (Some(_), Some(_)) => {
+            return Err(InputError::new("path と contract は同時に指定できない"));
+        }
+        (None, None) => {
+            return Err(InputError::new("path か contract のどちらかが必要"));
+        }
     };
 
     let mut problems = Vec::new();
@@ -278,7 +313,7 @@ pub fn run_validate_contract(input: Value) -> Result<Value, InputError> {
             if let Err(e) = schema::check_enum("StateSpace", k) {
                 problems.push(e.line().to_string());
             } else {
-                if let Some(exp) = expected_space
+                if let Some(exp) = parsed.expected_space.as_deref()
                     && exp != k
                 {
                     problems.push(format!("contract_kind が {exp} でなく {k}"));
@@ -295,4 +330,47 @@ pub fn run_validate_contract(input: Value) -> Result<Value, InputError> {
         "digest": digest,
         "problems": problems,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_fixed_contract_rejects_inv_v2_mismatch_and_inv_v4_invalid() {
+        let dir = std::env::temp_dir().join(format!("fm-contract-unit-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+
+        // INV-V2: request 専用口に plan を渡すと拒む
+        let wrong_kind = json!({
+            "meta": {
+                "schema_version": "0.1.0",
+                "contract_kind": "plan",
+                "run_id": "r1",
+                "input_digests": [],
+                "created_at": "2026-12-06T00:00:00Z"
+            },
+            "payload": { "selection": [], "checks": [], "sanity": [], "mutations": [] }
+        });
+        let err_v2 = write_fixed_contract(&dir, "request", None, &wrong_kind)
+            .expect_err("INV-V2 違反は拒む");
+        assert!(err_v2.message().contains("INV-V2"));
+
+        // INV-V4: 型不一致の payload を渡すと拒む
+        let bad_payload = json!({
+            "meta": {
+                "schema_version": "0.1.0",
+                "contract_kind": "plan",
+                "run_id": "r1",
+                "input_digests": [],
+                "created_at": "2026-12-06T00:00:00Z"
+            },
+            "payload": { "selection": "not-an-array", "checks": [], "sanity": [], "mutations": [] }
+        });
+        let err_v4 =
+            write_fixed_contract(&dir, "plan", None, &bad_payload).expect_err("INV-V4 違反は拒む");
+        assert!(err_v4.message().contains("INV-V4"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

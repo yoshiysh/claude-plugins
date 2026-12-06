@@ -14,12 +14,14 @@ const EMBEDDED: &str = include_str!("../../../skills/formal-method/references/co
 const OVERRIDE_ENV: &str = "FORMAL_METHOD_CORE_SCHEMA_OVERRIDE";
 
 /// 実行体が引く名前付きの値（`x-core.roles` の鍵）。起動の時に全てを確かめる。
-const ROLE_NAMES: [&str; 5] = [
+const ROLE_NAMES: [&str; 7] = [
     "relation_nonformal",
     "basis_other_part",
     "result_holds",
     "result_fails",
     "result_unknown",
+    "stage_intake",
+    "stage_aggregate",
 ];
 
 /// 実行体が出す固定の文（`x-core.texts` の鍵）。起動の時に全てを確かめる。
