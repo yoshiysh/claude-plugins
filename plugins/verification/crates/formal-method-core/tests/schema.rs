@@ -285,3 +285,94 @@ fn override_with_the_real_schema_still_works() {
     );
     assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
 }
+
+#[test]
+fn state_space_contracts_exist_and_require_meta_and_payload() {
+    // FM-1 (#292): 全ての StateSpace に対応する Contract<Pascal> 定義が $defs にあり、
+    // 共通ヘッダ ContractMeta と payload を必須欄に持つことを確かめる
+    let s = schema();
+    let spaces = enum_of(&s, "StateSpace");
+    assert_eq!(
+        spaces,
+        [
+            "request",
+            "manifest",
+            "inventory",
+            "model",
+            "mapping",
+            "partitions",
+            "plan",
+            "checks",
+            "reviews",
+            "causes",
+            "result",
+        ]
+    );
+    for space in &spaces {
+        let name = format!("Contract{}", pascal(space));
+        let def = s["$defs"][&name]
+            .as_object()
+            .unwrap_or_else(|| panic!("$defs/{name} が無い"));
+        let required = strs(def.get("required").expect("required"));
+        assert!(
+            required.iter().any(|r| r == "meta"),
+            "$defs/{name} に required.meta が無い"
+        );
+        assert!(
+            required.iter().any(|r| r == "payload"),
+            "$defs/{name} に required.payload が無い"
+        );
+        assert_eq!(
+            def["properties"]["meta"]["$ref"],
+            json!("#/$defs/ContractMeta"),
+            "$defs/{name}.properties.meta は ContractMeta を参照する"
+        );
+        assert_eq!(
+            def["additionalProperties"],
+            json!(false),
+            "$defs/{name} は additionalProperties: false"
+        );
+    }
+}
+
+#[test]
+fn state_space_contracts_forbid_caller_fields_inv_v3() {
+    // INV-V3: 呼ぶ側を示す欄（caller 等）を ContractMeta や各契約の定義に置かない
+    let s = schema();
+    let forbidden_keys = [
+        "caller",
+        "called_by",
+        "invoked_by",
+        "checked_by",
+        "parent_skill",
+        "caller_skill",
+    ];
+    let mut targets = vec!["ContractMeta".to_string(), "DecisionLogEntry".to_string()];
+    for space in enum_of(&s, "StateSpace") {
+        targets.push(format!("Contract{}", pascal(&space)));
+    }
+    for name in targets {
+        let def = &s["$defs"][&name];
+        let props = def["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("$defs/{name}.properties が無い"));
+        for key in forbidden_keys {
+            assert!(
+                !props.contains_key(key),
+                "INV-V3 違反: $defs/{name}.properties に {key} がある"
+            );
+        }
+        if let Some(payload_props) = def["properties"]
+            .get("payload")
+            .and_then(|p| p.get("properties"))
+            .and_then(Value::as_object)
+        {
+            for key in forbidden_keys {
+                assert!(
+                    !payload_props.contains_key(key),
+                    "INV-V3 違反: $defs/{name}.payload.properties に {key} がある"
+                );
+            }
+        }
+    }
+}
