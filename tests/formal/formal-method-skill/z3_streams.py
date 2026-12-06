@@ -1,7 +1,7 @@
 # Measures how z3 reports an answer (with and without -model), its own time limit, a syntax error,
 # a wrong form after (check-sat), and memory exhaustion:
-# which stream carries what, and the exit code. Compares with the table in
-# .agents/skills/formal-method/references/cli-contract.md (Z3 の adapter).
+# which stream carries what, and the exit code. Compares with the Z3 adapter contract in
+# plugins/verification/crates/formal-method-core/src/solver.rs.
 # Usage: Z3=/absolute/path/to/z3 python3 -I tests/formal/formal-method-skill/z3_streams.py
 # Prints one JSON line per case and a summary line; exit 1 if a case differs from the contract table.
 # The adapter itself uses only -in, -T and -model (-model only for property and composition checks).

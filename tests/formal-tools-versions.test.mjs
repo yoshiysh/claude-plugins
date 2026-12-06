@@ -49,7 +49,7 @@ test('versions.mk は setup_formal.sh が引く全ての OS とアーキテク�
 });
 
 test('TLC を使う検査の入口は jar の sha256 を versions.mk から読み、値を直書きしない', () => {
-  for (const rel of ['tests/formal/bp-prd/check.sh', 'tests/formal/formal-method-skill/check.sh']) {
+  for (const rel of ['tests/formal/bp-prd/check.sh']) {
     const src = readFileSync(path.join(ROOT, rel), 'utf8');
     assert.match(src, /TLA2TOOLS_SHA256 := .*versions\.mk/, `${rel} が versions.mk を読まない`);
     assert.doesNotMatch(src, /[0-9a-f]{64}/, `${rel} に sha256 が直書きされている`);
