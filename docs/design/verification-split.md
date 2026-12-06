@@ -27,12 +27,12 @@
 
 | 決めること | 判断 |
 |---|---|
-| 配置と名前 | `plugins/verification/skills/` に router `formal-method` と内部スキル 6 つ（`fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose`）を兄弟として置く。内部スキルは `disable-model-invocation: true` |
-| 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く |
+| 配置と名前 | `plugins/verification/skills/` に router `formal-method` と内部スキル 6 つ（`fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose`）を兄弟として置く（決定 1・決定 4）。内部スキルは `disable-model-invocation: true` |
+| 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く（決定 2・決定 5） |
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
-| 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同型） |
-| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する。ソルバ実行は `formal-method-core run-checks` に一本化し、`SolverAdapter` トレイトで将来ソルバを追加可能にする |
-| D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する |
+| 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
+| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。ソルバ実行は `formal-method-core run-checks` に一本化し、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
+| D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
 ## 現行の課題
@@ -45,7 +45,7 @@
 
 ## 状態空間の境界と契約ファイル
 
-1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ `ContractMeta`（`schema_version`, `contract_kind`, `run_id`, `input_digests`, `created_at`）と固有の `payload` を持つ。正本は [core.schema.json](../../plugins/verification/skills/formal-method/references/core.schema.json) の `$defs` である。
+1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/verification/skills/formal-method/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
 
 ```mermaid
 flowchart TD
@@ -97,7 +97,7 @@ flowchart TD
 
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
-| `formal-method` | `verification:formal-method` | `false`（通常入口） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `aggregate`, `render`, `ledger` |
+| `formal-method` | `verification:formal-method` | `false`（通常入口） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `verification:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
 | `fm-model` | `verification:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `validate-contract` |
 | `fm-decompose` | `verification:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
@@ -105,8 +105,8 @@ flowchart TD
 | `fm-review` | `verification:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
 | `fm-diagnose` | `verification:fm-diagnose` | `true` | 反例・未対応組合せ・問いの原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
-- ソルバ実行（状態空間 5）は判断を伴わないためスキルを作らず、Rust CLI の `run-checks` のみとする。
-- 各内部スキルは共通義務（作成側の記録を読まない、対象を変更しない、範囲外を読まない）を共通規約ファイルの参照だけで継承し、本文を複製しない（`pstack` の参照単一責任の原則）。
+- ソルバ実行（状態空間 5）は判断を伴わないためスキルを作らず、Rust CLI の `run-checks` のみとする（決定 5）。
+- 各内部スキルが共通して守る義務（作成側の記録を読まない、対象を変更しない、範囲外を読まない）は、どの個別スキルにも属さない plugin 共通領域 `plugins/verification/references/common-obligations.md`（現行の `plugins/verification/skills/formal-method/references/agent-obligations.md` から移行）に正本を置き、各スキルはそこを参照するだけで本文を複製しない（[文書規約](../guidelines/documentation.md)「値・列挙・契約は正本を参照する」および [#268](https://github.com/yoshiysh/claude-plugins/issues/268)）。`plugins/verification/skills/<other>/` を参照しないため INV-V1 と両立する。
 
 ### Rust コア（`plugins/verification/crates/formal-method-core`）
 
@@ -124,45 +124,47 @@ flowchart TD
 
 | ID | 不変条件 | 機械検査の照らし方 |
 |---|---|---|
-| INV-V1 | **他スキル参照の禁止**: 内部スキル（`fm-*`）は他スキルのディレクトリ・台帳を直接参照せず、契約ファイルと `formal-method-core` のみを使う | スキル内の相対パス参照・スクリプトの import を静的走査し、他スキル配下への参照を違反とする |
-| INV-V2 | **状態空間の単一所有者**: 各契約ファイル `out/<contract>` を書いてよいのは表の所有者 1 つだけとする | `formal-method-core` の契約書き込み API が所有者（`producer`）と `contract_kind` の対応を照合し、不一致を拒む |
-| INV-V3 | **呼ぶ側を知らない**: 内部スキルの入力および契約スキーマ（`ContractMeta`・各 `Contract*`）に、呼ぶ側を示す欄（`caller`, `invoked_by`, `checked_by` 等）を置かない | `tests/schema.rs` で `core.schema.json` の全契約定義を検査し、禁止欄が存在しないことを保証する。内部スキル内の文字列比較も静的検査する |
-| INV-V4 | **契約スキーマの強制**: 全ての契約ファイルは `core.schema.json` の `$defs` に合致しなければ書き込み・読み込みともに拒む | `formal-method-core` の単体テストで、欠損・余剰欄・型不一致の契約 JSON が全て拒否されることを確かめる |
-| INV-V5 | **依存の向きと資料分離**: スキル呼び出しは `formal-method` → `{fm-extract, fm-model, fm-decompose, fm-plan, fm-review, fm-diagnose}` の一方向 DAG とし、循環と横の直接呼び出しを禁じる。`fm-review` と `fm-diagnose` は作成側の作業記録・会話を受け取らない | 各 `SKILL.md` の呼び出し宣言からグラフを導出して非循環を照合する。`fm-review` / `fm-diagnose` へ渡す資料一覧に作成側の作業記録が含まれないことをテストで照合する |
+| INV-V1 | **他スキル参照の禁止**: 内部スキル（`fm-*`）は他スキルのディレクトリ（`plugins/verification/skills/<other>/`）や台帳を直接参照せず、契約ファイル、`plugins/verification/references/common-obligations.md`、および `formal-method-core` のみを使う | スキル内の相対パス参照・スクリプトの import を静的走査し、他スキル配下への参照を違反とする（FM-5 で導入、FM-8 で全スキル対象に拡大） |
+| INV-V2 | **状態空間の単一所有者**: 各契約ファイル `out/<contract>` を書ける Rust サブコマンドを 1 対 1 に固定し（例: `check-inventory` は `inventory` のみ、`run-checks` は `checks` のみ）、呼び出し側の自己申告（`producer` 等）で書き込み先を切り替える汎用口を作らない | `formal-method-core` の各書き込みサブコマンドが固定の `StateSpace` だけを書く構造にし、単体テストで他の `out/<contract>` に書かれないことを確かめる（FM-2 で導入） |
+| INV-V3 | **呼ぶ側を知らない**: 内部スキルの入力および契約スキーマ（`ContractMeta`・`DecisionLogEntry`・各 `Contract*`）に、呼ぶ側や生成したスキルを示す欄（`caller`, `invoked_by`, `checked_by`, `producer` 等）を置かない | `tests/schema.rs` で `core.schema.json` の全契約定義を `$ref`・入れ子まで再帰走査し、禁止欄が存在しないことを保証する（FM-1 で導入）。内部スキル内の文字列比較も静的検査する（FM-5 で導入） |
+| INV-V4 | **契約スキーマの強制**: 全ての契約ファイルは `core.schema.json` の `$defs` に合致しなければ書き込み・読み込みともに拒む | `formal-method-core` の単体テストで、欠損・余剰欄（`payload` 含む）・型不一致の契約 JSON が全て拒否されることを確かめる（FM-2 で導入） |
+| INV-V5 | **依存の向きと資料分離**: スキル呼び出しは `formal-method` → `{fm-extract, fm-model, fm-decompose, fm-plan, fm-review, fm-diagnose}` の一方向 DAG とし、循環と横の直接呼び出しを禁じる。`fm-review` と `fm-diagnose` は作成側の作業記録・会話を受け取らない | 各 `SKILL.md` の呼び出し宣言からグラフを導出して非循環を照合する（FM-5 で導入、FM-8 で全スキル対象に拡大）。`fm-review` / `fm-diagnose` へ渡す資料一覧に作成側の作業記録が含まれないことをテストで照合する（FM-7 で導入） |
 
 ## D4 の改定と run-daemon の廃止
 
 ### D4 の改定
 
-旧設計（`references/architecture.md`）の D4「再開・再利用・道具の再実行は持たない」を、次のとおり改定する。
+旧設計（`references/architecture.md`）の D4「再開・再利用・道具の再実行は持たない」を、決定 6 に従い次のとおり改定する。
 
 - **新 D4**:
   1. **確定済み状態空間からの再開・再利用を許容する**: 前段の契約ファイルの指紋（`input_digests`）が一致する状態空間は確定済みとして再利用し、未完了または指紋が変化した状態空間から再開してよい。
-  2. **計画単体の検証とソルバ再実行を許容する**: 確定済みの `out/plan.json` を入力として、`check-plan` による計画単体検証および `run-checks` によるソルバ再実行（別 adapter への差し替えを含む）を行ってよい。
+  2. **計画単体の検証とソルバ再実行を許容する**: 確定済みの `out/plan.json` を入力として、`check-plan` による計画単体検証および `run-checks` によるソルバ再実行（別 adapter への差し替えを含む）を行ってよい（決定 3）。
   3. **同一実行内の自動リトライは引き続き持たない**: ソルバ実行の失敗・`unknown`・時間切れを同じ `run-checks` 呼び出しの中で黙ってやり直さない（SP-FORMALMETHOD-011 の判定を隠さないため）。
 
 ### `run-daemon`・ファイル IPC・`salvage` の廃止
 
 旧設計で `run-daemon` が必要だった理由は、「1 回の run で 7 段すべてを連続実行し、ホストのコマンド時間上限を超える処理を background で保持し続ける」ためだった。
 
-状態空間ごとの契約ファイル化と新 D4 により、各段は 1 つの状態空間の契約ファイルを atomic write で確定して終了する。そのため：
-- 常駐 `run-daemon`、ファイル IPC（`inbox/`・`requests/`・`responses/`）、プロセス生死監視、`salvage` を廃止する。
-- 長時間になり得る Z3 等の並列実行は、`formal-method-core run-checks` が Rust プロセス内で直接並列実行・タイムアウト制御（`std::time::Instant`）・プロセスグループ停止を行い、完了した検査ごとに `out/checks/<check_id>.json` を確定する。途中で時間上限に達した場合も、確定済みの `out/checks/*.json` と未実行の差分がそのまま状態空間に残るため、`salvage` なしで結果集約（`aggregate`）できる。
+状態空間ごとの契約ファイル化と新 D4（決定 6）により、各段は 1 つの状態空間の契約ファイルを atomic write（一時ファイル→fsync→rename）で確定して終了する。そのため常駐 `run-daemon`・ファイル IPC（`inbox/`・`requests/`・`responses/`）・プロセス生死監視・`salvage` を廃止し、旧 `salvage` が担っていた 3 つの経路は次のとおり置き換える。
+
+- **時間上限に達した場合**: `formal-method-core run-checks` が Rust プロセス内で直接並列実行・タイムアウト制御（`std::time::Instant`）・プロセスグループ停止を行い、完了した検査ごとに `out/checks/<check_id>.json` を確定する。途中で時間上限に達した場合も、確定済みの `out/checks/*.json` と未実行の差分がそのまま状態空間に残るため、`aggregate` で `停止` の結果を組み立てられる。
+- **保存先に全く書けない場合（AC-13）**: `intake` または `aggregate` が保存先への書き込み失敗を検出した時点で、契約ファイルへの保存を行わず、SP-FORMALMETHOD-003 の全項目と `records.unsaved` を持つ `停止` の結果 JSON を標準出力で直接返す。router はその本文をそのまま依頼元へ返す（参照ではなく本文で返す AC-13 の要件を満たす）。
+- **処理の途中で異常終了した場合**: 契約ファイルの確定は atomic write のみで行うため、異常終了後も確定済みの `out/*.json` と `ledger.json` だけが残る（書きかけの一時ファイルは無視する）。router または利用者が `aggregate` を呼べば、確定済み契約ファイルの範囲から `停止` の結果を決定的に組み立てられる。
 
 ## 移行順序と並存戦略
 
 親 Issue [#291](https://github.com/yoshiysh/claude-plugins/issues/291) の Sub Issue（FM-1〜FM-8）の順に進める。FM-2〜FM-7 の間は現行の `formal-method`（Node CLI）を壊さず並存させ、FM-8 で router を切り替えて旧 Node 実装・`run-daemon` を撤去する。
 
-| Sub Issue | 対象 | 依存 |
+| Sub Issue | 対象（導入する INV 検査を含む） | 依存 |
 |---|---|---|
-| FM-1（#292） | 本方式設計、`core.schema.json` 契約定義追加、`tests/schema.rs` 検査 | なし |
-| FM-2（#293） | 受付・対象固定・契約 I/O・台帳・判断ログの Rust 化 | FM-1 |
+| FM-1（#292） | 本方式設計、`core.schema.json` 契約定義追加、`tests/schema.rs` 検査（**INV-V3 スキーマ再帰検査**） | なし |
+| FM-2（#293） | 受付・対象固定・契約 I/O・台帳・判断ログの Rust 化（**INV-V2 単一書き込み先検査・INV-V4 契約スキーマ強制検査**、AC-13 標準出力返却経路） | FM-1 |
 | FM-3（#294） | 照合・解析・判定集約・報告生成の Rust 移行（旧 #258 を統合） | FM-2 |
 | FM-4（#295） | Z3 ソルバ実行・スケジューラの Rust 移行（`run-checks` + `SolverAdapter`） | FM-2 |
-| FM-5（#296） | 上流スキル切り出し（`fm-extract`・`fm-model`・`fm-decompose`） | FM-3 |
+| FM-5（#296） | 上流スキル切り出し（`fm-extract`・`fm-model`・`fm-decompose`）と **INV-V1（他スキル参照禁止）・INV-V3（文字列比較）・INV-V5（呼び出し DAG）の静的検査** | FM-3 |
 | FM-6（#297） | 計画スキル切り出し（`fm-plan`）と計画単体検証・再実行の確立 | FM-3, FM-4 |
-| FM-7（#298） | 下流スキル切り出し（`fm-review`・`fm-diagnose`） | FM-3 |
-| FM-8（#299） | `formal-method` router 刷新・旧 `run-daemon`/Node 撤去・plugin 更新 | FM-5, FM-6, FM-7 |
+| FM-7（#298） | 下流スキル切り出し（`fm-review`・`fm-diagnose`）と **INV-V5（資料分離）テスト** | FM-3 |
+| FM-8（#299） | `formal-method` router 刷新・旧 `run-daemon`/Node 撤去・plugin 更新・**全スキル対象の INV-V1〜INV-V5 最終検査** | FM-5, FM-6, FM-7 |
 
 ## 未確認の前提とやらないこと
 

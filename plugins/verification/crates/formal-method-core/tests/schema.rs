@@ -332,12 +332,54 @@ fn state_space_contracts_exist_and_require_meta_and_payload() {
             json!(false),
             "$defs/{name} は additionalProperties: false"
         );
+        assert_eq!(
+            def["properties"]["payload"]["additionalProperties"],
+            json!(false),
+            "$defs/{name}.properties.payload は additionalProperties: false"
+        );
+    }
+}
+
+/// 型の欄の名前を、$ref の先と入れ子（items・anyOf ほか）まで辿って集める。
+fn field_names(
+    s: &Value,
+    node: &Value,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    match node {
+        Value::Object(m) => {
+            if let Some(r) = m.get("$ref").and_then(Value::as_str) {
+                let name = r.rsplit('/').next().expect("ref");
+                if seen.insert(name.to_string()) {
+                    field_names(s, &s["$defs"][name], seen, out);
+                }
+            }
+            if let Some(p) = m.get("properties").and_then(Value::as_object) {
+                for (k, v) in p {
+                    out.push(k.clone());
+                    field_names(s, v, seen, out);
+                }
+            }
+            for (k, v) in m {
+                if k != "properties" && k != "$ref" {
+                    field_names(s, v, seen, out);
+                }
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                field_names(s, v, seen, out);
+            }
+        }
+        _ => {}
     }
 }
 
 #[test]
 fn state_space_contracts_forbid_caller_fields_inv_v3() {
-    // INV-V3: 呼ぶ側を示す欄（caller 等）を ContractMeta や各契約の定義に置かない
+    // INV-V3: 呼ぶ側や生成したスキルを示す欄を ContractMeta・DecisionLogEntry・各契約定義
+    // （$ref の先や入れ子を含む）に置かない
     let s = schema();
     let forbidden_keys = [
         "caller",
@@ -346,33 +388,40 @@ fn state_space_contracts_forbid_caller_fields_inv_v3() {
         "checked_by",
         "parent_skill",
         "caller_skill",
+        "producer_skill",
     ];
+    // 走査が $ref の先まで届いていることの自己検査と、ContractMeta に producer が無いことの確認
+    // （ドメイン型 Boundary には依存辺の送り手としての producer があるため、producer 禁止はメタデータに限定する）
+    let mut meta_fields = Vec::new();
+    field_names(
+        &s,
+        &s["$defs"]["ContractMeta"],
+        &mut std::collections::HashSet::new(),
+        &mut meta_fields,
+    );
+    assert!(
+        meta_fields.iter().any(|f| f == "digest"),
+        "field_names が ContractMeta -> InputDigest.digest に届いていない"
+    );
+    assert!(
+        !meta_fields.iter().any(|f| f == "producer"),
+        "INV-V3 違反: $defs/ContractMeta に生成スキル欄 producer がある"
+    );
+
     let mut targets = vec!["ContractMeta".to_string(), "DecisionLogEntry".to_string()];
     for space in enum_of(&s, "StateSpace") {
         targets.push(format!("Contract{}", pascal(&space)));
     }
     for name in targets {
         let def = &s["$defs"][&name];
-        let props = def["properties"]
-            .as_object()
-            .unwrap_or_else(|| panic!("$defs/{name}.properties が無い"));
+        assert!(def.is_object(), "$defs/{name} が無い");
+        let mut out = Vec::new();
+        field_names(&s, def, &mut std::collections::HashSet::new(), &mut out);
         for key in forbidden_keys {
             assert!(
-                !props.contains_key(key),
-                "INV-V3 違反: $defs/{name}.properties に {key} がある"
+                !out.iter().any(|f| f == key),
+                "INV-V3 違反: $defs/{name}（$ref 含む）に禁止欄 {key} がある"
             );
-        }
-        if let Some(payload_props) = def["properties"]
-            .get("payload")
-            .and_then(|p| p.get("properties"))
-            .and_then(Value::as_object)
-        {
-            for key in forbidden_keys {
-                assert!(
-                    !payload_props.contains_key(key),
-                    "INV-V3 違反: $defs/{name}.payload.properties に {key} がある"
-                );
-            }
         }
     }
 }
