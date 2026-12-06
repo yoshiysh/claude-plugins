@@ -21,13 +21,13 @@
 /verification:formal-method <依頼内容>
 ```
 
-実行には `z3` と Rust 実行体 `formal-method-core` が必要です。
+実行には `z3` と Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
 
 ```bash
-cargo install --locked --path plugins/verification/crates/formal-method-core
+cargo install --locked --path crates/formal-method-core
 ```
 
-詳細なフローは `skills/formal-method/SKILL.md` および `docs/design/verification-split.md` を参照してください。
+詳細なフローは `skills/formal-method/SKILL.md` を参照してください。
 
 ## 構成
 

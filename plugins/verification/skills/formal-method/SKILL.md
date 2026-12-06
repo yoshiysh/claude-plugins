@@ -15,7 +15,7 @@ description: >
 
 依頼元（人または別のスキル）から対象と目標を受け取り、状態空間 0〜8 の契約ファイル（`out/*.json`）と `formal-method-core`（Rust CLI）を介して、形式手法で確かめられた範囲と確かめられなかった範囲を区別した結果を返す薄い router スキルである。
 
-振る舞いの正本は仕様 [`docs/specifications/formal-method.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/specifications/formal-method.md)、アーキテクチャの正本は [`docs/design/verification-split.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md)、契約スキーマの正本は [core.schema.json](references/core.schema.json) である。
+振る舞いの正本は仕様 [`docs/specifications/formal-method.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/specifications/formal-method.md)、アーキテクチャの正本は [`docs/design/verification-split.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md)、契約スキーマおよび全サブコマンド入出力型の正本は [core.schema.json](references/core.schema.json)、共通義務および束詰め定数の正本は [共通義務](../../references/common-obligations.md) である。
 
 このスキルは対象を変更しない。結果だけで、利用者の意図への適合や対象の実装との一致を断定しない。
 
@@ -23,7 +23,7 @@ description: >
 
 | 役 | 実体 | すること | しないこと |
 |---|---|---|---|
-| router（司令塔） | このスキルを読む session | 依頼の受付・状態空間 0〜8 の順次実行・再開判定・別モデル割り当て・束詰めと上限半減・結果提示 | 判定や契約本文の手作り・台帳の手編集・対象の変更・担当役の代行 |
+| router（司令塔） | このスキルを読む session | 依頼の受付・状態空間 0〜8 の順次実行・再開判定・別モデル割り当て・束詰めと上限半減・結果提示 | 判定の書き換え・台帳の手編集・対象の変更・担当役の代行 |
 | Rust コア CLI | `formal-method-core` | 受付（`intake`）・鮮度判定（`status`）・台帳/判断ログ・各種決定的照合・ソルバ並列実行（`run-checks`）・判定集約（`check-det`/`aggregate`/`render`） | 意味の判断 |
 | 内部スキル群 | `fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose` | 各状態空間の判断作業を行い、契約ファイルを `validate-contract` で検証して確定する | 自己確認・ソルバ直接実行・他スキル参照・呼ぶ側依存分岐 |
 
@@ -31,7 +31,7 @@ description: >
 
 依頼の項目は 5 つ（対象 `targets`・目標 `goals`・既知の要求 `known_requirements`・検証範囲 `scope`・時間の上限 `time_limit_seconds`）とする。
 
-1. **別のスキルが依頼 JSON を渡したとき**: 値を書き換えずにそのまま `formal-method-core intake` に渡す。
+1. **別のスキルが依頼 JSON を渡したとき**: 依頼 JSON を書き換えずに `intake` 入力の `request` 欄へ入れて呼ぶ。
 2. **人が自然文で頼んだとき**: 文に書かれた値だけで依頼の下書きを作り、依頼元に確認を得てから `intake` を呼ぶ。文に無い任意の項目・時間上限・範囲を推測で補わない。
 3. **対象か目標を特定できないとき**: `intake` を呼ばず、足りない項目（対象の場所・目標の文・矛盾の解消）を尋ねて終える。作業ツリーのファイルを推測で対象に選ばない。
 4. **既存 `stateDir` の再開・結果確認を頼まれたとき**: `formal-method-core status` で確定済み状態空間と指紋鮮度を確認する。`stateDir` が示されていなければどの run かを尋ねる。
@@ -44,17 +44,19 @@ description: >
 cargo install --locked --path [SKILL_DIR]/../../crates/formal-method-core
 ```
 
-すべてのサブコマンドは標準入力に 1 つの JSON を渡し、標準出力の 1 行の JSON を受け取る（入力誤りは標準エラーに 1 行出して exit 2）。
+すべてのサブコマンドは標準入力に 1 つの JSON を渡し、標準出力の 1 行の JSON を受け取る（入力誤りは標準エラーに 1 行出して exit 2）。各サブコマンドの厳密な入出力型は [core.schema.json](references/core.schema.json) の `$defs/<PascalCase>Input` / `$defs/<PascalCase>Output` に従う。
+
+`intake` 呼び出し時は、一意な `run_id`（例: `run-<UTC日時>-<乱数>`）を採番し、`state_dir`（既定 `.formal-method/runs/<run_id>`）・`workspace`（作業ツリー根）・`request`（依頼 JSON）・`created_at`（ISO 8601 時刻）を包んで渡す。
 
 ```bash
-formal-method-core <subcommand> <<'JSON'
-<入力 JSON>
+formal-method-core intake <<'JSON'
+{"state_dir":".formal-method/runs/<run_id>","run_id":"<run_id>","workspace":"<workspace>","request":{...},"created_at":"<ISO8601>"}
 JSON
 ```
 
 ## 状態空間 0〜8 の実行手順
 
-1 つの検証作業は `stateDir`（既定: `.formal-method/runs/<run_id>/`）で管理する。各段の開始前・再開判定・停止判断は `formal-method-core decision-log` で `decisions.tsv` に記録する。
+1 つの検証作業は `stateDir`（既定: `.formal-method/runs/<run_id>/`）で管理する。各段の開始前・再開判定・停止判断は `formal-method-core decision-log`（`action: "append"`）で `decisions.tsv` に記録する。
 
 | # | 状態空間 | 契約ファイル（`stateDir` 相対） | 実行主体（router が呼ぶもの） |
 |---|---|---|---|
@@ -63,10 +65,15 @@ JSON
 | 2 | `model` / `mapping` | `out/models/*.json`, `out/mapping.json` | `/verification:fm-model` |
 | 3 | `partitions` | `out/partitions.json` | `/verification:fm-decompose` |
 | 4 | `plan` | `out/plan.json` | `/verification:fm-plan` |
-| 5 | `checks` | `out/checks/*.json` | `formal-method-core run-checks` |
+| 5 | `checks` | `out/checks/*.json` | `formal-method-core run-checks`（依頼に `time_limit_seconds` があれば `budget_seconds` に必ず引き継ぐ） |
 | 6 | `reviews` | `out/reviews/<aspect>.json` | `/verification:fm-review` |
 | 7 | `causes` | `out/causes.json` | `/verification:fm-diagnose` |
-| 8 | `result` | `out/result.json`（表示: `report.md`） | `formal-method-core check-det` → `aggregate` → `render` |
+| 8 | `result` | `out/result.json`, `report.md` | `formal-method-core check-det` → `aggregate` → `render` → `validate-contract(result)` で確定保存 |
+
+### 内部スキル（`disable-model-invocation: true`）の起動方法
+
+1. 実行環境がスキル明示呼び出しをサポートする場合は、上表の内部スキルを明示呼び出しし、`stateDir` のパスのみを渡す。
+2. `disable-model-invocation: true` の制約によりスキル直接呼び出しができない runtime（Codex 等）では、代替経路として router が対象内部スキルの `SKILL.md` を明示参照する独立 subagent を起動し、同じ `stateDir` の契約ファイルのみを受け渡して実行する。
 
 ### 再開と再利用（新 D4）
 
@@ -78,13 +85,13 @@ JSON
 
 - **別モデルの割り当て**: `/verification:fm-review` と `/verification:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。
 - **資料分離（INV-V5）**: `/verification:fm-review` と `/verification:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
-- **束詰めと上限半減**: 確認項目や分類主題が大きい場合は 1 束 `UNIT_MAX_BYTES`（120,000 バイト）以下に分割して呼び出し、期限内に 1 件も確定できずに閉じた場合は上限を半減して再分割する。
+- **束詰めと上限半減**: 1 束の上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数)（`UNIT_MAX_BYTES`）に従い、router が分割・期限監視・半減再分割を行う。
 
 ## 停止・保存不可時の扱い
 
-- **時間上限・途中停止**: 確定済みの `out/*.json`（atomic write 済み）の範囲から `formal-method-core aggregate` と `render` で `停止` の結果を組み立てて返す。
-- **保存先に全く書けない場合（AC-13）**: `formal-method-core intake` または `aggregate` が保存失敗を検出して標準出力へ返した `停止` の結果 JSON（SP-FORMALMETHOD-003 の全項目と `records.unsaved` を含む）を、そのまま依頼元へ本文で返す。
+- **時間上限・途中停止**: 依頼に `time_limit_seconds` がある場合は段 5 の `run-checks` に `budget_seconds` として渡す。上限超過や途中停止時は、確定済みの `out/*.json` から `check-det`・`aggregate`・`render` を呼んで `停止` の結果を組み立て、`validate-contract`（`expected_space: "result"`）を通して `out/result.json` と `report.md` を保存して返す。
+- **保存先に全く書けない場合（AC-13）**: `intake` が保存失敗を検出して標準出力へ返した `ac13_fallback: true` の `停止` 結果 JSON（SP-FORMALMETHOD-003 の全項目と `records.unsaved` を含む）をそのまま本文で返す。実行途中で保存不能になった場合も、手元の確定済み事実から `aggregate` / `render` で組み立てた `停止` 結果を本文で返す。
 
 ## 結果の提示（SP-FORMALMETHOD-003）
 
-段 8 の `formal-method-core render` が返した Markdown 要約と `out/result.json` への参照を依頼元へ提示する。結果の数値・判定・未検証項目・反例・原因・問いを router の裁量で書き換えたり省略したりしない。
+段 8 で `check-det` → `aggregate` → `render` を通して確定した `out/result.json`（`validate-contract` 済み）への参照と `render` 出力の Markdown 要約（`report.md`）を依頼元へ提示する。結果の数値・判定・未検証項目・反例・原因・問いを router の裁量で書き換えたり省略したりしない。

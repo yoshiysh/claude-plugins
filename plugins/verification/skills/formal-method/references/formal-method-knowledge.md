@@ -1,6 +1,6 @@
 # 形式手法の知識
 
-formal-method の担当と、結果を読む依頼元のための語の意味。規範の正本は仕様 [`docs/specifications/formal-method.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/specifications/formal-method.md)（以下 SP-FORMALMETHOD-NNN）で、値の字面は [成果物の形式](artifact-formats.md) と `scripts/lib/schemas.mjs` が持つ。この文書は語の意味と読み違えやすい点だけを置く。
+formal-method の担当と、結果を読む依頼元のための語の意味。規範の正本は仕様 [`docs/specifications/formal-method.md`](https://github.com/yoshiysh/claude-plugins/blob/main/docs/specifications/formal-method.md)（以下 SP-FORMALMETHOD-NNN）で、値の字面は [契約スキーマ](core.schema.json) と `formal-method-core` が持つ。この文書は語の意味と読み違えやすい点だけを置く。
 
 ## 目次
 
@@ -28,7 +28,7 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 | 語 | 意味 | 読み違えやすい点 |
 |---|---|---|
 | 充足可能（sat） | 道具が、query の条件を全て満たす値の組が在ると答えた | 性質の検査は「前提 ∧ ¬性質」を問うので、sat は性質に反する例が在ること（反例）を表す |
-| 充足不能（unsat） | 道具が、条件を全て満たす値の組は無いと答えた | 性質の検査では性質を満たすことを表す。前提の整合の確認（sanity）では、前提が矛盾していることを表す。種類ごとの読み方の正本は [CLI 契約](cli-contract.md#z3-の-adapter) |
+| 充足不能（unsat） | 道具が、条件を全て満たす値の組は無いと答えた | 性質の検査では性質を満たすことを表す。前提の整合の確認（sanity）では、前提が矛盾していることを表す。種類ごとの読み方の正本は `formal-method-core run-checks` と [契約スキーマ](core.schema.json) |
 | 反例 | 性質に反する、入力と経過の具体例 | 反例が在ることは、対象が性質を満たさないか、モデルが出所を正しく表していないかのどちらかを示す。どちらかは原因の分類が決める（SP-FORMALMETHOD-011） |
 | unknown | 道具が判定できないと答えた | 「証明できなかった」は「成り立つ」ではない。成功に数えない |
 | 時間切れ | 実行中の検査が、依頼元の時間の上限か道具自身の時間の上限に達した | 上限までに違反が見つからなかったことは、成り立つことを示さない |
@@ -67,7 +67,7 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 | 状態×出来事の組合せ | `許される`・`禁止された`・`対応できていない`。遷移が書かれていないことだけでは `禁止された` にしない | SP-FORMALMETHOD-006 |
 | 原因 | `要求の不足`・`形式モデルの欠陥`・`分類処理の欠陥`・`対象が性質を満たさない`・`原因未確認` | SP-FORMALMETHOD-011 |
 | 検出能力 | `検出を確認`・`検出せず`・`別の方法で確認`・`検出能力未確認`。性質の判定とは別に示す | SP-FORMALMETHOD-012 |
-| 独立検証者の確認の結果 | `成り立つ`・`成り立たない`・`確認できず` | [担当の返り値](artifact-formats.md#担当の返り値) |
+| 独立検証者の確認の結果 | `成り立つ`・`成り立たない`・`確認できず` | [契約スキーマ](core.schema.json)（`ConfirmationResult`） |
 
 - `原因未確認` は、根拠をもって他の 4 つのどれとも決められないときの値である。形式モデルか分類処理の欠陥だけを根拠に `要求の不足` としない。出所に書かれた遷移が洗い出し・モデル化・分類で失われたなら、その処理の欠陥である（SP-FORMALMETHOD-011）。
 - `対応できていない` 組合せと、`検証済み`・`別手段で確認済み` でない必要な性質は、未検証として結果に残り、状態は `完了` にならない（SP-FORMALMETHOD-015）。

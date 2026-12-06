@@ -1,12 +1,12 @@
 // 判定の 3 関数（classifyCheck・aggregateProperty・decideStatus）を、オラクル tests/formal/formal-method-spec/ と照らす。
-// 期待値は scripts/test-fixtures/spec-verdict.mjs が仕様から独立に導く。オラクルの表は照合の相手で、期待値に写さない。
+// 期待値は同ディレクトリの spec-verdict.mjs が仕様から独立に導く。実装は Rust formal-method-core を黒箱で呼ぶ。
 // 照合 1: enum_table.txt（72 行）と End の全 360 通り。照合 2: questions.py の Q と summary.txt。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { callCore } from '../../helpers/verification-core.mjs';
 import {
   allEnds, invalidReason, specCheckVerdict, specAggregate, specDecide, globalFrom,
   DEFAULT_FACTS, NOT_STARTED, isInvalidEndError,
@@ -14,17 +14,6 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
-const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
-  || join(HERE, '..', '..', '..', 'plugins', 'verification', 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
-
-function callCore(subcommand, input) {
-  const out = execFileSync(CORE_BIN, [subcommand], {
-    input: JSON.stringify(input),
-    encoding: 'utf8',
-    timeout: 15_000,
-  });
-  return JSON.parse(out);
-}
 
 // Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
 const loadVerdict = async () => ({

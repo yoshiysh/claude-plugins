@@ -1,5 +1,5 @@
-// 判定の期待値を、仕様 SP-FORMALMETHOD-010・011・015 と artifact-formats.md の End の意味だけから導く。
-// 実装（scripts/lib/verdict.mjs）を読まずに書いた独立の導出で、実装とオラクルの両方をこれと照らす。
+// 判定の期待値を、仕様 SP-FORMALMETHOD-010・011・015 と End の意味だけから導く。
+// 実装（formal-method-core の verdict.rs）を読まずに書いた独立の導出で、実装とオラクルの両方をこれと照らす。
 
 export const TOOL_RESULTS = ['満たす', '反する', '判定できない', '判定以外のエラー', 'なし'];
 export const STOPPED_BY = ['時間', 'その他', null];

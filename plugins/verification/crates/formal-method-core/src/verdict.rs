@@ -1,4 +1,4 @@
-//! 判定の 3 関数（`scripts/lib/verdict.mjs` の Rust 移植、SP-FORMALMETHOD-011・015）。
+//! 判定の 3 関数（`classify_check`・`aggregate_property`・`decide_status`、SP-FORMALMETHOD-011・015）。
 
 use crate::error::InputError;
 use serde::{Deserialize, Serialize};
@@ -296,4 +296,136 @@ pub fn decide_status(global: &GlobalFacts) -> (&'static str, Vec<&'static str>) 
         .collect();
     let status = if unmet.is_empty() { "完了" } else { "停止" };
     (status, unmet)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_facts() -> PropertyFacts {
+        PropertyFacts {
+            check_verdicts: vec!["成功".into()],
+            formalizable: true,
+            depends_on_question: false,
+            correspondence: true,
+            meaning_confirmed: true,
+            deterministic_confirmed: true,
+            composition_applies: false,
+            composition_confirmed: false,
+            detection_performed: true,
+            detection_confirmed: true,
+            alternative_confirmed: false,
+            no_suitable_tool: false,
+        }
+    }
+
+    fn base_global() -> GlobalFacts {
+        GlobalFacts {
+            required_verdicts: vec![vec!["検証済み".into()]],
+            confirmations_unresolved: false,
+            uncovered_combinations: 0,
+            pending_questions: 0,
+            all_records_saved: true,
+            detection_unconfirmed: 0,
+            has_counterexample: false,
+            has_unrunnable: false,
+        }
+    }
+
+    #[test]
+    fn aggregate_property_covers_boundary_cases() {
+        // 全条件充足 → 検証済み
+        assert_eq!(aggregate_property(&base_facts()).unwrap(), vec!["検証済み"]);
+
+        // 非形式化 + 別手段確認済み / 未確認
+        let mut nf = base_facts();
+        nf.formalizable = false;
+        nf.check_verdicts = vec![];
+        nf.alternative_confirmed = true;
+        assert_eq!(aggregate_property(&nf).unwrap(), vec!["別手段で確認済み"]);
+        nf.alternative_confirmed = false;
+        assert_eq!(aggregate_property(&nf).unwrap(), vec!["未確認"]);
+
+        // 適した道具なし（検査 0 件）→ 未実行
+        let mut nt = base_facts();
+        nt.check_verdicts = vec![];
+        nt.no_suitable_tool = true;
+        assert_eq!(aggregate_property(&nt).unwrap(), vec!["未実行"]);
+
+        // 問い依存・合成未確認・検出能力未確認 → 未確認
+        let mut pq = base_facts();
+        pq.depends_on_question = true;
+        assert_eq!(aggregate_property(&pq).unwrap(), vec!["未確認"]);
+
+        let mut comp = base_facts();
+        comp.composition_applies = true;
+        comp.composition_confirmed = false;
+        assert_eq!(aggregate_property(&comp).unwrap(), vec!["未確認"]);
+        comp.composition_confirmed = true;
+        assert_eq!(aggregate_property(&comp).unwrap(), vec!["検証済み"]);
+
+        let mut det = base_facts();
+        det.detection_performed = true;
+        det.detection_confirmed = false;
+        assert_eq!(aggregate_property(&det).unwrap(), vec!["未確認"]);
+
+        // 複数判定の優先順序・併記（VERDICTS の定義順: 反例 → 未実行 → unknown → 時間切れ）
+        let mut mixed = base_facts();
+        mixed.check_verdicts = vec!["unknown".into(), "時間切れ".into(), "未実行".into()];
+        assert_eq!(
+            aggregate_property(&mixed).unwrap(),
+            vec!["未実行", "unknown", "時間切れ"]
+        );
+
+        // 反例が混ざれば反例が先頭に並ぶ
+        mixed.check_verdicts.push("反例".into());
+        assert_eq!(
+            aggregate_property(&mixed).unwrap(),
+            vec!["反例", "未実行", "unknown", "時間切れ"]
+        );
+
+        // 未知の check_verdict は fail-closed で InputError
+        let mut bogus = base_facts();
+        bogus.check_verdicts = vec!["成功".into(), "bogus".into()];
+        assert!(aggregate_property(&bogus).is_err());
+    }
+
+    #[test]
+    fn decide_status_reports_all_nine_unmet_reasons_in_canonical_order() {
+        assert_eq!(decide_status(&base_global()), ("完了", vec![]));
+
+        let all_bad = GlobalFacts {
+            required_verdicts: vec![],
+            confirmations_unresolved: true,
+            uncovered_combinations: 2,
+            pending_questions: 1,
+            all_records_saved: false,
+            detection_unconfirmed: 1,
+            has_counterexample: true,
+            has_unrunnable: true,
+        };
+        let (st, unmet) = decide_status(&all_bad);
+        assert_eq!(st, "停止");
+        assert_eq!(
+            unmet,
+            vec![
+                "確認が終わっていない",
+                "対応できていない組合せ",
+                "回答を待つ問い",
+                "記録の未保存",
+                "必要な性質が 0 件",
+                "検出能力未確認",
+                "反例",
+                "実行できない検査",
+            ]
+        );
+
+        // 必要な性質が検証の成功でない場合
+        let mut not_ok = base_global();
+        not_ok.required_verdicts = vec![vec!["未確認".into()]];
+        assert_eq!(
+            decide_status(&not_ok),
+            ("停止", vec!["必要な性質が検証の成功でない"])
+        );
+    }
 }

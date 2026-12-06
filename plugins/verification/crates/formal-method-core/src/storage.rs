@@ -43,8 +43,12 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     hex
 }
 
+pub(crate) fn skip_fsync_value(val: Option<&str>) -> bool {
+    val == Some("1")
+}
+
 pub fn skip_fsync() -> bool {
-    std::env::var("CLAUDE_PLUGINS_SKIP_FSYNC").as_deref() == Ok("1")
+    skip_fsync_value(std::env::var("CLAUDE_PLUGINS_SKIP_FSYNC").ok().as_deref())
 }
 
 fn fsync_dir(dir: &Path) -> Result<(), StorageError> {
@@ -202,5 +206,19 @@ impl StateLock {
 impl Drop for StateLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skip_fsync_only_triggers_for_literal_one() {
+        assert!(!skip_fsync_value(None));
+        assert!(skip_fsync_value(Some("1")));
+        assert!(!skip_fsync_value(Some("0")));
+        assert!(!skip_fsync_value(Some("true")));
+        assert!(!skip_fsync_value(Some("")));
     }
 }

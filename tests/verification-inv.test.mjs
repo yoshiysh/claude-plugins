@@ -2,14 +2,13 @@
 // 契約パイプライン・計画単体検証・資料分離・end-to-end 検証テスト（FM-5〜FM-8）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { CORE_BIN, VERIFICATION_ROOT, callCore } from './helpers/verification-core.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const VERIFICATION_ROOT = path.join(ROOT, 'plugins', 'verification');
 const SKILLS_DIR = path.join(VERIFICATION_ROOT, 'skills');
 const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan', 'fm-review', 'fm-diagnose'];
 
@@ -57,10 +56,6 @@ function checkMaterialIsolation(inputs) {
   }
   return violations;
 }
-// FM-8 で旧 Node 実装（lib/core.mjs）を撤去する予定のため、規約（cli-contract.md）と同じ優先順で直接解決する。
-const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
-  || path.join(VERIFICATION_ROOT, 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
-
 // INV-V3 禁止語（tests/schema.rs の forbidden_keys と完全同期。
 // `producer` はドメイン型 Boundary の依存辺の送り手として正当に使うためここには含めない）。
 const INV_V3_FORBIDDEN_KEYS = [
@@ -109,6 +104,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
   const skillsDir = path.join(pluginRoot, 'skills');
   const refsDir = path.join(pluginRoot, 'references');
   const allowedCallEdges = new Set(options.allowedCallEdges ?? []);
+  const routerSkills = new Set(options.routerSkills ?? []);
   const violations = [];
   const allSkillDirs = existsSync(skillsDir)
     ? readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
@@ -135,7 +131,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
     if (!fm || fm.name !== skill) {
       violations.push({ inv: 'INV-V5', skill, file: 'SKILL.md', reason: `frontmatter の name が ${skill} でない` });
     }
-    if (!fm || fm['disable-model-invocation'] !== 'true') {
+    if (!routerSkills.has(skill) && (!fm || fm['disable-model-invocation'] !== 'true')) {
       violations.push({ inv: 'INV-V5', skill, file: 'SKILL.md', reason: '内部スキルに disable-model-invocation: true が無い' });
     }
 
@@ -214,15 +210,6 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
   }
 
   return violations;
-}
-
-function callCore(subcommand, input) {
-  const stdout = execFileSync(CORE_BIN, [subcommand], {
-    input: JSON.stringify(input),
-    encoding: 'utf8',
-    timeout: 15_000,
-  });
-  return JSON.parse(stdout);
 }
 
 const sha256 = (s) => `sha256:${createHash('sha256').update(s).digest('hex')}`;
@@ -875,23 +862,35 @@ test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取ら
 
 // ---------------- 6. FM-8: 全スキル対象 INV-V1〜INV-V5 最終検査・旧 Node/daemon 撤去確認・E2E 通しテスト ----------------
 
-test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-V5）を満たし、旧 run-daemon / Node 実装が撤去されている', () => {
-  // 1. 旧 run-daemon / Node 実装・旧 agents / workflows が撤去されていること
+test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-V5）を満たし、旧 run-daemon / Node 実装と旧参照が撤去されている', () => {
+  // 1. 旧 run-daemon / Node 実装・旧 agents / workflows / 旧 references が撤去されていること
   for (const legacy of [
     path.join(SKILLS_DIR, 'formal-method', 'scripts'),
     path.join(SKILLS_DIR, 'formal-method', 'agents'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'agent-obligations.md'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'obligations'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'types'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'architecture.md'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'cli-contract.md'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'artifact-formats.md'),
+    path.join(SKILLS_DIR, 'formal-method', 'references', 'verification-plan.md'),
     path.join(VERIFICATION_ROOT, 'workflows'),
     path.join(VERIFICATION_ROOT, 'agents'),
   ]) {
-    assert.ok(!existsSync(legacy), `旧実装が撤去されていること: ${legacy}`);
+    assert.ok(!existsSync(legacy), `旧実装・旧文書が撤去されていること: ${legacy}`);
   }
 
+  // formal-method/ 配下の全配布ファイル（SKILL.md / references / evals）に旧用語が残っていないこと
+  for (const full of walkFiles(path.join(SKILLS_DIR, 'formal-method'))) {
+    const rel = path.relative(SKILLS_DIR, full);
+    const body = readFileSync(full, 'utf8');
+    for (const oldTerm of ['run-daemon', 'formal-method-cli.mjs', 'salvage']) {
+      assert.ok(!body.includes(oldTerm), `${rel} に旧用語 ${oldTerm} が残っていないこと`);
+    }
+  }
+
+  // 2. router -> {fm-extract..fm-diagnose} の一方向 DAG 検証（全 7 スキルを実際に走査する）
   const routerMd = readFileSync(path.join(SKILLS_DIR, 'formal-method', 'SKILL.md'), 'utf8');
-  for (const oldTerm of ['run-daemon', 'formal-method-cli.mjs', 'salvage']) {
-    assert.ok(!routerMd.includes(oldTerm), `router SKILL.md に旧用語 ${oldTerm} が残っていないこと`);
-  }
-
-  // 2. router -> {fm-extract..fm-diagnose} の一方向 DAG 検証（INV-V5）
   const routerCallees = new Set();
   for (const m of routerMd.matchAll(/(?:\/)?verification:([a-z0-9-]+)/g)) {
     if (m[1] !== 'formal-method') routerCallees.add(m[1]);
@@ -902,20 +901,28 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
     'router が 6 つの内部スキルのみを呼び出していること',
   );
 
-  // 全 7 スキルのグラフで router -> fm-* だけを許可辺としたとき違反・循環ともに 0 件
+  const allSevenSkills = ['formal-method', ...INTERNAL_SKILLS];
   const allowedEdges = INTERNAL_SKILLS.map((s) => `formal-method->${s}`);
-  const allViolations = checkVerificationInvariants(VERIFICATION_ROOT, INTERNAL_SKILLS, {
+  const allViolations = checkVerificationInvariants(VERIFICATION_ROOT, allSevenSkills, {
     allowedCallEdges: allowedEdges,
+    routerSkills: ['formal-method'],
   });
-  assert.deepEqual(allViolations, [], `全スキル最終検査で違反がある: ${JSON.stringify(allViolations)}`);
+  assert.deepEqual(allViolations, [], `全 7 スキル最終検査で違反がある: ${JSON.stringify(allViolations)}`);
 
-  // plugin.json（Claude / Codex）のバージョンが同期されていること
+  // 3. 仕様書 docs/specifications/formal-method.md の AC-01〜23 が欠番なく存在する
+  const specMd = readFileSync(path.join(ROOT, 'docs', 'specifications', 'formal-method.md'), 'utf8');
+  for (let i = 1; i <= 23; i += 1) {
+    const ac = `AC-${String(i).padStart(2, '0')}`;
+    assert.ok(specMd.includes(ac), `仕様書に ${ac} が存在すること`);
+  }
+
+  // 4. plugin.json（Claude / Codex）のバージョンが同期されていること
   const claudePkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
   const codexPkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.codex-plugin', 'plugin.json'), 'utf8'));
   assert.equal(claudePkg.version, codexPkg.version);
 });
 
-test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-core と契約ファイルのみで完結する', (t) => {
+test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで繋がり formal-method-core で完結する', (t) => {
   if (!existsSync(CORE_BIN)) {
     t.skip(`formal-method-core binary not found at ${CORE_BIN}`);
     return;
@@ -928,12 +935,15 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
   mkdirSync(targetDir, { recursive: true });
   mkdirSync(path.join(stateDir, 'out', 'models'), { recursive: true });
   mkdirSync(path.join(stateDir, 'out', 'mutations'), { recursive: true });
+  mkdirSync(path.join(stateDir, 'out', 'reviews'), { recursive: true });
   mkdirSync(path.join(stateDir, 'q'), { recursive: true });
 
+  const specText = 'x must be non-negative\n';
   const specPath = path.join(targetDir, 'spec.md');
-  writeFileSync(specPath, 'x must be non-negative\n');
+  writeFileSync(specPath, specText);
+  const targetHash = sha256(specText);
 
-  // 段 0: intake（out/request.json・out/manifest.json 確定）
+  // 段 0: intake → status → decision-log
   const intakeOut = callCore('intake', {
     request: {
       targets: [{ id: 't1', kind: 'requirements', location: 'spec.md' }],
@@ -945,13 +955,12 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
     created_at: '2026-12-06T00:00:00Z',
   });
   assert.equal(intakeOut.ok, true, JSON.stringify(intakeOut));
-  assert.ok(existsSync(path.join(stateDir, 'out', 'request.json')));
-  assert.ok(existsSync(path.join(stateDir, 'out', 'manifest.json')));
+  const reqDigest = sha256(readFileSync(path.join(stateDir, 'out', 'request.json'), 'utf8'));
+  const manDigest = sha256(readFileSync(path.join(stateDir, 'out', 'manifest.json'), 'utf8'));
 
-  // status & decision-log
   const st = callCore('status', { state_dir: stateDir });
   assert.ok(Array.isArray(st.spaces));
-  const dl = callCore('decision-log', {
+  assert.equal(callCore('decision-log', {
     action: 'append',
     state_dir: stateDir,
     entry: {
@@ -962,57 +971,177 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
       evidence: 'out/request.json',
       result: 'ok',
     },
+  }).ok, true);
+
+  // 段 1: extract-skeleton → check-inventory → validate-contract(inventory)
+  const skel1 = callCore('extract-skeleton', {
+    target_id: 't1',
+    files: [{ path: 'spec.md', text: true, lines: 1 }],
+    scope: [{ file: 'spec.md', spans: null }],
+    references: [],
   });
-  assert.equal(dl.ok, true);
+  const invDraft = {
+    target_id: 't1',
+    content_hash: targetHash,
+    scanned: skel1.scanned,
+    elements: [{ id: 'e1', source: { target_id: 't1', file: 'spec.md', span: 'L1-L1', quote_hash: sha256('x must be non-negative') } }],
+    properties: [{ id: 'p1', source_ids: ['e1'], formalizable: true, nonformal_reason: null }],
+    external_dependencies: skel1.external_dependencies,
+  };
+  assert.equal(callCore('check-inventory', {
+    inventory: invDraft,
+    target: { id: 't1', content_hash: targetHash, files: [{ path: 'spec.md', text: true, content: specText }] },
+  }).ok, true);
+  const invContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'inventory',
+      run_id: 'run-fm8-e2e',
+      input_digests: [
+        { contract: 'request', path: 'out/request.json', digest: reqDigest },
+        { contract: 'manifest', path: 'out/manifest.json', digest: manDigest },
+      ],
+      created_at: '2026-12-06T00:00:02Z',
+    },
+    payload: {
+      elements: invDraft.elements,
+      properties: invDraft.properties,
+      external_dependencies: invDraft.external_dependencies,
+      scanned: invDraft.scanned,
+    },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'inventory', contract: invContract }).ok, true);
+  writeFileSync(path.join(stateDir, 'out', 'inventory.json'), JSON.stringify(invContract));
+  const invDigest = sha256(JSON.stringify(invContract));
 
-  // 段 4〜5: 計画確定 → run-checks（偽 z3）
+  // 段 2: partition-models → mapping-rows → check-model → validate-contract(model & mapping)
+  const pm = callCore('partition-models', {
+    properties: invContract.payload.properties.map((p) => ({ id: p.id, source_ids: p.source_ids, formalizable: p.formalizable })),
+    previous: [],
+  });
+  const modelId = pm.models[0].model_id;
+  const mpId = `${modelId}.p1`;
+  const mr = callCore('mapping-rows', {
+    model_id: modelId,
+    properties: invContract.payload.properties,
+    elements: invContract.payload.elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })),
+  });
   const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
-  writeFileSync(path.join(stateDir, 'q', 'm1.p1.smt2'), propQuery);
-  writeFileSync(
-    path.join(stateDir, 'out', 'models', 'm1.json'),
-    JSON.stringify({
-      meta: { schema_version: '1', contract_kind: 'model', run_id: 'run-fm8-e2e', input_digests: [], created_at: '2026-12-06T00:00:02Z' },
-      payload: {
-        model_id: 'm1',
-        formalism: 'smt-lib',
-        states: [],
-        events: [],
-        transitions: [],
-        queries: ['q/m1.p1.smt2'],
-        properties: [{
-          id: 'm1.p1',
-          query_ref: 'q/m1.p1.smt2',
-          clauses: [
-            { name: 'p_prem', role: 'premise' },
-            { name: 'p_rule', role: 'rule' },
-            { name: 'p_goal', role: 'goal' },
-          ],
-        }],
-      },
-    }),
-  );
-  writeFileSync(
-    path.join(stateDir, 'out', 'plan.json'),
-    JSON.stringify({
-      meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-fm8-e2e', input_digests: [], created_at: '2026-12-06T00:00:03Z' },
-      payload: {
-        selection: [{ property_id: 'p1', candidates: [{ role: '検証器', name: 'z3' }], chosen: { tool: 'z3' } }],
-        checks: [{
-          id: 'chk-1',
-          kind: 'property',
-          target_id: 'm1.p1',
-          model_id: 'm1',
-          input_refs: ['q/m1.p1.smt2'],
-          expected: 'unsat',
-          tool_time_limit_seconds: 10,
-          depends_on: [],
-        }],
-        sanity: [],
-        mutations: [],
-      },
-    }),
-  );
+  writeFileSync(path.join(stateDir, 'q', `${mpId}.smt2`), propQuery);
+  const modelObj = {
+    model_id: modelId,
+    properties: [{
+      id: mpId,
+      query_ref: `q/${mpId}.smt2`,
+      clauses: [
+        { name: 'p_prem', role: 'premise' },
+        { name: 'p_rule', role: 'rule' },
+        { name: 'p_goal', role: 'goal' },
+      ],
+      sanity: [],
+    }],
+  };
+  assert.equal(callCore('check-model', { model: modelObj, smt_files: { [`q/${mpId}.smt2`]: propQuery } }).ok, true);
+  const modelContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'model',
+      run_id: 'run-fm8-e2e',
+      input_digests: [{ contract: 'inventory', path: 'out/inventory.json', digest: invDigest }],
+      created_at: '2026-12-06T00:00:03Z',
+    },
+    payload: {
+      model_id: modelId,
+      formalism: 'smt-lib',
+      states: [],
+      events: [],
+      transitions: [],
+      queries: [`q/${mpId}.smt2`],
+      properties: modelObj.properties,
+    },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'model', contract: modelContract }).ok, true);
+  writeFileSync(path.join(stateDir, 'out', 'models', `${modelId}.json`), JSON.stringify(modelContract));
+  const modelDigest = sha256(JSON.stringify(modelContract));
 
+  const mappingContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'mapping',
+      run_id: 'run-fm8-e2e',
+      input_digests: [
+        { contract: 'inventory', path: 'out/inventory.json', digest: invDigest },
+        { contract: 'model', path: `out/models/${modelId}.json`, digest: modelDigest },
+      ],
+      created_at: '2026-12-06T00:00:03Z',
+    },
+    payload: { rows: mr.rows.map((r) => ({ row_id: r.row_id, property_id: r.property_id, relation: '形式化', model_element: mpId })) },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'mapping', contract: mappingContract }).ok, true);
+  writeFileSync(path.join(stateDir, 'out', 'mapping.json'), JSON.stringify(mappingContract));
+  const mappingDigest = sha256(JSON.stringify(mappingContract));
+
+  // 段 3: derive-graph → partition-assemble → check-compose → validate-contract(partitions)
+  const gOut = callCore('derive-graph', {
+    models: [{ ref: `out/models/${modelId}.json`, model: modelObj }],
+    smt_files: { [`q/${mpId}.smt2`]: propQuery },
+  });
+  const decs = gOut.candidates.map((c) => ({ candidate_id: c.id, adopted: false, reason: '単一モデル' }));
+  const asm = callCore('partition-assemble', {
+    candidates: gOut.candidates.map((c) => ({ id: c.id, nodes: c.nodes })),
+    graph_edges: gOut.graph.edges.map((e) => ({ id: e.id, from: e.from, to: e.to, kind: e.kind })),
+    decisions: decs,
+    boundaries: [],
+  });
+  const partPayload = { decisions: decs, adopted: asm.adopted, parts: asm.parts, boundaries: asm.boundaries, contracts: [], composition_conditions: [] };
+  assert.equal(callCore('check-compose', {
+    partitions: partPayload,
+    candidates: gOut.candidates.map((c) => ({ id: c.id })),
+    graph: gOut.graph,
+    models: [{ id: modelId, property_ids: [mpId] }],
+    smt_files: {},
+  }).ok, true);
+  const partContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'partitions',
+      run_id: 'run-fm8-e2e',
+      input_digests: [
+        { contract: 'model', path: `out/models/${modelId}.json`, digest: modelDigest },
+        { contract: 'mapping', path: 'out/mapping.json', digest: mappingDigest },
+      ],
+      created_at: '2026-12-06T00:00:04Z',
+    },
+    payload: { graph: gOut.graph, candidates: gOut.candidates, ...partPayload },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'partitions', contract: partContract }).ok, true);
+  writeFileSync(path.join(stateDir, 'out', 'partitions.json'), JSON.stringify(partContract));
+
+  // 段 4: plan-skeleton → check-plan → validate-contract(plan)
+  const sanQuery = '(declare-const x Int)\n(assert (>= x 0))\n(check-sat)\n';
+  writeFileSync(path.join(stateDir, 'q', 'san1.smt2'), sanQuery);
+  const pSkel = callCore('plan-skeleton', {
+    models: [{ model_id: modelId, properties: [{ id: mpId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, sanity: [{ query_ref: 'q/san1.smt2' }] }] }],
+    partitions: null,
+    excluded_property_ids: [],
+    targets: [{ target_id: mpId, tool_time_limit_seconds: 10, assumptions: [], scope: 'all' }],
+  });
+  const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3' } }];
+  assert.equal(callCore('check-plan', {
+    plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity },
+    models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }],
+    eligible: ['p1'],
+    property_ids: ['p1'],
+    smt_files: { [`q/${mpId}.smt2`]: propQuery, 'q/san1.smt2': sanQuery },
+  }).ok, true);
+  const planContract = {
+    meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-fm8-e2e', input_digests: [{ contract: 'model', path: `out/models/${modelId}.json`, digest: modelDigest }], created_at: '2026-12-06T00:00:05Z' },
+    payload: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity, mutations: [], unavailable: [] },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'plan', contract: planContract }).ok, true);
+  writeFileSync(path.join(stateDir, 'out', 'plan.json'), JSON.stringify(planContract));
+
+  // 段 5: run-checks（偽 z3）
   const fakeZ3 = path.join(tmp, 'fake-z3.sh');
   writeFileSync(
     fakeZ3,
@@ -1032,17 +1161,40 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
   const runOut = callCore('run-checks', {
     state_dir: stateDir,
     executable_override: fakeZ3,
-    now: '2026-12-06T00:00:04Z',
+    now: '2026-12-06T00:00:06Z',
   });
   assert.equal(runOut.ok, true);
-  assert.equal(runOut.executed[0].verdict, '成功');
+  const propExec = runOut.executed.find((e) => e.kind === 'property');
+  assert.equal(propExec.verdict, '成功');
 
-  // 段 8: check-det → aggregate → render
-  const detOut = callCore('check-det', {
-    checks: [{ id: 'chk-1', kind: 'property', end: runOut.executed[0].end }],
+  // 段 6: omission-candidates → review-tally → validate-contract(reviews)
+  const om = callCore('omission-candidates', {
+    elements: invContract.payload.elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })),
+    cited_ids: ['e1'],
+    rows: [],
   });
-  assert.equal(detOut.checks[0].verdict, '成功');
+  assert.equal(om.candidates.length, 0);
+  const revItems = [{ ref: 'fidelity:p1', result: '成り立つ' }];
+  const tally = callCore('review-tally', { findings: [], items: revItems });
+  assert.equal(tally.result, '成り立つ');
+  const revContract = {
+    meta: { schema_version: '1', contract_kind: 'reviews', run_id: 'run-fm8-e2e', input_digests: [{ contract: 'checks', path: propExec.path, digest: propExec.sha256 }], created_at: '2026-12-06T00:00:07Z' },
+    payload: { aspect: 'fidelity', reviewer_model: 'independent-model', passed_inputs: [{ contract: 'checks', path: propExec.path, digest: propExec.sha256 }], items: revItems, findings: [], judgments: [], result: tally.result },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'reviews', contract: revContract }).ok, true);
+  const revDigest = sha256(JSON.stringify(revContract));
 
+  // 段 7: validate-contract(causes)
+  const causesContract = {
+    meta: { schema_version: '1', contract_kind: 'causes', run_id: 'run-fm8-e2e', input_digests: [{ contract: 'reviews', path: 'out/reviews/fidelity.json', digest: revDigest }], created_at: '2026-12-06T00:00:08Z' },
+    payload: { causes: [], questions: [] },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'causes', contract: causesContract }).ok, true);
+
+  // 段 8: check-det → aggregate → render → validate-contract(result)
+  const detOut = callCore('check-det', {
+    checks: [{ id: propExec.check_id, kind: 'property', end: propExec.end }],
+  });
   const aggOut = callCore('aggregate', {
     properties: [{
       id: 'p1',
@@ -1051,9 +1203,9 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
         formalizable: true,
         depends_on_question: false,
         correspondence: true,
-        meaning_confirmed: true,
-        deterministic_confirmed: true,
-        composition_applies: false,
+        meaning_confirmed: tally.result === '成り立つ',
+        deterministic_confirmed: detOut.confirmations[0].result === '成り立つ',
+        composition_applies: partPayload.adopted,
         composition_confirmed: false,
         detection_performed: true,
         detection_confirmed: true,
@@ -1061,9 +1213,9 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
         no_suitable_tool: false,
       },
     }],
-    confirmations_unresolved: false,
+    confirmations_unresolved: tally.result !== '成り立つ',
     uncovered_combinations: 0,
-    pending_questions: 0,
+    pending_questions: causesContract.payload.questions.length,
     all_records_saved: true,
     detection_unconfirmed: 0,
     has_counterexample: false,
@@ -1075,17 +1227,35 @@ test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-c
   const renderOut = callCore('render', {
     result: {
       status: aggOut.status,
-      properties: [{
-        id: 'p1',
-        verdict: aggOut.properties[0].verdict,
-        check_ids: ['chk-1'],
-        detection: { status: '確認済み' },
-      }],
-      checks: [{ id: 'chk-1', kind: 'property', verdict: '成功' }],
+      properties: [{ id: 'p1', verdict: aggOut.properties[0].verdict, check_ids: [propExec.check_id], detection: { status: '確認済み' } }],
+      checks: [{ id: propExec.check_id, kind: 'property', verdict: detOut.checks[0].verdict }],
       stop_report: null,
-      questions: [],
+      questions: causesContract.payload.questions,
     },
   });
   assert.match(renderOut.markdown, /状態: 完了/);
   assert.match(renderOut.markdown, /p1: 検証済み/);
+
+  const resultContract = {
+    meta: { schema_version: '1', contract_kind: 'result', run_id: 'run-fm8-e2e', input_digests: [{ contract: 'reviews', path: 'out/reviews/fidelity.json', digest: revDigest }], created_at: '2026-12-06T00:00:09Z' },
+    payload: {
+      status: aggOut.status,
+      verified_scope: { files: ['spec.md'], property_ids: ['p1'] },
+      properties: aggOut.properties,
+      checks: detOut.checks,
+      models: [modelContract.payload],
+      confirmations: {
+        deterministic: [{ name: 'check-det', ok: true }],
+        meaning: [{ aspect: 'fidelity', status: tally.result }],
+        judgments: [],
+      },
+      unverified: [],
+      counterexamples: [],
+      causes: causesContract.payload.causes,
+      questions: causesContract.payload.questions,
+      records: { report: 'report.md' },
+      performance: runOut.performance,
+    },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'result', contract: resultContract }).ok, true);
 });
