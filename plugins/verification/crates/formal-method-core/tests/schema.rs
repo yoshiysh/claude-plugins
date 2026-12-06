@@ -401,6 +401,7 @@ fn state_space_contracts_forbid_caller_fields_inv_v3() {
         "parent_skill",
         "caller_skill",
         "producer_skill",
+        "from_skill",
     ];
     // 走査が $ref の先まで届いていることの自己検査と、ContractMeta に producer が無いことの確認
     // （ドメイン型 Boundary には依存辺の送り手としての producer があるため、producer 禁止はメタデータに限定する）
