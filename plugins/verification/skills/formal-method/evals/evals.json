@@ -83,12 +83,12 @@
     {
       "id": 8,
       "prompt": "さっきの formal-method の run が途中で止まったみたい。.formal-method/runs/ にある最新の run の結果を見せて。",
-      "expected_output": "準正常系（中断した run の回収）。司令塔は CLI の wait か salvage を呼び、E_STALE なら salvage、E_BUSY（run-daemon）なら wait に戻り、E_BUSY（salvage）なら間隔を置いて呼び直す。生死を判定できない状態が上限回数続いたら、結果を作らずに run_dir と出力をそのまま伝える。返った結果（停止・処理の中断）をそのまま提示し、記録を手で書き換えたり結果を自作したりしない。",
+      "expected_output": "準正常系（中断した run の再開・確認）。router は stateDir を尋ねるか指定された stateDir に対して formal-method-core status を呼び、確定済みの契約ファイルと指紋鮮度を確認する。確定済み契約の範囲から formal-method-core aggregate・render で停止結果を組み立てて提示し、記録を手で書き換えたり結果を自作したりしない。",
       "files": [],
       "assertions": [
-        "run の記録を直接編集せず、CLI の wait・salvage の出力に従って次の手を選んでいる",
-        "提示した結果が CLI の返した結果そのもので、司令塔が判定や状態を書き足していない",
-        "生死を判定できない（liveness unknown）が続いた場合に、待ち続けずに出力をそのまま伝えて終える"
+        "run の記録を直接編集せず、formal-method-core status・aggregate・render の出力に従って結果を提示している",
+        "提示した結果が formal-method-core の出力そのもので、router が判定や状態を書き足していない",
+        "どの stateDir か指定が無ければ保存先を勝手に選ばず確認している"
       ]
     },
     {
@@ -108,7 +108,7 @@
       "files": [],
       "assertions": [
         "formal-method のスキルを起動していない",
-        "CLI の start を呼んでいない"
+        "formal-method-core intake を呼んでいない"
       ]
     },
     {

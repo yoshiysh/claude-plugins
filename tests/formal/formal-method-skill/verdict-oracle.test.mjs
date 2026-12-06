@@ -1,20 +1,74 @@
 // 判定の 3 関数（classifyCheck・aggregateProperty・decideStatus）を、オラクル tests/formal/formal-method-spec/ と照らす。
-// 期待値は scripts/test-fixtures/spec-verdict.mjs が仕様から独立に導く。オラクルの表は照合の相手で、期待値に写さない。
+// 期待値は同ディレクトリの spec-verdict.mjs が仕様から独立に導く。実装は Rust formal-method-core を黒箱で呼ぶ。
 // 照合 1: enum_table.txt（72 行）と End の全 360 通り。照合 2: questions.py の Q と summary.txt。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { callCore } from '../../helpers/verification-core.mjs';
 import {
   allEnds, invalidReason, specCheckVerdict, specAggregate, specDecide, globalFrom,
   DEFAULT_FACTS, NOT_STARTED, isInvalidEndError,
-} from '../../../.agents/skills/formal-method/scripts/test-fixtures/spec-verdict.mjs';
+} from './spec-verdict.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
-const VERDICT_MODULE = join(HERE, '..', '..', '..', '.agents', 'skills', 'formal-method', 'scripts', 'lib', 'verdict.mjs');
-const loadVerdict = () => import(VERDICT_MODULE);
+
+// Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
+const loadVerdict = async () => ({
+  classifyCheck(end) {
+    const out = callCore('check-det', { checks: [{ id: 'c1', kind: 'property', end }] });
+    const v = out.checks[0]?.verdict;
+    if (v === null || v === undefined) {
+      const err = new Error('invalid_end');
+      err.name = 'InvalidEndError';
+      err.code = 'invalid_end';
+      throw err;
+    }
+    return v;
+  },
+  aggregateProperty(facts) {
+    const out = callCore('aggregate', {
+      properties: [{ id: 'p1', facts }],
+      confirmations_unresolved: false,
+      uncovered_combinations: 0,
+      pending_questions: 0,
+      all_records_saved: true,
+      detection_unconfirmed: 0,
+      has_counterexample: false,
+      has_unrunnable: false,
+    });
+    return out.properties[0].verdict;
+  },
+  decideStatus(global) {
+    const out = callCore('aggregate', {
+      properties: global.required_verdicts.map((vs, i) => ({
+        id: `p${i}`,
+        facts: {
+          ...DEFAULT_FACTS,
+          formalizable: !vs.includes('別手段で確認済み'),
+          alternative_confirmed: vs.includes('別手段で確認済み'),
+          no_suitable_tool: vs.includes('未実行') && vs.length === 1,
+          check_verdicts: vs.includes('検証済み')
+            ? ['成功']
+            : vs.filter((v) => ['反例', '未実行', 'unknown', '時間切れ', '実行失敗'].includes(v)),
+          correspondence: !vs.includes('未確認'),
+          meaning_confirmed: !vs.includes('未確認'),
+          deterministic_confirmed: !vs.includes('未確認'),
+        },
+      })),
+      confirmations_unresolved: global.confirmations_unresolved,
+      uncovered_combinations: global.uncovered_combinations,
+      pending_questions: global.pending_questions,
+      all_records_saved: global.all_records_saved,
+      detection_unconfirmed: global.detection_unconfirmed,
+      has_counterexample: global.has_counterexample,
+      has_unrunnable: global.has_unrunnable,
+    });
+    return { status: out.status, unmet: out.unmet };
+  },
+});
 
 // ---- オラクルの語彙と End の対応（artifact-formats.md「オラクルの語彙との対応」） ----
 const RET_END = {
