@@ -2,9 +2,15 @@
 //! サブコマンドは入力の JSON（`$defs/<Subcommand>Input`）を読み、1 行の JSON（`$defs/<Subcommand>Output`）を返す。
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
+pub mod contract;
 pub mod error;
+pub mod intake;
+pub mod ledger;
 pub mod order;
+pub mod request;
 pub mod schema;
+pub mod secrets;
+pub mod storage;
 pub mod types;
 
 mod complete_return;
@@ -19,8 +25,8 @@ mod review_tally;
 use error::InputError;
 use serde_json::Value;
 
-/// サブコマンドの名前（SP-264-005）。
-pub const SUBCOMMANDS: [&str; 8] = [
+/// サブコマンドの名前（SP-264-005 + FM-2 #293）。
+pub const SUBCOMMANDS: [&str; 13] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -29,6 +35,11 @@ pub const SUBCOMMANDS: [&str; 8] = [
     "omission-candidates",
     "review-tally",
     "complete-return",
+    "intake",
+    "validate-contract",
+    "status",
+    "ledger",
+    "decision-log",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -53,6 +64,11 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "omission-candidates" => omission_candidates::run,
         "review-tally" => review_tally::run,
         "complete-return" => complete_return::run,
+        "intake" => intake::run_intake,
+        "validate-contract" => contract::run_validate_contract,
+        "status" => ledger::run_status,
+        "ledger" => ledger::run_ledger,
+        "decision-log" => ledger::run_decision_log,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)

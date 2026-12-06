@@ -32,6 +32,7 @@ const TEXT_NAMES: [&str; 3] = [
 /// schema から取り出した値。
 #[derive(Debug)]
 pub struct Core {
+    root: Value,
     version: String,
     enums: BTreeMap<String, Vec<String>>,
     roles: BTreeMap<String, String>,
@@ -49,6 +50,16 @@ pub fn init() -> Result<&'static Core, InputError> {
 /// `x-core.version`。
 pub fn version() -> &'static str {
     &checked().version
+}
+
+/// 埋め込まれた `core.schema.json` の JSON ルート。
+pub fn root() -> &'static Value {
+    &checked().root
+}
+
+/// `$defs/<name>` の列挙の値一覧。
+pub fn enum_values(name: &str) -> Option<&'static [String]> {
+    checked().enums.get(name).map(Vec::as_slice)
 }
 
 /// 名前付きの値（`x-core.roles.<name>.value`）。
@@ -164,6 +175,7 @@ impl Core {
             texts.insert(name.to_string(), t.to_string());
         }
         Ok(Self {
+            root,
             version,
             enums,
             roles,

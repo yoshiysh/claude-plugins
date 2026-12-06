@@ -1070,6 +1070,145 @@
         }
       },
       "additionalProperties": false
+    },
+    "IntakeInput": {
+      "description": "intake サブコマンドの入力（受付・対象指紋固定・out/request.json と out/manifest.json の確定）",
+      "type": "object",
+      "required": ["state_dir", "run_id", "workspace", "request"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" },
+        "run_id": { "$ref": "#/$defs/Id" },
+        "workspace": { "$ref": "#/$defs/FilePath" },
+        "request": { "type": "object" },
+        "document_rules_path": { "$ref": "#/$defs/FilePath" },
+        "created_at": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "IntakeOutput": {
+      "description": "intake サブコマンドの出力（保存不可時は ac13_fallback: true と SP-003 準拠の停止結果 JSON を返す）",
+      "type": "object",
+      "required": ["ok", "ac13_fallback", "problems", "unknown_keys", "contracts", "result"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "ac13_fallback": { "type": "boolean" },
+        "problems": { "type": "array", "items": {} },
+        "unknown_keys": { "type": "array", "items": { "type": "string" } },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["contract_kind", "path", "digest"],
+            "properties": {
+              "contract_kind": { "$ref": "#/$defs/StateSpace" },
+              "path": { "$ref": "#/$defs/FilePath" },
+              "digest": { "$ref": "#/$defs/Digest" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "result": { "type": ["object", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "ValidateContractInput": {
+      "description": "validate-contract サブコマンドの入力（読み取り・検証専用）",
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/FilePath" },
+        "contract": { "type": "object" },
+        "expected_space": { "$ref": "#/$defs/StateSpace" }
+      },
+      "additionalProperties": false
+    },
+    "ValidateContractOutput": {
+      "description": "validate-contract サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "contract_kind", "digest", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "contract_kind": { "type": ["string", "null"] },
+        "digest": { "$ref": "#/$defs/Digest" },
+        "problems": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "StatusInput": {
+      "description": "status サブコマンドの入力（stateDir の全状態空間の鮮度判定）",
+      "type": "object",
+      "required": ["state_dir"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" }
+      },
+      "additionalProperties": false
+    },
+    "StatusOutput": {
+      "description": "status サブコマンドの出力",
+      "type": "object",
+      "required": ["state_dir", "next_space", "spaces"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" },
+        "next_space": { "type": ["string", "null"] },
+        "spaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["space", "state", "files", "problems"],
+            "properties": {
+              "space": { "$ref": "#/$defs/StateSpace" },
+              "state": { "type": "string", "enum": ["fresh", "stale", "missing", "invalid"] },
+              "files": { "type": "array", "items": {} },
+              "problems": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LedgerInput": {
+      "description": "ledger サブコマンドの入力（読み取り専用）",
+      "type": "object",
+      "required": ["state_dir"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" }
+      },
+      "additionalProperties": false
+    },
+    "LedgerOutput": {
+      "description": "ledger サブコマンドの出力",
+      "type": "object",
+      "required": ["exists", "run_id", "entries", "mismatches"],
+      "properties": {
+        "exists": { "type": "boolean" },
+        "run_id": { "type": ["string", "null"] },
+        "entries": { "type": "array", "items": {} },
+        "mismatches": { "type": "array", "items": {} }
+      },
+      "additionalProperties": false
+    },
+    "DecisionLogInput": {
+      "description": "decision-log サブコマンドの入力（decisions.tsv への append-only 追記または読み取り）",
+      "type": "object",
+      "required": ["state_dir", "action"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" },
+        "action": { "type": "string", "enum": ["append", "read"] },
+        "entry": { "$ref": "#/$defs/DecisionLogEntry" }
+      },
+      "additionalProperties": false
+    },
+    "DecisionLogOutput": {
+      "description": "decision-log サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "path"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "path": { "$ref": "#/$defs/FilePath" },
+        "count": { "type": "integer", "minimum": 0 },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/DecisionLogEntry" } }
+      },
+      "additionalProperties": false
     }
   },
   "x-core": {

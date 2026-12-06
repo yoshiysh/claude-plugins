@@ -1,0 +1,369 @@
+//! 契約台帳（`ledger.json`）、状態空間の鮮度判定（`status`）、判断ログ（`decisions.tsv`）。
+
+use crate::contract::{contract_def_name, contract_rel_path, validate_against_def};
+use crate::error::InputError;
+use crate::schema;
+use crate::storage::{
+    StateLock, StorageError, atomic_write, hash_file, sha256_bytes, write_checked,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MULTI_FILE_DIRS: [(&str, &str); 3] = [
+    ("model", "out/models"),
+    ("checks", "out/checks"),
+    ("reviews", "out/reviews"),
+];
+
+const TSV_HEADER: &str = "ts\tspace\tdecision\twhy\tevidence\tresult\n";
+
+/// 台帳 `ledger.json` へ契約登録を行う（crate 内部 API、StateLock 保持中に呼ぶ）。
+pub(crate) fn register_contracts_in_ledger(
+    state_dir: &Path,
+    run_id: &str,
+    items: &[(&str, &str, &str, &str)],
+) -> Result<String, StorageError> {
+    let ledger_path = state_dir.join("ledger.json");
+    let mut entries: Vec<Value> = if ledger_path.exists() {
+        let bytes = fs::read(&ledger_path).map_err(|e| StorageError::Io(e.to_string()))?;
+        let existing: Value =
+            serde_json::from_slice(&bytes).map_err(|e| StorageError::Io(e.to_string()))?;
+        existing
+            .get("entries")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    for (kind, path, digest, created_at) in items {
+        entries.retain(|e| e.get("path").and_then(Value::as_str) != Some(*path));
+        entries.push(json!({
+            "contract_kind": kind,
+            "path": path,
+            "digest": digest,
+            "created_at": created_at,
+        }));
+    }
+    entries.sort_by(|a, b| {
+        a["path"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["path"].as_str().unwrap_or(""))
+    });
+
+    let ledger = json!({
+        "schema": "formal-method.contract-ledger/1",
+        "run_id": run_id,
+        "entries": entries,
+    });
+    let bytes = serde_json::to_vec(&ledger).map_err(|e| StorageError::Io(e.to_string()))?;
+    write_checked(&ledger_path, &bytes)
+}
+
+fn collect_contract_files(state_dir: &Path, space: &str) -> Vec<String> {
+    if let Some((_, dir_rel)) = MULTI_FILE_DIRS.iter().find(|(s, _)| *s == space) {
+        let dir = state_dir.join(dir_rel);
+        let Ok(rd) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".json") && !name.contains(".tmp-") {
+                    Some(format!("{dir_rel}/{name}"))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        paths.sort();
+        return paths;
+    }
+    if let Ok(rel) = contract_rel_path(space, None)
+        && state_dir.join(&rel).is_file()
+    {
+        return vec![rel];
+    }
+    Vec::new()
+}
+
+/// `status` サブコマンド: `stateDir` 内の全状態空間を走査し、鮮度（fresh / stale / missing / invalid）と次の段を返す。
+pub fn run_status(input: Value) -> Result<Value, InputError> {
+    let state_dir_str = input
+        .get("state_dir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
+    let state_dir = PathBuf::from(state_dir_str);
+    let spaces = schema::enum_values("StateSpace")
+        .ok_or_else(|| InputError::new("StateSpace 列挙が無い"))?;
+
+    // まず実ファイルの現在指紋マップを作る
+    let mut current_digests: BTreeMap<String, String> = BTreeMap::new();
+    let mut space_files: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for space in spaces {
+        let files = collect_contract_files(&state_dir, space);
+        for rel in &files {
+            if let Ok(d) = hash_file(&state_dir.join(rel)) {
+                current_digests.insert(rel.clone(), d);
+            }
+        }
+        space_files.insert(space.clone(), files);
+    }
+
+    let mut space_statuses = Vec::new();
+    let mut next_space: Option<String> = None;
+
+    for space in spaces {
+        let files = &space_files[space];
+        if files.is_empty() {
+            if next_space.is_none() {
+                next_space = Some(space.clone());
+            }
+            space_statuses.push(json!({
+                "space": space,
+                "state": "missing",
+                "files": [],
+                "problems": [],
+            }));
+            continue;
+        }
+
+        let def_name = contract_def_name(space);
+        let mut invalid_problems = Vec::new();
+        let mut stale_reasons = Vec::new();
+        let mut file_records = Vec::new();
+
+        for rel in files {
+            let full = state_dir.join(rel);
+            let bytes = match fs::read(&full) {
+                Ok(b) => b,
+                Err(e) => {
+                    invalid_problems.push(format!("{rel}: 読めない ({e})"));
+                    continue;
+                }
+            };
+            let digest = sha256_bytes(&bytes);
+            let val: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    invalid_problems.push(format!("{rel}: JSON でない ({e})"));
+                    continue;
+                }
+            };
+            let schema_problems = validate_against_def(&def_name, &val);
+            if !schema_problems.is_empty() {
+                for p in schema_problems {
+                    invalid_problems.push(format!("{rel}: {p}"));
+                }
+                continue;
+            }
+            if let Some(digests) = val
+                .get("meta")
+                .and_then(|m| m.get("input_digests"))
+                .and_then(Value::as_array)
+            {
+                for dep in digests {
+                    let dep_path = dep.get("path").and_then(Value::as_str).unwrap_or("");
+                    let dep_digest = dep.get("digest").and_then(Value::as_str).unwrap_or("");
+                    match current_digests.get(dep_path) {
+                        None => stale_reasons.push(format!("{rel}: 前段 {dep_path} が存在しない")),
+                        Some(actual) if actual != dep_digest => stale_reasons.push(format!(
+                            "{rel}: 前段 {dep_path} の指紋が変わった（記録={dep_digest}, 現在={actual}）"
+                        )),
+                        _ => {}
+                    }
+                }
+            }
+            file_records.push(json!({ "path": rel, "digest": digest }));
+        }
+
+        let (state, problems) = if !invalid_problems.is_empty() {
+            ("invalid", invalid_problems)
+        } else if !stale_reasons.is_empty() {
+            ("stale", stale_reasons)
+        } else {
+            ("fresh", Vec::new())
+        };
+
+        if state != "fresh" && next_space.is_none() {
+            next_space = Some(space.clone());
+        }
+
+        space_statuses.push(json!({
+            "space": space,
+            "state": state,
+            "files": file_records,
+            "problems": problems,
+        }));
+    }
+
+    Ok(json!({
+        "state_dir": state_dir_str,
+        "next_space": next_space,
+        "spaces": space_statuses,
+    }))
+}
+
+/// `ledger` サブコマンド（読み取り専用）: `ledger.json` の登録一覧と実ファイル指紋の整合性を返す。
+pub fn run_ledger(input: Value) -> Result<Value, InputError> {
+    let state_dir_str = input
+        .get("state_dir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
+    let state_dir = PathBuf::from(state_dir_str);
+    let ledger_path = state_dir.join("ledger.json");
+    if !ledger_path.is_file() {
+        return Ok(json!({
+            "exists": false,
+            "run_id": Value::Null,
+            "entries": [],
+            "mismatches": [],
+        }));
+    }
+    let bytes = fs::read(&ledger_path)
+        .map_err(|e| InputError::new(format!("ledger.json を読めない: {e}")))?;
+    let val: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| InputError::new(format!("ledger.json が JSON でない: {e}")))?;
+    let entries = val
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut mismatches = Vec::new();
+    for e in &entries {
+        let path = e.get("path").and_then(Value::as_str).unwrap_or("");
+        let expected = e.get("digest").and_then(Value::as_str).unwrap_or("");
+        match hash_file(&state_dir.join(path)) {
+            Ok(actual) if actual == expected => {}
+            Ok(actual) => mismatches.push(json!({
+                "path": path,
+                "reason": "digest_mismatch",
+                "expected": expected,
+                "actual": actual,
+            })),
+            Err(_) => mismatches.push(json!({
+                "path": path,
+                "reason": "missing_or_unreadable",
+                "expected": expected,
+                "actual": Value::Null,
+            })),
+        }
+    }
+    Ok(json!({
+        "exists": true,
+        "run_id": val.get("run_id").cloned().unwrap_or(Value::Null),
+        "entries": entries,
+        "mismatches": mismatches,
+    }))
+}
+
+/// TSV セルのサニタイズ（タブ・改行を空白に置換し、数式先頭文字 `= + - @` を無害化）。
+fn sanitize_tsv_cell(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => ' ',
+            other => other,
+        })
+        .collect();
+    if cleaned.starts_with(['=', '+', '-', '@']) {
+        format!("'{cleaned}")
+    } else {
+        cleaned
+    }
+}
+
+/// `decision-log` サブコマンド: `decisions.tsv` への append-only 追記または読み取り。
+pub fn run_decision_log(input: Value) -> Result<Value, InputError> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| InputError::new("入力は object でなければならない"))?;
+    let state_dir_str = obj
+        .get("state_dir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| InputError::new("state_dir が空でない文字列でない"))?;
+    let action = obj
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| InputError::new("action は append か read でなければならない"))?;
+    let state_dir = PathBuf::from(state_dir_str);
+    let tsv_path = state_dir.join("decisions.tsv");
+
+    match action {
+        "append" => {
+            let entry = obj
+                .get("entry")
+                .ok_or_else(|| InputError::new("append には entry が必要"))?;
+            let problems = validate_against_def("DecisionLogEntry", entry);
+            if !problems.is_empty() {
+                return Err(InputError::new(format!(
+                    "DecisionLogEntry が不正: {}",
+                    problems.join("; ")
+                )));
+            }
+            let _lock = StateLock::acquire(&state_dir).map_err(|e| InputError::new(e.message()))?;
+            let mut body = if tsv_path.is_file() {
+                fs::read_to_string(&tsv_path)
+                    .map_err(|e| InputError::new(format!("decisions.tsv を読めない: {e}")))?
+            } else {
+                TSV_HEADER.to_string()
+            };
+            let cols = ["ts", "space", "decision", "why", "evidence", "result"]
+                .iter()
+                .map(|k| sanitize_tsv_cell(entry[*k].as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join("\t");
+            body.push_str(&cols);
+            body.push('\n');
+            atomic_write(&tsv_path, body.as_bytes()).map_err(|e| InputError::new(e.message()))?;
+            let count = body.lines().count().saturating_sub(1);
+            Ok(json!({
+                "ok": true,
+                "path": "decisions.tsv",
+                "count": count,
+            }))
+        }
+        "read" => {
+            if !tsv_path.is_file() {
+                return Ok(json!({
+                    "ok": true,
+                    "path": "decisions.tsv",
+                    "entries": [],
+                }));
+            }
+            let body = fs::read_to_string(&tsv_path)
+                .map_err(|e| InputError::new(format!("decisions.tsv を読めない: {e}")))?;
+            let mut entries = Vec::new();
+            for line in body.lines().skip(1) {
+                if line.is_empty() {
+                    continue;
+                }
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() >= 6 {
+                    entries.push(json!({
+                        "ts": cols[0],
+                        "space": cols[1],
+                        "decision": cols[2],
+                        "why": cols[3],
+                        "evidence": cols[4],
+                        "result": cols[5],
+                    }));
+                }
+            }
+            Ok(json!({
+                "ok": true,
+                "path": "decisions.tsv",
+                "entries": entries,
+            }))
+        }
+        _ => Err(InputError::new(format!("未知の action: {action}"))),
+    }
+}

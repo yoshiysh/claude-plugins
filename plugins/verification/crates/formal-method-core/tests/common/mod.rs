@@ -14,7 +14,7 @@ pub const SCHEMA_PATH: &str = concat!(
 );
 pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-pub const SUBCOMMANDS: [&str; 8] = [
+pub const SUBCOMMANDS: [&str; 13] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -23,6 +23,11 @@ pub const SUBCOMMANDS: [&str; 8] = [
     "omission-candidates",
     "review-tally",
     "complete-return",
+    "intake",
+    "validate-contract",
+    "status",
+    "ledger",
+    "decision-log",
 ];
 
 pub struct Output {
