@@ -17,7 +17,34 @@ const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan', 'f
 const FORBIDDEN_REVIEW_MATERIAL_RX = /(?:^|\/)(?:worklog[^/]*\.json|attempts|calls|transcript[^/]*|decisions\.tsv)(?:\/|$)/i;
 
 /**
- * INV-V5（資料分離）: fm-review / fm-diagnose の入力資料（passed_inputs / input_digests）に
+ * SKILL.md の「入力と出力（資料分離 INV-V5）」節から、
+ * 1) `入力（許可）` 行に書かれたバッククォート囲みのパス一覧
+ * 2) `受け取らない・読まないもの` 行に書かれたバッククォート囲みの禁止パス一覧
+ * を抽出する。
+ */
+function extractSkillMaterialSpec(skillMdText) {
+  const allowedPaths = [];
+  const forbiddenPaths = [];
+  for (const line of skillMdText.split('\n')) {
+    if (/^\|\s*入力（許可）\s*\|/.test(line)) {
+      const cells = line.split('|').map((c) => c.trim());
+      const pathCell = cells[2] ?? '';
+      for (const m of pathCell.matchAll(/`([^`]+)`/g)) {
+        allowedPaths.push(m[1]);
+      }
+    }
+    if (line.includes('受け取らない・読まないもの')) {
+      const firstSentence = line.split('。')[0] ?? line;
+      for (const m of firstSentence.matchAll(/`([^`]+)`/g)) {
+        forbiddenPaths.push(m[1]);
+      }
+    }
+  }
+  return { allowedPaths, forbiddenPaths };
+}
+
+/**
+ * INV-V5（資料分離）: fm-review / fm-diagnose の入力資料（passed_inputs / input_digests / SKILL.md 入力表）に
  * 作成側の作業記録や会話履歴が含まれていないかを検査する。
  */
 function checkMaterialIsolation(inputs) {
@@ -716,15 +743,36 @@ test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取ら
     return;
   }
 
-  // 1. INV-V5 資料分離の負例テスト: 作成側の作業記録・attempts/・calls/・decisions.tsv を確実に検出する
+  // 1. 実スキル（fm-review / fm-diagnose）の SKILL.md 入力表から許可パスと禁止パスを導出して INV-V5 資料分離を照合する
+  for (const skill of ['fm-review', 'fm-diagnose']) {
+    const md = readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
+    const { allowedPaths, forbiddenPaths } = extractSkillMaterialSpec(md);
+    assert.ok(allowedPaths.length >= 4, `${skill} の入力（許可）表に契約パスが列挙されていること`);
+    assert.deepEqual(
+      checkMaterialIsolation(allowedPaths),
+      [],
+      `${skill} の入力（許可）表に作成側資料が混入している`,
+    );
+    assert.ok(forbiddenPaths.length >= 4, `${skill} に禁止資料一覧が明記されていること`);
+    // SKILL.md に明記された禁止パスが全て checkMaterialIsolation で検出されること（正本と検査器の同期検証）
+    const detected = checkMaterialIsolation(forbiddenPaths);
+    assert.equal(
+      detected.length,
+      forbiddenPaths.length,
+      `${skill} の禁止資料一覧が検査器で漏れなく検出されること: forbidden=${JSON.stringify(forbiddenPaths)}, detected=${JSON.stringify(detected)}`,
+    );
+  }
+
+  // 2. INV-V5 資料分離の負例テスト（worklog 単体分岐を含む全パターンを個別検証）
   const leaked = checkMaterialIsolation([
     { contract: 'model', path: 'out/models/m1.json', digest: sha256('m1') },
-    { path: 'attempts/task-1/worklog.json' },
+    { path: 'worklog.json' },
+    { path: 'attempts/task-1/result.json' },
     { path: 'calls/call-1.json' },
     { path: 'decisions.tsv' },
     { path: 'logs/transcript.jsonl' },
   ]);
-  assert.equal(leaked.length, 4, `作成側資料 4 件を検出すべき: ${JSON.stringify(leaked)}`);
+  assert.equal(leaked.length, 5, `作成側資料 5 件を検出すべき: ${JSON.stringify(leaked)}`);
 
   // 2. fm-review: omission-candidates → review-tally → validate-contract(reviews)
   const omissions = callCore('omission-candidates', {
