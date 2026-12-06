@@ -14,12 +14,14 @@ const EMBEDDED: &str = include_str!("../../../skills/formal-method/references/co
 const OVERRIDE_ENV: &str = "FORMAL_METHOD_CORE_SCHEMA_OVERRIDE";
 
 /// 実行体が引く名前付きの値（`x-core.roles` の鍵）。起動の時に全てを確かめる。
-const ROLE_NAMES: [&str; 5] = [
+const ROLE_NAMES: [&str; 7] = [
     "relation_nonformal",
     "basis_other_part",
     "result_holds",
     "result_fails",
     "result_unknown",
+    "stage_intake",
+    "stage_aggregate",
 ];
 
 /// 実行体が出す固定の文（`x-core.texts` の鍵）。起動の時に全てを確かめる。
@@ -32,6 +34,7 @@ const TEXT_NAMES: [&str; 3] = [
 /// schema から取り出した値。
 #[derive(Debug)]
 pub struct Core {
+    root: Value,
     version: String,
     enums: BTreeMap<String, Vec<String>>,
     roles: BTreeMap<String, String>,
@@ -49,6 +52,16 @@ pub fn init() -> Result<&'static Core, InputError> {
 /// `x-core.version`。
 pub fn version() -> &'static str {
     &checked().version
+}
+
+/// 埋め込まれた `core.schema.json` の JSON ルート。
+pub fn root() -> &'static Value {
+    &checked().root
+}
+
+/// `$defs/<name>` の列挙の値一覧。
+pub fn enum_values(name: &str) -> Option<&'static [String]> {
+    checked().enums.get(name).map(Vec::as_slice)
 }
 
 /// 名前付きの値（`x-core.roles.<name>.value`）。
@@ -164,6 +177,7 @@ impl Core {
             texts.insert(name.to_string(), t.to_string());
         }
         Ok(Self {
+            root,
             version,
             enums,
             roles,

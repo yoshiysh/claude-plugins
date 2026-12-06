@@ -82,7 +82,7 @@ fn x_core_has_the_fixed_fields() {
 }
 
 #[test]
-fn roles_name_exactly_five_values_of_their_enums() {
+fn roles_name_expected_values_of_their_enums() {
     // 実行体は列挙の位置でなく名前で値を選ぶ（並びを変えても意味が変わらない）
     let s = schema();
     let roles = s["x-core"]["roles"].as_object().expect("x-core.roles");
@@ -96,6 +96,8 @@ fn roles_name_exactly_five_values_of_their_enums() {
             "result_fails",
             "result_holds",
             "result_unknown",
+            "stage_aggregate",
+            "stage_intake",
         ]
     );
     let expect = [
@@ -108,6 +110,8 @@ fn roles_name_exactly_five_values_of_their_enums() {
         ("result_holds", "ConfirmationResult", "成り立つ"),
         ("result_fails", "ConfirmationResult", "成り立たない"),
         ("result_unknown", "ConfirmationResult", "確認できず"),
+        ("stage_intake", "Stage", "受付"),
+        ("stage_aggregate", "Stage", "集約"),
     ];
     for (name, enum_name, value) in expect {
         let r = &roles[name];
