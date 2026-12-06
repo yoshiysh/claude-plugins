@@ -1,0 +1,60 @@
+---
+name: fm-model
+description: >
+  formal-method の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
+  formal-method-core（partition-models / mapping-rows / check-model / validate-contract）を使って形式モデル out/models/*.json、
+  query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib 等）を差し替え可能な拡張境界を持つ。
+  対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.
+disable-model-invocation: true
+---
+
+# fm-model（形式モデル化と対応表）
+
+確定済みの `out/inventory.json` の性質を、検証ツールで検査できる形式モデルと対応表へ写し、`out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）を確定する。
+
+共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
+
+## 入力と出力
+
+| 区分 | パス（`stateDir` 相対） | 説明 |
+|---|---|---|
+| 入力 | `out/request.json` | 依頼・目標・既知の要求（`$defs/ContractRequest`） |
+| 入力 | `out/manifest.json` | 対象ファイル一覧（`$defs/ContractManifest`） |
+| 入力 | `out/inventory.json` | 確定済みの要素・性質・外部依存（`$defs/ContractInventory`） |
+| 出力 | `out/models/<model_id>.json` | モデルごとの形式モデル契約（`$defs/ContractModel`） |
+| 出力 | `out/models/<model_id>/*.smt2` 等 | 形式手法ごとの検証 query ファイル |
+| 出力 | `out/mapping.json` | 要求・性質・モデルの対応表契約（`$defs/ContractMapping`） |
+
+## 使う Rust サブコマンド（`formal-method-core`）
+
+1. `partition-models`: `inventory` の `source_ids` の連結成分から、モデル分割（`model_id` と担当する `property_ids`）を決定的に導く。
+2. `mapping-rows`: モデルと `inventory` から対応表の骨組み行（`row_id` と出所 `location`）を決定的に導く。
+3. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
+4. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
+
+## 手法別（`formalism`）の拡張口
+
+`ContractModel.payload.formalism` に使用する形式手法を明示し、モデル記述と query 生成を手法ごとに分離する。
+
+- **既定手法 `smt-lib`（Z3 等 SMT ソルバ向け）**:
+  - 状態遷移を持つ場合は `state_machine`（閉じた `states` / `events`、`variables`、SMT-LIB 項の `guard` / `updates`、出所付き `forbidden`、`uncovered`）を記述する。
+  - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
+  - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
+  - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
+- **将来の拡張手法（`tla+` / `alloy` / `lean4` 等）**:
+  - `formalism` に手法名を設定し、その手法の仕様ファイル・検査式を `queries` に格納する。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
+
+## 手順
+
+1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
+2. `formal-method-core partition-models` で対象 `model_id` と担当 `property_ids` を決定する。
+3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
+4. 選んだ `formalism` に従い、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
+5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
+6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
+
+## 禁止
+
+- 組合せを自力で「許される・禁止された・対応できていない」に分類しない（`check-model` が決定的に分類する）。
+- 検証ツールを実行しない。自分のモデルを確認済みと書かない。
+- 出所の量化・否定・順序が 2 通りに読める箇所を独断で決めず、問いにする。
