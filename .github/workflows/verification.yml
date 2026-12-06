@@ -111,7 +111,7 @@ jobs:
           echo "Z3=$z3" >> "$GITHUB_ENV"
       - name: Check formal-method requirements
         run: python3 -I tests/formal/formal-method-requirements/check.py
-      # Linux の Z3 の出力の流れと終了コードを、formal-method-core の Z3 adapter 契約（macOS の実測）と比べる。
+      # Linux の Z3 の出力の流れと終了コードを、formal-method-core の Z3 adapter 契約と比べる。
       - name: Measure Z3 output streams and exit codes on Linux
         if: always()
         run: python3 -I tests/formal/formal-method-skill/z3_streams.py
