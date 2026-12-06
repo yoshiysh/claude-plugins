@@ -25,19 +25,19 @@ test('partitionFiles と assignShards: traceability 対象を除外し、重複�
   const sampleAll = [
     ...config.testFiles,
     '.agents/skills/skill-creator-best-practices/scripts/bp/cli.test.mjs',
-    '.agents/skills/formal-method/scripts/cli-wait-limit.test.mjs',
-    '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs',
+    '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs',
     '.agents/skills/dynamic-workflow-runner/scripts/workflow-control.test.mjs',
+    'tests/verification-inv.test.mjs',
     'tests/traceability.test.mjs',
     'tests/run-node-tests.test.mjs',
   ];
   const untraced = partitionFiles(config.root, sampleAll, config.testFiles);
   assert.deepEqual(untraced, [
+    '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs',
     '.agents/skills/dynamic-workflow-runner/scripts/workflow-control.test.mjs',
-    '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs',
-    '.agents/skills/formal-method/scripts/cli-wait-limit.test.mjs',
     'tests/run-node-tests.test.mjs',
     'tests/traceability.test.mjs',
+    'tests/verification-inv.test.mjs',
   ]);
 
   const shards = assignShards(untraced, 4, config.root);
@@ -63,11 +63,11 @@ test('orderByWeight: 重い順に並べ、同じ重みは path の順。symlink 
     'tests/run-node-tests.test.mjs',
     '.agents/skills/dynamic-workflow-runner/scripts/workflow-control.test.mjs',
     'tests/traceability.test.mjs',
-    '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs',
+    '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs',
     'tests/make-test-parallel.test.mjs',
   ];
   assert.deepEqual(orderByWeight(files, ROOT), [
-    { file: '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs', weight: 70 },
+    { file: '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs', weight: 64 },
     { file: '.agents/skills/dynamic-workflow-runner/scripts/workflow-control.test.mjs', weight: 8 },
     { file: 'tests/traceability.test.mjs', weight: 6 },
     { file: 'tests/make-test-parallel.test.mjs', weight: 1 },
@@ -93,10 +93,10 @@ function runScript(args, env = {}) {
 }
 
 test('--dry-run: シャードの指定が無くても重い順に出す', () => {
-  const r = runScript(['--dry-run', '--', 'tests/traceability.test.mjs', 'tests/run-node-tests.test.mjs', '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs']);
+  const r = runScript(['--dry-run', '--', 'tests/traceability.test.mjs', 'tests/run-node-tests.test.mjs', '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs']);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.trim().split('\n'), [
-    '.agents/skills/formal-method/scripts/cli-pipeline.test.mjs',
+    '.agents/skills/dynamic-workflow-runner/scripts/runtime/run-workspace.test.mjs',
     'tests/traceability.test.mjs',
     'tests/run-node-tests.test.mjs',
   ]);

@@ -1,5 +1,5 @@
-// verification plugin の内部スキル（fm-*）の不変条件（INV-V1・INV-V3・INV-V5）静的検査と、
-// 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan・fm-review・fm-diagnose）の契約パイプライン・計画単体検証・資料分離テスト（FM-5〜FM-7）。
+// verification plugin の全スキル（formal-method router + fm-* 6 内部スキル）の不変条件（INV-V1・INV-V3・INV-V5）最終検査と、
+// 契約パイプライン・計画単体検証・資料分離・end-to-end 検証テスト（FM-5〜FM-8）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -871,4 +871,221 @@ test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取ら
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'causes', contract: causesContract }).ok, true);
+});
+
+// ---------------- 6. FM-8: 全スキル対象 INV-V1〜INV-V5 最終検査・旧 Node/daemon 撤去確認・E2E 通しテスト ----------------
+
+test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-V5）を満たし、旧 run-daemon / Node 実装が撤去されている', () => {
+  // 1. 旧 run-daemon / Node 実装・旧 agents / workflows が撤去されていること
+  for (const legacy of [
+    path.join(SKILLS_DIR, 'formal-method', 'scripts'),
+    path.join(SKILLS_DIR, 'formal-method', 'agents'),
+    path.join(VERIFICATION_ROOT, 'workflows'),
+    path.join(VERIFICATION_ROOT, 'agents'),
+  ]) {
+    assert.ok(!existsSync(legacy), `旧実装が撤去されていること: ${legacy}`);
+  }
+
+  const routerMd = readFileSync(path.join(SKILLS_DIR, 'formal-method', 'SKILL.md'), 'utf8');
+  for (const oldTerm of ['run-daemon', 'formal-method-cli.mjs', 'salvage']) {
+    assert.ok(!routerMd.includes(oldTerm), `router SKILL.md に旧用語 ${oldTerm} が残っていないこと`);
+  }
+
+  // 2. router -> {fm-extract..fm-diagnose} の一方向 DAG 検証（INV-V5）
+  const routerCallees = new Set();
+  for (const m of routerMd.matchAll(/(?:\/)?verification:([a-z0-9-]+)/g)) {
+    if (m[1] !== 'formal-method') routerCallees.add(m[1]);
+  }
+  assert.deepEqual(
+    [...routerCallees].sort(),
+    [...INTERNAL_SKILLS].sort(),
+    'router が 6 つの内部スキルのみを呼び出していること',
+  );
+
+  // 全 7 スキルのグラフで router -> fm-* だけを許可辺としたとき違反・循環ともに 0 件
+  const allowedEdges = INTERNAL_SKILLS.map((s) => `formal-method->${s}`);
+  const allViolations = checkVerificationInvariants(VERIFICATION_ROOT, INTERNAL_SKILLS, {
+    allowedCallEdges: allowedEdges,
+  });
+  assert.deepEqual(allViolations, [], `全スキル最終検査で違反がある: ${JSON.stringify(allViolations)}`);
+
+  // plugin.json（Claude / Codex）のバージョンが同期されていること
+  const claudePkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const codexPkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.codex-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(claudePkg.version, codexPkg.version);
+});
+
+test('FM-8: 状態空間 0〜8 の end-to-end 検証フローが formal-method-core と契約ファイルのみで完結する', (t) => {
+  if (!existsSync(CORE_BIN)) {
+    t.skip(`formal-method-core binary not found at ${CORE_BIN}`);
+    return;
+  }
+
+  const tmp = mkdtempSync(path.join(tmpdir(), 'fm8-e2e-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const targetDir = path.join(tmp, 'target');
+  const stateDir = path.join(tmp, 'state');
+  mkdirSync(targetDir, { recursive: true });
+  mkdirSync(path.join(stateDir, 'out', 'models'), { recursive: true });
+  mkdirSync(path.join(stateDir, 'out', 'mutations'), { recursive: true });
+  mkdirSync(path.join(stateDir, 'q'), { recursive: true });
+
+  const specPath = path.join(targetDir, 'spec.md');
+  writeFileSync(specPath, 'x must be non-negative\n');
+
+  // 段 0: intake（out/request.json・out/manifest.json 確定）
+  const intakeOut = callCore('intake', {
+    request: {
+      targets: [{ id: 't1', kind: 'requirements', location: 'spec.md' }],
+      goals: [{ id: 'g1', text: 'x >= 0 を満たす' }],
+    },
+    workspace: targetDir,
+    state_dir: stateDir,
+    run_id: 'run-fm8-e2e',
+    created_at: '2026-12-06T00:00:00Z',
+  });
+  assert.equal(intakeOut.ok, true, JSON.stringify(intakeOut));
+  assert.ok(existsSync(path.join(stateDir, 'out', 'request.json')));
+  assert.ok(existsSync(path.join(stateDir, 'out', 'manifest.json')));
+
+  // status & decision-log
+  const st = callCore('status', { state_dir: stateDir });
+  assert.ok(Array.isArray(st.spaces));
+  const dl = callCore('decision-log', {
+    action: 'append',
+    state_dir: stateDir,
+    entry: {
+      ts: '2026-12-06T00:00:01Z',
+      space: 'request',
+      decision: 'start',
+      why: 'E2E 検証開始',
+      evidence: 'out/request.json',
+      result: 'ok',
+    },
+  });
+  assert.equal(dl.ok, true);
+
+  // 段 4〜5: 計画確定 → run-checks（偽 z3）
+  const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
+  writeFileSync(path.join(stateDir, 'q', 'm1.p1.smt2'), propQuery);
+  writeFileSync(
+    path.join(stateDir, 'out', 'models', 'm1.json'),
+    JSON.stringify({
+      meta: { schema_version: '1', contract_kind: 'model', run_id: 'run-fm8-e2e', input_digests: [], created_at: '2026-12-06T00:00:02Z' },
+      payload: {
+        model_id: 'm1',
+        formalism: 'smt-lib',
+        states: [],
+        events: [],
+        transitions: [],
+        queries: ['q/m1.p1.smt2'],
+        properties: [{
+          id: 'm1.p1',
+          query_ref: 'q/m1.p1.smt2',
+          clauses: [
+            { name: 'p_prem', role: 'premise' },
+            { name: 'p_rule', role: 'rule' },
+            { name: 'p_goal', role: 'goal' },
+          ],
+        }],
+      },
+    }),
+  );
+  writeFileSync(
+    path.join(stateDir, 'out', 'plan.json'),
+    JSON.stringify({
+      meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-fm8-e2e', input_digests: [], created_at: '2026-12-06T00:00:03Z' },
+      payload: {
+        selection: [{ property_id: 'p1', candidates: [{ role: '検証器', name: 'z3' }], chosen: { tool: 'z3' } }],
+        checks: [{
+          id: 'chk-1',
+          kind: 'property',
+          target_id: 'm1.p1',
+          model_id: 'm1',
+          input_refs: ['q/m1.p1.smt2'],
+          expected: 'unsat',
+          tool_time_limit_seconds: 10,
+          depends_on: [],
+        }],
+        sanity: [],
+        mutations: [],
+      },
+    }),
+  );
+
+  const fakeZ3 = path.join(tmp, 'fake-z3.sh');
+  writeFileSync(
+    fakeZ3,
+    [
+      '#!/bin/sh',
+      'for a in "$@"; do if [ "$a" = "-version" ]; then echo "Z3 version 4.13.3 - 64 bit"; exit 0; fi; done',
+      'INPUT=$(/bin/cat)',
+      'case "$INPUT" in',
+      '  *"p_rule"*) echo "unsat" ;;',
+      '  *) echo "sat" ;;',
+      'esac',
+      'exit 0',
+    ].join('\n'),
+  );
+  chmodSync(fakeZ3, 0o755);
+
+  const runOut = callCore('run-checks', {
+    state_dir: stateDir,
+    executable_override: fakeZ3,
+    now: '2026-12-06T00:00:04Z',
+  });
+  assert.equal(runOut.ok, true);
+  assert.equal(runOut.executed[0].verdict, '成功');
+
+  // 段 8: check-det → aggregate → render
+  const detOut = callCore('check-det', {
+    checks: [{ id: 'chk-1', kind: 'property', end: runOut.executed[0].end }],
+  });
+  assert.equal(detOut.checks[0].verdict, '成功');
+
+  const aggOut = callCore('aggregate', {
+    properties: [{
+      id: 'p1',
+      facts: {
+        check_verdicts: [detOut.checks[0].verdict],
+        formalizable: true,
+        depends_on_question: false,
+        correspondence: true,
+        meaning_confirmed: true,
+        deterministic_confirmed: true,
+        composition_applies: false,
+        composition_confirmed: false,
+        detection_performed: true,
+        detection_confirmed: true,
+        alternative_confirmed: false,
+        no_suitable_tool: false,
+      },
+    }],
+    confirmations_unresolved: false,
+    uncovered_combinations: 0,
+    pending_questions: 0,
+    all_records_saved: true,
+    detection_unconfirmed: 0,
+    has_counterexample: false,
+    has_unrunnable: false,
+  });
+  assert.equal(aggOut.status, '完了');
+  assert.deepEqual(aggOut.properties[0].verdict, ['検証済み']);
+
+  const renderOut = callCore('render', {
+    result: {
+      status: aggOut.status,
+      properties: [{
+        id: 'p1',
+        verdict: aggOut.properties[0].verdict,
+        check_ids: ['chk-1'],
+        detection: { status: '確認済み' },
+      }],
+      checks: [{ id: 'chk-1', kind: 'property', verdict: '成功' }],
+      stop_report: null,
+      questions: [],
+    },
+  });
+  assert.match(renderOut.markdown, /状態: 完了/);
+  assert.match(renderOut.markdown, /p1: 検証済み/);
 });

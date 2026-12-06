@@ -2,12 +2,9 @@
 // make test の中ではこの変数が立っているので、各ケースで値を明示して既定の経路も通す。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { mkdtemp, open, rm } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicWrite } from '../.agents/skills/formal-method/scripts/lib/storage.mjs';
 import { append } from '../plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/journal.mjs';
 import { createStateDir } from '../plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/workspace.mjs';
 import { syncHandle as runtimeSync } from '../plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/resume.mjs';
@@ -39,19 +36,6 @@ async function countHandleSync(t, dir) {
 
 for (const [value, durable] of CASES) {
   const label = value === undefined ? '未設定' : `'${value}'`;
-
-  test(`formal-method の atomicWrite: ${label} なら fsync ${durable ? 'する' : 'しない'}`, async t => {
-    withSwitch(t, value);
-    const dir = await tempDir(t);
-    // storage.mjs は fsyncSync を名前で import するので、組み込みの ESM の束縛へ mock を写す。
-    const fsync = t.mock.method(fs, 'fsyncSync');
-    syncBuiltinESMExports();
-    t.after(() => { fsync.mock.restore(); syncBuiltinESMExports(); });
-    atomicWrite(path.join(dir, 'x.json'), '{}');
-    // 一時ファイルとディレクトリの 2 回。
-    assert.equal(fsync.mock.callCount(), durable ? 2 : 0);
-    assert.equal(fs.readFileSync(path.join(dir, 'x.json'), 'utf8'), '{}');
-  });
 
   test(`bp の append と createStateDir: ${label} なら fsync ${durable ? 'する' : 'しない'}`, async t => {
     withSwitch(t, value);
