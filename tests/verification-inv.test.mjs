@@ -4,14 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const VERIFICATION_ROOT = path.join(ROOT, 'plugins', 'verification');
 const SKILLS_DIR = path.join(VERIFICATION_ROOT, 'skills');
-const UPSTREAM_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose'];
+const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan'];
 // FM-8 で旧 Node 実装（lib/core.mjs）を撤去する予定のため、規約（cli-contract.md）と同じ優先順で直接解決する。
 const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
   || path.join(VERIFICATION_ROOT, 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
@@ -184,14 +184,14 @@ const sha256 = (s) => `sha256:${createHash('sha256').update(s).digest('hex')}`;
 
 // ---------------- 1. 実スキルへの INV-V1 / INV-V3 / INV-V5 検査 ----------------
 
-test('FM-5: 上流 3 スキル（fm-extract・fm-model・fm-decompose）は INV-V1・INV-V3・INV-V5 を満たし、共通義務を正しく参照する', () => {
+test('FM-5/FM-6: 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan）は INV-V1・INV-V3・INV-V5 を満たし、共通義務を正しく参照する', () => {
   const commonObligations = path.join(VERIFICATION_ROOT, 'references', 'common-obligations.md');
   assert.ok(existsSync(commonObligations), 'plugins/verification/references/common-obligations.md が存在する');
 
-  const violations = checkVerificationInvariants(VERIFICATION_ROOT, UPSTREAM_SKILLS);
+  const violations = checkVerificationInvariants(VERIFICATION_ROOT, INTERNAL_SKILLS);
   assert.deepEqual(violations, [], `不変条件違反がある: ${JSON.stringify(violations, null, 2)}`);
 
-  for (const skill of UPSTREAM_SKILLS) {
+  for (const skill of INTERNAL_SKILLS) {
     const md = readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
     assert.match(md, /\.\.\/\.\.\/references\/common-obligations\.md/, `${skill} が共通義務を参照していない`);
     const linkPath = path.join(ROOT, '.agents', 'skills', skill);
@@ -472,4 +472,207 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'partitions', contract: partitionsContract }).ok, true);
+});
+
+// ---------------- 4. FM-6: fm-plan 単体検証と plan.json 単独からの run-checks 実行・再利用・再実行 ----------------
+
+test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract を閉じ、確定済み plan.json だけで run-checks を実行・再利用・再実行できる', (t) => {
+  if (!existsSync(CORE_BIN)) {
+    t.skip(`formal-method-core binary not found at ${CORE_BIN}`);
+    return;
+  }
+
+  // 1. plan-skeleton でモデルから検査と sanity の骨組みを生成
+  const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
+  const sanQuery = '(declare-const x Int)\n(assert (>= x 0))\n(check-sat)\n';
+  const mutQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (< x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
+  const badMutQuery = '(declare-const x Int)\n(assert (! (< x 0) :named wrong_name))\n(check-sat)\n';
+
+  const skel = callCore('plan-skeleton', {
+    models: [{
+      model_id: 'm1',
+      properties: [{
+        id: 'm1.p1',
+        inventory_property_ids: ['p1'],
+        query_ref: 'q/m1.p1.smt2',
+        sanity: [{ query_ref: 'q/san1.smt2' }],
+      }],
+    }],
+    partitions: null,
+    excluded_property_ids: [],
+    targets: [{
+      target_id: 'm1.p1',
+      tool_time_limit_seconds: 15,
+      assumptions: ['x >= 0'],
+      scope: 'all integers',
+    }],
+  });
+  assert.equal(skel.checks.length, 1);
+  assert.equal(skel.sanity.length, 1);
+
+  const selection = [{
+    property_id: 'p1',
+    candidates: [
+      { role: '実行基盤', name: 'rust' },
+      { role: '検証器', name: 'z3' },
+    ],
+    chosen: { tool: 'z3' },
+  }];
+  const detectorId = skel.checks[0].id;
+  const goodMutation = {
+    id: 'MU-m1.p1',
+    property_id: 'm1.p1',
+    detector_check_id: detectorId,
+    mutation_ref: 'out/mutations/mu1.smt2',
+    expected_violation: 'sat',
+  };
+
+  // 2. 欠陥のある計画（変異の :named 不一致）は実行前に check-plan が検出する
+  const badPlanCheck = callCore('check-plan', {
+    plan: { selection, checks: skel.checks, sanity: skel.sanity },
+    mutations: { mutations: [goodMutation] },
+    models: [{
+      id: 'm1.p1',
+      model_id: 'm1',
+      inventory_property_ids: ['p1'],
+      query_ref: 'q/m1.p1.smt2',
+      clause_names: ['p_prem', 'p_rule', 'p_goal'],
+    }],
+    eligible: ['p1'],
+    property_ids: ['p1'],
+    smt_files: {
+      'q/m1.p1.smt2': propQuery,
+      'q/san1.smt2': sanQuery,
+      'out/mutations/mu1.smt2': badMutQuery,
+    },
+  });
+  assert.equal(badPlanCheck.ok, false);
+  assert.ok(badPlanCheck.defects.some((d) => d.key === 'mutation-names:MU-m1.p1'));
+
+  // 3. 正当な計画は check-plan と validate-contract(plan) を通過する
+  const okPlanCheck = callCore('check-plan', {
+    plan: { selection, checks: skel.checks, sanity: skel.sanity },
+    mutations: { mutations: [goodMutation] },
+    models: [{
+      id: 'm1.p1',
+      model_id: 'm1',
+      inventory_property_ids: ['p1'],
+      query_ref: 'q/m1.p1.smt2',
+      clause_names: ['p_prem', 'p_rule', 'p_goal'],
+    }],
+    eligible: ['p1'],
+    property_ids: ['p1'],
+    smt_files: {
+      'q/m1.p1.smt2': propQuery,
+      'q/san1.smt2': sanQuery,
+      'out/mutations/mu1.smt2': mutQuery,
+    },
+  });
+  assert.equal(okPlanCheck.ok, true, JSON.stringify(okPlanCheck));
+
+  const planContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'plan',
+      run_id: 'run-fm6',
+      input_digests: [
+        { contract: 'model', path: 'out/models/m1.json', digest: sha256('model-m1') },
+      ],
+      created_at: '2026-12-06T00:00:00Z',
+    },
+    payload: {
+      selection,
+      checks: skel.checks,
+      sanity: skel.sanity,
+      mutations: [goodMutation],
+    },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'plan', contract: planContract }).ok, true);
+
+  // 4. 確定済み out/plan.json と out/models/ だけを置いた独立 stateDir から run-checks を単独実行・再利用・再実行
+  const tmp = mkdtempSync(path.join(tmpdir(), 'fm6-standalone-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  mkdirSync(path.join(tmp, 'out', 'models'), { recursive: true });
+  mkdirSync(path.join(tmp, 'out', 'mutations'), { recursive: true });
+  mkdirSync(path.join(tmp, 'q'), { recursive: true });
+
+  writeFileSync(path.join(tmp, 'q', 'm1.p1.smt2'), propQuery);
+  writeFileSync(path.join(tmp, 'q', 'san1.smt2'), sanQuery);
+  writeFileSync(path.join(tmp, 'out', 'mutations', 'mu1.smt2'), mutQuery);
+  writeFileSync(path.join(tmp, 'out', 'plan.json'), JSON.stringify(planContract, null, 2));
+  writeFileSync(
+    path.join(tmp, 'out', 'models', 'm1.json'),
+    JSON.stringify({
+      meta: { schema_version: '1', contract_kind: 'model', run_id: 'run-fm6', input_digests: [], created_at: '2026-12-06T00:00:00Z' },
+      payload: {
+        model_id: 'm1',
+        formalism: 'smt-lib',
+        states: [],
+        events: [],
+        transitions: [],
+        queries: ['q/m1.p1.smt2'],
+        properties: [{
+          id: 'm1.p1',
+          query_ref: 'q/m1.p1.smt2',
+          clauses: [
+            { name: 'p_prem', role: 'premise' },
+            { name: 'p_rule', role: 'rule' },
+            { name: 'p_goal', role: 'goal' },
+          ],
+        }],
+      },
+    }, null, 2),
+  );
+
+  const fakeZ3 = path.join(tmp, 'fake-z3.sh');
+  writeFileSync(
+    fakeZ3,
+    [
+      '#!/bin/sh',
+      'for a in "$@"; do if [ "$a" = "-version" ]; then echo "Z3 version 4.13.3 - 64 bit"; exit 0; fi; done',
+      'INPUT=$(/bin/cat)',
+      'case "$INPUT" in',
+      '  *"(>= x 0) :named p_rule"*) echo "unsat" ;;',
+      '  *) echo "sat" ;;',
+      'esac',
+      'exit 0',
+    ].join('\n'),
+  );
+  chmodSync(fakeZ3, 0o755);
+
+  // 4a. 初回単独実行（checks 1 + sanity 1 + mutations 1 = 3 件すべて成功）
+  const run1 = callCore('run-checks', {
+    state_dir: tmp,
+    executable_override: fakeZ3,
+    now: '2026-12-06T00:00:01Z',
+  });
+  assert.equal(run1.ok, true);
+  assert.equal(run1.executed.length, 3);
+  assert.equal(run1.reused.length, 0);
+  for (const row of run1.executed) {
+    assert.equal(row.verdict, '成功', `check ${row.check_id}: ${JSON.stringify(row)}`);
+  }
+
+  // 4b. 同一 plan.json で再実行（!force）→ 3 件すべて reused
+  const run2 = callCore('run-checks', {
+    state_dir: tmp,
+    executable_override: fakeZ3,
+    now: '2026-12-06T00:00:02Z',
+  });
+  assert.equal(run2.ok, true);
+  assert.equal(run2.executed.length, 0);
+  assert.equal(run2.reused.length, 3);
+
+  // 4c. force: true で再現再実行 → 再び 3 件すべて成功
+  const run3 = callCore('run-checks', {
+    state_dir: tmp,
+    executable_override: fakeZ3,
+    force: true,
+    now: '2026-12-06T00:00:03Z',
+  });
+  assert.equal(run3.ok, true);
+  assert.equal(run3.executed.length, 3);
+  for (const row of run3.executed) {
+    assert.equal(row.verdict, '成功');
+  }
 });
