@@ -41,7 +41,7 @@ $(RUNTIME_STAMP): $(RUNTIME_DIR)/package-lock.json
 
 runtime-deps: $(RUNTIME_STAMP)
 
-# formal-method の CLI が呼ぶ実行体 formal-method-core（#264）。start が版を検査するので、CLI を起動しうるターゲットは前提に持つ。
+# verification プラグインの決定的な処理を担う実行体 formal-method-core（#264 / #291）。テストターゲットは前提に持つ。
 # stamp は crate の src・Cargo.toml・Cargo.lock と、実行体が include_str! で読む core.schema.json に依る。
 CORE_CRATE := plugins/verification/crates/formal-method-core
 CORE_SCHEMA_JSON := plugins/verification/skills/formal-method/references/core.schema.json
