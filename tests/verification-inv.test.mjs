@@ -1,5 +1,5 @@
 // verification plugin の内部スキル（fm-*）の不変条件（INV-V1・INV-V3・INV-V5）静的検査と、
-// 上流 3 スキル（fm-extract・fm-model・fm-decompose）の独立契約パイプライン統合テスト（FM-5 #296）。
+// 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan）の契約パイプライン・計画単体検証・単独実行テスト（FM-5 #296 / FM-6 #297）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -585,11 +585,13 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
       checks: skel.checks,
       sanity: skel.sanity,
       mutations: [goodMutation],
+      unavailable: [],
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'plan', contract: planContract }).ok, true);
 
-  // 4. 確定済み out/plan.json と out/models/ だけを置いた独立 stateDir から run-checks を単独実行・再利用・再実行
+  // 4. 確定済み out/plan.json・out/models/ と参照 query（q/*.smt2・out/mutations/*.smt2）のみを置いた独立 stateDir から run-checks を実行
+  //    （上流の request / manifest / inventory / mapping / partitions は置かない）
   const tmp = mkdtempSync(path.join(tmpdir(), 'fm6-standalone-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   mkdirSync(path.join(tmp, 'out', 'models'), { recursive: true });
@@ -653,7 +655,7 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
     assert.equal(row.verdict, '成功', `check ${row.check_id}: ${JSON.stringify(row)}`);
   }
 
-  // 4b. 同一 plan.json で再実行（!force）→ 3 件すべて reused
+  // 4b. 同一 plan.json と同一 query で再実行（!force）→ 3 件すべて reused
   const run2 = callCore('run-checks', {
     state_dir: tmp,
     executable_override: fakeZ3,
@@ -663,12 +665,23 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
   assert.equal(run2.executed.length, 0);
   assert.equal(run2.reused.length, 3);
 
-  // 4c. force: true で再現再実行 → 再び 3 件すべて成功
+  // 4c. 否定側: 変異 query の指紋が変わると（!force でも）該当検査だけ再実行され、不変の 2 件は reused のままになる
+  writeFileSync(path.join(tmp, 'out', 'mutations', 'mu1.smt2'), `${mutQuery}; changed\n`);
+  const run2b = callCore('run-checks', {
+    state_dir: tmp,
+    executable_override: fakeZ3,
+    now: '2026-12-06T00:00:03Z',
+  });
+  assert.equal(run2b.ok, true);
+  assert.deepEqual(run2b.executed.map((r) => r.check_id), ['MU-m1.p1']);
+  assert.equal(run2b.reused.length, 2);
+
+  // 4d. force: true で再現再実行 → 再び 3 件すべて成功
   const run3 = callCore('run-checks', {
     state_dir: tmp,
     executable_override: fakeZ3,
     force: true,
-    now: '2026-12-06T00:00:03Z',
+    now: '2026-12-06T00:00:04Z',
   });
   assert.equal(run3.ok, true);
   assert.equal(run3.executed.length, 3);
