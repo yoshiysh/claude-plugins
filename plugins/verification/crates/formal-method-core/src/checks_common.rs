@@ -1,0 +1,149 @@
+//! 照合モジュールの共通部品（`scripts/lib/checks/common.mjs` の Rust 移植 + 非再帰 Tarjan SCC）。
+
+use crate::sexpr::smt_violations;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// 正本（`checks/common.mjs`）と同じ形の欠陥 `{ key, kind, element, property, text }` を作る。
+pub fn defect(
+    kind: &str,
+    key: String,
+    text: String,
+    element: Option<&str>,
+    property: Option<&str>,
+) -> Value {
+    json!({
+        "key": key,
+        "kind": kind,
+        "element": element,
+        "property": property,
+        "text": text,
+    })
+}
+
+/// `smt_files` から `qref` を引き、欠落または SMT 違反があれば `smt_bad` と `out` に記録して `None` を返す。
+/// 違反が無ければ本文（`Some(&str)`）を返す。
+#[allow(clippy::too_many_arguments)]
+pub fn check_smt_query<'a>(
+    qref: &str,
+    missing_key: String,
+    missing_text: String,
+    element: Option<&str>,
+    smt_files: &'a BTreeMap<String, String>,
+    smt_bad: &mut BTreeMap<String, Vec<String>>,
+    out: &mut Vec<Value>,
+) -> Option<&'a str> {
+    let Some(text) = smt_files.get(qref) else {
+        out.push(defect(
+            "reference",
+            missing_key,
+            missing_text,
+            element,
+            None,
+        ));
+        smt_bad.insert(qref.to_string(), vec!["ファイルが無い".to_string()]);
+        return None;
+    };
+    let viols = smt_violations(text);
+    if !viols.is_empty() {
+        smt_bad.insert(qref.to_string(), viols.clone());
+        for v in viols {
+            out.push(defect(
+                "syntax",
+                format!("smt:{qref}:{v}"),
+                format!("{qref}: {v}"),
+                element,
+                None,
+            ));
+        }
+        return None;
+    }
+    Some(text.as_str())
+}
+
+/// 非再帰 Tarjan SCC。`nodes` と隣接表 `adj` から強連結成分一覧を返す。
+pub fn tarjan_scc(
+    nodes: &[String],
+    adj: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<BTreeSet<String>> {
+    let mut index: usize = 0;
+    let mut idx: BTreeMap<String, usize> = BTreeMap::new();
+    let mut low: BTreeMap<String, usize> = BTreeMap::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut on_stack: BTreeSet<String> = BTreeSet::new();
+    let mut sccs: Vec<BTreeSet<String>> = Vec::new();
+
+    for root in nodes {
+        if idx.contains_key(root) {
+            continue;
+        }
+        let succ: Vec<String> = adj
+            .get(root)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        let mut work: Vec<(String, Vec<String>, usize)> = vec![(root.clone(), succ, 0)];
+        idx.insert(root.clone(), index);
+        low.insert(root.clone(), index);
+        index += 1;
+        stack.push(root.clone());
+        on_stack.insert(root.clone());
+
+        while let Some(frame) = work.last_mut() {
+            if frame.2 < frame.1.len() {
+                let h = frame.1[frame.2].clone();
+                let g_name = frame.0.clone();
+                frame.2 += 1;
+                if !idx.contains_key(&h) {
+                    idx.insert(h.clone(), index);
+                    low.insert(h.clone(), index);
+                    index += 1;
+                    stack.push(h.clone());
+                    on_stack.insert(h.clone());
+                    let h_succ: Vec<String> = adj
+                        .get(&h)
+                        .map(|s| s.iter().cloned().collect())
+                        .unwrap_or_default();
+                    work.push((h, h_succ, 0));
+                } else if on_stack.contains(&h) {
+                    let cur_low = low[&g_name].min(idx[&h]);
+                    low.insert(g_name, cur_low);
+                }
+                continue;
+            }
+            let (g_name, _, _) = work.pop().unwrap();
+            if let Some(parent_frame) = work.last() {
+                let p = parent_frame.0.clone();
+                let new_low = low[&p].min(low[&g_name]);
+                low.insert(p, new_low);
+            }
+            if low[&g_name] == idx[&g_name] {
+                let mut comp = BTreeSet::new();
+                while let Some(x) = stack.pop() {
+                    on_stack.remove(&x);
+                    let done = x == g_name;
+                    comp.insert(x);
+                    if done {
+                        break;
+                    }
+                }
+                sccs.push(comp);
+            }
+        }
+    }
+    sccs
+}
+
+/// 隣接表 `adj` 上で循環（大きさ 2 以上の SCC または自己ループ）に乗る全ノードの集合を返す。
+pub fn cycle_nodes(nodes: &[String], adj: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    let mut members = BTreeSet::new();
+    for comp in tarjan_scc(nodes, adj) {
+        if comp.len() > 1 {
+            members.extend(comp);
+        } else if let Some(v) = comp.iter().next()
+            && adj.get(v).is_some_and(|s| s.contains(v))
+        {
+            members.insert(v.clone());
+        }
+    }
+    members
+}

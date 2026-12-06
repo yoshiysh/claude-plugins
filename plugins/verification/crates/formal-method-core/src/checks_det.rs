@@ -1,0 +1,326 @@
+//! 決定的な確認・判定集約・報告生成（`checks/det.mjs`, `verdict.mjs`, `render.mjs` の Rust 移植）。
+//! サブコマンド: `check-det`, `aggregate`, `render`。
+
+use crate::error::InputError;
+use crate::schema;
+use crate::types;
+use crate::verdict::{
+    End, GlobalFacts, PropertyFacts, aggregate_property, classify_check, decide_status, is_success,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckEndItem {
+    id: String,
+    kind: String,
+    end: End,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InventoryUnitInput {
+    target_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NonformalUnitInput {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelUnitInput {
+    id: String,
+    property_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JudgmentInput {
+    id: String,
+    model_property_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckDetInput {
+    #[serde(default)]
+    checks: Vec<CheckEndItem>,
+    #[serde(default)]
+    inventories: Vec<InventoryUnitInput>,
+    #[serde(default)]
+    nonformal: Vec<NonformalUnitInput>,
+    #[serde(default)]
+    models: Vec<ModelUnitInput>,
+    #[serde(default)]
+    partitions_adopted: bool,
+    #[serde(default)]
+    judgments: Vec<JudgmentInput>,
+}
+
+/// `check-det` サブコマンド: 検査の `End` から判定・確認結果（`成り立つ`/`成り立たない`/`確認できず`）を導き、確認 unit を組み立てる。
+pub fn run_check_det(input: Value) -> Result<Value, InputError> {
+    if !input.is_object() {
+        return Err(InputError::new("入力は object でなければならない"));
+    }
+    let parsed: CheckDetInput = types::parse(input)?;
+    let holds = schema::role("result_holds");
+    let fails = schema::role("result_fails");
+    let unknown = schema::role("result_unknown");
+
+    let mut kind_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut check_results = Vec::new();
+    let mut confirmations = Vec::new();
+
+    for c in &parsed.checks {
+        // Node（checks/det.mjs:7-17）と同じく、起こらない End は全体を落とさず
+        // verdict: null・result: 確認できず として残りの検査を続ける
+        let (verdict_val, conf_result) = match classify_check(&c.end) {
+            Ok("成功") => (json!("成功"), holds),
+            Ok("反例") => (json!("反例"), fails),
+            Ok(other) => (json!(other), unknown),
+            Err(_) => (Value::Null, unknown),
+        };
+        let n = kind_counts.entry(c.kind.clone()).or_insert(0);
+        *n += 1;
+        let conf_id = format!("confirm-{}-{n}", c.kind);
+        check_results.push(json!({
+            "id": c.id,
+            "kind": c.kind,
+            "verdict": verdict_val,
+        }));
+        confirmations.push(json!({
+            "id": conf_id,
+            "check_id": c.id,
+            "kind": c.kind,
+            "result": conf_result,
+        }));
+    }
+
+    let mut review_units = Vec::new();
+    for inv in &parsed.inventories {
+        review_units.push(json!({
+            "role": "extraction-reviewer",
+            "perspective": "extraction",
+            "unit_id": format!("extraction-{}", inv.target_id),
+            "target_id": inv.target_id,
+            "property_ids": [],
+            "model_id": Value::Null,
+            "judgment_ids": [],
+        }));
+    }
+    for nf in &parsed.nonformal {
+        review_units.push(json!({
+            "role": "assurance-reviewer",
+            "perspective": "nonformal",
+            "unit_id": format!("nonformal-{}", nf.id),
+            "target_id": Value::Null,
+            "property_ids": [nf.id],
+            "model_id": Value::Null,
+            "judgment_ids": [],
+        }));
+    }
+    for m in &parsed.models {
+        let mps: BTreeSet<&str> = m.property_ids.iter().map(String::as_str).collect();
+        let jids: Vec<&str> = parsed
+            .judgments
+            .iter()
+            .filter(|j| mps.contains(j.model_property_id.as_str()))
+            .map(|j| j.id.as_str())
+            .collect();
+        review_units.push(json!({
+            "role": "fidelity-reviewer",
+            "perspective": "fidelity",
+            "unit_id": format!("fidelity-{}", m.id),
+            "target_id": Value::Null,
+            "property_ids": [],
+            "model_id": m.id,
+            "judgment_ids": jids,
+        }));
+    }
+    if parsed.partitions_adopted {
+        review_units.push(json!({
+            "role": "composition-reviewer",
+            "perspective": "composition",
+            "unit_id": "composition",
+            "target_id": Value::Null,
+            "property_ids": [],
+            "model_id": Value::Null,
+            "judgment_ids": [],
+        }));
+    }
+
+    Ok(json!({
+        "checks": check_results,
+        "confirmations": confirmations,
+        "review_units": review_units,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AggregatePropertyItem {
+    id: String,
+    facts: PropertyFacts,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AggregateInput {
+    properties: Vec<AggregatePropertyItem>,
+    confirmations_unresolved: bool,
+    uncovered_combinations: usize,
+    pending_questions: usize,
+    all_records_saved: bool,
+    detection_unconfirmed: usize,
+    has_counterexample: bool,
+    has_unrunnable: bool,
+}
+
+/// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
+pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
+    let parsed: AggregateInput = types::parse(input)?;
+    let mut prop_outputs = Vec::new();
+    let mut required_verdicts = Vec::new();
+
+    for p in &parsed.properties {
+        let vs: Vec<String> = aggregate_property(&p.facts)?
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let success = is_success(&vs);
+        required_verdicts.push(vs.clone());
+        prop_outputs.push(json!({
+            "id": p.id,
+            "verdict": vs,
+            "is_success": success,
+        }));
+    }
+
+    let global = GlobalFacts {
+        required_verdicts,
+        confirmations_unresolved: parsed.confirmations_unresolved,
+        uncovered_combinations: parsed.uncovered_combinations,
+        pending_questions: parsed.pending_questions,
+        all_records_saved: parsed.all_records_saved,
+        detection_unconfirmed: parsed.detection_unconfirmed,
+        has_counterexample: parsed.has_counterexample,
+        has_unrunnable: parsed.has_unrunnable,
+    };
+    let (status, unmet) = decide_status(&global);
+
+    Ok(json!({
+        "status": status,
+        "unmet": unmet,
+        "properties": prop_outputs,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenderInput {
+    result: Value,
+}
+
+/// `render` サブコマンド（`scripts/lib/render.mjs` の Rust 移植、SP-FORMALMETHOD-003・AC-21）。
+pub fn run_render(input: Value) -> Result<Value, InputError> {
+    let parsed: RenderInput = types::parse(input)?;
+    let r = &parsed.result;
+    let status = r
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(|| InputError::new("result.status が文字列でない"))?;
+    let props = r
+        .get("properties")
+        .and_then(Value::as_array)
+        .ok_or_else(|| InputError::new("result.properties が配列でない"))?;
+    let checks = r
+        .get("checks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| InputError::new("result.checks が配列でない"))?;
+
+    let mut lines: Vec<String> = vec![
+        "# formal-method の結果".into(),
+        String::new(),
+        format!("状態: {status}"),
+        String::new(),
+        "## 性質".into(),
+        String::new(),
+    ];
+    if props.is_empty() {
+        lines.push("（必要な性質は無い）".into());
+    }
+    for p in props {
+        let pid = p["id"].as_str().unwrap_or("");
+        let verdict = p
+            .get("verdict")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("・")
+            })
+            .unwrap_or_default();
+        let ccount = p
+            .get("check_ids")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        let det = p
+            .get("detection")
+            .and_then(|d| d.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        lines.push(format!(
+            "- {pid}: {verdict}（検査 {ccount} 件、検出能力 {det}）"
+        ));
+    }
+
+    lines.push(String::new());
+    lines.push("## 検査".into());
+    lines.push(String::new());
+    for c in checks {
+        let cid = c["id"].as_str().unwrap_or("");
+        let ckind = c["kind"].as_str().unwrap_or("");
+        let cv = c["verdict"].as_str().unwrap_or("");
+        lines.push(format!("- {cid}（{ckind}）: {cv}"));
+    }
+
+    if let Some(sr) = r.get("stop_report").and_then(Value::as_object) {
+        lines.push(String::new());
+        lines.push("## 停止の報告".into());
+        lines.push(String::new());
+        lines.push(format!(
+            "段: {}",
+            sr.get("stage").and_then(Value::as_str).unwrap_or("")
+        ));
+        if let Some(reasons) = sr.get("reasons").and_then(Value::as_array) {
+            for reason in reasons {
+                let code = reason["code"].as_str().unwrap_or("");
+                let stage = reason["stage"].as_str().unwrap_or("");
+                lines.push(format!("- {code}（{stage}）"));
+            }
+        }
+    }
+
+    if let Some(qs) = r.get("questions").and_then(Value::as_array)
+        && !qs.is_empty()
+    {
+        lines.push(String::new());
+        lines.push("## 回答を待つ問い".into());
+        lines.push(String::new());
+        for q in qs {
+            let qid = q["id"].as_str().unwrap_or("");
+            let md = q["missing_decision"].as_str().unwrap_or("");
+            lines.push(format!("- {qid}: {md}"));
+        }
+    }
+
+    lines.push(String::new());
+    Ok(json!({ "markdown": lines.join("\n") }))
+}

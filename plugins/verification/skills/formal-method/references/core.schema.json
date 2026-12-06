@@ -1209,6 +1209,217 @@
         "entries": { "type": "array", "items": { "$ref": "#/$defs/DecisionLogEntry" } }
       },
       "additionalProperties": false
+    },
+    "Defect": {
+      "description": "照合の欠陥（正本 checks/common.mjs の defect と同形）",
+      "type": "object",
+      "required": ["key", "kind", "element", "property", "text"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["syntax", "reference", "other"] },
+        "element": { "type": ["string", "null"] },
+        "property": { "type": ["string", "null"] },
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "CheckInventoryInput": {
+      "description": "check-inventory サブコマンドの入力",
+      "type": "object",
+      "required": ["inventory", "target"],
+      "properties": {
+        "inventory": { "type": "object" },
+        "target": { "type": "object" },
+        "other_property_ids": { "type": "object" },
+        "other_element_ids": { "type": "object" },
+        "scope": { "type": ["object", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "CheckInventoryOutput": {
+      "description": "check-inventory サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "defects"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } }
+      },
+      "additionalProperties": false
+    },
+    "CheckModelInput": {
+      "description": "check-model サブコマンドの入力",
+      "type": "object",
+      "required": ["model"],
+      "properties": {
+        "model": { "type": "object" },
+        "smt_files": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CheckModelOutput": {
+      "description": "check-model サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "defects", "combinations", "smt_bad"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
+        "combinations": { "type": "object" },
+        "smt_bad": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "DeriveGraphInput": {
+      "description": "derive-graph サブコマンドの入力",
+      "type": "object",
+      "required": ["models"],
+      "properties": {
+        "models": { "type": "array", "items": {} },
+        "smt_files": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "DeriveGraphOutput": {
+      "description": "derive-graph サブコマンドの出力",
+      "type": "object",
+      "required": ["graph", "candidates", "criteria"],
+      "properties": {
+        "graph": { "type": "object" },
+        "candidates": { "type": "array", "items": {} },
+        "criteria": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CheckComposeInput": {
+      "description": "check-compose サブコマンドの入力",
+      "type": "object",
+      "required": ["partitions", "candidates", "graph", "models"],
+      "properties": {
+        "partitions": { "type": "object" },
+        "candidates": { "type": "array", "items": {} },
+        "graph": { "type": "object" },
+        "models": { "type": "array", "items": {} },
+        "known_requirement_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "smt_files": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CheckComposeOutput": {
+      "description": "check-compose サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "defects", "correspondence", "smt_bad"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
+        "correspondence": { "type": "object" },
+        "smt_bad": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CheckPlanInput": {
+      "description": "check-plan サブコマンドの入力",
+      "type": "object",
+      "required": ["plan", "models"],
+      "properties": {
+        "plan": { "type": "object" },
+        "mutations": { "type": ["object", "null"] },
+        "models": { "type": "array", "items": {} },
+        "eligible": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "blocked": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "property_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "smt_files": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CheckPlanOutput": {
+      "description": "check-plan サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "defects", "missing_check", "missing_sanity", "cycle_members"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
+        "missing_check": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "missing_sanity": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "cycle_members": { "type": "array", "items": { "$ref": "#/$defs/Id" } }
+      },
+      "additionalProperties": false
+    },
+    "CheckDetInput": {
+      "description": "check-det サブコマンドの入力",
+      "type": "object",
+      "properties": {
+        "checks": { "type": "array", "items": {} },
+        "inventories": { "type": "array", "items": {} },
+        "nonformal": { "type": "array", "items": {} },
+        "models": { "type": "array", "items": {} },
+        "partitions_adopted": { "type": "boolean" },
+        "judgments": { "type": "array", "items": {} }
+      },
+      "additionalProperties": false
+    },
+    "CheckDetOutput": {
+      "description": "check-det サブコマンドの出力",
+      "type": "object",
+      "required": ["checks", "confirmations", "review_units"],
+      "properties": {
+        "checks": { "type": "array", "items": {} },
+        "confirmations": { "type": "array", "items": {} },
+        "review_units": { "type": "array", "items": {} }
+      },
+      "additionalProperties": false
+    },
+    "AggregateInput": {
+      "description": "aggregate サブコマンドの入力",
+      "type": "object",
+      "required": [
+        "properties",
+        "confirmations_unresolved",
+        "uncovered_combinations",
+        "pending_questions",
+        "all_records_saved",
+        "detection_unconfirmed",
+        "has_counterexample",
+        "has_unrunnable"
+      ],
+      "properties": {
+        "properties": { "type": "array", "items": {} },
+        "confirmations_unresolved": { "type": "boolean" },
+        "uncovered_combinations": { "type": "integer", "minimum": 0 },
+        "pending_questions": { "type": "integer", "minimum": 0 },
+        "all_records_saved": { "type": "boolean" },
+        "detection_unconfirmed": { "type": "integer", "minimum": 0 },
+        "has_counterexample": { "type": "boolean" },
+        "has_unrunnable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "AggregateOutput": {
+      "description": "aggregate サブコマンドの出力",
+      "type": "object",
+      "required": ["status", "unmet", "properties"],
+      "properties": {
+        "status": { "type": "string", "enum": ["完了", "停止"] },
+        "unmet": { "type": "array", "items": { "type": "string" } },
+        "properties": { "type": "array", "items": {} }
+      },
+      "additionalProperties": false
+    },
+    "RenderInput": {
+      "description": "render サブコマンドの入力",
+      "type": "object",
+      "required": ["result"],
+      "properties": {
+        "result": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "RenderOutput": {
+      "description": "render サブコマンドの出力",
+      "type": "object",
+      "required": ["markdown"],
+      "properties": {
+        "markdown": { "type": "string" }
+      },
+      "additionalProperties": false
     }
   },
   "x-core": {
@@ -1219,6 +1430,8 @@
     "roles": {
       "relation_nonformal": { "enum": "MappingRelation", "value": "形式検証でない確認" },
       "basis_other_part": { "enum": "AssumptionBasisKind", "value": "他の部分の保証" },
+      "basis_known_req": { "enum": "AssumptionBasisKind", "value": "依頼の要求・制約" },
+      "basis_joint_invariant": { "enum": "AssumptionBasisKind", "value": "共同不変条件" },
       "result_holds": { "enum": "ConfirmationResult", "value": "成り立つ" },
       "result_fails": { "enum": "ConfirmationResult", "value": "成り立たない" },
       "result_unknown": { "enum": "ConfirmationResult", "value": "確認できず" },
