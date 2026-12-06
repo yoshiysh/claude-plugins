@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yoshiysh/claude-plugins/blob/main/plugins/verification/skills/formal-method/references/core.schema.json",
   "title": "formal-method-core の入出力の型と列挙",
-  "description": "実行体 formal-method-core のサブコマンドの入出力（<Subcommand>Input・<Subcommand>Output）、担当の下書きの型、実行体と CLI が共に読む列挙の正本。x-core は実行体の名前・版・上限・名前付きの値・固定の文を持つ。",
+  "description": "実行体 formal-method-core のサブコマンドの入出力（<Subcommand>Input・<Subcommand>Output）、担当の下書きの型、状態空間の契約ファイル（StateSpace・ContractMeta・Contract*・DecisionLogEntry）、実行体と CLI が共に読む列挙の正本。x-core は実行体の名前・版・上限・名前付きの値・固定の文を持つ。",
   "$defs": {
     "Id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
     "RowId": {
@@ -760,6 +760,314 @@
         "elements": { "type": "array", "items": {} },
         "properties": { "type": "array", "items": {} },
         "external_dependencies": { "type": "array", "items": {} }
+      },
+      "additionalProperties": false
+    },
+    "StateSpace": {
+      "description": "verification 分割設計（docs/design/verification-split.md）における状態空間の識別子",
+      "type": "string",
+      "enum": [
+        "request",
+        "manifest",
+        "inventory",
+        "model",
+        "mapping",
+        "partitions",
+        "plan",
+        "checks",
+        "reviews",
+        "causes",
+        "result"
+      ]
+    },
+    "Digest": {
+      "description": "SHA-256 指紋",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "InputDigest": {
+      "description": "前段の契約ファイルの指紋参照（鮮度・再開判定に使う）",
+      "type": "object",
+      "required": ["contract", "path", "digest"],
+      "properties": {
+        "contract": { "$ref": "#/$defs/StateSpace" },
+        "path": { "$ref": "#/$defs/FilePath" },
+        "digest": { "$ref": "#/$defs/Digest" }
+      },
+      "additionalProperties": false
+    },
+    "ContractMeta": {
+      "description": "全状態空間の契約ファイル共通ヘッダ（INV-V3 に従い呼ぶ側や生成したスキルを示す欄は置かない）",
+      "type": "object",
+      "required": ["schema_version", "contract_kind", "run_id", "input_digests", "created_at"],
+      "properties": {
+        "schema_version": { "type": "string", "minLength": 1 },
+        "contract_kind": { "$ref": "#/$defs/StateSpace" },
+        "run_id": { "$ref": "#/$defs/Id" },
+        "input_digests": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/InputDigest" }
+        },
+        "created_at": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "DecisionLogEntry": {
+      "description": "判断ログ（decisions.tsv）の 1 行の型",
+      "type": "object",
+      "required": ["ts", "space", "decision", "why", "evidence", "result"],
+      "properties": {
+        "ts": { "type": "string", "minLength": 1 },
+        "space": { "$ref": "#/$defs/StateSpace" },
+        "decision": { "type": "string", "minLength": 1 },
+        "why": { "type": "string", "minLength": 1 },
+        "evidence": { "type": "string", "minLength": 1 },
+        "result": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "ContractRequest": {
+      "description": "状態空間 0a: 受付済みの依頼契約（out/request.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["targets", "goals"],
+          "properties": {
+            "targets": { "type": "array", "minItems": 1, "items": {} },
+            "goals": { "type": "array", "minItems": 1, "items": {} },
+            "known_requirements": { "type": "array", "items": {} },
+            "scope": { "type": "object" },
+            "time_limit_seconds": { "type": ["integer", "null"], "minimum": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractManifest": {
+      "description": "状態空間 0b: 対象取得・指紋固定の契約（out/manifest.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["targets", "document_rules_digest"],
+          "properties": {
+            "targets": { "type": "array", "items": {} },
+            "document_rules_digest": { "$ref": "#/$defs/Digest" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractInventory": {
+      "description": "状態空間 1: 性質抽出の契約（out/inventory.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["elements", "properties", "external_dependencies", "scanned"],
+          "properties": {
+            "elements": { "type": "array", "items": {} },
+            "properties": { "type": "array", "items": {} },
+            "external_dependencies": { "type": "array", "items": {} },
+            "scanned": { "type": "array", "items": {} }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractModel": {
+      "description": "状態空間 2a: 形式モデルの契約（out/models/<model_id>.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["model_id", "formalism", "states", "events", "transitions", "queries"],
+          "properties": {
+            "model_id": { "$ref": "#/$defs/Id" },
+            "formalism": { "type": "string", "minLength": 1 },
+            "states": { "type": "array", "items": {} },
+            "events": { "type": "array", "items": {} },
+            "transitions": { "type": "array", "items": {} },
+            "queries": { "type": "array", "items": {} },
+            "assumptions": { "type": "array", "items": {} },
+            "out_of_scope": { "type": "array", "items": {} }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractMapping": {
+      "description": "状態空間 2b: 要求・性質・モデル対応表の契約（out/mapping.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["rows"],
+          "properties": {
+            "rows": { "type": "array", "items": {} }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractPartitions": {
+      "description": "状態空間 3: 依存グラフ・分割・境界契約の契約（out/partitions.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["graph", "candidates", "decisions", "adopted", "parts", "boundaries", "contracts", "composition_conditions"],
+          "properties": {
+            "graph": { "type": "object" },
+            "candidates": { "type": "array", "items": {} },
+            "decisions": { "type": "array", "items": { "$ref": "#/$defs/Decision" } },
+            "adopted": { "type": "boolean" },
+            "parts": { "type": "array", "items": { "$ref": "#/$defs/Part" } },
+            "boundaries": { "type": "array", "items": { "$ref": "#/$defs/Boundary" } },
+            "contracts": { "type": "array", "items": { "$ref": "#/$defs/PartitionContract" } },
+            "composition_conditions": { "type": "array", "items": { "$ref": "#/$defs/CompositionCondition" } }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractPlan": {
+      "description": "状態空間 4: 単体検証・再実行可能な検証計画の契約（out/plan.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["selection", "checks", "sanity", "mutations"],
+          "properties": {
+            "selection": { "type": "array", "items": {} },
+            "checks": { "type": "array", "items": {} },
+            "sanity": { "type": "array", "items": {} },
+            "mutations": { "type": "array", "items": {} }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractChecks": {
+      "description": "状態空間 5: ソルバ実行・静的確認の結果契約（out/checks/<check_id>.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["check_id", "adapter", "verdict", "end", "evidence_paths", "performance"],
+          "properties": {
+            "check_id": { "$ref": "#/$defs/Id" },
+            "adapter": { "type": "string", "minLength": 1 },
+            "verdict": { "type": "string", "minLength": 1 },
+            "end": { "type": "object" },
+            "evidence_paths": { "type": "array", "items": { "$ref": "#/$defs/FilePath" } },
+            "counterexample": { "type": ["object", "null"] },
+            "performance": { "type": "object" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractReviews": {
+      "description": "状態空間 6: 観点別独立確認の契約（out/reviews/<aspect>.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["aspect", "reviewer_model", "passed_inputs", "items", "result"],
+          "properties": {
+            "aspect": { "type": "string", "minLength": 1 },
+            "reviewer_model": { "type": "string", "minLength": 1 },
+            "passed_inputs": { "type": "array", "items": { "$ref": "#/$defs/InputDigest" } },
+            "items": { "type": "array", "items": { "$ref": "#/$defs/ReviewItem" } },
+            "result": { "$ref": "#/$defs/ConfirmationResult" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractCauses": {
+      "description": "状態空間 7: 反例・未対応組合せ・問いの原因分類契約（out/causes.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["causes", "questions"],
+          "properties": {
+            "causes": { "type": "array", "items": {} },
+            "questions": { "type": "array", "items": {} }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ContractResult": {
+      "description": "状態空間 8: 外部契約 SP-FORMALMETHOD-003 に対応した最終結果契約（out/result.json）",
+      "type": "object",
+      "required": ["meta", "payload"],
+      "properties": {
+        "meta": { "$ref": "#/$defs/ContractMeta" },
+        "payload": {
+          "type": "object",
+          "required": ["status", "verified_scope", "properties", "checks", "models", "confirmations", "unverified", "counterexamples", "causes", "questions", "records", "performance"],
+          "properties": {
+            "status": { "type": "string", "enum": ["完了", "停止"] },
+            "verified_scope": { "type": "object" },
+            "properties": { "type": "array", "items": {} },
+            "checks": { "type": "array", "items": {} },
+            "models": { "type": "array", "items": {} },
+            "decomposition": { "type": ["object", "null"] },
+            "confirmations": {
+              "type": "object",
+              "required": ["deterministic", "meaning", "judgments"],
+              "properties": {
+                "deterministic": { "type": "array", "items": {} },
+                "meaning": { "type": "array", "items": {} },
+                "judgments": { "type": "array", "items": {} }
+              },
+              "additionalProperties": false
+            },
+            "unverified": { "type": "array", "items": {} },
+            "counterexamples": { "type": "array", "items": {} },
+            "causes": { "type": "array", "items": {} },
+            "questions": { "type": "array", "items": {} },
+            "records": { "type": "object" },
+            "stop_report": { "type": ["object", "null"] },
+            "performance": { "type": "object" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     }
