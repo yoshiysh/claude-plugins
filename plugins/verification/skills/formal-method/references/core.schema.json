@@ -964,7 +964,8 @@
             "selection": { "type": "array", "items": {} },
             "checks": { "type": "array", "items": {} },
             "sanity": { "type": "array", "items": {} },
-            "mutations": { "type": "array", "items": {} }
+            "mutations": { "type": "array", "items": {} },
+            "unavailable": { "type": "array", "items": {} }
           },
           "additionalProperties": false
         }
