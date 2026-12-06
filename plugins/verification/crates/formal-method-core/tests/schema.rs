@@ -91,6 +91,8 @@ fn roles_name_expected_values_of_their_enums() {
     assert_eq!(
         names,
         [
+            "basis_joint_invariant",
+            "basis_known_req",
             "basis_other_part",
             "relation_nonformal",
             "result_fails",
@@ -107,6 +109,12 @@ fn roles_name_expected_values_of_their_enums() {
             "形式検証でない確認",
         ),
         ("basis_other_part", "AssumptionBasisKind", "他の部分の保証"),
+        ("basis_known_req", "AssumptionBasisKind", "依頼の要求・制約"),
+        (
+            "basis_joint_invariant",
+            "AssumptionBasisKind",
+            "共同不変条件",
+        ),
         ("result_holds", "ConfirmationResult", "成り立つ"),
         ("result_fails", "ConfirmationResult", "成り立たない"),
         ("result_unknown", "ConfirmationResult", "確認できず"),

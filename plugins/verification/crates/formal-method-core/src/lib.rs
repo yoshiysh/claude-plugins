@@ -2,16 +2,24 @@
 //! サブコマンドは入力の JSON（`$defs/<Subcommand>Input`）を読み、1 行の JSON（`$defs/<Subcommand>Output`）を返す。
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
+pub mod checks_compose;
+pub mod checks_det;
+pub mod checks_inventory;
+pub mod checks_model;
+pub mod checks_plan;
 pub mod contract;
 pub mod error;
+pub mod graph;
 pub mod intake;
 pub mod ledger;
 pub mod order;
 pub mod request;
 pub mod schema;
 pub mod secrets;
+pub mod sexpr;
 pub mod storage;
 pub mod types;
+pub mod verdict;
 
 mod complete_return;
 mod extract_skeleton;
@@ -25,8 +33,8 @@ mod review_tally;
 use error::InputError;
 use serde_json::Value;
 
-/// サブコマンドの名前（SP-264-005 + FM-2 #293）。
-pub const SUBCOMMANDS: [&str; 13] = [
+/// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294）。
+pub const SUBCOMMANDS: [&str; 21] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -40,6 +48,14 @@ pub const SUBCOMMANDS: [&str; 13] = [
     "status",
     "ledger",
     "decision-log",
+    "check-inventory",
+    "check-model",
+    "derive-graph",
+    "check-compose",
+    "check-plan",
+    "check-det",
+    "aggregate",
+    "render",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -69,6 +85,14 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "status" => ledger::run_status,
         "ledger" => ledger::run_ledger,
         "decision-log" => ledger::run_decision_log,
+        "check-inventory" => checks_inventory::run_check_inventory,
+        "check-model" => checks_model::run_check_model,
+        "derive-graph" => graph::run_derive_graph,
+        "check-compose" => checks_compose::run_check_compose,
+        "check-plan" => checks_plan::run_check_plan,
+        "check-det" => checks_det::run_check_det,
+        "aggregate" => checks_det::run_aggregate,
+        "render" => checks_det::run_render,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)
