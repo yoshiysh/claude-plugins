@@ -815,6 +815,8 @@ test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取ら
         reviewer_model: 'independent-reviewer-model',
         passed_inputs: passedInputs,
         items,
+        findings: [],
+        judgments: [],
         result: tally.result,
       },
     };

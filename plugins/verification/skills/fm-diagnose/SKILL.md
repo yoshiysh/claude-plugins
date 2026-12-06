@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 # fm-diagnose（原因分類）
 
-反例（`counterexample`）・未対応組合せ（`combination`）・問い（`question`）の各主題について、確定済みの契約ファイルと対象ファイルの一次資料を根拠に原因を 5 区分へ分類し、`out/causes.json`（`$defs/ContractCauses`）を確定する。
+作成側とは分離した別モデル（呼び出し元の router が割り当てる）で、反例（`counterexample`）・未対応組合せ（`combination`）・問い（`question`）の各主題について、確定済みの契約ファイルと対象ファイルの一次資料を根拠に原因を 5 区分へ分類し、`out/causes.json`（`$defs/ContractCauses`）を確定する。
 
 共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
 
@@ -18,7 +18,8 @@ disable-model-invocation: true
 
 | 区分 | パス（`stateDir` 相対） | 説明 |
 |---|---|---|
-| 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・組合せ・問いを含む） |
+| 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・`combinations`・`questions` を含む） |
+| 入力（許可） | `out/models/*.smt2` | モデルの `query_ref` が参照する検証 query ファイル |
 | 入力（許可） | 対象ファイル（依頼の範囲の `spans` のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
 
@@ -42,12 +43,12 @@ disable-model-invocation: true
 
 ## 束詰めと上限半減
 
-- 主題は `UNIT_MAX_BYTES` 以下に収まる束に分けて処理し、1 主題の分類が確定するたびに結果へ反映する。
-- 期限までに 1 件も確定できずに閉じた場合は、次の束の上限を半減して再分割する。
+- 主題の束分割（1 束の上限 `UNIT_MAX_BYTES` = 120,000 バイト）、呼び出し期限の監視、期限内に 1 件も確定できずに閉じた際の上限半減・再分割は呼び出し元の router が担う。
+- 複数束に分かれる場合は各束の分類結果を統合したうえで、最終的に `out/causes.json` を `validate-contract` で検証し 1 回で確定する。
 
 ## 手順
 
-1. 許可された確定済み契約ファイルと対象ファイルの依頼範囲を読む。
+1. 許可された確定済み契約ファイル・参照 query・対象ファイルの依頼範囲を読む。
 2. 各主題について、退けた原因とその理由・選んだ原因・根拠（出所とモデルの箇所）を整理する。
 3. `cause` が `要求の不足` の主題に限り、不足する判断・影響する性質または遷移・2 つ以上の選択肢を持つ問いを `questions` に記録する（他の原因では問いを増やさない）。
 4. 根拠が足りない場合は決め打ちせず `原因未確認` とし、不足する根拠を明記する。
