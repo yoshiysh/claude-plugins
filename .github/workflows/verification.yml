@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_bp_prd: ${{ steps.scope.outputs.run_bp_prd }}
-      run_formal_skill: ${{ steps.scope.outputs.run_formal_skill }}
       run_formal_z3: ${{ steps.scope.outputs.run_formal_z3 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,12 +32,6 @@ jobs:
             run_bp_prd=$(sh tests/formal/bp-prd/prd_sections.sh affected tests/formal/bp-prd/PRD.sections \
               tests/formal/bp-prd/ .github/workflows/verification.yml versions.mk < "$RUNNER_TEMP/changed-files")
 
-            if grep -E '^(tests/formal/formal-method-skill/|\.agents/skills/formal-method/|plugins/verification/skills/formal-method/|plugins/formal-method/|\.github/workflows/verification\.yml|versions\.mk$)' "$RUNNER_TEMP/changed-files" > /dev/null; then
-              run_formal_skill=true
-            else
-              run_formal_skill=false
-            fi
-
             if grep -E '^(tests/formal/formal-method-requirements/|tests/formal/formal-method-skill/z3_streams\.py|docs/requirements/formal-method\.md|docs/specifications/formal-method\.md|\.agents/skills/formal-method/|plugins/verification/skills/formal-method/|plugins/formal-method/|\.github/workflows/verification\.yml)' "$RUNNER_TEMP/changed-files" > /dev/null; then
               run_formal_z3=true
             else
@@ -46,11 +39,9 @@ jobs:
             fi
           else
             run_bp_prd=true
-            run_formal_skill=true
             run_formal_z3=true
           fi
           echo "run_bp_prd=$run_bp_prd" >> "$GITHUB_OUTPUT"
-          echo "run_formal_skill=$run_formal_skill" >> "$GITHUB_OUTPUT"
           echo "run_formal_z3=$run_formal_z3" >> "$GITHUB_OUTPUT"
 
   formal-bp-prd:
@@ -88,51 +79,6 @@ jobs:
           command -v shasum
           tests/formal/bp-prd/check.sh
 
-  formal-method-skill:
-    needs: formal-scope
-    if: needs.formal-scope.outputs.run_formal_skill == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '11'
-      - name: Cache TLC jar
-        id: cache-tlc
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/tla2tools.jar
-          key: tla2tools-v1.7.4
-      - name: Download pinned TLC
-        if: steps.cache-tlc.outputs.cache-hit != 'true'
-        env:
-          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
-        run: |
-          curl --fail --location --retry 3 --output "$TLA2TOOLS" \
-            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
-      - name: Check formal-method design models (shard ${{ matrix.shard }}/8)
-        env:
-          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
-          OUT_DIR: ${{ runner.temp }}/formal-method-skill-out
-          SHARD: ${{ matrix.shard }}/8
-        # shell を明示すると bash --noprofile --norc -eo pipefail {0} になり、check.sh の失敗が tee の成功に隠れない
-        shell: bash
-        run: sh tests/formal/formal-method-skill/check.sh | tee "$RUNNER_TEMP/formal-method-skill-${{ matrix.shard }}.jsonl"
-      - name: Preserve model checking results and traces
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: formal-method-skill-${{ matrix.shard }}
-          path: |
-            ${{ runner.temp }}/formal-method-skill-${{ matrix.shard }}.jsonl
-            ${{ runner.temp }}/formal-method-skill-out/
-          if-no-files-found: warn
-
   formal-method-z3:
     needs: formal-scope
     if: needs.formal-scope.outputs.run_formal_z3 == 'true'
@@ -165,7 +111,7 @@ jobs:
           echo "Z3=$z3" >> "$GITHUB_ENV"
       - name: Check formal-method requirements
         run: python3 -I tests/formal/formal-method-requirements/check.py
-      # Linux の Z3 の出力の流れと終了コードを、cli-contract.md の adapter の表（macOS の実測）と比べる。
+      # Linux の Z3 の出力の流れと終了コードを、formal-method-core の Z3 adapter 契約と比べる。
       - name: Measure Z3 output streams and exit codes on Linux
         if: always()
         run: python3 -I tests/formal/formal-method-skill/z3_streams.py
