@@ -107,14 +107,14 @@ fn check_inventory_verifies_coverage_quotes_and_unbound_elements() {
     bad_input["inventory"]["properties"] = json!([]);
     let bad_out = call("check-inventory", &bad_input);
     assert_eq!(bad_out["ok"], json!(false));
-    let codes: Vec<&str> = bad_out["defects"]
+    let keys: Vec<&str> = bad_out["defects"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|d| d["code"].as_str())
+        .filter_map(|d| d["key"].as_str())
         .collect();
-    assert!(codes.iter().any(|c| c.starts_with("element-quote:")));
-    assert!(codes.iter().any(|c| c.starts_with("element-unbound:")));
+    assert!(keys.iter().any(|k| k.starts_with("element-quote:")));
+    assert!(keys.iter().any(|k| k.starts_with("element-unbound:")));
 }
 
 #[test]
@@ -136,9 +136,14 @@ fn check_model_classifies_combinations_and_validates_smt_clauses() {
                     "updates": [{ "var": "x", "term": "(+ x 1)" }]
                 }],
                 "forbidden": [{
-                    "state": "idle",
+                    "from": "idle",
                     "event": "stop",
-                    "basis": "idle では stop 不可"
+                    "source_ids": ["e-forbid"]
+                }],
+                "uncovered": [{
+                    "from": "run",
+                    "event": "stop",
+                    "missing_info": "停止時の扱いが未定義"
                 }]
             },
             "properties": [{
@@ -156,23 +161,47 @@ fn check_model_classifies_combinations_and_validates_smt_clauses() {
     let out = call("check-model", &input);
     assert_conforms(&out, "CheckModelOutput");
     assert_eq!(out["ok"], json!(true));
+    assert_eq!(out["combinations"]["applicable"], json!(true));
     let cells = out["combinations"]["cells"].as_array().unwrap();
     assert_eq!(cells.len(), 4);
-    assert!(
-        cells
-            .iter()
-            .any(|c| c["state"] == "idle" && c["event"] == "start" && c["status"] == "許される")
-    );
-    assert!(
-        cells
-            .iter()
-            .any(|c| c["state"] == "idle" && c["event"] == "stop" && c["status"] == "禁止された")
-    );
-    assert!(
-        cells.iter().any(|c| c["state"] == "run"
+    assert!(cells.iter().any(|c| {
+        c["state"] == "idle"
+            && c["event"] == "start"
+            && c["class"] == "許される"
+            && c["transition_ids"] == json!(["tr1"])
+    }));
+    assert!(cells.iter().any(|c| {
+        c["state"] == "idle"
             && c["event"] == "stop"
-            && c["status"] == "対応できていない")
-    );
+            && c["class"] == "禁止された"
+            && c["grounds"] == "禁止の出所 e-forbid"
+    }));
+    assert!(cells.iter().any(|c| {
+        c["state"] == "run"
+            && c["event"] == "stop"
+            && c["class"] == "対応できていない"
+            && c["grounds"] == "不足する情報: 停止時の扱いが未定義"
+    }));
+
+    // state_machine 無しモデルでは applicable: false を返す
+    let no_sm_in = json!({
+        "model": {
+            "model_id": "m2",
+            "properties": [{
+                "id": "mp2",
+                "query_ref": "q/mp2.smt2",
+                "clauses": [{ "name": "rule1" }]
+            }]
+        },
+        "smt_files": {
+            "q/mp2.smt2": "(assert (! true :named rule1))\n(check-sat)\n"
+        }
+    });
+    let no_sm_out = call("check-model", &no_sm_in);
+    assert_conforms(&no_sm_out, "CheckModelOutput");
+    assert_eq!(no_sm_out["ok"], json!(true));
+    assert_eq!(no_sm_out["combinations"]["applicable"], json!(false));
+    assert!(no_sm_out["combinations"]["reason"].is_string());
 }
 
 #[test]
@@ -238,7 +267,7 @@ fn check_compose_detects_assumption_cycle_and_correspondence() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["code"] == "assumption-cycle")
+            .any(|d| d["key"] == "assumption-cycle")
     );
     assert_eq!(
         out["correspondence"]["matched"].as_array().unwrap().len(),
@@ -409,4 +438,296 @@ fn fm3_subcommands_deny_unknown_fields() {
     assert_input_error_value("check-model", &json!({ "model": {}, "extra": 1 }));
     assert_input_error_value("check-det", &json!({ "extra": 1 }));
     assert_input_error_value("render", &json!({ "result": {}, "extra": 1 }));
+}
+
+#[test]
+fn aggregate_rejects_unknown_check_verdict_fail_closed() {
+    let agg_in = json!({
+        "properties": [{
+            "id": "p1",
+            "facts": {
+                "check_verdicts": ["成功", "bogus"],
+                "formalizable": true,
+                "depends_on_question": false,
+                "correspondence": true,
+                "meaning_confirmed": true,
+                "deterministic_confirmed": true,
+                "composition_applies": false,
+                "composition_confirmed": false,
+                "detection_performed": true,
+                "detection_confirmed": true,
+                "alternative_confirmed": false,
+                "no_suitable_tool": false
+            }
+        }],
+        "confirmations_unresolved": false,
+        "uncovered_combinations": 0,
+        "pending_questions": 0,
+        "all_records_saved": true,
+        "detection_unconfirmed": 0,
+        "has_counterexample": false,
+        "has_unrunnable": false
+    });
+    assert_input_error_value("aggregate", &agg_in);
+}
+
+#[test]
+fn check_det_supports_other_stop_reason_and_isolates_invalid_end() {
+    let det_in = json!({
+        "checks": [
+            {
+                "id": "chk-other",
+                "kind": "property",
+                "end": {
+                    "started": true,
+                    "tool_result": "なし",
+                    "abnormal_exit": false,
+                    "unreadable_output": false,
+                    "stopped_by": "その他",
+                    "time_limit_hit": null
+                }
+            },
+            {
+                "id": "chk-invalid",
+                "kind": "property",
+                "end": {
+                    "started": false,
+                    "tool_result": "満たす",
+                    "abnormal_exit": false,
+                    "unreadable_output": false,
+                    "stopped_by": null,
+                    "time_limit_hit": null
+                }
+            },
+            {
+                "id": "chk-ok",
+                "kind": "property",
+                "end": {
+                    "started": true,
+                    "tool_result": "満たす",
+                    "abnormal_exit": false,
+                    "unreadable_output": false,
+                    "stopped_by": null,
+                    "time_limit_hit": null
+                }
+            }
+        ]
+    });
+    let det_out = call("check-det", &det_in);
+    assert_conforms(&det_out, "CheckDetOutput");
+    assert_eq!(det_out["checks"][0]["verdict"], json!("未実行"));
+    assert_eq!(det_out["confirmations"][0]["result"], json!("確認できず"));
+    assert_eq!(det_out["checks"][1]["verdict"], Value::Null);
+    assert_eq!(det_out["confirmations"][1]["result"], json!("確認できず"));
+    assert_eq!(det_out["checks"][2]["verdict"], json!("成功"));
+    assert_eq!(det_out["confirmations"][2]["result"], json!("成り立つ"));
+}
+
+#[test]
+fn derive_graph_uses_utf16_offsets_with_non_ascii_comments() {
+    let smt =
+        "; 日本語コメント\n(declare-const x Int)\n(assert (! (>= x 0) :named c1))\n(check-sat)\n";
+    let expected_start = smt.find("(assert").unwrap();
+    let expected_utf16: usize = smt[..expected_start].encode_utf16().count();
+    let input = json!({
+        "models": [{
+            "ref": "models/m1.json",
+            "model": {
+                "model_id": "m1",
+                "state_machine": {
+                    "variables": [{ "id": "x" }],
+                    "transitions": []
+                },
+                "properties": [{
+                    "id": "mp1",
+                    "query_ref": "q/mp1.smt2",
+                    "sanity": []
+                }]
+            }
+        }],
+        "smt_files": {
+            "q/mp1.smt2": smt
+        }
+    });
+    let out = call("derive-graph", &input);
+    assert_conforms(&out, "DeriveGraphOutput");
+    let assert_node = out["graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "smt:q/mp1.smt2#assert-1")
+        .unwrap();
+    let pointer = assert_node["location"]["pointer"].as_str().unwrap();
+    assert!(
+        pointer.starts_with(&format!("form:1:{expected_utf16}-")),
+        "expected UTF-16 offset {expected_utf16}, got {pointer}"
+    );
+}
+
+#[test]
+fn check_model_detects_smt_violations_and_nested_named_asserts() {
+    let input = json!({
+        "model": {
+            "model_id": "m1",
+            "properties": [
+                {
+                    "id": "mp-nested",
+                    "query_ref": "q/nested.smt2",
+                    "clauses": [{ "name": "c1" }]
+                },
+                {
+                    "id": "mp-bad-smt",
+                    "query_ref": "q/bad.smt2",
+                    "clauses": []
+                }
+            ]
+        },
+        "smt_files": {
+            "q/nested.smt2": "(declare-const x Int)\n(assert (and (! (>= x 0) :named c1) true))\n(check-sat)\n",
+            "q/bad.smt2": "(set-option :parallel.enable true)\n(push)\n(check-sat-using (par-or smt))\n(get-model)\n"
+        }
+    });
+    let out = call("check-model", &input);
+    assert_conforms(&out, "CheckModelOutput");
+    assert_eq!(out["ok"], json!(false));
+    let keys: Vec<&str> = out["defects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["key"].as_str())
+        .collect();
+    assert!(
+        keys.iter()
+            .any(|k| k.starts_with("prop-unnamed-assert:mp-nested"))
+    );
+    assert!(keys.iter().any(|k| k.starts_with("smt:q/bad.smt2:")));
+    let bad_smt_count = keys
+        .iter()
+        .filter(|k| k.starts_with("smt:q/bad.smt2:"))
+        .count();
+    assert!(
+        bad_smt_count >= 3,
+        "expected multiple SMT violations, got {keys:?}"
+    );
+}
+
+#[test]
+fn check_plan_verifies_mutations_sanity_and_empty_smt_files() {
+    // 1. smt_files が空でも input_refs 欠落を検知し、sanity の input_refs 欠落も検知する
+    let empty_smt_in = json!({
+        "plan": {
+            "selection": [{
+                "property_id": "p1",
+                "candidates": [{ "role": "検証器", "name": "z3" }],
+                "chosen": { "tool": "z3" }
+            }],
+            "checks": [{
+                "id": "chk1",
+                "kind": "property",
+                "target_id": "mp1",
+                "model_id": "m1",
+                "input_refs": ["q/mp1.smt2"],
+                "expected": "unsat",
+                "tool_time_limit_seconds": 30,
+                "depends_on": []
+            }],
+            "sanity": [{
+                "id": "san1",
+                "model_property_id": "mp1",
+                "input_refs": ["q/san1.smt2"],
+                "expected": "sat",
+                "tool_time_limit_seconds": 30
+            }]
+        },
+        "models": [{
+            "id": "mp1",
+            "model_id": "m1",
+            "inventory_property_ids": ["p1"],
+            "query_ref": "q/mp1.smt2",
+            "clause_names": ["c1"]
+        }],
+        "eligible": ["p1"],
+        "property_ids": ["p1"],
+        "smt_files": {}
+    });
+    let empty_out = call("check-plan", &empty_smt_in);
+    assert_conforms(&empty_out, "CheckPlanOutput");
+    assert_eq!(empty_out["ok"], json!(false));
+    let empty_keys: Vec<&str> = empty_out["defects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["key"].as_str())
+        .collect();
+    assert!(empty_keys.contains(&"input-missing:chk1"));
+    assert!(empty_keys.contains(&"input-missing:san1"));
+
+    // 2. mutations の照合（missing / unnamed / names / checksat）と selection 欠陥の property
+    let mut_in = json!({
+        "plan": {
+            "selection": [],
+            "checks": [{
+                "id": "chk1",
+                "kind": "property",
+                "target_id": "mp1",
+                "model_id": "m1",
+                "input_refs": ["q/prefix-checksat.smt2", "q/mp1.smt2"],
+                "expected": "unsat",
+                "tool_time_limit_seconds": 30,
+                "depends_on": []
+            }],
+            "sanity": [{
+                "id": "san1",
+                "model_property_id": "mp1",
+                "input_refs": ["q/san1.smt2"],
+                "expected": "sat",
+                "tool_time_limit_seconds": 30
+            }]
+        },
+        "mutations": {
+            "mutations": [
+                {
+                    "id": "mut-miss",
+                    "property_id": "mp1",
+                    "detector_check_id": "chk1",
+                    "mutation_ref": "q/missing.smt2"
+                },
+                {
+                    "id": "mut-bad",
+                    "property_id": "mp1",
+                    "detector_check_id": "chk1",
+                    "mutation_ref": "q/mut-bad.smt2"
+                }
+            ]
+        },
+        "models": [{
+            "id": "mp1",
+            "model_id": "m1",
+            "inventory_property_ids": ["p1"],
+            "query_ref": "q/mp1.smt2",
+            "clause_names": ["c1"]
+        }],
+        "eligible": ["p1"],
+        "property_ids": ["p1"],
+        "smt_files": {
+            "q/prefix-checksat.smt2": "(declare-const x Int)\n(check-sat)\n",
+            "q/mp1.smt2": "(assert (! true :named c1))\n(check-sat)\n",
+            "q/san1.smt2": "(assert true)\n(check-sat)\n",
+            "q/mut-bad.smt2": "(assert true)\n(assert (! false :named wrong))\n"
+        }
+    });
+    let mut_out = call("check-plan", &mut_in);
+    assert_conforms(&mut_out, "CheckPlanOutput");
+    assert_eq!(mut_out["ok"], json!(false));
+    let defects = mut_out["defects"].as_array().unwrap();
+    let sel_def = defects
+        .iter()
+        .find(|d| d["key"] == "selection-count:p1")
+        .unwrap();
+    assert_eq!(sel_def["property"], json!("p1"));
+    let keys: Vec<&str> = defects.iter().filter_map(|d| d["key"].as_str()).collect();
+    assert!(keys.contains(&"mutation-missing:mut-miss"));
+    assert!(keys.contains(&"mutation-unnamed:mut-bad"));
+    assert!(keys.contains(&"mutation-names:mut-bad"));
+    assert!(keys.contains(&"mutation-checksat:mut-bad"));
 }

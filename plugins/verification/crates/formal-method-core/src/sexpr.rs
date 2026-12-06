@@ -1,4 +1,5 @@
-//! SMT-LIB の S 式パーサと記号抽出（`scripts/lib/sexpr.mjs` の Rust 移植）。
+//! SMT-LIB の S 式パーサ・記号抽出・SMT 規約検査（`sexpr.mjs`, `adapters/z3.mjs`, `ablation.mjs` の Rust 移植）。
+//! `TopForm.start` / `end` は Node（JS 文字列の添字）と同じ UTF-16 コード単位の位置で返す。
 
 use std::collections::BTreeSet;
 
@@ -60,6 +61,9 @@ const RESERVED: [&str; 42] = [
     "define-fun",
 ];
 
+const FORBIDDEN_SMT_COMMANDS: [&str; 6] =
+    ["get-model", "set-option", "push", "pop", "reset", "exit"];
+
 /// 文字列リテラル（`bytes[start] == b'"'`）の閉じ引用符のバイト位置。`""` はエスケープ。
 pub fn string_literal_close(bytes: &[u8], start: usize) -> Option<usize> {
     let mut j = start + 1;
@@ -76,6 +80,21 @@ pub fn string_literal_close(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
+/// バイト位置から UTF-16 コード単位位置（JS 文字列の添字と同じ）への対応表を作る。
+fn byte_to_utf16_table(text: &str) -> Vec<usize> {
+    let mut table = vec![0usize; text.len() + 1];
+    let mut u16_pos = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        let len_b = ch.len_utf8();
+        for slot in &mut table[byte_idx..byte_idx + len_b] {
+            *slot = u16_pos;
+        }
+        u16_pos += ch.len_utf16();
+    }
+    table[text.len()] = u16_pos;
+    table
+}
+
 enum TokenKind {
     LParen,
     RParen,
@@ -88,9 +107,10 @@ struct Token {
     end: usize,
 }
 
-/// トップレベルの S 式一覧をパースする（`start`/`end` は文字位置ではなく UTF-8 バイト位置、ASCII 範囲では一致）。
+/// トップレベルの S 式一覧をパースする（`start`/`end` は JS と同じ UTF-16 コード単位位置）。
 pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
     let bytes = text.as_bytes();
+    let u16_at = byte_to_utf16_table(text);
     let mut tokens = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
@@ -108,8 +128,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
         if b == b'(' {
             tokens.push(Token {
                 kind: TokenKind::LParen,
-                at: i,
-                end: i + 1,
+                at: u16_at[i],
+                end: u16_at[i + 1],
             });
             i += 1;
             continue;
@@ -117,8 +137,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
         if b == b')' {
             tokens.push(Token {
                 kind: TokenKind::RParen,
-                at: i,
-                end: i + 1,
+                at: u16_at[i],
+                end: u16_at[i + 1],
             });
             i += 1;
             continue;
@@ -128,8 +148,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
                 string_literal_close(bytes, i).ok_or_else(|| "閉じていない文字列".to_string())?;
             tokens.push(Token {
                 kind: TokenKind::Atom(text[i..=close].to_string()),
-                at: i,
-                end: close + 1,
+                at: u16_at[i],
+                end: u16_at[close + 1],
             });
             i = close + 1;
             continue;
@@ -147,8 +167,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
             let close = close.ok_or_else(|| "閉じていない |記号|".to_string())?;
             tokens.push(Token {
                 kind: TokenKind::Atom(text[i + 1..close].to_string()),
-                at: i,
-                end: close + 1,
+                at: u16_at[i],
+                end: u16_at[close + 1],
             });
             i = close + 1;
             continue;
@@ -162,8 +182,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
         }
         tokens.push(Token {
             kind: TokenKind::Atom(text[start..i].to_string()),
-            at: start,
-            end: i,
+            at: u16_at[start],
+            end: u16_at[i],
         });
     }
 
@@ -203,6 +223,30 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
         return Err("閉じていない括弧".to_string());
     }
     Ok(forms)
+}
+
+/// 文字列リテラルの外の注釈（`;` から行末）を除く（`sexpr.mjs` の `stripComments`）。
+pub fn strip_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let end = string_literal_close(bytes, i).unwrap_or(bytes.len().saturating_sub(1));
+            out.extend_from_slice(&bytes[i..=end]);
+            i = end + 1;
+            continue;
+        }
+        if bytes[i] == b';' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn is_numeric_literal(s: &str) -> bool {
@@ -284,7 +328,7 @@ fn visit_symbols(
     }
 }
 
-/// `(! t :named n)` の `n` を集める。
+/// `(! t :named n)` の `n` を集める（グラフ導出用）。
 pub fn named_in(node: &SExpr, out: &mut Vec<String>) {
     if let SExpr::List(items) = node {
         if matches!(items.first(), Some(SExpr::Atom(h)) if h == "!") {
@@ -302,7 +346,27 @@ pub fn named_in(node: &SExpr, out: &mut Vec<String>) {
     }
 }
 
-/// トップレベルの `(assert ...)` から `:named` 名を抽出する。
+/// `(assert (! <項> ... :named <name>))` の形のときだけ名前を返す（`ablation.mjs` の `assertName`）。
+fn assert_name(items: &[SExpr]) -> Option<String> {
+    if items.len() != 2 {
+        return None;
+    }
+    let SExpr::List(a) = &items[1] else {
+        return None;
+    };
+    if !matches!(a.first(), Some(SExpr::Atom(h)) if h == "!") {
+        return None;
+    }
+    a.iter()
+        .skip(2)
+        .zip(a.iter().skip(3))
+        .find_map(|(k, v)| match (k, v) {
+            (SExpr::Atom(k), SExpr::Atom(v)) if k == ":named" => Some(v.clone()),
+            _ => None,
+        })
+}
+
+/// トップレベルの `(assert ...)` から、正本形式 `(assert (! <項> :named <name>))` の名前だけを抽出する。
 pub fn top_assert_names(text: &str) -> Result<Vec<Option<String>>, String> {
     let forms = parse_forms(text)?;
     let mut out = Vec::new();
@@ -310,44 +374,93 @@ pub fn top_assert_names(text: &str) -> Result<Vec<Option<String>>, String> {
         if let SExpr::List(ref items) = f.node
             && matches!(items.first(), Some(SExpr::Atom(h)) if h == "assert")
         {
-            let mut names = Vec::new();
-            if let Some(body) = items.get(1) {
-                named_in(body, &mut names);
-            }
-            out.push(names.into_iter().next());
+            out.push(assert_name(items));
         }
     }
     Ok(out)
 }
 
-/// `.smt2` の禁止オプション（並列設定など）と S 式構文を検査する。
-pub fn smt_violations(text: &str) -> Vec<String> {
-    let forms = match parse_forms(text) {
-        Ok(f) => f,
-        Err(e) => return vec![format!("S 式の構文誤り: {e}")],
-    };
-    let mut out = Vec::new();
-    for f in &forms {
-        if let SExpr::List(items) = &f.node
-            && matches!(items.first(), Some(SExpr::Atom(h)) if h == "set-option")
-            && let Some(SExpr::Atom(opt)) = items.get(1)
-            && (opt.starts_with(":parallel") || opt == ":threads")
-        {
-            out.push(format!("並列設定のオプション {opt} は禁止"));
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.len() > hb.len() {
+        return false;
+    }
+    for i in 0..=hb.len() - nb.len() {
+        if &hb[i..i + nb.len()] == nb {
+            let before_ok = i == 0 || !is_word_byte(hb[i - 1]);
+            let after_ok = i + nb.len() == hb.len() || !is_word_byte(hb[i + nb.len()]);
+            if before_ok && after_ok {
+                return true;
+            }
         }
+    }
+    false
+}
+
+/// 並列の設定（`parallel.enable`、`check-sat-using` と `par-or`/`par-then`）を検出する（`z3.mjs` の `parallelViolations`）。
+pub fn parallel_violations(text: &str) -> Vec<String> {
+    let t = strip_comments(text);
+    let mut out = Vec::new();
+    if t.contains("parallel.enable") {
+        out.push("並列の設定 parallel.enable を書いている".to_string());
+    }
+    if t.contains("check-sat-using")
+        && (contains_word(&t, "par-or") || contains_word(&t, "par-then"))
+    {
+        out.push("並列の設定 check-sat-using と par-or・par-then を書いている".to_string());
     }
     out
 }
 
-/// `.smt2` に `(check-sat)` が含まれるか。
-pub fn has_check_sat(text: &str) -> bool {
-    let Ok(forms) = parse_forms(text) else {
-        return false;
+/// 担当が書く `.smt2` の規則を全て検査する（`z3.mjs` の `smtViolations` と同規則）。
+pub fn smt_violations(text: &str) -> Vec<String> {
+    let forms = match parse_forms(text) {
+        Ok(f) => f,
+        Err(e) => return vec![format!("S 式として読めない（{e}）")],
     };
-    forms.iter().any(|f| {
+    let mut out = Vec::new();
+    let is_check_sat = |f: &TopForm| {
         matches!(
             &f.node,
             SExpr::List(items) if matches!(items.first(), Some(SExpr::Atom(h)) if h == "check-sat")
         )
-    })
+    };
+    let count = forms.iter().filter(|f| is_check_sat(f)).count();
+    if count != 1 {
+        out.push(format!("(check-sat) が {count} 個（ちょうど 1 つ）"));
+    } else if !forms.last().is_some_and(is_check_sat) {
+        out.push("(check-sat) が最後の form でない".to_string());
+    }
+    for f in &forms {
+        match &f.node {
+            SExpr::Atom(_) => out.push("top level に list でない form がある".to_string()),
+            SExpr::List(items) => {
+                if let Some(SExpr::Atom(cmd)) = items.first()
+                    && FORBIDDEN_SMT_COMMANDS.contains(&cmd.as_str())
+                {
+                    out.push(format!("{cmd} を書いている"));
+                }
+            }
+        }
+    }
+    out.extend(parallel_violations(text));
+    out
+}
+
+/// `.smt2` に `(check-sat)` が含まれるか（構文誤り時は注釈除去後の文字列検索にフォールバック、`z3.mjs` と同じ）。
+pub fn has_check_sat(text: &str) -> bool {
+    match parse_forms(text) {
+        Ok(forms) => forms.iter().any(|f| {
+            matches!(
+                &f.node,
+                SExpr::List(items) if matches!(items.first(), Some(SExpr::Atom(h)) if h == "check-sat")
+            )
+        }),
+        Err(_) => strip_comments(text).contains("(check-sat)"),
+    }
 }

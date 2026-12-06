@@ -1,8 +1,8 @@
 //! 分割と合成の照合（`scripts/lib/checks/compose.mjs` の Rust 移植、`check-compose` サブコマンド）。
 
+use crate::checks_common::{check_smt_query, cycle_nodes, defect as make_defect};
 use crate::error::InputError;
 use crate::schema;
-use crate::sexpr::smt_violations;
 use crate::types;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,8 +28,8 @@ struct CheckComposeInput {
     smt_files: BTreeMap<String, String>,
 }
 
-fn defect(kind: &str, code: String, text: String) -> Value {
-    json!({ "kind": kind, "code": code, "text": text })
+fn defect(kind: &str, key: String, text: String) -> Value {
+    make_defect(kind, key, text, None, None)
 }
 
 fn as_id(prefix: &str, model_id: &str, x: &str) -> String {
@@ -81,38 +81,8 @@ fn correspondence(graph: &Value, parts: &[Value]) -> Value {
 }
 
 fn has_cycle(dep: &BTreeMap<String, BTreeSet<String>>) -> bool {
-    let mut visiting = BTreeSet::new();
-    let mut done = BTreeSet::new();
-    fn dfs(
-        p: &str,
-        dep: &BTreeMap<String, BTreeSet<String>>,
-        visiting: &mut BTreeSet<String>,
-        done: &mut BTreeSet<String>,
-    ) -> bool {
-        if done.contains(p) {
-            return false;
-        }
-        if visiting.contains(p) {
-            return true;
-        }
-        visiting.insert(p.to_string());
-        if let Some(nexts) = dep.get(p) {
-            for q in nexts {
-                if dfs(q, dep, visiting, done) {
-                    return true;
-                }
-            }
-        }
-        visiting.remove(p);
-        done.insert(p.to_string());
-        false
-    }
-    for p in dep.keys() {
-        if dfs(p, dep, &mut visiting, &mut done) {
-            return true;
-        }
-    }
-    false
+    let nodes: Vec<String> = dep.keys().cloned().collect();
+    !cycle_nodes(&nodes, dep).is_empty()
 }
 
 fn check_compose_query(
@@ -124,29 +94,15 @@ fn check_compose_query(
 ) {
     let id = x["id"].as_str().unwrap_or("");
     let qref = x["query_ref"].as_str().unwrap_or("");
-    match smt_files.get(qref) {
-        None => {
-            out.push(defect(
-                "reference",
-                format!("{kind}-query:{id}"),
-                format!("{id} の query {qref} が無い"),
-            ));
-            smt_bad.insert(qref.to_string(), vec!["ファイルが無い".to_string()]);
-        }
-        Some(text) => {
-            let v = smt_violations(text);
-            if !v.is_empty() {
-                smt_bad.insert(qref.to_string(), v.clone());
-                for s in v {
-                    out.push(defect(
-                        "syntax",
-                        format!("smt:{qref}"),
-                        format!("{qref}: {s}"),
-                    ));
-                }
-            }
-        }
-    }
+    let _ = check_smt_query(
+        qref,
+        format!("{kind}-query:{id}"),
+        format!("{id} の query {qref} が無い"),
+        Some(id),
+        smt_files,
+        smt_bad,
+        out,
+    );
 }
 
 /// `check-compose` サブコマンド。

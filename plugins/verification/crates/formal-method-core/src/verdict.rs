@@ -4,6 +4,7 @@ use crate::error::InputError;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+const CHECK_VERDICTS: [&str; 6] = ["成功", "反例", "未実行", "unknown", "時間切れ", "実行失敗"];
 const CHECK_VERDICT_PRIORITY: [&str; 5] = ["反例", "時間切れ", "実行失敗", "未実行", "unknown"];
 const VERDICTS: [&str; 8] = [
     "検証済み",
@@ -79,7 +80,7 @@ fn validate_end_enums(e: &End) -> Result<(), InputError> {
         )));
     }
     if let Some(sb) = e.stopped_by.as_deref()
-        && !matches!(sb, "時間" | "中断")
+        && !matches!(sb, "時間" | "その他")
     {
         return Err(InputError::new(format!("stopped_by が不正: {sb}")));
     }
@@ -183,9 +184,13 @@ fn verdict_rank(v: &str) -> usize {
 }
 
 /// 性質ごとの判定の集合を決める（SP-FORMALMETHOD-011）。
-pub fn aggregate_property(facts: &PropertyFacts) -> Vec<&'static str> {
+/// 未知の `check_verdicts` 値は黙って捨てず `InputError` で拒否する（fail-closed）。
+pub fn aggregate_property(facts: &PropertyFacts) -> Result<Vec<&'static str>, InputError> {
     let mut non_success: Vec<&'static str> = Vec::new();
     for v in &facts.check_verdicts {
+        if !CHECK_VERDICTS.contains(&v.as_str()) {
+            return Err(InputError::new(format!("未知の検査判定: {v}")));
+        }
         if v == "成功" {
             continue;
         }
@@ -197,7 +202,7 @@ pub fn aggregate_property(facts: &PropertyFacts) -> Vec<&'static str> {
     }
     non_success.sort_by_key(|v| verdict_rank(v));
     if !non_success.is_empty() {
-        return non_success;
+        return Ok(non_success);
     }
     if !facts.check_verdicts.is_empty() && facts.formalizable {
         let composition = !facts.composition_applies || facts.composition_confirmed;
@@ -208,23 +213,25 @@ pub fn aggregate_property(facts: &PropertyFacts) -> Vec<&'static str> {
             && facts.deterministic_confirmed
             && composition
             && detection;
-        return if verified {
+        return Ok(if verified {
             vec!["検証済み"]
         } else {
             vec!["未確認"]
-        };
+        });
     }
     if !facts.formalizable {
-        return if !facts.depends_on_question && facts.alternative_confirmed {
-            vec!["別手段で確認済み"]
-        } else {
-            vec!["未確認"]
-        };
+        return Ok(
+            if !facts.depends_on_question && facts.alternative_confirmed {
+                vec!["別手段で確認済み"]
+            } else {
+                vec!["未確認"]
+            },
+        );
     }
     if facts.check_verdicts.is_empty() && facts.no_suitable_tool {
-        return vec!["未実行"];
+        return Ok(vec!["未実行"]);
     }
-    vec!["未確認"]
+    Ok(vec!["未確認"])
 }
 
 pub fn is_success(vs: &[String]) -> bool {

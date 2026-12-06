@@ -77,11 +77,13 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
     let mut confirmations = Vec::new();
 
     for c in &parsed.checks {
-        let verdict = classify_check(&c.end)?;
-        let conf_result = match verdict {
-            "成功" => holds,
-            "反例" => fails,
-            _ => unknown,
+        // Node（checks/det.mjs:7-17）と同じく、起こらない End は全体を落とさず
+        // verdict: null・result: 確認できず として残りの検査を続ける
+        let (verdict_val, conf_result) = match classify_check(&c.end) {
+            Ok("成功") => (json!("成功"), holds),
+            Ok("反例") => (json!("反例"), fails),
+            Ok(other) => (json!(other), unknown),
+            Err(_) => (Value::Null, unknown),
         };
         let n = kind_counts.entry(c.kind.clone()).or_insert(0);
         *n += 1;
@@ -89,7 +91,7 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         check_results.push(json!({
             "id": c.id,
             "kind": c.kind,
-            "verdict": verdict,
+            "verdict": verdict_val,
         }));
         confirmations.push(json!({
             "id": conf_id,
@@ -186,7 +188,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut required_verdicts = Vec::new();
 
     for p in &parsed.properties {
-        let vs: Vec<String> = aggregate_property(&p.facts)
+        let vs: Vec<String> = aggregate_property(&p.facts)?
             .into_iter()
             .map(String::from)
             .collect();

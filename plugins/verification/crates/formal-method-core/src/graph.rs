@@ -1,5 +1,6 @@
 //! 依存グラフの導出と分割候補の算出（`scripts/lib/checks/graph.mjs` の Rust 移植、`derive-graph` サブコマンド）。
 
+use crate::checks_common::tarjan_scc;
 use crate::error::InputError;
 use crate::sexpr::{SExpr, named_in, parse_forms, symbols_of};
 use crate::types;
@@ -401,65 +402,8 @@ pub fn derive_candidates(graph: &Value) -> Vec<Value> {
         }
     }
 
-    // 非再帰 Tarjan SCC
-    let mut index: usize = 0;
-    let mut idx: BTreeMap<String, usize> = BTreeMap::new();
-    let mut low: BTreeMap<String, usize> = BTreeMap::new();
-    let mut stack: Vec<String> = Vec::new();
-    let mut on_stack: BTreeSet<String> = BTreeSet::new();
-    let mut sccs: Vec<BTreeSet<String>> = Vec::new();
-
-    for root in &groups {
-        if idx.contains_key(root) {
-            continue;
-        }
-        let succ: Vec<String> = adj[root].iter().cloned().collect();
-        let mut work: Vec<(String, Vec<String>, usize)> = vec![(root.clone(), succ, 0)];
-        idx.insert(root.clone(), index);
-        low.insert(root.clone(), index);
-        index += 1;
-        stack.push(root.clone());
-        on_stack.insert(root.clone());
-
-        while let Some(frame) = work.last_mut() {
-            if frame.2 < frame.1.len() {
-                let h = frame.1[frame.2].clone();
-                let g_name = frame.0.clone();
-                frame.2 += 1;
-                if !idx.contains_key(&h) {
-                    idx.insert(h.clone(), index);
-                    low.insert(h.clone(), index);
-                    index += 1;
-                    stack.push(h.clone());
-                    on_stack.insert(h.clone());
-                    let h_succ: Vec<String> = adj[&h].iter().cloned().collect();
-                    work.push((h, h_succ, 0));
-                } else if on_stack.contains(&h) {
-                    let cur_low = low[&g_name].min(idx[&h]);
-                    low.insert(g_name, cur_low);
-                }
-                continue;
-            }
-            let (g_name, _, _) = work.pop().unwrap();
-            if let Some(parent_frame) = work.last() {
-                let p = parent_frame.0.clone();
-                let new_low = low[&p].min(low[&g_name]);
-                low.insert(p, new_low);
-            }
-            if low[&g_name] == idx[&g_name] {
-                let mut comp = BTreeSet::new();
-                while let Some(x) = stack.pop() {
-                    on_stack.remove(&x);
-                    let done = x == g_name;
-                    comp.insert(x);
-                    if done {
-                        break;
-                    }
-                }
-                sccs.push(comp);
-            }
-        }
-    }
+    // 非再帰 Tarjan SCC（共通実装 checks_common::tarjan_scc）
+    let sccs = tarjan_scc(&groups, &adj);
 
     let mut members: Vec<Vec<String>> = sccs
         .into_iter()

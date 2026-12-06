@@ -1210,6 +1210,19 @@
       },
       "additionalProperties": false
     },
+    "Defect": {
+      "description": "照合の欠陥（正本 checks/common.mjs の defect と同形）",
+      "type": "object",
+      "required": ["key", "kind", "element", "property", "text"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["syntax", "reference", "other"] },
+        "element": { "type": ["string", "null"] },
+        "property": { "type": ["string", "null"] },
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "CheckInventoryInput": {
       "description": "check-inventory サブコマンドの入力",
       "type": "object",
@@ -1229,7 +1242,7 @@
       "required": ["ok", "defects"],
       "properties": {
         "ok": { "type": "boolean" },
-        "defects": { "type": "array", "items": {} }
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } }
       },
       "additionalProperties": false
     },
@@ -1249,7 +1262,7 @@
       "required": ["ok", "defects", "combinations", "smt_bad"],
       "properties": {
         "ok": { "type": "boolean" },
-        "defects": { "type": "array", "items": {} },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
         "combinations": { "type": "object" },
         "smt_bad": { "type": "object" }
       },
@@ -1296,7 +1309,7 @@
       "required": ["ok", "defects", "correspondence", "smt_bad"],
       "properties": {
         "ok": { "type": "boolean" },
-        "defects": { "type": "array", "items": {} },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
         "correspondence": { "type": "object" },
         "smt_bad": { "type": "object" }
       },
@@ -1323,7 +1336,7 @@
       "required": ["ok", "defects", "missing_check", "missing_sanity", "cycle_members"],
       "properties": {
         "ok": { "type": "boolean" },
-        "defects": { "type": "array", "items": {} },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
         "missing_check": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
         "missing_sanity": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
         "cycle_members": { "type": "array", "items": { "$ref": "#/$defs/Id" } }

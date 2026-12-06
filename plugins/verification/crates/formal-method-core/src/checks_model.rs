@@ -1,8 +1,9 @@
-//! モデル化の照合（`scripts/lib/checks/model.mjs` の核心移植、`check-model` サブコマンド）。
-//! 状態遷移の整合性、状態×出来事の 3 区分分類、SMT query の構文・`:named` 節照合を行う。
+//! モデル化の照合（`scripts/lib/checks/model.mjs` の Rust 移植、`check-model` サブコマンド）。
+//! 状態遷移の整合性、状態×出来事の 3 区分分類（`matrixGen` と同形）、SMT query の構文・`:named` 節照合を行う。
 
+use crate::checks_common::{check_smt_query, defect as make_defect};
 use crate::error::InputError;
-use crate::sexpr::{parse_forms, smt_violations, top_assert_names};
+use crate::sexpr::{parse_forms, top_assert_names};
 use crate::types;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,8 +17,20 @@ struct CheckModelInput {
     smt_files: BTreeMap<String, String>,
 }
 
-fn defect(kind: &str, code: String, text: String) -> Value {
-    json!({ "kind": kind, "code": code, "text": text })
+fn defect(kind: &str, key: String, text: String) -> Value {
+    make_defect(kind, key, text, None, None)
+}
+
+/// 出現順を保ちつつ重複を除く。
+fn dedup_preserve_order(xs: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for x in xs {
+        if seen.insert(x.clone()) {
+            out.push(x.clone());
+        }
+    }
+    out
 }
 
 /// `check-model` サブコマンド。
@@ -26,9 +39,8 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
     let model = &parsed.model;
     let mut out: Vec<Value> = Vec::new();
     let mut smt_bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut combinations_cells: Vec<Value> = Vec::new();
 
-    if let Some(sm) = model.get("state_machine").and_then(Value::as_object) {
+    let combinations = if let Some(sm) = model.get("state_machine").and_then(Value::as_object) {
         let states: Vec<String> = sm
             .get("states")
             .and_then(Value::as_array)
@@ -71,110 +83,171 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             ));
         }
 
-        let mut allowed_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+        let transitions = sm
+            .get("transitions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let mut tr_ids = BTreeSet::new();
-        if let Some(transitions) = sm.get("transitions").and_then(Value::as_array) {
-            for tr in transitions {
-                let tid = tr["id"].as_str().unwrap_or("");
-                if !tr_ids.insert(tid.to_string()) {
-                    out.push(defect(
-                        "other",
-                        format!("tr-dup:{tid}"),
-                        format!("遷移の id {tid} が重なる"),
-                    ));
-                }
-                let from = tr["from"].as_str().unwrap_or("");
-                let to = tr["to"].as_str().unwrap_or("");
-                let ev = tr["event"].as_str().unwrap_or("");
-                if !state_set.contains(from) {
-                    out.push(defect(
-                        "reference",
-                        format!("tr-from:{tid}"),
-                        format!("遷移 {tid} の from {from} が states に無い"),
-                    ));
-                }
-                if !state_set.contains(to) {
-                    out.push(defect(
-                        "reference",
-                        format!("tr-to:{tid}"),
-                        format!("遷移 {tid} の to {to} が states に無い"),
-                    ));
-                }
-                if !event_set.contains(ev) {
-                    out.push(defect(
-                        "reference",
-                        format!("tr-event:{tid}"),
-                        format!("遷移 {tid} の event {ev} が events に無い"),
-                    ));
-                }
-                if state_set.contains(from) && event_set.contains(ev) {
-                    allowed_pairs.insert((from.to_string(), ev.to_string()));
-                }
-                if let Some(guard) = tr.get("guard").and_then(Value::as_str)
-                    && let Err(e) = parse_forms(guard)
-                {
-                    out.push(defect(
-                        "syntax",
-                        format!("tr-guard:{tid}"),
-                        format!("遷移 {tid} の guard が S 式でない: {e}"),
-                    ));
-                }
-                if let Some(updates) = tr.get("updates").and_then(Value::as_array) {
-                    for u in updates {
-                        let uvar = u["var"].as_str().unwrap_or("");
-                        if !var_set.contains(uvar) {
-                            out.push(defect(
-                                "reference",
-                                format!("tr-update-var:{tid}:{uvar}"),
-                                format!("遷移 {tid} の更新変数 {uvar} が variables に無い"),
-                            ));
-                        }
-                        if let Some(term) = u.get("term").and_then(Value::as_str)
-                            && let Err(e) = parse_forms(term)
-                        {
-                            out.push(defect(
-                                "syntax",
-                                format!("tr-update-term:{tid}:{uvar}"),
-                                format!("遷移 {tid} の update term が S 式でない: {e}"),
-                            ));
-                        }
+        for tr in &transitions {
+            let tid = tr["id"].as_str().unwrap_or("");
+            if !tr_ids.insert(tid.to_string()) {
+                out.push(defect(
+                    "other",
+                    format!("tr-dup:{tid}"),
+                    format!("遷移の id {tid} が重なる"),
+                ));
+            }
+            let from = tr["from"].as_str().unwrap_or("");
+            let to = tr["to"].as_str().unwrap_or("");
+            let ev = tr["event"].as_str().unwrap_or("");
+            if !state_set.contains(from) {
+                out.push(defect(
+                    "reference",
+                    format!("tr-from:{tid}"),
+                    format!("遷移 {tid} の from {from} が states に無い"),
+                ));
+            }
+            if !state_set.contains(to) {
+                out.push(defect(
+                    "reference",
+                    format!("tr-to:{tid}"),
+                    format!("遷移 {tid} の to {to} が states に無い"),
+                ));
+            }
+            if !event_set.contains(ev) {
+                out.push(defect(
+                    "reference",
+                    format!("tr-event:{tid}"),
+                    format!("遷移 {tid} の event {ev} が events に無い"),
+                ));
+            }
+            if let Some(guard) = tr.get("guard").and_then(Value::as_str)
+                && let Err(e) = parse_forms(guard)
+            {
+                out.push(defect(
+                    "syntax",
+                    format!("tr-guard:{tid}"),
+                    format!("遷移 {tid} の guard が S 式でない: {e}"),
+                ));
+            }
+            if let Some(updates) = tr.get("updates").and_then(Value::as_array) {
+                for u in updates {
+                    let uvar = u["var"].as_str().unwrap_or("");
+                    if !var_set.contains(uvar) {
+                        out.push(defect(
+                            "reference",
+                            format!("tr-update-var:{tid}:{uvar}"),
+                            format!("遷移 {tid} の更新変数 {uvar} が variables に無い"),
+                        ));
+                    }
+                    if let Some(term) = u.get("term").and_then(Value::as_str)
+                        && let Err(e) = parse_forms(term)
+                    {
+                        out.push(defect(
+                            "syntax",
+                            format!("tr-update-term:{tid}:{uvar}"),
+                            format!("遷移 {tid} の update term が S 式でない: {e}"),
+                        ));
                     }
                 }
             }
         }
 
-        let mut forbidden_pairs: BTreeMap<(String, String), String> = BTreeMap::new();
-        if let Some(forbs) = sm.get("forbidden").and_then(Value::as_array) {
-            for f in forbs {
-                let s = f["state"].as_str().unwrap_or("");
-                let e = f["event"].as_str().unwrap_or("");
-                let basis = f["basis"].as_str().unwrap_or("").to_string();
-                forbidden_pairs.insert((s.to_string(), e.to_string()), basis);
-            }
-        }
+        let forbidden = sm
+            .get("forbidden")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let uncovered = sm
+            .get("uncovered")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
 
-        for s in &states {
-            for e in &events {
-                let key = (s.clone(), e.clone());
-                let (status, basis) = if allowed_pairs.contains(&key) {
-                    ("許される", "遷移が定義されている".to_string())
-                } else if let Some(b) = forbidden_pairs.get(&key) {
-                    ("禁止された", b.clone())
-                } else {
-                    (
-                        "対応できていない",
-                        "許される遷移も明示的な禁止も無い".to_string(),
-                    )
+        // 正本 matrixGen（checks/model.mjs:182-196）と同一の cells 生成
+        let mut cells = Vec::new();
+        for state in dedup_preserve_order(&states) {
+            for event in dedup_preserve_order(&events) {
+                let trs: Vec<&Value> = transitions
+                    .iter()
+                    .filter(|t| {
+                        t["from"].as_str() == Some(state.as_str())
+                            && t["event"].as_str() == Some(event.as_str())
+                    })
+                    .collect();
+                if !trs.is_empty() {
+                    let grounds = format!(
+                        "遷移 {}",
+                        trs.iter()
+                            .map(|t| format!(
+                                "{}（条件 {}）",
+                                t["id"].as_str().unwrap_or(""),
+                                t["guard"].as_str().unwrap_or("")
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("・")
+                    );
+                    let tids: Vec<&str> = trs.iter().filter_map(|t| t["id"].as_str()).collect();
+                    cells.push(json!({
+                        "state": state,
+                        "event": event,
+                        "class": "許される",
+                        "grounds": grounds,
+                        "transition_ids": tids,
+                    }));
+                    continue;
+                }
+                let fb: Vec<&Value> = forbidden
+                    .iter()
+                    .filter(|f| {
+                        f["from"].as_str() == Some(state.as_str())
+                            && f["event"].as_str() == Some(event.as_str())
+                    })
+                    .collect();
+                if !fb.is_empty() {
+                    let raw_srcs: Vec<String> = fb
+                        .iter()
+                        .filter_map(|f| f.get("source_ids").and_then(Value::as_array))
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect();
+                    let srcs = dedup_preserve_order(&raw_srcs);
+                    cells.push(json!({
+                        "state": state,
+                        "event": event,
+                        "class": "禁止された",
+                        "grounds": format!("禁止の出所 {}", srcs.join("・")),
+                        "transition_ids": [],
+                    }));
+                    continue;
+                }
+                let un = uncovered.iter().find(|u| {
+                    u["from"].as_str() == Some(state.as_str())
+                        && u["event"].as_str() == Some(event.as_str())
+                });
+                let grounds = match un.and_then(|u| u.get("missing_info").and_then(Value::as_str)) {
+                    Some(info) => format!("不足する情報: {info}"),
+                    None => "不足する情報: 許される遷移も禁止の出所も定められていない".to_string(),
                 };
-                combinations_cells.push(json!({
-                    "state": s,
-                    "event": e,
-                    "status": status,
-                    "basis": basis,
+                cells.push(json!({
+                    "state": state,
+                    "event": event,
+                    "class": "対応できていない",
+                    "grounds": grounds,
+                    "transition_ids": [],
                 }));
             }
         }
-    }
+        json!({ "applicable": true, "cells": cells })
+    } else {
+        let reason = model
+            .get("no_state_machine_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("状態遷移を持たない");
+        json!({ "applicable": false, "reason": reason })
+    };
 
     if let Some(props) = model.get("properties").and_then(Value::as_array) {
         let mut prop_ids = BTreeSet::new();
@@ -187,58 +260,44 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                     format!("モデルの性質 id {pid} が重なる"),
                 ));
             }
-            if let Some(qref) = p.get("query_ref").and_then(Value::as_str) {
-                match parsed.smt_files.get(qref) {
-                    None => {
-                        out.push(defect(
-                            "reference",
-                            format!("prop-query-missing:{pid}"),
-                            format!("性質 {pid} の query {qref} が無い"),
-                        ));
-                        smt_bad.insert(qref.to_string(), vec!["ファイルが無い".to_string()]);
-                    }
-                    Some(text) => {
-                        let viols = smt_violations(text);
-                        if !viols.is_empty() {
-                            smt_bad.insert(qref.to_string(), viols.clone());
-                            for v in viols {
-                                out.push(defect(
-                                    "syntax",
-                                    format!("smt:{qref}"),
-                                    format!("{qref}: {v}"),
-                                ));
-                            }
-                        } else if let Some(clauses) = p.get("clauses").and_then(Value::as_array)
-                            && let Ok(assert_names) = top_assert_names(text)
-                        {
-                            if assert_names.iter().any(Option::is_none) {
-                                out.push(defect(
-                                    "syntax",
-                                    format!("prop-unnamed-assert:{pid}"),
-                                    format!("{qref} に :named の無いトップレベル assert がある"),
-                                ));
-                            }
-                            let mut got: Vec<String> = assert_names.into_iter().flatten().collect();
-                            got.sort();
-                            let mut want: Vec<String> = clauses
-                                .iter()
-                                .filter_map(|c| c.get("name").and_then(Value::as_str))
-                                .map(String::from)
-                                .collect();
-                            want.sort();
-                            if got != want {
-                                out.push(defect(
-                                    "reference",
-                                    format!("prop-clause-names:{pid}"),
-                                    format!(
-                                        "性質 {pid} の assert 名（{}）が clauses（{}）と一致しない",
-                                        got.join(", "),
-                                        want.join(", ")
-                                    ),
-                                ));
-                            }
-                        }
-                    }
+            if let Some(qref) = p.get("query_ref").and_then(Value::as_str)
+                && let Some(text) = check_smt_query(
+                    qref,
+                    format!("query-missing:{qref}"),
+                    format!("性質 {pid} の query {qref} が無い"),
+                    None,
+                    &parsed.smt_files,
+                    &mut smt_bad,
+                    &mut out,
+                )
+                && let Some(clauses) = p.get("clauses").and_then(Value::as_array)
+                && let Ok(assert_names) = top_assert_names(text)
+            {
+                if assert_names.iter().any(Option::is_none) {
+                    out.push(defect(
+                        "syntax",
+                        format!("prop-unnamed-assert:{pid}"),
+                        format!("{qref} に (assert (! <項> :named <name>)) の形でないトップレベル assert がある"),
+                    ));
+                }
+                let mut got: Vec<String> = assert_names.into_iter().flatten().collect();
+                got.sort();
+                let mut want: Vec<String> = clauses
+                    .iter()
+                    .filter_map(|c| c.get("name").and_then(Value::as_str))
+                    .map(String::from)
+                    .collect();
+                want.sort();
+                if got != want {
+                    out.push(defect(
+                        "reference",
+                        format!("prop-clause-names:{pid}"),
+                        format!(
+                            "性質 {pid} の assert 名（{}）が clauses（{}）と一致しない",
+                            got.join(", "),
+                            want.join(", ")
+                        ),
+                    ));
                 }
             }
         }
@@ -247,7 +306,7 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
     Ok(json!({
         "ok": out.is_empty(),
         "defects": out,
-        "combinations": { "cells": combinations_cells },
+        "combinations": combinations,
         "smt_bad": smt_bad,
     }))
 }

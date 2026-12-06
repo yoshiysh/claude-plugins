@@ -1,5 +1,6 @@
 //! 洗い出しの照合（`scripts/lib/checks/coverage.mjs` の Rust 移植、`check-inventory` サブコマンド）。
 
+use crate::checks_common::defect as make_defect;
 use crate::error::InputError;
 use crate::request::parse_span;
 use crate::storage::sha256_bytes;
@@ -38,8 +39,8 @@ struct CheckInventoryInput {
     scope: Option<BTreeMap<String, Option<Vec<String>>>>,
 }
 
-fn defect(kind: &str, code: String, text: String) -> Value {
-    json!({ "kind": kind, "code": code, "text": text })
+fn defect(kind: &str, key: String, text: String) -> Value {
+    make_defect(kind, key, text, None, None)
 }
 
 fn lines_of(text: &str) -> Vec<&str> {
