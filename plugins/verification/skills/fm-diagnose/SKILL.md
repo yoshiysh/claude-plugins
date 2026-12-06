@@ -1,0 +1,60 @@
+---
+name: fm-diagnose
+description: >
+  formal-method の原因分類段（状態空間 7: causes）を担う内部スキル。確定済みの契約ファイルと対象ファイルから、
+  反例・未対応組合せ・問いの各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
+  formal-method-core validate-contract で検証して out/causes.json を確定する。作成側の作業記録は読まず、修正提案や対象・成果物の修正は行わない。
+  対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, and questions into out/causes.json）.
+disable-model-invocation: true
+---
+
+# fm-diagnose（原因分類）
+
+反例（`counterexample`）・未対応組合せ（`combination`）・問い（`question`）の各主題について、確定済みの契約ファイルと対象ファイルの一次資料を根拠に原因を 5 区分へ分類し、`out/causes.json`（`$defs/ContractCauses`）を確定する。
+
+共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
+
+## 入力と出力（資料分離 INV-V5）
+
+| 区分 | パス（`stateDir` 相対） | 説明 |
+|---|---|---|
+| 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・組合せ・問いを含む） |
+| 入力（許可） | 対象ファイル（依頼の範囲の `spans` のみ） | 出所を確認するための一次資料 |
+| 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
+
+**受け取らない・読まないもの（資料分離）**: 作成側の作業記録（`worklog.json` 等）・返り値・会話履歴・`attempts/`・`calls/`・`decisions.tsv`。
+
+## 使う Rust サブコマンド（`formal-method-core`）
+
+1. `validate-contract`: 組み立てた `out/causes.json` が `$defs/ContractCauses` に適合することを検証する。
+
+## 5 つの原因区分
+
+主題の種類（`counterexample` / `combination` / `question`）と原因は別の軸として扱う。
+
+| 原因 | 選ぶ根拠 |
+|---|---|
+| `要求の不足` | 対象の要求に判定へ必要な決まりが無いことを出所の文で示せる |
+| `形式モデルの欠陥` | モデルまたは `inventory` が出所の要求を正しく表していない・遷移を落としたことを出所とモデル箇所で示せる |
+| `分類処理の欠陥` | 組合せや反例を分ける処理の誤りを示せる |
+| `対象が性質を満たさない` | モデルが出所を正しく表しており、反例が対象の要求どおりの振る舞いで性質に反することを示せる |
+| `原因未確認` | 根拠が足りない、または複数原因を同等に支える根拠しか無く決められない |
+
+## 束詰めと上限半減
+
+- 主題は `UNIT_MAX_BYTES` 以下に収まる束に分けて処理し、1 主題の分類が確定するたびに結果へ反映する。
+- 期限までに 1 件も確定できずに閉じた場合は、次の束の上限を半減して再分割する。
+
+## 手順
+
+1. 許可された確定済み契約ファイルと対象ファイルの依頼範囲を読む。
+2. 各主題について、退けた原因とその理由・選んだ原因・根拠（出所とモデルの箇所）を整理する。
+3. `cause` が `要求の不足` の主題に限り、不足する判断・影響する性質または遷移・2 つ以上の選択肢を持つ問いを `questions` に記録する（他の原因では問いを増やさない）。
+4. 根拠が足りない場合は決め打ちせず `原因未確認` とし、不足する根拠を明記する。
+5. `meta.input_digests` に参照した契約ファイルの指紋を載せ、`formal-method-core validate-contract` で `$defs/ContractCauses` への適合を確認してから `out/causes.json` を確定する。
+
+## 禁止
+
+- 修正案の提示・対象ファイルや前段契約ファイルの修正を行わない。
+- モデルや分類処理の欠陥を `要求の不足` へ付け替えない。
+- 作成側の作業記録や会話を読まない。検証ツールを実行しない。

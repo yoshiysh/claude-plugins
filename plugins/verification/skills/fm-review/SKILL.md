@@ -1,0 +1,62 @@
+---
+name: fm-review
+description: >
+  formal-method の確認段（状態空間 6: reviews）を担う内部スキル。作成側と分離した別モデルで、
+  観点（extraction / fidelity / composition / nonformal など差し替え・追加可能な観点）ごとに独立確認を行い、
+  formal-method-core（omission-candidates / review-tally / validate-contract）を使って out/reviews/*.json を確定する。
+  作成側の作業記録や会話履歴は受け取らない。
+  対象外: 抽出・モデル化・分割・計画・ソルバ実行・成果物の修正（Use internally when running aspect-based independent review into out/reviews/*.json）.
+disable-model-invocation: true
+---
+
+# fm-review（観点別の独立確認）
+
+作成側とは独立した別モデル（`reviewer_model`）で、確定済みの契約ファイルと対象ファイルを観点（`aspect`）ごとに照合し、`out/reviews/<aspect>.json`（`$defs/ContractReviews`）を確定する。
+
+共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
+
+## 入力と出力（資料分離 INV-V5）
+
+| 区分 | パス（`stateDir` 相対） | 説明 |
+|---|---|---|
+| 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/mapping.json`, `out/partitions.json`, `out/plan.json`, `out/checks/*.json` | 観点ごとに必要な確定済み契約ファイルのみ |
+| 入力（許可） | 対象ファイル（指定範囲 `spans` のみ） | 出所と照合するための一次資料 |
+| 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
+
+**受け取らない・読まないもの（資料分離）**: 作成側の作業記録（`worklog.json` 等）・返り値・会話履歴・`attempts/`・`calls/`・`decisions.tsv`。`passed_inputs` には許可された契約ファイルと対象ファイルのみを記録する。
+
+## 使う Rust サブコマンド（`formal-method-core`）
+
+1. `omission-candidates`: `fidelity` 観点で、モデル・対応表・節のいずれにも現れない `inventory` 要素の漏れ候補を決定的に導く。
+2. `review-tally`: 確認項目（`items`）と指摘（`findings`）から、観点全体の `result`（`成り立つ`・`成り立たない`・`確認できず`）を決定的に集計する。
+3. `validate-contract`: 組み立てた `out/reviews/<aspect>.json` が `$defs/ContractReviews` に適合することを検証する。
+
+## 観点の一覧と拡張口
+
+各観点は互いに独立しており、観点ごとの入力契約と `out/reviews/<aspect>.json` のみで閉じる。新しい観点の追加や差し替えは他スキルや他観点へ影響しない。
+
+| `aspect` | 主な入力契約 | 確認する点 |
+|---|---|---|
+| `extraction` | `manifest`, `inventory`, 対象ファイル | 要求・目標・状態・制約の洗い出し漏れ（`omission`）・過剰追加（`addition`）・行範囲不一致・`formalizable: false` の妥当性 |
+| `fidelity` | `inventory`, `models`, `mapping`, `checks`, 対象ファイル | 出所とモデルの量化・否定・順序・例外の一致、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目 |
+| `composition` | `request`, `models`, `partitions`, `checks` | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
+| `nonformal` | `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
+
+## 束詰めと上限半減
+
+- 1 回の確認呼び出しに渡す資料は `UNIT_MAX_BYTES` 以下に収める。
+- 呼び出し期限までに 1 件も項目を確定できずに閉じた場合は、次の呼び出しの束サイズ上限を半分にして再分割する。
+
+## 手順
+
+1. 確認対象の `aspect` に応じた確定済み契約ファイルと対象ファイルの指定範囲だけを受け取り、`passed_inputs` に指紋付きで記録する。
+2. `fidelity` 観点では `formal-method-core omission-candidates` を実行し、モデルの漏れ候補を得る。
+3. 観点ごとの項目を評価し、各項目に `{ ref, result }`（`成り立つ`・`成り立たない`・`確認できず`）と根拠を記録する。根拠が不足するか範囲外文脈が要る項目は推測せず `確認できず` とする。
+4. `formal-method-core review-tally` で `items` と `findings` から観点の `result` を決定的に算出する。
+5. `meta.input_digests` と `payload`（`aspect`, `reviewer_model`, `passed_inputs`, `items`, `result`）を組み立て、`formal-method-core validate-contract` で `$defs/ContractReviews` への適合を確認してから `out/reviews/<aspect>.json` を確定する。
+
+## 禁止
+
+- 作成側と同じモデルで自己確認しない。作成側の作業記録や会話を読まない。
+- 確認対象の契約（`inventory`, `model`, `mapping`, `partitions`, `plan`）や対象ファイルを修正しない。
+- 検証ツールを実行しない。他観点の判定を混ぜない。
