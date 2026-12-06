@@ -1,6 +1,9 @@
 // 実行体 formal-method-core の呼び出しの口（#264 SP-264-002・004）。
 // 実行体の path は FORMAL_METHOD_CORE_BIN、無ければ PATH の x-core.binary。呼び出しは callCore にまとめる。
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CORE, CORE_SCHEMA } from './core-schema.mjs';
 
 export { CORE_SCHEMA };
@@ -10,8 +13,12 @@ const MAX_BUFFER = 256 * 1024 * 1024;
 
 export const coreBin = () => process.env.FORMAL_METHOD_CORE_BIN || CORE.binary;
 
-// install のコマンド（spec §1）を schema の版で埋める
-export const installCommand = () => `cargo install --locked --git ${CORE.repository} --tag ${CORE.tag_prefix}${CORE.version} ${CORE.binary}`;
+// install のコマンド（cli-contract.md「実行体」）。同じ plugin の写しにある crate を path で入れる。path は SKILL_DIR の realpath から
+// ../../crates/formal-method-core で組み、CLI と同じ tree の crate を指す（agents.mjs の WORKFLOW_SCRIPT と同じ導き方）。shell の単一引用符で包む
+export const installCommand = () => {
+  const crate = resolve(realpathSync(fileURLToPath(new URL('../../', import.meta.url))), '..', '..', 'crates', 'formal-method-core');
+  return `cargo install --locked --path '${crate.replace(/'/g, `'\\''`)}'`;
+};
 
 // 実行体の誤り。run-daemon は捕まえず、段の例外として 内部の誤り で中断する（daemon.mjs）
 export class CoreError extends Error {

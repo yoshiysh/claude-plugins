@@ -194,7 +194,10 @@ test('SP-264-090: 2 つの plugin.json の version が等しい', () => {
 const SKILL_DOC = () => read(join(SKILL, 'SKILL.md'));
 const CLI_CONTRACT = () => read(join(SKILL, 'references', 'cli-contract.md'));
 const coreSection = (doc) => (doc.match(/^## 実行体\s*$([\s\S]*?)(?=^## )/m) ?? doc.match(/^## 実行体\s*$([\s\S]*)$/m))?.[1] ?? null;
-const INSTALL_RE = /cargo install --locked --git https:\/\/github\.com\/yoshiysh\/claude-plugins\.git --tag formal-method-core-v[^\s`]+ formal-method-core/;
+// install の行は、同じ plugin の写しにある crate を path で入れる形（タグを公開しない）。path の書き方（placeholder か引用符か）は縛らず、crate を指すことだけを照らす
+const INSTALL_RE = /cargo install --locked --path '?[^`'\n]*crates\/formal-method-core'?/;
+// SKILL.md は crate の path を SKILL_DIR からの相対で書く
+const SKILL_INSTALL_RE = /cargo install --locked --path '?\[SKILL_DIR\]\/\.\.\/\.\.\/crates\/formal-method-core'?/;
 const U6_SIGNALS = () => ({
   version: pluginVersion('.claude-plugin') !== '0.1.1' || pluginVersion('.codex-plugin') !== '0.1.1',
   section: coreSection(CLI_CONTRACT()) !== null,
@@ -211,14 +214,22 @@ test('SP-264-090: U6 の後、2 つの plugin.json の version は 0.2.0', { ski
   assert.equal(pluginVersion('.codex-plugin'), '0.2.0');
 });
 
-test('SP-264-003: install のコマンドの tag は SKILL.md・cli-contract.md とも x-core.tag_prefix と x-core.version の組と一致する', () => {
-  const { tag_prefix: prefix, version } = JSON.parse(read(join(SKILL, 'references', 'core.schema.json')))['x-core'];
-  const want = `${prefix}${version}`;
+test('SP-264-003: install のコマンドは SKILL.md・cli-contract.md とも crate の path を指し、--git・--tag を含まない（SKILL.md は [SKILL_DIR]/../../crates/formal-method-core）', () => {
   for (const [name, doc] of [['SKILL.md', SKILL_DOC()], ['cli-contract.md', CLI_CONTRACT()]]) {
-    const tags = [...doc.matchAll(/--tag (formal-method-core-v[^\s`]+)/g)].map((m) => m[1]);
-    assert.ok(tags.length > 0, `${name} に install の tag が無い`);
-    for (const t of tags) assert.equal(t, want, `${name} の install の tag が x-core の版と違う`);
+    const lines = doc.split('\n').filter((l) => l.includes('cargo install'));
+    assert.ok(lines.length > 0, `${name} に install のコマンドが無い`);
+    for (const l of lines) {
+      assert.match(l, INSTALL_RE, `${name} の install の行が --path で crate を指していない: ${l}`);
+      assert.ok(!/--git\b|--tag\b|formal-method-core-v\d/.test(l), `${name} の install の行が tag を含む: ${l}`);
+    }
   }
+  assert.match(SKILL_DOC(), SKILL_INSTALL_RE, 'SKILL.md の install の行は [SKILL_DIR]/../../crates/formal-method-core を path にする');
+});
+
+test('SP-264-003: core.schema.json の x-core は repository・tag_prefix を持たない（使い手が無い）', () => {
+  const x = JSON.parse(read(join(SKILL, 'references', 'core.schema.json')))['x-core'];
+  assert.equal('repository' in x, false);
+  assert.equal('tag_prefix' in x, false);
 });
 
 test('SP-264-090: U6 の後、cli-contract.md の「実行体」の節は install のコマンドと core.schema.json へのリンクを持つ', { skip: !U6_STARTED && 'U6 の前' }, () => {

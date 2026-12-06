@@ -26,6 +26,9 @@ export const ABLATION_PER_PROPERTY_MAX = 12;
 export const WORKER_CALL_MAX_MS = 60000;
 // 1 体に詰める資料の和集合のバイト数の上限。値と根拠の正本は cli-contract.md「定数」の「UNIT_MAX_BYTES の根拠」
 export const UNIT_MAX_BYTES = 120000;
+// 1 体が直列に受け持つ task の数の上限（モデル作成役・分割と計画の体）。値と根拠の正本は cli-contract.md「定数」
+export const MODEL_CHAIN_MAX = 16;
+export const PLAN_CHAIN_MAX = 40;
 
 // 段・確認の結果・境界の前提の出どころの種類・対応表の relation の正本は core.schema.json の $defs（#264 SP-264-003）
 export const STAGES = coreEnum('Stage');

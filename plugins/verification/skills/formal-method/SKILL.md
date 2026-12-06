@@ -69,7 +69,7 @@ description: >
 
 全てのコマンドを、標準入力の 1 つの JSON で呼ぶ。出力は標準出力の 1 行の JSON である。
 
-**実行環境**: node と z3 に加えて、CLI が決定的な処理を任せる実行体 `formal-method-core` が要る。無ければ `cargo install --locked --git https://github.com/yoshiysh/claude-plugins.git --tag formal-method-core-v0.1.0 formal-method-core` で入れる（`PATH` に置くか、環境変数 `FORMAL_METHOD_CORE_BIN` で path を示す）。見つからないか版が違えば、`start` は run を始めず `起動の失敗` の `停止` を返し、`detail` に同じコマンドを載せる（[CLI 契約「実行体」](references/cli-contract.md#実行体)）。
+**実行環境**: node と z3 に加えて、CLI が決定的な処理を任せる実行体 `formal-method-core` が要る。無ければ、このスキルと同じ plugin にある crate から `cargo install --locked --path [SKILL_DIR]/../../crates/formal-method-core` で入れる（`PATH` に置くか、環境変数 `FORMAL_METHOD_CORE_BIN` で path を示す）。見つからないか版が違えば、`start` は run を始めず `起動の失敗` の `停止` を返し、`detail` に CLI が crate の絶対パスで組んだ同じコマンドを載せる（[CLI 契約「実行体」](references/cli-contract.md#実行体)）。
 
 ```bash
 node [SKILL_DIR]/scripts/formal-method-cli.mjs <command> <<'JSON'
@@ -138,8 +138,17 @@ node -e 'setTimeout(() => {}, Math.max(0, Number(process.argv[1]) - Date.now()))
    })
    ```
 
-   > **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら native を 1 回だけ使う。
-   > native 試行後の失敗は runner へ fallback しない（その呼び出しは下の 4 の「それ以外」で閉じる）。`close` の入力の決定と停止はこの caller が持ち、runner 内 gate に移さない。
+   名前は install 済みの plugin の `workflows/` にしか解決されない。名前が見つからず何も起動しなかったとき（not found）に限り、同じ call で `status.call.workflow_script`（CLI が自分の実体の位置から導いた、同じ版の script の絶対パス）を scriptPath にして native で 1 回だけ起動する。起動した後の失敗や途中の終了では、scriptPath で起動し直さない。
+
+   ```js
+   Workflow({
+     scriptPath: <status.call.workflow_script>,
+     args: <args_path の JSON をそのまま>
+   })
+   ```
+
+   > **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら native を名前で 1 回使う。名前が見つからず何も起動しなかったときに限り、同じ call で scriptPath で 1 回使う。
+   > native 試行後の失敗は runner へ fallback しない（その呼び出しは下の 4 の「それ以外」で閉じる。scriptPath で起動したときは、その起動の結果で 4 に進む）。`close` の入力の決定と停止はこの caller が持ち、runner 内 gate に移さない。
    > **Codex classification: `workspace-write supported`**（担当は `fresh-thread` と `workspace-write` を要する（`meta.requirements`、正本は `scripts/lib/roles.mjs` の `AGENT_PERMISSIONS`）。runner は host が `workspace.mode: "workspace-write"` を設定したときだけ `workspace-write` を提供し、無ければ担当を 1 体も起動せずに `unsupported_runtime` で止まる。Codex での live の実行は実測していない）。
    >
    > native Workflow が現在の tool inventory に無い Codex では、この active callsite から `workflow:dynamic-workflow-runner` を内部利用する。native を試行して失敗した call は runner で実行し直さない。ユーザーに runner の指定を要求しない。
@@ -149,7 +158,7 @@ node -e 'setTimeout(() => {}, Math.max(0, Number(process.argv[1]) - Date.now()))
 3. 同時に、`deadline_wall_ms` までの待ちの command を background で起動する（[待ち方](#cli-の呼び方と-timeout)）。
 4. 先に届いた通知で、`close` の入力を次のどちらか 1 つに決める。
    - **Workflow の完了が先に届き、その通知が返り値の JSON を収めたファイルの path を示した**: `workflow_output_path` にその path を入れる。通知のファイルは、ホストが返り値を包んだ形（`{summary, agentCount, logs, result}`）のままでよい（CLI が包みを外す）。runner の経路では、runner の CLI が `completed` で終わったときの標準出力（`{status, runDir, result}`）を収めたファイルの path を入れる。
-   - **それ以外**（待ちの command が先に終わった、Workflow が起動しなかった、途中で終わった、通知に返り値のファイルの path が無い、native の `Workflow` が無く runner も使えない（runner が無い、`unsupported_runtime` などで止まった、`completed` で終わらなかった））: `timed_out: true` を入れる。動いている Workflow は止める。
+   - **それ以外**（待ちの command が先に終わった、scriptPath でも Workflow が起動しなかった、途中で終わった、通知に返り値のファイルの path が無い、native の `Workflow` が無く runner も使えない（runner が無い、`unsupported_runtime` などで止まった、`completed` で終わらなかった））: `timed_out: true` を入れる。動いている Workflow は止める。
 5. `close` を 1 回だけ呼ぶ。後から届いたもう一方の通知では呼び直さない。同じ `call_id` の `close` を 2 回呼ぶと `duplicate` が返り、2 回目は使われない。
    - `close` は呼び出しを閉じ、起動の記録と tokens を残すだけである。担当の成果物は担当の `submit` で既に受理されているので、`timed_out: true` で閉じても、受理された成果物は失われない。
 

@@ -767,8 +767,6 @@
   "x-core": {
     "binary": "formal-method-core",
     "version": "0.1.0",
-    "repository": "https://github.com/yoshiysh/claude-plugins.git",
-    "tag_prefix": "formal-method-core-v",
     "version_timeout_ms": 5000,
     "call_timeout_ms": 60000,
     "roles": {

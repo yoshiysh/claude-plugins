@@ -3,23 +3,47 @@
 // 受付の停止（code 起動の失敗、detail に理由と install のコマンド）を action: terminal で返す。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cli, cliEnv, expectOk, makeWorkspace, removeTree, RUNS } from './test-fixtures/cli-runner.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('.', import.meta.url));
 const SCHEMA = JSON.parse(readFileSync(join(SCRIPTS, '..', 'references', 'core.schema.json'), 'utf8'));
 const X = SCHEMA['x-core'];
-const INSTALL = `cargo install --locked --git https://github.com/yoshiysh/claude-plugins.git --tag formal-method-core-v${X.version} formal-method-core`;
+// install のコマンドは、このスキルと同じ plugin の写しにある crate を path で入れる形（タグを公開しない）。
+// crate の path は SKILL_DIR の realpath から ../../crates/formal-method-core。期待値はテストの側で組み、installCommand() の値を写さない
+const SKILL_REAL = realpathSync(join(SCRIPTS, '..'));
+const CRATE = resolve(SKILL_REAL, '..', '..', 'crates', 'formal-method-core');
+const INSTALL_PATH_RE = /cargo install --locked --path '([^']+)'/;
+// 文の中の install のコマンドから crate の path を取り出し、正規化した絶対パスで返す（無ければ null）
+const installPathIn = (text) => { const m = String(text).match(INSTALL_PATH_RE); return m ? resolve(m[1]) : null; };
+const crateVersion = () => readFileSync(join(CRATE, 'Cargo.toml'), 'utf8').split(/^\[/m).find((s) => s.startsWith('package]'))?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 
-test('SP-264-002: x-core の版・tag の接頭辞・repository・時間の上限は install のコマンドの値と合う', () => {
+test('SP-264-002: x-core は実行体の名前・版・時間の上限を持ち、タグの組み立てに使っていた repository・tag_prefix を持たない', () => {
   assert.equal(X.binary, 'formal-method-core');
-  assert.equal(X.tag_prefix, 'formal-method-core-v');
-  assert.equal(X.repository, 'https://github.com/yoshiysh/claude-plugins.git');
   assert.equal(X.version_timeout_ms, 5000);
   assert.equal(X.call_timeout_ms, 60000);
   assert.match(X.version, /^\d+\.\d+\.\d+$/);
+  assert.equal('repository' in X, false, 'x-core.repository は使い手が無いので持たない');
+  assert.equal('tag_prefix' in X, false, 'x-core.tag_prefix は使い手が無いので持たない');
+});
+
+test('SP-264-002: SKILL_DIR の realpath から ../../crates/formal-method-core に crate があり、その package.version は x-core.version と等しい', () => {
+  assert.ok(existsSync(join(CRATE, 'Cargo.toml')), `${CRATE}/Cargo.toml が無い`);
+  assert.ok(existsSync(join(CRATE, 'Cargo.lock')), `${CRATE}/Cargo.lock が無い（--locked が効かない）`);
+  assert.equal(crateVersion(), X.version);
+});
+
+test('SP-264-002: installCommand() は cargo install --locked --path \'<crate の絶対パス>\' で、--git・--tag を含まない', async () => {
+  const { installCommand } = await import('./lib/core.mjs');
+  const cmd = installCommand();
+  assert.match(cmd, /^cargo install --locked --path '[^']+'$/, cmd);
+  const p = cmd.match(INSTALL_PATH_RE)[1];
+  assert.ok(isAbsolute(p), `path は絶対パス: ${p}`);
+  assert.equal(resolve(p), CRATE, 'path は SKILL_DIR の realpath から ../../crates/formal-method-core');
+  assert.ok(existsSync(join(p, 'Cargo.toml')), `path に Cargo.toml が無い: ${p}`);
+  assert.ok(!/--git\b|--tag\b/.test(cmd), `--git・--tag を含まない: ${cmd}`);
 });
 
 test('SP-264-004: 実行体の呼び出しは scripts/lib/core.mjs の callCore にまとめる', () => {
@@ -55,7 +79,9 @@ function assertVersionStop(status, ws) {
   const r = status.result;
   assert.equal(r.status, '停止');
   assert.equal(r.stop_report.reasons[0].code, '起動の失敗', JSON.stringify(r.stop_report.reasons));
-  assert.ok(r.stop_report.reasons[0].detail.includes(INSTALL), `detail に install のコマンド: ${r.stop_report.reasons[0].detail}`);
+  const detail = r.stop_report.reasons[0].detail;
+  assert.equal(installPathIn(detail), CRATE, `detail に crate の絶対パスを path にした install のコマンド: ${detail}`);
+  assert.ok(!/--git\b|--tag\b/.test(detail), `detail の install のコマンドは --git・--tag を含まない: ${detail}`);
   assert.deepEqual(runDirs(ws), [], '.formal-method/runs/ に run の領域ができない');
 }
 

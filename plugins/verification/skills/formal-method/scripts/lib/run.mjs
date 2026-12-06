@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { sha256Bytes } from './canonical.mjs';
-import { ABLATION_PER_PROPERTY_MAX, LEDGER_SCHEMA, MODEL_CHECK_KINDS, UNIT_MAX_BYTES, InventoryDraft, MappingDraft, MutationsDraft, PartitionsDraft, PlanDraft, parseSpan, validate } from './schemas.mjs';
+import { ABLATION_PER_PROPERTY_MAX, LEDGER_SCHEMA, MODEL_CHAIN_MAX, MODEL_CHECK_KINDS, PLAN_CHAIN_MAX, UNIT_MAX_BYTES, InventoryDraft, MappingDraft, MutationsDraft, PartitionsDraft, PlanDraft, parseSpan, validate } from './schemas.mjs';
 import { scanSecrets, describeHits } from './secrets.mjs';
 import { writeEvidence } from './storage.mjs';
 import { guardedWrite, removeClosedCall, salvageMarked, SalvagedError } from './store.mjs';
@@ -13,7 +13,7 @@ import { startRunClock, NODE_TIMER_CLOCK } from './clock.mjs';
 import { checkRequestShape, checkPointers, normalizeRequest } from './request.mjs';
 import { fetchTarget, writeManifest, changedFiles, lineCount } from './intake.mjs';
 import { mergeSpans, parseTargetRef, refPathOf, targetRef } from './target-refs.mjs';
-import { packByUnion, runWorkers } from './call.mjs';
+import { chainBundles, packByUnion, runWorkers } from './call.mjs';
 import { refFiles } from './agents.mjs';
 import { ledgerEntry, newStageLog, cliWorklog, DOC_RULES_PATH, docRulesRefOf } from './worklog.mjs';
 import { coverageCheck, definedIdsOf, externalReferences, mentions } from './checks/coverage.mjs';
@@ -439,11 +439,12 @@ export class Run {
   // observe は、その提出の照合の前に呼ぶ（unit をまたぐ照合が、他の unit の最新の提出と比べるため）。onAccept は submit で受理した時点で呼ぶ
   // pack が真なら、unit の並びのまま packByUnion で 1 体に詰める（資料の和集合が UNIT_MAX_BYTES まで。抽出役）。1 体の task は unit ごとに 1 つのままで、
   // 前の task が閉じてから submit の next で次の task を返す（after。architecture.md「担当の起動」）。偽なら 1 体に 1 unit
-  // single が真なら、全ての unit を資料の量に依らず 1 体に並べる（UNIT_MAX_BYTES の詰め分けを当てない。モデル化の段。#264 SP-264-012・DD-13）
-  async authorRounds(units, { pack = false, single = false } = {}) {
+  // chain があれば、unit の並びを chainBundles で chain 件以下の連続した束に分け、束ごとに 1 体に並べる（資料の量に依らない。
+  // UNIT_MAX_BYTES の詰め分けを当てない。モデル化の段。#264 SP-264-012・DD-13、cli-contract.md の MODEL_CHAIN_MAX）
+  async authorRounds(units, { pack = false, chain = null } = {}) {
     const specs = units.map((u) => u.spec());
     const all = specs.map((_, i) => i);
-    const packs = single ? [all] : pack ? packByUnion(all, (i) => this.specFiles(specs[i])) : all.map((i) => [i]);
+    const packs = chain ? chainBundles(all.length, chain) : pack ? packByUnion(all, (i) => this.specFiles(specs[i])) : all.map((i) => [i]);
     const out = await runWorkers(this, packs.map((ids) => ({
       items: ids.map((i, k) => ({ spec: specs[i], check: units[i].check, observe: units[i].observe, onAccept: units[i].onAccept, ...(k ? { after: k - 1 } : {}) })),
     })));
@@ -586,7 +587,7 @@ export class Run {
 
   // ---- モデル化 ----
   // モデルの数と分け方は実行体の partition-models が inventory の source_ids から決め（SP-264-010・011。この変更では previous: []）、
-  // モデルごとに model-author の task を 1 つ出して 1 体に順に claim させる（SP-264-012）。対応表の location の行は mapping-rows の骨組み
+  // モデルごとに model-author の task を 1 つ出し、MODEL_CHAIN_MAX 件以下の束ごとに 1 体に順に claim させる（SP-264-012）。対応表の location の行は mapping-rows の骨組み
   // （views/mapping-rows-<model_id>.json。DD-16）で渡し、担当の下書き（MappingDraft）と結んで assembled/<task_id>/mapping.json に組み立てる（SP-264-025）
   async modelling() {
     // 欠陥が残ったまま受理された inventory（抽出の欠陥が残った場合）を実行体へ渡すと、実行体が exit 2 で終わり run 全体が止まる。
@@ -634,8 +635,8 @@ export class Run {
       const view = this.writeRecordFile(viewRef, JSON.stringify(skeleton, null, 2), { kind: 'material_view' }) ? [{ name: `mapping-rows-${modelId}`, ref: viewRef }] : [];
       return this.modelUnit({ modelId, propertyIds, skeleton, inputs: [...inputs, ...view], refs });
     });
-    this.log().actions.push(`実行体 formal-method-core の partition-models で性質を出所の連結成分ごとのモデル ${parts.length} 件に分け、モデルごとのモデル作成役の task を 1 体に順に出し、対応表の骨組み（mapping-rows）と下書きから組み立てた対応表とモデルの形、query の構文を照らした。`);
-    await this.authorRounds(units, { single: true });
+    this.log().actions.push(`実行体 formal-method-core の partition-models で性質を出所の連結成分ごとのモデル ${parts.length} 件に分け、モデルごとのモデル作成役の task を、モデルの順の連続した ${MODEL_CHAIN_MAX} 件以下の束ごとに 1 体に順に出し、対応表の骨組み（mapping-rows）と下書きから組み立てた対応表とモデルの形、query の構文を照らした。`);
+    await this.authorRounds(units, { chain: MODEL_CHAIN_MAX });
     // task の接頭辞と task の中の照合から一意になるはずの id を、全てのモデルをつないで照らす。重なれば CLI の欠陥（SP-264-012）
     const modelIds = new Set();
     const mpIds = new Set();
@@ -731,13 +732,13 @@ export class Run {
       return [...refs].map(([ref, name]) => ({ name, ref }));
     };
     const modelInputs = this.models.flatMap((m) => [{ name: `model-${m.id}`, ref: m.ref }, { name: `mapping-${m.id}`, ref: m.mapping.ref }, ...queryInputs(m)]);
-    // 分割（候補が 2 つ以上のとき）とモデルごとの計画は、1 体の worker が順に担う。計画の担当は前の担当が閉じてから claim に出る（依存つきの担当の鎖）。
+    // 分割（候補が 2 つ以上のとき）とモデルごとの計画は、束ごとに 1 体の worker が順に担う（分割は最初の束の体）。計画の担当は前の担当が閉じてから claim に出る（依存つきの担当の鎖）。
     // 分割の結果は閉じた時点で受け取り（settle）、計画の担当の資料と照合に使う（SP-264-012）
-    const items = [];
+    let partitionItem = null;
     if (this.candidates.length >= 2 && this.models.length) {
       const unit = this.partitionUnit(modelInputs);
-      this.log().actions.push('分割の候補が 2 つ以上あるので、分割と計画を順に担う 1 体の worker に分割の担当を出し、実行体 formal-method-core の partition-assemble で下書きから組み立てた分割を照らした。');
-      items.push({ spec: unit.spec(), check: unit.check, settle: (r) => this.settleAuthor(unit, r), revoke: unit.revoke });
+      this.log().actions.push('分割の候補が 2 つ以上あるので、最初の計画の束を担う worker に先に分割の担当を出し、実行体 formal-method-core の partition-assemble で下書きから組み立てた分割を照らした。');
+      partitionItem = { spec: unit.spec(), check: unit.check, settle: (r) => this.settleAuthor(unit, r), revoke: unit.revoke };
     }
     // 計画はモデルごとに 1 つの task（DD-15）。そのモデルの性質に形式化できる必要な性質が無いモデルには出さない
     const modelProps = this.models.flatMap((m) => m.data.properties);
@@ -747,17 +748,27 @@ export class Run {
       return { m, formal: formal.filter((p) => inv.has(p.id)) };
     }).filter((x) => x.formal.length > 0);
     this.planParts = new Map();
+    // 計画の task が PLAN_CHAIN_MAX を超えるときは、モデルの順の連続した束に分け、束ごとに呼び出しを順に 1 つずつ開く（各 1 体。分割の担当は 1 つ目の先頭）。
+    // 体をまたぐ並列にしないのは、計画の照合（mutation-dup）が前のモデルの受理を planParts に持つ鎖を前提にするため（cli-contract.md の PLAN_CHAIN_MAX）
+    const bundles = chainBundles(planned.length, PLAN_CHAIN_MAX);
     if (planned.length === 0) this.notCreatedFor('plan-author', '計画する形式化できる性質が無いので計画作成役を出さなかった');
     else {
-      this.log().actions.push(`${items.length ? '分割の担当が閉じた後、同じ worker に' : '1 体の worker に'}モデルごとの計画の担当 ${planned.length} 件を順に出し、実行体 formal-method-core の plan-skeleton の骨組みと下書きから組み立てた計画を、そのモデルに限った文脈で照らした。`);
-      for (const { m, formal: formalOfModel } of planned) {
-        const unit = this.planUnit(m, formalOfModel, queryInputs);
+      const split = bundles.length > 1 ? `、モデルの順の連続した ${PLAN_CHAIN_MAX} 件以下の束 ${bundles.length} つに分けて、束ごとに呼び出しを順に開いて 1 体ずつに` : '';
+      this.log().actions.push(`${partitionItem ? '分割の担当が閉じた後、' : ''}モデルごとの計画の担当 ${planned.length} 件を${split}順に出し、実行体 formal-method-core の plan-skeleton の骨組みと下書きから組み立てた計画を、そのモデルに限った文脈で照らした。`);
+    }
+    if (bundles.length === 0 && partitionItem) await runWorkers(this, [{ items: [partitionItem] }]);
+    // 束の items は前の呼び出しが閉じた後に組み立てる（束の先頭の spec はその場で評価するので、前の束の分割と受理を見るため）。
+    // 中断の理由があれば runCall が呼び出しを開かず、出さなかった担当は settle で unit の onFail に届く
+    for (const [k, ids] of bundles.entries()) {
+      const items = k === 0 && partitionItem ? [partitionItem] : [];
+      for (const i of ids) {
+        const unit = this.planUnit(planned[i].m, planned[i].formal, queryInputs);
         // 中断の理由があれば、後の計画の担当を出さない（spec が null）。spec は前の担当が閉じた後に評価する（分割の結果を見るため）
         const first = items.length === 0;
         items.push({ role: 'plan-author', stage: '計画', spec: first ? unit.spec() : () => (this.halted() ? null : unit.spec()), check: unit.check, ...(first ? {} : { after: items.length - 1 }), settle: (r) => this.settleAuthor(unit, r), revoke: unit.revoke });
       }
+      await runWorkers(this, [{ items }]);
     }
-    if (items.length) await runWorkers(this, [{ items }]);
     this.log().results.push(this.plan ? `計画を採った（モデル ${this.planParts.size} 件の計画をつないだ。検査 ${this.plan.data.checks.length} 件、欠陥の残った要素 ${this.planDefects.size} 件）。` : '計画が無い。');
   }
 
