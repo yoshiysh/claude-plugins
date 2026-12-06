@@ -878,7 +878,8 @@
             "elements": { "type": "array", "items": {} },
             "properties": { "type": "array", "items": {} },
             "external_dependencies": { "type": "array", "items": {} },
-            "scanned": { "type": "array", "items": {} }
+            "scanned": { "type": "array", "items": {} },
+            "questions": { "type": "array", "items": {} }
           },
           "additionalProperties": false
         }
@@ -902,6 +903,9 @@
             "transitions": { "type": "array", "items": {} },
             "queries": { "type": "array", "items": {} },
             "properties": { "type": "array", "items": {} },
+            "state_machine": { "type": ["object", "null"] },
+            "combinations": { "type": ["object", "null"] },
+            "questions": { "type": "array", "items": {} },
             "assumptions": { "type": "array", "items": {} },
             "out_of_scope": { "type": "array", "items": {} }
           },
@@ -1009,6 +1013,8 @@
             "reviewer_model": { "type": "string", "minLength": 1 },
             "passed_inputs": { "type": "array", "items": { "$ref": "#/$defs/InputDigest" } },
             "items": { "type": "array", "items": { "$ref": "#/$defs/ReviewItem" } },
+            "findings": { "type": "array", "items": {} },
+            "judgments": { "type": "array", "items": {} },
             "result": { "$ref": "#/$defs/ConfirmationResult" }
           },
           "additionalProperties": false

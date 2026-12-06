@@ -1,5 +1,5 @@
 // verification plugin の内部スキル（fm-*）の不変条件（INV-V1・INV-V3・INV-V5）静的検査と、
-// 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan）の契約パイプライン・計画単体検証・単独実行テスト（FM-5 #296 / FM-6 #297）。
+// 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan・fm-review・fm-diagnose）の契約パイプライン・計画単体検証・資料分離テスト（FM-5〜FM-7）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +11,52 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const VERIFICATION_ROOT = path.join(ROOT, 'plugins', 'verification');
 const SKILLS_DIR = path.join(VERIFICATION_ROOT, 'skills');
-const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan'];
+const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan', 'fm-review', 'fm-diagnose'];
+
+// INV-V5（資料分離）: fm-review・fm-diagnose へ渡してはならない作成側の作業記録・会話・呼び出し記録のパス規則
+const FORBIDDEN_REVIEW_MATERIAL_RX = /(?:^|\/)(?:worklog[^/]*\.json|attempts|calls|transcript[^/]*|decisions\.tsv)(?:\/|$)/i;
+
+/**
+ * SKILL.md の「入力と出力（資料分離 INV-V5）」節から、
+ * 1) `入力（許可）` 行に書かれたバッククォート囲みのパス一覧
+ * 2) `受け取らない・読まないもの` 行に書かれたバッククォート囲みの禁止パス一覧
+ * を抽出する。
+ */
+function extractSkillMaterialSpec(skillMdText) {
+  const allowedPaths = [];
+  const forbiddenPaths = [];
+  for (const line of skillMdText.split('\n')) {
+    if (/^\|\s*入力（許可）\s*\|/.test(line)) {
+      const cells = line.split('|').map((c) => c.trim());
+      const pathCell = cells[2] ?? '';
+      for (const m of pathCell.matchAll(/`([^`]+)`/g)) {
+        allowedPaths.push(m[1]);
+      }
+    }
+    if (line.includes('受け取らない・読まないもの')) {
+      const firstSentence = line.split('。')[0] ?? line;
+      for (const m of firstSentence.matchAll(/`([^`]+)`/g)) {
+        forbiddenPaths.push(m[1]);
+      }
+    }
+  }
+  return { allowedPaths, forbiddenPaths };
+}
+
+/**
+ * INV-V5（資料分離）: fm-review / fm-diagnose の入力資料（passed_inputs / input_digests / SKILL.md 入力表）に
+ * 作成側の作業記録や会話履歴が含まれていないかを検査する。
+ */
+function checkMaterialIsolation(inputs) {
+  const violations = [];
+  for (const item of inputs) {
+    const p = typeof item === 'string' ? item : String(item?.path ?? '');
+    if (FORBIDDEN_REVIEW_MATERIAL_RX.test(p)) {
+      violations.push({ inv: 'INV-V5', path: p, reason: `作成側の作業記録・会話領域が確認/分類の資料に含まれている: ${p}` });
+    }
+  }
+  return violations;
+}
 // FM-8 で旧 Node 実装（lib/core.mjs）を撤去する予定のため、規約（cli-contract.md）と同じ優先順で直接解決する。
 const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
   || path.join(VERIFICATION_ROOT, 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
@@ -184,7 +229,7 @@ const sha256 = (s) => `sha256:${createHash('sha256').update(s).digest('hex')}`;
 
 // ---------------- 1. 実スキルへの INV-V1 / INV-V3 / INV-V5 検査 ----------------
 
-test('FM-5/FM-6: 内部スキル群（fm-extract・fm-model・fm-decompose・fm-plan）は INV-V1・INV-V3・INV-V5 を満たし、共通義務を正しく参照する', () => {
+test('FM-5〜FM-7: 全 6 内部スキル（fm-extract・fm-model・fm-decompose・fm-plan・fm-review・fm-diagnose）は INV-V1・INV-V3・INV-V5 を満たし、共通義務を正しく参照する', () => {
   const commonObligations = path.join(VERIFICATION_ROOT, 'references', 'common-obligations.md');
   assert.ok(existsSync(commonObligations), 'plugins/verification/references/common-obligations.md が存在する');
 
@@ -688,4 +733,142 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
   for (const row of run3.executed) {
     assert.equal(row.verdict, '成功');
   }
+});
+
+// ---------------- 5. FM-7: fm-review・fm-diagnose の下流契約と INV-V5 資料分離テスト ----------------
+
+test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取らず（INV-V5 資料分離）、観点拡張可能な ContractReviews と ContractCauses を完結できる', (t) => {
+  if (!existsSync(CORE_BIN)) {
+    t.skip(`formal-method-core binary not found at ${CORE_BIN}`);
+    return;
+  }
+
+  // 1. 実スキル（fm-review / fm-diagnose）の SKILL.md 入力表から許可パスと禁止パスを導出して INV-V5 資料分離を照合する
+  for (const skill of ['fm-review', 'fm-diagnose']) {
+    const md = readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
+    const { allowedPaths, forbiddenPaths } = extractSkillMaterialSpec(md);
+    assert.ok(allowedPaths.length >= 4, `${skill} の入力（許可）表に契約パスが列挙されていること`);
+    assert.deepEqual(
+      checkMaterialIsolation(allowedPaths),
+      [],
+      `${skill} の入力（許可）表に作成側資料が混入している`,
+    );
+    assert.ok(forbiddenPaths.length >= 4, `${skill} に禁止資料一覧が明記されていること`);
+    // SKILL.md に明記された禁止パスが全て checkMaterialIsolation で検出されること（正本と検査器の同期検証）
+    const detected = checkMaterialIsolation(forbiddenPaths);
+    assert.equal(
+      detected.length,
+      forbiddenPaths.length,
+      `${skill} の禁止資料一覧が検査器で漏れなく検出されること: forbidden=${JSON.stringify(forbiddenPaths)}, detected=${JSON.stringify(detected)}`,
+    );
+  }
+
+  // 2. INV-V5 資料分離の負例テスト（worklog 単体分岐を含む全パターンを個別検証）
+  const leaked = checkMaterialIsolation([
+    { contract: 'model', path: 'out/models/m1.json', digest: sha256('m1') },
+    { path: 'worklog.json' },
+    { path: 'attempts/task-1/result.json' },
+    { path: 'calls/call-1.json' },
+    { path: 'decisions.tsv' },
+    { path: 'logs/transcript.jsonl' },
+  ]);
+  assert.equal(leaked.length, 5, `作成側資料 5 件を検出すべき: ${JSON.stringify(leaked)}`);
+
+  // 2. fm-review: omission-candidates → review-tally → validate-contract(reviews)
+  const omissions = callCore('omission-candidates', {
+    elements: [
+      { id: 'e1', source: { target_id: 't1', file: 'spec.md', span: 'L1-L1' } },
+      { id: 'e2', source: { target_id: 't1', file: 'spec.md', span: 'L2-L2' } },
+    ],
+    cited_ids: ['e1'],
+    rows: [],
+  });
+  assert.deepEqual(omissions.candidates.map((c) => c.id), ['e2']);
+
+  const items = [
+    { ref: 'omission:e2', result: '成り立つ' },
+    { ref: 'clause_role:rule1', result: '成り立つ' },
+  ];
+  const tally = callCore('review-tally', { findings: [], items });
+  assert.equal(tally.result, '成り立つ');
+
+  const passedInputs = [
+    { contract: 'inventory', path: 'out/inventory.json', digest: sha256('inv') },
+    { contract: 'model', path: 'out/models/m1.json', digest: sha256('m1') },
+    { contract: 'mapping', path: 'out/mapping.json', digest: sha256('map') },
+    { contract: 'checks', path: 'out/checks/chk-1.json', digest: sha256('chk') },
+  ];
+  assert.deepEqual(checkMaterialIsolation(passedInputs), []);
+
+  // 既定 4 観点 + 追加カスタム観点のすべてが同一 ContractReviews スキーマを通る（観点追加・差し替えの独立性）
+  for (const aspect of ['extraction', 'fidelity', 'composition', 'nonformal', 'custom-security']) {
+    const reviewContract = {
+      meta: {
+        schema_version: '1',
+        contract_kind: 'reviews',
+        run_id: 'run-fm7',
+        input_digests: passedInputs,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+      payload: {
+        aspect,
+        reviewer_model: 'independent-reviewer-model',
+        passed_inputs: passedInputs,
+        items,
+        findings: [],
+        judgments: [],
+        result: tally.result,
+      },
+    };
+    assert.equal(
+      callCore('validate-contract', { expected_space: 'reviews', contract: reviewContract }).ok,
+      true,
+      `aspect ${aspect} should conform to ContractReviews`,
+    );
+  }
+
+  // 3. fm-diagnose: validate-contract(causes) と資料分離
+  const diagDigests = [
+    { contract: 'request', path: 'out/request.json', digest: sha256('req') },
+    { contract: 'inventory', path: 'out/inventory.json', digest: sha256('inv') },
+    { contract: 'model', path: 'out/models/m1.json', digest: sha256('m1') },
+    { contract: 'checks', path: 'out/checks/chk-ce.json', digest: sha256('ce') },
+    { contract: 'reviews', path: 'out/reviews/fidelity.json', digest: sha256('rev') },
+  ];
+  assert.deepEqual(checkMaterialIsolation(diagDigests), []);
+
+  const causesContract = {
+    meta: {
+      schema_version: '1',
+      contract_kind: 'causes',
+      run_id: 'run-fm7',
+      input_digests: diagDigests,
+      created_at: '2026-12-06T00:00:00Z',
+    },
+    payload: {
+      causes: [
+        {
+          subject_kind: 'counterexample',
+          subject_id: 'chk-ce',
+          cause: '対象が性質を満たさない',
+          grounds: 'spec.md:L1-L1 と m1.json の遷移が一致しており反例が仕様どおりに再現した',
+        },
+        {
+          subject_kind: 'combination',
+          subject_id: 'run/stop',
+          cause: '要求の不足',
+          grounds: 'spec.md に run 状態で stop が来たときの振る舞いが書かれていない',
+        },
+      ],
+      questions: [
+        {
+          id: 'q1',
+          about: 'run 状態で stop が来たときの扱い',
+          affects: ['p1'],
+          options: ['idle へ遷移する', '禁止イベントとして拒否する'],
+        },
+      ],
+    },
+  };
+  assert.equal(callCore('validate-contract', { expected_space: 'causes', contract: causesContract }).ok, true);
 });
