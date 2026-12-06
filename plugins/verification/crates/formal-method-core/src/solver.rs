@@ -1,0 +1,156 @@
+//! ソルバ実行の adapter 境界（`SolverAdapter` トレイトとレジストリ、FM-4 #295）。
+//!
+//! 新しいソルバ（cvc5 / TLA+ TLC / Lean 4 等）を追加する際は、このトレイトを実装して
+//! `AdapterRegistry::with_defaults()` に登録するだけで、スケジューラやプロセス制御本体の改修を不要にする。
+
+use crate::adapter_z3::Z3Adapter;
+use crate::verdict::End;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// 道具の標準出力の最大保持バイト数（cli-contract.md `TOOL_OUTPUT_MAX_BYTES` = 1 MiB）。
+pub const TOOL_OUTPUT_MAX_BYTES: usize = 1_048_576;
+
+/// 常駐メモリ・CPU 時間の標本間隔（cli-contract.md `MEMORY_SAMPLE_MS` = 100ms）。
+pub const MEMORY_SAMPLE_MS: u64 = 100;
+
+/// 道具の準備結果（実行体パス・版・所要時間）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PreparedTool {
+    pub adapter_id: String,
+    pub executable: PathBuf,
+    pub version: String,
+    pub elapsed_ms: u64,
+}
+
+/// 1 回のソルバ実行仕様。
+#[derive(Debug, Clone)]
+pub struct ExecutionSpec {
+    pub execution_id: String,
+    pub kind: String,
+    pub query: String,
+    pub with_model: bool,
+    pub expected: String,
+    pub tool_time_limit_seconds: u64,
+    /// 実行開始後に許容する最大経過時間（ミリ秒、単調時計ベース）。`None` は依頼元上限なし。
+    pub deadline_ms: Option<u64>,
+}
+
+/// `-model` 出力から検出した先頭答え行の情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstLine {
+    /// 認識された答え文字列（例: `"sat"`, `"unsat"`, `"unknown"`, `"timeout"`）。答えでない行なら `None`。
+    pub answer: Option<String>,
+    /// その行末の改行バイト位置。
+    pub newline_at: usize,
+}
+
+/// 証人の 1 記号固定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WitnessAssert {
+    pub symbol: String,
+    pub term: String,
+}
+
+/// 証人の抽出結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Witness {
+    pub asserts: Vec<WitnessAssert>,
+    pub unfixed: Vec<String>,
+}
+
+/// プロセス実行の資源・時間計測値（取得できなかった値は `None` → 出力時に「取得できず」）。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProcessStats {
+    pub elapsed_ms: Option<u64>,
+    pub cpu_time_ms: Option<u64>,
+    pub peak_rss_bytes: Option<u64>,
+    pub sampled: bool,
+}
+
+/// 1 回の実行結果。
+#[derive(Debug, Clone)]
+pub struct ExecutionOutcome {
+    pub execution_id: String,
+    pub end: End,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exit_code: Option<i32>,
+    /// `"none"` | `"truncated"` | `"stopped_after_answer"`
+    pub model_cut: &'static str,
+    pub start_failure: Option<String>,
+    pub not_started_reason: Option<&'static str>,
+    pub stats: ProcessStats,
+}
+
+/// ソルバ adapter の抽象境界。
+pub trait SolverAdapter: Send + Sync {
+    /// adapter の識別子（例: `"z3"`）。
+    fn id(&self) -> &'static str;
+
+    /// 実行体の探索と版確認を行う。`executable_override` が与えられた場合はそれを優先する。
+    fn prepare(&self, executable_override: Option<&Path>) -> Result<PreparedTool, String>;
+
+    /// 実行仕様からコマンドライン引数を組み立てる。
+    fn args_for(&self, spec: &ExecutionSpec) -> Vec<String>;
+
+    /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
+    fn answer_result(&self, answer: &str, expected: &str) -> (&'static str, Option<&'static str>);
+
+    /// 標準出力バイト列から最初の空でない行が答え行かを見る（改行未到達なら `None`）。
+    fn first_answer_line(&self, stdout: &[u8]) -> Option<FirstLine>;
+
+    /// 道具が自分で終了したときの `End` を決める（標準エラーは読まない）。
+    fn decode_end(
+        &self,
+        stdout: &[u8],
+        exit_code: Option<i32>,
+        with_model: bool,
+        expected: &str,
+    ) -> End;
+
+    /// `-model` 出力を `(answer, model_text)` に分ける。
+    fn split_answer(&self, stdout_text: &str) -> Option<(String, String)>;
+
+    /// モデル出力から証人を抽出する。
+    fn read_witness(&self, model_text: &str, query_text: &str) -> Result<Witness, String>;
+
+    /// 証人の固定 assert を元の query に挿入した再実行 query を作る。
+    fn replay_query(&self, query_text: &str, asserts: &[WitnessAssert]) -> Option<String>;
+
+    /// 性能記録の `build_ms` に出す「該当なし」の理由（ビルドを持つソルバは上書きできる）。
+    fn build_not_applicable_reason(&self) -> &'static str {
+        "ビルドを持たない"
+    }
+}
+
+/// 登録済み `SolverAdapter` の一覧。
+pub struct AdapterRegistry {
+    adapters: BTreeMap<&'static str, Arc<dyn SolverAdapter>>,
+}
+
+impl AdapterRegistry {
+    /// 既定の adapter 群（現在は Z3）を登録したレジストリを作る。
+    pub fn with_defaults() -> Self {
+        let mut reg = Self {
+            adapters: BTreeMap::new(),
+        };
+        reg.register(Arc::new(Z3Adapter));
+        reg
+    }
+
+    /// 新しい adapter を登録する（テスト用のモックや将来の cvc5 / TLC 等）。
+    pub fn register(&mut self, adapter: Arc<dyn SolverAdapter>) {
+        self.adapters.insert(adapter.id(), adapter);
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<dyn SolverAdapter>> {
+        self.adapters.get(id).cloned()
+    }
+
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.adapters.keys().copied().collect()
+    }
+}

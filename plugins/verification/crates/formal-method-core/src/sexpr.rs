@@ -1,7 +1,7 @@
 //! SMT-LIB の S 式パーサ・記号抽出・SMT 規約検査（`sexpr.mjs`, `adapters/z3.mjs`, `ablation.mjs` の Rust 移植）。
 //! `TopForm.start` / `end` は Node（JS 文字列の添字）と同じ UTF-16 コード単位の位置で返す。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SExpr {
@@ -12,8 +12,25 @@ pub enum SExpr {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopForm {
     pub node: SExpr,
+    /// JS 互換の UTF-16 コード単位位置（グラフの pointer 用）。
     pub start: usize,
     pub end: usize,
+    /// Rust 文字列スライス用の UTF-8 バイト位置（`ablate` / `replay_query` 用）。
+    pub byte_start: usize,
+    pub byte_end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpannedKind {
+    Atom(String),
+    List(Vec<SpannedNode>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpannedNode {
+    pub kind: SpannedKind,
+    pub byte_start: usize,
+    pub byte_end: usize,
 }
 
 const RESERVED: [&str; 42] = [
@@ -105,10 +122,11 @@ struct Token {
     kind: TokenKind,
     at: usize,
     end: usize,
+    byte_at: usize,
+    byte_end: usize,
 }
 
-/// トップレベルの S 式一覧をパースする（`start`/`end` は JS と同じ UTF-16 コード単位位置）。
-pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
+fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let u16_at = byte_to_utf16_table(text);
     let mut tokens = Vec::new();
@@ -130,6 +148,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
                 kind: TokenKind::LParen,
                 at: u16_at[i],
                 end: u16_at[i + 1],
+                byte_at: i,
+                byte_end: i + 1,
             });
             i += 1;
             continue;
@@ -139,6 +159,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
                 kind: TokenKind::RParen,
                 at: u16_at[i],
                 end: u16_at[i + 1],
+                byte_at: i,
+                byte_end: i + 1,
             });
             i += 1;
             continue;
@@ -150,6 +172,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
                 kind: TokenKind::Atom(text[i..=close].to_string()),
                 at: u16_at[i],
                 end: u16_at[close + 1],
+                byte_at: i,
+                byte_end: close + 1,
             });
             i = close + 1;
             continue;
@@ -169,6 +193,8 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
                 kind: TokenKind::Atom(text[i + 1..close].to_string()),
                 at: u16_at[i],
                 end: u16_at[close + 1],
+                byte_at: i,
+                byte_end: close + 1,
             });
             i = close + 1;
             continue;
@@ -184,36 +210,47 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
             kind: TokenKind::Atom(text[start..i].to_string()),
             at: u16_at[start],
             end: u16_at[i],
+            byte_at: start,
+            byte_end: i,
         });
     }
+    Ok(tokens)
+}
 
+/// トップレベルの S 式一覧をパースする（`start`/`end` は JS と同じ UTF-16 コード単位位置）。
+pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
+    let tokens = tokenize(text)?;
     let mut forms = Vec::new();
-    let mut stack: Vec<(Vec<SExpr>, usize)> = Vec::new();
+    let mut stack: Vec<(Vec<SExpr>, usize, usize)> = Vec::new();
     for tok in tokens {
         match tok.kind {
-            TokenKind::LParen => stack.push((Vec::new(), tok.at)),
+            TokenKind::LParen => stack.push((Vec::new(), tok.at, tok.byte_at)),
             TokenKind::RParen => {
-                let (list, at) = stack
+                let (list, at, byte_at) = stack
                     .pop()
                     .ok_or_else(|| "対応の無い閉じ括弧".to_string())?;
-                if let Some((parent, _)) = stack.last_mut() {
+                if let Some((parent, _, _)) = stack.last_mut() {
                     parent.push(SExpr::List(list));
                 } else {
                     forms.push(TopForm {
                         node: SExpr::List(list),
                         start: at,
                         end: tok.end,
+                        byte_start: byte_at,
+                        byte_end: tok.byte_end,
                     });
                 }
             }
             TokenKind::Atom(v) => {
-                if let Some((parent, _)) = stack.last_mut() {
+                if let Some((parent, _, _)) = stack.last_mut() {
                     parent.push(SExpr::Atom(v));
                 } else {
                     forms.push(TopForm {
                         node: SExpr::Atom(v),
                         start: tok.at,
                         end: tok.end,
+                        byte_start: tok.byte_at,
+                        byte_end: tok.byte_end,
                     });
                 }
             }
@@ -223,6 +260,85 @@ pub fn parse_forms(text: &str) -> Result<Vec<TopForm>, String> {
         return Err("閉じていない括弧".to_string());
     }
     Ok(forms)
+}
+
+/// 全ノードに UTF-8 バイト位置を付けてパースする（`sexpr.mjs` の `parseWithSpans` 相当）。
+pub fn parse_with_spans(text: &str) -> Result<Vec<SpannedNode>, String> {
+    let tokens = tokenize(text)?;
+    let mut forms = Vec::new();
+    let mut stack: Vec<(Vec<SpannedNode>, usize)> = Vec::new();
+    for tok in tokens {
+        match tok.kind {
+            TokenKind::LParen => stack.push((Vec::new(), tok.byte_at)),
+            TokenKind::RParen => {
+                let (list, byte_at) = stack
+                    .pop()
+                    .ok_or_else(|| "対応の無い閉じ括弧".to_string())?;
+                let node = SpannedNode {
+                    kind: SpannedKind::List(list),
+                    byte_start: byte_at,
+                    byte_end: tok.byte_end,
+                };
+                if let Some((parent, _)) = stack.last_mut() {
+                    parent.push(node);
+                } else {
+                    forms.push(node);
+                }
+            }
+            TokenKind::Atom(v) => {
+                let node = SpannedNode {
+                    kind: SpannedKind::Atom(v),
+                    byte_start: tok.byte_at,
+                    byte_end: tok.byte_end,
+                };
+                if let Some((parent, _)) = stack.last_mut() {
+                    parent.push(node);
+                } else {
+                    forms.push(node);
+                }
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return Err("閉じていない括弧".to_string());
+    }
+    Ok(forms)
+}
+
+/// 文字列リテラルの外の連続空白を 1 つの空白に畳み、前後の空白を除く（`sexpr.mjs` の `collapseWhitespace`）。
+pub fn collapse_whitespace(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut pending_space = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            if let Some(close) = string_literal_close(bytes, i) {
+                out.push_str(&text[i..=close]);
+                i = close + 1;
+            } else {
+                out.push_str(&text[i..]);
+                break;
+            }
+        } else if b.is_ascii_whitespace() {
+            pending_space = true;
+            i += 1;
+        } else {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
 }
 
 /// 文字列リテラルの外の注釈（`;` から行末）を除く（`sexpr.mjs` の `stripComments`）。
@@ -463,4 +579,203 @@ pub fn has_check_sat(text: &str) -> bool {
         }),
         Err(_) => strip_comments(text).contains("(check-sat)"),
     }
+}
+
+/// 節の仕様（`ModelFile.properties[].clauses` 相当）。
+#[derive(Debug, Clone)]
+pub struct ClauseSpec {
+    pub name: String,
+    pub role: String,
+}
+
+/// `keep_names` に無いトップレベルの `assert` をその form 位置で切り取る（`ablation.mjs` の `ablate`）。
+/// 宣言・`define-fun`・`(check-sat)`・注釈は残す。S 式として読めなければ `None`。
+pub fn ablate(query_text: &str, keep_names: &[&str]) -> Option<String> {
+    let forms = parse_forms(query_text).ok()?;
+    let keep: BTreeSet<&str> = keep_names.iter().copied().collect();
+    let mut out = String::with_capacity(query_text.len());
+    let mut at = 0;
+    for f in &forms {
+        let SExpr::List(items) = &f.node else {
+            continue;
+        };
+        if !matches!(items.first(), Some(SExpr::Atom(h)) if h == "assert") {
+            continue;
+        }
+        let name = assert_name(items);
+        if let Some(n) = name
+            && keep.contains(n.as_str())
+        {
+            continue;
+        }
+        out.push_str(&query_text[at..f.byte_start]);
+        at = f.byte_end;
+    }
+    out.push_str(&query_text[at..]);
+    Some(out)
+}
+
+fn definitions_of(forms: &[TopForm]) -> BTreeMap<String, Vec<String>> {
+    let mut defs = BTreeMap::new();
+    let mut put = |name: &str, params: &SExpr, body: &SExpr| {
+        let mut bound = BTreeSet::new();
+        if let SExpr::List(ps) = params {
+            for p in ps {
+                if let SExpr::List(pair) = p
+                    && let Some(SExpr::Atom(pname)) = pair.first()
+                {
+                    bound.insert(pname.clone());
+                }
+            }
+        }
+        let mut syms = Vec::new();
+        symbols_of(body, &bound, &mut syms);
+        defs.insert(name.to_string(), syms);
+    };
+    for f in forms {
+        let SExpr::List(items) = &f.node else {
+            continue;
+        };
+        let Some(SExpr::Atom(head)) = items.first() else {
+            continue;
+        };
+        if (head == "define-fun" || head == "define-fun-rec")
+            && items.len() >= 5
+            && let Some(SExpr::Atom(name)) = items.get(1)
+        {
+            put(name, &items[2], &items[4]);
+        } else if head == "define-funs-rec"
+            && items.len() >= 3
+            && let (SExpr::List(decls), SExpr::List(bodies)) = (&items[1], &items[2])
+        {
+            for (d, body) in decls.iter().zip(bodies.iter()) {
+                if let SExpr::List(d_items) = d
+                    && d_items.len() >= 2
+                    && let Some(SExpr::Atom(name)) = d_items.first()
+                {
+                    put(name, &d_items[1], body);
+                }
+            }
+        }
+    }
+    defs
+}
+
+fn reach_definitions(
+    defs: &BTreeMap<String, Vec<String>>,
+    syms: &[String],
+    out: &mut BTreeSet<String>,
+) {
+    for s in syms {
+        if defs.contains_key(s) && out.insert(s.clone()) {
+            let next = &defs[s];
+            reach_definitions(defs, next, out);
+        }
+    }
+}
+
+/// 役の違う節から参照され、宣言した記号を本体に含む `define-fun` を返す（`ablation.mjs` の `sharedDefinitions`）。
+pub fn shared_definitions(
+    query_text: &str,
+    clauses: &[ClauseSpec],
+) -> Result<Vec<(String, Vec<String>)>, String> {
+    let forms = parse_forms(query_text)?;
+    let mut declared = BTreeSet::new();
+    for f in &forms {
+        if let SExpr::List(items) = &f.node
+            && let (Some(SExpr::Atom(h)), Some(SExpr::Atom(name))) = (items.first(), items.get(1))
+            && (h == "declare-const" || h == "declare-fun")
+        {
+            declared.insert(name.clone());
+        }
+    }
+    let defs = definitions_of(&forms);
+    let stateful = |name: &str| -> bool {
+        let mut reachable = BTreeSet::new();
+        reachable.insert(name.to_string());
+        if let Some(body_syms) = defs.get(name) {
+            reach_definitions(&defs, body_syms, &mut reachable);
+        }
+        reachable.iter().any(|d| {
+            defs.get(d)
+                .is_some_and(|syms| syms.iter().any(|s| declared.contains(s)))
+        })
+    };
+    let role_of: BTreeMap<&str, &str> = clauses
+        .iter()
+        .map(|c| (c.name.as_str(), c.role.as_str()))
+        .collect();
+    let mut users: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let empty_bound = BTreeSet::new();
+    for f in &forms {
+        let SExpr::List(items) = &f.node else {
+            continue;
+        };
+        if !matches!(items.first(), Some(SExpr::Atom(h)) if h == "assert") {
+            continue;
+        }
+        let Some(name) = assert_name(items) else {
+            continue;
+        };
+        let Some(&role) = role_of.get(name.as_str()) else {
+            continue;
+        };
+        if let Some(SExpr::List(ann)) = items.get(1)
+            && let Some(term) = ann.get(1)
+        {
+            let mut syms = Vec::new();
+            symbols_of(term, &empty_bound, &mut syms);
+            let mut reached = BTreeSet::new();
+            reach_definitions(&defs, &syms, &mut reached);
+            for d in reached {
+                users.entry(d).or_default().insert(role.to_string());
+            }
+        }
+    }
+    Ok(users
+        .into_iter()
+        .filter(|(d, rs)| rs.len() >= 2 && stateful(d))
+        .map(|(d, rs)| (d, rs.into_iter().collect()))
+        .collect())
+}
+
+/// 静的な確認（節切り取り）を組み立てられるかを検査する（`ablation.mjs` の `clauseShapeProblem`）。
+pub fn clause_shape_problem(query_text: &str, clauses: &[ClauseSpec]) -> Option<String> {
+    if !clauses.iter().any(|c| c.role == "goal") {
+        return Some("節に性質の否定（role goal）が無い".to_string());
+    }
+    let asserts = match top_assert_names(query_text) {
+        Ok(a) => a,
+        Err(e) => return Some(format!("検査の入力を S 式として読めない（{e}）")),
+    };
+    let shared = match shared_definitions(query_text, clauses) {
+        Ok(s) => s,
+        Err(e) => return Some(format!("検査の入力を S 式として読めない（{e}）")),
+    };
+    if asserts.iter().any(Option::is_none) {
+        return Some("検査の入力に :named の無いトップレベルの assert がある".to_string());
+    }
+    let mut got: Vec<String> = asserts.into_iter().flatten().collect();
+    got.sort();
+    let mut want: Vec<String> = clauses.iter().map(|c| c.name.clone()).collect();
+    want.sort();
+    let unique_got: BTreeSet<&str> = got.iter().map(String::as_str).collect();
+    if unique_got.len() != got.len() || got != want {
+        return Some(format!(
+            "検査の入力の assert の名前（{}）が節の名前（{}）と一致しない",
+            got.join(", "),
+            want.join(", ")
+        ));
+    }
+    if !shared.is_empty() {
+        let list: Vec<String> = shared
+            .into_iter()
+            .map(|(n, rs)| format!("{n}: {}", rs.join("・")))
+            .collect();
+        return Some(format!(
+            "宣言した記号を本体に含む define-fun（{}）を役の違う節が参照するので、節を役ごとに切り取れない",
+            list.join("、")
+        ));
+    }
+    None
 }

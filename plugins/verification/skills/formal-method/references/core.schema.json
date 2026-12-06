@@ -1420,6 +1420,39 @@
         "markdown": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "RunChecksInput": {
+      "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）",
+      "type": "object",
+      "required": ["state_dir"],
+      "properties": {
+        "state_dir": { "type": "string", "minLength": 1 },
+        "adapter": { "type": "string", "minLength": 1 },
+        "executable_override": { "type": ["string", "null"] },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "budget_seconds": { "type": "integer", "minimum": 1 },
+        "max_checks": { "type": "integer", "minimum": 1 },
+        "only_check_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "force": { "type": "boolean" },
+        "now": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "RunChecksOutput": {
+      "description": "run-checks サブコマンドの出力",
+      "type": "object",
+      "required": ["ok", "adapter", "tool_version", "prepare_error", "executed", "reused", "skipped", "performance"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "adapter": { "type": "string", "minLength": 1 },
+        "tool_version": { "type": ["string", "null"] },
+        "prepare_error": { "type": ["string", "null"] },
+        "executed": { "type": "array", "items": { "type": "object" } },
+        "reused": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "skipped": { "type": "array", "items": { "type": "object" } },
+        "performance": { "type": "object" }
+      },
+      "additionalProperties": false
     }
   },
   "x-core": {
