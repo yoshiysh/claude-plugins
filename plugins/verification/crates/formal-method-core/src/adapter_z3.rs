@@ -441,3 +441,54 @@ impl SolverAdapter for Z3Adapter {
         "Z3 はビルドを持たない"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
+
+    #[test]
+    fn witness_replay_and_ablation_match_reference_rules() {
+        let z3 = Z3Adapter;
+        let query = "\
+(declare-const x Int)
+(declare-const y Int)
+(assert (! (>= x 0) :named p1))
+(assert (! (= y (+ x 1)) :named r1))
+(assert (! (< y 0) :named g1))
+(check-sat)
+";
+        let clauses = vec![
+            ClauseSpec {
+                name: "p1".into(),
+                role: "premise".into(),
+            },
+            ClauseSpec {
+                name: "r1".into(),
+                role: "rule".into(),
+            },
+            ClauseSpec {
+                name: "g1".into(),
+                role: "goal".into(),
+            },
+        ];
+        assert_eq!(clause_shape_problem(query, &clauses), None);
+        let goal_only = ablate(query, &["g1"]).unwrap();
+        assert!(goal_only.contains(":named g1"));
+        assert!(!goal_only.contains(":named p1"));
+        assert!(!goal_only.contains(":named r1"));
+        assert!(goal_only.contains("(check-sat)"));
+
+        let model_text = "(\n  (define-fun x () Int (- 1))\n  (define-fun y () Int 0)\n)\n";
+        let w = z3.read_witness(model_text, query).unwrap();
+        assert_eq!(w.asserts.len(), 2);
+        assert_eq!(w.asserts[0].symbol, "x");
+        assert_eq!(w.asserts[0].term, "(- 1)");
+        assert!(w.unfixed.is_empty());
+
+        let replay = z3.replay_query(query, &w.asserts).unwrap();
+        assert!(replay.contains("(assert (= x (- 1)))"));
+        assert!(replay.contains("(assert (= y 0))"));
+        assert!(replay.trim_end().ends_with("(check-sat)"));
+    }
+}

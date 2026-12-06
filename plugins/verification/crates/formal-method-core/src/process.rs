@@ -1,13 +1,14 @@
 //! 子プロセスの起動・プロセスグループ停止・単調時計タイムアウト・出力上限・資源標本（FM-4 #295）。
 //!
 //! - 道具は絶対パス・空環境（`env_clear()`）・新しいプロセスグループ（`process_group(0)`）で起動する。
-//! - タイムアウトは `std::time::Instant`（単調時計）で監視し、終了・停止時はプロセスグループごと停止する。
+//! - タイムアウトは `std::time::Instant` の絶対期限で監視し、終了・停止時はプロセスグループごと停止する。
+//! - 終わり方の決定は `scheduler::ExecutionStateMachine` に一本化する。
 //! - 常駐メモリと CPU 時間は `ps -o rss=,time=` で標本を取る（記録のためだけで、標本では止めない）。
 
 use crate::adapter_z3::find_executable;
+use crate::scheduler::ExecutionStateMachine;
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, MEMORY_SAMPLE_MS, ProcessStats, SolverAdapter,
-    TOOL_OUTPUT_MAX_BYTES,
 };
 use crate::verdict::End;
 use std::io::{Read, Write};
@@ -82,15 +83,7 @@ pub fn parse_ps_rss_time(line: &str) -> Option<(u64, u64)> {
     Some((rss_kib.saturating_mul(1024), cpu_ms))
 }
 
-struct SharedState {
-    decided: Option<End>,
-    answer: Option<String>,
-    first_line_seen: bool,
-    model_cut: &'static str,
-    stdout: Vec<u8>,
-}
-
-/// 1 回のソルバ実行を OS プロセスとして起動し、単調時計タイムアウト・出力上限・プロセスグループ停止を適用して完了まで待つ。
+/// 1 回のソルバ実行を OS プロセスとして起動し、単調時計の絶対期限・出力上限・プロセスグループ停止を適用して完了まで待つ。
 pub fn run_process(
     executable: &Path,
     spec: &ExecutionSpec,
@@ -113,7 +106,10 @@ pub fn run_process(
     if abort_flag.load(Ordering::Acquire) {
         return not_started(Some("aborted"), None);
     }
-    if spec.deadline_ms == Some(0) {
+    if spec
+        .deadline
+        .is_some_and(|d| d.saturating_duration_since(Instant::now()).is_zero())
+    {
         return not_started(Some("deadline"), None);
     }
 
@@ -148,21 +144,6 @@ pub fn run_process(
         });
     }
 
-    let shared = Arc::new(Mutex::new(SharedState {
-        decided: None,
-        answer: None,
-        first_line_seen: false,
-        model_cut: "none",
-        stdout: Vec::new(),
-    }));
-
-    // stdout 読み取りスレッド（上限・先頭答え行を監視）
-    let stdout_pipe = child.stdout.take();
-    let shared_out = Arc::clone(&shared);
-    let with_model = spec.with_model;
-    // adapter の first_answer_line を stdout スレッドでも使えるよう、
-    // ここでは一般的な改行検出を行い、判定だけ親で行うのではなく、
-    // `first_line_fn` を使わず `Z3` 互換の判定を trait 経由にするため scoped thread を使う。
     let stop_sampling = Arc::new(AtomicBool::new(false));
     let stats_arc = Arc::new(Mutex::new(ProcessStats::default()));
     let stats_sampler = Arc::clone(&stats_arc);
@@ -183,6 +164,7 @@ pub fn run_process(
         }
     });
 
+    let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let stderr_handle = thread::spawn(move || {
         let mut buf = Vec::new();
@@ -192,10 +174,11 @@ pub fn run_process(
         buf
     });
 
+    let sm = Mutex::new(ExecutionStateMachine::new(spec, adapter));
     let mut exit_code: Option<i32> = None;
 
     thread::scope(|scope| {
-        let shared_reader = Arc::clone(&shared);
+        let sm_ref = &sm;
         scope.spawn(move || {
             let Some(mut out) = stdout_pipe else {
                 return;
@@ -206,42 +189,16 @@ pub fn run_process(
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
-                let bytes = &chunk[..n];
-                let mut st = shared_reader.lock().unwrap();
-                if st.decided.is_some() {
-                    continue;
-                }
-                let room = TOOL_OUTPUT_MAX_BYTES.saturating_sub(st.stdout.len());
-                let keep_len = bytes.len().min(room);
-                if keep_len > 0 {
-                    st.stdout.extend_from_slice(&bytes[..keep_len]);
-                }
-                let overflow = bytes.len() > room;
-                if with_model
-                    && !st.first_line_seen
-                    && let Some(fl) = adapter.first_answer_line(&st.stdout)
-                {
-                    st.first_line_seen = true;
-                    if let Some(ans) = fl.answer
-                        && fl.newline_at < TOOL_OUTPUT_MAX_BYTES
-                    {
-                        st.answer = Some(ans);
-                    }
-                }
-                if overflow {
-                    if with_model && st.answer.is_some() {
-                        st.model_cut = "truncated";
-                    } else {
-                        st.decided = Some(End::stopped("その他", None, true));
-                        drop(st);
-                        kill_group(pgid);
-                    }
+                let should_kill = {
+                    let mut guard = sm_ref.lock().unwrap();
+                    guard.on_stdout(&chunk[..n])
+                };
+                if should_kill {
+                    kill_group(pgid);
                 }
             }
         });
 
-        // 監視ループ（単調時計デッドライン & abort_flag）
-        let deadline = spec.deadline_ms.map(Duration::from_millis);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -250,29 +207,17 @@ pub fn run_process(
                 }
                 Ok(None) => {
                     let hit_abort = abort_flag.load(Ordering::Acquire);
-                    let hit_deadline = deadline.is_some_and(|d| started.elapsed() >= d);
+                    let hit_deadline = spec.deadline.is_some_and(|d| Instant::now() >= d);
                     if hit_abort || hit_deadline {
-                        let mut st = shared.lock().unwrap();
-                        if st.decided.is_none() {
-                            if with_model && let Some(ans) = st.answer.clone() {
-                                if st.model_cut == "none" {
-                                    st.model_cut = "stopped_after_answer";
-                                }
-                                let (tr, tlh) = adapter.answer_result(&ans, &spec.expected);
-                                st.decided = Some(End {
-                                    started: true,
-                                    tool_result: tr.to_string(),
-                                    abnormal_exit: false,
-                                    unreadable_output: false,
-                                    stopped_by: None,
-                                    time_limit_hit: tlh.map(String::from),
-                                });
-                            } else if hit_deadline {
-                                st.decided = Some(End::stopped("時間", Some("依頼元"), false));
+                        let should_kill = {
+                            let mut guard = sm.lock().unwrap();
+                            if hit_deadline {
+                                guard.on_deadline()
                             } else {
-                                st.decided = Some(End::stopped("その他", None, false));
+                                guard.on_abort()
                             }
-                            drop(st);
+                        };
+                        if should_kill {
                             kill_group(pgid);
                         }
                     }
@@ -286,7 +231,6 @@ pub fn run_process(
         }
         // 終了後は残存する子孫プロセスも確実に止める
         kill_group(pgid);
-        let _ = shared_out;
     });
 
     stop_sampling.store(true, Ordering::Release);
@@ -296,20 +240,109 @@ pub fn run_process(
     let mut stats = stats_arc.lock().unwrap().clone();
     stats.elapsed_ms = Some(started.elapsed().as_millis() as u64);
 
-    let st = shared.lock().unwrap();
-    let end = st.decided.clone().unwrap_or_else(|| {
-        adapter.decode_end(&st.stdout, exit_code, spec.with_model, &spec.expected)
-    });
+    let mut sm_owned = sm.into_inner().unwrap();
+    sm_owned.on_stderr(&stderr);
+    sm_owned.finish(exit_code, None, stats)
+}
 
-    ExecutionOutcome {
-        execution_id: spec.execution_id.clone(),
-        end,
-        stdout: st.stdout.clone(),
-        stderr,
-        exit_code,
-        model_cut: st.model_cut,
-        start_failure: None,
-        not_started_reason: None,
-        stats,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter_z3::Z3Adapter;
+    use crate::verdict::classify_check;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("fm4-proc-{prefix}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn write_executable_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(path, body).unwrap();
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).unwrap();
+    }
+
+    #[test]
+    fn parse_ps_rss_time_handles_standard_formats() {
+        assert_eq!(
+            parse_ps_rss_time("1024 00:01.50"),
+            Some((1024 * 1024, 1500))
+        );
+        assert_eq!(
+            parse_ps_rss_time("2048 01:02:03"),
+            Some((2048 * 1024, (3600 + 120 + 3) * 1000))
+        );
+        assert_eq!(
+            parse_ps_rss_time("512 1-00:00:10"),
+            Some((512 * 1024, (86400 + 10) * 1000))
+        );
+        assert_eq!(parse_ps_rss_time("invalid"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_process_enforces_absolute_deadline_and_handles_missing_binary() {
+        let dir = temp_dir("deadline");
+        let sleeper = dir.join("fake-slow-z3.sh");
+        write_executable_script(&sleeper, "#!/bin/sh\n/bin/sleep 5\necho unsat\n");
+
+        let z3 = Z3Adapter;
+        let spec = ExecutionSpec {
+            execution_id: "slow1".into(),
+            kind: "contract".into(),
+            query: "(check-sat)\n".into(),
+            with_model: false,
+            expected: "unsat".into(),
+            tool_time_limit_seconds: 30,
+            deadline: Some(Instant::now() + Duration::from_millis(120)),
+        };
+        let out = run_process(&sleeper, &spec, &z3, &Arc::new(AtomicBool::new(false)));
+        assert_eq!(out.end.stopped_by.as_deref(), Some("時間"));
+        assert_eq!(out.end.time_limit_hit.as_deref(), Some("依頼元"));
+        assert_eq!(classify_check(&out.end).unwrap(), "時間切れ");
+        assert!(out.stats.elapsed_ms.unwrap() < 2000);
+
+        // すでに過ぎた絶対期限 → 起動せずに not_started("deadline")
+        let expired_spec = ExecutionSpec {
+            deadline: Some(Instant::now()),
+            ..spec.clone()
+        };
+        let out_exp = run_process(
+            &sleeper,
+            &expired_spec,
+            &z3,
+            &Arc::new(AtomicBool::new(false)),
+        );
+        assert!(!out_exp.end.started);
+        assert_eq!(out_exp.not_started_reason, Some("deadline"));
+
+        // 存在しないバイナリ → 起動失敗（NOT_STARTED_END）
+        let missing = dir.join("no-such-binary");
+        let fresh_spec = ExecutionSpec {
+            deadline: Some(Instant::now() + Duration::from_secs(5)),
+            ..spec
+        };
+        let out_miss = run_process(
+            &missing,
+            &fresh_spec,
+            &z3,
+            &Arc::new(AtomicBool::new(false)),
+        );
+        assert!(!out_miss.end.started);
+        assert!(out_miss.start_failure.is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -901,6 +901,7 @@
             "events": { "type": "array", "items": {} },
             "transitions": { "type": "array", "items": {} },
             "queries": { "type": "array", "items": {} },
+            "properties": { "type": "array", "items": {} },
             "assumptions": { "type": "array", "items": {} },
             "out_of_scope": { "type": "array", "items": {} }
           },

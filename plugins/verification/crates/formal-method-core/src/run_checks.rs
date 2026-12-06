@@ -3,7 +3,7 @@
 //! `state_dir/out/plan.json` と `state_dir/out/models/` のみを入力として、
 //! `SolverAdapter` 経由で Z3 等のソルバを並列実行し、反例再実行・静的確認（節切り取り）・性能計測を行い、
 //! 各検査の契約ファイル `state_dir/out/checks/<check_id>.json`（`$defs/ContractChecks`）を
-//! atomic write で確定して `ledger.json` 互換の構造を返す（INV-V2・INV-V4）。
+//! atomic write で確定する（INV-V2・INV-V4）。
 
 use crate::contract::{contract_rel_path, validate_against_def};
 use crate::error::InputError;
@@ -24,10 +24,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const DEFAULT_TOOL_TIME_LIMIT_S: u64 = 30;
 const REPORT_RESERVE_MS: u64 = 60_000;
+
+/// `-model` 付きで実行し、反例時に証人抽出・再実行を行う検査種別（`schemas.mjs` の `MODEL_CHECK_KINDS` 正本）。
+const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,12 +125,12 @@ fn resolve_input_ref(state_dir: &Path, rel: &str) -> Result<PathBuf, InputError>
     Ok(state_dir.join(p))
 }
 
-/// `state_dir/out/models/*.json` から `model_property_id -> clauses` を集める。
-fn load_model_clauses(state_dir: &Path) -> BTreeMap<String, ModelPropClauses> {
+/// `state_dir/out/models/*.json` を `ContractModel`（INV-V4）で検証して読み込み、`model_property_id -> clauses` を集める。
+fn load_model_clauses(state_dir: &Path) -> Result<BTreeMap<String, ModelPropClauses>, InputError> {
     let mut map = BTreeMap::new();
     let dir = state_dir.join("out").join("models");
     let Ok(entries) = fs::read_dir(&dir) else {
-        return map;
+        return Ok(map);
     };
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -135,18 +138,19 @@ fn load_model_clauses(state_dir: &Path) -> BTreeMap<String, ModelPropClauses> {
         .collect();
     paths.sort();
     for path in paths {
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let props = val
-            .get("payload")
-            .and_then(|p| p.get("properties"))
-            .or_else(|| val.get("properties"))
-            .and_then(Value::as_array);
-        let Some(props) = props else {
+        let label = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("model.json");
+        let (val, _) = read_json_file(&path, &format!("out/models/{label}"))?;
+        let problems = validate_against_def("ContractModel", &val);
+        if !problems.is_empty() {
+            return Err(InputError::new(format!(
+                "out/models/{label} が ContractModel に合わない: {}",
+                problems.join("; ")
+            )));
+        }
+        let Some(props) = val["payload"].get("properties").and_then(Value::as_array) else {
             continue;
         };
         for prop in props {
@@ -173,13 +177,14 @@ fn load_model_clauses(state_dir: &Path) -> BTreeMap<String, ModelPropClauses> {
             }
         }
     }
-    map
+    Ok(map)
 }
 
 /// `out/plan.json` の `payload` から実行対象の検査一覧（`checks` + `sanity` + `mutations`）を組み立てる。
 fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputError> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut checks_by_id: BTreeMap<String, (u64, Vec<String>)> = BTreeMap::new();
 
     if let Some(checks) = payload.get("checks").and_then(Value::as_array) {
         for c in checks {
@@ -203,10 +208,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .and_then(Value::as_str)
                 .unwrap_or("unsat")
                 .to_string();
-            let with_model = c
-                .get("with_model")
-                .and_then(Value::as_bool)
-                .unwrap_or(kind == "property");
+            let with_model = MODEL_CHECK_KINDS.contains(&kind.as_str());
             let tool_time_limit_seconds = c
                 .get("tool_time_limit_seconds")
                 .and_then(Value::as_u64)
@@ -231,6 +233,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                         .collect()
                 })
                 .unwrap_or_default();
+            checks_by_id.insert(id.clone(), (tool_time_limit_seconds, input_refs.clone()));
             out.push(PlannedCheck {
                 id,
                 kind,
@@ -307,27 +310,40 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .and_then(Value::as_str)
                 .map(String::from);
             let expected = m
-                .get("expected")
+                .get("expected_violation")
                 .and_then(Value::as_str)
-                .unwrap_or("sat")
+                .filter(|v| matches!(*v, "sat" | "unsat"))
+                .ok_or_else(|| {
+                    InputError::new(format!("変異 {id} の expected_violation が無いか不正"))
+                })?
                 .to_string();
-            let tool_time_limit_seconds = m
-                .get("tool_time_limit_seconds")
-                .and_then(Value::as_u64)
-                .unwrap_or(DEFAULT_TOOL_TIME_LIMIT_S);
-            let mut input_refs = Vec::new();
-            if let Some(mref) = m.get("mutation_ref").and_then(Value::as_str) {
-                input_refs.push(mref.to_string());
-            } else if let Some(arr) = m.get("input_refs").and_then(Value::as_array) {
-                input_refs.extend(arr.iter().filter_map(Value::as_str).map(String::from));
-            }
+            let det_id = m
+                .get("detector_check_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| InputError::new(format!("変異 {id} の detector_check_id が無い")))?;
+            let (tool_time_limit_seconds, det_refs) =
+                checks_by_id.get(det_id).ok_or_else(|| {
+                    InputError::new(format!(
+                        "変異 {id} の detector_check_id {det_id} が plan.checks に無い"
+                    ))
+                })?;
+            let mref = m
+                .get("mutation_ref")
+                .and_then(Value::as_str)
+                .ok_or_else(|| InputError::new(format!("変異 {id} の mutation_ref が無い")))?;
+            let mut input_refs: Vec<String> = det_refs
+                .iter()
+                .take(det_refs.len().saturating_sub(1))
+                .cloned()
+                .collect();
+            input_refs.push(mref.to_string());
             out.push(PlannedCheck {
                 id,
                 kind: "mutation".to_string(),
                 target_id,
                 expected,
                 with_model: false,
-                tool_time_limit_seconds,
+                tool_time_limit_seconds: *tool_time_limit_seconds,
                 depends_on: Vec::new(),
                 input_refs,
             });
@@ -363,32 +379,36 @@ fn try_reuse_existing(
         .map(String::from)
 }
 
-/// 反例再実行（`property` が `"反例"` のとき証人を抽出して replay を 1 回実行）。
+struct ToolExecCtx<'a> {
+    executable: &'a Path,
+    adapter: &'a dyn SolverAdapter,
+    abort_flag: &'a Arc<AtomicBool>,
+    deadline: Option<Instant>,
+}
+
+/// 反例再実行（`MODEL_CHECK_KINDS` が `"反例"` のとき証人を抽出して replay を 1 回実行）。
 fn run_counterexample_replay(
-    executable: &Path,
-    adapter: &dyn SolverAdapter,
+    ctx: &ToolExecCtx<'_>,
     query: &str,
     outcome: &ExecutionOutcome,
     tool_time_limit_seconds: u64,
-    remaining_ms: Option<u64>,
-    abort_flag: &Arc<AtomicBool>,
 ) -> Value {
     let stdout_text = String::from_utf8_lossy(&outcome.stdout);
-    let Some((_, model_text)) = adapter.split_answer(&stdout_text) else {
+    let Some((_, model_text)) = ctx.adapter.split_answer(&stdout_text) else {
         return json!({
             "status": "証人を取得できず",
             "reason": "モデル出力から答え行を分離できない",
             "model_cut": outcome.model_cut,
         });
     };
-    match adapter.read_witness(&model_text, query) {
+    match ctx.adapter.read_witness(&model_text, query) {
         Err(reason) => json!({
             "status": "証人を取得できず",
             "reason": reason,
             "model_cut": outcome.model_cut,
         }),
         Ok(witness) => {
-            let Some(replay_q) = adapter.replay_query(query, &witness.asserts) else {
+            let Some(replay_q) = ctx.adapter.replay_query(query, &witness.asserts) else {
                 return json!({
                     "status": "再実行を組み立てられず",
                     "witness": witness,
@@ -402,9 +422,9 @@ fn run_counterexample_replay(
                 with_model: false,
                 expected: "sat".to_string(),
                 tool_time_limit_seconds,
-                deadline_ms: remaining_ms,
+                deadline: ctx.deadline,
             };
-            let replay_out = run_process(executable, &replay_spec, adapter, abort_flag);
+            let replay_out = run_process(ctx.executable, &replay_spec, ctx.adapter, ctx.abort_flag);
             let replay_verdict = classify_check(&replay_out.end).unwrap_or("実行失敗");
             json!({
                 "status": if replay_verdict == "成功" { "再現確認済み" } else { "再現未確認" },
@@ -417,12 +437,6 @@ fn run_counterexample_replay(
     }
 }
 
-struct ToolExecCtx<'a> {
-    executable: &'a Path,
-    adapter: &'a dyn SolverAdapter,
-    abort_flag: &'a Arc<AtomicBool>,
-}
-
 /// 静的確認（節切り取り `ablation`：`goal_only`, `premise_and_goal`, `rule_and_goal` の 3 通りを実行）。
 fn run_static_ablation(
     ctx: &ToolExecCtx<'_>,
@@ -430,7 +444,6 @@ fn run_static_ablation(
     query: &str,
     clauses: &[ClauseSpec],
     tool_time_limit_seconds: u64,
-    remaining_ms: Option<u64>,
 ) -> Value {
     if let Some(problem) = clause_shape_problem(query, clauses) {
         return json!({
@@ -460,14 +473,15 @@ fn run_static_ablation(
     let mut rule_goal = rule.clone();
     rule_goal.extend_from_slice(&goal);
 
-    let variants: [(&str, Vec<&str>); 3] = [
-        ("goal_only", goal),
-        ("premise_and_goal", prem_goal),
-        ("rule_and_goal", rule_goal),
+    let variants: [(&str, Vec<&str>, &str); 3] = [
+        ("goal_only", goal, "sat"),
+        ("premise_and_goal", prem_goal, "sat"),
+        // 規則と否定だけ（Node の premise_load）の期待値は unsat（cli-contract.md:482）
+        ("rule_and_goal", rule_goal, "unsat"),
     ];
 
     let mut runs = Vec::new();
-    for (label, keep) in variants {
+    for (label, keep, expected) in variants {
         let Some(ablated) = ablate(query, &keep) else {
             runs.push(json!({
                 "variant": label,
@@ -481,9 +495,9 @@ fn run_static_ablation(
             kind: "ablation".to_string(),
             query: ablated,
             with_model: false,
-            expected: "sat".to_string(),
+            expected: expected.to_string(),
             tool_time_limit_seconds,
-            deadline_ms: remaining_ms,
+            deadline: ctx.deadline,
         };
         let out = run_process(ctx.executable, &spec, ctx.adapter, ctx.abort_flag);
         let verdict = classify_check(&out.end).unwrap_or("実行失敗");
@@ -579,6 +593,21 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
     out
 }
 
+/// 書き込み直前まで計算を終えた 1 検査の確定データ（ロック外で構築し、書き込み時だけ `StateLock` を取る）。
+struct PendingWrite {
+    id: String,
+    kind: String,
+    verdict: &'static str,
+    end: Value,
+    model_cut: &'static str,
+    not_started_reason: Option<&'static str>,
+    start_failure: Option<String>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    contract_rel: String,
+    contract_bytes: Vec<u8>,
+}
+
 /// `run-checks` サブコマンド本体。
 pub fn run_checks(input: Value) -> Result<Value, InputError> {
     if !input.is_object() {
@@ -645,15 +674,18 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         }
     };
 
-    // 4. 計画とモデル節の読み込み
+    // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
     let planned = extract_planned_checks(&plan_doc["payload"])?;
-    let model_clauses = load_model_clauses(&state_dir);
+    let model_clauses = load_model_clauses(&state_dir)?;
     let only_set: Option<BTreeSet<String>> = parsed
         .only_check_ids
         .as_ref()
         .map(|ids| ids.iter().cloned().collect());
 
-    let usable_ms = parsed.budget_seconds.map(usable_budget_ms);
+    let deadline = parsed
+        .budget_seconds
+        .map(|s| run_started + Duration::from_millis(usable_budget_ms(s)));
+
     let mut reused = Vec::new();
     let mut precomputed_verdicts: BTreeMap<String, String> = BTreeMap::new();
     let mut skipped = Vec::new();
@@ -666,7 +698,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         {
             continue;
         }
-        // 入力 query の読み込みと指紋算出
         let mut query = String::new();
         let mut digests = vec![json!({
             "contract": "plan",
@@ -725,8 +756,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        let remaining_ms =
-            usable_ms.map(|u| u.saturating_sub(run_started.elapsed().as_millis() as u64));
         let spec = ExecutionSpec {
             execution_id: item.id.clone(),
             kind: item.kind.clone(),
@@ -734,7 +763,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             with_model: item.with_model,
             expected: item.expected.clone(),
             tool_time_limit_seconds: item.tool_time_limit_seconds,
-            deadline_ms: remaining_ms,
+            deadline,
         };
         let deps = item.depends_on.clone();
         check_meta_map.insert(item.id.clone(), (item, query, digests));
@@ -758,13 +787,16 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     );
     let checks_elapsed_ms = checks_started.elapsed().as_millis() as u64;
 
-    // 6. 各結果の後処理（反例再実行・静的確認・out/checks/<id>.json への atomic write）
-    let mut executed = Vec::new();
+    // 6. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
+    let exec_ctx = ToolExecCtx {
+        executable: &prepared.executable,
+        adapter: adapter.as_ref(),
+        abort_flag: &abort_flag,
+        deadline,
+    };
+    let mut pending_writes: Vec<PendingWrite> = Vec::new();
     let mut total_cpu_ms: Option<u64> = Some(0);
     let mut max_rss_bytes: Option<u64> = None;
-
-    let _lock = StateLock::acquire(&state_dir)
-        .map_err(|e| InputError::new(format!("state.lock を取得できない: {e:?}")))?;
 
     for (id, outcome) in &outcomes {
         let Some((planned_item, query, digests)) = check_meta_map.get(id) else {
@@ -772,68 +804,55 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         };
         let verdict = classify_check(&outcome.end).unwrap_or("実行失敗");
 
-        let remaining_ms =
-            usable_ms.map(|u| u.saturating_sub(run_started.elapsed().as_millis() as u64));
-
-        // 反例再実行
-        let counterexample =
-            if planned_item.kind == "property" && verdict == "反例" && planned_item.with_model {
-                Some(run_counterexample_replay(
-                    &prepared.executable,
-                    adapter.as_ref(),
-                    query,
-                    outcome,
-                    planned_item.tool_time_limit_seconds,
-                    remaining_ms,
-                    &abort_flag,
-                ))
-            } else {
-                None
-            };
-
-        // 静的確認（節切り取り）
-        let exec_ctx = ToolExecCtx {
-            executable: &prepared.executable,
-            adapter: adapter.as_ref(),
-            abort_flag: &abort_flag,
-        };
-        let static_checks = if planned_item.kind == "property"
-            && verdict == "成功"
-            && let Some(tid) = planned_item.target_id.as_deref()
-            && let Some(mc) = model_clauses.get(tid)
+        // 反例再実行（MODEL_CHECK_KINDS = property / composition）
+        let counterexample = if MODEL_CHECK_KINDS.contains(&planned_item.kind.as_str())
+            && verdict == "反例"
+            && planned_item.with_model
         {
-            Some(run_static_ablation(
+            Some(run_counterexample_replay(
                 &exec_ctx,
-                id,
                 query,
-                &mc.clauses,
+                outcome,
                 planned_item.tool_time_limit_seconds,
-                remaining_ms,
             ))
         } else {
             None
         };
 
-        // 証拠ファイル（stdout / stderr）を保存
+        // 静的確認（property が成功のときは必ず実施または理由付きで記録）
+        let static_checks = if planned_item.kind == "property" && verdict == "成功" {
+            match planned_item
+                .target_id
+                .as_deref()
+                .and_then(|tid| model_clauses.get(tid))
+            {
+                Some(mc) => Some(run_static_ablation(
+                    &exec_ctx,
+                    id,
+                    query,
+                    &mc.clauses,
+                    planned_item.tool_time_limit_seconds,
+                )),
+                None => Some(json!({
+                    "performed": false,
+                    "reason": "モデル契約に節（clauses）の情報が無い",
+                    "runs": [],
+                })),
+            }
+        } else {
+            None
+        };
+
         let mut evidence_paths = Vec::new();
         if !outcome.stdout.is_empty() {
-            let rel_out = format!("out/checks/{id}.stdout.txt");
-            let full_out = state_dir.join(&rel_out);
-            write_checked(&full_out, &outcome.stdout)
-                .map_err(|e| InputError::new(format!("{rel_out} に書けない: {e:?}")))?;
-            evidence_paths.push(rel_out);
+            evidence_paths.push(format!("out/checks/{id}.stdout.txt"));
         }
         if !outcome.stderr.is_empty() {
-            let rel_err = format!("out/checks/{id}.stderr.txt");
-            let full_err = state_dir.join(&rel_err);
-            write_checked(&full_err, &outcome.stderr)
-                .map_err(|e| InputError::new(format!("{rel_err} に書けない: {e:?}")))?;
-            evidence_paths.push(rel_err);
+            evidence_paths.push(format!("out/checks/{id}.stderr.txt"));
         }
 
         let perf_json = check_performance_json(&outcome.stats, adapter.as_ref(), static_checks);
 
-        // 全体資源集計
         match (total_cpu_ms, outcome.stats.cpu_time_ms) {
             (Some(acc), Some(v)) => total_cpu_ms = Some(acc.saturating_add(v)),
             _ => total_cpu_ms = None,
@@ -842,7 +861,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             max_rss_bytes = Some(max_rss_bytes.map_or(rss, |cur| cur.max(rss)));
         }
 
-        // ContractChecks の組み立てと INV-V4 スキーマ検証・INV-V2 固定パス書き込み
         let contract_doc = json!({
             "meta": {
                 "schema_version": schema_version,
@@ -868,25 +886,56 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 problems.join("; ")
             )));
         }
-
         let rel_contract = contract_rel_path("checks", Some(id))?;
-        let full_contract = state_dir.join(&rel_contract);
         let serialized = serde_json::to_vec_pretty(&contract_doc)
             .map_err(|e| InputError::new(format!("ContractChecks を JSON 化できない: {e}")))?;
-        let digest = write_checked(&full_contract, &serialized)
-            .map_err(|e| InputError::new(format!("{rel_contract} に書けない: {e:?}")))?;
+        let end_val = serde_json::to_value(&outcome.end).unwrap_or(Value::Null);
 
-        executed.push(json!({
-            "check_id": id,
-            "kind": planned_item.kind,
-            "verdict": verdict,
-            "end": outcome.end,
-            "path": rel_contract,
-            "sha256": digest,
-            "model_cut": outcome.model_cut,
-            "not_started_reason": outcome.not_started_reason,
-            "start_failure": outcome.start_failure,
-        }));
+        pending_writes.push(PendingWrite {
+            id: id.clone(),
+            kind: planned_item.kind.clone(),
+            verdict,
+            end: end_val,
+            model_cut: outcome.model_cut,
+            not_started_reason: outcome.not_started_reason,
+            start_failure: outcome.start_failure.clone(),
+            stdout: outcome.stdout.clone(),
+            stderr: outcome.stderr.clone(),
+            contract_rel: rel_contract,
+            contract_bytes: serialized,
+        });
+    }
+
+    // 7. atomic write の区間だけ StateLock を取得して書き込み、即解放する
+    let mut executed = Vec::new();
+    if !pending_writes.is_empty() {
+        let _lock = StateLock::acquire(&state_dir)
+            .map_err(|e| InputError::new(format!("state.lock を取得できない: {e:?}")))?;
+        for pw in pending_writes {
+            if !pw.stdout.is_empty() {
+                let rel_out = format!("out/checks/{}.stdout.txt", pw.id);
+                write_checked(&state_dir.join(&rel_out), &pw.stdout)
+                    .map_err(|e| InputError::new(format!("{rel_out} に書けない: {e:?}")))?;
+            }
+            if !pw.stderr.is_empty() {
+                let rel_err = format!("out/checks/{}.stderr.txt", pw.id);
+                write_checked(&state_dir.join(&rel_err), &pw.stderr)
+                    .map_err(|e| InputError::new(format!("{rel_err} に書けない: {e:?}")))?;
+            }
+            let digest = write_checked(&state_dir.join(&pw.contract_rel), &pw.contract_bytes)
+                .map_err(|e| InputError::new(format!("{} に書けない: {e:?}", pw.contract_rel)))?;
+            executed.push(json!({
+                "check_id": pw.id,
+                "kind": pw.kind,
+                "verdict": pw.verdict,
+                "end": pw.end,
+                "path": pw.contract_rel,
+                "sha256": digest,
+                "model_cut": pw.model_cut,
+                "not_started_reason": pw.not_started_reason,
+                "start_failure": pw.start_failure,
+            }));
+        }
     }
 
     let findings = build_findings(&executed);

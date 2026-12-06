@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// 道具の標準出力の最大保持バイト数（cli-contract.md `TOOL_OUTPUT_MAX_BYTES` = 1 MiB）。
 pub const TOOL_OUTPUT_MAX_BYTES: usize = 1_048_576;
@@ -34,8 +35,8 @@ pub struct ExecutionSpec {
     pub with_model: bool,
     pub expected: String,
     pub tool_time_limit_seconds: u64,
-    /// 実行開始後に許容する最大経過時間（ミリ秒、単調時計ベース）。`None` は依頼元上限なし。
-    pub deadline_ms: Option<u64>,
+    /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
+    pub deadline: Option<Instant>,
 }
 
 /// `-model` 出力から検出した先頭答え行の情報。
