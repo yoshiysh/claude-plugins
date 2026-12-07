@@ -135,6 +135,12 @@ function enqueueRework(H, L, plan, snap) {
 }
 
 function callHints(H, L, d, snap) {
+  const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
+  const remaining = Math.max(0, L.config.max_agents_total - totalAgents(snap))
+  const capFor = (childUsed, explicitCap = null) => {
+    const budgetCap = childUsed + remaining
+    return explicitCap !== null ? Math.min(budgetCap, explicitCap) : budgetCap
+  }
   if (d.skill === 'goal') {
     return {
       command: d.initialized ? 'next' : 'init',
@@ -163,10 +169,12 @@ function callHints(H, L, d, snap) {
     }
     const contexts = [...new Set([...L.inputs, ...(d.phase === 'design' && L.mode === 'update' ? L.targets : [])])].filter((p) => !targets.includes(p))
     const link = d.phase === 'design' && snap.design && snap.design.link_pattern ? snap.design.link_pattern : null
-    const curFrameSig = sha16(JSON.stringify({ phase: d.phase, targets, contexts, lens: frame.lens, link }))
+    const curFrameSig = sha16(JSON.stringify({ phase: d.phase, targets, contexts, lens: frame.lens, link, goal: snap.goal && snap.goal.version }))
     const samePhaseFrame = snap.auditPhase && snap.auditPhase.phase === d.phase && L.audit_frame_sigs && L.audit_frame_sigs[d.phase] === curFrameSig
     if (!L.audit_frame_sigs) L.audit_frame_sigs = {}
     L.audit_frame_sigs[d.phase] = curFrameSig
+    const auditUsed = Math.max(0, ...Object.values(snap.audits || {}).map(num))
+    const auditExplicit = L.audit_config && Number.isInteger(L.audit_config['max-agents-total']) ? L.audit_config['max-agents-total'] : null
     return {
       command: samePhaseFrame ? 'next' : (d.initialized ? 'reframe' : 'init'),
       pre_check: { skill: 'goal', command: 'next' },
@@ -176,6 +184,7 @@ function callHints(H, L, d, snap) {
       lenses_file: lensesFile,
       targets,
       contexts,
+      max_agents_total: capFor(auditUsed, auditExplicit),
       ...(link ? { link } : {}),
       ...(Object.keys(L.audit_config || {}).length ? { audit_config: L.audit_config } : {}),
     }
@@ -201,16 +210,20 @@ function callHints(H, L, d, snap) {
       ...(L.mode === 'update' ? { targets: L.targets } : {}),
       ...(baselineFile ? { baseline_file: baselineFile } : {}),
       max_unit_rounds: L.config.max_unit_rounds,
+      max_agents_total: capFor(num(snap.designStatus)),
     }
   }
   if (d.skill === 'test' || d.skill === 'implement') {
+    const used = d.skill === 'test' ? num(snap.testStatus) : num(snap.implementStatus)
     return {
       command: d.initialized ? 'next' : 'init',
       repo: L.repo,
       max_unit_rounds: L.config.max_unit_rounds,
+      max_agents_total: capFor(used),
     }
   }
   if (d.skill === 'verify') {
+    const vCap = capFor(num(snap.verifyStatus))
     if (d.mode === 'repro') {
       return {
         command: d.initialized ? 'repro' : 'init',
@@ -218,6 +231,7 @@ function callHints(H, L, d, snap) {
         phase: d.phase,
         repo: L.repo,
         repro_key: d.repro_key,
+        max_agents_total: vCap,
       }
     }
     return {
@@ -225,6 +239,7 @@ function callHints(H, L, d, snap) {
       mode: 'full',
       repo: L.repo,
       checks: L.checks,
+      max_agents_total: vCap,
     }
   }
   if (d.skill === 'retro') {

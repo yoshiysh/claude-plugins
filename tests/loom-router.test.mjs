@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, openLedger, readContract, readLog } from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
-import { classifyFindings } from '../.agents/skills/loom/scripts/loom-core.mjs'
+import { classifyFindings, totalAgents } from '../.agents/skills/loom/scripts/loom-core.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILLS_ROOT = path.join(ROOT, '.agents', 'skills')
@@ -243,11 +243,11 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.code, 0)
   assert.equal(n.output.stop, 'complete')
 
-  // out/loom/status.json がスキーマ準拠で読める
+  // out/loom/status.json がスキーマ準拠で読める（audit は 1 台帳の累積のため最大値 2 で数える）
   const loomStatus = readContract(state, KIND.LOOM_STATUS)
   assert.equal(loomStatus.mode, 'create')
   assert.equal(loomStatus.stopped.stop, 'complete')
-  assert.ok(loomStatus.agents_total >= 8)
+  assert.equal(loomStatus.agents_total, 7, 'goal(1)+design(1)+test(1)+impl(1)+verify(1)+audit最大(2)=7')
   assert.ok(loomStatus.skills.some((s) => s.name === 'goal'))
   assert.ok(loomStatus.skills.some((s) => s.name === 'audit:impl'))
 })
@@ -552,6 +552,48 @@ test('--audit-phases で段を外すと skipped_audits に開示され、max-age
   const n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'limit')
   assert.equal(n.output.agents_total, 4)
+})
+
+test('totalAgents の audit 累積重複防止・残り起動数の子スキル受け渡し・目標版変更時の audit reframe / design blocked', (t) => {
+  // 1. audit は 1 台帳の累積値なので最大値だけ数える
+  assert.equal(
+    totalAgents({
+      goalStatus: baseStatus({ agents_total: 2 }),
+      designStatus: baseStatus({ agents_total: 3 }),
+      audits: { baseline: auditContract('baseline', 'gv1', { agents: 10 }), design: auditContract('design', 'gv1', { agents: 20 }), impl: auditContract('impl', 'gv1', { agents: 30 }) },
+    }),
+    35,
+  )
+
+  // 2. 残り起動数（childUsed + remaining）を子スキルへ渡す
+  const { state, repo, request, goal, target } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target, '--max-agents-total', '15'])
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ agents_total: 3 }))
+  let n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'audit')
+  assert.equal(n.output.max_agents_total, 12, 'auditUsed(0) + remaining(15-3) = 12')
+
+  // 3. gv1 の phase.json がある状態で goal を gv2 に変えると next ではなく reframe が返る
+  writeChildContract(state, 'audit', 'phase.json', { schema: 1, phase: 'review', frame_sig: 's1', phase_start: { cycle: 1, agents: 0, events: 0, reframes: 0 } })
+  writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { agents: 4, stop: null }))
+  assert.equal(run(['next', '--state', state]).output.command, 'next')
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv2'))
+  n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'audit')
+  assert.equal(n.output.command, 'reframe', 'goal.version が gv1 → gv2 に変わったので reframe に切り替わる')
+  assert.equal(n.output.max_agents_total, 12, 'auditUsed(4) + remaining(15-7) = 12')
+
+  // 4. design 完了後に goal.version が変わると blocked (cause: goal_changed) で止まる
+  const env2 = setupEnv(t)
+  run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal])
+  writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv2'))
+  writeChildContract(env2.state, 'goal', 'status.json', baseStatus())
+  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1', env2.repo))
+  writeChildContract(env2.state, 'design', 'status.json', baseStatus())
+  const b = run(['next', '--state', env2.state])
+  assert.equal(b.output.stop, 'blocked')
+  assert.equal(b.output.cause, 'goal_changed')
 })
 
 test('全 11 スキルの description: 依頼例が重複せず、loom 以外は通し依頼（loom）を対象外に持ち、INV-5 の向きを守る', () => {

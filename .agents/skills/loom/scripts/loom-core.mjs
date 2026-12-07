@@ -184,7 +184,8 @@ export function isAuditDone(st) {
 
 // 全子スキルの起動数の合計。
 export function totalAgents(snap) {
-  const statuses = [
+  const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
+  const others = [
     snap.goalStatus,
     snap.designStatus,
     snap.testStatus,
@@ -192,9 +193,9 @@ export function totalAgents(snap) {
     snap.verifyStatus,
     snap.probeStatus,
     snap.retroStatus,
-    ...Object.values(snap.audits || {}),
-  ].filter(Boolean)
-  return statuses.reduce((sum, s) => sum + (Number.isInteger(s.agents_total) ? s.agents_total : 0), 0)
+  ]
+  // audit は台帳が 1 つで、status-<phase>.json の agents_total は累積なので最大値だけを数える。
+  return others.reduce((sum, s) => sum + num(s), 0) + Math.max(0, ...Object.values(snap.audits || {}).map(num))
 }
 
 // 子スキルの停止状態（complete 以外で止まっているスキル）を列挙する。
@@ -385,7 +386,10 @@ export function decide(L, snap) {
   }
 
   // 8. design
-  if (!snap.design || !snap.designStatus || !snap.designStatus.stopped || snap.designStatus.stopped.stop !== 'complete' || snap.design.goal_version !== goalVer) {
+  if (snap.design && snap.design.goal_version !== goalVer && snap.designStatus && snap.designStatus.stopped && snap.designStatus.stopped.stop === 'complete') {
+    return stop('blocked', [`目標の版が ${snap.design.goal_version} から ${goalVer} に変わったが、design は既存の台帳で目標の版を差し替えられない（新しい stateDir でやり直す）`], { cause: 'goal_changed' })
+  }
+  if (!snap.design || !snap.designStatus || !snap.designStatus.stopped || snap.designStatus.stopped.stop !== 'complete') {
     return { action: 'call', skill: 'design', initialized: !!snap.designStatus, baseline: L.mode === 'update' && runsAuditPhase(L, 'baseline') && L.baseline_done }
   }
 

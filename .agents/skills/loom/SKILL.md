@@ -38,18 +38,22 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `update` | `goal` → `audit(baseline)` → `design` → `audit(design)` → `test` → `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
 
-- `create`・`update` では、各 `audit` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。
-- `update` の `audit(baseline)` で目標・方針の層の指摘が出た場合は、`design` に進まず `needs_input` で利用者へ返す。
+- `create`・`update` では、`audit(design)`・`audit(impl)` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。
+- `update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
 - `review` は直さず、`retro` の戻す先（`routes`）と未実証の指摘を報告して完了する。
 
 ## 手順
 
-1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・任意入力（`decisions` / `spec` / `criteria` / `constraints` / `--input` / `--target` / `--check`）と作業ツリー外の `stateDir` を定める。
-2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [...]` を流す（判断ログに mode 選択が記録される）。
-3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す。
-   - `action: "call"`: `pre_check`（`audit`・`design` の前）がある場合は先に `loom:goal` の `next` を 1 回流して引用元の変更が無いか確かめ、そのうえで返された `skill`（および `command` / `repo` / `phase` / `mode` / `lenses_file` / `baseline_file` / `units_file` 等）を対応するスキルで実行する。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
+1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check`）と作業ツリー外の `stateDir` を定める。
+2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
+   - 主な任意オプション: `--audit-phases baseline,design,impl`（外した段は `skipped_audits` に開示される）、`--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
+3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
+   - `action: "call"`:
+     - `pre_check`（`audit`・`design` の前）がある場合は先に `loom:goal` の `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
+     - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、対応するスキルを実行する。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
    - `stop: "needs_input"`:
      - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る。
-     - `loom` 自身の項目（`cycles#<n>`・`baseline:*`・`route:*` 等）は `CLI answer` または `CLI dismiss` を流してから `CLI next` に戻る（目標・方針層の回答で引用元を更新した場合は、続く `goal next` で再照合される）。
-   - `stop: "complete"` / `"blocked"` / `"limit"`: `out/loom/status.json` と各スキルの成果・未実証の指摘・`skipped_audits`・`notes` を利用者へ報告して終える。
+     - `loom` 自身の項目では、`baseline:*`・`route:*`（目標・方針の層）は先に `loom:goal` の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
+   - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は `out/loom/status.json` とここまでの成果・`skipped_audits`・`notes` を報告して終える。
+   - `stop: "complete"` / `"blocked"`: `out/loom/status.json` と各スキルの成果・未実証の指摘・`skipped_audits`・`notes` を利用者へ報告して終える。
