@@ -211,8 +211,10 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
+| `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
+| `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
 
-design の `units.json`、retro の `routes.json` は、それぞれの段が登録する（S1 で形を先に決めると、作る段の設計を ledger が先取りする）。goal の契約だけを S1 で入れるのは、S3 が S2 を待たず fixture の契約で進むため（loom.md「実装の順序」）。
+design の `units.json` はその段が登録する。
 
 **goal の契約（`goal.json`）。**
 

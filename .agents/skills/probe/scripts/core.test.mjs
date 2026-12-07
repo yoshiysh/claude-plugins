@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  DRY_ROUNDS, RETRO_MAX_ROUNDS, answerOf, checkConfirmResult, checkExamResult, decide, groupTargetKeys,
+  needsConfirm, newLedger, packExamBatch, settleRound,
+} from './probe-core.mjs'
+
+const ROLES = {
+  probe_planner: { model: 'opus', effort: 'high', context_tokens: 1_000_000 },
+  probe_examiner: { model: 'opus', effort: 'high', context_tokens: 1_000_000 },
+  probe_verifier: { model: 'sonnet', effort: 'high', context_tokens: 200_000 },
+}
+
+const mkIntent = (id, extra = {}) => ({
+  id, key: `k-${id}`, kind: 'finding', guide: 'g', verdicts: ['keep', 'drop'],
+  verify: { mode: 'all', confirm_guide: 'cg' },
+  basis: [`F-${id}`], related: [], omitted: 0, omitted_ids: [], omitted_more: 0,
+  same_location: [], obligation: null, readable_files: [],
+  ...extra,
+})
+
+test('packExamBatch: 上限内を先頭から詰め、1 件目は上限を超えても必ず取る', () => {
+  const q = {
+    schema: 1, bundle_id: 'b1', stage_label: 'exam',
+    group: { enabled: false, guide: '', schema_hint: '{}' },
+    units: [],
+    facts: [
+      { id: 'F-I1', type: 'finding', origin: 'file', unit: null, claim: 'x'.repeat(200), quote: 'x'.repeat(200), subject: null, obligation: null, layer: null, severity: null, confidence: null, claim_kind: null, evidence_level: null, locations: [] },
+      { id: 'F-I2', type: 'finding', origin: 'file', unit: null, claim: 'y'.repeat(200), quote: 'y'.repeat(200), subject: null, obligation: null, layer: null, severity: null, confidence: null, claim_kind: null, evidence_level: null, locations: [] },
+    ],
+    intents: [mkIntent('I1'), mkIntent('I2')],
+  }
+  const L = newLedger({ query: q, roles: ROLES })
+  assert.equal(packExamBatch(L, 10).length, 1)
+  assert.equal(packExamBatch(L, 10)[0].id, 'I1')
+  assert.equal(packExamBatch(L, 50000).length, 2)
+})
+
+test('needsConfirm: all は常に真、sample は drop または added_findings あり、none は偽', () => {
+  const base = (mode, exam) => ({ verify: { mode }, exam })
+  assert.equal(needsConfirm(base('all', { verdict: 'keep', added_findings: [] })), true)
+  assert.equal(needsConfirm(base('none', { verdict: 'drop', added_findings: [{}] })), false)
+  assert.equal(needsConfirm(base('sample', { verdict: 'keep', added_findings: [] })), false)
+  assert.equal(needsConfirm(base('sample', { verdict: 'drop', added_findings: [] })), true)
+  assert.equal(needsConfirm(base('sample', { verdict: 'keep', added_findings: [{}] })), true)
+})
+
+test('groupTargetKeys: finding で keep+agree または drop+disagree の basis[0] だけを返し、参照のみや義務未指定を除外する', () => {
+  const mkFact = (id, unit = 'U1', extra = {}) => ({
+    id, type: 'finding', origin: 'file', unit, claim: 'c', quote: 'q',
+    subject: null, obligation: 'AC1', layer: '実装', severity: 'HIGH', confidence: 'high',
+    claim_kind: 'doc_mismatch', evidence_level: 1, locations: [], ...extra,
+  })
+  const L = newLedger({
+    query: {
+      schema: 1, bundle_id: 'b2', stage_label: 'exam',
+      group: { enabled: true, guide: 'g', schema_hint: '{}' },
+      units: [
+        { id: 'U1', path: 'a.md', file: 'a.md', start: 1, end: 5, context: false },
+        { id: 'C1', path: 'ref.md', file: 'ref.md', start: 1, end: 5, context: true },
+      ],
+      facts: [
+        mkFact('F-I1', 'U1'),
+        mkFact('F-I2', 'U1'),
+        mkFact('F-I3', 'U1'),
+        mkFact('F-I4', 'U1'),
+        mkFact('F-I5', 'C1'),
+        mkFact('F-I6', 'U1', { obligation: null }),
+      ],
+      intents: [mkIntent('I1'), mkIntent('I2'), mkIntent('I3'), mkIntent('I4', { kind: 'cross_check' }), mkIntent('I5'), mkIntent('I6')],
+    },
+    roles: ROLES,
+  })
+  L.intents[0].state = 'closed'; L.intents[0].exam = { verdict: 'keep' }; L.intents[0].confirm = { verdict: 'agree' }
+  L.intents[1].state = 'closed'; L.intents[1].exam = { verdict: 'drop' }; L.intents[1].confirm = { verdict: 'disagree' }
+  L.intents[2].state = 'closed'; L.intents[2].exam = { verdict: 'drop' }; L.intents[2].confirm = { verdict: 'agree' }
+  L.intents[3].state = 'closed'; L.intents[3].exam = { verdict: 'keep' }; L.intents[3].confirm = { verdict: 'agree' }
+  L.intents[4].state = 'closed'; L.intents[4].exam = { verdict: 'keep' }; L.intents[4].confirm = { verdict: 'agree' }
+  L.intents[5].state = 'closed'; L.intents[5].exam = { verdict: 'keep' }; L.intents[5].confirm = { verdict: 'agree' }
+  assert.deepEqual(groupTargetKeys(L), ['F-I1', 'F-I2'])
+})
+
+test('settleRound と decide: refuted + agree は covered にせず次巡の plan へ進める', () => {
+  const L = newLedger({
+    query: {
+      schema: 1, bundle_id: 'b-ref', stage_label: 'retro',
+      group: { enabled: false, guide: '', schema_hint: '{}' }, units: [],
+      facts: [{ id: 'E1', type: 'event', origin: 'g', unit: null, claim: 'c', quote: 'q', subject: null, obligation: null, layer: null, severity: null, confidence: null, claim_kind: null, evidence_level: null, locations: [] }],
+      intents: [],
+    },
+    roles: ROLES,
+  })
+  L.plan.rounds = 1
+  L.plan.open = { round: 1, accepted: 0 }
+  L.intents.push({
+    ...mkIntent('I-p-1', { kind: 'hypothesis', verdicts: ['supported', 'refuted'], basis: ['E1'] }),
+    state: 'closed', round: 1, exam: { verdict: 'refuted', summary: '棄却', quote: 'q' }, confirm: { verdict: 'agree', reason: '妥当', quote: 'q' },
+  })
+  settleRound(L)
+  assert.equal(L.plan.dry, 1)
+  assert.equal(decide(L).step, 'plan')
+})
+
+test('checkExamResult と checkConfirmResult: 引用不一致は exam で拒否、confirm で unverifiable 扱い', () => {
+  const it = mkIntent('I1', { readable_files: [{ id: 'U1', file: 'a.md', start: 1, end: 5 }] })
+  const read = () => 'エラー時に終了状態 1 を返す実装になっている。'
+
+  assert.equal(checkExamResult(it, { verdict: 'keep', summary: '一致した', quote: 'エラー時に終了状態 1 を返す実装になっている。' }, read).length, 0)
+  assert.ok(checkExamResult(it, { verdict: 'keep', summary: '一致しない', quote: '存在しない引用文をここに書く' }, read).some((x) => x.includes('quote')))
+  assert.ok(checkExamResult(it, { verdict: 'bogus', summary: '不正', quote: 'エラー時に終了状態 1 を返す実装になっている。' }, read).some((x) => x.includes('verdict')))
+
+  const cOk = checkConfirmResult(it, { verdict: 'agree', reason: '妥当', quote: 'エラー時に終了状態 1 を返す実装になっている。' }, read)
+  assert.deepEqual(cOk, { problems: [], unverifiable: false })
+
+  const cUnv = checkConfirmResult(it, { verdict: 'agree', reason: '妥当', quote: '存在しない引用文をここに書く' }, read)
+  assert.deepEqual(cUnv, { problems: [], unverifiable: true })
+})
+
+test('settleRound と decide: 計画ありモードで受理が増えない巡が DRY_ROUNDS 続くと収束する', () => {
+  const L = newLedger({
+    query: {
+      schema: 1, bundle_id: 'b3', stage_label: 'retro',
+      group: { enabled: false, guide: '', schema_hint: '{}' }, units: [],
+      facts: [{ id: 'E1', type: 'event', origin: 'g', unit: null, claim: 'c', quote: 'q', subject: null, obligation: null, layer: null, severity: null, confidence: null, claim_kind: null, evidence_level: null, locations: [] }],
+      intents: [],
+    },
+    roles: ROLES,
+  })
+  assert.equal(decide(L).step, 'plan')
+  L.plan.rounds = 1
+  L.plan.open = { round: 1, accepted: 0 }
+  settleRound(L)
+  assert.equal(L.plan.dry, 1)
+  L.plan.rounds = DRY_ROUNDS
+  L.plan.dry = DRY_ROUNDS
+  assert.equal(decide(L).stop, 'complete')
+  assert.equal(RETRO_MAX_ROUNDS, 2)
+  const ans = answerOf(L)
+  assert.equal(ans.bundle_id, 'b3')
+  assert.deepEqual(ans.judgments, [])
+})

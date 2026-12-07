@@ -942,8 +942,12 @@ export function applyProbeAnswer(L, answer, textOf) {
   if (answer.groups) {
     const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
     const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
-    const gp = C.checkGroups(answer.groups, confirmedIds)
-    if (gp.length) return { problems: gp }
+    const newAddedIds = new Set(newFacts.filter((f) => f.type === 'finding').map((f) => f.id))
+    const existingIds = confirmedIds.filter((id) => !newAddedIds.has(id))
+    // probe は実行前に存在した finding の ID だけを束ねられるため、全確定集合または既存 finding 集合のどちらかに完全一致すれば受理する。
+    const gpAll = C.checkGroups(answer.groups, confirmedIds)
+    const gpExisting = gpAll.length ? C.checkGroups(answer.groups, existingIds) : []
+    if (gpAll.length && gpExisting.length) return { problems: gpAll }
     nextGroups = (answer.groups.groups || []).map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
     nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
   }

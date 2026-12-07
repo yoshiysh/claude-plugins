@@ -1,0 +1,57 @@
+---
+name: retro
+description: >
+  各スキルの status 契約からまだ振り返っていない悪かった出来事・指摘・群を集めて loom:probe にかけ、
+  受理した原因から戻す先の層と単位を静的に決めて契約ファイル（out/retro/routes.json）を返す振り返り専用のスキル。
+  同じ原因の鍵・同じ関門での差し戻しが 2 回落ちた場合は、3 回目の差し戻しを書かずに前提を確かめる問いを loom:probe にかける。
+  「この検査や実行の失敗を振り返って、どの層から直すべきか返して」のような依頼と、loom が各段の振り返りを呼ぶときに使うこと
+  （Use when collecting unreviewed failure events, running root-cause exploration via probe, checking repeated-premise failures, and routing fixes to the responsible layer）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、対象の検査（loom:audit）、探索グラフの実行そのもの（loom:probe）、ファイルの修正。
+---
+
+# Retro
+
+## 目次
+
+- [位置づけ](#位置づけ)
+- [手順](#手順)
+- [出力](#出力)
+- [呼ぶ](#呼ぶ)
+- [参照](#参照)
+
+## 位置づけ
+
+- `retro` は判断の役（Workflow）を持たず、出来事の収集・原因の層への静的な写し・同じ前提の再発検出だけを行う。判断は全て `loom:probe` に委ねる。
+- 振り返った出来事の印と差し戻し履歴は `retro` 自身の台帳に持ち、他のスキルの台帳は書き換えない。
+
+## 手順
+
+CLI は `node [SKILL_DIR]/scripts/retro-cli.mjs`（以下 `CLI`）。出力は JSON。
+
+1. 台帳を作る（既にあれば 2 へ）。
+
+   ```bash
+   CLI init --state <stateDir> [--units units.json] [--events events.json]
+   ```
+
+2. `CLI next --state <stateDir>` を流す。
+   - `stop: 'complete'` なら `out/retro/routes.json` に戻す先が書かれている。
+   - `step: 'probe'` なら、`out/retro/<query_file>` を引数として `loom:probe` を呼ぶ。
+3. `loom:probe` が `out/probe/<answer_file>` を書いたら、次の `CLI next --state <stateDir>` が自動で取り込む（明示的に取り込むなら `CLI import-probe --state <stateDir>`）。
+4. 2 に戻る。
+
+## 出力
+
+- `out/retro/routes.json`（`KIND.RETRO_ROUTES`）
+- `out/retro/probe-query-<bundle_id>.json`（`KIND.RETRO_QUERY`）
+- `out/retro/status.json`（`KIND.RETRO_STATUS`）
+
+## 呼ぶ
+
+| スキル | 条件 |
+|---|---|
+| `loom:probe` | `next` が `step: 'probe'` を返したとき（通常の原因探索、または同じ原因の 3 回目の差し戻し前の前提検証） |
+
+## 参照
+
+- [references/design.md](references/design.md): 出来事の収集・`layerOf`・前提の検証（`attack-the-premise`）・`routes.json` の契約。

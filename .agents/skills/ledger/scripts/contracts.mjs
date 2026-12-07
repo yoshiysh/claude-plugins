@@ -140,6 +140,7 @@ export const PROBE_QUERY_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   bundle_id: text,
   stage_label: text,
+  plan_guide: orNull(str),
   group: obj({ enabled: bool, guide: str, schema_hint: str }),
   units: list(obj({ id: text, path: text, file: text, start: int0, end: int0, context: bool })),
   facts: list(obj({
@@ -174,7 +175,7 @@ export const PROBE_QUERY_SCHEMA = obj({
     obligation: orNull(text),
     readable_files: list(obj({ id: text, file: text, start: int0, end: int0 })),
   })),
-})
+}, ['plan_guide'])
 export const PROBE_ANSWER_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   bundle_id: text,
@@ -185,6 +186,7 @@ export const PROBE_ANSWER_SCHEMA = obj({
     summary: str,
     quote: str,
     support: list(text),
+    basis: list(text),
     obligation: orNull(str),
     layer: orNull(str),
     added_findings: list(obj({
@@ -207,9 +209,24 @@ export const PROBE_ANSWER_SCHEMA = obj({
       claim_kind: orNull(CLAIM_KIND),
       evidence_level: orNull(EVIDENCE_LEVEL),
     }, ['obligation', 'layer', 'claim_kind', 'evidence_level'])),
-  }, ['obligation', 'layer'])),
+  }, ['obligation', 'layer', 'basis'])),
   undecided: list(obj({ intent_id: text, key: text, reason: str })),
   groups: orNull(obj({ groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })), unassigned: list(text) })),
+})
+export const RETRO_ROUTES_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  cycle: { type: 'int', min: 1 },
+  routes: list(obj({
+    event_id: text,
+    layer: orNull(str),
+    target: { type: 'string', enum: ['arch', 'unit_design', 'unit_test', 'unit_impl', 'goal', 'notes', 'human'] },
+    unit: orNull(str),
+    cause: str,
+    basis: list(text),
+    premise_refuted: bool,
+  })),
+  human: list(obj({ id: text, reason: str, text: str })),
+  notes: list(str),
 })
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
@@ -221,6 +238,8 @@ export const REGISTRY = Object.freeze([
   { kind: 'AUDIT_PHASE', dir: 'audit', file: 'phase.json', schema: AUDIT_PHASE_SCHEMA, status: false },
   { kind: 'PROBE_QUERY', dir: 'audit', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'PROBE_ANSWER', dir: 'probe', file: /^answer-[a-z0-9_-]+\.json$/, schema: PROBE_ANSWER_SCHEMA, status: false },
+  { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
+  { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
