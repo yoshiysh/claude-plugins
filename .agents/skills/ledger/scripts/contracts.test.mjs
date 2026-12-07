@@ -35,13 +35,19 @@ function mutate(obj, keys, value) {
 
 // 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
 const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
+const statusFor = (owner) => {
+  if (owner === 'audit') return validAuditStatus()
+  if (owner === 'test') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
+  if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
+  return validStatus()
+}
 
 // ---------------- 正しい契約ファイルの往復 ----------------
 
 for (const [owner, kind] of Object.entries(STATUS_OWNERS)) {
   test(`${owner} は out/${owner}/status.json を書け、readContract(stateDir, KIND.${kind}) が同じ値で読む`, (t) => {
     const { state, as } = setup(t)
-    const data = validStatus()
+    const data = statusFor(owner)
     as(owner).writeContract('status.json', data)
     assert.ok(existsSync(path.join(state, 'out', owner, 'status.json')))
     assert.deepEqual(readContract(state, KIND[kind]), data)
@@ -298,7 +304,7 @@ for (const [owner, file] of CLOSED_TARGETS) {
   test(`閉じたスキーマ（${owner} の ${file}）: 上の欄・「誰が」の欄・入れ子の object の知らない欄を足した status を writeContract が拒む`, (t) => {
     const { state, as } = setup(t)
     const W = as(owner)
-    const ok = owner === 'audit' ? validAuditStatus() : validStatus()
+    const ok = statusFor(owner)
     for (const bad of [{ ...ok, extra: 1 }, { ...ok, checked_by: 'loom' }, mutate(ok, ['stopped', 'extra'], 1), mutate(ok, ['events', 0, 'extra'], 1)]) {
       assert.throws(() => W.writeContract(file, bad), isLE)
     }
