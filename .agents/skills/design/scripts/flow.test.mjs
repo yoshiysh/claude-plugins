@@ -1,0 +1,164 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { cli, defaultArch, defaultSpec, setup, validGoal } from './test-harness.mjs'
+
+test('init: out/goal/goal.json が無いか unmet が残っている場合は拒否する', (t) => {
+  const s1 = setup(t, { goal: null })
+  assert.equal(s1.r.code, 2)
+
+  const s2 = setup(t, {
+    goal: validGoal({ unmet: [{ id: 'O1', outcome: '未対応の成果', quotes: [{ source: 'request', quote: '未対応の成果の引用文' }] }] }),
+  })
+  assert.equal(s2.r.code, 2)
+})
+
+test('通し: arch → spec → complete で out/design/design.json と設計書 Markdown が生成される', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+
+  const seen = []
+  const r = await s.drive({
+    arch: ({ inputs }) => {
+      seen.push('arch')
+      assert.deepEqual(inputs.cover_ids, ['AC1', 'D1'])
+      return defaultArch(inputs)
+    },
+    spec: ({ task, inputs }) => {
+      seen.push(`spec:${task.id}`)
+      assert.deepEqual(inputs.rows, ['X1-1', 'X1-2'])
+      return defaultSpec(inputs)
+    },
+  })
+
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(r.stop.design_file, 'design.json')
+  assert.equal(seen[0], 'arch')
+  assert.ok(seen.includes('spec:U1'))
+  assert.ok(seen.includes('spec:U2'))
+
+  const d = readContract(s.state, KIND.DESIGN)
+  assert.equal(d.goal_version, 'goal-v1')
+  assert.equal(d.units.length, 2)
+  assert.equal(d.contracts.length, 1)
+  assert.equal(d.contracts[0].rows[0].id, 'X1-1')
+  assert.equal(d.files.length, 3)
+
+  const archMd = s.readDoc('_architecture.md')
+  assert.ok(archMd.includes('| U1 トークン検証 | code |'))
+  assert.ok(archMd.includes('## 境界の約束'))
+  const u1Md = s.readDoc('U1.md')
+  assert.ok(u1Md.includes('# U1: トークン検証'))
+  assert.ok(u1Md.includes('U1S1'))
+  assert.ok(u1Md.includes('U1C1'))
+})
+
+test('rework と max_unit_rounds: 特定単位の差し戻しで依存元もやり直しになり、上限超過で needs_input → answer で再開できる', async (t) => {
+  const s = setup(t, { args: ['--max-unit-rounds', '1'] })
+  assert.equal(s.r.code, 0, s.r.error)
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete')
+
+  const before = readContract(s.state, KIND.DESIGN)
+  const h1 = before.units.find((u) => u.id === 'U1').design_hash
+
+  // 1 回目の rework（rounds=1 <= max_unit_rounds=1 なのでそのまま spec やり直し）
+  const rw1 = cli('rework', '--state', s.state, '--layer', 'unit', '--unit', 'U1', '--cause', '境界条件の抜け')
+  assert.equal(rw1.code, 0)
+  assert.deepEqual(rw1.touched.sort(), ['U1', 'U2'])
+
+  const r2 = await s.drive({
+    spec: ({ inputs }) => ({
+      ...defaultSpec(inputs),
+      spec: `${inputs.unit.title} の改訂仕様。\n原因（${inputs.causes.join(' / ')}）を解消した。`,
+    }),
+  })
+  assert.equal(r2.stop.stop, 'complete')
+  const after = readContract(s.state, KIND.DESIGN)
+  assert.notEqual(after.units.find((u) => u.id === 'U1').design_hash, h1)
+
+  // 2 回目の rework（rounds=2 > max_unit_rounds=1 なので needs_input で止まる）
+  const rw2 = cli('rework', '--state', s.state, '--layer', 'unit', '--unit', 'U1', '--cause', '再発した設計漏れ')
+  assert.equal(rw2.code, 0)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input')
+  assert.ok(n.questions.some((q) => q.id.startsWith('rounds:U1#')))
+
+  // 全 rounds 質問に answer して再開し完了する
+  for (const q of n.questions) {
+    assert.equal(cli('answer', '--state', s.state, '--id', q.id, '--text', '方針を補足して続行').code, 0)
+  }
+  const r3 = await s.drive({})
+  assert.equal(r3.stop.stop, 'complete')
+  const st = cli('status', '--state', s.state)
+  assert.ok(st.events.some((e) => e.kind === 'rework_requested'))
+  assert.ok(readLog(s.state).some((row) => row.kind === 'answer'))
+})
+
+test('拒まれる結果を 1 回提出して中断しても closeWave で試行が二重計上されない', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+  let failedOnce = false
+  const r = await s.drive({
+    arch: ({ inputs }) => {
+      if (!failedOnce) {
+        failedOnce = true
+        return { __submitThenAbort: { units: [], contracts: [], copies: [], inputs_read: [], inputs_not_read: [], questions: [] } }
+      }
+      return defaultArch(inputs)
+    },
+  })
+  assert.equal(r.stop.stop, 'complete')
+  const st = cli('status', '--state', s.state)
+  assert.equal(st.events.some((e) => e.kind === 'missing_arch'), false)
+})
+
+test('方式設計の質問・attempts:* の回答が status.json と役の inputs.answers に届き、改行・長文でも log で落ちず、rework で古い design.json が消える', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+
+  // 1) arch が 2 回続けて拒まれて attempts:arch で needs_input → status.json にも載る
+  const rFail = await s.drive({
+    arch: () => ({ units: [], contracts: [], copies: [], inputs_read: [], inputs_not_read: [], questions: [] }),
+  })
+  assert.equal(rFail.stop.stop, 'needs_input')
+  assert.ok(rFail.stop.questions.some((q) => q.id === 'attempts:arch'))
+  const stNeeds = readContract(s.state, KIND.DESIGN_STATUS)
+  assert.ok(stNeeds.questions.some((q) => q.id === 'attempts:arch'))
+
+  // 改行・200 字超の補足で answer しても log.tsv 制約で落ちない
+  const longNote = `方針の補足\n${'あ'.repeat(220)}`
+  assert.equal(cli('answer', '--state', s.state, '--id', 'attempts:arch', '--text', longNote).code, 0)
+
+  // 2) arch 再実行時に inputs.answers に補足が届き、さらに arch が質問 Q1 を出す
+  let archSawAnswer = false
+  const rQ = await s.drive({
+    arch: ({ inputs }) => {
+      archSawAnswer = (inputs.answers || []).some((a) => a.target === 'attempts:arch')
+      return {
+        ...defaultArch(inputs),
+        questions: [{ id: 'Q1', question: '終了コードの拡張を許すか', why_value_judgment: '利用者判断', options: ['はい', 'いいえ'] }],
+      }
+    },
+  })
+  assert.equal(archSawAnswer, true)
+  assert.equal(rQ.stop.stop, 'needs_input')
+  const q1Id = rQ.stop.questions.find((q) => q.id.startsWith('Q1#')).id
+  assert.equal(cli('answer', '--state', s.state, '--id', q1Id, '--text', 'いいえ').code, 0)
+
+  // 3) spec の inputs.answers に Q1 の回答が届き完了する
+  let specSawQ1 = false
+  const rDone = await s.drive({
+    spec: ({ inputs }) => {
+      if ((inputs.answers || []).some((a) => a.target === q1Id && a.text === 'いいえ')) specSawQ1 = true
+      return defaultSpec(inputs)
+    },
+  })
+  assert.equal(rDone.stop.stop, 'complete')
+  assert.equal(specSawQ1, true)
+  assert.ok(readContract(s.state, KIND.DESIGN))
+
+  // 4) rework すると古い design.json が消える
+  assert.equal(cli('rework', '--state', s.state, '--layer', 'unit', '--unit', 'U1', '--cause', '見直し').code, 0)
+  assert.equal(readContract(s.state, KIND.DESIGN), null)
+})

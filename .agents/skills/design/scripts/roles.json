@@ -1,0 +1,4 @@
+{
+  "architect": { "model": "opus", "effort": "medium" },
+  "unit_designer": { "model": "opus", "effort": "medium", "context_tokens": 1000000 }
+}

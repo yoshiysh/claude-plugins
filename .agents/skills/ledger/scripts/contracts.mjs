@@ -228,6 +228,47 @@ export const RETRO_ROUTES_SCHEMA = obj({
   human: list(obj({ id: text, reason: str, text: str })),
   notes: list(str),
 })
+export const DESIGN_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  goal_version: text,
+  version: text,
+  link_pattern: text,
+  arch_file: text,
+  files: list(text),
+  units: list(obj({
+    id: text,
+    kind: { type: 'string', enum: ['doc', 'code'] },
+    title: text,
+    responsibility: text,
+    paths: list(text),
+    tests: list(text),
+    test_uses: list(text),
+    depends_on: list(text),
+    covers: list(text),
+    design_hash: text,
+    file: text,
+    rounds: int0,
+  })),
+  contracts: list(obj({
+    id: text,
+    subject: text,
+    producer: text,
+    consumers: list(text),
+    rows: list(obj({
+      id: text,
+      value: text,
+      producer_does: text,
+      handling: list(obj({ unit: text, does: text })),
+    })),
+  })),
+  copies: list(obj({
+    id: text,
+    rule: text,
+    canonical: text,
+    copies: list(text),
+    check: text,
+  })),
+})
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
 const STATUS_DIRS = { LOOM_STATUS: 'loom', GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', TEST_STATUS: 'test', IMPLEMENT_STATUS: 'implement', VERIFY_STATUS: 'verify', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
@@ -240,6 +281,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'PROBE_ANSWER', dir: 'probe', file: /^answer-[a-z0-9_-]+\.json$/, schema: PROBE_ANSWER_SCHEMA, status: false },
   { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
+  { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

@@ -1,0 +1,626 @@
+// design の CLI（references/design.md）。方式設計（arch）と詳細設計（spec）の波を流し、out/design/design.json を書く。
+// 台帳・契約・描画ファイルは ledger の openLedger・readContract だけで読み書きする（INV-2・INV-3）。
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, lineOf, openLedger, packUnitsTo, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
+import {
+  C, DEFAULT_CONFIG, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
+  renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
+} from './design-core.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const CLI_PATH = fileURLToPath(import.meta.url)
+const STATUS_FILE = 'status.json'
+const DESIGN_FILE = 'design.json'
+const NO_RESULT = '結果のファイルが無いか JSON でない'
+
+const FLAGS = {
+  init: ['state', 'repo', 'input', 'target', 'baseline', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  next: ['state'],
+  ingest: ['state', 'call', 'result'],
+  claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
+  query: ['state', 'call', 'worker', 'task'],
+  submit: ['state', 'call', 'worker', 'task'],
+  rework: ['state', 'layer', 'unit', 'cause', 'file'],
+  answer: ['state', 'id', 'text'],
+  dismiss: ['state', 'id', 'reason'],
+  config: ['state', 'max-unit-rounds', 'max-agents-total'],
+  hint: ['state', 'text'],
+  status: ['state'],
+}
+const REPEAT = new Set(['input', 'target', 'unit', 'cause'])
+
+const fail = (message, extra) => new LedgerError(message, extra)
+function parse(command, argv) {
+  const allowed = FLAGS[command]
+  const o = {}
+  for (let i = 0; i < argv.length; i += 2) {
+    const m = /^--([a-z-]+)$/.exec(argv[i])
+    if (!m || !allowed.includes(m[1])) throw fail(`${command} が受けない引数: ${argv[i]}`)
+    if (i + 1 >= argv.length) throw fail(`--${m[1]} に値が無い`)
+    if (REPEAT.has(m[1])) (o[m[1]] || (o[m[1]] = [])).push(argv[i + 1])
+    else {
+      if (Object.hasOwn(o, m[1])) throw fail(`--${m[1]} が 2 つある`)
+      o[m[1]] = argv[i + 1]
+    }
+  }
+  return o
+}
+const need = (o, k) => { if (typeof o[k] !== 'string' || !o[k]) throw fail(`--${k} が要る`); return o[k] }
+const posInt = (v, flag) => { if (!/^[1-9]\d*$/.test(String(v))) throw fail(`--${flag} は正の整数: ${v}`); return Number(v) }
+const read = (f) => readFileSync(f, 'utf8')
+const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
+const validate = (L) => ledgerProblems(L)
+const writeStatus = (H, L) => H.writeContract(STATUS_FILE, statusOf(L))
+const persist = (H, L) => { H.save(L); writeStatus(H, L) }
+const logDecision = (s) => String(s).replace(/[\t\r\n]+/g, ' ').trim().slice(0, 200)
+
+function rolesOf(o) {
+  const base = JSON.parse(read(path.join(HERE, 'roles.json')))
+  if (o.roles === undefined) return base
+  let over
+  try { over = JSON.parse(read(o.roles)) } catch (e) { throw fail(`--roles を JSON として読めない: ${e.message}`) }
+  if (!over || typeof over !== 'object' || Array.isArray(over)) throw fail('--roles は object である必要がある')
+  const out = { ...base }
+  for (const [k, v] of Object.entries(over)) {
+    if (!Object.hasOwn(base, k)) throw fail(`--roles に知らない役: ${k}`)
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw fail(`--roles の役 ${k} が object でない`)
+    out[k] = { ...base[k], ...v }
+  }
+  return out
+}
+
+// 描画した設計書を H.writeOwn('docs/<name>', md) で保存する（stateDir を node:fs で直に触らない）。
+function syncRenderedDocs(H, L) {
+  const docs = renderDesign(L)
+  for (const [name, md] of Object.entries(docs)) {
+    H.writeOwn(`docs/${name}`, md)
+  }
+  return docs
+}
+
+function docsDirOf(stateArg) {
+  return path.join(path.resolve(stateArg), 'design', 'docs')
+}
+
+function archInputsOf(L) {
+  const out = [...arr(L.inputs)]
+  if (L.mode === 'update') for (const t of arr(L.targets)) if (!out.includes(t)) out.push(t)
+  if (L.baseline && !out.includes(L.baseline)) out.push(L.baseline)
+  return out
+}
+
+function ownedRepoPaths(L) {
+  const out = []
+  for (const u of unitList(L)) {
+    for (const f of [...arr(u.paths), ...arr(u.tests)]) {
+      const abs = path.join(L.repo, f)
+      if (existsSync(abs) && !statSync(abs).isDirectory() && !out.includes(f)) out.push(f)
+    }
+  }
+  return out
+}
+
+function premisePathsOf(L) {
+  const out = [...archInputsOf(L)]
+  for (const t of arr(L.targets)) if (!out.includes(t)) out.push(t)
+  for (const f of ownedRepoPaths(L)) if (!out.includes(f)) out.push(f)
+  return out
+}
+
+function makeReader(L) {
+  return (p) => {
+    const abs = path.isAbsolute(p) ? p : path.join(L.repo, p)
+    if (!existsSync(abs)) return null
+    try {
+      if (statSync(abs).isDirectory()) return null
+      return read(abs)
+    } catch {
+      return null
+    }
+  }
+}
+
+function makeIsDir(L) {
+  return (rel) => {
+    const abs = path.join(L.repo, rel)
+    try { return existsSync(abs) && statSync(abs).isDirectory() } catch { return false }
+  }
+}
+
+// ---------------- init ----------------
+function cmdInit(o) {
+  const stateArg = need(o, 'state')
+  const repo = path.resolve(need(o, 'repo'))
+  if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
+  const mode = o.mode || 'create'
+  if (!['create', 'update'].includes(mode)) throw fail(`--mode は create か update: ${mode}`)
+
+  const goal = readContract(stateArg, KIND.GOAL)
+  if (!goal) throw fail('目標の契約（out/goal/goal.json）が無い（先に目標を固定する）')
+  if (arr(goal.unmet).length) throw fail(`目標の契約に受け止められていない成果が ${goal.unmet.length} 件残っている`)
+
+  const inputs = arr(o.input).map((p) => {
+    const abs = path.resolve(p)
+    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--input が読めない: ${abs}`)
+    return abs
+  })
+  const targets = arr(o.target).map((p) => {
+    const abs = path.resolve(p)
+    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--target が読めない: ${abs}`)
+    return abs
+  })
+  let baseline = null
+  if (o.baseline !== undefined) {
+    const abs = path.resolve(o.baseline)
+    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--baseline が読めない: ${abs}`)
+    baseline = abs
+  }
+  const roles = rolesOf(o)
+  const config = {
+    max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
+    max_unit_rounds: o['max-unit-rounds'] !== undefined ? posInt(o['max-unit-rounds'], 'max-unit-rounds') : DEFAULT_CONFIG.max_unit_rounds,
+  }
+
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, roles, config })
+    H.init(L)
+    writeStatus(H, L)
+    H.writeLauncher(CLI_PATH, 'design-cli.mjs')
+    return { ok: true, state: path.resolve(stateArg), goal_version: goal.version }
+  })
+}
+
+// ---------------- 波の組み立て ----------------
+function unitBytesOf(L, u, renderedDocs) {
+  let sum = Buffer.byteLength(renderedDocs[`${u.id}.md`] || '', 'utf8')
+  for (const rel of arr(u.paths)) {
+    const abs = path.join(L.repo, rel)
+    try { if (existsSync(abs) && !statSync(abs).isDirectory()) sum += statSync(abs).size } catch { /* ignore */ }
+  }
+  return Math.max(1, sum)
+}
+
+function stageRows(L, d, inCallRows = 0) {
+  const left = Math.max(0, L.config.max_agents_total - (L.agents.length + inCallRows))
+  if (left < 1) return []
+  if (d.step === 'arch') {
+    const r = L.roles.architect
+    return [{ id: 'a1', role: 'architect', model: r.model, effort: r.effort, stage: 'arch' }]
+  }
+  if (d.step === 'spec') {
+    const r = L.roles.unit_designer
+    const need = unitList(L).filter((u) => u.need_design)
+    const rendered = renderDesign(L)
+    const cap = lineOf(L.roles, ['unit_designer'])
+    const batches = packUnitsTo(need, (u) => unitBytesOf(L, u, rendered), cap)
+    const n = Math.min(left, C.LIMITS.maxAgents - inCallRows, Math.max(1, batches.length))
+    return Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, role: 'unit_designer', model: r.model, effort: r.effort, stage: 'spec' }))
+  }
+  return []
+}
+
+// ---------------- next ----------------
+function cmdNext(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
+    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
+      L.fail_streak = 0
+      L.stopped = null
+    }
+    syncRenderedDocs(H, L)
+    const d = decide(L)
+    if (d.stop) {
+      let designFile = null
+      if (d.stop === 'complete') {
+        const contract = designContractOf(L, docsDirOf(stateArg))
+        H.writeContract(DESIGN_FILE, contract)
+        designFile = DESIGN_FILE
+      }
+      L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
+      persist(H, L)
+      return {
+        stop: d.stop,
+        reasons: d.reasons,
+        ...(d.cause ? { cause: d.cause } : {}),
+        ...(d.questions ? { questions: d.questions } : {}),
+        ...(designFile ? { design_file: designFile } : {}),
+      }
+    }
+    const rows = stageRows(L, d)
+    if (!rows.length) {
+      L.stopped = { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
+      persist(H, L)
+      return { stop: 'limit', reasons: L.stopped.reasons }
+    }
+    L.wave_seq += 1
+    const callId = `C${L.calls.length + 1}`
+    const cli = H.writeLauncher(CLI_PATH, 'design-cli.mjs')
+    const args = { state: path.resolve(stateArg), callId, wave: { id: L.wave_seq, rows }, cli }
+    L.pending = {
+      call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows,
+      launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
+      next: null, taken: {}, done_tasks: {}, submitted: {},
+      claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
+      hints: [], args, events_at: L.events.length, opened_at: Date.now(), rows_total: rows.length,
+    }
+    L.stopped = null
+    persist(H, L)
+    return { step: d.step, call_id: callId, args, estimate_agents: rows.length }
+  })
+}
+
+// ---------------- ingest / closeWave ----------------
+const progressOf = () => 'accepted'
+
+function closeWave(L) {
+  const P = L.pending
+  if (!P) return
+  for (const [wid, taskIds] of Object.entries(P.taken || {})) {
+    const done = new Set(P.done_tasks[wid] || [])
+    const sub = new Set((P.submitted && P.submitted[wid]) || [])
+    for (const tid of taskIds) {
+      if (done.has(tid) || sub.has(tid)) continue
+      if (P.step === 'arch' && tid === 'arch') {
+        L.arch_tries = (L.arch_tries || 0) + 1
+        addEvent(L, { stage: 'arch', kind: 'missing_arch', text: '方式設計が取ったまま提出されなかった' })
+      } else if (P.step === 'spec' && L.units[tid] && L.units[tid].need_design) {
+        L.units[tid].tries = (L.units[tid].tries || 0) + 1
+        addEvent(L, { stage: 'spec', kind: 'missing_spec', text: `単位 ${tid} の詳細設計が取ったまま提出されなかった`, unit: tid })
+      }
+    }
+  }
+}
+
+function promoteWave(L, P) {
+  if (!P.next) return
+  closeWave(L)
+  P.progressed = P.progressed || P.accepted > 0
+  P.prev_submits = (P.prev_submits || 0) + (P.submits || 0)
+  P.step = P.next.step
+  P.wave_id = P.next.wave_id
+  P.workers = P.next.workers
+  P.taken = {}
+  P.done_tasks = {}
+  P.submitted = {}
+  P.claims = 0
+  P.submits = 0
+  P.accepted = 0
+  P.launched.push({ id: P.wave_id, step: P.step, workers: P.workers })
+  P.next = null
+}
+
+function cmdIngest(o) {
+  const H = ledgerOf(o)
+  let rejected = []
+  const L = H.ingest({ call: need(o, 'call'), resultFile: path.resolve(need(o, 'result')) }, {
+    validate,
+    progressOf,
+    promote: promoteWave,
+    closeWave: (X) => {
+      rejected = X.events.slice(X.pending.events_at || 0).filter((e) => e.kind === 'rejected_output').map((e) => e.text)
+      closeWave(X)
+    },
+  })
+  syncRenderedDocs(H, L)
+  writeStatus(H, L)
+  return { ok: true, rejected }
+}
+
+// ---------------- claim ----------------
+function nextWaveOrHalt(L, P) {
+  if (Date.now() - (P.opened_at || 0) > C.LIMITS.timeoutMs - C.LIMITS.agentTimeoutMs) {
+    return { halt: true, halt_kind: 'time', reason: '時間上限に近づいた' }
+  }
+  const d = decide(L)
+  if (d.stop) return { halt: true, halt_kind: 'stop', reason: d.reasons[0] || d.stop }
+  if (P.next && P.next.step === d.step) return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
+  const rows = stageRows(L, d, P.rows_total || 0)
+  if (!rows.length) return { halt: true, halt_kind: 'limit', reason: '起動数の上限に達した' }
+  if ((P.rows_total || 0) + rows.length > C.LIMITS.maxAgents) return { halt: true, halt_kind: 'rows', reason: '1 呼び出しの起動数上限に達した' }
+  L.wave_seq += 1
+  P.rows_total = (P.rows_total || 0) + rows.length
+  P.next = { wave_id: L.wave_seq, step: d.step, workers: rows }
+  return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
+}
+
+function cmdClaim(o) {
+  const H = ledgerOf(o)
+  return H.claim(o, {
+    validate,
+    take: (L, P, { at, w }) => {
+      if (at === 'old') return { ok: true, done: true }
+      if (at === 'next') promoteWave(L, P)
+      const d = decide(L)
+      if (d.stop || d.step !== P.step) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
+
+      const done = new Set(P.done_tasks[w.id] || [])
+      const sc = submitCmd(P.args.state, P.call_id, w, P.args.cli)
+
+      if (P.step === 'arch') {
+        if (done.has('arch') || !L.need_arch) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
+        P.taken[w.id] = ['arch']
+        P.claims += 1
+        return { ok: true, tasks: [{ id: 'arch', kind: 'arch', result_path: H.resultPath(P.call_id, w.id, 'arch') }], submit_cmd: sc }
+      }
+
+      if (P.step === 'spec') {
+        const takenByOthers = new Set(Object.entries(P.taken || {}).filter(([k]) => k !== w.id).flatMap(([, vs]) => vs))
+        const alreadyDone = new Set(Object.values(P.done_tasks || {}).flat())
+        const avail = unitList(L).filter((u) => u.need_design && !done.has(u.id) && !alreadyDone.has(u.id) && !takenByOthers.has(u.id))
+        if (!avail.length) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
+        const rendered = renderDesign(L)
+        const cap = lineOf(L.roles, ['unit_designer'])
+        const batch = packUnitsTo(avail, (u) => unitBytesOf(L, u, rendered), cap)[0] || [avail[0]]
+        P.taken[w.id] = batch.map((u) => u.id)
+        P.claims += 1
+        return {
+          ok: true,
+          tasks: batch.map((u) => ({ id: u.id, kind: 'spec', result_path: H.resultPath(P.call_id, w.id, u.id) })),
+          submit_cmd: sc,
+        }
+      }
+      return { ok: true, done: true }
+    },
+  })
+}
+
+// ---------------- query ----------------
+function cmdQuery(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  const taskId = need(o, 'task')
+  return H.query(o, {
+    validate,
+    inputs: (L, P) => {
+      const docsDir = docsDirOf(stateArg)
+      const base = {
+        mode: L.mode,
+        repo: L.repo,
+        goal: L.goal.text,
+        items: L.goal.goal,
+        criteria: L.goal.criteria,
+        constraints: L.goal.constraints,
+        decisions: L.goal.decisions,
+        answers: arr(L.answers),
+        hints: H.hints(),
+      }
+      if (P.step === 'arch') {
+        if (taskId !== 'arch') throw fail(`arch の段に知らない task: ${taskId}`)
+        return {
+          ok: true,
+          inputs: {
+            ...base,
+            input_paths: archInputsOf(L),
+            cover_ids: coverIdsOf(L),
+            baseline: L.baseline,
+            previous: L.arch ? path.join(docsDir, '_architecture.md') : null,
+            causes: L.arch ? arr(L.arch_causes) : [],
+          },
+        }
+      }
+      if (P.step === 'spec') {
+        const u = L.units[taskId]
+        if (!u) throw fail(`存在しない単位の task: ${taskId}`)
+        return {
+          ok: true,
+          inputs: {
+            ...base,
+            unit: unitFields(u),
+            rows: rowIdsOf(L, u.id),
+            architecture: path.join(docsDir, '_architecture.md'),
+            input_paths: archInputsOf(L),
+            premise_paths: premisePathsOf(L),
+            baseline: L.baseline,
+            previous: u.design_hash ? path.join(docsDir, `${u.id}.md`) : null,
+            causes: arr(u.causes),
+          },
+        }
+      }
+      throw fail(`query に対応していない段: ${P.step}`)
+    },
+  })
+}
+
+// ---------------- submit ----------------
+function cmdSubmit(o) {
+  const H = ledgerOf(o)
+  const taskId = need(o, 'task')
+  return H.submit({ call: need(o, 'call'), worker: need(o, 'worker'), task: taskId }, {
+    validate,
+    accept: (L, P, w, result) => {
+      const taken = P.taken[w.id] || []
+      const done = P.done_tasks[w.id] || (P.done_tasks[w.id] = [])
+      if (!taken.includes(taskId) || done.includes(taskId)) throw fail(`取っていないか出し終えた担当の提出: ${taskId}`)
+      P.submits += 1
+      const sub = (P.submitted || (P.submitted = {}))[w.id] || (P.submitted[w.id] = [])
+      if (!sub.includes(taskId)) sub.push(taskId)
+
+      const reject = (problems, onDrop) => {
+        addEvent(L, { stage: P.step, kind: 'rejected_output', text: problems.join(' / '), ref: taskId, ...(P.step === 'spec' ? { unit: taskId } : {}) })
+        const dropped = onDrop()
+        if (dropped) done.push(taskId)
+        return { ok: false, problems, dropped }
+      }
+
+      const readText = makeReader(L)
+      if (P.step === 'arch') {
+        const ps = result === null
+          ? [NO_RESULT]
+          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L) })
+        if (ps.length) {
+          return reject(ps, () => {
+            L.arch_tries = (L.arch_tries || 0) + 1
+            return L.arch_tries >= MAX_ATTEMPTS
+          })
+        }
+        H.removeContract(DESIGN_FILE)
+        syncRenderedDocs(H, L)
+        done.push(taskId)
+        P.accepted += 1
+        return { ok: true, problems: [], dropped: false }
+      }
+
+      if (P.step === 'spec') {
+        const u = L.units[taskId]
+        const ps = result === null
+          ? [NO_RESULT]
+          : submitSpec(L, taskId, result, { readable: premisePathsOf(L), readText })
+        if (ps.length) {
+          return reject(ps, () => {
+            if (u) u.tries = (u.tries || 0) + 1
+            return u ? u.tries >= MAX_ATTEMPTS : true
+          })
+        }
+        H.removeContract(DESIGN_FILE)
+        syncRenderedDocs(H, L)
+        done.push(taskId)
+        P.accepted += 1
+        return { ok: true, problems: [], dropped: false }
+      }
+
+      throw fail(`submit に対応していない段: ${P.step}`)
+    },
+  })
+}
+
+// ---------------- rework / answer / dismiss / config / hint / status ----------------
+function cmdRework(o) {
+  let req = { arch: false, units: [], causes: {} }
+  if (o.file) {
+    const abs = path.resolve(o.file)
+    if (!existsSync(abs)) throw fail(`--file が存在しない: ${abs}`)
+    let parsed
+    try { parsed = JSON.parse(read(abs)) } catch (e) { throw fail(`--file を JSON として読めない: ${e.message}`) }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw fail('--file は object である必要がある')
+    req = { arch: !!parsed.arch, units: arr(parsed.units), causes: parsed.causes && typeof parsed.causes === 'object' ? parsed.causes : {} }
+  } else {
+    const layer = need(o, 'layer')
+    if (!['arch', 'unit'].includes(layer)) throw fail(`--layer は arch か unit: ${layer}`)
+    if (layer === 'arch') {
+      req = { arch: true, units: [], causes: { arch: arr(o.cause) } }
+    } else {
+      const units = arr(o.unit)
+      if (!units.length) throw fail('--layer unit には --unit が 1 つ以上要る')
+      const causes = Object.fromEntries(units.map((u) => [u, arr(o.cause)]))
+      req = { arch: false, units, causes }
+    }
+  }
+  if (!req.arch && !req.units.length) throw fail('差し戻しの対象（arch または units）が 1 つも無い')
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため rework できない')
+    for (const id of req.units) if (!L.units[id]) throw fail(`存在しない単位: ${id}`)
+    const r = applyRework(L, req)
+    addEvent(L, { stage: 'rework', kind: 'rework_requested', text: `差し戻し: arch=${r.arch} units=[${r.touched.join(',')}]` })
+    H.removeContract(DESIGN_FILE)
+    persist(H, L)
+    return { ok: true, ...r, cycle: L.cycle }
+  })
+}
+
+function applyResolution(H, L, { id, kind, text }) {
+  if (L.pending) throw fail(`未回収の呼び出し（pending）が開いているため ${kind} できない`)
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  if (id === 'attempts:arch') {
+    L.arch_tries = 0
+    L.answers.push({ target: id, kind, text })
+  } else if (id.startsWith('attempts:')) {
+    const uid = id.slice('attempts:'.length)
+    if (!L.units[uid]) throw fail(`存在しない単位の id: ${id}`)
+    L.units[uid].tries = 0
+    L.answers.push({ target: id, kind, text })
+  } else if (id.startsWith('rounds:arch#')) {
+    if (!L.human.some((h) => h.id === id)) throw fail(`台帳に無い質問 id: ${id}`)
+    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
+    L.arch_rounds = 0
+    L.answers.push({ target: id, kind, text })
+  } else if (id.startsWith('rounds:')) {
+    if (!L.human.some((h) => h.id === id)) throw fail(`台帳に無い質問 id: ${id}`)
+    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
+    const uid = id.slice('rounds:'.length, id.indexOf('#'))
+    if (L.units[uid]) L.units[uid].rounds = 0
+    L.answers.push({ target: id, kind, text })
+  } else if (L.human.some((h) => h.id === id)) {
+    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
+    L.answers.push({ target: id, kind, text })
+  } else {
+    throw fail(`台帳に無い質問 id: ${id}`)
+  }
+  L.stopped = null
+  addEvent(L, { stage: kind, kind: `human_${kind}`, text: `${id}: ${text}`, ref: id })
+  const ev = L.events.at(-1)
+  persist(H, L)
+  H.log({ kind, decision: logDecision(`${kind} ${id}: ${text}`), pointers: [`id:${ev.id}`] })
+  return { ok: true, id }
+}
+
+function cmdAnswer(o) {
+  const id = need(o, 'id')
+  const text = need(o, 'text')
+  const H = ledgerOf(o)
+  return H.withLock(() => applyResolution(H, H.load(validate), { id, kind: 'answer', text }))
+}
+
+function cmdDismiss(o) {
+  const id = need(o, 'id')
+  const text = need(o, 'reason')
+  const H = ledgerOf(o)
+  return H.withLock(() => applyResolution(H, H.load(validate), { id, kind: 'dismiss', text }))
+}
+
+function cmdConfig(o) {
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    const changed = []
+    if (o['max-agents-total'] !== undefined) { L.config.max_agents_total = posInt(o['max-agents-total'], 'max-agents-total'); changed.push(`max_agents_total=${L.config.max_agents_total}`) }
+    if (o['max-unit-rounds'] !== undefined) { L.config.max_unit_rounds = posInt(o['max-unit-rounds'], 'max-unit-rounds'); changed.push(`max_unit_rounds=${L.config.max_unit_rounds}`) }
+    if (!changed.length) throw fail('変更する設定（--max-agents-total / --max-unit-rounds）が 1 つも無い')
+    L.stopped = null
+    addEvent(L, { stage: 'config', kind: 'config_updated', text: changed.join(', ') })
+    const ev = L.events.at(-1)
+    persist(H, L)
+    H.log({ kind: 'limit', decision: logDecision(`config ${changed.join(', ')}`), pointers: [`id:${ev.id}`] })
+    return { ok: true, config: L.config }
+  })
+}
+
+function cmdHint(o) {
+  return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')) }
+}
+
+function cmdStatus(o) {
+  const H = ledgerOf(o)
+  return statusOf(H.load(validate))
+}
+
+const COMMANDS = {
+  init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
+  rework: cmdRework, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+}
+
+export function main(argv) {
+  const [cmd, ...rest] = argv || []
+  if (!cmd || !Object.hasOwn(COMMANDS, cmd)) return { code: 2, output: { ok: false, error: `知らないコマンド: ${cmd || '(空)'}` } }
+  try {
+    return { code: 0, output: COMMANDS[cmd](parse(cmd, rest)) }
+  } catch (e) {
+    if (e instanceof LedgerError) return { code: e.extra && e.extra.busy ? 3 : 2, output: { ok: false, error: e.message, ...(e.extra || {}) } }
+    return { code: 1, output: { ok: false, error: String((e && e.message) || e) } }
+  }
+}
+
+export function runMain(argv = process.argv.slice(2)) {
+  const { code, output } = main(argv)
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+  process.exitCode = code
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === CLI_PATH) runMain()
