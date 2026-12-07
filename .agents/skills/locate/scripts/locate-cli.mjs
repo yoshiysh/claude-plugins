@@ -8,7 +8,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LedgerError, openLedger, readLatestOwn } from '../../ledger/scripts/api.mjs'
-import { MAP_FORMAT, MAX_AGENTS_PER_CALL, cmpStr, commonContextBytes, enumerateTree, extractNames, nameAppearsIn, normalizeTerm, packBundles, rankCandidates, sha, termBytes } from './locate-core.mjs'
+import { MAP_FORMAT, MAX_AGENTS_PER_CALL, commonContextBytes, enumerateTree, extractNames, nameAppearsIn, normalizeTerm, packBundles, rankCandidates, sha, termBytes } from './locate-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -29,7 +29,7 @@ const ledgerOf = (stateDir, extra = {}) => openLedger(import.meta.url, stateDir,
 const MULTI = ['term', 'vocabulary']
 const KNOWN = {
   init: ['state', 'store', 'repo', 'term', 'vocabulary', 'roles', 'max-agents-total'],
-  next: ['state'], claim: ['state', 'call', 'worker'], submit: ['state', 'call', 'worker', 'result'],
+  next: ['state'], claim: ['state', 'call', 'worker'], submit: ['state', 'call', 'worker'],
   ingest: ['state', 'call', 'result'], query: ['state', 'term'], search: ['state', 'name', 'limit'], status: ['state'],
 }
 function parse(argv) {
@@ -57,7 +57,9 @@ function posInt(o, k) {
 }
 
 const snapRel = (hash) => `snap/${hash}.txt`
-const snapAbs = (dir, hash) => path.join(dir, 'locate', 'snap', `${hash}.txt`)
+const proposeResultRel = (callId, worker) => `results/${callId}-${worker}.json`
+const verifyWorkRel = (callId, worker) => `verify/${callId}-${worker}`
+const resultRelFor = (call, worker) => (call.stage === 'propose' ? proposeResultRel(call.id, worker) : `${verifyWorkRel(call.id, worker)}/result.json`)
 
 function writeSnap(H, hash, buf) {
   const rel = snapRel(hash)
@@ -71,9 +73,11 @@ function parseMapText(raw) {
   return { map }
 }
 function load(H, dir) {
-  if (!H.ownExists(MAP_NAME)) throw new Fail(`対応表が無い: ${path.join(dir, 'locate', MAP_NAME)}（init を先に流す）`)
-  const { map, problem, format } = parseMapText(H.readOwn(MAP_NAME))
-  const mp = path.join(dir, 'locate', MAP_NAME)
+  const mp = H.ownPath(MAP_NAME)
+  if (!H.ownExists(MAP_NAME)) throw new Fail(`対応表が無い: ${mp}（init を先に流す）`)
+  let raw = ''
+  try { raw = H.readOwn(MAP_NAME) } catch { raw = '' }
+  const { map, problem, format } = parseMapText(raw)
   if (problem === 'unreadable') throw new Fail(`対応表が読めない: ${mp}`)
   if (problem === 'format') throw new Fail(`対応表の形式が ${MAP_FORMAT} と違う: ${format}（新しい stateDir で init からやり直す）`)
   if (problem === 'entries') throw new Fail(`対応表の形式が古い（対応の一覧を持たない）: ${mp}`)
@@ -143,12 +147,11 @@ function repoKey(repoReal) {
   const base = realpathSync(path.resolve(repoReal, r.stdout.trim()))
   return `${path.basename(path.dirname(base))}-${sha(base).slice(0, 12)}`
 }
-function readPriorRun(keyDir) {
-  const latest = readLatestOwn(import.meta.url, keyDir, MAP_NAME)
+function readPriorRun(keyDir, repoReal) {
+  const latest = readLatestOwn(import.meta.url, keyDir, MAP_NAME, { outsideOf: repoReal })
   if (!latest) return { priorDir: null, prior: null }
-  const mp = path.join(latest.state, 'locate', MAP_NAME)
   const { map, problem } = parseMapText(latest.text)
-  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${mp}（この最新の run を ${path.dirname(latest.state)} の外へ退けるか、別の --store で始める）`] })
+  if (problem) throw new Fail('init の入力が定まらない', { problems: [`前の表の形式が ${MAP_FORMAT} と違う（${{ unreadable: 'JSON として読めない', format: '形式名が違う', entries: 'entries が配列でない' }[problem]}）: ${latest.file}（この最新の run を ${path.dirname(latest.state)} の外へ退けるか、別の --store で始める）`] })
   return { priorDir: latest.state, prior: map }
 }
 const DECIDED = (e) => e.status === 'verified' || (e.status === 'rejected' && e.evidence && (e.evidence.kind === 'deterministic' || e.evidence.kind === 'verifier'))
@@ -172,13 +175,6 @@ function carriedSummary(S, entries) {
     terms: S.meta.terms.filter((t) => nts.has(t.normalized_term)).map((t) => t.term),
     entries: { verified: carried.filter((e) => e.status === 'verified').length, invalid: carried.filter((e) => e.status === 'invalid').length },
   }
-}
-
-function insideRepo(targetAbs, repoReal, repoAbs) {
-  const t = path.resolve(targetAbs)
-  if (t === repoReal || t.startsWith(repoReal + path.sep)) return true
-  if (t === repoAbs || t.startsWith(repoAbs + path.sep)) return true
-  return false
 }
 
 function cmdInit(o) {
@@ -208,11 +204,8 @@ function cmdInit(o) {
     keyDir = path.join(path.resolve(o.store), key)
     dir = path.join(keyDir, `${new Date().toISOString().replace(/[-:.]/g, '')}-${randomBytes(3).toString('hex')}`)
   }
-  if (repoReal && dir && insideRepo(dir, repoReal, repoAbs)) {
-    problems.push(`stateDir が対象 repo のツリーの中にある: ${dir}（対応表は作業ツリーの外に保存する）`)
-  }
   if (problems.length) throw new Fail('init の入力が定まらない', { problems })
-  if (keyDir) ({ priorDir, prior } = readPriorRun(keyDir))
+  if (keyDir) ({ priorDir, prior } = readPriorRun(keyDir, repoReal))
   const roles = { ...JSON.parse(read(path.join(HERE, 'roles.json'))), ...(o.roles ? JSON.parse(read(o.roles)) : {}) }
   for (const k of ['proposer', 'verifier']) if (!roles[k] || !roles[k].model || !roles[k].effort) throw new Fail(`roles に ${k} の model と effort が要る`)
   const maxAgents = posInt(o, 'max-agents-total') ?? 32
@@ -220,7 +213,7 @@ function cmdInit(o) {
   const H = ledgerOf(dir, { createState: true, outsideOf: repoReal })
   return H.withLock(() => {
     if (H.ownExists(MAP_NAME)) {
-      throw new Fail('init の入力が定まらない', { problems: [`stateDir に対応表が既にある: ${path.join(dir, 'locate', MAP_NAME)}（--state の run は持ち越さない。持ち越すなら --store で新しい run を作る）`] })
+      throw new Fail('init の入力が定まらない', { problems: [`stateDir に対応表が既にある: ${H.ownPath(MAP_NAME)}（--state の run は持ち越さない。持ち越すなら --store で新しい run を作る）`] })
     }
     const found = enumerateTree(repoReal)
     for (const f of found) writeSnap(H, f.hash, readFileSync(path.join(repoReal, f.path)))
@@ -265,15 +258,20 @@ function addAssignment(S, call, roleKey, extra) {
   return a
 }
 function finishCall(S, call) {
+  const cli = S.H.writeLauncher(CLI_PATH, LAUNCHER)
+  const paths = {}
+  for (const w of call.rows) {
+    paths[w.id] = call.stage === 'propose'
+      ? { result: S.H.ownPath(proposeResultRel(call.id, w.id)) }
+      : { work: S.H.ownPath(verifyWorkRel(call.id, w.id)) }
+  }
   const argsRel = `args-${call.id}.json`
-  call.args_path = path.join(S.dir, 'locate', argsRel)
-  S.H.writeOwn(argsRel, JSON.stringify({ state: S.dir, callId: call.id, wave: { id: call.wave_id, rows: call.rows } }, null, 1))
+  call.args_path = S.H.ownPath(argsRel)
+  S.H.writeOwn(argsRel, JSON.stringify({ state: S.dir, callId: call.id, wave: { id: call.wave_id, rows: call.rows }, cli, paths }, null, 1))
   S.meta.agents_launched += call.rows.length
-  S.H.writeLauncher(CLI_PATH, LAUNCHER)
 }
 const packLine = (role) => (role.context_tokens ?? 1000000) * 1 / 4 * 2
 
-const verifyWorkRel = (callId, worker) => `verify/${callId}-${worker}`
 function writeVerifyWorkDir(S, a) {
   const base = verifyWorkRel(a.call, a.worker)
   S.H.writeOwn(`${base}/assignment.json`, JSON.stringify({
@@ -284,10 +282,7 @@ function writeVerifyWorkDir(S, a) {
   S.H.writeOwn(`${base}/locate/${FILES_NAME}`, JSON.stringify(S.files, null, 1))
   S.H.writeOwn(`${base}/locate/${MAP_NAME}`, JSON.stringify({ format: MAP_FORMAT, entries: [] }, null, 1))
   S.H.writeOwn(`${base}/locate/${META_NAME}`, JSON.stringify({ role: 'verify-work' }, null, 1))
-  for (const f of S.files.files) {
-    const dstRel = `${base}/locate/${snapRel(f.hash)}`
-    if (!S.H.ownExists(dstRel)) S.H.writeOwn(dstRel, S.H.readOwn(snapRel(f.hash)))
-  }
+  for (const f of S.files.files) S.H.linkOwn(snapRel(f.hash), `${base}/locate/${snapRel(f.hash)}`)
   S.H.writeLauncher(CLI_PATH, `${base}/${LAUNCHER}`)
 }
 
@@ -360,7 +355,7 @@ function cmdClaim(o) {
     return {
       ok: true, call: callId, worker, assignment: a.id, stage: 'propose',
       terms: a.terms.map((nt) => termObj(S, nt)),
-      files: S.files.files.filter((f) => !f.missing).map((f) => ({ path: f.path, hash: f.hash, snap: snapAbs(dir, f.hash) })),
+      files: S.files.files.filter((f) => !f.missing).map((f) => ({ path: f.path, hash: f.hash, snap: H.ownPath(snapRel(f.hash)) })),
       names: extractNames(snapshotFiles(S)),
     }
   }
@@ -471,7 +466,11 @@ function cmdSubmit(o) {
     refreshFiles(S)
     try {
       const { call, a } = assignmentFor(S, o)
-      const res = readResult(o)
+      const rfRel = resultRelFor(call, a.worker)
+      const rfAbs = H.ownPath(rfRel)
+      if (!H.ownExists(rfRel)) throw new Fail(`結果ファイルが無い: ${rfAbs}`)
+      let res
+      try { res = JSON.parse(H.readOwn(rfRel)) } catch { throw new Fail(`結果ファイルが JSON でない: ${rfAbs}`) }
       const recorded = call.stage === 'propose' ? submitPropose(S, a, res) : submitVerify(S, a, res)
       save(S)
       return { ok: true, call: call.id, assignment: a.id, recorded }
@@ -502,10 +501,11 @@ function cmdIngest(o) {
     const resultProblems = []
     for (const a of S.meta.assignments.filter((x) => x.call === callId && !x.submitted && x.stage === 'verify')) {
       const rfRel = `${verifyWorkRel(callId, a.worker)}/result.json`
-      if (!H.ownExists(rfRel)) continue
-      const rfAbs = path.join(dir, 'locate', rfRel)
       let res = null
-      try { res = JSON.parse(H.readOwn(rfRel)) } catch { resultProblems.push({ assignment: a.id, problems: [`結果ファイルが JSON でない: ${rfAbs}`] }); continue }
+      try {
+        if (!H.ownExists(rfRel)) continue
+        res = JSON.parse(H.readOwn(rfRel))
+      } catch { resultProblems.push({ assignment: a.id, problems: [`結果ファイルが読めないか JSON でない: ${rfRel}`] }); continue }
       try {
         submitVerify(S, a, res)
         submittedResults++

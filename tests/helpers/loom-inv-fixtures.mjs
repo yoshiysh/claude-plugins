@@ -159,6 +159,19 @@ export const CASES = [
       ),
     },
   },
+  {
+    name: '手がかりの ownPath・linkOwn が返す path を node:fs に渡す',
+    files: {
+      'goal/scripts/cli.mjs': src(
+        API,
+        "import { readFileSync, writeFileSync } from 'node:fs'",
+        PARSE,
+        'const L = openLedger(import.meta.url, o.state)',
+        "readFileSync(L.ownPath('map.json'), 'utf8') // ←INV-2",
+        "writeFileSync(L.linkOwn('snap/a.txt', 'verify/a.txt'), 'x') // ←INV-2",
+      ),
+    },
+  },
   // ---------------- INV-3 ----------------
   {
     name: 'CLI の引数を書いた自分の台帳の欄を兄弟の名前と比べる（ledger-cli.mjs:614 の形）',

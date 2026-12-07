@@ -133,7 +133,7 @@ CLI は、列挙したファイルごとに、内容の hash（SHA-256）を `fi
 
 裏取りに先立ち、CLI は決定的な照合を行う。対応のコードの名前のいずれかが、対応先ファイルに「照合キーと名前の照合」の節の基準（パスに名前が完全なパス要素として現れるか、写しの内容に名前が識別子として完全一致で現れる）で現れることを照らす。どちらの基準でも現れない対応は、裏取り役に渡らず、裏取り落ちとして記録される。パスの実在は、写しの hash で照合する。
 
-裏取り役が受け取るのは、用語とコードの名前だけである。対応のパスは、注意書きではなく作業集合の構造で伏せる。CLI の `next` は、裏取りの担当ごとに役用ディレクトリ（`stateDir/locate/verify/<callId>-<worker>/`）を用意し、その中には、担当（`assignment.json`。用語とコードの名前だけ）、写しと `search` の索引（`locate/files.json` と `locate/snap/`）、`search` を流す入口（`locate-cli.mjs`）だけを置く。対応表本体（`stateDir/locate/map.json`）と `meta.json` は役用ディレクトリに置かない（役用ディレクトリの `locate/map.json` は、読み込みの形を揃えるための空の対応表で、対応は 1 件も入らない）。裏取り役の prompt には、作業ディレクトリの外（`stateDir/locate/map.json`・`meta.json`・`files.json` を含む）を読まない対象として明記する。
+裏取り役が受け取るのは、用語とコードの名前だけである。対応のパスは、注意書きではなく作業集合の構造で伏せる。CLI の `next` は、裏取りの担当ごとに役用ディレクトリ（`stateDir/locate/verify/<callId>-<worker>/`）を用意し、その中には、担当（`assignment.json`。用語とコードの名前だけ）、写しと `search` の索引（`locate/files.json` と `locate/snap/`）、`search` を流す入口（`locate-cli.mjs`）だけを置く。対応表本体（`stateDir/locate/map.json`）と run の情報（`stateDir/locate/meta.json`）は役用ディレクトリに置かない（役用ディレクトリの `locate/map.json` は空の対応表、`locate/meta.json` は `{ role: 'verify-work' }` のスタブで、どちらも `search` の読み込みの形を揃えるためだけに置き、対応も run の情報もパスも持たない）。裏取り役の prompt には、作業ディレクトリの外（`stateDir/locate/map.json`・`meta.json`・`files.json` を含む）を読まない対象として明記する。
 
 裏取り役は、役用ディレクトリの中で CLI の `search` を最大で 5 回まで使って探し、着いたパスを結果ファイル（役用ディレクトリの `result.json`）に書く。提出は裏取り役ではなく呼ぶ側が行う（`ingest` が結果ファイルを `submit` と同じ照合で取り込む）。着いたパスと対応のパスが一致したときだけ裏取り通過になる判定は、CLI の側にある。
 

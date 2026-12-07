@@ -1,7 +1,7 @@
 // 持ち主の導出、置き場の中の path の照合、atomic な書き込み、lock、台帳の読み書き、写し、launcher、ヒント
 // （references/api.md「置き場と、外へ書かないことの保証」「Ledger の操作」）。兄弟のスキルは import しない（api.mjs から使う）。
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -46,17 +46,20 @@ function absReal(p) {
   }
 }
 
+function assertOutside(target, outsideOf, label = 'stateDir') {
+  if (outsideOf === null || outsideOf === undefined) return
+  if (typeof outsideOf !== 'string' || !outsideOf) throw new LedgerError('outsideOf が文字列でない')
+  let outReal
+  try { outReal = realpathSync(outsideOf) } catch { throw new LedgerError(`outsideOf が無い: ${outsideOf}`) }
+  const targetReal = absReal(target)
+  if (inside(outReal, targetReal)) {
+    throw new LedgerError(`${label} が対象ツリーの中にある: ${target}（作業ツリーの外に保存する）`)
+  }
+}
+
 export function realState(stateDir, { createState = false, outsideOf = null } = {}) {
   if (typeof stateDir !== 'string' || !stateDir) throw new LedgerError('stateDir が文字列でない')
-  if (outsideOf !== null && outsideOf !== undefined) {
-    if (typeof outsideOf !== 'string' || !outsideOf) throw new LedgerError('outsideOf が文字列でない')
-    let outReal
-    try { outReal = realpathSync(outsideOf) } catch { throw new LedgerError(`outsideOf が無い: ${outsideOf}`) }
-    const targetReal = absReal(stateDir)
-    if (targetReal === outReal || targetReal.startsWith(outReal + path.sep)) {
-      throw new LedgerError(`stateDir が対象ツリーの中にある: ${stateDir}（作業ツリーの外に保存する）`)
-    }
-  }
+  assertOutside(stateDir, outsideOf, 'stateDir')
   if (createState) {
     try { mkdirSync(stateDir, { recursive: true }) } catch (e) { throw new LedgerError(`stateDir を作れない: ${stateDir}（${e.message}）`) }
   }
@@ -150,7 +153,7 @@ export function lockFile(file, fn, { waitMs, staleIsBusy }) {
       let age = null
       try { age = Date.now() - statSync(file).mtimeMs } catch (e2) { if (e2.code === 'ENOENT') continue; throw e2 }
       if (Date.now() - t0 >= waitMs) {
-        if (age > LOCK_STALE_MS && !staleIsBusy) throw new LedgerError(`lock を ${waitMs}ms 待っても取れない: ${file}（mtime が ${LOCK_STALE_MS / 1000} 秒より前で、落ちた process の lock が残っている可能性がある。この置き場を使う CLI が動いていないことを確かめてから、${file} を手で消して流し直す）`)
+        if (age > LOCK_STALE_MS) throw new LedgerError(`lock を ${waitMs}ms 待っても取れない: ${file}（mtime が ${LOCK_STALE_MS / 1000} 秒より前で、落ちた process の lock が残っている可能性がある。流し直しても空かない。この置き場を使う CLI が動いていないことを確かめてから、${file} を手で消して流し直す）`, staleIsBusy ? { busy: true } : {})
         throw new LedgerError(`lock を ${waitMs}ms 待っても取れない: ${file}（他の process が書いている。終わってから流し直す）`, { busy: true })
       }
       Atomics.wait(nap, 0, 0, LOCK_SLEEP_MS)
@@ -243,6 +246,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     if (!existsSync(file) || sha16(readFileSync(file, 'utf8')) !== name) writeAtomic(file, String(text))
     return file
   }
+  const ownPath = (rel) => within(own(), rel)
   const ownExists = (rel) => {
     const dir = own(false)
     const n = checkRel(rel)
@@ -258,6 +262,16 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     return readFileSync(file, 'utf8')
   }
   const writeOwn = (rel, text) => writeAtomic(within(own(), rel), String(text))
+  const linkOwn = (srcRel, dstRel) => {
+    const dir = own()
+    const src = within(dir, srcRel)
+    const dst = within(dir, dstRel)
+    if (!regularOrMissing(src)) throw new LedgerError(`置き場に無い: ${srcRel}`)
+    if (existsSync(dst)) return dst
+    mkdirSync(path.dirname(dst), { recursive: true })
+    try { linkSync(src, dst) } catch { copyFileSync(src, dst) }
+    return dst
+  }
   const appendOwn = (rel, line) => {
     const f = within(own(), rel)
     mkdirSync(path.dirname(f), { recursive: true })
@@ -305,7 +319,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
-    owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownExists, readOwn, writeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
     writeOut, removeOut, ownJson, logLock,
   }
 }
@@ -313,11 +327,12 @@ function readdirSafe(dir) {
   try { return readdirSync(dir).sort() } catch { return [] }
 }
 
-// 持ち越し用の親置き場（parentDir）の直下で、持ち主の置き場に relFile を持つ run のうち辞書順で最後の { state, text } を返す。
-export function readLatestOwn(metaUrl, parentDir, relFile) {
+// 持ち越し用の親置き場（parentDir）の直下で、持ち主の置き場に relFile を持つ run のうち辞書順で最後の { state, file, text } を返す。
+export function readLatestOwn(metaUrl, parentDir, relFile, { outsideOf = null } = {}) {
   const owner = ownerOf(metaUrl)
   const n = checkRel(relFile)
   if (typeof parentDir !== 'string' || !parentDir) throw new LedgerError('parentDir が文字列でない')
+  assertOutside(parentDir, outsideOf, 'parentDir')
   const base = path.resolve(parentDir)
   if (!existsSync(base)) return null
   if (!statSync(base).isDirectory()) throw new LedgerError(`parentDir がディレクトリでない: ${parentDir}`)
@@ -334,5 +349,5 @@ export function readLatestOwn(metaUrl, parentDir, relFile) {
   let st = null
   try { st = statSync(target) } catch { st = null }
   if (!st || !st.isFile()) throw new LedgerError(`通常のファイルでない: ${target}`)
-  return { state, text: readFileSync(target, 'utf8') }
+  return { state, file: target, text: readFileSync(target, 'utf8') }
 }

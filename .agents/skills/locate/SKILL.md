@@ -76,7 +76,7 @@ Workflow({
 })
 ```
 
-args は `{state, callId, wave: {id, rows}}` だけで、行は `{id, role, model, effort, stage}`（`stage` は `propose` か `verify`）。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、提案役は `claim` で、裏取り役は役用ディレクトリの `assignment.json` で取る。役の結果も返り値で運ばず、結果のファイルに書く（対応表への提出は、提案役は `submit`、裏取り役は呼ぶ側の `ingest` が行う）。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
+args は `{state, callId, wave: {id, rows}, cli, paths}` で、行は `{id, role, model, effort, stage}`（`stage` は `propose` か `verify`）、`cli` は入口の path、`paths` は worker ごとの結果ファイルまたは役用ディレクトリの path。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、提案役は `claim` で、裏取り役は役用ディレクトリの `assignment.json` で取る。役の結果も返り値で運ばず、結果のファイルに書く（対応表への提出は、提案役は `submit`、裏取り役は呼ぶ側の `ingest` が行う）。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
 
 1 回の Workflow は、args の段の行だけを起動する。段の順序と次の段の決定は CLI の `next` が持つ。
 

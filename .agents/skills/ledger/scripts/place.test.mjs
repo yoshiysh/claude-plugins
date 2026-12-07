@@ -195,6 +195,8 @@ const D = L.load(() => [])
 L.save(D)
 L.writeSnap('写しの本文')
 L.writeOwn('design/a.md', '# a')
+L.ownPath('design/a.md')
+L.linkOwn('design/a.md', 'design/a-link.md')
 L.appendOwn('notes.jsonl', '{"n":1}')
 L.readOwn('design/a.md')
 L.writeLauncher(input.cli, 'run-entry.mjs')
@@ -385,10 +387,10 @@ test('withLock: 古い lock は奪わず、staleIsBusy でなければ busy の�
   const old = new Date(Date.now() - 3600 * 1000)
   utimesSync(lock, old, old)
   const plain = openLedger(url, state, { lockWaitMs: 50 })
-  assert.throws(() => plain.withLock(() => 1), (e) => isLE(e) && !(e.extra && e.extra.busy))
+  assert.throws(() => plain.withLock(() => 1), (e) => isLE(e) && !(e.extra && e.extra.busy) && /手で消/.test(e.message))
   assert.equal(readFileSync(lock, 'utf8'), 'old-token', '古い lock も消さない')
   const busy = openLedger(url, state, { lockWaitMs: 50, staleIsBusy: true })
-  assert.throws(() => busy.withLock(() => 1), (e) => isLE(e) && e.extra && e.extra.busy === true)
+  assert.throws(() => busy.withLock(() => 1), (e) => isLE(e) && e.extra && e.extra.busy === true && /手で消/.test(e.message))
   assert.ok(existsSync(lock))
 })
 
@@ -585,6 +587,13 @@ test('readLatestOwn: 親不在は null、複数 run から辞書順最後を読�
   const got = readLatestOwn(sf, store, 'map.json')
   assert.equal(got.text, '{"v":2}')
   assert.equal(got.state, path.join(store, '202602'))
+  assert.equal(got.file, path.join(store, '202602', 'locate', 'map.json'))
+
+  // outsideOf 指定時は対象ツリー配下（symlink 経由含む）の parentDir を読む前に拒む
+  assert.throws(() => readLatestOwn(sf, store, 'map.json', { outsideOf: store }), isLE)
+  const storeLink = path.join(root, 'store-link')
+  symlinkSync(store, storeLink)
+  assert.throws(() => readLatestOwn(sf, storeLink, 'map.json', { outsideOf: store }), isLE)
 
   // 最新 run の relFile がディレクトリまたは外向き symlink なら LedgerError
   mkdirSync(path.join(store, '202603', 'locate', 'map.json'), { recursive: true })
@@ -594,4 +603,22 @@ test('readLatestOwn: 親不在は null、複数 run から辞書順最後を読�
   writeFileSync(secret, 'secret')
   symlinkSync(secret, path.join(store, '202604', 'locate', 'map.json'))
   assert.throws(() => readLatestOwn(sf, store, 'map.json'), isLE)
+})
+
+test('ownPath・linkOwn: 置き場内の検証済み path を返し、hardlink で複製でき、外向き symlink や不在元は拒む', (t) => {
+  const { root, state, L } = goalLedger(t)
+  assert.equal(L.ownPath('sub/a.txt'), path.join(state, 'goal', 'sub', 'a.txt'))
+  assert.throws(() => L.ownPath('../escape.txt'), isLE)
+  L.writeOwn('snap/src.txt', 'hello')
+  const dst = L.linkOwn('snap/src.txt', 'verify/w1/snap/src.txt')
+  assert.equal(dst, path.join(state, 'goal', 'verify', 'w1', 'snap', 'src.txt'))
+  assert.equal(L.readOwn('verify/w1/snap/src.txt'), 'hello')
+  // 既に存在する dst はそのまま返す（上書きエラーにしない）
+  assert.equal(L.linkOwn('snap/src.txt', 'verify/w1/snap/src.txt'), dst)
+  // 不在の元や外向き symlink は LedgerError
+  assert.throws(() => L.linkOwn('snap/missing.txt', 'verify/w1/snap/missing.txt'), isLE)
+  const outside = path.join(root, 'outside')
+  mkdirSync(outside)
+  symlinkSync(outside, path.join(state, 'goal', 'ext'))
+  assert.throws(() => L.linkOwn('snap/src.txt', 'ext/escape.txt'), isLE)
 })

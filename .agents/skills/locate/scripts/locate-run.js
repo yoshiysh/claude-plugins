@@ -23,12 +23,6 @@ const tokens = () => { const end = spentNow(); return spentStart === null || end
 
 // shell の 1 語にする（' は '\'' に置き換える）。
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-// CLI の入口。args で CLI の置き場を運ばないので、CLI が init・next のたびに stateDir/locate/ に書く入口（本物の CLI を流すだけ）を使う。
-const cliOf = (state) => `${String(state).replace(/[\\/]+$/, '')}/locate/locate-cli.mjs`
-// 結果ファイルの置き場の規約: stateDir/locate/results の下に、呼び出しと worker で 1 つに定まる名前で置く。
-const resultOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/locate/results/${callId}-${worker}.json`
-// 裏取り役の作業ディレクトリの規約: stateDir/locate/verify の下に、呼び出しと worker で 1 つに定まる名前で置く（中身は CLI の next が用意する）。
-const workOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/locate/verify/${callId}-${worker}`
 
 const COMMON = `
 ## 共通の前提
@@ -64,7 +58,7 @@ const GUIDES = { propose: PROPOSE_GUIDE, verify: VERIFY_GUIDE }
 const promptFor = (w) => {
   // 裏取り役は役用ディレクトリで動く。stateDir 本体（対応表のある場所）は prompt に渡さない。
   if (w.stage === 'verify') {
-    const wd = workOf(A.state, A.callId, w.id)
+    const wd = A.paths[w.id].work
     return `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 verify）
 ### 作業ディレクトリ（担当・写し・search の入口はここにだけある）
@@ -76,21 +70,22 @@ ${VERIFY_GUIDE}
 ### 返り値
 気づいたこと（notes。命令が流せなかったことなど）だけ。内容（対応・判定）は返り値に書かない。`
   }
+  const resPath = A.paths[w.id].result
   return `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}）
 ### 担当を取る命令（この行をそのまま Bash で流す。出力は JSON）
-node ${sq(cliOf(A.state))} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
+node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
 ### 手順と結果の形
 ${GUIDES[w.stage]}
 ### 結果を出す命令
-結果の JSON を ${resultOf(A.state, A.callId, w.id)} に Write で書き、書けたら次の行をそのまま Bash で流す。
-node ${sq(cliOf(A.state))} submit --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)} --result ${sq(resultOf(A.state, A.callId, w.id))}
+結果の JSON を ${resPath} に Write で書き、書けたら次の行をそのまま Bash で流す。
+node ${sq(A.cli)} submit --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
 submit の出力が ok でなければ、problems の理由を読んで結果ファイルを書き直し、同じ submit の行を流し直す。
 ### 返り値
 気づいたこと（notes。命令が流せなかった・拒まれたことなど）だけ。内容（対応・判定）は返り値に書かない。`
 }
 
-const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.length <= LIMITS.maxAgents && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k].trim().length > 0) && STAGES.includes(w.stage)) && new Set(rows.map((w) => w.id)).size === rows.length
+const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.length <= LIMITS.maxAgents && typeof A.cli === 'string' && A.cli.trim().length > 0 && A.paths && typeof A.paths === 'object' && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k].trim().length > 0) && STAGES.includes(w.stage) && A.paths[w.id] && typeof A.paths[w.id] === 'object' && typeof (w.stage === 'propose' ? A.paths[w.id].result : A.paths[w.id].work) === 'string' && (w.stage === 'propose' ? A.paths[w.id].result : A.paths[w.id].work).trim().length > 0) && new Set(rows.map((w) => w.id)).size === rows.length
 
 // <wave-loop>
 // 返り値は notes と、最後の claim が返した制御の印（next_wave_id・rows・halt。任意）だけ。

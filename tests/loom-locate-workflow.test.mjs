@@ -103,10 +103,14 @@ function fakeAgent(log = []) {
       terms: claim.terms.map((tm) => ({ term: tm.term, proposals: PROPOSALS[tm.term] || [] })),
       basis_hashes: Object.fromEntries(claim.files.map((f) => [f.path, f.hash])),
     }
-    const submitArgv = shellWords(prompt.split('\n').find((l) => l.includes(' submit --state ')))
-    const resultPath = submitArgv[submitArgv.indexOf('--result') + 1]
+    const writeLine = prompt.split('\n').find((l) => l.includes('結果の JSON を ') && l.includes(' に Write で書き'))
+    const m = writeLine && writeLine.match(/結果の JSON を (\S+) に Write で書き/)
+    assert.ok(m, 'prompt に結果ファイルの置き場がある')
+    const resultPath = m[1]
     mkdirSync(path.dirname(resultPath), { recursive: true })
     writeFileSync(resultPath, JSON.stringify(result))
+    const submitArgv = shellWords(prompt.split('\n').find((l) => l.includes(' submit --state ')))
+    assert.ok(!submitArgv.includes('--result'), 'submit 命令は --result を渡さず持ち主の置き場から読む')
     const sb = runArgv(submitArgv)
     assert.equal(sb.status, 0, sb.stdout)
     return { notes: [] }
@@ -154,15 +158,18 @@ test('args の検査: 形が壊れた args では役を起動せず、返り値�
   const started = []
   const fn = async (p, o) => { started.push(o.label); return { notes: [] } }
   const row = { id: 'w1', role: 'proposer', model: 'opus', effort: 'medium', stage: 'propose' }
+  const okPaths = { w1: { result: '/s/locate/results/call-1-w1.json' } }
   const broken = [
-    { callId: 'call-1', wave: { id: 1, rows: [row] } },
-    { state: '/s', wave: { id: 1, rows: [row] } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: [{ ...row, stage: 'review' }] } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: 'w1' } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: [] } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: [{ id: 'w1', role: 'proposer', model: 'opus', stage: 'propose' }] } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: [row, row] } },
-    { state: '/s', callId: 'call-1', wave: { id: 1, rows: Array.from({ length: 9 }, (_, i) => ({ ...row, id: `w${i + 1}` })) } },
+    { callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [row] } },
+    { state: '/s', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [row] } },
+    { state: '/s', callId: 'call-1', paths: okPaths, wave: { id: 1, rows: [row] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', wave: { id: 1, rows: [row] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [{ ...row, stage: 'review' }] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: 'w1' } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [{ id: 'w1', role: 'proposer', model: 'opus', stage: 'propose' }] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: [row, row] } },
+    { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: okPaths, wave: { id: 1, rows: Array.from({ length: 9 }, (_, i) => ({ ...row, id: `w${i + 1}` })) } },
   ]
   for (const a of broken) {
     const r = await runScript(a, fn)
@@ -173,7 +180,7 @@ test('args の検査: 形が壊れた args では役を起動せず、返り値�
 })
 
 test('tokens: 呼び出しの始めと返す直前の budget.spent() の差で、読めないときは null', async () => {
-  const args = { state: '/s', callId: 'call-1', wave: { id: 1, rows: [{ id: 'w1', role: 'proposer', model: 'opus', effort: 'medium', stage: 'propose' }] } }
+  const args = { state: '/s', callId: 'call-1', cli: '/s/locate/locate-cli.mjs', paths: { w1: { result: '/s/locate/results/call-1-w1.json' } }, wave: { id: 1, rows: [{ id: 'w1', role: 'proposer', model: 'opus', effort: 'medium', stage: 'propose' }] } }
   const noop = async () => ({ notes: [] })
   let v = 5000
   const advancing = { spent: () => { v += 1000; return v } }
@@ -194,7 +201,7 @@ test('流れ: 本物の CLI と偽の役で propose → verify → query まで�
   const n1 = cli('next', '--state', state)
   assert.equal(n1.body.stage, 'propose')
   const args1 = JSON.parse(readFileSync(n1.body.args_path, 'utf8'))
-  assert.deepEqual(Object.keys(args1).sort(), ['callId', 'state', 'wave'], 'args は {state, callId, wave} だけ')
+  assert.deepEqual(Object.keys(args1).sort(), ['callId', 'cli', 'paths', 'state', 'wave'], 'args は {state, callId, wave, cli, paths} だけ')
   const r1 = await runScript(args1, agentFn)
   assert.equal(r1.agents.length, 1)
   assert.deepEqual(
