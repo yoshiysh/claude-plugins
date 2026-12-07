@@ -11,7 +11,7 @@ f68b4c57043470c9c941bad366c6f6ac7a8d7fbd7688e35b5ee2e1b2bc12c153	docs/requiremen
 59ab5e69179bea5ed26a8ac98bfca03e5d8ed5dcf4636a6e99676076d739c7b6	docs/requirements/bp-operations.md	#### PR-BPOPERATIONS-051 実行記録の保持
 446078875d33dab632e030b5343188930e33b57825cf6ce70edf16d7595a4b39	docs/requirements/bp-operations.md	#### PR-BPOPERATIONS-052 回答待ちの判断材料
 710ddf7e028a156febae6bc22bf111901bfcac89ac676d4356e641ac89f20035	docs/design/skill-design-patterns.md	## 用語
-f93ff315e2a4ca583ac9e3122aa717a1fcc04eb7d9d7326fbe464fdea782fd09	docs/design/skill-design-patterns.md	## 停止・再開と人間の入力
+6ab12595da537324cf52510e3cf110eb16341afbdbd2d7f8ba77106685c93ecf	docs/design/skill-design-patterns.md	## 停止・再開と人間の入力
 8c76e94b7c21c1a32949dca04e44eaab1ebcc055695b26e0996fa21823c8ae13	docs/design/skill-design-patterns.md	### 停止
-0cf826af42b1942d76e0b6ff3b54c0c6ad4a7d13b3d62a50956cb2fe623bb663	docs/design/skill-design-patterns.md	## 機械で確かめる
-9552ac30ad5294b284c2b4aa362cd82c6985938e49003c1f877cf2f794374769	docs/design/skill-design-patterns.md	## 記録と改善
+33fab611432b82297cc14dd3a637e6518ec876eee1f047d0a068049639ccff3b	docs/design/skill-design-patterns.md	## 機械で確かめる
+088d251985546bff01ef6e5373d0c1055f2e5f163baf0a4018c3809501c6c1ce	docs/design/skill-design-patterns.md	## 記録と改善
