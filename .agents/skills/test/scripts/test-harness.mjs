@@ -1,0 +1,161 @@
+// test のテストの道具。
+// INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { workflowSource } from '../../ledger/scripts/api.mjs'
+import { main } from './test-cli.mjs'
+
+export const SOURCE = workflowSource('test-run.js', import.meta.url)
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
+
+export function tmp(t) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'test-skill-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  return d
+}
+
+export function cli(...argv) {
+  const r = main(argv)
+  return { code: r.code, ...r.output }
+}
+
+function putContract(dir, owner, file, data) {
+  const out = path.join(dir, 'out', owner)
+  mkdirSync(out, { recursive: true })
+  writeFileSync(path.join(out, file), JSON.stringify(data, null, 2))
+}
+
+export function putFile(dir, rel, text) {
+  const f = path.join(dir, rel)
+  mkdirSync(path.dirname(f), { recursive: true })
+  writeFileSync(f, text)
+  return f
+}
+
+export function writeResult(resultPath, data) {
+  mkdirSync(path.dirname(resultPath), { recursive: true })
+  writeFileSync(resultPath, typeof data === 'string' ? data : JSON.stringify(data))
+}
+
+export function designFixture(docsDir, extra = {}) {
+  return {
+    schema: 1,
+    goal_version: 'goal-v1',
+    version: 'design-v1',
+    link_pattern: 'X\\d+-\\d+|U\\d+A\\d+|U\\d+S\\d+',
+    arch_file: path.join(docsDir, '_architecture.md'),
+    files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md'), path.join(docsDir, 'U2.md')],
+    units: [
+      {
+        id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
+        paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0,
+      },
+      {
+        id: 'U2', kind: 'doc', title: '文書', responsibility: '説明',
+        paths: ['README.md'], tests: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
+        design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0,
+      },
+    ],
+    contracts: [],
+    copies: [],
+    ...extra,
+  }
+}
+
+export function setup(t, { design = undefined, repoFiles = { 'src/a.mjs': 'export const a = 1\n' }, init = true, args = [] } = {}) {
+  const d = tmp(t)
+  const repo = path.join(d, 'repo')
+  const state = path.join(d, 'state')
+  const docsDir = path.join(d, 'docs')
+  mkdirSync(repo, { recursive: true })
+  mkdirSync(state, { recursive: true })
+  putFile(docsDir, '_architecture.md', '# 方式設計\n')
+  putFile(docsDir, 'U1.md', '# U1\n')
+  putFile(docsDir, 'U2.md', '# U2\n')
+  for (const [rel, text] of Object.entries(repoFiles)) putFile(repo, rel, text)
+  const des = design === undefined ? designFixture(docsDir) : (typeof design === 'function' ? design(docsDir) : design)
+  if (des !== null) putContract(state, 'design', 'design.json', des)
+  const r = init ? cli('init', '--state', state, '--repo', repo, ...args) : null
+  return {
+    d, repo, state, docsDir, design: des, r,
+    putDesign: (x) => putContract(state, 'design', 'design.json', x),
+    writeRepo: (rel, text) => putFile(repo, rel, text),
+    drive: (handlers, opts = {}) => drive(state, repo, handlers, { ...opts, out: d }),
+  }
+}
+
+const body = () => new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', readFileSync(SOURCE, 'utf8').replace(/^export const meta = /m, 'const meta = '))
+
+export async function runWorkflow(args, agentFn) {
+  const parallel = (ts) => Promise.all(ts.map((t) => Promise.resolve().then(t).catch(() => null)))
+  const pipeline = (items, fn) => Promise.all(items.map((x, i) => Promise.resolve().then(() => fn(x, i)).catch(() => null)))
+  return body()(agentFn, parallel, pipeline, () => {}, () => {}, args, undefined)
+}
+
+export const words = (line) => [...String(line).matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)].map((m) => (m[1] !== undefined ? m[1].replace(/'\\''/g, "'") : m[2]))
+export function claimArgv(prompt) {
+  const line = String(prompt).split('\n').find((l) => l.includes('test-cli.mjs') && /\sclaim\s/.test(` ${l} `))
+  if (!line) return null
+  const w = words(line)
+  return w.slice(w.indexOf('claim'))
+}
+
+export function fakeAgent(repo, handlers = {}, { log = [] } = {}) {
+  return async (prompt, opts) => {
+    const argv = claimArgv(prompt)
+    const entry = { opts, claims: [], submits: [] }
+    log.push(entry)
+    if (!argv) throw new Error(`claim の命令が無い: ${opts && opts.label}`)
+    let lastDone = null
+    for (let guard = 0; guard < 20; guard++) {
+      const c = cli(...argv)
+      entry.claims.push(c)
+      if (c.code !== 0) return { notes: [`claim 失敗: ${c.error}`] }
+      if (c.done) { lastDone = c; break }
+      let aborted = false
+      for (const task of c.tasks || []) {
+        const q = cli('query', '--state', argv[argv.indexOf('--state') + 1], '--call', argv[argv.indexOf('--call') + 1], '--worker', argv[argv.indexOf('--worker') + 1], '--task', task.id)
+        const h = handlers.tests
+        let rep
+        if (h) {
+          rep = h({ task, inputs: q.inputs, writeRepo: (rel, text) => putFile(repo, rel, text) })
+        } else {
+          for (const rel of q.inputs.paths) putFile(repo, rel, `// test for ${task.id}\n`)
+          rep = { unit_id: task.id, written: q.inputs.paths, notes: 'ok', unresolved: [] }
+        }
+        if (rep === '__ABORT__') { aborted = true; break }
+        if (rep === null) continue
+        mkdirSync(path.dirname(task.result_path), { recursive: true })
+        writeFileSync(task.result_path, typeof rep === 'string' ? rep : JSON.stringify(rep))
+        const sw = words(c.submit_cmd)
+        const s = cli(...sw.slice(sw.indexOf('submit')), '--task', task.id)
+        entry.submits.push(s)
+      }
+      if (aborted) break
+    }
+    return {
+      notes: [],
+      ...(lastDone && lastDone.next_wave ? { next_wave_id: lastDone.next_wave.id, rows: lastDone.next_wave.rows } : {}),
+      ...(lastDone && lastDone.halt ? { halt: true } : {}),
+    }
+  }
+}
+
+export async function drive(state, repo, handlers = {}, { out, maxSteps = 10, log = [] } = {}) {
+  const steps = []
+  const outDir = path.join(out, 'wf-results')
+  for (let i = 0; i < maxSteps; i++) {
+    const n = cli('next', '--state', state)
+    if (n.code !== 0 || n.stop) return { stop: n, steps }
+    const res = await runWorkflow(n.args, fakeAgent(repo, handlers, { log }))
+    mkdirSync(outDir, { recursive: true })
+    const f = path.join(outDir, `${n.call_id}-${i}.json`)
+    writeFileSync(f, JSON.stringify(res))
+    const g = cli('ingest', '--state', state, '--call', n.call_id, '--result', f)
+    steps.push({ call: n.call_id, next: n, res, ingest: g })
+    if (g.code !== 0) return { stop: g, steps }
+  }
+  return { stop: null, steps }
+}

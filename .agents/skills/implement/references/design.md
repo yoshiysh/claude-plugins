@@ -1,0 +1,29 @@
+# implement の詳細設計（S6）
+
+loom の S6（Issue #281）のうち、設計とテストに合わせて依存順に実装する段を担うスキル `implement` の詳細設計。上位の判断は `docs/design/loom.md`（「スキル implement」「S6 test と implement」）が正本。
+
+## ファイル構成
+
+| ファイル | 中身 |
+|---|---|
+| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
+| `references/design.md` | この文書 |
+| `scripts/roles.json` | `implementer` 1 役（`opus` / `medium` / `context_tokens: 1000000`） |
+| `scripts/implement-run.js` | Workflow source（`meta.name: 'implement-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `implementer` の手引き |
+| `scripts/implement-core.mjs` | 台帳を読み書きしない処理（`syncContracts`・`implPending`・`depsDone`・`implTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
+| `scripts/implement-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
+| `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
+
+- 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
+- 台帳と契約は `openLedger(import.meta.url, stateDir)` と `readContract(stateDir, KIND.DESIGN)`・`readContract(stateDir, KIND.TEST_STATUS)` のみを使う（INV-2・INV-3）。
+
+## 処理の流れ
+
+1. **設計・テスト契約の同期**: `init` と `next` の冒頭で `KIND.DESIGN` と `KIND.TEST_STATUS` を読み、全単位の `design_hash` と `code` 単位の `tests_for`・`tests_hash` を同期する。`code` 単位に `tests_for !== design_hash` のものが残っている場合は `init` で拒否（`next` では `stop: 'blocked', cause: 'test'`）する。
+2. **依存順の波と同一波内進行**: `implPending(L)` を `packUnitsTo` で束ね、`ids.some(id => depsDone(L, L.units[id]))` を満たす束だけ worker 行を起こす。`claim` では自分の束のうち `depsDone` を満たす単位だけを返し、依存元が `submit` で受理された後の再 `claim` で同じ波のまま下流単位を受け取れる。
+3. **受け持ち外変更・テストファイル変更の二重拒否**:
+   - 波の開始時に全所有ファイルのハッシュを `ledger` の `hashFiles` で `P.before` に記録する。
+   - `submit` と `closeWave` で `ledger` の `outsideChanges(P.before, allowed)` により波内の `paths` 以外の変更を検知し、`write_outside` として拒否する。
+   - さらに `submit` と `closeWave` で、`u.tests` の現在ハッシュを `KIND.TEST_STATUS` の `u.tests_hash` と照合し、1 ファイルでも異なれば拒否する（波をまたいだ改変も検知）。
+4. **契約の出力**: `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き出す。
+5. **差し戻し（`rework`）**: 指定された単位の `impl_for` を `null` に戻し（テストは維持）、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。

@@ -1,0 +1,277 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { KIND, readContract } from '../../ledger/scripts/api.mjs'
+import { cli, designFixture, setup, writeResult } from './test-harness.mjs'
+
+test('init: DESIGN 契約が無ければ拒否する', (t) => {
+  const s = setup(t, { design: null })
+  assert.equal(s.r.code, 2)
+})
+
+test('通し: code 単位だけテストを書き out/test/status.json に tests_for と tests_hash を出す', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal(s.r.code_units, 1)
+
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+
+  const st = readContract(s.state, KIND.TEST_STATUS)
+  assert.equal(st.units.length, 1)
+  assert.equal(st.units[0].id, 'U1')
+  assert.equal(st.units[0].tests_for, 'h-u1-v1')
+  assert.equal(st.units[0].tests_hash.length, 1)
+  assert.equal(st.units[0].tests_hash[0].path, 'src/a.test.mjs')
+})
+
+test('受け持ち外（実装ファイル src/a.mjs）を変更すると write_outside で拒否され tests_for が確定しない', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      writeRepo('src/a.test.mjs', '// test\n')
+      // 受け持ち外の実装ファイルを勝手に書き換える
+      writeRepo('src/a.mjs', 'export const a = 999\n')
+      return { unit_id: task.id, written: inputs.paths, notes: 'bad', unresolved: [] }
+    },
+  })
+
+  assert.equal(r.stop.stop, 'needs_input')
+  const st = readContract(s.state, KIND.TEST_STATUS)
+  assert.ok(st.events.some((e) => e.kind === 'write_outside' && e.text.includes('src/a.mjs')))
+  assert.equal(st.units[0].tests_for, null)
+})
+
+test('design_hash が変わると自動で再テスト対象になり、rework + max_unit_rounds 超過で needs_input になる', async (t) => {
+  const s = setup(t, { args: ['--max-unit-rounds', '1'] })
+  assert.equal(s.r.code, 0)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+
+  // 設計の design_hash を更新 → 次の next で自動的に tests へ進む
+  const nextDes = designFixture(s.docsDir, { version: 'design-v2' })
+  nextDes.units[0].design_hash = 'h-u1-v2'
+  s.putDesign(nextDes)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(readContract(s.state, KIND.TEST_STATUS).units[0].tests_for, 'h-u1-v2')
+
+  // rework を 2 回かけて max_unit_rounds=1 を超えると needs_input
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', 'ケース不足 1').code, 0)
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', 'ケース不足 2').code, 0)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input')
+  assert.ok(n.questions.some((q) => q.id.startsWith('rounds:U1#')))
+})
+
+test('空 agents: [] や未提出 ok: true が 2 回続くと blocked (cause: failure) で停止し、環境失敗後の再開で env_tries が戻る', (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+
+  // 1 回目: 空 agents: [] を ingest → fail_streak = 1
+  const n1 = cli('next', '--state', s.state)
+  const f1 = path.join(s.d, 'empty1.json')
+  writeFileSync(f1, JSON.stringify({ agents: [] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n1.call_id, '--result', f1).code, 0)
+
+  // 2 回目: worker が query したまま未提出で ok: false（環境失敗）→ fail_streak = 2, env_tries[U1] = 1
+  const n2 = cli('next', '--state', s.state)
+  const w = n2.args.wave.rows[0]
+  assert.equal(cli('claim', '--state', s.state, '--call', n2.call_id, '--worker', w.id, '--wave', String(n2.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage).code, 0)
+  assert.equal(cli('query', '--state', s.state, '--call', n2.call_id, '--worker', w.id, '--task', 'U1').code, 0)
+  const f2 = path.join(s.d, 'envfail.json')
+  writeFileSync(f2, JSON.stringify({ agents: [{ id: w.id, ok: false, error: 'timeout' }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n2.call_id, '--result', f2).code, 0)
+
+  const st1 = cli('next', '--state', s.state)
+  assert.equal(st1.stop, 'blocked')
+  assert.equal(st1.cause, 'failure')
+
+  // 再開（次の next）で fail_streak と env_tries が戻され、次の wave へ進める
+  const n3 = cli('next', '--state', s.state)
+  assert.equal(n3.step, 'tests')
+  // 未提出 ok: true でも fail_streak が進むことを確認
+  const f3 = path.join(s.d, 'noop1.json')
+  writeFileSync(f3, JSON.stringify({ agents: [{ id: n3.args.wave.rows[0].id, ok: true }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n3.call_id, '--result', f3).code, 0)
+  const n4 = cli('next', '--state', s.state)
+  assert.equal(n4.step, 'tests')
+  const f4 = path.join(s.d, 'noop2.json')
+  writeFileSync(f4, JSON.stringify({ agents: [{ id: n4.args.wave.rows[0].id, ok: true }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n4.call_id, '--result', f4).code, 0)
+  const st2 = cli('next', '--state', s.state)
+  assert.equal(st2.stop, 'blocked')
+  assert.equal(st2.cause, 'failure')
+})
+
+test('P.touched（未着手は試行加算しない）と P.submitted（提出拒否後の未完了終了で二重計上しない）', (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+
+  // claim だけして query せずに終了 → 未着手なので tries 加算されない（missing_test イベント無し）
+  const n1 = cli('next', '--state', s.state)
+  const w1 = n1.args.wave.rows[0]
+  assert.equal(cli('claim', '--state', s.state, '--call', n1.call_id, '--worker', w1.id, '--wave', String(n1.args.wave.id), '--model', w1.model, '--effort', w1.effort, '--stage', w1.stage).code, 0)
+  const f1 = path.join(s.d, 'untouched.json')
+  writeFileSync(f1, JSON.stringify({ agents: [{ id: w1.id, ok: true }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n1.call_id, '--result', f1).code, 0)
+  assert.equal(readContract(s.state, KIND.TEST_STATUS).events.some((e) => e.kind === 'missing_test'), false)
+
+  // query → submit 拒否（テストファイル未作成）→ そのまま wave 終了しても二重計上されない（missing_test は出ない）
+  const n2 = cli('next', '--state', s.state)
+  const w2 = n2.args.wave.rows[0]
+  const c2 = cli('claim', '--state', s.state, '--call', n2.call_id, '--worker', w2.id, '--wave', String(n2.args.wave.id), '--model', w2.model, '--effort', w2.effort, '--stage', w2.stage)
+  assert.equal(cli('query', '--state', s.state, '--call', n2.call_id, '--worker', w2.id, '--task', 'U1').code, 0)
+  writeResult(c2.tasks[0].result_path, { unit_id: 'U1', written: ['src/a.test.mjs'], notes: 'missing', unresolved: [] })
+  const sub = cli('submit', '--state', s.state, '--call', n2.call_id, '--worker', w2.id, '--task', 'U1')
+  assert.equal(sub.ok, false)
+  const f2 = path.join(s.d, 'subrej.json')
+  writeFileSync(f2, JSON.stringify({ agents: [{ id: w2.id, ok: true }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n2.call_id, '--result', f2).code, 0)
+  assert.equal(readContract(s.state, KIND.TEST_STATUS).events.some((e) => e.kind === 'missing_test'), false)
+  // 1 回目の失敗だけなのでまだ needs_input にならず再開できる
+  assert.equal(cli('next', '--state', s.state).step, 'tests')
+})
+
+test('共有 fixture の tests_hash 再取得と、同波内で受理済みテスト削除時の closeWave 無効化', async (t) => {
+  // 共有テストファイル src/shared.test.mjs を持つ 2 code 単位
+  const s = setup(t, {
+    design: (docsDir) => designFixture(docsDir, {
+      units: [
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs', 'src/shared.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+      ],
+    }),
+  })
+  assert.equal(s.r.code, 0)
+
+  // U1 受理後に U2 が共有 fixture を更新 → closeWave で U1 の tests_hash も最新ハッシュへ揃う
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      for (const rel of inputs.paths) writeRepo(rel, `// updated by ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete')
+  const st = readContract(s.state, KIND.TEST_STATUS)
+  const h1 = st.units.find((u) => u.id === 'U1').tests_hash.find((x) => x.path === 'src/shared.test.mjs').hash
+  const h2 = st.units.find((u) => u.id === 'U2').tests_hash.find((x) => x.path === 'src/shared.test.mjs').hash
+  assert.equal(h1, h2)
+
+  // 同波内で受理済みテストファイルが削除された場合は closeWave で無効化される
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', '確認').code, 0)
+  const n = cli('next', '--state', s.state)
+  const w = n.args.wave.rows[0]
+  const c = cli('claim', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--wave', String(n.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage)
+  cli('query', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1')
+  s.writeRepo('src/a.test.mjs', '// ok\n')
+  s.writeRepo('src/shared.test.mjs', '// ok\n')
+  writeResult(c.tasks[0].result_path, { unit_id: 'U1', written: ['src/a.test.mjs', 'src/shared.test.mjs'], notes: 'ok', unresolved: [] })
+  assert.equal(cli('submit', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1').ok, true)
+  // 受理後に波終了前にテストファイルを削除
+  rmSync(path.join(s.repo, 'src/a.test.mjs'))
+  const rf = path.join(s.d, 'del.json')
+  writeFileSync(rf, JSON.stringify({ agents: [{ id: w.id, ok: true }] }))
+  assert.equal(cli('ingest', '--state', s.state, '--call', n.call_id, '--result', rf).code, 0)
+  const st2 = readContract(s.state, KIND.TEST_STATUS)
+  assert.equal(st2.units.find((u) => u.id === 'U1').tests_for, null)
+  assert.ok(st2.events.some((e) => e.kind === 'missing_test' && e.text.includes('src/a.test.mjs')))
+})
+
+test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wave 重複防止', (t) => {
+  // repo 外パスは init 時に拒否される
+  const bad = setup(t, {
+    design: (docsDir) => designFixture(docsDir, {
+      units: [
+        { id: 'U1', kind: 'code', title: 'Bad', responsibility: 'Bad', paths: ['../outside.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+      ],
+    }),
+  })
+  assert.equal(bad.r.code, 2)
+
+  // test_uses の改変を outsideChanges で検知
+  const s = setup(t, {
+    repoFiles: { 'src/a.mjs': 'export const a = 1\n', 'src/helper.mjs': 'export const h = 1\n' },
+    design: (docsDir) => designFixture(docsDir, {
+      units: [
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+      ],
+    }),
+  })
+  assert.equal(s.r.code, 0)
+  const n = cli('next', '--state', s.state)
+  const w = n.args.wave.rows[0]
+  const c = cli('claim', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--wave', String(n.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage)
+  cli('query', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1')
+  s.writeRepo('src/a.test.mjs', '// test\n')
+  s.writeRepo('src/helper.mjs', '// tampered helper\n')
+  writeResult(c.tasks[0].result_path, { unit_id: 'U1', written: ['src/a.test.mjs'], notes: 'bad', unresolved: [] })
+  const sub = cli('submit', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1')
+  assert.equal(sub.ok, false)
+  assert.ok(sub.problems.some((p) => p.includes('src/helper.mjs')))
+
+  // 並列 worker 実行時: 1 体目が先に done になっても 2 体目が実行中なら next_wave を先行発行しない
+  const rolesFile = path.join(s.d, 'tiny-roles.json')
+  writeFileSync(rolesFile, JSON.stringify({ test_writer: { context_tokens: 100 } }))
+  const big = 'x'.repeat(200)
+  const p = setup(t, {
+    repoFiles: { 'src/a.test.mjs': big, 'src/b.test.mjs': big },
+    design: (docsDir) => designFixture(docsDir, {
+      units: [
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h2', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+      ],
+    }),
+    args: ['--roles', rolesFile],
+  })
+  assert.equal(p.r.code, 0)
+  const pn = cli('next', '--state', p.state)
+  assert.equal(pn.args.wave.rows.length, 2)
+  const [w1, w2] = pn.args.wave.rows
+  // w1 だけ完了させる（w2 は未完了のまま）
+  const c1 = cli('claim', '--state', p.state, '--call', pn.call_id, '--worker', w1.id, '--wave', String(pn.args.wave.id), '--model', w1.model, '--effort', w1.effort, '--stage', w1.stage)
+  cli('query', '--state', p.state, '--call', pn.call_id, '--worker', w1.id, '--task', c1.tasks[0].id)
+  writeResult(c1.tasks[0].result_path, { unit_id: c1.tasks[0].id, written: [c1.tasks[0].id === 'U1' ? 'src/a.test.mjs' : 'src/b.test.mjs'], notes: 'ok', unresolved: [] })
+  assert.equal(cli('submit', '--state', p.state, '--call', pn.call_id, '--worker', w1.id, '--task', c1.tasks[0].id).ok, true)
+  const d1 = cli('claim', '--state', p.state, '--call', pn.call_id, '--worker', w1.id, '--wave', String(pn.args.wave.id), '--model', w1.model, '--effort', w1.effort, '--stage', w1.stage)
+  assert.equal(d1.done, true)
+  assert.equal(d1.next_wave, undefined)
+})
+
+test('answer / dismiss / config / hint / rework --file（重複ID・文字列cause）/ limit の一連の操作', async (t) => {
+  const s = setup(t, { args: ['--max-agents-total', '2', '--max-unit-rounds', '1'] })
+  assert.equal(s.r.code, 0)
+  assert.equal(cli('hint', '--state', s.state, '--text', '境界値重視').code, 0)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+
+  // rework --file で重複単位 ID と文字列 cause を渡しても rounds は 1 だけ増える
+  const rf = path.join(s.d, 'rework.json')
+  writeFileSync(rf, JSON.stringify({ units: ['U1', 'U1'], causes: { U1: '単一文字列の原因' } }))
+  const rw = cli('rework', '--state', s.state, '--file', rf)
+  assert.equal(rw.code, 0)
+  assert.deepEqual(rw.touched, ['U1'])
+  assert.equal(readContract(s.state, KIND.TEST_STATUS).units[0].rounds, 1)
+
+  // max_agents_total=1 へ下げると既に 1 起動済みのため limit で停止 → config で拡張して再開
+  assert.equal(cli('config', '--state', s.state, '--max-agents-total', '1').code, 0)
+  const lim = cli('next', '--state', s.state)
+  assert.equal(lim.stop, 'limit')
+  assert.equal(cli('config', '--state', s.state, '--max-agents-total', '5').code, 0)
+
+  // 2 回目の rework で rounds=2 > max_unit_rounds=1 → needs_input → answer で解消
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', '追加差し戻し').code, 0)
+  const ni = cli('next', '--state', s.state)
+  assert.equal(ni.stop, 'needs_input')
+  const qid = ni.questions[0].id
+  assert.equal(cli('answer', '--state', s.state, '--id', qid, '--text', 'やり直し許可').code, 0)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+
+  // 3 回目で dismiss の経路も確認
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', 'r1').code, 0)
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', 'r2').code, 0)
+  const ni2 = cli('next', '--state', s.state)
+  assert.equal(ni2.stop, 'needs_input')
+  assert.equal(cli('dismiss', '--state', s.state, '--id', ni2.questions[0].id, '--reason', '続行許可').code, 0)
+  assert.equal(cli('next', '--state', s.state).step, 'tests')
+})
