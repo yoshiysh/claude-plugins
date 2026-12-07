@@ -87,7 +87,7 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
   }
 }
 
-// 方式設計と詳細設計を Markdown に描画する（coverage-build/scripts/build-core.mjs:77 の写し。build 側は S10 で消す）。
+// 方式設計と詳細設計を Markdown に描画する。
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)

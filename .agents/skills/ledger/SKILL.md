@@ -5,7 +5,7 @@ description: >
   持ち主を呼んだ scripts の import.meta.url から導いて、自分の台帳と契約ファイルだけを書かせ、他のスキルの契約ファイルはスキーマで照らして読ませ、
   司令塔の判断を 1 行ずつ判断ログに残す。人が使う入口は、loom の stateDir の status の一覧と判断ログを読むだけの CLI に限る。
   loom のスキルの scripts を書く・直すときと、「この stateDir の各スキルの status と判断ログを見せて」のように loom の流れの状態を読むときに使うこと。
-  対象外: 作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え、coverage-* のスキルの台帳
+  対象外: 作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え
   （Use when writing loom skill scripts that need the shared ledger API, or when reading statuses and the decision log of a loom stateDir）。
 ---
 

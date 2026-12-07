@@ -12,7 +12,7 @@ export const meta = {
 // <checks> ここから </checks> までは CLI（design-core.mjs）が同じ文を読み込んで使う。静的な照合の正本はここだけ。
 const LIMITS = { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeoutMs: 3600000, maxOutputBytes: 4000000 }
 // <ledger-checks>
-// 引用の照合と層の名前。coverage-audit.js の <checks> 区間と build-step.js の <checks> 区間の同じ名前の文・値と同じ。
+// 引用の照合と層の名前。ledger/scripts/canon.mjs の <ledger-checks> 区間が正本。
 const QUOTE_MIN = 12
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 const arr = (a) => (Array.isArray(a) ? a : [])
@@ -56,7 +56,7 @@ function quoteProblem(q, text) {
   if (headings.includes(n.replace(/^#{1,6}\s*/, '')) && n !== body) return '見出しだけの引用は読んだ証拠にならない'
   return null
 }
-// 原因の 5 つの層（coverage-audit の LAYERS）と、戻す先の 4 つの層（coverage-build の LAYERS）。同じ名前で中身が違うので名前を分ける。
+// 原因の 5 つの層（AUDIT_LAYERS）と、戻す先の 4 つの層（ROUTE_LAYERS）。
 const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実装']
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。
@@ -94,7 +94,7 @@ function waves(units) {
   return out
 }
 
-// 方式設計の形（build-step.js:75 の写し。build 側は S10 で消す）。
+// 方式設計の形。
 function checkArch(a, ctx) {
   if (!a || typeof a !== 'object') return ['返り値が無い']
   const p = []
@@ -207,7 +207,7 @@ function checkArch(a, ctx) {
   return p
 }
 
-// 詳細設計の形（build-step.js:193 の写し。build 側は S10 で消す）。
+// 詳細設計の形。
 function checkSpec(rep, unit, ctx = {}) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []

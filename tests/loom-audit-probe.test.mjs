@@ -8,7 +8,6 @@ import { defaultFile, setup as setupAudit } from '../.agents/skills/audit/script
 import { cli as probeCli, drive as driveProbe } from '../.agents/skills/probe/scripts/test-harness.mjs'
 import { cli as retroCli, setup as setupRetro } from '../.agents/skills/retro/scripts/test-harness.mjs'
 import { computeRoutes as retroComputeRoutes, coveredBy as retroCoveredBy, layerOf as retroLayerOf, newLedger as newRetroLedger } from '../.agents/skills/retro/scripts/retro-core.mjs'
-import { layerOf as buildLayerOf, route as buildRoute } from '../.agents/skills/coverage-build/scripts/build-core.mjs'
 
 async function runRealProbe(state, bundleId, outDir, handlers) {
   const init = probeCli('init', '--state', state, '--bundle', bundleId)
@@ -246,7 +245,7 @@ test('audit + probe 結合: goal 意図から added_findings が出たら全確�
   assert.ok(st.findings.confirmed.every((f) => f.groups.length === 1))
 })
 
-test('retro と coverage-build の parity: 同じ出来事・原因事実から同じ層と戻し先を出す', () => {
+test('retro の層・戻し先判定: 出来事と原因事実から期待通りの層と戻し先（arch / unit_design / unit_test / notes / goal）を出す', () => {
   const mkEvents = () => [
     { id: 'E1', gate: 'audit:impl', kind: 'finding', text: '設計の欠落', layer: '実装', unit: 'U1', test: false, groups: ['c1:impl:G1'], retro: null },
     { id: 'E2', gate: 'audit:impl', kind: 'finding', text: 'テスト誤り', layer: '実装', unit: 'U1', test: true, groups: [], retro: null },
@@ -258,29 +257,17 @@ test('retro と coverage-build の parity: 同じ出来事・原因事実から�
     { id: 'F1', basis: ['c1:impl:G1'], cause: '単位設計が不足', layer: '設計' },
   ]
 
-  // retro 側
   const rL = newRetroLedger({ units: [{ id: 'U1', paths: ['src/u1.mjs'], tests: ['src/u1.test.mjs'] }] })
   rL.collected = mkEvents()
   rL.facts = facts.map((f) => ({ ...f, intent_id: 'I1' }))
   const rOut = retroComputeRoutes(rL, rL.collected)
 
-  // coverage-build 側
-  const bL = {
-    cycle: 1, mode: 'review', events: mkEvents(), facts: [...facts],
-    units: { U1: { id: 'U1', state: 'done' } },
-    routes: [], human: [], notes: [], retro: { rounds: 0, dry: 0, due: true, open: null },
-    config: { max_cycles: 5 },
-  }
-  buildRoute(bL)
-
-  // 全出来事で layer が一致すること
+  const expectedLayers = { E1: '設計', E2: '実装', E3: '設計', E4: '進め方', E5: '目標' }
   for (const e of mkEvents()) {
     const rRow = rOut.routes.find((x) => x.event_id === e.id)
-    const bRow = bL.routes.find((x) => x.event === e.id)
-    assert.equal(rRow.layer, bRow.layer, `layer(${e.id})`)
-    assert.equal(retroLayerOf(e, retroCoveredBy(rL).get(e.id) || []), buildLayerOf(e, e.id === 'E1' ? facts : []))
+    assert.equal(rRow.layer, expectedLayers[e.id], `layer(${e.id})`)
+    assert.equal(retroLayerOf(e, retroCoveredBy(rL).get(e.id) || []), expectedLayers[e.id])
   }
-  // 戻し先 target が coverage-build のルール（arch / unit_design / unit_test / notes / goal）と一致すること
   const byId = Object.fromEntries(rOut.routes.map((x) => [x.event_id, x.target]))
   assert.deepEqual(byId, { E1: 'unit_design', E2: 'unit_test', E3: 'arch', E4: 'notes', E5: 'goal' })
 })

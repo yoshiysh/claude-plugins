@@ -2,7 +2,7 @@
 // 下の 2 つの区間を自分の source に同じ文で写す。一致は tests/loom-copies.test.mjs が照らす。この file は Workflow の meta を持たない。
 
 // <ledger-checks>
-// 引用の照合と層の名前。coverage-audit.js の <checks> 区間と build-step.js の <checks> 区間の同じ名前の文・値と同じ。
+// 引用の照合と層の名前。ledger/scripts/canon.mjs の <ledger-checks> 区間が正本。
 const QUOTE_MIN = 12
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 const arr = (a) => (Array.isArray(a) ? a : [])
@@ -46,7 +46,7 @@ function quoteProblem(q, text) {
   if (headings.includes(n.replace(/^#{1,6}\s*/, '')) && n !== body) return '見出しだけの引用は読んだ証拠にならない'
   return null
 }
-// 原因の 5 つの層（coverage-audit の LAYERS）と、戻す先の 4 つの層（coverage-build の LAYERS）。同じ名前で中身が違うので名前を分ける。
+// 原因の 5 つの層（AUDIT_LAYERS）と、戻す先の 4 つの層（ROUTE_LAYERS）。
 const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実装']
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。

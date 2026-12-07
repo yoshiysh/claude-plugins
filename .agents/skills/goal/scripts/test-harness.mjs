@@ -26,7 +26,7 @@ export function cli(...argv) {
   return { code: r.code, ...r.output }
 }
 
-// 既定の入力（今の coverage-build の test-harness の setup と同じ本文。突き合わせのテストが同じ入力を両方に流せるように）。
+// 既定のテスト入力。
 export const REQUEST = '値を計算する関数を作り、使い方を書いてほしい'
 export const DEFAULT_FILES = {
   'request.md': REQUEST,
