@@ -27,7 +27,7 @@ const EXPECTED = {
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
   ],
 }
-const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'AUDIT_STATUS']
+const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'save', 'writeSnap', 'readOwn', 'writeOwn', 'appendOwn', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'writeContract', 'removeContract', 'log', 'retract',
@@ -52,7 +52,7 @@ test('api.mjs の export は SURFACE 自身を除いて、どれも SURFACE の�
   for (const k of Object.keys(SURFACE)) for (const n of SURFACE[k]) assert.ok(all.includes(n), `SURFACE.${k} の ${n} が export されている`)
 })
 
-test('KIND は凍結した object で、S1 で登録する 11 の種類の鍵を持つ', () => {
+test('KIND は凍結した object で、登録簿の全ての種類の鍵を持つ', () => {
   assert.ok(Object.isFrozen(KIND))
   assert.deepEqual(Object.keys(KIND).sort(), [...KIND_KEYS].sort())
   assert.equal(new Set(Object.values(KIND)).size, KIND_KEYS.length, '値は重ならない')

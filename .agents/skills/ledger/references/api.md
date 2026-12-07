@@ -83,7 +83,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ### kinds: 契約の種類の定数
 
-`KIND` は凍結した object。値は登録簿の鍵で、スキルはこの値を比べず、読み出しに渡すだけにする。S1 で登録する種類は「契約ファイル」の表のとおり。
+`KIND` は凍結した object。値は登録簿の鍵で、スキルはこの値を比べず、読み出しに渡すだけにする。登録する種類は「契約ファイル」の表のとおり。
 
 ### pure: ファイルに触れない関数と値
 
@@ -201,15 +201,18 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **スキル固有の欄の登録。** 登録簿は `contracts.mjs` が `REGISTRY` の名前で export する配列で（api.mjs は export しない。S1a の ledger の `contracts.test.mjs` が `./contracts.mjs` から読み、INV-3(a) のスキーマのテストを流す）、項は `{ kind, dir, file, schema, status }`（`status` は status の種類か）。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
 
-**S1 で登録する種類。**
+**登録する種類。**
 
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
 | `LOOM_STATUS`・`GOAL_STATUS`・`DESIGN_STATUS`・`TEST_STATUS`・`IMPLEMENT_STATUS`・`VERIFY_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
-| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `statusSchema({})` |
+| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録） |
+| `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
+| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
+| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
 
-design の `units.json`、audit の `phase.json`、probe の問いと答え、retro の `routes.json` は、それぞれの段が登録する（S1 で形を先に決めると、作る段の設計を ledger が先取りする）。goal の契約だけを S1 で入れるのは、S3 が S2 を待たず fixture の契約で進むため（loom.md「実装の順序」）。
+design の `units.json`、retro の `routes.json` は、それぞれの段が登録する（S1 で形を先に決めると、作る段の設計を ledger が先取りする）。goal の契約だけを S1 で入れるのは、S3 が S2 を待たず fixture の契約で進むため（loom.md「実装の順序」）。
 
 **goal の契約（`goal.json`）。**
 

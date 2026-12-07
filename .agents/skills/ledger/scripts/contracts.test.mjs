@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-import { isLedgerError, makeState, skillFile, tmpRoot, validGoal, validStatus, validUnmet } from './test-harness.mjs'
+import { isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -33,7 +33,7 @@ function mutate(obj, keys, value) {
   return x
 }
 
-// 登録簿（api.md「S1 で登録する種類」）: 持ち主・file・種類。
+// 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
 const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
 
 // ---------------- 正しい契約ファイルの往復 ----------------
@@ -57,12 +57,29 @@ test('goal は out/goal/goal.json を書け、readContract(stateDir, KIND.GOAL) 
 test('audit は out/audit/status-<label>.json を書け、readContract は file を渡して読み、listContracts は名前の型に合う全てを読む', (t) => {
   const { state, as } = setup(t)
   const A = as('audit')
-  A.writeContract('status-design.json', validStatus({ cycle: 1 }))
-  A.writeContract('status-impl_2.json', validStatus({ cycle: 2 }))
+  A.writeContract('status-design.json', validAuditStatus({ cycle: 1 }))
+  A.writeContract('status-impl_2.json', validAuditStatus({ cycle: 2 }))
   handWrite(state, 'audit', 'notes.txt', 'not a contract')
-  assert.deepEqual(readContract(state, KIND.AUDIT_STATUS, { file: 'status-design.json' }), validStatus({ cycle: 1 }))
+  assert.deepEqual(readContract(state, KIND.AUDIT_STATUS, { file: 'status-design.json' }), validAuditStatus({ cycle: 1 }))
   const all = listContracts(state, KIND.AUDIT_STATUS).sort((a, b) => a.file.localeCompare(b.file))
-  assert.deepEqual(all, [{ file: 'status-design.json', data: validStatus({ cycle: 1 }) }, { file: 'status-impl_2.json', data: validStatus({ cycle: 2 }) }])
+  assert.deepEqual(all, [{ file: 'status-design.json', data: validAuditStatus({ cycle: 1 }) }, { file: 'status-impl_2.json', data: validAuditStatus({ cycle: 2 }) }])
+})
+
+test('audit の phase.json・probe-query と probe の answer を書けて同じ値で読める（unit と confirm の任意欄の省略を含む）', (t) => {
+  const { state, as } = setup(t)
+  as('audit').writeContract('phase.json', validAuditPhase())
+  as('audit').writeContract('probe-query-b1.json', validProbeQuery())
+  const ans = validProbeAnswer({
+    judgments: [{
+      intent_id: 'I-f-1', key: 'k1', verdict: 'keep', summary: '確認', quote: '引用本文の文字列', support: [],
+      added_findings: [{ claim: '欠陥', quote: '引用本文の文字列', layer: '実装', obligation: 'G1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ quote: '引用本文の文字列' }] }],
+      confirm: { verdict: 'agree', quote: '引用本文の文字列', reason: '一致' },
+    }],
+  })
+  as('probe').writeContract('answer-b1.json', ans)
+  assert.deepEqual(readContract(state, KIND.AUDIT_PHASE), validAuditPhase())
+  assert.deepEqual(readContract(state, KIND.PROBE_QUERY, { file: 'probe-query-b1.json' }), validProbeQuery())
+  assert.deepEqual(readContract(state, KIND.PROBE_ANSWER, { file: 'answer-b1.json' }), ans)
 })
 
 test('readContract は無い契約ファイルに null を返し、listContracts は空の配列を返す', (t) => {
@@ -96,9 +113,9 @@ test('removeContract は自分の契約ファイルを消し、その後の read
 const UNREGISTERED = [
   ['goal が登録の無い file', 'goal', 'other.json', validStatus()],
   ['design が goal の file 名', 'design', 'goal.json', validGoal()],
-  ['audit が段の無い status.json', 'audit', 'status.json', validStatus()],
-  ['audit が型に合わない label', 'audit', 'status-Bad.json', validStatus()],
-  ['audit が空の label', 'audit', 'status-.json', validStatus()],
+  ['audit が段の無い status.json', 'audit', 'status.json', validAuditStatus()],
+  ['audit が型に合わない label', 'audit', 'status-Bad.json', validAuditStatus()],
+  ['audit が空の label', 'audit', 'status-.json', validAuditStatus()],
   ['登録簿に無い持ち主', 'fixture-a', 'status.json', validStatus()],
   ['自分の置き場の外へ出る file', 'goal', '../design/status.json', validStatus()],
   ['絶対 path の file', 'goal', '/tmp/status.json', validStatus()],
@@ -281,11 +298,12 @@ for (const [owner, file] of CLOSED_TARGETS) {
   test(`閉じたスキーマ（${owner} の ${file}）: 上の欄・「誰が」の欄・入れ子の object の知らない欄を足した status を writeContract が拒む`, (t) => {
     const { state, as } = setup(t)
     const W = as(owner)
-    for (const bad of [validStatus({ extra: 1 }), validStatus({ checked_by: 'loom' }), mutate(validStatus(), ['stopped', 'extra'], 1), mutate(validStatus(), ['events', 0, 'extra'], 1)]) {
+    const ok = owner === 'audit' ? validAuditStatus() : validStatus()
+    for (const bad of [{ ...ok, extra: 1 }, { ...ok, checked_by: 'loom' }, mutate(ok, ['stopped', 'extra'], 1), mutate(ok, ['events', 0, 'extra'], 1)]) {
       assert.throws(() => W.writeContract(file, bad), isLE)
     }
     assert.ok(!existsSync(path.join(state, 'out', owner, file)))
-    W.writeContract(file, validStatus())
+    W.writeContract(file, ok)
     assert.ok(existsSync(path.join(state, 'out', owner, file)), '正しい status は書ける')
   })
 }

@@ -66,6 +66,52 @@ export const validGoal = (extra = {}) => ({
 // goal の契約の unmet の項（受け止められていない成果。goal の references/design.md「ledger の変更」）の正しい見本。
 export const validUnmet = (extra = {}) => ({ id: 'O1', outcome: '受け止められていない成果', quotes: [{ source: 'request', quote: '結果を受け取りたい' }], ...extra })
 
+// audit の status・phase・probe の問い/答えの契約の正しい見本（audit の references/design.md「契約ファイルと ledger の変更」）。
+export const validAuditStatus = (extra = {}) => validStatus({
+  phase: 'design',
+  goal_version: 'v-0001',
+  units: [],
+  context: [],
+  coverage: { total: 0, seen: 0, disclosed: 0, unseen: 0, ratio: 0 },
+  skip: [],
+  full_review: { read: [], unread: [], state: null, reason: null, cause: null },
+  findings: { verdict_counts: [], layer_counts: [], confirmed: [], unverifiable: [] },
+  references: [],
+  groups: [],
+  intents: [],
+  undecided: [],
+  phases: [],
+  saturation: [],
+  calibration: null,
+  metrics: { reads_new: 0, reads_carried: 0, role_agents: [] },
+  ...extra,
+})
+export const validAuditPhase = (extra = {}) => ({
+  schema: 1,
+  phase: 'design',
+  frame_sig: 'sig-0001',
+  phase_start: { cycle: 1, agents: 0, events: 0, reframes: 0 },
+  ...extra,
+})
+export const validProbeQuery = (extra = {}) => ({
+  schema: 1,
+  bundle_id: 'b1',
+  stage_label: 'global',
+  group: { enabled: true, guide: '束ねる', schema_hint: '{}' },
+  units: [],
+  facts: [],
+  intents: [],
+  ...extra,
+})
+export const validProbeAnswer = (extra = {}) => ({
+  schema: 1,
+  bundle_id: 'b1',
+  judgments: [],
+  undecided: [],
+  groups: null,
+  ...extra,
+})
+
 // dir の下のファイル（symlink は辿らずに 1 つのファイルとして数える）を、dir からの相対 path の集合で返す。
 export function walkFiles(dir) {
   const out = new Set()
