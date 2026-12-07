@@ -1,0 +1,375 @@
+// design の台帳を読み書きしない処理（references/design.md「処理の流れ」）。
+// 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import {
+  MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
+} from '../../ledger/scripts/api.mjs'
+
+export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
+const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
+export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, MAX_UNIT_PATHS, ARCH_INVARIANTS, ID_SHAPE, LINK_PATTERN, VAGUE_WORDS, MAX_SPEC_LINES, isStr, arr, canon, norm, quoteProblem, waves, checkArch, checkSpec, ARCH_SCHEMA, SPEC_SCHEMA, RESULT_SCHEMAS, shapeProblems }`)()
+
+export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo }
+
+export const MAX_FAIL_STREAK = 2
+export const DEFAULT_CONFIG = { max_agents_total: 200, max_unit_rounds: 2 }
+
+export const sha = (s) => createHash('sha256').update(String(s)).digest('hex')
+export const arr = (a) => (Array.isArray(a) ? a : [])
+export const unitList = (L) => Object.values(L.units || {}).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
+export const unitFields = (u) => ({
+  id: u.id, kind: u.kind, title: u.title, responsibility: u.responsibility,
+  paths: [...arr(u.paths)], tests: [...arr(u.tests)], test_uses: [...arr(u.test_uses)],
+  depends_on: [...arr(u.depends_on)], covers: [...arr(u.covers)],
+})
+export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c) => c.producer === id || arr(c.consumers).includes(id))
+export const rowIdsOf = (L, id) => contractsOf(L, id).flatMap((c) => arr(c.rows).map((_, i) => `${c.id}-${i + 1}`))
+export const coverIdsOf = (L) => {
+  const cs = [...arr(L.goal && L.goal.criteria), ...arr(L.goal && L.goal.constraints)].map((x) => x.id)
+  return cs.length ? cs : arr(L.goal && L.goal.goal).map((x) => x.id)
+}
+
+export function designHash(u, L) {
+  return sha(canon({
+    ...unitFields(u),
+    spec: u.spec,
+    acceptance: u.acceptance,
+    behaviors: arr(u.behaviors),
+    partitions: arr(u.partitions),
+    cases: arr(u.cases),
+    premises: arr(u.premises),
+    unverified: arr(u.unverified),
+    allowed_optional: arr(u.allowed_optional),
+    contracts: contractsOf(L, u.id),
+  })).slice(0, 16)
+}
+
+export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, roles, config = {} }) {
+  return {
+    version: 1,
+    rev: 0,
+    cycle: 1,
+    pending: null,
+    calls: [],
+    agents: [],
+    events: [],
+    fail_streak: 0,
+    wave_seq: 0,
+    hints_read: [],
+    stopped: null,
+    mode,
+    repo,
+    goal: {
+      version: goal.version,
+      text: goal.text,
+      goal: [...arr(goal.goal)],
+      criteria: [...arr(goal.criteria)],
+      constraints: [...arr(goal.constraints)],
+      decisions: [...arr(goal.decisions)],
+    },
+    inputs: [...inputs],
+    targets: [...targets],
+    baseline, // 現状検査の要約・ファイル path（任意）
+    arch: null,
+    need_arch: true,
+    arch_rounds: 0,
+    arch_causes: [],
+    arch_tries: 0,
+    env_tries: { arch: 0, units: {} },
+    units: {},
+    human: [],
+    answers: [],
+    config: { ...DEFAULT_CONFIG, ...config },
+    roles,
+  }
+}
+
+// 方式設計と詳細設計を Markdown に描画する（coverage-build/scripts/build-core.mjs:77 の写し。build 側は S10 で消す）。
+export function renderDesign(L) {
+  if (!L.arch) return {}
+  const us = unitList(L)
+  const contracts = arr(L.arch.contracts).flatMap((c) => ['', `### ${c.id}: ${c.subject}（${c.producer} → ${arr(c.consumers).join(', ')}）`, '', '| 行 id | 値 | 作る側 | 使う単位ごとの扱い |', '|---|---|---|---|',
+    ...arr(c.rows).map((r, i) => `| ${c.id}-${i + 1} | ${r.value} | ${r.producer_does} | ${arr(r.handling).map((h) => `${h.unit}: ${h.does}`).join('<br>')} |`)])
+  const copies = arr(L.arch.copies)
+  const files = {
+    '_architecture.md': ['# 方式設計', '', '| 単位 | 種類 | 責務 | 持つファイル | テスト | 依存 | 効く基準・制約 | テストが前提にするもの |', '|---|---|---|---|---|---|---|---|',
+      ...us.map((u) => `| ${u.id} ${u.title} | ${u.kind} | ${u.responsibility} | ${u.paths.join('<br>')} | ${u.tests.join('<br>') || '-'} | ${u.depends_on.join(', ') || '-'} | ${u.covers.join(', ')} | ${arr(u.test_uses).join('<br>') || '-'} |`),
+      '', '## 方式設計の照合が保証すること', '', ...C.ARCH_INVARIANTS.map((x) => `- ${x}`),
+      '', '## 境界の約束（作る側の値 × 使う単位ごとの扱い）', ...(contracts.length ? contracts : ['', '- なし']),
+      '', '## 写し（同じ規則を置く 2 つ以上のファイル）', '', ...(copies.length ? ['| id | 規則 | 正本 | 写し | 一致を照らすテスト |', '|---|---|---|---|---|', ...copies.map((c) => `| ${c.id} | ${c.rule} | ${c.canonical} | ${arr(c.copies).join('<br>')} | ${c.check} |`)] : ['- なし'])].join('\n') + '\n',
+  }
+  for (const u of us) {
+    const acc = (ns) => arr(ns).map((n) => `${u.id}A${n}`).join(', ')
+    const section = (head, xs) => (xs.length ? ['', `**${head}**`, '', ...xs] : [])
+    files[`${u.id}.md`] = [`# ${u.id}: ${u.title}`, '', `**責務**: ${u.responsibility}`, '', `**持つファイル**: ${u.paths.join(', ')}`, ...(u.tests.length ? ['', `**テスト（実装より先に別の担当が書く）**: ${u.tests.join(', ')}`] : []),
+      '', '**仕様**', '', u.spec || '（未設計）', '', '**受け入れ**', '', ...arr(u.acceptance).map((a) => `- ${a.id}: ${a.text}`),
+      ...section('振る舞い', arr(u.behaviors).map((b, i) => `- ${u.id}S${i + 1}: ${b.text}（受け入れ: ${acc(b.accepts)}${arr(b.rows).length ? `／境界: ${b.rows.join(', ')}` : ''}）`)),
+      ...(arr(u.cases).length ? ['', '**ケース**', '', '| id | 条件 | 期待 | 受け入れ | 分け方 |', '|---|---|---|---|---|', ...u.cases.map((c, i) => `| ${u.id}C${i + 1} | ${c.condition} | ${c.expect} | ${acc(c.accepts) || '-'} | ${arr(c.covers).join(', ') || '-'} |`)] : []),
+      ...section('分け方', arr(u.partitions).map((p) => `- ${p.name}: ${arr(p.values).join(' / ')}`)),
+      ...section('前提（script が引用を照らし済み）', arr(u.premises).map((p) => `- ${p.claim}（${p.path}: 「${p.quote}」）`)),
+      ...section('確かめていない前提', arr(u.unverified).map((x) => `- ${x.claim} → 崩れたとき: ${x.if_broken}`)),
+      ...section('決めきらない語を残した箇所', arr(u.allowed_optional).map((x) => `- 「${x.quote}」: ${x.why}`))].join('\n') + '\n'
+  }
+  return files
+}
+
+// 単位 id と、それに依存する下流の単位（推移的依存元）の集合。
+export function dependents(L, id) {
+  const out = new Set([id])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const u of unitList(L)) {
+      if (!out.has(u.id) && arr(u.depends_on).some((d) => out.has(d))) { out.add(u.id); grew = true }
+    }
+  }
+  return [...out]
+}
+
+// 差し戻しの要求（arch / 特定単位の spec）を台帳に適用する（max_unit_rounds 超過は human に積む）。
+export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
+  const touched = new Set()
+  if (arch) {
+    L.need_arch = true
+    L.arch_rounds = (L.arch_rounds || 0) + 1
+    L.arch_causes = arr(causes.arch)
+    L.arch_tries = 0
+    if (L.arch_rounds > L.config.max_unit_rounds) {
+      const hid = `rounds:arch#${L.cycle}`
+      if (!L.human.some((h) => h.id === hid)) {
+        L.human.push({ id: hid, reason: `方式設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: L.arch_causes.join(' / ') || '方式設計の差し戻し' })
+      }
+    }
+  }
+  const direct = new Set(arr(units))
+  for (const id of arr(units)) {
+    if (!L.units[id]) continue
+    for (const dep of dependents(L, id)) {
+      L.units[dep].need_design = true
+      L.units[dep].tries = 0
+      touched.add(dep)
+    }
+  }
+  for (const id of touched) {
+    const u = L.units[id]
+    u.rounds = (u.rounds || 0) + 1
+    u.causes = arr(causes[id]).length ? arr(causes[id]) : [direct.has(id) ? '差し戻しによる再設計' : '上流の単位の設計がやり直しになった']
+    if (u.rounds > L.config.max_unit_rounds) {
+      const hid = `rounds:${id}#${L.cycle}`
+      if (!L.human.some((h) => h.id === hid)) {
+        L.human.push({ id: hid, reason: `単位 ${id} の詳細設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: u.causes.join(' / ') })
+      }
+    }
+  }
+  L.cycle += 1
+  L.stopped = null
+  return { arch: !!arch, touched: [...touched] }
+}
+
+export function submitArch(L, rep, { coverIds, inputs, readText, isDir }) {
+  const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
+  if (sp.length) return sp
+  const p = C.checkArch(rep, { coverIds, inputs })
+  if (p.length) return p
+  for (const u of rep.units) {
+    for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
+  }
+  for (const r of rep.inputs_read) {
+    const t = readText(r.path)
+    if (t === null) { p.push(`入力が読めない: ${r.path}`); continue }
+    for (const q of r.quotes) {
+      const e = C.quoteProblem(q, t)
+      if (e) p.push(`${r.path}: ${e}`)
+    }
+  }
+  if (p.length) return p
+
+  const nextIds = new Set(rep.units.map((u) => u.id))
+  for (const old of unitList(L)) {
+    if (!nextIds.has(old.id)) {
+      addEvent(L, { stage: 'arch', kind: 'unit_removed', text: `方式設計で単位 ${old.id} が消えた`, unit: old.id })
+      delete L.units[old.id]
+    }
+  }
+  for (const u of rep.units) {
+    const prev = L.units[u.id]
+    L.units[u.id] = {
+      ...(prev || { spec: '', acceptance: [], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], design_hash: null, rounds: 0, causes: [], tries: 0 }),
+      ...unitFields(u),
+      need_design: true,
+      tries: 0,
+    }
+  }
+  for (const r of rep.inputs_not_read) {
+    addEvent(L, { stage: 'arch', kind: 'input_not_read', text: `入力を読まなかった: ${r.path}（${r.reason}）`, ref: r.path })
+  }
+  for (const q of rep.questions) {
+    const qid = `${q.id}#${L.cycle}`
+    if (!L.human.some((h) => h.id === qid)) L.human.push({ id: qid, reason: q.why_value_judgment, text: q.question })
+  }
+  L.arch = {
+    contracts: rep.contracts,
+    copies: rep.copies,
+    inputs_read: rep.inputs_read,
+    inputs_not_read: rep.inputs_not_read,
+    questions: rep.questions,
+  }
+  L.need_arch = false
+  L.arch_tries = 0
+  return []
+}
+
+export function submitSpec(L, unitId, rep, { readable, readText }) {
+  const u = L.units[unitId]
+  if (!u) return [`存在しない単位: ${unitId}`]
+  if (!u.need_design) return [`単位 ${unitId} は設計済み`]
+  const sp = C.shapeProblems(rep, C.SPEC_SCHEMA)
+  if (sp.length) return sp
+  const p = C.checkSpec(rep, u, { rowIds: rowIdsOf(L, u.id), readable })
+  if (p.length) return p
+  for (const pr of rep.premises) {
+    const t = readText(pr.path)
+    if (t === null) { p.push(`前提のファイルが読めない: ${pr.path}`); continue }
+    const e = C.quoteProblem(pr.quote, t)
+    if (e) p.push(`前提 ${pr.path}: ${e}`)
+  }
+  if (p.length) return p
+
+  u.spec = rep.spec
+  u.acceptance = rep.acceptance.map((text, i) => ({ id: `${u.id}A${i + 1}`, text }))
+  u.behaviors = rep.behaviors
+  u.partitions = rep.partitions
+  u.cases = rep.cases
+  u.premises = rep.premises
+  u.unverified = rep.unverified
+  u.allowed_optional = rep.allowed_optional
+  u.need_design = false
+  u.tries = 0
+  u.design_hash = designHash(u, L)
+  return []
+}
+
+export const openHuman = (L) => {
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  return arr(L.human).filter((h) => !answered.has(h.id))
+}
+
+export function questionsOf(L) {
+  const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）` }))
+  if (L.need_arch && (L.arch_tries || 0) >= MAX_ATTEMPTS) {
+    qs.push({ id: 'attempts:arch', text: '方式設計が試行上限に達した。answer で方針を補足して再開する' })
+  }
+  for (const u of unitList(L)) {
+    if (u.need_design && (u.tries || 0) >= MAX_ATTEMPTS) {
+      qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の詳細設計が試行上限に達した。answer で補足して再開する` })
+    }
+  }
+  return qs
+}
+
+export function decide(L) {
+  if (L.fail_streak >= MAX_FAIL_STREAK) return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた`] }
+  if (L.agents.length >= L.config.max_agents_total) return { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
+
+  const hs = openHuman(L)
+  if (hs.length) return { stop: 'needs_input', reasons: ['方式設計の質問または設計やり直し上限への判断が要る'], questions: questionsOf(L) }
+
+  if (L.need_arch) {
+    if ((L.arch_tries || 0) >= MAX_ATTEMPTS) return { stop: 'needs_input', reasons: ['方式設計の提出が試行上限まで照合に落ちた'], questions: questionsOf(L) }
+    return { step: 'arch' }
+  }
+
+  const need = unitList(L).filter((u) => u.need_design)
+  const stuck = need.filter((u) => (u.tries || 0) >= MAX_ATTEMPTS)
+  if (stuck.length) {
+    return {
+      stop: 'needs_input',
+      reasons: ['詳細設計の提出が試行上限まで照合に落ちた単位がある'],
+      questions: questionsOf(L),
+    }
+  }
+  if (need.length) return { step: 'spec' }
+
+  return { stop: 'complete', reasons: ['方式設計と全単位の詳細設計が完了した'] }
+}
+
+// DESIGN_SCHEMA 契約の組み立て。
+export function designContractOf(L, docsDir) {
+  const us = unitList(L)
+  const archFile = path.join(docsDir, '_architecture.md')
+  const unitFiles = us.map((u) => path.join(docsDir, `${u.id}.md`))
+  const files = [archFile, ...unitFiles]
+  const contracts = arr(L.arch && L.arch.contracts).map((c) => ({
+    id: c.id,
+    subject: c.subject,
+    producer: c.producer,
+    consumers: [...arr(c.consumers)],
+    rows: arr(c.rows).map((r, i) => ({
+      id: `${c.id}-${i + 1}`,
+      value: r.value,
+      producer_does: r.producer_does,
+      handling: arr(r.handling).map((h) => ({ unit: h.unit, does: h.does })),
+    })),
+  }))
+  const copies = arr(L.arch && L.arch.copies).map((c) => ({
+    id: c.id, rule: c.rule, canonical: c.canonical, copies: [...arr(c.copies)], check: c.check,
+  }))
+  const units = us.map((u) => ({
+    ...unitFields(u),
+    design_hash: u.design_hash || designHash(u, L),
+    file: path.join(docsDir, `${u.id}.md`),
+    rounds: u.rounds || 0,
+  }))
+  const version = sha(canon({ goal_version: L.goal.version, units, contracts, copies })).slice(0, 16)
+  return {
+    schema: 1,
+    goal_version: L.goal.version,
+    version,
+    link_pattern: C.LINK_PATTERN,
+    arch_file: archFile,
+    files,
+    units,
+    contracts,
+    copies,
+  }
+}
+
+export function statusOf(L) {
+  const unseen = [
+    ...(L.need_arch ? [{ what: 'arch', why: '方式設計が未完了' }] : []),
+    ...unitList(L).filter((u) => u.need_design).map((u) => ({ what: u.id, why: '詳細設計が未完了' })),
+  ]
+  return {
+    schema: 1,
+    cycle: L.cycle,
+    stopped: L.stopped,
+    questions: questionsOf(L),
+    pending: L.pending ? { call_id: L.pending.call_id, step: L.pending.step, wave: L.pending.wave_id } : null,
+    events: L.events,
+    calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
+    agents_total: L.agents.length,
+    unseen,
+  }
+}
+
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
+export function ledgerProblems(L) {
+  const p = []
+  if (!isObj(L.goal) || !C.isStr(L.goal.version)) p.push('goal が不正')
+  if (!C.isStr(L.repo)) p.push('repo が空')
+  if (L.arch !== null) {
+    if (!isObj(L.arch)) p.push('arch が object でない')
+    else {
+      if (!Array.isArray(L.arch.contracts)) p.push('arch.contracts が配列でない')
+      if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
+    }
+  }
+  if (L.arch_tries === undefined || !Number.isInteger(L.arch_tries)) p.push('arch_tries が整数でない')
+  if (!isObj(L.units)) p.push('units が object でない')
+  for (const k of ['inputs', 'targets', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
+  if (!isObj(L.roles) || !['architect', 'unit_designer'].every((r) => isObj(L.roles[r]))) p.push('roles に architect・unit_designer が揃っていない')
+  return p
+}
