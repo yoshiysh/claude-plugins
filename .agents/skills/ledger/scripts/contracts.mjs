@@ -196,7 +196,7 @@ export const PROBE_ANSWER_SCHEMA = obj({
       confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
       claim_kind: CLAIM_KIND,
       evidence_level: EVIDENCE_LEVEL,
-      locations: list(obj({ unit: orNull(text), quote: str })),
+      locations: list(obj({ unit: orNull(text), quote: str }, ['unit'])),
     })),
     confirm: orNull(obj({
       verdict: { type: 'string', enum: ['agree', 'disagree', 'unverifiable'] },
@@ -206,7 +206,7 @@ export const PROBE_ANSWER_SCHEMA = obj({
       layer: orNull(str),
       claim_kind: orNull(CLAIM_KIND),
       evidence_level: orNull(EVIDENCE_LEVEL),
-    }, ['obligation', 'layer'])),
+    }, ['obligation', 'layer', 'claim_kind', 'evidence_level'])),
   }, ['obligation', 'layer'])),
   undecided: list(obj({ intent_id: text, key: text, reason: str })),
   groups: orNull(obj({ groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })), unassigned: list(text) })),

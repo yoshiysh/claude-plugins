@@ -95,3 +95,20 @@ test('--context: 参照ファイルは units / coverage に数えず context に
   assert.equal(st.context.length, 1)
   assert.equal(st.coverage.total, 1)
 })
+
+test('init --seeds: 不正な要素（null・空 object・非文字列）は台帳を作らず終了状態 2 で拒む', (t) => {
+  for (const bad of [[null], [{}], [{ id: 5 }], [{ path: '' }]]) {
+    const s = setup(t, { init: false })
+    const f = putFile(s.d, 'seeds.json', JSON.stringify(bad))
+    const r = cli(...s.initArgv, '--seeds', f)
+    assert.equal(r.code, 2, JSON.stringify(bad))
+  }
+  // 正しい seeds なら init と status 書出が通る
+  const ok = setup(t, { init: false })
+  const f = putFile(ok.d, 'seeds.json', JSON.stringify([{ id: 'S1', path: 'doc.md', substring: '終了状態' }]))
+  const r = cli(...ok.initArgv, '--seeds', f)
+  assert.equal(r.code, 0)
+  const st = readContract(ok.state, KIND.AUDIT_STATUS, { file: 'status-default.json' })
+  assert.equal(st.calibration.total, 1)
+  assert.deepEqual(st.calibration.missed, ['S1'])
+})

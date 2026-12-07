@@ -30,7 +30,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` だけを名前つきの静的な import で読む（INV-1）。
 - Workflow source の場所は `workflowSource('audit-run.js', import.meta.url)` で解決する。
-- `stateDir` に由来する path を `node:fs` に直接渡さない（INV-2）。`args` ファイルは `H.writeOwn`、契約ファイルは `H.writeContract` / `H.removeContract` / `readContract` を使う。
+- `stateDir` に由来する path を `node:fs` に直接渡さない（INV-2）。写しと入口は `H.writeSnap`・`H.writeLauncher`、契約ファイルは `H.writeContract` / `H.removeContract` / `readContract` を使う。`next` は `args` をファイルへ書かず、台帳の `L.pending.args` と JSON の出力で返す。
 - CLI 引数や契約ファイルから来た値を兄弟スキル名と比較しない（INV-3(c)）。probe の答えからは `intent_id` で自分の台帳の意図を引く。
 
 ## 台帳
@@ -42,7 +42,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `goal`: `{ version, text, items, criteria, constraints, decisions }`（`out/goal/goal.json` から取り込んだ写し。`checked_by`・`checked`・`problems` は持たない）
 - `user_lenses`・`lenses`（標準観点 `S1` + 利用者の観点 + 計画の観点。振り返り観点 `R1〜R4` は持たない）
 - `plan`・`plan_history`・`plan_defects`・`target_gaps`・`plan_round`・`plan_verdicts`・`plan_attempts`・`plan_skipped`・`defect_seq`
-- `assets`・`units`（`retro` フラグは持たない）
+- `assets`（単位。status と問いの束では `units` として出力する。`retro` フラグは持たない）
 - `full_review`
 - `facts`・`static`（`--link` の静的検査の事実）
 - `probe`: `{ pending_bundle: { id, stage_label, query_file, answer_file, intent_ids } | null, imported: [bundle_id], undecided: [{ id, key, kind, reason }], groups: [{ id, layer, root_cause, keys }], saturation: [{ cycle, confirmed, groups }], rounds: int }`
@@ -56,13 +56,13 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | コマンド | 引数 | 責務 |
 |---|---|---|
 | `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無いか `unmet.length > 0` なら拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
-| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込し（無いか `unmet.length > 0` なら拒む）、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、入る段の古い status を消す |
+| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込し（無いか `unmet.length > 0` なら拒む）、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
 | `next` | `--state` | 開いた呼び出しがあれば同じ `args` を返す。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | `H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
 | `claim` | `--state`・`--call`・`--worker`・`--wave`・`--model`・`--effort`・`--stage` | `H.claim` で担当を渡す。担当が尽きたら次波（`next_wave`）または `halt`（`stop`/`time`/`limit`/`rows`）を返す |
 | `query` | `--state`・`--call`・`--worker`・`--task` | `H.query` で担当の入力を返す（`file` は拒否、`full_review` は目標と範囲のみ、`plan`/`unit_verify` はそれぞれの入力） |
-| `submit` | `--state`・`--call`・`--worker` | `H.submit` で担当の結果を照合して台帳へ取り込む（`plan`・`unit_verify`・`full_review`・`file`） |
+| `submit` | `--state`・`--call`・`--worker`・`--task`（`submit_cmd` の末尾に役が足す） | `H.submit` で担当の結果を照合して台帳へ取り込む（`plan`・`unit_verify`・`full_review`・`file`） |
 | `answer` | `--state`・`--id`・`--text` | 計画の質問・`P<n>`（計画欠陥 / `target_gaps`）・上の層の指摘/群・検証不能・`attempts:<key>` への回答を受け、判断ログに 1 行書く。目標自体の修正（`goal`/`criteria`/`constraints`/`decisions`/`spec`）は受けない（`loom:goal` の責務） |
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
 | `hint` | `--state`・`--text` | `H.addHint` でヒントを足す |
@@ -86,7 +86,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 意図の種類と生成規則（`board(L)`）は audit が持ち、意図の判定・確認・束ねの実行は probe が持つ（loom.md「スキル probe」）。
 
 1. **名寄せの束を先に流す**: 開いた `alias` 意図がある間は、`alias` 意図だけの問いの束（`verify.mode: 'none'`、`group.enabled: false`）を書き出す。
-2. **残りの束を流す**: `alias` が全て閉じた後に開いた意図（`subject`・`premise`・`finding`・`goal`）があれば、意図ごとの判定手引き・判定の閉集合・確かめる要否（`full_review` の指摘と追加指摘は `all`、その他 `finding` の drop は `sampled(f)` に応じて `sample` / `none`）・`same_location`・`omitted_ids`・`readable_files` を束ね、束ねる指定（`group.enabled: true`）を付けて 1 つの問いの束を書き出す。
+2. **残りの束を流す**: `alias` が全て閉じた後に開いた意図（`subject`・`premise`・`finding`・`goal`）があれば、意図ごとの判定手引き・判定の閉集合・確かめる要否（`verify.mode`: `all` は全ての判定で確認必須、`sample` は `drop` 判定時のみ確認必須〔audit 側で HIGH 全件＋1/4 抜き取り済み〕、`none` は確認不要）・`same_location`・`omitted_ids`・`readable_files` を束ね、束ねる指定（`group.enabled: true`）を付けて 1 つの問いの束を書き出す。
 3. **呼ぶ側を示す欄を置かない（INV-3(a)）**: 問いの束のスキーマに `caller`・`by` や呼ぶ側のスキル名を示す欄を置かない。
 4. **答えの取り込み**: `out/probe/answer-<bundle_id>.json` を `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で読み、各 `judgment` を `intent_id` で自分の台帳の意図に結び、判定事実・追加指摘・確認結果（`agree`/`disagree`/`unverifiable` と、あれば `claim_kind`・`evidence_level` の訂正）・`undecided`・`groups` を取り込む。取り込んだ後に `board(L)` を再評価して確定指摘・参考・検証不能を導出する。
 

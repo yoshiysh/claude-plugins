@@ -8,9 +8,9 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
-  contextUnits, decide, evidenceProblems, factId, factsOf, frameSigOf, fullReviewScope, ledgerProblems, lensesFor, lensSetVersion,
-  needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, refresh, sha, splitAssets, startPhase, staticFacts, statusOf,
-  syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses,
+  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensesFor, lensSetVersion,
+  locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, refresh, sha, splitAssets, startPhase, staticFacts,
+  statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -18,6 +18,8 @@ const CLI_PATH = fileURLToPath(import.meta.url)
 const PHASE_FILE = 'phase.json'
 const PHASE_RE = /^[a-z0-9_-]+$/
 const NO_RESULT = '結果のファイルが無いか JSON でない'
+const WORKFLOW_STEPS = new Set(['plan', 'unit_verify', FULL_REVIEW, 'file'])
+const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 
 const REPEAT = new Set(['target', 'context'])
 const FLAGS = {
@@ -121,6 +123,11 @@ function seedsOf(file) {
   let arr
   try { arr = JSON.parse(read(file)) } catch (e) { throw fail(`--seeds を JSON として読めない: ${file}（${e.message}）`) }
   if (!Array.isArray(arr)) throw fail('--seeds は既知欠陥の配列')
+  arr.forEach((s, i) => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) throw fail(`--seeds[${i}] が object でない`)
+    for (const k of ['id', 'substring', 'path']) if (s[k] !== undefined && !C.isStr(s[k])) throw fail(`--seeds[${i}].${k} が空でない文字列でない`)
+    if (!C.isStr(s.id) && !C.isStr(s.substring) && !C.isStr(s.path)) throw fail(`--seeds[${i}] に id・substring・path のどれも無い`)
+  })
   return arr
 }
 
@@ -209,17 +216,13 @@ function cmdReframe(o) {
       L.targets = targets
       L.contexts = contexts
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
-      const { units } = currentAssets(H, L)
-      refresh(L, units)
-      L.static = staticFacts(L, (a) => snapText(H, a))
-      syncFullReview(L)
     } else {
       startPhase(L, { goalContract, targets, contexts, repo, lenses, phase, link })
-      const { units } = currentAssets(H, L)
-      refresh(L, units)
-      L.static = staticFacts(L, (a) => snapText(H, a))
-      syncFullReview(L)
     }
+    const { units } = currentAssets(H, L)
+    refresh(L, units)
+    L.static = staticFacts(L, (a) => snapText(H, a))
+    syncFullReview(L)
     writePhase(H, L)
     persist(H, L)
     return { ok: true, kept, phase: L.phase, goal_version: L.goal.version }
@@ -321,7 +324,7 @@ function cmdNext(o) {
     if (d.stop) return stopWith(H, L, d)
 
     // 全体の段は probe への問いの束を契約ファイルに書き出して返す。
-    if (d.step !== 'plan' && d.step !== 'unit_verify' && d.step !== FULL_REVIEW && d.step !== 'file') {
+    if (!isWorkflowStep(d.step)) {
       if (L.probe.pending_bundle) {
         persist(H, L)
         const pb = L.probe.pending_bundle
@@ -381,24 +384,24 @@ function cmdImportProbe(o) {
 
 // ---------------- 波の締めと ingest ----------------
 const progressOf = (step) => (step === FULL_REVIEW ? 'always' : step === 'file' ? 'submits' : 'accepted')
+function failFullReview(L, reason, cause) {
+  L.full_review.state = 'failed'
+  L.full_review.cause = cause
+  L.full_review.reason = reason
+  addEvent(L, { stage: FULL_REVIEW, kind: 'full_review_failed', text: reason })
+}
 
 function closeWave(L, { env = false, lost = false } = {}) {
   const P = L.pending
   if (!P) return
   if (P.step === FULL_REVIEW && L.full_review && L.full_review.state === 'open') {
     if (lost) {
-      L.full_review.state = 'failed'
-      L.full_review.cause = 'lost'
-      L.full_review.reason = '全文レビューの役が返らなかった'
-      addEvent(L, { stage: FULL_REVIEW, kind: 'full_review_failed', text: L.full_review.reason })
+      failFullReview(L, '全文レビューの役が返らなかった', 'lost')
     } else if (P.claims > 0 && P.accepted === 0) {
       L.full_review.attempts = (L.full_review.attempts || 0) + 1
       addEvent(L, { stage: FULL_REVIEW, kind: 'missing_full_review', text: '全文レビューの担当が提出されなかった' })
       if (L.full_review.attempts >= MAX_ATTEMPTS) {
-        L.full_review.state = 'failed'
-        L.full_review.cause = 'unsubmitted'
-        L.full_review.reason = '全文レビューが提出されないまま試行上限に達した'
-        addEvent(L, { stage: FULL_REVIEW, kind: 'full_review_failed', text: L.full_review.reason })
+        failFullReview(L, '全文レビューが提出されないまま試行上限に達した', 'unsubmitted')
       }
     }
   } else if (P.step === 'file') {
@@ -464,7 +467,7 @@ function nextWaveOrHalt(L, P) {
   }
   const d = advance(L)
   if (d.stop) return { halt: true, halt_kind: 'stop', reason: d.reasons[0] || d.stop }
-  if (d.step !== 'plan' && d.step !== 'unit_verify' && d.step !== FULL_REVIEW && d.step !== 'file') {
+  if (!isWorkflowStep(d.step)) {
     return { halt: true, halt_kind: 'stop', reason: '全体の段（probe）へ移るため呼び出しを終える' }
   }
   if (P.next && P.next.step === d.step) return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
@@ -583,36 +586,20 @@ function fullReviewProblems(L, rep, H) {
   const obIds = obligations(L).map((x) => x.id)
   const scope = fullReviewScope(L)
   const allowed = new Set([...scope.read, ...contextUnits(L).map((a) => a.id)])
+  const textOf = (u) => snapText(H, L.assets[u])
   if (!Array.isArray(rep.findings)) p.push('findings が配列でない')
   C.arr(rep.findings).forEach((f, i) => {
     const w = `findings[${i}]`
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
-    if (!C.isStr(f.claim)) p.push(`${w}: claim が空`)
-    if (!obIds.includes(f.obligation)) p.push(`${w}: obligation が義務の id でない: ${f.obligation}`)
-    if (!['high', 'medium', 'low'].includes(f.confidence)) p.push(`${w}: confidence が不正`)
-    if (!C.SEVERITIES.includes(f.severity)) p.push(`${w}: severity が不正`)
-    if (!AUDIT_LAYERS.includes(f.layer)) p.push(`${w}: layer が不正: ${f.layer}`)
-    p.push(...evidenceProblems(f, w))
-    const locs = C.arr(f.locations)
-    if (!locs.length) p.push(`${w}: locations が空`)
-    locs.forEach((l, j) => {
-      if (!l || !allowed.has(l.unit)) { p.push(`${w}.locations[${j}]: 読む範囲外の unit: ${l && l.unit}`); return }
-      const e = quoteProblem(l.quote, snapText(H, L.assets[l.unit]))
-      if (e) p.push(`${w}.locations[${j}]: ${e}`)
-    })
+    p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true }))
+    p.push(...locationProblems(f.locations, w, allowed, textOf))
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
   C.arr(rep.references).forEach((r, i) => {
     const w = `references[${i}]`
     if (!r || typeof r !== 'object') { p.push(`${w} が object でない`); return }
     if (!C.isStr(r.claim)) p.push(`${w}: claim が空`)
-    const locs = C.arr(r.locations)
-    if (!locs.length) p.push(`${w}: locations が空`)
-    locs.forEach((l, j) => {
-      if (!l || !allowed.has(l.unit)) { p.push(`${w}.locations[${j}]: 読む範囲外の unit: ${l && l.unit}`); return }
-      const e = quoteProblem(l.quote, snapText(H, L.assets[l.unit]))
-      if (e) p.push(`${w}.locations[${j}]: ${e}`)
-    })
+    p.push(...locationProblems(r.locations, w, allowed, textOf))
   })
   return p
 }
@@ -645,7 +632,7 @@ function cmdSubmit(o) {
           }
           if (P.step === FULL_REVIEW) {
             L.full_review.attempts = (L.full_review.attempts || 0) + 1
-            if (L.full_review.attempts >= MAX_ATTEMPTS) { L.full_review.state = 'failed'; L.full_review.cause = 'rejected'; L.full_review.reason = NO_RESULT; return true }
+            if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, NO_RESULT, 'rejected'); return true }
             return false
           }
           L.plan_attempts[P.step] = (L.plan_attempts[P.step] || 0) + 1
@@ -678,7 +665,7 @@ function cmdSubmit(o) {
         if (ps.length) {
           return reject(ps, () => {
             L.full_review.attempts = (L.full_review.attempts || 0) + 1
-            if (L.full_review.attempts >= MAX_ATTEMPTS) { L.full_review.state = 'failed'; L.full_review.cause = 'rejected'; L.full_review.reason = ps.join(' / '); return true }
+            if (L.full_review.attempts >= MAX_ATTEMPTS) { failFullReview(L, ps.join(' / '), 'rejected'); return true }
             return false
           })
         }

@@ -33,7 +33,7 @@ function mutate(obj, keys, value) {
   return x
 }
 
-// 登録簿（api.md「S1 で登録する種類」）: 持ち主・file・種類。
+// 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
 const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
 
 // ---------------- 正しい契約ファイルの往復 ----------------
@@ -65,14 +65,21 @@ test('audit は out/audit/status-<label>.json を書け、readContract は file 
   assert.deepEqual(all, [{ file: 'status-design.json', data: validAuditStatus({ cycle: 1 }) }, { file: 'status-impl_2.json', data: validAuditStatus({ cycle: 2 }) }])
 })
 
-test('audit の phase.json・probe-query と probe の answer を書けて同じ値で読める', (t) => {
+test('audit の phase.json・probe-query と probe の answer を書けて同じ値で読める（unit と confirm の任意欄の省略を含む）', (t) => {
   const { state, as } = setup(t)
   as('audit').writeContract('phase.json', validAuditPhase())
   as('audit').writeContract('probe-query-b1.json', validProbeQuery())
-  as('probe').writeContract('answer-b1.json', validProbeAnswer())
+  const ans = validProbeAnswer({
+    judgments: [{
+      intent_id: 'I-f-1', key: 'k1', verdict: 'keep', summary: '確認', quote: '引用本文の文字列', support: [],
+      added_findings: [{ claim: '欠陥', quote: '引用本文の文字列', layer: '実装', obligation: 'G1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ quote: '引用本文の文字列' }] }],
+      confirm: { verdict: 'agree', quote: '引用本文の文字列', reason: '一致' },
+    }],
+  })
+  as('probe').writeContract('answer-b1.json', ans)
   assert.deepEqual(readContract(state, KIND.AUDIT_PHASE), validAuditPhase())
   assert.deepEqual(readContract(state, KIND.PROBE_QUERY, { file: 'probe-query-b1.json' }), validProbeQuery())
-  assert.deepEqual(readContract(state, KIND.PROBE_ANSWER, { file: 'answer-b1.json' }), validProbeAnswer())
+  assert.deepEqual(readContract(state, KIND.PROBE_ANSWER, { file: 'answer-b1.json' }), ans)
 })
 
 test('readContract は無い契約ファイルに null を返し、listContracts は空の配列を返す', (t) => {

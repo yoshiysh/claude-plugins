@@ -98,6 +98,21 @@ test('staticFacts: --link の範囲参照を展開し、存在しない ID を d
   assert.match(fs[0].claim, /U2/)
   assert.equal(fs[0].claim_kind, 'doc_mismatch')
   assert.equal(fs[0].evidence_level, 2)
+
+  // #7: 捕獲グループ・名前つきグループを含む --link でも SyntaxError や展開漏れが起きない
+  for (const link of ['(U|R)\\d+', '(?<id>U\\d+)']) {
+    const L2 = newLedger({
+      goalContract: validGoalContract(),
+      targets: ['/repo/a.md'],
+      repo: '/repo',
+      roles: { planner: { model: 'm', effort: 'e' }, unit_verifier: { model: 'm', effort: 'e' }, full_reviewer: { model: 'm', effort: 'e' }, file_reader: { model: 'm', effort: 'e' } },
+      link,
+    })
+    L2.assets['a.md'] = { id: 'a.md', path: 'a.md', file: '/snap/a.txt', start: 1, end: 2, hash: 'h1', bytes: 30, context: false, state: 'seen' }
+    const fs2 = staticFacts(L2, () => text)
+    assert.equal(fs2.length, 1, `link=${link}`)
+    assert.match(fs2[0].claim, /U2/)
+  }
 })
 
 test('board: 名寄せ（alias）が開いている間は、その主語の subject・premise 意図を作らない', () => {

@@ -83,7 +83,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ### kinds: 契約の種類の定数
 
-`KIND` は凍結した object。値は登録簿の鍵で、スキルはこの値を比べず、読み出しに渡すだけにする。S1 で登録する種類は「契約ファイル」の表のとおり。
+`KIND` は凍結した object。値は登録簿の鍵で、スキルはこの値を比べず、読み出しに渡すだけにする。登録する種類は「契約ファイル」の表のとおり。
 
 ### pure: ファイルに触れない関数と値
 
@@ -201,7 +201,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **スキル固有の欄の登録。** 登録簿は `contracts.mjs` が `REGISTRY` の名前で export する配列で（api.mjs は export しない。S1a の ledger の `contracts.test.mjs` が `./contracts.mjs` から読み、INV-3(a) のスキーマのテストを流す）、項は `{ kind, dir, file, schema, status }`（`status` は status の種類か）。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
 
-**S1 で登録する種類。**
+**登録する種類。**
 
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|

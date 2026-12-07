@@ -202,6 +202,14 @@ function jsGroups(lines, size, max) {
 // ---------------- 台帳の構築と段の切り替え ----------------
 export const goalIds = (L) => [...L.goal.items, ...L.goal.criteria, ...L.goal.constraints].map((x) => x.id)
 export const frameSigOf = ({ goalVersion, userLenses, link }) => sha(canon({ goalVersion, userLenses: userLenses || [], link: link || null })).slice(0, 16)
+const goalOf = (goalContract) => ({
+  version: goalContract.version,
+  text: goalContract.text,
+  items: goalContract.goal.map((x) => ({ ...x })),
+  criteria: goalContract.criteria.map((x) => ({ ...x })),
+  constraints: goalContract.constraints.map((x) => ({ ...x })),
+  decisions: goalContract.decisions.map((x) => ({ ...x })),
+})
 
 export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], roles, seeds = [], config = {}, phase = null, link = null }) {
   const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
@@ -227,14 +235,7 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     contexts: [...contexts],
     link,
     seeds: [...seeds],
-    goal: {
-      version: goalContract.version,
-      text: goalContract.text,
-      items: goalContract.goal.map((x) => ({ ...x })),
-      criteria: goalContract.criteria.map((x) => ({ ...x })),
-      constraints: goalContract.constraints.map((x) => ({ ...x })),
-      decisions: goalContract.decisions.map((x) => ({ ...x })),
-    },
+    goal: goalOf(goalContract),
     user_lenses: userLenses,
     lenses: [...STANDARD_LENSES, ...userLenses],
     plan: null,
@@ -251,7 +252,7 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     full_review: null,
     facts: [],
     static: [],
-    probe: { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0 },
+    probe: { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0, discarded: 0 },
     findings: {},
     groups: [],
     answers: [],
@@ -294,14 +295,7 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, p
   L.targets = [...targets]
   L.contexts = [...contexts]
   L.link = link
-  L.goal = {
-    version: goalContract.version,
-    text: goalContract.text,
-    items: goalContract.goal.map((x) => ({ ...x })),
-    criteria: goalContract.criteria.map((x) => ({ ...x })),
-    constraints: goalContract.constraints.map((x) => ({ ...x })),
-    decisions: goalContract.decisions.map((x) => ({ ...x })),
-  }
+  L.goal = goalOf(goalContract)
   if (lenses !== undefined) L.user_lenses = lenses.map((l) => ({ ...l, origin: 'user' }))
   L.lenses = [...STANDARD_LENSES, ...L.user_lenses]
   L.plan = null
@@ -315,7 +309,7 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, p
   L.plan_replan = false
   L.answers = []
   L.full_review = null
-  L.probe = { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0 }
+  L.probe = { pending_bundle: null, imported: [], undecided: [], groups: [], saturation: [], rounds: 0, discarded: 0 }
   for (const a of Object.values(L.assets)) resetUnit(a, L.cycle)
 }
 
@@ -355,7 +349,10 @@ export function refresh(L, nextUnits) {
     }
   }
   if (changed) {
-    L.probe.pending_bundle = null
+    if (L.probe.pending_bundle) {
+      L.probe.discarded = (L.probe.discarded || 0) + 1
+      L.probe.pending_bundle = null
+    }
     if (L.stopped) {
       L.cycle += 1
       L.round_start = L.cycle
@@ -376,6 +373,30 @@ export function evidenceProblems(f, where, { allowExec = false } = {}) {
   if (!Number.isInteger(f.evidence_level) || !allowed.includes(f.evidence_level)) {
     p.push(`${where}: evidence_level が ${allowed.join('・')} の整数でない: ${JSON.stringify(f.evidence_level)}${!allowExec && (f.evidence_level === 4 || f.evidence_level === 5) ? '（audit は実行しないため 4・5 は付けられない）' : ''}`)
   }
+  return p
+}
+
+// ---------------- 指摘 1 件と locations の共通照合 ----------------
+export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true } = {}) {
+  const p = []
+  if (!C.isStr(f.claim)) p.push(`${where}: claim が空`)
+  if (requireObligation && obligationIds && !obligationIds.includes(f.obligation)) p.push(`${where}: obligation が義務の id でない: ${f.obligation}`)
+  if (!CONFIDENCES.includes(f.confidence)) p.push(`${where}: confidence が不正`)
+  if (!C.SEVERITIES.includes(f.severity)) p.push(`${where}: severity が不正`)
+  if (!AUDIT_LAYERS.includes(f.layer)) p.push(`${where}: layer が不正: ${f.layer}`)
+  p.push(...evidenceProblems(f, where))
+  return p
+}
+
+export function locationProblems(locs, where, allowed, textOf) {
+  const p = []
+  const xs = C.arr(locs)
+  if (!xs.length) { p.push(`${where}: locations が空`); return p }
+  xs.forEach((l, j) => {
+    if (!l || !allowed.has(l.unit)) { p.push(`${where}.locations[${j}]: 読む範囲外の unit: ${l && l.unit}`); return }
+    const e = quoteProblem(l.quote, textOf(l.unit))
+    if (e) p.push(`${where}.locations[${j}]: ${e}`)
+  })
   return p
 }
 
@@ -404,14 +425,9 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
     if (!lIds.has(f.lens)) p.push(`${w}: 知らない観点: ${f.lens}`)
     else foundLenses.add(f.lens)
-    if (!C.isStr(f.claim)) p.push(`${w}: claim が空`)
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
-    if (!obligationIds.includes(f.obligation)) p.push(`${w}: obligation が義務の id でない: ${f.obligation}`)
-    if (!CONFIDENCES.includes(f.confidence)) p.push(`${w}: confidence が不正`)
-    if (!C.SEVERITIES.includes(f.severity)) p.push(`${w}: severity が不正`)
-    if (!AUDIT_LAYERS.includes(f.layer)) p.push(`${w}: layer が不正: ${f.layer}`)
-    p.push(...evidenceProblems(f, w))
+    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true }))
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
 
@@ -475,30 +491,40 @@ export function staticFacts(L, textOf) {
   const defined = new Set()
   for (const { text } of allTexts) {
     re.lastIndex = 0
-    for (let m; (m = re.exec(text));) defined.add(m[0])
+    for (let m; (m = re.exec(text));) {
+      if (!m[0].length) { re.lastIndex += 1; continue }
+      defined.add(m[0])
+    }
   }
-  const rangeRe = new RegExp(`(${L.link})\\s*[〜~\\-]\\s*(${L.link})`, 'g')
   const out = []
   for (const a of targets) {
     const text = textOf(a)
-    rangeRe.lastIndex = 0
-    for (let m; (m = rangeRe.exec(text));) {
-      const m1 = /^(.*?)(\d+)$/.exec(m[1])
-      const m2 = /^(.*?)(\d+)$/.exec(m[2])
+    re.lastIndex = 0
+    const hits = []
+    for (let m; (m = re.exec(text));) {
+      if (!m[0].length) { re.lastIndex += 1; continue }
+      hits.push({ id: m[0], start: m.index, end: m.index + m[0].length })
+    }
+    for (let i = 0; i + 1 < hits.length; i++) {
+      const [h1, h2] = [hits[i], hits[i + 1]]
+      if (!/^\s*[〜~\-]\s*$/.test(text.slice(h1.end, h2.start))) continue
+      const m1 = /^(.*?)(\d+)$/.exec(h1.id)
+      const m2 = /^(.*?)(\d+)$/.exec(h2.id)
       if (!m1 || !m2 || m1[1] !== m2[1]) continue
       const [s, e] = [Number(m1[2]), Number(m2[2])]
       if (!(e > s && e - s <= 200)) continue
+      const span = text.slice(h1.start, h2.end)
       for (let n = s; n <= e; n++) {
         const refId = `${m1[1]}${String(n).padStart(m1[2].length, '0')}`
         if (defined.has(refId)) continue
-        const id = factId('static', [a.id, a.hash, m[0], refId])
+        const id = factId('static', [a.id, a.hash, span, refId])
         out.push({
           id, type: 'static', origin: 'static', unit: a.id, path: a.path, paths: [a.path],
           file: a.file, start: a.start, end: a.end, read: a.hash,
-          claim: `範囲参照 ${m[0]} に含まれる ${refId} がどのファイルにも存在しない`,
-          quote: m[0], obligation: null, confidence: 'high', severity: 'MEDIUM', layer: null,
+          claim: `範囲参照 ${span} に含まれる ${refId} がどのファイルにも存在しない`,
+          quote: span, obligation: null, confidence: 'high', severity: 'MEDIUM', layer: null,
           claim_kind: 'doc_mismatch', evidence_level: 2,
-          locations: [{ unit: a.id, file: a.file, start: a.start, end: a.end, quote: m[0] }],
+          locations: [{ unit: a.id, file: a.file, start: a.start, end: a.end, quote: span }],
         })
       }
     }
@@ -753,7 +779,7 @@ export function buildProbeQuery(L) {
   const chosen = openAliases.length ? openAliases : open
   const isAliasWave = openAliases.length > 0
   const stageLabel = isAliasWave ? 'alias' : 'global'
-  const bundleId = `b${L.cycle}-${(L.probe.rounds || 0) + 1}-${stageLabel}`
+  const bundleId = `b${L.cycle}-${(L.probe.rounds || 0) + 1}d${L.probe.discarded || 0}-${stageLabel}`
   const pairs = sameLocationPairs(b.facts.values())
   const units = Object.values(L.assets).sort((a, b2) => a.id.localeCompare(b2.id)).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context }))
 
@@ -868,12 +894,8 @@ export function applyProbeAnswer(L, answer, textOf) {
     const jid = factId('judgment', [phase, it.id, it.key, j.verdict, norm(j.quote)])
     const addedIds = []
     for (const af of j.added_findings || []) {
-      const ep = evidenceProblems(af, `intent ${j.intent_id} の added_findings`)
-      if (ep.length) { problems.push(...ep); continue }
-      if (!C.isStr(af.claim)) { problems.push(`intent ${j.intent_id} の added_findings の claim が空`); continue }
-      if (!C.SEVERITIES.includes(af.severity)) { problems.push(`intent ${j.intent_id} の added_findings の severity が不正: ${af.severity}`); continue }
-      if (!CONFIDENCES.includes(af.confidence)) { problems.push(`intent ${j.intent_id} の added_findings の confidence が不正: ${af.confidence}`); continue }
-      if (!AUDIT_LAYERS.includes(af.layer)) { problems.push(`intent ${j.intent_id} の added_findings の layer が不正: ${af.layer}`); continue }
+      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false })
+      if (fp.length) { problems.push(...fp); continue }
       const locs = []
       for (const loc of af.locations || []) {
         const r = resolveLoc(loc)
@@ -933,6 +955,10 @@ export function applyProbeAnswer(L, answer, textOf) {
   L.probe.imported.push(pending.id)
   L.probe.pending_bundle = null
   L.probe.rounds = (L.probe.rounds || 0) + 1
+  // alias 以外の束を取り込んだ後も開いた意図が残っていれば次の周へ進める（round_start は動かさず max_cycles に数える）。
+  if (pending.stage_label !== 'alias' && board(L).intents.some((i) => i.state === 'open')) {
+    L.cycle += 1
+  }
   return { problems: [] }
 }
 

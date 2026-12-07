@@ -185,10 +185,10 @@ test('unit_verify で no が出ると plan_defects で計画やり直しにな�
   assert.ok(res.stop.questions.some((q) => q.id === 'P1'))
 })
 
-test('full_review で evidence_level 4 や guarantees を書くと拒否される', async (t) => {
-  const s = setup(t)
-  const log = []
-  const res = await s.drive({
+test('full_review で evidence_level 4 と guarantees をそれぞれ拒否し、上限到達時に full_review_failed の出来事を残す', async (t) => {
+  const s1 = setup(t)
+  const log1 = []
+  await s1.drive({
     full_review: () => ({
       findings: [{
         claim: '実行したと偽る',
@@ -202,16 +202,28 @@ test('full_review で evidence_level 4 や guarantees を書くと拒否され�
       }],
       references: [],
     }),
-  }, { maxSteps: 6, log, onProbe: () => null })
+  }, { maxSteps: 6, log: log1, onProbe: () => null })
+  const fr1 = log1.filter((e) => e.opts && e.opts.phase === 'full_review').flatMap((e) => e.submits)
+  assert.ok(fr1.length >= 1)
+  assert.equal(fr1[0].ok, false)
+  assert.ok(fr1[0].problems.some((p) => p.includes('evidence_level')))
 
-  const frSubmits = log.filter((e) => e.opts && e.opts.phase === 'full_review').flatMap((e) => e.submits)
-  assert.ok(frSubmits.length >= 1)
-  assert.equal(frSubmits[0].ok, false)
-  assert.ok(frSubmits[0].problems.some((p) => p.includes('evidence_level')))
-  assert.ok(res.probe || res.stop)
+  const s2 = setup(t)
+  const log2 = []
+  await s2.drive({
+    full_review: () => ({ findings: [], references: [], guarantees: [] }),
+  }, { maxSteps: 6, log: log2, onProbe: () => null })
+  const fr2 = log2.filter((e) => e.opts && e.opts.phase === 'full_review').flatMap((e) => e.submits)
+  assert.ok(fr2.length >= 1)
+  assert.equal(fr2[0].ok, false)
+  assert.ok(fr2[0].problems.some((p) => p.includes('guarantees')))
+  const st2 = cli('status', '--state', s2.state)
+  assert.equal(st2.full_review.state, 'failed')
+  assert.equal(st2.full_review.cause, 'rejected')
+  assert.ok(st2.events.some((e) => e.kind === 'full_review_failed'))
 })
 
-test('M2/M4: probe 待ち中に対象が変わると pending_bundle を破棄して読み直し、--link 静的検査事実が判定の obligation/layer で確定する', async (t) => {
+test('M2/M4/#9: 破棄前の答えが残った状態で対象が変わっても別 bundle_id になり古い答えを取り込まず、--link 静的検査事実が確定する', async (t) => {
   const s = setup(t, {
     phase: 'design',
     args: ['--link', 'U\\d+'],
@@ -219,16 +231,20 @@ test('M2/M4: probe 待ち中に対象が変わると pending_bundle を破棄し
   })
   assert.equal(s.r.code, 0)
 
-  // probe 待ちで止める
+  // probe 待ちで止め、破棄前の古い答えを書いておく
   const r1 = await s.drive({}, { maxSteps: 6, onProbe: () => null })
   assert.equal(r1.probe.step, 'probe')
+  s.putAnswer(r1.probe.answer_file, { schema: 1, bundle_id: r1.probe.bundle_id, judgments: [], undecided: [], groups: null })
 
-  // probe 待ち中に対象ファイルを書き換える → 次の next で pending_bundle が破棄され再読から進む
+  // 対象ファイルを書き換える → pending_bundle が破棄され、再読後に別 bundle_id が発行される
   putFile(s.repo, 'doc.md', '# 仕様\n\n定義は U1 と U3。改訂版で範囲参照 U1〜U3 を満たす。\n')
 
+  let secondBundleId = null
   const r2 = await s.drive({}, {
     maxSteps: 10,
     onProbe: (n) => {
+      secondBundleId = n.bundle_id
+      assert.notEqual(n.bundle_id, r1.probe.bundle_id, '破棄後は別の bundle_id になる')
       const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
       const staticIntents = q.intents.filter((it) => it.kind === 'finding')
       assert.equal(staticIntents.length, 1)
@@ -249,6 +265,7 @@ test('M2/M4: probe 待ち中に対象が変わると pending_bundle を破棄し
       }
     },
   })
+  assert.ok(secondBundleId)
   assert.equal(r2.stop.stop, 'complete')
   const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-design.json' })
   assert.equal(st.findings.confirmed.length, 1)
@@ -256,4 +273,86 @@ test('M2/M4: probe 待ち中に対象が変わると pending_bundle を破棄し
   assert.equal(st.findings.confirmed[0].obligation, 'AC1')
   assert.equal(st.findings.confirmed[0].layer, '詳細設計')
   assert.equal(st.findings.confirmed[0].unverified, false)
+})
+
+test('#13/#8: import-probe・references・restored（drop→disagree）・unverifiable（needs_input）・undecided と任意欄の省略を通す', async (t) => {
+  const s = setup(t, { phase: 'impl' })
+  const r1 = await s.drive({
+    file: ({ task }) => {
+      const base = defaultFile(task)
+      base.seen[0].answer = 'found'
+      base.findings.push(
+        { lens: base.seen[0].lens, claim: 'drop を確認が disagree で復活させる指摘', quote: 'エラー時に終了状態 2 を返す。', obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 },
+        { lens: base.seen[0].lens, claim: '確認が unverifiable になる指摘', quote: '実装は src/app.mjs にある。', obligation: 'G1', confidence: 'medium', severity: 'MEDIUM', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 },
+      )
+      base.references.push({ claim: '義務外の気づき', quote: '実装は src/app.mjs にある。' })
+      return base
+    },
+  }, { maxSteps: 6, onProbe: () => null })
+  assert.equal(r1.probe.step, 'probe')
+
+  const q = readContract(s.state, KIND.PROBE_QUERY, { file: r1.probe.query_file })
+  const findings = q.intents.filter((it) => it.kind === 'finding')
+  const goals = q.intents.filter((it) => it.kind === 'goal')
+  const restoredIt = findings.find((it) => q.facts.find((f) => f.id === it.basis[0]).claim.includes('復活'))
+  const unverifIt = findings.find((it) => q.facts.find((f) => f.id === it.basis[0]).claim.includes('unverifiable'))
+
+  // confirm の claim_kind・evidence_level を省略した答え（#8）を import-probe で明示的に取り込む
+  s.putAnswer(r1.probe.answer_file, {
+    schema: 1,
+    bundle_id: q.bundle_id,
+    judgments: [
+      {
+        intent_id: restoredIt.id, key: restoredIt.key, verdict: 'drop', summary: '落とす', quote: 'エラー時に終了状態 2 を返す。', support: [], added_findings: [],
+        confirm: { verdict: 'disagree', quote: 'エラー時に終了状態 2 を返す。', reason: '本文に反するので復活' },
+      },
+      {
+        intent_id: unverifIt.id, key: unverifIt.key, verdict: 'drop', summary: '落とす', quote: '実装は src/app.mjs にある。', support: [], added_findings: [],
+        confirm: { verdict: 'unverifiable', quote: '実装は src/app.mjs にある。', reason: '検証不能' },
+      },
+      { intent_id: goals[0].id, key: goals[0].key, verdict: 'supported', summary: '支えあり', quote: 'エラー時に終了状態 2 を返す。', support: goals[0].related, added_findings: [], confirm: null },
+    ],
+    undecided: [{ intent_id: goals[1].id, key: goals[1].key, reason: '試行上限で判定できなかった' }],
+    groups: { groups: [{ id: '1', layer: '実装', root_cause: '復活した欠陥', keys: restoredIt.basis }], unassigned: [] },
+  })
+
+  const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
+  assert.equal(imp.code, 0)
+  assert.equal(imp.bundle_id, q.bundle_id)
+
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input', 'unverifiable が残るので needs_input')
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st.findings.confirmed.length, 1)
+  assert.equal(st.findings.confirmed[0].restored, true)
+  assert.equal(st.findings.unverifiable.length, 1)
+  assert.equal(st.references.length, 1)
+  assert.equal(st.undecided.length, 1)
+  assert.equal(st.undecided[0].id, goals[1].id)
+})
+
+test('#6: max_cycles に達すると stop: limit で止まり、config --max-cycles で再開できる', async (t) => {
+  const s = setup(t, { phase: 'design', args: ['--max-cycles', '1'] })
+  const r = await s.drive({}, {
+    maxSteps: 10,
+    onProbe: (n) => {
+      const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
+      // 1 件だけ返して残りを開いたままにする → 次の周へ進み max_cycles=1 で limit 停止
+      const first = q.intents[0]
+      return {
+        schema: 1,
+        bundle_id: q.bundle_id,
+        judgments: [{ intent_id: first.id, key: first.key, verdict: 'supported', summary: '支えあり', quote: 'エラー時に終了状態 2 を返す。', support: first.related, added_findings: [], confirm: null }],
+        undecided: [],
+        groups: null,
+      }
+    },
+  })
+  assert.equal(r.stop.stop, 'limit')
+  assert.match(r.stop.reasons[0], /周の上限/)
+
+  const cfg = cli('config', '--state', s.state, '--max-cycles', '3')
+  assert.equal(cfg.code, 0)
+  const n2 = cli('next', '--state', s.state)
+  assert.equal(n2.step, 'probe')
 })
