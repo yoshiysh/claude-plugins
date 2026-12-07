@@ -270,6 +270,7 @@ export const DESIGN_SCHEMA = obj({
   })),
 })
 const FILE_HASH = obj({ path: text, hash: text })
+const EVIDENCE_REF = obj({ path: text, description: text })
 export const TEST_STATUS_SCHEMA = statusSchema({
   design_version: text,
   units: list(obj({
@@ -290,14 +291,38 @@ export const IMPLEMENT_STATUS_SCHEMA = statusSchema({
     rounds: int0,
   })),
 })
+export const VERIFY_STATUS_SCHEMA = statusSchema({
+  mode: { type: 'string', enum: ['full', 'repro'] },
+  impl_key: orNull(text),
+  checks: obj({
+    passed: orNull({ type: 'bool' }),
+    key: orNull(text),
+    results: list(obj({ id: text, argv: list(text), code: { type: 'int' }, log: text })),
+  }),
+  e2e: orNull(obj({
+    outcome: { type: 'string', enum: ['passed', 'failed', 'not_applicable'] },
+    key: orNull(text),
+    summary: text,
+    evidence: list(EVIDENCE_REF),
+  })),
+  repro: list(obj({
+    finding_id: text,
+    verdict: { type: 'string', enum: ['reproduced', 'not_reproduced', 'not_applicable'] },
+    evidence_level: { type: 'int', enum: [1, 2, 3, 4, 5] },
+    command: str,
+    summary: text,
+    evidence: list(EVIDENCE_REF),
+  })),
+})
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
-const STATUS_DIRS = { LOOM_STATUS: 'loom', GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', VERIFY_STATUS: 'verify', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
+const STATUS_DIRS = { LOOM_STATUS: 'loom', GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },
   { kind: 'IMPLEMENT_STATUS', dir: 'implement', file: 'status.json', schema: IMPLEMENT_STATUS_SCHEMA, status: true },
+  { kind: 'VERIFY_STATUS', dir: 'verify', file: 'status.json', schema: VERIFY_STATUS_SCHEMA, status: true },
   { kind: 'AUDIT_STATUS', dir: 'audit', file: /^status-[a-z0-9_-]+\.json$/, schema: AUDIT_STATUS_SCHEMA, status: true },
   { kind: 'AUDIT_PHASE', dir: 'audit', file: 'phase.json', schema: AUDIT_PHASE_SCHEMA, status: false },
   { kind: 'PROBE_QUERY', dir: 'audit', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },

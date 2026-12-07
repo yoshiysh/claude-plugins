@@ -39,6 +39,7 @@ const statusFor = (owner) => {
   if (owner === 'audit') return validAuditStatus()
   if (owner === 'test') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
   if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
+  if (owner === 'verify') return validStatus({ mode: 'full', impl_key: 'k1', checks: { passed: true, key: 'k1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] }, e2e: { outcome: 'passed', key: 'k1', summary: 'ok', evidence: [{ path: 'evidence/e2e.log', description: '実行ログ' }] }, repro: [] })
   return validStatus()
 }
 

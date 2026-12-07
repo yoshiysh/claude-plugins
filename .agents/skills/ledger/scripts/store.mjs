@@ -223,11 +223,13 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     if (!existsSync(file) || sha16(readFileSync(file, 'utf8')) !== name) writeAtomic(file, String(text))
     return file
   }
-  const readOwn = (rel) => {
+  const readOwn = (rel, { noFollow = false } = {}) => {
     const dir = own(false)
     const n = checkRel(rel)
     if (!dir) throw new LedgerError(`置き場に無い: ${n}`)
-    return readFileSync(within(dir, n), 'utf8')
+    const file = within(dir, n)
+    if (noFollow) regularOrMissing(file)
+    return readFileSync(file, 'utf8')
   }
   const writeOwn = (rel, text) => writeAtomic(within(own(), rel), String(text))
   const appendOwn = (rel, line) => {

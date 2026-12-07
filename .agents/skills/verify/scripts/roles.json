@@ -1,0 +1,3 @@
+{
+  "runner": { "model": "sonnet", "effort": "high", "context_tokens": 1000000, "why": "成果物の通し実行と振る舞いの指摘の再現を、設計・実装とは別の実行役として行う" }
+}
