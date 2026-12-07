@@ -151,7 +151,7 @@ export function syncDesignInfo(L, design) {
 }
 
 // 振る舞い指摘（claim_kind === 'behavior' かつ evidence_level < 4）を再現キューへ追加する。
-// 既出の ID でも、現在の impl_key に対する結果が無い・古い、または claim が変わった場合は更新して再検証対象にする。
+// 既出の ID でも、結果があって現在の impl_key と異なる場合、または claim が変わった場合だけ更新して再検証対象にする（未完了の試行上限は維持）。
 export function addReproFindings(L, findings) {
   const byId = new Map(arr(L.repro_queue).map((f) => [f.id, f]))
   const added = []
@@ -165,7 +165,7 @@ export function addReproFindings(L, findings) {
     const prev = byId.get(f.id)
     const prevRes = L.repro_results[f.id]
     if (prev) {
-      const stale = !prevRes || prevRes.key !== L.impl_key || prev.claim !== claim
+      const stale = (!!prevRes && prevRes.key !== L.impl_key) || prev.claim !== claim
       if (!stale) continue
       prev.claim = claim
       prev.paths = paths

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { auditStatusFixture, cli, putFile, setup, symlinkEvidence, writeResult } from './test-harness.mjs'
+import { auditStatusFixture, cli, designFixture, putFile, setup, symlinkEvidence, writeResult } from './test-harness.mjs'
 
 test('init: --check が配列でない・空配列なら拒否し、不正 --mode も拒否する', (t) => {
   assert.match(setup(t, { args: ['--check', '"make"'] }).r.error, /配列/)
@@ -61,14 +61,15 @@ test('next の後・実行中に実装ファイルが変わると run-checks を
   assert.equal(cli('next', '--state', s.state).step, 'checks')
   assert.equal(cli('run-checks', '--state', s.state).passed, true)
 
-  // 2) check 実行中に実装ファイルが書き換わった場合も記録せず拒否し、次の next で回復
-  const mutScript = 'require("node:fs").writeFileSync("src/app.mjs", "console.log(999)\\n")'
+  // 2) check 実行中に実装ファイルが書き換わった場合も既存ログを上書きせず記録を拒否し、次の next で回復
+  const mutScript = 'process.stdout.write("tampered-log"); require("node:fs").writeFileSync("src/app.mjs", "console.log(999)\\n")'
   const s2 = setup(t, { args: ['--check', JSON.stringify(['node', '-e', mutScript])] })
   assert.equal(cli('next', '--state', s2.state).step, 'checks')
   const rc2 = cli('run-checks', '--state', s2.state)
   assert.equal(rc2.code, 2)
   assert.match(rc2.error, /実行中/)
   assert.equal(readContract(s2.state, KIND.VERIFY_STATUS).checks.passed, null)
+  assert.throws(() => s2.readOwn('checks/C1.log'))
 
   // 3) 存在しないコマンド（ENOENT）は code: -1 かつ check_failed
   const s3 = setup(t, { args: ['--check', JSON.stringify(['__nonexistent_binary_loom_verify__'])] })
@@ -136,7 +137,14 @@ test('検証中に実行役が repo ファイルを改変すると write_outside
 })
 
 test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも開示して完了し、outcome: failed は verify_failed を記録する', async (t) => {
-  const s1 = setup(t)
+  const s1 = setup(t, {
+    design: (docsDir) => designFixture(docsDir, {
+      units: [
+        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+      ],
+    }),
+    repoFiles: { 'README.md': '# doc\n' },
+  })
   const r1 = await s1.drive({
     e2e: () => ({ outcome: 'not_applicable', summary: '文書のみの成果物のため実行の対象なし', commands: [], cleanup_done: true, evidence: [], notes: '' }),
   })
@@ -221,6 +229,20 @@ test('振る舞いの指摘の再現（repro）: AUDIT_STATUS から behavior �
   assert.ok(sub.problems.some((p) => p.includes('4 または 5')))
   assert.ok(sub.problems.some((p) => p.includes('command')))
   assert.ok(sub.problems.some((p) => p.includes('証拠')))
+
+  // 上限まで試行した指摘を同じ契約で repro し直しても added は空のままで、attempts:<id> の needs_input が維持される
+  const s4 = setup(t, { args: ['--mode', 'repro', '--file', badFile] })
+  const r4 = await s4.drive({
+    repro: () => ({ finding_id: 'F9', verdict: 'reproduced', evidence_level: 3, command: '', summary: 'bad', cleanup_done: false, evidence: [], notes: '' }),
+  })
+  assert.equal(r4.stop.stop, 'needs_input')
+  assert.equal(r4.stop.questions[0].id, 'attempts:F9')
+  const re4 = cli('repro', '--state', s4.state, '--file', badFile)
+  assert.equal(re4.code, 0)
+  assert.deepEqual(re4.added, [])
+  const next4 = cli('next', '--state', s4.state)
+  assert.equal(next4.stop, 'needs_input')
+  assert.equal(next4.questions[0].id, 'attempts:F9')
 })
 
 test('mode: full で e2e 完了後に同一 Workflow 内で repro へ promoteWave する遷移', async (t) => {

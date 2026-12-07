@@ -241,9 +241,9 @@ function cmdNext(o) {
 
 // ---------------- run-checks ----------------
 function cmdRunChecks(o) {
-  const stateArg = need(o, 'state')
   const H = ledgerOf(o)
-  return H.withLock(() => {
+  // 1) lock 内で pending と impl_key を確認し、実行対象を取り出してから lock を外す（長時間 check で lock を専有しない）。
+  const plan = H.withLock(() => {
     const L = H.load(validate)
     if (!L.pending || L.pending.step !== 'checks') throw fail('流す check が無い（next が checks を返した後に流す）')
     if (implKeyOf(L) !== L.pending.key) {
@@ -251,38 +251,48 @@ function cmdRunChecks(o) {
       persist(H, L)
       throw fail('next の後に実装のファイルが変わった（next からやり直す）')
     }
+    return { repo: L.repo, key: L.pending.key, checks: L.checks.map((c) => ({ id: c.id, argv: [...c.argv] })) }
+  })
 
-    const eventsBefore = L.events.length
-    const results = []
-    for (const c of L.checks) {
-      // shell を経由せず argv を直接実行する。
-      const r = spawnSync(c.argv[0], c.argv.slice(1), {
-        cwd: L.repo,
-        encoding: 'utf8',
-        timeout: CHECK_TIMEOUT_MS,
-        maxBuffer: 64 * 1024 * 1024,
-      })
-      const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`
-      const logRel = `checks/${c.id}.log`
-      H.writeOwn(logRel, out)
-      const code = r.status ?? -1
-      results.push({ id: c.id, argv: c.argv, code, log: logRel })
-      if (code !== 0) {
-        addEvent(L, {
-          stage: 'checks',
-          kind: 'check_failed',
-          text: `${c.id} ${JSON.stringify(c.argv)} が exit ${code} で失敗した（出力: ${logRel}。末尾: ${out.slice(-600).replace(/\s+/g, ' ')}）`,
-        })
-      }
+  // 2) lock の外で shell なし実行（spawnSync）。ログは key 再確認を通った後にだけ書き出す（拒否時に既存ログを上書きしない）。
+  const rawRuns = []
+  for (const c of plan.checks) {
+    const r = spawnSync(c.argv[0], c.argv.slice(1), {
+      cwd: plan.repo,
+      encoding: 'utf8',
+      timeout: CHECK_TIMEOUT_MS,
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`
+    rawRuns.push({ id: c.id, argv: c.argv, code: r.status ?? -1, out })
+  }
+
+  // 3) 再度 lock を取って pending と impl_key を再確認し、変わっていなければログ書出と結果記録を行う。
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (!L.pending || L.pending.step !== 'checks' || L.pending.key !== plan.key) {
+      throw fail('check の実行中に台帳の pending が変わった（記録しない。next からやり直す）')
     }
-    if (implKeyOf(L) !== L.pending.key) {
-      L.events.length = eventsBefore
+    if (implKeyOf(L) !== plan.key) {
       L.pending = null
       persist(H, L)
       throw fail('check の実行中に実装のファイルが変わった（記録しない。next からやり直す）')
     }
+    const results = []
+    for (const r of rawRuns) {
+      const logRel = `checks/${r.id}.log`
+      H.writeOwn(logRel, r.out)
+      results.push({ id: r.id, argv: r.argv, code: r.code, log: logRel })
+      if (r.code !== 0) {
+        addEvent(L, {
+          stage: 'checks',
+          kind: 'check_failed',
+          text: `${r.id} ${JSON.stringify(r.argv)} が exit ${r.code} で失敗した（出力: ${logRel}。末尾: ${r.out.slice(-600).replace(/\s+/g, ' ')}）`,
+        })
+      }
+    }
     const passed = results.every((r) => r.code === 0)
-    L.checks_run = { key: L.pending.key, cycle: L.cycle, passed, results }
+    L.checks_run = { key: plan.key, cycle: L.cycle, passed, results }
     L.pending = null
     L.stopped = null
     persist(H, L)

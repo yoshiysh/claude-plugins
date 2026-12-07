@@ -55,7 +55,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `loadOrNull(validate)` | 台帳ファイルが無いときだけ `null` を返し、存在する場合は `load(validate)` と同じ照合で読む（JSON 破損や形式違反はそのまま投げる） |
 | `save(L, { derive } = {})` | `derive(L)`（あれば。audit の `board` の写しをここで作る）→ `L.rev += 1` → atomic に書く |
 | `writeSnap(text) → path` | `snap/<sha256 の先頭 16>.txt`。既にあって中身の hash が名前と違えば書き直す |
-| `readOwn(rel)`・`writeOwn(rel, text)`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」 |
+| `readOwn(rel, { noFollow = false } = {})`・`writeOwn(rel, text)`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」。`readOwn` に `noFollow: true` を渡すと leaf が symlink や通常ファイルでない場合も拒む |
 | `writeLauncher(cliPath, name) → path` | 役が最初の claim を流す入口を書き直す。`cliPath`（自分の CLI の絶対 path）と `name` は必須で、既定値を持たない（今の既定値は coverage-audit の CLI を指していた） |
 | `resultPath(call, worker, taskId) → path` | `results/<call>/<worker>/<sha256(taskId) の先頭 16>.json` |
 | `addHint(text) → id`・`hints()` | `hints.jsonl` に `H<n>` で足す・読む。台帳が `stopped.stop === 'complete'` なら足さずに拒む |

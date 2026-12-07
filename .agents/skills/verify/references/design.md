@@ -20,8 +20,8 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 
 ## 処理の流れ
 
-1. **実装指紋の同期**: `init` と `next`（および `repro`）の冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`impl_key` が前回実行時から変わると `checks`・`e2e`・`repro` は自動で再実行対象になる。
-2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` で **shell なし** で流す。実行前後に `impl_key` が変わった場合は `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。各ログは `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
+1. **実装指紋の同期**: `init`・`repro`、および `pending` が無い（または `checks` 待ちの）ときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`repro` は自動で再実行対象になる。
+2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を lock の外で `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` により **shell なし** で流す。実行前後に `impl_key` が変わった場合はログを上書きせず `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。再確認を通ったログだけを `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
 3. **通しの実行（`e2e`）と後片付け後の証拠照合・repo 改変拒否**:
    - `checks` が全通過（または `--check` 未指定）なら `step: 'e2e'` を返し、実行役（`runner`）が成果物を利用者と同じ経路で通し実行して `stateDir/verify/evidence/` に証拠を残し、作業用一時資源を後片付けして `submit` する。
    - 波の開始時に `hashFiles` で全所有ファイルのハッシュを `P.before` に記録し、`submit` と `closeWave` で `outsideChanges(P.before, new Set())` により検証中の repo 改変を拒否する。
@@ -31,4 +31,4 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 4. **振る舞いの指摘の再現（`repro`）**:
    - `init --mode repro` または `repro` コマンドで、`KIND.AUDIT_STATUS`（または `--file`）にある `claim_kind === 'behavior'` かつ `evidence_level < 4` の確定指摘を取り込み、`step: 'repro'` で実行役が再現を試みる。
    - `verdict === 'reproduced'` のときは `evidence_level` が `4` または `5`、`command` 非空、`cleanup_done: true`、かつ 1 件以上の証拠が `H.readOwn(rel, { noFollow: true })` で実在・非空であることを照合する。`not_reproduced` / `not_applicable` は `evidence_level <= 3` であることを照合する。`impl_key` が変わると旧実装の結果は無効化され、再再現対象となる。
-5. **契約の出力**: `out/verify/status.json`（`KIND.VERIFY_STATUS`）は `init`・`next`・`run-checks`・`ingest`・`repro`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
+5. **契約の出力**: `out/verify/status.json`（`KIND.VERIFY_STATUS`）は `init`・`next`・`run-checks`・`ingest`・`repro`・`answer`・`dismiss`・`config` で台帳を保存したときに書き出す。未回収の `pending` をそのまま返す `next`、追加が 0 件の `repro`、および `claim`・`submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
