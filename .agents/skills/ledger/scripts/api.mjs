@@ -1,6 +1,6 @@
 // ledger の公開 API（references/api.md「公開 API」）。兄弟のスキルが import してよいのはこの file だけで、名前つきの静的な import で読む。
 // export は SURFACE の 4 つの類（bind・read・kinds・pure）のどれか 1 つに入る。
-import { LedgerError, checkRel, makeStore } from './store.mjs'
+import { LedgerError, checkRel, makeStore, readLatestOwn } from './store.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
@@ -26,6 +26,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     loadOrNull: (validate) => S.loadOrNull(validate),
     save: (L, o) => S.save(L, o),
     writeSnap: (text) => S.writeSnap(text),
+    ownExists: (rel) => S.ownExists(rel),
     readOwn: (rel, o) => S.readOwn(rel, o),
     writeOwn: (rel, text) => S.writeOwn(rel, text),
     appendOwn: (rel, line) => S.appendOwn(rel, line),
@@ -48,7 +49,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
   })
 }
 
-export { readContract, listContracts, readLog, KIND }
+export { readContract, listContracts, readLog, readLatestOwn, KIND }
 export {
   LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource,
@@ -57,7 +58,7 @@ export {
 
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
-  bind: Object.freeze(['openLedger']),
+  bind: Object.freeze(['openLedger', 'readLatestOwn']),
   read: Object.freeze(['readContract', 'listContracts', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([

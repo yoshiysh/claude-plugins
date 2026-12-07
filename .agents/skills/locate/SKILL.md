@@ -1,14 +1,14 @@
 ---
-name: coverage-search
+name: locate
 description: >
   対象 repo のファイルの特定を求める依頼に使う。依頼の言葉（設計書・仕様書の用語など）とコードの名前・パスがずれる repo で、
   用語とコードの名前とパスの対応表を run の頭に対象ツリーの現物から作り、対応ごとに裏取り（その用語で実際に探す手順を踏み、
   対応先のファイルに着くことを確かめること）を通過した対応だけを使ってファイルを特定し、使った対応を根拠として添えて返す。
-  対応が作れなかった用語は開示する。対象外: 対象の全体を観点ごとに検査する網羅検査の依頼と、ファイルの編集・修正の依頼。
+  対応が作れなかった用語は開示する。対象外: 対象の全体を観点ごとに検査する網羅検査の依頼（loom:audit）、目標の固定から差し戻しまでの通しの依頼（loom）、ファイルの編集・修正の依頼。
   網羅の保証はしない（Use when a request asks to locate the implementation file for a term in a repository whose vocabulary differs from its code names）。
 ---
 
-# Coverage search
+# locate
 
 ## 目次
 
@@ -28,7 +28,7 @@ description: >
 - ファイルの列挙・パスの実在の照合・対応の状態の遷移は CLI が決定的に行い、AI の判断は用語とコードの名前の対応の提案だけに置く。
 - 誤った対応は、対応が無いことより悪い。裏取りを通過していない対応は使わない。
 - 対応が作れなかった用語は、無かったことにせず開示する。
-- 網羅の検査（対象の全体を観点ごとに確かめること）は coverage-audit の領分で、このスキルは担わない。使い分けは、作業中のファイルの特定がこのスキル、最終の検査が coverage-audit。
+- 網羅の検査（対象の全体を観点ごとに確かめること）は `loom:audit` の領分で、このスキルは担わない。使い分けは、作業中のファイルの特定がこのスキル、最終の検査が `loom:audit`。
 
 効果の実測は 1 repo の範囲でしか無い。用語とファイルパスの対応表を置いた測定（出典: Happy Elements の記事 https://zenn.dev/happy_elements/articles/ba33693ccc1228 。Claude Code・1 repo・7 依頼での測定）では、設計書の用語とコードの名前がずれる機能のファイル特定が中央値で 25.1 秒から 7.6 秒になり、誤った対応の表は無対応より悪い結果だった。どの repo でも同じ効果になるとは書かない。
 
@@ -38,12 +38,12 @@ description: >
 - 探す用語: 依頼の言葉から定める。用語の出所になるファイル（設計書・仕様書・用語集など、対象ツリーの中のファイル）があれば、そのファイルを出所として使う（手順の 3）。
 - stateDir: 対応表の置き場。対象 repo の作業ツリーの外に置く。既定は `--state`（持ち越さない）で、`--store` は依頼が持ち越し（前の run の対応表の再利用）を求めたときだけ使う。
   - `--state`（既定）: この run 専用の新しいディレクトリを渡す（呼ぶ側の scratchpad でよい）。
-  - `--store`（依頼が持ち越しを求めたとき）: `--store ${XDG_STATE_HOME:-$HOME/.local/state}/coverage-search` を使う。置き場の中の repo の鍵・前の表・この run の新しい stateDir は CLI が決める。scratchpad や OS の一時ディレクトリは消えるので、`--store` には使わない。
+  - `--store`（依頼が持ち越しを求めたとき）: `--store ${XDG_STATE_HOME:-$HOME/.local/state}/locate` を使う。置き場の中の repo の鍵・前の表・この run の新しい stateDir は CLI が決める。scratchpad や OS の一時ディレクトリは消えるので、`--store` には使わない。
   - Codex の runner では、依頼が持ち越しを求めても `--store` を使わず `--state` にする。役が workspace の外の置き場に書けることを確かめておらず、runner に置き場を書ける場所として足す手段がまだ無いため。
 
 ## 手順
 
-CLI は `node [SKILL_DIR]/scripts/search-cli.mjs`（以下 `CLI`）。出力は JSON。どのコマンドも、拒否は終了状態 2 で理由が `problems` に載る。終了状態 3 は lock の待ちが切れたもので、state は変わっていないので、同じコマンドを流し直してよい。
+CLI は `node [SKILL_DIR]/scripts/locate-cli.mjs`（以下 `CLI`）。出力は JSON。どのコマンドも、拒否は終了状態 2 で理由が `problems` に載る。終了状態 3 は lock の待ちが切れたもので、state は変わっていないので、同じコマンドを流し直してよい。
 
 1. 対象 repo と探す用語を決める。どちらか一方でも定まらなければ、ファイルの特定に進まず、何が定まらないかを問い返して止まる。完了条件: 対象 repo の path と探す用語が依頼から言えること。
 2. stateDir を決める（「始める前に決めること」）。依頼が持ち越しを求めていなければ `--state` にする。完了条件: 作業ツリーの外の、新しい `--state` の path か、`--store` の置き場が定まること。
@@ -66,17 +66,17 @@ CLI は `node [SKILL_DIR]/scripts/search-cli.mjs`（以下 `CLI`）。出力は 
 >
 > **Codex classification: workspace-write**（役が `stateDir` に結果のファイルを書くため。host は `workspace.mode: "workspace-write"` を設定する）。runner request の `requirements` と `limits` は source の
 > `meta.requirements`・`meta.limits` をそのまま使い、SKILL.md に値を写さない。
-> 提案役は `stateDir` の入口（`<stateDir>/search-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir` の下に書く。
-> 裏取り役は役用ディレクトリ（`<stateDir>/verify/<callId>-<worker>/`。CLI の `next` が用意する）で動き、担当（`assignment.json`）と写しと `search` の入口だけを使い、結果のファイルだけを書く。提出は呼ぶ側が `ingest` で行う（裏取り役の作業集合に対応のパスを含めないため）。
+> 提案役は `stateDir/locate/` の入口（`<stateDir>/locate/locate-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir/locate/results/` の下に書く。
+> 裏取り役は役用ディレクトリ（`<stateDir>/locate/verify/<callId>-<worker>/`。CLI の `next` が用意する）で動き、担当（`assignment.json`）と写しと `search` の入口だけを使い、結果のファイルだけを書く。提出は呼ぶ側が `ingest` で行う（裏取り役の作業集合に対応のパスを含めないため）。
 
 ```js
 Workflow({
-  scriptPath: "[SKILL_DIR]/scripts/coverage-search.js",
+  scriptPath: "[SKILL_DIR]/scripts/locate-run.js",
   args: <next の args_path のファイルの中身（JSON object）をそのまま>
 })
 ```
 
-args は `{state, callId, stage, rows}` だけで、stage はその呼び出しの段（propose か verify）、行は `{id, role, model, effort}`。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、提案役は `claim` で、裏取り役は役用ディレクトリの `assignment.json` で取る。役の結果も返り値で運ばず、結果のファイルに書く（対応表への提出は、提案役は `submit`、裏取り役は呼ぶ側の `ingest` が行う）。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
+args は `{state, callId, wave: {id, rows}}` だけで、行は `{id, role, model, effort, stage}`（`stage` は `propose` か `verify`）。args を書き換えない。役への入力（用語・写し・担当）は args にも prompt にも載らず、提案役は `claim` で、裏取り役は役用ディレクトリの `assignment.json` で取る。役の結果も返り値で運ばず、結果のファイルに書く（対応表への提出は、提案役は `submit`、裏取り役は呼ぶ側の `ingest` が行う）。返り値は起動の記録と tokens だけ（`{agents, tokens}`）。
 
 1 回の Workflow は、args の段の行だけを起動する。段の順序と次の段の決定は CLI の `next` が持つ。
 

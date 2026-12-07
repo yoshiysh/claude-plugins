@@ -11,7 +11,7 @@ import { CASES, LEDGER_FILES, LOOM_NAMES, SIBLINGS } from './helpers/loom-inv-fi
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILLS_ROOT = path.join(ROOT, '.agents', 'skills')
-const COVERAGE = ['coverage-audit', 'coverage-build', 'coverage-search']
+const COVERAGE = ['coverage-audit', 'coverage-build']
 
 // inv の値の書き方（'INV-3(c)' か 'INV-3' か）は api.md が決めていないので、番号と（あれば）小分けの文字だけを読む。
 const invBase = (v) => /^INV-\d/.exec(v.inv)?.[0]

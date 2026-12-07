@@ -43,7 +43,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 `openLedger(metaUrl, stateDir, opts = {}) → Ledger`
 
 - `metaUrl` から持ち主を導き（下の「置き場」）、`stateDir` を realpath にして、持ち主の置き場 `<stateDir>/<owner>/` と `<stateDir>/out/<owner>/` に結んだ手がかりを返す。スキル名の引数は無い（INV-2）。
-- `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock も busy の拒否にする。locate が写しで持っていた差を引数にしたもの）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）。
+- `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock も busy の拒否にする。locate が写しで持っていた差を引数にしたもの）・`createState`（既定 false。true のときだけ `stateDir` を自動作成する）・`outsideOf`（既定 null。指定されたディレクトリ配下へ symlink 経由を含めて入る `stateDir` を作成前に拒む）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）。
+
+`readLatestOwn(metaUrl, parentDir, relFile) → { state, text } | null`
+
+- `metaUrl` から持ち主を導き、持ち越し用の親置き場（`parentDir`）の直下で、持ち主の置き場に `relFile` を持つ run のうち辞書順で最後の `{ state, text }` を返す（存在しなければ `null`）。
 
 `Ledger` の操作（どれも持ち主の置き場の中だけを読み書きする）:
 
@@ -55,7 +59,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `loadOrNull(validate)` | 台帳ファイルが無いときだけ `null` を返し、存在する場合は `load(validate)` と同じ照合で読む（JSON 破損や形式違反はそのまま投げる） |
 | `save(L, { derive } = {})` | `derive(L)`（あれば。audit の `board` の写しをここで作る）→ `L.rev += 1` → atomic に書く |
 | `writeSnap(text) → path` | `snap/<sha256 の先頭 16>.txt`。既にあって中身の hash が名前と違えば書き直す |
-| `readOwn(rel, { noFollow = false } = {})`・`writeOwn(rel, text)`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」。`readOwn` に `noFollow: true` を渡すと leaf が symlink や通常ファイルでない場合も拒む |
+| `ownExists(rel) → bool`・`readOwn(rel, { noFollow = false } = {})`・`writeOwn(rel, text)`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」。`readOwn` に `noFollow: true` を渡すと leaf が symlink や通常ファイルでない場合も拒む |
 | `writeLauncher(cliPath, name) → path` | 役が最初の claim を流す入口を書き直す。`cliPath`（自分の CLI の絶対 path）と `name` は必須で、既定値を持たない（今の既定値は coverage-audit の CLI を指していた） |
 | `resultPath(call, worker, taskId) → path` | `results/<call>/<worker>/<sha256(taskId) の先頭 16>.json` |
 | `addHint(text) → id`・`hints()` | `hints.jsonl` に `H<n>` で足す・読む。台帳が `stopped.stop === 'complete'` なら足さずに拒む |
@@ -161,7 +165,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 持ち主のディレクトリが ledger の兄弟か（realpath した親が同じか）は照らさない。照らすと、loom の 11 のスキルを一度に公開しない限り、公開した ledger から見て未公開の兄弟（`.agents/skills/` の実体）が全て拒まれる。一方で守れるものは INV-1 の静的な検査より多くない。loom のスキルが import してよいのは ledger の api.mjs だけで、持ち主は呼んだ file の位置からしか導かれず、別の plugin のスキルは同じ plugin の外なので相対 path の import が install 先で解けない。
 
-**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`）が symlink なら拒む。`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`）が symlink なら拒む。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
 
 **書き込みの経路。** 名前の照合の後の書き込みも、symlink を辿って外へ出さない。
 

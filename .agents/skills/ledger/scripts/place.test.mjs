@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { LedgerError, openLedger, readLog } from './api.mjs'
+import { LedgerError, openLedger, readLatestOwn, readLog } from './api.mjs'
 import { copyLedger, frame, isLedgerError, makeState, runFixture, skillFile, tmpRoot, validGoal, validStatus, walkFiles, writeFixture } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -521,4 +521,77 @@ test('addHint・hints: hints.jsonl に H<n> の id で足して読み、完了�
   const before = readFileSync(path.join(state, 'goal', 'hints.jsonl'), 'utf8')
   assert.throws(() => L.addHint('三つ目'), isLE)
   assert.equal(readFileSync(path.join(state, 'goal', 'hints.jsonl'), 'utf8'), before)
+})
+
+test('createState・outsideOf: 新規 stateDir を作れ、既存ファイルや outsideOf 内（symlink 経由含む）は作らず LedgerError で拒む', (t) => {
+  const root = tmpRoot(t)
+  const sf = skillFile(root, 'locate')
+  const created = path.join(root, 'new-state')
+  const L = openLedger(sf, created, { createState: true })
+  L.writeOwn('a.txt', 'ok')
+  assert.equal(L.readOwn('a.txt'), 'ok')
+
+  // 既存ファイルパスは mkdirSync 失敗を LedgerError で返す
+  const filePath = path.join(root, 'not-a-dir')
+  writeFileSync(filePath, 'x')
+  assert.throws(() => openLedger(sf, filePath, { createState: true }), isLE)
+
+  // outsideOf 配下（symlink 経由含む）はディレクトリを作らず LedgerError で拒む
+  const repo = path.join(root, 'repo')
+  mkdirSync(repo)
+  const link = path.join(root, 'link-to-repo')
+  symlinkSync(repo, link)
+  assert.throws(() => openLedger(sf, path.join(link, 'inside'), { createState: true, outsideOf: repo }), isLE)
+  assert.equal(existsSync(path.join(repo, 'inside')), false)
+})
+
+test('ownExists: 存在・不在・own 未作成を返し、不正名や外向き symlink を LedgerError で拒む', (t) => {
+  const { root, state, L } = goalLedger(t)
+  assert.equal(L.ownExists('missing.txt'), false)
+  L.writeOwn('present.txt', 'v')
+  assert.equal(L.ownExists('present.txt'), true)
+  assert.equal(L.ownExists('other.txt'), false)
+  assert.throws(() => L.ownExists('../x.txt'), isLE)
+  assert.throws(() => L.ownExists('/abs.txt'), isLE)
+  const outside = path.join(root, 'outside')
+  mkdirSync(outside)
+  symlinkSync(outside, path.join(state, 'goal', 'ext'))
+  assert.throws(() => L.ownExists('ext/f.txt'), isLE)
+})
+
+test('readLatestOwn: 親不在は null、複数 run から辞書順最後を読み、symlink run・外向き symlink・非ディレクトリ・非ファイルを拒む', (t) => {
+  const root = tmpRoot(t)
+  const sf = skillFile(root, 'locate')
+  const store = path.join(root, 'store')
+  assert.equal(readLatestOwn(sf, store, 'map.json'), null)
+
+  // 非文字列・空文字・非ディレクトリ parentDir は LedgerError
+  assert.throws(() => readLatestOwn(sf, '', 'map.json'), isLE)
+  assert.throws(() => readLatestOwn(sf, null, 'map.json'), isLE)
+  const notDir = path.join(root, 'not-dir')
+  writeFileSync(notDir, 'x')
+  assert.throws(() => readLatestOwn(sf, notDir, 'map.json'), isLE)
+
+  // 複数 run（辞書順で 202602 が最新）と、symlink の run（202699 -> 除外）
+  mkdirSync(path.join(store, '202601', 'locate'), { recursive: true })
+  writeFileSync(path.join(store, '202601', 'locate', 'map.json'), '{"v":1}')
+  mkdirSync(path.join(store, '202602', 'locate'), { recursive: true })
+  writeFileSync(path.join(store, '202602', 'locate', 'map.json'), '{"v":2}')
+  const extRun = path.join(root, 'ext-run')
+  mkdirSync(path.join(extRun, 'locate'), { recursive: true })
+  writeFileSync(path.join(extRun, 'locate', 'map.json'), '{"v":99}')
+  symlinkSync(extRun, path.join(store, '202699'))
+
+  const got = readLatestOwn(sf, store, 'map.json')
+  assert.equal(got.text, '{"v":2}')
+  assert.equal(got.state, path.join(store, '202602'))
+
+  // 最新 run の relFile がディレクトリまたは外向き symlink なら LedgerError
+  mkdirSync(path.join(store, '202603', 'locate', 'map.json'), { recursive: true })
+  assert.throws(() => readLatestOwn(sf, store, 'map.json'), isLE)
+  mkdirSync(path.join(store, '202604', 'locate'), { recursive: true })
+  const secret = path.join(root, 'secret.txt')
+  writeFileSync(secret, 'secret')
+  symlinkSync(secret, path.join(store, '202604', 'locate', 'map.json'))
+  assert.throws(() => readLatestOwn(sf, store, 'map.json'), isLE)
 })
