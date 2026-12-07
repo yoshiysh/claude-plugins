@@ -134,6 +134,19 @@ test('probe-run.js と audit-run.js の共有検査（SEVERITIES・CLAIM_KINDS�
   assert.equal(String(p.checkGroups), String(a.checkGroups))
 })
 
+test('const LIMITS を持つ全ての loom Workflow source で meta.limits と LIMITS が一致する', () => {
+  for (const p of loomSources()) {
+    const s = readFileSync(p, 'utf8')
+    if (!/^const LIMITS\s*=/m.test(s)) continue
+    const metaMatch = /^export const meta\s*=\s*(\{[\s\S]*?\n\})/m.exec(s)
+    assert.ok(metaMatch, `${path.relative(ROOT, p)}: export const meta が見つからない`)
+    const meta = new Function(`return (${metaMatch[1]})`)()
+    const limitsLine = s.split('\n').find((l) => /^const LIMITS\s*=/.test(l))
+    const limits = new Function(`${limitsLine}; return LIMITS`)()
+    assert.deepEqual(limits, meta.limits, `${path.relative(ROOT, p)}: LIMITS と meta.limits が食い違っている`)
+  }
+})
+
 // ---------------- 照合の道具自身の負例（docs/guidelines/testing.md「検査ツール自身にも負例」） ----------------
 
 // 正本から作った source の見本。<wave-loop> は正本の区間をそのまま、rowsOk の宣言と注釈だけを足す。

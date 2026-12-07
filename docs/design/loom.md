@@ -124,7 +124,7 @@ ledger は判断を持たないので役を持たない。それでもスキル�
 | loom | 依頼を mode に振り分け、mode の並びどおりに下のスキルを呼び、差し戻しを当てて、全体の結果を返す | 依頼文、mode、check の argv、上限 | `out/loom/status.json`（全体の停止と、スキルごとの status への path） | mode、並びの進み、周、起動数の合計、段ごとの検査の枠と観点、受理の判定 | goal・audit・design・test・implement・verify・retro | 利用者 |
 | ledger | 台帳の土台と契約ファイルの読み書きを、スキルの名前を知らずに提供する | 呼ぶ scripts の位置（`import.meta.url`） | 無い（API） | 判断ログ | 無い | 全てのスキルの scripts（import） |
 | goal | 依頼文・決定の記録・仕様から、引用で照らせる目標・基準・制約を固定し、依頼が求める成果の全てを項目が受け止めているかを照合する | request.md・decisions.md・spec.md・goal.md・criteria.md・constraints.md、repo、対象と入力の path | `out/goal/goal.json`（項目・引用・版の指紋・受け止められていない成果） | 目標の項目、照合の結果、目標を直す回答 | 無い | 利用者、loom、audit・design の SKILL.md |
-| design | 固定した目標から、単位に分けた方式設計と単位ごとの詳細設計を書き、静的な照合を通す | goal の契約、入力、update の対象、現状の検査の指摘、差し戻しの要求 | `out/design/units.json`（単位・path・テスト・依存・受け入れ・設計の指紋）、設計の写し（`_architecture.md` と単位の文書） | 単位の定義と設計の指紋、方式設計と単位のやり直しの回数 | goal（契約が無いとき） | loom |
+| design | 固定した目標から、単位に分けた方式設計と単位ごとの詳細設計を書き、静的な照合を通す | goal の契約、入力、update の対象、現状の検査の指摘、差し戻しの要求 | `out/design/design.json`（単位・path・テスト・依存・受け入れ・設計の指紋）、設計の写し（`_architecture.md` と単位の文書） | 単位の定義と設計の指紋、方式設計と単位のやり直しの回数 | goal（契約が無いとき） | loom |
 | test | 単位の設計から、実装より先に、実装と別の担当がテストを書く | design の契約 | テストのファイル（repo）、`out/test/status.json`（単位ごとのテストが拠った設計の指紋） | 単位ごとのテストの指紋、単位ごとのテストのやり直しの回数 | 無い | loom |
 | implement | 設計とテストに合わせ、受け持ちのファイルだけを、依存の順に変える | design と test の契約 | 実装のファイル（repo）、`out/implement/status.json`（単位ごとの実装が拠った設計の指紋） | 単位ごとの実装の指紋、単位ごとの実装のやり直しの回数 | 無い | loom |
 | verify | 固定した check を流し、成果物を一度通しで動かし、振る舞いの指摘を実行で示して、後片付けの後も証拠が残ることを確かめる | check の argv、design の契約、実装の指紋、確かめる振る舞いの指摘 | `out/verify/status.json`（check の結果、通しの実行の証拠の path、指摘ごとの再現の結果） | check の記録、証拠の path、再現の記録 | 無い | loom |

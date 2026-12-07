@@ -183,6 +183,12 @@ function unitBytesOf(L, u, renderedDocs) {
   return Math.max(1, sum)
 }
 
+function batchesOf(L, units) {
+  const rendered = renderDesign(L)
+  const cap = lineOf(L.roles, ['unit_designer'])
+  return packUnitsTo(units, (u) => unitBytesOf(L, u, rendered), cap)
+}
+
 function stageRows(L, d, inCallRows = 0) {
   const left = Math.max(0, L.config.max_agents_total - (L.agents.length + inCallRows))
   if (left < 1) return []
@@ -193,9 +199,7 @@ function stageRows(L, d, inCallRows = 0) {
   if (d.step === 'spec') {
     const r = L.roles.unit_designer
     const need = unitList(L).filter((u) => u.need_design)
-    const rendered = renderDesign(L)
-    const cap = lineOf(L.roles, ['unit_designer'])
-    const batches = packUnitsTo(need, (u) => unitBytesOf(L, u, rendered), cap)
+    const batches = batchesOf(L, need)
     const n = Math.min(left, C.LIMITS.maxAgents - inCallRows, Math.max(1, batches.length))
     return Array.from({ length: n }, (_, i) => ({ id: `d${i + 1}`, role: 'unit_designer', model: r.model, effort: r.effort, stage: 'spec' }))
   }
@@ -211,6 +215,12 @@ function cmdNext(o) {
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
       L.fail_streak = 0
+      const et = L.env_tries || { arch: 0, units: {} }
+      if (et.arch) L.arch_tries = Math.max(0, (L.arch_tries || 0) - et.arch)
+      for (const [uid, n] of Object.entries(et.units || {})) {
+        if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
+      }
+      L.env_tries = { arch: 0, units: {} }
       L.stopped = null
     }
     syncRenderedDocs(H, L)
@@ -245,7 +255,7 @@ function cmdNext(o) {
     L.pending = {
       call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows,
       launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
-      next: null, taken: {}, done_tasks: {}, submitted: {},
+      next: null, taken: {}, done_tasks: {}, submitted: {}, touched: {},
       claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
       hints: [], args, events_at: L.events.length, opened_at: Date.now(), rows_total: rows.length,
     }
@@ -258,19 +268,26 @@ function cmdNext(o) {
 // ---------------- ingest / closeWave ----------------
 const progressOf = () => 'accepted'
 
-function closeWave(L) {
+function closeWave(L, info = {}) {
   const P = L.pending
   if (!P) return
+  const env = !!(info && info.env)
+  if (!L.env_tries) L.env_tries = { arch: 0, units: {} }
   for (const [wid, taskIds] of Object.entries(P.taken || {})) {
     const done = new Set(P.done_tasks[wid] || [])
     const sub = new Set((P.submitted && P.submitted[wid]) || [])
+    const touched = new Set((P.touched && P.touched[wid]) || [])
     for (const tid of taskIds) {
       if (done.has(tid) || sub.has(tid)) continue
+      // spec の束でまだ query もしていない（手を付けていない）単位は試行に数えない。
+      if (P.step === 'spec' && !touched.has(tid)) continue
       if (P.step === 'arch' && tid === 'arch') {
         L.arch_tries = (L.arch_tries || 0) + 1
+        if (env) L.env_tries.arch = (L.env_tries.arch || 0) + 1
         addEvent(L, { stage: 'arch', kind: 'missing_arch', text: '方式設計が取ったまま提出されなかった' })
       } else if (P.step === 'spec' && L.units[tid] && L.units[tid].need_design) {
         L.units[tid].tries = (L.units[tid].tries || 0) + 1
+        if (env) L.env_tries.units[tid] = (L.env_tries.units[tid] || 0) + 1
         addEvent(L, { stage: 'spec', kind: 'missing_spec', text: `単位 ${tid} の詳細設計が取ったまま提出されなかった`, unit: tid })
       }
     }
@@ -288,6 +305,7 @@ function promoteWave(L, P) {
   P.taken = {}
   P.done_tasks = {}
   P.submitted = {}
+  P.touched = {}
   P.claims = 0
   P.submits = 0
   P.accepted = 0
@@ -302,9 +320,9 @@ function cmdIngest(o) {
     validate,
     progressOf,
     promote: promoteWave,
-    closeWave: (X) => {
+    closeWave: (X, info) => {
       rejected = X.events.slice(X.pending.events_at || 0).filter((e) => e.kind === 'rejected_output').map((e) => e.text)
-      closeWave(X)
+      closeWave(X, info)
     },
   })
   syncRenderedDocs(H, L)
@@ -354,9 +372,7 @@ function cmdClaim(o) {
         const alreadyDone = new Set(Object.values(P.done_tasks || {}).flat())
         const avail = unitList(L).filter((u) => u.need_design && !done.has(u.id) && !alreadyDone.has(u.id) && !takenByOthers.has(u.id))
         if (!avail.length) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
-        const rendered = renderDesign(L)
-        const cap = lineOf(L.roles, ['unit_designer'])
-        const batch = packUnitsTo(avail, (u) => unitBytesOf(L, u, rendered), cap)[0] || [avail[0]]
+        const batch = batchesOf(L, avail)[0] || [avail[0]]
         P.taken[w.id] = batch.map((u) => u.id)
         P.claims += 1
         return {
@@ -375,7 +391,8 @@ function cmdQuery(o) {
   const stateArg = need(o, 'state')
   const H = ledgerOf(o)
   const taskId = need(o, 'task')
-  return H.query(o, {
+  const workerId = need(o, 'worker')
+  const res = H.query(o, {
     validate,
     inputs: (L, P) => {
       const docsDir = docsDirOf(stateArg)
@@ -425,6 +442,19 @@ function cmdQuery(o) {
       throw fail(`query に対応していない段: ${P.step}`)
     },
   })
+  // 着手した担当だけを記録する（spec の未着手単位を closeWave で試行に数えないため）。
+  H.withLock(() => {
+    const L = H.load(validate)
+    const P = L.pending
+    if (P && P.call_id === o.call) {
+      const ts = (P.touched || (P.touched = {}))[workerId] || (P.touched[workerId] = [])
+      if (!ts.includes(taskId)) {
+        ts.push(taskId)
+        H.save(L)
+      }
+    }
+  })
+  return res
 }
 
 // ---------------- submit ----------------
@@ -536,22 +566,16 @@ function applyResolution(H, L, { id, kind, text }) {
     if (!L.units[uid]) throw fail(`存在しない単位の id: ${id}`)
     L.units[uid].tries = 0
     L.answers.push({ target: id, kind, text })
-  } else if (id.startsWith('rounds:arch#')) {
-    if (!L.human.some((h) => h.id === id)) throw fail(`台帳に無い質問 id: ${id}`)
-    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
-    L.arch_rounds = 0
-    L.answers.push({ target: id, kind, text })
-  } else if (id.startsWith('rounds:')) {
-    if (!L.human.some((h) => h.id === id)) throw fail(`台帳に無い質問 id: ${id}`)
-    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
-    const uid = id.slice('rounds:'.length, id.indexOf('#'))
-    if (L.units[uid]) L.units[uid].rounds = 0
-    L.answers.push({ target: id, kind, text })
-  } else if (L.human.some((h) => h.id === id)) {
-    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
-    L.answers.push({ target: id, kind, text })
   } else {
-    throw fail(`台帳に無い質問 id: ${id}`)
+    if (!L.human.some((h) => h.id === id)) throw fail(`台帳に無い質問 id: ${id}`)
+    if (answered.has(id)) throw fail(`既に回答済みの質問 id: ${id}`)
+    if (id.startsWith('rounds:arch#')) {
+      L.arch_rounds = 0
+    } else if (id.startsWith('rounds:')) {
+      const uid = id.slice('rounds:'.length, id.indexOf('#'))
+      if (L.units[uid]) L.units[uid].rounds = 0
+    }
+    L.answers.push({ target: id, kind, text })
   }
   L.stopped = null
   addEvent(L, { stage: kind, kind: `human_${kind}`, text: `${id}: ${text}`, ref: id })

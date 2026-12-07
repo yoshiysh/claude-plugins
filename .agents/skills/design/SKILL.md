@@ -18,6 +18,7 @@ description: >
 - [位置づけ](#位置づけ)
 - [手順](#手順)
 - [Workflow を呼ぶ](#workflow-を呼ぶ)
+- [止まったとき](#止まったとき)
 - [出力](#出力)
 - [役とモデル](#役とモデル)
 - [呼ぶ](#呼ぶ)
@@ -31,18 +32,21 @@ description: >
 
 ## 手順
 
+CLI は `node [SKILL_DIR]/scripts/design-cli.mjs`（以下 `CLI`）。出力は JSON。
+
 1. **目標契約の確認**: `stateDir` に `out/goal/goal.json` が無い場合は、先に `loom:goal` を呼んで目標の契約を固定する。
-2. **初期化**: `node [SKILL_DIR]/scripts/design-cli.mjs init --state <stateDir> --repo <repo>` を流す（必要に応じて `--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
+2. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
 3. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'arch'` または `step: 'spec'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
-   - `stop: 'needs_input'` なら、質問（方式設計の質問・試行上限・`max_unit_rounds` 超過）を利用者へ伝え、回答を受けたら `CLI answer --state <stateDir> --id <id> --text <text>`（または `CLI dismiss --state <stateDir> --id <id> --reason <text>`）を流して `next` に戻る。
-   - `stop: 'complete'` なら完了。`out/design/design.json` と描画された設計書（`_architecture.md`・`<unit>.md`）が最新化されている。
+   - `stop` があれば「[止まったとき](#止まったとき)」に従う。
 4. **結果の取り込み**: Workflow の返り値をファイルに書き、`CLI ingest --state <stateDir> --call <call_id> --result <file>` を流してから手順 3 に戻る。
 5. **差し戻し（必要時）**: 設計レビュー等で差し戻されたら `CLI rework --state <stateDir> --layer arch` または `--layer unit --unit <id> --cause <text>`（あるいは `--file <json>`）を流し、手順 3 に戻る。
 
 ## Workflow を呼ぶ
 
-> **Codex**: `Workflow` ツールが環境にあれば、そのまま使う。無い環境では `dynamic-workflow-runner` スキルを読み、この `scriptPath` と `args` をそのまま渡して実行する。
+> **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら native を 1 回だけ使う。
+> native が存在しない Codex では `workflow:dynamic-workflow-runner` を内部互換層として使い、ユーザーに runner の指定を求めない。
+> native を試行後に error / timeout / invalid result となった場合は runner へ fallback しない（`next` からやり直す）。human gate は無し。
 > runner の verified return 以外で `ingest` へ進まず、runner 未 install・`unsupported_runtime`・`rejected_source`・`workflow_incomplete` はそのまま報告する。
 >
 > **Codex classification: workspace-write required**（役が `stateDir` に結果のファイルを書くため）。runner request の `requirements` と `limits` は source の `meta` をそのまま使う。`roles.json` の model 名に runner の `modelMap` を明示する。
@@ -53,6 +57,17 @@ Workflow({
   args: <next の出力の args をそのまま>
 })
 ```
+
+## 止まったとき
+
+| stop | 返すもの | 続け方 |
+|---|---|---|
+| `complete` | `design_file`（`out/design/design.json`）と描画された設計書（`_architecture.md`・`<unit>.md`） | 設計の差し戻しがあれば `CLI rework` の後で `next` |
+| `needs_input` | `reasons` と `questions`（方式設計の質問・試行上限 `attempts:arch` / `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:*`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
+| `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
+| `blocked` | `cause`（`failure`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
+
+ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 
 ## 出力
 

@@ -78,6 +78,7 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
     arch_rounds: 0,
     arch_causes: [],
     arch_tries: 0,
+    env_tries: { arch: 0, units: {} },
     units: {},
     human: [],
     answers: [],
@@ -366,6 +367,7 @@ export function ledgerProblems(L) {
       if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
     }
   }
+  if (L.arch_tries === undefined || !Number.isInteger(L.arch_tries)) p.push('arch_tries が整数でない')
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['inputs', 'targets', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.roles) || !['architect', 'unit_designer'].every((r) => isObj(L.roles[r]))) p.push('roles に architect・unit_designer が揃っていない')

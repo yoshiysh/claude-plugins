@@ -3,8 +3,8 @@
 // design スキルが同じ入力に対して同じ結果を返すことを検証する（複数スキルを跨ぐためリポジトリ直下 tests/ に置く）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { C as buildC, renderDesign as buildRenderDesign } from '../.agents/skills/coverage-build/scripts/build-core.mjs'
-import { C as designC, renderDesign as designRenderDesign } from '../.agents/skills/design/scripts/design-core.mjs'
+import { C as buildC, designHash as buildDesignHash, renderDesign as buildRenderDesign } from '../.agents/skills/coverage-build/scripts/build-core.mjs'
+import { C as designC, designHash as designDesignHash, renderDesign as designRenderDesign } from '../.agents/skills/design/scripts/design-core.mjs'
 
 test('定数・スキーマの parity: ARCH_INVARIANTS・LINK_PATTERN・VAGUE_WORDS・MAX_SPEC_LINES・MAX_UNIT_PATHS・ARCH_SCHEMA・SPEC_SCHEMA', () => {
   assert.deepEqual(designC.ARCH_INVARIANTS, buildC.ARCH_INVARIANTS)
@@ -84,7 +84,8 @@ test('checkSpec の parity: 正常・違反の各入力で build と design が�
   }
 })
 
-test('renderDesign の parity: 同じ方式設計・詳細設計から一字一句同じ Markdown を描画する', () => {
+// 注: build の unitList は L.arch.units 順、design の unitList は id の数値順（U1, U2, ...）で一意に並べる意図的な簡略化がある。
+test('renderDesign と designHash の parity: 同じ方式設計・詳細設計から一字一句同じ Markdown と同じ designHash を出す', () => {
   const L = {
     arch: {
       units: ['U1', 'U2'],
@@ -120,4 +121,6 @@ test('renderDesign の parity: 同じ方式設計・詳細設計から一字一�
     },
   }
   assert.deepEqual(designRenderDesign(L), buildRenderDesign(L))
+  assert.equal(designDesignHash(L.units.U1, L), buildDesignHash(L.units.U1, L))
+  assert.equal(designDesignHash(L.units.U2, L), buildDesignHash(L.units.U2, L))
 })

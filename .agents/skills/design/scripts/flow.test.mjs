@@ -162,3 +162,24 @@ test('方式設計の質問・attempts:* の回答が status.json と役の inpu
   assert.equal(cli('rework', '--state', s.state, '--layer', 'unit', '--unit', 'U1', '--cause', '見直し').code, 0)
   assert.equal(readContract(s.state, KIND.DESIGN), null)
 })
+
+test('spec の束で手を付けていない（query していない）単位は closeWave で試行に数えない', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+
+  // 1 回目の spec 波では U1 だけ query して中断し、U2 は手を付けない（2 回繰り返しても U2 は試行 0 のまま）
+  let specWave = 0
+  const r1 = await s.drive({
+    spec: ({ task, inputs }) => {
+      if (task.id === 'U1' && specWave < 2) {
+        specWave += 1
+        return '__ABORT__'
+      }
+      return defaultSpec(inputs)
+    },
+  })
+  // U1 だけ attempts:U1 で needs_input になり、未着手の U2 には attempts:U2 が出ない
+  assert.equal(r1.stop.stop, 'needs_input')
+  assert.ok(r1.stop.questions.some((q) => q.id === 'attempts:U1'))
+  assert.equal(r1.stop.questions.some((q) => q.id === 'attempts:U2'), false)
+})
