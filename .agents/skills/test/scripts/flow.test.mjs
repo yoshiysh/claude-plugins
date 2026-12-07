@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
@@ -135,29 +136,31 @@ test('P.touched（未着手は試行加算しない）と P.submitted（提出�
 })
 
 test('共有 fixture の tests_hash 再取得と、同波内で受理済みテスト削除時の closeWave 無効化', async (t) => {
-  // 共有テストファイル src/shared.test.mjs を持つ 2 code 単位
+  // 共有ファイル src/shared.test.mjs は U1 の tests だけに置き、U2 は depends_on + test_uses で参照する
   const s = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
         { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs', 'src/shared.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: ['src/shared.test.mjs'], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
   })
   assert.equal(s.r.code, 0)
 
-  // U1 受理後に U2 が共有 fixture を更新 → closeWave で U1 の tests_hash も最新ハッシュへ揃う
+  // U1 受理後に同波内の U2 処理で src/shared.test.mjs が更新されても、closeWave で U1 の tests_hash が最新へ揃う
   const r = await s.drive({
     tests: ({ task, inputs, writeRepo }) => {
-      for (const rel of inputs.paths) writeRepo(rel, `// updated by ${task.id}\n`)
+      for (const rel of inputs.paths) writeRepo(rel, `// test by ${task.id}\n`)
+      if (task.id === 'U2') writeRepo('src/shared.test.mjs', '// shared updated in same wave\n')
       return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
     },
   })
   assert.equal(r.stop.stop, 'complete')
   const st = readContract(s.state, KIND.TEST_STATUS)
-  const h1 = st.units.find((u) => u.id === 'U1').tests_hash.find((x) => x.path === 'src/shared.test.mjs').hash
-  const h2 = st.units.find((u) => u.id === 'U2').tests_hash.find((x) => x.path === 'src/shared.test.mjs').hash
-  assert.equal(h1, h2)
+  const u1Shared = st.units.find((u) => u.id === 'U1').tests_hash.find((x) => x.path === 'src/shared.test.mjs').hash
+  // U1 提出時の内容ではなく、同波終了時の最新内容のハッシュに更新されている
+  const expected = createHash('sha256').update('// shared updated in same wave\n').digest('hex').slice(0, 16)
+  assert.equal(u1Shared, expected)
 
   // 同波内で受理済みテストファイルが削除された場合は closeWave で無効化される
   assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', '確認').code, 0)

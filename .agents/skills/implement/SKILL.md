@@ -63,7 +63,7 @@ Workflow({
 | `complete` | `out/implement/status.json`（全単位の `impl_for`・`impl_hash`） | 設計が変わったか `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:<unit>#<cycle>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`・`test`）と理由 | テスト未完了なら先に `loom:test` を完了させ、環境失敗なら原因を直して `next` |
+| `blocked` | `cause`（`failure`・`test`）と理由 | テスト未完了なら先に `loom:test` を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか `loom:test` で差し戻してから `next`。環境失敗なら原因を直して `next` |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 
@@ -74,7 +74,7 @@ Workflow({
 
 ## 役とモデル
 
-`scripts/roles.json` が正本（`implementer`: 既定 `opus` / `medium`）。`init --roles <file>` で上書きできるが、テスト役（`test_writer`）と別モデルの組を崩さないこと。
+`scripts/roles.json` が正本（`implementer`: 既定 `opus` / `medium`）。`init --roles <file>` で上書きできるが、同じ盲点を持ち込まないようテスト役（`test_writer`）と別モデルの組を崩さないこと。
 
 ## 参照
 

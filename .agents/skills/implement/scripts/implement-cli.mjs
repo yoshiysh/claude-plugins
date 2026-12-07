@@ -90,6 +90,18 @@ function waveAllowedSet(L, P) {
   return s
 }
 
+function findTamperedTests(L) {
+  const tampered = []
+  for (const u of unitList(L)) {
+    if (u.kind !== 'code' || u.tests_for !== u.design_hash || !arr(u.tests).length) continue
+    const cur = afterRelMap(L, u.tests)
+    for (const f of u.tests) {
+      if (cur[f] !== (u.tests_hash || {})[f]) tampered.push(f)
+    }
+  }
+  return [...new Set(tampered)]
+}
+
 function unitBytesOf(L, u) {
   let sum = 1
   for (const rel of [...arr(u.paths), ...arr(u.tests)]) {
@@ -168,7 +180,7 @@ function cmdNext(o) {
       L.stopped = null
     }
 
-    const d = decide(L)
+    const d = decide(L, { tamperedTests: findTamperedTests(L) })
     if (d.stop) {
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       persist(H, L)
@@ -259,6 +271,7 @@ function closeWave(L, info = {}) {
     if (!u) continue
     u.impl_for = null
     u.impl_hash = {}
+    u.impl_tests = {}
     u.tries = (u.tries || 0) + 1
   }
 
@@ -323,7 +336,7 @@ function nextWaveOrHalt(L, P) {
   if (Date.now() - (P.opened_at || 0) > C.LIMITS.timeoutMs - C.LIMITS.agentTimeoutMs) {
     return { halt: true, halt_kind: 'time', reason: '時間上限に近づいた' }
   }
-  const d = decide(L)
+  const d = decide(L, { tamperedTests: findTamperedTests(L) })
   if (d.stop) return { halt: true, halt_kind: 'stop', reason: d.reasons[0] || d.stop }
   if (P.next) return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
   const { rows, plan } = buildWave(L, P.rows_total || 0)
@@ -342,7 +355,7 @@ function cmdClaim(o) {
     take: (L, P, { at, w }) => {
       if (at === 'old') return { ok: true, done: true }
       if (at === 'next') promoteWave(L, P)
-      const d = decide(L)
+      const d = decide(L, { tamperedTests: findTamperedTests(L) })
       if (d.stop) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
 
       const done = new Set(P.done_tasks[w.id] || [])

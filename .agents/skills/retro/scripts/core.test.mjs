@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  causeKeyOf, collectFromAuditStatuses, computeRoutes, coveredBy, layerOf, newLedger,
+  FAILURE_EVENT_KINDS, PROCESS_KINDS, causeKeyOf, collectFromAuditStatuses, computeRoutes, coveredBy, layerOf, newLedger,
 } from './retro-core.mjs'
 
 test('layerOf: 振り返りの原因は層を上げられるが下げられない、PROCESS_KINDS は進め方', () => {
@@ -9,7 +9,11 @@ test('layerOf: 振り返りの原因は層を上げられるが下げられな�
   assert.equal(layerOf({ layer: '設計', kind: 'finding' }, [{ layer: '実装' }]), '設計')
   assert.equal(layerOf({ layer: '目標', kind: 'finding' }, [{ layer: '実装' }]), '目標')
   assert.equal(layerOf({ layer: null, kind: 'rejected_output' }, []), '進め方')
+  assert.equal(layerOf({ layer: null, kind: 'test_modified' }, []), '進め方')
   assert.equal(layerOf({ layer: null, kind: 'finding' }, []), null)
+  assert.ok(PROCESS_KINDS.includes('test_modified'))
+  assert.ok(FAILURE_EVENT_KINDS.includes('missing_test'))
+  assert.ok(FAILURE_EVENT_KINDS.includes('missing_impl'))
 })
 
 test('coveredBy: 群 id を経由して原因事実が出来事を辿れる', () => {

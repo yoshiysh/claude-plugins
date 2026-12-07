@@ -73,7 +73,7 @@ Workflow({
 
 ## 役とモデル
 
-`scripts/roles.json` が正本（`test_writer`: 既定 `sonnet` / `high`）。`init --roles <file>` で上書きできるが、実装役（`implementer`）と別モデルの組を崩さないこと。
+`scripts/roles.json` が正本（`test_writer`: 既定 `sonnet` / `high`）。`init --roles <file>` で上書きできるが、同じ盲点を持ち込まないよう実装役（`implementer`）と別モデルの組を崩さないこと。
 
 ## 参照
 

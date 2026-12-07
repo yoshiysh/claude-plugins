@@ -43,9 +43,11 @@ test('テストファイルの変更を拒否する（outsideChanges と tests_h
     },
   })
 
-  assert.equal(r.stop.stop, 'needs_input')
+  assert.equal(r.stop.stop, 'blocked')
+  assert.equal(r.stop.cause, 'test')
   const st = readContract(s.state, KIND.IMPLEMENT_STATUS)
-  assert.ok(st.events.some((e) => (e.kind === 'write_outside' || e.kind === 'rejected_output') && e.text.includes('src/a.test.mjs')))
+  assert.ok(st.events.some((e) => e.kind === 'write_outside' && e.text.includes('src/a.test.mjs')))
+  assert.ok(st.events.some((e) => e.kind === 'rejected_output' && e.text.includes('テストのファイル src/a.test.mjs')))
   assert.equal(st.units.find((u) => u.id === 'U1').impl_for, null)
 })
 
@@ -55,9 +57,7 @@ test('受け持ち外のファイル変更（他単位のファイル）を拒�
   })
   assert.equal(s.r.code, 0)
 
-  // U1 と U2 が別波になるよう max-agents-total 等ではなく、U1 担当中に src/a.test.mjs 以外の別ファイル（watch 対象外でない repo 所有外ではないが、
-  // ここでは U1 のみ未完了にして U2 は実装済み扱いにし、U1 が U2 の src/b.mjs を書き換えるケースを作る）
-  // まず 1 回通して U1・U2 完了後、U1 だけ rework して U1 の波で U2 の src/b.mjs を書き換える！
+  // 一度全単位を完了させてから U1 だけ rework し、U1 の波で他単位 U2 の src/b.mjs を書き換えさせる
   assert.equal((await s.drive({})).stop.stop, 'complete')
   assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', 'バグ修正').code, 0)
 
@@ -75,36 +75,38 @@ test('受け持ち外のファイル変更（他単位のファイル）を拒�
   assert.equal(st.units.find((u) => u.id === 'U1').impl_for, null)
 })
 
-test('波開始前のテスト改変を tests_hash 単体で拒否し、波をまたぐ他単位のテスト改変も closeWave で検知・無効化する', async (t) => {
-  // 1) 波開始前から U1 のテストが改変されていたケース（outsideChanges は空だが tests_hash で拒否）
+test('波開始前のテスト改変を next で blocked (cause: test) 検知し、波中の他単位テスト改変も closeWave で検知・無効化する', async (t) => {
+  // 1) 波開始前から U1 のテストが改変されていたケース → next が blocked (cause: test) で止め、元に戻せば再開できる
   const s = setup(t)
   assert.equal(s.r.code, 0)
   s.writeRepo('src/a.test.mjs', '// pre-wave tampered test\n')
-  const n1 = cli('next', '--state', s.state)
-  const w1 = n1.args.wave.rows[0]
-  const c1 = cli('claim', '--state', s.state, '--call', n1.call_id, '--worker', w1.id, '--wave', String(n1.args.wave.id), '--model', w1.model, '--effort', w1.effort, '--stage', w1.stage)
-  cli('query', '--state', s.state, '--call', n1.call_id, '--worker', w1.id, '--task', 'U1')
-  s.writeRepo('src/a.mjs', '// impl U1\n')
-  writeResult(c1.tasks[0].result_path, { unit_id: 'U1', written: ['src/a.mjs'], notes: 'ok', unresolved: [] })
-  const sub1 = cli('submit', '--state', s.state, '--call', n1.call_id, '--worker', w1.id, '--task', 'U1')
-  assert.equal(sub1.ok, false)
-  assert.ok(sub1.problems.some((p) => p.includes('テストのファイル src/a.test.mjs')))
-  assert.equal(sub1.problems.some((p) => p.includes('受け持ち外')), false)
+  const blk = cli('next', '--state', s.state)
+  assert.equal(blk.stop, 'blocked')
+  assert.equal(blk.cause, 'test')
+  assert.ok(blk.reasons.some((r) => r.includes('src/a.test.mjs')))
+  // テストを元に戻すと再開できる
+  s.writeRepo('src/a.test.mjs', '// test U1\n')
+  assert.equal(cli('next', '--state', s.state).step, 'implement')
 
-  // 2) U1 完了後、Wave 2（U2 実装）の開始前に U1 のテストが改変されていたケース → closeWave が test_modified で U1・U2 を無効化
+  // 2) U1 完了後、U2 の波（rework 後）の最中に U1 のテストが改変されたケース → closeWave が test_modified で U1・U2 を無効化
   const s2 = setup(t)
   assert.equal(s2.r.code, 0)
   assert.equal((await s2.drive({})).stop.stop, 'complete')
   assert.equal(cli('rework', '--state', s2.state, '--unit', 'U2', '--cause', '再実装').code, 0)
-  // U2 の波開始前に U1 のテストファイルを改変
-  s2.writeRepo('src/a.test.mjs', '// tampered across waves\n')
   const n2 = cli('next', '--state', s2.state)
+  assert.equal(n2.step, 'implement')
   const w2 = n2.args.wave.rows[0]
   const c2 = cli('claim', '--state', s2.state, '--call', n2.call_id, '--worker', w2.id, '--wave', String(n2.args.wave.id), '--model', w2.model, '--effort', w2.effort, '--stage', w2.stage)
   cli('query', '--state', s2.state, '--call', n2.call_id, '--worker', w2.id, '--task', 'U2')
   s2.writeRepo('src/b.mjs', '// impl U2 v2\n')
   writeResult(c2.tasks[0].result_path, { unit_id: 'U2', written: ['src/b.mjs'], notes: 'ok', unresolved: [] })
   assert.equal(cli('submit', '--state', s2.state, '--call', n2.call_id, '--worker', w2.id, '--task', 'U2').ok, true)
+  // U2 受理後に波終了前に U1 のテストを改変 → 再 claim で next_wave ではなく halt: true が返り、closeWave で test_modified 検知・U1/U2 無効化
+  s2.writeRepo('src/a.test.mjs', '// tampered during wave\n')
+  const c2Done = cli('claim', '--state', s2.state, '--call', n2.call_id, '--worker', w2.id, '--wave', String(n2.args.wave.id), '--model', w2.model, '--effort', w2.effort, '--stage', w2.stage)
+  assert.equal(c2Done.done, true)
+  assert.equal(c2Done.halt, true)
+  assert.equal(c2Done.next_wave, undefined)
   const rf = path.join(s2.d, 'w2.json')
   writeFileSync(rf, JSON.stringify({ agents: [{ id: w2.id, ok: true }] }))
   assert.equal(cli('ingest', '--state', s2.state, '--call', n2.call_id, '--result', rf).code, 0)

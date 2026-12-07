@@ -1,3 +1,3 @@
 {
-  "test_writer": { "model": "sonnet", "effort": "high", "context_tokens": 1000000 }
+  "test_writer": { "model": "sonnet", "effort": "high", "context_tokens": 1000000, "why": "実装の担当と別のモデルにし、同じ盲点を持ち込まない" }
 }

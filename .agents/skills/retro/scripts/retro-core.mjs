@@ -5,12 +5,13 @@ import { LAYER_MAP, ROUTE_LAYERS, canon } from '../../ledger/scripts/api.mjs'
 
 export const RANK = { 目標: 0, 設計: 1, 実装: 2 } // 上流ほど小さい
 export const PROCESS_KINDS = [
-  'agent_missing', 'rejected_output', 'not_seen', 'write_outside', 'import_mismatch',
+  'agent_missing', 'rejected_output', 'not_seen', 'write_outside', 'test_modified', 'import_mismatch',
   'input_not_read', 'unit_removed', 'audit_internal', 'launch_mismatch',
 ]
 export const FAILURE_EVENT_KINDS = [
   ...PROCESS_KINDS,
   'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed',
+  'missing_test', 'missing_impl',
   'missing_exam', 'missing_plan', // --events 経由で渡された探索失敗用（probe の status は再帰防止のため自動収集しない）
 ]
 export const PREMISE_THRESHOLD = 2 // 同じ原因の鍵・同じ関門での差し戻しがこの回数落ちたら次は前提を確かめる

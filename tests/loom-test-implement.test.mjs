@@ -74,6 +74,26 @@ test('design → test → implement 結合: 設計契約からテスト先書き
   const ir2 = await driveImpl(s.state, s.repo, {}, { out: s.d })
   assert.equal(ir2.stop.stop, 'complete')
   assert.equal(readContract(s.state, KIND.IMPLEMENT_STATUS).units.find((u) => u.id === 'U1').impl_for, u1Hash2)
+
+  // 5) test 側の rework で同じ design_hash のままテストだけ書き直した場合も implement が自動で再実装する
+  assert.equal(testCli('rework', '--state', s.state, '--unit', 'U1', '--cause', '境界ケース追加').code, 0)
+  const tr3 = await driveTest(s.state, s.repo, {
+    tests: ({ task, inputs, writeRepo }) => {
+      for (const rel of inputs.paths) writeRepo(rel, `// updated test for ${task.id} rev2\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'rev2', unresolved: [] }
+    },
+  }, { out: s.d })
+  assert.equal(tr3.stop.stop, 'complete')
+  const reimplUnits = []
+  const ir3 = await driveImpl(s.state, s.repo, {
+    implement: ({ task, inputs, writeRepo }) => {
+      reimplUnits.push(task.id)
+      for (const rel of inputs.paths) writeRepo(rel, `// re-impl ${task.id} for test rev2\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'rev2', unresolved: [] }
+    },
+  }, { out: s.d })
+  assert.equal(ir3.stop.stop, 'complete')
+  assert.deepEqual(reimplUnits, ['U1'])
 })
 
 test('design → test → implement 結合: implement が test の書いたテストファイルを改変すると拒否される', async (t) => {
@@ -90,8 +110,10 @@ test('design → test → implement 結合: implement が test の書いたテ�
       return { unit_id: task.id, written: inputs.paths, notes: 'tampered', unresolved: [] }
     },
   }, { out: s.d })
-  assert.equal(ir.stop.stop, 'needs_input')
+  assert.equal(ir.stop.stop, 'blocked')
+  assert.equal(ir.stop.cause, 'test')
   const ist = readContract(s.state, KIND.IMPLEMENT_STATUS)
-  assert.ok(ist.events.some((e) => e.kind === 'write_outside' || e.kind === 'test_modified'))
+  assert.ok(ist.events.some((e) => e.kind === 'write_outside' && e.text.includes('src/auth.test.mjs')))
+  assert.ok(ist.events.some((e) => e.kind === 'rejected_output' && e.text.includes('テストのファイル src/auth.test.mjs')))
   assert.equal(ist.units.find((u) => u.id === 'U1').impl_for, null)
 })

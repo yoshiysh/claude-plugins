@@ -105,7 +105,7 @@ const COMMON = `
 
 const GUIDES = {
   tests: `## あなたの役: テストの担当（test_writer、担当ごとに単位 1 つ）
-query の inputs の design（単位の設計の写し）のケースを全て、実装より先にテストとして書く。期待値は設計と基準から決め、実装を見て合わせない。まだ実装が無いので、テストが落ちるのは正しい。同じ呼び出しで取った単位のテストは、fixture を共有してよい（共有するファイルは、同じ呼び出しのどれかの担当の inputs.paths の中に置く）。
+query の inputs の design（単位の設計の写し）のケースを全て、実装より先にテストとして書く。期待値は設計と基準から決め、実装を見て合わせない。まだ実装が無いので、テストが落ちるのは正しい。他の単位のテストや補助ファイルに頼るときは inputs.unit.test_uses で参照する。
 - 書いてよいのは inputs の paths（repo からの相対。repo は inputs の repo）だけ。他のファイルは書かない・消さない。
 - 書いた path を written に、果たせなかったことを unresolved に返す。written にはその担当の inputs.paths だけを書く。`,
 }

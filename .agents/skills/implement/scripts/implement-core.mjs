@@ -19,6 +19,13 @@ export const DEFAULT_CONFIG = { max_agents_total: 200, max_unit_rounds: 2 }
 export const arr = (a) => (Array.isArray(a) ? a : [])
 export const unitList = (L) => Object.values(L.units || {}).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
 
+function testsHashEqual(a, b) {
+  const ka = Object.keys(a || {})
+  const kb = Object.keys(b || {})
+  if (ka.length !== kb.length) return false
+  return ka.every((k) => a[k] === b[k])
+}
+
 export function assertRepoRelative(repo, rel) {
   if (typeof rel !== 'string' || !rel.trim()) throw new LedgerError(`repo 相対パスが空: ${String(rel)}`)
   if (path.isAbsolute(rel)) throw new LedgerError(`repo 外の絶対パスは指定できない: ${rel}`)
@@ -73,6 +80,8 @@ export function syncContracts(L, design, testStatus = null) {
     const prev = L.units[u.id]
     const ts = testMap.get(u.id)
     const testsHash = ts ? Object.fromEntries(arr(ts.tests_hash).map((x) => [x.path, x.hash])) : {}
+    // code 単位でテストが書き直された（tests_hash が変わった）場合、同じ design_hash でも再実装対象に戻す。
+    const testsChanged = !!(prev && u.kind === 'code' && prev.impl_for === u.design_hash && !testsHashEqual(prev.impl_tests || {}, testsHash))
     L.units[u.id] = {
       id: u.id,
       kind: u.kind,
@@ -87,10 +96,11 @@ export function syncContracts(L, design, testStatus = null) {
       design_hash: u.design_hash,
       tests_for: ts ? ts.tests_for : null,
       tests_hash: testsHash,
-      impl_for: prev ? prev.impl_for : null,
-      impl_hash: prev ? { ...prev.impl_hash } : {},
+      impl_for: prev && !testsChanged ? prev.impl_for : null,
+      impl_hash: prev && !testsChanged ? { ...prev.impl_hash } : {},
+      impl_tests: prev && !testsChanged ? { ...(prev.impl_tests || {}) } : {},
       rounds: prev ? prev.rounds : 0,
-      tries: prev && prev.design_hash === u.design_hash ? prev.tries : 0,
+      tries: prev && prev.design_hash === u.design_hash && !testsChanged ? prev.tries : 0,
       causes: prev ? [...arr(prev.causes)] : [],
     }
   }
@@ -125,6 +135,7 @@ export function submitWrite(L, unitId, rep, { after, testAfter, outside }) {
 
   u.impl_for = u.design_hash
   u.impl_hash = Object.fromEntries(u.paths.map((f) => [f, after[f]]))
+  u.impl_tests = u.kind === 'code' ? { ...(u.tests_hash || {}) } : {}
   u.tries = 0
   if (L.env_tries) delete L.env_tries[u.id]
   for (const item of arr(rep.unresolved)) {
@@ -140,6 +151,7 @@ export function applyRework(L, { units = [], causes = {} } = {}) {
     if (!u) continue
     u.impl_for = null
     u.impl_hash = {}
+    u.impl_tests = {}
     u.tries = 0
     u.rounds = (u.rounds || 0) + 1
     const raw = causes[id]
@@ -175,12 +187,15 @@ export function questionsOf(L) {
   return qs
 }
 
-export function decide(L) {
+export function decide(L, { tamperedTests = [] } = {}) {
   if (L.fail_streak >= MAX_FAIL_STREAK) return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた`] }
   if (L.agents.length >= L.config.max_agents_total) return { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
 
   const mt = missingTests(L)
   if (mt.length) return { stop: 'blocked', cause: 'test', reasons: [`テストが最新の設計指紋で揃っていない単位がある: ${mt.map((u) => u.id).join(', ')}`] }
+
+  const tt = arr(tamperedTests)
+  if (tt.length) return { stop: 'blocked', cause: 'test', reasons: [`テストファイルが TEST_STATUS の指紋と一致しない: ${tt.join(', ')}（テストを元に戻すか loom:test で差し戻してから再開する）`] }
 
   const qs = questionsOf(L)
   if (qs.length) return { stop: 'needs_input', reasons: ['実装の試行上限またはやり直し上限への判断が要る'], questions: qs }
