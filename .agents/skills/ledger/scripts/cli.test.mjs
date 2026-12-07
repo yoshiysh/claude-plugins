@@ -37,10 +37,11 @@ test('status: 登録簿の status の種類の全てを読み、項は { kind（
   const state = makeState(tmpRoot(t))
   const g = validStatus()
   const a = validAuditStatus({ stopped: null, questions: [], agents_total: 7 })
+  const lm = validStatus({ mode: 'create', cycle_limit: 2, skills: [], skipped_audits: [], unverified: [], notes: [] })
   put(state, 'goal', 'status.json', g)
   put(state, 'goal', 'goal.json', validGoal())
   put(state, 'audit', 'status-design.json', a)
-  put(state, 'loom', 'status.json', g)
+  put(state, 'loom', 'status.json', lm)
   const before = snapshot(state)
   const { code, out } = run('status', '--state', state)
   assert.equal(code, 0)
@@ -50,7 +51,7 @@ test('status: 登録簿の status の種類の全てを読み、項は { kind（
   assert.deepEqual(sortBy(out.statuses, 'file'), sortBy([
     pick('GOAL_STATUS', 'status.json', g),
     pick('AUDIT_STATUS', 'status-design.json', a),
-    pick('LOOM_STATUS', 'status.json', g),
+    pick('LOOM_STATUS', 'status.json', lm),
   ], 'file'))
   assert.deepEqual(snapshot(state), before, 'CLI は何も書かない')
 })
