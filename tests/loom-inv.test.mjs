@@ -1,5 +1,5 @@
 // INV-1〜INV-3 の静的な検査器（tests/helpers/loom-inv.mjs の checkSkills）のテスト。
-// 期待値は .agents/skills/ledger/references/api.md「不変条件の静的な検査」と「完了の条件」の 1・2・3・8 から取る。
+// 期待値は .agents/skills/ledger/references/api.md「不変条件の静的な検査」と「完了の条件」の 3・8 から取る。
 // 兄弟のスキルのファイルを読むので、配布物に入らないリポジトリ直下の tests/ に置く。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,11 +11,9 @@ import { CASES, LEDGER_FILES, LOOM_NAMES, SIBLINGS } from './helpers/loom-inv-fi
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILLS_ROOT = path.join(ROOT, '.agents', 'skills')
-const COVERAGE = ['coverage-audit', 'coverage-build']
 
 // inv の値の書き方（'INV-3(c)' か 'INV-3' か）は api.md が決めていないので、番号と（あれば）小分けの文字だけを読む。
 const invBase = (v) => /^INV-\d/.exec(v.inv)?.[0]
-const invSub = (v) => /^INV-\d\s*\(?([abc])\)?$/.exec(v.inv)?.[1]
 const rel = (f) => f.split(path.sep).join('/')
 const at = (v) => `${rel(v.file)}:${v.line}`
 const sorted = (xs) => [...new Set(xs)].sort()
@@ -31,60 +29,6 @@ function assertShape(v) {
   assert.equal(typeof v.fix, 'string')
   assert.ok(v.fix.trim().length > 0, `fix が空: ${JSON.stringify(v)}`)
 }
-
-// ---------------- 完了の条件 1・2: coverage-* の既知の結合との一致 ----------------
-
-const INV1_EXPECTED = [
-  'build-cli.mjs:14', 'build-cli.mjs:18', 'build-core.mjs:6', 'build-core.mjs:20', 'board-fixture.mjs:51', 'board-fixture.mjs:52',
-  'waves.test.mjs:396', 'waves.test.mjs:422', 'waves.test.mjs:438', 'waves.test.mjs:460', 'waves.test.mjs:470',
-  'waves-review.test.mjs:12', 'waves-review.test.mjs:13', 'waves-audit.test.mjs:10',
-].map((s) => `coverage-build/scripts/${s}`)
-const INV3C_EXPECTED = [241, 614, 618, 813].map((n) => `coverage-audit/scripts/ledger-cli.mjs:${n}`)
-const INV3A_KEYS = ['--goal-checked', 'goal.checked_by']
-// 当たってはいけない行（HEAD で確かめた。assert.equal・正規表現と比べる from・template の中の import・argv の配列・注釈）。
-const NOT_HIT = [
-  'coverage-build/scripts/waves-audit.test.mjs:150', 'coverage-build/scripts/waves-audit.test.mjs:151',
-  'coverage-audit/scripts/lock.test.mjs:35',
-  'coverage-build/scripts/build.test.mjs:381', 'coverage-build/scripts/build.test.mjs:506', 'coverage-build/scripts/goal-spec.test.mjs:100',
-  'coverage-audit/scripts/reframe.test.mjs:83',
-  'coverage-audit/scripts/reframe.test.mjs:41', 'coverage-audit/scripts/intents.test.mjs:64', 'coverage-audit/scripts/goal-spec.test.mjs:25',
-  'coverage-audit/scripts/ledger-cli.mjs:181',
-]
-
-test('完了の条件 1: coverage-* に INV-1・INV-3 を当てた結果が既知の一覧と多くも少なくもなく一致する', () => {
-  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: COVERAGE, ledger: null, invariants: ['INV-1', 'INV-3'] })
-  assert.ok(Array.isArray(found))
-  for (const v of found) assertShape(v)
-  assert.deepEqual(sorted(found.map(invBase)).filter((b) => b !== 'INV-1' && b !== 'INV-3'), [], '頼んだ不変条件だけを返す')
-
-  const inv1 = found.filter((v) => invBase(v) === 'INV-1')
-  assert.deepEqual(sorted(inv1.map(at)), sorted(INV1_EXPECTED), 'INV-1 の 14 件')
-  assert.equal(inv1.length, 14, 'INV-1 は 1 つの文を 1 件で返す')
-
-  const inv3 = found.filter((v) => invBase(v) === 'INV-3')
-  const inv3a = inv3.filter((v) => v.key !== undefined)
-  assert.deepEqual(sorted(inv3a.map((v) => v.key)), sorted(INV3A_KEYS), 'INV-3(a) の key')
-  assert.equal(inv3a.length, 2, 'INV-3(a) は 1 つの根を 1 件')
-  for (const v of inv3a) if (invSub(v) !== undefined) assert.equal(invSub(v), 'a')
-
-  // (a) 以外の INV-3 は (c) の 4 件だけ。(b) は 0 件（inv が小分けを書くなら (b) が無いことも照らす）。
-  const rest = inv3.filter((v) => v.key === undefined)
-  assert.deepEqual(sorted(rest.map(at)), sorted(INV3C_EXPECTED), 'INV-3(c) の 4 件')
-  assert.equal(rest.length, 4)
-  assert.deepEqual(found.filter((v) => invSub(v) === 'b'), [], 'INV-3(b) は 0 件')
-  for (const v of rest) if (invSub(v) !== undefined) assert.equal(invSub(v), 'c')
-
-  const hitLines = new Set(found.filter((v) => v.key === undefined).map(at))
-  for (const s of NOT_HIT) assert.ok(!hitLines.has(s), `当たってはいけない行が当たった: ${s}`)
-})
-
-test('完了の条件 2: INV-2 は coverage-* との一致に含めず、件数を記録だけする', (t) => {
-  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: COVERAGE, ledger: null, invariants: ['INV-2'] })
-  assert.ok(Array.isArray(found))
-  for (const v of found) assertShape(v)
-  assert.deepEqual(found.filter((v) => invBase(v) !== 'INV-2'), [], '頼んだ不変条件だけを返す')
-  t.diagnostic(`coverage-* の INV-2: ${found.length} 件（記録だけ。期待値は持たない）`)
-})
 
 // ---------------- 完了の条件 3: fixture ----------------
 

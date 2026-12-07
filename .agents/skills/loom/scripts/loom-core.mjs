@@ -12,7 +12,7 @@ export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 400, max_unit_r
 // 検査の上限。loom の config で受け、audit の CLI（--max-cycles・--max-agents-total）に渡す。
 export const AUDIT_LIMIT_KEYS = [['audit-max-cycles', 'max-cycles'], ['audit-max-agents-total', 'max-agents-total']]
 
-// 検査の段ごとの枠（説明）と、audit に渡す観点（正本。旧 coverage-build/scripts/build-cli.mjs:188-205 から移設）。
+// 検査の段ごとの枠（説明）と、audit に渡す観点の正本。
 export const AUDIT_FRAMES = Object.freeze({
   baseline: Object.freeze({
     frame: '既存の対象を、次の固定した目標に照らして検査する。目標を果たすのに影響を受ける範囲、足りないもの、既存の欠陥を確かめる。',

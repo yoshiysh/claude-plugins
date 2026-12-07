@@ -138,7 +138,7 @@ export const dueEvents = (L) => {
   return L.collected.filter((e) => !seen.has(e.id))
 }
 
-// 受理した原因（事実）が、どの出来事を根拠に辿るか（coverage-build/scripts/build-core.mjs:115 の写し。build 側は S10 で消す）。
+// 受理した原因（事実）が、どの出来事を根拠に辿るか。
 export function coveredBy(L) {
   const facts = new Map(L.facts.map((f) => [f.id, f]))
   const members = new Map()
@@ -158,7 +158,7 @@ export function coveredBy(L) {
   return map
 }
 
-// 出来事ごとに戻す層を決める。振り返りの原因は層を上げられるが下げられない（coverage-build/scripts/build-core.mjs:140 の写し。build 側は S10 で消す）。
+// 出来事ごとに戻す層を決める。振り返りの原因は層を上げられるが下げられない。
 export function layerOf(e, facts) {
   const fl = arr(facts).map((f) => f.layer)
   const art = [...fl, e.layer].filter((x) => x in RANK).sort((a, b) => RANK[a] - RANK[b])

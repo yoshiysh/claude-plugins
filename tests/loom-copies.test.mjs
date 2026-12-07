@@ -1,13 +1,11 @@
-// loom の Workflow source が持つ写しの区間（<wave-loop>・<ledger-checks>）が ledger の正本（ledger/scripts/canon.mjs）と同じ文であることと、
-// 正本が今の coverage-* の文と同じであることを照らす（.agents/skills/ledger/references/api.md「写しの正本と一致のテスト」、完了の条件 5）。
-// 複数のスキルのファイルを読むので、配布物に入らないリポジトリ直下の tests/ に置く。coverage-* を読む 2 つのテストは S10 で coverage-* と一緒に消す。
+// loom の Workflow source が持つ写しの区間（<wave-loop>・<ledger-checks>）が ledger の正本（ledger/scripts/canon.mjs）と同じ文であることを照らす
+// （.agents/skills/ledger/references/api.md「写しの正本と一致のテスト」、完了の条件 5）。
+// 複数のスキルのファイルを読むので、配布物に入らないリポジトリ直下の tests/ に置く。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { WORKFLOW_SOURCE as AUDIT_WF } from '../.agents/skills/coverage-audit/scripts/ledger-core.mjs'
-import { WORKFLOW_SOURCE as BUILD_STEP } from '../.agents/skills/coverage-build/scripts/build-core.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CANON = path.join(ROOT, '.agents', 'skills', 'ledger', 'scripts', 'canon.mjs')
@@ -208,52 +206,18 @@ test('照合の道具: 一時ディレクトリの source のファイルを読�
   assert.deepEqual(copyProblems(readFileSync(path.join(d, 'scripts', 'goal.js'), 'utf8'), canon, 'goal.js'), [])
 })
 
-// ---------------- 正本が今の coverage-* の文と同じこと ----------------
+// ---------------- 正本の構造確認 ----------------
 
-test('<wave-loop> の正本の本文は、coverage-audit.js の区間に同じ除外を当てた本文と同じ文', () => {
-  const canon = region(readFileSync(CANON, 'utf8'), WAVE, 'canon.mjs')
-  const audit = region(readFileSync(AUDIT_WF, 'utf8'), WAVE, AUDIT_WF)
-  assert.equal(canon.problem, undefined, canon.problem)
-  assert.equal(audit.problem, undefined, audit.problem)
-  const c = waveBody(canon).map((x) => x.text)
-  const a = waveBody(audit).map((x) => x.text)
-  assert.ok(a.some((l) => l.startsWith('const ROW_SCHEMA = ')) && a.some((l) => l.includes('for (;;) {')), 'coverage-audit.js の区間を読めた')
-  assert.equal(c.join('\n'), a.join('\n'))
-})
-
-// coverage-* の source の // <checks>〜// </checks> を切り出し、名前の一覧を返す関数で読み込む（今の各 core の C と同じ切り出し）。
-function checksOf(file, names) {
-  const text = readFileSync(file, 'utf8')
-  const block = text.slice(text.indexOf('// <checks>'), text.indexOf('// </checks>'))
-  assert.ok(block.length > 0, `${file} に <checks> 区間がある`)
-  return new Function(`${block}\nreturn { ${names.join(', ')} }`)()
-}
-function canonChecks(names) {
-  const r = region(readFileSync(CANON, 'utf8'), CHECKS, 'canon.mjs')
-  assert.equal(r.problem, undefined, r.problem)
-  return new Function(`${r.lines.join('\n')}\nreturn { ${names.join(', ')} }`)()
-}
-const same = (a, b, name) => {
-  if (typeof a === 'function' || typeof b === 'function') assert.equal(String(a), String(b), name)
-  else assert.deepEqual(a, b, name)
-}
-
-test('<ledger-checks> の正本の名前は、coverage-audit.js の <checks> 区間の同じ名前と同じ文・同じ値', () => {
-  const names = ['isStr', 'arr', 'canon', 'stripNums', 'norm', 'wholeLine', 'fenceMask', 'QUOTE_MIN', 'QUOTE_RULE', 'quoteProblem']
-  const c = canonChecks(names)
-  const a = checksOf(AUDIT_WF, names)
-  for (const n of names) {
-    assert.notEqual(a[n], undefined, `coverage-audit.js の ${n}`)
-    same(c[n], a[n], n)
-  }
-})
-
-test('<ledger-checks> の AUDIT_LAYERS・ROUTE_LAYERS・LAYER_MAP は、build-step.js の <checks> 区間の AUDIT_LAYERS・LAYERS・LAYER_MAP と同じ値', () => {
-  const c = canonChecks(['AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP'])
-  const b = checksOf(BUILD_STEP, ['AUDIT_LAYERS', 'LAYERS', 'LAYER_MAP'])
-  assert.deepEqual(c.AUDIT_LAYERS, b.AUDIT_LAYERS)
-  assert.deepEqual(c.ROUTE_LAYERS, b.LAYERS)
-  assert.deepEqual(c.LAYER_MAP, b.LAYER_MAP)
-  assert.equal(b.AUDIT_LAYERS.length, 5)
-  assert.equal(b.LAYERS.length, 4)
+test('<wave-loop> と <ledger-checks> の正本（canon.mjs）が区間の印と必須の定義を持つ', () => {
+  const text = readFileSync(CANON, 'utf8')
+  const cw = region(text, WAVE, 'canon.mjs')
+  const cc = region(text, CHECKS, 'canon.mjs')
+  assert.equal(cw.problem, undefined, cw.problem)
+  assert.equal(cc.problem, undefined, cc.problem)
+  const wLines = waveBody(cw).map((x) => x.text)
+  assert.ok(wLines.some((l) => l.startsWith('const ROW_SCHEMA = ')) && wLines.some((l) => l.includes('for (;;) {')), '<wave-loop> 正本に ROW_SCHEMA と波のループがある')
+  const c = new Function(`${cc.lines.join('\n')}\nreturn { AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, quoteProblem }`)()
+  assert.equal(c.AUDIT_LAYERS.length, 5)
+  assert.equal(c.ROUTE_LAYERS.length, 4)
+  assert.equal(typeof c.quoteProblem, 'function')
 })
