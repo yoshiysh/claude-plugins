@@ -207,6 +207,10 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     if (p.length) throw new LedgerError(`台帳の形式が合わない: ${f}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
     return L
   }
+  const loadOrNull = (validate) => {
+    needFn(validate, 'loadOrNull の validate')
+    return existsSync(ledgerFile()) ? load(validate) : null
+  }
   const save = (L, { derive } = {}) => {
     if (derive !== undefined) needFn(derive, 'save の derive')(L)
     L.rev += 1
@@ -273,7 +277,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
-    owner, state, withLock, init, load, save, writeSnap, readOwn, writeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    owner, state, withLock, init, load, loadOrNull, save, writeSnap, readOwn, writeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
     writeOut, removeOut, ownJson, logLock,
   }
 }

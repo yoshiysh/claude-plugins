@@ -1,0 +1,5 @@
+{
+  "probe_planner": {"model": "opus", "effort": "medium", "why": "意図が未生成の問いを受け取ったときだけ起動し、根拠の事実から仮説・層・見る対象を持つ意図を設計する"},
+  "probe_examiner": {"model": "opus", "effort": "medium", "why": "開いた意図を束で取り、根拠の事実と読めるファイルから閉集合で判定する", "context_tokens": 1000000},
+  "probe_verifier": {"model": "sonnet", "effort": "high", "why": "判定役と別のモデルで確認と束ねを行う。落とす判定や誤判定の盲点を共有しないようにする", "context_tokens": 1000000}
+}

@@ -23,6 +23,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     withLock: (fn, o) => S.withLock(fn, o),
     init: (L) => S.init(L),
     load: (validate) => S.load(validate),
+    loadOrNull: (validate) => S.loadOrNull(validate),
     save: (L, o) => S.save(L, o),
     writeSnap: (text) => S.writeSnap(text),
     readOwn: (rel) => S.readOwn(rel),
