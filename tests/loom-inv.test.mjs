@@ -82,7 +82,7 @@ for (const c of CASES) {
     const found = checkSkills({ skillsRoot, skills: SIBLINGS, ledger: 'ledger', invariants: ['INV-1', 'INV-2', 'INV-3'] })
     assert.ok(Array.isArray(found))
     for (const v of found) assertShape(v)
-    // INV-3(a) の key は coverage-* に当てるときの返し方なので、行の照合からは外す。
+    // INV-3(a) は行ではなく根（key）ごとに返るので、行の照合からは外す。
     const actual = sorted(found.filter((v) => v.key === undefined).map((v) => `${at(v)}:${invBase(v)}`))
     assert.deepEqual(actual, expectedOf(c.files))
     const row = INV1_ROWS[INV1_ROW_OF_CASE[c.name]]
@@ -134,4 +134,7 @@ test('完了の条件 8: 兄弟が goal しか無くても、まだ無い兄弟�
   for (const v of found) assertShape(v)
   const actual = sorted(found.filter((v) => v.key === undefined).map((v) => `${at(v)}:${invBase(v)}`))
   assert.deepEqual(actual, ['goal/scripts/cli.mjs:7:INV-3'])
+  // INV-3(a) は (c) の出どころの根（ここでは CLI の欄 --from）を 1 件ずつ key で返す。
+  const keyed = found.filter((v) => v.key !== undefined).map((v) => `${at(v)}:${invBase(v)}:${v.key}`)
+  assert.deepEqual(keyed, ['goal/scripts/cli.mjs:7:INV-3:--from'])
 })

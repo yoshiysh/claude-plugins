@@ -55,7 +55,7 @@ function quoteProblem(q, text) {
   if (headings.includes(n.replace(/^#{1,6}\s*/, '')) && n !== body) return '見出しだけの引用は読んだ証拠にならない'
   return null
 }
-// 原因の 5 つの層（AUDIT_LAYERS）と、戻す先の 4 つの層（ROUTE_LAYERS）。同じ名前で中身が違うので名前を分ける。
+// 原因の 5 つの層（AUDIT_LAYERS）と、戻す先の 4 つの層（ROUTE_LAYERS）。
 const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実装']
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。

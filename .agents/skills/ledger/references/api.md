@@ -295,38 +295,33 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **正本の置き場。** `scripts/canon.mjs` に 2 つの区間を置く。
 
-- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`・`AUDIT_LAYERS`（原因の 5 つの層）・`ROUTE_LAYERS`（戻す先の 4 つの層）・`LAYER_MAP`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。今の coverage-audit.js の `LAYERS`（5 つ）と build-step.js の `LAYERS`（4 つ）は同じ名前で中身が違うので、正本では名前を分ける。
-- `// <wave-loop>` 〜 `// </wave-loop>`: 呼ばれない `async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {` の本体に字下げなしで置く（構文は import で確かめ、実行はしない）。中身は今の coverage-audit.js の区間から `rowsOk` の宣言を除いたもの。`rowsOk` は loom.md のとおり引数にする。
+- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`・`AUDIT_LAYERS`（原因の 5 つの層）・`ROUTE_LAYERS`（戻す先の 4 つの層）・`LAYER_MAP`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。
+- `// <wave-loop>` 〜 `// </wave-loop>`: 呼ばれない `async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {` の本体に字下げなしで置く（構文は import で確かめ、実行はしない）。`rowsOk` は区間に宣言せず、loom.md のとおり引数にする。
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。
 
 **写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/*.js`）。
 
-**一致のテスト（`tests/loom-copies.test.mjs`）。** 今の `tests/coverage-build-audit-guides.test.mjs` の `waveLoopBlock` の方式を一般化する。
+**一致のテスト（`tests/loom-copies.test.mjs`）。**
 
 - 役を持つスキル（`scripts/roles.json` が在るスキル。静的に決まる）は、未公開の間は `scripts/` に Workflow source を 1 つ以上持つ。
 - 全ての loom の Workflow source は `<wave-loop>` の印の行をそれぞれちょうど 1 つずつ、始まりを先に持ち、区間の行から行全体が `//` の注釈の行と `const rowsOk =` の宣言（と続く字下げの継続の行）を除いた本文が、正本の区間の本文と同じ文。
 - `<ledger-checks>` の印を持つ source は、その区間が正本と同じ文。印を持たない source も持つ source も、区間の外のトップレベルに正本の区間が宣言する名前を宣言しない（違う写しを区間の外に置かせない）。
 - 違反は source の path・区間・最初に違う行番号で返す。
 
-S1 の時点では loom の Workflow source が無いので、上の 3 つは空の集合に当たる。正本が今の文と同じことは次の 2 つで照らす（どちらも coverage-* を読むので `tests/` に置き、coverage-* と一緒に S10 で消す）。
-
-- `<wave-loop>` の正本の本文が、coverage-audit.js の区間に同じ除外を当てた本文と同じ文。
-- `<ledger-checks>` の各名前を、coverage-audit.js の `// <checks>`〜`// </checks>` の区間をテストが自分で切り出し、正本の名前の一覧を返す `new Function` で読み込んだ値と比べる（今の各 core の `C` は `isStr`・`arr`・`stripNums`・`wholeLine`・`QUOTE_MIN`・`QUOTE_RULE` を返さないので使わない。切り出しの型は今の guides のテストの `bodyOf` と同じ）。関数は `String(fn)` で同じ文、値は同じ値。`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` は build-step.js の区間を同じ形で読み込んだ `AUDIT_LAYERS`・`LAYERS`・`LAYER_MAP` と同じ値。
-
 ## 不変条件の静的な検査
 
 ### parser を使う根拠
 
-正規表現では足りない。今の coverage-* に、行の正規表現では誤る箇所が既にある。
+正規表現では足りない。scripts には、行の正規表現では誤る次の形がある。
 
-| 箇所 | 正規表現で起きること |
+| 形 | 正規表現で起きること |
 |---|---|
-| `coverage-build/scripts/build-cli.mjs:14-17` | import が 4 行にまたがる |
-| `coverage-build/scripts/build-core.mjs:20` | `export { ... } from` の再 export も import の辺 |
-| `coverage-build/scripts/waves.test.mjs:396` ほか 4 か所 | 動的な import |
-| `coverage-build/scripts/lock.test.mjs:35` | template literal の中の `import { writeFileSync } from 'node:fs'`。import ではない |
-| `coverage-build/scripts/waves-audit.test.mjs:150-151` | 正規表現の literal の中の引用符と、import の path の文字列との比較。import ではない |
+| 複数行にまたがる import | 1 行ずつでは文を拾えない |
+| `export { ... } from` の再 export | import の辺なのに import の正規表現に当たらない |
+| 動的な `import()` | 静的な import の正規表現に当たらない |
+| template literal の中の `import { writeFileSync } from 'node:fs'` | import ではないのに当たる |
+| 正規表現の literal の中の引用符と、import の path の文字列との比較 | import ではないのに当たる |
 
 INV-2 と INV-3 は、呼び出しの引数がどの式か・比較の両辺の値がどこから来たかという式の構造を読む。parser は、`tests/bp-script-shared.test.mjs` などが既に使う acorn（`plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime` に版を固定して置かれ、`make test` が前提の `runtime-deps` で入れる）を `createRequire` で読む。検査器を ledger の scripts に置かないのはこのため（別の plugin の package の import は INV-1 の違反で、配布物にも入る）。検査器は兄弟のスキルのファイルを読むので、どのみち loom.md の規則でリポジトリ直下の `tests/` に置く。
 
