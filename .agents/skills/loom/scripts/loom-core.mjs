@@ -1,0 +1,520 @@
+// loom router の決定的な部分: mode の並び、検査の段と枠・観点、受理の判定（根拠の段と再現結果）、
+// 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
+// ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
+import { createHash } from 'node:crypto'
+
+export const MODES = ['create', 'update', 'review']
+export const PHASES = ['baseline', 'design', 'impl', 'review']
+// 検査を挟む段の選択（--audit-phases）で選べる段。既定は全て。review の検査は review の本体なので外せない。
+export const AUDIT_PHASES = ['baseline', 'design', 'impl']
+export const MODE_AUDITS = { create: ['design', 'impl'], update: ['baseline', 'design', 'impl'], review: [] }
+export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 400, max_unit_rounds: 2 }
+// 検査の上限。loom の config で受け、audit の CLI（--max-cycles・--max-agents-total）に渡す。
+export const AUDIT_LIMIT_KEYS = [['audit-max-cycles', 'max-cycles'], ['audit-max-agents-total', 'max-agents-total']]
+
+// 検査の段ごとの枠（説明）と、audit に渡す観点（正本。旧 coverage-build/scripts/build-cli.mjs:188-205 から移設）。
+export const AUDIT_FRAMES = Object.freeze({
+  baseline: Object.freeze({
+    frame: '既存の対象を、次の固定した目標に照らして検査する。目標を果たすのに影響を受ける範囲、足りないもの、既存の欠陥を確かめる。',
+    lens: Object.freeze({
+      id: 'baseline-fit',
+      name: '目標に照らした現状',
+      procedure: '対象の主張と振る舞いを列挙し、固定した目標・受け入れ基準・制約と照らして、目標を果たすのに影響を受ける範囲、足りないもの、既存の欠陥を探す',
+    }),
+  }),
+  review: Object.freeze({
+    frame: '対象が、次の固定した目標・受け入れ基準・制約を満たすかを確かめる。',
+    lens: Object.freeze({
+      id: 'review-fit',
+      name: '目標・基準・制約の充足',
+      procedure: '対象の主張と振る舞いを列挙し、固定した目標・受け入れ基準・制約と照らして、満たしていないもの・食い違うものを探す',
+    }),
+  }),
+  design: Object.freeze({
+    frame: '設計（方式設計と単位ごとの詳細設計）が、次の固定した目標・受け入れ基準・制約を満たし、単位の分け方・依存・受け入れ・ケースが実装とテストに足りるかを確かめる。単位をまたぐ扱いは `_architecture.md` の境界の表にあり、設計の文書は行 id（`X<n>-<k>`）でそれを指す。前提の引用と照合の不変条件は script が照らし済みである。',
+    lens: Object.freeze({
+      id: 'design-fit',
+      name: '設計の充足と実装への足り',
+      procedure: '設計の決定（単位の分け方・依存・受け入れ・ケース）を列挙し、今の本文（参照）と固定した目標・受け入れ基準・制約に照らして、満たしていないものを探す。変更後の文面の存在を求めない（設計は変更を決めるもので、変更後の文面はまだ無い）。次に、各決定が実装とテストに足りるか（境界の表の行 id で単位をまたぐ扱いが決まっているか）を照らす',
+    }),
+  }),
+  impl: Object.freeze({
+    frame: '実装（各単位のファイルとテスト）が、次の固定した目標・受け入れ基準・制約と、単位ごとの受け入れ（基準の U<n>A<m>）を満たすかを確かめる。',
+    lens: Object.freeze({
+      id: 'impl-fit',
+      name: '実装とテストの充足',
+      procedure: '実装とテストの振る舞いを列挙し、固定した目標・受け入れ基準・制約と単位ごとの受け入れ（U<n>A<m>）と照らして、満たしていないもの・テストが確かめていないものを探す',
+    }),
+  }),
+})
+
+const arr = (x) => (Array.isArray(x) ? x : [])
+export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
+
+export function newLedger({
+  mode, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
+  inputs = [], targets = [], checks = [], config = {}, auditConfig = {}, auditPhases = null, executable = true,
+}) {
+  return {
+    version: 1,
+    rev: 0,
+    cycle: 1,
+    pending: null,
+    calls: [],
+    agents: [],
+    events: [],
+    fail_streak: 0,
+    wave_seq: 0,
+    hints_read: [],
+    stopped: null,
+    mode,
+    repo,
+    sources: { request, goal, decisions, spec, criteria, constraints },
+    inputs: [...inputs],
+    targets: [...targets],
+    checks: checks.map((c) => [...c]),
+    config: { ...DEFAULT_CONFIG, ...config },
+    audit_config: { ...auditConfig },
+    audit_phases: auditPhases ? [...auditPhases] : [...AUDIT_PHASES],
+    executable: Boolean(executable),
+    // 各段の消化印（直前の周の契約指紋を stale_sigs に記録し、子スキルの cycle 番号に依存せず再実行を判別する）。
+    baseline_done: false,
+    goal_recheck: false,
+    audit_frame_sigs: {}, // { [phase]: sig }
+    stale_sigs: {}, // { design_audit?, impl_audit?, verify?, retro_status? }
+    repro_done: {}, // { [phase]: key }
+    retro_done: {}, // { [gate]: key }
+    applied_routes_sig: null,
+    // 差し戻し待ち（mark-reworked で消化する）。
+    pending_rework: [], // [{ skill: 'design'|'test'|'implement', file, summary, payload }]
+    // 周の上限超過で保留した差し戻し。
+    pending_redo: null, // { id: 'cycles#<n>', plan, summary }
+    human: [], // [{ id, reason, text }]
+    answers: [], // [{ id, text?, reason?, dismiss?: bool }]
+    notes: [],
+  }
+}
+
+export function validateLedger(L) {
+  const p = []
+  if (!MODES.includes(L.mode)) p.push(`mode が ${MODES.join('・')} のどれでもない: ${L.mode}`)
+  if (typeof L.repo !== 'string' || !L.repo) p.push('repo が文字列でない')
+  if (!L.sources || typeof L.sources !== 'object' || typeof L.sources.request !== 'string' || typeof L.sources.goal !== 'string') p.push('sources が request と goal を持たない')
+  if (!L.config || typeof L.config !== 'object') p.push('config が object でない')
+  if (!Array.isArray(L.audit_phases)) p.push('audit_phases が配列でない')
+  if (!Array.isArray(L.pending_rework)) p.push('pending_rework が配列でない')
+  if (!Array.isArray(L.human)) p.push('human が配列でない')
+  if (!Array.isArray(L.answers)) p.push('answers が配列でない')
+  if (!Array.isArray(L.notes)) p.push('notes が配列でない')
+  return p
+}
+
+// 外した段（mode が流す段のうち、--audit-phases に無いもの）と理由。
+export function skippedAudits(L) {
+  return MODE_AUDITS[L.mode]
+    .filter((p) => !arr(L.audit_phases).includes(p))
+    .map((phase) => ({
+      phase,
+      reason: `--audit-phases（${arr(L.audit_phases).join(',')}）で外したので、この段の検査（audit）を流していない。この段の指摘・見ていない単位の記録は無い`,
+    }))
+}
+
+export const runsAuditPhase = (L, phase) => phase === 'review' || arr(L.audit_phases).includes(phase)
+
+// 周の上限: max_cycles に、answer した cycles#<周> の件数（id ごとに 1 回）を足したもの。dismiss は周を進めないので数えない。
+export const cycleLimit = (L) => L.config.max_cycles + new Set(arr(L.answers).filter((a) => a.id.startsWith('cycles#') && !a.dismiss).map((a) => a.id)).size
+
+const answered = (L, id) => arr(L.answers).some((a) => a.id === id)
+export const openHuman = (L) => arr(L.human).filter((h) => (h.id.startsWith('cycles#') ? !!L.pending_redo && L.pending_redo.id === h.id : !answered(L, h.id)))
+
+// 受理の判定（docs/design/loom.md「スキル audit」「スキル loom」）。
+// - doc_mismatch: evidence_level >= 2 で必須の欠陥。
+// - behavior: verify.repro に該当 finding_id の結果があれば verdict に従う
+//   (reproduced → 必須、not_reproduced → 解消、not_applicable → 未実証)。
+//   再現結果が無い場合は evidence_level >= 4 なら必須、それ未満（または unverified）は再現待ち / 未実証。
+export function classifyFindings(auditStatus, verifyStatus = null) {
+  const confirmed = arr(auditStatus && auditStatus.findings && auditStatus.findings.confirmed)
+  const reproMap = new Map(arr(verifyStatus && verifyStatus.repro).map((r) => [r.finding_id, r]))
+  const required = []
+  const needsRepro = []
+  const unverified = []
+  const refuted = []
+  for (const f of confirmed) {
+    if (f.claim_kind === 'doc_mismatch') {
+      if (f.evidence_level >= 2) required.push(f)
+      else unverified.push(f)
+      continue
+    }
+    const r = reproMap.get(f.id)
+    if (r) {
+      if (r.verdict === 'reproduced') required.push({ ...f, evidence_level: r.evidence_level })
+      else if (r.verdict === 'not_reproduced') refuted.push(f)
+      else unverified.push({ ...f, evidence_level: r.evidence_level })
+      continue
+    }
+    if (f.evidence_level >= 4 && !f.unverified) required.push(f)
+    else {
+      needsRepro.push(f)
+      unverified.push(f)
+    }
+  }
+  return { required, needsRepro, unverified, refuted }
+}
+
+// 目標・方針の層（利用者に返す層）か。
+const GOAL_LAYERS = new Set(['目標', '方針', '目標・方針'])
+export const isGoalLayerFinding = (f) => GOAL_LAYERS.has(f && f.layer)
+
+// audit の停止が「完了」または「上の層の指摘・群・検証不能だけの needs_input」（docs/design/loom.md:305）か。
+export function isAuditDone(st) {
+  if (!st || !st.stopped) return false
+  if (st.stopped.stop === 'complete') return true
+  if (st.stopped.stop !== 'needs_input') return false
+  if (st.coverage && st.coverage.unseen > 0) return false
+  if (arr(st.intents).some((i) => i.state === 'open')) return false
+  const qs = arr(st.questions)
+  if (!qs.length) return false
+  const known = new Set([
+    ...arr(st.groups).map((g) => g.id),
+    ...arr(st.findings && st.findings.confirmed).map((f) => f.id),
+    ...arr(st.findings && st.findings.unverifiable).map((f) => f.id),
+  ])
+  return qs.every((q) => known.has(q.id))
+}
+
+// 全子スキルの起動数の合計。
+export function totalAgents(snap) {
+  const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
+  const others = [
+    snap.goalStatus,
+    snap.designStatus,
+    snap.testStatus,
+    snap.implementStatus,
+    snap.verifyStatus,
+    snap.probeStatus,
+    snap.retroStatus,
+  ]
+  // audit は台帳が 1 つで、status-<phase>.json の agents_total は累積なので最大値だけを数える。
+  return others.reduce((sum, s) => sum + num(s), 0) + Math.max(0, ...Object.values(snap.audits || {}).map(num))
+}
+
+// 子スキルの停止状態（complete 以外で止まっているスキル）を列挙する。
+const CHILD_LIST = [
+  ['goal', (s) => s.goalStatus, 'out/goal/status.json'],
+  ['design', (s) => s.designStatus, 'out/design/status.json'],
+  ['test', (s) => s.testStatus, 'out/test/status.json'],
+  ['implement', (s) => s.implementStatus, 'out/implement/status.json'],
+  ['verify', (s) => s.verifyStatus, 'out/verify/status.json'],
+  ['probe', (s) => s.probeStatus, 'out/probe/status.json'],
+  ['retro', (s) => s.retroStatus, 'out/retro/status.json'],
+]
+
+export function childHalts(snap) {
+  const halts = []
+  for (const [name, get, statusPath] of CHILD_LIST) {
+    const st = get(snap)
+    if (st && st.stopped && st.stopped.stop !== 'complete') {
+      halts.push({ skill: name, status_path: statusPath, stop: st.stopped.stop, reasons: arr(st.stopped.reasons), cause: st.stopped.cause || null, questions: arr(st.questions) })
+    }
+  }
+  for (const [phase, st] of Object.entries(snap.audits || {})) {
+    if (st && st.stopped && !isAuditDone(st)) {
+      halts.push({ skill: 'audit', phase, status_path: `out/audit/status-${phase}.json`, stop: st.stopped.stop, reasons: arr(st.stopped.reasons), cause: st.stopped.cause || null, questions: arr(st.questions) })
+    }
+  }
+  return halts
+}
+
+// retro の routes.json から差し戻し計画を作る。
+export function planFromRoutes(routesDoc) {
+  const routes = arr(routesDoc && routesDoc.routes)
+  const designArch = []
+  const designUnits = {} // { [unit]: causes[] }
+  const testUnits = {}
+  const implUnits = {}
+  const human = [...arr(routesDoc && routesDoc.human)]
+  const notes = [...arr(routesDoc && routesDoc.notes)]
+  for (const r of routes) {
+    if (r.target === 'arch') designArch.push(r.cause)
+    else if (r.target === 'unit_design' && r.unit) (designUnits[r.unit] ||= []).push(r.cause)
+    else if (r.target === 'unit_test' && r.unit) (testUnits[r.unit] ||= []).push(r.cause)
+    else if (r.target === 'unit_impl' && r.unit) (implUnits[r.unit] ||= []).push(r.cause)
+    else if (r.target === 'goal' || r.target === 'human') {
+      human.push({ id: `route:${r.event_id}`, reason: r.target === 'goal' ? '目標・方針の層への差し戻し' : '人間が決める欠陥', text: r.cause })
+    } else if (r.target === 'notes') {
+      if (r.cause) notes.push(r.cause)
+    }
+  }
+  const hasDesign = designArch.length > 0 || Object.keys(designUnits).length > 0
+  const hasTest = Object.keys(testUnits).length > 0
+  const hasImpl = Object.keys(implUnits).length > 0
+  const rework = []
+  if (hasDesign) {
+    const causes = { ...(designArch.length ? { arch: designArch } : {}), ...designUnits }
+    rework.push({
+      skill: 'design',
+      payload: { ...(designArch.length ? { arch: true } : {}), ...(Object.keys(designUnits).length ? { units: Object.keys(designUnits) } : {}), causes },
+    })
+  }
+  if (hasTest) {
+    rework.push({ skill: 'test', payload: { units: Object.keys(testUnits), causes: testUnits } })
+  }
+  if (hasImpl) {
+    rework.push({ skill: 'implement', payload: { units: Object.keys(implUnits), causes: implUnits } })
+  }
+  return { rework, human, notes, hasRework: rework.length > 0 }
+}
+
+export function reworkSummary(plan) {
+  const parts = []
+  for (const rw of arr(plan && plan.rework)) {
+    if (rw.skill === 'design') {
+      if (rw.payload.arch) parts.push(`方式設計のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes.arch).join(' / ')}）`)
+      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} の設計のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
+    } else if (rw.skill === 'test') {
+      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} のテストのやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
+    } else if (rw.skill === 'implement') {
+      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} の実装のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
+    }
+  }
+  return parts.join('; ')
+}
+
+// 今の周で audit・verify の結果が新しいかを測る指紋。
+export const auditKey = (cycle, phase, basis) => `${cycle}:${phase}:${basis}`
+export const contractSig = (doc) => (doc ? sha16(JSON.stringify(doc)) : null)
+export const routesSig = contractSig
+
+// 悪かった出来事があるか（audit 後 / verify 後）。
+export function auditHasProblems(auditStatus, verifyStatus = null) {
+  if (!auditStatus) return false
+  const c = classifyFindings(auditStatus, verifyStatus)
+  if (c.required.length > 0) return true
+  if (arr(auditStatus.unseen).length > 0) return true
+  if (arr(auditStatus.undecided).length > 0) return true
+  return false
+}
+
+export function verifyHasFailure(verifyStatus) {
+  if (!verifyStatus) return false
+  if (verifyStatus.checks && verifyStatus.checks.passed === false) return true
+  if (verifyStatus.e2e && verifyStatus.e2e.outcome === 'failed') return true
+  return false
+}
+
+// 次の 1 手か停止を決める。
+// 返り値:
+// - { action: 'stop', stop, reasons, cause?, ... }
+// - { action: 'rework', skill, file, summary, payload }
+// - { action: 'apply_routes', gate, key, routesDoc }
+// - { action: 'call', skill, phase?, mode?, gate?, ... }
+export function decide(L, snap) {
+  const stop = (kind, reasons, extra = {}) => ({ action: 'stop', stop: kind, reasons, ...extra })
+
+  // 1. 全体の起動数上限
+  const used = totalAgents(snap)
+  if (used >= L.config.max_agents_total) {
+    return stop('limit', [`起動数が上限 ${L.config.max_agents_total} に達した（${used}）`], { agents_total: used })
+  }
+
+  // 2. 未回答の人間判断（cycles# 保留・目標/方針の層・human）
+  const humans = openHuman(L)
+  if (humans.length) {
+    return stop('needs_input', ['人間が決める項目がある（目標・方針の層、周の上限、または retro の human 項目）'], { questions: humans })
+  }
+
+  // 3. 保留中の rework（司令塔が対象スキルの rework CLI を流して mark-reworked するまで進めない）
+  if (L.pending_rework.length) {
+    const rw = L.pending_rework[0]
+    return { action: 'rework', skill: rw.skill, file: rw.file, summary: rw.summary, payload: rw.payload }
+  }
+
+  // 4. 子スキルの異常停止（needs_input / blocked / limit）はそのまま上へ返して止める
+  const halts = childHalts(snap)
+  if (halts.length) {
+    const h = halts[0]
+    const kind = h.stop === 'needs_input' || h.stop === 'limit' ? h.stop : 'blocked'
+    return stop(kind, [`スキル ${h.skill}${h.phase ? `（段 ${h.phase}）` : ''} が ${h.stop} で止まった`, ...h.reasons], {
+      ...(kind === 'blocked' ? { cause: h.cause || h.skill } : {}),
+      halted_skill: h,
+      questions: h.questions,
+    })
+  }
+
+  // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり・回答後の再照合待ち）
+  if (L.goal_recheck || !snap.goal || !snap.goalStatus || !snap.goalStatus.stopped || snap.goalStatus.stopped.stop !== 'complete' || arr(snap.goal.unmet).length > 0) {
+    return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus, recheck: !!L.goal_recheck }
+  }
+
+  const goalVer = snap.goal.version
+
+  // 6. mode === 'review': goal → audit(review) → verify(repro) → retro → complete
+  if (L.mode === 'review') {
+    const reviewAudit = snap.audits && snap.audits.review
+    const rKey = auditKey(L.cycle, 'review', goalVer)
+    if (!isAuditDone(reviewAudit) || reviewAudit.goal_version !== goalVer) {
+      return { action: 'call', skill: 'audit', phase: 'review', initialized: Object.keys(snap.audits || {}).length > 0 }
+    }
+    const c = classifyFindings(reviewAudit, snap.verifyStatus)
+    if (L.executable && c.needsRepro.length > 0 && L.repro_done.review !== rKey) {
+      return { action: 'call', skill: 'verify', mode: 'repro', phase: 'review', initialized: !!snap.verifyStatus, repro_key: rKey }
+    }
+    if (!snap.retroRoutes || !snap.retroStatus || !snap.retroStatus.stopped || snap.retroStatus.stopped.stop !== 'complete') {
+      return { action: 'call', skill: 'retro', gate: 'review', initialized: !!snap.retroStatus }
+    }
+    const finalClass = classifyFindings(reviewAudit, snap.verifyStatus)
+    return stop('complete', ['対象を検査し、振り返りで戻す先の層を決めた（確かめるだけで直さない）'], {
+      routes: arr(snap.retroRoutes.routes),
+      human: arr(snap.retroRoutes.human),
+      notes: arr(snap.retroRoutes.notes),
+      unverified: finalClass.unverified.map((f) => ({ id: f.id, phase: 'review', claim: f.claim, evidence_level: f.evidence_level })),
+    })
+  }
+
+  // 7. mode === 'update' の現状検査（baseline）
+  if (L.mode === 'update' && runsAuditPhase(L, 'baseline') && !L.baseline_done) {
+    const baseAudit = snap.audits && snap.audits.baseline
+    if (!isAuditDone(baseAudit) || baseAudit.goal_version !== goalVer) {
+      return { action: 'call', skill: 'audit', phase: 'baseline', initialized: Object.keys(snap.audits || {}).length > 0 }
+    }
+    const bc = classifyFindings(baseAudit, null)
+    const goalFindings = bc.required.filter((f) => isGoalLayerFinding(f) && !answered(L, `baseline:${f.id}`))
+    if (goalFindings.length > 0) {
+      return { action: 'baseline_goal_halt', findings: goalFindings }
+    }
+    return { action: 'mark_baseline_done' }
+  }
+
+  // 8. design
+  if (snap.design && snap.design.goal_version !== goalVer && snap.designStatus && snap.designStatus.stopped && snap.designStatus.stopped.stop === 'complete') {
+    return stop('blocked', [`目標の版が ${snap.design.goal_version} から ${goalVer} に変わったが、design は既存の台帳で目標の版を差し替えられない（新しい stateDir でやり直す）`], { cause: 'goal_changed' })
+  }
+  if (!snap.design || !snap.designStatus || !snap.designStatus.stopped || snap.designStatus.stopped.stop !== 'complete') {
+    return { action: 'call', skill: 'design', initialized: !!snap.designStatus, baseline: L.mode === 'update' && runsAuditPhase(L, 'baseline') && L.baseline_done }
+  }
+
+  const designVer = snap.design.version
+  const retroReady = () => {
+    if (!snap.retroRoutes || !snap.retroStatus || !snap.retroStatus.stopped || snap.retroStatus.stopped.stop !== 'complete') return false
+    const rSig = routesSig(snap.retroRoutes)
+    const sSig = contractSig(snap.retroStatus)
+    // routes.json か retroStatus のどちらかが前回消化時から更新されていれば取り込む（空振りループ防止）。
+    return rSig !== L.applied_routes_sig || sSig !== (L.stale_sigs && L.stale_sigs.retro_status)
+  }
+
+  // 9. audit (phase: 'design') + retro
+  if (runsAuditPhase(L, 'design')) {
+    const dAudit = snap.audits && snap.audits.design
+    const dKey = auditKey(L.cycle, 'design', designVer)
+    const dSig = contractSig(dAudit)
+    const dFresh = isAuditDone(dAudit) && dAudit.goal_version === goalVer && dSig !== (L.stale_sigs && L.stale_sigs.design_audit)
+    if (!dFresh) {
+      return { action: 'call', skill: 'audit', phase: 'design', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: dKey }
+    }
+    if (auditHasProblems(dAudit, null)) {
+      const gateKey = `audit:design:${dKey}`
+      if (L.retro_done['audit:design'] !== gateKey) {
+        if (!retroReady()) {
+          return { action: 'call', skill: 'retro', gate: 'audit:design', initialized: !!snap.retroStatus }
+        }
+        return { action: 'apply_routes', gate: 'audit:design', key: gateKey, routesDoc: snap.retroRoutes }
+      }
+    }
+  }
+
+  // 10. test
+  if (!snap.testStatus || !snap.testStatus.stopped || snap.testStatus.stopped.stop !== 'complete' || snap.testStatus.design_version !== designVer) {
+    return { action: 'call', skill: 'test', initialized: !!snap.testStatus }
+  }
+
+  // 11. implement
+  if (!snap.implementStatus || !snap.implementStatus.stopped || snap.implementStatus.stopped.stop !== 'complete' || snap.implementStatus.design_version !== designVer) {
+    return { action: 'call', skill: 'implement', initialized: !!snap.implementStatus }
+  }
+
+  const implKey = sha16(JSON.stringify({ designVer, units: arr(snap.implementStatus.units).map((u) => [u.id, u.impl_for, u.impl_hash]) }))
+
+  // 12. verify (mode: 'full') + retro（失敗時）
+  const vSig = contractSig(snap.verifyStatus)
+  const vFullDone = snap.verifyStatus && snap.verifyStatus.stopped && snap.verifyStatus.stopped.stop === 'complete'
+    && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null))
+    && vSig !== (L.stale_sigs && L.stale_sigs.verify)
+  if (!vFullDone) {
+    return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
+  }
+  if (verifyHasFailure(snap.verifyStatus)) {
+    const gateKey = `verify:${L.cycle}:${implKey}`
+    if (L.retro_done.verify !== gateKey) {
+      if (!retroReady()) {
+        return { action: 'call', skill: 'retro', gate: 'verify', initialized: !!snap.retroStatus }
+      }
+      return { action: 'apply_routes', gate: 'verify', key: gateKey, routesDoc: snap.retroRoutes }
+    }
+  }
+
+  // 13. audit (phase: 'impl') + verify (mode: 'repro') + retro
+  let implUnverified = []
+  if (runsAuditPhase(L, 'impl')) {
+    const iAudit = snap.audits && snap.audits.impl
+    const iKey = auditKey(L.cycle, 'impl', implKey)
+    const iSig = contractSig(iAudit)
+    const iFresh = isAuditDone(iAudit) && iAudit.goal_version === goalVer && iSig !== (L.stale_sigs && L.stale_sigs.impl_audit)
+    if (!iFresh) {
+      return { action: 'call', skill: 'audit', phase: 'impl', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: iKey }
+    }
+    const ic = classifyFindings(iAudit, snap.verifyStatus)
+    if (L.executable && ic.needsRepro.length > 0 && L.repro_done.impl !== iKey) {
+      return { action: 'call', skill: 'verify', mode: 'repro', phase: 'impl', initialized: !!snap.verifyStatus, repro_key: iKey }
+    }
+    const finalIc = classifyFindings(iAudit, snap.verifyStatus)
+    implUnverified = finalIc.unverified.map((f) => ({ id: f.id, phase: 'impl', claim: f.claim, evidence_level: f.evidence_level }))
+    if (auditHasProblems(iAudit, snap.verifyStatus)) {
+      const gateKey = `audit:impl:${iKey}`
+      if (L.retro_done['audit:impl'] !== gateKey) {
+        if (!retroReady()) {
+          return { action: 'call', skill: 'retro', gate: 'audit:impl', initialized: !!snap.retroStatus }
+        }
+        return { action: 'apply_routes', gate: 'audit:impl', key: gateKey, routesDoc: snap.retroRoutes }
+      }
+    }
+  }
+
+  return stop('complete', ['全ての単位を設計・実装し、設計レビュー・検証・実装レビューを通し、戻す欠陥が残っていない'], {
+    unverified: implUnverified,
+  })
+}
+
+export function buildStatus(L, snap, unverified = []) {
+  const skills = []
+  for (const [name, get, statusPath] of CHILD_LIST) {
+    const st = get(snap)
+    if (st) skills.push({ name, status_path: statusPath, stop: st.stopped ? st.stopped.stop : null })
+  }
+  for (const [phase, st] of Object.entries(snap.audits || {})) {
+    if (st) skills.push({ name: `audit:${phase}`, status_path: `out/audit/status-${phase}.json`, stop: st.stopped ? st.stopped.stop : null })
+  }
+  const childQuestions = childHalts(snap).flatMap((h) => arr(h.questions).map((q) => ({
+    id: q.id,
+    text: `[${h.skill}${h.phase ? `:${h.phase}` : ''}] ${q.text}`,
+  })))
+  return {
+    schema: 1,
+    cycle: L.cycle,
+    stopped: L.stopped,
+    questions: [
+      ...openHuman(L).map((h) => ({ id: h.id, text: h.reason ? `${h.reason}: ${h.text}` : h.text })),
+      ...childQuestions,
+    ],
+    pending: L.pending,
+    events: L.events,
+    calls: L.calls,
+    agents_total: totalAgents(snap),
+    unseen: [],
+    mode: L.mode,
+    cycle_limit: cycleLimit(L),
+    skills,
+    skipped_audits: skippedAudits(L),
+    unverified,
+    notes: arr(L.notes),
+  }
+}

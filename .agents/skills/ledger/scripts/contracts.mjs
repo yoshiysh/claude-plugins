@@ -315,10 +315,24 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
   })),
 })
 
+export const LOOM_STATUS_SCHEMA = statusSchema({
+  mode: { type: 'string', enum: ['create', 'update', 'review'] },
+  cycle_limit: { type: 'int', min: 1 },
+  skills: list(obj({
+    name: text,
+    status_path: text,
+    stop: orNull({ type: 'string', enum: ['complete', 'needs_input', 'blocked', 'limit'] }),
+  })),
+  skipped_audits: list(obj({ phase: text, reason: str })),
+  unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
+  notes: list(str),
+})
+
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
-const STATUS_DIRS = { LOOM_STATUS: 'loom', GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
+const STATUS_DIRS = { GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
+  { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },
   { kind: 'IMPLEMENT_STATUS', dir: 'implement', file: 'status.json', schema: IMPLEMENT_STATUS_SCHEMA, status: true },

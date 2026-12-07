@@ -211,7 +211,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
-| `LOOM_STATUS`・`GOAL_STATUS`・`DESIGN_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
+| `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode`・`cycle_limit`・`skills`・`skipped_audits`・`unverified`・`notes`。S9 で登録） |
+| `GOAL_STATUS`・`DESIGN_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録） |
