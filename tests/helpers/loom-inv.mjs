@@ -304,7 +304,7 @@ function analyzeSkill(ctx, name) {
     if (c.type === 'MemberExpression') {
       const om = marksOf(c.object, scope)
       if (om.has('argv')) return new Set(['argv'])
-      if (om.has('ledger') && ['writeSnap', 'writeLauncher', 'resultPath'].includes(propName(c))) return new Set(['ledgerPath'])
+      if (om.has('ledger') && ['writeSnap', 'writeLauncher', 'resultPath', 'ownPath', 'linkOwn'].includes(propName(c))) return new Set(['ledgerPath'])
     }
     const fns = calleeFns(c, scope)
     if (!fns.length) return new Set()

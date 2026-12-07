@@ -1,6 +1,6 @@
 export const meta = {
-  name: 'coverage-search',
-  description: '対応表を作る 1 つの段の行を起動する。args の段（propose か verify）の行ごとに役を 1 体起動する。提案役は stateDir の入口で claim して担当を取り、結果ファイルを書いて submit で対応表に出す。裏取り役は役用ディレクトリ（stateDir/verify/<callId>-<worker>/）で担当を取り、結果ファイルだけを書く（提出は呼ぶ側が ingest で行う）。段の順序と次の段の決定は CLI の next が持つ。返すのは起動の記録と tokens だけ',
+  name: 'locate-run',
+  description: '対応表を作る 1 つの段の行を起動する。args の wave の行（stage は propose か verify）ごとに役を 1 体起動する。提案役は stateDir/locate/ の入口で claim して担当を取り、結果ファイルを書いて submit で対応表に出す。裏取り役は役用ディレクトリ（stateDir/locate/verify/<callId>-<worker>/）で担当を取り、結果ファイルだけを書く（提出は呼ぶ側が ingest で行う）。段の順序と次の段の決定は CLI の next が持つ。返すのは起動の記録と tokens だけ',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'propose', detail: '対応付け役が、用語の詰め合わせごとに、用語とコードの名前とパスの対応を提案する（用語ごとに主たる対応を 1 件定めて先頭に置く。提案のパスは列挙されたファイルの中からだけ選ぶ）' },
@@ -9,11 +9,10 @@ export const meta = {
   limits: { maxAgents: 8, concurrency: 8, timeoutMs: 12000000, agentTimeoutMs: 600000, maxOutputBytes: 4000000 },
 }
 
-// native Workflow は本体に meta を渡さないので、本体が実行に使う limits の写しを置く（一致は tests/coverage-search-workflow.test.mjs が照らす）。
-// 1 回の呼び出しの起動数の上限は、この LIMITS が正で、CLI（search-core.mjs）はここから値を導く（CLI の側に数値の写しは無い）。
+// native Workflow は本体に meta を渡さないので、本体が実行に使う limits の写しを置く（一致は tests/loom-copies.test.mjs と tests/loom-locate-workflow.test.mjs が照らす）。
+// 1 回の呼び出しの起動数の上限は、この LIMITS が正で、CLI（locate-core.mjs）はここから値を導く（CLI の側に数値の写しは無い）。
 const LIMITS = { maxAgents: 8, concurrency: 8, timeoutMs: 12000000, agentTimeoutMs: 600000, maxOutputBytes: 4000000 }
 const STAGES = ['propose', 'verify']
-const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 
 const A = typeof args === 'string' ? JSON.parse(args) : args
 const agents = []
@@ -24,12 +23,6 @@ const tokens = () => { const end = spentNow(); return spentStart === null || end
 
 // shell の 1 語にする（' は '\'' に置き換える）。
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-// CLI の入口。args で CLI の置き場を運ばないので、CLI が init・next のたびに stateDir に書く入口（本物の CLI を流すだけ）を使う。
-const cliOf = (state) => `${String(state).replace(/[\\/]+$/, '')}/search-cli.mjs`
-// 結果ファイルの置き場の規約: stateDir の results の下に、呼び出しと worker で 1 つに定まる名前で置く。
-const resultOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/results/${callId}-${worker}.json`
-// 裏取り役の作業ディレクトリの規約: stateDir の verify の下に、呼び出しと worker で 1 つに定まる名前で置く（中身は CLI の next が用意する）。
-const workOf = (state, callId, worker) => `${String(state).replace(/[\\/]+$/, '')}/verify/${callId}-${worker}`
 
 const COMMON = `
 ## 共通の前提
@@ -53,8 +46,8 @@ const PROPOSE_GUIDE = `### 手順（段: propose。対応の提案）
 - basis_hashes は、提案の paths に挙げた全てのファイルについて、依った写しの hash（claim の出力の files の hash）を path ごとに書く（依った hash が今の hash と違う提出は受け付けない。hash が違うと言われたら、取る命令を流し直して今の hash を取り直してから書き直す）。`
 const VERIFY_GUIDE = `### 手順（段: verify。裏取り）
 1. 作業ディレクトリの assignment.json を Read で読む。entries が担当の対応（id と term と names）。対応のパスは作業ディレクトリのどこにも無い（伏せられている）。パスを推測で埋めない。
-2. 作業ディレクトリの外は読まない。特に、stateDir 本体の map.json（対応表）・meta.json・files.json と、上のディレクトリのファイルは、読まない対象として明記する（対応のパスはそこから写さない）。
-3. 対応ごとに、CLI の search を使って、用語とコードの名前から対応先のファイルを実際に探す。search の命令は「node <作業ディレクトリ>/search-cli.mjs search --state <作業ディレクトリ> --name <コードの名前>」。検索は対応ごとに最大 5 回まで（名前を変えて探してよい）。
+2. 作業ディレクトリの外は読まない。特に、stateDir 本体の locate/map.json（対応表）・meta.json・files.json と、上のディレクトリのファイルは、読まない対象として明記する（対応のパスはそこから写さない）。
+3. 対応ごとに、CLI の search を使って、用語とコードの名前から対応先のファイルを実際に探す。search の命令は「node <作業ディレクトリ>/locate-cli.mjs search --state <作業ディレクトリ> --name <コードの名前>」。検索は対応ごとに最大 5 回まで（名前を変えて探してよい）。
 4. 探して着いたパス（候補の先頭ではなく、自分が対応先だと判断したパス）を結果に書く。5 回探しても着かなければ、着いたパスは null にする。着いたパスと対応のパスが一致したときだけ裏取り通過になる判定は CLI の側にあるので、判定そのものは書かない。
 ### 結果の形（結果ファイルに書く JSON）
 { verdicts: [{ entry, searches, arrived_path }] }
@@ -62,12 +55,10 @@ const VERIFY_GUIDE = `### 手順（段: verify。裏取り）
 - 結果ファイルは作業ディレクトリの result.json に書く。submit は流さない（提出は呼ぶ側が ingest で行う）。`
 const GUIDES = { propose: PROPOSE_GUIDE, verify: VERIFY_GUIDE }
 
-const WORKER_SCHEMA = { type: 'object', properties: { notes: { type: 'array', items: { type: 'string' } } }, required: ['notes'] }
-
-const promptOf = (w) => {
+const promptFor = (w) => {
   // 裏取り役は役用ディレクトリで動く。stateDir 本体（対応表のある場所）は prompt に渡さない。
-  if (A.stage === 'verify') {
-    const wd = workOf(A.state, A.callId, w.id)
+  if (w.stage === 'verify') {
+    const wd = A.paths[w.id].work
     return `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 verify）
 ### 作業ディレクトリ（担当・写し・search の入口はここにだけある）
@@ -79,49 +70,66 @@ ${VERIFY_GUIDE}
 ### 返り値
 気づいたこと（notes。命令が流せなかったことなど）だけ。内容（対応・判定）は返り値に書かない。`
   }
+  const resPath = A.paths[w.id].result
   return `${COMMON}
-## あなたの役（${w.role}、worker ${w.id}、段 ${A.stage}）
+## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}）
 ### 担当を取る命令（この行をそのまま Bash で流す。出力は JSON）
-node ${sq(cliOf(A.state))} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
+node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
 ### 手順と結果の形
-${GUIDES[A.stage]}
+${GUIDES[w.stage]}
 ### 結果を出す命令
-結果の JSON を ${resultOf(A.state, A.callId, w.id)} に Write で書き、書けたら次の行をそのまま Bash で流す。
-node ${sq(cliOf(A.state))} submit --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)} --result ${sq(resultOf(A.state, A.callId, w.id))}
+結果の JSON を ${resPath} に Write で書き、書けたら次の行をそのまま Bash で流す。
+node ${sq(A.cli)} submit --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)}
 submit の出力が ok でなければ、problems の理由を読んで結果ファイルを書き直し、同じ submit の行を流し直す。
 ### 返り値
 気づいたこと（notes。命令が流せなかった・拒まれたことなど）だけ。内容（対応・判定）は返り値に書かない。`
 }
 
-// 行ごとに 1 体。モデルと effort は行の値（正本は roles.json で、CLI が行に写す）。agent の失敗（throw）も起動の記録に残す。
-async function launch(w) {
+const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.length <= LIMITS.maxAgents && typeof A.cli === 'string' && A.cli.trim().length > 0 && A.paths && typeof A.paths === 'object' && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k].trim().length > 0) && STAGES.includes(w.stage) && A.paths[w.id] && typeof A.paths[w.id] === 'object' && typeof (w.stage === 'propose' ? A.paths[w.id].result : A.paths[w.id].work) === 'string' && (w.stage === 'propose' ? A.paths[w.id].result : A.paths[w.id].work).trim().length > 0) && new Set(rows.map((w) => w.id)).size === rows.length
+
+// <wave-loop>
+// 返り値は notes と、最後の claim が返した制御の印（next_wave_id・rows・halt。任意）だけ。
+const ROW_SCHEMA = { type: 'object', properties: { id: { type: 'string' }, role: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, stage: { type: 'string' } } }
+const WORKER_SCHEMA = { type: 'object', properties: { notes: { type: 'array', items: { type: 'string' } }, next_wave_id: { type: 'integer' }, rows: { type: 'array', items: ROW_SCHEMA }, halt: { type: 'boolean' } }, required: ['notes'] }
+// 行ごとに 1 体。モデルと effort は行の値（正本は roles.json で、CLI が行に写す）。agent の失敗（throw）も起動の記録に残す。起動の記録は段と波を持つ。
+async function launch(w, waveId) {
   const label = `${w.role}-${w.id}`
   let out = null
-  try { out = await agent(promptOf(w), { label, phase: A.stage, schema: WORKER_SCHEMA, model: w.model, effort: w.effort }) } catch (e) { log(`${label}: agent が失敗した（${String((e && e.message) || e).slice(0, 160)}）`) }
-  agents.push({ role: w.role, label, model: w.model, effort: w.effort, stage: A.stage, ok: out != null })
+  try { out = await agent(promptFor(w, waveId), { label, phase: w.stage, schema: WORKER_SCHEMA, model: w.model, effort: w.effort }) } catch (e) { log(`${label}: agent が失敗した（${String((e && e.message) || e).slice(0, 160)}）`) }
+  agents.push({ role: w.role, label, model: w.model, effort: w.effort, stage: w.stage, wave: waveId, ok: out != null })
   return out
 }
 
-// args は {state, callId, stage, rows} だけ（stage は段の名前、行は {id, role, model, effort} で id は重ならない）。
-// 行の数も本体の limits の写しに収まること（行数の決定は CLI の next の仕事で、ここは上限を超える行を起動しないための防御）。
-const rowOk = (w) => w && isStr(w.id) && isStr(w.role) && isStr(w.model) && isStr(w.effort)
+// 波の id（CLI の連番）と行の形。行は段（GUIDES の名前）を持ち、id は波の中で重ならない。
+const waveIdOk = (id) => Number.isSafeInteger(typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id)
 const argProblems = []
 if (!A || typeof A !== 'object') argProblems.push('args が object でない')
 else {
-  if (!isStr(A.state)) argProblems.push('state が無い')
-  if (!isStr(A.callId)) argProblems.push('callId が無い')
-  if (!STAGES.includes(A.stage)) argProblems.push(`stage が段の名前（propose・verify）でない: ${A.stage}`)
-  if (!Array.isArray(A.rows) || !A.rows.length) argProblems.push('rows が配列でないか空')
+  if (typeof A.state !== 'string' || !A.state) argProblems.push('state が無い')
+  if (typeof A.callId !== 'string' || !A.callId) argProblems.push('callId が無い')
+  if (!A.wave || typeof A.wave !== 'object') argProblems.push('wave が無い')
   else {
-    if (!A.rows.every(rowOk)) argProblems.push('rows の行が {id, role, model, effort} の形でない')
-    if (new Set(A.rows.map((w) => w && w.id)).size !== A.rows.length) argProblems.push('rows の id が重なっている')
-    if (A.rows.length > LIMITS.maxAgents) argProblems.push(`rows が 1 回の呼び出しの上限（${LIMITS.maxAgents} 体）を超えている`)
+    if (!waveIdOk(A.wave.id)) argProblems.push(`wave の id が整数でない: ${A.wave.id}`)
+    if (!rowsOk(A.wave.rows)) argProblems.push('wave の rows が {id, role, model, effort, stage} の配列でない（stage は段の名前、id は重ならない）')
   }
 }
 // args が壊れていれば起動しない（起動の記録が空の呼び出しとして ingest が閉じる）。
 if (argProblems.length) log(`args の検査に落ちた: ${argProblems.join(' / ')}`)
 else {
-  phase(A.stage)
-  await parallel(A.rows.map((w) => () => launch(w)))
+  // 波を順に流す。次の波は、返り値の中で最大の next_wave_id の行（id は今の波より大きく、行の形が正しいときだけ）。halt が 1 つでもあれば起動しない。
+  let wave = { id: Number(A.wave.id), rows: A.wave.rows }
+  for (;;) {
+    for (const st of new Set(wave.rows.map((w) => w.stage))) phase(st)
+    const outs = await parallel(wave.rows.map((w) => () => launch(w, wave.id)))
+    const rets = (Array.isArray(outs) ? outs : []).filter((r) => r && typeof r === 'object')
+    if (rets.some((r) => r.halt === true)) { log(`波 ${wave.id} の役が止まる印を返したので、新しい波を起動しない`); break }
+    const cands = rets.filter((r) => waveIdOk(r.next_wave_id))
+    if (!cands.length) break
+    const best = cands.reduce((a, b) => (Number(b.next_wave_id) > Number(a.next_wave_id) ? b : a))
+    if (!(Number(best.next_wave_id) > wave.id) || !rowsOk(best.rows)) { log(`波 ${wave.id} の後の次の波の印が不正なので起動しない（id ${best.next_wave_id}）`); break }
+    wave = { id: Number(best.next_wave_id), rows: best.rows }
+  }
 }
+// </wave-loop>
+
 return { agents, tokens: tokens() }

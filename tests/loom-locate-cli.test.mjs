@@ -1,4 +1,4 @@
-// coverage-search の CLI（scripts/search-cli.mjs）の決定性・正規化・query・裏取りの
+// locate の CLI（scripts/locate-cli.mjs）の決定性・正規化・query・裏取りの
 // 記録・対応表の持ち越し（init --store）を、子プロセスとして流して確かめる。
 // 題材 fixture の固定（13 ケースの内訳と前提）もここで照らす。
 import test from 'node:test'
@@ -7,10 +7,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { MAX_AGENTS_PER_CALL, commonContextBytes, enumerateTree, extractNames, termBytes } from '../.agents/skills/coverage-search/scripts/search-core.mjs'
+import { MAX_AGENTS_PER_CALL, commonContextBytes, enumerateTree, extractNames, termBytes } from '../.agents/skills/locate/scripts/locate-core.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
-const CLI = path.join(ROOT, '.agents', 'skills', 'coverage-search', 'scripts', 'search-cli.mjs')
+const CLI = path.join(ROOT, '.agents', 'skills', 'locate', 'scripts', 'locate-cli.mjs')
 const SUBJECT = path.join(ROOT, 'tests', 'fixtures', 'coverage-search-subject')
 
 function run(args, opts = {}) {
@@ -42,6 +42,18 @@ function initOk(t, repo, terms) {
   return st
 }
 // 提案の段を 1 回分流す。proposals は {用語: [{names, paths}]}、空配列は提案なし。
+function writeProposeResult(st, call, worker, obj) {
+  const rf = path.join(st, 'locate', 'results', `${call}-${worker}.json`)
+  mkdirSync(path.dirname(rf), { recursive: true })
+  writeFileSync(rf, JSON.stringify(obj))
+  return rf
+}
+function writeVerifyResult(st, call, worker, obj) {
+  const rf = path.join(st, 'locate', 'verify', `${call}-${worker}`, 'result.json')
+  mkdirSync(path.dirname(rf), { recursive: true })
+  writeFileSync(rf, JSON.stringify(obj))
+  return rf
+}
 function proposeRound(t, st, proposals) {
   const nx = run(['next', '--state', st])
   assert.equal(nx.status, 0, nx.stdout)
@@ -59,9 +71,8 @@ function proposeRound(t, st, proposals) {
       terms: w.terms.map((tm) => ({ term: tm.term, proposals: proposals[tm.term] || [] })),
       basis_hashes: basis,
     }
-    const rf = path.join(tmp(t, 'cs-result-'), 'result.json')
-    writeFileSync(rf, JSON.stringify(res))
-    const sb = run(['submit', '--state', st, '--call', call, '--worker', w.worker, '--result', rf])
+    writeProposeResult(st, call, w.worker, res)
+    const sb = run(['submit', '--state', st, '--call', call, '--worker', w.worker])
     assert.equal(sb.status, 0, sb.stdout)
   }
   const ig = run(['ingest', '--state', st, '--call', call])
@@ -79,9 +90,8 @@ function verifyRound(t, st, arrive) {
     const cl = run(['claim', '--state', st, '--call', call, '--worker', `w${i}`])
     assert.equal(cl.status, 0, cl.stdout)
     const verdicts = cl.body.entries.map((e) => ({ entry: e.id, searches: 1, arrived_path: arrive(e) }))
-    const rf = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
-    writeFileSync(rf, JSON.stringify({ verdicts }))
-    const sb = run(['submit', '--state', st, '--call', call, '--worker', `w${i}`, '--result', rf])
+    writeVerifyResult(st, call, `w${i}`, { verdicts })
+    const sb = run(['submit', '--state', st, '--call', call, '--worker', `w${i}`])
     assert.equal(sb.status, 0, sb.stdout)
   }
   const ig = run(['ingest', '--state', st, '--call', call])
@@ -97,15 +107,15 @@ test('init: 列挙は .git と node_modules と 0 バイトを除き、辞書順
     'node_modules/x/index.js': 'x\n',
     'empty.ts': '',
   })
-  const f1 = readJson(path.join(initOk(t, repo, ['one']), 'files.json'))
-  const f2 = readJson(path.join(initOk(t, repo, ['one']), 'files.json'))
+  const f1 = readJson(path.join(initOk(t, repo, ['one']), 'locate', 'files.json'))
+  const f2 = readJson(path.join(initOk(t, repo, ['one']), 'locate', 'files.json'))
   assert.deepEqual(f1, f2)
   assert.deepEqual(f1.files.map((f) => f.path), ['a/one.ts', 'b/two.ts'])
   const st = initOk(t, repo, ['one'])
-  const map = readJson(path.join(st, 'map.json'))
+  const map = readJson(path.join(st, 'locate', 'map.json'))
   assert.equal(map.format, 'coverage-search.map/2')
   assert.deepEqual(map.entries, [])
-  for (const f of f1.files) assert.ok(existsSync(path.join(st, 'snap', `${f.hash}.txt`)), `写しがある: ${f.path}`)
+  for (const f of f1.files) assert.ok(existsSync(path.join(st, 'locate', 'snap', `${f.hash}.txt`)), `写しがある: ${f.path}`)
 })
 
 test('init: stateDir が対象ツリーの中なら、state を作らず終了状態 2 で拒否する', (t) => {
@@ -114,17 +124,28 @@ test('init: stateDir が対象ツリーの中なら、state を作らず終了�
   const r = run(['init', '--state', inside, '--repo', repo, '--term', 'a'])
   assert.equal(r.status, 2, r.stdout)
   assert.ok(r.body.problems.length >= 1)
-  assert.ok(!existsSync(path.join(inside, 'map.json')))
+  assert.ok(!existsSync(path.join(inside, 'locate', 'map.json')))
+
+  // symlink 経由で対象ツリーの中を指す --state / --store も作らず終了状態 2 で拒否する
+  const outer = tmp(t, 'loc-sym-')
+  const linkToRepo = path.join(outer, 'link-repo')
+  symlinkSync(repo, linkToRepo)
+  const rSymState = run(['init', '--state', path.join(linkToRepo, 'sym-state'), '--repo', repo, '--term', 'a'])
+  assert.equal(rSymState.status, 2, rSymState.stdout)
+  assert.ok(!existsSync(path.join(repo, 'sym-state')))
+  const rSymStore = run(['init', '--store', path.join(linkToRepo, 'sym-store'), '--repo', repo, '--term', 'a'])
+  assert.equal(rSymStore.status, 2, rSymStore.stdout)
+  assert.ok(!existsSync(path.join(repo, 'sym-store')))
 })
 
 test('init: 対応表が既にある --state は拒否し、持ち越すなら --store で新しい run を作るよう案内する', (t) => {
   const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
   const st = initOk(t, repo, ['a'])
-  const before = readFileSync(path.join(st, 'map.json'), 'utf8')
+  const before = readFileSync(path.join(st, 'locate', 'map.json'), 'utf8')
   const r = run(['init', '--state', st, '--repo', repo, '--term', 'a'])
   assert.equal(r.status, 2, r.stdout)
   assert.ok(r.body.problems.join(' ').includes('--store'), r.stdout)
-  assert.equal(readFileSync(path.join(st, 'map.json'), 'utf8'), before, '既存の対応表を変えない')
+  assert.equal(readFileSync(path.join(st, 'locate', 'map.json'), 'utf8'), before, '既存の対応表を変えない')
 })
 
 test('init: 用語 0 件と実在しない repo を拒否する', (t) => {
@@ -142,7 +163,7 @@ test('正規化: 照合キーは NFC・空白・英字の大小を吸収する',
   const st = stateIn(t)
   const r = run(['init', '--state', st, '--repo', repo, '--term', ' Foo  Bar ', '--term', 'ガ'])
   assert.equal(r.status, 0, r.stdout)
-  const meta = readJson(path.join(st, 'meta.json'))
+  const meta = readJson(path.join(st, 'locate', 'meta.json'))
   assert.deepEqual(meta.terms.map((x) => x.normalized_term), ['foo bar', 'ガ'])
   // 大小と空白の違う書き方でも、未登録ではなく「対応が無い」になる。
   const q = run(['query', '--state', st, '--term', 'FOO BAR'])
@@ -162,7 +183,7 @@ test('一連の流れ: 提案 → 決定的な照合 → 裏取り → query と
   assert.equal(nx.body.stage, 'propose')
   assert.ok(nx.body.rows >= 1 && nx.body.rows <= MAX_AGENTS_PER_CALL)
   const args = readJson(nx.body.args_path)
-  assert.equal(args.rows[0].model, 'opus')
+  assert.equal(args.wave.rows[0].model, 'opus')
   const nx2 = run(['next', '--state', st])
   assert.equal(nx2.body.call, nx.body.call)
   assert.equal(nx2.body.stage, 'propose')
@@ -187,20 +208,19 @@ test('一連の流れ: 提案 → 決定的な照合 → 裏取り → query と
     ],
     basis_hashes: basis,
   }
-  const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
-  writeFileSync(rf, JSON.stringify(res))
-  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', rf])
+  writeProposeResult(st, nx.body.call, 'w1', res)
+  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(sb.status, 0, sb.stdout)
   assert.equal(sb.body.recorded.proposals, 4)
   // 提出済みの担当への再提出は拒否する。
-  const sb2 = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', rf])
+  const sb2 = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(sb2.status, 2, sb2.stdout)
   const ig = run(['ingest', '--state', st, '--call', nx.body.call])
   assert.equal(ig.status, 0, ig.stdout)
   // 裏取りの段。決定的な照合で、名前が対応先に無い対応は既に落ちている。
   const vx = run(['next', '--state', st])
   assert.equal(vx.body.stage, 'verify')
-  const map = readJson(path.join(st, 'map.json'))
+  const map = readJson(path.join(st, 'locate', 'map.json'))
   const byName = Object.fromEntries(map.entries.map((e) => [e.names[0], e]))
   assert.equal(byName.pointsBalance.status, 'rejected')
   assert.equal(byName.pointsBalance.evidence.kind, 'deterministic')
@@ -215,27 +235,26 @@ test('一連の流れ: 提案 → 決定的な照合 → 裏取り → query と
   const sr = run(['search', '--state', st, '--name', 'wishlist.service'])
   assert.equal(sr.body.candidates[0].path, 'src/domain/cart/wishlist.service.ts')
   assert.equal(sr.body.candidates[0].tier, 1)
-  const vf = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
-  writeFileSync(vf, JSON.stringify({
+  writeVerifyResult(st, vx.body.call, 'w1', {
     verdicts: [
       { entry: byName.WishlistService.id, arrived_path: 'src/domain/cart/wishlist.service.ts', searches: 1 },
       { entry: byName.PointsExpirationService.id, arrived_path: 'src/domain/loyalty/points-expiration.service.ts', searches: 2 },
       { entry: byName.reserve.id, arrived_path: 'src/domain/inventory/stock.service.ts', searches: 3 },
     ],
-  }))
-  const vs = run(['submit', '--state', st, '--call', vx.body.call, '--worker', 'w1', '--result', vf])
+  })
+  const vs = run(['submit', '--state', st, '--call', vx.body.call, '--worker', 'w1'])
   assert.equal(vs.status, 0, vs.stdout)
   assert.deepEqual(vs.body.recorded, { verified: 2, rejected: 1 })
   const usage = path.join(tmp(t, 'cs-result-'), 'usage.json')
   writeFileSync(usage, JSON.stringify({ usage: { total_tokens: 123 } }))
   const vi = run(['ingest', '--state', st, '--call', vx.body.call, '--result', usage])
   assert.equal(vi.status, 0, vi.stdout)
-  const meta = readJson(path.join(st, 'meta.json'))
+  const meta = readJson(path.join(st, 'locate', 'meta.json'))
   assert.equal(meta.calls.find((c) => c.id === vx.body.call).launch.tokens, 123)
   const fin = run(['next', '--state', st])
   assert.equal(fin.body.stop, true)
   // query: 使用可の対応だけが使え、根拠（basis）が付く。basis のパスは写しの中だけ。
-  const files = readJson(path.join(st, 'files.json')).files.map((f) => f.path)
+  const files = readJson(path.join(st, 'locate', 'files.json')).files.map((f) => f.path)
   const q1 = run(['query', '--state', st, '--term', 'あとで買う'])
   assert.equal(q1.body.status, 'found')
   assert.deepEqual(q1.body.paths, ['src/domain/cart/wishlist.service.ts'])
@@ -272,7 +291,7 @@ test('query の順序: 主たる対応（提案の先頭）を先頭に、提案
       { names: ['ThingView'], paths: ['src/ui/ThingView.tsx'] },
     ],
   })
-  const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId = Object.fromEntries(readJson(path.join(st, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   verifyRound(t, st, (e) => byId[e.id].paths[0])
   const fin = run(['next', '--state', st])
   assert.equal(fin.body.stop, true)
@@ -315,9 +334,8 @@ test('hash の変化: 依った hash の違う提出は受け付けず、使用�
   const basis = Object.fromEntries(cl.body.files.map((f) => [f.path, f.hash]))
   // ファイルが変わった後の提出は、依った写しの hash が今と違うので受け付けない。
   writeFileSync(path.join(repo, 'src/thing.ts'), 'export const thing = 2\n')
-  const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
-  writeFileSync(rf, JSON.stringify({ terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: ['src/thing.ts'] }] }], basis_hashes: basis }))
-  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', rf])
+  writeProposeResult(st, nx.body.call, 'w1', { terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: ['src/thing.ts'] }] }], basis_hashes: basis })
+  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(sb.status, 2, sb.stdout)
   assert.ok(sb.body.problems.join(' ').includes('hash'))
   // 別の run では、裏取りまで通した後にファイルを変えると、対応は無効になり query は返さない。
@@ -327,9 +345,8 @@ test('hash の変化: 依った hash の違う提出は受け付けず、使用�
   const vx = run(['next', '--state', st2])
   assert.equal(vx.body.stage, 'verify')
   const vc = run(['claim', '--state', st2, '--call', vx.body.call, '--worker', 'w1'])
-  const vf = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
-  writeFileSync(vf, JSON.stringify({ verdicts: [{ entry: vc.body.entries[0].id, arrived_path: 'src/thing.ts', searches: 1 }] }))
-  assert.equal(run(['submit', '--state', st2, '--call', vx.body.call, '--worker', 'w1', '--result', vf]).status, 0)
+  writeVerifyResult(st2, vx.body.call, 'w1', { verdicts: [{ entry: vc.body.entries[0].id, arrived_path: 'src/thing.ts', searches: 1 }] })
+  assert.equal(run(['submit', '--state', st2, '--call', vx.body.call, '--worker', 'w1']).status, 0)
   assert.equal(run(['ingest', '--state', st2, '--call', vx.body.call]).status, 0)
   assert.equal(run(['query', '--state', st2, '--term', 'thing']).body.status, 'found')
   writeFileSync(path.join(repo2, 'src/thing.ts'), 'export const thing = 2\n')
@@ -342,8 +359,8 @@ test('hash の変化: 依った hash の違う提出は受け付けず、使用�
 test('lock: 待ちが上限を超えると state を変えず終了状態 3 で返す', (t) => {
   const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
   const st = initOk(t, repo, ['a'])
-  writeFileSync(path.join(st, 'search.lock'), 'held-by-another-process')
-  const r = run(['next', '--state', st], { env: { COVERAGE_SEARCH_LOCK_WAIT_MS: '300' } })
+  writeFileSync(path.join(st, 'locate', 'search.lock'), 'held-by-another-process')
+  const r = run(['next', '--state', st], { env: { LOCATE_LOCK_WAIT_MS: '300' } })
   assert.equal(r.status, 3, r.stdout)
   assert.ok(r.body.problems.length >= 1)
 })
@@ -351,24 +368,31 @@ test('lock: 待ちが上限を超えると state を変えず終了状態 3 で�
 test('lock: mtime の古い（stale な）lock でも、待ちが上限を超えたら終了状態 3 で返す', (t) => {
   const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
   const st = initOk(t, repo, ['a'])
-  const lock = path.join(st, 'search.lock')
+  const lock = path.join(st, 'locate', 'search.lock')
   writeFileSync(lock, 'held-by-a-dead-process')
   const old = new Date(Date.now() - 120000)
   utimesSync(lock, old, old)
-  const r = run(['next', '--state', st], { env: { COVERAGE_SEARCH_LOCK_WAIT_MS: '300' } })
+  const r = run(['next', '--state', st], { env: { LOCATE_LOCK_WAIT_MS: '300' } })
   assert.equal(r.status, 3, r.stdout)
   assert.ok(r.body.problems.length >= 1)
+  assert.match(r.body.problems[0], /手で消/)
 })
 
-test('形式の違う対応表は読み込みで拒否する', (t) => {
+test('形式の違う対応表や読めない対応表は読み込みで終了状態 2 で拒否する', (t) => {
   const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
   const st = initOk(t, repo, ['a'])
-  const mp = path.join(st, 'map.json')
+  const mp = path.join(st, 'locate', 'map.json')
   const map = readJson(mp)
   map.format = 'coverage-search.map/0'
   writeFileSync(mp, JSON.stringify(map))
   const r = run(['query', '--state', st, '--term', 'a'])
   assert.equal(r.status, 2, r.stdout)
+  // map.json がディレクトリに置き換わっていても終了状態 1 にならず 2 で拒否する。
+  rmSync(mp)
+  mkdirSync(mp)
+  const r2 = run(['query', '--state', st, '--term', 'a'])
+  assert.equal(r2.status, 2, r2.stdout)
+  assert.match(r2.body.problems[0], /読めない/)
 })
 
 test('裏取り役の提出なしは、呼び出しが閉じた時点で裏取り落ちとして開示される', (t) => {
@@ -381,7 +405,7 @@ test('裏取り役の提出なしは、呼び出しが閉じた時点で裏取�
   const ig = run(['ingest', '--state', st, '--call', vx.body.call])
   assert.equal(ig.status, 0, ig.stdout)
   assert.equal(ig.body.finalized.entries, 1)
-  const map = readJson(path.join(st, 'map.json'))
+  const map = readJson(path.join(st, 'locate', 'map.json'))
   assert.equal(map.entries[0].status, 'rejected')
   assert.equal(map.entries[0].evidence.kind, 'no_submit')
   assert.equal(map.entries[0].evidence.reason, '提出なし')
@@ -439,7 +463,7 @@ test('列挙: symlink はディレクトリを辿らず、ファイルは辿り�
   symlinkSync(path.join(repo, 'plain.ts'), path.join(repo, 'filelink.ts'))
   symlinkSync(path.join(repo, 'gone.ts'), path.join(repo, 'broken.ts'))
   const st = initOk(t, repo, ['x'])
-  const files = readJson(path.join(st, 'files.json')).files.map((f) => f.path)
+  const files = readJson(path.join(st, 'locate', 'files.json')).files.map((f) => f.path)
   // dirlink の下（real/file.ts の二重計上）は無く、filelink.ts はリンクの path で入り、broken.ts は捨てられる。
   assert.deepEqual(files, ['filelink.ts', 'plain.ts', 'real/file.ts'])
 })
@@ -468,9 +492,9 @@ test('詰め合わせ: 共通分は 1 回だけ数える。用語が 33 件で�
   const r = run(['init', '--state', st, '--repo', repo, '--roles', rolesFile, ...terms.flatMap((x) => ['--term', x])])
   assert.equal(r.status, 0, r.stdout)
   proposeRound(t, st, { t1: [{ names: ['Feature00Service'], paths: ['src/mod00/feature-00-service.ts'] }] })
-  const meta = readJson(path.join(st, 'meta.json'))
+  const meta = readJson(path.join(st, 'locate', 'meta.json'))
   assert.equal(meta.agents_launched, 1, '提案の段は 1 体で済む')
-  const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId = Object.fromEntries(readJson(path.join(st, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   // 既定の上限 32 の残りで裏取りの段が始まる（verifyRound が段を照らす）。
   verifyRound(t, st, (e) => byId[e.id].paths[0])
   const fin = run(['next', '--state', st])
@@ -507,13 +531,13 @@ test('裏取りの作業集合: 役用ディレクトリに対応のパスは無
   proposeRound(t, st, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
   const vx = run(['next', '--state', st])
   assert.equal(vx.body.stage, 'verify')
-  const wd = path.join(st, 'verify', `${vx.body.call}-w1`)
+  const wd = path.join(st, 'locate', 'verify', `${vx.body.call}-w1`)
   const assignment = readJson(path.join(wd, 'assignment.json'))
   assert.equal(assignment.entries.length, 1)
   assert.deepEqual(Object.keys(assignment.entries[0]).sort(), ['id', 'names', 'term'])
   // 役用ディレクトリのどの JSON にも、対応（用語と paths の組）は存在しない。
-  assert.deepEqual(readJson(path.join(wd, 'map.json')).entries, [])
-  for (const f of readdirSync(wd).filter((x) => x.endsWith('.json'))) {
+  assert.deepEqual(readJson(path.join(wd, 'locate', 'map.json')).entries, [])
+  for (const f of readdirSync(wd, { recursive: true }).filter((x) => x.endsWith('.json'))) {
     const doc = JSON.parse(readFileSync(path.join(wd, f), 'utf8'))
     const walk = (v) => {
       if (Array.isArray(v)) return v.forEach(walk)
@@ -533,8 +557,23 @@ test('裏取りの作業集合: 役用ディレクトリに対応のパスは無
   const ig = run(['ingest', '--state', st, '--call', vx.body.call])
   assert.equal(ig.status, 0, ig.stdout)
   assert.equal(ig.body.submitted_results, 1)
-  assert.equal(readJson(path.join(st, 'map.json')).entries[0].status, 'verified')
+  assert.equal(readJson(path.join(st, 'locate', 'map.json')).entries[0].status, 'verified')
   assert.equal(run(['query', '--state', st, '--term', 'thing']).body.status, 'found')
+})
+
+test('ingest: 裏取り役の result.json が壊れた symlink でも ingest 全体が落ちず呼び出しを閉じる', (t) => {
+  const repo = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
+  const st = initOk(t, repo, ['thing'])
+  proposeRound(t, st, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
+  const vx = run(['next', '--state', st])
+  assert.equal(vx.body.stage, 'verify')
+  const wd = path.join(st, 'locate', 'verify', `${vx.body.call}-w1`)
+  symlinkSync(path.join(tmp(t, 'cs-missing-'), 'nope.json'), path.join(wd, 'result.json'))
+  const ig = run(['ingest', '--state', st, '--call', vx.body.call])
+  assert.equal(ig.status, 0, ig.stdout)
+  assert.equal(ig.body.closed, true)
+  assert.equal(ig.body.result_problems.length, 1)
+  assert.equal(readJson(path.join(st, 'locate', 'map.json')).entries[0].evidence.kind, 'no_submit')
 })
 
 test('query と status: 主たる対応が落ちたら先頭は次の使用可の対応になり、開示の区分が用語を漏らさない', (t) => {
@@ -549,7 +588,7 @@ test('query と status: 主たる対応が落ちたら先頭は次の使用可�
       { names: ['ThingView'], paths: ['src/ui/ThingView.tsx'] },
     ],
   })
-  const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId = Object.fromEntries(readJson(path.join(st, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   verifyRound(t, st, (e) => (byId[e.id].names[0] === 'ThingService' ? null : byId[e.id].paths[0]))
   const q = run(['query', '--state', st, '--term', 'ものの状態'])
   assert.equal(q.body.status, 'found')
@@ -561,7 +600,7 @@ test('query と status: 主たる対応が落ちたら先頭は次の使用可�
   const repo2 = mkRepo(t, { 'src/thing.ts': 'export const thing = 1\n' })
   const st2 = initOk(t, repo2, ['thing'])
   proposeRound(t, st2, { thing: [{ names: ['thing'], paths: ['src/thing.ts'] }] })
-  const byId2 = Object.fromEntries(readJson(path.join(st2, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId2 = Object.fromEntries(readJson(path.join(st2, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   verifyRound(t, st2, (e) => byId2[e.id].paths[0])
   assert.equal(run(['query', '--state', st2, '--term', 'thing']).body.status, 'found')
   writeFileSync(path.join(repo2, 'src/thing.ts'), 'export const thing = 2\n')
@@ -591,18 +630,16 @@ test('裏取りの提出: 途中で対象ファイルが変わって対応が無
   // verdicts に無効になった対応を含める場合。
   const a = setup()
   writeFileSync(path.join(a.repo, 'src/thing.ts'), 'export const thing = 2\n')
-  const rf1 = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
-  writeFileSync(rf1, JSON.stringify({ verdicts: [{ entry: a.entry, searches: 1, arrived_path: 'src/thing.ts' }] }))
-  const sb1 = run(['submit', '--state', a.st, '--call', a.call, '--worker', 'w1', '--result', rf1])
+  writeVerifyResult(a.st, a.call, 'w1', { verdicts: [{ entry: a.entry, searches: 1, arrived_path: 'src/thing.ts' }] })
+  const sb1 = run(['submit', '--state', a.st, '--call', a.call, '--worker', 'w1'])
   assert.equal(sb1.status, 0, sb1.stdout)
   assert.deepEqual(sb1.body.recorded, { verified: 0, rejected: 0 })
-  assert.equal(readJson(path.join(a.st, 'map.json')).entries[0].status, 'invalid')
+  assert.equal(readJson(path.join(a.st, 'locate', 'map.json')).entries[0].status, 'invalid')
   // verdicts から無効になった対応を外す場合。
   const b = setup()
   writeFileSync(path.join(b.repo, 'src/thing.ts'), 'export const thing = 2\n')
-  const rf2 = path.join(tmp(t, 'cs-result-'), 'verdicts.json')
-  writeFileSync(rf2, JSON.stringify({ verdicts: [] }))
-  const sb2 = run(['submit', '--state', b.st, '--call', b.call, '--worker', 'w1', '--result', rf2])
+  writeVerifyResult(b.st, b.call, 'w1', { verdicts: [] })
+  const sb2 = run(['submit', '--state', b.st, '--call', b.call, '--worker', 'w1'])
   assert.equal(sb2.status, 0, sb2.stdout)
   assert.deepEqual(sb2.body.recorded, { verified: 0, rejected: 0 })
 })
@@ -614,20 +651,20 @@ test('提出の拒否: refresh の結果は保存され、claim が今の hash �
   const cl = run(['claim', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   const oldHash = cl.body.files[0].hash
   writeFileSync(path.join(repo, 'src/thing.ts'), 'export const thing = 2\n')
-  const mk = (hash) => {
-    const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
-    writeFileSync(rf, JSON.stringify({ terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: ['src/thing.ts'] }] }], basis_hashes: { 'src/thing.ts': hash } }))
-    return rf
+  const writeFor = (hash) => {
+    writeProposeResult(st, nx.body.call, 'w1', { terms: [{ term: 'thing', proposals: [{ names: ['thing'], paths: ['src/thing.ts'] }] }], basis_hashes: { 'src/thing.ts': hash } })
   }
-  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', mk(oldHash)])
+  writeFor(oldHash)
+  const sb = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(sb.status, 2, sb.stdout)
   assert.ok(sb.body.problems.join(' ').includes('hash'))
   // 拒否されても、files.json の hash は今の内容に更新されて保存されている。
-  const saved = readJson(path.join(st, 'files.json')).files[0]
+  const saved = readJson(path.join(st, 'locate', 'files.json')).files[0]
   assert.notEqual(saved.hash, oldHash)
   const cl2 = run(['claim', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(cl2.body.files[0].hash, saved.hash)
-  const sb2 = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', mk(saved.hash)])
+  writeFor(saved.hash)
+  const sb2 = run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   assert.equal(sb2.status, 0, sb2.stdout)
 })
 
@@ -636,9 +673,8 @@ test('結果ファイルの形: proposals の形が違っても TypeError でな
   const st = initOk(t, repo, ['thing'])
   const nx = run(['next', '--state', st])
   const submit = (res) => {
-    const rf = path.join(tmp(t, 'cs-result-'), 'propose.json')
-    writeFileSync(rf, JSON.stringify(res))
-    return run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1', '--result', rf])
+    writeProposeResult(st, nx.body.call, 'w1', res)
+    return run(['submit', '--state', st, '--call', nx.body.call, '--worker', 'w1'])
   }
   const r1 = submit({ terms: [{ term: 'thing', proposals: {} }], basis_hashes: {} })
   assert.equal(r1.status, 2, r1.stdout)
@@ -721,7 +757,7 @@ function priorRun(t, repo, root, terms, props, { reject = [], noSubmit = false }
     assert.equal(nx.body.stage, 'verify')
     if (noSubmit) assert.equal(run(['ingest', '--state', st, '--call', nx.body.call]).status, 0)
     else {
-      const byId = Object.fromEntries(readJson(path.join(st, 'map.json')).entries.map((e) => [e.id, e]))
+      const byId = Object.fromEntries(readJson(path.join(st, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
       verifyRound(t, st, (e) => (reject.includes(e.names[0]) ? null : byId[e.id].paths[0]))
     }
     assert.equal(run(['next', '--state', st]).body.stop, true)
@@ -729,12 +765,12 @@ function priorRun(t, repo, root, terms, props, { reject = [], noSubmit = false }
   return init
 }
 // 前の stateDir に書かないことの照合用: 直下のファイル一覧と map・meta・files の中身。
-const stateBytes = (st) => ({ list: readdirSync(st).sort(), ...Object.fromEntries(['map.json', 'meta.json', 'files.json'].map((f) => [f, readFileSync(path.join(st, f), 'utf8')])) })
+const stateBytes = (st) => ({ list: readdirSync(path.join(st, 'locate')).sort(), ...Object.fromEntries(['map.json', 'meta.json', 'files.json'].map((f) => [f, readFileSync(path.join(st, 'locate', f), 'utf8')])) })
 // 不変条件: 全ての対応が hashes と carried_from を持ち、hashes は paths の全てについての写しの hash。
 // carried_from 付きの対応は verified・assignment null で、hashes が新しい files.json と等しい。
 function assertCarriedInvariant(st) {
-  const files = new Map(readJson(path.join(st, 'files.json')).files.map((f) => [f.path, f.hash]))
-  for (const e of readJson(path.join(st, 'map.json')).entries) {
+  const files = new Map(readJson(path.join(st, 'locate', 'files.json')).files.map((f) => [f.path, f.hash]))
+  for (const e of readJson(path.join(st, 'locate', 'map.json')).entries) {
     assert.ok('hashes' in e && 'carried_from' in e, `${e.id}: hashes と carried_from を持つ`)
     assert.deepEqual(Object.keys(e.hashes).sort(), [...e.paths].sort(), `${e.id}: hashes は paths の全てを持つ`)
     if (e.carried_from === null) continue
@@ -806,7 +842,7 @@ test('持ち越し: 1 ファイルを変えると、それに触れる用語と�
   assert.deepEqual(r2.carried.terms, ['a'])
   assert.deepEqual(proposalTerms(r2.state), ['b', 'zzz'])
   proposeRound(t, r2.state, { b: [{ names: ['BService'], paths: ['src/b.ts'] }], zzz: [] })
-  const byId = Object.fromEntries(readJson(path.join(r2.state, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId = Object.fromEntries(readJson(path.join(r2.state, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   verifyRound(t, r2.state, (e) => byId[e.id].paths[0])
   assert.equal(run(['next', '--state', r2.state]).body.stop, true)
   const qa = query(r2.state, 'a')
@@ -826,7 +862,7 @@ test('持ち越し: 今回の --term に無い用語も持ち越して登録し�
   const requested = ['c']
   const r2 = initStore(t, repo, requested, root)
   assert.deepEqual(r2.carried.terms, ['a', 'b'])
-  assert.deepEqual(readJson(path.join(r2.state, 'meta.json')).terms.map((x) => x.normalized_term), ['c', 'a', 'b'], '--term の順の後に、持ち越した用語を前の表の順で続ける')
+  assert.deepEqual(readJson(path.join(r2.state, 'locate', 'meta.json')).terms.map((x) => x.normalized_term), ['c', 'a', 'b'], '--term の順の後に、持ち越した用語を前の表の順で続ける')
   assert.deepEqual(proposalTerms(r2.state), ['c'])
   proposeRound(t, r2.state, { c: [] })
   assert.equal(run(['next', '--state', r2.state]).body.stop, true)
@@ -855,7 +891,7 @@ test('持ち越し: 前の run の途中で主が無効になった用語は何�
   const r1 = priorRun(t, repo, root, ['a'], { a: abProps().a })
   writeFileSync(path.join(repo, 'src/a.ts'), 'export class AService { run() { return 2 } }\n')
   assert.equal(run(['next', '--state', r1.state]).body.stop, true)
-  const before = readJson(path.join(r1.state, 'map.json')).entries.map((e) => [e.names[0], e.status])
+  const before = readJson(path.join(r1.state, 'locate', 'map.json')).entries.map((e) => [e.names[0], e.status])
   assert.deepEqual(before, [['AService', 'invalid'], ['AView', 'verified']], '前提: 主だけが run の中で無効')
   const r2 = initStore(t, repo, ['a'], root)
   assert.deepEqual(r2.carried.terms, [])
@@ -885,7 +921,7 @@ const XM = { names: ['XService'], paths: ['src/x.ts', 'src/ui/xView.tsx'] }
 // verified と提出なしの rejected・proposed が同じ用語に並ぶ表は本物の CLI では作れない
 // （1 用語の対応は同じ提案の担当から生まれ、提出は担当ごとに全部か無し）ので、この 2 種だけ前の map.json を手で書き換える。
 const handEdit = (kind) => ({ repo, st1 }) => {
-  const mp = path.join(st1, 'map.json')
+  const mp = path.join(st1, 'locate', 'map.json')
   const m = readJson(mp)
   const e = m.entries.find((x) => x.names[0] === 'XView')
   assert.equal(e.status, 'verified')
@@ -895,14 +931,14 @@ const handEdit = (kind) => ({ repo, st1 }) => {
 const invalidateInRun = ({ repo, st1 }) => {
   writeFileSync(path.join(repo, 'src/x.ts'), 'export class XService { run() { return 2 } }\n')
   assert.equal(run(['next', '--state', st1]).body.stop, true)
-  assert.equal(readJson(path.join(st1, 'map.json')).entries.find((e) => e.names[0] === 'XService').status, 'invalid', '前提: 主が run の中で無効')
+  assert.equal(readJson(path.join(st1, 'locate', 'map.json')).entries.find((e) => e.names[0] === 'XService').status, 'invalid', '前提: 主が run の中で無効')
 }
 // 前の run の後で x.ts を変え、前の files.json も今の hash に書き換える（files.json だけが
 // 先に保存された状態の模擬。照合が対応の hashes で行われ、files.json に依らないことを照らす）。
 const changeAfter = ({ repo, st1 }) => {
   writeFileSync(path.join(repo, 'src/x.ts'), 'export class XService { run() { return 2 } }\n')
   const now = enumerateTree(repo).find((f) => f.path === 'src/x.ts')
-  const fp = path.join(st1, 'files.json')
+  const fp = path.join(st1, 'locate', 'files.json')
   const files = readJson(fp)
   const f = files.files.find((x) => x.path === 'src/x.ts')
   f.hash = now.hash
@@ -913,7 +949,7 @@ const removeAfter = ({ repo }) => rmSync(path.join(repo, 'src/x.ts'))
 const changeView = ({ repo }) => writeFileSync(path.join(repo, 'src/ui/xView.tsx'), 'export const XView = () => 1\n')
 // 本物の CLI は対応の paths の全てについて hashes を書くので、一部が欠けた表は手で書き換える。
 const dropHash = ({ st1 }) => {
-  const mp = path.join(st1, 'map.json')
+  const mp = path.join(st1, 'locate', 'map.json')
   const m = readJson(mp)
   const e = m.entries.find((x) => x.paths.length === 2)
   assert.equal(e.status, 'verified')
@@ -950,10 +986,10 @@ for (const row of CARRY_ROWS) {
     const root = storeRoot(t)
     const r1 = priorRun(t, repo, root, row.run1, row.props, { reject: row.reject || [], noSubmit: !!row.noSubmit })
     if (row.after) row.after({ repo, st1: r1.state })
-    const prevEntries = readJson(path.join(r1.state, 'map.json')).entries
+    const prevEntries = readJson(path.join(r1.state, 'locate', 'map.json')).entries
     const r2 = initStore(t, repo, row.run2, root)
     assert.deepEqual(r2.carried.terms, row.carried, '持ち越した用語')
-    const copied = readJson(path.join(r2.state, 'map.json')).entries.filter((e) => e.carried_from !== null)
+    const copied = readJson(path.join(r2.state, 'locate', 'map.json')).entries.filter((e) => e.carried_from !== null)
     assert.deepEqual(copied.map((e) => e.names[0]), row.copied, '写した対応（前の表の順）')
     for (const e of copied) {
       const src = prevEntries.find((p) => p.id === e.carried_from.entry)
@@ -961,7 +997,7 @@ for (const row of CARRY_ROWS) {
       assert.equal(e.carried_from.state, realpathSync(r1.state))
       assert.deepEqual([e.names, e.paths, e.hashes, e.evidence], [src.names, src.paths, src.hashes, src.evidence], `${e.id}: 前の値のまま`)
     }
-    assert.deepEqual(readJson(path.join(r2.state, 'meta.json')).terms.map((x) => x.normalized_term), row.registered, '登録された用語')
+    assert.deepEqual(readJson(path.join(r2.state, 'locate', 'meta.json')).terms.map((x) => x.normalized_term), row.registered, '登録された用語')
     assert.deepEqual(proposalTerms(r2.state), row.propose, '最初の next が提案に回す用語')
     assertCarriedInvariant(r2.state)
   })
@@ -1015,9 +1051,9 @@ test('持ち越し: 持ち越した対応とこの run の対応が、query の�
   const root = storeRoot(t)
   // run1 は表記 A、run2 は a で頼む（照合キーは同じ）。
   const r1 = priorRun(t, repo, root, ['A', 'b'], abProps('A'))
-  const prev = readJson(path.join(r1.state, 'map.json')).entries
+  const prev = readJson(path.join(r1.state, 'locate', 'map.json')).entries
   // この run で作った対応は hashes（依った写しの hash）を持ち、carried_from は null。
-  const files1 = new Map(readJson(path.join(r1.state, 'files.json')).files.map((f) => [f.path, f.hash]))
+  const files1 = new Map(readJson(path.join(r1.state, 'locate', 'files.json')).files.map((f) => [f.path, f.hash]))
   for (const e of prev) {
     assert.equal(e.carried_from, null)
     assert.deepEqual(e.hashes, Object.fromEntries(e.paths.map((p) => [p, files1.get(p)])))
@@ -1027,7 +1063,7 @@ test('持ち越し: 持ち越した対応とこの run の対応が、query の�
   const expectCarried = { from: realpathSync(r1.state), terms: ['a'], entries: { verified: 2, invalid: 0 } }
   assert.deepEqual(r2.carried, expectCarried, 'init の出力')
   proposeRound(t, r2.state, { b: [{ names: ['BService'], paths: ['src/b.ts'] }] })
-  const byId = Object.fromEntries(readJson(path.join(r2.state, 'map.json')).entries.map((e) => [e.id, e]))
+  const byId = Object.fromEntries(readJson(path.join(r2.state, 'locate', 'map.json')).entries.map((e) => [e.id, e]))
   verifyRound(t, r2.state, (e) => byId[e.id].paths[0])
   const qa = query(r2.state, 'a')
   assert.deepEqual(qa.basis.map((b) => b.term), ['a', 'a'], '今回の --term の表記に揃える')
@@ -1065,7 +1101,7 @@ test('持ち越しの限界: 旧ファイルが変わらなければ、新しい
   const r2 = initStore(t, repo, ['thing'], root)
   assert.deepEqual(r2.carried.terms, ['thing'])
   assert.deepEqual(query(r2.state, 'thing').paths, ['src/old.ts'])
-  assert.ok(readJson(path.join(r2.state, 'files.json')).files.some((f) => f.path === 'src/new.ts'), '追加されたファイルは列挙に入る')
+  assert.ok(readJson(path.join(r2.state, 'locate', 'files.json')).files.some((f) => f.path === 'src/new.ts'), '追加されたファイルは列挙に入る')
 })
 
 // 拒否: 終了状態 2 で、置き場の下に何も作らない。理由の文面も照らす。
@@ -1080,7 +1116,7 @@ test('持ち越しの拒否: --state と --store の両方、またはどちら�
   assert.equal(both.status, 2, both.stdout)
   const bothMsg = both.body.problems.join(' ')
   assert.ok(bothMsg.includes('--state') && bothMsg.includes('--store') && !bothMsg.includes('受け付けない引数'), both.stdout)
-  assert.ok(!existsSync(path.join(st, 'map.json')))
+  assert.ok(!existsSync(path.join(st, 'locate', 'map.json')))
   assert.deepEqual(treeUnder(root), [])
   const neither = run(['init', '--repo', repo, '--term', 'a'])
   assert.equal(neither.status, 2, neither.stdout)
@@ -1106,7 +1142,7 @@ for (const [name, write] of [
     const repo = mkRepo(t, { 'a.ts': 'export const a = 1\n' })
     const root = storeRoot(t)
     const r1 = initStore(t, repo, ['a'], root)
-    write(path.join(r1.state, 'map.json'))
+    write(path.join(r1.state, 'locate', 'map.json'))
     const before = readdirSync(path.join(root, r1.key)).sort()
     const r = run(['init', '--store', root, '--repo', repo, '--term', 'a'])
     assert.equal(r.status, 2, r.stdout)

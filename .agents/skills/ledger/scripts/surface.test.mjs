@@ -17,7 +17,7 @@ function exportsOfApi() {
 
 // api.md の表のとおりの分類。
 const EXPECTED = {
-  bind: ['openLedger'],
+  bind: ['openLedger', 'readLatestOwn'],
   read: ['readContract', 'listContracts', 'readLog'],
   kinds: ['KIND'],
   pure: [
@@ -29,7 +29,7 @@ const EXPECTED = {
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN']
 const LEDGER_OPS = [
-  'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'readOwn', 'writeOwn', 'appendOwn', 'writeLauncher', 'resultPath',
+  'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'appendOwn', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'writeContract', 'removeContract', 'log', 'retract',
 ]
 
