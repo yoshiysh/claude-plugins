@@ -52,6 +52,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `withLock(fn, { name = 'ledger.lock' } = {})` | 自分の台帳の置き場の lock の中で `fn` を流す。取れなければ `lockWaitMs` で `LedgerError`（`busy: true`）。古い lock は奪わず、`staleIsBusy` でなければ手で消す案内つきの拒否（busy なし） |
 | `init(L)` | 台帳 `ledger.json` を作る。既にあれば拒む。共通の枠（下）を照らす |
 | `load(validate)` | 台帳を読み、共通の枠と `validate(L)`（スキルが渡す。問題の文の配列を返す）で照らし、どちらかに問題があれば「新しい stateDir で init からやり直す」案内の `LedgerError` |
+| `loadOrNull(validate)` | 台帳ファイルが無いときだけ `null` を返し、存在する場合は `load(validate)` と同じ照合で読む（JSON 破損や形式違反はそのまま投げる） |
 | `save(L, { derive } = {})` | `derive(L)`（あれば。audit の `board` の写しをここで作る）→ `L.rev += 1` → atomic に書く |
 | `writeSnap(text) → path` | `snap/<sha256 の先頭 16>.txt`。既にあって中身の hash が名前と違えば書き直す |
 | `readOwn(rel)`・`writeOwn(rel, text)`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」 |

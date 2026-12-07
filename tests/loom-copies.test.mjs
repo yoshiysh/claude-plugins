@@ -118,6 +118,22 @@ test('全ての loom の Workflow source の写しの区間は正本と同じ文
   assert.deepEqual(problems, [])
 })
 
+test('probe-run.js と audit-run.js の共有検査（SEVERITIES・CLAIM_KINDS・AUDIT_EVIDENCE_LEVELS・checkGroups）が同じ文・同じ値', () => {
+  const auditPath = path.join(ROOT, '.agents', 'skills', 'audit', 'scripts', 'audit-run.js')
+  const probePath = path.join(ROOT, '.agents', 'skills', 'probe', 'scripts', 'probe-run.js')
+  const extract = (p) => {
+    const s = readFileSync(p, 'utf8')
+    const body = s.slice(s.indexOf('// <checks>'), s.indexOf('// </checks>'))
+    return new Function(`${body}\nreturn { SEVERITIES, CLAIM_KINDS, AUDIT_EVIDENCE_LEVELS, checkGroups }`)()
+  }
+  const a = extract(auditPath)
+  const p = extract(probePath)
+  assert.deepEqual(p.SEVERITIES, a.SEVERITIES)
+  assert.deepEqual(p.CLAIM_KINDS, a.CLAIM_KINDS)
+  assert.deepEqual(p.AUDIT_EVIDENCE_LEVELS, a.AUDIT_EVIDENCE_LEVELS)
+  assert.equal(String(p.checkGroups), String(a.checkGroups))
+})
+
 // ---------------- 照合の道具自身の負例（docs/guidelines/testing.md「検査ツール自身にも負例」） ----------------
 
 // 正本から作った source の見本。<wave-loop> は正本の区間をそのまま、rowsOk の宣言と注釈だけを足す。

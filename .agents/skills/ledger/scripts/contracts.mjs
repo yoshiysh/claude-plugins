@@ -141,7 +141,7 @@ export const PROBE_QUERY_SCHEMA = obj({
   bundle_id: text,
   stage_label: text,
   plan_guide: orNull(str),
-  group: obj({ enabled: bool, guide: str, schema_hint: str }),
+  group: obj({ enabled: bool, guide: str, schema_hint: str, keys: list(text) }, ['keys']),
   units: list(obj({ id: text, path: text, file: text, start: int0, end: int0, context: bool })),
   facts: list(obj({
     id: text,

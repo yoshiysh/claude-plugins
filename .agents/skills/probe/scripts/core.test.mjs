@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import {
-  DRY_ROUNDS, RETRO_MAX_ROUNDS, answerOf, checkConfirmResult, checkExamResult, decide, groupTargetKeys,
+  DRY_ROUNDS, RETRO_MAX_ROUNDS, answerOf, checkConfirmResult, checkExamResult, decide, fallbackTextsFor, groupTargetKeys,
   needsConfirm, newLedger, packExamBatch, settleRound,
 } from './probe-core.mjs'
 
@@ -114,6 +116,20 @@ test('checkExamResult と checkConfirmResult: 引用不一致は exam で拒否�
 
   const cUnv = checkConfirmResult(it, { verdict: 'agree', reason: '妥当', quote: '存在しない引用文をここに書く' }, read)
   assert.deepEqual(cUnv, { problems: [], unverifiable: true })
+})
+
+test('readable_files が空のときは basis/related の事実本文で引用照合する（偽の引用は exam 拒否・confirm unverifiable）', () => {
+  const it = mkIntent('I1', { readable_files: [], basis: ['E1'] })
+  const L = { facts: [{ id: 'E1', quote: '終了状態 2 の仕様に対して 1 を返した', claim: '終了状態の不一致', locations: [] }] }
+  const fb = fallbackTextsFor(L, it)
+  assert.equal(checkExamResult(it, { verdict: 'keep', summary: '一致', quote: '終了状態 2 の仕様に対して 1 を返した' }, () => null, fb).length, 0)
+  assert.ok(checkExamResult(it, { verdict: 'keep', summary: '偽', quote: '事実本文には存在しない架空の引用文' }, () => null, fb).some((x) => x.includes('quote')))
+  assert.deepEqual(checkConfirmResult(it, { verdict: 'agree', reason: '妥当', quote: '事実本文には存在しない架空の引用文' }, () => null, fb), { problems: [], unverifiable: true })
+})
+
+test('roles.json の既定値では probe_examiner と probe_verifier が別モデルになっている', () => {
+  const roles = JSON.parse(readFileSync(path.join(import.meta.dirname, 'roles.json'), 'utf8'))
+  assert.notEqual(roles.probe_examiner.model, roles.probe_verifier.model)
 })
 
 test('settleRound と decide: 計画ありモードで受理が増えない巡が DRY_ROUNDS 続くと収束する', () => {

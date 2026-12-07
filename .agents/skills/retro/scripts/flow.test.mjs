@@ -197,3 +197,41 @@ test('前提検証が unverifiable のときは holds に倒さず差し戻し�
   assert.equal(r3.routes[0].target, 'human')
   assert.equal(r3.human.length, 1)
 })
+
+test('前提検証で holds + disagree および refuted + disagree は対称に undecided（human 送り）になる', (t) => {
+  for (const verdict of ['holds', 'refuted']) {
+    const s = setup(t)
+    assert.equal(s.r.code, 0)
+    const text = `disagree 検証用エラー (${verdict})`
+    for (const evId of ['D-c1', 'D-c2']) {
+      const ef = s.writeEvents(`${evId}.json`, [{ id: evId, gate: 'audit:impl', kind: 'finding', text, layer: '実装', unit: 'U1' }])
+      const n1 = cli('next', '--state', s.state, '--events', ef)
+      s.putProbeAnswer(n1.answer_file, {
+        schema: 1, bundle_id: n1.bundle_id,
+        judgments: [{
+          intent_id: 'I-p-1', key: 'k', verdict: 'supported', summary: '実装ミス', quote: text,
+          support: [evId], basis: [evId], layer: '実装', added_findings: [],
+          confirm: { verdict: 'agree', quote: text, reason: '妥当', layer: '実装' },
+        }],
+        undecided: [], groups: null,
+      })
+      assert.equal(cli('next', '--state', s.state).stop, 'complete')
+    }
+    const ef3 = s.writeEvents('D-c3.json', [{ id: 'D-c3', gate: 'audit:impl', kind: 'finding', text, layer: '実装', unit: 'U1' }])
+    const n3 = cli('next', '--state', s.state, '--events', ef3)
+    assert.equal(n3.mode, 'premise')
+    s.putProbeAnswer(n3.answer_file, {
+      schema: 1, bundle_id: n3.bundle_id,
+      judgments: [{
+        intent_id: 'I-prem-1', key: 'k', verdict, summary: '判定役の結論', quote: text,
+        support: ['D-c3'], basis: ['D-c3'], added_findings: [],
+        confirm: { verdict: 'disagree', quote: text, reason: '確認役が反対した' },
+      }],
+      undecided: [], groups: null,
+    })
+    assert.equal(cli('next', '--state', s.state).stop, 'complete')
+    const routes = readContract(s.state, KIND.RETRO_ROUTES)
+    assert.equal(routes.routes[0].target, 'human', `${verdict} + disagree は human になる`)
+    assert.equal(routes.routes[0].premise_refuted, false)
+  }
+})

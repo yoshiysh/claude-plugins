@@ -98,7 +98,7 @@ function checkGroups(rep, keys) {
     if (!isStr(g.id) || gids.has(g.id)) p.push(`群の id が空か重複: ${g.id}`)
     gids.add(g.id)
     if (!isStr(g.root_cause)) p.push(`群 ${g.id} の root_cause が空`)
-    if (!AUDIT_LAYERS.includes(g.layer)) p.push(`群 ${g.id} の layer が不正: ${g.layer}`)
+    if (!AUDIT_LAYERS.includes(g.layer)) p.push(`群 ${g.id} の layer が不正`)
     if (!arr(g.keys).length) p.push(`群 ${g.id} の keys が空`)
     for (const k of arr(g.keys)) count.set(k, (count.get(k) || 0) + 1)
   }
@@ -123,7 +123,7 @@ const COMMON = `
 - 台帳を書くのは CLI だけ。入力は claim と query の出力と、そこが指す読めるファイル（readable_files）にあり、出力は結果の JSON を result_path に書いて submit で出す。
 - 対象ファイルや写しを変えない。書いてよいのは claim が渡した result_path だけ。
 - 読めなかったもの・決められないものは推測で埋めない。
-- 引用は読めるファイルの本文からの逐語の写しにする。${QUOTE_RULE}
+- 引用は読めるファイルの本文からの逐語の写しにする（readable_files が空のときは、basis・related の事実の本文から逐語で引用する）。${QUOTE_RULE}
 `
 
 const GUIDES = {

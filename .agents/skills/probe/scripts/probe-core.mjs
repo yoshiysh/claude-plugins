@@ -24,7 +24,7 @@ export const rangeText = (text, start, end) => String(text ?? '').split('\n').sl
 
 // 問いの束から初期台帳を組む（誰が呼んだかは持たない）。
 export function newLedger({ query, roles, config = {} }) {
-  const seeded = (query.intents || []).length > 0
+  const seeded = (query.intents || []).length > 0 || !!(query.group && query.group.enabled && Array.isArray(query.group.keys))
   const baseCap = lineOf(roles, READER_ROLES)
   const intents = (query.intents || []).map((it) => ({
     id: it.id,
@@ -110,8 +110,13 @@ export function packExamBatch(L, maxBytes = L.bundle_cap) {
   return out
 }
 
-// 束ねの対象となる確定指摘 key（finding 系で確定し、かつ参照のみ・義務/層未指定で除外されない basis[0]）。
+// 束ねの対象となる確定指摘 key。
+// group.keys が明示されていればそれをそのまま使い、未指定時は finding 系で確定した basis[0] を使う。
+// ただし exam で新規 added_findings が受理された場合、その ID は呼び出し側で採番されるためここでは束ねず空を返す。
 export function groupTargetKeys(L) {
+  if (L.group_cfg && Array.isArray(L.group_cfg.keys)) return [...L.group_cfg.keys]
+  const hasAdded = L.intents.some((it) => it.state === 'closed' && it.exam && C.arr(it.exam.added_findings).length > 0 && (!it.confirm || it.confirm.verdict === 'agree'))
+  if (hasAdded) return []
   const factMap = new Map(L.facts.map((f) => [f.id, f]))
   const unitMap = new Map(L.units.map((u) => [u.id, u]))
   const onlyContext = (f) => {
@@ -136,7 +141,7 @@ export function groupTargetKeys(L) {
   return keys
 }
 
-const isAcceptedHypothesis = (i) => i.state === 'closed' && i.exam && i.exam.verdict !== 'refuted' && i.confirm && i.confirm.verdict === 'agree'
+export const isAcceptedHypothesis = (i) => i.state === 'closed' && i.exam && i.exam.verdict !== 'refuted' && i.confirm && i.confirm.verdict === 'agree'
 
 // 計画ありモードの巡の収束判定。
 export function settleRound(L) {
@@ -184,22 +189,43 @@ export function decide(L) {
 }
 
 // ---------------- 提出の照合 ----------------
-export function readableQuoteOk(quote, readableFiles, readFileText) {
-  if (!C.isStr(quote)) return '引用が空'
-  if (!readableFiles || !readableFiles.length) return null
-  for (const rf of readableFiles) {
-    const text = readFileText(rf)
-    if (text != null && !quoteProblem(quote, text)) return null
+export function fallbackTextsFor(L, it) {
+  const factMap = new Map(C.arr(L.facts).map((f) => [f.id, f]))
+  const out = []
+  for (const id of [...C.arr(it.basis), ...C.arr(it.related)]) {
+    const f = factMap.get(id)
+    if (!f) continue
+    if (C.isStr(f.quote)) out.push(f.quote)
+    if (C.isStr(f.claim)) out.push(f.claim)
+    for (const loc of C.arr(f.locations)) if (loc && C.isStr(loc.quote)) out.push(loc.quote)
   }
-  return '引用が読めるファイルのどれにも逐語で無い'
+  return out
 }
 
-export function checkExamResult(it, rep, readFileText) {
+export function readableQuoteOk(quote, readableFiles, readFileText, fallbackTexts = []) {
+  if (!C.isStr(quote)) return '引用が空'
+  if (readableFiles && readableFiles.length) {
+    for (const rf of readableFiles) {
+      const text = readFileText(rf)
+      if (text != null && !quoteProblem(quote, text)) return null
+    }
+    return '引用が読めるファイルのどれにも逐語で無い'
+  }
+  if (fallbackTexts && fallbackTexts.length) {
+    for (const t of fallbackTexts) {
+      if (!quoteProblem(quote, t)) return null
+    }
+    return '引用が根拠の事実の本文のどれにも逐語で無い'
+  }
+  return null
+}
+
+export function checkExamResult(it, rep, readFileText, fallbackTexts = []) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   if (!it.verdicts.includes(rep.verdict)) p.push(`verdict が閉集合（${it.verdicts.join('・')}）の外: ${rep.verdict}`)
   if (!C.isStr(rep.summary)) p.push('summary が空')
-  const qe = readableQuoteOk(rep.quote, it.readable_files, readFileText)
+  const qe = readableQuoteOk(rep.quote, it.readable_files, readFileText, fallbackTexts)
   if (qe) p.push(`quote: ${qe}`)
   if (rep.support !== undefined && (!Array.isArray(rep.support) || rep.support.some((s) => !C.isStr(s)))) {
     p.push('support は非空文字列の配列である必要がある')
@@ -207,7 +233,7 @@ export function checkExamResult(it, rep, readFileText) {
   for (const af of C.arr(rep.added_findings)) {
     if (!af || typeof af !== 'object') { p.push('added_findings の要素が object でない'); continue }
     if (!C.isStr(af.claim)) p.push('added_findings.claim が空')
-    const afq = readableQuoteOk(af.quote, it.readable_files, readFileText)
+    const afq = readableQuoteOk(af.quote, it.readable_files, readFileText, fallbackTexts)
     if (afq) p.push(`added_findings.quote: ${afq}`)
     if (!C.AUDIT_LAYERS.includes(af.layer)) p.push(`added_findings.layer が不正: ${af.layer}`)
     if (!C.SEVERITIES.includes(af.severity)) p.push(`added_findings.severity が不正: ${af.severity}`)
@@ -218,14 +244,14 @@ export function checkExamResult(it, rep, readFileText) {
     if (!locs.length) p.push('added_findings.locations が空')
     for (const loc of locs) {
       if (!loc || typeof loc !== 'object') { p.push('added_findings.locations の要素が object でない'); continue }
-      const lq = readableQuoteOk(loc.quote, it.readable_files, readFileText)
+      const lq = readableQuoteOk(loc.quote, it.readable_files, readFileText, fallbackTexts)
       if (lq) p.push(`added_findings.locations.quote: ${lq}`)
     }
   }
   return p
 }
 
-export function checkConfirmResult(it, rep, readFileText) {
+export function checkConfirmResult(it, rep, readFileText, fallbackTexts = []) {
   if (!rep || typeof rep !== 'object') return { problems: ['返り値が無い'], unverifiable: false }
   const p = []
   if (!C.CONFIRM_VERDICTS.includes(rep.verdict)) p.push(`verdict が ${C.CONFIRM_VERDICTS.join('・')} のどれでもない: ${rep.verdict}`)
@@ -234,7 +260,7 @@ export function checkConfirmResult(it, rep, readFileText) {
   if (rep.evidence_level != null && !C.AUDIT_EVIDENCE_LEVELS.includes(rep.evidence_level)) p.push(`evidence_level が 1〜3 でない: ${rep.evidence_level}`)
   if (p.length) return { problems: p, unverifiable: false }
   // 確認の引用が逐語でなければ拒否せず unverifiable として受理する。
-  const qe = readableQuoteOk(rep.quote, it.readable_files, readFileText)
+  const qe = readableQuoteOk(rep.quote, it.readable_files, readFileText, fallbackTexts)
   return { problems: [], unverifiable: !!qe }
 }
 

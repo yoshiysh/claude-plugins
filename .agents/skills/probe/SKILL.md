@@ -65,7 +65,7 @@ Workflow({
 
 ## 役とモデル
 
-`scripts/roles.json` が正本（`probe_planner`・`probe_examiner`・`probe_verifier`）。`init --roles <file>` で上書きできる。
+`scripts/roles.json` が正本（`probe_planner`・`probe_examiner`・`probe_verifier`）。`init --roles <file>` で上書きできるが、上書きするときも `probe_examiner` と `probe_verifier` の別モデルの組を崩さないこと。
 
 ## 参照
 

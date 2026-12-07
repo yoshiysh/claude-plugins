@@ -770,18 +770,53 @@ function deriveFindings(L, facts, intents) {
   return { list: out, references: refs }
 }
 
+export function needsGrouping(L, b = board(L)) {
+  const confirmedIds = b.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id).sort()
+  if (!confirmedIds.length) return false
+  const sig = canon(confirmedIds)
+  return L.probe.grouped_sig !== sig && L.probe.group_failed_sig !== sig
+}
+
 // ---------------- probe への問いの束の作成と答えの取り込み ----------------
 export function buildProbeQuery(L) {
   const b = board(L)
   const open = b.intents.filter((i) => i.state === 'open')
-  if (!open.length) return null
+  const units = Object.values(L.assets).sort((a, b2) => a.id.localeCompare(b2.id)).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context }))
+  if (!open.length) {
+    if (!needsGrouping(L, b)) return null
+    const confirmedIds = b.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id).sort()
+    const stageLabel = K_GROUP
+    const bundleId = `b${L.cycle}-${(L.probe.rounds || 0) + 1}d${L.probe.discarded || 0}-${stageLabel}`
+    const facts = confirmedIds.map((id) => b.facts.get(id)).filter(Boolean).map((f) => ({
+      id: f.id, type: f.type, origin: f.origin, unit: f.unit || null,
+      claim: f.claim ?? null, quote: f.quote ?? null, subject: f.subject ?? null,
+      obligation: f.obligation ?? null, layer: f.layer ?? null, severity: f.severity ?? null,
+      confidence: f.confidence ?? null, claim_kind: f.claim_kind ?? null, evidence_level: f.evidence_level ?? null,
+      locations: (f.locations || []).map((l) => ({ unit: l.unit, file: l.file, start: l.start, end: l.end, quote: l.quote })),
+    }))
+    return {
+      bundle_id: bundleId,
+      stage_label: stageLabel,
+      query_file: `probe-query-${bundleId}.json`,
+      answer_file: `answer-${bundleId}.json`,
+      intent_ids: [],
+      data: {
+        schema: 1,
+        bundle_id: bundleId,
+        stage_label: stageLabel,
+        group: { enabled: true, guide: PROBE_GUIDES.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }', keys: confirmedIds },
+        units,
+        facts,
+        intents: [],
+      },
+    }
+  }
   const openAliases = open.filter((i) => i.kind === K_ALIAS)
   const chosen = openAliases.length ? openAliases : open
   const isAliasWave = openAliases.length > 0
   const stageLabel = isAliasWave ? 'alias' : 'global'
   const bundleId = `b${L.cycle}-${(L.probe.rounds || 0) + 1}d${L.probe.discarded || 0}-${stageLabel}`
   const pairs = sameLocationPairs(b.facts.values())
-  const units = Object.values(L.assets).sort((a, b2) => a.id.localeCompare(b2.id)).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context }))
 
   const usedFacts = new Set()
   const intents = chosen.map((it) => {
@@ -939,23 +974,27 @@ export function applyProbeAnswer(L, answer, textOf) {
   const mergedUndec = [...L.probe.undecided, ...newUndecided.filter((u) => !L.probe.undecided.some((x) => x.id === u.id && x.key === u.key))]
   let nextGroups = L.probe.groups
   let nextSat = L.probe.saturation
+  let nextGroupedSig = L.probe.grouped_sig || null
+  let nextGroupFailedSig = L.probe.group_failed_sig || null
+  const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
+  const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
   if (answer.groups) {
-    const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
-    const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
-    const newAddedIds = new Set(newFacts.filter((f) => f.type === 'finding').map((f) => f.id))
-    const existingIds = confirmedIds.filter((id) => !newAddedIds.has(id))
-    // probe は実行前に存在した finding の ID だけを束ねられるため、全確定集合または既存 finding 集合のどちらかに完全一致すれば受理する。
-    const gpAll = C.checkGroups(answer.groups, confirmedIds)
-    const gpExisting = gpAll.length ? C.checkGroups(answer.groups, existingIds) : []
-    if (gpAll.length && gpExisting.length) return { problems: gpAll }
+    const gp = C.checkGroups(answer.groups, confirmedIds)
+    if (gp.length) return { problems: gp }
     nextGroups = (answer.groups.groups || []).map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
     nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
+    nextGroupedSig = canon([...confirmedIds].sort())
+    nextGroupFailedSig = null
+  } else if (pending.stage_label === K_GROUP) {
+    nextGroupFailedSig = canon([...confirmedIds].sort())
   }
 
   L.facts = mergedFacts
   L.probe.undecided = mergedUndec
   L.probe.groups = nextGroups
   L.probe.saturation = nextSat
+  L.probe.grouped_sig = nextGroupedSig
+  L.probe.group_failed_sig = nextGroupFailedSig
   L.probe.imported.push(pending.id)
   L.probe.pending_bundle = null
   L.probe.rounds = (L.probe.rounds || 0) + 1
@@ -1026,7 +1065,7 @@ export function decide(L) {
   if (cov.seen === 0) return { stop: 'blocked', cause: 'failure', reasons: ['読みを受け付けた単位が 1 つも無い'] }
 
   // 全体の段（probe 呼び出し）
-  if (b.intents.some((i) => i.state === 'open')) return { step: 'probe' }
+  if (b.intents.some((i) => i.state === 'open') || needsGrouping(L, b)) return { step: 'probe' }
 
   // 上の層の確定指摘・群・検証不能
   const upperGroups = b.groups.filter((g) => C.UPPER.includes(g.layer) && !answered.has(g.id))

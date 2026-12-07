@@ -5,8 +5,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, openLedger, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, answerOf, checkConfirmResult, checkExamResult, decide, groupTargetKeys, ledgerProblems, needsConfirm,
-  newLedger, packExamBatch, pendingConfirmIntents, rangeText, settleRound, sha, statusOf,
+  C, DEFAULT_CONFIG, answerOf, checkConfirmResult, checkExamResult, decide, fallbackTextsFor, groupTargetKeys, isAcceptedHypothesis,
+  ledgerProblems, needsConfirm, newLedger, packExamBatch, pendingConfirmIntents, rangeText, settleRound, sha, statusOf,
 } from './probe-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -106,8 +106,7 @@ function cmdInit(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = newLedger({ query, roles, config })
-    let prev = null
-    try { prev = H.load(validate) } catch { prev = null }
+    const prev = H.loadOrNull(validate)
     if (prev) {
       if (prev.pending) throw fail('未回収の呼び出し（pending）が残っているため新しい束で初期化できない')
       L.calls = prev.calls
@@ -170,7 +169,7 @@ function cmdNext(o) {
     L.pending = {
       call_id: callId, step: d.step, mode: d.mode || null, wave_id: L.wave_seq, workers: rows,
       launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
-      next: null, taken: {}, done_tasks: {},
+      next: null, taken: {}, done_tasks: {}, submitted: {},
       claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
       hints: [], args, events_at: L.events.length, opened_at: Date.now(), rows_total: rows.length,
     }
@@ -190,18 +189,19 @@ function closeWave(L) {
     let halved = false
     for (const [wid, taskIds] of Object.entries(P.taken || {})) {
       const done = new Set(P.done_tasks[wid] || [])
-      const batchDone = taskIds.filter((id) => done.has(id)).length
-      const missing = taskIds.filter((id) => !done.has(id))
+      const sub = new Set((P.submitted && P.submitted[wid]) || [])
+      const batchSubmitted = taskIds.filter((id) => sub.has(id)).length
+      const missing = taskIds.filter((id) => !done.has(id) && !sub.has(id))
       if (!missing.length) continue
-      // 1 件も出さなかった 2 件以上の束は試行に数えず手放し、次の束の上限を半分にする。
-      if (batchDone === 0 && taskIds.length >= 2) {
+      // 1 件も提出しなかった 2 件以上の束は試行に数えず手放し、次の束の上限を半分にする。
+      if (batchSubmitted === 0 && taskIds.length >= 2) {
         L.bundle_cap = Math.max(1024, Math.floor((L.bundle_cap || L.base_cap) / 2))
         halved = true
         addEvent(L, { stage: 'exam', kind: 'bundle_halved', text: `束（${taskIds.length} 件）で提出が 0 件のため上限を ${L.bundle_cap} バイトへ半減` })
         continue
       }
-      // 1 件の束で 0 提出のときだけ試行に数える。
-      if (batchDone === 0 && taskIds.length === 1) {
+      // 1 件の束で 0 提出のときだけ試行に数える（提出して拒まれた分は submit 側で加算済み）。
+      if (batchSubmitted === 0 && taskIds.length === 1) {
         const it = L.intents.find((x) => x.id === missing[0])
         if (it && it.state === 'open') {
           it.tries += 1
@@ -214,8 +214,9 @@ function closeWave(L) {
   } else if (P.step === 'judge') {
     for (const [wid, taskIds] of Object.entries(P.taken || {})) {
       const done = new Set(P.done_tasks[wid] || [])
+      const sub = new Set((P.submitted && P.submitted[wid]) || [])
       for (const tid of taskIds) {
-        if (done.has(tid)) continue
+        if (done.has(tid) || sub.has(tid)) continue
         if (tid === 'group') {
           L.group_state.tries += 1
           if (L.group_state.tries >= MAX_ATTEMPTS) { L.group_state.state = 'undecided'; L.group_state.reason = '束ねが提出されず試行上限に達した' }
@@ -228,7 +229,7 @@ function closeWave(L) {
         }
       }
     }
-  } else if (P.step === 'plan' && P.claims > 0 && P.accepted === 0) {
+  } else if (P.step === 'plan' && P.claims > 0 && P.submits === 0) {
     L.plan.attempts += 1
     addEvent(L, { stage: 'plan', kind: 'missing_plan', text: '計画役が提出しなかった' })
   }
@@ -246,6 +247,7 @@ function promoteWave(L, P) {
   P.workers = P.next.workers
   P.taken = {}
   P.done_tasks = {}
+  P.submitted = {}
   P.claims = 0
   P.submits = 0
   P.accepted = 0
@@ -413,6 +415,8 @@ function cmdSubmit(o) {
       const done = P.done_tasks[w.id] || (P.done_tasks[w.id] = [])
       if (!taken.includes(taskId) || done.includes(taskId)) throw fail(`取っていないか出し終えた担当の提出: ${taskId}`)
       P.submits += 1
+      const sub = (P.submitted || (P.submitted = {}))[w.id] || (P.submitted[w.id] = [])
+      if (!sub.includes(taskId)) sub.push(taskId)
 
       const reject = (problems, onDrop) => {
         addEvent(L, { stage: P.step, kind: 'rejected_output', text: problems.join(' / '), ref: taskId })
@@ -429,7 +433,7 @@ function cmdSubmit(o) {
         }
         L.plan.rounds += 1
         L.plan.attempts = 0
-        const acceptedNow = L.intents.filter((i) => i.state === 'closed' && i.exam && i.exam.verdict !== 'refuted' && i.confirm && i.confirm.verdict === 'agree').length
+        const acceptedNow = L.intents.filter(isAcceptedHypothesis).length
         L.plan.open = { round: L.plan.rounds, accepted: acceptedNow }
         for (const raw of result.intents) {
           const id = `I-p-${L.intents.length + 1}`
@@ -453,7 +457,7 @@ function cmdSubmit(o) {
 
       if (P.step === 'exam') {
         const it = L.intents.find((x) => x.id === taskId)
-        const ps = result === null ? [NO_RESULT] : checkExamResult(it, result, readReadableFile)
+        const ps = result === null ? [NO_RESULT] : checkExamResult(it, result, readReadableFile, fallbackTextsFor(L, it))
         if (ps.length) {
           return reject(ps, () => {
             it.tries += 1
@@ -493,7 +497,7 @@ function cmdSubmit(o) {
             return false
           })
         }
-        const { problems, unverifiable } = checkConfirmResult(it, result, readReadableFile)
+        const { problems, unverifiable } = checkConfirmResult(it, result, readReadableFile, fallbackTextsFor(L, it))
         if (problems.length) {
           return reject(problems, () => {
             it.tries += 1

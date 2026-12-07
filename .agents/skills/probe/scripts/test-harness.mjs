@@ -143,11 +143,14 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
         const rep = h ? h({ task, inputs: q.inputs, claim: c }) : null
         if (rep === '__ABORT__') { aborted = true; break }
         if (rep === null) continue
+        const abortAfter = !!(rep && typeof rep === 'object' && '__submitThenAbort' in rep)
+        const payload = abortAfter ? rep.__submitThenAbort : rep
         mkdirSync(path.dirname(task.result_path), { recursive: true })
-        writeFileSync(task.result_path, typeof rep === 'string' ? rep : JSON.stringify(rep))
+        writeFileSync(task.result_path, typeof payload === 'string' ? payload : JSON.stringify(payload))
         const sw = words(c.submit_cmd)
         const s = cli(...sw.slice(sw.indexOf('submit')), '--task', task.id)
         entry.submits.push(s)
+        if (abortAfter) { aborted = true; break }
       }
       if (aborted) break
     }

@@ -10,7 +10,8 @@ export const PROCESS_KINDS = [
 ]
 export const FAILURE_EVENT_KINDS = [
   ...PROCESS_KINDS,
-  'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed', 'missing_exam', 'missing_plan',
+  'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed',
+  'missing_exam', 'missing_plan', // --events 経由で渡された探索失敗用（probe の status は再帰防止のため自動収集しない）
 ]
 export const PREMISE_THRESHOLD = 2 // 同じ原因の鍵・同じ関門での差し戻しがこの回数落ちたら次は前提を確かめる
 
@@ -36,7 +37,7 @@ export function newLedger({ units = [] } = {}) {
     seen_events: [], // 振り返り済みの出来事 id
     queried_events: [], // 通常の retro 問いへ既に送った出来事 id
     facts: [], // probe から取り込んだ受理済みの原因事実 { id, basis, cause, layer, intent_id }
-    premise_checks: {}, // cause_key -> { state: 'pending'|'holds'|'refuted', summary }
+    premise_checks: {}, // cause_key -> { state: 'pending'|'holds'|'refuted'|'undecided', summary }
     route_history: {}, // cause_key -> 差し戻し回数
     pending_bundle: null, // { id, mode: 'retro'|'premise', query_file, answer_file, event_ids, cause_keys }
     rounds: 0,
@@ -136,7 +137,7 @@ export const dueEvents = (L) => {
   return L.collected.filter((e) => !seen.has(e.id))
 }
 
-// 受理した原因（事実）が、どの出来事を根拠に辿るか（build-core.mjs:115 の移設）。
+// 受理した原因（事実）が、どの出来事を根拠に辿るか（coverage-build/scripts/build-core.mjs:115 の写し。build 側は S10 で消す）。
 export function coveredBy(L) {
   const facts = new Map(L.facts.map((f) => [f.id, f]))
   const members = new Map()
@@ -156,7 +157,7 @@ export function coveredBy(L) {
   return map
 }
 
-// 出来事ごとに戻す層を決める。振り返りの原因は層を上げられるが下げられない（build-core.mjs:140 の移設）。
+// 出来事ごとに戻す層を決める。振り返りの原因は層を上げられるが下げられない（coverage-build/scripts/build-core.mjs:140 の写し。build 側は S10 で消す）。
 export function layerOf(e, facts) {
   const fl = arr(facts).map((f) => f.layer)
   const art = [...fl, e.layer].filter((x) => x in RANK).sort((a, b) => RANK[a] - RANK[b])
@@ -260,9 +261,10 @@ export function applyProbeAnswer(L, answer) {
       const iid = `I-prem-${i + 1}`
       const j = arr(answer.judgments).find((x) => x.intent_id === iid)
       let state
-      if (!j || (j.confirm && j.confirm.verdict === 'unverifiable')) {
+      if (!j || (j.confirm && j.confirm.verdict !== 'agree')) {
+        // 判定無し・確認役の disagree / unverifiable は対称に undecided（human へ上げる）とする。
         state = 'undecided'
-      } else if (j.verdict === 'refuted' && (!j.confirm || j.confirm.verdict === 'agree')) {
+      } else if (j.verdict === 'refuted') {
         state = 'refuted'
       } else {
         state = 'holds'

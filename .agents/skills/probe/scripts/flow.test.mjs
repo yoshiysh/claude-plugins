@@ -221,3 +221,58 @@ test('2 回目の probe init で会計（agents_total）と callId が引き継�
   assert.equal(st2.agents_total, agentsBefore)
   assert.equal(st2.cycle, st1.cycle + 1)
 })
+
+test('拒まれる結果を 1 回提出して中断しても closeWave で試行二重計上・missing_exam・bundle_halved が起きない', async (t) => {
+  const s = setup(t, {
+    standalone: true,
+    query: (doc) => seededQuery(doc, { bundle_id: 'b-reject-once', group: { enabled: false, guide: '', schema_hint: '{}' } }),
+  })
+  assert.equal(s.r.code, 0)
+
+  let failedOnce = false
+  const r = await s.drive({
+    exam: () => {
+      if (!failedOnce) {
+        failedOnce = true
+        // 1 回目の波で引用不一致の不正結果を提出し、リトライせずそのまま抜ける（tries=1 のみ。closeWave で二重計上されれば undecided になる）
+        return { __submitThenAbort: { verdict: 'keep', summary: '不正引用', quote: '本文には存在しない架空の引用文である', support: [], added_findings: [] } }
+      }
+      return { verdict: 'keep', summary: '2 回目で正しく提出', quote: 'エラー時に終了状態 1 を返す実装になっている。', support: ['F1'], added_findings: [] }
+    },
+    confirm: () => ({ verdict: 'agree', quote: 'エラー時に終了状態 1 を返す実装になっている。', reason: '妥当' }),
+  })
+
+  assert.equal(r.stop.stop, 'complete')
+  const st = cli('status', '--state', s.state)
+  assert.equal(st.events.some((e) => e.kind === 'missing_exam'), false)
+  assert.equal(st.events.some((e) => e.kind === 'bundle_halved'), false)
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.equal(ans.judgments.length, 1)
+  assert.equal(ans.undecided.length, 0)
+})
+
+test('readable_files が空の意図でも確認役の引用不一致で unverifiable になる', async (t) => {
+  const s = setup(t, { owner: 'retro', query: () => unseededQuery({ bundle_id: 'b-empty-rf' }) })
+  assert.equal(s.r.code, 0)
+
+  const r = await s.drive({
+    plan: () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐ミス', layer: '実装' }] }),
+    exam: () => ({
+      verdict: 'supported',
+      summary: '終了状態 1 が返っている',
+      quote: '終了状態 2 の仕様に対して 1 を返した',
+      support: ['E1'],
+      layer: '実装',
+      added_findings: [],
+    }),
+    confirm: () => ({
+      verdict: 'agree',
+      quote: '事実の本文に全く存在しない架空の引用文',
+      reason: '妥当に見える',
+    }),
+  })
+
+  assert.equal(r.stop.stop, 'complete')
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.equal(ans.judgments[0].confirm.verdict, 'unverifiable')
+})
