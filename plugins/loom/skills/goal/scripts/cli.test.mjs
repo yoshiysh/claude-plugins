@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
-import { C, framePathProblems } from './goal-core.mjs'
+import { CRITERION_KINDS, KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { C, KIND_MEANINGS, framePathProblems } from './goal-core.mjs'
 import { DEFAULT_FILES, REQUEST, cli, defaultResult, fakeAgent, kindsAll, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
 
 const sha = (s) => createHash('sha256').update(s).digest('hex')
@@ -900,7 +900,8 @@ const BAD_FIELDS = [
   ['閉集合の外の欄の名前 steps', `${AC1_LINE}\n  - steps: 入力に 1 を渡す 〔request: ${SYMPTOM_QUOTE}〕\n`],
   ['同じ欄の重なり', criteriaWith(['symptom', 'symptom'])],
   ['symptom と fail の同居', criteriaWith(['symptom', 'fail'])],
-  ...['200 ms', '> ms', '> 200', '> ２００ ms', '> 1,000 ms', '> 200 .ms', '> 200 -ms'].map((v) => [`fail の文法に合わない値 ${v}`, `${AC1_LINE}\n  - fail: ${v} 〔request: ${FAIL_QUOTE}〕\n`]),
+  // 文法に合っても、桁が多すぎて有限の数にならない値（契約のスキーマが拒むので、契約を書く前に拒む）。
+  ...['200 ms', '> ms', '> 200', '> ２００ ms', '> 1,000 ms', '> 200 .ms', '> 200 -ms', `> ${'9'.repeat(400)} ms`].map((v) => [`fail の文法に合わない値 ${v}`, `${AC1_LINE}\n  - fail: ${v} 〔request: ${FAIL_QUOTE}〕\n`]),
   ['欄の本文の path が対象・参照の外', `${AC1_LINE}\n  - symptom: src/old.mjs が 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n`, 'src/old.mjs'],
 ]
 for (const [what, criteria, word] of BAD_FIELDS) {
@@ -1093,15 +1094,8 @@ test('種類だけが違う 2 つの照合は、契約の version が違う', as
   assert.notEqual(versions[0], versions[1])
 })
 
-test('KIND_MEANINGS（goal-core.mjs）の鍵と CRITERION_KINDS（ledger の api.mjs）の鍵は同じ集合で、閉集合の 4 つ', async () => {
-  // 名前つきの静的な import にすると、まだ無い export でこのファイルの全てのテストが落ちるので、このテストの中で読む。
-  // api.mjs は兄弟のスキルなので、INV-1 に合わせて子プロセスで読む（ledger の surface.test.mjs と同じ形）。
-  const { KIND_MEANINGS } = await import('./goal-core.mjs')
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', 'const m = await import(process.argv[1]); process.stdout.write(JSON.stringify(m.CRITERION_KINDS === undefined ? null : Object.keys(m.CRITERION_KINDS)))', fileURLToPath(new URL('../../ledger/scripts/api.mjs', import.meta.url))], { encoding: 'utf8' })
-  assert.equal(r.status, 0, r.stderr)
-  const ledgerKeys = JSON.parse(r.stdout)
-  assert.ok(Array.isArray(ledgerKeys), 'api.mjs が CRITERION_KINDS を export する')
-  assert.ok(KIND_MEANINGS && typeof KIND_MEANINGS === 'object', 'goal-core.mjs が KIND_MEANINGS を export する')
+test('KIND_MEANINGS（goal-core.mjs）の鍵と CRITERION_KINDS（ledger の api.mjs）の鍵は同じ集合で、閉集合の 4 つ', () => {
+  const ledgerKeys = Object.keys(CRITERION_KINDS)
   assert.deepEqual(Object.keys(KIND_MEANINGS).sort(), [...ledgerKeys].sort())
   assert.deepEqual([...ledgerKeys].sort(), [...KINDS].sort())
 })

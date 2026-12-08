@@ -72,7 +72,7 @@ const persist = (H, L) => { H.save(L); writeStatus(H, L) }
 const checkTexts = (L) => ({ goal: L.texts.goal, request: L.texts.request, decisions: L.texts.decisions, spec: L.texts.spec, criteria: L.texts.criteria, constraints: L.texts.constraints })
 function sameStoredText(key, liveText, savedText) {
   if (TRIMMED.has(key)) return liveText === savedText
-  const { items, problems, prose } = C.parseCited(liveText, CANONICAL_PREFIX[key])
+  const { items, problems, prose } = C.parseCited(liveText, CANONICAL_PREFIX[key], key === 'criteria')
   return !problems.length && !prose.length && itemsText(items) === savedText
 }
 // 読み取った本文と指紋は同じバイト列から得る。

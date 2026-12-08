@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, MAX_ATTEMPTS, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND_MEANINGS } from './goal-core.mjs'
 import { DEFAULT_FILES, REQUEST, claimArgv, cli, fakeAgent, kindsAll, runWorkflow, setup, sourceText, words } from './test-harness.mjs'
 
 const GAP = [
@@ -287,8 +288,6 @@ test('役の prompt に種類の値の写しが無く、query の inputs に kin
   const prompt = log[0].prompt
   for (const k of ['repro', 'invariant', 'numeric']) assert.ok(!new RegExp(`\\b${k}\\b`).test(prompt), `prompt に種類の値 ${k} の写しが無い（種類は query の kind_meanings で渡す）`)
   const q = log[0].inputs
-  // 名前つきの静的な import にすると、まだ無い export でこのファイルの全てのテストが落ちるので、このテストの中で読む。
-  const { KIND_MEANINGS } = await import('./goal-core.mjs')
   assert.ok(Array.isArray(q.kind_meanings), `inputs.kind_meanings が配列: ${JSON.stringify(q.kind_meanings)}`)
   assert.deepEqual(q.kind_meanings.map((x) => x.kind).sort(), [...KINDS].sort(), '種類は閉集合の 4 つ')
   for (const x of q.kind_meanings) {

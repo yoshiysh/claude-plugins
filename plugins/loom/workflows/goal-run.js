@@ -69,6 +69,7 @@ const CITE_TAIL = /〔\s*([A-Za-z]+)\s*[:：]\s*([^〔〕]*?)\s*〕\s*$/
 // 空行と見出しの行は読み飛ばし、それ以外の「- 」で始まらない行は prose に行番号を返す（受け付けるかは呼び出し側が決める）。
 // 欄の行「  - name: 値 〔request: 逐語の引用〕」（行頭の半角空白 2 字以上、英小文字だけの名前、: か ：）は、直前の項目の fields に { name, text, cites } で付ける。
 // 欄の行は項目の行か別の欄の行の直後に置く（空行・見出し・prose を挟めば付けずに problems）。欄の名前の閉集合は知らない。
+// 欄を読むのは fields が真のとき（受け入れ基準）だけで、他では字下げした行も prose にする。
 function splitCites(s) {
   let body = s.trim()
   const cites = []
@@ -78,20 +79,19 @@ function splitCites(s) {
   }
   return { body, cites }
 }
-function parseCited(text, prefix) {
+function parseCited(text, prefix, fields = false) {
   const items = []
   const problems = []
-  const fieldProblems = []
   const prose = []
   let last = null
   String(text ?? '').split('\n').forEach((line, i) => {
     if (!line.trim() || /^#{1,6}\s/.test(line)) { last = null; return }
-    if (/^ {2,}-\s/.test(line)) {
+    if (fields && /^ {2,}-\s/.test(line)) {
       const f = /^ {2,}-\s+([a-z]+)[:：](.*)$/.exec(line)
-      if (!f) { fieldProblems.push(`${prefix} の ${i + 1} 行目の欄の行の形が崩れている（「  - 英小文字の名前: 値 〔request: …〕」で書く）`); return }
-      if (!last) { fieldProblems.push(`${prefix} の ${i + 1} 行目の欄 ${f[1]} を付ける項目が無い（欄の行は項目の行か欄の行の直後に、空行や見出しを挟まずに置く）`); return }
+      if (!f) { problems.push(`${prefix} の ${i + 1} 行目の欄の行の形が崩れている（「  - 英小文字の名前: 値 〔request: …〕」で書く）`); return }
+      if (!last) { problems.push(`${prefix} の ${i + 1} 行目の欄 ${f[1]} を付ける項目が無い（欄の行は項目の行か欄の行の直後に、空行や見出しを挟まずに置く）`); return }
       const { body, cites } = splitCites(f[2])
-      if (!body) { fieldProblems.push(`${last.id} の欄 ${f[1]} の値が空`); return }
+      if (!body) { problems.push(`${last.id} の欄 ${f[1]} の値が空`); return }
       ;(last.fields = last.fields || []).push({ name: f[1], text: body, cites })
       return
     }
@@ -104,8 +104,7 @@ function parseCited(text, prefix) {
   })
   const ids = items.map((x) => x.id)
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`${prefix} の id が重複している: ${id}`)
-  problems.push(...fieldProblems)
-  return { items, problems, fieldProblems, prose }
+  return { items, problems, prose }
 }
 // 引用元の本文。sources は { request: 文字列, decisions: 文字列, spec: 文字列 }（decisions と spec は無ければ省く）。
 // 短い引用は、引用元の 1 件（依頼文・仕様の全体か、依頼文・仕様の空でない 1 行、決定の記録の 1 行）の全体を引くときだけ受け付ける（前後の空白は除く）。
@@ -160,14 +159,11 @@ const goalGaps = (rep) => arr(rep && rep.outcomes).filter((o) => !arr(o.items).l
 // 目標・基準・制約のファイルを読み、引用を照らす（init・answer と、引用元の変化を照らす next が使う。problems が空でなければ台帳を変えない）。
 function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null, spec = null }) {
   const g = parseCited(goal, 'G')
-  const a = parseCited(criteria, 'AC')
+  const a = parseCited(criteria, 'AC', true)
   const d = parseCited(constraints, 'D')
   const k = decisions != null ? parseCited(decisions, 'K') : null
   const files = [['goal.md', g], ['criteria.md', a], ['constraints.md', d], ...(k ? [['decisions.md', k]] : [])]
-  const problems = [...g.problems, ...a.problems, ...d.problems, ...(k ? k.fieldProblems : []), ...files.flatMap(([f, x]) => x.prose.map((n) => `${f} の ${n} 行目が「- 」で始まらない（1 行 1 件で書く）`))]
-  // 欄を持つのは受け入れ基準の項目だけ。
-  for (const [f, x] of files) if (x !== a) for (const it of x.items) if (it.fields) problems.push(`${f} の ${it.id} に欄の行がある（欄は受け入れ基準だけが持つ）`)
-  const strip = (xs) => xs.map(({ id, text, cites }) => ({ id, text, cites }))
+  const problems = [...g.problems, ...a.problems, ...d.problems, ...files.flatMap(([f, x]) => x.prose.map((n) => `${f} の ${n} 行目が「- 」で始まらない（1 行 1 件で書く）`))]
   const criteriaItems = a.items.map((x) => ({ ...x, fields: x.fields || [] }))
   const all = [...g.items, ...a.items, ...d.items]
   const ids = all.map((x) => x.id)
@@ -175,7 +171,7 @@ function readGoalFiles({ goal, criteria = '', constraints = '', request, decisio
   if (!g.items.length) problems.push('goal.md に目標が 1 件も無い')
   const fieldItems = criteriaItems.flatMap((x) => x.fields.map((f) => ({ id: `${x.id}.${f.name}`, text: f.text, cites: f.cites })))
   problems.push(...checkCited([...all, ...fieldItems], citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) })))
-  return { goal: strip(g.items), criteria: criteriaItems, constraints: strip(d.items), problems }
+  return { goal: g.items, criteria: criteriaItems, constraints: d.items, problems }
 }
 // </goalmap>
 

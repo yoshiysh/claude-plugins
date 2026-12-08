@@ -75,7 +75,9 @@ const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const FAIL_RE = new RegExp(`^(${[...fieldSpec('fail').ops].sort((a, b) => b.length - a.length).map(reEscape).join('|')})\\s*(-?\\d+(?:\\.\\d+)?)\\s*([^\\s\\d.,\\-]\\S*)$`)
 function parseFail(text) {
   const m = FAIL_RE.exec(String(text))
-  return m ? { op: m[1], value: Number(m[2]), unit: m[3] } : null
+  const value = m && Number(m[2])
+  // 桁が多すぎて有限の数にならない値は、契約のスキーマが拒むので文法違反として拒む。
+  return m && Number.isFinite(value) ? { op: m[1], value, unit: m[3] } : null
 }
 // 欄の静的な照合（init・answer・next の読み直し）: 名前が閉集合にあるか、同じ欄の重なり、1 つの種類で成り立たない欄の組、fail の文法。
 export function fieldProblems(criteria) {
