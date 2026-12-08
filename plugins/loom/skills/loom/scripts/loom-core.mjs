@@ -2,6 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
+import { goalVerified } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -342,7 +343,7 @@ export function decide(L, snap) {
   }
 
   // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり・回答後の再照合待ち）
-  if (L.goal_recheck || !snap.goal || !snap.goalStatus || !snap.goalStatus.stopped || snap.goalStatus.stopped.stop !== 'complete' || arr(snap.goal.unmet).length > 0) {
+  if (L.goal_recheck || !goalVerified(snap.goal, snap.goalStatus) || arr(snap.goal.unmet).length > 0) {
     return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus, recheck: !!L.goal_recheck }
   }
 

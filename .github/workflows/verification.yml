@@ -140,7 +140,7 @@ jobs:
         run: make test-static-and-python portability
 
   verify-node-traceability:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       NODE_TEST_CONCURRENCY: '4'
     steps:
@@ -171,7 +171,7 @@ jobs:
           if-no-files-found: warn
 
   verify-node-other:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -193,6 +193,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: '1.99.0'
+      - name: Install Lean toolchain manager
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y elan
       - name: Verify other Node tests (shard ${{ matrix.shard }}/5)
         run: make test-node-other
 

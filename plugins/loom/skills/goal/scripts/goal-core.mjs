@@ -8,7 +8,7 @@ import { canon, workflowSource } from '../../ledger/scripts/api.mjs'
 // 照合の正本は Workflow source の <checks> 区間の 1 か所で、ここはそれを読み込んで使う（写しを持たない）。置き場は公開の前後で変わるので workflowSource で探す。
 const SRC = readFileSync(workflowSource('goal-run.js', import.meta.url), 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { parseCited, citeSources, CITE_MIN, CITE_RULE, citeProblem, checkCited, checkGoalMap, goalGaps, readGoalFiles, OUTCOMES_SCHEMA, shapeProblems }`)()
+return { norm, parseCited, citeSources, CITE_MIN, CITE_RULE, citeProblem, checkCited, checkGoalMap, goalGaps, readGoalFiles, OUTCOMES_SCHEMA, shapeProblems }`)()
 
 export const sha = (s) => createHash('sha256').update(s).digest('hex')
 
@@ -78,6 +78,7 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen: [],
+    ...(L.verifiedGoalVersion ? { verified_goal_version: L.verifiedGoalVersion } : {}),
   }
 }
 

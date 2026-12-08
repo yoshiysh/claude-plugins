@@ -186,7 +186,7 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.output.action, 'call')
   assert.equal(n.output.skill, 'goal')
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
 
   // 2. design
   n = run(['next', '--state', state])
@@ -256,7 +256,7 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   // audit(design) が doc_mismatch (level 2) の必須欠陥を返す
@@ -282,8 +282,12 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   const payload = JSON.parse(readFileSync(n.output.file, 'utf8'))
   assert.deepEqual(payload.units, ['U1'])
 
-  // mark-reworked 後、再設計 → 再検査へ
+  // 未照合の Goal があっても、保留中の差し戻しの処理順は維持する。
+  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  assert.equal(run(['next', '--state', state]).output.action, 'rework')
   assert.equal(run(['mark-reworked', '--state', state, '--skill', 'design']).code, 0)
+  assert.equal(run(['next', '--state', state]).output.skill, 'goal')
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   // design が新しい版 dv2 になり、audit(design) が旧指紋のままなので再検査が指示される
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv2', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus({ cycle: 2 }))
@@ -301,7 +305,7 @@ test('周の上限超過: cycles#<n> で needs_input 停止し、answer で延�
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '1'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
@@ -331,7 +335,7 @@ test('周の上限超過: cycles#<n> で needs_input 停止し、answer で延�
   const env2 = setupEnv(t)
   run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal, '--max-cycles', '1'])
   writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(env2.state, 'goal', 'status.json', baseStatus())
+  writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1', env2.repo))
   writeChildContract(env2.state, 'design', 'status.json', baseStatus())
   writeChildContract(env2.state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
@@ -380,7 +384,7 @@ test('update: baseline で上層指摘のみの needs_input を受け、answer �
   const { state, repo, request, goal, target } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'update', '--repo', repo, '--request', request, '--goal', goal, '--target', target])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
 
   let n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'audit')
@@ -415,7 +419,7 @@ test('verify(full) 失敗 → retro → implement rework と、audit(impl) の b
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '3'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
@@ -486,7 +490,7 @@ test('--no-exec・config・childHalts 伝播（out/loom/status.json の question
 
   // --no-exec では behavior 指摘があっても verify(repro) を呼ばず retro → complete（unverified 開示）
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   const bf = finding({ id: 'FB1', claim: '境界で例外', layer: '実装', claim_kind: 'behavior', evidence_level: 3, unverified: true })
   writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { confirmed: [bf] }))
   n = run(['next', '--state', state])
@@ -502,7 +506,7 @@ test('review: goal → audit(review) → verify(repro) → retro → complete（
   const { state, repo, request, goal, target } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
 
   let n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'audit')
@@ -544,7 +548,7 @@ test('--audit-phases で段を外すと skipped_audits に開示され、max-age
   assert.deepEqual(rInit.output.skipped_audits.map((x) => x.phase), ['design'])
 
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus({ agents_total: 2 }))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 2 }))
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus({ agents_total: 2 }))
 
@@ -569,7 +573,7 @@ test('totalAgents の audit 累積重複防止・残り起動数の子スキル�
   const { state, repo, request, goal, target } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target, '--max-agents-total', '15'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(state, 'goal', 'status.json', baseStatus({ agents_total: 3 }))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 3 }))
   let n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'audit')
   assert.equal(n.output.max_agents_total, 12, 'auditUsed(0) + remaining(15-3) = 12')
@@ -579,6 +583,8 @@ test('totalAgents の audit 累積重複防止・残り起動数の子スキル�
   writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { agents: 4, stop: null }))
   assert.equal(run(['next', '--state', state]).output.command, 'next')
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv2'))
+  assert.equal(run(['next', '--state', state]).output.skill, 'goal', '旧版の照合結果が残っていても新しい目標は未照合')
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv2', agents_total: 3 }))
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'audit')
   assert.equal(n.output.command, 'reframe', 'goal.version が gv1 → gv2 に変わったので reframe に切り替わる')
@@ -588,12 +594,30 @@ test('totalAgents の audit 累積重複防止・残り起動数の子スキル�
   const env2 = setupEnv(t)
   run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal])
   writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv2'))
-  writeChildContract(env2.state, 'goal', 'status.json', baseStatus())
+  writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv2' }))
   writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1', env2.repo))
   writeChildContract(env2.state, 'design', 'status.json', baseStatus())
   const b = run(['next', '--state', env2.state])
   assert.equal(b.output.stop, 'blocked')
   assert.equal(b.output.cause, 'goal_changed')
+})
+
+test('旧 Loom 実行の再開時は後段より先に Goal の Lean 照合を要求する', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', goalContract())
+  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'status.json', baseStatus({ stopped: { stop: 'blocked', cause: 'failure', reasons: ['子スキルの停止'] } }))
+  const halted = run(['next', '--state', state]).output
+  assert.equal(halted.stop, 'blocked')
+  assert.equal(halted.halted_skill.skill, 'design')
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  const pending = run(['next', '--state', state]).output
+  assert.equal(pending.skill, 'goal')
+  assert.equal(pending.command, 'next')
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  assert.notEqual(run(['next', '--state', state]).output.skill, 'goal')
 })
 
 test('全 11 スキルの description: 依頼例が重複せず、loom 以外は通し依頼（loom）を対象外に持ち、INV-5 の向きを守る', () => {

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
-import { cli, putFile, setup, validGoalContract } from './test-harness.mjs'
+import { cli, putContract, putFile, setup, validGoalContract } from './test-harness.mjs'
 
 test('init: out/goal/goal.json が無ければ拒み、unmet が残る goal.json も拒む', (t) => {
   const s1 = setup(t, { goal: null, init: false })
@@ -18,6 +18,45 @@ test('init: out/goal/goal.json が無ければ拒み、unmet が残る goal.json
   assert.equal(r2.code, 2)
   assert.match(r2.error, /unmet/)
 })
+
+test('旧契約は Lean の照合結果があるまで init・next で使えない', (t) => {
+  const goal = validGoalContract()
+  const s = setup(t, { goal, verified: false, init: false })
+  const init = cli(...s.initArgv)
+  assert.equal(init.code, 2)
+  assert.match(init.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli(...s.initArgv).code, 0)
+  s.putGoal(goal, false)
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.code, 2)
+  assert.match(next.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli('next', '--state', s.state).code, 0)
+})
+
+for (const [condition, statusChange] of [
+  ['Lean の照合済み版がない場合', { verified_goal_version: undefined }],
+  ['Goal が未完了の場合', { stopped: null }],
+]) {
+  test(`reframe: ${condition}は枠を変えずに拒む`, (t) => {
+    const s = setup(t, { phase: 'design' })
+    assert.equal(s.r.code, 0)
+    const phase = readContract(s.state, KIND.AUDIT_PHASE)
+    const status = readContract(s.state, KIND.GOAL_STATUS)
+    putContract(s.state, 'goal', 'status.json', { ...status, ...statusChange })
+
+    const argv = ['reframe', '--state', s.state, '--phase', 'impl', '--target', s.targetPaths[0]]
+    const refused = cli(...argv)
+    assert.equal(refused.code, 2)
+    assert.match(refused.error, /loom:goal の next/)
+    assert.deepEqual(readContract(s.state, KIND.AUDIT_PHASE), phase)
+
+    putContract(s.state, 'goal', 'status.json', status)
+    assert.equal(cli(...argv).code, 0)
+    assert.equal(readContract(s.state, KIND.AUDIT_PHASE).phase, 'impl')
+  })
+}
 
 test('init: goal.json が unmet 0 件なら受理し、phase.json と status-<label>.json を契約スキーマどおりに書く', (t) => {
   const s = setup(t, { phase: 'design' })

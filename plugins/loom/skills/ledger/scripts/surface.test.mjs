@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { KIND, LedgerError, SURFACE, openLedger } from './api.mjs'
+import { KIND, LedgerError, SURFACE, goalVerified, openLedger } from './api.mjs'
 import { makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
 // api.mjs の export の全て（名前・型・関数の文）。namespace import を置かないため（INV-1 の api.mjs の読み方）、子プロセスで読んで JSON で受ける。
@@ -21,7 +21,7 @@ const EXPECTED = {
   read: ['readContract', 'listContracts', 'readLog'],
   kinds: ['KIND'],
   pure: [
-    'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
@@ -32,6 +32,16 @@ const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'appendOwn', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'writeContract', 'removeContract', 'log', 'retract',
 ]
+
+test('Goal の照合済み版は完了時に同じ契約版だけを受理する', () => {
+  const goal = { version: 'v2' }
+  const complete = { stopped: { stop: 'complete' }, verified_goal_version: 'v2' }
+  assert.equal(goalVerified(goal, complete), true)
+  assert.equal(goalVerified(goal, { ...complete, stopped: { stop: 'needs_input' } }), false)
+  assert.equal(goalVerified(goal, { ...complete, verified_goal_version: 'v1' }), false)
+  assert.equal(goalVerified(goal, { stopped: { stop: 'complete' } }), false)
+  assert.equal(goalVerified(goal, null), false)
+})
 
 test('SURFACE は bind・read・kinds・pure の 4 つの類で、それぞれ api.md の表の名前と同じ集合', () => {
   assert.deepEqual(Object.keys(SURFACE).sort(), ['bind', 'kinds', 'pure', 'read'])

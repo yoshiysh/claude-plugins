@@ -5,8 +5,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { C, framePathProblems } from './goal-core.mjs'
 import { DEFAULT_FILES, REQUEST, cli, fakeAgent, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
@@ -335,6 +336,7 @@ test('契約ファイル: complete で goal.json を書き、text・項目・sou
   assert.equal(g.version, sha(canon({ text, goal, criteria, constraints, decisions, sources })), 'version は sha256(canon({ text, goal, criteria, constraints, decisions, sources }))')
   const st = readContract(s.state, KIND.GOAL_STATUS)
   assert.equal(st.stopped.stop, 'complete')
+  assert.equal(st.verified_goal_version, g.version)
   assert.equal(st.pending, null)
   assert.deepEqual(st.questions, [])
   assert.deepEqual(st.unseen, [])
@@ -512,6 +514,150 @@ test('answer --id O<n>: 今の unmet に無い id と、--text の無い回答�
   assert.equal(cli('answer', '--state', s.state, '--id', 'O2', '--text', '無い問い').code, 2)
   assert.equal(cli('answer', '--state', s.state, '--id', 'O1').code, 2, '--text が要る')
   assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--file', put(s.dir, 'o1.md', '回答')).code, 2, '--file では受けない')
+})
+
+// ---------------- Lean の受理検査 ----------------
+
+const CHECKER_OVERRIDE = 'LOOM_EVIDENCE_CHECKER_BIN'
+const checkBinary = () => process.env[CHECKER_OVERRIDE] ?? fileURLToPath(new URL('../../../lean/.lake/build/bin/check-evidence', import.meta.url))
+
+function overrideChecker(t, binary) {
+  const old = process.env[CHECKER_OVERRIDE]
+  process.env[CHECKER_OVERRIDE] = binary
+  t.after(() => {
+    if (old === undefined) delete process.env[CHECKER_OVERRIDE]
+    else process.env[CHECKER_OVERRIDE] = old
+  })
+}
+
+function executable(s, name, body) {
+  const binary = put(s.dir, name, `#!/usr/bin/env node
+${body}
+`)
+  chmodSync(binary, 0o755)
+  return binary
+}
+
+test('next: 複数行の引用元と既存の規則で正規化した日本語の引用を Lean が照合できる', async (t) => {
+  const s = setup(t, { files: {
+    'request.md': '1| 多言語の資料を読み取る\r\n2| 結果を日本語で返す',
+    'goal.md': '- G1: 多言語の資料から日本語で結果を返す 〔request: 多言語の資料を読み取る 結果を日本語で返す〕',
+  } })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const result = await s.drive(fakeAgent())
+  assert.equal(result.stop.stop, 'complete', JSON.stringify(result.stop))
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, result.stop.version)
+})
+
+test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障害時は契約と検査済みの版を消す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const check = checkBinary()
+  const cases = [
+    { binary: s.p('missing-checker'), cause: 'failure', reason: /検証器が無い/ },
+    { binary: executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'), cause: 'failure', reason: /異常終了/ },
+    { binary: executable(s, 'bad-result-checker', "console.log('not JSON')"), cause: 'failure', reason: /応答が不正/ },
+    {
+      binary: executable(s, 'wrong-source-version', `
+        const { spawnSync } = require('node:child_process')
+        const { readFileSync } = require('node:fs')
+        const input = JSON.parse(readFileSync(0, 'utf8'))
+        input.sources.find(({ id }) => id === 'request').version = 'wrong version'
+        const result = spawnSync(${JSON.stringify(check)}, [], { input: JSON.stringify(input) })
+        if (result.error || result.signal) process.exit(70)
+        process.stdout.write(result.stdout)
+        process.exit(result.status)
+      `),
+      cause: 'input',
+      reason: /G1: source version mismatch/,
+    },
+  ]
+  for (const { binary, cause, reason } of cases) {
+    await t.test(path.basename(binary), (child) => {
+      overrideChecker(child, binary)
+      const result = cli('next', '--state', s.state)
+      assert.equal(result.stop, 'blocked', JSON.stringify(result))
+      assert.equal(result.cause, cause)
+      assert.match(result.reasons.join(' '), reason)
+      assert.equal(readContract(s.state, KIND.GOAL), null)
+      assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+    })
+    assert.equal(checkBinary(), check)
+    const retry = cli('next', '--state', s.state)
+    assert.equal(retry.stop, 'complete', JSON.stringify(retry))
+    assert.equal(retry.version, first.stop.version)
+  }
+})
+
+test('next: Lean が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const updatedRequest = `${REQUEST}
+
+新しい条件も決める`
+  const changingChecker = executable(s, 'changing-checker', `
+    const { spawnSync } = require('node:child_process')
+    const { readFileSync, writeFileSync } = require('node:fs')
+    const result = spawnSync(${JSON.stringify(checkBinary())}, [], { input: readFileSync(0) })
+    if (result.status !== 0) process.exit(1)
+    writeFileSync(${JSON.stringify(s.p('request.md'))}, ${JSON.stringify(updatedRequest)})
+    process.stdout.write(result.stdout)
+  `)
+  await t.test('検査中に入力が変更される', (child) => {
+    overrideChecker(child, changingChecker)
+    const next = cli('next', '--state', s.state)
+    assert.equal(next.step, 'goal', JSON.stringify(next))
+    assert.equal(readContract(s.state, KIND.GOAL), null)
+    assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+  })
+  const retry = await s.drive(fakeAgent())
+  assert.equal(retry.stop.stop, 'complete', JSON.stringify(retry.stop))
+  assert.notEqual(retry.stop.version, first.stop.version)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, retry.stop.version)
+})
+
+test('next: 旧実行の入力指紋が一致していても、保存した依頼本文が異なれば古い契約を公開しない', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  writeFileSync(s.p('request.md'), '依頼文の変更で元の引用がなくなった')
+  s.saveLegacyInputDigest('request')
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.stop, 'blocked', JSON.stringify(next))
+  assert.equal(next.cause, 'input')
+  assert.deepEqual(next.inconsistent, [s.p('request.md')])
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+})
+
+test('next: 旧実行の基準の指紋が一致していても、保存した項目が異なれば契約を公開しない', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  writeFileSync(s.p('criteria.md'), '## 基準\n- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 依存を足さない 〔decisions: 依存を足さない〕')
+  s.saveLegacyInputDigest('criteria')
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.stop, 'blocked', JSON.stringify(next))
+  assert.equal(next.cause, 'input')
+  assert.deepEqual(next.inconsistent, [s.p('criteria.md')])
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+})
+
+test('next: 完了済み Goal の引用元をファイルとして読めなくなった場合は契約を消す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  rmSync(s.p('request.md'))
+  mkdirSync(s.p('request.md'))
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.stop, 'blocked', JSON.stringify(next))
+  assert.equal(next.cause, 'input')
+  assert.deepEqual(next.missing, [s.p('request.md')])
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
 })
 
 // ---------------- 引用元の変化（next の 2・3） ----------------

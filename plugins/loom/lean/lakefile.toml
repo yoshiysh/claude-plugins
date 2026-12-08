@@ -1,0 +1,12 @@
+name = "loom-evidence"
+defaultTargets = ["check-evidence"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Evidence"
+
+[[lean_exe]]
+name = "check-evidence"
+root = "Main"
