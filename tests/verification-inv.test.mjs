@@ -1,4 +1,4 @@
-// loom plugin の formal-method スキル群（formal-method router + fm-* 6 内部スキル）の不変条件（INV-V1・INV-V3・INV-V5）最終検査と、
+// loom plugin の fm-run スキル群（fm-run router + fm-* 6 内部スキル）の不変条件（INV-V1・INV-V3・INV-V5）最終検査と、
 // 契約パイプライン・計画単体検証・資料分離・end-to-end 検証テスト（FM-5〜FM-8）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,7 +111,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
     : [];
   const graph = new Map();
   const forbiddenKeyRx = new RegExp(`\\b(${INV_V3_FORBIDDEN_KEYS.join('|')})\\b`);
-  const skillNamesForCmp = [...new Set(['formal-method', ...allSkillDirs, ...fmSkills])];
+  const skillNamesForCmp = [...new Set(['fm-run', ...allSkillDirs, ...fmSkills])];
   const escapedSkillNames = skillNamesForCmp.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   // 呼ぶ側のスキル名との文字列比較・分岐（=== / !== / == / != / case）を検出
   const callerCmpRx = new RegExp(`(?:===|!==|==|!=|\\bcase\\b)\\s*['"\`](?:loom:)?(?:${escapedSkillNames})['"\`]`);
@@ -242,7 +242,7 @@ test('FM-5: 静的検査器が INV-V1（他スキル・crates 外リンク）・
   writeFileSync(path.join(tmp, 'references', 'common-obligations.md'), '# ok\n');
   mkdirSync(path.join(tmp, 'crates'), { recursive: true });
   writeFileSync(path.join(tmp, 'crates', 'x.md'), '# crate doc\n');
-  mkdirSync(path.join(tmp, 'skills', 'formal-method'), { recursive: true });
+  mkdirSync(path.join(tmp, 'skills', 'fm-run'), { recursive: true });
   mkdirSync(path.join(tmp, 'skills', 'fm-a'), { recursive: true });
   mkdirSync(path.join(tmp, 'skills', 'fm-b'), { recursive: true });
 
@@ -253,10 +253,10 @@ test('FM-5: 静的検査器が INV-V1（他スキル・crates 外リンク）・
       'name: fm-a',
       'description: test',
       '---',
-      '他スキル参照: [bad](../formal-method/SKILL.md)',
+      '他スキル参照: [bad](../fm-run/SKILL.md)',
       'skills 外 references 外参照: [bad-crate](../../crates/x.md)',
       '呼ぶ側: invoked_by で分岐する',
-      '文字列比較: if (source === "formal-method") {}',
+      '文字列比較: if (source === "fm-run") {}',
       '横呼び出し: /loom:fm-b',
     ].join('\n'),
   );
@@ -862,26 +862,26 @@ test('FM-7: fm-review と fm-diagnose は作成側の作業記録を受け取ら
 
 // ---------------- 6. FM-8: 全スキル対象 INV-V1〜INV-V5 最終検査・旧 Node/daemon 撤去確認・E2E 通しテスト ----------------
 
-test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-V5）を満たし、旧 run-daemon / Node 実装と旧参照が撤去されている', () => {
+test('FM-8: fm-run router を含む全 7 スキルが一方向 DAG（INV-V5）を満たし、旧 run-daemon / Node 実装と旧参照が撤去されている', () => {
   // 1. 旧 run-daemon / Node 実装・旧 agents / workflows / 旧 references が撤去されていること
   for (const legacy of [
-    path.join(SKILLS_DIR, 'formal-method', 'scripts'),
-    path.join(SKILLS_DIR, 'formal-method', 'agents'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'agent-obligations.md'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'obligations'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'types'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'architecture.md'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'cli-contract.md'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'artifact-formats.md'),
-    path.join(SKILLS_DIR, 'formal-method', 'references', 'verification-plan.md'),
+    path.join(SKILLS_DIR, 'fm-run', 'scripts'),
+    path.join(SKILLS_DIR, 'fm-run', 'agents'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'agent-obligations.md'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'obligations'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'types'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'architecture.md'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'cli-contract.md'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'artifact-formats.md'),
+    path.join(SKILLS_DIR, 'fm-run', 'references', 'verification-plan.md'),
     path.join(PLUGIN_ROOT, 'workflows', 'formal-method-agents.js'),
     path.join(PLUGIN_ROOT, 'agents'),
   ]) {
     assert.ok(!existsSync(legacy), `旧実装・旧文書が撤去されていること: ${legacy}`);
   }
 
-  // formal-method/ 配下の全配布ファイル（SKILL.md / references / evals）に旧用語が残っていないこと
-  for (const full of walkFiles(path.join(SKILLS_DIR, 'formal-method'))) {
+  // fm-run/ 配下の全配布ファイル（SKILL.md / references / evals）に旧用語が残っていないこと
+  for (const full of walkFiles(path.join(SKILLS_DIR, 'fm-run'))) {
     const rel = path.relative(SKILLS_DIR, full);
     const body = readFileSync(full, 'utf8');
     for (const oldTerm of ['run-daemon', 'formal-method-cli.mjs', 'salvage']) {
@@ -890,10 +890,10 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
   }
 
   // 2. router -> {fm-extract..fm-diagnose} の一方向 DAG 検証（全 7 スキルを実際に走査する）
-  const routerMd = readFileSync(path.join(SKILLS_DIR, 'formal-method', 'SKILL.md'), 'utf8');
+  const routerMd = readFileSync(path.join(SKILLS_DIR, 'fm-run', 'SKILL.md'), 'utf8');
   const routerCallees = new Set();
   for (const m of routerMd.matchAll(/(?:\/)?loom:([a-z0-9-]+)/g)) {
-    if (m[1] !== 'formal-method') routerCallees.add(m[1]);
+    if (m[1] !== 'fm-run') routerCallees.add(m[1]);
   }
   assert.deepEqual(
     [...routerCallees].sort(),
@@ -901,11 +901,11 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
     'router が 6 つの内部スキルのみを呼び出していること',
   );
 
-  const allSevenSkills = ['formal-method', ...INTERNAL_SKILLS];
-  const allowedEdges = INTERNAL_SKILLS.map((s) => `formal-method->${s}`);
+  const allSevenSkills = ['fm-run', ...INTERNAL_SKILLS];
+  const allowedEdges = INTERNAL_SKILLS.map((s) => `fm-run->${s}`);
   const allViolations = checkVerificationInvariants(PLUGIN_ROOT, allSevenSkills, {
     allowedCallEdges: allowedEdges,
-    routerSkills: ['formal-method'],
+    routerSkills: ['fm-run'],
   });
   assert.deepEqual(allViolations, [], `全 7 スキル最終検査で違反がある: ${JSON.stringify(allViolations)}`);
 

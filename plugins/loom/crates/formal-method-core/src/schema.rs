@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// build の時に埋め込む schema（crate は repo の中でしか build しない。DD-2）。
-const EMBEDDED: &str = include_str!("../../../skills/formal-method/references/core.schema.json");
+const EMBEDDED: &str = include_str!("../../../skills/fm-run/references/core.schema.json");
 
 /// debug の build だけで schema の path を差し替える環境変数（壊れた schema での起動を確かめるため。DD-11）。
 #[cfg(debug_assertions)]

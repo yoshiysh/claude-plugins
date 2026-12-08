@@ -1,7 +1,7 @@
 ---
 name: fm-model
 description: >
-  formal-method の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
+  fm-run の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
   formal-method-core（partition-models / mapping-rows / check-model / validate-contract）を使って形式モデル out/models/*.json、
   query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib 等）を差し替え可能な拡張境界を持つ。
   対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.

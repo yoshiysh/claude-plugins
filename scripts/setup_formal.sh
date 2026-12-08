@@ -77,4 +77,4 @@ fi
 z3_version=$("$dest/z3/bin/z3" --version)
 echo "setup-formal: TLA2TOOLS=$jar"
 echo "setup-formal: Z3=${dest}/z3/bin/z3（${z3_version}）"
-echo "setup-formal: formal-method は PATH から z3 を探すので、使うときは PATH=\"$dest/z3/bin:\$PATH\" とする"
+echo "setup-formal: fm-run は PATH から z3 を探すので、使うときは PATH=\"$dest/z3/bin:\$PATH\" とする"

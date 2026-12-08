@@ -1,7 +1,7 @@
 ---
 name: fm-review
 description: >
-  formal-method の確認段（状態空間 6: reviews）を担う内部スキル。作成側と分離した別モデルで、
+  fm-run の確認段（状態空間 6: reviews）を担う内部スキル。作成側と分離した別モデルで、
   観点（extraction / fidelity / composition / nonformal など差し替え・追加可能な観点）ごとに独立確認を行い、
   formal-method-core（omission-candidates / review-tally / validate-contract）を使って out/reviews/*.json を確定する。
   作成側の作業記録や会話履歴は受け取らない。

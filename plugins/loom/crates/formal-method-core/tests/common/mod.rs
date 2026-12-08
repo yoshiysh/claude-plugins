@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub const BIN: &str = env!("CARGO_BIN_EXE_formal-method-core");
 pub const SCHEMA_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../skills/formal-method/references/core.schema.json"
+    "/../../skills/fm-run/references/core.schema.json"
 );
 pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 

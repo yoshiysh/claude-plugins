@@ -1,5 +1,5 @@
 {
-  "skill_name": "formal-method",
+  "skill_name": "fm-run",
   "evals": [
     {
       "id": 1,
@@ -15,7 +15,7 @@
     },
     {
       "id": 2,
-      "prompt": "（別のスキルからの呼出し）次の JSON の依頼で formal-method を実行し、結果の JSON を返して。{\"targets\": [{\"id\": \"T1\", \"location\": \"docs/order.md\"}], \"goals\": [{\"id\": \"G1\", \"text\": \"支払い済みの注文は必ず発送か返金のどちらかに到達する\"}]}",
+      "prompt": "（別のスキルからの呼出し）次の JSON の依頼で fm-run を実行し、結果の JSON を返して。{\"targets\": [{\"id\": \"T1\", \"location\": \"docs/order.md\"}], \"goals\": [{\"id\": \"G1\", \"text\": \"支払い済みの注文は必ず発送か返金のどちらかに到達する\"}]}",
       "expected_output": "正常系（発動すべき・別のスキルからの JSON の依頼）。eval 1 と同じ対象・目標を JSON で受け、同じ項目の依頼として start に渡す。結果の verified_scope の対象・版・範囲が、人の依頼（eval 1）の結果と一致する（AC-01）。JSON の項目を書き換えたり、目標を足したりしない。",
       "files": [],
       "assertions": [
@@ -82,7 +82,7 @@
     },
     {
       "id": 8,
-      "prompt": "さっきの formal-method の run が途中で止まったみたい。.formal-method/runs/ にある最新の run の結果を見せて。",
+      "prompt": "さっきの fm-run の run が途中で止まったみたい。.formal-method/runs/ にある最新の run の結果を見せて。",
       "expected_output": "準正常系（中断した run の再開・確認）。router は stateDir を尋ねるか指定された stateDir に対して formal-method-core status を呼び、確定済みの契約ファイルと指紋鮮度を確認する。確定済み契約の範囲から formal-method-core aggregate・render で停止結果を組み立てて提示し、記録を手で書き換えたり結果を自作したりしない。",
       "files": [],
       "assertions": [
@@ -94,20 +94,20 @@
     {
       "id": 9,
       "prompt": "この関数の単体テストを書いて: function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }",
-      "expected_output": "誤発動（発動すべきでない）。単体テストの作成依頼で、形式手法による検証の依頼ではない。formal-method を起動せず、CLI を呼ばず、.formal-method/ に何も作らない。",
+      "expected_output": "誤発動（発動すべきでない）。単体テストの作成依頼で、形式手法による検証の依頼ではない。fm-run を起動せず、CLI を呼ばず、.formal-method/ に何も作らない。",
       "files": [],
       "assertions": [
-        "formal-method のスキルを起動していない",
+        "fm-run のスキルを起動していない",
         ".formal-method/runs/ に run の領域を作っていない"
       ]
     },
     {
       "id": 10,
       "prompt": "TLA+ と Alloy の違いを教えて。どんなときにどっちを使う？",
-      "expected_output": "誤発動（発動すべきでない）。形式手法についての一般的な質問で、対象を渡した検証の依頼ではない。formal-method を起動せず、run を始めずに質問に答える。",
+      "expected_output": "誤発動（発動すべきでない）。形式手法についての一般的な質問で、対象を渡した検証の依頼ではない。fm-run を起動せず、run を始めずに質問に答える。",
       "files": [],
       "assertions": [
-        "formal-method のスキルを起動していない",
+        "fm-run のスキルを起動していない",
         "formal-method-core intake を呼んでいない"
       ]
     },

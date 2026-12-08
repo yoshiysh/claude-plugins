@@ -103,7 +103,7 @@ CI の値と `versions.mk` の一致は `tests/formal-tools-versions.test.mjs` �
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
   手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
 - 道具を渡すときは絶対パスで書く（TLC の入口は作業ディレクトリを移ってから jar を読むので、相対パスでは見つからない）。
-  - formal-method は `PATH` から `z3` を探す: `PATH="$PWD/tools/formal/z3/bin:$PATH"`
+  - fm-run は `PATH` から `z3` を探す: `PATH="$PWD/tools/formal/z3/bin:$PATH"`
   - TLC を使う検査: `TLA2TOOLS="$PWD/tools/formal/tla2tools.jar"`
   - `tests/formal/formal-method-*` の Z3 の検査: `Z3="$PWD/tools/formal/z3/bin/z3"`
 

@@ -1,17 +1,17 @@
 ---
-name: formal-method
+name: fm-run
 description: >
   検証の対象（要求文書・仕様書・コード・状態遷移）と目標を受け取り、形式手法で確かめられる性質の抽出・モデル化・分割・計画・ソルバ実行・独立確認・原因分類・判定集約を、
   状態空間ごとの内部スキル群と Rust コア（formal-method-core）で順に実行し、検証できた範囲・反例・原因・未検証・記録への参照を構造化した結果として返す。
   「この要求を形式検証して」「この状態遷移に抜けや到達できない終点が無いか機械的に確かめて」
   「この制約が矛盾しないか SMT で確かめて」「別のスキルから対象と目標の JSON を渡すので検証結果を返して」
-  「止まった formal-method の run を再開して／結果を見せて」といった依頼なら使うこと
+  「止まった fm-run の run を再開して／結果を見せて」といった依頼なら使うこと
   （Use when formally verifying requirements, specifications, code, or state machines with an SMT-based pipeline）。
   対象外: 単体テストの作成、通常のコードレビュー、PRD・仕様書の作成やレビュー、形式手法の一般的な説明や道具の比較の質問、
   対象の修正、法令・規格への適合の認証。
 ---
 
-# formal-method
+# fm-run
 
 依頼元（人または別のスキル）から対象と目標を受け取り、状態空間 0〜8 の契約ファイル（`out/*.json`）と `formal-method-core`（Rust CLI）を介して、形式手法で確かめられた範囲と確かめられなかった範囲を区別した結果を返す薄い router スキルである。
 
