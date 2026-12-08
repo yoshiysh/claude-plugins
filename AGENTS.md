@@ -12,7 +12,7 @@ Marketplaceの定義は `.claude-plugin/marketplace.json`、利用者向けの�
 
 配置と配布の規則は [リポジトリの運用](docs/guidelines/repository-operations.md#配置と配布) を読む。
 公開済みスキルは `plugins/<plugin>/skills/<name>/` が実体、`.agents/skills/<name>` が相対symlink。
-未公開スキルは `.agents/skills/<name>/` が実体。`.claude/skills` は `.agents/skills` への参照。
+未公開スキルは `.agents/skills/<name>/` が実体。`.claude/skills/<name>` は未公開スキルだけを指す symlink。公開済みスキルは plugin として install して使う。
 公開・登録・plugin間の利用を変える前に、同文書の配置と依存の契約を確認する。
 
 ## 収録スキル

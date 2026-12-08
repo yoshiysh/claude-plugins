@@ -14,7 +14,7 @@ manage-marketplace-plugin 内の各エージェントが入出力するデータ
 
 ```
 status: ok | error
-skill_name: <正規化済みスキル名（.claude/skills/ の実ディレクトリ名）>
+skill_name: <正規化済みスキル名（.agents/skills/ の実ディレクトリ名）>
 plugin_name: <登録先 plugin 名（カテゴリ。スキル名と同じこともある）>
 mode: register | update
 update: true | false
@@ -26,7 +26,7 @@ error_message: <status: error のときのみ。候補名や欠落理由を含�
 
 ### フィールド詳細
 
-- `skill_name`: ユーザー入力の表記ゆれを `.claude/skills/` 実ディレクトリ名へ寄せた正規名。
+- `skill_name`: ユーザー入力の表記ゆれを `.agents/skills/` 実ディレクトリ名へ寄せた正規名。
 - `plugin_name`: 登録先 plugin（カテゴリ）。優先順位は「ユーザー明示 → 既に `plugins/*/skills/<skill_name>` を持つ plugin → AskUserQuestion で確認」。スキルの公開名（frontmatter の `name`）とは別物。
 - `mode` / `update`: Claude catalog (`.claude-plugin/marketplace.json`) を判定の正本として plugin_name を照合する。Codex catalog (`.agents/plugins/marketplace.json`) も照合し、片側だけの登録や矛盾は registrar に伝える。Claude catalog で登録済みなら `update / true`（既存カテゴリ plugin へのスキル追加を含む）、未登録なら `register / false`。ユーザーの言い回しではなく実体で決める。
 - `version`: **ユーザーが明示した場合のみ**値を入れる。無指定なら空のまま渡す（新規=`0.1.0`／更新=既存 version の patch+1 を register_plugin.py が決めるため、ここで `0.1.0` を埋めない）。
@@ -99,7 +99,7 @@ note: <補足>
 }
 ```
 
-- `.claude/skills/` に実在する他スキル名への言及を**推移的**に候補出しする（broad-net）。
+- `.agents/skills/` に実在する他スキル名への言及を**推移的**に候補出しする（broad-net）。
 - 実依存か単なる言及（案内）かの最終判断は dependency-resolver が行う。
 
 ---

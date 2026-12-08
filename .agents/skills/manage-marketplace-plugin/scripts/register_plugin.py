@@ -1000,7 +1000,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="既存スキルを marketplace.json にプラグイン登録する")
     parser.add_argument("--skill", required=True,
-                        help="登録対象スキル名（.claude/skills/ の実ディレクトリ名）")
+                        help="登録対象スキル名（.agents/skills/ の実ディレクトリ名）")
     parser.add_argument("--plugin", default=None,
                         help="登録先 plugin 名（カテゴリ）。未指定ならスキル名と同名の plugin")
     parser.add_argument("--as", dest="link_name", default=None,

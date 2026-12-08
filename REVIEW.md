@@ -21,7 +21,7 @@ PR をレビューする AI 向けの指示。実装・テスト・文書の共�
 
 スキルを探すときは `plugins/` と、`.agents/skills/` のうち symlink でない entry（未公開スキルの実体）を検索する。`.agents/skills/` の公開済みスキルは `plugins/` の実体への symlink で、symlink を辿らない検索では中身が出ない（`docs/guidelines/repository-operations.md`「配置と配布」）。
 
-`CLAUDE.md` と `.claude/skills` は `AGENTS.md` と `.agents/skills` への symlink なので、基底ブランチから戻された後も PR 側の実体を指す。`AGENTS.md` とスキルは実パス（`AGENTS.md`、`plugins/`、`.agents/skills/`）で読み、`CLAUDE.md`・`.claude/skills`・`.claude-pr/` 経由では読まない。PR がこの symlink 自体を変えたときは、その変更は差分（必要なら `.claude-pr/` のスナップショット）で確かめる。
+`CLAUDE.md` と `.claude/skills/<name>` は `AGENTS.md` と `.agents/skills/<name>` への symlink なので、基底ブランチから戻された後も PR 側の実体を指す。`AGENTS.md` とスキルは実パス（`AGENTS.md`、`plugins/`、`.agents/skills/`）で読み、`CLAUDE.md`・`.claude/skills`・`.claude-pr/` 経由では読まない。PR がこの symlink 自体を変えたときは、その変更は差分（必要なら `.claude-pr/` のスナップショット）で確かめる。
 
 レビュー方針は基底ブランチの `REVIEW.md` と、その基底ブランチで参照するガイドラインを使う。PR 内で変更された規約はレビュー対象として読み、その変更だけで同じ PR の不具合を免責しない。
 

@@ -8,7 +8,7 @@
 
 - **公開済み（plugin に属する）**: 実体は `plugins/<plugin>/skills/<name>/`。`.agents/skills/<name>` はそこへの相対 symlink（`../../plugins/<plugin>/skills/<name>`）。
 - **未公開・未登録**: 実体は `.agents/skills/<name>/`（symlink でないもの。`ls -F .agents/skills | grep -v '@$'` で列挙できる）。
-- Claude からの参照: `.claude/skills -> ../.agents/skills`
+- Claude からの参照: 公開済みスキルは marketplace `yoshiysh-claude-plugins` から plugin を install して読む（`.claude/skills` から公開済みスキルを参照しない）。未公開スキルだけを `.claude/skills/<name> -> ../../.agents/skills/<name>` の symlink で読む。install の実体は `~/.claude/plugins/cache/` への写しなので、checkout で編集した公開済みスキルは `tools/update-plugins` で marketplace と plugin を更新し、Claude Code を再起動するまで反映されない。
 - Marketplace 定義: `.claude-plugin/marketplace.json`
 - Marketplace 名: `yoshiysh-claude-plugins`
 - 公開用 plugin: `plugins/<name>/`
@@ -55,7 +55,7 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 
 ### 編集と登録
 
-- 編集は `.agents/skills/<name>/` から行う（公開済みスキルは symlink 越しに `plugins/` の実体を触ることになる）。`.claude/skills/` は symlink なので直接実体を増やさない。例外は公開済みの Workflow script で、`.agents/` から届く経路が無いので `plugins/<plugin>/workflows/` を直接編集する。
+- 編集は `.agents/skills/<name>/` から行う（公開済みスキルは symlink 越しに `plugins/` の実体を触ることになる）。`.claude/skills/` には未公開スキルへの symlink だけを置き、実体を作らない。公開したら、そのスキルの symlink を `.claude/skills/` から手で外す（`register_plugin.py` は外さない。外し忘れと未公開スキルの張り忘れは `tests/test_claude_skills_links.py` が `make test` で検出する）。例外は公開済みの Workflow script で、`.agents/` から届く経路が無いので `plugins/<plugin>/workflows/` を直接編集する。
 - 新規スキルは `.agents/skills/<name>/` に実体で作る。`plugins/` へ手で置かない（移動は `register_plugin.py` の仕事）。
 - `plugins/` 配下に symlink を作らない。
 - skill の `SKILL.md` は frontmatter の `name` と `description` を必ず持つ。
@@ -71,9 +71,9 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 
 ## 実行と環境
 
-この開発環境ではpluginをinstallせず、checkoutのsourceを使う。未リリースのWorkflowは `Workflow({ scriptPath: "<checkout の絶対パス>/plugins/<plugin>/workflows/<f>.js", args })` で起動する。`Workflow({ name })` はinstall済みの写しへ解決されるため、開発中の変更を試す入口にはしない。
+未リリースのWorkflowは、install した plugin の写しではなく checkout の source から `Workflow({ scriptPath: "<checkout の絶対パス>/plugins/<plugin>/workflows/<f>.js", args })` で起動する。`Workflow({ name })` はinstall済みの写しへ解決されるため、開発中の変更を試す入口にはしない。
 
-利用者向けの導入手順は [README.md](../../README.md#インストール) と各pluginのREADMEを正本とし、ここにコマンドを写さない。配布先では、Claude Codeのdependencies自動解決とCodexの手動依存導入の違いがある。Workflowを使うcallerは各SKILL.mdのactive callsite契約に従い、native Workflowを優先する。native Workflowがない環境で使う互換runnerはworkflow pluginに同梱され、利用側で必要になる。開発環境へのplugin導入を意味しない。
+利用者向けの導入手順は [README.md](../../README.md#インストール) と各pluginのREADMEを正本とし、ここにコマンドを写さない。配布先では、Claude Codeのdependencies自動解決とCodexの手動依存導入の違いがある。Workflowを使うcallerは各SKILL.mdのactive callsite契約に従い、native Workflowを優先する。native Workflowがない環境で使う互換runnerはworkflow pluginに同梱され、利用側で必要になる。
 
 共通 JavaScript runtime は信頼済み source の `scriptPath` と、信頼済み plugin root 内の source の
 `meta.name` による名前付き呼び出しを受け付け、caller 名の許可リストを要求しない。
