@@ -53,7 +53,7 @@ Workflow を呼ぶスキル（loom の流れの goal・design・test・implement
 
 ### Goal の Lean 検証器
 
-Goal は、引用の出典・版・本文を Lean で照合してから契約を公開します。`goal` または Goal を呼ぶ `loom` を実行する前に、[Elan](https://lean-lang.org/install/manual/) を導入し、リポジトリの `plugins/loom` またはインストール済み Loom プラグインのルートから次を実行してください。
+Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡します。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめます。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合します。`goal` または Goal を呼ぶ `loom` を実行する前に、[Elan](https://lean-lang.org/install/manual/) を導入し、リポジトリの `plugins/loom` またはインストール済み Loom プラグインのルートから次を実行してください。
 
 ```sh
 (cd lean && elan run --install "$(cat lean-toolchain)" lake build)

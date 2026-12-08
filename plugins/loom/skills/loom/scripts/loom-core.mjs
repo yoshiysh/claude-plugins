@@ -324,11 +324,6 @@ export function decide(L, snap) {
     return stop('needs_input', ['人間が決める項目がある（目標・方針の層、周の上限、または retro の human 項目）'], { questions: humans })
   }
 
-  // 旧実行の完了済み契約は、後段を再開する前に Lean の照合を通す。
-  if (snap.goal && snap.goalStatus?.stopped?.stop === 'complete' && !goalVerified(snap.goal, snap.goalStatus)) {
-    return { action: 'call', skill: 'goal', initialized: true, recheck: !!L.goal_recheck }
-  }
-
   // 3. 保留中の rework（司令塔が対象スキルの rework CLI を流して mark-reworked するまで進めない）
   if (L.pending_rework.length) {
     const rw = L.pending_rework[0]

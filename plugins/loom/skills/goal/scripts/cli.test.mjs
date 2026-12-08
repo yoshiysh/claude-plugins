@@ -558,7 +558,20 @@ test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障�
     { binary: s.p('missing-checker'), cause: 'failure', reason: /検証器が無い/ },
     { binary: executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'), cause: 'failure', reason: /異常終了/ },
     { binary: executable(s, 'bad-result-checker', "console.log('not JSON')"), cause: 'failure', reason: /応答が不正/ },
-    { binary: executable(s, 'rejecting-checker', "console.log(JSON.stringify({ ok: false, item: 'G1', reason: 'wrong version' })); process.exit(1)"), cause: 'input', reason: /G1: wrong version/ },
+    {
+      binary: executable(s, 'wrong-source-version', `
+        const { spawnSync } = require('node:child_process')
+        const { readFileSync } = require('node:fs')
+        const input = JSON.parse(readFileSync(0, 'utf8'))
+        input.sources.find(({ id }) => id === 'request').version = 'wrong version'
+        const result = spawnSync(${JSON.stringify(check)}, [], { input: JSON.stringify(input) })
+        if (result.error || result.signal) process.exit(70)
+        process.stdout.write(result.stdout)
+        process.exit(result.status)
+      `),
+      cause: 'input',
+      reason: /G1: source version mismatch/,
+    },
   ]
   for (const { binary, cause, reason } of cases) {
     await t.test(path.basename(binary), (child) => {
@@ -614,22 +627,23 @@ test('next: 旧実行の入力指紋が一致していても、保存した依�
   const next = cli('next', '--state', s.state)
   assert.equal(next.stop, 'blocked', JSON.stringify(next))
   assert.equal(next.cause, 'input')
+  assert.deepEqual(next.inconsistent, [s.p('request.md')])
   assert.equal(readContract(s.state, KIND.GOAL), null)
   assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
 })
 
-test('next: 旧実行の基準の指紋が一致していても、保存した項目が異なれば照合を開き直す', async (t) => {
+test('next: 旧実行の基準の指紋が一致していても、保存した項目が異なれば契約を公開しない', async (t) => {
   const s = setup(t)
   const first = await s.drive(fakeAgent())
   assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
   writeFileSync(s.p('criteria.md'), '## 基準\n- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 依存を足さない 〔decisions: 依存を足さない〕')
   s.saveLegacyInputDigest('criteria')
   const next = cli('next', '--state', s.state)
-  assert.equal(next.step, 'goal', JSON.stringify(next))
+  assert.equal(next.stop, 'blocked', JSON.stringify(next))
+  assert.equal(next.cause, 'input')
+  assert.deepEqual(next.inconsistent, [s.p('criteria.md')])
   assert.equal(readContract(s.state, KIND.GOAL), null)
-  const retry = await s.drive(fakeAgent())
-  assert.equal(retry.stop.stop, 'complete', JSON.stringify(retry.stop))
-  assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.map(({ id }) => id), ['AC1', 'AC2'])
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
 })
 
 test('next: 完了済み Goal の引用元をファイルとして読めなくなった場合は契約を消す', async (t) => {

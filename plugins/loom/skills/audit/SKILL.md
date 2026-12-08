@@ -29,13 +29,13 @@ description: >
 ## 位置づけ
 
 - 対象を直さず、何も生成せず、実行もしない検査専用のスキル。
-- 目標の固定と照合は `loom:goal` が行い、audit は `out/goal/goal.json` を契約の性質（スキーマ適合・`unmet` が 0 件）だけで受ける。
+- 目標の固定と照合は `loom:goal` が行い、audit は契約の受理条件を下の「前提（目標の契約）」で確認する。
 - 意図の判定・確認・束ねの探索グラフは `loom:probe` が担い、audit は意図の生成規則・問いの束の生成・答えの取り込みと確定だけを持つ。
 - 指摘ごとに「主張の種類（`doc_mismatch` / `behavior`）」と「根拠の段（1〜5。audit は実行しないため 1〜3 のみ）」を付ける。振る舞いの主張（`behavior`）で段 3 以下の確定指摘は `unverified: true` として開示し、実行による実証は `loom:verify` に委ねる。
 
 ## 前提（目標の契約）
 
-`stateDir` に `out/goal/goal.json`（`unmet` が 0 件）が必要。無ければ先に `loom:goal` を呼んで目標を固定する。`init` と `reframe` は `goal.json` が無いか `unmet` が残っていれば拒む。
+`init`・`reframe`・`next` は、`out/goal/goal.json` がスキーマに適合し、`unmet` が 0 件で、Goal が完了し、照合済み版が契約版と一致するときに進む。条件を満たさない場合は先に `loom:goal` で照合を済ませる。
 
 ## 手順
 
@@ -111,7 +111,7 @@ args を書き換えない。役は `claim`・`query`・`submit` で台帳と直
 
 | スキル | 条件 |
 |---|---|
-| `loom:goal` | `out/goal/goal.json` が無いとき |
+| `loom:goal` | 「前提（目標の契約）」の受理条件を満たさないとき |
 | `loom:probe` | `next` が `step: 'probe'` を返したとき |
 
 ## 参照

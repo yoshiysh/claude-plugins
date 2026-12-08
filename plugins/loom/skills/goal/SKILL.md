@@ -75,7 +75,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
 3. Workflow の返り値をそのまま JSON でファイルに保存し、`CLI ingest --state <stateDir> --call <next の call_id> --result <file>` を流す。native Workflow が残す `.output` は、その path をそのまま渡してよい。
 4. 2 に戻る。
 
-`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す。契約を公開・再利用する前に、Lean で引用元・版・本文を照合し、公開直前に入力ファイルの版を確認する。loom は設計と検査を呼ぶ前に `next` を流す。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
+`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す。契約を公開・再利用する前に、Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、指紋と契約の参照版が一致することを確かめる。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合する。loom は設計と検査を呼ぶ前に `next` を流す。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
 
 ## Workflow を呼ぶ
 

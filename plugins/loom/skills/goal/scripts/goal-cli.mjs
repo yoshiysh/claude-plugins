@@ -77,6 +77,7 @@ function currentTexts(L) {
   const t = checkTexts(L)
   const changed = []
   const missing = []
+  const inconsistent = []
   for (const k of INPUT_KEYS) {
     const tracked = L.inputs[k]
     if (!tracked) continue
@@ -86,12 +87,11 @@ function currentTexts(L) {
       continue
     }
     const text = textOf(k, input.text)
-    // 旧版は本文と指紋を別々に読み取ったため、指紋が合っても本文が古いことがある。
-    if (input.sha === tracked.sha && sameStoredText(k, text, t[k])) continue
-    changed.push([k, input.sha])
+    if (input.sha !== tracked.sha) changed.push([k, input.sha])
+    else if (!sameStoredText(k, text, t[k])) inconsistent.push(tracked.path)
     t[k] = text
   }
-  return { t, changed, missing }
+  return { t, changed, missing, inconsistent }
 }
 // 照らして通った本文の、読み直した入力の sha を台帳に入れる（except は回答が自分で inputs を決める欄）。
 function takeChanged(L, changed, except = []) {
@@ -202,11 +202,15 @@ function withdrawContract(H, L) {
   H.removeContract(GOAL_FILE)
 }
 
-function refreshFrame(H, L) {
-  const { t, changed, missing } = currentTexts(L)
+const INCONSISTENT_INPUT = '入力の指紋が一致する一方で、台帳の本文が入力と一致しない（新しい stateDir で init を流す）'
+function refreshFrame(H, L, { t, changed, missing, inconsistent } = currentTexts(L)) {
   if (missing.length) {
     withdrawContract(H, L)
     return stop(H, L, 'blocked', ['受け付けた入力ファイルが読めない（置き直して next を流す）'], { cause: 'input', extra: { missing } })
+  }
+  if (inconsistent.length) {
+    withdrawContract(H, L)
+    return stop(H, L, 'blocked', [INCONSISTENT_INPUT], { cause: 'input', extra: { inconsistent } })
   }
   if (!changed.length) return null
   withdrawContract(H, L)
@@ -222,7 +226,7 @@ function refreshFrame(H, L) {
 function checkEvidence(contract, texts) {
   const binary = process.env.LOOM_EVIDENCE_CHECKER_BIN ?? CHECK_EVIDENCE_BIN
   if (!path.isAbsolute(binary)) return { cause: 'failure', reason: 'LOOM_EVIDENCE_CHECKER_BIN は絶対パスで指定する' }
-  const sources = Object.entries(sourcesOf(texts)).map(([id, { text }]) => ({ id, version: contract.sources[id], text }))
+  const sources = Object.entries(sourcesOf(texts)).map(([id, { text }]) => ({ id, version: sha(texts[id]), text }))
   const items = [...contract.goal, ...contract.criteria, ...contract.constraints, ...contract.unmet.map(({ id, quotes }) => ({ id, cites: quotes }))].map(({ id, cites }) => ({
     id,
     cites: cites.map(({ source, quote }) => ({ source, version: contract.sources[source] ?? '', quote: C.norm(quote) })),
@@ -248,7 +252,8 @@ function cmdNext(o) {
     // 1. 開いた呼び出しがあれば同じ args を返す。
     if (P) return { step: P.step, call_id: P.call_id, args: P.args, estimate_agents: P.workers.length }
     // 2・3. 受け付けた入力を読み直し、変わっていれば照合に戻る。
-    const blocked = refreshFrame(H, L)
+    const inputs = currentTexts(L)
+    const blocked = refreshFrame(H, L, inputs)
     if (blocked) return blocked
     // 4. 提出の無い呼び出しが続いた（環境の失敗）。止めるときに数を戻す。
     if (L.fail_streak >= 2) {
@@ -261,7 +266,7 @@ function cmdNext(o) {
     if (L.match.done) {
       withdrawContract(H, L)
       const contract = contractOf(L)
-      const failure = checkEvidence(contract, L.texts)
+      const failure = checkEvidence(contract, inputs.t)
       const blockedAfterCheck = refreshFrame(H, L)
       if (blockedAfterCheck) return blockedAfterCheck
       if (L.match.done) {
@@ -381,7 +386,8 @@ function answerFrame(L, id, o) {
   try { input = file ? snapshot(file) : { text: o.text } } catch {
     throw fail('読めないファイル（台帳は変えていない）', { stop: 'blocked', cause: 'input', missing: [file] })
   }
-  const { t, changed } = currentTexts(L)
+  const { t, changed, inconsistent } = currentTexts(L)
+  if (inconsistent.length) throw fail(INCONSISTENT_INPUT, { stop: 'blocked', cause: 'input', inconsistent })
   t[id] = textOf(id, input.text)
   const g = checkFrame(t, L, `直した ${id} が引用か path の照合を通らない（台帳は変えていない）`)
   applyFrame(L, t, g)
@@ -397,7 +403,8 @@ function answerOutcome(L, id, o) {
   if (answered.includes(id)) throw fail(`${id} には既に答えた（直すなら answer --id decisions か constraints で本文を直す）`)
   if (o.file !== undefined) throw fail(`${id} への回答は --text で渡す`)
   const said = `${id} への利用者の回答: ${need(o, 'text').replace(/\s*\n\s*/g, ' ').trim()}`
-  const { t, changed } = currentTexts(L)
+  const { t, changed, inconsistent } = currentTexts(L)
+  if (inconsistent.length) throw fail(INCONSISTENT_INPUT, { stop: 'blocked', cause: 'input', inconsistent })
   t.decisions = `${t.decisions != null ? `${t.decisions}\n` : ''}- ${said}`
   t.constraints = itemsText([...L.items.constraints, { id: freeAnswerId(allIds(L.items)), text: said, cites: [{ source: 'decisions', quote: said }] }])
   const g = checkFrame(t, L, `${id} への回答から作る制約が照合を通らない（台帳は変えていない）`)

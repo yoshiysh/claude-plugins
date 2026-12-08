@@ -282,8 +282,12 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   const payload = JSON.parse(readFileSync(n.output.file, 'utf8'))
   assert.deepEqual(payload.units, ['U1'])
 
-  // mark-reworked 後、再設計 → 再検査へ
+  // 未照合の Goal があっても、保留中の差し戻しの処理順は維持する。
+  writeChildContract(state, 'goal', 'status.json', baseStatus())
+  assert.equal(run(['next', '--state', state]).output.action, 'rework')
   assert.equal(run(['mark-reworked', '--state', state, '--skill', 'design']).code, 0)
+  assert.equal(run(['next', '--state', state]).output.skill, 'goal')
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   // design が新しい版 dv2 になり、audit(design) が旧指紋のままなので再検査が指示される
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv2', repo))
   writeChildContract(state, 'design', 'status.json', baseStatus({ cycle: 2 }))
@@ -604,6 +608,10 @@ test('旧 Loom 実行の再開時は後段より先に Goal の Lean 照合を�
   writeChildContract(state, 'goal', 'goal.json', goalContract())
   writeChildContract(state, 'goal', 'status.json', baseStatus())
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'status.json', baseStatus({ stopped: { stop: 'blocked', cause: 'failure', reasons: ['子スキルの停止'] } }))
+  const halted = run(['next', '--state', state]).output
+  assert.equal(halted.stop, 'blocked')
+  assert.equal(halted.halted_skill.skill, 'design')
   writeChildContract(state, 'design', 'status.json', baseStatus())
   const pending = run(['next', '--state', state]).output
   assert.equal(pending.skill, 'goal')

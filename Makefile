@@ -88,7 +88,7 @@ NODE_COMPILE_CACHE_DIR ?= $(or $(TMPDIR),/tmp)/claude-plugins-node-compile-cache
 TEST_ENV := CLAUDE_PLUGINS_SKIP_FSYNC=1 $(CORE_ENV)
 NODE_FOR_TESTS := $(TEST_ENV) NODE_COMPILE_CACHE='$(NODE_COMPILE_CACHE_DIR)' $(NODE)
 
-test-node-traceability: runtime-deps core-bin lean-bin
+test-node-traceability: runtime-deps core-bin
 	@echo "── Node tests (traceability)"
 	@$(NODE_FOR_TESTS) $(TRACEABILITY) --config $(TRACEABILITY_CONFIG) --output $(VERIFICATION_OUTPUT)
 
@@ -113,10 +113,10 @@ TEST_TARGETS := test-static-and-python test-node-traceability test-node-other te
 test: runtime-deps core-bin lean-bin
 	@$(SHELL) scripts/run_make_targets.sh '$(MAKE)' $(TEST_TARGETS)
 
-traceability: runtime-deps core-bin lean-bin
+traceability: runtime-deps core-bin
 	@$(CORE_ENV) $(NODE) $(TRACEABILITY) --config $(TRACEABILITY_CONFIG) --output $(VERIFICATION_OUTPUT)
 
-traceability-complete: runtime-deps core-bin lean-bin
+traceability-complete: runtime-deps core-bin
 	@$(CORE_ENV) $(NODE) $(TRACEABILITY) --config $(TRACEABILITY_CONFIG) --output $(VERIFICATION_OUTPUT) --complete
 
 # 参照先の実在チェック。こちらは portability と違い合否ゲートにする。

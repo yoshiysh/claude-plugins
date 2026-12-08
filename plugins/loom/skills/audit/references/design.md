@@ -19,7 +19,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。goal 契約が無いときは `loom:goal` を先に呼ぶこと、手順（`init`/`reframe`/`next`/`ingest`/`probe` 呼び出し）、Workflow 呼び出し、止まったとき、出力、役とモデル |
+| `SKILL.md` | 入口。goal 契約の受理条件を満たさないときは `loom:goal` を先に呼ぶこと、手順（`init`/`reframe`/`next`/`ingest`/`probe` 呼び出し）、Workflow 呼び出し、止まったとき、出力、役とモデル |
 | `references/design.md` | この文書 |
 | `audit-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'audit-run'`）。`// <checks>` 区間（`<ledger-checks>` の正本写し・根拠と主張の閉集合・計画と観点検証と束ねの照合）、役の手引き（`plan`・`unit_verify`・`full_review`・`file` の 4 段のみ）、`promptFor`、`rowsOk`、`<wave-loop>` の正本写し |
 | `scripts/roles.json` | `planner`・`unit_verifier`・`full_reviewer`・`file_reader` の 4 役のみ（`global_judge`・`confirmer` は S4 `probe` へ移る） |
@@ -56,7 +56,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | コマンド | 引数 | 責務 |
 |---|---|---|
 | `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
-| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込し（無いか `unmet.length > 0` なら拒む）、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
+| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
 | `next` | `--state` | `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。開いた呼び出しがあれば同じ `args` を返す。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | `H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
@@ -129,7 +129,7 @@ S3 の範囲で `ledger/scripts/contracts.mjs`（および `ledger/references/ap
 ## テストと完了の条件
 
 1. `audit` の scripts に `checked_by`・`goal-checked`・探索グラフの試行/束機構・`retro` が無いこと。
-2. `goal.json` の無い `init`・`unmet` が残る `goal.json` での `init` / `reframe` を拒むこと。
+2. 契約が無いか `unmet` が残る場合に `init` を拒むこと。Lean の照合済み版がない場合に `init`・`reframe`・`next` を拒み、Goal が未完了なら照合済み版が一致しても `reframe` を拒むこと。
 3. 根拠の段（1〜3 受理、4〜5 拒否）と主張の種類（`doc_mismatch` / `behavior`、確認役の訂正、`unverified` の導出）がテストで通ること。
 4. 問いの束（名寄せ先行 → 残り＋束ね）に呼ぶ側を示す欄が無いこと、fixture の `out/probe/answer-<id>.json` を取り込んで確定指摘・参考・検証不能・群・`undecided` を正しく導出できること。
 5. `coverage-audit` の検査のテストのうち、目標の照合・振り返り・全体の段の役を除くものが `audit` のテストとして通ること。
