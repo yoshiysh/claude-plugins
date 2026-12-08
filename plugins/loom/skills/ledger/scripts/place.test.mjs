@@ -924,3 +924,39 @@ test('copyIn: 自分の親ディレクトリを指す link（lib/self -> .、ル
     assert.equal(realpathSync(link), realpathSync(dir), `${rel} は写しの中の同じ位置のディレクトリに着く`)
   }
 })
+
+// ---------------- writeOwn が置き換え先の mode を保つ（#326。api.md の writeOwn の行） ----------------
+
+for (const mode of [0o755, 0o600]) {
+  test(`writeOwn: 置き場に既にある通常のファイル（${mode.toString(8)}）を書き直すと、中身は新しくなり mode は ${mode.toString(8)} のまま`, (t) => {
+    const { state, L } = goalLedger(t)
+    L.writeOwn('bin/run.sh', '#!/bin/sh\necho v1\n')
+    const f = path.join(state, 'goal', 'bin', 'run.sh')
+    chmodSync(f, mode)
+    L.writeOwn('bin/run.sh', '#!/bin/sh\necho v2\n')
+    assert.equal(readFileSync(f, 'utf8'), '#!/bin/sh\necho v2\n')
+    assert.equal(statSync(f).mode & 0o7777, mode)
+  })
+}
+
+test('writeOwn: 置き場に無いファイルは既定の mode（0o666 から umask を除いたもの）で作る', (t) => {
+  const { state, L } = goalLedger(t)
+  L.writeOwn('new/one.txt', 'one\n')
+  const f = path.join(state, 'goal', 'new', 'one.txt')
+  assert.equal(readFileSync(f, 'utf8'), 'one\n')
+  assert.equal(statSync(f).mode & 0o7777, 0o666 & ~process.umask())
+})
+
+test('writeOwn: 置き場の中の通常のファイルを指す symlink を書くと、link は通常のファイルに置き換わり、link の先の中身と mode は変わらない', (t) => {
+  const { state, L } = goalLedger(t)
+  L.writeOwn('real.txt', 'real\n')
+  const real = path.join(state, 'goal', 'real.txt')
+  chmodSync(real, 0o640)
+  const link = path.join(state, 'goal', 'link.txt')
+  symlinkSync('real.txt', link)
+  L.writeOwn('link.txt', 'new\n')
+  assert.ok(lstatSync(link).isFile(), 'link は通常のファイルに置き換わる')
+  assert.equal(readFileSync(link, 'utf8'), 'new\n')
+  assert.equal(readFileSync(real, 'utf8'), 'real\n', 'link の先の中身は変わらない')
+  assert.equal(statSync(real).mode & 0o7777, 0o640, 'link の先の mode は変わらない')
+})

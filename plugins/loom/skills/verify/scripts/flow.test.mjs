@@ -554,6 +554,27 @@ test('#326 before: 前の回の写し（work/<前の run>）に余分なファ�
   assert.ok(!s.workFiles(w2).includes('stale.txt'))
 })
 
+test('#326 before: run-tests の始めに消すのは自分より前の番号の写しだけで、後の番号の写し（後から始めた run-tests のもの）は残る', async (t) => {
+  const s = beforeRun(t)
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete')
+  const w1 = lastWork(r1)
+  const n1 = Number(path.basename(w1))
+  assert.ok(Number.isInteger(n1), `写しは work/<番号>: ${w1}`)
+  rerunBefore(s, 'src/add.test.mjs', `${TESTS.add}// 書き直した\n`)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  // 次の run-tests の番号（n1 + 1）より大きい番号の写しを置く。
+  const later = `work/${n1 + 100}`
+  s.putWork(later, 'x', 'later\n')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  assert.ok(Number(path.basename(rt.work)) < n1 + 100, `置いた写しは今の番号より後: ${rt.work}`)
+  assert.equal(s.readWork(later, 'x'), 'later\n', '後の番号の写しは消さない')
+  assert.ok(!s.workExists(w1), '前の番号の写しは消える')
+  assert.ok(s.workExists(rt.work))
+  assert.ok(status(s).before.readable)
+})
+
 test('#326 before: repo の木の中を指す symlink は link のまま写り、流れる', async (t) => {
   const s = beforeRun(t, {
     init: false,
@@ -1067,7 +1088,7 @@ test('#326 full: 変異を当てない写しが 0 以外なら mutants.readable:
   const st = status(s)
   assert.equal(st.mutants.readable, false)
   assert.deepEqual(st.mutants.results, [])
-  assert.ok(st.unseen.length > 0)
+  assert.ok(unseenHas(st, '変異を当てない写し', '0 以外'), `mutants.readable: false の理由を unseen に載せる: ${JSON.stringify(st.unseen)}`)
   const inCopy = s.runs().filter((x) => IN_WORK.test(x.cwd))
   assert.equal(inCopy.filter((x) => x.files.includes('src/add.test.mjs') && x.files.includes('src/hang.test.mjs')).length, 1, '変異を当てない写しだけを流す')
 })
@@ -1091,7 +1112,7 @@ test('#326 full: 変異ごとに、1 が 0 なら survived と test_failed、1 �
   const ev = testFailed(st)
   assert.equal(ev.length, 1, JSON.stringify(st.events))
   assert.equal(ev[0].unit, 'U1')
-  assert.ok(st.unseen.length > 0, 'unattributed を unseen に載せる')
+  assert.ok(unseenHas(st, 'どのテストが落としたか決められない', breakAll.why), `unattributed の変異を unseen に載せる: ${JSON.stringify(st.unseen)}`)
   const w = lastWork(r, 'mutants')
   assert.ok(typeof w === 'string', `run-tests の出力の work: ${w}`)
   for (const rel of ['src/app.mjs', 'src/add.test.mjs', 'src/hang.test.mjs']) assert.equal(s.readWork(w, rel), s.readRepo(rel), rel)
@@ -1106,7 +1127,7 @@ test('#326 full: 1 か 2 が signal で終わる変異は unattributed、unseen 
   const st = status(s)
   for (const m of [killFirst, killSecond]) assert.equal(st.mutants.results.find((x) => x.why === m.why).verdict, 'unattributed', m.replace)
   assert.deepEqual(testFailed(st), [])
-  assert.ok(unseenHas(st, 'SIGKILL'), JSON.stringify(st.unseen))
+  for (const m of [killFirst, killSecond]) assert.ok(unseenHas(st, 'どのテストが落としたか決められない', 'SIGKILL', m.why), `unattributed の変異の終わり方を unseen に載せる: ${JSON.stringify(st.unseen)}`)
 })
 
 test('#326 full: 変異を流している間に impl_key が変わると記録せず pending を捨て、次の next から回復する', async (t) => {
@@ -1209,4 +1230,32 @@ test('#326 full: mutants の why が空の提出は拒み、台帳は壊れず�
   assert.equal(st.mutants.readable, true)
   assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['killed'])
   assert.ok(st.mutants.results.every((x) => x.why !== ''))
+})
+
+test('#326 full: mutants の find が重なって 2 回現れる（本文 aaa に find aa）なら、ちょうど 1 回でないので提出を拒む', async (t) => {
+  const s = await toFull(t, { impl: `${IMPL}export const pad = "aaa"\n` })
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [INTENDED], mutants: [mutant('aa', 'ab')] }).ok, false)
+  const ok = submit({ reasons: [INTENDED], mutants: [mutant('"aaa"', '"aab"')] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#326 full: 単位の paths にテストが直接実行する 0o755 のファイルがあり、テストを落とさない変異を当てると、実行の bit が保たれて survived になる（EACCES で killed にならない）', async (t) => {
+  const RUN_TEST = "import { spawnSync } from 'node:child_process'\nconst r = spawnSync('./bin/run.sh', { encoding: 'utf8' })\nif (r.status !== 0) throw new Error('bin/run.sh が 0 で終わらない')\n"
+  const files = { ...AFTER_FILES, 'src/run.test.mjs': RUN_TEST }
+  const units = [{ paths: ['src/app.mjs', 'bin/run.sh'], tests: ['src/add.test.mjs', 'src/hang.test.mjs', 'src/run.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+  const s = await toFull(t, { files, units, extraImpl: { 'bin/run.sh': '#!/bin/sh\necho ok\n' } })
+  chmodSync(path.join(s.repo, 'bin', 'run.sh'), 0o755)
+  const keep = mutant('echo ok', 'echo changed', { path: 'bin/run.sh', why: 'bin/run.sh の出力を変えるが、どのテストも出力を確かめない' })
+  const r = await s.drive({
+    e2e: e2eWith({ reasons: [INTENDED, { path: 'src/run.test.mjs', verdict: 'intended', quote: 'bin/run.sh が 0 で終わらない' }], mutants: [keep] }),
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.equal(st.checks.passed, true, '実装の後の T1 は repo のままで通る')
+  assert.equal(st.mutants.readable, true, JSON.stringify(st.unseen))
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['survived'], `実行の bit が落ちると EACCES で落ちて killed になる: ${JSON.stringify(st.mutants.results)}`)
+  const w = lastWork(r, 'mutants')
+  assert.equal(statSync(s.workPath(w, 'bin/run.sh')).mode & 0o111, 0o111, '変異の後に戻した写しも実行の bit を持つ')
 })
