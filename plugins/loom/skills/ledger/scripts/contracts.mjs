@@ -69,12 +69,33 @@ export function statusSchema(own = {}, optional = []) {
   }, optional)
 }
 const QUOTES = list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text }))
-const CITED = list(obj({ id: { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }, text, cites: QUOTES }))
+const ITEM_ID = { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }
+const CITED = list(obj({ id: ITEM_ID, text, cites: QUOTES }))
+// 受け入れ基準の種類の閉集合（goal の references/design.md「受け入れ基準の種類」）。種類ごとに、持つ欄の名前から欄の決まりへの object。
+// 欄 fail の決まりは op の閉集合だけ。種類の意味の文は goal のもので、ここは持たない。
+export const CRITERION_KINDS = Object.freeze({
+  repro: Object.freeze({ symptom: Object.freeze({}) }),
+  invariant: Object.freeze({}),
+  numeric: Object.freeze({ fail: Object.freeze({ ops: Object.freeze(['<', '<=', '>', '>=']) }) }),
+  none: Object.freeze({}),
+})
+// 契約での欄の形。
+const FIELD_SCHEMA = {
+  symptom: () => obj({ text, cites: QUOTES }),
+  fail: (spec) => obj({ op: { type: 'string', enum: [...spec.ops] }, value: { type: 'number' }, unit: text, cites: QUOTES }),
+}
+// 基準は種類ごとの閉じた形のどれか（kind は必須で、種類の欄は全て必須、他の欄は持たない）。
+const CRITERION = {
+  anyOf: Object.entries(CRITERION_KINDS).map(([kind, fields]) => obj({
+    id: ITEM_ID, text, cites: QUOTES, kind: { type: 'string', enum: [kind] },
+    ...Object.fromEntries(Object.entries(fields).map(([name, spec]) => [name, FIELD_SCHEMA[name](spec)])),
+  })),
+}
 export const GOAL_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   text,
   goal: CITED,
-  criteria: CITED,
+  criteria: list(CRITERION),
   constraints: CITED,
   decisions: CITED,
   sources: obj({ request: text, decisions: orNull(text), spec: orNull(text) }),

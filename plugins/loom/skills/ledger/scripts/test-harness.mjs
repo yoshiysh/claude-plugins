@@ -55,7 +55,7 @@ export const validGoal = (extra = {}) => ({
   schema: 1,
   text: '目標の冒頭の文',
   goal: [{ id: 'G1', text: '利用者が結果を受け取る', cites: [{ source: 'request', quote: '結果を受け取りたい' }] }],
-  criteria: [{ id: 'AC1', text: '結果が 1 つ返る', cites: [{ source: 'spec', quote: '1 つ返す' }] }],
+  criteria: [{ id: 'AC1', text: '結果が 1 つ返る', cites: [{ source: 'spec', quote: '1 つ返す' }], kind: 'none' }],
   constraints: [],
   decisions: [{ id: 'D1', text: '形は JSON', cites: [{ source: 'decisions', quote: 'JSON にする' }] }],
   sources: { request: HEX, decisions: HEX, spec: null },

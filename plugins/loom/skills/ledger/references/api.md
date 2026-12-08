@@ -106,6 +106,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
 | `canon`・`norm`・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE`・`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` | `canon.mjs` の `<ledger-checks>` の値の再 export |
+| `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -232,7 +233,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|
 | `schema` | 整数（1 だけを受ける） |
 | `text` | 空でない文字列（目標の冒頭の文） |
-| `goal`・`criteria`・`constraints`・`decisions` | `[{ id: /^[A-Z][A-Z0-9]*\d$/, text: 空でない文字列, cites: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（今の `parseCited` の項の形） |
+| `goal`・`constraints`・`decisions` | `[{ id: /^[A-Z][A-Z0-9]*\d$/, text: 空でない文字列, cites: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（今の `parseCited` の項の形） |
+| `criteria` | 上の項の形に、必須の `kind`（`CRITERION_KINDS` の鍵）とその種類の欄を足した閉じた形のどれか。欄は全て必須で、他の欄は持たない。`symptom` は `{ text: 空でない文字列, cites }`、`fail` は `{ op: CRITERION_KINDS の op, value: 数, unit: 空でない文字列, cites }`（`cites` は項と同じ形） |
 | `sources` | `{ request: 空でない文字列, decisions: 空でない文字列 \| null, spec: 空でない文字列 \| null }`（引用元ごとの内容の sha256。版の指紋） |
 | `version` | 空でない文字列（項と `sources` から作る指紋） |
 | `unmet` | `[{ id: /^O\d+$/, outcome: 空でない文字列, quotes: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }]`（受け止められていない成果。`id` は利用者が回答で指す番号、`outcome` と `quotes` は照らす役が挙げた成果とその根拠の引用） |

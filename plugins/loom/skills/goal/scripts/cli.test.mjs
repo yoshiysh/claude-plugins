@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
-import { C, framePathProblems } from './goal-core.mjs'
-import { DEFAULT_FILES, REQUEST, cli, fakeAgent, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
+import { CRITERION_KINDS, KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import { C, KIND_MEANINGS, framePathProblems } from './goal-core.mjs'
+import { DEFAULT_FILES, REQUEST, cli, defaultResult, fakeAgent, kindsAll, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
 
 const sha = (s) => createHash('sha256').update(s).digest('hex')
-const gapAgent = (outcomes) => fakeAgent(() => ({ outcomes }))
+const gapAgent = (outcomes) => fakeAgent((q) => ({ outcomes, kinds: kindsAll(q) }))
 const GAP = [
   { outcome: '値を計算する関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G1'] },
   { outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] },
@@ -328,7 +328,7 @@ test('契約ファイル: complete で goal.json を書き、text・項目・sou
   assert.equal(g.schema, 1)
   assert.equal(g.text, DEFAULT_FILES['goal.md'].trim())
   assert.deepEqual(g.goal, [{ id: 'G1', text: '値を計算する関数と、その使い方の文書', cites: [{ source: 'request', quote: REQUEST }] }])
-  assert.deepEqual(g.criteria, [{ id: 'AC1', text: '入力が 1 なら 2 を返す', cites: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }] }])
+  assert.deepEqual(g.criteria, [{ id: 'AC1', text: '入力が 1 なら 2 を返す', cites: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }], kind: 'none' }], '基準は照合役が付けた種類（既定の偽の照合役は none）を持つ')
   assert.deepEqual(g.constraints, [{ id: 'D1', text: '依存を足さない', cites: [{ source: 'decisions', quote: '依存を足さない' }] }])
   assert.deepEqual(g.sources, { request: sha(REQUEST.trim()), decisions: sha(DEFAULT_FILES['decisions.md'].trim()), spec: null })
   assert.deepEqual(g.unmet, [])
@@ -379,7 +379,7 @@ test('roles: 照合役の行の model と effort は roles.json（sonnet・mediu
 test('[coverage-build/scripts/build.test.mjs:337] answer: 基準・制約・決定の記録を直せ、直したら照合からやり直す。引用が合わない直しは台帳を変えずに拒否する', async (t) => {
   const s = setup(t)
   let gap = true
-  const agent = fakeAgent(() => (gap ? { outcomes: [{ outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] }] } : undefined))
+  const agent = fakeAgent((q) => (gap ? { outcomes: [{ outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] }], kinds: kindsAll(q) } : undefined))
   const first = await s.drive(agent)
   assert.equal(first.stop.stop, 'needs_input')
   const bad = put(s.dir, 'bad.md', '- D1: 依存を足さない 〔decisions: 決定の記録に無い架空の決定の文〕\n')
@@ -776,4 +776,326 @@ test('init --roles: 役の値が object でない（文字列・null）か、フ
   assert.equal(cli(...s.initArgv).code, 0, '拒んだ init は台帳を作らない（同じ stateDir の正しい init が通る）')
   const row = cli('next', '--state', s.state).args.wave.rows[0]
   assert.deepEqual([row.model, row.effort], ['sonnet', 'medium'], 'roles は roles.json の値のまま')
+})
+
+// ---------------- 受け入れ基準の種類（design.md「受け入れ基準の種類」の「負例のテスト」の cli.test.mjs の行） ----------------
+// 種類ごとの欄（design.md「閉集合と欄」）。期待は設計の表から値で書き、実装の定数から作らない。
+const KINDS = ['repro', 'invariant', 'numeric', 'none']
+const FIELDS_OF = { repro: ['symptom'], invariant: [], numeric: ['fail'], none: [] }
+const K_REQUEST = `${REQUEST}\n入力が 1 のとき 0 が返ってくる不具合がある\n計算は 200 ms 以内に終えてほしい`
+const SYMPTOM_QUOTE = '入力が 1 のとき 0 が返ってくる不具合がある'
+const FAIL_QUOTE = '計算は 200 ms 以内に終えてほしい'
+const AC1_LINE = '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕'
+const AC1_ITEM = { id: 'AC1', text: '入力が 1 なら 2 を返す', cites: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }] }
+const FIELD_LINE = {
+  symptom: `  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`,
+  fail: `  - fail: > 200 ms 〔request: ${FAIL_QUOTE}〕`,
+}
+// 契約での欄の形（design.md「閉集合と欄」の 2 つ目の表）。
+const FIELD_CONTRACT = {
+  symptom: { text: '入力が 1 のとき 0 を返す', cites: [{ source: 'request', quote: SYMPTOM_QUOTE }] },
+  fail: { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: FAIL_QUOTE }] },
+}
+const criteriaWith = (names, head = AC1_LINE) => `${head}\n${names.map((n) => `${FIELD_LINE[n]}\n`).join('')}`
+const kSetup = (t, criteria, opts = {}) => setup(t, { ...opts, files: { 'request.md': K_REQUEST, 'criteria.md': criteria, ...(opts.files || {}) } })
+// 偽の照合役: 全ての基準に kind を付け、gap が真なら受け止められていない成果を 1 つ足す。
+const GAP_OUTCOME = { outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] }
+const kindAgent = (kind, { gap = false, log } = {}) => fakeAgent((q) => {
+  const r = defaultResult(q)
+  return { outcomes: gap ? [...r.outcomes, GAP_OUTCOME] : r.outcomes, kinds: kindsAll(q, kind) }
+}, log ? { log } : {})
+const rejectedCount = (state) => readContract(state, KIND.GOAL_STATUS).events.filter((e) => e.kind === 'rejected_output').length
+
+// 種類（4）× 書かれた欄（4 通り）の 16 通り（全数列挙）。期待: ok は受理、4'' は next の 4'' の needs_input、init は init で拒む。
+const KIND_TABLE = [
+  [[], 'repro', "4''"], [[], 'invariant', 'ok'], [[], 'numeric', "4''"], [[], 'none', 'ok'],
+  [['symptom'], 'repro', 'ok'], [['symptom'], 'invariant', "4''"], [['symptom'], 'numeric', "4''"], [['symptom'], 'none', "4''"],
+  [['fail'], 'repro', "4''"], [['fail'], 'invariant', "4''"], [['fail'], 'numeric', 'ok'], [['fail'], 'none', "4''"],
+  [['symptom', 'fail'], 'repro', 'init'], [['symptom', 'fail'], 'invariant', 'init'], [['symptom', 'fail'], 'numeric', 'init'], [['symptom', 'fail'], 'none', 'init'],
+]
+
+test('種類と欄の表: 16 通りの全てを持ち、受理 4・4\'\' 8・init で拒む 4', () => {
+  const keys = KIND_TABLE.map(([fields, kind]) => `${fields.join('+')}/${kind}`)
+  assert.equal(new Set(keys).size, 16)
+  for (const fields of [[], ['symptom'], ['fail'], ['symptom', 'fail']]) for (const kind of KINDS) assert.ok(keys.includes(`${fields.join('+')}/${kind}`), `${fields.join('+')}/${kind}`)
+  const count = (e) => KIND_TABLE.filter((r) => r[2] === e).length
+  assert.deepEqual([count('ok'), count("4''"), count('init')], [4, 8, 4])
+})
+
+for (const [fields, kind, expect] of KIND_TABLE) {
+  test(`種類と欄（${fields.join('・') || '欄なし'} × ${kind}）: ${expect === 'ok' ? '受理して契約に種類と欄が出る' : expect === 'init' ? 'init で拒み台帳を作らない' : "4'' の needs_input（問い criteria の 1 件だけ、契約なし、attempts を増やさない）"}`, async (t) => {
+    const s = kSetup(t, criteriaWith(fields), { init: expect !== 'init' ? true : false })
+    if (expect === 'init') {
+      const r = cli(...s.initArgv)
+      assert.equal(r.code, 2, JSON.stringify(r))
+      assert.ok(Array.isArray(r.problems) && r.problems.length > 0, `problems: ${JSON.stringify(r)}`)
+      const ok = cli(...s.initArgv.map((x) => (x === s.p('criteria.md') ? put(s.dir, 'criteria-ok.md', criteriaWith([])) : x)))
+      assert.equal(ok.code, 0, `拒んだ init は台帳を作らない: ${JSON.stringify(ok)}`)
+      return
+    }
+    assert.equal(s.r.code, 0, `欄つきの基準で init が通る: ${JSON.stringify(s.r)}`)
+    const { stop } = await s.drive(kindAgent(kind, { gap: expect !== 'ok' }))
+    if (expect === 'ok') {
+      assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+      const g = readContract(s.state, KIND.GOAL)
+      assert.deepEqual(g.criteria, [{ ...AC1_ITEM, kind, ...Object.fromEntries(fields.map((n) => [n, FIELD_CONTRACT[n]])) }])
+      return
+    }
+    assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
+    assert.deepEqual(stop.questions.map((q) => q.id), ['criteria'], `問いは criteria の 1 件だけで、unmet の O<n> も attempts:goal も載らない: ${JSON.stringify(stop.questions)}`)
+    const text = stop.questions[0].text
+    const missing = FIELDS_OF[kind].filter((n) => !fields.includes(n))
+    const extra = fields.filter((n) => !FIELDS_OF[kind].includes(n))
+    assert.ok(missing.length + extra.length > 0)
+    for (const w of ['AC1', kind, ...missing, ...extra]) assert.ok(text.includes(w), `問いの文に ${w}: ${text}`)
+    assert.equal(readContract(s.state, KIND.GOAL), null, '契約を書かない')
+    const st = readContract(s.state, KIND.GOAL_STATUS)
+    assert.equal(st.stopped.stop, 'needs_input')
+    assert.deepEqual(st.questions, stop.questions)
+    assert.equal(st.verified_goal_version, undefined)
+    assert.equal(rejectedCount(s.state), 0, '出来事 rejected_output が増えない（attempts を増やさない）')
+  })
+}
+
+test("4'' の後に回答せずに next を 2 回流すと、照合の呼び出しを開かず（step が無く、起動の記録が増えない）同じ問い criteria を返す", async (t) => {
+  const s = kSetup(t, criteriaWith([]))
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const first = await s.drive(kindAgent('repro'))
+  assert.equal(first.stop.stop, 'needs_input', JSON.stringify(first.stop))
+  assert.deepEqual(first.stop.questions.map((q) => q.id), ['criteria'])
+  const before = readContract(s.state, KIND.GOAL_STATUS)
+  for (let i = 0; i < 2; i++) {
+    const n = cli('next', '--state', s.state)
+    assert.equal(n.code, 0, JSON.stringify(n))
+    assert.equal(n.step, undefined, `照合の呼び出しを開かない: ${JSON.stringify(n)}`)
+    assert.equal(n.stop, 'needs_input')
+    assert.deepEqual(n.questions, first.stop.questions)
+    const st = readContract(s.state, KIND.GOAL_STATUS)
+    assert.equal(st.agents_total, before.agents_total)
+    assert.equal(st.calls.length, before.calls.length)
+    assert.equal(st.pending, null)
+  }
+})
+
+// fail の文法（design.md「書き方と照合の置き場」）に合う値は受け、unit は書いたままの文字列で契約に出る。値は { op, value, unit } に解く（contractOf の写し）。
+test('欄 fail の文法に合う値（> 200 ms・< -5 °C・>= 0.5 s・> 200 ミリ秒）を受け、契約の fail は { op, value, unit, cites } に解かれ unit は書いたまま', async (t) => {
+  const cases = [
+    ['> 200 ms', { op: '>', value: 200, unit: 'ms' }],
+    ['< -5 °C', { op: '<', value: -5, unit: '°C' }],
+    ['>= 0.5 s', { op: '>=', value: 0.5, unit: 's' }],
+    ['> 200 ミリ秒', { op: '>', value: 200, unit: 'ミリ秒' }],
+  ]
+  for (const [v, want] of cases) {
+    const s = kSetup(t, `${AC1_LINE}\n  - fail: ${v} 〔request: ${FAIL_QUOTE}〕\n`)
+    assert.equal(s.r.code, 0, `${v}: ${JSON.stringify(s.r)}`)
+    const { stop } = await s.drive(kindAgent('numeric'))
+    assert.equal(stop.stop, 'complete', `${v}: ${JSON.stringify(stop)}`)
+    assert.deepEqual(readContract(s.state, KIND.GOAL).criteria[0].fail, { ...want, cites: [{ source: 'request', quote: FAIL_QUOTE }] }, v)
+  }
+})
+
+// init・answer・next の読み直しが、閉集合の外の欄・重なり・symptom と fail の同居・fail の文法の崩れ・欄の本文の path を拒む。
+const BAD_FIELDS = [
+  ['閉集合の外の欄の名前 metric', `${AC1_LINE}\n  - metric: 計算にかかる時間 〔request: ${FAIL_QUOTE}〕\n`],
+  ['閉集合の外の欄の名前 steps', `${AC1_LINE}\n  - steps: 入力に 1 を渡す 〔request: ${SYMPTOM_QUOTE}〕\n`],
+  ['同じ欄の重なり', criteriaWith(['symptom', 'symptom'])],
+  ['symptom と fail の同居', criteriaWith(['symptom', 'fail'])],
+  // 文法に合っても、桁が多すぎて有限の数にならない値（契約のスキーマが拒むので、契約を書く前に拒む）。
+  ...['200 ms', '> ms', '> 200', '> ２００ ms', '> 1,000 ms', '> 200 .ms', '> 200 -ms', `> ${'9'.repeat(400)} ms`].map((v) => [`fail の文法に合わない値 ${v}`, `${AC1_LINE}\n  - fail: ${v} 〔request: ${FAIL_QUOTE}〕\n`]),
+  ['欄の本文の path が対象・参照の外', `${AC1_LINE}\n  - symptom: src/old.mjs が 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n`, 'src/old.mjs'],
+]
+for (const [what, criteria, word] of BAD_FIELDS) {
+  test(`欄の静的な照合（${what}）: init は終了状態 2 と problems で拒み台帳を作らず、answer は台帳を変えずに拒み、next の読み直しは blocked（cause: input）で本文を変えない`, async (t) => {
+    const mentions = (r) => !word || JSON.stringify(r.problems).includes(word)
+    // init
+    const a = kSetup(t, criteria, { init: false })
+    const r = cli(...a.initArgv)
+    assert.equal(r.code, 2, `init: ${JSON.stringify(r)}`)
+    assert.ok(Array.isArray(r.problems) && r.problems.length > 0 && mentions(r), `init の problems: ${JSON.stringify(r)}`)
+    assert.equal(cli(...a.initArgv.map((x) => (x === a.p('criteria.md') ? put(a.dir, 'criteria-ok.md', criteriaWith([])) : x))).code, 0, '拒んだ init は台帳を作らない')
+    // answer
+    const b = kSetup(t, criteriaWith([]))
+    assert.equal(b.r.code, 0, JSON.stringify(b.r))
+    const before = cli('status', '--state', b.state)
+    const ans = cli('answer', '--state', b.state, '--id', 'criteria', '--file', put(b.dir, 'criteria-bad.md', criteria))
+    assert.equal(ans.code, 2, `answer: ${JSON.stringify(ans)}`)
+    assert.ok(Array.isArray(ans.problems) && ans.problems.length > 0 && mentions(ans), `answer の problems: ${JSON.stringify(ans)}`)
+    assert.deepEqual(cli('status', '--state', b.state), before, 'answer は台帳を変えない')
+    // next の読み直し
+    const c = kSetup(t, criteriaWith([]))
+    assert.equal(c.r.code, 0, JSON.stringify(c.r))
+    const first = await c.drive(fakeAgent())
+    assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+    writeFileSync(c.p('criteria.md'), criteria)
+    const n = cli('next', '--state', c.state)
+    assert.equal(n.stop, 'blocked', `next: ${JSON.stringify(n)}`)
+    assert.equal(n.cause, 'input')
+    assert.ok(Array.isArray(n.problems) && n.problems.length > 0 && mentions(n), `next の problems: ${JSON.stringify(n)}`)
+    assert.equal(readContract(c.state, KIND.GOAL), null)
+    writeFileSync(c.p('criteria.md'), criteriaWith([]))
+    const back = cli('next', '--state', c.state)
+    assert.equal(back.stop, 'complete', `本文を変えていないので、元に戻せば前の照合で complete: ${JSON.stringify(back)}`)
+    assert.equal(back.version, first.stop.version)
+  })
+}
+
+test('欄つきの criteria で init し、入力を変えずに next を流しても inconsistent にならない（照合の前と complete の後）', async (t) => {
+  const s = kSetup(t, criteriaWith(['symptom']))
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.step, 'goal', `照合の呼び出しを開く: ${JSON.stringify(n)}`)
+  assert.equal(n.inconsistent, undefined)
+  const { stop } = await s.drive(kindAgent('repro'))
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const again = cli('next', '--state', s.state)
+  assert.equal(again.stop, 'complete', JSON.stringify(again))
+  assert.equal(again.inconsistent, undefined)
+  assert.equal(again.version, stop.version)
+})
+
+// 提出の形（design.md「書き方と照合の置き場」の表の submit の行）。期待: attempts が増え、上限で attempts:goal。
+const BAD_KINDS = [
+  ['kinds が無い', () => undefined],
+  ['閉集合の外の種類', () => [{ id: 'AC1', kind: 'regression' }]],
+  ['基準の id の抜け', () => []],
+  ['基準の id の重なり', () => [{ id: 'AC1', kind: 'none' }, { id: 'AC1', kind: 'none' }]],
+  ['目標の id への種類', () => [{ id: 'AC1', kind: 'none' }, { id: 'G1', kind: 'none' }]],
+  ['制約の id への種類', () => [{ id: 'AC1', kind: 'none' }, { id: 'D1', kind: 'none' }]],
+  ['実在しない id への種類', () => [{ id: 'AC1', kind: 'none' }, { id: 'AC9', kind: 'none' }]],
+]
+for (const [what, kindsOf] of BAD_KINDS) {
+  test(`submit の種類の照合（${what}）: 提出は照合に落ちて attempts が増え、上限で attempts:goal の needs_input`, async (t) => {
+    const s = setup(t)
+    assert.equal(s.r.code, 0, JSON.stringify(s.r))
+    const log = []
+    const { stop } = await s.drive(fakeAgent((q) => {
+      const r = { outcomes: defaultResult(q).outcomes }
+      const k = kindsOf(q)
+      return k === undefined ? r : { ...r, kinds: k }
+    }, { log }))
+    assert.deepEqual(log[0].submits.map((x) => [x.ok, x.dropped]), [[false, false], [false, true]], `提出は照合に落ちる: ${JSON.stringify(log[0].submits)}`)
+    assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
+    assert.deepEqual(stop.questions.map((q) => q.id), ['attempts:goal'])
+    assert.equal(rejectedCount(s.state), 2, '照合に落ちた提出ごとに出来事 rejected_output')
+    assert.equal(readContract(s.state, KIND.GOAL), null)
+  })
+}
+
+// 欄が利用者の言葉に忠実か（design.md「欄が利用者の言葉に忠実か」）: 照合役が食い違う基準を成果の items から外すと、unmet の O<n> の経路で問う。
+const MISMATCH_CRITERIA = `${AC1_LINE}\n- AC2: 計算にかかる時間を 200 ms 以内にする 〔request: ${FAIL_QUOTE}〕\n  - fail: > 20 ms 〔request: ${FAIL_QUOTE}〕\n`
+const MISMATCH_OUTCOME = { outcome: '計算を 200 ms 以内に終える（基準 AC2 の欄 fail が > 20 ms で依頼と食い違う）', quotes: [{ source: 'request', quote: FAIL_QUOTE }] }
+const mismatchAgent = (covered) => fakeAgent((q) => ({
+  outcomes: [...defaultResult(q).outcomes.map((o) => ({ ...o, items: covered ? o.items : o.items.filter((id) => id !== 'AC2') })), { ...MISMATCH_OUTCOME, items: covered ? ['AC2'] : [] }],
+  kinds: q.criteria.map((c) => ({ id: c.id, kind: c.id === 'AC2' ? 'numeric' : 'none' })),
+}))
+
+test('欄の食い違い: 偽の照合役が fail の食い違う基準を成果の items から外して返すと needs_input、問い O<n>、契約の unmet にその成果と引用が載る', async (t) => {
+  const s = kSetup(t, MISMATCH_CRITERIA)
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const { stop } = await s.drive(mismatchAgent(false))
+  assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
+  assert.deepEqual(stop.questions.map((q) => q.id), ['O1'])
+  assert.deepEqual(readContract(s.state, KIND.GOAL).unmet, [{ id: 'O1', ...MISMATCH_OUTCOME }])
+})
+
+test('欄の食い違い: O<n> の問いの文が基準の id と欄の名前を含み、基準の fail を直して answer --id criteria --file すると、次の照合で complete に進み A<n> の制約が増えない', async (t) => {
+  const s = kSetup(t, MISMATCH_CRITERIA)
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const first = await s.drive(mismatchAgent(false))
+  assert.equal(first.stop.stop, 'needs_input', JSON.stringify(first.stop))
+  const q = first.stop.questions.find((x) => x.id === 'O1')
+  assert.ok(q && q.text.includes('AC2') && q.text.includes('fail'), `問いの文に基準と欄: ${JSON.stringify(first.stop.questions)}`)
+  const fixed = MISMATCH_CRITERIA.replace('fail: > 20 ms', 'fail: > 200 ms')
+  const r = cli('answer', '--state', s.state, '--id', 'criteria', '--file', put(s.dir, 'criteria-fixed.md', fixed))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const second = await s.drive(mismatchAgent(true))
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  const g = readContract(s.state, KIND.GOAL)
+  assert.ok(!g.constraints.some((c) => /^A\d+$/.test(c.id)), `A<n> の制約が増えない: ${JSON.stringify(g.constraints)}`)
+  assert.deepEqual(g.criteria.find((c) => c.id === 'AC2').fail, { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: FAIL_QUOTE }] })
+})
+
+// 種類は照合ごとに付け直す（design.md「回答」の「どの回答も match を戻すので、種類は次の照合で付け直す」）。
+test("種類の付け直し: 4'' の後に欄を足して answer --id criteria --file し、照合役が同じ種類を返すと、その種類と欄が契約に出る", async (t) => {
+  const s = kSetup(t, criteriaWith([]))
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const first = await s.drive(kindAgent('repro'))
+  assert.deepEqual(first.stop.questions.map((q) => q.id), ['criteria'], JSON.stringify(first.stop))
+  const r = cli('answer', '--state', s.state, '--id', 'criteria', '--file', put(s.dir, 'criteria-fixed.md', criteriaWith(['symptom'])))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  const second = await s.drive(kindAgent('repro'))
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.deepEqual(readContract(s.state, KIND.GOAL).criteria, [{ ...AC1_ITEM, kind: 'repro', symptom: FIELD_CONTRACT.symptom }])
+})
+
+test('種類の付け直し: 受理の後の answer --id O<n> のあと、照合役が別の種類を返すと、次の照合の種類が契約に出る', async (t) => {
+  const s = kSetup(t, criteriaWith([]))
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const first = await s.drive(kindAgent('invariant', { gap: true }))
+  assert.deepEqual(first.stop.questions.map((q) => q.id), ['O1'], JSON.stringify(first.stop))
+  assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'invariant')
+  assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--text', '依存は足さないと決めた').code, 0)
+  const second = await s.drive(kindAgent('none'))
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'none')
+})
+
+test('種類の付け直し: 引用元の変化の後に、照合役が別の種類を返すと、次の照合の種類が契約に出る', async (t) => {
+  const s = kSetup(t, criteriaWith([]))
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const first = await s.drive(kindAgent('invariant'))
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'invariant')
+  writeFileSync(s.p('request.md'), `${K_REQUEST}\n結果の型も揃えてほしい`)
+  const second = await s.drive(kindAgent('none'))
+  assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
+  assert.equal(second.steps.length, 1, '引用元の変化で照合をやり直す')
+  assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'none')
+})
+
+test('欄の引用は Lean に渡す: 検証器の偽物（LOOM_EVIDENCE_CHECKER_BIN）が欄の項 AC<n>.symptom・AC<n>.fail を拒むと blocked（cause: input）で契約を書かない', async (t) => {
+  for (const [field, kind] of [['symptom', 'repro'], ['fail', 'numeric']]) {
+    await t.test(field, async (child) => {
+      const s = kSetup(child, criteriaWith([field]))
+      assert.equal(s.r.code, 0, JSON.stringify(s.r))
+      const re = `^AC\\d+\\.${field}$`
+      overrideChecker(child, executable(s, `reject-${field}`, `
+        const { spawnSync } = require('node:child_process')
+        const { readFileSync } = require('node:fs')
+        const raw = readFileSync(0)
+        const hit = JSON.parse(raw).items.find(({ id }) => new RegExp(${JSON.stringify(re)}).test(id))
+        if (hit) { process.stdout.write(JSON.stringify({ ok: false, item: hit.id, reason: '欄の引用を拒む' })); process.exit(1) }
+        const result = spawnSync(${JSON.stringify(checkBinary())}, [], { input: raw })
+        if (result.error || result.signal) process.exit(70)
+        process.stdout.write(result.stdout)
+        process.exit(result.status)
+      `))
+      const { stop } = await s.drive(kindAgent(kind))
+      assert.equal(stop.stop, 'blocked', JSON.stringify(stop))
+      assert.equal(stop.cause, 'input')
+      assert.match(stop.reasons.join(' '), new RegExp(`AC1\\.${field}`))
+      assert.equal(readContract(s.state, KIND.GOAL), null)
+    })
+  }
+})
+
+test('種類だけが違う 2 つの照合は、契約の version が違う', async (t) => {
+  const versions = []
+  for (const kind of ['invariant', 'none']) {
+    const s = kSetup(t, criteriaWith([]))
+    assert.equal(s.r.code, 0, JSON.stringify(s.r))
+    const { stop } = await s.drive(kindAgent(kind))
+    assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+    const g = readContract(s.state, KIND.GOAL)
+    assert.equal(g.criteria[0].kind, kind)
+    versions.push(g.version)
+  }
+  assert.notEqual(versions[0], versions[1])
+})
+
+test('KIND_MEANINGS（goal-core.mjs）の鍵と CRITERION_KINDS（ledger の api.mjs）の鍵は同じ集合で、閉集合の 4 つ', () => {
+  const ledgerKeys = Object.keys(CRITERION_KINDS)
+  assert.deepEqual(Object.keys(KIND_MEANINGS).sort(), [...ledgerKeys].sort())
+  assert.deepEqual([...ledgerKeys].sort(), [...KINDS].sort())
 })

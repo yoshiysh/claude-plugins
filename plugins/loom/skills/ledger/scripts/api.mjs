@@ -5,7 +5,7 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
 } from './calls.mjs'
-import { KIND, checkContract, entryFor, listContracts, readContract } from './contracts.mjs'
+import { CRITERION_KINDS, KIND, checkContract, entryFor, listContracts, readContract } from './contracts.mjs'
 import { readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, LAYER_MAP, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
@@ -56,7 +56,7 @@ export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop ==
 export {
   LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource,
-  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP,
+  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS,
 }
 
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
@@ -68,6 +68,6 @@ export const SURFACE = Object.freeze({
     'goalVerified', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
-    'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
+    'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS',
   ]),
 })

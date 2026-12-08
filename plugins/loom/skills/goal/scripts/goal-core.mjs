@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { canon, workflowSource } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, canon, workflowSource } from '../../ledger/scripts/api.mjs'
 
 // 照合の正本は Workflow source の <checks> 区間の 1 か所で、ここはそれを読み込んで使う（写しを持たない）。置き場は公開の前後で変わるので workflowSource で探す。
 const SRC = readFileSync(workflowSource('goal-run.js', import.meta.url), 'utf8')
@@ -21,18 +21,19 @@ export function framePathProblems(g, { repo, targets, contexts }) {
   const allowed = new Set([...targets, ...contexts].map(real))
   const out = []
   for (const [what, items] of [['目標', g.goal], ['受け入れ基準', g.criteria], ['制約', g.constraints]]) {
-    for (const it of items || []) for (const w of pathWords(it.text)) {
+    for (const it of items || []) for (const [where, text] of [['', it.text], ...(it.fields || []).map((f) => [` の欄 ${f.name}`, f.text])]) for (const w of pathWords(text)) {
       const p = path.resolve(repo, w)
       let file = false
       try { file = statSync(p).isFile() } catch { continue }
-      if (file && !allowed.has(real(p))) out.push(`${what} ${it.id} の本文の path ${w} は repo（${repo}）に実在するのに、--target にも --context にも無い（対象に足すか、参照として --context に渡すか、本文から外す）`)
+      if (file && !allowed.has(real(p))) out.push(`${what} ${it.id}${where} の本文の path ${w} は repo（${repo}）に実在するのに、--target にも --context にも無い（対象に足すか、参照として --context に渡すか、本文から外す）`)
     }
   }
   return out
 }
 
-// 項目を「- ID: 本文 〔source: quote〕」の本文に戻す（回答で項目を足した後も readGoalFiles で照らし直せるように）。
-export const itemsText = (xs) => xs.map((c) => `- ${c.id}: ${c.text}${c.cites.map((q) => ` 〔${q.source}: ${q.quote}〕`).join('')}`).join('\n')
+// 項目を「- ID: 本文 〔source: quote〕」の本文に戻す（回答で項目を足した後も readGoalFiles で照らし直せるように）。基準の欄は「  - name: 値 〔source: quote〕」の行で戻す。
+const citesText = (cites) => cites.map((q) => ` 〔${q.source}: ${q.quote}〕`).join('')
+export const itemsText = (xs) => xs.map((c) => [`- ${c.id}: ${c.text}${citesText(c.cites)}`, ...(c.fields || []).map((f) => `  - ${f.name}: ${f.text}${citesText(f.cites)}`)].join('\n')).join('\n')
 // 回答から作る制約の id: 目標・基準・制約の id に無い最小の A<n>。
 export const freeAnswerId = (ids) => { let n = 1; while (ids.includes(`A${n}`)) n++; return `A${n}` }
 export const allIds = (items) => [...items.goal, ...items.criteria, ...items.constraints].map((c) => c.id)
@@ -58,11 +59,82 @@ export function decisionItems(text) {
   return rows.map((r) => ({ id: r.id || next(), text: r.text, cites: [] }))
 }
 
+// ---------------- 受け入れ基準の種類（references/design.md「受け入れ基準の種類」） ----------------
+// 種類の意味の文（照合役が選ぶ手がかり。query の kind_meanings で渡す）。種類の閉集合と欄の正本は ledger の CRITERION_KINDS。
+export const KIND_MEANINGS = Object.freeze({
+  repro: '今起きている不具合が、変更の後に起きなくなることを求める',
+  invariant: '変更の前と後で、今の振る舞いが変わらないことを求める',
+  numeric: '測った数値が、決めた値を越えないことを求める',
+  none: '上のどれでもない',
+})
+export const kindMeanings = () => Object.keys(CRITERION_KINDS).map((kind) => ({ kind, means: KIND_MEANINGS[kind] }))
+const FIELD_NAMES = [...new Set(Object.values(CRITERION_KINDS).flatMap((f) => Object.keys(f)))]
+const fieldSpec = (name) => Object.values(CRITERION_KINDS).map((f) => f[name]).find(Boolean)
+const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// fail の値の文法: op（長い順に試す）・半角の数・数字と . , - で始まらない空白の無い単位。
+const FAIL_RE = new RegExp(`^(${[...fieldSpec('fail').ops].sort((a, b) => b.length - a.length).map(reEscape).join('|')})\\s*(-?\\d+(?:\\.\\d+)?)\\s*([^\\s\\d.,\\-]\\S*)$`)
+function parseFail(text) {
+  const m = FAIL_RE.exec(String(text))
+  const value = m && Number(m[2])
+  // 桁が多すぎて有限の数にならない値は、契約のスキーマが拒むので文法違反として拒む。
+  return m && Number.isFinite(value) ? { op: m[1], value, unit: m[3] } : null
+}
+// 欄の静的な照合（init・answer・next の読み直し）: 名前が閉集合にあるか、同じ欄の重なり、1 つの種類で成り立たない欄の組、fail の文法。
+export function fieldProblems(criteria) {
+  const out = []
+  for (const c of criteria || []) {
+    const names = (c.fields || []).map((f) => f.name)
+    for (const n of names) if (!FIELD_NAMES.includes(n)) out.push(`受け入れ基準 ${c.id} の欄 ${n} は欄の名前の閉集合（${FIELD_NAMES.join('・')}）に無い`)
+    for (const n of new Set(names.filter((x, i) => names.indexOf(x) !== i))) out.push(`受け入れ基準 ${c.id} の欄 ${n} が重なる`)
+    const known = [...new Set(names)].filter((n) => FIELD_NAMES.includes(n))
+    if (!Object.values(CRITERION_KINDS).some((f) => known.every((n) => Object.hasOwn(f, n)))) out.push(`受け入れ基準 ${c.id} の欄 ${known.join('・')} は 1 つの種類で成り立たない（1 つの基準に種類は 1 つ。基準を分けて書く）`)
+    for (const f of c.fields || []) if (f.name === 'fail' && !parseFail(f.text)) out.push(`受け入れ基準 ${c.id} の欄 fail の値が文法に合わない: ${f.text}（「> 200 ms」のように op・半角の数・単位で書く）`)
+  }
+  return out
+}
+// 照合役の提出の kinds の照合: 全ての基準に 1 件ずつ、閉集合の種類が付き、基準でない id が無いこと。
+export function kindsProblems(kinds, criteria) {
+  const ids = (criteria || []).map((c) => c.id)
+  const out = []
+  const seen = kinds.map((k) => k.id)
+  for (const k of kinds) {
+    if (!ids.includes(k.id)) out.push(`kinds: 受け入れ基準でない id への種類: ${k.id}`)
+    if (!Object.hasOwn(CRITERION_KINDS, k.kind)) out.push(`kinds: ${k.id} の種類が ${Object.keys(CRITERION_KINDS).join('・')} のどれでもない: ${k.kind}`)
+  }
+  for (const id of new Set(seen.filter((x, i) => seen.indexOf(x) !== i))) out.push(`kinds: 種類が重なる基準: ${id}`)
+  for (const id of ids) if (!seen.includes(id)) out.push(`kinds: 種類の無い基準: ${id}`)
+  return out
+}
+// 照合役が付けた種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）。
+export function kindMismatches(criteria, kinds) {
+  const out = []
+  for (const c of criteria) {
+    const k = kinds.find((x) => x.id === c.id)
+    const want = Object.keys(CRITERION_KINDS[k.kind])
+    const have = (c.fields || []).map((f) => f.name)
+    const missing = want.filter((n) => !have.includes(n))
+    const extra = have.filter((n) => !want.includes(n))
+    if (missing.length || extra.length) out.push({ id: c.id, kind: k.kind, missing, extra })
+  }
+  return out
+}
+// next の 4'' の問い（id criteria の 1 件）。
+export function criteriaQuestion(ms) {
+  const rows = ms.map((m) => `${m.id}（種類 ${m.kind}${m.missing.length ? `、足りない欄 ${m.missing.join('・')}` : ''}${m.extra.length ? `、余る欄 ${m.extra.join('・')}` : ''}）`).join('、')
+  return { id: 'criteria', text: `照合役が付けた種類と書かれた欄が合わない受け入れ基準がある: ${rows}。直し方は 2 つ。欄を足すなら、値が依頼文・決定の記録・仕様に無ければ、先に利用者の言葉を決定の記録に足して answer --id decisions --file で流し、次にその行を引く欄を足した基準を answer --id criteria --file で流す（1 段目を受け付けた時点で照合の結果が戻り、この問いは消える。2 段目が拒まれたまま next を流すと、照合役がもう 1 体起動し、同じ問いに戻る）。欄を外すか基準の本文を直すなら、直した基準を answer --id criteria --file で流す。どちらも次の next で照合をやり直し、種類を付け直す` }
+}
+
+// 契約の基準: 照合役が付けた種類と、台帳の fields を名前つきの欄に写したもの（fail は { op, value, unit } に解く）。
+function criterionContract(c, kinds) {
+  const k = (kinds || []).find((x) => x.id === c.id)
+  const fields = Object.fromEntries((c.fields || []).map((f) => [f.name, { ...(f.name === 'fail' ? parseFail(f.text) : { text: f.text }), cites: f.cites }]))
+  return { id: c.id, text: c.text, cites: c.cites, kind: k && k.kind, ...fields }
+}
 // 契約ファイル goal.json（version は項目と sources の指紋）。
 export function contractOf(L) {
   const t = L.texts
   const sources = { request: sha(t.request), decisions: t.decisions != null ? sha(t.decisions) : null, spec: t.spec != null ? sha(t.spec) : null }
-  const body = { text: t.goal, goal: L.items.goal, criteria: L.items.criteria, constraints: L.items.constraints, decisions: decisionItems(t.decisions), sources }
+  const body = { text: t.goal, goal: L.items.goal, criteria: L.items.criteria.map((c) => criterionContract(c, L.match.kinds)), constraints: L.items.constraints, decisions: decisionItems(t.decisions), sources }
   return { schema: 1, ...body, version: sha(canon(body)), unmet: L.match.unmet }
 }
 
@@ -94,7 +166,7 @@ export function ledgerProblems(L) {
   if (!isObj(L.texts) || typeof L.texts.goal !== 'string' || typeof L.texts.request !== 'string') p.push('texts が { goal, request, … } でない')
   if (!isObj(L.items) || !['goal', 'criteria', 'constraints'].every((k) => Array.isArray(L.items[k]))) p.push('items が { goal, criteria, constraints } の配列でない')
   if (!isObj(L.inputs)) p.push('inputs が object でない')
-  if (!isObj(L.match) || typeof L.match.done !== 'boolean' || !Array.isArray(L.match.unmet)) p.push('match が { done, unmet } でない')
+  if (!isObj(L.match) || typeof L.match.done !== 'boolean' || !Array.isArray(L.match.unmet) || !Array.isArray(L.match.kinds)) p.push('match が { done, unmet, kinds } でない')
   if (!isObj(L.task) || typeof L.task.claimed !== 'boolean' || typeof L.task.done !== 'boolean') p.push('task が { claimed, done } でない')
   if (!Number.isInteger(L.attempts) || L.attempts < 0) p.push('attempts が 0 以上の整数でない')
   if (!isObj(L.roles) || !isObj(L.roles.goal_checker)) p.push('roles に goal_checker が無い')

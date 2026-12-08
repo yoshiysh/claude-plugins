@@ -67,22 +67,40 @@ const CITE_MIN = 12
 const CITE_TAIL = /〔\s*([A-Za-z]+)\s*[:：]\s*([^〔〕]*?)\s*〕\s*$/
 // 1 行 1 件:「- ID: 本文 〔request: 逐語の引用〕」。引用は行の末尾に 1 つ以上並べ、引用元は request（依頼文）か decisions（決定の記録）か spec（監査済みの仕様。渡されたときだけ）。
 // 空行と見出しの行は読み飛ばし、それ以外の「- 」で始まらない行は prose に行番号を返す（受け付けるかは呼び出し側が決める）。
-function parseCited(text, prefix) {
+// 欄の行「  - name: 値 〔request: 逐語の引用〕」（行頭の半角空白 2 字以上、英小文字だけの名前、: か ：）は、直前の項目の fields に { name, text, cites } で付ける。
+// 欄の行は項目の行か別の欄の行の直後に置く（空行・見出し・prose を挟めば付けずに problems）。欄の名前の閉集合は知らない。
+// 欄を読むのは fields が真のとき（受け入れ基準）だけで、他では字下げした行も prose にする。
+function splitCites(s) {
+  let body = s.trim()
+  const cites = []
+  for (let c; (c = CITE_TAIL.exec(body));) {
+    cites.unshift({ source: c[1], quote: c[2] })
+    body = body.slice(0, c.index).trim()
+  }
+  return { body, cites }
+}
+function parseCited(text, prefix, fields = false) {
   const items = []
   const problems = []
   const prose = []
+  let last = null
   String(text ?? '').split('\n').forEach((line, i) => {
-    if (!line.trim() || /^#{1,6}\s/.test(line)) return
-    const m = /^-\s+(.*)$/.exec(line)
-    if (!m) { prose.push(i + 1); return }
-    let body = m[1].trim()
-    const cites = []
-    for (let c; (c = CITE_TAIL.exec(body));) {
-      cites.unshift({ source: c[1], quote: c[2] })
-      body = body.slice(0, c.index).trim()
+    if (!line.trim() || /^#{1,6}\s/.test(line)) { last = null; return }
+    if (fields && /^ {2,}-\s/.test(line)) {
+      const f = /^ {2,}-\s+([a-z]+)[:：](.*)$/.exec(line)
+      if (!f) { problems.push(`${prefix} の ${i + 1} 行目の欄の行の形が崩れている（「  - 英小文字の名前: 値 〔request: …〕」で書く）`); return }
+      if (!last) { problems.push(`${prefix} の ${i + 1} 行目の欄 ${f[1]} を付ける項目が無い（欄の行は項目の行か欄の行の直後に、空行や見出しを挟まずに置く）`); return }
+      const { body, cites } = splitCites(f[2])
+      if (!body) { problems.push(`${last.id} の欄 ${f[1]} の値が空`); return }
+      ;(last.fields = last.fields || []).push({ name: f[1], text: body, cites })
+      return
     }
+    const m = /^-\s+(.*)$/.exec(line)
+    if (!m) { prose.push(i + 1); last = null; return }
+    const { body, cites } = splitCites(m[1])
     const idm = /^([A-Z][A-Z0-9]*\d)[:：]\s*(.*)$/.exec(body)
-    items.push({ ...(idm ? { id: idm[1], text: idm[2] } : { id: `${prefix}${items.length + 1}`, text: body }), cites })
+    last = { ...(idm ? { id: idm[1], text: idm[2] } : { id: `${prefix}${items.length + 1}`, text: body }), cites }
+    items.push(last)
   })
   const ids = items.map((x) => x.id)
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`${prefix} の id が重複している: ${id}`)
@@ -141,21 +159,25 @@ const goalGaps = (rep) => arr(rep && rep.outcomes).filter((o) => !arr(o.items).l
 // 目標・基準・制約のファイルを読み、引用を照らす（init・answer と、引用元の変化を照らす next が使う。problems が空でなければ台帳を変えない）。
 function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null, spec = null }) {
   const g = parseCited(goal, 'G')
-  const a = parseCited(criteria, 'AC')
+  const a = parseCited(criteria, 'AC', true)
   const d = parseCited(constraints, 'D')
-  const files = [['goal.md', g], ['criteria.md', a], ['constraints.md', d], ...(decisions != null ? [['decisions.md', parseCited(decisions, 'K')]] : [])]
+  const k = decisions != null ? parseCited(decisions, 'K') : null
+  const files = [['goal.md', g], ['criteria.md', a], ['constraints.md', d], ...(k ? [['decisions.md', k]] : [])]
   const problems = [...g.problems, ...a.problems, ...d.problems, ...files.flatMap(([f, x]) => x.prose.map((n) => `${f} の ${n} 行目が「- 」で始まらない（1 行 1 件で書く）`))]
+  const criteriaItems = a.items.map((x) => ({ ...x, fields: x.fields || [] }))
   const all = [...g.items, ...a.items, ...d.items]
   const ids = all.map((x) => x.id)
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`目標・基準・制約の id が重なる: ${id}`)
   if (!g.items.length) problems.push('goal.md に目標が 1 件も無い')
-  problems.push(...checkCited(all, citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) })))
-  return { goal: g.items, criteria: a.items, constraints: d.items, problems }
+  const fieldItems = criteriaItems.flatMap((x) => x.fields.map((f) => ({ id: `${x.id}.${f.name}`, text: f.text, cites: f.cites })))
+  problems.push(...checkCited([...all, ...fieldItems], citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) })))
+  return { goal: g.items, criteria: criteriaItems, constraints: d.items, problems }
 }
 // </goalmap>
 
 // 役の結果（担当の result_path に書く JSON）の形。役の prompt に載せ、CLI の submit が照合の式（checkGoalMap）の前に形を照らす。
-const OUTCOMES_SCHEMA = { type: 'object', properties: { outcomes: { type: 'array', items: { type: 'object', properties: { outcome: { type: 'string' }, quotes: { type: 'array', items: { type: 'object', properties: { source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: { type: 'string' } }, required: ['source', 'quote'] } }, items: { type: 'array', items: { type: 'string' } } }, required: ['outcome', 'quotes', 'items'] } } }, required: ['outcomes'] }
+// kinds は基準ごとの種類。種類の閉集合はここに写さず（正本は ledger の CRITERION_KINDS）、役には query の kind_meanings で渡し、CLI が照らす。
+const OUTCOMES_SCHEMA = { type: 'object', properties: { outcomes: { type: 'array', items: { type: 'object', properties: { outcome: { type: 'string' }, quotes: { type: 'array', items: { type: 'object', properties: { source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: { type: 'string' } }, required: ['source', 'quote'] } }, items: { type: 'array', items: { type: 'string' } } }, required: ['outcome', 'quotes', 'items'] } }, kinds: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string' } }, required: ['id', 'kind'] } } }, required: ['outcomes', 'kinds'] }
 // 結果が schema の形（type・required・enum）に合わないところ。合わない結果は照合の式に渡さずに拒む。
 function shapeProblems(v, s, at = '結果') {
   if (!s) return []
@@ -189,7 +211,12 @@ const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.every((w
 const GUIDES = {
   goal_checker: `## あなたの役: 目標の照合役
 query の inputs の依頼文（request）と利用者の決定の記録（decisions）と監査済みの仕様（spec。あるときだけ）から、利用者が求めている成果を全て挙げる（件数は決めない。同じ成果を重ねない。仕様の項目も成果の出どころとして扱う）。成果ごとに、根拠の逐語の引用（quotes。source は依頼文なら request、決定の記録なら decisions、仕様なら spec）と、その成果を受け止めている目標・受け入れ基準・制約の項目の id（items。inputs の item_ids から選ぶ）を返す。受け止めている項目が無ければ items を空にする。
-項目が依頼に無いものを足したか・範囲を狭めたか・手順かは判定しない（項目ごとの引用は init が照らし済み）。
+項目の本文が依頼に無いものを足したか・範囲を狭めたか・手順かは判定しない（項目ごとの引用は init が照らし済み）。
+ただし受け入れ基準の書かれた欄（criteria の fields）は例外で、成果の引用と照らす。
+基準の欄の値が成果の引用と食い違う（例: 依頼は 200 ms 以内で、欄の値は 20 ms）なら、その基準はその成果を受け止めていないとし、他の項目が受け止めていてもその成果の items を空にする。
+そのとき、その成果の outcome の文に、食い違う基準の id と欄の名前を書く。
+受け入れ基準（criteria）の全てに、inputs の kind_meanings の意味から種類を 1 つずつ選び、結果の kinds に { id: 基準の id, kind: kind_meanings の kind の値 } で返す（基準ごとに 1 件。目標と制約には付けない）。
+種類は基準の本文と依頼文・決定の記録・仕様から選び、書かれた欄に合わせない（種類と欄が合わないときは CLI が利用者に問う）。
 ${CITE_RULE}
 - repo のファイルを書かない・消さない。書いてよいのは担当の result_path だけ。`,
 }

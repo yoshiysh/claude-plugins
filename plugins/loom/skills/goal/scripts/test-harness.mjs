@@ -125,8 +125,10 @@ export function claimArgv(prompt) {
   return w.slice(w.indexOf('claim'))
 }
 
-// 照合役の既定の結果: 依頼文の全体を、全ての項目が受け止める。
-export const defaultResult = (q) => ({ outcomes: [{ outcome: '依頼の全体', quotes: [{ source: 'request', quote: q.request }], items: arr(q.item_ids) }] })
+// 照合役が基準ごとに付ける種類（結果の kinds。design.md「受け入れ基準の種類」）: query の基準の全てに同じ種類を付ける。
+export const kindsAll = (q, kind = 'none') => arr(q && q.criteria).map((c) => ({ id: c.id, kind }))
+// 照合役の既定の結果: 依頼文の全体を、全ての項目が受け止め、全ての基準に種類 none を付ける（欄の無い基準なら受理される組）。
+export const defaultResult = (q) => ({ outcomes: [{ outcome: '依頼の全体', quotes: [{ source: 'request', quote: q.request }], items: arr(q.item_ids) }], kinds: kindsAll(q) })
 
 // 偽の照合役（Workflow の agent に渡す）。prompt の claim の命令で担当を取り、query の入力から結果を作り、result_path に書いて submit を流す。
 // make(inputs, { attempt, problems }) が undefined 以外を返せばそれを結果にし、null なら結果を書かず submit も流さない（提出しない体）。
