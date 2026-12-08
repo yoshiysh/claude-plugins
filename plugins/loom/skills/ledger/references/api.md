@@ -29,7 +29,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
-| `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`。下の「人が読む CLI」） | いけない |
+| `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
 | `scripts/*.test.mjs` | ledger 単体のテスト | — |
 
 ledger の scripts が import するのは node の組込みと自分の scripts のファイルだけ（INV-1 は ledger 自身にも当たる）。外の package（ajv・acorn）は使わない。契約ファイルの照合器を手で書くのはこのため。
@@ -281,7 +281,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ## 人が読む CLI
 
-`scripts/ledger-cli.mjs`。何も書かない。引数は `<command> --state <stateDir>` だけで、ほかの引数・未知のコマンド・`--state` の欠けは拒む。出力は標準出力の 1 つの JSON（2 字下げ）。
+`scripts/ledger-cli.mjs`。何も書かない。`status`・`log` の引数は `<command> --state <stateDir>` だけで、ほかの引数・未知のコマンド・`--state` の欠けは拒む。出力は標準出力の 1 つの JSON（2 字下げ）。
 
 | コマンド | 出力（成功） |
 |---|---|
@@ -295,6 +295,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `log` で行の照合に落ちる | 2。`{ ok: false, error }`（`error` は行の番号と理由） |
 | stateDir が無い・引数の誤り | 2。`{ ok: false, error }` |
 | それ以外の例外（`LedgerError` でない例外。`log.tsv` を読めないなど。`status` の読めない契約ファイルは `invalid` に載せる） | 1。`{ ok: false, error }` |
+
+**`body <ディレクトリ名>`**（#341。形と理由は loom の [references/design.md](../../loom/references/design.md#入口と-playbook341) の「兄弟の本文の出し方」）。ledger の隣（`../`）のディレクトリの `SKILL.md` を読み、1 行目に `SKILL_DIR=<そのディレクトリの実体の絶対 path>`、続けて frontmatter を除いた本文（`[SKILL_DIR]` を 1 行目の path に置き換えたもの）を標準出力に書く（JSON でない）。名前が `^[a-z0-9-]+$` に合わない、ディレクトリか `SKILL.md` が無い、frontmatter が無い、出力が 30,000 字を超える、引数が 1 つでない場合は、本文を出さずに標準エラーに理由を 1 行書いて終了状態 2。名前を固定の一覧と比べない。
 
 ## 写しの正本と一致のテスト
 

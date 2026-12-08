@@ -195,7 +195,7 @@ export function decide(L, { tamperedTests = [] } = {}) {
   if (mt.length) return { stop: 'blocked', cause: 'test', reasons: [`テストが最新の設計指紋で揃っていない単位がある: ${mt.map((u) => u.id).join(', ')}`] }
 
   const tt = arr(tamperedTests)
-  if (tt.length) return { stop: 'blocked', cause: 'test', reasons: [`テストファイルが TEST_STATUS の指紋と一致しない: ${tt.join(', ')}（テストを元に戻すか loom:test で差し戻してから再開する）`] }
+  if (tt.length) return { stop: 'blocked', cause: 'test', reasons: [`テストファイルが TEST_STATUS の指紋と一致しない: ${tt.join(', ')}（テストを元に戻すか test で差し戻してから再開する）`] }
 
   const qs = questionsOf(L)
   if (qs.length) return { stop: 'needs_input', reasons: ['実装の試行上限またはやり直し上限への判断が要る'], questions: qs }

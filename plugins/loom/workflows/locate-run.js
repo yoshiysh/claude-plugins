@@ -1,6 +1,7 @@
 export const meta = {
   name: 'locate-run',
-  description: '対応表を作る 1 つの段の行を起動する。args の wave の行（stage は propose か verify）ごとに役を 1 体起動する。提案役は stateDir/locate/ の入口で claim して担当を取り、結果ファイルを書いて submit で対応表に出す。裏取り役は役用ディレクトリ（stateDir/locate/verify/<callId>-<worker>/）で担当を取り、結果ファイルだけを書く（提出は呼ぶ側が ingest で行う）。段の順序と次の段の決定は CLI の next が持つ。返すのは起動の記録と tokens だけ',
+  description: 'locate の波を流す',
+  whenToUse: 'locate から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'propose', detail: '対応付け役が、用語の詰め合わせごとに、用語とコードの名前とパスの対応を提案する（用語ごとに主たる対応を 1 件定めて先頭に置く。提案のパスは列挙されたファイルの中からだけ選ぶ）' },

@@ -8,7 +8,8 @@ description: >
   「この目標から方式設計と詳細設計を作って」「この単位の設計を指摘の原因に沿ってやり直して」のような設計だけの依頼と、
   loom が設計の段を呼ぶときに使うこと
   （Use when creating or reworking architecture and per-unit specifications from a fixed goal contract with mechanical shape and premise checks）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、目標の固定と照合（loom:goal）、設計書の網羅検査（loom:audit）、テストや実装の執筆（loom:test・loom:implement）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、設計書の網羅検査（loom:audit）、テストや実装の執筆（loom:test・loom:implement）。
+disable-model-invocation: true
 ---
 
 # Design
@@ -34,7 +35,7 @@ description: >
 
 CLI は `node [SKILL_DIR]/scripts/design-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **目標契約の確認**: `out/goal/goal.json` があり、受け止められていない成果が 0 件で、Goal が完了し、照合済み版と契約版が一致することを確かめる。条件を満たさない場合は、先に `loom:goal` で照合を済ませる。
+1. **目標契約の確認**: `out/goal/goal.json` があり、受け止められていない成果が 0 件で、Goal が完了し、照合済み版と契約版が一致することを確かめる。条件を満たさない場合は、先に goal の本文を出して（下の「呼ぶ」）照合を済ませる。
 2. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
 3. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'arch'` または `step: 'spec'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
@@ -83,9 +84,11 @@ Workflow({
 
 ## 呼ぶ
 
-| スキル | いつ呼ぶか |
+本文は `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>` で出して従う。出せなければ止まって報告する。
+
+| 呼ぶ | いつ呼ぶか |
 |---|---|
-| `loom:goal` | 「目標契約の確認」の条件を満たさないとき |
+| `goal` | 「目標契約の確認」の条件を満たさないとき |
 
 ## 参照
 

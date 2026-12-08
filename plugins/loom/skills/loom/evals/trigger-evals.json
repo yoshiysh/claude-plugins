@@ -57,7 +57,7 @@
   },
   {
     "query": "仕様書どおりに UserService クラスを実装して",
-    "should_trigger": false
+    "should_trigger": true
   },
   {
     "query": "README にセットアップ手順のドキュメントを追加して",
@@ -73,10 +73,66 @@
   },
   {
     "query": "月報を自動生成するスキルを作ってほしい",
-    "should_trigger": false
+    "should_trigger": true
   },
   {
     "query": "この PR をレビューしてマージしていいか判断して",
     "should_trigger": false
+  },
+  {
+    "query": "ポイント付与のバッチを、目標を決めるところから設計・テスト・実装・検証まで通しで作って",
+    "should_trigger": true
+  },
+  {
+    "query": "この CLI ツールと README を、目標の文書に合わせて設計からやり直して直して",
+    "should_trigger": true
+  },
+  {
+    "query": "この決済モジュールが目標を満たしているか確かめて、直すとしたらどの層からかだけ返して。修正はしないで",
+    "should_trigger": true
+  },
+  {
+    "query": "作業を始める前に、この依頼文から目標と受け入れ基準を引用つきで固定しておいて",
+    "should_trigger": true
+  },
+  {
+    "query": "固定した目標の契約から、方式設計と単位ごとの詳細設計だけを作って",
+    "should_trigger": true
+  },
+  {
+    "query": "この設計の契約から、実装より先にテストファイルだけを書いて",
+    "should_trigger": true
+  },
+  {
+    "query": "設計とテストの契約がそろったので、依存の順に実装だけ進めて",
+    "should_trigger": true
+  },
+  {
+    "query": "固定した check コマンドを流して、通しの実行の証拠を残して",
+    "should_trigger": true
+  },
+  {
+    "query": "この仕様書を固定した目標に照らして、観点ごとに漏れなく検査だけして",
+    "should_trigger": true
+  },
+  {
+    "query": "前回の検査で落ちた指摘を振り返って、どの層に戻すべきか決めて",
+    "should_trigger": true
+  },
+  {
+    "query": "この意図の一覧を問いの束として探索グラフにかけて、判定と確認をして",
+    "should_trigger": true
+  },
+  {
+    "query": "設計書にある「定期購入」という用語が、この repo のどのファイルの実装を指すか特定して",
+    "should_trigger": true
+  },
+  {
+    "query": "この loom の stateDir で、各スキルの status と判断ログを見せて",
+    "should_trigger": true
+  },
+  {
+    "query": "この状態遷移の仕様に、到達できない終点やデッドロックが無いか SMT で形式的に確かめて",
+    "should_trigger": true
   }
 ]

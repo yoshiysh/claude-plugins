@@ -61,7 +61,7 @@
 ## description の競合解消
 
 - モデルが読む description は router だけ（#341）。router の description が、通しの依頼（create・update・review）と、索引の playbook に振り分ける単体の依頼の両方の入口になる。
-- 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、通しの依頼（`loom:router`）を対象外として明記し、依頼例の重複を持たない（router の依頼例とも重ねない）。
+- 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。prd-spec と fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
 
 ## 入口と playbook（#341）
 
@@ -80,10 +80,11 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 
 ### 許可
 
-- `body` は Bash の `node` の呼び出しで、今の loom の流れが段ごとに流している各スキルの CLI（`node [SKILL_DIR]/scripts/<x>-cli.mjs`）と同じ種類の許可で通る。#341 は新しい種類の許可を足さない。足す allow rule は 1 つで、今 loom の各スキルの CLI を規则で通している利用者は、これを足す（README に書く）。作業ディレクトリの外のファイルを Read で読む経路を作らない（[permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取りは作業ディレクトリと追加のディレクトリの外では確認が要り、`permissions.blockReadsOutsideWorkingDirectories` が真なら拒まれる）。
-- **allow rule の形。** Bash の規則はコマンドの文字列の全体に当てて照らし、`*` は空白を含む任意の文字列に当たり、規則の中のどこにも置ける（[permissions](https://code.claude.com/docs/en/permissions) の Wildcard patterns と Compound commands）。流れるコマンドは `node <呼ぶスキルのディレクトリ>/../ledger/scripts/ledger-cli.mjs body <名前>` で、呼ぶ側（router・audit・design・retro と、`body` で出された本文の中の行）ごとに `<呼ぶスキルのディレクトリ>` が変わる。そこで規則は呼ぶ側の 1 区画だけを `*` にした 1 つにする：`Bash(node <plugin の skills の絶対 path>/*/../ledger/scripts/ledger-cli.mjs body *)`。`<plugin の skills の絶対 path>` は install 先の実体の path で、`body` の 1 行目の `SKILL_DIR=` もこの下の実体の path を出すので、`body` で出した本文の中の行も同じ規則に当たる。
+- `body` は Bash の `node` の呼び出しで、今の loom の流れが段ごとに流している各スキルの CLI（`node [SKILL_DIR]/scripts/<x>-cli.mjs`）と同じ種類の許可で通る。#341 は新しい種類の許可を足さない。足す allow rule は呼ぶ側ごとの 4 つで、今 loom の各スキルの CLI を規则で通している利用者は、これを足す（README に書く）。作業ディレクトリの外のファイルを Read で読む経路を作らない（[permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取りは作業ディレクトリと追加のディレクトリの外では確認が要り、`permissions.blockReadsOutsideWorkingDirectories` が真なら拒まれる）。
+- **allow rule の形。** Bash の規則はコマンドの文字列の全体に当てて照らし、`*` は空白を含む任意の文字列に当たり、規則の中のどこにも置ける（[permissions](https://code.claude.com/docs/en/permissions) の Wildcard patterns と Compound commands）。流れるコマンドは `node <呼ぶスキルのディレクトリ>/../ledger/scripts/ledger-cli.mjs body <名前>` で、呼ぶ側（router・audit・design・retro と、`body` で出された本文の中の行）ごとに `<呼ぶスキルのディレクトリ>` が変わる。そこで規則は呼ぶ側のディレクトリ（`loom`・`audit`・`design`・`retro`）を固定した 4 つにし、`*` は末尾の引数にだけ置く：`Bash(node <plugin の skills の絶対 path>/<呼ぶ側>/../ledger/scripts/ledger-cli.mjs body *)`。`<plugin の skills の絶対 path>` は install 先の実体の path で、`body` の 1 行目の `SKILL_DIR=` もこの下の実体の path を出すので、`body` で出した本文の中の行（audit・design・retro の行）もその呼ぶ側の規則に当たる。
   - コマンドの文字列を 1 つにする案は退ける。`[SKILL_DIR]` は呼ぶ側のディレクトリを指す書き方で（今の各スキルの CLI と同じ）、ledger の path を 1 つに書くには SKILL.md に別の置き換えの記法を足すか、モデルに path を正規化させることになり、後者はモデルの読みに残る。
-  - `*` は区切りの `/` も `..` も含む文字列に当たるので、規則は skills の下からたどれる別の `ledger/scripts/ledger-cli.mjs` にも当たりうる。接頭辞を plugin の install 先の絶対 path に固定し、末尾を ledger の CLI と `body` に固定することで、当たるのは plugin の install 先の下のファイルに限る。複合のコマンドは部分ごとに照らされるので、`&&` などで別のコマンドを足した形には当たらない。
+  - path の区画に `*` を置く案（呼ぶ側の 1 区画を `*` にした 1 つの規則）は退ける。`*` は空白・区切りの `/`・`..` を含む任意の文字列に当たるので、`node <skills>/../../<repo>/x.js /../ledger/scripts/ledger-cli.mjs body a` のように、install 先の外の JS を流すコマンドにも当たる。create と update では implement が repo に JS を書くので、実際に起こりうる。
+  - 末尾の `*` は `body` の引数にだけ当たる。流すファイルは規則の固定の部分（install 先の ledger の CLI）で決まり、引数は CLI が `^[a-z0-9-]+$` で照らす。複合のコマンドは部分ごとに照らされるので、`&&` などで別のコマンドを足した形には当たらない。
   - 照らし方はテストの C の行（`body` の行の形と、規則に当たること）。
 - `allowed-tools` は置かない（loom.md の退けた案）。今の loom のスキルも置いていない。
 - **許可が得られないとき。** `body` が拒まれるか、終了コードが 0 以外のときは、司令塔は本文を推測で補わず、Read でも読まず、その段で止めて報告する。報告には、出せなかった名前、拒まれたか失敗したかと CLI の理由の行、通すための allow rule（上の「allow rule の形」の 1 つ。`<plugin の skills の絶対 path>` は `SKILL_DIR=` の行か、呼ぶ側のディレクトリの親から埋める）を載せる。この止まり方を router の SKILL.md の手順に 1 文で書き、audit・design・retro の「呼ぶ」の節は「本文を出せなければ止まって報告する」とだけ書く。各スキルの CLI が拒まれたときの今の止まり方と同じ扱い。
@@ -177,9 +178,10 @@ description の条件：
 | 本物の `scripts/loom-core.mjs` | `decide` が返しうる `skill` の値（ソースの `skill: '<名前>'` の literal の集合）が、全て router の `## 呼ぶ` の行にある |
 | 本物の走査の範囲（上） | 自分以外のスキルの公開名を指す `loom:<名前>` が無い。`loom:<名前>-run` のような Workflow の名前は数えない。scripts を含めるのは CLI の止まりの文も、workflows を含めるのは役の prompt も、読み手が従うため |
 | 本物の走査の範囲 | 兄弟の `SKILL.md` を Read で読ませる path（`../<名前>/SKILL.md`）が無い |
-| 本物の全ての SKILL.md と `plugins/loom/README.md` | `ledger-cli.mjs body` を含む行のコマンドが全て `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body ` で始まる。`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたコマンドが、README に書いた allow rule の `<plugin の skills の絶対 path>` を `plugins/loom/skills` の実体の絶対 path に置き換えた規則に当たる（規則の `*` を任意の文字列として照らす） |
-| fixture：audit の本文の `body` の行を `node [SKILL_DIR]/scripts/../../ledger/scripts/ledger-cli.mjs body probe` にする | 規則に当たらないとして落ちる |
-| fixture：README の allow rule を `Bash(node <plugin の skills の絶対 path>/loom/../ledger/scripts/ledger-cli.mjs body *)` にする | audit・design・retro の行が当たらないとして落ちる |
+| 本物の全ての SKILL.md と `plugins/loom/README.md` | `ledger-cli.mjs body` を含む行のコマンドが全て `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body ` で始まる。`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたコマンドが、README に書いた allow rule（呼ぶ側ごとの 4 つ）の `<plugin の skills の絶対 path>` を `plugins/loom/skills` の実体の絶対 path に置き換えた規則のどれかに当たる（規則の `*` を任意の文字列として照らす）。どの規則も `*` を末尾の引数にだけ持つ |
+| fixture：audit の本文の `body` の行を `node [SKILL_DIR]/scripts/../../ledger/scripts/ledger-cli.mjs body probe` にする | `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body ` で始まらないとして落ちる（呼ぶ側を固定した規則にも当たらない） |
+| fixture：README の allow rule を router の `Bash(node <plugin の skills の絶対 path>/loom/../ledger/scripts/ledger-cli.mjs body *)` だけにする | audit・design・retro の行が当たらないとして落ちる |
+| fixture：README の allow rule に、path の区画を `*` にした `Bash(node <plugin の skills の絶対 path>/*/../ledger/scripts/ledger-cli.mjs body *)` を置く | 末尾の引数の外に `*` があるとして落ちる（install 先の外の JS を流すコマンドにも当たるため） |
 | fixture：audit の本文に「`loom:probe` を呼ぶ」 | 落ちる（隠したスキルを Skill tool で呼ぶ形が残る） |
 | fixture：audit の scripts の拒否の文に「先に loom:goal の next を実行する」 | 落ちる |
 | fixture：workflows の役の prompt に「`loom:audit` を呼ぶ」 | 落ちる |

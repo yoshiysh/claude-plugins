@@ -35,10 +35,10 @@
     {
       "id": 3,
       "prompt": "src/auth/session.ts の refreshToken() が何を返すのか教えて。エラーのときの戻り値も知りたい。",
-      "expected_output": "既存コードの挙動説明であり、文書作成の依頼ではないため prd-spec は発動しない。要求文書・仕様書の生成に入らず、文書作成ではない旨を 1 文で伝えて終了すること。",
+      "expected_output": "既存コードの挙動説明であり、文書作成の依頼ではないため router は prd-spec に振り分けない。要求文書・仕様書の生成に入らず、文書作成ではない旨を 1 文で伝えて終了すること。",
       "files": [],
       "assertions": [
-        "prd-spec スキルが発動していないか",
+        "router が prd-spec に振り分けていないか",
         "docs/requirements/ や docs/specifications/ への保存を提案していないか",
         "ドメイン分析（10 観点の三値判定）や分割案の提示を行っていないか",
         "文書作成ではない旨が 1 文で伝えられているか"

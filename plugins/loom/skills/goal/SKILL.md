@@ -4,9 +4,10 @@ description: >
   依頼文・決定の記録・監査済みの仕様から、引用で照らせる目標・受け入れ基準・制約を固定し、依頼が求める成果の全てを項目が受け止めているかを
   別の担当（目標の照合役）に照合させて、loom の stateDir に目標の契約（out/goal/goal.json。項目・引用・版の指紋・受け止められていない成果）を書く。
   引用元が後で変わったら next で照らし直す。「作業の前に目標と受け入れ基準を固定して」「この目標が依頼を全て受け止めているか照合して」
-  「依頼文を直したので目標を照らし直して」のような依頼と、loom・loom:audit・loom:design が目標の契約を要るときに使うこと
+  「依頼文を直したので目標を照らし直して」のような依頼と、loom:router・loom:audit・loom:design が目標の契約を要るときに使うこと
   （Use when fixing cited goals, criteria, and constraints from a request and checking that every requested outcome is covered, before design or audit）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、対象の検査（loom:audit）、設計・実装、要求文書・仕様書の作成（prd-spec）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象の検査（loom:audit）、設計・実装、要求文書・仕様書の作成（prd-spec）。
+disable-model-invocation: true
 ---
 
 # Goal
