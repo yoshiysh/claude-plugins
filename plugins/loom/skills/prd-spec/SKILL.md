@@ -23,7 +23,7 @@ description: >
 `references/prd-and-spec.md`）。完成の条件は、開いている未確定事項（TBD）が 0 件であること。決まらない論点は
 保持規則（「〜の裁定が下るまで、…してはならない」）にして本文に残し、裁定は Issue にする。
 
-段の順序・起動の条件・上限は名前付き workflow `/workflow:prd-spec-run`（plugin の `workflows/prd-spec.js`）が持つ。**あなた（司令塔）の仕事は、依頼と回答を逐語で運び、
+段の順序・起動の条件・上限は名前付き workflow `/loom:prd-spec-run`（plugin の `workflows/prd-spec.js`）が持つ。**あなた（司令塔）の仕事は、依頼と回答を逐語で運び、
 workspace を用意し、保存することだけである。** 決定・問い・回答・文書の文面は書かない。司令塔が書いた文は
 どの検証者も通らないまま、依頼者の判断や決定の顔をして文書に届く（実測: 司令塔が起草した決定が回答の欄に
 複写され、同じ決定が 2 つの出所から writer に届いた）。役割の分担は `schemas/role-map.md` を正とする。
@@ -41,7 +41,7 @@ workspace を用意し、保存することだけである。** 決定・問い�
 
 ## 流れ
 
-`/workflow:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数 `MAX_GATES` の内で開く）だけである。問いが 0 件なら 1 回で終わる。ただし args の `boundary` を `kind` にすると、作る段と監査の段の境界でも `continue` で返る（`references/workflow-io.md` §1）。
+`/loom:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数 `MAX_GATES` の内で開く）だけである。問いが 0 件なら 1 回で終わる。ただし args の `boundary` を `kind` にすると、作る段と監査の段の境界でも `continue` で返る（`references/workflow-io.md` §1）。
 
 | 段 | 何をするか |
 |---|---|
@@ -86,11 +86,11 @@ workspace を用意し、保存することだけである。** 決定・問い�
    挙げたときは、先に `precedent.py convert --from <そのランの args の JSON> --out <W の親>/<そのラン>/legacy`
    で変換してから並べる。
 
-## 中継: /workflow:prd-spec-run を呼び、返り値のとおりに運ぶ
+## 中継: /loom:prd-spec-run を呼び、返り値のとおりに運ぶ
 
 ```
 Workflow({
-  name: "workflow:prd-spec-run",
+  name: "loom:prd-spec-run",
   args: { workspace: "<W の絶対パス>", skillDir: "[SKILL_DIR]", entry: "new | existing | expand", existing_docs: [] }
 })
 ```
@@ -131,7 +131,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
 - **同じセッションの中では resume する。** 返り値の `resumable` が true なら、返った run の `runId` を `resumeFromRunId` に渡し、
   args はその run を起動した args を変えずに渡す。needs_answers の後は、返り値の `gate` をキーに、同じ返り値の `question_ids` を
   そのまま `gates_answered` に足す（前の resume で足したゲートも残す）:
-  `Workflow({ name: "workflow:prd-spec-run", resumeFromRunId: "<runId>", args: { <その run の args>, gates_answered: { g1: ["RS-001"] } } })`。
+  `Workflow({ name: "loom:prd-spec-run", resumeFromRunId: "<runId>", args: { <その run の args>, gates_answered: { g1: ["RS-001"] } } })`。
   完了した agent は保存された結果を返し（費用 0。W にも書かない）、ゲートの後か、失敗した agent とその後に起動した agent だけが走る。
   保存された結果が使われず live で走り直した run は、今の問いが `gates_answered` と違うか回答のファイルが問いに答えていなければ、
   もう一度 needs_answers を返す。そのときは古い回答を使い回さず、返った `question_ids` で問いを出し直し、`answers_path` をその回答だけで
@@ -190,7 +190,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
 
 ## 実行環境
 
-native の Workflow で、名前付き workflow `/workflow:prd-spec-run` を呼ぶ。名前で呼ぶのは、plugin の workflow を名前で呼ぶと承認に
+native の Workflow で、名前付き workflow `/loom:prd-spec-run` を呼ぶ。名前で呼ぶのは、plugin の workflow を名前で呼ぶと承認に
 「Yes, and don't ask again」が出る（本家の workflows の文書）ので、ゲートと blocked のたびの呼び直しで承認を繰り返さずに済むからである。
 
 Claude Code で Workflow ツールが無いときは、有効にする方法（Pro は `/config` の Dynamic workflows の行、無効にしているのは
@@ -204,24 +204,24 @@ doc_check は静的な検査と、既存の文書を改訂する run（entry が
 
 native Workflow が現在の tool inventory に無い Codex では、この active callsite から `workflow:dynamic-workflow-runner` を内部利用する。native を試行して失敗した call は runner で実行し直さない。ユーザーに runner の指定を要求しない。
 
-host はこの workflow plugin の canonical root を `trustedPluginRoots` に明示し、W を worker `cwd` にして `workspace.mode: "workspace-write"` と `requirements: ["workspace-write"]` を設定する。source の model label に対応する `modelMap` と call 数・並行数・期限を明示する。
+host はこの loom plugin の canonical root を `trustedPluginRoots` に明示し、W を worker `cwd` にして `workspace.mode: "workspace-write"` と `requirements: ["workspace-write"]` を設定する。source の model label に対応する `modelMap` と call 数・並行数・期限を明示する。
 worker はネットワークが無く、plugin root に書けないので、wrapper が worker の中で cargo build できない。host は run の前に `cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml` で `prd-graph` を作っておく（source より新しい binary があれば wrapper は build しない）。
 対象リポジトリ・適用する規則の絶対パスは入力として運ぶ。worker は親会話を継承しない。native の auto mode・allow rule・cache TTL を Codex に要求しない。
-[runner の名前付き実行契約](../dynamic-workflow-runner/scripts/runtime/NAMED.md) の request 形式と照合・上限に従う。ゲートの返却・回答・保存はこの caller が持つ。
+runner の名前付き実行契約（workflow plugin の runner に同梱の `NAMED.md`）の request 形式と照合・上限に従う。ゲートの返却・回答・保存はこの caller が持つ。
 Codex の質問UIで問いを逐語搬送できない場合は、`questions_path` の原文を表示して通常の返答を受ける。モデルで問いを作り直さない。
 
 ## 参照ファイル
 
 | パス | 何の正か |
 |---|---|
-| plugin の `workflows/prd-spec.js`（名前 `/workflow:prd-spec-run`） | 段の順序・起動の条件・上限・返り値の検査（Workflow script） |
+| plugin の `workflows/prd-spec.js`（名前 `/loom:prd-spec-run`） | 段の順序・起動の条件・上限・返り値の検査（Workflow script） |
 | `[SKILL_DIR]/scripts/doc_check.mjs` | 本文を読む決定的な検査・snapshot と diff・tree-digest・INDEX の導出 |
 | `[SKILL_DIR]/scripts/precedent.py` | 先例の一覧と、旧い形式のランの変換 |
 | `[SKILL_DIR]/scripts/usage.py` | 1 ランの費用と時間の集計（母集団の定義を持つ） |
 | `[SKILL_DIR]/schemas/role-map.md` | 役割と責務（1 role = 1 責務） |
 | `[SKILL_DIR]/schemas/agent-contracts.md` | W のファイル・所有・各役の返り値 |
 | `[SKILL_DIR]/agents/` | 各役の振る舞い（役割は frontmatter の description が正。model / effort は `workflows/prd-spec.js` の `ROLE_OPTS` が正） |
-| `[SKILL_DIR]/references/workflow-io.md` | `/workflow:prd-spec-run` の args・返り値・段・再実行 |
+| `[SKILL_DIR]/references/workflow-io.md` | `/loom:prd-spec-run` の args・返り値・段・再実行 |
 | `[SKILL_DIR]/references/permissions.md` | 前提の permission mode（auto）と、run の前に足す allow rule・推奨する cache の TTL の設定 |
 | `[SKILL_DIR]/references/io-example.md` | 依頼から保存までの通しの例 |
 | `[SKILL_DIR]/references/prd-and-spec.md` | 2 文書の目的と切り分け・必須の内容 |

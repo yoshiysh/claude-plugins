@@ -1,13 +1,12 @@
 # workflow
 
-業務フロー系スキル（要求文書・仕様書の生成と監査、
-文書の言語化レビューと改稿）と、Codex 向けの Workflow 内部互換層を収録するプラグイン。
+業務フロー系スキル（文書の言語化レビューと改稿、PR 等の多観点レビューと指摘修正）と、Codex 向けの Workflow 内部互換層を収録するプラグイン。
+要求文書・仕様書の作成とレビュー（prd-spec）は plugin `loom` に移した。
 
 ## 収録スキル
 
 | スキル | 呼び出し | 説明 |
 |---|---|---|
-| `prd-spec` | `/workflow:prd-spec` | 要求文書・仕様書を日本語で作成・レビューする |
 | `review-document` | `/workflow:review-document` | 文書の言語化レビューと改稿 |
 | `pr-review` | `/workflow:pr-review` | PR、コード、skill、PRD、仕様書、README などを複数観点で網羅的にレビューする |
 | `pr-review-fix` | `/workflow:pr-review-fix` | レビューで確定した指摘を安全に修正し、再レビューする |
@@ -16,7 +15,7 @@
 ## 使い方
 
 ```
-/workflow:prd-spec <依頼内容>
+/workflow:review-document <対象の文書>
 ```
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
@@ -36,7 +35,7 @@ manifest の namespace と、`workflows/` 直下の JavaScript source の litera
 JavaScript runtime の条件は [runtime README](skills/dynamic-workflow-runner/scripts/runtime/README.md)、
 旧 receipt 経路の互換性基準は [互換契約](skills/dynamic-workflow-runner/references/claude-workflow-compatibility.md#v1-で意味保存できない-graph) と
 各 caller の SKILL.md を正とします。名前付き結果は source の値を保ち、続行方法は caller が決めます。
-prd-spec はゲートの後に caller の next_args で再起動します。その設定と検証範囲は名前付き実行契約に記載しています。
+loom の prd-spec はゲートの後に caller の next_args で再起動します。その設定と検証範囲は名前付き実行契約に記載しています。
 
 Claude Code では caller plugin の `dependencies` から導入されます。Codex は plugin dependency を
 自動導入しないため、対応済み caller plugin と `workflow` をそれぞれ一度 install してください。
@@ -59,5 +58,3 @@ resume の live E2E は未検証です。workspace の検証範囲と上限は r
 
 このプラグインの `skills/` 配下がスキルの実体です。
 リポジトリ内の `.agents/skills/<name>` がここへの相対シンボリックリンクになっています。
-`workflows/` 配下は名前付き workflow で、`workflows/prd-spec.js` は `prd-spec` が名前 `/workflow:prd-spec-run` で呼ぶ段の制御の script です。
-`crates/` 配下は同梱の Rust の CLI です。`crates/prd-graph` は、`prd-spec` の doc_check が静的な検査と、既存の文書を改訂する run の影響の範囲に使います。初回に `skills/prd-spec/scripts/prd-graph` が cargo で作るので、`prd-spec` の run には Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。

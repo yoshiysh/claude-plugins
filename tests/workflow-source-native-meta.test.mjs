@@ -22,7 +22,7 @@ test('Workflow sources are enumerated from both placements without duplicates', 
   const sources = workflowSources(repoRoot)
   for (const known of [
     'plugins/skill-creator/workflows/build_skill.js',
-    'plugins/workflow/workflows/prd-spec.js',
+    'plugins/loom/workflows/prd-spec.js',
     'plugins/research/skills/dispatch/scripts/orchestrate.js',
     'plugins/research/skills/search/scripts/investigate.js',
     'plugins/workflow/skills/review-document/scripts/review-document.js',

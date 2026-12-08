@@ -2,7 +2,7 @@
 
 この文書の auto mode・allow rule・cache TTL は native Claude Code 用。Codex runner の host sandbox 設定・必要 capability・W の置き場は SKILL.md「実行環境」と「S0」を正とし、この設定の変更を要求しない。Codex のゲート後の再起動は同 SKILL.md「呼び直し」の next_args 契約に従う。
 
-`/workflow:prd-spec-run` の run が止まるのは、依頼者の回答を待つゲートのほかは、agent の権限の確認と利用上限の待ちだけである
+`/loom:prd-spec-run` の run が止まるのは、依頼者の回答を待つゲートのほかは、agent の権限の確認と利用上限の待ちだけである
 （本家の workflows の文書: 「To avoid prompts on a long run, add the tools the agents need to your allow rules before starting.」）。
 prd-spec の agent は段ごとに doc_check を実行し、W（置き場は SKILL.md S0 の 2）を読み書きし、`[SKILL_DIR]` の役のファイルと契約を読む。
 

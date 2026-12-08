@@ -1,7 +1,7 @@
 {
     "name": "workflow",
-    "version": "0.7.2",
-    "description": "業務フロー系スキル（要求文書・仕様書の生成と監査、文書の言語化レビューと改稿、Codex 向け Workflow 内部互換層）",
+    "version": "0.7.3",
+    "description": "業務フロー系スキル（文書の言語化レビューと改稿、PR 等の多観点レビューと指摘修正、Codex 向け Workflow 内部互換層）",
     "author": {
         "name": "yoshiysh"
     },

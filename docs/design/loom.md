@@ -63,6 +63,7 @@ coverage-build と coverage-audit は、どちらも複数の責務を抱えて�
 **判断。**
 - plugin 名とプロジェクトコードは `loom`（決定 2）。全てのスキルを同じ plugin の兄弟にする。兄弟なら ledger の scripts を相対 path で import でき、実体は 1 か所のまま、install 先でも同じサブツリーに並ぶ（[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない) の例外の 3 条件）。
 - スキル名に prefix を付けない（決定 2）。公開の後は `loom:goal` のように plugin の名前空間で呼ぶ。公開の前は `.agents/skills/<name>` に名前空間が無いので、リポジトリに既にあるスキル名（`search` など）と重なる名前を使わない。このため検索のスキルは `locate` にする（決定 3）。
+- plugin `loom` には、台帳を使わない formal-method と fm-*、prd-spec も同居させる（2026-12-08）。loom の流れからこれらを同じ plugin の兄弟としてスキル呼び出しで呼べ、loom からこれらを呼ぶための別 plugin への依存が要らないため。prd-spec が Codex で使う Workflow の runner のための `dependencies: ["workflow"]` は残り、Codex では plugin `workflow` を別に install する（formal-method と fm-* だけを使う場合も同じ手順になる）。台帳の規則（ledger の import・契約ファイル）はこれらに課さない。
 - 公開（`manage-marketplace-plugin` での登録）はこの文書の外にする。公開の前でも兄弟の import と Workflow source の探し方（自分の隣、公開後は `workflows/`）は今の coverage-* と同じ形で成り立つ。
 
 **退けた案。**

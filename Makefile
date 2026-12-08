@@ -21,7 +21,9 @@ SKILLS := $(notdir $(patsubst %/,%,$(wildcard $(SKILLS_DIR)/*/)))
 PLUGINS_DIR := plugins
 PLUGIN_TEST_ROOTS := $(wildcard $(PLUGINS_DIR)/*/tests)
 PLUGIN_TEST_DIRS := $(patsubst %/,%,$(sort $(dir $(wildcard $(PLUGINS_DIR)/*/tests/test_*.py))))
-TEST_DIRS := $(wildcard $(SKILLS_DIR)/*/tests) $(PLUGIN_TEST_DIRS)
+# リポジトリ直下の tests/test_*.py は、複数の plugin のファイルを読むので配布物に入れないテスト。
+REPO_TEST_DIRS := $(patsubst %/,%,$(sort $(dir $(wildcard tests/test_*.py))))
+TEST_DIRS := $(wildcard $(SKILLS_DIR)/*/tests) $(PLUGIN_TEST_DIRS) $(REPO_TEST_DIRS)
 SKILL_NODE_TEST_FILES := $(shell $(FIND) -L $(SKILLS_DIR) -name node_modules -prune -o -type f -path '*/scripts/*.test.mjs' -print 2>/dev/null)
 PLUGIN_NODE_TEST_FILES := $(if $(PLUGIN_TEST_ROOTS),$(shell $(FIND) $(PLUGIN_TEST_ROOTS) -name node_modules -prune -o -type f -name '*.test.mjs' -print 2>/dev/null))
 REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 2>/dev/null)

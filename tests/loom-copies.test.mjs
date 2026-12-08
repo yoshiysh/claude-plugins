@@ -80,7 +80,8 @@ function copyProblems(srcText, canonText, where) {
   return out
 }
 
-// loom の Workflow source（未公開は scripts/*.js の export const meta を持つもの、公開後は plugins/loom/workflows/*.js）と、役を持つスキル。
+// loom の Workflow source（未公開は scripts/*.js の export const meta を持つもの、公開後は plugins/loom/workflows/<loom の名前>-run.js）と、役を持つスキル。
+// plugin loom には台帳を使わないスキル（prd-spec など）の Workflow source も同居するので、workflows/ からは loom の名前のものだけを拾う。
 function loomSkills() {
   return LOOM_NAMES.filter((n) => n !== 'ledger' && existsSync(path.join(ROOT, '.agents', 'skills', n)))
 }
@@ -96,9 +97,12 @@ function loomSources() {
       if (/^export const meta\b/m.test(readFileSync(p, 'utf8'))) out.push(p)
     }
   }
-  const wf = path.join(ROOT, 'plugins', 'loom', 'workflows')
-  if (existsSync(wf)) for (const f of readdirSync(wf).filter((x) => x.endsWith('.js')).sort()) out.push(path.join(wf, f))
-  return out
+  return [...out, ...ownWorkflowSources(path.join(ROOT, 'plugins', 'loom', 'workflows'))]
+}
+// plugin の workflows/ のうち loom の名前の <name>-run.js（ledger を除く）だけを path の配列で返す。
+function ownWorkflowSources(wf) {
+  const own = new Set(LOOM_NAMES.filter((n) => n !== 'ledger').map((n) => `${n}-run.js`))
+  return existsSync(wf) ? readdirSync(wf).filter((x) => own.has(x)).sort().map((f) => path.join(wf, f)) : []
 }
 
 test('役を持つ loom のスキル（scripts/roles.json が在る）は、未公開の間は scripts/ に Workflow source を 1 つ以上持つ', () => {
@@ -204,6 +208,14 @@ test('照合の道具: 一時ディレクトリの source のファイルを読�
   mkdirSync(path.join(d, 'scripts'))
   writeFileSync(path.join(d, 'scripts', 'goal.js'), sampleSource(canon))
   assert.deepEqual(copyProblems(readFileSync(path.join(d, 'scripts', 'goal.js'), 'utf8'), canon, 'goal.js'), [])
+})
+
+test('選別: workflows/ からは loom の名前の <name>-run.js だけを拾い、同居する prd-spec.js・ledger-run.js・他のファイルを拾わない', (t) => {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-copies-wf-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  for (const f of ['prd-spec.js', 'goal-run.js', 'ledger-run.js', 'other.js', 'audit-run.mjs']) writeFileSync(path.join(d, f), '')
+  assert.deepEqual(ownWorkflowSources(d), [path.join(d, 'goal-run.js')])
+  assert.deepEqual(ownWorkflowSources(path.join(d, 'missing')), [])
 })
 
 // ---------------- 正本の構造確認 ----------------
