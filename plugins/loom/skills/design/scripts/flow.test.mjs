@@ -13,6 +13,22 @@ test('init: out/goal/goal.json が無いか unmet が残っている場合は拒
   assert.equal(s2.r.code, 2)
 })
 
+test('旧契約は Lean の照合結果があるまで init・next で使えない', (t) => {
+  const goal = validGoal()
+  const s = setup(t, { goal, verified: false, init: false })
+  const init = cli(...s.initArgv)
+  assert.equal(init.code, 2)
+  assert.match(init.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli(...s.initArgv).code, 0)
+  s.putGoal(goal, false)
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.code, 2)
+  assert.match(next.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli('next', '--state', s.state).code, 0)
+})
+
 test('通し: arch → spec → complete で out/design/design.json と設計書 Markdown が生成される', async (t) => {
   const s = setup(t)
   assert.equal(s.r.code, 0, s.r.error)

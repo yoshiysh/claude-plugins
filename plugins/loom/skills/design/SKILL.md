@@ -34,7 +34,7 @@ description: >
 
 CLI は `node [SKILL_DIR]/scripts/design-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **目標契約の確認**: `stateDir` に `out/goal/goal.json` が無い場合は、先に `loom:goal` を呼んで目標の契約を固定する。
+1. **目標契約の確認**: `out/goal/goal.json` があり、受け止められていない成果が 0 件で、Goal が完了し、照合済み版と契約版が一致することを確かめる。条件を満たさない場合は、先に `loom:goal` で照合を済ませる。
 2. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
 3. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'arch'` または `step: 'spec'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
@@ -85,7 +85,7 @@ Workflow({
 
 | スキル | いつ呼ぶか |
 |---|---|
-| `loom:goal` | `stateDir` に `out/goal/goal.json` が無いとき |
+| `loom:goal` | 「目標契約の確認」の条件を満たさないとき |
 
 ## 参照
 

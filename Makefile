@@ -11,6 +11,7 @@ TRACEABILITY_CONFIG := traceability.config.json
 VERIFICATION_OUTPUT ?= .artifacts/verification
 RUNTIME_DIR := $(SKILLS_DIR)/dynamic-workflow-runner/scripts/runtime
 RUNTIME_STAMP := $(RUNTIME_DIR)/node_modules/.package-lock.stamp
+LEAN_DIR := plugins/loom/lean
 
 # スキル一覧・tests ディレクトリはどちらも毎回導出する。ハードコードすると、スキルの
 # 追加・リネームのたびに検証対象から静かに漏れる（実例: worktree-sync → cleanup-branches の
@@ -27,10 +28,10 @@ TEST_DIRS := $(wildcard $(SKILLS_DIR)/*/tests) $(PLUGIN_TEST_DIRS) $(REPO_TEST_D
 SKILL_NODE_TEST_FILES := $(shell $(FIND) -L $(SKILLS_DIR) -name node_modules -prune -o -type f -path '*/scripts/*.test.mjs' -print 2>/dev/null)
 PLUGIN_NODE_TEST_FILES := $(if $(PLUGIN_TEST_ROOTS),$(shell $(FIND) $(PLUGIN_TEST_ROOTS) -name node_modules -prune -o -type f -name '*.test.mjs' -print 2>/dev/null))
 REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 2>/dev/null)
-NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES)
+NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES) $(wildcard $(LEAN_DIR)/*.test.mjs)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check runtime-deps core-bin traceability traceability-complete setup-formal
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -54,6 +55,16 @@ $(CORE_STAMP): $(CORE_CRATE)/Cargo.toml $(CORE_CRATE)/Cargo.lock $(CORE_CRATE)/s
 	@mkdir -p $(dir $@) && touch $@
 
 core-bin: $(CORE_STAMP)
+
+# Goal のテストが使う Loom 同梱の Lean 検証器。版は lean-toolchain から読む。
+LEAN_BIN := $(LEAN_DIR)/.lake/build/bin/check-evidence
+LEAN_SOURCES := $(shell $(FIND) $(LEAN_DIR) -name .lake -prune -o -type f -name '*.lean' -print 2>/dev/null)
+$(LEAN_BIN): $(LEAN_DIR)/lean-toolchain $(LEAN_DIR)/lakefile.toml $(LEAN_SOURCES)
+	@cd $(LEAN_DIR) && elan run --install "$$(cat lean-toolchain)" lake build
+	@test -x "$@"
+	@touch "$@"
+
+lean-bin: $(LEAN_BIN)
 
 test-static-and-python: runtime-deps references core-bin
 	@set -e; for s in $(SKILLS); do \
@@ -89,17 +100,17 @@ test-rust:
 		$(CARGO) test --manifest-path $$c/Cargo.toml --locked -q; \
 	done
 
-test-node-other: runtime-deps core-bin
+test-node-other: runtime-deps core-bin lean-bin
 	@if [ -n "$(NODE_TEST_FILES)" ]; then \
 		echo "── Node tests (other)"; \
 		$(NODE_FOR_TESTS) scripts/run_node_tests.mjs --config $(TRACEABILITY_CONFIG) -- $(NODE_TEST_FILES); \
 	fi
 
 # 合否ゲート。3 つを同時に走らせて全ての終了を待ち、1 つでも失敗したら失敗する。
-# runtime-deps と core-bin を先に満たすのは、サブ make が同じ node_modules へ npm ci を、同じ target/ へ cargo build を並列に流さないため。
+# 共有の依存導入とビルドを先に済ませ、サブ make が同じディレクトリへ並列に書き込むのを防ぐ。
 # レシピに $(MAKE) を字句どおり書くのは、make -n test でもこの行を実行してサブ make に -n を渡すため。
 TEST_TARGETS := test-static-and-python test-node-traceability test-node-other test-rust
-test: runtime-deps core-bin
+test: runtime-deps core-bin lean-bin
 	@$(SHELL) scripts/run_make_targets.sh '$(MAKE)' $(TEST_TARGETS)
 
 traceability: runtime-deps core-bin

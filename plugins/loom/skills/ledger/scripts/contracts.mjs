@@ -54,7 +54,7 @@ const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
 // 出来事の形（api.md「出来事の形」）。
 const EVENT = obj({ id: { type: 'string', pattern: /^E\d+$/ }, cycle: { type: 'int', min: 1 }, stage: str, kind: text, text: str, ref: orNull(str), unit: orNull(str) })
 // status の共通の欄と固有の欄を 1 つの閉じた object にする。
-export function statusSchema(own = {}) {
+export function statusSchema(own = {}, optional = []) {
   return obj({
     schema: { type: 'int', enum: [1] },
     cycle: { type: 'int', min: 1 },
@@ -66,7 +66,7 @@ export function statusSchema(own = {}) {
     agents_total: int0,
     unseen: list(obj({ what: str, why: str })),
     ...own,
-  })
+  }, optional)
 }
 const QUOTES = list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text }))
 const CITED = list(obj({ id: { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }, text, cites: QUOTES }))
@@ -329,9 +329,10 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
 })
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
-const STATUS_DIRS = { GOAL_STATUS: 'goal', DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
+const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
+  { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
   { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },

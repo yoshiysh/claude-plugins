@@ -49,13 +49,29 @@ export function validGoal(extra = {}) {
   }
 }
 
-export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs': 'export const EXISTING = true\n' }, inputs = {}, baseline = null, mode = 'create', init = true, args = [] } = {}) {
+function putGoal(state, goal, verified) {
+  putContract(state, 'goal', 'goal.json', goal)
+  putContract(state, 'goal', 'status.json', {
+    schema: 1,
+    cycle: 1,
+    stopped: { stop: 'complete', reasons: [] },
+    questions: [],
+    pending: null,
+    events: [],
+    calls: [],
+    agents_total: 0,
+    unseen: [],
+    ...(verified ? { verified_goal_version: goal.version } : {}),
+  })
+}
+
+export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs': 'export const EXISTING = true\n' }, inputs = {}, baseline = null, mode = 'create', verified = true, init = true, args = [] } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
   mkdirSync(repo, { recursive: true })
   mkdirSync(state, { recursive: true })
-  if (goal !== null) putContract(state, 'goal', 'goal.json', goal)
+  if (goal !== null) putGoal(state, goal, verified)
   for (const [rel, text] of Object.entries(repoFiles)) putFile(repo, rel, text)
   const inputPaths = Object.entries(inputs).map(([rel, text]) => putFile(d, `inputs/${rel}`, text))
   const baselinePath = baseline ? putFile(d, 'baseline.json', JSON.stringify(baseline)) : null
@@ -65,7 +81,8 @@ export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs':
   initArgv.push(...args)
   const r = init ? cli(...initArgv) : null
   return {
-    d, repo, state, inputPaths, baselinePath, r,
+    d, repo, state, inputPaths, baselinePath, r, initArgv,
+    putGoal: (g, verified = true) => putGoal(state, g, verified),
     readDoc: (name) => readFileSync(path.join(state, 'design', 'docs', name), 'utf8'),
     drive: (handlers, opts = {}) => drive(state, handlers, { ...opts, out: d }),
   }

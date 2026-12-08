@@ -92,16 +92,17 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 順 | 条件 | 結果 |
 |---|---|---|
 | 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
-| 2 | `inputs` の path のどれかが読めない | `blocked`・`cause: 'input'` |
-| 3 | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
+| 2 | `inputs` の path のどれかが読めない | 契約を取り下げて `blocked`・`cause: 'input'` |
+| 3 | 現行入力の指紋が一致する一方で、台帳の本文と入力本文が一致しない | 契約を取り下げて `blocked`・`cause: 'input'`。新しい stateDir で `init` する |
+| 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
 | 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
 | 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
-| 5 | `match.done` で `unmet` が 0 件 | `goal.json` を書いて `complete` |
-| 6 | `match.done` で `unmet` がある | `goal.json`（`unmet` つき）を書いて `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` |
+| 5 | `match.done` | 契約を取り下げ、Goal CLI が入力本文の指紋を算出し、引用と本文は既存の引用規則で正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめる。Goal CLI は入力ファイルを再読込して手順 2・3・3' の確認を行う。入力が変われば照合を開き直す。Lean が引用を拒否したら `blocked`・`cause: 'input'`、検証器が実行できないか応答が不正なら `blocked`・`cause: 'failure'`。成功したら 6 へ |
+| 6 | 5 の照合に成功 | `goal.json` を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` |
 | 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` |
 | 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
 
-引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。audit と design が古い目標で進まないことは、変化を見つけた時に `goal.json` を消すことと、下流が契約の `version` を記録して照らすことで保つ。
+引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。audit と design が古い目標で進まないことは、契約を取り下げるときに照合済み版の記録も消すことと、下流が Goal の完了と照合済み版を確認することで保つ。
 
 ## 役と波
 
@@ -137,7 +138,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 ## 契約ファイル
 
-**`out/goal/goal.json`**（`KIND.GOAL`）。`next` の 5・6 で `writeContract('goal.json', …)` が書く。
+**`out/goal/goal.json`**（`KIND.GOAL`）。`next` の 5 が成功した後、6 で `writeContract('goal.json', …)` が書く。
 
 | 欄 | 中身 |
 |---|---|
@@ -151,7 +152,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 受け止められていない成果が 0 件であることは audit の init が照らし（api.md）、goal は形だけを守る。0 件でない契約も書くのは、読む側の 0 件の照合を、契約が無いことでなく中身で照らすため。
 
-**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄だけで足りる: `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。受け止められていない成果の中身は `goal.json` の `unmet` が持つので、status に固有の欄を足さない。
+**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄は `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。契約の公開後は `verified_goal_version` に照合済みの契約版を記録する。契約を取り下げるときはこの欄を先に消す。
 
 ## 照合の正本と写し
 
@@ -185,13 +186,13 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 ## ledger の変更
 
-S2 の範囲で ledger を 1 点だけ変える。
+ledger の契約スキーマを更新する。
 
 | 変更 | 置き場 | 理由 |
 |---|---|---|
 | `GOAL_SCHEMA.unmet` の項を `{ text, why }` から `{ id: /^O\d+$/, outcome: 空でない文字列, quotes: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }` にする | `ledger/scripts/contracts.mjs`、`references/api.md` の「goal の契約」の `unmet` の行、`scripts/contracts.test.mjs` の goal の契約の fixture | 照合の結果（`goalGaps` の `{ outcome, quotes }`）を、引用を文字列に潰さずに運ぶ。受け止められていない成果ごとの回答（`O<n>`）の id と、利用者に示す根拠の引用が契約から読めるようにする。欄の名前は INV-3(a) のスキーマのテストの語（`by`・`caller`）を含まない |
 
-`GOAL_STATUS` の固有の欄は足さない（上の「契約ファイル」）。S3 が `unmet` の件数を照らす形は変わらない。
+`GOAL_STATUS` に任意の `verified_goal_version` を持つ（上の「契約ファイル」）。下流は Goal の完了、照合済み版の一致、`unmet` の件数を確認する。
 
 ## テストの置き場
 

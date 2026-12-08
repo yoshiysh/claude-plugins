@@ -23,6 +23,7 @@
 | `behavior` | 上記以外 | 再現待ち（`needsRepro`）かつ未実証（`unverified`） |
 
 - `audit` の停止が `complete` または「全単位・全意図が完了し、残る `questions` が上の層の確定指摘・群・検証不能だけ」の `needs_input`（`isAuditDone`）であれば次へ進める。計画質問や試行上限などそれ以外の `needs_input`・`blocked`・`limit` はそのまま上へ返して止め、`out/loom/status.json` の `questions` にも子スキルの回答 ID を載せる。
+- 保留中の差し戻しと子スキルの停止を処理した後、Goal 契約版の Lean 照合記録が無ければ `goal next` を呼ぶ。照合済みの版がそろうと後続の工程に進む。
 - `audit`・`design` を呼ぶ前には `pre_check` で `goal next` による引用元変更検知を指示する（`goal next` が `complete` 以外を返した場合は、返された `audit` / `design` を実行せず `loom next` に戻って `goal` を先に完了させる）。`audit` には `repo`・`goal.version` を含む枠指紋と `phase.json` の一致による `next` 継続判定を、`update` の `design` には `loom` 置き場へ書き出した `baseline_file`（絶対パス）を渡す。`design` 完了後に目標の版が変わった場合は、`design` が既存台帳で目標の版を差し替えられないため `blocked`（`cause: 'goal_changed'`）で止める。
 - 必須の欠陥・`unseen`・`undecided` のいずれかが残る `audit(design)`・`audit(impl)`、または `checks.passed === false` / `e2e.outcome === 'failed'` の `verify(full)` の後は `retro` を呼ぶ。`update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘なら利用者へ返し、それ以外は `baseline_file` として `design` へ渡す。
 - 流れ全体の起動数上限（`max_agents_total`、既定 400）は全子スキルの合計（`audit` は 1 台帳の累積のため最大値）で数え、`design`・`test`・`implement`・`verify`・`audit` への呼び出し時に `childUsed + max(0, max_agents_total - totalAgents)` を `max_agents_total` として渡す（`goal`・`retro` は `--max-agents-total` 引数を受けない）。
