@@ -1,6 +1,7 @@
 # verification: formal-method を状態空間ごとのスキル群に分割し、決定的処理を Rust へ一本化する
 
 > 注記: formal-method と fm-* は、2026-12-08 に plugin `verification` から plugin `loom` へ移した。path と呼び出し名は今の置き場に直し、決定と経緯の文の「`verification` plugin」は当時の名前のまま残す。
+> 注記: 同じ日に、利用者の判断で router を `formal-method` から `fm-run` に改名し、内部スキル `fm-*` と接頭辞を揃えた。決定 4 の文は当時のまま残し、それ以外の今の構成を述べる箇所は `fm-run` に直す。
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
@@ -10,7 +11,7 @@
 1. `verification` plugin 内で多スキル化する。
 2. 切り方の基準は「人が単独で呼ぶ単位」よりも **状態空間の区切り（契約ファイル）** と **後から手法・ソルバを追加・差し替えできる拡張単位** とする。
 3. 検証計画（`out/plan.json`）は独立した状態空間として保持し、計画単体で検証およびソルバ実行の再実行ができる状態を保つ。
-4. 内部スキルには他スキルとの名前衝突を避けるため `fm-` prefix を付け、`disable-model-invocation: true` とする。全体実行用の router スキル名は内部スキルと接頭辞を揃えて `fm-run` とする（旧名 `formal-method`）。
+4. 内部スキルには他スキルとの名前衝突を避けるため `fm-` prefix を付け、`disable-model-invocation: true` とする。全体実行用の router スキル名は現行どおり `formal-method` とする。
 5. 決定的な処理（受付・契約検証・照合・解析・依存グラフ・Z3 実行・静的確認・判定集約・報告生成）はすべて Rust クレート `formal-method-core` へ移行する。
 6. 旧設計の D4（「再開・再利用・道具の再実行は持たない」）を見直し、確定済み状態空間からの再開・計画単体検証・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する。
 
@@ -51,7 +52,7 @@
 
 ```mermaid
 flowchart TD
-    Router["formal-method (Router)"]
+    Router["fm-run (Router)"]
     S0["0. request.json / manifest.json<br/>Rust: intake"]
     S1["1. inventory.json<br/>fm-extract + Rust: check-inventory"]
     S2["2. models/*.json / mapping.json<br/>fm-model + Rust: check-model"]
