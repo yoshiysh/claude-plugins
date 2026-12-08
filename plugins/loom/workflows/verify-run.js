@@ -80,9 +80,14 @@ const E2E_SCHEMA = {
     cleanup_done: { type: 'boolean' },
     evidence: { type: 'array', items: EVIDENCE_ITEM_SCHEMA },
     notes: { type: 'string' },
+    // 実装の前に落ちたテストのファイルごとの落ちた理由と、単位ごとの変異（#326。references/design.md「テストの検出力」）。
+    reasons: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, verdict: { type: 'string', enum: ['intended', 'defect', 'environment'] }, quote: { type: 'string' } }, required: ['path', 'verdict', 'quote'] } },
+    mutants: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, path: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' }, why: { type: 'string' } }, required: ['unit', 'path', 'find', 'replace', 'why'] } },
   },
-  required: ['outcome', 'summary', 'commands', 'cleanup_done', 'evidence', 'notes'],
+  required: ['outcome', 'summary', 'commands', 'cleanup_done', 'evidence', 'notes', 'reasons', 'mutants'],
 }
+// 1 つの単位に出せる変異の数の上限。
+const MAX_MUTANTS_PER_UNIT = 3
 const REPRO_SCHEMA = {
   type: 'object',
   properties: {
@@ -135,7 +140,9 @@ query の inputs（repo・design・evidence_dir）を読み、成果物を利用
 - 実行したコマンドと標準出力・標準エラー・出力物の写しを inputs.evidence_dir の中（例: evidence/e2e.log）に保存する。
 - 作業用に作った一時ファイル・プロセス等を後片付けし、後片付けの後も inputs.evidence_dir の証拠ファイルが残っていることを確かめてから cleanup_done: true で submit する。
 - 実行するものが無い成果物（文書だけ等）は outcome: "not_applicable" とし、理由を summary に書く。
-- outcome が passed / failed のときは evidence を 1 件以上挙げ、path には evidence/<ファイル名>（または inputs.evidence_dir 配下の絶対パス）を書く。`,
+- outcome が passed / failed のときは evidence を 1 件以上挙げ、path には evidence/<ファイル名>（または inputs.evidence_dir 配下の絶対パス）を書く。
+- 落ちた理由（reasons）: inputs.tests.before の各ファイル（実装の前に、そのファイルだけを置いた写しでテストの argv が 0 以外で終わったもの）ごとに 1 件、ログ（log_path）を読んで { path, verdict, quote } を出す。verdict は、設計のケースの振る舞いが無いことで落ちた（設計がその単位の paths に置く実装のモジュールや関数がまだ無いことによる import の失敗を含む）なら intended、テストの欠陥で落ちた（構文の誤り、設計に無い path の import、テスト自身の fixture の誤り、期待値の誤り）なら defect、テストの外の環境で落ちた（依存の欠け、権限、外部の資源、写しの環境）なら environment。quote はそのログからの逐語の写し。inputs.tests.before に無いファイルの理由は出さない。
+- 変異（mutants）: inputs.tests.argv があるときだけ、inputs.tests.units の単位ごとに 0〜${MAX_MUTANTS_PER_UNIT} 件の { unit, path, find, replace, why } を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、path はその単位の paths のファイル、find はそのファイルにちょうど 1 回現れる空でない文字列、replace は find と違う文字列、why に壊すケースと振る舞いを書く。repo のファイルは変えない（変異は CLI が写しに当てて流す）。inputs.tests.argv が無ければ reasons と mutants は空の配列にする。`,
   repro: `## あなたの役: 振る舞いの指摘の再現役（runner、段 repro）
 query の inputs（repo・finding・evidence_dir）を読み、指摘された振る舞いが実際に起きるかを動かして確かめる。
 - 再現できたら verdict: "reproduced"、evidence_level は 4（実行した）または 5（動いている成果物で再現した）とし、再現ログ等の証拠を inputs.evidence_dir に残して後片付け後に submit する。

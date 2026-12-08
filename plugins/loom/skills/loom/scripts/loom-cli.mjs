@@ -18,7 +18,7 @@ const KNOWN = {
   init: [
     'state', 'mode', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'audit-phases', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
@@ -68,18 +68,15 @@ function auditPhasesOf(o) {
   return AUDIT_PHASES.filter((p) => xs.includes(p))
 }
 
-function parseChecks(raws) {
-  const out = []
-  for (const raw of raws || []) {
-    let parsed
-    try { parsed = JSON.parse(raw) } catch { throw new LedgerError(`--check は JSON 配列: ${raw}`) }
-    if (!Array.isArray(parsed) || !parsed.length || parsed.some((x) => typeof x !== 'string' || !x)) {
-      throw new LedgerError(`--check は空でない文字列の JSON 配列: ${raw}`)
-    }
-    out.push(parsed)
+function parseArgv(raw, flag) {
+  let parsed
+  try { parsed = JSON.parse(raw) } catch { throw new LedgerError(`${flag} は JSON 配列: ${raw}`) }
+  if (!Array.isArray(parsed) || !parsed.length || parsed.some((x) => typeof x !== 'string' || !x)) {
+    throw new LedgerError(`${flag} は空でない文字列の JSON 配列: ${raw}`)
   }
-  return out
+  return parsed
 }
+const parseChecks = (raws) => (raws || []).map((raw) => parseArgv(raw, '--check'))
 
 function resolveExistingFile(p, label) {
   const abs = path.resolve(p)
@@ -115,7 +112,8 @@ function persist(H, L, snap, unverified = []) {
   H.writeContract('status.json', buildStatus(L, snap, unverified))
 }
 
-function enqueueRework(H, L, plan, snap) {
+// nextCycle が偽なら周を進めない（実装の前の関門の差し戻し。#326）。
+function enqueueRework(H, L, plan, snap, { nextCycle = true } = {}) {
   const queued = []
   for (const rw of plan.rework) {
     const rel = `rework-${L.cycle}-${rw.skill}.json`
@@ -131,7 +129,7 @@ function enqueueRework(H, L, plan, snap) {
     ...(plan.rework.some((r) => r.skill === 'design') ? { design_audit: contractSig(snap.audits && snap.audits.design) } : {}),
   }
   L.repro_done = {}
-  L.cycle += 1
+  if (nextCycle) L.cycle += 1
 }
 
 function callHints(H, L, d, snap) {
@@ -224,6 +222,9 @@ function callHints(H, L, d, snap) {
   }
   if (d.skill === 'verify') {
     const vCap = capFor(num(snap.verifyStatus))
+    if (d.mode === 'before') {
+      return { command: d.initialized ? 'before' : 'init', mode: 'before', repo: L.repo, test: L.test, checks: L.checks, max_agents_total: vCap }
+    }
     if (d.mode === 'repro') {
       return {
         command: d.initialized ? 'repro' : 'init',
@@ -235,10 +236,11 @@ function callHints(H, L, d, snap) {
       }
     }
     return {
-      command: d.initialized ? 'next' : 'init',
+      command: d.initialized ? 'full' : 'init',
       mode: 'full',
       repo: L.repo,
       checks: L.checks,
+      ...(L.test ? { test: L.test } : {}),
       max_agents_total: vCap,
     }
   }
@@ -276,14 +278,16 @@ function cmdInit(o) {
   const targets = (o.target || []).map((p) => resolveExistingFile(p, '--target'))
   if ((mode === 'update' || mode === 'review') && !targets.length) throw new LedgerError(`mode ${mode} には --target が 1 件以上要る`)
   const checks = parseChecks(o.check)
+  const test = o.test === undefined ? null : parseArgv(o.test, '--test')
   const config = parseLimits(o, LIMIT_KEYS)
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
   const auditPhases = auditPhasesOf(o)
   const executable = !o['no-exec']
 
-  const H = openLedger(import.meta.url, stateDir)
+  // テストの argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
+  const H = openLedger(import.meta.url, stateDir, { outsideOf: test ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, config, auditConfig, auditPhases, executable })
+    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable })
     H.init(L)
     H.log({ kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
     const snap = readSnapshot(stateDir)
@@ -321,7 +325,9 @@ function cmdNext(o) {
         L.stale_sigs = { ...(L.stale_sigs || {}), retro_status: contractSig(snap.retroStatus) }
         for (const n of plan.notes) if (!L.notes.includes(n)) L.notes.push(n)
         for (const h of plan.human) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-        if (plan.hasRework) {
+        // 実装の前の関門の差し戻しは周を使わない（差し戻されたスキルの max_unit_rounds で止まる）。
+        if (plan.hasRework && d.gate === 'verify:before') enqueueRework(H, L, plan, snap, { nextCycle: false })
+        else if (plan.hasRework) {
           if (L.cycle >= cycleLimit(L)) {
             const id = `cycles#${L.cycle}`
             const summary = reworkSummary(plan)

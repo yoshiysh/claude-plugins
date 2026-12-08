@@ -102,7 +102,8 @@ export function collectFromOtherStatuses(L, statusEntries) {
       const id = `${gate}:c${ev.cycle}:${ev.id}`
       if (known.has(id)) continue
       const layer = PROCESS_KINDS.includes(ev.kind) ? null : '実装'
-      L.collected.push({ id, gate, kind: ev.kind, text: ev.text, layer, unit: ev.unit || null, test: false, groups: [] })
+      // test_failed（verify の実装の前の実行と検出力。#326）だけはテストの欠陥として unit_test へ戻す。
+      L.collected.push({ id, gate, kind: ev.kind, text: ev.text, layer, unit: ev.unit || null, test: ev.kind === 'test_failed', groups: [] })
       known.add(id)
       added += 1
     }

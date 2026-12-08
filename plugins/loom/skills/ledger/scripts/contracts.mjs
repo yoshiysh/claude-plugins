@@ -312,8 +312,10 @@ export const IMPLEMENT_STATUS_SCHEMA = statusSchema({
     rounds: int0,
   })),
 })
+// 1 回のテストの argv の実行（#326）。code が null なのは終了コードが無いとき（spawnSync の error か signal。時間切れ・signal・起動や出力の誤り）。
+const TEST_RUN = obj({ code: orNull({ type: 'int' }), log: text })
 export const VERIFY_STATUS_SCHEMA = statusSchema({
-  mode: { type: 'string', enum: ['full', 'repro'] },
+  mode: { type: 'string', enum: ['before', 'full', 'repro'] },
   impl_key: orNull(text),
   checks: obj({
     passed: orNull({ type: 'bool' }),
@@ -333,6 +335,27 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
     command: str,
     summary: text,
     evidence: list(EVIDENCE_REF),
+  })),
+  // 実装の前の実行と変異（#326。verify の references/design.md「契約」）。
+  before: orNull(obj({
+    tests_hash: list(FILE_HASH),
+    readable: { type: 'bool' },
+    baseline: TEST_RUN,
+    results: list(obj({
+      unit: text,
+      path: text,
+      hash: text,
+      code: orNull({ type: 'int' }),
+      log: text,
+      ok: orNull({ type: 'bool' }),
+      reason: orNull(obj({ verdict: { type: 'string', enum: ['intended', 'defect', 'environment'] }, quote: text })),
+    })),
+  })),
+  mutants: orNull(obj({
+    key: orNull(text),
+    readable: { type: 'bool' },
+    baseline: TEST_RUN,
+    results: list(obj({ unit: text, path: text, why: text, verdict: { type: 'string', enum: ['killed', 'survived', 'unattributed'] }, logs: list(text) })),
   })),
 })
 

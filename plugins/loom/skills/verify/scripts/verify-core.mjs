@@ -9,7 +9,7 @@ import {
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, isStr, arr, canon, norm, E2E_SCHEMA, REPRO_SCHEMA, shapeProblems }`)()
+return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
 
 export { MAX_ATTEMPTS, addEvent }
 
@@ -30,15 +30,16 @@ export function assertRepoRelative(repo, rel) {
   return rel
 }
 
-// --check の引数（JSON 配列の argv）を検証する。shell なしで流すため配列かつ空でない文字列のみ受理。
-export function parseCheckArgv(raw, idx = 0) {
+// --check・--test の引数（JSON 配列の argv）を検証する。shell なしで流すため配列かつ空でない文字列のみ受理。
+export function parseArgv(raw, flag) {
   let parsed
-  try { parsed = JSON.parse(raw) } catch (e) { throw new LedgerError(`--check は JSON 配列で指定する: ${e.message}`) }
+  try { parsed = JSON.parse(raw) } catch (e) { throw new LedgerError(`${flag} は JSON 配列で指定する: ${e.message}`) }
   if (!Array.isArray(parsed) || !parsed.length || !parsed.every((x) => typeof x === 'string' && x.length > 0)) {
-    throw new LedgerError(`--check は空でない文字列の配列である必要がある: ${raw}`)
+    throw new LedgerError(`${flag} は空でない文字列の配列である必要がある: ${raw}`)
   }
-  return { id: `C${idx + 1}`, argv: parsed }
+  return parsed
 }
+export const parseCheckArgv = (raw, idx = 0) => ({ id: `C${idx + 1}`, argv: parseArgv(raw, '--check') })
 
 // 証拠パスを verify 置き場相対（evidence/...）へ正規化する。evidence_dir 外・.. 抜けは null。
 export function normalizeEvidencePath(rawPath, evidenceDir) {
@@ -88,7 +89,7 @@ function validateEvidenceList(evidence, { required, evidenceDir, checkEvidence }
   return { problems, normalized }
 }
 
-export function newLedger({ mode = 'full', repo, checks = [], roles, config = {} }) {
+export function newLedger({ mode = 'full', repo, checks = [], test = null, roles, config = {} }) {
   return {
     version: 1,
     rev: 0,
@@ -104,6 +105,14 @@ export function newLedger({ mode = 'full', repo, checks = [], roles, config = {}
     mode,
     repo,
     checks,
+    // テストの検出力（#326）: 固定したテストの argv、test の契約の写し、実装の前の実行と変異の結果、run-tests の番号。
+    // before_reported は実装の前に通った出来事を残したファイルの中身（{ path, hash }）。
+    test,
+    tests_now: null,
+    before_run: null,
+    before_reported: [],
+    mutants_run: null,
+    test_seq: 0,
     impl_key: null,
     design_version: null,
     arch_file: null,
@@ -144,10 +153,35 @@ export function syncDesignInfo(L, design) {
       responsibility: u.responsibility,
       paths: [...arr(u.paths)],
       tests: [...arr(u.tests)],
+      test_uses: [...arr(u.test_uses)],
       file: u.file,
     }
   })
   L.all_owned = [...allOwned].sort()
+}
+
+// ---------------- テストの検出力（#326。references/design.md「テストの検出力」） ----------------
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+// test の契約（out/test/status.json）のうち、完了したかと単位ごとの tests_hash だけを台帳に写す。
+export function syncTests(L, testStatus) {
+  L.tests_now = testStatus
+    ? { done: !!testStatus.stopped && testStatus.stopped.stop === 'complete', units: arr(testStatus.units).map((u) => ({ id: u.id, tests_hash: arr(u.tests_hash) })) }
+    : null
+}
+// test の契約の全ての単位の tests_hash の和（path の順）。
+export const testsHashOf = (L) => (L.tests_now ? L.tests_now.units.flatMap((u) => u.tests_hash).sort(byPath) : [])
+// 切り替える集合 T（tests の和から、どれかの単位の test_uses にあるものを除く）を { unit, path, hash } で path の順に返す。
+export function switchedTests(L) {
+  const uses = new Set(arr(L.units).flatMap((u) => u.test_uses))
+  if (!L.tests_now) return []
+  return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: u.id, path: x.path, hash: x.hash }))).sort(byPath)
+}
+// 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。
+export function reasonsTodo(L) {
+  const R = L.before_run
+  if (!R || !R.readable) return []
+  const cur = new Map(testsHashOf(L).map((x) => [x.path, x.hash]))
+  return R.results.filter((r) => r.ok === true && r.reason === null && cur.get(r.path) === r.hash)
 }
 
 // 振る舞い指摘（claim_kind === 'behavior' かつ evidence_level < 4）を再現キューへ追加する。
@@ -183,12 +217,62 @@ export function addReproFindings(L, findings) {
   return added
 }
 
+const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
+  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)))
 export const checksPending = (L) => L.mode === 'full' && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
 export const e2ePending = (L) => L.mode === 'full' && !checksPending(L) && !checksFailed(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
+const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
+  && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
 export const reproTodo = (L) => arr(L.repro_queue).filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== L.impl_key)
 
-export function submitE2e(L, rep, { evidenceDir, checkEvidence }) {
+// 落ちた理由（reasons）の照合。理由の要るファイルとちょうど 1 件ずつ対応し、quote がそのファイルの実装の前のログに逐語であること。
+function reasonProblems(L, reasons, readLog) {
+  const todo = new Map(reasonsTodo(L).map((r) => [r.path, r]))
+  const p = []
+  const seen = new Set()
+  reasons.forEach((x, i) => {
+    const row = todo.get(x.path)
+    if (!row) { p.push(`reasons[${i}].path は落ちた理由の要るファイルでない: ${x.path}`); return }
+    if (seen.has(x.path)) { p.push(`reasons[${i}].path が重なる: ${x.path}`); return }
+    seen.add(x.path)
+    const q = C.quoteProblem(x.quote, readLog(row.log))
+    if (q) p.push(`reasons[${i}].quote（${x.path} のログ）: ${q}`)
+  })
+  for (const f of todo.keys()) if (!seen.has(f)) p.push(`reasons に ${f} の落ちた理由が無い`)
+  return p
+}
+// find が text に現れる回数（重なる出現も数える。本文 aaa に find aa は 2 回）。
+function occurrences(text, find) {
+  let n = 0
+  for (let i = text.indexOf(find); i !== -1; i = text.indexOf(find, i + 1)) n += 1
+  return n
+}
+// 変異（mutants）の照合。単位ごとに上限まで、path はその単位の paths、find は repo のそのファイルにちょうど 1 回現れ、replace は find と違う。
+function mutantProblems(L, mutants, readRepo) {
+  if (!L.test) return mutants.length ? ['テストの argv が無い run では mutants を出さない'] : []
+  const p = []
+  const count = {}
+  const withT = new Set(switchedTests(L).map((f) => f.unit))
+  mutants.forEach((m, i) => {
+    const u = arr(L.units).find((x) => x.id === m.unit)
+    if (!u) { p.push(`mutants[${i}].unit が設計に無い単位: ${m.unit}`); return }
+    if (!withT.has(u.id)) { p.push(`mutants[${i}].unit は T のファイルを持たない単位: ${m.unit}（2 を流せず、差し戻しても書き直すテストが無い）`); return }
+    count[u.id] = (count[u.id] || 0) + 1
+    if (!u.paths.includes(m.path)) { p.push(`mutants[${i}].path が単位 ${u.id} の paths に無い: ${m.path}`); return }
+    if (!C.isStr(m.why)) p.push(`mutants[${i}].why が空`)
+    if (m.replace === m.find) p.push(`mutants[${i}].replace が find と同じ`)
+    if (!m.find) { p.push(`mutants[${i}].find が空`); return }
+    const text = readRepo(m.path)
+    if (text === null) { p.push(`mutants[${i}].path が repo に通常のファイルとして無い（無いか symlink）: ${m.path}`); return }
+    const n = occurrences(text, m.find)
+    if (n !== 1) p.push(`mutants[${i}].find が ${m.path} に ${n} 回現れる（ちょうど 1 回が要る）`)
+  })
+  for (const [u, n] of Object.entries(count)) if (n > C.MAX_MUTANTS_PER_UNIT) p.push(`単位 ${u} の変異が ${n} 件（上限 ${C.MAX_MUTANTS_PER_UNIT}）`)
+  return p
+}
+
+export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRepo }) {
   const sp = C.shapeProblems(rep, C.E2E_SCHEMA)
   if (sp.length) return sp
   const p = []
@@ -197,13 +281,23 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence }) {
   if (needEvidence && rep.cleanup_done !== true) p.push('cleanup_done が true でない（後片付けの完了が必須）')
   const ev = validateEvidenceList(rep.evidence, { required: needEvidence, evidenceDir, checkEvidence })
   p.push(...ev.problems)
+  p.push(...reasonProblems(L, rep.reasons, readLog))
+  p.push(...mutantProblems(L, rep.mutants, readRepo))
   if (p.length) return p
+
+  const rows = new Map(reasonsTodo(L).map((r) => [r.path, r]))
+  for (const x of rep.reasons) {
+    const row = rows.get(x.path)
+    row.reason = { verdict: x.verdict, quote: x.quote }
+    if (x.verdict === 'defect') addEvent(L, { stage: 'e2e', kind: 'test_failed', text: `実装の前にテストの欠陥で落ちた: ${x.path}`, ref: x.path, unit: row.unit })
+  }
 
   L.e2e_run = {
     outcome: rep.outcome,
     key: L.impl_key,
     summary: rep.summary.trim(),
     evidence: ev.normalized,
+    mutants: rep.mutants.map(({ unit, path: p2, find, replace, why }) => ({ unit, path: p2, find, replace, why })),
   }
   L.e2e_tries = 0
   if (L.env_tries) delete L.env_tries.e2e
@@ -267,11 +361,42 @@ export function decide(L) {
   const qs = questionsOf(L)
   if (qs.length) return { stop: 'needs_input', reasons: ['検証の試行上限への判断が要る'], questions: qs }
 
+  if (beforePending(L)) return { step: 'before' }
   if (checksPending(L)) return { step: 'checks' }
   if (checksFailed(L)) return { stop: 'complete', reasons: ['check が失敗したため通しの実行へ進まず完了した'] }
   if (e2ePending(L)) return { step: 'e2e' }
+  if (mutantsPending(L)) return { step: 'mutants' }
   if (reproTodo(L).length) return { step: 'repro' }
   return { stop: 'complete', reasons: ['検証が完了した'] }
+}
+
+// テストの検出力で確かめていないもの（references/design.md「限界」の、run ごとに分かるもの）。
+function powerUnseen(L) {
+  const u = []
+  if (!L.test) {
+    if (L.mode !== 'repro') u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
+    return u
+  }
+  if (beforePending(L)) u.push({ what: 'before', why: '実装の前の実行が未完了' })
+  const B = L.before_run
+  if (B && !B.readable) u.push({ what: 'before', why: B.why })
+  if (B && B.readable) {
+    const cur = new Map(testsHashOf(L).map((x) => [x.path, x.hash]))
+    for (const r of B.results) {
+      if (r.ok === null) u.push({ what: r.path, why: `終了コードが無い（${r.end}）: ${r.path}` })
+      else if (r.reason && r.reason.verdict === 'environment') u.push({ what: r.path, why: `実装の前にテストの外の環境で落ちた: ${r.reason.quote}` })
+      else if (cur.has(r.path) && cur.get(r.path) !== r.hash) u.push({ what: r.path, why: '実装の後に書き直したテストで、実装の前の結果を持たない（変異だけで確かめる）' })
+    }
+  }
+  if (mutantsPending(L)) u.push({ what: 'mutants', why: '変異の実行が未完了' })
+  if (L.e2e_run && L.e2e_run.key === L.impl_key) {
+    const hit = new Set(arr(L.e2e_run.mutants).map((m) => m.unit))
+    for (const id of new Set(switchedTests(L).map((f) => f.unit))) if (!hit.has(id)) u.push({ what: id, why: `単位 ${id} に変異を当てていない` })
+  }
+  const M = L.mutants_run
+  if (M && !M.readable) u.push({ what: 'mutants', why: M.why })
+  if (M) for (const r of M.results) if (r.verdict === 'unattributed') u.push({ what: r.unit, why: `どのテストが落としたか決められない変異（${r.end ? `終了コードが無い（${r.end}）` : '他のテストか、全てを落とす変異'}）: ${r.why}` })
+  return u
 }
 
 export function statusOf(L) {
@@ -279,6 +404,7 @@ export function statusOf(L) {
   if (checksPending(L)) unseen.push({ what: 'checks', why: 'check が未実行' })
   if (e2ePending(L)) unseen.push({ what: 'e2e', why: '通しの実行が未完了' })
   for (const f of reproTodo(L)) unseen.push({ what: f.id, why: '振る舞いの指摘が未再現' })
+  unseen.push(...powerUnseen(L))
 
   const repro = arr(L.repro_queue)
     .map((f) => L.repro_results[f.id])
@@ -306,15 +432,22 @@ export function statusOf(L) {
       ? { outcome: L.e2e_run.outcome, key: L.e2e_run.key, summary: L.e2e_run.summary, evidence: L.e2e_run.evidence }
       : null,
     repro,
+    before: L.before_run
+      ? { tests_hash: L.before_run.tests_hash, readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, ...r }) => r) }
+      : null,
+    mutants: L.mutants_run
+      ? { key: L.mutants_run.key, readable: L.mutants_run.readable, baseline: L.mutants_run.baseline, results: L.mutants_run.results.map(({ end, ...r }) => r) }
+      : null,
   }
 }
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
-  if (!['full', 'repro'].includes(L.mode)) p.push(`mode が full・repro でない: ${L.mode}`)
+  if (!['before', 'full', 'repro'].includes(L.mode)) p.push(`mode が before・full・repro でない: ${L.mode}`)
+  if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   if (!C.isStr(L.repo)) p.push('repo が空')
-  for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
+  for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.repro_results)) p.push('repro_results が object でない')
   if (!isObj(L.roles) || !isObj(L.roles.runner)) p.push('roles に runner が無い')
   return p

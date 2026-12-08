@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  FAILURE_EVENT_KINDS, PROCESS_KINDS, causeKeyOf, collectFromAuditStatuses, computeRoutes, coveredBy, layerOf, newLedger,
+  FAILURE_EVENT_KINDS, PROCESS_KINDS, causeKeyOf, collectFromAuditStatuses, collectFromOtherStatuses, computeRoutes, coveredBy, dueEvents, layerOf, needsPremiseCheck, newLedger,
 } from './retro-core.mjs'
 
 test('layerOf: 振り返りの原因は層を上げられるが下げられない、PROCESS_KINDS は進め方', () => {
@@ -82,4 +82,44 @@ test('computeRoutes: 層と単位から arch / unit_design / unit_test / unit_im
   })
   assert.equal(out.human.length, 2)
   assert.equal(out.notes.length, 1)
+})
+
+// ---------------- テストの検出力（#326）: 他のスキルの test_failed（verify の references/design.md「出来事と retro」） ----------------
+
+const verifyEvent = (id, extra = {}) => ({ id, cycle: 1, stage: 'before', kind: 'test_failed', text: '実装の前に通った: src/app.test.mjs', ref: 'src/app.test.mjs', unit: 'U1', ...extra })
+
+test('collectFromOtherStatuses: 他のスキルの status の test_failed は test: true・層 実装で取り込み、unit があれば unit_test へ行く。他の種類は test: false のまま', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }] })
+  const added = collectFromOtherStatuses(L, [{ gate: 'verify', data: { events: [
+    verifyEvent('E1'),
+    { id: 'E2', cycle: 1, stage: 'checks', kind: 'check_failed', text: 'C1 が落ちた', ref: null, unit: 'U1' },
+  ] } }])
+  assert.equal(added, 2)
+  const tf = L.collected.find((e) => e.kind === 'test_failed')
+  assert.equal(tf.test, true)
+  assert.equal(tf.layer, '実装')
+  assert.equal(tf.unit, 'U1')
+  assert.equal(L.collected.find((e) => e.kind === 'check_failed').test, false)
+  const out = computeRoutes(L, dueEvents(L))
+  const byKind = Object.fromEntries(out.routes.map((r) => [L.collected.find((e) => e.id === r.event_id).kind, r.target]))
+  assert.equal(byKind.test_failed, 'unit_test')
+  assert.equal(byKind.check_failed, 'unit_impl')
+})
+
+test('collectFromOtherStatuses: 同じ本文の test_failed が 2 回 unit_test へ差し戻された後の 3 回目で、前提を確かめる（needsPremiseCheck が拾う）', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }] })
+  const round = (cycle, id) => {
+    collectFromOtherStatuses(L, [{ gate: 'verify', data: { events: [verifyEvent(id, { cycle })] } }])
+    return dueEvents(L)
+  }
+  for (const [cycle, id] of [[1, 'E1'], [2, 'E2']]) {
+    const due = round(cycle, id)
+    assert.deepEqual(needsPremiseCheck(L, due), [], `${cycle} 回目はまだ前提を確かめない`)
+    const out = computeRoutes(L, due)
+    assert.deepEqual(out.routes.map((r) => r.target), ['unit_test'], `${cycle} 回目は unit_test へ差し戻す`)
+  }
+  const due3 = round(3, 'E3')
+  const prem = needsPremiseCheck(L, due3)
+  assert.equal(prem.length, 1, '3 回目は前提を確かめる')
+  assert.equal(prem[0].event.id, 'verify:c3:E3')
 })

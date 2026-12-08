@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { auditStatusFixture, cli, designFixture, putFile, setup, symlinkEvidence, writeResult } from './test-harness.mjs'
+import { KIND, outsideChanges, readContract } from '../../ledger/scripts/api.mjs'
+import {
+  IMPL, TESTS, auditStatusFixture, cannotDenyByMode, cli, designFixture, driveUntil, e2eReport, killParentTest, lastWork, nestedCliTest, openE2e, putFile,
+  setup, setupPower, spawnCli, symlinkEvidence, writeResult,
+} from './test-harness.mjs'
 
 test('init: --check が配列でない・空配列なら拒否し、不正 --mode も拒否する', (t) => {
   assert.match(setup(t, { args: ['--check', '"make"'] }).r.error, /配列/)
@@ -88,7 +91,7 @@ test('完了条件 1: 後片付けで証拠ファイルを消した fixture・�
     e2e: ({ writeEvidence, removeEvidence }) => {
       writeEvidence('e2e.log', 'run output\n')
       removeEvidence('e2e.log') // 後片付けで誤って証拠を消してしまう
-      return { outcome: 'passed', summary: '実行した', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '消えたログ' }], notes: '' }
+      return { outcome: 'passed', summary: '実行した', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '消えたログ' }], notes: '', reasons: [], mutants: [] }
     },
   })
   assert.equal(r.stop.stop, 'needs_input')
@@ -112,6 +115,8 @@ test('完了条件 1: 後片付けで証拠ファイルを消した fixture・�
       { path: '../escape.log', description: '外' },
     ],
     notes: '',
+    reasons: [],
+    mutants: [],
   })
   const sub = cli('submit', '--state', s2.state, '--call', n.call_id, '--worker', w.id, '--task', 'e2e')
   assert.equal(sub.ok, false)
@@ -127,7 +132,7 @@ test('検証中に実行役が repo ファイルを改変すると write_outside
     e2e: ({ writeEvidence }) => {
       s.writeRepo('src/app.mjs', 'console.log("tampered by verifier")\n')
       writeEvidence('e2e.log', 'ok\n')
-      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '' }
+      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [] }
     },
   })
   assert.equal(r.stop.stop, 'needs_input')
@@ -146,7 +151,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
     repoFiles: { 'README.md': '# doc\n' },
   })
   const r1 = await s1.drive({
-    e2e: () => ({ outcome: 'not_applicable', summary: '文書のみの成果物のため実行の対象なし', commands: [], cleanup_done: true, evidence: [], notes: '' }),
+    e2e: () => ({ outcome: 'not_applicable', summary: '文書のみの成果物のため実行の対象なし', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
   })
   assert.equal(r1.stop.stop, 'complete')
   assert.equal(readContract(s1.state, KIND.VERIFY_STATUS).e2e.outcome, 'not_applicable')
@@ -155,7 +160,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
   const r2 = await s2.drive({
     e2e: ({ writeEvidence }) => {
       writeEvidence('fail.log', 'TypeError: boom\n')
-      return { outcome: 'failed', summary: '起動時に TypeError', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/fail.log', description: 'エラーログ' }], notes: '' }
+      return { outcome: 'failed', summary: '起動時に TypeError', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/fail.log', description: 'エラーログ' }], notes: '', reasons: [], mutants: [] }
     },
   })
   assert.equal(r2.stop.stop, 'complete')
@@ -294,16 +299,963 @@ test('実装変更での自動再実行、blocked (cause: failure) 再開時の 
 
   // 試行上限で needs_input → answer で再開 → 再び試行上限 → dismiss で再開して完了
   const rFail = await s.drive({
-    e2e: () => ({ outcome: 'passed', summary: '証拠無し', commands: [], cleanup_done: true, evidence: [], notes: '' }),
+    e2e: () => ({ outcome: 'passed', summary: '証拠無し', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
   })
   assert.equal(rFail.stop.stop, 'needs_input')
   assert.equal(rFail.stop.questions[0].id, 'attempts:e2e')
   assert.equal(cli('answer', '--state', s.state, '--id', 'attempts:e2e', '--text', '証拠ファイルを残すこと').code, 0)
 
   const rFail2 = await s.drive({
-    e2e: () => ({ outcome: 'passed', summary: '証拠無し 2', commands: [], cleanup_done: true, evidence: [], notes: '' }),
+    e2e: () => ({ outcome: 'passed', summary: '証拠無し 2', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
   })
   assert.equal(rFail2.stop.stop, 'needs_input')
   assert.equal(cli('dismiss', '--state', s.state, '--id', 'attempts:e2e', '--reason', 'やり直し許可').code, 0)
   assert.equal((await s.drive({})).stop.stop, 'complete')
+})
+
+// ================ テストの検出力（#326）: 実装の前の実行（before） ================
+// references/design.md「テストの検出力（#326）」の「負例のテスト」の「実装の前の実行」の表。テストの argv は repo 直下の偽の道具（test-harness の toolText）。
+// 時間切れは実時間で起こさない（上限は外から変えない設計）。終了コードが無い実行は signal と起動の誤り（ENOENT）で作る。
+// 同時に流れる run-tests と中断は、偽のテストのファイルが写しの中から CLI を子プロセスとして流して作る（test-harness の nestedCliTest・killParentTest）。
+
+const status = (s) => readContract(s.state, KIND.VERIFY_STATUS)
+const unseenText = (st) => (st.unseen || []).map((u) => `${u.what} ${u.why}`)
+// unseen の 1 件の文に needles が全て入っているか（文の細部には縛らない）。
+const unseenHas = (st, ...needles) => unseenText(st).some((x) => needles.every((n) => x.includes(n)))
+const testFailed = (st) => st.events.filter((e) => e.kind === 'test_failed')
+const resultOf = (st, p) => st.before.results.find((r) => r.path === p)
+const notBlocked = (st) => !(st.stopped && st.stopped.stop === 'blocked')
+// T = add（実装が無いと落ちる）・vacuous（何も確かめない）、test_uses = smoke（期待の変わらない既存のテスト）。
+const BEFORE_FILES = { 'src/add.test.mjs': TESTS.add, 'src/vacuous.test.mjs': TESTS.vacuous, 'src/smoke.test.mjs': TESTS.vacuous }
+const BEFORE_UNITS = [{ tests: ['src/add.test.mjs', 'src/vacuous.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+const beforeRun = (t, extra = {}) => setupPower(t, { files: BEFORE_FILES, units: BEFORE_UNITS, args: ['--mode', 'before'], ...extra })
+// 同じ run で実装の前の実行をもう一度頼む: T のファイル rel を text に書き換え、test の契約を置き直して before を頼む。
+function rerunBefore(s, rel, text) {
+  s.writeRepo(rel, text)
+  s.putTest()
+  const b = cli('before', '--state', s.state)
+  assert.equal(b.code, 0, b.error)
+}
+const ledgerExists = (s) => existsSync(path.join(s.state, 'verify', 'ledger.json'))
+const statusExists = (s) => existsSync(path.join(s.state, 'out', 'verify', 'status.json'))
+
+test('#326 before: テストの argv が無い run で before を頼むと、流さずに before: null で complete し、unseen に「テストの argv が無い」を載せる', async (t) => {
+  const s = setupPower(t, { files: BEFORE_FILES, units: BEFORE_UNITS, test: false })
+  assert.equal(s.r.code, 0, s.r.error)
+  const b = cli('before', '--state', s.state)
+  assert.equal(b.code, 0, b.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before, null)
+  assert.ok(unseenText(st).some((x) => x.includes('テストの argv が無い')), JSON.stringify(st.unseen))
+  assert.deepEqual(s.runs(), [])
+})
+
+test('#326 before: test の契約が無いか complete でなければ before を拒み（終了状態 2）、complete なら受ける', (t) => {
+  const s = setupPower(t, { files: BEFORE_FILES, units: BEFORE_UNITS, testStatus: null })
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal(cli('before', '--state', s.state).code, 2, 'test の契約が無い')
+  s.putTest({ stop: 'needs_input' })
+  assert.equal(cli('before', '--state', s.state).code, 2, 'test の契約が complete でない')
+  s.putTest()
+  const ok = cli('before', '--state', s.state)
+  assert.equal(ok.code, 0, ok.error)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+})
+
+for (const [what, testStatus] of [['test の契約が無い', null], ['test の契約が complete でない', 'needs_input']]) {
+  test(`#326 before: --mode before の init は、${what}とき拒み（終了状態 2）、台帳を作らない`, (t) => {
+    const s = beforeRun(t, { init: false, testStatus })
+    const r = cli(...s.initArgv)
+    assert.equal(r.code, 2, JSON.stringify(r))
+    assert.ok(!ledgerExists(s), '台帳を作らない')
+    assert.ok(!statusExists(s), 'status を書かない')
+    assert.deepEqual(s.runs(), [])
+  })
+}
+
+test('#326 before: 比べる元（T を全て除いた写し）が 0 以外なら readable: false、results は空、unseen に理由とログ、出来事なしで complete', async (t) => {
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/smoke.test.mjs': "throw new Error('既存のテストが落ちる')\n" } })
+  assert.equal(s.r.code, 0, s.r.error)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.deepEqual(st.before.results, [])
+  assert.notEqual(st.before.baseline.code, 0)
+  assert.ok(st.before.baseline.log)
+  assert.ok(unseenText(st).some((x) => x.includes(st.before.baseline.log)), JSON.stringify(st.unseen))
+  assert.deepEqual(testFailed(st), [])
+  assert.equal(s.runs().length, 1, '個別の実行をしない')
+})
+
+test('#326 before: f だけを置いて 0 以外は ok: true（hash は契約の hash）、0 は ok: false と test_failed、test_uses は results に無く全ての実行で写しにあり、repo は変わらない', async (t) => {
+  const s = beforeRun(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const contract = readContract(s.state, KIND.TEST_STATUS)
+  const hashOf = Object.fromEntries(contract.units.flatMap((u) => u.tests_hash).map((x) => [x.path, x.hash]))
+  const repoBefore = s.repoHashes()
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.mode, 'before')
+  assert.equal(st.before.readable, true)
+  assert.equal(st.before.baseline.code, 0)
+  assert.deepEqual(st.before.tests_hash, [{ path: 'src/add.test.mjs', hash: hashOf['src/add.test.mjs'] }, { path: 'src/vacuous.test.mjs', hash: hashOf['src/vacuous.test.mjs'] }])
+  // 落ちたファイル
+  const add = resultOf(st, 'src/add.test.mjs')
+  assert.equal(add.unit, 'U1')
+  assert.notEqual(add.code, 0)
+  assert.equal(add.ok, true)
+  assert.equal(add.hash, hashOf['src/add.test.mjs'])
+  assert.equal(add.reason, null)
+  assert.match(s.readOwn(add.log), /add\(1, 2\) が 3 を返さない/)
+  // 通ったファイル
+  const vac = resultOf(st, 'src/vacuous.test.mjs')
+  assert.equal(vac.code, 0)
+  assert.equal(vac.ok, false)
+  assert.equal(vac.hash, hashOf['src/vacuous.test.mjs'])
+  const ev = testFailed(st)
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].unit, 'U1')
+  assert.equal(ev[0].ref, 'src/vacuous.test.mjs')
+  assert.equal(ev[0].stage, 'before')
+  // test_uses
+  assert.equal(resultOf(st, 'src/smoke.test.mjs'), undefined)
+  const runs = s.runs()
+  assert.equal(runs.length, 1 + 2, '1 + |T| 回流す')
+  for (const run of runs) assert.ok(run.files.includes('src/smoke.test.mjs'), JSON.stringify(run))
+  assert.deepEqual(runs[0].files, ['src/smoke.test.mjs'], '比べる元は T を全て除く')
+  assert.deepEqual(runs.slice(1).map((x) => x.files.filter((f) => f !== 'src/smoke.test.mjs')), [['src/add.test.mjs'], ['src/vacuous.test.mjs']], 'T の path の順に 1 つずつ戻す')
+  const work = lastWork(r)
+  assert.ok(typeof work === 'string' && work.length > 0, `run-tests の出力に写しの work がある: ${work}`)
+  assert.ok(runs.every((x) => x.cwd === s.workPath(work)), `repo のままでなく、出力の work の写しで流す: ${JSON.stringify(runs.map((x) => x.cwd))}`)
+  // 実行の後の repo
+  assert.deepEqual(outsideChanges(repoBefore, new Set()), [])
+  assert.deepEqual(Object.keys(s.repoHashes()).sort(), Object.keys(repoBefore).sort())
+})
+
+test('#326 before: 流す前に repo の T の hash が test の契約と違えば、流さず blocked（cause: input）', (t) => {
+  const s = beforeRun(t)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  s.writeRepo('src/vacuous.test.mjs', '// 契約の後に書き換えた\n')
+  cli('run-tests', '--state', s.state)
+  const st = status(s)
+  assert.equal(st.stopped.stop, 'blocked')
+  assert.equal(st.stopped.cause, 'input')
+  assert.equal(st.before, null)
+  assert.deepEqual(s.runs(), [])
+})
+
+test('#326 before: 流す前に repo の実装のファイルだけが変わる（テストのファイルは契約と同じ）と、流さず、blocked にならず、pending を捨てて終了状態 2、次の next が before を返す', (t) => {
+  const s = beforeRun(t)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  s.writeRepo('src/app.mjs', 'export const add = (a, b) => a + b\n')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 2, JSON.stringify(rt))
+  assert.deepEqual(s.runs(), [], '流さない')
+  const st = status(s)
+  assert.ok(notBlocked(st), JSON.stringify(st.stopped))
+  assert.equal(st.pending, null, 'pending を捨てる')
+  assert.equal(st.before, null)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+})
+
+test('#326 before: 流している間に repo の実装のファイルが変わると記録せず pending を捨て、blocked にならず、次の next から回復する。記録しなかった回は出来事を残さず、次に記録した before で出来事が残る', async (t) => {
+  // vacuous は、初めて流れたときだけ repo の実装のファイルを書き換える（それ以外は何も確かめずに通る）。
+  const s = beforeRun(t, {
+    files: {
+      ...BEFORE_FILES,
+      'src/vacuous.test.mjs': ({ d, repo }) => `import { existsSync, writeFileSync } from 'node:fs'\nif (!existsSync(${JSON.stringify(path.join(d, 'marker-edited'))})) {\n  writeFileSync(${JSON.stringify(path.join(d, 'marker-edited'))}, '1')\n  writeFileSync(${JSON.stringify(path.join(repo, 'src', 'app.mjs'))}, 'export const changed = 1\\n')\n}\n`,
+    },
+  })
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  cli('run-tests', '--state', s.state)
+  assert.ok(s.runs().length > 1, '流した')
+  let st = status(s)
+  assert.equal(st.before, null, '記録しない')
+  assert.notEqual(st.stopped && st.stopped.stop, 'blocked')
+  assert.equal(st.pending, null, 'pending を捨てる')
+  assert.deepEqual(testFailed(st), [], '記録しなかった回は出来事を残さない')
+  assert.equal(cli('next', '--state', s.state).step, 'before', '次の next から回復する')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  st = status(s)
+  assert.equal(resultOf(st, 'src/vacuous.test.mjs').ok, false)
+  assert.deepEqual(testFailed(st).map((e) => e.ref), ['src/vacuous.test.mjs'], '次に記録した before で出来事が残る')
+})
+
+test('#326 before: before の後に test の契約の tests_hash が変わると、次の before で step: before をもう一度返す', async (t) => {
+  const s = beforeRun(t)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(cli('next', '--state', s.state).stop, 'complete', '同じ指紋なら流し直さない')
+  rerunBefore(s, 'src/vacuous.test.mjs', '// 書き直した。まだ何も確かめない\n')
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+})
+
+test('#326 before: before の後に full を頼むと before の結果が残り、step: checks が返る（テストの argv が check に入る）', async (t) => {
+  const s = beforeRun(t)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const kept = status(s).before
+  const f = cli('full', '--state', s.state)
+  assert.equal(f.code, 0, f.error)
+  assert.equal(cli('next', '--state', s.state).step, 'checks')
+  const st = status(s)
+  assert.equal(st.mode, 'full')
+  assert.deepEqual(st.before, kept)
+})
+
+test('#326 before: pending が before のまま full を頼むと拒む（終了状態 2）', (t) => {
+  const s = beforeRun(t)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const f = cli('full', '--state', s.state)
+  assert.equal(f.code, 2, JSON.stringify(f))
+  assert.equal(status(s).mode, 'before')
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+})
+
+test('#326 before: stateDir が repo の中で --test つきの init を単独で流すと init は受け、before は copyIn の拒否で readable: false・unseen、blocked にならない', async (t) => {
+  const s = beforeRun(t, { stateInRepo: true })
+  assert.equal(s.r.code, 0, s.r.error)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.ok(st.unseen.length > 0)
+  assert.deepEqual(s.runs(), [])
+})
+
+test('#326 before: 前の回の写し（work/<前の run>）に余分なファイルを置いてから run-tests を流すと、新しい番号の写し（出力の work）で余分なファイルの無い状態で流れ、前の写しは消える', async (t) => {
+  const s = beforeRun(t)
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete')
+  const w1 = lastWork(r1)
+  assert.ok(typeof w1 === 'string' && s.workExists(w1), `run-tests の出力の work: ${w1}`)
+  s.putWork(w1, 'src/stale.test.mjs', "throw new Error('前の回の写しが残っている')\n")
+  s.putWork(w1, 'stale.txt', 'old\n')
+  rerunBefore(s, 'src/add.test.mjs', `${TESTS.add}// 書き直した\n`)
+  const n0 = s.runs().length
+  const r2 = await s.drive({})
+  assert.equal(r2.stop.stop, 'complete')
+  const w2 = lastWork(r2)
+  assert.ok(typeof w2 === 'string', `run-tests の出力の work: ${w2}`)
+  assert.notEqual(w2, w1, '新しい番号の写し')
+  assert.ok(!s.workExists(w1), '前の写しは消える')
+  const st = status(s)
+  assert.equal(st.before.readable, true)
+  assert.equal(resultOf(st, 'src/vacuous.test.mjs').ok, false)
+  const runs = s.runs().slice(n0)
+  assert.ok(runs.length > 0)
+  assert.ok(runs.every((x) => !x.files.includes('src/stale.test.mjs')), JSON.stringify(runs))
+  assert.ok(runs.every((x) => x.cwd === s.workPath(w2)), '新しい番号の写しで流す')
+  assert.ok(!s.workFiles(w2).includes('stale.txt'))
+})
+
+test('#326 before: run-tests の始めに消すのは自分より前の番号の写しだけで、後の番号の写し（後から始めた run-tests のもの）は残る', async (t) => {
+  const s = beforeRun(t)
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete')
+  const w1 = lastWork(r1)
+  const n1 = Number(path.basename(w1))
+  assert.ok(Number.isInteger(n1), `写しは work/<番号>: ${w1}`)
+  rerunBefore(s, 'src/add.test.mjs', `${TESTS.add}// 書き直した\n`)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  // 次の run-tests の番号（n1 + 1）より大きい番号の写しを置く。
+  const later = `work/${n1 + 100}`
+  s.putWork(later, 'x', 'later\n')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  assert.ok(Number(path.basename(rt.work)) < n1 + 100, `置いた写しは今の番号より後: ${rt.work}`)
+  assert.equal(s.readWork(later, 'x'), 'later\n', '後の番号の写しは消さない')
+  assert.ok(!s.workExists(w1), '前の番号の写しは消える')
+  assert.ok(s.workExists(rt.work))
+  assert.ok(status(s).before.readable)
+})
+
+test('#326 before: repo の木の中を指す symlink は link のまま写り、流れる', async (t) => {
+  const s = beforeRun(t, {
+    init: false,
+    files: {
+      ...BEFORE_FILES,
+      'src/data.txt': 'data\n',
+      'src/smoke.test.mjs': "import { lstatSync } from 'node:fs'\nif (!lstatSync('src/link.txt').isSymbolicLink()) throw new Error('link が link のまま写っていない')\n",
+    },
+  })
+  s.linkRepo('src/link.txt', 'data.txt')
+  assert.equal(cli(...s.initArgv).code, 0)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, true)
+  assert.equal(st.before.baseline.code, 0)
+  assert.equal(resultOf(st, 'src/add.test.mjs').ok, true)
+  assert.ok(s.isWorkLink(lastWork(r), 'src/link.txt'))
+})
+
+for (const [what, target] of [['repo の外を指す symlink', (s) => `${s.d}/outside.txt`], ['壊れた symlink', () => 'missing.txt']]) {
+  test(`#326 before: ${what} があれば写さず readable: false、unseen にその path（outside_link）、blocked にならず、写しに何も無い`, async (t) => {
+    const s = beforeRun(t, { init: false })
+    putFile(s.d, 'outside.txt', 'outside\n')
+    s.linkRepo('src/out.txt', target(s))
+    assert.equal(cli(...s.initArgv).code, 0)
+    const r = await s.drive({})
+    assert.equal(r.stop.stop, 'complete')
+    const st = status(s)
+    assert.equal(st.before.readable, false)
+    assert.ok(unseenHas(st, 'src/out.txt', 'outside_link'), JSON.stringify(st.unseen))
+    assert.deepEqual(s.workFiles(), [])
+    assert.deepEqual(s.runs(), [])
+  })
+}
+
+test('#326 before: repo の中で exclude した先（.git/x）を指す symlink は link のまま写り、写しの中では壊れた link で外を指さず、流れる', async (t) => {
+  const s = beforeRun(t, { init: false, files: { ...BEFORE_FILES, '.git/x': 'git の中\n' } })
+  s.linkRepo('src/git.txt', '../.git/x')
+  assert.equal(cli(...s.initArgv).code, 0)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, true, JSON.stringify(st.unseen))
+  assert.equal(st.before.baseline.code, 0)
+  const w = lastWork(r)
+  const link = s.workPath(w, 'src/git.txt')
+  assert.ok(s.isWorkLink(w, 'src/git.txt'), 'link のまま写る')
+  assert.ok(!existsSync(link), '写しの中では壊れた link（.git は写さない）')
+  const resolved = path.resolve(path.dirname(link), readlinkSync(link))
+  assert.ok(resolved.startsWith(s.workPath(w) + path.sep), `写しの外を指さない: ${resolved}`)
+})
+
+test('#326 before: repo の木の中を指す symlink の 3 つの形（余分な .. がルートで止まって repo の絶対 path に続く形、../<repo の名前>/x の形、絶対 path）は、写しの link の中身が元の文字列でなく、写しの中で解くと写しの中の同じ実体に着く', async (t) => {
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/a.txt': 'a\n' } })
+  const depth = s.repo.split(path.sep).length + 2
+  const links = {
+    'src/up.txt': `${'../'.repeat(depth)}${s.repo.slice(1)}/src/a.txt`,
+    'name.txt': `../${path.basename(s.repo)}/src/a.txt`,
+    'abs.txt': path.join(s.repo, 'src', 'a.txt'),
+  }
+  for (const [rel, target] of Object.entries(links)) s.linkRepo(rel, target)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  assert.equal(status(s).before.readable, true, JSON.stringify(status(s).unseen))
+  const w = lastWork(r)
+  const real = realpathSync(s.workPath(w, 'src/a.txt'))
+  for (const [rel, target] of Object.entries(links)) {
+    assert.ok(s.isWorkLink(w, rel), `${rel} は link のまま`)
+    const body = readlinkSync(s.workPath(w, rel))
+    assert.notEqual(body, target, `${rel} の中身は元の文字列でない`)
+    assert.ok(!path.isAbsolute(body), `${rel} の中身は相対 path: ${body}`)
+    assert.equal(realpathSync(s.workPath(w, rel)), real, `${rel} は写しの中の同じ実体に着く`)
+  }
+})
+
+test('#326 before: repo の木の中で自分の親ディレクトリを指す symlink（src/self -> .、ルート直下の self -> .）は、写しの link の中身が空でなく、写しの中で解くと写しの中の同じ位置のディレクトリに着き、流れる', async (t) => {
+  const s = beforeRun(t)
+  s.linkRepo('src/self', '.')
+  s.linkRepo('self', '.')
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  assert.equal(status(s).before.readable, true, JSON.stringify(status(s).unseen))
+  const w = lastWork(r)
+  for (const [rel, dir] of [['src/self', 'src'], ['self', '']]) {
+    assert.ok(s.isWorkLink(w, rel), `${rel} は link のまま`)
+    assert.notEqual(readlinkSync(s.workPath(w, rel)), '', `${rel} の中身は空でない`)
+    assert.equal(realpathSync(s.workPath(w, rel)), realpathSync(s.workPath(w, dir)), `${rel} は写しの中の同じ位置のディレクトリに着く`)
+  }
+})
+
+test('#326 before: 出来事はファイルの中身ごとに 1 回。同じ中身で 2 回通ると 1 件、書き直した新しい中身でも通ると本文が同じ 1 件が足され、前の中身に戻して通ると足されない', async (t) => {
+  const s = beforeRun(t)
+  const ofVac = () => testFailed(status(s)).filter((e) => e.ref === 'src/vacuous.test.mjs')
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(ofVac().length, 1)
+  const text1 = ofVac()[0].text
+
+  // 同じ中身の vacuous のまま、もう一度 before を流す（add を書き換えて指紋を変える）。
+  rerunBefore(s, 'src/add.test.mjs', `${TESTS.add}// 書き直した\n`)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(resultOf(status(s), 'src/vacuous.test.mjs').ok, false)
+  assert.equal(ofVac().length, 1, '同じ中身では出来事を残さない')
+
+  // vacuous を書き直し、新しい中身でも通る。
+  rerunBefore(s, 'src/vacuous.test.mjs', '// 書き直した。まだ何も確かめない\n')
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(resultOf(status(s), 'src/vacuous.test.mjs').ok, false)
+  assert.equal(ofVac().length, 2, '新しい中身で 1 件')
+  assert.equal(ofVac()[1].text, text1, '本文は 1 回目と同じ')
+
+  // 前の中身に戻して通る。
+  rerunBefore(s, 'src/vacuous.test.mjs', TESTS.vacuous)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(resultOf(status(s), 'src/vacuous.test.mjs').ok, false)
+  assert.equal(ofVac().length, 2, '前の中身に戻したファイルは出来事を残さない')
+})
+
+test('#326 before: f が signal で終わる（偽の道具が自分に SIGKILL を送る）と code: null・ok: null、出来事なし、unseen に「終了コードが無い（SIGKILL）」と f', async (t) => {
+  const s = beforeRun(t, {
+    files: { ...BEFORE_FILES, 'src/hang.test.mjs': TESTS.killed },
+    units: [{ tests: ['src/add.test.mjs', 'src/hang.test.mjs'], test_uses: ['src/smoke.test.mjs'] }],
+  })
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  const hang = resultOf(st, 'src/hang.test.mjs')
+  assert.equal(hang.code, null)
+  assert.equal(hang.ok, null)
+  assert.ok(unseenHas(st, '終了コードが無い', 'SIGKILL', 'src/hang.test.mjs'), JSON.stringify(st.unseen))
+  assert.deepEqual(testFailed(st), [])
+  assert.equal(resultOf(st, 'src/add.test.mjs').ok, true)
+})
+
+test('#326 before: argv の実行ファイルが無い（ENOENT）と比べる元が code: null で readable: false、unseen に ENOENT', async (t) => {
+  const s = beforeRun(t, { test: ['loom-verify-no-such-tool-326'] })
+  assert.equal(s.r.code, 0, s.r.error)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.equal(st.before.baseline.code, null)
+  assert.deepEqual(st.before.results, [])
+  assert.ok(unseenHas(st, 'ENOENT'), JSON.stringify(st.unseen))
+  assert.deepEqual(testFailed(st), [])
+})
+
+test('#326 before: 比べる元が signal で終わると readable: false', async (t) => {
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/smoke.test.mjs': TESTS.killed } })
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.equal(st.before.baseline.code, null)
+  assert.deepEqual(st.before.results, [])
+})
+
+test('#326 before: T のファイルが repo で symlink なら、戻しが outside_link で拒まれ before.readable: false、unseen にその path、blocked にならない', async (t) => {
+  const s = beforeRun(t, {
+    init: false,
+    testStatus: null,
+    files: { ...BEFORE_FILES, 'fixtures/linked.mjs': TESTS.add },
+    units: [{ tests: ['src/add.test.mjs', 'src/linked.test.mjs'], test_uses: ['src/smoke.test.mjs'] }],
+  })
+  s.linkRepo('src/linked.test.mjs', '../fixtures/linked.mjs')
+  s.putTest()
+  assert.equal(cli(...s.initArgv).code, 0)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.ok(unseenHas(st, 'src/linked.test.mjs'), JSON.stringify(st.unseen))
+  assert.ok(notBlocked(st))
+})
+
+test('#326 before: repo の 0o600 のファイル（git が追わない）は、写しでも group・other が読めない（0o600 のまま）', async (t) => {
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, '.env': 'SECRET=1\n' } })
+  chmodSync(path.join(s.repo, '.env'), 0o600)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  assert.equal(status(s).before.readable, true)
+  assert.equal(statSync(s.workPath(lastWork(r), '.env')).mode & 0o777, 0o600)
+})
+
+test('#326 before: run-tests の途中で中断（pending の run が残る）した後に before は終了状態 0 で受けて mode・pending を変えず、next が before を返し、次の run-tests が新しい番号の写しで始めから流して記録する', (t) => {
+  // smoke（test_uses）は、子プロセスとして流した run-tests の下で 1 回だけ、その run-tests を SIGKILL で止める。
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/smoke.test.mjs': ({ d }) => killParentTest({ done: path.join(d, 'marker-killed') }) } })
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const killed = spawnCli('run-tests', '--state', s.state)
+  assert.equal(killed.signal, 'SIGKILL', `中断した: ${JSON.stringify(killed)}`)
+  assert.equal(s.runs().length, 1, '比べる元の途中で止まった')
+  const killedCwd = s.runs()[0].cwd
+  const cut = status(s)
+  assert.equal(cut.before, null)
+  assert.ok(cut.pending, 'pending が残る')
+
+  const b = cli('before', '--state', s.state)
+  assert.equal(b.code, 0, JSON.stringify(b))
+  const kept = status(s)
+  assert.equal(kept.mode, 'before')
+  assert.deepEqual(kept.pending, cut.pending, 'pending を変えない')
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  assert.ok(typeof rt.work === 'string', `出力の work: ${rt.work}`)
+  assert.notEqual(s.workPath(rt.work), killedCwd, '新しい番号の写しで流す')
+  assert.equal(s.runs().length - 1, 1 + 2, '始めから流す')
+  const st = status(s)
+  assert.equal(st.before.readable, true)
+  assert.equal(resultOf(st, 'src/vacuous.test.mjs').ok, false)
+  assert.equal(testFailed(st).length, 1)
+})
+
+test('#326 before: 1 つ目の run-tests が流している間に 2 つ目の run-tests を流すと、2 つは別の写しで流れ、2 つ目が記録し、1 つ目は記録せず終了状態 2', (t) => {
+  // smoke（test_uses）は、初めて流れたとき（1 つ目の比べる元）だけ、写しの中から 2 つ目の run-tests を子プロセスとして流す。
+  const s = beforeRun(t, {
+    files: {
+      ...BEFORE_FILES,
+      'src/smoke.test.mjs': ({ d, state }) => nestedCliTest({ once: path.join(d, 'marker-spawned'), argv: ['run-tests', '--state', state], out: path.join(d, 'inner.json') }),
+    },
+  })
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const outer = cli('run-tests', '--state', s.state)
+  const inner = JSON.parse(readFileSync(path.join(s.d, 'inner.json'), 'utf8'))
+  assert.equal(inner.status, 0, inner.stdout)
+  const innerOut = JSON.parse(inner.stdout)
+  assert.equal(outer.code, 2, JSON.stringify(outer))
+  const outerCwd = s.runs()[0].cwd
+  assert.ok(typeof innerOut.work === 'string', inner.stdout)
+  assert.notEqual(s.workPath(innerOut.work), outerCwd, '2 つは別の写しで流れる')
+  const st = status(s)
+  assert.ok(st.before, '2 つ目が記録した')
+  assert.equal(st.before.readable, true)
+  assert.equal(resultOf(st, 'src/vacuous.test.mjs').ok, false)
+  assert.equal(testFailed(st).length, 1, '記録したのは 2 つ目の 1 回だけ')
+})
+
+test('#326 before: 2 つ目の run-tests が中断され、1 つ目が先に終わっても、1 つ目は 2 つ目の pending を捨てない（記録せず終了状態 2）', (t) => {
+  // smoke は 1 つ目の比べる元で 2 つ目の run-tests を子プロセスとして流し、その後の status を写す。zkill は 2 つ目の下で 2 つ目を止める。
+  const s = beforeRun(t, {
+    files: {
+      ...BEFORE_FILES,
+      'src/smoke.test.mjs': ({ d, state }) => nestedCliTest({
+        once: path.join(d, 'marker-spawned'), argv: ['run-tests', '--state', state], out: path.join(d, 'inner.json'),
+        statusFile: path.join(state, 'out', 'verify', 'status.json'), afterCopy: path.join(d, 'status-mid.json'),
+      }),
+      'src/zkill.test.mjs': ({ d }) => killParentTest({ done: path.join(d, 'marker-killed') }),
+    },
+    units: [{ tests: ['src/add.test.mjs', 'src/vacuous.test.mjs'], test_uses: ['src/smoke.test.mjs', 'src/zkill.test.mjs'] }],
+  })
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const outer = cli('run-tests', '--state', s.state)
+  const inner = JSON.parse(readFileSync(path.join(s.d, 'inner.json'), 'utf8'))
+  assert.equal(inner.signal, 'SIGKILL', `2 つ目は中断された: ${JSON.stringify(inner)}`)
+  assert.equal(outer.code, 2, JSON.stringify(outer))
+  const mid = JSON.parse(readFileSync(path.join(s.d, 'status-mid.json'), 'utf8'))
+  const st = status(s)
+  assert.equal(st.before, null, '1 つ目は記録しない')
+  assert.ok(st.pending, '2 つ目の pending が残る')
+  assert.deepEqual(st.pending, mid.pending, '1 つ目は 2 つ目の pending に触れない')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  assert.ok(status(s).before, '次の run-tests で記録する')
+})
+
+test('#326 before: run-tests が流している間に実装のファイルが変わり next が pending を作り直すと、流していた run-tests は記録しない', (t) => {
+  // smoke は 1 つ目の比べる元で、repo の実装のファイルを書き換えてから next を子プロセスとして流す。
+  const s = beforeRun(t, {
+    files: {
+      ...BEFORE_FILES,
+      'src/smoke.test.mjs': ({ d, repo, state }) => nestedCliTest({
+        once: path.join(d, 'marker-spawned'), argv: ['next', '--state', state], out: path.join(d, 'inner.json'),
+        before: `writeFileSync(${JSON.stringify(path.join(repo, 'src', 'app.mjs'))}, 'export const changed = 1\\n')`,
+      }),
+    },
+  })
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const outer = cli('run-tests', '--state', s.state)
+  const inner = JSON.parse(readFileSync(path.join(s.d, 'inner.json'), 'utf8'))
+  assert.equal(inner.status, 0, inner.stdout)
+  assert.equal(JSON.parse(inner.stdout).step, 'before', 'next が pending を作り直した')
+  assert.equal(outer.code, 2, JSON.stringify(outer))
+  const st = status(s)
+  assert.equal(st.before, null, '記録しない')
+  assert.deepEqual(testFailed(st), [])
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  assert.ok(status(s).before)
+  assert.deepEqual(testFailed(status(s)).map((e) => e.ref), ['src/vacuous.test.mjs'], '置き換えられた回の後でも、次に記録した before で出来事が残る')
+})
+
+test('#326 before: ログの置き場（verify/tests/）を書けなくして run-tests を流すと終了状態 1 で、結果を記録せず pending を残し、書けるように戻した run-tests で記録する', { skip: cannotDenyByMode() }, (t) => {
+  const s = beforeRun(t)
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+  const logs = path.join(s.state, 'verify', 'tests')
+  mkdirSync(logs, { recursive: true })
+  chmodSync(logs, 0o555)
+  const rt = cli('run-tests', '--state', s.state)
+  chmodSync(logs, 0o755)
+  assert.equal(rt.code, 1, JSON.stringify(rt))
+  let st = status(s)
+  assert.equal(st.before, null, '結果を変えない')
+  assert.deepEqual(testFailed(st), [])
+  assert.ok(st.pending && st.pending.step === 'before', 'pending を残す')
+  assert.ok(notBlocked(st), JSON.stringify(st.stopped))
+  const rt2 = cli('run-tests', '--state', s.state)
+  assert.equal(rt2.code, 0, JSON.stringify(rt2))
+  st = status(s)
+  assert.equal(st.before.readable, true)
+  assert.equal(testFailed(st).length, 1)
+})
+
+test('#326 before: 偽の道具が写しの中に読み出し専用（0o555）のディレクトリを残しても、次の run-tests は止まらず、前の写しが消える', { skip: cannotDenyByMode() }, async (t) => {
+  const leaveReadOnly = "import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'\nif (!existsSync('ro')) {\n  mkdirSync('ro/sub', { recursive: true })\n  writeFileSync('ro/sub/f.txt', 'x')\n  chmodSync('ro/sub', 0o555)\n  chmodSync('ro', 0o555)\n}\n"
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/smoke.test.mjs': leaveReadOnly } })
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete')
+  const w1 = lastWork(r1)
+  assert.ok(existsSync(s.workPath(w1, 'ro/sub/f.txt')), '読み出し専用のディレクトリが残っている')
+  rerunBefore(s, 'src/add.test.mjs', `${TESTS.add}// 書き直した\n`)
+  const r2 = await s.drive({})
+  assert.equal(r2.stop.stop, 'complete', JSON.stringify(r2.stop))
+  assert.notEqual(lastWork(r2), w1)
+  assert.ok(!s.workExists(w1), '前の写しが消える')
+  assert.equal(status(s).before.readable, true)
+})
+
+test('#326 before: repo に読めないファイル（権限 0）があれば写さず readable: false、unseen に「repo を写せない」とその path、blocked にならず終了状態 0', { skip: cannotDenyByMode() }, async (t) => {
+  const s = beforeRun(t, { files: { ...BEFORE_FILES, 'src/secret.txt': 'secret\n' } })
+  chmodSync(path.join(s.repo, 'src', 'secret.txt'), 0o000)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const step = r.steps.find((x) => x.step === 'before')
+  assert.equal(step.runTests.code, 0, JSON.stringify(step.runTests))
+  const st = status(s)
+  assert.equal(st.before.readable, false)
+  assert.ok(unseenHas(st, 'repo を写せない', 'src/secret.txt'), JSON.stringify(st.unseen))
+  assert.ok(notBlocked(st))
+  assert.deepEqual(s.runs(), [])
+})
+
+// ================ テストの検出力（#326）: 実装の後（full）の変異と落ちた理由 ================
+// 同じ表の「実装の後」。T = add（実装が無いと固定の文で落ちる）・hang（実装が無い間だけ signal で止まる）、test_uses = smoke（実装があれば import する既存のテスト）。
+
+const SMOKE = "import { existsSync } from 'node:fs'\nif (existsSync('src/app.mjs')) await import('./app.mjs')\n"
+const AFTER_FILES = { 'src/add.test.mjs': TESTS.add, 'src/hang.test.mjs': TESTS.killedUntilImpl, 'src/smoke.test.mjs': SMOKE }
+const AFTER_UNITS = [{ tests: ['src/add.test.mjs', 'src/hang.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+const ADD_QUOTE = 'add(1, 2) が 3 を返さない'
+const INTENDED = { path: 'src/add.test.mjs', verdict: 'intended', quote: ADD_QUOTE }
+const mutant = (find, replace, extra = {}) => ({ unit: 'U1', path: 'src/app.mjs', find, replace, why: `${find} を ${replace} に変えると add の結果か読み込みが壊れる`, ...extra })
+const CHECK = JSON.stringify(['node', '-e', 'process.exit(0)'])
+// 写しの置き場（<stateDir>/verify/work/<run>）の中の cwd。
+const IN_WORK = /[\\/]verify[\\/]work[\\/][^\\/]+$/
+
+// before を流し、実装を置いて full を頼んだ run。
+async function toFull(t, { files = AFTER_FILES, units = AFTER_UNITS, impl = IMPL, extraImpl = {}, init = true, prepare = null } = {}) {
+  const s = setupPower(t, { files, units, args: ['--mode', 'before', '--check', CHECK], init: false, testStatus: null })
+  if (prepare) prepare(s)
+  s.putTest()
+  const r0 = cli(...s.initArgv)
+  assert.equal(r0.code, 0, r0.error)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  s.writeRepo('src/app.mjs', impl)
+  for (const [rel, text] of Object.entries(extraImpl)) s.writeRepo(rel, text)
+  if (init) assert.equal(cli('full', '--state', s.state).code, 0)
+  return s
+}
+const e2eWith = (extra) => ({ writeEvidence }) => {
+  writeEvidence('e2e.log', 'exit 0: ok\n')
+  return e2eReport(extra)
+}
+
+test('#326 full: テストの argv（T1、check の最後）が実装の後に落ちると checks.passed: false、e2e・mutants に進まず complete', async (t) => {
+  const s = await toFull(t, { impl: 'export const add = (a, b) => a - b\n' })
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.checks.passed, false)
+  assert.equal(st.checks.results.at(-1).id, 'T1')
+  assert.deepEqual(st.checks.results.at(-1).argv, ['node', 'tool.mjs'])
+  assert.notEqual(st.checks.results.at(-1).code, 0)
+  assert.equal(st.e2e, null)
+  assert.equal(st.mutants, null)
+})
+
+test('#326 full: 受理される提出（reasons の intended と mutants）を受け、before.results に理由を付ける', async (t) => {
+  const s = await toFull(t)
+  const n = await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  assert.equal(n.step, 'e2e')
+  const { submit } = openE2e(s.state)
+  const sub = submit({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b')] })
+  assert.equal(sub.ok, true, JSON.stringify(sub.problems))
+})
+
+const BAD_REASONS = [
+  ['判定の要るファイルの抜け', []],
+  ['判定の要らない code: null（終了コードが無い）の行への判定', [INTENDED, { path: 'src/hang.test.mjs', verdict: 'environment', quote: ADD_QUOTE }]],
+  ['知らない path', [INTENDED, { path: 'src/nope.test.mjs', verdict: 'intended', quote: ADD_QUOTE }]],
+  ['閉集合の外の verdict', [{ ...INTENDED, verdict: 'maybe' }]],
+  ['ログに逐語でない quote', [{ ...INTENDED, quote: 'add(1, 2) は 4 を返した、というログ' }]],
+]
+for (const [what, reasons] of BAD_REASONS) {
+  test(`#326 full: reasons に「${what}」があれば提出を拒む`, async (t) => {
+    const s = await toFull(t)
+    await driveUntil(s.state, 'e2e', {}, { out: s.d })
+    const { submit } = openE2e(s.state)
+    const sub = submit({ reasons, mutants: [] })
+    assert.equal(sub.ok, false)
+  })
+}
+
+test('#326 full: hash が今の test の契約と違う結果（実装の後に書き直したテスト）への判定は拒み、判定しない提出は受ける', async (t) => {
+  const s = await toFull(t)
+  s.writeRepo('src/add.test.mjs', `${TESTS.add}// 実装の後に書き直した\n`)
+  s.putTest()
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [INTENDED], mutants: [] }).ok, false, '要らない判定')
+  const ok = submit({ reasons: [], mutants: [] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#326 full: reasons の defect は出来事 test_failed（unit・ref）、environment は unseen で出来事なし', async (t) => {
+  const twoFiles = {
+    ...AFTER_FILES,
+    'src/sub.test.mjs': "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(2, 2) !== 4) throw new Error('add(2, 2) が 4 を返さない')\n",
+  }
+  const units = [{ tests: ['src/add.test.mjs', 'src/hang.test.mjs', 'src/sub.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+  const s = await toFull(t, { files: twoFiles, units })
+  const r = await s.drive({
+    e2e: e2eWith({
+      reasons: [
+        { path: 'src/add.test.mjs', verdict: 'defect', quote: ADD_QUOTE },
+        { path: 'src/sub.test.mjs', verdict: 'environment', quote: 'add(2, 2) が 4 を返さない' },
+      ],
+      mutants: [mutant('a + b', 'a - b')],
+    }),
+  })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(resultOf(st, 'src/add.test.mjs').reason.verdict, 'defect')
+  assert.equal(resultOf(st, 'src/sub.test.mjs').reason.verdict, 'environment')
+  const ev = testFailed(st)
+  assert.ok(ev.some((e) => e.unit === 'U1' && e.ref === 'src/add.test.mjs'), JSON.stringify(st.events))
+  assert.ok(!ev.some((e) => e.ref === 'src/sub.test.mjs'))
+  assert.ok(unseenText(st).some((x) => x.includes('src/sub.test.mjs')), JSON.stringify(st.unseen))
+})
+
+const BAD_MUTANTS = [
+  ['単位ごとに 4 件以上', [mutant('a + b', 'a - b'), mutant('(a, b)', '(b, a)'), mutant('label', 'name'), mutant('"app"', '"x"')]],
+  ['path がその単位の paths の外（テストのファイル）', [mutant('a + b', 'a - b', { path: 'src/add.test.mjs' })]],
+  ['find が 0 回現れる', [mutant('a * b', 'a - b')]],
+  ['find が 2 回以上現れる', [mutant('export const', 'const')]],
+  ['replace が find と同じ', [mutant('a + b', 'a + b')]],
+  ['設計に無い unit', [mutant('a + b', 'a - b', { unit: 'U9' })]],
+  ['空の find', [mutant('', 'x')]],
+]
+for (const [what, mutants] of BAD_MUTANTS) {
+  test(`#326 full: mutants が「${what}」なら提出を拒む`, async (t) => {
+    const s = await toFull(t)
+    await driveUntil(s.state, 'e2e', {}, { out: s.d })
+    const { submit } = openE2e(s.state)
+    assert.equal(submit({ reasons: [INTENDED], mutants }).ok, false)
+  })
+}
+
+test('#326 full: テストの argv が無い run で mutants を 1 件以上出すと拒み、空なら受ける', async (t) => {
+  const s = setup(t)
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [], mutants: [mutant('console.log', 'console.error')] }).ok, false)
+  const ok = submit({ reasons: [], mutants: [] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#326 full: path が依存先の単位の paths で、別の単位の test_uses にもある変異は、持ち主の単位の変異として受ける', async (t) => {
+  const files = {
+    'src/add.test.mjs': TESTS.add,
+    'src/b.test.mjs': "const m = await import('./b.mjs').catch(() => null)\nif (!m || m.twice(2) !== 4) throw new Error('twice(2) が 4 を返さない')\n",
+  }
+  const units = [
+    { id: 'U1', paths: ['src/app.mjs'], tests: ['src/add.test.mjs'] },
+    { id: 'U2', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: ['src/app.mjs'], depends_on: ['U1'] },
+  ]
+  const s = await toFull(t, { files, units, extraImpl: { 'src/b.mjs': "import { add } from './app.mjs'\nexport const twice = (x) => add(x, x)\n" } })
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  const sub = submit({
+    reasons: [INTENDED, { path: 'src/b.test.mjs', verdict: 'intended', quote: 'twice(2) が 4 を返さない' }],
+    mutants: [mutant('a + b', 'a - b')],
+  })
+  assert.equal(sub.ok, true, JSON.stringify(sub.problems))
+})
+
+test('#326 full: T のファイルを持つ単位に変異が 0 件なら受け、unseen に「単位に変異を当てていない」を載せる', async (t) => {
+  const s = await toFull(t)
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [] }) })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.ok(unseenText(st).some((x) => x.includes('U1') && x.includes('変異を当てていない')), JSON.stringify(st.unseen))
+})
+
+test('#326 full: 変異を当てない写しが 0 以外なら mutants.readable: false、unseen、変異を流さない', async (t) => {
+  const files = {
+    ...AFTER_FILES,
+    'src/smoke.test.mjs': `import { existsSync } from 'node:fs'\nif (existsSync('src/app.mjs') && /[\\\\/]verify[\\\\/]work[\\\\/][^\\\\/]+$/.test(process.cwd())) throw new Error('写しでは落ちる')\n`,
+  }
+  const s = await toFull(t, { files })
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b')] }) })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.mutants.readable, false)
+  assert.deepEqual(st.mutants.results, [])
+  assert.ok(unseenHas(st, '変異を当てない写し', '0 以外'), `mutants.readable: false の理由を unseen に載せる: ${JSON.stringify(st.unseen)}`)
+  const inCopy = s.runs().filter((x) => IN_WORK.test(x.cwd))
+  assert.equal(inCopy.filter((x) => x.files.includes('src/add.test.mjs') && x.files.includes('src/hang.test.mjs')).length, 1, '変異を当てない写しだけを流す')
+})
+
+test('#326 full: 変異ごとに、1 が 0 なら survived と test_failed、1 が 0 以外で 2 が 0 なら killed、2 も 0 以外（全てを落とす変異）なら unattributed。変異の後の写しは repo と同じに戻る', async (t) => {
+  const s = await toFull(t)
+  const survive = mutant('export const label = "app"', 'export const label = "changed"')
+  const kill = mutant('a + b', 'a - b')
+  const breakAll = mutant('export const add = (a, b) => a + b', 'export const add = (a, b) => a + b +')
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [breakAll, survive, kill] }) })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.mutants.readable, true)
+  assert.equal(st.mutants.key, st.impl_key)
+  assert.equal(st.mutants.baseline.code, 0)
+  const verdictOf = (m) => st.mutants.results.find((x) => x.why === m.why).verdict
+  assert.equal(verdictOf(survive), 'survived')
+  assert.equal(verdictOf(kill), 'killed')
+  assert.equal(verdictOf(breakAll), 'unattributed')
+  assert.ok(st.mutants.results.every((x) => x.unit === 'U1' && x.path === 'src/app.mjs' && Array.isArray(x.logs) && x.logs.length >= 1))
+  const ev = testFailed(st)
+  assert.equal(ev.length, 1, JSON.stringify(st.events))
+  assert.equal(ev[0].unit, 'U1')
+  assert.ok(unseenHas(st, 'どのテストが落としたか決められない', breakAll.why), `unattributed の変異を unseen に載せる: ${JSON.stringify(st.unseen)}`)
+  const w = lastWork(r, 'mutants')
+  assert.ok(typeof w === 'string', `run-tests の出力の work: ${w}`)
+  for (const rel of ['src/app.mjs', 'src/add.test.mjs', 'src/hang.test.mjs']) assert.equal(s.readWork(w, rel), s.readRepo(rel), rel)
+})
+
+test('#326 full: 1 か 2 が signal で終わる変異は unattributed、unseen に終わり方（SIGKILL）、出来事なし', async (t) => {
+  const s = await toFull(t)
+  const killFirst = mutant('export const label = "app"', "process.kill(process.pid, 'SIGKILL')\nexport const label = \"app\"")
+  const killSecond = mutant('export const add = (a, b) => a + b', "if (!(await import('node:fs')).existsSync('src/add.test.mjs')) process.kill(process.pid, 'SIGKILL')\nexport const add = (a, b) => a - b")
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [killFirst, killSecond] }) })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  for (const m of [killFirst, killSecond]) assert.equal(st.mutants.results.find((x) => x.why === m.why).verdict, 'unattributed', m.replace)
+  assert.deepEqual(testFailed(st), [])
+  for (const m of [killFirst, killSecond]) assert.ok(unseenHas(st, 'どのテストが落としたか決められない', 'SIGKILL', m.why), `unattributed の変異の終わり方を unseen に載せる: ${JSON.stringify(st.unseen)}`)
+})
+
+test('#326 full: 変異を流している間に impl_key が変わると記録せず pending を捨て、次の next から回復する', async (t) => {
+  const s = await toFull(t, {
+    prepare: (x) => x.writeRepo('src/smoke.test.mjs', `import { existsSync, readFileSync, writeFileSync } from 'node:fs'\nif (existsSync('src/app.mjs') && readFileSync('src/app.mjs', 'utf8').includes('MUTATED')) writeFileSync(${JSON.stringify(`${x.repo}/src/app.mjs`)}, 'export const add = (a, b) => a + b\\nexport const label = "edited"\\n')\n`),
+  })
+  const n = await driveUntil(s.state, 'mutants', { e2e: e2eWith({ reasons: [INTENDED], mutants: [mutant('export const label = "app"', 'export const label = "MUTATED"')] }) }, { out: s.d })
+  assert.equal(n.step, 'mutants')
+  cli('run-tests', '--state', s.state)
+  const st = status(s)
+  assert.equal(st.mutants, null, '記録しない')
+  assert.equal(st.pending, null, 'pending を捨てる')
+  assert.notEqual(st.stopped && st.stopped.stop, 'blocked')
+  assert.equal(cli('next', '--state', s.state).step, 'checks', '新しい impl_key で次の next から回復する')
+})
+
+test('#326 full: mutants の path が repo で symlink なら提出を拒む', async (t) => {
+  const units = [{ paths: ['src/app.mjs', 'src/alias.mjs'], tests: ['src/add.test.mjs', 'src/hang.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+  const s = await toFull(t, { units })
+  s.linkRepo('src/alias.mjs', 'app.mjs')
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b', { path: 'src/alias.mjs' })] }).ok, false)
+  const ok = submit({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b')] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#326 full: mutants の path が単位の paths にあっても repo に無いファイルなら提出を拒む', async (t) => {
+  const units = [{ paths: ['src/app.mjs', 'src/missing.mjs'], tests: ['src/add.test.mjs', 'src/hang.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+  const s = await toFull(t, { units })
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b', { path: 'src/missing.mjs' })] }).ok, false)
+})
+
+// T のファイルを持たない単位: tests が全て test_uses にある code の単位（U2）と、code でない単位（U3）。
+const NO_T_UNITS = [
+  ...AFTER_UNITS,
+  { id: 'U2', paths: ['src/b.mjs'], tests: ['src/old.test.mjs'], test_uses: ['src/old.test.mjs'] },
+  { id: 'U3', kind: 'doc', paths: ['README.md'], tests: [], test_uses: [] },
+]
+for (const [what, m] of [
+  ['tests が全て test_uses にある単位', mutant('b = 1', 'b = 2', { unit: 'U2', path: 'src/b.mjs' })],
+  ['code でない単位', mutant('使い方', '使わない', { unit: 'U3', path: 'README.md' })],
+]) {
+  test(`#326 full: T のファイルを持たない単位（${what}）の変異は提出を拒む`, async (t) => {
+    const s = await toFull(t, {
+      files: { ...AFTER_FILES, 'src/old.test.mjs': TESTS.vacuous, 'README.md': '# 使い方\n' },
+      units: NO_T_UNITS,
+      extraImpl: { 'src/b.mjs': 'export const b = 1\n' },
+    })
+    await driveUntil(s.state, 'e2e', {}, { out: s.d })
+    const { submit } = openE2e(s.state)
+    assert.equal(submit({ reasons: [INTENDED], mutants: [m] }).ok, false)
+    const ok = submit({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b')] })
+    assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+  })
+}
+
+test('#326 full: e2e の波の途中で中断（pending が残る）した後に full を頼むと終了状態 0 で受け、next が同じ呼び出しを返す', async (t) => {
+  const s = await toFull(t)
+  const n = await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  assert.equal(n.step, 'e2e')
+  const f = cli('full', '--state', s.state)
+  assert.equal(f.code, 0, JSON.stringify(f))
+  const again = cli('next', '--state', s.state)
+  assert.equal(again.step, 'e2e')
+  assert.equal(again.call_id, n.call_id, '同じ呼び出し')
+})
+
+test('#326 full: repo に読み出し専用（0o444）の実装のファイルがあっても、写しで書けて変異が当たり、戻る', async (t) => {
+  const s = await toFull(t)
+  chmodSync(path.join(s.repo, 'src', 'app.mjs'), 0o444)
+  const kill = mutant('a + b', 'a - b')
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [kill] }) })
+  assert.equal(r.stop.stop, 'complete')
+  const st = status(s)
+  assert.equal(st.mutants.readable, true, JSON.stringify(st.unseen))
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['killed'])
+  const w = lastWork(r, 'mutants')
+  assert.equal(s.readWork(w, 'src/app.mjs'), s.readRepo('src/app.mjs'), '写しの実装のファイルが戻る')
+})
+
+test('#326 full: mutants の why が空の提出は拒み、台帳は壊れず、続く正しい提出で mutants まで流して status を書ける', async (t) => {
+  const s = await toFull(t)
+  let calls = 0
+  const log = []
+  const r = await s.drive({
+    e2e: ({ writeEvidence }) => {
+      calls += 1
+      writeEvidence('e2e.log', 'exit 0: ok\n')
+      return e2eReport({ reasons: [INTENDED], mutants: [calls === 1 ? mutant('a + b', 'a - b', { why: '' }) : mutant('a + b', 'a - b')] })
+    },
+  }, { log })
+  const submits = log.flatMap((x) => x.submits)
+  assert.equal(submits[0].ok, false, `why が空の提出を拒む: ${JSON.stringify(submits[0])}`)
+  assert.ok(submits.some((x) => x.ok === true), JSON.stringify(submits))
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.equal(st.mutants.readable, true)
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['killed'])
+  assert.ok(st.mutants.results.every((x) => x.why !== ''))
+})
+
+test('#326 full: mutants の find が重なって 2 回現れる（本文 aaa に find aa）なら、ちょうど 1 回でないので提出を拒む', async (t) => {
+  const s = await toFull(t, { impl: `${IMPL}export const pad = "aaa"\n` })
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [INTENDED], mutants: [mutant('aa', 'ab')] }).ok, false)
+  const ok = submit({ reasons: [INTENDED], mutants: [mutant('"aaa"', '"aab"')] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#326 full: 単位の paths にテストが直接実行する 0o755 のファイルがあり、テストを落とさない変異を当てると、実行の bit が保たれて survived になる（EACCES で killed にならない）', async (t) => {
+  const RUN_TEST = "import { spawnSync } from 'node:child_process'\nconst r = spawnSync('./bin/run.sh', { encoding: 'utf8' })\nif (r.status !== 0) throw new Error('bin/run.sh が 0 で終わらない')\n"
+  const files = { ...AFTER_FILES, 'src/run.test.mjs': RUN_TEST }
+  const units = [{ paths: ['src/app.mjs', 'bin/run.sh'], tests: ['src/add.test.mjs', 'src/hang.test.mjs', 'src/run.test.mjs'], test_uses: ['src/smoke.test.mjs'] }]
+  const s = await toFull(t, { files, units, extraImpl: { 'bin/run.sh': '#!/bin/sh\necho ok\n' } })
+  chmodSync(path.join(s.repo, 'bin', 'run.sh'), 0o755)
+  const keep = mutant('echo ok', 'echo changed', { path: 'bin/run.sh', why: 'bin/run.sh の出力を変えるが、どのテストも出力を確かめない' })
+  const r = await s.drive({
+    e2e: e2eWith({ reasons: [INTENDED, { path: 'src/run.test.mjs', verdict: 'intended', quote: 'bin/run.sh が 0 で終わらない' }], mutants: [keep] }),
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.equal(st.checks.passed, true, '実装の後の T1 は repo のままで通る')
+  assert.equal(st.mutants.readable, true, JSON.stringify(st.unseen))
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['survived'], `実行の bit が落ちると EACCES で落ちて killed になる: ${JSON.stringify(st.mutants.results)}`)
+  const w = lastWork(r, 'mutants')
+  assert.equal(statSync(s.workPath(w, 'bin/run.sh')).mode & 0o111, 0o111, '変異の後に戻した写しも実行の bit を持つ')
 })

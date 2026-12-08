@@ -1,27 +1,35 @@
-// verify の CLI（references/design.md）。check の shell なし実行、通しの実行と証拠照合、振る舞いの指摘の再現を行い out/verify/status.json を出力する。
+// verify の CLI（references/design.md）。check の shell なし実行、通しの実行と証拠照合、テストの検出力（実装の前の実行と変異）、
+// 振る舞いの指摘の再現を行い out/verify/status.json を出力する。
 // 台帳・契約・ログ・証拠の読み書きは ledger の API だけを使う（INV-1・INV-2・INV-3）。
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, readContract, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseCheckArgv,
-  reproTodo, statusOf, submitE2e, submitRepro, syncDesignInfo,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
+  reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
+// 役を起動せず scripts だけが流す段。
+const SCRIPT_STEPS = ['checks', 'before', 'mutants']
+// テストの argv を流す写しの置き場（自分の置き場からの相対）。
+const WORK = 'work'
 
 const FLAGS = {
-  init: ['state', 'repo', 'mode', 'check', 'phase', 'file', 'roles', 'max-agents-total'],
+  init: ['state', 'repo', 'mode', 'check', 'test', 'phase', 'file', 'roles', 'max-agents-total'],
   next: ['state'],
   'run-checks': ['state'],
+  'run-tests': ['state'],
+  before: ['state'],
+  full: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
@@ -90,7 +98,21 @@ function implKeyOf(L) {
 function syncState(L, stateArg) {
   const design = readContract(stateArg, KIND.DESIGN)
   syncDesignInfo(L, design)
+  syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
   L.impl_key = implKeyOf(L)
+}
+
+// 実装の前の実行は、test の契約が complete になってから頼める。
+function requireTestsDone(stateArg) {
+  const st = readContract(stateArg, KIND.TEST_STATUS)
+  if (!st || !st.stopped || st.stopped.stop !== 'complete') throw fail('test の契約（out/test/status.json）が無いか complete でない（test を終えてから流す）')
+}
+
+// repo のテストのファイル（test の契約の tests_hash の和）のうち、hash が契約と違う path。
+function testsDrift(L) {
+  const want = testsHashOf(L)
+  const hs = hashFiles(want.map((x) => path.resolve(L.repo, x.path)))
+  return want.filter((x) => hs[path.resolve(L.repo, x.path)] !== x.hash).map((x) => x.path)
 }
 
 function loadFindingsFromSource(stateArg, o) {
@@ -148,8 +170,11 @@ function cmdInit(o) {
   const repo = path.resolve(need(o, 'repo'))
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
   const mode = o.mode || 'full'
-  if (!['full', 'repro'].includes(mode)) throw fail(`--mode は full か repro: ${mode}`)
-  const checks = arr(o.check).map((raw, i) => parseCheckArgv(raw, i))
+  if (!['before', 'full', 'repro'].includes(mode)) throw fail(`--mode は before・full・repro のどれか: ${mode}`)
+  if (mode === 'before') requireTestsDone(stateArg)
+  const test = o.test === undefined ? null : parseArgv(o.test, '--test')
+  // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
+  const checks = [...arr(o.check).map((raw, i) => parseCheckArgv(raw, i)), ...(test ? [{ id: 'T1', argv: test }] : [])]
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -157,27 +182,29 @@ function cmdInit(o) {
   const findings = mode === 'repro' || o.phase || o.file ? loadFindingsFromSource(stateArg, o) : []
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, checks, roles, config })
+    const L = newLedger({ mode, repo, checks, test, roles, config })
     syncState(L, stateArg)
     const added = addReproFindings(L, findings)
     H.init(L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
-    return { ok: true, state: path.resolve(stateArg), mode, checks: checks.length, repro_queued: added.length }
+    return { ok: true, state: path.resolve(stateArg), mode, checks: checks.length, test: !!test, repro_queued: added.length }
   })
 }
 
 // ---------------- next ----------------
+const scriptStep = (L, step) => (step === 'checks' ? { step, checks: L.checks } : { step })
+
 function cmdNext(o) {
   const stateArg = need(o, 'state')
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) {
-      if (L.pending.step === 'checks') {
+      if (SCRIPT_STEPS.includes(L.pending.step)) {
         syncState(L, stateArg)
-        if (L.pending.key === L.impl_key) return { step: 'checks', checks: L.checks }
-        // next 後に実装ファイルが変わった場合は古い checks 待ちを破棄して新しい impl_key でやり直す。
+        if (L.pending.key === L.impl_key) return scriptStep(L, L.pending.step)
+        // next 後に実装ファイルが変わった場合は古い待ちを破棄して新しい impl_key でやり直す。
         L.pending = null
       } else {
         return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
@@ -208,11 +235,11 @@ function cmdNext(o) {
       }
     }
 
-    if (d.step === 'checks') {
-      L.pending = { call_id: 'checks', step: 'checks', wave_id: 1, key: L.impl_key }
+    if (SCRIPT_STEPS.includes(d.step)) {
+      L.pending = { call_id: d.step, step: d.step, wave_id: 1, key: L.impl_key }
       L.stopped = null
       persist(H, L)
-      return { step: 'checks', checks: L.checks }
+      return scriptStep(L, d.step)
     }
 
     const { rows, plan } = buildWave(L, d.step)
@@ -300,6 +327,161 @@ function cmdRunChecks(o) {
   })
 }
 
+// ---------------- run-tests（#326。references/design.md「テストの検出力」） ----------------
+// テストの argv を写しで shell なしで流す。error か signal があれば終了コードを持たず（code: null）、終わり方（error.code、無ければ signal）を返す。
+function runTest(argv, cwd) {
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
+  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
+  const end = r.error ? String(r.error.code || r.error.message) : r.signal
+  return end ? { code: null, end, out } : { code: r.status, end: null, out }
+}
+const noCode = (end) => `終了コードが無い（${end}）`
+// repo の 1 つのファイルを写しへ戻す。拒まれたら、どのファイルかを repo からの path で添える（1 つのファイルの copyIn は木の中の path を持たない）。
+function restore(H, plan, rel) {
+  try {
+    H.copyIn(path.join(plan.repo, rel), `${plan.work}/${rel}`)
+  } catch (e) {
+    if (e instanceof LedgerError) throw new LedgerError(`${rel}: ${e.message}`, e.extra)
+    throw e
+  }
+}
+
+// 実装の前の実行: T を全て除いた写しを比べる元にし、T のファイルを 1 つずつ戻して流す。
+function runBefore(H, plan, exec) {
+  for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
+  const base = exec('base')
+  if (base.code !== 0) return { why: `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}`, results: [] }
+  const results = plan.T.map((f, i) => {
+    restore(H, plan, f.path)
+    const name = `f${i + 1}`
+    const r = exec(name)
+    H.removeOwn(`${plan.work}/${f.path}`)
+    return { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok: r.code === null ? null : r.code !== 0, reason: null, end: r.end }
+  })
+  return { why: null, results }
+}
+
+// 変異: 変異を当てない写しを比べる元にし、変異ごとに当てて流し、落ちたらその単位の T を除いて流し直す。
+function runMutants(H, plan, exec) {
+  const base = exec('base')
+  if (base.code !== 0) return { why: `変異を当てない写しが${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}（写しが元と同じに動かない）`, results: [] }
+  const results = plan.mutants.map((m, i) => {
+    const rel = `${plan.work}/${m.path}`
+    H.writeOwn(rel, H.readOwn(rel).replace(m.find, () => m.replace))
+    const logs = [`m${i + 1}-1`]
+    const first = exec(logs[0])
+    const mine = plan.T.filter((f) => f.unit === m.unit)
+    let verdict = 'unattributed'
+    let end = first.end
+    if (first.code === 0) verdict = 'survived'
+    else if (first.code !== null && mine.length) {
+      for (const f of mine) H.removeOwn(`${plan.work}/${f.path}`)
+      logs.push(`m${i + 1}-2`)
+      const second = exec(logs[1])
+      end = second.end
+      if (second.code === 0) verdict = 'killed'
+      for (const f of mine) restore(H, plan, f.path)
+    }
+    restore(H, plan, m.path)
+    return { unit: m.unit, path: m.path, why: m.why, verdict, logs, end: verdict === 'unattributed' ? end : null }
+  })
+  return { why: null, results }
+}
+
+function cmdRunTests(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  // 1) lock の中で、repo のテストのファイルが test の契約の指紋と同じで、impl_key が pending の鍵と同じことを照らし、
+  //    この run-tests の番号を pending の run に置く（後から始めたものが勝つ。references/design.md「同時に流さない」）。
+  const plan = H.withLock(() => {
+    const L = H.load(validate)
+    const P = L.pending
+    if (!P || !['before', 'mutants'].includes(P.step)) throw fail('流すテストが無い（next が before か mutants を返した後に流す）')
+    syncState(L, stateArg)
+    const drift = testsDrift(L)
+    if (drift.length) {
+      L.pending = null
+      L.stopped = { stop: 'blocked', cause: 'input', reasons: [`テストのファイルが test の契約の指紋と違う: ${drift.join(', ')}`] }
+      persist(H, L)
+      throw fail(L.stopped.reasons[0])
+    }
+    if (L.impl_key !== P.key) {
+      L.pending = null
+      persist(H, L)
+      throw fail('next の後に実装かテストのファイルが変わった（next からやり直す）')
+    }
+    L.test_seq += 1
+    P.run = L.test_seq
+    persist(H, L)
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+  })
+
+  // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
+  //    後の番号の写しは、自分より後に始めた（記録する側の）run-tests が使っているので消さない。ログは記録の時に書く。
+  const runs = []
+  const cwd = H.ownPath(plan.work)
+  const exec = (name) => {
+    const r = runTest(plan.argv, cwd)
+    runs.push({ name, ...r })
+    return r
+  }
+  for (let k = 1; k < plan.run; k++) {
+    try { H.removeOwn(`${WORK}/${k}`) } catch { /* 前の写しの掃除だけ。新しい番号の写しの結果に入らない */ }
+  }
+  let out
+  try {
+    H.copyIn(plan.repo, plan.work, { exclude: ['.git'] })
+    out = (plan.step === 'before' ? runBefore : runMutants)(H, plan, exec)
+  } catch (e) {
+    if (!(e instanceof LedgerError)) throw e
+    out = { why: `repo を写せない: ${e.message}`, results: [] }
+  }
+
+  // 3) lock の中で、先に番号を、後に指紋を照らし直し、変わっていなければ 1 回で記録する。
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (!L.pending || L.pending.run !== plan.run) {
+      throw fail('後から始めた run-tests か next が pending を置き換えた（記録しない。next から続ける）')
+    }
+    // run は run-tests だけが置き、pending の step と key を変えずに置くので、番号が一致すれば step と key も流す前と同じ。
+    syncState(L, stateArg)
+    if (testsDrift(L).length || L.impl_key !== plan.key) {
+      L.pending = null
+      persist(H, L)
+      throw fail('テストの実行中に repo の実装かテストのファイルが変わった（記録しない。next からやり直す）')
+    }
+    const logOf = (name) => `tests/${plan.step}-${plan.run}-${name}.log`
+    for (const r of runs) H.writeOwn(logOf(r.name), r.out)
+    const baseRun = runs.find((r) => r.name === 'base')
+    if (!baseRun) H.writeOwn(logOf('base'), out.why)
+    const baseline = { code: baseRun ? baseRun.code : null, log: logOf('base') }
+    const readable = out.why === null
+    const why = readable ? null : `${out.why}（ログ: ${baseline.log}）`
+    if (plan.step === 'before') {
+      const results = out.results.map((r) => ({ ...r, log: logOf(r.log) }))
+      L.before_run = { tests_hash: plan.tests_hash, readable, why, baseline, results }
+      // 出来事はファイルの中身（path, hash）ごとに 1 回（references/design.md「出来事はファイルの中身ごとに 1 回」）。
+      const reported = new Set(L.before_reported.map((x) => `${x.path}\0${x.hash}`))
+      for (const r of results) {
+        if (r.ok !== false || reported.has(`${r.path}\0${r.hash}`)) continue
+        L.before_reported.push({ path: r.path, hash: r.hash })
+        reported.add(`${r.path}\0${r.hash}`)
+        addEvent(L, { stage: 'before', kind: 'test_failed', text: `実装の前に通った: ${r.path}`, ref: r.path, unit: r.unit })
+      }
+    } else {
+      const results = out.results.map((r) => ({ ...r, logs: r.logs.map(logOf) }))
+      L.mutants_run = { key: plan.key, readable, why, baseline, results }
+      for (const r of results) {
+        if (r.verdict === 'survived') addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
+      }
+    }
+    L.pending = null
+    L.stopped = null
+    persist(H, L)
+    return { ok: true, step: plan.step, work: plan.work, readable, results: out.results.length }
+  })
+}
+
 // ---------------- ingest / closeWave ----------------
 const progressOf = () => 'submits'
 
@@ -373,7 +555,7 @@ function cmdIngest(o) {
   const H = ledgerOf(o)
   H.withLock(() => {
     const cur = H.load(validate)
-    if (cur.pending && cur.pending.step === 'checks') throw fail('checks は ingest ではなく run-checks で実行する')
+    if (cur.pending && SCRIPT_STEPS.includes(cur.pending.step)) throw fail(`${cur.pending.step} は ingest ではなく run-checks・run-tests で実行する`)
   })
   let rejected = []
   const L = H.ingest({ call: need(o, 'call'), resultFile: path.resolve(need(o, 'result')) }, {
@@ -395,7 +577,7 @@ function nextWaveOrHalt(L, P) {
     return { halt: true, halt_kind: 'time', reason: '時間上限に近づいた' }
   }
   const d = decide(L)
-  if (d.stop || d.step === 'checks') return { halt: true, halt_kind: 'stop', reason: (d.reasons && d.reasons[0]) || d.stop || d.step }
+  if (d.stop || SCRIPT_STEPS.includes(d.step)) return { halt: true, halt_kind: 'stop', reason: (d.reasons && d.reasons[0]) || d.stop || d.step }
   if (P.next) return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
   const { rows, plan } = buildWave(L, d.step, P.rows_total || 0)
   if (!rows.length) return { halt: true, halt_kind: 'limit', reason: '起動数の上限に達した' }
@@ -414,7 +596,7 @@ function cmdClaim(o) {
       if (at === 'old') return { ok: true, done: true }
       if (at === 'next') promoteWave(L, P)
       const d = decide(L)
-      if (d.stop || d.step === 'checks') return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
+      if (d.stop || SCRIPT_STEPS.includes(d.step)) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
 
       const done = new Set(P.done_tasks[w.id] || [])
       const planned = arr((P.plan || {})[w.id]).filter((id) => {
@@ -455,6 +637,8 @@ function cmdQuery(o) {
       const P = L.pending
       if (P && P.step === 'e2e') {
         if (taskId !== 'e2e') throw fail(`e2e 段の task は e2e のみ: ${taskId}`)
+        syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
+        const T = switchedTests(L)
         return {
           ok: true,
           inputs: {
@@ -462,6 +646,12 @@ function cmdQuery(o) {
             evidence_dir: evidenceDir,
             design: { version: L.design_version, arch_file: L.arch_file, units: L.units },
             checks: L.checks_run,
+            // 落ちた理由の要るファイルと、変異を当てる単位（#326）。
+            tests: {
+              argv: L.test,
+              before: reasonsTodo(L).map((r) => ({ path: r.path, unit: r.unit, code: r.code, log_path: H.ownPath(r.log) })),
+              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path) })),
+            },
             answers: arr(L.answers),
             hints: H.hints(),
           },
@@ -494,6 +684,13 @@ function cmdQuery(o) {
 }
 
 // ---------------- submit ----------------
+// repo のファイルの本文（変異の find を数える）。読めなければ null。
+// 通常のファイルでなければ（無い・symlink）null。
+function readRepoText(repo, rel) {
+  const f = path.resolve(repo, rel)
+  try { return lstatSync(f).isFile() ? readFileSync(f, 'utf8') : null } catch { return null }
+}
+
 function cmdSubmit(o) {
   const stateArg = need(o, 'state')
   const H = ledgerOf(o)
@@ -522,7 +719,8 @@ function cmdSubmit(o) {
       } else if (outside.length) {
         ps = [`検証中に repo のファイルを変更した: ${outside.join(', ')}`]
       } else if (P.step === 'e2e') {
-        ps = submitE2e(L, result, { evidenceDir, checkEvidence })
+        syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
+        ps = submitE2e(L, result, { evidenceDir, checkEvidence, readLog: (rel) => H.readOwn(rel), readRepo: (rel) => readRepoText(L.repo, rel) })
       } else if (P.step === 'repro') {
         ps = submitRepro(L, taskId, result, { evidenceDir, checkEvidence })
       } else {
@@ -568,6 +766,26 @@ function cmdRepro(o) {
       persist(H, L)
     }
     return { ok: true, added, total: L.repro_queue.length }
+  })
+}
+
+// 既にある台帳に実装の前の実行（before）か実装の後の検証（full）を頼む（#326）。
+function cmdSetMode(o, mode) {
+  const stateArg = need(o, 'state')
+  if (mode === 'before') requireTestsDone(stateArg)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.pending) {
+      // 中断の後の再開: mode が同じなら何も変えずに受け、続く next が開いている段を返す。
+      if (L.mode === mode) return { ok: true, mode, pending: L.pending.step }
+      throw fail(`未回収の呼び出し（pending）が開いているため ${mode} を頼めない（mode が ${L.mode}）`)
+    }
+    syncState(L, stateArg)
+    L.mode = mode
+    L.stopped = null
+    persist(H, L)
+    return { ok: true, mode }
   })
 }
 
@@ -625,7 +843,8 @@ function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 const COMMANDS = {
-  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
+  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'),
+  ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 
