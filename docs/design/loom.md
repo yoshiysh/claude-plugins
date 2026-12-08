@@ -352,7 +352,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 同じ前提の直しが 2 回落ちたら、直すのをやめて前提を確かめる | retro（[スキル retro](#スキル-retro)）。規約の側は agent-work の [反復を収束させる](../guidelines/agent-work.md#反復を収束させる) の具体化（S11） | `skills/principle-attack-the-premise/SKILL.md` |
 | 生成物は一度通しで実行し、後片付けの後も証拠が残ることまで確かめて納品する | verify と、create・update の完了の条件 | `skills/create-verification-skill/SKILL.md`、`skills/principle-prove-it-works/SKILL.md` |
 | スキルの編集を実験として扱う（旧版と新版のブラインドの比較、評価だと分かる名前を伏せる、遵守は transcript で判定） | skill-creator-best-practices（S11）。loom のスキルではない | `skills/poteto-mode/playbooks/eval.md` |
-| 規則は「構造 > 型 > lint > テスト > 文書」の順に置き、過去の実例で落ちることを示す | agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の具体化（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件に当てる | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md` |
+| 規則は「構造 > 型 > lint > テスト > 文書」の順に置き、過去の実例で落ちることを示す | 正本は [配置の原則](skill-design-patterns.md#配置の原則) と [機械で確かめる](skill-design-patterns.md#機械で確かめる) で、agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) はそれを参照してスキル以外の作業に当てる（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件に当てる | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md` |
 | principle を leaf に分け、索引だけを常に読み、読んだ leaf だけを名前で挙げる | [未決](#未決) の 1 | `skills/poteto-mode/SKILL.md` の Non-negotiables |
 
 **取り込まないもの。**
@@ -451,7 +451,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 
 ### S11 規約
 
-- やること：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) に規則の置き場の順と過去の実例で落ちることの証明を、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる) に前提の検証を、skill-creator-best-practices にスキルの編集を実験として扱うことを足す。既存の節を更新し、節を増やさない。
+- やること：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) から、規則の置き場の順と過去の実例で落ちることの証明の正本（[配置の原則](skill-design-patterns.md#配置の原則)・[機械で確かめる](skill-design-patterns.md#機械で確かめる)）を参照して、スキル以外の作業にも当てることを、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる) に前提の検証を、skill-creator-best-practices にスキルの編集を実験として扱うことを足す。既存の節を更新し、節を増やさない。
 - 完了の条件：足した規則ごとに、守らせるもの（構造・検査・レビュー）が対になっている。
 
 ## 未確認の前提
