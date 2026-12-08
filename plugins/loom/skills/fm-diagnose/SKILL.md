@@ -1,7 +1,7 @@
 ---
 name: fm-diagnose
 description: >
-  formal-method の原因分類段（状態空間 7: causes）を担う内部スキル。確定済みの契約ファイルと対象ファイルから、
+  fm-run の原因分類段（状態空間 7: causes）を担う内部スキル。確定済みの契約ファイルと対象ファイルから、
   反例・未対応組合せ・問いの各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
   formal-method-core validate-contract で検証して out/causes.json を確定する。作成側の作業記録は読まず、修正提案や対象・成果物の修正は行わない。
   対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, and questions into out/causes.json）.

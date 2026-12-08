@@ -1,10 +1,11 @@
 # verification: formal-method を状態空間ごとのスキル群に分割し、決定的処理を Rust へ一本化する
 
 > 注記: formal-method と fm-* は、2026-12-08 に plugin `verification` から plugin `loom` へ移した。path と呼び出し名は今の置き場に直し、決定と経緯の文の「`verification` plugin」は当時の名前のまま残す。
+> 注記: 同じ日に、利用者の判断で router を `formal-method` から `fm-run` に改名し、内部スキル `fm-*` と接頭辞を揃えた。決定 4 の文は当時のまま残し、それ以外の今の構成を述べる箇所は `fm-run` に直す。
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/formal-method/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -29,7 +30,7 @@
 
 | 決めること | 判断 |
 |---|---|
-| 配置と名前 | `plugins/loom/skills/` に router `formal-method` と内部スキル 6 つ（`fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose`）を兄弟として置く（決定 1・決定 4）。内部スキルは `disable-model-invocation: true` |
+| 配置と名前 | `plugins/loom/skills/` に router `fm-run` と内部スキル 6 つ（`fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose`）を兄弟として置く（決定 1・決定 4）。内部スキルは `disable-model-invocation: true` |
 | 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く（決定 2・決定 5） |
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
@@ -47,11 +48,11 @@
 
 ## 状態空間の境界と契約ファイル
 
-1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/formal-method/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
+1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
 
 ```mermaid
 flowchart TD
-    Router["formal-method (Router)"]
+    Router["fm-run (Router)"]
     S0["0. request.json / manifest.json<br/>Rust: intake"]
     S1["1. inventory.json<br/>fm-extract + Rust: check-inventory"]
     S2["2. models/*.json / mapping.json<br/>fm-model + Rust: check-model"]
@@ -99,7 +100,7 @@ flowchart TD
 
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
-| `formal-method` | `loom:formal-method` | `false`（通常入口） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
+| `fm-run` | `loom:fm-run` | `false`（通常入口） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
@@ -130,7 +131,7 @@ flowchart TD
 | INV-V2 | **状態空間の単一所有者**: 各契約ファイル `out/<contract>` を書ける Rust サブコマンドを 1 対 1 に固定し（例: `check-inventory` は `inventory` のみ、`run-checks` は `checks` のみ）、呼び出し側の自己申告（`producer` 等）で書き込み先を切り替える汎用口を作らない | `formal-method-core` の各書き込みサブコマンドが固定の `StateSpace` だけを書く構造にし、単体テストで他の `out/<contract>` に書かれないことを確かめる（FM-2 で導入） |
 | INV-V3 | **呼ぶ側を知らない**: 内部スキルの入力および契約スキーマ（`ContractMeta`・`DecisionLogEntry`・各 `Contract*`）に、呼ぶ側や生成したスキルを示す欄（`caller`, `invoked_by`, `checked_by`, `producer` 等）を置かない | `tests/schema.rs` で `core.schema.json` の全契約定義を `$ref`・入れ子まで再帰走査し、禁止欄が存在しないことを保証する（FM-1 で導入）。内部スキル内の文字列比較も静的検査する（FM-5 で導入） |
 | INV-V4 | **契約スキーマの強制**: 全ての契約ファイルは `core.schema.json` の `$defs` に合致しなければ書き込み・読み込みともに拒む | `formal-method-core` の単体テストで、欠損・余剰欄（`payload` 含む）・型不一致の契約 JSON が全て拒否されることを確かめる（FM-2 で導入） |
-| INV-V5 | **依存の向きと資料分離**: スキル呼び出しは `formal-method` → `{fm-extract, fm-model, fm-decompose, fm-plan, fm-review, fm-diagnose}` の一方向 DAG とし、循環と横の直接呼び出しを禁じる。`fm-review` と `fm-diagnose` は作成側の作業記録・会話を受け取らない | 各 `SKILL.md` の呼び出し宣言からグラフを導出して非循環を照合する（FM-5 で導入、FM-8 で全スキル対象に拡大）。`fm-review` / `fm-diagnose` へ渡す資料一覧に作成側の作業記録が含まれないことをテストで照合する（FM-7 で導入） |
+| INV-V5 | **依存の向きと資料分離**: スキル呼び出しは `fm-run` → `{fm-extract, fm-model, fm-decompose, fm-plan, fm-review, fm-diagnose}` の一方向 DAG とし、循環と横の直接呼び出しを禁じる。`fm-review` と `fm-diagnose` は作成側の作業記録・会話を受け取らない | 各 `SKILL.md` の呼び出し宣言からグラフを導出して非循環を照合する（FM-5 で導入、FM-8 で全スキル対象に拡大）。`fm-review` / `fm-diagnose` へ渡す資料一覧に作成側の作業記録が含まれないことをテストで照合する（FM-7 で導入） |
 
 ## D4 の改定と run-daemon の廃止
 

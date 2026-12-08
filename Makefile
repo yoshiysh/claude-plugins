@@ -46,7 +46,7 @@ runtime-deps: $(RUNTIME_STAMP)
 # loom プラグインの formal-method の決定的な処理を担う実行体 formal-method-core（#264 / #291）。テストターゲットは前提に持つ。
 # stamp は crate の src・Cargo.toml・Cargo.lock と、実行体が include_str! で読む core.schema.json に依る。
 CORE_CRATE := plugins/loom/crates/formal-method-core
-CORE_SCHEMA_JSON := plugins/loom/skills/formal-method/references/core.schema.json
+CORE_SCHEMA_JSON := plugins/loom/skills/fm-run/references/core.schema.json
 CORE_STAMP := $(CORE_CRATE)/target/release/.core-bin.stamp
 CORE_ENV := FORMAL_METHOD_CORE_BIN=$(abspath plugins/loom/crates/formal-method-core/target/release/formal-method-core)
 $(CORE_STAMP): $(CORE_CRATE)/Cargo.toml $(CORE_CRATE)/Cargo.lock $(CORE_CRATE)/src/ $(wildcard $(CORE_CRATE)/src/*.rs) $(CORE_SCHEMA_JSON)

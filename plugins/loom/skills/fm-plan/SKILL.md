@@ -1,7 +1,7 @@
 ---
 name: fm-plan
 description: >
-  formal-method の計画段（状態空間 4: plan）を担う内部スキル。確定済みの out/inventory.json・out/models/*.json・out/mapping.json・out/partitions.json から、
+  fm-run の計画段（状態空間 4: plan）を担う内部スキル。確定済みの out/inventory.json・out/models/*.json・out/mapping.json・out/partitions.json から、
   性質ごとの道具選定・検査対象ごとの時間上限と範囲・検出能力確認用の変異を設計し、
   formal-method-core（plan-skeleton / check-plan / validate-contract）で単体検証を完結させて out/plan.json を確定する。
   確定した out/plan.json は単独で formal-method-core run-checks に渡して再現実行・再実行できる。

@@ -1,7 +1,7 @@
 ---
 name: fm-decompose
 description: >
-  formal-method の上流段（状態空間 3: partitions）を担う内部スキル。確定済みの out/models/*.json・out/mapping.json・out/request.json から、
+  fm-run の上流段（状態空間 3: partitions）を担う内部スキル。確定済みの out/models/*.json・out/mapping.json・out/request.json から、
   formal-method-core（derive-graph / partition-assemble / check-compose / validate-contract）を使って依存グラフと分割候補を導出し、
   候補ごとの採否・境界の前提/保証・部分契約・合成条件を設計・照合して out/partitions.json を確定する。
   対象外: 性質抽出・モデル本体作成・計画・ソルバ実行・独立確認（Use internally when deciding decomposition candidates, boundaries, and composition conditions into out/partitions.json）.

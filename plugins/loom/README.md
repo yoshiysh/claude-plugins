@@ -5,7 +5,7 @@
 
 - 目標の固定から設計・テスト・実装・検証・検査・振り返りまでを、台帳（ledger）を経糸に 1 スキル 1 責務で回すスキル群。router `loom` が流れを進め、各スキルは呼ぶ側を知らずに単独でも使える（旧 coverage-build・coverage-audit・coverage-search を分けたもの）
 - 要求文書・仕様書を日本語で作成・レビューする prd-spec（plugin `workflow` から移した）
-- 要求・仕様・コードを形式手法（SMT 等）で機械的に検証する formal-method と内部スキル fm-*（旧 plugin `verification` から移した）。状態空間ごとの契約ファイル（`out/*.json`）と Rust 実行体（`crates/formal-method-core`）を介して、router と 6 つの内部スキルが連携する
+- 要求・仕様・コードを形式手法（SMT 等）で機械的に検証する fm-run（旧 formal-method）と内部スキル fm-*（旧 plugin `verification` から移した）。状態空間ごとの契約ファイル（`out/*.json`）と Rust 実行体（`crates/formal-method-core`）を介して、router と 6 つの内部スキルが連携する
 
 ## 収録スキル
 
@@ -23,7 +23,7 @@
 | `locate` | `/loom:locate` | 通常入口 | 依頼の用語から対象 repo のファイルを特定する |
 | `ledger` | `/loom:ledger` | 通常入口 | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログを読む |
 | `prd-spec` | `/loom:prd-spec` | 通常入口 | 要求文書・仕様書を日本語で作成・レビューする |
-| `formal-method` | `/loom:formal-method` | 通常入口（router） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
+| `fm-run` | `/loom:fm-run` | 通常入口（router） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
 | `fm-extract` | 内部スキル | `disable-model-invocation: true` | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |
 | `fm-model` | 内部スキル | `disable-model-invocation: true` | 性質を形式モデルと対応表へ写し `out/models/*.json`・`out/mapping.json` を確定する |
 | `fm-decompose` | 内部スキル | `disable-model-invocation: true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め `out/partitions.json` を確定する |
@@ -36,10 +36,10 @@
 ```
 /loom:loom <依頼内容>
 /loom:prd-spec <依頼内容>
-/loom:formal-method <依頼内容>
+/loom:fm-run <依頼内容>
 ```
 
-formal-method の実行には `z3` と Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
+fm-run の実行には `z3` と Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
 
 ```bash
 cargo install --locked --path crates/formal-method-core

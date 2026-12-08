@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/yoshiysh/claude-plugins/blob/main/plugins/loom/skills/formal-method/references/core.schema.json",
+  "$id": "https://github.com/yoshiysh/claude-plugins/blob/main/plugins/loom/skills/fm-run/references/core.schema.json",
   "title": "formal-method-core の入出力の型と列挙",
   "description": "実行体 formal-method-core のサブコマンドの入出力（<Subcommand>Input・<Subcommand>Output）、担当の下書きの型、状態空間の契約ファイル（StateSpace・ContractMeta・Contract*・DecisionLogEntry）、実行体と CLI が共に読む列挙の正本。x-core は実行体の名前・版・上限・名前付きの値・固定の文を持つ。",
   "$defs": {

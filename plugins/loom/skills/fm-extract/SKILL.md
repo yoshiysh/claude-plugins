@@ -1,7 +1,7 @@
 ---
 name: fm-extract
 description: >
-  formal-method の上流段（状態空間 1: inventory）を担う内部スキル。stateDir 内の out/request.json と out/manifest.json、
+  fm-run の上流段（状態空間 1: inventory）を担う内部スキル。stateDir 内の out/request.json と out/manifest.json、
   および対象ファイルの指定範囲から、出所付きの要素・検証すべき性質・形式化可否・外部依存を抽出し、
   formal-method-core（extract-skeleton / check-inventory / validate-contract）で照合して out/inventory.json を確定する。
   対象外: モデル化・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when extracting cited properties into out/inventory.json）.
