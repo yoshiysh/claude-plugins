@@ -1,19 +1,40 @@
 // verify のテストの道具。
 // INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
 import { hashFiles, workflowSource } from '../../ledger/scripts/api.mjs'
 import { main } from './verify-cli.mjs'
 
 export const SOURCE = workflowSource('verify-run.js', import.meta.url)
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
 
+// verify の CLI の絶対 path（偽のテストの道具の中から、子プロセスとして run-tests・next を流すため）。
+export const CLI = fileURLToPath(new URL('./verify-cli.mjs', import.meta.url))
+
+// 木の中のディレクトリ（symlink は辿らない）に所有者の読み書きと辿る権限を足す。テストが残した読み出し専用のディレクトリや
+// 権限 0 のファイルで、後始末が EACCES で落ちないため。
+export function makeWritable(dir) {
+  const rec = (p) => {
+    let st
+    try { st = lstatSync(p) } catch { return }
+    if (st.isSymbolicLink()) return
+    try { chmodSync(p, (st.mode & 0o777) | (st.isDirectory() ? 0o700 : 0o600)) } catch { /* 後始末の手助けだけ */ }
+    if (st.isDirectory()) for (const e of readdirSync(p)) rec(path.join(p, e))
+  }
+  rec(dir)
+}
+
 export function tmp(t) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'verify-skill-')))
-  t.after(() => rmSync(d, { recursive: true, force: true }))
+  t.after(() => { makeWritable(d); rmSync(d, { recursive: true, force: true }) })
   return d
 }
+
+// 権限で読み書きを拒めない環境（root）か。権限の行はこのときだけ skip する。
+export const cannotDenyByMode = () => (typeof process.getuid === 'function' && process.getuid() === 0 ? 'root では権限で読み書きを拒めない' : false)
 
 export function cli(...argv) {
   const r = main(argv)
@@ -268,7 +289,7 @@ export const TESTS = {
   add: "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('add(1, 2) が 3 を返さない')\n",
   // 何も確かめない（実装が無くても通る）。
   vacuous: '// 何も確かめない\n',
-  // signal で自分を止める（時間切れと同じく終了コードを持たない）。
+  // signal で自分を止める（終了コードを持たない）。
   killed: "process.kill(process.pid, 'SIGKILL')\n",
   // 実装が無い間だけ signal で止まり、実装があれば通る。
   killedUntilImpl: "import { existsSync } from 'node:fs'\nif (!existsSync('src/app.mjs')) process.kill(process.pid, 'SIGKILL')\n",
@@ -277,8 +298,8 @@ export const TESTS = {
 export const IMPL = 'export const add = (a, b) => a + b\nexport const label = "app"\n'
 
 // 単位の形（design の契約の units の項）。
-export const unitOf = (docsDir, { id = 'U1', paths = ['src/app.mjs'], tests = [], test_uses = [], depends_on = [] } = {}) => ({
-  id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
+export const unitOf = (docsDir, { id = 'U1', kind = 'code', paths = ['src/app.mjs'], tests = [], test_uses = [], depends_on = [] } = {}) => ({
+  id, kind, title: `単位 ${id}`, responsibility: `${id} の責務`,
   paths, tests, test_uses, depends_on, covers: ['AC1'],
   design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docsDir, 'U1.md'), rounds: 0,
 })
@@ -325,6 +346,10 @@ function listTree(dir) {
 
 // テストの検出力の run を用意する。repo に偽の道具と files を置き、design の契約（units）と test の契約を置いて、--test つきで init する。
 // stateInRepo なら stateDir を repo の中（<repo>/.state）に置く。testStatus が false なら test の契約を置かない。
+// test は true（TEST_ARGV）・false（--test を渡さない）・argv の配列（その argv を渡す）のどれか。
+// files の値は文字列か、({ d, repo, state }) を受けて文字列を返す関数（repo と stateDir の外の path を本文に埋めるため）。
+// 写しの置き場の道具（workFiles・readWork・isWorkLink・putWork・workExists）は、run-tests の出力の work（置き場からの相対 path、
+// 例 'work/<run>'）を受ける。work を省くと置き場の work の木の全体。
 export function setupPower(t, { files = {}, units = null, args = [], init = true, testStatus = 'complete', stateInRepo = false, test = true } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
@@ -336,15 +361,17 @@ export function setupPower(t, { files = {}, units = null, args = [], init = true
   putFile(docsDir, '_architecture.md', '# 方式設計\n')
   putFile(docsDir, 'U1.md', '# U1\n')
   putFile(repo, 'tool.mjs', toolText(runsFile))
-  for (const [rel, text] of Object.entries(files)) putFile(repo, rel, text)
+  for (const [rel, text] of Object.entries(files)) putFile(repo, rel, typeof text === 'function' ? text({ d, repo, state }) : text)
   const us = (units || [{ tests: Object.keys(files).filter((f) => f.endsWith('.test.mjs')) }]).map((u) => unitOf(docsDir, u))
   const des = designFixture(docsDir, { units: us })
   putContract(state, 'design', 'design.json', des)
   const putTest = (opts = {}) => putContract(state, 'test', 'status.json', testStatusFixture(repo, us, opts))
   if (testStatus) putTest({ stop: testStatus })
-  const initArgv = ['init', '--state', state, '--repo', repo, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []), ...args]
+  const testArgv = Array.isArray(test) ? test : (test ? TEST_ARGV : null)
+  const initArgv = ['init', '--state', state, '--repo', repo, ...(testArgv ? ['--test', JSON.stringify(testArgv)] : []), ...args]
   const r = init ? cli(...initArgv) : null
-  const work = path.join(state, 'verify', 'work')
+  const own = path.join(state, 'verify')
+  const workAt = (work, rel = '') => path.join(own, work || 'work', rel)
   return {
     d, repo, state, docsDir, design: des, units: us, r, initArgv,
     putTest,
@@ -356,10 +383,14 @@ export function setupPower(t, { files = {}, units = null, args = [], init = true
     repoHashes: () => hashFiles(listTree(repo).filter((f) => !f.startsWith('.state/')).map((f) => path.join(repo, f))),
     runs: () => (existsSync(runsFile) ? readFileSync(runsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
     readOwn: (rel) => readOwnFile(state, rel),
-    workFiles: () => listTree(work),
-    readWork: (rel) => readFileSync(path.join(work, rel), 'utf8'),
-    isWorkLink: (rel) => lstatSync(path.join(work, rel)).isSymbolicLink(),
-    putWork: (rel, text) => putFile(work, rel, text),
+    workPath: (work, rel = '') => workAt(work, rel),
+    workExists: (work) => existsSync(workAt(work)),
+    workFiles: (work) => listTree(workAt(work)),
+    readWork: (work, rel) => readFileSync(workAt(work, rel), 'utf8'),
+    isWorkLink: (work, rel) => lstatSync(workAt(work, rel)).isSymbolicLink(),
+    putWork: (work, rel, text) => putFile(workAt(work), rel, text),
+    // 偽の道具の中から流す子プロセスの印（repo と stateDir の外）。
+    marker: (name) => path.join(d, `marker-${name}`),
     drive: (handlers, opts = {}) => drive(state, handlers, { ...opts, out: d }),
   }
 }
@@ -400,4 +431,50 @@ export async function driveUntil(state, step, handlers = {}, { out, maxSteps = 1
     cli('ingest', '--state', state, '--call', n.call_id, '--result', f)
   }
   return null
+}
+
+// drive の結果のうち、最後に run-tests を流した段（step を渡せばその段）の出力の work（置き場からの相対の写しの path）。
+export function lastWork(driven, step = null) {
+  const rows = driven.steps.filter((x) => x.runTests && (!step || x.step === step))
+  return rows.length ? rows.at(-1).runTests.work : undefined
+}
+
+// 子プロセスとして流した CLI の印の環境変数。偽のテストのファイルは、これがある process の下でだけ親を止める
+// （テストの runner の中で流れる run-tests の親は runner そのものなので、止めてはならない）。
+export const NESTED_ENV = 'LOOM_VERIFY_TEST_NESTED'
+
+// verify の CLI を子プロセスとして流す（NESTED_ENV つき）。終了状態と出力（JSON）を返す。
+export function spawnCli(...argv) {
+  const r = spawnSync(process.execPath, [CLI, ...argv], { encoding: 'utf8', env: { ...process.env, [NESTED_ENV]: '1' } })
+  let output = null
+  try { output = JSON.parse(r.stdout) } catch { output = null }
+  return { code: r.status, signal: r.signal, ...(output || {}) }
+}
+
+// 偽のテストのファイル（test_uses に置く）の本文: 初めて流れたときだけ（印 once が無いとき）、写しの中から verify の CLI を
+// 子プロセスとして流す（同時に流れる 2 つ目の run-tests・流している間の next を作るため。実時間の待ちを使わない）。
+// argv は CLI の引数、out は子プロセスの終了状態と出力を書く先。statusFile があれば、子プロセスの後にそれを afterCopy へ写す。
+// before は子プロセスの前に流す本文（実装のファイルを書き換えるなど）。2 回目以降は何もしない。
+export function nestedCliTest({ once, argv, out, statusFile = null, afterCopy = null, before = '' }) {
+  return `import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+if (!existsSync(${JSON.stringify(once)})) {
+  writeFileSync(${JSON.stringify(once)}, '1')
+  ${before}
+  const r = spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...${JSON.stringify(argv)}], { encoding: 'utf8', env: { ...process.env, ${NESTED_ENV}: '1' } })
+  writeFileSync(${JSON.stringify(out)}, JSON.stringify({ status: r.status, signal: r.signal, stdout: r.stdout }))
+  ${statusFile && afterCopy ? `if (existsSync(${JSON.stringify(statusFile)})) copyFileSync(${JSON.stringify(statusFile)}, ${JSON.stringify(afterCopy)})` : ''}
+}
+`
+}
+
+// 偽のテストのファイル（test_uses に置く）の本文: 子プロセスとして流した CLI の下（NESTED_ENV がある）で、印 done が無いとき 1 回だけ、
+// 自分を流している run-tests の process（親）を SIGKILL で止める（run-tests の中断を作るため）。
+export function killParentTest({ done }) {
+  return `import { existsSync, writeFileSync } from 'node:fs'
+if (process.env.${NESTED_ENV} === '1' && !existsSync(${JSON.stringify(done)})) {
+  writeFileSync(${JSON.stringify(done)}, '1')
+  process.kill(process.ppid, 'SIGKILL')
+}
+`
 }

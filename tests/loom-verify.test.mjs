@@ -64,7 +64,7 @@ const statusOf = (extra = {}) => ({
 const WEAK_TEST = "const m = await import('./app.mjs').catch(() => null)\nif (!m || typeof m.add !== 'function') throw new Error('add が関数として公開されていない')\n"
 
 // 隣り合う repo と stateDir を作り、goal・design の契約を置いて loom を --test つきで init する。
-function setupPowerRun(t) {
+function setupPowerRun(t, { units = null } = {}) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-power-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const repo = path.join(d, 'repo')
@@ -79,26 +79,28 @@ function setupPowerRun(t) {
   const goal = validGoal()
   putContract(state, 'goal', 'goal.json', goal)
   putContract(state, 'goal', 'status.json', statusOf({ verified_goal_version: goal.version }))
-  const unit = {
-    id: 'U1', kind: 'code', title: '足し算', responsibility: 'add を公開する',
-    paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
-    design_hash: 'h-u1-v1', file: path.join(docs, 'U1.md'), rounds: 0,
-  }
+  const unitOf = ({ id, paths, tests }) => ({
+    id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
+    paths, tests, test_uses: [], depends_on: [], covers: ['AC1'],
+    design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docs, 'U1.md'), rounds: 0,
+  })
+  const all = (units || [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }]).map(unitOf)
+  const unit = all[0]
   putContract(state, 'design', 'design.json', {
     schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
     arch_file: path.join(docs, '_architecture.md'), files: [path.join(docs, '_architecture.md'), path.join(docs, 'U1.md')],
-    units: [unit], contracts: [], copies: [],
+    units: all, contracts: [], copies: [],
   })
   putContract(state, 'design', 'status.json', statusOf())
   const r = loom('init', '--state', state, '--mode', 'create', '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', 'impl', '--test', JSON.stringify(TEST_ARGV))
   assert.equal(r.code, 0, JSON.stringify(r))
-  return { d, repo, state, unit }
+  return { d, repo, state, unit, units: all }
 }
 
-// test_writer の偽物：単位のテストのファイルに text を書く。
+// test_writer の偽物：単位のテストのファイルに text を書く（text が object なら path ごとの本文）。
 const writerOf = (text) => ({
   tests: ({ task, inputs, writeRepo }) => {
-    for (const rel of inputs.paths) writeRepo(rel, text)
+    for (const rel of inputs.paths) writeRepo(rel, typeof text === 'string' ? text : text[rel])
     return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
   },
 })
@@ -136,7 +138,7 @@ function callRetro(s, n) {
   })
   q = retroCli('next', '--state', s.state)
   assert.equal(q.stop, 'complete', JSON.stringify(q))
-  return readContract(s.state, KIND.RETRO_ROUTES)
+  return { ...readContract(s.state, KIND.RETRO_ROUTES), facts: query.facts }
 }
 
 async function untilVerifyBefore(s, testText) {
@@ -232,4 +234,100 @@ test('#326 通し 2: 実装の後、変異で落ちないテストは survived �
   assert.equal(n.gate, 'verify')
   const routes = callRetro(s, n)
   assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+})
+
+// ---------------- 実装の前の関門の出来事と本物の retro（loom の references/design.md「本物の retro を通す行」） ----------------
+
+const A_TEST = 'src/a.test.mjs'
+const B_TEST = 'src/b.test.mjs'
+const TWO_UNITS = [{ id: 'U1', paths: ['src/a.mjs'], tests: [A_TEST] }, { id: 'U2', paths: ['src/b.mjs'], tests: [B_TEST] }]
+// b の実装（src/b.mjs の add）を確かめるテスト。
+const B_ADD_TEST = "const m = await import('./b.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('add(1, 2) が 3 を返さない')\n"
+const roundsOf = (s, id) => readContract(s.state, KIND.TEST_STATUS).units.find((u) => u.id === id).rounds
+const unitTestRoutes = (routes, unit) => routes.routes.filter((r) => r.target === 'unit_test' && r.unit === unit)
+
+// a・b をどちらも何も確かめないテストで書いて実装の前の関門に掛け、retro が U1・U2 を unit_test へ戻し、test の rework を始めるところまで。
+async function gateBothVacuous(s) {
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+  assert.equal(testCli('init', '--state', s.state, '--repo', s.repo).code, 0)
+  assert.equal((await driveTest(s.state, s.repo, writerOf(TESTS.vacuous), { out: s.d })).stop.stop, 'complete')
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'before', JSON.stringify(n))
+  await callVerify(s, n)
+  const vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.deepEqual(vst.events.filter((e) => e.stage === 'before').map((e) => e.ref).sort(), [A_TEST, B_TEST])
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify:before')
+  const routes = callRetro(s, n)
+  for (const u of ['U1', 'U2']) assert.ok(unitTestRoutes(routes, u).length > 0, JSON.stringify(routes))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.action, 'rework', JSON.stringify(n))
+  assert.equal(n.skill, 'test')
+  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
+  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+}
+
+test('#326 本物の retro: a で関門を通した後、b が新しい中身で通って retro（gate: verify:before）を呼ぶと、retro が取り込むのは b の出来事だけで、routes.json に a の単位が無く、a の単位の test の rounds は増えない', async (t) => {
+  const s = setupPowerRun(t, { units: TWO_UNITS })
+  await gateBothVacuous(s)
+  // rework: a は同じ中身、b は新しい中身（どちらも何も確かめない）。
+  assert.equal((await driveTest(s.state, s.repo, writerOf({ [A_TEST]: TESTS.vacuous, [B_TEST]: '// 書き直した。まだ何も確かめない\n' }), { out: s.d })).stop.stop, 'complete')
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'before', JSON.stringify(n))
+  await callVerify(s, n)
+  const vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.deepEqual(vst.events.filter((e) => e.stage === 'before').map((e) => e.ref).sort(), [A_TEST, B_TEST, B_TEST], '新しい出来事は b の 1 件だけ')
+  const u1Rounds = roundsOf(s, 'U1')
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify:before')
+  const routes = callRetro(s, n)
+  assert.ok(!JSON.stringify(routes.facts).includes(A_TEST), `retro は a の出来事を取り込まない: ${JSON.stringify(routes.facts)}`)
+  assert.deepEqual(routes.routes.filter((r) => r.unit === 'U1'), [], JSON.stringify(routes))
+  assert.ok(unitTestRoutes(routes, 'U2').length > 0, JSON.stringify(routes))
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.action, 'rework', JSON.stringify(n))
+  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
+  assert.equal(roundsOf(s, 'U1'), u1Rounds, 'a の単位の rounds は増えない')
+})
+
+test('#326 本物の retro: a が通った行のまま関門を経て実装へ進み、実装の後の verify が落ちて retro（gate: verify）を呼ぶと、retro は a の出来事を取り込み直さず、routes.json に a の単位の unit_test が無い', async (t) => {
+  const s = setupPowerRun(t, { units: TWO_UNITS })
+  await gateBothVacuous(s)
+  // rework: a は同じ中身（何も確かめない）、b は b の実装を確かめるテスト。
+  assert.equal((await driveTest(s.state, s.repo, writerOf({ [A_TEST]: TESTS.vacuous, [B_TEST]: B_ADD_TEST }), { out: s.d })).stop.stop, 'complete')
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'before', JSON.stringify(n))
+  await callVerify(s, n)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', `a が通った行のまま関門を経る: ${JSON.stringify(n)}`)
+
+  // implement の役の代わりに実装を置く。b の add は差を返す（実装の後のテストの argv の T1 が落ちる）。
+  const files = { 'src/a.mjs': 'export const a = 1\n', 'src/b.mjs': 'export const add = (a, b) => a - b\n' }
+  for (const [rel, text] of Object.entries(files)) writeFileSync(path.join(s.repo, rel), text)
+  putContract(s.state, 'implement', 'status.json', statusOf({
+    design_version: 'design-v1',
+    units: s.units.map((u) => {
+      const abs = path.join(s.repo, u.paths[0])
+      return { id: u.id, design_hash: u.design_hash, impl_for: u.design_hash, impl_hash: [{ path: u.paths[0], hash: hashFiles([abs])[abs] }], rounds: 0 }
+    }),
+  }))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'full')
+  await callVerify(s, n)
+  assert.equal(readContract(s.state, KIND.VERIFY_STATUS).checks.passed, false)
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify')
+  const routes = callRetro(s, n)
+  assert.ok(!JSON.stringify(routes.facts).includes(A_TEST), `retro は a の出来事を取り込み直さない: ${JSON.stringify(routes.facts)}`)
+  assert.deepEqual(unitTestRoutes(routes, 'U1'), [], JSON.stringify(routes))
 })
