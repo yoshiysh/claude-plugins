@@ -33,9 +33,6 @@ SKILL_DIR = SCRIPT_DIR.parent
 PROJECT_ROOT = find_project_root(SCRIPT_DIR)
 SKILLS_DIR = PROJECT_ROOT / ".agents" / "skills"
 
-# .agents/skills/<name>/scripts/ から リポジトリ直下 /scripts/ までの相対深さ。
-ROOT_SCRIPTS_REL = "../../../../scripts"
-
 EXIT_OK = 0
 EXIT_NO_SKILL = 3
 

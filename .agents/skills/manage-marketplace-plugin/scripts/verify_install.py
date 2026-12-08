@@ -39,7 +39,6 @@ from path_safety import find_project_root, ensure_within, guard_plugin_root, gua
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PROJECT_ROOT = find_project_root(SCRIPT_DIR)
-SKILLS_DIR = PROJECT_ROOT / ".agents" / "skills"
 PLUGINS_DIR = PROJECT_ROOT / "plugins"   # 公開用プラグイン dir の置き場
 # .claude-plugin/plugin.json だけに載るフィールド（register_plugin.py と揃える）。
 CLAUDE_ONLY_FIELDS = ("dependencies",)

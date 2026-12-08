@@ -19,7 +19,6 @@ import sys
 from pathlib import Path
 from path_safety import find_project_root, guard_skill_root, ensure_within, validate_name
 
-# .agents/skills/manage-marketplace-plugin/scripts から3つ上がリポジトリルート。
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PROJECT_ROOT = find_project_root(SCRIPT_DIR)
