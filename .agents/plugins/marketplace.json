@@ -101,10 +101,10 @@
             "category": "Productivity"
         },
         {
-            "name": "verification",
+            "name": "loom",
             "source": {
                 "source": "local",
-                "path": "./plugins/verification"
+                "path": "./plugins/loom"
             },
             "policy": {
                 "installation": "AVAILABLE",

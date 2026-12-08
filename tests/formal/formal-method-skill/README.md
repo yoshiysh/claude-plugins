@@ -1,6 +1,6 @@
 # formal-method スキルの形式・オラクル検証
 
-`plugins/verification/crates/formal-method-core` の決定的な判定ロジックと Z3 実行契約を検証するテスト群。
+`plugins/loom/crates/formal-method-core` の決定的な判定ロジックと Z3 実行契約を検証するテスト群。
 
 | ファイル | 内容 |
 |---|---|
