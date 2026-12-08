@@ -1,4 +1,4 @@
-// locate の Workflow source（scripts/locate-run.js）の形と段構成を確かめる。
+// locate の Workflow source（公開後は plugin の workflows/locate-run.js）の形と段構成を確かめる。
 // meta と本体の literal の写しの一致、args の検査、tokens の差、本物の CLI と偽の役での
 // propose → verify → query の流れ、runner（Codex）でも流れることを見る。
 import test from 'node:test'
@@ -14,7 +14,7 @@ import { WORKFLOW_LIMITS } from '../.agents/skills/locate/scripts/locate-core.mj
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILL = path.join(ROOT, '.agents', 'skills', 'locate')
-const WF = path.join(SKILL, 'scripts', 'locate-run.js')
+const WF = path.join(ROOT, 'plugins', 'loom', 'workflows', 'locate-run.js')
 const CLI = path.join(SKILL, 'scripts', 'locate-cli.mjs')
 const SRC = readFileSync(WF, 'utf8')
 const META = readSourceMetadata(SRC)

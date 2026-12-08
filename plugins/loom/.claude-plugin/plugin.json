@@ -1,7 +1,7 @@
 {
     "name": "loom",
-    "version": "0.1.1",
-    "description": "目標を固定して作る・直す・確かめる作業のスキル群（現在は要求文書・仕様書の作成とレビュー prd-spec、形式手法による検証 formal-method と内部スキル fm-*）",
+    "version": "0.1.2",
+    "description": "目標を固定して作る・直す・確かめる作業のスキル群（router loom と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、要求文書・仕様書の prd-spec、形式手法による検証 formal-method と内部スキル fm-*）",
     "author": {
         "name": "yoshiysh"
     },

@@ -121,8 +121,8 @@ test('全ての loom の Workflow source の写しの区間は正本と同じ文
 })
 
 test('probe-run.js と audit-run.js の共有検査（SEVERITIES・CLAIM_KINDS・AUDIT_EVIDENCE_LEVELS・checkGroups）が同じ文・同じ値', () => {
-  const auditPath = path.join(ROOT, '.agents', 'skills', 'audit', 'scripts', 'audit-run.js')
-  const probePath = path.join(ROOT, '.agents', 'skills', 'probe', 'scripts', 'probe-run.js')
+  const auditPath = path.join(ROOT, 'plugins', 'loom', 'workflows', 'audit-run.js')
+  const probePath = path.join(ROOT, 'plugins', 'loom', 'workflows', 'probe-run.js')
   const extract = (p) => {
     const s = readFileSync(p, 'utf8')
     const body = s.slice(s.indexOf('// <checks>'), s.indexOf('// </checks>'))
