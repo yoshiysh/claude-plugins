@@ -123,10 +123,12 @@ function within(dir, rel) {
 // 辿った先の stat（無ければ null）。
 const statSafe = (p) => { try { return statSync(p) } catch { return null } }
 // 一時ファイルは乱数の名前を排他的に作る（予測できる名前に置かれた symlink を辿らない）。rename は file の symlink を辿らずに置き換える。
-export function writeAtomic(file, text) {
+// mode を渡せば、置き換える前に一時ファイルへ付ける。
+export function writeAtomic(file, text, { mode = null } = {}) {
   mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomUUID()}.tmp`
   writeFileSync(tmp, text, { flag: 'wx' })
+  if (mode !== null) chmodSync(tmp, mode)
   renameSync(tmp, file)
 }
 // 通常のファイルでなければ（symlink を含む）拒み、無ければ作って、symlink を辿らない open で追記する。
@@ -263,7 +265,13 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     if (noFollow) regularOrMissing(file)
     return readFileSync(file, 'utf8')
   }
-  const writeOwn = (rel, text) => writeAtomic(within(own(), rel), String(text))
+  // 既にある通常のファイルを置き換えるときは、その mode（実行の bit を含む）を保つ（#326。変異を当てた実装のファイルが実行できるままにする）。
+  const writeOwn = (rel, text) => {
+    const f = within(own(), rel)
+    let mode = null
+    try { const st = lstatSync(f); if (st.isFile()) mode = st.mode & 0o7777 } catch { /* 無ければ既定の mode */ }
+    writeAtomic(f, String(text), { mode })
+  }
   const linkOwn = (srcRel, dstRel) => {
     const dir = own()
     const src = within(dir, srcRel)

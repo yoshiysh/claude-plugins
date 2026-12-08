@@ -149,4 +149,4 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 
 ### 実装で変えるもの
 
-`scripts/loom-core.mjs`（`decide` の関門の鍵と開示、`verify_without_test` の停止、`verifyHasFailure`、報告の `notes`、`buildStatus` の `unseen`）、`scripts/loom-cli.mjs`（`--test` と `outsideOf`、verify の呼び出しの引数、`verify:before` の `apply_routes` で周を使わない分岐）、`SKILL.md`（`--test` の受け方。回数と時間は verify の SKILL.md を指す）、上のテスト。今のテストは `--test` を渡さないので並びは変わらず、壊れるのは verify の status の fixture（`tests/loom-router.test.mjs:152` の `verifyContract` に `before`・`mutants` が無い）だけ。
+`scripts/loom-core.mjs`（`decide` の関門の鍵と開示、`verify_without_test` の停止、`verifyHasFailure`、報告の `notes`、`buildStatus` の `unseen`）、`scripts/loom-cli.mjs`（`--test` と `outsideOf`、verify の呼び出しの引数、`verify:before` の `apply_routes` で周を使わない分岐）、`SKILL.md`（`--test` の受け方。回数と時間は verify の SKILL.md を指す）、上のテスト。`--test` を渡さない run の並びは変わらない。

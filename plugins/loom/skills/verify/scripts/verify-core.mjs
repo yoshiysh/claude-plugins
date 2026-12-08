@@ -242,6 +242,12 @@ function reasonProblems(L, reasons, readLog) {
   for (const f of todo.keys()) if (!seen.has(f)) p.push(`reasons に ${f} の落ちた理由が無い`)
   return p
 }
+// find が text に現れる回数（重なる出現も数える。本文 aaa に find aa は 2 回）。
+function occurrences(text, find) {
+  let n = 0
+  for (let i = text.indexOf(find); i !== -1; i = text.indexOf(find, i + 1)) n += 1
+  return n
+}
 // 変異（mutants）の照合。単位ごとに上限まで、path はその単位の paths、find は repo のそのファイルにちょうど 1 回現れ、replace は find と違う。
 function mutantProblems(L, mutants, readRepo) {
   if (!L.test) return mutants.length ? ['テストの argv が無い run では mutants を出さない'] : []
@@ -259,7 +265,7 @@ function mutantProblems(L, mutants, readRepo) {
     if (!m.find) { p.push(`mutants[${i}].find が空`); return }
     const text = readRepo(m.path)
     if (text === null) { p.push(`mutants[${i}].path が repo に通常のファイルとして無い（無いか symlink）: ${m.path}`); return }
-    const n = text.split(m.find).length - 1
+    const n = occurrences(text, m.find)
     if (n !== 1) p.push(`mutants[${i}].find が ${m.path} に ${n} 回現れる（ちょうど 1 回が要る）`)
   })
   for (const [u, n] of Object.entries(count)) if (n > C.MAX_MUTANTS_PER_UNIT) p.push(`単位 ${u} の変異が ${n} 件（上限 ${C.MAX_MUTANTS_PER_UNIT}）`)

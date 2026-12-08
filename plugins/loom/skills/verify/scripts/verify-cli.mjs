@@ -416,7 +416,8 @@ function cmdRunTests(o) {
     return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
-  // 2) lock の外で、前の写しを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。ログは記録の時に書く。
+  // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
+  //    後の番号の写しは、自分より後に始めた（記録する側の）run-tests が使っているので消さない。ログは記録の時に書く。
   const runs = []
   const cwd = H.ownPath(plan.work)
   const exec = (name) => {
@@ -424,7 +425,9 @@ function cmdRunTests(o) {
     runs.push({ name, ...r })
     return r
   }
-  try { H.removeOwn(WORK) } catch { /* 前の写しの掃除だけ。新しい番号の写しの結果に入らない */ }
+  for (let k = 1; k < plan.run; k++) {
+    try { H.removeOwn(`${WORK}/${k}`) } catch { /* 前の写しの掃除だけ。新しい番号の写しの結果に入らない */ }
+  }
   let out
   try {
     H.copyIn(plan.repo, plan.work, { exclude: ['.git'] })
