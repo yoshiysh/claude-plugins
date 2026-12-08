@@ -27,7 +27,7 @@ export function validGoalContract(extra = {}) {
     schema: 1,
     text: '設計と実装が仕様を満たすことを確かめる',
     goal: [{ id: 'G1', text: '対象が仕様どおりに動くことを確かめる', cites: [{ source: 'request', quote: '仕様どおりに動くか確かめて' }] }],
-    criteria: [{ id: 'AC1', text: 'エラー時に終了状態 2 を返す仕様を満たす', cites: [{ source: 'decisions', quote: 'エラー時は終了状態 2' }] }],
+    criteria: [{ id: 'AC1', text: 'エラー時に終了状態 2 を返す仕様を満たす', cites: [{ source: 'decisions', quote: 'エラー時は終了状態 2' }], kind: 'none' }],
     constraints: [{ id: 'D1', text: '対象ファイルを変更しない', cites: [{ source: 'decisions', quote: '対象は変更しない' }] }],
     decisions: [{ id: 'K1', text: 'エラー時は終了状態 2', cites: [] }],
     sources: { request: HEX, decisions: HEX, spec: null },

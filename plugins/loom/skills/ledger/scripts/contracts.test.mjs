@@ -291,6 +291,51 @@ for (const [what, keys, value] of BAD_UNMET) {
   })
 }
 
+// 受け入れ基準の種類（goal の references/design.md「受け入れ基準の種類」の「負例のテスト」の contracts.test.mjs の行）。
+// 種類ごとの欄: repro は symptom、numeric は fail、invariant と none は欄を持たない。fail の op は <・<=・>・>= の閉集合。
+const SYMPTOM = { text: '保存すると画面が固まる', cites: [{ source: 'request', quote: '保存すると画面が固まる' }] }
+const FAIL = { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: '200 ms 以内にしてほしい' }] }
+const criterion = (extra) => ({ id: 'AC1', text: '結果が 1 つ返る', cites: [{ source: 'spec', quote: '1 つ返す' }], ...extra })
+const GOOD_CRITERIA = [
+  ['repro に symptom', criterion({ kind: 'repro', symptom: SYMPTOM })],
+  ['invariant に欄なし', criterion({ kind: 'invariant' })],
+  ['numeric に fail（op >）', criterion({ kind: 'numeric', fail: FAIL })],
+  ['numeric に fail（op >=）', criterion({ kind: 'numeric', fail: { ...FAIL, op: '>=' } })],
+  ['numeric に fail（op <）', criterion({ kind: 'numeric', fail: { ...FAIL, op: '<', value: -5, unit: '°C' } })],
+  ['numeric に fail（op <=、小数の値）', criterion({ kind: 'numeric', fail: { ...FAIL, op: '<=', value: 0.5, unit: 's' } })],
+  ['none に欄なし', criterion({ kind: 'none' })],
+]
+for (const [what, c] of GOOD_CRITERIA) {
+  test(`goal の契約の基準の種類ごとの正しい形を受ける（${what}）: writeContract が書き、readContract が同じ値で読む`, (t) => {
+    const { state, as } = setup(t)
+    const data = validGoal({ criteria: [c] })
+    as('goal').writeContract('goal.json', data)
+    assert.deepEqual(readContract(state, KIND.GOAL), data)
+  })
+}
+const BAD_CRITERIA = [
+  ['kind の無い基準', validGoal({ criteria: [criterion({})] })],
+  ['閉集合の外の kind', validGoal({ criteria: [criterion({ kind: 'metric' })] })],
+  ['repro に symptom が無い', validGoal({ criteria: [criterion({ kind: 'repro' })] })],
+  ['numeric に fail が無い', validGoal({ criteria: [criterion({ kind: 'numeric' })] })],
+  ['fail.value が数でない', validGoal({ criteria: [criterion({ kind: 'numeric', fail: { ...FAIL, value: '200' } })] })],
+  ['fail.op が閉集合の外', validGoal({ criteria: [criterion({ kind: 'numeric', fail: { ...FAIL, op: '=' } })] })],
+  ['none に symptom がある', validGoal({ criteria: [criterion({ kind: 'none', symptom: SYMPTOM })] })],
+  ['目標の項目に kind がある', validGoal({ goal: [{ ...validGoal().goal[0], kind: 'none' }] })],
+  ['制約の項目に kind がある', validGoal({ constraints: [{ id: 'D2', text: '依存を足さない', cites: [{ source: 'decisions', quote: 'JSON にする' }], kind: 'invariant' }] })],
+  ['決定の記録の項目に kind がある', validGoal({ decisions: [{ ...validGoal().decisions[0], kind: 'none' }] })],
+  ['目標の項目に symptom がある', validGoal({ goal: [{ ...validGoal().goal[0], symptom: SYMPTOM }] })],
+]
+for (const [what, bad] of BAD_CRITERIA) {
+  test(`goal の契約の種類の欄が合わない（${what}）: writeContract は書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    assert.throws(() => as('goal').writeContract('goal.json', bad), isLE)
+    assert.ok(!existsSync(path.join(state, 'out', 'goal', 'goal.json')))
+    handWrite(state, 'goal', 'goal.json', bad)
+    assert.throws(() => readContract(state, KIND.GOAL), isLE)
+  })
+}
+
 test('writeContract が拒んだときは、前に書いた正しい契約ファイルを変えない', (t) => {
   const { state, as } = setup(t)
   const G = as('goal')

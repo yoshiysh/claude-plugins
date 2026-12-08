@@ -107,3 +107,62 @@ test('引用の規則の値: CITE_MIN は 12 で、CITE_RULE は CITE_MIN から
   assert.match(C.CITE_RULE, /12 字以上/)
   assert.match(C.CITE_RULE, /決定の記録の 1 行/)
 })
+
+// ---------------- 受け入れ基準の欄（design.md「受け入れ基準の種類」の「書き方と照合の置き場」「負例のテスト」の goalmap.test.mjs の行） ----------------
+// 欄の行: 行頭の半角空白 2 字以上・「- 」・英小文字だけの欄の名前・半角の : か全角の ：・空でない値・行末の引用。基準の行か別の欄の行の直後に置く。
+// <goalmap> は欄の名前を知らないので、ここでは名前の閉集合や種類を照らさない（goal-core.mjs の側。cli.test.mjs で照らす）。
+
+const K_REQUEST = `${REQUEST}\n入力が 1 のとき 0 が返ってくる不具合がある\n計算は 200 ms 以内に終えてほしい`
+const AC1 = '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕'
+const SYMPTOM_QUOTE = '入力が 1 のとき 0 が返ってくる不具合がある'
+const FAIL_QUOTE = '計算は 200 ms 以内に終えてほしい'
+const readK = (over) => C.readGoalFiles({ goal: GOAL, request: K_REQUEST, decisions: DECISIONS, ...over })
+
+test('readGoalFiles: 欄の行は直前の基準の fields に { name, text, cites } で付く（半角の : と全角の ：、下げが半角空白 2 字と 4 字、欄の行の直後の欄の行）', () => {
+  const cases = [
+    ['半角の :・下げ 2 字', `${AC1}\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n`, [{ name: 'symptom', text: '入力が 1 のとき 0 を返す', cites: [{ source: 'request', quote: SYMPTOM_QUOTE }] }]],
+    ['全角の ：・下げ 2 字', `${AC1}\n  - symptom：入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n`, [{ name: 'symptom', text: '入力が 1 のとき 0 を返す', cites: [{ source: 'request', quote: SYMPTOM_QUOTE }] }]],
+    ['半角の :・下げ 4 字', `${AC1}\n    - fail: > 200 ms 〔request: ${FAIL_QUOTE}〕\n`, [{ name: 'fail', text: '> 200 ms', cites: [{ source: 'request', quote: FAIL_QUOTE }] }]],
+    ['欄の行の直後の欄の行', `${AC1}\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n  - fail: > 200 ms 〔request: ${FAIL_QUOTE}〕\n`, [
+      { name: 'symptom', text: '入力が 1 のとき 0 を返す', cites: [{ source: 'request', quote: SYMPTOM_QUOTE }] },
+      { name: 'fail', text: '> 200 ms', cites: [{ source: 'request', quote: FAIL_QUOTE }] },
+    ]],
+  ]
+  for (const [what, criteria, fields] of cases) {
+    const r = readK({ criteria })
+    assert.deepEqual(r.problems, [], `${what}: ${JSON.stringify(r.problems)}`)
+    assert.equal(r.criteria.length, 1, `${what}: 欄の行は項目にならない`)
+    assert.equal(r.criteria[0].id, 'AC1', what)
+    assert.equal(r.criteria[0].text, '入力が 1 なら 2 を返す', `${what}: 基準の本文は欄を含まない`)
+    assert.deepEqual(r.criteria[0].fields, fields, what)
+  }
+  const two = readK({ criteria: `${AC1}\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n- AC2: 計算を速くする 〔request: ${FAIL_QUOTE}〕\n  - fail: > 200 ms 〔request: ${FAIL_QUOTE}〕\n` })
+  assert.deepEqual(two.problems, [])
+  assert.deepEqual(two.criteria.map((c) => [c.id, c.fields.map((f) => f.name)]), [['AC1', ['symptom']], ['AC2', ['fail']]], '欄はそれぞれ直前の基準に付く')
+})
+
+test('readGoalFiles: 付けられない欄・形の崩れた欄・引用の照合を通らない欄は problems', () => {
+  const sym = (line) => `${AC1}\n${line}\n`
+  const cases = [
+    ['項目より前の欄', { criteria: `  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n${AC1}\n` }],
+    ['目標の欄', { goal: `${GOAL}  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n` }],
+    ['制約の欄', { criteria: `${AC1}\n`, constraints: `- D1: 依存を足さない 〔decisions: 依存を足さない〕\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n` }],
+    ['決定の記録の欄', { criteria: `${AC1}\n`, decisions: `${DECISIONS}  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n` }],
+    ['基準の行との間に空行', { criteria: `${AC1}\n\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n` }],
+    ['基準の行との間に見出し', { criteria: `${AC1}\n## 欄\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n` }],
+    ['値が空の欄', { criteria: sym(`  - symptom: 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['下げが 1 字', { criteria: sym(` - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['下げがタブ', { criteria: sym(`\t- symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['欄の名前に大文字', { criteria: sym(`  - Symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['欄の名前に数字', { criteria: sym(`  - symptom2: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['欄の名前に _', { criteria: sym(`  - sym_ptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['欄の名前が日本語', { criteria: sym(`  - 症状: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕`) }],
+    ['引用の無い欄', { criteria: sym('  - symptom: 入力が 1 のとき 0 を返す') }],
+    ['逐語でない引用の欄', { criteria: sym('  - symptom: 入力が 1 のとき 0 を返す 〔request: 依頼文のどこにも無い架空の症状の一文〕') }],
+    ['CITE_MIN 未満の引用の欄', { criteria: sym('  - symptom: 入力が 1 のとき 0 を返す 〔request: 0 が返ってくる〕') }],
+  ]
+  for (const [what, over] of cases) {
+    const r = readK(over)
+    assert.ok(Array.isArray(r.problems) && r.problems.length > 0, `${what}: problems が空: ${JSON.stringify(r)}`)
+  }
+})

@@ -39,7 +39,7 @@ export function validGoal(extra = {}) {
     schema: 1,
     text: '認証機能と CLI を設計・実装する',
     goal: [{ id: 'G1', text: 'トークンを検証して終了状態を返す', cites: [{ source: 'request', quote: 'トークンを検証して終了状態を返すこと' }] }],
-    criteria: [{ id: 'AC1', text: '不正トークン時に終了状態 2 を返す', cites: [{ source: 'request', quote: '不正トークン時は終了状態 2 を返す' }] }],
+    criteria: [{ id: 'AC1', text: '不正トークン時に終了状態 2 を返す', cites: [{ source: 'request', quote: '不正トークン時は終了状態 2 を返す' }], kind: 'none' }],
     constraints: [{ id: 'D1', text: '外部パッケージを使わない', cites: [{ source: 'decisions', quote: '外部パッケージは使わない方針' }] }],
     decisions: [{ id: 'K1', text: '終了状態は 0 か 2', cites: [] }],
     sources: { request: HEX, decisions: HEX, spec: null },

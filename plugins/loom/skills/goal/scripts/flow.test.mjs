@@ -3,14 +3,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, MAX_ATTEMPTS, readContract } from '../../ledger/scripts/api.mjs'
-import { DEFAULT_FILES, REQUEST, claimArgv, cli, fakeAgent, runWorkflow, setup, sourceText, words } from './test-harness.mjs'
+import { DEFAULT_FILES, REQUEST, claimArgv, cli, fakeAgent, kindsAll, runWorkflow, setup, sourceText, words } from './test-harness.mjs'
 
 const GAP = [
   { outcome: '値を計算する関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G1'] },
   { outcome: '依存を足さない', quotes: [{ source: 'decisions', quote: '依存を足さない' }], items: [] },
 ]
 const FAKE = { outcome: '架空の成果', quotes: [{ source: 'request', quote: '依頼文に無い架空の成果を求める一文' }], items: [] }
-const BAD_ID = { outcomes: [{ outcome: '関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G9'] }] }
+const BAD_ID = (q) => ({ outcomes: [{ outcome: '関数', quotes: [{ source: 'request', quote: REQUEST }], items: ['G9'] }], kinds: kindsAll(q) })
+// 照合役の結果に、全ての基準の種類（none）を添える（種類の照合に落ちず、確かめたい照合だけで落ちるように）。
+const withKinds = (outcomes) => (q) => ({ outcomes, kinds: kindsAll(q) })
 
 test('MAX_ATTEMPTS は 2（試行の上限は ledger の値）', () => {
   assert.equal(MAX_ATTEMPTS, 2)
@@ -55,7 +57,7 @@ test('claim の担当: id は goal、query_cmd は submit_cmd と同じ形で su
 
 test('[coverage-build/scripts/build.test.mjs:307] 受け止められていない成果があれば needs_input。questions は O1…、goal.json の unmet は id つきの成果と引用', async (t) => {
   const s = setup(t)
-  const { stop } = await s.drive(fakeAgent(() => ({ outcomes: GAP })))
+  const { stop } = await s.drive(fakeAgent(withKinds(GAP)))
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(stop.questions.map((q) => q.id), ['O1'])
   const g = readContract(s.state, KIND.GOAL)
@@ -69,7 +71,7 @@ test('[coverage-build/scripts/build.test.mjs:307] 受け止められていない
 test('受け止められていない成果の id は goalGaps の並びの順に O1 から振る', async (t) => {
   const s = setup(t)
   const two = [...GAP, { outcome: '入力が 1 なら 2', quotes: [{ source: 'decisions', quote: '入力が 1 なら 2 を返す' }], items: [] }]
-  const { stop } = await s.drive(fakeAgent(() => ({ outcomes: two })))
+  const { stop } = await s.drive(fakeAgent(withKinds(two)))
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(stop.questions.map((q) => q.id), ['O1', 'O2'])
   assert.deepEqual(readContract(s.state, KIND.GOAL).unmet.map((u) => [u.id, u.outcome]), [['O1', '依存を足さない'], ['O2', '入力が 1 なら 2']])
@@ -86,7 +88,7 @@ test('[coverage-build/scripts/goal-spec.test.mjs:79] 仕様の受け渡し: 照�
     { outcome: '負の数は 0', quotes: [{ source: 'spec', quote: '入力が負の数なら 0 を返す' }], items: ['AC2'] },
     { outcome: '整数で返す', quotes: [{ source: 'spec', quote: 'R2: 結果は整数で返す' }], items: [] },
   ]
-  const { stop } = await s.drive(fakeAgent(() => ({ outcomes: out }), { log }))
+  const { stop } = await s.drive(fakeAgent(withKinds(out), { log }))
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(readContract(s.state, KIND.GOAL).unmet.map(({ outcome, quotes }) => ({ outcome, quotes })), [{ outcome: '整数で返す', quotes: [{ source: 'spec', quote: 'R2: 結果は整数で返す' }] }])
   assert.equal(log[0].inputs.spec, SPEC.trim(), '目標の照合役の入力に仕様が載る')
@@ -107,7 +109,7 @@ test('[coverage-audit/scripts/goal-spec.test.mjs:67] 仕様の受け渡し（監
     { outcome: '引用を付ける', quotes: [{ source: 'spec', quote: '指摘ごとに本文の逐語の引用を付ける' }], items: ['AC1'] },
     { outcome: '見ていない所を返す', quotes: [{ source: 'spec', quote: '節ごとに読む' }], items: [] },
   ]
-  const { stop } = await s.drive(fakeAgent(() => ({ outcomes: out }), { log }))
+  const { stop } = await s.drive(fakeAgent(withKinds(out), { log }))
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(readContract(s.state, KIND.GOAL).unmet.map(({ outcome, quotes }) => ({ outcome, quotes })), [{ outcome: '見ていない所を返す', quotes: [{ source: 'spec', quote: '節ごとに読む' }] }])
   assert.equal(log[0].inputs.spec, AUDIT_SPEC.trim(), '照合役の入力に仕様が載る')
@@ -120,7 +122,8 @@ test('query の入力: 目標の本文・項目 { id, text }・基準・制約�
   const q = log[0].inputs
   assert.equal(q.goal, DEFAULT_FILES['goal.md'].trim())
   assert.deepEqual(q.items, [{ id: 'G1', text: '値を計算する関数と、その使い方の文書' }])
-  assert.deepEqual(q.criteria, [{ id: 'AC1', text: '入力が 1 なら 2 を返す' }])
+  // 基準は書かれた欄 fields も載せる（design.md「役と波」の query）。欄の無い基準に fields: [] を載せるかは設計が決めないので、id と本文だけを照らす。
+  assert.deepEqual(q.criteria.map(({ id, text }) => ({ id, text })), [{ id: 'AC1', text: '入力が 1 なら 2 を返す' }])
   assert.deepEqual(q.constraints, [{ id: 'D1', text: '依存を足さない' }])
   assert.equal(q.request, REQUEST.trim())
   assert.equal(q.decisions, DEFAULT_FILES['decisions.md'].trim())
@@ -131,14 +134,14 @@ test('query の入力: 目標の本文・項目 { id, text }・基準・制約�
 
 test('[coverage-build/scripts/build.test.mjs:320] 偽の引用・実在しない項目の id の返り値は受け付けず、試行の上限で attempts:goal の needs_input。出来事 rejected_output に理由が残る', async (t) => {
   const s = setup(t)
-  const { stop, steps } = await s.drive(fakeAgent(() => ({ outcomes: [FAKE] })))
+  const { stop, steps } = await s.drive(fakeAgent(withKinds([FAKE])))
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(stop.questions.map((q) => q.id), ['attempts:goal'], '照合役の出力の欠けとして試行に数える')
   assert.equal(readContract(s.state, KIND.GOAL), null, '偽の引用の成果は受け止められていない成果として返さない')
   assert.ok(readContract(s.state, KIND.GOAL_STATUS).events.some((e) => e.kind === 'rejected_output' && /逐語で無い/.test(e.text)))
   assert.ok(steps[0].ingest.rejected && JSON.stringify(steps[0].ingest.rejected).includes('逐語で無い'), `ingest の rejected に理由: ${JSON.stringify(steps[0].ingest)}`)
   const s2 = setup(t)
-  const r2 = await s2.drive(fakeAgent(() => BAD_ID))
+  const r2 = await s2.drive(fakeAgent(BAD_ID))
   assert.deepEqual(r2.stop.questions.map((q) => q.id), ['attempts:goal'])
   assert.ok(readContract(s2.state, KIND.GOAL_STATUS).events.some((e) => e.kind === 'rejected_output' && /実在しない項目の id: G9/.test(e.text)))
 })
@@ -146,7 +149,7 @@ test('[coverage-build/scripts/build.test.mjs:320] 偽の引用・実在しない
 test('submit: 照合に落ちた提出は { ok: false, problems, dropped: false } で同じ体が出し直せ、上限に達した提出は dropped: true', async (t) => {
   const s = setup(t)
   const log = []
-  await s.drive(fakeAgent(() => ({ outcomes: [FAKE] }), { log }))
+  await s.drive(fakeAgent(withKinds([FAKE]), { log }))
   const sub = log[0].submits
   assert.equal(sub.length, MAX_ATTEMPTS)
   assert.deepEqual(sub.map((x) => [x.ok, x.dropped]), [[false, false], [false, true]])
@@ -163,7 +166,7 @@ test('submit: 結果のファイルが無いか JSON でない提出も、照合
 
 test('提出がある呼び出しは fail_streak を増やさない: 照合に 1 回落ちて呼び出しを開き直しても blocked にならず、2 回落ちたら attempts:goal の needs_input', async (t) => {
   const s = setup(t)
-  const { stop, steps } = await s.drive(fakeAgent(() => ({ outcomes: [FAKE] }), { resubmit: false }))
+  const { stop, steps } = await s.drive(fakeAgent(withKinds([FAKE]), { resubmit: false }))
   assert.equal(steps.length, 2, '1 回目の呼び出しの後に照合の呼び出しを開き直す')
   assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
   assert.deepEqual(stop.questions.map((q) => q.id), ['attempts:goal'])
@@ -173,7 +176,7 @@ test('提出がある呼び出しは fail_streak を増やさない: 照合に 1
 test('attempts:goal への回答: --text が要り、試行の数を戻して照合をやり直す', async (t) => {
   const s = setup(t)
   let fake = true
-  const agent = fakeAgent(() => (fake ? { outcomes: [FAKE] } : undefined))
+  const agent = fakeAgent((q) => (fake ? withKinds([FAKE])(q) : undefined))
   const first = await s.drive(agent)
   assert.deepEqual(first.stop.questions.map((q) => q.id), ['attempts:goal'])
   assert.equal(cli('answer', '--state', s.state, '--id', 'attempts:goal').code, 2, '--text が要る')
@@ -207,7 +210,7 @@ test('提出の無い呼び出しの後に提出がある呼び出しが来れ�
 test('O<n> への回答: 受け止められていない成果に答えると、照合をやり直して complete になる', async (t) => {
   const s = setup(t)
   let gap = true
-  const agent = fakeAgent(() => (gap ? { outcomes: GAP } : undefined))
+  const agent = fakeAgent((q) => (gap ? withKinds(GAP)(q) : undefined))
   const first = await s.drive(agent)
   assert.deepEqual(first.stop.questions.map((q) => q.id), ['O1'])
   assert.equal(cli('answer', '--state', s.state, '--id', 'O1', '--text', '依存は足さないと決めた').code, 0)
@@ -267,4 +270,44 @@ test('[tests/coverage-build-goalmap.test.mjs:88] 規則の文は <goalmap> 区�
 
 test('Workflow source の meta.name は goal-run（スキル名 goal と重ねない）', () => {
   assert.match(sourceText(), /export const meta = \{[^]*?name:\s*['"]goal-run['"]/)
+})
+
+// ---------------- 受け入れ基準の種類（design.md「受け入れ基準の種類」の「照合役に渡すもの」と「負例のテスト」の flow.test.mjs の行） ----------------
+const KINDS = ['repro', 'invariant', 'numeric', 'none']
+const K_REQUEST = `${REQUEST}\n入力が 1 のとき 0 が返ってくる不具合がある`
+const SYMPTOM_QUOTE = '入力が 1 のとき 0 が返ってくる不具合がある'
+
+test('役の prompt に種類の値の写しが無く、query の inputs に kind_meanings（KIND_MEANINGS の意味の文）が届き、基準に書かれた欄 fields が載る', async (t) => {
+  const criteria = `- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n  - symptom: 入力が 1 のとき 0 を返す 〔request: ${SYMPTOM_QUOTE}〕\n`
+  const s = setup(t, { files: { 'request.md': K_REQUEST, 'criteria.md': criteria } })
+  assert.equal(s.r.code, 0, `欄つきの基準で init が通る: ${JSON.stringify(s.r)}`)
+  const log = []
+  await s.drive(fakeAgent((q) => ({ outcomes: [{ outcome: '依頼の全体', quotes: [{ source: 'request', quote: REQUEST }], items: q.item_ids }], kinds: kindsAll(q, 'repro') }), { log }))
+  assert.ok(log.length >= 1 && log[0].inputs, '照合役が query の inputs を受ける')
+  const prompt = log[0].prompt
+  for (const k of ['repro', 'invariant', 'numeric']) assert.ok(!new RegExp(`\\b${k}\\b`).test(prompt), `prompt に種類の値 ${k} の写しが無い（種類は query の kind_meanings で渡す）`)
+  const q = log[0].inputs
+  // 名前つきの静的な import にすると、まだ無い export でこのファイルの全てのテストが落ちるので、このテストの中で読む。
+  const { KIND_MEANINGS } = await import('./goal-core.mjs')
+  assert.ok(Array.isArray(q.kind_meanings), `inputs.kind_meanings が配列: ${JSON.stringify(q.kind_meanings)}`)
+  assert.deepEqual(q.kind_meanings.map((x) => x.kind).sort(), [...KINDS].sort(), '種類は閉集合の 4 つ')
+  for (const x of q.kind_meanings) {
+    assert.deepEqual(Object.keys(x).sort(), ['kind', 'means'], '{ kind, means } の形')
+    assert.equal(x.means, KIND_MEANINGS[x.kind], `${x.kind} の意味の文は KIND_MEANINGS の値`)
+  }
+  // 欄の照合に使う name と text だけを照らす（cites を載せるかは design.md の 115 行と 217 行で書き方が分かれる）。
+  const ac1 = q.criteria.find((c) => c.id === 'AC1')
+  assert.ok(ac1 && Array.isArray(ac1.fields), `基準に fields が載る: ${JSON.stringify(q.criteria)}`)
+  assert.deepEqual(ac1.fields.map(({ name, text }) => ({ name, text })), [{ name: 'symptom', text: '入力が 1 のとき 0 を返す' }])
+})
+
+test('役の手引き: 欄の食い違いで items を空にして outcome に基準と欄を書く文、「判定しない」は項目の本文に限り基準の欄は例外とする文、種類を欄に合わせない文がある', async (t) => {
+  const prompt = await goalPrompt(t)
+  // 文の言い回しは設計が決めないので、設計の文の要の語で緩く照らす。
+  const sentences = prompt.split(/[。\n]/)
+  const has = (...res) => sentences.some((l) => res.every((re) => re.test(l)))
+  assert.ok(has(/欄/, /食い違/, /items/, /空/), '欄が食い違う基準があれば items を空にする文')
+  assert.ok(has(/outcome/, /基準/, /欄/), 'outcome の文に食い違う基準の id と欄の名前を書く文')
+  assert.ok(has(/判定しない|範囲を狭めた/, /本文/) && has(/欄/, /例外/), '「判定しない」は項目の本文についての文で、基準の欄は例外として成果の引用と照らす文')
+  assert.ok(has(/種類/, /欄/, /合わせない/), '種類を書かれた欄に合わせない文')
 })
