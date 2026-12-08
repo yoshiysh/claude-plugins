@@ -1,4 +1,4 @@
-// verification plugin の全スキル（formal-method router + fm-* 6 内部スキル）の不変条件（INV-V1・INV-V3・INV-V5）最終検査と、
+// loom plugin の formal-method スキル群（formal-method router + fm-* 6 内部スキル）の不変条件（INV-V1・INV-V3・INV-V5）最終検査と、
 // 契約パイプライン・計画単体検証・資料分離・end-to-end 検証テスト（FM-5〜FM-8）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,10 +6,10 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { CORE_BIN, VERIFICATION_ROOT, callCore } from './helpers/verification-core.mjs';
+import { CORE_BIN, PLUGIN_ROOT, callCore } from './helpers/verification-core.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const SKILLS_DIR = path.join(VERIFICATION_ROOT, 'skills');
+const SKILLS_DIR = path.join(PLUGIN_ROOT, 'skills');
 const INTERNAL_SKILLS = ['fm-extract', 'fm-model', 'fm-decompose', 'fm-plan', 'fm-review', 'fm-diagnose'];
 
 // INV-V5（資料分離）: fm-review・fm-diagnose へ渡してはならない作成側の作業記録・会話・呼び出し記録のパス規則
@@ -114,7 +114,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
   const skillNamesForCmp = [...new Set(['formal-method', ...allSkillDirs, ...fmSkills])];
   const escapedSkillNames = skillNamesForCmp.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   // 呼ぶ側のスキル名との文字列比較・分岐（=== / !== / == / != / case）を検出
-  const callerCmpRx = new RegExp(`(?:===|!==|==|!=|\\bcase\\b)\\s*['"\`](?:verification:)?(?:${escapedSkillNames})['"\`]`);
+  const callerCmpRx = new RegExp(`(?:===|!==|==|!=|\\bcase\\b)\\s*['"\`](?:loom:)?(?:${escapedSkillNames})['"\`]`);
 
   for (const skill of fmSkills) {
     const skillDir = path.join(skillsDir, skill);
@@ -162,7 +162,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
 
       for (const other of allSkillDirs) {
         if (other === skill) continue;
-        const pathPattern = new RegExp(`(?:plugins/verification/skills/|\\.\\./)${other}(?:/|\\b)`);
+        const pathPattern = new RegExp(`(?:plugins/loom/skills/|\\.\\./)${other}(?:/|\\b)`);
         if (pathPattern.test(text)) {
           violations.push({ inv: 'INV-V1', skill, file: relFile, reason: `他スキル ${other} のパスを直接参照している` });
         }
@@ -179,7 +179,7 @@ function checkVerificationInvariants(pluginRoot, fmSkills, options = {}) {
       }
 
       // INV-V5: 呼び出し辺を収集し、許可辺（例: router -> fm-*）以外は直接呼び出し違反とする
-      for (const m of text.matchAll(/(?:\/)?verification:([a-z0-9-]+)/g)) {
+      for (const m of text.matchAll(/(?:\/)?loom:([a-z0-9-]+)/g)) {
         const callee = m[1];
         if (callee !== skill) {
           graph.get(skill).add(callee);
@@ -217,10 +217,10 @@ const sha256 = (s) => `sha256:${createHash('sha256').update(s).digest('hex')}`;
 // ---------------- 1. 実スキルへの INV-V1 / INV-V3 / INV-V5 検査 ----------------
 
 test('FM-5〜FM-7: 全 6 内部スキル（fm-extract・fm-model・fm-decompose・fm-plan・fm-review・fm-diagnose）は INV-V1・INV-V3・INV-V5 を満たし、共通義務を正しく参照する', () => {
-  const commonObligations = path.join(VERIFICATION_ROOT, 'references', 'common-obligations.md');
-  assert.ok(existsSync(commonObligations), 'plugins/verification/references/common-obligations.md が存在する');
+  const commonObligations = path.join(PLUGIN_ROOT, 'references', 'common-obligations.md');
+  assert.ok(existsSync(commonObligations), 'plugins/loom/references/common-obligations.md が存在する');
 
-  const violations = checkVerificationInvariants(VERIFICATION_ROOT, INTERNAL_SKILLS);
+  const violations = checkVerificationInvariants(PLUGIN_ROOT, INTERNAL_SKILLS);
   assert.deepEqual(violations, [], `不変条件違反がある: ${JSON.stringify(violations, null, 2)}`);
 
   for (const skill of INTERNAL_SKILLS) {
@@ -257,7 +257,7 @@ test('FM-5: 静的検査器が INV-V1（他スキル・crates 外リンク）・
       'skills 外 references 外参照: [bad-crate](../../crates/x.md)',
       '呼ぶ側: invoked_by で分岐する',
       '文字列比較: if (source === "formal-method") {}',
-      '横呼び出し: /verification:fm-b',
+      '横呼び出し: /loom:fm-b',
     ].join('\n'),
   );
   writeFileSync(
@@ -268,7 +268,7 @@ test('FM-5: 静的検査器が INV-V1（他スキル・crates 外リンク）・
       'description: test',
       'disable-model-invocation: true',
       '---',
-      '逆呼び出し: /verification:fm-a',
+      '逆呼び出し: /loom:fm-a',
     ].join('\n'),
   );
 
@@ -874,8 +874,8 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
     path.join(SKILLS_DIR, 'formal-method', 'references', 'cli-contract.md'),
     path.join(SKILLS_DIR, 'formal-method', 'references', 'artifact-formats.md'),
     path.join(SKILLS_DIR, 'formal-method', 'references', 'verification-plan.md'),
-    path.join(VERIFICATION_ROOT, 'workflows'),
-    path.join(VERIFICATION_ROOT, 'agents'),
+    path.join(PLUGIN_ROOT, 'workflows', 'formal-method-agents.js'),
+    path.join(PLUGIN_ROOT, 'agents'),
   ]) {
     assert.ok(!existsSync(legacy), `旧実装・旧文書が撤去されていること: ${legacy}`);
   }
@@ -892,7 +892,7 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
   // 2. router -> {fm-extract..fm-diagnose} の一方向 DAG 検証（全 7 スキルを実際に走査する）
   const routerMd = readFileSync(path.join(SKILLS_DIR, 'formal-method', 'SKILL.md'), 'utf8');
   const routerCallees = new Set();
-  for (const m of routerMd.matchAll(/(?:\/)?verification:([a-z0-9-]+)/g)) {
+  for (const m of routerMd.matchAll(/(?:\/)?loom:([a-z0-9-]+)/g)) {
     if (m[1] !== 'formal-method') routerCallees.add(m[1]);
   }
   assert.deepEqual(
@@ -903,7 +903,7 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
 
   const allSevenSkills = ['formal-method', ...INTERNAL_SKILLS];
   const allowedEdges = INTERNAL_SKILLS.map((s) => `formal-method->${s}`);
-  const allViolations = checkVerificationInvariants(VERIFICATION_ROOT, allSevenSkills, {
+  const allViolations = checkVerificationInvariants(PLUGIN_ROOT, allSevenSkills, {
     allowedCallEdges: allowedEdges,
     routerSkills: ['formal-method'],
   });
@@ -917,8 +917,8 @@ test('FM-8: formal-method router を含む全 7 スキルが一方向 DAG（INV-
   }
 
   // 4. plugin.json（Claude / Codex）のバージョンが同期されていること
-  const claudePkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
-  const codexPkg = JSON.parse(readFileSync(path.join(VERIFICATION_ROOT, '.codex-plugin', 'plugin.json'), 'utf8'));
+  const claudePkg = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const codexPkg = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, '.codex-plugin', 'plugin.json'), 'utf8'));
   assert.equal(claudePkg.version, codexPkg.version);
 });
 

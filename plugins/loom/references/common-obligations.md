@@ -1,6 +1,6 @@
-# verification 内部スキルの共通義務
+# formal-method 内部スキルの共通義務
 
-`plugins/verification/skills/` 配下の内部スキル（`fm-*`）が共通して守る義務の正本。各スキルはここを参照し、本文を複製しない。
+`plugins/loom/skills/` 配下の内部スキル（`fm-*`）が共通して守る義務の正本。各スキルはここを参照し、本文を複製しない。
 
 ## 目次
 

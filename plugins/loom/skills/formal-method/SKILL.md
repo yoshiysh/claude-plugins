@@ -61,13 +61,13 @@ JSON
 | # | 状態空間 | 契約ファイル（`stateDir` 相対） | 実行主体（router が呼ぶもの） |
 |---|---|---|---|
 | 0 | `request` / `manifest` | `out/request.json`, `out/manifest.json` | `formal-method-core intake` |
-| 1 | `inventory` | `out/inventory.json` | `/verification:fm-extract` |
-| 2 | `model` / `mapping` | `out/models/*.json`, `out/mapping.json` | `/verification:fm-model` |
-| 3 | `partitions` | `out/partitions.json` | `/verification:fm-decompose` |
-| 4 | `plan` | `out/plan.json` | `/verification:fm-plan` |
+| 1 | `inventory` | `out/inventory.json` | `/loom:fm-extract` |
+| 2 | `model` / `mapping` | `out/models/*.json`, `out/mapping.json` | `/loom:fm-model` |
+| 3 | `partitions` | `out/partitions.json` | `/loom:fm-decompose` |
+| 4 | `plan` | `out/plan.json` | `/loom:fm-plan` |
 | 5 | `checks` | `out/checks/*.json` | `formal-method-core run-checks`（依頼に `time_limit_seconds` があれば `budget_seconds` に必ず引き継ぐ） |
-| 6 | `reviews` | `out/reviews/<aspect>.json` | `/verification:fm-review` |
-| 7 | `causes` | `out/causes.json` | `/verification:fm-diagnose` |
+| 6 | `reviews` | `out/reviews/<aspect>.json` | `/loom:fm-review` |
+| 7 | `causes` | `out/causes.json` | `/loom:fm-diagnose` |
 | 8 | `result` | `out/result.json`, `report.md` | `formal-method-core check-det` → `aggregate` → `render` → `validate-contract(result)` で確定保存 |
 
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
@@ -83,8 +83,8 @@ JSON
 
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
 
-- **別モデルの割り当て**: `/verification:fm-review` と `/verification:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。
-- **資料分離（INV-V5）**: `/verification:fm-review` と `/verification:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
+- **別モデルの割り当て**: `/loom:fm-review` と `/loom:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。
+- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
 - **束詰めと上限半減**: 1 束の上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数)（`UNIT_MAX_BYTES`）に従い、router が分割・期限監視・半減再分割を行う。
 
 ## 停止・保存不可時の扱い

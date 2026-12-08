@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
-export const VERIFICATION_ROOT = path.join(ROOT, 'plugins', 'verification');
+export const PLUGIN_ROOT = path.join(ROOT, 'plugins', 'loom');
 export const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
-  || path.join(VERIFICATION_ROOT, 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
+  || path.join(PLUGIN_ROOT, 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core');
 
 export function callCore(subcommand, input) {
   const stdout = execFileSync(CORE_BIN, [subcommand], {
