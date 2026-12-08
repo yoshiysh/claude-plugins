@@ -866,7 +866,6 @@ test('FM-8: fm-run router を含む全 7 スキルが一方向 DAG（INV-V5）�
   // 1. 旧 run-daemon / Node 実装・旧 agents / workflows / 旧 references が撤去されていること
   for (const legacy of [
     path.join(SKILLS_DIR, 'fm-run', 'scripts'),
-    path.join(SKILLS_DIR, 'fm-run', 'agents'),
     path.join(SKILLS_DIR, 'fm-run', 'references', 'agent-obligations.md'),
     path.join(SKILLS_DIR, 'fm-run', 'references', 'obligations'),
     path.join(SKILLS_DIR, 'fm-run', 'references', 'types'),
@@ -879,6 +878,10 @@ test('FM-8: fm-run router を含む全 7 スキルが一方向 DAG（INV-V5）�
   ]) {
     assert.ok(!existsSync(legacy), `旧実装・旧文書が撤去されていること: ${legacy}`);
   }
+  // 撤去を求めるのは旧い agent の prompt（agents/*.md）だけ。Codex の設定 agents/openai.yaml（#341）は対象外。
+  const fmAgents = path.join(SKILLS_DIR, 'fm-run', 'agents');
+  const oldPrompts = existsSync(fmAgents) ? readdirSync(fmAgents).filter((f) => f.endsWith('.md')) : [];
+  assert.deepEqual(oldPrompts, [], `旧い agent の prompt が撤去されていること: ${fmAgents}`);
 
   // fm-run/ 配下の全配布ファイル（SKILL.md / references / evals）に旧用語が残っていないこと
   for (const full of walkFiles(path.join(SKILLS_DIR, 'fm-run'))) {
