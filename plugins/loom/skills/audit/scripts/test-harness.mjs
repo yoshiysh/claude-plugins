@@ -50,13 +50,29 @@ export function putFile(dir, rel, text) {
   return f
 }
 
-export function setup(t, { goal = validGoalContract(), files = { 'doc.md': '# 仕様\n\nエラー時に終了状態 2 を返す。\n実装は src/app.mjs にある。\n' }, contexts = {}, init = true, phase = null, args = [] } = {}) {
+function putGoal(state, goal, verified) {
+  putContract(state, 'goal', 'goal.json', goal)
+  putContract(state, 'goal', 'status.json', {
+    schema: 1,
+    cycle: 1,
+    stopped: { stop: 'complete', reasons: [] },
+    questions: [],
+    pending: null,
+    events: [],
+    calls: [],
+    agents_total: 0,
+    unseen: [],
+    ...(verified ? { verified_goal_version: goal.version } : {}),
+  })
+}
+
+export function setup(t, { goal = validGoalContract(), files = { 'doc.md': '# 仕様\n\nエラー時に終了状態 2 を返す。\n実装は src/app.mjs にある。\n' }, contexts = {}, verified = true, init = true, phase = null, args = [] } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
   mkdirSync(repo, { recursive: true })
   mkdirSync(state, { recursive: true })
-  if (goal !== null) putContract(state, 'goal', 'goal.json', goal)
+  if (goal !== null) putGoal(state, goal, verified)
   const targetPaths = Object.entries(files).map(([rel, text]) => putFile(repo, rel, text))
   const contextPaths = Object.entries(contexts).map(([rel, text]) => putFile(repo, rel, text))
   const initArgv = ['init', '--state', state, '--repo', repo]
@@ -67,7 +83,7 @@ export function setup(t, { goal = validGoalContract(), files = { 'doc.md': '# �
   const r = init ? cli(...initArgv) : null
   return {
     d, repo, state, targetPaths, contextPaths, initArgv, r,
-    putGoal: (g) => putContract(state, 'goal', 'goal.json', g),
+    putGoal: (g, verified = true) => putGoal(state, g, verified),
     putAnswer: (file, data) => putContract(state, 'probe', file, data),
     drive: (handlers, opts = {}) => drive(state, handlers, { ...opts, out: d }),
   }

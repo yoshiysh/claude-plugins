@@ -5,8 +5,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { workflowSource } from '../../ledger/scripts/api.mjs'
+import { openLedger, workflowSource } from '../../ledger/scripts/api.mjs'
 import { main } from './goal-cli.mjs'
+import { ledgerProblems, sha } from './goal-core.mjs'
 
 // Workflow source の置き場は公開の前後で変わるので、ledger の workflowSource で探す（design.md「ファイル構成」）。
 export const SOURCE = workflowSource('goal-run.js', import.meta.url)
@@ -58,7 +59,7 @@ export function setup(t, { files = {}, init = true, args = [] } = {}) {
   if (all['material.md'] !== null) initArgv.push('--context', p('material.md'))
   initArgv.push(...args)
   const r = init ? cli(...initArgv) : null
-  return { d, dir, repo, state, p, initArgv, r, drive: (agentFn, opts = {}) => drive(state, agentFn, { ...opts, out: d }) }
+  return { d, dir, repo, state, p, initArgv, r, saveLegacyInputDigest: (key) => saveLegacyInputDigest(state, key), drive: (agentFn, opts = {}) => drive(state, agentFn, { ...opts, out: d }) }
 }
 
 // もう 1 つの stateDir を d の下に作る（init を別の置き場で流すケース）。
@@ -87,6 +88,19 @@ export function putInState(state, rel, text) {
 export function linkIntoState(state, rel, linkPath) {
   symlinkSync(path.join(state, rel), linkPath)
   return linkPath
+}
+
+// 旧版の分割読み取りで、現在の入力の指紋と古い本文を保存した状態を再現する。
+function saveLegacyInputDigest(state, key) {
+  const h = openLedger(import.meta.url, state)
+  h.withLock(() => {
+    const ledger = h.load(ledgerProblems)
+    const input = ledger.inputs[key]
+    input.sha = sha(readFileSync(input.path))
+    delete ledger.verifiedGoalVersion
+    h.save(ledger)
+    h.removeContract('status.json')
+  })
 }
 
 // ---------------- Workflow と偽の照合役 ----------------

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, lineOf, openLedger, packUnitsTo, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, lineOf, openLedger, packUnitsTo, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
   renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
@@ -129,6 +129,14 @@ function makeIsDir(L) {
   }
 }
 
+function loadGoalContract(stateArg) {
+  const goal = readContract(stateArg, KIND.GOAL)
+  if (!goal) throw fail('目標の契約（out/goal/goal.json）が無い（先に目標を固定する）')
+  if (arr(goal.unmet).length) throw fail(`目標の契約に受け止められていない成果が ${goal.unmet.length} 件残っている`)
+  if (!goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に loom:goal の next を実行する）')
+  return goal
+}
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
@@ -137,9 +145,7 @@ function cmdInit(o) {
   const mode = o.mode || 'create'
   if (!['create', 'update'].includes(mode)) throw fail(`--mode は create か update: ${mode}`)
 
-  const goal = readContract(stateArg, KIND.GOAL)
-  if (!goal) throw fail('目標の契約（out/goal/goal.json）が無い（先に目標を固定する）')
-  if (arr(goal.unmet).length) throw fail(`目標の契約に受け止められていない成果が ${goal.unmet.length} 件残っている`)
+  const goal = loadGoalContract(stateArg)
 
   const inputs = arr(o.input).map((p) => {
     const abs = path.resolve(p)
@@ -212,6 +218,7 @@ function cmdNext(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が設計の初期化時から変わった（新しい stateDir でやり直す）')
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
       L.fail_streak = 0

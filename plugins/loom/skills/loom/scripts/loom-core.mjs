@@ -2,6 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
+import { goalVerified } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -323,6 +324,11 @@ export function decide(L, snap) {
     return stop('needs_input', ['人間が決める項目がある（目標・方針の層、周の上限、または retro の human 項目）'], { questions: humans })
   }
 
+  // 旧実行の完了済み契約は、後段を再開する前に Lean の照合を通す。
+  if (snap.goal && snap.goalStatus?.stopped?.stop === 'complete' && !goalVerified(snap.goal, snap.goalStatus)) {
+    return { action: 'call', skill: 'goal', initialized: true, recheck: !!L.goal_recheck }
+  }
+
   // 3. 保留中の rework（司令塔が対象スキルの rework CLI を流して mark-reworked するまで進めない）
   if (L.pending_rework.length) {
     const rw = L.pending_rework[0]
@@ -342,7 +348,7 @@ export function decide(L, snap) {
   }
 
   // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり・回答後の再照合待ち）
-  if (L.goal_recheck || !snap.goal || !snap.goalStatus || !snap.goalStatus.stopped || snap.goalStatus.stopped.stop !== 'complete' || arr(snap.goal.unmet).length > 0) {
+  if (L.goal_recheck || !goalVerified(snap.goal, snap.goalStatus) || arr(snap.goal.unmet).length > 0) {
     return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus, recheck: !!L.goal_recheck }
   }
 

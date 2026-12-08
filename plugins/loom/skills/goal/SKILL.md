@@ -59,7 +59,7 @@ goal.md・criteria.md・constraints.md の各行の末尾に、引用元から�
 
 ## 手順
 
-CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JSON。
+CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JSON。契約の公開には、Loom に同梱する Lean 検証器が必要。実行前に [Loom の導入手順](../../README.md#goal-の-lean-検証器) に従ってビルドする。
 
 1. 台帳を作る。既にある（続き・引用元を直した後の照らし直し）なら 2 へ。
 
@@ -75,7 +75,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
 3. Workflow の返り値をそのまま JSON でファイルに保存し、`CLI ingest --state <stateDir> --call <next の call_id> --result <file>` を流す。native Workflow が残す `.output` は、その path をそのまま渡してよい。
 4. 2 に戻る。
 
-`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す。loom は設計と検査を呼ぶ前に `next` を流す。
+`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す。契約を公開・再利用する前に、Lean で引用元・版・本文を照合し、公開直前に入力ファイルの版を確認する。loom は設計と検査を呼ぶ前に `next` を流す。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
 
 ## Workflow を呼ぶ
 
@@ -103,7 +103,7 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 |---|---|---|
 | complete | 版の指紋（`version`。契約は `readContract(stateDir, KIND.GOAL)` で読む） | 引用元を直したら `next` |
 | needs_input | `reasons` と `questions`。受け止められていない成果は `O<n>`（成果と引用は問いの文と契約の `unmet`）、照合役の提出が試行の上限まで照合に落ちたときは `attempts:goal` | 下の回答を流して `next` |
-| blocked | `cause`（`input`: 引用元が読めない・直された引用元が照合を通らない。`failure`: 役が提出しない呼び出しが続いた）と理由（読めないファイルは `missing`、照合の問題は `problems`） | 原因を直して `next` |
+| blocked | `cause`（`input`: 引用元が読めない・引用元や引用が照合を通らない。`failure`: 役が提出しない呼び出しが続いたか、Lean 検証器を実行できない）と理由（読めないファイルは `missing`、照合の問題は `problems`） | 原因を直して `next` |
 
 回答は `CLI answer --state <stateDir> --id <id> ...` で流す。
 
@@ -117,7 +117,7 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 
 ## 出力
 
-`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。直す回答を受け付けたときと引用元の変化を見つけたときは、照合が済むまで契約を消す。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
+`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。回答で項目を直したとき、引用元が変わったとき、Lean の検査が失敗したときは、照合が済むまで契約を消す。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
 
 ## 役とモデル
 

@@ -51,6 +51,26 @@ Workflow を呼ぶスキル（loom の流れの goal・design・test・implement
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
 
+### Goal の Lean 検証器
+
+Goal は、引用の出典・版・本文を Lean で照合してから契約を公開します。`goal` または Goal を呼ぶ `loom` を実行する前に、[Elan](https://lean-lang.org/install/manual/) を導入し、リポジトリの `plugins/loom` またはインストール済み Loom プラグインのルートから次を実行してください。
+
+```sh
+(cd lean && elan run --install "$(cat lean-toolchain)" lake build)
+```
+
+リポジトリのルートでは `make lean-bin` でもビルドできます。固定版は `lean/lean-toolchain` から読みます。検証器は `lean/.lake/build/bin/check-evidence` に生成されます。インストール先が読み取り専用の場合は、同じ版の `lean/` を書き込み可能な場所でビルドし、検証器の絶対パスを `LOOM_EVIDENCE_CHECKER_BIN` に設定してください。
+
+検証器を単独で使うときは、次のように標準入力へ JSON を渡します。成功時は終了コード 0 と `{"ok":true}`、引用の拒否時は終了コード 1 と項目 ID・理由を含む JSON、不正な入力形式では終了コード 2 と標準エラーを返します。
+
+```sh
+lean/.lake/build/bin/check-evidence <<'JSON'
+{"sources":[{"id":"request","version":"v1","text":"結果を保存する"}],"items":[{"id":"item-1","cites":[{"source":"request","version":"v1","quote":"結果を保存する"}]}]}
+JSON
+```
+
+設計や検査を単独で再開するときは、更新済みの Goal で `next` を実行し、契約の照合を済ませてから使ってください。router の `loom` は設計・検査を呼ぶ前にこの確認を行います。
+
 ## 構成
 
 - `skills/`: 各スキルの実体（リポジトリ内の `.agents/skills/<name>` がここへの相対シンボリックリンク）
@@ -58,3 +78,4 @@ Workflow を呼ぶスキル（loom の流れの goal・design・test・implement
 - `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で、`prd-spec.js` は `prd-spec` が `/loom:prd-spec-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `prd-spec` の doc_check が静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
+- `lean/`: 引用元と版を照合する Lean の証明と単独で実行できる検証 CLI

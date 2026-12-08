@@ -19,6 +19,22 @@ test('init: out/goal/goal.json が無ければ拒み、unmet が残る goal.json
   assert.match(r2.error, /unmet/)
 })
 
+test('旧契約は Lean の照合結果があるまで init・next で使えない', (t) => {
+  const goal = validGoalContract()
+  const s = setup(t, { goal, verified: false, init: false })
+  const init = cli(...s.initArgv)
+  assert.equal(init.code, 2)
+  assert.match(init.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli(...s.initArgv).code, 0)
+  s.putGoal(goal, false)
+  const next = cli('next', '--state', s.state)
+  assert.equal(next.code, 2)
+  assert.match(next.error, /loom:goal の next/)
+  s.putGoal(goal)
+  assert.equal(cli('next', '--state', s.state).code, 0)
+})
+
 test('init: goal.json が unmet 0 件なら受理し、phase.json と status-<label>.json を契約スキーマどおりに書く', (t) => {
   const s = setup(t, { phase: 'design' })
   assert.equal(s.r.code, 0)

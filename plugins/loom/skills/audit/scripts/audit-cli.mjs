@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, lineOf, norm, openLedger, packUnitsTo, quoteProblem, readContract, sq, submitCmd,
+  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
@@ -84,6 +84,7 @@ function loadGoalContract(stateArg) {
   const g = readContract(stateArg, KIND.GOAL)
   if (!g) throw fail('out/goal/goal.json が無い。先に loom:goal で目標を固定する')
   if (g.unmet.length > 0) throw fail(`目標の契約に受け止められていない成果が ${g.unmet.length} 件残っている（unmet が 0 件の契約が要る）`, { unmet: g.unmet })
+  if (!goalVerified(g, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に loom:goal の next を実行する）')
   return g
 }
 
@@ -286,6 +287,7 @@ function cmdNext(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が監査の初期化時から変わった（先に reframe を実行する）')
     const { units, missing } = currentAssets(H, L)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
     refresh(L, units)
