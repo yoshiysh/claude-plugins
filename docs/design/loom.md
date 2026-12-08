@@ -9,6 +9,9 @@ coverage-build・coverage-audit・coverage-search の 3 つのスキルを、1 �
 2. 1 つの plugin にまとめる。プロジェクトコードと plugin 名は `loom`。スキル名に prefix を付けず、`loom:goal` のように呼ぶ。router のスキル名は `loom`。
 3. スキルは loom（router）・ledger・goal・design・test・implement・verify・audit・probe・retro・locate の 11 にする。探索グラフを独立したスキル probe にし、probe は誰が呼んだかを知らない。retro は悪かった出来事を probe にかけて層へ差し戻す。locate は今の coverage-search（`search` は既にあるスキルと名前が重なるため）。
 4. pstack（`cursor/plugins` の `harness/pstack/claude-code/`）の知見を取り込む。取り込まないもの（停滞は止まる理由にならない、人を待たない）も理由つきで書く。
+5. 不具合の症状は、起こすための手を試し尽くしても起きなければ、未再現の証拠と試したことを添えて利用者に判断を返す（試し尽くして利用者へ返す）。complete にしない。
+6. update で、数値の基準値は、一次どおり設計の前に吟味してから design に渡す（設計の前に吟味する）。
+7. 止まるときの問いの振り分け（実験で決まる問いの扱い）は #330 で決める。決まるまでは、今まで通り全ての問いを利用者に返す。
 
 ## 目次
 - [結論](#結論)
@@ -25,7 +28,6 @@ coverage-build・coverage-audit・coverage-search の 3 つのスキルを、1 �
 - [外の参照の更新](#外の参照の更新)
 - [実装の順序](#実装の順序)
 - [未確認の前提](#未確認の前提)
-- [未決](#未決)
 - [やらないこと](#やらないこと)
 - [利用者に聞くこと](#利用者に聞くこと)
 
@@ -91,21 +93,21 @@ coverage-build と coverage-audit は、どちらも複数の責務を抱えて�
 | 書き込みの受け持ちの照合（波の前後の hash、受け持ちの外の変更） | 無い | ledger のコード（test と implement が使う） |
 | 判断ログの形式と、根拠のポインタが解けるかの照合 | 無い | ledger のコード |
 | 契約ファイルのスキーマと読み書き | 無い | ledger のコード |
-| mode ごとのスキルの並びと、次に呼ぶスキルの決定・周の数え方・起動数の合計・受理の判定 | 無い | loom の scripts |
+| mode ごとのスキルの並びと、次に呼ぶスキルの決定・周の数え方・起動数の合計・受理の判定・報告の組み立て | 無い | loom の scripts |
 | 依頼を create / update / review に振り分ける | 有る | loom を読む司令塔（main session） |
 | 目標の項目の引用の照合と path の照合 | 無い | goal の scripts |
-| 依頼が求める成果を項目に対応づける | 有る | goal（照合役） |
+| 依頼が求める成果を項目に対応づける、基準の種類を付ける | 有る | goal（照合役） |
 | 方式設計・詳細設計とその照合 | 有る（照合は無い） | design（役）と design の scripts |
 | テストを書く | 有る | test |
-| 依存の順と、依存がそろったかの判定 | 無い | implement の scripts |
+| 依存の順と、依存がそろったかの判定、不確かさを入れた並び | 無い | implement の scripts |
 | 実装する | 有る | implement |
-| 固定した argv の check を流す | 無い | verify の scripts |
-| 成果物を通しで動かし、振る舞いの指摘を実行で示す | 有る | verify（実行役） |
+| 固定した argv の check・テスト・測定を流して記録する（実装の前と後のテスト、変異を当てたテストを含む） | 無い | verify の scripts |
+| 成果物を通しで動かし、振る舞いの指摘を実行で示す。設計の前の症状の提示と基準値の吟味、落ちた理由の判定、変異の選び方 | 有る | verify（実行役） |
 | 観点の計画・全文レビュー・ファイルの段の読み | 有る | audit |
 | 意図の束の判定・確認・束ね、問いへの仮説 | 有る | probe |
 | 全体の段の意図を事実から作る | 無い | audit の scripts |
 | 問いに仮説を立て、確かめ、受理する | 有る | probe |
-| 悪かった出来事を集める・受理した原因を層と単位に写す | 無い | retro の scripts |
+| 悪かった出来事を集める・受理した原因を層と単位に写す・再発を止める提案を routes に載せる | 無い | retro の scripts |
 | 同じ前提の差し戻しが続いたことを見つける | 無い | retro の scripts |
 | 用語とコードの対応を作り、裏取りする | 有る | locate |
 
@@ -122,16 +124,16 @@ ledger は判断を持たないので役を持たない。それでもスキル�
 
 | スキル | 責務（1 文） | 入力 | 出力（契約ファイル） | 所有する欄 | 呼ぶ | 呼ばれる |
 |---|---|---|---|---|---|---|
-| loom | 依頼を mode に振り分け、mode の並びどおりに下のスキルを呼び、差し戻しを当てて、全体の結果を返す | 依頼文、mode、check の argv、上限 | `out/loom/status.json`（全体の停止と、スキルごとの status への path） | mode、並びの進み、周、起動数の合計、段ごとの検査の枠と観点、受理の判定 | goal・audit・design・test・implement・verify・retro | 利用者 |
+| loom | 依頼を mode に振り分け、mode の並びどおりに下のスキルを呼び、差し戻しを当てて、全体の結果を返す | 依頼文、mode、check・テスト・測定の argv（利用者が run の始めに固定する）、上限 | `out/loom/status.json`（全体の停止と、スキルごとの status への path） | mode、並びの進み、周、起動数の合計、段ごとの検査の枠と観点、受理の判定 | goal・audit・design・test・implement・verify・retro | 利用者 |
 | ledger | 台帳の土台と契約ファイルの読み書きを、スキルの名前を知らずに提供する | 呼ぶ scripts の位置（`import.meta.url`） | 無い（API） | 判断ログ | 無い | 全てのスキルの scripts（import） |
 | goal | 依頼文・決定の記録・仕様から、引用で照らせる目標・基準・制約を固定し、依頼が求める成果の全てを項目が受け止めているかを照合する | request.md・decisions.md・spec.md・goal.md・criteria.md・constraints.md、repo、対象と入力の path | `out/goal/goal.json`（項目・引用・版の指紋・受け止められていない成果） | 目標の項目、照合の結果、目標を直す回答 | 無い | 利用者、loom、audit・design の SKILL.md |
-| design | 固定した目標から、単位に分けた方式設計と単位ごとの詳細設計を書き、静的な照合を通す | goal の契約、入力、update の対象、現状の検査の指摘、差し戻しの要求 | `out/design/design.json`（単位・path・テスト・依存・受け入れ・設計の指紋）、設計の写し（`_architecture.md` と単位の文書） | 単位の定義と設計の指紋、方式設計と単位のやり直しの回数 | goal（契約が無いとき） | loom |
-| test | 単位の設計から、実装より先に、実装と別の担当がテストを書く | design の契約 | テストのファイル（repo）、`out/test/status.json`（単位ごとのテストが拠った設計の指紋） | 単位ごとのテストの指紋、単位ごとのテストのやり直しの回数 | 無い | loom |
+| design | 固定した目標から、単位に分けた方式設計と単位ごとの詳細設計を書き、静的な照合を通す | goal の契約、入力、update の対象、現状の検査の指摘、設計の前の verify の結果（再現の証拠と吟味した基準値）、差し戻しの要求 | `out/design/design.json`（単位・path・テスト・依存・受け入れ・設計の指紋）、設計の写し（`_architecture.md` と単位の文書） | 単位の定義と設計の指紋、方式設計と単位のやり直しの回数 | goal（契約が無いとき） | loom |
+| test | 単位の設計から、実装より先に、実装と別の担当がテストを書く | design と goal の契約、設計の前の verify の結果（示した症状） | テストのファイル（repo）、`out/test/status.json`（単位ごとのテストが拠った設計の指紋） | 単位ごとのテストの指紋、単位ごとのテストのやり直しの回数 | 無い | loom |
 | implement | 設計とテストに合わせ、受け持ちのファイルだけを、依存の順に変える | design と test の契約 | 実装のファイル（repo）、`out/implement/status.json`（単位ごとの実装が拠った設計の指紋） | 単位ごとの実装の指紋、単位ごとの実装のやり直しの回数 | 無い | loom |
-| verify | 固定した check を流し、成果物を一度通しで動かし、振る舞いの指摘を実行で示して、後片付けの後も証拠が残ることを確かめる | check の argv、design の契約、実装の指紋、確かめる振る舞いの指摘 | `out/verify/status.json`（check の結果、通しの実行の証拠の path、指摘ごとの再現の結果） | check の記録、証拠の path、再現の記録 | 無い | loom |
+| verify | 固定した argv で check・テスト・測定を流し、設計の前に症状を示して基準値を吟味し、成果物を一度通しで動かし、振る舞いの指摘を実行で示して、後片付けの後も証拠が残ることを確かめる | check・テスト・測定の argv（loom が渡す）、goal・design・test の契約、実装の指紋、確かめる振る舞いの指摘 | `out/verify/status.json`（check の結果、通しの実行の証拠の path、指摘ごとの再現の結果、症状を示した証拠、実装の前と後のテストの結果、数値の判定、テストの検出力） | check・テスト・測定の記録、証拠の path、再現の記録、症状の提示と基準値の吟味の記録 | 無い | loom、利用者 |
 | audit | 固定した目標に照らして対象を観点ごとに検査し、確かめた指摘と見ていない所を返す。呼ぶ側を知らない | goal の契約、枠（対象・参照・観点・足す基準・id の型・段の名前） | `out/audit/status-<段>.json`、`out/audit/phase.json` | 単位・観点・「見た」・事実、作った意図と probe への問い、確定した指摘と群 | goal（契約が無いとき）・probe | 利用者、loom |
 | probe | 問いの束を受け取り、意図を判定し、別のモデルが確かめた結論を探索グラフで返す。誰が呼んだかを知らない | 引数で渡された問いの束のファイル（意図か問い・根拠の事実・読めるファイル・判定の閉集合と手引き・確かめる要否・束ねるか） | `out/probe/answer-<id>.json`（意図ごとの判定と確認、結論の根拠、判定できなかった意図、求められたときは根本原因の群） | 探索グラフ（意図の状態・試行・結論・巡と乾き） | 無い | audit、retro、利用者 |
-| retro | 悪かった出来事を集めて probe にかけ、受理した原因から、戻す先の層と単位を決める | スキルごとの status の出来事・指摘・束ね・check の失敗、design の契約（指摘を単位に結ぶため） | `out/retro/routes.json`（層・単位・原因・根拠） | 振り返った出来事の印、原因の鍵ごとの差し戻しの記録、前提の検証の記録 | probe | 利用者、loom |
+| retro | 悪かった出来事を集めて probe にかけ、受理した原因から、戻す先の層と単位を決める | スキルごとの status の出来事（司令塔の判断を含む）・指摘・束ね・check の失敗、design の契約（指摘を単位に結ぶため） | `out/retro/routes.json`（層・単位・原因・根拠） | 振り返った出来事の印、原因の鍵ごとの差し戻しの記録、前提の検証の記録 | probe | 利用者、loom |
 | locate | 依頼の用語とコードの名前・パスの対応表を、裏取りした対応だけで作り、ファイルを特定する | 用語、対象の repo | `out/locate/status.json`（特定したファイルと使った対応、作れなかった用語） | 対応表 | 無い | 利用者 |
 
 audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ先に `loom:goal` を呼ぶ。audit の scripts は goal の契約が無ければ init を拒む。
@@ -143,8 +145,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 
   | mode | 並び |
   |---|---|
-  | create | goal → design → audit（設計）→ test → implement → verify → audit（実装）→ verify（振る舞いの指摘の再現） |
-  | update | goal → audit（現状）→ design → audit（設計）→ test → implement → verify → audit（実装）→ verify（振る舞いの指摘の再現） |
+  | create | goal → design → audit（設計）→ test → verify（実装の前のテストの実行）→ implement → verify → audit（実装）→ verify（振る舞いの指摘の再現） |
+  | update | goal → audit（現状）→ verify（症状を起こして示すことと、数値の基準値の測定と吟味。goal の基準にその種類があるときだけ）→ design → audit（設計）→ test → verify（実装の前のテストの実行）→ implement → verify → audit（実装）→ verify（振る舞いの指摘の再現） |
   | review | goal → audit → verify（振る舞いの指摘の再現。実行できる対象のときだけ）→ retro |
 
   create と update では、各 audit の後と verify が落ちた後に、悪かった出来事があれば retro を呼び、その戻す先を当ててから並びを続ける（今の build が検査と check の後ごとに振り返るのと同じ位置）。設計の欠陥はテストを書く前に設計へ戻る。update の現状の検査で目標・方針の層の指摘が出たら、design に進まず利用者に返す。review は直さず、retro の戻す先を報告して終わる（今の coverage-build の review と同じ）。
@@ -153,6 +155,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - `--call-boundary stage`（今の build の #273）は要らなくなる。1 回の Workflow が 1 つのスキルの波だけを流すので、司令塔はスキルごとに runner を選べる。
 - 受理：必須の欠陥に数える指摘は、[スキル audit](#スキル-audit) の根拠の段の規則で決め、loom はその規則で受理を判定する。
 - 回答：止まったスキルへの回答（`answer`・`dismiss`）は、止まったスキルの CLI が受ける。loom の status は、止まったスキルと回答の id を載せ、司令塔はそのスキルの CLI に回答を流してから loom の `next` に戻る。目標・方針の層への回答は goal の CLI が受ける。
+- 問いの振り分け：問いの振り分けは #330 で決める。決まるまでは、今まで通り全ての問いを利用者に返す（決定 7）。
+- 報告：complete・needs_input・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、行動項目の推奨と根拠は問いを出した役が書く。細部は #334。
 - pstack：判断ログ（司令塔の mode の選択・回答・上限の変更を 1 行ずつ。[スキル ledger](#スキル-ledger)）。
 
 ### スキル ledger
@@ -160,7 +164,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：`coverage-audit/scripts/ledger-cli.mjs` の `load`（:56）・`writeAtomic`（:73）・`LAUNCHER`/`launcherText`/`writeLauncher`（:82-85）・lock（:91-134）・`save`（:135）・`writeSnap`（:157）・`closeCall`（:788）・`waveProgress`（:852）・`launchMismatches`（:892）・`recordCall`（:903）・`unwrap`（:914）・`noProgress`（:923）・`sq`/`resultPath`/`submitCmd`（:973-975）・`claimRow`（:1001）・`cmdIngest`/`cmdClaim`/`cmdQuery`/`cmdSubmit`/`cmdHint` の枠（:931・:1013・:1094・:1168・:1449）。`ledger-core.mjs` の `workflowSource`（:11）・`lineOf`（:38）・`MAX_ATTEMPTS`（:23）・`addEvent`（:351）・`packUnitsTo`（:673）。`build-core.mjs:106` `addEvent`、`build-cli.mjs:631-660` の `outsideChanges`・`freshFile`。`search-cli.mjs:63-128` の写しは S8 で消す。
 - 判断：ledger の API はスキルの名前を引数に取らない。どのスキルの台帳を開くかは、呼んだ scripts の `import.meta.url` から ledger が導く（[結合の禁止と不変条件](#結合の禁止と不変条件) の INV-2）。契約ファイルの書き込みも同じで、読み出しは全ての契約ファイルを読めるが書けない。
 - 判断：波のループと共有の照合の正本を ledger に置き、各スキルの Workflow source の写しと一致するかをテストで照らす（[Workflow source の写し](#workflow-source-の写し)）。
-- pstack：判断ログ。1 判断 1 行、根拠は id か path か commit のポインタで、本文を書かない。追記だけで、誤った行は打ち消す行を足す（出典 `skills/show-me-your-work/SKILL.md`）。ledger はポインタが解けるか（台帳の id が実在するか、path が実在するか）を書くときに照らす。書くのは司令塔の判断（mode・回答・上限・dismiss）で、役の提出は既に台帳にあるので写さない。transcript との照合は [未確認の前提](#未確認の前提)。
+- pstack：判断ログ。1 判断 1 行、根拠は id か path か commit のポインタで、本文を書かない。追記だけで、誤った行は打ち消す行を足す（出典 `skills/show-me-your-work/SKILL.md`）。ledger はポインタが解けるか（台帳の id が実在するか、path が実在するか）を書くときに照らす。書くのは司令塔の判断（mode・回答・上限・dismiss）で、役の提出は既に台帳にあるので写さない。判断ログを書く API は、同じ判断を、書いたスキル（持ち主は `import.meta.url` から導く）の status の出来事にも載せる。retro はこの出来事を契約ファイルから読み、`log.tsv` は読まない（INV-4）。transcript との照合は [未確認の前提](#未確認の前提)。
 
 ### スキル goal
 
@@ -168,17 +172,20 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 判断：goal を audit から分ける。台帳の方式は目標の照合と観点の計画を 1 体の計画役にまとめ、分けることを退けた（[役と制御の境界](coverage-ledger-method.md#役と制御の境界) の計画役）。それを変えるのは、loom では 1 つの流れの中で audit が 3 回（現状・設計・実装）走り、design も同じ目標を読むため。目標は流れに 1 回固定して契約にし、各 audit はそれを読むだけにする。計画役に照合を残すと、audit ごとに照合し直すか、照合済みの印で呼ぶ側を見分けるかになり、後者が今の結合（`ledger-cli.mjs:241`）そのものだった。
 - 判断：audit は goal の契約を、生成したスキルの名前でなく契約の性質で受ける。契約が ledger のスキーマに合い、版の指紋を持ち、受け止められていない成果が 0 件であることを、audit の init が照らし、照らせなければ拒む。引用元（request.md・decisions.md・spec.md）がその後に変わったかは、引用元を持つ goal が `next` で照らし、loom は audit と design を呼ぶ前に goal の `next` を流す。audit が引用元を開くと、goal の入力を audit も持つことになるため。
 - 判断：目標には利用者の達成したいことだけを書く（今の両スキルの「始める前に決めること」の規則をここに 1 つにする）。
+- 判断：受け入れ基準に種類（再現・振る舞い不変・数値・種類なし）を持たせる。閉集合と種類ごとの必須項目はスキーマ、種類を付けるのは照合役。細部は #325。
 
 ### スキル design
 
 - 移設元：`build-step.js:75` `checkArch`、`:193` `checkSpec`、`:21` からの方式設計の不変条件、`build-core.mjs:77` `renderDesign`、`:298` `submitArch`、`:320` `submitSpec`、`:55-60` の単位と契約の導出、`route`（`:149-183`）のうち設計のやり直しの印と `max_unit_rounds`。
 - 判断：差し戻しの要求（層が方式設計か詳細設計、単位、原因）を入力で受け、自分の台帳の単位にやり直しの印を付ける。下流（test・implement）は設計の指紋が変わったことで古いと分かるので、design は下流を知らない。
 - 判断：現状の検査の指摘は loom が入力のファイルにして渡す。design は audit の status を読まない。
+- 判断：方式設計の対案（異なる 2 案と却下の理由）を描いて選ぶのは方式設計の役で、欠けを拒むのは scripts。単位の不確かさは役が付け、依存の順の中の並びは implement の scripts が決める。細部は #331。
 
 ### スキル test
 
 - 移設元：`build-core.mjs:216` `testsTodo`、`:335` `submitWrite` のテストの側、`build-cli.mjs:631-660` の受け持ちの照合（ledger へ）。
 - 判断：実装と別の担当・別の体にする（台帳の方式の [モデルと費用](coverage-ledger-method.md#モデルと費用) の起動の原則）。別のスキルに分けるので、同じ Workflow の波に並べる必要も無くなる。
+- 判断：テストを書くのは test の役だけで、test は何も実行しない。検出力を確かめるテスト、振る舞いを変えない変更で今の振る舞いを固定するテスト、設計の前に示した症状を失敗させる再現のテストを、どれも実装より先に書く。流して記録し照らすのは verify の scripts、落ちた理由の判定と変異の選び方は verify の実行役（[スキル verify](#スキル-verify)）。細部は検出力が #326、振る舞いの固定が #327、再現のテストが #328。
 
 ### スキル implement
 
@@ -190,6 +197,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：`build-cli.mjs:1005-1026` `cmdRunChecks`、`:24` `CHECK_TIMEOUT_MS`、init の `--check`。
 - 判断：check（利用者が固定した argv を shell なしで実行）は scripts が流す。通しの実行と振る舞いの指摘の再現は実行役が行う。実行役は design の契約と実装を読み、成果物を利用者と同じ経路で一度動かし、作業の写しと証拠を `stateDir` に置き、後片付けをする。CLI は後片付けの後に証拠の path が残っていることを照らし、残っていなければ受理しない。実行するものが無い成果物（文書だけ）は「実行の対象なし」と開示する。
 - 判断：振る舞いの指摘の再現も verify が持つ。audit は対象を変えず何も生成しない仕組みのままにし、実行の権限を verify だけに置く。
+- 判断：同じ理由で、固定した argv の実行は全て verify の scripts に集める（check・テスト・測定と、変異を当てたテスト。実装の前にテストを流すのも verify の呼び出しで、今の check と同じ機械の実行）。判断を伴う実行の役も verify の実行役だけにする。argv は check・テスト・測定のどれも、利用者が run の始めに loom に固定し、loom が verify に渡す。単独で呼ぶときは利用者が直接渡す。役にコマンドを組み立てさせない（[skill-design-patterns](skill-design-patterns.md) の、人間が固定した argv だけを shell なしで流す規則）。基準の合否は、この固定した argv の実行の結果で決める。
+- 判断：update で goal に再現か数値の基準があれば、設計の前の verify で、実行役が症状を起こして示し、scripts が固定した測定の argv で数値の基準値を測り、実行役がそれを吟味して、design に渡す（決定 6）。create では測る今の実装も起こす症状も無いので、設計の前の verify を置かず、create の goal にその基準があるときの扱いは #328・#329 で決める。症状は、起こすための手を試し尽くしても起きなければ needs_input で利用者に返し、complete にしない（決定 5）。基準値の吟味が判断不能のときは needs_input で利用者に返す。細部は #329 で決める。示した症状は test の役が失敗する再現のテストに書き、verify の scripts が利用者の固定したテストの argv で修正の前と後に流す。再現の基準は、同じテストが前に落ちて後に通ることで合格にする。数値は測定と統計を scripts、吟味を実行役が行う。テストの検出力の判定（落ちた理由と変異の選び方）は実装の後の実行役が行う。細部は再現が #328、数値が #329、検出力が #326。
 - pstack：生成物は一度通しで実行し、後片付けの後も証拠が残ることまで確かめて納品する（出典 `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md`）。これを create・update の完了の条件にする。
 
 ### スキル audit
@@ -197,6 +206,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：coverage-audit の全体。除くもの：目標の照合（計画役から goal へ）、`--goal-checked` と `checked_by` の分岐（`ledger-cli.mjs:239-246`・`:614`・`:618`・`:813`）、振り返り（`ledger-core.mjs:53` の `RETRO_LENSES`、`:811` `retroAssets`、`retro` の段。retro へ）、build のための export（ledger へ移るか消える）。全体の段のうち、意図を作る規則と順序（`ledger-core.mjs:471` `board`）・確認にかける方針・指摘の確定（`ledger-core.mjs:607` `deriveFindings`）は audit に残す。意図を判定して確かめる役（`ledger-cli.mjs:396-397` の `INTENT_ROLE`・`INTENT_ROWS` の判定役と確認役）と、意図の状態・試行・束の機構は probe へ移す（[スキル probe](#スキル-probe)）。
 - 判断：`reframe` と `--phase` は残す。段の名前は audit にとってはただの枠のラベルで、status を段ごとに分けるためだけに使い、値で分岐しない。
 - 判断：根拠の段を指摘の形に足す。指摘ごとに、主張を支える事実がどの段まで確かめられたかを閉集合で持つ（1 言っただけ、2 行を指した、3 起きないことを手順で示した、4 実行した、5 動いている成果物で再現した）。文書の食い違いは引用（段 2）か手順（段 3）で示せ、これが文書で取れる最も強い段なので、そのまま必須の欠陥になりうる。振る舞いの主張（このコードはこう動く・壊れる）は、段 4 以上で示したものだけを必須の欠陥に数え、それ未満は「未実証」として開示する。audit 自身は実行しないので、振る舞いの指摘は段 3 以下で出し、loom が verify に再現させる。主張の種類（文書の食い違い・振る舞い）は読む役が閉集合で付け、確認役が確かめる。
+- 判断：計画役に原則の索引を観点の種として渡す（未決 1 の決定）。原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む。当てはまる原則を選び、読んだ原則と変わった判断を指摘に対で付けるのは計画役で、読んでいない原則を挙げた指摘を拒むのは scripts。細部は #333。
+- 判断：原則の集合は、対象の repo によらない設計と構造の原則に限り、pstack の laziness-protocol・foundational-thinking・redesign-from-first-principles・subtract-before-you-add・minimize-reader-load・model-the-domain・boundary-discipline・type-system-discipline・migrate-callers-then-delete-legacy-apis・experience-first・outcome-oriented-execution の 11 にする。fix-root-causes は retro に、test-behavior-not-implementation と explain-the-number は test と verify に置くので種にしない。本文は写さず loom の言葉で書く。
 - pstack：根拠の 5 段階と止まった段の申告（出典 `skills/blast-radius/SKILL.md` の How sure are you）、実行で示した指摘だけが残る（出典 `skills/interrogate/SKILL.md`）。
 
 ### スキル probe
@@ -221,6 +232,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：`build-core.mjs:107` `dueEvents`、`:115` `coveredBy`、`:132` `retroConcluded`、`:140` `layerOf`、`:149-183` `route`（戻す先を決める部分）、`:187-215` `redoSummary`・`applyRedo`（当てる部分は各スキルと loom へ分ける）、`:268` `dueGroups`、`LAYER_MAP`（ledger へ）。audit の振り返り（`ledger-core.mjs:53`・`:811`、`ledger-cli.mjs:612-618`・`:813`）は retro に一本化して消す。
 - 判断：retro は振り返る出来事を、各スキルの status の `events`（スキーマは ledger）から集め、まだ振り返っていない出来事を事実にして probe への問いを書き、`loom:probe` を呼ぶ。probe の答えの受理した原因から、層と単位を静的に写して `routes.json` を書く。retro の scripts は静的な処理だけで、判断は probe の役が持つ。それでもスキルとして置くのは、利用者が「振り返って」と単独で呼ぶ単位で、probe を呼ぶ流れを持つため（[責務の境界の基準](#責務の境界の基準)）。
 - 判断：同じ前提の差し戻しが 2 回落ちたら、3 回目の差し戻しを書かずに、前提を確かめる問いを probe にかける。「同じ前提」は、原因の鍵（層・単位・根本原因の群）が同じで、同じ関門（同じ段の検査か同じ check）で再び落ちたことで静的に判じる。問いは「全ての失敗した直しが仮定した 1 文」を立て、それが偽なら違って出る観察を確かめさせる。前提が退けられたら、retro はその原因の差し戻しを出さず、上の層か利用者に返す。agent-work の「同じ欠陥が再発するか新しい証拠が増えない反復では、原因と方法を見直す」（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）の具体化。
+- 判断：司令塔の判断を出来事の源に加える（未決 2 の決定）。retro は各スキルの status の出来事に載った司令塔の判断（[スキル ledger](#スキル-ledger)）を、悪かった出来事の事実として probe への問いに添える。原因が司令塔の判断なら、層は「進め方」になる。細部は #332。
+- 判断：再発を止める仕組みの提案を routes の契約に載せる。中身は probe の役、層の順と載せ方は scripts で、loom は提案を当てずに報告に載せる。細部は #332。
 - pstack：前提を攻める（出典 `skills/principle-attack-the-premise/SKILL.md`）。
 
 ### スキル locate
@@ -237,7 +250,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 | INV-1 import | loom のスキルの scripts が import してよいのは、node の組込み、自分のスキルの中のファイル、`../../ledger/scripts/` の公開 API のファイルだけ | 全てのスキルの scripts の import 指定子を静的に列挙し、許した集合の外を違反として file:line で返す |
 | INV-2 台帳の持ち主 | 台帳と契約ファイルを書く ledger の API は、持ち主を呼んだ scripts の `import.meta.url` から導き、スキルの名前を引数に取らない。scripts は ledger を通さずに `stateDir` の中のファイルを開かない | 静的な検査：ledger の書き込みの API の呼び出しが引数に `import.meta.url` をそのまま渡していること、ledger の外の scripts の `node:fs` の呼び出しに `stateDir` から作った path が渡らないこと。テスト：fixture の run で、各スキルが書いたファイルが自分の台帳の置き場と自分の `out/<skill>/` の中だけであること |
 | INV-3 呼ぶ側の名前 | 呼ぶ側を示す値が呼ばれる側に入る経路を作らない。(a) ledger の API の引数と契約ファイルのスキーマに、呼ぶ側か生成したスキルを示す欄を置かない。(b) スキルが他のスキルを指すのは、ledger が export する契約の種類の定数を、ledger の読み出しの API の種類の引数に渡すときだけにする。(c) CLI の引数か契約ファイルから来た値を、兄弟のスキル名（ディレクトリ名と `loom:<name>`）の文字列か契約の種類の定数と比べない | (a) ledger のスキーマのテスト。(b) 静的な検査：契約の種類の定数の、読み出しの API の引数の外での使用を違反にする。(c) 静的な検査：CLI の引数の解析と、台帳か契約ファイルの読み出しが返した値を出どころとし、それと比べる式の相手が兄弟のスキル名か種類の定数なら違反にする。ledger は種類と置き場の対応を持つ登録簿なので (b)(c) の外にし、代わりに ledger が持ち主を `import.meta.url` からしか導かないこと（INV-2）で縛る |
-| INV-4 契約 | スキルどうしのデータは `out/<skill>/` の契約ファイルだけで渡し、読む側は ledger のスキーマで照らして、合わなければ拒む | ledger のテスト：スキーマに合わない契約ファイルを読む API が拒むこと |
+| INV-4 契約 | スキルどうしのデータは `out/<skill>/` の契約ファイルだけで渡し、読む側は ledger のスキーマで照らして、合わなければ拒む。判断ログ（`log.tsv`）は人が読む写しで契約ファイルでなく、スキルが読む司令塔の判断は、各スキルの status の出来事に載ったものだけ | ledger のテスト：スキーマに合わない契約ファイルを読む API が拒むこと、契約ファイルの読み出しの API が `log.tsv` を返さないこと |
 | INV-5 依存の向き | スキル呼び出しの向きは loom → {goal・design・test・implement・verify・audit・retro}、audit・retro → probe、audit・design → goal、全てのスキルの scripts → ledger（import）。逆向きと循環を作らない | 各 SKILL.md の「呼ぶ」の表（下の層で決める見出し）から呼び出しのグラフを作り、上の向きの集合との包含と非循環を照らす |
 
 INV-3 で loom を外すのは、並びの表で下のスキルの名前を持つのが loom の責務だから。loom は呼ぶ側で、呼ばれる側が呼ぶ側を知らない、という禁止に当たらない。
@@ -262,7 +275,7 @@ INV-3 で loom を外すのは、並びの表で下のスキルの名前を持�
 |---|---|---|---|
 | `<stateDir>/<skill>/` | そのスキルの台帳（ledger の形）と写し（`snap/`） | そのスキルの scripts（ledger の API 越し） | そのスキルの scripts と役（`query` 越し） |
 | `<stateDir>/out/<skill>/` | そのスキルの契約ファイル | そのスキルの scripts（ledger の API 越し） | 全てのスキル（ledger の読み出し越し） |
-| `<stateDir>/log.tsv` | 判断ログ | ledger の API | 人（retro が読むかは [未決](#未決) の 2） |
+| `<stateDir>/log.tsv` | 判断ログ | ledger の API | 人（スキルは読まない。[INV-4](#結合の禁止と不変条件)） |
 
 **契約ファイル。** 今の coverage-audit の `status-<段>.json` と `phase.json` の形（台帳の方式の [既存のスキルへの組み込み](coverage-ledger-method.md#既存のスキルへの組み込み)）を、全てのスキルに広げる。各スキルは止まるたびに `out/<skill>/status.json`（audit は段ごと）を書き、中身は `status` の出力と同じにする。共通の欄（停止の種類と理由・出来事・起動の記録と token・見ていないもの）のスキーマは ledger が持ち、スキル固有の欄のスキーマもそのスキルの名前で ledger に登録する。スキーマを ledger に置くのは、読む側が書く側のコードを import せずに形を照らせるようにするため（INV-1・INV-4）。
 
@@ -340,28 +353,80 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 
 どの流れでも、audit の 6 体のうち判定役と確認役の 2 体は probe の exam と judge の 2 体に替わるだけで数は変わらない。名寄せの意図がある検査だけ、名寄せの束を先に流す probe の呼び出しが 1 回増え、exam が 1 体増える（名寄せの判定は確かめる要否が不要なので judge は起動しない。[スキル probe](#スキル-probe)）。
 
+[pstack から取り込む知見](#pstack-から取り込む知見) の各行は、上の数に次の増分を足す。増えるのは設計の前の実行（再現と基準値の吟味）だけで、他は既にある役か scripts が受け持つ。
+
+| 知見 | 増分 | 何に比例するか | 根拠 |
+|---|---|---|---|
+| 設計の前の実行（症状を起こして示す、数値の基準値の吟味） | ＋1 体 | 流れに 1 回（update で、goal に再現か数値の基準があるときだけ） | 設計の前の verify の実行役。両方の基準があっても、基準が複数でも 1 体が束で扱う。数値の基準だけのときも ＋1 体。再現の合否は verify の scripts が再現のテストを修正の前後に流して決め、変更後の数値の吟味は既にある通しの実行役が兼ねる |
+| 基準の種類 | 0 | — | 既にある goal の照合役が種類を付け、必須項目の欠けは scripts が拒む |
+| 実装の前のテストの実行 | 0 | — | verify の scripts が固定した argv で流す。呼び出しは 1 回増えるが役は起動しない |
+| テストの検出力 | 0 | — | 変異の実行は verify の scripts。落ちた理由の判定と変異の選び方は、既にある実装の後の通しの実行役が兼ねる |
+| 数値の測定と統計 | 0 | — | 両側の測定は固定した argv で scripts が流す。基準値の吟味は上の設計の前の実行役、変更後の吟味は既にある通しの実行役 |
+| 振る舞いの固定、再現のテスト | 0 | — | 既にある test の役が同じ波で書き、流して記録するのは verify の scripts |
+| 設計の対案、不確かな単位を先に | 0 | — | 既にある方式設計の役が 2 案と不確かさを書き、並びは implement の scripts |
+| 再発を止める仕組み、司令塔の判断を出来事の源に | 0 | — | 既にある retro の probe の問いに事実と問いを足す。判断の出来事は ledger の scripts が載せる |
+| 原則の索引 | 0 | — | 既にある audit の計画役が読む |
+| 報告の形 | 0 | — | loom の scripts と、問いを出す既にある役の出力 |
+
 ## pstack から取り込む知見
 
-出典は `cursor/plugins` の `harness/pstack/claude-code/` の下の path で示す。本文は写さない。
+出典は `cursor/plugins` の `harness/pstack/claude-code/` の下の path で示す。本文は写さない。知見の欄には一次が言うことだけを書く。loom が一次から変えた点・足した点は、下の「loom の判断」の表に理由つきで書く。置き場の細部（op・スキーマ・定数・振る舞いの規則）は、欄に挙げた Issue で各スキルの references/design.md が決める。
 
 | 知見 | 置き場 | 出典 |
 |---|---|---|
-| 根拠の 5 段階と、事実ごとに止まった段の申告 | audit の指摘の形（[スキル audit](#スキル-audit)） | `skills/blast-radius/SKILL.md` |
-| 実行で示した指摘だけを必須の欠陥に数える。範囲は振る舞いの主張に限り、実行は verify が担う | audit の指摘の形、loom の受理、verify（[スキル verify](#スキル-verify)） | `skills/interrogate/SKILL.md` |
+| 安全が拠る事実ごとに、根拠を 5 段階（言っただけ・行を指した・起きないことを手順で示した・実行した・動いている成果物で再現した）のどこまで進めたかを申告する | audit の指摘の形（[スキル audit](#スキル-audit)） | `skills/blast-radius/SKILL.md` の How sure are you |
+| 敵対役が変更を壊そうとし、実行で示した指摘だけが残る | audit の指摘の形、loom の受理、verify（[スキル verify](#スキル-verify)） | `skills/interrogate/SKILL.md` |
 | 判断ログ（1 判断 1 行、根拠はポインタ、追記だけ、transcript と照合） | ledger（[スキル ledger](#スキル-ledger)） | `skills/show-me-your-work/SKILL.md` |
-| 同じ前提の直しが 2 回落ちたら、直すのをやめて前提を確かめる | retro（[スキル retro](#スキル-retro)）。規約の側は agent-work の [反復を収束させる](../guidelines/agent-work.md#反復を収束させる) の具体化（S11） | `skills/principle-attack-the-premise/SKILL.md` |
-| 生成物は一度通しで実行し、後片付けの後も証拠が残ることまで確かめて納品する | verify と、create・update の完了の条件 | `skills/create-verification-skill/SKILL.md`、`skills/principle-prove-it-works/SKILL.md` |
-| スキルの編集を実験として扱う（旧版と新版のブラインドの比較、評価だと分かる名前を伏せる、遵守は transcript で判定） | skill-creator-best-practices（S11）。loom のスキルではない | `skills/poteto-mode/playbooks/eval.md` |
-| 規則は「構造 > 型 > lint > テスト > 文書」の順に置き、過去の実例で落ちることを示す | agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の具体化（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件に当てる | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md` |
-| principle を leaf に分け、索引だけを常に読み、読んだ leaf だけを名前で挙げる | [未決](#未決) の 1 | `skills/poteto-mode/SKILL.md` の Non-negotiables |
+| 同じ前提の直しが 2 つ以上同じ関門で落ちたら、次の直しの前に前提を 1 文に書いて確かめる | retro（[スキル retro](#スキル-retro)）。規約の側は agent-work の [反復を収束させる](../guidelines/agent-work.md#反復を収束させる) の具体化（S11） | `skills/principle-attack-the-premise/SKILL.md` |
+| 生成した検証スキルは一度通しで実行し、後片付けの後も証拠が残ることまで確かめて渡す。出力は代理の指標でなく現物で確かめる | verify と、create・update の完了の条件 | `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md` |
+| スキルの編集を実験として扱う（ブラインドの比較、評価だと分かる名前を伏せる、遵守は transcript で判定、事前登録・対照群・除去比較） | skill-creator-best-practices（S11）。loom のスキルではない。別の提供元の審判モデルを使う部分は除く（下の「取り込まないもの」） | `skills/poteto-mode/playbooks/eval.md` |
+| 繰り返す誤りの類を、構造 > 型（書けなければ直し方を名指す lint）> テスト > 文書の順に高い所で止め、新しい検査は過去の実際の誤りで落ちることを示す。決め手の事実に深掘りが要ったなら、最初の一目で見えたはずの安い常時信号を提案する | agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の具体化（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件と、retro の再発を止める提案（中身は probe の役、載せ方は scripts。#332） | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md`、`skills/principle-fix-root-causes/SKILL.md` |
+| principle は「いつ使うか」の索引を読み、当てはまる leaf の本文を読んでから使う。読んだ leaf だけを挙げ、変わった判断と対にする | audit の計画役の観点の種（原則を選ぶのは計画役、索引の組み立てと読んでいない原則の拒否は scripts。[スキル audit](#スキル-audit)、#333） | `skills/poteto-mode/SKILL.md` の Non-negotiables と Principles |
+| 変更は、unit・live・perf の検証の欄が全て埋まって初めて検証済みとする。live は具体的な場面と合格条件で現物を動かし、perf は指標・測り方・先に測る基準・失敗とする値を名指す。テストだけでは検証にならない | goal の基準の種類（閉集合と必須項目はスキーマ、種類を付けるのは照合役。[スキル goal](#スキル-goal)、#325） | `skills/poteto-mode/playbooks/multi-phase-plan.md` の手順 4 |
+| 安いテストの道がある不具合では、直す前に失敗するテストを流し、意図した理由で落ちることを確かめる。テストは、振る舞いを壊す編集で落ち、内部だけを変える編集では通るものを残す | test（テストを書く役）、verify（実装の前と後に流し、変異を当てて流すのは scripts、落ちた理由の判定と変異の選び方は実行役）。内部だけの変更で通ることはテストを書く役の判断（[スキル test](#スキル-test)、#326） | `skills/tdd/SKILL.md`、`skills/principle-test-behavior-not-implementation/SKILL.md` |
+| 振る舞いを変えない変更では、構造を動かす前に今の振る舞いを捉えるテスト・スナップショット・同値性の検査を書く。型検査と lint は固定にならない | goal の基準の種類、test（書く役）、verify（緑の記録と照合は scripts。[スキル test](#スキル-test)、#327） | `skills/poteto-mode/playbooks/refactoring.md` |
+| 不具合は自分で再現する。起きなければ引き金の合成・条件の絞り込み・計測で起こし、利用者に頼むのは、届かない具体的な理由を言えるときだけにする。直した後は同じ再現が同じ面で通ることを示し、失敗する再現を修正より先に置く | goal の基準の種類、update の並び（scripts。[スキル loom](#スキル-loom)）、verify（症状を起こして示すのは実行役、再現のテストを修正の前後に流すのは scripts。[スキル verify](#スキル-verify)）、test（示した症状を失敗する再現のテストに書く役。[スキル test](#スキル-test)、#328） | `skills/poteto-mode/playbooks/bug-fix.md`、`skills/principle-sequence-verifiable-units/SKILL.md` |
+| 数値は、測る前に判断を変える結果とノイズの床を決め、基準を先に測り、報告や判断の前に吟味する（制限要因・両側の調整・限界・エラー・再現性・重要さ・処理が走ったか）。判定は速い・遅い・差なし・判断不能 | goal の基準の種類、verify（測定と統計は scripts、吟味は実行役で、基準値は設計の前、変更後は実装の後。[スキル verify](#スキル-verify)、#329） | `skills/benchmark-checklist/SKILL.md`、`skills/principle-explain-the-number/SKILL.md`、`skills/poteto-mode/playbooks/perf-issue.md` の 1 節 |
+| 書く前に変更が触るシステムを辿り、異なる 2 つの形を描いて、状態の持ち主が 1 つ・やり方が 1 つ・呼び出し側の知ることが最も少ない形を選ぶ。前例の無い構造上の判断では、確定の前に 2〜3 の競合する試作を並べて比べる | design（描いて選ぶのは方式設計の役、欠けを拒むのは scripts。[スキル design](#スキル-design)、#331） | `skills/architect/SKILL.md`、`skills/principle-exhaust-the-design-space/SKILL.md` |
+| 単独で着地できる単位に分け、最も不確かなものから並べる | design（不確かさは役）、implement（並びは scripts。[スキル design](#スキル-design)、#331） | `skills/figure-it-out/SKILL.md` の Phase B |
+| 頼まれたことごとの結果と状態を 1 行にし、利用者にしかできない判断だけを、推奨・影響・根拠・リスクつきの行動項目にする。自分でできる作業は含めない | loom（status から組める項目は scripts、推奨と根拠は問いを出した役。[スキル loom](#スキル-loom)、#334） | `skills/ketchup/SKILL.md` |
+
+一次の v0.15.51 で足された `skills/no-prose/SKILL.md` は、loom のスキルには置かない。節ごとの割り当ては次のとおりで、どれも既にある。
+
+| 節 | 中身 | 割り当て |
+|---|---|---|
+| 1 節 | 利用者向けでなく agent 向けの文を棚卸しし、主張ごとに「コードの言い直し」「機械で強制できる」「判断」に分ける | 既にある：上の「繰り返す誤りの類を高い所で止める」の行（S11）。agent-work の、静的に決まるものは構造・スキーマで防ぐ規則 |
+| 2 節の項目 1・2 | 既存の検査が言う主張を消し、強制できる主張を型・lint・テストにし、落ちることを示してから文を消す | 既にある：同じ行（S11） |
+| 2 節の項目 3 | 運用・リスク・方針の規則は、強制するコードができて検証を通るまで残す | 既にある：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の、構造で防げず注意書きだけが唯一のガードとなる場合は理由を一行で残す規則 |
+| 2 節の項目 4 | 常時読むファイルを、検査で拾えない残りに縮め、作業ごとの判断はその場で読むスキルや path を限った規則に置く | 既にある：AGENTS.md を地図に保ち、規則は正本の既存箇所に置く運用（AGENTS.md の「作業ルール」） |
+| 3 節 | 残った文の価値を、ブラインドの除去比較で示す | 既にある：上の「スキルの編集を実験として扱う」の行（S11）。別の提供元の審判モデルを使う 5 項は除く（下の「取り込まないもの」） |
+| 4 節 | 事前に決めた規則で刈り、繰り返す失敗を検査にする | 既にある：同じ 2 つの行（S11） |
+
+**loom の判断（一次から変えた・足した点）。** 一次は 1 体の agent が全てを自分で行う前提で書かれている。loom は生成と検証を別の役に分け、実行を verify に置き、起動数を数えるので、次の点を変える。
+
+| 知見 | loom の判断 | 理由 |
+|---|---|---|
+| 実行で示した指摘だけが残る | 必須の欠陥に数える条件を、振る舞いの主張に限る。文書の食い違いは引用か手順で示せば数える。実行は audit でなく verify が担う | 文書に実行の対象は無く、引用と手順が文書で取れる最も強い根拠になる。audit は対象を変えない（[スキル audit](#スキル-audit)） |
+| 生成した検証スキルを通しで実行する | 検証スキルに限らず、create・update の全ての成果物に当てる | prove-it-works が全ての出力に現物での確認を求めるため |
+| 判断ログ | 人の監査に加えて、retro が振り返りの事実として使う（未決 2 の決定）。retro が読むのは `log.tsv` でなく、同じ判断を載せた各スキルの status の出来事 | 司令塔の判断の誤り（mode の選び違いなど）を振り返りの対象にするため。`log.tsv` を読ませないのは、スキルどうしのデータを契約ファイルに限る INV-4 を保つため（[スキル ledger](#スキル-ledger)） |
+| 誤りの類を高い所で止める | retro は再発を止める先を提案として出すだけで、loom は当てずに報告に載せる | lint・型・構造の追加は依頼の目標の外の作業で、範囲を固定する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)）により利用者が決める |
+| principle の索引 | 常に読むのでなく audit の計画役に観点の種として渡し、集合を対象の repo によらない設計の原則 11 に限る（未決 1 の決定） | loom は他の repo も対象にし、その repo の規約を種にできないため（[スキル audit](#スキル-audit)） |
+| 失敗するテストを先に流す | 安いテストの道がある不具合に限らず、test が書く全てのテストに検出力を確かめる | このリポジトリの規則（[skill-design-patterns](skill-design-patterns.md) の、新しい検査は過去の誤りか変異で落ちることを入れる前に示す）。loom のテストは設計から実装より先に書くので、道の安さで分けない |
+| 落ちた理由を直す前に確かめる | 落ちた理由が意図どおりかの判定を、実装の前でなく実装の後の verify の実行役が行う | テストを書いた役に自分のテストを判定させず（生成と検証の分離）、実装の前に役を 1 体足さない（起動数）。代わりに、理由の違う落ち方は実装の後まで見つからず、その分は retro が test に差し戻す |
+| 振る舞いを壊す編集で落ちるか | 想像の編集で判定するのでなく、変異を実際に当ててテストを流す | 同じリポジトリの規則（変異で落ちることを示す）に合わせ、判定を静的にするため |
+| 不具合は自分で再現する | 起こすための手を試し尽くしても再現しなければ、needs_input で止め、未再現の証拠と試したことを添えて利用者に判断を返す。complete にしない。一次は届かない具体的な理由があるときだけ利用者に頼むとし、理由を言えないうちは押し続ける | 決定 5。loom は上限の中で止まるので、押し続ける一次の形を取らず（下の「停滞は止まる理由にならない」）、止まるときは完了と宣言しない（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)） |
+| 直した後は同じ再現が同じ面で通る | 実行役が起こして示した症状を test の役が失敗する再現のテストに書き、修正より先に入れる。verify の scripts が、利用者の固定したテストの argv で修正の前と後に同じテストを流し、前に落ちて後に通ることを合格にする | 基準の合否は人が固定した argv の実行で決め、役にコマンドを組み立てさせない規則（[skill-design-patterns](skill-design-patterns.md)）と、前と後が同じ再現であることを構造で保証するため。順は一次の「失敗する再現を修正より先に」（bug-fix の 5 節、tdd）と同じ。代わりに、テストが元の面（利用者の経路）まで届くかは test の役の判断に残り、その照らし方は #328 で決める |
+| unit・live・perf の全ての欄で検証する | 基準に閉集合の種類（[スキル goal](#スキル-goal)）を持たせ、数値の基準は goal にその種類の基準があるときだけ置く | 依頼の全てが性能を問うわけではなく、全ての基準に perf を求めると、測る対象の無い基準と測り方の無い基準ができる。種類を閉集合にすると、後段が何を確かめるかを機械で読める（#325） |
+| 前例の無い構造上の判断では 2〜3 の試作を並べて比べる | 同じ方式設計の役が、文書で異なる 2 案を描いて比べる形に縮め、試作は作らない | 方式設計は実行しない段で、実行は verify に置く。案ごとの試作と並走は起動を増やす |
+| 最も不確かなものから並べる | 依存の順を守る範囲の中でだけ、不確かさの高い単位を先に並べる | loom の単位は依存の順で実装し、依存元より先に依存先を作ると受け持ちの照合とテストが成り立たない。一次は、最も不確かなものから並べることと、足場と検証を機能より先に置くことを並べて述べ、依存の順との関係は述べない（#331） |
 
 **取り込まないもの。**
 
 | 知見 | 取り込まない理由 | 出典 |
 |---|---|---|
 | 停滞は止まる理由にならない。方法を変えて押し続ける | 反復には有限の上限を置き、非進展では範囲を広げず未達を報告する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）とぶつかる。方法を変えることは前提の検証（retro）として取り込み、上限は越えない | `skills/poteto-mode/playbooks/autonomous-run.md`、`skills/poteto-mode/playbooks/hillclimb.md` |
-| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md` |
-| 作業の検証を別の提供元のモデルに必ずさせる | 今の実装はどの役も Anthropic のモデルで、盲点の相関を開示して扱っている（台帳の方式の [全体の段と確認](coverage-ledger-method.md#全体の段と確認) の条件の多様性）。Codex の runner は別の系統の手段として残す。必須にするかは費用の判断 | `skills/show-me-your-work/SKILL.md` の Cross-model review |
+| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いの扱いは #330 で決める（決定 7） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
+| 作業の検証を別の提供元のモデルに必ずさせる。設計を複数のモデルで並走させ、別の提供元の審判で選ぶ | 今の実装はどの役も Anthropic のモデルで、盲点の相関を開示して扱っている（台帳の方式の [全体の段と確認](coverage-ledger-method.md#全体の段と確認) の条件の多様性）。Codex の runner は別の系統の手段として残す。必須や既定にするかは費用の判断。設計の対案は同じ役が 2 案を描く形（architect）で採る | `skills/show-me-your-work/SKILL.md` の Cross-model review、`skills/arena/SKILL.md` |
 
 ## 外の参照の更新
 
@@ -465,11 +530,6 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 | 同じ plugin の兄弟の ledger の scripts を相対 path で import する形が、公開の後と install 先でも解ける | S1 で公開の操作の検査（今の `tests/coverage-publish-layout.test.mjs`）を loom に当て、loom を install した環境で ledger を import する最小の CLI を流す。Codex でも試す | ledger の API を各スキルから CLI のプロセスで呼ぶ形にし、import をやめる |
 | 判断ログを transcript と照合できる | native の Workflow と Codex のそれぞれで、司令塔の transcript の置き場を読めるかを確かめる | 照合をやめ、ポインタが解けるかの照合だけにする |
 | 振る舞いの主張と文書の食い違いを、読む役が閉集合で安定して分けられる | 過去の検査の確定した指摘から正解の集合を作り、分類の一致率を測る | 分けられないものは振る舞いの側に倒し、verify の再現にかける |
-
-## 未決
-
-1. **principle を leaf に分けるか。** guidelines が育ったときの選択肢として残す。今の docs/guidelines は節で分かれ、AGENTS.md の表が読む目的と節を対にしているので、索引だけを常に読む形に近い。leaf に分けると、読んだ leaf だけを名前で挙げさせる検査ができる。
-2. **判断ログを誰が読むか。** retro が出来事の源として読むか、人の監査のためだけに置くか。前者なら、司令塔の判断の誤り（mode の選び違いなど）も振り返りの対象になる。
 
 ## やらないこと
 
