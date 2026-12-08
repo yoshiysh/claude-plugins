@@ -27,6 +27,7 @@ description: >
 - `out/design/design.json`（`KIND.DESIGN`）の `code` 単位だけを対象にし、実装より先に実装と別の担当・別モデル（`test_writer`）でテストを書く。
 - 受け持ちの `tests` ファイル以外の変更は `ledger` の `outsideChanges` で検知し、`write_outside` として拒否する。
 - 設計の指紋（`design_hash`）が変わると `tests_for !== design_hash` となり自動で再テスト対象になる。
+- 書いたテストの検出力（実装の前に落ち、実装の後に振る舞いを壊す変異で落ちること）は、このスキルでなく `loom:verify` が固定したテストの argv で流して確かめる。このスキルは何も実行しない。
 
 ## 手順
 

@@ -1,7 +1,7 @@
 // 持ち主の導出、置き場の中の path の照合、atomic な書き込み、lock、台帳の読み書き、写し、launcher、ヒント
 // （references/api.md「置き場と、外へ書かないことの保証」「Ledger の操作」）。兄弟のスキルは import しない（api.mjs から使う）。
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -120,6 +120,8 @@ function within(dir, rel) {
   return target
 }
 
+// 辿った先の stat（無ければ null）。
+const statSafe = (p) => { try { return statSync(p) } catch { return null } }
 // 一時ファイルは乱数の名前を排他的に作る（予測できる名前に置かれた symlink を辿らない）。rename は file の symlink を辿らずに置き換える。
 export function writeAtomic(file, text) {
   mkdirSync(path.dirname(file), { recursive: true })
@@ -272,6 +274,92 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     try { linkSync(src, dst) } catch { copyFileSync(src, dst) }
     return dst
   }
+  // 外のファイルか木（srcAbs）を置き場の dstRel へ写す（#326。references/api.md「Ledger の操作」の copyIn・removeOwn の行）。
+  // 先に全てを読み、木の中の実体に解けない symlink か読めない元があれば何も書かない。
+  const copyIn = (srcAbs, dstRel, { exclude = [] } = {}) => {
+    if (typeof srcAbs !== 'string' || !path.isAbsolute(srcAbs)) throw new LedgerError(`copyIn の srcAbs が絶対 path でない: ${srcAbs}`)
+    let top
+    try { top = lstatSync(srcAbs) } catch { throw new LedgerError(`copyIn の元が無い: ${srcAbs}`) }
+    // 1 つのファイルの symlink は、木の文脈が無く木の中に解けるかを決められない。
+    if (top.isSymbolicLink() && !statSafe(srcAbs)?.isDirectory()) {
+      throw new LedgerError(`copyIn: 木の中の実体に解けない symlink がある: outside_link: ${path.basename(srcAbs)}`, { outside_link: path.basename(srcAbs) })
+    }
+    let root
+    try { root = realpathSync(srcAbs) } catch { throw new LedgerError(`copyIn の元が無い: ${srcAbs}`) }
+    const dir = own()
+    if (inside(root, dir)) throw new LedgerError(`copyIn: 置き場が写す元の中にある: ${srcAbs}（写しが自分を写す）`)
+    const dst = within(dir, dstRel)
+    const skip = new Set(exclude.map((x) => checkRel(x)))
+    const unreadable = (rel) => new LedgerError(`copyIn: 元を読めない: unreadable: ${rel || path.basename(srcAbs)}`, { unreadable: rel || path.basename(srcAbs) })
+    const items = []
+    const walk = (rel) => {
+      const abs = rel ? path.join(root, rel) : root
+      let st
+      try { st = lstatSync(abs) } catch { throw unreadable(rel) }
+      if (st.isSymbolicLink()) {
+        let real = null
+        try { real = realpathSync(abs) } catch { /* 壊れている・輪になっている・途中を辿れない */ }
+        if (real === null || !inside(root, real)) throw new LedgerError(`copyIn: 木の中の実体に解けない symlink がある: outside_link: ${rel}`, { outside_link: rel })
+        try { readlinkSync(abs) } catch { throw unreadable(rel) }
+        // 親そのものを指す link（self -> .）は相対 path が空になり、空の target は symlink(2) が拒むので '.' にする。
+        items.push({ rel, link: path.relative(path.dirname(abs), real) || '.' })
+      } else if (st.isDirectory()) {
+        let names
+        try { names = readdirSync(abs).sort() } catch { throw unreadable(rel) }
+        items.push({ rel, dir: true, mode: (st.mode & 0o7777) | 0o700 })
+        for (const e of names) {
+          const r = rel ? path.join(rel, e) : e
+          if (!skip.has(r)) walk(r)
+        }
+      } else if (st.isFile()) {
+        try { accessSync(abs, constants.R_OK) } catch { throw unreadable(rel) }
+        items.push({ rel, mode: (st.mode & 0o7777) | 0o600 })
+      }
+      // socket・FIFO などは写さない。
+    }
+    walk('')
+    const dirs = []
+    for (const it of items) {
+      const to = it.rel ? path.join(dst, it.rel) : dst
+      if (it.dir) { mkdirSync(to, { recursive: true }); dirs.push([to, it.mode]); continue }
+      mkdirSync(path.dirname(to), { recursive: true })
+      const tmp = `${to}.${randomUUID()}.tmp`
+      if (it.link !== undefined) {
+        symlinkSync(it.link, tmp)
+      } else {
+        const from = path.join(root, it.rel)
+        try {
+          copyFileSync(from, tmp, constants.COPYFILE_EXCL)
+        } catch (e) {
+          // 元を読めない誤りは unreadable に直し、置き場の側の書き込みの誤りはそのまま投げる。
+          let readable = true
+          try { closeSync(openSync(from, 'r')) } catch { readable = false }
+          if (!readable) { rmSync(tmp, { force: true }); throw unreadable(it.rel) }
+          throw e
+        }
+        chmodSync(tmp, it.mode)
+      }
+      renameSync(tmp, to)
+    }
+    // ディレクトリの mode は中身を書いた後に揃える（所有者の読み書きと辿る権限は常にある）。
+    for (const [to, mode] of dirs.reverse()) chmodSync(to, mode)
+  }
+  // 置き場の中のファイルか木を消す（#326）。symlink を辿らず、消す前に木の中のディレクトリに所有者の書き込みと辿る権限を足す。
+  const removeOwn = (rel) => {
+    const n = checkRel(rel)
+    const dir = own(false)
+    if (!dir) return
+    const target = within(dir, n)
+    const grant = (p) => {
+      let st
+      try { st = lstatSync(p) } catch { return }
+      if (!st.isDirectory()) return
+      if ((st.mode & 0o700) !== 0o700) chmodSync(p, (st.mode & 0o7777) | 0o700)
+      for (const e of readdirSync(p)) grant(path.join(p, e))
+    }
+    grant(target)
+    rmSync(target, { recursive: true, force: true })
+  }
   const appendOwn = (rel, line) => {
     const f = within(own(), rel)
     mkdirSync(path.dirname(f), { recursive: true })
@@ -319,7 +407,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
-    owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
     writeOut, removeOut, ownJson, logLock,
   }
 }

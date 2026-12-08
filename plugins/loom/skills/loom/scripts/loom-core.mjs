@@ -54,7 +54,7 @@ export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex')
 
 export function newLedger({
   mode, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
-  inputs = [], targets = [], checks = [], config = {}, auditConfig = {}, auditPhases = null, executable = true,
+  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, auditPhases = null, executable = true,
 }) {
   return {
     version: 1,
@@ -74,6 +74,8 @@ export function newLedger({
     inputs: [...inputs],
     targets: [...targets],
     checks: checks.map((c) => [...c]),
+    // テストの argv（#326。無ければ実装の前の関門を飛ばす）。
+    test: test ? [...test] : null,
     config: { ...DEFAULT_CONFIG, ...config },
     audit_config: { ...auditConfig },
     audit_phases: auditPhases ? [...auditPhases] : [...AUDIT_PHASES],
@@ -107,6 +109,7 @@ export function validateLedger(L) {
   if (!Array.isArray(L.human)) p.push('human が配列でない')
   if (!Array.isArray(L.answers)) p.push('answers が配列でない')
   if (!Array.isArray(L.notes)) p.push('notes が配列でない')
+  if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   return p
 }
 
@@ -296,10 +299,41 @@ export function auditHasProblems(auditStatus, verifyStatus = null) {
   return false
 }
 
-export function verifyHasFailure(verifyStatus) {
+// ---------------- テストの検出力（#326。references/design.md「テストの検出力」） ----------------
+// test の契約の全ての単位の tests_hash の和（path の順）。
+const testsUnion = (testStatus) => arr(testStatus && testStatus.units).flatMap((u) => arr(u.tests_hash))
+  .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+const hashKey = (xs) => JSON.stringify(xs.map((x) => [x.path, x.hash]))
+const currentTestHash = (testStatus) => new Map(testsUnion(testStatus).map((x) => [x.path, x.hash]))
+// 実装の前の関門の鍵: verify の実装の前の出来事（stage: 'before'）の id の集合の指紋。verify は通ったファイルの出来事を
+// 中身ごとに 1 回だけ残すので、鍵が変わることと retro がまだ取り込んでいない出来事があることが同じになる。
+const beforeEventIds = (snap) => arr(snap.verifyStatus && snap.verifyStatus.events).filter((e) => e && e.stage === 'before').map((e) => e.id).sort()
+const beforeGateKey = (snap) => `verify:before:${sha16(JSON.stringify(beforeEventIds(snap)))}`
+// 実装の前に通った（ok: false）ファイルのうち、hash が今の test の契約と同じもの。
+function stayedBefore(snap) {
+  const B = snap.verifyStatus && snap.verifyStatus.before
+  if (!B || !B.readable) return []
+  const cur = currentTestHash(snap.testStatus)
+  return arr(B.results).filter((r) => r.ok === false && cur.get(r.path) === r.hash).map((r) => r.path)
+}
+// 関門の retro を経ても同じ中身のまま実装へ進んだファイル。
+const passedBefore = (L, snap) => (L.test && L.retro_done['verify:before'] === beforeGateKey(snap) ? stayedBefore(snap) : [])
+const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
+// complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
+const reportNotes = (L, snap) => [
+  ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
+  ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
+]
+
+// 実装の後の「verify が落ちた」（references/design.md「verify が落ちた」の読み分け）。実装の前の ok: false は実装の前の関門だけが読む。
+export function verifyHasFailure(verifyStatus, testStatus) {
   if (!verifyStatus) return false
   if (verifyStatus.checks && verifyStatus.checks.passed === false) return true
   if (verifyStatus.e2e && verifyStatus.e2e.outcome === 'failed') return true
+  const cur = currentTestHash(testStatus)
+  if (arr(verifyStatus.before && verifyStatus.before.results).some((r) => r.reason && r.reason.verdict === 'defect' && cur.get(r.path) === r.hash)) return true
+  const M = verifyStatus.mutants
+  if (M && M.key === verifyStatus.impl_key && arr(M.results).some((r) => r.verdict === 'survived')) return true
   return false
 }
 
@@ -428,6 +462,23 @@ export function decide(L, snap) {
     return { action: 'call', skill: 'test', initialized: !!snap.testStatus }
   }
 
+  // 10.5 実装の前の関門（#326）: 実装が一度も始まっていない間だけ、テストが実装の前に落ちるかを verify で確かめる。
+  if (L.test && !snap.implementStatus) {
+    const v = snap.verifyStatus
+    const done = v && v.stopped && v.stopped.stop === 'complete'
+    const fresh = done && (v.before === null ? v.mode === 'before' : hashKey(v.before.tests_hash) === hashKey(testsUnion(snap.testStatus)))
+    if (!fresh) return { action: 'call', skill: 'verify', mode: 'before', initialized: !!v }
+    // verify の台帳がテストの argv 無しで開かれていると before を流さずに complete する。呼び直しても変わらない。
+    if (v.mode === 'before' && v.before === null) {
+      return stop('blocked', ['verify の台帳にテストの argv が無い。新しい stateDir でやり直す'], { cause: 'verify_without_test' })
+    }
+    const gateKey = beforeGateKey(snap)
+    if (stayedBefore(snap).length && beforeEventIds(snap).length && L.retro_done['verify:before'] !== gateKey) {
+      if (!retroReady()) return { action: 'call', skill: 'retro', gate: 'verify:before', initialized: !!snap.retroStatus }
+      return { action: 'apply_routes', gate: 'verify:before', key: gateKey, routesDoc: snap.retroRoutes }
+    }
+  }
+
   // 11. implement
   if (!snap.implementStatus || !snap.implementStatus.stopped || snap.implementStatus.stopped.stop !== 'complete' || snap.implementStatus.design_version !== designVer) {
     return { action: 'call', skill: 'implement', initialized: !!snap.implementStatus }
@@ -443,7 +494,7 @@ export function decide(L, snap) {
   if (!vFullDone) {
     return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
   }
-  if (verifyHasFailure(snap.verifyStatus)) {
+  if (verifyHasFailure(snap.verifyStatus, snap.testStatus)) {
     const gateKey = `verify:${L.cycle}:${implKey}`
     if (L.retro_done.verify !== gateKey) {
       if (!retroReady()) {
@@ -482,6 +533,7 @@ export function decide(L, snap) {
 
   return stop('complete', ['全ての単位を設計・実装し、設計レビュー・検証・実装レビューを通し、戻す欠陥が残っていない'], {
     unverified: implUnverified,
+    notes: reportNotes(L, snap),
   })
 }
 
@@ -510,12 +562,12 @@ export function buildStatus(L, snap, unverified = []) {
     events: L.events,
     calls: L.calls,
     agents_total: totalAgents(snap),
-    unseen: [],
+    unseen: passedBefore(L, snap).map((p) => ({ what: p, why: PASSED_BEFORE })),
     mode: L.mode,
     cycle_limit: cycleLimit(L),
     skills,
     skipped_audits: skippedAudits(L),
     unverified,
-    notes: arr(L.notes),
+    notes: [...arr(L.notes), ...(L.stopped && L.stopped.stop === 'complete' && L.mode !== 'review' ? reportNotes(L, snap) : [])],
   }
 }

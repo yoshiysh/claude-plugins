@@ -2,17 +2,18 @@
 name: verify
 description: >
   利用者が固定した check コマンドの shell なし実行（run-checks）、成果物の通しの実行（e2e）と後片付け後の証拠ファイル照合、
+  固定したテストの argv（--test）でのテストの検出力の確かめ（実装の前の実行 before と、実装の後の変異 mutants）、
   および audit が出した振る舞いの指摘の再現（repro）を行い、結果と証拠の参照を契約ファイル（out/verify/status.json）に返す検証専用のスキル。
   実行するものが無い成果物（文書だけ）は「実行の対象なし（not_applicable）」と開示する。
   「この実装に対して check と通しの実行をして証拠を残して」「audit が出した振る舞いの指摘を実際に動かして再現して」のような検証・再現の依頼と、
-  loom が実装後の検証・指摘再現の段を呼ぶときに使うこと
-  （Use when running fixed check commands without shell, end-to-end verification with post-cleanup evidence checks, or reproducing behavior audit findings）。
+  loom が実装の前のテストの検出力の確かめ（verify(before)）・実装後の検証・指摘再現の段を呼ぶときに使うこと
+  （Use when running fixed check commands without shell, end-to-end verification with post-cleanup evidence checks, checking test power before and after implementation, or reproducing behavior audit findings）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、対象ファイルの網羅検査（loom:audit）、テストや実装の執筆・修正（loom:test・loom:implement）、振り返りと差し戻し（loom:retro）。
 ---
 
 # verify
 
-check の実行（`run-checks`）、成果物の通しの実行（`e2e`）、および振る舞いの指摘の再現（`repro`）を担うスキル。
+check の実行（`run-checks`）、成果物の通しの実行（`e2e`）、テストの検出力（実装の前の実行 `before` と変異 `mutants`。`run-tests`）、および振る舞いの指摘の再現（`repro`）を担うスキル。
 `out/verify/status.json`（`KIND.VERIFY_STATUS`）を出力する。
 
 CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [SKILL_DIR]/scripts/verify-cli.mjs` の略）。
@@ -24,6 +25,10 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```bash
      CLI init --state <stateDir> --repo <repoDir> [--check '["npm","test"]' ...]
      ```
+   - テストの検出力を確かめる（`--test`。実装の前の実行は `--mode before`。`--mode before` は test の契約が `complete` でなければ拒む）:
+     ```bash
+     CLI init --state <stateDir> --repo <repoDir> --test '["npm","test"]' [--mode before] [--check '["npm","run","lint"]' ...]
+     ```
    - 振る舞いの指摘の再現のみ（`--mode repro`）:
      ```bash
      CLI init --state <stateDir> --repo <repoDir> --mode repro [--phase <auditPhase>] [--file <findings.json>]
@@ -32,10 +37,13 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```bash
      CLI repro --state <stateDir> [--phase <auditPhase>] [--file <findings.json>]
      ```
+   - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。
+   - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に変異のために最大 `1 + 6U` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数。1 回の時間を S とすると、実装の前は `(1 + |T|)·S`、変異は `≦ (1 + 6U)·S`）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
 2. `CLI next --state <stateDir>` を流す。
    - `stop` が返ったら [止まったとき](#止まったとき) へ。
    - `step: "checks"` が返ったら `CLI run-checks --state <stateDir>` を流し、再度 `CLI next --state <stateDir>` へ戻る。
+   - `step: "before"` または `step: "mutants"` が返ったら `CLI run-tests --state <stateDir>` を流し、その終了を待ってから再度 `CLI next --state <stateDir>` へ戻る（役は起動しない。待たずに `next` や次の `run-tests` を流すと、流している `run-tests` は記録できずに終わる）。`run-tests` は毎回新しい写しで流れ、後から始めた `run-tests`（か pending を作り直した `next`）があると、前のものは記録せずに終了状態 2 で返る（`next` から続ける）。終了状態 1（置き場の書き込みの誤り）なら原因を直して `next` から流し直す。
    - `step: "e2e"` または `step: "repro"` が返ったら `args` をそのまま渡して下の Workflow を 1 回呼ぶ。
 3. Workflow の返り値（`{ agents, tokens }`）を JSON ファイルに書いて `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流し、2 に戻る。
 
@@ -61,10 +69,10 @@ Workflow({
 
 | stop | 返すもの | 続け方 |
 |---|---|---|
-| `complete` | `out/verify/status.json`（`checks`・`e2e`・`repro` の結果と証拠の参照） | 実装が変わったか `CLI repro` を追加した後で `next`（`checks.passed === false` や `e2e.outcome === 'failed'` は `retro` へ渡す） |
+| `complete` | `out/verify/status.json`（`checks`・`e2e`・`before`・`mutants`・`repro` の結果と証拠の参照） | 実装が変わったか `CLI repro`・`CLI before`・`CLI full` を頼んだ後で `next`（「落ちた」の読み分けは loom の [references/design.md](../loom/references/design.md#verify-が落ちたの読み分け)。出来事 `test_failed` は `retro` へ渡す） |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<task>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
+| `blocked` | `cause`（`failure`、またはテストのファイルが test の契約の指紋と違う `input`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 
@@ -72,7 +80,8 @@ Workflow({
 
 - `stateDir/verify/checks/<id>.log`: 各 `check` の標準出力・標準エラーのログ
 - `stateDir/verify/evidence/*`: 通しの実行・指摘再現で残した証拠ファイル（後片付け後も実在し空でないことを CLI が照合）
-- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`
+- `stateDir/verify/work/<run>/`・`stateDir/verify/tests/<step>-<run>-<name>.log`: テストの argv を流す repo の写し（`run-tests` ごとの番号。次の `run-tests` の始めに消える）と、その実行ごとのログ
+- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
 
 ## 役とモデル
 
@@ -80,4 +89,4 @@ Workflow({
 
 ## 参照
 
-- [references/design.md](references/design.md): check の shell なし実行・e2e の後片付け後証拠照合・振る舞いの指摘再現（repro）と契約出力。
+- [references/design.md](references/design.md): check の shell なし実行・e2e の後片付け後証拠照合・テストの検出力（#326）・振る舞いの指摘再現（repro）と契約出力。
