@@ -45,7 +45,9 @@ formal-method の実行には `z3` と Rust 実行体 `formal-method-core` が�
 cargo install --locked --path crates/formal-method-core
 ```
 
-prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。Codex で prd-spec を使うには plugin `workflow`（runner）も install します（Claude Code は `dependencies` から導入されます）。
+prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
+
+Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを呼ぶ router の loom、prd-spec）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 
 詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
 
