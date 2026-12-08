@@ -76,7 +76,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 - `stateDir` が無い・既に台帳がある。
 - 入力・対象・参照のファイルが読めない（`stop: 'blocked'`・`cause: 'input'`・`missing`）。
 - 入力ファイル（goal・request・decisions・spec・criteria・constraints）の `path.resolve` か `realpathSync` が `path.resolve(stateDir)` の中にある（`stateDir` を `node:fs` に渡さずに照らす。INV-2 の静的な検査が `stateDir` の値を `node:fs` の引数に取ることを違反にするため。`stateDir` を symlink で渡したときに見逃す形は限界として残る）。
-- `readGoalFiles` か `framePathProblems` の問題（`problems`）。
+- `readGoalFiles`・`framePathProblems`・`fieldProblems`（欄の照合。「受け入れ基準の種類」）の問題（`problems`）。
 
 **終了状態。** 成功 0。拒否（`LedgerError` と CLI の拒否）は 2 で `{ ok: false, error, ...extra }`（`problems`・`missing`・`stop`・`cause` は extra）。lock の待ち切れ（`busy`）は 3。それ以外の例外は 1。今の coverage-* の CLI と同じ写し方で、今のテストの `{ code: 2, problems }` の照らし方をそのまま使える。
 
@@ -95,7 +95,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
 | 2 | `inputs` の path のどれかが読めない | 契約を取り下げて `blocked`・`cause: 'input'` |
 | 3 | 現行入力の指紋が一致する一方で、台帳の本文と入力本文が一致しない | 契約を取り下げて `blocked`・`cause: 'input'`。新しい stateDir で `init` する |
-| 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles` と `framePathProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
+| 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles`・`framePathProblems`・`fieldProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
 | 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
 | 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
 | 4'' | `match.done` で、`kinds` の種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）がある | 契約を取り下げて書かずに `needs_input`。`questions` は `{ id: 'criteria', text: 合わない基準ごとの種類・足りない欄・余る欄と答え方 }` の 1 件だけ（`unmet` は直した後の照合で出し直される）。`attempts` は増やさない（「受け入れ基準の種類」） |
@@ -130,7 +130,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 | id | 受け付けの照合 | 当てる中身 |
 |---|---|---|
-| `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file` か `--text`（どちらか 1 つ）。差し替えた本文で `readGoalFiles` と `framePathProblems` を照らす | 本文と項目を差し替え、`--file` なら `inputs[id] = { path, sha }`、`--text` なら null。`match`・`task`・`attempts` を戻す |
+| `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file` か `--text`（どちらか 1 つ）。差し替えた本文で `readGoalFiles`・`framePathProblems`・`fieldProblems` を照らす | 本文と項目を差し替え、`--file` なら `inputs[id] = { path, sha }`、`--text` なら null。`match`・`task`・`attempts` を戻す |
 | `O<n>`（今の `unmet` にあり、まだ答えていない id だけ） | `--text` が要る | 決定の記録に `- O<n> への利用者の回答: <text>`（改行は空白に）を足し、その行の全体を引く制約（本文も引用も `O<n> への利用者の回答: <text>`）を、目標・基準・制約の id に無い最小の `A<n>` で足す（今の build の `freeAnswerId`）。足した本文を `readGoalFiles` で照らし、通らなければ（回答の文が `〔`・`〕` を含んで引用の形を崩すなど）台帳を変えずに拒む。`inputs.decisions`・`inputs.constraints` を null。`answered` に id を足す（`match` は戻さない） |
 | `attempts:goal` | `--text` が要る | `attempts` を 0、`task` を戻す |
 
@@ -307,7 +307,7 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 - `<goalmap>` は ledger の写しの区間（`<wave-loop>`・`<ledger-checks>`）ではない。loom のスキルで目標の照合を持つのは goal だけなので、写しは無く、一致のテストも要らない。
 - 移設のときに今の文から変えたのは 2 点だけ。`readGoalFiles` の第 2 引数 `{ checkedBy }` とその分岐を除く（照合済みの印は loom.md の結論で廃した結合で、goal は常に照らす）。区間の頭の注釈を goal の文にする。#325 では、このほかに `parseCited`・`readGoalFiles` に基準の欄の読み取りと照合を足す（「受け入れ基準の種類」）。それ以外の文（規則の文・照合の式・問題の文）は変えない。
 - `<goalmap>` が使う `norm`・`isStr`・`arr` は、同じ `<checks>` 区間に置く `<ledger-checks>` の写しの名前を使う（`tests/loom-copies.test.mjs` は、区間の外のトップレベルに正本の区間の名前を宣言する source を落とす）。
-- `framePathProblems`（`PATH_TOKEN`・`pathWords` を含む）は Workflow が使わないので `goal-core.mjs` に置く。文は今の `coverage-audit/scripts/ledger-cli.mjs` のまま。
+- `framePathProblems`（`PATH_TOKEN`・`pathWords` を含む）は Workflow が使わないので `goal-core.mjs` に置く。#325 で、基準の欄の本文も照らすようにした（「受け入れ基準の種類」）。
 
 今の coverage-* の `<goalmap>` の 2 つの写しと `tests/coverage-build-goalmap.test.mjs` は S10 まで変えない。
 

@@ -60,7 +60,7 @@ goal.md・criteria.md・constraints.md の各行の末尾に、引用元から�
 | 欄 | 書くもの | 例 |
 |---|---|---|
 | `symptom` | 今起きている誤った振る舞い（正しい振る舞いは基準の本文が言う） | `  - symptom: 入力が 1 のとき 0 を返す 〔request: 入力が 1 のとき 0 が返ってくる不具合がある〕` |
-| `fail` | 失敗とする値。op（`>`・`>=`・`<`・`<=`）・半角の数・単位（測った値 v が `v op 数` なら失敗） | `  - fail: > 200 ms 〔request: 一覧の表示を 200 ms 以内にしてほしい〕` |
+| `fail` | 失敗とする値。op・半角の数・単位（op の集合は `CRITERION_KINDS` の `fail` の決まり）（測った値 v が `v op 数` なら失敗） | `  - fail: > 200 ms 〔request: 一覧の表示を 200 ms 以内にしてほしい〕` |
 
 1 つの基準に `symptom` と `fail` を並べない（不具合の解消と数値の両方を求めるなら基準を 2 つに分ける）。何を測るかは基準の本文が言い、基準値に対する相対の閾値（今より 20% 遅くしない など）は `fail` に書かない。種類（不具合の再現・振る舞い不変・数値・どれでもない）は照合役が付け、欄の名前と種類ごとの欄の閉集合は ledger の `CRITERION_KINDS` が正本。
 
@@ -77,7 +77,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
      [--criteria criteria.md] [--constraints constraints.md] [--target <file> ...] [--context <file> ...] [--repo <dir>] [--roles roles.json]
    ```
 
-   `--repo` を省くと cwd を基準にする。引用か path の照合を通らない項目（`problems`）があれば、台帳を作らずに拒む。直して init をやり直す。
+   `--repo` を省くと cwd を基準にする。引用・path・欄の照合を通らない項目（`problems`）があれば、台帳を作らずに拒む。直して init をやり直す。
 2. `CLI next --state <stateDir>` を流す。
    - `stop` があれば「止まったとき」へ。
    - `step` があれば、下の「Workflow を呼ぶ」で出力の `args` を 1 回流す。
