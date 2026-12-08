@@ -1,9 +1,9 @@
 // verify のテストの道具。
 // INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { workflowSource } from '../../ledger/scripts/api.mjs'
+import { hashFiles, workflowSource } from '../../ledger/scripts/api.mjs'
 import { main } from './verify-cli.mjs'
 
 export const SOURCE = workflowSource('verify-run.js', import.meta.url)
@@ -181,7 +181,7 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
           rep = h({ task, inputs: q.inputs, writeEvidence, removeEvidence })
         } else if (task.kind === 'e2e') {
           writeEvidence('e2e.log', 'exit 0: ok\n')
-          rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '' }
+          rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [] }
         } else {
           writeEvidence(`repro-${task.id}.log`, `reproduced ${task.id}\n`)
           rep = { finding_id: task.id, verdict: 'reproduced', evidence_level: 5, command: 'node src/app.mjs', summary: '再現した', cleanup_done: true, evidence: [{ path: `evidence/repro-${task.id}.log`, description: '再現ログ' }], notes: '' }
@@ -215,6 +215,13 @@ export async function drive(state, handlers = {}, { out, maxSteps = 10, log = []
       if (rc.code !== 0) return { stop: rc, steps }
       continue
     }
+    // 実装の前の実行と変異は scripts だけが流す（#326）。役を起動せず run-tests を流す。
+    if (n.step === 'before' || n.step === 'mutants') {
+      const rt = cli('run-tests', '--state', state)
+      steps.push({ step: n.step, next: n, runTests: rt })
+      if (rt.code !== 0) return { stop: rt, steps }
+      continue
+    }
     const res = await runWorkflow(n.args, fakeAgent(handlers, { log }))
     mkdirSync(outDir, { recursive: true })
     const f = path.join(outDir, `${n.call_id}-${i}.json`)
@@ -224,4 +231,173 @@ export async function drive(state, handlers = {}, { out, maxSteps = 10, log = []
     if (g.code !== 0) return { stop: g, steps }
   }
   return { stop: null, steps }
+}
+
+// ---------------- テストの検出力（#326）の道具 ----------------
+
+// 固定するテストの argv。repo 直下の偽の道具を node で流す（path も旗も足さない）。
+export const TEST_ARGV = ['node', 'tool.mjs']
+
+// 偽のテストの道具の本文。cwd の下の *.test.mjs を path の順に import し、1 つでも投げれば 1 で終わる。テストのファイルが 0 件なら 0。
+// 流すたびに、見つけたファイルと cwd を runsFile（repo と stateDir の外）に 1 行足す（流した回数と、写しに置かれたファイルを読むため）。
+export function toolText(runsFile) {
+  return `import { appendFileSync, lstatSync, readdirSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+const found = []
+const walk = (d) => {
+  for (const e of readdirSync(d).sort()) {
+    if (e === '.git' || e === 'node_modules' || e === '.state') continue
+    const p = path.join(d, e)
+    if (lstatSync(p).isDirectory()) walk(p)
+    else if (e.endsWith('.test.mjs')) found.push(path.relative('.', p).split(path.sep).join('/'))
+  }
+}
+walk('.')
+appendFileSync(${JSON.stringify(runsFile)}, JSON.stringify({ cwd: process.cwd(), files: found }) + '\\n')
+for (const f of found) {
+  try { await import(pathToFileURL(path.resolve(f)).href) } catch (e) { console.log('落ちた: ' + f + ': ' + (e && e.message)); process.exit(1) }
+}
+console.log('通った: ' + found.length + ' 件')
+`
+}
+
+// テストのファイルの本文の型。
+export const TESTS = {
+  // 実装（同じディレクトリの app.mjs の add）を確かめる。実装が無いか add が違えば、固定の文で落ちる。
+  add: "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('add(1, 2) が 3 を返さない')\n",
+  // 何も確かめない（実装が無くても通る）。
+  vacuous: '// 何も確かめない\n',
+  // signal で自分を止める（時間切れと同じく終了コードを持たない）。
+  killed: "process.kill(process.pid, 'SIGKILL')\n",
+  // 実装が無い間だけ signal で止まり、実装があれば通る。
+  killedUntilImpl: "import { existsSync } from 'node:fs'\nif (!existsSync('src/app.mjs')) process.kill(process.pid, 'SIGKILL')\n",
+}
+// 実装の本文（add を持つ）。
+export const IMPL = 'export const add = (a, b) => a + b\nexport const label = "app"\n'
+
+// 単位の形（design の契約の units の項）。
+export const unitOf = (docsDir, { id = 'U1', paths = ['src/app.mjs'], tests = [], test_uses = [], depends_on = [] } = {}) => ({
+  id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
+  paths, tests, test_uses, depends_on, covers: ['AC1'],
+  design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docsDir, 'U1.md'), rounds: 0,
+})
+
+// test の契約（out/test/status.json）。code の単位ごとに、repo の tests のファイルの hash を tests_hash に置く。
+// over（path → hash）で hash を差し替えられる。stop が complete でなければ test は終わっていない。
+export function testStatusFixture(repo, units, { stop = 'complete', over = {} } = {}) {
+  return {
+    schema: 1,
+    cycle: 1,
+    stopped: stop ? { stop, reasons: [stop] } : null,
+    questions: [],
+    pending: null,
+    events: [],
+    calls: [],
+    agents_total: 1,
+    unseen: [],
+    design_version: 'design-v1',
+    units: units.filter((u) => u.kind === 'code').map((u) => {
+      const abs = u.tests.map((rel) => path.join(repo, rel))
+      const hs = hashFiles(abs)
+      return {
+        id: u.id, design_hash: u.design_hash, tests_for: u.design_hash,
+        tests_hash: [...u.tests].sort().map((rel) => ({ path: rel, hash: over[rel] ?? hs[path.join(repo, rel)] })),
+        rounds: 0,
+      }
+    }),
+  }
+}
+
+// 置き場の下のファイル（symlink は辿らない）を、dir からの相対 path の配列で返す。dir が無ければ空。
+function listTree(dir) {
+  const out = []
+  const rec = (d) => {
+    for (const e of readdirSync(d).sort()) {
+      const p = path.join(d, e)
+      if (lstatSync(p).isDirectory()) rec(p)
+      else out.push(path.relative(dir, p).split(path.sep).join('/'))
+    }
+  }
+  if (existsSync(dir)) rec(dir)
+  return out
+}
+
+// テストの検出力の run を用意する。repo に偽の道具と files を置き、design の契約（units）と test の契約を置いて、--test つきで init する。
+// stateInRepo なら stateDir を repo の中（<repo>/.state）に置く。testStatus が false なら test の契約を置かない。
+export function setupPower(t, { files = {}, units = null, args = [], init = true, testStatus = 'complete', stateInRepo = false, test = true } = {}) {
+  const d = tmp(t)
+  const repo = path.join(d, 'repo')
+  const state = stateInRepo ? path.join(repo, '.state') : path.join(d, 'state')
+  const docsDir = path.join(d, 'docs')
+  const runsFile = path.join(d, 'runs.jsonl')
+  mkdirSync(repo, { recursive: true })
+  mkdirSync(state, { recursive: true })
+  putFile(docsDir, '_architecture.md', '# 方式設計\n')
+  putFile(docsDir, 'U1.md', '# U1\n')
+  putFile(repo, 'tool.mjs', toolText(runsFile))
+  for (const [rel, text] of Object.entries(files)) putFile(repo, rel, text)
+  const us = (units || [{ tests: Object.keys(files).filter((f) => f.endsWith('.test.mjs')) }]).map((u) => unitOf(docsDir, u))
+  const des = designFixture(docsDir, { units: us })
+  putContract(state, 'design', 'design.json', des)
+  const putTest = (opts = {}) => putContract(state, 'test', 'status.json', testStatusFixture(repo, us, opts))
+  if (testStatus) putTest({ stop: testStatus })
+  const initArgv = ['init', '--state', state, '--repo', repo, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []), ...args]
+  const r = init ? cli(...initArgv) : null
+  const work = path.join(state, 'verify', 'work')
+  return {
+    d, repo, state, docsDir, design: des, units: us, r, initArgv,
+    putTest,
+    putDesign: (x) => putContract(state, 'design', 'design.json', x),
+    writeRepo: (rel, text) => putFile(repo, rel, text),
+    removeRepo: (rel) => rmSync(path.join(repo, rel), { force: true }),
+    linkRepo: (rel, target) => { mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); symlinkSync(target, path.join(repo, rel)) },
+    readRepo: (rel) => readFileSync(path.join(repo, rel), 'utf8'),
+    repoHashes: () => hashFiles(listTree(repo).filter((f) => !f.startsWith('.state/')).map((f) => path.join(repo, f))),
+    runs: () => (existsSync(runsFile) ? readFileSync(runsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+    readOwn: (rel) => readOwnFile(state, rel),
+    workFiles: () => listTree(work),
+    readWork: (rel) => readFileSync(path.join(work, rel), 'utf8'),
+    isWorkLink: (rel) => lstatSync(path.join(work, rel)).isSymbolicLink(),
+    putWork: (rel, text) => putFile(work, rel, text),
+    drive: (handlers, opts = {}) => drive(state, handlers, { ...opts, out: d }),
+  }
+}
+
+// e2e の担当を取り、提出の口を返す（実行役の提出を 1 件ずつ確かめるため）。evidence/e2e.log を置いた passed の提出に extra を重ねる。
+export function openE2e(state) {
+  const n = cli('next', '--state', state)
+  if (n.step !== 'e2e') return { next: n, submit: null }
+  const w = n.args.wave.rows[0]
+  const c = cli('claim', '--state', state, '--call', n.call_id, '--worker', w.id, '--wave', String(n.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage)
+  const q = cli('query', '--state', state, '--call', n.call_id, '--worker', w.id, '--task', 'e2e')
+  putFile(q.inputs.evidence_dir, 'e2e.log', 'exit 0: ok\n')
+  const submit = (extra) => {
+    writeResult(c.tasks[0].result_path, { ...e2eReport(), ...extra })
+    return cli('submit', '--state', state, '--call', n.call_id, '--worker', w.id, '--task', 'e2e')
+  }
+  return { next: n, submit }
+}
+
+// 通しの実行の受理される提出（reasons・mutants は空）。
+export const e2eReport = (extra = {}) => ({
+  outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true,
+  evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], ...extra,
+})
+
+// next が step を返すまで流し、その next の出力を返す（その step は流さない）。checks・before は scripts で、e2e・repro は偽の役で流す。
+export async function driveUntil(state, step, handlers = {}, { out, maxSteps = 10 } = {}) {
+  const outDir = path.join(out, 'wf-results')
+  for (let i = 0; i < maxSteps; i++) {
+    const n = cli('next', '--state', state)
+    if (n.code !== 0 || n.stop || n.step === step) return n
+    if (n.step === 'checks') { cli('run-checks', '--state', state); continue }
+    if (n.step === 'before' || n.step === 'mutants') { cli('run-tests', '--state', state); continue }
+    const res = await runWorkflow(n.args, fakeAgent(handlers))
+    mkdirSync(outDir, { recursive: true })
+    const f = path.join(outDir, `${n.call_id}-u${i}.json`)
+    writeFileSync(f, JSON.stringify(res))
+    cli('ingest', '--state', state, '--call', n.call_id, '--result', f)
+  }
+  return null
 }

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { cli, designFixture, setup, writeResult } from './test-harness.mjs'
+import { cli, designFixture, runWorkflow, setup, writeResult } from './test-harness.mjs'
 
 test('init: DESIGN 契約が無ければ拒否する', (t) => {
   const s = setup(t, { design: null })
@@ -277,4 +277,20 @@ test('answer / dismiss / config / hint / rework --file（重複ID・文字列cau
   assert.equal(ni2.stop, 'needs_input')
   assert.equal(cli('dismiss', '--state', s.state, '--id', ni2.questions[0].id, '--reason', '続行許可').code, 0)
   assert.equal(cli('next', '--state', s.state).step, 'tests')
+})
+
+// #326（test の references/design.md「テストの検出力」の負例のテスト）。
+test('test_writer の prompt: 観測できる振る舞いを確かめる規則と verify が確かめる文があり、「テストが落ちるのは正しい」が無い', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(p); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    assert.ok(p.includes('実装の前に落ち、実装の後に振る舞いを壊す変異で落ちることを、verify が固定した argv で確かめる'))
+    for (const w of ['公開の入口', '観測できる', '内部の関数']) assert.ok(p.includes(w), w)
+    assert.ok(!p.includes('テストが落ちるのは正しい'))
+  }
 })

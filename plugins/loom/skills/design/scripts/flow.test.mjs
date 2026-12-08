@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
-import { cli, defaultArch, defaultSpec, setup, validGoal } from './test-harness.mjs'
+import { cli, defaultArch, defaultSpec, runWorkflow, setup, validGoal } from './test-harness.mjs'
 
 test('init: out/goal/goal.json が無いか unmet が残っている場合は拒否する', (t) => {
   const s1 = setup(t, { goal: null })
@@ -198,4 +198,19 @@ test('spec の束で手を付けていない（query していない）単位は
   assert.equal(r1.stop.stop, 'needs_input')
   assert.ok(r1.stop.questions.some((q) => q.id === 'attempts:U1'))
   assert.equal(r1.stop.questions.some((q) => q.id === 'attempts:U2'), false)
+})
+
+// #326（design の references/design.md「テストのファイルの置き方」）。
+test('architect の prompt: テストのファイルの置き方の 4 つの規則を持ち、置き換えた前の行（持ち主を決める）を持たない', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(p); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    for (const w of ['1 つのファイルに 1 つの役割', '期待が変わらない既存のテスト', '補助', '置き場所と名前の慣習']) assert.ok(p.includes(w), w)
+    assert.ok(!p.includes('変更で落ちうる既存のテストは、それを tests か test_uses に持つ単位（持ち主）を決める'))
+  }
 })

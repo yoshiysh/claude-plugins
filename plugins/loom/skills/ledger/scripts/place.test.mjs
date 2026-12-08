@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LedgerError, openLedger, readLatestOwn, readLog } from './api.mjs'
@@ -203,6 +203,9 @@ L.writeLauncher(input.cli, 'run-entry.mjs')
 L.resultPath('c1', 'w1', 't1')
 L.addHint('ヒント')
 L.hints()
+L.copyIn(input.src, 'work', { exclude: ['.git'] })
+L.removeOwn('work/sub')
+L.removeOwn('work-missing')
 for (const c of input.contracts) L.writeContract(c.file, c.data)
 L.removeContract(input.contracts[0].file)
 L.writeContract(input.contracts[0].file, input.contracts[0].data)
@@ -231,9 +234,16 @@ test('INV-2: 兄弟の fixture スキル goal と design が全ての書き込�
   const pending = { call_id: 'c1', step: 'read', wave_id: 1, workers: [row], launched: [{ id: 1, step: 'read', workers: [row] }], next: null, claims: 0, submits: 1, accepted: 0, prev_submits: 0, hints: [], reported: [] }
   const resultFile = path.join(root, 'result.json')
   writeFileSync(resultFile, JSON.stringify({ agents: [{ wave: 1, role: 'reader', label: 'reader-w1', model: 'm1', effort: 'low', stage: 'read', ok: true }], tokens: 1 }))
+  // copyIn の元（置き場の外の木。.git は写さない）。
+  const src = path.join(root, 'src-tree')
+  mkdirSync(path.join(src, 'sub'), { recursive: true })
+  mkdirSync(path.join(src, '.git'), { recursive: true })
+  writeFileSync(path.join(src, 'a.txt'), 'a')
+  writeFileSync(path.join(src, 'sub', 'b.txt'), 'b')
+  writeFileSync(path.join(src, '.git', 'HEAD'), 'ref')
   for (const [self, contracts] of Object.entries(sibs)) {
     const before = walkFiles(root)
-    const r = runFixture(files[self], { state, frame: frame({ pending }), cli, contracts, resultFile })
+    const r = runFixture(files[self], { state, frame: frame({ pending }), cli, contracts, resultFile, src })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.result, { ok: true, out: true }, r.stdout)
     const added = [...walkFiles(root)].filter((p) => !before.has(p))
@@ -246,6 +256,9 @@ test('INV-2: 兄弟の fixture スキル goal と design が全ての書き込�
     }
     assert.deepEqual(added.filter((p) => !ok(p)), [], `${self} が ${stRel} の自分の置き場の外に書いたファイル`)
     assert.ok(added.some((p) => p === path.join(stRel, 'out', self, 'status.json')), `${self} の status.json`)
+    assert.ok(added.some((p) => p === path.join(stRel, self, 'work', 'a.txt')), `${self} の copyIn の写し`)
+    assert.ok(!added.some((p) => p.includes(`${path.sep}work${path.sep}sub${path.sep}`)), `${self} の removeOwn で消した木`)
+    assert.ok(!added.some((p) => p.includes(`${path.sep}work${path.sep}.git`)), `${self} の exclude`)
   }
   assert.ok(existsSync(path.join(state, 'log.tsv')))
 })
@@ -621,4 +634,117 @@ test('ownPath・linkOwn: 置き場内の検証済み path を返し、hardlink �
   mkdirSync(outside)
   symlinkSync(outside, path.join(state, 'goal', 'ext'))
   assert.throws(() => L.linkOwn('snap/src.txt', 'ext/escape.txt'), isLE)
+})
+
+// ---------------- copyIn・removeOwn（#326。references/api.md「Ledger の操作」、verify の references/design.md「写しの置き場と INV-2」） ----------------
+
+const isLEWith = (needle) => (e) => e instanceof LedgerError && `${e.message} ${JSON.stringify(e.extra || {})}`.includes(needle)
+
+// 置き場の外の写す元の木: 実行の権限つきのファイル、入れ子、木の中を指す symlink、写さない .git。
+function srcTree(root, name = 'src') {
+  const src = path.join(root, name)
+  mkdirSync(path.join(src, 'bin'), { recursive: true })
+  mkdirSync(path.join(src, 'lib', 'deep'), { recursive: true })
+  mkdirSync(path.join(src, '.git', 'objects'), { recursive: true })
+  writeFileSync(path.join(src, 'bin', 'run.sh'), '#!/bin/sh\necho ok\n')
+  chmodSync(path.join(src, 'bin', 'run.sh'), 0o755)
+  writeFileSync(path.join(src, 'lib', 'deep', 'x.mjs'), 'export const x = 1\n')
+  writeFileSync(path.join(src, 'lib', 'skip.txt'), 'skip\n')
+  writeFileSync(path.join(src, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  symlinkSync(path.join('deep', 'x.mjs'), path.join(src, 'lib', 'link.mjs'))
+  return src
+}
+
+test('copyIn: 外の木を置き場の dstRel へ写し、木の中を指す symlink を link のまま、実行の権限を保ち、exclude を写さず、path を返さない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const src = srcTree(root)
+  const ret = L.copyIn(src, 'work', { exclude: ['.git', 'lib/skip.txt'] })
+  assert.equal(ret, undefined, 'path を返さない')
+  const work = path.join(state, 'goal', 'work')
+  assert.deepEqual([...walkFiles(work)].sort(), [path.join('bin', 'run.sh'), path.join('lib', 'deep', 'x.mjs'), path.join('lib', 'link.mjs')].sort())
+  assert.equal(readFileSync(path.join(work, 'lib', 'deep', 'x.mjs'), 'utf8'), 'export const x = 1\n')
+  assert.ok(lstatSync(path.join(work, 'lib', 'link.mjs')).isSymbolicLink(), 'link のまま')
+  assert.equal(readlinkSync(path.join(work, 'lib', 'link.mjs')), path.join('deep', 'x.mjs'))
+  assert.equal(statSync(path.join(work, 'bin', 'run.sh')).mode & 0o111, 0o111, '実行の権限を保つ')
+  assert.equal(L.readOwn('work/lib/deep/x.mjs'), 'export const x = 1\n')
+})
+
+test('copyIn: 外の 1 つのファイルも置き場の dstRel へ写す', (t) => {
+  const { root, L } = goalLedger(t)
+  const f = path.join(root, 'one.txt')
+  writeFileSync(f, 'one\n')
+  L.copyIn(f, 'copies/one.txt')
+  assert.equal(L.readOwn('copies/one.txt'), 'one\n')
+})
+
+for (const [what, make] of [
+  ['木の外を指す symlink', (root, src) => { writeFileSync(path.join(root, 'outside.txt'), 'o'); symlinkSync(path.join(root, 'outside.txt'), path.join(src, 'lib', 'out.txt')) }],
+  ['壊れた symlink', (root, src) => symlinkSync('missing.txt', path.join(src, 'lib', 'out.txt'))],
+]) {
+  test(`copyIn: ${what}が 1 つでもあれば何も写さずに LedgerError（outside_link と元からの相対 path）で拒む`, (t) => {
+    const { root, state, L } = goalLedger(t)
+    const src = srcTree(root)
+    make(root, src)
+    assert.throws(() => L.copyIn(src, 'work', { exclude: ['.git'] }), isLEWith('outside_link'))
+    assert.throws(() => L.copyIn(src, 'work', { exclude: ['.git'] }), isLEWith(path.join('lib', 'out.txt')))
+    assert.ok(!existsSync(path.join(state, 'goal', 'work')), '何も写さない')
+  })
+}
+
+const BAD_DSTS = [['..', '../escape'], ['絶対 path', '/tmp/escape'], ['空', '']]
+for (const [what, rel] of BAD_DSTS) {
+  test(`copyIn・removeOwn: 置き場の中の名前の拒否（${what}）: LedgerError で拒み、何も書かず何も消さない`, (t) => {
+    const { root, L } = goalLedger(t)
+    const src = srcTree(root)
+    L.writeOwn('keep.txt', 'k')
+    const before = walkFiles(root)
+    assert.throws(() => L.copyIn(src, rel), isLE, 'copyIn')
+    assert.throws(() => L.removeOwn(rel), isLE, 'removeOwn')
+    assert.deepEqual([...walkFiles(root)].sort(), [...before].sort())
+  })
+}
+
+test('copyIn: 置き場の中の外向きの symlink を通る写しは拒み、外に何も書かない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const src = srcTree(root)
+  const outside = path.join(root, 'outside')
+  mkdirSync(outside)
+  L.writeOwn('keep.txt', 'k')
+  symlinkSync(outside, path.join(state, 'goal', 'link'))
+  assert.throws(() => L.copyIn(src, 'link/work', { exclude: ['.git'] }), isLE)
+  assert.deepEqual([...walkFiles(outside)], [])
+})
+
+test('copyIn: 自分の置き場が srcAbs の中にあれば拒み、何も写さない', (t) => {
+  const root = tmpRoot(t)
+  const state = makeState(root)
+  const L = openLedger(skillFile(root, 'goal'), state)
+  L.writeOwn('keep.txt', 'k')
+  assert.throws(() => L.copyIn(root, 'work'), isLE)
+  assert.throws(() => L.copyIn(state, 'work'), isLE)
+  assert.ok(!existsSync(path.join(state, 'goal', 'work')))
+})
+
+test('removeOwn: 置き場の中のファイルと木を消し、無いものを消しても失敗せず、symlink を辿らずに外を消さない', (t) => {
+  const { root, state, L } = goalLedger(t)
+  const src = srcTree(root)
+  L.copyIn(src, 'work', { exclude: ['.git'] })
+  L.writeOwn('one.txt', '1')
+  L.removeOwn('one.txt')
+  assert.equal(L.ownExists('one.txt'), false)
+  L.removeOwn('work/lib')
+  assert.ok(!existsSync(path.join(state, 'goal', 'work', 'lib')))
+  assert.ok(existsSync(path.join(state, 'goal', 'work', 'bin', 'run.sh')))
+  L.removeOwn('work')
+  assert.ok(!existsSync(path.join(state, 'goal', 'work')))
+  assert.doesNotThrow(() => L.removeOwn('work'))
+  assert.doesNotThrow(() => L.removeOwn('never/there.txt'))
+  const outside = path.join(root, 'outside')
+  mkdirSync(outside)
+  writeFileSync(path.join(outside, 'keep.txt'), 'keep')
+  symlinkSync(outside, path.join(state, 'goal', 'ext'))
+  assert.throws(() => L.removeOwn('ext/keep.txt'), isLE, '外向きの symlink を通る名前は writeOwn と同じく拒む')
+  // ext そのもの（link）は辿らない: link を消すか拒むかのどちらでも、外の木は残る。
+  try { L.removeOwn('ext') } catch (e) { assert.ok(e instanceof LedgerError) }
+  assert.equal(readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'keep', '外のファイルを消さない')
 })

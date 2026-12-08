@@ -40,8 +40,39 @@ const statusFor = (owner) => {
   if (owner === 'audit') return validAuditStatus()
   if (owner === 'test') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
   if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
-  if (owner === 'verify') return validStatus({ mode: 'full', impl_key: 'k1', checks: { passed: true, key: 'k1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] }, e2e: { outcome: 'passed', key: 'k1', summary: 'ok', evidence: [{ path: 'evidence/e2e.log', description: '実行ログ' }] }, repro: [] })
+  if (owner === 'verify') return validVerifyStatus()
   return validStatus()
+}
+
+// verify の status（#326 で before・mutants を足し、mode に before を足した形。verify の references/design.md「契約」）の正しい見本。
+function validVerifyStatus(extra = {}) {
+  return validStatus({
+    mode: 'full',
+    impl_key: 'k1',
+    checks: { passed: true, key: 'k1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }, { id: 'T1', argv: ['node', 'tool.mjs'], code: 0, log: 'checks/T1.log' }] },
+    e2e: { outcome: 'passed', key: 'k1', summary: 'ok', evidence: [{ path: 'evidence/e2e.log', description: '実行ログ' }] },
+    repro: [],
+    before: {
+      tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }, { path: 'src/b.test.mjs', hash: 't2' }],
+      readable: true,
+      baseline: { code: 0, log: 'tests/r1-base.log' },
+      results: [
+        { unit: 'U1', path: 'src/a.test.mjs', hash: 't1', code: 1, log: 'tests/r1-a.log', ok: true, reason: { verdict: 'intended', quote: '関数 a が無いので落ちた' } },
+        { unit: 'U1', path: 'src/b.test.mjs', hash: 't2', code: null, log: 'tests/r1-b.log', ok: null, reason: null },
+      ],
+    },
+    mutants: {
+      key: 'k1',
+      readable: true,
+      baseline: { code: 0, log: 'tests/r2-base.log' },
+      results: [
+        { unit: 'U1', path: 'src/a.mjs', why: '戻り値を変える', verdict: 'killed', logs: ['tests/r2-m1.log', 'tests/r2-m1b.log'] },
+        { unit: 'U1', path: 'src/a.mjs', why: '効果を抜く', verdict: 'survived', logs: ['tests/r2-m2.log'] },
+        { unit: 'U1', path: 'src/a.mjs', why: '全てを落とす', verdict: 'unattributed', logs: ['tests/r2-m3.log'] },
+      ],
+    },
+    ...extra,
+  })
 }
 
 // ---------------- 正しい契約ファイルの往復 ----------------
@@ -409,3 +440,46 @@ test('INV-3(a) の走査の道具自身: 開いた object・fields の無い obj
   ]
   for (const c of cases) assert.ok(schemaProblems(c, '$').length > 0, JSON.stringify(c))
 })
+
+// ---------------- verify の status の before・mutants（#326。verify の references/design.md「契約」と「負例のテスト」の ledger の行） ----------------
+
+const GOOD_VERIFY = [
+  ['before・mutants が null（テストの argv が無い run）', (v) => ({ ...v, before: null, mutants: null })],
+  ['mode が before', (v) => ({ ...v, mode: 'before' })],
+  ['mode が repro', (v) => ({ ...v, mode: 'repro' })],
+  ['before が読めない（readable: false、results が空、比べる元の code が null）', (v) => ({ ...v, before: { ...v.before, readable: false, baseline: { code: null, log: 'tests/x.log' }, results: [] } })],
+  ['reason の verdict が defect', (v) => mutate(v, ['before', 'results', 0, 'reason', 'verdict'], 'defect')],
+  ['reason の verdict が environment', (v) => mutate(v, ['before', 'results', 0, 'reason', 'verdict'], 'environment')],
+  ['mutants が読めない（readable: false、results が空）', (v) => ({ ...v, mutants: { ...v.mutants, readable: false, results: [] } })],
+]
+for (const [what, make] of GOOD_VERIFY) {
+  test(`verify の status（#326）のスキーマに合う（${what}）: 書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    const good = make(validVerifyStatus())
+    as('verify').writeContract('status.json', good)
+    assert.deepEqual(readContract(state, KIND.VERIFY_STATUS), good)
+  })
+}
+
+const BAD_VERIFY = [
+  ['before が無い', ['before'], undefined],
+  ['mutants が無い', ['mutants'], undefined],
+  ['before.results の hash が無い', ['before', 'results', 0, 'hash'], undefined],
+  ['before.results の reason の verdict が閉集合の外', ['before', 'results', 0, 'reason', 'verdict'], 'maybe'],
+  ['mutants.results の verdict が閉集合の外', ['mutants', 'results', 0, 'verdict'], 'timeout'],
+  ['mode が閉集合の外', ['mode'], 'mutants'],
+  ['before.results の ok が真偽でも null でもない', ['before', 'results', 0, 'ok'], 'yes'],
+  ['before.tests_hash の項に知らない欄がある', ['before', 'tests_hash', 0, 'extra'], 1],
+]
+for (const [what, keys, value] of BAD_VERIFY) {
+  test(`verify の status（#326）のスキーマに合わない（${what}）: 正しい形は書けるが、崩れた形は writeContract が書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const W = as('verify')
+    W.writeContract('status.json', validVerifyStatus())
+    const bad = mutate(validVerifyStatus(), keys, value)
+    assert.throws(() => W.writeContract('status.json', bad), isLE)
+    assert.deepEqual(readContract(state, KIND.VERIFY_STATUS), validVerifyStatus(), '拒んだ書き込みは前の file を変えない')
+    handWrite(state, 'verify', 'status.json', bad)
+    assert.throws(() => readContract(state, KIND.VERIFY_STATUS), isLE)
+  })
+}
