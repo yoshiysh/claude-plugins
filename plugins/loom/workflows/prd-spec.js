@@ -1,7 +1,7 @@
 export const meta = {
   name: 'prd-spec-run',
   description: '依頼を仕分けて流れを閉じ、前提を裁定してから要求・仕様を書き、監査と範囲を絞った再監査を収束するまで回す',
-  whenToUse: 'prd-spec の SKILL.md から、workspace を作ったあとに名前（/workflow:prd-spec-run）で呼ぶ。needs_answers で止まったら回答を answers に逐語で書き、SKILL.md「## 中継」の「呼び直し」のとおりに同じ名前で呼び直す。args に打ち直す値は ID・件数・digest に限る（本文や JSON の本体は W に置く）',
+  whenToUse: 'prd-spec の SKILL.md から、workspace を作ったあとに名前（/loom:prd-spec-run）で呼ぶ。needs_answers で止まったら回答を answers に逐語で書き、SKILL.md「## 中継」の「呼び直し」のとおりに同じ名前で呼び直す。args に打ち直す値は ID・件数・digest に限る（本文や JSON の本体は W に置く）',
   phases: [
     { title: 'Intake', detail: '段 1: 依頼を確定・決定・未決に仕分け、分割と writer の単位を決める' },
     { title: 'Flow', detail: '段 2: 出典付きの流れを描き、閉包を検査する' },

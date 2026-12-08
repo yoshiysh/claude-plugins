@@ -300,7 +300,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。
 
-**写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/*.js`）。
+**写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。同じ plugin に同居する prd-spec などの Workflow source は含めない）。
 
 **一致のテスト（`tests/loom-copies.test.mjs`）。**
 

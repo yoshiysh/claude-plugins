@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 // 要求（PR-REQUESTER-003）と実行時の判定が食い違う。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
-const SPLITTING = 'plugins/workflow/skills/prd-spec/references/document-splitting.md';
+const SPLITTING = 'plugins/loom/skills/prd-spec/references/document-splitting.md';
 const REQUESTER = 'docs/requirements/requester.md';
 const FLOW = 'docs/specifications/flow.md';
 const KIND = { requirements: '要求文書', specifications: '仕様書', '**両方**': '要求文書と仕様書の両方' };

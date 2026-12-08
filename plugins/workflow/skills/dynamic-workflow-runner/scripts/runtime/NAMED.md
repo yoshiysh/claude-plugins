@@ -42,8 +42,9 @@ the original source schema; SDK structured output travels in the existing JSON-s
 
 ## prd-spec request
 
-`workflow:prd-spec-run` resolves this plugin's `workflows/prd-spec.js` by its literal metadata name.
-Read the [caller SKILL.md](../../../prd-spec/SKILL.md) and perform S0 first.
+`loom:prd-spec-run` resolves the loom plugin's `workflows/prd-spec.js` by its literal metadata name. The trusted
+root is the loom plugin root (not this workflow plugin). Read the caller SKILL.md
+(`<loom plugin root>/skills/prd-spec/SKILL.md`) and perform S0 first.
 Set worker `cwd` to the existing canonical W selected by S0, outside the plugin install and target
 repository. Thus agents can write W with workspace-write while plugin references and the target
 repository are read by absolute path. The caller/host must check that W is the worker cwd, writable,
@@ -57,11 +58,11 @@ Example CLI request (replace angle-bracket placeholders with actual absolute pat
 
 ```json
 {
-  "name": "workflow:prd-spec-run",
-  "trustedPluginRoots": ["<workflow plugin root>"],
+  "name": "loom:prd-spec-run",
+  "trustedPluginRoots": ["<loom plugin root>"],
   "args": {
     "workspace": "<W>",
-    "skillDir": "<workflow plugin root>/skills/prd-spec",
+    "skillDir": "<loom plugin root>/skills/prd-spec",
     "entry": "existing",
     "existing_docs": [{"key": "requirements/example", "source": "<original document path>", "fixed": false}]
   },

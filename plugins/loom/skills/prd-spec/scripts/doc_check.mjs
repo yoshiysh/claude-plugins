@@ -2439,7 +2439,7 @@ const ITEM_LOCAL = ['ST-NO-EVIDENCE-', 'ST-REQ-NO-ORIGIN-', 'ST-MODAL-', 'ST-AMB
 // この run が原因でないと言えないので、既存の指摘にしない。
 const NEVER_PREEXISTING = ['ST-TBD-ASSERT-', 'ST-FLOW-UNKNOWN-REF-', 'ST-DECISION-UNAPPLIED-', 'ST-DOC-FLOW-TABLE-']
 
-// GRAPH_BIN: 影響の範囲を決める Rust の CLI の wrapper（plugins/workflow/crates/prd-graph が正本）。本文の解析は doc_check に 1 つだけ置き、
+// GRAPH_BIN: 影響の範囲を決める Rust の CLI の wrapper（plugins/loom/crates/prd-graph が正本）。本文の解析は doc_check に 1 つだけ置き、
 // prd-graph には解析済みの事実だけを渡す。
 const GRAPH_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prd-graph')
 function impactOf(ws, docs, entry, name) {

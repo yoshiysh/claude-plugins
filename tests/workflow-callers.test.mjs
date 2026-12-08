@@ -133,7 +133,7 @@ test('every name-form Workflow caller resolves source metadata and documents its
 })
 
 test('prd-spec caller owns workspace scope and next_args continuation', () => {
-  const source = readFileSync(join(pluginsRoot, 'workflow/skills/prd-spec/SKILL.md'), 'utf8')
+  const source = readFileSync(join(pluginsRoot, 'loom/skills/prd-spec/SKILL.md'), 'utf8')
   for (const field of ['modelMap', 'cwd', 'workspace.mode']) assert.ok(source.includes(`\`${field}`))
   assert.match(source, /workspace-write/)
   assert.match(source, /Codex runner は毎回 `next_args` で起動する/)
@@ -189,8 +189,8 @@ test('every name-form Workflow callsite has an explicit semantic portability cla
     ['skill-creator:skill-creator-build', 'portable'],
     ['skill-creator:skill-creator-review', 'portable'],
   ])
-  // prd-spec は classification 行を持たず、Codex 経路は plugins/workflow/skills/prd-spec/tests/test_codex_runner.py が実行で検証する。
-  const exempt = new Set(['workflow:prd-spec-run'])
+  // prd-spec は classification 行を持たず、Codex 経路は tests/test_prd_spec_codex_runner.py が実行で検証する。
+  const exempt = new Set(['loom:prd-spec-run'])
   const observed = new Set()
 
   for (const caller of namedWorkflowCallers()) {

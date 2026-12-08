@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CRITERIA_DIR, CRITERIA_FILES } from '../plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/constants.mjs';
-import { CARRY_SUFFIX, carryPathOf, carryShapeOk } from '../plugins/workflow/skills/prd-spec/scripts/doc_check.mjs';
+import { CARRY_SUFFIX, carryPathOf, carryShapeOk } from '../plugins/loom/skills/prd-spec/scripts/doc_check.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = path.join('plugins', 'skill-creator', 'skills', 'skill-creator-best-practices');

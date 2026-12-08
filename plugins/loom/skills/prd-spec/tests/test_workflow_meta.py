@@ -2,7 +2,7 @@
 
 - meta は pure literal（値に変数・関数呼び出し・spread・テンプレートの展開が無い）。そうでないと Claude Code は
   `/<name>` を一覧から外し、SKILL.md が名前で呼べなくなる。
-- meta.name は prd-spec-run。skill の呼び出し名 workflow:prd-spec と workflow の /workflow:<name> を同じ名前にしない
+- meta.name は prd-spec-run。skill の呼び出し名 loom:prd-spec と workflow の /loom:<name> を同じ名前にしない
   （同名のときの優先は本家に定めが無い）。
 - meta.phases の title の集合は、本体が phase() に渡す title の集合と同じ。title が合わない phase() は別の進捗の枠になる。
   変数で渡す title（phaseTitle・opts.phase）は、本体の大文字で始まる 1 語の文字列のリテラルがすべて meta.phases のどれかであることで

@@ -13,7 +13,7 @@ PR をレビューする AI 向けの指示。実装・テスト・文書の共�
 | スクリプト（`*.py` `*.mjs` `*.js` `*.sh`）とテスト（`tests/`・`plugins/*/skills/*/scripts/*.test.mjs`） | `docs/guidelines/README.md`・`docs/guidelines/testing.md`、JavaScript では `docs/guidelines/javascript.md`。`docs/guidelines/repository-operations.md`「配置と配布」「実行と環境」。バグとセキュリティを見る: `.agents/skills/` の走査、`subprocess` への文字列連結や `shell=True`、パスの組み立て、ゲートが依存する exit code |
 | `plugins/*/.claude-plugin/plugin.json`・`plugins/*/.codex-plugin/plugin.json`・`.claude-plugin/marketplace.json` | `docs/guidelines/repository-operations.md`「配置と配布」「実行と環境」（2 つの `plugin.json` の同期、Claude 専用の `dependencies` と Codex 専用の `interface`、marketplace 名） |
 | `plugins/` 配下の配置 | `docs/guidelines/repository-operations.md`「配置と配布」（`plugins/` 配下の symlink 禁止、実体の置き場、plugin 間のパス参照・スクリプト直接実行の禁止。plugin 間の利用はスキル呼び出しと `dependencies`） |
-| `docs/requirements/*.md`（要求文書）・`docs/specifications/*.md`（仕様書） | `plugins/workflow/skills/prd-spec/references/prd-and-spec.md` の、要求文書は §3「要求と仕様を分ける軸は 2 つある」（軸 B）・§4「目的側に書くもの」、仕様書は §5「手段側に書くもの」（とくに §5「どこまで書けば十分か（下限）」・§5「書きすぎとは何か（上限）」） |
+| `docs/requirements/*.md`（要求文書）・`docs/specifications/*.md`（仕様書） | `plugins/loom/skills/prd-spec/references/prd-and-spec.md` の、要求文書は §3「要求と仕様を分ける軸は 2 つある」（軸 B）・§4「目的側に書くもの」、仕様書は §5「手段側に書くもの」（とくに §5「どこまで書けば十分か（下限）」・§5「書きすぎとは何か（上限）」） |
 | `*.md` | `docs/guidelines/documentation.md`。事実の誤り、存在しないファイルやコマンドへの参照、正本との重複 |
 | 仕様・ケース計画・トレーサビリティの設定やツール | `docs/guidelines/testing.md` と `scripts/traceability/README.md`。仕様の状態・検証方法、ケースの不足、参照誤り、計測対象・除外の変更 |
 | `.github/workflows/` | 権限が必要以上に広い、Secret の露出、SHA で固定していない Action |

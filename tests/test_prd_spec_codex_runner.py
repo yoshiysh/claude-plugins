@@ -1,4 +1,7 @@
-"""Exercise the distributed prd-spec source through the actual Codex runner VM."""
+"""Exercise the distributed prd-spec source through the actual Codex runner VM.
+
+prd-spec（plugin loom）と runner（plugin workflow）の 2 つの plugin のファイルを読むので、配布物に入れずリポジトリ直下に置く。
+"""
 import json
 import subprocess
 import sys
@@ -6,12 +9,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "plugins/loom/skills/prd-spec/tests"))
 from test_prd_stages import HARNESS, SKILL, VERIFY_ALL_MARK, args  # noqa: E402
 from prd_script import PRD_PATH  # noqa: E402
 
 PLUGIN = PRD_PATH.parent.parent
-RUNTIME = PLUGIN / "skills/dynamic-workflow-runner/scripts/runtime/runtime.mjs"
+RUNTIME = REPO / "plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/runtime.mjs"
 
 
 def run(spec):
@@ -23,7 +27,7 @@ def run(spec):
         workspace.mkdir(parents=True, exist_ok=True)
         bridge = f"""
 import {{ Workflow }} from {json.dumps(RUNTIME.as_uri())};
-const __main = async (args, agent) => Workflow({{name:'workflow:prd-spec-run',args}}, {{
+const __main = async (args, agent) => Workflow({{name:'loom:prd-spec-run',args}}, {{
   trustedSource:true, runDir:{json.dumps(str(Path(tmp) / 'run'))},
   trustedPluginRoots:[{json.dumps(str(PLUGIN))}], requirements:['workspace-write'],
   maxAgents:200, concurrency:4, timeoutMs:15000, maxOutputBytes:10000000,
@@ -59,7 +63,7 @@ class CodexRunner(unittest.TestCase):
         self.assertEqual(got["result"]["status"], "done")
         self.assertIn("writer:U-1:draft", got["labels"])
         self.assertIn("grounding:r1:requirements/x", got["labels"])
-        self.assertEqual(got["receipt"]["namedWorkflow"]["name"], "workflow:prd-spec-run")
+        self.assertEqual(got["receipt"]["namedWorkflow"]["name"], "loom:prd-spec-run")
 
     def test_all_human_gates_use_next_args_and_do_not_replay_intake(self):
         # ゲートは開いた順に g1, g2, … と名乗る。段 3 の題材も段 6 の題材も、その run で最初に開くゲートなので g1。

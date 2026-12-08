@@ -149,7 +149,7 @@ LLM の agent の作業（設計・レビュー・計画・実装）で、見落
 ## 置き場と依存の向き
 
 **置き場。** 汎用の仕組みは、未公開のまま `.agents/skills/` に置く（[リポジトリの運用](../guidelines/repository-operations.md#配置と配布) の未公開のスキルの置き場）。どのスキルに分けて置くかは [loom](loom.md#スキルの一覧) に置く。公開先は [利用者に聞くこと](#利用者に聞くこと) の 2。
-- 公開先の候補の workflow plugin には、prd-spec と runner が既にある。そこへ公開すれば、prd-spec は同じ plugin の兄弟のスキルとして使え、新しい依存の宣言が要らない（loom では、公開先を新しい plugin `loom` にした。prd-spec からはスキル呼び出しと依存の宣言で呼ぶ。この行は [loom](loom.md#パッケージと名前) で覆した）。
+- 公開先の候補の workflow plugin には、prd-spec と runner が既にある。そこへ公開すれば、prd-spec は同じ plugin の兄弟のスキルとして使え、新しい依存の宣言が要らない（loom では、公開先を新しい plugin `loom` にした。その後 prd-spec も plugin `loom` へ移したので、prd-spec は loom のスキルを同じ plugin の兄弟としてスキル呼び出しで呼ぶ。[loom](loom.md#パッケージと名前)）。
 
 **CLI が持つもの。** 台帳の静的な部分を全て持つ。
 - 資産の列挙と担当の割り当て。
@@ -835,7 +835,7 @@ CLI は記録から、カバレッジ、単位の状態の内訳、skip 一覧�
 | 検証役が、層ごとの判定を引用つきで安定して返せる（独立の 2 回の一致率が十分高い） | 過去の設計レビューの実際の指摘から 10〜20 件の正解の集合を作り、独立に 2 回分類して一致率と、利用者が後で付けた原因との一致を測る | 3 回にして多数決にするか、方針・要求・方式設計を「上流」にまとめて利用者へ返す。それでも不安定なら、自動の分類をやめて利用者に確かめる経路を既定にする |
 | 既存の成果物（docs/design、要求と仕様書、計画）が 5 つの層のどれかに対応づく | 既存の成果物を層に割り当て、どれにも入らない・複数に跨るものを数える | 層を増やす前に対応づけを見直す。入らない成果物の扱いを決める |
 | 最も上流の原因を採っても、戻しの費用が過大にならない | 正解の集合の分類で、方針・要求まで戻る割合と、作り直しの規模を見る | 上流への戻しに利用者の確認を挟む |
-| 別 plugin のスキル（prd-spec など）から、公開の前後とも、install 先でも loom のスキルを呼べる | loom の公開先は新しい plugin `loom` なので（[loom](loom.md#パッケージと名前)）、prd-spec など別 plugin からは、`dependencies` の宣言とスキル呼び出しで呼ぶ（[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない)）。loom と prd-spec の plugin を install した環境で、prd-spec から loom をスキル呼び出しで呼ぶ最小の run を通す。Codex でも試す。兄弟の scripts の相対 path の import が公開の後に解けるかは [loom の未確認の前提](loom.md#未確認の前提) で確かめる | 呼び出しをスキルの呼び出しだけに限る。それでも解決しなければ、配り方を利用者に諮る |
+| 別 plugin のスキルから、公開の前後とも、install 先でも loom のスキルを呼べる | loom の公開先は新しい plugin `loom` なので（[loom](loom.md#パッケージと名前)）、別 plugin からは、`dependencies` の宣言とスキル呼び出しで呼ぶ（[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない)）。prd-spec は plugin `loom` へ移したので、loom のスキルを同じ plugin の兄弟としてスキル呼び出しで呼ぶ。loom の plugin を install した環境で、prd-spec から loom をスキル呼び出しで呼ぶ最小の run を通す。Codex でも試す。兄弟の scripts の相対 path の import が公開の後に解けるかは [loom の未確認の前提](loom.md#未確認の前提) で確かめる | 呼び出しをスキルの呼び出しだけに限る。それでも解決しなければ、配り方を利用者に諮る |
 | 全ての役が Bash で CLI（`claim`・`query`・`submit`）を流し、`stateDir`（repo の外）を読み書きできる。native の Workflow の subagent では確かめてあり、Codex の runner の worker では確かめていない | runner の最小の source で、役が CLI を流して `stateDir` へ書く run を通す。runtime の拒否条件を読む | `stateDir` を runner が許す範囲へ移す。それでも書けなければ、Codex では提出の無い呼び出しとして blocked で止め、開示する |
 | 観点ごとの答えと引用を返させても、引用だけ正しく中身を読んでいない答えは多く出ない | 前からあった欠陥を含むファイルに段 1 の形で実行役を当て、欠陥の行を引用して「問題なし」と答えた数を数える | 段 1 を所在の確認としてだけ扱い、検出は全体の段と確認で担保する |
 | 役が CLI に渡す短い ID の取り違えは稀で、拒否と冪等な再試行で回復できる | ID を故意に壊した `submit` のテストで、拒否と再試行での完了を確かめる | 未完了として開示して止める |

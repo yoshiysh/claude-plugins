@@ -81,7 +81,7 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 実行条件は `plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/README.md`、
 旧 receipt 経路の分類は同 skill の `references/claude-workflow-compatibility.md` と各 caller の契約を正とする。
 名前付き source の返り値は変えずに返す。prd-spec のゲート後の再起動は caller の next_args 契約に従う
-（設定は `plugins/workflow/skills/prd-spec/SKILL.md` の「## 実行環境」）。
+（設定は `plugins/loom/skills/prd-spec/SKILL.md` の「## 実行環境」）。
 
 `performance` plugin は install しただけでは何も収集しない（opt-in）。有効化・境界・保存先は
 `plugins/performance/references/native-hooks.md` を正とする。

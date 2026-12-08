@@ -80,7 +80,8 @@ function copyProblems(srcText, canonText, where) {
   return out
 }
 
-// loom の Workflow source（未公開は scripts/*.js の export const meta を持つもの、公開後は plugins/loom/workflows/*.js）と、役を持つスキル。
+// loom の Workflow source（未公開は scripts/*.js の export const meta を持つもの、公開後は plugins/loom/workflows/<loom の名前>-run.js）と、役を持つスキル。
+// plugin loom には台帳を使わないスキル（prd-spec など）の Workflow source も同居するので、workflows/ からは loom の名前のものだけを拾う。
 function loomSkills() {
   return LOOM_NAMES.filter((n) => n !== 'ledger' && existsSync(path.join(ROOT, '.agents', 'skills', n)))
 }
@@ -97,7 +98,8 @@ function loomSources() {
     }
   }
   const wf = path.join(ROOT, 'plugins', 'loom', 'workflows')
-  if (existsSync(wf)) for (const f of readdirSync(wf).filter((x) => x.endsWith('.js')).sort()) out.push(path.join(wf, f))
+  const own = new Set(LOOM_NAMES.filter((n) => n !== 'ledger').map((n) => `${n}-run.js`))
+  if (existsSync(wf)) for (const f of readdirSync(wf).filter((x) => own.has(x)).sort()) out.push(path.join(wf, f))
   return out
 }
 
