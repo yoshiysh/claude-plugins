@@ -60,6 +60,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `save(L, { derive } = {})` | `derive(L)`（あれば。audit の `board` の写しをここで作る）→ `L.rev += 1` → atomic に書く |
 | `writeSnap(text) → path` | `snap/<sha256 の先頭 16>.txt`。既にあって中身の hash が名前と違えば書き直す |
 | `ownPath(rel) → path`・`ownExists(rel) → bool`・`readOwn(rel, { noFollow = false } = {})`・`writeOwn(rel, text)`・`linkOwn(srcRel, dstRel) → path`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」。`ownPath` は置き場内の検証済み絶対 path を返す（prompt や args に載せる用途で、`node:fs` へは渡さない）。`linkOwn` は置き場内の通常ファイルから `dstRel` へ hardlink（失敗時のみ copy）する。`readOwn` に `noFollow: true` を渡すと leaf が symlink や通常ファイルでない場合も拒む |
+| `copyIn(srcAbs, dstRel, { exclude = [] } = {})`・`removeOwn(rel)` | 外のファイルか木を自分の置き場の `dstRel` へ写す・置き場の中のファイルか木を消す（#326。verify が repo の写しを作るため）。`dstRel`・`rel` の照合は `writeOwn` と同じ。`copyIn` は実行の権限を保ち、`exclude`（`srcAbs` からの相対 path）を写さず、realpath が `srcAbs` の木の中に解ける symlink だけを link のまま写す。木の外に解ける symlink（外を指す・壊れている）が 1 つでもあれば何も写さずに `LedgerError`（`outside_link`）。置き場が `srcAbs` の中にあれば拒む。どちらも path を返さない（置き場の中の path は `ownPath` から得る）。`removeOwn` は symlink を辿らず、無ければ何もしない |
 | `writeLauncher(cliPath, name) → path` | 役が最初の claim を流す入口を書き直す。`cliPath`（自分の CLI の絶対 path）と `name` は必須で、既定値を持たない（今の既定値は coverage-audit の CLI を指していた） |
 | `resultPath(call, worker, taskId) → path` | `results/<call>/<worker>/<sha256(taskId) の先頭 16>.json` |
 | `addHint(text) → id`・`hints()` | `hints.jsonl` に `H<n>` で足す・読む。台帳が `stopped.stop === 'complete'` なら足さずに拒む |
@@ -218,7 +219,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `DESIGN_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
-| `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録） |
+| `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」） |
 | `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録） |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
