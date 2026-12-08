@@ -188,6 +188,14 @@ test('every name-form Workflow callsite has an explicit semantic portability cla
   const expected = new Map([
     ['skill-creator:skill-creator-build', 'portable'],
     ['skill-creator:skill-creator-review', 'portable'],
+    ['loom:goal-run', 'workspace-write'],
+    ['loom:design-run', 'workspace-write'],
+    ['loom:test-run', 'workspace-write'],
+    ['loom:implement-run', 'workspace-write'],
+    ['loom:verify-run', 'workspace-write'],
+    ['loom:audit-run', 'workspace-write'],
+    ['loom:probe-run', 'workspace-write'],
+    ['loom:locate-run', 'workspace-write'],
   ])
   // prd-spec は classification 行を持たず、Codex 経路は tests/test_prd_spec_codex_runner.py が実行で検証する。
   const exempt = new Set(['loom:prd-spec-run'])

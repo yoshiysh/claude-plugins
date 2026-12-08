@@ -1,8 +1,9 @@
 # loom
 
 目標を固定して作る・直す・確かめる作業のスキル群（設計は [loom](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/loom.md)）。
-現在は次の 2 つを収録する。
+次の 3 つを収録する。
 
+- 目標の固定から設計・テスト・実装・検証・検査・振り返りまでを、台帳（ledger）を経糸に 1 スキル 1 責務で回すスキル群。router `loom` が流れを進め、各スキルは呼ぶ側を知らずに単独でも使える（旧 coverage-build・coverage-audit・coverage-search を分けたもの）
 - 要求文書・仕様書を日本語で作成・レビューする prd-spec（plugin `workflow` から移した）
 - 要求・仕様・コードを形式手法（SMT 等）で機械的に検証する formal-method と内部スキル fm-*（旧 plugin `verification` から移した）。状態空間ごとの契約ファイル（`out/*.json`）と Rust 実行体（`crates/formal-method-core`）を介して、router と 6 つの内部スキルが連携する
 
@@ -10,6 +11,17 @@
 
 | スキル | 呼び出し | 区分 | 役割 |
 |---|---|---|---|
+| `loom` | `/loom:loom` | 通常入口 | 目標の固定から差し戻しまでの流れを進める router |
+| `goal` | `/loom:goal` | 通常入口 | 引用で照らせる目標・受け入れ基準・制約を固定する |
+| `design` | `/loom:design` | 通常入口 | 目標の契約から方式設計・詳細設計を作り、照合する |
+| `test` | `/loom:test` | 通常入口 | 設計の契約からテストを実装より先に書く |
+| `implement` | `/loom:implement` | 通常入口 | 設計とテストの契約から実装する |
+| `verify` | `/loom:verify` | 通常入口 | 固定した検査の実行と end-to-end の検証をする |
+| `audit` | `/loom:audit` | 通常入口 | 対象を目標に照らして観点ごとに網羅的に検査する |
+| `probe` | `/loom:probe` | 通常入口 | 問いの束を探索グラフ（仮説・検証・束ね）で調べる |
+| `retro` | `/loom:retro` | 通常入口 | 悪かった出来事を振り返り、欠陥を原因の層へ戻す |
+| `locate` | `/loom:locate` | 通常入口 | 依頼の用語から対象 repo のファイルを特定する |
+| `ledger` | `/loom:ledger` | 通常入口 | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログを読む |
 | `prd-spec` | `/loom:prd-spec` | 通常入口 | 要求文書・仕様書を日本語で作成・レビューする |
 | `formal-method` | `/loom:formal-method` | 通常入口（router） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
 | `fm-extract` | 内部スキル | `disable-model-invocation: true` | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |
@@ -22,6 +34,7 @@
 ## 使い方
 
 ```
+/loom:loom <依頼内容>
 /loom:prd-spec <依頼内容>
 /loom:formal-method <依頼内容>
 ```
@@ -34,12 +47,12 @@ cargo install --locked --path crates/formal-method-core
 
 prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。Codex で prd-spec を使うには plugin `workflow`（runner）も install します（Claude Code は `dependencies` から導入されます）。
 
-詳細なフローは `skills/prd-spec/SKILL.md` と `skills/formal-method/SKILL.md` を参照してください。
+詳細なフローは各 `skills/<name>/SKILL.md` を参照してください。
 
 ## 構成
 
 - `skills/`: 各スキルの実体（リポジトリ内の `.agents/skills/<name>` がここへの相対シンボリックリンク）
 - `references/common-obligations.md`: fm-* の内部スキル共通の義務の正本
-- `workflows/prd-spec.js`: `prd-spec` が名前 `/loom:prd-spec-run` で呼ぶ段の制御の script（名前付き workflow）
+- `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で、`prd-spec.js` は `prd-spec` が `/loom:prd-spec-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `prd-spec` の doc_check が静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
