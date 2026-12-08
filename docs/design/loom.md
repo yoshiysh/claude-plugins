@@ -380,7 +380,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 同じ前提の直しが 2 つ以上同じ関門で落ちたら、次の直しの前に前提を 1 文に書いて確かめる | retro（[スキル retro](#スキル-retro)）。規約の側は agent-work の [反復を収束させる](../guidelines/agent-work.md#反復を収束させる) の具体化（S11） | `skills/principle-attack-the-premise/SKILL.md` |
 | 生成した検証スキルは一度通しで実行し、後片付けの後も証拠が残ることまで確かめて渡す。出力は代理の指標でなく現物で確かめる | verify と、create・update の完了の条件 | `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md` |
 | スキルの編集を実験として扱う（ブラインドの比較、評価だと分かる名前を伏せる、遵守は transcript で判定、事前登録・対照群・除去比較） | skill-creator-best-practices（S11）。loom のスキルではない。別の提供元の審判モデルを使う部分は既定にしない（下の「取り込まないもの」の別の提供元のモデルの行） | `skills/poteto-mode/playbooks/eval.md` |
-| 繰り返す誤りの類を、構造 > 型（書けなければ直し方を名指す lint）> テスト > 文書の順に高い所で止め、新しい検査は過去の実際の誤りで落ちることを示す。決め手の事実に深掘りが要ったなら、最初の一目で見えたはずの安い常時信号を提案する | agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の具体化（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件と、retro の再発を止める提案（中身は probe の役、載せ方は scripts。#332） | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md`、`skills/principle-fix-root-causes/SKILL.md` |
+| 繰り返す誤りの類を、構造 > 型（書けなければ直し方を名指す lint）> テスト > 文書の順に高い所で止め、新しい検査は過去の実際の誤りで落ちることを示す。決め手の事実に深掘りが要ったなら、最初の一目で見えたはずの安い常時信号を提案する | 正本は [配置の原則](skill-design-patterns.md#配置の原則) と [機械で確かめる](skill-design-patterns.md#機械で確かめる) で、agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) はそれを参照してスキル以外の作業に当てる（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件と、retro の再発を止める提案（中身は probe の役、載せ方は scripts。#332） | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md`、`skills/principle-fix-root-causes/SKILL.md` |
 | principle は「いつ使うか」の索引を読み、当てはまる leaf の本文を読んでから使う。読んだ leaf だけを挙げ、変わった判断と対にする | audit の計画役の観点の種（原則を選ぶのは計画役、索引の組み立てと読んでいない原則の拒否は scripts。[スキル audit](#スキル-audit)、#333） | `skills/poteto-mode/SKILL.md` の Non-negotiables と Principles |
 | 変更は、unit・live・perf の検証の欄が全て埋まって初めて検証済みとする。live は具体的な場面と合格条件で現物を動かし、perf は指標・測り方・先に測る基準・失敗とする値を名指す。テストだけでは検証にならない | goal の基準の種類（閉集合と必須項目はスキーマ、種類を付けるのは照合役。[スキル goal](#スキル-goal)、#325） | `skills/poteto-mode/playbooks/multi-phase-plan.md` の手順 4 |
 | 安いテストの道がある不具合では、直す前に失敗するテストを流し、意図した理由で落ちることを確かめる。テストは、振る舞いを壊す編集で落ち、内部だけを変える編集では通るものを残す | test（テストを書く役）、verify（実装の前と後に流し、変異を当てて流すのは scripts、落ちた理由の判定と変異の選び方は実行役）。内部だけの変更で通ることはテストを書く役の判断（[スキル test](#スキル-test)、#326） | `skills/tdd/SKILL.md`、`skills/principle-test-behavior-not-implementation/SKILL.md` |
@@ -397,7 +397,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 |---|---|---|
 | 1 節 | 利用者向けでなく agent 向けの文を棚卸しし、主張ごとに「コードの言い直し」「機械で強制できる」「判断」に分ける | 既にある：上の「繰り返す誤りの類を高い所で止める」の行（S11）。agent-work の、静的に決まるものは構造・スキーマで防ぐ規則 |
 | 2 節の項目 1・2 | 既存の検査が言う主張を消し、強制できる主張を型・lint・テストにし、落ちることを示してから文を消す | 既にある：同じ行（S11） |
-| 2 節の項目 3 | 運用・リスク・方針の規則は、強制するコードができて検証を通るまで残す | 既にある：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) の、構造で防げず注意書きだけが唯一のガードとなる場合は理由を一行で残す規則 |
+| 2 節の項目 3 | 運用・リスク・方針の規則は、強制するコードができて検証を通るまで残す | 既にある：[配置の原則](skill-design-patterns.md#配置の原則) の、構造で防げず柔らかい層に置く理由を残す規則（agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) が参照する） |
 | 2 節の項目 4 | 常時読むファイルを、検査で拾えない残りに縮め、作業ごとの判断はその場で読むスキルや path を限った規則に置く | 既にある：AGENTS.md を地図に保ち、規則は正本の既存箇所に置く運用（AGENTS.md の「作業ルール」） |
 | 3 節 | 残った文の価値を、ブラインドの除去比較で示す | 既にある：上の「スキルの編集を実験として扱う」の行（S11）。3 節の項目 5（別の提供元の審判モデル）は既定にしない（下の「取り込まないもの」の別の提供元のモデルの行） |
 | 4 節 | 事前に決めた規則で刈り、繰り返す失敗を検査にする | 既にある：同じ 2 つの行（S11） |
@@ -516,7 +516,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 
 ### S11 規約
 
-- やること：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) に規則の置き場の順と過去の実例で落ちることの証明を、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる) に前提の検証を、skill-creator-best-practices にスキルの編集を実験として扱うことを足す。既存の節を更新し、節を増やさない。
+- やること：agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) から、規則の置き場の順と過去の実例で落ちることの証明の正本（[配置の原則](skill-design-patterns.md#配置の原則)・[機械で確かめる](skill-design-patterns.md#機械で確かめる)）を参照して、スキル以外の作業にも当てることを、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる) に前提の検証を、skill-creator-best-practices にスキルの編集を実験として扱うことを足す。既存の節を更新し、節を増やさない。
 - 完了の条件：足した規則ごとに、守らせるもの（構造・検査・レビュー）が対になっている。
 
 ## 未確認の前提
