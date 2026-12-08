@@ -4,7 +4,7 @@
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/formal-method/references/core.schema.json) の `$defs` とする。移行完了（FM-8）までの間、現行実装の設計正本は [architecture.md](../../plugins/loom/skills/formal-method/references/architecture.md) に残し、本書は新アーキテクチャの正本とする。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/formal-method/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -108,7 +108,7 @@ flowchart TD
 | `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問いの原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
 - ソルバ実行（状態空間 5）は判断を伴わないためスキルを作らず、Rust CLI の `run-checks` のみとする（決定 5）。
-- 各内部スキルが共通して守る義務（作成側の記録を読まない、対象を変更しない、範囲外を読まない）は、どの個別スキルにも属さない plugin 共通領域 `plugins/loom/references/common-obligations.md`（現行の `plugins/loom/skills/formal-method/references/agent-obligations.md` から移行）に正本を置き、各スキルはそこを参照するだけで本文を複製しない（[文書規約](../guidelines/documentation.md)「値・列挙・契約は正本を参照する」および [#268](https://github.com/yoshiysh/claude-plugins/issues/268)）。`plugins/loom/skills/<other>/` を参照しないため INV-V1 と両立する。
+- 各内部スキルが共通して守る義務（作成側の記録を読まない、対象を変更しない、範囲外を読まない）は、どの個別スキルにも属さない plugin 共通領域 `plugins/loom/references/common-obligations.md`（旧 `formal-method/references/agent-obligations.md` から移行。旧ファイルは FM-8 で撤去済み）に正本を置き、各スキルはそこを参照するだけで本文を複製しない（[文書規約](../guidelines/documentation.md)「値・列挙・契約は正本を参照する」および [#268](https://github.com/yoshiysh/claude-plugins/issues/268)）。`plugins/loom/skills/<other>/` を参照しないため INV-V1 と両立する。
 
 ### Rust コア（`plugins/loom/crates/formal-method-core`）
 
