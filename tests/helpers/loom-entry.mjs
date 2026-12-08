@@ -276,24 +276,42 @@ export function allowRules(readme) {
   return [...readme.matchAll(/Bash\((node <[^>]+>[^)\s]*ledger-cli\.mjs body [^)]*)\)/g)].map((m) => m[1])
 }
 
-// 規則の `*` を任意の文字列（空白・`/`・`..` を含む）として照らす。
+// 規則の `*` を任意の文字列（空白・`/`・`..` を含む）として、コマンドの全体に当てて照らす（permissions の文書の Bash の規則）。
 export function ruleMatches(rule, command) {
   const re = new RegExp(`^${rule.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*')}$`)
   return re.test(command)
 }
 
-// SKILL.md と README の `ledger-cli.mjs body` を含む行のコマンドの形と、README の allow rule に当たること。
+// install 先の外へ出るコマンド（skills は plugin の skills の実体の絶対 path、callers は呼ぶ側のディレクトリ名）。
+// どれも ledger の CLI の body でなく別の .js を node で流す形で、README のどの規則にも当たってはならない。
+export function escapeCommands(skills, callers) {
+  const tail = '/../ledger/scripts/ledger-cli.mjs body a'
+  const out = [
+    `node ${skills}/../../../../x.js ${tail}`, // `..` で skills の外へ出て別の .js を流す
+    `node ${skills}/../x.js ${tail}`,
+    `node /tmp/evil.js ${skills}/audit${tail}`, // 先頭に別の path
+  ]
+  for (const c of callers) {
+    out.push(`node ${skills}/${c}/../../../x.js ${tail}`) // 呼ぶ側から `..` で外へ出る
+    out.push(`node ${skills}/${c} /tmp/evil.js ${tail}`) // 空白で区切った別の path を挟む
+    out.push(`node ${skills}/${c}/../../x.js ${tail}`)
+  }
+  return out
+}
+
+// SKILL.md と README の `ledger-cli.mjs body` を含む行のコマンドの形と、README の allow rule のどれかに当たること、
+// どの規則も install 先の外へ出るコマンド（escapeCommands）に当たらないこと。
 export function checkBodyCommands(pluginDir) {
   const out = []
   const skillsReal = realpathSync(path.join(pluginDir, 'skills'))
   const readmeFile = path.join(pluginDir, 'README.md')
   const readme = existsSync(readmeFile) ? readFileSync(readmeFile, 'utf8') : ''
-  const rules = allowRules(readme)
-  if (rules.length !== 1) out.push(problem('allow-rule', null, `README の allow rule が ${rules.length} 個`))
-  const rule = rules.length === 1 ? rules[0].replace(/^node <[^>]+>/, `node ${skillsReal}`) : null
+  const rules = allowRules(readme).map((r) => r.replace(/^node <[^>]+>/, `node ${skillsReal}`))
+  if (rules.length === 0) out.push(problem('allow-rule', null, 'README に allow rule が無い'))
   const sources = skillDirs(pluginDir).map((d) => ({ owner: d, text: readFileSync(path.join(pluginDir, 'skills', d, 'SKILL.md'), 'utf8'), dir: realpathSync(path.join(pluginDir, 'skills', d)) }))
   // README の allow rule 自身は規則で、流すコマンドでないので形の照合から除く。
   sources.push({ owner: 'README.md', text: readme.replace(/Bash\(node <[^>]+>[^)\s]*ledger-cli\.mjs body [^)]*\)/g, ''), dir: null })
+  const callers = new Set()
   for (const { owner, text, dir } of sources) {
     for (const line of text.split(/\r?\n/)) {
       let from = 0
@@ -306,14 +324,18 @@ export function checkBodyCommands(pluginDir) {
         const command = start < 0 ? null : (line.slice(start, at) + tail).trimEnd()
         if (!command || !command.startsWith(BODY_PREFIX) || /`/.test(line.slice(start, at))) {
           out.push(problem('body-form', owner, line.trim()))
-          continue
         }
-        if (rule && dir) {
+        if (command && dir) {
+          callers.add(owner)
           const real = command.split('[SKILL_DIR]').join(dir)
-          if (!ruleMatches(rule, real)) out.push(problem('rule-mismatch', owner, real))
+          if (rules.length && !rules.some((r) => ruleMatches(r, real))) out.push(problem('rule-mismatch', owner, real))
         }
       }
     }
+  }
+  for (const cmd of escapeCommands(skillsReal, [...callers].sort())) {
+    const hit = rules.find((r) => ruleMatches(r, cmd))
+    if (hit) out.push(problem('rule-too-broad', null, `${hit} が ${cmd} に当たる`))
   }
   return out
 }

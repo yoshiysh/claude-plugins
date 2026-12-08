@@ -11,7 +11,7 @@ import { classifyFindings, totalAgents } from '../.agents/skills/loom/scripts/lo
 import { spawnSync } from 'node:child_process'
 import { unlinkSync } from 'node:fs'
 import {
-  ALLOWED_EDGES, checkBodyCommands, checkCallGraph, checkHidden, checkIndex, checkReferences, checkRouterDescription,
+  ALLOWED_EDGES, allowRules, checkBodyCommands, escapeCommands, ruleMatches, checkCallGraph, checkHidden, checkIndex, checkReferences, checkRouterDescription,
   checkWorkflowMeta, decideSkills, eScopeFiles, indexRows, loomLoomHits, section, firstTable,
 } from './helpers/loom-entry.mjs'
 
@@ -1051,7 +1051,11 @@ const ENTRY_DIRS = ['loom', ...PLAYBOOKS, 'fm-extract']
 // 名前つき Workflow と呼ぶスキル（ディレクトリ名）。
 const WF_OWNER = { 'audit-run': 'audit', 'design-run': 'design', 'goal-run': 'goal', 'implement-run': 'implement', 'locate-run': 'locate', 'prd-spec-run': 'prd-spec', 'probe-run': 'probe', 'test-run': 'test', 'verify-run': 'verify' }
 const BODY_LINE = '本文は `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>` で出して従う。出せなければ止まって報告する。'
-const RULE = 'Bash(node <plugin の skills の絶対 path>/*/../ledger/scripts/ledger-cli.mjs body *)'
+// 呼ぶ側（router のディレクトリ loom・audit・design・retro）ごとに 1 つの規則。`*` は末尾の引数の位置にだけ置く。
+const ruleOf = (caller) => `Bash(node <plugin の skills の絶対 path>/${caller}/../ledger/scripts/ledger-cli.mjs body *)`
+const RULES = ['loom', 'audit', 'design', 'retro'].map(ruleOf)
+// 呼ぶ側の位置に `*` を置いた 1 つの規則（install 先の外の .js を流すコマンドにも当たる）。
+const WIDE_RULE = 'Bash(node <plugin の skills の絶対 path>/*/../ledger/scripts/ledger-cli.mjs body *)'
 const callTable = (names) => `## 呼ぶ\n\n${BODY_LINE}\n\n| 呼ぶ | 条件 |\n|---|---|\n${names.map((n) => `| \`${n}\` | 条件 |`).join('\n')}\n`
 
 function entryTree(t) {
@@ -1080,7 +1084,7 @@ function entryTree(t) {
   for (const [wf, owner] of Object.entries(WF_OWNER)) {
     writeFileSync(path.join(root, 'workflows', `${wf}.js`), `export const meta = {\n  name: '${wf}',\n  description: '${owner} の波を流す',\n  whenToUse: '${owner} から呼ぶ。直接は起動しない',\n}\nconst x = 'prompt: 役は台帳を読む'\n`)
   }
-  writeFileSync(path.join(root, 'README.md'), `# loom\n\n\`/loom:router <依頼>\`\n\n許可: \`${RULE}\`\n`)
+  writeFileSync(path.join(root, 'README.md'), `# loom\n\n\`/loom:router <依頼>\`\n\n許可:\n\n${RULES.map((r) => `- \`${r}\``).join('\n')}\n`)
   for (const d of ['.claude-plugin', '.codex-plugin']) {
     mkdirSync(path.join(root, d), { recursive: true })
     writeFileSync(path.join(root, d, 'plugin.json'), '{"description": "router（loom:router）"}\n')
@@ -1193,13 +1197,42 @@ test('#341 C: 本物の全ての SKILL.md と plugins/loom/README.md の ledger-
   assert.deepEqual(ps, [], show(ps))
 })
 
+test('#341 C: 本物の README の allow rule のどれも、install 先の外へ出るコマンド（`..` で外の .js を流す形・空白で別の path を挟む形）に当たらない', () => {
+  const skills = realpathSync(path.join(PLUGIN, 'skills'))
+  const rules = allowRules(readFileSync(path.join(PLUGIN, 'README.md'), 'utf8')).map((r) => r.replace(/^node <[^>]+>/, `node ${skills}`))
+  assert.ok(rules.length > 0, 'README に allow rule がある')
+  for (const cmd of escapeCommands(skills, ['loom', 'audit', 'design', 'retro'])) {
+    const hit = rules.find((r) => ruleMatches(r, cmd))
+    assert.equal(hit, undefined, `${hit} が ${cmd} に当たる`)
+  }
+})
+
+test('#341 C: 規則の照合は * を空白・/・.. を含む任意の文字列としてコマンドの全体に当てる（呼ぶ側の位置の * は外へ出るコマンドに当たり、呼ぶ側を固定した規則は当たらない）', () => {
+  const S = '/p/skills'
+  const wide = `node ${S}/*/../ledger/scripts/ledger-cli.mjs body *`
+  const narrow = `node ${S}/audit/../ledger/scripts/ledger-cli.mjs body *`
+  const ok = `node ${S}/audit/../ledger/scripts/ledger-cli.mjs body probe`
+  assert.ok(ruleMatches(wide, ok) && ruleMatches(narrow, ok))
+  assert.ok(ruleMatches(narrow, `${ok} --x a b`), '末尾の * は空白を含む')
+  assert.ok(!ruleMatches(narrow, `x ${ok}`), '全体に当てる（前に別の語があれば当たらない）')
+  for (const cmd of escapeCommands(S, ['audit'])) {
+    // 先頭に別の path を置く形は、どちらの規則にも当たらない（接頭辞の固定で拒む）。
+    if (cmd.startsWith(`node ${S}/`)) assert.ok(ruleMatches(wide, cmd), `呼ぶ側の位置の * は ${cmd} に当たる`)
+    assert.ok(!ruleMatches(narrow, cmd), `呼ぶ側を固定した規則は ${cmd} に当たらない`)
+  }
+  assert.ok(!ruleMatches(narrow, `node ${S}/audit/scripts/../../ledger/scripts/ledger-cli.mjs body probe`), 'scripts/../../ledger の形は呼ぶ側を固定した規則に当たらない')
+})
+
 const C_NEGATIVES = [
   // 設計は「規則に当たらないとして落ちる」とするが、規則の * は / と .. を含む任意の文字列に当たるので、この行は規則には当たる。
   // 同じ C の行の「node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body で始まる」の形で落ちる。
+  // 呼ぶ側を固定した規則には当たらず（rule-mismatch）、行の形でも落ちる（body-form）。
   ['audit の本文の body の行を node [SKILL_DIR]/scripts/../../ledger/scripts/ledger-cli.mjs body probe にする', checkBodyCommands,
-    (r) => edit(skillMd(r, 'audit'), (s) => s.replace('`node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>`', '`node [SKILL_DIR]/scripts/../../ledger/scripts/ledger-cli.mjs body probe`')), [['body-form', 'audit']]],
-  ['README の allow rule を <...>/loom/../ledger/... にする', checkBodyCommands,
-    (r) => edit(fileOf(r, 'README.md'), (s) => s.replace('/*/../ledger', '/loom/../ledger')), [['rule-mismatch', 'audit'], ['rule-mismatch', 'design'], ['rule-mismatch', 'retro']]],
+    (r) => edit(skillMd(r, 'audit'), (s) => s.replace('`node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>`', '`node [SKILL_DIR]/scripts/../../ledger/scripts/ledger-cli.mjs body probe`')), [['body-form', 'audit'], ['rule-mismatch', 'audit']]],
+  ['README の allow rule を loom（router）の 1 つだけにする', checkBodyCommands,
+    (r) => edit(fileOf(r, 'README.md'), (s) => s.split('\n').filter((l) => !RULES.slice(1).some((x) => l.includes(x))).join('\n')), [['rule-mismatch', 'audit'], ['rule-mismatch', 'design'], ['rule-mismatch', 'retro']]],
+  ['README の allow rule を呼ぶ側の位置に * を置いた 1 つの規則にする', checkBodyCommands,
+    (r) => edit(fileOf(r, 'README.md'), (s) => `${s.split('\n').filter((l) => !RULES.some((x) => l.includes(x))).join('\n')}\n- \`${WIDE_RULE}\`\n`), [['rule-too-broad']]],
   ['audit の本文に「`loom:probe` を呼ぶ」', checkReferences, (r) => edit(skillMd(r, 'audit'), (s) => `${s}\n\`loom:probe\` を呼ぶ。\n`), [['skill-reference', 'audit']]],
   ['audit の scripts の拒否の文に「先に loom:goal の next を実行する」', checkReferences,
     (r) => writeFileSync(fileOf(r, 'skills', 'audit', 'scripts', 'audit-cli.mjs'), "throw new Error('先に loom:goal の next を実行する')\n"), [['skill-reference', 'audit']]],
