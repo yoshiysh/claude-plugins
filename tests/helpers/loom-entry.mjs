@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { isMetaStatement, parseModule } from '../../plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/source.mjs'
+import { literalValue } from './workflow-source.mjs'
 
 export const ROUTER_DIR = 'loom' // router のディレクトリ名（公開名は frontmatter の name: router）
 export const ROUTER_NAME = 'router'
@@ -374,18 +375,11 @@ export function eScopeFiles(pluginDir, extra = []) {
 
 // ---------------- G. 名前つき Workflow の meta ----------------
 
-function literalOf(node) {
-  if (node.type === 'Literal') return node.value
-  if (node.type === 'ArrayExpression') return node.elements.map(literalOf)
-  if (node.type === 'ObjectExpression') return Object.fromEntries(node.properties.map((p) => [p.key.name ?? p.key.value, literalOf(p.value)]))
-  return undefined
-}
-
 // meta を値の検証なしで読む（空の description も検査に掛けるため）。
 export function readMeta(source) {
   const first = parseModule(source).body[0]
   if (!isMetaStatement(first)) return null
-  return literalOf(first.declaration.declarations[0].init)
+  return literalValue(first.declaration.declarations[0].init)
 }
 
 export function checkWorkflowMeta(pluginDir, expectedNames = WORKFLOW_NAMES) {
