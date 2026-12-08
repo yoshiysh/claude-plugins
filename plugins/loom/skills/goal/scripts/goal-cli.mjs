@@ -5,8 +5,11 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LedgerError, MAX_ATTEMPTS, addEvent, openLedger, sq, submitCmd } from '../../ledger/scripts/api.mjs'
-import { C, allIds, contractOf, framePathProblems, freeAnswerId, itemsText, ledgerProblems, sha, sourcesOf, statusOf, unmetQuestions } from './goal-core.mjs'
+import { CRITERION_KINDS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, sq, submitCmd } from '../../ledger/scripts/api.mjs'
+import {
+  C, allIds, contractOf, criteriaQuestion, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems, ledgerProblems, sha, sourcesOf,
+  statusOf, unmetQuestions,
+} from './goal-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -101,7 +104,7 @@ function takeChanged(L, changed, except = []) {
 // 本文を照らす。通れば項目、通らなければ problems つきで拒む。
 function checkFrame(t, L, message) {
   const g = C.readGoalFiles(t)
-  const pp = framePathProblems(g, { repo: L.repo, targets: L.targets, contexts: L.contexts })
+  const pp = [...fieldProblems(g.criteria), ...framePathProblems(g, { repo: L.repo, targets: L.targets, contexts: L.contexts })]
   if (g.problems.length || pp.length) throw fail(message, { problems: [...g.problems, ...pp] })
   return g
 }
@@ -116,7 +119,7 @@ function applyFrame(L, t, g) {
 }
 // answered は答えた O<n> の id（照合のやり直しは次の next が呼び出しを開くときまで遅らせる）。
 function resetMatch(L) {
-  L.match = { done: false, unmet: [], answered: [] }
+  L.match = { done: false, unmet: [], answered: [], kinds: [] }
   L.task = { claimed: false, done: false }
   L.attempts = 0
 }
@@ -227,7 +230,9 @@ function checkEvidence(contract, texts) {
   const binary = process.env.LOOM_EVIDENCE_CHECKER_BIN ?? CHECK_EVIDENCE_BIN
   if (!path.isAbsolute(binary)) return { cause: 'failure', reason: 'LOOM_EVIDENCE_CHECKER_BIN は絶対パスで指定する' }
   const sources = Object.entries(sourcesOf(texts)).map(([id, { text }]) => ({ id, version: sha(texts[id]), text }))
-  const items = [...contract.goal, ...contract.criteria, ...contract.constraints, ...contract.unmet.map(({ id, quotes }) => ({ id, cites: quotes }))].map(({ id, cites }) => ({
+  // 基準の欄の引用も、項 <基準の id>.<欄> として渡す。
+  const fieldItems = contract.criteria.flatMap((c) => Object.keys(CRITERION_KINDS[c.kind]).map((name) => ({ id: `${c.id}.${name}`, cites: c[name].cites })))
+  const items = [...contract.goal, ...contract.criteria, ...fieldItems, ...contract.constraints, ...contract.unmet.map(({ id, quotes }) => ({ id, cites: quotes }))].map(({ id, cites }) => ({
     id,
     cites: cites.map(({ source, quote }) => ({ source, version: contract.sources[source] ?? '', quote: C.norm(quote) })),
   }))
@@ -262,6 +267,12 @@ function cmdNext(o) {
     }
     // O<n> に答えた後は、照合をやり直す（答えた全ての回答を 1 回の照合で受ける）。
     if (L.match.done && (L.match.answered || []).length) resetMatch(L)
+    // 4''. 照合役が付けた種類と書かれた欄が合わない基準がある。契約を書かず、attempts を増やさずに利用者に問う。
+    const mismatches = L.match.done ? kindMismatches(L.items.criteria, L.match.kinds) : []
+    if (mismatches.length) {
+      withdrawContract(H, L)
+      return stop(H, L, 'needs_input', ['照合役が付けた受け入れ基準の種類と、書かれた欄が合わない'], { questions: [criteriaQuestion(mismatches)] })
+    }
     // 5・6. 照合済み。契約を書く。
     if (L.match.done) {
       withdrawContract(H, L)
@@ -329,13 +340,16 @@ function cmdClaim(o) {
   })
 }
 const itemOf = (c) => ({ id: c.id, text: c.text })
+// 基準は書かれた欄も載せる（欄が利用者の言葉に忠実かを照合役が判断するため）。
+const criterionOf = (c) => ({ id: c.id, text: c.text, fields: c.fields.map(({ name, text, cites }) => ({ name, text, cites })) })
 function cmdQuery(o) {
   const H = ledgerOf(o)
   const inputs = H.query(o, {
     validate,
     inputs: (L) => ({
-      goal: L.texts.goal, items: L.items.goal.map(itemOf), criteria: L.items.criteria.map(itemOf), constraints: L.items.constraints.map(itemOf),
+      goal: L.texts.goal, items: L.items.goal.map(itemOf), criteria: L.items.criteria.map(criterionOf), constraints: L.items.constraints.map(itemOf),
       request: L.texts.request, decisions: L.texts.decisions, ...(L.texts.spec != null ? { spec: L.texts.spec } : {}), item_ids: allIds(L.items),
+      kind_meanings: kindMeanings(),
     }),
   })
   return { ok: true, task: TASK_ID, inputs }
@@ -352,7 +366,7 @@ function cmdSubmit(o) {
       let problems = [NO_RESULT]
       if (result != null) {
         const shape = C.shapeProblems(result, C.OUTCOMES_SCHEMA)
-        problems = shape.length ? shape : C.checkGoalMap(result, allIds(L.items), sourcesOf(L.texts))
+        problems = shape.length ? shape : [...C.checkGoalMap(result, allIds(L.items), sourcesOf(L.texts)), ...kindsProblems(result.kinds, L.items.criteria)]
       }
       if (problems.length) {
         L.attempts += 1
@@ -361,7 +375,12 @@ function cmdSubmit(o) {
         if (dropped) L.task.done = true
         return { ok: false, problems, dropped }
       }
-      L.match = { done: true, unmet: C.goalGaps(result).map((x, i) => ({ id: `O${i + 1}`, outcome: x.outcome, quotes: x.quotes.map((q) => ({ source: q.source, quote: q.quote })) })) }
+      L.match = {
+        done: true,
+        unmet: C.goalGaps(result).map((x, i) => ({ id: `O${i + 1}`, outcome: x.outcome, quotes: x.quotes.map((q) => ({ source: q.source, quote: q.quote })) })),
+        answered: [],
+        kinds: result.kinds.map(({ id, kind }) => ({ id, kind })),
+      }
       L.task.done = true
       L.attempts = 0
       P.accepted += 1
