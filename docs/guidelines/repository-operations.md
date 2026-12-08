@@ -8,7 +8,7 @@
 
 - **公開済み（plugin に属する）**: 実体は `plugins/<plugin>/skills/<name>/`。`.agents/skills/<name>` はそこへの相対 symlink（`../../plugins/<plugin>/skills/<name>`）。
 - **未公開・未登録**: 実体は `.agents/skills/<name>/`（symlink でないもの。`ls -F .agents/skills | grep -v '@$'` で列挙できる）。
-- Claude からの参照: `.claude/skills -> ../.agents/skills`
+- Claude からの参照: 公開済みスキルは marketplace `yoshiysh-claude-plugins` から plugin を install して読む（`.claude/skills` から公開済みスキルを参照しない）。未公開スキルだけを `.claude/skills/<name> -> ../../.agents/skills/<name>` の symlink で読む。
 - Marketplace 定義: `.claude-plugin/marketplace.json`
 - Marketplace 名: `yoshiysh-claude-plugins`
 - 公開用 plugin: `plugins/<name>/`
@@ -55,7 +55,7 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 
 ### 編集と登録
 
-- 編集は `.agents/skills/<name>/` から行う（公開済みスキルは symlink 越しに `plugins/` の実体を触ることになる）。`.claude/skills/` は symlink なので直接実体を増やさない。例外は公開済みの Workflow script で、`.agents/` から届く経路が無いので `plugins/<plugin>/workflows/` を直接編集する。
+- 編集は `.agents/skills/<name>/` から行う（公開済みスキルは symlink 越しに `plugins/` の実体を触ることになる）。`.claude/skills/` には未公開スキルへの symlink だけを置き、実体を作らない。公開したら、そのスキルの symlink を `.claude/skills/` から外す。例外は公開済みの Workflow script で、`.agents/` から届く経路が無いので `plugins/<plugin>/workflows/` を直接編集する。
 - 新規スキルは `.agents/skills/<name>/` に実体で作る。`plugins/` へ手で置かない（移動は `register_plugin.py` の仕事）。
 - `plugins/` 配下に symlink を作らない。
 - skill の `SKILL.md` は frontmatter の `name` と `description` を必ず持つ。

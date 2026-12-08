@@ -19,9 +19,9 @@ description: manage-marketplace-plugin の起動直後に対象を正本の .age
 
 ### ステップ1：登録対象スキル名を解決する
 
-スキル実体一覧の正本は `.agents/skills/`。`.claude/skills/` は Claude 用の alias であり、別集合や登録済み判定の根拠として数えない。
+スキル実体一覧の正本は `.agents/skills/`。
 
-ユーザーの指示から登録対象のスキル名を読み取る。表記ゆれ（タイプミス・大文字小文字・区切り違い）がありうるため、正本の `.agents/skills/` 配下の実ディレクトリ名と照合して正しい名前へ寄せる。`.claude/skills/` はこの一覧への alias であり、別のスキル集合として扱わない。
+ユーザーの指示から登録対象のスキル名を読み取る。表記ゆれ（タイプミス・大文字小文字・区切り違い）がありうるため、正本の `.agents/skills/` 配下の実ディレクトリ名と照合して正しい名前へ寄せる。
 
 ```bash
 ls -1 .agents/skills/
@@ -87,7 +87,7 @@ python3 -c "import json; d=json.load(open('.agents/plugins/marketplace.json')); 
 
 - **version**：**ユーザーが明示した場合のみ**その値を採用する。明示が無ければ**空のまま**渡す（新規=`0.1.0`、更新=既存 version の patch+1 は register_plugin.py が決めるため、ここで `0.1.0` を埋めない）。
 - **author**：ユーザー指定があればそれ。無ければデフォルト `yoshiysh`。
-- **description**：ユーザー指定があればそれを最優先。無ければ対象スキルの `.claude/skills/<name>/SKILL.md` の frontmatter の `description` を採用する。
+- **description**：ユーザー指定があればそれを最優先。無ければ対象スキルの `.agents/skills/<name>/SKILL.md` の frontmatter の `description` を採用する。
   - **frontmatter に description が無い / 空の場合は、AskUserQuestion でユーザーに問い返す**：「プラグインの description（What+When を含む短い説明）を入力してください」。description はマーケットプレイスでの発見性に直結するため、空のまま進めない。
 
 ## 出力形式

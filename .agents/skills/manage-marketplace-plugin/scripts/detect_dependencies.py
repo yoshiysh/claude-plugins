@@ -5,7 +5,7 @@
 marketplace 経由で install されると、プラグインに含まれる skills/ 配下だけが配置される。
 対象スキルが別スキルをパイプライン呼び出ししている場合、その依存スキルを同梱しないと
 install 先で連鎖が切れて動かない。本スクリプトは対象スキルのテキストを走査し、
-`.claude/skills/` に実在する「他スキル名」への言及を依存候補として返す（推移的）。
+`.agents/skills/` に実在する「他スキル名」への言及を依存候補として返す（推移的）。
 
 ここは broad-net の検出に徹する（言及があれば候補に挙げる）。実際にランタイムで
 呼び出す依存か、単なる案内（「代わりに X を使ってください」）かの最終判断は
@@ -19,11 +19,11 @@ import sys
 from pathlib import Path
 from path_safety import find_project_root, guard_skill_root, ensure_within, validate_name
 
-# .claude/skills/manage-marketplace-plugin/scripts から3つ上がリポジトリルート。
+# .agents/skills/manage-marketplace-plugin/scripts から3つ上がリポジトリルート。
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PROJECT_ROOT = find_project_root(SCRIPT_DIR)
-SKILLS_DIR = PROJECT_ROOT / ".claude" / "skills"
+SKILLS_DIR = PROJECT_ROOT / ".agents" / "skills"
 
 # 走査対象の拡張子（テキスト系のみ）。
 SCAN_GLOBS = ("*.md", "*.sh", "*.py", "*.json")
