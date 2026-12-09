@@ -88,7 +88,7 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 2. phase を位相順に、それぞれ「作る → 親に結ぶ → 並べる」。phase が 1 つなら phase の Issue を作らない。
 3. 本文が変わった Issue の本文を直す（[同期](#同期)）。
 
-- 並べる: 位相順で 2 つ目からの phase を、1 つ前の phase の sub-issue の後ろに置く。1 つ目は結んだ時点で記録する（呼ばない）。
+- 並べる: 位相順で 2 つ目からの phase を、1 つ前の phase の sub-issue の後ろに置く（`after_id`）。1 つ目は先頭に置く（`before_id`。同期で先頭に phase が増えたとき）。並べる前に親の sub-issue の一覧を読み、既にその位置にあれば呼ばずに記録する。
 - 1 つの操作の記録は `{ number, id, body_hash, linked, ordered }` の対応する欄。`body_hash` は置き場を番号に置き換えた後の本文の `contentHash`。
 - 全ての Issue があり、phase の Issue が全て結ばれて並び、本文の指紋が今の描画と合う（か、その Issue の問いを受け流した）とき `complete`。
 
@@ -148,7 +148,7 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 | 一覧 | `GET repos/{o}/{r}/issues?state=all&since=<since>&per_page=100`（pull request を除く） |
 | sub-issue の一覧 | `GET repos/{o}/{r}/issues/{親}/sub_issues?per_page=100` |
 | 結ぶ | `POST repos/{o}/{r}/issues/{親}/sub_issues`（`sub_issue_id`） |
-| 並べる | `PATCH repos/{o}/{r}/issues/{親}/sub_issues/priority`（`sub_issue_id`・`after_id`） |
+| 並べる | `PATCH repos/{o}/{r}/issues/{親}/sub_issues/priority`（`sub_issue_id` と `after_id` か `before_id`） |
 
 - 一覧は 1 ページ（100 件）だけを読む。`since` で絞るので、run の間に 100 件より多くの Issue が更新された repo では目印を見落とす。この限界は SKILL.md に書く。
 - 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認（loom-issue.md「未確認の前提」）。
@@ -164,7 +164,7 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 ## テスト
 
 - `scripts/render.test.mjs`: 描画（並び・置き場・目印・確かめ方・phase 1 つ・絶対 path・長さ）。
-- `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイルに持ち、環境変数で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する。
+- `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する。
 - 子 process の数を抑えるため、通しの run は 1 つの fixture の中で状況をつなげて確かめる。
 
 ## 公開までの置き場

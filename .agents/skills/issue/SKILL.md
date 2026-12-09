@@ -1,0 +1,60 @@
+---
+name: issue
+description: >
+  照合済みの目標の契約（out/goal/goal.json）と完了した設計の契約（out/design/design.json の landings と設計の写し）から、
+  親の GitHub Issue と phase ごとの sub-issue を、利用者が承認した下書きのとおりに作って結び、位相順に並べるスキル。
+  同じ stateDir で呼び直すと、設計の変更を本文へ同期し、閉じた Issue・人が直した本文・消えた phase は変えずに問う。
+  loom が計画（plan）の段を呼ぶときと、「この設計から phase ごとの Issue を作って」「設計の変更を Issue に反映して」のような依頼で使うこと
+  （Use when turning a verified goal and a completed design's landings into a parent GitHub issue with ordered phase sub-issues, after user approval of the draft）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定（loom:goal）、設計の作成（loom:design）、Issue を閉じる・開き直す・消す操作、ラベル・マイルストーン・担当者・Projects の設定、gh の認証。
+disable-model-invocation: true
+---
+
+# Issue
+
+## 目次
+
+- [位置づけ](#位置づけ)
+- [手順](#手順)
+- [出力](#出力)
+- [限界](#限界)
+- [参照](#参照)
+
+## 位置づけ
+
+- 役（Workflow）を持たない。本文は scripts が goal と design の契約から描く。
+- GitHub への書き込みは、利用者が承認した下書き（指紋で結ぶ）にある操作だけ。承認は利用者から受け、自分で `answer` を作らない。
+- 閉じる・開き直す・消す操作は持たない。
+
+## 手順
+
+CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は JSON。`gh` が認証済みであること。
+
+1. 台帳を作る（既にあれば 2 へ）。`--repo` は Issue を作る repo。
+
+   ```bash
+   CLI init --state <stateDir> --repo <owner>/<name>
+   ```
+
+2. `CLI next --state <stateDir>` を流し、`stop` で分ける。
+   - `complete`: 全ての Issue があり、結ばれて並び、本文が今の設計と合う。終わる。
+   - `needs_input`: `questions` を見る。
+     - `approve`: `out/issue/draft.json` の題・本文・操作（`create`・`update`・`keep`）を利用者に示し、承認を受けたら `CLI answer --state <stateDir> --id approve --text <draft_hash>` を流して 2 に戻る。承認が無ければ止まる。
+     - `edited:<鍵>`・`closed:<鍵>`・`removed:<鍵>`: その Issue を変えない問い。利用者が受け流すと決めたら `CLI dismiss --state <stateDir> --id <問いの id> --reason <理由>` を流して 2 に戻る。
+   - `blocked`: `cause` と `reasons` を報告して止まる。`precondition` は goal か design をやり直す。`gh_failed` は原因を直してから 2 を呼び直せば、記録の続きから流れる。`sub_issues_unavailable` はその repo で sub-issue が使えない。
+3. 設計が変わったら 2 を呼び直す（同期）。
+
+## 出力
+
+- `out/issue/issue.json`（`KIND.ISSUE`）: 鍵ごとの Issue の番号と記録
+- `out/issue/draft.json`（`KIND.ISSUE_DRAFT`）: 承認を求める下書き
+- `out/issue/status.json`（`KIND.ISSUE_STATUS`）
+
+## 限界
+
+- 再開で目印を探す一覧は 1 ページ（100 件）だけを読む。run の間に 100 件より多くの Issue が更新された repo では、落ちた後の再開で目印を見落として二重に作りうる。
+- 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認。
+
+## 参照
+
+- [references/design.md](references/design.md): op・前提の照合・本文の描き方・承認・再開・同期・契約ファイル・GitHub の口。
