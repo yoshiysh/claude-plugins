@@ -99,7 +99,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 ### design の変更
 
-**`checkArch` に足す拒否。** `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。
+**`checkArch` に足す拒否。** `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。`submitArch` は `invariantIds` を呼ぶ側の引数（`coverIds` と同じ形の 4 つ目の名前つき引数）で受けて `checkArch` に渡し、自分では `L.goal` を読まない。呼ぶ側の design の CLI は、design-core.mjs に足す `invariantIdsOf(L)`（`coverIdsOf` と並べる）で台帳から導いて渡す。引数が無ければ空の配列として扱う。
 
 | 条件 | 問題の文 |
 |---|---|
@@ -120,7 +120,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 ### test の変更
 
-- **`query` の `inputs`。** `unit` に `pins`（その単位の固定のファイル）を足し、`invariants: [{ id, text }]`（goal の契約の基準のうち `kind === 'invariant'` で、その単位の `covers` にあるもの）を足す。test の CLI は `readContract(stateDir, KIND.GOAL)` で goal の契約を読む（INV-3 (b) の、種類の定数を読み出しの API に渡す形）。固定の範囲は基準の本文が言い（goal の詳細設計の「`invariant` に欄を置かない」）、今の `covers` の id だけでは役に届かないため。
+- **`query` の `inputs`。** `unit` に `pins`（その単位の固定のファイル）を足し、`invariants: [{ id, text }]`（goal の契約の基準のうち `kind === 'invariant'` で、その単位の `covers` にあるもの）を足す。test の CLI は `readContract(stateDir, KIND.GOAL)` で goal の契約を読む（INV-3 (b) の、種類の定数を読み出しの API に渡す形）。固定の範囲は基準の本文が言い（goal の詳細設計の「`invariant` に欄を置かない」）、今の `covers` の id だけでは役に届かないため。goal の契約が無いとき（loom の外で test を単独で呼んだとき）は、`invariants` を空の配列にして query を拒まない。設計の契約の `pins` は design が goal の契約を照らした後にしか書かれないので、loom の流れでは goal の契約は必ずある。
 - **`GUIDES.tests` に足す規則。**
   - `inputs.unit.pins` のファイルには、`inputs.invariants` の基準の本文が言う範囲の、今の実装の振る舞いを固定するテストを書く。期待値は今の実装を読んで、今の実装が返すものにする（設計のケースから決めない）。単位の公開の入口に具体的な入力を与え、利用者が観測できるものを確かめる規則（#326）はそのまま当てる。
   - 固定のファイルは今の実装で通り、実装の後も通ることを、verify が固定した argv で確かめる。型検査と lint は固定に数えない。
@@ -142,7 +142,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - `next` で `before` が待ちになる条件に「`before.pins` が今の設計の `pins` の和と違う」を足す（今は `before` が null か `before.tests_hash` が test の契約と違うとき）。
 - **落ちた理由（`reasons`）は固定のファイルに出さない。** 判定の要るファイルは #326 の条件に「`before.pins` に無い」を足したもの。固定のファイルの行への判定は「判定の要らない行」として提出を拒む。固定のファイルは実装の前に通るのが期待で、赤のままでは loom が implement に進まない（下の loom）ので、実装の後に落ちた理由を問う行が無い。
 
-**実装の後（`full`）の段 `after`。** 並びを `after → checks → e2e → mutants → repro` にする。`after` は、`mode` が `full` で、テストの argv があり、設計の `pins` が空でなく、`after` が null か `after.key` が今の `impl_key` でないときに待ちになる。scripts だけが `run-tests` で流す（pending の `step: 'after'`）。写し・番号・指紋の照合・記録を最後に 1 回は #326 の `run-tests` のまま。
+**実装の後（`full`）の段 `after`。** 並びを `after → checks → e2e → mutants → repro` にする。`after` は、`mode` が `full` で、テストの argv があり、設計の `pins` が空でなく、`after` が null か `after.key` が今の `impl_key` でないときに待ちになる。テストの argv が無く設計の `pins` が空でないときは待ちにせず、`after: null` のまま `checks` へ進み、`unseen` に「テストの argv が無いので、固定のテストを実装の後に流していない」を載せる（#326 の、argv が無いときに実行をせず `unseen` に載せる形。loom の流れでは `invariant_without_test` で先に止まるので、verify を単独で呼んだときだけ当たる）。scripts だけが `run-tests` で流す（pending の `step: 'after'`）。写し・番号・指紋の照合・記録を最後に 1 回は #326 の `run-tests` のまま。
 
 | 順 | 写しの状態 | 読むこと |
 |---|---|---|
@@ -158,8 +158,8 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - **`T` が全て固定のファイルの単位で、変異が生き残ったとき。** verify は `verdict: 'survived'` のまま記録し（verdict の閉集合は増やさない）、出来事を残さない。差し戻しても、書き直した固定のファイルは緑の記録を持たず `pin_not_green` で止まるだけで、流れの中で直らないため。出来事を残すと、retro が後の関門で取り込んで `unit_test` へ戻すので残さない。loom が `needs_input` で止め、利用者に返す（下の loom の表）。項目の本文には、単位と、生き残った変異（`path`・`why`）を載せる。利用者が受け入れるなら dismiss（今の `answered` は answer も同じく読む）で `complete` へ進み、受け入れないなら新しい stateDir でやり直す。
 - **承認で進めることと `pin_not_green` の理由との関係。** この形では、固定のファイルは実装の前と後の両方で緑の記録を持っている。利用者が判断するのは、その上の変異という追加の証拠だけなので、承認で進めても、振る舞い不変を確かめないまま complete にはならない（`pin_not_green` を承認で進めない理由とは、確かめたものが違う）。
 - **`T` に変わるケースのテストも持つ単位。** #326 のまま `survived` と出来事 `test_failed` を残して `unit_test` へ差し戻す。test の役は固定のファイルを書き換えず、変わるケースのテストを強める。
-- **変異の選び方。** 固定のファイルを持つ単位では、実行役は `invariants`（その単位の `covers` にある振る舞い不変の基準の本文）の範囲の、観測できる振る舞いを壊す最小の編集を選ぶ（#326 の「設計のケースの観測できる振る舞いを壊す編集」に足す）。e2e の `query` の単位に `invariants` を足して渡す。
-- **固定のファイルを持つ単位は変異を 1 件以上要る。** `T` に固定のファイルを持つ単位の変異が 0 件の提出は拒む。固定のファイルを持つ単位には実装の前から観測できる振る舞いがあり、当てる先がある。0 件を受けると、変異の証拠も問いも無いまま complete に届く。拒み続ければ #326 の `MAX_ATTEMPTS` で verify が止まり、loom が上へ返す。
+- **変異の選び方。** 固定のファイルを持つ単位では、実行役は `invariants`（その単位の `covers` にある振る舞い不変の基準の本文）の範囲の、観測できる振る舞いを壊す最小の編集を選ぶ（#326 の「設計のケースの観測できる振る舞いを壊す編集」に足す）。e2e の `query` の `inputs.tests.units[]`（#326 の変異を当てる単位の一覧）の各単位に `invariants: [{ id, text }]` を足して渡す。`inputs.design.units` には足さない（設計の契約の写しで、goal の値を混ぜない）。固定のファイルを持たない単位は空の配列。verify も goal の契約を `readContract(stateDir, KIND.GOAL)` で読み、無ければ全ての単位で空の配列にして query を拒まない。
+- **固定のファイルを持つ単位は変異を 1 件以上要る。** テストの argv があるとき、`T` に固定のファイルを持つ単位の変異が 0 件の提出は拒む（argv が無ければ #326 のとおり `mutants` は空で、この照合はしない）。固定のファイルを持つ単位には実装の前から観測できる振る舞いがあり、当てる先がある。0 件を受けると、変異の証拠も問いも無いまま complete に届く。拒み続ければ #326 の `MAX_ATTEMPTS` で verify が止まり、loom が上へ返す。
 
 **足さない案との比較。** `after` は、L4 が #326 の仕組みに足す唯一の段。足さない案は、実装の後の緑を `T1` だけで確かめる形で、`T1` は argv 全体の 1 回の実行なので出来事に `unit` を持てない。retro はそれを `human` に回すので、振る舞いを変えた実装は実装の層へ差し戻されず利用者に返り、どの固定のファイルが落ちたかも契約に残らない。足す案は #326 の `run-tests` の表を同じ形でもう 1 つ使うだけで、役は 0 体、流す回数は `1 + |pins|`。「実装の後も緑」がファイルと hash つきで verify の契約に残る。
 
@@ -172,7 +172,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | 10.5 の後・11 の前（実装の前と後の両方で毎回照らす） | 下の `pinGaps` が空でない | `blocked`（`cause: 'pin_not_green'`、理由は path ごとに 1 行） |
 | 12 の `vFullDone` | `checks.key`・`e2e.key` に加えて `after.key` が null でないことも済みに数える | `after` が落ちて `checks` を流さずに `complete` した verify を、full が済んだと読む（読まないと loom が verify full を呼び続ける）。正本は loom の詳細設計の「実装の後の verify」 |
 | `verifyHasFailure` | `after.key === impl_key` で `after.results` に `ok: false` がある。`mutants.results` の `survived` のうち、単位の `T` が全て設計の `pins` にあるものは数えない | 前者は落ちた（今の `verify` の関門で retro を呼ぶ）。後者は下の行 |
-| 12 の verify の関門の後・13 の前 | `mutants.key === impl_key` で、`T` が全て設計の `pins` にある単位の `survived` があり、その項目 `mutants:<unit>:<mutants.key>` が `answered` でない | `{ action: 'pin_mutants_halt', items }` を返し、CLI が `L.human` に積む（今の `baseline_goal_halt` と同じ形）。`decide` の 2 が `needs_input` を返す。項目は `baseline_goal_halt` に倣い、単位ごとに `{ id: 'mutants:<unit>:<mutants.key>', reason, text }` にする。`reason` は固定の文「固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す」、`text` は「単位 `<unit>`: `<path>`（`<why>`）」を生き残った変異ごとに `; ` でつないだもの。`buildStatus` は今のまま `${reason}: ${text}` で出す |
+| 12 の verify の関門の後・13 の前 | `mutants.key === impl_key` で、`T` が全て設計の `pins` にある単位の `survived` があり、その項目 `mutants:<unit>:<mutants.key>` が `answered` でない | `{ action: 'pin_mutants_halt', items }` を返し、CLI が `L.human` に積む（今の `baseline_goal_halt` と同じ形）。`decide` の 2 が `needs_input` を返す。項目は `baseline_goal_halt` に倣い、単位ごとに `{ id: 'mutants:<unit>:<mutants.key>', reason, text }` にする。`reason` は固定の文「固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す」、`text` は「単位 <unit>: 」の後に、生き残った変異ごとの「<path>（<why>）」を `; ` でつないだもの（`<path>` は変異の提出の repo からの相対 path、`<why>` は提出の文のまま。逆引用符は付けない）。変異が 1 件なら「単位 U1: src/app.mjs（戻り値を変える）」、2 件なら「単位 U1: src/app.mjs（戻り値を変える）; src/app.mjs（効果を抜く）」。`buildStatus` は今のまま `${reason}: ${text}` で出す |
 | `passedBefore`（開示） | `stayedBefore` の path のうち、設計の `pins` に無いものだけ | 固定のファイルを「実装の前に落ちなかったまま進んだ」と開示しない（固定のファイルは赤のまま進まない） |
 
 **`pinGaps(snap)`。** 設計の契約の全ての単位の `pins` の和の path `p` ごとに、次の表を上から見て最初に当たる行の `{ path: p, why }` を返す。どれにも当たらない `p` は返さない。照らすのは静的な値だけ。
@@ -229,12 +229,12 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | AC1 を U1（`pins` が空）と U2（`pins: [p]`）が `covers` に持つ | 受ける |
 | `pins` に自分の `tests` に無い path | 拒む |
 | `pins` の path が別の単位の `test_uses` にある | 拒む |
-| 振る舞い不変の基準を `covers` に持たない単位の `pins` が空でない | 拒む |
+| 振る舞い不変の基準を `covers` に持たない単位の `pins` が空でない（基準は AC1（`invariant`）と AC2（`none`）。U2 の `covers` を `['AC2']` だけにして `pins` を置き、AC1 は U1 が受ける） | 拒む |
 | 振る舞い不変の基準が無く、全ての `pins` が空 | 受ける（#326 までと同じ） |
 | `units[].pins` が無い提出 | 形の照合で拒む |
 | 同じ単位で `pins` だけを変える | `design_hash` が変わる |
 | `architect` の prompt | 上の `GUIDES.arch` の 2 つの文があり、置き換えた前の 1 つ目の規則の文が無い |
-| 偽の architect が 1 回目は `pins` 無しで、2 回目は `pins` つきで出す（flow） | 1 回目が `rejected_output` で `attempts` が増え、2 回目で受け、`complete` |
+| 偽の architect が 1 回目は全ての単位を `pins: []` で、2 回目は AC1 を受ける単位に `pins` を置いて出す（flow。欄の欠けは上の「`units[].pins` が無い提出」の行が受け持つ） | 1 回目が `rejected_output` で `attempts` が増え、2 回目で受け、`complete` |
 
 **test（`test/scripts/flow.test.mjs`）。**
 
@@ -242,6 +242,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 |---|---|
 | `pins` を持つ単位の `query` | `inputs.unit.pins` が設計のとおり、`inputs.invariants` がその単位の `covers` にある振る舞い不変の基準の id と本文だけ |
 | `pins` が空の単位の `query` | `inputs.unit.pins` と `inputs.invariants` が空の配列 |
+| goal の契約が無いときの `query` | 拒まず、`inputs.invariants` が空の配列 |
 | `test_writer` の prompt | 上の `GUIDES.tests` の 3 つの文がある |
 | 固定のファイルを書かずに `submit` | 拒む（受け持ちのテストファイルが存在しない） |
 
@@ -263,7 +264,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | `after` の比べる元が 0 以外 | `after.readable: false`、`unseen`、`checks` へ進む |
 | `after` で `p` が signal で終わる | `ok: null`、`unseen`、`checks` へ進む |
 | `pins` が空の設計で `full` | `step: 'after'` を返さず、`after: null`（#326 と同じ並び） |
-| テストの argv が無い台帳で `full` | `step: 'after'` を返さない |
+| テストの argv が無い台帳で `full` | `step: 'after'` を返さず、`checks` へ進む（#326 の順）。`after: null`、`unseen` に「テストの argv が無いので、固定のテストを実装の後に流していない」 |
 | `after` の後に実装のファイルが変わる | 次の `next` が `step: 'after'` をもう一度返す |
 | `after` を流している間に実装のファイルが変わる | 記録せず pending を捨て、次の `next` から回復する（#326 の `run-tests` と同じ） |
 | `T` が固定のファイルだけの単位で、変異が生き残る | `verdict: 'survived'`、出来事を残さない |
@@ -271,7 +272,8 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | `T` が固定のファイルだけの単位で、変異が落ちる | `killed`（#326 のまま） |
 | `T` に固定のファイルを持つ単位の変異が 0 件の e2e の提出 | 拒む |
 | `T` に固定のファイルを持たない単位の変異が 0 件 | 受け、`unseen`（#326 のまま） |
-| e2e の `query` の、固定のファイルを持つ単位 | `invariants` がその単位の振る舞い不変の基準の id と本文 |
+| e2e の `query` の、固定のファイルを持つ単位 | `inputs.tests.units[]` のその単位の `invariants` が、その単位の振る舞い不変の基準の id と本文。固定のファイルを持たない単位は空の配列 |
+| goal の契約が無い台帳で e2e の `query` | 拒まず、全ての単位の `invariants` が空の配列 |
 
 **ledger（`ledger/scripts/contracts.test.mjs`）。** 設計の契約の `units[].pins` の欠けと配列でない値、verify の契約の `before.pins` の欠け、`after` の `key` の欠け・`results[].ok` の型の誤りを読み出しが拒む。正しい形は受ける。
 
