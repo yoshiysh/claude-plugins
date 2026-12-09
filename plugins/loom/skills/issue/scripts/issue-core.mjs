@@ -1,10 +1,10 @@
 // issue の台帳と GitHub に触れない処理（references/design.md）。前提の照合、本文の描画、絶対 path の置き換え、下書きの指紋、
 // 記録と今の描画・GitHub の今の状態からの次の操作の決定、台帳と契約の形。
-import { contentHash, goalVerified } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, contentHash, goalVerified } from '../../ledger/scripts/api.mjs'
 
 export const BODY_MAX = 65536
 export const TITLE_MAX = 120
-export const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+export const REPO_RE = GH_REPO_RE
 export const PARENT = 'parent'
 export const phaseKey = (id) => `phase:${id}`
 export const isPhaseKey = (k) => k.startsWith('phase:')

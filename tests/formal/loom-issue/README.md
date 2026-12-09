@@ -1,6 +1,6 @@
 # loom-issue の形式モデル
 
-スキル issue（`.agents/skills/issue/`）の発行・再開・同期の状態機械。設計は [issue の詳細設計の「形式モデル」](../../../.agents/skills/issue/references/design.md#形式モデル)。
+スキル issue（`plugins/loom/skills/issue/`）の発行・再開・同期の状態機械。設計は [issue の詳細設計の「形式モデル」](../../../plugins/loom/skills/issue/references/design.md#形式モデル)。
 
 | ファイル | 中身 |
 |---|---|
@@ -29,4 +29,4 @@ tests/formal/loom-issue/check.sh
 ## 探索の範囲とモデルの外
 
 - phase は 2 つ（と 1 つ）、落ちは 2 回まで、設計の変更は 1 回（版 1 → 2）。人の操作（本文を直す・閉じる）はどの時点でも起きる。親から外す・並べ替えるは run の中で起きる。`Order` は定数なので、設計の変更で位相順が変わる場合と、1 つの phase の位置がずれたときに他の phase の並びも崩れることはモデルに無い。並べる手順の収束は `render.test.mjs` の `orderMoves` の全ての並べ替えのテストで見る。
-- モデルの外: GitHub の一覧の遅れ（作った直後に目印が見つかることは仮定する）、`gh` の失敗の種類、answer が利用者から来たこと、消えた phase（`removed`）の問い。これらは `.agents/skills/issue/scripts/flow.test.mjs` とレビューで見る。
+- モデルの外: GitHub の一覧の遅れ（作った直後に目印が見つかることは仮定する）、`gh` の失敗の種類、answer が利用者から来たこと、消えた phase（`removed`）の問い、問いが残らなくなった後に止まりを外すことと呼ぶ側（loom の plan）への受け渡し。これらは `plugins/loom/skills/issue/scripts/flow.test.mjs` とレビューで見る。

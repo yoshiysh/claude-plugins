@@ -279,6 +279,10 @@ function cmdAnswer(o) {
     if (text !== L.draft.hash) throw fail(`指紋が今の下書きと違う: 今は ${L.draft.hash}`, { draft_hash: L.draft.hash })
     L.approved = text
     L.questions = L.questions.filter((q) => q.id !== 'approve')
+    // 問いが残らなければ止まりを外す（goal と同じ）。外さないと呼ぶ側（loom の plan）が同じ needs_input を拾い続け、next に届かない。
+    // 残れば、止まりの理由を承認から残りの問いへ替える（承認は済んだ）。
+    if (!L.questions.length) L.stopped = null
+    else if (L.stopped) L.stopped = { ...L.stopped, reasons: ['受け流されていない問いがある'] }
     persist(H, L)
     return { ok: true, approved: text }
   })
@@ -294,6 +298,7 @@ function cmdDismiss(o) {
     if (!q || id === 'approve') throw fail(`受け流せる問いが無い: ${id}`, { open: L.questions.map((x) => x.id) })
     L.dismissed[id] = { hash: q.hash, reason }
     L.questions = L.questions.filter((x) => x.id !== id)
+    if (!L.questions.length) L.stopped = null
     persist(H, L)
     return { ok: true, dismissed: id }
   })
@@ -322,5 +327,5 @@ export function runMain(argv = process.argv.slice(2)) {
   process.exitCode = code
 }
 
-// .claude/skills/issue の symlink 越しに流しても動くよう、実の path で比べる。
+// .agents/skills/issue の symlink 越しに流しても動くよう、実の path で比べる。
 if (process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathSync(CLI_PATH)) runMain()

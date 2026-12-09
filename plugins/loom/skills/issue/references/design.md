@@ -19,7 +19,6 @@ loom の S12 のうち、固定した目標と設計から親の GitHub Issue �
 - [GitHub の口](#github-の口)
 - [形式モデル](#形式モデル)
 - [テスト](#テスト)
-- [公開までの置き場](#公開までの置き場)
 
 ## ファイル構成
 
@@ -47,7 +46,7 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 | `dismiss` | `--state`・`--id <問いの id>`・`--reason <文>` | 閉じた Issue・人が直した本文・消えた phase の問いを、その Issue を変えずに受け流す |
 | `status` | `--state` | `out/issue/status.json` を返す |
 
-- `--repo` は `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` に合う形だけを受ける。GitHub の host は `gh` の既定に任せる。
+- `--repo` は ledger の `GH_REPO_RE`（`<owner>/<name>`）に合う形だけを受ける。GitHub の host は `gh` の既定に任せる。
 - ラベル・マイルストーン・担当者・Projects は付けない（loom-issue.md「利用者に聞くこと」1 の既定）。
 
 ## 前提の照合
@@ -138,6 +137,7 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 | `needs_input` | 承認が無いか古い（問い `approve`）、または `edited`・`closed`・`removed` の問いが受け流されずに残る |
 | `blocked` | 前提の照合の失敗（`precondition`）、絶対 path（`absolute_path`）、長さ（`too_long`）、`gh` の失敗（`gh_failed`）、sub-issue の口が無い（`sub_issues_unavailable`。sub-issue の口の 404 か 403。rate limit の 403 は `gh_failed`） |
 
+- `answer`・`dismiss` で問いが残らなくなれば、止まり（`needs_input`）を外す（status の `stopped` が null）。外さないと、呼ぶ側（loom の plan）が同じ止まりを拾い続けて `next` に届かない。
 - `blocked` の後の呼び直しは、記録と GitHub の今の状態（Issue の本文と状態、親の sub-issue の一覧）から残りの操作を決めて続ける。
 - `sub_issues_unavailable` は、口の有無が親を作るまで読めないため、親を作った後に止まる。親の Issue だけが残り、呼び直しても親を作り直さず同じ所で止まる。
 - 1 回の `next` で流す操作の数に上限を置かない（操作ごとに記録するので、途中で止まっても失わない）。
@@ -186,7 +186,3 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 - `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する（`create`・`update`・`link`・`order` と、読むだけの `get`）。
 - 完了の前の sub-issue の読み直しは手順の誤りへの守りで、それだけを外した変異を落とすテストは無い（偽の `gh` に、2 の後の sub-issue の一覧の読み出しで並びを変える注入を足せば書けるが、足していない）。
 - 子 process の数を抑えるため、通しの run は 1 つの fixture の中で状況をつなげて確かめる。
-
-## 公開までの置き場
-
-S12 の 3 は `.agents/skills/issue/` に実体で置き、公開しない。S12 の 4（loom-issue.md「S12 issue と plan」の分け方）で公開するときに、この節を消す。

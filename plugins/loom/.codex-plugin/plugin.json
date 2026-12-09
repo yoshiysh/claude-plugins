@@ -1,14 +1,14 @@
 {
     "name": "loom",
-    "version": "0.1.3",
-    "description": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
+    "version": "0.1.4",
+    "description": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger・issue、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
     "author": {
         "name": "yoshiysh"
     },
     "interface": {
         "displayName": "loom",
-        "shortDescription": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
-        "longDescription": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
+        "shortDescription": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger・issue、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
+        "longDescription": "目標を固定して作る・直す・確かめる作業のスキル群（router（loom:router）と goal・design・test・implement・verify・audit・probe・retro・locate・ledger・issue、要求文書・仕様書の prd-spec、形式手法による検証 fm-run と内部スキル fm-*）",
         "developerName": "yoshiysh",
         "category": "Productivity",
         "capabilities": [],

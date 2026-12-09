@@ -677,6 +677,182 @@ test('全 12 スキルの description: 依頼例が重複せず（router を含�
   assert.ok(examples.size >= 15, `依頼例を十分抽出できた（${examples.size} 件）`)
 })
 
+// ---------------- mode plan（S12 の 4）: docs/design/loom-issue.md「mode plan」 ----------------
+
+const ISSUE_REPO = 'octo/plan-repo'
+
+function issueContract({ goalVersion = 'gv1', designVersion = 'dv1', landingsVersion = 'lv1' } = {}) {
+  return {
+    schema: 1,
+    repo: ISSUE_REPO,
+    marker: 'abcdef012345',
+    goal_version: goalVersion,
+    design_version: designVersion,
+    landings_version: landingsVersion,
+    approved: '0123456789abcdef',
+    issues: [{ key: 'parent', number: 7, id: 70, body_hash: 'fedcba9876543210', linked: false, ordered: false, state: 'open' }],
+  }
+}
+
+function initPlan(t, extra = [], { goalDoc = goalContract('gv1') } = {}) {
+  const env = setupEnv(t)
+  const { state, repo, request, goal } = env
+  const r = run(['init', '--state', state, '--mode', 'plan', '--repo', repo, '--request', request, '--goal', goal, '--issue-repo', ISSUE_REPO, ...extra])
+  assert.equal(r.code, 0, JSON.stringify(r))
+  writeChildContract(state, 'goal', 'goal.json', goalDoc)
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  return env
+}
+
+test('plan: goal → design → audit(design) → issue → complete で止まり、test・implement・verify を呼ばない', (t) => {
+  const { state } = initPlan(t)
+  const called = []
+  let n = run(['next', '--state', state])
+  called.push(n.output.skill)
+  assert.equal(n.output.skill, 'design')
+  assert.equal(n.output.mode, 'create', 'plan は create の型だけで design を呼ぶ')
+  assert.equal(n.output.baseline_file, undefined)
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  n = run(['next', '--state', state])
+  called.push(n.output.skill)
+  assert.equal(n.output.skill, 'audit')
+  assert.equal(n.output.phase, 'design')
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  n = run(['next', '--state', state])
+  called.push(n.output.skill)
+  assert.equal(n.output.skill, 'issue', JSON.stringify(n.output))
+  assert.equal(n.output.command, 'init')
+  assert.equal(n.output.repo, ISSUE_REPO, 'Issue を作る repo は run の始めに固定した --issue-repo')
+  assert.deepEqual(n.output.pre_check, { skill: 'goal', command: 'next' })
+  assert.equal(n.output.max_agents_total, undefined, 'issue は役を持たないので起動数の上限を渡さない')
+  writeChildContract(state, 'issue', 'issue.json', issueContract())
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0 }))
+  n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+  assert.equal(n.output.issue_repo, ISSUE_REPO)
+  assert.deepEqual(n.output.issues, [{ key: 'parent', number: 7, state: 'open' }])
+  assert.deepEqual(called, ['design', 'audit', 'issue'])
+  for (const s of ['test', 'implement', 'verify']) assert.ok(!called.includes(s), `plan が ${s} を呼んだ`)
+  // complete の後に呼び直しても issue を呼び直さない（今の版で complete のまま）
+  assert.equal(run(['next', '--state', state]).output.stop, 'complete')
+  const st = readContract(state, KIND.LOOM_STATUS)
+  assert.equal(st.mode, 'plan')
+  assert.ok(st.skills.some((s) => s.name === 'issue' && s.stop === 'complete'))
+  assert.deepEqual(st.skipped_audits, [])
+})
+
+test('plan: issue の契約が古い design の版・phase の指紋に結ばれていれば issue を command: next で呼び直す', (t) => {
+  for (const stale of [{ designVersion: 'dv0' }, { landingsVersion: 'lv0' }, { goalVersion: 'gv0' }]) {
+    const { state } = initPlan(t)
+    writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+    writeChildContract(state, 'design', 'status.json', baseStatus())
+    writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+    writeChildContract(state, 'issue', 'issue.json', issueContract(stale))
+    writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0 }))
+    const n = run(['next', '--state', state])
+    assert.equal(n.output.skill, 'issue', `${JSON.stringify(stale)}: ${JSON.stringify(n.output)}`)
+    assert.equal(n.output.command, 'next')
+  }
+})
+
+test('plan: issue が needs_input（承認）で止まれば halted_skill の issue と問いを上へ返す', (t) => {
+  const { state } = initPlan(t)
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
+  assert.equal(n.output.halted_skill.skill, 'issue')
+  assert.equal(n.output.halted_skill.status_path, 'out/issue/status.json')
+  assert.deepEqual(n.output.questions.map((q) => q.id), ['approve'])
+  assert.ok(readContract(state, KIND.LOOM_STATUS).questions.some((q) => q.id === 'approve' && q.text.startsWith('[issue]')))
+})
+
+test('plan: issue の approve に答えて止まりが外れた（stopped: null・問い無し）後の next は、issue を command: next で呼び直す', (t) => {
+  const { state } = initPlan(t)
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  writeChildContract(state, 'issue', 'issue.json', issueContract({ goalVersion: '-', designVersion: '-', landingsVersion: '-' }))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: null, questions: [] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'issue', JSON.stringify(n.output))
+  assert.equal(n.output.command, 'next')
+})
+
+test('plan: audit(design) に必須の欠陥があれば、issue より先に retro を呼ぶ（create と同じ差し戻し）', (t) => {
+  const { state } = initPlan(t)
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding({ id: 'F1', layer: '設計', claim_kind: 'doc_mismatch', evidence_level: 2 })] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+})
+
+test('plan: 台帳の issue_repo が owner/name の形でなければ next が拒む（validateLedger）', (t) => {
+  const { state } = initPlan(t)
+  const f = path.join(state, 'loom', 'ledger.json')
+  const L = JSON.parse(readFileSync(f, 'utf8'))
+  L.issue_repo = 'bad'
+  writeFileSync(f, JSON.stringify(L))
+  const n = run(['next', '--state', state])
+  assert.notEqual(n.code, 0, JSON.stringify(n))
+  assert.match(JSON.stringify(n.output), /issue_repo/)
+})
+
+test('create: 同じ stateDir で issue を単体で流して needs_input で止まっていても、create の流れは止まらず issue の status も載せない', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'design', JSON.stringify(n.output))
+  assert.ok(!readContract(state, KIND.LOOM_STATUS).skills.some((x) => x.name === 'issue'))
+})
+
+test('create: 同じ stateDir の out/issue/issue.json が契約の形でなくても、create の next は読まずに design を返す', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  mkdirSync(path.join(state, 'out', 'issue'), { recursive: true })
+  writeFileSync(path.join(state, 'out', 'issue', 'issue.json'), '{"schema": 99}')
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'design', JSON.stringify(n.output))
+})
+
+test('plan: goal に振る舞い不変の基準があっても、テストの argv を求めて止まらず design を呼ぶ', (t) => {
+  const { state } = initPlan(t, [], { goalDoc: invGoal() })
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'design', JSON.stringify(n.output))
+})
+
+test('plan init: --check・--test・--no-exec を拒み、--issue-repo が無いか owner/name の形でなければ拒み、plan でない mode の --issue-repo を拒む', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  const base = ['init', '--state', state, '--mode', 'plan', '--repo', repo, '--request', request, '--goal', goal]
+  for (const [extra, re] of [
+    [['--issue-repo', ISSUE_REPO, '--check', '["node","-v"]'], /--check/],
+    [['--issue-repo', ISSUE_REPO, '--test', '["node","t.mjs"]'], /--test/],
+    [['--issue-repo', ISSUE_REPO, '--no-exec'], /--no-exec/],
+    [[], /--issue-repo が要る/],
+    [['--issue-repo', 'not-a-repo'], /owner\/name/],
+    [['--issue-repo', 'a/b/c'], /owner\/name/],
+  ]) {
+    const r = run([...base, ...extra])
+    assert.equal(r.code, 2, `${extra.join(' ')}: ${JSON.stringify(r)}`)
+    assert.match(r.output.error, re)
+    assert.equal(existsSync(path.join(state, 'loom', 'ledger.json')), false, '拒んだ init は台帳を作らない')
+  }
+  const r = run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--issue-repo', ISSUE_REPO])
+  assert.equal(r.code, 2)
+  assert.match(r.output.error, /mode plan だけ/)
+})
+
 // ---------------- テストの検出力（#326）: loom の references/design.md「負例のテスト」 ----------------
 // 実装の前の関門は、verify の status の events のうち stage: 'before' のものの id の集合で retro を呼ぶかを決める（鍵の値はテストで計算しない）。
 
@@ -1483,6 +1659,18 @@ test('#341 B: 本物の router の ## playbook の名前の集合が、skills �
   }
 })
 
+test('S12 の 4: 公開した issue が呼び出し候補から隠れ（frontmatter と agents/openai.yaml）、router の ## playbook と ## 呼ぶ に行を持ち、body issue が出せる', () => {
+  const md = readFileSync(path.join(PLUGIN, 'skills', 'issue', 'SKILL.md'), 'utf8')
+  assert.match(md, /^disable-model-invocation: true$/m)
+  assert.match(readFileSync(path.join(PLUGIN, 'skills', 'issue', 'agents', 'openai.yaml'), 'utf8'), /allow_implicit_invocation: false/)
+  assert.ok(indexRows(PLUGIN).some((r) => r.name === 'issue'), '索引に issue の行がある')
+  const calls = firstTable(section(readFileSync(path.join(PLUGIN, 'skills', 'loom', 'SKILL.md'), 'utf8'), '呼ぶ'))
+  assert.ok(calls.rows.some((c) => nameCell(c[0]) === 'issue'), '## 呼ぶ に issue の行がある')
+  const r = spawnSync(process.execPath, [LEDGER_CLI, 'body', 'issue'], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.ok(r.stdout.startsWith('SKILL_DIR='))
+})
+
 const B_NEGATIVES = [
   ['locate の行を消す', (r) => edit(skillMd(r, 'loom'), (s) => s.replace(/^\| `locate` .*\n/m, '')), 'missing', 'locate'],
   ['実在しない foo の行を足す', (r) => edit(skillMd(r, 'loom'), (s) => s.replace('| `goal` | goal だけ', '| `foo` | foo のとき |\n| `goal` | goal だけ')), 'extra', 'foo'],
@@ -1502,7 +1690,7 @@ for (const [what, mutate, kind, skill] of B_NEGATIVES) {
 
 // ---------- C. 兄弟を読む形（INV-5 と呼び出しの文） ----------
 
-test('#341 C（INV-5）: 本物の全ての SKILL.md の ## 呼ぶ の 1 列目（ディレクトリ名）から作ったグラフが許した辺に含まれ、循環が無く、router の辺がちょうど 7 で、## 呼ぶ を持つ SKILL.md は節の中に ledger-cli.mjs body の行を持つ', () => {
+test('#341 C（INV-5）: 本物の全ての SKILL.md の ## 呼ぶ の 1 列目（ディレクトリ名）から作ったグラフが許した辺に含まれ、循環が無く、router の辺がちょうど 8 で、## 呼ぶ を持つ SKILL.md は節の中に ledger-cli.mjs body の行を持つ', () => {
   const ps = checkCallGraph(PLUGIN)
   assert.deepEqual(ps, [], show(ps))
 })

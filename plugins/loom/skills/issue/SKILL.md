@@ -6,7 +6,7 @@ description: >
   同じ stateDir で呼び直すと、設計の変更を本文へ同期し、閉じた Issue・人が直した本文・消えた phase は変えずに問う。
   loom が計画（plan）の段を呼ぶときと、「この設計から phase ごとの Issue を作って」「設計の変更を Issue に反映して」のような依頼で使うこと
   （Use when turning a verified goal and a completed design's landings into a parent GitHub issue with ordered phase sub-issues, after user approval of the draft）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定（loom:goal）、設計の作成（loom:design）、Issue を閉じる・開き直す・消す操作、ラベル・マイルストーン・担当者・Projects の設定、gh の認証。
+  対象外: 目標の固定から差し戻しまでの通しの依頼と、計画から Issue までの通し（loom:router の plan）、決めきれない論点の裁定の Issue の起票（loom:prd-spec）、目標の固定（loom:goal）、設計の作成（loom:design）、Issue を閉じる・開き直す・消す操作、ラベル・マイルストーン・担当者・Projects の設定、gh の認証。
 disable-model-invocation: true
 ---
 
