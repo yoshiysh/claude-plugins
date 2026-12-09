@@ -57,9 +57,15 @@ function bodyOf(name, skillsDir) {
   return renderBody(readFileSync(md, 'utf8'), realpathSync(dir))
 }
 
+// 読み出しの例外（読めない SKILL.md など）も拒否と同じ形（終了状態 2、標準エラーに理由 1 行、標準出力は空）にする。
 function runBody(args) {
-  const skillsDir = path.join(realpathSync(import.meta.dirname), '..', '..')
-  const r = args.length === 1 ? bodyOf(args[0], skillsDir) : { ok: false, reason: '引数は body <ディレクトリ名> だけ' }
+  let r
+  try {
+    const skillsDir = path.join(realpathSync(import.meta.dirname), '..', '..')
+    r = args.length === 1 ? bodyOf(args[0], skillsDir) : { ok: false, reason: '引数は body <ディレクトリ名> だけ' }
+  } catch (e) {
+    r = { ok: false, reason: `読めない: ${String((e && e.message) || e).replace(/\s*\r?\n\s*/g, ' ')}` }
+  }
   if (r.ok) process.stdout.write(r.text.endsWith('\n') ? r.text : `${r.text}\n`)
   else process.stderr.write(`body を出せない: ${r.reason}\n`)
   process.exitCode = r.ok ? 0 : 2

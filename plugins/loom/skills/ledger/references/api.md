@@ -296,7 +296,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | stateDir が無い・引数の誤り | 2。`{ ok: false, error }` |
 | それ以外の例外（`LedgerError` でない例外。`log.tsv` を読めないなど。`status` の読めない契約ファイルは `invalid` に載せる） | 1。`{ ok: false, error }` |
 
-**`body <ディレクトリ名>`**（#341。形と理由は loom の [references/design.md](../../loom/references/design.md#入口と-playbook341) の「兄弟の本文の出し方」）。ledger の隣（`../`）のディレクトリの `SKILL.md` を読み、1 行目に `SKILL_DIR=<そのディレクトリの実体の絶対 path>`、続けて frontmatter を除いた本文（`[SKILL_DIR]` を 1 行目の path に置き換えたもの）を標準出力に書く（JSON でない）。名前が `^[a-z0-9-]+$` に合わない、ディレクトリか `SKILL.md` が無い、frontmatter が無い、出力が 30,000 字を超える、引数が 1 つでない場合は、本文を出さずに標準エラーに理由を 1 行書いて終了状態 2。名前を固定の一覧と比べない。
+**`body <ディレクトリ名>`**（#341。形と理由は loom の [references/design.md](../../loom/references/design.md#入口と-playbook341) の「兄弟の本文の出し方」）。ledger の隣（`../`）のディレクトリの `SKILL.md` を読み、1 行目に `SKILL_DIR=<そのディレクトリの実体の絶対 path>`、続けて frontmatter を除いた本文（`[SKILL_DIR]` を 1 行目の path に置き換えたもの）を標準出力に書く（JSON でない）。名前が `^[a-z0-9-]+$` に合わない、ディレクトリか `SKILL.md` が無い、frontmatter が無い、出力が 30,000 字を超える、引数が 1 つでない、読み出しが例外を投げる（読めない `SKILL.md` など）場合は、標準出力に何も書かず、標準エラーに理由を 1 行書いて終了状態 2（上の表の終了状態 1 は `body` には無い）。名前を固定の一覧と比べない。
 
 ## 写しの正本と一致のテスト
 

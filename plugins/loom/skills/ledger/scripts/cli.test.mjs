@@ -322,3 +322,17 @@ test(`body: frontmatter の後が ${BODY_LIMIT + 1} 字の SKILL.md は終了コ
   assert.equal(chars(afterFrontmatter(readFileSync(path.join(skills, 'big', 'SKILL.md'), 'utf8'))), BODY_LIMIT + 1)
   assertRefused(runBody(cli, 'big'), 'big')
 })
+
+test('body: 読めない SKILL.md（権限が無く EACCES）は終了状態 2、標準エラーに理由の 1 行だけ、標準出力は空', (t) => {
+  if (process.getuid && process.getuid() === 0) { t.skip('root は権限の無いファイルも読める'); return }
+  const { skills, cli } = bodyTree(t)
+  const md = path.join(skills, 'audit', 'SKILL.md')
+  chmodSync(md, 0o000)
+  // 権限は流した直後に戻す（t.after は tmpRoot がディレクトリを消した後に流れるため）。
+  let r
+  try { r = runBody(cli, 'audit') } finally { chmodSync(md, 0o644) }
+  assert.equal(r.code, 2, `終了状態: ${r.code}\n${r.stderr}`)
+  assert.equal(r.stdout, '', '標準出力は空')
+  assert.equal(r.stderr.trim().split('\n').length, 1, `標準エラーは理由の 1 行: ${r.stderr}`)
+  assert.ok(r.stderr.trim().length > 0, '理由がある')
+})
