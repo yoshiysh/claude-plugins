@@ -1,7 +1,9 @@
 // 描画と前提の照合（references/design.md「本文の描き方」「前提の照合」「承認」）。台帳と GitHub に触れない。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BODY_MAX, absoluteResidue, draftHash, fillBody, markerLine, phaseOrder, preconditionProblems, render, scrubAbsolute } from './issue-core.mjs'
+import {
+  ABS_PLACEHOLDER, BODY_MAX, absoluteResidue, draftHash, fillBody, markerLine, orderMoves, phaseOrder, preconditionProblems, render, scrubAbsolute, spacedAbsolute,
+} from './issue-core.mjs'
 import { designFixture, goalFixture } from './test-harness.mjs'
 
 const M = '0123456789ab'
@@ -70,12 +72,40 @@ test('絶対 path は最後の要素に置き換え、置き換えで消えな�
   const k = byKey(draw())
   assert.ok(k['phase:P1'].body.includes('入力は input.csv を読む'))
   assert.ok(!k['phase:P1'].body.includes('/Users/'))
-  assert.equal(scrubAbsolute('see `/tmp/a/b.txt` and https://example.com/x/y'), 'see `b.txt` and https://example.com/x/y')
-  assert.equal(scrubAbsolute('file:///Users/me/x.md (/var/log/y.log)'), 'x.md (y.log)')
-  assert.deepEqual(absoluteResidue('https://example.com/Users/a/b'), [], 'URL の中は残りとしない')
-  const r = draw({ docs: { U2: '# U2\n\nref:/Users/me/secret.txt\n' } })
+  // 置き換える（root の後に 1 段以上続く語）。前置きの文字は全角の句読点・括弧も含む。
+  const cases = [
+    ['see `/tmp/a/b.txt` and https://example.com/x/y', 'see `b.txt` and https://example.com/x/y'],
+    ['file:///Users/me/x.md (/var/log/y.log)', 'x.md (y.log)'],
+    ['見る file://localhost/Users/alice/notes.md', '見る notes.md'],
+    ['参照：file:///Users/alice/plan.md', '参照：plan.md'],
+    ['（file:///Users/alice/plan.md）', '（plan.md）'],
+    ['入力（/Users/alice/in.csv）を読む', '入力（in.csv）を読む'],
+    ['「/Users/alice/a.md」', '「a.md」'],
+    ['ref:/workspaces/acme/x', 'ref:x'],
+    ['ref:/srv/app/x', 'ref:x'],
+    // home の直下の 1 段は利用者名なので決まった置き字にする。
+    ['/Users/alice', `${ABS_PLACEHOLDER}`],
+    ['/home/bob/', `${ABS_PLACEHOLDER}`],
+    // 変えない: root で始まらない経路、root だけの語、相対 path、http(s) の URL。
+    ['`GET /api/v1/users/{id}`', '`GET /api/v1/users/{id}`'],
+    ['`/healthz`', '`/healthz`'],
+    ['/run を呼ぶ', '/run を呼ぶ'],
+    ['src/var/x', 'src/var/x'],
+    ['https://example.com/Users/x', 'https://example.com/Users/x'],
+  ]
+  for (const [input, want] of cases) {
+    assert.equal(scrubAbsolute(input), want, input)
+    assert.deepEqual(absoluteResidue(scrubAbsolute(input)), [], input)
+  }
+  // 置き換えで消えない形: 他の scheme の中の path。描画では absolute_path で止める。
+  assert.deepEqual(absoluteResidue(scrubAbsolute('vscode://file/Users/alice/x.md')), ['vscode://file/Users/alice/x.md'])
+  const r = draw({ docs: { U2: '# U2\n\nvscode://file/Users/me/secret.txt\n' } })
   assert.deepEqual(r.problems.map((p) => p.cause), ['absolute_path'])
   assert.match(r.problems[0].detail, /^phase:P2: /)
+  // home の直下の 1 段の後に空白が続く path は、置き換えると利用者名の後半が残るので止める。
+  assert.deepEqual(spacedAbsolute('/Users/John Smith/plans/x.md'), ['/Users/John Smith/'])
+  const sp = draw({ docs: { U2: '# U2\n\n/Users/John Smith/plans/x.md\n' } })
+  assert.deepEqual(sp.problems.map((p) => p.cause), ['absolute_path'])
 })
 
 test('本文が GitHub の上限を超えれば too_long', () => {
@@ -88,12 +118,36 @@ test('親の題は goal の text の 1 行目を 120 字で切る', () => {
   assert.equal(draw({}, goal).items[0].title, '題'.repeat(120))
 })
 
-test('下書きの指紋は題か本文が変われば変わり、op や番号では変わらない', () => {
+test('下書きの指紋は題か本文か拠った版が変われば変わり、op や番号では変わらない', () => {
+  const v = { goal_version: 'g1', design_version: 'd1', landings_version: 'l1' }
   const a = draw()
   const b = draw({ docs: { U2: '# U2\n\n別の文。\n' } })
-  assert.notEqual(draftHash(a.items), draftHash(b.items))
-  assert.equal(draftHash(a.items), draftHash(a.items.map((it) => ({ ...it, op: 'update', number: 3 }))))
-  assert.match(draftHash(a.items), /^[0-9a-f]{16}$/)
+  assert.notEqual(draftHash(a.items, v), draftHash(b.items, v))
+  for (const k of Object.keys(v)) assert.notEqual(draftHash(a.items, v), draftHash(a.items, { ...v, [k]: 'x' }), `${k} が変われば変わる`)
+  assert.equal(draftHash(a.items, v), draftHash(a.items.map((it) => ({ ...it, op: 'update', number: 3 })), v))
+  assert.match(draftHash(a.items, v), /^[0-9a-f]{16}$/)
+})
+
+// orderMoves の手順を、偽の gh の priority と同じ動き（before_id は前へ、after_id は後ろへ）で当てると、相対順が desired になる。
+test('orderMoves: 並べ替えのどの始まりからでも、動きを当てた後の相対順が desired になり、既に並んでいれば動かさない', () => {
+  const apply = (ids, moves) => {
+    const cur = [...ids]
+    for (const m of moves) {
+      cur.splice(cur.indexOf(m.id), 1)
+      if (m.before_id !== undefined) cur.splice(cur.indexOf(m.before_id), 0, m.id)
+      else cur.splice(cur.indexOf(m.after_id) + 1, 0, m.id)
+    }
+    return cur
+  }
+  const perms = (xs) => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])))
+  const desired = [3, 1, 4]
+  for (const ids of perms([1, 3, 4, 9])) { // 9 は人が足した sub-issue
+    const out = apply(ids, orderMoves(ids, desired))
+    assert.deepEqual(out.filter((x) => desired.includes(x)), desired, String(ids))
+    assert.equal(out.indexOf(1), out.indexOf(3) + 1, `${ids}: 続けて並ぶ`)
+    assert.equal(out.indexOf(4), out.indexOf(1) + 1, `${ids}: 続けて並ぶ`)
+    assert.deepEqual(orderMoves(out, desired), [], `${ids}: 当てた後は動かさない`)
+  }
 })
 
 test('前提の照合: 照合済みでない goal、unmet、design の status、版の食い違い、写しの読めなさ、landings の輪を拒む', () => {

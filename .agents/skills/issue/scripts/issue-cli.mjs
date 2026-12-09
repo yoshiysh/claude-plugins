@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
   PARENT, REPO_RE, draftHash, fillBody, hashText, isPhaseKey, issueContract, judgeRecorded, ledgerProblems, markerLine, newLedger,
-  preconditionProblems, removedQuestions, render, statusOf,
+  orderMoves, preconditionProblems, removedQuestions, render, statusOf,
 } from './issue-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -72,7 +72,8 @@ function gh(method, route, body) {
   if (r.status !== 0) throw new GhError(`${method} ${route}: ${(r.stderr || '').trim() || `終了状態 ${r.status}`}`, route)
   try { return JSON.parse(r.stdout || 'null') } catch { throw new GhError(`${method} ${route}: 出力が JSON でない`, route) }
 }
-const ghCause = (e) => (/\/sub_issues/.test(e.route) && /HTTP (403|404)/.test(e.message) ? 'sub_issues_unavailable' : 'gh_failed')
+// sub_issues の口の 403・404 は「その repo で sub-issue を使えない」とみなす。rate limit の 403 は除く。
+const ghCause = (e) => (/\/sub_issues/.test(e.route) && /HTTP (403|404)/.test(e.message) && !/rate limit/i.test(e.message) ? 'sub_issues_unavailable' : 'gh_failed')
 
 function remoteOps(repo) {
   const base = `repos/${repo}/issues`
@@ -95,7 +96,8 @@ function cmdInit(o) {
   if (!REPO_RE.test(repo)) throw fail(`--repo は <owner>/<name> の形: ${repo}`)
   const pre = preconditions(readInputs(stateArg))
   if (pre.length) throw fail('前提が成り立たない', { cause: 'precondition', problems: pre })
-  const L = newLedger({ repo, marker: randomBytes(6).toString('hex'), since: new Date().toISOString() })
+  // since は目印を一覧で探す下限。手元の時計の進みで作った直後の Issue を見落とさないよう、1 日前にする。
+  const L = newLedger({ repo, marker: randomBytes(6).toString('hex'), since: new Date(Date.now() - 24 * 3600 * 1000).toISOString() })
   const H = ledgerOf(o)
   H.withLock(() => {
     H.init(L)
@@ -127,13 +129,10 @@ function cmdNext(o) {
     const { goal, design, docs } = inp
     const r = render(goal, design, docs, L.marker)
     if (r.problems.length) return stop(H, L, 'blocked', { reasons: r.problems.map((p) => p.detail), cause: r.problems[0].cause })
-    const items = r.items
-    const hash = draftHash(items)
-    L.draft = { hash, goal_version: goal.version, design_version: design.version, landings_version: design.landings_version }
-    const R = remoteOps(L.repo)
-    const numberOf = (k) => (L.issues[k] ? L.issues[k].number : null)
+    const versions = { goal_version: goal.version, design_version: design.version, landings_version: design.landings_version }
+    const ctx = { H, L, R: remoteOps(L.repo), items: r.items, versions, hash: draftHash(r.items, versions), landingIds: design.landings.map((l) => l.id) }
     try {
-      return run(H, L, R, items, hash, numberOf)
+      return run(ctx)
     } catch (e) {
       if (!(e instanceof GhError)) throw e
       return stop(H, L, 'blocked', { reasons: [e.message], cause: ghCause(e) })
@@ -141,117 +140,130 @@ function cmdNext(o) {
   })
 }
 
-function run(H, L, R, items, hash, numberOf) {
+const numberOfIn = (L) => (k) => (L.issues[k] ? L.issues[k].number : null)
+const filledHash = (L, it) => { const f = fillBody(it.body, numberOfIn(L)); return f === null ? null : hashText(f) }
+
+// 結ぶ・並べる操作を GitHub の今の sub-issue の並びから決める（記録の linked・ordered は見ない）。
+// 記録のある phase だけを対象にし、まだ作っていない phase は作る操作に含める。
+// 返す: { link: [鍵], moves: [{ key, before|after: 鍵 }] }（moves は結んだ後の並びから）
+function planSubs(L, R, phases) {
+  const parent = L.issues[PARENT]
+  const recorded = phases.filter((it) => L.issues[it.key])
+  if (!parent || !recorded.length) return { link: [], moves: [] }
+  const ids = R.subs(parent.number).map((x) => x.id)
+  const link = recorded.filter((it) => !ids.includes(L.issues[it.key].id)).map((it) => it.key)
+  const keyOf = new Map(recorded.map((it) => [L.issues[it.key].id, it.key]))
+  const after = [...ids, ...link.map((k) => L.issues[k].id)] // 結ぶと末尾に入る
+  const moves = orderMoves(after, recorded.map((it) => L.issues[it.key].id)).map((m) => ({
+    key: keyOf.get(m.id), ...(m.before_id !== undefined ? { before: keyOf.get(m.before_id) || `#id:${m.before_id}` } : { after: keyOf.get(m.after_id) }),
+  }))
+  return { link, moves }
+}
+
+function run(ctx) {
+  const { H, L, R, items, versions, hash, landingIds } = ctx
+  const numberOf = numberOfIn(L)
   // 記録のある Issue を GitHub の今と照らし、操作を決める。
-  const questions = removedQuestions(L, items.map((i) => i.key))
+  const questions = removedQuestions(L, items.map((i) => i.key), landingIds)
   const ops = {}
   for (const it of items) {
     const rec = L.issues[it.key]
     if (!rec) { ops[it.key] = 'create'; continue }
     const remote = R.get(rec.number)
     rec.state = remote.state === 'closed' ? 'closed' : 'open'
-    const filled = fillBody(it.body, numberOf)
-    if (filled === null) { ops[it.key] = 'update'; continue } // 依存先の phase がまだ無い。作った後に照らす
-    const j = judgeRecorded(it.key, rec, remote, hashText(filled), L.dismissed)
+    const h = filledHash(L, it)
+    if (h === null) { ops[it.key] = 'update'; continue } // 依存先の phase がまだ無い。作った後に照らす
+    const j = judgeRecorded(it.key, rec, remote, h, L.dismissed)
     if (j.question) questions.push(j.question)
-    if (j.op === 'record') rec.body_hash = hashText(filled)
+    if (j.op === 'record') rec.body_hash = h
     ops[it.key] = j.op === 'update' ? 'update' : 'keep'
   }
+  const phases = items.filter((it) => isPhaseKey(it.key))
+  const plan = planSubs(L, R, phases)
+  const moved = new Set(plan.moves.map((m) => m.key))
   H.writeContract('draft.json', {
-    schema: 1, hash, goal_version: L.draft.goal_version, design_version: L.draft.design_version, landings_version: L.draft.landings_version,
-    items: items.map((it) => ({ key: it.key, title: it.title, body: it.body, op: ops[it.key], number: numberOf(it.key) })),
+    schema: 1, hash, ...versions,
+    items: items.map((it) => ({
+      key: it.key, title: it.title, body: it.body, op: ops[it.key], number: numberOf(it.key),
+      link: isPhaseKey(it.key) && (ops[it.key] === 'create' || plan.link.includes(it.key)), reorder: moved.has(it.key),
+    })),
   })
-  const mutating = Object.values(ops).some((op) => op !== 'keep')
-  if (mutating && L.approved !== hash) {
-    const approve = { id: 'approve', text: `下書き out/issue/draft.json（指紋 ${hash}）を利用者が確かめて承認する`, hash }
-    return stop(H, L, 'needs_input', { reasons: ['作る・本文を直す操作に承認が要る'], questions: [approve, ...questions] })
-  }
+  L.draft = { hash, ...versions } // draft.json に書いた下書きだけを承認の相手にする
+  const mutating = Object.values(ops).some((op) => op !== 'keep') || plan.link.length > 0 || plan.moves.length > 0
+  if (mutating && L.approved !== hash) return askApproval(H, L, hash, questions)
   persist(H, L)
 
-  // 1. 親と phase を作り、結び、並べる。
-  const phases = items.filter((it) => isPhaseKey(it.key))
-  for (const it of items) {
-    if (ops[it.key] === 'create') ensureCreated(H, L, R, it, numberOf)
-    if (!isPhaseKey(it.key)) continue
-    ensureLinked(H, L, R, it.key)
-    const i = phases.indexOf(it)
-    ensureOrdered(H, L, R, it.key, i === 0 ? null : phases[i - 1].key)
+  // 1. 親と phase を位相順に作る（目印があれば採る）。
+  for (const it of items) if (ops[it.key] === 'create') ensureCreated(H, L, R, it)
+  // 2. phase を結び、位相順に並べる。どちらも GitHub の今の並びを読んで決める。
+  if (phases.length) {
+    const now = planSubs(L, R, phases)
+    if ((now.link.length || now.moves.length) && L.approved !== hash) return askApproval(H, L, hash, questions) // 承認の後に人が並びを変えた
+    const parent = L.issues[PARENT].number
+    for (const k of now.link) { R.link(parent, L.issues[k].id); L.issues[k].linked = true; persist(H, L) }
+    const ids = R.subs(parent).map((x) => x.id)
+    for (const m of orderMoves(ids, phases.map((it) => L.issues[it.key].id))) {
+      R.order(parent, m.id, m.before_id !== undefined ? { before_id: m.before_id } : { after_id: m.after_id })
+    }
+    for (const it of phases) { L.issues[it.key].linked = true; L.issues[it.key].ordered = true }
+    persist(H, L)
   }
-  // 2. 本文を直す。直す前に今の本文を読み直す。
+  // 3. 本文を直す。直す前に今の本文を読み直す。採った Issue の本文が今の描画と違えば（記録が null）、ここで照らす。
   for (const it of items) {
-    if (ops[it.key] !== 'update') continue
     const rec = L.issues[it.key]
-    const filled = fillBody(it.body, numberOf)
+    const h = filledHash(L, it)
+    if (!(ops[it.key] === 'update' || (ops[it.key] === 'create' && rec.body_hash !== h))) continue
     const remote = R.get(rec.number)
     rec.state = remote.state === 'closed' ? 'closed' : 'open'
-    const j = judgeRecorded(it.key, rec, remote, hashText(filled), L.dismissed)
+    const j = judgeRecorded(it.key, rec, remote, h, L.dismissed)
     if (j.question) { questions.push(j.question); continue }
-    if (j.op === 'update') R.update(rec.number, filled)
-    if (j.op !== 'keep') { rec.body_hash = hashText(filled); persist(H, L) }
+    if (j.op === 'update') R.update(rec.number, fillBody(it.body, numberOf))
+    if (j.op !== 'keep') { rec.body_hash = h; persist(H, L) }
   }
-  // 3. 完了の照合。問いが残れば needs_input。残らなければ、全ての Issue があり、phase が結ばれて並び、本文が今の描画か受け流した描画と合う。
+  // 4. 完了の照合。問いが残れば needs_input。残らなければ、全ての Issue があり、本文が今の描画か受け流した描画と合い、
+  //    GitHub の今の sub-issue に全ての phase が位相順に並ぶ。
   if (questions.length) return stop(H, L, 'needs_input', { reasons: ['受け流されていない問いがある'], questions })
   for (const it of items) {
     const rec = L.issues[it.key]
-    const h = rec && fillBody(it.body, numberOf) !== null ? hashText(fillBody(it.body, numberOf)) : null
-    if (!rec || !rec.linked || !rec.ordered || h === null || (rec.body_hash !== h && !dismissedNow(L, it.key, h))) {
-      throw new Error(`完了の照合に合わない: ${it.key}（手順の誤り）`)
-    }
+    const h = rec ? filledHash(L, it) : null
+    if (!rec || h === null || (rec.body_hash !== h && !dismissedNow(L, it.key, h))) throw new Error(`完了の照合に合わない: ${it.key}（手順の誤り）`)
   }
+  if (phases.length) {
+    const ids = R.subs(L.issues[PARENT].number).map((x) => x.id)
+    const want = phases.map((it) => L.issues[it.key].id)
+    if (!want.every((id) => ids.includes(id)) || orderMoves(ids, want).length) throw new Error('完了の照合に合わない: sub-issue の結びか並び（手順の誤りか、同じ時に人が並びを変えた）')
+  }
+  L.synced = { ...versions }
   return stop(H, L, 'complete')
+}
+
+function askApproval(H, L, hash, questions) {
+  const approve = { id: 'approve', text: `下書き out/issue/draft.json（指紋 ${hash}）を利用者が確かめて承認する`, hash }
+  return stop(H, L, 'needs_input', { reasons: ['作る・本文を直す・結ぶ・並べ直す操作に承認が要る'], questions: [approve, ...questions] })
 }
 
 const dismissedNow = (L, key, h) => ['edited', 'closed'].some((kind) => L.dismissed[`${kind}:${key}`] && L.dismissed[`${kind}:${key}`].hash === h)
 
-// 記録の無い Issue を作る。作る前に目印を探し、あれば採る（「再開」）。
-function ensureCreated(H, L, R, it, numberOf) {
+// 記録の無い Issue を作る。作る前に目印を探し、あれば採る（「再開」）。採った本文が今の描画と違えば、本文の記録を null（不明）にし、
+// 第 3 段で人が直した本文と同じに照らす（LoomIssue.tla の Adopt）。
+function ensureCreated(H, L, R, it) {
   const line = markerLine(L.marker, it.key)
-  const parent = L.issues[PARENT]
-  let found = null
-  let subs = []
-  if (isPhaseKey(it.key)) {
-    subs = R.subs(parent.number)
-    found = subs.find((x) => (x.body || '').includes(line)) || null
-  }
-  if (!found) found = R.list(L.since).find((x) => (x.body || '').includes(line)) || null
   const phase = isPhaseKey(it.key)
+  let found = null
+  if (phase) found = R.subs(L.issues[PARENT].number).find((x) => (x.body || '').includes(line)) || null
+  if (!found) found = R.list(L.since).find((x) => (x.body || '').includes(line)) || null
+  const body = fillBody(it.body, numberOfIn(L))
+  if (body === null) throw new Error(`${it.key} の依存先の番号が無い（位相順の誤り）`)
   if (found) {
+    const h = hashText(found.body || '')
     L.issues[it.key] = {
-      number: found.number, id: found.id, body_hash: hashText(found.body || ''),
-      linked: !phase || subs.some((x) => x.id === found.id), ordered: !phase, state: found.state === 'closed' ? 'closed' : 'open',
+      number: found.number, id: found.id, body_hash: h === hashText(body) ? h : null,
+      linked: !phase, ordered: !phase, state: found.state === 'closed' ? 'closed' : 'open',
     }
   } else {
-    const body = fillBody(it.body, numberOf)
-    if (body === null) throw new Error(`${it.key} の依存先の番号が無い（位相順の誤り）`)
     const x = R.create(it.title, body)
     L.issues[it.key] = { number: x.number, id: x.id, body_hash: hashText(body), linked: !phase, ordered: !phase, state: 'open' }
   }
-  persist(H, L)
-}
-
-function ensureLinked(H, L, R, key) {
-  const rec = L.issues[key]
-  if (rec.linked) return
-  const parent = L.issues[PARENT]
-  if (!R.subs(parent.number).some((x) => x.id === rec.id)) R.link(parent.number, rec.id)
-  rec.linked = true
-  persist(H, L)
-}
-
-// 位相順で 1 つ前の phase の後ろに置く。1 つ目は先頭に置く。今の sub-issue の並びが既にそうなら呼ばない。
-function ensureOrdered(H, L, R, key, prevKey) {
-  const rec = L.issues[key]
-  if (rec.ordered) return
-  const parent = L.issues[PARENT]
-  const ids = R.subs(parent.number).map((x) => x.id)
-  const at = ids.indexOf(rec.id)
-  if (prevKey === null) {
-    if (at !== 0) R.order(parent.number, rec.id, { before_id: ids[0] })
-  } else {
-    const prev = L.issues[prevKey].id
-    if (ids.indexOf(prev) + 1 !== at) R.order(parent.number, rec.id, { after_id: prev })
-  }
-  rec.ordered = true
   persist(H, L)
 }
 

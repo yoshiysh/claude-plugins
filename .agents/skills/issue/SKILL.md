@@ -37,9 +37,9 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
    ```
 
 2. `CLI next --state <stateDir>` を流し、`stop` で分ける。
-   - `complete`: 全ての Issue があり、結ばれて並び、本文が今の設計と合う。終わる。
+   - `complete`: 全ての Issue があり、GitHub の今の sub-issue に位相順に並び、本文が今の設計と合う。終わる。
    - `needs_input`: `questions` を見る。
-     - `approve`: `out/issue/draft.json` の題・本文・操作（`create`・`update`・`keep`）を利用者に示し、承認を受けたら `CLI answer --state <stateDir> --id approve --text <draft_hash>` を流して 2 に戻る。承認が無ければ止まる。
+     - `approve`: `out/issue/draft.json` の題・本文・操作（`op` の `create`・`update`・`keep`、親に結ぶ `link`、並びで動かす `reorder`）を利用者に示し、承認を受けたら `CLI answer --state <stateDir> --id approve --text <draft_hash>` を流して 2 に戻る。承認が無ければ止まる。
      - `edited:<鍵>`・`closed:<鍵>`・`removed:<鍵>`: その Issue を変えない問い。利用者が受け流すと決めたら `CLI dismiss --state <stateDir> --id <問いの id> --reason <理由>` を流して 2 に戻る。
    - `blocked`: `cause` と `reasons` を報告して止まる。`precondition` は goal か design をやり直す。`gh_failed` は原因を直してから 2 を呼び直せば、記録の続きから流れる。`sub_issues_unavailable` はその repo で sub-issue が使えない。
 3. 設計が変わったら 2 を呼び直す（同期）。
@@ -53,6 +53,9 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
 ## 限界
 
 - 再開で目印を探す一覧は 1 ページ（100 件）だけを読む。run の間に 100 件より多くの Issue が更新された repo では、落ちた後の再開で目印を見落として二重に作りうる。
+- 落ちた後に目印で採った Issue の本文が今の設計と違えば、人が直した本文と同じに `edited:<鍵>` を問う（設計を変えただけでも問う）。
+- 承認した下書きのままなら、人が外した・並べ替えた sub-issue は問わずに結び直し、並べ直す。
+- 絶対 path は決まった root（`/Users`・`/home`・`/tmp` など）の下だけを置き換える。他の root の下の path は本文に残る。
 - 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認。
 
 ## 参照

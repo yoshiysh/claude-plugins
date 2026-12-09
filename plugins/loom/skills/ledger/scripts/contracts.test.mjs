@@ -584,7 +584,7 @@ test('ISSUE・ISSUE_DRAFT のスキーマは鍵・目印・指紋・repo の形�
     assert.ok(check(ISSUE_SCHEMA, { ...issue, [k]: v }).length, k)
   }
   assert.ok(check(ISSUE_SCHEMA, { ...issue, issues: [{ ...issue.issues[0], key: 'U1' }] }).length, '鍵の形')
-  const draft = { schema: 1, hash: '0123456789abcdef', goal_version: 'g1', design_version: 'd1', landings_version: 'l1', items: [{ key: 'parent', title: 't', body: 'b', op: 'create', number: null }] }
+  const draft = { schema: 1, hash: '0123456789abcdef', goal_version: 'g1', design_version: 'd1', landings_version: 'l1', items: [{ key: 'parent', title: 't', body: 'b', op: 'create', number: null, link: false, reorder: false }] }
   assert.deepEqual(check(ISSUE_DRAFT_SCHEMA, draft), [])
   assert.ok(check(ISSUE_DRAFT_SCHEMA, { ...draft, items: [{ ...draft.items[0], op: 'close' }] }).length, '閉じる操作は無い')
 })

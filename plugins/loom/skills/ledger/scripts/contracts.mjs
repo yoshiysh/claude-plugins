@@ -412,7 +412,10 @@ export const ISSUE_DRAFT_SCHEMA = obj({
   goal_version: text,
   design_version: text,
   landings_version: text,
-  items: list(obj({ key: ISSUE_KEY, title: text, body: text, op: { type: 'string', enum: ['create', 'update', 'keep'] }, number: orNull({ type: 'int', min: 1 }) })),
+  items: list(obj({
+    key: ISSUE_KEY, title: text, body: text, op: { type: 'string', enum: ['create', 'update', 'keep'] }, number: orNull({ type: 'int', min: 1 }),
+    link: bool, reorder: bool, // 親に結ぶ・sub-issue の並びで動かす
+  })),
 })
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。

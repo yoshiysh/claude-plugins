@@ -71,32 +71,39 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
   - 依存する phase の Issue は `{{phase:<id>}}` の置き場で描き、作るときに `#<番号>` へ置き換える。依存先は位相順で先にできている。
 - phase が 1 つなら親だけを作る。このとき親の本文の末尾に、その phase の本文（目的を除く）を足す。
 - 目印: 本文の最後の行を `<!-- loom-issue <marker> <鍵> -->` にする。
-- 絶対 path: 本文の中の `/` で始まる path の語を、最後の要素（ファイルの名前）に置き換える。置き換えの後に絶対 path の形が残れば、下書きを書かず `blocked`（`cause: "absolute_path"`）。
+- 絶対 path: 作業ツリーの外の root（`Users`・`home`・`private`・`tmp`・`var`・`root`・`Volumes`・`opt`・`mnt`・`etc`・`srv`・`workspaces`・`Library`・`media`・`run`・`nix`）の後に 1 段以上続く path の語を、最後の要素（ファイルの名前）に置き換える。
+  - 語の始まりは、英数字・`.`・`~`・`-` 以外の文字の後（全角の句読点・括弧の後を含む）。`file://`・`file://localhost` の前置きも語に含める。語は空白・引用符・括弧（全角を含む）・読点・句点で切る。
+  - `/Users/<名前>`・`/home/<名前>` だけの語は利用者名なので、`（絶対 path）` に置き換える。
+  - root で始まらない `/` の語（`/api/v1/…`・`/healthz`）と、root だけの語（`/run`）は変えない。
+  - 次のどちらかなら下書きを書かず `blocked`（`cause: "absolute_path"`）。置き換えの後に、http(s) 以外の URL の中（`vscode://file/Users/…`）などに root の形が残る。置き換えの前に、root の直下の 1 段の後に空白が続く（`/Users/John Smith/…`。置き換えると名前の後半が残る）。
 - 長さ: GitHub の本文の上限（65536 字）を超える本文があれば `blocked`（`cause: "too_long"`）。本文を分けない。
 
 ## 承認
 
-- 下書きの指紋は、鍵ごとの題と置き場のままの本文を並べた JSON の `contentHash`（api.md「添付」と同じ式）。
-- 承認は台帳の `approved`（指紋）に持つ。`next` は、作る・本文を変える操作が残っていて、`approved` が今の下書きの指紋と違えば、`out/issue/draft.json` に下書きを書いて `needs_input`（問い `approve`）で止まる。goal か design の版、`landings_version` が変われば下書きの指紋が変わるので、前の承認はそのまま無効になる。
+- 下書きの指紋は、拠った goal・design の版と `landings_version`、鍵ごとの題と置き場のままの本文を並べた JSON の `contentHash`（api.md「添付」と同じ式）。版が変われば中身が同じでも指紋が変わり、前の承認は無効になる。操作（`op`・`link`・`reorder`）は指紋に入れない（落ちた後の呼び直しで操作が減っても、承認を取り直さないため）。
+- 承認は台帳の `approved`（指紋）に持つ。`next` は、作る・本文を直す・親に結ぶ・sub-issue の並びで動かす操作が 1 つでも残っていて、`approved` が今の下書きの指紋と違えば、`out/issue/draft.json` に下書きを書いて `needs_input`（問い `approve`）で止まる。
+- 承認の相手は `draft.json` に書いた下書きだけ。台帳の `draft` は `draft.json` を書いた後に更新するので、描いた後に GitHub を読めず止まっても、出力の `draft_hash` と `answer` が照らす指紋は利用者に見せた前の下書きのまま。
+- 承認の前に GitHub を読む（記録のある Issue の本文と状態、sub-issue の並び）。操作を決めるのに要るため。GitHub を変える呼び出しは承認の後だけ。
 - `answer --id approve --text <指紋>` だけが承認を書く。司令塔は、利用者の answer を中継したときだけこれを流す（loom.md「スキル loom」の回答の規則）。
 
 ## 発行の手順と記録
 
 承認が今の下書きと合うとき、`next` は残りの操作を次の順に 1 つずつ流し、1 つ終えるたびに台帳と `out/issue/issue.json` を書く。
 
-1. 親を作る（無ければ）。
-2. phase を位相順に、それぞれ「作る → 親に結ぶ → 並べる」。phase が 1 つなら phase の Issue を作らない。
-3. 本文が変わった Issue の本文を直す（[同期](#同期)）。
+1. 記録の無い親と phase を、位相順に作る（[再開](#再開)の目印を先に探す）。phase が 1 つなら phase の Issue を作らない。
+2. 親の sub-issue の一覧を読み、その中に無い phase を結ぶ。結んだ後の一覧を読み直し、phase の相対の順が位相順と違えば並べる。
+3. 本文が変わった Issue と、採った本文が今の描画と違う Issue を照らし、直すものだけ直す（[同期](#同期)）。
 
-- 並べる: 位相順で 2 つ目からの phase を、1 つ前の phase の sub-issue の後ろに置く（`after_id`）。1 つ目は先頭に置く（`before_id`。同期で先頭に phase が増えたとき）。並べる前に親の sub-issue の一覧を読み、既にその位置にあれば呼ばずに記録する。
-- 1 つの操作の記録は `{ number, id, body_hash, linked, ordered }` の対応する欄。`body_hash` は置き場を番号に置き換えた後の本文の `contentHash`。
-- 全ての Issue があり、phase の Issue が全て結ばれて並び、本文の指紋が今の描画と合う（か、その Issue の問いを受け流した）とき `complete`。
+- 結ぶ・並べるは、台帳の `linked`・`ordered` でなく GitHub の今の sub-issue の一覧から決める。人が外した・並べ替えた sub-issue も、既にある phase の位相順が変わった場合も、承認した下書きのとおりに戻す。
+- 並べる: 位相順で 1 つ目の phase を先頭に（`before_id`）、2 つ目からを 1 つ前の phase の後ろに（`after_id`）置く。既にその位置にあれば呼ばない。人が足した他の sub-issue は動かさない（1 つ目が先頭へ動くときだけ、その後ろになる）。手順は `issue-core.mjs` の `orderMoves`。
+- 1 つの操作の記録は `{ number, id, body_hash, linked, ordered }` の対応する欄。`body_hash` は置き場を番号に置き換えた後の本文の `contentHash`。`linked`・`ordered` は最後の `next` で揃えた結果の写しで、判断には使わない。
+- 全ての Issue があり、本文の指紋が今の描画と合い（か、その Issue の問いを受け流し）、GitHub の今の sub-issue の一覧に全ての phase が位相順に並ぶとき `complete`。sub-issue の一覧は完了の前に読み直す。手順の上では 2 で揃っているので、ここで合わなければ手順の誤りか、同じ時に人が並びを変えたとして終了状態 1 で止まる（止まり方の 3 つの形の外）。
 
 ## 再開
 
 - 記録の無い Issue を作る前に、目印を探す。親は repo の Issue の一覧（`state=all`、`since` より後）から、phase はまず親の sub-issue の一覧から、無ければ repo の一覧から探す。search の API は使わない。
-- 見つかれば作らずに採る（番号・id・本文の指紋を記録し、親の sub-issue の一覧にあれば結んだとも記録する）。
-- 結ぶ前に親の sub-issue の一覧を見て、既にあれば結んだと記録する。
+- 見つかれば作らずに採る（番号・id を記録する）。本文の指紋は、採った本文が今の描画と同じならその指紋を、違えば `null`（不明）を記録する。不明の本文は、作った後に人が直したのか、落ちた後に設計が変わったのかを見分けられないので、人が直した本文と同じに扱い、直さず `edited:<鍵>` を問う（`LoomIssue.tla` の `Adopt`）。
+- 結ぶ・並べるは毎回 GitHub の一覧から決めるので、結んだ後・並べた後に落ちても、呼び直しで二重に結ばない。
 - 本文を直す前に今の本文を読み、今の描画の指紋と同じなら直さずに記録する（直した後、記録の前に落ちた場合）。
 
 ## 同期
@@ -111,8 +118,12 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 | 閉じた Issue で、描画の指紋が記録と違う | 直さず `needs_input`（問い `closed:<鍵>`） |
 | 記録にあって今の `landings` に無い phase | 触らず `needs_input`（問い `removed:<鍵>`） |
 | phase が 1 から 2 以上に増えた | 親を直し、phase の Issue を作って結ぶ |
+| phase が 2 以上から 1 に減った | 親を直し（phase の本文が親に入る）、phase の Issue は触らず `needs_input`（問い `removed:<鍵>`。`landings` に残る phase は「親の本文へ入った」と問う） |
+| 既にある phase の位相順が変わった、人が sub-issue を並べ替えた | 承認の後に並べ直す（下書きの `reorder`） |
+| 人が phase の sub-issue を親から外した | 承認の後に結び直す（下書きの `link`）。下書きが承認したものと同じなら、承認を取り直さずに戻す |
 
-- `edited`・`closed`・`removed` の問いは `dismiss` で受け流す。受け流しは「鍵と、その時の描画の指紋」に結び、描画が変われば問い直す。
+- `edited`・`closed` の問いは `dismiss` で受け流す。受け流しは「鍵と、その時の描画の指紋」に結び、描画が変われば問い直す。
+- `removed` の問いの受け流しは鍵だけに結ぶ。一度受け流した phase は、`landings` に戻ってからまた消えても問い直さない（消えた phase の描画は無く、結ぶ指紋が無いため）。
 - 閉じる・開き直す・消す操作は持たない。
 
 ## 止まり方
@@ -121,7 +132,7 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 |---|---|
 | `complete` | 上の完了の条件 |
 | `needs_input` | 承認が無いか古い（問い `approve`）、または `edited`・`closed`・`removed` の問いが受け流されずに残る |
-| `blocked` | 前提の照合の失敗（`precondition`）、絶対 path（`absolute_path`）、長さ（`too_long`）、`gh` の失敗（`gh_failed`）、sub-issue の口が無い（`sub_issues_unavailable`。404 か 403） |
+| `blocked` | 前提の照合の失敗（`precondition`）、絶対 path（`absolute_path`）、長さ（`too_long`）、`gh` の失敗（`gh_failed`）、sub-issue の口が無い（`sub_issues_unavailable`。sub-issue の口の 404 か 403。rate limit の 403 は `gh_failed`） |
 
 - `blocked` の後の呼び直しは、記録の残りから続ける。
 - 1 回の `next` で流す操作の数に上限を置かない（操作ごとに記録するので、途中で止まっても失わない）。
@@ -132,8 +143,8 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 
 | 種類 | file | 中身 |
 |---|---|---|
-| `ISSUE` | `issue.json` | `repo`・`marker`・拠った `goal_version`・`design_version`・`landings_version`・`approved`（指紋か null）・`issues`（鍵ごとの `number`・`id`・`body_hash`・`linked`・`ordered`・`state`） |
-| `ISSUE_DRAFT` | `draft.json` | `hash`・拠った版・`items`（鍵ごとの `title`・`body`（置き場のまま）・`op`（`create`・`update`・`keep`）・`number`） |
+| `ISSUE` | `issue.json` | `repo`・`marker`・最後に `complete` まで同期した `goal_version`・`design_version`・`landings_version`（まだなら `-`）・`approved`（指紋か null）・`issues`（鍵ごとの `number`・`id`・`body_hash`（採った本文が描画と違えば null）・`linked`・`ordered`・`state`） |
+| `ISSUE_DRAFT` | `draft.json` | `hash`・拠った版・`items`（鍵ごとの `title`・`body`（置き場のまま）・`op`（`create`・`update`・`keep`）・`number`・`link`（親に結ぶ）・`reorder`（sub-issue の並びで動かす）） |
 | `ISSUE_STATUS` | `status.json` | status の共通の欄だけ |
 
 ## GitHub の口
@@ -151,20 +162,24 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 | 並べる | `PATCH repos/{o}/{r}/issues/{親}/sub_issues/priority`（`sub_issue_id` と `after_id` か `before_id`） |
 
 - 一覧は 1 ページ（100 件）だけを読む。`since` で絞るので、run の間に 100 件より多くの Issue が更新された repo では目印を見落とす。この限界は SKILL.md に書く。
+- `since` は `init` の時刻の 1 日前にする。手元の時計が GitHub より進んでいても、作った直後の Issue を一覧から落とさないため。
+- 偽の `gh` の一覧は `since`・`state`・`per_page` を見ずに全件を返す。一覧の 1 ページの限界と並びの順は、テストでは見えない。
 - 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認（loom-issue.md「未確認の前提」）。
 
 ## 形式モデル
 
-`tests/formal/loom-issue/` に、1 run の中の承認・作る・採る・結ぶ・並べる・本文を直すと、各操作の後の落ち、人の操作（本文を直す・閉じる）と設計の変更を TLA+ で書く。
+`tests/formal/loom-issue/` に、1 run の中の承認・作る・採る・結ぶ・並べる・本文を直すと、各操作の後の落ち、人の操作（本文を直す・閉じる・親から外す・並べ替える）と設計の変更を TLA+ で書く。結ぶ・並べると完了の照合は GitHub の今の並びから決める。
 
-- 不変条件: 二重に作らない（`NoDuplicate`）、結ばれない phase を残して complete にしない（`CompleteLinked`）、承認の前に作らない・変えない（`NoActWithoutApproval`）、閉じた Issue と人が直した本文を変えない（`NoTouchClosedOrEdited`）。
+- 不変条件: 二重に作らない（`NoDuplicate`）、GitHub の今の sub-issue で結ばれて並んでいない phase を残して complete にしない（`CompleteLinked`）、今の下書きの承認の前に作らない・結ばない・並べない・変えない（`NoActWithoutApproval`）、閉じた Issue と人が直した本文を変えない（`NoTouchClosedOrEdited`）。
 - 変異: 定数 `Mut` で 1 つずつ規則を外し、それぞれが対応する不変条件で落ちることを `check.sh` が確かめる。complete に届くことも確かめる。
 - 範囲: phase 2 つ、落ち 2 回、設計の変更 1 回。GitHub の一覧の遅れ、`gh` の失敗の種類、answer が利用者から来たことはモデルの外で、fixture とレビューで見る。
+- `check.sh` は `TLA2TOOLS` の jar の sha256 を `versions.mk` と照らしてから流す。
 
 ## テスト
 
-- `scripts/render.test.mjs`: 描画（並び・置き場・目印・確かめ方・phase 1 つ・絶対 path・長さ）。
-- `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する。
+- `scripts/render.test.mjs`: 描画（並び・置き場・目印・確かめ方・phase 1 つ・絶対 path の表・長さ）、下書きの指紋、`orderMoves` の全ての並べ替えからの収束。
+- `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する（`create`・`update`・`link`・`order` と、読むだけの `get`）。
+- 完了の前の sub-issue の読み直しは、手順の誤りへの守りで、それだけを外した変異はテストで落ちない（2 で揃えた後に人が並びを変える、を 1 回の `next` の中で再現できないため）。
 - 子 process の数を抑えるため、通しの run は 1 つの fixture の中で状況をつなげて確かめる。
 
 ## 公開までの置き場

@@ -60,19 +60,29 @@ export function phaseOrder(landings) {
 
 // ---- 本文の描き方（「本文の描き方」） ----
 
-const ABS_RE = /(^|[\s`'"([{<=,;|])(?:file:\/\/)?(\/[^\s`'"()[\]{}<>,;|]+)/g
-const RESIDUE_ROOTS = /\/(?:Users|home|private|tmp|var|root|Volumes|opt|mnt|etc)\//
-// 本文の中の / で始まる path の語を、最後の要素に置き換える。
+// 作業ツリーの外の絶対 path とみなす root。root の後に 1 段以上続く語だけを拾い、root で始まらない / の語（API の経路 /api/v1/…、/healthz）と
+// root だけの語（/run のようなコマンド名）は変えない。
+const ROOTS = 'Users|home|private|tmp|var|root|Volumes|opt|mnt|etc|srv|workspaces|Library|media|run|nix'
+// path の語の終わり。空白・引用符・括弧（全角を含む）・読点・句点で切る。
+const STOP = '\\s`\'"()\\[\\]{}<>（）「」『』【】、。，：；！？'
+const ABS_RE = new RegExp(`(?<![\\w.~-])(?:file://(?:localhost)?)?/(?:${ROOTS})/[^${STOP}]+`, 'g')
+export const ABS_PLACEHOLDER = '（絶対 path）'
+const HOME_ROOTS = new Set(['Users', 'home'])
+// 本文の中の絶対 path の語を、最後の要素に置き換える。home の直下の 1 段まで（/Users/alice）は利用者名なので決まった置き字にする。
 export function scrubAbsolute(text) {
-  return text.replace(ABS_RE, (_, pre, p) => {
-    const parts = p.split('/').filter(Boolean)
-    return pre + (parts.length ? parts[parts.length - 1] : '')
+  return text.replace(ABS_RE, (m) => {
+    const parts = m.replace(/^file:\/\/(?:localhost)?/, '').split('/').filter(Boolean)
+    return parts.length <= 2 && HOME_ROOTS.has(parts[0]) ? ABS_PLACEHOLDER : parts[parts.length - 1]
   })
 }
-// 置き換えの後に残った絶対 path の形（URL の中は除く）。
+const RESIDUE_RE = new RegExp(`/(?:${ROOTS})/`)
+// 置き換えの後に残った絶対 path の形。http(s) の URL は除き、他の scheme（file:・vscode: など）の中も拾う。
 export function absoluteResidue(text) {
-  return text.split(/\s+/).filter((tok) => !tok.includes('://') && RESIDUE_ROOTS.test(tok))
+  return text.replace(/https?:\/\/[^\s]+/g, ' ').split(new RegExp(`[${STOP}]+`)).filter((tok) => RESIDUE_RE.test(tok) && (tok.includes(':/') || /(^|[^\w.~-])\/(?:[A-Za-z]+)\//.test(tok)))
 }
+// 置き換えの前の本文で、root の直下の 1 段の後に空白が続く path（/Users/John Smith/…）。置き換えると利用者名の後半が残るので止める。
+const SPACED_RE = new RegExp(`(?<![\\w.~-])(?:file://(?:localhost)?)?/(?:${ROOTS})/[^${STOP}/]+ [^${STOP}/]+/`, 'g')
+export const spacedAbsolute = (text) => text.match(SPACED_RE) || []
 
 const firstLine = (s) => Array.from(String(s).split('\n')[0].trim()).slice(0, TITLE_MAX).join('')
 const bullets = (xs, f) => (xs.length ? xs.map((x) => `- ${f(x)}`).join('\n') : 'なし')
@@ -136,7 +146,9 @@ export function render(goal, design, docs, marker) {
   }
   const problems = []
   const out = items.map(({ key, title, lines, depends }) => {
-    const body = `${scrubAbsolute(lines.join('\n').trimEnd())}\n\n${markerLine(marker, key)}\n`
+    const raw = lines.join('\n').trimEnd()
+    for (const r of spacedAbsolute(`${title}\n${raw}`)) problems.push({ cause: 'absolute_path', detail: `${key}: 空白を含む絶対 path ${r}` })
+    const body = `${scrubAbsolute(raw)}\n\n${markerLine(marker, key)}\n`
     const t = scrubAbsolute(title)
     for (const r of absoluteResidue(`${t}\n${body}`)) problems.push({ cause: 'absolute_path', detail: `${key}: ${r}` })
     if (body.length > BODY_MAX) problems.push({ cause: 'too_long', detail: `${key}: ${body.length} 字` })
@@ -156,7 +168,29 @@ export function fillBody(body, numberOf) {
   return missing ? null : out
 }
 
-export const draftHash = (items) => hashText(JSON.stringify(items.map(({ key, title, body }) => ({ key, title, body }))))
+// 下書きの指紋。鍵・題・本文と、拠った goal・design・landings の版から作る（版が変われば中身が同じでも承認を取り直す）。
+export const draftHash = (items, versions) => hashText(JSON.stringify({
+  versions: [versions.goal_version, versions.design_version, versions.landings_version],
+  items: items.map(({ key, title, body }) => ({ key, title, body })),
+}))
+
+// sub-issue の今の並び（id の列）を、desired（phase の id の位相順）の相対順に直す動きの列。1 つ目は先頭へ、2 つ目からは 1 つ前の後ろへ。
+// 動かすたびに手元の並びも同じに動かし、既にそうなっている phase は動かさない。desired の id は全て ids にあること。
+// 返す: [{ id, before_id } | { id, after_id }]
+export function orderMoves(ids, desired) {
+  const cur = [...ids]
+  const moves = []
+  const move = (id, at) => { cur.splice(cur.indexOf(id), 1); cur.splice(at, 0, id) }
+  desired.forEach((id, i) => {
+    if (i === 0) {
+      if (cur.indexOf(id) !== 0) { moves.push({ id, before_id: cur[0] }); move(id, 0) }
+      return
+    }
+    const prev = desired[i - 1]
+    if (cur.indexOf(id) !== cur.indexOf(prev) + 1) { moves.push({ id, after_id: prev }); move(id, cur.indexOf(prev) + 1) }
+  })
+  return moves
+}
 
 // ---- 台帳と契約の形 ----
 
@@ -165,7 +199,8 @@ export function newLedger({ repo, marker, since }) {
     version: 1, rev: 0, cycle: 1, pending: null, calls: [], agents: [], events: [], fail_streak: 0, wave_seq: 0, hints_read: [], stopped: null,
     repo, marker, since,
     approved: null, // 承認した下書きの指紋
-    draft: null, // 最後に描いた下書き { hash, goal_version, design_version, landings_version }
+    draft: null, // 最後に描いて draft.json に書いた下書き { hash, goal_version, design_version, landings_version }
+    synced: null, // 最後に complete まで同期した版 { goal_version, design_version, landings_version }
     issues: {}, // 鍵 → { number, id, body_hash, linked, ordered, state }
     questions: [], // { id, text, hash }
     dismissed: {}, // 問いの id → { hash, reason }
@@ -185,7 +220,7 @@ export function ledgerProblems(L) {
 }
 
 export function issueContract(L) {
-  const d = L.draft || {}
+  const d = L.synced || {}
   return {
     schema: 1, repo: L.repo, marker: L.marker,
     goal_version: d.goal_version || '-', design_version: d.design_version || '-', landings_version: d.landings_version || '-',
@@ -219,9 +254,16 @@ export function judgeRecorded(key, rec, remote, renderHash, dismissed) {
   return dismissedFor(id) ? { op: 'keep' } : { op: 'keep', question: { id, text: `Issue #${rec.number} の本文が人の手で直されている。直さない`, hash: renderHash } }
 }
 
+// 受け流した removed の問いは、その phase が描画に戻っても問い直さない（指紋は描画でなくこの定数に結ぶ）。
 export const REMOVED_HASH = 'removed'
-export function removedQuestions(L, keys) {
+// 記録にあり今の描画の鍵に無い Issue の問い。landingIds は今の landings の phase の id（phase が 1 つになって親へ入った場合の文を分ける）。
+export function removedQuestions(L, keys, landingIds = []) {
   const now = new Set(keys)
-  return Object.keys(L.issues).filter((k) => !now.has(k)).map((k) => ({ id: `removed:${k}`, text: `Issue #${L.issues[k].number}（${k}）は今の landings に無い。触らない`, hash: REMOVED_HASH }))
-    .filter((q) => !(L.dismissed[q.id] && L.dismissed[q.id].hash === REMOVED_HASH))
+  const inLandings = new Set(landingIds.map(phaseKey))
+  return Object.keys(L.issues).filter((k) => !now.has(k)).map((k) => ({
+    id: `removed:${k}`, hash: REMOVED_HASH,
+    text: inLandings.has(k)
+      ? `Issue #${L.issues[k].number}（${k}）は、phase が 1 つになり親の本文へ入ったので使わない。触らない`
+      : `Issue #${L.issues[k].number}（${k}）は今の landings に無い。触らない`,
+  })).filter((q) => !(L.dismissed[q.id] && L.dismissed[q.id].hash === REMOVED_HASH))
 }

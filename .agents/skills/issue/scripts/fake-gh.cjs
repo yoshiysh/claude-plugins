@@ -59,7 +59,7 @@ if ((r = m(/^repos\/[^/]+\/[^/]+\/issues$/))) {
   }
 } else if ((r = m(/^repos\/[^/]+\/[^/]+\/issues\/(\d+)$/))) {
   const x = issueOf(r[1])
-  if (method === 'GET') out(view(x))
+  if (method === 'GET') { if (fault('get')) die('Server Error (HTTP 502)（注入: get）'); out(view(x)) }
   if (method === 'PATCH') mutate('update', () => { if (body.body !== undefined) x.body = body.body; return view(x) })
 } else if ((r = m(/^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/sub_issues$/))) {
   const subs = subsOf(r[1])

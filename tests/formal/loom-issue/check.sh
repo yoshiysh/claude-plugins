@@ -6,8 +6,14 @@
 #   mutant    規則を 1 つ外した変異（Mut）が、それぞれ対応する不変条件 1 つで落ちる。
 set -u
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-jar=${TLA2TOOLS:-$HOME/.local/share/tla/tla2tools.jar}
-[ -f "$jar" ] || { echo "check.sh: tla2tools.jar が無い: $jar（TLA2TOOLS で指す）" >&2; exit 1; }
+root=$(CDPATH= cd -- "$here/../../.." && pwd)
+jar=${TLA2TOOLS:?TLA2TOOLS に版を固定した tla2tools.jar の絶対パスを渡す（make setup-formal が tools/formal/ に置く）}
+[ -f "$jar" ] || { echo "check.sh: tla2tools.jar が無い: $jar" >&2; exit 1; }
+# jar の sha256 の正本は root の versions.mk（make setup-formal と CI も同じ値を使う）。
+expected_jar=$(sed -n 's/^TLA2TOOLS_SHA256 := //p' "$root/versions.mk")
+[ -n "$expected_jar" ] || { echo 'check.sh: versions.mk に TLA2TOOLS_SHA256 が無い' >&2; exit 1; }
+actual_jar=$(shasum -a 256 "$jar" | cut -d ' ' -f 1)
+[ "$actual_jar" = "$expected_jar" ] || { echo "check.sh: tla2tools.jar の sha256 が versions.mk と違う" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 cp "$here/LoomIssue.tla" "$here/MC.tla" "$work/"
@@ -32,12 +38,12 @@ for order in Two One; do
   if grep -q 'No error has been found' "$work/normal-$order.log"; then ok "normal $order"; else ng "normal $order" "normal-$order"; fi
 done
 
-for w in W_SyncDone W_DismissDone W_AdoptDone; do
+for w in W_SyncDone W_DismissDone W_AdoptDone W_RelinkDone; do
   run "witness-$w" Two none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness $w（届かない）" "witness-$w"; fi
 done
 
-for pair in nosearch:NoDuplicate noapproval:NoActWithoutApproval noremotecheck:NoTouchClosedOrEdited nocompletecheck:CompleteLinked; do
+for pair in nosearch:NoDuplicate noapproval:NoActWithoutApproval noremotecheck:NoTouchClosedOrEdited noadoptunknown:NoTouchClosedOrEdited nocompletecheck:CompleteLinked; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" Two "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant $mut（$inv で落ちない）" "mutant-$mut"; fi
