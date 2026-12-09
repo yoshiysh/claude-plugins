@@ -120,7 +120,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 ### test の変更
 
-- **`query` の `inputs`。** `unit` に `pins`（その単位の固定のファイル）を足し、`invariants: [{ id, text }]`（goal の契約の基準のうち `kind === 'invariant'` で、その単位の `covers` にあるもの）を足す。test の CLI は `readContract(stateDir, KIND.GOAL)` で goal の契約を読む（INV-3 (b) の、種類の定数を読み出しの API に渡す形）。固定の範囲は基準の本文が言い（goal の詳細設計の「`invariant` に欄を置かない」）、今の `covers` の id だけでは役に届かないため。goal の契約が無いとき（loom の外で test を単独で呼んだとき）は、`invariants` を空の配列にして query を拒まない。設計の契約の `pins` は design が goal の契約を照らした後にしか書かれないので、loom の流れでは goal の契約は必ずある。
+- **`query` の `inputs`。** `unit` に `pins`（その単位の固定のファイル）を足し、`invariants: [{ id, text }]`（`pins` が空でない単位では、goal の契約の基準のうち `kind === 'invariant'` で、その単位の `covers` にあるもの。`pins` が空の単位では空の配列。verify の e2e の `query` の `invariants` と同じ規則）を足す。test の CLI は `readContract(stateDir, KIND.GOAL)` で goal の契約を読む（INV-3 (b) の、種類の定数を読み出しの API に渡す形）。固定の範囲は基準の本文が言い（goal の詳細設計の「`invariant` に欄を置かない」）、今の `covers` の id だけでは役に届かないため。goal の契約が無いとき（loom の外で test を単独で呼んだとき）は、`invariants` を空の配列にして query を拒まない。設計の契約の `pins` は design が goal の契約を照らした後にしか書かれないので、loom の流れでは goal の契約は必ずある。
 - **`GUIDES.tests` に足す規則。**
   - `inputs.unit.pins` のファイルには、`inputs.invariants` の基準の本文が言う範囲の、今の実装の振る舞いを固定するテストを書く。期待値は今の実装を読んで、今の実装が返すものにする（設計のケースから決めない）。単位の公開の入口に具体的な入力を与え、利用者が観測できるものを確かめる規則（#326）はそのまま当てる。
   - 固定のファイルは今の実装で通り、実装の後も通ることを、verify が固定した argv で確かめる。型検査と lint は固定に数えない。
