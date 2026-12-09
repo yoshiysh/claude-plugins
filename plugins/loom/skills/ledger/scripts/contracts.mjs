@@ -290,6 +290,9 @@ export const DESIGN_SCHEMA = obj({
     copies: list(text),
     check: text,
   })),
+  // phase（着地の束）。version に入れず landings_version で指紋を持つ（docs/design/loom-issue.md「design の phase」）。
+  landings: list(obj({ id: text, purpose: text, depends_on: list(text), units: list(text) })),
+  landings_version: text,
 })
 const FILE_HASH = obj({ path: text, hash: text })
 const EVIDENCE_REF = obj({ path: text, description: text })

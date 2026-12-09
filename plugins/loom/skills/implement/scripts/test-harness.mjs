@@ -63,6 +63,8 @@ export function designFixture(docsDir, extra = {}) {
     ],
     contracts: [],
     copies: [],
+    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }],
+    landings_version: 'landings-v1',
     ...extra,
   }
 }

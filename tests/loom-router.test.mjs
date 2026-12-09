@@ -104,6 +104,8 @@ function designContract(goalVersion = 'gv1', version = 'dv1', repo = '/repo') {
     }],
     contracts: [],
     copies: [],
+    landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }],
+    landings_version: 'lv1',
   }
 }
 
