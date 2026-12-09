@@ -80,7 +80,7 @@ function goalContract(version = 'gv1', extra = {}) {
   }
 }
 
-function designContract(goalVersion = 'gv1', version = 'dv1', repo = '/repo') {
+function designContract(goalVersion = 'gv1', version = 'dv1') {
   return {
     schema: 1,
     goal_version: goalVersion,
@@ -193,7 +193,7 @@ test('設計の写し: 写しが契約の指紋と合わなければ、audit(des
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   assert.equal(run(['next', '--state', state]).output.skill, 'design')
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeFileSync(path.join(state, 'out', 'design', 'docs', 'U1.md'), '# 照合していない設計書\n')
   const n = run(['next', '--state', state])
@@ -225,7 +225,7 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.output.skill, 'design')
   assert.equal(n.output.mode, 'create')
   assert.deepEqual(n.output.pre_check, { skill: 'goal', command: 'next' })
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
 
   // 3. audit(design)
@@ -292,7 +292,7 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   // audit(design) が doc_mismatch (level 2) の必須欠陥を返す
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding({ id: 'F1', layer: '設計', claim_kind: 'doc_mismatch', evidence_level: 2 })] }))
@@ -324,7 +324,7 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   assert.equal(run(['next', '--state', state]).output.skill, 'goal')
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   // design が新しい版 dv2 になり、audit(design) が旧指紋のままなので再検査が指示される
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv2', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv2'))
   writeChildContract(state, 'design', 'status.json', baseStatus({ cycle: 2 }))
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'audit')
@@ -341,7 +341,7 @@ test('周の上限超過: cycles#<n> で needs_input 停止し、answer で延�
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '1'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
   writeChildContract(state, 'retro', 'status.json', baseStatus())
@@ -371,7 +371,7 @@ test('周の上限超過: cycles#<n> で needs_input 停止し、answer で延�
   run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal, '--max-cycles', '1'])
   writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1', env2.repo))
+  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(env2.state, 'design', 'status.json', baseStatus())
   writeChildContract(env2.state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
   writeChildContract(env2.state, 'retro', 'status.json', baseStatus())
@@ -455,7 +455,7 @@ test('verify(full) 失敗 → retro → implement rework と、audit(impl) の b
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '3'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'test', 'status.json', baseStatus({
@@ -584,7 +584,7 @@ test('--audit-phases で段を外すと skipped_audits に開示され、max-age
 
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 2 }))
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus({ agents_total: 2 }))
 
   // agents_total = 4 >= 3 なので limit で停止
@@ -630,7 +630,7 @@ test('totalAgents の audit 累積重複防止・残り起動数の子スキル�
   run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal])
   writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv2'))
   writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv2' }))
-  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1', env2.repo))
+  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(env2.state, 'design', 'status.json', baseStatus())
   const b = run(['next', '--state', env2.state])
   assert.equal(b.output.stop, 'blocked')
@@ -642,7 +642,7 @@ test('旧 Loom 実行の再開時は後段より先に Goal の Lean 照合を�
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract())
   writeChildContract(state, 'goal', 'status.json', baseStatus())
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus({ stopped: { stop: 'blocked', cause: 'failure', reasons: ['子スキルの停止'] } }))
   const halted = run(['next', '--state', state]).output
   assert.equal(halted.stop, 'blocked')
@@ -751,11 +751,10 @@ function before2({ a = ['ha1', false], b = ['hb1', true] } = {}) {
     ],
   })
 }
-function designContract2(repo) {
-  const d = designContract('gv1', 'dv1', repo)
+function designContract2() {
+  const d = designContract('gv1', 'dv1')
   d.units[0] = { ...d.units[0], tests: [A] }
   d.units.push({ ...d.units[0], id: 'U2', title: '機能 B', paths: ['b.mjs'], tests: [B], design_hash: 'dh2-dv1', file: 'docs/U2.md' })
-  d.files.push(path.join(repo, 'U2.md'))
   return d
 }
 
@@ -770,7 +769,7 @@ function setupBefore(t, { test = TEST_ARGV, extraInit = [], two = false, goal: g
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(state, 'goal', 'goal.json', goalDoc)
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', design ? design(repo) : (two ? designContract2(repo) : designContract('gv1', 'dv1', repo)))
+  writeChildContract(state, 'design', 'design.json', design ? design(repo) : (two ? designContract2() : designContract('gv1', 'dv1')))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'test', 'status.json', two ? testStatus2() : testStatusDone())
@@ -1070,13 +1069,13 @@ const INV_CRITERION = { id: 'AC1', text: '機能 A の今の振る舞いを変�
 const invGoal = () => goalContract('gv1', { criteria: [INV_CRITERION] })
 // 設計の契約の U1 に pins を置き、covers を振る舞い不変の基準 AC1 にする。
 const pinsDesign = (pins = [PIN_P], tests = ['app.test.mjs']) => (repo) => {
-  const d = designContract('gv1', 'dv1', repo)
+  const d = designContract('gv1', 'dv1')
   d.units[0] = { ...d.units[0], tests, pins, covers: ['AC1'] }
   return d
 }
 // 2 単位（U1 の a は固定のファイル、U2 の b は変わるケースのテスト）。
 const pinsDesign2 = (repo) => {
-  const d = designContract2(repo)
+  const d = designContract2()
   d.units[0] = { ...d.units[0], pins: [A], covers: ['AC1'] }
   d.units[1] = { ...d.units[1], pins: [], covers: ['AC1'] }
   return d
