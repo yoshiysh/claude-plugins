@@ -75,7 +75,7 @@ export function scrubAbsolute(text) {
     return parts.length >= 2 && HOME_ROOTS.has(parts[parts.length - 2]) ? ABS_PLACEHOLDER : parts[parts.length - 1]
   })
 }
-const ROOT_START_RE = new RegExp(`(?<![\\w.~-])/(?:${ROOTS})/`)
+const ROOT_START_RE = new RegExp(`(?<![\\w.~-])/(?:${ROOTS})/[^${STOP}]`)
 const RESIDUE_RE = new RegExp(`/(?:${ROOTS})/`)
 // 置き換えの後に残った絶対 path の形。語の始まりの root と、http(s) 以外の scheme（file:・vscode: など）の中の root を拾う。
 // 語の途中の root（API の経路 /api/home/feed）は拾わない。

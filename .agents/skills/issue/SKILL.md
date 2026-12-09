@@ -56,8 +56,8 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
 - 再開で目印を探す一覧は 1 ページ（100 件）だけを読む。run の間に 100 件より多くの Issue が更新された repo では、落ちた後の再開で目印を見落として二重に作りうる。
 - 落ちた後に目印で採った Issue の本文が今の設計と違えば、人が直した本文と同じに `edited:<鍵>` を問う（設計を変えただけでも問う）。
 - 承認した下書きのままなら、人が外した・並べ替えた sub-issue は問わずに結び直し、並べ直す。
-- 絶対 path は決まった root（`/Users`・`/home`・`/tmp` など）の下だけを置き換える。他の root の下の path は本文に残る。
-- 人が phase の Issue を別の親の sub-issue へ移すと、結び直しが GitHub に拒まれ `gh_failed` が続く。元の親へ戻すか、その phase を設計から外す。
+- 絶対 path は決まった root（`/Users`・`/home`・`/tmp` など）の下だけを置き換える。他の root の下の path と Windows の path は本文に残る。
+- 人が phase の Issue を別の親の sub-issue へ移すと、結び直しが GitHub に拒まれうる（未確認）。拒まれれば `gh_failed` が続く。元の親へ戻すか、その phase を設計から外す。
 - 本物の repo での通しと、作った直後の Issue が一覧に返ること、sub-issue の一覧が並びの順で返ることは未確認。
 
 ## 参照

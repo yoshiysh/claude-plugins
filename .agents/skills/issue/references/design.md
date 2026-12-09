@@ -76,7 +76,8 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
   - 最後の要素が `Users`・`home` の直下（`/Users/<名前>`・`/mnt/c/Users/<名前>`）なら利用者名なので、`（絶対 path）` に置き換える。
   - 語の途中の root（`/api/home/feed`・`/static/media/x.png`）、root で始まらない `/` の語（`/healthz`）、root だけの語（`/run`）は変えない。
   - 次のどちらかなら下書きを書かず `blocked`（`cause: "absolute_path"`）。置き換えの後に、語の始まりの root か、http(s) 以外の URL の中（`vscode://file/Users/…`）の root が残る。置き換えの前に、`Users`・`home` の直下の名前に空白が続く（`/Users/John Smith`。置き換えると名前の後半が残る。名前の後に空白と文が続く `/Users/alice は…` も止める）。
-  - 限界: 列挙に無い root の下の path（`/data/…`・`/usr/…`）は置き換えず本文に残る。loom-issue.md「作業ツリーの外の絶対 path は置き換える」は、この列挙の範囲で満たす。
+  - 限界: 列挙に無い root の下の path（`/data/…`・`/usr/…`）と Windows の path（`C:\Users\…`）は置き換えず本文に残る（loom-issue.md の本文の判断のとおり）。
+  - root だけの語（`/tmp/`）は path を指さないので、変えず止めもしない。
 - 長さ: GitHub の本文の上限（65536 字）を超える本文があれば `blocked`（`cause: "too_long"`）。本文を分けない。
 
 ## 承認

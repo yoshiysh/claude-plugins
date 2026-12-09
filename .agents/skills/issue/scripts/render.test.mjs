@@ -98,6 +98,9 @@ test('絶対 path は最後の要素に置き換え、置き換えで消えな�
     ['`GET /api/home/feed`', '`GET /api/home/feed`'],
     ['/static/media/logo.png', '/static/media/logo.png'],
     ['/v1/run/123', '/v1/run/123'],
+    // root だけの語（後に段が無い）は path を指さないので変えず、止めもしない。
+    ['`/tmp/`', '`/tmp/`'],
+    ['一時ファイルは /tmp/ に置く', '一時ファイルは /tmp/ に置く'],
   ]
   for (const [input, want] of cases) {
     assert.equal(scrubAbsolute(input), want, input)
@@ -114,6 +117,8 @@ test('絶対 path は最後の要素に置き換え、置き換えで消えな�
     ['/Users/John Smith', '/Users/John Smith'],
     ['/Users/Mary Jane Watson/x.md', '/Users/Mary Jane Watson'],
     ['/mnt/c/Users/John Smith/plan.md', '/mnt/c/Users/John Smith'],
+    // 名前の後に空白と文が続く形も、名前の続きと見分けられないので止める。
+    ['/home/ubuntu で動かす', '/home/ubuntu で動かす'],
   ]) assert.deepEqual(spacedAbsolute(input), [want], input)
   // home の外の path の後の文は止めない。
   for (const input of ['/var/log and/or stdout', '/tmp/in.csv を読み/書きする', '/api/home/feed bar']) assert.deepEqual(spacedAbsolute(input), [], input)
