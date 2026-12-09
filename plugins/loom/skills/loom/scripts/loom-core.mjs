@@ -430,6 +430,12 @@ export function decide(L, snap0) {
     return { action: 'rework', skill: rw.skill, file: rw.file, summary: rw.summary, payload: rw.payload }
   }
 
+  // 3.5 mode === 'plan': issue の next は repo を受けず、issue の台帳の repo に Issue を作る。
+  // 同じ stateDir に別の repo の issue の台帳があれば、その下書きの承認を求める前に止める（--issue-repo を黙って無視しない）。
+  if (L.mode === 'plan' && snap.issue && snap.issue.repo !== L.issue_repo) {
+    return stop('blocked', [`issue の台帳の repo（${snap.issue.repo}）が --issue-repo（${L.issue_repo}）と違う。新しい stateDir でやり直す`], { cause: 'issue_repo_mismatch' })
+  }
+
   // 4. 子スキルの異常停止（needs_input / blocked / limit）はそのまま上へ返して止める
   const halts = childHalts(snap)
   if (halts.length) {

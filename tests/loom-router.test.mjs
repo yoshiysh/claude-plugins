@@ -782,6 +782,22 @@ test('plan: issue の approve に答えて止まりが外れた（stopped: null�
   assert.equal(n.output.command, 'next')
 })
 
+test('plan: issue の台帳の repo が --issue-repo と違えば、下書きの承認を返す前に issue_repo_mismatch で止まる', (t) => {
+  const { state } = initPlan(t)
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  writeChildContract(state, 'issue', 'issue.json', { ...issueContract(), repo: 'octo/other-repo' })
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'issue_repo_mismatch')
+  assert.match(n.output.reasons[0], /octo\/other-repo/)
+  // complete でも同じ（別の repo の Issue で complete にしない）。
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0 }))
+  assert.equal(run(['next', '--state', state]).output.cause, 'issue_repo_mismatch')
+})
+
 test('plan: audit(design) に必須の欠陥があれば、issue より先に retro を呼ぶ（create と同じ差し戻し）', (t) => {
   const { state } = initPlan(t)
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
