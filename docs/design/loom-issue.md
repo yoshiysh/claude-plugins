@@ -23,7 +23,7 @@
 
 - 判断：方式設計の役は、単位を phase（1 つの PR として着地させる束）にまとめ、phase ごとに目的を 1 文で書く（決定 8）。単位は「1 体が 1 回で設計・実装・検査できる大きさ」で、PR として単独で着地できる大きさとは違うので、単位をそのまま Issue に写さない。scripts は、全ての単位がちょうど 1 つの phase に入ること、単位の `depends_on` の先と `test_uses` の持ち主が同じ phase か前の phase にあることを照らし、合わなければ方式設計を受理しない。持ち主の無い `test_uses`（どの単位も持たない既存のテストやファイル）は照らさない。phase の id は方式設計の役が付け、方式設計のやり直しでは既にある id を保つ（issue は id で Issue と対応づける）。phase は mode によらず毎回書く（plan のときだけ書く分岐を置かない）。implement の順は今のまま依存の順で、phase は変えない。
 - 判断：phase は design の版に入れず、別の指紋（phase の指紋）を契約に持つ。版に入れると、束ね方だけの変更で test と implement が古いと判じられて呼び直されるため（loom の `next` は design の版の一致で古さを判じる）。issue は design の版と phase の指紋の両方に結ぶ。契約の欄の名前は、audit の段（`--phase`・`phase.json`）と混ざらない名にする（下の層）。
-- 判断：完了のとき、設計の写しを `out/design/` へ出し、各ファイルの指紋を契約の `files` に書く。`<stateDir>/design/docs/` は `next` のたびに描き直す design 自身の置き場で、ほかのスキルは読めない（INV-4）。完了の時点の写しを契約の側に置けば、読む側は契約の版と同じ時点の設計書を指紋で確かめて読める。
+- 判断：完了のとき、設計の写しを `out/design/` へ出し、各ファイルの指紋を契約の `files` に書く。今は、契約の `files`・`arch_file`・`units[].file` が `<stateDir>/design/docs/` の絶対 path で（`design-core.mjs`）、ほかのスキルがその path をそのまま読んでいる。loom は `files` を設計の検査の対象にし（`loom-cli.mjs`）、test・implement・verify は `arch_file` と `units[].file` を役に渡す。`design/docs/` は `next` のたびに描き直す design 自身の置き場なので、読む時点によっては、契約の版より新しい、照合していない設計書を読むことになる。完了の時点の写しを `out/design/` に置き、3 つの欄をその写しと指紋を指す形に変え、読み手を全てそちらへ移す（S12）。移し終えたら、`design/docs/` を指す path を、design のほかのスキルの scripts も契約も持たない（INV-4 を、置き場の規則としてだけでなく契約の形で守る）。
 
 ## スキル issue
 
@@ -54,8 +54,9 @@
 
 依存は S5・S9（[実装の順序](loom.md#実装の順序)）。
 
-- やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
+- やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出し、契約の `files`・`arch_file`・`units[].file` をその写しと指紋を指す新しい形にする。今の読み手（loom の設計の検査の対象、test・implement・verify が役に渡す `arch_file` と `units[].file`）を新しい形へ移し、`plugins/loom/skills/design/references/design.md` の下流の読み方の記述を直す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
 - 完了の条件：
+  - design の契約：`files`・`arch_file`・`units[].file` が全て `out/design/` の写しを指し、指紋が中身と合う。loom・test・implement・verify の scripts と契約に `design/docs/` を指す path が無いことを、INV-4 の静的な検査（今は ledger の外の `readLog` の参照を違反にする）に、design のほかのスキルの scripts での `design/docs` の参照を違反にする規則を足して確かめる。読み手を移した後も、既にある loom・test・implement・verify のテストが通る。
   - design：phase に入らない単位、後の phase の単位に依存する単位、後の phase にあるテストの持ち主を使う単位を含む方式設計を、それぞれ受理しない。
   - issue：`gh` を PATH の差し替えに置いた fixture で、次を確かめる。承認の前に `gh` を呼ばない。作成の途中で落とした run を呼び直しても二重に作らない（記録の前に落ちた場合を含む）。design の版を変えた run で、本文が変わった開いている Issue だけを更新し、閉じた Issue の変更・消えた phase・GitHub 上で人が直した本文で needs_input を返す。sub-issue の作成・結び・並べの失敗で blocked になり、呼び直しで残りの操作から続く。phase が 1 つなら sub-issue を作らず、親に詳細設計が載る。本文に絶対 path が無い。指紋の合わない設計書の写しで init を拒む。
   - issue の発行・再開・同期の状態機械を形式モデルに書き、TLC で不変条件（二重に作らない、結ばれない子を残したまま complete にしない、承認の前に作らない・変えない、閉じた Issue と人が直した本文を変えない）を照らし、規則を壊した変異で落ちることを示す。モデルは 1 run の中の作る・結ぶ・並べる・本文の更新と、各操作の後の落ちを持ち、phase の数と呼び直しの回数を小さく区切る。GitHub の側の遅れ・失敗の種類と、answer が利用者から来たことはモデルの外で、fixture とレビューで見る（モデルとの対応・探索範囲・未検証の部分を S12 の成果に書く）。
