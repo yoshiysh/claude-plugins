@@ -348,7 +348,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - design：「テストのファイルの置き方（#326）」の 1 つ目の規則の行。
 - verify：「実装の前の実行」の規則（全ての `T` に落ちることを求める文）と、#327 を test の契約の役割の欄で載せるとした退けた案の文、「落ちた理由」の判定の要る行の条件、契約の表の `before`・`after` と `ok` の文、CLI の `next` の待ちの条件と `decide` の順、「流す回数と上限」の回数、「限界」の実装の後に書き直したテストの行。
 - loom：「テストの argv」の `--test` が無い run の文、関門の「同じなら implement へ進む」と「`before.readable` が偽なら implement へ進む」の文、「verify が落ちた」の読み分けの表、`vFullDone` の文。
-- goal：「後段が読む欄」の表の、#327 の行の読む側（verify の scripts でなく、design の scripts・test の役・loom の scripts が `kind: 'invariant'` を読む）。
+- goal：「後段が読む欄」の表の、#327 の行の読む側（design の scripts・test の役・loom の scripts・verify の scripts と実行役が `kind: 'invariant'` を読む。verify の前後の照合の期待は種類でなく `pins` で決まる）。
 
 ### 却下した案
 

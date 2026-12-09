@@ -242,7 +242,8 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 | loom の scripts | `kind: 'invariant'` | create・update で `--test` が無ければ goal の直後に止める（#327） |
 | test の役 | `kind: 'repro'`、`symptom` と本文 | 症状で落ち、本文の振る舞いで通る再現のテストを書く（#328） |
 | verify の実行役 | `symptom` | 設計の前に症状を起こして示す。試し尽くしても起きなければ needs_input（決定 5。#328） |
-| verify の scripts | `kind: 'repro'` | 固定したテストの argv で、実装の前と後の結果を照らす（#328）。#327 では verify は種類を読まず、設計の `pins` を読む |
+| verify の scripts | `kind: 'repro'` | 固定したテストの argv で、実装の前と後の結果を照らす（#328）。#327 の前後の照合の期待（実装の前も後も通る）は種類でなく設計の `pins` で決まる |
+| verify の scripts と実行役 | `kind: 'invariant'` と本文 | e2e の `query` が、固定のファイルを持つ単位の covers にある振る舞い不変の基準を `inputs.tests.units[].invariants` で渡し、実行役が変異を基準の範囲で選ぶ（#327） |
 | verify の scripts と実行役 | `fail` と本文 | 基準の id で対応づけた固定の測定の argv の結果を `fail` で判定し、実行役が吟味する（#329） |
 
 ### Issue のコメントの 3 点への答え
