@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, pinSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
@@ -180,14 +180,6 @@ export function switchedTests(L) {
   if (!L.tests_now) return []
   return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: u.id, path: x.path, hash: x.hash }))).sort(byPath)
 }
-// 設計の全ての単位の pins の和（path の順。#327 の固定のファイル）。
-export const pinsOf = (L) => [...new Set(arr(L.units).flatMap((u) => arr(u.pins)))].sort()
-// T が全て固定のファイルの単位か（#327。生き残った変異で出来事を残さない）。
-export function pinOnlyUnit(L, unitId) {
-  const pins = new Set(pinsOf(L))
-  const mine = switchedTests(L).filter((f) => f.unit === unitId)
-  return mine.length > 0 && mine.every((f) => pins.has(f.path))
-}
 // 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。固定のファイルは除く（#327）。
 export function reasonsTodo(L) {
   const R = L.before_run
@@ -231,9 +223,9 @@ export function addReproFindings(L, findings) {
 }
 
 const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
-  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinsOf(L)))
+  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinSets(L.units).pins))
 // 実装の後に固定のファイルを流す段（#327）。
-const afterPending = (L) => L.mode === 'full' && !!L.test && pinsOf(L).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
+const afterPending = (L) => L.mode === 'full' && !!L.test && pinSets(L.units).pins.length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
 export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
@@ -270,9 +262,8 @@ function mutantProblems(L, mutants, readRepo) {
   const p = []
   const count = {}
   const withT = new Set(switchedTests(L).map((f) => f.unit))
-  // 固定のファイルを T に持つ単位は変異が 1 件以上要る（#327）。
-  const pins = new Set(pinsOf(L))
-  for (const id of new Set(switchedTests(L).filter((f) => pins.has(f.path)).map((f) => f.unit))) {
+  // 固定のファイルを T に持つ単位は変異が 1 件以上要る（#327）。所属は設計の契約で決める（pins は tests の部分集合で test_uses に無い）。
+  for (const id of arr(L.units).filter((u) => arr(u.pins).length).map((u) => u.id)) {
     if (!mutants.some((m) => m.unit === id)) p.push(`単位 ${id} は固定のファイルを持つが、変異が 0 件（固定のファイルの強さを確かめる変異が 1 件以上要る）`)
   }
   mutants.forEach((m, i) => {
@@ -398,7 +389,7 @@ function powerUnseen(L) {
   const u = []
   if (!L.test) {
     if (L.mode !== 'repro') u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
-    if (L.mode === 'full' && pinsOf(L).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストを実装の後に流していない' })
+    if (L.mode === 'full' && pinSets(L.units).pins.length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストを実装の後に流していない' })
     return u
   }
   if (beforePending(L)) u.push({ what: 'before', why: '実装の前の実行が未完了' })

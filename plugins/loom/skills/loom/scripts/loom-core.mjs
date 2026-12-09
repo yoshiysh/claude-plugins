@@ -2,7 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { goalVerified } from '../../ledger/scripts/api.mjs'
+import { goalVerified, invariantIds, pinSets } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -317,24 +317,13 @@ function stayedBefore(snap) {
   return arr(B.results).filter((r) => r.ok === false && cur.get(r.path) === r.hash).map((r) => r.path)
 }
 // ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の loom の変更） ----------------
-// 設計の契約の全ての単位の pins の和（path の順）。
-const pinsUnion = (design) => [...new Set(arr(design && design.units).flatMap((u) => arr(u.pins)))].sort()
-// T が全て設計の pins にある単位の id（T は単位の tests から、どれかの単位の test_uses にあるものを除いたもの）。
-function pinOnlyUnits(design) {
-  const units = arr(design && design.units)
-  const uses = new Set(units.flatMap((u) => arr(u.test_uses)))
-  const pins = new Set(pinsUnion(design))
-  return new Set(units.filter((u) => {
-    const T = arr(u.tests).filter((f) => !uses.has(f))
-    return T.length > 0 && T.every((f) => pins.has(f))
-  }).map((u) => u.id))
-}
+// 固定のファイルの和（pins）と、T が全て固定のファイルの単位（pin_only）は、ledger の pinSets で設計の契約から決める（test の references/design.md「共有の判定」）。
 // 固定のファイルのうち、今の中身の緑の記録（実装の前に 0 で終わった、今の test の契約と同じ hash の行）が無いもの。
 export function pinGaps(snap) {
   const B = snap.verifyStatus && snap.verifyStatus.before
   const cur = currentTestHash(snap.testStatus)
   const gaps = []
-  for (const p of pinsUnion(snap.design)) {
+  for (const p of pinSets(snap.design && snap.design.units).pins) {
     const row = B ? arr(B.results).find((r) => r.path === p) : null
     let why = null
     if (!B || !arr(B.pins).includes(p)) why = '実装の前に固定のテストとして流していない'
@@ -352,7 +341,7 @@ function pinMutantItems(snap) {
   const v = snap.verifyStatus
   const M = v && v.mutants
   if (!M || M.key !== v.impl_key) return []
-  const only = pinOnlyUnits(snap.design)
+  const only = new Set(pinSets(snap.design && snap.design.units).pin_only)
   const byUnit = new Map()
   for (const r of arr(M.results)) {
     if (r.verdict !== 'survived' || !only.has(r.unit)) continue
@@ -365,7 +354,7 @@ function pinMutantItems(snap) {
 // 関門の retro を経ても同じ中身のまま実装へ進んだファイル。固定のファイルは赤のまま進まないので開示しない（#327）。
 const passedBefore = (L, snap) => {
   if (!L.test || L.retro_done['verify:before'] !== beforeGateKey(snap)) return []
-  const pins = new Set(pinsUnion(snap.design))
+  const pins = new Set(pinSets(snap.design && snap.design.units).pins)
   return stayedBefore(snap).filter((p) => !pins.has(p))
 }
 const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
@@ -387,7 +376,7 @@ export function verifyHasFailure(verifyStatus, testStatus, design = null) {
   if (A && A.key === verifyStatus.impl_key && arr(A.results).some((r) => r.ok === false)) return true
   // T が全て固定のファイルの単位の生き残りは数えず、利用者に問う（#327）。
   const M = verifyStatus.mutants
-  const only = pinOnlyUnits(design)
+  const only = new Set(pinSets(design && design.units).pin_only)
   if (M && M.key === verifyStatus.impl_key && arr(M.results).some((r) => r.verdict === 'survived' && !only.has(r.unit))) return true
   return false
 }
@@ -462,9 +451,9 @@ export function decide(L, snap) {
   }
 
   // 6.5 振る舞い不変の基準があるのにテストの argv が無い（#327）。design・audit・test を起動する前に止める。
-  const invariantIds = arr(snap.goal.criteria).filter((c) => c.kind === 'invariant').map((c) => c.id)
-  if (!L.test && invariantIds.length) {
-    return stop('blocked', [`振る舞い不変の基準（${invariantIds.join('・')}）があるのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'invariant_without_test' })
+  const invIds = invariantIds(snap.goal)
+  if (!L.test && invIds.length) {
+    return stop('blocked', [`振る舞い不変の基準（${invIds.join('・')}）があるのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'invariant_without_test' })
   }
 
   // 7. mode === 'update' の現状検査（baseline）
@@ -529,7 +518,7 @@ export function decide(L, snap) {
     const done = v && v.stopped && v.stopped.stop === 'complete'
     // before.pins が今の設計の pins の和と違えば、固定のファイルの期待が変わったので流し直す（#327）。
     const fresh = done && (v.before === null ? v.mode === 'before'
-      : hashKey(v.before.tests_hash) === hashKey(testsUnion(snap.testStatus)) && JSON.stringify(arr(v.before.pins)) === JSON.stringify(pinsUnion(snap.design)))
+      : hashKey(v.before.tests_hash) === hashKey(testsUnion(snap.testStatus)) && JSON.stringify(arr(v.before.pins)) === JSON.stringify(pinSets(snap.design && snap.design.units).pins))
     if (!fresh) return { action: 'call', skill: 'verify', mode: 'before', initialized: !!v }
     // verify の台帳がテストの argv 無しで開かれていると before を流さずに complete する。呼び直しても変わらない。
     if (v.mode === 'before' && v.before === null) {

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testsTodo, unitList,
@@ -352,12 +352,9 @@ function cmdQuery(o) {
     inputs: (L) => {
       const u = L.units[taskId]
       if (!u) throw fail(`存在しない単位の task: ${taskId}`)
-      // 固定のファイルを持つ単位の振る舞い不変の基準（#327）。goal の契約が無い（loom の外で単独で呼んだ）ときは空の配列にして拒まない。
-      const goal = readContract(need(o, 'state'), KIND.GOAL)
+      // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無い（loom の外で単独で呼んだ）ときは null を渡し、空の配列になる。
       const pins = arr(u.pins)
-      const invariants = goal && pins.length
-        ? arr(goal.criteria).filter((c) => c.kind === 'invariant' && arr(u.covers).includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
-        : []
+      const invariants = unitInvariants(readContract(need(o, 'state'), KIND.GOAL), u)
       return {
         ok: true,
         inputs: {

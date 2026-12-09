@@ -96,6 +96,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | 名前 | 意味 |
 |---|---|
 | `goalVerified(goal, status) → boolean` | Goal が完了し、契約版が Lean の照合済み版と一致するかを返す |
+| `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
+| `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
+| `unitInvariants(goal, unit) → [{ id, text }]` | goal が null か `unit.pins` が空なら空。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準の `id` と `text`（`criteria` の順） |
 | `LedgerError` | 拒否。`extra.busy` が true なら lock の待ち切れ。各スキルの CLI はこれを自分の終了状態（今の 2・3）に写す |
 | `MAX_ATTEMPTS`（2）・`UNIT_MAX_BYTES`（500000） | 今の値のまま |
 | `addEvent(L, { stage, kind, text, ref = null, unit = null }) → event` | 出来事を `L.events` に足す。形は 1 つに決める（下の「出来事の形」） |

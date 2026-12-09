@@ -7,11 +7,11 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
-  pinOnlyUnit, pinsOf, reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
+  reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -346,13 +346,19 @@ function restore(H, plan, rel) {
   }
 }
 
+// 比べる元（before・after の共通の前半）: T を全て除いた写しを流す。0 以外か終了コードが無ければ読めない理由を返し、0 なら null。
+function runBase(H, plan, exec) {
+  for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
+  const base = exec('base')
+  return base.code !== 0 ? `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}` : null
+}
+
 // 実装の前の実行: T を全て除いた写しを比べる元にし、T のファイルを 1 つずつ戻して流す。
 // 期待は役割ごと（#327）: 固定のファイル（plan.pins）は 0 で、それ以外は 0 以外で ok: true。
 function runBefore(H, plan, exec) {
+  const why = runBase(H, plan, exec)
+  if (why) return { why, results: [] }
   const pins = new Set(plan.pins)
-  for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
-  const base = exec('base')
-  if (base.code !== 0) return { why: `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}`, results: [] }
   const results = plan.T.map((f, i) => {
     restore(H, plan, f.path)
     const name = `f${i + 1}`
@@ -366,9 +372,8 @@ function runBefore(H, plan, exec) {
 
 // 実装の後の固定のファイル（#327）: T を全て除いた写しを比べる元にし、固定のファイルだけを 1 つずつ戻して流す。0 で ok: true。
 function runAfter(H, plan, exec) {
-  for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
-  const base = exec('base')
-  if (base.code !== 0) return { why: `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}`, results: [] }
+  const why = runBase(H, plan, exec)
+  if (why) return { why, results: [] }
   const pins = new Set(plan.pins)
   const results = plan.T.filter((f) => pins.has(f.path)).map((f, i) => {
     restore(H, plan, f.path)
@@ -432,7 +437,7 @@ function cmdRunTests(o) {
     L.test_seq += 1
     P.run = L.test_seq
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinsOf(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -499,7 +504,7 @@ function cmdRunTests(o) {
       L.mutants_run = { key: plan.key, readable, why, baseline, results }
       for (const r of results) {
         // T が全て固定のファイルの単位の生き残りは出来事を残さず、loom が利用者に問う（#327）。
-        if (r.verdict === 'survived' && !pinOnlyUnit(L, r.unit)) addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
+        if (r.verdict === 'survived' && !pinSets(L.units).pin_only.includes(r.unit)) addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
       }
     }
     L.pending = null
@@ -666,11 +671,8 @@ function cmdQuery(o) {
         if (taskId !== 'e2e') throw fail(`e2e 段の task は e2e のみ: ${taskId}`)
         syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
         const T = switchedTests(L)
-        // 固定のファイルを持つ単位の振る舞い不変の基準（#327）。goal の契約が無ければ全ての単位で空の配列にして拒まない。
+        // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無ければ null を渡し、空の配列になる。
         const goal = readContract(stateArg, KIND.GOAL)
-        const invariantsOf = (u) => (goal && arr(u.pins).length
-          ? arr(goal.criteria).filter((c) => c.kind === 'invariant' && arr(u.covers).includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
-          : [])
         return {
           ok: true,
           inputs: {
@@ -682,7 +684,7 @@ function cmdQuery(o) {
             tests: {
               argv: L.test,
               before: reasonsTodo(L).map((r) => ({ path: r.path, unit: r.unit, code: r.code, log_path: H.ownPath(r.log) })),
-              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: invariantsOf(u) })),
+              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: unitInvariants(goal, u) })),
             },
             answers: arr(L.answers),
             hints: H.hints(),

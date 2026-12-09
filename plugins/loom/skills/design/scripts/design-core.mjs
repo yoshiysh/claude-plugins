@@ -31,8 +31,6 @@ export const coverIdsOf = (L) => {
   const cs = [...arr(L.goal && L.goal.criteria), ...arr(L.goal && L.goal.constraints)].map((x) => x.id)
   return cs.length ? cs : arr(L.goal && L.goal.goal).map((x) => x.id)
 }
-// 振る舞い不変（kind: 'invariant'）の基準の id（#327。test の references/design.md「振る舞いの固定（#327）」の design の変更）。
-export const invariantIdsOf = (L) => arr(L.goal && L.goal.criteria).filter((c) => c.kind === 'invariant').map((c) => c.id)
 
 export function designHash(u, L) {
   return sha(canon({
