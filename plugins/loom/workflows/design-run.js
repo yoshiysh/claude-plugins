@@ -73,8 +73,10 @@ const ARCH_INVARIANTS = [
   '1 つのファイルは 1 つの単位だけが持つ',
   'paths と tests の path は、どれも別の path の祖先（a と a/...）でない',
   '境界の行は、使う単位ごとに扱いを 1 つずつ持つ',
+  '全ての単位がちょうど 1 つの phase に入り、phase の依存は閉路を作らない',
+  '単位の依存先とテストが前提にするファイルの持ち主は、同じ phase か依存する phase にある',
 ]
-const ID_SHAPE = { contract: 'X\\d+', row: 'X\\d+-\\d+', behavior: 'U\\d+S\\d+', accept: 'U\\d+A\\d+', copy: 'C\\d+' }
+const ID_SHAPE = { landing: 'L[1-9]\\d*', contract: 'X\\d+', row: 'X\\d+-\\d+', behavior: 'U\\d+S\\d+', accept: 'U\\d+A\\d+', copy: 'C\\d+' }
 const isId = (kind, s) => new RegExp(`^${ID_SHAPE[kind]}$`).test(String(s))
 const LINK_PATTERN = [ID_SHAPE.row, ID_SHAPE.accept, ID_SHAPE.behavior].join('|')
 const VAGUE_WORDS = ['してよい', 'してもよい', 'しても良い', '必要に応じて', '適切に', '場合によっては', 'なるべく', '可能なら', 'できれば']
@@ -93,6 +95,51 @@ function waves(units) {
     out.push(w)
   }
   return out
+}
+
+// phase（着地の束）。全ての単位がちょうど 1 つに入り、依存は閉路を作らず、単位の依存先と test_uses の持ち主は届く phase にある。
+function checkLandings(ls, byId, owned) {
+  if (!Array.isArray(ls)) return ['landings が配列でない']
+  if (!ls.length) return ['landings が 0 件']
+  const p = []
+  const lids = new Set()
+  const home = new Map()
+  for (const l of ls) {
+    const lid = l && l.id
+    if (!isId('landing', lid)) { p.push(`phase の id が L<数> でない: ${lid}`); continue }
+    if (lids.has(lid)) { p.push(`phase の id の重複: ${lid}`); continue }
+    lids.add(lid)
+    if (!isStr(l.purpose)) p.push(`${lid}: purpose が空`)
+    if (!arr(l.units).length) p.push(`${lid}: units が 0 件`)
+    for (const u of arr(l.units)) {
+      if (!byId.has(u)) p.push(`${lid}: 実在しない単位: ${u}`)
+      else if (home.has(u)) p.push(`${u} が 2 つの phase に入る: ${home.get(u)} と ${lid}`)
+      else home.set(u, lid)
+    }
+  }
+  for (const id of byId.keys()) if (!home.has(id)) p.push(`${id} がどの phase にも入らない`)
+  const deps = new Map(ls.filter((l) => l && lids.has(l.id)).map((l) => [l.id, arr(l.depends_on)]))
+  for (const [lid, ds] of deps) for (const d of ds) if (!deps.has(d) || d === lid) p.push(`${lid}: depends_on に実在しない phase か自分自身: ${d}`)
+  if (p.length) return p
+  const reach = new Map()
+  const visit = (lid, path) => {
+    if (reach.has(lid)) return reach.get(lid)
+    if (path.includes(lid)) return null
+    const out = new Set([lid])
+    for (const d of deps.get(lid)) { const r = visit(d, [...path, lid]); if (!r) return null; r.forEach((x) => out.add(x)) }
+    reach.set(lid, out)
+    return out
+  }
+  for (const lid of deps.keys()) if (!visit(lid, [])) return [`phase の依存に閉路がある: ${lid}`]
+  for (const u of byId.values()) {
+    const mine = reach.get(home.get(u.id))
+    for (const d of arr(u.depends_on)) if (home.has(d) && !mine.has(home.get(d))) p.push(`${u.id}: 依存先 ${d} の phase ${home.get(d)} が、${home.get(u.id)} にも、${home.get(u.id)} が依存する phase にも無い`)
+    for (const f of arr(u.test_uses)) {
+      const o = owned.get(f)
+      if (o && home.has(o) && !mine.has(home.get(o))) p.push(`${u.id}: test_uses の ${f} の持ち主 ${o} の phase ${home.get(o)} が、${home.get(u.id)} にも、${home.get(u.id)} が依存する phase にも無い`)
+    }
+  }
+  return p
 }
 
 // 方式設計の形。
@@ -143,6 +190,7 @@ function checkArch(a, ctx) {
       if (o && o !== u.id && !cl.has(o)) p.push(`${u.id}: test_uses の ${f} は ${o} が持つが、${o} が依存の閉包に無い（逆向きの依存）`)
     }
   }
+  p.push(...checkLandings(a.landings, byId, owned))
   if (!Array.isArray(a.contracts)) p.push('contracts が配列でない')
   else {
     const xids = new Set()
@@ -290,8 +338,9 @@ const ARCH_SCHEMA = {
     questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['id', 'question', 'why_value_judgment', 'options'] } },
     contracts: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, subject: { type: 'string' }, producer: { type: 'string' }, consumers: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, producer_does: { type: 'string' }, handling: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, does: { type: 'string' } }, required: ['unit', 'does'] } } }, required: ['value', 'producer_does', 'handling'] } } }, required: ['id', 'subject', 'producer', 'consumers', 'rows'] } },
     copies: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, rule: { type: 'string' }, canonical: { type: 'string' }, copies: { type: 'array', items: { type: 'string' } }, check: { type: 'string' } }, required: ['id', 'rule', 'canonical', 'copies', 'check'] } },
+    landings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, purpose: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } }, units: { type: 'array', items: { type: 'string' } } }, required: ['id', 'purpose', 'depends_on', 'units'] } },
   },
-  required: ['units', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies'],
+  required: ['units', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies', 'landings'],
 }
 const SPEC_SCHEMA = {
   type: 'object',
@@ -353,6 +402,9 @@ const GUIDES = {
 - 今回の変更で期待が変わらない既存のテストは、tests に置かず、落ちうる単位（持ち主）の test_uses に置く。持ち主の無いテストは誰も直さないため。
 - ケースのテストでない補助（fixture・共有の関数）は、持ち主の単位の tests に置き、使う全ての単位（持ち主を含む）の test_uses にも挙げる。補助を除いた写しでケースのテストが補助の欠けで落ちると、落ちた理由を読み違えるため。
 - tests のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く。拾われないファイルは実装の前に通り、空振りとして差し戻されるため。
+- 単位を phase（1 つの PR として単独で着地させる束。landings、id は L<数>）にまとめ、phase ごとに目的（purpose）を 1 文で書き、先に着地していなければならない phase を depends_on に挙げる。互いに依存しない phase は依存を付けず、独立に着地させる。全ての単位をちょうど 1 つの phase に入れる。
+- 単位の依存先と、テストが前提にするファイルの持ち主は、同じ phase か、依存する phase に置く。
+- 前の方式設計（previous）に phase があれば、同じ束の phase は同じ id を保つ。Issue は phase の id で対応づけるため。
 - 書く粒度は単位・責務・境界まで。関数名・内部の印・prompt の文面は詳細設計に任せる。
 - 全ての基準と制約に受け皿の単位を付ける。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。

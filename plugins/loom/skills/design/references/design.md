@@ -46,3 +46,41 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 - 手引きが守られなかったとき（期待の変わらないテストを `tests` に置いた、拾われない所に置いた）は、verify の実装の前の実行が `ok: false` の出来事を残し、retro の probe が設計の層と判じて `unit_design`・`arch` の差し戻しで直る。
 
 **実装で変えるもの。** `workflows/design-run.js` の `GUIDES.arch`。`scripts/flow.test.mjs` に、`architect` の prompt が上の 4 つの規則の文を持ち、置き換えた前の行を持たないことを照らすケースを足す。
+
+## phase（着地の束。S12）
+
+方式設計の役が単位を phase にまとめ、scripts が照らす（上位の判断は [loom の issue と plan](../../../../../docs/design/loom-issue.md#design-の-phase)）。phase は 1 つの PR として着地させる単位の束で、issue が親の Issue と sub-issue に写す。audit の段（`--phase`・`phase.json`）と混ざらないよう、役の返り値・台帳・契約の欄の名前は `landings`、id は `L<数>` にする。文書の地の文では phase と呼ぶ。
+
+**役の返り値（`ARCH_SCHEMA`）。** `landings: [{ id, purpose, depends_on, units }]` を必須にする。`purpose` は phase の目的の 1 文、`depends_on` は先に着地していなければならない phase の id、`units` は含む単位の id。
+
+**照合（`checkArch`）。** 次のどれかに当たれば方式設計を受理しない。
+
+| 規則 | 理由 |
+|---|---|
+| `landings` が配列でない、0 件 | phase は mode によらず毎回書く |
+| id が `L<数>` でない、重複する。`purpose` が空。`units` が 0 件 | issue は id で Issue と対応づけ、目的を本文に写す |
+| `units` に実在しない単位、2 つの phase に入る単位がある。どの phase にも入らない単位がある | 全ての単位がちょうど 1 つの phase に入る |
+| `depends_on` に実在しない phase・自分自身がある、依存が閉路を作る | 着地の順は依存のグラフの位相順で、閉路があると決まらない |
+| 単位の `depends_on` の先が、同じ phase にも、自分の phase が推移的に依存する phase にも無い | 依存先が無いまま着地する PR を作らない。互いに依存しない phase は trunk から独立に分かれてよい |
+| 単位の `test_uses` の持ち主（そのファイルを `paths`・`tests` に持つ単位）が、同じ規則を満たさない | テストが前提にするファイルの無いまま着地しない。持ち主の無い `test_uses` は照らさない |
+
+- 単位の依存の閉包の検査（既にある「逆向きの依存」の検査）は変えない。phase の規則はそれに足す。
+- 境界の約束の使う単位は作る単位に依存するので（既にある検査）、約束は単位の依存の規則で phase にも効く。別の規則を足さない。
+- やり直しで id を保つことは、前の `_architecture.md`（`previous`）に phase の表を描き、`GUIDES.arch` で求める。前の id が消えたかは照らさない。phase を消す・統合するのは正しい判断でありうるため。消えた id は issue の同期が needs_input で利用者に返す。
+
+**台帳と描画。** `submitArch` は `L.arch.landings` に返り値の `landings` を写す。`renderDesign` は `_architecture.md` の単位の表の後に `## phase（着地の束）` の表（id・目的・依存する phase・単位）を描く。`ledgerProblems` は `arch` があるとき `arch.landings` が配列でなければ壊れた台帳として拒む。
+
+**契約。** `design.json` に `landings`（`[{ id, purpose, depends_on, units }]`。役の書いた順）と `landings_version`（`landings` の正規化した JSON の sha256 の先頭 16 桁）を足し、`DESIGN_SCHEMA` で必須にする。`version` の計算には入れない。束ね方だけの変更で test・implement を古いと判じさせないため。issue は `version` と `landings_version` の両方に結ぶ。
+
+**`GUIDES.arch` に足す規則。**
+- 単位を phase（1 つの PR として単独で着地させる束）にまとめ、phase ごとに目的を 1 文で書き、先に着地していなければならない phase を `depends_on` に挙げる。互いに依存しない phase は依存を付けず、独立に着地させる。
+- 単位の依存先と、テストが前提にするファイルの持ち主は、同じ phase か、依存する phase に置く。
+- 前の方式設計（previous）に phase があれば、同じ束の phase は同じ id を保つ。
+
+**実装で変えるもの。** `workflows/design-run.js` の `ARCH_SCHEMA`・`checkArch`・`ARCH_INVARIANTS`・`GUIDES.arch`、`scripts/design-core.mjs` の `submitArch`・`renderDesign`・`designContractOf`・`ledgerProblems`、`ledger/scripts/contracts.mjs` の `DESIGN_SCHEMA` と `ledger/references/api.md` の契約の欄、design の契約を作るテストの fixture（design・test・implement・verify・loom の harness と `tests/`）。
+
+**テストで示すこと（`scripts/core.test.mjs`・`scripts/flow.test.mjs`）。**
+- `checkArch` が、上の表の各行に当たる方式設計をそれぞれ拒み、互いに依存しない 2 つの phase を持つ方式設計と、依存する phase の単位に依存する単位を持つ方式設計を通す。
+- `designContractOf` の `landings_version` が束ね方の変更で変わり、`version` は変わらない。単位の変更で `version` が変わる。
+- `_architecture.md` に phase の表が描かれる。
+- `architect` の prompt が phase の規則の文を持つ。

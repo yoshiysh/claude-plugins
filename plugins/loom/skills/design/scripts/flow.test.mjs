@@ -61,8 +61,11 @@ test('通し: arch → spec → complete で out/design/design.json と設計書
   assert.equal(d.contracts.length, 1)
   assert.equal(d.contracts[0].rows[0].id, 'X1-1')
   assert.equal(d.files.length, 3)
+  assert.deepEqual(d.landings.map((l) => [l.id, l.depends_on, l.units]), [['L1', [], ['U1']], ['L2', ['L1'], ['U2']]])
+  assert.match(d.landings_version, /^[0-9a-f]{16}$/)
 
   const archMd = s.readDoc('_architecture.md')
+  assert.ok(archMd.includes('| L2 | CLI の入口を入れる | L1 | U2 |'))
   assert.ok(archMd.includes('| U1 トークン検証 | code |'))
   assert.ok(archMd.includes('## 境界の約束'))
   const u1Md = s.readDoc('U1.md')
@@ -214,5 +217,18 @@ test('architect の prompt: テストのファイルの置き方の 4 つの規�
   for (const p of prompts) {
     for (const w of ['1 つのファイルに 1 つの役割', '期待が変わらない既存のテスト', '補助', '置き場所と名前の慣習']) assert.ok(p.includes(w), w)
     assert.ok(!p.includes('変更で落ちうる既存のテストは、それを tests か test_uses に持つ単位（持ち主）を決める'))
+  }
+})
+
+test('architect の prompt: phase（landings）の規則を持つ', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(p); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    for (const w of ['1 つの PR として単独で着地させる束', '互いに依存しない phase は依存を付けず', '同じ phase か、依存する phase に置く', '同じ id を保つ']) assert.ok(p.includes(w), w)
   }
 })

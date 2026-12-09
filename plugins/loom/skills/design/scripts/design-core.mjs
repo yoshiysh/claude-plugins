@@ -88,6 +88,8 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
 }
 
 // 方式設計と詳細設計を Markdown に描画する。
+export const landingsOf = (L) => arr(L.arch && L.arch.landings).map((l) => ({ id: l.id, purpose: l.purpose, depends_on: [...arr(l.depends_on)], units: [...arr(l.units)] }))
+
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)
@@ -97,6 +99,8 @@ export function renderDesign(L) {
   const files = {
     '_architecture.md': ['# 方式設計', '', '| 単位 | 種類 | 責務 | 持つファイル | テスト | 依存 | 効く基準・制約 | テストが前提にするもの |', '|---|---|---|---|---|---|---|---|',
       ...us.map((u) => `| ${u.id} ${u.title} | ${u.kind} | ${u.responsibility} | ${u.paths.join('<br>')} | ${u.tests.join('<br>') || '-'} | ${u.depends_on.join(', ') || '-'} | ${u.covers.join(', ')} | ${arr(u.test_uses).join('<br>') || '-'} |`),
+      '', '## phase（着地の束）', '', '| phase | 目的 | 依存する phase | 単位 |', '|---|---|---|---|',
+      ...landingsOf(L).map((l) => `| ${l.id} | ${l.purpose} | ${l.depends_on.join(', ') || '-'} | ${l.units.join(', ')} |`),
       '', '## 方式設計の照合が保証すること', '', ...C.ARCH_INVARIANTS.map((x) => `- ${x}`),
       '', '## 境界の約束（作る側の値 × 使う単位ごとの扱い）', ...(contracts.length ? contracts : ['', '- なし']),
       '', '## 写し（同じ規則を置く 2 つ以上のファイル）', '', ...(copies.length ? ['| id | 規則 | 正本 | 写し | 一致を照らすテスト |', '|---|---|---|---|---|', ...copies.map((c) => `| ${c.id} | ${c.rule} | ${c.canonical} | ${arr(c.copies).join('<br>')} | ${c.check} |`)] : ['- なし'])].join('\n') + '\n',
@@ -213,6 +217,7 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir }) {
   L.arch = {
     contracts: rep.contracts,
     copies: rep.copies,
+    landings: rep.landings,
     inputs_read: rep.inputs_read,
     inputs_not_read: rep.inputs_not_read,
     questions: rep.questions,
@@ -323,7 +328,9 @@ export function designContractOf(L, docsDir) {
     file: path.join(docsDir, `${u.id}.md`),
     rounds: u.rounds || 0,
   }))
+  // phase の束ね方は version に入れない（束ね方だけの変更で test・implement を古いと判じさせない）。
   const version = sha(canon({ goal_version: L.goal.version, units, contracts, copies })).slice(0, 16)
+  const landings = landingsOf(L)
   return {
     schema: 1,
     goal_version: L.goal.version,
@@ -334,6 +341,8 @@ export function designContractOf(L, docsDir) {
     units,
     contracts,
     copies,
+    landings,
+    landings_version: sha(canon(landings)).slice(0, 16),
   }
 }
 
@@ -365,6 +374,7 @@ export function ledgerProblems(L) {
     else {
       if (!Array.isArray(L.arch.contracts)) p.push('arch.contracts が配列でない')
       if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
+      if (!Array.isArray(L.arch.landings)) p.push('arch.landings が配列でない')
     }
   }
   if (L.arch_tries === undefined || !Number.isInteger(L.arch_tries)) p.push('arch_tries が整数でない')
