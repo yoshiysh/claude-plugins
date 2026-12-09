@@ -87,9 +87,10 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
   }
 }
 
-// 方式設計と詳細設計を Markdown に描画する。
+// phase（着地の束）を契約の形に写す。renderDesign と designContractOf が使う。
 export const landingsOf = (L) => arr(L.arch && L.arch.landings).map((l) => ({ id: l.id, purpose: l.purpose, depends_on: [...arr(l.depends_on)], units: [...arr(l.units)] }))
 
+// 方式設計と詳細設計を Markdown に描画する。
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)
