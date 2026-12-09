@@ -209,7 +209,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 ### 限界
 
 この節の仕組みで確かめないものは次で、ここ 1 か所で宣言する。
-- **固定のファイルの強さ。** 固定のファイルは実装の前に通るのが期待なので、argv に拾われないファイルや何も確かめないファイルも実装の前には緑に見える。強さは実装の後の変異で初めて確かめ、`T` が固定のファイルだけの単位では、弱さが見つかっても直さず利用者に返す（受け入れれば complete）。変異の強さ（選んだ変異が固定の範囲を覆うか）は実行役の判断で、静的に照らさない。
+- **固定のファイルの強さ。** 固定のファイルは実装の前に通るのが期待なので、argv に拾われないファイルや何も確かめないファイルも実装の前には緑に見える。強さは実装の後の変異で初めて確かめる。`T` が固定のファイルだけの単位では、変異が生き残れば直さず `needs_input` で利用者に上がる（受け入れれば complete）。`T` に変わるケースのテストと固定のファイルの両方を持つ単位（混ざった単位）では、固定のファイル自体の強さは確かめない。変異は単位ごとに判定するので、変わるケースのテストが変異を落とせば `killed` になり、何も確かめない固定のファイルでも complete に届く。混ざった単位の振る舞いは、変わるケースのテストの変異で確かめる。Issue の完了の条件は固定のファイルの強さを含まないので、この穴は受け入れる。変異の強さ（選んだ変異が固定の範囲を覆うか）は実行役の判断で、静的に照らさない。
 - **何を固定したか。** 固定の範囲が基準の本文の範囲を覆うかは test の役の判断で、静的に照らさない。
 - **戻す先の単位。** `after` の出来事の `unit` は固定のファイルを `tests` に持つ単位で、振る舞いを変えた原因が別の単位の実装なら、その単位の実装の差し戻しでは直らない。probe が層を `設計` へ上げるか、同じ原因の鍵で 2 回落ちた後の前提の確かめで上へ上がり、test・implement の `max_unit_rounds` と loom の周の上限で止まる。
 - **読む単位はファイル。** 1 つの固定のファイルの中の一部のテストだけが落ちても、ファイルとして赤になる（#326 の限界と同じ）。
@@ -335,6 +335,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | design | `workflows/design-run.js` | `ARCH_SCHEMA` の `pins`、`checkArch` の 5 つの拒否、`GUIDES.arch` |
 | design | `scripts/design-core.mjs`・`design-cli.mjs` | `unitFields` の `pins`、`submitArch` の `ctx.invariantIds` |
 | test | `workflows/test-run.js` | `GUIDES.tests` の 3 つの文 |
+| test | `scripts/test-core.mjs` | `syncDesign` で設計の契約の単位の `pins` を台帳に写す（`query` は test の台帳を読むので、写さないと `pins` も `invariants` も空になる） |
 | test | `scripts/test-cli.mjs` | `query` の `unit.pins` と `invariants`（goal の契約を読む） |
 | verify | `workflows/verify-run.js` | `GUIDES.e2e` の、固定のファイルに `reasons` を出さない文と、固定のファイルを持つ単位の変異の選び方（`invariants` の範囲） |
 | verify | `scripts/verify-core.mjs`・`verify-cli.mjs` | `syncDesignInfo` の `pins`、`before` の役割ごとの期待と出来事の本文、`before.pins` と `before` の新しさ、`reasons` の判定の要る行、段 `after`（`decide` の順・`run-tests` の pending・記録・出来事・落ちたら `checks` を流さない）、`T` が全て固定のファイルの単位の `survived` で出来事を残さないこと、e2e の `query` の `invariants`、固定のファイルを持つ単位の変異 0 件の拒否 |
