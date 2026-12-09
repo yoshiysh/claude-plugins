@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { unlinkSync } from 'node:fs'
 import {
   ALLOWED_EDGES, allowRules, checkBodyCommands, escapeCommands, ruleMatches, checkCallGraph, checkHidden, checkIndex, checkReferences, checkRouterDescription,
-  checkWorkflowMeta, decideSkills, eScopeFiles, indexRows, loomLoomHits, section, firstTable,
+  checkWorkflowMeta, decideSkills, eScopeFiles, indexRows, loomLoomHits, nameCell, section, firstTable,
 } from './helpers/loom-entry.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -1181,7 +1181,7 @@ test('#341 C（INV-5）: 本物の全ての SKILL.md の ## 呼ぶ の 1 列目�
 test('#341 C: 本物の loom-core.mjs の decide が返しうる skill の値が、全て router の ## 呼ぶ の行にある', () => {
   const t = firstTable(section(readFileSync(path.join(PLUGIN, 'skills', 'loom', 'SKILL.md'), 'utf8'), '呼ぶ'))
   assert.ok(t, 'router に ## 呼ぶ の表がある')
-  const rows = new Set(t.rows.map((c) => (c[0].match(/^`([a-z0-9-]+)`$/) || [])[1]))
+  const rows = new Set(t.rows.map((c) => nameCell(c[0])))
   const values = decideSkills(PLUGIN)
   assert.ok(values.length >= 7, `decide の skill の値を拾えた: ${values}`)
   for (const v of values) assert.ok(rows.has(v), `decide が返す skill: '${v}' が router の ## 呼ぶ に無い`)

@@ -79,7 +79,8 @@ export function firstTable(text) {
   return { header, rows }
 }
 
-const nameCell = (c) => (c.match(/^`([a-z0-9-]+)`$/) || [])[1] ?? null
+// 表のセルがディレクトリ名を backtick で囲んだ形（`goal`）ならその名前、違えば null。
+export const nameCell = (c) => (c.match(/^`([a-z0-9-]+)`$/) || [])[1] ?? null
 
 // router のディレクトリ（frontmatter の name が router のスキル）。無ければ null。
 export function routerDir(pluginDir) {
