@@ -113,6 +113,9 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   assert.ok(has(ghost, '実在しない単位'))
   const twice = baseArch(); twice.landings[1].units.push('U1')
   assert.ok(has(twice, '2 つの phase に入る'))
+  const dupIn = baseArch(); dupIn.landings[0].units = ['U1', 'U1']
+  assert.ok(has(dupIn, 'L1: units に同じ単位が重複している: U1'))
+  assert.ok(!has(dupIn, '2 つの phase に入る'))
   const orphan = baseArch(); orphan.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
   assert.ok(has(orphan, 'どの phase にも入らない'))
   const ghostDep = baseArch(); ghostDep.landings[1].depends_on = ['L9']

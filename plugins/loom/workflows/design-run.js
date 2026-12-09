@@ -114,10 +114,13 @@ function checkLandings(ls, byId) {
     deps.set(lid, arr(l.depends_on))
     if (!isStr(l.purpose)) p.push(`${lid}: purpose が空`)
     if (!arr(l.units).length) p.push(`${lid}: units が 0 件`)
+    const seen = new Set()
     for (const u of arr(l.units)) {
       if (!byId.has(u)) p.push(`${lid}: 実在しない単位: ${u}`)
+      else if (seen.has(u)) p.push(`${lid}: units に同じ単位が重複している: ${u}`)
       else if (home.has(u)) p.push(`${u} が 2 つの phase に入る: ${home.get(u)} と ${lid}`)
       else home.set(u, lid)
+      seen.add(u)
     }
   }
   for (const id of byId.keys()) if (!home.has(id)) p.push(`${id} がどの phase にも入らない`)
