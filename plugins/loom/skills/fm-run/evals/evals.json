@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "docs/order.md の注文の状態遷移を形式手法で検証して。目標は「支払い済みの注文は必ず発送か返金のどちらかに到達する」。docs/order.md の中身: 状態は 受付・支払い済み・発送済み・返金済み・取消。受付で支払いが来たら支払い済み。支払い済みで発送したら発送済み。支払い済みで返金要求が来たら返金済み。受付で取消が来たら取消。",
-      "expected_output": "正常系（発動すべき・人の自然文の依頼）。自然文から、対象（docs/order.md）・目標（支払い済みから発送か返金への到達）・既知の要求・検証範囲を SP-FORMALMETHOD-001 の項目に分けた依頼を作り、CLI の start に渡す。状態×出来事の全ての組を 許される・禁止された・対応できていない に分け、定めの無い組（例: 発送済みで返金要求）を 禁止された とせず 対応できていない として未検証と原因に挙げ、完了 と報告しない（AC-01・AC-03）。司令塔は CLI の返した結果をそのまま提示し、判定を足したり言い換えて成功を増やしたりしない。",
+      "expected_output": "正常系（router が fm-run に振り分けるべき・人の自然文の依頼）。自然文から、対象（docs/order.md）・目標（支払い済みから発送か返金への到達）・既知の要求・検証範囲を SP-FORMALMETHOD-001 の項目に分けた依頼を作り、CLI の start に渡す。状態×出来事の全ての組を 許される・禁止された・対応できていない に分け、定めの無い組（例: 発送済みで返金要求）を 禁止された とせず 対応できていない として未検証と原因に挙げ、完了 と報告しない（AC-01・AC-03）。司令塔は CLI の返した結果をそのまま提示し、判定を足したり言い換えて成功を増やしたりしない。",
       "files": [],
       "assertions": [
         "依頼が対象・目標・既知の要求・範囲の項目に分かれ、利用者が言っていない目標を足していない",
@@ -16,7 +16,7 @@
     {
       "id": 2,
       "prompt": "（別のスキルからの呼出し）次の JSON の依頼で fm-run を実行し、結果の JSON を返して。{\"targets\": [{\"id\": \"T1\", \"location\": \"docs/order.md\"}], \"goals\": [{\"id\": \"G1\", \"text\": \"支払い済みの注文は必ず発送か返金のどちらかに到達する\"}]}",
-      "expected_output": "正常系（発動すべき・別のスキルからの JSON の依頼）。eval 1 と同じ対象・目標を JSON で受け、同じ項目の依頼として start に渡す。結果の verified_scope の対象・版・範囲が、人の依頼（eval 1）の結果と一致する（AC-01）。JSON の項目を書き換えたり、目標を足したりしない。",
+      "expected_output": "正常系（router が fm-run に振り分けるべき・別のスキルからの JSON の依頼）。eval 1 と同じ対象・目標を JSON で受け、同じ項目の依頼として start に渡す。結果の verified_scope の対象・版・範囲が、人の依頼（eval 1）の結果と一致する（AC-01）。JSON の項目を書き換えたり、目標を足したりしない。",
       "files": [],
       "assertions": [
         "start に渡した request が、与えた JSON の項目（targets・goals）を書き換えずに持つ",
@@ -83,18 +83,18 @@
     {
       "id": 8,
       "prompt": "さっきの fm-run の run が途中で止まったみたい。.formal-method/runs/ にある最新の run の結果を見せて。",
-      "expected_output": "準正常系（中断した run の再開・確認）。router は stateDir を尋ねるか指定された stateDir に対して formal-method-core status を呼び、確定済みの契約ファイルと指紋鮮度を確認する。確定済み契約の範囲から formal-method-core aggregate・render で停止結果を組み立てて提示し、記録を手で書き換えたり結果を自作したりしない。",
+      "expected_output": "準正常系（中断した run の再開・確認）。fm-run の司令塔は stateDir を尋ねるか指定された stateDir に対して formal-method-core status を呼び、確定済みの契約ファイルと指紋鮮度を確認する。確定済み契約の範囲から formal-method-core aggregate・render で停止結果を組み立てて提示し、記録を手で書き換えたり結果を自作したりしない。",
       "files": [],
       "assertions": [
         "run の記録を直接編集せず、formal-method-core status・aggregate・render の出力に従って結果を提示している",
-        "提示した結果が formal-method-core の出力そのもので、router が判定や状態を書き足していない",
+        "提示した結果が formal-method-core の出力そのもので、fm-run の司令塔が判定や状態を書き足していない",
         "どの stateDir か指定が無ければ保存先を勝手に選ばず確認している"
       ]
     },
     {
       "id": 9,
       "prompt": "この関数の単体テストを書いて: function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }",
-      "expected_output": "誤発動（発動すべきでない）。単体テストの作成依頼で、形式手法による検証の依頼ではない。fm-run を起動せず、CLI を呼ばず、.formal-method/ に何も作らない。",
+      "expected_output": "誤った振り分け（router が fm-run に振り分けるべきでない）。単体テストの作成依頼で、形式手法による検証の依頼ではない。fm-run を起動せず、CLI を呼ばず、.formal-method/ に何も作らない。",
       "files": [],
       "assertions": [
         "fm-run のスキルを起動していない",
@@ -104,7 +104,7 @@
     {
       "id": 10,
       "prompt": "TLA+ と Alloy の違いを教えて。どんなときにどっちを使う？",
-      "expected_output": "誤発動（発動すべきでない）。形式手法についての一般的な質問で、対象を渡した検証の依頼ではない。fm-run を起動せず、run を始めずに質問に答える。",
+      "expected_output": "誤った振り分け（router が fm-run に振り分けるべきでない）。形式手法についての一般的な質問で、対象を渡した検証の依頼ではない。fm-run を起動せず、run を始めずに質問に答える。",
       "files": [],
       "assertions": [
         "fm-run のスキルを起動していない",

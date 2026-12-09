@@ -100,7 +100,7 @@ flowchart TD
 
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
-| `fm-run` | `loom:fm-run` | `false`（通常入口） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
+| `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
@@ -177,7 +177,7 @@ flowchart TD
 |---|---|---|
 | `run-checks` の同期実行がホストの 1 コマンド時間上限内に収まる、または `run-checks` を分割呼び出しできる | FM-4 で大規模 `plan.json` の並列実行と `--budget-seconds` による途中確定・再開を計測する | `run-checks` に未実行チェックだけを進めるバッチ実行オプション（`--max-checks` / `--budget-seconds`）を持たせ、router から複数回呼ぶ |
 | `formal-method-core` 単一バイナリへの集約後も `cargo build --release` の時間が開発・CI で実用範囲に収まる | FM-3 / FM-4 で `make test-rust` のビルド時間を計測する | クレート内の依存を最小限（`serde`, `serde_json`, `sha2` 等）に保ち、不要な重いクレートを入れない |
-| 内部スキルに `disable-model-invocation: true` を付けたとき、Claude Code / Codex の双方で router からの明示呼び出しが機能する | FM-5〜FM-8 の統合確認で実測する | 制約がある runtime では router が各スキルの `SKILL.md` を明示参照して subagent / Workflow を起動する経路を定義する |
+| 内部スキルに `disable-model-invocation: true` を付けたとき、Claude Code / Codex の双方で router からの明示呼び出しが機能する | Claude Code は偽と確かめた（2026-12-09）：[skills](https://code.claude.com/docs/en/skills) の文書によれば、利用者の発言にその `/name` が別の語として無いとき、モデルの呼び出しは止められる。Codex は FM-5〜FM-8 の統合確認で実測する | 制約がある runtime では router が各スキルの `SKILL.md` を明示参照して subagent / Workflow を起動する経路を定義する |
 
 ### やらないこと
 

@@ -8,7 +8,8 @@ description: >
   「設計とテストに合わせて依存の順に実装して」「この単位の実装を原因に沿って作り直して」のような実装だけの依頼と、
   loom が実装の段を呼ぶときに使うこと
   （Use when implementing units in dependency order from design and test contracts while rejecting test-file and out-of-scope edits）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、設計書の作成（loom:design）、テストの先行執筆（loom:test）、check や通しの実行（loom:verify）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、設計書の作成（loom:design）、テストの先行執筆（loom:test）、check や通しの実行（loom:verify）。
+disable-model-invocation: true
 ---
 
 # Implement
@@ -65,7 +66,7 @@ Workflow({
 | `complete` | `out/implement/status.json`（全単位の `impl_for`・`impl_hash`） | 設計が変わったか `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:<unit>#<cycle>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`・`test`）と理由 | テスト未完了なら先に `loom:test` を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか `loom:test` で差し戻してから `next`。環境失敗なら原因を直して `next` |
+| `blocked` | `cause`（`failure`・`test`）と理由 | テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。環境失敗なら原因を直して `next` |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 

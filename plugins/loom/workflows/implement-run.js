@@ -1,6 +1,7 @@
 export const meta = {
   name: 'implement-run',
-  description: '設計契約とテスト契約に合わせ、implementer が依存の順に受け持ちのファイルだけを実装する波を流す。返すのは起動の記録と tokens だけ',
+  description: 'implement の波を流す',
+  whenToUse: 'implement から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'implement', detail: '実装の担当が、文脈に収まる分の単位を依存の順に書く' },

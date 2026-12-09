@@ -19,7 +19,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。goal 契約の受理条件を満たさないときは `loom:goal` を先に呼ぶこと、手順（`init`/`reframe`/`next`/`ingest`/`probe` 呼び出し）、Workflow 呼び出し、止まったとき、出力、役とモデル |
+| `SKILL.md` | 入口。goal 契約の受理条件を満たさないときは goal の本文を先に ledger の CLI の `body` で出して従うこと、手順（`init`/`reframe`/`next`/`ingest`/probe の本文を出して従うこと）、Workflow 呼び出し、止まったとき、出力、役とモデル |
 | `references/design.md` | この文書 |
 | `audit-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'audit-run'`）。`// <checks>` 区間（`<ledger-checks>` の正本写し・根拠と主張の閉集合・計画と観点検証と束ねの照合）、役の手引き（`plan`・`unit_verify`・`full_review`・`file` の 4 段のみ）、`promptFor`、`rowsOk`、`<wave-loop>` の正本写し |
 | `scripts/roles.json` | `planner`・`unit_verifier`・`full_reviewer`・`file_reader` の 4 役のみ（`global_judge`・`confirmer` は S4 `probe` へ移る） |
@@ -79,7 +79,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `unit_verify`: 観点の閉じた問い（Q1〜Q3）の検証。
 - `full_review`: 読む範囲の単位を観点に縛られずに目標だけで読む。`claim_kind` と `evidence_level`（1〜3）を付ける。
 - `file`: 詰め合わせの単位を全ての観点で読む。`claim_kind` と `evidence_level`（1〜3）を付ける。
-- `probe`: ファイルの段が完了した後に開いた意図があれば、問いの束を契約ファイルに書いて `loom:probe` の呼び出しを返す（Workflow の波には入れない）。
+- `probe`: ファイルの段が完了した後に開いた意図があれば、問いの束を契約ファイルに書いて probe の本文を出して従う手を返す（Workflow の波には入れない）。
 
 ## 全体の段と probe の契約
 

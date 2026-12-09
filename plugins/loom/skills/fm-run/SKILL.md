@@ -9,6 +9,7 @@ description: >
   （Use when formally verifying requirements, specifications, code, or state machines with an SMT-based pipeline）。
   対象外: 単体テストの作成、通常のコードレビュー、PRD・仕様書の作成やレビュー、形式手法の一般的な説明や道具の比較の質問、
   対象の修正、法令・規格への適合の認証。
+disable-model-invocation: true
 ---
 
 # fm-run
@@ -72,8 +73,8 @@ JSON
 
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
 
-1. 実行環境がスキル明示呼び出しをサポートする場合は、上表の内部スキルを明示呼び出しし、`stateDir` のパスのみを渡す。
-2. `disable-model-invocation: true` の制約によりスキル直接呼び出しができない runtime（Codex 等）では、代替経路として router が対象内部スキルの `SKILL.md` を明示参照する独立 subagent を起動し、同じ `stateDir` の契約ファイルのみを受け渡して実行する。
+1. 実行環境がスキル明示呼び出しをサポートする場合は、上表の内部スキルを明示呼び出しし、`stateDir` のパスのみを渡す。Claude Code では、利用者の発言にその内部スキルの `/name` が別の語として無い限り、`disable-model-invocation: true` のスキルをモデルが呼ぶと止められる。
+2. `disable-model-invocation: true` の制約によりスキル直接呼び出しができないとき（上の Claude Code の場合と、Codex 等）は、代替経路として router が対象内部スキルの `SKILL.md` を明示参照する独立 subagent を起動し、同じ `stateDir` の契約ファイルのみを受け渡して実行する。
 
 ### 再開と再利用（新 D4）
 
