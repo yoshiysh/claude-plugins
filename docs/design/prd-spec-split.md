@@ -2,44 +2,56 @@
 
 plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに分け、既存の loom のスキル（ledger・goal・audit・probe・retro）と結合する設計。
 `docs/design/loom.md` と同じ形で書く。責務の境界の基準は loom.md「責務の境界の基準」が持つので、ここでは定義し直さず適用する。
-境界は段の名前でなく、コードから読んだ事実の地図（[付録](#付録-事実の地図)）から引く。
+境界は段の名前でなく、コードから読んだ事実の地図（[付録](#付録-事実の地図)）から引く。制御の周は TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）で検査する。
 
 ## 依頼者の決定
 
 1. `prd-spec` を、責務が 1 つのスキルに分ける。
 2. 分けたスキルは plugin `loom` に置く。
 3. 既存の loom のスキルと最初から結合する。ledger が台帳を持ち、audit が監査を、probe が独立した確認を行う。retro が改善の記録と選別（telemetry・goal_selector・usage）を持つ。prd-spec も台帳の規則（ledger の import・契約ファイル・INV）を受ける。
-4. `references/` の 14 ファイルは、名前で呼ばれたときだけ読む原則の単位にする。入口のスキルに「いつ使うか」の索引を置き、各役は当てはまる原則だけを読む。
-5. 名前に `prd-` を付けない。要求文書と仕様書の両方を扱うため。既存の loom のスキル名とぶつけない。入口（今の `prd-spec`）を残すか、改名するか、loom の mode にするかは比較して推奨を決め、「利用者に聞くこと」に置く。
+4. `references/` の 14 ファイルは、名前で呼ばれたときだけ読む原則の単位にする。loom の `SKILL.md` に「いつ使うか」の索引を置き、各役は当てはまる原則だけを読む。
+5. 名前に `prd-` を付けない。要求文書と仕様書の両方を扱うため。既存の loom のスキル名とぶつけない。入口は loom の mode（playbook）にし、名前は `author` とする（決定 8）。
 
-6. 検証・流れの反映・裁定は全部分ける。ただし分けて起動数が増えるなら設計の誤りとして作り直す（利用者の言葉は「全部分ける、ただしそんなに増える場合それ多分設計のミスな気がする」）。今の入れ子の再試行を波に機械的に写さず、loom 型に作り直す（[settle の周](#settle-の周)）。目標の起動数を守る。
+6. 検証・流れの反映・裁定は全部分ける。ただし分けて起動数が増えるなら設計の誤りとして作り直す（利用者の言葉は「全部分ける、ただしそんなに増える場合それ多分設計のミスな気がする」）。今の入れ子の再試行を波に機械的に写さず、loom 型に作り直す（[settle の周](#settle-の周)）。
 7. 差し戻しは `loom.md` の「差し戻しの流れ」（311–340）に従う。retro が原因の層を決め、その層のスキルが原因の記述から作り直す。どのスキルの入力にも指摘の位置を置かない（`loom.md:338`）。
+8. 入口は loom の mode `author`（playbook）にする。並びは loom の `scripts/modes/author.mjs`、文章の手順は `playbooks/author.md`。author は CLI・台帳・`next`・状態を持たない。router は loom だけ（INV-3 の例外は広げない）。
+9. `settle` が質問の導出と回答（`answer`）を持つ。止まった子スキルへは、loom の既存の手順（止まった子の CLI に `answer`・`config` を流し、同じ `stateDir` で `next` に戻る）で戻る。続きの run という概念は置かない。
+10. 保存と INDEX は `draft` が持つ。implement と同じく repo の受け持ちファイルに直接書く。loom は成果物を書かない（`loom.md:144` のまま）。
+11. principle の索引は loom の `SKILL.md` に置く。
+12. 周の上限は 2 つで、どちらも 2。loom の `max_cycles`（retro の差し戻しの周。`cycles#` で延長できる）と、`settle` の周の上限（loom の config から渡す）。`MAX_GATES` は置かない。
+13. `quality-checklist.md` と `check_unlinked_prose.py` は消す。旧 run の先例は失う。
+14. 検証不能だけが残った版は `loom.md:319` に合わせて進める（保存し、一覧を報告に出す）。
+15. loom の `init` は台帳を作るだけにし、`--goal` の必須を外す（全 mode）。入力ファイルの実在は、それを使う段が呼ばれたときに確かめる。goal は `decide` の固定の段（`loom-core.mjs:345`）から外し、mode ごとの並びの先頭へ移す。create・update・review は goal から、author は triage → goal から始まる。triage の起動も loom の `max_agents_total` で数える。これは loom 本体の変更で、実装の順序の S8b で行う。
 
 ## 目次
 
-- [結論](#結論)
 - [背景](#背景)
 - [パッケージと名前](#パッケージと名前)
 - [責務の境界の基準の適用](#責務の境界の基準の適用)
-- [段からスキルへの対応](#段からスキルへの対応)
-- [制御ループの持ち主](#制御ループの持ち主)
+- [検査の置き場](#検査の置き場)
 - [settle の周](#settle-の周)
-- [成果物の置き場](#成果物の置き場)
-- [差し戻しと audit の停止](#差し戻しと-audit-の停止)
+- [停止規則](#停止規則)
+- [検証](#検証)
+- [段からスキルへの対応](#段からスキルへの対応)
+- [制御の持ち主](#制御の持ち主)
 - [スキルの一覧](#スキルの一覧)
 - [W の各ファイルの行き先](#w-の各ファイルの行き先)
 - [契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)
+- [差し戻し](#差し戻し)
 - [結合の禁止と不変条件](#結合の禁止と不変条件)
 - [audit への結合](#audit-への結合)
 - [probe への結合](#probe-への結合)
 - [retro への結合](#retro-への結合)
+- [成果物の置き場](#成果物の置き場)
 - [原則の単位](#原則の単位)
 - [静的な処理の置き場](#静的な処理の置き場)
 - [スキル内の全ファイルの行き先](#スキル内の全ファイルの行き先)
 - [Workflow source](#workflow-source)
-- [起動数への影響](#起動数への影響)
 - [関連する Issue](#関連する-issue)
 - [外の参照の更新](#外の参照の更新)
+- [起動数](#起動数)
+- [変わる振る舞い](#変わる振る舞い)
+- [移行](#移行)
 - [実装の順序](#実装の順序)
 - [未確認の前提](#未確認の前提)
 - [やらないこと](#やらないこと)
@@ -49,12 +61,19 @@ plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに
 ## 結論
 
 - 判断を要する責務を 4 スキルにする。仕分け（`triage`）、流れを閉じる（`flow`）、前提の裁定（`settle`）、書く（`draft`）。4 つは `fm-*` と同じ内部スキル（`disable-model-invocation: true`。`plugins/loom/README.md:27-31`）にする。
-- 4 スキルの間の往復（裁定と flow の組み直し、改稿と監査の輪、利用者への質問）は、入口が持つ。入口は `next` を持つ router で、CLI の `next` が次に呼ぶスキルを返す（保存の段を持つ点は loom と違う。[入口](#入口author)）。`flow` と `settle` は互いを呼ばず、契約ファイルを残すだけにする。
-- 要求・仕様の監査は audit の固定の観点にし、裁定とその確認は probe の問いの束にする。目標の契約は `loom:goal` を通して固定し、audit の検証を迂回しない。
-- `doc_check.mjs`（4874 行）は無くす。workspace の読み書きは ledger の API に、静的な検査は各スキルの `scripts/` に移す。`formal-model` は fm-run に移さず、入口の `scripts/` に置く。
-- `references/` の 14 ファイルは、10 の原則（1 ファイル 1 原則）と、行き先が別の 4 つに分ける。原則は移すだけで複製しない。
-- 保存する文書の形（要求文書・仕様書・`.tbd.json`・INDEX）は変えない。`docs/` に書くのは入口だけにする。
-- 実装は 12 の PR に分ける。旧 `prd-spec` は最後の PR まで動かし続けるが、移した部品は旧からも新の 1 か所を読む形にして、二重に持たない。
+- 4 スキルの間の往復は、loom が持つ。入口 `author` は loom の mode（playbook）で、並びは `loom/scripts/modes/author.mjs` の静的な表、文章の手順は `playbooks/author.md`。loom の `decide`（`loom-core.mjs:312-`）が mode のモジュールへ並びを委ね、`decide` に prd の分岐は混ぜない。goal は `decide` の固定の段でなく mode の並びの先頭にある（author は triage → goal。決定 15）。`author` は CLI・台帳・`next`・状態を持たない（[入口](#入口author)）。`flow` と `settle` は互いを呼ばず、契約ファイルを残すだけにする。
+- 制御は 1 本の周に作り直す。`settle` の波 → probe（1 回の Workflow の中で exam と judge）→ `flow` の波（要るときだけ）。旧の項目ごとの入れ子の再試行は写さない（[周](#settle-の周)）。
+- 検査は波の外で行う。役は自分の検査を走らせない。検査は各スキルの CLI で、書いた役と別のプロセスが loom の `next`（mode `author`）と各 SKILL.md の手順から走らせる。旧 `flowCheck` の役は無くなり、検査は Workflow を起動しない（[検査の置き場](#検査の置き場)）。
+- 停止規則は周の定義に埋め込み、TLC で確かめる。旧が持つ停止（書き直した hold の再不合格、変換後の問いの不合格、反映の周の枯渇、`finalHold`、probe の未決）は、全部「止まる」か「不合格として数える」かのどちらかに決めた。上限に達して残ったものを「全部 hold にして続ける」ことはしない（[停止規則](#停止規則)、[検証](#検証)）。
+- 差し戻しは 1 本にする。audit の結果は retro が層に写し、loom が retro の行き先から呼ぶスキルを引き（`pending_rework`）、層・単位・原因の記述だけを渡す（[差し戻し](#差し戻し)）。
+- 質問の導出と回答は `settle` が持つ。保存と INDEX は `draft` が持ち、implement と同じく repo の受け持ちファイルに直接書く。loom は成果物を書かない（`loom.md:144`）。検証不能だけが残った版は `loom.md:319` に合わせて進める（保存し、一覧を報告に出す）。
+- 周の上限は 2 つ。loom の `max_cycles` = 2（retro の差し戻し。`cycles#` で延長）と、`settle` の周の上限 = 2（loom の config から渡す）。`MAX_GATES` は置かない。利用者停止の数の上限は `settle` の周の上限から導かれる（`I4_GatesBounded`。[検証](#検証)）。
+- 要求・仕様の監査は audit の固定の観点にし、裁定とその確認は probe の問いの束にする。目標の契約は `loom:goal` を通して固定する。
+- `doc_check.mjs`（4874 行）は無くす。workspace の読み書きは ledger の API に、静的な検査は各スキルの `scripts/` に移す。`formal-model` は `draft` の `scripts/` に置く。
+- `references/` の 14 ファイルは、10 の原則（1 ファイル 1 原則）と、行き先が別の 4 つに分ける。
+- 保存する文書の形（要求文書・仕様書・`.tbd.json`・INDEX）は変えない。
+- 実装は 12 の PR に分ける。旧 `prd-spec` は S12 まで今のまま動かし続け、新しいスキルは並べて足す（[移行](#移行)）。
+- 起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで文書に書き、その値を `Design.cfg` の `MaxRuns` に入れて TLC が上から確かめる。起動を止める門は置かない。式は W = (3 + 2`R`) + (6 + `Sa`) + 4`SC` + `C` × (`Sa` + 3)。実値（`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）で 116、典型は約 12 で、典型は S11 で測る。式は項ごとに 4 つの構成で、上から（W で `RunsBounded` が破れない）・下から（W − 1 で破れる）TLC が確かめ、止まった子スキルからの再開が W を超えないことも確かめた。実値の `Sa`・`R` はモデルより大きく、そこは式の外挿で、audit が担当を取らずに返る経路（Issue #345）など上界にならない経路は含めない（[起動数](#起動数)、[未確認の前提](#未確認の前提)の 19〜21）。
 
 ## 背景
 
@@ -69,7 +88,7 @@ plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに
 loom.md が決めた方向と食い違う点は次のとおり。
 
 1. 1 つの Workflow が 12 の段を流し、1 回の起動に複数の責務の役が混ざる（[段からスキルへの対応](#段からスキルへの対応)）。loom.md は「Workflow の 1 回の起動は 1 つのスキルの波」と決める。
-2. 往復の上限と停止理由が `prd-spec.js` の中に散る（[制御ループの持ち主](#制御ループの持ち主)）。
+2. 往復の上限と停止理由が `prd-spec.js` の中に散る（[制御の持ち主](#制御の持ち主)）。
 3. 台帳の規則を受けていない。`loom.md:68` は「台帳の規則はこれらに課さない」と書く。決定 3 でこの一文を改める（S12）。
 4. 監査の役と裁定の確認の役が audit・probe と別に作られている。
 5. telemetry と改善候補の選別が `prd-spec/scripts/` にある。
@@ -84,13 +103,13 @@ loom.md が決めた方向と食い違う点は次のとおり。
 |---|---|---|
 | `triage` | 内部 | 依頼の仕分け。決定の起票、作る文書の単位（plan） |
 | `flow` | 内部 | flow.json を作り、閉じる |
-| `settle` | 内部 | 未決・組・指摘の裁定、利用者への質問の導出 |
-| `draft` | 内部 | 要求文書・仕様書の本文と meta を書き、申告を返す |
-| 入口（[利用者に聞くこと](#利用者に聞くこと) 1） | 公開 | 上の 4 つと goal・audit・retro を順に呼ぶ router。S0 と保存 |
+| `settle` | 内部 | 未決・組・指摘の裁定、質問の導出と回答（`answer`） |
+| `draft` | 内部 | 要求文書・仕様書の本文と meta を書き、申告を返す。保存と INDEX も持つ |
+| `author`（loom の mode。決定 8） | loom の mode（スキルを足さない） | 上の 4 つと goal・audit・retro を順に呼ぶ並び（`modes/author.mjs`）と文章の手順（`playbooks/author.md`） |
 
-既存の名前（`loom, ledger, goal, design, test, implement, verify, audit, probe, retro, locate`。`tests/loom-copies.test.mjs:13`）と `fm-*` に当たらない。以下、入口の名前は仮に `author` と書く。
+既存の名前（`loom, ledger, goal, design, test, implement, verify, audit, probe, retro, locate`。`tests/loom-copies.test.mjs:13`）と `fm-*` に当たらない。`author` は mode の名前で、スキル名ではない。
 
-4 つを内部スキルにする理由は、description の競合を作らないため。利用者が直接呼ぶのは入口だけで、description と trigger の設計は 1 つで済む。`loom` の description の対象外に「要求文書・仕様書の作成（author）」を、`author` の対象外に「目標の固定から差し戻しまでの通しの依頼（loom）」を書く（`loom.md` の「description の競合は loom で解く」と同じ型）。`goal/SKILL.md:9` の「対象外…（prd-spec）」も直す。
+4 つを内部スキルにする理由は、description の競合を作らないため。利用者が呼ぶのは loom だけで、description と trigger の設計は 1 つで済む。`loom` の description に mode `author`（要求文書・仕様書の作成）を足し、公開は S12 で行う（`loom.md` の「description の競合は loom で解く」と同じ型）。`goal/SKILL.md:9` の「対象外…（prd-spec）」は loom の mode `author` を指すように直す。
 
 ## 責務の境界の基準の適用
 
@@ -99,146 +118,217 @@ loom.md が決めた方向と食い違う点は次のとおり。
 | intake・flowFramer・resolver・writer | 要する | `triage`・`flow`・`settle`・`draft` |
 | resolver-verifier | 要する（独立した確認） | probe（[probe への結合](#probe-への結合)） |
 | implementer・grounding・crossDoc | 要する（固定した観点の監査） | audit（[audit への結合](#audit-への結合)） |
-| flowCheck（`ROLE_OPTS` の `flowCheck`, `prd-spec.js:27-37`） | 要さない。Workflow が CLI を実行できないので、コマンドを走らせて stdout を写すために起動していた（`prd-spec.js:23-26` のコメント、`independentFlow` 1665–1692） | 役をやめる。CLI を router か各スキルの SKILL.md の手順が、書いた役と別のプロセスで実行する |
+| flowCheck（`ROLE_OPTS` の `flowCheck`, `prd-spec.js:27-37`） | 要さない。Workflow が CLI を実行できないので、コマンドを走らせて stdout を写すために起動していた（`prd-spec.js:23-26` のコメント、`independentFlow` 1665–1692） | 役をやめる。CLI を loom の `next`（mode `author`）か各スキルの SKILL.md の手順が、書いた役と別のプロセスで実行する |
 | `doc_check.mjs` の 25 モードと単体の検査 | 要さない | [静的な処理の置き場](#静的な処理の置き場) |
 | telemetry・選別 | 要さない | retro の `scripts/` |
 
+## 検査の置き場
+
+決定: 役は自分の検査を波の中で走らせない。検査は全て各スキルの CLI（静的）で、波の外で、書いた役と別のプロセスが走らせる。走らせるのは loom の `next`（mode `author`）と、各スキルの SKILL.md の手順。
+
+- 理由。Workflow は CLI を実行できない。旧は、コマンドを走らせて stdout を写すためだけに `flowCheck` の役を起動していた（`prd-spec.js:23-26`、`independentFlow` 1665–1692）。波の外の CLI なら、役の起動が要らず、書いた役が結果を主張する余地も無い。
+- 帰結。検査の CLI（plan の検査、flow の再計数、questions の導出、doc の lint、tree digest）は Workflow を 0 回起動する。起動数は、役が判断する波と probe だけで数える（[起動数](#起動数)）。
+- probe は 1 回と数える。exam と judge は 1 回の Workflow の中の 2 つの波である（`probe-cli.mjs:279-299` が次の波を返し、`probe-run.js:190-201` が 1 つの run の中で流す）。
+
+## settle の周
+
+周は 2 つの数える器に分かれる。**`settle` の周**は、`settle` の再試行・`flow` の直し・回答のあとの再開・裁定の答えが使う（再試行の辺は全て 1 周を使う）。数える持ち主は `settle`（`SETTLE_STATUS`）で、上限は 2。loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型）。**loom の周**は retro の差し戻しの周で、`L.cycle`（`loom-cli.mjs:134`）が数え、上限は `cycleLimit`（`loom-core.mjs:125-126`）の `max_cycles` = 2（`loom-core.mjs:12`）。上限に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まり、利用者が `answer` すれば延長される（延長はモデルの外）。初回の通しはどちらの周も使わない。初回の通しは、前段（`triage` → `goal` → 初稿の `flow`）と、続く `settle` → probe → `flow`（要るときだけ）→ `draft` → audit → retro。`settle` の周が上限に達してなお辺が要るときは `needs_input`（`cycle_limit`）で止まる（`loom.md:337`。残りを hold に変えて続けない。モデルはこの停止を再開できないものとして置く）。
+
+**前段の波の起こし直し（周を使わない）。** 前段の波（`triage`・初稿の `flow`）は、波の外の CLI の検査が落ちたら、mode `author` の並びが同じ波を起こし直す。上限は `MAX_CHECK_REWORK`（3。`prd-spec.js:55`）で、超えたら `needs_input`（`check_rework`）。この起こし直しは周を使わないが、起動数には数える（[起動数](#起動数)）。モデルの `Triage`・`Flow0` が、検査落ちの再起動を `MaxCheckRework` まで選べる。
+
+| 辺 | 起点 | 呼ぶもの | モデルの遷移 |
+|---|---|---|---|
+| settle の再試行 | probe に落ちた項目（未決を含む）。`flow` の再計数の中の probe の不合格も同じ | `settle` の波、probe | `AfterProbe` → `Settle` → `Probe` |
+| flow の直し | `flow` の再計数が出した、`flow` の波でしか直せない符号か書き換えた要素。lint の差し戻し（下の lintOnce）も同じ辺 | `flow` の波。書き換えた要素があれば probe 1 回 | `Recount` → `Flow` → `Recount` |
+| 利用者の回答の再開 | 回答がそろった（`settle` の `answer` のあと、loom の `next`） | `settle` の波、probe、必要なら `flow` の波 | `Resume` |
+| 差し戻しの再 draft | retro が設計・実装の層（arch・unit_*）へ写した | `draft` の波、再監査、retro | Env の `RetroNext` の rework（loom の周。`pending_rework`） |
+
+- 要素の再 probe は独立した辺でなく、`Recount` の中の probe 1 回（Workflow 1 回）で、書き換えた要素だけを束にする。この probe の結果は `settle` の取り込みと同じ規則（`AfterProbe`）を通る。合格なら draft へ。不合格・未決・答え無しは不合格として連続失敗に数え、hold が 2 回目に落ちれば `needs_input`、変換した問いが落ちても `needs_input`、そうでなければ周を 1 つ使って `settle` の波へ戻る。上限で残れば `needs_input`。未決を合格にする変異 `recount_undecided_pass` は `D_UndecidedNotPass` が kill する。
+- 質問は、回答のあとの再開が `settle` の周を 1 つ使える間だけ出す。周の上限に達しているときは問わずに `needs_input` にする（最後の周で問わない。`ask_at_cap` が反証する）。利用者停止は必ず再開（`settle` の周 +1）を通るので、質問の停止の数は `settle` の周の上限以下になる。`MAX_GATES` は置かない。`I4_GatesBounded` が `settle` の周の上限から導かれることは、回答の再開が周を使わない変異 `resume_free` を kill することで確かめる（`Design.cfg` の `MaxGates` = `MaxSettleCycles` は `I4_GatesBounded` のためだけの定数で、門の条件は無い）。
+- 方針・要求層の指摘は `settle` へ戻さず利用者へ返す（`loom.md:328`、[差し戻し](#差し戻し)）。
+
+### 1 周の順序
+
+初回の通しの前段は `triage` → `goal` → 初稿の `flow` の波で、`settle` が `FLOW` を読むので `settle` より前に要る。次の 1〜5 が周の中身。
+
+1. `settle` の波が、検証前か不合格の項目をまとめて裁定する（resolver 1 体）。
+2. probe が、裁定・決定・flow の要素を 1 つの束で検証する。結果は `settle` の CLI が項目の状態に機械的に写す（判断は無い）。
+3. `settle` の CLI が、probe に通った問いだけを利用者への質問に導く（静的）。質問があれば `settle` が `needs_input` で止まり、loom が `halted_skill` として返す（`gates` を 1 増やす）。利用者の回答は `settle` の `answer` に流し、同じ `stateDir` で loom の `next` に戻る（`loom-core.mjs:333-343`、loom の `SKILL.md` の手順 3）。
+4. 反映が要るとき、`flow` の波が裁定と回答を flow.json に書く。書き換えた要素の ID は `FLOW_STATUS.rewritten` に載る（持ち主は `flow` の CLI。検出は、書く前後の flow.json の要素ごとの digest の比較で、静的）。
+5. `flow` の CLI が静的に再計数する。符号が無ければ、`FLOW_STATUS.rewritten` の要素を probe 1 回にかける。全て合格なら draft へ。不合格・未決があれば、`settle` の取り込みと同じ規則へ回す（上の表）。
+
+`flow` が書き換えた要素の `verdict` を「未検証」に戻すのは、`settle` の CLI（`FLOW_STATUS.rewritten` を読み、自分の台帳の項目の状態を戻す）。`flow` は `settle` の台帳を書かない（INV-2）。hold・問いは、probe を通り直すまで draft に載らず、利用者にも聞かない（I3b、I1、I2）。
+
+### 項目の状態
+
+項目は `ruled`（裁定済み）→ probe の結果で `verified`／`failed(n)` になる。`n` は連続した不合格の回数で、合格すれば 0 に戻る。
+
+- 1 回落ちた項目は、次の周の `settle` の波で再裁定される。
+- 連続 2 回落ちた問いは、次の周で「変換」を指定される（問いを保持規則か別の問いに変える）。`form` が `conv` になる。
+- 連続 2 回落ちた hold は止まる。
+
+### flow の符号の行き先
+
+旧の `FIXERS_BY_CODE`（`prd-spec.js:93-105`）の表は `flow` の `scripts/` に移し、`FLOW_STATUS` が符号ごとに次を返す。値に呼び先のスキル名を入れない（INV-3(a)）。
+
+| 値 | 意味 | loom の mode `author` の扱い（静的） |
+|---|---|---|
+| `framer_only` | `flow` の波でしか直せない（旧 `framerOnly`: `FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE` など） | `flow` の波へ回す。周を 1 つ使う。直した主体は `flow` に限る（I7） |
+| `either` | 旧は裁定の台帳か flow のどちらで直してもよい | 判断を持たず、常に `flow` の波へ回す（周を 1 つ使う）。台帳で直るものは、`flow` の波が裁定を読んで反映した結果として再計数で消える。`settle` へ戻す辺は無い |
+| `unknown` | 表に無い（旧 `prd-spec.js:1681-1682`） | `needs_input`（`unknown_code`）で止まる。直った扱いにして続けない |
+
+### lintOnce の置き場
+
+旧 `lintOnce`（`prd-spec.js:1900-1929`）は、lint を直す差し戻しの前に flow と open を控え（stash）、差し戻した結果が閉じなくなったら控えに戻す（unstash）。新しい置き場は `flow` の CLI で、波の外にある。
+
+- `flow` の CLI の `begin` が、lint を直す波の前に flow と open の控えを ledger の workspace API で取る（`<stateDir>/flow/tx/`）。控えを取れなければ、その波を呼ばない。
+- 同 CLI の `check` が、波の後に再計数し、閉じていなければ控えに戻す。戻したら `FLOW_STATUS.restored` に印を付ける。
+- lint は止める規則ではなく通知（`notices`）。差し戻しは 1 回に限る（周を 1 つ使う）。
+
+### 独立した再計数の記録
+
+旧は、別の agent が flow を数え直し、その主張と stdout のずれを `noteIntegrity` に記録した（`prd-spec.js:1687-1688`）。新設計は数えるのが CLI で、主張する役が無いので、このずれという種類の記録は無くなる。`integrity` に入るのは digest の照合の食い違いだけ（[照合の連鎖](#照合の連鎖)）。
+
+## 停止規則
+
+旧の停止を、周に固有のものとして 1 つずつ決めた。「モデルの変異」は、その規則を外すと TLC が反例を出す変異（`tests/formal/prd-spec-split/Design.tla` の `Mut`）。
+
+| 旧の停止（`prd-spec.js`） | 新設計 | 持ち主 | モデルの変異 |
+|---|---|---|---|
+| 書き直した hold が再び落ちたら止まる（2113–2115、2127–2128） | 連続 2 回落ちた hold で `needs_input`（`hold_failed`） | `settle` の CLI | `hold_fail_continue`（`D_HoldFailStops`） |
+| 問いに変換した後の不合格で止まる（1781–1785） | 変換した問い（`conv`）が落ちたら `needs_input`（`converted_failed`） | `settle` の CLI | `conv_fail_continue`（`D_ConvFailStops`） |
+| 反映の周の枯渇で止まる（1987–1989） | 反映も `settle` の周で、`settle` の周の上限（2）で `needs_input`（`cycle_limit`）。差し戻しは loom の `max_cycles`（2）で `cycles#` の人間判断 | `settle`・loom | `no_settle_limit`・`ask_at_cap`（`D_SettleCyclesBounded`）、`no_limit`（`I5_CyclesBounded`）、`spin`（`I5_Terminates`） |
+| `finalHold` は残りを hold に変えて `blocked` を返す（3016–3060） | 上限で残りがあれば `needs_input`。残りを hold に変えて続けることはしない（残りの一覧は報告に出す） | `settle`・loom | `limit_done`（`I5_DoneMeansAllVerified`・`I6_DoneSavedCurrent`） |
+| probe の `undecided`、答えのファイルが無い停止（`probe-cli.mjs:149-157`） | 不合格と同じに数える（`fails` に足す）。合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。束全体が答え無しなら全項目が未決 | `settle` の CLI | `undecided_pass`（`D_UndecidedNotPass`） |
+| 表に無い符号で止まる（1681–1682） | `needs_input`（`unknown_code`） | loom の mode `author` | `unknown_continue`（`I7_UnknownCodeStops`） |
+| 回答の行が欠ければ止まる（`answersUnchecked` 2281–2292） | 欠けた ID を示して同じ停止にとどまる（`gates` は増やさない）。欠けたまま進まない | `settle` の `answer`（audit・goal の `answer` と同じ型。静的に回答の行を数え、欠けた id は拒む） | `resume_partial`（`I8_NoProgressWithoutAnswers`） |
+| audit が上の層・検証不能で進めた版 | 検証不能だけの版は `loom.md:319` に合わせて進める。保存し、検証不能の一覧を報告（`out/loom/status.json`）に載せる。上の層（方針・要求）の確定指摘は retro が `goal`・`human` へ写して止まり、`done` に残らない | loom・`draft`・retro | `unverified_silent`（`D_UnverifiedReported`）、`ignore_goal_route`（`D_UpperNotDone`） |
+| 利用者停止の上限（`MAX_GATES`） | 無くす。質問の停止の数は `settle` の周の上限から導かれる（上限で `needs_input`。質問を hold に変えて続けることはしない） | `settle` | `resume_free`（`I4_GatesBounded`、`StopReturnKeeps`）、`gate_uncounted`（`I4_GateCounted`） |
+| 子スキルの停止（audit の `limit`・上の層以外の `needs_input`・`blocked`、起動数の上限） | 止まった子の CLI に `answer`・`config` を流し、同じ `stateDir` で loom の `next` に戻る。`blocked` は loom の `blocked` で終える | loom | `halt_skip`・`audit_ni_other_continue`（`AuditStopsRespected`）、`resume_reset_audit`・`resume_reset_cycles`（`StopReturnKeeps`）、`halt_keep`（`D_HaltOnlyWhenStopped`） |
+
+止まる規則は全て、止まる理由を止めたスキルの status の `stop_reason` に 1 つ書く。loom は `halted_skill` として上へ返す（`loom-core.mjs:333-343`）。再開できない停止（モデルの `hp` = `none`）は、`settle` の周の上限、前段の検査落ちの上限、`Pose`・`Recount` の周の上限、表に無い符号、audit の `blocked`、retro の `goal`・`human`、loom の周の上限。
+
+### hold の指定の出どころ
+
+旧 `holdOrders`（`prd-spec.js:1247`）は、連続失敗の回数だけでは導けない出どころを持つ。新設計は次のとおり決める。
+
+| 旧の出どころ | 新設計 |
+|---|---|
+| 連続失敗の回数 | `settle` の CLI が、毎周の入力として項目の連続失敗の回数から導く（状態に持たない） |
+| `holdLeft`（質問の上限による hold の指定。2134–2135、2517、2806、2811） | 無くす。`settle` の周の上限に達したら `needs_input`（上の表）。質問を hold に変えて続けない |
+| `adopt`・`newHoldsInW`（resolver が指定外に作った hold を採る・書き直させる。1997–2012） | `settle` の CLI の取り込みが、指定の無い hold を不合格として扱い、連続失敗に足す。書き直しは次の周で行う。状態は持たない |
+
+### 周の外の状態の持ち主
+
+- 回答の行の計数と質問の導出は静的で、`settle` が持つ（`settle` は質問の導出と `answer` を持つ。loom の「止まった子の CLI へ回答」の型に合わせる）。
+- `tree_digest` の持ち主は `draft` だけ（[照合の連鎖](#照合の連鎖)）。
+- `integrity`（digest の照合の食い違い）は、照合する側のスキル（`flow`・`settle`・`draft`）が自分の status に書く。author は状態を持たない。
+
+## 検証
+
+TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（既存スキルの実契約。audit の `decide` の全結果、retro の probe と行き先、指摘の出来事の id に周を含めること）と合成し、`Acceptance.tla` の 25 変数と設計固有の内部変数 10 個（`fails`・`form`・`und`・`chk`・`up`・`rc`・`sc`・`rep`・`hp`・`rs`）で I1〜I8・I1b・I3b・`RunsBounded`・`RunsStep` と C7 の性質（`PremiseOnlyAfterThreshold`・`PremiseBeforeRework`）を検査する。設計固有の `D_HoldFailStops`・`D_ConvFailStops`・`D_UndecidedNotPass`・`D_SettleCyclesBounded`・`D_HaltOnlyWhenStopped`・`D_UnverifiedReported`・`D_UpperNotDone` と `StopReturnKeeps` は停止規則を直接守る。停止規則ごとの変異と、その変異を kill する性質は[停止規則](#停止規則)の表と `tests/formal/prd-spec-split/README.md` の Design の節にある。実行は `check-design.sh`（全性質。ゲート記録は `check.sh` の ALL OK・28 件の kill、`check-design.sh` の ALL OK・40 件の kill）。
+
+モデルの対応: `Triage`・`GoalRun`・`Flow0`＝前段の波（検査落ちの再起動を `MaxCheckRework` まで）、`Settle`＝`settle` の波、`Probe`＝probe の 1 回、`AfterProbe`＝`settle` の CLI の取り込み（`flow` の再計数の中の probe の不合格もここを通る）、`Pose`＝`settle` の質問の導出、`Flow`＝`flow` の CLI check と波、`Recount`＝`flow` の CLI の再計数と書き換えた要素の probe、`Draft`＝`draft` の波、`Resume`・`RulingAnswer`・`Continue`＝止まった子の CLI への `answer`・`config` のあとの loom の `next`（`Resume` は `settle` の問い、`RulingAnswer` は `settle` の hold・変換した問い、`Continue` は audit の `limit`・`ni_other`・起動数の上限。`settle` の周は `Resume`・`RulingAnswer` だけ +1）、`EnvAudit`・`EnvRetro`＝Env の audit の `next` と retro（差し戻しの再 draft と前提確認の probe を含む）、`Save`＝保存（`complete` と検証不能だけの版で。検証不能の一覧を報告に載せる）。
+
+起動数（C3）: 起動を止める門は無い（`RunsOpen` は無い）。`runs` は数えるだけで、`MaxRuns` は[起動数](#起動数)の式の値であり、TLC が `RunsBounded` を上から確かめる。`Design.cfg`（`R` = 0、`Sa` = 1、`SC` = 2、`C` = 2。式 26）は全性質を確かめ、届くことは項ごとの 4 つの構成（`tight-front`・`tight-settle`・`tight-combined`・`tight-premise`）で `MaxRuns` を 1 小さくすると `RunsBounded` が破れる検査で確かめる（結果は[起動数](#起動数)）。止まった子からの再開が W を超えないことも確かめる。
+
+モデルは抽象で、次を持たない。項目ごとの細かい順序、保存する文書の中身。`MaxGates`（= `MaxSettleCycles` = 2）は `I4_GatesBounded` のためだけの定数で、門の条件ではない。変異 `resume_free`（回答の再開が周を使わない）が `I4_GatesBounded` と `StopReturnKeeps` で kill されることが、`MAX_GATES` を置かない根拠になる。モデルの定数は小さい値（`MaxCycles` = 2、`MaxSettleCycles` = 2、`MaxCheckRework` = 0、audit は 1 周 1 段）で、実値の式の値は[起動数](#起動数)の式に入れて求める。
+
+モデルの外にある停止規則: `no_progress`（audit と `draft` の件数比較）、`budget`（loom が渡す残り。`BudgetLimit` で上近似）、domain 評価の失敗による `needs_input`（1603）。いずれも静的な比較か外から渡る値で、周の遷移と独立なので変異を置かない。実装の S9 のテストで直接守る。方針・要求層の指摘への回答の往復、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）もモデルに無い。decide の順は goal が mode の並びより前だが、モデルは `Triage` → `GoalRun` → `Flow0` の並びのまま（起動数への影響は無い。決定 15 でこの食い違いは解消し、author の並びが triage → goal でモデルと一致する）。
+
 ## 段からスキルへの対応
 
-付録の地図から引いた。1 回の Workflow に 1 つのスキルの役だけが入るよう、役の単位で割る。裁定と検証と流れの反映は、今は 1 つの関数が項目ごとに逐次で往復している（`ruleAndVerify` 1513–1615、`settle` 1975、`verifyLeft` 2022、`settleRound` 2057）。これを波の間の契約で結ぶ（[settle の周](#settle-の周)）。
+付録の地図から引いた。1 回の Workflow に 1 つのスキルの役だけが入るよう、役の単位で割る。
 
 | 今の段（関数, 行） | 今の 1 回の流れに混ざる役 | 分けた後 |
 |---|---|---|
 | 1（`stage1` 2359） | flowCheck（reset）、intake | `triage` の波 1 回。reset と plan の検査は `triage` の CLI |
-| 2（`stage2` 2404） | flowFramer、plan の検査 | `flow` の波 1 回（初稿） |
-| 3（`stage3` 2457） | resolver、verifier、flowFramer（`settleRound`）、flowCheck | settle の周（settle → probe → flow） |
-| 3a・3a'（`stageApply` 2486） | resolver（回答を当て flow.json も書く）、verifier、flowFramer、flowCheck | settle の周。回答の当てはめは `settle`、flow への反映は `flow` |
-| 3b（`stage3b` 2524） | flowFramer（組み直し）、resolver、verifier | `flow` の波（組み直し）→ settle の周 |
+| 2（`stage2` 2404） | flowFramer、plan の検査 | `flow` の波 1 回（初稿）。検査は `flow` の CLI |
+| 3・3a・3b・6（`stage3` 2457、`stageApply` 2486、`stage3b` 2524、`stage6` 2794） | resolver、verifier、flowFramer、flowCheck | [周](#settle-の周)。裁定は `settle`、検証は probe、反映は `flow` |
 | 4（`stage4` 2630） | flowCheck（`4-backup`）、writer | `draft` の波（初稿）。控えは `draft` の CLI |
-| 5（`stage5` 2717） | implementer・grounding・crossDoc | audit |
-| 6（`stage6` 2794 → `decide` 2829） | resolver、verifier、flowFramer、flowCheck | settle の周（入力が audit の要求・方針層の指摘） |
-| 7（`stage7` 2853） | flowCheck（`7-backup`）、writer | `draft` の波（差し戻し。原因の記述から作り直す） |
-| 8（`stage8` 2911） | 監査役と追加の監査役 | audit（変えた単位の hash だけ読み直される） |
-| `finalHold`（3016） | resolver、flowCheck | `settle` の保持規則への変換（周の最後の状態遷移）で表す |
-| 9（`stage9` 3064） | 無し | 入口の保存の CLI |
+| 5・8（`stage5` 2717、`stage8` 2911） | implementer・grounding・crossDoc、追加の監査役 | audit（変えた単位の hash だけ読み直される） |
+| 7（`stage7` 2853） | flowCheck（`7-backup`）、writer | `draft` の波（実装層の差し戻し。原因の記述から作り直す） |
+| `finalHold`（3016） | resolver、flowCheck | 無くす。上限で `needs_input`（[停止規則](#停止規則)） |
+| 9（`stage9` 3064） | 無し | `draft` の保存の CLI（保存と INDEX。repo の受け持ちファイルへ直接書く） |
 
-## 制御ループの持ち主
+## 制御の持ち主
 
-`loom.md:141-150`（スキル loom）と 311–340（差し戻しの流れ）の型にする。入口の CLI の `next` が契約から次を決める。周は入口が数え、単位ごとのやり直しは各スキルが数える。
+`loom.md:141-150`（スキル loom）と 311–340（差し戻しの流れ）の型にする。router は loom だけで、loom の `decide`（`loom-core.mjs:312-`）が契約から次を決める。mode `author` は並びの表（`modes/author.mjs`）を渡すだけで、状態を持たない。retro の差し戻しの周は loom が数え（`L.cycle`）、`settle` の周と単位ごとのやり直しは各スキルが数える。
+
+止まった子スキルへの戻り方は、loom の既存の手順に従う（止まった子の CLI に `answer`・`config` を流し、同じ `stateDir` で loom の `next`。`loom-core.mjs:333-343`、loom の `SKILL.md` の手順 3）。本設計は専用の再開の命令を足さない。
 
 | 上限・規則 | 今の置き場 | 持ち主 |
 |---|---|---|
-| `MAX_AUDIT_PASSES` = 4（54）の `pass` | `stage8` 3010 | 入口（`AUTHOR_STATUS.pass`） |
-| `MAX_GATES` = `2 + MAX_AUDIT_PASSES`（60） | `needsAnswers` 2218 | 入口。利用者を止めた回数に、goal の needs_input（`O<n>`）と audit の needs_input（上の層の指摘・検証不能）も数える |
-| `ASKS`・`canAsk` | 段ごと | 入口が `next` で決めて `settle` の入力 `allow_questions` で渡す |
-| `MAX_SETTLE_ROUNDS` = 3（56） | `settle` 1975 | 入口が持つ「settle の周」の上限（既定 3）。項目ごとの回数でなく周の回数 |
-| `MAX_CHECK_REWORK` = 3（55） | 段ごと | 各スキルが自分の波の中の検査落ちを数える |
-| `STOP_REASONS`（669）`pass_limit`・`no_progress`・`budget`・`upstream_gap` | `finish` 944 | 入口（`AUTHOR_STATUS.stop_reason`） |
-| `no_progress` | `stage8` と `stage7`（2872。blocking が残り改稿対象が無い） | 入口。audit の status と draft の status の件数を静的に比べる。`stage7` 側の条件も同じ比較に入れる |
-| `budget` | loom が渡す残り | 入口は loom から呼ばれない（`loom.md:254` の辺に loom→author は無い）。入口の `init` が `--budget` を引数で受ける（既定は無制限）。loom から呼ぶ辺は足さない |
+| `MAX_AUDIT_PASSES` = 4（54）、`MAX_SETTLE_ROUNDS` = 3（56） | `stage8` 3010、`settle` 1975 | 2 つの上限に分ける。retro の差し戻しの周は loom の `max_cycles` = 2（`loom-core.mjs:12`）、`settle` の周は `settle` の周の上限 = 2（loom の config から渡す）。初回の通しは数えない。[周](#settle-の周) |
+| `MAX_GATES` = `2 + MAX_AUDIT_PASSES`（60） | `needsAnswers` 2218 | 無くす。質問の停止の数は `settle` の周の上限から導かれる（再開が周を使うので、利用者停止の数は周の上限以下）。goal の needs_input（`O<n>`）は loom の人間判断（`openHuman`、`loom-core.mjs:129`）、方針・要求層は retro の `goal`・`human`（loom が返す） |
+| `ASKS`・`canAsk` | 段ごと | `settle` が自分の周の残りから決める（周の上限に達していれば問わない） |
+| `MAX_CHECK_REWORK` = 3（55） | 段ごと | 前段の波（`triage`・初稿の `flow`）の、波の外の CLI の検査落ちを数える。数えるのは各スキルの CLI で、波を起こし直すのは loom の `next`（mode `author`。周を使わない。[周](#settle-の周)） |
+| `STOP_REASONS`（669） | `finish` 944 | 止めたスキルの status の `stop_reason`（loom が `halted_skill` で返す）。[停止規則](#停止規則)の理由を足す |
+| `no_progress` | `stage8` と `stage7`（2872） | loom の `decide`（mode `author` の並びが渡す）。audit と `draft` の status の件数を静的に比べる |
+| `budget` | loom が渡す残り | loom の予算の上限（`decide` の最初の分岐。`loom-core.mjs:315`、`max_agents_total`）。triage の起動も数える。author は持たない |
 | `item_routes`・`routeRecurring` | `stage8` 2991 | 捨てる。再発は audit の持ち越しと retro の振り返りに任せる（決定 7） |
-| `STAGE_KIND`・`boundary:kind`（678, 3167） | main loop | 要らなくなる（1 回の Workflow は 1 スキルの波） |
+| `STAGE_KIND`・`boundary:kind`（678, 3167） | main loop | 要らない（1 回の Workflow は 1 スキルの波） |
 
-`flow` と `settle` は互いを呼ばず、契約ファイルを残すだけにする。`FLOW_PATCH` は作らない。回答や裁定を flow.json に写す判断は `flow` の役が行い、反映する裁定の ID は `SETTLE_STATUS.reflect` が示す。
+`flow` と `settle` は互いを呼ばず、契約ファイルを残すだけにする。回答や裁定を flow.json に写す判断は `flow` の役が行い、反映する裁定の ID は `SETTLE_STATUS.reflect` が示す。
 
-## settle の周
+### 再計算できない状態の行き先
 
-利用者の決定 6 に従い、今の入れ子（rework 1 回 → rehold → convert → `fixFailed` → `verifyLeft` → `settleRound` 最大 3 回を項目ごとに逐次）を写さない。今の起動数を数えると、段 3 で 120〜198 回、段 6 で 338〜556 回になる（検証役の調べ）。新しい設計は 1 周を次の 3 つの波にする。
-
-1. `settle` の波（resolver）。未裁定または不合格の全項目を 1 回でまとめて裁定する。
-2. probe（`settle` の SKILL.md の手順が問いの束を書いて呼ぶ。1 回の Workflow の中で exam の波と judge の波が回る: `probe-core.mjs:170-185` の `decide` が `exam`→`judge`→（`plan`）→（`group`）の順に返す）。裁定と決定と flow の要素を束で検証する。
-3. `flow` の波。回答か裁定の反映が要るときだけ。
-
-その後で入口の `next` が契約から次を決める（収束、次の周、利用者への質問、保持規則への変換）。
-
-**目標の起動数（守る値）。** 1 段あたり、典型は 3〜4 回、最悪は周の上限 × 3 に probe 以外の一括反映 1 回を足した程度（上限 3 なら 10 前後。それ以上は設計の誤りとして作り直す）。数え方は[起動数への影響](#起動数への影響)。
-
-**項目の状態遷移。** 再試行を項目の状態として ledger に置く。状態は `ruled` → `verified`／`failed(n)` → 周を重ねて `hold`（保持規則に変換）か `question`（聞ける段のみ）。`failed` の連続回数が 2 になった項目は次の周の resolver の入力で変換を指定される。周の上限に達した項目は、残りを全て `hold` にして終わる（今の `finalHold`）。
-
-**今の再計算できない状態の行き先。** 検証役の調べによる一覧に、新設計での扱いを決めた。
+旧の Workflow の変数のうち、再計算できないものの扱い。
 
 | 今の状態（行） | 新設計 |
 |---|---|
-| `holdFails`（1094） | 項目の連続失敗回数として `settle` の ledger に置く |
-| `holdOrders`（1247） | 要らない。連続失敗回数と `allow_questions` から resolver の入力を CLI が毎周導く |
-| `entryState.holds`（1241） | 要らない。裁定に周の印（`cycle`）を持たせ、今の周で増えた hold を導く |
-| `cycleKinds`（1309） | 同上（`cycle` の印から導く） |
+| `holdFails`（1094）、rework 済み・rehold 済み・convert 済み（1488）、`askVerifier` 再問（1478）、`settleRound` 回数、domain 評価失敗（1603） | 項目の連続失敗の回数（`settle` の台帳）と周の数に置き換える。domain 評価が修正後も落ちた項目は `needs_input`（今の 1603 の run 停止と同じ） |
+| `holdOrders`（1247） | [hold の指定の出どころ](#hold-の指定の出どころ) |
+| `entryState.holds`（1241）、`cycleKinds`（1309） | 裁定に周の印（`cycle`）を持たせ、今の周で増えた hold を導く |
 | `wasQuestion`（1522）、`before`（1493） | 項目に前の周の種類（`prev_kind`）を持たせる |
 | `entryDigest`（1516）、`framed.ledger`（1517） | 要らない。`FLOW_STATUS` の digest が持つ |
-| rework 済み・rehold 済み・convert 済み（1488）・`askVerifier` 再問（1478）・`rewriteHolds` 済み・`settleRound` 回数・domain 評価失敗（1603） | コード位置の印は全て項目の状態と周の数に置き換える。domain 評価が修正後も落ちた項目は `blocked` 状態にし、入口の `next` が `blocked` で止める（今の 1603 の run 停止と同じ） |
 | `claimedIssues`（1792）・`ruleIssues`（1818）・`ruleUnruled`（1810） | flow の静的な指摘（`conflicts`・`stale_refs`）は `FLOW_STATUS` に載り、次の周の `settle` の入力の未決になる。状態は持たない |
-| `reflectFc`・`reflectLater`（1980） | `SETTLE_STATUS.reflect`（反映が要る裁定の ID。3a は 3b へ持ち越す） |
-| `gatePassed`（2202） | `AUTHOR_STATUS.gates` |
-| `skipped`（1556） | 捨てる（probe が全件を検証するので「変化なしで飛ばす」判断が要らない） |
-| `answersFree`（2490） | 回答ファイルの digest から入口が導く |
-| 再計算できるもの: `carry`（reconcile 1116）、`seen`/`failedFlow`、`wrote`/`unchecked`、`claimedIssues` | 状態に持たない。`unchecked` は digest の照合で置き換える（[照合の連鎖](#照合の連鎖)） |
+| `reflectFc`・`reflectLater`（1980） | `SETTLE_STATUS.reflect`（反映が要る裁定の ID） |
+| `gatePassed`（2202） | `SETTLE_STATUS.gates`（`settle` が質問の停止を数える） |
+| `skipped`（1556） | 捨てる（probe が全件を検証する） |
+| `answersFree`（2490） | 回答の行の計数を `settle` の CLI が持つ（回答の digest から導く） |
+| 再計算できるもの: `carry`（reconcile 1116）、`seen`/`failedFlow`、`wrote`/`unchecked` | 状態に持たない。`unchecked` は digest の照合で置き換える（[照合の連鎖](#照合の連鎖)） |
 
-**変わる振る舞い。**
-- 検証に落ちた項目の即時の 1 回の直しは、次の周の一括再裁定になる。
-- 落ちた項目の変換（問い・保持規則）は、同じ波の中でなく、連続失敗 2 回目の周で起きる。
-- flow への反映は、裁定のたびでなく周に 1 回の波にまとまる。
-- 項目の検証役の細かい種類分け（要素の検証・変換後の問いの再検証）は、probe の 1 つの束にまとまる。
-- 保存する文書の形は変えない。
 
 ## スキルの一覧
 
 ### triage
 
-- 責務: 依頼（`input` と回答）を、確定・決定・未決に仕分け、作る文書の単位（plan）を決める。
-- 判断: 依頼語から作成対象を決める（原則 `doc-split`）。決定を起票する（`agents/intake.md`）。
-- 所有する値: 決定 `D-`（decisions）、`open.json` の triage 分の `O-`、plan（`units`・`docs`・`covers`）。段 1 の後は誰も書かない（`agent-contracts.md:113-129` の `decisions.json`・`plan.json` の行）。
-- 読む契約: 入口の入力（`AUTHOR_INPUT`）。
-- 書く契約: `TRIAGE`（plan）、`TRIAGE_DECISIONS`（決定）、`TRIAGE_STATUS`（plan の検査の結果と `plan_sha256`。`plan_sha256` は CLI が plan 本文から計算して書き、agent は写さない）。
-- 静的な処理: `plan`（`wsPlan` 3987）、`place` の一部、`precedent.py`（先例の収集。[W の各ファイルの行き先](#w-の各ファイルの行き先)）。
-- 使う原則: `doc-kinds`、`doc-split`、`question-policy`、`fixed-premises`。
+- 責務: 依頼の仕分け。決定の起票、作る文書の単位（plan）。
+- 読む契約: 無し（loom の `init` の `--request` と過去の run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS`）。書く契約: `TRIAGE`、`TRIAGE_DECISIONS`、`TRIAGE_STATUS`。
+- 波: intake 1 体。plan の検査（波の外の CLI）が落ちたら loom の `next`（mode `author`）が波を起こし直す。数えるのは `triage` の CLI（`MAX_CHECK_REWORK`）。
 
 ### flow
 
-- 責務: 項目から flow.json（流れとマス）を作り、閉じているかを検査する。回答で組み直し、裁定を反映する。
-- 判断: 流れの分岐・マスの欠け・未決の起票（`agents/flow-framer.md`）。flowFramer の 3 つの仕事（初稿、`3b-reframe` の組み直し、`<段>-settle` の裁定の反映。`workflow-io.md` §4）を 1 つの役で受ける。
-- 所有する値: flow.json、flow が起票する `O-`（`out/flow/open.json`）。
-- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`SETTLE_RESOLUTIONS`（反映する裁定）、`SETTLE_ANSWERS`（組み直しの入力の回答）。
-- 書く契約: `FLOW`（flow.json）、`FLOW_STATUS`。`FLOW_STATUS` は CLI が書き、`flow_digest`、`doc_check flow --rulings` 相当の検査結果（`open_ids`・`pair_keys`・`stale_refs`・`codes`）、検査した時点の裁定の digest（`resolutions_digest`）を持つ（[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)）。
-- 静的な処理: `flow`（`wsFlow` 3837）、`conflicts`（`wsConflicts` 3950）、lint、domain 軸の観点（`domainAspects` `doc_check.mjs:3977`）。
-- `FLOW_PATCH` は作らない。今の 3a・3a' は resolver が回答を当てて flow.json を書く例外（`ownsFlowOf` 737 行付近）で、flowFramer の仕事と同じ（`stage3b` が 3a の裁定を `reflectLines` で組み直しと同時に写す。`prd-spec.js:2520-2540`）。反映する裁定の ID を `SETTLE_RESOLUTIONS` から読んで書くのは役の判断なので、静的なパッチにせず `flow` の役が行う。flow.json の書き手は `flow` だけになる。
-- 使う原則: `domain-check`、`doc-kinds`、`fixed-premises`。
+- 責務: flow.json を作り、閉じる。flow.json を書く唯一のスキル。
+- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`SETTLE_RESOLUTIONS`、`SETTLE_STATUS`。書く契約: `FLOW`、`FLOW_STATUS`。
+- 波: flowFramer 1 体（初稿・裁定の反映・組み直し）。初稿は `triage` の後・`settle` の前（`settle` が `FLOW` を読む）。CLI: `check`（再計数・符号の行き先・書き換えた要素 `rewritten`）、`begin`・`check` の控えと戻し。
 
 ### settle
 
-- 責務: 未決・組・決定が要る指摘・新しい TBD を裁定し、回答を台帳に当て、決められないものを質問か保持規則にする。
-- 判断: 裁定の種類（`agents/resolver.md` の「裁定の種類」）、質問の要否（`question-policy`）。
-- 所有する値: resolutions（`RS-`）、検証の合否（旧 `verifications.json`）、`questions`、`holds`、`about`・`answered`・`superseded`・`missed`。
-- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`FLOW`、`FLOW_STATUS`、audit の要求層の指摘・検証不能（入口が未決として渡すもの）、`AUTHOR_INPUT`（回答）。
-- 書く契約: `SETTLE_RESOLUTIONS`、`SETTLE_QUESTIONS`、`SETTLE_STATUS`。
-- 呼ぶスキル: `probe`（裁定の確認）。確認を `settle` の役にしない。
-- 静的な処理: `questions`・`answers`・`report` の導出（3165・3141・3216 行）、決定の台帳の規則（`agent-contracts.md:137` の「決定の台帳」の規則の検査）、sha の照合。
-- 使う原則: `question-policy`、`citation`、`doc-kinds`、`domain-check`。
+- 責務: 未決・組・指摘の裁定。質問の導出と回答（`answer`）。数える持ち主は `settle` で、質問の停止の数と `settle` の周を持つ。
+- 読む契約: `TRIAGE`（`open`）、`TRIAGE_DECISIONS`、`FLOW`（`open`）、`FLOW_STATUS`、`PROBE_ANSWER`。書く契約: `SETTLE_RESOLUTIONS`、`SETTLE_STATUS`（質問・`gates`・`settle` の周を含む）、`SETTLE_QUERY`（probe の問いの束）。
+- 波: resolver 1 体。probe の答えは CLI が規則で項目の状態に写す。質問は probe に通った問いだけを CLI が静的に導き、`needs_input` で止まる。利用者の回答は `settle` の `answer` が行の数を数えて取り込み、欠けた id は拒む。
 
 ### draft
 
-- 責務: 要求文書と仕様書の本文と meta を書く。差し戻しの原因の記述から作り直す。
-- 判断: 本文に書く内容。決定の台帳にない規範を作らない（`agents/writer.md`）。
-- 置き場: audit の `--target` は repo のファイルで、stateDir 内の入力は goal が拒む（`audit-cli.mjs:135-155` の `resolveFiles`、`goal-cli.mjs:123-127` の `rejectInside`）。implement も repo 上の受け持ちファイルに書く（`implement/SKILL.md:74`）。これに揃え、`draft` は 作業ディレクトリ `<work>/docs/`（入口が `--work` で渡す。`stateDir` の隣で repo の外。audit は `path.resolve(repo, p)` で絶対 path も受けるので repo 内に置く必要が無い: `audit-cli.mjs:135-139`。implement は専用の作業ディレクトリを持たず repo の受け持ちファイルに書くので `.gitignore` の追加も要らない）に本文を書く。他スキルの `<stateDir>/<skill>/` には置かない（`loom.md:276`、INV-2）。`docs/` へ書くのは入口の保存だけ。
-- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`FLOW`、`SETTLE_RESOLUTIONS`、retro の `routes.json`（原因の層と原因の記述）。
-- 書く契約: `DRAFT_STATUS`（文書の digest・申告・`undeclared`・単体の検査の結果・読んだ `resolutions_digest`）。
-- 差し戻し: 入力は原因の記述の一覧だけで、指摘の位置・項目キーは受け取らない（`loom.md:338`）。どの文書のどの箇所を直すかは writer の判断。再監査の範囲は audit の hash の持ち越しが決める。
-- 静的な処理: `doc`・`lint`・`snapshot`・`diff`・`runChecks`・`prd-graph`・`backup`・`restore`・`init`（既存文書を作業ディレクトリへ写す）。
-- 使う原則: `doc-structure`、`req-writing`、`io-example`、`trace-ids`、`citation`、`doc-kinds`。
+- 責務: 要求文書・仕様書の本文と meta を書き、申告を返す。`tree_digest` を持つ。保存と INDEX も持ち、implement と同じく repo の受け持ちファイル（`docs/`・INDEX・`tests/formal/<topic>/`）へ直接書く（`implement/SKILL.md:28,74`）。
+- 読む契約: `TRIAGE`、`FLOW`、`SETTLE_RESOLUTIONS`。書く契約: `DRAFT_STATUS`（`tree_digest`・`audited_digest` を含む）。
+- 波: writer（依存の波ごとに単位を並列）。保存・INDEX・`formal-model` の写しは波でなく `draft` の CLI（静的）。
 
 ### 入口（author）
 
-- 責務: S0（workspace・許可）、router（CLI の `next`）、保存、事後報告の導出。
-- 成果物を書く点: `loom.md:144` は loom が成果物を書かない router だと言う。入口は router である一方、保存の段で `docs/`・INDEX・Issue・`tests/formal/<topic>/` を書く。この点で loom と型が違うので、「loom 型」でなく「`next` を持つ router に、保存の段を足したもの」と呼ぶ。保存の段は判断を持たない静的な処理だけ。案 C（loom の mode）を退ける理由は、成果物を書く責務を loom に入れると `loom.md:144` が崩れるため。
-- 所有する値: `AUTHOR_INPUT`、`AUTHOR_STATUS`、保存先の `docs/`、INDEX、`report`、`tests/formal/`。
+- 実体: loom の mode `author`（`MODES`、`loom-core.mjs:7`）。並びは `plugins/loom/skills/loom/scripts/modes/author.mjs`（静的な表）、文章の手順は `plugins/loom/skills/loom/playbooks/author.md`、原則の索引は loom の `SKILL.md`（依頼者の決定 11）。
+- 責務: 並び（`triage` → `goal`（並びの先頭の 2 段。決定 15）→ 初稿の `flow` → `settle` → probe → `flow` → `draft` → audit → retro と、retro の行き先からの差し戻し）を loom の `decide` に渡すことと、S0（workspace・許可）の文章の手順。CLI・台帳・`next`・状態を持たない。質問の導出と回答の計数は `settle`、保存・INDEX は `draft`、周の計数は loom と `settle`、事後報告は loom の報告（`loom.md:319`）が持つ。
+- 契約: author 固有の契約（旧 `AUTHOR_INPUT`・`AUTHOR_QUESTIONS`・`AUTHOR_STATUS`・`AUTHOR_REPORT`）は作らない。依頼は loom の `init` の `--request`（`init` は台帳を作るだけで `--goal` を要さない。決定 15）、質問と `gates` は `SETTLE_STATUS`、周は loom の台帳と `SETTLE_STATUS`、止まる理由は止めたスキルの status が持つ。
+- 成果物を書く点: loom は成果物を書かない（`loom.md:144`）。author も書かず、`docs/`・INDEX・`tests/formal/<topic>/` は `draft` が書く。
+- `decide` に prd の分岐は混ぜない。mode の並びが `decide` の最後（予算・人間・差し戻し・子の停止の後）に位置し、goal はその並びの先頭にある（決定 15）。
 - 呼ぶスキル: `triage`・`flow`・`settle`・`draft`・`goal`・`audit`・`retro`。
 
 ### 目標の契約（goal）
 
-`audit` の `init` は `out/goal/goal.json` が契約に適合し `unmet` が 0 件で、照合済み版が契約版と一致することを要求する（`audit/SKILL.md:38`、`audit-cli.mjs:84-87`）。Lean の照合が入る（#335、`goal/SKILL.md:62,78`）。`loom.md:539` が目標の照合を goal の外に置かないと決める。したがって `loom:goal` を通し、迂回しない。
+`triage` が作業ディレクトリの `goal/` に request・decisions・goal.md を書き、続く並びの `goal` が `loom:goal` を呼んで固定する。goal は `stateDir` 内の入力を拒む（`goal-cli.mjs:123-127`）ので、`stateDir` の外に置く。`O<n>`（goal の利用者への問い）は loom の人間判断（`openHuman`、`loom-core.mjs:129`）として止まり、利用者の答えは goal の `answer` に流して loom の `next` に戻る。loom の `init` は台帳を作るだけで、`--goal` の実在は goal の段が呼ばれたときに確かめる（決定 15。S8b）。
 
-- 入力を作るのは `triage`。goal の入力の逐語の引用（`〔request: …〕`）の選定は判断なので、入口にさせない。`triage` の intake 役が、依頼から `goal.md`（`- G1: … 〔request: …〕`）を書く。要求文書は `docs[].covers` が `[]` で（`agent-contracts.md:317,328`）、目標の項目は plan の文書の `concern` から作る。`goal.md`・`request.md`・`decisions.md` は 作業ディレクトリ（`<work>/goal/`）に置く（stateDir の外。`goal-cli.mjs:123-127`）。
-- 入口が `loom:goal` を呼ぶ。goal の `needs_input`（`O<n>`。`goal/SKILL.md:105`）は利用者への質問で、`MAX_GATES` に数える。回答は `answer` で goal に流す。
-- 実行環境: goal は Lean の検証器のビルドを前提にする（`goal/SKILL.md:62`）。入口の SKILL.md の「実行環境と権限」に、Lean のビルドと `plugins/loom/README.md` の導入手順を足し、`repository-operations.md` の `prd-spec` の節（83–84 行）を更新する。
 
 ## W の各ファイルの行き先
 
@@ -246,86 +336,126 @@ loom.md が決めた方向と食い違う点は次のとおり。
 
 | W のファイル（今の書き手） | 新しい持ち主 | 置き場 | 備考 |
 |---|---|---|---|
-| `input.md`、`answers/g<n>.md`（司令塔） | 入口 | `out/author/input.json`（`AUTHOR_INPUT`）、回答は `answers` の配列 | 逐語を JSON の文字列で持つ。他のスキルは読むだけ |
-| `precedent.json`（司令塔が `precedent.py list`） | `triage` | `out/triage/precedent.json` | 過去の run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS` を、利用者が渡す過去の `stateDir` から ledger の読み出しで集める。分割前の run の W（旧形式）は読まない（`agent-work.md` の移行コードを書かない規則）。この結果として旧 run の先例は失われる |
+| `input.md`、`answers/g<n>.md`（司令塔） | loom と止まった子スキル | 依頼は loom の `init` の `--request`。回答は止まった子の台帳（`answer` が書く） | author 固有の契約は作らない。逐語は各台帳が持ち、他のスキルは読むだけ |
+| `precedent.json`（司令塔が `precedent.py list`） | `triage` | `out/triage/precedent.json`（`TRIAGE` の欄 `precedent`） | 過去の run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS` を、利用者が渡す過去の `stateDir` から ledger の読み出しで集める。分割前の run の W（旧形式）は読まない（`agent-work.md` の移行コードを書かない規則）。この結果として旧 run の先例は失われる |
 | `decisions.json`（intake）、`plan.json`（intake） | `triage` | `out/triage/decisions.json`、`out/triage/plan.json` | 段 1 の後は誰も書かない |
-| `open.json`（intake と flowFramer の 2 者） | 2 者に分ける | `out/triage/open.json`（triage 分）、`out/flow/open.json`（flow 分） | 書き手が 1 者になる。読む側（`settle`・`draft`）は 2 つを合わせる。`O-` の採番が衝突しないよう、書き手の CLI が接頭辞（`O-T`・`O-F`）を付ける。この ID の形が保存する文書に出ないかは未確認（未確認の前提の 6） |
+| `open.json`（intake と flowFramer の 2 者） | 2 者に分ける | `out/triage/open.json`（triage 分。`TRIAGE` の欄 `open`）、`out/flow/open.json`（flow 分。`FLOW` の欄 `open`） | 書き手が 1 者になる。読む側（`settle`・`draft`）は 2 つを合わせ、どちらも `TRIAGE`・`FLOW` の読み出しで読む。`O-` の採番が衝突しないよう、書き手の CLI が接頭辞（`O-T`・`O-F`）を付ける。この ID の形が保存する文書に出ないかは未確認（未確認の前提の 8） |
 | `flow.json`（flowFramer、3a・3a' の resolver） | `flow` | `out/flow/flow.json` | resolver の例外をやめる |
 | `resolutions.json`（resolver） | `settle` | `out/settle/resolutions.json` | sha の照合は下の連鎖 |
-| `routes.json`（resolver。段 6 のみ） | なくなる | — | audit の要求層の指摘は `settle` の入力の未決になる（[audit への結合](#audit-への結合)）。`routes.json` の名前は retro の差し戻し先の契約（`loom.md:334`）が使うので、混同しないよう `settle` は同名を持たない |
 | `verifications.json`（resolver-verifier） | `settle` | `<stateDir>/settle/`（台帳。probe の答えを CLI が取り込んで書く） | 検証する役が書くのでなく、`settle` の CLI が probe の答えを規則で写す |
-| `questions.md`、`questions.json`（`doc_check questions` の導出物） | `settle` | `out/settle/questions.json`。md は入口が `questions.json` から描く | 導出物。2 ファイルの rename の片落ち（`agent-contracts.md` の W の節の末尾）は 1 契約になって消える |
-| `report.md`（`doc_check report` の導出物） | 入口 | `out/author/report.json`。md は入口が描く | `SETTLE_RESOLUTIONS`・`AUDIT_STATUS` から導く |
-| `<kind>-<topic>.md`・`.meta.json`（単位の writer） | `draft` | `<work>/docs/`（入口が `--work` で渡す、repo の外の作業ディレクトリ） | `docs/` へは書かない。audit の `--target` が repo のファイルを要るため（`audit-cli.mjs:135-155`）、`<stateDir>/draft/` には置かない。既存文書と `.tbd.json` は入口の引数で渡し、`draft` の `init` が作業ディレクトリへ写して `.tbd.json` を meta の `tbd` に写す |
-| `<kind>-<topic>.tbd.json`（司令塔の `place`） | `draft` の `init` の入力 | 入口の引数 | |
+| `questions.md`、`questions.json`（`doc_check questions` の導出物） | `settle` | `SETTLE_STATUS` の `questions`（新しい契約の種類は足さない）。md は `settle` の CLI が描く | `settle` の裁定と probe の合格から `settle` の CLI が静的に導く。2 ファイルの rename の片落ち（`agent-contracts.md` の W の節の末尾）は 1 契約になって消える |
+| `report.md`（`doc_check report` の導出物） | loom の報告 | loom の `out/loom/status.json`（`loom.md:319`。検証不能の一覧を含む） | `SETTLE_RESOLUTIONS`・`AUDIT_STATUS` から導く。md の描画の持ち主は[未確認の前提](#未確認の前提)の 24 |
+| `<kind>-<topic>.md`・`.meta.json`（単位の writer） | `draft` | `<work>/docs/`（mode `author` の並びが `--work` で渡す、repo の外の作業ディレクトリ） | `docs/` へは書かない。置き場を repo の外にする理由は 1 つ: audit が絶対パスの `--target` を受けるから（`audit-cli.mjs:136` の `path.resolve(repo, p)`）。既存文書と `.tbd.json` は `draft` の `init` の引数で渡し、`draft` の `init` が作業ディレクトリへ写して `.tbd.json` を meta の `tbd` に写す |
+| `<kind>-<topic>.tbd.json`（司令塔の `place`） | `draft` の `init` の入力 | `draft` の `init` の引数 | |
 | `findings/r<n>-<役>-<文書>.json`（各監査役） | audit | audit の台帳と `status-<phase>.json`（`AUDIT_STATUS`） | `usage.py:185` の glob をやめる（[retro への結合](#retro-への結合)） |
 | `checks/plan.json` | `triage` | `TRIAGE_STATUS` | |
 | `checks/flow.json`・`conflicts.json` | `flow` | `FLOW_STATUS` | |
 | `checks/doc.json`・`doc` の lint | `draft` | `DRAFT_STATUS.checks` | |
 | `checks/audited-<n>.snapshot.json`（監査役だけが保存） | audit の単位の hash | `AUDIT_STATUS.units[].hash` | [契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖) |
 | `checks/diff-audited-<n>.json` | `draft` | `DRAFT_STATUS.undeclared` | 改稿前後の項目ごとの diff と writer の申告の静的な比較 |
-| `checks/*.stray.json`、`tree-digest` | `draft`（stray）、入口（保存前の tree digest） | | |
+| `checks/*.stray.json`、`tree-digest`（4336） | `draft` | `DRAFT_STATUS`（`stray`・`tree_digest`） | `tree_digest` の計算も保持も持ち主は `draft` だけ（loom の `scripts/` には置かない） |
 | `tx/<token>/*` | ledger の workspace API | `<stateDir>/<skill>/tx/` | 台帳か本文の控えと戻し。各スキルが自分の置き場で持つ |
 | `tmp/<label>/`（役の作業用） | 各スキル | `<stateDir>/<skill>/tmp/<label>/` | 片付けは ledger の API（`doc_check` の `--sweep` が持っていた仕事） |
 
-保存先の `docs/` に書くのは入口の保存の CLI だけにする。比較の単位は[照合の連鎖](#照合の連鎖)で決めた。
+保存先の `docs/` に書くのは `draft` の保存の CLI だけにする（loom は成果物を書かない。`loom.md:144`）。比較の単位は[照合の連鎖](#照合の連鎖)で決めた。
 
 ## 契約ファイルと照合の連鎖
 
-REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必須欄を並べ、実際にはほかに `passed`・`failed_ids`・`missed`・`about`・`answered`・`new_tbd`・`open_tbd`・`superseded`・`deferred`・`covers`・`entry_digest`・`reframed`・`roles_by_item`・`resolutions_sha256`・`fixed_sha`・`tx`・`notices` などが流れる。全部の欄の生まれる所と使われる所は付録にある。欄の行き先は次のとおり。
+REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必須欄を並べ、実際にはほかに `passed`・`failed_ids`・`missed`・`about`・`answered`・`new_tbd`・`open_tbd`・`superseded`・`deferred`・`covers`・`entry_digest`・`reframed`・`roles_by_item`・`resolutions_sha256`・`fixed_sha`・`tx`・`notices` などが流れる。全部の欄の生まれる所と使われる所は付録にある。欄の持ち主は次の表が唯一の正本で、付録は持ち主を書かない。同じ名前の欄を 2 者が生むもの（`open`、`open_tbd`、`new_tbd`）は、`open` と同じく持ち主ごとに別の契約の欄に分け、書き手を 1 者にする（読む側は両方を合わせる）。
 
 | 欄 | 持ち主 | 契約 |
 |---|---|---|
 | `units`、`covers`、`plan_sha256` | `triage` | `TRIAGE`、`TRIAGE_STATUS` |
-| `fixed_sha`、`entry_digest`、`open_tbd`、`new_tbd`（`resetEntry` 2312 が決める入口の基準） | `draft`（既存文書の基準）、`triage`（決定側） | `DRAFT_STATUS`、`TRIAGE_STATUS` |
-| `flow_digest` | `flow` | `FLOW_STATUS` |
-| `about`・`passed`・`failed_ids`・`questions`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred` | `settle` | `SETTLE_RESOLUTIONS`・`SETTLE_QUESTIONS`・`SETTLE_ROUTES`・`SETTLE_STATUS` |
-| `audit`・`pending`・`tree_digest` | audit と入口 | `AUDIT_STATUS`、`AUTHOR_STATUS` |
-| `docs`・`settled_written`・`revised`・`undeclared` | `draft` | `DRAFT_STATUS` |
-| `gate`・`gates`・`pass`・`reframed`・`integrity`・`notices`・`tx` | 入口 | `AUTHOR_STATUS` |
+| `fixed_sha`、`entry_digest`（既存文書の基準。旧は司令塔の `resetEntry`（2312）が生む。`triage` の CLI の `init` に移す） | `triage` | `TRIAGE_STATUS` |
+| `open_tbd`、`new_tbd`（初期値。旧は `resetEntry`）、`open`（triage 分）、`precedent` | `triage`（決定側） | `TRIAGE_STATUS`、`TRIAGE` |
+| `flow_digest`、符号の行き先、`restored`、`rewritten`（書き換えた要素の ID）、`open`（flow 分） | `flow` | `FLOW_STATUS`、`FLOW` |
+| `about`・`passed`・`failed_ids`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred`・`reflect`・連続失敗の回数・不合格の理由 | `settle` | `SETTLE_RESOLUTIONS`、`SETTLE_STATUS` |
+| `questions` | `settle` | `SETTLE_STATUS` |
+| `open_tbd`、`new_tbd`（writer が増やす分。旧は `absorbWriter`）、`docs`・`settled_written`・`revised`・`undeclared`・`tree_digest`・`audited_digest` | `draft` | `DRAFT_STATUS` |
+| `audit`・`pending` | audit | `AUDIT_STATUS` |
+| `gate`・`gates`・`settle` の周 | `settle` | `SETTLE_STATUS` |
+| retro の差し戻しの周（`cycles`） | loom | loom の台帳（`L.cycle`、`loom-cli.mjs:134`） |
+| `pass`・`reframed`・`notices`・`tx`・`stop_reason`・`integrity` | 欄ごとに書いたスキルの status（`integrity` は照合したスキル。[未確認の前提](#未確認の前提)の 25） | 各スキルの `*_STATUS` |
+| `report` | loom の報告 | `out/loom/status.json` |
 
-登録は `contracts.mjs` の `REGISTRY`（333–348 行）に、`dir` をスキル名にした項を足す。`entryFor`（353 行）が書く口を `(持ち主, file)` で引くので、持ち主と契約が 1 対 1 になる。種類は、そのスキルを作る S で、そのスキルといっしょに登録する（先に登録すると、入口の名前が未決のうちに `dir` を決めることになる）。
+登録は `contracts.mjs` の `REGISTRY`（333–348 行）に、`dir` をスキル名にした項を足す。種類は `TRIAGE`・`TRIAGE_DECISIONS`・`TRIAGE_STATUS`・`FLOW`・`FLOW_STATUS`・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`・`SETTLE_QUERY`・`DRAFT_STATUS`。author 固有の契約は置かない。`open.json`・`precedent.json` は独立した種類でなく、`TRIAGE`・`FLOW` の欄に載る。`entryFor`（353 行）が書く口を `(持ち主, file)` で引くので、持ち主と契約が 1 対 1 になる。種類は、そのスキルを作る S で、そのスキルといっしょに登録する（`SETTLE_QUERY` は `settle` を作る S6）。
 
-INV-3(a)（`contracts.test.mjs:345-353`）は、`loom` 以外の全てのスキーマに、object を閉じ、欄の名前に `by`・`caller` の語を置かないことを要求する。上の契約はこれに従い、呼ぶ側や生成したスキルを示す欄を持たない。
+INV-3(a)（`contracts.test.mjs:345-348`）は、`loom` 以外の全てのスキーマに、object を閉じ、欄の名前に `by`・`caller` の語を置かないことを要求する。上の契約は呼ぶ側や生成したスキルを示す欄を持たず、符号の行き先の値も呼び先のスキル名を持たない。
 
 ### 照合の連鎖
 
-今の `unchecked`（`prd-spec.js:1073-1080`）は、最後の独立な `doc_check flow` より後に resolver が台帳を書いた印である。resolver は台帳の kind・`supersedes`・hold で、flow.json を変えずに flow の指摘と `stale_refs` を変える。印は `issue`（1180 行）で付き、1190 行で消え、`independentFlow`（1665–1692）が別の agent に flow を数え直させ、`exitViolation`（3074–3086）が段の出口で残りを違反にする。つまり「裁定の台帳の版」と「flow を数えた版」の対応を、agent の呼び出しの前後関係で守っていた。
-
-分けた後は、版の対応を契約の digest で結ぶ。
+今の `unchecked`（`prd-spec.js:1073-1080`）は、最後の独立な `doc_check flow` より後に resolver が台帳を書いた印である。resolver は台帳の kind・`supersedes`・hold で、flow.json を変えずに flow の指摘と `stale_refs` を変える。つまり「裁定の台帳の版」と「flow を数えた版」の対応を、agent の呼び出しの前後関係で守っていた。分けた後は、版の対応を契約の digest で結ぶ。
 
 - `SETTLE_RESOLUTIONS` は自分の digest（`resolutions_digest`）を持つ。
 - `FLOW_STATUS` は、検査した時点の `flow_digest` と `resolutions_digest` と `decisions_digest` を持つ。`flow` の CLI が書く（書いた役と別のプロセスで、flow を数える）。
-- 入口の `next` は、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` の digest と違えば、`flow` の CLI の静的な再計数（旧 `doc_check flow --rulings`。`prd-spec.js:1673` が静的に呼ぶ）を流す。波は起動しない。再計数が指摘を返したときだけ、次の周の `flow` の波に反映を回す。一致するまで `draft` も次の `settle` の波も呼ばない。
-- `settle` が probe の答えを取り込むとき、問いの束に載せた `resolutions_digest` が今の台帳と違えば取り込みを拒む。旧 `--expect-resolutions`・`--expect-decisions` の照合（`agent-contracts.md:123,137-139`）と同じ働きを、`settle` の CLI が持つ。
-- `draft` は writer が読んだ `resolutions_digest` を `DRAFT_STATUS` に載せ、入口が今の台帳と照らす（旧 `absorbWriter` の `noteIntegrity`, 2606–2608）。
+- loom の `next`（mode `author` の並び）は、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` の digest と違えば、`flow` の CLI の静的な再計数（旧 `doc_check flow --rulings`）を流す。波は起動しない。再計数が指摘を返したときだけ、次の周の `flow` の波に反映を回す。一致するまで `draft` も次の `settle` の波も呼ばない。
+- `settle` が probe の答えを取り込むとき、問いの束に載せた `resolutions_digest` が今の台帳と違えば取り込みを拒む。旧 `--expect-resolutions`・`--expect-decisions` の照合（`agent-contracts.md:123,137-139`）と同じ働きを `settle` の CLI が持つ。
+- `draft` は writer が読んだ `resolutions_digest` を `DRAFT_STATUS` に載せ、`draft` の CLI が今の台帳と照らす（旧 `absorbWriter` の `noteIntegrity`, 2606–2608）。
 
-**監査した版が保存される保証。** 比較の単位が違う 2 つを使い分ける。
-- 入口の検査は木単位。`DRAFT_STATUS.tree_digest`（作業ディレクトリの全文書の digest。旧 `tree-digest` 4336）を、audit を呼んだ時点で `AUTHOR_STATUS.audited_tree` に控える。保存の前に、今の `tree_digest` と一致しなければ保存しない。
-- audit の `units[].hash` は segment 単位（`audit-cli.mjs:153` の `splitAssets`）で、入口は比べない。`loom.md:319` と同じく、保存の前に入口が audit の `next` を 1 回流す。変わった segment があれば audit が読み直し、無ければ持ち越して `complete` を返す。
-- 旧 `audited-<n>` の snapshot と `diff --expect` は、上の 2 つに置き換わる。申告漏れ（`undeclared`）は `draft` の CLI が、改稿前後の項目ごとの diff（旧 `diff` 4302）と writer の申告を静的に比べて `DRAFT_STATUS.undeclared` に書く。入口はこれを retro に渡す記録とし、追加の監査役の起動はしない（audit が変えた segment を全て読み直すため）。
+**監査した版が保存される保証。** `tree_digest` の持ち主は `draft` だけで、値の計算（旧 `tree-digest` 4336）も保持も `draft` の CLI が行う。loom は digest を持たない。
+- mode `author` の並びは audit が `complete` を返した後に、`draft` の CLI の `mark-audited` を呼ぶ。CLI は今の木の digest を計算し、`DRAFT_STATUS.audited_digest` に書く。
+- `draft` の保存の CLI は、木の digest を計算し直し、`DRAFT_STATUS.tree_digest` と `audited_digest` の両方に一致するときだけ保存する（I6）。
+- audit の `units[].hash` は segment 単位（`audit-cli.mjs:153` の `splitAssets`）で、`draft` は比べない。`loom.md:319` と同じく、保存の前に loom が audit の `next` を 1 回流す。変わった segment があれば audit が読み直し、無ければ持ち越して `complete` を返す。
+- 旧 `audited-<n>` の snapshot と `diff --expect` は置き換わる。申告漏れ（`undeclared`）は `draft` の CLI が、改稿前後の項目ごとの diff（旧 `diff` 4302）と writer の申告を静的に比べて `DRAFT_STATUS.undeclared` に書く。追加の監査役の起動はしない（audit が変えた segment を全て読み直す）。
 
-`integrity`（`goal_selector.py:72` の R4 が数える）は、上の照合が食い違った事実の一覧として `AUTHOR_STATUS.integrity` に入口の `next` が書く。名前を変えない（[retro への結合](#retro-への結合)）。
+`integrity`（`goal_selector.py:72` の R4 が数える）は、上の照合が食い違った事実の一覧として、照合したスキル（`flow`・`settle`・`draft`）が自分の status の `integrity` に書く。retro が読む名前は変えない（[retro への結合](#retro-への結合)）。
+
+## 差し戻し
+
+`loom.md:311-340` に従い、ここに写さない。author で決めるのは、audit の結果を受ける 1 本の経路と、各終端で loom が返す名前。方針・要求層の指摘は `loom.md:328` のとおり利用者へ返す。author の文書の層を読み替える例外は置かない（依頼者の決定 7）。設計層タグの付け替えもしない。
+
+audit の結果（`Env.tla` の全集合。`audit-core.mjs:1026-1083`）と loom の扱い。
+
+| audit の結果 | loom が返すもの | 次 |
+|---|---|---|
+| `complete` | 先へ進む | retro → 保存（`draft`）→ `done` |
+| `needs_input`（上の層の確定指摘・検証不能） | 先へ進む（`loom.md:319` の受け取りの表と同じ。検証不能だけの版も進める） | retro が確定指摘を集めて probe し、方針・要求は `goal`、層・単位を決められないものは `human` の行き先で `needs_input`。検証不能だけなら、retro に集める指摘が無く、保存して進め、検証不能の一覧を報告に出す（下） |
+| `blocked`（失敗の連続・対象 0 件・読みを受け付けた単位が無い） | loom の `blocked`（reason: `audit_blocked`。`stop_reason` は audit の status が持つ） | 利用者へ。保存しない |
+| `limit`（周・起動数の上限） | loom の `limit`（reason: `audit_limit`） | 止まった audit の CLI に `config` で上限を足し（`AUDIT_LIMIT_KEYS`）、同じ `stateDir` で `next`。保存しない |
+| 上の層以外の `needs_input`（対象の穴・計画の欠陥・試行の上限・計画の質問） | `needs_input`（reason: `audit_input`。`halted_skill` として返る） | 止まった audit の CLI に `answer` を流し、同じ `stateDir` で `next`（`loom-core.mjs:333-343`） |
+
+- 経路は retro 1 本。audit の結果を retro が層に写し、`routes.json` に行き先と原因の記述を書く（retro は判断を probe に委ねる）。loom の `decide` が `routes.json` を `pending_rework` として読み、行き先から呼ぶ先を引く（`loom-core.mjs:327`）。
+- 検証不能の指摘は retro が集めない（`retro-core.mjs:71`。確定指摘だけを集める）。検証不能だけが残った版（モデルの `ni_upper`）は `loom.md:319` に従い進める: `draft` が保存し、検証不能の指摘の一覧を loom の報告（`out/loom/status.json`）に載せる。載せる欄が `AUDIT_STATUS` に無ければ S8 で足す（未確認の前提 16）。モデルでは、保存のとき一覧を報告に載せること（`D_UnverifiedReported`。変異 `unverified_silent` が破る）と、done に上の層（方針・要求）の確定指摘が残らないこと（`D_UpperNotDone`。retro が `goal`・`human` へ写して止まる。変異 `ignore_goal_route` が破る）を守る。旧の `ni_upper_save`（上の層の `needs_input` を保存しない変異）は廃止した。
+
+- **検証不能の指摘の答え方。** audit は、回答済みでない検証不能の指摘があるかぎり `needs_input` を返し続ける（`audit-core.mjs:1070-1080` の `!answered.has`）。利用者が答えるなら、止まった audit の CLI に `answer`（`--id --text`）を流し、同じ `stateDir` で loom の `next` に戻る。答えは audit の台帳に残り、audit は答え済みとして `complete` へ進める（`next` を流して `needs_input` が消えるか。持ち越しが成り立つかは確かめていない。未確認の前提 18）。答えなくても進む（上）。
+- `loom.md:319` に従う（依頼者の決定 14）。
+
+- 前提確認の probe は、同じ原因の鍵（`cause key`）で 2 回差し戻した後に限り、1 回の retro につき束ねて 1 回起動する（`retro-cli.mjs:106-113`、`retro-core.mjs:297-310`。閾値 `PREMISE_THRESHOLD` = 2）。鍵への加算は指摘（出来事）ごとに +1 で（`retro-core.mjs:358-360`）、鍵は層・単位・原因の指紋・関門で決まる（171-174）。同じ鍵の指摘が 1 回の retro に 2 つあれば、その 1 回で閾値に達し、次の retro で起きうる。単一の鍵に 1 つずつなら、3 回目の retro から起きうる。最初の 2 回の retro では起きないことは保証されない。Env の `PremiseOnlyAfterThreshold`・`PremiseBeforeRework` が守る。
+- retro へ渡す単位。retro は行き先を単位の所属で決める（`retro-core.mjs:349-355`、`unitOfPath` 55-60）。mode `author` の並びは `retro init` の `--units`（`retro-cli.mjs:59`）に、文書ごとの単位の配列を渡す: `{id, paths, tests}`。`id` は文書の単位の名前（`<kind>-<topic>`）、`paths` はその文書の本文の path（audit の単位キーと同じ形。`path.relative(L.repo, abs)`）、`tests` は空。audit の指摘の `paths[0]` がこの `paths` のどれかに一致すれば、実装層の指摘は `unit_impl` になり `draft` へ戻る。一致しなければ `human` へ行き（`retro-core.mjs:355`）、差し戻しの辺は起きない。したがって単位の渡し忘れ・path の食い違いは、差し戻しを黙って利用者停止に変える。この一致を mode `author` のテスト（`modes/author.mjs` の fixture）で守る（S9）。設計層（`設計`）は文書の監査では使わない（audit の層の付け方）ので、実装層の指摘が直接 `unit_design`・`arch` へ行くことはない。ただし前提確認で前提が退けられると、実装層の行き先は設計層へ上がり（`escalateLayer`。`retro-core.mjs:177-179,330-331`）、`unit_design`・`arch` へ行く（349-350）。下の表がこの 2 つを `draft` で受けるので挙動は壊れない。
+
+| retro の行き先 | loom の扱い |
+|---|---|
+| `goal` | 利用者へ止まる（`needs_input`）。方針・要求層の指摘がここへ来る。loom の人間判断（`needs_input`）として返し、利用者の判断を `goal` の入力にする |
+| `human` | 利用者へ止まる（`needs_input`）。原因の層を決められないもの、前提が判定できなかったもの、実装層で単位が決まらないもの（上の単位の不一致）がここへ来る。要求層の指摘は `goal` へ行く（`retro-core.mjs:343-344`） |
+| `arch`・`unit_design`・`unit_test`・`unit_impl` | loom が `pending_rework` として `draft` を呼び直す（loom の周 +1、再監査。`max_cycles` = 2 で `cycles#`）。原因の層・単位の記述から `draft` が直す文書と箇所を決める |
+| `notes` | 報告だけ |
+
+- 方針・要求層の回答の往復は、loom の人間判断（`needs_input`）として返し、利用者の判断を `goal` の入力にする。audit の `answer` の往復は、止まった子の CLI への `answer` と loom の `next` で足りる（上）。
+
+- 方式設計・詳細設計の行き先は文書では `draft` に畳む（スキルが分かれていない）。
+- 周は 2 種類を別の持ち主が数える（[周](#settle-の周)）。`settle` の周（再試行の辺は全て 1 周を使う）は `settle` が数え、上限 2 で `needs_input`。retro の差し戻しの周は loom が数え、`max_cycles` = 2 で `cycles#` の人間判断。単位ごとの作り直しは `draft` が数える。
+- audit と retro の probe 呼び出しは各スキルの中の波で、loom は意識しない。起動数の勘定には入れる。
 
 ## 結合の禁止と不変条件
 
 INV-1〜5 は `loom.md:248-254` が正本。ここには写さず、新しいスキルが足す辺と変更だけを列挙する。
 
 - INV-5 の呼び出しの向きの閉集合に足す辺（`loom.md:254` の表への追記）:
-  - `author` → `triage`・`flow`・`settle`・`draft`・`goal`・`audit`・`retro`
+  - 足さない。`author` は loom の mode で、loom の既存の辺（loom → 各スキル）に含まれる。`loom.md:254` の loom の行に `triage`・`flow`・`settle`・`draft` を足すだけ
   - `settle` → `probe`
   - `triage`・`flow`・`draft` → 無し（他のスキルを呼ばない。`flow` が裁定を読むのも `settle` が `flow` を読むのも、契約の読み出しで、呼び出しではない）
   - 既存の `audit` → `probe`、`audit` → `goal`、`retro` → `probe` は変えない。
-- 誰が probe を呼ぶか。`loom.md` は probe を `audit`・`retro` が呼ぶ（`loom.md:254`）と書くが、`probe` の節（`loom.md` の「判断：audit の全体の段は…`loom:probe` を呼び」）は呼ぶ側を知らないことを契約の欄で守ると書く。新しく `settle` も呼ぶので、呼ぶ側は「問いの束を書いて `loom:probe` を呼ぶスキルの SKILL.md の手順」とし、probe は呼ぶ側を導かない。入口が probe を呼ぶ案は採らない（入口は INV-5 の辺に probe を持たず、判断の確認の責務も持たないため）。
+- 誰が probe を呼ぶか。`loom.md` は probe を `audit`・`retro` が呼ぶ（`loom.md:254`）と書くが、`probe` の節（`loom.md` の「判断：audit の全体の段は…`loom:probe` を呼び」）は呼ぶ側を知らないことを契約の欄で守ると書く。新しく `settle` も呼ぶので、呼ぶ側は「問いの束を書いて `loom:probe` を呼ぶスキルの SKILL.md の手順」とし、probe は呼ぶ側を導かない。loom が probe を呼ぶ案は採らない（loom は INV-5 の辺に probe を持たず、判断の確認の責務も持たないため）。
 - INV-3(a): 上の契約に caller を名指す欄を置かない。probe の答えは `PROBE_ANSWER`（`dir: 'probe'`）に書かれ、`settle` は自分が書いた問いの `bundle_id` で引く。
-- INV-3(c)・INV-1: router（`author`）は並びの表で下のスキルの名前を持つ。これは loom だけに認めた例外（`loom.md:257`）と同じ理由で、例外を `author` に広げる必要がある。広げるかは[利用者に聞くこと](#利用者に聞くこと) 2。広げない場合は、`AUTHOR_STATUS` にスキル名を入れず、`next` の標準出力だけが名前を持つ形にする。
+- INV-3(c)・INV-1: 例外は広げない。router は loom だけで（`loom.md:256`）、mode `author` は loom の中の並びの表（`modes/author.mjs`）で、loom が下のスキルの名前を持つ既存の例外の内側にある。名前を持つ表は loom の `scripts/` に収まるので、INV-3 の例外の範囲は変わらない。
+
 - INV-1: 4 スキルは ledger の `api.mjs` だけを import する。旧 `doc_check.mjs` の関数を移すときも、兄弟の `scripts/` を import しない（`draft` と `flow` が同じ解析（`idsIn`・`ANY_ID_IN_TEXT`、`doc_check.mjs:33`）を使うときは、解析を ledger の純粋関数にするか、各自が持つ。ledger に置く場合は S1 で決める）。
-- 検査の登録: `tests/helpers/loom-inv-fixtures.mjs` の `LOOM_NAMES`・`SIBLINGS`・`CASES` と `tests/loom-copies.test.mjs:13` の `LOOM_NAMES` に、`triage`・`flow`・`settle`・`draft`・入口の名前を足す。名前が普通の語（`flow`）なので、「誤って拾わないこと」（`loom.md` の INV の節）の fixture に `flow`・`draft` を足し、違反が 0 件であることを確かめる。
+- 検査の登録: `tests/helpers/loom-inv-fixtures.mjs` の `LOOM_NAMES`・`SIBLINGS`・`CASES` と `tests/loom-copies.test.mjs:13` の `LOOM_NAMES` に、`triage`・`flow`・`settle`・`draft` を足す（入口はスキルでなく mode なので足さない）。名前が普通の語（`flow`）なので、「誤って拾わないこと」（`loom.md` の INV の節）の fixture に `flow`・`draft` を足し、違反が 0 件であることを確かめる。
 
 ## audit への結合
 
 運べるもの（コードで確認）:
-- `--lenses` で観点を渡すと計画役を飛ばせる（`audit-core.mjs:1009` の `needPlan = !L.user_lenses.length`）。標準観点 S1（通読）は常に足される（29–31）。
+- `--lenses` で観点を渡せる。ただし計画の段は飛ばない。`decide` は `planWanted` を見て計画役を起動し（`audit-core.mjs:1049,1010`）、`plan_skipped` が立つのは計画役の試行が上限に達した後だけ（`audit-cli.mjs:238,257-259`）。続いて `unit_verify` の段もある（`audit-core.mjs:1053`）。標準観点 S1（通読）は常に足される（29–31）。
 - 単位（segment）の hash と持ち越しで、変わらない単位を読み直さない。
 - 根拠の段と主張の種類の閉集合。全文レビュー（`full_reviewer`）。
 - 指摘の `layer`（`contracts.mjs:96`。`AUDIT_LAYERS` は `canon.mjs:50`: 方針・要求・方式設計・詳細設計・実装）。route・direction・item・cause・blocking の欄は足さない（決定 7。`loom.md:264` は呼び手都合のスキーマ拡張を退ける）。
@@ -345,28 +475,9 @@ INV-1〜5 は `loom.md:248-254` が正本。ここには写さず、新しいス
 - 実装: 本文の書き方の誤り（旧 `origin: text`）。
 - 方式設計・詳細設計: 使わない。
 
-**audit の停止。** 確定した方針・要求層の指摘・群と検証不能で、audit は `needs_input` で止まる（`audit-core.mjs:1070–1080`）。全体の段で probe も呼ぶ（1068）。入口の扱い:
-- 方針層は、`loom.md` の差し戻しの表（「方針・要求（目標） → 利用者」）どおり利用者に聞く。`MAX_GATES` に数える。
-- 要求層と検証不能は、まず `settle` の入力にする（指摘の主張を未決として渡し、`settle` が根拠から裁定するか、聞ける段なら質問にする）。`settle` の裁定を audit の `answer`（`--id --text`）に流す。`settle` が質問にしたものだけが `MAX_GATES` に数える。audit の停止の意味は変えない。
-- audit の probe 呼び出しは audit の中の波で、入口の `next` は意識しない。起動数の勘定には入れる。
+**audit の停止。** [差し戻し](#差し戻し)が決める。loom の扱いは[差し戻し](#差し戻し)の表のとおり（`complete` は先へ。上の層以外の `needs_input`・`blocked`・`limit` は止めて返す。上の層・検証不能の `needs_input` は retro へ進める。検証不能だけの版は `loom.md:319` に従い保存して進め、一覧を報告に出す）。audit の probe 呼び出しは audit の中の波で、loom の `next` は意識しない。起動数の勘定には入れる。
 
 `draft` の検査は audit が呼ばない。結果は `DRAFT_STATUS.checks` の契約で渡し、audit は `draft` の scripts を import も呼びもしない（INV-1、`loom.md:250`）。観点の `procedure` には「機械で判定するもの（語尾・曖昧語・ID の参照・trace・判定表と流れの網羅）は指摘しない」と書く。
-
-## 成果物の置き場
-
-`loom.md:276-285` と INV-2（251）に従い、自分の `<stateDir>/<skill>/` と `out/<skill>/` にだけ書く。他スキルが読む本文は repo のファイルにする。根拠は、loom で implement の成果物を audit が読む経路（implement は repo の `u.paths` に書き `out/implement/status.json` に指紋を返す: `implement/SKILL.md:74-75`。audit は `--target` の repo ファイルを読む: `audit-cli.mjs:135-155`）。
-
-| 成果物 | 置き場 | 読む側 |
-|---|---|---|
-| 要求文書・仕様書の本文（作業中） | `<work>/docs/`（`draft` が書く） | audit（`--target`）、`settle` の問いの束（`--context` でなく probe の `readable_files`） |
-| 目標の入力（request・decisions・goal.md） | `<work>/goal/`（`triage` が書く。goal は stateDir 内の入力を拒む: `goal-cli.mjs:123-127`） | `loom:goal` |
-| probe に渡す裁定・決定の写し | 問いを書いた `settle` 自身の `<stateDir>/settle/`（audit が自分の snap を指すのと同じ型） | probe（`probe-cli.mjs:93-96`） |
-| 契約ファイル | `out/<skill>/`（ledger の API 越し） | 他のスキル（`readContract`） |
-| 保存した文書・INDEX・`tests/formal/` | `docs/`・`tests/formal/`（入口の保存の CLI だけが書く） | 利用者 |
-
-## 差し戻しと audit の停止
-
-`loom.md:311-340` に従う。audit の結果は retro が読み、原因の層を決めて `routes.json` に戻す先を書く。入口の `next` が層から呼ぶスキルを引く（要求→`settle`、実装→`draft`、方針→利用者。方式設計・詳細設計は文書では使わない）。呼ばれたスキルへの入力は原因の記述で、指摘の位置は渡さない（`loom.md:338`）。`draft` は原因の記述から、直す文書と箇所を自分で決めて作り直す。再監査の範囲は audit の hash の持ち越しが決める。周は入口が数え、単位ごとの作り直しは `draft` が数える（上限で `needs_input`）。audit の停止の扱いは[audit への結合](#audit-への結合)。retro の層の表に文書の行を足す必要があるかは未確認の前提 11。
 
 ## probe への結合
 
@@ -385,11 +496,11 @@ verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_ground
 `not_reproduced`（`measured` の evidence の file・line に同じ文字列があるか）は、命令の実行を要さず、ファイルの行を開いて文字列を照らすだけの静的な検査である。probe の `not_reproduced`（`contracts.mjs:310` の verify 側の verdict。コマンドを実行して再現するもの。実行は verify だけ、`loom.md:199-200`）とは別物で、同じ名前を使うと混ざる。行き先は `settle` の CLI の静的な検査（`measured` の evidence を取り込みの前に開いて照らす）にし、probe の verdict には入れない。この検査は旧名のまま `not_reproduced` と呼ばず、`evidence_not_found` に改める。
 
 必要な変更:
-- `REGISTRY`（`contracts.mjs:333-348`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（343 行）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。
+- `REGISTRY`（`contracts.mjs:333-348`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（343 行）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。登録は `settle` を作る S6 の PR で行う。
 - `probe-cli.mjs:71` の `loadQuery` は、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試す。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
 - 問いの束の facts は読めるファイルを指す（`PROBE_QUERY_SCHEMA` の `units` の `path`・`file`・`start`・`end`）。裁定と flow の要素は台帳の JSON なので、`settle` の CLI が検証用の写し（裁定ごとの本文・evidence・`answered_by` の回答の行）を `<stateDir>/settle/` に書き、`units` で指す。問いの `readable_files` は `{file, start, end}` を `existsSync` で読む（`probe-cli.mjs:93-96`）。audit も自分の `stateDir` の写し（`H.writeSnap`）を指す。`settle` も自分の `<stateDir>/settle/` に書いた写しを指し、他スキルの `stateDir` は指さない（`loom.md:276`）。
 
-probe の答えを適用するのは `settle` の CLI の機械的な規則にする。`verdict` が `pass` なら検証済み、それ以外なら不合格として項目の状態を `failed(n)` に更新する。不合格の項目は次の周の `settle` の波で一括して再裁定される（その場の即時の差し戻しはしない。[settle の周](#settle-の周)）。判断を要する適用は無いので、生成した resolver が自分の検証を裁くことも、`settle` の役が probe の答えを解釈することも無い。sha の照合は[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)のとおり。
+probe の答えを適用するのは `settle` の CLI の機械的な規則にする。`verdict` が `pass` なら検証済み、それ以外は不合格として連続失敗の回数に 1 を足す。`undecided` と、答えのファイルが無い停止（needs_input・limit。`probe-cli.mjs:149-157`）も不合格として数え、合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。不合格の項目は次の周の `settle` の波で一括して再裁定される（その場の即時の差し戻しはしない。[settle の周](#settle-の周)）。判断を要する適用は無いので、生成した resolver が自分の検証を裁くことも、`settle` の役が probe の答えを解釈することも無い。sha の照合は[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)のとおり。
 
 ## retro への結合
 
@@ -406,13 +517,27 @@ retro は status の `events` を集めて probe にかけ、戻す先を `route
 Python を Node に移す理由は、読む契約を ledger の `readContract` で読む（INV-4）ために、ledger の API（Node）を import する必要があるため。ledger を呼べない Python に契約を読ませる経路は、ledger の外で `stateDir` を開くことになり INV-2 に反する。移植の費用（約 940 行とテスト）は S10 に含める。言語を Rust にしない理由は、ledger と既存の scripts が Node で、読む契約が ledger の API 越しだから。
 
 契約の保ち方:
-- `goal_selector.py` の入力の名前は変えない: `status`（R2）、`missed_count`（R3）、`integrity_count`（R4。`goal_selector.py:72`）、`undeclared_count`（R5）ほか（R1 の欄は `goal_selector.py` の先頭で確認する）。retro は `AUTHOR_STATUS`（`status`・`stop_reason`・`integrity[]`・`missed[]`・`undeclared{}`・`gates`・`pass`）から読み、件数は retro が数える。欄の名前を変えると R1〜R5 の選別が静かに外れる。
-- `usage.py:185` は `W/findings/r*-*.json` を glob している。retro が他のスキルの W を直接 glob する形（INV-2・INV-4 に反する）はやめ、audit の `AUDIT_STATUS`（`status-<phase>.json`）の `findings.confirmed`・`findings.verdict_counts` と、新しい `item`・`severity` の欄を `readContract` で読む。`usage` の「指摘の件数・blocking の件数・当たった項目」はこの契約から数える。
+- `goal_selector.py` の入力の名前は変えない: `status`（R2）、`missed_count`（R3）、`integrity_count`（R4。`goal_selector.py:72`）、`undeclared_count`（R5）ほか（R1 の欄は `goal_selector.py` の先頭で確認する）。retro は、これらの欄を載せた各スキルの status（`status`・`stop_reason`・`integrity[]`・`missed[]`・`undeclared{}`・`gates`・`pass`。旧 `AUTHOR_STATUS` は作らない）から読み、件数は retro が数える。欄の持ち主の対応は[未確認の前提](#未確認の前提)の 25。欄の名前を変えると R1〜R5 の選別が静かに外れる。
+- `usage.py:185` は `W/findings/r*-*.json` を glob している。retro が他のスキルの W を直接 glob する形（INV-2・INV-4 に反する）はやめ、audit の `AUDIT_STATUS`（`status-<phase>.json`）の `findings.confirmed`・`findings.verdict_counts` を `readContract` で読み、既存の欄（path・layer）だけで数える。数えられない列（当たった項目）は `usage` から外す（[変わる振る舞い](#変わる振る舞い)）。
 - telemetry が読む transcript（`agent-*.jsonl`、`usage.py:206`）は ledger の外のデータで、引数で渡された path を読む。ledger を通さない読み出しは、transcript のような `stateDir` の外のファイルだけに限る（INV-2 は `stateDir` の中が対象）。
+- 行き先の表: retro に層の表は無く、行き先は層と単位の所属で決まる（`retro-core.mjs:335-356`）。retro は変えない。author が渡す単位の形は[差し戻し](#差し戻し)の「retro へ渡す単位」のとおりで、`unit_*`・`arch` → `draft`、`goal`・`human` → 利用者は、loom の `decide` が `routes.json` から引く。
+
+## 成果物の置き場
+
+`loom.md:276-285` と INV-2（251）に従い、自分の `<stateDir>/<skill>/` と `out/<skill>/` にだけ書く。他スキルが読む本文は repo の外の作業ディレクトリ `<work>` に置く。理由は 1 つ: audit が絶対パスの `--target` を受けるから（`audit-cli.mjs:136`）。
+
+| 成果物 | 置き場 | 読む側 |
+|---|---|---|
+| loom の台帳（retro の差し戻しの周・止まった段・各スキルの `stateDir` の位置） | loom 自身の `<stateDir>/` の台帳（`loom-cli.mjs` の `init` が作る）。author は台帳を持たない | loom |
+| 要求文書・仕様書の本文（作業中） | `<work>/docs/`（`draft` が書く） | audit（`--target`）、`settle` の問いの束（`--context` でなく probe の `readable_files`） |
+| 目標の入力（request・decisions・goal.md） | `<work>/goal/`（`triage` が書く。goal は stateDir 内の入力を拒む: `goal-cli.mjs:123-127`） | `loom:goal` |
+| probe に渡す裁定・決定の写し | 問いを書いた `settle` 自身の `<stateDir>/settle/`（audit が自分の snap を指すのと同じ型） | probe（`probe-cli.mjs:93-96`） |
+| 契約ファイル | `out/<skill>/`（ledger の API 越し） | 他のスキル（`readContract`） |
+| 保存した文書・INDEX・`tests/formal/` | `docs/`・`tests/formal/`（`draft` の保存の CLI だけが書く） | 利用者 |
 
 ## 原則の単位
 
-置き場は `loom.md:209-210`（原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む）に合わせる。原則はスキルにしない。判断を持たないスキルが増えるため。`plugins/loom/references/doc-principles/<名前>.md` に 1 ファイル 1 原則で置き、front matter に `use_when`（1 行）と `readers`（読む役）を持たせ、索引は入口の CLI（`author principles`）が front matter から組む。`loom.md:210` の audit の計画役に渡す設計の原則の集合（pstack の 11）は、対象の repo によらない設計と構造の原則で、これとは別の集合なので、置き場の親（`references/`）だけを共有し、ディレクトリを分ける。
+置き場は `loom.md:209-210`（原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む）に合わせる。原則はスキルにしない。判断を持たないスキルが増えるため。`plugins/loom/references/doc-principles/<名前>.md` に 1 ファイル 1 原則で置き、front matter に `use_when`（1 行）と `readers`（読む役）を持たせ、索引は loom の `scripts/` が front matter から組み、loom の `SKILL.md` に載せる（依頼者の決定 11。`SKILL.md` が長くなる費用は受け入れる）。`loom.md:210` の audit の計画役に渡す設計の原則の集合（pstack の 11）は、対象の repo によらない設計と構造の原則で、これとは別の集合なので、置き場の親（`references/`）だけを共有し、ディレクトリを分ける。
 
 `disable-model-invocation` は `fm-*` の内部スキルが使っている（`plugins/loom/README.md:27-31`）ので、repo の仕組みとして使える。ただしこれはスキルの frontmatter の値で、ファイルの原則には使わない。原則は SKILL.md を持たない単なるファイルなので、自動で起動する経路が無く、名前で読まれたときだけ読まれる。
 
@@ -430,16 +555,16 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | `domain-analysis.md`（93） | `doc-principles/domain-check.md` | flow・settle |
 | `question-policy.md`（123） | `doc-principles/question-policy.md` | triage・settle |
 | `citation-policy.md`（97） | `doc-principles/citation.md` | settle・draft・audit の grounding 観点 |
-| `permissions.md`（62） | 入口の `references/` | 入口（原則でない。S0 の利用者の設定） |
+| `permissions.md`（62） | loom の `playbooks/author.md` に取り込む | mode `author`（原則でない。S0 の利用者の設定） |
 | `telemetry.md`（80） | retro の `references/` | retro |
 | `workflow-io.md`（260） | 各スキルの `references/` に分割 | 各スキルの設計 |
-| `quality-checklist.md`（51） | 消す | 読む側が `SKILL.md:236` の表の 1 行だけ |
+| `quality-checklist.md`（51） | 消す（依頼者の決定 13） | 読む側が `SKILL.md:236` の表の 1 行だけ |
 
-`doc-kinds`（595 行）は 1 ファイル 1 原則に収まるかを S2 で確かめる。`prd-and-spec.md` は §1〜§11 の節に分かれ、節ごとに読む役が違う（`agent-contracts.md` が §5・§7・§11.7 を引く）。節ごとの読み手が分かれるなら、節ごとに複数の原則に割る（未確認の前提の 7）。
+`doc-kinds`（595 行）は 1 ファイル 1 原則に収まるかを S2 で確かめる。`prd-and-spec.md` は §1〜§11 の節に分かれ、節ごとに読む役が違う（`agent-contracts.md` が §5・§7・§11.7 を引く）。節ごとの読み手が分かれるなら、節ごとに複数の原則に割る（未確認の前提の 9）。
 
 `check_unlinked_prose.py`（94 行）は、読む側が `quality-checklist.md` の項目 12 だけ（`quality-checklist.md:24,29`）。両方を消す。#12 の較正の知見（候補の 89% が偽陽性で、過剰なのは反復される定型句だけ）は `req-writing.md` の「冗長な記述」の節（旧 §7）に 1 段落で移す。消す前に、`quality-checklist.md` の 12 項目の全てに行き先（doc_check の検査・audit の観点・原則の本文）があることを S2 で表にして確かめる。
 
-呼ばれ方。役の起動プロンプトが原則名を挙げ、役はその原則だけを読む。報告に、適用した原則名と、それで変わった判断を対で書かせる（#268 の 1。「読まずに適用したことにする」の防止）。本文は写さない。入口の SKILL.md の索引は、`author principles` が組んだ表（原則名・1 行の用途・読む役）を載せる。索引の本文を手で保たず、`doc-principles/` の front matter から導くので、原則の追加で索引が古くならない。
+呼ばれ方。役の起動プロンプトが原則名を挙げ、役はその原則だけを読む。報告に、適用した原則名と、それで変わった判断を対で書かせる（#268 の 1。「読まずに適用したことにする」の防止）。本文は写さない。loom の `SKILL.md` の索引は、scripts が組んだ表（原則名・1 行の用途・読む役）を載せる。索引の本文を手で保たず、`doc-principles/` の front matter から導くので、原則の追加で索引が古くならない。
 
 ## 静的な処理の置き場
 
@@ -450,13 +575,13 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | `put`・`del`・`backup`・`restore`・`stash`・`unstash`・`reset`・`sha`・`get`・`view`・`describe`（`wsPut` 3047、`wsDel` 3103、`wsBackup` 2281、`wsStash` 2304、`wsRestore` 2328、`wsReset` 2372、`wsSha` 2893、`wsView` 2911、`wsGet` 2933） | ledger の workspace API（`openWorkspace`）。持ち主は `import.meta.url` から導く |
 | `plan`（3987）、`place`（2515）の取り込み | `triage` の `scripts/`。`place` の本文の配置は `draft` の `init` |
 | `flow`（3837）、`conflicts`（3950） | `flow` の `scripts/` |
-| `questions`（3165）、`answers`（3141） | `settle` の `scripts/` |
+| `questions`（3165）、`answers`（3141） | `settle` の `scripts/`（質問の静的な導出と回答の行の計数。`answer` の取り込み） |
 | `doc`（4036）、`snapshot`（4279）、`diff`（4302）、`runChecks`（1442）、`lintResult`（3723） | `draft` の `scripts/` |
-| `tree-digest`（4336）、`index`（4406）、`report`（3216） | 入口の `scripts/` |
+| `index`（4406）、`report`（3216） | `draft` の `scripts/`（保存と INDEX を `draft` が持つ。`report` の md の描画の持ち主は未確認の前提の 24） |
 | `contract`（4185。役の契約の節を渡す） | 各スキルの `references/` の節構成に置き換える。`CONTRACT_SECTIONS`（`doc_check.mjs` の 4132–4147 行付近）が持つ「役ごとに読む節」は各役の prompt の節の参照になる |
-| `formal-model`（`wsFormalModel` 4485–4716） | 入口の `scripts/formal-model.mjs`（下） |
+| `formal-model`（`wsFormalModel` 4485–4716） | `draft` の `scripts/formal-model.mjs`（下） |
 
-`formal-model` は fm-run に移さない。fm-run は PRD・仕様書の作成やレビューを対象外とし（`fm-run/SKILL.md` の description の対象外）、対象を変えない。`wsFormalModel` は、保存する仕様書から TLA+ のモデルと有界のモデル検査の入力を書き出す静的な生成器（判断を持たない）で、保存の段（`tests/formal/<topic>/` への写し。`SKILL.md` の保存の手順）と同じ時点で動くので、入口の `scripts/` に置く。#260 の「`formal-model` の警告」は、この置き場で行う。
+`formal-model` は fm-run に移さない。fm-run は PRD・仕様書の作成やレビューを対象外とし（`fm-run/SKILL.md` の description の対象外）、対象を変えない。`wsFormalModel` は、保存する仕様書から TLA+ のモデルと有界のモデル検査の入力を書き出す静的な生成器（判断を持たない）で、保存の段（`tests/formal/<topic>/` への写し。`SKILL.md` の保存の手順）と同じ時点で動き、保存は `draft` が持つので、`draft` の `scripts/` に置く（loom は成果物を書かない。`loom.md:144`）。#260 の「`formal-model` の警告」は、この置き場で行う。
 
 `doc_check.mjs` が実行時に読む次のものは移し先を決める。
 
@@ -475,7 +600,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 | ファイル | 行き先 | 支えるテスト |
 |---|---|---|
-| `SKILL.md` | 入口の `SKILL.md`（流れ・中継・保存。判断の手順は各スキルへ） | 入口の `author-cli.test.mjs`（新） |
+| `SKILL.md` | loom の `playbooks/author.md`（流れ・中継・S0。判断の手順は各スキルへ。原則の索引は loom の `SKILL.md`） | mode `author` のテスト（`modes/author.mjs` の遷移の fixture。新） |
 | `agents/intake.md`（78） | `triage/agents/` | `triage.test.mjs`（新） |
 | `agents/flow-framer.md`（121） | `flow/agents/` | `flow.test.mjs`（新） |
 | `agents/resolver.md`（160） | `settle/agents/` | `settle.test.mjs`（新） |
@@ -489,16 +614,16 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | `scripts/prd-graph`（23） | `draft`・`flow` の `scripts/` | `tests/` の prd-graph の呼び出しの検査 |
 | `scripts/precedent.py`（107） | `triage/scripts/precedent.mjs` | `test_usage_and_precedent.py` の precedent 部を移す |
 | `scripts/goal_selector.py`・`skill_telemetry.py`・`usage.py` | retro の `scripts/` | `test_goal_selector.py`・`test_skill_telemetry.py`・`test_usage_and_precedent.py` の usage 部を移す |
-| `scripts/check_unlinked_prose.py` | 消す | `tests/prose.py` と共に消す |
+| `scripts/check_unlinked_prose.py` | 消す（依頼者の決定 13） | `tests/prose.py` と共に消す |
 | `references/*`（14） | [原則の単位](#原則の単位) | `tests/prd-spec-request-words.test.mjs`（`doc-split` を読む） |
-| `evals/evals.json` | 入口の `evals/` | 入口の evals |
-| `evals/trigger-evals.json` | 入口の `evals/`。内部スキルの 4 つは trigger を持たない | trigger-evals の実行 |
+| `evals/evals.json` | loom の `evals/`（mode `author` の項。loom に `evals/` は今無い） | loom の evals |
+| `evals/trigger-evals.json` | loom の `evals/`（loom の description に mode `author` の trigger を足す）。内部スキルの 4 つは trigger を持たない | trigger-evals の実行 |
 | `tests/prd_script.py`（`PRD_PATH` が `workflows/prd-spec.js`） | 各 Workflow source の node の harness（audit の `test-harness.mjs` と同じ型）に置き換える | 各スキルの `*-run` の純粋関数のテスト |
-| `tests/test_prd_pure.py`・`test_prd_stages.py`・`test_run_each.py`・`test_launch_reasons.py`・`test_prompt_budget.py`・`test_workflow_meta.py`・`stages_client.py` | 各 Workflow source の node のテストに分ける（段の遷移の列は入口の `next` のテストへ） | 同上 |
+| `tests/test_prd_pure.py`・`test_prd_stages.py`・`test_run_each.py`・`test_launch_reasons.py`・`test_prompt_budget.py`・`test_workflow_meta.py`・`stages_client.py` | 各 Workflow source の node のテストに分ける（段の遷移の列は mode `author` の並びのテストへ） | 同上 |
 | `tests/test_doc_check.py`・`test_doc_check_workspace.py`・`test_lint.py`・`test_formal_checks.py`・`test_ledger.py`・`test_ledger_read.py`・`test_ownership.py`・`test_structural_findings.py`・`test_normative_feedback.py`・`test_single_responsibility.py`・`test_permissions.py`・`doc_check_client.py`・`doc_check_worker.mjs`・`node_worker.py`・`fixtures/` | 対応するモードの移し先のテストへ分ける（workspace は ledger、plan は triage、flow は flow、doc・lint は draft、formal は入口）。`test_ownership.py`・`test_single_responsibility.py` は所有の強制が ledger の API に移るので、`workspace.test.mjs`（新、ledger）の所有の検査に置き換える | 各スキルの node テスト |
 | `tests/test_request_words.py` | 根のテスト `tests/prd-spec-request-words.test.mjs` に統合 | 同左 |
 
-各テストの分け先は名前から引いた。`test_doc_check.py` が 1 ファイルで plan・flow・doc を混ぜている可能性は、各 S の始めにテスト関数を分類して確かめる（未確認の前提の 8）。外のテスト `tests/test_prd_spec_codex_runner.py` は `:14`（`test_prd_stages` の import）と `:66`（`loom:prd-spec-run` の名前）も更新する（[外の参照の更新](#外の参照の更新)）。
+各テストの分け先は名前から引いた。`test_doc_check.py` が 1 ファイルで plan・flow・doc を混ぜている可能性は、各 S の始めにテスト関数を分類して確かめる（未確認の前提の 10）。外のテスト `tests/test_prd_spec_codex_runner.py` は `:14`（`test_prd_stages` の import）と `:66`（`loom:prd-spec-run` の名前）も更新する（[外の参照の更新](#外の参照の更新)）。
 
 ## Workflow source
 
@@ -506,31 +631,14 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 | 新しい source | 取る関数（行） | 取らない関数 |
 |---|---|---|
-| `triage-run.js` | `stage1` 2359 の intake 部、`header`、plan の差し戻しの数え（`rework`） | `resetEntry` 2312（CLI の `init` に） |
-| `flow-run.js` | `stage2` 2404、`frameFlow` 1866、`stage3b` の組み直し部 2524–、`settleRound` 2057 の flowFramer 呼び出し部（裁定・回答の反映） | `reflection`・`reflects`（反映が要るかは `SETTLE_STATUS.reflect` から入口が決める） |
-| `settle-run.js` | `resolverPrompt`、`absorbResolver` 1310、`ruleUnruled`（未裁定の一括裁定）、`needsAnswers` の質問導出部 2218、`finalHold` 3016 の hold 変換部 | `ruleAndVerify`・`fixFailed`・`convertFailed`・`reholdFailed`・`verifyLeft`・`adopt`・`settle`・`independentFlow`・`askVerifier`・`absorbVerifier`（検証と再試行は probe と項目の状態遷移、再計数は flow の CLI に置き換わる） |
+| `triage-run.js` | `stage1` 2359 の intake 部、`header`、plan の差し戻しの数え（`rework`） | `resetEntry` 2312（`triage` の CLI の `init` に。`fixed_sha`・`entry_digest`・初期の `open_tbd`・`new_tbd`） |
+| `flow-run.js` | `stage2` 2404、`frameFlow` 1866、`stage3b` の組み直し部 2524–、`settleRound` 2057 の flowFramer 呼び出し部（裁定・回答の反映） | `reflection`・`reflects`（反映が要るかは `SETTLE_STATUS.reflect` から mode `author` の並びが決める） |
+| `settle-run.js` | `resolverPrompt`、`absorbResolver` 1310、`ruleUnruled`（未裁定の一括裁定） | `ruleAndVerify`・`fixFailed`・`convertFailed`・`reholdFailed`・`verifyLeft`・`adopt`・`settle`・`independentFlow`・`askVerifier`・`absorbVerifier`（検証と再試行は probe と項目の状態遷移、再計数は flow の CLI に置き換わる） |
 | `draft-run.js` | `writerPrompt` 2586、`stage4` 2630、`stage7` 2853 の writer 部、`absorbWriter` | `backupDocs`（CLI）、`scopedAuditPlan`・`undeclaredByDoc`（捨てる） |
 | audit | `stage5`・`stage8` の監査役は audit の既存の `audit-run.js` に置き換わり、移す関数は無い | 全て |
-| 入口（Workflow なし） | `stage9`、`enterFromDisk` 3131、`restoreEntry` 3101、loop 3165–3207 の規則（`next` の表にする） | `STAGE_KIND`・`BOUNDARIES` |
+| mode `author`・`settle`・`draft`（Workflow なし） | `stage9`（`draft` の保存）、`needsAnswers` の質問導出 2218（静的）、`answersUnchecked`（回答の行の計数）、`finalHold` 3016（無くす。上限で `needs_input`）、`enterFromDisk` 3131、`restoreEntry` 3101、loop 3165–3207 の規則（`modes/author.mjs` の表にする） | `STAGE_KIND`・`BOUNDARIES` |
 
 純粋関数の `// PURE_END`（739）までは、使うものを各 source に置くか、`<ledger-checks>` の区間の写し（`loom.md` の「Workflow source の写し」）にする。`prd_script.py`（`plugins/loom/skills/prd-spec/tests/prd_script.py`）は各 source の node の harness（audit の `test-harness.mjs` と同じ型）に置き換える。切り方は S3〜S7 の各 PR で関数ごとに数え直して確定し、切れない関数が出たら該当 S で止めて報告する（未確認の前提 1）。
-
-## 起動数への影響
-
-起動する Workflow の回数と agent の数を、呼び出し点から数える。数は S11 で実測し、この表に書き戻す。守る値は、settle の周で 1 段あたり典型 3〜4 回、最悪でも周の上限 × 4（上限 3 なら 12）。超えたら設計の誤りとして作り直す。
-
-| 呼び出し点 | Workflow の起動 | agent の数 |
-|---|---|---|
-| `triage` | 1（plan の検査落ちの差し戻しで最大 +3） | intake 1 |
-| `goal` | 1〜（`goal/SKILL.md` の照合の波。needs_input の回答のたび +1） | 照合役 1 |
-| `flow` 初稿 | 1 | flowFramer 1 |
-| settle の周（1 周） | `settle` 1、probe 1（`settle` が束で呼ぶ）、`flow` 1（反映が要るときだけ）。計 2〜3 | resolver 1、probe の exam 1・judge 1、flowFramer 1（0〜1）。計 3〜4 |
-| settle の周の回数 | 典型 1（段 3）。要る分だけ最大 3（段 3・3a・3b・6 を合わせて周の上限は段ごと） | 周ごとに上の値 |
-| `draft` | 初稿 1、差し戻しごと +1 | writer: 単位の数 `U`（依存の波ごとに並列） |
-| audit | 1 回の `next` の連鎖で、ファイルの段・全文レビューの段・probe の段（`audit-core.mjs:1068`）の波。計 3 前後。再監査は変えた segment の分だけ | `file_reader` は segment の数に比例（hash の持ち越しで減る）、`full_reviewer` 1、probe の exam・judge 各 1。計画役と観点の検証役は起動しない（`--lenses`。`audit-core.mjs:1009`） |
-| retro | 0（Workflow なし）。probe を呼ぶ分 +1 | probe の exam・judge 各 1 |
-
-今の段 3 は 120〜198 回、段 6 は 338〜556 回、1 段 1 回の Workflow だった（検証役の調べ）。新設計は段 3 が周あたり 2〜3 回、段 6 も同じで、周の上限 3 のときの最悪は 9 回に足し算の端数を加えた 12 以内。flowCheck の起動（入口の reset・`independentFlow`・ゲートの回答の検査・`4-backup`・`7-backup`・questions の検査）は全て無くなる。Workflow の起動回数は、今の 1 run（段をまたぐ）から波ごとの 1 回に増えるが、agent の数は検証役の逐次再試行が無くなる分減る。
 
 ## 関連する Issue
 
@@ -538,7 +646,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 `gh issue view 260` の内容は、非決定要素の境界の分離・状態空間の有界性・不変条件の明記を、仕様書の検査項目と監査の観点へ足す案で、`doc_check.mjs formal-model` に欠落の警告を足す案も含む。対象のパス（`plugins/workflow/skills/prd-spec/`）は古く、今は `plugins/loom/skills/prd-spec/`。
 
-分割での扱い: 項目の追加先は、`quality-checklist.md`（消す）でなく `doc-principles/req-writing.md` と `doc-principles/doc-structure.md`、audit の観点（implementer 相当・cross-doc 相当の `procedure`）と、`draft` の静的な検査になる。`formal-model` の警告は入口の `scripts/formal-model.mjs` で行う。分割の PR は「関係する」と書き、Issue を閉じる語を使わない。閉じるかは決めない。
+分割での扱い: 項目の追加先は、`quality-checklist.md`（消す）でなく `doc-principles/req-writing.md` と `doc-principles/doc-structure.md`、audit の観点（implementer 相当・cross-doc 相当の `procedure`）と、`draft` の静的な検査になる。`formal-model` の警告は `draft` の `scripts/formal-model.mjs` で行う。分割の PR は「関係する」と書き、Issue を閉じる語を使わない。閉じるかは決めない。
 
 ### #268（pstack の改善提案）
 
@@ -548,7 +656,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | 2 worker への共通ルール伝播 | 起動プロンプトの引継ぎは `docs/guidelines/agent-work.md` の「子 agent へ明示して引き継ぐ」が持つ。各 Workflow の役の prompt がそれに従うだけで、新しい仕組みは足さない |
 | 3 ブラインド評価と 2 回目の構造化 | 分割の範囲外 |
 | 4 根拠の 5 段階 | audit の根拠の段（`audit/references/design.md:93`）が既に持つ。3 観点が audit に載ると同じ尺度を使う |
-| 5 判断ログ・要約 | ledger の判断ログ（`ledger/references/api.md` の「判断ログ」）が、入口の判断と `settle` の裁定の記録を受ける |
+| 5 判断ログ・要約 | ledger の判断ログ（`ledger/references/api.md` の「判断ログ」）が、`settle` の裁定と質問の記録を受ける |
 
 閉じるかは決めない。
 
@@ -570,14 +678,14 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | `tests/loom-copies.test.mjs`（3。13, 84, 213 行） | `LOOM_NAMES` に足し、`prd-spec.js` の除外の記述を消す |
 | `tests/formal/prd-spec/README.md`（3） | モデルの置き場の名前を直す（モデルが `prd-spec` の状態機械を表すので、新しい構成に合わせて書き直すかは S12 で決める） |
 | `REVIEW.md`（2。16, 38 行） | `prd-and-spec.md` の path を新しい path に |
-| `docs/guidelines/repository-operations.md`（2。83–84 行） | `prd-spec` の「## 実行環境」を入口の同じ節に |
+| `docs/guidelines/repository-operations.md`（2。83–84 行） | `prd-spec` の「## 実行環境」を loom の同じ節（mode `author`）に |
 | `README.md`（1。17 行） | 収録スキルの記述 |
 | `plugins/loom/README.md`（7。7, 25, 38, 48, 50, 78, 79 行） | 新しいスキルの一覧・説明、内部スキルの表（27–31 行）に 4 つ |
 | `plugins/loom/.claude-plugin/plugin.json`（4 行）、`plugins/loom/.codex-plugin/plugin.json`（4, 10, 11 行） | 説明と prompt |
-| `plugins/loom/skills/goal/SKILL.md`（9 行） | 「対象外…（prd-spec）」を入口の名前に |
+| `plugins/loom/skills/goal/SKILL.md`（9 行） | 「対象外…（prd-spec）」を loom の mode `author` に |
 | `plugins/loom/skills/prd-spec/schemas/agent-contracts.md` の `fail_kinds` の閉集合（`not_reproduced` を `evidence_not_found` に改める。probe の `not_reproduced` と混ざるため） | 外の参照: `prd-spec.js` の同名の閉集合・`tests/` の同名の検査も同時に直す。移行は S2 でなく S6 で、旧の側は触らない（settle の新しい集合だけを改める） |
 | `plugins/loom/skills/ledger/references/api.md`（305 行） | `prd-spec` の Workflow source を写しの検査から外す記述を、新しい source を対象にする記述に |
-| `plugins/workflow/skills/review-document/SKILL.md`（10, 378 行）、`references/criteria.md`（33 行）、`plugins/workflow/README.md`（4, 38 行） | 「prd-spec から呼ばれる」を入口の名前に |
+| `plugins/workflow/skills/review-document/SKILL.md`（10, 378 行）、`references/criteria.md`（33 行）、`plugins/workflow/README.md`（4, 38 行） | 「prd-spec から呼ばれる」を loom の mode `author` に |
 | `.github/workflows/verification.yml`（131–132 行） | prd-graph の toolchain。crate の path が変わらないので文言だけ |
 | `.gitignore`（13–14 行） | workspace の path を `stateDir` に変えるなら直す |
 | `.agents/skills/manage-marketplace-plugin/scripts/check_references.py`（101 行） | 参照の許可の記述 |
@@ -587,154 +695,187 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 `develop-skills-redesign.md:444` は、`make test` の時間の約 96% が `prd-spec` の unittest と記している。分割でテストが各スキルの node テストに分かれる。EDR による spawn と fs の上限（メモリの `edr-spawn-fs-throughput-cap`）が総時間を決めるので、分割後の時間は S11 で測る。
 
+## 起動数
+
+起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。この節は、1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで持つ。式の値は `Design.cfg` の `MaxRuns` に入り、TLC が `RunsBounded` を上から確かめる（起動を止める門は無い）。典型の値は S11 で測り、この節に書き戻す。式で導けない場合は、上界でないと書いて[未確認の前提](#未確認の前提)に移す（C3 の判断）。
+
+数え方は `runs`（Workflow 1 回 = 1）。検査の CLI は 0 回、probe は exam と judge を含めて 1 回、役の波は 1 波 1 回（前段の波は検査落ちで起こし直すたびに 1 回）、audit の `next` が返す段 1 つは 1 回、retro の確定指摘の probe は束ねて 1 回、retro の前提確認の probe は retro ごとに高々 1 回。hold の文面を書く波は `settle` の波が兼ね、その検証は次の probe が兼ねるので、別の波として数えない。audit の段 1 つは、実物では波を `maxAgents` = 24 行まで連ねて流せる（`audit-run.js:15`）。モデルは段 1 つを 1 回と数える（下の `K` で束の数を別に持つ）。
+
+定数。`R` = `MAX_CHECK_REWORK`（設計値 3。モデルでは `MaxCheckRework`）、`SC` = `settle` の周の上限（2。loom の config から渡す。モデルでは `MaxSettleCycles`）、`C` = loom の `max_cycles`（2。モデルでは `MaxCycles`）、`Sa` = audit が 1 回の監査で起動する段の数の上界（導出は下の表）、`K` = ファイルの段の波の数 = ⌈束の数 / 24⌉。モデルでは `Sa` = `MaxAuditSteps` = `MaxAuditCycles` × `StagesPerCycle`（`Acceptance.tla`）。
+
+呼び出し点ごとの起動数。
+
+| 呼び出し点 | 含む Workflow 実行 | 起動数（最悪） |
+|---|---|---|
+| 前段（1 度だけ。周を使わない。triage も `max_agents_total` で数える） | `triage` 1 + 検査落ちの起こし直し `R` 以下、`goal` 1、初稿の `flow` 1 + 起こし直し `R` 以下 | 3 + 2`R` |
+| 初回の通し | `settle` 1 + probe 1 + `flow` の書き換え 1 + 書き換えの再 probe 1 + `draft` 1 + audit `Sa` + retro の確定指摘の probe 1。初回の通しでは `flow` を直す周を使わないので、`flow` の書き換えと再 probe の +2 をこの行に足す。最初の retro では `route_history` が空なので前提確認は起きない | 6 + `Sa` |
+| `settle` の周（draft の前だけ） | `settle` 1 + probe 1 + `flow` の波 1 + 書き換えの再 probe 1。再開（回答・裁定の答え）は周を 1 つ使うだけで、起動数は足さない（`StopReturnKeeps`） | 4`SC`（周ごとに 4） |
+| loom の周（retro の差し戻しの再 draft） | `draft` 1 + audit `Sa` + retro の確定指摘の probe 1 + 前提確認の probe 1。前提確認は、この retro の開始時に `hist` が閾値 2 に届いている鍵があるときだけ起きる（`retro-cli.mjs:106-113` が最初に判定し、`retro-core.mjs:297-310`。`PREMISE_THRESHOLD` = 2 は `:17`）。鍵ごとに 1 度（`premise_checks`）、1 回の retro で鍵を束ねて 1 回。`hist` の加算は出来事ごとに +1（`:358-360`）で、同じ鍵の指摘が 1 回の retro に 2 つあれば、最初の差し戻しの retro 1 回で閾値に届き、次の retro で起きる。`L.cycle` は差し戻しごとに +1（`loom-cli.mjs:134`）で、`max_cycles` = 2 に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まる。`cycles#` で延長すると 1 回ごとに `Sa` + 3 が足される（式の外） | `C` × (`Sa` + 3) |
+| 検査の CLI（flow の再計数、質問の導出、lint、tree digest） | 0 | 0 |
+
+前提確認の項の導出。問いの無い run では retro は最初の 1 回と、差し戻しの周ごとに 1 回で、合わせて `C` + 1 回。最初の retro は `hist` が 0 で起きないので、起きうるのは残りの `C` 回で、各 retro で高々 1 回（束ねて 1 回）。したがって前提確認は `C` 回以下で、すべてが loom の周（再 draft）に乗る。`C` − 1 では上界にならない。2 周とも前提確認が起きる構成（鍵 `{fi, fj}` は最初の retro で閾値に届き、別の鍵 `{fk}` は 2 回目の retro で届く）があり、`C` − 1 は上界でなかった。止まった子から `next` で戻っても、数えた値は台帳が持ち越すので、式に例外は足さない。
+
+導出（単一の式。モデルの README と同じ）。`settle` の周と loom の周は別の上限で数え、起動数は次の和になる。
+
+`W` = (3 + 2`R`) + (6 + `Sa`) + 4`SC` + `C` × (`Sa` + 3)
+
+`MAX_GATES` は置かない。質問の停止の数は `settle` の周の上限から導かれる（`I4_GatesBounded`。変異 `resume_free` を kill することが根拠）。
+
+`Sa` は audit の 1 回の呼び出しの段数の上界で、実物の `decide`（`audit-core.mjs:1026-1083`）と `cmdSubmit`・`closeWave` から次のとおり導く。段の順は plan → unit_verify → 全文レビュー → file → probe（`:1049,1053,1061,1064,1068`）。
+
+| 段 | 起動数の上界 | 根拠（file:line。`audit-core.mjs` を core、`audit-cli.mjs` を cli と書く） |
+|---|---|---|
+| 計画（`plan`） | 4 | 受理した計画は 3 回まで。2 回目以降の受理のたびに `plan_round` が +1（cli:728。最初の受理は `if (L.plan)` が偽で増えない）、止める条件は `plan_round > PLAN_ROUNDS` の厳密な `>`（core:1040、`PLAN_ROUNDS` = 1 は :16）で、`plan_round` が 2 になる 3 回目の受理で欠陥が残れば止まる。落ちた提出は累計 `MAX_ATTEMPTS` = 2（cli:718-719、core:1043。`ledger/scripts/calls.mjs:9`）で、2 回目の落ちで止まる（`needPlan` のとき）ので、止まらずに続く落ちは 1。3 + 1 |
+| 観点の検証（`unit_verify`） | 4 | 受理した計画ごとに 1 回（core:1053）= 3。落ちた提出は累計 2 回目で止まる（cli:754-755、core:1046）ので、続く落ちは 1。3 + 1 |
+| 全文レビュー | 2 | 試行 `MAX_ATTEMPTS` = 2（cli:405。core:1061） |
+| ファイルの段 | 2`K` | 束 1 つあたり試行 2（cli:419,632,652）。1 回の段が並べる束は `maxAgents` = 24 まで（cli:236-256 の `stageRows`、`audit-run.js:15`）なので、束の数が 24 を超えると `K` = ⌈束の数 / 24⌉ 回に分かれる |
+| 名前の統合の probe | 4 | alias 1 + global 2 + group 1（core:1068）。非 alias の取り込みで周が +1（core:1001-1004）、周の上限 `max_cycles` = 2（core:19,1031） |
+| 進みの無い呼び出し | 11 + 2`K` | `fail_streak` は呼び出しの締めで更新され（`ledger/scripts/calls.mjs:80`）、probe の段は戻さない。連続 `MAX_FAIL_STREAK` = 2 で `blocked`（core:17,1030）。進みのある段（plan・unit_verify・全文レビュー・file = 10 + 2`K`）の間に 1 回ずつ、最後に 1 回挟めるので、進みのある段の数 + 1。これが成り立つのは、進みの無い呼び出しが起動の失敗（役が返らない）で数えられる範囲に限る。plan・unit_verify（進みの判定は `'accepted'`）と全文レビュー（`'always'`）の段で、役が担当を取らずに返る場合は除く（`ok` は返り値の有無だけで立ち、試行も `fail_streak` も進まない。`audit-run.js:310`、cli:402,423、`calls.mjs:107`、cli:388）。その経路は式から外した（未確認の前提 21、Issue #345） |
+
+`Sa` = 4 + 4 + 2 + 2`K` + 4 + (11 + 2`K`) = 25 + 4`K`。`K` = 1（束が 24 以下）で 29。モデルでは種類別に持たず、`MaxAuditSteps` = `MaxAuditCycles` × `StagesPerCycle`。
+
+実値（`R` = 3、`K` = 1、`Sa` = 29、`SC` = 2、`C` = 2）の最悪。
+
+`W` = (3 + 6) + (6 + 29) + 4 × 2 + 2 × (29 + 3) = 9 + 35 + 8 + 64 = **116**。
+
+周の上限は loom の `max_cycles` = 2 と `settle` の周の上限 2 に固定した（依頼者の決定 12）。値は上界で、典型は約 12（下）。
+
+`Design.cfg` の `MaxRuns` は 26（`R` = 0、`Sa` = 1、`SC` = 2、`C` = 2 を式に入れた値。3 + 7 + 8 + 8）。`check-design.sh` が `Design.cfg` の定数から式を計算し、`MaxRuns` と一致するか確かめる。起動数の上限（`max_agents_total`）の停止と、止まった子の `answer`・`config` からの再開は数えた値を持ち越すので、式に項を足さない。TLC で次を確かめた（`-workers 4`。実行記録は `gate10-accept.log`・`gate10b-design.log`）。
+
+| 構成 | `R` | `Sa` | `SC` | `C` | W | 結果 |
+|---|---|---|---|---|---|---|
+| `Design.cfg` の全性質 | 0 | 1 | 2 | 2 | 26 | 全性質が通る。上界で、W には届かない（問いと単一の鍵では前提確認が起きない） |
+| `tight-front` | 1 | 2 | 0 | 0 | 13 | `MaxRuns` = 13 で `RunsBounded` が通り、12 で破れる。前段と `Sa` の項 |
+| `tight-settle` | 0 | 1 | 2 | 0 | 18 | 18 で通り、17 で破れる。`4SC` の項 |
+| `tight-combined` | 0 | 1 | 1 | 1 | 17 | 17 で通り、16 で破れる。`SC` と `C` の合成（前提確認なし） |
+| `tight-premise` | 0 | 1 | 0 | 2 | 18 | 18 で通り、17 で破れる。前提確認の項。同じ鍵に 2 つ（`fi`・`fj`）と別の鍵 1 つ（`fk`）。約 1,150 万 distinct、数分 |
+
+`audit_no_cap`・`premise_repeat` は `tight-premise` の構成で `RunsBounded` を破る（門が無くても上界が効く証拠）。項が別の段階（前段、`settle` の周、draft、loom の周）で足し合わさるので、項ごとの確認と `tight-combined` で全体の式を代用している（全項を同時に動かす構成は、状態数が 1,000 万を超える）。
+
+止まった子スキルからの再開（`HaltPhases` の全段で起動数の上限の停止を許し、再開する構成。`tight-halt`: `R` = 0、`Sa` = 1、`SC` = 2、`C` = 0、W = 18）は、W を超えない（`resuming from halts does not exceed W`）。再開しても `runs`・周・`auditSteps`・`gates`・版は保たれる（`StopReturnKeeps`。変異 `resume_reset_audit`・`resume_reset_cycles` が kill される）。
+
+- 典型（フィードバックなしの 1 回通し）は、前段 3 + `settle` 1 + probe 1 + `draft` 1 + audit 6（計画・検証・ファイル・全文レビュー・alias と global）= 12。retro の確定指摘があれば +1、`flow` の書き換えがあれば +2。典型の起動数と audit の段数は S8・S11 で測る（未確認の前提 12）。
+- 式の `Sa` は上界で、実際に起動する段数は audit の `decide` が決める。実測が上界を超えたら式の定数を直す。
+- 上界でない場合（C3 の判断。式に入れず、[未確認の前提](#未確認の前提)の 20・21 に移した）: unit_verify の欠陥を受けて計画をやり直すとき、`needPlan` が偽（`--lenses`）だと計画の落ちを数える上限（core:1043）が効かないので、落ちの連続は `max_agents_total` = 600（core:19,1032）まで続きうること（audit の欠陥の疑い。20）。plan・unit_verify・全文レビューの段で役が担当を取らずに返る経路（既存の audit の欠陥として Issue #345。指示どおりの終わり方でも起き、式から外す。21）と、probe の答えの検証に失敗して例外を投げる経路（cli:321 の `next`、cli:381 の `import-probe`）の起動数、ファイルの段で担当を一部だけ取る場合（21）。今回の PR は docs だけで、audit のコードは直さない。
+- 旧は段 3 で 120〜198 回、段 6 で 338〜556 回の起動だった（検証役の調べ）。旧の flowCheck の起動（司令塔の reset・`independentFlow`・ゲートの回答の検査・`4-backup`・`7-backup`・questions の検査）は全て無くなる。
+
+## 変わる振る舞い
+
+保存する文書の形は変えない。次は変わる。
+
+1. 検証に落ちた項目の即時の 1 回の直しは、次の周の一括再裁定になる。
+2. 落ちた項目の変換（問い・保持規則）は、同じ波の中でなく、連続失敗 2 回目の周で起きる。
+3. flow への反映は、裁定のたびでなく周に 1 回の波にまとまる。
+4. 項目の検証役の種類分け（要素・変換後の問い）は、probe の 1 つの束にまとまる。
+5. 差し戻しの上限は、`MAX_AUDIT_PASSES`（4 回の通し）と `MAX_SETTLE_ROUNDS`（3）から、2 つの上限に分ける。retro の差し戻しの周は loom の `max_cycles` = 2（`cycles#` で延長）、`settle` の周は `settle` の周の上限 = 2（初回の通しは数えない）。`MAX_GATES`（旧は 6）は無くす。
+6. 上限に達して残った項目を hold に変えて続ける `finalHold` を無くす。上限で `needs_input` になり、残りは報告に出る。
+7. 利用者停止の上限に達したとき、質問を hold に変えて続ける `holdLeft` を無くす。`needs_input` になる。
+8. probe の未決と、答えのファイルが無い停止は不合格として数える。
+9. `flowCheck` の役を無くす。flow の独立した再計数は CLI で、書いた役と別のプロセスが走らせる。主張と stdout のずれの記録（`integrity` の 1 種）は無くなる。
+10. 表に無い符号は `needs_input`（旧と同じ）。flow の波でしか直せない符号は flow の波だけが直す（旧と同じ）。
+11. 回答の行が欠ければ同じ停止にとどまる（旧は停止。`gates` を増やさない）。
+12. 方針・要求層の確定指摘は retro が `goal`・`human` に写して利用者へ返す（`loom.md:328`）。旧の route・direction・`routeRecurring`・追加の監査役（`undeclaredByDoc`）・`scopedAuditPlan` は無くす。
+13. 方針・要求層の指摘は、利用者へ `needs_input` で返す。検証不能の指摘だけが残った版は `loom.md:319` に従い保存して進み、一覧を報告に出す。
+14. 質問は周にまとめて 1 停止で出し（質問のまとめ）、最後の周では問わない。
+15. audit の `blocked`・`limit`・上の層以外の `needs_input` は、止まった子として loom が返す。`limit`・`needs_input` は止まった子の CLI に `config`・`answer` を流して同じ `stateDir` で `next` に戻る。
+16. retro の行き先の決め方は変えない（`loom.md:328` のとおり）。retro の `usage` は `AUDIT_STATUS` の既存の欄で数え、数えられない列は外す。
+17. 旧 run の先例（`precedent.py`）は読めなくなる。
+18. 原則の索引は loom の `SKILL.md` に載り、scripts が front matter から組む。`quality-checklist.md` と `check_unlinked_prose.py` は消える（依頼者の決定 13）。
+19. `evidence_not_found`（旧 `not_reproduced`）は `settle` の静的な検査に改名する。
+20. audit の観点ごとのモデル差は付かない（`roles.json` の役のモデルで賄う）。
+21. 作業ディレクトリは repo の外の `<work>`。`docs/` へ書くのは `draft` の保存の CLI だけ。
+22. 利用者への最初の質問（`collecting`）は、旧が初稿の監査の後に開いていた（`prd-spec.js:57, 2204-2208`）のに対し、`draft` の前（`settle` の probe の後）に出る。質問の回答を受けてから本文を書く。
+23. 入口は loom の mode `author` になる。利用者の入口は loom で、author 専用の CLI・台帳・`continue` は無い。止まったら止まった子の CLI に `answer`・`config` を流し、同じ `stateDir` で loom の `next` に戻る。
+24. 質問の導出と `answer` は `settle` が持つ（旧は司令塔）。保存と INDEX は `draft` が持つ。
+25. 検証不能だけが残った版の保存と報告は `loom.md:319` に合わせる。
+
+## 移行
+
+旧 `prd-spec` は S12 まで今のまま動かす。新しいスキルは並べて足す。S2 の原則は、`doc-principles/` に新しい写しを作り、旧 `references/` は S12 まで残す（移動でなく複製。移した部品は S12 まで旧と新の 2 か所に存在する）。入口は新しいスキルでなく loom の mode `author` で、S8b の後の S9 で loom に足す（`modes/author.mjs`、`playbooks/author.md`、`SKILL.md` の索引）。loom は公開済みなので、S9〜S11 の間に mode を `MODES`（`loom-core.mjs:7`）と description に載せて公開するかは、未確認の前提の 26。公開するまでの間は mode のテストを `modes/author.mjs` を直接呼ぶ形で行う。内部の 4 スキル（`triage`・`flow`・`settle`・`draft`）は `disable-model-invocation: true` で、description の競合を避ける。S3〜S11 の新しいスキル（内部スキルを含む）は未公開のスキルとして `.agents/skills/<name>/` に実体を置き、S12 で plugin へ登録する。S12 の PR で旧 `prd-spec` を消し、loom の description（mode `author` の trigger）と、`loom`・`goal` の対象外の書き換えを同じ PR で行う。旧の `doc_check` を薄い層にして ledger の API に委譲する案は採らない。workspace の場所 W が `stateDir` 配下に移り、旧 `prd-spec.js` が W に直接書く箇所（1066 行）が壊れるため。旧の動作を保つ検査は、旧のまま S12 まで通す。S12 で旧のスキル・Workflow source・テストと外の参照を 1 度に消す。
+
 ## 実装の順序
 
-各 S は独立した PR にし、テストを緑のまま保つ。新しいスキルを並べて作り、旧 `prd-spec` は S12 まで動かす。旧が動き続ける経路は 1 つに決める。
+依存の順に並べる。route・direction は新設計に持ち込まないので、S6・S7 は audit に依存しない。1 行目が目的、各 S は 1 つの PR。
 
-- S2 で原則だけを `git mv` し、旧の参照を全て新 path に直す。直す参照の全数: `agents/*.md` の `references/` 参照 32、`schemas/agent-contracts.md` 29、`prd-spec.js` 11（W の path の直書きの例 1066 行を含む）、`doc_check.mjs`（`DOMAIN` 3973、§11.1 を指す文言 256・425・982・3562）、`SKILL.md` の表、`tests/prd-spec-request-words.test.mjs`、`REVIEW.md:16,38`、`tests/repo-review-workflow.test.mjs:602,609`。これらは S2 の完了条件の `git grep` で 0 件にする。
-- それ以外のコード（`doc_check.mjs`・`prd-spec.js`・python テスト）は S12 まで旧のまま残し、新しいスキルは移植したコードを各 S で新規に持つ。S12 までの間、移植した部品が旧と新で 2 か所に存在する期間ができる。これは一時的な足場で、互換のためのコードではないが、「原則を複製しない」とは別の話なので、[利用者に聞くこと](#利用者に聞くこと) 5 に置く。
-
-保存する文書の形は変えない。依存の順に並べる。route・direction は決定 7 で消えたので、S6・S7 は audit に依存しない。
-
-| S | 依存 |
-|---|---|
-| S1 ledger の workspace API | なし |
-| S2 原則の移動 | なし |
-| S3 triage | S1, S2 |
-| S4 flow | S1, S2, S3 |
-| S5 probe の拡張 | S1 |
-| S6 settle | S1, S2, S5（flow の契約は S4 の `FLOW`・`FLOW_STATUS` の登録だけを読む） |
-| S7 draft | S1, S2, S4, S6 |
-| S8 audit の固定観点 | S1, S7（観点の `procedure` が文書の形を引くため） |
-| S9 入口と goal の結合 | S3〜S8 |
-| S10 retro | S1, S9 |
-| S11 起動数と時間の測定 | S10 |
-| S12 旧 prd-spec の削除と参照の更新 | S11 |
-
-### S1 ledger の workspace API
-
-- やること: `put`・`del`・`backup`・`restore`・`stash`・`unstash`・`reset`・`sha`・`get`・`view`・`describe` を、ledger の `openWorkspace(import.meta.url, stateDir)` の API として移す（旧 `doc_check.mjs` の同名の関数を **移す**。写さない）。旧 `doc_check.mjs` の同名モードは、ledger の API を呼ぶ薄い層に変える。契約の種類の登録は、そのスキルの S で行う。解析の共有関数（`idsIn`・`ANY_ID_IN_TEXT`）を ledger に置くかを決める。非 Rust の理由を記録する。
-- 完了の条件: `ledger/scripts/workspace.test.mjs`（新）が、旧 `test_doc_check_workspace.py`・`test_ledger.py`・`test_ledger_read.py` の検査を移した形で通る。旧 `make test` の `prd-spec` のテストが緑のまま。持ち主を `import.meta.url` から導くことと、他の持ち主のファイルを開けないことを、`loom-inv.test.mjs` の INV-2 の fixture で確かめる。
-- 依存: なし。
-
-### S2 原則の移動
-
-- やること: [原則の単位](#原則の単位)の表のとおり 10 の原則を `plugins/loom/references/doc-principles/` に **git mv** し、front matter を足す。旧 `prd-spec` の `SKILL.md` の表、`doc_check.mjs` の `DOMAIN`（3973 行）、`tests/prd-spec-request-words.test.mjs`、`REVIEW.md:16,38`、`tests/repo-review-workflow.test.mjs:602,609` を新しい path に直す。`quality-checklist.md` の 12 項目の行き先の表を作り、全項目に行き先があることを確かめてから、`quality-checklist.md` と `check_unlinked_prose.py` を消す。
-- 完了の条件: 旧 `prd-spec` のテストが緑。`doc-principles/` 配下の全ファイルが front matter（`use_when`・`readers`）を持つことと、14 ファイルの全てに行き先があることを、node のテストで確かめる。旧 path の参照が repo に残らない（`git grep`）。
-- 依存: なし。
-
-### S3 triage
-
-- やること: `triage` を `.agents/skills/` に作る。`TRIAGE`・`TRIAGE_DECISIONS`・`TRIAGE_STATUS`・`out/triage/open.json` を `REGISTRY` に登録する。`plan` と `precedent` を移し、`plan_sha256` を CLI が書く。`triage-run.js` を作る。
-- 完了の条件: fixture の依頼で、`triage` の CLI が旧 `doc_check plan` と同じ `units`・`covers`・`content_sha256` を返す（plan.json の fixture を旧と新に流して比べる node のテスト）。plan の検査に落ちる fixture（循環・未知の依存・固定の文書が単位に入る・既存文書が単位に無い。`stage1` 2380–2396 の 4 つの `blocked`）が拒まれる。`plan_sha256` を壊した fixture で、次のスキルが拒むこと。
-- 依存: S1, S2。
-
-### S4 flow
-
-- やること: `flow` を作る。`FLOW`・`FLOW_STATUS`・`out/flow/open.json` を登録し、`flow`・`conflicts` と lint を移す。`FLOW_STATUS` に `flow_digest`・`resolutions_digest`・`decisions_digest` を持たせる。`flow-run.js` に 3 つの波（初稿・組み直し・反映）を作る。
-- 完了の条件: 旧 `doc_check flow` と同じ出力を fixture の flow.json で返す。`flow` の CLI の `check`（静的な再計数）に、台帳の digest が違う `FLOW_STATUS` と今の台帳を渡すと、再計数して新しい `FLOW_STATUS` を返す（入口の `next` には依存しない）。裁定の `kind`・`supersedes`・hold だけが変わって flow.json が変わらない fixture（旧 `unchecked` の事例）で、`stale_refs` の変化を `FLOW_STATUS` が拾う。
-- 依存: S1, S2, S3。
-
-### S5 probe の拡張
-
-- やること: `SETTLE_QUERY` を `REGISTRY` に足す。`probe-cli.mjs:71` の `loadQuery` を、ledger が export する問いの契約の種類の一覧を引く形に変える。問いの `verdicts` の閉集合に上の 5 値を渡せることを確かめる。
-- 完了の条件: probe の既存のテスト（`probe/scripts/core.test.mjs`・`flow.test.mjs`）が緑のまま、`settle` を持ち主とする問いの束を `loadQuery` が読む fixture が通る。`probe-cli.mjs` が兄弟のスキルの名前の文字列を含まない（INV-3(c) の静的な検査）。
-- 依存: S1。
-
-### S6 settle
-
-- やること: `settle` を作る。`SETTLE_RESOLUTIONS`・`SETTLE_QUESTIONS`・`SETTLE_STATUS` を登録し、`questions`・`answers` の導出と台帳の規則の検査を移す。項目の状態遷移（`ruled`・`verified`・`failed(n)`・`hold`・`question`・`blocked`、`prev_kind`、`cycle` の印）を ledger に持ち、probe の答えを取り込む規則（`verdict` → 状態の更新、`resolutions_digest` の照合、`evidence_not_found` の静的な検査）を CLI に作る。1 周の起動が resolver 1・probe 1 に収まることを守る。`settle-run.js` を作る。
-- 完了の条件: 旧 `test_ledger.py`・`test_ownership.py` の台帳の規則の検査を移した node のテストが通る。probe の答えの fixture（5 つの verdict を 1 件ずつ）で、不合格が次の周の一括再裁定の入力になり、連続失敗 2 回の項目が変換の指定を受けること、周の上限に達した項目が全て `hold` になること、`resolutions_digest` が違う答えが拒まれること。`flow.json` を書く経路が `settle` に無いこと（`settle` の scripts が `FLOW` を書く API を呼ばないことを静的に検査）。
-- 依存: S1, S2, S5, S4（`FLOW`・`FLOW_STATUS` の登録）。
-
-### S7 draft
-
-- やること: `draft` を作る。`DRAFT_STATUS` を登録し、`doc`・`lint`・`snapshot`・`diff`・`runChecks`・`backup`・`restore`・`init`・`undeclared` の検出を移す。`prd-graph` の wrapper を `draft` に持つ。`CARRY_SUFFIX` などを移して `tools/sync-bp-criteria.mjs:7` を更新する。`draft-run.js` を作る。
-- 完了の条件: 旧 `test_lint.py`・`test_structural_findings.py`・`test_normative_feedback.py`・`test_doc_check.py` の doc・lint の検査を移したテストが通る。`undeclared` の fixture（writer の申告に無い項目が変わった本文）で `DRAFT_STATUS.undeclared` が出る。`tools/sync-bp-criteria.mjs` の既存のテストが緑。
-- 依存: S1, S2, S4, S6。
-
-### S8 audit の拡張
-
-- やること: 文書用の観点（`--lenses` に渡す `procedure`。持たないものを文で書く）と、layer の付け方（方針・要求・実装）を audit の `references/` に書く。audit のコードとスキーマは変えない（決定 7）。コードの変更が要ると分かったら、この S で止めて「利用者に聞くこと」に上げる。
-- 完了の条件: audit の既存のテスト（`cli.test.mjs`・`core.test.mjs`・`flow.test.mjs`）が緑。`--lenses` を渡した fixture で、計画役が起動せず（`needPlan` が偽）、観点の排他の文が `file_reader` の prompt に載る。1 文書を変えた再 `init`/`reframe` で、変えた segment だけが読み直され、他は `carried` になる。要求層の確定指摘で `needs_input` になり、`answer` で続く（`audit-core.mjs:1070-1080`）。
-- 依存: S1, S7。
-
-### S9 入口と goal の結合
-
-- やること: 入口を作る。`AUTHOR_INPUT`・`AUTHOR_STATUS` を登録する。`next` の表（付録の段の遷移を、新しい周の遷移に置き換えたもの）、`goal` の呼び出し（入力は `triage` が書く）、retro の `routes.json` の層から呼び直すスキルへの対応表、保存（`docs/`・INDEX・Issue。`tree_digest` の照合と保存前の audit `next`）、`formal-model` の移動（`formal-model.mjs`）、`principles` の索引、S0 の `place` と permissions を作る。
-- 完了の条件: `author-cli.test.mjs`（新）が、契約の組（`TRIAGE_STATUS`・`FLOW_STATUS`・`SETTLE_STATUS`・`DRAFT_STATUS`・`AUDIT_STATUS` を値で作った fixture）から、`next` が次のスキル・停止の種類・`stop_reason`（`pass_limit`・`no_progress`・`budget`・`upstream_gap`。`stage7` の `no_progress` 2872 を含む）を返すことを確かめる（旧の遷移の列と同じ結果を返すことは、旧 `stage3`・`stage6`・`stage8` が止まる条件の fixture で確かめるが、起動数と再試行は新設計に従う）。上限（`MAX_GATES`・`MAX_AUDIT_PASSES`・`MAX_SETTLE_ROUNDS`）に達した状態の fixture で、`needs_input`・`blocked`（`stop_reason`）・hold のどれで終わるかを確かめる。`formal-model.mjs` は旧 `test_formal_checks.py` の検査を移して通る。goal が文書だけの依頼を受理するか、`goal-cli.mjs:123-127` のとおり `<work>/goal/` が stateDir の外で受理されるかを fixture の依頼で確かめる（受理しなければ、この S で止めて「利用者に聞くこと」に上げる）。
-- 依存: S3〜S8。
-
-### S10 retro
-
-- やること: `skill_telemetry.py`・`goal_selector.py`・`usage.py` を Node に移植し、retro の `scripts/` に置く。`AUTHOR_STATUS` と `AUDIT_STATUS` を `readContract` で読む。入力の名前（`status`・`missed_count`・`integrity_count`・`undeclared_count` ほか）を変えない。
-- 完了の条件: 旧 `test_goal_selector.py`・`test_skill_telemetry.py`・`test_usage_and_precedent.py` の usage 部を移した node のテストが通り、同じ入力で同じ候補を選ぶ。retro の scripts が `W/findings` を glob しないこと（`readContract` の外で `stateDir` を開かないことの静的な検査）。
-- 依存: S1, S9。
-
-### S11 起動数と時間の測定
-
-- やること: 同じ依頼で旧と新を流し、retro の `usage` で起動数と tokens を比べる。`make test` の時間を測る。[起動数への影響](#起動数への影響)の式に実測値を書き戻す。
-- 完了の条件: 実測値を文書に書く。旧より起動が増えた役は理由を書く。
-- 依存: S10。
-
-### S12 旧 prd-spec の削除と参照の更新
-
-- やること: `plugins/loom/skills/prd-spec/` と `plugins/loom/workflows/prd-spec.js` を消す。[外の参照の更新](#外の参照の更新)の全行を直す。`manage-marketplace-plugin` で plugin `loom` の登録を更新する。`loom.md` の `:38`・`:68`・`:69` と INV の表を直す。
-- 完了の条件: `git grep` で旧名の参照が、記録の文書を除いて残らない。`make check` が通る。
-- 依存: S11。
+| S | 目的 | 完了の確認 |
+|---|---|---|
+| S1 | ledger の workspace API（所有を強制する put・del・backup・restore・stash・unstash・sha・view）と、問いの契約の種類の一覧を足す | `workspace.test.mjs`（新）と INV の検査 |
+| S2 | 原則の複製（`doc-principles/`、14 ファイルの行き先。旧 `references/` は S12 まで残す）。`doc-kinds` が 1 原則に収まるかを確かめる | 原則の front matter の検査、`quality-checklist.md` の 12 項目の行き先の表 |
+| S3 | `triage`（intake、plan の検査、precedent の Node 化）と `TRIAGE*` の登録 | `triage.test.mjs`（新） |
+| S4 | `flow`（flow の波、`check`・`begin`、`FIXERS_BY_CODE`・lintOnce の移し先）と `FLOW*` の登録 | `flow.test.mjs`（新）、符号ごとの行き先の fixture |
+| S5 | probe の拡張（問いの契約の種類の一覧を `loadQuery` が引く。verdict の閉集合） | `probe` のテスト |
+| S6 | `settle`（resolver の波、取り込み、項目の状態、`SETTLE_QUERY` の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、停止規則の fixture（TLC の変異に対応） |
+| S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared） | `draft.test.mjs`（新） |
+| S8 | audit の拡張（文書の観点・排他の表・layer の付け方） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
+| S8b | loom の `init` を台帳の作成だけにし（`--goal` の必須を外す。`loom-cli.mjs:262-291`）、goal を `decide` の固定の段（`loom-core.mjs:345`）から外して mode ごとの並びの先頭へ移す（create・update・review は goal から）。triage の起動を `max_agents_total` で数える。入力ファイルの実在は使う段が呼ばれたときに確かめる。`init` の `--goal` の必須（`loom-cli.mjs:270`）に加え、台帳の検査（`loom-core.mjs:103`。sources が request と goal を持たない台帳を不正とする）も同じ段で直す。台帳は run のメモ帳で、goal.md の path は goal の段に渡すメモにすぎない。goal の段が呼ばれたとき、path が無いか実在しなければ、その段で止まる（`needs_input`） | 既存の loom のテストで create・update・review の振る舞いが変わらないこと |
+| S9 | loom に mode `author` を足す（`modes/author.mjs` の並びの表、`playbooks/author.md`、`SKILL.md` の原則の索引）。`settle` の質問の導出と `answer`、`draft` の保存・INDEX・`formal-model`（S6・S7 の行は変えず、ここで足す）。周の計数（loom の `max_cycles` と `settle` の周の上限）、retro の層の呼び分け、止まった子からの戻り方 | mode `author` のテスト（遷移の表と `Design.tla` の対応。止まった子の CLI へ `answer`・`config` を流して同じ `stateDir` で `next` に戻る fixture。`decide` に prd の分岐が無いこと。`goal`・`triage`・初回の `draft` が再実行されず周が持ち越されること。retro が `unit_*`・`arch` へ送り、再 draft（loom の周 +1）が起き、`max_cycles` = 2 で `cycles#` で止まること）、`settle`・`draft` の追加分のテスト |
+| S10 | retro（telemetry・selector・usage の Node 化。retro の行き先の決め方は変えない） | retro のテスト、`goal_selector` の入力の欄の検査 |
+| S11 | 起動数と時間の測定。[起動数](#起動数)の表に書き戻す | 実測と表の照合 |
+| S12 | 旧 prd-spec の削除、loom の description と公開の記述の更新、[外の参照の更新](#外の参照の更新) | `make check` |
 
 ## 未確認の前提
 
 | # | 前提 | 確かめ方 |
 |---|---|---|
-| 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること。この共有部の状態（`seen`・`wrote`・`unchecked`・`holdFails`・`holdOrders`）が Workflow の変数で、契約に出していない | S6 で共有部を関数ごとに読み、持ち越す状態を契約の欄に落とせるか確かめる。落とせなければ、この設計の「波の間を入口の `next` がつなぐ」を見直す |
-| 2 | 回答を当てる 3a・3a' の flow.json の書き込みを、`flow` の flowFramer の反映の仕事で全て賄えること（`agents/flow-framer.md` の「裁定の反映」「回答での組み直し」の範囲） | S4 で、3a・3a' の resolver が書いている flow の変更を fixture で比べる |
-| 3 | 文書監査の `layer` の付け方（方針・要求・実装）で audit の `UPPER` 停止が過剰に起きないこと | S8 の fixture と S11 の実測 |
-| 4 | probe の問いに載せる `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること（audit と同じ型） | S5 で probe の `units` の path の制約を読む |
-| 5 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること（`--target` が無い goal） | S9 の fixture |
-| 6 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で保存形と `agent-contracts.md` の `O-` の使われ方を grep する |
-| 7 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節（§1〜§11）で割る必要があるか | S2 で節ごとの読み手を確かめる |
-| 8 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
-| 9 | 付録の段の地図のうち、`frameFlow`（1866）・`verifyLeft`（2022）・`resolveCycle`（1492）・`ruleAndVerify`（1513）の中で読み書きする W のファイルの細部。段の関数の冒頭と契約の表から引いた | S6 で関数ごとに確かめる |
-| 10 | `agents/*.md` の本文のうち、見出しと検証の節（resolver-verifier）しか読んでいないもの。`evals/*.json` の中身 | 各 S の始めに読む |
-| 11 | retro の `routes.json` の層から呼ぶスキルへの対応（要求→`settle`、実装→`draft`）を入口の表に持てること。retro 側の層の表（`loom.md:326-334`）の変更が要るか | S9・S10 で retro の `SKILL.md` を読む |
-| 12 | 起動数の実測値。特に settle の周あたりの resolver の 1 体で未裁定の全項目を処理できる大きさ | S11 |
-| 13 | 作業ディレクトリが repo の外にあるとき、audit の単位キー（`path.relative(L.repo, abs)`。`audit-cli.mjs:146`）が `../` を含んでも検査が通ること | S8 の fixture |
-| 14 | `prd-spec.js` の 1105–1487・1640–1975・2060–2358 は関数の一覧と、`settle`・`verifyLeft`・`settleRound`・`ruleAndVerify`・`convertFailed` の冒頭を読んだ。`independentFlow`・`lintOnce`・`frameFlow` 内部・`checkQuestions`・`answersUnchecked` の本文は未読で、表の行き先は関数名と呼び出し点からの推定 | S6 で関数ごとに読む |
+| 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること | S6 で共有部を関数ごとに読み、持ち越す状態を契約の欄に落とせるか確かめる。落とせなければ、波の間を loom の `next`（mode `author`）がつなぐ設計を見直す |
+| 2 | 回答を当てる 3a・3a' の flow.json の書き込みを、`flow` の flowFramer の反映の仕事で全て賄えること | S4 で、3a・3a' の resolver が書く flow の変更を fixture で比べる |
+| 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
+| 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で probe の `units` の path の制約を読む |
+| 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
+| 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で保存形と `agent-contracts.md` の `O-` の使われ方を grep する |
+| 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で節ごとの読み手を確かめる |
+| 10 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
+| 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |
+| 12 | 起動数の実測値。特に 1 周の resolver の 1 体で未裁定の全項目を処理できる大きさ | S11 |
+| 13 | 作業ディレクトリが repo の外のとき、audit の単位キー（`path.relative(L.repo, abs)`。`audit-cli.mjs:151`）が `../` を含んでも検査が通ること | S8 の fixture |
+| 14 | `prd-spec.js` の 1105–1487・1640–1975・2060–2358 のうち、`independentFlow`・`frameFlow` 内部・`checkQuestions`・`answersUnchecked` の本文は表の行き先が関数名と呼び出し点からの推定。`lintOnce` は 1896–1932 を読んだ | S6 で関数ごとに読む |
+| 15 | 連続失敗 2 回で hold・変換へ進める規則が、旧の「rework 1 回 → rehold → convert」の失敗の数え方（rework が 1 回の直し、rehold が 2 回目）と同じ停止点になること | S6 で旧の関数と fixture を並べて数える |
+| 16 | 検証不能の指摘の一覧を報告に出すのに、`AUDIT_STATUS` の指摘が `path`・`layer` を持ち、検証不能の一覧を読めること。その schema は読んでいない | S8 で `audit-core.mjs` と `contracts.mjs` の指摘の欄を読む |
+| 17 | retro の前提確認の probe が、同じ原因の鍵で 2 回差し戻した後に限り、1 回の retro につき高々 1 回であること（起動数の式の前提）。`retro-cli.mjs:106-113`・`retro-core.mjs:297-310` を読んで確かめた | S10 のテストで守る |
+| 18 | 検証不能の指摘に利用者が答えたあと、止まった audit の CLI の `answer` と loom の `next`（同じ `stateDir`）で、audit が続けて `needs_input` が消えること。`audit-core.mjs:1070-1080` の `!answered.has` で答え済みとして `complete` へ進む想定 | S8・S9 の fixture と `audit-core.mjs:1070-1080` の読み |
+
+| 19 | 起動数の式の値（最悪 116。`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）。TLC が最大に届くと確かめたのは 4 つの小さい構成（`tight-front` 13・`tight-settle` 18・`tight-combined` 17・`tight-premise` 18）で、実値は式の外挿。`Sa` の内訳（plan 4・unit_verify 4・全文レビュー 2・file 2`K`・probe 4・進みの無い呼び出し 11 + 2`K`）は実物を読んで導いたが、実行して数えていない。probe の 4（alias 1・global 2・group 1）は最も確かめが浅い | S8 の fixture と S11 の実測で audit の 1 回の呼び出しの起動数を数える。上回れば式の定数を直す |
+| 20 | unit_verify の欠陥を受けて計画をやり直すとき、`--lenses`（`needPlan` が偽）だと計画の落ちを数える上限（`audit-core.mjs:1043`）が効かず、落ちの連続の上限が `max_agents_total` = 600（`:1032`）だけの可能性。`--lenses` でも最初の計画の落ちは 2 回までで `plan_skipped` になる（`audit-cli.mjs:257-260`）が、skip の後は `planWanted` が偽で 257 が効かない。author は排他の観点を `--lenses` で渡す設計（上の差分の表）なので、これは通常の経路。上界でないので式に入れていない（C3 の判断）。audit の欠陥の疑い | S8 で unit_verify の欠陥のあとの計画の落ちを `--lenses` つきで fixture に流す。上限が無ければ audit 側で直す（今回の PR は直さない） |
+| 21 | plan・unit_verify・全文レビューの段で、役が claim せずに返る経路。`ok` は返り値の有無で立ち（`audit-run.js:310`）、試行は claim があるときだけ増え（`audit-cli.mjs:402,423`）、進みの判定は 'accepted'・'always' なので `fail_streak` が戻り（`calls.mjs:80,107`、cli:388）、止まるのは `max_agents_total` = 600 だけ。役への指示「claim が終了状態 2 で拒まれたら error を notes に書いて終える」（`audit-run.js:232`）どおりの終わり方でも起きる。既存の audit の欠陥で、Issue #345。#345 が直るまで上界の外の経路として扱い、式に入れない（`--lenses` の有無によらない）。あわせて、probe の答えの検証に失敗して例外を投げる経路（`audit-cli.mjs:321` の `next`、`381` の `import-probe`）の起動数と、ファイルの段で担当を一部だけ取る場合の起動数も式に入れていない | #345 の対応を待つ。S8 の fixture で数える |
+| 22 | 止まった子からの再開で、数えた値（`runs`・周・`auditSteps`・`gates`・版）が台帳に持ち越されること。モデルは `StopReturnKeeps` で保つが、実物の loom の台帳が `settle` の周と audit の段数を持ち越すかは読んでいない | S9 の fixture |
+
+| 24 | `report.md` の描画の持ち主（loom の報告か `draft` の `scripts/`）。loom は成果物を書かない（`loom.md:144`）ので、報告の md を repo へ置くのは `draft` | S9 |
+| 25 | 旧 `AUTHOR_STATUS` の `integrity`・`missed`・`undeclared`・`gates`・`pass` を retro の選別（R1〜R5）が読む元を、各スキルの status に分けて retro が集められること。`goal_selector.py` の入力の名前を変えずに済むか | S10 の `goal_selector` の入力の検査 |
+| 26 | S9〜S11 の間、mode `author` を loom の `MODES` と description に載せずに、公開済みの loom を変えないで足せること | S9 で `loom-core.mjs:7` の `MODES` の検証（未知の mode の拒否）を読む |
+
+番号 3・5 は否定済みになり、下の表へ移した。23 は決定 15 で解消した（番号は変えない）。
+
+### 否定済みの前提
+
+読んで確かめ、設計に取り込んだ。
+
+| 旧い前提 | 事実 | 設計の扱い |
+|---|---|---|
+| audit の 1 周の起動は 3 段で、`--lenses` を渡せば計画役と観点の検証役を飛ばせる | 計画の段は `--lenses` でも起動し、`unit_verify` の段・alias と global の probe があり、audit の中の周も `max_cycles` = 2 まで回る（`audit-core.mjs:19,817,1001-1004,1049-1068`） | [起動数](#起動数)の `Sa` を実物から数える |
+| retro の probe は、層・原因の判断が要るときだけで、実装層の差し戻しでは起きない | 確定指摘は層によらず全て probe にかける（`retro-cli.mjs:116-130`） | 確定指摘の probe を 1 回と数える（[起動数](#起動数)） |
+| retro の層の表に author の単位の行を足せる | retro に層の表は無く、行き先は単位の所属で決まる（`retro-core.mjs:349-355`） | retro は変えず、mode `author` の並びが `--units` に文書の単位を渡す（[差し戻し](#差し戻し)） |
 
 ## やらないこと
 
 - 保存する文書の形（要求文書・仕様書・`.tbd.json`・INDEX）を変える。
-- 旧形式を読む互換のコードを書く（旧 run の先例を読む移行コードも書かない。旧 run の先例は失われる）。
-- 旧の項目ごとの逐次の再試行（rework 1 回→rehold→convert→`fixFailed`→`verifyLeft`→`settleRound`）を、波に機械的に写す。
-- audit の `AUDIT_FINDING` に `route`・`direction`・`item`・`cause` を足す。`routeRecurring` を残す。
-- 4 つの内部スキルを利用者が直接呼ぶ入口にする。trigger の競合を増やさない。
+- 旧形式を読む互換のコードを書く（旧 run の先例を読む移行コードも書かない）。
+- 旧の項目ごとの逐次の再試行（rework 1 回 → rehold → convert → `fixFailed` → `verifyLeft` → `settleRound`）を、波に機械的に写す。
+- audit の `AUDIT_FINDING` に route 系の欄や `item`・`cause` を足す。`routeRecurring` を残す。
+- 上限に達して残ったものを全部 hold にして続ける。
+- 4 つの内部スキルを利用者が直接呼ぶ入口にする。
 - 目標の契約を `loom:goal` の外で作る。audit の goal の検証を迂回する。
 - `formal-model` を fm-run に移す、または fm-run の対象を PRD・仕様書へ広げる。
 - 原則をスキルにする。
 - Issue #260・#268 を閉じる、または範囲を決める。
 - ブラインド評価（#268 の 3）を分割の中で行う。
+- 旧 `doc_check` を薄い層にして移行する。
 
 ## 利用者に聞くこと
 
-1. **入口の名前と置き方。** 決定 5 が求める比較。
-   - 案 A: 名前を `prd-spec` のまま残す。外の参照の更新が最小で済む。ただし決定 5 の「`prd-` を付けない」に反する。
-   - 案 B: `author` などの新しい名前に改名する。決定 5 に合い、`triage`・`flow`・`settle`・`draft` の上に立つ router として読める。外の参照の全行の更新が要る。
-   - 案 C: loom の mode にする。loom の router と `next` を使えるので、INV-3 の例外を広げずに済む。ただし loom は目標の固定から差し戻しまでの流れの router で、成果物を書かない（`loom.md:144`）。保存（`docs/`・INDEX・Issue）と `formal-model` の書き出しを loom に入れると、この前提が崩れる。入口が成果物を書くこと自体は案 B・A でも変わらないが、loom の外に置けば loom の「成果物を書かない」は守られる。
-   - 推奨は案 B。名前は `author`。
-2. **INV-3 の例外を入口に広げることの承認。** `loom.md:256` は、INV-3 の目的（呼ばれる側が呼ぶ側を知る結合の禁止）に当たらないので、下のスキルの名前を持つ loom を例外にしている。入口が下位スキルの名前を持つのも、呼ぶ側が呼ばれる側を知るだけで目的に反しない。この理解で例外を広げてよいか承認を求める。
-   - 案 A: 例外を入口に広げる（推奨）。loom と同じ理由で、loom.md の INV の節と `contracts.test.mjs:345-353` の対象（`loom` を除く）に入口を足す。
-   - 案 B: 広げない（承認されない場合）。`AUTHOR_STATUS` にスキル名を入れず、`next` の標準出力だけが名前を持つ。静的な検査（INV-3(c)）が入口の名前の比較を拾うかを S9 で確かめる必要があり、拾えば結局例外が要る。
-3. **`quality-checklist.md` と `check_unlinked_prose.py` を消すこと。** 読む側が無いことは確かめた（`quality-checklist.md:24,29` が唯一）。消すと、過剰な記述（項目 12）の候補を機械で列挙する手段が無くなる。
-   - 案 A: 消す（推奨）。候補の 89% が偽陽性で FAIL に使われておらず、較正の知見は `req-writing.md` に残る。
-   - 案 B: 残して `draft` の `scripts/` に移す。
-4. **旧 run の先例を失うこと。** 分割前の run の W（旧形式）を `triage` の先例として読む移行コードを書かないと決めた（`agent-work.md` の移行コードを書かない規則）。先例は新しい run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS` から集める。
-   - 案 A: 失う（推奨）。分割後の run から先例が溜まる。
-   - 案 B: 旧形式の先例を 1 回だけ新形式の契約に変換する単発の道具を、`S12` までに別の PR で作る。
+無し。
 
-5. **移植したコードを S12 まで旧と新で 2 か所に持つこと。** 旧 `prd-spec` を S12 まで動かすので、`doc_check.mjs` などの移植先のコードは、旧と新の両方に存在する期間ができる。
-   - 案 A: 受け入れる（推奨）。各 S で新しいスキルを旧と並べて検証でき、S12 で旧を丸ごと消す。
-   - 案 B: 旧が新を読む形にする（旧 `doc_check` の関数を新の ledger に委譲）。重複は無いが、旧の動作を保つ検査を各 S で重ねて通す費用が増える。
+過去に聞いた項目は、依頼者が 2026-12-09 に全て決めた（本文の決定 8〜15）。
+
 
 ## 付録 事実の地図
 
@@ -764,16 +905,16 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 `REQUIRES`（634–646 行）のキーは `1`・`2`・`3`・`3a`・`3b`・`4`・`5`・`6`・`3a'`・`7`・`8`・`9` の 12 で、値は段に入るときに state に要る欄の一覧。段ごとの要求は、2 が `units`・`plan_sha256`、3・4・5 が `units`・`flow_digest`、3a・3b が `units`・`flow_digest`・`gate`・`gates`・`questions`、6・7 が `units`・`flow_digest`・`audit`・`pending`・`pass`・`settled_written`、3a' が 6・7 の欄に `gate`・`gates`・`questions`、8 が 6・7 の欄に `revised`、9 が `units`・`tree_digest`。
 
-| 欄 | 最初の代入の行 | 生む段 | 使う所 | 分けた後の持ち主 |
-|---|---|---|---|---|
-| `units`・`covers`・`plan_sha256` | 2398–2400 | 1 | 2 以降の全段、`specOnly`・`writesSpec` | `triage` |
-| `fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd` | 2324・2326・2329・2330 | 入口の `resetEntry` | 全段（固定の文書の照合） | `draft`（文書側）、`triage`（決定側） |
-| `flow_digest` | 1888・1916・1926 | 2・3・3a・3b・6 | 3 以降の全段 | `flow` |
-| `about`・`passed`・`failed_ids`・`questions`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred` | 1108・1118・1119・1111・1132・1318・1320・1322・1533・1323・2220 | 3・3a・3b・6・3a' | 3 以降、`finish` の返り値 | `settle` |
-| `gate`・`gates` | 2230・2228 | `needsAnswers` | 3a・3b・3a' | 入口 |
-| `reframed` | 2525 | 3b | 3a（`defersReflection`） | 入口 |
-| `docs`・`settled_written`・`revised`・`undeclared` | 2603・1141（2641・2729・2897）・2907・2901・2968 | 4・7・8 | 5〜8、`finish` | `draft` |
-| `audit`・`pending`・`tree_digest` | 2754・2781・2711・2755 | 5・8 | 6〜9 | audit（`AUDIT_STATUS`）と入口 |
-| `pass` | 2718 | 5・8 | 8 | 入口 |
-| `notices`・`integrity` | 1483・985 | 全段 | `finish`、`goal_selector` | 入口 |
-| `tx` | 3179 | loop | `restore`・`backup` の token | 各スキルの ledger の workspace API |
+| 欄 | 最初の代入の行 | 生む段 | 使う所 |
+|---|---|---|--- |
+| `units`・`covers`・`plan_sha256` | 2398–2400 | 1 | 2 以降の全段、`specOnly`・`writesSpec` |
+| `fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd` | 2324・2326・2329・2330 | 入口の `resetEntry` | 全段（固定の文書の照合） |
+| `flow_digest` | 1888・1916・1926 | 2・3・3a・3b・6 | 3 以降の全段 |
+| `about`・`passed`・`failed_ids`・`questions`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred` | 1108・1118・1119・1111・1132・1318・1320・1322・1533・1323・2220 | 3・3a・3b・6・3a' | 3 以降、`finish` の返り値 |
+| `gate`・`gates` | 2230・2228 | `needsAnswers` | 3a・3b・3a' |
+| `reframed` | 2525 | 3b | 3a（`defersReflection`） |
+| `docs`・`settled_written`・`revised`・`undeclared` | 2603・1141（2641・2729・2897）・2907・2901・2968 | 4・7・8 | 5〜8、`finish` |
+| `audit`・`pending`・`tree_digest` | 2754・2781・2711・2755 | 5・8 | 6〜9 |
+| `pass` | 2718 | 5・8 | 8 |
+| `notices`・`integrity` | 1483・985 | 全段 | `finish`、`goal_selector` |
+| `tx` | 3179 | loop | `restore`・`backup` の token |
