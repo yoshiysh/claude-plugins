@@ -43,7 +43,7 @@ node [SKILL_DIR]/scripts/ledger-cli.mjs status --state <stateDir>
 node [SKILL_DIR]/scripts/ledger-cli.mjs log --state <stateDir>
 ```
 
-同じ CLI の `body` は、兄弟のスキルの本文（frontmatter を除き、`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたもの）を、1 行目の `SKILL_DIR=<path>` に続けて出す。兄弟のスキルを使う SKILL.md は、`## 呼ぶ` の節に `../ledger/` を経た形で書く（呼ぶ側の書き方と allow rule は plugin の README）。出力の形と拒む条件は [references/api.md](references/api.md) の「人が読む CLI」。
+同じ CLI の `body` は、兄弟のスキルの本文（frontmatter を除き、`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたもの）を、1 行目の `SKILL_DIR=<path>` に続けて出す。兄弟のスキルを使う SKILL.md は、`## 呼ぶ` の節に `../ledger/` を経た形で書く（呼ぶ側の書き方は [loom の詳細設計](../loom/references/design.md#兄弟の本文の出し方)、allow rule は plugin の README）。出力の形と拒む条件は [references/api.md](references/api.md) の「人が読む CLI」。
 
 `status` と `log` の出力は 1 つの JSON で、スキーマに合わない契約ファイルや照合に落ちる判断ログの行があれば終了状態 2 で知らせる（形と終了状態の全ては [references/api.md](references/api.md) の「人が読む CLI」）。止まったスキルへの回答・ヒント・上限の変更は、止まったスキルの CLI が受ける。この CLI は何も書かない。
 

@@ -60,7 +60,7 @@
 
 ## description の競合解消
 
-- モデルが読む description は router だけ（#341）。router の description が、通しの依頼（create・update・review）と、索引の playbook に振り分ける単体の依頼の両方の入口になる。
+- Claude Code でモデルが読む description は router だけ（#341）。Codex で隠したスキルの description が文脈から外れるかは未確認で、残りうる（下の「未確認の前提」）。router の description が、通しの依頼（create・update・review）と、索引の playbook に振り分ける単体の依頼の両方の入口になる。
 - 兄弟の description は利用者の `/` の一覧にだけ出る。兄弟はそれぞれ単一責務の依頼だけを書き、依頼例の重複を持たない（router の依頼例とも重ねない）。loom の流れの 10 の兄弟（goal・design・test・implement・verify・audit・probe・retro・locate・ledger）は、通しの依頼（`loom:router`）を対象外として明記する。prd-spec と fm-run は loom の流れの外の単体の依頼だけを持つので、この対象外を書かない。
 
 ## 入口と playbook（#341）
@@ -80,7 +80,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 
 ### 許可
 
-- `body` は Bash の `node` の呼び出しで、今の loom の流れが段ごとに流している各スキルの CLI（`node [SKILL_DIR]/scripts/<x>-cli.mjs`）と同じ種類の許可で通る。#341 は新しい種類の許可を足さない。足す allow rule は呼ぶ側ごとの 4 つで、今 loom の各スキルの CLI を規则で通している利用者は、これを足す（README に書く）。作業ディレクトリの外のファイルを Read で読む経路を作らない（[permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取りは作業ディレクトリと追加のディレクトリの外では確認が要り、`permissions.blockReadsOutsideWorkingDirectories` が真なら拒まれる）。
+- `body` は Bash の `node` の呼び出しで、今の loom の流れが段ごとに流している各スキルの CLI（`node [SKILL_DIR]/scripts/<x>-cli.mjs`）と同じ種類の許可で通る。#341 は新しい種類の許可を足さない。足す allow rule は呼ぶ側ごとの 4 つで、今 loom の各スキルの CLI を規則で通している利用者は、これを足す（README に書く）。作業ディレクトリの外のファイルを Read で読む経路を作らない（[permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取りは作業ディレクトリと追加のディレクトリの外では確認が要り、`permissions.blockReadsOutsideWorkingDirectories` が真なら拒まれる）。
 - **allow rule の形。** Bash の規則はコマンドの文字列の全体に当てて照らし、`*` は空白を含む任意の文字列に当たり、規則の中のどこにも置ける（[permissions](https://code.claude.com/docs/en/permissions) の Wildcard patterns と Compound commands）。流れるコマンドは `node <呼ぶスキルのディレクトリ>/../ledger/scripts/ledger-cli.mjs body <名前>` で、呼ぶ側（router・audit・design・retro と、`body` で出された本文の中の行）ごとに `<呼ぶスキルのディレクトリ>` が変わる。そこで規則は呼ぶ側のディレクトリ（`loom`・`audit`・`design`・`retro`）を固定した 4 つにし、`*` は末尾の引数にだけ置く：`Bash(node <plugin の skills の絶対 path>/<呼ぶ側>/../ledger/scripts/ledger-cli.mjs body *)`。`<plugin の skills の絶対 path>` は install 先の実体の path で、`body` の 1 行目の `SKILL_DIR=` もこの下の実体の path を出すので、`body` で出した本文の中の行（audit・design・retro の行）もその呼ぶ側の規則に当たる。
   - コマンドの文字列を 1 つにする案は退ける。`[SKILL_DIR]` は呼ぶ側のディレクトリを指す書き方で（今の各スキルの CLI と同じ）、ledger の path を 1 つに書くには SKILL.md に別の置き換えの記法を足すか、モデルに path を正規化させることになり、後者はモデルの読みに残る。
   - path の区画に `*` を置く案（呼ぶ側の 1 区画を `*` にした 1 つの規則）は退ける。`*` は空白・区切りの `/`・`..` を含む任意の文字列に当たるので、`node <skills>/../../<repo>/x.js /../ledger/scripts/ledger-cli.mjs body a` のように、install 先の外の JS を流すコマンドにも当たる。create と update では implement が repo に JS を書くので、実際に起こりうる。
@@ -102,9 +102,9 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 
 利用者の決定（2026-12-09）：#341 の中で、Workflow 9 本の `meta.description` と `whenToUse` を最小にし、呼び出し候補に残る文字を減らす。縮めた形は、Workflow の書き方の正本（[skill-writing-guide](../../../../skill-creator/skills/skill-creator-best-practices/references/skill-writing-guide.md#meta-の任意フィールドと-agent-の-opts) の `whenToUse`：args が無いと落ちる script は、どのスキルから呼ぶかと「直接は起動しない」を書く）から外れない形にする。
 
-- 名前で呼ぶのに要るのは `meta.name`（`<plugin>:<meta.name>` で解く）と、空でない literal の `meta.description` だけ。description を除くか literal でなくすと、Claude Code は `/<name>` を一覧から外し（[workflows](https://code.claude.com/docs/en/workflows) の Edit a saved script）、workflow plugin の runner は `meta requires name and description` で拒む（`dynamic-workflow-runner/scripts/runtime/source.mjs:38`）。
+- 名前で呼ぶのに要るのは `meta.name`（`<plugin>:<meta.name>` で解く）と、空でない literal の `meta.description` だけ。Claude Code は `meta` を `name` と `description` を持つ literal の object にすることを求め、literal でない値を含むと `/<name>` を補完から外す（[workflows](https://code.claude.com/docs/en/workflows) の Edit a saved script。description が無いときの振る舞いは書かれていない）。workflow plugin の runner は `meta requires name and description` で拒む（`dynamic-workflow-runner/scripts/runtime/source.mjs:38`）。
 - そこで `meta.name`・`phases`・`requirements`・`limits` は変えず、`meta.description` を `'<呼ぶスキルのディレクトリ名> の波を流す'`、`whenToUse` を `'<呼ぶスキルのディレクトリ名> から呼ぶ。直接は起動しない'` の 1 文ずつにする（例 `'goal の波を流す'` と `'goal から呼ぶ。直接は起動しない'`）。9 本はどれも args の波の行か workspace を要るので、全てに `whenToUse` を置く（今は prd-spec.js だけが持つ）。prd-spec.js の今の `whenToUse` にある呼び直しの手順は、prd-spec の SKILL.md の「## 中継」が正本で、写しだったので落とす。
-- 残る文字は 9 本で 250 字ほど（今は 1,085 字）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
+- 残る文字は 9 本で 286 字（前は 1,085 字。2026-12-09 に、前は `git show origin/main:plugins/loom/workflows/<f>.js`、後は今のファイルの description と whenToUse の文字数を足した）。`phases` の `detail` は承認と進みの表示に出るもので、2026-12-09 の session の候補一覧には出ていなかった（一覧に出たのは description と whenToUse）。
 - 既存の検査との関係：`tests/workflow-callers.test.mjs` は名前と Codex の分類だけを照らし、description を見ないので変えない。`tests/workflow-source-native-meta.test.mjs` と各スキルの meta のテスト（`loom-locate-workflow.test.mjs` など）は name・phases・requirements・limits を照らし、description を見ないので変えない。runner の `source.mjs` の空でない description の要求は満たす。
 
 ### router の SKILL.md の形
@@ -132,14 +132,14 @@ description の条件：
 
 - `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
-- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直されるが、`body` の出力は付け直されない（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。扱いは #342 で決める。
+- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。扱いは #342 で決める。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
 
 ### テストで示す振る舞い
 
 照らすのは `tests/loom-router.test.mjs`（複数のスキルのファイルを読むので、配布物に入らない直下の `tests/`）と、ledger の `body` は `plugins/loom/skills/ledger/scripts/cli.test.mjs`。検査は、スキルのディレクトリを引数に取る関数にし、本物の木で正例を、fixture の木で負例を流す（新しい検査が落ちることを入れる前に示す規則）。
 
-**走査の範囲（C と E で同じ）。** plugin `loom` の、全ての `SKILL.md` の本文（frontmatter の後）、`skills/*/scripts/*.mjs`（`*.test.mjs` を除く）、`workflows/*.js`。E はこれに `plugins/loom/README.md`・直下の `README.md`・2 つの `plugin.json`・2 つの marketplace の定義を足す。`references/*.md` と `docs/` は数えない。設計の文書は名前を経緯と fixture の説明として持つため（このファイルも）。実行中に読まれうる references の呼び出しの文は「実装で変えるもの」で直し、照合はレビューで見る。fm-run は C の本文の照合から外す（下の「未決」の 2。外したことはテストの中に理由つきで書く）。
+**走査の範囲（C と E で同じ）。** plugin `loom` の、全ての `SKILL.md` の本文（frontmatter の後）、`skills/*/scripts/*.mjs`（`*.test.mjs` を除く）、`workflows/*.js`。E はこれに `plugins/loom/README.md`・直下の `README.md`・2 つの `plugin.json`・2 つの marketplace の定義を足す。`references/*.md` と `docs/` は数えない。設計の文書は名前を経緯と fixture の説明として持つため（このファイルも）。実行中に読まれうる references の呼び出しの文は「実装で変えるもの」で直し、照合はレビューで見る。fm-run は C の本文の照合から外す（下の「未決」の 1。外したことはテストの中に理由つきで書く）。
 
 **A. 隠していること（frontmatter）**
 

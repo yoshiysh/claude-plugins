@@ -31,7 +31,7 @@
 | `fm-review` | 内部スキル | `disable-model-invocation: true` | 作成側と分離した別モデルで観点別の独立確認を行い `out/reviews/*.json` を確定する |
 | `fm-diagnose` | 内部スキル | `disable-model-invocation: true` | 反例・未対応組合せ・問いの原因を 5 区分へ分類し `out/causes.json` を確定する |
 
-モデルが読む description は router だけで、router 以外は利用者の `/` の一覧にだけ出る。
+Claude Code でモデルが読む description は router だけで、router 以外は利用者の `/` の一覧にだけ出る。Codex では router 以外を `agents/openai.yaml` で暗黙の呼び出しから外すが、description が文脈から外れるかは確かめていない（残りうる）。
 
 ## 使い方
 

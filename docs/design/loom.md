@@ -155,7 +155,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 
   create と update では、各 audit の後と verify が落ちた後に（「落ちた」の読み分けは [loom の詳細設計](../../plugins/loom/skills/loom/references/design.md#verify-が落ちたの読み分け)）、悪かった出来事があれば retro を呼び、その戻す先を当ててから並びを続ける（今の build が検査と check の後ごとに振り返るのと同じ位置）。設計の欠陥はテストを書く前に設計へ戻る。update の現状の検査で目標・方針の層の指摘が出たら、design に進まず利用者に返す。review は直さず、retro の戻す先を報告して終わる（今の coverage-build の review と同じ）。
 - 流れの完了：mode の並びの全ての段が完了し、最後の retro の戻す先を全て当て終えたか戻す先が無く、needs_input・上限で止まった段が無いこと。retro は各段の完了の条件に入れず、流れの完了だけに置く（audit の網羅の完了は [スキル audit](#スキル-audit) の側で判定し、振り返りを待たない）。
-- description の競合は loom で解く。「通して作って」「目標に合わせて直して」「確かめて、直すならどの層からかを返して」は loom の依頼例にし、`loom:audit` の依頼例は「検査だけ」に限る。各スキルの description の対象外に「目標の固定から差し戻しまでの通しの依頼（loom:router）」を書く。#341 の後、モデルが読む description は router だけになり、兄弟の description は利用者の `/` の一覧にだけ出る。モデルの振り分けは router の description と索引が持つ（[入口と playbook](#入口と-playbook341)）。
+- description の競合は loom で解く。「通して作って」「目標に合わせて直して」「確かめて、直すならどの層からかを返して」は loom の依頼例にし、`loom:audit` の依頼例は「検査だけ」に限る。各スキルの description の対象外に「目標の固定から差し戻しまでの通しの依頼（loom:router）」を書く。#341 の後、Claude Code でモデルが読む description は router だけになり、兄弟の description は利用者の `/` の一覧にだけ出る。Codex で `allow_implicit_invocation: false` のスキルの description が文脈から外れるかは未確認で、残りうる（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#未確認の前提)）。モデルの振り分けは router の description と索引が持つ（[入口と playbook](#入口と-playbook341)）。
 - `--call-boundary stage`（今の build の #273）は要らなくなる。1 回の Workflow が 1 つのスキルの波だけを流すので、司令塔はスキルごとに runner を選べる。
 - 受理：必須の欠陥に数える指摘は、[スキル audit](#スキル-audit) の根拠の段の規則で決め、loom はその規則で受理を判定する。
 - 回答：止まったスキルへの回答（`answer`・`dismiss`）は、止まったスキルの CLI が受ける。loom の status は、止まったスキルと回答の id を載せ、司令塔はそのスキルの CLI に回答を流してから loom の `next` に戻る。目標・方針の層への回答は goal の CLI が受ける。
@@ -255,8 +255,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - `user-invocable: false` は、利用者の `/` の一覧から外すだけで、description は文脈に残り、モデルは呼べる。
 - plugin のスキルの公開名は frontmatter の `name` が決め、ディレクトリ名と違ってよい（`my-plugin/skills/review/SKILL.md` に `name: fancy` で `/my-plugin:fancy`）。
 - Workflow（`workflows/*.js`）の文書（[workflows](https://code.claude.com/docs/en/workflows)）には、名前つき Workflow をモデルの候補から隠す仕組みが書かれていない。
-- Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される。Read やコマンドの出力は付け直されない（skills の文書の Skill content lifecycle）。
-- [permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取り（Read）が確認なしで通るのは、作業ディレクトリと追加のディレクトリの中だけ。`permissions.blockReadsOutsideWorkingDirectories` が真なら、外の読み取りは全ての mode で拒まれる。auto mode でも作業ディレクトリの外の最初の Read で確認が出る（permission-modes の文書。このリポジトリでも `prd-spec/references/permissions.md` が同じ事実に拠る）。Bash のコマンドは、読み取り専用の組込みの一覧の外は確認が要る。plugin の install 先は作業ディレクトリの外にある。
+- 圧縮の後に戻るもの（[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction と、[skills](https://code.claude.com/docs/en/skills) の Skill content lifecycle）：Skill tool で読み込んだ本文は、各スキルの最も新しい呼び出しの先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される。Read か編集をしたファイルは、最近変更されたものから最大 5 つが読み直され、5,000 tokens を超えるものは中身なしの path だけになる。Bash の結果は表に行が無く、付け直されるとも付け直されないとも書かれていない（文書で確かめられない）。
+- [permissions](https://code.claude.com/docs/en/permissions)：file tool の読み取り（Read）が確認なしで通るのは、作業ディレクトリと追加のディレクトリの中だけ。既定の mode（Manual）では、外の Read は確認が要る。auto mode は、外の Read を既定で確認なしに通す（ネットワークの path を除く。[permission-modes](https://code.claude.com/docs/en/permission-modes) の Reads outside the working directories）。`permissions.blockReadsOutsideWorkingDirectories` が真なら、file tool は外の読み取りを拒む（同じ節と Actions no mode auto-approves）。Bash のコマンドは、読み取り専用の組込みの一覧の外は確認が要る。plugin の install 先は作業ディレクトリの外にある。
 - skills の文書：`allowed-tools` は、スキルを呼んだ turn の間だけ確認なしに通し、利用者が次の発言を送ると外れる。`${CLAUDE_SKILL_DIR}` は本文と `allowed-tools` の Bash の規則で置き換わる。
 
 | 決めること | 判断 | 理由 |
@@ -277,7 +277,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - `user-invocable: false` で隠す：description が文脈に残り、目的を満たさない。
 - 両方の欄を立てる：利用者の `/` からも消え、隠す目的に要らない到達の手段を失う。
 - 兄弟を Skill tool で呼び続ける：上の一次の事実で止められる。
-- 兄弟の SKILL.md を Read で読む（この設計の前の版）：install 先は作業ディレクトリの外で、Read は確認が要り、auto mode でも最初の 1 回は確認が出て、`blockReadsOutsideWorkingDirectories` では拒まれる。今の Skill tool の経路は Read の許可を要らないので、許可の前提が今より悪くなる。本文の中の `[SKILL_DIR]` の解き方もモデルの読みに残る。
+- 兄弟の SKILL.md を Read で読む（この設計の前の版）：install 先は作業ディレクトリの外で、既定の mode では Read に確認が要り、`blockReadsOutsideWorkingDirectories` が真なら拒まれる（auto mode は既定で確認なしに通すが、この設定では拒まれる）。今の Skill tool の経路は Read の許可を要らないので、許可の前提が今より悪くなる。本文の中の `[SKILL_DIR]` の解き方もモデルの読みに残る。
 - loom の CLI に `playbook <name>` を足す、または `next` の返り値に本文を入れる：router の流れには足りるが、audit・design・retro が goal・probe を出すには router の CLI を呼ぶことになり、呼ばれる側が呼ぶ側（router）を知る。`next` に入れると段ごとに返り値が大きくなり、単体の playbook（`next` を経ない）には届かない。
 - 各スキルの CLI がそれぞれ兄弟の本文を出す：audit・design・retro の scripts が兄弟の名前を持ち、INV-3 (b) に反する。同じ処理の写しも増える。
 - router の frontmatter の `allowed-tools` に `${CLAUDE_SKILL_DIR}` の Bash の規則を置く：許可は呼んだ turn の間だけで、needs_input の回答を送った後の turn には残らない。loom の流れは turn をまたぐので、構造の許可にならない。本文の書き方が `${CLAUDE_SKILL_DIR}` に分かれ、Codex に無い。今の loom の CLI の呼び出しも `allowed-tools` を使っておらず、#341 は許可の種類を変えないので、要らない。
@@ -414,7 +414,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 再発を止める仕組み、司令塔の判断を出来事の源に | 0 | — | 既にある retro の probe の問いに事実と問いを足す。判断の出来事は ledger の scripts が載せる |
 | 原則の索引 | 0 | — | 既にある audit の計画役が読む |
 | 報告の形 | 0 | — | loom の scripts と、問いを出す既にある役の出力 |
-| 入口を 1 つにし、兄弟の本文を ledger の CLI で出す（#341） | 0 | — | 兄弟の本文は今も Skill tool で司令塔の文脈に載せていて、ledger の CLI の出力で載せても体は増えない（圧縮の後に付け直されないことは [入口と playbook](#入口と-playbook341) の事実と #342）。変わるのは常に文脈に置く description で、loom のスキルのうち隠していない 13 の description が router の 1 つ（1,024 字以内）になる。13 の description は、2026-12-09 に frontmatter の `description` の行を連結して数えて 7,271 文字（UTF-8 で 15,515 バイト）。Issue の「約 17,000 文字」とは一致せず、この文書の数はこの数え方による。名前つき Workflow 9 本の description と whenToUse は、1,085 字から 250 字ほどに縮める（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#名前つき-workflow-の-meta)）。router の本文は索引の 12 行だけ増え、router を呼んだときだけ読む |
+| 入口を 1 つにし、兄弟の本文を ledger の CLI で出す（#341） | 0 | — | 兄弟の本文は今も Skill tool で司令塔の文脈に載せていて、ledger の CLI の出力で載せても体は増えない（圧縮の後に付け直されるとは文書に書かれていないことは [入口と playbook](#入口と-playbook341) の事実と #342）。変わるのは常に文脈に置く description で、loom のスキルのうち隠していない 13 の description が router の 1 つ（1,024 字以内）になる。13 の description は、2026-12-09 に frontmatter の `description` の行を連結して数えて 7,271 文字（UTF-8 で 15,515 バイト）。Issue の「約 17,000 文字」とは一致せず、この文書の数はこの数え方による。名前つき Workflow 9 本の description と whenToUse は、1,085 字から 286 字に縮める（2026-12-09 に数えた。前は `origin/main` の 9 本、後は今の 9 本の description と whenToUse の文字数の合計）（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#名前つき-workflow-の-meta)）。router の本文は索引の 12 行だけ増え、router を呼んだときだけ読む |
 
 ## pstack から取り込む知見
 

@@ -149,7 +149,7 @@ LLM の agent の作業（設計・レビュー・計画・実装）で、見落
 ## 置き場と依存の向き
 
 **置き場。** 汎用の仕組みは、未公開のまま `.agents/skills/` に置く（[リポジトリの運用](../guidelines/repository-operations.md#配置と配布) の未公開のスキルの置き場）。どのスキルに分けて置くかは [loom](loom.md#スキルの一覧) に置く。公開先は [利用者に聞くこと](#利用者に聞くこと) の 2。
-- 公開先の候補の workflow plugin には、prd-spec と runner が既にある。そこへ公開すれば、prd-spec は同じ plugin の兄弟のスキルとして使え、新しい依存の宣言が要らない（loom では、公開先を新しい plugin `loom` にした。その後 prd-spec も plugin `loom` へ移したので、prd-spec は loom のスキルを同じ plugin の兄弟としてスキル呼び出しで呼ぶ。[loom](loom.md#パッケージと名前)）。
+- 公開先の候補の workflow plugin には、prd-spec と runner が既にある。そこへ公開すれば、prd-spec は同じ plugin の兄弟のスキルとして使え、新しい依存の宣言が要らない（loom では、公開先を新しい plugin `loom` にした。その後 prd-spec も plugin `loom` へ移した。#341 で router の外のスキルを `disable-model-invocation: true` で隠したので、兄弟を Skill tool で呼ぶと止められ、兄弟の本文は ledger の CLI の `body` で出して従う。[loom](loom.md#パッケージと名前)、[loom の入口と playbook](loom.md#入口と-playbook341)）。
 
 **CLI が持つもの。** 台帳の静的な部分を全て持つ。
 - 資産の列挙と担当の割り当て。
@@ -167,7 +167,7 @@ CLI は、呼ぶ側のスキルの名前・観点の中身・重大度・指摘�
 
 **依存の向き。** 「呼ぶ側 → 仕組み」の一方向にする。
 - 仕組みは呼ぶ側を参照しない。
-- 呼び出しはスキルの呼び出しで行う。パスの直接参照は、同じ plugin の兄弟に限る（条件は [リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない) の例外。公開した後に解けるかは [未確認の前提](#未確認の前提)）。兄弟のどのコードを import してよいかと、それを照らす不変条件は [loom](loom.md#結合の禁止と不変条件) に置く。
+- 呼び出しは、同じ plugin の兄弟なら ledger の CLI の `body` で本文を出して従う（#341。[loom の入口と playbook](loom.md#入口と-playbook341)）。別の plugin からはスキルの呼び出しで行う。パスの直接参照は、同じ plugin の兄弟に限る（条件は [リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない) の例外。公開した後に解けるかは [未確認の前提](#未確認の前提)）。兄弟のどのコードを import してよいかと、それを照らす不変条件は [loom](loom.md#結合の禁止と不変条件) に置く。
 - 別の plugin の呼ぶ側は、仕組みを公開した plugin を依存の宣言で宣言する。
 - 公開した plugin は未公開のスキルに依存できない。prd-spec が使えるのは、公開した後の仕組みだけになる。未公開の repo-review・repo-implement は、公開の前から使える。
 
@@ -835,7 +835,7 @@ CLI は記録から、カバレッジ、単位の状態の内訳、skip 一覧�
 | 検証役が、層ごとの判定を引用つきで安定して返せる（独立の 2 回の一致率が十分高い） | 過去の設計レビューの実際の指摘から 10〜20 件の正解の集合を作り、独立に 2 回分類して一致率と、利用者が後で付けた原因との一致を測る | 3 回にして多数決にするか、方針・要求・方式設計を「上流」にまとめて利用者へ返す。それでも不安定なら、自動の分類をやめて利用者に確かめる経路を既定にする |
 | 既存の成果物（docs/design、要求と仕様書、計画）が 5 つの層のどれかに対応づく | 既存の成果物を層に割り当て、どれにも入らない・複数に跨るものを数える | 層を増やす前に対応づけを見直す。入らない成果物の扱いを決める |
 | 最も上流の原因を採っても、戻しの費用が過大にならない | 正解の集合の分類で、方針・要求まで戻る割合と、作り直しの規模を見る | 上流への戻しに利用者の確認を挟む |
-| prd-spec など同じ plugin の兄弟のスキルから、公開の前後とも、install 先でも loom のスキルを呼べる | prd-spec は plugin `loom` へ移したので（[loom](loom.md#パッケージと名前)）、loom のスキルを同じ plugin の兄弟としてスキル呼び出しで呼ぶ。loom の plugin を install した環境で、prd-spec から loom をスキル呼び出しで呼ぶ最小の run を通す。別 plugin から loom を呼ぶ（`dependencies` の宣言とスキル呼び出し。[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない)）前提は、loom を `dependencies` に宣言する呼び出し元ができたときに確かめる。Codex でも試す。兄弟の scripts の相対 path の import が公開の後に解けるかは [loom の未確認の前提](loom.md#未確認の前提) で確かめる | 呼び出しをスキルの呼び出しだけに限る。それでも解決しなければ、配り方を利用者に諮る |
+| prd-spec など同じ plugin の兄弟のスキルから、公開の前後とも、install 先でも loom のスキルを呼べる | prd-spec は plugin `loom` へ移したので（[loom](loom.md#パッケージと名前)）、loom のスキルを同じ plugin の兄弟として使う。#341 の後は、隠した兄弟を Skill tool で呼ぶと止められるので、兄弟の本文を ledger の CLI の `body` で出して従う（[loom の入口と playbook](loom.md#入口と-playbook341)）。loom の plugin を install した環境で、`body` で兄弟の本文を出して従う最小の run を通す。別 plugin から loom を呼ぶ（`dependencies` の宣言とスキル呼び出し。[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない)）前提は、loom を `dependencies` に宣言する呼び出し元ができたときに確かめる。Codex でも試す。兄弟の scripts の相対 path の import が公開の後に解けるかは [loom の未確認の前提](loom.md#未確認の前提) で確かめる | 呼び出しをスキルの呼び出しだけに限る。それでも解決しなければ、配り方を利用者に諮る |
 | 全ての役が Bash で CLI（`claim`・`query`・`submit`）を流し、`stateDir`（repo の外）を読み書きできる。native の Workflow の subagent では確かめてあり、Codex の runner の worker では確かめていない | runner の最小の source で、役が CLI を流して `stateDir` へ書く run を通す。runtime の拒否条件を読む | `stateDir` を runner が許す範囲へ移す。それでも書けなければ、Codex では提出の無い呼び出しとして blocked で止め、開示する |
 | 観点ごとの答えと引用を返させても、引用だけ正しく中身を読んでいない答えは多く出ない | 前からあった欠陥を含むファイルに段 1 の形で実行役を当て、欠陥の行を引用して「問題なし」と答えた数を数える | 段 1 を所在の確認としてだけ扱い、検出は全体の段と確認で担保する |
 | 役が CLI に渡す短い ID の取り違えは稀で、拒否と冪等な再試行で回復できる | ID を故意に壊した `submit` のテストで、拒否と再試行での完了を確かめる | 未完了として開示して止める |

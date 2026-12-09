@@ -177,7 +177,7 @@ flowchart TD
 |---|---|---|
 | `run-checks` の同期実行がホストの 1 コマンド時間上限内に収まる、または `run-checks` を分割呼び出しできる | FM-4 で大規模 `plan.json` の並列実行と `--budget-seconds` による途中確定・再開を計測する | `run-checks` に未実行チェックだけを進めるバッチ実行オプション（`--max-checks` / `--budget-seconds`）を持たせ、router から複数回呼ぶ |
 | `formal-method-core` 単一バイナリへの集約後も `cargo build --release` の時間が開発・CI で実用範囲に収まる | FM-3 / FM-4 で `make test-rust` のビルド時間を計測する | クレート内の依存を最小限（`serde`, `serde_json`, `sha2` 等）に保ち、不要な重いクレートを入れない |
-| 内部スキルに `disable-model-invocation: true` を付けたとき、Claude Code / Codex の双方で router からの明示呼び出しが機能する | FM-5〜FM-8 の統合確認で実測する | 制約がある runtime では router が各スキルの `SKILL.md` を明示参照して subagent / Workflow を起動する経路を定義する |
+| 内部スキルに `disable-model-invocation: true` を付けたとき、Claude Code / Codex の双方で router からの明示呼び出しが機能する | Claude Code は偽と確かめた（2026-12-09）：[skills](https://code.claude.com/docs/en/skills) の文書によれば、利用者の発言にその `/name` が別の語として無いとき、モデルの呼び出しは止められる。Codex は FM-5〜FM-8 の統合確認で実測する | 制約がある runtime では router が各スキルの `SKILL.md` を明示参照して subagent / Workflow を起動する経路を定義する |
 
 ### やらないこと
 
