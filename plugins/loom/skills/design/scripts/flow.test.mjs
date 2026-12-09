@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
+import path from 'node:path'
+import { KIND, LedgerError, readAttached, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { cli, defaultArch, defaultSpec, runWorkflow, setup, validGoal } from './test-harness.mjs'
 
 test('init: out/goal/goal.json が無いか unmet が残っている場合は拒否する', (t) => {
@@ -60,7 +61,16 @@ test('通し: arch → spec → complete で out/design/design.json と設計書
   assert.equal(d.units.length, 2)
   assert.equal(d.contracts.length, 1)
   assert.equal(d.contracts[0].rows[0].id, 'X1-1')
-  assert.equal(d.files.length, 3)
+  // 設計の写し（S12）: 契約は out/design/ の写しの名前と指紋を指し、readAttached が描いた設計書と同じ中身を返す。
+  assert.deepEqual(d.files.map((f) => f.name), ['docs/_architecture.md', 'docs/U1.md', 'docs/U2.md'])
+  for (const f of d.files) assert.match(f.hash, /^[0-9a-f]{16}$/)
+  assert.equal(d.arch_file, 'docs/_architecture.md')
+  assert.deepEqual(d.units.map((u) => u.file), ['docs/U1.md', 'docs/U2.md'])
+  for (const f of d.files) {
+    const a = readAttached(s.state, KIND.DESIGN, f.name)
+    assert.equal(a.text, s.readDoc(f.name.slice('docs/'.length)))
+    assert.ok(a.path.endsWith(path.join('out', 'design', f.name)), a.path)
+  }
   assert.deepEqual(d.landings.map((l) => [l.id, l.depends_on, l.units]), [['L1', [], ['U1']], ['L2', ['L1'], ['U2']]])
   assert.match(d.landings_version, /^[0-9a-f]{16}$/)
 
@@ -290,4 +300,28 @@ test('#327 design: 偽の architect が 1 回目は pins 無しで、2 回目は
   const d = readContract(s.state, KIND.DESIGN)
   assert.deepEqual(d.units.find((u) => u.id === 'U1').pins, ['src/auth.test.mjs'])
   assert.deepEqual(d.units.find((u) => u.id === 'U2').pins, [])
+})
+
+test('設計の写し（S12）: 単位を消して完了し直すと、消えた単位の古い写しを readAttached が拒み、残った写しは新しい指紋で読める', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const r1 = await s.drive({})
+  assert.equal(r1.stop.stop, 'complete', JSON.stringify(r1.stop))
+  const before = readContract(s.state, KIND.DESIGN)
+  assert.equal(readAttached(s.state, KIND.DESIGN, 'docs/U2.md').text, s.readDoc('U2.md'))
+
+  assert.equal(cli('rework', '--state', s.state, '--layer', 'arch', '--cause', 'U2 は要らない').code, 0)
+  assert.equal(readContract(s.state, KIND.DESIGN), null, 'rework で古い契約が消える')
+  const r2 = await s.drive({
+    arch: ({ inputs }) => {
+      const a = defaultArch(inputs)
+      return { ...a, units: [{ ...a.units[0], covers: ['AC1', 'D1'] }], contracts: [], landings: [a.landings[0]] }
+    },
+  })
+  assert.equal(r2.stop.stop, 'complete', JSON.stringify(r2.stop))
+  const after = readContract(s.state, KIND.DESIGN)
+  assert.deepEqual(after.files.map((f) => f.name), ['docs/_architecture.md', 'docs/U1.md'])
+  assert.notEqual(after.files[0].hash, before.files[0].hash, '方式設計の写しは描き直される')
+  assert.throws(() => readAttached(s.state, KIND.DESIGN, 'docs/U2.md'), (e) => e instanceof LedgerError)
+  assert.equal(readAttached(s.state, KIND.DESIGN, 'docs/_architecture.md').text, s.readDoc('_architecture.md'))
 })

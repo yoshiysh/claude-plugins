@@ -1,4 +1,4 @@
-// INV-1〜INV-3 の静的な検査器（.agents/skills/ledger/references/api.md「不変条件の静的な検査」）。
+// INV-1〜INV-4 の静的な検査器（.agents/skills/ledger/references/api.md「不変条件の静的な検査」）。
 // 兄弟のスキルのファイルを読み、acorn（別の plugin の package）を使うので、ledger の scripts でなくリポジトリ直下の tests/ に置く。
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import * as nodeFs from 'node:fs'
@@ -11,6 +11,9 @@ const acorn = createRequire(path.join(ROOT, 'plugins', 'workflow', 'skills', 'dy
 const PARSE_OPTS = { ecmaVersion: 'latest', sourceType: 'module', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true, locations: true }
 
 const ROUTER = 'loom' // INV-3 を当てないスキル（並びを持つ router）。ディレクトリ名で見分ける
+const DESIGN = 'design' // INV-4 の design の置き場の規則を当てないスキル（置き場の持ち主）
+// design の自分の置き場（<stateDir>/design/docs）を指す文字列。添付の置き場（out/design/docs）は当てない。
+const DESIGN_DOCS_RE = /(?<!out\/)(?<![\w.-])design\/docs(?![\w.-])/
 const FS_MODULES = ['node:fs', 'node:fs/promises', 'fs', 'fs/promises']
 const PATH_MODULES = ['node:path', 'path']
 const TWO_PATHS = ['rename', 'copyFile', 'cp', 'symlink', 'link']
@@ -35,6 +38,11 @@ const TEXT = {
     c: (roots, name) => [`CLI の引数・契約ファイル・自分の台帳の欄から来た値（${roots.join('・') || '出どころ'}）を兄弟のスキル名 ${name} と比べる`, '呼ぶ側で振る舞いを変えず、振る舞いの違いを入力の性質（契約の欄の値・CLI の意味の引数）で受ける。比べる値は自分の literal から書いた自分の台帳の欄から取る'],
     a: (key) => [`呼ぶ側を表す値の入口 ${key} が、兄弟のスキル名との比較の出どころになる`, '呼ぶ側を示す引数・欄を置かない。振る舞いの違いを入力の性質（契約の欄の値・CLI の意味の引数）で受ける'],
     b: ['種類の定数（KIND）を読み出しの引数の外で使う', '種類の定数は読み出しの引数にだけ渡す。書き込みは自分の契約ファイルの名前で行う'],
+  },
+  // design の references/design.md「設計の写し」の INV-4 の表。
+  inv4: {
+    log: ['判断ログは人が読む写しで、スキルが読む契約ファイルでない', '司令塔の判断は各スキルの status の出来事から読む'],
+    docs: ['design の自分の置き場は契約でなく、照合していない設計書を読む', '契約の `files` の名前を `readAttached` で読む'],
   },
 }
 
@@ -460,6 +468,19 @@ function analyzeSkill(ctx, name) {
           if (!inRead) push('INV-3(b)', file, use, TEXT.inv3.b)
         }
       }
+      if (want('INV-4')) {
+        if (n.type === 'Identifier' && isReference(n, n.__parent)) {
+          const b = resolve(n.name, scope)
+          // テストのファイル（*.test.mjs）は自分の書いた判断ログの確認のために除く（docs/design/loom.md の INV-4 の行）。
+          if (!file.rel.endsWith('.test.mjs') && b && b.kind === 'import' && b.imp.type === 'ImportSpecifier' && isApi(b.file, b.imp.source) && b.imp.imported === 'readLog') push('INV-4', file, n, TEXT.inv4.log)
+        }
+        if (name !== DESIGN) {
+          const docsText = (n.type === 'Literal' && typeof n.value === 'string' && DESIGN_DOCS_RE.test(n.value))
+            || (n.type === 'TemplateLiteral' && n.quasis.some((q) => DESIGN_DOCS_RE.test(q.value.cooked ?? '')))
+          const docsArgs = n.type === 'CallExpression' && n.arguments.some((a, i) => i > 0 && literalString(n.arguments[i - 1]) === 'design' && literalString(a) === 'docs' && (i < 2 || literalString(n.arguments[i - 2]) !== 'out'))
+          if (docsText || docsArgs) push('INV-4', file, n, TEXT.inv4.docs)
+        }
+      }
       if (want('INV-3')) {
         const nameSide = (e) => {
           let v = literalString(e)
@@ -491,7 +512,7 @@ function analyzeSkill(ctx, name) {
   return out
 }
 
-// skills: 兄弟とみなすスキルのディレクトリ名。ledger: ledger のディレクトリ名か null。invariants: 'INV-1'・'INV-2'・'INV-3' の部分集合。
+// skills: 兄弟とみなすスキルのディレクトリ名。ledger: ledger のディレクトリ名か null。invariants: 'INV-1'・'INV-2'・'INV-3'・'INV-4' の部分集合（既定は INV-1〜INV-3）。
 export function checkSkills({ skillsRoot, skills, ledger = null, invariants = ['INV-1', 'INV-2', 'INV-3'] }) {
   const apiFile = ledger ? path.join(skillsRoot, ledger, 'scripts', 'api.mjs') : null
   const ctx = { skillsRoot, skills, ledger, invariants, apiReal: apiFile && existsSync(apiFile) ? realOr(apiFile) : null, surface: surfaceOf(apiFile) }

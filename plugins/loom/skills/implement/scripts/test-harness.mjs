@@ -1,7 +1,7 @@
 // implement のテストの道具。
 // INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { workflowSource } from '../../ledger/scripts/api.mjs'
@@ -41,24 +41,36 @@ export function writeResult(resultPath, data) {
 
 export const sha16 = (s) => createHash('sha256').update(Buffer.from(s)).digest('hex').slice(0, 16)
 
-export function designFixture(docsDir, extra = {}) {
+// 設計の写し（design の references/design.md「設計の写し」）。docsDir は <state>/out/design/docs で、design の代わりに添付を手で置く。
+// 方式設計と単位ごとの写し（無ければ見出しだけ）の名前と指紋（sha256 の先頭 16 桁）を契約の files に、名前を arch_file と units[].file に載せる。
+export const designFixture = (docsDir, extra = {}) => attachDesignDocs(docsDir, designBase(docsDir, extra))
+export function attachDesignDocs(docsDir, d) {
+  const files = ['_architecture', ...d.units.map((u) => u.id)].map((n) => {
+    const f = path.join(docsDir, `${n}.md`)
+    if (!existsSync(f)) putFile(docsDir, `${n}.md`, `# ${n}\n`)
+    return { name: `docs/${n}.md`, hash: createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) }
+  })
+  return { ...d, arch_file: 'docs/_architecture.md', files, units: d.units.map((u) => ({ ...u, file: `docs/${u.id}.md` })) }
+}
+
+function designBase(docsDir, extra = {}) {
   return {
     schema: 1,
     goal_version: 'goal-v1',
     version: 'design-v1',
     link_pattern: 'X\\d+-\\d+|U\\d+A\\d+|U\\d+S\\d+',
-    arch_file: path.join(docsDir, '_architecture.md'),
-    files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md'), path.join(docsDir, 'U2.md')],
+    arch_file: 'docs/_architecture.md',
+    files: [],
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
         paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'],
-        design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0,
+        design_hash: 'h-u1-v1', file: 'docs/U1.md', rounds: 0,
       },
       {
         id: 'U2', kind: 'code', title: '入口', responsibility: 'CLI',
         paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'],
-        design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0,
+        design_hash: 'h-u2-v1', file: 'docs/U2.md', rounds: 0,
       },
     ],
     contracts: [],
@@ -93,7 +105,7 @@ export function setup(t, { design = undefined, testStatus = undefined, repoFiles
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
-  const docsDir = path.join(d, 'docs')
+  const docsDir = path.join(state, 'out', 'design', 'docs')
   mkdirSync(repo, { recursive: true })
   mkdirSync(state, { recursive: true })
   putFile(docsDir, '_architecture.md', '# 方式設計\n')
@@ -148,7 +160,7 @@ export function fakeAgent(repo, handlers = {}, { log = [] } = {}) {
         const h = handlers.implement
         let rep
         if (h) {
-          rep = h({ task, inputs: q.inputs, writeRepo: (rel, text) => putFile(repo, rel, text) })
+          rep = h({ task, inputs: q.inputs, query: q, writeRepo: (rel, text) => putFile(repo, rel, text) })
         } else {
           for (const rel of q.inputs.paths) putFile(repo, rel, `// impl for ${task.id}\n`)
           rep = { unit_id: task.id, written: q.inputs.paths, notes: 'ok', unresolved: [] }

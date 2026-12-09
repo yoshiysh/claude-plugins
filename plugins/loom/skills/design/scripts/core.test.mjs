@@ -153,6 +153,12 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   ok(free)
 })
 
+// 添付（ledger の attach の返り値）の見本。designContractOf は名前と指紋をそのまま契約の files に載せる。
+const FILES = [
+  { name: 'docs/_architecture.md', hash: 'a000000000000000' },
+  { name: 'docs/U1.md', hash: 'b000000000000000' },
+  { name: 'docs/U2.md', hash: 'c000000000000000' },
+]
 test('designContractOf: landings と landings_version を載せ、version に束ね方を入れない', () => {
   const L = newLedger({
     goal: { version: 'g1', text: 't', goal: [], criteria: [{ id: 'AC1', text: 'c', cites: [] }], constraints: [], decisions: [] },
@@ -164,15 +170,19 @@ test('designContractOf: landings と landings_version を載せ、version に束
     L.units[u.id] = { ...u, spec: '仕様', acceptance: [{ id: `${u.id}A1`, text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], need_design: false, rounds: 0, causes: [], tries: 0 }
     L.units[u.id].design_hash = designHash(L.units[u.id], L)
   }
-  const c1 = designContractOf(L, '/tmp/docs')
+  const c1 = designContractOf(L, FILES)
+  // 設計の写し（S12）: files は渡した添付のまま、arch_file と units[].file は out/design/ からの名前。
+  assert.deepEqual(c1.files, FILES)
+  assert.equal(c1.arch_file, 'docs/_architecture.md')
+  assert.deepEqual(c1.units.map((u) => u.file), ['docs/U1.md', 'docs/U2.md'])
   assert.deepEqual(c1.landings, a.landings)
   assert.match(c1.landings_version, /^[0-9a-f]{16}$/)
   L.arch.landings = [{ id: 'L1', purpose: '全部', depends_on: [], units: ['U1', 'U2'] }]
-  const c2 = designContractOf(L, '/tmp/docs')
+  const c2 = designContractOf(L, FILES)
   assert.equal(c2.version, c1.version)
   assert.notEqual(c2.landings_version, c1.landings_version)
   L.units.U1.responsibility = '別の責務'
-  assert.notEqual(designContractOf(L, '/tmp/docs').version, c1.version)
+  assert.notEqual(designContractOf(L, FILES).version, c1.version)
 
   const docs = renderDesign(L)
   assert.ok(docs['_architecture.md'].includes('## phase（着地の束）'))
@@ -274,7 +284,7 @@ test('#327 design: 振る舞い不変の基準 AC1 を covers に持つ U1 が p
   assert.deepEqual(problems, [])
   assert.deepEqual(L.units.U1.pins, ['src/a.test.mjs'])
   assert.deepEqual(L.units.U2.pins, [])
-  const d = designContractOf(L, '/tmp/docs')
+  const d = designContractOf(L, FILES)
   assert.deepEqual(d.units.find((u) => u.id === 'U1').pins, ['src/a.test.mjs'])
   assert.deepEqual(d.units.find((u) => u.id === 'U2').pins, [])
 })

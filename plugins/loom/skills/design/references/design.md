@@ -23,7 +23,7 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
 2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・入力読了申告（`inputs_read`/`inputs_not_read`）・価値判断の質問（`questions`）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable })` → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
-4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ書く。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査ではなく `out/design/design.json` の `files` を正本として読む。
+4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
 5. **差し戻し（`rework`）と `max_unit_rounds`**:
    - `--layer arch`（または `--file` で `arch: true`）: `L.need_arch = true`、`L.arch_rounds += 1`、`L.arch_causes` を記録。`arch_rounds > max_unit_rounds` なら `human`（`rounds:arch#<cycle>`）を積んで `needs_input` で止める。
    - `--layer unit --unit <id>`（または `--file` で `units: [...]`）: 該当単位と推移的依存元（`dependents(L, id)`）に `need_design = true`、`rounds += 1`、`causes` を記録。`rounds > max_unit_rounds` なら `human`（`rounds:<id>#<cycle>`）を積んで `needs_input` で止める。
@@ -86,3 +86,57 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 - `designContractOf` の `landings_version` が束ね方の変更で変わり、`version` は変わらない。単位の変更で `version` が変わる。
 - `_architecture.md` に phase の表が描かれる。
 - `architect` の prompt が phase の規則の文を持つ。
+
+## 設計の写し（`out/design/` と指紋。S12）
+
+上位の判断は [loom の issue と plan](../../../../../docs/design/loom-issue.md#design-の-phase)。今は契約の `files`・`arch_file`・`units[].file` が design 自身の置き場 `<stateDir>/design/docs/` の絶対 path で、loom・test・implement・verify がその path をそのまま読む。`design/docs/` は `next` のたびに描き直すので、読む時点によっては契約の版より新しい、照合していない設計書を読む。完了の時点の写しを `out/design/` に置き、読み手は ledger の読み出しの口で、契約の指紋と照らしてから読む。
+
+**添付（ledger）。** 契約ファイルと同じ `out/<owner>/` に、契約ファイルに付けるファイル（添付）を置く口を ledger に足す。添付を持つ種類は登録簿の項の `attached: true` で決め、今は `DESIGN` だけ。
+
+| 口 | 類 | 意味 |
+|---|---|---|
+| `attach(name, text) → { name, hash }` | 手がかりの操作 | 自分の `out/<owner>/<name>` に `text` を一時のファイルから置き換えて書き、`hash`（中身の sha256 の先頭 16 桁。`hashFiles` と同じ形）を返す。`name` は `/` を 1 つ以上含み `/` で終わらない、置き場の中の正規の相対 path（契約ファイルの名前と重ならず、同じファイルに 2 つの名前が付かない）。持ち主の種類が `attached` でない、`name` が置き場の外へ出る、途中のディレクトリか leaf が symlink なら書かずに拒む |
+| `writeContract(file, data)` | 手がかりの操作（既存） | 種類が `attached` なら、`data.files` の全ての項 `{ name, hash }` について、自分の `out/<owner>/<name>` が symlink を通らない通常のファイルで、中身の指紋が `hash` と等しいことを照らし、合わなければ書かずに拒む。照合の後に契約ファイルを書く（添付を先、契約を後に書くので、途中で落ちても契約は合わない添付を指さない） |
+| `readAttached(stateDir, kind, name) → { path, text }` | read | `kind` の契約を `readContract` で読み、`name` が契約の `files` に挙がり、`out/<dir>/<name>` が置き場の中にあって途中のディレクトリも leaf も symlink でない通常のファイルで、読んだ中身の指紋が契約の `hash` と等しいときだけ、その絶対 path と中身を返す。契約が無い、種類が `attached` でない、挙がっていない名前（消えた単位の古い写しを含む）、指紋の不一致は `LedgerError` |
+
+- 指紋を書く側に計算させない。`attach` が返す指紋を design が契約に載せ、`writeContract` が書く前に、`readAttached` が読むときに、どちらも ledger が中身から計算し直して照らす。
+- 消えた単位の古い写し（`out/design/docs/U3.md`）は消さない。契約の `files` に挙がらないので `readAttached` が拒み、読まれない。
+- 読み手は役の入力を組むたびに `readAttached` を呼ぶ。init で path を覚えるだけにすると、design が完了し直したときに照らしていない写しを役に渡すため。台帳に覚えるのは契約の名前（`docs/U1.md`）だけにする。
+- 照合が守るのは、照らした時点の中身だけ。読み手は解いた path だけを役に渡し、役が後で読むときには照らさない。`lstat` で照らしてから開くまでの間に leaf を symlink に替えられると辿る（書く側の `attach` も、照らしてから置き換えるまでの間は同じ。既にある `within` の照合と同じ型の窓）。stateDir は手元にあるので、どちらも閉じない。
+
+**契約の形（破壊的な変更。互換の口を置かない）。**
+
+| 欄 | 今 | 変更後 |
+|---|---|---|
+| `files` | 絶対 path の配列 | `[{ name, hash }]`（`_architecture.md`、単位の順の `<U>.md`）。`name` は `out/design/` からの相対（`docs/_architecture.md`） |
+| `arch_file` | 絶対 path | `docs/_architecture.md`（`files` に挙がる名前） |
+| `units[].file` | 絶対 path | `docs/<U>.md`（`files` に挙がる名前） |
+
+`version` の計算は今のまま（`units` は名前の `file` を含む）。写しの中身は `design_hash` と境界の約束が決めるので、指紋を `version` に足さない。
+
+**design の変更。** `next` が `complete` で止まるとき、`renderDesign(L)` の全ての文書を `H.attach('docs/<file>', md)` で出し、返った `{ name, hash }` を `designContractOf(L, files)` に渡して契約を作る（`docsDir` の引数をやめる）。`design/docs/` の自分の置き場は描き直しと `previous` のために今のまま使う。
+
+**読み手の移し替え。**
+
+| 読み手 | 今 | 変更後 |
+|---|---|---|
+| loom（`loom-cli.mjs` の設計の検査の対象） | `snap.design.files` | 各項の `readAttached(state, KIND.DESIGN, f.name).path` |
+| test・implement（役の入力の `design`・`architecture`） | `u.file`・`L.arch_file` | `readAttached(state, KIND.DESIGN, u.file).path`・同じく `L.arch_file`。implement の `depends[].design` も同じ |
+| verify（役の入力の `design.arch_file`・`design.units[].file`） | 台帳の値 | 同じく `readAttached` で解いた path に置き換えて渡す。設計の契約の無い run（loom の review mode の repro など）は `arch_file: null`・`units: []` のまま渡す |
+
+**INV-4 の静的な検査。** loom.md の INV-4 の行は「ledger の外の scripts での `readLog` の参照を違反にする静的な検査」を挙げるが、`tests/helpers/loom-inv.mjs` は INV-1〜INV-3 しか持たない。INV-4 を足し、次の 2 つを違反にする。
+
+| 規則 | 理由 | 直し方 |
+|---|---|---|
+| ledger の外の scripts（テストのファイル `*.test.mjs` は自分の書いた判断ログの確認のために除く。[loom.md の INV-4](../../../../../docs/design/loom.md#結合の禁止と不変条件)）で、api.mjs から import した `readLog` の参照 | 判断ログは人が読む写しで、スキルが読む契約ファイルでない | 司令塔の判断は各スキルの status の出来事から読む |
+| design の外の scripts で、design の自分の置き場 `<stateDir>/design/docs` を指す文字列（literal・template の地の文の、`out/` の続きでない `design/docs`）と、文字列の literal の引数に `'design'` の直後に `'docs'` が並び、`'design'` の直前が `'out'` でない呼び出し（`path.join(state, 'design', 'docs')`） | design の自分の置き場は契約でなく、照合していない設計書を読む | 契約の `files` の名前を `readAttached` で読む |
+
+ledger と、`invariants` に `INV-4` を含まない呼び出しには当てない。添付の置き場 `out/design/docs` は当てない（読み手のテストの fixture は design の代わりに添付と契約を手で置く）。添付を `readAttached` を通さずに読むことは、INV-2 の `node:fs` の path の規則が stateDir の出どころの path で拾う範囲だけを拾う。文字列を組み立てる形（`'design' + '/docs'`、配列の `join`）、正規でない綴り（`'design//docs'`・`'design/./docs'`、引数の `'design/'`・`'./docs'`）、名前つきの定数を通す形（`path.join(s, DIR, 'docs')`）、離れた引数は拾わず、レビューが見る。
+
+**実装で変えるもの。** ledger の `contracts.mjs`（登録簿の `attached`、`DESIGN_SCHEMA` の `files`）・`store.mjs`（symlink を通らない添付の書き込みと読み出し）・`api.mjs`（`attach`・`readAttached` と `SURFACE`）・`references/api.md`、design の `design-core.mjs`（`designContractOf`）・`design-cli.mjs`（complete の添付）、loom・test・implement・verify の CLI、`tests/helpers/loom-inv.mjs`・`tests/helpers/loom-inv-fixtures.mjs`・`tests/loom-inv.test.mjs`、design の契約を作るテストの fixture（各 `test-harness.mjs`・`tests/loom-router.test.mjs`・`tests/loom-verify.test.mjs`。添付を書いてから契約を書く）。
+
+**テストで示すこと。**
+- ledger：`attach` と `writeContract` で書いた添付を `readAttached` が返す。挙がっていない名前・指紋の不一致・置き場の外を指す名前・leaf の symlink・途中のディレクトリ（`docs/`）の symlink・契約の無い種類・`attached` でない種類を `readAttached` が拒む。`attach` は symlink の途中と `attached` でない持ち主を拒み、`writeContract` は指紋の合わない・無い添付を挙げた契約を書かずに拒む。
+- design：完了の契約の `files`・`arch_file`・`units[].file` が `out/design/` の名前を指し、`readAttached` が全てを返す。単位を消して完了し直すと、消えた単位の名前を `readAttached` が拒む。
+- 読み手：loom の設計の検査の対象、test・implement・verify の役の入力の path が `out/design/` の写しを指す。写しを書き換えると、役の入力を組むところで拒む。
+- INV-4：上の表の各形を fixture で違反にし、ledger と design 自身の参照、`readContract` だけを使う形は違反にしない。実物の loom のスキルに INV-1〜INV-4 を当てて違反 0 件。

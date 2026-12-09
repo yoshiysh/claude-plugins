@@ -1,5 +1,6 @@
 // verify のテストの道具。
 // INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -68,19 +69,31 @@ export function readOwnFile(state, rel) {
   return readFileSync(path.join(state, 'verify', rel), 'utf8')
 }
 
-export function designFixture(docsDir, extra = {}) {
+// 設計の写し（design の references/design.md「設計の写し」）。docsDir は <state>/out/design/docs で、design の代わりに添付を手で置く。
+// 方式設計と単位ごとの写し（無ければ見出しだけ）の名前と指紋（sha256 の先頭 16 桁）を契約の files に、名前を arch_file と units[].file に載せる。
+export const designFixture = (docsDir, extra = {}) => attachDesignDocs(docsDir, designBase(docsDir, extra))
+export function attachDesignDocs(docsDir, d) {
+  const files = ['_architecture', ...d.units.map((u) => u.id)].map((n) => {
+    const f = path.join(docsDir, `${n}.md`)
+    if (!existsSync(f)) putFile(docsDir, `${n}.md`, `# ${n}\n`)
+    return { name: `docs/${n}.md`, hash: createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) }
+  })
+  return { ...d, arch_file: 'docs/_architecture.md', files, units: d.units.map((u) => ({ ...u, file: `docs/${u.id}.md` })) }
+}
+
+function designBase(docsDir, extra = {}) {
   return {
     schema: 1,
     goal_version: 'goal-v1',
     version: 'design-v1',
     link_pattern: 'X\\d+-\\d+|U\\d+A\\d+|U\\d+S\\d+',
-    arch_file: path.join(docsDir, '_architecture.md'),
-    files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md')],
+    arch_file: 'docs/_architecture.md',
+    files: [],
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
         paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'],
-        design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0,
+        design_hash: 'h-u1-v1', file: 'docs/U1.md', rounds: 0,
       },
     ],
     contracts: [],
@@ -162,7 +175,7 @@ export function setup(t, { design = undefined, goal = goalFixture(), auditStatus
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
-  const docsDir = path.join(d, 'docs')
+  const docsDir = path.join(state, 'out', 'design', 'docs')
   mkdirSync(repo, { recursive: true })
   mkdirSync(state, { recursive: true })
   putFile(docsDir, '_architecture.md', '# 方式設計\n')
@@ -219,7 +232,7 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
         const removeEvidence = (name) => rmSync(path.join(q.inputs.evidence_dir, name), { force: true })
         let rep
         if (h) {
-          rep = h({ task, inputs: q.inputs, writeEvidence, removeEvidence })
+          rep = h({ task, inputs: q.inputs, query: q, writeEvidence, removeEvidence })
         } else if (task.kind === 'e2e') {
           writeEvidence('e2e.log', 'exit 0: ok\n')
           rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [] }
@@ -321,7 +334,7 @@ export const IMPL = 'export const add = (a, b) => a + b\nexport const label = "a
 export const unitOf = (docsDir, { id = 'U1', kind = 'code', paths = ['src/app.mjs'], tests = [], pins = [], test_uses = [], depends_on = [], covers = ['AC1'] } = {}) => ({
   id, kind, title: `単位 ${id}`, responsibility: `${id} の責務`,
   paths, tests, pins, test_uses, depends_on, covers,
-  design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docsDir, 'U1.md'), rounds: 0,
+  design_hash: `h-${id.toLowerCase()}-v1`, file: 'docs/U1.md', rounds: 0,
 })
 
 // test の契約（out/test/status.json）。code の単位ごとに、repo の tests のファイルの hash を tests_hash に置く。
@@ -375,7 +388,7 @@ export function setupPower(t, { files = {}, units = null, args = [], init = true
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = stateInRepo ? path.join(repo, '.state') : path.join(d, 'state')
-  const docsDir = path.join(d, 'docs')
+  const docsDir = path.join(state, 'out', 'design', 'docs')
   const runsFile = path.join(d, 'runs.jsonl')
   mkdirSync(repo, { recursive: true })
   mkdirSync(state, { recursive: true })

@@ -1643,3 +1643,49 @@ test('#327 verify e2e: goal の契約が無い台帳で e2e の query → 拒ま
   for (const u of units) assert.deepEqual(u.invariants, [], JSON.stringify(u))
   assert.ok(designUnitsHaveNoInvariants(q))
 })
+
+// 設計の写し（design の references/design.md「設計の写し」）: 役の入力の design.arch_file と units[].file は out/design/ の写しの path で、台帳は名前だけを持つ。
+test('設計の写し: e2e の入力の設計書は out/design/ の写しの path で、写しを書き換えると query が拒む', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = []
+  const r = await s.drive({
+    e2e: ({ query, writeEvidence }) => {
+      seen.push(query)
+      writeEvidence('e2e.log', 'exit 0: ok\n')
+      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(seen[0].code, 0, seen[0].error)
+  assert.equal(seen[0].inputs.design.arch_file, path.join(s.docsDir, '_architecture.md'))
+  assert.deepEqual(seen[0].inputs.design.units.map((u) => u.file), [path.join(s.docsDir, 'U1.md')])
+
+  const s2 = setup(t)
+  writeFileSync(path.join(s2.docsDir, 'U1.md'), '# 照合していない設計書\n')
+  const seen2 = []
+  await s2.drive({ e2e: ({ query }) => { seen2.push(query); return null } }, { maxSteps: 3 })
+  assert.equal(seen2.length >= 1, true)
+  assert.notEqual(seen2[0].code, 0)
+  assert.match(seen2[0].error, /指紋/)
+})
+
+// 設計の契約の無い run（loom の review mode の repro・単独の verify）は、設計の入力を解かずに null と空のまま渡す。
+test('設計の写し: 設計の契約が無い repro の run でも query は通り、入力の design は arch_file: null・units: [] のまま', async (t) => {
+  const audit = auditStatusFixture([
+    { id: 'F1', claim: '空入力で落ちる', layer: '実装', severity: 'high', evidence_level: 2, claim_kind: 'behavior', paths: ['src/app.mjs'], groups: [] },
+  ])
+  const s = setup(t, { design: null, auditStatus: audit, args: ['--mode', 'repro', '--phase', 'impl'] })
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = []
+  const r = await s.drive({
+    repro: ({ query }) => {
+      seen.push(query)
+      return { finding_id: 'F1', verdict: 'not_reproduced', evidence_level: 3, command: 'node src/app.mjs', summary: '再現せず', cleanup_done: true, evidence: [], notes: '' }
+    },
+  })
+  assert.equal(seen[0].code, 0, seen[0].error)
+  assert.equal(seen[0].inputs.design.arch_file, null)
+  assert.deepEqual(seen[0].inputs.design.units, [])
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+})

@@ -400,3 +400,30 @@ test('#327 test: 固定のファイルを書かずに submit → 拒む（受け
   assert.equal(sub.ok, false, JSON.stringify(sub))
   assert.ok(sub.problems.some((p) => p.includes('受け持ちのテストファイルが存在しない') && p.includes('src/a.pin.test.mjs')), JSON.stringify(sub.problems))
 })
+
+// 設計の写し（design の references/design.md「設計の写し」）: 役の入力の設計書は out/design/ の写しを指し、写しが契約の指紋と合わなければ入力を組まずに拒む。
+test('設計の写し: 役の入力の design・architecture は out/design/ の写しの path で、写しを書き換えると query が拒む', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = []
+  const r = await s.drive({
+    tests: ({ task, inputs, query, writeRepo }) => {
+      seen.push(query)
+      for (const rel of inputs.paths) writeRepo(rel, '// test\n')
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(seen[0].code, 0)
+  assert.equal(seen[0].inputs.design, path.join(s.docsDir, 'U1.md'))
+  assert.equal(seen[0].inputs.architecture, path.join(s.docsDir, '_architecture.md'))
+
+  const s2 = setup(t)
+  writeFileSync(path.join(s2.docsDir, 'U1.md'), '# 照合していない設計書\n')
+  const seen2 = []
+  await s2.drive({ tests: ({ query }) => { seen2.push(query); return '__ABORT__' } }, { maxSteps: 1 })
+  assert.equal(seen2.length, 1)
+  assert.notEqual(seen2[0].code, 0)
+  assert.equal(seen2[0].inputs, undefined)
+  assert.match(seen2[0].error, /指紋/)
+})

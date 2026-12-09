@@ -469,6 +469,56 @@ export const CASES = [
       ),
     },
   },
+  // ---------------- INV-4 ----------------
+  {
+    name: 'ledger の外での readLog の参照（呼び出し・別名・値としての参照）',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import { readLog, readLog as rl } from '../../ledger/scripts/api.mjs'",
+        'export const rows = (s) => readLog(s) // ←INV-4',
+        'export const rows2 = (s) => rl(s) // ←INV-4',
+        'export const f = readLog // ←INV-4',
+      ),
+    },
+  },
+  {
+    name: 'router（loom）でも readLog の参照は違反',
+    files: { 'loom/scripts/a.mjs': src("import { readLog } from '../../ledger/scripts/api.mjs'", 'export const rows = readLog(process.argv[2]) // ←INV-4') },
+  },
+  {
+    name: 'design の外で design の自分の置き場（design/docs）を指す文字列と path の組み立て',
+    files: {
+      'test/scripts/a.mjs': src(
+        "import path from 'node:path'",
+        'const s = process.argv[2]',
+        "export const a = path.join(s, 'design/docs') // ←INV-4",
+        "export const b = path.join(s, 'design', 'docs', 'U1.md') // ←INV-4",
+        "export const c = path.resolve(s, 'design', 'docs') // ←INV-4",
+        'export const d = `${s}/design/docs/U1.md` // ←INV-4',
+        "export const e = s + '/design/docs' // ←INV-4",
+      ),
+    },
+  },
+  {
+    name: 'INV-4 に当たらない形: design 自身の置き場、ledger とテストのファイルの readLog、契約と添付の読み出し、離れた design と docs、添付の置き場（out/design/docs）',
+    files: {
+      'design/scripts/a.mjs': src("import path from 'node:path'", "export const d = path.join(process.argv[2], 'design', 'docs')", "export const e = 'design/docs'"),
+      'ledger/scripts/own.mjs': src("import { readLog } from './api.mjs'", 'export const rows = readLog(process.argv[2])'),
+      'goal/scripts/own.test.mjs': src("import { readLog } from '../../ledger/scripts/api.mjs'", 'export const rows = readLog(process.argv[2])'),
+      'test/scripts/b.mjs': src(
+        "import path from 'node:path'",
+        "import { readContract, readAttached, KIND } from '../../ledger/scripts/api.mjs'",
+        'const s = process.argv[2]',
+        'const des = readContract(s, KIND.DESIGN)',
+        'export const p = des ? readAttached(s, KIND.DESIGN, des.arch_file).path : null',
+        "export const q = path.join(s, 'design', 'x', 'docs')",
+        "export const r = ['design', 'docs']",
+        "export const o = path.join(s, 'out', 'design', 'docs', 'U1.md')",
+        "export const o2 = `${s}/out/design/docs/U1.md`",
+        '// design/docs は注釈の中だけ',
+      ),
+    },
+  },
   {
     name: '注釈と文字列の中の名前、template literal の中の import の文',
     files: {

@@ -2,7 +2,6 @@
 // 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
@@ -302,12 +301,12 @@ export function decide(L) {
   return { stop: 'complete', reasons: ['方式設計と全単位の詳細設計が完了した'] }
 }
 
-// DESIGN_SCHEMA 契約の組み立て。
-export function designContractOf(L, docsDir) {
+// DESIGN_SCHEMA 契約の組み立て。files は ledger の attach が返した添付の { name, hash }（references/design.md「設計の写し」）。
+// arch_file と units[].file は out/design/ からの添付の名前。
+export const ARCH_DOC = 'docs/_architecture.md'
+export const unitDoc = (id) => `docs/${id}.md`
+export function designContractOf(L, files) {
   const us = unitList(L)
-  const archFile = path.join(docsDir, '_architecture.md')
-  const unitFiles = us.map((u) => path.join(docsDir, `${u.id}.md`))
-  const files = [archFile, ...unitFiles]
   const contracts = arr(L.arch && L.arch.contracts).map((c) => ({
     id: c.id,
     subject: c.subject,
@@ -326,7 +325,7 @@ export function designContractOf(L, docsDir) {
   const units = us.map((u) => ({
     ...unitFields(u),
     design_hash: u.design_hash || designHash(u, L),
-    file: path.join(docsDir, `${u.id}.md`),
+    file: unitDoc(u.id),
     rounds: u.rounds || 0,
   }))
   // phase の束ね方は version に入れない（束ね方だけの変更で test・implement を古いと判じさせない）。
@@ -337,7 +336,7 @@ export function designContractOf(L, docsDir) {
     goal_version: L.goal.version,
     version,
     link_pattern: C.LINK_PATTERN,
-    arch_file: archFile,
+    arch_file: ARCH_DOC,
     files,
     units,
     contracts,

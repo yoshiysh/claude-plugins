@@ -10,6 +10,7 @@ import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { classifyFindings, totalAgents } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { spawnSync } from 'node:child_process'
 import { unlinkSync } from 'node:fs'
+import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
 import {
   ALLOWED_EDGES, allowRules, checkBodyCommands, escapeCommands, ruleMatches, checkCallGraph, checkHidden, checkIndex, checkReferences, checkRouterDescription,
   checkWorkflowMeta, decideSkills, eScopeFiles, indexRows, loomLoomHits, nameCell, section, firstTable,
@@ -46,7 +47,7 @@ function setupEnv(t) {
 function writeChildContract(state, owner, file, data) {
   const f = path.join(state, 'out', owner, file)
   mkdirSync(path.dirname(f), { recursive: true })
-  writeFileSync(f, JSON.stringify(data, null, 1))
+  writeFileSync(f, JSON.stringify(owner === 'design' && file === 'design.json' ? attachDesignDocs(path.join(state, 'out', 'design', 'docs'), data) : data, null, 1))
 }
 
 function baseStatus(extra = {}) {
@@ -85,8 +86,8 @@ function designContract(goalVersion = 'gv1', version = 'dv1', repo = '/repo') {
     goal_version: goalVersion,
     version,
     link_pattern: 'U\\d+',
-    arch_file: path.join(repo, '_architecture.md'),
-    files: [path.join(repo, '_architecture.md'), path.join(repo, 'U1.md')],
+    arch_file: 'docs/_architecture.md',
+    files: [],
     units: [{
       id: 'U1',
       kind: 'code',
@@ -99,7 +100,7 @@ function designContract(goalVersion = 'gv1', version = 'dv1', repo = '/repo') {
       depends_on: [],
       covers: ['G1'],
       design_hash: `dh-${version}`,
-      file: path.join(repo, 'U1.md'),
+      file: 'docs/U1.md',
       rounds: 0,
     }],
     contracts: [],
@@ -185,6 +186,21 @@ function run(argv) {
   return loomMain(argv)
 }
 
+test('設計の写し: 写しが契約の指紋と合わなければ、audit(design) の対象を組まずに next が拒む', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  assert.equal(run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal]).code, 0)
+  assert.equal(run(['next', '--state', state]).output.skill, 'goal')
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  assert.equal(run(['next', '--state', state]).output.skill, 'design')
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeFileSync(path.join(state, 'out', 'design', 'docs', 'U1.md'), '# 照合していない設計書\n')
+  const n = run(['next', '--state', state])
+  assert.notEqual(n.code, 0, JSON.stringify(n))
+  assert.match(JSON.stringify(n), /指紋/)
+})
+
 test('create: goal → design → audit(design) → test → implement → verify(full) → audit(impl) → complete と判断ログ', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
   const rInit = run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--check', '["node","-v"]'])
@@ -219,6 +235,9 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.output.repo, repo)
   assert.deepEqual(n.output.pre_check, { skill: 'goal', command: 'next' })
   assert.ok(n.output.lenses_file.endsWith('lenses-design.json'))
+  // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを指す。
+  const docsOut = path.join(realpathSync(state), 'out', 'design', 'docs')
+  assert.deepEqual(n.output.targets, [path.join(docsOut, '_architecture.md'), path.join(docsOut, 'U1.md')])
   // 同じ段・同じ枠の phase.json がある途中で next を呼ぶと reframe でなく next を返す
   writeChildContract(state, 'audit', 'phase.json', { schema: 1, phase: 'design', frame_sig: 'sig1', phase_start: { cycle: 1, agents: 0, events: 0, reframes: 0 } })
   const nCont = run(['next', '--state', state])
@@ -735,7 +754,7 @@ function before2({ a = ['ha1', false], b = ['hb1', true] } = {}) {
 function designContract2(repo) {
   const d = designContract('gv1', 'dv1', repo)
   d.units[0] = { ...d.units[0], tests: [A] }
-  d.units.push({ ...d.units[0], id: 'U2', title: '機能 B', paths: ['b.mjs'], tests: [B], design_hash: 'dh2-dv1', file: path.join(repo, 'U2.md') })
+  d.units.push({ ...d.units[0], id: 'U2', title: '機能 B', paths: ['b.mjs'], tests: [B], design_hash: 'dh2-dv1', file: 'docs/U2.md' })
   d.files.push(path.join(repo, 'U2.md'))
   return d
 }

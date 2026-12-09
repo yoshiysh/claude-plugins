@@ -2,7 +2,7 @@
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, realState } from './store.mjs'
+import { LedgerError, attachedName, contentHash, outArea, readNoLink, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -255,7 +255,8 @@ export const DESIGN_SCHEMA = obj({
   version: text,
   link_pattern: text,
   arch_file: text,
-  files: list(text),
+  // 添付（out/design/ の写し）の名前と中身の指紋（design の references/design.md「設計の写し」）。
+  files: list(obj({ name: text, hash: { type: 'string', pattern: /^[0-9a-f]{16}$/ } })),
   units: list(obj({
     id: text,
     kind: { type: 'string', enum: ['doc', 'code'] },
@@ -400,7 +401,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'PROBE_ANSWER', dir: 'probe', file: /^answer-[a-z0-9_-]+\.json$/, schema: PROBE_ANSWER_SCHEMA, status: false },
   { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
-  { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false },
+  { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false, attached: true },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
@@ -454,6 +455,23 @@ export function readContract(stateDir, kind, { file } = {}) {
   } else if (file !== undefined && file !== e.file) throw new LedgerError(`${kind} の file は ${e.file} だけ: ${file}`)
   const r = inspect(realState(stateDir), e, name)
   return r ? unwrapOne(kind, r) : null
+}
+// 添付を持つ種類の持ち主の項（無ければ null）。
+export const attachedEntry = (owner) => REGISTRY.find((e) => e.dir === owner && e.attached) || null
+// 契約に挙がった添付を、中身の指紋を契約の hash と照らしてから返す（references/api.md「添付」）。
+export function readAttached(stateDir, kind, name) {
+  const e = entryOf(kind)
+  if (!e.attached) throw new LedgerError(`${kind} は添付を持たない種類`)
+  const n = attachedName(name)
+  const data = readContract(stateDir, kind)
+  if (!data) throw new LedgerError(`${kind} の契約が無いので添付を読まない: ${n}`)
+  const item = data.files.find((f) => f.name === n)
+  if (!item) throw new LedgerError(`${kind} の契約の files に挙がらない添付: ${n}`)
+  const dir = outArea(realState(stateDir), e.dir)
+  if (!dir) throw new LedgerError(`${kind} の置き場が無い`)
+  const { path: f, buf } = readNoLink(dir, n)
+  if (contentHash(buf) !== item.hash) throw new LedgerError(`添付の指紋が契約の hash と合わない: ${n}`)
+  return { path: f, text: buf.toString('utf8') }
 }
 export function listContracts(stateDir, kind) {
   return inspectKind(stateDir, kind).map((r) => ({ file: r.file, data: unwrapOne(kind, r) }))

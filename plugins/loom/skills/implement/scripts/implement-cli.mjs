@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, newLedger,
@@ -390,7 +390,9 @@ function cmdQuery(o) {
     inputs: (L) => {
       const u = L.units[taskId]
       if (!u) throw fail(`存在しない単位の task: ${taskId}`)
-      const depends = arr(u.depends_on).map((id) => L.units[id]).filter(Boolean).map((x) => ({ id: x.id, design: x.file, paths: x.paths }))
+      // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
+      const doc = (name) => readAttached(need(o, 'state'), KIND.DESIGN, name).path
+      const depends = arr(u.depends_on).map((id) => L.units[id]).filter(Boolean).map((x) => ({ id: x.id, design: doc(x.file), paths: x.paths }))
       return {
         ok: true,
         inputs: {
@@ -399,8 +401,8 @@ function cmdQuery(o) {
           paths: u.paths,
           tests: u.tests,
           depends,
-          design: u.file,
-          architecture: L.arch_file,
+          design: doc(u.file),
+          architecture: doc(L.arch_file),
           causes: arr(u.causes),
           answers: arr(L.answers),
           hints: H.hints(),

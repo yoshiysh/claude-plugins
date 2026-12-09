@@ -5,7 +5,7 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
 } from './calls.mjs'
-import { CRITERION_KINDS, KIND, checkContract, entryFor, listContracts, readContract } from './contracts.mjs'
+import { CRITERION_KINDS, KIND, attachedEntry, checkContract, entryFor, listContracts, readAttached, readContract } from './contracts.mjs'
 import { readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, LAYER_MAP, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
@@ -42,9 +42,20 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     claim: (argv, hooks) => claim(S, argv, hooks),
     query: (argv, hooks) => query(S, argv, hooks),
     submit: (argv, hooks) => submit(S, argv, hooks),
+    // 添付（references/api.md「添付」）: 添付を先に書き、契約は添付の指紋を照らしてから書く。
+    attach: (name, text) => {
+      if (!attachedEntry(S.owner)) throw new LedgerError(`添付を持たない持ち主: ${S.owner}`)
+      if (typeof text !== 'string') throw new LedgerError('添付の中身が文字列でない')
+      return { name, hash: S.attachOut(name, text) }
+    },
     writeContract: (file, data) => {
       const e = outFile(file)
       checkContract(e, data, `契約ファイル ${file}`)
+      if (e.attached) {
+        const names = data.files.map((f) => f.name)
+        if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
+        for (const f of data.files) S.checkAttached(f.name, f.hash)
+      }
       S.writeOut(file, JSON.stringify(data, null, 1))
     },
     removeContract: (file) => { outFile(file); S.removeOut(file) },
@@ -53,7 +64,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
   })
 }
 
-export { readContract, listContracts, readLog, readLatestOwn, KIND }
+export { readContract, listContracts, readAttached, readLog, readLatestOwn, KIND }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
@@ -86,7 +97,7 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readLog']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',

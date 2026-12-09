@@ -178,4 +178,36 @@ export function runFixtureAsync(file, input = {}) {
 }
 
 // LedgerError で拒まれることを照らす。
+// 設計の契約（DESIGN_SCHEMA）の正しい見本。files は添付の { name, hash }（attach の返り値）で、arch_file と units[].file はその名前。
+// U1 は固定のファイルを持ち、U2 は持たない。
+export const DESIGN_DOCS = { 'docs/_architecture.md': '# 方式設計\n', 'docs/U1.md': '# U1\n', 'docs/U2.md': '# U2\n' }
+export function validDesign(files = Object.keys(DESIGN_DOCS).map((name) => ({ name, hash: '0000000000000000' }))) {
+  return {
+    schema: 1,
+    goal_version: 'g1',
+    version: 'd1',
+    link_pattern: 'U\\d+',
+    arch_file: 'docs/_architecture.md',
+    files,
+    units: [
+      {
+        id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
+        paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/pin.test.mjs'], pins: ['src/pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        design_hash: 'h1', file: 'docs/U1.md', rounds: 0,
+      },
+      {
+        id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し',
+        paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
+        design_hash: 'h2', file: 'docs/U2.md', rounds: 0,
+      },
+    ],
+    contracts: [],
+    copies: [],
+    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }],
+    landings_version: 'lv1',
+  }
+}
+// design の手がかり W で DESIGN_DOCS を添付し、その指紋を載せた設計の契約を返す（書くのは呼ぶ側）。
+export const attachDesign = (W, docs = DESIGN_DOCS) => validDesign(Object.entries(docs).map(([name, text]) => W.attach(name, text)))
+
 export const isLedgerError = (LedgerError) => (e) => e instanceof LedgerError

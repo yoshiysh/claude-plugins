@@ -235,8 +235,9 @@ function cmdNext(o) {
     if (d.stop) {
       let designFile = null
       if (d.stop === 'complete') {
-        const contract = designContractOf(L, docsDirOf(stateArg))
-        H.writeContract(DESIGN_FILE, contract)
+        // 設計の写し（references/design.md「設計の写し」）: 描いた設計書を添付として out/design/docs/ へ先に写し、その指紋を契約に載せる。
+        const files = Object.entries(renderDesign(L)).map(([name, md]) => H.attach(`docs/${name}`, md))
+        H.writeContract(DESIGN_FILE, designContractOf(L, files))
         designFile = DESIGN_FILE
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
