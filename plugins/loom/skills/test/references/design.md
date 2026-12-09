@@ -99,7 +99,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 ### design の変更
 
-**`checkArch` に足す拒否。** `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。`submitArch` は `invariantIds` を呼ぶ側の引数（`coverIds` と同じ形の 4 つ目の名前つき引数）で受けて `checkArch` に渡し、自分では `L.goal` を読まない。呼ぶ側の design の CLI は、design-core.mjs に足す `invariantIdsOf(L)`（`coverIdsOf` と並べる）で台帳から導いて渡す。引数が無ければ空の配列として扱う。
+**`checkArch` に足す拒否。** `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。`submitArch` は `invariantIds` を呼ぶ側の引数（`coverIds` と同じ形の 4 つ目の名前つき引数）で受けて `checkArch` に渡し、自分では `L.goal` を読まない。呼ぶ側の design の CLI は、ledger の `invariantIds(L.goal)`（下の「共有の判定」）で台帳から導いて渡す。引数が無ければ空の配列として扱う。
 
 | 条件 | 問題の文 |
 |---|---|
@@ -192,6 +192,25 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - **`blocked` にする理由。** どの回答も、今の中身の固定のファイルの、実装の前の緑の記録を作れない（実装の前の repo は実装の後には残らない）。止めずに利用者の承認で進める口を作ると、振る舞い不変を確かめないまま `complete` になり、Issue の完了の条件に反する。回復の手は新しい stateDir でやり直すことだけで、#326 の `verify_without_test` と同じ文を理由に書く。`ok: null`・`readable: false` は、環境を直しても `before` の新しさ（`tests_hash` と `pins`）が変わらないので流し直されず、実装の後に書き換えた固定のファイルは、repo で元に戻しても test の契約の hash が戻らないため。止まりは状態から毎回決まり、台帳に止まりの印を持たない（今の `decide` の形）。
 - **`invariant_without_test` を 7 の前に置く理由。** `pinGaps` だけでも `--test` の無い run は 10.5 の後で止まるので、この行は正しさのためでなく費用のため。goal の契約が照合済みになった時点で、design・audit・test の起動の前に止める。照らすのは argv の有無で、`pinGaps` の照合とは別の値。review は実装しないので照らさない。
 - **create。** mode で分けない。create でも #326 の実装の前の実行があり、固定のファイルは今の repo（新しく作るファイルの外の、今ある振る舞い）で緑になれば進む。固定するものが今の repo に無ければ赤のまま出来事を残し、retro の probe が層を決める（多くは目標の層で利用者に返る）。
+
+### 共有の判定（ledger の pure）
+
+#327 の判定のうち、複数のスキルが同じ答えを要るものは、ledger の公開 API の pure の関数 3 つに置く。同じ照合を 2 つのスキルに書かないため（下の「却下した案」の「同じテストか」の行）。`goalVerified`・`CRITERION_KINDS` と同じ類で、実体は `ledger/scripts/api.mjs`、名前は `SURFACE.pure` に足し、意味は `ledger/references/api.md` の pure の表に書く。どれも引数だけを読み、ファイルも台帳も読まず、投げない。
+
+| 名前 | 引数 | 返り値 | 置き換えるもの |
+|---|---|---|---|
+| `pinSets(units)` | 設計の契約の `units`。各単位の `id`・`tests`・`pins`・`test_uses` を読む。無い配列の欄は空、`units` が null か undefined なら空の配列と読む | `{ pins, pin_only }`。`pins` は全ての単位の `pins` の和（重複を除き、文字列の既定の順）。`pin_only` は、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順） | loom-core の `pinsUnion`・`pinOnlyUnits`（`snap.design` の `units` を渡す）、verify-core の `pinsOf`・`pinOnlyUnit`（`L.units` を渡す） |
+| `invariantIds(goal)` | goal の契約か null | `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空の配列 | design-core の `invariantIdsOf`（design-cli が `invariantIds(L.goal)` を渡す）、loom-core の 6.5 の式 |
+| `unitInvariants(goal, unit)` | goal の契約か null と、設計の契約の単位（`pins`・`covers` を読む） | `[{ id, text }]`。goal が null か `unit.pins` が空なら空の配列。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準を、`criteria` の順に `id` と `text` だけで | test-cli の `query` の `invariants`、verify-cli の e2e の `query` の `invariantsOf` |
+
+- **`T` の正本は設計の契約。** `pin_only` は設計の `units[].tests`・`test_uses` から作る。どのファイルが単位のテストかは方式設計が割り当て、test の契約の `tests_hash` は割り当てられたファイルの指紋を記録するだけで所属を決めないため。loom は設計の契約を読み、verify の `L.units` も設計の契約の写しなので、両方が同じ入力を渡せる。2 つの元は test の契約が設計の割り当てどおりの間は同じ答えになるが、`before` の新しさの照合（`before.pins` と `pins`）と生き残りの扱い（出来事か `needs_input` か）が別の集合で決まらないよう、1 つに決める。verify の `switchedTests`（test の契約の `tests_hash` から `{ unit, path, hash }` を作る）は、hash の要る `before`・`after`・変異の流し方に残し、所属の判定には使わない。
+- **外側の条件も関数に入れる。** 「`invariants` は `pins` を持つ単位だけで空でない」は test と verify が同じに要る規則なので、`goal && pins.length ? … : []` も `unitInvariants` が持つ。呼ぶ側は goal の契約を `readContract(stateDir, KIND.GOAL)` で読み（無ければ null）、そのまま渡す。
+- **verify の比べる元。** `runBefore` と `runAfter` の前半（`T` を全て除いた写しを流し、0 以外なら `why` を返す）は、verify-cli の中の 1 つの関数にまとめ、両方がそれを呼ぶ。verify の中だけのことで、ledger には置かない。
+- **テスト。** `ledger/scripts/surface.test.mjs` の `EXPECTED.pure` に 3 つの名前を足し、各関数の返り値を上の表のとおりに照らすケースを足す。
+  - `pinSets`：`pins` の重複を除くことと順、`test_uses` にあるファイルを `T` から除くこと、`T` が空の単位と `T` の一部だけが `pins` の単位は `pin_only` に入らないこと、`units` が null。
+  - `invariantIds`：goal が null、`invariant` 以外の種類を除くこと。
+  - `unitInvariants`：goal が null、`pins` が空、`covers` に無い基準を除くこと、`id`・`text` 以外の欄を持たないこと。
+  - 置き換えた側（design・test・verify・loom）は、今の振る舞いのまま既存のケースが通ることで確かめる。design の `core.test.mjs` の注記の `invariantIdsOf(L)` は `invariantIds(L.goal)` に読み替える。
 
 ### 拒否と停止の一覧
 
@@ -332,21 +351,22 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | スキル | ファイル | 変えること |
 |---|---|---|
 | ledger | `scripts/contracts.mjs`、`references/api.md`（「登録する種類」の `DESIGN`・`VERIFY_STATUS`） | `DESIGN_SCHEMA` の `units[].pins`、`VERIFY_STATUS_SCHEMA` の `before.pins`・`after` |
+| ledger | `scripts/api.mjs`、`references/api.md`（pure の表） | pure の `pinSets`・`invariantIds`・`unitInvariants` と `SURFACE.pure` の名前（上の「共有の判定」） |
 | design | `workflows/design-run.js` | `ARCH_SCHEMA` の `pins`、`checkArch` の 5 つの拒否、`GUIDES.arch` |
-| design | `scripts/design-core.mjs`・`design-cli.mjs` | `unitFields` の `pins`、`submitArch` の `ctx.invariantIds` |
+| design | `scripts/design-core.mjs`・`design-cli.mjs` | `unitFields` の `pins`、`submitArch` の `ctx.invariantIds`（design-cli は ledger の `invariantIds(L.goal)` で導く。`invariantIdsOf` は持たない） |
 | test | `workflows/test-run.js` | `GUIDES.tests` の 3 つの文 |
 | test | `scripts/test-core.mjs` | `syncDesign` で設計の契約の単位の `pins` を台帳に写す（`query` は test の台帳を読むので、写さないと `pins` も `invariants` も空になる） |
-| test | `scripts/test-cli.mjs` | `query` の `unit.pins` と `invariants`（goal の契約を読む） |
+| test | `scripts/test-cli.mjs` | `query` の `unit.pins` と `invariants`（goal の契約を読み、ledger の `unitInvariants` で作る） |
 | verify | `workflows/verify-run.js` | `GUIDES.e2e` の、固定のファイルに `reasons` を出さない文と、固定のファイルを持つ単位の変異の選び方（`invariants` の範囲） |
-| verify | `scripts/verify-core.mjs`・`verify-cli.mjs` | `syncDesignInfo` の `pins`、`before` の役割ごとの期待と出来事の本文、`before.pins` と `before` の新しさ、`reasons` の判定の要る行、段 `after`（`decide` の順・`run-tests` の pending・記録・出来事・落ちたら `checks` を流さない）、`T` が全て固定のファイルの単位の `survived` で出来事を残さないこと、e2e の `query` の `invariants`、固定のファイルを持つ単位の変異 0 件の拒否 |
-| loom | `scripts/loom-core.mjs` | `invariant_without_test`、10.5 の `fresh` に `before.pins` と設計の `pins` の和の照合、`pinGaps` と `pin_not_green`、`vFullDone` の `after.key`、`verifyHasFailure` の `after` と、`T` が全て固定のファイルの単位の `survived` を数えないこと、`pin_mutants_halt`、`passedBefore` の除外 |
+| verify | `scripts/verify-core.mjs`・`verify-cli.mjs` | `syncDesignInfo` の `pins`、`before` の役割ごとの期待と出来事の本文、`before.pins` と `before` の新しさ、`reasons` の判定の要る行、段 `after`（`decide` の順・`run-tests` の pending・記録・出来事・落ちたら `checks` を流さない）、`T` が全て固定のファイルの単位の `survived` で出来事を残さないこと、e2e の `query` の `invariants`、固定のファイルを持つ単位の変異 0 件の拒否。固定のファイルの和と `T` が全て固定のファイルの単位は ledger の `pinSets(L.units)`、`invariants` は `unitInvariants` で作り、`pinsOf`・`pinOnlyUnit` は持たない。`runBefore`・`runAfter` の比べる元を 1 つの関数にする |
+| loom | `scripts/loom-core.mjs` | `invariant_without_test`、10.5 の `fresh` に `before.pins` と設計の `pins` の和の照合、`pinGaps` と `pin_not_green`、`vFullDone` の `after.key`、`verifyHasFailure` の `after` と、`T` が全て固定のファイルの単位の `survived` を数えないこと、`pin_mutants_halt`、`passedBefore` の除外。固定のファイルの和と `T` が全て固定のファイルの単位は ledger の `pinSets`、6.5 は `invariantIds` で作り、`pinsUnion`・`pinOnlyUnits` は持たない |
 | loom | `scripts/loom-cli.mjs` | `pin_mutants_halt` を `L.human` に積む（`baseline_goal_halt` と同じ形） |
 | 各スキル | `SKILL.md` | loom：`--test` の項に「振る舞い不変の基準があれば必須」、並びの表の `verify(before)` の条件、止まりの 2 つの cause。verify：手順の `after` と出力の `before.pins`・`after`、回数の式に `1 + \|pins\|`。test：位置づけに固定のファイルを書くこと。design：方式設計の出力に `pins` |
 | テスト | 上の「テストのケース」の置き場 | 上の表 |
 
 **この設計の変更で直した他の文書。** `docs/design/loom.md` にこの節を指す決定を置いた。#326 の文のうち固定のファイルで成り立たなくなる次の文は、この節を指して直した。実装の段で変えるのは上の表のファイルだけ。
-- design：「テストのファイルの置き方（#326）」の 1 つ目の規則の行。
-- verify：「実装の前の実行」の規則（全ての `T` に落ちることを求める文）と、#327 を test の契約の役割の欄で載せるとした退けた案の文、「落ちた理由」の判定の要る行の条件、契約の表の `before`・`after` と `ok` の文、CLI の `next` の待ちの条件と `decide` の順、「流す回数と上限」の回数、「限界」の実装の後に書き直したテストの行。
+- design：「テストのファイルの置き方（#326）」の 1 つ目の規則の行と、「照合（`checkArch`）は変えない」の文（#326 に限る）。
+- verify：「実装の前の実行」の規則（全ての `T` に落ちることを求める文）と、#327 を test の契約の役割の欄で載せるとした退けた案の文、「落ちた理由」の判定の要る行の条件、契約の表の `before`・`after` と `ok` の文、CLI の `next` の待ちの条件と `decide` の順、「流す回数と上限」の回数と時間、「限界」の実装の後に書き直したテストの行、「実装の後（`full`）の変異と落ちた理由」の並び（`after` が先に流れる）、「出来事と retro」の種類の文（`after` の `verify_failed` を例外にする）。
 - loom：「テストの argv」の `--test` が無い run の文、関門の「同じなら implement へ進む」と「`before.readable` が偽なら implement へ進む」の文、「verify が落ちた」の読み分けの表、`vFullDone` の文。
 - goal：「後段が読む欄」の表の、#327 の行の読む側（design の scripts・test の役・loom の scripts・verify の scripts と実行役が `kind: 'invariant'` を読む。verify の前後の照合の期待は種類でなく `pins` で決まる）。
 

@@ -109,7 +109,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 ### 実装の後（`full`）の変異と落ちた理由
 
-並びは今の `checks → e2e` に `mutants` を足して `checks → e2e → mutants → repro` にする。`e2e` の実行役（既にある 1 体）が同じ提出で次の 2 つを足し、`mutants` は scripts だけが流す。実行役に変異の結果を読ませる 2 回目の波は作らない（作ると 1 体増える）。
+並びは今の `checks → e2e` に `mutants` を足して `checks → e2e → mutants → repro` にする。#327 で、設計に `pins` がありテストの argv がある run では、その前に `after` が流れる（`after → checks → e2e → mutants → repro`。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。`e2e` の実行役（既にある 1 体）が同じ提出で次の 2 つを足し、`mutants` は scripts だけが流す。実行役に変異の結果を読ませる 2 回目の波は作らない（作ると 1 体増える）。
 
 **落ちた理由（`reasons`）。** 実装の前の結果のうち、`readable` で、`before.pins` に無い（#327 の固定のファイルでない）ファイルの行で、`ok: true`（0 以外の終了コードで落ちた）で、`hash` が今の test の契約のそのファイルの hash と同じで、まだ判定の無いファイルごとに 1 件、`{ path, verdict: 'intended' | 'defect' | 'environment', quote }` を出す。
 
@@ -173,7 +173,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 **出来事の `stage`。** `stage: 'before'` を持つのは、`run-tests` が実装の前の実行で残す `test_failed`（「実装の前に通った」と、#327 の「固定のテストが今の実装で落ちた」）だけ（loom の関門がこの集合を読む）。#327 の実装の後の段 `after` が残す `verify_failed` は `stage: 'after'`（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。変異の `survived` は `stage: 'mutants'`、`reasons` の `defect` は `stage: 'e2e'`（e2e の提出で残すため）。今の出来事は変えない（`check_failed` は `stage: 'checks'`、`verify_failed` は `stage: 'e2e'`、`write_outside` は開いていた波の `step`（`e2e` か `repro`））。
 
-出来事の種類は retro の閉集合に既にある `test_failed` だけを使い、`unit` を必ず付ける（1 つのファイルに結べるときは `ref` にその path）。本文は run ごとに変わる値（ログの path・変異の中身）を含めない固定の文にする。retro の `causeKeyOf` は他のスキルの出来事の鍵を本文の指紋で作るので、本文が変わると同じ失敗が別の原因に見え、同じ前提で 2 回落ちたら前提を確かめる仕組みが働かないため。ログと変異の中身は status の `results` に置く。
+#326 で残す出来事の種類は retro の閉集合に既にある `test_failed` だけを使い、`unit` を必ず付ける（1 つのファイルに結べるときは `ref` にその path）。例外は #327 の `after` が残す `verify_failed`（`stage: 'after'`。retro の閉集合に既にある種類で、`unit` と `ref` を同じに付ける。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。本文は run ごとに変わる値（ログの path・変異の中身）を含めない固定の文にする。retro の `causeKeyOf` は他のスキルの出来事の鍵を本文の指紋で作るので、本文が変わると同じ失敗が別の原因に見え、同じ前提で 2 回落ちたら前提を確かめる仕組みが働かないため。ログと変異の中身は status の `results` に置く。
 
 今の retro の `collectFromOtherStatuses`（`retro-core.mjs:105`）は、他のスキルの出来事を全て `test: false`・層 `実装` で取り込み、戻す先が `unit_impl` になる。#326 で、`kind === 'test_failed'` の出来事を `test: true` で取り込むように変える（[retro の詳細設計](../../retro/references/design.md#処理の流れ) の 1）。層は `実装` から probe の原因で上げられるだけなので、行き先は `unit_test`・`unit_design`・`arch`・目標か利用者のどれかで、`unit_impl` と `notes` にはならない。
 
