@@ -64,7 +64,9 @@ const statusOf = (extra = {}) => ({
 const WEAK_TEST = "const m = await import('./app.mjs').catch(() => null)\nif (!m || typeof m.add !== 'function') throw new Error('add が関数として公開されていない')\n"
 
 // 隣り合う repo と stateDir を作り、goal・design の契約を置いて loom を --test つきで init する。
-function setupPowerRun(t, { units = null } = {}) {
+// #327 の通しのテストのために、goal の基準（criteria）、repo に始めから置くファイル（files。今の実装）、mode、
+// --test を渡すか（test）、design の契約を置くか（design）、--audit-phases（auditPhases）を変えられる。単位の pins・covers も渡せる。
+function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'create', test = true, design = true, auditPhases = 'impl' } = {}) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-power-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const repo = path.join(d, 'repo')
@@ -76,23 +78,30 @@ function setupPowerRun(t, { units = null } = {}) {
   writeFileSync(path.join(docs, 'goal.md'), 'G1: add が和を返す。\n')
   writeFileSync(path.join(docs, '_architecture.md'), '# 方式設計\n')
   writeFileSync(path.join(docs, 'U1.md'), '# U1\n')
-  const goal = validGoal()
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
+    writeFileSync(path.join(repo, rel), text)
+  }
+  const goal = criteria ? validGoal({ criteria }) : validGoal()
   putContract(state, 'goal', 'goal.json', goal)
   putContract(state, 'goal', 'status.json', statusOf({ verified_goal_version: goal.version }))
-  const unitOf = ({ id, paths, tests }) => ({
+  const unitOf = ({ id, paths, tests, pins = [], covers = ['AC1'] }) => ({
     id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
-    paths, tests, test_uses: [], depends_on: [], covers: ['AC1'],
+    paths, tests, pins, test_uses: [], depends_on: [], covers,
     design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docs, 'U1.md'), rounds: 0,
   })
   const all = (units || [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }]).map(unitOf)
   const unit = all[0]
-  putContract(state, 'design', 'design.json', {
-    schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
-    arch_file: path.join(docs, '_architecture.md'), files: [path.join(docs, '_architecture.md'), path.join(docs, 'U1.md')],
-    units: all, contracts: [], copies: [],
-  })
-  putContract(state, 'design', 'status.json', statusOf())
-  const r = loom('init', '--state', state, '--mode', 'create', '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', 'impl', '--test', JSON.stringify(TEST_ARGV))
+  if (design) {
+    putContract(state, 'design', 'design.json', {
+      schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
+      arch_file: path.join(docs, '_architecture.md'), files: [path.join(docs, '_architecture.md'), path.join(docs, 'U1.md')],
+      units: all, contracts: [], copies: [],
+    })
+    putContract(state, 'design', 'status.json', statusOf())
+  }
+  const targets = mode === 'create' ? [] : ['--target', path.join(docs, 'request.md')]
+  const r = loom('init', '--state', state, '--mode', mode, '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', auditPhases, ...targets, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []))
   assert.equal(r.code, 0, JSON.stringify(r))
   return { d, repo, state, unit, units: all }
 }
@@ -330,4 +339,239 @@ test('#326 本物の retro: a が通った行のまま関門を経て実装へ�
   const routes = callRetro(s, n)
   assert.ok(!JSON.stringify(routes.facts).includes(A_TEST), `retro は a の出来事を取り込み直さない: ${JSON.stringify(routes.facts)}`)
   assert.deepEqual(unitTestRoutes(routes, 'U1'), [], JSON.stringify(routes))
+})
+
+// ---------------- 振る舞いの固定（#327）の通しのテスト（test の references/design.md「振る舞いの固定（#327）」の「通しのテスト」） ----------------
+// goal（AC1 が kind: 'invariant'）と design の契約（単位に pins）は手で置き、implement は実装のファイルと implement の status を置いて代える。
+// repo には始めから今の実装（IMPL の add）を置き、固定のファイルはそれを確かめる。役（test_writer・runner・probe）は偽物。
+
+const PIN = 'src/pin.test.mjs'
+const TWICE = 'src/twice.test.mjs'
+// 今の実装の add を固定する（今の実装で通る）・今の実装で落ちる固定のファイル。
+const PIN_TEST = "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('固定: add(1, 2) が 3 を返さない')\n"
+const PIN_RED = "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 4) throw new Error('固定: add(1, 2) が 4 を返さない')\n"
+// 変わるケースのテスト（今の実装に twice が無いので実装の前に落ちる）。
+const TWICE_QUOTE = 'twice(2) が 4 を返さない'
+const TWICE_TEST = `const m = await import('./app.mjs').catch(() => null)\nif (!m || typeof m.twice !== 'function' || m.twice(2) !== 4) throw new Error('${TWICE_QUOTE}')\n`
+// 振る舞いを変えない作り直し・twice を足した作り直し・振る舞いを変えた実装。
+const REFACTOR = 'export const add = (a, b) => b + a\nexport const label = "app"\n'
+const REFACTOR_TWICE = `${REFACTOR}export const twice = (x) => add(x, x)\n`
+const BROKEN = 'export const add = (a, b) => a - b\nexport const label = "app"\n'
+const INV_CRITERIA = [{ id: 'AC1', text: 'add の今の結果を変えない', cites: [{ source: 'request', quote: '足し算の関数を作る' }], kind: 'invariant' }]
+const PIN_UNITS = [{ id: 'U1', paths: ['src/app.mjs'], tests: [PIN], pins: [PIN] }]
+const pinRun = (t, extra = {}) => setupPowerRun(t, { units: PIN_UNITS, criteria: INV_CRITERIA, files: { 'src/app.mjs': IMPL }, ...extra })
+const plainText = (x) => String(x).replace(/`/g, '')
+const reasonsHave = (n, text) => (n.reasons || []).some((r) => plainText(r).includes(text))
+const labelMutant = { unit: 'U1', path: 'src/app.mjs', find: 'export const label = "app"', replace: 'export const label = "changed"', why: 'label の値を変える（add の固定の範囲の外）' }
+const addMutant = { unit: 'U1', path: 'src/app.mjs', find: 'b + a', replace: 'a - b', why: 'add が差を返す（固定の範囲の振る舞いを壊す）' }
+const e2eWith = (extra) => ({ e2e: ({ writeEvidence }) => {
+  writeEvidence('e2e.log', 'exit 0: ok\n')
+  return e2eReport(extra)
+} })
+
+// implement の役の代わりに、実装のファイルと implement の status を置く。
+function putImplementation(s, text) {
+  const impl = path.join(s.repo, 'src', 'app.mjs')
+  writeFileSync(impl, text)
+  putContract(s.state, 'implement', 'status.json', statusOf({
+    design_version: 'design-v1',
+    units: s.units.map((u) => ({ id: u.id, design_hash: u.design_hash, impl_for: u.design_hash, impl_hash: [{ path: 'src/app.mjs', hash: hashFiles([impl])[impl] }], rounds: 0 })),
+  }))
+}
+// audit(impl) の呼び出しの代わりに、問題の無い audit の status を置く（呼ばれるたびに cycle を変えて新しい中身にする）。
+let auditRound = 0
+function putAuditImpl(s) {
+  auditRound += 1
+  putContract(s.state, 'audit', 'status-impl.json', { ...auditStatusFixture([]), cycle: auditRound })
+}
+// loom の next を、audit(impl) を置いて進めながら、止まりか audit 以外の呼び出しまで流す。
+function nextPastAudit(s) {
+  for (let i = 0; i < 3; i++) {
+    const n = loom('next', '--state', s.state)
+    if (!(n.skill === 'audit' && n.phase === 'impl')) return n
+    putAuditImpl(s)
+  }
+  return loom('next', '--state', s.state)
+}
+// 実装の前の関門で retro が unit_test へ戻した後、test の rework を始めるところまで。
+function reworkTest(s) {
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.action, 'rework', JSON.stringify(n))
+  assert.equal(n.skill, 'test')
+  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
+  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+}
+// 1(c)・1(d) の共通の前半: 今の実装で落ちる固定のファイルを書き、verify(before) と retro（gate: verify:before）を経て test の rework を始める。
+async function redPinToRework(s) {
+  const n0 = await untilVerifyBefore(s, PIN_RED)
+  await callVerify(s, n0)
+  const vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.deepEqual(vst.before.pins, [PIN])
+  assert.equal(vst.before.results.length, 1)
+  assert.equal(vst.before.results[0].path, PIN)
+  assert.equal(vst.before.results[0].ok, false)
+  assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.stage === 'before' && e.unit === 'U1' && e.ref === PIN), JSON.stringify(vst.events))
+  const n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify:before')
+  const routes = callRetro(s, n)
+  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+  reworkTest(s)
+}
+
+test('#327 通し 1(a): 特性テストが無いと implement に進めない — --test 無しの update は goal の後に blocked（invariant_without_test）で、design・implement の status が無い', (t) => {
+  const s = pinRun(t, { mode: 'update', test: false, design: false })
+  const n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'invariant_without_test')
+  assert.ok(!existsSync(path.join(s.state, 'out', 'design', 'status.json')))
+  assert.ok(!existsSync(path.join(s.state, 'out', 'implement', 'status.json')))
+})
+
+test('#327 通し 1(c): 今の実装で落ちる固定のファイルは retro（verify:before）で unit_test へ戻り、同じ中身のままなら blocked（pin_not_green）で implement を呼ばない', async (t) => {
+  const s = pinRun(t)
+  await redPinToRework(s)
+  // test_writer が同じ中身のままにする。
+  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_RED), { out: s.d })).stop.stop, 'complete')
+  for (let i = 0; i < 2; i++) {
+    const n = loom('next', '--state', s.state)
+    assert.equal(n.stop, 'blocked', JSON.stringify(n))
+    assert.equal(n.cause, 'pin_not_green')
+    assert.ok(reasonsHave(n, `固定のテストに今の中身の緑の記録が無い: ${PIN}（今の実装で落ちた）`), JSON.stringify(n.reasons))
+    assert.notEqual(n.skill, 'implement')
+  }
+  assert.ok(!existsSync(path.join(s.state, 'out', 'implement', 'status.json')))
+})
+
+test('#327 通し 1(d)→2: 書き直した固定のファイルが今の実装で通ると implement へ進み、振る舞いを変えた実装は after で落ちて unit_impl へ差し戻され、戻した実装で complete', async (t) => {
+  const s = pinRun(t)
+  await redPinToRework(s)
+  // 1(d): test_writer が今の実装で通る中身に書き直す。
+  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_TEST), { out: s.d })).stop.stop, 'complete')
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'before')
+  await callVerify(s, n)
+  let vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.before.results[0].path, PIN)
+  assert.equal(vst.before.results[0].code, 0)
+  assert.equal(vst.before.results[0].ok, true)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', JSON.stringify(n))
+
+  // 2: 固定のファイルの確かめる振る舞いを変える実装。
+  putImplementation(s, BROKEN)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'full')
+  await callVerify(s, n)
+  vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.after.key, vst.impl_key)
+  assert.equal(vst.after.results.find((r) => r.path === PIN).ok, false)
+  assert.ok(vst.events.some((e) => e.kind === 'verify_failed' && e.stage === 'after' && e.unit === 'U1' && e.ref === PIN), JSON.stringify(vst.events))
+  assert.equal(vst.checks.key, null, 'checks は流れない')
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify')
+  const routes = callRetro(s, n)
+  assert.ok(routes.routes.some((r) => r.target === 'unit_impl' && r.unit === 'U1'), JSON.stringify(routes))
+  assert.deepEqual(routes.human, [], JSON.stringify(routes))
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.action, 'rework', JSON.stringify(n))
+  assert.equal(n.skill, 'implement')
+  assert.notEqual(n.stop, 'complete')
+  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'implement').code, 0)
+
+  // 振る舞いを戻した（作り直しだけの）実装。
+  putImplementation(s, REFACTOR)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'full')
+  await callVerify(s, n, e2eWith({ reasons: [], mutants: [addMutant] }))
+  vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.after.key, vst.impl_key)
+  assert.ok(vst.after.results.every((r) => r.ok === true), JSON.stringify(vst.after))
+  assert.equal(vst.checks.passed, true)
+  assert.equal(vst.checks.results.at(-1).id, 'T1')
+  assert.deepEqual(vst.mutants.results.map((r) => r.verdict), ['killed'])
+
+  n = nextPastAudit(s)
+  assert.equal(n.stop, 'complete', JSON.stringify(n))
+})
+
+test('#327 通し 3: 固定のファイルだけの単位で変異が生き残ると、retro を呼ばずに needs_input で利用者に問い、dismiss で complete', async (t) => {
+  const s = pinRun(t)
+  let n = await untilVerifyBefore(s, PIN_TEST)
+  await callVerify(s, n)
+  assert.equal(readContract(s.state, KIND.VERIFY_STATUS).before.results[0].ok, true)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', JSON.stringify(n))
+
+  putImplementation(s, REFACTOR)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'full', JSON.stringify(n))
+  await callVerify(s, n, e2eWith({ reasons: [], mutants: [labelMutant] }))
+  const vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.ok(vst.after.results.every((r) => r.ok === true), JSON.stringify(vst.after))
+  assert.equal(vst.checks.passed, true)
+  assert.deepEqual(vst.mutants.results.map((r) => r.verdict), ['survived'])
+  assert.ok(!vst.events.some((e) => e.stage === 'mutants'), '出来事を残さない')
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input', JSON.stringify(n))
+  assert.notEqual(n.skill, 'retro')
+  const id = `mutants:U1:${vst.mutants.key}`
+  const q = (n.questions || []).find((x) => x.id === id)
+  assert.ok(q, JSON.stringify(n.questions))
+  assert.equal(q.text, `単位 U1: src/app.mjs（${labelMutant.why}）`, JSON.stringify(q))
+
+  assert.equal(loom('dismiss', '--state', s.state, '--id', id, '--reason', '固定の範囲の外の変異なので受け入れる').code, 0)
+  n = nextPastAudit(s)
+  assert.equal(n.stop, 'complete', JSON.stringify(n))
+})
+
+test('#327 通し 4: 実装の後に固定のファイルを書き換えると、before を呼ばずに blocked（pin_not_green、「緑の記録の後に中身が変わった」）で complete しない', async (t) => {
+  const s = pinRun(t, { units: [{ id: 'U1', paths: ['src/app.mjs'], tests: [TWICE, PIN], pins: [PIN] }] })
+  const texts = { [TWICE]: TWICE_TEST, [PIN]: PIN_TEST }
+  let n = await untilVerifyBefore(s, texts)
+  await callVerify(s, n)
+  let vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.before.results.find((r) => r.path === PIN).ok, true)
+  assert.equal(vst.before.results.find((r) => r.path === TWICE).ok, true)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', JSON.stringify(n))
+
+  putImplementation(s, REFACTOR_TWICE)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'full', JSON.stringify(n))
+  await callVerify(s, n, e2eWith({ reasons: [{ path: TWICE, verdict: 'intended', quote: TWICE_QUOTE }], mutants: [labelMutant] }))
+  vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.deepEqual(vst.mutants.results.map((r) => r.verdict), ['survived'])
+  assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.stage === 'mutants' && e.unit === 'U1'), JSON.stringify(vst.events))
+
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify')
+  const routes = callRetro(s, n)
+  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.action, 'rework', JSON.stringify(n))
+  assert.equal(n.skill, 'test')
+  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
+  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+  // test_writer が固定のファイルを書き換える。
+  assert.equal((await driveTest(s.state, s.repo, writerOf({ ...texts, [PIN]: `${PIN_TEST}// 書き換えた\n` }), { out: s.d })).stop.stop, 'complete')
+  for (let i = 0; i < 2; i++) {
+    n = loom('next', '--state', s.state)
+    assert.equal(n.stop, 'blocked', JSON.stringify(n))
+    assert.equal(n.cause, 'pin_not_green')
+    assert.ok(reasonsHave(n, `固定のテストに今の中身の緑の記録が無い: ${PIN}（緑の記録の後に中身が変わった）`), JSON.stringify(n.reasons))
+    assert.notEqual(n.mode, 'before')
+  }
 })

@@ -158,8 +158,8 @@ test('blocked (cause: failure) の発生と env_tries 戻し、循環依存、de
   const cyc = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: ['U2'], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: [], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: ['U2'], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
   })
@@ -182,7 +182,7 @@ test('blocked (cause: failure) の発生と env_tries 戻し、循環依存、de
   const docOnly = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'doc', title: 'Doc', responsibility: '説明', paths: ['README.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'doc', title: 'Doc', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     testStatus: null,
@@ -197,7 +197,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
   const bad = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'doc', title: 'Bad', responsibility: 'Bad', paths: ['../escape.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'doc', title: 'Bad', responsibility: 'Bad', paths: ['../escape.md'], tests: [], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     testStatus: null,
@@ -209,7 +209,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.test.mjs': '// test U1\n', 'src/helper.mjs': '// helper\n' },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     testStatus: testStatusFixture({ 'src/a.test.mjs': sha16('// test U1\n') }, {
@@ -236,8 +236,8 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.test.mjs': big, 'src/b.test.mjs': big },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
     testStatus: testStatusFixture({ 'src/a.test.mjs': sha16(big), 'src/b.test.mjs': sha16(big) }),

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { cli, designFixture, runWorkflow, setup, writeResult } from './test-harness.mjs'
+import { cli, designFixture, goalFixture, runWorkflow, setup, writeResult } from './test-harness.mjs'
 
 test('init: DESIGN 契約が無ければ拒否する', (t) => {
   const s = setup(t, { design: null })
@@ -140,8 +140,8 @@ test('共有 fixture の tests_hash 再取得と、同波内で受理済みテ�
   const s = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: ['src/shared.test.mjs'], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: ['src/shared.test.mjs'], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
   })
@@ -187,7 +187,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
   const bad = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'Bad', responsibility: 'Bad', paths: ['../outside.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'Bad', responsibility: 'Bad', paths: ['../outside.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
   })
@@ -198,7 +198,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.mjs': 'export const a = 1\n', 'src/helper.mjs': 'export const h = 1\n' },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
   })
@@ -222,8 +222,8 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.test.mjs': big, 'src/b.test.mjs': big },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h2', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h2', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
     args: ['--roles', rolesFile],
@@ -293,4 +293,110 @@ test('test_writer の prompt: 観測できる振る舞いを確かめる規則�
     for (const w of ['公開の入口', '観測できる', '内部の関数']) assert.ok(p.includes(w), w)
     assert.ok(!p.includes('テストが落ちるのは正しい'))
   }
+})
+
+// ---------------- 振る舞いの固定（#327。references/design.md「振る舞いの固定（#327）」の「テストのケース」の test の表） ----------------
+
+const plain = (s) => String(s).replace(/`/g, '')
+const crit = (id, kind, text) => ({ id, text, cites: [{ source: 'request', quote: `${text}こと` }], kind })
+// AC1・AC2 は振る舞い不変、AC3 は種類なし。U1 は AC1・AC3 を covers に持ち固定のファイルを持つ。U2 は AC3 だけで固定のファイルを持たない。
+const PIN_GOAL = goalFixture({
+  criteria: [
+    crit('AC1', 'invariant', '土台の a の今の値を変えない'),
+    crit('AC2', 'invariant', '文書の見出しの今の並びを変えない'),
+    crit('AC3', 'none', '新しい関数 b を足す'),
+  ],
+})
+const pinDesign = (docsDir) => designFixture(docsDir, {
+  files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md'), path.join(docsDir, 'U2.md')],
+  units: [
+    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/a.pin.test.mjs'], pins: ['src/a.pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1', 'AC3'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+    { id: 'U2', kind: 'code', title: '関数 b', responsibility: 'b', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC3'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+  ],
+})
+
+test('#327 test: pins を持つ単位の query → inputs.unit.pins が設計のとおり、inputs.invariants がその単位の covers にある振る舞い不変の基準の id と本文だけ', async (t) => {
+  const s = setup(t, { goal: PIN_GOAL, design: pinDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = {}
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      seen[task.id] = inputs
+      for (const rel of inputs.paths) writeRepo(rel, `// test for ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.deepEqual(seen.U1.unit.pins, ['src/a.pin.test.mjs'])
+  assert.deepEqual(seen.U1.invariants, [{ id: 'AC1', text: '土台の a の今の値を変えない' }])
+})
+
+test('#327 test: pins が空の単位の query → inputs.unit.pins と inputs.invariants が空の配列', async (t) => {
+  const s = setup(t, { goal: PIN_GOAL, design: pinDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = {}
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      seen[task.id] = inputs
+      for (const rel of inputs.paths) writeRepo(rel, `// test for ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.deepEqual(seen.U2.unit.pins, [])
+  assert.deepEqual(seen.U2.invariants, [])
+})
+
+test('#327 test: goal の契約が無いときの query → 拒まず、inputs.invariants が空の配列', async (t) => {
+  const s = setup(t, { goal: null, design: pinDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = {}
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      seen[task.id] = inputs
+      for (const rel of inputs.paths) writeRepo(rel, `// test for ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.deepEqual(seen.U1.unit.pins, ['src/a.pin.test.mjs'])
+  assert.deepEqual(seen.U1.invariants, [])
+  assert.deepEqual(seen.U2.invariants, [])
+})
+
+test('#327 test: test_writer の prompt に GUIDES.tests の 3 つの文がある', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(plain(p)); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    // 1 つ目の文（固定のファイルに書くもの）。
+    for (const w of [
+      'inputs.unit.pins のファイルには、inputs.invariants の基準の本文が言う範囲の、今の実装の振る舞いを固定するテストを書く',
+      '期待値は今の実装を読んで、今の実装が返すものにする（設計のケースから決めない）',
+    ]) assert.ok(p.includes(w), w)
+    // 2 つ目の文（verify が確かめること、型検査と lint を数えない）。
+    for (const w of ['固定のファイルは今の実装で通り、実装の後も通ることを、verify が固定した argv で確かめる', '型検査と lint は固定に数えない']) assert.ok(p.includes(w), w)
+    // 3 つ目の文（差し戻しで固定のファイルを書き換えない）。
+    assert.ok(p.includes('が固定のファイルを名指さない限り、固定のファイルを書き換えない'))
+  }
+})
+
+test('#327 test: 固定のファイルを書かずに submit → 拒む（受け持ちのテストファイルが存在しない）', (t) => {
+  const s = setup(t, { goal: PIN_GOAL, design: pinDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  const w = n.args.wave.rows[0]
+  const c = cli('claim', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--wave', String(n.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage)
+  const task = c.tasks.find((x) => x.id === 'U1')
+  assert.ok(task, JSON.stringify(c.tasks))
+  assert.equal(cli('query', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1').code, 0)
+  s.writeRepo('src/a.test.mjs', '// 変わるケースのテスト\n')
+  writeResult(task.result_path, { unit_id: 'U1', written: ['src/a.test.mjs', 'src/a.pin.test.mjs'], notes: '固定のファイルを書いていない', unresolved: [] })
+  const sub = cli('submit', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1')
+  assert.equal(sub.ok, false, JSON.stringify(sub))
+  assert.ok(sub.problems.some((p) => p.includes('受け持ちのテストファイルが存在しない') && p.includes('src/a.pin.test.mjs')), JSON.stringify(sub.problems))
 })

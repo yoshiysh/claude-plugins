@@ -94,6 +94,7 @@ function designContract(goalVersion = 'gv1', version = 'dv1', repo = '/repo') {
       responsibility: '機能 A の処理',
       paths: ['app.mjs'],
       tests: ['app.test.mjs'],
+      pins: [],
       test_uses: [],
       depends_on: [],
       covers: ['G1'],
@@ -155,8 +156,9 @@ function finding({ id = 'F1', claim = '欠陥あり', layer = '設計', claim_ki
   }
 }
 
-// verify の status（#326 で before・mutants を足した形。verify の references/design.md「契約」）。
-function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], cycle = 1, agents = 1, before = null, mutants = null, checks = null, unseen = [], events = [] } = {}) {
+// verify の status（#326 で before・mutants を、#327 で after を足した形。verify の references/design.md「契約」）。
+// e2e が null なら e2e の欄を null にする（#327 の after が落ちて checks・e2e を流さずに complete した verify）。
+function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], cycle = 1, agents = 1, before = null, mutants = null, after = null, checks = null, unseen = [], events = [] } = {}) {
   return baseStatus({
     cycle,
     agents_total: agents,
@@ -165,10 +167,11 @@ function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = 
     mode,
     impl_key: 'ik1',
     checks: checks || { passed, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: passed ? 0 : 1, log: 'checks/C1.log' }] },
-    e2e: { outcome: e2e, key: 'ik1', summary: e2e, evidence: [] },
+    e2e: e2e === null ? null : { outcome: e2e, key: 'ik1', summary: e2e, evidence: [] },
     repro,
     before,
     mutants,
+    after,
   })
 }
 
@@ -678,8 +681,9 @@ function beforeResult({ unit = 'U1', path: p = 'app.test.mjs', hash = 'th1', cod
   return { unit, path: p, hash, code, log: `tests/before-1-${p}.log`, ok, reason }
 }
 
-function beforeRun({ testsHash = TESTS_HASH, readable = true, results = [beforeResult()] } = {}) {
-  return { tests_hash: testsHash, readable, baseline: { code: 0, log: 'tests/before-1-base.log' }, results }
+// pins は #327 の、その before を流したときの設計の pins の和。
+function beforeRun({ testsHash = TESTS_HASH, pins = [], readable = true, results = [beforeResult()] } = {}) {
+  return { tests_hash: testsHash, pins, readable, baseline: { code: 0, log: 'tests/before-1-base.log' }, results }
 }
 
 // verify が実装の前の実行で残す出来事（実装の前に通った）。
@@ -700,6 +704,7 @@ function verifyBeforeContract({ before = beforeRun(), stopped = { stop: 'complet
     repro: [],
     before,
     mutants: null,
+    after: null,
   })
 }
 
@@ -734,16 +739,17 @@ function designContract2(repo) {
 }
 
 // test が complete まで済んだ run（--test つき）。implement の status は無い。two なら単位 U1・U2 の run。
-function setupBefore(t, { test = TEST_ARGV, extraInit = [], two = false } = {}) {
+// goal・design を渡せば、その契約を置く（#327 の振る舞い不変の基準と pins）。design は repo を受けて契約を返す関数。
+function setupBefore(t, { test = TEST_ARGV, extraInit = [], two = false, goal: goalDoc = goalContract('gv1'), design = null } = {}) {
   const env = setupEnv(t)
   const { state, repo, request, goal } = env
   const argv = ['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--check', '["node","-v"]', ...extraInit]
   if (test) argv.push('--test', JSON.stringify(test))
   const r = run(argv)
   assert.equal(r.code, 0, JSON.stringify(r))
-  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'goal.json', goalDoc)
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', two ? designContract2(repo) : designContract('gv1', 'dv1', repo))
+  writeChildContract(state, 'design', 'design.json', design ? design(repo) : (two ? designContract2(repo) : designContract('gv1', 'dv1', repo)))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'test', 'status.json', two ? testStatus2() : testStatusDone())
@@ -1033,6 +1039,310 @@ test('#326 報告: complete で verify の unseen があれば報告の notes �
   const n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
   assert.ok(loomNotes(state, n).some((x) => x.includes('単位 U2 に変異を当てていない')), JSON.stringify(loomNotes(state, n)))
+})
+
+// ---------------- 振る舞いの固定（#327）: test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の loom の表 ----------------
+// 単位 U1 の固定のファイル app.test.mjs（pins）は、実装の前に通る（code: 0・ok: true）のが期待。
+
+const PIN_P = 'app.test.mjs'
+const INV_CRITERION = { id: 'AC1', text: '機能 A の今の振る舞いを変えない', cites: [{ source: 'request', quote: '機能 A を実装' }], kind: 'invariant' }
+const invGoal = () => goalContract('gv1', { criteria: [INV_CRITERION] })
+// 設計の契約の U1 に pins を置き、covers を振る舞い不変の基準 AC1 にする。
+const pinsDesign = (pins = [PIN_P], tests = ['app.test.mjs']) => (repo) => {
+  const d = designContract('gv1', 'dv1', repo)
+  d.units[0] = { ...d.units[0], tests, pins, covers: ['AC1'] }
+  return d
+}
+// 2 単位（U1 の a は固定のファイル、U2 の b は変わるケースのテスト）。
+const pinsDesign2 = (repo) => {
+  const d = designContract2(repo)
+  d.units[0] = { ...d.units[0], pins: [A], covers: ['AC1'] }
+  d.units[1] = { ...d.units[1], pins: [], covers: ['AC1'] }
+  return d
+}
+const setupPins = (t, opts = {}) => setupBefore(t, { goal: invGoal(), design: pinsDesign(), ...opts })
+// 固定のファイルの実装の前の結果の行（通ったなら code: 0・ok: true、落ちたなら code: 1・ok: false）。
+const pinRow = ({ green = true, hash = 'th1', code, ok, unit = 'U1', p = PIN_P } = {}) => beforeResult({ unit, path: p, hash, code: code !== undefined ? code : (green ? 0 : 1), ok: ok !== undefined ? ok : green })
+const pinBeforeRun = (row = pinRow(), extra = {}) => beforeRun({ pins: [PIN_P], results: [row], ...extra })
+// 実装の後の段 after（#327）の結果。
+const afterRun = ({ key = 'ik1', ok = true, readable = true, p = PIN_P } = {}) => ({
+  key, readable, baseline: { code: 0, log: 'tests/after-base.log' },
+  results: readable ? [{ unit: 'U1', path: p, hash: 'th1', code: ok === true ? 0 : (ok === false ? 1 : null), log: 'tests/after-p.log', ok }] : [],
+})
+const plainText = (x) => String(x).replace(/`/g, '')
+const reasonsHave = (n, text) => (n.output.reasons || []).some((r) => plainText(r).includes(text))
+const PIN_GAP = (p, why) => `固定のテストに今の中身の緑の記録が無い: ${p}（${why}）`
+const MUTANTS_REASON = '固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す'
+// 実装の後まで済んだ run: 固定のファイルが実装の前に緑、implement の status があり、verify(full) の status を置く。
+function setupPinsDone(t, verifyOver = {}, opts = {}) {
+  const env = setupPins(t, { extraInit: ['--audit-phases', 'design'], ...opts })
+  writeChildContract(env.state, 'implement', 'status.json', implementStatusDone())
+  writeChildContract(env.state, 'verify', 'status.json', verifyContract({ before: pinBeforeRun(), after: afterRun(), mutants: mutantsRun('killed'), ...verifyOver }))
+  return env
+}
+
+for (const [mode, extra] of [['update', true], ['create', false]]) {
+  test(`#327 loom: ${mode}、goal に振る舞い不変の基準、--test が無い、goal が照合済み → blocked（invariant_without_test）。design を呼ばない`, (t) => {
+    const { state, repo, request, goal, target } = setupEnv(t)
+    const r = run(['init', '--state', state, '--mode', mode, '--repo', repo, '--request', request, '--goal', goal, ...(extra ? ['--target', target] : [])])
+    assert.equal(r.code, 0, JSON.stringify(r))
+    writeChildContract(state, 'goal', 'goal.json', invGoal())
+    writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+    for (let i = 0; i < 2; i++) {
+      const n = run(['next', '--state', state])
+      assert.equal(n.code, 0, JSON.stringify(n))
+      assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+      assert.equal(n.output.cause, 'invariant_without_test')
+      assert.ok(reasonsHave(n, 'AC1'), JSON.stringify(n.output.reasons))
+      assert.ok(reasonsHave(n, 'テストの argv が無い'), JSON.stringify(n.output.reasons))
+      assert.notEqual(n.output.skill, 'design')
+    }
+    assert.ok(!existsSync(path.join(state, 'out', 'design', 'status.json')))
+  })
+}
+
+test('#327 loom: review、goal に振る舞い不変の基準、--test が無い → 止まらず、review の並びを進む', (t) => {
+  const { state, repo, request, goal, target } = setupEnv(t)
+  assert.equal(run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target]).code, 0)
+  writeChildContract(state, 'goal', 'goal.json', invGoal())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'audit', JSON.stringify(n.output))
+  assert.equal(n.output.phase, 'review')
+})
+
+test('#327 loom: 振る舞い不変の基準が無く、--test が無い → #326 までと同じ（implement を呼ぶ）', (t) => {
+  const { state } = setupBefore(t, { test: null, goal: goalContract('gv1', { criteria: [{ ...INV_CRITERION, kind: 'none' }] }) })
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
+})
+
+test('#327 loom: 設計の pins が [p]、before.pins が [p]、p の行が ok: true で hash が今の test の契約と同じ → implement を呼ぶ', (t) => {
+  const { state } = setupPins(t)
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun() }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
+})
+
+test('#327 loom: 同上で p の行が ok: false、stage: before の新しい出来事 → retro（gate: verify:before）', (t) => {
+  const { state } = setupPins(t)
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun(pinRow({ green: false })), events: [beforeEvent('E1', PIN_P)] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+  assert.equal(n.output.gate, 'verify:before')
+})
+
+test('#327 loom: retro の後、p が同じ中身のまま ok: false（新しい出来事が無い） → blocked（pin_not_green、「今の実装で落ちた」）。implement を呼ばず、p を「実装の前に落ちなかったまま進んだ」と開示しない', (t) => {
+  const { state } = setupPins(t)
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun(pinRow({ green: false })), events: [beforeEvent('E1', PIN_P)] }))
+  passBeforeGate(state, ['U1'])
+  // test の rework が同じ中身を書いた（指紋も出来事も同じ）。
+  writeChildContract(state, 'test', 'status.json', testStatusDone(TESTS_HASH, { cycle: 1 }))
+  for (let i = 0; i < 2; i++) {
+    const n = run(['next', '--state', state])
+    assert.equal(n.code, 0, JSON.stringify(n))
+    assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+    assert.equal(n.output.cause, 'pin_not_green')
+    assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '今の実装で落ちた')), JSON.stringify(n.output.reasons))
+    assert.ok(reasonsHave(n, '新しい stateDir でやり直す'), JSON.stringify(n.output.reasons))
+    assert.notEqual(n.output.skill, 'implement')
+  }
+  assert.ok(!disclosed(state, PIN_P), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
+})
+
+test('#327 loom: p の行が ok: null → blocked（「実装の前の実行に終了コードが無い」）。retro を呼ばない', (t) => {
+  const { state } = setupPins(t)
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun(pinRow({ code: null, ok: null })) }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'pin_not_green')
+  assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '実装の前の実行に終了コードが無い')), JSON.stringify(n.output.reasons))
+  assert.notEqual(n.output.skill, 'retro')
+})
+
+test('#327 loom: before.readable: false で設計に pins がある → blocked（「実装の前の結果を読めない」）', (t) => {
+  const { state } = setupPins(t)
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: beforeRun({ pins: [PIN_P], readable: false, results: [] }) }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'pin_not_green')
+  assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '実装の前の結果を読めない')), JSON.stringify(n.output.reasons))
+})
+
+test('#327 loom: 実装の前で、before.pins が設計の pins と違う → verify（mode: before）を呼ぶ', (t) => {
+  const { state } = setupPins(t)
+  // テストのファイルは同じ（tests_hash は等しい）で、前の before は p を固定のファイルとして流していない。
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: beforeRun({ pins: [], results: [beforeResult({ code: 1, ok: true })] }) }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'verify', JSON.stringify(n.output))
+  assert.equal(n.output.mode, 'before')
+  assert.equal(n.output.command, 'before')
+})
+
+test('#327 loom: 実装の後、test の契約の p の hash が before の p の行の hash と違う → blocked（「緑の記録の後に中身が変わった」）。before を呼ばず、complete しない', (t) => {
+  const { state } = setupPinsDone(t)
+  writeChildContract(state, 'test', 'status.json', testStatusDone([{ path: PIN_P, hash: 'th2' }]))
+  for (let i = 0; i < 2; i++) {
+    const n = run(['next', '--state', state])
+    assert.equal(n.code, 0, JSON.stringify(n))
+    assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+    assert.equal(n.output.cause, 'pin_not_green')
+    assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '緑の記録の後に中身が変わった')), JSON.stringify(n.output.reasons))
+    assert.notEqual(n.output.mode, 'before')
+  }
+})
+
+test('#327 loom: 実装の後、固定のファイルがある run で、変わるケースのテストが test の差し戻しで書き直される → before を呼ばない（#326 のまま）', (t) => {
+  const { state } = setupBefore(t, { two: true, goal: invGoal(), design: pinsDesign2, extraInit: ['--audit-phases', 'design'] })
+  const before = beforeRun({
+    testsHash: [{ path: A, hash: 'ha1' }, { path: B, hash: 'hb1' }],
+    pins: [A],
+    results: [pinRow({ unit: 'U1', p: A, hash: 'ha1' }), beforeResult({ unit: 'U2', path: B, hash: 'hb1', code: 1, ok: true })],
+  })
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before }))
+  assert.equal(run(['next', '--state', state]).output.skill, 'implement')
+  writeChildContract(state, 'implement', 'status.json', implementStatusDone())
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ before, after: afterRun({ p: A }), mutants: mutantsRun('killed') }))
+  // test の差し戻しで b だけが書き直された。
+  writeChildContract(state, 'test', 'status.json', testStatus2('ha1', 'hb2'))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.notEqual(n.output.mode, 'before', JSON.stringify(n.output))
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+test('#327 loom: 実装の後、設計の pins に before.pins に無い path がある → blocked（「実装の前に固定のテストとして流していない」）', (t) => {
+  const { state } = setupPinsDone(t, { before: beforeRun({ pins: [], results: [pinRow()] }) })
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'pin_not_green')
+  assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '実装の前に固定のテストとして流していない')), JSON.stringify(n.output.reasons))
+})
+
+test('#327 loom: 変わるケースのテスト f が同じ中身のまま ok: false で retro を経ており、固定のファイルは緑 → implement を呼び、f を開示する（#326 のまま）', (t) => {
+  const { state } = setupBefore(t, { two: true, goal: invGoal(), design: pinsDesign2 })
+  const before = beforeRun({
+    testsHash: [{ path: A, hash: 'ha1' }, { path: B, hash: 'hb1' }],
+    pins: [A],
+    results: [pinRow({ unit: 'U1', p: A, hash: 'ha1' }), beforeResult({ unit: 'U2', path: B, hash: 'hb1', code: 0, ok: false })],
+  })
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before, events: [beforeEvent('E1', B, 'U2')] }))
+  passBeforeGate(state, ['U2'])
+  writeChildContract(state, 'test', 'status.json', testStatus2())
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
+  assert.ok(disclosed(state, B), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
+  assert.ok(!disclosed(state, A))
+})
+
+test('#327 loom: verify の after に ok: false（after.key が今の impl_key）、checks.key・e2e.key が null、verify が complete → verify full を呼び直さず、retro（gate: verify）を呼ぶ', (t) => {
+  const { state } = setupPinsDone(t, {
+    checks: { passed: null, key: null, results: [] },
+    e2e: null,
+    mutants: null,
+    after: afterRun({ ok: false }),
+    events: [{ id: 'E1', cycle: 1, stage: 'after', kind: 'verify_failed', text: `固定のテストが実装の後に落ちた: ${PIN_P}`, ref: PIN_P, unit: 'U1' }],
+  })
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+  assert.equal(n.output.gate, 'verify')
+})
+
+test('#327 loom: 固定のファイルが緑、after が全て ok: true、checks.passed: true、他に落ちたものが無い → complete', (t) => {
+  const { state } = setupPinsDone(t)
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+// T が固定のファイルだけの単位（U1）の変異が生き残った run。
+const survivedPinsOnly = (t) => setupPinsDone(t, { mutants: mutantsRun('survived') })
+const MUTANTS_ITEM = 'mutants:U1:ik1'
+
+test('#327 loom: 同上で、T が固定のファイルだけの単位の mutants.results に survived → retro を呼ばず needs_input（項目 mutants:<unit>:<key>、本文に path・why）', (t) => {
+  const { state } = survivedPinsOnly(t)
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
+  assert.notEqual(n.output.skill, 'retro')
+  const q = (n.output.questions || []).find((x) => x.id === MUTANTS_ITEM)
+  assert.ok(q, JSON.stringify(n.output.questions))
+  assert.ok(q.text.includes('app.mjs') && q.text.includes('戻り値を変える'), JSON.stringify(q))
+})
+
+test('#327 loom: 同上で、その項目を dismiss した後 → complete', (t) => {
+  const { state } = survivedPinsOnly(t)
+  assert.equal(run(['next', '--state', state]).output.stop, 'needs_input')
+  assert.equal(run(['dismiss', '--state', state, '--id', MUTANTS_ITEM, '--reason', '固定の範囲の外の変異なので受け入れる']).code, 0)
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+test('#327 loom: 同上で、その項目を answer した後 → complete（今の answered は answer も dismiss と同じく受け入れとして読む）', (t) => {
+  const { state } = survivedPinsOnly(t)
+  assert.equal(run(['next', '--state', state]).output.stop, 'needs_input')
+  assert.equal(run(['answer', '--state', state, '--id', MUTANTS_ITEM, '--text', '受け入れる']).code, 0)
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+test('#327 loom: 同上の needs_input の status → 項目の reason が固定の文、text に単位と変異の path・why', (t) => {
+  const { state } = survivedPinsOnly(t)
+  const n = run(['next', '--state', state])
+  const q = (n.output.questions || []).find((x) => x.id === MUTANTS_ITEM)
+  assert.ok(q, JSON.stringify(n.output.questions))
+  assert.equal(plainText(q.reason), MUTANTS_REASON)
+  assert.equal(plainText(q.text), '単位 U1: app.mjs（戻り値を変える）')
+  const st = readContract(state, KIND.LOOM_STATUS)
+  const sq = st.questions.find((x) => x.id === MUTANTS_ITEM)
+  assert.ok(sq, JSON.stringify(st.questions))
+  assert.equal(plainText(sq.text), `${MUTANTS_REASON}: 単位 U1: app.mjs（戻り値を変える）`)
+})
+
+test('#327 loom: 同上の後に実装が変わり（mutants.key が変わる）、また生き残る → 新しい項目で needs_input', (t) => {
+  const { state } = survivedPinsOnly(t)
+  assert.equal(run(['next', '--state', state]).output.stop, 'needs_input')
+  assert.equal(run(['dismiss', '--state', state, '--id', MUTANTS_ITEM, '--reason', '受け入れる']).code, 0)
+  assert.equal(run(['next', '--state', state]).output.stop, 'complete')
+  const v2 = verifyContract({ before: pinBeforeRun(), after: afterRun({ key: 'ik2' }), mutants: mutantsRun('survived', 'ik2') })
+  v2.impl_key = 'ik2'
+  v2.checks = { ...v2.checks, key: 'ik2' }
+  v2.e2e = { ...v2.e2e, key: 'ik2' }
+  writeChildContract(state, 'verify', 'status.json', v2)
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
+  assert.ok((n.output.questions || []).some((x) => x.id === 'mutants:U1:ik2'), JSON.stringify(n.output.questions))
+  assert.ok(!(n.output.questions || []).some((x) => x.id === MUTANTS_ITEM))
+})
+
+test('#327 loom: T に変わるケースのテストも持つ単位の survived → retro（gate: verify）。needs_input の項目を作らない', (t) => {
+  const tests = ['app.test.mjs', 'pin.test.mjs']
+  const { state } = setupPins(t, { design: pinsDesign(['pin.test.mjs'], tests), extraInit: ['--audit-phases', 'design'] })
+  const testsHash = [{ path: 'app.test.mjs', hash: 'th1' }, { path: 'pin.test.mjs', hash: 'tp1' }]
+  writeChildContract(state, 'test', 'status.json', testStatusDone(testsHash))
+  writeChildContract(state, 'implement', 'status.json', implementStatusDone())
+  const before = beforeRun({
+    testsHash,
+    pins: ['pin.test.mjs'],
+    results: [beforeResult({ path: 'app.test.mjs', hash: 'th1', code: 1, ok: true }), pinRow({ p: 'pin.test.mjs', hash: 'tp1' })],
+  })
+  const after = { ...afterRun({ p: 'pin.test.mjs' }), results: [{ unit: 'U1', path: 'pin.test.mjs', hash: 'tp1', code: 0, log: 'tests/after-p.log', ok: true }] }
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ before, after, mutants: mutantsRun('survived') }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+  assert.equal(n.output.gate, 'verify')
+  assert.ok(!readContract(state, KIND.LOOM_STATUS).questions.some((q) => q.id.startsWith('mutants:')))
 })
 
 // ---------------- 入口と playbook（#341）: loom の references/design.md「テストで示す振る舞い」A〜G ----------------

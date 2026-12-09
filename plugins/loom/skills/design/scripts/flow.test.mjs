@@ -216,3 +216,62 @@ test('architect の prompt: テストのファイルの置き方の 4 つの規�
     assert.ok(!p.includes('変更で落ちうる既存のテストは、それを tests か test_uses に持つ単位（持ち主）を決める'))
   }
 })
+
+// ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の design の表） ----------------
+// 手引きの文は template literal に入るので、比べる前に markdown の backtick を外す。
+const plain = (s) => String(s).replace(/`/g, '')
+
+test('#327 design: architect の prompt に GUIDES.arch の 2 つの文があり、置き換えた前の 1 つ目の規則の文が無い', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(plain(p)); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    // 1 つ目の文（T に入るもの）。
+    for (const w of [
+      '今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変',
+      'の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く',
+      '固定のファイルは pins にも挙げる',
+    ]) assert.ok(p.includes(w), w)
+    // 2 つ目の文（振る舞い不変の基準を covers に持つ単位）。
+    for (const w of [
+      '振る舞い不変の基準を covers に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、tests と pins に置く',
+      '固定のファイルの代わりにならない',
+    ]) assert.ok(p.includes(w), w)
+    // 置き換えた前の 1 つ目の規則。
+    assert.ok(!p.includes('（設計のケースのテスト）だけにし'))
+  }
+})
+
+test('#327 design: 偽の architect が 1 回目は pins 無しで、2 回目は pins つきで出す → 1 回目が rejected_output で attempts が増え、2 回目で受け、complete', async (t) => {
+  const goal = validGoal({ criteria: [{ id: 'AC1', text: '不正トークン時の終了状態 2 という今の振る舞いを変えない', cites: [{ source: 'request', quote: '不正トークン時は終了状態 2 を返す' }], kind: 'invariant' }] })
+  const s = setup(t, { goal })
+  assert.equal(s.r.code, 0, s.r.error)
+  let archCalls = 0
+  const log = []
+  const r = await s.drive({
+    arch: ({ inputs }) => {
+      archCalls += 1
+      const a = defaultArch(inputs)
+      if (archCalls === 1) return a
+      a.units[0].pins = ['src/auth.test.mjs']
+      return a
+    },
+  }, { log })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(archCalls, 2)
+  const archSubmits = log.flatMap((e) => e.submits).filter((x) => x && Object.hasOwn(x, 'ok'))
+  assert.equal(archSubmits[0].ok, false, JSON.stringify(archSubmits[0]))
+  assert.equal(archSubmits[0].dropped, false, '1 回目で上限に達しない')
+  assert.ok(archSubmits[0].problems.some((p) => p.includes('振る舞い不変の基準 AC1 を固定するテストのファイル（pins）を持つ単位が無い')), JSON.stringify(archSubmits[0].problems))
+  const st = cli('status', '--state', s.state)
+  const rejected = st.events.filter((e) => e.kind === 'rejected_output' && e.stage === 'arch')
+  assert.equal(rejected.length, 1, JSON.stringify(st.events))
+  assert.ok(rejected[0].text.includes('振る舞い不変の基準 AC1 を固定するテストのファイル（pins）を持つ単位が無い'))
+  const d = readContract(s.state, KIND.DESIGN)
+  assert.deepEqual(d.units.find((u) => u.id === 'U1').pins, ['src/auth.test.mjs'])
+  assert.deepEqual(d.units.find((u) => u.id === 'U2').pins, [])
+})

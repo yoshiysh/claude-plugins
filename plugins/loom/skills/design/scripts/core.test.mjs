@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { C, applyRework, dependents, designHash, newLedger, renderDesign } from './design-core.mjs'
+import { C, applyRework, dependents, designContractOf, designHash, newLedger, renderDesign, submitArch } from './design-core.mjs'
 
 const ROLES = {
   architect: { model: 'opus', effort: 'medium' },
@@ -9,8 +9,8 @@ const ROLES = {
 
 const baseArch = () => ({
   units: [
-    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'] },
-    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'] },
+    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'] },
+    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'] },
   ],
   contracts: [
     {
@@ -129,4 +129,92 @@ test('designHash・renderDesign・dependents・applyRework の振る舞い', () 
   assert.equal(L.units.U2.need_design, true)
   assert.equal(L.units.U1.rounds, 1)
   assert.equal(L.units.U2.rounds, 1)
+})
+
+// ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の design の表） ----------------
+// 方式設計の提出（submitArch）を、振る舞い不変（kind: 'invariant'）の基準 AC1 を持つ台帳で照らす。
+// submitArch は invariantIds を呼ぶ側の名前つき引数で受け、自分では L.goal を読まない（呼ぶ側の CLI は invariantIdsOf(L) で導く）。
+// 台帳の goal は newLedger が要るので置くが、照らす基準は引数の invariantIds で決まる。
+
+const goalWith = (criteria) => ({ version: 'g1', text: 't', goal: [], criteria, constraints: [], decisions: [] })
+const INV_AC1 = { id: 'AC1', text: 'CLI の終了状態の今の振る舞いを変えない', cites: [], kind: 'invariant' }
+const NONE_AC2 = { id: 'AC2', text: '新しい引数を受ける', cites: [], kind: 'none' }
+
+// 台帳を作って方式設計を出す。返すのは問題の配列と台帳。
+function submitPins(arch, { criteria = [INV_AC1] } = {}) {
+  const L = newLedger({ goal: goalWith(criteria), repo: '/tmp/repo', roles: ROLES })
+  const coverIds = criteria.map((c) => c.id)
+  const invariantIds = criteria.filter((c) => c.kind === 'invariant').map((c) => c.id)
+  const problems = submitArch(L, arch, { coverIds, inputs: [], readText: () => null, isDir: () => false, invariantIds })
+  return { problems, L }
+}
+// baseArch の単位ごとに pins などを上書きした方式設計。
+const archWith = (over = {}) => {
+  const a = baseArch()
+  a.units = a.units.map((u) => ({ ...u, ...(over[u.id] || {}) }))
+  return a
+}
+const hasProblem = (ps, text) => ps.some((p) => p.includes(text))
+
+test('#327 design: 振る舞い不変の基準 AC1 を covers に持つ U1 が pins: [p]、p が U1 の tests にある → 受ける。設計の契約の U1 に pins: [p]', () => {
+  const { problems, L } = submitPins(archWith({ U1: { pins: ['src/a.test.mjs'] } }))
+  assert.deepEqual(problems, [])
+  assert.deepEqual(L.units.U1.pins, ['src/a.test.mjs'])
+  assert.deepEqual(L.units.U2.pins, [])
+  const d = designContractOf(L, '/tmp/docs')
+  assert.deepEqual(d.units.find((u) => u.id === 'U1').pins, ['src/a.test.mjs'])
+  assert.deepEqual(d.units.find((u) => u.id === 'U2').pins, [])
+})
+
+test('#327 design: AC1 を covers に持つ単位がどれも pins が空 → 拒む（振る舞い不変の基準 AC1 を固定するテストのファイル（pins）を持つ単位が無い）', () => {
+  const { problems } = submitPins(archWith())
+  assert.ok(hasProblem(problems, '振る舞い不変の基準 AC1 を固定するテストのファイル（pins）を持つ単位が無い'), JSON.stringify(problems))
+})
+
+test('#327 design: AC1 を U1（pins が空）と U2（pins: [p]）が covers に持つ → 受ける', () => {
+  const { problems, L } = submitPins(archWith({ U2: { pins: ['src/b.test.mjs'] } }))
+  assert.deepEqual(problems, [])
+  assert.deepEqual(L.units.U2.pins, ['src/b.test.mjs'])
+})
+
+test('#327 design: pins に自分の tests に無い path → 拒む', () => {
+  const { problems } = submitPins(archWith({ U1: { pins: ['src/a.test.mjs', 'src/x.test.mjs'] } }))
+  assert.ok(hasProblem(problems, 'U1: pins が tests に無い: src/x.test.mjs'), JSON.stringify(problems))
+})
+
+test('#327 design: pins の path が別の単位の test_uses にある → 拒む', () => {
+  const { problems } = submitPins(archWith({ U1: { pins: ['src/a.test.mjs'] }, U2: { test_uses: ['src/a.mjs', 'src/a.test.mjs'] } }))
+  assert.ok(hasProblem(problems, 'U1: pins の src/a.test.mjs が U2 の test_uses にある'), JSON.stringify(problems))
+})
+
+test('#327 design: 振る舞い不変の基準を covers に持たない単位の pins が空でない → 拒む', () => {
+  const arch = archWith({ U1: { pins: ['src/a.test.mjs'] }, U2: { covers: ['AC2'], pins: ['src/b.test.mjs'] } })
+  const { problems } = submitPins(arch, { criteria: [INV_AC1, NONE_AC2] })
+  assert.ok(hasProblem(problems, 'U2: pins を持つが、振る舞い不変の基準を covers に持たない'), JSON.stringify(problems))
+  assert.ok(!hasProblem(problems, 'U1: pins を持つが'), JSON.stringify(problems))
+})
+
+test('#327 design: 振る舞い不変の基準が無く、全ての pins が空 → 受ける（#326 までと同じ）', () => {
+  const { problems, L } = submitPins(archWith(), { criteria: [{ ...INV_AC1, kind: 'none' }] })
+  assert.deepEqual(problems, [])
+  assert.deepEqual(L.units.U1.pins, [])
+})
+
+test('#327 design: units[].pins が無い提出 → 形の照合で拒む', () => {
+  const arch = baseArch()
+  delete arch.units[0].pins
+  const { problems, L } = submitPins(arch, { criteria: [{ ...INV_AC1, kind: 'none' }] })
+  assert.ok(hasProblem(problems, 'pins'), JSON.stringify(problems))
+  assert.equal(L.arch, null, '拒んだ提出は台帳に入らない')
+})
+
+test('#327 design: 同じ単位で pins だけを変える → design_hash が変わる', () => {
+  const L = newLedger({ goal: goalWith([INV_AC1]), repo: '/tmp/repo', roles: ROLES })
+  const a = baseArch()
+  L.arch = { contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
+  const h0 = designHash({ ...u, pins: [] }, L)
+  const h1 = designHash({ ...u, pins: ['src/a.test.mjs'] }, L)
+  assert.notEqual(h1, h0)
+  assert.equal(designHash({ ...u, pins: ['src/a.test.mjs'] }, L), h1, '同じ pins なら同じ hash')
 })
