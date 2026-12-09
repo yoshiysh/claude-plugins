@@ -402,12 +402,12 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 
 ### INV-4 契約
 
-design の [設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12) の INV-4 の表の 2 つの規則。ledger には当てない。
+[loom.md の INV-4](../../../../../docs/design/loom.md#結合の禁止と不変条件) の行と、design の [設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)（S12）が足した 2 つの規則。この表が規則の正本で、検査器の `TEXT.inv4` は理由と直し方の文をここから写す。ledger には当てない。
 
 | 対象 | 規則 |
 |---|---|
 | api.mjs から名前つきで束縛した `readLog` の参照（`as` の別名と、呼び出しの callee 以外の参照を含む） | ledger の外の scripts で違反（loom も含む。テストのファイル `*.test.mjs` は自分の書いた判断ログの確認のために除く）。理由「判断ログは人が読む写しで、スキルが読む契約ファイルでない」、直し方「司令塔の判断は各スキルの status の出来事から読む」 |
-| design の自分の置き場 `<stateDir>/design/docs` を指す文字列 | design の外の scripts で、文字列の literal・template の地の文の `design/docs`（`out/` の続きでないもの）と、呼び出しの引数で文字列の literal `'design'` の直後に `'docs'` が並び、`'design'` の直前が `'out'` でないもの（`path.join(state, 'design', 'docs')`）を違反にする。理由「design の自分の置き場は契約でなく、照合していない設計書を読む」、直し方「契約の `files` の名前を `readAttached` で読む」 |
+| design の自分の置き場 `<stateDir>/design/docs` を指す文字列 | design の外の scripts で、文字列の literal・template の地の文の `design/docs`（`out/` の続きでないもの。呼び出しの引数で直前の引数が `'out'` のとき、`design/docs` で始まる文字列も当てない: `path.join(s, 'out', 'design/docs', 'U1.md')`）と、呼び出しの引数で文字列の literal `'design'` の直後に `'docs'` が並び、`'design'` の直前が `'out'` でないもの（`path.join(state, 'design', 'docs')`）を違反にする。理由「design の自分の置き場は契約でなく、照合していない設計書を読む」、直し方「契約の `files` の名前を `readAttached` で読む」 |
 
 ### 限界（検査が拾わない形）
 

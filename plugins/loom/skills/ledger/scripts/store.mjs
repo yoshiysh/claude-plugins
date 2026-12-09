@@ -16,7 +16,9 @@ export class LedgerError extends Error {
 
 export const OWNER_RE = /^[a-z0-9][a-z0-9-]*$/
 const RESERVED = ['out', 'ledger']
-export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
+// 指紋の正本（sha256 の先頭 16 桁）。写しの名前（sha16）・添付の指紋・calls.mjs の hashFiles が全てこれを使う。
+export const contentHash = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16)
+export const sha16 = (s) => contentHash(String(s))
 const isFn = (f) => typeof f === 'function'
 export function needFn(f, what) {
   if (!isFn(f)) throw new LedgerError(`${what} が関数でない（必須）`)
@@ -90,8 +92,6 @@ export function attachedName(name) {
   if (n !== name || !n.includes('/') || n.endsWith('/')) throw new LedgerError(`添付の名前は / を含む正規の相対 path: ${name}`)
   return n
 }
-// 添付の中身の指紋（sha256 の先頭 16 桁。calls.mjs の fileHash と同じ形）。
-export const contentHash = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16)
 // root の中の rel を、途中のディレクトリも leaf も symlink を通らない path として返す（置き場の中を指す symlink も拒む）。無い所は無いまま。
 export function noLinkPath(root, rel) {
   const parts = checkRel(rel).split(path.sep)
@@ -114,6 +114,12 @@ export function readNoLink(root, rel) {
   if (!st) throw new LedgerError(`添付が無い: ${f}`)
   if (!st.isFile()) throw new LedgerError(`添付が通常のファイルでない: ${f}`)
   return { path: f, buf: readFileSync(f) }
+}
+// 添付を readNoLink で読み、中身の指紋を契約の hash と照らしてから { path, buf } を返す。書く口（writeContract）と読む口（readAttached）の照合の正本。
+export function readVerified(root, rel, hash) {
+  const r = readNoLink(root, rel)
+  if (contentHash(r.buf) !== hash) throw new LedgerError(`添付の指紋が契約の hash と合わない: ${rel}`)
+  return r
 }
 // 契約の種類の置き場（<state>/out/<dir>）。symlink でないディレクトリのときだけ返し、無ければ null。
 export const outArea = (state, dir) => area(state, path.join('out', dir), false)
@@ -440,8 +446,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     return contentHash(Buffer.from(text))
   }
   const checkAttached = (name, hash) => {
-    const { buf } = readNoLink(out(), attachedName(name))
-    if (contentHash(buf) !== hash) throw new LedgerError(`添付の指紋が契約の hash と合わない: ${name}`)
+    readVerified(out(), attachedName(name), hash)
   }
   const removeOut = (file) => {
     const dir = out(false)

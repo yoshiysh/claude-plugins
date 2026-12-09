@@ -139,7 +139,7 @@ test('完了の条件 8: 兄弟が goal しか無くても、まだ無い兄弟�
   assert.deepEqual(keyed, ['goal/scripts/cli.mjs:7:INV-3:--from'])
 })
 
-// INV-4 の理由と直し方（design の references/design.md「設計の写し」の INV-4 の表）。invariants に INV-4 を含まなければ当てない。
+// INV-4 の理由と直し方（ledger の references/api.md「INV-4 契約」の表）。invariants に INV-4 を含まなければ当てない。
 test('INV-4: 違反は表の理由と直し方を持ち、invariants に INV-4 を含まない呼び出しには当てない', (t) => {
   const c = CASES.find((x) => x.name.startsWith('design の外で design の自分の置き場'))
   const r = CASES.find((x) => x.name.startsWith('ledger の外での readLog'))

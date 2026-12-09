@@ -515,6 +515,7 @@ export const CASES = [
         "export const r = ['design', 'docs']",
         "export const o = path.join(s, 'out', 'design', 'docs', 'U1.md')",
         "export const o2 = `${s}/out/design/docs/U1.md`",
+        "export const o3 = path.join(s, 'out', 'design/docs', 'U1.md')",
         '// design/docs は注釈の中だけ',
       ),
     },

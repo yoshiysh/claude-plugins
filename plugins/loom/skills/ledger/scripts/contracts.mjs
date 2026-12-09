@@ -2,7 +2,7 @@
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, attachedName, contentHash, outArea, readNoLink, realState } from './store.mjs'
+import { LedgerError, attachedName, outArea, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -469,8 +469,7 @@ export function readAttached(stateDir, kind, name) {
   if (!item) throw new LedgerError(`${kind} の契約の files に挙がらない添付: ${n}`)
   const dir = outArea(realState(stateDir), e.dir)
   if (!dir) throw new LedgerError(`${kind} の置き場が無い`)
-  const { path: f, buf } = readNoLink(dir, n)
-  if (contentHash(buf) !== item.hash) throw new LedgerError(`添付の指紋が契約の hash と合わない: ${n}`)
+  const { path: f, buf } = readVerified(dir, n, item.hash)
   return { path: f, text: buf.toString('utf8') }
 }
 export function listContracts(stateDir, kind) {

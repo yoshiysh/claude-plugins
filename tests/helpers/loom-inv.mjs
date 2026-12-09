@@ -39,7 +39,7 @@ const TEXT = {
     a: (key) => [`呼ぶ側を表す値の入口 ${key} が、兄弟のスキル名との比較の出どころになる`, '呼ぶ側を示す引数・欄を置かない。振る舞いの違いを入力の性質（契約の欄の値・CLI の意味の引数）で受ける'],
     b: ['種類の定数（KIND）を読み出しの引数の外で使う', '種類の定数は読み出しの引数にだけ渡す。書き込みは自分の契約ファイルの名前で行う'],
   },
-  // design の references/design.md「設計の写し」の INV-4 の表。
+  // ledger の references/api.md「INV-4 契約」の表。
   inv4: {
     log: ['判断ログは人が読む写しで、スキルが読む契約ファイルでない', '司令塔の判断は各スキルの status の出来事から読む'],
     docs: ['design の自分の置き場は契約でなく、照合していない設計書を読む', '契約の `files` の名前を `readAttached` で読む'],
@@ -475,8 +475,13 @@ function analyzeSkill(ctx, name) {
           if (!file.rel.endsWith('.test.mjs') && b && b.kind === 'import' && b.imp.type === 'ImportSpecifier' && isApi(b.file, b.imp.source) && b.imp.imported === 'readLog') push('INV-4', file, n, TEXT.inv4.log)
         }
         if (name !== DESIGN) {
-          const docsText = (n.type === 'Literal' && typeof n.value === 'string' && DESIGN_DOCS_RE.test(n.value))
-            || (n.type === 'TemplateLiteral' && n.quasis.some((q) => DESIGN_DOCS_RE.test(q.value.cooked ?? '')))
+          // 呼び出しの引数で直前の引数が 'out' なら、'design/docs' で始まる文字列は添付の置き場（out/design/docs）を指すので当てない。
+          const p = n.__parent
+          const at = p && p.type === 'CallExpression' ? p.arguments.indexOf(n) : -1
+          const afterOut = at > 0 && literalString(p.arguments[at - 1]) === 'out'
+          const docsIn = (t) => DESIGN_DOCS_RE.test(t) && !(afterOut && t.startsWith('design/docs'))
+          const docsText = (n.type === 'Literal' && typeof n.value === 'string' && docsIn(n.value))
+            || (n.type === 'TemplateLiteral' && n.quasis.some((q, i) => (i === 0 ? docsIn(q.value.cooked ?? '') : DESIGN_DOCS_RE.test(q.value.cooked ?? ''))))
           const docsArgs = n.type === 'CallExpression' && n.arguments.some((a, i) => i > 0 && literalString(n.arguments[i - 1]) === 'design' && literalString(a) === 'docs' && (i < 2 || literalString(n.arguments[i - 2]) !== 'out'))
           if (docsText || docsArgs) push('INV-4', file, n, TEXT.inv4.docs)
         }
