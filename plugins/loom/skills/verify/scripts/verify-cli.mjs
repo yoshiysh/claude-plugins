@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
@@ -659,6 +659,10 @@ function cmdClaim(o) {
 // ---------------- query ----------------
 function cmdQuery(o) {
   const stateArg = need(o, 'state')
+  // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
+  const doc = (name) => readAttached(stateArg, KIND.DESIGN, name).path
+  // 設計の契約の無い run（loom の review mode の repro など）は arch_file が null で units が空なので、解かずにそのまま渡す。
+  const designInputs = (L) => ({ version: L.design_version, arch_file: L.arch_file === null ? null : doc(L.arch_file), units: L.units.map((u) => ({ ...u, file: doc(u.file) })) })
   const H = ledgerOf(o)
   const taskId = need(o, 'task')
   const workerId = need(o, 'worker')
@@ -678,7 +682,7 @@ function cmdQuery(o) {
           inputs: {
             repo: L.repo,
             evidence_dir: evidenceDir,
-            design: { version: L.design_version, arch_file: L.arch_file, units: L.units },
+            design: designInputs(L),
             checks: L.checks_run,
             // 落ちた理由の要るファイルと、変異を当てる単位（#326）。
             tests: {
@@ -699,7 +703,7 @@ function cmdQuery(o) {
           repo: L.repo,
           evidence_dir: evidenceDir,
           finding,
-          design: { version: L.design_version, arch_file: L.arch_file, units: L.units },
+          design: designInputs(L),
           answers: arr(L.answers),
           hints: H.hints(),
         },

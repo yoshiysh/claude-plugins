@@ -1,10 +1,9 @@
 // 呼び出しの会計と担当の口の枠（ingest・claim・query・submit）、出来事、詰め合わせの線、書き込みの受け持ちの照合
 // （references/api.md「pure」「出来事の形」「呼び出しの枠」）。領域の判断（段の名前・担当の取り方・受理）は hook で受け、ここに持たない。
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LedgerError, needFn } from './store.mjs'
+import { LedgerError, contentHash, needFn } from './store.mjs'
 
 export const MAX_ATTEMPTS = 2 // 同じ単位・担当・段の欠け（返らない・照合に落ちる）の上限
 export const UNIT_MAX_BYTES = 500000 // 単位の本文のバイト数の既定の線（1M token の文脈）
@@ -108,7 +107,7 @@ export function noProgress(P, agents, progressOf) {
 }
 
 // 書き込みの受け持ちの照合（repo のファイルだけを見る）。
-const fileHash = (p) => (existsSync(p) ? createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16) : null)
+const fileHash = (p) => (existsSync(p) ? contentHash(readFileSync(p)) : null)
 export function hashFiles(files) {
   return Object.fromEntries(files.map((f) => { const p = path.resolve(f); return [p, fileHash(p)] }))
 }

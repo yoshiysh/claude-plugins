@@ -1,4 +1,4 @@
-// INV-1〜INV-3 の静的な検査器（tests/helpers/loom-inv.mjs の checkSkills）のテスト。
+// INV-1〜INV-4 の静的な検査器（tests/helpers/loom-inv.mjs の checkSkills）のテスト。
 // 期待値は .agents/skills/ledger/references/api.md「不変条件の静的な検査」と「完了の条件」の 3・8 から取る。
 // 兄弟のスキルのファイルを読むので、配布物に入らないリポジトリ直下の tests/ に置く。
 import test from 'node:test'
@@ -19,7 +19,7 @@ const at = (v) => `${rel(v.file)}:${v.line}`
 const sorted = (xs) => [...new Set(xs)].sort()
 
 function assertShape(v) {
-  assert.match(String(v.inv), /^INV-[123]/, `inv: ${JSON.stringify(v)}`)
+  assert.match(String(v.inv), /^INV-[1-4]/, `inv: ${JSON.stringify(v)}`)
   assert.equal(typeof v.file, 'string')
   assert.ok(!path.isAbsolute(v.file), `file は skillsRoot からの相対: ${v.file}`)
   assert.ok(Number.isInteger(v.line) && v.line >= 1, `line: ${JSON.stringify(v)}`)
@@ -79,7 +79,7 @@ const INV1_ROW_OF_CASE = {
 for (const c of CASES) {
   test(`完了の条件 3: ${c.name}`, (t) => {
     const skillsRoot = makeRoot(t, c.files)
-    const found = checkSkills({ skillsRoot, skills: SIBLINGS, ledger: 'ledger', invariants: ['INV-1', 'INV-2', 'INV-3'] })
+    const found = checkSkills({ skillsRoot, skills: SIBLINGS, ledger: 'ledger', invariants: ['INV-1', 'INV-2', 'INV-3', 'INV-4'] })
     assert.ok(Array.isArray(found))
     for (const v of found) assertShape(v)
     // INV-3(a) は行ではなく根（key）ごとに返るので、行の照合からは外す。
@@ -98,17 +98,17 @@ for (const c of CASES) {
 test('完了の条件 3: fixture の表が api.md の当たる形と当たらない形を両方持つ', () => {
   const hits = CASES.filter((c) => expectedOf(c.files).length > 0)
   const clean = CASES.filter((c) => expectedOf(c.files).length === 0)
-  for (const inv of ['INV-1', 'INV-2', 'INV-3']) assert.ok(hits.some((c) => expectedOf(c.files).some((e) => e.endsWith(`:${inv}`))), inv)
+  for (const inv of ['INV-1', 'INV-2', 'INV-3', 'INV-4']) assert.ok(hits.some((c) => expectedOf(c.files).some((e) => e.endsWith(`:${inv}`))), inv)
   assert.ok(clean.length >= 5)
   for (const name of Object.keys(INV1_ROW_OF_CASE)) assert.ok(CASES.some((c) => c.name === name), name)
 })
 
 // ---------------- 完了の条件 8: 実物の loom のスキル（常設） ----------------
 
-test('完了の条件 8: 実物の .agents/skills/ の loom の名前のスキルに INV-1〜INV-3 を当てて違反 0 件（ledger には INV-1 だけ）', () => {
+test('完了の条件 8: 実物の .agents/skills/ の loom の名前のスキルに INV-1〜INV-4 を当てて違反 0 件（ledger には INV-1 だけ）', () => {
   const ledger = existsSync(path.join(SKILLS_ROOT, 'ledger')) ? 'ledger' : null
   assert.equal(ledger, 'ledger', 'S1 から ledger は在る')
-  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: SIBLINGS, ledger, invariants: ['INV-1', 'INV-2', 'INV-3'] })
+  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: SIBLINGS, ledger, invariants: ['INV-1', 'INV-2', 'INV-3', 'INV-4'] })
   assert.deepEqual(found, [])
 })
 
@@ -137,4 +137,25 @@ test('完了の条件 8: 兄弟が goal しか無くても、まだ無い兄弟�
   // INV-3(a) は (c) の出どころの根（ここでは CLI の欄 --from）を 1 件ずつ key で返す。
   const keyed = found.filter((v) => v.key !== undefined).map((v) => `${at(v)}:${invBase(v)}:${v.key}`)
   assert.deepEqual(keyed, ['goal/scripts/cli.mjs:7:INV-3:--from'])
+})
+
+// INV-4 の理由と直し方（ledger の references/api.md「INV-4 契約」の表）。invariants に INV-4 を含まなければ当てない。
+test('INV-4: 違反は表の理由と直し方を持ち、invariants に INV-4 を含まない呼び出しには当てない', (t) => {
+  const c = CASES.find((x) => x.name.startsWith('design の外で design の自分の置き場'))
+  const r = CASES.find((x) => x.name.startsWith('ledger の外での readLog'))
+  const skillsRoot = makeRoot(t, { ...c.files, ...r.files })
+  const found = checkSkills({ skillsRoot, skills: SIBLINGS, ledger: 'ledger', invariants: ['INV-1', 'INV-2', 'INV-3', 'INV-4'] }).filter((v) => invBase(v) === 'INV-4')
+  const docs = found.filter((v) => v.file.startsWith('test/'))
+  const log = found.filter((v) => v.file.startsWith('goal/'))
+  assert.equal(docs.length, 5)
+  assert.equal(log.length, 3)
+  for (const v of docs) {
+    assert.ok(v.reason.includes('design の自分の置き場は契約でなく'), v.reason)
+    assert.ok(v.fix.includes('readAttached'), v.fix)
+  }
+  for (const v of log) {
+    assert.ok(v.reason.includes('判断ログは人が読む写し'), v.reason)
+    assert.ok(v.fix.includes('status の出来事'), v.fix)
+  }
+  assert.deepEqual(checkSkills({ skillsRoot, skills: SIBLINGS, ledger: 'ledger', invariants: ['INV-1', 'INV-2', 'INV-3'] }).filter((v) => invBase(v) === 'INV-4'), [])
 })

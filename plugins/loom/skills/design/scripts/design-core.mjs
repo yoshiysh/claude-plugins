@@ -2,7 +2,6 @@
 // 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
@@ -91,6 +90,10 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
 export const landingsOf = (L) => arr(L.arch && L.arch.landings).map((l) => ({ id: l.id, purpose: l.purpose, depends_on: [...arr(l.depends_on)], units: [...arr(l.units)] }))
 
 // 方式設計と詳細設計を Markdown に描画する。
+// 設計書の鍵（renderDesign の返す object の鍵）と、添付の名前（out/design/ からの相対）の規則。
+export const ARCH_KEY = '_architecture.md'
+export const unitKey = (id) => `${id}.md`
+export const attachedDoc = (key) => `docs/${key}`
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)
@@ -98,7 +101,7 @@ export function renderDesign(L) {
     ...arr(c.rows).map((r, i) => `| ${c.id}-${i + 1} | ${r.value} | ${r.producer_does} | ${arr(r.handling).map((h) => `${h.unit}: ${h.does}`).join('<br>')} |`)])
   const copies = arr(L.arch.copies)
   const files = {
-    '_architecture.md': ['# 方式設計', '', '| 単位 | 種類 | 責務 | 持つファイル | テスト | 依存 | 効く基準・制約 | テストが前提にするもの |', '|---|---|---|---|---|---|---|---|',
+    [ARCH_KEY]: ['# 方式設計', '', '| 単位 | 種類 | 責務 | 持つファイル | テスト | 依存 | 効く基準・制約 | テストが前提にするもの |', '|---|---|---|---|---|---|---|---|',
       ...us.map((u) => `| ${u.id} ${u.title} | ${u.kind} | ${u.responsibility} | ${u.paths.join('<br>')} | ${u.tests.join('<br>') || '-'} | ${u.depends_on.join(', ') || '-'} | ${u.covers.join(', ')} | ${arr(u.test_uses).join('<br>') || '-'} |`),
       '', '## phase（着地の束）', '', '| phase | 目的 | 依存する phase | 単位 |', '|---|---|---|---|',
       ...landingsOf(L).map((l) => `| ${l.id} | ${l.purpose} | ${l.depends_on.join(', ') || '-'} | ${l.units.join(', ')} |`),
@@ -109,7 +112,7 @@ export function renderDesign(L) {
   for (const u of us) {
     const acc = (ns) => arr(ns).map((n) => `${u.id}A${n}`).join(', ')
     const section = (head, xs) => (xs.length ? ['', `**${head}**`, '', ...xs] : [])
-    files[`${u.id}.md`] = [`# ${u.id}: ${u.title}`, '', `**責務**: ${u.responsibility}`, '', `**持つファイル**: ${u.paths.join(', ')}`, ...(u.tests.length ? ['', `**テスト（実装より先に別の担当が書く）**: ${u.tests.join(', ')}`] : []),
+    files[unitKey(u.id)] = [`# ${u.id}: ${u.title}`, '', `**責務**: ${u.responsibility}`, '', `**持つファイル**: ${u.paths.join(', ')}`, ...(u.tests.length ? ['', `**テスト（実装より先に別の担当が書く）**: ${u.tests.join(', ')}`] : []),
       '', '**仕様**', '', u.spec || '（未設計）', '', '**受け入れ**', '', ...arr(u.acceptance).map((a) => `- ${a.id}: ${a.text}`),
       ...section('振る舞い', arr(u.behaviors).map((b, i) => `- ${u.id}S${i + 1}: ${b.text}（受け入れ: ${acc(b.accepts)}${arr(b.rows).length ? `／境界: ${b.rows.join(', ')}` : ''}）`)),
       ...(arr(u.cases).length ? ['', '**ケース**', '', '| id | 条件 | 期待 | 受け入れ | 分け方 |', '|---|---|---|---|---|', ...u.cases.map((c, i) => `| ${u.id}C${i + 1} | ${c.condition} | ${c.expect} | ${acc(c.accepts) || '-'} | ${arr(c.covers).join(', ') || '-'} |`)] : []),
@@ -302,12 +305,12 @@ export function decide(L) {
   return { stop: 'complete', reasons: ['方式設計と全単位の詳細設計が完了した'] }
 }
 
-// DESIGN_SCHEMA 契約の組み立て。
-export function designContractOf(L, docsDir) {
+// DESIGN_SCHEMA 契約の組み立て。files は ledger の attach が返した添付の { name, hash }（references/design.md「設計の写し」）。
+// arch_file と units[].file は out/design/ からの添付の名前。renderDesign の鍵（ARCH_KEY・unitKey）を attachedDoc で添付の名前にする、の 1 つの規則で作る。
+export const ARCH_DOC = attachedDoc(ARCH_KEY)
+export const unitDoc = (id) => attachedDoc(unitKey(id))
+export function designContractOf(L, files) {
   const us = unitList(L)
-  const archFile = path.join(docsDir, '_architecture.md')
-  const unitFiles = us.map((u) => path.join(docsDir, `${u.id}.md`))
-  const files = [archFile, ...unitFiles]
   const contracts = arr(L.arch && L.arch.contracts).map((c) => ({
     id: c.id,
     subject: c.subject,
@@ -326,7 +329,7 @@ export function designContractOf(L, docsDir) {
   const units = us.map((u) => ({
     ...unitFields(u),
     design_hash: u.design_hash || designHash(u, L),
-    file: path.join(docsDir, `${u.id}.md`),
+    file: unitDoc(u.id),
     rounds: u.rounds || 0,
   }))
   // phase の束ね方は version に入れない（束ね方だけの変更で test・implement を古いと判じさせない）。
@@ -337,7 +340,7 @@ export function designContractOf(L, docsDir) {
     goal_version: L.goal.version,
     version,
     link_pattern: C.LINK_PATTERN,
-    arch_file: archFile,
+    arch_file: ARCH_DOC,
     files,
     units,
     contracts,

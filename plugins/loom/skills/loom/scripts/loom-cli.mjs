@@ -4,7 +4,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, listContracts, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
@@ -132,7 +132,7 @@ function enqueueRework(H, L, plan, snap, { nextCycle = true } = {}) {
   if (nextCycle) L.cycle += 1
 }
 
-function callHints(H, L, d, snap) {
+function callHints(H, L, d, snap, stateDir) {
   const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
   const remaining = Math.max(0, L.config.max_agents_total - totalAgents(snap))
   const capFor = (childUsed, explicitCap = null) => {
@@ -161,7 +161,8 @@ function callHints(H, L, d, snap) {
     H.writeOwn(lensRel, JSON.stringify([frame.lens], null, 1))
     const lensesFile = H.ownPath(lensRel)
     let targets = L.targets
-    if (d.phase === 'design' && snap.design) targets = snap.design.files
+    // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを、契約の指紋と照らしてから指す。
+    if (d.phase === 'design' && snap.design) targets = snap.design.files.map((f) => readAttached(stateDir, KIND.DESIGN, f.name).path)
     else if (d.phase === 'impl' && snap.design) {
       targets = [...new Set(snap.design.units.flatMap((u) => [...u.paths, ...u.tests]).map((p) => path.resolve(L.repo, p)))]
     }
@@ -379,7 +380,7 @@ function cmdNext(o) {
       // action === 'call'
       if (d.skill === 'goal' && d.recheck) L.goal_recheck = false
       L.stopped = null
-      const hints = callHints(H, L, d, snap)
+      const hints = callHints(H, L, d, snap, stateDir)
       persist(H, L, snap)
       return {
         ok: true,

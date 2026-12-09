@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
-  renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
+  ARCH_KEY, attachedDoc, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -235,8 +235,9 @@ function cmdNext(o) {
     if (d.stop) {
       let designFile = null
       if (d.stop === 'complete') {
-        const contract = designContractOf(L, docsDirOf(stateArg))
-        H.writeContract(DESIGN_FILE, contract)
+        // 設計の写し（references/design.md「設計の写し」）: 描いた設計書を添付として out/design/docs/ へ先に写し、その指紋を契約に載せる。
+        const files = Object.entries(renderDesign(L)).map(([name, md]) => H.attach(attachedDoc(name), md))
+        H.writeContract(DESIGN_FILE, designContractOf(L, files))
         designFile = DESIGN_FILE
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
@@ -423,7 +424,7 @@ function cmdQuery(o) {
             input_paths: archInputsOf(L),
             cover_ids: coverIdsOf(L),
             baseline: L.baseline,
-            previous: L.arch ? path.join(docsDir, '_architecture.md') : null,
+            previous: L.arch ? path.join(docsDir, ARCH_KEY) : null,
             causes: L.arch ? arr(L.arch_causes) : [],
           },
         }
@@ -437,7 +438,7 @@ function cmdQuery(o) {
             ...base,
             unit: unitFields(u),
             rows: rowIdsOf(L, u.id),
-            architecture: path.join(docsDir, '_architecture.md'),
+            architecture: path.join(docsDir, ARCH_KEY),
             input_paths: archInputsOf(L),
             premise_paths: premisePathsOf(L),
             baseline: L.baseline,

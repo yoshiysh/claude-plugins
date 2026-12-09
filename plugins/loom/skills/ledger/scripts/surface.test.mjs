@@ -18,7 +18,7 @@ function exportsOfApi() {
 // api.md の表のとおりの分類。
 const EXPECTED = {
   bind: ['openLedger', 'readLatestOwn'],
-  read: ['readContract', 'listContracts', 'readLog'],
+  read: ['readContract', 'listContracts', 'readLog', 'readAttached'],
   kinds: ['KIND'],
   pure: [
     'goalVerified', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
@@ -34,7 +34,7 @@ const EXPECTED = {
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'appendOwn', 'writeLauncher', 'resultPath',
-  'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'writeContract', 'removeContract', 'log', 'retract',
+  'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'retract',
 ]
 
 test('Goal の照合済み版は完了時に同じ契約版だけを受理する', () => {

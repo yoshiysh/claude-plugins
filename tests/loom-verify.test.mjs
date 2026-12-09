@@ -8,7 +8,7 @@ import { KIND, hashFiles, readContract } from '../.agents/skills/ledger/scripts/
 import { setup as setupDesign, validGoal } from '../.agents/skills/design/scripts/test-harness.mjs'
 import { cli as testCli, drive as driveTest } from '../.agents/skills/test/scripts/test-harness.mjs'
 import { cli as implCli, drive as driveImpl } from '../.agents/skills/implement/scripts/test-harness.mjs'
-import { IMPL, TESTS, TEST_ARGV, auditStatusFixture, cli as verifyCli, drive as driveVerify, e2eReport, putContract, toolText } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { IMPL, TESTS, TEST_ARGV, attachDesignDocs, auditStatusFixture, cli as verifyCli, drive as driveVerify, e2eReport, putContract, toolText } from '../.agents/skills/verify/scripts/test-harness.mjs'
 import { cli as retroCli } from '../.agents/skills/retro/scripts/test-harness.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 
@@ -88,17 +88,17 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
   const unitOf = ({ id, paths, tests, pins = [], covers = ['AC1'] }) => ({
     id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
     paths, tests, pins, test_uses: [], depends_on: [], covers,
-    design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docs, 'U1.md'), rounds: 0,
+    design_hash: `h-${id.toLowerCase()}-v1`, file: 'docs/U1.md', rounds: 0,
   })
   const all = (units || [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }]).map(unitOf)
   const unit = all[0]
   if (design) {
-    putContract(state, 'design', 'design.json', {
+    // 設計の写し（design の references/design.md「設計の写し」）: design の代わりに out/design/docs/ へ添付を置き、名前と指紋の契約を書く。
+    putContract(state, 'design', 'design.json', attachDesignDocs(path.join(state, 'out', 'design', 'docs'), {
       schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
-      arch_file: path.join(docs, '_architecture.md'), files: [path.join(docs, '_architecture.md'), path.join(docs, 'U1.md')],
       units: all, contracts: [], copies: [],
       landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: all.map((u) => u.id) }], landings_version: 'lv1',
-    })
+    }))
     putContract(state, 'design', 'status.json', statusOf())
   }
   const targets = mode === 'create' ? [] : ['--target', path.join(docs, 'request.md')]

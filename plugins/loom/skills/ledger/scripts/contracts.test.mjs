@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-import { isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
+import { attachDesign, isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -489,34 +489,6 @@ for (const [what, keys, value] of BAD_VERIFY) {
 // ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の ledger の行） ----------------
 // 設計の契約の units[].pins と、verify の status の before.pins・after。正しい形を先に書けることを確かめてから、崩れた形を拒むことを照らす。
 
-// 設計の契約（DESIGN_SCHEMA）の正しい見本。U1 は固定のファイルを持ち、U2 は持たない。
-function validDesign() {
-  return {
-    schema: 1,
-    goal_version: 'g1',
-    version: 'd1',
-    link_pattern: 'U\\d+',
-    arch_file: '/docs/_architecture.md',
-    files: ['/docs/_architecture.md', '/docs/U1.md', '/docs/U2.md'],
-    units: [
-      {
-        id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
-        paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/pin.test.mjs'], pins: ['src/pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
-        design_hash: 'h1', file: '/docs/U1.md', rounds: 0,
-      },
-      {
-        id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し',
-        paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
-        design_hash: 'h2', file: '/docs/U2.md', rounds: 0,
-      },
-    ],
-    contracts: [],
-    copies: [],
-    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }],
-    landings_version: 'lv1',
-  }
-}
-
 // 実装の後の段 after（#327）の正しい見本。
 const validAfter = () => ({
   key: 'k1',
@@ -535,8 +507,9 @@ const GOOD_DESIGN_327 = [
 for (const [what, make] of GOOD_DESIGN_327) {
   test(`#327 ledger: 設計の契約のスキーマに合う（${what}）: 書けて同じ値で読める`, (t) => {
     const { state, as } = setup(t)
-    const good = make(validDesign())
-    as('design').writeContract('design.json', good)
+    const W = as('design')
+    const good = make(attachDesign(W))
+    W.writeContract('design.json', good)
     assert.deepEqual(readContract(state, KIND.DESIGN), good)
   })
 }
@@ -550,10 +523,11 @@ for (const [what, keys, value] of BAD_DESIGN_327) {
   test(`#327 ledger: 設計の契約のスキーマに合わない（${what}）: 正しい形は書けるが、崩れた形は writeContract が書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
     const { state, as } = setup(t)
     const W = as('design')
-    W.writeContract('design.json', validDesign())
-    const bad = mutate(validDesign(), keys, value)
+    const good = attachDesign(W)
+    W.writeContract('design.json', good)
+    const bad = mutate(clone(good), keys, value)
     assert.throws(() => W.writeContract('design.json', bad), isLE)
-    assert.deepEqual(readContract(state, KIND.DESIGN), validDesign(), '拒んだ書き込みは前の file を変えない')
+    assert.deepEqual(readContract(state, KIND.DESIGN), good, '拒んだ書き込みは前の file を変えない')
     handWrite(state, 'design', 'design.json', bad)
     assert.throws(() => readContract(state, KIND.DESIGN), isLE)
   })

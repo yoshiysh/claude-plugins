@@ -286,3 +286,31 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
   assert.equal(cli('dismiss', '--state', op.state, '--id', ni2.questions[0].id, '--reason', '了解').code, 0)
   assert.equal(cli('next', '--state', op.state).step, 'implement')
 })
+
+// 設計の写し（design の references/design.md「設計の写し」）: 役の入力の設計書（依存先を含む）は out/design/ の写しを指し、写しが指紋と合わなければ拒む。
+test('設計の写し: 役の入力の design・architecture・depends[].design は out/design/ の写しの path で、写しを書き換えると query が拒む', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = []
+  const r = await s.drive({
+    implement: ({ task, inputs, query, writeRepo }) => {
+      seen.push(query)
+      for (const rel of inputs.paths) writeRepo(rel, `// impl ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.ok(seen.length >= 1, JSON.stringify(r.stop))
+  const u2 = seen.find((q) => q.inputs && q.inputs.unit.id === 'U2')
+  assert.ok(u2, 'U2 の入力を組む')
+  assert.equal(u2.inputs.design, path.join(s.docsDir, 'U2.md'))
+  assert.equal(u2.inputs.architecture, path.join(s.docsDir, '_architecture.md'))
+  assert.deepEqual(u2.inputs.depends.map((x) => x.design), [path.join(s.docsDir, 'U1.md')])
+
+  const s2 = setup(t)
+  writeFileSync(path.join(s2.docsDir, '_architecture.md'), '# 照合していない方式設計\n')
+  const seen2 = []
+  await s2.drive({ implement: ({ query }) => { seen2.push(query); return '__ABORT__' } }, { maxSteps: 1 })
+  assert.equal(seen2.length, 1)
+  assert.notEqual(seen2[0].code, 0)
+  assert.match(seen2[0].error, /指紋/)
+})

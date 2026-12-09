@@ -16,7 +16,9 @@ export class LedgerError extends Error {
 
 export const OWNER_RE = /^[a-z0-9][a-z0-9-]*$/
 const RESERVED = ['out', 'ledger']
-export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
+// 指紋の正本（sha256 の先頭 16 桁）。写しの名前（sha16）・添付の指紋・calls.mjs の hashFiles が全てこれを使う。
+export const contentHash = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16)
+export const sha16 = (s) => contentHash(String(s))
 const isFn = (f) => typeof f === 'function'
 export function needFn(f, what) {
   if (!isFn(f)) throw new LedgerError(`${what} が関数でない（必須）`)
@@ -83,6 +85,44 @@ export function checkSegment(s, what) {
 }
 
 const inside = (root, p) => p === root || p.startsWith(root + path.sep)
+// 添付の名前（references/api.md「添付」）: 置き場の中の相対で、/ を 1 つ以上含み（契約ファイルの層と重ならない）、正規の形のもの。
+// 末尾の / は path.normalize が残し path.join が捨てるので、'design.json/' が契約ファイルを、'docs/U1.md/' が同じ添付の別名を指す。これを拒む。
+export function attachedName(name) {
+  const n = checkRel(name)
+  if (n !== name || !n.includes('/') || n.endsWith('/')) throw new LedgerError(`添付の名前は / を含む正規の相対 path: ${name}`)
+  return n
+}
+// root の中の rel を、途中のディレクトリも leaf も symlink を通らない path として返す（置き場の中を指す symlink も拒む）。無い所は無いまま。
+export function noLinkPath(root, rel) {
+  const parts = checkRel(rel).split(path.sep)
+  let p = root
+  for (let i = 0; i < parts.length; i++) {
+    p = path.join(p, parts[i])
+    let st = null
+    try { st = lstatSync(p) } catch (e) { if (e.code !== 'ENOENT') throw e }
+    if (!st) break
+    if (st.isSymbolicLink()) throw new LedgerError(`添付の path が symlink を通る: ${p}`)
+    if (i < parts.length - 1 && !st.isDirectory()) throw new LedgerError(`添付の途中がディレクトリでない: ${p}`)
+  }
+  return p === root ? root : path.join(root, ...parts)
+}
+// 添付を読み、{ path, buf } を返す。symlink を通らない通常のファイルでなければ拒む。
+export function readNoLink(root, rel) {
+  const f = noLinkPath(root, rel)
+  let st = null
+  try { st = lstatSync(f) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  if (!st) throw new LedgerError(`添付が無い: ${f}`)
+  if (!st.isFile()) throw new LedgerError(`添付が通常のファイルでない: ${f}`)
+  return { path: f, buf: readFileSync(f) }
+}
+// 添付を readNoLink で読み、中身の指紋を契約の hash と照らしてから { path, buf } を返す。書く口（writeContract）と読む口（readAttached）の照合の正本。
+export function readVerified(root, rel, hash) {
+  const r = readNoLink(root, rel)
+  if (contentHash(r.buf) !== hash) throw new LedgerError(`添付の指紋が契約の hash と合わない: ${rel}`)
+  return r
+}
+// 契約の種類の置き場（<state>/out/<dir>）。symlink でないディレクトリのときだけ返し、無ければ null。
+export const outArea = (state, dir) => area(state, path.join('out', dir), false)
 // 置き場（area = <state>/<rel>）を、symlink でないディレクトリとして用意し、その path を返す。create が false なら作らない（無ければ null）。
 function area(state, relArea, create) {
   const dir = path.join(state, relArea)
@@ -399,6 +439,15 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   })
   // file の照合と登録簿・スキーマの照合は呼ぶ側。
   const writeOut = (file, text) => writeAtomic(within(out(), file), text)
+  // 添付（references/api.md「添付」）: 書いて指紋を返す、指紋と照らす。どちらも symlink を通らない。
+  const attachOut = (name, text) => {
+    const f = noLinkPath(out(), attachedName(name))
+    writeAtomic(f, text)
+    return contentHash(Buffer.from(text))
+  }
+  const checkAttached = (name, hash) => {
+    readVerified(out(), attachedName(name), hash)
+  }
   const removeOut = (file) => {
     const dir = out(false)
     if (dir) rmSync(within(dir, file), { force: true })
@@ -416,7 +465,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
     owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
-    writeOut, removeOut, ownJson, logLock,
+    writeOut, removeOut, attachOut, checkAttached, ownJson, logLock,
   }
 }
 function readdirSafe(dir) {

@@ -206,6 +206,8 @@ L.hints()
 L.copyIn(input.src, 'work', { exclude: ['.git'] })
 L.removeOwn('work/sub')
 L.removeOwn('work-missing')
+// 添付（api.md「添付」）は添付を持つ種類の持ち主（design）だけが書ける。
+if (input.attach) L.attach('docs/a.md', '# a')
 for (const c of input.contracts) L.writeContract(c.file, c.data)
 L.removeContract(input.contracts[0].file)
 L.writeContract(input.contracts[0].file, input.contracts[0].data)
@@ -243,7 +245,7 @@ test('INV-2: 兄弟の fixture スキル goal と design が全ての書き込�
   writeFileSync(path.join(src, '.git', 'HEAD'), 'ref')
   for (const [self, contracts] of Object.entries(sibs)) {
     const before = walkFiles(root)
-    const r = runFixture(files[self], { state, frame: frame({ pending }), cli, contracts, resultFile, src })
+    const r = runFixture(files[self], { state, frame: frame({ pending }), cli, contracts, resultFile, src, attach: self === 'design' })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.result, { ok: true, out: true }, r.stdout)
     const added = [...walkFiles(root)].filter((p) => !before.has(p))
@@ -257,6 +259,7 @@ test('INV-2: 兄弟の fixture スキル goal と design が全ての書き込�
     assert.deepEqual(added.filter((p) => !ok(p)), [], `${self} が ${stRel} の自分の置き場の外に書いたファイル`)
     assert.ok(added.some((p) => p === path.join(stRel, 'out', self, 'status.json')), `${self} の status.json`)
     assert.ok(added.some((p) => p === path.join(stRel, self, 'work', 'a.txt')), `${self} の copyIn の写し`)
+    if (self === 'design') assert.ok(added.some((p) => p === path.join(stRel, 'out', 'design', 'docs', 'a.md')), 'design の添付')
     assert.ok(!added.some((p) => p.includes(`${path.sep}work${path.sep}sub${path.sep}`)), `${self} の removeOwn で消した木`)
     assert.ok(!added.some((p) => p.includes(`${path.sep}work${path.sep}.git`)), `${self} の exclude`)
   }
