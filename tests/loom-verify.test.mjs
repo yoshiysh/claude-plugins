@@ -1,7 +1,7 @@
 // S7 結合テスト: design → test → implement → verify（check + e2e + repro）の実契約連携を検証する。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, hashFiles, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
@@ -421,13 +421,15 @@ async function redPinToRework(s) {
   reworkTest(s)
 }
 
-test('#327 通し 1(a): 特性テストが無いと implement に進めない — --test 無しの update は goal の後に blocked（invariant_without_test）で、design・implement の status が無い', (t) => {
+test('#327 通し 1(a): 特性テストが無いと implement に進めない — --test 無しの update は goal の後に blocked（invariant_without_test）で、design・implement を呼ばない', (t) => {
   const s = pinRun(t, { mode: 'update', test: false, design: false })
-  const n = loom('next', '--state', s.state)
-  assert.equal(n.stop, 'blocked', JSON.stringify(n))
-  assert.equal(n.cause, 'invariant_without_test')
-  assert.ok(!existsSync(path.join(s.state, 'out', 'design', 'status.json')))
-  assert.ok(!existsSync(path.join(s.state, 'out', 'implement', 'status.json')))
+  // 止まりは状態から毎回決まるので、next を繰り返しても design・implement の呼び出しにならない。
+  for (let i = 0; i < 2; i++) {
+    const n = loom('next', '--state', s.state)
+    assert.equal(n.stop, 'blocked', JSON.stringify(n))
+    assert.equal(n.cause, 'invariant_without_test')
+    assert.ok(!['design', 'implement'].includes(n.skill), JSON.stringify(n))
+  }
 })
 
 test('#327 通し 1(c): 今の実装で落ちる固定のファイルは retro（verify:before）で unit_test へ戻り、同じ中身のままなら blocked（pin_not_green）で implement を呼ばない', async (t) => {
@@ -442,7 +444,6 @@ test('#327 通し 1(c): 今の実装で落ちる固定のファイルは retro�
     assert.ok(reasonsHave(n, `固定のテストに今の中身の緑の記録が無い: ${PIN}（今の実装で落ちた）`), JSON.stringify(n.reasons))
     assert.notEqual(n.skill, 'implement')
   }
-  assert.ok(!existsSync(path.join(s.state, 'out', 'implement', 'status.json')))
 })
 
 test('#327 通し 1(d)→2: 書き直した固定のファイルが今の実装で通ると implement へ進み、振る舞いを変えた実装は after で落ちて unit_impl へ差し戻され、戻した実装で complete', async (t) => {

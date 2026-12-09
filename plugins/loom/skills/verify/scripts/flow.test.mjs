@@ -1474,6 +1474,8 @@ test('#327 verify after: after の比べる元が 0 以外 → after.readable: f
   assert.equal(st.after.readable, false)
   assert.notEqual(st.after.baseline.code, 0)
   assert.ok(st.unseen.length > unseenBefore, JSON.stringify(st.unseen))
+  // after を読めなかったことを、比べる元のログを指して開示する（#326 の before.readable: false と同じ形）。
+  assert.ok(unseenText(st).some((x) => x.includes(st.after.baseline.log)), JSON.stringify(st.unseen))
   assert.deepEqual(pinEvents(st, 'after'), [])
   assert.equal(cli('next', '--state', s.state).step, 'checks')
 })

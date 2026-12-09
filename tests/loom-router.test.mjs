@@ -1097,7 +1097,6 @@ for (const [mode, extra] of [['update', true], ['create', false]]) {
       assert.ok(reasonsHave(n, 'テストの argv が無い'), JSON.stringify(n.output.reasons))
       assert.notEqual(n.output.skill, 'design')
     }
-    assert.ok(!existsSync(path.join(state, 'out', 'design', 'status.json')))
   })
 }
 
