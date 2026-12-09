@@ -273,11 +273,11 @@ loom.md「スキル loom」の並びの「verify（実装の前のテストの�
 
 ### テストの argv
 
-`init` に `--test '<JSON 配列>'`（任意、1 つ）を足し、台帳の `test`（argv か null）に持つ。形の照らし方は `--check` と同じ。`--test` があれば `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で開き、`stateDir` が repo の中なら拒む（verify が repo を写すと自分を写すため。照らすのはここ 1 か所）。verify を `init` で開くときに、呼び出しの引数の `test` として渡す（test には渡さない。test の詳細設計）。無い run では、実装の前の関門を飛ばし、`complete` の報告の `notes` に verify の `unseen` が載る（下の「報告」）。
+`init` に `--test '<JSON 配列>'`（任意、1 つ）を足し、台帳の `test`（argv か null）に持つ。形の照らし方は `--check` と同じ。`--test` があれば `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で開き、`stateDir` が repo の中なら拒む（verify が repo を写すと自分を写すため。照らすのはここ 1 か所）。verify を `init` で開くときに、呼び出しの引数の `test` として渡す（test には渡さない。test の詳細設計）。無い run では、実装の前の関門を飛ばし、`complete` の報告の `notes` に verify の `unseen` が載る（下の「報告」）。ただし goal に振る舞い不変の基準があれば、create と update は goal の直後に `blocked`（`cause: 'invariant_without_test'`）で止まる（#327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
 
 ### 実装の前の関門（`decide` の 10 と 11 の間）
 
-次の全てが成り立つときだけ、test の後・implement の前に verify の実装の前の実行を呼ぶ。
+次の全てが成り立つときだけ、test の後・implement の前に verify の実装の前の実行を呼ぶ。#327 の固定のファイルが設計にある run も同じ。
 
 | 条件 | 理由 |
 |---|---|
@@ -285,10 +285,10 @@ loom.md「スキル loom」の並びの「verify（実装の前のテストの�
 | `L.test` がある | 無ければ流すものが無い |
 | implement の status が無い（implement が一度も始まっていない） | 実装を書いた後の repo では「実装の前」を作れない。設計の差し戻しの 2 周目でも、前の周の実装が repo に残る |
 
-- **新しさ。** verify の status の `before.tests_hash` が、test の status の全ての単位の `tests_hash` の和（path の順）と等しく、verify の status が `complete` なら新しい。等しくなければ `{ action: 'call', skill: 'verify', mode: 'before' }`。呼び出しの引数は、台帳が無ければ `command: 'init'`（`mode: 'before'`・`test`・`checks`）、あれば `command: 'before'`。
+- **新しさ。** verify の status の `before.tests_hash` が、test の status の全ての単位の `tests_hash` の和（path の順）と等しく、`before.pins` が設計の契約の全ての単位の `pins` の和（path の順。#327、[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）と等しく、verify の status が `complete` なら新しい。等しくなければ `{ action: 'call', skill: 'verify', mode: 'before' }`。呼び出しの引数は、台帳が無ければ `command: 'init'`（`mode: 'before'`・`test`・`checks`）、あれば `command: 'before'`。
 - **関門。** 新しい `before` の、`ok: false` で `hash` が今の test の契約と同じ行を「通った行」と呼ぶ。retro を呼ぶかは、verify が残した実装の前の出来事（status の `events` のうち `stage: 'before'` のもの）の id の集合で決める。verify は通ったファイルの出来事を `{ path, hash }` ごとに 1 回だけ残す（verify の詳細設計の「実装の前の実行」）ので、retro がまだ取り込んでいない出来事があることと、その集合が前に retro を呼んだときから変わったことが同じになる。
   - 通った行があり、`retro_done['verify:before']` が今の出来事の id の集合の指紋と違えば、retro（`gate: 'verify:before'`）を呼び、戻す先を当てる（今の `audit:design` と同じ形）。当てたとき（`apply_routes`）に、その指紋を `retro_done['verify:before']` に置く。retro は新しい出来事だけを取り込む（前の出来事は取り込み済み）。
-  - 同じなら、retro を呼び直さずに implement へ進む（利用者への項目は `answer`・`dismiss` の後）。差し戻しの後も同じ中身のまま通ったファイル、前の中身に戻したファイル、別のファイルの書き直しで中身が変わらなかったファイルは、新しい出来事を持たないのでここに入る。
+  - 同じなら、retro を呼び直さずに implement へ進む（利用者への項目は `answer`・`dismiss` の後）。#327 の固定のファイルは例外で、緑の記録が無ければ進まず `blocked`（`cause: 'pin_not_green'`）で止まる（`pinGaps`。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。差し戻しの後も同じ中身のまま通ったファイル、前の中身に戻したファイル、別のファイルの書き直しで中身が変わらなかったファイルは、新しい出来事を持たないのでここに入る。
   - loom の台帳に足す欄は無い（`retro_done` は今の欄）。
   - 退けた案：
     - 通った行の `{ path, hash }` の集合の指紋を鍵にする案。`{a, b}` で関門を通した後に `b` を書き直して落ちるようにすると、集合が `{a}` に変わって retro を呼ぶが、取り込む出来事が無く、retro は前の `routes.json`（`b` の戻し）を返し、loom が古い戻しをもう一度当てるので退けた。
@@ -298,13 +298,13 @@ loom.md「スキル loom」の並びの「verify（実装の前のテストの�
 - **差し戻しの行き先。** 実装の前の実行の出来事は `test_failed` だけ（実装の前に通った、またはテストの欠陥で落ちた）で、retro は戻す先を `unit_test`・`unit_design`・`arch`・目標か利用者のどれかにする（`unit_impl` と `notes` にはならない。verify の詳細設計「出来事と retro」）。update でケースが今の実装で既に満たされているときは、probe が設計の層と判じれば design がケースを直し、目標の層なら利用者に返る。テストの層と判じて書き直しても通り続ければ、出来事の本文が固定なので同じ原因の鍵で 2 回落ち、3 回目の retro が前提を確かめて上の層か利用者へ上げる。
 - **周を使わない。** この関門の `apply_routes` は、`L.cycle >= cycleLimit(L)` の照合（`cycles#` の保留）と `L.cycle += 1` をせずに差し戻しを積む。既定の `max_cycles: 2` では周を使う差し戻しが run 全体で 1 回しか当たらず、実装の前の差し戻しが実装の後の差し戻しの分を食い、上の前提の確かめ（2 回落ちた後）にも届かないため。止めるのは、差し戻されたスキルの `max_unit_rounds`（test の `rounds:<unit>#<cycle>`、design の `rounds:<id>#<cycle>`・`rounds:arch#<cycle>`）の `needs_input` で、目標と利用者への戻しは今の `needs_input`。差し戻しのたびに差し戻されたスキルの `rounds` が 1 つ増え、上限で止まるので、周を使わなくても上限を越えて回る経路は無い。retro の前提の確かめ（2 回落ちた後の 3 回目）は既定の `max_unit_rounds: 2` の 3 回目の差し戻しより前に来るので届く。
 - test の rework でテストの指紋が変わると、関門は次の `next` でもう一度実装の前の実行を呼ぶ。
-- `before.readable` が偽なら関門を通さず implement へ進む（読めないことは verify の `unseen` に載る）。
+- `before.readable` が偽なら関門を通さず implement へ進む（読めないことは verify の `unseen` に載る）。設計に #327 の固定のファイルがあれば、同じく `pin_not_green` で止まる。
 - **verify の台帳にテストの argv が無いとき。** loom に `--test` があっても、verify の台帳が `--test` 無しで開かれていると（前の run の `stateDir` を使った、手で `init` した）、verify の `before` は流さずに `before: null` で `complete` する。新しさの照合は満たされないので、loom が同じ呼び出しを繰り返す。verify の status が `complete`・`mode: 'before'`・`before: null` のときは、呼び直さずに `blocked`（`cause: 'verify_without_test'`、理由「verify の台帳にテストの argv が無い。新しい stateDir でやり直す」）で止める。verify の台帳の argv は後から変えられない（`init` だけが受ける）ので、やり直しでは直らないため。
 - **中断の後の再開。** verify の `before`・`full` は、pending があっても `mode` が同じなら何も変えずに受ける（verify の詳細設計の CLI）。loom は中断の前と同じ `command`（`before`・`full`）を返し、続く verify の `next` が開いている段から再開する。loom 側で verify の pending を読んで `command: 'next'` を返す案は、verify の台帳の中を loom が読むことになるので退けた。
 
 ### 実装の後の verify
 
-- `vFullDone` は今のまま（`checks.key` か `e2e.key` が null でない）で、実装の前の実行は `checks`・`e2e` を書かないので、実装の前の結果を full が済んだと読まない。
+- `vFullDone` は `checks.key` か `e2e.key` か `after.key`（#327。固定のファイルが実装の後に落ちると `checks` を流さずに `complete` するため）が null でないこと。実装の前の実行は `checks`・`e2e`・`after` を書かないので、実装の前の結果を full が済んだと読まない。
 - 呼び出しの引数は、台帳があれば `command: 'full'`（今の `next` から変える。実装の前の実行で台帳を開いた run で、verify の `mode` を `full` にするため）。
 
 ### 「verify が落ちた」の読み分け
@@ -318,14 +318,16 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `checks.passed === false`（テストの argv の `T1` を含む） | 落ちた | 今の `verify` の関門 |
 | `e2e.outcome === 'failed'` | 落ちた | 同上 |
 | `before.results[].reason.verdict === 'defect'`（`hash` が今の契約と同じ） | 落ちた | 同上 |
-| `mutants.results` に `survived`（`mutants.key` が今の `impl_key`） | 落ちた | 同上 |
-| `reason.verdict` が `intended` か `environment`、`before.results` の `ok: null`（終了コードが無い。時間切れ・signal・起動の誤り）、`mutants.results` の `unattributed`、`mutants.readable` が偽 | 落ちていない（`environment`・終了コードが無いこと・`unattributed`・読めないことは `unseen` で開示） | — |
+| `mutants.results` に `survived`（`mutants.key` が今の `impl_key`）。#327 の、`T` が全て固定のファイルの単位のものを除く | 落ちた | 同上 |
+| `mutants.results` に、`T` が全て固定のファイルの単位の `survived`（#327） | 落ちていない | retro を呼ばず `needs_input`（項目 `mutants:<unit>:<key>`。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
+| `after.results` に `ok: false`（`after.key` が今の `impl_key`。#327） | 落ちた | 同上 |
+| `reason.verdict` が `intended` か `environment`、`before.results` の `ok: null`（終了コードが無い。時間切れ・signal・起動の誤り）、`mutants.results` の `unattributed`、`mutants.readable` が偽、`after.readable` が偽か `after.results` の `ok: null` | 落ちていない（`environment`・終了コードが無いこと・`unattributed`・読めないことは `unseen` で開示）。ただし #327 の固定のファイルの実装の前の `ok: null`・`readable: false` は `pin_not_green` で止まる（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） | — |
 
-`verifyHasFailure` は上の「今の `verify` の関門」の 4 行を status の欄と test の status で読み、出来事は数えない。実装の前の行は実装の前の関門だけが読む。
+`verifyHasFailure` は上の「今の `verify` の関門」の 5 行（`after` は #327）を status の欄と test の status で読み、出来事は数えない。実装の前の行は実装の前の関門だけが読む。
 
 ### 報告
 
-`complete` で止まるとき、verify の status の `unseen` を 1 件 1 行の文にして報告の `notes` に足す（`LOOM_STATUS_SCHEMA` は変えない）。テストの argv が無いこと、結果を読めなかったこと、写せなかったこと、変異を当てていない単位、`unattributed` の変異、実装の後に書き直したテストが、利用者に届く。報告の形の全体は #334。
+`complete` で止まるとき、verify の status の `unseen` を 1 件 1 行の文にして報告の `notes` に足す（`LOOM_STATUS_SCHEMA` は変えない）。テストの argv が無いこと、結果を読めなかったこと、写せなかったこと、変異を当てていない単位（#327 の固定のファイルを持つ単位は 0 件を拒むので入らない）、`unattributed` の変異、実装の後に書き直したテスト（#327 の固定のファイルは `pin_not_green` で止まるので入らない）、`after` を読めなかったこと（#327）が、利用者に届く。#327 の、`T` が全て固定のファイルの単位で生き残った変異は `notes` でなく `needs_input` の項目で届く。報告の形の全体は #334。
 
 ### 負例のテスト（`tests/loom-router.test.mjs`）
 

@@ -190,7 +190,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 
 - 移設元：`build-core.mjs:216` `testsTodo`、`:335` `submitWrite` のテストの側、`build-cli.mjs:631-660` の受け持ちの照合（ledger へ）。
 - 判断：実装と別の担当・別の体にする（台帳の方式の [モデルと費用](coverage-ledger-method.md#モデルと費用) の起動の原則）。別のスキルに分けるので、同じ Workflow の波に並べる必要も無くなる。
-- 判断：テストを書くのは test の役だけで、test は何も実行しない。検出力を確かめるテスト、振る舞いを変えない変更で今の振る舞いを固定するテスト、設計の前に示した症状を失敗させる再現のテストを、どれも実装より先に書く。流して記録し照らすのは verify の scripts、落ちた理由の判定と変異の選び方は verify の実行役（[スキル verify](#スキル-verify)）。細部は検出力が [#326](../../plugins/loom/skills/verify/references/design.md#テストの検出力326)、振る舞いの固定が #327、再現のテストが #328。
+- 判断：テストを書くのは test の役だけで、test は何も実行しない。検出力を確かめるテスト、振る舞いを変えない変更で今の振る舞いを固定するテスト、設計の前に示した症状を失敗させる再現のテストを、どれも実装より先に書く。流して記録し照らすのは verify の scripts、落ちた理由の判定と変異の選び方は verify の実行役（[スキル verify](#スキル-verify)）。細部は検出力が [#326](../../plugins/loom/skills/verify/references/design.md#テストの検出力326)、振る舞いの固定が [#327](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)、再現のテストが #328。
+- 判断：goal に振る舞い不変（`invariant`）の基準があれば、今の振る舞いを固定するテストのファイル（固定のファイル）を、方式設計の役が設計の契約の単位の `pins` に割り当て、test の役が今の実装を読んで書く。基準ごとに固定のファイルがあるかは design の scripts が方式設計の提出で照らす。固定のファイルが今の実装で緑であることは verify の scripts が実装の前の実行で記録し、実装の後も緑であることは verify の scripts が固定のファイルを 1 つずつ流して記録する。固定のファイルの強さは実装の後の変異で確かめ、固定のファイルだけの単位で生き残れば差し戻さずに利用者に問う（固定のファイルは前後とも緑の記録を持ち、判断するのは変異という追加の証拠だけ）。緑の記録が今の中身のものでなければ（赤のまま・記録が無い・読めない・記録の後に書き換えた）、loom の scripts が implement にも complete にも進まずに止まる。固定は `--test` の argv の結果だけで決まり、型検査と lint（`--check`）は数えない。`--test` が無ければ goal の直後に止まる。役は足さない。細部は [test の詳細設計](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)（#327）。
 
 ### スキル implement
 
@@ -409,7 +410,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 実装の前のテストの実行 | 0 | — | verify の scripts が固定した argv で流す。呼び出しは 1 回増えるが役は起動しない |
 | テストの検出力 | 0 | — | 変異の実行は verify の scripts。落ちた理由の判定と変異の選び方は、既にある実装の後の通しの実行役が兼ねる |
 | 数値の測定と統計 | 0 | — | 両側の測定は固定した argv で scripts が流す。基準値の吟味は上の設計の前の実行役、変更後の吟味は既にある通しの実行役 |
-| 振る舞いの固定、再現のテスト | 0 | — | 既にある test の役が同じ波で書き、流して記録するのは verify の scripts |
+| 振る舞いの固定、再現のテスト | 0 | — | 既にある test の役が同じ波で書き、流して記録するのは verify の scripts。振る舞いの固定（#327）は、実装の後に固定のファイルを 1 つずつ流す `1 + \|pins\|` 回の実行が verify の scripts に増えるが、役は起動しない（[test の詳細設計](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)） |
 | 設計の対案、不確かな単位を先に | 0 | — | 既にある方式設計の役が 2 案と不確かさを書き、並びは implement の scripts |
 | 再発を止める仕組み、司令塔の判断を出来事の源に | 0 | — | 既にある retro の probe の問いに事実と問いを足す。判断の出来事は ledger の scripts が載せる |
 | 原則の索引 | 0 | — | 既にある audit の計画役が読む |
@@ -432,7 +433,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | principle は「いつ使うか」の索引を読み、当てはまる leaf の本文を読んでから使う。読んだ leaf だけを挙げ、変わった判断と対にする | audit の計画役の観点の種（原則を選ぶのは計画役、索引の組み立てと読んでいない原則の拒否は scripts。[スキル audit](#スキル-audit)、#333） | `skills/poteto-mode/SKILL.md` の Non-negotiables と Principles |
 | 変更は、unit・live・perf の検証の欄が全て埋まって初めて検証済みとする。live は具体的な場面と合格条件で現物を動かし、perf は指標・測り方・先に測る基準・失敗とする値を名指す。テストだけでは検証にならない | goal の基準の種類（閉集合と必須項目はスキーマ、種類を付けるのは照合役。[スキル goal](#スキル-goal)、#325） | `skills/poteto-mode/playbooks/multi-phase-plan.md` の手順 4 |
 | 安いテストの道がある不具合では、直す前に失敗するテストを流し、意図した理由で落ちることを確かめる。テストは、振る舞いを壊す編集で落ち、内部だけを変える編集では通るものを残す | test（テストを書く役）、verify（実装の前と後に流し、変異を当てて流すのは scripts、落ちた理由の判定と変異の選び方は実行役）。内部だけの変更で通ることはテストを書く役の判断（[スキル test](#スキル-test)、[#326](../../plugins/loom/skills/verify/references/design.md#テストの検出力326)） | `skills/tdd/SKILL.md`、`skills/principle-test-behavior-not-implementation/SKILL.md` |
-| 振る舞いを変えない変更では、構造を動かす前に今の振る舞いを捉えるテスト・スナップショット・同値性の検査を書く。型検査と lint は固定にならない | goal の基準の種類、test（書く役）、verify（緑の記録と照合は scripts。[スキル test](#スキル-test)、#327） | `skills/poteto-mode/playbooks/refactoring.md` |
+| 振る舞いを変えない変更では、構造を動かす前に今の振る舞いを捉えるテスト・スナップショット・同値性の検査を書く。型検査と lint は固定にならない | goal の基準の種類、design（固定のファイルの割り当ては方式設計の役、有無の照合は scripts）、test（書く役）、verify（実装の前と後の緑の記録は scripts）、loom（緑の記録が今の中身のものかの照合は scripts）（[スキル test](#スキル-test)、[test の詳細設計](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)） | `skills/poteto-mode/playbooks/refactoring.md` |
 | 不具合は自分で再現する。起きなければ引き金の合成・条件の絞り込み・計測で起こし、利用者に頼むのは、届かない具体的な理由を言えるときだけにする。直した後は同じ再現が同じ面で通ることを示し、失敗する再現を修正より先に置く | goal の基準の種類、update の並び（scripts。[スキル loom](#スキル-loom)）、verify（症状を起こして示すのは実行役、再現のテストを修正の前後に流すのは scripts。[スキル verify](#スキル-verify)）、test（示した症状を失敗する再現のテストに書く役。[スキル test](#スキル-test)、#328） | `skills/poteto-mode/playbooks/bug-fix.md`、`skills/principle-sequence-verifiable-units/SKILL.md` |
 | 数値は、測る前に判断を変える結果とノイズの床を決め、基準を先に測り、報告や判断の前に吟味する（制限要因・両側の調整・限界・エラー・再現性・重要さ・処理が走ったか）。判定は速い・遅い・差なし・判断不能 | goal の基準の種類、verify（測定と統計は scripts、吟味は実行役で、基準値は設計の前、変更後は実装の後。[スキル verify](#スキル-verify)、#329） | `skills/benchmark-checklist/SKILL.md`、`skills/principle-explain-the-number/SKILL.md`、`skills/poteto-mode/playbooks/perf-issue.md` の 1 節 |
 | 書く前に変更が触るシステムを辿り、異なる 2 つの形を描いて、状態の持ち主が 1 つ・やり方が 1 つ・呼び出し側の知ることが最も少ない形を選ぶ。前例の無い構造上の判断では、確定の前に 2〜3 の競合する試作を並べて比べる | design（描いて選ぶのは方式設計の役、欠けを拒むのは scripts。[スキル design](#スキル-design)、#331） | `skills/architect/SKILL.md`、`skills/principle-exhaust-the-design-space/SKILL.md` |
