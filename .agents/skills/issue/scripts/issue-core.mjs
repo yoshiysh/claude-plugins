@@ -68,20 +68,23 @@ const STOP = '\\s`\'"()\\[\\]{}<>（）「」『』【】、。，：；！？'
 const ABS_RE = new RegExp(`(?<![\\w.~-])(?:file://(?:localhost)?)?/(?:${ROOTS})/[^${STOP}]+`, 'g')
 export const ABS_PLACEHOLDER = '（絶対 path）'
 const HOME_ROOTS = new Set(['Users', 'home'])
-// 本文の中の絶対 path の語を、最後の要素に置き換える。home の直下の 1 段まで（/Users/alice）は利用者名なので決まった置き字にする。
+// 本文の中の絶対 path の語を、最後の要素に置き換える。最後の要素が home の直下（/Users/alice、/mnt/c/Users/alice）なら利用者名なので決まった置き字にする。
 export function scrubAbsolute(text) {
   return text.replace(ABS_RE, (m) => {
     const parts = m.replace(/^file:\/\/(?:localhost)?/, '').split('/').filter(Boolean)
-    return parts.length <= 2 && HOME_ROOTS.has(parts[0]) ? ABS_PLACEHOLDER : parts[parts.length - 1]
+    return parts.length >= 2 && HOME_ROOTS.has(parts[parts.length - 2]) ? ABS_PLACEHOLDER : parts[parts.length - 1]
   })
 }
+const ROOT_START_RE = new RegExp(`(?<![\\w.~-])/(?:${ROOTS})/`)
 const RESIDUE_RE = new RegExp(`/(?:${ROOTS})/`)
-// 置き換えの後に残った絶対 path の形。http(s) の URL は除き、他の scheme（file:・vscode: など）の中も拾う。
+// 置き換えの後に残った絶対 path の形。語の始まりの root と、http(s) 以外の scheme（file:・vscode: など）の中の root を拾う。
+// 語の途中の root（API の経路 /api/home/feed）は拾わない。
 export function absoluteResidue(text) {
-  return text.replace(/https?:\/\/[^\s]+/g, ' ').split(new RegExp(`[${STOP}]+`)).filter((tok) => RESIDUE_RE.test(tok) && (tok.includes(':/') || /(^|[^\w.~-])\/(?:[A-Za-z]+)\//.test(tok)))
+  return text.replace(/https?:\/\/[^\s]+/g, ' ').split(new RegExp(`[${STOP}]+`))
+    .filter((tok) => ROOT_START_RE.test(tok) || (tok.includes(':/') && RESIDUE_RE.test(tok)))
 }
-// 置き換えの前の本文で、root の直下の 1 段の後に空白が続く path（/Users/John Smith/…）。置き換えると利用者名の後半が残るので止める。
-const SPACED_RE = new RegExp(`(?<![\\w.~-])(?:file://(?:localhost)?)?/(?:${ROOTS})/[^${STOP}/]+ [^${STOP}/]+/`, 'g')
+// 置き換えの前の本文で、home の直下の名前に空白が続く path（/Users/John Smith/…、/mnt/c/Users/John Smith）。置き換えると名前の後半が残るので止める。
+const SPACED_RE = new RegExp(`(?<![\\w.~-])(?:file://(?:localhost)?)?/(?:(?:${ROOTS})(?:/[^${STOP}/]+)*?/)?(?:Users|home)/[^${STOP}/]+(?: [^${STOP}/]+)+`, 'g')
 export const spacedAbsolute = (text) => text.match(SPACED_RE) || []
 
 const firstLine = (s) => Array.from(String(s).split('\n')[0].trim()).slice(0, TITLE_MAX).join('')

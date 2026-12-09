@@ -71,11 +71,12 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
   - 依存する phase の Issue は `{{phase:<id>}}` の置き場で描き、作るときに `#<番号>` へ置き換える。依存先は位相順で先にできている。
 - phase が 1 つなら親だけを作る。このとき親の本文の末尾に、その phase の本文（目的を除く）を足す。
 - 目印: 本文の最後の行を `<!-- loom-issue <marker> <鍵> -->` にする。
-- 絶対 path: 作業ツリーの外の root（`Users`・`home`・`private`・`tmp`・`var`・`root`・`Volumes`・`opt`・`mnt`・`etc`・`srv`・`workspaces`・`Library`・`media`・`run`・`nix`）の後に 1 段以上続く path の語を、最後の要素（ファイルの名前）に置き換える。
-  - 語の始まりは、英数字・`.`・`~`・`-` 以外の文字の後（全角の句読点・括弧の後を含む）。`file://`・`file://localhost` の前置きも語に含める。語は空白・引用符・括弧（全角を含む）・読点・句点で切る。
-  - `/Users/<名前>`・`/home/<名前>` だけの語は利用者名なので、`（絶対 path）` に置き換える。
-  - root で始まらない `/` の語（`/api/v1/…`・`/healthz`）と、root だけの語（`/run`）は変えない。
-  - 次のどちらかなら下書きを書かず `blocked`（`cause: "absolute_path"`）。置き換えの後に、http(s) 以外の URL の中（`vscode://file/Users/…`）などに root の形が残る。置き換えの前に、root の直下の 1 段の後に空白が続く（`/Users/John Smith/…`。置き換えると名前の後半が残る）。
+- 絶対 path: 作業ツリーの外とみなす root（`issue-core.mjs` の `ROOTS`）の 1 つで始まり、その後に 1 段以上続く path の語を、最後の要素（ファイルの名前）に置き換える。
+  - 語は `issue-core.mjs` の `ABS_RE` のとおりに切る（英数字などの直後は語の始まりにしない。`file://` の前置きを含める。空白・引用符・括弧・句読点で終える）。
+  - 最後の要素が `Users`・`home` の直下（`/Users/<名前>`・`/mnt/c/Users/<名前>`）なら利用者名なので、`（絶対 path）` に置き換える。
+  - 語の途中の root（`/api/home/feed`・`/static/media/x.png`）、root で始まらない `/` の語（`/healthz`）、root だけの語（`/run`）は変えない。
+  - 次のどちらかなら下書きを書かず `blocked`（`cause: "absolute_path"`）。置き換えの後に、語の始まりの root か、http(s) 以外の URL の中（`vscode://file/Users/…`）の root が残る。置き換えの前に、`Users`・`home` の直下の名前に空白が続く（`/Users/John Smith`。置き換えると名前の後半が残る。名前の後に空白と文が続く `/Users/alice は…` も止める）。
+  - 限界: 列挙に無い root の下の path（`/data/…`・`/usr/…`）は置き換えず本文に残る。loom-issue.md「作業ツリーの外の絶対 path は置き換える」は、この列挙の範囲で満たす。
 - 長さ: GitHub の本文の上限（65536 字）を超える本文があれば `blocked`（`cause: "too_long"`）。本文を分けない。
 
 ## 承認
@@ -164,7 +165,8 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 - 一覧は 1 ページ（100 件）だけを読む。`since` で絞るので、run の間に 100 件より多くの Issue が更新された repo では目印を見落とす。この限界は SKILL.md に書く。
 - `since` は `init` の時刻の 1 日前にする。手元の時計が GitHub より進んでいても、作った直後の Issue を一覧から落とさないため。
 - 偽の `gh` の一覧は `since`・`state`・`per_page` を見ずに全件を返す。一覧の 1 ページの限界と並びの順は、テストでは見えない。
-- 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認（loom-issue.md「未確認の前提」）。
+- 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認（loom-issue.md「未確認の前提」）。sub-issue の一覧が並び（priority）の順で返ることも、GitHub の文書に書かれておらず未確認。`orderMoves` と完了の照合はこの順を前提にする。
+- 人が phase の Issue を別の親へ移していると、結ぶ呼び出しは 422 で拒まれうる（`replace_parent` を付けない）。`gh_failed` で止まり、呼び直しても同じなので、利用者が戻す。
 
 ## 形式モデル
 
@@ -179,7 +181,7 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 
 - `scripts/render.test.mjs`: 描画（並び・置き場・目印・確かめ方・phase 1 つ・絶対 path の表・長さ）、下書きの指紋、`orderMoves` の全ての並べ替えからの収束。
 - `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する（`create`・`update`・`link`・`order` と、読むだけの `get`）。
-- 完了の前の sub-issue の読み直しは、手順の誤りへの守りで、それだけを外した変異はテストで落ちない（2 で揃えた後に人が並びを変える、を 1 回の `next` の中で再現できないため）。
+- 完了の前の sub-issue の読み直しは手順の誤りへの守りで、それだけを外した変異を落とすテストは無い（偽の `gh` に、2 の後の sub-issue の一覧の読み出しで並びを変える注入を足せば書けるが、足していない）。
 - 子 process の数を抑えるため、通しの run は 1 つの fixture の中で状況をつなげて確かめる。
 
 ## 公開までの置き場

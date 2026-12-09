@@ -86,12 +86,18 @@ test('絶対 path は最後の要素に置き換え、置き換えで消えな�
     // home の直下の 1 段は利用者名なので決まった置き字にする。
     ['/Users/alice', `${ABS_PLACEHOLDER}`],
     ['/home/bob/', `${ABS_PLACEHOLDER}`],
+    ['/mnt/c/Users/alice', `${ABS_PLACEHOLDER}`],
+    ['/mnt/c/Users/alice/x.md', 'x.md'],
     // 変えない: root で始まらない経路、root だけの語、相対 path、http(s) の URL。
     ['`GET /api/v1/users/{id}`', '`GET /api/v1/users/{id}`'],
     ['`/healthz`', '`/healthz`'],
     ['/run を呼ぶ', '/run を呼ぶ'],
     ['src/var/x', 'src/var/x'],
     ['https://example.com/Users/x', 'https://example.com/Users/x'],
+    // 語の途中の root（API の経路・静的ファイルの経路）も変えず、止めもしない。
+    ['`GET /api/home/feed`', '`GET /api/home/feed`'],
+    ['/static/media/logo.png', '/static/media/logo.png'],
+    ['/v1/run/123', '/v1/run/123'],
   ]
   for (const [input, want] of cases) {
     assert.equal(scrubAbsolute(input), want, input)
@@ -103,7 +109,14 @@ test('絶対 path は最後の要素に置き換え、置き換えで消えな�
   assert.deepEqual(r.problems.map((p) => p.cause), ['absolute_path'])
   assert.match(r.problems[0].detail, /^phase:P2: /)
   // home の直下の 1 段の後に空白が続く path は、置き換えると利用者名の後半が残るので止める。
-  assert.deepEqual(spacedAbsolute('/Users/John Smith/plans/x.md'), ['/Users/John Smith/'])
+  for (const [input, want] of [
+    ['/Users/John Smith/plans/x.md', '/Users/John Smith'],
+    ['/Users/John Smith', '/Users/John Smith'],
+    ['/Users/Mary Jane Watson/x.md', '/Users/Mary Jane Watson'],
+    ['/mnt/c/Users/John Smith/plan.md', '/mnt/c/Users/John Smith'],
+  ]) assert.deepEqual(spacedAbsolute(input), [want], input)
+  // home の外の path の後の文は止めない。
+  for (const input of ['/var/log and/or stdout', '/tmp/in.csv を読み/書きする', '/api/home/feed bar']) assert.deepEqual(spacedAbsolute(input), [], input)
   const sp = draw({ docs: { U2: '# U2\n\n/Users/John Smith/plans/x.md\n' } })
   assert.deepEqual(sp.problems.map((p) => p.cause), ['absolute_path'])
 })

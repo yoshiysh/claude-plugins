@@ -23,7 +23,7 @@ disable-model-invocation: true
 ## 位置づけ
 
 - 役（Workflow）を持たない。本文は scripts が goal と design の契約から描く。
-- GitHub への書き込みは、利用者が承認した下書き（指紋で結ぶ）にある操作だけ。承認は利用者から受け、自分で `answer` を作らない。
+- GitHub への書き込みは、利用者が承認した下書き（指紋で結ぶ）の Issue を、その下書きのとおりに作り・直し・結び・並べる操作だけ。承認は利用者から受け、自分で `answer` を作らない。
 - 閉じる・開き直す・消す操作は持たない。
 
 ## 手順
@@ -42,6 +42,7 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
      - `approve`: `out/issue/draft.json` の題・本文・操作（`op` の `create`・`update`・`keep`、親に結ぶ `link`、並びで動かす `reorder`）を利用者に示し、承認を受けたら `CLI answer --state <stateDir> --id approve --text <draft_hash>` を流して 2 に戻る。承認が無ければ止まる。
      - `edited:<鍵>`・`closed:<鍵>`・`removed:<鍵>`: その Issue を変えない問い。利用者が受け流すと決めたら `CLI dismiss --state <stateDir> --id <問いの id> --reason <理由>` を流して 2 に戻る。
    - `blocked`: `cause` と `reasons` を報告して止まる。`precondition` は goal か design をやり直す。`gh_failed` は原因を直してから 2 を呼び直せば、記録の続きから流れる。`sub_issues_unavailable` はその repo で sub-issue が使えない。
+   - 終了状態が 0 でない（JSON の `stop` が無い）: 出力を報告して止まる。完了の前の照合で GitHub の sub-issue の並びが合わなかった場合を含む。
 3. 設計が変わったら 2 を呼び直す（同期）。
 
 ## 出力
@@ -56,7 +57,8 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
 - 落ちた後に目印で採った Issue の本文が今の設計と違えば、人が直した本文と同じに `edited:<鍵>` を問う（設計を変えただけでも問う）。
 - 承認した下書きのままなら、人が外した・並べ替えた sub-issue は問わずに結び直し、並べ直す。
 - 絶対 path は決まった root（`/Users`・`/home`・`/tmp` など）の下だけを置き換える。他の root の下の path は本文に残る。
-- 本物の repo での通しと、作った直後の Issue が一覧に返ることは未確認。
+- 人が phase の Issue を別の親の sub-issue へ移すと、結び直しが GitHub に拒まれ `gh_failed` が続く。元の親へ戻すか、その phase を設計から外す。
+- 本物の repo での通しと、作った直後の Issue が一覧に返ること、sub-issue の一覧が並びの順で返ることは未確認。
 
 ## 参照
 
