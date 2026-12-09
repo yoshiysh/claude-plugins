@@ -22,7 +22,7 @@
 
 ## design の phase
 
-- 判断：方式設計の役は、単位を phase（1 つの PR として着地させる束）にまとめ、phase ごとに目的を 1 文で書く（決定 9）。単位は「1 体が 1 回で設計・実装・検査できる大きさ」で、PR として単独で着地できる大きさとは違うので、単位をそのまま Issue に写さない。scripts は、全ての単位がちょうど 1 つの phase に入ること、単位の `depends_on` の先と `test_uses` の持ち主が同じ phase か前の phase にあることを照らし、合わなければ方式設計を受理しない。持ち主の無い `test_uses`（どの単位も持たない既存のテストやファイル）は照らさない。phase の id は方式設計の役が付け、方式設計のやり直しでは既にある id を保つ（issue は id で Issue と対応づける）。phase は mode によらず毎回書く（plan のときだけ書く分岐を置かない）。implement の順は今のまま依存の順で、phase は変えない。
+- 判断：方式設計の役は、単位を phase（1 つの PR として着地させる束）にまとめ、phase ごとに目的を 1 文で書き、依存する phase を挙げる（決定 9）。phase どうしは線形の順でなく依存のグラフで、どの phase にも依存しない phase は trunk から独立に分かれて着地できる（pstack の一次の依存のグラフ）。単位は「1 体が 1 回で設計・実装・検査できる大きさ」で、PR として単独で着地できる大きさとは違うので、単位をそのまま Issue に写さない。scripts は、全ての単位がちょうど 1 つの phase に入ること、phase の依存が閉路を作らず、挙げた phase が実在すること、単位の `depends_on` の先と `test_uses` の持ち主が、同じ phase か、その phase が推移的に依存する phase にあることを照らし、合わなければ方式設計を受理しない。持ち主の無い `test_uses`（どの単位も持たない既存のテストやファイル）は照らさない。phase の id は方式設計の役が付け、方式設計のやり直しでは既にある id を保つ（issue は id で Issue と対応づける）。phase は mode によらず毎回書く（plan のときだけ書く分岐を置かない）。implement の順は今のまま依存の順で、phase は変えない。
 - 判断：phase は design の版に入れず、別の指紋（phase の指紋）を契約に持つ。版に入れると、束ね方だけの変更で test と implement が古いと判じられて呼び直されるため（loom の `next` は design の版の一致で古さを判じる）。issue は design の版と phase の指紋の両方に結ぶ。契約の欄の名前は、audit の段（`--phase`・`phase.json`）と混ざらない名にする（下の層）。
 - 判断：完了のとき、設計の写しを `out/design/` へ出し、各ファイルの指紋を契約の `files` に書く。今は、契約の `files`・`arch_file`・`units[].file` が `<stateDir>/design/docs/` の絶対 path で（`design-core.mjs`）、ほかのスキルがその path をそのまま読んでいる。loom は `files` を設計の検査の対象にし（`loom-cli.mjs`）、test・implement・verify は `arch_file` と `units[].file` を役に渡す。`design/docs/` は `next` のたびに描き直す design 自身の置き場なので、読む時点によっては、契約の版より新しい、照合していない設計書を読むことになる。完了の時点の写しを `out/design/` に置き、3 つの欄をその写しと指紋を指す形に変え、読み手を全てそちらへ移す（S12）。移し終えたら、`design/docs/` を指す path を、design のほかのスキルの scripts も契約も持たない（INV-4 を、置き場の規則としてだけでなく契約の形で守る）。
 
@@ -32,16 +32,19 @@
 - 判断：入力は goal と design の契約だけにする（決定 9）。init は、goal の契約が無いか照合済みでない（ledger の `goalVerified`）、受け止められていない成果が残る、design の status が complete でない、design の契約の goal の版が goal の契約の版と違う、契約の `files` の指紋が中身と合わない、のどれかなら拒む。loom は issue の前に、audit・design の前と同じく goal の `next` を前置きに流し、引用元の鮮度を確かめる。goal を飛ばす経路や、外の計画から直接 Issue を書く経路を置かない。外の計画は goal と design の入力として通り、Issue に載る中身は全て照合を通ったものになる。
 - 判断：本文は役に書かせず、scripts が契約から描く。中身は goal と design が照合済みで、役に書き直させると照合していない文が Issue に入るため（[責務の境界の基準](loom.md#責務の境界の基準) の、静的に決まるものはコードにする規則）。このスキルは役を持たず、起動数を増やさない。
   - 親の Issue：目標、受け入れ基準（種類つき）、制約、phase の一覧（順・目的・依存する phase）、単位をまたぐ境界の約束の要約。
-  - phase の sub-issue：phase の目的、依存する phase の Issue の番号、含む単位ごとの責務・持つファイル・テストのファイル・効く基準の本文、単位ごとの詳細設計（受け入れ・振る舞い・ケース）、確かめ方（受け入れとテストのファイル）。
+  - phase の sub-issue：phase の目的、依存する phase の Issue の番号、含む単位ごとの責務・持つファイル・テストのファイル・効く基準の本文、単位ごとの詳細設計（受け入れ・振る舞い・ケース）、確かめ方。確かめ方は、phase の単位が効く受け入れ基準ごとのチェックボックスで、基準の種類（再現・振る舞い不変・数値・種類なし）と種類の必須項目（数値なら指標・測り方・基準値・失敗とする値）を写す。種類の無い確かめ方の欄を issue が作り足さない。テストのファイルは、そのチェックボックスの下に並べる。
 - 判断：本文は手元の path を指さない。`stateDir` は作業ツリーの外にあって消えうるので、Issue だけを読んで作業に移れるように、設計書の中身を本文に写す。設計書は design が完了のときに `out/design/` へ出した写しで（[スキル design](#design-の-phase)）、issue の scripts は ledger の読み出しの API 越しに、契約の `files` の指紋と照らして読む（INV-2・INV-4）。今の ledger の読み出しは契約の JSON だけを返すので、同じスキルの `out/<skill>/` にあって契約の `files` に指紋つきで挙がったファイルだけを読む口を ledger に足す（S12）。挙がっていないファイル、`out/<skill>/` の外を指すもの、指紋の合わないものは拒む。写しには前提の path（入力の絶対 path、update の基準値の path）が入りうるので、作業ツリーの外の絶対 path はファイルの名前に置き換え、描いた本文に絶対 path が残れば発行しない。
 - 判断：phase が 1 つなら、親の Issue だけを作り、sub-issue を作らない。分けて追う対象が無いため。このとき親の本文に、sub-issue に載せる中身（単位ごとの責務・ファイル・詳細設計・確かめ方）も載せる。判定は phase の数だけで決まり、役は判断しない。同期で phase が 1 から増えたら、親の本文を描き直し、新しい phase の sub-issue を作る（どちらも承認の後）。
-- 判断：作る順は、親、次に phase を依存の順にする。依存先の phase の Issue は先にできているので、本文に番号を書いてから作れ、作った後に本文を直す往復が要らない。sub-issue の並びも依存の順にする。
+- 判断：作る順は、親、次に phase を依存のグラフの位相順（同じ位置では方式設計の役が書いた順）にする。依存先の phase の Issue は先にできているので、本文に番号を書いてから作れ、作った後に本文を直す往復が要らない。sub-issue の並びも同じ順にする。親の本文の phase の一覧には、依存のグラフ（どの phase が独立に着地でき、どれがどれを待つか）を載せる。
 - 判断：作る前に承認を取る。Issue の作成は外から見える操作なので、描いた下書きを `out/issue/` に書いて needs_input で止め、利用者の answer を受けてから `gh` を流す。承認は下書きの指紋に結び、承認の後に goal か design の版、phase の指紋が変わったら承認を無効にして描き直す。answer は、ほかの needs_input と同じく loom が利用者へ中継して受けたものだけを使い、司令塔が自分で answer を書かない（[スキル loom](loom.md#スキル-loom) の回答の規則）。
 - 判断：途中で落ちても二重に作らない。sub-issue 1 件の外への操作は、作る・親に結ぶ（`addSubIssue`）・並べる（`reprioritizeSubIssue`）の 3 つで、操作ごとに終わったことを番号と本文の指紋とともに契約に書く。呼び直しは、記録の残りの操作から続ける。作った後、記録の前に落ちた場合に備え、本文に run と phase の目印を埋め、続ける前に親の sub-issue の一覧と、repo の Issue の一覧（search ではなく、作った時刻より後の一覧）から目印を探す。search の索引の遅れで見落とさないため。
 - 判断：設計が変わったら同期する。同期を起こすのは plan の `stateDir` で plan（か issue の単独）を呼び直したときだけで、phase ごとの実装の run は issue を呼ばない。design の版か phase の指紋が変わったら描き直し、phase の id で既にある Issue と対応づける。本文の指紋が変わった開いている Issue は、承認の後に本文を更新する。GitHub 上の今の本文の指紋が記録と違う（人が直した）ときは上書きせず needs_input で返す。新しい id の phase は承認の後に作る。閉じた Issue の phase が変わったとき、id が消えたときは needs_input で利用者に返し、自分では閉じない・開き直さない・消さない。どれも他の人に見える操作で、戻せないため。
 - 判断：sub-issue を作れない repo（API が無い、権限が無い）では blocked で止める。親の Issue のタスクリストで代える経路を置かない（決定 9）。
 - 判断：description の境界。issue は「固定した目標と設計から Issue を作る・同期する」だけを受ける。計画を立てることは goal と design、計画から Issue までの通しは router の plan、決めきれない論点の裁定を起票することは prd-spec が受ける。prd-spec の起票は、要求文書の保持規則ごとの Issue の一覧で、phase の構造を持たないので、issue に寄せない。
-- pstack：複数の PR に分かれる作業の計画（出典 `skills/poteto-mode/playbooks/multi-phase-plan.md`。[pstack から取り込む知見](loom.md#pstack-から取り込む知見)）。
+- pstack：複数の PR に分かれる作業の計画（出典 `skills/poteto-mode/playbooks/multi-phase-plan.md`。[pstack から取り込む知見](loom.md#pstack-から取り込む知見)）。一次（`https://raw.githubusercontent.com/cursor/plugins/main/harness/pstack/claude-code/skills/poteto-mode/playbooks/multi-phase-plan.md`、2026-12-09 に読んだ。commit は表示されない）と照らした。
+  - 取り込む：計画だけを成果物にし実装しないこと、PR ごとの依存・触るファイル・1 つの変更・見える結果・確かめ方、依存のグラフ（trunk から独立に分かれるものを示す）、1〜2 ファイルで方針が明らかなら計画しないこと、実行は明示の指示で始めること。
+  - 一次と違えるもの：一次の成果物は手元の計画のファイルで、Issue に触れない。利用者が Issue と sub-issue にすると決めた（決定 9）。計画しない条件は、役に判断させず phase の数で静的に決める（[loom の判断](loom.md#pstack-から取り込む知見)）。
+  - 取り込まないもの：操作を変える PR を利用者のレビューの後にだけ merge する集合（review-gated set）を issue は分けない。どの PR が操作を変えるかは役の判断で、issue は役を持たないため。merge の可否は PR のレビューで決まる。未決の問いを試作で先に決めること（一次の prototype の playbook）は issue に置かない。未決の問いは goal と design の needs_input で決め、issue は照合を通った後の契約だけを読むため。
 
 **退けた案。**
 - 単位を 1 つずつ sub-issue にする：単位は 1 体の作業の大きさで、PR の大きさではない。依存する単位のテストがそろわないと単独で着地できない単位もある。
@@ -58,7 +61,7 @@
 - やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出し、契約の `files`・`arch_file`・`units[].file` をその写しと指紋を指す新しい形にする。今の読み手（loom の設計の検査の対象、test・implement・verify が役に渡す `arch_file` と `units[].file`）を新しい形へ移し、`plugins/loom/skills/design/references/design.md` の下流の読み方の記述を直す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。issue の frontmatter と `agents/openai.yaml` で呼び出し候補から隠し、router の SKILL.md の索引に issue の行を足す。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
 - 完了の条件：
   - design の契約：`files`・`arch_file`・`units[].file` が全て `out/design/` の写しを指し、指紋が中身と合う。loom・test・implement・verify の scripts と契約に `design/docs/` を指す path が無いことを、INV-4 の静的な検査（今は ledger の外の `readLog` の参照を違反にする）に、design のほかのスキルの scripts での `design/docs` の参照を違反にする規則を足して確かめる。読み手を移した後も、既にある loom・test・implement・verify のテストが通る。
-  - design：phase に入らない単位、後の phase の単位に依存する単位、後の phase にあるテストの持ち主を使う単位を含む方式設計を、それぞれ受理しない。
+  - design：phase に入らない単位、2 つの phase に入る単位、閉路のある phase の依存、実在しない phase への依存、自分の phase が推移的に依存しない phase の単位に依存する単位、そうした phase にあるテストの持ち主を使う単位を含む方式設計を、それぞれ受理しない。互いに依存しない 2 つの phase（trunk から独立に分かれるもの）は受理する。
   - issue：`gh` を PATH の差し替えに置いた fixture で、次を確かめる。承認の前に `gh` を呼ばない。作成の途中で落とした run を呼び直しても二重に作らない（記録の前に落ちた場合を含む）。design の版を変えた run で、本文が変わった開いている Issue だけを更新し、閉じた Issue の変更・消えた phase・GitHub 上で人が直した本文で needs_input を返す。sub-issue の作成・結び・並べの失敗で blocked になり、呼び直しで残りの操作から続く。phase が 1 つなら sub-issue を作らず、親に詳細設計が載る。本文に絶対 path が無い。指紋の合わない設計書の写しで init を拒む。
   - issue の発行・再開・同期の状態機械を形式モデルに書き、TLC で不変条件（二重に作らない、結ばれない子を残したまま complete にしない、承認の前に作らない・変えない、閉じた Issue と人が直した本文を変えない）を照らし、規則を壊した変異で落ちることを示す。モデルは 1 run の中の作る・結ぶ・並べる・本文の更新と、各操作の後の落ちを持ち、phase の数と呼び直しの回数を小さく区切る。GitHub の側の遅れ・失敗の種類と、answer が利用者から来たことはモデルの外で、fixture とレビューで見る（モデルとの対応・探索範囲・未検証の部分を S12 の成果に書く）。
   - loom：plan の小さい fixture が issue の complete で止まり、test・implement・verify を呼ばない。
@@ -69,7 +72,6 @@
 
 | 前提 | 確かめ方 | 違ったときの扱い |
 |---|---|---|
-| pstack の multi-phase-plan の中身（PR ごとの節・計画しない条件・実行の始め方）が、[pstack から取り込む知見](loom.md#pstack-から取り込む知見) の行のとおりである。行は第三者の解説から書き、一次を読んでいない | S12 の前に一次の `skills/poteto-mode/playbooks/multi-phase-plan.md` を読む | 知見の行と、loom の判断の「計画しない」の行を一次に合わせて直す |
 | GitHub の Issue の一覧の API が、作った直後の Issue を目印つきで返す（search の索引の遅れを避けられる） | S12 で、作った直後に一覧から目印を探す最小の run を、使い捨ての repo で流す | 返らないなら、作る前に契約へ「作りかけ」を書き、呼び直しは needs_input で利用者に確かめる |
 | `gh` から sub-issue を作り、並べられる（GraphQL の `addSubIssue`・`reprioritizeSubIssue` があることは 2026-12-09 に確かめた。`gh` の版ごとの専用の口の有無は確かめていない） | S12 で、`gh api` で親と子を作って並べる最小の run を、利用者が承認した使い捨ての repo で流す | 作れない環境は blocked で止める（[スキル issue](#スキル-issue)） |
 | 方式設計の役が、phase を PR として見られる大きさに切れる | S12 の fixture と、最初の数回の実際の run で phase ごとの単位とファイルの数を見る | phase の大きさの上限（単位かファイルの数）を scripts で照らす |
