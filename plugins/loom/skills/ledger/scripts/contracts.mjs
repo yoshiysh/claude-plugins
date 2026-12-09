@@ -385,8 +385,41 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
   notes: list(str),
 })
 
+// issue の契約（issue の references/design.md「契約ファイル」。S12 の 3）。鍵は 'parent' か 'phase:<id>'。
+const HASH16 = { type: 'string', pattern: /^[0-9a-f]{16}$/ }
+const ISSUE_KEY = { type: 'string', pattern: /^(parent|phase:.+)$/ }
+export const ISSUE_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  repo: { type: 'string', pattern: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/ },
+  marker: { type: 'string', pattern: /^[0-9a-f]{12}$/ },
+  goal_version: text,
+  design_version: text,
+  landings_version: text,
+  approved: orNull(HASH16),
+  issues: list(obj({
+    key: ISSUE_KEY,
+    number: { type: 'int', min: 1 },
+    id: { type: 'int', min: 1 },
+    body_hash: orNull(HASH16),
+    linked: bool,
+    ordered: bool,
+    state: { type: 'string', enum: ['open', 'closed'] },
+  })),
+})
+export const ISSUE_DRAFT_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  hash: HASH16,
+  goal_version: text,
+  design_version: text,
+  landings_version: text,
+  items: list(obj({
+    key: ISSUE_KEY, title: text, body: text, op: { type: 'string', enum: ['create', 'update', 'keep'] }, number: orNull({ type: 'int', min: 1 }),
+    link: bool, reorder: bool, // 親に結ぶ・sub-issue の並びで動かす
+  })),
+})
+
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
-const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
+const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -402,6 +435,8 @@ export const REGISTRY = Object.freeze([
   { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
   { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false, attached: true },
+  { kind: 'ISSUE', dir: 'issue', file: 'issue.json', schema: ISSUE_SCHEMA, status: false },
+  { kind: 'ISSUE_DRAFT', dir: 'issue', file: 'draft.json', schema: ISSUE_DRAFT_SCHEMA, status: false },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

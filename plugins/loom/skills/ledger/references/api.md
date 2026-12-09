@@ -101,6 +101,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
 | `unitInvariants(goal, unit) → [{ id, text }]` | goal が null か `unit.pins` が空なら空。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準の `id` と `text`（`criteria` の順） |
+| `contentHash(buf) → string` | 中身の指紋（sha256 の 16 進の先頭 16 字）。添付の `hash` と同じ式で、issue が下書きと本文の指紋に使う（S12） |
 | `LedgerError` | 拒否。`extra.busy` が true なら lock の待ち切れ。各スキルの CLI はこれを自分の終了状態（今の 2・3）に写す |
 | `MAX_ATTEMPTS`（2）・`UNIT_MAX_BYTES`（500000） | 今の値のまま |
 | `addEvent(L, { stage, kind, text, ref = null, unit = null }) → event` | 出来事を `L.events` に足す。形は 1 つに決める（下の「出来事の形」） |
@@ -221,7 +222,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
 | `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode`・`cycle_limit`・`skills`・`skipped_audits`・`unverified`・`notes`。S9 で登録） |
 | `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、Lean で照合済みの契約版 `verified_goal_version`（任意）を加える |
-| `DESIGN_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
+| `DESIGN_STATUS`・`PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」。`before.pins` と実装の後の段 `after` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
@@ -232,6 +233,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
+| `ISSUE` | `out/issue/issue.json` | `ISSUE_SCHEMA`（repo・目印・最後に complete まで同期した版・承認の指紋・鍵ごとの Issue の番号と本文の指紋（採った本文が描画と違えば null）と結び・並び・状態。S12 で登録。形は issue の references/design.md「契約ファイル」（issue は未公開で、公開の後にリンクにする）） |
+| `ISSUE_DRAFT` | `out/issue/draft.json` | `ISSUE_DRAFT_SCHEMA`（承認を求める下書き。指紋・拠った版・鍵ごとの題・本文・操作と、親に結ぶか・並びで動かすか。S12 で登録） |
 
 **goal の契約（`goal.json`）。**
 

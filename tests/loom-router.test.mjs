@@ -18,7 +18,7 @@ import {
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILLS_ROOT = path.join(ROOT, '.agents', 'skills')
-const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate']
+const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue']
 
 function tmp(t, prefix = 'loom-router-') {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)))
@@ -655,7 +655,7 @@ test('旧 Loom 実行の再開時は後段より先に Goal の Lean 照合を�
   assert.notEqual(run(['next', '--state', state]).output.skill, 'goal')
 })
 
-test('全 11 スキルの description: 依頼例が重複せず（router を含む）、router 以外は通し依頼（loom:router）を対象外に持つ', () => {
+test('全 12 スキルの description: 依頼例が重複せず（router を含む）、router 以外は通し依頼（loom:router）を対象外に持つ', () => {
   const examples = new Map() // example -> skill
   for (const name of LOOM_NAMES) {
     const md = readFileSync(path.join(SKILLS_ROOT, name, 'SKILL.md'), 'utf8')
