@@ -90,6 +90,7 @@ function setupPowerRun(t, { units = null } = {}) {
     schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
     arch_file: path.join(docs, '_architecture.md'), files: [path.join(docs, '_architecture.md'), path.join(docs, 'U1.md')],
     units: all, contracts: [], copies: [],
+    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: all.map((u) => u.id) }], landings_version: 'lv1',
   })
   putContract(state, 'design', 'status.json', statusOf())
   const r = loom('init', '--state', state, '--mode', 'create', '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', 'impl', '--test', JSON.stringify(TEST_ARGV))

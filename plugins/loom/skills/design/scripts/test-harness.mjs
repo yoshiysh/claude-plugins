@@ -110,6 +110,10 @@ export function defaultArch(inputs) {
       },
     ],
     copies: [],
+    landings: [
+      { id: 'L1', purpose: 'トークンの検証を入れる', depends_on: [], units: ['U1'] },
+      { id: 'L2', purpose: 'CLI の入口を入れる', depends_on: ['L1'], units: ['U2'] },
+    ],
     inputs_read: [],
     inputs_not_read: (inputs.input_paths || []).map((p) => ({ path: p, reason: 'テスト既定で未読申告' })),
     questions: [],
