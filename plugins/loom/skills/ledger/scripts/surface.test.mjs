@@ -29,6 +29,8 @@ const EXPECTED = {
     'CRITERION_KINDS',
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
     'pinSets', 'invariantIds', 'unitInvariants',
+    // GitHub の repo の形（loom の references/design.md「mode plan」）。
+    'GH_REPO_RE',
   ],
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT']

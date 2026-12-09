@@ -373,7 +373,7 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
 })
 
 export const LOOM_STATUS_SCHEMA = statusSchema({
-  mode: { type: 'string', enum: ['create', 'update', 'review'] },
+  mode: { type: 'string', enum: ['create', 'update', 'review', 'plan'] },
   cycle_limit: { type: 'int', min: 1 },
   skills: list(obj({
     name: text,
@@ -385,12 +385,15 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
   notes: list(str),
 })
 
+// GitHub の repo の <owner>/<name> の形。issue の契約の repo、issue の --repo、loom の plan の --issue-repo はこの 1 つで照らす（S12 の 4）。
+export const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
 // issue の契約（issue の references/design.md「契約ファイル」。S12 の 3）。鍵は 'parent' か 'phase:<id>'。
 const HASH16 = { type: 'string', pattern: /^[0-9a-f]{16}$/ }
 const ISSUE_KEY = { type: 'string', pattern: /^(parent|phase:.+)$/ }
 export const ISSUE_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
-  repo: { type: 'string', pattern: /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/ },
+  repo: { type: 'string', pattern: GH_REPO_RE },
   marker: { type: 'string', pattern: /^[0-9a-f]{12}$/ },
   goal_version: text,
   design_version: text,

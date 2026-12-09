@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, listContracts, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
-  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, MODES,
+  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
 } from './loom-core.mjs'
 
@@ -18,7 +18,7 @@ const KNOWN = {
   init: [
     'state', 'mode', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'audit-phases', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
@@ -84,7 +84,9 @@ function resolveExistingFile(p, label) {
   return realpathSync(abs)
 }
 
-function readSnapshot(stateDir) {
+// issue は plan の子。plan でない run は out/issue/ を読まない（壊れたファイルや単体の run の止まりで create・update を止めない）。
+function readSnapshot(stateDir, L) {
+  const plan = !!(L && L.mode === 'plan')
   const auditList = listContracts(stateDir, KIND.AUDIT_STATUS)
   const audits = {}
   for (const { file, data } of auditList) {
@@ -102,6 +104,8 @@ function readSnapshot(stateDir) {
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
     retroStatus: readContract(stateDir, KIND.RETRO_STATUS),
     retroRoutes: readContract(stateDir, KIND.RETRO_ROUTES),
+    issue: plan ? readContract(stateDir, KIND.ISSUE) : null,
+    issueStatus: plan ? readContract(stateDir, KIND.ISSUE_STATUS) : null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
   }
@@ -245,6 +249,14 @@ function callHints(H, L, d, snap, stateDir) {
       max_agents_total: vCap,
     }
   }
+  if (d.skill === 'issue') {
+    // issue は役を持たないので起動数の上限を渡さない。goal の前置きは audit・design と同じ（引用元の鮮度）。
+    return {
+      command: d.initialized ? 'next' : 'init',
+      pre_check: { skill: 'goal', command: 'next' },
+      repo: L.issue_repo,
+    }
+  }
   if (d.skill === 'retro') {
     let unitsFile = null
     if (snap.design) {
@@ -284,14 +296,22 @@ function cmdInit(o) {
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
   const auditPhases = auditPhasesOf(o)
   const executable = !o['no-exec']
+  // plan は計画だけを成果物にする（実装・検証をしない）ので、check・テストの argv と --no-exec を受けず、Issue を作る repo を要る。
+  let issueRepo = null
+  if (mode === 'plan') {
+    const bad = [['check', checks.length], ['test', test], ['no-exec', o['no-exec']]].filter(([, v]) => v).map(([k]) => `--${k}`)
+    if (bad.length) throw new LedgerError(`mode plan は ${bad.join('・')} を受けない（実装と検証は phase ごとの create・update の run で行う）`)
+    issueRepo = need(o, 'issue-repo')
+    if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
+  } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（mode ${mode}）`)
 
   // テストの argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable })
+    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo })
     H.init(L)
     H.log({ kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     H.writeContract('status.json', buildStatus(L, snap))
     return { ok: true, mode, cycle: L.cycle, cycle_limit: cycleLimit(L), skipped_audits: skippedAudits(L) }
   })
@@ -302,7 +322,7 @@ function cmdNext(o) {
   const H = openLedger(import.meta.url, stateDir)
   return H.withLock(() => {
     const L = H.load(validateLedger)
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
 
     for (;;) {
       const d = decide(L, snap)
@@ -361,6 +381,7 @@ function cmdNext(o) {
           ...(d.human ? { human: d.human } : {}),
           ...(d.notes ? { notes: d.notes } : {}),
           ...(d.unverified ? { unverified: d.unverified } : {}),
+          ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
           skipped_audits: skippedAudits(L),
           agents_total: totalAgents(snap),
         }
@@ -404,7 +425,7 @@ function cmdMarkReworked(o) {
     const idx = L.pending_rework.findIndex((r) => r.skill === skill)
     if (idx < 0) throw new LedgerError(`保留中の rework に ${skill} が無い`)
     L.pending_rework.splice(idx, 1)
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, skill, remaining: L.pending_rework.map((r) => r.skill) }
   })
@@ -418,7 +439,7 @@ function cmdMarkRepro(o) {
   return H.withLock(() => {
     const L = H.load(validateLedger)
     L.repro_done[phase] = key
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, phase, key }
   })
@@ -434,7 +455,7 @@ function cmdAnswer(o) {
     const opened = openHuman(L)
     if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
     L.answers.push({ id, text, dismiss: false })
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     if (id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
       const plan = L.pending_redo.plan
       L.pending_redo = null
@@ -465,7 +486,7 @@ function cmdDismiss(o) {
     }
     L.stopped = null
     H.log({ kind: 'dismiss', decision: `dismiss ${id}: ${reason}`, pointers: [`path:${L.sources.request}`] })
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
   })
@@ -487,7 +508,7 @@ function cmdConfig(o) {
     if (auditPhases) L.audit_phases = auditPhases
     L.stopped = null
     H.log({ kind: 'limit', decision: `config を更新した`, pointers: [`path:${L.sources.request}`] })
-    const snap = readSnapshot(stateDir)
+    const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, cycle_limit: cycleLimit(L) }
   })
@@ -497,7 +518,7 @@ function cmdStatus(o) {
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
   const L = H.load(validateLedger)
-  const snap = readSnapshot(stateDir)
+  const snap = readSnapshot(stateDir, L)
   return { ok: true, ...buildStatus(L, snap), config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, pending_rework: L.pending_rework.map((r) => r.skill) }
 }
 

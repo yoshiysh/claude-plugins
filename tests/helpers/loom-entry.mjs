@@ -11,7 +11,7 @@ export const ROUTER_DIR = 'loom' // router のディレクトリ名（公開名�
 export const ROUTER_NAME = 'router'
 // INV-5 の許した辺（ディレクトリ名）。
 export const ALLOWED_EDGES = {
-  loom: ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro'],
+  loom: ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro', 'issue'],
   audit: ['goal', 'probe'],
   retro: ['probe'],
   design: ['goal'],

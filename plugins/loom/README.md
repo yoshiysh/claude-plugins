@@ -22,6 +22,7 @@
 | `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 悪かった出来事を振り返り、欠陥を原因の層へ戻す |
 | `locate` | `/loom:locate` | playbook（`disable-model-invocation: true`） | 依頼の用語から対象 repo のファイルを特定する |
 | `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
+| `issue` | `/loom:issue` | playbook（`disable-model-invocation: true`） | 固定した目標と設計から親の Issue と phase ごとの sub-issue を承認の後に作り、設計の変更を同期する |
 | `prd-spec` | `/loom:prd-spec` | playbook（`disable-model-invocation: true`） | 要求文書・仕様書を日本語で作成・レビューする |
 | `fm-run` | `/loom:fm-run` | playbook（`disable-model-invocation: true`。内部スキル fm-* の司令塔） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
 | `fm-extract` | 内部スキル | `disable-model-invocation: true` | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |

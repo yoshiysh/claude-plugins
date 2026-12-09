@@ -134,5 +134,13 @@
   {
     "query": "この状態遷移の仕様に、到達できない終点やデッドロックが無いか SMT で形式的に確かめて",
     "should_trigger": true
+  },
+  {
+    "query": "この移行作業を、まだ実装せずに設計まで固めて、PR ごとの phase に分けた親 Issue と sub-issue に起こして",
+    "should_trigger": true
+  },
+  {
+    "query": "固定済みの設計が変わったので、phase ごとの GitHub Issue の本文を今の設計に同期し直して",
+    "should_trigger": true
   }
 ]

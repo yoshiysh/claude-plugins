@@ -2,13 +2,13 @@
 name: router
 description: >
   loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査・振り返りと層への差し戻しまでを
-  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて戻す層を返す）の 3 つの mode で通しで回し、
+  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて戻す層を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
   通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける。
   「この機能を設計からレビューまで通して作って」「このスキルや実装を目標に合わせて直して（文書とコードが混ざってよい）」
-  「この実装が目標を満たすか確かめて、直すならどの層からかを返して」のような通しの依頼と、
+  「この実装が目標を満たすか確かめて、直すならどの層からかを返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
   目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・用語からのファイルの特定・
-  loom の stateDir の status の読み出し・要求文書（PRD・要件定義）と仕様書の作成とレビュー・要求や状態遷移の形式検証（SMT）の依頼で使うこと
-  （Use when building, updating, or reviewing documents or code end-to-end, or for one step of that flow: goal, design, tests, implementation, verification, audit, probe, retro, locating files, PRD and specification writing, or SMT-based formal verification）。
+  固定した設計からの Issue の作成と同期・loom の stateDir の status の読み出し・要求文書（PRD・要件定義）と仕様書の作成とレビュー・要求や状態遷移の形式検証（SMT）の依頼で使うこと
+  （Use when building, updating, or reviewing documents or code end-to-end, planning work into phased GitHub issues without implementing it, or for one step of that flow: goal, design, tests, implementation, verification, audit, probe, retro, locating files, PRD and specification writing, or SMT-based formal verification）。
   対象外: 1 体で 1 回で済む小さな変更、このリポジトリの差分・PR のレビュー（repo-review）。
 ---
 
@@ -21,7 +21,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 ## 振り分け
 
-1. 依頼が通しの依頼（create・update・review のどれか）なら、下の「手順」に進む。
+1. 依頼が通しの依頼（create・update・review・plan のどれか）なら、下の「手順」に進む。
 2. そうでなく、「## playbook」の行の「いつ使うか」に当たるなら、その名前の本文を「## 呼ぶ」の `body` のコマンドで出し、その手順に従う。
 3. どちらにも当たらなければ、当てはまる流れが無いと返して終える。
 
@@ -41,10 +41,11 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `verify` | 固定 check 実行・通し実行（e2e）・テストの検出力（`--test` のときの実装の前の実行と変異）・振る舞い指摘の再現（`out/verify/status.json`） |
 | `audit` | 固定した目標と観点に基づく段ごとの網羅検査（`out/audit/status-<phase>.json`） |
 | `retro` | 悪かった出来事の収集・原因探索・戻す先の層と単位の決定（`out/retro/routes.json`） |
+| `issue` | 承認した下書きのとおりの親 Issue と phase ごとの sub-issue の作成と同期（`out/issue/issue.json`） |
 
 ## playbook
 
-依頼が create・update・review のどれにも当たらず、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う。
+依頼が create・update・review・plan のどれにも当たらず、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う。
 
 | playbook | いつ使うか |
 |---|---|
@@ -60,6 +61,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `ledger` | loom の stateDir の各スキルの status と判断ログを読むとき、loom のスキルの scripts を書く・直すとき |
 | `prd-spec` | 要求文書（PRD・要件定義）や仕様書を作る、またはレビューするとき |
 | `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき |
+| `issue` | 照合済みの目標と完了した設計から phase ごとの Issue だけを作る、または GitHub の側の変更を含めて Issue を設計に同期し直すとき |
 
 ## mode と並び
 
@@ -68,26 +70,31 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `update` | `goal` → `audit(baseline)` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
+| `plan` | `goal` → `design` → `audit(design)` → `issue`（実装しない。test・implement・verify を呼ばない） |
 
 - `create`・`update` では、`audit(design)`・`audit(impl)` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。`verify(before)` が実装の前に通ったテストの新しい出来事を残せば、`implement` へ進まず `retro`（`gate: "verify:before"`）を呼ぶ（同じ中身のまま通り続けるテストは retro を呼び直さずに進み、報告に開示する）（この差し戻しは周を使わない。「落ちた」の読み分けは [references/design.md](references/design.md#verify-が落ちたの読み分け)）。
 - 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
 - `update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
 - `review` は直さず、`retro` の戻す先（`routes`）と未実証の指摘を報告して完了する。
+- `plan` は `audit(design)` の後の `retro` と差し戻しまでは `create` と同じで、issue が今の目標と設計の版で `complete` になれば完了する。phase ごとの実装は、Issue ごとに新しい `stateDir` で `create`・`update` の run を始める（[references/design.md](references/design.md#mode-plans12-の-4)）。
 
 ## 手順
 
-1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
+1. 依頼から `mode`（`create` / `update` / `review` / `plan`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create`・`plan` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき `stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
+   - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
    - 主な任意オプション: `--audit-phases baseline,design,impl`（外した段は `skipped_audits` に開示される）、`--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
 3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
    - `action: "call"`:
-     - `pre_check`（`audit`・`design` の前）がある場合は先に goal の本文の CLI で `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
-     - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
+     - `pre_check`（`audit`・`design`・`issue` の前）がある場合は先に goal の本文の CLI で `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design` / `issue`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
+     - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro`・`issue` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
+     - `issue` は返された `command` で始める。`init` なら `--state <stateDir> --repo <返された repo>` を渡し、issue の手順のとおり `next` を回す。
      - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し、`before`・`full` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
    - `stop: "needs_input"`:
      - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る。
+     - issue の `approve` では `out/issue/draft.json` の題・本文・操作を利用者に見せ、利用者が承認したときだけ `answer --id approve --text <draft_hash>` を流す。司令塔が自分で承認しない。`<draft_hash>` は `out/issue/draft.json` の `hash`（issue の `approve` の問いの文にも載る）。答えて問いが残らなければ issue の止まりが外れ、`CLI next` が issue を続きから呼ぶ。
      - `loom` 自身の項目では、`baseline:*`・`route:*`（目標・方針の層）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
    - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は `out/loom/status.json` とここまでの成果・`skipped_audits`・`notes` を報告して終える。
-   - `stop: "complete"` / `"blocked"`: `out/loom/status.json` と各スキルの成果・未実証の指摘・`skipped_audits`・`notes` を利用者へ報告して終える。
+   - `stop: "complete"` / `"blocked"`: `out/loom/status.json` と各スキルの成果・未実証の指摘・`skipped_audits`・`notes` を利用者へ報告して終える。`plan` の `complete` は返された `issues`（親と phase の Issue の番号）と `issue_repo` も報告する。`halted_skill` が issue の `blocked`（`gh_failed` など）なら、利用者が原因を直した後に issue の CLI の `next` を流して止まりを解き、`CLI next` に戻って続けられる。

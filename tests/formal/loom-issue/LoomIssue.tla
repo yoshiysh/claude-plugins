@@ -1,5 +1,5 @@
 ---- MODULE LoomIssue ----
-\* スキル issue の発行・再開・同期の状態機械（.agents/skills/issue/references/design.md「形式モデル」）。
+\* スキル issue の発行・再開・同期の状態機械（plugins/loom/skills/issue/references/design.md「形式モデル」）。
 \* 1 run の中の承認・作る・採る・結ぶ・並べる・本文を直すと、各操作の後の落ち（GitHub に作用があり、記録が無い）、
 \* 人の操作（本文を直す・閉じる・親から外す・並べ替える）と設計の変更を持つ。
 \* 結ぶ・並べるは記録でなく GitHub の今の並び（rlinked・rordered）から決め、完了もそれで照らす。Mut は規則を 1 つずつ外す変異の名前で、"none" が正しいモデル。

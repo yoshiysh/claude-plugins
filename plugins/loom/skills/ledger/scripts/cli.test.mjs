@@ -197,8 +197,8 @@ test('status: 読めない契約ファイル（status.json がディレクトリ
 const SKILLS = realpathSync(path.join(import.meta.dirname, '..', '..'))
 const REPO = path.join(SKILLS, '..', '..', '..')
 const BODY_LIMIT = 30000
-// 12 の playbook と router のディレクトリ名（設計の値）。
-const BODY_NAMES = ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro', 'probe', 'locate', 'ledger', 'prd-spec', 'fm-run', 'loom']
+// 13 の playbook と router のディレクトリ名（設計の値）。
+const BODY_NAMES = ['goal', 'design', 'test', 'implement', 'verify', 'audit', 'retro', 'probe', 'locate', 'ledger', 'prd-spec', 'fm-run', 'issue', 'loom']
 
 function runBody(cli, ...args) {
   const r = spawnSync(process.execPath, [cli, 'body', ...args], { encoding: 'utf8' })

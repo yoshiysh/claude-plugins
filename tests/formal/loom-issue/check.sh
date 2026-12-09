@@ -1,5 +1,5 @@
 #!/bin/sh
-# スキル issue の形式モデル（LoomIssue.tla）を TLC で検査する（.agents/skills/issue/references/design.md「形式モデル」）。
+# スキル issue の形式モデル（LoomIssue.tla）を TLC で検査する（plugins/loom/skills/issue/references/design.md「形式モデル」）。
 # 合否は次の 3 つだけで決まる。
 #   normal    phase 2 つと 1 つの正しいモデルが、全ての不変条件と行き止まりの無さを満たす。
 #   witness   正しいモデルで、証人（W_*）がそれぞれ破れる（complete に届く道がある）。

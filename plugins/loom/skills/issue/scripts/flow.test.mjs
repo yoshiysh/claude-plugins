@@ -33,6 +33,8 @@ test('2 つの phase: 承認の前は何も変えず、作る・結ぶの後の�
   const wrong = cli('answer', '--state', state, '--id', 'approve', '--text', '0000000000000000')
   assert.equal(wrong.ok, false)
   assert.equal(cli('answer', '--state', state, '--id', 'approve', '--text', first.draft_hash).ok, true)
+  // 問いが残らなければ止まりを外す。外さないと loom の plan が同じ needs_input を拾い続ける。
+  assert.equal(readOut(state, 'status.json').stopped, null, 'answer の後に needs_input の止まりが残らない')
 
   // 2 つ目の作る（P1）は作った後に落ち、最初の結ぶも結んだ後に落ちる。
   gh.edit((s) => { s.faults = [{ op: 'create', effect: true, skip: 1 }, { op: 'link', effect: true }] })
@@ -84,6 +86,7 @@ test('2 つの phase: 承認の前は何も変えず、作る・結ぶの後の�
   assert.equal(gh.read().issues.find((x) => x.number === p1.number).body, '人が書いた本文')
   assert.equal(cli('dismiss', '--state', state, '--id', 'approve', '--reason', 'x').ok, false)
   assert.equal(cli('dismiss', '--state', state, '--id', 'edited:phase:P1', '--reason', '人の本文を残す').ok, true)
+  assert.equal(readOut(state, 'status.json').stopped, null, '最後の問いを受け流した後に needs_input の止まりが残らない')
   assert.equal(cli('next', '--state', state).stop, 'complete')
   assert.equal(gh.read().issues.find((x) => x.number === p1.number).body, '人が書いた本文')
 
@@ -130,6 +133,16 @@ test('phase が 1 つなら親だけを作り、2 つに増えれば親を直し
   const text = Object.fromEntries(r.questions.map((q) => [q.id, q.text]))
   assert.match(text['removed:phase:P1'], /phase が 1 つになり親の本文へ入った/, 'landings に残る phase は、無いとは言わない')
   assert.match(text['removed:phase:P2'], /今の landings に無い/)
+  // 問いの一部（approve）に答えても、残りの問いがあれば止まりは外れず、理由は残りの問いに替わる。最後の問いを受け流して初めて外れる。
+  assert.equal(cli('answer', '--state', state, '--id', 'approve', '--text', r.draft_hash).ok, true)
+  const half = readOut(state, 'status.json')
+  assert.equal(half.stopped.stop, 'needs_input')
+  assert.deepEqual(half.stopped.reasons, ['受け流されていない問いがある'])
+  assert.deepEqual(half.questions.map((q) => q.id).sort(), ['removed:phase:P1', 'removed:phase:P2'])
+  assert.equal(cli('dismiss', '--state', state, '--id', 'removed:phase:P1', '--reason', '残す').ok, true)
+  assert.equal(readOut(state, 'status.json').stopped.stop, 'needs_input')
+  assert.equal(cli('dismiss', '--state', state, '--id', 'removed:phase:P2', '--reason', '残す').ok, true)
+  assert.equal(readOut(state, 'status.json').stopped, null)
 })
 
 test('sub-issue の口が無ければ sub_issues_unavailable で止まる', (t) => {
@@ -144,7 +157,7 @@ test('sub-issue の口が無ければ sub_issues_unavailable で止まる', (t) 
   assert.deepEqual(gh.mutations().map((m) => `${m.method} ${m.route}`), ['POST repos/o/r/issues'], '呼び直しても親を作り直さない')
 })
 
-test('.claude/skills の symlink 越しに CLI を流しても動く', (t) => {
+test('symlink（.agents/skills/issue のような）越しに CLI を流しても動く', (t) => {
   const { state } = setup(t)
   const link = path.join(path.dirname(state), 'issue-link')
   symlinkSync(path.dirname(fileURLToPath(import.meta.url)), link)
