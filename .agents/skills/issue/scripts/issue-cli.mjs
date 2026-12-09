@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
@@ -321,4 +322,5 @@ export function runMain(argv = process.argv.slice(2)) {
   process.exitCode = code
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === CLI_PATH) runMain()
+// .claude/skills/issue の symlink 越しに流しても動くよう、実の path で比べる。
+if (process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathSync(CLI_PATH)) runMain()

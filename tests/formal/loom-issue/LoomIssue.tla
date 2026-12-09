@@ -31,9 +31,10 @@ VARIABLES
   done,       \* complete
   badApproval, \* 承認なしに作った・変えた
   badTouch,    \* 閉じた Issue か人が直した本文を変えた
-  unlinked     \* 人が sub-issue を外したことがある（証人のための履歴）
+  unlinked,    \* 人が sub-issue を外したことがある（証人のための履歴）
+  adopted      \* 目印で Issue を採ったことがある（証人のための履歴）
 
-vars == <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+vars == <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 \* HUMAN は変異 noadoptunknown（採った本文をそのまま記録する）でだけ記録に入る。
 RecBody == {0, UNKNOWN, HUMAN} \cup Versions
@@ -53,6 +54,7 @@ TypeOK ==
   /\ badApproval \in BOOLEAN
   /\ badTouch \in BOOLEAN
   /\ unlinked \in BOOLEAN
+  /\ adopted \in BOOLEAN
 
 Init ==
   /\ dver = 1
@@ -69,6 +71,7 @@ Init ==
   /\ badApproval = FALSE
   /\ badTouch = FALSE
   /\ unlinked = FALSE
+  /\ adopted = FALSE
 
 \* 規則（変異で 1 つずつ外す）。
 ApprovalOK == Mut = "noapproval" \/ approved = dver
@@ -91,7 +94,7 @@ RecordOr(t, r) ==
 Approve ==
   /\ approved # dver
   /\ approved' = dver
-  /\ UNCHANGED <<dver, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 \* 記録の無い Issue を作る（目印を探して見つからないとき）。
 Create(t) ==
@@ -105,7 +108,7 @@ Create(t) ==
   /\ rbody' = [rbody EXCEPT ![t] = dver]
   /\ badApproval' = (badApproval \/ approved # dver)
   /\ RecordOr(t, [rec[t] EXCEPT !.has = TRUE, !.body = dver])
-  /\ UNCHANGED <<dver, approved, rclosed, rlinked, rordered, dismissed, done, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rclosed, rlinked, rordered, dismissed, done, badTouch, unlinked, adopted>>
 
 \* 目印で見つけた Issue を作らずに採る。本文が今の描画と違えば、本文の記録を UNKNOWN にする（変異は GitHub の本文をそのまま記録する）。
 Adopt(t) ==
@@ -116,6 +119,7 @@ Adopt(t) ==
   /\ Found(t)
   /\ rec' = [rec EXCEPT ![t] = [has |-> TRUE, body |-> IF Mut = "noadoptunknown" THEN rbody[t] ELSE IF rbody[t] = dver THEN dver ELSE UNKNOWN,
                                  linked |-> rlinked[t], ordered |-> FALSE]]
+  /\ adopted' = TRUE
   /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, dismissed, crashes, done, badApproval, badTouch, unlinked>>
 
 \* phase の Issue を親に結ぶ。GitHub の今の sub-issue に無いときだけ結ぶ（記録の linked は見ない）。
@@ -128,7 +132,7 @@ Link(p) ==
   /\ rlinked' = [rlinked EXCEPT ![p] = TRUE]
   /\ badApproval' = (badApproval \/ approved # dver)
   /\ RecordOr(p, [rec[p] EXCEPT !.linked = TRUE])
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rordered, dismissed, done, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rordered, dismissed, done, badTouch, unlinked, adopted>>
 
 \* 結ばれた phase を、位相順で 1 つ前の phase の後ろ（1 つ目は先頭）へ動かす。GitHub の今の並びが既にそうなら動かさない。
 Order1(p) ==
@@ -141,7 +145,7 @@ Order1(p) ==
   /\ rordered' = [rordered EXCEPT ![p] = TRUE]
   /\ badApproval' = (badApproval \/ approved # dver)
   /\ RecordOr(p, [rec[p] EXCEPT !.ordered = TRUE])
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, dismissed, done, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, dismissed, done, badTouch, unlinked, adopted>>
 
 \* 本文の記録が今の描画と違う Issue の本文を直す。
 Update(t) ==
@@ -157,7 +161,7 @@ Update(t) ==
   /\ badApproval' = (badApproval \/ approved # dver)
   /\ badTouch' = (badTouch \/ rclosed[t] \/ rbody[t] = HUMAN)
   /\ RecordOr(t, [rec[t] EXCEPT !.body = dver])
-  /\ UNCHANGED <<dver, approved, rcount, rclosed, rlinked, rordered, dismissed, done, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rclosed, rlinked, rordered, dismissed, done, unlinked, adopted>>
 
 \* 直した後、記録の前に落ちた本文を、直さずに記録する。
 AdoptUpdate(t) ==
@@ -167,7 +171,7 @@ AdoptUpdate(t) ==
   /\ rec[t].body # dver
   /\ rbody[t] = dver
   /\ rec' = [rec EXCEPT ![t].body = dver]
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 \* 閉じた Issue・人が直した本文の問いを、利用者が受け流す。
 Dismiss(t) ==
@@ -179,7 +183,7 @@ Dismiss(t) ==
   /\ dismissed[t] # dver
   /\ (rclosed[t] \/ rbody[t] # rec[t].body)
   /\ dismissed' = [dismissed EXCEPT ![t] = dver]
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 Settled(t) == rec[t].has /\ (rec[t].body = dver \/ dismissed[t] = dver)
 
@@ -188,7 +192,7 @@ Complete ==
   /\ \A t \in Targets : Settled(t)
   /\ LinkedOK
   /\ done' = TRUE
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, badApproval, badTouch, unlinked, adopted>>
 
 \* 人と設計の側の操作。
 HumanEdit(t) ==
@@ -197,14 +201,14 @@ HumanEdit(t) ==
   /\ ~rclosed[t]
   /\ rbody[t] \in Versions
   /\ rbody' = [rbody EXCEPT ![t] = HUMAN]
-  /\ UNCHANGED <<dver, approved, rcount, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rclosed, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 Close(t) ==
   /\ t \in Targets
   /\ Found(t)
   /\ ~rclosed[t]
   /\ rclosed' = [rclosed EXCEPT ![t] = TRUE]
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rlinked, rordered, rec, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 \* 人が sub-issue を親から外す（run の中で。complete の後の操作は次の run の前の状態として Bump の後に起きる）。
 Unlink(p) ==
@@ -214,7 +218,7 @@ Unlink(p) ==
   /\ rlinked' = [rlinked EXCEPT ![p] = FALSE]
   /\ rordered' = [rordered EXCEPT ![p] = FALSE]
   /\ unlinked' = TRUE
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rec, dismissed, crashes, done, badApproval, badTouch>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rec, dismissed, crashes, done, badApproval, badTouch, adopted>>
 
 \* 人が並べ替えるか、設計の変更で位相順が変わり、phase の位置がずれる。
 Shuffle(p) ==
@@ -222,14 +226,14 @@ Shuffle(p) ==
   /\ p \in PhaseTargets
   /\ rordered[p]
   /\ rordered' = [rordered EXCEPT ![p] = FALSE]
-  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rec, dismissed, crashes, done, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<dver, approved, rcount, rbody, rclosed, rlinked, rec, dismissed, crashes, done, badApproval, badTouch, unlinked, adopted>>
 
 \* 設計が変わり、同じ stateDir で呼び直す。
 Bump ==
   /\ dver = 1
   /\ dver' = 2
   /\ done' = FALSE
-  /\ UNCHANGED <<approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, badApproval, badTouch, unlinked>>
+  /\ UNCHANGED <<approved, rcount, rbody, rclosed, rlinked, rordered, rec, dismissed, crashes, badApproval, badTouch, unlinked, adopted>>
 
 \* complete の後は止まる（deadlock の検査が complete でない行き止まりだけを拾うように）。
 Stop == done /\ UNCHANGED vars
@@ -253,7 +257,7 @@ W_SyncDone == ~(done /\ dver = 2 /\ \A t \in Targets : rec[t].body = 2)
 \* 人の本文を受け流して complete に届く。
 W_DismissDone == ~(done /\ \E t \in Targets : dismissed[t] = dver /\ rbody[t] = HUMAN)
 \* 落ちた後に採って complete に届く。
-W_AdoptDone == ~(done /\ crashes > 0)
+W_AdoptDone == ~(done /\ adopted)
 \* 人が外した sub-issue を結び直して complete に届く。
 W_RelinkDone == ~(done /\ unlinked)
 ====

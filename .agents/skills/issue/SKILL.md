@@ -37,13 +37,15 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
    ```
 
 2. `CLI next --state <stateDir>` を流し、`stop` で分ける。
-   - `complete`: 全ての Issue があり、GitHub の今の sub-issue に位相順に並び、本文が今の設計と合う。終わる。
+   - `complete`: 全ての Issue があり、GitHub の今の sub-issue に位相順に並び、本文が今の設計と合う。ただし `dismiss` で受け流した `edited:`・`closed:` の Issue は、本文が古いまま（か人が直したまま）でも合うものとして数える。終わる。
    - `needs_input`: `questions` を見る。
      - `approve`: `out/issue/draft.json` の題・本文・操作（`op` の `create`・`update`・`keep`、親に結ぶ `link`、並びで動かす `reorder`）を利用者に示し、承認を受けたら `CLI answer --state <stateDir> --id approve --text <draft_hash>` を流して 2 に戻る。承認が無ければ止まる。
      - `edited:<鍵>`・`closed:<鍵>`・`removed:<鍵>`: その Issue を変えない問い。利用者が受け流すと決めたら `CLI dismiss --state <stateDir> --id <問いの id> --reason <理由>` を流して 2 に戻る。
-   - `blocked`: `cause` と `reasons` を報告して止まる。`precondition` は goal か design をやり直す。`gh_failed` は原因を直してから 2 を呼び直せば、記録の続きから流れる。`sub_issues_unavailable` はその repo で sub-issue が使えない。
+   - `blocked`: `cause` と `reasons` を報告して止まる。`precondition` は goal か design をやり直す。`gh_failed` は原因を直してから 2 を呼び直せば、記録と GitHub の今の状態から残りの操作を決めて続く。`sub_issues_unavailable` はその repo で sub-issue が使えない（親の Issue だけが先にできている）。
    - 終了状態が 0 でない（JSON の `stop` が無い）: 出力を報告して止まる。完了の前の照合で GitHub の sub-issue の並びが合わなかった場合を含む。
 3. 設計が変わったら 2 を呼び直す（同期）。
+
+現在の状態は `CLI status --state <stateDir>` で参照できる。
 
 ## 出力
 
@@ -58,6 +60,7 @@ CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は J
 - 承認した下書きのままなら、人が外した・並べ替えた sub-issue は問わずに結び直し、並べ直す。
 - 絶対 path は決まった root（`/Users`・`/home`・`/tmp` など）の下だけを置き換える。他の root の下の path と Windows の path は本文に残る。
 - 人が phase の Issue を別の親の sub-issue へ移すと、結び直しが GitHub に拒まれうる（未確認）。拒まれれば `gh_failed` が続く。元の親へ戻すか、その phase を設計から外す。
+- 同期は本文だけを直し、Issue の題は作った時のまま残る。
 - 本物の repo での通しと、作った直後の Issue が一覧に返ること、sub-issue の一覧が並びの順で返ることは未確認。
 
 ## 参照

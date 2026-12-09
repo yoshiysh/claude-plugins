@@ -52,13 +52,14 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 
 ## 前提の照合
 
-`init` と毎回の `next` は、次のどれかが成り立てば拒む（`init` は投げ、`next` は `blocked`（`cause: "precondition"`））。
+`init` と毎回の `next` は、次のどれかが成り立てば拒む（`init` は投げ、`next` は `blocked`（`cause: "precondition"`））。条件の正本は `issue-core.mjs` の `preconditionProblems`・`landingProblems` と `issue-cli.mjs` の `readInputs` で、ここはその要約。
 
-- goal の契約が無い、または `goalVerified` が偽。
+- goal か design の契約が無い、読めない、または `goalVerified` が偽。
 - goal の契約の `unmet` が空でない。
 - design の status が `complete` でない。
 - design の契約の `goal_version` が goal の契約の `version` と違う。
 - design の契約の `files` のどれかを `readAttached` が拒む（指紋の不一致、symlink、置き場の外）。
+- `landings` が空、phase の依存先が `landings` に無い、phase の単位が `units` に無い、依存が輪になっている。
 
 ## 本文の描き方
 
@@ -124,6 +125,7 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 | 既にある phase の位相順が変わった、人が sub-issue を並べ替えた | 承認の後に並べ直す（下書きの `reorder`） |
 | 人が phase の sub-issue を親から外した | 承認の後に結び直す（下書きの `link`）。下書きが承認したものと同じなら、承認を取り直さずに戻す |
 
+- 題は同期しない。作った後は本文だけを直す（PATCH は `body` だけ）。landing の `purpose` や goal の `text` の 1 行目が変わっても、GitHub の題は作った時のまま残る。人が題を直していても上書きしないため。`draft.json` の題は今の描画で、作る Issue にだけ使う。
 - `edited`・`closed` の問いは `dismiss` で受け流す。受け流しは「鍵と、その時の描画の指紋」に結び、描画が変われば問い直す。
 - `removed` の問いの受け流しは鍵だけに結ぶ。一度受け流した phase は、`landings` に戻ってからまた消えても問い直さない（消えた phase の描画は無く、結ぶ指紋が無いため）。
 - 閉じる・開き直す・消す操作は持たない。
@@ -136,7 +138,8 @@ CLI は `node scripts/issue-cli.mjs <op> --state <stateDir> ...`。出力は JSO
 | `needs_input` | 承認が無いか古い（問い `approve`）、または `edited`・`closed`・`removed` の問いが受け流されずに残る |
 | `blocked` | 前提の照合の失敗（`precondition`）、絶対 path（`absolute_path`）、長さ（`too_long`）、`gh` の失敗（`gh_failed`）、sub-issue の口が無い（`sub_issues_unavailable`。sub-issue の口の 404 か 403。rate limit の 403 は `gh_failed`） |
 
-- `blocked` の後の呼び直しは、記録の残りから続ける。
+- `blocked` の後の呼び直しは、記録と GitHub の今の状態（Issue の本文と状態、親の sub-issue の一覧）から残りの操作を決めて続ける。
+- `sub_issues_unavailable` は、口の有無が親を作るまで読めないため、親を作った後に止まる。親の Issue だけが残り、呼び直しても親を作り直さず同じ所で止まる。
 - 1 回の `next` で流す操作の数に上限を置かない（操作ごとに記録するので、途中で止まっても失わない）。
 
 ## 契約ファイル
@@ -173,9 +176,8 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 
 `tests/formal/loom-issue/` に、1 run の中の承認・作る・採る・結ぶ・並べる・本文を直すと、各操作の後の落ち、人の操作（本文を直す・閉じる・親から外す・並べ替える）と設計の変更を TLA+ で書く。結ぶ・並べると完了の照合は GitHub の今の並びから決める。
 
-- 不変条件: 二重に作らない（`NoDuplicate`）、GitHub の今の sub-issue で結ばれて並んでいない phase を残して complete にしない（`CompleteLinked`）、今の下書きの承認の前に作らない・結ばない・並べない・変えない（`NoActWithoutApproval`）、閉じた Issue と人が直した本文を変えない（`NoTouchClosedOrEdited`）。
-- 変異: 定数 `Mut` で 1 つずつ規則を外し、それぞれが対応する不変条件で落ちることを `check.sh` が確かめる。complete に届くことも確かめる。
-- 範囲: phase 2 つ、落ち 2 回、設計の変更 1 回。GitHub の一覧の遅れ、`gh` の失敗の種類、answer が利用者から来たことはモデルの外で、fixture とレビューで見る。
+- 不変条件・証人・変異と探索の範囲は `tests/formal/loom-issue/README.md` が正本。不変条件は loom-issue.md の完了の条件の 4 つ（二重に作らない、結ばれない phase を残して complete にしない、承認の前に作らない・変えない、閉じた Issue と人が直した本文を変えない）を含む。
+- GitHub の一覧の遅れ、`gh` の失敗の種類、answer が利用者から来たことはモデルの外で、fixture とレビューで見る。
 - `check.sh` は `TLA2TOOLS` の jar の sha256 を `versions.mk` と照らしてから流す。
 
 ## テスト
@@ -187,4 +189,4 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 
 ## 公開までの置き場
 
-S12 の 3 は `.agents/skills/issue/` に実体で置き、公開しない。router の `plan`、索引の行、呼び出し候補から隠す設定の照合、公開は S12 の 4 で入れる（公開済みの loom が未公開の issue を呼ぶ期間を作らないため、loom の plan の行と公開を同じ PR にする）。
+S12 の 3 は `.agents/skills/issue/` に実体で置き、公開しない。S12 の 4（loom-issue.md「S12 issue と plan」の分け方）で公開するときに、この節を消す。

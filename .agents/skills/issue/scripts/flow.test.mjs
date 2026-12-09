@@ -2,7 +2,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { markerLine } from './issue-core.mjs'
-import { writeFileSync } from 'node:fs'
+import { symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { cli, designFixture, goalFixture, putInputs, readOut, setup } from './test-harness.mjs'
 
@@ -131,11 +133,23 @@ test('phase が 1 つなら親だけを作り、2 つに増えれば親を直し
 })
 
 test('sub-issue の口が無ければ sub_issues_unavailable で止まる', (t) => {
-  const { state } = setup(t, { gh: { no_sub_issues: true } })
+  const { state, gh } = setup(t, { gh: { no_sub_issues: true } })
   cli('init', '--state', state, '--repo', 'o/r')
   const r = approveAndNext(state)
   assert.equal(r.stop, 'blocked')
   assert.equal(r.cause, 'sub_issues_unavailable')
+  // 口の有無は親ができるまで読めないので、親だけが先にでき、phase の Issue は作らない。
+  assert.deepEqual(gh.mutations().map((m) => `${m.method} ${m.route}`), ['POST repos/o/r/issues'])
+  assert.equal(cli('next', '--state', state).cause, 'sub_issues_unavailable')
+  assert.deepEqual(gh.mutations().map((m) => `${m.method} ${m.route}`), ['POST repos/o/r/issues'], '呼び直しても親を作り直さない')
+})
+
+test('.claude/skills の symlink 越しに CLI を流しても動く', (t) => {
+  const { state } = setup(t)
+  const link = path.join(path.dirname(state), 'issue-link')
+  symlinkSync(path.dirname(fileURLToPath(import.meta.url)), link)
+  const r = spawnSync(process.execPath, [path.join(link, 'issue-cli.mjs'), 'init', '--state', state, '--repo', 'o/r'], { encoding: 'utf8' })
+  assert.equal(JSON.parse(r.stdout).ok, true, r.stderr)
 })
 
 test('前提が成り立たなければ init は拒み、next は precondition で止まる。承認の後に設計が変われば承認し直す', (t) => {

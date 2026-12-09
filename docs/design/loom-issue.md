@@ -58,6 +58,8 @@
 
 依存は S5・S9（[実装の順序](loom.md#実装の順序)）。
 
+PR は 4 つに分ける。S12 の 1 は design の phase と照合、S12 の 2 は設計の写しと ledger の `readAttached`、S12 の 3 は issue の実体（未公開）と ledger の ISSUE の契約、S12 の 4 は router の `plan`・索引の行・呼び出し候補から隠す設定の照合・公開。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、plan の行と公開を同じ S12 の 4 に入れる。
+
 - やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出し、契約の `files`・`arch_file`・`units[].file` をその写しと指紋を指す新しい形にする。今の読み手（loom の設計の検査の対象、test・implement・verify が役に渡す `arch_file` と `units[].file`）を新しい形へ移し、`plugins/loom/skills/design/references/design.md` の下流の読み方の記述を直す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。issue の frontmatter と `agents/openai.yaml` で呼び出し候補から隠し、router の SKILL.md の索引に issue の行を足す。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
 - 完了の条件：
   - design の契約：`files`・`arch_file`・`units[].file` が全て `out/design/` の写しを指し、指紋が中身と合う。loom・test・implement・verify の scripts と契約に `design/docs/` を指す path が無いことを、INV-4 の静的な検査で確かめる。検査器は S12 まで INV-1〜INV-3 しか持たなかったので、loom.md の INV-4 の行の規則（ledger の外の `readLog` の参照）と、design のほかのスキルの scripts での `design/docs` の参照を違反にする規則を、S12 で検査器に足す（[設計の写し](../../plugins/loom/skills/design/references/design.md#設計の写しoutdesign-と指紋s12)。loom.md の INV-4 の行に足し、規則の正本は ledger の [references/api.md の「INV-4 契約」](../../plugins/loom/skills/ledger/references/api.md#inv-4-契約)）。読み手を移した後も、既にある loom・test・implement・verify のテストが通る。

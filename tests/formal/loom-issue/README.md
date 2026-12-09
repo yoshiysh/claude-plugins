@@ -24,7 +24,7 @@ tests/formal/loom-issue/check.sh
 | `CompleteLinked` | GitHub の今の sub-issue で結ばれて並んでいない phase を残して complete にしない | `nocompletecheck`（記録の linked・ordered だけで完了を照らす） |
 | `CompleteHasAll` | complete なら全ての Issue が記録と GitHub の両方にある | （正しいモデルで照らすだけ） |
 
-証人 `W_SyncDone`・`W_DismissDone`・`W_AdoptDone`・`W_RelinkDone` は、設計の変更の後・人の本文を受け流した後・落ちた後・人が sub-issue を外した後に、complete に届く道があることを示す（正しいモデルで破れることを確かめる）。
+証人 `W_SyncDone`・`W_DismissDone`・`W_AdoptDone`・`W_RelinkDone` は、設計の変更の後・人の本文を受け流した後・目印で Issue を採った後・人が sub-issue を外した後に、complete に届く道があることを示す（正しいモデルで破れることを確かめる）。
 
 ## 探索の範囲とモデルの外
 

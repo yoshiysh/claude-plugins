@@ -213,8 +213,9 @@ export function newLedger({ repo, marker, since }) {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
-  if (typeof L.repo !== 'string' || !REPO_RE.test(L.repo)) p.push('repo の形が違う')
-  if (typeof L.marker !== 'string' || !/^[0-9a-f]{12}$/.test(L.marker)) p.push('marker の形が違う')
+  // repo・marker の形は契約のスキーマ（ISSUE_SCHEMA）が持ち、persist のたびに writeContract が照らす。ここは型だけを見る。
+  if (typeof L.repo !== 'string') p.push('repo が文字列でない')
+  if (typeof L.marker !== 'string') p.push('marker が文字列でない')
   if (typeof L.since !== 'string') p.push('since が文字列でない')
   if (!isObj(L.issues)) p.push('issues が object でない')
   if (!isObj(L.dismissed)) p.push('dismissed が object でない')
