@@ -1,7 +1,7 @@
 ---
 name: design
 description: >
-  固定した目標の契約（out/goal/goal.json）と入力ファイルから、方式設計（arch: 単位分割・境界の約束・写し・依存）と
+  固定した目標の契約（out/goal/goal.json）と入力ファイルから、方式設計（arch: 単位分割・境界の約束・写し・依存・phase）と
   単位ごとの詳細設計（spec: 仕様・受け入れ・振る舞い・分け方・ケース・前提・決めきらない語の照合）を独立した役で作り、
   設計書と契約ファイル（out/design/design.json）を返す設計専用のスキル。
   差し戻しの要求（方式設計または特定単位の詳細設計のやり直し）を rework で受け、該当単位と依存元の設計だけをやり直す。
@@ -74,7 +74,7 @@ Workflow({
 
 ## 出力
 
-- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧・境界の約束・写し・各単位の `design_hash`・描画した設計書ファイルのパス一覧・`link_pattern`
+- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧・境界の約束・写し・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・描画した設計書ファイルのパス一覧・`link_pattern`
 - `out/design/status.json`（`KIND.DESIGN_STATUS`）
 - `<stateDir>/design/docs/_architecture.md`・`<stateDir>/design/docs/<U>.md`: 描画した方式設計書・詳細設計書
 

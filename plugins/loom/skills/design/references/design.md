@@ -21,7 +21,7 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 ## 処理の流れ
 
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
-2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・入力読了申告（`inputs_read`/`inputs_not_read`）・価値判断の質問（`questions`）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
+2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・入力読了申告（`inputs_read`/`inputs_not_read`）・価値判断の質問（`questions`）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable })` → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ書く。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査ではなく `out/design/design.json` の `files` を正本として読む。
 5. **差し戻し（`rework`）と `max_unit_rounds`**:
@@ -62,9 +62,11 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 | `units` に実在しない単位、2 つの phase に入る単位がある。どの phase にも入らない単位がある | 全ての単位がちょうど 1 つの phase に入る |
 | `depends_on` に実在しない phase・自分自身がある、依存が閉路を作る | 着地の順は依存のグラフの位相順で、閉路があると決まらない |
 | 単位の `depends_on` の先が、同じ phase にも、自分の phase が推移的に依存する phase にも無い | 依存先が無いまま着地する PR を作らない。互いに依存しない phase は trunk から独立に分かれてよい |
-| 単位の `test_uses` の持ち主（そのファイルを `paths`・`tests` に持つ単位）が、同じ規則を満たさない | テストが前提にするファイルの無いまま着地しない。持ち主の無い `test_uses` は照らさない |
 
 - 単位の依存の閉包の検査（既にある「逆向きの依存」の検査）は変えない。phase の規則はそれに足す。
+- `test_uses` の持ち主は、既にある検査で自分の依存の閉包にあり、依存の辺ごとに phase が届くので、届く phase に必ずある。別の規則を足さない（境界の約束と同じ理由）。持ち主の無い `test_uses` は照らさない。
+- 形の誤り（どの phase にも入らない単位など）があっても、phase の依存が実在する限り、閉路と到達を照らし、1 回の提出で返す。閉路は、閉路に入る phase の並びで報告する。
+- 写し（`copies`）の正本・写し・照らすテストの持ち主の phase は照らさない。照らすテストを持つ単位が正本を `test_uses` に挙げるかは今も照らしておらず、phase だけ照らしても効かないため。
 - 境界の約束の使う単位は作る単位に依存するので（既にある検査）、約束は単位の依存の規則で phase にも効く。別の規則を足さない。
 - やり直しで id を保つことは、前の `_architecture.md`（`previous`）に phase の表を描き、`GUIDES.arch` で求める。前の id が消えたかは照らさない。phase を消す・統合するのは正しい判断でありうるため。消えた id は issue の同期が needs_input で利用者に返す。
 
@@ -77,7 +79,7 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 - 単位の依存先と、テストが前提にするファイルの持ち主は、同じ phase か、依存する phase に置く。
 - 前の方式設計（previous）に phase があれば、同じ束の phase は同じ id を保つ。
 
-**実装で変えるもの。** `workflows/design-run.js` の `ARCH_SCHEMA`・`checkArch`・`ARCH_INVARIANTS`・`GUIDES.arch`、`scripts/design-core.mjs` の `submitArch`・`renderDesign`・`designContractOf`・`ledgerProblems`、`ledger/scripts/contracts.mjs` の `DESIGN_SCHEMA` と `ledger/references/api.md` の契約の欄、design の契約を作るテストの fixture（design・test・implement・verify・loom の harness と `tests/`）。
+**実装で変えるもの。** `workflows/design-run.js` の `ARCH_SCHEMA`・`checkArch`・`ARCH_INVARIANTS`・`GUIDES.arch`、`scripts/design-core.mjs` の `submitArch`・`renderDesign`・`designContractOf`・`ledgerProblems`、`ledger/scripts/contracts.mjs` の `DESIGN_SCHEMA` と `ledger/references/api.md` の契約の欄、design の契約を作るテストの fixture（design・test・implement・verify の `scripts/test-harness.mjs` と、`tests/loom-router.test.mjs`・`tests/loom-verify.test.mjs`）、`SKILL.md` の出力の記述。
 
 **テストで示すこと（`scripts/core.test.mjs`・`scripts/flow.test.mjs`）。**
 - `checkArch` が、上の表の各行に当たる方式設計をそれぞれ拒み、互いに依存しない 2 つの phase を持つ方式設計と、依存する phase の単位に依存する単位を持つ方式設計を通す。

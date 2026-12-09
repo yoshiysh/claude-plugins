@@ -4,7 +4,7 @@ export const meta = {
   whenToUse: 'design から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
-    { title: 'arch', detail: '方式設計の役が単位分割・境界の約束・写し・入力読了申告を提出する' },
+    { title: 'arch', detail: '方式設計の役が単位分割・境界の約束・写し・phase・入力読了申告を提出する' },
     { title: 'spec', detail: '詳細設計の役が文脈に収まる分の単位の詳細設計を提出する' },
   ],
   limits: { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeoutMs: 3600000, maxOutputBytes: 4000000 },
@@ -74,7 +74,7 @@ const ARCH_INVARIANTS = [
   'paths と tests の path は、どれも別の path の祖先（a と a/...）でない',
   '境界の行は、使う単位ごとに扱いを 1 つずつ持つ',
   '全ての単位がちょうど 1 つの phase に入り、phase の依存は閉路を作らない',
-  '単位の依存先とテストが前提にするファイルの持ち主は、同じ phase か依存する phase にある',
+  '単位の依存先は、同じ phase か依存する phase にある',
 ]
 const ID_SHAPE = { landing: 'L[1-9]\\d*', contract: 'X\\d+', row: 'X\\d+-\\d+', behavior: 'U\\d+S\\d+', accept: 'U\\d+A\\d+', copy: 'C\\d+' }
 const isId = (kind, s) => new RegExp(`^${ID_SHAPE[kind]}$`).test(String(s))
@@ -97,18 +97,21 @@ function waves(units) {
   return out
 }
 
-// phase（着地の束）。全ての単位がちょうど 1 つに入り、依存は閉路を作らず、単位の依存先と test_uses の持ち主は届く phase にある。
-function checkLandings(ls, byId, owned) {
+// phase（着地の束）。全ての単位がちょうど 1 つに入り、依存は閉路を作らず、単位の依存先は届く phase にある。
+// test_uses の持ち主は、既にある逆向きの依存の検査（持ち主が依存の閉包にある）とこの規則から届く phase にあるので、別に照らさない。
+function checkLandings(ls, byId) {
   if (!Array.isArray(ls)) return ['landings が配列でない']
   if (!ls.length) return ['landings が 0 件']
   const p = []
   const lids = new Set()
   const home = new Map()
+  const deps = new Map()
   for (const l of ls) {
     const lid = l && l.id
     if (!isId('landing', lid)) { p.push(`phase の id が L<数> でない: ${lid}`); continue }
     if (lids.has(lid)) { p.push(`phase の id の重複: ${lid}`); continue }
     lids.add(lid)
+    deps.set(lid, arr(l.depends_on))
     if (!isStr(l.purpose)) p.push(`${lid}: purpose が空`)
     if (!arr(l.units).length) p.push(`${lid}: units が 0 件`)
     for (const u of arr(l.units)) {
@@ -118,26 +121,25 @@ function checkLandings(ls, byId, owned) {
     }
   }
   for (const id of byId.keys()) if (!home.has(id)) p.push(`${id} がどの phase にも入らない`)
-  const deps = new Map(ls.filter((l) => l && lids.has(l.id)).map((l) => [l.id, arr(l.depends_on)]))
-  for (const [lid, ds] of deps) for (const d of ds) if (!deps.has(d) || d === lid) p.push(`${lid}: depends_on に実在しない phase か自分自身: ${d}`)
-  if (p.length) return p
+  let badDeps = false
+  for (const [lid, ds] of deps) for (const d of ds) if (!deps.has(d) || d === lid) { badDeps = true; p.push(`${lid}: depends_on に実在しない phase か自分自身: ${d}`) }
+  if (badDeps) return p
   const reach = new Map()
+  let cycle = null
   const visit = (lid, path) => {
     if (reach.has(lid)) return reach.get(lid)
-    if (path.includes(lid)) return null
+    if (path.includes(lid)) { cycle = cycle || [...path.slice(path.indexOf(lid)), lid]; return null }
     const out = new Set([lid])
     for (const d of deps.get(lid)) { const r = visit(d, [...path, lid]); if (!r) return null; r.forEach((x) => out.add(x)) }
     reach.set(lid, out)
     return out
   }
-  for (const lid of deps.keys()) if (!visit(lid, [])) return [`phase の依存に閉路がある: ${lid}`]
+  for (const lid of deps.keys()) visit(lid, [])
+  if (cycle) return [...p, `phase の依存に閉路がある: ${cycle.join(' → ')}`]
   for (const u of byId.values()) {
+    if (!home.has(u.id)) continue
     const mine = reach.get(home.get(u.id))
     for (const d of arr(u.depends_on)) if (home.has(d) && !mine.has(home.get(d))) p.push(`${u.id}: 依存先 ${d} の phase ${home.get(d)} が、${home.get(u.id)} にも、${home.get(u.id)} が依存する phase にも無い`)
-    for (const f of arr(u.test_uses)) {
-      const o = owned.get(f)
-      if (o && home.has(o) && !mine.has(home.get(o))) p.push(`${u.id}: test_uses の ${f} の持ち主 ${o} の phase ${home.get(o)} が、${home.get(u.id)} にも、${home.get(u.id)} が依存する phase にも無い`)
-    }
   }
   return p
 }
@@ -190,7 +192,7 @@ function checkArch(a, ctx) {
       if (o && o !== u.id && !cl.has(o)) p.push(`${u.id}: test_uses の ${f} は ${o} が持つが、${o} が依存の閉包に無い（逆向きの依存）`)
     }
   }
-  p.push(...checkLandings(a.landings, byId, owned))
+  p.push(...checkLandings(a.landings, byId))
   if (!Array.isArray(a.contracts)) p.push('contracts が配列でない')
   else {
     const xids = new Set()

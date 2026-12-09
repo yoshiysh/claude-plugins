@@ -113,17 +113,24 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   assert.ok(has(ghost, '実在しない単位'))
   const twice = baseArch(); twice.landings[1].units.push('U1')
   assert.ok(has(twice, '2 つの phase に入る'))
-  const orphan = baseArch(); orphan.landings[1].units = ['U2']; orphan.landings[0].units = []
-  orphan.landings[0].units = ['U1']; orphan.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
+  const orphan = baseArch(); orphan.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
   assert.ok(has(orphan, 'どの phase にも入らない'))
   const ghostDep = baseArch(); ghostDep.landings[1].depends_on = ['L9']
   assert.ok(has(ghostDep, '実在しない phase'))
   const self = baseArch(); self.landings[0].depends_on = ['L1']
   assert.ok(has(self, '実在しない phase か自分自身'))
   const cyc = baseArch(); cyc.landings[0].depends_on = ['L2']
-  assert.ok(has(cyc, '閉路'))
+  assert.ok(has(cyc, '閉路がある: L1 → L2 → L1'))
+  // 閉路に入らない phase から探し始めても、閉路に入る phase だけを名指す
+  const cyc3 = baseArch()
+  cyc3.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
+  cyc3.landings = [{ id: 'L3', purpose: 'c', depends_on: ['L1'], units: ['U3'] }, { id: 'L1', purpose: 'a', depends_on: ['L2'], units: ['U1'] }, { id: 'L2', purpose: 'b', depends_on: ['L1'], units: ['U2'] }]
+  assert.ok(has(cyc3, '閉路がある: L1 → L2 → L1'))
+  // 形の誤りと閉路を 1 回で返す
+  const both = baseArch(); both.landings[0].depends_on = ['L2']; both.landings[0].purpose = ''
+  assert.ok(has(both, 'purpose が空') && has(both, '閉路'))
 
-  // 単位の依存先が後の phase（依存しない phase）にある
+  // 単位の依存先が、依存しない phase にある
   const back = baseArch(); back.landings[1].depends_on = []
   assert.ok(has(back, 'U2: 依存先 U1 の phase L1 が'))
   // 逆向きに束ねた（U1 の phase が U2 の phase に依存する）
@@ -137,7 +144,7 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   tu.landings.push({ id: 'L3', purpose: '独立', depends_on: [], units: ['U3'] })
   assert.ok(has(tu, 'U3: 依存先 U1 の phase L1 が'))
   tu.units[2].depends_on = []
-  assert.ok(has(tu, 'U3: test_uses の src/a.test.mjs の持ち主 U1 の phase L1 が'))
+  assert.ok(has(tu, '逆向きの依存'))
   // 持ち主の無い test_uses は照らさない
   const free = baseArch(); free.units[1].test_uses = ['src/a.mjs', 'package.json']
   ok(free)
