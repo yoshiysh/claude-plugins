@@ -93,11 +93,11 @@ export function defaultArch(inputs) {
     units: [
       {
         id: 'U1', kind: 'code', title: 'トークン検証', responsibility: 'トークン文字列を検証し結果コードを返す',
-        paths: ['src/auth.mjs'], tests: ['src/auth.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/auth.mjs'], tests: ['src/auth.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'],
       },
       {
         id: 'U2', kind: 'code', title: 'CLI 入口', responsibility: '引数を解析し U1 の結果を終了状態へ写す',
-        paths: ['src/cli.mjs'], tests: ['src/cli.test.mjs'], test_uses: ['src/auth.mjs'], depends_on: ['U1'], covers: ['D1'],
+        paths: ['src/cli.mjs'], tests: ['src/cli.test.mjs'], pins: [], test_uses: ['src/auth.mjs'], depends_on: ['U1'], covers: ['D1'],
       },
     ],
     contracts: [

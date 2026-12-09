@@ -40,11 +40,11 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```
    - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。
-   - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
+   - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に固定のファイル（設計の `pins`）を流すために `1 + |pins|` 回（`pins` があるときだけ）と、変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
 2. `CLI next --state <stateDir>` を流す。
    - `stop` が返ったら [止まったとき](#止まったとき) へ。
    - `step: "checks"` が返ったら `CLI run-checks --state <stateDir>` を流し、再度 `CLI next --state <stateDir>` へ戻る。
-   - `step: "before"` または `step: "mutants"` が返ったら `CLI run-tests --state <stateDir>` を流し、その終了を待ってから再度 `CLI next --state <stateDir>` へ戻る（役は起動しない。待たずに `next` や次の `run-tests` を流すと、流している `run-tests` は記録できずに終わる）。`run-tests` は毎回新しい写しで流れ、後から始めた `run-tests`（か pending を作り直した `next`）があると、前のものは記録せずに終了状態 2 で返る（`next` から続ける）。終了状態 1（置き場の書き込みの誤り）なら原因を直して `next` から流し直す。
+   - `step: "before"`・`step: "after"`（実装の後に固定のファイルを 1 つずつ流す。落ちれば `checks` 以降を流さず `complete`）・`step: "mutants"` が返ったら `CLI run-tests --state <stateDir>` を流し、その終了を待ってから再度 `CLI next --state <stateDir>` へ戻る（役は起動しない。待たずに `next` や次の `run-tests` を流すと、流している `run-tests` は記録できずに終わる）。`run-tests` は毎回新しい写しで流れ、後から始めた `run-tests`（か pending を作り直した `next`）があると、前のものは記録せずに終了状態 2 で返る（`next` から続ける）。終了状態 1（置き場の書き込みの誤り）なら原因を直して `next` から流し直す。
    - `step: "e2e"` または `step: "repro"` が返ったら `args` をそのまま渡して下の Workflow を 1 回呼ぶ。
 3. Workflow の返り値（`{ agents, tokens }`）を JSON ファイルに書いて `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流し、2 に戻る。
 
@@ -82,7 +82,7 @@ Workflow({
 - `stateDir/verify/checks/<id>.log`: 各 `check` の標準出力・標準エラーのログ
 - `stateDir/verify/evidence/*`: 通しの実行・指摘再現で残した証拠ファイル（後片付け後も実在し空でないことを CLI が照合）
 - `stateDir/verify/work/<run>/`・`stateDir/verify/tests/<step>-<run>-<name>.log`: テストの argv を流す repo の写し（`run-tests` ごとの番号。次の `run-tests` の始めに消える）と、その実行ごとのログ
-- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
+- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由。`before.pins` はそのときの固定のファイル）・`after`（実装の後の固定のファイルの結果）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
 
 ## 役とモデル
 

@@ -74,7 +74,7 @@ Workflow({
 
 ## 出力
 
-- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧・境界の約束・写し・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・描画した設計書ファイルのパス一覧・`link_pattern`
+- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・描画した設計書ファイルのパス一覧・`link_pattern`
 - `out/design/status.json`（`KIND.DESIGN_STATUS`）
 - `<stateDir>/design/docs/_architecture.md`・`<stateDir>/design/docs/<U>.md`: 描画した方式設計書・詳細設計書
 

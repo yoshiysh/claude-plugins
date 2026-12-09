@@ -79,7 +79,7 @@ export function designFixture(docsDir, extra = {}) {
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
-        paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'],
         design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0,
       },
     ],
@@ -88,6 +88,23 @@ export function designFixture(docsDir, extra = {}) {
     landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1'] }],
     landings_version: 'landings-v1',
     ...extra,
+  }
+}
+
+// goal の契約（out/goal/goal.json）。e2e の query が振る舞い不変の基準（#327）を引くので、既定で置く。
+// criteria を渡せば基準を差し替える（既定は AC1 が kind: 'none'）。
+const HEX = 'a'.repeat(64)
+export function goalFixture({ criteria = null } = {}) {
+  return {
+    schema: 1,
+    text: 'app を作る',
+    goal: [{ id: 'G1', text: 'app が動く', cites: [{ source: 'request', quote: 'app が動くこと' }] }],
+    criteria: criteria || [{ id: 'AC1', text: 'app が値を返す', cites: [{ source: 'request', quote: 'app が値を返すこと' }], kind: 'none' }],
+    constraints: [],
+    decisions: [],
+    sources: { request: HEX, decisions: null, spec: null },
+    version: 'goal-v1',
+    unmet: [],
   }
 }
 
@@ -141,7 +158,7 @@ export function auditStatusFixture(confirmed = []) {
   }
 }
 
-export function setup(t, { design = undefined, auditStatus = null, repoFiles = { 'src/app.mjs': 'console.log("ok")\n', 'src/app.test.mjs': '// test\n' }, init = true, args = [] } = {}) {
+export function setup(t, { design = undefined, goal = goalFixture(), auditStatus = null, repoFiles = { 'src/app.mjs': 'console.log("ok")\n', 'src/app.test.mjs': '// test\n' }, init = true, args = [] } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
@@ -151,6 +168,7 @@ export function setup(t, { design = undefined, auditStatus = null, repoFiles = {
   putFile(docsDir, '_architecture.md', '# 方式設計\n')
   putFile(docsDir, 'U1.md', '# U1\n')
   for (const [rel, text] of Object.entries(repoFiles)) putFile(repo, rel, text)
+  if (goal !== null) putContract(state, 'goal', 'goal.json', goal)
   const des = design === undefined ? designFixture(docsDir) : (typeof design === 'function' ? design(docsDir) : design)
   if (des !== null) putContract(state, 'design', 'design.json', des)
   if (auditStatus !== null) putContract(state, 'audit', 'status-impl.json', auditStatus)
@@ -238,8 +256,8 @@ export async function drive(state, handlers = {}, { out, maxSteps = 10, log = []
       if (rc.code !== 0) return { stop: rc, steps }
       continue
     }
-    // 実装の前の実行と変異は scripts だけが流す（#326）。役を起動せず run-tests を流す。
-    if (n.step === 'before' || n.step === 'mutants') {
+    // 実装の前の実行・実装の後の固定のファイル（#327 の after）・変異は scripts だけが流す（#326）。役を起動せず run-tests を流す。
+    if (n.step === 'before' || n.step === 'after' || n.step === 'mutants') {
       const rt = cli('run-tests', '--state', state)
       steps.push({ step: n.step, next: n, runTests: rt })
       if (rt.code !== 0) return { stop: rt, steps }
@@ -299,10 +317,10 @@ export const TESTS = {
 // 実装の本文（add を持つ）。
 export const IMPL = 'export const add = (a, b) => a + b\nexport const label = "app"\n'
 
-// 単位の形（design の契約の units の項）。
-export const unitOf = (docsDir, { id = 'U1', kind = 'code', paths = ['src/app.mjs'], tests = [], test_uses = [], depends_on = [] } = {}) => ({
+// 単位の形（design の契約の units の項）。pins は #327 の固定のファイル（tests の部分集合）。
+export const unitOf = (docsDir, { id = 'U1', kind = 'code', paths = ['src/app.mjs'], tests = [], pins = [], test_uses = [], depends_on = [], covers = ['AC1'] } = {}) => ({
   id, kind, title: `単位 ${id}`, responsibility: `${id} の責務`,
-  paths, tests, test_uses, depends_on, covers: ['AC1'],
+  paths, tests, pins, test_uses, depends_on, covers,
   design_hash: `h-${id.toLowerCase()}-v1`, file: path.join(docsDir, 'U1.md'), rounds: 0,
 })
 
@@ -352,7 +370,8 @@ function listTree(dir) {
 // files の値は文字列か、({ d, repo, state }) を受けて文字列を返す関数（repo と stateDir の外の path を本文に埋めるため）。
 // 写しの置き場の道具（workFiles・readWork・isWorkLink・putWork・workExists）は、run-tests の出力の work（置き場からの相対 path、
 // 例 'work/<run>'）を受ける。work を省くと置き場の work の木の全体。
-export function setupPower(t, { files = {}, units = null, args = [], init = true, testStatus = 'complete', stateInRepo = false, test = true } = {}) {
+// criteria は goal の契約の基準（#327 の振る舞い不変の基準を置くため。省けば goalFixture の既定）。
+export function setupPower(t, { files = {}, units = null, args = [], init = true, testStatus = 'complete', stateInRepo = false, test = true, criteria = null, goal = true } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = stateInRepo ? path.join(repo, '.state') : path.join(d, 'state')
@@ -366,6 +385,8 @@ export function setupPower(t, { files = {}, units = null, args = [], init = true
   for (const [rel, text] of Object.entries(files)) putFile(repo, rel, typeof text === 'function' ? text({ d, repo, state }) : text)
   const us = (units || [{ tests: Object.keys(files).filter((f) => f.endsWith('.test.mjs')) }]).map((u) => unitOf(docsDir, u))
   const des = designFixture(docsDir, { units: us })
+  // goal が false なら goal の契約を置かない（#327: loom の外で verify を単独で呼んだ台帳）。
+  if (goal) putContract(state, 'goal', 'goal.json', goalFixture({ criteria }))
   putContract(state, 'design', 'design.json', des)
   const putTest = (opts = {}) => putContract(state, 'test', 'status.json', testStatusFixture(repo, us, opts))
   if (testStatus) putTest({ stop: testStatus })
@@ -425,7 +446,7 @@ export async function driveUntil(state, step, handlers = {}, { out, maxSteps = 1
     const n = cli('next', '--state', state)
     if (n.code !== 0 || n.stop || n.step === step) return n
     if (n.step === 'checks') { cli('run-checks', '--state', state); continue }
-    if (n.step === 'before' || n.step === 'mutants') { cli('run-tests', '--state', state); continue }
+    if (n.step === 'before' || n.step === 'after' || n.step === 'mutants') { cli('run-tests', '--state', state); continue }
     const res = await runWorkflow(n.args, fakeAgent(handlers))
     mkdirSync(outDir, { recursive: true })
     const f = path.join(outDir, `${n.call_id}-u${i}.json`)

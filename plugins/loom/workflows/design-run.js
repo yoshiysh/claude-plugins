@@ -195,6 +195,19 @@ function checkArch(a, ctx) {
       if (o && o !== u.id && !cl.has(o)) p.push(`${u.id}: test_uses の ${f} は ${o} が持つが、${o} が依存の閉包に無い（逆向きの依存）`)
     }
   }
+  // 固定のファイル（pins。#327 の test の references/design.md「振る舞いの固定（#327）」の design の変更）。
+  const invariantIds = arr(ctx.invariantIds)
+  for (const u of byId.values()) {
+    const pins = arr(u.pins)
+    for (const f of pins) {
+      if (!arr(u.tests).includes(f)) p.push(`${u.id}: pins が tests に無い: ${f}`)
+      for (const v of byId.values()) if (arr(v.test_uses).includes(f)) p.push(`${u.id}: pins の ${f} が ${v.id} の test_uses にある（固定のファイルは単独で流すため test_uses に置かない）`)
+    }
+    if (pins.length && !arr(u.covers).some((c) => invariantIds.includes(c))) p.push(`${u.id}: pins を持つが、振る舞い不変の基準を covers に持たない`)
+  }
+  for (const c of invariantIds) {
+    if (![...byId.values()].some((u) => u.kind === 'code' && arr(u.covers).includes(c) && arr(u.pins).length)) p.push(`振る舞い不変の基準 ${c} を固定するテストのファイル（pins）を持つ単位が無い`)
+  }
   p.push(...checkLandings(a.landings, byId))
   if (!Array.isArray(a.contracts)) p.push('contracts が配列でない')
   else {
@@ -337,7 +350,7 @@ function checkSpec(rep, unit, ctx = {}) {
 const ARCH_SCHEMA = {
   type: 'object',
   properties: {
-    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'test_uses', 'depends_on', 'covers'] } },
+    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'test_uses', 'depends_on', 'covers'] } },
     inputs_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, quotes: { type: 'array', items: { type: 'string' } } }, required: ['path', 'quotes'] } },
     inputs_not_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] } },
     questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['id', 'question', 'why_value_judgment', 'options'] } },
@@ -403,7 +416,8 @@ const GUIDES = {
 - 単位をまたぐ値は、約束ごとに contracts に挙げる（id は X<数>）。作る単位（producer）と使う単位（consumers。producer に depends_on で依存する）を決め、作る側が返しうる全ての値（正常・失敗・空・上限に達したとき・呼び直しで前の呼び出しが残したもの）を 1 行ずつ rows にし、行ごとに使う単位ごとの扱い（handling）を書く。片側だけの約束は、使う側の扱いが単位ごとにぶれるため。
 - copies は、同じ規則・約束の文を 2 つ以上のファイルに置くときだけ挙げ、正本（canonical）・写し・一致を照らすテスト（check）を決める。参照で済むなら写しを置かない。一致を照らす手段の無い写しは食い違うため。
 - 単位ごとに、そのテストが前提にする自分の paths・tests の外のファイルを test_uses に挙げる。
-- tests のうちどの単位の test_uses にも無いファイルに置くのは、今回の変更で期待が変わるテスト（設計のケースのテスト）だけにし、1 つのファイルに 1 つの役割のテストだけを置く。verify はそのファイルごとに実装の前に落ちることを求めるため。
+- tests のうちどの単位の test_uses にも無いファイルに置くのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変（kind: 'invariant'）の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く。固定のファイルは pins にも挙げる。verify はそのファイルごとに、実装の前に、固定のファイルは通り、それ以外は落ちることを求めるため。
+- 振る舞い不変の基準を covers に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、tests と pins に置く。期待の変わらない既存のテスト（下の test_uses の規則）は固定のファイルの代わりにならない。既存のテストは実装と別の担当が今回書いたものでなく、固定の範囲を基準から選んでいないため。
 - 今回の変更で期待が変わらない既存のテストは、tests に置かず、落ちうる単位（持ち主）の test_uses に置く。持ち主の無いテストは誰も直さないため。
 - ケースのテストでない補助（fixture・共有の関数）は、持ち主の単位の tests に置き、使う全ての単位（持ち主を含む）の test_uses にも挙げる。補助を除いた写しでケースのテストが補助の欠けで落ちると、落ちた理由を読み違えるため。
 - tests のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く。拾われないファイルは実装の前に通り、空振りとして差し戻されるため。

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testsTodo, unitList,
@@ -352,11 +352,15 @@ function cmdQuery(o) {
     inputs: (L) => {
       const u = L.units[taskId]
       if (!u) throw fail(`存在しない単位の task: ${taskId}`)
+      // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無い（loom の外で単独で呼んだ）ときは null を渡し、空の配列になる。
+      const pins = arr(u.pins)
+      const invariants = unitInvariants(readContract(need(o, 'state'), KIND.GOAL), u)
       return {
         ok: true,
         inputs: {
           repo: L.repo,
-          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, pins, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          invariants,
           paths: u.tests,
           design: u.file,
           architecture: L.arch_file,

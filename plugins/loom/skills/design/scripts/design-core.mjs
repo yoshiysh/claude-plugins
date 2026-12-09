@@ -22,7 +22,7 @@ export const arr = (a) => (Array.isArray(a) ? a : [])
 export const unitList = (L) => Object.values(L.units || {}).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
 export const unitFields = (u) => ({
   id: u.id, kind: u.kind, title: u.title, responsibility: u.responsibility,
-  paths: [...arr(u.paths)], tests: [...arr(u.tests)], test_uses: [...arr(u.test_uses)],
+  paths: [...arr(u.paths)], tests: [...arr(u.tests)], pins: [...arr(u.pins)], test_uses: [...arr(u.test_uses)],
   depends_on: [...arr(u.depends_on)], covers: [...arr(u.covers)],
 })
 export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c) => c.producer === id || arr(c.consumers).includes(id))
@@ -174,10 +174,10 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
   return { arch: !!arch, touched: [...touched] }
 }
 
-export function submitArch(L, rep, { coverIds, inputs, readText, isDir }) {
+export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [] }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
   if (sp.length) return sp
-  const p = C.checkArch(rep, { coverIds, inputs })
+  const p = C.checkArch(rep, { coverIds, inputs, invariantIds })
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)

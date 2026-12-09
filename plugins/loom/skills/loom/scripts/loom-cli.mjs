@@ -318,6 +318,11 @@ function cmdNext(o) {
         }
         continue
       }
+      // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
+      if (d.action === 'pin_mutants_halt') {
+        for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
+        continue
+      }
       if (d.action === 'apply_routes') {
         const plan = planFromRoutes(d.routesDoc)
         L.retro_done[d.gate] = d.key

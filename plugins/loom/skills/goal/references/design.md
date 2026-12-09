@@ -237,10 +237,13 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 |---|---|---|
 | loom の scripts | `kind` | update で `repro` か `numeric` の基準があれば、設計の前の verify を並べる（loom.md「スキル loom」の update の並び。#328・#329） |
 | design の役 | 基準の全ての欄（`kind`・`symptom`・`fail`） | 今の `design-cli.mjs` が契約の `criteria` をそのまま役の入力に渡す形を変えず、種類と欄も渡す。設計が数値の閾値や直す症状を知らずに方式を選ばないため。design の照合は種類を見ない（変えない） |
+| design の scripts | `kind: 'invariant'` | 振る舞い不変の基準ごとに、固定のファイル（`pins`）を持つ単位があるかを方式設計の提出で照らす（#327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 | test の役 | `kind: 'invariant'` と本文 | 今の振る舞いを固定するテストを書く（#327） |
+| loom の scripts | `kind: 'invariant'` | create・update で `--test` が無ければ goal の直後に止める（#327） |
 | test の役 | `kind: 'repro'`、`symptom` と本文 | 症状で落ち、本文の振る舞いで通る再現のテストを書く（#328） |
 | verify の実行役 | `symptom` | 設計の前に症状を起こして示す。試し尽くしても起きなければ needs_input（決定 5。#328） |
-| verify の scripts | `kind: 'invariant'`・`'repro'` | 固定したテストの argv で、実装の前と後の結果を照らす（#327・#328） |
+| verify の scripts | `kind: 'repro'` | 固定したテストの argv で、実装の前と後の結果を照らす（#328）。#327 の前後の照合の期待（実装の前も後も通る）は種類でなく設計の `pins` で決まる |
+| verify の scripts と実行役 | `kind: 'invariant'` と本文 | e2e の `query` が、固定のファイルを持つ単位の covers にある振る舞い不変の基準を `inputs.tests.units[].invariants` で渡し、実行役が変異を基準の範囲で選ぶ（#327） |
 | verify の scripts と実行役 | `fail` と本文 | 基準の id で対応づけた固定の測定の argv の結果を `fail` で判定し、実行役が吟味する（#329） |
 
 ### Issue のコメントの 3 点への答え

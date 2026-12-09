@@ -49,12 +49,12 @@ export function designFixture(docsDir, extra = {}) {
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
-        paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'],
         design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0,
       },
       {
         id: 'U2', kind: 'doc', title: '文書', responsibility: '説明',
-        paths: ['README.md'], tests: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
+        paths: ['README.md'], tests: [], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
         design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0,
       },
     ],
@@ -66,7 +66,24 @@ export function designFixture(docsDir, extra = {}) {
   }
 }
 
-export function setup(t, { design = undefined, repoFiles = { 'src/a.mjs': 'export const a = 1\n' }, init = true, args = [] } = {}) {
+// goal の契約（out/goal/goal.json）。test の CLI の query が振る舞い不変の基準（#327）を引くので、既定で置く（基準 AC1 は kind: 'none'）。
+const HEX = 'a'.repeat(64)
+export function goalFixture(extra = {}) {
+  return {
+    schema: 1,
+    text: '土台と文書を作る',
+    goal: [{ id: 'G1', text: '土台が動く', cites: [{ source: 'request', quote: '土台が動くこと' }] }],
+    criteria: [{ id: 'AC1', text: '土台が値を返す', cites: [{ source: 'request', quote: '土台が値を返すこと' }], kind: 'none' }],
+    constraints: [],
+    decisions: [],
+    sources: { request: HEX, decisions: null, spec: null },
+    version: 'goal-v1',
+    unmet: [],
+    ...extra,
+  }
+}
+
+export function setup(t, { design = undefined, goal = goalFixture(), repoFiles = { 'src/a.mjs': 'export const a = 1\n' }, init = true, args = [] } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
@@ -77,6 +94,7 @@ export function setup(t, { design = undefined, repoFiles = { 'src/a.mjs': 'expor
   putFile(docsDir, 'U1.md', '# U1\n')
   putFile(docsDir, 'U2.md', '# U2\n')
   for (const [rel, text] of Object.entries(repoFiles)) putFile(repo, rel, text)
+  if (goal !== null) putContract(state, 'goal', 'goal.json', goal)
   const des = design === undefined ? designFixture(docsDir) : (typeof design === 'function' ? design(docsDir) : design)
   if (des !== null) putContract(state, 'design', 'design.json', des)
   const r = init ? cli('init', '--state', state, '--repo', repo, ...args) : null

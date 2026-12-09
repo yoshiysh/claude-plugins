@@ -20,7 +20,7 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 
 ## 処理の流れ
 
-1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`mutants`・`repro` は自動で再実行対象になる。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
+1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`after`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`after`・`mutants`・`repro` は自動で再実行対象になる（`after` は #327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
 2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を lock の外で `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` により **shell なし** で流す。実行前後に `impl_key` が変わった場合はログを上書きせず `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。再確認を通ったログだけを `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
 3. **通しの実行（`e2e`）と後片付け後の証拠照合・repo 改変拒否**:
    - `checks` が全通過（または `--check` 未指定）なら `step: 'e2e'` を返し、実行役（`runner`）が成果物を利用者と同じ経路で通し実行して `stateDir/verify/evidence/` に証拠を残し、作業用一時資源を後片付けして `submit` する。
@@ -100,18 +100,18 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 **終了コードが無いとき。** `spawnSync` の結果に `error` か `signal` があれば、その実行は終了コードを持たない（`code: null`）。時間切れ（`CHECK_TIMEOUT_MS`）、signal での終わり、起動の誤り（`ENOENT`）、出力の上限（`ENOBUFS`）がここに入る。scripts が静的に分かるので、`f` の行は `ok: null` にして `unseen` に載せ、出来事を残さず、落ちた理由も問わない。テストの欠陥と決められないものを差し戻しに使わないため。`unseen` の文は「終了コードが無い（`<終わり方>`）: `<f>`」で、終わり方は `error` があればその `error.code`、無ければ `signal` をそのまま載せる（`error` と `signal` が両方あるときは `error.code`）。比べる元と変異の `unattributed` の文も同じ形にする。終わり方は台帳だけに持ち、契約（`code: null`）の形は変えない。上限の `CHECK_TIMEOUT_MS`（30 分）は変えず、外から変える口を足さない。
 - 時間切れを名指す分岐（`error.code === 'ETIMEDOUT'` を「時間切れ」と読む）を置かない。Node の文書は `spawnSync` が時間切れで返す `error.code` を定めておらず、分岐の正しさを実際の実行で確かめるには上限を外から変える口が要るため。分ける関数を単体で試す案は、文書に無い形を入力に置いて、その形を読むことしか確かめないので退けた。時間切れを見分けないことは「限界」で宣言する。
 
-- **規則。** #326 の `T` のファイルは全て、今回の変更で期待が変わる設計のケースのテストで、実装の前に落ちる（0 以外）ことを求める。合うものは `ok: true`。0 で通ったものは `ok: false` で、出来事 `test_failed`（`unit`・`ref: f`、本文「実装の前に通った: `<f>`」）を残す。
+- **規則。** 固定のファイルでない `T` のファイルは、今回の変更で期待が変わる設計のケースのテストで、実装の前に落ちる（0 以外）ことを求める。#327 の固定のファイル（設計の `pins`）は逆に、実装の前に通る（0）ことを求める（期待・出来事の本文・`before.pins` は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。以下この項は固定のファイルでないファイルの規則。合うものは `ok: true`。0 で通ったものは `ok: false` で、出来事 `test_failed`（`unit`・`ref: f`、本文「実装の前に通った: `<f>`」）を残す。
 - **出来事はファイルの中身ごとに 1 回。** `ok: false` の出来事は、その `{ path, hash }` で初めて通ったときだけ残す。残した `{ path, hash }` は verify の台帳の `before_reported` に記録の lock の中で足し（記録しなかった `run-tests` は何も足さない）、同じ中身で次の `before` でも通ったときは出来事を残さない。retro は他のスキルの status の出来事のうち取り込んでいない id を全て取り込むので、`before` を流し直すたびに同じ中身のファイルの出来事を新しく残すと、loom が関門を呼ばない中身でも、次にどの関門で retro が呼ばれても取り込まれ、`unit_test` へ戻され、test の `max_unit_rounds` を使うため。関門を呼ぶか（loom）と出来事を残すか（verify）の判断を、出来事の有無 1 つに揃える（loom の詳細設計の「関門」）。書き直して中身が変わったファイルが通れば、新しい `{ path, hash }` で同じ本文の出来事を残すので、retro の同じ原因の鍵で数えられる。前の中身に戻したファイルは出来事を残さない。
-  - 退けた案：loom の台帳に関門を通した `{ path, hash }` を持ち、loom の側で retro を呼ぶかを決める案は、verify が流し直しごとに残す出来事を retro が別の関門で取り込むことを止められない（判断が 2 か所に分かれ、食い違う）ので退けた。retro が `stage: 'before'` の出来事の重なりを除く案は、retro が verify の出来事の意味を持つことになるので退けた。#327 の固定のテストと #328 の再現のテストは、test の契約にファイルごとの役割の欄を足し、役割ごとの期待（固定は通る、再現は落ちる）をこの表の 2 の行に足すだけで同じ仕組みに載る。#326 では役割が 1 つしか無いので欄を足さない。
+  - 退けた案：loom の台帳に関門を通した `{ path, hash }` を持ち、loom の側で retro を呼ぶかを決める案は、verify が流し直しごとに残す出来事を retro が別の関門で取り込むことを止められない（判断が 2 か所に分かれ、食い違う）ので退けた。retro が `stage: 'before'` の出来事の重なりを除く案は、retro が verify の出来事の意味を持つことになるので退けた。#327 の固定のテストは、役割を test の契約でなく設計の契約の `pins` で受け、この表の 2 の行に期待（固定は通る）を足して同じ仕組みに載る（役割を設計の契約に置く理由は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。#328 の再現のテストの載せ方は #328 で決める。
 - **差し戻しの経路。** test は何も実行しないので、提出の時に検出力を照らして拒むことはできない（test の submit で拒む案はこのため退けた）。verify は出来事を残して `complete` で止まり、loom が実装の前の関門で retro を呼ぶ（[loom の詳細設計](../../loom/references/design.md#テストの検出力326)）。テストの欠陥か、ケースが今の実装で既に満たされているか、期待の変わらない既存のテストを `tests` に置いた（design の手引きに反した）かは、retro の probe が決める。後の 2 つは設計の層で、design の差し戻しで直る。verify はどれとも決めない。
 - **create。** 実装のファイルがまだ無い（`hashFiles` は null を返し、`impl_key` は計算できる）ので、設計のケースのテストは import の失敗などで落ちるのが普通で、この実行は落ちた理由を確かめない。それでも、実装が無いのに通るファイル（固定した argv に拾われない、実装に触れない、何も確かめない）を空振りとして見つける。落ちた理由は実装の後に実行役が、このときのログを読んで判定する。
-- **一度だけ。** loom は実装が始まる前（implement の status が無い間）だけこの実行を呼ぶ。実装の後に書き直したテストは実装の前の結果を持たず、変異だけで確かめる（「限界」）。
+- **一度だけ。** loom は実装が始まる前（implement の status が無い間）だけこの実行を呼ぶ。#327 の固定のファイルがある run でも同じで、実装の後に書き直した固定のファイルは緑の記録を持たないので loom が `pin_not_green` で止める（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の後に書き直したテストは実装の前の結果を持たず、変異だけで確かめる（「限界」）。
 
 ### 実装の後（`full`）の変異と落ちた理由
 
-並びは今の `checks → e2e` に `mutants` を足して `checks → e2e → mutants → repro` にする。`e2e` の実行役（既にある 1 体）が同じ提出で次の 2 つを足し、`mutants` は scripts だけが流す。実行役に変異の結果を読ませる 2 回目の波は作らない（作ると 1 体増える）。
+並びは今の `checks → e2e` に `mutants` を足して `checks → e2e → mutants → repro` にする。#327 で、設計に `pins` がありテストの argv がある run では、その前に `after` が流れる（`after → checks → e2e → mutants → repro`。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。`e2e` の実行役（既にある 1 体）が同じ提出で次の 2 つを足し、`mutants` は scripts だけが流す。実行役に変異の結果を読ませる 2 回目の波は作らない（作ると 1 体増える）。
 
-**落ちた理由（`reasons`）。** 実装の前の結果のうち、`readable` で、`ok: true`（0 以外の終了コードで落ちた）で、`hash` が今の test の契約のそのファイルの hash と同じで、まだ判定の無いファイルごとに 1 件、`{ path, verdict: 'intended' | 'defect' | 'environment', quote }` を出す。
+**落ちた理由（`reasons`）。** 実装の前の結果のうち、`readable` で、`before.pins` に無い（#327 の固定のファイルでない）ファイルの行で、`ok: true`（0 以外の終了コードで落ちた）で、`hash` が今の test の契約のそのファイルの hash と同じで、まだ判定の無いファイルごとに 1 件、`{ path, verdict: 'intended' | 'defect' | 'environment', quote }` を出す。
 
 | `verdict` | 意味 | 扱い |
 |---|---|---|
@@ -123,13 +123,13 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - `environment` を差し戻さないのは、テストを書き直しても直らず、正しい run が test の `max_unit_rounds` を使い切るため。終了コードが無い実行は scripts が `code: null` で先に分けるので、実行役は判定しない。
 - `quote` はそのファイルの実装の前のログに逐語であること（`<ledger-checks>` の `quoteProblem`）を CLI が照らす。
 
-**変異（`mutants`）。** `T` のファイルを持つ単位ごとに 0 件以上 `MAX_MUTANTS_PER_UNIT`（値の正本は `workflows/verify-run.js`）件以下の `{ unit, path, find, replace, why }` を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、`why` に壊すケースと振る舞いを書く。CLI が提出のときに照らすもの：`unit` が `T` のファイルを持つ単位である（`T` を持たない単位の変異は、2 を流せず `unattributed` か、差し戻しても書き直すテストの無い `survived` にしかならないため。拒む）。`path` がその単位の `paths` にある（1 つのファイルは 1 つの単位だけが持ち、`tests` と重ならないので、テストのファイルには当たらない。依存先の単位の実装のファイルが `test_uses` に入っていても、持ち主の単位の変異として当てられる）。repo のそのファイルが通常のファイル（symlink でない）で、`find` が空でなく、そのファイルにちょうど 1 回現れる（重なる出現も数える。本文 `aaa` に `find` が `aa` なら 2 回で、拒む。当てる所が 1 つに決まらないため）。`replace` が `find` と違う。テストの argv が無いか実装の前の結果が読めないときは `reasons` が空、テストの argv が無いときは `mutants` が空。`T` のファイルを持つのに変異が 0 件の単位は、`unseen` に「単位 `<id>` に変異を当てていない」を載せる（当てる先が無い単位を拒むと、実行役の提出が `MAX_ATTEMPTS` まで拒まれ続けるため）。
+**変異（`mutants`）。** `T` のファイルを持つ単位ごとに 0 件以上 `MAX_MUTANTS_PER_UNIT`（値の正本は `workflows/verify-run.js`）件以下の `{ unit, path, find, replace, why }` を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、`why` に壊すケースと振る舞いを書く。#327 の固定のファイルを持つ単位では、その単位の振る舞い不変の基準（e2e の `query` の `invariants`）の範囲の観測できる振る舞いを壊す編集も選び、その単位の変異は 1 件以上要る（0 件の提出を拒む）。`T` が全て固定のファイルの単位の `survived` は出来事を残さず、loom が利用者に問う（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。CLI が提出のときに照らすもの：`unit` が `T` のファイルを持つ単位である（`T` を持たない単位の変異は、2 を流せず `unattributed` か、差し戻しても書き直すテストの無い `survived` にしかならないため。拒む）。`path` がその単位の `paths` にある（1 つのファイルは 1 つの単位だけが持ち、`tests` と重ならないので、テストのファイルには当たらない。依存先の単位の実装のファイルが `test_uses` に入っていても、持ち主の単位の変異として当てられる）。repo のそのファイルが通常のファイル（symlink でない）で、`find` が空でなく、そのファイルにちょうど 1 回現れる（重なる出現も数える。本文 `aaa` に `find` が `aa` なら 2 回で、拒む。当てる所が 1 つに決まらないため）。`replace` が `find` と違う。テストの argv が無いか実装の前の結果が読めないときは `reasons` が空、テストの argv が無いときは `mutants` が空。`T` のファイルを持つのに変異が 0 件の単位は、`unseen` に「単位 `<id>` に変異を当てていない」を載せる（当てる先が無い単位を拒むと、実行役の提出が `MAX_ATTEMPTS` まで拒まれ続けるため）。
 
 **流し方（変異ごと）。** 先に変異を当てない写しで流し、0 以外か終了コードが無ければ `mutants.readable: false`（写しが元と同じに動かない）として `unseen` に載せ、変異を流さない。
 
 | 順 | 写しの状態 | 終了コード | 判定 |
 |---|---|---|---|
-| 1 | 変異を当て、全てのファイルを置く | 0 | `survived`。出来事 `test_failed`（`unit`、本文「変異が生き残った: `<unit>`」） |
+| 1 | 変異を当て、全てのファイルを置く | 0 | `survived`。出来事 `test_failed`（`unit`、本文「変異が生き残った: `<unit>`」）。#327 で単位の `T` が全て固定のファイルなら出来事を残さない（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 | 1 | 同上 | 終了コードが無い | `unattributed` |
 | 2 | 1 が 0 以外のとき、その単位の `T` のファイルを除く | 0 | `killed`（その単位のテストが落とした） |
 | 2 | 同上 | 0 以外か終了コードが無い | `unattributed`（他のテストか、全てを落とす変異か、終了コードが無い。`unseen` に載せ、合格にも失敗にも数えない） |
@@ -145,12 +145,13 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | 欄 | 形 |
 |---|---|
 | `mode` | `'before' \| 'full' \| 'repro'`（`init --mode`・`before`・`full` で最後に頼まれた実行。`repro` コマンドは再現を足すだけで `mode` を変えない） |
-| `before` | null か `{ tests_hash: [{ path, hash }], readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null, reason: null \| { verdict: 'intended' \| 'defect' \| 'environment', quote } }] }`（`code: null` は終了コードが無い実行。「実装の前の実行」の「終了コードが無いとき」） |
+| `before` | null か `{ tests_hash: [{ path, hash }], pins: [path], readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null, reason: null \| { verdict: 'intended' \| 'defect' \| 'environment', quote } }] }`（`code: null` は終了コードが無い実行。「実装の前の実行」の「終了コードが無いとき」） |
 | `mutants` | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, why, verdict: 'killed' \| 'survived' \| 'unattributed', logs: [log] }] }` |
+| `after`（#327） | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null }] }`。実装の後に固定のファイルを 1 つずつ流した結果（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 
 - `before.tests_hash` は実行に使った test の契約の `tests_hash` の和（path の順）。loom はこれと test の契約を比べて、実装の前の実行をもう一度呼ぶかを決める（同じ hash の関数を 2 つのスキルに書かない）。
 - `before.results[].hash` は流したときのそのファイルの hash。実装が始まった後は実装の前の実行をし直さないので、test の差し戻しでファイルが変わっても古い結果が残る。読む側（loom の「落ちた」、実行役の `reasons`）は、`hash` が今の test の契約のそのファイルの hash と同じ結果だけを数える。
-- `ok` は #326 では `code !== 0` と同じ（`code: null` なら null）だが、期待を持つのは verify で、loom が期待を導き直さないように欄で渡す（#327 で期待が 2 つになっても loom は変わらない）。
+- `ok` は、`before.pins` に無いファイルでは `code !== 0`、`before.pins` にある #327 の固定のファイルでは `code === 0` と同じ（どちらも `code: null` なら null）。期待を持つのは verify で、loom が期待を導き直さないように欄で渡す。`before.pins` はその `before` を流したときの設計の `pins` の和で、行の期待と `before` の新しさを決める。
 - `mutants.key` は流したときの `impl_key`。今の `checks.key`・`e2e.key` と同じく、実装が変わったら古い。
 - 落ちた理由の判定は実装の前の結果に付ける（`before.results[].reason`）。判定するのは実装の後だが、判定の対象は実装の前のログで、そのファイルが変わらない限り実装が変わっても有効なため。
 - 欄の名前 `before`・`mutants` は goal の基準の種類（`repro`・`invariant`・`numeric`・`none`）と重ならない。verify の今の `repro`（audit の振る舞いの指摘の再現）は #325 より前からの名前で、ここでは変えない。
@@ -163,22 +164,22 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | `init` | `--test`（任意、1 つ）を足す。`--mode` に `before` を足す。`--mode before` は、`before` と同じく test の契約が無いか `complete` でなければ拒む（拒まないと、流すものが無いまま `complete` になり、実装の前の実行をしたと読まれるため）。`stateDir` が repo の中かは照らさない（loom の `init --test` が照らす。単独で呼んだときは `copyIn` が拒み `readable: false`） |
 | `before` | 既にある台帳に実装の前の実行を頼む（`repro` と同じ形）。`mode` を `before` にする。test の契約が無いか `complete` でなければ拒む。pending があるとき、`mode` が既に `before` なら何も変えずに受け（中断の後の再開。続く `next` が開いている段を返す）、違えば拒む |
 | `full` | 既にある台帳に実装の後の検証を頼む。`mode` を `full` にする（実装の前の実行で台帳を開いた run のため）。pending の扱いは `before` と同じ（`mode` が既に `full` なら受ける） |
-| `next` | `step: 'before'`・`step: 'mutants'` を返す。`decide` の順は `before` → `checks` → `e2e` → `mutants` → `repro`。`before` が待ちになるのは、`mode` が `before` で、テストの argv があり、`before` が null か `before.tests_hash` が今の test の契約の `tests_hash` の和と違うとき |
-| `run-tests` | `pending` が `before` か `mutants` のとき、上の表のとおり流して記録する。`run-checks` と同じく lock の外で流す。流す前と後の照合は「各テストの結果の読み方」の「指紋で照らす」。pending の `run` が自分の番号でなくなっていれば記録せず終了状態 2（「写しの置き場と INV-2」の「同時に流さない」）。置き場の書き込みの誤りは終了状態 1 で台帳を変えない。出力に写しの `work` を載せる |
+| `next` | `step: 'before'`・`step: 'after'`・`step: 'mutants'` を返す。`decide` の順は `before` → `after` → `checks` → `e2e` → `mutants` → `repro`。`before` が待ちになるのは、`mode` が `before` で、テストの argv があり、`before` が null か `before.tests_hash` が今の test の契約の `tests_hash` の和と違うか `before.pins` が今の設計の `pins` の和と違うとき。`after` の待ちの条件と、`after` に `ok: false` があれば `checks` 以降を流さないことは [test の詳細設計](../../test/references/design.md#振る舞いの固定327) |
+| `run-tests` | `pending` が `before`・`after`・`mutants` のどれかのとき、上の表（`after` は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）のとおり流して記録する。`run-checks` と同じく lock の外で流す。流す前と後の照合は「各テストの結果の読み方」の「指紋で照らす」。pending の `run` が自分の番号でなくなっていれば記録せず終了状態 2（「写しの置き場と INV-2」の「同時に流さない」）。置き場の書き込みの誤りは終了状態 1 で台帳を変えない。出力に写しの `work` を載せる |
 
-`mutants` の `pending` は、`e2e` が受理され（`outcome` によらない）、`mutants.key` が今の `impl_key` でなく、テストの argv があるときに立つ。出来事は全て、`run-tests`（`before`・`mutants`）と `submit`（`reasons` の `defect`）で残す。
+`mutants` の `pending` は、`e2e` が受理され（`outcome` によらない）、`mutants.key` が今の `impl_key` でなく、テストの argv があるときに立つ。出来事は全て、`run-tests`（`before`・`after`・`mutants`）と `submit`（`reasons` の `defect`）で残す。
 
 ### 出来事と retro
 
-**出来事の `stage`。** `stage: 'before'` を持つのは、`run-tests` が実装の前の実行で残す `test_failed`（「実装の前に通った」）だけ（loom の関門がこの集合を読む）。変異の `survived` は `stage: 'mutants'`、`reasons` の `defect` は `stage: 'e2e'`（e2e の提出で残すため）。今の出来事は変えない（`check_failed` は `stage: 'checks'`、`verify_failed` は `stage: 'e2e'`、`write_outside` は開いていた波の `step`（`e2e` か `repro`））。
+**出来事の `stage`。** `stage: 'before'` を持つのは、`run-tests` が実装の前の実行で残す `test_failed`（「実装の前に通った」と、#327 の「固定のテストが今の実装で落ちた」）だけ（loom の関門がこの集合を読む）。#327 の実装の後の段 `after` が残す `verify_failed` は `stage: 'after'`（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。変異の `survived` は `stage: 'mutants'`、`reasons` の `defect` は `stage: 'e2e'`（e2e の提出で残すため）。今の出来事は変えない（`check_failed` は `stage: 'checks'`、`verify_failed` は `stage: 'e2e'`、`write_outside` は開いていた波の `step`（`e2e` か `repro`））。
 
-出来事の種類は retro の閉集合に既にある `test_failed` だけを使い、`unit` を必ず付ける（1 つのファイルに結べるときは `ref` にその path）。本文は run ごとに変わる値（ログの path・変異の中身）を含めない固定の文にする。retro の `causeKeyOf` は他のスキルの出来事の鍵を本文の指紋で作るので、本文が変わると同じ失敗が別の原因に見え、同じ前提で 2 回落ちたら前提を確かめる仕組みが働かないため。ログと変異の中身は status の `results` に置く。
+#326 で残す出来事の種類は retro の閉集合に既にある `test_failed` だけを使い、`unit` を必ず付ける（1 つのファイルに結べるときは `ref` にその path）。例外は #327 の `after` が残す `verify_failed`（`stage: 'after'`。retro の閉集合に既にある種類で、`unit` と `ref` を同じに付ける。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。本文は run ごとに変わる値（ログの path・変異の中身）を含めない固定の文にする。retro の `causeKeyOf` は他のスキルの出来事の鍵を本文の指紋で作るので、本文が変わると同じ失敗が別の原因に見え、同じ前提で 2 回落ちたら前提を確かめる仕組みが働かないため。ログと変異の中身は status の `results` に置く。
 
 今の retro の `collectFromOtherStatuses`（`retro-core.mjs:105`）は、他のスキルの出来事を全て `test: false`・層 `実装` で取り込み、戻す先が `unit_impl` になる。#326 で、`kind === 'test_failed'` の出来事を `test: true` で取り込むように変える（[retro の詳細設計](../../retro/references/design.md#処理の流れ) の 1）。層は `実装` から probe の原因で上げられるだけなので、行き先は `unit_test`・`unit_design`・`arch`・目標か利用者のどれかで、`unit_impl` と `notes` にはならない。
 
 ### 流す回数と上限
 
-テストの argv を流す回数は、実装の前が `1 + |T|`、変異が `1 + Σ（変異ごとに 1 か 2）≦ 1 + 2 × MAX_MUTANTS_PER_UNIT × U`（`U` は code の単位の数）。1 回の時間を S とすると、実装の前は `(1 + |T|)·S`、変異はその回数 × S 以下。回数と時間の式の正本はこの節で、verify の SKILL.md はここを要約して利用者に示す。どれも scripts の実行で、起動数に数えない。1 回ごとに `CHECK_TIMEOUT_MS` で切る（切れたときを含め終了コードが無ければ `code: null` にし、0 以外とは読まない。「実装の前の実行」の「終了コードが無いとき」）。毎回の `run-tests` の始めに `.git` を除いた repo の木を新しい番号の写しへ写す。反復は、実装の前の関門の差し戻しが test・design の `max_unit_rounds` で、実装の後の差し戻しがそれに加えて loom の周の上限で止まる（loom の詳細設計）。
+テストの argv を流す回数は、実装の前が `1 + |T|`、実装の後の `after`（#327）が `1 + |pins|`（設計の `pins` が空なら 0）、変異が `1 + Σ（変異ごとに 1 か 2）≦ 1 + 2 × MAX_MUTANTS_PER_UNIT × U`（`U` は code の単位の数）。1 回の時間を S とすると、実装の前は `(1 + |T|)·S`、実装の後の `after` は `(1 + |pins|)·S`、変異はその回数 × S 以下。回数と時間の式の正本はこの節で、verify の SKILL.md はここを要約して利用者に示す。どれも scripts の実行で、起動数に数えない。1 回ごとに `CHECK_TIMEOUT_MS` で切る（切れたときを含め終了コードが無ければ `code: null` にし、0 以外とは読まない。「実装の前の実行」の「終了コードが無いとき」）。毎回の `run-tests` の始めに `.git` を除いた repo の木を新しい番号の写しへ写す。反復は、実装の前の関門の差し戻しが test・design の `max_unit_rounds` で、実装の後の差し戻しがそれに加えて loom の周の上限で止まる（loom の詳細設計）。
 
 ### 限界
 
@@ -190,7 +191,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - **同時に流すこと。** 後から始めた `run-tests` が勝ち、前のものは流し終えても記録しない（流した時間は無駄になる）。中断された `run-tests` の子プロセスは止めず、前の番号の写しの中で動き続けうる。前の写しを消せなければ置き場に残る。
 - **終わり方の見分け。** 終了コードが無い実行は `error.code` か `signal` をそのまま載せ、時間切れを名指して見分けない。
 - **内部だけの変更で通ること。** テストを書く役の判断で、実行では確かめない。
-- **実装の後に書き直したテスト。** 実装の前の結果を持たず（`hash` が合わず）、落ちた理由を判定しない。変異だけで確かめ、`unseen` に載せる。
+- **実装の後に書き直したテスト。** 実装の前の結果を持たず（`hash` が合わず）、落ちた理由を判定しない。`before` は流し直さない（固定のファイルがある run も同じ）。変異だけで確かめ、`unseen` に載せる。#327 の固定のファイルは、緑の記録が無いので loom が `pin_not_green` で止める（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
 - **symlink のテストのファイル。** `T` のファイルが symlink の repo は、除いた後に戻せず `readable: false` になる。symlink の実装のファイルには変異を当てない。
 - **実装のファイルは文字列として置き換えられること。** 当てる先の無い単位は変異 0 件として `unseen` に載る。
 

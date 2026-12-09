@@ -54,6 +54,7 @@ function validVerifyStatus(extra = {}) {
     repro: [],
     before: {
       tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }, { path: 'src/b.test.mjs', hash: 't2' }],
+      pins: [],
       readable: true,
       baseline: { code: 0, log: 'tests/r1-base.log' },
       results: [
@@ -71,6 +72,7 @@ function validVerifyStatus(extra = {}) {
         { unit: 'U1', path: 'src/a.mjs', why: '全てを落とす', verdict: 'unattributed', logs: ['tests/r2-m3.log'] },
       ],
     },
+    after: null,
     ...extra,
   })
 }
@@ -444,7 +446,7 @@ test('INV-3(a) の走査の道具自身: 開いた object・fields の無い obj
 // ---------------- verify の status の before・mutants（#326。verify の references/design.md「契約」と「負例のテスト」の ledger の行） ----------------
 
 const GOOD_VERIFY = [
-  ['before・mutants が null（テストの argv が無い run）', (v) => ({ ...v, before: null, mutants: null })],
+  ['before・mutants・after が null（テストの argv が無い run）', (v) => ({ ...v, before: null, mutants: null, after: null })],
   ['mode が before', (v) => ({ ...v, mode: 'before' })],
   ['mode が repro', (v) => ({ ...v, mode: 'repro' })],
   ['before が読めない（readable: false、results が空、比べる元の code が null）', (v) => ({ ...v, before: { ...v.before, readable: false, baseline: { code: null, log: 'tests/x.log' }, results: [] } })],
@@ -479,6 +481,117 @@ for (const [what, keys, value] of BAD_VERIFY) {
     const bad = mutate(validVerifyStatus(), keys, value)
     assert.throws(() => W.writeContract('status.json', bad), isLE)
     assert.deepEqual(readContract(state, KIND.VERIFY_STATUS), validVerifyStatus(), '拒んだ書き込みは前の file を変えない')
+    handWrite(state, 'verify', 'status.json', bad)
+    assert.throws(() => readContract(state, KIND.VERIFY_STATUS), isLE)
+  })
+}
+
+// ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の ledger の行） ----------------
+// 設計の契約の units[].pins と、verify の status の before.pins・after。正しい形を先に書けることを確かめてから、崩れた形を拒むことを照らす。
+
+// 設計の契約（DESIGN_SCHEMA）の正しい見本。U1 は固定のファイルを持ち、U2 は持たない。
+function validDesign() {
+  return {
+    schema: 1,
+    goal_version: 'g1',
+    version: 'd1',
+    link_pattern: 'U\\d+',
+    arch_file: '/docs/_architecture.md',
+    files: ['/docs/_architecture.md', '/docs/U1.md', '/docs/U2.md'],
+    units: [
+      {
+        id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
+        paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/pin.test.mjs'], pins: ['src/pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        design_hash: 'h1', file: '/docs/U1.md', rounds: 0,
+      },
+      {
+        id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し',
+        paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
+        design_hash: 'h2', file: '/docs/U2.md', rounds: 0,
+      },
+    ],
+    contracts: [],
+    copies: [],
+    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }],
+    landings_version: 'lv1',
+  }
+}
+
+// 実装の後の段 after（#327）の正しい見本。
+const validAfter = () => ({
+  key: 'k1',
+  readable: true,
+  baseline: { code: 0, log: 'tests/r3-base.log' },
+  results: [
+    { unit: 'U1', path: 'src/pin.test.mjs', hash: 't3', code: 0, log: 'tests/r3-pin.log', ok: true },
+    { unit: 'U1', path: 'src/pin2.test.mjs', hash: 't4', code: null, log: 'tests/r3-pin2.log', ok: null },
+  ],
+})
+
+const GOOD_DESIGN_327 = [
+  ['units[].pins が空の配列と path の配列', (d) => d],
+  ['全ての単位の pins が空', (d) => ({ ...d, units: d.units.map((u) => ({ ...u, pins: [] })) })],
+]
+for (const [what, make] of GOOD_DESIGN_327) {
+  test(`#327 ledger: 設計の契約のスキーマに合う（${what}）: 書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    const good = make(validDesign())
+    as('design').writeContract('design.json', good)
+    assert.deepEqual(readContract(state, KIND.DESIGN), good)
+  })
+}
+
+const BAD_DESIGN_327 = [
+  ['units[].pins の欠け', ['units', 0, 'pins'], undefined],
+  ['units[].pins が配列でない（文字列）', ['units', 0, 'pins'], 'src/pin.test.mjs'],
+  ['units[].pins が配列でない（null）', ['units', 1, 'pins'], null],
+]
+for (const [what, keys, value] of BAD_DESIGN_327) {
+  test(`#327 ledger: 設計の契約のスキーマに合わない（${what}）: 正しい形は書けるが、崩れた形は writeContract が書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const W = as('design')
+    W.writeContract('design.json', validDesign())
+    const bad = mutate(validDesign(), keys, value)
+    assert.throws(() => W.writeContract('design.json', bad), isLE)
+    assert.deepEqual(readContract(state, KIND.DESIGN), validDesign(), '拒んだ書き込みは前の file を変えない')
+    handWrite(state, 'design', 'design.json', bad)
+    assert.throws(() => readContract(state, KIND.DESIGN), isLE)
+  })
+}
+
+const GOOD_VERIFY_327 = [
+  ['before.pins に固定のファイルがあり、その行が code: 0・ok: true', (v) => {
+    const x = mutate(v, ['before', 'pins'], ['src/a.test.mjs'])
+    return mutate(x, ['before', 'results', 0], { ...x.before.results[0], code: 0, ok: true, reason: null })
+  }],
+  ['after が結果を持つ（ok: true と code: null・ok: null）', (v) => ({ ...v, after: validAfter() })],
+  ['after が読めない（readable: false、results が空、比べる元の code が 1）', (v) => ({ ...v, after: { ...validAfter(), readable: false, baseline: { code: 1, log: 'tests/r3-base.log' }, results: [] } })],
+  ['after の行が ok: false', (v) => ({ ...v, after: mutate(validAfter(), ['results', 0], { ...validAfter().results[0], code: 1, ok: false }) })],
+]
+for (const [what, make] of GOOD_VERIFY_327) {
+  test(`#327 ledger: verify の status のスキーマに合う（${what}）: 書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    const good = make(validVerifyStatus())
+    as('verify').writeContract('status.json', good)
+    assert.deepEqual(readContract(state, KIND.VERIFY_STATUS), good)
+  })
+}
+
+const BAD_VERIFY_327 = [
+  ['before.pins の欠け', ['before', 'pins'], undefined],
+  ['after の key の欠け', ['after', 'key'], undefined],
+  ['after.results[].ok が真偽でも null でもない', ['after', 'results', 0, 'ok'], 'yes'],
+  ['after.results[].ok が数', ['after', 'results', 0, 'ok'], 1],
+]
+for (const [what, keys, value] of BAD_VERIFY_327) {
+  test(`#327 ledger: verify の status のスキーマに合わない（${what}）: 正しい形は書けるが、崩れた形は writeContract が書かずに拒み、手で書いた file を readContract が拒む`, (t) => {
+    const { state, as } = setup(t)
+    const W = as('verify')
+    const good = validVerifyStatus({ after: validAfter() })
+    W.writeContract('status.json', good)
+    const bad = mutate(good, keys, value)
+    assert.throws(() => W.writeContract('status.json', bad), isLE)
+    assert.deepEqual(readContract(state, KIND.VERIFY_STATUS), good, '拒んだ書き込みは前の file を変えない')
     handWrite(state, 'verify', 'status.json', bad)
     assert.throws(() => readContract(state, KIND.VERIFY_STATUS), isLE)
   })

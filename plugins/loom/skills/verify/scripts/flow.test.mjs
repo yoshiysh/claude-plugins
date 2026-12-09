@@ -145,7 +145,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
   const s1 = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     repoFiles: { 'README.md': '# doc\n' },
@@ -1258,4 +1258,388 @@ test('#326 full: 単位の paths にテストが直接実行する 0o755 のフ�
   assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['survived'], `実行の bit が落ちると EACCES で落ちて killed になる: ${JSON.stringify(st.mutants.results)}`)
   const w = lastWork(r, 'mutants')
   assert.equal(statSync(s.workPath(w, 'bin/run.sh')).mode & 0o111, 0o111, '変異の後に戻した写しも実行の bit を持つ')
+})
+
+// ================ 振る舞いの固定（#327）: test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の verify の表 ================
+// 固定のファイル PIN は、今ある実装（repo に始めから置く src/app.mjs の add）を確かめ、実装の前に通る。実装は振る舞いを変えない作り直し（REFACTOR）。
+
+const PIN = 'src/pin.test.mjs'
+const TWICE = 'src/twice.test.mjs'
+const PIN_QUOTE = '固定: add(1, 2) が 3 を返さない'
+// 今の実装の add を固定する（今の実装で通る）。
+const PIN_TEST = `const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('${PIN_QUOTE}')\n`
+// 今の実装で落ちる固定のファイル（今の実装を読まずに期待を決めた）。
+const PIN_RED = "const m = await import('./app.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 4) throw new Error('固定: add(1, 2) が 4 を返さない')\n"
+// 実装の中身に印 mark があるときだけ signal で止まり、それ以外は PIN_TEST と同じ。
+const pinKilledWhen = (mark) => `import { readFileSync } from 'node:fs'\nif (readFileSync('src/app.mjs', 'utf8').includes('${mark}')) process.kill(process.pid, 'SIGKILL')\n${PIN_TEST}`
+// 変わるケースのテスト（今の実装に twice が無いので実装の前に落ちる）。
+const TWICE_QUOTE = 'twice(2) が 4 を返さない'
+const TWICE_TEST = `const m = await import('./app.mjs').catch(() => null)\nif (!m || typeof m.twice !== 'function' || m.twice(2) !== 4) throw new Error('${TWICE_QUOTE}')\n`
+// 振る舞いを変えない作り直し・twice を足した作り直し・振る舞いを変えた実装。
+const REFACTOR = 'export const add = (a, b) => b + a\nexport const label = "app"\n'
+const REFACTOR_TWICE = `${REFACTOR}export const twice = (x) => add(x, x)\n`
+const BROKEN = 'export const add = (a, b) => a - b\nexport const label = "app"\n'
+// 振る舞い不変の基準 AC1（U1 が covers に持つ）と、どの単位も covers に持たない AC2。
+const INV_TEXT = 'add の今の結果を変えない'
+const INV_CRITERIA = [
+  { id: 'AC1', text: INV_TEXT, cites: [{ source: 'request', quote: 'add の今の結果を変えないこと' }], kind: 'invariant' },
+  { id: 'AC2', text: 'label の今の値を変えない', cites: [{ source: 'request', quote: 'label の今の値を変えないこと' }], kind: 'invariant' },
+]
+const PIN_ONLY = [{ tests: [PIN], pins: [PIN] }]
+const PIN_AND_TWICE = [{ tests: [PIN, TWICE], pins: [PIN] }]
+const plain = (x) => String(x).replace(/`/g, '')
+const pinEvents = (st, stage) => st.events.filter((e) => e.stage === stage)
+const labelMutant = () => mutant('export const label = "app"', 'export const label = "changed"', { why: 'label の値を変える（add の固定の範囲の外）' })
+const addMutant = () => mutant('b + a', 'a - b', { why: 'add が差を返す（固定の範囲の振る舞いを壊す）' })
+const TWICE_INTENDED = { path: TWICE, verdict: 'intended', quote: TWICE_QUOTE }
+
+// 実装の前の実行（--mode before）の run。repo に今の実装（IMPL）を置く。
+const pinBefore = (t, { files = {}, units = PIN_ONLY, pin = PIN_TEST } = {}) => setupPower(t, {
+  files: { 'src/app.mjs': IMPL, [PIN]: pin, ...files }, units, args: ['--mode', 'before'], criteria: INV_CRITERIA,
+})
+// before を流し、実装を impl に書き換えて full を頼んだ run。
+async function pinFull(t, { files = {}, units = PIN_ONLY, impl = REFACTOR, extraImpl = {}, pin = PIN_TEST, check = true, goal = true } = {}) {
+  const s = setupPower(t, {
+    files: { 'src/app.mjs': IMPL, [PIN]: pin, ...files }, units, args: ['--mode', 'before', ...(check ? ['--check', CHECK] : [])], criteria: INV_CRITERIA, goal,
+  })
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  s.writeRepo('src/app.mjs', impl)
+  for (const [rel, text] of Object.entries(extraImpl)) s.writeRepo(rel, text)
+  const f = cli('full', '--state', s.state)
+  assert.equal(f.code, 0, f.error)
+  return s
+}
+const afterOf = (st, p) => st.after.results.find((r) => r.path === p)
+
+// ---- 実装の前（before） ----
+
+test('#327 verify before: 固定のファイル p だけを置いて 0 → ok: true、出来事なし、before.pins に p', async (t) => {
+  const s = pinBefore(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const st = status(s)
+  assert.deepEqual(st.before.pins, [PIN])
+  const row = resultOf(st, PIN)
+  assert.equal(row.code, 0)
+  assert.equal(row.ok, true)
+  assert.equal(row.unit, 'U1')
+  assert.deepEqual(pinEvents(st, 'before'), [])
+  assert.deepEqual(testFailed(st), [])
+})
+
+test('#327 verify before: 固定のファイル p だけを置いて 0 以外 → ok: false、出来事 test_failed（stage: before、unit・ref: p、本文「固定のテストが今の実装で落ちた: p」）', async (t) => {
+  const s = pinBefore(t, { pin: PIN_RED })
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const st = status(s)
+  assert.deepEqual(st.before.pins, [PIN])
+  const row = resultOf(st, PIN)
+  assert.notEqual(row.code, 0)
+  assert.notEqual(row.code, null)
+  assert.equal(row.ok, false)
+  const ev = testFailed(st)
+  assert.equal(ev.length, 1, JSON.stringify(st.events))
+  assert.equal(ev[0].stage, 'before')
+  assert.equal(ev[0].unit, 'U1')
+  assert.equal(ev[0].ref, PIN)
+  assert.equal(plain(ev[0].text), `固定のテストが今の実装で落ちた: ${PIN}`)
+})
+
+test('#327 verify before: 同じ中身の p が 2 回の before で赤 → 出来事は 1 件', async (t) => {
+  const s = pinBefore(t, { pin: PIN_RED, files: { [TWICE]: TWICE_TEST }, units: PIN_AND_TWICE })
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const ofPin = () => testFailed(status(s)).filter((e) => e.ref === PIN)
+  assert.equal(ofPin().length, 1)
+  // 変わるケースのテストだけを書き直して指紋を変え、同じ中身の p のまま before をもう一度流す。
+  rerunBefore(s, TWICE, `${TWICE_TEST}// 書き直した\n`)
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.equal(resultOf(status(s), PIN).ok, false)
+  assert.equal(ofPin().length, 1, '同じ中身では出来事を残さない')
+})
+
+test('#327 verify before: p が signal で終わる → ok: null、出来事なし、unseen', async (t) => {
+  const s = pinBefore(t, { pin: TESTS.killed })
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const st = status(s)
+  assert.deepEqual(st.before.pins, [PIN])
+  const row = resultOf(st, PIN)
+  assert.equal(row.code, null)
+  assert.equal(row.ok, null)
+  assert.deepEqual(pinEvents(st, 'before'), [])
+  assert.ok(unseenHas(st, '終了コードが無い', PIN), JSON.stringify(st.unseen))
+})
+
+test('#327 verify before: 同じ run の変わるケースのテスト f が 0 以外 → ok: true（#326 のまま）', async (t) => {
+  const s = pinBefore(t, { files: { [TWICE]: TWICE_TEST }, units: PIN_AND_TWICE })
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  const st = status(s)
+  assert.deepEqual(st.before.pins, [PIN])
+  const f = resultOf(st, TWICE)
+  assert.notEqual(f.code, 0)
+  assert.equal(f.ok, true)
+  assert.equal(resultOf(st, PIN).ok, true)
+  assert.deepEqual(testFailed(st), [])
+})
+
+test('#327 verify before: before の後に設計の pins だけが変わる（テストのファイルは同じ） → 次の next が step: before を返す', async (t) => {
+  const s = pinBefore(t, { units: [{ tests: [PIN], pins: [] }] })
+  assert.equal((await s.drive({})).stop.stop, 'complete')
+  assert.deepEqual(status(s).before.pins, [])
+  assert.equal(cli('next', '--state', s.state).stop, 'complete', '同じなら流し直さない')
+  s.putDesign(designFixture(s.docsDir, { units: s.units.map((u) => ({ ...u, pins: [PIN] })) }))
+  assert.equal(cli('next', '--state', s.state).step, 'before')
+})
+
+// ---- 実装の後の落ちた理由（reasons） ----
+
+test('#327 verify full: e2e の reasons に固定のファイルの行への判定がある → 提出を拒む', async (t) => {
+  const s = await pinFull(t, { files: { [TWICE]: TWICE_TEST }, units: PIN_AND_TWICE, impl: REFACTOR_TWICE })
+  const pre = status(s)
+  assert.deepEqual(pre.before.pins, [PIN])
+  assert.equal(resultOf(pre, PIN).ok, true, '固定のファイルは実装の前に通った')
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  const sub = submit({ reasons: [TWICE_INTENDED, { path: PIN, verdict: 'intended', quote: '通った' }], mutants: [addMutant()] })
+  assert.equal(sub.ok, false, JSON.stringify(sub))
+})
+
+test('#327 verify full: e2e の reasons に固定のファイルの行が無い（変わるケースのファイルの判定はある） → 受ける', async (t) => {
+  const s = await pinFull(t, { files: { [TWICE]: TWICE_TEST }, units: PIN_AND_TWICE, impl: REFACTOR_TWICE })
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  const sub = submit({ reasons: [TWICE_INTENDED], mutants: [addMutant()] })
+  assert.equal(sub.ok, true, JSON.stringify(sub.problems))
+})
+
+// ---- 実装の後（after） ----
+
+test('#327 verify after: full で、pins があり after が null → next が step: after を返し、checks より先', async (t) => {
+  const s = await pinFull(t)
+  assert.equal(status(s).after, null)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.step, 'after', JSON.stringify(n))
+})
+
+test('#327 verify after: after で p が 0 → ok: true、続けて step: checks', async (t) => {
+  const s = await pinFull(t)
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  const rt = cli('run-tests', '--state', s.state)
+  assert.equal(rt.code, 0, JSON.stringify(rt))
+  const st = status(s)
+  const contract = readContract(s.state, KIND.TEST_STATUS)
+  const hashOf = Object.fromEntries(contract.units.flatMap((u) => u.tests_hash).map((x) => [x.path, x.hash]))
+  assert.equal(st.after.key, st.impl_key)
+  assert.equal(st.after.readable, true)
+  assert.equal(st.after.baseline.code, 0)
+  assert.equal(st.after.results.length, 1)
+  const row = afterOf(st, PIN)
+  assert.equal(row.unit, 'U1')
+  assert.equal(row.hash, hashOf[PIN])
+  assert.equal(row.code, 0)
+  assert.equal(row.ok, true)
+  assert.deepEqual(pinEvents(st, 'after'), [])
+  assert.equal(cli('next', '--state', s.state).step, 'checks')
+})
+
+test('#327 verify after: after で p が 0 以外 → ok: false、出来事 verify_failed（stage: after、unit は p を持つ単位、ref: p）、checks を流さず complete、checks.key が null', async (t) => {
+  const s = await pinFull(t, { impl: BROKEN })
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.ok(r.steps.some((x) => x.step === 'after'), JSON.stringify(r.steps.map((x) => x.step || x.next.step)))
+  assert.ok(!r.steps.some((x) => x.step === 'checks'), 'checks を流さない')
+  const st = status(s)
+  const row = afterOf(st, PIN)
+  assert.notEqual(row.code, 0)
+  assert.equal(row.ok, false)
+  const ev = st.events.filter((e) => e.kind === 'verify_failed' && e.stage === 'after')
+  assert.equal(ev.length, 1, JSON.stringify(st.events))
+  assert.equal(ev[0].unit, 'U1')
+  assert.equal(ev[0].ref, PIN)
+  assert.equal(plain(ev[0].text), `固定のテストが実装の後に落ちた: ${PIN}`)
+  assert.equal(st.checks.key, null)
+  assert.equal(st.e2e, null)
+})
+
+test('#327 verify after: after の比べる元が 0 以外 → after.readable: false、unseen、checks へ進む', async (t) => {
+  // test_uses の既存のテストが、実装の中身に印 BREAK_BASE があると落ちる（T を全て除いた比べる元が落ちる）。
+  const smoke = "import { readFileSync } from 'node:fs'\nif (readFileSync('src/app.mjs', 'utf8').includes('BREAK_BASE')) throw new Error('比べる元が落ちる')\n"
+  const s = await pinFull(t, {
+    files: { 'src/smoke.test.mjs': smoke }, units: [{ tests: [PIN], pins: [PIN], test_uses: ['src/smoke.test.mjs'] }], impl: `${REFACTOR}// BREAK_BASE\n`,
+  })
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  const unseenBefore = status(s).unseen.length
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  const st = status(s)
+  assert.equal(st.after.readable, false)
+  assert.notEqual(st.after.baseline.code, 0)
+  assert.ok(st.unseen.length > unseenBefore, JSON.stringify(st.unseen))
+  // after を読めなかったことを、比べる元のログを指して開示する（#326 の before.readable: false と同じ形）。
+  assert.ok(unseenText(st).some((x) => x.includes(st.after.baseline.log)), JSON.stringify(st.unseen))
+  assert.deepEqual(pinEvents(st, 'after'), [])
+  assert.equal(cli('next', '--state', s.state).step, 'checks')
+})
+
+test('#327 verify after: after で p が signal で終わる → ok: null、unseen、checks へ進む', async (t) => {
+  const s = await pinFull(t, { pin: pinKilledWhen('KILL_PIN'), impl: `${REFACTOR}// KILL_PIN\n` })
+  assert.equal(resultOf(status(s), PIN).ok, true, '実装の前は通った')
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  const unseenBefore = status(s).unseen.length
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  const st = status(s)
+  const row = afterOf(st, PIN)
+  assert.equal(row.code, null)
+  assert.equal(row.ok, null)
+  assert.ok(st.unseen.length > unseenBefore, JSON.stringify(st.unseen))
+  assert.ok(unseenText(st).some((x) => x.includes(PIN)), JSON.stringify(st.unseen))
+  assert.deepEqual(pinEvents(st, 'after'), [])
+  assert.equal(cli('next', '--state', s.state).step, 'checks')
+})
+
+test('#327 verify after: pins が空の設計で full → step: after を返さず、after: null（#326 と同じ並び）', async (t) => {
+  const s = await toFull(t)
+  const r = await s.drive({ e2e: e2eWith({ reasons: [INTENDED], mutants: [mutant('a + b', 'a - b')] }) })
+  assert.equal(r.stop.stop, 'complete')
+  assert.ok(!r.steps.some((x) => x.step === 'after' || (x.next && x.next.step === 'after')), JSON.stringify(r.steps.map((x) => x.step || x.next.step)))
+  const st = status(s)
+  assert.equal(st.after, null)
+  assert.equal(st.checks.passed, true)
+})
+
+test('#327 verify after: テストの argv が無い台帳で full → step: after を返さず、checks へ進む（#326 の順）。after: null、unseen に「テストの argv が無いので、固定のテストを実装の後に流していない」', async (t) => {
+  // checks を流す並びかを見るため、--check を 1 つ渡す（テストの argv が無いので T1 は無い）。
+  const s = setupPower(t, { files: { 'src/app.mjs': IMPL, [PIN]: PIN_TEST }, units: PIN_ONLY, test: false, criteria: INV_CRITERIA, args: ['--check', CHECK] })
+  assert.equal(s.r.code, 0, s.r.error)
+  assert.equal(cli('next', '--state', s.state).step, 'checks')
+  // argv が無いので mutants は空で、「変異 1 件以上」の照合はしない（e2e は変異 0 件で受ける）。
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.ok(!r.steps.some((x) => x.step === 'after' || (x.next && x.next.step === 'after')), JSON.stringify(r.steps.map((x) => x.step || x.next.step)))
+  const st = status(s)
+  assert.equal(st.after, null)
+  assert.ok(unseenText(st).some((x) => plain(x).includes('テストの argv が無いので、固定のテストを実装の後に流していない')), JSON.stringify(st.unseen))
+})
+
+test('#327 verify after: after の後に実装のファイルが変わる → 次の next が step: after をもう一度返す', async (t) => {
+  const s = await pinFull(t)
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  const key1 = status(s).after.key
+  s.writeRepo('src/app.mjs', `${REFACTOR}// もう一度作り直した\n`)
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  const st = status(s)
+  assert.notEqual(st.after.key, key1)
+  assert.equal(st.after.key, st.impl_key)
+})
+
+test('#327 verify after: after を流している間に実装のファイルが変わる → 記録せず pending を捨て、次の next から回復する（#326 の run-tests と同じ）', async (t) => {
+  // test_uses の既存のテストが、実装の中身に印 REFACTORED があるとき 1 回だけ repo の実装のファイルを書き換える。
+  const edit = ({ d, repo }) => {
+    const once = path.join(d, 'marker-edited')
+    return `import { existsSync, readFileSync, writeFileSync } from 'node:fs'\nif (readFileSync('src/app.mjs', 'utf8').includes('REFACTORED') && !existsSync(${JSON.stringify(once)})) {\n  writeFileSync(${JSON.stringify(once)}, '1')\n  writeFileSync(${JSON.stringify(path.join(repo, 'src', 'app.mjs'))}, ${JSON.stringify(`${REFACTOR}// 流している間に REFACTORED を書き換えた\n`)})\n}\n`
+  }
+  const s = await pinFull(t, { files: { 'src/edit.test.mjs': edit }, units: [{ tests: [PIN], pins: [PIN], test_uses: ['src/edit.test.mjs'] }], impl: `${REFACTOR}// REFACTORED\n` })
+  assert.equal(cli('next', '--state', s.state).step, 'after')
+  cli('run-tests', '--state', s.state)
+  let st = status(s)
+  assert.equal(st.after, null, '記録しない')
+  assert.equal(st.pending, null, 'pending を捨てる')
+  assert.ok(notBlocked(st), JSON.stringify(st.stopped))
+  assert.equal(cli('next', '--state', s.state).step, 'after', '次の next から回復する')
+  assert.equal(cli('run-tests', '--state', s.state).code, 0)
+  st = status(s)
+  assert.equal(st.after.key, st.impl_key)
+  assert.equal(afterOf(st, PIN).ok, true)
+})
+
+// ---- 変異（mutants） ----
+
+test('#327 verify mutants: T が固定のファイルだけの単位で、変異が生き残る → verdict: survived、出来事を残さない', async (t) => {
+  const s = await pinFull(t)
+  const r = await s.drive({ e2e: e2eWith({ reasons: [], mutants: [labelMutant()] }) })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['survived'])
+  assert.deepEqual(pinEvents(st, 'mutants'), [])
+  assert.deepEqual(testFailed(st), [])
+})
+
+test('#327 verify mutants: T に変わるケースのテストと固定のファイルを持つ単位で、変異が生き残る → verdict: survived、出来事 test_failed（#326 のまま）', async (t) => {
+  const s = await pinFull(t, { files: { [TWICE]: TWICE_TEST }, units: PIN_AND_TWICE, impl: REFACTOR_TWICE })
+  const r = await s.drive({ e2e: e2eWith({ reasons: [TWICE_INTENDED], mutants: [labelMutant()] }) })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['survived'])
+  const ev = pinEvents(st, 'mutants').filter((e) => e.kind === 'test_failed')
+  assert.equal(ev.length, 1, JSON.stringify(st.events))
+  assert.equal(ev[0].unit, 'U1')
+})
+
+test('#327 verify mutants: T が固定のファイルだけの単位で、変異が落ちる → killed（#326 のまま）', async (t) => {
+  const s = await pinFull(t)
+  const r = await s.drive({ e2e: e2eWith({ reasons: [], mutants: [addMutant()] }) })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.deepEqual(st.mutants.results.map((x) => x.verdict), ['killed'])
+  assert.deepEqual(testFailed(st), [])
+})
+
+test('#327 verify mutants: T に固定のファイルを持つ単位の変異が 0 件の e2e の提出 → 拒む', async (t) => {
+  const s = await pinFull(t)
+  await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  const { submit } = openE2e(s.state)
+  assert.equal(submit({ reasons: [], mutants: [] }).ok, false)
+  const ok = submit({ reasons: [], mutants: [addMutant()] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems))
+})
+
+test('#327 verify mutants: T に固定のファイルを持たない単位の変異が 0 件 → 受け、unseen（#326 のまま）', async (t) => {
+  const bTest = "const m = await import('./b.mjs').catch(() => null)\nif (!m || m.twice(2) !== 4) throw new Error('twice(2) が 4 を返さない')\n"
+  const units = [
+    { id: 'U1', tests: [PIN], pins: [PIN] },
+    { id: 'U2', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], depends_on: ['U1'] },
+  ]
+  const s = await pinFull(t, { files: { 'src/b.test.mjs': bTest }, units, extraImpl: { 'src/b.mjs': "import { add } from './app.mjs'\nexport const twice = (x) => add(x, x)\n" } })
+  const r = await s.drive({ e2e: e2eWith({ reasons: [{ path: 'src/b.test.mjs', verdict: 'intended', quote: 'twice(2) が 4 を返さない' }], mutants: [addMutant()] }) })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  const st = status(s)
+  assert.ok(unseenText(st).some((x) => x.includes('U2') && x.includes('変異を当てていない')), JSON.stringify(st.unseen))
+})
+
+// U1 は固定のファイルだけ（covers: AC1）、U2 は固定のファイルを持たない単位。
+const B_TEST = "const m = await import('./b.mjs').catch(() => null)\nif (!m || m.twice(2) !== 4) throw new Error('twice(2) が 4 を返さない')\n"
+const PIN_AND_PLAIN = [
+  { id: 'U1', tests: [PIN], pins: [PIN] },
+  { id: 'U2', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], depends_on: ['U1'] },
+]
+async function e2eQuery(t, opts = {}) {
+  const s = await pinFull(t, { files: { 'src/b.test.mjs': B_TEST }, units: PIN_AND_PLAIN, extraImpl: { 'src/b.mjs': "import { add } from './app.mjs'\nexport const twice = (x) => add(x, x)\n" }, ...opts })
+  const n = await driveUntil(s.state, 'e2e', {}, { out: s.d })
+  assert.equal(n.step, 'e2e', JSON.stringify(n))
+  const w = n.args.wave.rows[0]
+  cli('claim', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--wave', String(n.args.wave.id), '--model', w.model, '--effort', w.effort, '--stage', w.stage)
+  const q = cli('query', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'e2e')
+  assert.equal(q.code, 0, q.error)
+  return q
+}
+const designUnitsHaveNoInvariants = (q) => ((q.inputs.design && q.inputs.design.units) || []).every((u) => !Object.hasOwn(u, 'invariants'))
+
+test('#327 verify e2e: e2e の query の、固定のファイルを持つ単位 → inputs.tests.units[] のその単位の invariants が、その単位の振る舞い不変の基準の id と本文。固定のファイルを持たない単位は空の配列', async (t) => {
+  const q = await e2eQuery(t)
+  const units = q.inputs.tests.units
+  const u1 = units.find((u) => u.id === 'U1')
+  const u2 = units.find((u) => u.id === 'U2')
+  assert.ok(u1 && u2, JSON.stringify(q.inputs.tests))
+  assert.deepEqual(u1.invariants, [{ id: 'AC1', text: INV_TEXT }])
+  assert.deepEqual(u2.invariants, [])
+  assert.ok(designUnitsHaveNoInvariants(q), 'inputs.design.units には足さない')
+})
+
+test('#327 verify e2e: goal の契約が無い台帳で e2e の query → 拒まず、全ての単位の invariants が空の配列', async (t) => {
+  const q = await e2eQuery(t, { goal: false })
+  const units = q.inputs.tests.units
+  assert.ok(units.length >= 2, JSON.stringify(q.inputs.tests))
+  for (const u of units) assert.deepEqual(u.invariants, [], JSON.stringify(u))
+  assert.ok(designUnitsHaveNoInvariants(q))
 })

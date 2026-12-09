@@ -55,6 +55,28 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
 
 export { readContract, listContracts, readLog, readLatestOwn, KIND }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
+// 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
+const listOf = (a) => (Array.isArray(a) ? a : [])
+// 設計の契約の units から、固定のファイルの和（pins）と、T が空でなく全て pins にある単位の id（pin_only）。
+export function pinSets(units) {
+  const us = listOf(units).filter((u) => u && typeof u === 'object')
+  const uses = new Set(us.flatMap((u) => listOf(u.test_uses)))
+  const pins = [...new Set(us.flatMap((u) => listOf(u.pins)))].sort()
+  const pinSet = new Set(pins)
+  const pin_only = us.filter((u) => {
+    const T = listOf(u.tests).filter((f) => !uses.has(f))
+    return T.length > 0 && T.every((f) => pinSet.has(f))
+  }).map((u) => u.id).sort()
+  return { pins, pin_only }
+}
+// goal の契約の振る舞い不変（kind: 'invariant'）の基準の id（criteria の順）。
+export const invariantIds = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'invariant').map((c) => c.id)
+// 固定のファイルを持つ単位の、covers にある振る舞い不変の基準の { id, text }（criteria の順）。
+export function unitInvariants(goal, unit) {
+  if (!goal || !unit || !listOf(unit.pins).length) return []
+  const covers = listOf(unit.covers)
+  return listOf(goal.criteria).filter((c) => c && c.kind === 'invariant' && covers.includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
+}
 export {
   LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource,
@@ -67,7 +89,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'LedgerError', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS',
