@@ -27,6 +27,8 @@ const EXPECTED = {
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
     // 受け入れ基準の種類の閉集合（goal の references/design.md「ledger の変更」）。
     'CRITERION_KINDS',
+    // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
+    'pinSets', 'invariantIds', 'unitInvariants',
   ],
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN']
@@ -143,4 +145,99 @@ test('api.mjs の全ての関数と手がかりの操作の引数の名前に、
 test('ledger 自身の scripts の import.meta.url から開くと、予約の名前 ledger の持ち主として拒む', (t) => {
   const root = tmpRoot(t)
   assert.throws(() => openLedger(import.meta.url, makeState(root)), (e) => e instanceof LedgerError)
+})
+
+// ---------------- 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」） ----------------
+// api.mjs の pure の関数を子プロセスで呼び、返り値を JSON で受ける（exportsOfApi と同じく namespace import を置かないため）。
+// calls は引数の配列の配列。関数が export されていなければ { missing: true } を返す。
+function callPure(name, calls) {
+  const code = 'const m = await import(process.argv[1]); const f = m[process.argv[2]]; const calls = JSON.parse(process.argv[3]); process.stdout.write(JSON.stringify(typeof f === "function" ? { results: calls.map((a) => f(...a)) } : { missing: true }))'
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, path.join(import.meta.dirname, 'api.mjs'), name, JSON.stringify(calls)], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.ok(!out.missing, `${name} が api.mjs の関数として export されていない`)
+  return out.results
+}
+// JSON の引数に undefined を載せられないので、引数が undefined の呼び出しは子プロセスの側で作る。
+function callPureUndefined(name) {
+  const code = 'const m = await import(process.argv[1]); const f = m[process.argv[2]]; process.stdout.write(JSON.stringify(typeof f === "function" ? { result: f(undefined) } : { missing: true }))'
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, path.join(import.meta.dirname, 'api.mjs'), name], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.ok(!out.missing, `${name} が api.mjs の関数として export されていない`)
+  return out.result
+}
+
+const unit = (id, { tests = [], pins = [], test_uses = [], covers = [] } = {}) => ({ id, tests, pins, test_uses, covers })
+const crit = (id, kind, text = `${id} の本文`) => ({ id, text, cites: [{ source: 'request', quote: `${id} の引用` }], kind })
+const goalOf = (criteria) => ({ schema: 1, version: 'g1', text: 't', goal: [], criteria, constraints: [], decisions: [], unmet: [] })
+
+test('#327 ledger pinSets: pins は全ての単位の pins の和で、重複を除き、文字列の既定の順', () => {
+  const [r] = callPure('pinSets', [[[
+    unit('U2', { tests: ['src/b.pin.test.mjs', 'src/a.pin.test.mjs'], pins: ['src/b.pin.test.mjs', 'src/a.pin.test.mjs'] }),
+    unit('U1', { tests: ['src/a.pin.test.mjs'], pins: ['src/a.pin.test.mjs'] }),
+  ]]])
+  assert.deepEqual(r.pins, ['src/a.pin.test.mjs', 'src/b.pin.test.mjs'])
+})
+
+test('#327 ledger pinSets: T は自分の tests から、どれかの単位の test_uses にあるものを除いたもの（除いた残りが全て pins なら pin_only）', () => {
+  const [r] = callPure('pinSets', [[[
+    // U1 の helper は U2 の test_uses にあるので T から除く。残りの T は pins だけ。
+    unit('U1', { tests: ['src/p.test.mjs', 'src/helper.mjs'], pins: ['src/p.test.mjs'] }),
+    unit('U2', { tests: ['src/b.test.mjs'], test_uses: ['src/helper.mjs'] }),
+  ]]])
+  assert.deepEqual(r.pin_only, ['U1'])
+  assert.deepEqual(r.pins, ['src/p.test.mjs'])
+})
+
+test('#327 ledger pinSets: T が空の単位と、T の一部だけが pins の単位は pin_only に入らない。pin_only は id の文字列の既定の順', () => {
+  const [r] = callPure('pinSets', [[[
+    unit('U9', { tests: ['src/u9.pin.test.mjs'], pins: ['src/u9.pin.test.mjs'] }),
+    // T の一部だけが pins。
+    unit('U3', { tests: ['src/u3.test.mjs', 'src/u3.pin.test.mjs'], pins: ['src/u3.pin.test.mjs'] }),
+    // tests が全て test_uses にあり、T が空（pins も無い）。
+    unit('U4', { tests: ['src/shared.mjs'], test_uses: ['src/shared.mjs'] }),
+    // tests が空。
+    unit('U5'),
+    unit('U10', { tests: ['src/u10.pin.test.mjs'], pins: ['src/u10.pin.test.mjs'] }),
+  ]]])
+  assert.deepEqual(r.pin_only, ['U10', 'U9'])
+  assert.deepEqual(r.pins, ['src/u10.pin.test.mjs', 'src/u3.pin.test.mjs', 'src/u9.pin.test.mjs'])
+})
+
+test('#327 ledger pinSets: units が null か undefined なら空。無い配列の欄は空と読む', () => {
+  const [fromNull, fromBare] = callPure('pinSets', [[null], [[{ id: 'U1' }]]])
+  assert.deepEqual(fromNull, { pins: [], pin_only: [] })
+  assert.deepEqual(fromBare, { pins: [], pin_only: [] })
+  assert.deepEqual(callPureUndefined('pinSets'), { pins: [], pin_only: [] })
+})
+
+test('#327 ledger invariantIds: goal が null なら空の配列', () => {
+  assert.deepEqual(callPure('invariantIds', [[null]]), [[]])
+})
+
+test('#327 ledger invariantIds: invariant 以外の種類を除き、criteria の順', () => {
+  const goal = goalOf([crit('AC3', 'invariant'), crit('AC1', 'none'), crit('AC2', 'invariant')])
+  assert.deepEqual(callPure('invariantIds', [[goal]]), [['AC3', 'AC2']])
+})
+
+test('#327 ledger unitInvariants: goal が null なら空の配列', () => {
+  assert.deepEqual(callPure('unitInvariants', [[null, unit('U1', { tests: ['p'], pins: ['p'], covers: ['AC1'] })]]), [[]])
+})
+
+test('#327 ledger unitInvariants: unit.pins が空なら、covers に振る舞い不変の基準があっても空の配列', () => {
+  const goal = goalOf([crit('AC1', 'invariant')])
+  assert.deepEqual(callPure('unitInvariants', [[goal, unit('U1', { tests: ['t'], covers: ['AC1'] })]]), [[]])
+})
+
+test('#327 ledger unitInvariants: covers に無い基準と invariant 以外の基準を除き、criteria の順', () => {
+  const goal = goalOf([crit('AC1', 'invariant'), crit('AC2', 'invariant'), crit('AC3', 'none'), crit('AC4', 'invariant')])
+  const u = unit('U1', { tests: ['p'], pins: ['p'], covers: ['AC4', 'AC3', 'AC1'] })
+  assert.deepEqual(callPure('unitInvariants', [[goal, u]]), [[{ id: 'AC1', text: 'AC1 の本文' }, { id: 'AC4', text: 'AC4 の本文' }]])
+})
+
+test('#327 ledger unitInvariants: 返す要素は id と text だけで、cites・kind などの欄を持たない', () => {
+  const goal = goalOf([{ ...crit('AC1', 'invariant'), extra: 'x' }])
+  const [[only]] = callPure('unitInvariants', [[goal, unit('U1', { tests: ['p'], pins: ['p'], covers: ['AC1'] })]])
+  assert.deepEqual(Object.keys(only).sort(), ['id', 'text'])
 })

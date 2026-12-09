@@ -246,7 +246,7 @@ test('designHash・renderDesign・dependents・applyRework の振る舞い', () 
 
 // ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の design の表） ----------------
 // 方式設計の提出（submitArch）を、振る舞い不変（kind: 'invariant'）の基準 AC1 を持つ台帳で照らす。
-// submitArch は invariantIds を呼ぶ側の名前つき引数で受け、自分では L.goal を読まない（呼ぶ側の CLI は invariantIdsOf(L) で導く）。
+// submitArch は invariantIds を呼ぶ側の名前つき引数で受け、自分では L.goal を読まない（呼ぶ側の CLI は ledger の invariantIds(L.goal) で導く）。
 // 台帳の goal は newLedger が要るので置くが、照らす基準は引数の invariantIds で決まる。
 
 const goalWith = (criteria) => ({ version: 'g1', text: 't', goal: [], criteria, constraints: [], decisions: [] })
