@@ -1,7 +1,7 @@
 // S7 結合テスト: design → test → implement → verify（check + e2e + repro）の実契約連携を検証する。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, hashFiles, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
