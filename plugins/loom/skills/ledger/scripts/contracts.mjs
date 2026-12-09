@@ -263,6 +263,7 @@ export const DESIGN_SCHEMA = obj({
     responsibility: text,
     paths: list(text),
     tests: list(text),
+    pins: list(text),
     test_uses: list(text),
     depends_on: list(text),
     covers: list(text),
@@ -339,6 +340,7 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
   // 実装の前の実行と変異（#326。verify の references/design.md「契約」）。
   before: orNull(obj({
     tests_hash: list(FILE_HASH),
+    pins: list(text),
     readable: { type: 'bool' },
     baseline: TEST_RUN,
     results: list(obj({
@@ -356,6 +358,13 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
     readable: { type: 'bool' },
     baseline: TEST_RUN,
     results: list(obj({ unit: text, path: text, why: text, verdict: { type: 'string', enum: ['killed', 'survived', 'unattributed'] }, logs: list(text) })),
+  })),
+  // 実装の後に固定のファイルを 1 つずつ流す段（#327。test の references/design.md「振る舞いの固定（#327）」）。key は流したときの impl_key。
+  after: orNull(obj({
+    key: text,
+    readable: { type: 'bool' },
+    baseline: TEST_RUN,
+    results: list(obj({ unit: text, path: text, hash: text, code: orNull({ type: 'int' }), log: text, ok: orNull({ type: 'bool' }) })),
   })),
 })
 

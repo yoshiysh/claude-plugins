@@ -11,7 +11,7 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
-  reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
+  pinOnlyUnit, pinsOf, reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -19,7 +19,7 @@ const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 // 役を起動せず scripts だけが流す段。
-const SCRIPT_STEPS = ['checks', 'before', 'mutants']
+const SCRIPT_STEPS = ['checks', 'before', 'after', 'mutants']
 // テストの argv を流す写しの置き場（自分の置き場からの相対）。
 const WORK = 'work'
 
@@ -347,7 +347,9 @@ function restore(H, plan, rel) {
 }
 
 // 実装の前の実行: T を全て除いた写しを比べる元にし、T のファイルを 1 つずつ戻して流す。
+// 期待は役割ごと（#327）: 固定のファイル（plan.pins）は 0 で、それ以外は 0 以外で ok: true。
 function runBefore(H, plan, exec) {
+  const pins = new Set(plan.pins)
   for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
   const base = exec('base')
   if (base.code !== 0) return { why: `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}`, results: [] }
@@ -356,7 +358,24 @@ function runBefore(H, plan, exec) {
     const name = `f${i + 1}`
     const r = exec(name)
     H.removeOwn(`${plan.work}/${f.path}`)
-    return { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok: r.code === null ? null : r.code !== 0, reason: null, end: r.end }
+    const ok = r.code === null ? null : pins.has(f.path) ? r.code === 0 : r.code !== 0
+    return { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok, reason: null, end: r.end }
+  })
+  return { why: null, results }
+}
+
+// 実装の後の固定のファイル（#327）: T を全て除いた写しを比べる元にし、固定のファイルだけを 1 つずつ戻して流す。0 で ok: true。
+function runAfter(H, plan, exec) {
+  for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
+  const base = exec('base')
+  if (base.code !== 0) return { why: `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}`, results: [] }
+  const pins = new Set(plan.pins)
+  const results = plan.T.filter((f) => pins.has(f.path)).map((f, i) => {
+    restore(H, plan, f.path)
+    const name = `p${i + 1}`
+    const r = exec(name)
+    H.removeOwn(`${plan.work}/${f.path}`)
+    return { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok: r.code === null ? null : r.code === 0, end: r.end }
   })
   return { why: null, results }
 }
@@ -396,7 +415,7 @@ function cmdRunTests(o) {
   const plan = H.withLock(() => {
     const L = H.load(validate)
     const P = L.pending
-    if (!P || !['before', 'mutants'].includes(P.step)) throw fail('流すテストが無い（next が before か mutants を返した後に流す）')
+    if (!P || !['before', 'after', 'mutants'].includes(P.step)) throw fail('流すテストが無い（next が before・after・mutants を返した後に流す）')
     syncState(L, stateArg)
     const drift = testsDrift(L)
     if (drift.length) {
@@ -413,7 +432,7 @@ function cmdRunTests(o) {
     L.test_seq += 1
     P.run = L.test_seq
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinsOf(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -431,7 +450,7 @@ function cmdRunTests(o) {
   let out
   try {
     H.copyIn(plan.repo, plan.work, { exclude: ['.git'] })
-    out = (plan.step === 'before' ? runBefore : runMutants)(H, plan, exec)
+    out = ({ before: runBefore, after: runAfter, mutants: runMutants })[plan.step](H, plan, exec)
   } catch (e) {
     if (!(e instanceof LedgerError)) throw e
     out = { why: `repo を写せない: ${e.message}`, results: [] }
@@ -459,20 +478,28 @@ function cmdRunTests(o) {
     const why = readable ? null : `${out.why}（ログ: ${baseline.log}）`
     if (plan.step === 'before') {
       const results = out.results.map((r) => ({ ...r, log: logOf(r.log) }))
-      L.before_run = { tests_hash: plan.tests_hash, readable, why, baseline, results }
+      L.before_run = { tests_hash: plan.tests_hash, pins: plan.pins, readable, why, baseline, results }
       // 出来事はファイルの中身（path, hash）ごとに 1 回（references/design.md「出来事はファイルの中身ごとに 1 回」）。
       const reported = new Set(L.before_reported.map((x) => `${x.path}\0${x.hash}`))
       for (const r of results) {
         if (r.ok !== false || reported.has(`${r.path}\0${r.hash}`)) continue
         L.before_reported.push({ path: r.path, hash: r.hash })
         reported.add(`${r.path}\0${r.hash}`)
-        addEvent(L, { stage: 'before', kind: 'test_failed', text: `実装の前に通った: ${r.path}`, ref: r.path, unit: r.unit })
+        const text = plan.pins.includes(r.path) ? `固定のテストが今の実装で落ちた: ${r.path}` : `実装の前に通った: ${r.path}`
+        addEvent(L, { stage: 'before', kind: 'test_failed', text, ref: r.path, unit: r.unit })
+      }
+    } else if (plan.step === 'after') {
+      const results = out.results.map((r) => ({ ...r, log: logOf(r.log) }))
+      L.after_run = { key: plan.key, readable, why, baseline, results }
+      for (const r of results) {
+        if (r.ok === false) addEvent(L, { stage: 'after', kind: 'verify_failed', text: `固定のテストが実装の後に落ちた: ${r.path}`, ref: r.path, unit: r.unit })
       }
     } else {
       const results = out.results.map((r) => ({ ...r, logs: r.logs.map(logOf) }))
       L.mutants_run = { key: plan.key, readable, why, baseline, results }
       for (const r of results) {
-        if (r.verdict === 'survived') addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
+        // T が全て固定のファイルの単位の生き残りは出来事を残さず、loom が利用者に問う（#327）。
+        if (r.verdict === 'survived' && !pinOnlyUnit(L, r.unit)) addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
       }
     }
     L.pending = null
@@ -639,6 +666,11 @@ function cmdQuery(o) {
         if (taskId !== 'e2e') throw fail(`e2e 段の task は e2e のみ: ${taskId}`)
         syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
         const T = switchedTests(L)
+        // 固定のファイルを持つ単位の振る舞い不変の基準（#327）。goal の契約が無ければ全ての単位で空の配列にして拒まない。
+        const goal = readContract(stateArg, KIND.GOAL)
+        const invariantsOf = (u) => (goal && arr(u.pins).length
+          ? arr(goal.criteria).filter((c) => c.kind === 'invariant' && arr(u.covers).includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
+          : [])
         return {
           ok: true,
           inputs: {
@@ -650,7 +682,7 @@ function cmdQuery(o) {
             tests: {
               argv: L.test,
               before: reasonsTodo(L).map((r) => ({ path: r.path, unit: r.unit, code: r.code, log_path: H.ownPath(r.log) })),
-              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path) })),
+              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: invariantsOf(u) })),
             },
             answers: arr(L.answers),
             hints: H.hints(),

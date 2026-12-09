@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, lineOf, openLedger, packUnitsTo, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
+  C, DEFAULT_CONFIG, applyRework, arr, coverIdsOf, decide, designContractOf, invariantIdsOf, ledgerProblems, newLedger,
   renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
@@ -489,7 +489,7 @@ function cmdSubmit(o) {
       if (P.step === 'arch') {
         const ps = result === null
           ? [NO_RESULT]
-          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L) })
+          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIdsOf(L) })
         if (ps.length) {
           return reject(ps, () => {
             L.arch_tries = (L.arch_tries || 0) + 1

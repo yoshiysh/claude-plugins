@@ -112,6 +112,8 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     before_run: null,
     before_reported: [],
     mutants_run: null,
+    // 振る舞いの固定（#327）: 実装の後に固定のファイルを 1 つずつ流した結果。
+    after_run: null,
     test_seq: 0,
     impl_key: null,
     design_version: null,
@@ -153,7 +155,9 @@ export function syncDesignInfo(L, design) {
       responsibility: u.responsibility,
       paths: [...arr(u.paths)],
       tests: [...arr(u.tests)],
+      pins: [...arr(u.pins)],
       test_uses: [...arr(u.test_uses)],
+      covers: [...arr(u.covers)],
       file: u.file,
     }
   })
@@ -176,12 +180,21 @@ export function switchedTests(L) {
   if (!L.tests_now) return []
   return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: u.id, path: x.path, hash: x.hash }))).sort(byPath)
 }
-// 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。
+// 設計の全ての単位の pins の和（path の順。#327 の固定のファイル）。
+export const pinsOf = (L) => [...new Set(arr(L.units).flatMap((u) => arr(u.pins)))].sort()
+// T が全て固定のファイルの単位か（#327。生き残った変異で出来事を残さない）。
+export function pinOnlyUnit(L, unitId) {
+  const pins = new Set(pinsOf(L))
+  const mine = switchedTests(L).filter((f) => f.unit === unitId)
+  return mine.length > 0 && mine.every((f) => pins.has(f.path))
+}
+// 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。固定のファイルは除く（#327）。
 export function reasonsTodo(L) {
   const R = L.before_run
   if (!R || !R.readable) return []
   const cur = new Map(testsHashOf(L).map((x) => [x.path, x.hash]))
-  return R.results.filter((r) => r.ok === true && r.reason === null && cur.get(r.path) === r.hash)
+  const pins = new Set(arr(R.pins))
+  return R.results.filter((r) => r.ok === true && r.reason === null && cur.get(r.path) === r.hash && !pins.has(r.path))
 }
 
 // 振る舞い指摘（claim_kind === 'behavior' かつ evidence_level < 4）を再現キューへ追加する。
@@ -218,10 +231,13 @@ export function addReproFindings(L, findings) {
 }
 
 const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
-  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)))
-export const checksPending = (L) => L.mode === 'full' && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
+  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinsOf(L)))
+// 実装の後に固定のファイルを流す段（#327）。
+const afterPending = (L) => L.mode === 'full' && !!L.test && pinsOf(L).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
+const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
+export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
-export const e2ePending = (L) => L.mode === 'full' && !checksPending(L) && !checksFailed(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
+export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
 const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
   && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
 export const reproTodo = (L) => arr(L.repro_queue).filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== L.impl_key)
@@ -254,6 +270,11 @@ function mutantProblems(L, mutants, readRepo) {
   const p = []
   const count = {}
   const withT = new Set(switchedTests(L).map((f) => f.unit))
+  // 固定のファイルを T に持つ単位は変異が 1 件以上要る（#327）。
+  const pins = new Set(pinsOf(L))
+  for (const id of new Set(switchedTests(L).filter((f) => pins.has(f.path)).map((f) => f.unit))) {
+    if (!mutants.some((m) => m.unit === id)) p.push(`単位 ${id} は固定のファイルを持つが、変異が 0 件（固定のファイルの強さを確かめる変異が 1 件以上要る）`)
+  }
   mutants.forEach((m, i) => {
     const u = arr(L.units).find((x) => x.id === m.unit)
     if (!u) { p.push(`mutants[${i}].unit が設計に無い単位: ${m.unit}`); return }
@@ -362,6 +383,8 @@ export function decide(L) {
   if (qs.length) return { stop: 'needs_input', reasons: ['検証の試行上限への判断が要る'], questions: qs }
 
   if (beforePending(L)) return { step: 'before' }
+  if (afterPending(L)) return { step: 'after' }
+  if (afterFailed(L)) return { stop: 'complete', reasons: ['固定のテストが実装の後に落ちたため check 以降へ進まず完了した'] }
   if (checksPending(L)) return { step: 'checks' }
   if (checksFailed(L)) return { stop: 'complete', reasons: ['check が失敗したため通しの実行へ進まず完了した'] }
   if (e2ePending(L)) return { step: 'e2e' }
@@ -375,6 +398,7 @@ function powerUnseen(L) {
   const u = []
   if (!L.test) {
     if (L.mode !== 'repro') u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
+    if (L.mode === 'full' && pinsOf(L).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストを実装の後に流していない' })
     return u
   }
   if (beforePending(L)) u.push({ what: 'before', why: '実装の前の実行が未完了' })
@@ -388,6 +412,9 @@ function powerUnseen(L) {
       else if (cur.has(r.path) && cur.get(r.path) !== r.hash) u.push({ what: r.path, why: '実装の後に書き直したテストで、実装の前の結果を持たない（変異だけで確かめる）' })
     }
   }
+  const A = L.after_run
+  if (A && !A.readable) u.push({ what: 'after', why: A.why })
+  if (A) for (const r of A.results) if (r.ok === null) u.push({ what: r.path, why: `実装の後の固定のテストに終了コードが無い（${r.end}）: ${r.path}` })
   if (mutantsPending(L)) u.push({ what: 'mutants', why: '変異の実行が未完了' })
   if (L.e2e_run && L.e2e_run.key === L.impl_key) {
     const hit = new Set(arr(L.e2e_run.mutants).map((m) => m.unit))
@@ -433,10 +460,13 @@ export function statusOf(L) {
       : null,
     repro,
     before: L.before_run
-      ? { tests_hash: L.before_run.tests_hash, readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, ...r }) => r) }
+      ? { tests_hash: L.before_run.tests_hash, pins: arr(L.before_run.pins), readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, ...r }) => r) }
       : null,
     mutants: L.mutants_run
       ? { key: L.mutants_run.key, readable: L.mutants_run.readable, baseline: L.mutants_run.baseline, results: L.mutants_run.results.map(({ end, ...r }) => r) }
+      : null,
+    after: L.after_run
+      ? { key: L.after_run.key, readable: L.after_run.readable, baseline: L.after_run.baseline, results: L.after_run.results.map(({ end, ...r }) => r) }
       : null,
   }
 }

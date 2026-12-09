@@ -65,18 +65,19 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 | mode | 並び |
 |---|---|
-| `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `update` | `goal` → `audit(baseline)` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
+| `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
+| `update` | `goal` → `audit(baseline)` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
 
 - `create`・`update` では、`audit(design)`・`audit(impl)` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。`verify(before)` が実装の前に通ったテストの新しい出来事を残せば、`implement` へ進まず `retro`（`gate: "verify:before"`）を呼ぶ（同じ中身のまま通り続けるテストは retro を呼び直さずに進み、報告に開示する）（この差し戻しは周を使わない。「落ちた」の読み分けは [references/design.md](references/design.md#verify-が落ちたの読み分け)）。
+- 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
 - `update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
 - `review` は直さず、`retro` の戻す先（`routes`）と未実証の指摘を報告して完了する。
 
 ## 手順
 
 1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
-   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき `stateDir` が repo の中なら `init` が拒む。
+   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき `stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
    - 主な任意オプション: `--audit-phases baseline,design,impl`（外した段は `skipped_audits` に開示される）、`--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
 3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。

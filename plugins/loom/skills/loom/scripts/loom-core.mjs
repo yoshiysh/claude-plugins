@@ -316,8 +316,58 @@ function stayedBefore(snap) {
   const cur = currentTestHash(snap.testStatus)
   return arr(B.results).filter((r) => r.ok === false && cur.get(r.path) === r.hash).map((r) => r.path)
 }
-// 関門の retro を経ても同じ中身のまま実装へ進んだファイル。
-const passedBefore = (L, snap) => (L.test && L.retro_done['verify:before'] === beforeGateKey(snap) ? stayedBefore(snap) : [])
+// ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の loom の変更） ----------------
+// 設計の契約の全ての単位の pins の和（path の順）。
+const pinsUnion = (design) => [...new Set(arr(design && design.units).flatMap((u) => arr(u.pins)))].sort()
+// T が全て設計の pins にある単位の id（T は単位の tests から、どれかの単位の test_uses にあるものを除いたもの）。
+function pinOnlyUnits(design) {
+  const units = arr(design && design.units)
+  const uses = new Set(units.flatMap((u) => arr(u.test_uses)))
+  const pins = new Set(pinsUnion(design))
+  return new Set(units.filter((u) => {
+    const T = arr(u.tests).filter((f) => !uses.has(f))
+    return T.length > 0 && T.every((f) => pins.has(f))
+  }).map((u) => u.id))
+}
+// 固定のファイルのうち、今の中身の緑の記録（実装の前に 0 で終わった、今の test の契約と同じ hash の行）が無いもの。
+export function pinGaps(snap) {
+  const B = snap.verifyStatus && snap.verifyStatus.before
+  const cur = currentTestHash(snap.testStatus)
+  const gaps = []
+  for (const p of pinsUnion(snap.design)) {
+    const row = B ? arr(B.results).find((r) => r.path === p) : null
+    let why = null
+    if (!B || !arr(B.pins).includes(p)) why = '実装の前に固定のテストとして流していない'
+    else if (!B.readable) why = '実装の前の結果を読めない'
+    else if (row && row.ok === null) why = '実装の前の実行に終了コードが無い'
+    else if (row && row.ok === false && row.hash === cur.get(p)) why = '今の実装で落ちた'
+    else if (!row || row.hash !== cur.get(p)) why = '緑の記録の後に中身が変わった'
+    if (why) gaps.push({ path: p, why })
+  }
+  return gaps
+}
+const PIN_MUTANTS_REASON = '固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す'
+// T が全て固定のファイルの単位で、今の実装の変異が生き残ったものの利用者への項目（単位ごとに 1 つ）。
+function pinMutantItems(snap) {
+  const v = snap.verifyStatus
+  const M = v && v.mutants
+  if (!M || M.key !== v.impl_key) return []
+  const only = pinOnlyUnits(snap.design)
+  const byUnit = new Map()
+  for (const r of arr(M.results)) {
+    if (r.verdict !== 'survived' || !only.has(r.unit)) continue
+    if (!byUnit.has(r.unit)) byUnit.set(r.unit, [])
+    byUnit.get(r.unit).push(`${r.path}（${r.why}）`)
+  }
+  return [...byUnit].map(([unit, xs]) => ({ id: `mutants:${unit}:${M.key}`, reason: PIN_MUTANTS_REASON, text: `単位 ${unit}: ${xs.join('; ')}` }))
+}
+
+// 関門の retro を経ても同じ中身のまま実装へ進んだファイル。固定のファイルは赤のまま進まないので開示しない（#327）。
+const passedBefore = (L, snap) => {
+  if (!L.test || L.retro_done['verify:before'] !== beforeGateKey(snap)) return []
+  const pins = new Set(pinsUnion(snap.design))
+  return stayedBefore(snap).filter((p) => !pins.has(p))
+}
 const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
 // complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
 const reportNotes = (L, snap) => [
@@ -326,14 +376,19 @@ const reportNotes = (L, snap) => [
 ]
 
 // 実装の後の「verify が落ちた」（references/design.md「verify が落ちた」の読み分け）。実装の前の ok: false は実装の前の関門だけが読む。
-export function verifyHasFailure(verifyStatus, testStatus) {
+export function verifyHasFailure(verifyStatus, testStatus, design = null) {
   if (!verifyStatus) return false
   if (verifyStatus.checks && verifyStatus.checks.passed === false) return true
   if (verifyStatus.e2e && verifyStatus.e2e.outcome === 'failed') return true
   const cur = currentTestHash(testStatus)
   if (arr(verifyStatus.before && verifyStatus.before.results).some((r) => r.reason && r.reason.verdict === 'defect' && cur.get(r.path) === r.hash)) return true
+  // 実装の後に固定のファイルが落ちた（#327）。
+  const A = verifyStatus.after
+  if (A && A.key === verifyStatus.impl_key && arr(A.results).some((r) => r.ok === false)) return true
+  // T が全て固定のファイルの単位の生き残りは数えず、利用者に問う（#327）。
   const M = verifyStatus.mutants
-  if (M && M.key === verifyStatus.impl_key && arr(M.results).some((r) => r.verdict === 'survived')) return true
+  const only = pinOnlyUnits(design)
+  if (M && M.key === verifyStatus.impl_key && arr(M.results).some((r) => r.verdict === 'survived' && !only.has(r.unit))) return true
   return false
 }
 
@@ -406,6 +461,12 @@ export function decide(L, snap) {
     })
   }
 
+  // 6.5 振る舞い不変の基準があるのにテストの argv が無い（#327）。design・audit・test を起動する前に止める。
+  const invariantIds = arr(snap.goal.criteria).filter((c) => c.kind === 'invariant').map((c) => c.id)
+  if (!L.test && invariantIds.length) {
+    return stop('blocked', [`振る舞い不変の基準（${invariantIds.join('・')}）があるのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'invariant_without_test' })
+  }
+
   // 7. mode === 'update' の現状検査（baseline）
   if (L.mode === 'update' && runsAuditPhase(L, 'baseline') && !L.baseline_done) {
     const baseAudit = snap.audits && snap.audits.baseline
@@ -466,7 +527,9 @@ export function decide(L, snap) {
   if (L.test && !snap.implementStatus) {
     const v = snap.verifyStatus
     const done = v && v.stopped && v.stopped.stop === 'complete'
-    const fresh = done && (v.before === null ? v.mode === 'before' : hashKey(v.before.tests_hash) === hashKey(testsUnion(snap.testStatus)))
+    // before.pins が今の設計の pins の和と違えば、固定のファイルの期待が変わったので流し直す（#327）。
+    const fresh = done && (v.before === null ? v.mode === 'before'
+      : hashKey(v.before.tests_hash) === hashKey(testsUnion(snap.testStatus)) && JSON.stringify(arr(v.before.pins)) === JSON.stringify(pinsUnion(snap.design)))
     if (!fresh) return { action: 'call', skill: 'verify', mode: 'before', initialized: !!v }
     // verify の台帳がテストの argv 無しで開かれていると before を流さずに complete する。呼び直しても変わらない。
     if (v.mode === 'before' && v.before === null) {
@@ -479,6 +542,12 @@ export function decide(L, snap) {
     }
   }
 
+  // 10.6 固定のファイルの緑の記録（#327）: 実装の前と後の両方で毎回照らし、無ければ止まる。
+  const gaps = pinGaps(snap)
+  if (gaps.length) {
+    return stop('blocked', [...gaps.map((g) => `固定のテストに今の中身の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'pin_not_green' })
+  }
+
   // 11. implement
   if (!snap.implementStatus || !snap.implementStatus.stopped || snap.implementStatus.stopped.stop !== 'complete' || snap.implementStatus.design_version !== designVer) {
     return { action: 'call', skill: 'implement', initialized: !!snap.implementStatus }
@@ -489,12 +558,12 @@ export function decide(L, snap) {
   // 12. verify (mode: 'full') + retro（失敗時）
   const vSig = contractSig(snap.verifyStatus)
   const vFullDone = snap.verifyStatus && snap.verifyStatus.stopped && snap.verifyStatus.stopped.stop === 'complete'
-    && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null))
+    && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null) || (snap.verifyStatus.after && snap.verifyStatus.after.key !== null))
     && vSig !== (L.stale_sigs && L.stale_sigs.verify)
   if (!vFullDone) {
     return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
   }
-  if (verifyHasFailure(snap.verifyStatus, snap.testStatus)) {
+  if (verifyHasFailure(snap.verifyStatus, snap.testStatus, snap.design)) {
     const gateKey = `verify:${L.cycle}:${implKey}`
     if (L.retro_done.verify !== gateKey) {
       if (!retroReady()) {
@@ -503,6 +572,10 @@ export function decide(L, snap) {
       return { action: 'apply_routes', gate: 'verify', key: gateKey, routesDoc: snap.retroRoutes }
     }
   }
+
+  // 12.5 T が全て固定のファイルの単位で変異が生き残った（#327）: 差し戻さず利用者に問う。
+  const pinItems = pinMutantItems(snap).filter((h) => !answered(L, h.id))
+  if (pinItems.length) return { action: 'pin_mutants_halt', items: pinItems }
 
   // 13. audit (phase: 'impl') + verify (mode: 'repro') + retro
   let implUnverified = []

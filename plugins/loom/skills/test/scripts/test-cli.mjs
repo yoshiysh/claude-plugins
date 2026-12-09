@@ -352,11 +352,18 @@ function cmdQuery(o) {
     inputs: (L) => {
       const u = L.units[taskId]
       if (!u) throw fail(`存在しない単位の task: ${taskId}`)
+      // 固定のファイルを持つ単位の振る舞い不変の基準（#327）。goal の契約が無い（loom の外で単独で呼んだ）ときは空の配列にして拒まない。
+      const goal = readContract(need(o, 'state'), KIND.GOAL)
+      const pins = arr(u.pins)
+      const invariants = goal && pins.length
+        ? arr(goal.criteria).filter((c) => c.kind === 'invariant' && arr(u.covers).includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
+        : []
       return {
         ok: true,
         inputs: {
           repo: L.repo,
-          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, pins, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          invariants,
           paths: u.tests,
           design: u.file,
           architecture: L.arch_file,
