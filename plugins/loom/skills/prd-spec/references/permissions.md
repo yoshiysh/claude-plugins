@@ -39,8 +39,10 @@ Read(/[SKILL_DIR]/**)
 
 - 1 行目は、`workflows/prd-spec.js` の `cli()` と SKILL.md が実行させる doc_check の全モードの接頭辞である（tests が `cli()` と照合する）。
   auto mode では allow rule に当たる行為は classifier を通らずに決まる（本家の文書の「How the classifier evaluates actions」の 1）。
-- 2 行目は、役のファイル・契約と W の読みの両方を覆う（W は `[SKILL_DIR]` の下にある）。作業ディレクトリの外の最初の Read は auto mode
-  でも確認が出る（本家の文書の「The first read outside the working directories」）。
+- 2 行目は、役のファイル・契約と W の読みの両方を覆う（W は `[SKILL_DIR]` の下にある）。manual（`default`）では作業ディレクトリの外の
+  Read は確認が出る（本家の permissions の文書の表）。auto mode は外の Read を既定で確認なしに通す（ネットワークの path を除く。本家の
+  permission-modes の文書の「Reads outside the working directories」）。`permissions.blockReadsOutsideWorkingDirectories` が真なら、
+  file tool は外の読み取りを拒む（同じ節）。この規則がその設定の下でも読みを通すかは、文書に書かれていない。
 - 規則は doc_check の接頭辞と `[SKILL_DIR]` の読みに限る。広げると、prd-spec の外の操作まで確認なしに通る。
 - `precedent.py` は S0 で司令塔が 1 回実行するだけなので、規則に入れない（run の途中では止まらない）。
 

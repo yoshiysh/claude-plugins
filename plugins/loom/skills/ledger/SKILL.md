@@ -3,10 +3,11 @@ name: ledger
 description: >
   loom のスキル（goal・design・test・implement・verify・audit・probe・retro・locate・loom）の scripts が import する台帳の土台。
   持ち主を呼んだ scripts の import.meta.url から導いて、自分の台帳と契約ファイルだけを書かせ、他のスキルの契約ファイルはスキーマで照らして読ませ、
-  司令塔の判断を 1 行ずつ判断ログに残す。人が使う入口は、loom の stateDir の status の一覧と判断ログを読むだけの CLI に限る。
+  司令塔の判断を 1 行ずつ判断ログに残す。人が使う入口は、loom の stateDir の status の一覧と判断ログ、兄弟のスキルの本文を読むだけの CLI に限る。
   loom のスキルの scripts を書く・直すときと、「この stateDir の各スキルの status と判断ログを見せて」のように loom の流れの状態を読むときに使うこと。
-  対象外: 作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え
   （Use when writing loom skill scripts that need the shared ledger API, or when reading statuses and the decision log of a loom stateDir）。
+disable-model-invocation: true
 ---
 
 # Ledger
@@ -20,7 +21,7 @@ description: >
 
 ## 位置づけ
 
-loom のスキルどうしは、この ledger の公開 API・契約ファイル・スキル呼び出しの 3 つだけでつなぐ。ledger は判断を持たず、役も Workflow も持たない。持つのは、複数のスキルが使う静的な処理（lock・atomic な書き込み・呼び出しの会計・写し・契約ファイルのスキーマと読み書き・判断ログ）と、Workflow source に写す区間の正本。
+loom のスキルどうしは、この ledger の公開 API・契約ファイル・この CLI の `body` で兄弟の本文を出して従うことの 3 つだけでつなぐ。ledger は判断を持たず、役も Workflow も持たない。持つのは、複数のスキルが使う静的な処理（lock・atomic な書き込み・呼び出しの会計・写し・契約ファイルのスキーマと読み書き・判断ログ）と、Workflow source に写す区間の正本。
 
 API の形・置き場の保証・契約ファイルのスキーマ・判断ログの形式・写しの一致のテスト・不変条件の検査は [references/api.md](references/api.md) が正本。
 
@@ -42,7 +43,9 @@ node [SKILL_DIR]/scripts/ledger-cli.mjs status --state <stateDir>
 node [SKILL_DIR]/scripts/ledger-cli.mjs log --state <stateDir>
 ```
 
-出力は 1 つの JSON で、スキーマに合わない契約ファイルや照合に落ちる判断ログの行があれば終了状態 2 で知らせる（形と終了状態の全ては [references/api.md](references/api.md) の「人が読む CLI」）。止まったスキルへの回答・ヒント・上限の変更は、止まったスキルの CLI が受ける。この CLI は何も書かない。
+同じ CLI の `body` は、兄弟のスキルの本文（frontmatter を除き、`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたもの）を、1 行目の `SKILL_DIR=<path>` に続けて出す。兄弟のスキルを使う SKILL.md は、`## 呼ぶ` の節に `../ledger/` を経た形で書く（呼ぶ側の書き方は [loom の詳細設計](../loom/references/design.md#兄弟の本文の出し方)、allow rule は plugin の README）。出力の形と拒む条件は [references/api.md](references/api.md) の「人が読む CLI」。
+
+`status` と `log` の出力は 1 つの JSON で、スキーマに合わない契約ファイルや照合に落ちる判断ログの行があれば終了状態 2 で知らせる（形と終了状態の全ては [references/api.md](references/api.md) の「人が読む CLI」）。止まったスキルへの回答・ヒント・上限の変更は、止まったスキルの CLI が受ける。この CLI は何も書かない。
 
 ## 守ること
 

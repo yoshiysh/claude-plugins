@@ -1,6 +1,7 @@
 export const meta = {
   name: 'design-run',
-  description: '方式設計（arch）と単位ごとの詳細設計（spec）の波を流す。役は claim・query・submit で台帳と直接読み書きし、返すのは起動の記録と tokens だけ',
+  description: 'design の波を流す',
+  whenToUse: 'design から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'arch', detail: '方式設計の役が単位分割・境界の約束・写し・入力読了申告を提出する' },

@@ -8,7 +8,8 @@ description: >
   「この実装に対して check と通しの実行をして証拠を残して」「audit が出した振る舞いの指摘を実際に動かして再現して」のような検証・再現の依頼と、
   loom が実装の前のテストの検出力の確かめ（verify(before)）・実装後の検証・指摘再現の段を呼ぶときに使うこと
   （Use when running fixed check commands without shell, end-to-end verification with post-cleanup evidence checks, checking test power before and after implementation, or reproducing behavior audit findings）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、対象ファイルの網羅検査（loom:audit）、テストや実装の執筆・修正（loom:test・loom:implement）、振り返りと差し戻し（loom:retro）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、テストや実装の執筆・修正（loom:test・loom:implement）、振り返りと差し戻し（loom:retro）。
+disable-model-invocation: true
 ---
 
 # verify

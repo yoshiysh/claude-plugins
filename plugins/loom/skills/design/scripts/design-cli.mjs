@@ -133,7 +133,7 @@ function loadGoalContract(stateArg) {
   const goal = readContract(stateArg, KIND.GOAL)
   if (!goal) throw fail('目標の契約（out/goal/goal.json）が無い（先に目標を固定する）')
   if (arr(goal.unmet).length) throw fail(`目標の契約に受け止められていない成果が ${goal.unmet.length} 件残っている`)
-  if (!goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に loom:goal の next を実行する）')
+  if (!goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に goal の next を実行する）')
   return goal
 }
 

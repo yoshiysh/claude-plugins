@@ -1,6 +1,6 @@
 # loom: 計画を Issue にする（スキル issue と mode plan）
 
-作業を始めるときの計画を、親の GitHub Issue と、phase ごとの sub-issue に、作業に移れる細かさで書くための方式設計。loom の [決定 8](loom.md) を受け、スキル `issue` と router の mode `plan`、design に足す phase を決める。loom 全体の責務・不変条件・契約は [loom](loom.md) が正本で、この文書はそこへ足す分だけを書く。op の名前と入出力・契約ファイルのスキーマ・定数は決めない。
+作業を始めるときの計画を、親の GitHub Issue と、phase ごとの sub-issue に、作業に移れる細かさで書くための方式設計。loom の [決定 9](loom.md) を受け、スキル `issue` と router（`loom:router`。ディレクトリは `skills/loom/`）の mode `plan`、design に足す phase を決める。入口を router 1 つにして兄弟を隠し、兄弟の本文を ledger の `body` で出す形（loom の決定 8、[入口と playbook](loom.md#入口と-playbook341)）の上に足す。loom 全体の責務・不変条件・契約は [loom](loom.md) が正本で、この文書はそこへ足す分だけを書く。op の名前と入出力・契約ファイルのスキーマ・定数は決めない。
 
 ## 目次
 - [mode plan](#mode-plan)
@@ -15,20 +15,21 @@
 
 並びは goal → design → audit（設計）→ issue（[スキル loom](loom.md#スキル-loom) の並びの表）。
 
-- 判断：plan は計画だけを成果物にする流れで、実装を始めない（決定 8）。設計の検査の後の振り返りは create と同じ位置で行い、設計の欠陥は issue より前に design へ戻す。check・テストの argv は受けない。Claude Code・Antigravity などの plan mode で書いた計画は、入力のファイル（`--input`）として渡し、goal と design の方式設計の役が読む。決定の記録は goal にしか届かないので、計画の本文は決定の記録に入れない。外の計画の有無で並びを変えない。plan を別のスキル（playbook）にしないのは、並びを data として持つ所が loom の mode の表で、2 つ目の router を作ると description と差し戻しの制御が 2 か所になるため。
+- 判断：plan は計画だけを成果物にする流れで、実装を始めない（決定 9）。設計の検査の後の振り返りは create と同じ位置で行い、設計の欠陥は issue より前に design へ戻す。check・テストの argv は受けない。Claude Code・Antigravity などの plan mode で書いた計画は、入力のファイル（`--input`）として渡し、goal と design の方式設計の役が読む。決定の記録は goal にしか届かないので、計画の本文は決定の記録に入れない。外の計画の有無で並びを変えない。plan を別のスキルにしないのは、並びを data として持つ所が router の mode の表で、別のスキルに並びを持たせると、差し戻しの制御が 2 か所になるため。router の索引の playbook（兄弟の SKILL.md）は 1 つのスキルの本文で、段の並びを持たないので、plan の置き場にならない。
+- 判断：issue はほかの兄弟と同じく呼び出し候補から隠す（`disable-model-invocation: true` と、Codex の `agents/openai.yaml` の `policy.allow_implicit_invocation: false`）。router の索引に issue の行を置き、Issue を作り直す・同期するだけの依頼（plan の `stateDir` での呼び直し）は playbook として辿る。plan の段でも単体でも、router は ledger の `body issue` で本文を出して従う。
 - 判断：plan の後の実装は、phase ごとに新しい `stateDir` の create（既存のコードを直すなら update）で始め、その phase の sub-issue（phase が 1 つなら親）の本文を入力に渡す。1 つの phase が 1 つの PR になり、Issue が `stateDir` をまたいで計画を運ぶ。plan の `stateDir` を create に引き継がないのは、ledger の init が既にある台帳を拒み（`store.mjs`）、check・テストの argv も run の始めに固定するため。phase の run の goal と design は Issue から作り直すので、単位の切り方が計画と違いうる。違いは Issue に戻さず、その run の design の写しと PR に残す。
 - 判断：plan は create の型だけで design を呼ぶ。既存のコードの現状の検査・症状の提示・基準値（update の前置き）は plan では通らず、phase ごとの update の run で通す。
 
 ## design の phase
 
-- 判断：方式設計の役は、単位を phase（1 つの PR として着地させる束）にまとめ、phase ごとに目的を 1 文で書く（決定 8）。単位は「1 体が 1 回で設計・実装・検査できる大きさ」で、PR として単独で着地できる大きさとは違うので、単位をそのまま Issue に写さない。scripts は、全ての単位がちょうど 1 つの phase に入ること、単位の `depends_on` の先と `test_uses` の持ち主が同じ phase か前の phase にあることを照らし、合わなければ方式設計を受理しない。持ち主の無い `test_uses`（どの単位も持たない既存のテストやファイル）は照らさない。phase の id は方式設計の役が付け、方式設計のやり直しでは既にある id を保つ（issue は id で Issue と対応づける）。phase は mode によらず毎回書く（plan のときだけ書く分岐を置かない）。implement の順は今のまま依存の順で、phase は変えない。
+- 判断：方式設計の役は、単位を phase（1 つの PR として着地させる束）にまとめ、phase ごとに目的を 1 文で書く（決定 9）。単位は「1 体が 1 回で設計・実装・検査できる大きさ」で、PR として単独で着地できる大きさとは違うので、単位をそのまま Issue に写さない。scripts は、全ての単位がちょうど 1 つの phase に入ること、単位の `depends_on` の先と `test_uses` の持ち主が同じ phase か前の phase にあることを照らし、合わなければ方式設計を受理しない。持ち主の無い `test_uses`（どの単位も持たない既存のテストやファイル）は照らさない。phase の id は方式設計の役が付け、方式設計のやり直しでは既にある id を保つ（issue は id で Issue と対応づける）。phase は mode によらず毎回書く（plan のときだけ書く分岐を置かない）。implement の順は今のまま依存の順で、phase は変えない。
 - 判断：phase は design の版に入れず、別の指紋（phase の指紋）を契約に持つ。版に入れると、束ね方だけの変更で test と implement が古いと判じられて呼び直されるため（loom の `next` は design の版の一致で古さを判じる）。issue は design の版と phase の指紋の両方に結ぶ。契約の欄の名前は、audit の段（`--phase`・`phase.json`）と混ざらない名にする（下の層）。
 - 判断：完了のとき、設計の写しを `out/design/` へ出し、各ファイルの指紋を契約の `files` に書く。今は、契約の `files`・`arch_file`・`units[].file` が `<stateDir>/design/docs/` の絶対 path で（`design-core.mjs`）、ほかのスキルがその path をそのまま読んでいる。loom は `files` を設計の検査の対象にし（`loom-cli.mjs`）、test・implement・verify は `arch_file` と `units[].file` を役に渡す。`design/docs/` は `next` のたびに描き直す design 自身の置き場なので、読む時点によっては、契約の版より新しい、照合していない設計書を読むことになる。完了の時点の写しを `out/design/` に置き、3 つの欄をその写しと指紋を指す形に変え、読み手を全てそちらへ移す（S12）。移し終えたら、`design/docs/` を指す path を、design のほかのスキルの scripts も契約も持たない（INV-4 を、置き場の規則としてだけでなく契約の形で守る）。
 
 ## スキル issue
 
 - 移設元：無い（新しく作る）。Issue の文案を承認の後に `gh issue create` で起票する前例は prd-spec（`plugins/loom/skills/prd-spec/SKILL.md` の「Issue」の手順）。
-- 判断：入力は goal と design の契約だけにする（決定 8）。init は、goal の契約が無いか照合済みでない（ledger の `goalVerified`）、受け止められていない成果が残る、design の status が complete でない、design の契約の goal の版が goal の契約の版と違う、契約の `files` の指紋が中身と合わない、のどれかなら拒む。loom は issue の前に、audit・design の前と同じく goal の `next` を前置きに流し、引用元の鮮度を確かめる。goal を飛ばす経路や、外の計画から直接 Issue を書く経路を置かない。外の計画は goal と design の入力として通り、Issue に載る中身は全て照合を通ったものになる。
+- 判断：入力は goal と design の契約だけにする（決定 9）。init は、goal の契約が無いか照合済みでない（ledger の `goalVerified`）、受け止められていない成果が残る、design の status が complete でない、design の契約の goal の版が goal の契約の版と違う、契約の `files` の指紋が中身と合わない、のどれかなら拒む。loom は issue の前に、audit・design の前と同じく goal の `next` を前置きに流し、引用元の鮮度を確かめる。goal を飛ばす経路や、外の計画から直接 Issue を書く経路を置かない。外の計画は goal と design の入力として通り、Issue に載る中身は全て照合を通ったものになる。
 - 判断：本文は役に書かせず、scripts が契約から描く。中身は goal と design が照合済みで、役に書き直させると照合していない文が Issue に入るため（[責務の境界の基準](loom.md#責務の境界の基準) の、静的に決まるものはコードにする規則）。このスキルは役を持たず、起動数を増やさない。
   - 親の Issue：目標、受け入れ基準（種類つき）、制約、phase の一覧（順・目的・依存する phase）、単位をまたぐ境界の約束の要約。
   - phase の sub-issue：phase の目的、依存する phase の Issue の番号、含む単位ごとの責務・持つファイル・テストのファイル・効く基準の本文、単位ごとの詳細設計（受け入れ・振る舞い・ケース）、確かめ方（受け入れとテストのファイル）。
@@ -38,8 +39,8 @@
 - 判断：作る前に承認を取る。Issue の作成は外から見える操作なので、描いた下書きを `out/issue/` に書いて needs_input で止め、利用者の answer を受けてから `gh` を流す。承認は下書きの指紋に結び、承認の後に goal か design の版、phase の指紋が変わったら承認を無効にして描き直す。answer は、ほかの needs_input と同じく loom が利用者へ中継して受けたものだけを使い、司令塔が自分で answer を書かない（[スキル loom](loom.md#スキル-loom) の回答の規則）。
 - 判断：途中で落ちても二重に作らない。sub-issue 1 件の外への操作は、作る・親に結ぶ（`addSubIssue`）・並べる（`reprioritizeSubIssue`）の 3 つで、操作ごとに終わったことを番号と本文の指紋とともに契約に書く。呼び直しは、記録の残りの操作から続ける。作った後、記録の前に落ちた場合に備え、本文に run と phase の目印を埋め、続ける前に親の sub-issue の一覧と、repo の Issue の一覧（search ではなく、作った時刻より後の一覧）から目印を探す。search の索引の遅れで見落とさないため。
 - 判断：設計が変わったら同期する。同期を起こすのは plan の `stateDir` で plan（か issue の単独）を呼び直したときだけで、phase ごとの実装の run は issue を呼ばない。design の版か phase の指紋が変わったら描き直し、phase の id で既にある Issue と対応づける。本文の指紋が変わった開いている Issue は、承認の後に本文を更新する。GitHub 上の今の本文の指紋が記録と違う（人が直した）ときは上書きせず needs_input で返す。新しい id の phase は承認の後に作る。閉じた Issue の phase が変わったとき、id が消えたときは needs_input で利用者に返し、自分では閉じない・開き直さない・消さない。どれも他の人に見える操作で、戻せないため。
-- 判断：sub-issue を作れない repo（API が無い、権限が無い）では blocked で止める。親の Issue のタスクリストで代える経路を置かない（決定 8）。
-- 判断：description の境界。issue は「固定した目標と設計から Issue を作る・同期する」だけを受ける。計画を立てることは goal と design、計画から Issue までの通しは loom の plan、決めきれない論点の裁定を起票することは prd-spec が受ける。prd-spec の起票は、要求文書の保持規則ごとの Issue の一覧で、phase の構造を持たないので、issue に寄せない。
+- 判断：sub-issue を作れない repo（API が無い、権限が無い）では blocked で止める。親の Issue のタスクリストで代える経路を置かない（決定 9）。
+- 判断：description の境界。issue は「固定した目標と設計から Issue を作る・同期する」だけを受ける。計画を立てることは goal と design、計画から Issue までの通しは router の plan、決めきれない論点の裁定を起票することは prd-spec が受ける。prd-spec の起票は、要求文書の保持規則ごとの Issue の一覧で、phase の構造を持たないので、issue に寄せない。
 - pstack：複数の PR に分かれる作業の計画（出典 `skills/poteto-mode/playbooks/multi-phase-plan.md`。[pstack から取り込む知見](loom.md#pstack-から取り込む知見)）。
 
 **退けた案。**
@@ -54,13 +55,14 @@
 
 依存は S5・S9（[実装の順序](loom.md#実装の順序)）。
 
-- やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出し、契約の `files`・`arch_file`・`units[].file` をその写しと指紋を指す新しい形にする。今の読み手（loom の設計の検査の対象、test・implement・verify が役に渡す `arch_file` と `units[].file`）を新しい形へ移し、`plugins/loom/skills/design/references/design.md` の下流の読み方の記述を直す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
+- やること：design の方式設計に phase とその照合を足し、design の契約に phase と phase の指紋を載せ、完了のときに設計の写しを `out/design/` へ指紋つきで出し、契約の `files`・`arch_file`・`units[].file` をその写しと指紋を指す新しい形にする。今の読み手（loom の設計の検査の対象、test・implement・verify が役に渡す `arch_file` と `units[].file`）を新しい形へ移し、`plugins/loom/skills/design/references/design.md` の下流の読み方の記述を直す。ledger に、契約の `files` に指紋つきで挙がった `out/<skill>/` のファイルを読む口を足す。issue を `.agents/skills/issue/` に作る（描画・承認・発行・再開・同期）。issue の frontmatter と `agents/openai.yaml` で呼び出し候補から隠し、router の SKILL.md の索引に issue の行を足す。loom の並びの表と status の mode に plan を足し、description の境界（loom・issue・prd-spec）を書く。公開済みの loom が未公開の issue を呼ぶ期間を作らないため、issue の公開（`manage-marketplace-plugin` で loom へ足す）と loom の plan の行は同じ PR で入れる。
 - 完了の条件：
   - design の契約：`files`・`arch_file`・`units[].file` が全て `out/design/` の写しを指し、指紋が中身と合う。loom・test・implement・verify の scripts と契約に `design/docs/` を指す path が無いことを、INV-4 の静的な検査（今は ledger の外の `readLog` の参照を違反にする）に、design のほかのスキルの scripts での `design/docs` の参照を違反にする規則を足して確かめる。読み手を移した後も、既にある loom・test・implement・verify のテストが通る。
   - design：phase に入らない単位、後の phase の単位に依存する単位、後の phase にあるテストの持ち主を使う単位を含む方式設計を、それぞれ受理しない。
   - issue：`gh` を PATH の差し替えに置いた fixture で、次を確かめる。承認の前に `gh` を呼ばない。作成の途中で落とした run を呼び直しても二重に作らない（記録の前に落ちた場合を含む）。design の版を変えた run で、本文が変わった開いている Issue だけを更新し、閉じた Issue の変更・消えた phase・GitHub 上で人が直した本文で needs_input を返す。sub-issue の作成・結び・並べの失敗で blocked になり、呼び直しで残りの操作から続く。phase が 1 つなら sub-issue を作らず、親に詳細設計が載る。本文に絶対 path が無い。指紋の合わない設計書の写しで init を拒む。
   - issue の発行・再開・同期の状態機械を形式モデルに書き、TLC で不変条件（二重に作らない、結ばれない子を残したまま complete にしない、承認の前に作らない・変えない、閉じた Issue と人が直した本文を変えない）を照らし、規則を壊した変異で落ちることを示す。モデルは 1 run の中の作る・結ぶ・並べる・本文の更新と、各操作の後の落ちを持ち、phase の数と呼び直しの回数を小さく区切る。GitHub の側の遅れ・失敗の種類と、answer が利用者から来たことはモデルの外で、fixture とレビューで見る（モデルとの対応・探索範囲・未検証の部分を S12 の成果に書く）。
   - loom：plan の小さい fixture が issue の complete で止まり、test・implement・verify を呼ばない。
+  - 入口：issue が呼び出し候補から隠れ、router の索引の行に入り、`body issue` で本文を出せることを、[入口と playbook](loom.md#入口と-playbook341) のテストが照らす（隠すスキルの数と索引の行の数が 1 つずつ増える）。
   - 本物の GitHub の repo での通しは、利用者が承認した使い捨ての repo で 1 回流す（外から見える操作のため、承認なしに流さない）。
 
 ## 未確認の前提

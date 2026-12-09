@@ -82,9 +82,9 @@ const persist = (H, L) => { H.save(L, { derive: deriveBoard }); writeStatus(H, L
 // goal.json を契約の性質だけで照らす（INV-3・INV-4）。
 function loadGoalContract(stateArg) {
   const g = readContract(stateArg, KIND.GOAL)
-  if (!g) throw fail('out/goal/goal.json が無い。先に loom:goal で目標を固定する')
+  if (!g) throw fail('out/goal/goal.json が無い。先に goal で目標を固定する')
   if (g.unmet.length > 0) throw fail(`目標の契約に受け止められていない成果が ${g.unmet.length} 件残っている（unmet が 0 件の契約が要る）`, { unmet: g.unmet })
-  if (!goalVerified(g, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に loom:goal の next を実行する）')
+  if (!goalVerified(g, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約が Lean で照合されていない（先に goal の next を実行する）')
   return g
 }
 

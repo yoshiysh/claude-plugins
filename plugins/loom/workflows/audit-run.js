@@ -1,6 +1,7 @@
 export const meta = {
   name: 'audit-run',
-  description: '固定した目標に照らして対象を観点ごとに検査する（計画・観点の検証・全文レビュー・ファイルの段）。args の最初の波から始めて CLI が台帳から決める波を順に流し、返すのは起動の記録と token だけ',
+  description: 'audit の波を流す',
+  whenToUse: 'audit から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'plan', detail: '計画役が観点の計画を立て、欠陥があれば見直す' },

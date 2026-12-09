@@ -1,6 +1,7 @@
 export const meta = {
   name: 'verify-run',
-  description: '成果物の通しの実行（e2e）と振る舞いの指摘の再現（repro）を実行役が流す。返すのは起動の記録と tokens だけ',
+  description: 'verify の波を流す',
+  whenToUse: 'verify から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'e2e', detail: '実行役が成果物を通しで実行し、証拠を残して後片付けする' },

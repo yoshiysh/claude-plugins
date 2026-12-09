@@ -1,6 +1,7 @@
 export const meta = {
   name: 'probe-run',
-  description: '問いの束を受け取り、意図の計画（未生成のときのみ）・束の判定（exam）・別モデルによる確認と束ね（judge）を探索グラフで流す。返すのは起動の記録と token だけ',
+  description: 'probe の波を流す',
+  whenToUse: 'probe から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'plan', detail: '意図が無い問いのときだけ計画役が仮説と検証意図を立てる' },

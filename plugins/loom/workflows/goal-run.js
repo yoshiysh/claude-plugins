@@ -1,6 +1,7 @@
 export const meta = {
   name: 'goal-run',
-  description: '目標の照合を 1 つの波で流す。args の波の行の照合役を 1 体起動し、役は claim・query・submit で台帳と直接読み書きする。返すのは起動の記録だけ',
+  description: 'goal の波を流す',
+  whenToUse: 'goal から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'goal', detail: '目標の照合役が、担当を取り、依頼文・決定の記録・仕様と目標・基準・制約の項目を台帳から引き、求められている成果とそれを受け止める項目を台帳に出す' },

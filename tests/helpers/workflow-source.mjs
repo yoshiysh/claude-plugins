@@ -31,17 +31,18 @@ export function bodyMetaReferences(source) {
   return [...offsets].sort((a, b) => a - b)
 }
 
-function literalValue(node) {
+// literal の式の値（値の検証はしない）。本体の定数と、export const meta の初期化子の両方に使う。
+export function literalValue(node) {
   if (node.type === 'Literal' && !node.regex) return node.value
   if (node.type === 'UnaryExpression' && node.operator === '-') return -literalValue(node.argument)
   if (node.type === 'ArrayExpression') return node.elements.map(literalValue)
   if (node.type === 'ObjectExpression') {
     return Object.fromEntries(node.properties.map((p) => {
-      if (p.type !== 'Property' || p.computed || p.shorthand || p.kind !== 'init') throw new Error('body constant must be a literal')
+      if (p.type !== 'Property' || p.computed || p.shorthand || p.kind !== 'init') throw new Error('value must be a literal')
       return [p.key.name ?? p.key.value, literalValue(p.value)]
     }))
   }
-  throw new Error(`body constant must be a literal, got ${node.type}`)
+  throw new Error(`value must be a literal, got ${node.type}`)
 }
 
 // 本体の top-level の `const NAME = <literal>` の値。meta は本体を参照できないので、写しの一致はテストで照らす。

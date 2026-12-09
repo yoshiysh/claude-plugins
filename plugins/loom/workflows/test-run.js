@@ -1,6 +1,7 @@
 export const meta = {
   name: 'test-run',
-  description: '設計契約の code 単位のテストを、実装より先に test_writer が書く波を流す。返すのは起動の記録と tokens だけ',
+  description: 'test の波を流す',
+  whenToUse: 'test から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
     { title: 'tests', detail: 'テストの担当が、文脈に収まる分の code の単位のテストを実装より先に書く' },

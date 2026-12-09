@@ -7,8 +7,9 @@ description: >
   「この設計・計画を観点ごとに漏れなく検査して」「この実装が固定した目標を満たすか網羅的に検査して」「前回の続きから変わったファイルだけ検査し直して」のように
   検査だけを求められたときと、loom が各段の検査を呼ぶときに使うこと
   （Use when auditing files against a fixed goal contract file by file with machine-checked evidence, without fixing them）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom）、目標の固定と照合（loom:goal）、修正・生成の実行、振り返りと差し戻し（loom:retro）、
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、修正・生成の実行、振り返りと差し戻し（loom:retro）、
   1 体で 1 回で済む小さな確認、このリポジトリの差分・PR のレビュー（repo-review）。
+disable-model-invocation: true
 ---
 
 # Audit
@@ -29,13 +30,13 @@ description: >
 ## 位置づけ
 
 - 対象を直さず、何も生成せず、実行もしない検査専用のスキル。
-- 目標の固定と照合は `loom:goal` が行い、audit は契約の受理条件を下の「前提（目標の契約）」で確認する。
-- 意図の判定・確認・束ねの探索グラフは `loom:probe` が担い、audit は意図の生成規則・問いの束の生成・答えの取り込みと確定だけを持つ。
-- 指摘ごとに「主張の種類（`doc_mismatch` / `behavior`）」と「根拠の段（1〜5。audit は実行しないため 1〜3 のみ）」を付ける。振る舞いの主張（`behavior`）で段 3 以下の確定指摘は `unverified: true` として開示し、実行による実証は `loom:verify` に委ねる。
+- 目標の固定と照合は goal が行い、audit は契約の受理条件を下の「前提（目標の契約）」で確認する。
+- 意図の判定・確認・束ねの探索グラフは probe が担い、audit は意図の生成規則・問いの束の生成・答えの取り込みと確定だけを持つ。
+- 指摘ごとに「主張の種類（`doc_mismatch` / `behavior`）」と「根拠の段（1〜5。audit は実行しないため 1〜3 のみ）」を付ける。振る舞いの主張（`behavior`）で段 3 以下の確定指摘は `unverified: true` として開示し、実行による実証は verify に委ねる。
 
 ## 前提（目標の契約）
 
-`init`・`reframe`・`next` は、`out/goal/goal.json` がスキーマに適合し、`unmet` が 0 件で、Goal が完了し、照合済み版が契約版と一致するときに進む。条件を満たさない場合は先に `loom:goal` で照合を済ませる。
+`init`・`reframe`・`next` は、`out/goal/goal.json` がスキーマに適合し、`unmet` が 0 件で、Goal が完了し、照合済み版が契約版と一致するときに進む。条件を満たさない場合は先に goal の本文を出して（下の「呼ぶ」）照合を済ませる。
 
 ## 手順
 
@@ -84,7 +85,7 @@ args を書き換えない。役は `claim`・`query`・`submit` で台帳と直
 
 ## 全体の段（probe を呼ぶ）
 
-`next` が `{ step: 'probe', bundle_id, query_file, answer_file }` を返したら、`out/audit/<query_file>` を引数として `loom:probe` を呼ぶ。`loom:probe` が `out/probe/<answer_file>` を書いたら、次の `CLI next --state <stateDir>` が自動で取り込む（明示的に取り込むなら `CLI import-probe --state <stateDir>`）。開いた名寄せ（`alias`）があるときは名寄せの束を先に流し、名寄せが閉じてから残りの意図と束ねの束を流す。
+`next` が `{ step: 'probe', bundle_id, query_file, answer_file }` を返したら、`out/audit/<query_file>` を引数として probe の本文を出して（下の「呼ぶ」）従う。probe が `out/probe/<answer_file>` を書いたら、次の `CLI next --state <stateDir>` が自動で取り込む（明示的に取り込むなら `CLI import-probe --state <stateDir>`）。開いた名寄せ（`alias`）があるときは名寄せの束を先に流し、名寄せが閉じてから残りの意図と束ねの束を流す。
 
 ## 止まったとき
 
@@ -109,10 +110,12 @@ args を書き換えない。役は `claim`・`query`・`submit` で台帳と直
 
 ## 呼ぶ
 
-| スキル | 条件 |
+本文は `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>` で出して従う。出せなければ止まって報告する。
+
+| 呼ぶ | 条件 |
 |---|---|
-| `loom:goal` | 「前提（目標の契約）」の受理条件を満たさないとき |
-| `loom:probe` | `next` が `step: 'probe'` を返したとき |
+| `goal` | 「前提（目標の契約）」の受理条件を満たさないとき |
+| `probe` | `next` が `step: 'probe'` を返したとき |
 
 ## 参照
 
