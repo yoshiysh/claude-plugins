@@ -10,7 +10,7 @@ import {
   KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
   reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
@@ -38,6 +38,7 @@ const FLAGS = {
   submit: ['state', 'call', 'worker', 'task'],
   repro: ['state', 'phase', 'file'],
   symptom: ['state'],
+  experiment: ['state'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
   config: ['state', 'max-agents-total'],
@@ -67,7 +68,17 @@ const posInt = (v, flag) => { if (!/^[1-9]\d*$/.test(String(v))) throw fail(`--$
 const read = (f) => readFileSync(f, 'utf8')
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
-const writeStatus = (H, L) => H.writeContract(STATUS_FILE, statusOf(L))
+// 実験の結果の契約（#330）。実験の項目があるときだけ、今の鍵の結果の行を書き直す。
+const EXPERIMENTS_FILE = 'experiments.json'
+const writeStatus = (H, L) => {
+  H.writeContract(STATUS_FILE, statusOf(L))
+  if (arr(L.repro_queue).some((f) => f.origin === 'experiment')) H.writeContract(EXPERIMENTS_FILE, { schema: 1, results: experimentResultsOf(L) })
+}
+// design の status の experiments（答えも undecided も無い experiment の問い）。
+const experimentsOfDesign = (stateArg) => {
+  const st = readContract(stateArg, KIND.DESIGN_STATUS)
+  return st ? arr(st.experiments) : []
+}
 const persist = (H, L) => { H.save(L); writeStatus(H, L) }
 const logDecision = (s) => String(s).replace(/[\t\r\n]+/g, ' ').trim().slice(0, 200)
 const evidenceDirOf = (stateArg) => path.join(path.resolve(stateArg), 'verify', 'evidence')
@@ -174,7 +185,7 @@ function cmdInit(o) {
   const repo = path.resolve(need(o, 'repo'))
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
   const mode = o.mode || 'full'
-  if (!['before', 'full', 'repro', 'symptom'].includes(mode)) throw fail(`--mode は before・full・repro・symptom のどれか: ${mode}`)
+  if (!['before', 'full', 'repro', 'symptom', 'experiment'].includes(mode)) throw fail(`--mode は before・full・repro・symptom・experiment のどれか: ${mode}`)
   if (mode === 'before') requireTestsDone(stateArg)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
   // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
@@ -200,6 +211,7 @@ function cmdInit(o) {
     syncState(L, stateArg)
     const added = addReproFindings(L, findings)
     if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
+    if (mode === 'experiment') added.push(...addExperimentItems(L, experimentsOfDesign(stateArg)))
     H.init(L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
@@ -809,6 +821,8 @@ function cmdQuery(o) {
           repo: L.repo,
           evidence_dir: evidenceDir,
           finding,
+          // 実験の項目（#330）のプロトタイプ・測定の置き場。stateDir の中で、repo ではない（役への指示。repo を変えていないかは機械で照らさない）。
+          ...(finding.origin === 'experiment' ? { experiment_dir: path.join(path.resolve(stateArg), 'verify', 'experiment', finding.qid.replace(/[^A-Za-z0-9_.-]/g, '_')) } : {}),
           numeric: finding.origin === 'numeric' ? numericInputs(L, (rel) => H.ownPath(rel)).filter((x) => x.criterion === finding.criterion) : [],
           design: designInputs(L),
           answers: arr(L.answers),
@@ -1006,8 +1020,27 @@ function cmdSymptom(o) {
   })
 }
 
+// 既にある台帳に、利用者に聞かず動かして決める問い（#330）を頼む。design の status の experiments を再現キューへ足し、mode を experiment にする。
+function cmdExperiment(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.pending) {
+      if (L.mode === 'experiment') return { ok: true, mode: 'experiment', pending: L.pending.step }
+      throw fail(`未回収の呼び出し（pending）が開いているため experiment を頼めない（mode が ${L.mode}）`)
+    }
+    syncState(L, stateArg)
+    const added = addExperimentItems(L, experimentsOfDesign(stateArg))
+    L.mode = 'experiment'
+    L.stopped = null
+    persist(H, L)
+    return { ok: true, mode: 'experiment', queued: added.length }
+  })
+}
+
 const COMMANDS = {
-  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom,
+  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom, experiment: cmdExperiment,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }

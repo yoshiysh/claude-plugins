@@ -361,3 +361,12 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 テストは `scripts/numeric.test.mjs`（純関数の全数）、`scripts/numeric-flow.test.mjs`（CLI の流れ）、`tests/loom-router.test.mjs`（loom の門と init の拒否）、`tests/loom-verify.test.mjs`（loom の通し）。負例: 回数不足・失敗した実行・エラーあり・処理なし・単位違い・片側だけ条件違いが `inconclusive`、基準側と変更後の差がばらつきより小さい（範囲が重なる）と `no_difference`、基準側が判断不能なら `needs_input`、`numeric` の基準に測定が無いと init 前に止まる、測定の `criterion` が基準と合わない init の拒否、`sound` の提出に制限要因が無い・`checks` に偽があると拒否（役が `inconclusive` で出せば判断不能）。
 
 限界（ここ 1 か所）。(1) 測定の argv が出す `config` が実際の条件を表すかは測定の argv の責任で、scripts は一致しか見ない。(2) 範囲の重なりは検定でなく実行ごとの min・max の比べで、回数が少ないほど甘い（最小 5 は一次の値）。(3) 相対の閾値（今より 20% 遅くしない）は扱わず、goal の `fail` は絶対値のまま（goal の「限界」。利用者に絶対値を問う）。(4) 単位は文字列の一致だけで、`ms` と `s` の換算をしない。(5) 吟味の中身（制限要因が正しいか）は役の判断で、機械は空でないことと `checks` の真偽だけを見る。
+
+## 実験（#330）
+
+全体の決定は docs/design/loom.md の [実験で決まる問い（#330）](../../../../../docs/design/loom.md#実験で決まる問い330)。ここは verify の変更だけを書く。
+
+- **mode `experiment`。** `init --mode experiment` か既にある台帳への `experiment` コマンド（`symptom` と同じ形）で、design の status の `experiments` を再現キューへ `origin: 'experiment'` の項（id は `experiment:<問いの id>`）として足す。mode が `experiment` のときだけ対象になり、`before`・`full`・`repro`・`symptom` の対象には入らない（`reproTodo` と `isPreItem`）。結果の鍵は `e:<問いの id>` で、実装の指紋に結ばない（問いの id が周を含むので、古い周の結果は新しい周に付かない）。
+- **実行役。** repro 段の runner 1 体が、キューの全ての項を束ねる（担当が複数でも 1 体）。結果の形は `EXPERIMENT_SCHEMA`（`status: 'decided' | 'undecided'`、`option`、`observed`、`command`、`summary`、`cleanup_done`、`evidence`）。まず動かして決まる問いかを判断し、決まらなければ `undecided`（理由を `summary` に）。`decided` は `option` が `inputs.finding.outcomes` の 1 つで、`observed` が登録済みの予想される観測のどれに当たったかを書き、`command` と証拠（1 件以上。`evidence_dir` に残す）と後片付けを要る。プロトタイプ・測定は `stateDir/verify/experiment/<問いの id>/`（問いの id の英数字・`_`・`.`・`-` 以外は `_` に置き換える。`Q2#1` は `Q2_1`。解決済みのパスが入力の `experiment_dir` で渡る）に置き、repo は変えない。これは役への指示で、機械は強制しない（`outsideChanges` は設計の所有ファイルの中身だけを見て、実験は設計の前に走るので対象が空。repo の新規ファイルも見つけない。限界）。
+- **契約 `out/verify/experiments.json`。** 項ごとの今の鍵の結果 `{ id（問いの id）, status, option, observed, summary, evidence }`。ledger の `EXPERIMENT_RESULTS_SCHEMA`。status が書かれるたびに作り直す。
+- **やらないこと。** 結果の意味の検査（観測が本当に選択肢に当たるか）は役の判断で、scripts は形と登録済みの選択肢との一致だけを見る。限界は loom.md の機械が覆えないもの。

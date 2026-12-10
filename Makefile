@@ -31,7 +31,7 @@ REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 
 NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES) $(wildcard $(LEAN_DIR)/*.test.mjs)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-experiment runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -137,7 +137,7 @@ portability:
 	done
 
 # 公開前にまとめて見たいときの入口。
-check: test portability formal-loom-numeric
+check: test portability formal-loom-numeric formal-loom-experiment
 
 # loom の数値の基準の流れの形式モデル（TLC。正常・証人・変異のどれかが合わなければ落ちる）。jar は make setup-formal が置く。
 TLA2TOOLS ?= $(CURDIR)/tools/formal/tla2tools.jar
@@ -145,6 +145,12 @@ formal-loom-numeric:
 	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-numeric: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
 	@command -v java >/dev/null || { echo 'formal-loom-numeric: java が無い（TLC に要る）' >&2; exit 1; }
 	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-numeric/check.sh
+
+# loom の実験で決まる問いの流れの形式モデル（同上）。
+formal-loom-experiment:
+	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-experiment: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
+	@command -v java >/dev/null || { echo 'formal-loom-experiment: java が無い（TLC に要る）' >&2; exit 1; }
+	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-experiment/check.sh
 
 # 形式検証の道具（TLA+・Z3）を versions.mk の版で tools/formal/ に置く。合否ゲートには入れない（CI は job ごとに同じ版を取る）。
 # 引数なしの make が外部から道具を取りに行かないよう、ファイルの末尾に置く。

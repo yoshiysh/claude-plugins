@@ -67,6 +67,7 @@ Workflow({
 |---|---|---|
 | `complete` | `design_file`（`out/design/design.json`）と描画された設計書（`_architecture.md`・`<unit>.md`） | 設計の差し戻しがあれば `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（方式設計の質問・試行上限 `attempts:arch` / `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:*`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
+| `needs_input`（experiment の問い） | `status.json` の `experiments`（動かして決まる問い）。loom が verify の `experiment` を流して `out/verify/experiments.json` ができたら、`CLI experiment --state <stateDir>` で答えを取り込む（`decided` は根拠つきの答え、`undecided` は利用者への問いのまま）。答えを直すには `CLI answer --state <stateDir> --id <id> --text "<答え>" --replace true`（方式設計が差し戻される） | `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
 | `blocked` | `cause`（`failure`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
 

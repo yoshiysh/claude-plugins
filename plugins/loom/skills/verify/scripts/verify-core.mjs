@@ -10,7 +10,7 @@ import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mj
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, NUMERIC_REVIEW_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
+return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, EXPERIMENT_SCHEMA, NUMERIC_REVIEW_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
 
 export { MAX_ATTEMPTS, addEvent }
 
@@ -245,12 +245,37 @@ export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !after
 const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
   && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
-export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : f.origin === 'numeric' ? `n:${f.goal_version}` : L.impl_key)
-// 設計の前の項目（症状と、数値の基準値の吟味 #329）は mode が symptom のときだけ、それ以外の指摘は mode が symptom でないときだけ再現の対象になる。
-export const isPreItem = (f) => f.origin === 'symptom' || f.origin === 'numeric'
+// 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
+// 実験の項目（#330）は問いの id（周を含む）で、実装の指紋にも goal の版にも結ばない。
+export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : f.origin === 'numeric' ? `n:${f.goal_version}` : f.origin === 'experiment' ? `e:${f.qid}` : L.impl_key)
+// 設計の前の項目（症状と、数値の基準値の吟味 #329）は mode が symptom のときだけ、実験の項目（#330）は mode が experiment のときだけ、
+// それ以外の指摘はそれ以外の mode のときだけ再現の対象になる。
+export const isPreItem = (f) => f.origin === 'symptom' || f.origin === 'numeric' || f.origin === 'experiment'
+const itemMode = (f) => (f.origin === 'experiment' ? 'experiment' : isPreItem(f) ? 'symptom' : 'main')
+const modeGroup = (L) => (L.mode === 'experiment' ? 'experiment' : L.mode === 'symptom' ? 'symptom' : 'main')
 export const reproTodo = (L) => arr(L.repro_queue)
-  .filter((f) => isPreItem(f) === (L.mode === 'symptom'))
+  .filter((f) => itemMode(f) === modeGroup(L))
   .filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== reproKeyOf(L, f))
+// design の status の experiments（答えも undecided も無い experiment の問い。#330）を実験の項目として再現キューへ足す。
+export function addExperimentItems(L, experiments) {
+  const added = []
+  const byId = new Map(arr(L.repro_queue).map((f) => [f.id, f]))
+  for (const e of arr(experiments)) {
+    if (!e || !C.isStr(e.id)) continue
+    const id = `experiment:${e.id}`
+    if (byId.has(id)) continue
+    const item = { id, claim: String(e.question || ''), paths: [], evidence_level: 1, claim_kind: 'behavior', origin: 'experiment', qid: e.id, question: String(e.question || ''), observation: String(e.observation || ''), outcomes: arr(e.outcomes) }
+    L.repro_queue.push(item)
+    byId.set(id, item)
+    added.push(id)
+  }
+  return added
+}
+// 実験の結果の契約（out/verify/experiments.json）の行。今の鍵の結果がある項目だけ。
+export function experimentResultsOf(L) {
+  return arr(L.repro_queue).filter((f) => f.origin === 'experiment').map((f) => ({ f, r: L.repro_results[f.id] })).filter(({ f, r }) => r && r.key === reproKeyOf(L, f))
+    .map(({ f, r }) => ({ id: f.qid, status: r.status, option: r.option, observed: r.observed, summary: r.summary, evidence: r.evidence }))
+}
 // goal の再現の基準を症状の項目として再現キューへ足す（#328）。goal の版が変わった項目は結果を捨てて流し直す。
 export function addSymptomItems(L, goal) {
   const added = []
@@ -485,10 +510,45 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRep
   return []
 }
 
+// 実験の結果（#330）。決まったときは登録済みの選択肢の 1 つと、動かした証拠を要る。決まらないときは理由だけ。
+export function submitExperiment(L, target, rep, { evidenceDir, checkEvidence }) {
+  const sp = C.shapeProblems(rep, C.EXPERIMENT_SCHEMA)
+  if (sp.length) return sp
+  const p = []
+  if (rep.finding_id !== target.id) p.push(`finding_id が違う: ${rep.finding_id}`)
+  if (!C.isStr(rep.summary)) p.push('summary が空')
+  const decided = rep.status === 'decided'
+  if (decided) {
+    if (!arr(target.outcomes).some((o) => o.option === rep.option)) p.push(`option が登録済みの選択肢でない: ${rep.option}`)
+    if (!C.isStr(rep.observed)) p.push('observed（動かして見たこと）が空')
+    if (!C.isStr(rep.command)) p.push('決まったときは実行した command が必要')
+  } else if (rep.option !== '') p.push('undecided のとき option は空にする')
+  if (rep.cleanup_done !== true) p.push('cleanup_done が true でない（後片付けの完了が必須）')
+  const ev = validateEvidenceList(rep.evidence, { required: decided, evidenceDir, checkEvidence })
+  p.push(...ev.problems)
+  if (p.length) return p
+  L.repro_results[target.id] = {
+    finding_id: target.id,
+    key: reproKeyOf(L, target),
+    status: rep.status,
+    option: decided ? rep.option : null,
+    observed: decided ? rep.observed.trim() : '',
+    verdict: decided ? 'reproduced' : 'not_applicable',
+    evidence_level: decided ? 4 : 1,
+    command: String(rep.command || ''),
+    summary: rep.summary.trim(),
+    evidence: ev.normalized,
+  }
+  L.repro_tries[target.id] = 0
+  if (L.env_tries) delete L.env_tries[target.id]
+  return []
+}
+
 export function submitRepro(L, findingId, rep, { evidenceDir, checkEvidence }) {
   const target = arr(L.repro_queue).find((f) => f.id === findingId)
   if (!target) return [`再現キューに存在しない finding_id: ${findingId}`]
   if (target.origin === 'numeric') return submitNumericReview(L, target, rep)
+  if (target.origin === 'experiment') return submitExperiment(L, target, rep, { evidenceDir, checkEvidence })
   const sp = C.shapeProblems(rep, C.REPRO_SCHEMA)
   if (sp.length) return sp
   const p = []
@@ -557,7 +617,7 @@ export function decide(L) {
 function powerUnseen(L) {
   const u = []
   if (!L.test) {
-    if (!['repro', 'symptom'].includes(L.mode)) u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
+    if (!['repro', 'symptom', 'experiment'].includes(L.mode)) u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
     if (L.mode === 'full' && afterFilesOf(L.units).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない' })
     return u
   }
@@ -590,7 +650,7 @@ export function statusOf(L) {
   const unseen = []
   if (checksPending(L)) unseen.push({ what: 'checks', why: 'check が未実行' })
   if (e2ePending(L)) unseen.push({ what: 'e2e', why: '通しの実行が未完了' })
-  for (const f of reproTodo(L)) unseen.push(f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : f.origin === 'numeric' ? { what: f.id, why: '数値の基準値の吟味が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
+  for (const f of reproTodo(L)) unseen.push(f.origin === 'experiment' ? { what: f.id, why: '実験が未完了' } : f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : f.origin === 'numeric' ? { what: f.id, why: '数値の基準値の吟味が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
   if (basePending(L) || measurePending(L)) unseen.push({ what: 'numeric', why: '数値の基準の測定が未完了' })
   const numeric = numericRows(L)
   for (const r of numeric.filter((x) => x.phase === 'after')) {
@@ -650,7 +710,7 @@ export function statusOf(L) {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
-  if (!['before', 'full', 'repro', 'symptom'].includes(L.mode)) p.push(`mode が before・full・repro・symptom でない: ${L.mode}`)
+  if (!['before', 'full', 'repro', 'symptom', 'experiment'].includes(L.mode)) p.push(`mode が before・full・repro・symptom・experiment でない: ${L.mode}`)
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   if (!C.isStr(L.repo)) p.push('repo が空')
   for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)

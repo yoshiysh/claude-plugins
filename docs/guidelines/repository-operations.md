@@ -100,6 +100,7 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 流し直してよい）。`tests/formal/*/check.sh` も jar の sha256 を `versions.mk` から読む。CI は job ごとに同じ版を取り、
 CI の値と `versions.mk` の一致は `tests/formal-tools-versions.test.mjs` が照らす。
 loom の数値の基準の形式モデル（`tests/formal/loom-numeric/`）は `make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job が、正常・証人・変異のどれかが合わなければ落とす。
+loom の実験で決まる問いの形式モデル（`tests/formal/loom-experiment/`）も同じく `make formal-loom-experiment`（`make check` に含む）と CI の `formal-loom-experiment` job が落とす。
 
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
   手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
@@ -117,7 +118,7 @@ loom の数値の基準の形式モデル（`tests/formal/loom-numeric/`）は `
 ```bash
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
-make check        # 上記 2 つと formal-loom-numeric（TLC。java と tla2tools.jar が要る）をまとめて
+make check        # 上記 2 つと formal-loom-numeric・formal-loom-experiment（TLC。java と tla2tools.jar が要る）をまとめて
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

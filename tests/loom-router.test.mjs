@@ -2054,3 +2054,86 @@ test('#329 loom: 実装の後の行が古い指紋の failed なら retro を呼
   const n = run(['next', '--state', state])
   assert.equal(n.output.cause, 'numeric_missing', JSON.stringify(n.output))
 })
+
+// ---- #330 実験で決まる問い ----
+const EXP_OUTCOMES = [{ option: '使える', observed: '終了状態 0' }, { option: '使えない', observed: 'ReferenceError' }]
+const expQ = (id = 'Q2#1') => ({ id, text: 'fetch を使えるか' })
+const expItem = (id = 'Q2#1') => ({ id, question: 'fetch を使えるか', observation: 'node -e で fetch を呼ぶ', outcomes: EXP_OUTCOMES })
+const EXP_EV = [{ path: 'evidence/x.log', description: '出力' }]
+
+function expEnv(t, { experiments = [expItem()], questions = [expQ()], answers = [], extra = {} } = {}) {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', goalContract())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChildContract(state, 'design', 'status.json', baseStatus({
+    stopped: { stop: 'needs_input', reasons: ['利用者への質問'] }, questions, experiments, experiment_answers: answers, ...extra,
+  }))
+  return state
+}
+
+test('#330 実験で決まる問い: design が experiment の問いだけで needs_input なら、利用者に返さず verify の experiment を呼ぶ', (t) => {
+  const state = expEnv(t)
+  const n = run(['next', '--state', state]).output
+  assert.notEqual(n.stop, 'needs_input', JSON.stringify(n))
+  assert.equal(n.skill, 'verify')
+  assert.equal(n.mode, 'experiment')
+  assert.equal(n.command, 'init')
+})
+
+test('#330 verify の experiment の初期化の hint は --test・--check・--measure を持ち（symptom・before と同じ引数）、init に渡した値と一致する', (t) => {
+  const env = setupEnv(t)
+  const { state, repo, request, goal } = env
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal,
+    '--test', JSON.stringify(TEST_ARGV), '--check', '["node","-v"]', '--measure', measureFile(env)])
+  writeChildContract(state, 'goal', 'goal.json', goalContract())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChildContract(state, 'design', 'status.json', baseStatus({
+    stopped: { stop: 'needs_input', reasons: ['利用者への質問'] }, questions: [expQ()], experiments: [expItem()], experiment_answers: [],
+  }))
+  const n = run(['next', '--state', state]).output
+  assert.equal(n.skill, 'verify')
+  assert.equal(n.mode, 'experiment')
+  assert.equal(n.command, 'init')
+  assert.deepEqual(n.test, TEST_ARGV, JSON.stringify(n))
+  assert.deepEqual(n.checks, [['node', '-v']], JSON.stringify(n))
+  assert.ok(typeof n.measure === 'string' && existsSync(n.measure), `measure は書き出した定義の path: ${JSON.stringify(n)}`)
+})
+
+test('#330 verify の結果が出ていれば、答えを取り込む design の experiment を呼び直す（verify を二度流さない）', (t) => {
+  const state = expEnv(t)
+  writeChildContract(state, 'verify', 'experiments.json', { schema: 1, results: [{ id: 'Q2#1', status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: EXP_EV }] })
+  const n = run(['next', '--state', state]).output
+  assert.equal(n.skill, 'design')
+  assert.equal(n.mode, 'experiment')
+  assert.equal(n.command, 'experiment')
+})
+
+test('#330 undecided の問い（design が experiments から外した後）と価値の問いは needs_input のまま利用者へ返す', (t) => {
+  const state = expEnv(t, { experiments: [], questions: [{ id: 'Q1#1', text: '拡張を許すか' }, expQ('Q2#1')] })
+  const n = run(['next', '--state', state]).output
+  assert.equal(n.stop, 'needs_input')
+  assert.equal(n.halted_skill.skill, 'design')
+  assert.deepEqual(n.questions.map((q) => q.id), ['Q1#1', 'Q2#1'])
+})
+
+test('#330 goal が needs_input なら実験の問いがあっても goal の停止が先に利用者へ返る（目標・方針の層は実験に回さない）', (t) => {
+  const state = expEnv(t)
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['未充足の成果あり'] }, questions: [{ id: 'O1', text: '成果 O1 を確認' }] }))
+  const n = run(['next', '--state', state]).output
+  assert.equal(n.stop, 'needs_input')
+  assert.equal(n.halted_skill.skill, 'goal')
+})
+
+test('#330 実験で答えた問いは完了の報告の notes と status の experiments に、問い・答え・根拠つきで残る', (t) => {
+  const { state } = setupBefore(t, { extraInit: ['--audit-phases', 'design'] })
+  const ans = [{ id: 'Q2#1', question: 'fetch を使えるか', answer: '使える', observed: '終了状態 0 だった', evidence: EXP_EV }]
+  writeChildContract(state, 'design', 'status.json', baseStatus({ experiment_answers: ans }))
+  writeChildContract(state, 'implement', 'status.json', implementStatusDone())
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ before: beforeRun(), mutants: mutantsRun('killed') }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+  assert.deepEqual(readContract(state, KIND.LOOM_STATUS).experiments, ans)
+  const notes = loomNotes(state, n)
+  assert.ok(notes.some((x) => x.includes('Q2#1') && x.includes('使える') && x.includes('evidence/x.log')), JSON.stringify(notes))
+})

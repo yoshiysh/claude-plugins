@@ -118,6 +118,22 @@ const REPRO_SCHEMA = {
   },
   required: ['finding_id', 'verdict', 'evidence_level', 'command', 'summary', 'cleanup_done', 'evidence', 'notes'],
 }
+// 実験で決まる問いの結果の形（#330。references/design.md「実験（#330）」）。意味の検査（登録済みの選択肢との一致・証拠）は verify-core.mjs の submitExperiment。
+const EXPERIMENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    finding_id: { type: 'string' },
+    status: { type: 'string', enum: ['decided', 'undecided'] },
+    option: { type: 'string' },
+    observed: { type: 'string' },
+    command: { type: 'string' },
+    summary: { type: 'string' },
+    cleanup_done: { type: 'boolean' },
+    evidence: { type: 'array', items: EVIDENCE_ITEM_SCHEMA },
+    notes: { type: 'string' },
+  },
+  required: ['finding_id', 'status', 'option', 'observed', 'command', 'summary', 'cleanup_done', 'evidence', 'notes'],
+}
 function shapeProblems(v, s, at = '結果') {
   if (!s) return []
   if (s.enum && !s.enum.includes(v)) return [`${at} が ${s.enum.join('・')} のどれでもない: ${JSON.stringify(v)}`]
@@ -166,11 +182,15 @@ query の inputs（repo・finding・evidence_dir）を読み、指摘された�
 - 再現できなかったら verdict: "not_reproduced"、evidence_level は 1〜3 とし、試したコマンドと結果を summary に書く。
 - inputs.finding の origin が "symptom" のときは、claim が利用者の依頼の症状（実装の前の今の実装で起きるはずのもの）。今の repo で症状と同じ面（入口・出力・状態）を動かして起きるかを確かめる。起きなければ、引き金の合成・条件の絞り込み・計測を試してから not_reproduced とし（試し尽くす前に返さない）、証拠には試した引き金・条件・計測ごとのコマンドと結果を書く。症状を直すための編集や repo の変更はしない。
 - inputs.finding の origin が "numeric" のときは、設計の前の数値の基準値（今の実装の測定）の吟味で、結果の形は下の「数値の基準値の吟味の形」。inputs.numeric（scripts が測った基準側の要約と log_path）を読み、判断だけを行う（コマンドは実行しなくてよい）。limiter（制限要因）を名指せなければ空にして verdict を inconclusive にする。checks（both_sides_tuned・within_limits・reproducible・matters）が全て true で limiter があるときだけ sound。
+- inputs.finding の origin が "experiment" のときは、利用者に聞かず動かして決める問い（finding.question）で、結果の形は下の「実験の結果の形」。次の順で進める。
+  1. まず、動かして決まる問いかを判断する。動かせない・価値判断や好みが決め手・観測が finding.outcomes のどれにも当たらない・観測が割れて決まらないときは status: "undecided"、option は空、理由を summary に書く（決まらないと返すのは失敗でない。選択肢を作らない・近いものに寄せない）。
+  2. 決まるなら finding.observation のとおりに動かす。プロトタイプ・測定は inputs.experiment_dir の下に置き、repo のファイルは変えない（変えると出力が落ちる）。証拠（ログ・測定の出力）を inputs.evidence_dir に残し、後片付けをする。
+  3. 見たことを observed に書き、finding.outcomes の observed と照らして当たる option を 1 つ選び status: "decided" にする。option は outcomes に登録済みの文字列のまま書く。コマンド（command）と証拠を要る。
 - 実行できる対象が無い指摘は verdict: "not_applicable"、evidence_level は 1〜3 とし、理由を summary に書く。`,
 }
 const SCHEMAS = { e2e: E2E_SCHEMA, repro: REPRO_SCHEMA }
 // 段の既定の形のほかに、担当の種類で出す形（repro 段の origin が numeric の担当は NUMERIC_REVIEW_SCHEMA）。
-const EXTRA_SCHEMAS = { repro: { numeric: NUMERIC_REVIEW_SCHEMA } }
+const EXTRA_SCHEMAS = { repro: { numeric: ['数値の基準値の吟味の形（origin が numeric の担当）', NUMERIC_REVIEW_SCHEMA], experiment: ['実験の結果の形（origin が experiment の担当）', EXPERIMENT_SCHEMA] } }
 
 const promptFor = (w, waveId) => `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}、波 ${waveId}）
@@ -188,7 +208,7 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 - 出力の halt が true なら、halt に true を入れる。
 ${GUIDES[w.stage]}
 ### 結果の形（JSON Schema）
-${JSON.stringify(SCHEMAS[w.stage])}${EXTRA_SCHEMAS[w.stage] ? `\n### 数値の基準値の吟味の形（origin が numeric の担当）\n${JSON.stringify(EXTRA_SCHEMAS[w.stage].numeric)}` : ''}`
+${JSON.stringify(SCHEMAS[w.stage])}${Object.values(EXTRA_SCHEMAS[w.stage] || {}).map(([title, schema]) => `\n### ${title}\n${JSON.stringify(schema)}`).join('')}`
 
 const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k]) && Object.hasOwn(GUIDES, w.stage)) && new Set(rows.map((w) => w.id)).size === rows.length
 

@@ -395,3 +395,15 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 ## 数値の基準（#329）
 
 `--measure` の束ね・門（`numeric_without_measure`・`numeric_halt`・`numeric_missing`）・設計の前と実装の後の扱いは docs/design/loom.md と [verify の「数値の判定（#329）」](../../verify/references/design.md#数値の判定329)。形式モデルは `tests/formal/loom-numeric/`。
+
+## 実験で決まる問い（#330）
+
+正本は docs/design/loom.md の [実験で決まる問い（#330）](../../../../../docs/design/loom.md#実験で決まる問い330)。loom の変更だけをここに書く。
+
+- **決定の 4 の手前（4.5）。** 先頭の停止が design の `needs_input` で、design の status の `experiments` に項があるとき、他の子が止まっていなければ、次の 2 つのどちらかを返す（`halted_skill` の `needs_input` を利用者に返さない）。
+  - verify の `out/verify/experiments.json` が、`experiments` の全ての `id` を含まない → `{ action: 'call', skill: 'verify', mode: 'experiment' }`（`init` か `experiment` から始め、`next` から流す）。
+  - 含む → `{ action: 'call', skill: 'design', mode: 'experiment' }`（司令塔が design の `experiment --state <stateDir>` を流す）。
+- 他の子（verify を含む）が止まっているときは、その停止をそのまま返す（実験の実行が壊れたまま黙って進めない）。
+- `value` の問いだけ・`undecided` の問いだけが残るときは `experiments` が空なので、従来どおり `needs_input` で `halted_skill` を返す。
+- **status。** `experiments`（`{ id, question, answer, observed, evidence }`）を design の status の `experiment_answers` から作る。loom は保存しない。完了の報告の `notes` に 1 行ずつ載せる。
+- SKILL.md に 2 つの行動の司令塔の手順を書く。

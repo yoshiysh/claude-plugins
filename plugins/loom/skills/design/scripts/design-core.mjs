@@ -195,6 +195,12 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   }
   if (p.length) return p
 
+  // 利用者や実験が答えた問いを出し直さない（答えを新しい実験が上書きするのを防ぐ）。文面の一致だけを見る（限界は loom.md）。
+  const norm = (s) => String(s).replace(/\s+/g, ' ').trim()
+  const answeredTexts = new Set(arr(L.answers).map((a) => arr(L.human).find((h) => h.id === a.target)).filter(Boolean).map((h) => norm(h.text)))
+  for (const q of rep.questions) if (answeredTexts.has(norm(q.question))) p.push(`質問 ${q.id}: 答え済みの問いを出し直さない（答えは入力の answers にある）: ${q.question}`)
+  if (p.length) return p
+
   const nextIds = new Set(rep.units.map((u) => u.id))
   for (const old of unitList(L)) {
     if (!nextIds.has(old.id)) {
@@ -216,7 +222,10 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   }
   for (const q of rep.questions) {
     const qid = `${q.id}#${L.cycle}`
-    if (!L.human.some((h) => h.id === qid)) L.human.push({ id: qid, reason: q.why_value_judgment, text: q.question })
+    if (L.human.some((h) => h.id === qid)) continue
+    L.human.push(q.kind === 'experiment'
+      ? { id: qid, reason: q.why_by_run, text: q.question, kind: 'experiment', observation: q.observation, options: q.options, outcomes: q.outcomes }
+      : { id: qid, reason: q.why_value_judgment, text: q.question, kind: 'value' })
   }
   L.arch = {
     contracts: rep.contracts,
@@ -264,6 +273,40 @@ export function submitSpec(L, unitId, rep, { readable, readText }) {
 export const openHuman = (L) => {
   const answered = new Set(arr(L.answers).map((a) => a.target))
   return arr(L.human).filter((h) => !answered.has(h.id))
+}
+
+// 実験で決まる問い（#330）: 答えも undecided も無い experiment の項、答えが experiment の項。
+const isOpenExperiment = (h, answered) => h.kind === 'experiment' && !h.undecided && !answered.has(h.id)
+export function experimentsOf(L) {
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  return arr(L.human).filter((h) => isOpenExperiment(h, answered)).map((h) => ({ id: h.id, question: h.text, observation: h.observation, outcomes: h.outcomes }))
+}
+export function experimentAnswersOf(L) {
+  return arr(L.answers).filter((a) => a.by === 'experiment').map((a) => {
+    const h = arr(L.human).find((x) => x.id === a.target)
+    return { id: a.target, question: h ? h.text : '', answer: a.text, observed: a.observed, evidence: a.evidence }
+  })
+}
+
+// verify の結果（out/verify/experiments.json の results）を台帳へ入れる。形は ledger の契約が照らし済みで、ここは台帳との突き合わせ。
+// 返り値: { applied: [{ id, option }], undecided: [id], skipped: [id], rejected: [{ id, reason }] }。rejected は答えにできず undecided と同じに扱う結果。skipped は台帳に無い・実験の問いでない id と、入れ直しで閉じた入れ直しで閉じた前の周の問い（結果は verify の契約に残り続けるので飛ばす）。
+export function applyExperimentResults(L, results) {
+  const out = { applied: [], undecided: [], skipped: [], rejected: [] }
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  for (const r of arr(results)) {
+    const h = arr(L.human).find((x) => x.id === r.id)
+    if (!h && arr(L.closed_human).includes(r.id)) { out.skipped.push(r.id); continue }
+    if (!h || h.kind !== 'experiment') { out.skipped.push(r.id); continue } // 台帳に無い・実験の問いでない id は答えにしない（飛ばす）
+    if (answered.has(r.id) || h.undecided) continue
+    if (r.status === 'undecided') { h.undecided = true; out.undecided.push(r.id); continue }
+    // 答えにできない結果（選択肢が登録外・証拠が無い）は undecided と同じく利用者へ返す。全体を拒むと、loom が同じ結果で呼び直し続けて進まない。
+    if (!arr(h.options).includes(r.option)) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: `option が登録済みの選択肢でない: ${r.option}` }); continue }
+    if (!arr(r.evidence).length) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: '証拠が無い' }); continue }
+    out.applied.push({ id: r.id, option: r.option })
+    L.answers.push({ target: r.id, kind: 'answer', text: r.option, by: 'experiment', observed: r.observed, evidence: r.evidence })
+    answered.add(r.id)
+  }
+  return out
 }
 
 export function questionsOf(L) {
@@ -360,6 +403,8 @@ export function statusOf(L) {
     cycle: L.cycle,
     stopped: L.stopped,
     questions: questionsOf(L),
+    experiments: experimentsOf(L),
+    experiment_answers: experimentAnswersOf(L),
     pending: L.pending ? { call_id: L.pending.call_id, step: L.pending.step, wave: L.pending.wave_id } : null,
     events: L.events,
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),

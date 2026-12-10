@@ -21,7 +21,7 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 ## 処理の流れ
 
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
-2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・入力読了申告（`inputs_read`/`inputs_not_read`）・価値判断の質問（`questions`）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
+2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable })` → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
 5. **差し戻し（`rework`）と `max_unit_rounds`**:
@@ -207,3 +207,14 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - design：完了の契約の `files`・`arch_file`・`units[].file` が `out/design/` の名前を指し、`readAttached` が全てを返す。単位を消して完了し直すと、消えた単位の名前を `readAttached` が拒む。
 - 読み手：loom の設計の検査の対象、test・implement・verify の役の入力の path が `out/design/` の写しを指す。写しを書き換えると、役の入力を組むところで拒む。
 - INV-4：api.md の「INV-4 契約」の表の各形を fixture で違反にし、ledger と design 自身の参照、`readContract` だけを使う形は違反にしない。実物の loom のスキルに INV-1〜INV-4 を当てて違反 0 件。
+
+## 実験で決まる問い（#330）
+
+全体の決定（閉集合・流れ・答えの置き場・直し方）は docs/design/loom.md の [実験で決まる問い（#330）](../../../../../docs/design/loom.md#実験で決まる問い330)。ここは design の変更だけを書く。
+
+- **問いの形。** arch の `questions` の各項は `kind: 'value' | 'experiment'` を必ず持つ。`value` は `why_value_judgment` を持ち、`experiment` は `observation`・`outcomes`（`[{ option, observed }]`）・`why_by_run` を持つ。種類に無い欄を持つ、`outcomes` の `option` が `options` と過不足なく 1 対 1 でない、`options` が 2 件未満か重複、観測・理由・予想される観測が空のどれかを `checkArch`（`design-run.js` の `<checks>`）が落とす。`kind` を持たない問いは今の版では通らない（移行は書かない）。
+- **台帳。** `L.human` の項に `kind` を持たせ、`experiment` は `observation`・`outcomes`・`options` も持つ。`reason` は `value` が `why_value_judgment`、`experiment` が `why_by_run`。`undecided` を受けた項は `undecided: true` を持ち、`experiments`（status の候補）から外れて利用者への問いに残る。
+- **status。** `experiments`: 答えも `undecided` も無い `experiment` の問い `{ id, question, observation, outcomes }`。`experiment_answers`: `by: 'experiment'` の答え `{ id, question, answer, observed, evidence }`。契約は ledger の `DESIGN_STATUS_SCHEMA`。
+- **CLI `experiment --state <stateDir>`。** 登録された verify の契約 `out/verify/experiments.json` を読む。`decided` は `option` が登録済みの `outcomes` の 1 つで、問いが開いている `experiment` のときだけ受け、答えを `{ target, kind: 'answer', text: option, by: 'experiment', observed, evidence }` として入れ、判断ログ（種類 `answer`、本文の先頭が `experiment <id> → <答え>（根拠: <path>）`。200 字で切るので答えと根拠を先頭に置く）に問い・答え・根拠を書く。`undecided` は項に印を付ける。結果が無い問いは何も変えない。答えにできない結果は拒まず、全体も止めない（全体を拒むと loom が同じ結果で呼び直し続けて進まない）。登録外の `option`・証拠の無い `decided` は `undecided` と同じに扱い、理由を event に残して利用者への問いにする（`rejected`）。台帳に無い id・`value` の問い・答え済みの問い・`undecided` 済みの問いは飛ばす（`skipped`。実験で `value` の問いに答えない最後の砦）。入れ直しで閉じた前の周の問い（`closed_human`）の結果も飛ばす。verify の契約は周をまたいで前の周の結果を残すので、飛ばさないと次の周で進まなくなる。
+- **`answer --replace true`。** 答え済みの `id` の答えを `by` の無い通常の答えで上書きし、`applyRework({ arch: true })` で方式設計を差し戻す。`--replace` が無ければ答え済みの `id` は従来どおり拒む。上書きされた実験の答えは `experiment_answers` から消える。前の周の答えの無い問い（`value`・`experiment`）は台帳から閉じる（id は `closed_human` に残り、event と判断ログに書く）。新しい周の方式設計が出し直す。答え済みの問いは出し直さない: 方式設計の入力の `answers` に問いの文面を載せ、`submitArch` は、空白を正規化した文面が答え済みの問いと同じ問いを拒む（「答え済みの問いを出し直さない」。言い換えられると通る限界がある）。
+- **呼び直し。** 答えを入れた後の `next` は、開いている項が無くなれば従来どおり arch 以降へ進む（`answers` は役の入力に載る）。

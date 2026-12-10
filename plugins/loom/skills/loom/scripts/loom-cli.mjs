@@ -101,6 +101,7 @@ function readSnapshot(stateDir, L) {
     testStatus: readContract(stateDir, KIND.TEST_STATUS),
     implementStatus: readContract(stateDir, KIND.IMPLEMENT_STATUS),
     verifyStatus: readContract(stateDir, KIND.VERIFY_STATUS),
+    experimentResults: readContract(stateDir, KIND.EXPERIMENT_RESULTS),
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
     retroStatus: readContract(stateDir, KIND.RETRO_STATUS),
     retroRoutes: readContract(stateDir, KIND.RETRO_ROUTES),
@@ -199,6 +200,8 @@ function callHints(H, L, d, snap, stateDir) {
       ...(Object.keys(L.audit_config || {}).length ? { audit_config: L.audit_config } : {}),
     }
   }
+  // 実験で決まる問い（#330）: design へ verify の結果を入れる。
+  if (d.skill === 'design' && d.mode === 'experiment') return { command: 'experiment' }
   if (d.skill === 'design') {
     let baselineFile = null
     if (d.baseline && snap.audits && snap.audits.baseline) {
@@ -234,6 +237,9 @@ function callHints(H, L, d, snap, stateDir) {
   }
   if (d.skill === 'verify') {
     const vCap = capFor(num(snap.verifyStatus))
+    if (d.mode === 'experiment') {
+      return { command: d.initialized ? 'experiment' : 'init', mode: 'experiment', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
+    }
     if (d.mode === 'symptom') {
       return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
     }
