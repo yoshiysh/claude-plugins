@@ -25,6 +25,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 |---|---|---|
 | `scripts/api.mjs` | 公開 API の全て（下の各ファイルから選んで export する）と `SURFACE` | よい（唯一） |
 | `scripts/store.mjs` | 持ち主の導出、path の照合、`writeAtomic`、lock、台帳の読み書き、写し、launcher、ヒント | いけない |
+| `scripts/workspace.mjs` | workspace API（`openWorkspace` の手がかり。控え・退避・指紋・展開） | いけない |
 | `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、出来事、詰め合わせの線、書き込みの受け持ちの照合 | いけない |
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |

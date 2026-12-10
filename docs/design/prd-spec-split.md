@@ -333,7 +333,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 
 ## W の各ファイルの行き先
 
-置き場は loom.md:276-285 の規則に従う。`<stateDir>/<skill>/` はそのスキルの台帳と写し、`<stateDir>/out/<skill>/` は契約ファイル。契約ファイルを書けるのはそのスキルの scripts だけ（ledger の API 越し。INV-2, `loom.md:251`）。`agent-contracts.md:113-129` の全行を載せる。
+置き場は loom.md:276-285 の規則に従う。`<stateDir>/<skill>/` はそのスキルの台帳と写し、`<stateDir>/out/<skill>/` は契約ファイル。契約ファイルを書けるのはそのスキルの scripts だけ（ledger の API 越し。INV-2、`loom.md` の「結合の禁止と不変条件」）。`agent-contracts.md:113-129` の全行を載せる。
 
 | W のファイル（今の書き手） | 新しい持ち主 | 置き場 | 備考 |
 |---|---|---|---|
@@ -379,7 +379,7 @@ REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必
 | `pass`・`reframed`・`notices`・`tx`・`stop_reason`・`integrity` | 欄ごとに書いたスキルの status（`integrity` は照合したスキル。[未確認の前提](#未確認の前提)の 25） | 各スキルの `*_STATUS` |
 | `report` | loom の報告 | `out/loom/status.json` |
 
-登録は `contracts.mjs` の `REGISTRY`（333–348 行）に、`dir` をスキル名にした項を足す。種類は `TRIAGE`・`TRIAGE_DECISIONS`・`TRIAGE_STATUS`・`FLOW`・`FLOW_STATUS`・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`・`SETTLE_QUERY`・`DRAFT_STATUS`。author 固有の契約は置かない。`open.json`・`precedent.json` は独立した種類でなく、`TRIAGE`・`FLOW` の欄に載る。`entryFor`（353 行）が書く口を `(持ち主, file)` で引くので、持ち主と契約が 1 対 1 になる。種類は、そのスキルを作る S で、そのスキルといっしょに登録する（`SETTLE_QUERY` は `settle` を作る S6）。
+登録は `contracts.mjs` の `REGISTRY`（`contracts.mjs` の 437-454 行）に、`dir` をスキル名にした項を足す。種類は `TRIAGE`・`TRIAGE_DECISIONS`・`TRIAGE_STATUS`・`FLOW`・`FLOW_STATUS`・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`・`SETTLE_QUERY`・`DRAFT_STATUS`。author 固有の契約は置かない。`open.json`・`precedent.json` は独立した種類でなく、`TRIAGE`・`FLOW` の欄に載る。`entryFor`（同 463 行）が書く口を `(持ち主, file)` で引くので、持ち主と契約が 1 対 1 になる。種類は、そのスキルを作る S で、そのスキルといっしょに登録する（`SETTLE_QUERY` は `settle` を作る S6）。
 
 INV-3(a)（`contracts.test.mjs:398-435`）は、`loom` 以外の全てのスキーマに、object を閉じ、欄の名前に `by`・`caller` の語を置かないことを要求する。上の契約は呼ぶ側や生成したスキルを示す欄を持たず、符号の行き先の値も呼び先のスキル名を持たない。
 
@@ -439,14 +439,14 @@ audit の結果（`Env.tla` の全集合。`audit-core.mjs:1026-1083`）と loom
 
 ## 結合の禁止と不変条件
 
-INV-1〜5 は `loom.md:248-254` が正本。ここには写さず、新しいスキルが足す辺と変更だけを列挙する。
+INV-1〜5 は `loom.md` の「結合の禁止と不変条件」 が正本。ここには写さず、新しいスキルが足す辺と変更だけを列挙する。
 
-- INV-5 の呼び出しの向きの閉集合に足す辺（`loom.md:254` の表への追記）:
-  - 足さない。`author` は loom の mode で、loom の既存の辺（loom → 各スキル）に含まれる。`loom.md:254` の loom の行に `triage`・`flow`・`settle`・`draft` を足すだけ
+- INV-5 の呼び出しの向きの閉集合に足す辺（`loom.md` の「結合の禁止と不変条件」の INV-5 の表への追記）:
+  - 足さない。`author` は loom の mode で、loom の既存の辺（loom → 各スキル）に含まれる。`loom.md` の「結合の禁止と不変条件」の INV-5 の loom の行に `triage`・`flow`・`settle`・`draft` を足すだけ
   - `settle` → `probe`
   - `triage`・`flow`・`draft` → 無し（他のスキルを呼ばない。`flow` が裁定を読むのも `settle` が `flow` を読むのも、契約の読み出しで、呼び出しではない）
   - 既存の `audit` → `probe`、`audit` → `goal`、`retro` → `probe` は変えない。
-- 誰が probe を呼ぶか。`loom.md` は probe を `audit`・`retro` が呼ぶ（`loom.md:254`）と書くが、`probe` の節（`loom.md` の「判断：audit の全体の段は…`loom:probe` を呼び」）は呼ぶ側を知らないことを契約の欄で守ると書く。新しく `settle` も呼ぶので、呼ぶ側は「問いの束を書いて `loom:probe` を呼ぶスキルの SKILL.md の手順」とし、probe は呼ぶ側を導かない。loom が probe を呼ぶ案は採らない（loom は INV-5 の辺に probe を持たず、判断の確認の責務も持たないため）。
+- 誰が probe を呼ぶか。`loom.md` は probe を `audit`・`retro` が呼ぶ（`loom.md` の「結合の禁止と不変条件」の INV-5）と書くが、`probe` の節（`loom.md` の「判断：audit の全体の段は…`loom:probe` を呼び」）は呼ぶ側を知らないことを契約の欄で守ると書く。新しく `settle` も呼ぶので、呼ぶ側は「問いの束を書いて `loom:probe` を呼ぶスキルの SKILL.md の手順」とし、probe は呼ぶ側を導かない。loom が probe を呼ぶ案は採らない（loom は INV-5 の辺に probe を持たず、判断の確認の責務も持たないため）。
 - INV-3(a): 上の契約に caller を名指す欄を置かない。probe の答えは `PROBE_ANSWER`（`dir: 'probe'`）に書かれ、`settle` は自分が書いた問いの `bundle_id` で引く。
 - INV-3(c)・INV-1: 例外は広げない。router は loom だけで（`loom.md:256`）、mode `author` は loom の中の並びの表（`modes/author.mjs`）で、loom が下のスキルの名前を持つ既存の例外の内側にある。名前を持つ表は loom の `scripts/` に収まるので、INV-3 の例外の範囲は変わらない。
 
@@ -478,7 +478,7 @@ INV-1〜5 は `loom.md:248-254` が正本。ここには写さず、新しいス
 
 **audit の停止。** [差し戻し](#差し戻し)が決める。loom の扱いは[差し戻し](#差し戻し)の表のとおり（`complete` は先へ。上の層以外の `needs_input`・`blocked`・`limit` は止めて返す。上の層・検証不能の `needs_input` は retro へ進める。検証不能だけの版は `loom.md:319` に従い保存して進め、一覧を報告に出す）。audit の probe 呼び出しは audit の中の波で、loom の `next` は意識しない。起動数の勘定には入れる。
 
-`draft` の検査は audit が呼ばない。結果は `DRAFT_STATUS.checks` の契約で渡し、audit は `draft` の scripts を import も呼びもしない（INV-1、`loom.md:250`）。観点の `procedure` には「機械で判定するもの（語尾・曖昧語・ID の参照・trace・判定表と流れの網羅）は指摘しない」と書く。
+`draft` の検査は audit が呼ばない。結果は `DRAFT_STATUS.checks` の契約で渡し、audit は `draft` の scripts を import も呼びもしない（INV-1、`loom.md` の「結合の禁止と不変条件」）。観点の `procedure` には「機械で判定するもの（語尾・曖昧語・ID の参照・trace・判定表と流れの網羅）は指摘しない」と書く。
 
 ## probe への結合
 
@@ -494,12 +494,12 @@ verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_ground
 | `decidable` | 決まるのに問いか保持規則にした（出典を `source` に 1 つ） | `decidable` |
 | `mapping` | 回答の当てはめが問いの範囲を超える | `mapping` |
 
-`not_reproduced`（`measured` の evidence の file・line に同じ文字列があるか）は、命令の実行を要さず、ファイルの行を開いて文字列を照らすだけの静的な検査である。probe の `not_reproduced`（`contracts.mjs:310` の verify 側の verdict。コマンドを実行して再現するもの。実行は verify だけ、`loom.md:199-200`）とは別物で、同じ名前を使うと混ざる。行き先は `settle` の CLI の静的な検査（`measured` の evidence を取り込みの前に開いて照らす）にし、probe の verdict には入れない。この検査は旧名のまま `not_reproduced` と呼ばず、`evidence_not_found` に改める。
+`not_reproduced`（`measured` の evidence の file・line に同じ文字列があるか）は、命令の実行を要さず、ファイルの行を開いて文字列を照らすだけの静的な検査である。probe の `not_reproduced`（`contracts.mjs:339・349` の verify 側の verdict。コマンドを実行して再現するもの）とは別物で、同じ名前を使うと混ざる。行き先は `settle` の CLI の静的な検査（`measured` の evidence を取り込みの前に開いて照らす）にし、probe の verdict には入れない。この検査は旧名のまま `not_reproduced` と呼ばず、`evidence_not_found` に改める。
 
 必要な変更:
 - `REGISTRY`（`contracts.mjs:437-454`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（`contracts.mjs` の `kind: 'PROBE_QUERY'` の項）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。登録は `settle` を作る S6 の PR で行う。
 - `probe-cli.mjs:66` の `loadQuery` は、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試す。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧。S1 で `probeQueryKinds()` として export 済み）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
-- 問いの束の facts は読めるファイルを指す（`PROBE_QUERY_SCHEMA` の `units` の `path`・`file`・`start`・`end`）。裁定と flow の要素は台帳の JSON なので、`settle` の CLI が検証用の写し（裁定ごとの本文・evidence・`answered_by` の回答の行）を `<stateDir>/settle/` に書き、`units` で指す。問いの `readable_files` は `{file, start, end}` を `existsSync` で読む（`probe-cli.mjs:93-96`）。audit も自分の `stateDir` の写し（`H.writeSnap`）を指す。`settle` も自分の `<stateDir>/settle/` に書いた写しを指し、他スキルの `stateDir` は指さない（`loom.md:276`）。
+- 問いの束の facts は読めるファイルを指す（`PROBE_QUERY_SCHEMA` の `units` の `path`・`file`・`start`・`end`）。裁定と flow の要素は台帳の JSON なので、`settle` の CLI が検証用の写し（裁定ごとの本文・evidence・`answered_by` の回答の行）を `<stateDir>/settle/` に書き、`units` で指す。問いの `readable_files` は `{file, start, end}` を `existsSync` で読む（`probe-cli.mjs:93-96`）。audit も自分の `stateDir` の写し（`H.writeSnap`）を指す。`settle` も自分の `<stateDir>/settle/` に書いた写しを指し、他スキルの `stateDir` は指さない（`loom.md` の「台帳の置き場と契約ファイル」）。
 
 probe の答えを適用するのは `settle` の CLI の機械的な規則にする。`verdict` が `pass` なら検証済み、それ以外は不合格として連続失敗の回数に 1 を足す。`undecided` と、答えのファイルが無い停止（needs_input・limit。`probe-cli.mjs:149-157`）も不合格として数え、合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。不合格の項目は次の周の `settle` の波で一括して再裁定される（その場の即時の差し戻しはしない。[settle の周](#settle-の周)）。判断を要する適用は無いので、生成した resolver が自分の検証を裁くことも、`settle` の役が probe の答えを解釈することも無い。sha の照合は[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)のとおり。
 
@@ -525,7 +525,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 ## 成果物の置き場
 
-`loom.md:276-285` と INV-2（251）に従い、自分の `<stateDir>/<skill>/` と `out/<skill>/` にだけ書く。他スキルが読む本文は repo の外の作業ディレクトリ `<work>` に置く。理由は 1 つ: audit が絶対パスの `--target` を受けるから（`audit-cli.mjs:136`）。
+`loom.md` の「台帳の置き場と契約ファイル」 と INV-2（`loom.md` の「結合の禁止と不変条件」）に従い、自分の `<stateDir>/<skill>/` と `out/<skill>/` にだけ書く。他スキルが読む本文は repo の外の作業ディレクトリ `<work>` に置く。理由は 1 つ: audit が絶対パスの `--target` を受けるから（`audit-cli.mjs:136`）。
 
 | 成果物 | 置き場 | 読む側 |
 |---|---|---|
