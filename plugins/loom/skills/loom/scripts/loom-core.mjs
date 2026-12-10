@@ -2,7 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { GH_REPO_RE, goalVerified, invariantIds, pinSets, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, goalVerified, invariantIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -402,10 +402,17 @@ const passedBefore = (L, snap) => {
 }
 const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
 // complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
-const reproCritIds = (goal) => arr(goal && goal.criteria).filter((c) => c && c.kind === 'repro').map((c) => c.id)
+// 症状の段を流さない run（create と --no-exec の update）の、再現の基準の開示。
+function skippedSymptomNotes(L, snap) {
+  const ids = reproIds(snap.goal)
+  if (!ids.length) return []
+  if (L.mode === 'create') return [`再現の基準（${ids.join('・')}）の症状は create では流さない（未再現として開示する対象でない）`]
+  if (L.mode === 'update' && !L.executable) return [`再現の基準（${ids.join('・')}）の症状は --no-exec のため流していない（修正の前後で同じ再現を示していない）`]
+  return []
+}
 const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
-  ...(L.mode === 'create' && reproCritIds(snap.goal).length ? [`再現の基準（${reproCritIds(snap.goal).join('・')}）の症状は create では流さない（未再現として開示する対象でない）`] : []),
+  ...skippedSymptomNotes(L, snap),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 
@@ -535,7 +542,7 @@ export function decide(L, snap0) {
   }
 
   // 7.5 再現の基準の症状（#328）: update で実行できるとき、設計の前に依頼の症状を今の実装で確かめる。
-  if (L.mode === 'update' && L.executable && !(snap.design && snap.design.goal_version !== goalVer) && reproCritIds(snap.goal).length) {
+  if (L.mode === 'update' && L.executable && !(snap.design && snap.design.goal_version !== goalVer) && reproIds(snap.goal).length) {
     const v = snap.verifyStatus
     const ss = symptomState(snap.goal, v)
     if (ss.missing.length) {

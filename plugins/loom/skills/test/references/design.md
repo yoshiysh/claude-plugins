@@ -481,7 +481,7 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 | complete の直前 | 再現のファイルのうち、今の実装の「修正の後に通った」記録（`after.key` が `impl_key`、行 `ok === true`、hash が今のもの）が無いもの | `blocked`（`cause: 'repro_not_green'`） |
 | `verifyHasFailure` | `after` の行の `ok === false` | 変えない。再現のファイルは `after` の対象なので、直らない変更は retro を経て実装へ差し戻される（「効くかもしれない」変更の差し戻し） |
 
-create（既存の実装が無い）は `symptom` を流さず、`reproduced` の基準を持たない。create の goal に再現の基準があっても、`reproIds` は空（verify の契約が無いか `symptom` が空）なので再現のファイルの役割は割り当てず、報告の `notes` に create では症状の段を流さないことを残す。review・plan は `symptom` を流さない。
+create（既存の実装が無い）は `symptom` を流さず、`reproduced` の基準を持たない。update の `--no-exec` も症状の段を流さないので、報告の notes に「--no-exec のため症状を流していない（修正の前後で同じ再現を示していない）」を残す。create の goal に再現の基準があっても、`reproIds` は空（verify の契約が無いか `symptom` が空）なので再現のファイルの役割は割り当てず、報告の `notes` に create では症状の段を流さないことを残す。review・plan は `symptom` を流さない。
 
 ### 共有の判定（ledger の pure）
 
