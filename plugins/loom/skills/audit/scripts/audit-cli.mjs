@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import {
   AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
+import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensesFor, lensSetVersion,
@@ -31,6 +32,7 @@ const FLAGS = {
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
+  principle: ['state', 'call', 'worker', 'name'],
   answer: ['state', 'id', 'text'],
   config: ['state', 'max-cycles', 'max-agents-total'],
   hint: ['state', 'text'],
@@ -112,6 +114,7 @@ function lensesOf(file) {
   if (!Array.isArray(arr)) throw fail('--lenses は観点の配列 [{ id, name, procedure }]')
   for (const l of arr) {
     if (!l || typeof l !== 'object' || !C.isStr(l.id) || !C.isStr(l.name)) throw fail('--lenses の要素に id か name が無い')
+    if ('seeds' in l) throw fail(`観点 ${l.id} は seeds を持てない（原則の種は計画役が principle で読んだ上で計画に載せる）`)
     if (!C.isStr(l.procedure) && !(l.procedure && typeof l.procedure === 'object' && C.isStr(l.procedure.enumerate) && C.isStr(l.procedure.compare_with))) {
       throw fail(`観点 ${l.id} の procedure が不正`)
     }
@@ -438,6 +441,7 @@ function promoteWave(L, P) {
   P.bundles = P.next.bundles
   P.taken = {}
   P.done_tasks = {}
+  P.principle_reads = {} // 原則を読んだ記録は波ごと。前の波の読みで次の波の計画が原則を挙げられない
   P.claims = 0
   P.submits = 0
   P.accepted = 0
@@ -511,7 +515,7 @@ function cmdClaim(o) {
           const a = L.assets[id]
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
-            lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })),
+            lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
             obligations: obligations(L), hints: activeHints,
             result_path: H.resultPath(P.call_id, w.id, id),
           }
@@ -567,6 +571,7 @@ function cmdQuery(o) {
             criteria: L.goal.criteria.map((x) => ({ id: x.id, text: x.text })),
             constraints: L.goal.constraints.map((x) => ({ id: x.id, text: x.text })),
             given_lenses: [...STANDARD_LENSES, ...L.user_lenses].map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })),
+            principle_index: principleIndex(loadPrinciples()),
             index,
             ...(L.plan ? { previous_plan: L.plan, defects: L.plan_defects.map((d, i) => ({ index: i, ...d })), answers: L.answers } : {}),
           },
@@ -577,6 +582,30 @@ function cmdQuery(o) {
       }
       throw fail(`query に対応していない段: ${P.step}`)
     },
+  })
+}
+
+// ---------------- principle ----------------
+// 原則の本文を渡し、読んだ記録を残す。記録は計画の段の今の波の worker ごと（plan の submit が「読んでいない原則」を弾く根拠）。
+function cmdPrinciple(o) {
+  const H = ledgerOf(o)
+  const call = need(o, 'call')
+  const worker = need(o, 'worker')
+  const name = need(o, 'name')
+  return H.withLock(() => {
+    const L = H.load(validate)
+    const P = L.pending
+    if (!P) throw fail(`開いた呼び出しが無い（呼び出し ${call} は閉じた。worker を終える）`)
+    if (call !== P.call_id) throw fail(`呼び出しが違う: 今は ${P.call_id}、受け取ったのは ${call}（前の呼び出しは閉じた。worker を終える）`)
+    if (!(P.workers || []).some((x) => x.id === worker)) throw fail(`この呼び出しの workers に無い worker: ${worker}`)
+    if (P.step !== 'plan') throw fail(`原則を読めるのは計画の段だけ（今は ${P.step}）`)
+    const r = principleBody(loadPrinciples(), name)
+    if (!r.ok) throw fail(r.reason)
+    P.principle_reads = P.principle_reads || {}
+    const got = (P.principle_reads[worker] = P.principle_reads[worker] || [])
+    if (!got.includes(name)) got.push(name)
+    H.save(L)
+    return { ok: true, name: r.name, body: r.body }
   })
 }
 
@@ -656,7 +685,7 @@ function cmdSubmit(o) {
         const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, lensSetVersion(L), L.rev])).slice(0, 8)}`
         a.state = 'seen'
         a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: lensSetVersion(L), seen: result.seen }
-        for (const f of factsOf(a, readId, result)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
+        for (const f of factsOf(a, readId, result, lensesFor(L))) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
         done.push(taskId)
         P.accepted += 1
         return { ok: true, problems: [], dropped: false }
@@ -711,6 +740,8 @@ function cmdSubmit(o) {
           constraintIds: [...L.goal.criteria, ...L.goal.constraints].map((x) => x.id),
           defectCount: L.plan_defects.length,
           defectKinds: L.plan_defects.map((d) => d.kind),
+          principleNames: principleIndex(loadPrinciples()).map((x) => x.name),
+          principleReads: C.arr(P.principle_reads && P.principle_reads[w.id]),
         }
         const ps = C.checkPlan(result, ctx)
         if (ps.length) {
@@ -862,6 +893,7 @@ const COMMANDS = {
   claim: cmdClaim,
   query: cmdQuery,
   submit: cmdSubmit,
+  principle: cmdPrinciple,
   answer: cmdAnswer,
   config: cmdConfig,
   hint: cmdHint,

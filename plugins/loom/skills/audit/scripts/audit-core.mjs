@@ -377,8 +377,25 @@ export function evidenceProblems(f, where, { allowExec = false } = {}) {
 }
 
 // ---------------- 指摘 1 件と locations の共通照合 ----------------
-export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true } = {}) {
+// 指摘が書ける原則の対（principle・changed。#333）。seeds は指摘の観点の seeds（計画役が本文を読んで挙げ、plan の提出で照合済み）、
+// null は書けない段（全文レビュー・probe の追加指摘。読む役は観点の本文を持たない）。観点に無い名前は、読んでいない原則として拒む。
+export function findingPrincipleProblems(f, where, seeds) {
+  const given = ['principle', 'changed'].filter((k) => f[k] !== undefined)
+  if (!given.length) return []
+  if (seeds === null) return [`${where}: この段の指摘は principle・changed を書けない（原則は計画役が読んで観点の seeds に挙げる）`]
+  if (!C.isStr(f.principle) || !C.isStr(f.changed)) return [`${where}: principle と changed は対で書く（どちらも空でない文字列）`]
+  if (!seeds.some((s) => s.principle === f.principle)) return [`${where}: 読んでいない原則: ${f.principle}（この観点の seeds にある原則だけ挙げられる）`]
+  return []
+}
+// 指摘に付ける原則の対。指摘が挙げたものがあればそれだけ、無ければ観点の seeds を静的に写す。
+export function principlesOfFinding(f, lens) {
+  if (C.isStr(f.principle) && C.isStr(f.changed)) return [{ principle: f.principle, changed: f.changed }]
+  return C.arr(lens && lens.seeds).map((s) => ({ principle: s.principle, changed: s.changed }))
+}
+
+export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null } = {}) {
   const p = []
+  p.push(...findingPrincipleProblems(f, where, principleSeeds))
   if (!C.isStr(f.claim)) p.push(`${where}: claim が空`)
   if (requireObligation && obligationIds && !obligationIds.includes(f.obligation)) p.push(`${where}: obligation が義務の id でない: ${f.obligation}`)
   if (!CONFIDENCES.includes(f.confidence)) p.push(`${where}: confidence が不正`)
@@ -405,6 +422,7 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const lIds = new Set(lenses.map((l) => l.id))
+  const lensById = new Map(lenses.map((l) => [l.id, l]))
   const seenMap = new Map()
   if (!Array.isArray(rep.seen)) p.push('seen が配列でない')
   for (const s of C.arr(rep.seen)) {
@@ -427,7 +445,7 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
     else foundLenses.add(f.lens)
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
-    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true }))
+    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds) }))
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
 
@@ -452,8 +470,9 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
   return p
 }
 
-export function factsOf(asset, readId, rep) {
+export function factsOf(asset, readId, rep, lenses = []) {
   const loc = (quote) => [{ unit: asset.id, file: asset.file, start: asset.start, end: asset.end, quote }]
+  const lensById = new Map(lenses.map((l) => [l.id, l]))
   const out = []
   for (const f of C.arr(rep.findings)) {
     const id = factId('finding', ['file', asset.id, readId, f.lens, norm(f.quote), norm(f.claim)])
@@ -463,6 +482,7 @@ export function factsOf(asset, readId, rep) {
       lens: f.lens, claim: f.claim, quote: f.quote, obligation: f.obligation,
       confidence: f.confidence, severity: f.severity, layer: f.layer,
       claim_kind: f.claim_kind, evidence_level: f.evidence_level,
+      principles: principlesOfFinding(f, lensById.get(f.lens)),
       locations: loc(f.quote),
     })
   }
@@ -723,6 +743,7 @@ function deriveFindings(L, facts, intents) {
       layer: f.layer || (j && j.layer) || (c && c.layer) || null,
       origin: f.origin, cycle: (j && j.cycle) || L.cycle,
       claim_kind, evidence_level, unverified,
+      principles: C.arr(f.principles),
       restored: !!extra.restored, dropped: !!extra.dropped,
       units: involved(f),
     }
@@ -1105,7 +1126,7 @@ export function calibration(L, confirmed) {
   return { total: L.seeds.length, hit: hit.length, missed, recall: Number((hit.length / L.seeds.length).toFixed(4)) }
 }
 
-function dedupeFindings(L, list, groups) {
+export function dedupeFindings(L, list, groups) {
   const map = new Map()
   for (const f of list) {
     const key = canon([f.verdict, [...(f.paths || [])].sort(), norm(f.quote), norm(f.claim), f.layer, f.origin])
@@ -1116,13 +1137,14 @@ function dedupeFindings(L, list, groups) {
         layer: f.layer || null, obligation: f.obligation || null, severity: f.severity || null,
         confidence: f.confidence || null, origin: f.origin, provenance: provenance(L, f),
         paths: [...new Set(f.paths || [])], groups: gIds,
-        claim_kind: f.claim_kind, evidence_level: f.evidence_level,
+        claim_kind: f.claim_kind, evidence_level: f.evidence_level, principles: C.arr(f.principles),
         unverified: !!f.unverified, restored: !!f.restored, dropped: !!f.dropped,
       })
     } else {
       const cur = map.get(key)
       if (!cur.ids.includes(f.id)) cur.ids.push(f.id)
       for (const g of gIds) if (!cur.groups.includes(g)) cur.groups.push(g)
+      for (const x of C.arr(f.principles)) if (!cur.principles.some((y) => y.principle === x.principle && y.changed === x.changed)) cur.principles.push(x)
     }
   }
   return [...map.values()]
