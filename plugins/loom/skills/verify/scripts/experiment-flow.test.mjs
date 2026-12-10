@@ -105,3 +105,25 @@ test('workflow の prompt: experiment の指示（まず動かして決まるか
   const src = readFileSync(new URL('../../../workflows/verify-run.js', import.meta.url), 'utf8')
   for (const w of ['"experiment"', 'undecided', 'inputs.experiment_dir', '実験の結果の形（origin が experiment の担当）']) assert.ok(src.includes(w), w)
 })
+
+test('design で閉じた前の周の問い（結果の無い項目）は、次の experiment で待ちから外れ、実行役の束に入らない（verify の実際のキュー）', async (t) => {
+  const s = expRun(t) // Q2#1・Q3#1 を待ちに入れ、まだ動かさない
+  assert.equal(s.r.code, 0, s.r.error)
+  putContract(s.state, 'design', 'status.json', designStatus([{ id: 'Q5#2', question: '次の周か', observation: 'o', outcomes: OUTCOMES }])) // design が入れ直しで Q2・Q3 を閉じ、Q5#2 が出た
+  const x = cli('experiment', '--state', s.state)
+  assert.equal(x.code, 0, x.error)
+  const seen = []
+  const r = await s.drive({ repro: ({ task, writeEvidence }) => { seen.push(task.id); return decided(task, '使える', writeEvidence) } })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.deepEqual(seen, ['experiment:Q5#2'], '前の周の Q2#1・Q3#1 は流れない')
+  assert.deepEqual(results(s).results.map((q) => q.id), ['Q5#2'])
+})
+
+test('結果のある前の周の項目は待ちから外れず、結果の行として契約に残る（design は閉じた id として飛ばす）', async (t) => {
+  const s = expRun(t, { experiments: [EXPS[0]] })
+  await s.drive({ repro: ({ task, writeEvidence }) => decided(task, '使える', writeEvidence) })
+  putContract(s.state, 'design', 'status.json', designStatus([{ id: 'Q5#2', question: '次の周か', observation: 'o', outcomes: OUTCOMES }]))
+  assert.equal(cli('experiment', '--state', s.state).code, 0)
+  await s.drive({ repro: ({ task, writeEvidence }) => decided(task, '使える', writeEvidence) })
+  assert.deepEqual(results(s).results.map((q) => q.id).sort(), ['Q2#1', 'Q5#2'])
+})

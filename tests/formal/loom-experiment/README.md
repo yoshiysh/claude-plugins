@@ -24,7 +24,8 @@ tests/formal/loom-experiment/check.sh
 | `InLog` | 実験の答えは判断ログに載る | `nolog` |
 | `InReport` | 実験の答えは完了の報告に載る | `noreport` |
 | `ReportMatches` | 入れ直した後の報告は実験の答えを主張しない | `stalereport` |
-| `NoEarlyRecall` | 全ての問いの結果が出るまで design を呼び直さない | `earlyrecall` |
+| `NoEarlyRecall` | 全ての問いに、今の周の結果（結果を出した周が問いの周と同じもの）が出るまで design を呼び直さない。周 2 でも、前の周の結果を「出ている」と数えない | `earlyrecall` |
+| `AnswerFromThisCycle` | 実験の答えは今の周の結果から付く。前の周の結果（verify の契約に残る）を新しい周の問いの答えにしない（前の周に decided が出たまま答えにされず、入れ直しで問いが出し直された道が要る） | `staleapply` |
 | `GoalFirst` | goal・方針の層の needs_input が残る間は実験に回さない | `goaltoexp` |
 | `VerifyHaltFirst` | verify が止まっている間は実験の答えを入れず、その停止を先に返す | `calldespitehalt` |
 | `StaleClosed` | 入れ直しで周が進んだら、前の周の答えの無い問いは開いたまま残らない（新しい周が出し直す） | `staleopen` |

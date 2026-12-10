@@ -667,10 +667,11 @@ function cmdExperiment(o) {
       const why = r.rejected.find((x) => x.id === id)
       addEvent(L, { stage: 'experiment', kind: 'experiment_undecided', text: `${id}: ${why ? `結果を答えにできない（${why.reason}）ので` : '動かしても決まらなかったので'}利用者へ返す`, ref: id })
     }
+    for (const id of r.unknown) addEvent(L, { stage: 'experiment', kind: 'experiment_result_ignored', text: `${id}: 台帳に無い問いの結果なので飛ばした`, ref: id })
     if (r.applied.length || r.undecided.length) L.stopped = null
     persist(H, L)
     for (const l of logs) H.log({ kind: 'answer', decision: logDecision(l.decision), pointers: [`id:${l.ev}`] })
-    return { ok: true, applied: r.applied.map((a) => a.id), undecided: r.undecided, skipped: r.skipped, rejected: r.rejected }
+    return { ok: true, applied: r.applied.map((a) => a.id), undecided: r.undecided, skipped: r.skipped, unknown: r.unknown, rejected: r.rejected }
   })
 }
 

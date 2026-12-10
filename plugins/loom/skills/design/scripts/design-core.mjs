@@ -289,14 +289,15 @@ export function experimentAnswersOf(L) {
 }
 
 // verify の結果（out/verify/experiments.json の results）を台帳へ入れる。形は ledger の契約が照らし済みで、ここは台帳との突き合わせ。
-// 返り値: { applied: [{ id, option }], undecided: [id], skipped: [id], rejected: [{ id, reason }] }。rejected は答えにできず undecided と同じに扱う結果。skipped は台帳に無い・実験の問いでない id と、入れ直しで閉じた入れ直しで閉じた前の周の問い（結果は verify の契約に残り続けるので飛ばす）。
+// 返り値: { applied: [{ id, option }], undecided: [id], skipped: [id], unknown: [id], rejected: [{ id, reason }] }。rejected は答えにできず undecided と同じに扱う結果。skipped は台帳に無い・実験の問いでない id と、入れ直しで閉じた前の周の問い（結果は verify の契約に残り続けるので飛ばす）。unknown は skipped のうち、台帳にも閉じた問い（closed_human）にも無い id（周の食い違いや別の台帳の結果。呼び出し側が event に残す）。
 export function applyExperimentResults(L, results) {
-  const out = { applied: [], undecided: [], skipped: [], rejected: [] }
+  const out = { applied: [], undecided: [], skipped: [], unknown: [], rejected: [] }
   const answered = new Set(arr(L.answers).map((a) => a.target))
   for (const r of arr(results)) {
     const h = arr(L.human).find((x) => x.id === r.id)
-    if (!h && arr(L.closed_human).includes(r.id)) { out.skipped.push(r.id); continue }
-    if (!h || h.kind !== 'experiment') { out.skipped.push(r.id); continue } // 台帳に無い・実験の問いでない id は答えにしない（飛ばす）
+    if (!h && arr(L.closed_human).includes(r.id)) { out.skipped.push(r.id); continue } // 入れ直しで閉じた前の周の問い
+    if (!h) { out.skipped.push(r.id); out.unknown.push(r.id); continue } // 知らない id は答えにしない（飛ばして event に残す）
+    if (h.kind !== 'experiment') { out.skipped.push(r.id); continue } // 実験の問いでない id は答えにしない
     if (answered.has(r.id) || h.undecided) continue
     if (r.status === 'undecided') { h.undecided = true; out.undecided.push(r.id); continue }
     // 答えにできない結果（選択肢が登録外・証拠が無い）は undecided と同じく利用者へ返す。全体を拒むと、loom が同じ結果で呼び直し続けて進まない。

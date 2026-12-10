@@ -444,13 +444,13 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 4. loom の `decide` が `call` の行動（`skill: design`・`mode: experiment`）を返す。司令塔は design の CLI の `experiment --state <stateDir>` を流す。design は登録された verify の契約（`out/verify/experiments.json`）を読み、結果を照らして、`decided` は台帳の答え（`by: 'experiment'`、根拠つき）にし、`undecided` は利用者への問いのまま残す。その後に design を `next` で呼び直す（呼び直しは、答えがある問いだけが対象）。
 5. `experiments` が空になるまで繰り返す。残る問い（`value`・`undecided`）は今まで通り `needs_input` で返す。
 
-結果の `id` は `<問い>#<周>` で、方式設計をやり直すと周が変わり、前の周の答えは新しい周の問いに付かない。
+結果の `id` は `<問い>#<周>` で、方式設計をやり直すと周が変わり、前の周の答えは新しい周の問いに付かない。verify の `experiment` コマンドは、design の今の `experiments` に無く今の鍵の結果も無い前の周の項目を待ちから外す（残すと次の周でも束ねられる）。結果のある前の周の項目は契約に結果の行として残り、design が閉じた id として飛ばす。
 
 ### 答えの置き場と報告
 
 実験の答えの正本は design の台帳 1 つ。`answers` の項に `{ target, kind: 'answer', text, by: 'experiment', observed, evidence }` を持ち、design の status の `experiment_answers`（`{ id, question, answer, observed, evidence }`）に出す。loom は台帳を持たず、design の status から `experiments` を作って loom の status と報告に出す（#334 は loom の status の `experiments` を機械的に読む）。利用者が入れ直した答えは `by` を持たない通常の答えになり、`experiment_answers` から消える。
 
-判断ログは design の CLI が書く。種類は既存の `answer` で、本文の先頭を `experiment <問いの id> → <答え>（根拠: <path>）` にする。判断ログは 200 字で切るので、答えと根拠の path を先頭に置き、長い問いと観測を後ろへ回す（根拠の path は切らない。80 字に収まる数だけ並べ、残りは「ほか N 件」にする。最初の 1 件は 80 字を超えても全部書く）。入れ直しは、本文に「入れ直し」と前の答えを書いた `answer`。完了の報告は loom の `notes` に「実験で決めた問い」を 1 行ずつ載せる。止まったときの報告にも `experiments` の項は載る。
+判断ログは design の CLI が書く。種類は既存の `answer` で、本文の先頭を `experiment <問いの id> → <答え>（根拠: <path>）` にする。判断ログは 200 字で切るので、答えと根拠の path を先頭に置き、長い問いと観測を後ろへ回す（根拠の path は切らない。80 字に収まる数だけ並べ、残りは「ほか N 件」にする。最初の 1 件は 80 字を超えても全部書く。判断ログ全体は 200 字で切るので、最初の path だけで 200 字を超えるときに限り path も切れる。完全な path は status の `experiment_answers` の根拠に残る）。入れ直しは、本文に「入れ直し」と前の答えを書いた `answer`。完了の報告は loom の `notes` に「実験で決めた問い」を 1 行ずつ載せる。止まったときの報告にも `experiments` の項は載る。
 
 ### 利用者が答えを直す手順
 
@@ -466,7 +466,7 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 
 ### 形式検査
 
-問い・実験・呼び直し・`needs_input` の遷移は TLA+ と TLC で確かめる（`tests/formal/loom-experiment/`、`make formal-loom-experiment`。変異つき。`make check` と CI に入る）。モデルが写すのは、問いの札と状態、verify の結果（結果が無い・decided・undecided）、結果が周をまたいで契約に残ること（前の周の結果は飛ばす）、答えにできない結果は拒まず利用者へ返すこと、verify が止まっているときはその停止を先に返すこと、`--replace` による差し戻し（周が進み、前の周の答えの無い問いが閉じて新しい周が出し直す。答え済みの問いの出し直しは受けない）、goal の停止の優先。不変条件は、価値の問いと目標の問いに実験の答えが付かない、`undecided` と答えにできない結果は答えにならず `needs_input` に行く、実験の答えは必ず判断ログと報告に出る、答えが付く前に呼び直さない、入れ直しの後に古い問いと古い報告が残らない。時相の性質として、公平な動作のもとで、答えの無い問いと goal の停止が残る間も呼び直しは進み、最後は利用者の答えか実験の答えで complete に届く（活性。前の周の結果を全体の拒否にすると呼び直しが循環する旧版の欠陥を、変異 `stalereject` が `Live` で落とす）。確かめない範囲は、札の真偽、結果の中身、文面の一致の判定（`checkArch`）、repo を汚さないこと。
+問い・実験・呼び直し・`needs_input` の遷移は TLA+ と TLC で確かめる（`tests/formal/loom-experiment/`、`make formal-loom-experiment`。変異つき。`make check` と CI に入る）。モデルが写すのは、問いの札と状態、verify の結果（結果が無い・decided・undecided）、結果が周をまたいで契約に残ること（前の周の結果は飛ばす）、答えにできない結果は拒まず利用者へ返すこと、verify が止まっているときはその停止を先に返すこと、`--replace` による差し戻し（周が進み、前の周の答えの無い問いが閉じて新しい周が出し直す。答え済みの問いの出し直しは受けない）、goal の停止の優先。不変条件は、価値の問いと目標の問いに実験の答えが付かない、`undecided` と答えにできない結果は答えにならず `needs_input` に行く、実験の答えは必ず判断ログと報告に出る、答えが付く前に呼び直さない（今の周の結果が出るまで。前の周の結果を数えない）、実験の答えは今の周の結果から付く（前の周の結果を新しい周の問いの答えにしない）、入れ直しの後に古い問いと古い報告が残らない。時相の性質として、公平な動作のもとで、答えの無い問いと goal の停止が残る間も呼び直しは進み、最後は利用者の答えか実験の答えで complete に届く（活性。前の周の結果を全体の拒否にすると呼び直しが循環する旧版の欠陥を、変異 `stalereject` が `Live` で落とす。周を結果の鍵に含めない版は変異 `staleapply` が `AnswerFromThisCycle` で落とす）。確かめない範囲は、札の真偽、結果の中身、文面の一致の判定（`checkArch`）、repo を汚さないこと。
 
 ## 起動数への影響
 

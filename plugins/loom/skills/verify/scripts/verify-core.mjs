@@ -269,6 +269,9 @@ export function addExperimentItems(L, experiments) {
     byId.set(id, item)
     added.push(id)
   }
+  // design で閉じた前の周の問い（今の experiments に無く、今の鍵の結果も無い項目）は待ちから外す。残すと次の周でも todo として束ねられ、存在しない問いに答えを求める。
+  const open = new Set(arr(experiments).map((e) => e && e.id))
+  L.repro_queue = arr(L.repro_queue).filter((f) => f.origin !== 'experiment' || open.has(f.qid) || (L.repro_results[f.id] && L.repro_results[f.id].key === reproKeyOf(L, f)))
   return added
 }
 // 実験の結果の契約（out/verify/experiments.json）の行。今の鍵の結果がある項目だけ。

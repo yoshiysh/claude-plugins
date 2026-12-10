@@ -30,7 +30,7 @@ run() {
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }
 
-ALL="TypeOK OnlyExperimentLabel HasEvidence OnlyDecided InLog InReport ReportMatches NoEarlyRecall GoalFirst VerifyHaltFirst StaleClosed CorrectedStays DoneAllAnswered"
+ALL="TypeOK OnlyExperimentLabel HasEvidence OnlyDecided AnswerFromThisCycle InLog InReport ReportMatches NoEarlyRecall GoalFirst VerifyHaltFirst StaleClosed CorrectedStays DoneAllAnswered"
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
@@ -39,7 +39,7 @@ for w in W_ExpDone W_UndecidedAsked W_ValueAsked W_GoalFirst W_Corrected W_BadRe
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
 
-for pair in nolabelcheck:OnlyExperimentLabel noevidence:HasEvidence undecidedasdecided:OnlyDecided nolog:InLog noreport:InReport stalereport:ReportMatches earlyrecall:NoEarlyRecall goaltoexp:GoalFirst calldespitehalt:VerifyHaltFirst staleopen:StaleClosed reask:CorrectedStays badasdecided:OnlyDecided donewithopen:DoneAllAnswered; do
+for pair in nolabelcheck:OnlyExperimentLabel noevidence:HasEvidence undecidedasdecided:OnlyDecided nolog:InLog noreport:InReport stalereport:ReportMatches earlyrecall:NoEarlyRecall goaltoexp:GoalFirst calldespitehalt:VerifyHaltFirst staleopen:StaleClosed reask:CorrectedStays badasdecided:OnlyDecided staleapply:AnswerFromThisCycle donewithopen:DoneAllAnswered; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant ${mut}（${inv} で落ちない）" "mutant-$mut"; fi

@@ -98,6 +98,16 @@ Apply ==
   /\ phase' = "applied"
   /\ UNCHANGED <<lab, res, evid, queued, goalOpen, goalWas, cor, cyc, qcyc, fixed, vhalt, vh, rc>>
 
+\* 変異 staleapply: 結果を問いの id だけで突き合わせ、前の周の結果を今の周の問いの答えにする（周を結果の鍵に含めない版）。
+\* 前の周に decided が出たまま答えにされず（verify の停止など）、入れ直しで問いが新しい周に出し直されると、古い結果が残る。
+ApplyStale ==
+  /\ Mut = "staleapply" /\ phase = "halt" /\ ~goalOpen /\ ~vhalt
+  /\ \E q \in Q : st[q] = "open" /\ lab[q] = "experiment" /\ res[q] = "decided" /\ rc[q] # qcyc[q]
+  /\ st' = [q \in Q |-> IF st[q] = "open" /\ lab[q] = "experiment" /\ res[q] = "decided" /\ rc[q] # qcyc[q] THEN "answered_exp" ELSE st[q]]
+  /\ log' = [q \in Q |-> IF st[q] = "open" /\ lab[q] = "experiment" /\ res[q] = "decided" /\ rc[q] # qcyc[q] THEN TRUE ELSE log[q]]
+  /\ rep' = [q \in Q |-> IF st[q] = "open" /\ lab[q] = "experiment" /\ res[q] = "decided" /\ rc[q] # qcyc[q] THEN TRUE ELSE rep[q]]
+  /\ UNCHANGED <<phase, lab, res, evid, queued, goalOpen, goalWas, cor, cyc, qcyc, fixed, vhalt, vh, rc>>
+
 \* 旧版の拒否: 実装は呼び直し続ける（同じ状態に戻る）。
 StaleRejectLoop ==
   /\ Mut = "stalereject" /\ phase = "verifying" /\ (\A q \in queued : Fresh(q)) /\ StaleExists
@@ -139,24 +149,25 @@ Complete ==
 Stop == phase = "done" /\ UNCHANGED vars
 
 Next ==
-  \/ CallVerify \/ Apply \/ StaleRejectLoop \/ Settle \/ UserGoal \/ VerifyHalt \/ VerifyFix \/ Complete \/ Stop
+  \/ CallVerify \/ Apply \/ ApplyStale \/ StaleRejectLoop \/ Settle \/ UserGoal \/ VerifyHalt \/ VerifyFix \/ Complete \/ Stop
   \/ \E q \in Q : Run(q) \/ UserAnswer(q) \/ Correct(q)
 
 Spec == Init /\ [][Next]_vars
 \* verify の停止は環境の失敗で、起きるとは限らない（公平性を課さない）。
 NextNoHalt ==
-  \/ CallVerify \/ Apply \/ StaleRejectLoop \/ Settle \/ UserGoal \/ VerifyFix \/ Complete \/ Stop
+  \/ CallVerify \/ Apply \/ ApplyStale \/ StaleRejectLoop \/ Settle \/ UserGoal \/ VerifyFix \/ Complete \/ Stop
   \/ \E q \in Q : Run(q) \/ UserAnswer(q) \/ Correct(q)
 FairSpec == Spec /\ WF_vars(NextNoHalt)
 
 \* 不変条件。
 OnlyExperimentLabel == \A q \in Q : st[q] = "answered_exp" => lab[q] = "experiment"
+AnswerFromThisCycle == \A q \in Q : st[q] = "answered_exp" => rc[q] = qcyc[q]
 HasEvidence == \A q \in Q : st[q] = "answered_exp" => evid[q]
 OnlyDecided == \A q \in Q : st[q] = "answered_exp" => res[q] = "decided"
 InLog == \A q \in Q : st[q] = "answered_exp" => log[q]
 InReport == \A q \in Q : st[q] = "answered_exp" => rep[q]
 ReportMatches == \A q \in Q : rep[q] => st[q] = "answered_exp"
-NoEarlyRecall == phase = "applied" => \A q \in queued : res[q] # "none"
+NoEarlyRecall == phase = "applied" => \A q \in queued : Fresh(q)
 GoalFirst == goalOpen => phase = "halt"
 VerifyHaltFirst == vhalt => phase = "halt"
 StaleClosed == \A q \in Q : st[q] = "open" => qcyc[q] = cyc

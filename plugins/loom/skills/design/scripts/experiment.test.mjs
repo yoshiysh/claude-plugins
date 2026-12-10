@@ -115,6 +115,7 @@ test('価値の問い・登録外の選択肢・証拠の無い答え・知ら�
     } else {
       assert.equal(now.experiments.length, 1, '飛ばした結果は台帳を変えない')
       assert.equal(x.skipped.length, 1)
+      assert.equal(x.unknown.length, bad[0].id === 'Q9#1' ? 1 : 0, '台帳にも閉じた問いにも無い id だけが unknown')
     }
   }
 })
@@ -219,5 +220,6 @@ test('--replace → 次の周の実験 → verify → experiment: 前の周の�
   assert.equal(x2.code, 0, x2.error)
   assert.deepEqual(x2.applied, [q5])
   assert.deepEqual(x2.skipped, [q3])
+  assert.deepEqual(x2.unknown, [], '閉じた問いは unknown でなく closed_human で飛ばす')
   assert.deepEqual(readContract(s.state, KIND.DESIGN_STATUS).experiments, [])
 })
