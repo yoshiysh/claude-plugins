@@ -96,6 +96,7 @@ function designContract(goalVersion = 'gv1', version = 'dv1') {
       paths: ['app.mjs'],
       tests: ['app.test.mjs'],
       pins: [],
+      repros: [],
       test_uses: [],
       depends_on: [],
       covers: ['G1'],
@@ -161,7 +162,7 @@ function finding({ id = 'F1', claim = '欠陥あり', layer = '設計', claim_ki
 
 // verify の status（#326 で before・mutants を、#327 で after を足した形。verify の references/design.md「契約」）。
 // e2e が null なら e2e の欄を null にする（#327 の after が落ちて checks・e2e を流さずに complete した verify）。
-function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], cycle = 1, agents = 1, before = null, mutants = null, after = null, checks = null, unseen = [], events = [] } = {}) {
+function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], symptom = [], cycle = 1, agents = 1, before = null, mutants = null, after = null, checks = null, unseen = [], events = [] } = {}) {
   return baseStatus({
     cycle,
     agents_total: agents,
@@ -172,6 +173,7 @@ function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = 
     checks: checks || { passed, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: passed ? 0 : 1, log: 'checks/C1.log' }] },
     e2e: e2e === null ? null : { outcome: e2e, key: 'ik1', summary: e2e, evidence: [] },
     repro,
+    symptom,
     before,
     mutants,
     after,
@@ -915,6 +917,7 @@ function verifyBeforeContract({ before = beforeRun(), stopped = { stop: 'complet
     checks: { passed: null, key: null, results: [] },
     e2e: null,
     repro: [],
+    symptom: [],
     before,
     mutants: null,
     after: null,
@@ -1834,3 +1837,38 @@ for (const [what, mutate, kind] of G_NEGATIVES) {
     assert.ok(has(ps, kind, 'goal-run.js'), show(ps))
   })
 }
+
+// ---------------- #328 症状の段 ----------------
+const reproGoal = () => goalContract('gv1', { criteria: [{ id: 'AC1', text: '押しても落ちない', cites: [{ source: 'request', quote: '機能 A を実装' }], kind: 'repro', symptom: { text: '押すと落ちる', cites: [{ source: 'request', quote: '機能 A を実装' }] } }] })
+
+test('#328 create: 再現の基準があっても症状の段（verify の symptom）を呼ばず design へ進む', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', reproGoal())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'design', JSON.stringify(n.output))
+})
+
+test('#328 update: baseline の後、設計の前に verify の symptom（init）を呼ぶ。今の goal の版の行が揃えば design へ進む', (t) => {
+  const { state, repo, request, goal, target } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'update', '--repo', repo, '--request', request, '--goal', goal, '--target', target])
+  writeChildContract(state, 'goal', 'goal.json', reproGoal())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  assert.equal(run(['next', '--state', state]).output.phase, 'baseline')
+  writeChildContract(state, 'audit', 'status-baseline.json', auditContract('baseline', 'gv1', {}))
+  let n = run(['next', '--state', state])
+  while (n.output.action === 'mark_baseline_done') n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'verify', JSON.stringify(n.output))
+  assert.equal(n.output.mode, 'symptom')
+  assert.equal(n.output.command, 'init')
+  const row = (verdict, goal_version = 'gv1') => ({ criterion: 'AC1', goal_version, verdict, evidence_level: 4, command: 'node a', summary: 's', evidence: [] })
+  // 古い版の行は今の版の行でない。symptom が complete したのに今の版の行が無ければ、呼び直さず止まる。
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', symptom: [row('reproduced', 'gv0')] }))
+  n = run(['next', '--state', state])
+  assert.equal(n.output.cause, 'symptom_missing', JSON.stringify(n.output))
+  // 今の版の行が揃えば症状の段を再び呼ばない（--test が無いので、起きた症状は repro_without_test で止まる）。
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', symptom: [row('reproduced')] }))
+  n = run(['next', '--state', state])
+  assert.equal(n.output.cause, 'repro_without_test', JSON.stringify(n.output))
+})

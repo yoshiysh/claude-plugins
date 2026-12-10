@@ -380,3 +380,13 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 - 止まる条件：issue の status が `complete` で、issue の契約の `goal_version`・`design_version`・`landings_version` が今の goal と design の版・phase の指紋と同じなら `complete` で止まり、親と phase の Issue の番号を返す。どれかが違えば issue を `next` で呼び直して同期させる。test・implement・verify は呼ばない。issue の台帳の `repo` が台帳の `issue_repo` と違えば（同じ stateDir で issue を単体で別の repo へ流した後など）、子の止まりを返す前に `blocked`（`cause: issue_repo_mismatch`）で止まる。issue の `next` は repo を受けず自分の台帳の repo に作るため。新しい stateDir でやり直す。
 - 止まりの後の再開：issue の `answer`・`dismiss` は、問いが残らなければ issue の止まりを外す。外れた後の `CLI next` は issue を `next` で呼び直す。issue の `blocked`（`gh_failed` など）は、利用者が原因を直してから issue の CLI の `next` を流して止まりを解き、`CLI next` に戻る。
 - 限界：今の版で `complete` のまま呼び直しても issue を呼ばないので、GitHub の側で人が変えた本文・並び・閉じた Issue は plan の `next` では拾わない。拾うときは issue を単体（playbook）で `next` から呼び直す。
+
+## 再現のテスト（#328）
+
+設計の正本は test の [再現のテスト（#328）](../../test/references/design.md#再現のテスト328)。loom の変更だけをここに書く。
+
+- **症状の段（7.5）。** `update`・実行できる・goal に `kind: 'repro'` の基準がある、のとき、baseline の後・design の前に `verify(symptom)` を呼ぶ。今の goal の版の行が `status.symptom` に無い間だけ呼ぶ。`verify` が `symptom` で `complete` したのに行が無ければ `blocked`（`cause: 'symptom_missing'`）。`review`・`plan`・`create` は流さない（`create` は報告の `notes` に書く）。
+- **症状が起きたのに `--test` が無い** → `blocked`（`cause: 'repro_without_test'`）。
+- **症状が起きなかった基準** → `symptom_halt`（`needs_input`。項目の id は `symptom:<基準>:<goal の版>`）。`pin_mutants_halt` と同じく、`answer`・`dismiss` のどちらも受け入れとして数え、設計へ進む。受け入れた基準は修正の再現を求めず、報告の `notes` に「未再現」と開示する（loom.md 決定 5 の「受け入れを開示する」）。
+- **赤の記録（10.7）。** 設計の `repros` の各ファイルに、実装の前の `before` で 0 以外（`ok: true`）かつ今の中身の hash の行が無ければ `blocked`（`cause: 'repro_not_red'`）。実装の前に通ったファイルは 10.5 の関門で retro が `unit_test` へ戻し、同じ中身のまま進めば赤の記録が無いので止まる。
+- **緑の記録（12.6）。** 今の `impl_key` の `after` に、`repros` の各ファイルの `ok: true` の行が無ければ `blocked`（`cause: 'repro_not_green'`）。`after` の落ち（`ok: false`）は `verifyHasFailure` が従来どおり retro（`gate: 'verify'`）へ回す。

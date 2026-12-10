@@ -48,7 +48,7 @@ export function goalFixture(version = 'g1') {
 }
 
 const unit = (id, extra) => ({
-  id, kind: 'code', title: `${id} の題`, responsibility: `${id} の責務`, paths: [`src/${id}.mjs`], tests: [`src/${id}.test.mjs`], pins: [], test_uses: [],
+  id, kind: 'code', title: `${id} の題`, responsibility: `${id} の責務`, paths: [`src/${id}.mjs`], tests: [`src/${id}.test.mjs`], pins: [], repros: [], test_uses: [],
   depends_on: [], covers: [], design_hash: `dh-${id}`, file: `docs/${id}.md`, rounds: 0, ...extra,
 })
 

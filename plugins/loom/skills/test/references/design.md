@@ -395,3 +395,155 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - test の役は何も実行しないので、固定のファイルの期待値を今の実装を読んで決める。初めの提出で今の実装で通る割合は確かめていない。赤なら 10.5 の関門の retro で差し戻され、test の `max_unit_rounds` で止まる。
 - create で固定するものが今の repo に無いとき、retro の probe がその赤を目標の層と判じるかは probe の判断で、確かめていない。目標の層と判じなければ、test の差し戻しが `max_unit_rounds` まで回ってから止まる。
 - update の `before` の写しが「今の実装」であることは、loom が implement の status が無い間だけ `before` を呼ぶこと（#326）に拠る。設計の差し戻しの 2 周目に足された固定のファイルは前の周の実装に対して流れないので `pin_not_green` で止まる。
+
+## 再現のテスト（#328）
+
+loom.md「スキル test」「スキル verify」「スキル loom」の、不具合の修正で症状を先に再現し、同じ再現で直ったことを示す判断の細部（Issue #328）。この節を #328 の詳細設計の正本にし、design・verify・loom・goal の design.md はこの節を指して、自分の持ち場の変更だけを書く。#326・#327 の仕組み（固定したテストの argv、写し、`run-tests`、`before`、`after`、`pins`、実装の前の関門）を使い、並行する仕組みは作らない。新しく足すのは、設計の前に症状を示す段（`symptom`）と、再現のファイル（`repros`）の役割だけである。
+
+### 要求（Issue #328）
+
+- goal の基準が `kind: 'repro'`（欄 `symptom`）のとき、設計の前に症状を再現し、起きたことを証拠として残す。
+- 実装の後、同じ再現が成功することを完了の条件にする。
+- 再現できないときは「未再現」として開示し、修正を必須の成果に数えない。
+- 再現の証拠に辿れない変更（「効くかもしれない」変更）を差し戻せるようにする。
+
+完了の条件：修正前の失敗と修正後の成功の両方の証拠が無いと complete にならないことを通しのテストで示す。未再現が報告に開示される。
+
+### 決めたこと
+
+この節では、再現のテストのファイルを「再現のファイル」、その集合を `repros` と呼ぶ。
+
+| 何を | 誰が | どこで |
+|---|---|---|
+| 症状が今の実装で起きるか（修正前の失敗の証拠） | verify の実行役（1 体） | 設計の前の verify の段 `symptom`。基準ごとに 1 件、`reproduced`・`not_reproduced`・`not_applicable` と、再現のコマンド・証拠のファイル |
+| 証拠が後片付けの後も残るか | verify の scripts | `symptom` の提出の照合。#326 以前の `repro` の段と同じ `validateEvidenceList`（`reproduced` は証拠が 1 件以上で、`evidence_dir` の中に実在） |
+| どのファイルを再現のファイルにするか（path と役割） | 方式設計の役 | 設計の契約の単位の `repros`（`tests` の部分集合。`pins` と重ならない） |
+| 症状が起きた再現の基準ごとに再現のファイルがあるか | design の scripts | `checkArch`。起きなかった基準（未再現）は要らない |
+| 何を書くか（症状で落ち、基準の本文の振る舞いで通る） | test の役 | `GUIDES.tests` と、`query` が渡す `repros`・`symptoms` |
+| 再現のファイルが修正の前に落ちるか（症状を示すか） | verify の scripts | #326 の `before`（`T` のファイルとして `code !== 0` が期待）。変更なし |
+| 修正の前に落ちたという記録が今の中身のものか | loom の scripts | `reproGaps`。実装を呼ぶ前に照らし、無ければ止まる |
+| 再現のファイルが修正の後に通るか（同じ再現で直ったか） | verify の scripts | `after` の対象を `pins` ∪ `repros` に広げる。1 つずつ流し、落ちたら #327 と同じく実装の層へ差し戻す |
+| 修正の後に通った記録が今の実装のものか | loom の scripts | `reproGreenGaps`（今の `impl_key` の `after`）。complete の前に照らす |
+| 症状が起きなかった基準の扱い | 利用者 | loom の `needs_input`（`symptom:<基準>:<goal の版>`）。dismiss（answer も同じ）で未再現として受け入れる。受け入れなければ新しい stateDir でやり直す |
+| 未再現の開示 | verify の scripts が `unseen` に入れ、loom の scripts が報告の `notes` へ転記する | `unseen` の `what` が基準、`why` の先頭が `未再現:`。`notes` には `verify の確かめていないもの: <基準>: 未再現: …` の 1 行で出る |
+
+役は足さない。`symptom` の実行役は update で再現の基準があるときだけ 1 体（基準が複数でも 1 体が全てを担当する。#326 以前の `repro` の段と同じ）で、L1 の見積もり（loom.md「起動数への影響」の「設計の前の実行」の行）の範囲に収まる。再現のファイルの `before` は #326 の `1 + |T|` に含まれ、`after` は `1 + |pins ∪ repros|` 回になる。
+
+### 契約の変更
+
+| ファイル | 欄 | 形と意味 |
+|---|---|---|
+| 設計の契約（`DESIGN_SCHEMA`） | `units[].repros` | `list(text)`。その単位の `tests` のうち再現のファイル。無ければ空の配列 |
+| design の `ARCH_SCHEMA`・`unitFields` | `repros` | `pins` と同形。`design_hash` に入る |
+| verify の契約（`VERIFY_STATUS_SCHEMA`） | `mode` | `symptom` を足す（`before`・`full`・`repro`・`symptom`） |
+| 同 | `symptom` | `list({ criterion, goal_version, verdict, evidence_level, command, summary, evidence })`。基準ごとの最新の行。`goal_version` は流したときの goal の版で、版が変われば古い行として扱う |
+| 同 | `after.results` | 対象に再現のファイルが入る。形は変えない |
+| test の契約 | — | 変えない |
+
+- **`symptom` は `repro` の段と同じ機械を使う。** 再現キューに `origin: 'symptom'` の項目（`id` は goal の基準の id、`claim` は基準の `symptom.text`）を足し、実行役は同じ `REPRO_SCHEMA` で返す。違うのは結果の鍵だけで、通常の項目の鍵は実装の指紋（`impl_key`）、`symptom` の項目は goal の版（`s:<版>`）にする。症状は実装が無い・変わる前の事実で、実装の指紋に結ぶと実装の後に古い扱いになるため。`symptom` の項目は mode が `symptom` のときだけ、それ以外の項目は mode が `symptom` でないときだけ、再現の対象になる。
+- **`reproduced` の意味。** 通常の `repro`（実装の後の指摘の再現）と同じ形で、「`claim` が言う振る舞いが実際に起きた」を指す。`symptom` では「症状が今の実装で起きた」となり、修正前の失敗の証拠になる。`evidence_level` は 4 か 5（実行した）、証拠が実在すること、後片付けの完了も同じ照合を受ける。
+- **未再現の読み方。** `not_reproduced` は、役が引き金の合成・条件の絞り込み・計測を試し尽くしても起きなかったこと（goal の「決定 5」）。`not_applicable` は実行できる対象が無いこと。どちらも `reproduced` でないので、修正を必須の成果に数えず（再現のファイルを要らなくし、修正の後の合格に数えず）、報告に未再現として開示する。ただし loom は、利用者が受け入れるまで進まない（上の表）。
+
+### design の変更
+
+`checkArch` の `ctx` に `reproIds`（症状が起きた再現の基準の id。ledger の `reproIds(goal, verifyStatus)` が決める）を足す。`submitArch` は `invariantIds` と同じ形の名前つき引数で受け、`L.goal` も verify の契約も自分では読まない。
+
+| 条件 | 問題の文 |
+|---|---|
+| `repros` に自分の `tests` に無い path がある | `<U>: repros が tests に無い: <path>` |
+| `repros` に `pins` と同じ path がある | `<U>: repros と pins の両方に挙がっている: <path>` |
+| `repros` の path が、どの単位かの `test_uses` にある | `<U>: repros の <path> が <V> の test_uses にある（再現のファイルは単独で流すため test_uses に置かない）` |
+| `repros` を持つが、`reproIds` の基準を `covers` に持たない | `<U>: repros を持つが、再現の基準を covers に持たない` |
+| `reproIds` の基準で、`code` の単位の `covers` に含み `repros` を持つものが無い | `再現の基準 <id> の症状を再現するテストのファイル（repros）を持つ単位が無い` |
+
+`GUIDES.arch` に、再現のファイルの割り当ての規則（`pins` と同じ 1 つのファイルに 1 つの役割、既存のテストは再現のファイルの代わりにならない）を足す。
+
+### test の変更
+
+- `query` が単位ごとの `repros` と、その単位の `covers` にある再現の基準ごとの `{ id, text, symptom, shown }` を渡す。`shown` は `symptom` の行の `command`・`summary`（役が見た症状の事実）。
+- `GUIDES.tests`：`repros` のファイルには、基準の `symptom` を今の実装で再現し（`shown` を手がかりにする）、基準の本文が言う振る舞いのときに通るテストを書く。症状の面（利用者が見た経路）で観測し、内部の関数を直接呼んで済ませない。固定のファイルの規則「今の実装を読んで期待値を決める」は当てない（期待値は本文の振る舞いから決める）。
+
+### verify の変更
+
+- `symptom` の段：mode `symptom` の台帳が、goal の `kind: 'repro'` の基準を再現キューへ足す（`symptom` コマンド、または `init --mode symptom`）。claim・query・submit は `repro` の段と同じ。実行役の手引きに「`finding.origin` が `symptom` のとき、`claim` は依頼の症状で、今の実装で起きるかを確かめる。起きなければ引き金の合成・条件の絞り込み・計測を試してから `not_reproduced`」を足す。
+- `after`：対象を `pins` ∪ `repros` にする。`before` の期待は変えない（`repros` は `T` のファイルなので `code !== 0` が `ok: true`）。
+- `statusOf`：`symptom` の行を出し、`repro` の行からは `origin: 'symptom'` を外す。`unseen` に、未再現の `symptom` の項目を `what` を基準、`why` の先頭を `未再現:` として入れる（loom が `notes` に `verify の確かめていないもの: <基準>: 未再現: …` として転記する）。
+- `ledgerProblems`：mode の閉集合に `symptom` を足す。
+
+### loom の変更
+
+| 並びの位置 | 条件 | 動き |
+|---|---|---|
+| 7 の後（baseline の後）、8 の前（design の前） | `update`・実行する run・goal に再現の基準があり、いずれかの基準で今の goal の版の `symptom` の行が無い | verify の mode `symptom` を呼ぶ |
+| その直後 | 再現の基準が `reproduced` で、テストの argv が無い | `blocked`（`cause: 'repro_without_test'`）。design より前に止める |
+| その直後 | 再現の基準が `not_reproduced`・`not_applicable` で、受け入れの答えが無い | `symptom_halt`（`needs_input`。項目の id は `symptom:<基準>:<goal の版>`） |
+| 10.7（`pinGaps`（10.6）の次） | `reproduced` の基準の再現のファイルのうち、今の中身の「修正の前に落ちた」記録（`before` の行 `ok === true` で hash が今の test の契約と同じ）が無いもの | `blocked`（`cause: 'repro_not_red'`）。症状を示さないテストでは進めない |
+| 12.6（`pin_mutants_halt`（12.5）の後、`audit(impl)` の前） | 再現のファイルのうち、今の実装の「修正の後に通った」記録（`after.key` が `impl_key`、行 `ok === true`、hash が今のもの）が無いもの | `blocked`（`cause: 'repro_not_green'`） |
+| `verifyHasFailure` | `after` の行の `ok === false` | 変えない。再現のファイルは `after` の対象なので、直らない変更は retro を経て実装へ差し戻される（「効くかもしれない」変更の差し戻し） |
+
+create（既存の実装が無い）は `symptom` を流さず、`reproduced` の基準を持たない。update の `--no-exec` も症状の段を流さないので、報告の notes に「--no-exec のため症状を流していない（修正の前後で同じ再現を示していない）」を残す。create の goal に再現の基準があっても、`reproIds` は空（verify の契約が無いか `symptom` が空）なので再現のファイルの役割は割り当てず、報告の `notes` に create では症状の段を流さないことを残す。review・plan は `symptom` を流さない。
+
+### 共有の判定（ledger の pure）
+
+複数のスキルが同じ答えを要るものを、ledger の公開 API の pure に置く（`pinSets` と同じ類。実体は `ledger/scripts/api.mjs`、名前は `SURFACE.pure`、意味は `ledger/references/api.md`）。引数だけを読み、投げない。
+
+| 名前 | 返すもの |
+|---|---|
+| `reproIds(goal, verifyStatus = null)` | 引数が goal だけなら、goal の `kind: 'repro'` の基準の id。`verifyStatus` があれば、その `symptom` の行で `goal_version` が goal の版と同じかつ `verdict === 'reproduced'` の基準の id だけ |
+| `symptomState(goal, verifyStatus)` | `{ reproduced: [id], unreproduced: [id], missing: [id] }`。`missing` は今の goal の版の行が無い基準 |
+| `reproSets(units)` | `{ repros }`。`repros` の和（path の順） |
+| `unitRepros(goal, unit)` | `repros` を持つ単位の、`covers` にある再現の基準の `{ id, text, symptom }` |
+
+### 拒否と停止の一覧
+
+| 場面 | 結果 |
+|---|---|
+| `symptom` の項目の提出が `repro` の段の形か証拠の照合に合わない | 提出を拒む（`rejected_output`）。試行上限で `needs_input` |
+| 方式設計が再現の基準に `repros` を置かない、`repros` が `tests` に無い など | 方式設計の提出を拒む |
+| 再現の基準が起きたのに `--test` が無い | `blocked: repro_without_test` |
+| 再現のファイルが修正の前に通った | #326 の `before` の出来事 `test_failed` で retro が差し戻す。差し戻しを経ても赤の記録が無ければ `blocked: repro_not_red` |
+| 再現のファイルが修正の後に落ちた | #327 と同じく retro を経て実装へ差し戻す |
+| 再現のファイルの修正の後の通った記録が無い | `blocked: repro_not_green` |
+| 症状が起きなかった | `needs_input`。dismiss（answer も同じ）で未再現として受け入れ、報告に開示する |
+
+### 限界
+
+- 症状が起きたことは実行役の判断で、scripts が照らすのは証拠のファイルが実在し空でないことまで（既存の `repro` と同じ）。実行役が症状の面を取り違えても scripts は見つけない。再現のテストが同じ面を見ていることも、test の役の判断に残る（goal の詳細設計の決定と同じ）。変異で検出力は確かめるが、症状の面との一致は確かめない。
+- `symptom` の行は goal の版に結ぶので、goal を直した後は流し直す（`goal_changed` の既存の停止と同じく、design の途中で版が変わる run は新しい stateDir でやり直す）。
+- create では修正前の失敗の証拠を取らない。
+- 実装の後の再現は `after` のテストが担い、実装の後の実行役による再現（`repro` の段）は audit の指摘のためのまま。「同じ再現で直った」は、テストの argv が示す。
+
+### テストのケース
+
+- ledger：`reproIds`・`symptomState`・`reproSets`・`unitRepros` の入出力と投げないこと、`SURFACE.pure` への登録、`DESIGN_SCHEMA` の `repros`、`VERIFY_STATUS_SCHEMA` の `mode`・`symptom`。
+- design：上の表の各行を拒む。`reproIds` が空なら `repros` を要求しない。
+- test：`query` が `repros` と症状を渡す。
+- verify：`symptom` の mode の台帳が基準を足す。提出が受け入れられると行が出る。`not_reproduced` は `unseen`。goal の版で鍵を結ぶ。`after` が `repros` を流し、落ちたら `ok: false`。
+- loom：update で再現の基準があれば design の前に `symptom` を呼ぶ。`repro_without_test`・`symptom_halt`・`repro_not_red`・`repro_not_green`。complete の報告に未再現の `notes`。
+- 通し（`tests/loom-verify.test.mjs` と同じ型）：修正前の失敗（赤の記録）と修正後の成功（`after`）の両方が無いと complete にならない。直らない変更は差し戻される。未再現が報告に出る。
+
+### 変えるファイル
+
+- ledger：`api.mjs`（pure）、`contracts.mjs`（スキーマ）、`references/api.md`、`surface.test.mjs`、`contracts.test.mjs`。
+- design：`design-core.mjs`（`unitFields`）、`design-cli.mjs`（`reproIds` の導出）、`workflows/design-run.js`（`checkArch`・`ARCH_SCHEMA`・`GUIDES.arch`）。
+- test：`test-cli.mjs`（`query`）、`workflows/test-run.js`（`GUIDES.tests`）、`test-core.mjs`（単位の写し）。
+- verify：`verify-core.mjs`、`verify-cli.mjs`、`workflows/verify-run.js`（`GUIDES.repro`）。
+- loom：`loom-core.mjs`（`decide`・`reproGaps`・`reportNotes`）、`loom-cli.mjs`（呼び出しの引数・`symptom_halt`）。
+- 文書：`docs/design/loom.md` の「#328 で決める」を、この節への参照に差し替える。goal・design・verify・loom の design.md の #328 を指す行。
+
+### 却下した案
+
+| 案 | 却下の理由 |
+|---|---|
+| 症状の段を新しい役か新しい契約にする | 実行役の `repro` の段が同じ形（基準 1 件に 1 件の結果と、後片付けの後も残る証拠）を既に持つ。鍵だけが違う |
+| `symptom` の結果の鍵を実装の指紋のままにする | 実装の前には指紋が無く、実装の後に鍵が合わず、「修正前の失敗」の証拠が実装の後に古くなる |
+| 再現のファイルを `pins` に入れる | `pins` は修正の前に通ることが期待で、再現のファイルは落ちることが期待。役割が逆で、`before` の期待も、`pinGaps` の読みも壊れる |
+| 再現のファイルを test の契約の欄にする | #327 と同じ理由（方式設計の提出で拒むために、設計の契約が持ち主） |
+| 未再現を complete にして開示だけにする | loom.md の決定 5（起こすための手を試し尽くしても再現しなければ needs_input で止め、complete にしない）に反する。受け入れた後は、開示と、修正を必須に数えないことで Issue の要求を満たす |
+| 再現のファイルの修正の後の通りを `T1` だけで確かめる | #327 と同じ。`T1` の失敗は `unit` を持てず、実装の層へ差し戻されない |
+| create でも症状を示す段を流す | 起こす症状を持つ今の実装が無い（loom.md） |
+
+### 未確認の前提
+
+- 実行役が症状の面（利用者が見た経路）で再現するか、test の役が同じ面でテストを書くかは、確かめていない。面の取り違えは再現のファイルが修正の前に通る（`repro_not_red`）か、落ちたまま通らない（差し戻し）ことで見つかるが、両方とも取り違えると見つからない。
+- `symptom` の行の `evidence` を test の役が読めること（`evidence_dir` の写しの path）は、`query` が渡す path に拠り、実環境では確かめていない。

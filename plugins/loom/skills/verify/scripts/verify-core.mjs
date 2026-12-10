@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, pinSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
@@ -156,6 +156,7 @@ export function syncDesignInfo(L, design) {
       paths: [...arr(u.paths)],
       tests: [...arr(u.tests)],
       pins: [...arr(u.pins)],
+      repros: [...arr(u.repros)],
       test_uses: [...arr(u.test_uses)],
       covers: [...arr(u.covers)],
       file: u.file,
@@ -225,14 +226,46 @@ export function addReproFindings(L, findings) {
 const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
   && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinSets(L.units).pins))
 // 実装の後に固定のファイルを流す段（#327）。
-const afterPending = (L) => L.mode === 'full' && !!L.test && pinSets(L.units).pins.length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
+// 実装の後に流す、通ることが期待のファイル: 固定のファイル（#327）と再現のファイル（#328）。
+export const afterFilesOf = (units) => [...new Set([...pinSets(units).pins, ...reproSets(units).repros])].sort()
+const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L.units).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
 export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
 export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
 const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
   && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
-export const reproTodo = (L) => arr(L.repro_queue).filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== L.impl_key)
+// 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
+export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : L.impl_key)
+// 症状の項目は mode が symptom のときだけ、それ以外の指摘は mode が symptom でないときだけ再現の対象になる。
+export const reproTodo = (L) => arr(L.repro_queue)
+  .filter((f) => (f.origin === 'symptom') === (L.mode === 'symptom'))
+  .filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== reproKeyOf(L, f))
+// goal の再現の基準を症状の項目として再現キューへ足す（#328）。goal の版が変わった項目は結果を捨てて流し直す。
+export function addSymptomItems(L, goal) {
+  const added = []
+  const byId = new Map(arr(L.repro_queue).map((f) => [f.id, f]))
+  for (const c of arr(goal && goal.criteria)) {
+    if (!c || c.kind !== 'repro') continue
+    const id = `symptom:${c.id}`
+    const claim = String((c.symptom && c.symptom.text) || c.text || '')
+    const prev = byId.get(id)
+    if (prev) {
+      if (prev.goal_version === goal.version && prev.claim === claim) continue
+      prev.claim = claim
+      prev.goal_version = goal.version
+      delete L.repro_results[id]
+      L.repro_tries[id] = 0
+      added.push(id)
+      continue
+    }
+    const item = { id, claim, paths: [], evidence_level: 1, claim_kind: 'behavior', origin: 'symptom', goal_version: goal.version }
+    L.repro_queue.push(item)
+    byId.set(id, item)
+    added.push(id)
+  }
+  return added
+}
 
 // 落ちた理由（reasons）の照合。理由の要るファイルとちょうど 1 件ずつ対応し、quote がそのファイルの実装の前のログに逐語であること。
 function reasonProblems(L, reasons, readLog) {
@@ -341,7 +374,7 @@ export function submitRepro(L, findingId, rep, { evidenceDir, checkEvidence }) {
 
   L.repro_results[findingId] = {
     finding_id: findingId,
-    key: L.impl_key,
+    key: reproKeyOf(L, target),
     verdict: rep.verdict,
     evidence_level: rep.evidence_level,
     command: String(rep.command || ''),
@@ -388,8 +421,8 @@ export function decide(L) {
 function powerUnseen(L) {
   const u = []
   if (!L.test) {
-    if (L.mode !== 'repro') u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
-    if (L.mode === 'full' && pinSets(L.units).pins.length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストを実装の後に流していない' })
+    if (!['repro', 'symptom'].includes(L.mode)) u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
+    if (L.mode === 'full' && afterFilesOf(L.units).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない' })
     return u
   }
   if (beforePending(L)) u.push({ what: 'before', why: '実装の前の実行が未完了' })
@@ -421,10 +454,15 @@ export function statusOf(L) {
   const unseen = []
   if (checksPending(L)) unseen.push({ what: 'checks', why: 'check が未実行' })
   if (e2ePending(L)) unseen.push({ what: 'e2e', why: '通しの実行が未完了' })
-  for (const f of reproTodo(L)) unseen.push({ what: f.id, why: '振る舞いの指摘が未再現' })
+  for (const f of reproTodo(L)) unseen.push(f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
   unseen.push(...powerUnseen(L))
+  for (const f of arr(L.repro_queue).filter((x) => x.origin === 'symptom')) {
+    const r = L.repro_results[f.id]
+    if (r && r.key === reproKeyOf(L, f) && r.verdict !== 'reproduced') unseen.push({ what: f.id.slice('symptom:'.length), why: `未再現: 症状が今の実装で起きなかった（${r.verdict}。修正を必須の成果に数えない）` })
+  }
 
   const repro = arr(L.repro_queue)
+    .filter((f) => f.origin !== 'symptom')
     .map((f) => L.repro_results[f.id])
     .filter((r) => r && r.key === L.impl_key)
     .map(({ finding_id, verdict, evidence_level, command, summary, evidence }) => ({
@@ -450,6 +488,11 @@ export function statusOf(L) {
       ? { outcome: L.e2e_run.outcome, key: L.e2e_run.key, summary: L.e2e_run.summary, evidence: L.e2e_run.evidence }
       : null,
     repro,
+    symptom: arr(L.repro_queue)
+      .filter((f) => f.origin === 'symptom')
+      .map((f) => ({ f, r: L.repro_results[f.id] }))
+      .filter(({ f, r }) => r && r.key === reproKeyOf(L, f))
+      .map(({ f, r }) => ({ criterion: f.id.slice('symptom:'.length), goal_version: f.goal_version, verdict: r.verdict, evidence_level: r.evidence_level, command: r.command, summary: r.summary, evidence: r.evidence })),
     before: L.before_run
       ? { tests_hash: L.before_run.tests_hash, pins: arr(L.before_run.pins), readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, ...r }) => r) }
       : null,
@@ -465,7 +508,7 @@ export function statusOf(L) {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
-  if (!['before', 'full', 'repro'].includes(L.mode)) p.push(`mode が before・full・repro でない: ${L.mode}`)
+  if (!['before', 'full', 'repro', 'symptom'].includes(L.mode)) p.push(`mode が before・full・repro・symptom でない: ${L.mode}`)
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   if (!C.isStr(L.repo)) p.push('repo が空')
   for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)

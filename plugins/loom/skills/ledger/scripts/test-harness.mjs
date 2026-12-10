@@ -192,12 +192,12 @@ export function validDesign(files = Object.keys(DESIGN_DOCS).map((name) => ({ na
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
-        paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/pin.test.mjs'], pins: ['src/pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/pin.test.mjs'], pins: ['src/pin.test.mjs'], repros: [], test_uses: [], depends_on: [], covers: ['AC1'],
         design_hash: 'h1', file: 'docs/U1.md', rounds: 0,
       },
       {
         id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し',
-        paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
+        paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'],
         design_hash: 'h2', file: 'docs/U2.md', rounds: 0,
       },
     ],

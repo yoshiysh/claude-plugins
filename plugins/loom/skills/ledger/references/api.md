@@ -101,6 +101,10 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
 | `unitInvariants(goal, unit) → [{ id, text }]` | goal が null か `unit.pins` が空なら空。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準の `id` と `text`（`criteria` の順） |
+| `reproIds(goal, verifyStatus = null) → id[]` | goal の `kind === 'repro'` の基準の `id`（`criteria` の順）。`verifyStatus` があれば、その `symptom` の行で `goal_version` が goal の版と同じかつ `verdict === 'reproduced'` の基準だけ（#328） |
+| `symptomState(goal, verifyStatus) → { reproduced, unreproduced, missing }` | 再現の基準を、症状が起きた・起きなかった（`not_reproduced`・`not_applicable`）・今の goal の版の行が無い、に分ける（#328） |
+| `reproSets(units) → { repros }` | 設計の契約の `units` の再現のファイル（`repros`）の和（重複を除き文字列の既定の順）（#328） |
+| `unitRepros(goal, unit) → [{ id, text, symptom }]` | goal が null か `unit.repros` が空なら空。それ以外は `kind === 'repro'` で `id` が `unit.covers` にある基準の `id`・`text`・`symptom.text`（#328） |
 | `contentHash(buf) → string` | 中身の指紋（sha256 の 16 進の先頭 16 字）。添付の `hash` と同じ式で、issue が下書きと本文の指紋に使う（S12） |
 | `LedgerError` | 拒否。`extra.busy` が true なら lock の待ち切れ。各スキルの CLI はこれを自分の終了状態（今の 2・3）に写す |
 | `MAX_ATTEMPTS`（2）・`UNIT_MAX_BYTES`（500000） | 今の値のまま |

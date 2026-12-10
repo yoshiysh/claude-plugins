@@ -10,8 +10,8 @@ import {
   KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
-  reasonsTodo, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
+  reasonsTodo, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -35,6 +35,7 @@ const FLAGS = {
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
   repro: ['state', 'phase', 'file'],
+  symptom: ['state'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
   config: ['state', 'max-agents-total'],
@@ -170,7 +171,7 @@ function cmdInit(o) {
   const repo = path.resolve(need(o, 'repo'))
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
   const mode = o.mode || 'full'
-  if (!['before', 'full', 'repro'].includes(mode)) throw fail(`--mode は before・full・repro のどれか: ${mode}`)
+  if (!['before', 'full', 'repro', 'symptom'].includes(mode)) throw fail(`--mode は before・full・repro・symptom のどれか: ${mode}`)
   if (mode === 'before') requireTestsDone(stateArg)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
   // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
@@ -185,6 +186,7 @@ function cmdInit(o) {
     const L = newLedger({ mode, repo, checks, test, roles, config })
     syncState(L, stateArg)
     const added = addReproFindings(L, findings)
+    if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
     H.init(L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
@@ -374,8 +376,9 @@ function runBefore(H, plan, exec) {
 function runAfter(H, plan, exec) {
   const why = runBase(H, plan, exec)
   if (why) return { why, results: [] }
-  const pins = new Set(plan.pins)
-  const results = plan.T.filter((f) => pins.has(f.path)).map((f, i) => {
+  // 実装の後に通ることが期待のファイル: 固定のファイル（#327）と再現のファイル（#328）。
+  const afters = new Set(plan.afters)
+  const results = plan.T.filter((f) => afters.has(f.path)).map((f, i) => {
     restore(H, plan, f.path)
     const name = `p${i + 1}`
     const r = exec(name)
@@ -437,7 +440,7 @@ function cmdRunTests(o) {
     L.test_seq += 1
     P.run = L.test_seq
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -517,6 +520,12 @@ function cmdRunTests(o) {
 // ---------------- ingest / closeWave ----------------
 const progressOf = () => 'submits'
 
+// 再現キューの項目 id の結果が無いか、今の鍵（症状は goal の版、それ以外は実装の指紋）と違う。
+const reproStale = (L, id) => {
+  const f = arr(L.repro_queue).find((x) => x.id === id)
+  return !L.repro_results[id] || !f || L.repro_results[id].key !== reproKeyOf(L, f)
+}
+
 function closeWave(L, info = {}) {
   const P = L.pending
   if (!P) return
@@ -551,7 +560,7 @@ function closeWave(L, info = {}) {
           if (env) L.env_tries.e2e = (L.env_tries.e2e || 0) + 1
           addEvent(L, { stage: 'e2e', kind: 'verify_failed', text: '通しの実行が取ったまま提出されなかった' })
         }
-      } else if (P.step === 'repro' && (!L.repro_results[tid] || L.repro_results[tid].key !== L.impl_key)) {
+      } else if (P.step === 'repro' && reproStale(L, tid)) {
         L.repro_tries[tid] = (L.repro_tries[tid] || 0) + 1
         if (env) L.env_tries[tid] = (L.env_tries[tid] || 0) + 1
         addEvent(L, { stage: 'repro', kind: 'verify_failed', text: `指摘 ${tid} の再現が取ったまま提出されなかった`, ref: tid })
@@ -634,7 +643,7 @@ function cmdClaim(o) {
       const planned = arr((P.plan || {})[w.id]).filter((id) => {
         if (done.has(id)) return false
         if (P.step === 'e2e') return !L.e2e_run || L.e2e_run.key !== L.impl_key
-        if (P.step === 'repro') return !L.repro_results[id] || L.repro_results[id].key !== L.impl_key
+        if (P.step === 'repro') return reproStale(L, id)
         return false
       })
       if (!planned.length) {
@@ -880,8 +889,27 @@ function cmdConfig(o) {
 function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')) } }
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
+// 既にある台帳に、設計の前の症状の再現（#328）を頼む。goal の再現の基準を再現キューへ足し、mode を symptom にする。
+function cmdSymptom(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.pending) {
+      if (L.mode === 'symptom') return { ok: true, mode: 'symptom', pending: L.pending.step }
+      throw fail(`未回収の呼び出し（pending）が開いているため symptom を頼めない（mode が ${L.mode}）`)
+    }
+    syncState(L, stateArg)
+    const added = addSymptomItems(L, readContract(stateArg, KIND.GOAL))
+    L.mode = 'symptom'
+    L.stopped = null
+    persist(H, L)
+    return { ok: true, mode: 'symptom', queued: added.length }
+  })
+}
+
 const COMMANDS = {
-  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'),
+  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
