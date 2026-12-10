@@ -272,6 +272,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く） |
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
 | `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
+| `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
+| `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`。S4 で登録） |
 
 **goal の契約（`goal.json`）。**
 

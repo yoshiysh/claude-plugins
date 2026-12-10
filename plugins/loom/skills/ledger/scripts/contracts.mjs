@@ -539,6 +539,43 @@ export const TRIAGE_STATUS_SCHEMA = statusSchema({
   check_findings: int0,
 })
 
+// flow の契約（docs/design/prd-spec-split.md「スキルの一覧」の flow、「契約ファイルと照合の連鎖」）。旧 prd-spec の flow 台帳の移し先。
+// 欄は閉じた object で、持てない欄は欄ごと消す（null は受けない: 欄が無いことが「消した」状態）。型・effect・obtain は文字列のままにして、
+// 値の誤りは flow の検査（flow-core.mjs の符号）が指摘に変える。
+const FLOW_SOURCE = obj({ input: str, decision: str, open: str }, ['input', 'decision', 'open'])
+const FLOW_SOURCES = { anyOf: [FLOW_SOURCE, list(FLOW_SOURCE)] }
+const FLOW_ELEMENT = obj({
+  id: text, type: str, kind: str, label: str,
+  next: list(text), source: FLOW_SOURCES,
+  branches: list(obj({ value: str, next: str }, ['next'])),
+  inputs: list(obj({ name: str, values: list(str), from: str, unknown: str }, ['unknown'])),
+  cases: list(obj({ when: list(obj({ name: str, value: str })), else: bool, branch: str, source: FLOW_SOURCES }, ['else', 'source'])),
+  constraints: list(text),
+  obtain: str, effect: str,
+  on_fail: obj({ as: str, source: FLOW_SOURCES }, ['source']),
+  obtain_source: FLOW_SOURCES,
+}, ['next', 'source', 'branches', 'inputs', 'cases', 'constraints', 'obtain', 'effect', 'on_fail', 'obtain_source'])
+export const FLOW_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  kinds: list(obj({ name: text, definition: text })),
+  closure: text,
+  elements: list(FLOW_ELEMENT),
+  open: list(obj({ id: { type: 'string', pattern: /^O-F\d+$/ }, text, searched: str, targets: list(text), kind: { type: 'string', enum: ['invariant'] } }, ['targets', 'kind'])),
+})
+export const FLOW_STATUS_SCHEMA = statusSchema({
+  flow_digest: orNull(text),
+  decisions_digest: orNull(text),
+  resolutions_digest: orNull(text),
+  rewritten: list(text),
+  restored: bool,
+  notices: list(str),
+  findings: int0,
+  routes: list(obj({ code: text, route: { type: 'string', enum: ['framer_only', 'either', 'unknown'] }, ids: list(str) })),
+  lint: int0,
+  check_rework: int0,
+  phase: { type: 'string', enum: ['draft', 'lint', 'done'] },
+})
+
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -560,6 +597,8 @@ export const REGISTRY = Object.freeze([
   { kind: 'TRIAGE', dir: 'triage', file: 'triage.json', schema: TRIAGE_SCHEMA, status: false },
   { kind: 'TRIAGE_DECISIONS', dir: 'triage', file: 'decisions.json', schema: TRIAGE_DECISIONS_SCHEMA, status: false },
   { kind: 'TRIAGE_STATUS', dir: 'triage', file: 'status.json', schema: TRIAGE_STATUS_SCHEMA, status: true },
+  { kind: 'FLOW', dir: 'flow', file: 'flow.json', schema: FLOW_SCHEMA, status: false },
+  { kind: 'FLOW_STATUS', dir: 'flow', file: 'status.json', schema: FLOW_STATUS_SCHEMA, status: true },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
