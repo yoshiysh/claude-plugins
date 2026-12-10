@@ -57,7 +57,7 @@
 
 ## 判断ログ
 
-`init`（mode 選択）・`answer`・`dismiss`・`config` の司令塔の判断を `ledger` の `H.log(...)` で 1 行ずつ記録する。
+`init`（mode 選択）・`answer`・`dismiss`・`config` の司令塔の判断を `ledger` の `H.decide(L, ...)` で、出来事（種類 `decision_<kind>`）と判断ログの行を対にして記録する。
 
 ## description の競合解消
 

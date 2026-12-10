@@ -440,11 +440,15 @@ function numericNotes(L, snap) {
   for (const x of numericAfterState(snap.goal, v).inconclusive) notes.push(`数値の基準 ${x.id} が実装の後に判断不能（${reasonText(x.reasons)}）。合格に数えていない`)
   return notes
 }
+// retro の再発を止める提案（routes.json の prevent）。当てず、報告に載せるだけ（利用者が採るか決める。#332）。
+export const preventNotes = (routesDoc) => arr(routesDoc && routesDoc.prevent).map((p) =>
+  `再発を止める提案（${p.level}。出来事 ${p.event_id}、同じ原因の過去の差し戻し ${p.recurrences} 回）: ${p.proposal}${p.cheap_signal ? `。安く常に出す信号: ${p.cheap_signal}` : ''}`)
 const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
   ...skippedSymptomNotes(L, snap),
   ...numericNotes(L, snap),
   ...experimentNotes(snap),
+  ...preventNotes(snap.retroRoutes),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 

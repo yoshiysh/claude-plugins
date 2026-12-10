@@ -276,3 +276,40 @@ test('readable_files が空の意図でも確認役の引用不一致で unverif
   const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
   assert.equal(ans.judgments[0].confirm.verdict, 'unverifiable')
 })
+
+// ---------------- 再発を止める提案の依頼（#332） ----------------
+
+const PREV = { level: 'lint', proposal: '終了状態の取りうる値を列挙する検査を足す', evidence_event: 'E1', why_not_higher: '型では表せない', deep_dig: false, cheap_signal: null }
+const exam = (extra = {}) => ({ verdict: 'supported', summary: 'エラー分岐の返り値が 1 だった', quote: '終了状態 2 の仕様に対して 1 を返した', support: ['E1'], layer: '実装', added_findings: [], ...extra })
+const confirmAgree = () => ({ verdict: 'agree', quote: '終了状態 2 の仕様に対して 1 を返した', reason: '根拠と一致する', layer: '実装' })
+const planOnce = () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している', layer: '実装' }] })
+
+test('prevention_guide を載せた問いなら、仮説の意図の guide に依頼が載り、exam の prevention が答えに入る', async (t) => {
+  const s = setup(t, { owner: 'retro', query: () => unseededQuery({ prevention_guide: '層は structure > type の順' }) })
+  let guide = null
+  const r = await s.drive({
+    plan: planOnce,
+    exam: ({ inputs }) => { guide = inputs.intent.guide; return exam({ prevention: PREV }) },
+    confirm: confirmAgree,
+  })
+  assert.equal(r.stop.stop, 'complete')
+  assert.match(guide, /prevention/)
+  assert.match(guide, /structure > type/)
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.deepEqual(ans.judgments[0].prevention, PREV)
+})
+
+test('prevention_guide が無い問いでは依頼せず、exam が prevention を返すと拒み、再試行で外せば受理する（0 回余分に起動しない）', async (t) => {
+  const s = setup(t, { owner: 'retro', query: () => unseededQuery() })
+  let guide = null
+  let n = 0
+  const r = await s.drive({
+    plan: planOnce,
+    exam: ({ inputs }) => { guide = inputs.intent.guide; n += 1; return n === 1 ? exam({ prevention: PREV }) : exam() },
+    confirm: confirmAgree,
+  })
+  assert.equal(r.stop.stop, 'complete')
+  assert.doesNotMatch(guide, /prevention/)
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.equal('prevention' in ans.judgments[0], false)
+})

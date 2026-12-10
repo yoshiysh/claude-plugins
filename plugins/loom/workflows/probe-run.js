@@ -133,7 +133,7 @@ query の inputs の facts（出来事・根拠の事実）と plan_guide から
 結果は { intents: [{ basis: [事実の id], hypothesis: 仮説の文, layer: ${ROUTE_LAYERS.join('|')}, look_at: [見る対象] }] }。`,
   exam: `#### kind: exam（意図の束の判定）
 claim は開いた意図の束を返す。各意図の inputs（query で取得）の guide・verdicts（閉集合）・basis・related・readable_files に従って判定する。
-結果は { verdict, summary, quote, support?: [事実の id], obligation?, layer?, added_findings?: [{ claim, quote, layer, obligation?, severity, confidence, claim_kind, evidence_level, locations: [{ unit?, quote }] }] }。
+結果は { verdict, summary, quote, support?: [事実の id], obligation?, layer?, prevention?: { level, proposal, evidence_event, why_not_higher?, deep_dig?, cheap_signal? }（guide が求めたときだけ）, added_findings?: [{ claim, quote, layer, obligation?, severity, confidence, claim_kind, evidence_level, locations: [{ unit?, quote }] }] }。
 verdict は必ずその意図の verdicts の中から選ぶ。`,
   judge: `#### kind: judge（別モデルによる確認・束ね）
 担当の kind が confirm なら、対象の判定を本文に当たって確かめ { verdict: agree|disagree|unverifiable, quote, reason, obligation?, layer?, claim_kind?, evidence_level? } を返す（引用が本文に逐語でなければ unverifiable として受理される）。

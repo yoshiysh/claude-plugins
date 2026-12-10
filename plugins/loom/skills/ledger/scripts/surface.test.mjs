@@ -37,12 +37,14 @@ const EXPECTED = {
     'GH_REPO_RE',
     // 単位の不確かさの段（design の references/design.md「方式設計の対案と不確かな単位（#331）」）。
     'UNCERTAINTY',
+    // 再発を止める提案の層の順と形の照合（retro の references/design.md「再発を止める提案（#332）」）。
+    'PREVENT_LEVELS', 'preventionProblems',
   ],
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'copyIn', 'removeOwn', 'appendOwn', 'writeLauncher', 'resultPath',
-  'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'retract',
+  'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'decide', 'retract',
 ]
 
 test('Goal の照合済み版は完了時に同じ契約版だけを受理する', () => {

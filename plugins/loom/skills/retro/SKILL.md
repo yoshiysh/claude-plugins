@@ -1,7 +1,7 @@
 ---
 name: retro
 description: >
-  audit と目標〜検証の 5 スキル（goal・design・test・implement・verify）の status 契約からまだ振り返っていない悪かった出来事・指摘・群を集めて loom:probe にかけ、
+  audit と目標〜検証の 5 スキル（goal・design・test・implement・verify）の status 契約と、loom の司令塔の判断の出来事（文脈の事実）からまだ振り返っていない悪かった出来事・指摘・群を集めて loom:probe にかけ、
   受理した原因から戻す先の層と単位を静的に決めて契約ファイル（out/retro/routes.json）を返す振り返り専用のスキル。
   同じ原因の鍵・同じ関門での差し戻しが 2 回落ちた場合は、3 回目の差し戻しを書かずに前提を確かめる問いを loom:probe にかける。
   「この検査や実行の失敗を振り返って、どの層から直すべきか返して」のような依頼と、loom が各段の振り返りを呼ぶときに使うこと
@@ -24,6 +24,8 @@ disable-model-invocation: true
 
 - `retro` は判断の役（Workflow）を持たず、出来事の収集・原因の層への静的な写し・同じ前提の再発検出だけを行う。判断は全て probe に委ねる。
 - 振り返った出来事の印と差し戻し履歴は `retro` 自身の台帳に持ち、他のスキルの台帳は書き換えない。
+- 司令塔の判断（loom の status の `decision_` の出来事）は悪かった出来事に数えず、文脈の事実として問いに添える。原因が判断なら層は 進め方 で、`notes` に行く。
+- 支持した原因には、再発を止める提案（`routes.json` の `prevent`）を添える。戻し先は変えず、loom は当てずに報告に載せる。
 
 ## 手順
 

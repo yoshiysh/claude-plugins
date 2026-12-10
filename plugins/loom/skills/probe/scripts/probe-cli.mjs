@@ -441,11 +441,11 @@ function cmdSubmit(o) {
           const lookHint = lookAt.length ? ` 見る対象: ${lookAt.join('、')}。` : ''
           L.intents.push({
             id, key: sha(canon([raw.basis, raw.hypothesis])).slice(0, 16), kind: 'hypothesis',
-            guide: `仮説「${raw.hypothesis}」（推定層: ${raw.layer}）を根拠から確かめる。${lookHint}verdict は supported（仮説を支持し原因を確定）または refuted（仮説を退ける）。`,
+            guide: `仮説「${raw.hypothesis}」（推定層: ${raw.layer}）を根拠から確かめる。${lookHint}verdict は supported（仮説を支持し原因を確定）または refuted（仮説を退ける）。${L.prevention_guide ? ` supported のときは、結果に prevention を添える。${L.prevention_guide}` : ''}`,
             verdicts: ['supported', 'refuted'],
             verify: { mode: 'all', confirm_guide: '仮説と根拠を本文に照らして確かめ、agree・disagree・unverifiable で答える。' },
             basis: [...raw.basis], related: [], omitted: 0, omitted_ids: [], omitted_more: 0, same_location: [],
-            obligation: null,
+            obligation: null, prevention: !!L.prevention_guide,
             readable_files: L.units.map(({ id: uid, file, start, end }) => ({ id: uid, file, start, end })),
             state: 'open', tries: 0, reason: null, exam: null, confirm: null, round: L.plan.rounds, planned_layer: raw.layer,
           })

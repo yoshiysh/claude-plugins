@@ -155,3 +155,15 @@ test('settleRound と decide: 計画ありモードで受理が増えない巡�
   assert.equal(ans.bundle_id, 'b3')
   assert.deepEqual(ans.judgments, [])
 })
+
+test('checkExamResult: prevention は依頼した意図だけが返せ、形は preventionProblems で照らす', () => {
+  const read = () => ''
+  const base = { verdict: 'keep', summary: '一致した', quote: 'x' }
+  const it = mkIntent('I1', { prevention: true })
+  const good = { level: 'type', proposal: 'p', evidence_event: 'E1', why_not_higher: '構造は不可', deep_dig: false, cheap_signal: null }
+  assert.equal(checkExamResult(it, { ...base, prevention: good }, read, ['x']).length, 0)
+  assert.ok(checkExamResult(it, { ...base, prevention: { ...good, level: 'docs' } }, read, ['x']).some((x) => x.includes('prevention')))
+  assert.ok(checkExamResult(it, { ...base, prevention: { ...good, why_not_higher: null } }, read, ['x']).some((x) => x.includes('why_not_higher')))
+  assert.ok(checkExamResult(mkIntent('I2'), { ...base, prevention: good }, read, ['x']).some((x) => x.includes('依頼していない')))
+  assert.equal(checkExamResult(mkIntent('I2'), base, read, ['x']).length, 0)
+})

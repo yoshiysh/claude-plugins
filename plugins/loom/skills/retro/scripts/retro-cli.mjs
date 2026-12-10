@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
-  applyProbeAnswer, buildPremiseQuery, buildRetroQuery, causeKeyOf, collectFromAuditStatuses, collectFromOtherStatuses, collectRawEvents,
+  applyProbeAnswer, buildPremiseQuery, buildRetroQuery, causeKeyOf, collectDecisions, collectFromAuditStatuses, collectFromOtherStatuses, collectRawEvents,
   computeRoutes, coveredBy, dueEvents, layerOf, ledgerProblems, needsPremiseCheck, newLedger, statusOf,
 } from './retro-core.mjs'
 
@@ -45,6 +45,8 @@ const persist = (H, L) => { H.save(L); H.writeContract(STATUS_FILE, statusOf(L))
 
 function collectAllStatuses(L, stateArg) {
   collectFromAuditStatuses(L, listContracts(stateArg, KIND.AUDIT_STATUS))
+  // 司令塔の判断の出来事は文脈の事実として集める（悪かった出来事には入れない）。loom の status は decision_ の出来事だけを読む。
+  collectDecisions(L, [{ gate: 'loom', data: readContract(stateArg, KIND.LOOM_STATUS) }])
   collectFromOtherStatuses(L, [
     { gate: 'goal', data: readContract(stateArg, KIND.GOAL_STATUS) },
     { gate: 'design', data: readContract(stateArg, KIND.DESIGN_STATUS) },
@@ -68,7 +70,7 @@ function cmdInit(o) {
     H.init(L)
     H.writeContract(STATUS_FILE, statusOf(L))
   })
-  return { ok: true, state: path.resolve(stateArg), collected: L.collected.length }
+  return { ok: true, state: path.resolve(stateArg), collected: L.collected.length, decisions: L.decisions.length }
 }
 
 function cmdNext(o) {
@@ -95,7 +97,7 @@ function cmdNext(o) {
 
     const due = dueEvents(L)
     if (!due.length) {
-      const routes = L.last_routes || { schema: 1, cycle: L.cycle, routes: [], human: [], notes: [] }
+      const routes = L.last_routes || { schema: 1, cycle: L.cycle, routes: [], human: [], notes: [], prevent: [] }
       H.writeContract(ROUTES_FILE, routes)
       L.stopped = { stop: 'complete', reasons: ['振り返るべき未処理の出来事は無い'] }
       persist(H, L)
@@ -124,7 +126,7 @@ function cmdNext(o) {
     if (uncovered.length) {
       const q = buildRetroQuery(L, uncovered)
       H.writeContract(q.query_file, q.data)
-      L.pending_bundle = { id: q.bundle_id, mode: q.mode, query_file: q.query_file, answer_file: q.answer_file, event_ids: q.event_ids, cause_keys: [] }
+      L.pending_bundle = { id: q.bundle_id, mode: q.mode, query_file: q.query_file, answer_file: q.answer_file, event_ids: q.event_ids, decision_ids: q.decision_ids, cause_keys: [] }
       L.stopped = null
       persist(H, L)
       return { step: 'probe', mode: 'retro', bundle_id: q.bundle_id, query_file: q.query_file, answer_file: q.answer_file }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  FAILURE_EVENT_KINDS, PROCESS_KINDS, causeKeyOf, collectFromAuditStatuses, collectFromOtherStatuses, computeRoutes, coveredBy, dueEvents, layerOf, needsPremiseCheck, newLedger,
+  DECISIONS_IN_QUERY, FAILURE_EVENT_KINDS, PROCESS_KINDS, applyProbeAnswer, buildRetroQuery, causeKeyOf, collectDecisions, collectFromAuditStatuses, collectFromOtherStatuses, computeRoutes, coveredBy, dueEvents, layerOf, needsPremiseCheck, newLedger,
 } from './retro-core.mjs'
 
 test('layerOf: 振り返りの原因は層を上げられるが下げられない、PROCESS_KINDS は進め方', () => {
@@ -122,4 +122,90 @@ test('collectFromOtherStatuses: 同じ本文の test_failed が 2 回 unit_test 
   const prem = needsPremiseCheck(L, due3)
   assert.equal(prem.length, 1, '3 回目は前提を確かめる')
   assert.equal(prem[0].event.id, 'verify:c3:E3')
+})
+
+// ---------------- 再発を止める提案と司令塔の判断（#332） ----------------
+
+const dec = (n, extra = {}) => ({ id: `E${n}`, cycle: 1, stage: 'decision', kind: 'decision_mode', text: `mode ${n}`, ref: null, unit: null, ...extra })
+
+test('collectDecisions: decision_ の出来事だけを L.decisions に <gate>:c<周>:<id> で貯め、二重に足さず、悪かった出来事（collected）には入れない', () => {
+  const L = newLedger()
+  const entries = [{ gate: 'loom', data: { events: [dec(1), dec(2, { kind: 'agent_missing' }), dec(3, { kind: 'decision_answer', cycle: 2 })] } }, { gate: 'design', data: null }]
+  assert.equal(collectDecisions(L, entries), 2)
+  assert.deepEqual(L.decisions.map((d) => [d.id, d.gate, d.kind, d.cycle]), [['loom:c1:E1', 'loom', 'decision_mode', 1], ['loom:c2:E3', 'loom', 'decision_answer', 2]])
+  assert.equal(collectDecisions(L, entries), 0)
+  assert.equal(L.collected.length, 0)
+})
+
+test('buildRetroQuery: 判断は type decision の事実として新しい順に DECISIONS_IN_QUERY 件まで添え、超えた件数を plan_guide に書く。prevention_guide を載せ、判断の id を束に残す', () => {
+  const L = newLedger()
+  const many = Array.from({ length: DECISIONS_IN_QUERY + 3 }, (_, i) => dec(i + 1))
+  collectDecisions(L, [{ gate: 'loom', data: { events: many } }])
+  const due = [{ id: 'E1', gate: 'g', kind: 'finding', text: 'x', layer: '実装', unit: null, test: false, groups: [] }]
+  const q = buildRetroQuery(L, due)
+  const ds = q.data.facts.filter((f) => f.type === 'decision')
+  assert.equal(ds.length, DECISIONS_IN_QUERY)
+  assert.equal(ds[0].id, `loom:c1:E${DECISIONS_IN_QUERY + 3}`, '新しい順')
+  assert.match(q.data.plan_guide, /3 件/)
+  assert.ok(q.data.prevention_guide.length > 0)
+  assert.deepEqual(q.decision_ids, ds.map((f) => f.id))
+})
+
+test('applyProbeAnswer: 不正な prevention は提案だけ採らず（事実に理由を残し）原因は取り込む', () => {
+  const L = newLedger()
+  L.pending_bundle = { id: 'b1', mode: 'retro', query_file: 'q', answer_file: 'a', event_ids: ['E1'], decision_ids: [], cause_keys: [] }
+  const ans = { bundle_id: 'b1', judgments: [{ intent_id: 'I1', verdict: 'supported', summary: 's', basis: ['E1'], layer: '実装', confirm: null, prevention: { level: 'docs', proposal: 'p', evidence_event: 'E1' } }] }
+  const r = applyProbeAnswer(L, ans)
+  assert.deepEqual(r.problems, [])
+  assert.equal(L.facts.length, 1)
+  assert.equal(L.facts[0].prevention, undefined)
+  assert.ok(L.facts[0].prevention_rejected.some((m) => m.includes('level')), L.facts[0].prevention_rejected.join('/'))
+  assert.equal(L.rounds, 1)
+})
+
+test('computeRoutes: 層「目標」の事実と判断の事実が同じ出来事を覆うとき、層は上げられ下げられない（goal へ上がる）', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
+  const e1 = { id: 'E1', gate: 'g', kind: 'finding', text: '誤り', layer: '実装', unit: 'U1', test: false, groups: [] }
+  L.collected.push(e1)
+  L.decisions.push({ id: 'g:c1:E9', gate: 'g', kind: 'decision_mode', text: 'm', cycle: 1 })
+  L.facts.push({ id: 'F1', basis: ['E1', 'g:c1:E9'], cause: '判断', layer: '進め方', intent_id: 'I1' })
+  L.facts.push({ id: 'F2', basis: ['E1'], cause: '目標の欠陥', layer: '目標', intent_id: 'I2' })
+  const out = computeRoutes(L, [e1])
+  assert.equal(out.routes[0].target, 'goal')
+})
+
+test('computeRoutes: 出来事自身の層が「目標」なら、判断だけを根拠にする事実でも notes に下げず goal へ上げる', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
+  const e1 = { id: 'E1', gate: 'g', kind: 'finding', text: '方針の誤り', layer: '目標', unit: 'U1', test: false, groups: [] }
+  L.collected.push(e1)
+  L.decisions.push({ id: 'g:c1:E9', gate: 'g', kind: 'decision_mode', text: 'm', cycle: 1 })
+  L.facts.push({ id: 'F1', basis: ['E1', 'g:c1:E9'], cause: '判断', layer: '進め方', intent_id: 'I1' })
+  assert.equal(computeRoutes(L, [e1]).routes[0].target, 'goal')
+})
+
+test('computeRoutes: 同じ提案つきの事実が複数の出来事を覆っても、提案は 1 件だけ出す', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
+  const es = ['E1', 'E2'].map((id) => ({ id, gate: 'g', kind: 'finding', text: '誤り', layer: '実装', unit: 'U1', test: false, groups: [] }))
+  L.collected.push(...es)
+  L.facts.push({ id: 'F1', basis: ['E1', 'E2'], cause: '原因', layer: '実装', intent_id: 'I1', prevention: { level: 'structure', proposal: 'p', evidence_event: 'E1', why_not_higher: null, cheap_signal: null, deep_dig: false } })
+  assert.equal(computeRoutes(L, es).prevent.length, 1)
+})
+
+test('computeRoutes: prevent の recurrences は同じ原因の鍵の過去の差し戻し回数（回数で提案を絞らない）', () => {
+  const L = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
+  const e = { id: 'E1', gate: 'g', kind: 'finding', text: '誤り', layer: '実装', unit: 'U1', test: false, groups: [] }
+  L.collected.push(e)
+  const ck = causeKeyOf(e, '実装')
+  L.route_history[ck] = 1
+  L.facts.push({ id: 'F1', basis: ['E1'], cause: '原因', layer: '実装', intent_id: 'I1', prevention: { level: 'lint', proposal: 'p', evidence_event: 'E1', why_not_higher: 'w', cheap_signal: null, deep_dig: false } })
+  const out = computeRoutes(L, [e])
+  assert.equal(out.prevent.length, 1)
+  assert.equal(out.prevent[0].recurrences, 1)
+  assert.deepEqual(out.prevent[0].basis, ['F1'])
+  assert.equal(L.route_history[ck], 2)
+  // 1 回目（過去 0 回）でも提案は出る。
+  const L2 = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
+  L2.collected.push(e)
+  L2.facts.push({ ...L.facts[0] })
+  assert.equal(computeRoutes(L2, [e]).prevent[0].recurrences, 0)
 })
