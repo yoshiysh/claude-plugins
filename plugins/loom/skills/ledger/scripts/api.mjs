@@ -1,11 +1,12 @@
 // ledger の公開 API（references/api.md「公開 API」）。兄弟のスキルが import してよいのはこの file だけで、名前つきの静的な import で読む。
 // export は SURFACE の 4 つの類（bind・read・kinds・pure）のどれか 1 つに入る。
+import { makeWorkspace } from './workspace.mjs'
 import { LedgerError, checkRel, contentHash, makeStore, readLatestOwn } from './store.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
 } from './calls.mjs'
-import { CRITERION_KINDS, GH_REPO_RE, KIND, attachedEntry, checkContract, entryFor, listContracts, readAttached, readContract } from './contracts.mjs'
+import { CRITERION_KINDS, GH_REPO_RE, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
 import { readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, LAYER_MAP, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
@@ -64,7 +65,12 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
   })
 }
 
-export { readContract, listContracts, readAttached, readLog, readLatestOwn, KIND }
+// 持ち主（metaUrl から導く）の置き場の workspace（references/api.md「bind」の openWorkspace）。openLedger と同じ持ち主・同じ stateDir を開く。
+export function openWorkspace(metaUrl, stateDir, opts = {}) {
+  return makeWorkspace(makeStore(metaUrl, stateDir, opts))
+}
+
+export { readContract, listContracts, readAttached, readLog, readLatestOwn, KIND, probeQueryKinds }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
@@ -178,11 +184,11 @@ export {
 
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
-  bind: Object.freeze(['openLedger', 'readLatestOwn']),
+  bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE',

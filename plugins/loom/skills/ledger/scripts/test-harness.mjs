@@ -134,7 +134,7 @@ export function copyLedger(skillDir) {
 
 // 兄弟の fixture スキルの file の中身。ledger の api.mjs を文字列の literal の指定子で、名前つきで import し、body を流して結果を標準出力の JSON で返す。
 // body は async 関数の本体で、input（argv[2] の JSON）を読める。openLedger の第 1 引数には import.meta.url をそのまま書く。
-export const fixtureText = (body) => `import { openLedger, readContract, listContracts, readLog, KIND, LedgerError } from '../../ledger/scripts/api.mjs'
+export const fixtureText = (body) => `import { openLedger, openWorkspace, readContract, listContracts, readLog, KIND, LedgerError } from '../../ledger/scripts/api.mjs'
 const input = JSON.parse(process.argv[2] || '{}')
 try {
   const out = await (async () => {

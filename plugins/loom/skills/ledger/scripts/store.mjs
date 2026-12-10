@@ -310,7 +310,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     const f = within(own(), rel)
     let mode = null
     try { const st = lstatSync(f); if (st.isFile()) mode = st.mode & 0o7777 } catch { /* 無ければ既定の mode */ }
-    writeAtomic(f, String(text), { mode })
+    writeAtomic(f, Buffer.isBuffer(text) ? text : String(text), { mode })
   }
   const linkOwn = (srcRel, dstRel) => {
     const dir = own()
