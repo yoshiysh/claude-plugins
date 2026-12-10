@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
+  C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
   ARCH_KEY, attachedDoc, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
@@ -424,6 +424,7 @@ function cmdQuery(o) {
             ...base,
             input_paths: archInputsOf(L),
             cover_ids: coverIdsOf(L),
+            uncertainty_levels: uncertaintyLevels(),
             repro_ids: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
             baseline: L.baseline,
             previous: L.arch ? path.join(docsDir, ARCH_KEY) : null,

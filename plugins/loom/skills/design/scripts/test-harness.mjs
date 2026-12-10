@@ -90,14 +90,23 @@ export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs':
 
 export function defaultArch(inputs) {
   return {
+    alternatives: {
+      chosen: 'A',
+      options: [
+        { id: 'A', summary: '検証と入口を 2 単位に分ける', units: ['U1', 'U2'], split: '検証は U1、CLI の入口は U2', state_owner: '結果コードは U1 だけが持つ', ways: 'トークンの検証は U1 の 1 つ', caller_knows: 'U2 は結果コードだけを知る' },
+        { id: 'B', summary: '1 つの単位に全てを置く', units: ['U1'], split: '分けずに 1 つの単位に置く', state_owner: '入口が結果を持つ', ways: '検証の仕方が入口に混ざる', caller_knows: '呼び出し側が検証の内部を知る' },
+      ],
+      lost_on: ['caller_knows'],
+      rejected_reason: '分けないと入口が検証の内部を知ることになる',
+    },
     units: [
       {
         id: 'U1', kind: 'code', title: 'トークン検証', responsibility: 'トークン文字列を検証し結果コードを返す',
-        paths: ['src/auth.mjs'], tests: ['src/auth.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/auth.mjs'], tests: ['src/auth.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '',
       },
       {
         id: 'U2', kind: 'code', title: 'CLI 入口', responsibility: '引数を解析し U1 の結果を終了状態へ写す',
-        paths: ['src/cli.mjs'], tests: ['src/cli.test.mjs'], pins: [], repros: [], test_uses: ['src/auth.mjs'], depends_on: ['U1'], covers: ['D1'],
+        paths: ['src/cli.mjs'], tests: ['src/cli.test.mjs'], pins: [], repros: [], test_uses: ['src/auth.mjs'], depends_on: ['U1'], covers: ['D1'], uncertainty: 'low', uncertain_about: '',
       },
     ],
     contracts: [

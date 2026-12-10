@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, workflowSource,
+  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, UNCERTAINTY, addEvent, lineOf, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('implement-run.js', import.meta.url)
@@ -92,6 +92,7 @@ export function syncContracts(L, design, testStatus = null) {
       test_uses: [...arr(u.test_uses)],
       depends_on: [...arr(u.depends_on)],
       covers: [...arr(u.covers)],
+      uncertainty: u.uncertainty,
       file: u.file,
       design_hash: u.design_hash,
       tests_for: ts ? ts.tests_for : null,
@@ -111,7 +112,43 @@ export function syncContracts(L, design, testStatus = null) {
 }
 
 export const missingTests = (L) => unitList(L).filter((u) => u.kind === 'code' && u.tests_for !== u.design_hash)
-export const implPending = (L) => unitList(L).filter((u) => u.design_hash && u.impl_for !== u.design_hash && (u.kind === 'doc' || u.tests_for === u.design_hash))
+const naturalId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })
+// 不確かさの段の重み（高いほど大きい）。閉集合の外（付いていない）は low と同じ。
+const rankOf = (u) => { const i = UNCERTAINTY.indexOf(u && u.uncertainty); return i < 0 ? 0 : UNCERTAINTY.length - 1 - i }
+
+// 未実装の単位の並び（#331。docs/design/loom.md「方式設計の対案と不確かな単位を先に」）。依存の順を守る範囲で、
+// 不確かさの高い単位と、その前提（推移的な依存先）を先に置く。入力は未実装の単位の配列で、各単位は { id, depends_on, uncertainty }。
+// 優先度 eff(u) = u と、u に推移的に依存する未実装の単位の最も高い段。準備ができた単位（依存先が未実装の中に無いか、並べ済み）から、
+// eff が高い順、次に自分の段が高い順、次に id の自然順で 1 つずつ取る。入力の順は結果に影響しない。
+export function implOrder(units) {
+  const byId = new Map(arr(units).map((u) => [u.id, u]))
+  const dependents = new Map([...byId.keys()].map((id) => [id, []]))
+  for (const u of byId.values()) for (const d of arr(u.depends_on)) if (byId.has(d)) dependents.get(d).push(u.id)
+  const eff = new Map()
+  const visiting = new Set()
+  const effOf = (id) => {
+    if (eff.has(id)) return eff.get(id)
+    if (visiting.has(id)) return rankOf(byId.get(id)) // 巡回は設計の拒否の対象。ここでは止めるだけ
+    visiting.add(id)
+    let m = rankOf(byId.get(id))
+    for (const v of dependents.get(id)) m = Math.max(m, effOf(v))
+    visiting.delete(id)
+    eff.set(id, m)
+    return m
+  }
+  const left = new Set(byId.keys())
+  const out = []
+  while (left.size) {
+    const ready = [...left].map((id) => byId.get(id)).filter((u) => arr(u.depends_on).every((d) => !left.has(d)))
+    const pool = ready.length ? ready : [...left].map((id) => byId.get(id)) // 巡回で準備ができた単位が無いときは残りを出す
+    pool.sort((a, b) => effOf(b.id) - effOf(a.id) || rankOf(b) - rankOf(a) || naturalId(a, b))
+    out.push(pool[0])
+    left.delete(pool[0].id)
+  }
+  return out
+}
+
+export const implPending = (L) => implOrder(unitList(L).filter((u) => u.design_hash && u.impl_for !== u.design_hash && (u.kind === 'doc' || u.tests_for === u.design_hash)))
 export const depsDone = (L, u) => arr(u && u.depends_on).every((d) => L.units[d] && L.units[d].impl_for === L.units[d].design_hash)
 export const implTodo = (L) => implPending(L).filter((u) => depsDone(L, u))
 
@@ -179,7 +216,8 @@ export const openHuman = (L) => {
 
 export function questionsOf(L) {
   const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）` }))
-  for (const u of implPending(L)) {
+  // 問いは id の自然順のまま（implOrder は着手の順で、利用者に見せる問いの順は変えない）。
+  for (const u of implPending(L).sort(naturalId)) {
     if ((u.tries || 0) >= MAX_ATTEMPTS) {
       qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の実装が試行上限に達した。answer で補足して再開する` })
     }

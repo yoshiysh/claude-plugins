@@ -16,7 +16,7 @@ const ev = [{ path: 'evidence/q2.log', description: '動かした出力' }]
 
 const problems = (q) => {
   const a = { ...defaultArch({}), questions: [q] }
-  return C.checkArch(a, { coverIds: ['AC1', 'D1'], inputs: [] }).filter((x) => x.includes('質問'))
+  return C.checkArch(a, { coverIds: ['AC1', 'D1'], inputs: [], uncertainty: ['high', 'medium', 'low'] }).filter((x) => x.includes('質問'))
 }
 
 test('問いの種類は閉じている: kind が無い・集合の外、種類に無い欄、outcomes と options の食い違いを静的に落とす', () => {

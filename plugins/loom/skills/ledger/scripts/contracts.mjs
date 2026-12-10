@@ -71,6 +71,8 @@ export function statusSchema(own = {}, optional = []) {
 const QUOTES = list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text }))
 const ITEM_ID = { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }
 const CITED = list(obj({ id: ITEM_ID, text, cites: QUOTES }))
+// 単位の不確かさの段（design の references/design.md「方式設計の対案と不確かな単位（#331）」）。高い方から並べる。意味の文は design のもの。
+export const UNCERTAINTY = Object.freeze(['high', 'medium', 'low'])
 // 受け入れ基準の種類の閉集合（goal の references/design.md「受け入れ基準の種類」）。種類ごとに、持つ欄の名前から欄の決まりへの object。
 // 欄 fail の決まりは op の閉集合だけ。種類の意味の文は goal のもので、ここは持たない。
 export const CRITERION_KINDS = Object.freeze({
@@ -269,6 +271,9 @@ export const DESIGN_SCHEMA = obj({
     test_uses: list(text),
     depends_on: list(text),
     covers: list(text),
+    // 並びだけに使う。design_hash と version に入れない（付け替えでテストと実装を古いと判じさせない）。
+    uncertainty: { type: 'string', enum: [...UNCERTAINTY] },
+    uncertain_about: str,
     design_hash: text,
     file: text,
     rounds: int0,

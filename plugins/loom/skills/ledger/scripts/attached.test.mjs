@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, LedgerError, openLedger, readAttached, readContract } from './api.mjs'
+import { KIND, LedgerError, UNCERTAINTY, openLedger, readAttached, readContract } from './api.mjs'
 import { DESIGN_DOCS, attachDesign, isLedgerError, makeState, skillFile, tmpRoot, validDesign, validGoal } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -183,4 +183,20 @@ test('writeContract は files に同じ名前を 2 度挙げた契約を書か�
 test('readAttached: 末尾が / の名前（同じファイルの別名）を拒む', (t) => {
   const { state } = written(t)
   assert.throws(() => readAttached(state, KIND.DESIGN, 'docs/U1.md/'), isLE)
+})
+
+// 単位の不確かさ（#331）: 段は UNCERTAINTY の閉集合で、無い・外の値の設計の契約は書けない。
+test('設計の契約: units[].uncertainty は UNCERTAINTY の段のどれかで、uncertain_about は文字列。無い・外の値は書けない', (t) => {
+  assert.deepEqual([...UNCERTAINTY], ['high', 'medium', 'low'])
+  const { W, state } = setup(t)
+  const c = attachDesign(W)
+  for (const u of c.units) assert.ok(UNCERTAINTY.includes(u.uncertainty))
+  W.writeContract('design.json', c)
+  assert.equal(readContract(state, KIND.DESIGN).units[0].uncertainty, c.units[0].uncertainty)
+  const bad = structuredClone(c)
+  bad.units[0].uncertainty = 'unknown'
+  assert.throws(() => W.writeContract('design.json', bad), /uncertainty/)
+  const missing = structuredClone(c)
+  delete missing.units[0].uncertain_about
+  assert.throws(() => W.writeContract('design.json', missing), /uncertain_about/)
 })

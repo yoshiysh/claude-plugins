@@ -218,3 +218,12 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - **CLI `experiment --state <stateDir>`。** 登録された verify の契約 `out/verify/experiments.json` を読む。`decided` は `option` が登録済みの `outcomes` の 1 つで、問いが開いている `experiment` のときだけ受け、答えを `{ target, kind: 'answer', text: option, by: 'experiment', observed, evidence }` として入れ、判断ログ（種類 `answer`、本文の先頭が `experiment <id> → <答え>（根拠: <path>）`。200 字で切るので答えと根拠を先頭に置く）に問い・答え・根拠を書く。`undecided` は項に印を付ける。結果が無い問いは何も変えない。答えにできない結果は拒まず、全体も止めない（全体を拒むと loom が同じ結果で呼び直し続けて進まない）。登録外の `option`・証拠の無い `decided` は `undecided` と同じに扱い、理由を event に残して利用者への問いにする（`rejected`）。台帳に無い id・`value` の問い・答え済みの問い・`undecided` 済みの問いは飛ばす（`skipped`。実験で `value` の問いに答えない最後の砦）。入れ直しで閉じた前の周の問い（`closed_human`）の結果も飛ばす。verify の契約は周をまたいで前の周の結果を残すので、飛ばさないと次の周で進まなくなる。
 - **`answer --replace true`。** 答え済みの `id` の答えを `by` の無い通常の答えで上書きし、`applyRework({ arch: true })` で方式設計を差し戻す。`--replace` が無ければ答え済みの `id` は従来どおり拒む。上書きされた実験の答えは `experiment_answers` から消える。前の周の答えの無い問い（`value`・`experiment`）は台帳から閉じる（id は `closed_human` に残り、event と判断ログに書く）。新しい周の方式設計が出し直す。答え済みの問いは出し直さない: 方式設計の入力の `answers` に問いの文面を載せ、`submitArch` は、空白を正規化した文面が答え済みの問いと同じ問いを拒む（「答え済みの問いを出し直さない」。言い換えられると通る限界がある）。
 - **呼び直し。** 答えを入れた後の `next` は、開いている項が無くなれば従来どおり arch 以降へ進む（`answers` は役の入力に載る）。
+
+## 方式設計の対案と不確かな単位（#331）
+
+全体の決定（対案の範囲・理由の形・試作を採らないこと・並びの規則）は docs/design/loom.md の [方式設計の対案と不確かな単位を先に（#331）](../../../../../docs/design/loom.md#方式設計の対案と不確かな単位を先に331)。ここは design の変更だけを書く。
+
+- **対案。** arch の返り値に `alternatives: { options, chosen, lost_on, rejected_reason }` を必ず持たせる。単位が 2 つ以上なら `options` は `A`・`B` の 2 案（`id`・`summary`・`units`・`split`・`state_owner`・`ways`・`caller_knows`）、1 つ以下なら 0 件。`checkArch`（`design-run.js` の `<checks>`）が、案の数、id の重複、`chosen` が案にない、欄が空、2 案の `split` か `summary` が正規化して同じ、選んだ案の `units` が提出した単位の id の集合と違う、`lost_on` が空・重複・閉集合（`state_owner`・`ways`・`caller_knows`）の外、`rejected_reason` が空、のどれかを落とす。言い換えは通る限界がある。
+- **置き場。** `submitArch` は `L.arch.alternatives` に入れ、`renderDesign` が `_architecture.md` の「方式の対案」の表に描く。`ledgerProblems` は台帳の形を確かめる。契約（`design.json`）には載せず、`design_hash` と `version` にも入れない。
+- **不確かさ。** arch の各単位は `uncertainty`（ledger の `UNCERTAINTY`: `high`・`medium`・`low`）を必ず持ち、`high`・`medium` は `uncertain_about`（何が分からないか）が空でない。`low` は空でよい。`unitFields`・`design_hash`・契約の `version` に入れない（付け替えでテストと実装を古いと判じさせない）。契約の単位の欄としては持つ（`DESIGN_SCHEMA`）。閉集合は CLI が `checkArch` の ctx と役の query の入力で渡す（役の指示に写さない）。
+- **起動数。** 増やさない。arch の波は architect の 1 行のまま（`alternatives.test.mjs`）。

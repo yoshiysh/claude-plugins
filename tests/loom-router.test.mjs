@@ -100,6 +100,8 @@ function designContract(goalVersion = 'gv1', version = 'dv1') {
       test_uses: [],
       depends_on: [],
       covers: ['G1'],
+      uncertainty: 'low',
+      uncertain_about: '',
       design_hash: `dh-${version}`,
       file: 'docs/U1.md',
       rounds: 0,

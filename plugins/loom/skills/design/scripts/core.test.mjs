@@ -7,10 +7,24 @@ const ROLES = {
   unit_designer: { model: 'opus', effort: 'medium', context_tokens: 1_000_000 },
 }
 
+const LEVELS = ['high', 'medium', 'low']
+const TWO_UNIT_ALTERNATIVES = {
+  chosen: 'A',
+  options: [
+    { id: 'A', summary: '計算と入口を 2 単位に分ける', units: ['U1', 'U2'], split: '計算は U1、入口は U2', state_owner: '結果は U1 だけが持つ', ways: '検証は U1 の 1 つ', caller_knows: 'U2 は結果コードだけを知る' },
+    { id: 'B', summary: '1 単位に全てを置く', units: ['U1'], split: '分けずに 1 つの単位に置く', state_owner: '結果を入口が持つ', ways: '検証の仕方が入口の中に混ざる', caller_knows: '呼び出し側が内部の状態を知る' },
+  ],
+  lost_on: ['caller_knows'],
+  rejected_reason: '単位を分けないと呼び出し側が内部の状態を知る必要がある',
+}
+
+// 単位を足し引きした方式設計で、選んだ案の units を提出した単位に合わせる（対案の照合は別のテスト）。
+const syncAlt = (a) => { const o = a.alternatives.options.find((x) => x.id === a.alternatives.chosen); if (o) o.units = a.units.map((u) => u.id); return a }
 const baseArch = () => ({
+  alternatives: structuredClone(TWO_UNIT_ALTERNATIVES),
   units: [
-    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'] },
-    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'] },
+    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' },
+    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' },
   ],
   contracts: [
     {
@@ -46,7 +60,7 @@ const baseSpec = (id = 'U1') => ({
 })
 
 test('checkArch: 正常な方式設計を通し、逆向き依存・祖先衝突・contracts/copies 違反を拒否する', () => {
-  const ctx = { coverIds: ['AC1'], inputs: [] }
+  const ctx = { coverIds: ['AC1'], inputs: [], uncertainty: LEVELS }
   assert.deepEqual(C.checkArch(baseArch(), ctx), [])
 
   // 逆向き test_uses
@@ -71,9 +85,9 @@ test('checkArch: 正常な方式設計を通し、逆向き依存・祖先衝突
 })
 
 test('checkArch: phase（landings）の束ね方を照らす', () => {
-  const ctx = { coverIds: ['AC1'], inputs: [] }
-  const has = (a, s) => C.checkArch(a, ctx).some((x) => x.includes(s))
-  const ok = (a) => assert.deepEqual(C.checkArch(a, ctx), [])
+  const ctx = { coverIds: ['AC1'], inputs: [], uncertainty: LEVELS }
+  const has = (a, s) => C.checkArch(syncAlt(a), ctx).some((x) => x.includes(s))
+  const ok = (a) => assert.deepEqual(C.checkArch(syncAlt(a), ctx), [])
 
   // 1 つの phase に全部、依存のある 2 つの phase は通る
   const one = baseArch()
@@ -83,13 +97,13 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
 
   // 互いに依存しない phase（trunk から独立）を通す
   const indep = baseArch()
-  indep.units.push({ id: 'U3', kind: 'code', title: '別', responsibility: '独立', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'] })
+  indep.units.push({ id: 'U3', kind: 'code', title: '別', responsibility: '独立', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' })
   indep.landings.push({ id: 'L3', purpose: '独立に入れる', depends_on: [], units: ['U3'] })
   ok(indep)
 
   // 推移的に依存する phase の単位への依存を通す
   const trans = baseArch()
-  trans.units.push({ id: 'U3', kind: 'code', title: '先', responsibility: '上', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: [], depends_on: ['U1'], covers: ['AC1'] })
+  trans.units.push({ id: 'U3', kind: 'code', title: '先', responsibility: '上', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: [], depends_on: ['U1'], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' })
   trans.landings = [
     { id: 'L1', purpose: 'a', depends_on: [], units: ['U1'] },
     { id: 'L2', purpose: 'b', depends_on: ['L1'], units: ['U2'] },
@@ -116,7 +130,7 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   const dupIn = baseArch(); dupIn.landings[0].units = ['U1', 'U1']
   assert.ok(has(dupIn, 'L1: units に同じ単位が重複している: U1'))
   assert.ok(!has(dupIn, '2 つの phase に入る'))
-  const orphan = baseArch(); orphan.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
+  const orphan = baseArch(); orphan.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' })
   assert.ok(has(orphan, 'どの phase にも入らない'))
   const ghostDep = baseArch(); ghostDep.landings[1].depends_on = ['L9']
   assert.ok(has(ghostDep, '実在しない phase'))
@@ -126,7 +140,7 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
   assert.ok(has(cyc, '閉路がある: L1 → L2 → L1'))
   // 閉路に入らない phase から探し始めても、閉路に入る phase だけを名指す
   const cyc3 = baseArch()
-  cyc3.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'] })
+  cyc3.units.push({ id: 'U3', kind: 'doc', title: 'd', responsibility: 'r', paths: ['doc.md'], tests: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' })
   cyc3.landings = [{ id: 'L3', purpose: 'c', depends_on: ['L1'], units: ['U3'] }, { id: 'L1', purpose: 'a', depends_on: ['L2'], units: ['U1'] }, { id: 'L2', purpose: 'b', depends_on: ['L1'], units: ['U2'] }]
   assert.ok(has(cyc3, '閉路がある: L1 → L2 → L1'))
   // 形の誤りと閉路を 1 回で返す
@@ -142,7 +156,7 @@ test('checkArch: phase（landings）の束ね方を照らす', () => {
 
   // test_uses の持ち主が届かない phase にある（単位の依存は無いが test_uses だけ使う）
   const tu = baseArch()
-  tu.units.push({ id: 'U3', kind: 'code', title: '別', responsibility: '独立', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: ['src/a.test.mjs'], depends_on: [], covers: ['AC1'] })
+  tu.units.push({ id: 'U3', kind: 'code', title: '別', responsibility: '独立', paths: ['src/c.mjs'], tests: ['src/c.test.mjs'], test_uses: ['src/a.test.mjs'], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '' })
   tu.units[2].depends_on = ['U1']
   tu.landings.push({ id: 'L3', purpose: '独立', depends_on: [], units: ['U3'] })
   assert.ok(has(tu, 'U3: 依存先 U1 の phase L1 が'))
@@ -165,7 +179,7 @@ test('designContractOf: landings と landings_version を載せ、version に束
     repo: '/tmp/repo', roles: ROLES,
   })
   const a = baseArch()
-  L.arch = { contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
   for (const u of a.units) {
     L.units[u.id] = { ...u, spec: '仕様', acceptance: [{ id: `${u.id}A1`, text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], need_design: false, rounds: 0, causes: [], tries: 0 }
     L.units[u.id].design_hash = designHash(L.units[u.id], L)
@@ -213,7 +227,7 @@ test('checkSpec: 正常な詳細設計を通し、境界行未カバー・分け
 })
 
 test('ARCH_INVARIANTS と LINK_PATTERN の契約', () => {
-  assert.equal(C.ARCH_INVARIANTS.length, 9)
+  assert.equal(C.ARCH_INVARIANTS.length, 11)
   const re = new RegExp(`^(?:${C.LINK_PATTERN})$`)
   assert.equal(re.test('X1-1'), true)
   assert.equal(re.test('U1A1'), true)
@@ -228,7 +242,7 @@ test('designHash・renderDesign・dependents・applyRework の振る舞い', () 
     repo: '/tmp/repo', roles: ROLES,
   })
   const a = baseArch()
-  L.arch = { contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
   for (const u of a.units) {
     L.units[u.id] = { ...u, spec: '仕様', acceptance: [{ id: `${u.id}A1`, text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], need_design: false, rounds: 0, causes: [], tries: 0 }
     L.units[u.id].design_hash = designHash(L.units[u.id], L)
@@ -334,7 +348,7 @@ test('#327 design: units[].pins が無い提出 → 形の照合で拒む', () =
 test('#327 design: 同じ単位で pins だけを変える → design_hash が変わる', () => {
   const L = newLedger({ goal: goalWith([INV_AC1]), repo: '/tmp/repo', roles: ROLES })
   const a = baseArch()
-  L.arch = { contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
   const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
   const h0 = designHash({ ...u, pins: [] }, L)
   const h1 = designHash({ ...u, pins: ['src/a.test.mjs'] }, L)
@@ -400,7 +414,7 @@ test('#328 design: units[].repros が無い提出 → 形の照合で拒む。�
 test('#328 design: 同じ単位で repros だけを変える → design_hash が変わる', () => {
   const L = newLedger({ goal: goalWith([REPRO_AC1]), repo: '/tmp/repo', roles: ROLES })
   const a = baseArch()
-  L.arch = { contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
   const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
   assert.notEqual(designHash({ ...u, repros: ['src/a.test.mjs'] }, L), designHash({ ...u, repros: [] }, L))
 })

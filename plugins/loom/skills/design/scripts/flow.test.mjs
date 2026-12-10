@@ -315,7 +315,7 @@ test('設計の写し（S12）: 単位を消して完了し直すと、消えた
   const r2 = await s.drive({
     arch: ({ inputs }) => {
       const a = defaultArch(inputs)
-      return { ...a, units: [{ ...a.units[0], covers: ['AC1', 'D1'] }], contracts: [], landings: [a.landings[0]] }
+      return { ...a, units: [{ ...a.units[0], covers: ['AC1', 'D1'] }], contracts: [], landings: [a.landings[0]], alternatives: { chosen: '', options: [], lost_on: [], rejected_reason: '' } }
     },
   })
   assert.equal(r2.stop.stop, 'complete', JSON.stringify(r2.stop))

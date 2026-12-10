@@ -75,6 +75,8 @@ const ARCH_INVARIANTS = [
   '境界の行は、使う単位ごとに扱いを 1 つずつ持つ',
   '全ての単位がちょうど 1 つの phase に入り、phase の依存は閉路を作らない',
   '単位の依存先は、同じ phase か依存する phase にある',
+  '単位が 2 つ以上なら、異なる 2 つの方式の案と、選んだ案・負けた基準・却下の理由がある（1 つ以下なら案は無い）',
+  '単位の不確かさは段のどれかで、高・中の単位は何が分からないかを持つ',
 ]
 const ID_SHAPE = { landing: 'L[1-9]\\d*', contract: 'X\\d+', row: 'X\\d+-\\d+', behavior: 'U\\d+S\\d+', accept: 'U\\d+A\\d+', copy: 'C\\d+' }
 const isId = (kind, s) => new RegExp(`^${ID_SHAPE[kind]}$`).test(String(s))
@@ -173,7 +175,11 @@ function checkArch(a, ctx) {
     }
     if (!arr(u.covers).length) p.push(`${u.id}: covers が空（どの基準・制約に効くかが無い）`)
     for (const c of arr(u.covers)) if (!ctx.coverIds.includes(c)) p.push(`${u.id}: 実在しない基準・制約: ${c}`)
+    const levels = arr(ctx.uncertainty)
+    if (!levels.includes(u.uncertainty)) p.push(`${u.id}: uncertainty が ${levels.join('・')} のどれでもない: ${u.uncertainty}`)
+    else if (u.uncertainty !== levels[levels.length - 1] && !isStr(u.uncertain_about)) p.push(`${u.id}: uncertainty が ${u.uncertainty} なのに uncertain_about（何が分からないか）が空`)
   }
+  p.push(...alternativesProblems(a.alternatives, units.filter((u) => u && ids.has(u.id)).map((u) => u.id)))
   for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
   if (units.length && !p.length && !waves(units)) p.push('depends_on に循環か実在しない単位がある')
   const byId = new Map(units.filter((u) => u && ids.has(u.id)).map((u) => [u.id, u]))
@@ -288,6 +294,36 @@ function checkArch(a, ctx) {
   return p
 }
 
+// 方式の対案（#331。docs/design/loom.md「方式設計の対案と不確かな単位を先に」）。単位が 2 つ以上なら異なる 2 案と却下の理由が要り、1 つ以下なら案は無い。
+// 2 案が本当に異なるか（言い換えでないか）は機械で判定できず、文面の正規化した一致だけを落とす。
+const ALT_LOSSES = ['state_owner', 'ways', 'caller_knows']
+const ALT_FIELDS = ['summary', 'split', 'state_owner', 'ways', 'caller_knows']
+function alternativesProblems(alt, unitIds) {
+  const at = 'alternatives'
+  if (!alt || typeof alt !== 'object' || Array.isArray(alt)) return [`${at} が object でない`]
+  const opts = arr(alt.options)
+  if (unitIds.length < 2) return opts.length ? [`${at}.options は単位が 1 つ以下のとき 0 件（分ける案が無い）`] : []
+  const p = []
+  if (opts.length !== 2) return [`${at}.options は単位が 2 つ以上のとき 2 件（異なる 2 つの方式の案）。今は ${opts.length} 件`]
+  const names = opts.map((o) => o && o.id)
+  if (canon([...names].sort()) !== canon(['A', 'B'])) p.push(`${at}.options の id が A と B の 2 つでない`)
+  if (!names.includes(alt.chosen)) p.push(`${at}.chosen が案の id のどれでもない: ${alt.chosen}`)
+  for (const o of opts) {
+    if (!o || typeof o !== 'object') { p.push(`${at}.options に object でない項がある`); continue }
+    for (const k of ALT_FIELDS) if (!isStr(o[k])) p.push(`${at}.options の ${o.id} の ${k} が空`)
+    if (!Array.isArray(o.units) || !o.units.length || o.units.some((x) => !isStr(x))) p.push(`${at}.options の ${o.id} の units が空か文字列でない`)
+  }
+  if (!p.length) {
+    for (const k of ['summary', 'split']) if (norm(opts[0][k]) === norm(opts[1][k])) p.push(`${at}.options の 2 案の ${k} が同じ（異なる方式の案を描く）`)
+    const chosen = opts.find((o) => o.id === alt.chosen)
+    if (chosen && canon([...new Set(chosen.units)].sort()) !== canon([...unitIds].sort())) p.push(`${at}.chosen の案の units が、提出した単位の id の集合と違う`)
+  }
+  const lost = arr(alt.lost_on)
+  if (!lost.length || new Set(lost).size !== lost.length || lost.some((x) => !ALT_LOSSES.includes(x))) p.push(`${at}.lost_on が空か、重複か、${ALT_LOSSES.join('・')} の外を含む`)
+  if (!isStr(alt.rejected_reason)) p.push(`${at}.rejected_reason が空`)
+  return p
+}
+
 // 質問の種類（#330）。value は価値判断で利用者に返す。experiment は動かして観測すれば選択肢の 1 つに決まる問いで、
 // 選択肢ごとの予想される観測を付ける側が事前に登録する（実行役は選択肢を作らず、登録済みの 1 つを選ぶだけ）。種類ごとに持つ欄は閉じている。
 const QUESTION_KINDS = ['value', 'experiment']
@@ -392,7 +428,8 @@ function checkSpec(rep, unit, ctx = {}) {
 const ARCH_SCHEMA = {
   type: 'object',
   properties: {
-    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, repros: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'repros', 'test_uses', 'depends_on', 'covers'] } },
+    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, repros: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } }, uncertainty: { type: 'string' }, uncertain_about: { type: 'string' } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'repros', 'test_uses', 'depends_on', 'covers', 'uncertainty', 'uncertain_about'] } },
+    alternatives: { type: 'object', properties: { chosen: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, summary: { type: 'string' }, units: { type: 'array', items: { type: 'string' } }, split: { type: 'string' }, state_owner: { type: 'string' }, ways: { type: 'string' }, caller_knows: { type: 'string' } }, required: ['id', 'summary', 'units', 'split', 'state_owner', 'ways', 'caller_knows'] } }, lost_on: { type: 'array', items: { type: 'string' } }, rejected_reason: { type: 'string' } }, required: ['chosen', 'options', 'lost_on', 'rejected_reason'] },
     inputs_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, quotes: { type: 'array', items: { type: 'string' } } }, required: ['path', 'quotes'] } },
     inputs_not_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] } },
     questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, kind: { type: 'string', enum: ['value', 'experiment'] }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, observation: { type: 'string' }, outcomes: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, observed: { type: 'string' } }, required: ['option', 'observed'] } }, why_by_run: { type: 'string' } }, required: ['id', 'question', 'kind', 'options'] } },
@@ -400,7 +437,7 @@ const ARCH_SCHEMA = {
     copies: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, rule: { type: 'string' }, canonical: { type: 'string' }, copies: { type: 'array', items: { type: 'string' } }, check: { type: 'string' } }, required: ['id', 'rule', 'canonical', 'copies', 'check'] } },
     landings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, purpose: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } }, units: { type: 'array', items: { type: 'string' } } }, required: ['id', 'purpose', 'depends_on', 'units'] } },
   },
-  required: ['units', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies', 'landings'],
+  required: ['units', 'alternatives', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies', 'landings'],
 }
 const SPEC_SCHEMA = {
   type: 'object',
@@ -469,6 +506,8 @@ const GUIDES = {
 - 前の方式設計（previous）に phase があれば、同じ束の phase は同じ id を保つ。Issue は phase の id で対応づけるため。
 - 書く粒度は単位・責務・境界まで。関数名・内部の印・prompt の文面は詳細設計に任せる。
 - 全ての基準と制約に受け皿の単位を付ける。
+- 方式の対案（alternatives）: 単位が 2 つ以上のとき、単位の切り方（境界・型・署名・モジュール）が異なる 2 つの案を描いて選ぶ。options は A・B の 2 件で、各案に summary（1 文）、units（その案の単位の id）、split（切り方）、state_owner（各状態の持ち主が誰か）、ways（各作業のやり方が 1 つか）、caller_knows（呼び出し側が知るべきこと）を書く。chosen は選んだ案の id で、その案の units は今回提出する単位の id の集合と同じにする（却下した案の units は比べるための名前でよい）。lost_on は、選ばなかった案が負けた基準を state_owner（状態の持ち主が複数になる）・ways（同じ作業のやり方が複数になる）・caller_knows（呼び出し側が知るべきことが多い）から 1 つ以上選び、rejected_reason に却下の理由を 1 文以上書く。2 案は言い換えにしない（CLI が落とすのは summary か split が空白と行番号の接頭辞を除いて同じ場合だけで、言い換えは通る。読む人がその 2 案から選べるかで書く）。単位が 1 つ以下のときは options を空にし、chosen・lost_on・rejected_reason は空の文字列・空の配列にしてよい（分ける案が無いため）。
+- 単位ごとの不確かさ（uncertainty。query の inputs の uncertainty_levels から選ぶ）: 実装して初めて分かること（外の部品の振る舞い・性能・互換・前例の無い構造）が多い単位ほど高くする。最も低い段以外の単位は、何が分からないかを uncertain_about に 1 文で書く（最も低い段は空でよい。段の名前と意味は uncertainty_levels が正本）。implement はこの段が高い単位とその前提を先に実装する（依存の順は破らない）ので、確かめたいことが残る単位を後に回さないために付ける。全ての単位に同じ段を付けても害は無いが、順の手がかりにならない。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
 - 質問（questions）は、基準・制約・入力の answers（利用者か実験が答えた問いとその答え。question に問いの文面）で答えが出ていないものだけ。answers にある問いを出し直さない（利用者が直した答えを実験が上書きしないため。CLI は文面の一致で落とす）。各質問に kind を付ける。
   - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。
