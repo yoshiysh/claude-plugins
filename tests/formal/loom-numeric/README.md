@@ -12,7 +12,7 @@ loom の数値の基準の流れ（update の設計の前の基準側の行 → 
 tests/formal/loom-numeric/check.sh
 ```
 
-`TLA2TOOLS` で `tla2tools.jar` の絶対パスを指す（`make setup-formal` が `tools/formal/` に置く）。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job も同じ検査を流す。`TLA2TOOLS` で `tla2tools.jar` の絶対パスを指す（`make setup-formal` が `tools/formal/` に置く）。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
 
 ## 不変条件と変異
 

@@ -99,6 +99,7 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 その版を sha256 で照らしてから、git 管理外の `tools/formal/` に置く（合わなければ置かずに止まり、置いた z3 が動かなければ止まる。
 流し直してよい）。`tests/formal/*/check.sh` も jar の sha256 を `versions.mk` から読む。CI は job ごとに同じ版を取り、
 CI の値と `versions.mk` の一致は `tests/formal-tools-versions.test.mjs` が照らす。
+loom の数値の基準の形式モデル（`tests/formal/loom-numeric/`）は `make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job が、正常・証人・変異のどれかが合わなければ落とす。
 
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
   手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
