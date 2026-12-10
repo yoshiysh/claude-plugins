@@ -896,7 +896,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 - **`loadQuery` は一覧を引く。** `probeQueryKinds()` の順に `readContract` を呼び、持ち主の名前を持たない。同じ file が複数の持ち主にあれば一覧の順（今は audit が先）で最初のものを読む。今の振る舞いと同じで、`settle` の `SETTLE_QUERY` を S6 で登録すれば probe は変えずに読める。
 - **verdict の閉集合は問いが持ち、probe は形だけを照らす。** 判定が集合の中にあるかは既にあった（`checkExamResult`）。S5 は集合の形（空・重複・非空文字列・`undecided`）を `init` で拒む `verdictsProblems` を足した。settle の集合（`pass`・`insufficient_grounds`・`value_as_method`・`decidable`・`mapping`）は probe に書かず、S6 の `settle` が問いに載せる。`not_reproduced` は集合の外で拒まれる（`evidence_not_found` として settle の静的な検査に置く）。
-- **確認の要否は `drop` に結びつく。** `sample` は判定 `drop` で確認が走る。`drop` を持たない集合の問いは `all` か `none` を指定する。`settle` の問いが確認の起動を増やさないよう `none` を使える（起動数は S6・S11 で数える）。
+- **確認の要否は `drop` に結びつく。** `sample` は判定 `drop`、または exam が `added_findings` を返したときに確認が走る（`drop` を持たない集合でも `added_findings` が返れば起動する）。起動数を固定したい問いは `all` か `none` を指定する。`settle` の問いが確認の起動を増やさないよう `none` を使える（起動数は S6・S11 で数える）。
 - **未確認の前提 6 は崩れなかった。** 上の表に書いた。probe の変更は S5 の範囲に収まり、既存の呼び手（audit・retro）の問いは変えずに通る（`flow.test.mjs` が audit・retro の両方の持ち主と、旧の集合 8 種を固定）。
 - **PR #352 の MEDIUM 6 件のうち S5 にかかるものは無い。** 1（tightness）・4（`I4_GatesBounded`）は形式モデル、2（再開できない停止、settle の分）は S6、3（goal の問い）・5（loom-core の子の一覧）は S9、6 は S4 で解消済み。
 - **入力ファイルの作法は変えていない。** S5 は新しい入力のファイルを足さないので、goal・triage の `rejectInside` は適用しない。`--query` は今の単独実行の入口のまま。

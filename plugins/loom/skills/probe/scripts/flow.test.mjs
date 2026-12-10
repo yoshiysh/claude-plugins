@@ -388,13 +388,12 @@ test('settle の閉集合（pass と旧 fail の 4 種）の問い: 集合内の
       ? { verdict: 'not_reproduced', summary: '集合の外', quote, support: ['F1'], added_findings: [] }
       : { verdict: task.id === 'I1' ? 'pass' : 'insufficient_grounds', summary: `${task.id} の判定`, quote, support: ['F1'], added_findings: [] }),
   }, { maxSteps: 20 })
-  let fin = r
-  if (r.stop.stop === 'blocked') fin = await s.drive({ exam: () => null }, { maxSteps: 20 })
-  assert.equal(fin.stop.stop, 'complete')
-  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: fin.stop.answer_file })
+  assert.equal(r.stop.stop, 'complete')
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
   assert.deepEqual(ans.judgments.map((j) => [j.intent_id, j.verdict]), [['I1', 'pass'], ['I2', 'insufficient_grounds']])
   assert.ok(ans.judgments.every((j) => j.confirm === null))
   assert.deepEqual(ans.undecided.map((u) => u.intent_id), ['I3'])
+  assert.match(ans.undecided[0].reason, /閉集合.*の外: not_reproduced/)
   assert.equal(ans.groups, null)
 })
 
@@ -416,7 +415,7 @@ test('settle の閉集合で確認が要る（mode all）と、judge が起動�
 
 test('未確認の前提 6: 問いを書いたスキル自身の stateDir（<state>/settle/ の写し）の絶対 path を指して、引用の照合が読める', async (t) => {
   const s = setup(t, { init: false })
-  const snap = putFile(s.state, 'out/settle/snap/copy.txt', '# 裁定の写し\n\nエラー時に終了状態 1 を返す実装になっている。\n')
+  const snap = putFile(s.state, 'settle/snap/copy.txt', '# 裁定の写し\n\nエラー時に終了状態 1 を返す実装になっている。\n')
   assert.ok(snap.startsWith(s.state))
   const q = seededQuery(snap, { bundle_id: 'b-own-state', group: noGroup, intents: [settleIntent('I1', snap, 'none')] })
   putContract(s.state, 'audit', `probe-query-${q.bundle_id}.json`, q)

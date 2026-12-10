@@ -196,7 +196,7 @@ test('checkExamResult: settle の閉集合では集合内の verdict だけ通�
   assert.ok(checkExamResult(it, { ...base, verdict: 'undecided' }, read, ['x']).some((x) => x.includes('閉集合')))
 })
 
-test('needsConfirm と groupTargetKeys: finding 以外の閉集合では drop・keep に依らず sample は確認せず、束ねの対象にもしない', () => {
+test('needsConfirm: finding 以外の閉集合（settle の insufficient_grounds）では sample は確認せず、all は確認する', () => {
   assert.equal(needsConfirm({ verify: { mode: 'sample' }, exam: { verdict: 'insufficient_grounds', added_findings: [] } }), false)
   assert.equal(needsConfirm({ verify: { mode: 'all' }, exam: { verdict: 'insufficient_grounds', added_findings: [] } }), true)
 })
