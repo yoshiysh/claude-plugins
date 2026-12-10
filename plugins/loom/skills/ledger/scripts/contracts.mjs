@@ -2,6 +2,7 @@
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
+import { PREVENT_LEVELS } from './canon.mjs'
 import { LedgerError, attachedName, outArea, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
@@ -164,6 +165,8 @@ export const PROBE_QUERY_SCHEMA = obj({
   bundle_id: text,
   stage_label: text,
   plan_guide: orNull(str),
+  // あれば probe は仮説の判定の結果に任意の prevention を許す（retro の references/design.md「再発を止める提案（#332）」）。呼ぶ側は示さない。
+  prevention_guide: orNull(str),
   group: obj({ enabled: bool, guide: str, schema_hint: str, keys: list(text) }, ['keys']),
   units: list(obj({ id: text, path: text, file: text, start: int0, end: int0, context: bool })),
   facts: list(obj({
@@ -198,7 +201,18 @@ export const PROBE_QUERY_SCHEMA = obj({
     obligation: orNull(text),
     readable_files: list(obj({ id: text, file: text, start: int0, end: int0 })),
   })),
-}, ['plan_guide'])
+}, ['plan_guide', 'prevention_guide'])
+// 再発を止める提案（形の照合は api.mjs の preventionProblems）。
+// 鍵の集合の正本。preventionProblems の「知らない鍵」・routes の prevent・retro の取り込みがここから導く。
+export const PREVENTION_FIELDS = {
+  level: { type: 'string', enum: [...PREVENT_LEVELS] },
+  proposal: text,
+  evidence_event: text,
+  why_not_higher: orNull(str),
+  deep_dig: bool,
+  cheap_signal: orNull(str),
+}
+const PREVENTION = obj(PREVENTION_FIELDS, ['why_not_higher', 'deep_dig', 'cheap_signal'])
 export const PROBE_ANSWER_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   bundle_id: text,
@@ -212,6 +226,7 @@ export const PROBE_ANSWER_SCHEMA = obj({
     basis: list(text),
     obligation: orNull(str),
     layer: orNull(str),
+    prevention: orNull(PREVENTION),
     added_findings: list(obj({
       claim: text,
       quote: str,
@@ -232,7 +247,7 @@ export const PROBE_ANSWER_SCHEMA = obj({
       claim_kind: orNull(CLAIM_KIND),
       evidence_level: orNull(EVIDENCE_LEVEL),
     }, ['obligation', 'layer', 'claim_kind', 'evidence_level'])),
-  }, ['obligation', 'layer', 'basis'])),
+  }, ['obligation', 'layer', 'basis', 'prevention'])),
   undecided: list(obj({ intent_id: text, key: text, reason: str })),
   groups: orNull(obj({ groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })), unassigned: list(text) })),
 })
@@ -247,10 +262,18 @@ export const RETRO_ROUTES_SCHEMA = obj({
     cause: str,
     basis: list(text),
     premise_refuted: bool,
-  })),
+    decisions: list(text), // 根拠に含まれる司令塔の判断の出来事の id（無ければ空。#332）
+  }, ['decisions'])),
   human: list(obj({ id: text, reason: str, text: str })),
   notes: list(str),
-})
+  // 再発を止める提案。target に足さず別の配列に置く（loom は当てずに報告に載せる。#332）。
+  prevent: list(obj({
+    event_id: text,
+    basis: list(text),
+    ...PREVENTION_FIELDS,
+    recurrences: int0,
+  })),
+}, ['prevent'])
 export const DESIGN_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   goal_version: text,

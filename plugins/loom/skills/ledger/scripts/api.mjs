@@ -6,9 +6,9 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
 } from './calls.mjs'
-import { CRITERION_KINDS, GH_REPO_RE, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
-import { readLog, retractLog, writeLog } from './log.mjs'
-import { AUDIT_LAYERS, LAYER_MAP, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
+import { CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
+import { decide, readLog, retractLog, writeLog } from './log.mjs'
+import { AUDIT_LAYERS, LAYER_MAP, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
 // 持ち主（metaUrl から導く）の置き場に結んだ手がかり。持ち主の名前と置き場の path は出さない。
 export function openLedger(metaUrl, stateDir, opts = {}) {
@@ -61,6 +61,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     },
     removeContract: (file) => { outFile(file); S.removeOut(file) },
     log: (entry) => writeLog(S, now, entry),
+    decide: (L, entry) => decide(S, now, L, entry),
     retract: (seq, reason) => retractLog(S, now, seq, reason),
   })
 }
@@ -68,6 +69,24 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
 // 持ち主（metaUrl から導く）の置き場の workspace（references/api.md「bind」の openWorkspace）。openLedger と同じ持ち主・同じ stateDir を開く。
 export function openWorkspace(metaUrl, stateDir, opts = {}) {
   return makeWorkspace(makeStore(metaUrl, stateDir, opts))
+}
+
+// 再発を止める提案の層の順（上ほど強い）と形の照合（retro の references/design.md「再発を止める提案（#332）」）。
+export { PREVENT_LEVELS }
+const nonEmpty = (v) => typeof v === 'string' && v.trim() !== ''
+export function preventionProblems(prev) {
+  if (!prev || typeof prev !== 'object' || Array.isArray(prev)) return ['prevention が object でない']
+  const p = []
+  const known = Object.keys(PREVENTION_FIELDS)
+  for (const k of Object.keys(prev)) if (!known.includes(k)) p.push(`prevention に知らない鍵: ${k}`)
+  if (!PREVENT_LEVELS.includes(prev.level)) p.push(`prevention.level が ${PREVENT_LEVELS.join('・')} のどれでもない: ${prev.level}`)
+  if (!nonEmpty(prev.proposal)) p.push('prevention.proposal が空')
+  if (!nonEmpty(prev.evidence_event)) p.push('prevention.evidence_event が空（落ちる過去の出来事の id を書く）')
+  if (PREVENT_LEVELS.includes(prev.level) && prev.level !== PREVENT_LEVELS[0] && !nonEmpty(prev.why_not_higher)) p.push('prevention.why_not_higher が空（structure より下は上の層で止められない理由を要る）')
+  if (prev.deep_dig !== undefined && typeof prev.deep_dig !== 'boolean') p.push('prevention.deep_dig が真偽値でない')
+  if (prev.deep_dig === true && !nonEmpty(prev.cheap_signal)) p.push('prevention.cheap_signal が空（深掘りが要ったときは安い常時信号を要る）')
+  for (const k of ['why_not_higher', 'cheap_signal']) if (prev[k] != null && typeof prev[k] !== 'string') p.push(`prevention.${k} が文字列か null でない`)
+  return p
 }
 
 export { readContract, listContracts, readAttached, readLog, readLatestOwn, KIND, probeQueryKinds }
@@ -192,5 +211,6 @@ export const SURFACE = Object.freeze({
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'UNCERTAINTY',
+    'PREVENT_LEVELS', 'preventionProblems',
   ]),
 })

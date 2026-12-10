@@ -188,6 +188,8 @@ const BAD_ROWS = [
   ['skill が持ち主の名前の形でない', (L, at) => setCol(L, at(B), 2, 'Goal')],
   ['kind が 5 つのどれでもない', (L, at) => setCol(L, at(B), 3, 'note')],
   ['decision が空', (L, at) => setCol(L, at(B), 4, '')],
+  ['decision の先頭が式文字（=）で前置の引用符が無い', (L, at) => setCol(L, at(B), 4, '=SUM(A1:A9)')],
+  ['decision の先頭が式文字（@）で前置の引用符が無い', (L, at) => setCol(L, at(B), 4, '@cmd')],
   ['pointers が空', (L, at) => setCol(L, at(B), 5, '')],
   ['pointers の要素が 4 つの形のどれでもない', (L, at) => setCol(L, at(B), 5, 'url:x')],
   ['retract でない行に retracts がある', (L, at) => setCol(L, at(B), 6, String(A))],
@@ -216,6 +218,114 @@ test('readLog: ポインタが今も解けるかは読むときに照らさな�
   as('goal').log(entry({ pointers: [`path:${gone}`] }))
   spawnSync('rm', [gone])
   assert.equal(readLog(state).length, 1)
+})
+
+// ---------------- 式文字の無害化（#332） ----------------
+
+for (const c of ['=', '+', '-', '@']) {
+  test(`decision の先頭が ${c} なら ' を前置して書き、readLog も生のセルもその形で返す（表計算で式にならない）`, (t) => {
+    const { state, as } = setup(t)
+    const G = as('goal')
+    const seq = G.log(entry({ decision: `${c}cmd|calc`, pointers: [`path:${state}`] }))
+    assert.equal(readLog(state)[seq - 1].decision, `'${c}cmd|calc`)
+    const cell = readText(state).split('\n')[seq - 1].split('\t')[4]
+    assert.equal(cell, `'${c}cmd|calc`, '生のセルは引用符で始まる')
+    assert.ok(!/^[=+\-@]/.test(cell))
+  })
+}
+
+test('式文字が先頭でないとき・既に引用符で始まるときは前置しない', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  G.log(entry({ decision: 'a=b+c-d@e', pointers: [`path:${state}`] }))
+  G.log(entry({ decision: "'=既に引用符", pointers: [`path:${state}`] }))
+  G.log(entry({ decision: ' =先頭は空白', pointers: [`path:${state}`] }))
+  assert.deepEqual(readLog(state).map((r) => r.decision), ['a=b+c-d@e', "'=既に引用符", ' =先頭は空白'])
+})
+
+test('200 字の線は前置を除いた本文で数える（式文字 + 199 字は書け、式文字 + 200 字は拒む）', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const seq = G.log(entry({ decision: `=${'あ'.repeat(199)}`, pointers: [`path:${state}`] }))
+  assert.equal(readLog(state)[seq - 1].decision, `'=${'あ'.repeat(199)}`)
+  assert.throws(() => G.log(entry({ decision: `=${'あ'.repeat(200)}`, pointers: [`path:${state}`] })), isLE)
+})
+
+test('retract の理由の先頭が式文字でも前置して書く', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  G.log(entry({ pointers: [`path:${state}`] }))
+  const r = G.retract(1, '=HYPERLINK("x")')
+  assert.equal(readLog(state)[r - 1].decision, `'=HYPERLINK("x")`)
+})
+
+// ---------------- decide（#332） ----------------
+
+test('decide は出来事を台帳に載せて保存してから行を書く: 行の最初のポインタは id:<出来事の id> で、readLog と台帳の出来事が同じ判断を持つ', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const L = frame()
+  G.init(L)
+  const out = G.decide(L, { kind: 'mode', decision: 'mode=create を選んだ', pointers: [`path:${state}`] })
+  assert.equal(out.event.id, 'E1')
+  assert.deepEqual([out.event.stage, out.event.kind, out.event.text], ['decision', 'decision_mode', 'mode=create を選んだ'])
+  assert.equal(out.seq, 1)
+  const rows = readLog(state)
+  assert.deepEqual(rows[0].pointers, ['id:E1', `path:${state}`])
+  const saved = G.load(() => [])
+  assert.deepEqual(saved.events.map((e) => e.id), ['E1'], '行が在るとき出来事は保存されている')
+  const out2 = G.decide(L, { kind: 'answer', decision: 'Q1 に答えた' })
+  assert.equal(out2.event.id, 'E2')
+  assert.deepEqual(readLog(state)[1].pointers, ['id:E2'])
+})
+
+test('decide が拒まれたとき（kind・decision・知らない鍵）、出来事も行も残さない', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const L = frame()
+  G.init(L)
+  for (const bad of [{ kind: 'retract', decision: 'x' }, { kind: 'mode', decision: '' }, { kind: 'mode', decision: 'a\tb' }, { kind: 'mode', decision: 'x', pointers: 'path:/' }, { kind: 'mode', decision: 'x', extra: 1 }]) {
+    assert.throws(() => G.decide(L, bad), isLE, JSON.stringify(bad))
+  }
+  assert.equal(L.events.length, 0, '拒まれた判断は出来事を足さない')
+  assert.equal(readText(state), null)
+  assert.equal(G.load(() => []).events.length, 0)
+})
+
+test('decide: 解けない id: のポインタや読めない log.tsv で拒まれるとき、呼び出し元が L に加えた変更も保存されない（出来事を保存する前に出る）', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const L = frame()
+  G.init(L)
+  L.pending = 'caller-change'
+  assert.throws(() => G.decide(L, { kind: 'answer', decision: 'x', pointers: ['id:ZZ9'] }), isLE)
+  assert.equal(L.events.length, 0)
+  assert.equal(G.load(() => []).pending ?? null, null, '解けないポインタでは台帳が変わらない')
+  writeFileSync(path.join(state, 'log.tsv'), '1\tnot-a-time\tgoal\tmode\t=cmd\tid:E1\t\n')
+  assert.throws(() => G.decide(L, { kind: 'answer', decision: 'x' }), isLE)
+  assert.equal(L.events.length, 0, '読めない log.tsv では出来事を足さない')
+  assert.equal(G.load(() => []).pending ?? null, null)
+  assert.equal(G.load(() => []).events.length, 0)
+})
+
+test('decide: 保存前の L の中の id（出来事の外の項）を id: のポインタに指せる', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const L = frame()
+  G.init(L)
+  L.queue = [{ id: 'Q7' }]
+  G.decide(L, { kind: 'answer', decision: 'x', pointers: ['id:Q7'] })
+  assert.deepEqual(readLog(state)[0].pointers, ['id:E1', 'id:Q7'])
+})
+
+test('decide の出来事の text は式文字を前置しない本文のまま（行だけ無害化する）', (t) => {
+  const { state, as } = setup(t)
+  const G = as('goal')
+  const L = frame()
+  G.init(L)
+  const out = G.decide(L, { kind: 'answer', decision: '=1+1' })
+  assert.equal(out.event.text, '=1+1')
+  assert.equal(readLog(state)[0].decision, "'=1+1")
 })
 
 // ---------------- log.lock の直列 ----------------

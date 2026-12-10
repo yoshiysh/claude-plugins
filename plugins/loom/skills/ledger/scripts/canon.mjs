@@ -52,7 +52,10 @@ const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。
 const LAYER_MAP = { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' }
 // </ledger-checks>
-export { isStr, arr, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP }
+// 再発を止める提案の層の順（上ほど強い）。この配列が正本（retro の references/design.md「再発を止める提案（#332）」はこの定数を指す）。
+const PREVENT_LEVELS = Object.freeze(['structure', 'type', 'lint', 'test', 'doc'])
+
+export { PREVENT_LEVELS, isStr, arr, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP }
 
 // 波のループの正本。呼ばない関数の本体に置き、構文だけを import で確かめる（実行しない）。rowsOk は引数で受ける（各 source が自分の段の名前で宣言する）。
 async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {

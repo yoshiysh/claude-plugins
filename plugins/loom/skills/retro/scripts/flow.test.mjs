@@ -235,3 +235,119 @@ test('前提検証で holds + disagree および refuted + disagree は対称に
     assert.equal(routes.routes[0].premise_refuted, false)
   }
 })
+
+// ---------------- 再発を止める提案と司令塔の判断の出来事（#332） ----------------
+
+const FINDING = {
+  id: 'F1', ids: ['F1'], verdict: 'keep', claim: '終了状態の返り値が仕様と異なる', quote: '終了状態 1 を返す実装になっている',
+  layer: '実装', obligation: 'AC1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,
+  claim_kind: 'doc_mismatch', evidence_level: 1, paths: ['src/app.mjs'], groups: ['G1'], unverified: false, restored: false, dropped: false,
+}
+const FID = 'audit:impl:c1:F1'
+const judgment = (extra = {}) => ({
+  intent_id: 'I-p-1', key: 'k1', verdict: 'supported', summary: '返り値の型が定義されていない', quote: '終了状態の返り値が仕様と異なる',
+  support: [FID], basis: [FID], layer: '実装', added_findings: [], confirm: { verdict: 'agree', quote: '終了状態の返り値が仕様と異なる', reason: '妥当' }, ...extra,
+})
+const answerOf = (bundle, judgments) => ({ schema: 1, bundle_id: bundle, judgments, undecided: [], groups: null })
+const PREV = { level: 'type', proposal: '終了状態を列挙型にして不正な値を書けなくする', evidence_event: FID, why_not_higher: '構造では所有者を 1 つにできない', deep_dig: false, cheap_signal: null }
+const auditOnly = (t, extra = {}) => setup(t, { auditStatuses: [auditStatusFixture({ phase: 'impl', cycle: 1, confirmed: [FINDING] })], ...extra })
+
+test('問いは prevention_guide を載せ、probe の prevention は routes の prevent に載る（target は足さない）。層の順と過去の出来事の根拠つき', (t) => {
+  const s = auditOnly(t)
+  const n1 = cli('next', '--state', s.state)
+  const q = readContract(s.state, KIND.RETRO_QUERY, { file: n1.query_file })
+  assert.match(q.prevention_guide, /structure/)
+  assert.match(q.prevention_guide, /lint/)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ prevention: PREV })]))
+  const n2 = cli('next', '--state', s.state)
+  assert.equal(n2.stop, 'complete', JSON.stringify(n2))
+  const routes = readContract(s.state, KIND.RETRO_ROUTES)
+  assert.deepEqual(routes.routes.map((r) => r.target), ['unit_impl'], '提案は戻し先を増やさない')
+  assert.equal(routes.prevent.length, 1)
+  const [p] = routes.prevent
+  assert.deepEqual([p.event_id, p.level, p.proposal, p.evidence_event, p.recurrences], [FID, 'type', PREV.proposal, FID, 0])
+  assert.equal(p.why_not_higher, PREV.why_not_higher)
+  assert.equal(p.cheap_signal, null)
+  assert.equal(p.basis.length, 1, '提案は受理した原因の事実を根拠にする')
+})
+
+test('深掘りが要った原因は cheap_signal つきの提案が載り、無ければ提案だけ採らず（原因は取り込む）notes に理由を出す', (t) => {
+  const s = auditOnly(t)
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ prevention: { ...PREV, level: 'structure', why_not_higher: null, deep_dig: true, cheap_signal: '終了状態を 1 行出す' } })]))
+  assert.equal(cli('next', '--state', s.state).stop, 'complete')
+  assert.equal(readContract(s.state, KIND.RETRO_ROUTES).prevent[0].cheap_signal, '終了状態を 1 行出す')
+  const s2 = auditOnly(t)
+  const m1 = cli('next', '--state', s2.state)
+  s2.putProbeAnswer(m1.answer_file, answerOf(m1.bundle_id, [judgment({ prevention: { ...PREV, deep_dig: true, cheap_signal: null } })]))
+  assert.equal(cli('next', '--state', s2.state).stop, 'complete', '不正な提案があっても取り込みは止まらない')
+  const r2 = readContract(s2.state, KIND.RETRO_ROUTES)
+  assert.deepEqual(r2.prevent, [])
+  assert.deepEqual(r2.routes.map((r) => r.target), ['unit_impl'], '原因の差し戻しは変わらない')
+  assert.ok(r2.notes.some((n) => n.includes('再発を止める提案を採らなかった') && n.includes('cheap_signal')), r2.notes.join('/'))
+})
+
+test('prevention の過去の出来事（evidence_event）が問いの出来事・判断の外なら、提案だけ採らず原因は取り込む（取り込みが止まって戻れなくならない）', (t) => {
+  const s = auditOnly(t)
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ prevention: { ...PREV, evidence_event: 'E99' } })]))
+  const n2 = cli('next', '--state', s.state)
+  assert.equal(n2.stop, 'complete', JSON.stringify(n2))
+  const routes = readContract(s.state, KIND.RETRO_ROUTES)
+  assert.deepEqual(routes.prevent, [])
+  assert.deepEqual(routes.routes.map((r) => r.target), ['unit_impl'])
+  assert.ok(routes.notes.some((n) => n.includes('evidence_event') && n.includes('E99')), routes.notes.join('/'))
+})
+
+test('退けられた・確認が agree でない判定の prevention は載せない', (t) => {
+  const s = auditOnly(t)
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ verdict: 'refuted', prevention: PREV })]))
+  assert.equal(cli('next', '--state', s.state).stop, 'complete')
+  assert.deepEqual(readContract(s.state, KIND.RETRO_ROUTES).prevent, [])
+})
+
+const MODE_EVENT = { id: 'E1', cycle: 1, stage: 'decision', kind: 'decision_mode', text: 'mode=review を選んだ', ref: null, unit: null }
+const DID = 'loom:c1:E1'
+
+test('司令塔の判断（loom の status の decision_ の出来事）が集まり、悪かった出来事の事実に添えて probe に渡る。判断でない loom の出来事は集めない', (t) => {
+  const s = auditOnly(t, { loomEvents: [MODE_EVENT, { id: 'E2', cycle: 1, stage: 'x', kind: 'agent_missing', text: '返らなかった', ref: null, unit: null }] })
+  assert.equal(s.r.collected, 1, '悪かった出来事は監査の指摘 1 件だけ（判断と loom の失敗は数えない）')
+  assert.equal(s.r.decisions, 1)
+  const n1 = cli('next', '--state', s.state)
+  const q = readContract(s.state, KIND.RETRO_QUERY, { file: n1.query_file })
+  const d = q.facts.find((f) => f.type === 'decision')
+  assert.deepEqual([d.id, d.origin, d.claim], [DID, 'loom', 'mode=review を選んだ'])
+  assert.equal(q.facts.filter((f) => f.type === 'event').length, 1)
+  assert.match(q.plan_guide, /判断/)
+})
+
+test('E2E: 判断の誤り（mode の選び違い）が原因なら層は進め方で notes に行き、routes の decisions に判断の id が載る（差し戻しは増えない）', (t) => {
+  const s = auditOnly(t, { loomEvents: [MODE_EVENT] })
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ summary: '更新の依頼なのに review を選んだ', basis: [FID, DID], layer: '進め方', support: [FID, DID] })]))
+  const n2 = cli('next', '--state', s.state)
+  assert.equal(n2.stop, 'complete')
+  const routes = readContract(s.state, KIND.RETRO_ROUTES)
+  const [r] = routes.routes
+  assert.deepEqual([r.layer, r.target, r.decisions], ['進め方', 'notes', [DID]])
+  assert.equal(routes.notes.length, 1)
+  assert.match(routes.notes[0], /mode=review を選んだ/)
+})
+
+test('判断の事実を含んでも原因の層が進め方でなければ、層のとおり差し戻し、decisions だけ添える', (t) => {
+  const s = auditOnly(t, { loomEvents: [MODE_EVENT] })
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ basis: [FID, DID], support: [FID, DID] })]))
+  assert.equal(cli('next', '--state', s.state).stop, 'complete')
+  const [r] = readContract(s.state, KIND.RETRO_ROUTES).routes
+  assert.deepEqual([r.target, r.decisions], ['unit_impl', [DID]])
+})
+
+test('prevention は判断の id も過去の出来事にできる（判断の誤りの再発を止める提案）', (t) => {
+  const s = auditOnly(t, { loomEvents: [MODE_EVENT] })
+  const n1 = cli('next', '--state', s.state)
+  s.putProbeAnswer(n1.answer_file, answerOf(n1.bundle_id, [judgment({ basis: [FID, DID], layer: '進め方', prevention: { ...PREV, level: 'structure', why_not_higher: null, evidence_event: DID, proposal: 'mode を依頼文から決める分類を scripts に置く' } })]))
+  assert.equal(cli('next', '--state', s.state).stop, 'complete')
+  assert.equal(readContract(s.state, KIND.RETRO_ROUTES).prevent[0].evidence_event, DID)
+})

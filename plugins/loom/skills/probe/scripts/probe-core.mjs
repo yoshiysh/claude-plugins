@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, MAX_ATTEMPTS, ROUTE_LAYERS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, quoteProblem, workflowSource,
+  AUDIT_LAYERS, MAX_ATTEMPTS, ROUTE_LAYERS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, preventionProblems, quoteProblem, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('probe-run.js', import.meta.url)
@@ -40,6 +40,7 @@ export function newLedger({ query, roles, config = {} }) {
     omitted_more: it.omitted_more || 0,
     same_location: [...(it.same_location || [])],
     obligation: it.obligation || null,
+    prevention: it.prevention === true, // 再発を止める提案を依頼した意図（#332）
     readable_files: [...(it.readable_files || [])],
     state: 'open', // open | examined | closed | undecided
     tries: 0,
@@ -66,6 +67,7 @@ export function newLedger({ query, roles, config = {} }) {
     stage_label: query.stage_label,
     seeded,
     plan_guide: query.plan_guide || null,
+    prevention_guide: query.prevention_guide || null, // 再発を止める提案の依頼（仮説の意図の判定に添える。#332）
     group_cfg: { ...query.group },
     units: query.units || [],
     facts: query.facts || [],
@@ -227,6 +229,11 @@ export function checkExamResult(it, rep, readFileText, fallbackTexts = []) {
   if (!C.isStr(rep.summary)) p.push('summary が空')
   const qe = readableQuoteOk(rep.quote, it.readable_files, readFileText, fallbackTexts)
   if (qe) p.push(`quote: ${qe}`)
+  // 再発を止める提案は、依頼した意図だけが返せる。形は ledger の純粋な関数で照らす。
+  if (rep.prevention != null) {
+    if (!it.prevention) p.push('prevention は依頼していない意図には返せない')
+    else for (const m of preventionProblems(rep.prevention)) p.push(`prevention: ${m}`)
+  }
   if (rep.support !== undefined && (!Array.isArray(rep.support) || rep.support.some((s) => !C.isStr(s)))) {
     p.push('support は非空文字列の配列である必要がある')
   }
@@ -276,6 +283,7 @@ export function answerOf(L) {
     basis: [...i.basis],
     ...(i.exam.obligation != null ? { obligation: i.exam.obligation } : {}),
     ...((i.exam.layer ?? i.planned_layer) != null ? { layer: i.exam.layer ?? i.planned_layer } : {}),
+    ...(i.exam.prevention != null ? { prevention: i.exam.prevention } : {}),
     added_findings: C.arr(i.exam.added_findings).map((af) => ({
       claim: af.claim,
       quote: typeof af.quote === 'string' ? af.quote : '',

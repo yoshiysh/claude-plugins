@@ -178,7 +178,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - CLI の `body <ディレクトリ名>`（#341）：兄弟の本文を、frontmatter を除き `[SKILL_DIR]` を置き換えて出す。ledger の隣のディレクトリを読んで受け、名前の一覧を持たない。置き場と理由は [入口と playbook](#入口と-playbook341)。
 - 判断：ledger の API はスキルの名前を引数に取らない。どのスキルの台帳を開くかは、呼んだ scripts の `import.meta.url` から ledger が導く（[結合の禁止と不変条件](#結合の禁止と不変条件) の INV-2）。契約ファイルの書き込みも同じで、読み出しは全ての契約ファイルを読めるが書けない。
 - 判断：波のループと共有の照合の正本を ledger に置き、各スキルの Workflow source の写しと一致するかをテストで照らす（[Workflow source の写し](#workflow-source-の写し)）。
-- pstack：判断ログ。1 判断 1 行、根拠は id か path か commit のポインタで、本文を書かない。追記だけで、誤った行は打ち消す行を足す（出典 `skills/show-me-your-work/SKILL.md`）。ledger はポインタが解けるか（台帳の id が実在するか、path が実在するか）を書くときに照らす。書くのは司令塔の判断（mode・回答・上限・dismiss）で、役の提出は既に台帳にあるので写さない。判断ログを書く API は、同じ判断を、書いたスキル（持ち主は `import.meta.url` から導く）の status の出来事にも載せる。retro はこの出来事を契約ファイルから読み、`log.tsv` は読まない（INV-4）。transcript との照合は [未確認の前提](#未確認の前提)。
+- pstack：判断ログ。1 判断 1 行、根拠は id か path か commit のポインタで、本文を書かない。追記だけで、誤った行は打ち消す行を足す（出典 `skills/show-me-your-work/SKILL.md`）。ledger はポインタが解けるか（台帳の id が実在するか、path が実在するか）を書くときに照らす。書くのは司令塔の判断（mode・回答・上限・dismiss）で、役の提出は既に台帳にあるので写さない。判断ログを書く API は、同じ判断を、書いたスキル（持ち主は `import.meta.url` から導く）の status の出来事にも載せる（`decide`。出来事を台帳に載せて保存してから行を書く。司令塔の判断を書く loom の CLI だけが移した。他のスキルの CLI が書く行は `log` のままで、`decision_<kind>` の出来事は作らない（design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。retro が集めるのは `decision_` だけ）。#332）。書くとき、`= + - @` で始まる `decision` には `'` を前置し、読むとき前置の無い式文字の行は拒む（表計算での式の実行を防ぐ。出典 `skills/show-me-your-work/scripts/log.sh`）。retro はこの出来事を契約ファイルから読み、`log.tsv` は読まない（INV-4）。transcript との照合は [未確認の前提](#未確認の前提)。
 
 ### スキル goal
 
@@ -248,8 +248,8 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：`build-core.mjs:107` `dueEvents`、`:115` `coveredBy`、`:132` `retroConcluded`、`:140` `layerOf`、`:149-183` `route`（戻す先を決める部分）、`:187-215` `redoSummary`・`applyRedo`（当てる部分は各スキルと loom へ分ける）、`:268` `dueGroups`、`LAYER_MAP`（ledger へ）。audit の振り返り（`ledger-core.mjs:53`・`:811`、`ledger-cli.mjs:612-618`・`:813`）は retro に一本化して消す。
 - 判断：retro は振り返る出来事を、各スキルの status の `events`（スキーマは ledger）から集め、まだ振り返っていない出来事を事実にして probe への問いを書き、`body probe` で probe の本文を出して従う。probe の答えの受理した原因から、層と単位を静的に写して `routes.json` を書く。retro の scripts は静的な処理だけで、判断は probe の役が持つ。それでもスキルとして置くのは、利用者が「振り返って」と単独で呼ぶ単位で、probe を呼ぶ流れを持つため（[責務の境界の基準](#責務の境界の基準)）。
 - 判断：同じ前提の差し戻しが 2 回落ちたら、3 回目の差し戻しを書かずに、前提を確かめる問いを probe にかける。「同じ前提」は、原因の鍵（層・単位・根本原因の群）が同じで、同じ関門（同じ段の検査か同じ check）で再び落ちたことで静的に判じる。問いは「全ての失敗した直しが仮定した 1 文」を立て、それが偽なら違って出る観察を確かめさせる。前提が退けられたら、retro はその原因の差し戻しを出さず、上の層か利用者に返す。agent-work の「同じ欠陥が再発するか新しい証拠が増えない反復では、原因と方法を見直す」（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）の具体化。
-- 判断：司令塔の判断を出来事の源に加える（未決 2 の決定）。retro は各スキルの status の出来事に載った司令塔の判断（[スキル ledger](#スキル-ledger)）を、悪かった出来事の事実として probe への問いに添える。原因が司令塔の判断なら、層は「進め方」になる。細部は #332。
-- 判断：再発を止める仕組みの提案を routes の契約に載せる。中身は probe の役、層の順と載せ方は scripts で、loom は提案を当てずに報告に載せる。細部は #332。
+- 判断：司令塔の判断を出来事の源に加える（未決 2 の決定）。retro は loom の status の `decision_` の出来事に載った司令塔の判断（[スキル ledger](#スキル-ledger)）を、悪かった出来事の事実として probe への問いに添える。原因が司令塔の判断なら、層は「進め方」になる。判断は悪かった出来事の集まり（`collected`）に入れず、`L.decisions` に集めて、問いに `type: 'decision'` の事実として新しい順に 20 件まで添える。routes の項には根拠に含まれる判断の id を `decisions` に載せる。根拠に判断の id を含む「進め方」の原因が、出来事を覆う事実の全てであるとき（出来事自身の層が目標なら goal へ上がる）は `notes` に行き、差し戻しを増やさない（[retro の詳細設計](../../plugins/loom/skills/retro/references/design.md#判断の出来事332loommd-未決-2-の決定)）。
+- 判断：再発を止める仕組みの提案を routes の契約に載せる。中身は probe の役、層の順と載せ方は scripts で、loom は提案を当てずに報告に載せる。提案は `target` に足さず別の配列 `prevent` に載せる（`target` は直す層の閉集合のまま）。層の順は ledger の `PREVENT_LEVELS`（構造 > 型 > lint > テスト > 文書）、各提案は過去の実際の出来事（`evidence_event`）で落ちることを要り、深掘りが要った原因には安い常時信号（`cheap_signal`）を添える。correct の「2 回起きたら類」は外し、同じ原因の過去の回数を `recurrences` に添える。probe には既存の仮説の判定の結果に任意の `prevention` を許し、起動は増えない（[retro の詳細設計](../../plugins/loom/skills/retro/references/design.md#再発を止める提案332)）。形式モデルは `tests/formal/loom-retro/`（`make formal-loom-retro`。変異つき。`make check` と CI に入る）。pstack は v0.15.51（`aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb`）の `skills/correct`・`skills/principle-fix-root-causes`・`skills/show-me-your-work` を一次情報で確かめた。
 - pstack：前提を攻める（出典 `skills/principle-attack-the-premise/SKILL.md`）。
 
 ### スキル locate
@@ -724,6 +724,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 | 方式設計の役が問いを `value`・`experiment` に安定して分け、目標・方針の層の問いを `experiment` に入れない | 同じ入力で方式設計の役を N 回（既定 5）流し、問いごとの種類の一致率と、実行役が `undecided` を返した割合を測る（`value` と付けた問いが実験で決まる体裁になっていないか、`experiment` と付けた問いが実行役に退けられないか） | 一致率が低い、または `experiment` の誤りが残るなら、`experiment` の条件を絞る（観測が repo の外に出ない・登録した結果が 2 つ以上）か、実験を使わず全て利用者に返す（決定 7 の以前の扱い） |
 | 方式設計の役が、2 案を本当に異なる形で描き、単位の不確かさを安定して付ける | 同じ入力で方式設計の役を N 回（既定 5）流し、案の `split` の組が回ごとに実質同じ形か、同じ単位の `uncertainty` が回をまたいで割れる割合を測る | 同じ案の言い換えが多いなら、2 案を「単位の数」か「状態の持ち主」が異なる組に絞る規則を `checkArch` に足す。札が割れるなら、段を 2 つ（高・それ以外）に絞る |
 | 振る舞いの主張と文書の食い違いを、読む役が閉集合で安定して分けられる | 過去の検査の確定した指摘から正解の集合を作り、分類の一致率を測る | 分けられないものは振る舞いの側に倒し、verify の再現にかける |
+| probe の役が、再発を止める提案を層の順（構造が最上位）で選び、落ちたはずの過去の出来事を逐語で指し、深掘りが要った原因にだけ安い信号を書く | 過去の振り返りの出来事から正解の集合を作り、同じ入力で retro の probe を N 回（既定 5）流して、提案の層の一致率と、`evidence_event` が受理された割合を測る（機械は形と出来事の在りかだけを照らし、提案が実際に過去の誤りを止められるかは照らさない） | 層が割れるなら、層ごとの例を `prevention_guide` に足す。提案が使われないなら、`prevent` を報告から外して `routes.json` の出力だけに戻す |
 
 issue と plan の前提は [issue と plan](loom-issue.md#未確認の前提)。
 

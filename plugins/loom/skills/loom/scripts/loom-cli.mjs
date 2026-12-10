@@ -336,7 +336,7 @@ function cmdInit(o) {
   return H.withLock(() => {
     const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
     H.init(L)
-    H.log({ kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
+    H.decide(L, { kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
     const snap = readSnapshot(stateDir, L)
     H.writeContract('status.json', buildStatus(L, snap))
     return { ok: true, mode, cycle: L.cycle, cycle_limit: cycleLimit(L), skipped_audits: skippedAudits(L) }
@@ -490,7 +490,7 @@ function cmdAnswer(o) {
       L.goal_recheck = true
     }
     L.stopped = null
-    H.log({ kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
+    H.decide(L, { kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
   })
@@ -511,7 +511,7 @@ function cmdDismiss(o) {
       L.pending_redo = null
     }
     L.stopped = null
-    H.log({ kind: 'dismiss', decision: `dismiss ${id}: ${reason}`, pointers: [`path:${L.sources.request}`] })
+    H.decide(L, { kind: 'dismiss', decision: `dismiss ${id}: ${reason}`, pointers: [`path:${L.sources.request}`] })
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
@@ -533,7 +533,7 @@ function cmdConfig(o) {
     Object.assign(L.audit_config, auditLimits)
     if (auditPhases) L.audit_phases = auditPhases
     L.stopped = null
-    H.log({ kind: 'limit', decision: `config を更新した`, pointers: [`path:${L.sources.request}`] })
+    H.decide(L, { kind: 'limit', decision: `config を更新した`, pointers: [`path:${L.sources.request}`] })
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, cycle_limit: cycleLimit(L) }

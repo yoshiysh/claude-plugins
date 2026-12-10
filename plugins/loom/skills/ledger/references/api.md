@@ -90,6 +90,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う） |
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
+| `decide(L, entry) → { event, seq }` | 司令塔の判断を出来事と判断ログの行に対で載せる（下の「判断ログ」の `decide`） |
 
 持ち主の導出と `stateDir` の在ることは `openLedger` で照らして拒み、置き場そのものの symlink は、その置き場に触れる最初の操作で拒む。必須の引数（`load` の `validate`、各枠の hook の関数、`writeLauncher` の `cliPath`・`name`、`lineOf` の `roleNames`、`submitCmd` の `cliPath`）が欠ければ `LedgerError`。`init`・`load`・`save` は lock を取らず（呼ぶ側が `withLock` で囲む）、`addHint` と `ingest`・`claim`・`submit` は自分で lock を取る。
 
@@ -132,6 +133,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `contentHash(buf) → string` | 中身の指紋（sha256 の 16 進の先頭 16 字）。添付の `hash` と同じ式で、issue が下書きと本文の指紋に使う（S12） |
 | `LedgerError` | 拒否。`extra.busy` が true なら lock の待ち切れ。各スキルの CLI はこれを自分の終了状態（今の 2・3）に写す |
 | `MAX_ATTEMPTS`（2）・`UNIT_MAX_BYTES`（500000） | 今の値のまま |
+| `PREVENT_LEVELS`・`preventionProblems(prev) → string[]` | 再発を止める提案の層の順（`structure`・`type`・`lint`・`test`・`doc`。上ほど強い。#332）と、probe の `prevention`（`{ level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }`）の形の照合（`level` が閉集合の中、`structure` より下は `why_not_higher` が要る、`deep_dig` が真なら `cheap_signal` が要る、`proposal`・`evidence_event` が空でない）。理由の文の配列を返し、投げない。probe の exam の照合と retro の取り込みが同じ 1 つを使う |
 | `addEvent(L, { stage, kind, text, ref = null, unit = null }) → event` | 出来事を `L.events` に足す。形は 1 つに決める（下の「出来事の形」） |
 | `lineOf(roles, roleNames) → bytes` | `roles` の `roleNames` の `context_tokens` の最小から線を導く（式は今の `ledger-core.mjs:38`）。`roleNames` は必須で、audit の役の名前の既定値を持たない |
 | `packUnitsTo(ids, bytesOf, max)` | 今のまま（`ledger-core.mjs:673`） |
@@ -194,7 +196,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|
 | `<stateDir>/<owner>/` | 手がかりの台帳・写し・launcher・結果・ヒント・`readOwn` などの操作 |
 | `<stateDir>/out/<owner>/` | `writeContract`・`removeContract`・`attach`（添付を持つ種類の持ち主だけ） |
-| `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract` だけ |
+| `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract`・`decide` だけ |
 
 **持ち主の導出。** `openLedger` は `metaUrl` を `fileURLToPath` と `realpathSync` で実体の path にし、末尾から辿って、親の親が `skills` である最初の `scripts` の 1 つ上のディレクトリ名を持ち主とする（`.agents/skills/<name>/scripts/`・`plugins/loom/skills/<name>/scripts/`・install 先の `.../loom/<版>/skills/<name>/scripts/` のどれでも同じ名前が取れ、symlink の `.agents/skills/<name>` も実体へ解ける）。次のどれかなら拒む。
 
@@ -318,11 +320,15 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `commit:<40 桁の hex>` | `log(entry)` の `entry.repo`（commit のポインタがあるときは必須）で `git cat-file -e <sha>^{commit}` が 0 で終わる |
 | `log:<seq>` | 判断ログにその `seq` の行が在る（打ち消しの行だけが使う） |
 
+**式文字の無害化（#332）。** 表計算で開かれると `= + - @` で始まるセルは式として実行される。書くとき、`decision`（`retract` の理由を含む）の先頭が `= + - @` のどれかなら `'` を前置して書く（200 字の数えは前置を除いた本文）。`readLog` は、`decision` の先頭が `= + - @` で前置の無い行を拒む（人が手で書き足した行も式として読まれないため）。`readLog` の返す `decision` は行のまま（前置を含む）。
+
+**`decide(L, entry)`（#332）。** 司令塔の判断を、台帳の出来事と判断ログの行の両方に載せる。`entry` は `{ kind, decision, ref?, pointers?, repo? }`（`kind` は `log` と同じ 4 つ）。先に渡されたポインタを全て照らし（`id:` は保存前の `L` の中の id も解ける）、行の持ち主の `log.lock` の中で `log.tsv` を読み直し、(1) `addEvent(L, { stage: 'decision', kind: 'decision_<kind>', text: decision, ref })` (2) `save(L)` (3) 行の追記（`pointers: ['id:<出来事の id>', ...pointers]`）の順に行う。ロックを取れない・`log.tsv` が読めない・ポインタが解けない失敗は (1) の前に出て、呼び出し元が `L` に加えた変更も保存されない。出来事が先に台帳に載ってから行を書くので、行があって出来事が無い状態は作らない（出来事があって行が無い状態は、(2) の後の追記の入出力の失敗だけで起き、その `L` の変更は保存済み）。返り値は `{ event, seq }`。status の契約へ写すのは呼ぶ側（`events: L.events`）。retro はこの出来事を status から読み、`log.tsv` は読まない（INV-4）。
+
 **打ち消し。** `retract(seq, reason)` は `kind: retract`、`retracts: seq`、`decision: reason`、`pointers: log:<seq>` の行を足す。打ち消せるのは、在って、`retract` の行でなく、まだ打ち消されていない、同じ持ち主が書いた行だけ。`readLog` は打ち消された行に `retracted_by` を付け、行は消さない。
 
 **`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、`skill` が持ち主の名前の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ `skill` で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
-書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。どのスキルの CLI が `log` を呼ぶかは各段（S2〜S9）が決める。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
 
 ## 人が読む CLI
 
