@@ -42,6 +42,14 @@ export const routeOf = (code) => (Object.hasOwn(FIXERS, code) ? FIXERS[code] : '
 
 const AT = '工程の流れ（flow）'
 const FLOW_FILE = 'FLOW（flow.json）'
+
+// 検査落ちの後の停止。表に無い符号は直しの回数によらず止め、無ければ直しの回数が上限を超えたときに止める。止めないなら null。
+export function stopOf(codes, rework, findings) {
+  const unknown = Object.keys(codes).filter((c) => routeOf(c) === 'unknown')
+  if (unknown.length) return { stop: 'needs_input', reasons: [`符号の行き先の表に無い符号: ${unknown.join(', ')}（${CAUSES.unknown_code.next}）`], cause: 'unknown_code' }
+  if (rework > MAX_CHECK_REWORK) return { stop: 'needs_input', reasons: [`flow の検査が ${MAX_CHECK_REWORK} 回の直しでも通らない（${findings} 件。${CAUSES.check_rework.next}）`], cause: 'check_rework' }
+  return null
+}
 export const FLOW_TEXT = {
   FLOW_SHAPE: (key, detail) => ({ id: `ST-FLOW-SHAPE-${key}`, location: AT, quote: key, issue: `工程の流れの形が契約に合わない（${detail}）。流れは各項目を当てる軸であり、形が崩れていると閉じているかを判定できない。`, fix: `${FLOW_FILE} の形を契約（SKILL.md「出力」）に直す。型の外の欄は持たず、持てない欄は欄ごと消す（null は送らない）。` }),
   FLOW_BRANCH_OPEN: (id, value) => ({ id: `ST-FLOW-BRANCH-OPEN-${id}-${value}`, location: AT, quote: `${id}: ${value}`, issue: `判断 ${id} の値「${value}」に行き先が無い。行き先の無い値は、誰も振る舞いを決めていない枝になる。`, fix: `値「${value}」の行き先の要素を flow に描く。その値が起こりえないなら branches から外し、外せる根拠を closure に書く。` }),

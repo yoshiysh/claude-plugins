@@ -34,7 +34,7 @@ CLI は `[SKILL_DIR]/scripts/flow-cli.mjs`。出力は JSON 1 行（拒否は終
 
 1. `init --state <stateDir>`。`TRIAGE_STATUS` が complete でなければ拒む。前の run の `FLOW` と控えを消し、`FLOW_STATUS` を作る。
 2. `begin --state <stateDir>`。`step` が `flowFramer` なら 3 へ。`null` なら `stop` を読んで終わる。
-3. flowFramer を 1 体起動する（[agents/flow-framer.md](agents/flow-framer.md)）。プロンプトに `begin` の `purpose`・`plan`・`decisions`・`open`・`writes_spec`・`findings`・`lint`・`flow` と、結果を書く `result` のパスを渡す。flowFramer は `result` に JSON を 1 つ（`kinds`・`closure`・`elements`・`open`）書いて返る。結果は `stateDir` の外に置く。
+3. flowFramer を 1 体起動する（[agents/flow-framer.md](agents/flow-framer.md)）。プロンプトに `begin` の `purpose`・`plan`・`decisions`・`open`・`writes_spec`・`findings`・`lint`・`flow` と、結果を書く `result` のパスを渡す。flowFramer は `result` に JSON を 1 つ（`kinds`・`closure`・`elements`・`open`）書いて返る。結果は `begin` が返した `result` のパス（`stateDir` の `flow/` の中）に書き、そのまま `check --result` に渡す。
 4. `check --state <stateDir> --result <result のパス>`。検査が落ちれば契約を書かず、指摘（`routes`: 符号・行き先・要素の ID）を返す。通れば `FLOW` を書く。スキーマに合わない結果（余分な欄・型の違い）も `FLOW_SHAPE` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`begin` が `step: null` を返すまで繰り返す。`purpose` は `draft`（初稿）・`rework`（検査落ちの直し。前回の指摘つき）・`lint`（閉じた後の自己点検の直し）。
 
@@ -48,7 +48,7 @@ lint（`LINT_*`）は止める規則ではなく通知で、閉じた流れに�
 |---|---|---|
 | `needs_input`（`check_rework`） | 検査落ちが 3 回の直しでも通らない | 利用者に決定・未決を見直してもらい、`init` からやり直す |
 | `needs_input`（`unknown_code`） | 符号の行き先の表（`FIXERS`）に無い符号が出た。直った扱いにして続けない | 符号の表と文面を直してから `init` からやり直す |
-| 拒否（終了コード 2） | 結果が JSON でない・`open` の ID が `O-F<数字>` でない・入力が `stateDir` の中・前段が complete でない | 理由は stderr。呼ぶ側が直して同じコマンドを流す（直しの回数に数えない） |
+| 拒否（終了コード 2） | 結果が JSON でない・`open` の ID が `O-F<数字>` でない・前段が complete でない | 理由は stderr。呼ぶ側が直して同じコマンドを流す（直しの回数に数えない） |
 
 ## 出力
 

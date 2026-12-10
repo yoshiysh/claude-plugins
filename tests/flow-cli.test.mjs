@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
-import { CAUSES, MAX_CHECK_REWORK, routeOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
+import { CAUSES, MAX_CHECK_REWORK, routeOf, stopOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
 import { baseFlow } from '../.agents/skills/flow/scripts/flow-fixture.mjs'
 import { seedTriageContracts } from './helpers/flow-triage-seed.mjs'
 
@@ -91,16 +91,15 @@ test('CLI: 検査落ちは符号ごとの行き先を返し、波の入力に指
   assert.equal(run('check', '--state', state, '--result', f).code, 2)
 })
 
-test('CLI: 表に無い符号は unknown_code で止まる（直った扱いにしない）。再開できない', async (t) => {
-  const d = tmp(t)
-  const state = path.join(d, 'state')
-  await seedTriage(state)
-  run('init', '--state', state)
-  const core = await import('../.agents/skills/flow/scripts/flow-core.mjs')
-  assert.equal(core.routeOf('FLOW_FUTURE'), 'unknown')
-  assert.equal(CAUSES.unknown_code.resumable, false)
-  assert.equal(CAUSES.check_rework.resumable, false)
-  assert.ok(Object.keys(CAUSES).every((k) => typeof CAUSES[k].resumable === 'boolean'))
+test('停止の組み立て: 表に無い符号は直しの回数によらず unknown_code で止まる。上限超えは check_rework。再開できない', () => {
+  const u = stopOf({ FLOW_FUTURE: ['x'] }, 1, 1)
+  assert.equal(u.stop, 'needs_input')
+  assert.equal(u.cause, 'unknown_code')
+  assert.match(u.reasons[0], /FLOW_FUTURE/)
+  assert.equal(stopOf({ FLOW_NOSOURCE: ['x'] }, MAX_CHECK_REWORK, 1), null)
+  assert.equal(stopOf({ FLOW_NOSOURCE: ['x'] }, MAX_CHECK_REWORK + 1, 1).cause, 'check_rework')
+  assert.equal(routeOf('FLOW_FUTURE'), 'unknown')
+  assert.ok(Object.keys(CAUSES).every((k) => CAUSES[k].resumable === false))
 })
 
 test('CLI: 形の誤り（スキーマに合わない結果）は FLOW_SHAPE の検査落ちとして差し戻し、何も契約に書かない', async (t) => {
@@ -116,12 +115,16 @@ test('CLI: 形の誤り（スキーマに合わない結果）は FLOW_SHAPE の
   assert.equal(readContract(state, KIND.FLOW), null)
 })
 
-test('CLI: 入力が stateDir の中なら拒む。結果が JSON でなければ拒む', async (t) => {
+test('CLI: begin が返す result のパスに書いて check に渡せる（stateDir の中）。結果が JSON でなければ拒む', async (t) => {
   const d = tmp(t)
   const state = path.join(d, 'state')
   await seedTriage(state)
   run('init', '--state', state)
-  assert.equal(run('check', '--state', state, '--result', put(state, 'in.json', {})).code, 2)
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.step, 'flowFramer')
+  writeFileSync(b.json.result, JSON.stringify(resultOf(baseFlow())))
+  const ok = run('check', '--state', state, '--result', b.json.result)
+  assert.equal(ok.code, 0, ok.err)
   writeFileSync(path.join(d, 'bad.json'), '{')
   assert.equal(run('check', '--state', state, '--result', path.join(d, 'bad.json')).code, 2)
   assert.equal(run('nope', '--state', state).code, 2)

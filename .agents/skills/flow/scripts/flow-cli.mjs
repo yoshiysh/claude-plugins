@@ -7,7 +7,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
-import { CAUSES, MAX_CHECK_REWORK, canonicalJson, checkFlow, invariantsOf, rewrittenIds, routeOf, sha256 } from './flow-core.mjs'
+import { canonicalJson, checkFlow, invariantsOf, rewrittenIds, routeOf, sha256, stopOf } from './flow-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 const FILES = { flow: 'flow.json', status: 'status.json' }
@@ -35,7 +35,6 @@ const need = (o, k) => {
   if (typeof o[k] !== 'string' || !o[k]) throw fail(`--${k} が要る`)
   return o[k]
 }
-const inside = (root, p) => p === root || p.startsWith(root + path.sep)
 const realOr = (p) => {
   try {
     return realpathSync(p)
@@ -51,12 +50,6 @@ const readJson = (f, what) => {
     throw fail(`${what} を JSON として読めない: ${f}（${e.message}）`)
   }
 }
-function rejectInside(stateArg, files) {
-  const root = path.resolve(stateArg)
-  const bad = files.filter((f) => inside(root, path.resolve(f)) || inside(root, realOr(path.resolve(f))))
-  if (bad.length) throw fail('入力ファイルが stateDir の中にある（stateDir の外に置く。何も書いていない）', { inside: bad })
-}
-
 const statusBase = () => ({
   schema: 1, cycle: 1, stopped: null, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [],
   flow_digest: null, decisions_digest: null, resolutions_digest: null, rewritten: [], restored: false, notices: [],
@@ -131,7 +124,6 @@ const routesOf = (codes) => Object.entries(codes).map(([code, ids]) => ({ code, 
 function cmdCheck(o) {
   const H = ledgerOf(o)
   const resultFile = need(o, 'result')
-  rejectInside(need(o, 'state'), [resultFile])
   const r = readJson(resultFile, '結果')
   const shape = shapeProblems(r)
   if (shape.length) throw fail(`flowFramer の結果の形が違う（何も書いていない）: ${shape.join(' / ')}`)
@@ -159,12 +151,8 @@ function cmdCheck(o) {
       }
     }
     if (findings.length && !linting) {
-      const unknown = Object.keys(checked.codes).filter((c) => routeOf(c) === 'unknown')
       const rework = st.check_rework + 1
-      const over = rework > MAX_CHECK_REWORK
-      const stopped = unknown.length
-        ? { stop: 'needs_input', reasons: [`符号の行き先の表に無い符号: ${unknown.join(', ')}（${CAUSES.unknown_code.next}）`], cause: 'unknown_code' }
-        : over ? { stop: 'needs_input', reasons: [`flow の検査が ${MAX_CHECK_REWORK} 回の直しでも通らない（${findings.length} 件。${CAUSES.check_rework.next}）`], cause: 'check_rework' } : null
+      const stopped = stopOf(checked.codes, rework, findings.length)
       H.writeOwn(FINDINGS, JSON.stringify(findings, null, 1))
       H.writeOwn(DRAFT, JSON.stringify(flow, null, 1))
       H.writeContract(FILES.status, { ...st, check_rework: rework, findings: findings.length, routes: routesOf(checked.codes), lint: 0, stopped })

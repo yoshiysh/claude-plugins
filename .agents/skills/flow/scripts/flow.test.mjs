@@ -1,4 +1,4 @@
-// flow の検査（旧 prd-spec の doc_check flow の移し先）・符号ごとの行き先・前提 2 の fixture・CLI の流れのテスト。
+// flow の検査（旧 prd-spec の doc_check flow の移し先）・符号ごとの行き先・前提 2 の fixture のテスト（CLI の流れは tests/flow-cli.test.mjs）。
 // 旧の写しは凍結（S12 まで）なので旧との照合は置かない。変異の表は、指摘 0 件の基準の flow を 1 か所だけ壊す。
 import test from 'node:test'
 import assert from 'node:assert/strict'
