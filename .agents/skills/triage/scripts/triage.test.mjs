@@ -241,11 +241,78 @@ test('CLI init --past: 過去の stateDir の決定を先例として集め、in
   assert.equal(run('init', '--state', state, '--request', request, '--past', past).code, 0)
   const n = run('next', '--state', state)
   assert.equal(n.json.step, 'intake')
-  assert.equal(n.json.precedent, 1)
+  assert.deepEqual(n.json.precedent, [{ from: past, id: 'D-001', kind: 'decision', topic: 'docs', value: 'v', source: 'input' }])
   const g = goodPlan()
   assert.equal(run('ingest', '--state', state, '--result', resultFile(root, g)).code, 0)
   const tri = readContract(state, KIND.TRIAGE)
-  assert.deepEqual(tri.precedent.map((p) => [p.from, p.id]), [[past, 'D-001']])
+  assert.deepEqual(tri.precedent.map((p) => [p.from, p.id, p.source]), [[past, 'D-001', 'input']])
+})
+
+test('先例は決定の source を残す（default の決定は default のまま。intake が input だけを選べる）', (t) => {
+  const root = tmp(t)
+  const a = path.join(root, 'a')
+  mkdirSync(a)
+  seedPast(a, [{ id: 'D-001', topic: 't', value: 'v', why: 'w', source: 'default' }])
+  assert.deepEqual(collectPrecedent([a]).rows.map((x) => x.source), ['default'])
+})
+
+test('OPEN_ID の接頭辞は契約の TRIAGE_OPEN.id の pattern と同じ（正本の 2 重化を照らす）', () => {
+  const src = readFileSync(CLI, 'utf8')
+  const m = /const OPEN_ID = (\/.+\/)$/m.exec(src)
+  const c = readFileSync(path.join(HERE, '../../../../plugins/loom/skills/ledger/scripts/contracts.mjs'), 'utf8')
+  const n = /const TRIAGE_OPEN = obj\(\{ id: \{ type: 'string', pattern: (\/.+?\/) \}/.exec(c)
+  assert.ok(m && n)
+  assert.equal(m[1], n[1])
+})
+
+test('CLI init: 読めない固定の文書（ディレクトリ）で落ちても、前の run の契約と status を壊さない。やり直すと契約と findings を消して status を取り直す', (t) => {
+  const { root, state, request } = setup(t)
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan())).code, 0)
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.stop, 'complete')
+  const dir = path.join(root, 'adir')
+  mkdirSync(dir)
+  assert.notEqual(run('init', '--state', state, '--request', request, '--fixed', `requirements/d=${dir}`).code, 0)
+  assert.ok(readContract(state, KIND.TRIAGE))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.stop, 'complete')
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual([st.stopped, st.check_rework], [null, 0])
+  assert.equal(run('next', '--state', state).json.step, 'intake')
+})
+
+test('CLI init: check_rework で止まったあとも、やり直すと findings を消して止まりを外す', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  bad.plan.domain.pop()
+  for (let i = 0; i <= MAX_CHECK_REWORK; i++) run('ingest', '--state', state, '--result', resultFile(root, bad, i + 1))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.cause, 'check_rework')
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual([st.stopped, st.check_rework, st.check_findings], [null, 0, 0])
+  const n = run('next', '--state', state).json
+  assert.equal(n.step, 'intake')
+  assert.deepEqual(n.findings, [])
+})
+
+test('CLI ingest: planCheck を通ってもスキーマに合わない結果は PLAN_SCHEMA で差し戻し、回数を数え、上限で needs_input。契約は残さない', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  delete bad.decisions[0].why
+  const r = run('ingest', '--state', state, '--result', resultFile(root, bad))
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual(r.json.codes, { PLAN_SCHEMA: 1 })
+  assert.equal(r.json.rework, 1)
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+  const n = run('next', '--state', state).json
+  assert.equal(n.findings[0].c, 'PLAN_SCHEMA')
+  for (let i = 2; i <= MAX_CHECK_REWORK + 1; i++) run('ingest', '--state', state, '--result', resultFile(root, bad, i))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.cause, 'check_rework')
 })
 
 test('CLI next: init の直後は intake の 1 手（結果の置き場・今の差し戻し回数）を返す。init の前は止まる', (t) => {

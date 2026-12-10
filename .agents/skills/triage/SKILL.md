@@ -3,7 +3,7 @@ name: triage
 description: >
   依頼文を読んで、執筆に要る論点を「確定・決定・未決」に仕分け、ドメインの 10 観点の判定・文書の分割・writer の単位（plan）を決定として起票し、
   plan の静的な検査を通して、loom の stateDir に triage の契約（out/triage/triage.json・decisions.json・status.json）を書く内部スキル。
-  過去の run の決定・裁定は、利用者が渡す過去の stateDir から先例として集める。loom の mode author が並びの先頭で呼ぶ。利用者が直接呼ばない。
+  過去の run の決定は、利用者が渡す過去の stateDir から先例として集める（過去の裁定は settle を作る段で足す）。loom の mode author が並びの先頭で呼ぶ。利用者が直接呼ばない。
   対象外: 目標の固定（loom:goal）、流れ図の作成（flow）、前提の裁定（settle）、文書の執筆（draft）、通しの依頼（loom）。
 disable-model-invocation: true
 ---
@@ -47,18 +47,18 @@ CLI は `[SKILL_DIR]/scripts/triage-cli.mjs`。出力は JSON 1 行（拒否は�
 
 1. `init --state <stateDir> --request <依頼文> [--fixed …] [--existing …] [--past …]`。前の run の契約（`TRIAGE`・`TRIAGE_DECISIONS`）を消し、`TRIAGE_STATUS` を作る。流し直せる。
 2. `next --state <stateDir>`。`step` が `intake` なら 3 へ。`null` なら `stop`（`complete` か止まり）を読んで終わる。
-3. intake を 1 体起動する（[agents/intake.md](agents/intake.md)）。プロンプトに、`next` の `request`・`existing`・`precedent`・`principles`・`rework`・`findings` と、結果を書く `result` のパスを渡す。intake は `result` に JSON を 1 つ書いて返る。
-4. `ingest --state <stateDir> --result <result のパス>`。plan を検査し、通れば契約を書く（`stop: complete`）。落ちれば契約を書かず指摘（符号ごとの件数）を返し、`next` が前回の指摘つきで 3 を返す。
+3. intake を 1 体起動する（[agents/intake.md](agents/intake.md)）。プロンプトに、`next` の `request`・`existing`・`precedent`（先例の行そのもの。`from`・`id`・`kind`・`topic`・`value`・`source`）・`principles`・`rework`・`findings` と、結果を書く `result` のパスを渡す。intake は `result` に JSON を 1 つ書いて返る。
+4. `ingest --state <stateDir> --result <result のパス>`。plan を検査し、通れば契約を書く（`stop: complete`）。落ちれば契約を書かず指摘（符号ごとの件数）を返し、`next` が前回の指摘つきで 3 を返す。契約のスキーマに合わない結果（欄の欠け・値違い・余分な欄）も `PLAN_SCHEMA` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`next` が `step: null` を返すまで繰り返す。
 
-plan の検査が落ちる符号: `PLAN_UNITS`（units の形・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）。
+plan の検査が落ちる符号: `PLAN_UNITS`（units の形・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）、`PLAN_SCHEMA`（契約のスキーマに合わない。理由は指摘の引数に並ぶ）。
 
 ## 止まったとき
 
 | 止まり | 条件 | 次 |
 |---|---|---|
 | `needs_input`（`check_rework`） | plan の検査落ちが 3 回の直しでも通らない | 利用者に依頼文や既存文書を見直してもらい、`init` からやり直す。モデルは再開できない停止として扱う |
-| 拒否（終了コード 2） | 結果の形の誤り・入力が `stateDir` の中・文書のキーの形 | 理由のとおり直して同じコマンドを流す。形の誤りは差し戻しの回数に数えない |
+| 拒否（終了コード 2） | 結果が JSON でない・`decisions`/`open`/`plan` が無い・ID の重複や `O-T` の形違い・入力が `stateDir` の中・文書のキーの形 | 理由は stderr に出る。呼ぶ側が直して同じコマンドを流す（intake の直しではないので、差し戻しの回数に数えない） |
 
 ## 出力
 

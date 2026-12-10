@@ -494,7 +494,7 @@ export const TRIAGE_SCHEMA = obj({
     self_containment: obj({ decision: str, inline: list(str), reference: list(str) }, ['decision']),
   }),
   open: list(TRIAGE_OPEN),
-  precedent: list(obj({ from: text, id: text, kind: { type: 'string', enum: ['decision', 'resolution'] }, topic: str, value: str })),
+  precedent: list(obj({ from: text, id: text, kind: { type: 'string', enum: ['decision', 'resolution'] }, topic: str, value: str, source: { type: 'string', enum: ['input', 'default', 'precedent'] } }, ['source'])),
   units: list(TRIAGE_UNIT),
   covers: TRIAGE_COVERS,
   plan_sha256: text,

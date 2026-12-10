@@ -2,7 +2,6 @@
 // stateDir の値を node:fs に渡さない（INV-2）。コマンドは名前から関数への表で振り分ける（INV-3(c)）。
 // コマンド: init（入口の基準と先例を決めて TRIAGE_STATUS を作る）・next（次の 1 手）・ingest（intake の結果の検査と契約への書き出し）。
 // main(argv) は同期で { code, output } を返し、直接起動されたとき runMain が出力と終了状態にする。
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,16 +81,13 @@ const statusOf = (o) => readContract(need(o, 'state'), KIND.TRIAGE_STATUS)
 function cmdInit(o) {
   const stateArg = need(o, 'state')
   const request = need(o, 'request')
-  const fixed = (o.fixed || []).map((s) => {
+  const keyed = (flag) => (o[flag] || []).map((s) => {
     const i = s.indexOf('=')
-    if (i < 1) throw fail(`--fixed は <文書のキー>=<ファイル> の形: ${s}`)
+    if (i < 1) throw fail(`--${flag} は <文書のキー>=<ファイル> の形: ${s}`)
     return { key: s.slice(0, i), file: s.slice(i + 1) }
   })
-  const revise = (o.existing || []).map((s) => {
-    const i = s.indexOf('=')
-    if (i < 1) throw fail(`--existing は <文書のキー>=<ファイル> の形: ${s}`)
-    return { key: s.slice(0, i), file: s.slice(i + 1) }
-  })
+  const fixed = keyed('fixed')
+  const revise = keyed('existing')
   const past = o.past || []
   rejectInside(stateArg, [request, ...fixed.map((f) => f.file), ...revise.map((f) => f.file), ...past])
   if (!existsSync(request)) throw fail(`--request のファイルが無い: ${request}`)
@@ -103,10 +99,11 @@ function cmdInit(o) {
   if (dupKeys.length) throw fail(`既存の文書のキーが重なる（--fixed と --existing は別々）: ${dupKeys.join(', ')}`)
   const H = ledgerOf(o)
   const prec = collectPrecedent(past.map((p) => path.resolve(p)), { self: path.resolve(stateArg) })
+  // 何かを消す前に読む（読めない入力で止まったとき、前の run の契約と status を半端に残さない。入力は stateDir の外）。
+  const fixed_sha = fixed.map((f) => ({ key: f.key, sha256: sha256(readFileSync(f.file)) })).sort((a, b) => (a.key < b.key ? -1 : 1))
   return H.withLock(() => {
     for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
     for (const f of [FINDINGS, RESULT]) if (H.ownExists(f)) H.removeOwn(f)
-    const fixed_sha = fixed.map((f) => ({ key: f.key, sha256: createHash('sha256').update(readFileSync(f.file)).digest('hex') })).sort((a, b) => (a.key < b.key ? -1 : 1))
     H.writeOwn(INPUT, JSON.stringify({ request: path.resolve(request), existing: [...fixed.map((f) => ({ key: f.key, fixed: true })), ...revise.map((f) => ({ key: f.key, fixed: false }))].sort((a, b) => (a.key < b.key ? -1 : 1)), precedent: prec.rows, skipped: prec.skipped }, null, 1))
     H.writeContract(FILES.status, { ...statusBase(), fixed_sha })
     return { ok: true, fixed: fixed_sha.length, precedent: prec.rows.length, skipped: prec.skipped.length }
@@ -126,7 +123,7 @@ function cmdNext(o) {
     principles: principlesDir(),
     request: input.request,
     existing: input.existing,
-    precedent: input.precedent.length,
+    precedent: input.precedent,
     rework: st.check_rework,
     findings: H.ownExists(FINDINGS) ? JSON.parse(H.readOwn(FINDINGS)) : [],
   }
@@ -164,6 +161,19 @@ function cmdIngest(o) {
     const checked = planCheck({ plan: r.plan, decisions: r.decisions, open: r.open, aspects: aspectsOf() })
     const findings = [...checked.findings]
     if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of docsProblems(checked.units, input.existing)) findings.push({ c: 'PLAN_DOCS', d: 'plan', a: [m] })
+    const planSha = sha256(JSON.stringify(r.plan))
+    const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent, units: checked.units, covers: checked.covers, plan_sha256: planSha }
+    // 契約のスキーマに合わない結果（欠けた欄・enum 違い・余分な欄）も検査落ちとして差し戻す。intake が直せる誤りで、回数と上限が効く。
+    if (!findings.length) {
+      try {
+        H.writeContract(FILES.triage, tri)
+        H.writeContract(FILES.decisions, { schema: 1, decisions: r.decisions })
+      } catch (e) {
+        for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
+        if (!(e instanceof LedgerError) || !e.extra || !Array.isArray(e.extra.problems)) throw e
+        findings.push({ c: 'PLAN_SCHEMA', d: 'plan', a: e.extra.problems })
+      }
+    }
     if (findings.length) {
       const rework = st.check_rework + 1
       const over = rework > MAX_CHECK_REWORK
@@ -173,15 +183,6 @@ function cmdIngest(o) {
         stopped: over ? { stop: 'needs_input', reasons: [`plan の検査が ${MAX_CHECK_REWORK} 回の直しでも通らない（${findings.length} 件）`], cause: 'check_rework' } : null,
       })
       return { ok: true, findings: findings.length, codes: codesOf(findings), rework, stop: over ? 'needs_input' : null }
-    }
-    const planSha = sha256(JSON.stringify(r.plan))
-    const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent.map(({ from, id, kind, topic, value }) => ({ from, id, kind, topic, value })), units: checked.units, covers: checked.covers, plan_sha256: planSha }
-    try {
-      H.writeContract(FILES.triage, tri)
-      H.writeContract(FILES.decisions, { schema: 1, decisions: r.decisions })
-    } catch (e) {
-      for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
-      throw e
     }
     if (H.ownExists(FINDINGS)) H.removeOwn(FINDINGS)
     H.writeContract(FILES.status, { ...st, units: checked.units, covers: checked.covers, plan_sha256: planSha, check_findings: 0, stopped: { stop: 'complete', reasons: ['plan の検査が通った'] } })

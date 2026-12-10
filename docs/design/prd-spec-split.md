@@ -339,8 +339,8 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 |---|---|---|---|
 | `input.md`、`answers/g<n>.md`（司令塔） | loom と止まった子スキル | 依頼は loom の `init` の `--request`。回答は止まった子の台帳（`answer` が書く） | author 固有の契約は作らない。逐語は各台帳が持ち、他のスキルは読むだけ |
 | `precedent.json`（司令塔が `precedent.py list`） | `triage` | `out/triage/precedent.json`（`TRIAGE` の欄 `precedent`） | 過去の run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS` を、利用者が渡す過去の `stateDir` から ledger の読み出しで集める。分割前の run の W（旧形式）は読まない（`agent-work.md` の移行コードを書かない規則）。この結果として旧 run の先例は失われる |
-| `decisions.json`（intake）、`plan.json`（intake） | `triage` | `out/triage/decisions.json`、`out/triage/plan.json` | 段 1 の後は誰も書かない |
-| `open.json`（intake と flowFramer の 2 者） | 2 者に分ける | `out/triage/open.json`（triage 分。`TRIAGE` の欄 `open`）、`out/flow/open.json`（flow 分。`FLOW` の欄 `open`） | 書き手が 1 者になる。読む側（`settle`・`draft`）は 2 つを合わせ、どちらも `TRIAGE`・`FLOW` の読み出しで読む。`O-` の採番が衝突しないよう、書き手の CLI が接頭辞（`O-T`・`O-F`）を付ける。この ID の形が保存する文書に出ないかは未確認（未確認の前提の 8） |
+| `decisions.json`（intake）、`plan.json`（intake） | `triage` | `out/triage/decisions.json`、`plan` は `out/triage/triage.json` の欄 `plan`（S3 で別ファイルにしない形に決めた） | 段 1 の後は誰も書かない |
+| `open.json`（intake と flowFramer の 2 者） | 2 者に分ける | `out/triage/open.json`（triage 分。`TRIAGE` の欄 `open`）、`out/flow/open.json`（flow 分。`FLOW` の欄 `open`） | 書き手が 1 者になる。読む側（`settle`・`draft`）は 2 つを合わせ、どちらも `TRIAGE`・`FLOW` の読み出しで読む。`O-` の採番が衝突しないよう、書き手が接頭辞（`O-T`・`O-F`）を付ける（triage は intake が `O-T<数字>` で書き、CLI が形を検査する。S3 で決めた。flow は S4 で決める）。この ID の形が保存する文書に出ないかは未確認（未確認の前提の 8） |
 | `flow.json`（flowFramer、3a・3a' の resolver） | `flow` | `out/flow/flow.json` | resolver の例外をやめる |
 | `resolutions.json`（resolver） | `settle` | `out/settle/resolutions.json` | sha の照合は下の連鎖 |
 | `verifications.json`（resolver-verifier） | `settle` | `<stateDir>/settle/`（台帳。probe の答えを CLI が取り込んで書く） | 検証する役が書くのでなく、`settle` の CLI が probe の答えを規則で写す |
@@ -367,7 +367,7 @@ REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必
 | 欄 | 持ち主 | 契約 |
 |---|---|---|
 | `units`、`covers`、`plan_sha256` | `triage` | `TRIAGE`、`TRIAGE_STATUS` |
-| `fixed_sha`、`entry_digest`（既存文書の基準。旧は司令塔の `resetEntry`（2312）が生む。`triage` の CLI の `init` に移す） | `triage` | `TRIAGE_STATUS` |
+| `fixed_sha`、`entry_digest`（既存文書の基準。旧は司令塔の `resetEntry`（2312）が生む。`triage` の CLI の `init` に移す。ただし `entry_digest` は S3 で S7 の draft に送った（null で置く）。`fixed_sha` は S3 の `init`） | `triage` | `TRIAGE_STATUS` |
 | `open_tbd`、`new_tbd`（初期値。旧は `resetEntry`）、`open`（triage 分）、`precedent` | `triage`（決定側） | `TRIAGE_STATUS`、`TRIAGE` |
 | `flow_digest`、符号の行き先、`restored`、`rewritten`（書き換えた要素の ID）、`open`（flow 分） | `flow` | `FLOW_STATUS`、`FLOW` |
 | `about`・`passed`・`failed_ids`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred`・`reflect`・連続失敗の回数・不合格の理由 | `settle` | `SETTLE_RESOLUTIONS`、`SETTLE_STATUS` |
@@ -680,7 +680,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 | 新しい source | 取る関数（行） | 取らない関数 |
 |---|---|---|
-| `triage-run.js` | `stage1` 2359 の intake 部、`header`、plan の差し戻しの数え（`rework`） | `resetEntry` 2312（`triage` の CLI の `init` に。`fixed_sha`・`entry_digest`・初期の `open_tbd`・`new_tbd`） |
+| `triage-run.js` | `stage1` 2359 の intake 部、`header`、plan の差し戻しの数え（`rework`） | `resetEntry` 2312（`triage` の CLI の `init` に。`fixed_sha` は S3。`entry_digest`・初期の `open_tbd`・`new_tbd` は S7 の draft に送った） |
 | `flow-run.js` | `stage2` 2404、`frameFlow` 1866、`stage3b` の組み直し部 2524–、`settleRound` 2057 の flowFramer 呼び出し部（裁定・回答の反映） | `reflection`・`reflects`（反映が要るかは `SETTLE_STATUS.reflect` から mode `author` の並びが決める） |
 | `settle-run.js` | `resolverPrompt`、`absorbResolver` 1310、`ruleUnruled`（未裁定の一括裁定） | `ruleAndVerify`・`fixFailed`・`convertFailed`・`reholdFailed`・`verifyLeft`・`adopt`・`settle`・`independentFlow`・`askVerifier`・`absorbVerifier`（検証と再試行は probe と項目の状態遷移、再計数は flow の CLI に置き換わる） |
 | `draft-run.js` | `writerPrompt` 2586、`stage4` 2630、`stage7` 2853 の writer 部、`absorbWriter` | `backupDocs`（CLI）、`scopedAuditPlan`・`undeclaredByDoc`（捨てる） |
@@ -869,10 +869,10 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **`plan.json` は別ファイルにしない。** `plan` は `TRIAGE` の欄として持ち、`units`・`covers`（閉じた object で書くため `{key, covers}` の配列）・`plan_sha256` を並べる。
 - **`by` の欄は落とした。** 旧の open の `by`（書き手）は INV-3(a)（`by`・`caller` の欄名を契約に置かない）に当たるので持たない。
 - **`PLAN_DOCS` を足した。** 旧 stage1 の「文書のキーの形・固定の文書は単位に入れない・既存文書はどれかの単位に入れる」を plan の検査の符号にした。
-- **`check_rework` の持ち主。** 未解決の中位の 2（`check_rework` の停止の持ち主）は、triage の CLI が持つ。`ingest` が落ちを数え、`MAX_CHECK_REWORK`（3）を超えたら `needs_input`（`check_rework`）に止める。往復の再起動は loom の `next`（S9）。
+- **`check_rework` の持ち主。** 設計レビューの未解決の指摘（`check_rework` の停止の持ち主。#352 のレビューの MEDIUM）は、triage の CLI が持つ。`ingest` が落ちを数え、`MAX_CHECK_REWORK`（3）を超えたら `needs_input`（`check_rework`）に止める。往復の再起動は loom の `next`（S9）。
 - **波の型は簡素にした。** intake は `next` が返す `result` に JSON を 1 つ書き、`ingest` が取り込む。claim・query・submit の形への揃えは S9 で loom の `next` に合わせる。triage の起動を `max_agents_total` に数えるのは S8b（S3 は数えない）。
 - **旧形式の先例は読まない。** `precedent.py` の `convert`（旧 W の変換）は移さない。旧の run の決定は失われると設計も書いている。`SETTLE_RESOLUTIONS` の読み出しは種類を登録する S6 で足す（S3 は `TRIAGE_DECISIONS` だけ）。
-- **loom-core の子の一覧は広げない。** 未解決の中位の 5 は S3 の範囲の外（triage は未公開の内部スキルで、router は `plugins/loom/skills` だけを走査する）。
+- **loom-core の子の一覧は広げない。** 設計レビューの未解決の指摘（loom-core の子の一覧を広げるか。#352 のレビューの MEDIUM）は S3 の範囲の外（triage は未公開の内部スキルで、router は `plugins/loom/skills` だけを走査する）。
 - **旧の数との食い違い。** 旧 `plan` の観点は 10、`MAX_CHECK_REWORK` は 3 で、設計の数と一致した。食い違いは見つからなかった。
 - **配置。** `.agents/skills/triage/` に実体、`.claude/skills/triage` に symlink。router・plugin の登録は S12。`LOOM_NAMES`（INV の fixture と `loom-copies.test.mjs`）に `triage` を足した。
 

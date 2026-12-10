@@ -6,7 +6,7 @@ import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
 
 // dirs: 過去の stateDir。opts.self: 今回の stateDir（先例にしない。path.resolve で比べる）。返す rows は stateDir の文字列の昇順→契約の中の順の全件
-// （入力の順に依らない）、skipped はどの契約も持たなかった stateDir。
+// （入力の順に依らない。決定の source を残す: 検証の無い default の決定を先例として引かせないため）、skipped はどの契約も持たなかった stateDir。
 export function collectPrecedent(dirs, { self } = {}) {
   const selfAbs = self ? path.resolve(self) : null
   const rows = []
@@ -18,7 +18,7 @@ export function collectPrecedent(dirs, { self } = {}) {
       skipped.push(dir)
       continue
     }
-    for (const x of decisions.decisions) rows.push({ from: dir, id: x.id, kind: 'decision', topic: x.topic, value: x.value })
+    for (const x of decisions.decisions) rows.push({ from: dir, id: x.id, kind: 'decision', topic: x.topic, value: x.value, source: x.source })
   }
   return { rows, skipped }
 }
