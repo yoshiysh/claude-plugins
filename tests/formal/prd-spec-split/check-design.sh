@@ -28,7 +28,8 @@ run() {
 # 起動数の最悪 W（README の Design の「定数と起動数」。導出の call site もそこ）:
 #   W = (3+2R) + (6+Sa) + 4*SC + C*(Sa+3)
 #   R = MaxCheckRework、Sa = MaxAuditCycles*StagesPerCycle、SC = MaxSettleCycles（settle の周）、C = MaxCycles（loom の周）
-# 前提確認の probe（C 回）は、同じ鍵に 2 つ以上の指摘がある構成でだけ起こる。届かない構成の期待値は、その分（P）を引く。
+# 前提確認の probe は loom の周ごとに高々 1 回、合わせて C 回以下。鍵の hist（出来事ごとに加算）が閾値に届いて起こる（同じ鍵に 2 つの指摘があれば 1 周で届き、単独の鍵でも周をまたいで届く）。
+# P はその構成で前提確認が届く回数（0..C）。届かない C-P 回分を C*(Sa+3) から引くので、wmax は C*(Sa+2)+P を返す。
 wmax() { echo $(( (3 + 2*$1) + (6 + $2) + 4*$3 + $4*($2 + 2) + $5 )); }
 
 # runcfg NAME MUT INVARIANTS MAXRUNS R Sa SC C SHAPE(small|reach) HALT(none|all) -> $tmp/NAME.log
@@ -141,7 +142,8 @@ else echo "FAIL resuming from halts exceeds W"; tail -20 "$tmp/tight-halt.log" |
 # 2c. collect_once（同じ指摘を二度集めない旧い理想化）は、同じ原因の鍵で 2 回差し戻す経路を消す。
 run gone-collect_once collect_once invariants WRepeatRework
 if grep -F "Invariant WRepeatRework is violated" "$tmp/gone-collect_once.log" > /dev/null; then echo "FAIL collect_once still reaches WRepeatRework"; fail=1
-else echo "PASS collect_once hides WRepeatRework"; fi
+elif grep -F 'Model checking completed. No error has been found.' "$tmp/gone-collect_once.log" > /dev/null; then echo "PASS collect_once hides WRepeatRework"
+else echo "FAIL collect_once run did not complete"; tail -15 "$tmp/gone-collect_once.log" || true; fail=1; fi
 
 # 2d. 門の無い変異は、上界の構成で RunsBounded を破る（audit_no_cap: audit の周を止めない、premise_repeat: 前提確認を何度も起こす）。
 for m in audit_no_cap premise_repeat; do

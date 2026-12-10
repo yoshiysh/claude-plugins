@@ -134,7 +134,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 | `phase` | Acceptance | 並びのどこにいるか。`needs_input`・`needs_answers`・`done` が止まり | 停止中は並びの遷移が全て無効 |
 | `runs` | Acceptance | 起動の数 | 上界 `MaxRuns`（`RunsBounded`）。再開で増えない |
 | `cycles` | Acceptance | loom の周（retro の差し戻し。`L.cycle`、`loom-cli.mjs:134`） | `MaxCycles` = loom の `max_cycles`（`loom-core.mjs:12`・`cycleLimit` :125-126）。上限で `cycles#` の人間判断（`loom-cli.mjs:325`）。答えでの延長はモデルの外 |
-| `sc` | Design | settle の周（settle の再試行・`flow` の直し・回答の再開・裁定の答え） | `MaxSettleCycles` = 子スキルの上限で、loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-cli.mjs:14` と同じ型）。`cycles` とは別の数 |
+| `sc` | Design | settle の周（settle の再試行・`flow` の直し・回答の再開・裁定の答え） | `MaxSettleCycles` = 子スキルの上限で、loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型）。`cycles` とは別の数 |
 | `gates` | Acceptance | 利用者への質問の停止の数 | 上限 `MaxGates` は `MaxSettleCycles` に等しい。門ではなく、`sc` の上限から導く（`I4_GatesBounded`） |
 | `hp` | Design | 止まった子の戻り先。`none` は再開できない停止、`ruling` は settle の answer、他は loom の `next` で戻る phase（`audit` と起動段） | 停止中にだけ非 `none`（`D_HaltOnlyWhenStopped`） |
 | `rep` | Design | 保存のとき、検証不能の一覧を報告に載せた | `ni_upper` で done なら TRUE（`D_UnverifiedReported`） |
@@ -172,18 +172,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 
 **(4) 変異と kill する性質**
 
-| 変異 | 外すもの | kill する性質 |
-|---|---|---|
-| `no_settle_limit` | settle の周の上限 | `D_SettleCyclesBounded` |
-| `ask_at_cap` | 最後の周で問わない | `D_SettleCyclesBounded` |
-| `resume_free` | 回答の再開が `sc` を使う | `StopReturnKeeps`、`I4_GatesBounded`（門が無くても質問の数が `sc` の上限で止まる根拠） |
-| `ruling_free` | 裁定の答えが `sc` を使い、上限を見る | `StopReturnKeeps` |
-| `resume_reset_audit` | audit の再開で `auditSteps` を保つ | `StopReturnKeeps` |
-| `resume_reset_cycles` | 再開で `cycles` を保つ | `StopReturnKeeps` |
-| `halt_skip` | 止まった audit を飛ばさない | `AuditStopsRespected` |
-| `unverified_silent` | 検証不能の一覧を報告する | `D_UnverifiedReported` |
-| `ignore_goal_route` | 上の層の確定指摘は retro が止める | `D_UpperNotDone` |
-| `hold_fail_continue`・`conv_fail_continue`・`undecided_pass`・`recount_undecided_pass`・`limit_done`・`spin` ほか | 既存（Reference・Design の表） | `D_HoldFailStops` ほか |
+対応の正本は設計文書（`docs/design/prd-spec-split.md`）の「停止規則」の表。`check-design.sh` の変異のループがその対応を実行する。ここには写さない。
 
 廃止: `gate_unbounded`（門を外した。`I4_GatesBounded` が `sc` の上限から出る）、`ni_upper_save`（`ni_upper` は loom.md:319 に従い進めて保存する）。
 
@@ -226,7 +215,7 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 |---|---|---|
 | 3 + 2`R` | 前段: `triage`・`goal`・初稿の `flow` と、検査落ちの再起動（波ごとに `R` 回） | 前段 3 波（`prd-spec.js`。検査落ちの再起動は `MAX_CHECK_REWORK`） |
 | 6 + `Sa` | 初回の通し: `settle` 1、probe 1、`flow` の書き換え 1、再計数の probe 1、`draft` 1、audit `Sa`、retro の probe 1 | `Sa` は文書の「起動数」の表（`Sa` = 25 + 4`K`）。実物の audit の段ごとの数は同表が引く audit-core.mjs |
-| 4`SC` | `settle` の周ごと: `settle`・probe・`flow` の波・再計数の probe。周は draft の前だけで起こる（draft の後は loom の周）。再開（回答・裁定）は周を 1 つ使うだけで、起動数は足さない（`StopReturnKeeps`） | `SC` は子スキルの上限（loom の config から渡す。audit の `AUDIT_LIMIT_KEYS`、`loom-cli.mjs:14` と同じ型） |
+| 4`SC` | `settle` の周ごと: `settle`・probe・`flow` の波・再計数の probe。周は draft の前だけで起こる（draft の後は loom の周）。再開（回答・裁定）は周を 1 つ使うだけで、起動数は足さない（`StopReturnKeeps`） | `SC` は子スキルの上限（loom の config から渡す。audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型） |
 | `C` × (`Sa` + 3) | loom の周ごと（retro の差し戻し）: `draft` 1、audit `Sa`、retro の probe 1、前提確認の probe 1。差し戻しは `cycleLimit`（`max_cycles` = 2、`loom-core.mjs:12`・:125-126）に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まる。`L.cycle` は差し戻しごとに +1（`loom-cli.mjs:134`） | retro の前提確認: `retro-cli.mjs:106-113`、`retro-core.mjs:297-310`・358-360 |
 
 起動数の上限 `max_agents_total`（`loom-core.mjs:316-319`）の停止と、止まった子の `answer`・`config` からの再開は、数えた値を持ち越すので式に項を足さない。旧式の「続きの run は +1」は、続きの run という概念をなくしたので消えた。
@@ -249,7 +238,7 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 
 ### 設計側の witness
 
-`WDone`、`WNeedsInput`、`WGatesFull`、`WFramerFix`、`WAnsweredDone`、`WUnknown`、`WConvDone`（問い → 保留 → draft → done）、`WFormConv`、`WReworkDone`、`WUpperToRetro`、`WUpperSave`（検証不能だけの版を進めて保存し、一覧を報告に載せて done。旧 `WUpperReturn` の置き換え）、`WUpperReworkComplete`、`WGoalStop`、`WHoldStop`、`WConvStop`、`WUndecided`、`WRecountFail`、`WCheckRework`、`WFrontStop`、`WCapStop`（loom の周の上限で止まる）、`WSettleCapStop`（settle の周の上限で止まる）、`WRepeatRework`、`WPremise`、`WPremiseTwo`、`WReachPremise2`（届く構成で `runs` ≧ `MaxRuns` かつ前提確認が 2 回）、`WAuditLimit`、`WAuditResumed`・`WBudgetResumed`・`WRulingResumed`（止まった子を再開して done）、`WRulingStop`。`runs` が `MaxRuns` に届くことは、`MaxRuns` を 1 小さくして `RunsBounded` が破れる検査で見る。
+`WDone`、`WNeedsInput`、`WGatesFull`、`WFramerFix`、`WAnsweredDone`、`WUnknown`、`WConvDone`（問い → 保留 → draft → done）、`WFormConv`、`WReworkDone`、`WUpperToRetro`、`WUpperSave`（検証不能だけの版を進めて保存し、一覧を報告に載せて done。旧 `WUpperReturn` の置き換え）、`WUpperReworkComplete`、`WGoalStop`、`WHoldStop`、`WConvStop`、`WUndecided`、`WRecountFail`、`WCheckRework`、`WFrontStop`、`WCapStop`（loom の周の上限で止まる）、`WSettleCapStop`（settle の周の上限で止まる）、`WRepeatRework`、`WPremise`、`WAuditLimit`、`WAuditResumed`・`WBudgetResumed`・`WRulingResumed`（止まった子を再開して done）、`WRulingStop`。`runs` が `MaxRuns` に届くことは、`MaxRuns` を 1 小さくして `RunsBounded` が破れる検査で見る。
 
 `check-design.sh` は、変異 `collect_once` が `WRepeatRework` を到達不能にすることも確かめる（検査 2c）。
 

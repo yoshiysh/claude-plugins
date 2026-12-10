@@ -399,11 +399,9 @@ WCapStop == ~(phase = "needs_input" /\ cycles = MaxCycles /\ hp = "none")       
 WSettleCapStop == ~(phase = "needs_input" /\ sc = MaxSettleCycles /\ hp = "none" /\ ~drafted)   \* settle の周の上限で止まる
 WRepeatRework == \A k \in Keys : hist[k] < 2                       \* 同じ原因の鍵で 2 回差し戻す
 WPremise == premised = {}
-WPremiseTwo == \A a, b \in Keys : a = b \/ ~(a \in premised /\ b \in premised)   \* 前提確認が 2 回起こる（鍵ごとに 1 度なので、2 つの鍵が premised）
 WAuditLimit == auditOut # "limit"
 WAuditResumed == ~(rs = "audit" /\ phase = "done")                  \* audit の limit・ni_other を config・answer で再開して done
 WBudgetResumed == ~(rs = "budget" /\ phase = "done")                \* 起動数の上限（decide の 1）を config で再開して done
 WRulingResumed == ~(rs = "ruling" /\ phase = "done")                \* hold・変換した問いの停止を settle の answer で再開して done
 WRulingStop == ~(phase = "needs_input" /\ hp = "ruling")             \* 再開できる settle の停止がある
-WReach18Premise2 == ~(runs >= 18 /\ ~WPremiseTwo)                 \* 最大（check-design.sh の reach 構成）に届く経路で、前提確認が 2 回起こる
 =============================================================================

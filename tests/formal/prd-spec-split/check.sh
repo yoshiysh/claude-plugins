@@ -53,13 +53,15 @@ else echo "FAIL MaxRuns=$mr is not tight"; fail=1; fi
 # 2c. 変異が到達性を消す: collect_once（同じ指摘を二度集めない旧い理想化）では、同じ原因の鍵で 2 回差し戻す経路に届かない。
 run gone-collect_once collect_once invariants WRepeatRework
 if grep -F "Invariant WRepeatRework is violated" "$tmp/gone-collect_once.log" > /dev/null; then echo "FAIL collect_once still reaches WRepeatRework"; fail=1
-else echo "PASS collect_once hides WRepeatRework"; fi
+elif grep -F 'Model checking completed. No error has been found.' "$tmp/gone-collect_once.log" > /dev/null; then echo "PASS collect_once hides WRepeatRework"
+else echo "FAIL collect_once run did not complete"; tail -15 "$tmp/gone-collect_once.log" || true; fail=1; fi
 
 # 2d. 変異が到達性を消す: hist_once（鍵ごとに 1 回の retro で +1 だけ。出来事ごとに足さない下近似）では、
 # 同じ鍵の 2 つの出来事が 1 回の retro で閾値に届く経路（前提確認が 2 回目の retro で起こる）に届かない。
 run gone-hist_once hist_once invariants WPremiseSecond
 if grep -F "Invariant WPremiseSecond is violated" "$tmp/gone-hist_once.log" > /dev/null; then echo "FAIL hist_once still reaches WPremiseSecond"; fail=1
-else echo "PASS hist_once hides WPremiseSecond"; fi
+elif grep -F 'Model checking completed. No error has been found.' "$tmp/gone-hist_once.log" > /dev/null; then echo "PASS hist_once hides WPremiseSecond"
+else echo "FAIL hist_once run did not complete"; tail -15 "$tmp/gone-hist_once.log" || true; fail=1; fi
 
 # 3. 変異: 変異名:その変異が破る性質。cfg はその性質だけを検査する。
 for pair in \

@@ -1,7 +1,7 @@
 ------------------------------- MODULE Env -------------------------------
 \* 既存スキル（audit・retro・ledger・probe）の実契約を写した環境モデル（作業契約 C7）。理想化しない。
 \* 設計者のモデルは EXTENDS Env し、AuditNext と RetroNext を Next に含める。そのとき次が前提。
-\*  - 設計側は draft を組み立てて phase を "audit" にする遷移で auditOut = "none"、auditSteps = 0 にする（Env の再入と同じ）。
+\*  - 設計側は draft を組み立てて phase を "audit" にする遷移で auditOut = "none"、auditSteps = 0 にする（Env の rework の再入は auditSteps だけを 0 に戻し、auditOut は前回の値のまま。audit の出口の遷移がどれも auditOut を書くので、後段が読む値は常に直近の audit の結果）。
 \*  - audit と retro の後の保存は phase = "save" の遷移で行う（Env が retro の後に "save" へ進める）。
 \*  - needs_input は終端。audit の blocked/limit/その他の needs_input と、周の上限は needs_input で返す。
 \*  - 起動を止める門は無い。数えるだけで、上界 MaxRuns は RunsBounded が TLC で確かめる（作業契約 C3）。
