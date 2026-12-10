@@ -1,7 +1,7 @@
 // 文書の原則（plugins/loom/references/doc-principles/<名前>.md）の front matter の読み取りと検査。
 // 原則は SKILL.md を持たない 1 ファイル 1 原則のファイルで、役の起動プロンプトが名前を挙げたときだけ読まれる。
 // 索引（名前・1 行の用途・読む役の表）はこの読み取りから組む（組む側は mode `author` の追加で足す）。
-// 何も import しない（loom の scripts は ledger 以外を import しない）。
+// import は node: の組み込みだけにする（loom の scripts は ledger 以外の repo 内のモジュールを import しない）。
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 

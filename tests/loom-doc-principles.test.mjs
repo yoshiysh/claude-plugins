@@ -113,14 +113,14 @@ test('複製の本文は旧と同じ（名前の置き換えと、足した 2 �
   }
 })
 
-test('複製の中のファイル名は、複製の集合の中で解ける（旧名・消えた原則へのリンクを残さない）', () => {
+test('複製の中の `doc-principles/<名前>.md` の参照は、複製の集合の中で解ける（旧名・存在しない原則を残さない）', () => {
   const names = new Set(Object.values(COPIED).map((c) => `${c.to}.md`))
   const oldNames = Object.entries(COPIED).filter(([o, c]) => o !== `${c.to}.md`).map(([o]) => o)
   for (const { to } of Object.values(COPIED)) {
     const text = readFileSync(path.join(PRINCIPLES, `${to}.md`), 'utf8')
     for (const o of oldNames) assert.ok(!text.includes(o), `${to} に旧名 ${o} が残っている`)
-    for (const m of text.matchAll(/\]\(([^)#\s]+\.md)(?:#[^)]*)?\)/g)) {
-      assert.ok(names.has(path.basename(m[1])), `${to} の相対リンク ${m[1]} が解けない`)
+    for (const m of text.matchAll(/doc-principles\/([A-Za-z0-9_.-]+\.md)/g)) {
+      assert.ok(names.has(m[1]), `${to} の参照 doc-principles/${m[1]} が集合の中で解けない`)
     }
   }
 })
