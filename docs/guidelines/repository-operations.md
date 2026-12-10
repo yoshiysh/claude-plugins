@@ -117,7 +117,7 @@ loom の数値の基準の形式モデル（`tests/formal/loom-numeric/`）は `
 ```bash
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
-make check        # 上記 2 つをまとめて
+make check        # 上記 2 つと formal-loom-numeric（TLC。java と tla2tools.jar が要る）をまとめて
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

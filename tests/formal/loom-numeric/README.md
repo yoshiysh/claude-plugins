@@ -28,5 +28,5 @@ tests/formal/loom-numeric/check.sh
 
 ## 探索の範囲とモデルの外
 
-- goal の版の変更は 1 回（基準側の前）、実装の鍵は 3 まで（差し戻しと差し戻し以外の実装の変更の両方で上がる）。
+- goal の版の変更は設計へ進む前に 1 回（phase が base の間のいつでも。基準側の行を作った後を含む）、実装の鍵は 3 まで（差し戻しと差し戻し以外の実装の変更の両方で上がる）。
 - モデルの外: create（基準側の測定がなく、閾値だけで合否を決める）、判断不能の理由の種類と判定の中身（`numeric.test.mjs`・`numeric-flow.test.mjs`）、判定役の吟味の中身、`--measure` の束ね（`tests/loom-router.test.mjs`）。
