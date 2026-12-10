@@ -1,4 +1,4 @@
-// workspace API（references/api.md「workspace API」）: 所有を強制する put・del・backup・restore・stash・unstash・sha・view と、問いの契約の種類の一覧。
+// workspace API（references/api.md「bind」の openWorkspace）: 所有を強制する put・del・backup・restore・stash・unstash・sha・view と、問いの契約の種類の一覧。
 // 持ち主は import.meta.url から導かれ、置き場の外は書けない。失敗は何も書かない。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,7 +21,7 @@ function open(t) {
 const read = (state, owner, rel) => readFileSync(path.join(state, owner, rel), 'utf8')
 const files = (state) => [...walkFiles(state)].sort()
 
-test('openWorkspace は SURFACE.bind にあり、手がかりは 8 つの操作だけを持ち、スキル名や呼び手を受けない', (t) => {
+test('openWorkspace は SURFACE.bind にあり、手がかりは凍結した 8 つの操作だけを持ち、scripts の外からは開けない（引数名の検査は surface.test.mjs）', (t) => {
   assert.ok(SURFACE.bind.includes('openWorkspace'))
   const { W } = open(t)
   assert.deepEqual(Object.keys(W).sort(), ['backup', 'del', 'put', 'restore', 'sha', 'stash', 'unstash', 'view'])
@@ -220,6 +220,11 @@ test('view は配列の要素と欄を 1 行ずつに展開した txt を自分�
   assert.ok(text.split('\n').every((l) => l.length < 200))
   assert.ok(text.includes('"id": "A1"') && text.includes('"id": "A2"') && text.includes('"note": "n"'))
   assert.equal(W.view('l.json').path, v.path)
+  W.put('a/b.json', '{"items":[{"id":"1"}]}', { token: 't1' })
+  W.put('a--b.json', '{"items":[{"id":"2"}]}', { token: 't1' })
+  const [v1, v2] = [W.view('a/b.json'), W.view('a--b.json')]
+  assert.notEqual(v1.path, v2.path, '違う rel は違う名前')
+  assert.ok(readFileSync(v1.path, 'utf8').includes('"1"') && readFileSync(v2.path, 'utf8').includes('"2"'))
   assert.throws(() => W.view('none.json'), isLE)
   W.put('bad.json', '{', { token: 't1' })
   assert.throws(() => W.view('bad.json'), isLE, 'JSON として読めなければ拒む')
@@ -241,4 +246,37 @@ test('probeQueryKinds は REGISTRY の PROBE_QUERY_SCHEMA の項の種類を返�
   assert.deepEqual([...ks].sort(), ['PROBE_QUERY', 'RETRO_QUERY'])
   for (const k of ks) assert.equal(KIND[k], k)
   assert.ok(SURFACE.pure.includes('probeQueryKinds'))
+})
+
+test('複数の rel の途中で失敗した backup・unstash は、他の token の控えも部分的な控えも変えない', (t) => {
+  const { root, state, W } = open(t)
+  W.put('a.md', '1', { token: 't1' })
+  mkdirSync(path.join(state, 'goal', 'dir'))
+  const before = files(root)
+  assert.throws(() => W.backup('t2', ['a.md', 'dir']), isLE)
+  assert.deepEqual(files(root), before)
+  assert.equal(existsSync(path.join(state, 'goal', 'tx', 't1')), true, '前の token の控えは残る')
+  W.stash('s', ['a.md'])
+  mkdirSync(path.join(state, 'goal', 'dir2'))
+  const stashFile = path.join(state, 'goal', 'tmp', 's', 'stash.json')
+  writeFileSync(stashFile, JSON.stringify({ files: { 'a.md': null, dir2: null } }))
+  const b2 = files(root)
+  assert.throws(() => W.unstash('s', { token: 't2' }), isLE)
+  assert.deepEqual(files(root), b2)
+})
+
+test('控えと退避は UTF-8 として不正なバイトも元のバイトのまま戻す', (t) => {
+  const { state, W } = open(t)
+  const f = path.join(state, 'goal', 'bin.dat')
+  W.put('bin.dat', 'x', { token: 't1' })
+  const raw = Buffer.from([0xff, 0xfe, 0x00, 0x41])
+  writeFileSync(f, raw)
+  W.backup('t2', ['bin.dat'])
+  W.stash('s', ['bin.dat'])
+  writeFileSync(f, 'ちがう')
+  W.unstash('s', { token: 't2' })
+  assert.deepEqual(readFileSync(f), raw)
+  writeFileSync(f, 'ちがう')
+  W.restore('t2')
+  assert.deepEqual(readFileSync(f), raw)
 })

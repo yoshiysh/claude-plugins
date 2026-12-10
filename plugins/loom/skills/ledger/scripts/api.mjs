@@ -65,7 +65,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
   })
 }
 
-// 持ち主（metaUrl から導く）の置き場の workspace（references/api.md「workspace API」）。openLedger と同じ持ち主・同じ stateDir を開く。
+// 持ち主（metaUrl から導く）の置き場の workspace（references/api.md「bind」の openWorkspace）。openLedger と同じ持ち主・同じ stateDir を開く。
 export function openWorkspace(metaUrl, stateDir, opts = {}) {
   return makeWorkspace(makeStore(metaUrl, stateDir, opts))
 }

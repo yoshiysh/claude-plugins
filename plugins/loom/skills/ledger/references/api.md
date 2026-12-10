@@ -45,11 +45,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 - `metaUrl` から持ち主を導き（下の「置き場」）、`stateDir` を realpath にして、持ち主の置き場 `<stateDir>/<owner>/` と `<stateDir>/out/<owner>/` に結んだ手がかりを返す。スキル名の引数は無い（INV-2）。
 - `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock でも `busy: true` の拒否にする。古い lock の手で消す案内文はどちらでも出す。locate が写しで持っていた終了状態の差を引数にしたもの）・`createState`（既定 false。true のときだけ `stateDir` を自動作成する）・`outsideOf`（既定 null。指定されたディレクトリ配下へ symlink 経由を含めて入る `stateDir` を作成前に拒む）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）。
 
-`openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。S1）
+`openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。prd-spec-split の S1）
 
-- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を拒む（台帳は `Ledger` の操作が持つ）。読む操作（`sha`・`view`）は照合だけ。
-- 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。操作は `ws.lock` の中で流れ、失敗した操作は何も書かない。
-- 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの S で足す）。
+- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を拒む（台帳は `Ledger` の操作が持つ）。読む操作（`sha`・`view`）は `checkRel` の照合だけで、`view` は自分の `tmp/` に展開した txt を書く。
+- 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。`put`・`del`・`backup`・`restore`・`stash`・`unstash` は `ws.lock` の中で流れる（`sha`・`view` は lock を取らない）。検証の拒否（`validate`・token・`rel`・後の token の控え・複数の `rel` のどれかが読めない）では、何も書かない（控えの作成は、全ての `rel` を照らした後に 1 度だけ行う）。`restore` は途中で落ちても流し直せば同じ結果になる。控えと `stash` はバイトのまま保つ。
+- 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの PR（prd-spec-split の S 番号）で足す）。
 
 | 操作 | 意味 |
 |---|---|
@@ -59,9 +59,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `restore(token)` | 控えを戻し（無い印は消す）、全部戻してから控えを消す（途中で落ちても流し直せば同じ結果）。控えが無く、後の段の token があれば、何も変えずに `pruned_by` に挙げる。`{ token, restored, files: [{ rel, before, after }], pruned_by }` |
 | `stash(label, rels)`・`unstash(label, { token })` | 指定ファイル（無いことも）を `tmp/<label>/stash.json` に退避し、`unstash` が `token` の控えを取ってから戻して退避を消す。同じ label の二重の `stash`、退避の無い `unstash` は拒む。label は英数字と `. _ -` |
 | `sha(rel, { absent = '' })` | バイトの指紋（`contentHash`）。無ければ `absent` の指紋（空の台帳の正規形を渡すと、あるものと無いものが同じ値になる） |
-| `view(rel)` | object の JSON を、配列の要素（object）と欄を 1 行ずつに展開した txt を `tmp/view-<rel>.txt` に書き、`{ path, elements, lines, sha }`（`sha` は `sha(rel)` と同じ）。名前は `rel` だけで決まる |
+| `view(rel)` | object の JSON を、配列の要素（object）と欄を 1 行ずつに展開した txt を `tmp/view-<encodeURIComponent(rel)>.txt` に書き、`{ path, elements, lines, sha }`（`sha` は `sha(rel)` と同じ）。名前は `rel` から 1 対 1 に決まり、違う `rel` は違う名前になる |
 
-実装は `scripts/workspace.mjs`（`makeWorkspace(store)`）。実装の言語を Node（`.mjs`）にする理由は、読む・書く対象が ledger の API（Node）であることと、Workflow source と 1 つの写しを共有する関数があること（`loom.md` の「Workflow source の写し」）。
+実装は `scripts/workspace.mjs`（`makeWorkspace(store)`）。静的な処理（旧 `doc_check.mjs` の移植全体）の言語を Node（`.mjs`）にする理由は、読む・書く対象が ledger の API（Node）であることと、Workflow source と 1 つの写しを共有する関数が後続の移植先にあること（`loom.md` の「Workflow source の写し」）。この `workspace.mjs` 自身は写しの区間を持たない。
 
 `readLatestOwn(metaUrl, parentDir, relFile, opts = {}) → { state, file, text } | null`
 
@@ -115,7 +115,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 名前 | 意味 |
 |---|---|
-| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（S5 で `loadQuery` が使う。S1 では `loadQuery` を変えない） |
+| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（prd-spec-split の S5 で probe の `loadQuery` が使う。S1 では `loadQuery` を変えない） |
 | `goalVerified(goal, status) → boolean` | Goal が完了し、契約版が Lean の照合済み版と一致するかを返す |
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |

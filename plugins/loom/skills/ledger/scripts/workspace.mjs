@@ -1,8 +1,8 @@
-// workspace API（references/api.md「workspace API」）: 持ち主の置き場の中の文書を、段の token ごとの控えつきで書く・消す・戻す・退避する・指紋を取る・展開する。
+// workspace API（references/api.md「bind」の openWorkspace）: 持ち主の置き場の中の文書を、段の token ごとの控えつきで書く・消す・戻す・退避する・指紋を取る・展開する。
 // 持ち主は openWorkspace の metaUrl から導かれ（INV-2）、操作はスキル名も呼び手も受けない（INV-3(a)）。置き場の外は書けず、読めない。兄弟のスキルは import しない（api.mjs から使う）。
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, checkRel, checkSegment, contentHash, needFn } from './store.mjs'
+import { LedgerError, checkRel, checkSegment, contentHash, needFn, regularOrMissing } from './store.mjs'
 
 const TX_TOKEN = /^t(\d+)(?:r(\d+))?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -43,30 +43,31 @@ const relList = (rels, what) => {
 export function makeWorkspace(S) {
   const bytes = (n) => {
     const f = S.ownPath(n)
-    let st = null
-    try { st = lstatSync(f) } catch (e) { if (e.code !== 'ENOENT') throw e }
-    if (!st) return null
-    if (!st.isFile()) throw new LedgerError(`通常のファイルでない（symlink を含む）: ${n}`)
-    return readFileSync(f)
+    return regularOrMissing(f) ? readFileSync(f) : null
   }
   const shaOf = (n) => { const b = bytes(n); return b ? contentHash(b) : null }
   const txDirOf = (token) => `tx/${token}`
 
   // 新しい token の最初の書き込みで、それ以外の token の控えを消す（済んだ段より前へ戻せないように）。後の token の控えがあれば書かずに拒む
   // （止まった run の遅れた書き込みが、今の段の再実行が戻す控えを消す）。控えは最初の 1 回だけ取る。
-  const txBegin = (token, n) => {
+  // 2 段: txPrepare が全ての rel を照らし（後の token・読めるか）、何も書かない。txCommit だけが書く。複数の rel の途中で失敗しても控えを半端に残さない。
+  const txPrepare = (token, rels) => {
     const own = txOrder(token)
     const root = S.ownPath('tx')
     const others = existsSync(root) ? readdirSync(root).filter((t) => t !== token) : []
     const later = others.filter((t) => txOrder(t) && !txBefore(txOrder(t), own))
     if (later.length) throw new LedgerError(`token ${token} より後の token（${later.join(', ')}）の控えがある（何も書いていない）`, { later })
-    const cur = bytes(n)
+    return { token, others, items: rels.map((n) => ({ n, cur: bytes(n) })) }
+  }
+  const txCommit = ({ token, others, items }) => {
     for (const t of others) S.removeOwn(txDirOf(t))
-    const pre = `${txDirOf(token)}/${n}${PRE}`
-    const absent = `${txDirOf(token)}/${n}${ABSENT}`
-    if (S.ownExists(pre) || S.ownExists(absent)) return
-    if (cur) S.writeOwn(pre, cur.toString('utf8'))
-    else S.writeOwn(absent, '')
+    for (const { n, cur } of items) {
+      const pre = `${txDirOf(token)}/${n}${PRE}`
+      const absent = `${txDirOf(token)}/${n}${ABSENT}`
+      if (S.ownExists(pre) || S.ownExists(absent)) continue
+      if (cur) S.writeOwn(pre, cur)
+      else S.writeOwn(absent, '')
+    }
   }
 
   const put = (rel, text, { token, validate } = {}) => {
@@ -79,7 +80,7 @@ export function makeWorkspace(S) {
       if (v.length) return { ok: false, problems: v }
     }
     return S.withLock(() => {
-      txBegin(tk, n)
+      txCommit(txPrepare(tk, [n]))
       S.writeOwn(n, text)
       return { ok: true, rel: n, sha: contentHash(Buffer.from(text)) }
     }, LOCK)
@@ -88,7 +89,7 @@ export function makeWorkspace(S) {
     const tk = tokenOf(token)
     const n = workRel(rel)
     return S.withLock(() => {
-      txBegin(tk, n)
+      txCommit(txPrepare(tk, [n]))
       const existed = bytes(n) !== null
       S.removeOwn(n)
       return { ok: true, rel: n, existed }
@@ -99,7 +100,7 @@ export function makeWorkspace(S) {
     const tk = tokenOf(token)
     const list = relList(rels, 'backup')
     return S.withLock(() => {
-      for (const n of list) txBegin(tk, n)
+      txCommit(txPrepare(tk, list))
       return { ok: true, token: tk, rels: list }
     }, LOCK)
   }
@@ -128,7 +129,7 @@ export function makeWorkspace(S) {
       const files = []
       for (const { rel, kind } of plan) {
         const before = shaOf(rel)
-        if (kind === PRE) S.writeOwn(rel, S.readOwn(`${txDirOf(tk)}/${rel}${PRE}`))
+        if (kind === PRE) S.writeOwn(rel, readFileSync(S.ownPath(`${txDirOf(tk)}/${rel}${PRE}`)))
         else S.removeOwn(rel)
         files.push({ rel, before, after: shaOf(rel) })
       }
@@ -144,7 +145,7 @@ export function makeWorkspace(S) {
     const list = relList(rels, 'stash')
     return S.withLock(() => {
       if (S.ownExists(stashRel(lb))) throw new LedgerError(`同じ label の退避が既にある: ${lb}（unstash で戻すか、別の label にする）`)
-      const files = Object.fromEntries(list.map((n) => { const b = bytes(n); return [n, b ? b.toString('utf8') : null] }))
+      const files = Object.fromEntries(list.map((n) => { const b = bytes(n); return [n, b ? b.toString('base64') : null] }))
       S.writeOwn(stashRel(lb), JSON.stringify({ files }))
       return { ok: true, label: lb, rels: list }
     }, LOCK)
@@ -158,14 +159,14 @@ export function makeWorkspace(S) {
       try { saved = JSON.parse(S.readOwn(stashRel(lb))) } catch (e) { throw new LedgerError(`label ${lb} の退避を JSON として読めない（${e.message}）`) }
       if (!saved || typeof saved.files !== 'object' || saved.files === null || Array.isArray(saved.files)) throw new LedgerError(`label ${lb} の退避の形が合わない`)
       const entries = Object.entries(saved.files).map(([rel, text]) => {
-        if (!(text === null || typeof text === 'string')) throw new LedgerError(`label ${lb} の退避の中身が文字列か null でない: ${rel}`)
+        if (!(text === null || typeof text === 'string')) throw new LedgerError(`label ${lb} の退避の中身が base64 の文字列か null でない: ${rel}`)
         return [workRel(rel), text]
       })
       if (!entries.length) throw new LedgerError(`label ${lb} の退避が空`)
-      for (const [n] of entries) txBegin(tk, n)
+      txCommit(txPrepare(tk, entries.map(([n]) => n)))
       for (const [n, text] of entries) {
         if (text === null) S.removeOwn(n)
-        else S.writeOwn(n, text)
+        else S.writeOwn(n, Buffer.from(text, 'base64'))
       }
       S.removeOwn(`tmp/${lb}`)
       return { ok: true, label: lb, rels: entries.map(([n]) => n) }
@@ -178,8 +179,8 @@ export function makeWorkspace(S) {
     const b = bytes(n)
     return contentHash(b || Buffer.from(String(absent)))
   }
-  // view: object の JSON を、配列の要素と欄を 1 行ずつに展開した txt にする（Read が 2000 字を超える行を切るから）。名前は rel だけで決まり、
-  // 並列の呼び出しは同じ中身を同じ名前に書く。
+  // view: object の JSON を、配列の要素と欄を 1 行ずつに展開した txt にする（Read が 2000 字を超える行を切るから）。名前は rel を encodeURIComponent した 1 対 1 の名前で、
+  // 並列の呼び出しは、同じ rel なら同じ中身を同じ名前に書き、違う rel は違う名前に書く。
   const view = (rel) => {
     const n = checkRel(rel)
     const b = bytes(n)
@@ -198,7 +199,7 @@ export function makeWorkspace(S) {
       return [`{${JSON.stringify(k)}: ${JSON.stringify(v)}}`]
     })
     const lines = blocks.join('\n').split('\n')
-    const out = `tmp/view-${n.split(path.sep).join('--')}.txt`
+    const out = `tmp/view-${encodeURIComponent(n.split(path.sep).join('/'))}.txt`
     S.writeOwn(out, lines.map((l) => `${l}\n`).join(''))
     return { path: S.ownPath(out), elements, lines: lines.length, sha: contentHash(b) }
   }

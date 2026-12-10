@@ -454,7 +454,7 @@ export const REGISTRY = Object.freeze([
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
-// 問いの契約の種類の一覧（references/api.md「問いの契約の種類の一覧」）: PROBE_QUERY_SCHEMA を持つ登録簿の項の種類。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引く。
+// 問いの契約の種類の一覧（references/api.md「pure」の probeQueryKinds）: PROBE_QUERY_SCHEMA を持つ登録簿の項の種類。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引く。
 const PROBE_QUERY_KINDS = Object.freeze(REGISTRY.filter((e) => e.schema === PROBE_QUERY_SCHEMA).map((e) => e.kind))
 export const probeQueryKinds = () => PROBE_QUERY_KINDS
 

@@ -206,7 +206,7 @@ L.hints()
 L.copyIn(input.src, 'work', { exclude: ['.git'] })
 L.removeOwn('work/sub')
 L.removeOwn('work-missing')
-// workspace の操作（api.md「workspace API」）。
+// workspace の操作（api.md「bind」の openWorkspace）。
 const W = openWorkspace(import.meta.url, input.state)
 W.put('ws/a.md', '元', { token: 't1' })
 W.backup('t2', ['ws/a.md', 'ws/b.md'])

@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { KIND, LedgerError, SURFACE, goalVerified, openLedger } from './api.mjs'
+import { KIND, LedgerError, SURFACE, goalVerified, openLedger, openWorkspace } from './api.mjs'
 import { makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
 // api.mjs の export の全て（名前・型・関数の文）。namespace import を置かないため（INV-1 の api.mjs の読み方）、子プロセスで読んで JSON で受ける。
@@ -76,6 +76,8 @@ test('KIND は凍結した object で、登録簿の全ての種類の鍵を持�
   assert.equal(new Set(Object.values(KIND)).size, KIND_KEYS.length, '値は重ならない')
 })
 
+const WORKSPACE_OPS = ['put', 'del', 'backup', 'restore', 'stash', 'unstash', 'sha', 'view']
+
 test('openLedger が返す手がかりは api.md の表の操作を全て持つ', (t) => {
   const root = tmpRoot(t)
   const L = openLedger(skillFile(root, 'goal'), makeState(root))
@@ -133,11 +135,13 @@ test('paramNames（このテストの道具）は、分割代入と既定値の�
 test('api.mjs の全ての関数と手がかりの操作の引数の名前に、skill と「誰が」を表す語（by・caller）が無い', (t) => {
   const root = tmpRoot(t)
   const L = openLedger(skillFile(root, 'goal'), makeState(root))
+  const W = openWorkspace(skillFile(root, 'design'), makeState(root, 'state2'))
   const fns = [
+    ...WORKSPACE_OPS.map((op) => [`Workspace.${op}`, W[op]]),
     ...exportsOfApi().filter((x) => x.type === 'function').map((x) => [x.name, x.src]),
     ...LEDGER_OPS.map((op) => [`Ledger.${op}`, L[op]]),
   ]
-  assert.ok(fns.length > LEDGER_OPS.length)
+  assert.ok(fns.length > LEDGER_OPS.length + WORKSPACE_OPS.length)
   for (const [name, fn] of fns) {
     for (const p of paramNames(fn)) {
       assert.ok(!/skill/i.test(p), `${name} の引数 ${p} がスキル名を受ける口に見える`)
