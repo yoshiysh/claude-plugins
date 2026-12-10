@@ -90,6 +90,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う） |
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
+| `decide(L, entry) → { event, seq }` | 司令塔の判断を出来事と判断ログの行に対で載せる（下の「判断ログ」の `decide`） |
 
 持ち主の導出と `stateDir` の在ることは `openLedger` で照らして拒み、置き場そのものの symlink は、その置き場に触れる最初の操作で拒む。必須の引数（`load` の `validate`、各枠の hook の関数、`writeLauncher` の `cliPath`・`name`、`lineOf` の `roleNames`、`submitCmd` の `cliPath`）が欠ければ `LedgerError`。`init`・`load`・`save` は lock を取らず（呼ぶ側が `withLock` で囲む）、`addHint` と `ingest`・`claim`・`submit` は自分で lock を取る。
 
@@ -195,7 +196,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|
 | `<stateDir>/<owner>/` | 手がかりの台帳・写し・launcher・結果・ヒント・`readOwn` などの操作 |
 | `<stateDir>/out/<owner>/` | `writeContract`・`removeContract`・`attach`（添付を持つ種類の持ち主だけ） |
-| `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract` だけ |
+| `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract`・`decide` だけ |
 
 **持ち主の導出。** `openLedger` は `metaUrl` を `fileURLToPath` と `realpathSync` で実体の path にし、末尾から辿って、親の親が `skills` である最初の `scripts` の 1 つ上のディレクトリ名を持ち主とする（`.agents/skills/<name>/scripts/`・`plugins/loom/skills/<name>/scripts/`・install 先の `.../loom/<版>/skills/<name>/scripts/` のどれでも同じ名前が取れ、symlink の `.agents/skills/<name>` も実体へ解ける）。次のどれかなら拒む。
 
@@ -324,7 +325,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、`skill` が持ち主の名前の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ `skill` で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
-書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼び、出来事を載せない（retro はそれらを判断の出来事として集めない。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
 
 ## 人が読む CLI
 

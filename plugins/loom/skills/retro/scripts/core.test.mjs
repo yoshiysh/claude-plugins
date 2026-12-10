@@ -174,6 +174,14 @@ test('computeRoutes: 層「目標」の事実と判断の事実が同じ出来�
   assert.equal(out.routes[0].target, 'goal')
 })
 
+test('applyProbeAnswer: deep_dig が偽なら cheap_signal は取り込みで null にする', () => {
+  const L = newLedger()
+  L.pending_bundle = { id: 'b1', mode: 'retro', query_file: 'q', answer_file: 'a', event_ids: ['E1'], decision_ids: [], cause_keys: [] }
+  const ans = { bundle_id: 'b1', judgments: [{ intent_id: 'I1', verdict: 'supported', summary: 's', basis: ['E1'], layer: '実装', confirm: null, prevention: { level: 'structure', proposal: 'p', evidence_event: 'E1', why_not_higher: null, deep_dig: false, cheap_signal: '余分' } }] }
+  assert.deepEqual(applyProbeAnswer(L, ans).problems, [])
+  assert.equal(L.facts[0].prevention.cheap_signal, null)
+})
+
 test('computeRoutes: 出来事自身の層が「目標」なら、判断だけを根拠にする事実でも notes に下げず goal へ上げる', () => {
   const L = newLedger({ units: [{ id: 'U1', paths: ['a'], tests: [] }] })
   const e1 = { id: 'E1', gate: 'g', kind: 'finding', text: '方針の誤り', layer: '目標', unit: 'U1', test: false, groups: [] }

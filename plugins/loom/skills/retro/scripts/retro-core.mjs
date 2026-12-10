@@ -329,7 +329,7 @@ export function applyProbeAnswer(L, answer) {
         const rejected = rejectedOf(j)
         L.facts.push({
           id: fid, basis: arr(j.basis).length ? j.basis : pb.event_ids, cause: j.summary, layer, intent_id: j.intent_id,
-          ...(pv && !rejected.length ? { prevention: { ...pv, why_not_higher: pv.why_not_higher || null, deep_dig: pv.deep_dig === true, cheap_signal: pv.cheap_signal || null } } : {}),
+          ...(pv && !rejected.length ? { prevention: { ...pv, why_not_higher: pv.why_not_higher || null, deep_dig: pv.deep_dig === true, cheap_signal: pv.deep_dig === true ? pv.cheap_signal || null : null } } : {}),
           ...(rejected.length ? { prevention_rejected: rejected } : {}),
         })
       }

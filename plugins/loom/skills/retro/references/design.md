@@ -30,7 +30,7 @@ loom の S4（Issue #279）のうち、振り返りと層への差し戻し・�
 - **中身は probe、載せ方は scripts。** 提案の文は仮説の判定（exam）の結果に置く任意の欄 `prevention` として probe が返す。retro の問いに `prevention_guide` を足し、probe が仮説の手引きに足して exam の役へ渡す。起動は増えない。`prevention` は `{ level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }`。
 - **層の順は ledger の定数 `PREVENT_LEVELS`**: `structure`（構造）> `type`（型）> `lint` > `test` > `doc`。`level` は閉集合の外を拒み、`structure` より下を選ぶときは `why_not_higher`（上の層で止められない理由）を要る。`lint` の提案は書けなければ直し方を名指す文にするよう手引きに書く（文の中身は scripts が照らさない）。
 - **各チェックは過去の実際の誤りで落ちる。** `evidence_event` は、問いに載せた出来事または判断の id（束の `event_ids`・`decision_ids`）のどれかでなければならず、外なら提案を採らない（作り話の提案を立てられない。その原因の根拠の出来事に限るわけではない）。
-- **安い常時信号。** `deep_dig` が真（決め手の事実を見つけるのに深掘りが要った）なら、最初の一目で見えたはずの安くて常に出ている信号を `cheap_signal` に書かせる（空なら拒む）。偽なら `cheap_signal` は null。
+- **安い常時信号。** `deep_dig` が真（決め手の事実を見つけるのに深掘りが要った）なら、最初の一目で見えたはずの安くて常に出ている信号を `cheap_signal` に書かせる（空なら拒む）。偽なら `cheap_signal` は使わず、取り込みで null にする。
 - **報告に載る範囲。** `prevent` は関門ごとの `routes.json` の置き換えで最後の関門の分だけになり、loom の報告は complete で止まる create・update のときに今の `routes.json` の分を載せる（前の関門の提案・他の mode の報告には出ない。`L.notes` へは移さない）。
 - **「2 回起きたら類」は外す。** 差し戻し回数で提案を絞らず、受理した原因ごとに probe が添え、出す側は未処理の出来事ごとに、それを覆う事実のうち提案つきの最初の 1 件を出す（同じ事実が複数の出来事を覆うときは最初の出来事の 1 件だけ。提案つきの事実が 2 つ覆うときは最初のものだけ）。同じ原因の鍵の過去の差し戻し回数を `recurrences` として添える（繰り返しは人が重く読む材料。前提の検証の閾値 `PREMISE_THRESHOLD` は別の関門で変えない）。
 - `prevent` の項は `{ event_id, basis, level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal, recurrences }`。取り込みで不正な `prevention`（形・`evidence_event` の範囲）があれば、その提案だけを採らず原因は取り込み、理由を事実の `prevention_rejected` に残して `notes` に「再発を止める提案を採らなかった」として出す（答え全体を拒むと、確定済みの答えのファイルを直す道が無く取り込みが止まるため）。probe 側の `checkExamResult` は形の誤りを意図の照合落ちとして数えるので、形の誤りだけは exam の再試行が先に起きうる（2 回で閉じると判定が `undecided` になる。`evidence_event` の範囲は probe では照らさない）。
@@ -47,4 +47,4 @@ loom の S4（Issue #279）のうち、振り返りと層への差し戻し・�
 
 ## 判断ログの式文字（#332）
 
-表計算で開かれると `= + - @` で始まるセルが式として実行される（pstack `skills/show-me-your-work/scripts/log.sh` が引用符を前置する）。ledger の `log.mjs` が書くときに `decision` の先頭がこの 4 文字なら `'` を前置し、読むときに前置の無い先頭の式文字を持つ `decision` の行は拒む。`decision` は 200 字まで（前置の `'` を含まない本文で数える）。
+判断ログの式文字の無害化は ledger が持つ（正本は `ledger/references/api.md` の「式文字の無害化」）。retro は `log.tsv` を読まず、集める判断の出来事の `text` に前置は付かない。

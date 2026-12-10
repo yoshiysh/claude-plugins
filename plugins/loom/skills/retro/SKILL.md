@@ -24,7 +24,7 @@ disable-model-invocation: true
 
 - `retro` は判断の役（Workflow）を持たず、出来事の収集・原因の層への静的な写し・同じ前提の再発検出だけを行う。判断は全て probe に委ねる。
 - 振り返った出来事の印と差し戻し履歴は `retro` 自身の台帳に持ち、他のスキルの台帳は書き換えない。
-- 司令塔の判断（loom の status の `decision_` の出来事）は悪かった出来事に数えず、文脈の事実として問いに添える。原因が判断なら層は 進め方 で、`notes` に行く。
+- 司令塔の判断（loom の status の `decision_` の出来事）は悪かった出来事に数えず、文脈の事実として問いに添える。原因が判断なら層は 進め方 で、出来事を覆う事実が全てそうなら `notes` に行く（条件は [references/design.md](references/design.md) の「判断の出来事」）。
 - 支持した原因には、再発を止める提案（`routes.json` の `prevent`）を添える。戻し先は変えず、loom は当てずに報告に載せる。
 
 ## 手順

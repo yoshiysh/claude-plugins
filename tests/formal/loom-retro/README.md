@@ -9,7 +9,7 @@ loom/retro の再発を止める提案（`routes.json` の `prevent`）と、司
 | `check.sh` | 正しいモデル・証人・変異を TLC で流し、合否を返す |
 
 ```bash
-TLA2TOOLS=tools/formal/tla2tools.jar tests/formal/loom-retro/check.sh
+TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/loom-retro/check.sh
 ```
 
 `make formal-loom-retro`（`make check` に含む）と CI の `formal-loom-retro` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
