@@ -92,7 +92,7 @@ function designBase(docsDir, extra = {}) {
     units: [
       {
         id: 'U1', kind: 'code', title: '土台', responsibility: 'コア',
-        paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'],
+        paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '',
         design_hash: 'h-u1-v1', file: 'docs/U1.md', rounds: 0,
       },
     ],
@@ -341,7 +341,7 @@ export const IMPL = 'export const add = (a, b) => a + b\nexport const label = "a
 // 単位の形（design の契約の units の項）。pins は #327 の固定のファイル（tests の部分集合）。
 export const unitOf = (docsDir, { id = 'U1', kind = 'code', paths = ['src/app.mjs'], tests = [], pins = [], repros = [], test_uses = [], depends_on = [], covers = ['AC1'] } = {}) => ({
   id, kind, title: `単位 ${id}`, responsibility: `${id} の責務`,
-  paths, tests, pins, repros, test_uses, depends_on, covers,
+  paths, tests, pins, repros, test_uses, depends_on, covers, uncertainty: 'low', uncertain_about: '',
   design_hash: `h-${id.toLowerCase()}-v1`, file: 'docs/U1.md', rounds: 0,
 })
 

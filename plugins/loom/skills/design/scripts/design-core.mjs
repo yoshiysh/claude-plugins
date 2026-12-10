@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -18,6 +18,13 @@ export const DEFAULT_CONFIG = { max_agents_total: 200, max_unit_rounds: 2 }
 
 export const sha = (s) => createHash('sha256').update(String(s)).digest('hex')
 export const arr = (a) => (Array.isArray(a) ? a : [])
+// 不確かさの段の意味の文（役が付ける手がかり。query の uncertainty_levels で渡す）。段の閉集合の正本は ledger の UNCERTAINTY。
+const UNCERTAINTY_MEANINGS = {
+  high: '実装して初めて分かることが設計の中心にある（外の部品の振る舞い・性能・互換・前例の無い構造）。外れると他の単位の設計が崩れる',
+  medium: '分からない点はあるが、外れても単位の中で直せる',
+  low: '分かっている（前例が repo にあるか、入出力が固定されている）',
+}
+export const uncertaintyLevels = () => UNCERTAINTY.map((level) => ({ level, means: UNCERTAINTY_MEANINGS[level] }))
 export const unitList = (L) => Object.values(L.units || {}).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
 export const unitFields = (u) => ({
   id: u.id, kind: u.kind, title: u.title, responsibility: u.responsibility,
@@ -94,6 +101,15 @@ export const landingsOf = (L) => arr(L.arch && L.arch.landings).map((l) => ({ id
 export const ARCH_KEY = '_architecture.md'
 export const unitKey = (id) => `${id}.md`
 export const attachedDoc = (key) => `docs/${key}`
+// 方式の対案の節。選んだ案と、却下した案とその理由を設計書に残す（契約には載せない）。
+function altsSection(L) {
+  const alt = L.arch && L.arch.alternatives
+  const opts = arr(alt && alt.options)
+  if (!opts.length) return ['## 方式の対案', '', '- なし（単位が 1 つ以下で、分ける案が無い）']
+  return ['## 方式の対案', '', '| 案 | 選択 | 概要 | 単位 | 切り方 | 状態の持ち主 | 作業のやり方 | 呼び出し側が知ること |', '|---|---|---|---|---|---|---|---|',
+    ...opts.map((o) => `| ${o.id} | ${o.id === alt.chosen ? '選んだ' : '却下'} | ${o.summary} | ${arr(o.units).join(', ')} | ${o.split} | ${o.state_owner} | ${o.ways} | ${o.caller_knows} |`),
+    '', `却下の理由（負けた基準: ${arr(alt.lost_on).join('・')}）: ${alt.rejected_reason}`]
+}
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)
@@ -105,6 +121,7 @@ export function renderDesign(L) {
       ...us.map((u) => `| ${u.id} ${u.title} | ${u.kind} | ${u.responsibility} | ${u.paths.join('<br>')} | ${u.tests.join('<br>') || '-'} | ${u.depends_on.join(', ') || '-'} | ${u.covers.join(', ')} | ${arr(u.test_uses).join('<br>') || '-'} |`),
       '', '## phase（着地の束）', '', '| phase | 目的 | 依存する phase | 単位 |', '|---|---|---|---|',
       ...landingsOf(L).map((l) => `| ${l.id} | ${l.purpose} | ${l.depends_on.join(', ') || '-'} | ${l.units.join(', ')} |`),
+      '', ...altsSection(L),
       '', '## 方式設計の照合が保証すること', '', ...C.ARCH_INVARIANTS.map((x) => `- ${x}`),
       '', '## 境界の約束（作る側の値 × 使う単位ごとの扱い）', ...(contracts.length ? contracts : ['', '- なし']),
       '', '## 写し（同じ規則を置く 2 つ以上のファイル）', '', ...(copies.length ? ['| id | 規則 | 正本 | 写し | 一致を照らすテスト |', '|---|---|---|---|---|', ...copies.map((c) => `| ${c.id} | ${c.rule} | ${c.canonical} | ${arr(c.copies).join('<br>')} | ${c.check} |`)] : ['- なし'])].join('\n') + '\n',
@@ -180,7 +197,7 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [] }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
   if (sp.length) return sp
-  const p = C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds })
+  const p = C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY] })
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
@@ -213,6 +230,9 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
     L.units[u.id] = {
       ...(prev || { spec: '', acceptance: [], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], design_hash: null, rounds: 0, causes: [], tries: 0 }),
       ...unitFields(u),
+      // 並びだけに使い、unitFields・design_hash・契約の version に入れない（付け替えでテストと実装を古いと判じさせない）。
+      uncertainty: u.uncertainty,
+      uncertain_about: u.uncertain_about,
       need_design: true,
       tries: 0,
     }
@@ -228,6 +248,7 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
       : { id: qid, reason: q.why_value_judgment, text: q.question, kind: 'value' })
   }
   L.arch = {
+    alternatives: rep.alternatives,
     contracts: rep.contracts,
     copies: rep.copies,
     landings: rep.landings,
@@ -371,12 +392,15 @@ export function designContractOf(L, files) {
   }))
   const units = us.map((u) => ({
     ...unitFields(u),
+    uncertainty: u.uncertainty,
+    uncertain_about: u.uncertain_about || '',
     design_hash: u.design_hash || designHash(u, L),
     file: unitDoc(u.id),
     rounds: u.rounds || 0,
   }))
-  // phase の束ね方は version に入れない（束ね方だけの変更で test・implement を古いと判じさせない）。
-  const version = sha(canon({ goal_version: L.goal.version, units, contracts, copies })).slice(0, 16)
+  // phase の束ね方と不確かさは version に入れない（付け替えだけの変更で test・implement を古いと判じさせない）。
+  const versioned = units.map(({ uncertainty, uncertain_about, ...rest }) => rest)
+  const version = sha(canon({ goal_version: L.goal.version, units: versioned, contracts, copies })).slice(0, 16)
   const landings = landingsOf(L)
   return {
     schema: 1,
@@ -424,6 +448,7 @@ export function ledgerProblems(L) {
       if (!Array.isArray(L.arch.contracts)) p.push('arch.contracts が配列でない')
       if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
       if (!Array.isArray(L.arch.landings)) p.push('arch.landings が配列でない')
+      if (!isObj(L.arch.alternatives) || !Array.isArray(L.arch.alternatives.options)) p.push('arch.alternatives が object でないか options が配列でない')
     }
   }
   if (L.arch_tries === undefined || !Number.isInteger(L.arch_tries)) p.push('arch_tries が整数でない')

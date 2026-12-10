@@ -88,6 +88,7 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
   const unitOf = ({ id, paths, tests, pins = [], repros = [], covers = ['AC1'] }) => ({
     id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
     paths, tests, pins, repros, test_uses: [], depends_on: [], covers,
+    uncertainty: 'low', uncertain_about: '',
     design_hash: `h-${id.toLowerCase()}-v1`, file: 'docs/U1.md', rounds: 0,
   })
   const all = (units || [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }]).map(unitOf)

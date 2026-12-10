@@ -19,8 +19,8 @@ loom の S6（Issue #281）のうち、設計とテストに合わせて依存�
 
 ## 処理の流れ
 
-1. **設計・テスト契約の同期**: `init` と `next` の冒頭で `KIND.DESIGN` と `KIND.TEST_STATUS` を読み、全単位の `design_hash` と `code` 単位の `tests_for`・`tests_hash` を同期する。`code` 単位で `tests_hash` が実装時の `impl_tests` から変わった場合は、同じ `design_hash` でも `impl_for` を戻して再実装対象にする。`tests_for !== design_hash` の単位が残っている場合は `init` で拒否（`next` では `stop: 'blocked', cause: 'test'`）し、`next` ではさらに全 `code` 単位のテストファイル現在ハッシュと `tests_hash` の食い違いも `stop: 'blocked', cause: 'test'` で止める。
-2. **依存順の波と同一波内進行**: `implPending(L)` を `packUnitsTo` で束ね、`ids.some(id => depsDone(L, L.units[id]))` を満たす束だけ worker 行を起こす。`claim` では自分の束のうち `depsDone` を満たす単位だけを返し、依存元が `submit` で受理された後の再 `claim` で同じ波のまま下流単位を受け取れる。
+1. **設計・テスト契約の同期**: `init` と `next` の冒頭で `KIND.DESIGN` と `KIND.TEST_STATUS` を読み、全単位の `uncertainty`（並びだけに使う。`design_hash` に入らず、変わっても再実装にしない）と `design_hash` と `code` 単位の `tests_for`・`tests_hash` を同期する。`code` 単位で `tests_hash` が実装時の `impl_tests` から変わった場合は、同じ `design_hash` でも `impl_for` を戻して再実装対象にする。`tests_for !== design_hash` の単位が残っている場合は `init` で拒否（`next` では `stop: 'blocked', cause: 'test'`）し、`next` ではさらに全 `code` 単位のテストファイル現在ハッシュと `tests_hash` の食い違いも `stop: 'blocked', cause: 'test'` で止める。
+2. **依存順の波と同一波内進行**: `implPending(L)`（#331: `implOrder` が並べる。依存の順を守る範囲で、`uncertainty` が高い単位とその前提を先に置く。優先度は自分と、推移的に依存する未実装の単位の最も高い段、次に自分の段、次に id の自然順。決定は docs/design/loom.md の「方式設計の対案と不確かな単位を先に（#331）」）の束への詰めは id の自然順の従来のまま（`packUnitsTo`。並びで詰め方を変えると上限に当たるとき束が増えて起動が増えるため）で、束どうしの順と束の中の順だけを `implOrder` に合わせる。`ids.some(id => depsDone(L, L.units[id]))` を満たす束だけ worker 行を起こす。`claim` では自分の束のうち `depsDone` を満たす単位だけを返し、依存元が `submit` で受理された後の再 `claim` で同じ波のまま下流単位を受け取れる。
 3. **受け持ち外変更・テストファイル変更の二重拒否**:
    - 波の開始時に全所有ファイルのハッシュを `ledger` の `hashFiles` で `P.before` に記録する。
    - `submit` と `closeWave` で `ledger` の `outsideChanges(P.before, allowed)` により波内の `paths` 以外の変更を検知し、`write_outside` として拒否する。

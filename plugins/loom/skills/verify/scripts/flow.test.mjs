@@ -145,7 +145,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
   const s1 = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '', design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     repoFiles: { 'README.md': '# doc\n' },

@@ -49,13 +49,13 @@ export function goalFixture(version = 'g1') {
 
 const unit = (id, extra) => ({
   id, kind: 'code', title: `${id} の題`, responsibility: `${id} の責務`, paths: [`src/${id}.mjs`], tests: [`src/${id}.test.mjs`], pins: [], repros: [], test_uses: [],
-  depends_on: [], covers: [], design_hash: `dh-${id}`, file: `docs/${id}.md`, rounds: 0, ...extra,
+  depends_on: [], covers: [], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${id}`, file: `docs/${id}.md`, rounds: 0, ...extra,
 })
 
 // 設計の契約と写し。phases が 1 なら単位 U1 だけを P1 に、2 なら P2（P1 に依存）に U2 を足す。
 export function designFixture({ phases = 2, version = 'd1', goalVersion = 'g1', docs = {}, landings = null } = {}) {
   const units = [unit('U1', { covers: ['AC1', 'AC3'] })]
-  if (phases >= 2) units.push(unit('U2', { depends_on: ['U1'], covers: ['AC2'] }))
+  if (phases >= 2) units.push(unit('U2', { depends_on: ['U1'], covers: ['AC2'], uncertainty: 'low', uncertain_about: '' }))
   const ls = landings || (phases >= 2
     ? [{ id: 'P1', purpose: '読み込みの土台', depends_on: [], units: ['U1'] }, { id: 'P2', purpose: '速さ', depends_on: ['P1'], units: ['U2'] }]
     : [{ id: 'P1', purpose: '全部を入れる', depends_on: [], units: ['U1'] }])
