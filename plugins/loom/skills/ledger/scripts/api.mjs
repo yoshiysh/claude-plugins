@@ -6,7 +6,7 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
 } from './calls.mjs'
-import { CRITERION_KINDS, GH_REPO_RE, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
+import { CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, LAYER_MAP, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
@@ -77,7 +77,7 @@ const nonEmpty = (v) => typeof v === 'string' && v.trim() !== ''
 export function preventionProblems(prev) {
   if (!prev || typeof prev !== 'object' || Array.isArray(prev)) return ['prevention が object でない']
   const p = []
-  const known = ['level', 'proposal', 'evidence_event', 'why_not_higher', 'deep_dig', 'cheap_signal']
+  const known = Object.keys(PREVENTION_FIELDS)
   for (const k of Object.keys(prev)) if (!known.includes(k)) p.push(`prevention に知らない鍵: ${k}`)
   if (!PREVENT_LEVELS.includes(prev.level)) p.push(`prevention.level が ${PREVENT_LEVELS.join('・')} のどれでもない: ${prev.level}`)
   if (!nonEmpty(prev.proposal)) p.push('prevention.proposal が空')
@@ -85,6 +85,7 @@ export function preventionProblems(prev) {
   if (PREVENT_LEVELS.includes(prev.level) && prev.level !== PREVENT_LEVELS[0] && !nonEmpty(prev.why_not_higher)) p.push('prevention.why_not_higher が空（structure より下は上の層で止められない理由を要る）')
   if (prev.deep_dig !== undefined && typeof prev.deep_dig !== 'boolean') p.push('prevention.deep_dig が真偽値でない')
   if (prev.deep_dig === true && !nonEmpty(prev.cheap_signal)) p.push('prevention.cheap_signal が空（深掘りが要ったときは安い常時信号を要る）')
+  for (const k of ['why_not_higher', 'cheap_signal']) if (prev[k] != null && typeof prev[k] !== 'string') p.push(`prevention.${k} が文字列か null でない`)
   return p
 }
 

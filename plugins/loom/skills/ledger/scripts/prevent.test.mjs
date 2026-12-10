@@ -10,6 +10,12 @@ test('PREVENT_LEVELS は構造 > 型 > lint > テスト > 文書の順の凍結�
   assert.ok(Object.isFrozen(PREVENT_LEVELS))
 })
 
+test('why_not_higher・cheap_signal は文字列か null（型の誤りは probe の照合で拒む）', () => {
+  assert.ok(preventionProblems(ok({ level: 'type', why_not_higher: 0 })).some((m) => m.includes('why_not_higher')))
+  assert.ok(preventionProblems(ok({ cheap_signal: false })).some((m) => m.includes('cheap_signal')))
+  assert.deepEqual(preventionProblems(ok({ why_not_higher: '理由', cheap_signal: 'x' })), [])
+})
+
 test('正しい提案は問題が無い（structure は why_not_higher が null でよい）', () => {
   assert.deepEqual(preventionProblems(ok()), [])
 })

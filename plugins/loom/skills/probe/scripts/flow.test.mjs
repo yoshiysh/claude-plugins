@@ -299,7 +299,7 @@ test('prevention_guide を載せた問いなら、仮説の意図の guide に�
   assert.deepEqual(ans.judgments[0].prevention, PREV)
 })
 
-test('prevention_guide が無い問いでは依頼せず、exam が prevention を返すと拒み、再試行で外せば受理する（0 回余分に起動しない）', async (t) => {
+test('prevention_guide が無い問いでは依頼せず、exam が prevention を返すと拒み、再試行で外せば受理する', async (t) => {
   const s = setup(t, { owner: 'retro', query: () => unseededQuery() })
   let guide = null
   let n = 0

@@ -8,6 +8,7 @@ import { LedgerError, OWNER_RE, appendNoFollow, realState, regularOrMissing } fr
 
 const LOG = 'log.tsv'
 const ENTRY_KINDS = ['mode', 'answer', 'limit', 'dismiss']
+const ENTRY_KEYS = ['kind', 'decision', 'pointers', 'repo']
 const KINDS = [...ENTRY_KINDS, 'retract']
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
 // ポインタの 4 つの形（読むときは形だけを照らす）。
@@ -108,7 +109,7 @@ function checkPointers(S, pointers, repo, { extra = [] } = {}) {
 // log(entry): { kind, decision, pointers, repo? } だけを受け、全てのポインタが解けたら 1 行足して seq を返す。
 export function writeLog(S, now, entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new LedgerError('log の entry が object でない')
-  const extra = Object.keys(entry).filter((k) => !['kind', 'decision', 'pointers', 'repo'].includes(k))
+  const extra = Object.keys(entry).filter((k) => !ENTRY_KEYS.includes(k))
   if (extra.length) throw new LedgerError(`log の entry に知らない鍵: ${extra.join('・')}`)
   const { kind, decision, pointers, repo } = entry
   if (!ENTRY_KINDS.includes(kind)) throw new LedgerError(`log の kind は ${ENTRY_KINDS.join('・')} のどれか（打ち消しは retract で書く）: ${kind}`)
@@ -139,7 +140,7 @@ export function retractLog(S, now, seq, reason) {
 // 順は 出来事を足す → 台帳を保存 → 行を書く（行の最初のポインタは id:<出来事の id>）。出来事を足す前に、拒まれる入力を全て照らす。
 export function decide(S, now, L, entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new LedgerError('decide の entry が object でない')
-  const extra = Object.keys(entry).filter((k) => !['kind', 'decision', 'pointers', 'ref', 'repo'].includes(k))
+  const extra = Object.keys(entry).filter((k) => ![...ENTRY_KEYS, 'ref'].includes(k))
   if (extra.length) throw new LedgerError(`decide の entry に知らない鍵: ${extra.join('・')}`)
   const { kind, decision, ref = null, repo } = entry
   const pointers = entry.pointers === undefined ? [] : entry.pointers

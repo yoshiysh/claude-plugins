@@ -203,14 +203,16 @@ export const PROBE_QUERY_SCHEMA = obj({
   })),
 }, ['plan_guide', 'prevention_guide'])
 // 再発を止める提案（形の照合は api.mjs の preventionProblems）。
-const PREVENTION = obj({
+// 鍵の集合の正本。preventionProblems の「知らない鍵」・routes の prevent・retro の取り込みがここから導く。
+export const PREVENTION_FIELDS = {
   level: { type: 'string', enum: [...PREVENT_LEVELS] },
   proposal: text,
   evidence_event: text,
   why_not_higher: orNull(str),
   deep_dig: bool,
   cheap_signal: orNull(str),
-}, ['why_not_higher', 'deep_dig', 'cheap_signal'])
+}
+const PREVENTION = obj(PREVENTION_FIELDS, ['why_not_higher', 'deep_dig', 'cheap_signal'])
 export const PROBE_ANSWER_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   bundle_id: text,
@@ -268,12 +270,7 @@ export const RETRO_ROUTES_SCHEMA = obj({
   prevent: list(obj({
     event_id: text,
     basis: list(text),
-    level: { type: 'string', enum: [...PREVENT_LEVELS] },
-    proposal: text,
-    evidence_event: text,
-    why_not_higher: orNull(str),
-    deep_dig: bool,
-    cheap_signal: orNull(str),
+    ...PREVENTION_FIELDS,
     recurrences: int0,
   })),
 }, ['prevent'])

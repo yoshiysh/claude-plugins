@@ -84,7 +84,7 @@ export function collectFromAuditStatuses(L, auditStatuses) {
     }
     for (const ev of arr(data.events)) {
       if (!PROCESS_KINDS.includes(ev.kind)) continue
-      const id = `${gate}:c${ev.cycle}:${ev.id}`
+      const id = eventIdOf(gate, ev)
       if (known.has(id)) continue
       L.collected.push({ id, gate, kind: ev.kind, text: ev.text, layer: null, unit: ev.unit || null, test: false, groups: [] })
       known.add(id)
@@ -102,7 +102,7 @@ export function collectFromOtherStatuses(L, statusEntries) {
     if (!data) continue
     for (const ev of arr(data.events)) {
       if (!FAILURE_EVENT_KINDS.includes(ev.kind)) continue
-      const id = `${gate}:c${ev.cycle}:${ev.id}`
+      const id = eventIdOf(gate, ev)
       if (known.has(id)) continue
       const layer = PROCESS_KINDS.includes(ev.kind) ? null : '実装'
       // test_failed（verify の実装の前の実行と検出力。#326）だけはテストの欠陥として unit_test へ戻す。
@@ -114,6 +114,9 @@ export function collectFromOtherStatuses(L, statusEntries) {
   return added
 }
 
+// 台帳の出来事の id の形 <gate>:c<周>:<出来事の id>（retro/references/design.md）。
+const eventIdOf = (gate, ev) => `${gate}:c${ev.cycle}:${ev.id}`
+
 // 司令塔の判断の出来事（種類が decision_ で始まるもの）を L.decisions に集める。悪かった出来事（collected）には入れない。
 export function collectDecisions(L, statusEntries) {
   const known = new Set(L.decisions.map((d) => d.id))
@@ -122,7 +125,7 @@ export function collectDecisions(L, statusEntries) {
     if (!data) continue
     for (const ev of arr(data.events)) {
       if (typeof ev.kind !== 'string' || !ev.kind.startsWith(DECISION_PREFIX)) continue
-      const id = `${gate}:c${ev.cycle}:${ev.id}`
+      const id = eventIdOf(gate, ev)
       if (known.has(id)) continue
       L.decisions.push({ id, gate, kind: ev.kind, text: ev.text, cycle: ev.cycle })
       known.add(id)
@@ -326,7 +329,7 @@ export function applyProbeAnswer(L, answer) {
         const rejected = rejectedOf(j)
         L.facts.push({
           id: fid, basis: arr(j.basis).length ? j.basis : pb.event_ids, cause: j.summary, layer, intent_id: j.intent_id,
-          ...(pv && !rejected.length ? { prevention: { level: pv.level, proposal: pv.proposal, evidence_event: pv.evidence_event, why_not_higher: pv.why_not_higher || null, deep_dig: pv.deep_dig === true, cheap_signal: pv.cheap_signal || null } } : {}),
+          ...(pv && !rejected.length ? { prevention: { ...pv, why_not_higher: pv.why_not_higher || null, deep_dig: pv.deep_dig === true, cheap_signal: pv.cheap_signal || null } } : {}),
           ...(rejected.length ? { prevention_rejected: rejected } : {}),
         })
       }
