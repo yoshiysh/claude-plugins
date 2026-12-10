@@ -590,3 +590,18 @@ test('ISSUE・ISSUE_DRAFT のスキーマは鍵・目印・指紋・repo の形�
   assert.deepEqual(check(ISSUE_DRAFT_SCHEMA, draft), [])
   assert.ok(check(ISSUE_DRAFT_SCHEMA, { ...draft, items: [{ ...draft.items[0], op: 'close' }] }).length, '閉じる操作は無い')
 })
+
+test('audit の status の指摘は任意の principles（{ principle, changed } の列）を持て、対の欠け・余りと空の文字列は拒む', (t) => {
+  const { as } = setup(t)
+  const A = as('audit')
+  const finding = {
+    id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: 'c', quote: 'q', layer: '実装', obligation: 'G1', severity: 'HIGH', confidence: 'high',
+    origin: 'file', provenance: 'new', paths: ['a.md'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false,
+  }
+  const status = (f) => validAuditStatus({ findings: { verdict_counts: [], layer_counts: [], confirmed: [f], unverifiable: [] } })
+  A.writeContract('status-a.json', status(finding)) // 欄が無くても通る（旧い形）
+  A.writeContract('status-b.json', status({ ...finding, principles: [{ principle: 'a-r', changed: '変わった' }] }))
+  for (const bad of [[{ principle: 'a-r' }], [{ principle: '', changed: 'x' }], [{ principle: 'a-r', changed: 'x', extra: 1 }], 'a-r']) {
+    assert.throws(() => A.writeContract('status-c.json', status({ ...finding, principles: bad })), isLE)
+  }
+})

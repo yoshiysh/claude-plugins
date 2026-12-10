@@ -23,7 +23,7 @@ const EXPECTED = {
   pure: [
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
-    'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
+    'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
     // 受け入れ基準の種類の閉集合（goal の references/design.md「ledger の変更」）。
     'CRITERION_KINDS',

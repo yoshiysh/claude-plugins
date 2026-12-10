@@ -222,7 +222,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：coverage-audit の全体。除くもの：目標の照合（計画役から goal へ）、`--goal-checked` と `checked_by` の分岐（`ledger-cli.mjs:239-246`・`:614`・`:618`・`:813`）、振り返り（`ledger-core.mjs:53` の `RETRO_LENSES`、`:811` `retroAssets`、`retro` の段。retro へ）、build のための export（ledger へ移るか消える）。全体の段のうち、意図を作る規則と順序（`ledger-core.mjs:471` `board`）・確認にかける方針・指摘の確定（`ledger-core.mjs:607` `deriveFindings`）は audit に残す。意図を判定して確かめる役（`ledger-cli.mjs:396-397` の `INTENT_ROLE`・`INTENT_ROWS` の判定役と確認役）と、意図の状態・試行・束の機構は probe へ移す（[スキル probe](#スキル-probe)）。
 - 判断：`reframe` と `--phase` は残す。段の名前は audit にとってはただの枠のラベルで、status を段ごとに分けるためだけに使い、値で分岐しない。
 - 判断：根拠の段を指摘の形に足す。指摘ごとに、主張を支える事実がどの段まで確かめられたかを閉集合で持つ（1 言っただけ、2 行を指した、3 起きないことを手順で示した、4 実行した、5 動いている成果物で再現した）。文書の食い違いは引用（段 2）か手順（段 3）で示せ、これが文書で取れる最も強い段なので、そのまま必須の欠陥になりうる。振る舞いの主張（このコードはこう動く・壊れる）は、段 4 以上で示したものだけを必須の欠陥に数え、それ未満は「未実証」として開示する。audit 自身は実行しないので、振る舞いの指摘は段 3 以下で出し、loom が verify に再現させる。主張の種類（文書の食い違い・振る舞い）は読む役が閉集合で付け、確認役が確かめる。
-- 判断：計画役に原則の索引を観点の種として渡す（未決 1 の決定）。原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む。当てはまる原則を選び、読んだ原則と変わった判断を指摘に対で付けるのは計画役で、読んでいない原則を挙げた指摘を拒むのは scripts。細部は #333。
+- 判断：計画役に原則の索引を観点の種として渡す（未決 1 の決定）。原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む。当てはまる原則を選び、読んだ原則と変わった判断を指摘に対で付けるのは計画役で、読んでいない原則を挙げた計画と指摘を拒むのは scripts（読んだ記録は `principle` コマンドが波ごとに残す）。細部は audit の [原則の索引と観点の種（#333）](../../plugins/loom/skills/audit/references/design.md#原則の索引と観点の種333)。
 - 判断：原則の集合は、対象の repo によらない設計と構造の原則に限り、pstack の laziness-protocol・foundational-thinking・redesign-from-first-principles・subtract-before-you-add・minimize-reader-load・model-the-domain・boundary-discipline・type-system-discipline・migrate-callers-then-delete-legacy-apis・experience-first・outcome-oriented-execution の 11 にする。fix-root-causes は retro に、test-behavior-not-implementation と explain-the-number は test と verify に置くので種にしない。本文は写さず loom の言葉で書く。
 - pstack：根拠の 5 段階と止まった段の申告（出典 `skills/blast-radius/SKILL.md` の How sure are you）、実行で示した指摘だけが残る（出典 `skills/interrogate/SKILL.md`）。
 
@@ -547,7 +547,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 振る舞いの固定、再現のテスト | 0 | — | 既にある test の役が同じ波で書き、流して記録するのは verify の scripts。振る舞いの固定（#327）は、実装の後に固定のファイルを 1 つずつ流す `1 + \|pins\|` 回の実行が verify の scripts に増えるが、役は起動しない（[test の詳細設計](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)） |
 | 設計の対案、不確かな単位を先に（#331） | 0 | — | 既にある方式設計の役が 2 案と不確かさを書き、並びは implement の scripts。arch の波は architect の行のまま、implement の行数は `uncertainty` で変わらない（`design/scripts/alternatives.test.mjs`・`implement/scripts/order.test.mjs` で示す） |
 | 再発を止める仕組み、司令塔の判断を出来事の源に | 0 | — | 既にある retro の probe の問いに事実と問いを足す。判断の出来事は ledger の scripts が載せる |
-| 原則の索引 | 0 | — | 既にある audit の計画役が読む |
+| 原則の索引（#333） | 0 | — | 既にある audit の計画役が読む。読むのは CLI の `principle` の呼びで、役は起動しない（`audit/scripts/principles.test.mjs`） |
 | 報告の形 | 0 | — | loom の scripts と、問いを出す既にある役の出力 |
 | 入口を 1 つにし、兄弟の本文を ledger の CLI で出す（#341） | 0 | — | 兄弟の本文は今も Skill tool で司令塔の文脈に載せていて、ledger の CLI の出力で載せても体は増えない（圧縮の後に付け直されるとは文書に書かれていないことは [入口と playbook](#入口と-playbook341) の事実と #342）。変わるのは常に文脈に置く description で、loom のスキルのうち隠していない 13 の description が router の 1 つ（1,024 字以内）になる。13 の description は、2026-12-09 に frontmatter の `description` の行を連結して数えて 7,271 文字（UTF-8 で 15,515 バイト）。Issue の「約 17,000 文字」とは一致せず、この文書の数はこの数え方による。名前つき Workflow 9 本の description と whenToUse は、1,085 字から 286 字に縮める（2026-12-09 に数えた。前は `origin/main` の 9 本、後は今の 9 本の description と whenToUse の文字数の合計）（[router の詳細設計](../../plugins/loom/skills/loom/references/design.md#名前つき-workflow-の-meta)）。router の本文は索引の 12 行だけ増え、router を呼んだときだけ読む |
 

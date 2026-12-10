@@ -131,7 +131,7 @@ export function workflowSource(file, metaUrl) {
 
 // ---------------- 呼び出しの枠（S は store の操作） ----------------
 
-function pendingWorker(P, argv) {
+export function pendingWorker(P, argv) {
   if (!P) throw new LedgerError(`開いた呼び出しが無い（呼び出し ${argv.call} は閉じた。worker を終える）`)
   if (argv.call !== P.call_id) throw new LedgerError(`呼び出しが違う: 今は ${P.call_id}、受け取ったのは ${argv.call}（前の呼び出しは閉じた。worker を終える）`)
   const w = (P.workers || []).find((x) => x.id === argv.worker)

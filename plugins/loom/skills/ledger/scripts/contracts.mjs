@@ -130,7 +130,9 @@ const AUDIT_FINDING = obj({
   unverified: bool,
   restored: bool,
   dropped: bool,
-})
+  // 観点の種にした原則と、それで変わった判断の対（audit の references/design.md「原則の索引と観点の種（#333）」）。無ければ空。
+  principles: list(obj({ principle: text, changed: text })),
+}, ['principles'])
 export const AUDIT_STATUS_SCHEMA = statusSchema({
   phase: orNull(str),
   goal_version: text,

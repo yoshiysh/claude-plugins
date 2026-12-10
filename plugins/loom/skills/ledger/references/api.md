@@ -139,6 +139,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `packUnitsTo(ids, bytesOf, max)` | 今のまま（`ledger-core.mjs:673`） |
 | `launchMismatches(P, agents)`・`unwrap(v)`・`claimRow(P, row)`・`sq(s)`・`submitCmd(stateDir, call, worker, cliPath)` | 今のまま。`submitCmd` の `cliPath` は必須 |
 | `recordCall(L, P, res, failed)`・`closeCall(L, closeWave, info = {})` | 今の形。`closeWave` はスキルの波の締め（担当の試行の数え方はスキルの領域）を渡し、`closeWave(L, info)` で呼ぶ（`ingest` は `info` に今の `{ env, lost }` を渡す） |
+| `pendingWorker(P, { call, worker })` | 開いた呼び出しとその worker の行を返し、閉じた・別の呼び出し・workers に無い worker は `LedgerError` で拒む（query・submit と同じ照合。audit の `principle` が写さず使う） |
 | `waveProgress(P, progressOf)`・`noProgress(P, agents, progressOf)` | 段の名前を ledger が持たないよう、`progressOf(step)` が `'always'`・`'claims'`・`'submits'`・`'accepted'` のどれを進みとするかを返す（今の `FULL_REVIEW`・`'global'`・`READ_STEPS` の分岐を audit が渡す） |
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
@@ -260,7 +261,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」。`before.pins` と実装の後の段 `after` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
-| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録） |
+| `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録。確定・検証不能の各指摘は任意の `principles`（`{ principle, changed }` の列）を持つ。#333） |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |

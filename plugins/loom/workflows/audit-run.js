@@ -81,7 +81,8 @@ function fnv(s) {
   return (h >>> 0).toString(16).padStart(8, '0')
 }
 // 観点の同一性: 中身が変われば検証し直す。
-const unitKey = (u) => fnv(canon(u))
+// seeds（原則の種）は同一性に入れない: 手順が同じ観点は、種だけの違いで検証し直さない（起動数 +0）。
+const unitKey = (u) => { const { seeds, ...rest } = u || {}; return fnv(canon(rest)) }
 const unitText = (u) => JSON.stringify(u)
 
 // 計画の観点が受け持つ目標の部分（goals: [{id, part}]）の照合。
@@ -103,6 +104,24 @@ function checkGoals(lenses, goalItemIds, goalTexts, { cover = true } = {}) {
   if (known && cover) for (const id of known) if (!hit.has(id)) p.push(`どの観点の goals にも無い目標・受け入れ基準: ${id}`)
   return p
 }
+// 観点の seeds（読んだ原則と、それで変わった判断の対）。読んだ記録は ctx.principleReads（この担当が principle で本文を読んだ名前）。
+function checkSeeds(l, ctx) {
+  const p = []
+  if (!Array.isArray(l.seeds)) return [`観点 ${l.id} の seeds が配列でない`]
+  const got = new Set()
+  l.seeds.forEach((s, i) => {
+    const w = `観点 ${l.id} の seeds[${i}]`
+    if (!s || typeof s !== 'object' || Array.isArray(s)) { p.push(`${w} が { principle, changed } でない`); return }
+    for (const k of Object.keys(s)) if (k !== 'principle' && k !== 'changed') p.push(`${w} に知らない鍵: ${k}`)
+    if (!isStr(s.principle)) { p.push(`${w}: principle が空`); return }
+    if (got.has(s.principle)) p.push(`${w}: principle の重複: ${s.principle}`)
+    got.add(s.principle)
+    if (!arr(ctx.principleNames).includes(s.principle)) p.push(`${w}: 知らない原則: ${s.principle}`)
+    else if (!arr(ctx.principleReads).includes(s.principle)) p.push(`${w}: 読んでいない原則: ${s.principle}（principle の命令で本文を読んでから挙げる）`)
+    if (!isStr(s.changed)) p.push(`${w}: changed（その原則で変わった判断）が空`)
+  })
+  return p
+}
 function checkPlan(L, ctx) {
   if (!L || typeof L !== 'object') return ['返り値が無い']
   const p = []
@@ -117,6 +136,7 @@ function checkPlan(L, ctx) {
       if (!isStr(pr.enumerate)) p.push(`観点 ${l.id} の procedure の enumerate（何を列挙するか）が空`)
       if (!isStr(pr.compare_with)) p.push(`観点 ${l.id} の procedure の compare_with（列挙したものを何と照らすか）が空`)
     }
+    if (l.seeds !== undefined) p.push(...checkSeeds(l, ctx))
   }
   for (const q of arr(L.questions)) { add(q.id, '質問'); if (!isStr(q.why_value_judgment)) p.push(`質問 ${q.id} に価値判断の理由が無い`) }
   if (!ctx.lensesGiven && !arr(L.lenses).length) p.push('観点が 0 件')
@@ -243,7 +263,7 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 内容（指摘・判定）は返り値に書かない。`
 
 const READ_RESULT = `- seen: 観点ごとにちょうど 1 つ { lens, answer, quote }。answer は found・checked・not_applicable。どの answer にも確かめた箇所の逐語の引用を quote に付ける。
-- findings: 観点に当たる欠陥ごとに { lens, claim, quote, obligation, confidence, severity, layer, claim_kind, evidence_level }。obligation は結ぶ義務の id（結べないものは references に書く）。confidence は high・medium・low。severity は ${SEV_LIST}。layer は原因の層（${LAYER_LIST}）。${EVIDENCE_RULE} found の観点は指摘を 1 つ以上持つ。
+- findings: 観点に当たる欠陥ごとに { lens, claim, quote, obligation, confidence, severity, layer, claim_kind, evidence_level }。obligation は結ぶ義務の id（結べないものは references に書く）。confidence は high・medium・low。severity は ${SEV_LIST}。layer は原因の層（${LAYER_LIST}）。${EVIDENCE_RULE} found の観点は指摘を 1 つ以上持つ。観点に principles があるときだけ、その観点の指摘に { principle, changed } を対で足してよい（principle は観点の principles にある名前、changed はその原則で変わった判断。観点にない名前は拒まれる。書かなくても観点の principles が写される）。
 - references: 義務に結べない気づき { claim, quote }。`
 
 const BOUNDARY_RULE = `#### 境界の答えを抜けと数えない
@@ -262,6 +282,7 @@ const PLAN_RULES = `### 観点の規則
 - 既にある観点（query の given_lenses）は定義し直さず、id を重ねない。given_lenses に呼ぶ側の観点があるときは、足りない観点だけを足す提案をする（足す観点が無ければ lenses を空にしてよい）。
 - 観点（lenses）: { id, name, procedure: { enumerate, compare_with }, goals: [{ id, part }] }。
 - 受け入れ基準と制約の全てに、受け皿の観点を constraint_map で付ける（{ constraint_id, handled_by: [観点の id] }）。
+- 原則（principle_index。query の inputs にある { name, use_when } の一覧）: use_when だけを見て、この目標と対象に当てはまる原則を選ぶ。選んだ原則だけ、本文を principle の命令で読む（読む前に観点の seeds に挙げない。読んでいない原則と、索引にない名前は拒まれる）。当てはまる原則が無ければ読まず、seeds も付けない。読んだ原則は、観点の procedure の種にして、観点に seeds: [{ principle, changed }] を付ける。changed は、その原則を読んで観点の切り方・列挙するもの・照らす先がどう変わったかを 1 文で書く。
 - 利用者への質問（questions）: 価値判断が要り、制約で答えが出ていないものだけ { id, question, why_value_judgment, options }。`
 
 const FULL_REVIEW_GUIDE = `#### kind: full_review（全文レビュー。読む範囲の全ての単位を、目標だけを手に通して読む）
@@ -273,8 +294,10 @@ query の inputs は goal・items・criteria・constraints と units（読む範
 ${BOUNDARY_RULE}`
 
 const GUIDES = {
-  plan: { query: true, text: `#### kind: plan（計画役。固定した目標の契約と対象から観点の計画を立てる）
+  plan: { query: true, text: (w) => `#### kind: plan（計画役。固定した目標の契約と対象から観点の計画を立てる）
 結果は { lenses, questions, constraint_map } に、計画の見直し（inputs に previous_plan があるとき）なら defect_responses: [{ defect_index, action: fixed|rejected|no_target, reason }] を足す。
+原則の本文を読む命令（--name に索引の名前を 1 つ入れて Bash で流す。出力は JSON の body。同じ担当の中で読んだ名前だけが seeds に挙げられる）:
+node ${sq(A.cli)} principle --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)} --name <名前>
 ${PLAN_RULES}` },
   unit_verify: { query: true, text: `#### kind: unit_verify（観点の検証役。計画の版の、確かめていない観点の全てを見る）
 query の inputs の lenses の観点ごとに、下の閉じた問いだけに yes か no で答える。自由な欠陥は挙げない。
@@ -292,7 +315,7 @@ const promptOf = (w, waveId, g) => `${COMMON}
 この段の担当を CLI から取り、結果を CLI に出す。claim が done を返すまで続ける。
 ${loop(w, waveId, g.query)}
 ### 結果の形（担当の kind ごと。result_path に書く JSON）
-${g.text}${QUOTED.includes(w.stage) ? `
+${typeof g.text === 'function' ? g.text(w) : g.text}${QUOTED.includes(w.stage) ? `
 ### 引用の規則（submit が照合する）
 ${QUOTE_RULE}` : ''}`
 

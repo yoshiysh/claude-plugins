@@ -81,7 +81,9 @@ Workflow({
 })
 ```
 
-args を書き換えない。役は `claim`・`query`・`submit` で台帳と直接読み書きし、返り値は起動の記録と token だけ。
+args を書き換えない。役は `claim`・`query`・`submit` で台帳と直接読み書きし、計画役は原則の本文を `principle` で読む。返り値は起動の記録と token だけ。
+
+計画役には原則の索引（`principle_index`、「いつ使うか」の 1 行）が query で渡る。計画役は当てはまる原則の本文を `principle` で読み、読んだ原則だけを観点の `seeds` に挙げる（命令行・規則・拒否の条件は [原則の索引と観点の種](references/design.md#原則の索引と観点の種333) が正本）。
 
 ## 全体の段（probe を呼ぶ）
 

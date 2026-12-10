@@ -11,6 +11,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [全体の段と probe の契約](#全体の段と-probe-の契約)
 - [根拠の 5 段階と主張の種類](#根拠の-5-段階と主張の種類)
 - [回答・設定・ヒント](#回答設定ヒント)
+- [原則の索引と観点の種（#333）](#原則の索引と観点の種333)
 - [契約ファイルと ledger の変更](#契約ファイルと-ledger-の変更)
 - [移設元から除くもの](#移設元から除くもの)
 - [テストと完了の条件](#テストと完了の条件)
@@ -62,6 +63,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
 | `claim` | `--state`・`--call`・`--worker`・`--wave`・`--model`・`--effort`・`--stage` | `H.claim` で担当を渡す。担当が尽きたら次波（`next_wave`）または `halt`（`stop`/`time`/`limit`/`rows`）を返す |
 | `query` | `--state`・`--call`・`--worker`・`--task` | `H.query` で担当の入力を返す（`file` は拒否、`full_review` は目標と範囲のみ、`plan`/`unit_verify` はそれぞれの入力） |
+| `principle` | `--state`・`--call`・`--worker`・`--name` | 計画の段の worker に、原則 `<name>` の本文を返し、読んだ記録を今の波の worker ごとに台帳へ残す。呼び出し・worker・段（`plan` だけ）・名前の型と実在を拒む（[原則の索引と観点の種（#333）](#原則の索引と観点の種333)） |
 | `submit` | `--state`・`--call`・`--worker`・`--task`（`submit_cmd` の末尾に役が足す） | `H.submit` で担当の結果を照合して台帳へ取り込む（`plan`・`unit_verify`・`full_review`・`file`） |
 | `answer` | `--state`・`--id`・`--text` | 計画の質問・`P<n>`（計画欠陥 / `target_gaps`）・上の層の指摘/群・検証不能・`attempts:<key>` への回答を受け、判断ログに 1 行書く。目標自体の修正（`goal`/`criteria`/`constraints`/`decisions`/`spec`）は受けない（`loom:goal` の責務） |
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
@@ -108,13 +110,53 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - `config`: `--max-cycles`・`--max-agents-total` を更新し、`H.log({ kind: 'limit', ... })` を判断ログに書く。
 - `hint`: `H.addHint(text)`。
 
+## 原則の索引と観点の種（#333）
+
+上位の判断は loom.md「スキル audit」の原則の 2 つの判断。pstack の poteto-mode は、原則を「いつ使うか」の索引で選び、当てはまる原則の本文を読んでから使う 2 段で渡す。audit は同じ形を計画役に渡す。静的なもの（原則の集合、索引、観点の種の写し、指摘の対の形）は scripts と契約が持ち、役は判断（どの原則が当てはまるか、それで判断がどう変わったか）だけを書く。
+
+### 置き場と索引
+
+- 原則は `plugins/loom/references/audit-principles/<名前>.md` の 1 原則 1 ファイル。名前は拡張子を除いたファイル名（小文字・数字・`-`）。先頭の front matter は `use_when`（いつ使うかの 1 行、120 字以内）だけで、本文は 6,000 字以内。原則を足すのはファイル 1 つで、コードもテストも変えない（形が合わないファイルは索引にも本文にも出ない）。
+- 読み取りと索引は `scripts/principles.mjs`（import は `node:` の組み込みだけ。INV-1）。front matter の読み取りは loom の `doc-principles.mjs` と別の実装で、`use_when` の 1 行だけを読み、列 `[a, b]` と続き行の専用の拒否は持たない（兄弟のスキルどうしは import できない INV-1 のため。文法の正本を ledger の公開 API に寄せるのは別の変更で、2 か所の文法が離れることは限界）。plan の `query` が `principle_index`（`{ name, use_when }` の列）を渡す。テストは `LOOM_AUDIT_PRINCIPLES_DIR` で置き場を差し替える。
+
+### 読んだ記録
+
+役は原則の本文を `principle` コマンドだけで読む。コマンドは本文を返すと同時に、台帳の `pending.principle_reads[worker]` に名前を残す。記録は波が替わるときに空にする（前の波で読んだ原則で、計画をやり直す次の波が挙げることを許さない）。`principle` は `--wave` を取らず、記録は今の波の worker の行に入る（同じ呼び出しの前の波の役が遅れて呼ぶ抜けは、`submit` も同じ枠に乗るので残る。限界）。「読んだ」は「CLI が本文を出した」で、役が本文を理解したかは機械では確かめられない（限界）。
+
+### 計画の観点の種
+
+計画の観点は任意の `seeds`（`{ principle, changed }` の列）を持てる。`principle` は索引にある名前で、今の波の同じ worker が `principle` コマンドで読んだものに限る。`changed` はその原則を当てて観点の手順や目的がどう変わったかの 1 文。重複・未知のキー・空の `changed`・索引に無い名前・この波で読んでいない名前は、どれか 1 つでも当たれば計画の `submit` が拒む（`checkPlan` の `checkSeeds`）。`seeds` は観点の指紋（`lensSetVersion`）にも観点の検証の鍵（`unitKey`）にも入れない（観点の手順だけが同一性なので、原則だけが変わっても読みは持ち越し、検証の波も開かない。限界）。利用者の観点（`--lenses`）は `seeds` を持てず、`init`・`reframe` が拒む。
+
+### ファイルの段の指摘
+
+ファイルの段の観点には `principles`（種の名前の列）を渡す。指摘は任意の `principle` と `changed` の対を持てて、`principle` はその観点の `seeds` にある名前に限り、どちらか片方だけは拒む。全文レビューと probe の `added_findings` は対を書けない（原則を読む段ではない）。ファイルの段の役は原則の本文を読まない（名前だけを渡される）ので、指摘の `changed` は計画役が書いた対の文を当てる以外は自分の判断で、本文に照らした確かさは機械では確かめられない（限界）。「読んだ」の関門は計画役の読みに掛かる。拒むのは `findingFieldProblems`（`principleSeeds` が null なら対のキーを拒む）。
+
+### 出力の対
+
+指摘（`AUDIT_FINDING`）に任意の `principles`（`{ principle, changed }` の列）を足す。指摘が対を書けばその 1 件、書かなければ観点の `seeds` を写す（静的な写し）。名寄せした指摘は対を重複なく合わせる。無ければ空。
+
+### 起動数
+
+役は増えない。原則を読むのは CLI の呼びで、計画役と読む役の台数も変わらない（`principles.test.mjs`）。+0 体で、L1 の見積りの範囲に収まる。
+
+### 形式検査
+
+読んだ記録の状態機械（波ごとの記録、波の切替で空にする、受理の関門）を `tests/formal/loom-audit-principles/` の TLA+ に落とし、規則を 1 つずつ外した変異で落ちることを `make formal-loom-audit-principles`（`make check` に含む）と CI で確かめる。
+
+### 限界
+
+- 「読んだ」は CLI が本文を出した事実で、理解ではない。
+- `changed` が本当に判断を変えたかは機械で確かめられない（形と非空だけ）。
+- 利用者の観点（`--lenses`）は `seeds` を持てない（計画役の観点だけ）。
+- 原則の本文の変更は `frame_sig` に入らず、読みの持ち越しを妨げない。
+
 ## 契約ファイルと ledger の変更
 
 S3 の範囲で `ledger/scripts/contracts.mjs`（および `ledger/references/api.md`・`ledger/scripts/contracts.test.mjs`・`ledger/scripts/cli.test.mjs`・`ledger/scripts/test-harness.mjs`）に以下を登録・更新する。全ての object は閉じ、欄の名前に `/(^|_)(by|caller)(_|$)/` を含めない（INV-3(a)）。
 
 | `KIND` | 置き場 | 概要 |
 |---|---|---|
-| `AUDIT_STATUS` | `out/audit/status-<label>.json` | 共通欄 + `phase`・`goal_version`・`units`・`context`・`coverage`・`skip`・`full_review`・`findings`（`verdict_counts`・`layer_counts`・`confirmed`・`unverifiable`）・`references`・`groups`・`intents`・`undecided`・`phases`・`saturation`・`calibration`・`metrics` |
+| `AUDIT_STATUS` | `out/audit/status-<label>.json` | 共通欄 + `phase`・`goal_version`・`units`・`context`・`coverage`・`skip`・`full_review`・`findings`（`verdict_counts`・`layer_counts`・`confirmed`・`unverifiable`。各指摘は任意の `principles`）・`references`・`groups`・`intents`・`undecided`・`phases`・`saturation`・`calibration`・`metrics` |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `{ schema: 1, phase, frame_sig, phase_start: { cycle, agents, events, reframes } }` |
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | 問いの束（`schema`・`bundle_id`・`stage_label`・`group`・`units`・`facts`・`intents`） |
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | 答えの契約（`schema`・`bundle_id`・`judgments`・`undecided`・`groups`） |
