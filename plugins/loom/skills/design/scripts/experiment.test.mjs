@@ -88,23 +88,34 @@ test('undecided の問いは experiments から外れ、利用者への問いの
   assert.ok(n.questions.some((q) => q.id === qid))
 })
 
-test('価値の問い・登録外の選択肢・証拠の無い答え・知らない id には、実験の答えを付けない', async (t) => {
+test('価値の問い・登録外の選択肢・証拠の無い答え・知らない id には、実験の答えを付けない（答えにできない結果は利用者へ返し、呼び直しが止まらない）', async (t) => {
   const { s } = await stopWith(t, [VAL, EXP])
   const st = readContract(s.state, KIND.DESIGN_STATUS)
   const exp = st.experiments[0].id
   const val = st.questions.find((q) => q.id.startsWith('Q1#')).id
-  for (const bad of [
-    [{ id: val, status: 'decided', option: 'はい', observed: 'x', summary: 's', evidence: ev }],
-    [{ id: exp, status: 'decided', option: '登録に無い', observed: 'x', summary: 's', evidence: ev }],
-    [{ id: exp, status: 'decided', option: '使える', observed: 'x', summary: 's', evidence: [] }],
-    [{ id: 'Q9#1', status: 'decided', option: '使える', observed: 'x', summary: 's', evidence: ev }],
+  for (const [bad, undecided] of [
+    [[{ id: val, status: 'decided', option: 'はい', observed: 'x', summary: 's', evidence: ev }], false],
+    [[{ id: exp, status: 'decided', option: '登録に無い', observed: 'x', summary: 's', evidence: ev }], true],
+    [[{ id: exp, status: 'decided', option: '使える', observed: 'x', summary: 's', evidence: [] }], true],
+    [[{ id: 'Q9#1', status: 'decided', option: '使える', observed: 'x', summary: 's', evidence: ev }], false],
   ]) {
-    putExperimentResults(s.state, bad)
+    const { s } = await stopWith(t, [VAL, EXP])
+    const e2 = readContract(s.state, KIND.DESIGN_STATUS).experiments[0].id
+    putExperimentResults(s.state, bad.map((b) => (b.id === exp ? { ...b, id: e2 } : b.id === val ? { ...b, id: readContract(s.state, KIND.DESIGN_STATUS).questions.find((q) => q.id.startsWith('Q1#')).id } : b)))
     const x = cli('experiment', '--state', s.state)
-    assert.equal(x.code, 2, JSON.stringify(bad))
+    assert.equal(x.code, 0, JSON.stringify(bad))
+    assert.deepEqual(x.applied, [], '答えを付けない')
     const now = readContract(s.state, KIND.DESIGN_STATUS)
     assert.deepEqual(now.experiment_answers, [])
-    assert.equal(now.experiments.length, 1, '拒んだ結果は台帳を変えない')
+    if (undecided) {
+      assert.deepEqual(x.rejected.map((r) => r.id), [e2])
+      assert.deepEqual(x.undecided, [e2])
+      assert.equal(now.experiments.length, 0, '答えにできない結果は利用者へ返す（experiments から外れ、呼び直しの対象にならない）')
+      assert.ok(now.questions.some((q) => q.id === e2))
+    } else {
+      assert.equal(now.experiments.length, 1, '飛ばした結果は台帳を変えない')
+      assert.equal(x.skipped.length, 1)
+    }
   }
 })
 
@@ -142,7 +153,8 @@ test('判断ログの 200 字切りでも、実験の答えと根拠の path は
   putExperimentResults(s.state, [{ id: qid, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: many }])
   assert.equal(cli('experiment', '--state', s.state).code, 0)
   const row = readLog(s.state).find((x) => x.kind === 'answer' && x.decision.startsWith('experiment'))
-  assert.ok([...row.decision].length <= 200)
+  assert.equal([...row.decision].length, 200, '長い問いは後ろで切られて 200 字ちょうど')
+  assert.ok(!row.decision.includes('観測:'), '切られるのは問いと観測の側')
   assert.ok(row.decision.includes(`→ 使える`) && row.decision.includes('evidence/a-long-directory-name/trial-number-1.log') && row.decision.includes('ほか'), row.decision)
 })
 
@@ -166,12 +178,46 @@ test('答え済みの問いを方式設計が出し直したら受けない（�
   assert.equal(cli('experiment', '--state', s.state).code, 0)
   assert.equal(cli('answer', '--state', s.state, '--id', qid, '--text', '使えない', '--replace', 'true').code, 0)
   const seen = []
-  await s.drive({ arch: ({ inputs }) => {
+  const dr = await s.drive({ arch: ({ inputs }) => {
     seen.push((inputs.answers || []).find((a) => a.target === qid))
     return { ...defaultArch(inputs), questions: [{ ...EXP, id: 'Q9' }] } // 同じ文面を出し直す
   } })
   assert.equal(seen[0].question, EXP.question, '答えた問いの文面を arch の入力に渡す')
+  assert.match(JSON.stringify(dr), /答え済みの問いを出し直さない/, '拒否の理由が返る')
   const st = readContract(s.state, KIND.DESIGN_STATUS)
   assert.deepEqual(st.experiments, [], '出し直した問いは台帳に入らない')
   assert.deepEqual(st.experiment_answers, [])
+})
+
+test('--replace → 次の周の実験 → verify → experiment: 前の周の結果が契約に残っていても飛ばして、新しい周の問いだけを入れて進む', async (t) => {
+  const { s } = await stopWith(t, [EXP, { ...EXP, id: 'Q3', question: '別の事実か' }, { ...EXP, id: 'Q4', question: 'さらに別の事実か' }])
+  const [q2, q3, q4] = readContract(s.state, KIND.DESIGN_STATUS).experiments.map((e) => e.id)
+  // 前の周: Q2 は決まり、Q3 は決まらず（undecided）、Q4 は動かす前
+  putExperimentResults(s.state, [
+    { id: q2, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: ev },
+    { id: q3, status: 'undecided', option: null, observed: 'o', summary: 's', evidence: ev },
+  ])
+  const x1 = cli('experiment', '--state', s.state)
+  assert.equal(x1.code, 0, x1.error)
+  const rep = cli('answer', '--state', s.state, '--id', q2, '--text', '使えない', '--replace', 'true')
+  assert.equal(rep.code, 0, rep.error)
+  assert.deepEqual([...rep.closed].sort(), [q3, q4].sort())
+  const log = readLog(s.state).find((x) => x.decision.includes('答えの無い問い') && x.decision.includes(q3))
+  assert.ok(log, '閉じた問いが判断ログに残る')
+  // 次の周: 新しい実験の問いが出る。verify の契約には前の周の結果（q2・q3）が残ったまま、新しい結果が足される
+  await s.drive({ arch: ({ inputs }) => ({ ...defaultArch(inputs), questions: [{ ...EXP, id: 'Q5', question: '次の周の事実か' }] }) })
+  const now = readContract(s.state, KIND.DESIGN_STATUS)
+  assert.equal(now.experiments.length, 1)
+  const q5 = now.experiments[0].id
+  assert.notEqual(q5, q2)
+  putExperimentResults(s.state, [
+    { id: q2, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: ev },
+    { id: q3, status: 'undecided', option: null, observed: 'o', summary: 's', evidence: ev },
+    { id: q5, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: ev },
+  ])
+  const x2 = cli('experiment', '--state', s.state)
+  assert.equal(x2.code, 0, x2.error)
+  assert.deepEqual(x2.applied, [q5])
+  assert.deepEqual(x2.skipped, [q3])
+  assert.deepEqual(readContract(s.state, KIND.DESIGN_STATUS).experiments, [])
 })

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 実験で決まる問いの流れの形式モデル（LoomExperiment.tla）を TLC で検査する（plugins/loom/skills/verify/references/design.md「実験で決まる問い（#330）」）。
+# 実験で決まる問いの流れの形式モデル（LoomExperiment.tla）を TLC で検査する（plugins/loom/skills/verify/references/design.md「実験（#330）」）。
 # 合否は次の 3 つだけで決まる。
 #   normal    正しいモデルが、全ての不変条件と行き止まりの無さを満たす。
 #   witness   正しいモデルで、証人（W_*）がそれぞれ破れる（その状態に届く道がある）。
@@ -34,7 +34,7 @@ ALL="TypeOK OnlyExperimentLabel HasEvidence OnlyDecided InLog InReport ReportMat
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
-for w in W_ExpDone W_UndecidedAsked W_ValueAsked W_GoalFirst W_Corrected W_BadRejected W_VerifyHalted W_ReaskedAfterFix; do
+for w in W_ExpDone W_UndecidedAsked W_ValueAsked W_GoalFirst W_Corrected W_BadRejected W_VerifyHalted W_ReaskedAfterFix W_StaleResultSkipped; do
   run "witness-$w" none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
@@ -57,6 +57,9 @@ runlive live-normal none
 if grep -q 'No error has been found' "$work/live-normal.log"; then ok "liveness Live"; else ng "liveness Live" live-normal; fi
 runlive live-nosettle nosettle
 if grep -q 'Temporal properties were violated' "$work/live-nosettle.log"; then ok "mutant nosettle killed by Live"; else ng "mutant nosettle（Live で落ちない）" live-nosettle; fi
+# 旧版の欠陥: 前の周の結果が契約に残るのを「台帳に無い id」として全体を拒むと、loom が呼び直し続けて進まない（循環。行き止まりでなく、状態が戻る）。
+runlive live-stalereject stalereject
+if grep -q 'Temporal properties were violated' "$work/live-stalereject.log"; then ok "mutant stalereject killed by Live（前の周の結果で呼び直しが循環する）"; else ng "mutant stalereject（Live で落ちない）" live-stalereject; fi
 
 [ "$fails" -eq 0 ] || { echo "check.sh: $fails 件が合わない" >&2; exit 1; }
 echo "check.sh: all passed"

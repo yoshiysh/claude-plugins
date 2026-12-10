@@ -289,18 +289,19 @@ export function experimentAnswersOf(L) {
 }
 
 // verify の結果（out/verify/experiments.json の results）を台帳へ入れる。形は ledger の契約が照らし済みで、ここは台帳との突き合わせ。
-// 返り値: { applied: [{ id, option }], undecided: [id], problems }
+// 返り値: { applied: [{ id, option }], undecided: [id], skipped: [id], rejected: [{ id, reason }] }。rejected は答えにできず undecided と同じに扱う結果。skipped は台帳に無い・実験の問いでない id と、入れ直しで閉じた入れ直しで閉じた前の周の問い（結果は verify の契約に残り続けるので飛ばす）。
 export function applyExperimentResults(L, results) {
-  const out = { applied: [], undecided: [], problems: [] }
+  const out = { applied: [], undecided: [], skipped: [], rejected: [] }
   const answered = new Set(arr(L.answers).map((a) => a.target))
   for (const r of arr(results)) {
     const h = arr(L.human).find((x) => x.id === r.id)
-    if (!h) { out.problems.push(`台帳に無い質問 id: ${r.id}`); continue }
-    if (h.kind !== 'experiment') { out.problems.push(`${r.id} は experiment の問いでない（実験では答えない）`); continue }
+    if (!h && arr(L.closed_human).includes(r.id)) { out.skipped.push(r.id); continue }
+    if (!h || h.kind !== 'experiment') { out.skipped.push(r.id); continue } // 台帳に無い・実験の問いでない id は答えにしない（飛ばす）
     if (answered.has(r.id) || h.undecided) continue
     if (r.status === 'undecided') { h.undecided = true; out.undecided.push(r.id); continue }
-    if (!arr(h.options).includes(r.option)) { out.problems.push(`${r.id}: option が登録済みの選択肢でない: ${r.option}`); continue }
-    if (!arr(r.evidence).length) { out.problems.push(`${r.id}: 証拠が無い`); continue }
+    // 答えにできない結果（選択肢が登録外・証拠が無い）は undecided と同じく利用者へ返す。全体を拒むと、loom が同じ結果で呼び直し続けて進まない。
+    if (!arr(h.options).includes(r.option)) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: `option が登録済みの選択肢でない: ${r.option}` }); continue }
+    if (!arr(r.evidence).length) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: '証拠が無い' }); continue }
     out.applied.push({ id: r.id, option: r.option })
     L.answers.push({ target: r.id, kind: 'answer', text: r.option, by: 'experiment', observed: r.observed, evidence: r.evidence })
     answered.add(r.id)

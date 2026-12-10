@@ -31,11 +31,11 @@ tests/formal/loom-experiment/check.sh
 | `CorrectedStays` | 利用者が入れ直した問いを、後の周が出し直して実験で上書きしない | `reask` |
 | `DoneAllAnswered` | 答えの無い問い・goal の停止・verify の停止が残るまま complete にしない | `donewithopen` |
 
-活性 `Live`（`FairSpec` = `Spec` と `WF_vars(Next)`）は、どの道も最後は complete に届くこと。行き止まりの検査（`-deadlock`）を切って時相の違反として見る。落とす変異は `nosettle`（呼び直した後の進行を外す）。
+活性 `Live`（`FairSpec` = `Spec` と `WF_vars(NextNoHalt)`）は、どの道も最後は complete に届くこと。行き止まりの検査（`-deadlock`）を切って時相の違反として見る。落とす変異は 2 つ。`nosettle` は呼び直した後の進行を外す行き止まり（`normal` の行き止まりの検査でも落ちる）。`stalereject` は、前の周の結果が契約に残るのを「台帳に無い id」として全体を拒む旧版で、loom が同じ結果で呼び直し続けて状態が戻る循環（行き止まりでないので `Live` だけが落とす）。verify の停止は環境の失敗なので公平性を課さない（`NextNoHalt`）。
 
-証人 `W_*` は、結果の全体拒否・verify の停止・入れ直しの後に新しい周が問いを出し直すことにも届く道があることを示す。ほかに、実験の答えで complete・決まらなかった問いを利用者が答えて complete・価値の問いを利用者が答えて complete・goal の停止を先に返してから complete・実験の答えを入れ直して complete に届く道があることを示す。
+証人 `W_*` は、前の周の結果を飛ばすこと・verify の停止・入れ直しの後に新しい周が問いを出し直すことにも届く道があることを示す。ほかに、実験の答えで complete・決まらなかった問いを利用者が答えて complete・価値の問いを利用者が答えて complete・goal の停止を先に返してから complete・実験の答えを入れ直して complete に届く道があることを示す。
 
 ## 探索の範囲とモデルの外
 
-- 問いは 2 つ、札は value と experiment の全ての組、goal の停止は最初にあるかないか。verify の結果は decided・undecided・bad（1 件でも bad なら design は全体を拒み、何も入れない）、verify の停止は 1 回まで、入れ直しは 1 回まで（周は 2 まで）。
-- モデルの外: repo を汚さないこと（機械で強制しない）、答え済みの問いの出し直しの判定（文面の一致。`experiment.test.mjs`）、問いの真の種類（実験で決まるか）の判定。札が正しいかは機械で確かめられず、静的な検査（`design-core.mjs` の `checkArch`）と別の役の undecided で防ぐ。限界は docs の「機械が防げない範囲」。結果の中身の検査（`experiment.test.mjs`・`experiment-flow.test.mjs`）。
+- 問いは 3 つ（入れ直しで 1 つが答え済み、1 つが新しい周で出し直され、もう 1 つが前の周の結果を契約に残したまま別の札になる組を作るのに要る）、札は value と experiment の全ての組、goal の停止は最初にあるかないか。verify の結果は decided・undecided・bad で、結果は周をまたいで契約に残る（今の問いの結果かは結果を出した周で見分ける）。bad（答えにできない結果）は拒まず undecided と同じに利用者へ返す。verify の停止は 1 回まで、入れ直しは 1 回まで（周は 2 まで）。
+- モデルの外: repo を汚さないこと（機械で強制しない）、答え済みの問いの出し直しの判定（文面の一致。`experiment.test.mjs`）、問いの真の種類（実験で決まるか）の判定。札が正しいかは機械で確かめられず、静的な検査（`design-core.mjs` の `checkArch`）と別の役の undecided で防ぐ。限界は loom.md「実験で決まる問い（#330）」の「機械が覆えないもの」。結果の中身の検査（`experiment.test.mjs`・`experiment-flow.test.mjs`）。

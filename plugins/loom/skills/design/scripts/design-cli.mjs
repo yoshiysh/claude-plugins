@@ -616,14 +616,19 @@ function replaceAnswer(H, L, { id, text }) {
   L.answers[prev] = { target: id, kind: 'answer', text }
   // 方式設計を作り直すので、前の周の答えの無い問い（value・experiment）は新しい周が出し直す。残すと古い問いが開いたまま、experiments にも残る。
   const answeredIds = new Set(L.answers.map((a) => a.target))
+  const closed = L.human.filter((x) => x.kind && !answeredIds.has(x.id)).map((x) => x.id)
   L.human = L.human.filter((x) => !x.kind || answeredIds.has(x.id))
+  // 閉じた問いの id を残す。verify の結果は周をまたいで契約に残るので、後で届いた前の周の結果を experiment が黙って飛ばす目印にする。
+  L.closed_human = [...new Set([...arr(L.closed_human), ...closed])]
+  for (const cid of closed) addEvent(L, { stage: 'answer', kind: 'question_closed', text: `${cid}: ${id} の入れ直しで方式設計を作り直すため、答えの無いまま閉じた`, ref: cid })
   const r = applyRework(L, { arch: true, causes: { arch: [`利用者が ${id} の答えを入れ直した`] } })
   H.removeContract(DESIGN_FILE)
   addEvent(L, { stage: 'answer', kind: 'human_answer', text: `${id}: ${text}（入れ直し。前は ${was.by || 'user'} の ${was.text}）`, ref: id })
   const ev = L.events.at(-1)
   persist(H, L)
   H.log({ kind: 'answer', decision: logDecision(`answer ${id}: ${text}（入れ直し。前は ${was.by || 'user'} の ${was.text}）`), pointers: [`id:${ev.id}`] })
-  return { ok: true, id, replaced: true, arch: r.arch, cycle: L.cycle }
+  if (closed.length) H.log({ kind: 'answer', decision: logDecision(`answer ${id} の入れ直しで答えの無い問い ${closed.join(', ')} を閉じた（新しい周が出し直す）`), pointers: [`id:${ev.id}`] })
+  return { ok: true, id, replaced: true, arch: r.arch, cycle: L.cycle, closed }
 }
 
 // 判断ログの 1 行は 200 字で切るので、答えと根拠（後で追う手がかり）を先頭に置き、長い問いと観測を後ろへ回す。
@@ -638,7 +643,7 @@ function experimentLine(id, option, evidence, question, observed) {
     n += 1
   }
   const rest = paths.length - n
-  return `experiment ${id} → ${option}（根拠: ${[...shown].slice(0, 100).join('')}${rest > 0 ? ` ほか ${rest} 件` : ''}）: ${question}（観測: ${observed}）`
+  return `experiment ${id} → ${option}（根拠: ${shown}${rest > 0 ? ` ほか ${rest} 件` : ''}）: ${question}（観測: ${observed}）`
 }
 
 // verify の実験の結果（out/verify/experiments.json）を台帳へ入れる（#330）。答えは根拠つき（by: 'experiment'）で、判断ログに残す。
@@ -651,7 +656,6 @@ function cmdExperiment(o) {
     const L = H.load(validate)
     if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため experiment を入れられない')
     const r = applyExperimentResults(L, results.results)
-    if (r.problems.length) throw fail(`実験の結果を入れられない: ${r.problems.join(' / ')}`)
     const logs = []
     for (const a of r.applied) {
       const h = L.human.find((x) => x.id === a.id)
@@ -659,11 +663,14 @@ function cmdExperiment(o) {
       addEvent(L, { stage: 'experiment', kind: 'human_answer', text: `${a.id}: ${a.option}（実験で決めた）`, ref: a.id })
       logs.push({ ev: L.events.at(-1).id, decision: experimentLine(a.id, a.option, ans.evidence, h ? h.text : '', ans.observed) })
     }
-    for (const id of r.undecided) addEvent(L, { stage: 'experiment', kind: 'experiment_undecided', text: `${id}: 動かしても決まらなかったので利用者へ返す`, ref: id })
+    for (const id of r.undecided) {
+      const why = r.rejected.find((x) => x.id === id)
+      addEvent(L, { stage: 'experiment', kind: 'experiment_undecided', text: `${id}: ${why ? `結果を答えにできない（${why.reason}）ので` : '動かしても決まらなかったので'}利用者へ返す`, ref: id })
+    }
     if (r.applied.length || r.undecided.length) L.stopped = null
     persist(H, L)
     for (const l of logs) H.log({ kind: 'answer', decision: logDecision(l.decision), pointers: [`id:${l.ev}`] })
-    return { ok: true, applied: r.applied.map((a) => a.id), undecided: r.undecided }
+    return { ok: true, applied: r.applied.map((a) => a.id), undecided: r.undecided, skipped: r.skipped, rejected: r.rejected }
   })
 }
 

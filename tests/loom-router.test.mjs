@@ -2081,10 +2081,11 @@ test('#330 実験で決まる問い: design が experiment の問いだけで ne
   assert.equal(n.command, 'init')
 })
 
-test('#330 verify の experiment の初期化の hint は --test・--check を持ち（実験の実行役が repro と同じ検査を使える）、渡された値は init の入力と一致する', (t) => {
-  const { state, repo, request, goal } = setupEnv(t)
+test('#330 verify の experiment の初期化の hint は --test・--check・--measure を持ち（symptom・before と同じ引数）、init に渡した値と一致する', (t) => {
+  const env = setupEnv(t)
+  const { state, repo, request, goal } = env
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal,
-    '--test', JSON.stringify(TEST_ARGV), '--check', '["node","-v"]'])
+    '--test', JSON.stringify(TEST_ARGV), '--check', '["node","-v"]', '--measure', measureFile(env)])
   writeChildContract(state, 'goal', 'goal.json', goalContract())
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   writeChildContract(state, 'design', 'status.json', baseStatus({
@@ -2096,6 +2097,7 @@ test('#330 verify の experiment の初期化の hint は --test・--check を�
   assert.equal(n.command, 'init')
   assert.deepEqual(n.test, TEST_ARGV, JSON.stringify(n))
   assert.deepEqual(n.checks, [['node', '-v']], JSON.stringify(n))
+  assert.ok(typeof n.measure === 'string' && existsSync(n.measure), `measure は書き出した定義の path: ${JSON.stringify(n)}`)
 })
 
 test('#330 verify の結果が出ていれば、答えを取り込む design の experiment を呼び直す（verify を二度流さない）', (t) => {
