@@ -117,7 +117,7 @@ const promptFor = (w, waveId) => `${COMMON}
 node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker ${sq(w.id)} --wave ${sq(waveId)} --model ${sq(w.model)} --effort ${sq(w.effort)} --stage ${sq(w.stage)}
 ### 手順
 1. 取る命令を流す。出力が done: true なら手順を終えて返り値を返す。終了状態 3（lock 待ち切れ）なら同じ命令を流し直す。
-2. 出力の tasks の担当ごとに、query（claim と同じ --state・--call・--worker に --task <担当の id> を足す）で入力を引く。
+2. 出力の tasks を配列の順に 1 つずつ（順は依存と不確かさから CLI が決めたもの。入れ替えない）、query（claim と同じ --state・--call・--worker に --task <担当の id> を足す）で入力を引く。
 3. 受け持ちのファイルを実装し、結果の JSON を task の result_path に Write ツールで書いて submit_cmd の末尾に --task <担当の id> を足して Bash で流す。
 4. ok が false で dropped が false なら、problems を読んで直して出し直す。
 5. 1 に戻る。claim が done を返すまで繰り返す。依存の順で後に回した担当は、前の担当が受理された後の claim で渡る。

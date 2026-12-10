@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { C, designContractOf, designHash, newLedger, renderDesign, submitArch, uncertaintyLevels } from './design-core.mjs'
 import { UNCERTAINTY } from '../../ledger/scripts/api.mjs'
-import { cli, defaultArch, setup } from './test-harness.mjs'
+import { defaultArch, setup } from './test-harness.mjs'
 
 // 方式設計の対案（#331）。受け入れ基準 (a): 対案の無い方式設計を design の照合が拒む。
 const ROLES = { architect: { model: 'opus', effort: 'medium' }, unit_designer: { model: 'opus', effort: 'medium', context_tokens: 1_000_000 } }
@@ -158,5 +158,4 @@ test('通し: arch の波は architect 1 行のまま（対案で起動が増え
   assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
   assert.equal(seen.length, 1, 'architect は 1 回だけ起動する')
   assert.deepEqual(seen[0].uncertainty_levels.map((x) => x.level), LEVELS)
-  void cli
 })

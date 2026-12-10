@@ -499,13 +499,13 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 
 ### 不確かさと並び
 
-各単位に `uncertainty`（`high`・`medium`・`low`）を役が付け、`high`・`medium` には不確かな点 `uncertain_about`（何が分からないか）を必須にする。`low` は空でよい。閉集合は ledger の `UNCERTAINTY`（高い方から並べた配列）が正本で、`checkArch` へは CLI が渡し、役には query で意味とともに渡す（goal の `CRITERION_KINDS` と同じ形）。
+各単位に `uncertainty`（`high`・`medium`・`low`）を役が付け、`high`・`medium` には不確かな点 `uncertain_about`（何が分からないか）を必須にする。`low` は空でよい。閉集合は ledger の `UNCERTAINTY`（高い方から並べた配列）が正本で、`checkArch` へは design の core（`submitArch`）が ctx に渡し、役には CLI が query の `uncertainty_levels` で意味とともに渡す（goal の `CRITERION_KINDS` と同じ形）。
 
 順序は implement の scripts が決める（役は順序を持たない）。`implOrder(units)`（`implement-core.mjs`）は、まだ実装していない単位の集合 P について、次を繰り返して並べる。
 1. P の単位 u の優先度 `eff(u)` は、u と、P の中で u に推移的に依存する単位の `uncertainty` の最も高い段。
 2. 依存先が全て実装済み（P の外）か、既に並べた単位だけの単位（準備ができた単位）のうち、`eff` が高く、次に自分の `uncertainty` が高く、次に id の自然順が早いものを 1 つ取る。
 
-不確かな単位の前提（依存先）を引き上げる（`eff`）のは、「不確かな単位を早く着手する」ために、その前提を後に回さないため。自分の段だけで比べると、不確かな単位の低い前提が、無関係の中程度の単位の後ろに回り、不確かな単位に届くのが遅れる。引き上げても依存の順は破らない。束の分け方（`packUnitsTo`）は id の自然順で詰めた従来のままで、`uncertainty` で束の数・implement の行数は変わらない（並びで詰め方を変えると上限に当たるとき束が増えうるため）。並びが効くのは、束どうしの順と 1 回の呼び出しの行の上限で切られる束の選び（`buildWave` の `n`）、束の中で 1 体が単位を取る順（`claim`。準備ができた単位を並びの順に渡す）の 2 つ。同じ claim に入る単位の間では、前提を持つ単位が id の自然順で後でも先になる。`unitList`（status など）と status の問いは id 順のまま。
+不確かな単位の前提（依存先）を引き上げる（`eff`）のは、「不確かな単位を早く着手する」ために、その前提を後に回さないため。自分の段だけで比べると、不確かな単位の低い前提が、無関係の中程度の単位の後ろに回り、不確かな単位に届くのが遅れる。引き上げても依存の順は破らない。束の分け方（`packUnitsTo`）は id の自然順で詰めた従来のままで、`uncertainty` で束の数・implement の行数は変わらない（並びで詰め方を変えると上限に当たるとき束が増えうるため）。並びが効くのは、束どうしの順と 1 回の呼び出しの行の上限で切られる束の選び（`buildWave` の `n`）、束の中で 1 体が単位を取る順（`claim`。準備ができた単位を並びの順に渡す）の 2 つ。同じ claim に入る単位の間では、不確かな単位の前提である単位が id の自然順で後でも先になる。限界: 準備ができた単位は 1 回の claim でまとめて渡すので、前提を持つ不確かな単位は、同じ claim の単位が全て提出された後の claim まで渡らない（波の粒度。束が 1 つのとき、効くのは前提どうしの順と、不確かな単位に届く前に済ませる前提の選び方まで）。worker には tasks を配列の順に処理させる（`implement-run.js` の手順 2）。`unitList`（status など）と status の問いは id 順のまま。
 
 `uncertainty` は `unitFields` と `design_hash`・契約の `version` に入れない（`landings` と同じ理由）。付け替えだけでテストと実装を古いと判じさせない。契約（`DESIGN_SCHEMA`）の単位の欄としては持ち、implement は `next` のたびに同期する。
 

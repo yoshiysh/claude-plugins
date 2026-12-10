@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { UNCERTAINTY } from '../../ledger/scripts/api.mjs'
-import { implOrder } from './implement-core.mjs'
+import { implOrder, ledgerProblems } from './implement-core.mjs'
 import { designFixture, setup, testStatusFixture, sha16 } from './test-harness.mjs'
 
 const N = 4
@@ -156,4 +156,12 @@ test('起動数: 束が上限に当たる大きさでも、不確かさの付け
   const b = await rowsOf(['low', 'high', 'low', 'high'])
   assert.ok(a >= 2, `行数を数えられている（束が 2 つに詰まる）: ${a}`)
   assert.equal(a, b)
+})
+
+test('台帳の検証: uncertainty の無い単位（#331 より前の台帳）は ledgerProblems が拒み、implOrder の throw に届かせない', () => {
+  const base = { repo: '/r', design_version: 'd', units: { U1: { id: 'U1', uncertainty: 'low' } }, all_owned: [], human: [], answers: [], roles: { implementer: {} } }
+  assert.deepEqual(ledgerProblems(base), [])
+  const old = structuredClone(base); delete old.units.U1.uncertainty
+  assert.ok(ledgerProblems(old).some((x) => x.includes('uncertainty')))
+  assert.throws(() => implOrder([{ id: 'U1', depends_on: [] }]), /uncertainty/)
 })

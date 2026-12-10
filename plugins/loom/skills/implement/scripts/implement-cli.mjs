@@ -7,7 +7,7 @@ import {
   KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, newLedger,
+  C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
   statusOf, submitWrite, syncContracts, unitList,
 } from './implement-core.mjs'
 
@@ -116,7 +116,7 @@ function batchesOf(L, units) {
   // 束の分け方は id の自然順で詰めた従来のままにし（不確かさで束の数・起動の行数が変わらない）、
   // 束の中と束どうしの並びだけを implOrder（units の順）に合わせる（#331）。
   const pos = new Map(units.map((u, i) => [u.id, i]))
-  const bundles = packUnitsTo([...units].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })), (u) => unitBytesOf(L, u), cap)
+  const bundles = packUnitsTo([...units].sort(naturalId), (u) => unitBytesOf(L, u), cap)
   for (const b of bundles) b.sort((a, c) => pos.get(a.id) - pos.get(c.id))
   return bundles.sort((a, b) => pos.get(a[0].id) - pos.get(b[0].id))
 }

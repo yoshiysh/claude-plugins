@@ -112,9 +112,13 @@ export function syncContracts(L, design, testStatus = null) {
 }
 
 export const missingTests = (L) => unitList(L).filter((u) => u.kind === 'code' && u.tests_for !== u.design_hash)
-const naturalId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })
-// 不確かさの段の重み（高いほど大きい）。閉集合の外（付いていない）は low と同じ。
-const rankOf = (u) => { const i = UNCERTAINTY.indexOf(u && u.uncertainty); return i < 0 ? 0 : UNCERTAINTY.length - 1 - i }
+export const naturalId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })
+// 不確かさの段の重み（高いほど大きい）。契約（DESIGN_SCHEMA の enum）が閉集合を保証するので、外の値は誤りとして止める（黙って low にしない）。
+const rankOf = (u) => {
+  const i = UNCERTAINTY.indexOf(u && u.uncertainty)
+  if (i < 0) throw new Error(`単位 ${u && u.id} の uncertainty が ${UNCERTAINTY.join('・')} のどれでもない: ${u && u.uncertainty}`)
+  return UNCERTAINTY.length - 1 - i
+}
 
 // 未実装の単位の並び（#331。docs/design/loom.md「方式設計の対案と不確かな単位を先に」）。依存の順を守る範囲で、
 // 不確かさの高い単位と、その前提（推移的な依存先）を先に置く。入力は未実装の単位の配列で、各単位は { id, depends_on, uncertainty }。
@@ -136,6 +140,7 @@ export function implOrder(units) {
     eff.set(id, m)
     return m
   }
+  for (const id of byId.keys()) effOf(id) // 単位が 1 つでも段を照らす（比べる回数に依らず、閉集合の外で止まる）
   const left = new Set(byId.keys())
   const out = []
   while (left.size) {
@@ -275,5 +280,6 @@ export function ledgerProblems(L) {
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['all_owned', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.roles) || !isObj(L.roles.implementer)) p.push('roles に implementer が無い')
+  if (isObj(L.units)) for (const u of Object.values(L.units)) if (!UNCERTAINTY.includes(u && u.uncertainty)) p.push(`単位 ${u && u.id} の uncertainty が ${UNCERTAINTY.join('・')} のどれでもない（#331 より前の台帳。作り直す）`)
   return p
 }

@@ -76,7 +76,7 @@ const ARCH_INVARIANTS = [
   '全ての単位がちょうど 1 つの phase に入り、phase の依存は閉路を作らない',
   '単位の依存先は、同じ phase か依存する phase にある',
   '単位が 2 つ以上なら、異なる 2 つの方式の案と、選んだ案・負けた基準・却下の理由がある（1 つ以下なら案は無い）',
-  '単位の不確かさは段のどれかで、高・中の単位は何が分からないかを持つ',
+  '単位の不確かさは段のどれかで、最も低い段以外の単位は何が分からないかを持つ',
 ]
 const ID_SHAPE = { landing: 'L[1-9]\\d*', contract: 'X\\d+', row: 'X\\d+-\\d+', behavior: 'U\\d+S\\d+', accept: 'U\\d+A\\d+', copy: 'C\\d+' }
 const isId = (kind, s) => new RegExp(`^${ID_SHAPE[kind]}$`).test(String(s))
