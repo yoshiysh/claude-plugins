@@ -12,7 +12,7 @@ readers: [triage, flow, settle, draft, audit:implementer, audit:cross-doc, audit
 
 ## 節ごとの読む役
 
-この原則は 1 ファイルのまま、役は指された節だけを読む（350 行を超えるので全体を Read しない）。節の番号は他の原則・役の指示・検査のメッセージが引くので、割らずに保つ。下表は、旧の役の指示と契約が引いている節から導いた。表に無い節（§1・§2・§6・§8・§9）は、どの役からも直接は引かれない背景で、§10 の典拠と `citation.md` の根拠になる。
+この原則は 1 ファイルのまま、役は指された節だけを読む（350 行を超えるので全体を Read しない）。節の番号は他の原則・役の指示・検査のメッセージが引くので、割らずに保つ。下表は、旧の役の指示と契約が引いている節から導いた。表に無い節（§1・§2・§3・§6・§8・§9、§11.3・§11.5・§11.6・§11.8）は、どの役の指示・契約からも直接は引かれない背景で、§10 の典拠と `citation.md` の根拠になる。
 
 | 節 | 何を決めるのに読むか | 読む役 |
 |---|---|---|
@@ -21,6 +21,7 @@ readers: [triage, flow, settle, draft, audit:implementer, audit:cross-doc, audit
 | §7 目的の定義が分量を決める | 要求文書が短いことを欠陥としない | draft・audit:implementer |
 | §10 典拠の強度 | 規格・規制の言及の確かさ（`citation.md` と組） | settle・draft・audit:grounding |
 | §11.1 要求の発生源 | 要求文書の項目が依頼者の発生源に届くか | triage・flow・draft・audit:grounding |
+| §11.2 要求文書に書かないもの | 要求文書の記述の行き先（仕様書へ回すか）を決める | flow・audit:implementer |
 | §11.4 判定テスト | 記述の層（要求か手段か）の付け方 | triage・settle・draft・audit:implementer |
 | §11.7 仕様書の欠落を探すレンズ | 要求・決定・流れに照らした仕様書の観点の不足 | draft・audit:cross-doc |
 

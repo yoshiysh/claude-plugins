@@ -563,7 +563,19 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 S2 で複製するのは原則の 10 ファイルだけ（`tests/loom-doc-principles.test.mjs` が、旧 14 ファイルが全て複製か担当の S に振られていること、複製の本文が旧と同じ（名前の置き換えと下の 2 か所の追加を除く）ことを検査する）。残る 4 つは行き先が未作成のスキル・playbook・公開済みの retro なので、担当の S だけを固定して置かない。front matter（`use_when`・`readers`）の検査は `plugins/loom/skills/loom/scripts/doc-principles.mjs`（索引を組む側が同じ読み取りを使う）。
 
-**`doc-kinds` は 1 原則のまま 1 ファイルに置く（前提 9 の確認）。** 節ごとの読み手は分かれる（§4・§5・§7 は draft と audit の implementer、§11.1 は triage・flow・draft と grounding、§11.4 は triage・settle・draft と implementer、§11.7 は cross-doc、§10 は citation と組）。それでも割らない。理由は 3 つ。(1) 役は元から節だけを読む（350 行を超えるファイルを全体で Read しない規約。`agent-contracts.md` の「`references/` は指された節だけを読む」）ので、595 行を全部読むことは起きない。(2) 節の番号が外から引かれている: 旧の役の指示・契約・`doc_check` のメッセージが §4・§5・§7・§11.1〜§11.7 を 50 行余り（節を指すもの 47 行）で引き、割ると番号が変わって全て書き換える。(3) §11 は「要求文書と仕様書の線」の正本で、読み手が重ならない節の塊は §1・§2・§6・§8・§9（どの役からも直接は引かれない背景）だけで、割る単位にならない。代わりに `doc-kinds.md` の先頭に「節ごとの読む役」の表を足した（複製への唯一の追加。節を引く側が何の判定にどの節を読むかが分かる）。`document-structure.md`（450 行）も 350 行を超えるが、同じ規約で節単位に読まれるので割らない。割る判断が変わるのは、節単位の読みが守られない実測が出たときだけ。
+**複製に残る旧 prd-spec 固有の参照の書き換えは、参照先を作る S が持つ。** 複製の本文は旧と同じに保つので、次の参照が 10 ファイルに残る。S2 のテストは `doc-principles/<名前>.md` の参照だけを見るので、これらは拾わない。
+
+| 残る参照 | 置かれたファイル | 書き換える S |
+|---|---|---|
+| `scripts/doc_check.mjs` の呼び出し（`plan`・`index`・`put`・`questions`・`answers`・`report` と `ST-*` の名前） | `citation`・`req-writing`・`trace-ids`・`doc-split`・`doc-kinds`・`doc-structure`・`domain-check`・`io-example` | その検査を移す S（plan は S3、questions・answers は S6、put・index・report と `ST-*` は S7、S9 で通しを確かめる） |
+| `schemas/role-map.md`（`req-writing.md`。移行で消すと決めたもの）・`schemas/agent-contracts.md` | `req-writing`・`doc-structure`・`domain-check`・`question-policy`・`trace-ids` | 起草を持つ S7 と、役の契約を持つ S3〜S8。置き換え先が決まらないものは S12 で消す前に洗い出す |
+| `prd-spec.js` の返り値（`open_tbd`） | `trace-ids` | S9（`author` の返り値と INDEX の「未解決」） |
+| `workflow-io` §3 | `io-example` | S3〜S9（行き先のスキルの `references/`） |
+| `[SKILL_DIR]`・`SKILL.md` | `fixed-premises`・`io-example`・`trace-ids` | S3・S9 |
+
+S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`scripts/doc_check.mjs`・`[SKILL_DIR]`・`prd-spec.js`・`workflow-io`・`role-map.md` が 1 つも残らないことを検査で確かめる（S12 の完了の確認に足す）。
+
+**`doc-kinds` は 1 原則のまま 1 ファイルに置く（前提 9 の確認）。** 節ごとの読み手は分かれる（§4・§5・§7 は draft と audit の implementer、§11.1 は triage・flow・draft と grounding、§11.4 は triage・settle・draft と implementer、§11.7 は cross-doc、§10 は citation と組）。それでも割らない。理由は 3 つ。(1) 役は元から節だけを読む（350 行を超えるファイルを全体で Read しない規約。`agent-contracts.md` の「`references/` は指された節だけを読む」）ので、595 行を全部読むことは起きない。(2) 節の番号が外から引かれている: 旧の役の指示・契約・`doc_check` のメッセージが §4・§5・§7・§11.1〜§11.7 を 50 行余り（節を指すもの 47 行）で引き、割ると番号が変わって全て書き換える。(3) §11 は「要求文書と仕様書の線」の正本で、読み手が重ならない節の塊は §1・§2・§3・§6・§8・§9 と §11.3・§11.5・§11.6・§11.8（どの役の指示・契約からも直接は引かれない背景）だけで、割る単位にならない。代わりに `doc-kinds.md` の先頭に「節ごとの読む役」の表を足した（`doc-kinds.md` への追加はこの表だけ。節を引く側が何の判定にどの節を読むかが分かる）。`document-structure.md`（450 行）も 350 行を超えるが、同じ規約で節単位に読まれるので割らない。割る判断が変わるのは、節単位の読みが守られない実測が出たときだけ。
 
 `check_unlinked_prose.py`（94 行）は、読む側が `quality-checklist.md` の項目 12 だけ（本文の項目 12 の判定方法と、その表の下の補助の段落）。両方を消す（S12）。#12 の較正の知見（候補の 89% が偽陽性で、過剰なのは反復される定型句だけ）は、S2 で `req-writing.md` の §7 に項目「冗長な記述の見分け」として 1 段落で移した（旧 §7 に「冗長な記述」という見出しは無いので、項目として足した。消す script は名指ししない）。
 
@@ -583,7 +595,7 @@ S2 で複製するのは原則の 10 ファイルだけ（`tests/loom-doc-princi
 | 6 | 要求文書に仕様書へ回すもの・内部の実現の選択が無い | 原則 `doc-kinds.md` §11・§5、audit の implementer（要求文書の問い、§11.4 の順） | 無（旧も目視） |
 | 7 | スコープ外の節が非空 | 原則 `doc-structure.md` §1、audit の cross-doc（必須の欠け） | **無**（旧は「機械（見出し照合）」と書くが検査が無い。静的な検査にするかは S7 で決める） |
 | 8 | 全要求に trace の根拠があり、引用が実在し、認められた根拠原本以外の出所が無い | 静的な検査 `ST-NO-EVIDENCE-`・`ST-REQ-NO-ORIGIN-`、audit の grounding、原則 `question-policy.md`・`fixed-premises.md`・`doc-kinds.md` §11.1 | 有 |
-| 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「機械（見出し照合）」と書くが検査が無い。S7 で決める） |
+| 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「見出し照合」と書くだけで、`doc_check` に検査が無い。S7 で決める） |
 | 10 | 本文が規範だけで、決まっていない論点は保持規則の形 | 静的な検査 `ST-NON-NORMATIVE-`、原則 `doc-structure.md` §4 | 有 |
 | 11 | 改修案件で、保持すべき既存挙動が明示されている | 原則 `req-writing.md` §7（本文のみ。audit の観点に直接の行が無い。足すかは S8 で決める） | 無（旧も目視） |
 | 12 | 期待挙動を規定しない冗長記述が無い | 原則 `req-writing.md` §7「冗長な記述の見分け」（較正の知見）、audit の implementer（`relax`）。script は消す（S12） | 補助の script のみ。失格にしない |
@@ -596,7 +608,7 @@ S2 で複製するのは原則の 10 ファイルだけ（`tests/loom-doc-princi
 | S5 | 仕様書にコード・擬似コード・特定実装の指定が無い | 原則 `doc-kinds.md` §5（上限）、audit の implementer（書きすぎは `relax`） | 無（旧も目視） |
 | S6 | 残った未確定事項が返り値側にだけあり、解消条件を持つ | 静的な検査 `ST-TBD-NORESOLVE-`、原則 `trace-ids.md` §4 | 有 |
 
-表が示す穴は 4 つで、どれも旧から続くもの: #7・#9・S1 は旧が「機械」と書いた検査が実在しない（audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。静的な検査にするか観点に足すかは、検査を持つ S7（draft）と S8（audit）で決める。
+表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。静的な検査にするか観点に足すかは、検査を持つ S7（draft）と S8（audit）で決める。
 
 「採点の規律」の節（四値 pass・fail・not-applicable・not-checked と、引用の無い fail を受け取らない、採点の材料に W の記録を含める）は項目でなく採点者への指示である。行き先は、新しい設計では audit の指摘の形（根拠の段と主張の種類。`out/audit` の契約）と `not_checked` の別配列（旧 `agent-contracts.md` の `ST-NOTCHECKED-`）が同じ役を持つので、複製しない。
 
