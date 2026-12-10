@@ -52,6 +52,7 @@ function validVerifyStatus(extra = {}) {
     checks: { passed: true, key: 'k1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }, { id: 'T1', argv: ['node', 'tool.mjs'], code: 0, log: 'checks/T1.log' }] },
     e2e: { outcome: 'passed', key: 'k1', summary: 'ok', evidence: [{ path: 'evidence/e2e.log', description: '実行ログ' }] },
     repro: [],
+    numeric: [],
     symptom: [],
     before: {
       tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }, { path: 'src/b.test.mjs', hash: 't2' }],

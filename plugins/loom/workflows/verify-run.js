@@ -72,6 +72,19 @@ const EVIDENCE_ITEM_SCHEMA = {
   },
   required: ['path', 'description'],
 }
+// 数値の基準の吟味の形（#329。references/design.md「数値の判定（#329）」）。意味の検査（sound の条件）は numeric.mjs の reviewProblems。
+const NUMERIC_REVIEW_PROPS = {
+  verdict: { type: 'string', enum: ['sound', 'inconclusive'] },
+  limiter: { type: 'string' },
+  checks: { type: 'object', properties: { both_sides_tuned: { type: 'boolean' }, within_limits: { type: 'boolean' }, reproducible: { type: 'boolean' }, matters: { type: 'boolean' } }, required: ['both_sides_tuned', 'within_limits', 'reproducible', 'matters'] },
+  summary: { type: 'string' },
+}
+const NUMERIC_REVIEW_REQUIRED = ['verdict', 'limiter', 'checks', 'summary']
+const NUMERIC_REVIEW_SCHEMA = {
+  type: 'object',
+  properties: { finding_id: { type: 'string' }, ...NUMERIC_REVIEW_PROPS, notes: { type: 'string' } },
+  required: ['finding_id', ...NUMERIC_REVIEW_REQUIRED, 'notes'],
+}
 const E2E_SCHEMA = {
   type: 'object',
   properties: {
@@ -84,8 +97,10 @@ const E2E_SCHEMA = {
     // 実装の前に落ちたテストのファイルごとの落ちた理由と、単位ごとの変異（#326。references/design.md「テストの検出力」）。
     reasons: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, verdict: { type: 'string', enum: ['intended', 'defect', 'environment'] }, quote: { type: 'string' } }, required: ['path', 'verdict', 'quote'] } },
     mutants: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, path: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' }, why: { type: 'string' } }, required: ['unit', 'path', 'find', 'replace', 'why'] } },
+    // 数値の基準の吟味（#329）。scripts が測った基準ごとに 1 件。
+    numeric_reviews: { type: 'array', items: { type: 'object', properties: { criterion: { type: 'string' }, ...NUMERIC_REVIEW_PROPS }, required: ['criterion', ...NUMERIC_REVIEW_REQUIRED] } },
   },
-  required: ['outcome', 'summary', 'commands', 'cleanup_done', 'evidence', 'notes', 'reasons', 'mutants'],
+  required: ['outcome', 'summary', 'commands', 'cleanup_done', 'evidence', 'notes', 'reasons', 'mutants', 'numeric_reviews'],
 }
 // 1 つの単位に出せる変異の数の上限。
 const MAX_MUTANTS_PER_UNIT = 3
@@ -143,15 +158,19 @@ query の inputs（repo・design・evidence_dir）を読み、成果物を利用
 - 実行するものが無い成果物（文書だけ等）は outcome: "not_applicable" とし、理由を summary に書く。
 - outcome が passed / failed のときは evidence を 1 件以上挙げ、path には evidence/<ファイル名>（または inputs.evidence_dir 配下の絶対パス）を書く。
 - 落ちた理由（reasons）: inputs.tests.before の各ファイル（実装の前に、そのファイルだけを置いた写しでテストの argv が 0 以外で終わったもの）ごとに 1 件、ログ（log_path）を読んで { path, verdict, quote } を出す。verdict は、設計のケースの振る舞いが無いことで落ちた（設計がその単位の paths に置く実装のモジュールや関数がまだ無いことによる import の失敗を含む）なら intended、テストの欠陥で落ちた（構文の誤り、設計に無い path の import、テスト自身の fixture の誤り、期待値の誤り）なら defect、テストの外の環境で落ちた（依存の欠け、権限、外部の資源、写しの環境）なら environment。quote はそのログからの逐語の写し。inputs.tests.before に無いファイルの理由は出さない。固定のファイル（設計の pins。実装の前に通るのが期待のテスト）は inputs.tests.before に入らないので、その理由は出さない。
+- 数値の基準の吟味（numeric_reviews）: inputs.numeric の基準ごとに 1 件 { criterion, verdict, limiter, checks, summary } を出す（inputs.numeric が空なら空の配列）。scripts は回数・中央値と範囲・エラー数・処理が走ったか・単位と条件の一致・閾値と比べを既に判定して inputs.numeric に載せている（log_path に各回の出力）。あなたは判断だけを行う。limiter は結果を決めている制限要因（CPU・I/O・ネットワーク・ロックなど）を名指し、名指せなければ空にして verdict を inconclusive にする。checks は、両側を同じに調整したか（both_sides_tuned）、限界（実行環境の上限）を超えていないか（within_limits）、ログから結果が再現していると読めるか（reproducible）、利用者の基準にとって重要な差か（matters）。全て true で limiter があるときだけ verdict を sound にする。数値や判定を書き換えない。
 - 変異（mutants）: inputs.tests.argv があるときだけ、inputs.tests.units の単位ごとに 0〜${MAX_MUTANTS_PER_UNIT} 件の { unit, path, find, replace, why } を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、path はその単位の paths のファイル、find はそのファイルにちょうど 1 回現れる空でない文字列、replace は find と違う文字列、why に壊すケースと振る舞いを書く。inputs.tests.units の単位の tests に固定のファイル（inputs.design.units のその単位の pins）があるときは、invariants が空でも、その単位には 1 件以上出す。invariants が空でなければ、その基準の本文が言う範囲の、観測できる振る舞いを壊す最小の編集を選ぶ。repo のファイルは変えない（変異は CLI が写しに当てて流す）。inputs.tests.argv が無ければ reasons と mutants は空の配列にする。`,
   repro: `## あなたの役: 振る舞いの指摘の再現役（runner、段 repro）
 query の inputs（repo・finding・evidence_dir）を読み、指摘された振る舞いが実際に起きるかを動かして確かめる。
 - 再現できたら verdict: "reproduced"、evidence_level は 4（実行した）または 5（動いている成果物で再現した）とし、再現ログ等の証拠を inputs.evidence_dir に残して後片付け後に submit する。
 - 再現できなかったら verdict: "not_reproduced"、evidence_level は 1〜3 とし、試したコマンドと結果を summary に書く。
 - inputs.finding の origin が "symptom" のときは、claim が利用者の依頼の症状（実装の前の今の実装で起きるはずのもの）。今の repo で症状と同じ面（入口・出力・状態）を動かして起きるかを確かめる。起きなければ、引き金の合成・条件の絞り込み・計測を試してから not_reproduced とし（試し尽くす前に返さない）、証拠には試した引き金・条件・計測ごとのコマンドと結果を書く。症状を直すための編集や repo の変更はしない。
+- inputs.finding の origin が "numeric" のときは、設計の前の数値の基準値（今の実装の測定）の吟味で、結果の形は下の「数値の基準値の吟味の形」。inputs.numeric（scripts が測った基準側の要約と log_path）を読み、判断だけを行う（コマンドは実行しなくてよい）。limiter（制限要因）を名指せなければ空にして verdict を inconclusive にする。checks（both_sides_tuned・within_limits・reproducible・matters）が全て true で limiter があるときだけ sound。
 - 実行できる対象が無い指摘は verdict: "not_applicable"、evidence_level は 1〜3 とし、理由を summary に書く。`,
 }
 const SCHEMAS = { e2e: E2E_SCHEMA, repro: REPRO_SCHEMA }
+// 段の既定の形のほかに、担当の種類で出す形（repro 段の origin が numeric の担当は NUMERIC_REVIEW_SCHEMA）。
+const EXTRA_SCHEMAS = { repro: { numeric: NUMERIC_REVIEW_SCHEMA } }
 
 const promptFor = (w, waveId) => `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}、波 ${waveId}）
@@ -169,7 +188,7 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 - 出力の halt が true なら、halt に true を入れる。
 ${GUIDES[w.stage]}
 ### 結果の形（JSON Schema）
-${JSON.stringify(SCHEMAS[w.stage])}`
+${JSON.stringify(SCHEMAS[w.stage])}${EXTRA_SCHEMAS[w.stage] ? `\n### 数値の基準値の吟味の形（origin が numeric の担当）\n${JSON.stringify(EXTRA_SCHEMAS[w.stage].numeric)}` : ''}`
 
 const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k]) && Object.hasOwn(GUIDES, w.stage)) && new Set(rows.map((w) => w.id)).size === rows.length
 
