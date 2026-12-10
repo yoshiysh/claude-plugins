@@ -477,6 +477,45 @@ export const ISSUE_DRAFT_SCHEMA = obj({
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
 const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
+// triage の契約（docs/design/prd-spec-split.md「スキルの一覧」の triage、「契約ファイルと照合の連鎖」）。
+// 旧 prd-spec の decisions 台帳・open 台帳（triage 分）・plan.json・checks/plan.json・precedent.json の移し先。
+const TRIAGE_DECISION = obj({
+  id: text, topic: text, value: text, why: text,
+  source: { type: 'string', enum: ['input', 'default', 'precedent'] },
+  quote: str, ref: str, layer: { type: 'string', enum: ['要求', '手段'] }, targets: list(text), reversibility: str, kind: { type: 'string', enum: ['invariant'] },
+}, ['quote', 'ref', 'layer', 'targets', 'reversibility', 'kind'])
+const TRIAGE_OPEN = obj({ id: { type: 'string', pattern: /^O-T\d+$/ }, text, searched: str, targets: list(text), kind: { type: 'string', enum: ['invariant'] } }, ['targets', 'kind'])
+const TRIAGE_UNIT = obj({ id: text, docs: list(text), depends_on: list(text) })
+const TRIAGE_COVERS = list(obj({ key: text, covers: list(text) }))
+export const TRIAGE_DECISIONS_SCHEMA = obj({ schema: { type: 'int', enum: [1] }, decisions: list(TRIAGE_DECISION) })
+export const TRIAGE_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  plan: obj({
+    targets: list(text),
+    docs: list(obj({ key: text, concern: str, covers: list(text), fixed: bool, decision: str }, ['fixed', 'decision'])),
+    units: list(TRIAGE_UNIT),
+    domain: list(obj({ aspect: text, verdict: text, decision: str, revisit_when: str, open: str }, ['decision', 'revisit_when', 'open'])),
+    required_categories: list(obj({ name: text, decision: str }, ['decision'])),
+    self_containment: obj({ decision: str, inline: list(str), reference: list(str) }, ['decision']),
+  }),
+  open: list(TRIAGE_OPEN),
+  precedent: list(obj({ from: text, id: text, kind: { type: 'string', enum: ['decision', 'resolution'] }, topic: str, value: str, source: { type: 'string', enum: ['input', 'default', 'precedent'] } }, ['source'])),
+  units: list(TRIAGE_UNIT),
+  covers: TRIAGE_COVERS,
+  plan_sha256: text,
+})
+export const TRIAGE_STATUS_SCHEMA = statusSchema({
+  units: list(TRIAGE_UNIT),
+  covers: TRIAGE_COVERS,
+  plan_sha256: orNull(text),
+  fixed_sha: list(obj({ key: text, sha256: text })),
+  entry_digest: orNull(text),
+  open_tbd: list(text),
+  new_tbd: list(text),
+  check_rework: int0,
+  check_findings: int0,
+})
+
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -495,6 +534,9 @@ export const REGISTRY = Object.freeze([
   { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false, attached: true },
   { kind: 'ISSUE', dir: 'issue', file: 'issue.json', schema: ISSUE_SCHEMA, status: false },
   { kind: 'ISSUE_DRAFT', dir: 'issue', file: 'draft.json', schema: ISSUE_DRAFT_SCHEMA, status: false },
+  { kind: 'TRIAGE', dir: 'triage', file: 'triage.json', schema: TRIAGE_SCHEMA, status: false },
+  { kind: 'TRIAGE_DECISIONS', dir: 'triage', file: 'decisions.json', schema: TRIAGE_DECISIONS_SCHEMA, status: false },
+  { kind: 'TRIAGE_STATUS', dir: 'triage', file: 'status.json', schema: TRIAGE_STATUS_SCHEMA, status: true },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

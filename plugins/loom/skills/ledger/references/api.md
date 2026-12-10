@@ -267,6 +267,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `ISSUE` | `out/issue/issue.json` | `ISSUE_SCHEMA`（repo・目印・最後に complete まで同期した版・承認の指紋・鍵ごとの Issue の番号と本文の指紋（採った本文が描画と違えば null）と結び・並び・状態。S12 で登録。形は issue の [references/design.md](../../issue/references/design.md#契約ファイル) の「契約ファイル」） |
 | `ISSUE_DRAFT` | `out/issue/draft.json` | `ISSUE_DRAFT_SCHEMA`（承認を求める下書き。指紋・拠った版・鍵ごとの題・本文・操作と、親に結ぶか・並びで動かすか。S12 で登録） |
+| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く） |
+| `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
+| `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 
 **goal の契約（`goal.json`）。**
 

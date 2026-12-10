@@ -1,0 +1,215 @@
+// triage の CLI（docs/design/prd-spec-split.md「スキルの一覧」の triage）。台帳は ledger の openLedger の手がかりだけで読み書きし、
+// stateDir の値を node:fs に渡さない（INV-2）。コマンドは名前から関数への表で振り分ける（INV-3(c)）。
+// コマンド: init（入口の基準と先例を決めて TRIAGE_STATUS を作る）・next（次の 1 手）・ingest（intake の結果の検査と契約への書き出し）。
+// main(argv) は同期で { code, output } を返し、直接起動されたとき runMain が出力と終了状態にする。
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { DOC_KEY, MAX_CHECK_REWORK, codesOf, docsProblems, domainAspects, planCheck, sha256 } from './triage-core.mjs'
+import { collectPrecedent } from './precedent.mjs'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const CLI_PATH = fileURLToPath(import.meta.url)
+const FILES = { triage: 'triage.json', decisions: 'decisions.json', status: 'status.json' }
+const INPUT = 'input.json'
+const FINDINGS = 'findings.json'
+const RESULT = 'result.json'
+const OPEN_ID = /^O-T\d+$/
+const REPEAT = new Set(['fixed', 'existing', 'past'])
+const FLAGS = { init: ['state', 'request', 'fixed', 'existing', 'past'], next: ['state'], ingest: ['state', 'result'] }
+
+const fail = (message, extra) => new LedgerError(message, extra)
+function parse(command, argv) {
+  const allowed = FLAGS[command]
+  const o = {}
+  for (let i = 0; i < argv.length; i += 2) {
+    const m = /^--([a-z]+)$/.exec(argv[i])
+    if (!m || !allowed.includes(m[1])) throw fail(`${command} が受けない引数: ${argv[i]}（受けるのは ${allowed.map((k) => `--${k}`).join(' ')}）`)
+    if (i + 1 >= argv.length) throw fail(`--${m[1]} に値が無い`)
+    if (REPEAT.has(m[1])) (o[m[1]] = o[m[1]] || []).push(argv[i + 1])
+    else if (Object.hasOwn(o, m[1])) throw fail(`--${m[1]} が 2 つある`)
+    else o[m[1]] = argv[i + 1]
+  }
+  return o
+}
+const need = (o, k) => {
+  if (typeof o[k] !== 'string' || !o[k]) throw fail(`--${k} が要る`)
+  return o[k]
+}
+const inside = (root, p) => p === root || p.startsWith(root + path.sep)
+const realOr = (p) => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
+const readJson = (f, what) => {
+  try {
+    return JSON.parse(readFileSync(f, 'utf8'))
+  } catch (e) {
+    throw fail(`${what} を JSON として読めない: ${f}（${e.message}）`)
+  }
+}
+
+// 原則の文書（doc-principles/）は、plugin に載った形（plugin/references）と開発中の形（リポジトリ直下の plugins/loom/references）のどちらからでも読む。
+function principlesDir() {
+  const roots = [path.resolve(HERE, '../../../references/doc-principles'), path.resolve(HERE, '../../../../plugins/loom/references/doc-principles')]
+  const d = roots.find((r) => existsSync(path.join(r, 'domain-check.md')))
+  if (!d) throw fail(`原則の文書（doc-principles/domain-check.md）が無い: ${roots.join(' / ')}`)
+  return d
+}
+const aspectsOf = () => domainAspects(readFileSync(path.join(principlesDir(), 'domain-check.md'), 'utf8'))
+
+// 入力ファイルが stateDir の中にあれば（path か realpath で）拒む。stateDir は path.resolve だけで比べる（node:fs に渡さない）。
+function rejectInside(stateArg, files) {
+  const root = path.resolve(stateArg)
+  const bad = files.filter((f) => inside(root, path.resolve(f)) || inside(root, realOr(path.resolve(f))))
+  if (bad.length) throw fail('入力ファイルが stateDir の中にある（stateDir の外に置く。何も書いていない）', { inside: bad })
+}
+
+const statusBase = () => ({
+  schema: 1, cycle: 1, stopped: null, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [],
+  units: [], covers: [], plan_sha256: null, fixed_sha: [], entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0,
+})
+const statusOf = (o) => readContract(need(o, 'state'), KIND.TRIAGE_STATUS)
+
+// init: 段 1 から始める run は、前の run や止まった段の契約を消して基準を取り直す（旧 resetEntry）。固定の文書は sha256 を控える（後の段が
+// 書き換えを見つける）。entry_digest と carried TBD は既存文書の項目の読み取りが要るので、文書を読む draft の段で足す（今は null・空）。
+function cmdInit(o) {
+  const stateArg = need(o, 'state')
+  const request = need(o, 'request')
+  const keyed = (flag) => (o[flag] || []).map((s) => {
+    const i = s.indexOf('=')
+    if (i < 1) throw fail(`--${flag} は <文書のキー>=<ファイル> の形: ${s}`)
+    return { key: s.slice(0, i), file: s.slice(i + 1) }
+  })
+  const fixed = keyed('fixed')
+  const revise = keyed('existing')
+  const past = o.past || []
+  rejectInside(stateArg, [request, ...fixed.map((f) => f.file), ...revise.map((f) => f.file), ...past])
+  if (!existsSync(request)) throw fail(`--request のファイルが無い: ${request}`)
+  for (const f of [...fixed, ...revise]) {
+    if (!DOC_KEY.test(f.key)) throw fail(`文書のキー（${DOC_KEY.source}）でない: ${f.key}`)
+    if (!existsSync(f.file)) throw fail(`既存の文書のファイルが無い: ${f.file}`)
+  }
+  const dupKeys = [...fixed, ...revise].map((f) => f.key).filter((k, i, a) => a.indexOf(k) !== i)
+  if (dupKeys.length) throw fail(`既存の文書のキーが重なる（--fixed と --existing は別々）: ${dupKeys.join(', ')}`)
+  const H = ledgerOf(o)
+  const prec = collectPrecedent(past.map((p) => path.resolve(p)), { self: path.resolve(stateArg) })
+  // 何かを消す前に読む（読めない入力で止まったとき、前の run の契約と status を半端に残さない。入力は stateDir の外）。
+  const fixed_sha = fixed.map((f) => ({ key: f.key, sha256: sha256(readFileSync(f.file)) })).sort((a, b) => (a.key < b.key ? -1 : 1))
+  return H.withLock(() => {
+    for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
+    for (const f of [FINDINGS, RESULT]) if (H.ownExists(f)) H.removeOwn(f)
+    H.writeOwn(INPUT, JSON.stringify({ request: path.resolve(request), existing: [...fixed.map((f) => ({ key: f.key, fixed: true })), ...revise.map((f) => ({ key: f.key, fixed: false }))].sort((a, b) => (a.key < b.key ? -1 : 1)), precedent: prec.rows, skipped: prec.skipped }, null, 1))
+    H.writeContract(FILES.status, { ...statusBase(), fixed_sha })
+    return { ok: true, fixed: fixed_sha.length, precedent: prec.rows.length, skipped: prec.skipped.length }
+  })
+}
+
+// next: 次の 1 手。完了か止まりなら step が null で stop を返す。それ以外は intake の 1 手（直しのときは前回の指摘つき）。
+function cmdNext(o) {
+  const H = ledgerOf(o)
+  const st = statusOf(o)
+  if (!st) throw fail('init が先（TRIAGE_STATUS が無い）')
+  if (st.stopped) return { step: null, stop: st.stopped.stop, cause: st.stopped.cause ?? null, reasons: st.stopped.reasons }
+  const input = JSON.parse(H.readOwn(INPUT))
+  return {
+    step: 'intake',
+    result: H.ownPath(RESULT),
+    principles: principlesDir(),
+    request: input.request,
+    existing: input.existing,
+    precedent: input.precedent,
+    rework: st.check_rework,
+    findings: H.ownExists(FINDINGS) ? JSON.parse(H.readOwn(FINDINGS)) : [],
+  }
+}
+
+const dup = (ids) => ids.filter((x, i) => ids.indexOf(x) !== i)
+// 結果の形の誤り（検査落ちに数えない。intake の直しでなく呼ぶ側の誤り）。
+function shapeProblems(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return ['結果が object でない']
+  const out = []
+  if (!Array.isArray(r.decisions)) out.push('decisions の配列が無い')
+  if (!Array.isArray(r.open)) out.push('open の配列が無い')
+  if (!r.plan || typeof r.plan !== 'object' || Array.isArray(r.plan)) out.push('plan の object が無い')
+  if (out.length) return out
+  const ids = r.decisions.map((d) => d && d.id)
+  if (dup(ids).length) out.push(`決定の ID が重複している: ${[...new Set(dup(ids))].join(', ')}`)
+  const bad = r.open.map((x) => x && x.id).filter((id) => !OPEN_ID.test(String(id)))
+  if (bad.length) out.push(`open の ID は O-T<数字>（triage の接頭辞）: ${bad.join(', ')}`)
+  const oids = r.open.map((x) => x && x.id)
+  if (dup(oids).length) out.push(`open の ID が重複している: ${[...new Set(dup(oids))].join(', ')}`)
+  return out
+}
+
+function cmdIngest(o) {
+  const H = ledgerOf(o)
+  const resultFile = need(o, 'result')
+  const r = readJson(resultFile, '結果')
+  const shape = shapeProblems(r)
+  if (shape.length) throw fail(`intake の結果の形が違う（何も書いていない）: ${shape.join(' / ')}`)
+  return H.withLock(() => {
+    const st = statusOf(o)
+    if (!st) throw fail('init が先（TRIAGE_STATUS が無い）')
+    if (st.stopped) throw fail(`triage は止まっている（${st.stopped.stop}）。init からやり直す`)
+    const input = JSON.parse(H.readOwn(INPUT))
+    const checked = planCheck({ plan: r.plan, decisions: r.decisions, open: r.open, aspects: aspectsOf() })
+    const findings = [...checked.findings]
+    if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of docsProblems(checked.units, input.existing)) findings.push({ c: 'PLAN_DOCS', d: 'plan', a: [m] })
+    const planSha = sha256(JSON.stringify(r.plan))
+    const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent, units: checked.units, covers: checked.covers, plan_sha256: planSha }
+    // 契約のスキーマに合わない結果（欠けた欄・enum 違い・余分な欄）も検査落ちとして差し戻す。intake が直せる誤りで、回数と上限が効く。
+    if (!findings.length) {
+      try {
+        H.writeContract(FILES.triage, tri)
+        H.writeContract(FILES.decisions, { schema: 1, decisions: r.decisions })
+      } catch (e) {
+        for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
+        if (!(e instanceof LedgerError) || !e.extra || !Array.isArray(e.extra.problems)) throw e
+        findings.push({ c: 'PLAN_SCHEMA', d: 'plan', a: e.extra.problems })
+      }
+    }
+    if (findings.length) {
+      const rework = st.check_rework + 1
+      const over = rework > MAX_CHECK_REWORK
+      H.writeOwn(FINDINGS, JSON.stringify(findings, null, 1))
+      H.writeContract(FILES.status, {
+        ...st, check_rework: rework, check_findings: findings.length,
+        stopped: over ? { stop: 'needs_input', reasons: [`plan の検査が ${MAX_CHECK_REWORK} 回の直しでも通らない（${findings.length} 件）`], cause: 'check_rework' } : null,
+      })
+      return { ok: true, findings: findings.length, codes: codesOf(findings), rework, stop: over ? 'needs_input' : null }
+    }
+    if (H.ownExists(FINDINGS)) H.removeOwn(FINDINGS)
+    H.writeContract(FILES.status, { ...st, units: checked.units, covers: checked.covers, plan_sha256: planSha, check_findings: 0, stopped: { stop: 'complete', reasons: ['plan の検査が通った'] } })
+    return { ok: true, findings: 0, codes: {}, rework: st.check_rework, stop: 'complete' }
+  })
+}
+
+const COMMANDS = { init: cmdInit, next: cmdNext, ingest: cmdIngest }
+
+// 終了状態: 成功 0、拒否 2（{ ok: false, error, ...extra }）、lock の待ち切れ 3、それ以外 1。
+export function main(argv) {
+  const [command, ...rest] = argv
+  try {
+    if (!Object.hasOwn(COMMANDS, command)) throw fail(`知らないコマンド: ${command}（${Object.keys(COMMANDS).join('・')}）`)
+    return { code: 0, output: COMMANDS[command](parse(command, rest)) }
+  } catch (e) {
+    if (e instanceof LedgerError) return { code: e.extra && e.extra.busy ? 3 : 2, output: { ok: false, error: e.message, ...(e.extra || {}) } }
+    return { code: 1, output: { ok: false, error: String((e && e.message) || e) } }
+  }
+}
+export function runMain(argv) {
+  const r = main(argv)
+  if (r.code === 0) process.stdout.write(`${JSON.stringify(r.output)}\n`)
+  else {
+    process.stderr.write(`${r.output.error}\n`)
+    process.stdout.write(`${JSON.stringify(r.output)}\n`)
+  }
+  process.exitCode = r.code
+}
+if (process.argv[1] && realOr(process.argv[1]) === CLI_PATH) runMain(process.argv.slice(2))

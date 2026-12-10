@@ -1,0 +1,441 @@
+// triage の検査（plan の検査・単位の検査・先例の集め方・CLI の流れ）のテスト。
+// 旧 prd-spec の doc_check plan（wsPlan）・stage1・resetEntry・precedent.py の振る舞いを、新しい口（契約ファイル）で照らす。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { KIND, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { DOC_KEY, MAX_CHECK_REWORK, docsProblems, domainAspects, planCheck, unitWaves, unitsFault } from './triage-core.mjs'
+import { collectPrecedent } from './precedent.mjs'
+
+const HERE = import.meta.dirname
+const CLI = path.join(HERE, 'triage-cli.mjs')
+const ASPECTS = ['life', 'money', 'personal_data', 'legal', 'audit', 'availability', 'external', 'irreversible', 'audience', 'retention']
+
+const tmp = (t) => {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'triage-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  return d
+}
+const run = (...args) => {
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' })
+  return { code: r.status, out: r.stdout, err: r.stderr, json: r.stdout.trim().startsWith('{') ? JSON.parse(r.stdout) : null }
+}
+
+// 全 10 観点を非該当にした、通る plan と決定の組。
+function goodPlan() {
+  const decisions = [{ id: 'D-001', topic: 'docs', value: '要求文書を 1 つ', why: '小さい案件', source: 'input', quote: '依頼' }]
+  const domain = ASPECTS.map((aspect) => ({ aspect, verdict: '非該当', decision: 'D-001' }))
+  const plan = {
+    targets: ['requirements'],
+    docs: [{ key: 'requirements/auth', concern: '認証', covers: [], fixed: false }],
+    units: [{ id: 'U-1', docs: ['requirements/auth'], depends_on: [] }],
+    domain,
+    required_categories: [],
+    self_containment: { inline: ['本文'], reference: [] },
+  }
+  return { plan, decisions, open: [] }
+}
+const codes = (r) => r.findings.map((f) => f.c).sort()
+
+// ---------------- 単位 ----------------
+
+test('unitsFault: 形が正しければ null。空・id 欠け・docs 空・depends_on の型違いは理由を返す', () => {
+  assert.equal(unitsFault({ units: [{ id: 'U-1', docs: ['requirements/a'], depends_on: [] }] }), null)
+  for (const units of [undefined, [], [{ docs: ['x'], depends_on: [] }], [{ id: 'U', docs: [], depends_on: [] }], [{ id: 'U', docs: ['x'], depends_on: 'U-0' }], 'u']) {
+    assert.match(unitsFault({ units }), /units/, JSON.stringify(units))
+  }
+  assert.match(unitsFault(null), /units/)
+})
+
+test('unitWaves: 依存の順に波を作る。循環・未知の依存・重複 ID は止める', () => {
+  const u = (id, ...dep) => ({ id, docs: [`requirements/${id}`], depends_on: dep })
+  assert.deepEqual(unitWaves([u('b', 'a'), u('a'), u('c', 'a')]), [['a'], ['b', 'c']])
+  assert.throws(() => unitWaves([u('a', 'b'), u('b', 'a')]), /循環/)
+  assert.throws(() => unitWaves([u('a', 'zz')]), /依存先 zz がありません/)
+  assert.throws(() => unitWaves([u('a'), u('a')]), /重複/)
+})
+
+test('DOC_KEY: requirements/・specifications/ の英数字始まりだけ', () => {
+  for (const k of ['requirements/auth', 'specifications/a.b-c_1']) assert.ok(DOC_KEY.test(k), k)
+  for (const k of ['requirements/', 'docs/auth', 'requirements/-a', 'requirements/a/b', 'specifications']) assert.ok(!DOC_KEY.test(k), k)
+})
+
+test('docsProblems: 文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない', () => {
+  const units = [{ id: 'U-1', docs: ['requirements/a', 'bad key'], depends_on: [] }]
+  assert.match(docsProblems(units, []).join('\n'), /文書のキーの形.*bad key/)
+  const ok = [{ id: 'U-1', docs: ['requirements/a'], depends_on: [] }]
+  assert.deepEqual(docsProblems(ok, []), [])
+  assert.match(docsProblems(ok, [{ key: 'requirements/a', fixed: true }]).join('\n'), /固定の文書が.*requirements\/a/)
+  assert.match(docsProblems(ok, [{ key: 'requirements/old', fixed: false }]).join('\n'), /既存文書がどの.*requirements\/old/)
+  assert.deepEqual(docsProblems(ok, [{ key: 'requirements/old', fixed: true }]), [])
+})
+
+// ---------------- 観点の読み取り ----------------
+
+test('domainAspects: 観点の文書の「## 2.」の節から番号つきのキーを読む。irreversible が無ければ止まる', () => {
+  const md = ['# x', '## 1. a', '1. `zzz`: 無関係', '## 2. 分析の観点', '', ...ASPECTS.map((k, i) => `${i + 1}. \`${k}\`: ${k}`), '## 3. 後', '1. `after`: x'].join('\n')
+  assert.deepEqual(domainAspects(md), ASPECTS)
+  assert.throws(() => domainAspects('## 2. x\n1. `life`: a\n'), /irreversible/)
+  assert.throws(() => domainAspects('nothing'), /irreversible/)
+})
+
+test('domainAspects: 同梱の doc-principles/domain-check.md から 10 観点を読める', () => {
+  const found = ['references/doc-principles', 'plugins/loom/references/doc-principles'].map((r) => path.resolve(HERE, '../../../..', r)).concat(path.resolve(HERE, '../../../references/doc-principles'))
+  const f = found.map((d) => path.join(d, 'domain-check.md')).find((p) => existsSync(p))
+  assert.ok(f, 'domain-check.md が見つかる')
+  assert.deepEqual(domainAspects(readFileSync(f, 'utf8')), ASPECTS)
+})
+
+// ---------------- plan の検査（旧 wsPlan の指摘の符号） ----------------
+
+test('planCheck: 全観点が非該当で単位の形が正しければ指摘 0 件。covers は specifications/ の文書だけ、units を返す', () => {
+  const g = goodPlan()
+  g.plan.docs.push({ key: 'specifications/auth', concern: '認証の仕様', covers: ['requirements/auth'], fixed: false })
+  const r = planCheck({ ...g, aspects: ASPECTS })
+  assert.deepEqual(r.findings, [])
+  assert.deepEqual(r.covers, [{ key: 'specifications/auth', covers: ['requirements/auth'] }])
+  assert.deepEqual(r.units, g.plan.units)
+})
+
+test('planCheck: PLAN_UNITS・PLAN_ASPECT_UNKNOWN・PLAN_ASPECT_MISSING・PLAN_ASPECT_DUP', () => {
+  const g = goodPlan()
+  g.plan.units = []
+  g.plan.domain = [...g.plan.domain.filter((d) => d.aspect !== 'life'), { aspect: 'bogus', verdict: '非該当', decision: 'D-001' }, { ...g.plan.domain[1] }]
+  const r = planCheck({ ...g, aspects: ASPECTS })
+  assert.deepEqual(codes(r), ['PLAN_ASPECT_DUP', 'PLAN_ASPECT_MISSING', 'PLAN_ASPECT_UNKNOWN', 'PLAN_UNITS'])
+  const byCode = Object.fromEntries(r.findings.map((f) => [f.c, f.a]))
+  assert.deepEqual(byCode.PLAN_ASPECT_MISSING, ['life'])
+  assert.deepEqual(byCode.PLAN_ASPECT_DUP, ['money'])
+  assert.deepEqual(byCode.PLAN_ASPECT_UNKNOWN, ['bogus'])
+})
+
+test('planCheck: PLAN_VERDICT（三値以外）・PLAN_REF（決定が無い）・PLAN_UNASSESSED（revisit_when 無し、または決定つき）', () => {
+  const g = goodPlan()
+  const set = (aspect, d) => { g.plan.domain = g.plan.domain.map((x) => (x.aspect === aspect ? { aspect, ...d } : x)) }
+  set('life', { verdict: 'たぶん', decision: 'D-001' })
+  set('money', { verdict: '該当', decision: 'D-999' })
+  set('legal', { verdict: '未評価' })
+  set('audit', { verdict: '未評価', revisit_when: '契約が決まったとき', decision: 'D-001' })
+  set('retention', { verdict: '未評価', revisit_when: '保持の要件が出たとき' })
+  const r = planCheck({ ...g, aspects: ASPECTS })
+  const hit = (c) => r.findings.filter((f) => f.c === c).map((f) => f.a[0])
+  assert.deepEqual(hit('PLAN_VERDICT'), ['life'])
+  assert.deepEqual(hit('PLAN_REF'), ['money'])
+  assert.deepEqual(hit('PLAN_UNASSESSED').sort(), ['audit', 'legal'])
+  assert.equal(r.findings.length, 4)
+})
+
+test('planCheck: irreversible が該当で、生きている不変条件の決定も不変条件の open も無ければ PLAN_INVARIANT_MISSING。どちらかあれば通る', () => {
+  const base = () => {
+    const g = goodPlan()
+    g.plan.domain = g.plan.domain.map((d) => (d.aspect === 'irreversible' ? { ...d, verdict: '該当' } : d))
+    return g
+  }
+  assert.deepEqual(codes(planCheck({ ...base(), aspects: ASPECTS })), ['PLAN_INVARIANT_MISSING'])
+  const withDecision = base()
+  withDecision.decisions.push({ id: 'D-002', topic: 'del', value: '削除は取り消せない', why: 'x', source: 'input', quote: '削除', kind: 'invariant' })
+  assert.deepEqual(planCheck({ ...withDecision, aspects: ASPECTS }).findings, [])
+  const withOpen = base()
+  withOpen.open = [{ id: 'O-T001', text: '削除の扱い', searched: '依頼文', kind: 'invariant' }]
+  assert.deepEqual(planCheck({ ...withOpen, aspects: ASPECTS }).findings, [])
+})
+
+test('planCheck: 該当の決定が open を指すことはできない（決定の ID だけが参照先）', () => {
+  const g = goodPlan()
+  g.open = [{ id: 'O-T001', text: 'x', searched: 'y' }]
+  g.plan.domain = g.plan.domain.map((d) => (d.aspect === 'life' ? { ...d, decision: 'O-T001' } : d))
+  assert.deepEqual(codes(planCheck({ ...g, aspects: ASPECTS })), ['PLAN_REF'])
+})
+
+test('MAX_CHECK_REWORK は 3', () => assert.equal(MAX_CHECK_REWORK, 3))
+
+// ---------------- 先例（precedent.py の Node 版） ----------------
+
+// dir は呼び側が mkdirSync で作っておく（stateDir を node:fs に渡さない INV-2）。
+function seedPast(dir, decisions) {
+  openLedger(import.meta.url, dir).writeContract('decisions.json', { schema: 1, decisions })
+}
+
+test('collectPrecedent: 渡した過去の stateDir の TRIAGE_DECISIONS を、どれも選ばずに全部並べる。契約の無い stateDir は数えない', (t) => {
+  const root = tmp(t)
+  const a = path.join(root, 'a')
+  const b = path.join(root, 'b')
+  const none = path.join(root, 'none')
+  mkdirSync(none)
+  mkdirSync(a)
+  mkdirSync(b)
+  seedPast(a, [{ id: 'D-001', topic: 'docs', value: 'v', why: 'w', source: 'input', quote: 'q' }])
+  seedPast(b, [{ id: 'D-007', topic: 'x', value: 'v2', why: 'w', source: 'default' }])
+  const r = collectPrecedent([b, none, a])
+  assert.deepEqual(r.rows.map((x) => [x.from, x.id, x.kind]), [[a, 'D-001', 'decision'], [b, 'D-007', 'decision']])
+  assert.deepEqual(r.skipped, [none])
+  assert.equal(r.rows[0].topic, 'docs')
+})
+
+test('collectPrecedent: 今回の stateDir 自身は先例にしない（自分の決定を自分で追認しない）', (t) => {
+  const root = tmp(t)
+  const a = path.join(root, 'a')
+  mkdirSync(a)
+  seedPast(a, [{ id: 'D-001', topic: 't', value: 'v', why: 'w', source: 'input', quote: 'q' }])
+  const r = collectPrecedent([a], { self: a })
+  assert.deepEqual(r.rows, [])
+  assert.deepEqual(r.skipped, [])
+})
+
+// ---------------- CLI: init → next → ingest ----------------
+
+function setup(t, extra = []) {
+  const root = tmp(t)
+  const state = path.join(root, 'state')
+  mkdirSync(state)
+  const request = path.join(root, 'request.md')
+  writeFileSync(request, '認証の要求文書を作る。\n')
+  return { root, state, request, extra }
+}
+const resultFile = (root, body, n = 1) => {
+  const f = path.join(root, `result-${n}.json`)
+  writeFileSync(f, JSON.stringify(body))
+  return f
+}
+const sha = (s) => createHash('sha256').update(s).digest('hex')
+
+test('CLI init: TRIAGE_STATUS を作る（周 1・止まりなし・固定の文書の sha256・空の open_tbd/new_tbd・check_rework 0）。同じ引数で流し直せる', (t) => {
+  const { root, state, request } = setup(t)
+  const fixed = path.join(root, 'fixed.md')
+  writeFileSync(fixed, '# 固定\n')
+  const r = run('init', '--state', state, '--request', request, '--fixed', `requirements/old=${fixed}`)
+  assert.equal(r.code, 0, r.err)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.equal(st.cycle, 1)
+  assert.equal(st.stopped, null)
+  assert.deepEqual(st.fixed_sha, [{ key: 'requirements/old', sha256: sha('# 固定\n') }])
+  assert.deepEqual([st.open_tbd, st.new_tbd, st.units, st.covers], [[], [], [], []])
+  assert.equal(st.entry_digest, null)
+  assert.equal(st.check_rework, 0)
+  assert.equal(run('init', '--state', state, '--request', request, '--fixed', `requirements/old=${fixed}`).code, 0)
+})
+
+test('CLI init: 依頼の無い・固定の文書が無い・キーの形が違う・stateDir の中の依頼は拒む（何も書かない）', (t) => {
+  const { root, state, request } = setup(t)
+  assert.notEqual(run('init', '--state', state, '--request', path.join(root, 'nope.md')).code, 0)
+  assert.notEqual(run('init', '--state', state, '--request', request, '--fixed', `requirements/x=${path.join(root, 'nope.md')}`).code, 0)
+  const f = path.join(root, 'f.md')
+  writeFileSync(f, 'x')
+  assert.notEqual(run('init', '--state', state, '--request', request, '--fixed', `bad=${f}`).code, 0)
+  const L = openLedger(import.meta.url, state)
+  L.writeOwn('request.md', 'x')
+  const inside = L.ownPath('request.md')
+  assert.notEqual(run('init', '--state', state, '--request', inside).code, 0)
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS), null)
+})
+
+test('CLI init --past: 過去の stateDir の決定を先例として集め、ingest の後の TRIAGE.precedent に載る', (t) => {
+  const { root, state, request } = setup(t)
+  const past = path.join(root, 'past')
+  mkdirSync(past)
+  seedPast(past, [{ id: 'D-001', topic: 'docs', value: 'v', why: 'w', source: 'input', quote: 'q' }])
+  assert.equal(run('init', '--state', state, '--request', request, '--past', past).code, 0)
+  const n = run('next', '--state', state)
+  assert.equal(n.json.step, 'intake')
+  assert.deepEqual(n.json.precedent, [{ from: past, id: 'D-001', kind: 'decision', topic: 'docs', value: 'v', source: 'input' }])
+  const g = goodPlan()
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, g)).code, 0)
+  const tri = readContract(state, KIND.TRIAGE)
+  assert.deepEqual(tri.precedent.map((p) => [p.from, p.id, p.source]), [[past, 'D-001', 'input']])
+})
+
+test('先例は決定の source を残す（default の決定は default のまま。intake が input だけを選べる）', (t) => {
+  const root = tmp(t)
+  const a = path.join(root, 'a')
+  mkdirSync(a)
+  seedPast(a, [{ id: 'D-001', topic: 't', value: 'v', why: 'w', source: 'default' }])
+  assert.deepEqual(collectPrecedent([a]).rows.map((x) => x.source), ['default'])
+})
+
+test('OPEN_ID の接頭辞は契約の TRIAGE_OPEN.id の pattern と同じ（正本の 2 重化を照らす）', () => {
+  const src = readFileSync(CLI, 'utf8')
+  const m = /const OPEN_ID = (\/.+\/)$/m.exec(src)
+  const c = readFileSync(path.join(HERE, '../../../../plugins/loom/skills/ledger/scripts/contracts.mjs'), 'utf8')
+  const n = /const TRIAGE_OPEN = obj\(\{ id: \{ type: 'string', pattern: (\/.+?\/) \}/.exec(c)
+  assert.ok(m && n)
+  assert.equal(m[1], n[1])
+})
+
+test('CLI init: 読めない固定の文書（ディレクトリ）で落ちても、前の run の契約と status を壊さない。やり直すと契約と findings を消して status を取り直す', (t) => {
+  const { root, state, request } = setup(t)
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan())).code, 0)
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.stop, 'complete')
+  const dir = path.join(root, 'adir')
+  mkdirSync(dir)
+  assert.notEqual(run('init', '--state', state, '--request', request, '--fixed', `requirements/d=${dir}`).code, 0)
+  assert.ok(readContract(state, KIND.TRIAGE))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.stop, 'complete')
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual([st.stopped, st.check_rework], [null, 0])
+  assert.equal(run('next', '--state', state).json.step, 'intake')
+})
+
+test('CLI init: check_rework で止まったあとも、やり直すと findings を消して止まりを外す', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  bad.plan.domain.pop()
+  for (let i = 0; i <= MAX_CHECK_REWORK; i++) run('ingest', '--state', state, '--result', resultFile(root, bad, i + 1))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.cause, 'check_rework')
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual([st.stopped, st.check_rework, st.check_findings], [null, 0, 0])
+  const n = run('next', '--state', state).json
+  assert.equal(n.step, 'intake')
+  assert.deepEqual(n.findings, [])
+})
+
+test('CLI ingest: planCheck を通ってもスキーマに合わない結果は PLAN_SCHEMA で差し戻し、回数を数え、上限で needs_input。契約は残さない', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  delete bad.decisions[0].why
+  const r = run('ingest', '--state', state, '--result', resultFile(root, bad))
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual(r.json.codes, { PLAN_SCHEMA: 1 })
+  assert.equal(r.json.rework, 1)
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+  const n = run('next', '--state', state).json
+  assert.equal(n.findings[0].c, 'PLAN_SCHEMA')
+  for (let i = 2; i <= MAX_CHECK_REWORK + 1; i++) run('ingest', '--state', state, '--result', resultFile(root, bad, i))
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.cause, 'check_rework')
+})
+
+test('CLI next: init の直後は intake の 1 手（結果の置き場・今の差し戻し回数）を返す。init の前は止まる', (t) => {
+  const { state, request } = setup(t)
+  assert.notEqual(run('next', '--state', state).code, 0)
+  run('init', '--state', state, '--request', request)
+  const n = run('next', '--state', state).json
+  assert.equal(n.step, 'intake')
+  assert.equal(n.rework, 0)
+  assert.equal(path.isAbsolute(n.result), true)
+})
+
+test('CLI ingest: 通る結果なら TRIAGE・TRIAGE_DECISIONS・TRIAGE_STATUS（complete・units・covers・plan_sha256）を書き、next は complete', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const g = goodPlan()
+  g.plan.docs.push({ key: 'specifications/auth', concern: '仕様', covers: ['requirements/auth'], fixed: false })
+  g.plan.units[0].docs.push('specifications/auth')
+  const r = run('ingest', '--state', state, '--result', resultFile(root, g))
+  assert.equal(r.code, 0, r.err)
+  assert.equal(r.json.findings, 0)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.deepEqual(st.stopped, { stop: 'complete', reasons: st.stopped.reasons })
+  assert.deepEqual(st.units, g.plan.units)
+  assert.deepEqual(st.covers, [{ key: 'specifications/auth', covers: ['requirements/auth'] }])
+  assert.equal(st.plan_sha256.length, 64)
+  assert.deepEqual(readContract(state, KIND.TRIAGE_DECISIONS).decisions, g.decisions)
+  const tri = readContract(state, KIND.TRIAGE)
+  assert.deepEqual(tri.plan, g.plan)
+  assert.deepEqual(tri.units, st.units)
+  assert.equal(tri.plan_sha256, st.plan_sha256)
+  assert.equal(run('next', '--state', state).json.step, null)
+  assert.equal(run('next', '--state', state).json.stop, 'complete')
+})
+
+test('CLI ingest: plan が検査に落ちたら契約を書かず check_rework を増やし、next は同じ intake を直し付きで返す', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const g = goodPlan()
+  g.plan.domain = g.plan.domain.slice(1)
+  const r = run('ingest', '--state', state, '--result', resultFile(root, g))
+  assert.equal(r.code, 0, r.err)
+  assert.equal(r.json.findings, 1)
+  assert.deepEqual(r.json.codes, { PLAN_ASPECT_MISSING: 1 })
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_DECISIONS), null)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.equal(st.check_rework, 1)
+  assert.equal(st.stopped, null)
+  const n = run('next', '--state', state).json
+  assert.equal(n.step, 'intake')
+  assert.equal(n.rework, 1)
+  assert.match(JSON.stringify(n.findings), /PLAN_ASPECT_MISSING/)
+})
+
+test(`CLI ingest: 検査落ちが ${MAX_CHECK_REWORK} 回を超えたら needs_input（check_rework）で止まり、その後の next も止まったまま`, (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  bad.plan.units = []
+  for (let i = 1; i <= MAX_CHECK_REWORK; i++) {
+    assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, i)).code, 0)
+    assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped, null, `${i} 回目はまだ止まらない`)
+  }
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 9)).code, 0)
+  const st = readContract(state, KIND.TRIAGE_STATUS)
+  assert.equal(st.stopped.stop, 'needs_input')
+  assert.equal(st.stopped.cause, 'check_rework')
+  const n = run('next', '--state', state).json
+  assert.equal(n.step, null)
+  assert.equal(n.stop, 'needs_input')
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+})
+
+test('CLI ingest: 結果の形の誤り（JSON でない・decisions の欠け・open の ID が O-T 接頭辞でない・決定の ID の重複）は契約を書かずに拒む', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const notJson = path.join(root, 'bad.json')
+  writeFileSync(notJson, '{')
+  assert.notEqual(run('ingest', '--state', state, '--result', notJson).code, 0)
+  const noDecisions = goodPlan()
+  delete noDecisions.decisions
+  assert.notEqual(run('ingest', '--state', state, '--result', resultFile(root, noDecisions, 2)).code, 0)
+  const badOpen = goodPlan()
+  badOpen.open = [{ id: 'O-001', text: 'x', searched: 'y' }]
+  const r = run('ingest', '--state', state, '--result', resultFile(root, badOpen, 3))
+  assert.notEqual(r.code, 0)
+  assert.match(r.err, /O-T/)
+  const dup = goodPlan()
+  dup.decisions.push({ ...dup.decisions[0] })
+  assert.match(run('ingest', '--state', state, '--result', resultFile(root, dup, 4)).err, /重複/)
+  assert.equal(readContract(state, KIND.TRIAGE), null)
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).check_rework, 0, '形の誤りは検査落ちの回数に数えない')
+})
+
+test('CLI ingest: 既存の固定の文書が単位に入る・既存文書が単位に入らない plan は検査落ちとして数える', (t) => {
+  const { root, state, request } = setup(t)
+  const fixed = path.join(root, 'fixed.md')
+  writeFileSync(fixed, 'x')
+  run('init', '--state', state, '--request', request, '--fixed', `requirements/old=${fixed}`)
+  const g = goodPlan()
+  g.plan.units[0].docs.push('requirements/old')
+  const r = run('ingest', '--state', state, '--result', resultFile(root, g))
+  assert.equal(r.json.findings, 1)
+  assert.deepEqual(r.json.codes, { PLAN_DOCS: 1 })
+})
+
+test('CLI: 知らないコマンド・知らない引数は拒む', (t) => {
+  const { state } = setup(t)
+  assert.notEqual(run('nope', '--state', state).code, 0)
+  assert.notEqual(run('next', '--state', state, '--bogus', 'x').code, 0)
+})
+
+test('CLI init --existing: 改稿する既存文書は fixed: false で控え、next が existing に挙げる。--fixed と同じキーは拒む', (t) => {
+  const { root, state, request } = setup(t)
+  const f = path.join(root, 'old.md')
+  writeFileSync(f, 'x')
+  assert.equal(run('init', '--state', state, '--request', request, '--existing', `requirements/old=${f}`).code, 0)
+  const n = run('next', '--state', state).json
+  assert.deepEqual(n.existing, [{ key: 'requirements/old', fixed: false }])
+  assert.ok(path.isAbsolute(n.principles) && existsSync(path.join(n.principles, 'domain-check.md')))
+  // 改稿の既存文書がどの単位にも入らない plan は PLAN_DOCS で落ちる。
+  const miss = run('ingest', '--state', state, '--result', resultFile(root, goodPlan()))
+  assert.deepEqual(miss.json.codes, { PLAN_DOCS: 1 })
+  assert.notEqual(run('init', '--state', state, '--request', request, '--existing', `requirements/old=${f}`, '--fixed', `requirements/old=${f}`).code, 0)
+})
