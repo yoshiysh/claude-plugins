@@ -242,6 +242,14 @@ export function childHalts(snap) {
   return halts
 }
 
+// 利用者に聞かず動かして決める問い（design の status の experiments。#330）。design が needs_input で止まっているときだけ。
+export function experimentsOpen(snap, halts = childHalts(snap)) {
+  const h = halts.find((x) => x.skill === 'design')
+  return h && h.stop === 'needs_input' ? arr(snap.designStatus && snap.designStatus.experiments) : []
+}
+// 実験で決めた問い（design の status の写し。loom は保存しない）を報告の notes に 1 行ずつ。
+const experimentNotes = (snap) => arr(snap.designStatus && snap.designStatus.experiment_answers).map((e) => `実験で決めた問い: ${e.question}（${e.id}）→ ${e.answer}。観測: ${e.observed}。根拠: ${arr(e.evidence).map((x) => x.path).join(', ')}`)
+
 // retro の routes.json から差し戻し計画を作る。
 export function planFromRoutes(routesDoc) {
   const routes = arr(routesDoc && routesDoc.routes)
@@ -436,6 +444,7 @@ const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
   ...skippedSymptomNotes(L, snap),
   ...numericNotes(L, snap),
+  ...experimentNotes(snap),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 
@@ -504,7 +513,19 @@ export function decide(L, snap0) {
   }
 
   // 4. 子スキルの異常停止（needs_input / blocked / limit）はそのまま上へ返して止める
-  const halts = childHalts(snap)
+  let halts = childHalts(snap)
+  // 4.5 実験で決まる問い（#330）: design が止まっていて、利用者に聞かず動かして決める問いがあるなら、verify に動かさせて答えを design へ入れる。
+  // 他の子が止まっているときは、その停止を先に返す（実験の実行が壊れたまま黙って進めない）。
+  const open = experimentsOpen(snap, halts)
+  if (open.length) {
+    const others = halts.filter((x) => x.skill !== 'design')
+    if (!others.length) {
+      const done = new Set(arr(snap.experimentResults && snap.experimentResults.results).map((r) => r.id))
+      if (open.every((e) => done.has(e.id))) return { action: 'call', skill: 'design', mode: 'experiment', initialized: true, experiment_ids: open.map((e) => e.id) }
+      return { action: 'call', skill: 'verify', mode: 'experiment', initialized: !!snap.verifyStatus, experiment_ids: open.map((e) => e.id) }
+    }
+    halts = [...others, ...halts.filter((x) => x.skill === 'design')]
+  }
   if (halts.length) {
     const h = halts[0]
     const kind = h.stop === 'needs_input' || h.stop === 'limit' ? h.stop : 'blocked'
@@ -787,6 +808,7 @@ export function buildStatus(L, snap0, unverified = []) {
     skills,
     skipped_audits: skippedAudits(L),
     unverified,
+    experiments: arr(snap.designStatus && snap.designStatus.experiment_answers),
     notes: [...arr(L.notes), ...(L.stopped && L.stopped.stop === 'complete' && (L.mode === 'create' || L.mode === 'update') ? reportNotes(L, snap) : [])],
   }
 }

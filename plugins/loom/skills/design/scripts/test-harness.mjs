@@ -209,3 +209,8 @@ export async function drive(state, handlers = {}, { out, maxSteps = 10, log = []
   }
   return { stop: null, steps }
 }
+
+// verify が書く実験の結果（out/verify/experiments.json。#330）の fixture。実物の verify は呼ばない。
+export function putExperimentResults(state, results) {
+  putContract(state, 'verify', 'experiments.json', { schema: 1, results })
+}

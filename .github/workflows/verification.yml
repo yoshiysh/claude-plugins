@@ -39,6 +39,12 @@ jobs:
               run_loom_numeric=false
             fi
 
+            if grep -E '^(tests/formal/loom-experiment/|\.github/workflows/verification\.yml|versions\.mk|Makefile)' "$RUNNER_TEMP/changed-files" > /dev/null; then
+              run_loom_experiment=true
+            else
+              run_loom_experiment=false
+            fi
+
             if grep -E '^(tests/formal/formal-method-requirements/|tests/formal/formal-method-skill/z3_streams\.py|docs/requirements/formal-method\.md|docs/specifications/formal-method\.md|\.agents/skills/fm-run/|plugins/loom/skills/fm-run/|plugins/formal-method/|\.github/workflows/verification\.yml)' "$RUNNER_TEMP/changed-files" > /dev/null; then
               run_formal_z3=true
             else
@@ -48,10 +54,12 @@ jobs:
             run_bp_prd=true
             run_formal_z3=true
             run_loom_numeric=true
+            run_loom_experiment=true
           fi
           echo "run_bp_prd=$run_bp_prd" >> "$GITHUB_OUTPUT"
           echo "run_formal_z3=$run_formal_z3" >> "$GITHUB_OUTPUT"
           echo "run_loom_numeric=$run_loom_numeric" >> "$GITHUB_OUTPUT"
+          echo "run_loom_experiment=$run_loom_experiment" >> "$GITHUB_OUTPUT"
 
   formal-bp-prd:
     needs: formal-scope
@@ -118,6 +126,37 @@ jobs:
           command -v java
           command -v shasum
           make formal-loom-numeric
+
+  formal-loom-experiment:
+    needs: formal-scope
+    if: needs.formal-scope.outputs.run_loom_experiment == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Cache TLC jar
+        id: cache-tlc
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/tla2tools.jar
+          key: tla2tools-v1.7.4
+      - name: Download pinned TLC
+        if: steps.cache-tlc.outputs.cache-hit != 'true'
+        env:
+          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
+        run: |
+          curl --fail --location --retry 3 --output "$TLA2TOOLS" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+      - name: Check loom experiment model (normal, witnesses, mutants)
+        env:
+          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
+        run: |
+          command -v java
+          command -v shasum
+          make formal-loom-experiment
 
   formal-method-z3:
     needs: formal-scope

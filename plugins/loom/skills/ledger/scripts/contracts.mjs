@@ -325,7 +325,7 @@ const NUM = { type: 'number' }
 const NUMERIC_SIDE = obj({ runs: int0, failed: int0, median: orNull(NUM), min: orNull(NUM), max: orNull(NUM), errors: int0, work_min: int0, configs: list(str) })
 export const NUMERIC_VERDICTS = Object.freeze(['improved', 'regressed', 'no_difference', 'inconclusive'])
 export const VERIFY_STATUS_SCHEMA = statusSchema({
-  mode: { type: 'string', enum: ['before', 'full', 'repro', 'symptom'] },
+  mode: { type: 'string', enum: ['before', 'full', 'repro', 'symptom', 'experiment'] },
   // 数値の基準ごとの判定。phase は base（設計の前の基準側の吟味）か after（実装の後）。verdict が null なのは比べる側が無いとき。
   numeric: list(obj({
     criterion: text,
@@ -405,6 +405,20 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
   })),
 })
 
+// 実験で決まる問い（#330。docs/design/loom.md「実験で決まる問い（#330）」）。答えの正本は design の台帳で、design の status と loom の status は同じ形で出す。
+const EXPERIMENT_EVIDENCE = list(obj({ path: text, description: text }))
+export const EXPERIMENT_ANSWER = obj({ id: text, question: text, answer: text, observed: text, evidence: EXPERIMENT_EVIDENCE })
+export const DESIGN_STATUS_SCHEMA = statusSchema({
+  // 答えも undecided も無い experiment の問い。観測と、選択肢ごとの予想される観測（options と 1 対 1）。
+  experiments: list(obj({ id: text, question: text, observation: text, outcomes: list(obj({ option: text, observed: text })) })),
+  experiment_answers: list(EXPERIMENT_ANSWER),
+}, ['experiments', 'experiment_answers'])
+// verify が書く実験の結果（verify の references/design.md「実験（#330）」）。id は design の問いの id（<問い>#<周>）。
+export const EXPERIMENT_RESULTS_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  results: list(obj({ id: text, status: { type: 'string', enum: ['decided', 'undecided'] }, option: orNull(text), observed: str, summary: text, evidence: EXPERIMENT_EVIDENCE })),
+})
+
 export const LOOM_STATUS_SCHEMA = statusSchema({
   mode: { type: 'string', enum: ['create', 'update', 'review', 'plan'] },
   cycle_limit: { type: 'int', min: 1 },
@@ -416,7 +430,9 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
   skipped_audits: list(obj({ phase: text, reason: str })),
   unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
   notes: list(str),
-})
+  // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
+  experiments: list(EXPERIMENT_ANSWER),
+}, ['experiments'])
 
 // GitHub の repo の <owner>/<name> の形。issue の契約の repo、issue の --repo、loom の plan の --issue-repo はこの 1 つで照らす（S12 の 4）。
 export const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -460,10 +476,11 @@ export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
   { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
-  ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: statusSchema({}), status: true })),
+  ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: kind === 'DESIGN_STATUS' ? DESIGN_STATUS_SCHEMA : statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },
   { kind: 'IMPLEMENT_STATUS', dir: 'implement', file: 'status.json', schema: IMPLEMENT_STATUS_SCHEMA, status: true },
   { kind: 'VERIFY_STATUS', dir: 'verify', file: 'status.json', schema: VERIFY_STATUS_SCHEMA, status: true },
+  { kind: 'EXPERIMENT_RESULTS', dir: 'verify', file: 'experiments.json', schema: EXPERIMENT_RESULTS_SCHEMA, status: false },
   { kind: 'AUDIT_STATUS', dir: 'audit', file: /^status-[a-z0-9_-]+\.json$/, schema: AUDIT_STATUS_SCHEMA, status: true },
   { kind: 'AUDIT_PHASE', dir: 'audit', file: 'phase.json', schema: AUDIT_PHASE_SCHEMA, status: false },
   { kind: 'PROBE_QUERY', dir: 'audit', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },

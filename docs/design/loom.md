@@ -11,7 +11,7 @@ coverage-build・coverage-audit・coverage-search の 3 つのスキルを、1 �
 4. pstack（`cursor/plugins` の `harness/pstack/claude-code/`）の知見を取り込む。取り込まないもの（停滞は止まる理由にならない、人を待たない）も理由つきで書く。
 5. 不具合の症状は、起こすための手を試し尽くしても起きなければ、未再現の証拠と試したことを添えて利用者に判断を返す（試し尽くして利用者へ返す）。complete にしない。
 6. update で、数値の基準値は、一次どおり設計の前に吟味してから design に渡す（設計の前に吟味する）。
-7. 止まるときの問いの振り分け（実験で決まる問いの扱い）は #330 で決める。決まるまでは、今まで通り全ての問いを利用者に返す。
+7. 止まるときの問いは、方式設計の役が付けた種類で振り分ける。実験で決まる問い（種類 `experiment`）だけは利用者に聞かず、verify の実行役が動かして確かめ、答えを止まったスキルへ入れて呼び直す。目標・方針の層の問いと、動かしても決まらなかった問いは、今まで通り利用者に返す。答えは判断ログと報告に残し、利用者は止まったスキルの CLI に入れ直して直す（[実験で決まる問い（#330）](#実験で決まる問い330)）。
 8. loom の入口は 1 つにし、名前は `loom:router` にする（#341。決定 2 の router のスキル名を置き換える）。ほかの loom のスキルは全てモデルの呼び出し候補から隠す。単体でも使いたい流れ（audit だけ、locate だけ、probe、prd-spec、形式検証など）は、router の中の playbook として登録し、router から辿れるようにする。範囲は loom だけで、圧縮の後に本文を戻すことは対象外（#342）。
 9. 固定した目標と設計から、親の Issue と、phase ごとの sub-issue を作るスキル issue を足す（決定 3 の 11 に足して 12 にする）。計画から Issue までを通す流れは、別のスキルにせず router の mode（`plan`）にする。issue はほかの兄弟と同じく呼び出し候補から隠し、router の索引から playbook としても辿れるようにする（決定 8）。入力の経路は goal と design の契約の 1 つだけにし、契約の無い経路も、sub-issue が使えないときの代替も置かない（2026-12-09）。
 
@@ -166,7 +166,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - `--call-boundary stage`（今の build の #273）は要らなくなる。1 回の Workflow が 1 つのスキルの波だけを流すので、司令塔はスキルごとに runner を選べる。
 - 受理：必須の欠陥に数える指摘は、[スキル audit](#スキル-audit) の根拠の段の規則で決め、loom はその規則で受理を判定する。
 - 回答：止まったスキルへの回答（`answer`・`dismiss`）は、止まったスキルの CLI が受ける。loom の status は、止まったスキルと回答の id を載せ、司令塔はそのスキルの CLI に回答を流してから loom の `next` に戻る。目標・方針の層への回答は goal の CLI が受ける。
-- 問いの振り分け：問いの振り分けは #330 で決める。決まるまでは、今まで通り全ての問いを利用者に返す（決定 7）。
+- 問いの振り分け：方式設計の問いに種類（`value`・`experiment`）を付け、`experiment` だけを verify の実行役が動かして確かめる。残りと、動かして決まらなかった問いは、今まで通り利用者に返す（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。
 - 報告：complete・needs_input・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、行動項目の推奨と根拠は問いを出した役が書く。細部は #334。
 - pstack：判断ログ（司令塔の mode の選択・回答・上限の変更を 1 行ずつ。[スキル ledger](#スキル-ledger)）。
 
@@ -399,6 +399,74 @@ INV-3 で loom を外すのは、並びの表で下のスキルの名前を持�
 
 台帳の方式の未決 3（差し戻しを誰が実行するか）は、ここで決める（戻す先は retro、当てるのは loom、作り直しは層のスキル）。
 
+## 実験で決まる問い（#330）
+
+止まったスキルの問いを、「動かして決まるもの」と「それ以外」に分ける。前者は利用者に聞かず、動かして確かめた答えで止まったスキルを呼び直す。人を待たず、戻せる判断は自分で決めて進み、後で見せる（決定 7。pstack の `principle-never-block-on-the-human` と `prototype` の playbook）。目標・方針の層の問いは、動かして決まるかに関わらず常に返す（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。
+
+### goal の事実の確認
+
+goal が `needs_input` で返す問いは次の 3 種で、どれも実験で決まらない（`goal-cli.mjs` の `criteriaQuestion`・`unmetQuestions`・`attempts:goal`）。
+
+| 問い | 何を聞くか | 実験で決まらない理由 |
+|---|---|---|
+| `criteria`（受け入れ基準の欠け・食い違い） | 利用者が達成したいことの確認 | 基準は利用者のもの。「目標には利用者の達成したいことだけを書く」（goal の [目標に書くことの規則](../../plugins/loom/skills/goal/references/design.md#目標に書くことの規則の置き場)）に従い、動かした結果は目標に入らない |
+| `O<n>`（依頼の未解決の結果） | 依頼のどの結果を取るか | 依頼の解釈で、方針の層 |
+| `attempts:goal`（照合の試行上限） | 補足を求める運用の問い | 動かす対象が無い |
+
+実験で決まる問いは goal からは出ない。goal は問いに種類を持たず、experiment の対象にならない（goal に変更は無い。goal の `needs_input` がそのまま通ることを loom のテストで示す）。実験で決まる問いが出るのは方式設計の判断（`design` の arch の `questions`）だけで、「どちらの方式が動くか・速いか・互換か」のように、動かして観測できる事実に基づくもの。
+
+### 種類の閉集合と、誰が付けるか
+
+方式設計の問いは、種類 `kind` を必ず持つ閉集合 `value` か `experiment`（`design-run.js` の ARCH_SCHEMA と `checkArch`）。付けるのは方式設計の役（問いを出す役）。種類の意味は design の [実験で決まる問い（#330）](../../plugins/loom/skills/design/references/design.md#実験で決まる問い330)。
+
+- `value`: 価値判断。理由 `why_value_judgment` を持つ。利用者に返す。
+- `experiment`: 動かして観測すれば選択肢の 1 つに決まる。観測 `observation`（何をどう動かして何を見るか）、選択肢ごとの予想される観測 `outcomes`（`options` と過不足なく 1 対 1）、動かして決まる理由 `why_by_run` を持つ。`why_value_judgment` は持たない。
+
+`outcomes` は付ける役が事前に登録する。実行役は観測を報告して選択肢を選ぶだけで、選択肢を作らない。答えは常に登録済みの選択肢の 1 つで、価値の判断を実行役に渡さない。
+
+### 目標・方針の層の問いを実験に回さない
+
+付ける役だけに頼らず、別の経路で 2 重に塞ぐ。
+
+1. 機械で塞ぐ範囲（静的）。種類ごとに持つ欄が閉じている（`value` は `why_value_judgment` だけ、`experiment` は `observation`・`outcomes`・`why_by_run` だけ）。`outcomes` の選択肢が `options` と一致しない、観測が空、種類が閉集合の外のどれかを、`checkArch` が落とす。goal の問い、`rounds:`・`attempts:`・`cycles#` の id、retro の human 項目は種類を持たず、実験の対象にならない（種類を持つのは design の `questions` から台帳に入る項目だけ）。
+2. 付ける役とは別の役の確認。verify の実行役は、まず「動かして決まる問いか」を判断し、動かせない・観測が登録済みの結果のどれにも当たらない・結果が分かれて決まらないときは `undecided` を返す。`undecided` の問いは利用者に返す（`needs_input` のまま）。付ける役と実行役は別の起動で、同じ誤りを同じ入力から繰り返しにくい。
+
+機械が覆えないもの: 動かして決まる体裁で価値判断を書いた問いは、種類と登録済みの結果が整っていれば通る。実行役が整った観測を返すと、そのまま答えになる。この残りは、答えが判断ログと報告に残ること、利用者が CLI で入れ直せること（後述）、分類の安定の測定（[未確認の前提](#未確認の前提)）で受ける。
+
+### 流れと責務
+
+loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の契約ファイルを経由して、司令塔が各スキルの CLI を流す。
+
+1. design が `needs_input` で止まる。design の status の `experiments`（まだ答えも `undecided` も無い `experiment` の問い）に項目がある。
+2. loom の `decide`（4 の子の停止の分岐）が `call` の行動（`skill: verify`・`mode: experiment`）を返す。司令塔は verify の `experiment` モード（init か `experiment`）で呼び、`next` から流す。実行役は 1 体で、その停止で出ている `experiment` の問いを全て束ねて扱う。
+3. verify が `out/verify/experiments.json` を書く（問いごとに `decided`・`undecided`）。
+4. loom の `decide` が `call` の行動（`skill: design`・`mode: experiment`）を返す。司令塔は design の CLI の `experiment --state <stateDir>` を流す。design は登録された verify の契約（`out/verify/experiments.json`）を読み、結果を照らして、`decided` は台帳の答え（`by: 'experiment'`、根拠つき）にし、`undecided` は利用者への問いのまま残す。その後に design を `next` で呼び直す（呼び直しは、答えがある問いだけが対象）。
+5. `experiments` が空になるまで繰り返す。残る問い（`value`・`undecided`）は今まで通り `needs_input` で返す。
+
+結果の `id` は `<問い>#<周>` で、方式設計をやり直すと周が変わり、前の周の答えは新しい周の問いに付かない。
+
+### 答えの置き場と報告
+
+実験の答えの正本は design の台帳 1 つ。`answers` の項に `{ target, kind: 'answer', text, by: 'experiment', observed, evidence }` を持ち、design の status の `experiment_answers`（`{ id, question, answer, observed, evidence }`）に出す。loom は台帳を持たず、design の status から `experiments` を作って loom の status と報告に出す（#334 は loom の status の `experiments` を機械的に読む）。利用者が入れ直した答えは `by` を持たない通常の答えになり、`experiment_answers` から消える。
+
+判断ログは design の CLI が書く（`experiment` の種類。問い・答え・根拠）。完了の報告は loom の `notes` に「実験で決めた問い」を 1 行ずつ載せる。止まったときの報告にも `experiments` の項は載る。
+
+### 利用者が答えを直す手順
+
+実験の答えが違うと思ったら、止まったスキルの CLI に入れ直す。
+
+`node <design>/design-cli.mjs answer --state <stateDir> --id <問いの id> --text <答え> --replace true`
+
+`--replace` は答え済みの問いの答えを上書きし、方式設計を差し戻す（答えをもとに作った方式設計が古いため）。差し戻しは周を進めるので、新しい周の問いに古い答えが付くことは無い。`--replace` が無ければ従来どおり答え済みの id は拒む。
+
+### プロトタイプの置き場
+
+実行役が作るプロトタイプ・測定は `stateDir/verify/experiment/<問いの id>/` に置く。repo は変えない。`cmdSubmit` の `outsideChanges`（検証中に repo のファイルを変えたら出力を落とす）が機械の強制で、新しい検査は足さない。
+
+### 形式検査
+
+問い・実験・呼び直し・`needs_input` の遷移は TLA+ と TLC で確かめる（`tests/formal/loom-experiment/`、`make formal-loom-experiment`。変異つき。`make check` と CI に入る）。不変条件は、価値の問いと目標の問いに実験の答えが付かない、`undecided` は `needs_input` に行く、実験の答えは必ず判断ログと報告に出る、答えが付く前に呼び直さない。
+
 ## 起動数への影響
 
 起動の数え方と原則は、台帳の方式の [モデルと費用](coverage-ledger-method.md#モデルと費用) の起動の原則を使う。小さい対象で、今と比べて変わるのは次の所だけ。
@@ -423,6 +491,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 実装の前のテストの実行 | 0 | — | verify の scripts が固定した argv で流す。呼び出しは 1 回増えるが役は起動しない |
 | テストの検出力 | 0 | — | 変異の実行は verify の scripts。落ちた理由の判定と変異の選び方は、既にある実装の後の通しの実行役が兼ねる |
 | 数値の測定と統計 | 0 | — | 両側の測定は固定した argv で scripts が流す。基準値の吟味は上の設計の前の実行役、変更後の吟味は既にある通しの実行役 |
+| 実験で決まる問い（#330） | ＋1 体 | design が止まるたびに、`experiment` の問いがあるときだけ | verify の実行役が、その停止の `experiment` の問いを全て束ねて 1 体で動かす。`value` の問いだけの停止では 0 体。方式設計をやり直して新しい `experiment` の問いが出れば、その停止で再び ＋1 体 |
 | 振る舞いの固定、再現のテスト | 0 | — | 既にある test の役が同じ波で書き、流して記録するのは verify の scripts。振る舞いの固定（#327）は、実装の後に固定のファイルを 1 つずつ流す `1 + \|pins\|` 回の実行が verify の scripts に増えるが、役は起動しない（[test の詳細設計](../../plugins/loom/skills/test/references/design.md#振る舞いの固定327)） |
 | 設計の対案、不確かな単位を先に | 0 | — | 既にある方式設計の役が 2 案と不確かさを書き、並びは implement の scripts |
 | 再発を止める仕組み、司令塔の判断を出来事の源に | 0 | — | 既にある retro の probe の問いに事実と問いを足す。判断の出来事は ledger の scripts が載せる |
@@ -491,7 +560,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 知見 | 取り込まない理由 | 出典 |
 |---|---|---|
 | 停滞は止まる理由にならない。方法を変えて押し続ける | 反復には有限の上限を置き、非進展では範囲を広げず未達を報告する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）とぶつかる。方法を変えることは前提の検証（retro）として取り込み、上限は越えない | `skills/poteto-mode/playbooks/autonomous-run.md`、`skills/poteto-mode/playbooks/hillclimb.md` |
-| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いの扱いは #330 で決める（決定 7） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
+| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いは、利用者に聞かず動かして確かめて進み、答えを後で見せる（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
 | 作業の検証を別の提供元のモデルに必ずさせる。設計を複数のモデルで並走させ、別の提供元の審判で選ぶ | 今の実装はどの役も Anthropic のモデルで、盲点の相関を開示して扱っている（台帳の方式の [全体の段と確認](coverage-ledger-method.md#全体の段と確認) の条件の多様性）。Codex の runner は別の系統の手段として残す。必須や既定にするかは費用の判断。設計の対案は同じ役が 2 案を描く形（architect）で採る。S11 の評価の手順でも、別の提供元の審判は任意の手段で、既定にしない | `skills/show-me-your-work/SKILL.md` の Cross-model review、`skills/arena/SKILL.md`、`skills/poteto-mode/playbooks/eval.md`、`skills/no-prose/SKILL.md` の 3 節の項目 5 |
 
 ## 外の参照の更新
@@ -600,6 +669,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 | verify の実行役が、Codex の runner の worker でも `stateDir` で実行して証拠を書ける | runner の最小の source で、実行役が `stateDir` にファイルを書いてコマンドを流す run を通す | Codex では verify の通しの実行と再現を blocked で止めて開示し、check だけを流す |
 | 同じ plugin の兄弟の ledger の scripts を相対 path で import する形が、公開の後と install 先でも解ける | S1 で公開の操作の検査（今の `tests/coverage-publish-layout.test.mjs`）を loom に当て、loom を install した環境で ledger を import する最小の CLI を流す。Codex でも試す | ledger の API を各スキルから CLI のプロセスで呼ぶ形にし、import をやめる |
 | 判断ログを transcript と照合できる | native の Workflow と Codex のそれぞれで、司令塔の transcript の置き場を読めるかを確かめる | 照合をやめ、ポインタが解けるかの照合だけにする |
+| 方式設計の役が問いを `value`・`experiment` に安定して分け、目標・方針の層の問いを `experiment` に入れない | 同じ入力で方式設計の役を N 回（既定 5）流し、問いごとの種類の一致率と、実行役が `undecided` を返した割合を測る（`value` と付けた問いが実験で決まる体裁になっていないか、`experiment` と付けた問いが実行役に退けられないか） | 一致率が低い、または `experiment` の誤りが残るなら、`experiment` の条件を絞る（観測が repo の外に出ない・登録した結果が 2 つ以上）か、実験を使わず全て利用者に返す（決定 7 の以前の扱い） |
 | 振る舞いの主張と文書の食い違いを、読む役が閉集合で安定して分けられる | 過去の検査の確定した指摘から正解の集合を作り、分類の一致率を測る | 分けられないものは振る舞いの側に倒し、verify の再現にかける |
 
 issue と plan の前提は [issue と plan](loom-issue.md#未確認の前提)。

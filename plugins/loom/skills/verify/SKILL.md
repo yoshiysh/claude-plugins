@@ -31,6 +31,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      CLI init --state <stateDir> --repo <repoDir> --test '["npm","test"]' [--mode before] [--check '["npm","run","lint"]' ...]
      ```
    - 依頼の症状を設計の前に今の実装で確かめる（`--mode symptom`。#328。goal の再現の基準の症状を repro の段で流し、結果を `status.json` の `symptom` に返す。`--test` を付けて init すれば、同じ台帳で続けて `before` を頼める）。既にある台帳へは `CLI symptom --state <stateDir>`。
+   - 実験で決まる問いを動かす（`--mode experiment`。#330。design の `status.json` の `experiments` の問いを、実行役 1 体が束ねて動かす。問いごとに `decided`（登録された選択肢のどれか・観測・根拠）か `undecided`（動かして決まらない）を `out/verify/experiments.json` に返す。プロトタイプは `stateDir/verify/experiment/` の下に置き、repo を汚さない）。既にある台帳へは `CLI experiment --state <stateDir>`。細部は [references/design.md](references/design.md)。
    - 数値の基準（#329）は `init` に `--measure <file>`（JSON 配列 `[{"criterion":"AC1","argv":[...],"runs":5}]`。`runs` は既定 5・下限 5・上限 30）を足す。測定の argv は loom が利用者から受けて固定し、役は組み立てない。argv は最後の stdout の行に JSON `{value, unit, errors, work, config}` を出す。回数・ばらつき・エラー数・処理が走ったか・条件の一致を scripts が判定し（改善・悪化・差なし・判断不能）、`status.json` の `numeric` に返す。
    - 振る舞いの指摘の再現のみ（`--mode repro`）:
      ```bash

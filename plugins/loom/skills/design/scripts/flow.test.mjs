@@ -168,7 +168,7 @@ test('方式設計の質問・attempts:* の回答が status.json と役の inpu
       archSawAnswer = (inputs.answers || []).some((a) => a.target === 'attempts:arch')
       return {
         ...defaultArch(inputs),
-        questions: [{ id: 'Q1', question: '終了コードの拡張を許すか', why_value_judgment: '利用者判断', options: ['はい', 'いいえ'] }],
+        questions: [{ id: 'Q1', question: '終了コードの拡張を許すか', kind: 'value', why_value_judgment: '利用者判断', options: ['はい', 'いいえ'] }],
       }
     },
   })

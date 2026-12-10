@@ -207,3 +207,14 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - design：完了の契約の `files`・`arch_file`・`units[].file` が `out/design/` の名前を指し、`readAttached` が全てを返す。単位を消して完了し直すと、消えた単位の名前を `readAttached` が拒む。
 - 読み手：loom の設計の検査の対象、test・implement・verify の役の入力の path が `out/design/` の写しを指す。写しを書き換えると、役の入力を組むところで拒む。
 - INV-4：api.md の「INV-4 契約」の表の各形を fixture で違反にし、ledger と design 自身の参照、`readContract` だけを使う形は違反にしない。実物の loom のスキルに INV-1〜INV-4 を当てて違反 0 件。
+
+## 実験で決まる問い（#330）
+
+全体の決定（閉集合・流れ・答えの置き場・直し方）は docs/design/loom.md の [実験で決まる問い（#330）](../../../../../docs/design/loom.md#実験で決まる問い330)。ここは design の変更だけを書く。
+
+- **問いの形。** arch の `questions` の各項は `kind: 'value' | 'experiment'` を必ず持つ。`value` は `why_value_judgment` を持ち、`experiment` は `observation`・`outcomes`（`[{ option, observed }]`）・`why_by_run` を持つ。種類に無い欄を持つ、`outcomes` の `option` が `options` と過不足なく 1 対 1 でない、`options` が 2 件未満か重複、観測・理由・予想される観測が空のどれかを `checkArch`（`design-run.js` の `<checks>`）が落とす。`kind` を持たない問いは今の版では通らない（移行は書かない）。
+- **台帳。** `L.human` の項に `kind` を持たせ、`experiment` は `observation`・`outcomes`・`options` も持つ。`reason` は `value` が `why_value_judgment`、`experiment` が `why_by_run`。`undecided` を受けた項は `undecided: true` を持ち、`experiments`（status の候補）から外れて利用者への問いに残る。
+- **status。** `experiments`: 答えも `undecided` も無い `experiment` の問い `{ id, question, observation, outcomes }`。`experiment_answers`: `by: 'experiment'` の答え `{ id, question, answer, observed, evidence }`。契約は ledger の `DESIGN_STATUS_SCHEMA`。
+- **CLI `experiment --state <stateDir>`。** 登録された verify の契約 `out/verify/experiments.json` を読む。`decided` は `option` が登録済みの `outcomes` の 1 つで、問いが開いている `experiment` のときだけ受け、答えを `{ target, kind: 'answer', text: option, by: 'experiment', observed, evidence }` として入れ、判断ログ（種類 `experiment`）に問い・答え・根拠を書く。`undecided` は項に印を付ける。結果が無い問いは何も変えない。開いていない id・`value` の問い・登録外の `option` は拒む（実験で `value` の問いに答えない最後の砦）。
+- **`answer --replace true`。** 答え済みの `id` の答えを `by` の無い通常の答えで上書きし、`applyRework({ arch: true })` で方式設計を差し戻す。`--replace` が無ければ答え済みの `id` は従来どおり拒む。上書きされた実験の答えは `experiment_answers` から消える。
+- **呼び直し。** 答えを入れた後の `next` は、開いている項が無くなれば従来どおり arch 以降へ進む（`answers` は役の入力に載る）。

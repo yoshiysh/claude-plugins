@@ -284,7 +284,35 @@ function checkArch(a, ctx) {
   for (const [k, n] of seen) if (!ctx.inputs.includes(k)) p.push(`入力に無い path: ${k}`); else if (n > 1) p.push(`入力 ${k} が 2 回以上ある`)
   for (const f of ctx.inputs) if (!seen.has(f)) p.push(`入力 ${f} を読んだか読まないかの申告が無い`)
   const qids = new Set()
-  for (const q of arr(a.questions)) { if (!isStr(q.id) || qids.has(q.id)) p.push(`質問の id が空か重複: ${q.id}`); qids.add(q.id); if (!isStr(q.why_value_judgment)) p.push(`質問 ${q.id} に価値判断の理由が無い`) }
+  for (const q of arr(a.questions)) { if (!isStr(q.id) || qids.has(q.id)) p.push(`質問の id が空か重複: ${q.id}`); qids.add(q.id); p.push(...questionProblems(q)) }
+  return p
+}
+
+// 質問の種類（#330）。value は価値判断で利用者に返す。experiment は動かして観測すれば選択肢の 1 つに決まる問いで、
+// 選択肢ごとの予想される観測を付ける側が事前に登録する（実行役は選択肢を作らず、登録済みの 1 つを選ぶだけ）。種類ごとに持つ欄は閉じている。
+const QUESTION_KINDS = ['value', 'experiment']
+function questionProblems(q) {
+  const p = []
+  const at = `質問 ${q.id}`
+  if (!QUESTION_KINDS.includes(q.kind)) return [`${at} の kind が ${QUESTION_KINDS.join('・')} のどちらでもない: ${q.kind}`]
+  const opts = arr(q.options)
+  const has = (k) => q[k] !== undefined && q[k] !== null
+  if (q.kind === 'value') {
+    if (!isStr(q.why_value_judgment)) p.push(`${at} に価値判断の理由が無い`)
+    for (const k of ['observation', 'outcomes', 'why_by_run']) if (has(k)) p.push(`${at} は value なのに ${k} を持つ（実験の欄）`)
+    return p
+  }
+  if (has('why_value_judgment')) p.push(`${at} は experiment なのに why_value_judgment を持つ（価値判断は実験で決めない）`)
+  if (!isStr(q.observation)) p.push(`${at} に観測（何をどう動かして何を見るか）が無い`)
+  if (!isStr(q.why_by_run)) p.push(`${at} に動かして決まる理由が無い`)
+  if (opts.length < 2 || opts.some((o) => !isStr(o)) || new Set(opts).size !== opts.length) p.push(`${at} の options が 2 件未満か、空か重複を含む`)
+  const outs = arr(q.outcomes)
+  if (!Array.isArray(q.outcomes) || !outs.length) p.push(`${at} に選択肢ごとの予想される観測（outcomes）が無い`)
+  else {
+    const names = outs.map((o) => o && o.option)
+    if (outs.some((o) => !o || typeof o !== 'object' || !isStr(o.option) || !isStr(o.observed))) p.push(`${at} の outcomes に option か observed が空の項がある`)
+    else if (names.length !== opts.length || new Set(names).size !== names.length || names.some((n) => !opts.includes(n))) p.push(`${at} の outcomes の option が options と過不足なく 1 対 1 でない`)
+  }
   return p
 }
 
@@ -367,7 +395,7 @@ const ARCH_SCHEMA = {
     units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, repros: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'repros', 'test_uses', 'depends_on', 'covers'] } },
     inputs_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, quotes: { type: 'array', items: { type: 'string' } } }, required: ['path', 'quotes'] } },
     inputs_not_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] } },
-    questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['id', 'question', 'why_value_judgment', 'options'] } },
+    questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, kind: { type: 'string', enum: ['value', 'experiment'] }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, observation: { type: 'string' }, outcomes: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, observed: { type: 'string' } }, required: ['option', 'observed'] } }, why_by_run: { type: 'string' } }, required: ['id', 'question', 'kind', 'options'] } },
     contracts: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, subject: { type: 'string' }, producer: { type: 'string' }, consumers: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, producer_does: { type: 'string' }, handling: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, does: { type: 'string' } }, required: ['unit', 'does'] } } }, required: ['value', 'producer_does', 'handling'] } } }, required: ['id', 'subject', 'producer', 'consumers', 'rows'] } },
     copies: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, rule: { type: 'string' }, canonical: { type: 'string' }, copies: { type: 'array', items: { type: 'string' } }, check: { type: 'string' } }, required: ['id', 'rule', 'canonical', 'copies', 'check'] } },
     landings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, purpose: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } }, units: { type: 'array', items: { type: 'string' } } }, required: ['id', 'purpose', 'depends_on', 'units'] } },
@@ -442,7 +470,9 @@ const GUIDES = {
 - 書く粒度は単位・責務・境界まで。関数名・内部の印・prompt の文面は詳細設計に任せる。
 - 全ての基準と制約に受け皿の単位を付ける。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
-- 利用者への質問（questions）は、価値判断が要り、基準・制約で答えが出ていないものだけ。
+- 質問（questions）は、基準・制約で答えが出ていないものだけ。各質問に kind を付ける。
+  - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。
+  - kind: "experiment" は、動かして観測すれば選択肢の 1 つに決まる、方式の事実の問い（どちらが動くか・速いか・互換か）だけ。observation（何をどう動かして何を見るか）、why_by_run（動かして決まる理由）、outcomes（options の各項について、その選択肢が正しいときに観測されるもの。options と 1 対 1）を書く。価値判断・好み・方針を含む問いは experiment にしない（why_value_judgment を書くべき問いは value）。experiment の答えは verify が動かして選ぶので、outcomes の観測は互いに排他にする。
 ${READ_ONLY}`,
   spec: `## あなたの役: 詳細設計の役（unit_designer、担当ごとに単位 1 つ）
 query の inputs の unit（方式設計が決めた受け持ちの単位）と architecture（方式設計の写し）を読み、受け持ちの単位の振る舞い・入出力・境界の条件を spec に書く（${MAX_SPEC_LINES} 行まで）。前の詳細設計（previous）と戻ってきた原因（causes）があれば、原因を除くように設計し直す。受け入れの条件（acceptance）は外から確かめられる文で 1 行 1 件。code の単位なら、テストの担当が書くケース（cases: 条件と期待）を、条件ごとに漏れなく挙げる。ケースの期待値は実装から取らず、基準と spec から決める。受け持ちの外の単位は決め直さない。

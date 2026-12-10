@@ -216,7 +216,10 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   }
   for (const q of rep.questions) {
     const qid = `${q.id}#${L.cycle}`
-    if (!L.human.some((h) => h.id === qid)) L.human.push({ id: qid, reason: q.why_value_judgment, text: q.question })
+    if (L.human.some((h) => h.id === qid)) continue
+    L.human.push(q.kind === 'experiment'
+      ? { id: qid, reason: q.why_by_run, text: q.question, kind: 'experiment', observation: q.observation, options: q.options, outcomes: q.outcomes }
+      : { id: qid, reason: q.why_value_judgment, text: q.question, kind: 'value' })
   }
   L.arch = {
     contracts: rep.contracts,
@@ -264,6 +267,39 @@ export function submitSpec(L, unitId, rep, { readable, readText }) {
 export const openHuman = (L) => {
   const answered = new Set(arr(L.answers).map((a) => a.target))
   return arr(L.human).filter((h) => !answered.has(h.id))
+}
+
+// 実験で決まる問い（#330）: 答えも undecided も無い experiment の項、答えが experiment の項。
+const isOpenExperiment = (h, answered) => h.kind === 'experiment' && !h.undecided && !answered.has(h.id)
+export function experimentsOf(L) {
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  return arr(L.human).filter((h) => isOpenExperiment(h, answered)).map((h) => ({ id: h.id, question: h.text, observation: h.observation, outcomes: h.outcomes }))
+}
+export function experimentAnswersOf(L) {
+  return arr(L.answers).filter((a) => a.by === 'experiment').map((a) => {
+    const h = arr(L.human).find((x) => x.id === a.target)
+    return { id: a.target, question: h ? h.text : '', answer: a.text, observed: a.observed, evidence: a.evidence }
+  })
+}
+
+// verify の結果（out/verify/experiments.json の results）を台帳へ入れる。形は ledger の契約が照らし済みで、ここは台帳との突き合わせ。
+// 返り値: { applied: [{ id, option }], undecided: [id], problems }
+export function applyExperimentResults(L, results) {
+  const out = { applied: [], undecided: [], problems: [] }
+  const answered = new Set(arr(L.answers).map((a) => a.target))
+  for (const r of arr(results)) {
+    const h = arr(L.human).find((x) => x.id === r.id)
+    if (!h) { out.problems.push(`台帳に無い質問 id: ${r.id}`); continue }
+    if (h.kind !== 'experiment') { out.problems.push(`${r.id} は experiment の問いでない（実験では答えない）`); continue }
+    if (answered.has(r.id) || h.undecided) continue
+    if (r.status === 'undecided') { h.undecided = true; out.undecided.push(r.id); continue }
+    if (!arr(h.options).includes(r.option)) { out.problems.push(`${r.id}: option が登録済みの選択肢でない: ${r.option}`); continue }
+    if (!arr(r.evidence).length) { out.problems.push(`${r.id}: 証拠が無い`); continue }
+    out.applied.push({ id: r.id, option: r.option })
+    L.answers.push({ target: r.id, kind: 'answer', text: r.option, by: 'experiment', observed: r.observed, evidence: r.evidence })
+    answered.add(r.id)
+  }
+  return out
 }
 
 export function questionsOf(L) {
@@ -360,6 +396,8 @@ export function statusOf(L) {
     cycle: L.cycle,
     stopped: L.stopped,
     questions: questionsOf(L),
+    experiments: experimentsOf(L),
+    experiment_answers: experimentAnswersOf(L),
     pending: L.pending ? { call_id: L.pending.call_id, step: L.pending.step, wave: L.pending.wave_id } : null,
     events: L.events,
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
