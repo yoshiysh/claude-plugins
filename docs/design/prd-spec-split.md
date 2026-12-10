@@ -333,7 +333,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 
 ## W の各ファイルの行き先
 
-置き場は loom.md:276-285 の規則に従う。`<stateDir>/<skill>/` はそのスキルの台帳と写し、`<stateDir>/out/<skill>/` は契約ファイル。契約ファイルを書けるのはそのスキルの scripts だけ（ledger の API 越し。INV-2、`loom.md` の「結合の禁止と不変条件」）。`agent-contracts.md:113-129` の全行を載せる。
+置き場は `loom.md` の「台帳の置き場と契約ファイル」の規則に従う。`<stateDir>/<skill>/` はそのスキルの台帳と写し、`<stateDir>/out/<skill>/` は契約ファイル。契約ファイルを書けるのはそのスキルの scripts だけ（ledger の API 越し。INV-2、`loom.md` の「結合の禁止と不変条件」）。`agent-contracts.md:113-129` の全行を載せる。
 
 | W のファイル（今の書き手） | 新しい持ち主 | 置き場 | 備考 |
 |---|---|---|---|
@@ -448,7 +448,7 @@ INV-1〜5 は `loom.md` の「結合の禁止と不変条件」 が正本。こ�
   - 既存の `audit` → `probe`、`audit` → `goal`、`retro` → `probe` は変えない。
 - 誰が probe を呼ぶか。`loom.md` は probe を `audit`・`retro` が呼ぶ（`loom.md` の「結合の禁止と不変条件」の INV-5）と書くが、`probe` の節（`loom.md` の「判断：audit の全体の段は…`loom:probe` を呼び」）は呼ぶ側を知らないことを契約の欄で守ると書く。新しく `settle` も呼ぶので、呼ぶ側は「問いの束を書いて `loom:probe` を呼ぶスキルの SKILL.md の手順」とし、probe は呼ぶ側を導かない。loom が probe を呼ぶ案は採らない（loom は INV-5 の辺に probe を持たず、判断の確認の責務も持たないため）。
 - INV-3(a): 上の契約に caller を名指す欄を置かない。probe の答えは `PROBE_ANSWER`（`dir: 'probe'`）に書かれ、`settle` は自分が書いた問いの `bundle_id` で引く。
-- INV-3(c)・INV-1: 例外は広げない。router は loom だけで（`loom.md:256`）、mode `author` は loom の中の並びの表（`modes/author.mjs`）で、loom が下のスキルの名前を持つ既存の例外の内側にある。名前を持つ表は loom の `scripts/` に収まるので、INV-3 の例外の範囲は変わらない。
+- INV-3(c)・INV-1: 例外は広げない。router は loom だけで（`loom.md` の「入口と playbook（#341）」）、mode `author` は loom の中の並びの表（`modes/author.mjs`）で、loom が下のスキルの名前を持つ既存の例外の内側にある。名前を持つ表は loom の `scripts/` に収まるので、INV-3 の例外の範囲は変わらない。
 
 - INV-1: 4 スキルは ledger の `api.mjs` だけを import する。旧 `doc_check.mjs` の関数を移すときも、兄弟の `scripts/` を import しない（`draft` と `flow` が同じ解析（`idsIn`・`ANY_ID_IN_TEXT`、`doc_check.mjs:33`）を使うときは、解析を ledger の純粋関数にするか、各自が持つ。ledger に置く場合は S1 で決める）。
 - 検査の登録: `tests/helpers/loom-inv-fixtures.mjs` の `LOOM_NAMES`・`SIBLINGS`・`CASES` と `tests/loom-copies.test.mjs:13` の `LOOM_NAMES` に、`triage`・`flow`・`settle`・`draft` を足す（入口はスキルでなく mode なので足さない）。名前が普通の語（`flow`）なので、「誤って拾わないこと」（`loom.md` の INV の節）の fixture に `flow`・`draft` を足し、違反が 0 件であることを確かめる。
@@ -538,9 +538,9 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 
 ## 原則の単位
 
-置き場は `loom.md:209-210`（原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む）に合わせる。原則はスキルにしない。判断を持たないスキルが増えるため。`plugins/loom/references/doc-principles/<名前>.md` に 1 ファイル 1 原則で置き、front matter に `use_when`（1 行）と `readers`（読む役）を持たせ、索引は loom の `scripts/` が front matter から組み、loom の `SKILL.md` に載せる（依頼者の決定 11。`SKILL.md` が長くなる費用は受け入れる）。`loom.md:210` の audit の計画役に渡す設計の原則の集合（pstack の 11）は、対象の repo によらない設計と構造の原則で、これとは別の集合なので、置き場の親（`references/`）だけを共有し、ディレクトリを分ける。
+置き場は `loom.md` の「スキル audit」の判断（計画役に原則の索引を観点の種として渡す。原則は plugin `loom` の中に 1 原則 1 ファイルで置き、索引は scripts が組む）に合わせる。原則はスキルにしない。判断を持たないスキルが増えるため。`plugins/loom/references/doc-principles/<名前>.md` に 1 ファイル 1 原則で置き、front matter に `use_when`（1 行）と `readers`（読む役）を持たせ、索引は loom の `scripts/` が front matter から組み、loom の `SKILL.md` に載せる（依頼者の決定 11。`SKILL.md` が長くなる費用は受け入れる）。同じ節の、audit の計画役に渡す設計の原則の集合（pstack の 11）は、対象の repo によらない設計と構造の原則で、これとは別の集合なので、置き場の親（`references/`）だけを共有し、ディレクトリを分ける。
 
-`disable-model-invocation` は `fm-*` の内部スキルが使っている（`plugins/loom/README.md:27-31`）ので、repo の仕組みとして使える。ただしこれはスキルの frontmatter の値で、ファイルの原則には使わない。原則は SKILL.md を持たない単なるファイルなので、自動で起動する経路が無く、名前で読まれたときだけ読まれる。
+`disable-model-invocation` は `fm-*` の内部スキルが使っている（`plugins/loom/README.md` の内部スキル fm-* の表）ので、repo の仕組みとして使える。ただしこれはスキルの frontmatter の値で、ファイルの原則には使わない。原則は SKILL.md を持たない単なるファイルなので、自動で起動する経路が無く、名前で読まれたときだけ読まれる。
 
 14 ファイルの行き先:
 
@@ -556,14 +556,61 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | `domain-analysis.md`（93） | `doc-principles/domain-check.md` | flow・settle |
 | `question-policy.md`（123） | `doc-principles/question-policy.md` | triage・settle |
 | `citation-policy.md`（97） | `doc-principles/citation.md` | settle・draft・audit の grounding 観点 |
-| `permissions.md`（62） | loom の `playbooks/author.md` に取り込む | mode `author`（原則でない。S0 の利用者の設定） |
-| `telemetry.md`（80） | retro の `references/` | retro |
-| `workflow-io.md`（260） | 各スキルの `references/` に分割 | 各スキルの設計 |
-| `quality-checklist.md`（51） | 消す（依頼者の決定 13） | 読む側が `SKILL.md:236` の表の 1 行だけ |
+| `permissions.md`（62） | loom の `playbooks/author.md` に取り込む（S9。論点 27 が未決なので S2 では置かない） | mode `author`（原則でない。S0 の利用者の設定） |
+| `telemetry.md`（80） | retro の `references/`（S10。公開済みの retro には S2 では置かない） | retro |
+| `workflow-io.md`（260） | 各スキルの `references/` に分割（S3〜S9。行き先のスキルが未作成なので S2 では置かない） | 各スキルの設計 |
+| `quality-checklist.md`（51） | 消す（依頼者の決定 13。行き先の表は S2、削除は S12） | 読む側が旧 `SKILL.md` の「`references/` の表」の 1 行だけ |
 
-`doc-kinds`（595 行）は 1 ファイル 1 原則に収まるかを S2 で確かめる。`prd-and-spec.md` は §1〜§11 の節に分かれ、節ごとに読む役が違う（`agent-contracts.md` が §5・§7・§11.7 を引く）。節ごとの読み手が分かれるなら、節ごとに複数の原則に割る（未確認の前提の 9）。
+S2 で複製するのは原則の 10 ファイルだけ（`tests/loom-doc-principles.test.mjs` が、旧 14 ファイルが全て複製か担当の S に振られていること、複製の本文が旧と同じ（名前の置き換えと下の 2 か所の追加を除く）ことを検査する）。残る 4 つは行き先が未作成のスキル・playbook・公開済みの retro なので、担当の S だけを固定して置かない。front matter（`use_when`・`readers`）の検査は `plugins/loom/skills/loom/scripts/doc-principles.mjs`（索引を組む側が同じ読み取りを使う）。
 
-`check_unlinked_prose.py`（94 行）は、読む側が `quality-checklist.md` の項目 12 だけ（`quality-checklist.md:24,29`）。両方を消す。#12 の較正の知見（候補の 89% が偽陽性で、過剰なのは反復される定型句だけ）は `req-writing.md` の「冗長な記述」の節（旧 §7）に 1 段落で移す。消す前に、`quality-checklist.md` の 12 項目の全てに行き先（doc_check の検査・audit の観点・原則の本文）があることを S2 で表にして確かめる。
+**複製に残る旧 prd-spec 固有の参照の書き換えは、参照先を作る S が持つ。** 複製の本文は旧と同じに保つので、次の参照が 10 ファイルに残る。S2 のテストは `doc-principles/<名前>.md` の参照だけを見るので、これらは拾わない。
+
+| 残る参照 | 置かれたファイル | 書き換える S |
+|---|---|---|
+| `scripts/doc_check.mjs` の呼び出し（`plan`・`index`・`put`・`questions`・`answers`・`report` と `ST-*` の名前） | `citation`・`req-writing`・`trace-ids`・`doc-split`・`doc-kinds`・`doc-structure`・`domain-check`・`io-example` | その検査を移す S（plan は S3、questions・answers は S6、put・index・report と `ST-*` は S7、S9 で通しを確かめる） |
+| `schemas/role-map.md`（`req-writing.md`。移行で消すと決めたもの）・`schemas/agent-contracts.md` | `req-writing`・`doc-structure`・`domain-check`・`question-policy`・`trace-ids` | 起草を持つ S7 と、役の契約を持つ S3〜S8。置き換え先が決まらないものは S12 で消す前に洗い出す |
+| `prd-spec.js` の返り値（`open_tbd`） | `trace-ids` | S9（`author` の返り値と INDEX の「未解決」） |
+| `workflow-io` §3 | `io-example` | S3〜S9（行き先のスキルの `references/`） |
+| `[SKILL_DIR]`・`SKILL.md` | `fixed-premises`・`io-example`・`trace-ids` | S3・S9 |
+
+S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`scripts/doc_check.mjs`・`[SKILL_DIR]`・`prd-spec.js`・`workflow-io`・`role-map.md` が 1 つも残らないことを検査で確かめる（S12 の完了の確認に足す）。
+
+**`doc-kinds` は 1 原則のまま 1 ファイルに置く（前提 9 の確認）。** 節ごとの読み手は分かれる（§4・§5・§7 は draft と audit の implementer、§11.1 は triage・flow・draft と grounding、§11.4 は triage・settle・draft と implementer、§11.7 は cross-doc、§10 は citation と組）。それでも割らない。理由は 3 つ。(1) 役は元から節だけを読む（350 行を超えるファイルを全体で Read しない規約。`agent-contracts.md` の「`references/` は指された節だけを読む」）ので、595 行を全部読むことは起きない。(2) 節の番号が外から引かれている: 旧の役の指示・契約・`doc_check` のメッセージが §4・§5・§7・§11.1〜§11.7 を 50 行余り（節を指すもの 47 行）で引き、割ると番号が変わって全て書き換える。(3) §11 は「要求文書と仕様書の線」の正本で、読み手が重ならない節の塊は §1・§2・§3・§6・§8・§9 と §11.3・§11.5・§11.6・§11.8（どの役の指示・契約からも直接は引かれない背景）だけで、割る単位にならない。代わりに `doc-kinds.md` の先頭に「節ごとの読む役」の表を足した（`doc-kinds.md` への追加はこの表だけ。節を引く側が何の判定にどの節を読むかが分かる）。`document-structure.md`（450 行）も 350 行を超えるが、同じ規約で節単位に読まれるので割らない。割る判断が変わるのは、節単位の読みが守られない実測が出たときだけ。
+
+`check_unlinked_prose.py`（94 行）は、読む側が `quality-checklist.md` の項目 12 だけ（本文の項目 12 の判定方法と、その表の下の補助の段落）。両方を消す（S12）。#12 の較正の知見（候補の 89% が偽陽性で、過剰なのは反復される定型句だけ）は、S2 で `req-writing.md` の §7 に項目「冗長な記述の見分け」として 1 段落で移した（旧 §7 に「冗長な記述」という見出しは無いので、項目として足した。消す script は名指ししない）。
+
+**`quality-checklist.md` の項目の数。** 設計の初版は「12 項目」と書いたが、本表は #1〜#14 で、#12 の後ろに空行があって表が切れて見えるだけである。そのほかに仕様書側の S1〜S6 がある。行き先の表は全 20 項目で作る（12 だけで作ると、S12 で消したとき #13・#14・S1〜S6 の行き先が無くなる）。
+
+### quality-checklist の項目の行き先
+
+行き先の種別は 3 つ。**静的な検査**は `draft` の `scripts/` の `doc`（旧 `doc_check doc` の `ST-*`）、**audit の観点**は implementer・grounding・cross-doc の `procedure`（S8）、**原則の本文**は `doc-principles/`。「旧の機械検査」は、旧が「機械」と書いていた項目に `doc_check.mjs` の実在する検査があるかを `grep` で確かめた結果。
+
+| # | 項目 | 行き先 | 旧の機械検査 |
+|---|---|---|---|
+| 1 | 全要求文が 4 語尾のいずれかで終わる | 静的な検査 `ST-MODAL-`、原則 `req-writing.md` §1 | 有（`ST-MODAL-`） |
+| 2 | 禁止曖昧語が 0 件 | 静的な検査 `ST-AMBIGUOUS-`、原則 `req-writing.md` §2 | 有（`ST-AMBIGUOUS-`） |
+| 3 | 条件付き要求文が EARS 5 パターンに一致する | 原則 `req-writing.md` §2.5、audit の implementer（「複数の解釈が成り立つ」） | 無（旧も目視） |
+| 4 | 数量に単位・境界・上下限・超過時挙動の 4 点 | 原則 `req-writing.md` §2.6、audit の implementer | 無（旧も目視） |
+| 5 | 全項目に ID があり、仕様項目→要求 ID の紐付けが 100% | 静的な検査 `ST-ORPHAN-REQ-`・`ST-ORPHAN-SPEC-`・`ST-DANGLING-`、原則 `trace-ids.md` §1–3、audit の cross-doc（紐付けの意味） | 有 |
+| 6 | 要求文書に仕様書へ回すもの・内部の実現の選択が無い | 原則 `doc-kinds.md` §11・§5、audit の implementer（要求文書の問い、§11.4 の順） | 無（旧も目視） |
+| 7 | スコープ外の節が非空 | 原則 `doc-structure.md` §1、audit の cross-doc（必須の欠け） | **無**（旧は「機械（見出し照合）」と書くが検査が無い。静的な検査にするかは S7 で決める） |
+| 8 | 全要求に trace の根拠があり、引用が実在し、認められた根拠原本以外の出所が無い | 静的な検査 `ST-NO-EVIDENCE-`・`ST-REQ-NO-ORIGIN-`、audit の grounding、原則 `question-policy.md`・`fixed-premises.md`・`doc-kinds.md` §11.1 | 有 |
+| 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「見出し照合」と書くだけで、`doc_check` に検査が無い。S7 で決める） |
+| 10 | 本文が規範だけで、決まっていない論点は保持規則の形 | 静的な検査 `ST-NON-NORMATIVE-`、原則 `doc-structure.md` §4 | 有 |
+| 11 | 改修案件で、保持すべき既存挙動が明示されている | 原則 `req-writing.md` §7（本文のみ。audit の観点に直接の行が無い。足すかは S8 で決める） | 無（旧も目視） |
+| 12 | 期待挙動を規定しない冗長記述が無い | 原則 `req-writing.md` §7「冗長な記述の見分け」（較正の知見）、audit の implementer（`relax`）。script は消す（S12） | 補助の script のみ。失格にしない |
+| 13 | 文脈ゼロの読者が各要求文を一意に解釈できる | 原則 `req-writing.md`、audit の implementer（「複数の解釈が成り立つ」「用語が定義されていない」） | 無（旧も目視） |
+| 14 | 内容が文書の定義した価値と整合する | 原則 `doc-kinds.md` §4、audit の implementer（項目自身の目的に対する過不足） | 無（旧も目視） |
+| S1 | 各仕様項目に検証方法が明記されている | 原則 `req-writing.md` §8、audit の cross-doc（紐付けの意味。検証方法が分かる形か） | **無**（旧は「機械（表と突合）」と書くが検査が無い。S7 で決める） |
+| S2 | 定義した全入力に invalid 時の応答 | 原則 `req-writing.md` §8、audit の implementer（分岐が足りない） | 無（旧も目視） |
+| S3 | 状態×イベントの未定義の組が 0 または明記 | 静的な検査 `ST-STATE-`、原則 `doc-structure.md` §6 | 有 |
+| S4 | 外部境界ごとにインタフェース記述 | 原則 `req-writing.md` §8、audit の implementer（前提の形が無い） | 無（旧も目視） |
+| S5 | 仕様書にコード・擬似コード・特定実装の指定が無い | 原則 `doc-kinds.md` §5（上限）、audit の implementer（書きすぎは `relax`） | 無（旧も目視） |
+| S6 | 残った未確定事項が返り値側にだけあり、解消条件を持つ | 静的な検査 `ST-TBD-NORESOLVE-`、原則 `trace-ids.md` §4 | 有 |
+
+表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。静的な検査にするか観点に足すかは、検査を持つ S7（draft）と S8（audit）で決める。
+
+「採点の規律」の節（四値 pass・fail・not-applicable・not-checked と、引用の無い fail を受け取らない、採点の材料に W の記録を含める）は項目でなく採点者への指示である。行き先は、新しい設計では audit の指摘の形（根拠の段と主張の種類。`out/audit` の契約）と `not_checked` の別配列（旧 `agent-contracts.md` の `ST-NOTCHECKED-`）が同じ役を持つので、複製しない。
 
 呼ばれ方。役の起動プロンプトが原則名を挙げ、役はその原則だけを読む。報告に、適用した原則名と、それで変わった判断を対で書かせる（#268 の 1。「読まずに適用したことにする」の防止）。本文は写さない。loom の `SKILL.md` の索引は、scripts が組んだ表（原則名・1 行の用途・読む役）を載せる。索引の本文を手で保たず、`doc-principles/` の front matter から導くので、原則の追加で索引が古くならない。
 
@@ -802,7 +849,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | S | 目的 | 完了の確認 |
 |---|---|---|
 | S1 | ledger の workspace API（所有を強制する put・del・backup・restore・stash・unstash・sha・view）と、問いの契約の種類の一覧を足す | `workspace.test.mjs`（新）と INV の検査 |
-| S2 | 原則の複製（`doc-principles/`、14 ファイルの行き先。旧 `references/` は S12 まで残す）。`doc-kinds` が 1 原則に収まるかを確かめる | 原則の front matter の検査、`quality-checklist.md` の 12 項目の行き先の表 |
+| S2 | 原則の複製（`doc-principles/`、14 ファイルの行き先。旧 `references/` は S12 まで残す）。`doc-kinds` が 1 原則に収まるかを確かめる | 原則の front matter の検査、`quality-checklist.md` の全 20 項目（#1〜#14・S1〜S6）の行き先の表 |
 | S3 | `triage`（intake、plan の検査、precedent の Node 化）と `TRIAGE*` の登録 | `triage.test.mjs`（新） |
 | S4 | `flow`（flow の波、`check`・`begin`、`FIXERS_BY_CODE`・lintOnce の移し先）と `FLOW*` の登録 | `flow.test.mjs`（新）、符号ごとの行き先の fixture |
 | S5 | probe の拡張（問いの契約の種類の一覧を `loadQuery` が引く。verdict の閉集合） | `probe` のテスト |
@@ -825,7 +872,7 @@ Python を Node に移す理由は、読む契約を ledger の `readContract` �
 | 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で probe の `units` の path の制約を読む |
 | 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
 | 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で保存形と `agent-contracts.md` の `O-` の使われ方を grep する |
-| 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で節ごとの読み手を確かめる |
+| 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で確かめ済み: 1 ファイルのまま割らない（[原則の単位](#原則の単位)。節単位に読まれ、節の番号が 50 行余りで引かれる）。節ごとの読む役の表を足した |
 | 10 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
 | 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |
 | 12 | 起動数の実測値。特に 1 周の resolver の 1 体で未裁定の全項目を処理できる大きさ | S11 |
