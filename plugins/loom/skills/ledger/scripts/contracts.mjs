@@ -449,6 +449,30 @@ export const EXPERIMENT_RESULTS_SCHEMA = obj({
   results: list(obj({ id: text, status: { type: 'string', enum: ['decided', 'undecided'] }, option: orNull(text), observed: str, summary: text, evidence: EXPERIMENT_EVIDENCE })),
 })
 
+// loom の報告の形（loom の references/design.md「報告の形（#334）」）。項の種類・状態の閉集合と必須の欄をここに置く。
+export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent'])
+export const ASKED_STATES = Object.freeze(['met', 'unmet', 'unverified', 'pending'])
+export const REPORT_ASKED = obj({ id: text, kind: { type: 'string', enum: ['goal', ...Object.keys(CRITERION_KINDS)] }, text, state: { type: 'string', enum: [...ASKED_STATES] }, result: text })
+export const REPORT_ACTION = obj({
+  id: text,
+  kind: { type: 'string', enum: [...REPORT_ACTION_KINDS] },
+  blocking: bool,
+  ask: text,
+  recommendation: text,
+  has_recommendation: bool,
+  impact: text,
+  evidence: text,
+  risk: text,
+  answer_with: text,
+})
+export const REPORT_SCHEMA = obj({
+  stop: { type: 'string', enum: ['complete', 'needs_input', 'blocked', 'limit'] },
+  headline: text,
+  asked: list(REPORT_ASKED),
+  actions: list(REPORT_ACTION),
+  disclosures: list(text),
+})
+
 export const LOOM_STATUS_SCHEMA = statusSchema({
   mode: { type: 'string', enum: ['create', 'update', 'review', 'plan'] },
   cycle_limit: { type: 'int', min: 1 },
@@ -462,7 +486,9 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
   notes: list(str),
   // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
   experiments: list(EXPERIMENT_ANSWER),
-}, ['experiments'])
+  // 停止しているときの報告（組み立ては loom の scripts。#334）。
+  report: REPORT_SCHEMA,
+}, ['experiments', 'report'])
 
 // GitHub の repo の <owner>/<name> の形。issue の契約の repo、issue の --repo、loom の plan の --issue-repo はこの 1 つで照らす（S12 の 4）。
 export const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/

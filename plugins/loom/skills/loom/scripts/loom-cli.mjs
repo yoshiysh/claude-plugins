@@ -9,6 +9,7 @@ import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
 } from './loom-core.mjs'
+import { buildReport } from './loom-report.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 
@@ -395,6 +396,7 @@ function cmdNext(o) {
       }
       if (d.action === 'stop') {
         L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
+        L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap) })
         persist(H, L, snap, d.unverified || [])
         return {
           ok: true,
@@ -410,6 +412,7 @@ function cmdNext(o) {
           ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
           skipped_audits: skippedAudits(L),
           agents_total: totalAgents(snap),
+          report: L.report,
         }
       }
       if (d.action === 'rework') {

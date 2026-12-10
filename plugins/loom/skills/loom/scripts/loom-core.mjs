@@ -443,9 +443,17 @@ function numericNotes(L, snap) {
 // retro の再発を止める提案（routes.json の prevent）。当てず、報告に載せるだけ（利用者が採るか決める。#332）。
 export const preventNotes = (routesDoc) => arr(routesDoc && routesDoc.prevent).map((p) =>
   `再発を止める提案（${p.level}。出来事 ${p.event_id}、同じ原因の過去の差し戻し ${p.recurrences} 回）: ${p.proposal}${p.cheap_signal ? `。安く常に出す信号: ${p.cheap_signal}` : ''}`)
-const reportNotes = (L, snap) => [
+// 症状が起きないまま受け入れた再現の基準の開示（SKILL.md「未再現」。受け入れは answer・dismiss のどちらも数える）。
+function unreproducedNotes(L, snap) {
+  if (L.mode !== 'update') return []
+  return symptomState(snap.goal, snap.verifyStatus).unreproduced
+    .filter((c) => answered(L, symptomItemId(c, snap.goal.version)))
+    .map((c) => `再現の基準 ${c} は症状が起きないまま進めた（未再現）`)
+}
+export const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
   ...skippedSymptomNotes(L, snap),
+  ...unreproducedNotes(L, snap),
   ...numericNotes(L, snap),
   ...experimentNotes(snap),
   ...preventNotes(snap.retroRoutes),
@@ -813,6 +821,7 @@ export function buildStatus(L, snap0, unverified = []) {
     skipped_audits: skippedAudits(L),
     unverified,
     experiments: arr(snap.designStatus && snap.designStatus.experiment_answers),
+    ...(L.stopped && L.report ? { report: L.report } : {}),
     notes: [...arr(L.notes), ...(L.stopped && L.stopped.stop === 'complete' && (L.mode === 'create' || L.mode === 'update') ? reportNotes(L, snap) : [])],
   }
 }
