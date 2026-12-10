@@ -157,7 +157,8 @@ test('静的な対: 観点の seeds がそのまま指摘の principles に写�
   assert.deepEqual(principlesOfFinding({ lens: 'L1' }, lens), lens.seeds)
   assert.deepEqual(principlesOfFinding({ lens: 'L1', principle: 'a-r', changed: '指摘で変わった' }, lens), [{ principle: 'a-r', changed: '指摘で変わった' }])
   assert.deepEqual(principlesOfFinding({ lens: 'L2' }, undefined), [])
-  assert.equal(typeof factsOf, 'function')
+  const fact = factsOf({ id: 'U1', path: 'a.md', file: 'a.md', start: 1, end: 2 }, 'R1', { findings: [{ lens: 'L1', claim: 'c', quote: 'q' }] }, [lens])[0]
+  assert.deepEqual(fact.principles, lens.seeds) // factsOf が観点の seeds を静的に写す
 })
 
 test('通し: 読んだ原則を観点の種にした指摘は status の findings に principles の対で出る', async (t) => {
@@ -263,4 +264,17 @@ test('--lenses の観点は seeds を持てない（読みの関門を通らず�
   const r = setup(t, { args: ['--lenses', f] }).r
   assert.equal(r.code, 2)
   assert.match(JSON.stringify(r), /seeds を持てない/)
+})
+
+test('principle: 計画の段でない段（unit_verify）の worker は読めず、段の理由で拒まれる', async (t) => {
+  withDir(t, putDir(t, { 'alpha-rule': file('甲のとき') }))
+  const s = setup(t)
+  let r = null
+  await s.drive({
+    plan: ({ inputs }) => defaultPlan(inputs),
+    unit_verify: ({ inputs, claim }) => { r ??= readP(claim, 'alpha-rule'); return defaultUnitVerify(inputs) },
+  }, { maxSteps: 2 })
+  assert.ok(r, 'unit_verify の段に届いた')
+  assert.equal(r.code, 2)
+  assert.match(JSON.stringify(r), /計画の段だけ/)
 })

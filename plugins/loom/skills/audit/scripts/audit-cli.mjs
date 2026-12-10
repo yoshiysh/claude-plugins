@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, quoteProblem, readContract, sq, submitCmd,
+  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -595,9 +595,7 @@ function cmdPrinciple(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     const P = L.pending
-    if (!P) throw fail(`開いた呼び出しが無い（呼び出し ${call} は閉じた。worker を終える）`)
-    if (call !== P.call_id) throw fail(`呼び出しが違う: 今は ${P.call_id}、受け取ったのは ${call}（前の呼び出しは閉じた。worker を終える）`)
-    if (!(P.workers || []).some((x) => x.id === worker)) throw fail(`この呼び出しの workers に無い worker: ${worker}`)
+    try { pendingWorker(P, { call, worker }) } catch (e) { throw fail(e.message) }
     if (P.step !== 'plan') throw fail(`原則を読めるのは計画の段だけ（今は ${P.step}）`)
     const r = principleBody(loadPrinciples(), name)
     if (!r.ok) throw fail(r.reason)

@@ -4,7 +4,7 @@ import { makeWorkspace } from './workspace.mjs'
 import { LedgerError, checkRel, contentHash, makeStore, readLatestOwn } from './store.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
-  outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource,
+  outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
 import { CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
@@ -197,7 +197,7 @@ export function numericAfterState(goal, status) {
 }
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
-  waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource,
+  waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource, pendingWorker,
   canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, UNCERTAINTY,
 }
 
@@ -209,7 +209,7 @@ export const SURFACE = Object.freeze({
   pure: Object.freeze([
     'goalVerified', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
-    'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
+    'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
   ]),

@@ -30,10 +30,7 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/loom-audit-principles/c
 ## 探索の範囲とモデルの外
 
 - 原則は索引に 2 つと索引に無い名前 1 つ、波は 2、worker は 1。種は名前の部分集合の全て。
-- モデルの外: 原則の本文の中身と `changed` の妥当性（機械で確かめられない）、観点の指紋 `lens_set` に種が入らないこと、名寄せした指摘の対の重複排除（`principles.test.mjs`）、原則ファイルの形の検査（`principles.test.mjs`）、起動数が増えないこと（`principles.test.mjs`）。
-
-## モデルの外（その 2）
-
+- モデルの外: 原則の本文の中身と `changed` の妥当性（機械で確かめられない）、観点の指紋 `lensSetVersion` に種が入らないこと、名寄せした指摘の対の重複排除（`principles.test.mjs`）、原則ファイルの形の検査（`principles.test.mjs`）、起動数が増えないこと（`principles.test.mjs`）。
 - worker と call の次元は持たない（1 つに畳む）。別 worker・別 call の拒否は `principles.test.mjs` の通しのテストで照らす。
 - 観点ごとの seeds は 1 つの集合に畳む。「その観点の seeds に限る」は `checkFileResult` の単体テストで照らす。
 - `FullReviewNoPair`・`ReadsOnlyInPlan` はガードを不変条件に書き直したもので、変異（`fullreviewpair`・`readanystep`）で実装側のガードが外れたときに落ちることを見るための置き場である。意味のある検査は主に `noreset`・`noreadcheck`・`readany`。

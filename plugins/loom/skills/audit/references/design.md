@@ -125,7 +125,7 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 
 ### 計画の観点の種
 
-計画の観点は任意の `seeds`（`{ principle, changed }` の列）を持てる。`principle` は索引にある名前で、今の波の同じ worker が `principle` コマンドで読んだものに限る。`changed` はその原則を当てて観点の手順や目的がどう変わったかの 1 文。重複・未知のキー・空の `changed`・索引に無い名前・この波で読んでいない名前は、どれか 1 つでも当たれば計画の `submit` が拒む（`checkPlan` の `checkSeeds`）。`seeds` は `lens_set` の指紋にも観点の検証の鍵（`unitKey`）にも入れない（観点の手順だけが同一性なので、原則だけが変わっても読みは持ち越し、検証の波も開かない。限界）。利用者の観点（`--lenses`）は `seeds` を持てず、`init`・`reframe` が拒む。
+計画の観点は任意の `seeds`（`{ principle, changed }` の列）を持てる。`principle` は索引にある名前で、今の波の同じ worker が `principle` コマンドで読んだものに限る。`changed` はその原則を当てて観点の手順や目的がどう変わったかの 1 文。重複・未知のキー・空の `changed`・索引に無い名前・この波で読んでいない名前は、どれか 1 つでも当たれば計画の `submit` が拒む（`checkPlan` の `checkSeeds`）。`seeds` は観点の指紋（`lensSetVersion`）にも観点の検証の鍵（`unitKey`）にも入れない（観点の手順だけが同一性なので、原則だけが変わっても読みは持ち越し、検証の波も開かない。限界）。利用者の観点（`--lenses`）は `seeds` を持てず、`init`・`reframe` が拒む。
 
 ### ファイルの段の指摘
 
