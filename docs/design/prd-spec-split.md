@@ -119,7 +119,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 | intake・flowFramer・resolver・writer | 要する | `triage`・`flow`・`settle`・`draft` |
 | resolver-verifier | 要する（独立した確認） | probe（[probe への結合](#probe-への結合)） |
 | implementer・grounding・crossDoc | 要する（固定した観点の監査） | audit（[audit への結合](#audit-への結合)） |
-| flowCheck（`ROLE_OPTS` の `flowCheck`, `prd-spec.js:27-37`） | 要さない。Workflow が CLI を実行できないので、コマンドを走らせて stdout を写すために起動していた（`prd-spec.js:23-26` のコメント、`independentFlow` 1665–1692） | 役をやめる。CLI を loom の `next`（mode `author`）か各スキルの SKILL.md の手順が、書いた役と別のプロセスで実行する |
+| flowCheck（`ROLE_OPTS` の `flowCheck`, `prd-spec.js:27-37`） | 要さない。Workflow が CLI を実行できないので、コマンドを走らせて stdout を写すために起動していた（`prd-spec.js:23-26` のコメント、`independentFlow` 1665–1692） | 役をやめる。CLI は各スキルの SKILL.md の手順（司令塔）が、書いた役と別のプロセスで実行する。loom の `next`（mode `author`）は次の段を返すだけで、CLI を実行しない |
 | `doc_check.mjs` の 25 モードと単体の検査 | 要さない | [静的な処理の置き場](#静的な処理の置き場) |
 | telemetry・選別 | 要さない | retro の `scripts/` |
 
@@ -135,7 +135,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 
 周は 2 つの数える器に分かれる。**`settle` の周**は、`settle` の再試行・`flow` の直し・回答のあとの再開・裁定の答えが使う（再試行の辺は全て 1 周を使う）。数える持ち主は `settle`（`SETTLE_STATUS`）で、上限は 2。loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型）。**loom の周**は retro の差し戻しの周で、`L.cycle`（`loom-cli.mjs:134`）が数え、上限は `cycleLimit`（`loom-core.mjs:125-126`）の `max_cycles` = 2（`loom-core.mjs:12`）。上限に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まり、利用者が `answer` すれば延長される（延長はモデルの外）。初回の通しはどちらの周も使わない。初回の通しは、前段（`triage` → `goal` → 初稿の `flow`）と、続く `settle` → probe → `flow`（要るときだけ）→ `draft` → audit → retro。`settle` の周が上限に達してなお辺が要るときは `needs_input`（`cycle_limit`）で止まる（`loom.md:337`。残りを hold に変えて続けない。モデルはこの停止を再開できないものとして置く）。
 
-**前段の波の起こし直し（周を使わない）。** 前段の波（`triage`・初稿の `flow`）は、波の外の CLI の検査が落ちたら、mode `author` の並びが同じ波を起こし直す。上限は `MAX_CHECK_REWORK`（3。`prd-spec.js:55`）で、超えたら `needs_input`（`check_rework`）。この起こし直しは周を使わないが、起動数には数える（[起動数](#起動数)）。モデルの `Triage`・`Flow0` が、検査落ちの再起動を `MaxCheckRework` まで選べる。
+**前段の波の起こし直し（周を使わない）。** 前段の波（`triage`・初稿の `flow`）は、波の外の CLI の検査が落ちたら、司令塔が SKILL.md の手順で同じ波を起こし直す（mode `author` の並びは同じ段を返す）。上限は `MAX_CHECK_REWORK`（3。`prd-spec.js:55`）で、超えたら `needs_input`（`check_rework`）。この起こし直しは周を使わないが、起動数には数える（[起動数](#起動数)）。モデルの `Triage`・`Flow0` が、検査落ちの再起動を `MaxCheckRework` まで選べる。
 
 | 辺 | 起点 | 呼ぶもの | モデルの遷移 |
 |---|---|---|---|
@@ -298,7 +298,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 
 - 責務: 依頼の仕分け。決定の起票、作る文書の単位（plan）。
 - 読む契約: 無し（loom の `init` の `--request` と過去の run の `TRIAGE_DECISIONS`・`SETTLE_RESOLUTIONS`）。書く契約: `TRIAGE`、`TRIAGE_DECISIONS`、`TRIAGE_STATUS`。
-- 波: intake 1 体。plan の検査（波の外の CLI）が落ちたら loom の `next`（mode `author`）が波を起こし直す。数えるのは `triage` の CLI（`MAX_CHECK_REWORK`）。
+- 波: intake 1 体。plan の検査（波の外の CLI）が落ちたら、司令塔が SKILL.md の手順で波を起こし直す。数えるのは `triage` の CLI（`MAX_CHECK_REWORK`）。
 
 ### flow
 
@@ -391,7 +391,7 @@ INV-3(a)（`contracts.test.mjs:398-435`）は、`loom` 以外の全てのスキ�
 
 - `SETTLE_RESOLUTIONS` は自分の digest（`resolutions_digest`）を持つ。
 - `FLOW_STATUS` は、検査した時点の `flow_digest` と `resolutions_digest` と `decisions_digest` を持つ。`flow` の CLI が書く（書いた役と別のプロセスで、flow を数える）。
-- loom の `next`（mode `author` の並び）は、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` の digest と違えば、`flow` の CLI の静的な再計数（旧 `doc_check flow --rulings`）を流す。波は起動しない。再計数が指摘を返したときだけ、次の周の `flow` の波に反映を回す。一致するまで `draft` も次の `settle` の波も呼ばない。
+- loom の `next`（mode `author` の並び）は、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` の digest と違えば、`flow` の再計数の段を返す。司令塔が SKILL.md の手順で `flow` の CLI の静的な再計数（旧 `doc_check flow --rulings`）を流す（`next` は CLI を実行しない）。波は起動しない。再計数が指摘を返したときだけ、次の周の `flow` の波に反映を回す。一致するまで `draft` も次の `settle` の波も呼ばない。
 - `settle` が probe の答えを取り込むとき、問いの束に載せた `resolutions_digest` が今の台帳と違えば取り込みを拒む。旧 `--expect-resolutions`・`--expect-decisions` の照合（`agent-contracts.md:123,137-139`）と同じ働きを `settle` の CLI が持つ。
 - `draft` は writer が読んだ `resolutions_digest` を `DRAFT_STATUS` に載せ、`draft` の CLI が今の台帳と照らす（旧 `absorbWriter` の `noteIntegrity`, 2606–2608）。
 
@@ -871,7 +871,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **`plan.json` は別ファイルにしない。** `plan` は `TRIAGE` の欄として持ち、`units`・`covers`（閉じた object で書くため `{key, covers}` の配列）・`plan_sha256` を並べる。
 - **`by` の欄は落とした。** 旧の open の `by`（書き手）は INV-3(a)（`by`・`caller` の欄名を契約に置かない）に当たるので持たない。
 - **`PLAN_DOCS` を足した。** 旧 stage1 の「文書のキーの形・固定の文書は単位に入れない・既存文書はどれかの単位に入れる」を plan の検査の符号にした。
-- **`check_rework` の持ち主。** 設計レビューの未解決の指摘（`check_rework` の停止の持ち主。#352 のレビューの MEDIUM）は、triage の CLI が持つ。`ingest` が落ちを数え、`MAX_CHECK_REWORK`（3）を超えたら `needs_input`（`check_rework`）に止める。往復の再起動は loom の `next`（S9）。
+- **`check_rework` の持ち主。** 設計レビューの未解決の指摘（`check_rework` の停止の持ち主。#352 のレビューの MEDIUM）は、triage の CLI が持つ。`ingest` が落ちを数え、`MAX_CHECK_REWORK`（3）を超えたら `needs_input`（`check_rework`）に止める。往復の再起動は司令塔が SKILL.md の手順で行う（`next` は段を返す。S9）。
 - **波の型は簡素にした。** intake は `next` が返す `result` に JSON を 1 つ書き、`ingest` が取り込む。claim・query・submit の形への揃えは S9 で loom の `next` に合わせる。triage の起動を `max_agents_total` に数えるのは S8b（S3 は数えない）。
 - **旧形式の先例は読まない。** `precedent.py` の `convert`（旧 W の変換）は移さない。旧の run の決定は失われると設計も書いている。`SETTLE_RESOLUTIONS` の読み出しは種類を登録する S6 で足す（S3 は `TRIAGE_DECISIONS` だけ）。
 - **loom-core の子の一覧は広げない。** 設計レビューの未解決の指摘（loom-core の子の一覧を広げるか。#352 のレビューの MEDIUM）は S3 の範囲の外（triage は未公開の内部スキルで、router は `plugins/loom/skills` だけを走査する）。
