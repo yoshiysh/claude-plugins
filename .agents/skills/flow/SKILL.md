@@ -57,9 +57,9 @@ lint（`LINT_*`）は止める規則ではなく通知で、閉じた流れに�
 | 種類 | ファイル | 中身 |
 |---|---|---|
 | `FLOW` | `flow.json` | `kinds`・`closure`・`elements`（id・type・kind・label と、型ごとの欄）・`open`（未決。ID は `O-F<n>`）。持てない欄は欄ごと消し、null は書かない |
-| `FLOW_STATUS` | `status.json` | 停止の状態、`flow_digest`・`decisions_digest`、`rewritten`（直前の書き込みで中身が変わった要素の ID）、`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase` |
+| `FLOW_STATUS` | `status.json` | 停止の状態、`flow_digest`・`decisions_digest`、`rewritten`（直前の書き込みで中身が変わった要素の ID）、`resolutions_digest`（S4 では null。S6 で settle が入れる）、`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase` |
 
-要素の型ごとに持てない欄がある（input は `branches`・`inputs`・`cases`・`effect`、step は `branches`・`inputs`・`cases`、decision は `next`・`effect`・`obtain`・`on_fail`・`obtain_source`、output は decision の欄に加えて `branches`・`inputs`・`cases`・`effect`。`may_fail` でなければ `on_fail`、`always` でなければ `obtain_source` も持てない）。持てない欄があれば `FLOW_SHAPE` で差し戻す。
+要素の型ごとに持てない欄がある（input は `branches`・`inputs`・`cases`・`effect`、step は `branches`・`inputs`・`cases`、decision は `next`・`effect`・`obtain`・`on_fail`・`obtain_source`、output は `branches`・`inputs`・`cases`・`effect`・`obtain`・`on_fail`・`obtain_source`。`may_fail` でなければ `on_fail`、`always` でなければ `obtain_source` も持てない）。持てない欄があれば `FLOW_SHAPE` で差し戻す。
 
 ## 役とモデル
 

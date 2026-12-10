@@ -881,7 +881,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 ### S4 で分かったこと（flow）
 
-- **MEDIUM 6（`next` が flow の CLI を走らせるか）。** 走らせない。`flow` の CLI は自己完結（`init`・`begin`・`check`）で、loom の `next`（S9）は `{ skill: 'flow', stage }` を返すだけ、司令塔が SKILL.md の手順で CLI を呼ぶ。loom の scripts は ledger の `api.mjs` だけを import し（INV-1）、conductor は成果物を書かない（INV-2）。[検査の置き場](#検査の置き場)・[制御の持ち主](#制御の持ち主)を直した。
+- **MEDIUM 6（`next` が flow の CLI を走らせるか）。** 走らせない。`flow` の CLI は自己完結（`init`・`begin`・`check`）で、loom の `next`（S9）は `{ skill: 'flow', stage }` を返すだけ、司令塔が SKILL.md の手順で CLI を呼ぶ。loom の scripts は ledger の `api.mjs` だけを import し（INV-1）、conductor は成果物を書かない（`loom.md` の「minimal router」）。[検査の置き場](#検査の置き場)・[制御の持ち主](#制御の持ち主)を直した。
 - **MEDIUM 2（非再開の停止、flow の分）。** `check_rework` と `unknown_code` はどちらも再開できない。`FLOW_STATUS.stopped` に `needs_input` と `cause` を書くのは flow の CLI で、再開の可否は `scripts/flow-core.mjs` の閉じた表 `CAUSES` が持つ。`statusSchema`（共有）は変えない。回復は `init` からやり直す（`unknown_code` は符号の表と文面を直してから）。停止規則の表の持ち主を、状態を持たない mode `author` から flow の CLI に直した。`check_rework` は落ちた `check` ごとに数える。周の勘定は settle（S6）と loom（S9）。
 - **前提 2（3a・3a' の書き込みを flowFramer が賄えるか）。** 純関数の水準で確かめた。fixture は出典の差し替え（`{open}` → `{decision}`）・判断の値と枝と case の追加・`obtain` を `may_fail` に切り替えて持てなくなる `obtain_source` を欄ごと消す・要素の追加と削除。どれも書き換えた要素だけが `rewritten` に入り（削除した要素は入らない）、指摘は 0 になる。`null` を送って消す旧の put の流儀は新では受けず、欄が無いことが「消した」状態。崩れなかった。
 - **`O-F<n>` の形。** `flow` の open の ID は `O-F<数字>`。形の検査は CLI（`O-T` の triage と同じ置き場）で、外れた結果は拒む（終了コード 2、回数に数えない）。契約のスキーマにも同じ形を置いた。
