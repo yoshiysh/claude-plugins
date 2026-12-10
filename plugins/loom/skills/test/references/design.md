@@ -425,7 +425,7 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 | 再現のファイルが修正の後に通るか（同じ再現で直ったか） | verify の scripts | `after` の対象を `pins` ∪ `repros` に広げる。1 つずつ流し、落ちたら #327 と同じく実装の層へ差し戻す |
 | 修正の後に通った記録が今の実装のものか | loom の scripts | `reproGreenGaps`（今の `impl_key` の `after`）。complete の前に照らす |
 | 症状が起きなかった基準の扱い | 利用者 | loom の `needs_input`（`symptom:<基準>:<goal の版>`）。dismiss（answer も同じ）で未再現として受け入れる。受け入れなければ新しい stateDir でやり直す |
-| 未再現の開示 | loom の scripts | complete の報告の `notes` に `未再現: <基準>`、verify の `unseen` に入れる |
+| 未再現の開示 | verify の scripts が `unseen` に入れ、loom の scripts が報告の `notes` へ転記する | `unseen` の `what` が基準、`why` の先頭が `未再現:`。`notes` には `verify の確かめていないもの: <基準>: 未再現: …` の 1 行で出る |
 
 役は足さない。`symptom` の実行役は update で再現の基準があるときだけ 1 体（基準が複数でも 1 体が全てを担当する。#326 以前の `repro` の段と同じ）で、L1 の見積もり（loom.md「起動数への影響」の「設計の前の実行」の行）の範囲に収まる。再現のファイルの `before` は #326 の `1 + |T|` に含まれ、`after` は `1 + |pins ∪ repros|` 回になる。
 
@@ -467,7 +467,7 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 
 - `symptom` の段：mode `symptom` の台帳が、goal の `kind: 'repro'` の基準を再現キューへ足す（`symptom` コマンド、または `init --mode symptom`）。claim・query・submit は `repro` の段と同じ。実行役の手引きに「`finding.origin` が `symptom` のとき、`claim` は依頼の症状で、今の実装で起きるかを確かめる。起きなければ引き金の合成・条件の絞り込み・計測を試してから `not_reproduced`」を足す。
 - `after`：対象を `pins` ∪ `repros` にする。`before` の期待は変えない（`repros` は `T` のファイルなので `code !== 0` が `ok: true`）。
-- `statusOf`：`symptom` の行を出し、`repro` の行からは `origin: 'symptom'` を外す。`unseen` に、未再現の `symptom` の項目を `未再現: <基準>` で入れる。
+- `statusOf`：`symptom` の行を出し、`repro` の行からは `origin: 'symptom'` を外す。`unseen` に、未再現の `symptom` の項目を `what` を基準、`why` の先頭を `未再現:` として入れる（loom が `notes` に `verify の確かめていないもの: <基準>: 未再現: …` として転記する）。
 - `ledgerProblems`：mode の閉集合に `symptom` を足す。
 
 ### loom の変更
@@ -477,8 +477,8 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 | 7 の後（baseline の後）、8 の前（design の前） | `update`・実行する run・goal に再現の基準があり、いずれかの基準で今の goal の版の `symptom` の行が無い | verify の mode `symptom` を呼ぶ |
 | その直後 | 再現の基準が `reproduced` で、テストの argv が無い | `blocked`（`cause: 'repro_without_test'`）。design より前に止める |
 | その直後 | 再現の基準が `not_reproduced`・`not_applicable` で、受け入れの答えが無い | `symptom_halt`（`needs_input`。項目の id は `symptom:<基準>:<goal の版>`） |
-| 10.6（`pinGaps` の隣） | `reproduced` の基準の再現のファイルのうち、今の中身の「修正の前に落ちた」記録（`before` の行 `ok === true` で hash が今の test の契約と同じ）が無いもの | `blocked`（`cause: 'repro_not_red'`）。症状を示さないテストでは進めない |
-| complete の直前 | 再現のファイルのうち、今の実装の「修正の後に通った」記録（`after.key` が `impl_key`、行 `ok === true`、hash が今のもの）が無いもの | `blocked`（`cause: 'repro_not_green'`） |
+| 10.7（`pinGaps`（10.6）の次） | `reproduced` の基準の再現のファイルのうち、今の中身の「修正の前に落ちた」記録（`before` の行 `ok === true` で hash が今の test の契約と同じ）が無いもの | `blocked`（`cause: 'repro_not_red'`）。症状を示さないテストでは進めない |
+| 12.6（`pin_mutants_halt`（12.5）の後、`audit(impl)` の前） | 再現のファイルのうち、今の実装の「修正の後に通った」記録（`after.key` が `impl_key`、行 `ok === true`、hash が今のもの）が無いもの | `blocked`（`cause: 'repro_not_green'`） |
 | `verifyHasFailure` | `after` の行の `ok === false` | 変えない。再現のファイルは `after` の対象なので、直らない変更は retro を経て実装へ差し戻される（「効くかもしれない」変更の差し戻し） |
 
 create（既存の実装が無い）は `symptom` を流さず、`reproduced` の基準を持たない。update の `--no-exec` も症状の段を流さないので、報告の notes に「--no-exec のため症状を流していない（修正の前後で同じ再現を示していない）」を残す。create の goal に再現の基準があっても、`reproIds` は空（verify の契約が無いか `symptom` が空）なので再現のファイルの役割は割り当てず、報告の `notes` に create では症状の段を流さないことを残す。review・plan は `symptom` を流さない。
