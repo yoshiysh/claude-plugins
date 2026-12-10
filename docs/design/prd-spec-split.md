@@ -202,7 +202,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 | 反映の周の枯渇で止まる（1987–1989） | 反映も `settle` の周で、`settle` の周の上限（2）で `needs_input`（`cycle_limit`）。差し戻しは loom の `max_cycles`（2）で `cycles#` の人間判断 | `settle`・loom | `no_settle_limit`・`ask_at_cap`（`D_SettleCyclesBounded`）、`no_limit`（`I5_CyclesBounded`）、`spin`（`I5_Terminates`） |
 | `finalHold` は残りを hold に変えて `blocked` を返す（3016–3060） | 上限で残りがあれば `needs_input`。残りを hold に変えて続けることはしない（残りの一覧は報告に出す） | `settle`・loom | `limit_done`（`I5_DoneMeansAllVerified`・`I6_DoneSavedCurrent`） |
 | probe の `undecided`、答えのファイルが無い停止（`probe-cli.mjs:149-157`） | 不合格と同じに数える（`fails` に足す）。合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。束全体が答え無しなら全項目が未決 | `settle` の CLI | `undecided_pass`（`D_UndecidedNotPass`） |
-| 表に無い符号で止まる（1681–1682） | `needs_input`（`unknown_code`）。再開できない | `flow` の CLI（`FLOW_STATUS.stopped`。mode `author` は状態を持たないので、止めるのは符号を数える CLI） | `unknown_continue`（`I7_UnknownCodeStops`） |
+| 表に無い符号で止まる（旧 `prd-spec.js` の未知の符号の停止） | `needs_input`（`unknown_code`）。再開できない | `flow` の CLI（`FLOW_STATUS.stopped`。mode `author` は状態を持たないので、止めるのは符号を数える CLI） | `unknown_continue`（`I7_UnknownCodeStops`） |
 | 回答の行が欠ければ止まる（`answersUnchecked` 2281–2292） | 欠けた ID を示して同じ停止にとどまる（`gates` は増やさない）。欠けたまま進まない | `settle` の `answer`（audit・goal の `answer` と同じ型。静的に回答の行を数え、欠けた id は拒む） | `resume_partial`（`I8_NoProgressWithoutAnswers`） |
 | audit が上の層・検証不能で進めた版 | 検証不能だけの版は `loom.md:319` に合わせて進める。保存し、検証不能の一覧を報告（`out/loom/status.json`）に載せる。上の層（方針・要求）の確定指摘は retro が `goal`・`human` へ写して止まり、`done` に残らない | loom・`draft`・retro | `unverified_silent`（`D_UnverifiedReported`）、`ignore_goal_route`（`D_UpperNotDone`） |
 | 利用者停止の上限（`MAX_GATES`） | 無くす。質問の停止の数は `settle` の周の上限から導かれる（上限で `needs_input`。質問を hold に変えて続けることはしない） | `settle` | `resume_free`（`I4_GatesBounded`、`StopReturnKeeps`）、`ruling_free`（`StopReturnKeeps`）、`gate_uncounted`（`I4_GateCounted`） |
@@ -303,7 +303,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 ### flow
 
 - 責務: flow.json を作り、閉じる。flow.json を書く唯一のスキル。
-- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`SETTLE_RESOLUTIONS`、`SETTLE_STATUS`。書く契約: `FLOW`、`FLOW_STATUS`。
+- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`（S4 で実装）。`SETTLE_RESOLUTIONS`・`SETTLE_STATUS` は、種類を登録する S6 で足す。書く契約: `FLOW`、`FLOW_STATUS`。
 - 波: flowFramer 1 体（初稿・検査落ちの直し・lint の直し。裁定の反映と組み直しは settle を作る S6 で足す）。初稿は `triage` の後・`settle` の前（`settle` が `FLOW` を読む）。CLI: `init`（triage が complete のとき `FLOW_STATUS` を作る）、`begin`（波の入力: `purpose`・指摘・今の版）、`check`（再計数・符号の行き先 `routes`・書き換えた要素 `rewritten`・lint の控えと戻し・`check_rework` の停止）。
 - 契約: `FLOW` は `kinds`・`closure`・`elements`・`open`（ID は `O-F<n>`。`O-T` と別）を持ち、閉じた object で、持てない欄は欄ごと消す（null は受けない）。型ごとに持てない欄は旧の put の拒否に当たり、新は `check` の静的な検査（`FLOW_SHAPE`）で受ける。
 
@@ -853,7 +853,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S1 | ledger の workspace API（所有を強制する put・del・backup・restore・stash・unstash・sha・view）と、問いの契約の種類の一覧を足す | `workspace.test.mjs`（新）と INV の検査 |
 | S2 | 原則の複製（`doc-principles/`、14 ファイルの行き先。旧 `references/` は S12 まで残す）。`doc-kinds` が 1 原則に収まるかを確かめる | 原則の front matter の検査、`quality-checklist.md` の全 20 項目（#1〜#14・S1〜S6）の行き先の表 |
 | S3 | `triage`（intake、plan の検査、precedent の Node 化）と `TRIAGE*` の登録 | `triage.test.mjs`（新） |
-| S4 | `flow`（flow の波、`check`・`begin`、`FIXERS_BY_CODE`・lintOnce の移し先）と `FLOW*` の登録 | `flow.test.mjs`（新）、符号ごとの行き先の fixture |
+| S4 | `flow`（flow の波、`check`・`begin`、`FIXERS_BY_CODE`・lintOnce の移し先）と `FLOW*` の登録 | `flow.test.mjs`（新。検査・符号ごとの行き先・前提 2 の fixture）、`tests/flow-cli.test.mjs`（新。CLI の流れ。前段 triage の契約を置くので、複数スキルのファイルを読むテストは tests/ に置く INV-1 に従う） |
 | S5 | probe の拡張（問いの契約の種類の一覧を `loadQuery` が引く。verdict の閉集合） | `probe` のテスト |
 | S6 | `settle`（resolver の波、取り込み、項目の状態、`SETTLE_QUERY` の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、停止規則の fixture（TLC の変異に対応） |
 | S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared） | `draft.test.mjs`（新） |
