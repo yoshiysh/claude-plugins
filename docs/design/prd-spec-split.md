@@ -874,6 +874,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **旧形式の先例は読まない。** `precedent.py` の `convert`（旧 W の変換）は移さない。旧の run の決定は失われると設計も書いている。`SETTLE_RESOLUTIONS` の読み出しは種類を登録する S6 で足す（S3 は `TRIAGE_DECISIONS` だけ）。
 - **loom-core の子の一覧は広げない。** 設計レビューの未解決の指摘（loom-core の子の一覧を広げるか。#352 のレビューの MEDIUM）は S3 の範囲の外（triage は未公開の内部スキルで、router は `plugins/loom/skills` だけを走査する）。
 - **旧の数との食い違い。** 旧 `plan` の観点は 10、`MAX_CHECK_REWORK` は 3 で、設計の数と一致した。食い違いは見つからなかった。
+- **旧の写しは S12 まで凍結する（依頼者の決定）。** `triage-core.mjs` の plan の検査・`unitWaves`・`domainAspects` は旧 `doc_check.mjs`・`prd-spec.js` の写しで、S12 まで新旧が並ぶ。その間、旧の該当部分は直さない（修正が要れば新の triage 側で行い、旧は S12 で消す）。照合のテストは置かない。
 - **配置。** `.agents/skills/triage/` に実体、`.claude/skills/triage` に symlink。router・plugin の登録は S12。`LOOM_NAMES`（INV の fixture と `loom-copies.test.mjs`）に `triage` を足した。
 
 ## 未確認の前提
