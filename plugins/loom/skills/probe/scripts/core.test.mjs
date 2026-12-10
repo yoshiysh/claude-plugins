@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   DRY_ROUNDS, RETRO_MAX_ROUNDS, answerOf, checkConfirmResult, checkExamResult, decide, fallbackTextsFor, groupTargetKeys,
-  needsConfirm, newLedger, packExamBatch, settleRound,
+  needsConfirm, newLedger, packExamBatch, settleRound, verdictsProblems,
 } from './probe-core.mjs'
 
 const ROLES = {
@@ -166,4 +166,37 @@ test('checkExamResult: prevention は依頼した意図だけが返せ、形は 
   assert.ok(checkExamResult(it, { ...base, prevention: { ...good, why_not_higher: null } }, read, ['x']).some((x) => x.includes('why_not_higher')))
   assert.ok(checkExamResult(mkIntent('I2'), { ...base, prevention: good }, read, ['x']).some((x) => x.includes('依頼していない')))
   assert.equal(checkExamResult(mkIntent('I2'), base, read, ['x']).length, 0)
+})
+
+// verdict の閉集合（prd-spec-split S5）。閉集合は問いが持ち、probe は形（非空・重複なし・予約語なし）と、判定が集合の中にあることだけを照らす。
+test('verdictsProblems: 既存の呼び手の集合（audit・retro）と settle の集合は問題なし', () => {
+  const sets = [
+    ['keep', 'drop'], ['consistent', 'conflict'], ['satisfied', 'unsatisfied'], ['supported', 'gap'], ['yes', 'no', 'unsure'],
+    ['holds', 'refuted'], ['supported', 'refuted'],
+    ['pass', 'insufficient_grounds', 'value_as_method', 'decidable', 'mapping'],
+  ]
+  for (const s of sets) assert.deepEqual(verdictsProblems(s), [], s.join('・'))
+})
+
+test('verdictsProblems: 空・重複・空文字・文字列でない値・probe の状態名 undecided は閉集合にならない', () => {
+  assert.ok(verdictsProblems([]).some((x) => x.includes('空')))
+  assert.ok(verdictsProblems(['a', 'a']).some((x) => x.includes('重複')))
+  assert.ok(verdictsProblems(['a', '']).length > 0)
+  assert.ok(verdictsProblems(['a', 1]).length > 0)
+  assert.ok(verdictsProblems(['pass', 'undecided']).some((x) => x.includes('undecided')))
+  assert.ok(verdictsProblems('pass').length > 0)
+})
+
+test('checkExamResult: settle の閉集合では集合内の verdict だけ通り、旧 verifier の not_reproduced は集合の外', () => {
+  const read = () => ''
+  const it = mkIntent('I1', { kind: 'resolution_check', verdicts: ['pass', 'insufficient_grounds', 'value_as_method', 'decidable', 'mapping'] })
+  const base = { summary: 's', quote: 'x' }
+  for (const v of it.verdicts) assert.equal(checkExamResult(it, { ...base, verdict: v }, read, ['x']).length, 0, v)
+  assert.ok(checkExamResult(it, { ...base, verdict: 'not_reproduced' }, read, ['x']).some((x) => x.includes('閉集合')))
+  assert.ok(checkExamResult(it, { ...base, verdict: 'undecided' }, read, ['x']).some((x) => x.includes('閉集合')))
+})
+
+test('needsConfirm と groupTargetKeys: finding 以外の閉集合では drop・keep に依らず sample は確認せず、束ねの対象にもしない', () => {
+  assert.equal(needsConfirm({ verify: { mode: 'sample' }, exam: { verdict: 'insufficient_grounds', added_findings: [] } }), false)
+  assert.equal(needsConfirm({ verify: { mode: 'all' }, exam: { verdict: 'insufficient_grounds', added_findings: [] } }), true)
 })

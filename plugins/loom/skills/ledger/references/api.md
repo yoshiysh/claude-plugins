@@ -117,7 +117,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 名前 | 意味 |
 |---|---|
-| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（prd-spec-split の S5 で probe の `loadQuery` が使う。S1 では `loadQuery` を変えない） |
+| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（probe の `loadQuery` がこの一覧を引く。prd-spec-split の S5） |
 | `goalVerified(goal, status) → boolean` | Goal が完了し、契約版が Lean の照合済み版と一致するかを返す |
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |

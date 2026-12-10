@@ -19,7 +19,7 @@ loom の S4（Issue #279）のうち、探索グラフを担うスキル `probe`
 
 ## 探索グラフの流れ
 
-1. `init --state <stateDir> --bundle <id>`（または単独実行の `--query <file>`）で問いの束を読む。`stateDir` 内の契約ファイルは `readContract(stateDir, KIND.PROBE_QUERY, { file })` または `readContract(stateDir, KIND.RETRO_QUERY, { file })` で読み、どちらから読んだかを台帳に記録せず分岐もしない。
+1. `init --state <stateDir> --bundle <id>`（または単独実行の `--query <file>`）で問いの束を読む。`stateDir` 内の契約ファイルは、ledger の `probeQueryKinds()`（`PROBE_QUERY_SCHEMA` を持つ種類の一覧）の順に `readContract(stateDir, KIND[kind], { file })` で引いて読み、持ち主の名前は持たない（問いの持ち主が増えても probe は変わらない）。どの契約から読んだかを台帳に記録せず分岐もしない。同じ file が複数の持ち主にあれば一覧の順で最初のものを読む。
 2. **計画の段（`plan`）**: 問いの束に `intents` が空のときだけ `probe_planner` を起動し、`facts` から仮説・層・見る対象を持つ意図を生成する。`DRY_ROUNDS = 2`（新しい結論が増えない巡の連続上限）または `RETRO_MAX_ROUNDS = 2` で終了。問いに `intents` が既にある場合（audit の全体の段など）は `plan` を起動しない。
 3. **判定の段（`exam`）**: 開いた意図を `lineOf(roles, ['probe_examiner', 'probe_verifier'])`（初期値）から導くバイト上限に収まる束で `probe_examiner` へ渡す。引用は `readable_files` の本文に対して `quoteProblem` で照らし、`readable_files` が空のときは `basis`・`related` の事実の本文（`quote`・`claim`・`locations[].quote`）に対して照らす。1 件も提出せず失敗した 2 件以上の束は試行に数えず手放し、次の束の上限を半分にする（`bundle_cap` 半減）。1 件の束で未提出・照合落ちが `MAX_ATTEMPTS`（2）に達したら `undecided` として閉じて進める。
 4. **確認・束ねの段（`judge`）**: `probe_verifier`（既定で `exam` と別モデル）が、確かめる要否（`verify.mode`: `all` なら全件、`sample` なら `drop` 判定時、`none` は不要）に該当する判定と追加指摘を確認し、全ての意図が閉じて `group.enabled` が真なら確定指摘を根本原因で束ねる（`group.keys` が指定された束ね専用束では `plan` を起動せず束ねだけを実行する。`exam` で新規 `added_findings` が受理された場合は呼び出し側での ID 採番後に束ね直すためこの波の束ねを省く）。確認の引用が本文（または事実の本文）に逐語でなければ拒否せず `unverifiable` として受理する。
@@ -28,3 +28,16 @@ loom の S4（Issue #279）のうち、探索グラフを担うスキル `probe`
 ## 再発を止める提案の依頼（#332）
 
 問いに任意の欄 `prevention_guide`（文字列。呼ぶ側を示さない）を足す。あれば probe は、仮説の意図（`hypothesis`）の手引きにその文を足し、`exam` の役の結果に任意の欄 `prevention`（`{ level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }`）を許す。形は ledger の `preventionProblems` が照らし、`checkExamResult` が不正を問題として返す（その意図は再試行になる。余分な起動は足さない）。`prevention_guide` が無いとき、または仮説でない意図（`premise_check`・audit の意図）に `prevention` が付いたときは拒む。通った `prevention` は答えの契約の判定の欄 `prevention`（任意）に写す。`prevention` は提案であって判定ではないので、`verdict`・確認役（`confirm`）の扱いは変えない。
+
+## verdict の閉集合（prd-spec-split S5）
+
+判定の閉集合は意図ごとに問いが持つ（`intents[].verdicts`）。probe は集合の中身（`keep`・`drop`、`supported`・`refuted`、settle の `pass`・`insufficient_grounds` など）を知らず、領域を持たない（INV-3）。照らすのは次の 2 つだけ。
+
+- 集合の形（`init`。`--bundle`・`--query` の両方）: 空でない・重複がない・非空文字列だけ・probe の状態名 `undecided` を含まない。`undecided` は判定ではなく答えの `undecided` の配列の状態なので、判定の語に使うと混ざる。外れた問いは `init` が拒む（実行の途中で全件が拒まれて `undecided` になるより早く分かる）。
+- 判定が集合の中にあること（`checkExamResult`）。集合の外（たとえば settle の問いに旧 verifier の `not_reproduced`）は拒んで再試行になる。
+
+確認の要否（`verify.mode`）の `sample` は判定 `drop` の有無で決まる（`needsConfirm`）。`drop` を持たない集合の問いは `sample` にしても確認が走らないので、確認が要る問いは `all`、要らない問いは `none` を指定する（settle の問いは `none`・`all` を使う）。束ね（`group.enabled`）と仮説の受理（`isAcceptedHypothesis`）は `finding`・`hypothesis` の意図だけを見るので、他の種類の閉集合には働かない。
+
+### 問いの `units`・`readable_files` の置き場（未確認の前提 6）
+
+`readable_files[].file` は絶対 path をそのまま `existsSync` で開き（`readReadableFile`）、`units[].path` は表示の名前で読みには使わない。問いを書いたスキル自身の `stateDir` の写し（audit の `writeSnap`、settle の `<stateDir>/settle/` の写し）を絶対 path で指せば読める。`stateDir` の内か外かを probe は制限しない。他のスキルの `stateDir` を指さない規則は書く側の規則（`loom.md` の「台帳の置き場と契約ファイル」）で、probe は検査しない。`flow.test.mjs` の「未確認の前提 6」が `<state>/settle/snap/` の写しを指す問いで固定する。

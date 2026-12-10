@@ -81,6 +81,20 @@ export function newLedger({ query, roles, config = {} }) {
   }
 }
 
+// verdict の閉集合の形。集合の中身は問いが持ち（probe は領域を知らない）、probe が照らすのは、集合として成り立つこと（非空・重複なし・非空文字列）と、
+// probe 自身の状態名（undecided）を判定に使わないこと。判定が集合の中にあるかは checkExamResult が照らす。
+export const RESERVED_VERDICTS = Object.freeze(['undecided'])
+export function verdictsProblems(verdicts) {
+  if (!Array.isArray(verdicts)) return ['verdicts が配列でない']
+  if (!verdicts.length) return ['verdicts が空（判定を 1 つも返せない）']
+  const p = []
+  if (verdicts.some((v) => !C.isStr(v))) p.push('verdicts に非空文字列でない値がある')
+  const strs = verdicts.filter((v) => C.isStr(v))
+  if (new Set(strs).size !== strs.length) p.push('verdicts に重複がある')
+  for (const r of RESERVED_VERDICTS) if (strs.includes(r)) p.push(`verdicts に probe の状態名 ${r} は使えない`)
+  return p
+}
+
 export function needsConfirm(it) {
   if (!it.exam) return false
   const mode = it.verify && it.verify.mode
