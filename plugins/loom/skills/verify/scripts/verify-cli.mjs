@@ -821,7 +821,7 @@ function cmdQuery(o) {
           repo: L.repo,
           evidence_dir: evidenceDir,
           finding,
-          // 実験の項目（#330）のプロトタイプ・測定の置き場。stateDir の中で、repo ではない（repo を変えると提出を落とす）。
+          // 実験の項目（#330）のプロトタイプ・測定の置き場。stateDir の中で、repo ではない（役への指示。repo を変えていないかは機械で照らさない）。
           ...(finding.origin === 'experiment' ? { experiment_dir: path.join(path.resolve(stateArg), 'verify', 'experiment', finding.qid.replace(/[^A-Za-z0-9_.-]/g, '_')) } : {}),
           numeric: finding.origin === 'numeric' ? numericInputs(L, (rel) => H.ownPath(rel)).filter((x) => x.criterion === finding.criterion) : [],
           design: designInputs(L),

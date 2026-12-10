@@ -470,7 +470,7 @@ const GUIDES = {
 - 書く粒度は単位・責務・境界まで。関数名・内部の印・prompt の文面は詳細設計に任せる。
 - 全ての基準と制約に受け皿の単位を付ける。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
-- 質問（questions）は、基準・制約で答えが出ていないものだけ。各質問に kind を付ける。
+- 質問（questions）は、基準・制約・入力の answers（利用者か実験が答えた問いとその答え。question に問いの文面）で答えが出ていないものだけ。answers にある問いを出し直さない（利用者が直した答えを実験が上書きしないため。CLI は文面の一致で落とす）。各質問に kind を付ける。
   - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。
   - kind: "experiment" は、動かして観測すれば選択肢の 1 つに決まる、方式の事実の問い（どちらが動くか・速いか・互換か）だけ。observation（何をどう動かして何を見るか）、why_by_run（動かして決まる理由）、outcomes（options の各項について、その選択肢が正しいときに観測されるもの。options と 1 対 1）を書く。価値判断・好み・方針を含む問いは experiment にしない（why_value_judgment を書くべき問いは value）。experiment の答えは verify が動かして選ぶので、outcomes の観測は互いに排他にする。
 ${READ_ONLY}`,

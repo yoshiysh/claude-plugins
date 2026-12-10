@@ -413,7 +413,7 @@ function cmdQuery(o) {
         criteria: L.goal.criteria,
         constraints: L.goal.constraints,
         decisions: L.goal.decisions,
-        answers: arr(L.answers),
+        answers: arr(L.answers).map((a) => ({ ...a, question: (arr(L.human).find((h) => h.id === a.target) || {}).text })),
         hints: H.hints(),
       }
       if (P.step === 'arch') {
@@ -614,6 +614,9 @@ function replaceAnswer(H, L, { id, text }) {
   if (!h || prev < 0) throw fail(`答え済みの質問 id でない: ${id}`)
   const was = L.answers[prev]
   L.answers[prev] = { target: id, kind: 'answer', text }
+  // 方式設計を作り直すので、前の周の答えの無い問い（value・experiment）は新しい周が出し直す。残すと古い問いが開いたまま、experiments にも残る。
+  const answeredIds = new Set(L.answers.map((a) => a.target))
+  L.human = L.human.filter((x) => !x.kind || answeredIds.has(x.id))
   const r = applyRework(L, { arch: true, causes: { arch: [`利用者が ${id} の答えを入れ直した`] } })
   H.removeContract(DESIGN_FILE)
   addEvent(L, { stage: 'answer', kind: 'human_answer', text: `${id}: ${text}（入れ直し。前は ${was.by || 'user'} の ${was.text}）`, ref: id })
@@ -621,6 +624,21 @@ function replaceAnswer(H, L, { id, text }) {
   persist(H, L)
   H.log({ kind: 'answer', decision: logDecision(`answer ${id}: ${text}（入れ直し。前は ${was.by || 'user'} の ${was.text}）`), pointers: [`id:${ev.id}`] })
   return { ok: true, id, replaced: true, arch: r.arch, cycle: L.cycle }
+}
+
+// 判断ログの 1 行は 200 字で切るので、答えと根拠（後で追う手がかり）を先頭に置き、長い問いと観測を後ろへ回す。
+function experimentLine(id, option, evidence, question, observed) {
+  const paths = arr(evidence).map((e) => e.path)
+  let shown = ''
+  let n = 0
+  for (const x of paths) {
+    const next = shown ? `${shown}, ${x}` : x
+    if ([...next].length > 80 && n > 0) break
+    shown = next
+    n += 1
+  }
+  const rest = paths.length - n
+  return `experiment ${id} → ${option}（根拠: ${[...shown].slice(0, 100).join('')}${rest > 0 ? ` ほか ${rest} 件` : ''}）: ${question}（観測: ${observed}）`
 }
 
 // verify の実験の結果（out/verify/experiments.json）を台帳へ入れる（#330）。答えは根拠つき（by: 'experiment'）で、判断ログに残す。
@@ -639,7 +657,7 @@ function cmdExperiment(o) {
       const h = L.human.find((x) => x.id === a.id)
       const ans = L.answers.find((x) => x.target === a.id)
       addEvent(L, { stage: 'experiment', kind: 'human_answer', text: `${a.id}: ${a.option}（実験で決めた）`, ref: a.id })
-      logs.push({ ev: L.events.at(-1).id, decision: `experiment ${a.id}: ${h ? h.text : ''} → ${a.option}（観測: ${ans.observed}。根拠: ${ans.evidence.map((e) => e.path).join(', ')}）` })
+      logs.push({ ev: L.events.at(-1).id, decision: experimentLine(a.id, a.option, ans.evidence, h ? h.text : '', ans.observed) })
     }
     for (const id of r.undecided) addEvent(L, { stage: 'experiment', kind: 'experiment_undecided', text: `${id}: 動かしても決まらなかったので利用者へ返す`, ref: id })
     if (r.applied.length || r.undecided.length) L.stopped = null

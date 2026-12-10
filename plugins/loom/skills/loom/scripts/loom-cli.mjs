@@ -238,7 +238,7 @@ function callHints(H, L, d, snap, stateDir) {
   if (d.skill === 'verify') {
     const vCap = capFor(num(snap.verifyStatus))
     if (d.mode === 'experiment') {
-      return { command: d.initialized ? 'experiment' : 'init', mode: 'experiment', repo: L.repo, max_agents_total: vCap }
+      return { command: d.initialized ? 'experiment' : 'init', mode: 'experiment', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
     }
     if (d.mode === 'symptom') {
       return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }

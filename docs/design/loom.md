@@ -431,7 +431,7 @@ goal が `needs_input` で返す問いは次の 3 種で、どれも実験で決
 1. 機械で塞ぐ範囲（静的）。種類ごとに持つ欄が閉じている（`value` は `why_value_judgment` だけ、`experiment` は `observation`・`outcomes`・`why_by_run` だけ）。`outcomes` の選択肢が `options` と一致しない、観測が空、種類が閉集合の外のどれかを、`checkArch` が落とす。goal の問い、`rounds:`・`attempts:`・`cycles#` の id、retro の human 項目は種類を持たず、実験の対象にならない（種類を持つのは design の `questions` から台帳に入る項目だけ）。
 2. 付ける役とは別の役の確認。verify の実行役は、まず「動かして決まる問いか」を判断し、動かせない・観測が登録済みの結果のどれにも当たらない・結果が分かれて決まらないときは `undecided` を返す。`undecided` の問いは利用者に返す（`needs_input` のまま）。付ける役と実行役は別の起動で、同じ誤りを同じ入力から繰り返しにくい。
 
-機械が覆えないもの: 動かして決まる体裁で価値判断を書いた問いは、種類と登録済みの結果が整っていれば通る。実行役が整った観測を返すと、そのまま答えになる。この残りは、答えが判断ログと報告に残ること、利用者が CLI で入れ直せること（後述）、分類の安定の測定（[未確認の前提](#未確認の前提)）で受ける。
+機械が覆えないもの: 答え済みの問いの出し直しは文面の一致だけで落とすので、言い換えられると通る。verify の結果が 1 件でも不正なら design の `experiment` は全体を拒み、利用者が `answer` で直接答えるか verify を流し直す。動かして決まる体裁で価値判断を書いた問いは、種類と登録済みの結果が整っていれば通る。実行役が整った観測を返すと、そのまま答えになる。この残りは、答えが判断ログと報告に残ること、利用者が CLI で入れ直せること（後述）、分類の安定の測定（[未確認の前提](#未確認の前提)）で受ける。
 
 ### 流れと責務
 
@@ -449,7 +449,7 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 
 実験の答えの正本は design の台帳 1 つ。`answers` の項に `{ target, kind: 'answer', text, by: 'experiment', observed, evidence }` を持ち、design の status の `experiment_answers`（`{ id, question, answer, observed, evidence }`）に出す。loom は台帳を持たず、design の status から `experiments` を作って loom の status と報告に出す（#334 は loom の status の `experiments` を機械的に読む）。利用者が入れ直した答えは `by` を持たない通常の答えになり、`experiment_answers` から消える。
 
-判断ログは design の CLI が書く（`experiment` の種類。問い・答え・根拠）。完了の報告は loom の `notes` に「実験で決めた問い」を 1 行ずつ載せる。止まったときの報告にも `experiments` の項は載る。
+判断ログは design の CLI が書く。種類は既存の `answer` で、本文の先頭を `experiment <問いの id> → <答え>（根拠: <path>）` にする。判断ログは 200 字で切るので、答えと根拠の path を先頭に置き、長い問いと観測を後ろへ回す（根拠の path は 80 字を超える分を「ほか N 件」にする）。入れ直しは、本文に「入れ直し」と前の答えを書いた `answer`。完了の報告は loom の `notes` に「実験で決めた問い」を 1 行ずつ載せる。止まったときの報告にも `experiments` の項は載る。
 
 ### 利用者が答えを直す手順
 
@@ -461,11 +461,11 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 
 ### プロトタイプの置き場
 
-実行役が作るプロトタイプ・測定は `stateDir/verify/experiment/<問いの id>/` に置く。repo は変えない。`cmdSubmit` の `outsideChanges`（検証中に repo のファイルを変えたら出力を落とす）が機械の強制で、新しい検査は足さない。
+実行役が作るプロトタイプ・測定は `stateDir/verify/experiment/<問いの id>/` に置く。repo は変えない。これは役への指示（`inputs.experiment_dir` に置く・`cleanup_done` の申告）で、機械は強制しない。`cmdSubmit` の `outsideChanges` は設計が持つファイル（`all_owned`）の中身の変化だけを見るので、実験は設計の前に走り（設計の契約が無く監視する対象が空）、repo の新規ファイルも見つけない。repo を汚した実験は検出できず、限界として残す（実験の前後の repo の差分を取る検査は足さない。役が repo の外で動かす前提）。
 
 ### 形式検査
 
-問い・実験・呼び直し・`needs_input` の遷移は TLA+ と TLC で確かめる（`tests/formal/loom-experiment/`、`make formal-loom-experiment`。変異つき。`make check` と CI に入る）。不変条件は、価値の問いと目標の問いに実験の答えが付かない、`undecided` は `needs_input` に行く、実験の答えは必ず判断ログと報告に出る、答えが付く前に呼び直さない。
+問い・実験・呼び直し・`needs_input` の遷移は TLA+ と TLC で確かめる（`tests/formal/loom-experiment/`、`make formal-loom-experiment`。変異つき。`make check` と CI に入る）。モデルが写すのは、問いの札と状態、verify の結果（結果が無い・decided・undecided）、結果の全体拒否（1 件でも不正なら何も入れない）、verify が止まっているときはその停止を先に返すこと、`--replace` による差し戻し（周が進み、前の周の答えの無い問いが閉じて新しい周が出し直す。答え済みの問いの出し直しは受けない）、goal の停止の優先。不変条件は、価値の問いと目標の問いに実験の答えが付かない、`undecided` と不正な結果は答えにならず `needs_input` に行く、実験の答えは必ず判断ログと報告に出る、答えが付く前に呼び直さない、入れ直しの後に古い問いと古い報告が残らない。時相の性質として、公平な動作のもとで、答えの無い問いと goal の停止が残る間も呼び直しは進み、最後は利用者の答えか実験の答えで complete に届く（活性）。確かめない範囲は、札の真偽、結果の中身、文面の一致の判定（`checkArch`）、repo を汚さないこと。
 
 ## 起動数への影響
 

@@ -2,8 +2,6 @@
 // answer --replace（利用者が答えを入れ直す）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { KIND, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { C } from './design-core.mjs'
 import { cli, defaultArch, defaultSpec, putExperimentResults, setup } from './test-harness.mjs'
@@ -134,4 +132,46 @@ test('answer --replace: 実験の答えを入れ直すと通常の答えにな�
   await s.drive({ arch: ({ inputs }) => { saw = (inputs.answers || []).find((a) => a.target === qid); return defaultArch(inputs) } })
   assert.equal(saw.text, '使えない')
   assert.equal(saw.by, undefined)
+})
+
+test('判断ログの 200 字切りでも、実験の答えと根拠の path は残り、削れるのは長い問いの後ろ', async (t) => {
+  const long = { ...EXP, question: `${'とても長い問い'.repeat(40)}か` }
+  const { s } = await stopWith(t, [long])
+  const qid = readContract(s.state, KIND.DESIGN_STATUS).experiments[0].id
+  const many = [1, 2, 3, 4, 5, 6].map((i) => ({ path: `evidence/a-long-directory-name/trial-number-${i}.log`, description: 'd' }))
+  putExperimentResults(s.state, [{ id: qid, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: many }])
+  assert.equal(cli('experiment', '--state', s.state).code, 0)
+  const row = readLog(s.state).find((x) => x.kind === 'answer' && x.decision.startsWith('experiment'))
+  assert.ok([...row.decision].length <= 200)
+  assert.ok(row.decision.includes(`→ 使える`) && row.decision.includes('evidence/a-long-directory-name/trial-number-1.log') && row.decision.includes('ほか'), row.decision)
+})
+
+test('--replace の後、前の周の答えの無い問い（value・experiment）は開いたまま残らず、新しい周が出し直す', async (t) => {
+  const { s } = await stopWith(t, [VAL, EXP, { ...EXP, id: 'Q3', question: '別の事実か' }])
+  const st = readContract(s.state, KIND.DESIGN_STATUS)
+  const [q2, q3] = st.experiments.map((e) => e.id)
+  putExperimentResults(s.state, [{ id: q2, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: ev }])
+  assert.equal(cli('experiment', '--state', s.state).code, 0)
+  // Q3 は動かしていないので開いている。Q2 を入れ直すと方式設計が差し戻され、前の周の Q1#1・Q3#1 は閉じる
+  assert.equal(cli('answer', '--state', s.state, '--id', q2, '--text', '使えない', '--replace', 'true').code, 0)
+  const now = readContract(s.state, KIND.DESIGN_STATUS)
+  assert.deepEqual(now.experiments, [])
+  assert.deepEqual(now.questions.map((q) => q.id), [])
+})
+
+test('答え済みの問いを方式設計が出し直したら受けない（新しい実験が利用者の入れ直しを上書きしない）', async (t) => {
+  const { s } = await stopWith(t, [EXP])
+  const qid = readContract(s.state, KIND.DESIGN_STATUS).experiments[0].id
+  putExperimentResults(s.state, [{ id: qid, status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: ev }])
+  assert.equal(cli('experiment', '--state', s.state).code, 0)
+  assert.equal(cli('answer', '--state', s.state, '--id', qid, '--text', '使えない', '--replace', 'true').code, 0)
+  const seen = []
+  await s.drive({ arch: ({ inputs }) => {
+    seen.push((inputs.answers || []).find((a) => a.target === qid))
+    return { ...defaultArch(inputs), questions: [{ ...EXP, id: 'Q9' }] } // 同じ文面を出し直す
+  } })
+  assert.equal(seen[0].question, EXP.question, '答えた問いの文面を arch の入力に渡す')
+  const st = readContract(s.state, KIND.DESIGN_STATUS)
+  assert.deepEqual(st.experiments, [], '出し直した問いは台帳に入らない')
+  assert.deepEqual(st.experiment_answers, [])
 })

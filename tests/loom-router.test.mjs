@@ -2081,6 +2081,23 @@ test('#330 実験で決まる問い: design が experiment の問いだけで ne
   assert.equal(n.command, 'init')
 })
 
+test('#330 verify の experiment の初期化の hint は --test・--check を持ち（実験の実行役が repro と同じ検査を使える）、渡された値は init の入力と一致する', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal,
+    '--test', JSON.stringify(TEST_ARGV), '--check', '["node","-v"]'])
+  writeChildContract(state, 'goal', 'goal.json', goalContract())
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChildContract(state, 'design', 'status.json', baseStatus({
+    stopped: { stop: 'needs_input', reasons: ['利用者への質問'] }, questions: [expQ()], experiments: [expItem()], experiment_answers: [],
+  }))
+  const n = run(['next', '--state', state]).output
+  assert.equal(n.skill, 'verify')
+  assert.equal(n.mode, 'experiment')
+  assert.equal(n.command, 'init')
+  assert.deepEqual(n.test, TEST_ARGV, JSON.stringify(n))
+  assert.deepEqual(n.checks, [['node', '-v']], JSON.stringify(n))
+})
+
 test('#330 verify の結果が出ていれば、答えを取り込む design の experiment を呼び直す（verify を二度流さない）', (t) => {
   const state = expEnv(t)
   writeChildContract(state, 'verify', 'experiments.json', { schema: 1, results: [{ id: 'Q2#1', status: 'decided', option: '使える', observed: 'o', summary: 's', evidence: EXP_EV }] })

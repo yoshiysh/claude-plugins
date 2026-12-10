@@ -55,3 +55,13 @@ test('TLC を使う検査の入口は jar の sha256 を versions.mk から読�
     assert.doesNotMatch(src, /[0-9a-f]{64}/, `${rel} に sha256 が直書きされている`);
   }
 });
+
+test('CI の formal-scope が宣言する output と、job の if が参照する output が一致する（宣言漏れは job を黙って飛ばす）', () => {
+  const block = /formal-scope:[\s\S]*?outputs:\n([\s\S]*?)\n    steps:/.exec(ci);
+  assert.ok(block, 'formal-scope の outputs が読めない');
+  const declared = new Set([...block[1].matchAll(/^\s+(run_[a-z0-9_]+):/gm)].map((m) => m[1]));
+  const referenced = new Set([...ci.matchAll(/needs\.formal-scope\.outputs\.(run_[a-z0-9_]+)/g)].map((m) => m[1]));
+  assert.ok(referenced.size > 0);
+  for (const name of referenced) assert.ok(declared.has(name), `${name} を参照しているが formal-scope の outputs に無い`);
+  for (const name of declared) assert.ok(referenced.has(name), `${name} は宣言だけで、どの job も使わない`);
+});

@@ -16,6 +16,7 @@ jobs:
       run_bp_prd: ${{ steps.scope.outputs.run_bp_prd }}
       run_formal_z3: ${{ steps.scope.outputs.run_formal_z3 }}
       run_loom_numeric: ${{ steps.scope.outputs.run_loom_numeric }}
+      run_loom_experiment: ${{ steps.scope.outputs.run_loom_experiment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

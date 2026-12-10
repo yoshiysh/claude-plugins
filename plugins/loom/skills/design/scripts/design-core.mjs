@@ -195,6 +195,12 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   }
   if (p.length) return p
 
+  // 利用者や実験が答えた問いを出し直さない（答えを新しい実験が上書きするのを防ぐ）。文面の一致だけを見る（限界は loom.md）。
+  const norm = (s) => String(s).replace(/\s+/g, ' ').trim()
+  const answeredTexts = new Set(arr(L.answers).map((a) => arr(L.human).find((h) => h.id === a.target)).filter(Boolean).map((h) => norm(h.text)))
+  for (const q of rep.questions) if (answeredTexts.has(norm(q.question))) p.push(`質問 ${q.id}: 答え済みの問いを出し直さない（答えは入力の answers にある）: ${q.question}`)
+  if (p.length) return p
+
   const nextIds = new Set(rep.units.map((u) => u.id))
   for (const old of unitList(L)) {
     if (!nextIds.has(old.id)) {

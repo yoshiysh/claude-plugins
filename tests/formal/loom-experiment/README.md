@@ -20,17 +20,22 @@ tests/formal/loom-experiment/check.sh
 |---|---|---|
 | `OnlyExperimentLabel` | 実験の答えは experiment の札の問いにしか付かない（価値の問いは実験に回さない） | `nolabelcheck` |
 | `HasEvidence` | 実験の答えは根拠（証拠）つき | `noevidence` |
-| `OnlyDecided` | 動かして決まらなかった（undecided）問いは答えにならず、利用者に残る | `undecidedasdecided` |
+| `OnlyDecided` | 動かして決まらなかった（undecided）問いと、検査に落ちた（bad）結果は答えにならず、利用者に残る | `undecidedasdecided`・`badasdecided` |
 | `InLog` | 実験の答えは判断ログに載る | `nolog` |
 | `InReport` | 実験の答えは完了の報告に載る | `noreport` |
 | `ReportMatches` | 入れ直した後の報告は実験の答えを主張しない | `stalereport` |
 | `NoEarlyRecall` | 全ての問いの結果が出るまで design を呼び直さない | `earlyrecall` |
 | `GoalFirst` | goal・方針の層の needs_input が残る間は実験に回さない | `goaltoexp` |
-| `DoneAllAnswered` | 答えの無い問いと goal の停止が残るまま complete にしない | `donewithopen` |
+| `VerifyHaltFirst` | verify が止まっている間は実験の答えを入れず、その停止を先に返す | `calldespitehalt` |
+| `StaleClosed` | 入れ直しで周が進んだら、前の周の答えの無い問いは開いたまま残らない（新しい周が出し直す） | `staleopen` |
+| `CorrectedStays` | 利用者が入れ直した問いを、後の周が出し直して実験で上書きしない | `reask` |
+| `DoneAllAnswered` | 答えの無い問い・goal の停止・verify の停止が残るまま complete にしない | `donewithopen` |
 
-証人 `W_*` は、実験の答えで complete・決まらなかった問いを利用者が答えて complete・価値の問いを利用者が答えて complete・goal の停止を先に返してから complete・実験の答えを入れ直して complete に届く道があることを示す。
+活性 `Live`（`FairSpec` = `Spec` と `WF_vars(Next)`）は、どの道も最後は complete に届くこと。行き止まりの検査（`-deadlock`）を切って時相の違反として見る。落とす変異は `nosettle`（呼び直した後の進行を外す）。
+
+証人 `W_*` は、結果の全体拒否・verify の停止・入れ直しの後に新しい周が問いを出し直すことにも届く道があることを示す。ほかに、実験の答えで complete・決まらなかった問いを利用者が答えて complete・価値の問いを利用者が答えて complete・goal の停止を先に返してから complete・実験の答えを入れ直して complete に届く道があることを示す。
 
 ## 探索の範囲とモデルの外
 
-- 問いは 2 つ、札は value と experiment の全ての組、goal の停止は最初にあるかないか。
-- モデルの外: 問いの真の種類（実験で決まるか）の判定。札が正しいかは機械で確かめられず、静的な検査（`design-core.mjs` の `checkArch`）と別の役の undecided で防ぐ。限界は docs の「機械が防げない範囲」。結果の中身の検査（`experiment.test.mjs`・`experiment-flow.test.mjs`）。
+- 問いは 2 つ、札は value と experiment の全ての組、goal の停止は最初にあるかないか。verify の結果は decided・undecided・bad（1 件でも bad なら design は全体を拒み、何も入れない）、verify の停止は 1 回まで、入れ直しは 1 回まで（周は 2 まで）。
+- モデルの外: repo を汚さないこと（機械で強制しない）、答え済みの問いの出し直しの判定（文面の一致。`experiment.test.mjs`）、問いの真の種類（実験で決まるか）の判定。札が正しいかは機械で確かめられず、静的な検査（`design-core.mjs` の `checkArch`）と別の役の undecided で防ぐ。限界は docs の「機械が防げない範囲」。結果の中身の検査（`experiment.test.mjs`・`experiment-flow.test.mjs`）。
