@@ -5,11 +5,12 @@ import path from 'node:path'
 import {
   LedgerError, MAX_ATTEMPTS, addEvent, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
+import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
+return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, NUMERIC_REVIEW_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
 
 export { MAX_ATTEMPTS, addEvent }
 
@@ -89,7 +90,7 @@ function validateEvidenceList(evidence, { required, evidenceDir, checkEvidence }
   return { problems, normalized }
 }
 
-export function newLedger({ mode = 'full', repo, checks = [], test = null, roles, config = {} }) {
+export function newLedger({ mode = 'full', repo, checks = [], test = null, roles, config = {}, measure = [] }) {
   return {
     version: 1,
     rev: 0,
@@ -123,6 +124,10 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     checks_run: null,
     e2e_run: null,
     e2e_tries: 0,
+    // 数値の基準（#329）: 固定した測定（goal の fail を写す）、goal の版、基準側・変更後の実行と吟味。
+    measure,
+    goal_version: null,
+    numeric: { base: {}, after: {}, reviews: {} },
     repro_queue: [], // [{ id, claim, paths, evidence_level, claim_kind }]
     repro_results: {}, // finding_id -> { finding_id, verdict, evidence_level, command, summary, evidence }
     repro_tries: {}, // finding_id -> number
@@ -232,14 +237,19 @@ const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L.unit
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
 export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
-export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
+// 数値の測定の段（#329）。設計の前は基準側（goal の版）、実装の後は両側（impl_key）。測定の定義が無ければ待ちにならない。
+export const basePending = (L) => L.mode === 'symptom' && arr(L.measure).some((m) => !L.numeric.base[m.criterion] || L.numeric.base[m.criterion].goal_version !== L.goal_version)
+export const measurePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L)
+  && arr(L.measure).some((m) => !L.numeric.after[m.criterion] || L.numeric.after[m.criterion].key !== L.impl_key)
+export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !measurePending(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
 const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
   && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
-export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : L.impl_key)
-// 症状の項目は mode が symptom のときだけ、それ以外の指摘は mode が symptom でないときだけ再現の対象になる。
+export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : f.origin === 'numeric' ? `n:${f.goal_version}` : L.impl_key)
+// 設計の前の項目（症状と、数値の基準値の吟味 #329）は mode が symptom のときだけ、それ以外の指摘は mode が symptom でないときだけ再現の対象になる。
+export const isPreItem = (f) => f.origin === 'symptom' || f.origin === 'numeric'
 export const reproTodo = (L) => arr(L.repro_queue)
-  .filter((f) => (f.origin === 'symptom') === (L.mode === 'symptom'))
+  .filter((f) => isPreItem(f) === (L.mode === 'symptom'))
   .filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== reproKeyOf(L, f))
 // goal の再現の基準を症状の項目として再現キューへ足す（#328）。goal の版が変わった項目は結果を捨てて流し直す。
 export function addSymptomItems(L, goal) {
@@ -265,6 +275,125 @@ export function addSymptomItems(L, goal) {
     added.push(id)
   }
   return added
+}
+
+// ---------------- 数値の基準（#329。references/design.md「数値の判定（#329）」） ----------------
+// goal の版と、測定の定義に写す fail（goal の基準が持つ。測定は基準の id だけで結ぶ）を台帳に写す。
+export function syncGoalInfo(L, goal) {
+  L.goal_version = goal ? goal.version : null
+  for (const m of arr(L.measure)) {
+    const c = arr(goal && goal.criteria).find((x) => x && x.id === m.criterion && x.kind === 'numeric')
+    if (c) m.fail = { op: c.fail.op, value: c.fail.value, unit: c.fail.unit }
+  }
+}
+const sampleOf = (r) => (r.failed ? { failed: true, why: r.why } : { failed: false, value: r.value, unit: r.unit, errors: r.errors, work: r.work, config: r.config })
+// 設計の前の項目（数値の基準値の吟味）を再現キューへ足す。goal の版が変わった項目は結果を捨てて流し直し、吟味へ進めないものは外す。
+function syncNumericItem(L, m, base) {
+  const id = `numeric:${m.criterion}`
+  const at = arr(L.repro_queue).findIndex((f) => f.id === id)
+  if (baselineProblems({ fail: m.fail, base: base.runs, minRuns: m.runs }).length) {
+    if (at >= 0) L.repro_queue.splice(at, 1)
+    delete L.repro_results[id]
+    return
+  }
+  const claim = `基準 ${m.criterion} の基準値（${m.fail.unit}）の吟味`
+  if (at >= 0) {
+    L.repro_queue[at].goal_version = L.goal_version
+    L.repro_queue[at].claim = claim
+    delete L.repro_results[id]
+    L.repro_tries[id] = 0
+    return
+  }
+  L.repro_queue.push({ id, claim, paths: [], evidence_level: 1, claim_kind: 'behavior', origin: 'numeric', goal_version: L.goal_version, criterion: m.criterion })
+}
+// 設計の前の基準側の測定の記録。runs は基準ごとの { runs: 実行の列 }。
+export function recordBase(L, byCriterion) {
+  for (const m of arr(L.measure)) {
+    const b = byCriterion[m.criterion]
+    if (!b) continue
+    L.numeric.base[m.criterion] = { goal_version: L.goal_version, runs: b.runs.map(sampleOf), log: b.log }
+    syncNumericItem(L, m, L.numeric.base[m.criterion])
+  }
+}
+// 実装の後の両側の測定の記録。判定は judge。閾値を満たさない・悪化は出来事 verify_failed（loom が retro へ回す）。
+export function recordAfter(L, byCriterion) {
+  for (const m of arr(L.measure)) {
+    const b = byCriterion[m.criterion]
+    if (!b) continue
+    const res = judge({ fail: m.fail, base: b.base ? b.base.map(sampleOf) : null, after: b.after.map(sampleOf), minRuns: m.runs })
+    L.numeric.after[m.criterion] = { key: L.impl_key, result: res, log: b.log }
+    delete L.numeric.reviews[m.criterion]
+    if (res.threshold === 'failed' || res.verdict === 'regressed') {
+      addEvent(L, { stage: 'numeric', kind: 'verify_failed', text: `数値の基準 ${m.criterion} を満たさない（${res.threshold === 'failed' ? `全ての実行が失敗とする値 ${m.fail.op} ${m.fail.value} ${m.fail.unit} に当たる` : '基準側より悪化した'}。ログ: ${b.log}）`, ref: m.criterion })
+    }
+  }
+}
+// 吟味の提出（設計の前の項目）。形と、sound の条件を照らして結果に置く。
+export function submitNumericReview(L, target, rep) {
+  const sp = C.shapeProblems(rep, C.NUMERIC_REVIEW_SCHEMA)
+  if (sp.length) return sp
+  const p = []
+  if (rep.finding_id !== target.id) p.push(`finding_id が違う: ${rep.finding_id}`)
+  p.push(...reviewProblems(rep, target.criterion))
+  if (p.length) return p
+  L.repro_results[target.id] = { finding_id: target.id, key: reproKeyOf(L, target), verdict: rep.verdict, review: { verdict: rep.verdict, limiter: rep.limiter.trim(), checks: rep.checks, summary: rep.summary.trim() } }
+  L.repro_tries[target.id] = 0
+  if (L.env_tries) delete L.env_tries[target.id]
+  return []
+}
+// e2e の提出の numeric_reviews: 実装の後に測った基準とちょうど 1 件ずつ対応する。
+function numericReviewProblems(L, reviews) {
+  const want = arr(L.measure).map((m) => m.criterion).filter((c) => L.numeric.after[c] && L.numeric.after[c].key === L.impl_key)
+  const p = []
+  const seen = new Set()
+  arr(reviews).forEach((x, i) => {
+    if (!want.includes(x.criterion)) { p.push(`numeric_reviews[${i}].criterion は測った基準でない: ${x.criterion}`); return }
+    if (seen.has(x.criterion)) { p.push(`numeric_reviews[${i}].criterion が重なる: ${x.criterion}`); return }
+    seen.add(x.criterion)
+    p.push(...reviewProblems(x, x.criterion).map((q) => `numeric_reviews[${i}]（${x.criterion}）: ${q}`))
+  })
+  for (const c of want) if (!seen.has(c)) p.push(`numeric_reviews に ${c} の吟味が無い`)
+  return p
+}
+// 実行役の query に渡す、scripts が測った数値の基準の要約（設計の前は基準側、実装の後は両側と判定）。ownPath は置き場の中の path を絶対 path にする。
+export function numericInputs(L, ownPath) {
+  const out = []
+  for (const m of arr(L.measure)) {
+    if (!m.fail) continue
+    if (L.mode === 'symptom') {
+      const b = L.numeric.base[m.criterion]
+      if (b && b.goal_version === L.goal_version) out.push({ criterion: m.criterion, fail: m.fail, phase: 'base', base: summarize(b.runs), after: null, verdict: null, threshold: null, reasons: [], log_path: ownPath(b.log) })
+    } else {
+      const a = L.numeric.after[m.criterion]
+      if (a && a.key === L.impl_key) out.push({ criterion: m.criterion, fail: m.fail, phase: 'after', base: a.result.base, after: a.result.after, verdict: a.result.verdict, threshold: a.result.threshold, reasons: a.result.reasons, log_path: ownPath(a.log) })
+    }
+  }
+  return out
+}
+// status の numeric の行（設計の前の基準側と、実装の後）。
+function numericRows(L) {
+  const rows = []
+  for (const m of arr(L.measure)) {
+    if (!m.fail) continue
+    const b = L.numeric.base[m.criterion]
+    if (b && b.goal_version === L.goal_version) {
+      const baseRes = judge({ fail: m.fail, base: null, after: b.runs, minRuns: m.runs })
+      const problems = baselineProblems({ fail: m.fail, base: b.runs, minRuns: m.runs })
+      const r = L.repro_results[`numeric:${m.criterion}`]
+      const rkey = arr(L.repro_queue).find((f) => f.id === `numeric:${m.criterion}`)
+      const review = r && rkey && r.key === reproKeyOf(L, rkey) ? r.review : null
+      if (problems.length || review) {
+        rows.push({ criterion: m.criterion, phase: 'base', key: L.goal_version, verdict: problems.length || review.verdict !== 'sound' ? 'inconclusive' : null, threshold: baseRes.threshold, reasons: problems.length ? problems : review.verdict === 'sound' ? [] : ['review_inconclusive'], unit: m.fail.unit, base: baseRes.after, after: null, review })
+      }
+    }
+    const a = L.numeric.after[m.criterion]
+    if (a && L.impl_key && a.key === L.impl_key) {
+      const rv = L.numeric.reviews[m.criterion]
+      const review = L.e2e_run && L.e2e_run.key === L.impl_key && rv && rv.key === L.impl_key ? rv.review : null
+      rows.push({ criterion: m.criterion, phase: 'after', key: L.impl_key, verdict: a.result.verdict, threshold: a.result.threshold, reasons: a.result.reasons, unit: m.fail.unit, base: a.result.base, after: a.result.after, review })
+    }
+  }
+  return rows
 }
 
 // 落ちた理由（reasons）の照合。理由の要るファイルとちょうど 1 件ずつ対応し、quote がそのファイルの実装の前のログに逐語であること。
@@ -328,8 +457,10 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRep
   p.push(...ev.problems)
   p.push(...reasonProblems(L, rep.reasons, readLog))
   p.push(...mutantProblems(L, rep.mutants, readRepo))
+  p.push(...numericReviewProblems(L, rep.numeric_reviews))
   if (p.length) return p
 
+  for (const x of rep.numeric_reviews) L.numeric.reviews[x.criterion] = { key: L.impl_key, review: { verdict: x.verdict, limiter: x.limiter.trim(), checks: x.checks, summary: x.summary.trim() } }
   const rows = new Map(reasonsTodo(L).map((r) => [r.path, r]))
   for (const x of rep.reasons) {
     const row = rows.get(x.path)
@@ -355,6 +486,7 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRep
 export function submitRepro(L, findingId, rep, { evidenceDir, checkEvidence }) {
   const target = arr(L.repro_queue).find((f) => f.id === findingId)
   if (!target) return [`再現キューに存在しない finding_id: ${findingId}`]
+  if (target.origin === 'numeric') return submitNumericReview(L, target, rep)
   const sp = C.shapeProblems(rep, C.REPRO_SCHEMA)
   if (sp.length) return sp
   const p = []
@@ -406,11 +538,13 @@ export function decide(L) {
   const qs = questionsOf(L)
   if (qs.length) return { stop: 'needs_input', reasons: ['検証の試行上限への判断が要る'], questions: qs }
 
+  if (basePending(L)) return { step: 'measure' }
   if (beforePending(L)) return { step: 'before' }
   if (afterPending(L)) return { step: 'after' }
   if (afterFailed(L)) return { stop: 'complete', reasons: ['固定のテストが実装の後に落ちたため check 以降へ進まず完了した'] }
   if (checksPending(L)) return { step: 'checks' }
   if (checksFailed(L)) return { stop: 'complete', reasons: ['check が失敗したため通しの実行へ進まず完了した'] }
+  if (measurePending(L)) return { step: 'measure' }
   if (e2ePending(L)) return { step: 'e2e' }
   if (mutantsPending(L)) return { step: 'mutants' }
   if (reproTodo(L).length) return { step: 'repro' }
@@ -454,7 +588,12 @@ export function statusOf(L) {
   const unseen = []
   if (checksPending(L)) unseen.push({ what: 'checks', why: 'check が未実行' })
   if (e2ePending(L)) unseen.push({ what: 'e2e', why: '通しの実行が未完了' })
-  for (const f of reproTodo(L)) unseen.push(f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
+  for (const f of reproTodo(L)) unseen.push(f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : f.origin === 'numeric' ? { what: f.id, why: '数値の基準値の吟味が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
+  if (basePending(L) || measurePending(L)) unseen.push({ what: 'numeric', why: '数値の基準の測定が未完了' })
+  const numeric = numericRows(L)
+  for (const r of numeric.filter((x) => x.phase === 'after')) {
+    if (r.verdict === 'inconclusive' || r.threshold === 'inconclusive') unseen.push({ what: r.criterion, why: `数値の基準が判断不能（合格に数えない）: ${r.reasons.join('・') || '吟味'}` })
+  }
   unseen.push(...powerUnseen(L))
   for (const f of arr(L.repro_queue).filter((x) => x.origin === 'symptom')) {
     const r = L.repro_results[f.id]
@@ -462,7 +601,7 @@ export function statusOf(L) {
   }
 
   const repro = arr(L.repro_queue)
-    .filter((f) => f.origin !== 'symptom')
+    .filter((f) => !isPreItem(f))
     .map((f) => L.repro_results[f.id])
     .filter((r) => r && r.key === L.impl_key)
     .map(({ finding_id, verdict, evidence_level, command, summary, evidence }) => ({
@@ -488,6 +627,7 @@ export function statusOf(L) {
       ? { outcome: L.e2e_run.outcome, key: L.e2e_run.key, summary: L.e2e_run.summary, evidence: L.e2e_run.evidence }
       : null,
     repro,
+    numeric,
     symptom: arr(L.repro_queue)
       .filter((f) => f.origin === 'symptom')
       .map((f) => ({ f, r: L.repro_results[f.id] }))
@@ -513,6 +653,8 @@ export function ledgerProblems(L) {
   if (!C.isStr(L.repo)) p.push('repo が空')
   for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.repro_results)) p.push('repro_results が object でない')
+  if (!Array.isArray(L.measure)) p.push('measure が配列でない')
+  if (!isObj(L.numeric) || !isObj(L.numeric.base) || !isObj(L.numeric.after) || !isObj(L.numeric.reviews)) p.push('numeric が { base, after, reviews } の object でない')
   if (!isObj(L.roles) || !isObj(L.roles.runner)) p.push('roles に runner が無い')
   return p
 }

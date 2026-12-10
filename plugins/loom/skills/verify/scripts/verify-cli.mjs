@@ -10,21 +10,23 @@ import {
   KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, ledgerProblems, newLedger, parseArgv, parseCheckArgv,
-  reasonsTodo, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
+import { parseMeasure, parseSample } from './numeric.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 // 役を起動せず scripts だけが流す段。
-const SCRIPT_STEPS = ['checks', 'before', 'after', 'mutants']
+const SCRIPT_STEPS = ['checks', 'before', 'after', 'mutants', 'measure']
 // テストの argv を流す写しの置き場（自分の置き場からの相対）。
 const WORK = 'work'
 
 const FLAGS = {
-  init: ['state', 'repo', 'mode', 'check', 'test', 'phase', 'file', 'roles', 'max-agents-total'],
+  init: ['state', 'repo', 'mode', 'check', 'test', 'measure', 'phase', 'file', 'roles', 'max-agents-total'],
+  'run-measure': ['state'],
   next: ['state'],
   'run-checks': ['state'],
   'run-tests': ['state'],
@@ -99,6 +101,7 @@ function implKeyOf(L) {
 function syncState(L, stateArg) {
   const design = readContract(stateArg, KIND.DESIGN)
   syncDesignInfo(L, design)
+  syncGoalInfo(L, readContract(stateArg, KIND.GOAL))
   syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
   L.impl_key = implKeyOf(L)
 }
@@ -177,13 +180,23 @@ function cmdInit(o) {
   // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
   const checks = [...arr(o.check).map((raw, i) => parseCheckArgv(raw, i)), ...(test ? [{ id: 'T1', argv: test }] : [])]
   const roles = rolesOf(o)
+  let measure = []
+  if (o.measure !== undefined) {
+    let raw
+    try { raw = JSON.parse(read(path.resolve(o.measure))) } catch (e) { throw fail(`--measure を JSON として読めない: ${e.message}`) }
+    const goal = readContract(stateArg, KIND.GOAL)
+    if (!goal) throw fail('--measure は goal の契約（out/goal/goal.json）が要る（基準の id と結ぶ）')
+    const pm = parseMeasure(raw, goal)
+    if (pm.problems.length) throw fail(`--measure が不正: ${pm.problems.join(' / ')}`)
+    measure = pm.specs
+  }
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
   const findings = mode === 'repro' || o.phase || o.file ? loadFindingsFromSource(stateArg, o) : []
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, checks, test, roles, config })
+    const L = newLedger({ mode, repo, checks, test, roles, config, measure })
     syncState(L, stateArg)
     const added = addReproFindings(L, findings)
     if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
@@ -326,6 +339,92 @@ function cmdRunChecks(o) {
     L.stopped = null
     persist(H, L)
     return { ok: true, passed, results }
+  })
+}
+
+// ---------------- run-measure（#329。references/design.md「数値の判定（#329）」） ----------------
+// 測定の argv を shell なしで 1 回流し、標準出力の最後の行を 1 回の実行に読む。
+function measureOnce(argv, cwd) {
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
+  const code = r.error || r.signal ? null : r.status
+  const sample = parseSample(code === null ? '' : r.stdout, code)
+  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
+  return { sample, out }
+}
+const measureLog = (rows) => rows.map((x) => `### ${x.side} #${x.i}: ${x.sample.failed ? `失敗（${x.sample.why}）` : JSON.stringify(x.sample)}\n${x.out.slice(-4000)}`).join('\n')
+
+function cmdRunMeasure(o) {
+  const stateArg = need(o, 'state')
+  const H = ledgerOf(o)
+  const plan = H.withLock(() => {
+    const L = H.load(validate)
+    const P = L.pending
+    if (!P || P.step !== 'measure') throw fail('流す測定が無い（next が measure を返した後に流す）')
+    syncState(L, stateArg)
+    if (L.impl_key !== P.key) {
+      L.pending = null
+      persist(H, L)
+      throw fail('next の後に実装のファイルが変わった（next からやり直す）')
+    }
+    L.test_seq += 1
+    P.run = L.test_seq
+    persist(H, L)
+    const phase = L.mode === 'symptom' ? 'base' : 'after'
+    const specs = L.measure.filter((m) => (phase === 'base' ? !L.numeric.base[m.criterion] || L.numeric.base[m.criterion].goal_version !== L.goal_version : !L.numeric.after[m.criterion] || L.numeric.after[m.criterion].key !== L.impl_key))
+    return { phase, run: P.run, key: P.key, repo: L.repo, specs: specs.map((m) => ({ criterion: m.criterion, argv: [...m.argv], runs: m.runs, hasBase: !!L.numeric.base[m.criterion] && L.numeric.base[m.criterion].goal_version === L.goal_version })) }
+  })
+
+  // lock の外で、基準側は repo の写し（numeric/base）、変更後は repo の写し（numeric/after）を cwd にして流す。変更後の測定は両側を交互に流す。
+  const results = {}
+  try {
+  if (plan.phase === 'base') {
+    H.removeOwn('numeric/base')
+    H.copyIn(plan.repo, 'numeric/base', { exclude: ['.git'] })
+    for (const m of plan.specs) {
+      const rows = []
+      for (let i = 1; i <= m.runs; i++) rows.push({ side: 'base', i, ...measureOnce(m.argv, H.ownPath('numeric/base')) })
+      results[m.criterion] = { rows }
+    }
+  } else {
+    H.removeOwn('numeric/after')
+    H.copyIn(plan.repo, 'numeric/after', { exclude: ['.git'] })
+    for (const m of plan.specs) {
+      const rows = []
+      for (let i = 1; i <= m.runs; i++) {
+        if (m.hasBase) rows.push({ side: 'base', i, ...measureOnce(m.argv, H.ownPath('numeric/base')) })
+        rows.push({ side: 'after', i, ...measureOnce(m.argv, H.ownPath('numeric/after')) })
+      }
+      results[m.criterion] = { rows }
+    }
+  }
+  } catch (e) {
+    if (!(e instanceof LedgerError)) throw e
+    throw fail(`repo を写せない: ${e.message}（repo の外を指す symlink か stateDir が repo の中。直して next から）`)
+  }
+
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (!L.pending || L.pending.run !== plan.run) throw fail('後から始めた run-measure か next が pending を置き換えた（記録しない。next から続ける）')
+    syncState(L, stateArg)
+    if (L.impl_key !== plan.key) {
+      L.pending = null
+      persist(H, L)
+      throw fail('測定の実行中に repo の実装のファイルが変わった（記録しない。next からやり直す）')
+    }
+    const by = {}
+    for (const [c, { rows }] of Object.entries(results)) {
+      const log = `numeric/${plan.phase}-${c}.log`
+      H.writeOwn(log, measureLog(rows))
+      by[c] = plan.phase === 'base'
+        ? { runs: rows.map((x) => x.sample), log }
+        : { base: rows.some((x) => x.side === 'base') ? rows.filter((x) => x.side === 'base').map((x) => x.sample) : null, after: rows.filter((x) => x.side === 'after').map((x) => x.sample), log }
+    }
+    if (plan.phase === 'base') recordBase(L, by)
+    else recordAfter(L, by)
+    L.pending = null
+    L.stopped = null
+    persist(H, L)
+    return { ok: true, step: 'measure', phase: plan.phase, criteria: Object.keys(by) }
   })
 }
 
@@ -699,6 +798,7 @@ function cmdQuery(o) {
               before: reasonsTodo(L).map((r) => ({ path: r.path, unit: r.unit, code: r.code, log_path: H.ownPath(r.log) })),
               units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: unitInvariants(goal, u) })),
             },
+            numeric: numericInputs(L, (rel) => H.ownPath(rel)),
             answers: arr(L.answers),
             hints: H.hints(),
           },
@@ -712,6 +812,7 @@ function cmdQuery(o) {
           repo: L.repo,
           evidence_dir: evidenceDir,
           finding,
+          numeric: finding.origin === 'numeric' ? numericInputs(L, (rel) => H.ownPath(rel)).filter((x) => x.criterion === finding.criterion) : [],
           design: designInputs(L),
           answers: arr(L.answers),
           hints: H.hints(),
@@ -909,7 +1010,7 @@ function cmdSymptom(o) {
 }
 
 const COMMANDS = {
-  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom,
+  init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }

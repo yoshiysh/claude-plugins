@@ -68,7 +68,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | mode | 並び |
 |---|---|
 | `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `update` | `goal` → `audit(baseline)` → `verify(symptom)`（goal に再現の基準があるときだけ。症状が起きなければ `needs_input` で問う） → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
+| `update` | `goal` → `audit(baseline)` → `verify(symptom)`（goal に再現か数値の基準があるときだけ。症状が起きなければ `needs_input` で問う） → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
 | `plan` | `goal` → `design` → `audit(design)` → `issue`（実装しない。test・implement・verify を呼ばない） |
 
@@ -82,6 +82,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 ## 手順
 
 1. 依頼から `mode`（`create` / `update` / `review` / `plan`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create`・`plan` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
+   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`plan` は受けない。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `retro` へ、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき `stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
    - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
@@ -91,7 +92,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
      - `pre_check`（`audit`・`design`・`issue` の前）がある場合は先に goal の本文の CLI で `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design` / `issue`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
      - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro`・`issue` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
      - `issue` は返された `command` で始める。`init` なら `--state <stateDir> --repo <返された repo>` を渡し、issue の手順のとおり `next` を回す。
-     - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し、`before`・`full`・`symptom` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
+     - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し・`measure` があれば（返り値の `measure` はファイルの path）`--measure` を渡し、`before`・`full`・`symptom` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
    - `stop: "needs_input"`:
      - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る。

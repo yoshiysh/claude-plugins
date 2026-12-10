@@ -2,7 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { GH_REPO_RE, goalVerified, invariantIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -56,7 +56,7 @@ export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex')
 
 export function newLedger({
   mode, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
-  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, auditPhases = null, executable = true, issueRepo = null,
+  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, auditPhases = null, executable = true, issueRepo = null, measure = [],
 }) {
   return {
     version: 1,
@@ -78,6 +78,8 @@ export function newLedger({
     checks: checks.map((c) => [...c]),
     // テストの argv（#326。無ければ実装の前の関門を飛ばす）。
     test: test ? [...test] : null,
+    // 数値の基準の測定の定義（#329。--measure の JSON のまま。verify が goal の基準と照らす）。
+    measure: measure.map((m) => ({ ...m })),
     config: { ...DEFAULT_CONFIG, ...config },
     audit_config: { ...auditConfig },
     audit_phases: auditPhases ? [...auditPhases] : [...AUDIT_PHASES],
@@ -114,6 +116,7 @@ export function validateLedger(L) {
   if (!Array.isArray(L.answers)) p.push('answers が配列でない')
   if (!Array.isArray(L.notes)) p.push('notes が配列でない')
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
+  if (!(L.measure === undefined || (Array.isArray(L.measure) && L.measure.every((m) => m && typeof m === 'object' && typeof m.criterion === 'string')))) p.push('measure が { criterion, ... } の配列でない')
   // issue_repo の無い台帳（plan の前に作ったもの）は null と読む。
   if (L.mode === 'plan' ? !(typeof L.issue_repo === 'string' && ISSUE_REPO_RE.test(L.issue_repo)) : !(L.issue_repo === undefined || L.issue_repo === null)) {
     p.push(L.mode === 'plan' ? 'plan の issue_repo が owner/name の形でない' : 'plan でない台帳が issue_repo を持つ')
@@ -377,6 +380,14 @@ export function reproGreenGaps(snap) {
 }
 const symptomItemId = (c, goalVer) => `symptom:${c}:${goalVer}`
 const SYMPTOM_REASON = '依頼の症状が今の実装で起きなかった。症状を再現できないまま進める（修正の再現テストは求めない）なら answer か dismiss'
+const NUMERIC_BASE_REASON = '数値の基準の基準値（今の実装の測定）が判断不能だった。判断不能のまま進める（修正の前後の比較を合格に数えない）なら answer か dismiss'
+const NUMERIC_AFTER_REASON = '数値の基準が実装の後に判断不能だった（合格に数えない）。判断不能のまま受け入れるなら answer か dismiss'
+const REASON_WORDS = { runs_short: '回数が足りない', run_failed: '実行が失敗した', errors: 'エラーがある', no_work: '処理が走っていない', unit_mismatch: '単位が違う', config_mismatch: '条件が両側で違う', straddles: '閾値をまたいでいる', no_baseline_run: '基準側の実行が無い', review_inconclusive: '制限要因を名指せない・吟味が判断不能', base_inconclusive: '基準側が判断不能のまま進めた' }
+const reasonText = (rs) => arr(rs).map((r) => REASON_WORDS[r] || r).join('・') || '理由なし'
+const numericHumanItems = (snap, ver, kind) => {
+  const st = kind === 'base' ? numericBaseState(snap.goal, snap.verifyStatus) : numericAfterState(snap.goal, snap.verifyStatus)
+  return st.inconclusive.map((x) => ({ id: `numeric:${x.id}:${ver}`, reason: kind === 'base' ? NUMERIC_BASE_REASON : NUMERIC_AFTER_REASON, text: `基準 ${x.id}: ${reasonText(x.reasons)}` }))
+}
 const PIN_MUTANTS_REASON = '固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す'
 // T が全て固定のファイルの単位で、今の実装の変異が生き残ったものの利用者への項目（単位ごとに 1 つ）。
 function pinMutantItems(snap) {
@@ -410,9 +421,21 @@ function skippedSymptomNotes(L, snap) {
   if (L.mode === 'update' && !L.executable) return [`再現の基準（${ids.join('・')}）の症状は --no-exec のため流していない（修正の前後で同じ再現を示していない）`]
   return []
 }
+// 数値の基準の開示（#329）: 判断不能のまま進めたものと、基準値を測っていない run。
+function numericNotes(L, snap) {
+  const ids = numericIds(snap.goal)
+  if (!ids.length) return []
+  const v = snap.verifyStatus
+  const notes = []
+  if (L.mode === 'update' && !L.executable) notes.push(`数値の基準（${ids.join('・')}）の基準値は --no-exec のため測っていない（修正の前後の比較をしていない）`)
+  for (const x of numericBaseState(snap.goal, v).inconclusive) notes.push(`数値の基準 ${x.id} の基準値が判断不能（${reasonText(x.reasons)}）のまま進めた。合格に数えていない`)
+  for (const x of numericAfterState(snap.goal, v).inconclusive) notes.push(`数値の基準 ${x.id} が実装の後に判断不能（${reasonText(x.reasons)}）。合格に数えていない`)
+  return notes
+}
 const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
   ...skippedSymptomNotes(L, snap),
+  ...numericNotes(L, snap),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 
@@ -423,6 +446,8 @@ export function verifyHasFailure(verifyStatus, testStatus, design = null) {
   if (verifyStatus.e2e && verifyStatus.e2e.outcome === 'failed') return true
   const cur = currentTestHash(testStatus)
   if (arr(verifyStatus.before && verifyStatus.before.results).some((r) => r.reason && r.reason.verdict === 'defect' && cur.get(r.path) === r.hash)) return true
+  // 数値の基準が閾値を満たさない、または基準側より悪化した（#329）。判断不能は失敗でなく、利用者に問う。
+  if (arr(verifyStatus.numeric).some((r) => r.phase === 'after' && r.key === verifyStatus.impl_key && (r.threshold === 'failed' || r.verdict === 'regressed'))) return true
   // 実装の後に固定のファイルが落ちた（#327）。
   const A = verifyStatus.after
   if (A && A.key === verifyStatus.impl_key && arr(A.results).some((r) => r.ok === false)) return true
@@ -527,6 +552,14 @@ export function decide(L, snap0) {
     return stop('blocked', [`振る舞い不変の基準（${invIds.join('・')}）があるのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'invariant_without_test' })
   }
 
+  // 6.6 数値の基準があるのに測定の定義が無い（#329）。測り方の argv は利用者が run の始めに固定する。
+  const numIds = numericIds(snap.goal)
+  if (L.mode !== 'plan') {
+    const have = new Set(arr(L.measure).map((m) => m.criterion))
+    const lack = numIds.filter((c) => !have.has(c))
+    if (lack.length) return stop('blocked', [`数値の基準（${lack.join('・')}）があるのに測定の定義（--measure）が無い。--measure つきの新しい stateDir でやり直す`], { cause: 'numeric_without_measure' })
+  }
+
   // 7. mode === 'update' の現状検査（baseline）
   if (L.mode === 'update' && runsAuditPhase(L, 'baseline') && !L.baseline_done) {
     const baseAudit = snap.audits && snap.audits.baseline
@@ -542,12 +575,14 @@ export function decide(L, snap0) {
   }
 
   // 7.5 再現の基準の症状（#328）: update で実行できるとき、設計の前に依頼の症状を今の実装で確かめる。
-  if (L.mode === 'update' && L.executable && !(snap.design && snap.design.goal_version !== goalVer) && reproIds(snap.goal).length) {
+  if (L.mode === 'update' && L.executable && !(snap.design && snap.design.goal_version !== goalVer) && (reproIds(snap.goal).length || numIds.length)) {
     const v = snap.verifyStatus
     const ss = symptomState(snap.goal, v)
-    if (ss.missing.length) {
+    const nb = numericBaseState(snap.goal, v)
+    if (ss.missing.length || nb.missing.length) {
       const ran = v && v.mode === 'symptom' && v.stopped && v.stopped.stop === 'complete'
-      if (ran) return stop('blocked', [`再現の基準（${ss.missing.join('・')}）の症状の結果が verify に無い。新しい stateDir でやり直す`], { cause: 'symptom_missing' })
+      if (ran && ss.missing.length) return stop('blocked', [`再現の基準（${ss.missing.join('・')}）の症状の結果が verify に無い。新しい stateDir でやり直す`], { cause: 'symptom_missing' })
+      if (ran) return stop('blocked', [`数値の基準（${nb.missing.join('・')}）の基準値が verify に無い。新しい stateDir でやり直す`], { cause: 'numeric_missing' })
       return { action: 'call', skill: 'verify', mode: 'symptom', initialized: !!v }
     }
     if (ss.reproduced.length && !L.test) {
@@ -555,6 +590,8 @@ export function decide(L, snap0) {
     }
     const items = ss.unreproduced.map((c) => ({ id: symptomItemId(c, snap.goal.version), reason: SYMPTOM_REASON, text: `基準 ${c}: ${(arr(snap.goal.criteria).find((x) => x.id === c) || {}).text || ''}` })).filter((h) => !answered(L, h.id))
     if (items.length) return { action: 'symptom_halt', items }
+    const nitems = numericHumanItems(snap, goalVer, 'base').filter((h) => !answered(L, h.id))
+    if (nitems.length) return { action: 'numeric_halt', items: nitems }
   }
 
   // 8. design
@@ -668,6 +705,16 @@ export function decide(L, snap0) {
   // 12.5 T が全て固定のファイルの単位で変異が生き残った（#327）: 差し戻さず利用者に問う。
   const pinItems = pinMutantItems(snap).filter((h) => !answered(L, h.id))
   if (pinItems.length) return { action: 'pin_mutants_halt', items: pinItems }
+
+  // 12.55 数値の基準の実装の後（#329）: 行が無ければ止め、判断不能は差し戻さず利用者に問う（合格に数えない）。
+  if (numIds.length) {
+    const na = numericAfterState(snap.goal, snap.verifyStatus)
+    if (na.missing.length) return stop('blocked', [`数値の基準（${na.missing.join('・')}）の実装の後の測定が verify に無い。新しい stateDir でやり直す`], { cause: 'numeric_missing' })
+    // 関門の retro を経ても（rework が無い・周の上限を受け流した）失敗のままの基準は complete にしない。
+    if (na.failed.length) return stop('blocked', [`数値の基準（${na.failed.map((x) => x.id).join('・')}）が閾値を満たさない・悪化のまま。新しい stateDir でやり直す`], { cause: 'numeric_failed' })
+    const aitems = numericHumanItems(snap, implKey, 'after').filter((h) => !answered(L, h.id))
+    if (aitems.length) return { action: 'numeric_halt', items: aitems }
+  }
 
   // 12.6 再現のファイルの実装の後の緑の記録（#328）。
   const rgreen = reproGreenGaps(snap)

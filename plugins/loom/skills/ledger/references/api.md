@@ -105,6 +105,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `symptomState(goal, verifyStatus) → { reproduced, unreproduced, missing }` | 再現の基準を、症状が起きた・起きなかった（`not_reproduced`・`not_applicable`）・今の goal の版の行が無い、に分ける（#328） |
 | `reproSets(units) → { repros }` | 設計の契約の `units` の再現のファイル（`repros`）の和（重複を除き文字列の既定の順）（#328） |
 | `unitRepros(goal, unit) → [{ id, text, symptom }]` | goal が null か `unit.repros` が空なら空。それ以外は `kind === 'repro'` で `id` が `unit.covers` にある基準の `id`・`text`・`symptom.text`（#328） |
+| `numericIds(goal) → id[]`・`numericPasses(row) → boolean` | goal の `kind === 'numeric'` の基準の `id`。`numericPasses` は verify の status の `numeric` の行が合格か（吟味が `sound`・`threshold` が `met`・`verdict` が `regressed` でも `inconclusive` でもない。`verdict` が null の create は閾値だけ）。loom と verify が同じ式を使う（#329） |
+| `numericBaseState(goal, verifyStatus) → { sound, inconclusive: [{ id, reasons, review }], missing }` | 数値の基準を、`phase: 'base'` で `key` が goal の版の行が判断不能でない・判断不能・行が無いに分ける（#329） |
+| `numericAfterState(goal, verifyStatus) → { failed: [{ id, row }], inconclusive: [{ id, reasons, row }], passed, missing }` | `phase: 'after'` で `key` が status の `impl_key` の行を、閾値を満たさない／悪化・判断不能（合格に数えない）・合格・行が無いに分ける（#329） |
 | `contentHash(buf) → string` | 中身の指紋（sha256 の 16 進の先頭 16 字）。添付の `hash` と同じ式で、issue が下書きと本文の指紋に使う（S12） |
 | `LedgerError` | 拒否。`extra.busy` が true なら lock の待ち切れ。各スキルの CLI はこれを自分の終了状態（今の 2・3）に写す |
 | `MAX_ATTEMPTS`（2）・`UNIT_MAX_BYTES`（500000） | 今の値のまま |

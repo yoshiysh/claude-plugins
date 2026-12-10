@@ -91,7 +91,7 @@ test('完了条件 1: 後片付けで証拠ファイルを消した fixture・�
     e2e: ({ writeEvidence, removeEvidence }) => {
       writeEvidence('e2e.log', 'run output\n')
       removeEvidence('e2e.log') // 後片付けで誤って証拠を消してしまう
-      return { outcome: 'passed', summary: '実行した', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '消えたログ' }], notes: '', reasons: [], mutants: [] }
+      return { outcome: 'passed', summary: '実行した', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '消えたログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
     },
   })
   assert.equal(r.stop.stop, 'needs_input')
@@ -116,7 +116,7 @@ test('完了条件 1: 後片付けで証拠ファイルを消した fixture・�
     ],
     notes: '',
     reasons: [],
-    mutants: [],
+    mutants: [], numeric_reviews: [],
   })
   const sub = cli('submit', '--state', s2.state, '--call', n.call_id, '--worker', w.id, '--task', 'e2e')
   assert.equal(sub.ok, false)
@@ -132,7 +132,7 @@ test('検証中に実行役が repo ファイルを改変すると write_outside
     e2e: ({ writeEvidence }) => {
       s.writeRepo('src/app.mjs', 'console.log("tampered by verifier")\n')
       writeEvidence('e2e.log', 'ok\n')
-      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [] }
+      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
     },
   })
   assert.equal(r.stop.stop, 'needs_input')
@@ -151,7 +151,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
     repoFiles: { 'README.md': '# doc\n' },
   })
   const r1 = await s1.drive({
-    e2e: () => ({ outcome: 'not_applicable', summary: '文書のみの成果物のため実行の対象なし', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
+    e2e: () => ({ outcome: 'not_applicable', summary: '文書のみの成果物のため実行の対象なし', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [], numeric_reviews: [] }),
   })
   assert.equal(r1.stop.stop, 'complete')
   assert.equal(readContract(s1.state, KIND.VERIFY_STATUS).e2e.outcome, 'not_applicable')
@@ -160,7 +160,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
   const r2 = await s2.drive({
     e2e: ({ writeEvidence }) => {
       writeEvidence('fail.log', 'TypeError: boom\n')
-      return { outcome: 'failed', summary: '起動時に TypeError', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/fail.log', description: 'エラーログ' }], notes: '', reasons: [], mutants: [] }
+      return { outcome: 'failed', summary: '起動時に TypeError', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/fail.log', description: 'エラーログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
     },
   })
   assert.equal(r2.stop.stop, 'complete')
@@ -299,14 +299,14 @@ test('実装変更での自動再実行、blocked (cause: failure) 再開時の 
 
   // 試行上限で needs_input → answer で再開 → 再び試行上限 → dismiss で再開して完了
   const rFail = await s.drive({
-    e2e: () => ({ outcome: 'passed', summary: '証拠無し', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
+    e2e: () => ({ outcome: 'passed', summary: '証拠無し', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [], numeric_reviews: [] }),
   })
   assert.equal(rFail.stop.stop, 'needs_input')
   assert.equal(rFail.stop.questions[0].id, 'attempts:e2e')
   assert.equal(cli('answer', '--state', s.state, '--id', 'attempts:e2e', '--text', '証拠ファイルを残すこと').code, 0)
 
   const rFail2 = await s.drive({
-    e2e: () => ({ outcome: 'passed', summary: '証拠無し 2', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [] }),
+    e2e: () => ({ outcome: 'passed', summary: '証拠無し 2', commands: [], cleanup_done: true, evidence: [], notes: '', reasons: [], mutants: [], numeric_reviews: [] }),
   })
   assert.equal(rFail2.stop.stop, 'needs_input')
   assert.equal(cli('dismiss', '--state', s.state, '--id', 'attempts:e2e', '--reason', 'やり直し許可').code, 0)
@@ -994,7 +994,7 @@ test('#326 full: hash が今の test の契約と違う結果（実装の後に�
   await driveUntil(s.state, 'e2e', {}, { out: s.d })
   const { submit } = openE2e(s.state)
   assert.equal(submit({ reasons: [INTENDED], mutants: [] }).ok, false, '要らない判定')
-  const ok = submit({ reasons: [], mutants: [] })
+  const ok = submit({ reasons: [], mutants: [], numeric_reviews: [] })
   assert.equal(ok.ok, true, JSON.stringify(ok.problems))
 })
 
@@ -1046,7 +1046,7 @@ test('#326 full: テストの argv が無い run で mutants を 1 件以上出�
   const s = setup(t)
   const { submit } = openE2e(s.state)
   assert.equal(submit({ reasons: [], mutants: [mutant('console.log', 'console.error')] }).ok, false)
-  const ok = submit({ reasons: [], mutants: [] })
+  const ok = submit({ reasons: [], mutants: [], numeric_reviews: [] })
   assert.equal(ok.ok, true, JSON.stringify(ok.problems))
 })
 
@@ -1589,7 +1589,7 @@ test('#327 verify mutants: T に固定のファイルを持つ単位の変異が
   const s = await pinFull(t)
   await driveUntil(s.state, 'e2e', {}, { out: s.d })
   const { submit } = openE2e(s.state)
-  assert.equal(submit({ reasons: [], mutants: [] }).ok, false)
+  assert.equal(submit({ reasons: [], mutants: [], numeric_reviews: [] }).ok, false)
   const ok = submit({ reasons: [], mutants: [addMutant()] })
   assert.equal(ok.ok, true, JSON.stringify(ok.problems))
 })
@@ -1653,7 +1653,7 @@ test('設計の写し: e2e の入力の設計書は out/design/ の写しの pat
     e2e: ({ query, writeEvidence }) => {
       seen.push(query)
       writeEvidence('e2e.log', 'exit 0: ok\n')
-      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [] }
+      return { outcome: 'passed', summary: 'ok', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: 'log' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
     },
   })
   assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
