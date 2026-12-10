@@ -29,6 +29,8 @@ const EXPECTED = {
     'CRITERION_KINDS',
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
     'pinSets', 'invariantIds', 'unitInvariants',
+    // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
+    'reproIds', 'symptomState', 'reproSets', 'unitRepros',
     // GitHub の repo の形（loom の references/design.md「mode plan」）。
     'GH_REPO_RE',
   ],
@@ -170,7 +172,7 @@ function callPureUndefined(name) {
   return out.result
 }
 
-const unit = (id, { tests = [], pins = [], test_uses = [], covers = [] } = {}) => ({ id, tests, pins, test_uses, covers })
+const unit = (id, { tests = [], pins = [], repros = [], test_uses = [], covers = [] } = {}) => ({ id, tests, pins, repros, test_uses, covers })
 const crit = (id, kind, text = `${id} の本文`) => ({ id, text, cites: [{ source: 'request', quote: `${id} の引用` }], kind })
 const goalOf = (criteria) => ({ schema: 1, version: 'g1', text: 't', goal: [], criteria, constraints: [], decisions: [], unmet: [] })
 
@@ -242,4 +244,43 @@ test('#327 ledger unitInvariants: 返す要素は id と text だけで、cites�
   const goal = goalOf([{ ...crit('AC1', 'invariant'), extra: 'x' }])
   const [[only]] = callPure('unitInvariants', [[goal, unit('U1', { tests: ['p'], pins: ['p'], covers: ['AC1'] })]])
   assert.deepEqual(Object.keys(only).sort(), ['id', 'text'])
+})
+
+// ---------------- #328 再現のテスト（test の references/design.md「再現のテスト（#328）」の「共有の判定」） ----------------
+const rcrit = (id, kind = 'repro') => ({ id, kind, text: `${id} の本文`, ...(kind === 'repro' ? { symptom: { text: `${id} の症状`, cites: [] } } : {}) })
+const rgoal = (criteria, version = 'gv1') => ({ version, criteria })
+const srow = (criterion, verdict, goal_version = 'gv1') => ({ criterion, goal_version, verdict })
+
+test('#328 ledger reproIds: 引数が goal だけなら kind が repro の基準の id（criteria の順）。null は空', () => {
+  const goal = rgoal([rcrit('AC2'), rcrit('AC1', 'invariant'), rcrit('AC3')])
+  assert.deepEqual(callPure('reproIds', [[goal], [null]]), [['AC2', 'AC3'], []])
+})
+
+test('#328 ledger reproIds: verifyStatus があれば、今の goal の版の行で reproduced の基準だけ', () => {
+  const goal = rgoal([rcrit('AC1'), rcrit('AC2'), rcrit('AC3')])
+  const st = { symptom: [srow('AC1', 'reproduced'), srow('AC2', 'not_reproduced'), srow('AC3', 'reproduced', 'old')] }
+  assert.deepEqual(callPure('reproIds', [[goal, st]]), [['AC1']])
+})
+
+test('#328 ledger symptomState: reproduced・unreproduced・missing に分け、古い goal の版の行は missing', () => {
+  const goal = rgoal([rcrit('AC1'), rcrit('AC2'), rcrit('AC3'), rcrit('AC4'), rcrit('AC5', 'none')])
+  const st = { symptom: [srow('AC1', 'reproduced'), srow('AC2', 'not_reproduced'), srow('AC3', 'not_applicable'), srow('AC4', 'reproduced', 'old')] }
+  assert.deepEqual(callPure('symptomState', [[goal, st]]), [{ reproduced: ['AC1'], unreproduced: ['AC2', 'AC3'], missing: ['AC4'] }])
+})
+
+test('#328 ledger symptomState: verifyStatus が null なら全て missing。goal が null なら全て空', () => {
+  const goal = rgoal([rcrit('AC1')])
+  assert.deepEqual(callPure('symptomState', [[goal, null], [null, null]]), [{ reproduced: [], unreproduced: [], missing: ['AC1'] }, { reproduced: [], unreproduced: [], missing: [] }])
+})
+
+test('#328 ledger reproSets: 全ての単位の repros の和（重複を除き既定の順）。無い欄・null は空', () => {
+  assert.deepEqual(callPure('reproSets', [[[{ id: 'U1', repros: ['b', 'a'] }, { id: 'U2', repros: ['a'] }, { id: 'U3' }]], [null]]), [{ repros: ['a', 'b'] }, { repros: [] }])
+})
+
+test('#328 ledger unitRepros: repros を持つ単位の covers にある repro の基準の id・text・symptom だけ（criteria の順）', () => {
+  const goal = rgoal([rcrit('AC1'), rcrit('AC2', 'invariant'), rcrit('AC3')])
+  const u = { id: 'U1', repros: ['r.test.mjs'], covers: ['AC3', 'AC1', 'AC2'] }
+  assert.deepEqual(callPure('unitRepros', [[goal, u], [goal, { id: 'U2', covers: ['AC1'] }], [null, u]]), [
+    [{ id: 'AC1', text: 'AC1 の本文', symptom: 'AC1 の症状' }, { id: 'AC3', text: 'AC3 の本文', symptom: 'AC3 の症状' }], [], [],
+  ])
 })

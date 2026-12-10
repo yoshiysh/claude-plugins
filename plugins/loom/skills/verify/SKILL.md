@@ -30,6 +30,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```bash
      CLI init --state <stateDir> --repo <repoDir> --test '["npm","test"]' [--mode before] [--check '["npm","run","lint"]' ...]
      ```
+   - 依頼の症状を設計の前に今の実装で確かめる（`--mode symptom`。#328。goal の再現の基準の症状を repro の段で流し、結果を `status.json` の `symptom` に返す。`--test` を付けて init すれば、同じ台帳で続けて `before` を頼める）。既にある台帳へは `CLI symptom --state <stateDir>`。
    - 振る舞いの指摘の再現のみ（`--mode repro`）:
      ```bash
      CLI init --state <stateDir> --repo <repoDir> --mode repro [--phase <auditPhase>] [--file <findings.json>]

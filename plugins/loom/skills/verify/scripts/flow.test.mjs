@@ -145,7 +145,7 @@ test('文書のみの成果物は outcome: not_applicable で証拠 0 件でも�
   const s1 = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-doc-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
     repoFiles: { 'README.md': '# doc\n' },
@@ -1465,7 +1465,7 @@ test('#327 verify after: after の比べる元が 0 以外 → after.readable: f
   // test_uses の既存のテストが、実装の中身に印 BREAK_BASE があると落ちる（T を全て除いた比べる元が落ちる）。
   const smoke = "import { readFileSync } from 'node:fs'\nif (readFileSync('src/app.mjs', 'utf8').includes('BREAK_BASE')) throw new Error('比べる元が落ちる')\n"
   const s = await pinFull(t, {
-    files: { 'src/smoke.test.mjs': smoke }, units: [{ tests: [PIN], pins: [PIN], test_uses: ['src/smoke.test.mjs'] }], impl: `${REFACTOR}// BREAK_BASE\n`,
+    files: { 'src/smoke.test.mjs': smoke }, units: [{ tests: [PIN], pins: [PIN], repros: [], test_uses: ['src/smoke.test.mjs'] }], impl: `${REFACTOR}// BREAK_BASE\n`,
   })
   assert.equal(cli('next', '--state', s.state).step, 'after')
   const unseenBefore = status(s).unseen.length
@@ -1506,7 +1506,7 @@ test('#327 verify after: pins が空の設計で full → step: after を返さ�
   assert.equal(st.checks.passed, true)
 })
 
-test('#327 verify after: テストの argv が無い台帳で full → step: after を返さず、checks へ進む（#326 の順）。after: null、unseen に「テストの argv が無いので、固定のテストを実装の後に流していない」', async (t) => {
+test('#327 verify after: テストの argv が無い台帳で full → step: after を返さず、checks へ進む（#326 の順）。after: null、unseen に「テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない」', async (t) => {
   // checks を流す並びかを見るため、--check を 1 つ渡す（テストの argv が無いので T1 は無い）。
   const s = setupPower(t, { files: { 'src/app.mjs': IMPL, [PIN]: PIN_TEST }, units: PIN_ONLY, test: false, criteria: INV_CRITERIA, args: ['--check', CHECK] })
   assert.equal(s.r.code, 0, s.r.error)
@@ -1517,7 +1517,7 @@ test('#327 verify after: テストの argv が無い台帳で full → step: aft
   assert.ok(!r.steps.some((x) => x.step === 'after' || (x.next && x.next.step === 'after')), JSON.stringify(r.steps.map((x) => x.step || x.next.step)))
   const st = status(s)
   assert.equal(st.after, null)
-  assert.ok(unseenText(st).some((x) => plain(x).includes('テストの argv が無いので、固定のテストを実装の後に流していない')), JSON.stringify(st.unseen))
+  assert.ok(unseenText(st).some((x) => plain(x).includes('テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない')), JSON.stringify(st.unseen))
 })
 
 test('#327 verify after: after の後に実装のファイルが変わる → 次の next が step: after をもう一度返す', async (t) => {
@@ -1539,7 +1539,7 @@ test('#327 verify after: after を流している間に実装のファイルが�
     const once = path.join(d, 'marker-edited')
     return `import { existsSync, readFileSync, writeFileSync } from 'node:fs'\nif (readFileSync('src/app.mjs', 'utf8').includes('REFACTORED') && !existsSync(${JSON.stringify(once)})) {\n  writeFileSync(${JSON.stringify(once)}, '1')\n  writeFileSync(${JSON.stringify(path.join(repo, 'src', 'app.mjs'))}, ${JSON.stringify(`${REFACTOR}// 流している間に REFACTORED を書き換えた\n`)})\n}\n`
   }
-  const s = await pinFull(t, { files: { 'src/edit.test.mjs': edit }, units: [{ tests: [PIN], pins: [PIN], test_uses: ['src/edit.test.mjs'] }], impl: `${REFACTOR}// REFACTORED\n` })
+  const s = await pinFull(t, { files: { 'src/edit.test.mjs': edit }, units: [{ tests: [PIN], pins: [PIN], repros: [], test_uses: ['src/edit.test.mjs'] }], impl: `${REFACTOR}// REFACTORED\n` })
   assert.equal(cli('next', '--state', s.state).step, 'after')
   cli('run-tests', '--state', s.state)
   let st = status(s)

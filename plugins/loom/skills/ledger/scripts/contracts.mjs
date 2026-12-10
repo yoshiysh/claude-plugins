@@ -265,6 +265,7 @@ export const DESIGN_SCHEMA = obj({
     paths: list(text),
     tests: list(text),
     pins: list(text),
+    repros: list(text),
     test_uses: list(text),
     depends_on: list(text),
     covers: list(text),
@@ -320,7 +321,7 @@ export const IMPLEMENT_STATUS_SCHEMA = statusSchema({
 // 1 回のテストの argv の実行（#326）。code が null なのは終了コードが無いとき（spawnSync の error か signal。時間切れ・signal・起動や出力の誤り）。
 const TEST_RUN = obj({ code: orNull({ type: 'int' }), log: text })
 export const VERIFY_STATUS_SCHEMA = statusSchema({
-  mode: { type: 'string', enum: ['before', 'full', 'repro'] },
+  mode: { type: 'string', enum: ['before', 'full', 'repro', 'symptom'] },
   impl_key: orNull(text),
   checks: obj({
     passed: orNull({ type: 'bool' }),
@@ -335,6 +336,16 @@ export const VERIFY_STATUS_SCHEMA = statusSchema({
   })),
   repro: list(obj({
     finding_id: text,
+    verdict: { type: 'string', enum: ['reproduced', 'not_reproduced', 'not_applicable'] },
+    evidence_level: { type: 'int', enum: [1, 2, 3, 4, 5] },
+    command: str,
+    summary: text,
+    evidence: list(EVIDENCE_REF),
+  })),
+  // 設計の前に症状を示す段の結果（#328。test の references/design.md「再現のテスト（#328）」）。goal_version は流したときの goal の版。
+  symptom: list(obj({
+    criterion: text,
+    goal_version: text,
     verdict: { type: 'string', enum: ['reproduced', 'not_reproduced', 'not_applicable'] },
     evidence_level: { type: 'int', enum: [1, 2, 3, 4, 5] },
     command: str,

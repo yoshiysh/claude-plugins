@@ -208,6 +208,20 @@ function checkArch(a, ctx) {
   for (const c of invariantIds) {
     if (![...byId.values()].some((u) => u.kind === 'code' && arr(u.covers).includes(c) && arr(u.pins).length)) p.push(`振る舞い不変の基準 ${c} を固定するテストのファイル（pins）を持つ単位が無い`)
   }
+  // 再現のファイル（repros。test の references/design.md「再現のテスト（#328）」の design の変更）。
+  const reproIds = arr(ctx.reproIds)
+  for (const u of byId.values()) {
+    const repros = arr(u.repros)
+    for (const f of repros) {
+      if (!arr(u.tests).includes(f)) p.push(`${u.id}: repros が tests に無い: ${f}`)
+      if (arr(u.pins).includes(f)) p.push(`${u.id}: repros と pins の両方に挙がっている: ${f}`)
+      for (const v of byId.values()) if (arr(v.test_uses).includes(f)) p.push(`${u.id}: repros の ${f} が ${v.id} の test_uses にある（再現のファイルは単独で流すため test_uses に置かない）`)
+    }
+    if (repros.length && !arr(u.covers).some((c) => reproIds.includes(c))) p.push(`${u.id}: repros を持つが、再現の基準を covers に持たない`)
+  }
+  for (const c of reproIds) {
+    if (![...byId.values()].some((u) => u.kind === 'code' && arr(u.covers).includes(c) && arr(u.repros).length)) p.push(`再現の基準 ${c} の症状を再現するテストのファイル（repros）を持つ単位が無い`)
+  }
   p.push(...checkLandings(a.landings, byId))
   if (!Array.isArray(a.contracts)) p.push('contracts が配列でない')
   else {
@@ -350,7 +364,7 @@ function checkSpec(rep, unit, ctx = {}) {
 const ARCH_SCHEMA = {
   type: 'object',
   properties: {
-    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'test_uses', 'depends_on', 'covers'] } },
+    units: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['doc', 'code'] }, title: { type: 'string' }, responsibility: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, tests: { type: 'array', items: { type: 'string' } }, pins: { type: 'array', items: { type: 'string' } }, repros: { type: 'array', items: { type: 'string' } }, test_uses: { type: 'array', items: { type: 'string' } }, depends_on: { type: 'array', items: { type: 'string' } }, covers: { type: 'array', items: { type: 'string' } } }, required: ['id', 'kind', 'title', 'responsibility', 'paths', 'tests', 'pins', 'repros', 'test_uses', 'depends_on', 'covers'] } },
     inputs_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, quotes: { type: 'array', items: { type: 'string' } } }, required: ['path', 'quotes'] } },
     inputs_not_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] } },
     questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['id', 'question', 'why_value_judgment', 'options'] } },
@@ -418,6 +432,7 @@ const GUIDES = {
 - 単位ごとに、そのテストが前提にする自分の paths・tests の外のファイルを test_uses に挙げる。
 - tests のうちどの単位の test_uses にも無いファイルに置くのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変（kind: 'invariant'）の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く。固定のファイルは pins にも挙げる。verify はそのファイルごとに、実装の前に、固定のファイルは通り、それ以外は落ちることを求めるため。
 - 振る舞い不変の基準を covers に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、tests と pins に置く。期待の変わらない既存のテスト（下の test_uses の規則）は固定のファイルの代わりにならない。既存のテストは実装と別の担当が今回書いたものでなく、固定の範囲を基準から選んでいないため。
+- 再現（kind: 'repro'）の基準のうち、症状が今の実装で起きたもの（ctx の再現の基準。verify の症状の段の結果で、利用者の依頼の症状を実行して確かめたもの）を covers に持つ code の単位は、その症状で落ち、基準の本文の振る舞いで通る新しいテストのファイル（再現のファイル）を 1 つ以上、tests と repros に置く。再現のファイルは pins に置かず、test_uses にも置かない（pins は実装の前に通るのが期待で、再現のファイルは落ちるのが期待）。既存のテストは再現のファイルの代わりにならない。
 - 今回の変更で期待が変わらない既存のテストは、tests に置かず、落ちうる単位（持ち主）の test_uses に置く。持ち主の無いテストは誰も直さないため。
 - ケースのテストでない補助（fixture・共有の関数）は、持ち主の単位の tests に置き、使う全ての単位（持ち主を含む）の test_uses にも挙げる。補助を除いた写しでケースのテストが補助の欠けで落ちると、落ちた理由を読み違えるため。
 - tests のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く。拾われないファイルは実装の前に通り、空振りとして差し戻されるため。

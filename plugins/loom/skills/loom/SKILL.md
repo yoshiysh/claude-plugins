@@ -68,12 +68,13 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | mode | 並び |
 |---|---|
 | `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `update` | `goal` → `audit(baseline)` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
+| `update` | `goal` → `audit(baseline)` → `verify(symptom)`（goal に再現の基準があるときだけ。症状が起きなければ `needs_input` で問う） → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
 | `plan` | `goal` → `design` → `audit(design)` → `issue`（実装しない。test・implement・verify を呼ばない） |
 
 - `create`・`update` では、`audit(design)`・`audit(impl)` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。`verify(before)` が実装の前に通ったテストの新しい出来事を残せば、`implement` へ進まず `retro`（`gate: "verify:before"`）を呼ぶ（同じ中身のまま通り続けるテストは retro を呼び直さずに進み、報告に開示する）（この差し戻しは周を使わない。「落ちた」の読み分けは [references/design.md](references/design.md#verify-が落ちたの読み分け)）。
 - 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
+- 再現（`kind: "repro"`）の基準は、`update` で実行できるとき設計の前に `verify(symptom)` で今の実装の症状を確かめる。症状が起きたら、設計の再現のファイル（`repros`）が実装の前に落ち（赤）、実装の後に通る（緑）記録が無ければ `blocked`（`cause: "repro_not_red"` / `"repro_not_green"`）。`--test` が無ければ `repro_without_test`。症状が起きなかった基準は `needs_input` で問い（`answer`・`dismiss` で受け入れる）、報告の `notes` に「未再現」と開示する。
 - `update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
 - `review` は直さず、`retro` の戻す先（`routes`）と未実証の指摘を報告して完了する。
 - `plan` は `audit(design)` の後の `retro` と差し戻しまでは `create` と同じで、issue が今の目標と設計の版で `complete` になれば完了する。phase ごとの実装は、Issue ごとに新しい `stateDir` で `create`・`update` の run を始める（[references/design.md](references/design.md#mode-plans12-の-4)）。
@@ -90,7 +91,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
      - `pre_check`（`audit`・`design`・`issue` の前）がある場合は先に goal の本文の CLI で `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design` / `issue`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
      - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro`・`issue` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
      - `issue` は返された `command` で始める。`init` なら `--state <stateDir> --repo <返された repo>` を渡し、issue の手順のとおり `next` を回す。
-     - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し、`before`・`full` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
+     - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し、`before`・`full`・`symptom` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
    - `stop: "needs_input"`:
      - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る。

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testsTodo, unitList,
@@ -355,14 +355,23 @@ function cmdQuery(o) {
       // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無い（loom の外で単独で呼んだ）ときは null を渡し、空の配列になる。
       const pins = arr(u.pins)
       const invariants = unitInvariants(readContract(need(o, 'state'), KIND.GOAL), u)
+      // 再現のファイルを持つ単位の症状（#328。ledger の unitRepros）。shown は verify の症状の段が実行して見せたもの（command と summary）。
+      const repros = arr(u.repros)
+      const goal = readContract(need(o, 'state'), KIND.GOAL)
+      const vst = readContract(need(o, 'state'), KIND.VERIFY_STATUS)
+      const symptoms = unitRepros(goal, u).map((r) => {
+        const row = vst && arr(vst.symptom).find((x) => x.criterion === r.id && x.goal_version === goal.version)
+        return { ...r, shown: row ? { command: row.command, summary: row.summary } : null }
+      })
       // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
       const doc = (name) => readAttached(need(o, 'state'), KIND.DESIGN, name).path
       return {
         ok: true,
         inputs: {
           repo: L.repo,
-          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, pins, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
+          unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, pins, repros, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
           invariants,
+          symptoms,
           paths: u.tests,
           design: doc(u.file),
           architecture: doc(L.arch_file),

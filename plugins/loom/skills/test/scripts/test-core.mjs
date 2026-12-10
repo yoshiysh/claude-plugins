@@ -78,6 +78,7 @@ export function syncDesign(L, design) {
       paths: [...arr(u.paths)],
       tests: [...arr(u.tests)],
       pins: [...arr(u.pins)],
+      repros: [...arr(u.repros)],
       test_uses: [...arr(u.test_uses)],
       depends_on: [...arr(u.depends_on)],
       covers: [...arr(u.covers)],

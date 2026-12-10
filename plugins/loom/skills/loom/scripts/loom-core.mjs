@@ -2,7 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { GH_REPO_RE, goalVerified, invariantIds, pinSets } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, goalVerified, invariantIds, pinSets, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -345,6 +345,38 @@ export function pinGaps(snap) {
   }
   return gaps
 }
+// ---------------- 再現のテスト（#328。test の references/design.md「再現のテスト（#328）」の loom の変更） ----------------
+// 再現のファイル（repros）の赤の記録（実装の前に 0 以外で終わった、今の test の契約と同じ hash の行）。無ければ止める。
+export function reproGaps(snap) {
+  const B = snap.verifyStatus && snap.verifyStatus.before
+  const cur = currentTestHash(snap.testStatus)
+  const gaps = []
+  for (const p of reproSets(snap.design && snap.design.units).repros) {
+    const row = B ? arr(B.results).find((r) => r.path === p) : null
+    let why = null
+    if (!B) why = '実装の前に流していない'
+    else if (!B.readable) why = '実装の前の結果を読めない'
+    else if (!row) why = '実装の前に流していない'
+    else if (row.ok === null) why = '実装の前の実行に終了コードが無い'
+    else if (row.hash !== cur.get(p)) why = '赤の記録の後に中身が変わった'
+    else if (row.ok === false) why = '症状が起きた今の実装で通った'
+    if (why) gaps.push({ path: p, why })
+  }
+  return gaps
+}
+// 再現のファイルの実装の後の緑の記録（今の impl_key の after で 0 で終わった行）が無いもの。
+export function reproGreenGaps(snap) {
+  const v = snap.verifyStatus
+  const A = v && v.after
+  const gaps = []
+  for (const p of reproSets(snap.design && snap.design.units).repros) {
+    const row = A && A.key === v.impl_key ? arr(A.results).find((r) => r.path === p) : null
+    if (!row || row.ok !== true) gaps.push({ path: p, why: !row ? '実装の後に流していない' : '実装の後に通らない' })
+  }
+  return gaps
+}
+const symptomItemId = (c, goalVer) => `symptom:${c}:${goalVer}`
+const SYMPTOM_REASON = '依頼の症状が今の実装で起きなかった。症状を再現できないまま進める（修正の再現テストは求めない）なら answer か dismiss'
 const PIN_MUTANTS_REASON = '固定のテストだけの単位で変異が生き残った。受け入れるなら dismiss、受け入れないなら新しい stateDir でやり直す'
 // T が全て固定のファイルの単位で、今の実装の変異が生き残ったものの利用者への項目（単位ごとに 1 つ）。
 function pinMutantItems(snap) {
@@ -365,12 +397,15 @@ function pinMutantItems(snap) {
 const passedBefore = (L, snap) => {
   if (!L.test || L.retro_done['verify:before'] !== beforeGateKey(snap)) return []
   const pins = new Set(pinSets(snap.design && snap.design.units).pins)
-  return stayedBefore(snap).filter((p) => !pins.has(p))
+  const repros = new Set(reproSets(snap.design && snap.design.units).repros)
+  return stayedBefore(snap).filter((p) => !pins.has(p) && !repros.has(p))
 }
 const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
 // complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
+const reproCritIds = (goal) => arr(goal && goal.criteria).filter((c) => c && c.kind === 'repro').map((c) => c.id)
 const reportNotes = (L, snap) => [
   ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
+  ...(L.mode === 'create' && reproCritIds(snap.goal).length ? [`再現の基準（${reproCritIds(snap.goal).join('・')}）の症状は create では流さない（未再現として開示する対象でない）`] : []),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 
@@ -499,6 +534,22 @@ export function decide(L, snap0) {
     return { action: 'mark_baseline_done' }
   }
 
+  // 7.5 再現の基準の症状（#328）: update で実行できるとき、設計の前に依頼の症状を今の実装で確かめる。
+  if (L.mode === 'update' && L.executable && !(snap.design && snap.design.goal_version !== goalVer) && reproCritIds(snap.goal).length) {
+    const v = snap.verifyStatus
+    const ss = symptomState(snap.goal, v)
+    if (ss.missing.length) {
+      const ran = v && v.mode === 'symptom' && v.stopped && v.stopped.stop === 'complete'
+      if (ran) return stop('blocked', [`再現の基準（${ss.missing.join('・')}）の症状の結果が verify に無い。新しい stateDir でやり直す`], { cause: 'symptom_missing' })
+      return { action: 'call', skill: 'verify', mode: 'symptom', initialized: !!v }
+    }
+    if (ss.reproduced.length && !L.test) {
+      return stop('blocked', [`再現の基準（${ss.reproduced.join('・')}）の症状が起きたのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'repro_without_test' })
+    }
+    const items = ss.unreproduced.map((c) => ({ id: symptomItemId(c, snap.goal.version), reason: SYMPTOM_REASON, text: `基準 ${c}: ${(arr(snap.goal.criteria).find((x) => x.id === c) || {}).text || ''}` })).filter((h) => !answered(L, h.id))
+    if (items.length) return { action: 'symptom_halt', items }
+  }
+
   // 8. design
   if (snap.design && snap.design.goal_version !== goalVer && snap.designStatus && snap.designStatus.stopped && snap.designStatus.stopped.stop === 'complete') {
     return stop('blocked', [`目標の版が ${snap.design.goal_version} から ${goalVer} に変わったが、design は既存の台帳で目標の版を差し替えられない（新しい stateDir でやり直す）`], { cause: 'goal_changed' })
@@ -576,6 +627,12 @@ export function decide(L, snap0) {
     return stop('blocked', [...gaps.map((g) => `固定のテストに今の中身の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'pin_not_green' })
   }
 
+  // 10.7 再現のファイルの赤の記録（#328）: 実装の前と後の両方で毎回照らし、無ければ止まる。
+  const rgaps = reproGaps(snap)
+  if (rgaps.length) {
+    return stop('blocked', [...rgaps.map((g) => `再現のテストに今の中身の赤の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'repro_not_red' })
+  }
+
   // 11. implement
   if (!snap.implementStatus || !snap.implementStatus.stopped || snap.implementStatus.stopped.stop !== 'complete' || snap.implementStatus.design_version !== designVer) {
     return { action: 'call', skill: 'implement', initialized: !!snap.implementStatus }
@@ -604,6 +661,12 @@ export function decide(L, snap0) {
   // 12.5 T が全て固定のファイルの単位で変異が生き残った（#327）: 差し戻さず利用者に問う。
   const pinItems = pinMutantItems(snap).filter((h) => !answered(L, h.id))
   if (pinItems.length) return { action: 'pin_mutants_halt', items: pinItems }
+
+  // 12.6 再現のファイルの実装の後の緑の記録（#328）。
+  const rgreen = reproGreenGaps(snap)
+  if (rgreen.length) {
+    return stop('blocked', [...rgreen.map((g) => `再現のテストに実装の後の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'repro_not_green' })
+  }
 
   // 13. audit (phase: 'impl') + verify (mode: 'repro') + retro
   let implUnverified = []

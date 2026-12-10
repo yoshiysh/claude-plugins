@@ -140,8 +140,8 @@ test('共有 fixture の tests_hash 再取得と、同波内で受理済みテ�
   const s = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: ['src/shared.test.mjs'], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/shared.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: ['src/shared.test.mjs'], depends_on: ['U1'], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
   })
@@ -187,7 +187,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
   const bad = setup(t, {
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'Bad', responsibility: 'Bad', paths: ['../outside.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'Bad', responsibility: 'Bad', paths: ['../outside.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
   })
@@ -198,7 +198,7 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.mjs': 'export const a = 1\n', 'src/helper.mjs': 'export const h = 1\n' },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: ['src/helper.mjs'], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
       ],
     }),
   })
@@ -222,8 +222,8 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
     repoFiles: { 'src/a.test.mjs': big, 'src/b.test.mjs': big },
     design: (docsDir) => designFixture(docsDir, {
       units: [
-        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h2', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+        { id: 'U1', kind: 'code', title: 'A', responsibility: 'A', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+        { id: 'U2', kind: 'code', title: 'B', responsibility: 'B', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h2', file: path.join(docsDir, 'U2.md'), rounds: 0 },
       ],
     }),
     args: ['--roles', rolesFile],
@@ -310,8 +310,8 @@ const PIN_GOAL = goalFixture({
 const pinDesign = (docsDir) => designFixture(docsDir, {
   files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md'), path.join(docsDir, 'U2.md')],
   units: [
-    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/a.pin.test.mjs'], pins: ['src/a.pin.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1', 'AC3'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
-    { id: 'U2', kind: 'code', title: '関数 b', responsibility: 'b', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC3'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/a.pin.test.mjs'], pins: ['src/a.pin.test.mjs'], repros: [], test_uses: [], depends_on: [], covers: ['AC1', 'AC3'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+    { id: 'U2', kind: 'code', title: '関数 b', responsibility: 'b', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC3'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
   ],
 })
 
@@ -426,4 +426,34 @@ test('設計の写し: 役の入力の design・architecture は out/design/ の
   assert.notEqual(seen2[0].code, 0)
   assert.equal(seen2[0].inputs, undefined)
   assert.match(seen2[0].error, /指紋/)
+})
+
+// ---------------- #328 再現のファイル（repros） ----------------
+const REPRO_GOAL = goalFixture({
+  criteria: [{ id: 'AC1', text: '押しても落ちない', cites: [{ source: 'request', quote: '押しても落ちないこと' }], kind: 'repro', symptom: { text: 'ボタンを押すと落ちる', cites: [{ source: 'request', quote: 'ボタンを押すと落ちる' }] } }],
+})
+const reproDesign = (docsDir) => designFixture(docsDir, {
+  files: [path.join(docsDir, '_architecture.md'), path.join(docsDir, 'U1.md'), path.join(docsDir, 'U2.md')],
+  units: [
+    { id: 'U1', kind: 'code', title: '押下', responsibility: '押下', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', 'src/a.repro.test.mjs'], pins: [], repros: ['src/a.repro.test.mjs'], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u1-v1', file: path.join(docsDir, 'U1.md'), rounds: 0 },
+    { id: 'U2', kind: 'code', title: '別', responsibility: '別', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], design_hash: 'h-u2-v1', file: path.join(docsDir, 'U2.md'), rounds: 0 },
+  ],
+})
+
+test('#328 test: repros を持つ単位の query → inputs.unit.repros が設計のとおり、inputs.symptoms が基準の id・本文・症状（shown は症状の段が無ければ null）。repros が空の単位は空', async (t) => {
+  const s = setup(t, { goal: REPRO_GOAL, design: reproDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  const seen = {}
+  const r = await s.drive({
+    tests: ({ task, inputs, writeRepo }) => {
+      seen[task.id] = inputs
+      for (const rel of inputs.paths) writeRepo(rel, `// test for ${task.id}\n`)
+      return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+    },
+  })
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.deepEqual(seen.U1.unit.repros, ['src/a.repro.test.mjs'])
+  assert.deepEqual(seen.U1.symptoms, [{ id: 'AC1', text: '押しても落ちない', symptom: 'ボタンを押すと落ちる', shown: null }])
+  assert.deepEqual(seen.U2.unit.repros, [])
+  assert.deepEqual(seen.U2.symptoms, [])
 })

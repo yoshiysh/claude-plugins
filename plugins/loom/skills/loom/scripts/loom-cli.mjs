@@ -227,6 +227,9 @@ function callHints(H, L, d, snap, stateDir) {
   }
   if (d.skill === 'verify') {
     const vCap = capFor(num(snap.verifyStatus))
+    if (d.mode === 'symptom') {
+      return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, max_agents_total: vCap }
+    }
     if (d.mode === 'before') {
       return { command: d.initialized ? 'before' : 'init', mode: 'before', repo: L.repo, test: L.test, checks: L.checks, max_agents_total: vCap }
     }
@@ -340,7 +343,7 @@ function cmdNext(o) {
         continue
       }
       // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
-      if (d.action === 'pin_mutants_halt') {
+      if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt') {
         for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
         continue
       }

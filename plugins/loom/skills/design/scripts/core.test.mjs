@@ -9,8 +9,8 @@ const ROLES = {
 
 const baseArch = () => ({
   units: [
-    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], test_uses: [], depends_on: [], covers: ['AC1'] },
-    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'] },
+    { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア処理', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'] },
+    { id: 'U2', kind: 'code', title: '入口', responsibility: '呼び出し', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: ['src/a.mjs'], depends_on: ['U1'], covers: ['AC1'] },
   ],
   contracts: [
     {
@@ -340,4 +340,67 @@ test('#327 design: 同じ単位で pins だけを変える → design_hash が�
   const h1 = designHash({ ...u, pins: ['src/a.test.mjs'] }, L)
   assert.notEqual(h1, h0)
   assert.equal(designHash({ ...u, pins: ['src/a.test.mjs'] }, L), h1, '同じ pins なら同じ hash')
+})
+
+// ---------------- #328 再現のファイル（repros。test の references/design.md「再現のテスト（#328）」の design の変更） ----------------
+const REPRO_AC1 = { id: 'AC1', text: '症状が直る', kind: 'repro', symptom: { text: 'ボタンを押すと落ちる', cites: [] } }
+function submitRepros(arch, { criteria = [REPRO_AC1], reproIds = ['AC1'] } = {}) {
+  const L = newLedger({ goal: goalWith(criteria), repo: '/tmp/repo', roles: ROLES })
+  const problems = submitArch(L, arch, { coverIds: criteria.map((c) => c.id), inputs: [], readText: () => null, isDir: () => false, reproIds })
+  return { problems, L }
+}
+
+test('#328 design: 症状が起きた再現の基準 AC1 を covers に持つ U1 が repros: [r]、r が tests にある → 受ける。設計の契約の U1 に repros: [r]', () => {
+  const { problems, L } = submitRepros(archWith({ U1: { repros: ['src/a.test.mjs'] } }))
+  assert.deepEqual(problems, [])
+  assert.deepEqual(L.units.U1.repros, ['src/a.test.mjs'])
+  assert.deepEqual(L.units.U2.repros, [])
+})
+
+test('#328 design: 再現の基準 AC1 を covers に持つ単位がどれも repros が空 → 拒む', () => {
+  const { problems } = submitRepros(archWith())
+  assert.ok(hasProblem(problems, '再現の基準 AC1 の症状を再現するテストのファイル（repros）を持つ単位が無い'), JSON.stringify(problems))
+})
+
+test('#328 design: 症状が起きなかった（reproIds が空）なら repros を要求しない（未再現は修正を必須に数えない）', () => {
+  const { problems } = submitRepros(archWith(), { reproIds: [] })
+  assert.deepEqual(problems, [])
+})
+
+test('#328 design: repros に自分の tests に無い path → 拒む', () => {
+  const { problems } = submitRepros(archWith({ U1: { repros: ['src/a.test.mjs', 'src/x.test.mjs'] } }))
+  assert.ok(hasProblem(problems, 'U1: repros が tests に無い: src/x.test.mjs'), JSON.stringify(problems))
+})
+
+test('#328 design: repros と pins の両方に同じ path → 拒む', () => {
+  const { problems } = submitRepros(archWith({ U1: { repros: ['src/a.test.mjs'], pins: ['src/a.test.mjs'] } }))
+  assert.ok(hasProblem(problems, 'U1: repros と pins の両方に挙がっている: src/a.test.mjs'), JSON.stringify(problems))
+})
+
+test('#328 design: repros の path が別の単位の test_uses にある → 拒む', () => {
+  const { problems } = submitRepros(archWith({ U1: { repros: ['src/a.test.mjs'] }, U2: { test_uses: ['src/a.mjs', 'src/a.test.mjs'] } }))
+  assert.ok(hasProblem(problems, 'U1: repros の src/a.test.mjs が U2 の test_uses にある'), JSON.stringify(problems))
+})
+
+test('#328 design: 再現の基準を covers に持たない単位の repros が空でない → 拒む', () => {
+  const crit = [REPRO_AC1, { id: 'AC2', text: '別', kind: 'none' }]
+  const { problems } = submitRepros(archWith({ U1: { repros: ['src/a.test.mjs'] }, U2: { covers: ['AC2'], repros: ['src/b.test.mjs'] } }), { criteria: crit })
+  assert.ok(hasProblem(problems, 'U2: repros を持つが、再現の基準を covers に持たない'), JSON.stringify(problems))
+  assert.ok(!hasProblem(problems, 'U1: repros を持つが'), JSON.stringify(problems))
+})
+
+test('#328 design: units[].repros が無い提出 → 形の照合で拒む。台帳に入らない', () => {
+  const arch = baseArch()
+  delete arch.units[0].repros
+  const { problems, L } = submitRepros(arch, { reproIds: [] })
+  assert.ok(hasProblem(problems, 'repros'), JSON.stringify(problems))
+  assert.equal(L.arch, null)
+})
+
+test('#328 design: 同じ単位で repros だけを変える → design_hash が変わる', () => {
+  const L = newLedger({ goal: goalWith([REPRO_AC1]), repo: '/tmp/repo', roles: ROLES })
+  const a = baseArch()
+  L.arch = { contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
+  assert.notEqual(designHash({ ...u, repros: ['src/a.test.mjs'] }, L), designHash({ ...u, repros: [] }, L))
 })

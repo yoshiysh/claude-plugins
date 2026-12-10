@@ -148,6 +148,7 @@ query の inputs（repo・design・evidence_dir）を読み、成果物を利用
 query の inputs（repo・finding・evidence_dir）を読み、指摘された振る舞いが実際に起きるかを動かして確かめる。
 - 再現できたら verdict: "reproduced"、evidence_level は 4（実行した）または 5（動いている成果物で再現した）とし、再現ログ等の証拠を inputs.evidence_dir に残して後片付け後に submit する。
 - 再現できなかったら verdict: "not_reproduced"、evidence_level は 1〜3 とし、試したコマンドと結果を summary に書く。
+- inputs.finding の origin が "symptom" のときは、claim が利用者の依頼の症状（実装の前の今の実装で起きるはずのもの）。今の repo で症状と同じ面（入口・出力・状態）を動かして起きるかを確かめる。起きなければ not_reproduced（証拠は試したコマンドと結果）。症状を直すための編集や repo の変更はしない。
 - 実行できる対象が無い指摘は verdict: "not_applicable"、evidence_level は 1〜3 とし、理由を summary に書く。`,
 }
 const SCHEMAS = { e2e: E2E_SCHEMA, repro: REPRO_SCHEMA }

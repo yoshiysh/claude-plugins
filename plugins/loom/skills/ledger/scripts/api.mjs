@@ -88,6 +88,35 @@ export function unitInvariants(goal, unit) {
   const covers = listOf(unit.covers)
   return listOf(goal.criteria).filter((c) => c && c.kind === 'invariant' && covers.includes(c.id)).map((c) => ({ id: c.id, text: c.text }))
 }
+// 再現のテストの共有の判定（#328。test の references/design.md「再現のテスト（#328）」）。引数だけを読み、投げない。
+const symptomRows = (goal, status) => listOf(status && status.symptom).filter((r) => r && goal && r.goal_version === goal.version)
+const reproCriteria = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'repro')
+// 引数が goal だけなら goal の再現の基準の id。verifyStatus があれば、今の goal の版の行で reproduced の基準の id だけ。
+export function reproIds(goal, verifyStatus = null) {
+  const ids = reproCriteria(goal).map((c) => c.id)
+  if (!verifyStatus) return ids
+  const ok = new Set(symptomRows(goal, verifyStatus).filter((r) => r.verdict === 'reproduced').map((r) => r.criterion))
+  return ids.filter((id) => ok.has(id))
+}
+// 再現の基準を、症状が起きた・起きなかった・今の goal の版の行が無いに分ける。
+export function symptomState(goal, verifyStatus) {
+  const rows = new Map(symptomRows(goal, verifyStatus).map((r) => [r.criterion, r.verdict]))
+  const out = { reproduced: [], unreproduced: [], missing: [] }
+  for (const c of reproCriteria(goal)) {
+    const v = rows.get(c.id)
+    if (v === undefined) out.missing.push(c.id)
+    else (v === 'reproduced' ? out.reproduced : out.unreproduced).push(c.id)
+  }
+  return out
+}
+// 設計の契約の units の、再現のファイル（repros）の和。
+export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
+// 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
+export function unitRepros(goal, unit) {
+  if (!goal || !unit || !listOf(unit.repros).length) return []
+  const covers = listOf(unit.covers)
+  return reproCriteria(goal).filter((c) => covers.includes(c.id)).map((c) => ({ id: c.id, text: c.text, symptom: c.symptom && c.symptom.text }))
+}
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource,
@@ -100,7 +129,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE',

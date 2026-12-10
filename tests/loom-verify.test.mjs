@@ -85,9 +85,9 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
   const goal = criteria ? validGoal({ criteria }) : validGoal()
   putContract(state, 'goal', 'goal.json', goal)
   putContract(state, 'goal', 'status.json', statusOf({ verified_goal_version: goal.version }))
-  const unitOf = ({ id, paths, tests, pins = [], covers = ['AC1'] }) => ({
+  const unitOf = ({ id, paths, tests, pins = [], repros = [], covers = ['AC1'] }) => ({
     id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
-    paths, tests, pins, test_uses: [], depends_on: [], covers,
+    paths, tests, pins, repros, test_uses: [], depends_on: [], covers,
     design_hash: `h-${id.toLowerCase()}-v1`, file: 'docs/U1.md', rounds: 0,
   })
   const all = (units || [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }]).map(unitOf)
@@ -576,4 +576,114 @@ test('#327 通し 4: 実装の後に固定のファイルを書き換えると�
     assert.ok(reasonsHave(n, `固定のテストに今の中身の緑の記録が無い: ${PIN}（緑の記録の後に中身が変わった）`), JSON.stringify(n.reasons))
     assert.notEqual(n.mode, 'before')
   }
+})
+
+// ---------------- 再現のテスト（#328）の通しのテスト（test の references/design.md「再現のテスト（#328）」の「通しのテスト」） ----------------
+// goal（AC1 が kind: 'repro'）と design（単位に repros）は手で置く。役（test_writer・runner・probe）は偽物。update で設計の前に verify(symptom) が入る。
+const REPRO = 'src/repro.test.mjs'
+const REPRO_CRITERIA = [{ id: 'AC1', text: 'twice(2) が 4 を返す', cites: [{ source: 'request', quote: '足し算の関数を作る' }], kind: 'repro', symptom: { text: 'twice を呼ぶと未定義で落ちる', cites: [{ source: 'request', quote: '足し算の関数を作る' }] } }]
+const REPRO_UNITS = [{ id: 'U1', paths: ['src/app.mjs'], tests: [REPRO], repros: [REPRO] }]
+const reproRun = (t, extra = {}) => setupPowerRun(t, { units: REPRO_UNITS, criteria: REPRO_CRITERIA, files: { 'src/app.mjs': IMPL }, mode: 'update', ...extra })
+const notReproduced = { repro: ({ task }) => ({ finding_id: task.id, verdict: 'not_reproduced', evidence_level: 2, command: 'node src/app.mjs', summary: '起きなかった', cleanup_done: true, evidence: [], notes: '' }) }
+// symptom → test → before までを流し、before の結果を返す。
+async function reproToBefore(s, testText) {
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'symptom')
+  assert.equal(n.command, 'init')
+  await callVerify(s, n)
+  const sy = readContract(s.state, KIND.VERIFY_STATUS).symptom
+  assert.deepEqual(sy.map((r) => [r.criterion, r.goal_version, r.verdict]), [['AC1', 'goal-v1', 'reproduced']], JSON.stringify(sy))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+  assert.equal(testCli('init', '--state', s.state, '--repo', s.repo).code, 0)
+  assert.equal((await driveTest(s.state, s.repo, writerOf(testText), { out: s.d })).stop.stop, 'complete')
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'before')
+  assert.equal(n.command, 'before', '症状の段で台帳は開いているので before のコマンドで続ける')
+  return n
+}
+
+test('#328 通し 1: 症状が起きた再現のテストは、実装の前に落ち（赤）、実装の後に通る（緑）と complete。両方の記録が揃う', async (t) => {
+  const s = reproRun(t)
+  let n = await reproToBefore(s, TWICE_TEST)
+  await callVerify(s, n)
+  let vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.before.results.find((r) => r.path === REPRO).ok, true, '赤の記録（実装の前に 0 以外）')
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', JSON.stringify(n))
+
+  putImplementation(s, REFACTOR_TWICE)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'full', JSON.stringify(n))
+  await callVerify(s, n, e2eWith({ reasons: [{ path: REPRO, verdict: 'intended', quote: TWICE_QUOTE }], mutants: [addMutant] }))
+  vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.after.key, vst.impl_key)
+  assert.equal(vst.after.results.find((r) => r.path === REPRO).ok, true, '緑の記録（実装の後に 0）')
+  n = nextPastAudit(s)
+  assert.equal(n.stop, 'complete', JSON.stringify(n))
+})
+
+test('#328 通し 2: 症状を直さない実装では再現のテストが after で落ち、retro（gate: verify）へ回って complete しない', async (t) => {
+  const s = reproRun(t)
+  let n = await reproToBefore(s, TWICE_TEST)
+  await callVerify(s, n)
+  assert.equal(loom('next', '--state', s.state).skill, 'implement')
+  putImplementation(s, REFACTOR)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'full', JSON.stringify(n))
+  await callVerify(s, n)
+  const vst = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.equal(vst.after.results.find((r) => r.path === REPRO).ok, false)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify')
+})
+
+test('#328 通し 3: 実装の前に通る再現のテストは retro（verify:before）で unit_test へ戻り、同じ中身のままなら blocked（repro_not_red）で implement を呼ばない', async (t) => {
+  const s = reproRun(t)
+  let n = await reproToBefore(s, PIN_TEST)
+  await callVerify(s, n)
+  assert.equal(readContract(s.state, KIND.VERIFY_STATUS).before.results.find((r) => r.path === REPRO).ok, false)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'retro', JSON.stringify(n))
+  assert.equal(n.gate, 'verify:before')
+  const routes = callRetro(s, n)
+  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+  reworkTest(s)
+  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_TEST), { out: s.d })).stop.stop, 'complete')
+  n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'repro_not_red')
+  assert.ok(reasonsHave(n, `再現のテストに今の中身の赤の記録が無い: ${REPRO}`), JSON.stringify(n.reasons))
+})
+
+test('#328 通し 4: 症状が起きなかった基準は needs_input で問い、dismiss で設計へ進む（修正の再現のテストは求めない）', async (t) => {
+  const s = reproRun(t, { units: [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }] })
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'symptom', JSON.stringify(n))
+  const r = verifyCli('init', '--state', s.state, '--repo', n.repo, '--mode', 'symptom', '--test', JSON.stringify(n.test))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  assert.equal((await driveVerify(s.state, notReproduced, { out: s.d })).stop.stop, 'complete')
+  assert.equal(readContract(s.state, KIND.VERIFY_STATUS).symptom[0].verdict, 'not_reproduced')
+  n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input', JSON.stringify(n))
+  const id = 'symptom:AC1:goal-v1'
+  assert.ok((n.questions || []).some((q) => q.id === id), JSON.stringify(n.questions))
+  assert.equal(loom('dismiss', '--state', s.state, '--id', id, '--reason', '症状が起きないので受け入れる').code, 0)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+  assert.ok(!(n.stop === 'needs_input'), JSON.stringify(n))
+})
+
+test('#328 通し 5: 症状が起きたのに --test が無い update は blocked（repro_without_test）で design を呼ばない', async (t) => {
+  const s = reproRun(t, { test: false })
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'symptom', JSON.stringify(n))
+  assert.equal(n.command, 'init')
+  await callVerify(s, n)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'repro_without_test')
 })
