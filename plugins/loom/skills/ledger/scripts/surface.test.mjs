@@ -31,6 +31,8 @@ const EXPECTED = {
     'pinSets', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
     'reproIds', 'symptomState', 'reproSets', 'unitRepros',
+    // 数値の基準の共有の判定（verify の references/design.md「数値の判定（#329）」）。
+    'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState',
     // GitHub の repo の形（loom の references/design.md「mode plan」）。
     'GH_REPO_RE',
   ],
@@ -254,6 +256,54 @@ test('#327 ledger unitInvariants: 返す要素は id と text だけで、cites�
 const rcrit = (id, kind = 'repro') => ({ id, kind, text: `${id} の本文`, ...(kind === 'repro' ? { symptom: { text: `${id} の症状`, cites: [] } } : {}) })
 const rgoal = (criteria, version = 'gv1') => ({ version, criteria })
 const srow = (criterion, verdict, goal_version = 'gv1') => ({ criterion, goal_version, verdict })
+
+const ncrit = (id) => ({ id, kind: 'numeric', text: `${id} の本文`, fail: { op: '>', value: 200, unit: 'ms', cites: [] } })
+const nrow = (criterion, phase, key, over = {}) => ({ criterion, phase, key, verdict: null, threshold: 'met', reasons: [], unit: 'ms', base: null, after: null, review: { verdict: 'sound', limiter: 'cpu', checks: {}, summary: 's' }, ...over })
+
+test('#329 ledger numericIds・numericPasses: 数値の基準の id と、合格の式（吟味 sound・閾値 met・悪化と判断不能でない）', () => {
+  assert.deepEqual(callPure('numericIds', [[rgoal([ncrit('N1'), rcrit('R1'), ncrit('N2')])], [null]]), [['N1', 'N2'], []])
+  const ok = nrow('N1', 'after', 'k', { verdict: 'improved' })
+  const rows = [ok, { ...ok, verdict: null }, { ...ok, verdict: 'no_difference' }, { ...ok, verdict: 'regressed' }, { ...ok, verdict: 'inconclusive' }, { ...ok, threshold: 'failed' }, { ...ok, threshold: 'inconclusive' }, { ...ok, review: null }, { ...ok, review: { verdict: 'inconclusive' } }]
+  assert.deepEqual(callPure('numericPasses', rows.map((r) => [r])), [true, true, true, false, false, false, false, false, false])
+})
+
+test('#329 ledger numericBaseState: 今の goal の版の base の行を sound・inconclusive・missing に分ける', () => {
+  const goal = rgoal([ncrit('N1'), ncrit('N2'), ncrit('N3'), ncrit('N4')])
+  const st = { numeric: [nrow('N1', 'base', 'gv1'), nrow('N2', 'base', 'gv1', { verdict: 'inconclusive', reasons: ['errors'] }), nrow('N3', 'base', 'old'), nrow('N4', 'after', 'gv1')] }
+  const [r] = callPure('numericBaseState', [[goal, st]])
+  assert.deepEqual([r.sound, r.inconclusive.map((x) => [x.id, x.reasons]), r.missing], [['N1'], [['N2', ['errors']]], ['N3', 'N4']])
+})
+
+test('#329 ledger numericFailed: 閾値を満たさないか悪化した行だけが失敗。判断不能・合格・null は失敗でない', () => {
+  const f = (row) => callPure('numericFailed', [[row]])[0]
+  assert.equal(f({ threshold: 'failed', verdict: null }), true)
+  assert.equal(f({ threshold: 'met', verdict: 'regressed' }), true)
+  for (const row of [{ threshold: 'met', verdict: 'improved' }, { threshold: 'inconclusive', verdict: 'inconclusive' }, { threshold: 'met', verdict: null }, null, undefined]) assert.equal(f(row), false)
+})
+
+test('#329 ledger numericMeasureProblems: goal に依らない形（空・非配列・非 object・criterion・argv・runs の範囲・知らない欄）を拒む', () => {
+  const p = (raw) => callPure('numericMeasureProblems', [[raw]])[0]
+  const ok = { criterion: 'N1', argv: ['node', 'b.mjs'], runs: 5 }
+  assert.deepEqual(p([ok, { criterion: 'N2', argv: ['x'] }]), [])
+  for (const raw of [null, {}, [], [1], [{ argv: ['x'] }], [{ criterion: 'N1' }], [{ ...ok, argv: [] }], [{ ...ok, argv: ['x', ''] }], [{ ...ok, runs: 4 }], [{ ...ok, runs: 31 }], [{ ...ok, runs: 5.5 }], [{ ...ok, extra: 1 }]]) assert.ok(p(raw).length, JSON.stringify(raw))
+})
+
+test('#329 ledger numericAfterState: 今の実装の指紋の after の行を failed・inconclusive・passed・missing に分ける', () => {
+  const goal = rgoal([ncrit('N1'), ncrit('N2'), ncrit('N3'), ncrit('N4'), ncrit('N5')])
+  const st = { impl_key: 'k1', numeric: [nrow('N1', 'after', 'k1', { verdict: 'improved' }), nrow('N2', 'after', 'k1', { verdict: 'regressed' }), nrow('N3', 'after', 'k1', { threshold: 'failed' }), nrow('N4', 'after', 'k1', { verdict: 'inconclusive' }), nrow('N5', 'after', 'old')] }
+  const [r] = callPure('numericAfterState', [[goal, st]])
+  assert.deepEqual([r.passed, r.failed.map((x) => x.id), r.inconclusive.map((x) => x.id), r.missing], [['N1'], ['N2', 'N3'], ['N4'], ['N5']])
+})
+
+test('#329 ledger numericAfterState: 基準側が判断不能のまま進めた基準は、実装の後がきれいでも判断不能（base_inconclusive）', () => {
+  const goal = rgoal([ncrit('N1'), ncrit('N2')])
+  const st = { impl_key: 'k1', numeric: [nrow('N1', 'base', 'gv1', { verdict: 'inconclusive', review: null }), nrow('N1', 'after', 'k1', { verdict: 'improved' }), nrow('N2', 'base', 'gv1'), nrow('N2', 'after', 'k1', { verdict: 'improved' })] }
+  const [r] = callPure('numericAfterState', [[goal, st]])
+  assert.deepEqual([r.passed, r.inconclusive.map((x) => [x.id, x.reasons[0]])], [['N2'], [['N1', 'base_inconclusive']]])
+  // 基準側が判断不能でも、実装の後が閾値に当たれば failed（判断不能に隠さない）
+  const st2 = { impl_key: 'k1', numeric: [nrow('N1', 'base', 'gv1', { verdict: 'inconclusive', review: null }), nrow('N1', 'after', 'k1', { threshold: 'failed' })] }
+  assert.deepEqual(callPure('numericAfterState', [[rgoal([ncrit('N1')]), st2]])[0].failed.map((x) => x.id), ['N1'])
+})
 
 test('#328 ledger reproIds: 引数が goal だけなら kind が repro の基準の id（criteria の順）。null は空', () => {
   const goal = rgoal([rcrit('AC2'), rcrit('AC1', 'invariant'), rcrit('AC3')])

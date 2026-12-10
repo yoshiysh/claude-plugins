@@ -162,7 +162,7 @@ function finding({ id = 'F1', claim = '欠陥あり', layer = '設計', claim_ki
 
 // verify の status（#326 で before・mutants を、#327 で after を足した形。verify の references/design.md「契約」）。
 // e2e が null なら e2e の欄を null にする（#327 の after が落ちて checks・e2e を流さずに complete した verify）。
-function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], symptom = [], cycle = 1, agents = 1, before = null, mutants = null, after = null, checks = null, unseen = [], events = [] } = {}) {
+function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = [], symptom = [], numeric = [], cycle = 1, agents = 1, before = null, mutants = null, after = null, checks = null, unseen = [], events = [] } = {}) {
   return baseStatus({
     cycle,
     agents_total: agents,
@@ -173,6 +173,7 @@ function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = 
     checks: checks || { passed, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: passed ? 0 : 1, log: 'checks/C1.log' }] },
     e2e: e2e === null ? null : { outcome: e2e, key: 'ik1', summary: e2e, evidence: [] },
     repro,
+    numeric,
     symptom,
     before,
     mutants,
@@ -917,6 +918,7 @@ function verifyBeforeContract({ before = beforeRun(), stopped = { stop: 'complet
     checks: { passed: null, key: null, results: [] },
     e2e: null,
     repro: [],
+    numeric: [],
     symptom: [],
     before,
     mutants: null,
@@ -1228,6 +1230,15 @@ test('#326 init: stateDir が repo の中で --test つきなら outsideOf で�
   assert.equal(ok.code, 0, JSON.stringify(ok))
   const inside = path.join(repo, '.state')
   const r = run(['init', '--state', inside, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--test', JSON.stringify(TEST_ARGV)])
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.ok(!existsSync(path.join(inside, 'out', 'loom', 'status.json')))
+})
+
+test('#329 init: --measure だけ（--test 無し）でも stateDir が repo の中なら outsideOf で拒む（verify が repo を写すため）', (t) => {
+  const env = setupEnv(t)
+  const mf = measureFile(env)
+  const inside = path.join(env.repo, '.state')
+  const r = run(['init', '--state', inside, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--measure', mf])
   assert.equal(r.code, 2, JSON.stringify(r))
   assert.ok(!existsSync(path.join(inside, 'out', 'loom', 'status.json')))
 })
@@ -1871,4 +1882,175 @@ test('#328 update: baseline の後、設計の前に verify の symptom（init�
   writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', symptom: [row('reproduced')] }))
   n = run(['next', '--state', state])
   assert.equal(n.output.cause, 'repro_without_test', JSON.stringify(n.output))
+})
+
+// ---------------- #329 数値の基準 ----------------
+const numGoal = () => goalContract('gv1', { criteria: [{ id: 'AC1', text: 'p95 が 200ms 以下', cites: [{ source: 'request', quote: '機能 A を実装' }], kind: 'numeric', fail: { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: '機能 A を実装' }] } }] })
+const measureFile = (env, spec = [{ criterion: 'AC1', argv: ['node', 'bench.mjs'], runs: 5 }]) => {
+  const f = path.join(env.root, 'measure.json')
+  writeFileSync(f, JSON.stringify(spec))
+  return f
+}
+const side = (over = {}) => ({ runs: 5, failed: 0, median: 100, min: 99, max: 102, errors: 0, work_min: 10, configs: ['c1'], ...over })
+const numRow = (phase, key, over = {}) => ({
+  criterion: 'AC1', phase, key, verdict: phase === 'after' ? 'improved' : null, threshold: 'met', reasons: [], unit: 'ms',
+  base: phase === 'after' ? side({ median: 250, min: 249, max: 253 }) : side(), after: phase === 'after' ? side() : null,
+  review: { verdict: 'sound', limiter: 'CPU', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: 'CPU が制限要因' }, ...over,
+})
+const numItem = (c, ver) => `numeric:${c}:${ver}`
+
+for (const mode of ['update', 'create']) {
+  test(`#329 loom: ${mode}、goal に数値の基準、--measure が無い、goal が照合済み → blocked（numeric_without_measure）。design を呼ばない`, (t) => {
+    const { state, repo, request, goal, target } = setupEnv(t)
+    assert.equal(run(['init', '--state', state, '--mode', mode, '--repo', repo, '--request', request, '--goal', goal, ...(mode === 'update' ? ['--target', target] : [])]).code, 0)
+    writeChildContract(state, 'goal', 'goal.json', numGoal())
+    writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+    for (let i = 0; i < 2; i++) {
+      const n = run(['next', '--state', state])
+      assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+      assert.equal(n.output.cause, 'numeric_without_measure')
+      assert.ok(reasonsHave(n, 'AC1') && reasonsHave(n, '--measure'), JSON.stringify(n.output.reasons))
+    }
+  })
+}
+
+test('#329 loom: --measure が基準の一部しか持たなければ、足りない基準の id で numeric_without_measure', (t) => {
+  const env = setupEnv(t)
+  const g = numGoal()
+  g.criteria.push({ ...g.criteria[0], id: 'AC2' })
+  const mf = measureFile(env)
+  assert.equal(run(['init', '--state', env.state, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--measure', mf]).code, 0)
+  writeChildContract(env.state, 'goal', 'goal.json', g)
+  writeChildContract(env.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  const n = run(['next', '--state', env.state])
+  assert.equal(n.output.cause, 'numeric_without_measure')
+  assert.ok(reasonsHave(n, 'AC2') && !reasonsHave(n, 'AC1'), JSON.stringify(n.output.reasons))
+})
+
+test('#329 loom init: --measure が JSON でない・配列でない・criterion が無い・mode plan なら拒む', (t) => {
+  const env = setupEnv(t)
+  const base = ['init', '--state', env.state, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal]
+  const bad = path.join(env.root, 'bad.json')
+  for (const text of ['not json', '{}', '[]', '[{"argv":["node"]}]', '[{"criterion":"AC1","argv":["node","b.mjs"],"runs":4}]', '[{"criterion":"AC1","argv":[]}]', '[{"criterion":"AC1","argv":["node"],"extra":1}]']) {
+    writeFileSync(bad, text)
+    assert.equal(run([...base, '--measure', bad]).code, 2, text)
+  }
+  assert.equal(run(['init', '--state', env.state, '--mode', 'plan', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--issue-repo', 'o/r', '--measure', measureFile(env)]).code, 2)
+})
+
+function numUpdate(t) {
+  const env = setupEnv(t)
+  const mf = measureFile(env)
+  assert.equal(run(['init', '--state', env.state, '--mode', 'update', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--target', env.target, '--measure', mf]).code, 0)
+  writeChildContract(env.state, 'goal', 'goal.json', numGoal())
+  writeChildContract(env.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  assert.equal(run(['next', '--state', env.state]).output.phase, 'baseline')
+  writeChildContract(env.state, 'audit', 'status-baseline.json', auditContract('baseline', 'gv1', {}))
+  let n = run(['next', '--state', env.state])
+  while (n.output.action === 'mark_baseline_done') n = run(['next', '--state', env.state])
+  return { ...env, n }
+}
+
+test('#329 update: baseline の後、設計の前に verify の symptom（init）を --measure の file つきで呼ぶ', (t) => {
+  const { n } = numUpdate(t)
+  assert.equal(n.output.skill, 'verify', JSON.stringify(n.output))
+  assert.equal(n.output.mode, 'symptom')
+  assert.equal(n.output.command, 'init')
+  assert.ok(existsSync(n.output.measure), n.output.measure)
+  assert.deepEqual(JSON.parse(readFileSync(n.output.measure, 'utf8')), [{ criterion: 'AC1', argv: ['node', 'bench.mjs'], runs: 5 }])
+})
+
+test('#329 update: 基準側の行が判断不能なら needs_input（reason と判断不能の理由）。dismiss で design へ進み、complete の notes に「合格に数えていない」が残る', (t) => {
+  const { state } = numUpdate(t)
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', numeric: [numRow('base', 'gv1', { verdict: 'inconclusive', reasons: ['errors'], review: null })] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
+  const q = n.output.questions.find((x) => x.id === numItem('AC1', 'gv1'))
+  assert.ok(q, JSON.stringify(n.output.questions))
+  assert.match(q.reason, /判断不能/)
+  assert.match(q.text, /エラーがある/)
+  assert.equal(run(['dismiss', '--state', state, '--id', numItem('AC1', 'gv1'), '--reason', '基準値なしで進める']).code, 0)
+  assert.equal(run(['next', '--state', state]).output.skill, 'design')
+})
+
+test('#329 update: 基準側が sound なら止まらず design へ。symptom が complete なのに今の版の行が無ければ numeric_missing で止まり、呼び直さない', (t) => {
+  const { state } = numUpdate(t)
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', numeric: [numRow('base', 'gv0')] }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.cause, 'numeric_missing', JSON.stringify(n.output))
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ mode: 'symptom', numeric: [numRow('base', 'gv1')] }))
+  assert.equal(run(['next', '--state', state]).output.skill, 'design')
+})
+
+function afterEnv(t, rows, { measure = true } = {}) {
+  const env = setupEnv(t)
+  const mf = measureFile(env)
+  const argv = ['init', '--state', env.state, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--check', '["node","-v"]', '--audit-phases', 'design', ...(measure ? ['--measure', mf] : [])]
+  assert.equal(run(argv).code, 0)
+  writeChildContract(env.state, 'goal', 'goal.json', numGoal())
+  writeChildContract(env.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChildContract(env.state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(env.state, 'design', 'status.json', baseStatus())
+  writeChildContract(env.state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  writeChildContract(env.state, 'test', 'status.json', testStatusDone())
+  writeChildContract(env.state, 'implement', 'status.json', implementStatusDone())
+  writeChildContract(env.state, 'verify', 'status.json', verifyContract({ numeric: rows }))
+  return env
+}
+
+test('#329 create: 実装の後、数値の基準の行が合格（閾値 met・吟味 sound・悪化でない）なら complete', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'ik1', { verdict: null, base: null })])
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+for (const [what, over] of [['閾値に当たる（threshold failed）', { threshold: 'failed' }], ['基準側より悪化（regressed）', { verdict: 'regressed' }]]) {
+  test(`#329 loom: 実装の後、数値の基準が ${what} → retro（gate: verify）を呼ぶ。complete にしない`, (t) => {
+    const { state } = afterEnv(t, [numRow('after', 'ik1', over)])
+    const n = run(['next', '--state', state])
+    assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+    assert.equal(n.output.gate, 'verify')
+  })
+}
+
+test('#329 loom: 実装の後、数値の基準が判断不能 → 差し戻さず needs_input。dismiss で complete になり、notes に「合格に数えていない」が残る', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'ik1', { verdict: 'inconclusive', reasons: ['config_mismatch'] })])
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
+  const q = n.output.questions.find((x) => x.id.startsWith('numeric:AC1:'))
+  assert.ok(q, JSON.stringify(n.output.questions))
+  assert.match(q.text, /条件が両側で違う/)
+  assert.equal(run(['dismiss', '--state', state, '--id', q.id, '--reason', '条件の差を承知で受け入れる']).code, 0)
+  const m = run(['next', '--state', state])
+  assert.equal(m.output.stop, 'complete', JSON.stringify(m.output))
+  assert.ok(loomNotes(state, m).some((x) => x.includes('AC1') && x.includes('合格に数えていない')), JSON.stringify(loomNotes(state, m)))
+})
+
+test('#329 loom: 実装の後の行が今の実装の指紋でなければ numeric_missing（古い測定を合格に数えない）', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'old')])
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.cause, 'numeric_missing', JSON.stringify(n.output))
+})
+
+test('#329 loom: 吟味が sound でない行（review: null）は合格に数えず、判断不能として扱う', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'ik1', { verdict: null, base: null, review: null })])
+  const n = run(['next', '--state', state])
+  assert.notEqual(n.output.stop, 'complete', JSON.stringify(n.output))
+})
+
+test('#329 loom: 閾値に当たる行が retro を経ても残る（rework の無い routes）なら complete にせず blocked（numeric_failed）', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'ik1', { threshold: 'failed' })])
+  let n = run(['next', '--state', state])
+  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+  writeChildContract(state, 'retro', 'status.json', baseStatus())
+  writeChildContract(state, 'retro', 'routes.json', routesContract([]))
+  n = run(['next', '--state', state])
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'numeric_failed')
+})
+
+test('#329 loom: 実装の後の行が古い指紋の failed なら retro を呼ばず numeric_missing（鍵の照合）', (t) => {
+  const { state } = afterEnv(t, [numRow('after', 'old', { threshold: 'failed' })])
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.cause, 'numeric_missing', JSON.stringify(n.output))
 })

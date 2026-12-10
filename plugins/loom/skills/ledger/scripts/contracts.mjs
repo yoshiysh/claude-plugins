@@ -320,8 +320,30 @@ export const IMPLEMENT_STATUS_SCHEMA = statusSchema({
 })
 // 1 回のテストの argv の実行（#326）。code が null なのは終了コードが無いとき（spawnSync の error か signal。時間切れ・signal・起動や出力の誤り）。
 const TEST_RUN = obj({ code: orNull({ type: 'int' }), log: text })
+// 数値の基準の 1 つの側の要約（#329。verify の references/design.md「数値の判定（#329）」）。
+const NUM = { type: 'number' }
+const NUMERIC_SIDE = obj({ runs: int0, failed: int0, median: orNull(NUM), min: orNull(NUM), max: orNull(NUM), errors: int0, work_min: int0, configs: list(str) })
+export const NUMERIC_VERDICTS = Object.freeze(['improved', 'regressed', 'no_difference', 'inconclusive'])
 export const VERIFY_STATUS_SCHEMA = statusSchema({
   mode: { type: 'string', enum: ['before', 'full', 'repro', 'symptom'] },
+  // 数値の基準ごとの判定。phase は base（設計の前の基準側の吟味）か after（実装の後）。verdict が null なのは比べる側が無いとき。
+  numeric: list(obj({
+    criterion: text,
+    phase: { type: 'string', enum: ['base', 'after'] },
+    key: text,
+    verdict: orNull({ type: 'string', enum: [...NUMERIC_VERDICTS] }),
+    threshold: { type: 'string', enum: ['met', 'failed', 'inconclusive'] },
+    reasons: list(str),
+    unit: text,
+    base: orNull(NUMERIC_SIDE),
+    after: orNull(NUMERIC_SIDE),
+    review: orNull(obj({
+      verdict: { type: 'string', enum: ['sound', 'inconclusive'] },
+      limiter: str,
+      checks: obj({ both_sides_tuned: { type: 'bool' }, within_limits: { type: 'bool' }, reproducible: { type: 'bool' }, matters: { type: 'bool' } }),
+      summary: text,
+    })),
+  })),
   impl_key: orNull(text),
   checks: obj({
     passed: orNull({ type: 'bool' }),

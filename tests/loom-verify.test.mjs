@@ -66,7 +66,7 @@ const WEAK_TEST = "const m = await import('./app.mjs').catch(() => null)\nif (!m
 // 隣り合う repo と stateDir を作り、goal・design の契約を置いて loom を --test つきで init する。
 // #327 の通しのテストのために、goal の基準（criteria）、repo に始めから置くファイル（files。今の実装）、mode、
 // --test を渡すか（test）、design の契約を置くか（design）、--audit-phases（auditPhases）を変えられる。単位の pins・covers も渡せる。
-function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'create', test = true, design = true, auditPhases = 'impl' } = {}) {
+function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'create', test = true, design = true, auditPhases = 'impl', measure = null } = {}) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-power-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const repo = path.join(d, 'repo')
@@ -102,7 +102,8 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
     putContract(state, 'design', 'status.json', statusOf())
   }
   const targets = mode === 'create' ? [] : ['--target', path.join(docs, 'request.md')]
-  const r = loom('init', '--state', state, '--mode', mode, '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', auditPhases, ...targets, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []))
+  const measureArgs = measure ? ['--measure', (writeFileSync(path.join(d, 'measure.json'), JSON.stringify(measure)), path.join(d, 'measure.json'))] : []
+  const r = loom('init', '--state', state, '--mode', mode, '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', auditPhases, ...targets, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []), ...measureArgs)
   assert.equal(r.code, 0, JSON.stringify(r))
   return { d, repo, state, unit, units: all }
 }
@@ -119,7 +120,7 @@ const writerOf = (text) => ({
 async function callVerify(s, n, handlers = {}) {
   let r
   if (n.command === 'init') {
-    r = verifyCli('init', '--state', s.state, '--repo', n.repo, '--mode', n.mode, ...(n.test ? ['--test', JSON.stringify(n.test)] : []), ...(n.checks || []).flatMap((c) => ['--check', JSON.stringify(c)]))
+    r = verifyCli('init', '--state', s.state, '--repo', n.repo, '--mode', n.mode, ...(n.test ? ['--test', JSON.stringify(n.test)] : []), ...(n.measure ? ['--measure', n.measure] : []), ...(n.checks || []).flatMap((c) => ['--check', JSON.stringify(c)]))
   } else {
     r = verifyCli(n.command, '--state', s.state)
   }
@@ -686,4 +687,66 @@ test('#328 通し 5: 症状が起きたのに --test が無い update は blocke
   n = loom('next', '--state', s.state)
   assert.equal(n.stop, 'blocked', JSON.stringify(n))
   assert.equal(n.cause, 'repro_without_test')
+})
+
+// ---------------- #329 数値の基準 ----------------
+const NUM_BENCH = "import { readFileSync, existsSync, writeFileSync } from 'node:fs'\nconst c = JSON.parse(readFileSync('cfg.json', 'utf8'))\nconst n = existsSync('.cnt') ? Number(readFileSync('.cnt', 'utf8')) : 0\nwriteFileSync('.cnt', String(n + 1))\nconsole.log(JSON.stringify({ value: c.values[n % c.values.length], unit: 'ms', errors: c.errors ?? 0, work: 10, config: 'c1' }))\n"
+const NUM_CRITERIA = [{ id: 'AC1', text: 'p95 が 200ms 以下', cites: [{ source: 'request', quote: '足し算の関数を作る' }], kind: 'numeric', fail: { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: '足し算の関数を作る' }] } }]
+const NUM_MEASURE = [{ criterion: 'AC1', argv: ['node', 'bench.mjs'], runs: 5 }]
+const numRun = (t, cfg) => setupPowerRun(t, { units: REPRO_UNITS, criteria: NUM_CRITERIA, files: { 'src/app.mjs': IMPL, 'bench.mjs': NUM_BENCH, 'cfg.json': JSON.stringify(cfg) }, mode: 'update', measure: NUM_MEASURE })
+
+test('#329 通し 1: update の設計の前に loom が verify(symptom) を --measure つきで呼び、基準側が sound なら test へ進む', async (t) => {
+  const s = numRun(t, { values: [100, 101, 99, 100, 102] })
+  let n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'symptom')
+  assert.ok(n.measure, JSON.stringify(n))
+  await callVerify(s, n)
+  const row = readContract(s.state, KIND.VERIFY_STATUS).numeric.find((x) => x.phase === 'base')
+  assert.deepEqual([row.criterion, row.key, row.verdict, row.review.verdict], ['AC1', 'goal-v1', null, 'sound'])
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'test', JSON.stringify(n))
+})
+
+test('#329 通し 2: 基準側にエラーがあれば verify は役を呼ばず判断不能で、loom は needs_input。dismiss で進み、notes に残る', async (t) => {
+  const s = numRun(t, { values: [100, 101, 99, 100, 102], errors: 1 })
+  let n = loom('next', '--state', s.state)
+  await callVerify(s, n)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.stop, 'needs_input', JSON.stringify(n))
+  const id = 'numeric:AC1:goal-v1'
+  assert.ok((n.questions || []).some((q) => q.id === id), JSON.stringify(n.questions))
+  assert.equal(loom('dismiss', '--state', s.state, '--id', id, '--reason', '基準値なしで進める').code, 0)
+  assert.equal(loom('next', '--state', s.state).skill, 'test')
+})
+
+test('#329 通し 3: create で --test と --measure を両方渡しても、before の init が --measure を verify へ渡し、full に測定の行ができる（numeric_missing にならない）', async (t) => {
+  const s = setupPowerRun(t, { criteria: NUM_CRITERIA, files: { 'bench.mjs': NUM_BENCH, 'cfg.json': JSON.stringify({ values: [100, 101, 99, 100, 102] }) }, mode: 'create', measure: NUM_MEASURE })
+  let n = await untilVerifyBefore(s, WEAK_TEST)
+  assert.ok(n.measure, 'before の init の指示に measure のファイルがある')
+  await callVerify(s, n)
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'implement', JSON.stringify(n))
+  const impl = path.join(s.repo, 'src', 'app.mjs')
+  writeFileSync(impl, IMPL)
+  putContract(s.state, 'implement', 'status.json', statusOf({
+    design_version: 'design-v1',
+    units: [{ id: 'U1', design_hash: s.unit.design_hash, impl_for: s.unit.design_hash, impl_hash: [{ path: 'src/app.mjs', hash: hashFiles([impl])[impl] }], rounds: 0 }],
+  }))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.mode, 'full', JSON.stringify(n))
+  await callVerify(s, n, {
+    e2e: ({ writeEvidence }) => {
+      writeEvidence('e2e.log', 'exit 0: ok\n')
+      return e2eReport({
+        reasons: [{ path: 'src/app.test.mjs', verdict: 'intended', quote: 'add が関数として公開されていない' }],
+        mutants: [{ unit: 'U1', path: 'src/app.mjs', find: 'a + b', replace: 'a - b', why: 'add が和を返すケースを壊す（差を返す）' }],
+        numeric_reviews: [{ criterion: 'AC1', verdict: 'sound', limiter: 'CPU', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: 'CPU が制限要因' }] })
+    },
+  })
+  const row = readContract(s.state, KIND.VERIFY_STATUS).numeric.find((x) => x.phase === 'after')
+  assert.ok(row, '実装の後の行がある')
+  assert.equal(row.verdict, null, 'create は基準側が無いので verdict は null')
+  n = loom('next', '--state', s.state)
+  assert.notEqual(n.cause, 'numeric_missing', JSON.stringify(n))
 })

@@ -352,7 +352,8 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `before.readable: false` | implement を呼ぶ |
 | 実装の後、上の「読み分け」の表の各行 | 表のとおり retro を呼ぶか呼ばない |
 | 実装の後、`reason.verdict: 'defect'` の行の `hash` が test の差し戻しの後の契約と違う | 落ちたと読まず、retro を呼ばない |
-| `stateDir` が repo の中で `--test` つきの `init` | `outsideOf` で拒む |
+| `stateDir` が repo の中で `--test` か `--measure` つきの `init`（どちらも verify が repo を写す） | `outsideOf` で拒む |
+| `--measure` の形の誤り（空・`argv` が空・`runs` が 5〜30 の整数でない・知らない欄） | `init` で拒む（ledger の `numericMeasureProblems`。verify の `--measure` の読みと共有。goal との照合だけ verify） |
 | 実装の後に verify の台帳がある | `command: 'full'` |
 | `complete` で verify の `unseen` がある | 報告の `notes` に載る |
 
@@ -390,3 +391,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 - **症状が起きなかった基準** → `symptom_halt`（`needs_input`。項目の id は `symptom:<基準>:<goal の版>`）。`pin_mutants_halt` と同じく、`answer`・`dismiss` のどちらも受け入れとして数え、設計へ進む。受け入れた基準は修正の再現を求めず、報告の `notes` に「未再現」と開示する（loom.md 決定 5 の「受け入れを開示する」）。
 - **赤の記録（10.7）。** 設計の `repros` の各ファイルに、実装の前の `before` で 0 以外（`ok: true`）かつ今の中身の hash の行が無ければ `blocked`（`cause: 'repro_not_red'`）。実装の前に通ったファイルは 10.5 の関門で retro が `unit_test` へ戻し、同じ中身のまま進めば赤の記録が無いので止まる。
 - **緑の記録（12.6）。** 今の `impl_key` の `after` に、`repros` の各ファイルの `ok: true` の行が無ければ `blocked`（`cause: 'repro_not_green'`）。`after` の落ち（`ok: false`）は `verifyHasFailure` が従来どおり retro（`gate: 'verify'`）へ回す。
+
+## 数値の基準（#329）
+
+`--measure` の束ね・門（`numeric_without_measure`・`numeric_halt`・`numeric_missing`）・設計の前と実装の後の扱いは docs/design/loom.md と [verify の「数値の判定（#329）」](../../verify/references/design.md#数値の判定329)。形式モデルは `tests/formal/loom-numeric/`。

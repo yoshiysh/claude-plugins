@@ -42,7 +42,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - 利用者は run の始めにテストの argv を 1 つだけ固定する。loom の `init --test '<JSON 配列>'` で受け、loom が verify の `init --test` に渡す。形は `--check` と同じ（空でない文字列の配列、shell なし）。scripts は argv に path も旗も足さず、変えるのは `cwd` だけ。
 - テストの argv が無い run では、この節の実行（実装の前の実行と変異）をせず、status の `unseen` に「テストの argv が無いので、テストの検出力を確かめていない」を載せる。
 - 実装の後は、テストの argv を check の最後（id `T1`）として `run-checks` で repo のまま流す。落ちたら今の `check_failed` の経路に乗り、新しい失敗の経路を作らない。
-- `stateDir` が repo の中にあると写しが自分を写すので、loom の `init --test` が `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で先に拒む。verify は照らさず、単独で呼んで `stateDir` が repo の中なら `copyIn` の「置き場が `srcAbs` の中にあれば拒む」で `readable: false` になる（照らす所を増やさない）。
+- `stateDir` が repo の中にあると写しが自分を写すので、loom の `init --test`・`init --measure` が `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で先に拒む（測定も repo を `numeric/base`・`numeric/after` へ写す）。verify は照らさず、単独で呼んで `stateDir` が repo の中なら `copyIn` の「置き場が `srcAbs` の中にあれば拒む」で `readable: false` になる（照らす所を増やさない）。
 
 **利用者が `--test` を渡すかを決めるための文。** verify の SKILL.md の `--test` の項に、流す回数と時間（式は下の「流す回数と上限」）と、`run-tests` ごとに repo を写すことを書く。loom の SKILL.md はその項を指す。
 
@@ -161,7 +161,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 | コマンド | 変わること |
 |---|---|
-| `init` | `--test`（任意、1 つ）を足す。`--mode` に `before` を足す。`--mode before` は、`before` と同じく test の契約が無いか `complete` でなければ拒む（拒まないと、流すものが無いまま `complete` になり、実装の前の実行をしたと読まれるため）。`stateDir` が repo の中かは照らさない（loom の `init --test` が照らす。単独で呼んだときは `copyIn` が拒み `readable: false`） |
+| `init` | `--test`（任意、1 つ）を足す。`--mode` に `before` を足す。`--mode before` は、`before` と同じく test の契約が無いか `complete` でなければ拒む（拒まないと、流すものが無いまま `complete` になり、実装の前の実行をしたと読まれるため）。`stateDir` が repo の中かは照らさない（loom の `init --test`・`--measure` が照らす。単独で呼んだときは `copyIn` が拒み `readable: false`） |
 | `before` | 既にある台帳に実装の前の実行を頼む（`repro` と同じ形）。`mode` を `before` にする。test の契約が無いか `complete` でなければ拒む。pending があるとき、`mode` が既に `before` なら何も変えずに受け（中断の後の再開。続く `next` が開いている段を返す）、違えば拒む |
 | `full` | 既にある台帳に実装の後の検証を頼む。`mode` を `full` にする（実装の前の実行で台帳を開いた run のため）。pending の扱いは `before` と同じ（`mode` が既に `full` なら受ける） |
 | `next` | `step: 'before'`・`step: 'after'`・`step: 'mutants'` を返す。`decide` の順は `before` → `after` → `checks` → `e2e` → `mutants` → `repro`。`before` が待ちになるのは、`mode` が `before` で、テストの argv があり、`before` が null か `before.tests_hash` が今の test の契約の `tests_hash` の和と違うか `before.pins` が今の設計の `pins` の和と違うとき。`after` の待ちの条件と、`after` に `ok: false` があれば `checks` 以降を流さないことは [test の詳細設計](../../test/references/design.md#振る舞いの固定327) |
@@ -306,3 +306,58 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - ledger：`contracts.mjs` の `VERIFY_STATUS_SCHEMA`、`store.mjs`・`api.mjs` の手がかりの `copyIn`・`removeOwn`、api.md の「`Ledger` の操作」と「登録する種類」。
 - retro：`retro-core.mjs` の `collectFromOtherStatuses` で `kind === 'test_failed'` を `test: true` にする 1 行と、上のテスト。
 - design：`workflows/design-run.js` の `GUIDES.arch`（design の詳細設計の「テストのファイルの置き方」）。
+
+## 数値の判定（#329）
+
+loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受け入れ基準の種類](../../goal/references/design.md#受け入れ基準の種類)。`fail` = `{ op, value, unit }`）を、回数・ばらつき・エラー数・処理が走ったことと一緒に判定する細部。この節を #329 の詳細設計の正本にし、goal・loom・ledger の design.md はこの節を指す。一次は pstack の `skills/benchmark-checklist`（各側を 5 回以上交互に測る、中央値と範囲、エラー・処理が走ったか・再現するかを報告の前に確かめる、判定は速い・遅い・差なし・判断不能）、`skills/principle-explain-the-number`（測る前に判断を変える結果とノイズの床を名指す）、`skills/poteto-mode/playbooks/perf-issue.md`（先に基準を測り、前後を同じ方法で比べる）。数は一次の文からだけ取る（解説記事の数を使わない）。
+
+### 置き場の切り分け
+
+| 決めること | 持つ所 | 理由 |
+|---|---|---|
+| 回数・中央値・範囲・エラー数・処理が走ったか・単位・条件の一致・判定（改善／悪化／差なし／判断不能）・閾値との比べ | scripts（`scripts/numeric.mjs` の純関数。`judge`）。契約は ledger の `VERIFY_STATUS_SCHEMA` | 答えが静的に決まる |
+| 制限要因を名指すこと、両側を同じに調整したか、限界を超えていないか、再現するか、重要か | 実行役（判断） | 測定の出力から機械で読めない。役は増やさず、設計の前は既にある設計の前の実行役、実装の後は既にある通しの実行役が兼ねる（loom.md の増分表のとおり 0 体） |
+| 測り方の argv と回数 | 利用者。loom が run の始めに `--measure` で受けて固定する | goal に書かせず（goal の design「測り方の argv」）、役にコマンドを組み立てさせない |
+| 判断を変える結果 | goal の `fail`（利用者の言葉から引く値） | 測る前に決まっている |
+| ノイズの床 | scripts が基準側の実行から範囲として測る | 測って決まる値。役に決めさせない |
+
+### 測定の定義（`--measure`）
+
+`init --measure <file>` は JSON の配列 `[{ "criterion": "C3", "argv": ["node", "bench.mjs"], "runs": 5 }]` を受ける。`criterion` は goal の `numeric` の基準の id、`argv` は空でない文字列の配列（`--check` と同じ文法、shell なし）、`runs` は省略時 5、最小 5（benchmark-checklist）、最大 30。`criterion` が goal の `numeric` の基準でない、同じ基準が 2 つある、`runs` が範囲外のものは init で拒む（結び付けは基準の id の 1 本で、指標と失敗とする値は goal の基準が持ち、測定の側は持たない）。`numeric` の基準に測定が無いときは、loom が goal の直後に `blocked`・`cause: 'numeric_without_measure'` で止める（`invariant_without_test` と同じ形）。
+
+測定の argv は、**標準出力の最後の行**に次の JSON を 1 つ出す約束を持つ。`{ "value": 数, "unit": "ms", "errors": 0以上の整数, "work": 0以上の整数, "config": "条件を表す文字列" }`。`value` が測った値、`errors` が計測区間のエラーの数、`work` が計測区間で実際に処理した件数（0 は処理が走っていない）、`config` は測った側が使った条件（ビルド種別・並列度・データの規模など。両側で同じ文字列になるように測定の argv が出す）。読めない・欄が足りない・型が違う・終了コードが 0 以外・時間切れの 1 回は「失敗した実行」として数え、他の回の結果を捨てない。
+
+### 判定（`judge`）
+
+入力は基準の `fail`、基準側（`base`）と変更後（`after`）の実行の列、最小の回数。`base` が無い（create。測る今の実装が無い）ときは変更後だけを判定する。
+
+1. **判断不能の条件**（1 つでも当たれば、その側の `verdict`・`threshold` は `inconclusive`。理由を `reasons` の閉集合で全て残す）:
+
+   | 理由 | 条件 |
+   |---|---|
+   | `runs_short` | 側の実行数が `runs` に足りない（最小 5） |
+   | `run_failed` | 失敗した実行が 1 つでもある |
+   | `errors` | `errors` が 1 以上の実行がある |
+   | `no_work` | `work` が 1 未満の実行がある（処理が走っていない） |
+   | `unit_mismatch` | `unit` が `fail.unit` と文字列で違う実行がある（正規化しない。goal の「単位の意味」） |
+   | `config_mismatch` | 両側の全ての実行の `config` が同じでない。片側だけ違う条件（片側が未調整）をここで落とす |
+
+2. **閾値**（変更後だけで決める。`fail` の向きで読む）: 全ての実行が失敗とする値（`v op value`）に当たれば `failed`、どれも当たらなければ `met`、混ざれば（範囲が閾値をまたぐ。ノイズが判断を変える結果より大きい）`inconclusive`（理由 `straddles`）。perf-issue の「ばらつきが効果より大きければ止める」に当たる。
+3. **比べ**（両側があるときだけ）: `fail.op` が `>`・`>=` なら小さいほど良く、`<`・`<=` なら大きいほど良い。良い向きに、変更後の範囲が基準側の範囲と重ならずに離れていれば `improved`、悪い向きに離れていれば `regressed`、範囲が重なる（等しい端を含む。差がばらつき以下）なら `no_difference`。どちらかの側が判断不能なら `inconclusive`。
+4. **合格**は、実行役の吟味が `sound` で、`threshold` が `met` で、`verdict` が `regressed` でないこと。`no_difference`（基準側から変わらず閾値は満たす）は合格に数える。`inconclusive` は合格に数えない。
+
+### 流れ
+
+- **設計の前（update だけ。mode `symptom` の段を使う）**: goal に `numeric` の基準があれば、`measure` 段（scripts だけ。`run-measure`）が repo を `numeric/base`（`copyIn`、`.git` を除く）へ写し、各基準の `runs` 回を流して基準側として記録する。scripts の `baselineProblems`（`numeric.mjs`）が基準側だけで判断不能（上の表の `straddles` を除く理由）なら、役を起動せず `base` の行を `verdict: 'inconclusive'` で記録する。判断不能でなければ、再現キューに `numeric:<基準>` の項目（鍵は `n:<goal の版>`）を足し、**症状の段と同じ 1 体の実行役**が吟味する（増分は loom.md の表のとおり、両方の基準があっても 1 体。数値だけのときも 1 体）。吟味は `{ finding_id, verdict: 'sound'|'inconclusive', limiter, checks: { both_sides_tuned, within_limits, reproducible, matters }, summary }`。制限要因（`limiter`）を名指せない（空）か、`checks` に偽があれば、役は `inconclusive` で提出する（`sound` で出した提出は scripts が拒み、試行の上限で `needs_input` にする）。基準値の吟味が判断不能なら、再現できない症状（決定 5）と同じく loom が `needs_input` で利用者へ返す（`answer` か `dismiss` で受け入れて進める。進めた場合は報告の notes に残す）。
+- **実装の後（full）**: 並びは `after → checks → measure → e2e → mutants → repro`。`measure` 段は、`numeric` の基準ごとに `numeric/base`（あれば）と `numeric/after`（今の repo の写し）を**交互に**（基準側・変更後・基準側…）`runs` 回ずつ流す（時間の偏りを両側に均す）。create は基準側が無く、変更後だけを流す。結果は `impl_key` で古くなる。通しの実行役が `e2e` の提出に `numeric_reviews`（基準ごとに 1 件。形は設計の前の吟味と同じ）を足す。`numeric_reviews` の件数が測った基準と一致しなければ提出を拒む。
+- **loom**: 実装の後に `threshold` が `failed` か `verdict` が `regressed` なら出来事 `verify_failed` で retro へ（実装の層の差し戻し）。`inconclusive`（役の吟味の `inconclusive` を含む）は合格に数えず、`numeric_halt` で `needs_input`（`answer` か `dismiss`。`dismiss` した判断不能は報告の notes に「合格に数えていない」と残す）。基準側が `inconclusive` のまま進めた基準は比べの意味が無いので、実装の後も判断不能（理由 `base_inconclusive`）として扱い、また `numeric_halt` で問う（ledger の `numericAfterState`）。閾値を満たさない・悪化が関門の retro を経ても残るときは `blocked`（`numeric_failed`）。
+
+### 契約（`out/verify/status.json` の `numeric`）
+
+基準ごとに 1 行: `{ criterion, phase: 'base'|'after', key, verdict: 'improved'|'regressed'|'no_difference'|'inconclusive'|null, threshold: 'met'|'failed'|'inconclusive', reasons: [...], unit, base: 側の要約|null, after: 側の要約|null, review: { verdict, limiter, checks, summary }|null }`。`verdict` は、基準側の行では問題が無く吟味が `sound` なら `null`、問題があるか吟味が `sound` でなければ `inconclusive`。変更後の行は、create（比べる基準側が無い）で `null`。側の要約は `{ runs, median, min, max, errors, work_min, configs }`。`key` は基準側の行が goal の版、変更後の行が `impl_key`。実行ごとの出力は `numeric/<phase>-<基準>.log` に残す。
+
+### 負例のテストと限界
+
+テストは `scripts/numeric.test.mjs`（純関数の全数）、`scripts/numeric-flow.test.mjs`（CLI の流れ）、`tests/loom-router.test.mjs`（loom の門と init の拒否）、`tests/loom-verify.test.mjs`（loom の通し）。負例: 回数不足・失敗した実行・エラーあり・処理なし・単位違い・片側だけ条件違いが `inconclusive`、基準側と変更後の差がばらつきより小さい（範囲が重なる）と `no_difference`、基準側が判断不能なら `needs_input`、`numeric` の基準に測定が無いと init 前に止まる、測定の `criterion` が基準と合わない init の拒否、`sound` の提出に制限要因が無い・`checks` に偽があると拒否（役が `inconclusive` で出せば判断不能）。
+
+限界（ここ 1 か所）。(1) 測定の argv が出す `config` が実際の条件を表すかは測定の argv の責任で、scripts は一致しか見ない。(2) 範囲の重なりは検定でなく実行ごとの min・max の比べで、回数が少ないほど甘い（最小 5 は一次の値）。(3) 相対の閾値（今より 20% 遅くしない）は扱わず、goal の `fail` は絶対値のまま（goal の「限界」。利用者に絶対値を問う）。(4) 単位は文字列の一致だけで、`ms` と `s` の換算をしない。(5) 吟味の中身（制限要因が正しいか）は役の判断で、機械は空でないことと `checks` の真偽だけを見る。

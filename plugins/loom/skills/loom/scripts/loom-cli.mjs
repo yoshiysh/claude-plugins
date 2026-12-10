@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // loom router の CLI。mode の並び・差し戻しの当て方・受理の判定・起動数の合計・判断ログを担い、
 // 契約ファイル（out/loom/status.json）を書き出す。成果物や各段の実行は下のスキルに委ねる。
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
@@ -18,7 +18,7 @@ const KNOWN = {
   init: [
     'state', 'mode', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'audit-phases', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
@@ -136,6 +136,13 @@ function enqueueRework(H, L, plan, snap, { nextCycle = true } = {}) {
   if (nextCycle) L.cycle += 1
 }
 
+// 数値の基準の測定の定義（#329）を verify の --measure の file として渡す。無ければ欄を足さない。
+function measureArg(H, L) {
+  if (!Array.isArray(L.measure) || !L.measure.length) return {}
+  H.writeOwn('measure.json', JSON.stringify(L.measure))
+  return { measure: H.ownPath('measure.json') }
+}
+
 function callHints(H, L, d, snap, stateDir) {
   const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
   const remaining = Math.max(0, L.config.max_agents_total - totalAgents(snap))
@@ -228,10 +235,10 @@ function callHints(H, L, d, snap, stateDir) {
   if (d.skill === 'verify') {
     const vCap = capFor(num(snap.verifyStatus))
     if (d.mode === 'symptom') {
-      return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, max_agents_total: vCap }
+      return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
     }
     if (d.mode === 'before') {
-      return { command: d.initialized ? 'before' : 'init', mode: 'before', repo: L.repo, test: L.test, checks: L.checks, max_agents_total: vCap }
+      return { command: d.initialized ? 'before' : 'init', mode: 'before', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
     }
     if (d.mode === 'repro') {
       return {
@@ -249,6 +256,7 @@ function callHints(H, L, d, snap, stateDir) {
       repo: L.repo,
       checks: L.checks,
       ...(L.test ? { test: L.test } : {}),
+      ...measureArg(H, L),
       max_agents_total: vCap,
     }
   }
@@ -299,6 +307,15 @@ function cmdInit(o) {
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
   const auditPhases = auditPhasesOf(o)
   const executable = !o['no-exec']
+  // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形と、goal の基準との過不足の検査（numeric_without_measure）だけ持つ。
+  let measure = []
+  if (o.measure !== undefined) {
+    if (mode === 'plan') throw new LedgerError('mode plan は --measure を受けない（測定は phase ごとの create・update の run で行う）')
+    const mf = resolveExistingFile(o.measure, '--measure')
+    try { measure = JSON.parse(readFileSync(mf, 'utf8')) } catch (e) { throw new LedgerError(`--measure を JSON として読めない: ${e.message}`) }
+    const mp = numericMeasureProblems(measure)
+    if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
+  }
   // plan は計画だけを成果物にする（実装・検証をしない）ので、check・テストの argv と --no-exec を受けず、Issue を作る repo を要る。
   let issueRepo = null
   if (mode === 'plan') {
@@ -308,10 +325,10 @@ function cmdInit(o) {
     if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
   } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（mode ${mode}）`)
 
-  // テストの argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
-  const H = openLedger(import.meta.url, stateDir, { outsideOf: test ? repo : null })
+  // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
+  const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo })
+    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
     H.init(L)
     H.log({ kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
     const snap = readSnapshot(stateDir, L)
@@ -343,7 +360,7 @@ function cmdNext(o) {
         continue
       }
       // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
-      if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt') {
+      if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt' || d.action === 'numeric_halt') {
         for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
         continue
       }

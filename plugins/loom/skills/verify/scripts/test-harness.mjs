@@ -235,7 +235,9 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
           rep = h({ task, inputs: q.inputs, query: q, writeEvidence, removeEvidence })
         } else if (task.kind === 'e2e') {
           writeEvidence('e2e.log', 'exit 0: ok\n')
-          rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [] }
+          rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
+        } else if (q.inputs.finding && q.inputs.finding.origin === 'numeric') {
+          rep = { finding_id: task.id, verdict: 'sound', limiter: 'CPU', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: '制限要因は CPU。基準値は再現している', notes: '' }
         } else {
           writeEvidence(`repro-${task.id}.log`, `reproduced ${task.id}\n`)
           rep = { finding_id: task.id, verdict: 'reproduced', evidence_level: 5, command: 'node src/app.mjs', summary: '再現した', cleanup_done: true, evidence: [{ path: `evidence/repro-${task.id}.log`, description: '再現ログ' }], notes: '' }
@@ -270,6 +272,12 @@ export async function drive(state, handlers = {}, { out, maxSteps = 10, log = []
       continue
     }
     // 実装の前の実行・実装の後の固定のファイル（#327 の after）・変異は scripts だけが流す（#326）。役を起動せず run-tests を流す。
+    if (n.step === 'measure') {
+      const rm = cli('run-measure', '--state', state)
+      steps.push({ step: 'measure', next: n, runMeasure: rm })
+      if (rm.code !== 0) return { stop: rm, steps }
+      continue
+    }
     if (n.step === 'before' || n.step === 'after' || n.step === 'mutants') {
       const rt = cli('run-tests', '--state', state)
       steps.push({ step: n.step, next: n, runTests: rt })
@@ -449,7 +457,7 @@ export function openE2e(state) {
 // 通しの実行の受理される提出（reasons・mutants は空）。
 export const e2eReport = (extra = {}) => ({
   outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true,
-  evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], ...extra,
+  evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [], ...extra,
 })
 
 // next が step を返すまで流し、その next の出力を返す（その step は流さない）。checks・before は scripts で、e2e・repro は偽の役で流す。
@@ -459,6 +467,7 @@ export async function driveUntil(state, step, handlers = {}, { out, maxSteps = 1
     const n = cli('next', '--state', state)
     if (n.code !== 0 || n.stop || n.step === step) return n
     if (n.step === 'checks') { cli('run-checks', '--state', state); continue }
+    if (n.step === 'measure') { cli('run-measure', '--state', state); continue }
     if (n.step === 'before' || n.step === 'after' || n.step === 'mutants') { cli('run-tests', '--state', state); continue }
     const res = await runWorkflow(n.args, fakeAgent(handlers))
     mkdirSync(outDir, { recursive: true })

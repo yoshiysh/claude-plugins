@@ -31,6 +31,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      CLI init --state <stateDir> --repo <repoDir> --test '["npm","test"]' [--mode before] [--check '["npm","run","lint"]' ...]
      ```
    - 依頼の症状を設計の前に今の実装で確かめる（`--mode symptom`。#328。goal の再現の基準の症状を repro の段で流し、結果を `status.json` の `symptom` に返す。`--test` を付けて init すれば、同じ台帳で続けて `before` を頼める）。既にある台帳へは `CLI symptom --state <stateDir>`。
+   - 数値の基準（#329）は `init` に `--measure <file>`（JSON 配列 `[{"criterion":"AC1","argv":[...],"runs":5}]`。`runs` は既定 5・下限 5・上限 30）を足す。測定の argv は loom が利用者から受けて固定し、役は組み立てない。argv は最後の stdout の行に JSON `{value, unit, errors, work, config}` を出す。回数・ばらつき・エラー数・処理が走ったか・条件の一致を scripts が判定し（改善・悪化・差なし・判断不能）、`status.json` の `numeric` に返す。
    - 振る舞いの指摘の再現のみ（`--mode repro`）:
      ```bash
      CLI init --state <stateDir> --repo <repoDir> --mode repro [--phase <auditPhase>] [--file <findings.json>]
@@ -46,6 +47,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
    - `stop` が返ったら [止まったとき](#止まったとき) へ。
    - `step: "checks"` が返ったら `CLI run-checks --state <stateDir>` を流し、再度 `CLI next --state <stateDir>` へ戻る。
    - `step: "before"`・`step: "after"`（実装の後に固定のファイルを 1 つずつ流す。落ちれば `checks` 以降を流さず `complete`）・`step: "mutants"` が返ったら `CLI run-tests --state <stateDir>` を流し、その終了を待ってから再度 `CLI next --state <stateDir>` へ戻る（役は起動しない。待たずに `next` や次の `run-tests` を流すと、流している `run-tests` は記録できずに終わる）。`run-tests` は毎回新しい写しで流れ、後から始めた `run-tests`（か pending を作り直した `next`）があると、前のものは記録せずに終了状態 2 で返る（`next` から続ける）。終了状態 1（置き場の書き込みの誤り）なら原因を直して `next` から流し直す。
+   - `step: "measure"` が返ったら `CLI run-measure --state <stateDir>` を流し、終了を待ってから `next` へ戻る（役は起動しない。基準側と変更後を交互に流す）。
    - `step: "e2e"` または `step: "repro"` が返ったら `args` をそのまま渡して下の Workflow を 1 回呼ぶ。
 3. Workflow の返り値（`{ agents, tokens }`）を JSON ファイルに書いて `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流し、2 に戻る。
 
