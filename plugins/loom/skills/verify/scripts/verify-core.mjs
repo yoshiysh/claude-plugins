@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
@@ -323,7 +323,7 @@ export function recordAfter(L, byCriterion) {
     const res = judge({ fail: m.fail, base: b.base ? b.base.map(sampleOf) : null, after: b.after.map(sampleOf), minRuns: m.runs })
     L.numeric.after[m.criterion] = { key: L.impl_key, result: res, log: b.log }
     delete L.numeric.reviews[m.criterion]
-    if (res.threshold === 'failed' || res.verdict === 'regressed') {
+    if (numericFailed(res)) {
       addEvent(L, { stage: 'numeric', kind: 'verify_failed', text: `数値の基準 ${m.criterion} を満たさない（${res.threshold === 'failed' ? `全ての実行が失敗とする値 ${m.fail.op} ${m.fail.value} ${m.fail.unit} に当たる` : '基準側より悪化した'}。ログ: ${b.log}）`, ref: m.criterion })
     }
   }
@@ -390,7 +390,9 @@ function numericRows(L) {
     if (a && L.impl_key && a.key === L.impl_key) {
       const rv = L.numeric.reviews[m.criterion]
       const review = L.e2e_run && L.e2e_run.key === L.impl_key && rv && rv.key === L.impl_key ? rv.review : null
-      rows.push({ criterion: m.criterion, phase: 'after', key: L.impl_key, verdict: a.result.verdict, threshold: a.result.threshold, reasons: a.result.reasons, unit: m.fail.unit, base: a.result.base, after: a.result.after, review })
+      // 吟味が無いか sound でない行は、judge の理由が空でも判断不能に数える（numericPasses）ので、その理由を添える（基準側の行と同じ語）。
+      const reasons = numericFailed(a.result) || (review && review.verdict === 'sound') ? a.result.reasons : [...a.result.reasons, 'review_inconclusive']
+      rows.push({ criterion: m.criterion, phase: 'after', key: L.impl_key, verdict: a.result.verdict, threshold: a.result.threshold, reasons, unit: m.fail.unit, base: a.result.base, after: a.result.after, review })
     }
   }
   return rows
@@ -592,7 +594,7 @@ export function statusOf(L) {
   if (basePending(L) || measurePending(L)) unseen.push({ what: 'numeric', why: '数値の基準の測定が未完了' })
   const numeric = numericRows(L)
   for (const r of numeric.filter((x) => x.phase === 'after')) {
-    if (r.verdict === 'inconclusive' || r.threshold === 'inconclusive') unseen.push({ what: r.criterion, why: `数値の基準が判断不能（合格に数えない）: ${r.reasons.join('・') || '吟味'}` })
+    if (!numericPasses(r) && !numericFailed(r)) unseen.push({ what: r.criterion, why: `数値の基準が判断不能（合格に数えない）: ${r.reasons.join('・') || '吟味'}` })
   }
   unseen.push(...powerUnseen(L))
   for (const f of arr(L.repro_queue).filter((x) => x.origin === 'symptom')) {

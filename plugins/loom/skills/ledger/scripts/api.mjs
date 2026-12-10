@@ -120,6 +120,25 @@ export function unitRepros(goal, unit) {
 // 数値の基準の共有の判定（#329。verify の references/design.md「数値の判定（#329）」）。引数だけを読み、投げない。
 const numericRows = (status) => listOf(status && status.numeric).filter((r) => r && typeof r === 'object')
 export const numericIds = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'numeric').map((c) => c.id)
+// 失敗: 閾値を満たさないか、基準側より悪化した。loom の関門・numericAfterState・verify の出来事が同じ式を使う。
+export const numericFailed = (row) => !!row && (row.threshold === 'failed' || row.verdict === 'regressed')
+// --measure の goal に依らない形の検査（loom の init と verify の parseMeasure が共有する）。problems を返す。
+export const NUMERIC_MIN_RUNS = 5
+export const NUMERIC_MAX_RUNS = 30
+export function numericMeasureProblems(raw) {
+  if (!Array.isArray(raw) || !raw.length) return ['--measure は { criterion, argv, runs? } の空でない配列']
+  const p = []
+  raw.forEach((m, i) => {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) { p.push(`measure[${i}] が object でない`); return }
+    const extra = Object.keys(m).filter((k) => !['criterion', 'argv', 'runs'].includes(k))
+    if (extra.length) p.push(`measure[${i}] に知らない欄: ${extra.join(', ')}`)
+    if (typeof m.criterion !== 'string' || !m.criterion) p.push(`measure[${i}].criterion が文字列でない`)
+    if (!Array.isArray(m.argv) || !m.argv.length || !m.argv.every((s) => typeof s === 'string' && s.length)) p.push(`measure[${i}].argv が空でない文字列の配列でない`)
+    const runs = m.runs === undefined ? NUMERIC_MIN_RUNS : m.runs
+    if (!Number.isInteger(runs) || runs < NUMERIC_MIN_RUNS || runs > NUMERIC_MAX_RUNS) p.push(`measure[${i}].runs は ${NUMERIC_MIN_RUNS} 以上 ${NUMERIC_MAX_RUNS} 以下の整数: ${m.runs}`)
+  })
+  return p
+}
 // 合格: 吟味が sound、閾値が met、悪化でも判断不能でもない（verdict が null の create は閾値だけ）。
 export const numericPasses = (row) => !!row && !!row.review && row.review.verdict === 'sound' && row.threshold === 'met' && row.verdict !== 'regressed' && row.verdict !== 'inconclusive'
 // 設計の前の基準側: 今の goal の版の base の行が、判断不能でなければ sound、判断不能なら inconclusive、行が無ければ missing。
@@ -144,7 +163,7 @@ export function numericAfterState(goal, status) {
   for (const id of numericIds(goal)) {
     const r = rows.get(id)
     if (!r) out.missing.push(id)
-    else if (r.threshold === 'failed' || r.verdict === 'regressed') out.failed.push({ id, row: r })
+    else if (numericFailed(r)) out.failed.push({ id, row: r })
     else if (baseBad.has(id)) out.inconclusive.push({ id, reasons: ['base_inconclusive', ...listOf(r.reasons)], row: r })
     else if (numericPasses(r)) out.passed.push(id)
     else out.inconclusive.push({ id, reasons: listOf(r.reasons), row: r })
@@ -163,7 +182,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE',

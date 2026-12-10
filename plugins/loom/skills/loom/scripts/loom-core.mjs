@@ -2,7 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -382,7 +382,7 @@ const symptomItemId = (c, goalVer) => `symptom:${c}:${goalVer}`
 const SYMPTOM_REASON = '依頼の症状が今の実装で起きなかった。症状を再現できないまま進める（修正の再現テストは求めない）なら answer か dismiss'
 const NUMERIC_BASE_REASON = '数値の基準の基準値（今の実装の測定）が判断不能だった。判断不能のまま進める（修正の前後の比較を合格に数えない）なら answer か dismiss'
 const NUMERIC_AFTER_REASON = '数値の基準が実装の後に判断不能だった（合格に数えない）。判断不能のまま受け入れるなら answer か dismiss'
-const REASON_WORDS = { runs_short: '回数が足りない', run_failed: '実行が失敗した', errors: 'エラーがある', no_work: '処理が走っていない', unit_mismatch: '単位が違う', config_mismatch: '条件が両側で違う', straddles: '閾値をまたいでいる', no_baseline_run: '基準側の実行が無い', review_inconclusive: '制限要因を名指せない・吟味が判断不能', base_inconclusive: '基準側が判断不能のまま進めた' }
+const REASON_WORDS = { runs_short: '回数が足りない', run_failed: '実行が失敗した', errors: 'エラーがある', no_work: '処理が走っていない', unit_mismatch: '単位が違う', config_mismatch: '条件が両側で違う', straddles: '閾値をまたいでいる', review_inconclusive: '制限要因を名指せない・吟味が判断不能', base_inconclusive: '基準側が判断不能のまま進めた' }
 const reasonText = (rs) => arr(rs).map((r) => REASON_WORDS[r] || r).join('・') || '理由なし'
 const numericHumanItems = (snap, ver, kind) => {
   const st = kind === 'base' ? numericBaseState(snap.goal, snap.verifyStatus) : numericAfterState(snap.goal, snap.verifyStatus)
@@ -447,7 +447,7 @@ export function verifyHasFailure(verifyStatus, testStatus, design = null) {
   const cur = currentTestHash(testStatus)
   if (arr(verifyStatus.before && verifyStatus.before.results).some((r) => r.reason && r.reason.verdict === 'defect' && cur.get(r.path) === r.hash)) return true
   // 数値の基準が閾値を満たさない、または基準側より悪化した（#329）。判断不能は失敗でなく、利用者に問う。
-  if (arr(verifyStatus.numeric).some((r) => r.phase === 'after' && r.key === verifyStatus.impl_key && (r.threshold === 'failed' || r.verdict === 'regressed'))) return true
+  if (arr(verifyStatus.numeric).some((r) => r.phase === 'after' && r.key === verifyStatus.impl_key && numericFailed(r))) return true
   // 実装の後に固定のファイルが落ちた（#327）。
   const A = verifyStatus.after
   if (A && A.key === verifyStatus.impl_key && arr(A.results).some((r) => r.ok === false)) return true

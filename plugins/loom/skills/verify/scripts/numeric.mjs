@@ -1,11 +1,9 @@
-import { numericPasses } from '../../ledger/scripts/api.mjs'
+import { numericIds as numericIdsOf, numericMeasureProblems, numericPasses, NUMERIC_MAX_RUNS, NUMERIC_MIN_RUNS } from '../../ledger/scripts/api.mjs'
 
 // 数値の基準の判定（references/design.md「数値の判定（#329）」）。入出力を持たない純関数だけ。
-export const MIN_RUNS = 5
-export const MAX_RUNS = 30
-export const VERDICTS = Object.freeze(['improved', 'regressed', 'no_difference', 'inconclusive'])
-export const THRESHOLDS = Object.freeze(['met', 'failed', 'inconclusive'])
-export const REASONS = Object.freeze(['runs_short', 'run_failed', 'errors', 'no_work', 'unit_mismatch', 'config_mismatch', 'straddles', 'no_baseline_run'])
+export const MIN_RUNS = NUMERIC_MIN_RUNS
+export const MAX_RUNS = NUMERIC_MAX_RUNS
+export const REASONS = Object.freeze(['runs_short', 'run_failed', 'errors', 'no_work', 'unit_mismatch', 'config_mismatch', 'straddles'])
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 const nonNegInt = (v) => Number.isInteger(v) && v >= 0
@@ -26,26 +24,20 @@ export function parseSample(stdout, code) {
   return { failed: false, value: o.value, unit: o.unit, errors: o.errors, work: o.work, config: o.config }
 }
 
-// --measure の配列を検査する。goal の numeric の基準の id と 1 対 1 に結ぶ。problems と、正規化した specs。
+// --measure の配列を検査する。形は ledger の numericMeasureProblems（loom の init と共有）、ここでは goal の numeric の基準の id と 1 対 1 に結ぶ。problems と、正規化した specs。
 export function parseMeasure(raw, goal) {
-  const problems = []
-  if (!Array.isArray(raw)) return { problems: ['--measure は配列である必要がある'], specs: [] }
-  const numericIds = new Set(((goal && goal.criteria) || []).filter((c) => c && c.kind === 'numeric').map((c) => c.id))
+  const problems = numericMeasureProblems(raw)
+  if (problems.length) return { problems, specs: [] }
+  const ids = new Set(numericIdsOf(goal))
   const seen = new Set()
   const specs = []
   raw.forEach((m, i) => {
-    if (!isObj(m)) { problems.push(`measure[${i}] が object でない`); return }
-    const extra = Object.keys(m).filter((k) => !['criterion', 'argv', 'runs'].includes(k))
-    if (extra.length) problems.push(`measure[${i}] に知らない欄: ${extra.join(', ')}`)
-    if (typeof m.criterion !== 'string' || !numericIds.has(m.criterion)) problems.push(`measure[${i}].criterion が goal の numeric の基準でない: ${m.criterion}`)
+    if (!ids.has(m.criterion)) problems.push(`measure[${i}].criterion が goal の numeric の基準でない: ${m.criterion}`)
     else if (seen.has(m.criterion)) problems.push(`measure[${i}].criterion が重なる: ${m.criterion}`)
     else seen.add(m.criterion)
-    if (!Array.isArray(m.argv) || !m.argv.length || !m.argv.every((s) => typeof s === 'string' && s.length)) problems.push(`measure[${i}].argv が空でない文字列の配列でない`)
-    const runs = m.runs === undefined ? MIN_RUNS : m.runs
-    if (!Number.isInteger(runs) || runs < MIN_RUNS || runs > MAX_RUNS) problems.push(`measure[${i}].runs は ${MIN_RUNS} 以上 ${MAX_RUNS} 以下の整数: ${m.runs}`)
-    if (!problems.length) specs.push({ criterion: m.criterion, argv: [...m.argv], runs })
+    specs.push({ criterion: m.criterion, argv: [...m.argv], runs: m.runs === undefined ? MIN_RUNS : m.runs })
   })
-  return { problems, specs }
+  return { problems, specs: problems.length ? [] : specs }
 }
 
 const failsAt = (fail, v) => ({ '<': v < fail.value, '<=': v <= fail.value, '>': v > fail.value, '>=': v >= fail.value })[fail.op]
@@ -124,19 +116,14 @@ export function baselineProblems({ fail, base, minRuns = MIN_RUNS }) {
   return REASONS.filter((r) => rs.has(r))
 }
 
-// 実行役の吟味の形の照合。problems を返す。
+// 実行役の吟味の意味の検査。形（型・列挙・checks のキー）は呼ぶ側が先に C.shapeProblems（NUMERIC_REVIEW_SCHEMA）で照らしてある前提。problems を返す。
 export function reviewProblems(rev, criterion) {
-  if (!isObj(rev)) return ['吟味が object でない']
   const p = []
   if (rev.criterion !== undefined && rev.criterion !== criterion) p.push(`criterion が違う: ${rev.criterion}`)
-  if (!['sound', 'inconclusive'].includes(rev.verdict)) p.push(`verdict が sound・inconclusive のどちらでもない: ${rev.verdict}`)
-  if (typeof rev.limiter !== 'string') p.push('limiter が文字列でない')
-  if (typeof rev.summary !== 'string' || !rev.summary.trim()) p.push('summary が空')
-  const ks = ['both_sides_tuned', 'within_limits', 'reproducible', 'matters']
-  if (!isObj(rev.checks) || !ks.every((k) => typeof rev.checks[k] === 'boolean')) p.push(`checks が ${ks.join('・')} の真偽値でない`)
-  else if (rev.verdict === 'sound') {
+  if (!rev.summary.trim()) p.push('summary が空')
+  if (rev.verdict === 'sound') {
     if (!rev.limiter.trim()) p.push('sound には制限要因（limiter）を名指す必要がある')
-    const bad = ks.filter((k) => rev.checks[k] !== true)
+    const bad = Object.keys(rev.checks).filter((k) => rev.checks[k] !== true)
     if (bad.length) p.push(`sound なのに checks が偽: ${bad.join('・')}`)
   }
   return p

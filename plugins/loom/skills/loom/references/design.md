@@ -352,7 +352,8 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `before.readable: false` | implement を呼ぶ |
 | 実装の後、上の「読み分け」の表の各行 | 表のとおり retro を呼ぶか呼ばない |
 | 実装の後、`reason.verdict: 'defect'` の行の `hash` が test の差し戻しの後の契約と違う | 落ちたと読まず、retro を呼ばない |
-| `stateDir` が repo の中で `--test` つきの `init` | `outsideOf` で拒む |
+| `stateDir` が repo の中で `--test` か `--measure` つきの `init`（どちらも verify が repo を写す） | `outsideOf` で拒む |
+| `--measure` の形の誤り（空・`argv` が空・`runs` が 5〜30 の整数でない・知らない欄） | `init` で拒む（ledger の `numericMeasureProblems`。verify の `--measure` の読みと共有。goal との照合だけ verify） |
 | 実装の後に verify の台帳がある | `command: 'full'` |
 | `complete` で verify の `unseen` がある | 報告の `notes` に載る |
 

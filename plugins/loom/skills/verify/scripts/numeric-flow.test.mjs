@@ -122,12 +122,24 @@ test('full: 変更後に処理が走っていない（work 0）・エラー・�
 test('full: e2e の numeric_reviews が測った基準と合わない（欠け・知らない基準・重複・sound の条件を欠く）なら提出を拒む', async (t) => {
   for (const reviews of [[], [reviewOf({ criterion: 'ZZ' })], [reviewOf(), reviewOf()], [reviewOf({ limiter: '' })], [reviewOf({ checks: { both_sides_tuned: false, within_limits: true, reproducible: true, matters: true } })]]) {
     const s = numericRun(t)
-    const r = await s.drive({ e2e: e2e(reviews) })
-    const sub = r.steps.find((x) => x.call && x.res).res
+    const log = []
+    const r = await s.drive({ e2e: e2e(reviews) }, { log })
+    const subs = log.flatMap((e) => e.submits || [])
+    // 拒否は ok: false と problems で返る（終了コードは 0）。受理されていれば ok: true。
+    assert.ok(subs.length > 0 && subs.every((x) => x.ok === false && x.problems && x.problems.length), JSON.stringify({ reviews, subs }))
     assert.notEqual(r.stop && r.stop.stop, 'complete', JSON.stringify(reviews))
     assert.equal(status(s)?.numeric?.some((x) => x.phase === 'after' && x.review) ?? false, false, JSON.stringify(reviews))
-    assert.ok(sub)
   }
+})
+
+test('full: 吟味が inconclusive で受理された行は、理由に review_inconclusive を持ち、合格に数えず unseen に載る', async (t) => {
+  const s = numericRun(t)
+  await s.drive({ e2e: e2e([reviewOf({ verdict: 'inconclusive', limiter: '' })]) })
+  const row = status(s).numeric.find((x) => x.phase === 'after')
+  assert.ok(row.review && row.review.verdict === 'inconclusive')
+  assert.ok(row.reasons.includes('review_inconclusive'), row.reasons.join())
+  assert.ok(status(s).unseen.some((u) => u.what === 'AC1' && /review_inconclusive/.test(u.why)), JSON.stringify(status(s).unseen))
+  assert.equal(numericAfterState(readContract(s.state, KIND.GOAL), status(s)).inconclusive.length, 1)
 })
 
 // update: 設計の前に基準側を測り（symptom）、repo を書き換えて実装の後（full）に両側を交互に測る。

@@ -42,7 +42,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - 利用者は run の始めにテストの argv を 1 つだけ固定する。loom の `init --test '<JSON 配列>'` で受け、loom が verify の `init --test` に渡す。形は `--check` と同じ（空でない文字列の配列、shell なし）。scripts は argv に path も旗も足さず、変えるのは `cwd` だけ。
 - テストの argv が無い run では、この節の実行（実装の前の実行と変異）をせず、status の `unseen` に「テストの argv が無いので、テストの検出力を確かめていない」を載せる。
 - 実装の後は、テストの argv を check の最後（id `T1`）として `run-checks` で repo のまま流す。落ちたら今の `check_failed` の経路に乗り、新しい失敗の経路を作らない。
-- `stateDir` が repo の中にあると写しが自分を写すので、loom の `init --test` が `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で先に拒む。verify は照らさず、単独で呼んで `stateDir` が repo の中なら `copyIn` の「置き場が `srcAbs` の中にあれば拒む」で `readable: false` になる（照らす所を増やさない）。
+- `stateDir` が repo の中にあると写しが自分を写すので、loom の `init --test`・`init --measure` が `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で先に拒む（測定も repo を `numeric/base`・`numeric/after` へ写す）。verify は照らさず、単独で呼んで `stateDir` が repo の中なら `copyIn` の「置き場が `srcAbs` の中にあれば拒む」で `readable: false` になる（照らす所を増やさない）。
 
 **利用者が `--test` を渡すかを決めるための文。** verify の SKILL.md の `--test` の項に、流す回数と時間（式は下の「流す回数と上限」）と、`run-tests` ごとに repo を写すことを書く。loom の SKILL.md はその項を指す。
 
@@ -161,7 +161,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 | コマンド | 変わること |
 |---|---|
-| `init` | `--test`（任意、1 つ）を足す。`--mode` に `before` を足す。`--mode before` は、`before` と同じく test の契約が無いか `complete` でなければ拒む（拒まないと、流すものが無いまま `complete` になり、実装の前の実行をしたと読まれるため）。`stateDir` が repo の中かは照らさない（loom の `init --test` が照らす。単独で呼んだときは `copyIn` が拒み `readable: false`） |
+| `init` | `--test`（任意、1 つ）を足す。`--mode` に `before` を足す。`--mode before` は、`before` と同じく test の契約が無いか `complete` でなければ拒む（拒まないと、流すものが無いまま `complete` になり、実装の前の実行をしたと読まれるため）。`stateDir` が repo の中かは照らさない（loom の `init --test`・`--measure` が照らす。単独で呼んだときは `copyIn` が拒み `readable: false`） |
 | `before` | 既にある台帳に実装の前の実行を頼む（`repro` と同じ形）。`mode` を `before` にする。test の契約が無いか `complete` でなければ拒む。pending があるとき、`mode` が既に `before` なら何も変えずに受け（中断の後の再開。続く `next` が開いている段を返す）、違えば拒む |
 | `full` | 既にある台帳に実装の後の検証を頼む。`mode` を `full` にする（実装の前の実行で台帳を開いた run のため）。pending の扱いは `before` と同じ（`mode` が既に `full` なら受ける） |
 | `next` | `step: 'before'`・`step: 'after'`・`step: 'mutants'` を返す。`decide` の順は `before` → `after` → `checks` → `e2e` → `mutants` → `repro`。`before` が待ちになるのは、`mode` が `before` で、テストの argv があり、`before` が null か `before.tests_hash` が今の test の契約の `tests_hash` の和と違うか `before.pins` が今の設計の `pins` の和と違うとき。`after` の待ちの条件と、`after` に `ok: false` があれば `checks` 以降を流さないことは [test の詳細設計](../../test/references/design.md#振る舞いの固定327) |

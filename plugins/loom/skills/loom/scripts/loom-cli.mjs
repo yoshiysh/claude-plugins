@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
@@ -313,7 +313,8 @@ function cmdInit(o) {
     if (mode === 'plan') throw new LedgerError('mode plan は --measure を受けない（測定は phase ごとの create・update の run で行う）')
     const mf = resolveExistingFile(o.measure, '--measure')
     try { measure = JSON.parse(readFileSync(mf, 'utf8')) } catch (e) { throw new LedgerError(`--measure を JSON として読めない: ${e.message}`) }
-    if (!Array.isArray(measure) || !measure.length || !measure.every((m) => m && typeof m === 'object' && !Array.isArray(m) && typeof m.criterion === 'string')) throw new LedgerError('--measure は { criterion, argv, runs? } の空でない配列')
+    const mp = numericMeasureProblems(measure)
+    if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
   }
   // plan は計画だけを成果物にする（実装・検証をしない）ので、check・テストの argv と --no-exec を受けず、Issue を作る repo を要る。
   let issueRepo = null
@@ -324,8 +325,8 @@ function cmdInit(o) {
     if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
   } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（mode ${mode}）`)
 
-  // テストの argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
-  const H = openLedger(import.meta.url, stateDir, { outsideOf: test ? repo : null })
+  // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
+  const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
     const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
     H.init(L)

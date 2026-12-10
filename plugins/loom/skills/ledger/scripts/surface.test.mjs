@@ -32,7 +32,7 @@ const EXPECTED = {
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
     'reproIds', 'symptomState', 'reproSets', 'unitRepros',
     // 数値の基準の共有の判定（verify の references/design.md「数値の判定（#329）」）。
-    'numericIds', 'numericPasses', 'numericBaseState', 'numericAfterState',
+    'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState',
     // GitHub の repo の形（loom の references/design.md「mode plan」）。
     'GH_REPO_RE',
   ],
@@ -268,6 +268,20 @@ test('#329 ledger numericBaseState: 今の goal の版の base の行を sound�
   const st = { numeric: [nrow('N1', 'base', 'gv1'), nrow('N2', 'base', 'gv1', { verdict: 'inconclusive', reasons: ['errors'] }), nrow('N3', 'base', 'old'), nrow('N4', 'after', 'gv1')] }
   const [r] = callPure('numericBaseState', [[goal, st]])
   assert.deepEqual([r.sound, r.inconclusive.map((x) => [x.id, x.reasons]), r.missing], [['N1'], [['N2', ['errors']]], ['N3', 'N4']])
+})
+
+test('#329 ledger numericFailed: 閾値を満たさないか悪化した行だけが失敗。判断不能・合格・null は失敗でない', () => {
+  const f = (row) => callPure('numericFailed', [[row]])[0]
+  assert.equal(f({ threshold: 'failed', verdict: null }), true)
+  assert.equal(f({ threshold: 'met', verdict: 'regressed' }), true)
+  for (const row of [{ threshold: 'met', verdict: 'improved' }, { threshold: 'inconclusive', verdict: 'inconclusive' }, { threshold: 'met', verdict: null }, null, undefined]) assert.equal(f(row), false)
+})
+
+test('#329 ledger numericMeasureProblems: goal に依らない形（空・非配列・非 object・criterion・argv・runs の範囲・知らない欄）を拒む', () => {
+  const p = (raw) => callPure('numericMeasureProblems', [[raw]])[0]
+  const ok = { criterion: 'N1', argv: ['node', 'b.mjs'], runs: 5 }
+  assert.deepEqual(p([ok, { criterion: 'N2', argv: ['x'] }]), [])
+  for (const raw of [null, {}, [], [1], [{ argv: ['x'] }], [{ criterion: 'N1' }], [{ ...ok, argv: [] }], [{ ...ok, argv: ['x', ''] }], [{ ...ok, runs: 4 }], [{ ...ok, runs: 31 }], [{ ...ok, runs: 5.5 }], [{ ...ok, extra: 1 }]]) assert.ok(p(raw).length, JSON.stringify(raw))
 })
 
 test('#329 ledger numericAfterState: 今の実装の指紋の after の行を failed・inconclusive・passed・missing に分ける', () => {

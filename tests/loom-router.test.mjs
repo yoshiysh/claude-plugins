@@ -1234,6 +1234,15 @@ test('#326 init: stateDir が repo の中で --test つきなら outsideOf で�
   assert.ok(!existsSync(path.join(inside, 'out', 'loom', 'status.json')))
 })
 
+test('#329 init: --measure だけ（--test 無し）でも stateDir が repo の中なら outsideOf で拒む（verify が repo を写すため）', (t) => {
+  const env = setupEnv(t)
+  const mf = measureFile(env)
+  const inside = path.join(env.repo, '.state')
+  const r = run(['init', '--state', inside, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--measure', mf])
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.ok(!existsSync(path.join(inside, 'out', 'loom', 'status.json')))
+})
+
 test('#326 実装の後: verify の台帳があれば verify(full) を command: full で呼ぶ', (t) => {
   const { state } = setupBefore(t)
   writeChildContract(state, 'verify', 'status.json', verifyBeforeContract())
@@ -1922,7 +1931,7 @@ test('#329 loom init: --measure が JSON でない・配列でない・criterion
   const env = setupEnv(t)
   const base = ['init', '--state', env.state, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal]
   const bad = path.join(env.root, 'bad.json')
-  for (const text of ['not json', '{}', '[]', '[{"argv":["node"]}]']) {
+  for (const text of ['not json', '{}', '[]', '[{"argv":["node"]}]', '[{"criterion":"AC1","argv":["node","b.mjs"],"runs":4}]', '[{"criterion":"AC1","argv":[]}]', '[{"criterion":"AC1","argv":["node"],"extra":1}]']) {
     writeFileSync(bad, text)
     assert.equal(run([...base, '--measure', bad]).code, 2, text)
   }

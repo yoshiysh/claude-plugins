@@ -345,11 +345,8 @@ function cmdRunChecks(o) {
 // ---------------- run-measure（#329。references/design.md「数値の判定（#329）」） ----------------
 // 測定の argv を shell なしで 1 回流し、標準出力の最後の行を 1 回の実行に読む。
 function measureOnce(argv, cwd) {
-  const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
-  const code = r.error || r.signal ? null : r.status
-  const sample = parseSample(code === null ? '' : r.stdout, code)
-  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
-  return { sample, out }
+  const { code, stdout, out } = runTest(argv, cwd)
+  return { sample: parseSample(code === null ? '' : stdout, code), out }
 }
 const measureLog = (rows) => rows.map((x) => `### ${x.side} #${x.i}: ${x.sample.failed ? `失敗（${x.sample.why}）` : JSON.stringify(x.sample)}\n${x.out.slice(-4000)}`).join('\n')
 
@@ -434,7 +431,7 @@ function runTest(argv, cwd) {
   const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
   const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
   const end = r.error ? String(r.error.code || r.error.message) : r.signal
-  return end ? { code: null, end, out } : { code: r.status, end: null, out }
+  return end ? { code: null, end, out, stdout: r.stdout || '' } : { code: r.status, end: null, out, stdout: r.stdout || '' }
 }
 const noCode = (end) => `終了コードが無い（${end}）`
 // repo の 1 つのファイルを写しへ戻す。拒まれたら、どのファイルかを repo からの path で添える（1 つのファイルの copyIn は木の中の path を持たない）。

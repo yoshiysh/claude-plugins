@@ -112,16 +112,15 @@ test('baselineProblems: 基準側だけの判断不能の理由（straddles は�
   assert.deepEqual(baselineProblems({ fail: FAIL, base: [...runs([1, 2, 3, 4]), run(1, { config: 'x' })] }), ['config_mismatch'])
 })
 
+// 型・列挙・checks のキーは呼ぶ側の C.shapeProblems の担当（verify-core.test.mjs の経路で確かめる）。ここは意味の検査だけ。
 test('reviewProblems: 制限要因が空・checks が偽の sound を拒む', () => {
   const ok = { verdict: 'sound', limiter: 'CPU 律速', summary: '吟味した', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true } }
   assert.deepEqual(reviewProblems(ok, 'C1'), [])
   assert.ok(reviewProblems({ ...ok, limiter: ' ' }, 'C1').length)
   assert.ok(reviewProblems({ ...ok, checks: { ...ok.checks, both_sides_tuned: false } }, 'C1').length)
   assert.deepEqual(reviewProblems({ ...ok, verdict: 'inconclusive', limiter: '', checks: { ...ok.checks, reproducible: false } }, 'C1'), [])
-  assert.ok(reviewProblems({ ...ok, verdict: 'maybe' }, 'C1').length)
   assert.ok(reviewProblems({ ...ok, criterion: 'C2' }, 'C1').length)
   assert.ok(reviewProblems({ ...ok, summary: '' }, 'C1').length)
-  assert.ok(reviewProblems(null, 'C1').length)
 })
 
 test('passes: 吟味が sound で、閾値が met で、悪化でも判断不能でもないときだけ', () => {
