@@ -36,7 +36,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ## 公開 API
 
-`api.mjs` が export するものは次の 4 つの類だけで、`SURFACE`（`{ bind, read, kinds, pure }` の名前の配列）がその分類を持つ。静的な検査は `SURFACE` から書き込みの口と読み出しの口の名前を取り（名前を検査器に写さない）、ledger のテストは `api.mjs` の export の全てが `SURFACE` のどれか 1 つに入ることを照らす。
+`api.mjs` が export するものは次の 4 つの類だけで（bind は `openLedger`・`openWorkspace`・`readLatestOwn`）、`SURFACE`（`{ bind, read, kinds, pure }` の名前の配列）がその分類を持つ。静的な検査は `SURFACE` から書き込みの口と読み出しの口の名前を取り（名前を検査器に写さない）、ledger のテストは `api.mjs` の export の全てが `SURFACE` のどれか 1 つに入ることを照らす。
 
 ### bind: 持ち主に結んだ手がかり
 
@@ -44,6 +44,24 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 - `metaUrl` から持ち主を導き（下の「置き場」）、`stateDir` を realpath にして、持ち主の置き場 `<stateDir>/<owner>/` と `<stateDir>/out/<owner>/` に結んだ手がかりを返す。スキル名の引数は無い（INV-2）。
 - `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock でも `busy: true` の拒否にする。古い lock の手で消す案内文はどちらでも出す。locate が写しで持っていた終了状態の差を引数にしたもの）・`createState`（既定 false。true のときだけ `stateDir` を自動作成する）・`outsideOf`（既定 null。指定されたディレクトリ配下へ symlink 経由を含めて入る `stateDir` を作成前に拒む）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）。
+
+`openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。S1）
+
+- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を拒む（台帳は `Ledger` の操作が持つ）。読む操作（`sha`・`view`）は照合だけ。
+- 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。操作は `ws.lock` の中で流れ、失敗した操作は何も書かない。
+- 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの S で足す）。
+
+| 操作 | 意味 |
+|---|---|
+| `put(rel, text, { token, validate })` | `validate(rel, text)` が問題の配列を返せば書かずに `{ ok: false, problems }`（配列でなければ `LedgerError`）。通れば、新しい token の最初の書き込みで他の token の控えを消し、後の token の控えがあれば書かずに `LedgerError`（`extra.later`）、控え（無ければ無い印）を取ってから atomic に書き、`{ ok: true, rel, sha }` |
+| `del(rel, { token })` | 同じ控えの規則で消す。無いファイルは `.absent` だけ作る。`{ ok: true, rel, existed }` |
+| `backup(token, rels)` | 書き手が Edit で書き `put` を通らないファイルの控えを、書く前に取る。一覧が空なら拒む |
+| `restore(token)` | 控えを戻し（無い印は消す）、全部戻してから控えを消す（途中で落ちても流し直せば同じ結果）。控えが無く、後の段の token があれば、何も変えずに `pruned_by` に挙げる。`{ token, restored, files: [{ rel, before, after }], pruned_by }` |
+| `stash(label, rels)`・`unstash(label, { token })` | 指定ファイル（無いことも）を `tmp/<label>/stash.json` に退避し、`unstash` が `token` の控えを取ってから戻して退避を消す。同じ label の二重の `stash`、退避の無い `unstash` は拒む。label は英数字と `. _ -` |
+| `sha(rel, { absent = '' })` | バイトの指紋（`contentHash`）。無ければ `absent` の指紋（空の台帳の正規形を渡すと、あるものと無いものが同じ値になる） |
+| `view(rel)` | object の JSON を、配列の要素（object）と欄を 1 行ずつに展開した txt を `tmp/view-<rel>.txt` に書き、`{ path, elements, lines, sha }`（`sha` は `sha(rel)` と同じ）。名前は `rel` だけで決まる |
+
+実装は `scripts/workspace.mjs`（`makeWorkspace(store)`）。実装の言語を Node（`.mjs`）にする理由は、読む・書く対象が ledger の API（Node）であることと、Workflow source と 1 つの写しを共有する関数があること（`loom.md` の「Workflow source の写し」）。
 
 `readLatestOwn(metaUrl, parentDir, relFile, opts = {}) → { state, file, text } | null`
 
@@ -97,6 +115,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 名前 | 意味 |
 |---|---|
+| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（S5 で `loadQuery` が使う。S1 では `loadQuery` を変えない） |
 | `goalVerified(goal, status) → boolean` | Goal が完了し、契約版が Lean の照合済み版と一致するかを返す |
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
@@ -382,13 +401,13 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 
 | 規則 | 判定 |
 |---|---|
-| `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`・`readLatestOwn`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
+| `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`・`openWorkspace`・`readLatestOwn`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
 | 同じ関数の、呼び出しの callee 以外の参照（別名・引数に渡す・object に入れる） | 違反（呼ぶ file と持ち主の結びを切る経路のため） |
 | `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require`（`createRequire(...)` で初期化した束縛を含む）・`process.getBuiltinModule` と、`node:fs`・`node:fs/promises` の `promises`・`default` の名前つきの import（`import { default as fs }`。`promises.writeFile`・`fs.writeFileSync` のように object 越しに呼べる）は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
-**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（`readContract`・`listContracts`・`readAttached`・`readLog`）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
+**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（`readContract`・`listContracts`・`readAttached`・`readLog`）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
 
 ### INV-3 呼ぶ側の名前
 

@@ -28,6 +28,7 @@ API の形・置き場の保証・契約ファイルのスキーマ・判断ロ�
 ## scripts から使う
 
 - import してよいのは `../../ledger/scripts/api.mjs` だけ（自分の scripts の中のファイルと node の組込みは別に許す）。どちらも名前つきの静的な import で読む（namespace・default・動的な import は検査が落とす）。ledger のほかのファイルと、ほかのスキルの scripts は import しない。テストと fixture も同じ。
+- 文書（台帳でない置き場のファイル）の書き込み・控え・退避は `openWorkspace(import.meta.url, stateDir)` の手がかり（put・del・backup・restore・stash・unstash・sha・view）で行う。持ち主の導出と置き場の外を書かない規則は `openLedger` と同じ。
 - 書き込みは `openLedger(import.meta.url, stateDir)` が返す手がかりだけで行う。第 1 引数は `import.meta.url` をそのまま書く。持ち主（どのスキルの台帳か）は ledger がこの値から導くので、スキル名を渡す口は無い。
 - 他のスキルの出力は `readContract(stateDir, KIND.<種類>)` で読む。`KIND` の定数は、この読み出しの引数のほかで使わない。
 - `stateDir` の中のファイルを `node:fs` で直に開かない。

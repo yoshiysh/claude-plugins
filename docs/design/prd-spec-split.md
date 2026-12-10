@@ -381,7 +381,7 @@ REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必
 
 登録は `contracts.mjs` の `REGISTRY`（333–348 行）に、`dir` をスキル名にした項を足す。種類は `TRIAGE`・`TRIAGE_DECISIONS`・`TRIAGE_STATUS`・`FLOW`・`FLOW_STATUS`・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`・`SETTLE_QUERY`・`DRAFT_STATUS`。author 固有の契約は置かない。`open.json`・`precedent.json` は独立した種類でなく、`TRIAGE`・`FLOW` の欄に載る。`entryFor`（353 行）が書く口を `(持ち主, file)` で引くので、持ち主と契約が 1 対 1 になる。種類は、そのスキルを作る S で、そのスキルといっしょに登録する（`SETTLE_QUERY` は `settle` を作る S6）。
 
-INV-3(a)（`contracts.test.mjs:345-348`）は、`loom` 以外の全てのスキーマに、object を閉じ、欄の名前に `by`・`caller` の語を置かないことを要求する。上の契約は呼ぶ側や生成したスキルを示す欄を持たず、符号の行き先の値も呼び先のスキル名を持たない。
+INV-3(a)（`contracts.test.mjs:398-435`）は、`loom` 以外の全てのスキーマに、object を閉じ、欄の名前に `by`・`caller` の語を置かないことを要求する。上の契約は呼ぶ側や生成したスキルを示す欄を持たず、符号の行き先の値も呼び先のスキル名を持たない。
 
 ### 照合の連鎖
 
@@ -497,8 +497,8 @@ verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_ground
 `not_reproduced`（`measured` の evidence の file・line に同じ文字列があるか）は、命令の実行を要さず、ファイルの行を開いて文字列を照らすだけの静的な検査である。probe の `not_reproduced`（`contracts.mjs:310` の verify 側の verdict。コマンドを実行して再現するもの。実行は verify だけ、`loom.md:199-200`）とは別物で、同じ名前を使うと混ざる。行き先は `settle` の CLI の静的な検査（`measured` の evidence を取り込みの前に開いて照らす）にし、probe の verdict には入れない。この検査は旧名のまま `not_reproduced` と呼ばず、`evidence_not_found` に改める。
 
 必要な変更:
-- `REGISTRY`（`contracts.mjs:333-348`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（343 行）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。登録は `settle` を作る S6 の PR で行う。
-- `probe-cli.mjs:71` の `loadQuery` は、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試す。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
+- `REGISTRY`（`contracts.mjs:437-454`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（343 行）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。登録は `settle` を作る S6 の PR で行う。
+- `probe-cli.mjs:66` の `loadQuery` は、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試す。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧。S1 で `probeQueryKinds()` として export 済み）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
 - 問いの束の facts は読めるファイルを指す（`PROBE_QUERY_SCHEMA` の `units` の `path`・`file`・`start`・`end`）。裁定と flow の要素は台帳の JSON なので、`settle` の CLI が検証用の写し（裁定ごとの本文・evidence・`answered_by` の回答の行）を `<stateDir>/settle/` に書き、`units` で指す。問いの `readable_files` は `{file, start, end}` を `existsSync` で読む（`probe-cli.mjs:93-96`）。audit も自分の `stateDir` の写し（`H.writeSnap`）を指す。`settle` も自分の `<stateDir>/settle/` に書いた写しを指し、他スキルの `stateDir` は指さない（`loom.md:276`）。
 
 probe の答えを適用するのは `settle` の CLI の機械的な規則にする。`verdict` が `pass` なら検証済み、それ以外は不合格として連続失敗の回数に 1 を足す。`undecided` と、答えのファイルが無い停止（needs_input・limit。`probe-cli.mjs:149-157`）も不合格として数え、合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。不合格の項目は次の周の `settle` の波で一括して再裁定される（その場の即時の差し戻しはしない。[settle の周](#settle-の周)）。判断を要する適用は無いので、生成した resolver が自分の検証を裁くことも、`settle` の役が probe の答えを解釈することも無い。sha の照合は[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)のとおり。
