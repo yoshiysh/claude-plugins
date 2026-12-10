@@ -10,7 +10,7 @@ import path from 'node:path'
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CANON = path.join(ROOT, '.agents', 'skills', 'ledger', 'scripts', 'canon.mjs')
 // loom.md の決定 3 の 11 と決定 9 の issue。
-const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue']
+const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue', 'triage']
 const WAVE = ['// <wave-loop>', '// </wave-loop>']
 const CHECKS = ['// <ledger-checks>', '// </ledger-checks>']
 

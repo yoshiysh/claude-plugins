@@ -862,6 +862,20 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S11 | 起動数と時間の測定。[起動数](#起動数)の表に書き戻す | 実測と表の照合 |
 | S12 | 旧 prd-spec の削除、loom の description と公開の記述の更新、[外の参照の更新](#外の参照の更新)。router の索引（`loom/SKILL.md` の `## playbook`・`## 呼ぶ`）と、それを数えるテストと記述（`plugins/loom/README.md` のスキルの数、`ledger/scripts/cli.test.mjs` の `BODY_NAMES`、`tests/loom-router.test.mjs` の `PLAYBOOKS`、`ALLOWED_EDGES`）から `prd-spec` を消し、4 スキルを未確認の前提の 28 で決めた形で載せる | `make check` |
 
+### S3 で分かったこと（triage）
+
+- **行番号は古い。** この文書が引く旧実装の `file:line` は旧コミット（9592381）の行で、いまの実装の行とずれる。S3 は節の名前で旧実装を引き、行番号を実装の根拠にしない。
+- **`entry_digest`・引き継ぐ TBD は S7 へ。** 設計は triage の `init` に持たせたが、項目ごとの指紋と TBD の抜き出しは既存文書の本文の解析（`itemDigests`）が要り、文書を扱う draft（S7）の仕事になる。S3 は `fixed_sha`（固定の文書の sha256）だけを控え、`entry_digest` は null、`open_tbd`・`new_tbd` は空で `TRIAGE_STATUS` に置く。
+- **`plan.json` は別ファイルにしない。** `plan` は `TRIAGE` の欄として持ち、`units`・`covers`（閉じた object で書くため `{key, covers}` の配列）・`plan_sha256` を並べる。
+- **`by` の欄は落とした。** 旧の open の `by`（書き手）は INV-3(a)（`by`・`caller` の欄名を契約に置かない）に当たるので持たない。
+- **`PLAN_DOCS` を足した。** 旧 stage1 の「文書のキーの形・固定の文書は単位に入れない・既存文書はどれかの単位に入れる」を plan の検査の符号にした。
+- **`check_rework` の持ち主。** 未解決の中位の 2（`check_rework` の停止の持ち主）は、triage の CLI が持つ。`ingest` が落ちを数え、`MAX_CHECK_REWORK`（3）を超えたら `needs_input`（`check_rework`）に止める。往復の再起動は loom の `next`（S9）。
+- **波の型は簡素にした。** intake は `next` が返す `result` に JSON を 1 つ書き、`ingest` が取り込む。claim・query・submit の形への揃えは S9 で loom の `next` に合わせる。triage の起動を `max_agents_total` に数えるのは S8b（S3 は数えない）。
+- **旧形式の先例は読まない。** `precedent.py` の `convert`（旧 W の変換）は移さない。旧の run の決定は失われると設計も書いている。`SETTLE_RESOLUTIONS` の読み出しは種類を登録する S6 で足す（S3 は `TRIAGE_DECISIONS` だけ）。
+- **loom-core の子の一覧は広げない。** 未解決の中位の 5 は S3 の範囲の外（triage は未公開の内部スキルで、router は `plugins/loom/skills` だけを走査する）。
+- **旧の数との食い違い。** 旧 `plan` の観点は 10、`MAX_CHECK_REWORK` は 3 で、設計の数と一致した。食い違いは見つからなかった。
+- **配置。** `.agents/skills/triage/` に実体、`.claude/skills/triage` に symlink。router・plugin の登録は S12。`LOOM_NAMES`（INV の fixture と `loom-copies.test.mjs`）に `triage` を足した。
+
 ## 未確認の前提
 
 | # | 前提 | 確かめ方 |
@@ -871,7 +885,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
 | 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で probe の `units` の path の制約を読む |
 | 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
-| 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で保存形と `agent-contracts.md` の `O-` の使われ方を grep する |
+| 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で確かめた（部分）: 保存する文書の側（`plugins/loom/references/doc-principles/`）には `O-T`・`O-F` の ID が出ない（grep 0 件）。保存形（INDEX・文書本体）を作る draft の側は S7 で確かめる。triage の CLI は、intake が書く `O-T<数字>` を検査する（採番は intake、接頭辞の検査は CLI） |
 | 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で確かめ済み: 1 ファイルのまま割らない（[原則の単位](#原則の単位)。節単位に読まれ、節の番号が 50 行余りで引かれる）。節ごとの読む役の表を足した |
 | 10 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
 | 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |
