@@ -238,12 +238,12 @@ test('view は読む側の置き場を越えない: 兄弟の同名のファイ�
 
 // ---------------- 問いの契約の種類の一覧 ----------------
 
-test('probeQueryKinds は REGISTRY の PROBE_QUERY_SCHEMA の項の種類を返す（凍結・KIND の鍵・今は PROBE_QUERY と RETRO_QUERY）', () => {
+test('probeQueryKinds は REGISTRY の PROBE_QUERY_SCHEMA の項の種類を返す（凍結・KIND の鍵・今は PROBE_QUERY・RETRO_QUERY・SETTLE_QUERY）', () => {
   const ks = probeQueryKinds()
   assert.ok(Object.isFrozen(ks))
   const schema = REGISTRY.find((e) => e.kind === 'PROBE_QUERY').schema
   assert.deepEqual([...ks].sort(), REGISTRY.filter((e) => e.schema === schema).map((e) => e.kind).sort())
-  assert.deepEqual([...ks].sort(), ['PROBE_QUERY', 'RETRO_QUERY'])
+  assert.deepEqual([...ks].sort(), ['PROBE_QUERY', 'RETRO_QUERY', 'SETTLE_QUERY'])
   for (const k of ks) assert.equal(KIND[k], k)
   assert.ok(SURFACE.pure.includes('probeQueryKinds'))
 })
