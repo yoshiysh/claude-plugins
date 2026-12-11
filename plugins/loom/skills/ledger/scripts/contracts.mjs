@@ -601,6 +601,7 @@ const SETTLE_RESOLUTION = obj({
 export const SETTLE_RESOLUTIONS_SCHEMA = obj({ schema: { type: 'int', enum: [1] }, resolutions: list(SETTLE_RESOLUTION), resolutions_digest: text })
 export const SETTLE_STATUS_SCHEMA = statusSchema({
   limit: { type: 'int', min: 1 },
+  run: text, // init ごとの印。束の ID に入れ、前の run の probe の答えを同じ ID で拾わないようにする
   rounds: int0,
   gates: int0,
   bundles: int0,

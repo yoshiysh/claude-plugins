@@ -4,11 +4,12 @@
 // ingest（resolver の結果を検査して SETTLE_RESOLUTIONS と probe の問いの束を書く）・absorb（probe の答えを項目の状態に写し、停止規則を当てる）。
 // loom の next はこの CLI を呼ばない（SKILL.md が呼ぶ）。main(argv) は同期で { code, output } を返し、直接起動されたとき runMain が出力と終了状態にする。
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
-  DEFAULT_LIMIT, applyAnswer, afterRound, buildQuery, canonicalJson, digestOf, evidenceProblem, formOf, holdAllowed, itemBody, itemKey, listProblems,
+  DEFAULT_LIMIT, applyAnswer, afterRound, buildQuery, canonicalJson, coverKeys, digestOf, evidenceProblem, formOf, holdAllowed, itemBody, itemKey, listProblems,
   newItem, openTopics, ordersOf, renderSnapshot, sha256, supersededIds, syncItems, fail as failItem,
 } from './settle-core.mjs'
 
@@ -59,7 +60,7 @@ const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const statusOf = (o) => readContract(need(o, 'state'), KIND.SETTLE_STATUS)
 const statusBase = (limit) => ({
   schema: 1, cycle: 1, stopped: null, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [],
-  limit, rounds: 0, gates: 0, bundles: 0, phase: 'rule', resolutions_digest: null, decisions_digest: null, bundle: null, items: [], reflect: [], integrity: [],
+  limit, run: '', rounds: 0, gates: 0, bundles: 0, phase: 'rule', resolutions_digest: null, decisions_digest: null, bundle: null, items: [], reflect: [], integrity: [],
 })
 
 // 前段（triage・flow）の契約を読む。settle は前段の契約をスキーマで照らして読むだけで、前段の scripts は import しない（INV-1）。
@@ -88,7 +89,7 @@ function cmdInit(o) {
     for (const q of listContracts(state, KIND.SETTLE_QUERY)) H.removeContract(q.file)
     if (H.ownExists(RESULT)) H.removeOwn(RESULT)
     const items = syncItems([], { decisions: up.decisions, flow: up.flow })
-    H.writeContract(FILES.status, { ...statusBase(limit), items, decisions_digest: sha256(canonicalJson(up.decisions)) })
+    H.writeContract(FILES.status, { ...statusBase(limit), run: randomBytes(4).toString('hex'), items, decisions_digest: sha256(canonicalJson(up.decisions)) })
     return { ok: true, items: items.length, limit }
   })
 }
@@ -134,7 +135,6 @@ function cmdIngest(o) {
   })
 }
 
-const coveredByWritten = (written) => new Set(written.flatMap((r) => [...(r.supersedes || []).map((d) => `decision:${d}`), ...(r.about && r.about.decision ? [`decision:${r.about.decision}`] : []), ...(r.about && r.about.element ? [`element:${r.about.element}`] : [])]))
 
 function ingestList(o, H, st, written) {
   const w = workOf(o, st)
@@ -145,7 +145,7 @@ function ingestList(o, H, st, written) {
   for (const t of w.topics) if (!written.some((x) => x.about && x.about.open === t.id)) problems.push(`裁定が無い open: ${t.id}`)
   for (const id of orderedIds) if (!written.some((x) => x.id === id)) problems.push(`直しの指定された裁定 ${id} が結果に無い`)
   // 落ちた決定・要素の出典は、書き直さず裁定で覆す（supersedes か about）。覆う裁定が無ければ、同じ項目が検証に出ないまま残る。
-  const covered = coveredByWritten(written)
+  const covered = coverKeys(written)
   for (const o of w.orders) if (o.kind !== 'resolution' && !covered.has(`${o.kind}:${o.id}`)) problems.push(`落ちた ${o.kind} ${o.id} を覆す裁定が無い（supersedes か about.${o.kind} で指す）`)
   if (problems.length) throw failErr(`resolver の結果の形が違う（何も書いていない）: ${problems.join(' / ')}`, { problems })
   const readLines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n') : null)
@@ -159,7 +159,7 @@ function ingestList(o, H, st, written) {
     const ord = orderOf(res.id)
     const form = ord && ord.order === 'convert' ? 'conv' : formOf(res.ruling)
     let it = prior
-      ? { ...prior, state: 'ruled', prev_kind: prior.form, form, reason: '', cycle: st.rounds, digest: digestOf(res) }
+      ? { ...prior, state: 'ruled', prev_kind: prior.form, form, fails: prior.form === form ? prior.fails : 0, reason: '', cycle: st.rounds, digest: digestOf(res) }
       : newItem('resolution', res.id, { form, cycle: st.rounds, digest: digestOf(res) })
     // 静的な検査（検証の起動を使わない）: 指定の無い hold・開けない evidence。落ちた項目は連続失敗に足す。
     let reason = null
@@ -186,7 +186,7 @@ function ingestList(o, H, st, written) {
   }
   const bodies = Object.fromEntries(bundleItems.map((x) => [itemKey(x), itemBody(x, { resolutions: merged, decisions: w.up.decisions, flow: w.up.flow })]))
   const snap = renderSnapshot(bundleItems, bodies)
-  const bundleId = `r${st.rounds}b${st.bundles + 1}`
+  const bundleId = `${st.run}r${st.rounds}b${st.bundles + 1}`
   const snapName = `snapshot-${bundleId}.md`
   H.writeOwn(snapName, snap.text)
   const query = buildQuery({ bundleId, items: bundleItems, bodies, snapFile: H.ownPath(snapName), lineRanges: snap.ranges })

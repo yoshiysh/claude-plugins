@@ -914,6 +914,8 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **周の数え方。** モデルと同じく、初回の波は数えない。`rounds` は 0 から始め、落ちた項目が残れば再試行で `rounds + 1`。`rounds` が上限に達してなお落ちた項目が残れば `cycle_limit`。上限 2 なら、初回の波に再試行が 2 回（計 3 波）で、既定の上限でも `converted_failed`（初回・再試行 1 回で問いが 2 回落ち、再試行 2 回目の変換が落ちる）と `hold_failed` に届く（fixture で固定）。
 - **静的な検査。** 旧 `not_reproduced` は `evidence_not_found` に改め、`measured` の evidence を取り込みの前に開いて文字列を照らす（命令は実行しない）。指定の無い hold は `unordered_hold`。どちらも検証の起動を使わず不合格に数える。
 - **古い答えの取り込み。** probe の答えは持ち主が probe で、`init` では消せない。束の ID は run ごとに振り直すので、`applyAnswer` が判定の `key`（項目の中身の digest から決まる意図の鍵）を照らし、合わなければ不合格（`stale_answer`）に数える。
+- **run の印。** `init` ごとに `run` の印を作り、束の ID の先頭に入れる。同じ入力で `init` し直しても、前の run の答え（key は同じ）を拾わない。
+- **種類が変わった裁定の連続失敗。** モデルは hold の連続 2 回だけを数える（`Holds` は固定集合）。種類（`form`）が変わった裁定は連続失敗を 0 から数え直す（問いの 1 回落ち → 指定外の hold は、hold の 1 回目）。変換した裁定（`conv`）は 1 回で止まるので影響しない。
 - **落ちた決定・要素。** 書き直さず、裁定で覆す（`supersedes` か `about.decision`・`about.element`）。覆う裁定が無い結果は `ingest` が拒む。
 - **照合の連鎖。** 束に載せた `resolutions_digest`・`decisions_digest` が `absorb` の時点の台帳と違えば取り込まない。決定・flow の要素の項目は digest で今の内容と照らし、変わっていれば検証前に戻す（flow の `rewritten` と同じ事実を、settle の側で digest から導く）。
 - **入力のファイル。** `init` の入力は `stateDir` の中を拒む。`ingest --result` は拒まない（`begin` が返す `result` が `stateDir` の中なので、triage・flow と同じ）。probe にかける写しは `<stateDir>/settle/` の下に書き、`readable_files` で指す（前提 6）。

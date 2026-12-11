@@ -192,16 +192,18 @@ export function stopOf(cause, reason) {
 }
 
 // 裁定で覆われた項目（落ちた決定・要素の出典を、検証を通った裁定が supersedes・about で扱っている）。再び裁定を求めない。
-export function coveredIds(items, resolutions) {
-  const ok = new Set(items.filter((it) => it.kind === 'resolution' && it.state === 'verified').map((it) => it.id))
-  const live = arr(resolutions).filter((r) => ok.has(r.id))
+export const coverKeys = (resolutions) => {
   const ids = new Set()
-  for (const r of live) {
+  for (const r of arr(resolutions)) {
     for (const s of arr(r.supersedes)) ids.add(`decision:${s}`)
     if (r.about && r.about.decision) ids.add(`decision:${r.about.decision}`)
     if (r.about && r.about.element) ids.add(`element:${r.about.element}`)
   }
   return ids
+}
+export function coveredIds(items, resolutions) {
+  const ok = new Set(items.filter((it) => it.kind === 'resolution' && it.state === 'verified').map((it) => it.id))
+  return coverKeys(arr(resolutions).filter((r) => ok.has(r.id)))
 }
 export const stillFailed = (items, resolutions) => {
   const cov = coveredIds(items, resolutions)

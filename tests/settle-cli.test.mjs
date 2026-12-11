@@ -261,3 +261,25 @@ test('検証を通った裁定に覆われた決定の項目は、次の周で r
   assert.equal(b.step, 'resolver')
   assert.deepEqual(b.orders.map((x) => x.id), ['RS-1'])
 })
+
+test('init をやり直すと束の ID が変わり、前の run の（key の合う）答えは拾わない', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  const first = bundleOf(ctx).id
+  answer(ctx) // 前の run の答えが stateDir に残る
+  const re = run('init', '--state', ctx.state)
+  assert.equal(re.code, 0, re.err)
+  ingest(ctx, [internal()])
+  assert.notEqual(bundleOf(ctx).id, first)
+  assert.equal(run('absorb', '--state', ctx.state).code, 2) // 今の束の答えは無い（古い答えは拾わない）
+})
+
+test('種類が変わった裁定は連続失敗を引き継がない（問いの 1 回落ち → 指定外の hold は hold の 1 回目）', (t) => {
+  const ctx = setup(t, {}, 5)
+  ingest(ctx, [question()])
+  answer(ctx, { 'I-resolution-RS-1': 'decidable' })
+  ingest(ctx, [hold()]) // 指定が無いので unordered_hold で静的に落ちる
+  assert.equal(item(ctx, 'RS-1').reason, 'unordered_hold')
+  assert.equal(item(ctx, 'RS-1').fails, 1)
+  assert.equal(status(ctx).stopped, null)
+})
