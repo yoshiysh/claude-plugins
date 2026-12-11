@@ -1,7 +1,7 @@
 // loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
 import { numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
-import { cycleLimit, preventNotes, skippedAudits } from './loom-core.mjs'
+import { acceptedUnreproduced, cycleLimit, preventNotes, skippedAudits } from './loom-core.mjs'
 
 const arr = (x) => (Array.isArray(x) ? x : [])
 const NONE = '推奨なし'
@@ -76,7 +76,7 @@ export const ACTION_ADVICE = Object.freeze({
   child: {
     kind: 'child',
     ask: '止まった子スキルの問いに答える',
-    recommendation: null, why_none: '問いを出した役が推奨を持たない（問いの契約は { id, text } だけ。#334 では未達）',
+    recommendation: null, why_none: '問いを出した役が推奨を持たない（問いの契約は { id, text } だけ）',
     impact: '答えは止まった子スキルの台帳に入り、CLI next で続きから進む',
     risk: UNKNOWN,
     answer_with: '止まったスキルの CLI の answer / dismiss',
@@ -193,7 +193,7 @@ function askedItems(L, snap, d) {
   const cov = covered(snap)
   const sym = symptomState(g, snap.verifyStatus)
   const num = numericAfterState(g, snap.verifyStatus)
-  const answeredIds = new Set(arr(L.answers).map((a) => a.id))
+  const accepted = new Set(acceptedUnreproduced(L, snap))
   const items = arr(g.goal).map((x) => {
     if (!done) return { id: x.id, kind: 'goal', text: x.text, state: 'pending', result: '停止のため、まだ確かめていない' }
     return cov.has(x.id)
@@ -206,8 +206,7 @@ function askedItems(L, snap, d) {
     if (c.kind === 'none') {
       state = 'unverified'; result = '確かめる手段を持たない種類（kind: none）'
     } else if (c.kind === 'repro') {
-      const accepted = answeredIds.has(`symptom:${c.id}:${g.version}`)
-      if (sym.unreproduced.includes(c.id)) { state = accepted ? 'unverified' : 'pending'; result = accepted ? '症状が起きないまま受け入れた（未再現）' : '症状が起きなかった。利用者の判断待ち' }
+      if (sym.unreproduced.includes(c.id)) { state = accepted.has(c.id) ? 'unverified' : 'pending'; result = accepted.has(c.id) ? '症状が起きないまま受け入れた（未再現）' : '症状が起きなかった。利用者の判断待ち' }
       else if (done && sym.reproduced.includes(c.id)) { state = 'met'; result = '症状が起き、実装の後の再現テストが緑' }
       else if (done) { state = 'unverified'; result = '症状の段を流していない（create か --no-exec）' }
     } else if (c.kind === 'numeric') {
@@ -241,7 +240,7 @@ export function buildReport(L, snap, d) {
   let actions = []
   if (stop === 'needs_input') {
     actions = arr(d.questions).filter((q) => !experimentIds.has(q.id)).map((q) => (d.halted_skill
-      ? filled('child', { id: q.id, evidence: `${d.halted_skill.status_path}: ${q.text}` })
+      ? filled('child', { id: q.id, ask: `止まった ${d.halted_skill.skill} の問いに答える`, why_none: `問いを出した ${d.halted_skill.skill} が推奨を持たない（問いの契約は { id, text } だけ）`, answer_with: `${d.halted_skill.skill} の CLI で answer --id ${q.id} --text <回答> / dismiss --id ${q.id} --reason <理由>`, evidence: `${d.halted_skill.status_path}: ${q.text}` })
       : humanAction(q, statusPath)))
   } else if (stop === 'limit') {
     actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]

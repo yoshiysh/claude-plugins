@@ -169,7 +169,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 受理：必須の欠陥に数える指摘は、[スキル audit](#スキル-audit) の根拠の段の規則で決め、loom はその規則で受理を判定する。
 - 回答：止まったスキルへの回答（`answer`・`dismiss`）は、止まったスキルの CLI が受ける。loom の status は、止まったスキルと回答の id を載せ、司令塔はそのスキルの CLI に回答を流してから loom の `next` に戻る。目標・方針の層への回答は goal の CLI が受ける。
 - 問いの振り分け：方式設計の問いに種類（`value`・`experiment`）を付け、`experiment` だけを verify の実行役が動かして確かめる。残りと、動かして決まらなかった問いは、今まで通り利用者に返す（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。
-- 報告：complete・needs_input・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、loom 自身の項は推奨・影響・根拠・リスクまで scripts が組み、根拠を示せない推奨は「推奨なし」と書く。子の問いの推奨は、問いを出した役が書く形へ変える作業が要るので #334 では未達とし、推奨なしと表示する。形は [報告の形（#334）](../../plugins/loom/skills/loom/references/design.md#報告の形334)。
+- 報告：complete・needs_input・blocked・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、loom 自身の項は推奨・影響・根拠・リスクまで scripts が組み、根拠を示せない推奨は「推奨なし」と書く。子の問いの推奨は、問いを出した役が書く形へ変える作業が要るので #334 では未達とし、推奨なしと表示する。形は [報告の形（#334）](../../plugins/loom/skills/loom/references/design.md#報告の形334)。
 - pstack：判断ログ（司令塔の mode の選択・回答・上限の変更を 1 行ずつ。[スキル ledger](#スキル-ledger)）。
 
 ### スキル ledger

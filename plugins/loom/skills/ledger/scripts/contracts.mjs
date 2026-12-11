@@ -51,6 +51,7 @@ const int0 = { type: 'int', min: 0 }
 const obj = (fields, optional) => ({ type: 'object', fields, ...(optional ? { optional } : {}) })
 const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
+export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit'])
 
 // 出来事の形（api.md「出来事の形」）。
 const EVENT = obj({ id: { type: 'string', pattern: /^E\d+$/ }, cycle: { type: 'int', min: 1 }, stage: str, kind: text, text: str, ref: orNull(str), unit: orNull(str) })
@@ -59,7 +60,7 @@ export function statusSchema(own = {}, optional = []) {
   return obj({
     schema: { type: 'int', enum: [1] },
     cycle: { type: 'int', min: 1 },
-    stopped: orNull(obj({ stop: { type: 'string', enum: ['complete', 'needs_input', 'blocked', 'limit'] }, reasons: list(str), cause: str }, ['cause'])),
+    stopped: orNull(obj({ stop: { type: 'string', enum: [...STOP_KINDS] }, reasons: list(str), cause: str }, ['cause'])),
     questions: list(obj({ id: text, text: str })),
     pending: orNull(obj({ call_id: text, step: text, wave: { type: 'int', min: 1 } })),
     events: list(EVENT),
@@ -466,7 +467,7 @@ export const REPORT_ACTION = obj({
   answer_with: text,
 })
 export const REPORT_SCHEMA = obj({
-  stop: { type: 'string', enum: ['complete', 'needs_input', 'blocked', 'limit'] },
+  stop: { type: 'string', enum: [...STOP_KINDS] },
   headline: text,
   asked: list(REPORT_ASKED),
   actions: list(REPORT_ACTION),
@@ -479,7 +480,7 @@ export const LOOM_STATUS_SCHEMA = statusSchema({
   skills: list(obj({
     name: text,
     status_path: text,
-    stop: orNull({ type: 'string', enum: ['complete', 'needs_input', 'blocked', 'limit'] }),
+    stop: orNull({ type: 'string', enum: [...STOP_KINDS] }),
   })),
   skipped_audits: list(obj({ phase: text, reason: str })),
   unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),

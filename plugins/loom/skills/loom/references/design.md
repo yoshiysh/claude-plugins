@@ -413,7 +413,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 
 正本は docs/design/loom.md の [スキル loom](../../../../../docs/design/loom.md#スキル-loom)。loom の変更だけをここに書く。
 
-**射影であること。** 報告は `decide` の結果と契約ファイルから `scripts/loom-report.mjs` の `buildReport(L, snap, d)` が組む純粋な射影で、状態も遷移も停止の条件も足さない。`next` が停止を返すとき台帳の `report` に保存し、`status.json`（`LOOM_STATUS` の任意の欄 `report`）と `CLI status` と `next` の出力に同じものを載せる。停止していないとき（`answer`・`dismiss` の後など）は `report` を持たない。項の種類・必須の欄・並びの定数と形は ledger の `contracts.mjs`（`REPORT_ACTION_KINDS`・`ASKED_STATES`・`REPORT_SCHEMA`）にある。
+**射影であること。** 報告は `decide` の結果と契約ファイルから `scripts/loom-report.mjs` の `buildReport(L, snap, d)` が組む純粋な射影で、状態も遷移も停止の条件も足さない。`next` が停止を返すとき台帳の `report` に保存し、`status.json`（`LOOM_STATUS` の任意の欄 `report`）と `CLI status` と `next` の出力に同じものを載せる。停止していないとき（`answer`・`dismiss` の後など）は `report` を持たない。項の種類・状態・必須の欄と形は ledger の `contracts.mjs`（`REPORT_ACTION_KINDS`・`ASKED_STATES`・`REPORT_SCHEMA`）にある。
 
 **形。**
 
@@ -428,15 +428,19 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **頼まれたこと（`asked`）。** 単位は goal の項（`goal`）と受け入れ基準（`criteria`）。`state` は閉集合 `met`・`unmet`・`unverified`・`pending`。
 - `met`: 完了のときだけ。基準の種類に応じた確かめを通した。`repro` は症状が起きて実装の後の緑の記録がある（`symptomState`）。`numeric` は `numericAfterState` の `passed`。`invariant` は complete まで進んだ（固定のテストの緑の記録は complete の前提）。
 - `unmet`: `numeric` で閾値を満たさない・悪化（完了のとき、または `numeric_failed` で止まったときだけ。完了前の停止では今の実装の測定と言えない（rework の後の古い行かもしれない）ので `pending`）。
-- `unverified`: 確かめていない。`repro` で症状が起きないまま受け入れた、`numeric` が判断不能、`kind: none`（確かめる手段を持たない基準。`none` は常にここ）、goal の項で設計のどの単位の `covers` にも無いもの。goal の項・`invariant` の `met` の根拠は、設計の `covers` と complete まで進んだこと（設計の関門が `pins` の無い設計を拒み、complete が `pin_not_green` でないことを求める）。外した検査の段は `disclosures` に出るので、検査を外した run の `met` は検査なしの `met` と読める。
+- `unverified`: 確かめていない。`repro` で症状が起きないまま受け入れた、`numeric` が判断不能、`kind: none`（確かめる手段を持たない基準。`none` は常にここ）、goal の項で設計のどの単位の `covers` にも無いもの、`repro` の症状の段を流していない run が完了したとき（`create` と `--no-exec` の `update` は症状の段を流さないので、`repro` の基準を含む run の complete は必ずここになる）。goal の項・`invariant` の `met` の根拠は、設計の `covers` と complete まで進んだこと（設計の関門が `pins` の無い設計を拒み、complete が `pin_not_green` でないことを求める）。外した検査の段は `disclosures` に出るので、検査を外した run の `met` は検査なしの `met` と読める。
 - `pending`: 停止のため、まだ確かめていない。
 `result` は 1 行の理由で、状態の元（`symptomState` の行・`numericAfterState`・`covers`）を言葉にしたもの。
 
 **行動項目（`actions`）の欄。** `{ id, kind, blocking, ask, recommendation, has_recommendation, impact, evidence, risk, answer_with }` を全て持ち、欠けるとスキーマが拒む。
 - `ask`: 利用者が決めること 1 文。`recommendation`: 推奨。CLI が根拠を示せないとき（予算・価値の判断）は `推奨なし（理由）` と書き、`has_recommendation: false`。もっともらしい推奨を作らない。`impact`: 答えた場合と打ち切った場合に起きること。`evidence`: status の path・出来事・数値など現物への参照。`risk`: 推奨を採るリスク。分からないときは `不明` と書く。`answer_with`: 答えを流すコマンド。
-- `kind` は id の接頭辞か停止の種類から決める。retro の `human` の項の id は集めた出来事の id で、形は一定でない（`audit:<phase>:c<n>:<fid>`・`<関門>:c<n>:<id>`・`--events` の生の id）。接頭辞が無い id は `retro` に分類する。同じ出来事が `retro` と `route:<出来事の id>` の 2 項で `L.human` に積まれるのは #334 より前からの挙動（`planFromRoutes`）で、報告はそれを 2 項のまま出す（既知の限界。`goal_recheck` を立てるのは `route:` の答えだけ）。（子の問いは `halted_skill` がある所でだけ `child` にするので混ざらない。create・update は `L.human` に積まれて `CLI answer` で答える。review の complete は積まないので `CLI answer` では答えられず、`answer_with` にそう書く）。`cycles`（`cycles#`）・`baseline`・`route`・`symptom`・`numeric`・`mutants`・`limit`・`blocked`・`child`（子スキルの問い）・`retro`（retro の human）・`prevent`（retro の再発を止める提案）。
+- `kind` は ledger の `REPORT_ACTION_KINDS` が取りうる全てで、id の接頭辞（`cycles#`・`baseline:`・`route:`・`symptom:`・`numeric:`・`mutants:`）か停止の種類（`limit`・`blocked`）から決める。ここに書き写さない。注釈が要るのは次の 3 つ。
+  - `child`: 子スキルの問い。`halted_skill` がある所でだけ作るので、他の種類と混ざらない。
+  - `retro`: retro の `human` の項。id は集めた出来事の id で形は一定でない（`audit:<phase>:c<n>:<fid>`・`<関門>:c<n>:<id>`・`--events` の生の id）。接頭辞が無い id をこれに分類する。create・update は `L.human` に積まれて `CLI answer` で答える。review の complete は積まないので `CLI answer` では答えられず、`answer_with` にそう書く。
+  - `prevent`: retro の再発を止める提案。
+- 既知の限界: 同じ出来事が `retro` と `route:<出来事の id>` の 2 項で `L.human` に積まれるのは #334 より前からの挙動（`planFromRoutes`）で、報告はそれを 2 項のまま出す。`goal_recheck` を立てるのは `route:` の答えだけ。
 - **loom が組む項**（`cycles`・`baseline`・`route`・`symptom`・`numeric`・`mutants`・`limit`・`blocked`・`retro`・`prevent`）の欄は loom-report.mjs の静的な表（`ACTION_ADVICE`・`CAUSE_ADVICE`）が持つ。`blocked` の cause は loom の `decide` が返す 12 個が全て表にあり、子の cause は汎用の文になる。表と `decide` の cause・`human` の id の接頭辞の網羅は、ソースを読むテストで示す。
-- **子スキルの問い**（`halted_skill` の `questions`）は `{ id, text }` だけを持つので、推奨を作らず `has_recommendation: false`・`recommendation: 推奨なし（問いを出した <skill> が推奨を持たない）`・`risk: 不明` とする。loom.md の「推奨と根拠は問いを出した役が書く」は、子の問いの schema を役ごとに変える作業を伴う。今回は loom の項だけを満たし、子の問いに推奨の欄を持たせることは未達として残す（PR に書く）。
+- **子スキルの問い**（`halted_skill` の `questions`）は `{ id, text }` だけを持つので、推奨を作らず `has_recommendation: false`・`recommendation: 推奨なし（問いを出した <止まった子の skill 名> が推奨を持たない（問いの契約は { id, text } だけ））`（`ask`・`answer_with` にも skill 名を入れる）・`risk: 不明` とする。loom.md の「推奨と根拠は問いを出した役が書く」は、子の問いの schema を役ごとに変える作業を伴う。今回は loom の項だけを満たし、子の問いに推奨の欄を持たせることは未達として残す（PR に書く）。
 - **含めないもの。** 実験で決まる問い（`design` の `experiments`。`next` が `call` を返し停止しない）、保留中の `rework`、`action:` の返り値、自分でできる作業。experiment の id の問いが子の `questions` に混ざっても行動項目から外す。
 - **`prevent`。** retro の `prevent` は、採るかを決めるのが利用者（loom.md の「誤りの類を高い所で止める」）なので、止めない行動項目（`blocking: false`）にする。`recommendation` は retro の `proposal`、`evidence` は出来事の id と同じ原因の差し戻しの回数、`impact` はレベルと「loom は当てない」、`risk` は `不明`。`review` と `plan` の complete にも出す（これまで `notes` は create・update の complete だけで、review の complete は出さなかった）。`notes` の 1 行は従来のまま残す（#332 の決定を覆さない）が、`disclosures` では重ねない。
 - **blocked。** Issue は complete・needs_input・limit を挙げるが、blocked も利用者が新しい stateDir でやり直すか子の原因を直すかを決めるので、同じ形の行動項目にする。

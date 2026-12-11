@@ -74,7 +74,7 @@ const GOAL = {
 }
 const snapWith = (over = {}) => ({ goal: GOAL, design: { units: [{ id: 'U1', covers: ['G1', 'C1', 'C2', 'C3'] }] }, verifyStatus: null, retroRoutes: null, designStatus: null, ...over })
 
-test('どの種類の行動項目も、欠けなく全ての欄を持ち、スキーマを通る（並びは止めている項目が先）', () => {
+test('どの種類の行動項目も、欠けなく全ての欄を持ち、スキーマを通る', () => {
   const L = L0({ human: [], stopped: { stop: 'needs_input', reasons: [] } })
   const qs = [
     { id: 'cycles#1', reason: '周の上限', text: '差し戻し' },
@@ -121,6 +121,9 @@ test('子スキルの問いは推奨を作らず、実験の問いは行動項�
   assert.equal(r.actions[0].kind, 'child')
   assert.equal(r.actions[0].has_recommendation, false)
   assert.match(r.actions[0].risk, /不明/)
+  assert.match(r.actions[0].recommendation, /問いを出した design が推奨を持たない/)
+  assert.match(r.actions[0].answer_with, /^design の CLI で answer --id Q1/)
+  assert.doesNotMatch(r.actions[0].recommendation, /#334/)
 })
 
 test('complete: 頼まれたことごとに 1 項。基準の種類ごとの状態を、状態の元から決める', () => {
@@ -306,7 +309,7 @@ test('needs_input（子の問い）: 推奨なしの child 項。子の停止が
   assert.equal(readContract(s.state, KIND.LOOM_STATUS).report, undefined)
 })
 
-test('blocked: loom の cause（invariant_without_test）の項と、子の blocked の項', (t) => {
+test('blocked: loom の cause（invariant_without_test）の項が、推奨と asked を持つ', (t) => {
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract('gv1', [{ id: 'C1', text: '既存の挙動を保つ', cites: quote, kind: 'invariant' }]))
