@@ -1,0 +1,232 @@
+// settle の CLI（init・begin・ingest・absorb）の流れと停止規則の fixture のテスト。前段（triage・flow）と probe の契約を置くので、
+// 複数のスキルのファイルを読む tests/ に置く（INV-1）。停止規則は設計文書「停止規則」の表と、モデル（tests/formal/prd-spec-split/Design.tla）の変異に対応する。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
+import { seedProbeAnswer, seedSettleInputs } from './helpers/settle-seed.mjs'
+
+const CLI = path.resolve(import.meta.dirname, '../.agents/skills/settle/scripts/settle-cli.mjs')
+const run = (...args) => {
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' })
+  return { code: r.status, err: r.stderr, json: r.stdout.trim().startsWith('{') ? JSON.parse(r.stdout) : null }
+}
+function setup(t, o = {}, limit = 5) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'settle-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  const state = path.join(d, 'state')
+  seedSettleInputs(state, { open: [{ id: 'O-T1', text: '保存先は', searched: '入力' }], ...o })
+  const i = run('init', '--state', state, '--limit', String(limit))
+  assert.equal(i.code, 0, i.err)
+  return { d, state }
+}
+const put = (d, name, v) => { const p = path.join(d, name); writeFileSync(p, JSON.stringify(v)); return p }
+const internal = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'internal', value: 'v', why: '整合', cycle: 0 })
+const hold = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'hold', cycle: 0, hold: { rule: '保留', issue_draft: '', item_ids: ['I1'] } })
+const question = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'question', cycle: 0, question: { header: 'h', text: 'どちら？', searched: '' }, options: [{ label: 'a', description: '', flow_effect: '', flow_refs: [] }] })
+// 結果を書き、ingest する。
+const ingest = (ctx, list) => {
+  const r = run('ingest', '--state', ctx.state, '--result', put(ctx.d, 'r.json', { resolutions: list }))
+  return r
+}
+const bundleOf = (ctx) => readContract(ctx.state, KIND.SETTLE_STATUS).bundle
+const queryOf = (ctx) => readContract(ctx.state, KIND.SETTLE_QUERY, { file: `probe-query-${bundleOf(ctx).id}.json` })
+const intentsOf = (ctx) => queryOf(ctx).intents.map((x) => x.id)
+// 束の意図の全てに verdict を付けた答えを置き、取り込む。bad は意図の ID → verdict で上書き。
+const answer = (ctx, bad = {}, o = {}) => {
+  const ids = intentsOf(ctx)
+  const keys = Object.fromEntries(queryOf(ctx).intents.map((x) => [x.id, x.key]))
+  seedProbeAnswer(ctx.state, bundleOf(ctx).id, Object.fromEntries(ids.filter((x) => !(x in bad) || bad[x] !== null).map((x) => [x, bad[x] ?? 'pass'])), { keys, ...o })
+  return run('absorb', '--state', ctx.state)
+}
+const status = (ctx) => readContract(ctx.state, KIND.SETTLE_STATUS)
+const item = (ctx, id) => status(ctx).items.find((x) => x.id === id)
+
+test('init は triage と flow が complete でなければ拒む', (t) => {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'settle-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  assert.equal(run('init', '--state', path.join(d, 'state')).code, 2)
+})
+
+test('全項目が pass なら complete。SETTLE_RESOLUTIONS と SETTLE_QUERY が書かれ、digest で照合できる', (t) => {
+  const ctx = setup(t)
+  const b = run('begin', '--state', ctx.state)
+  assert.equal(b.json.step, 'resolver')
+  assert.deepEqual(b.json.topics.map((x) => x.id), ['O-T1'])
+  const g = ingest(ctx, [internal()])
+  assert.equal(g.code, 0, g.err + JSON.stringify(g.json))
+  assert.equal(g.json.step, 'probe')
+  const ids = intentsOf(ctx)
+  assert.ok(ids.includes('I-resolution-RS-1') && ids.includes('I-decision-D-1') && ids.includes('I-element-I1'))
+  const a = answer(ctx)
+  assert.equal(a.code, 0, a.err + JSON.stringify(a.json))
+  assert.equal(a.json.stop, 'complete')
+  const st = status(ctx)
+  assert.equal(st.stopped.stop, 'complete')
+  assert.ok(st.items.every((x) => x.state === 'verified' && x.fails === 0))
+  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS).resolutions.length, 1)
+})
+
+test('停止規則: hold が連続 2 回落ちたら needs_input（hold_failed）。1 回目は再試行（D_HoldFailStops の変異 hold_fail_continue）', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [hold()]) // 指定の無い hold は検証を待たず不合格 1 回目
+  assert.equal(item(ctx, 'RS-1').fails, 1)
+  assert.equal(item(ctx, 'RS-1').reason, 'unordered_hold')
+  const a1 = answer(ctx)
+  assert.equal(a1.json.stop, null)
+  assert.equal(status(ctx).rounds, 1)
+  const b = run('begin', '--state', ctx.state)
+  assert.equal(b.json.step, 'resolver')
+  assert.equal(b.json.orders.find((x) => x.id === 'RS-1').order, 'rehold')
+  ingest(ctx, [hold()])
+  const a2 = answer(ctx, { 'I-resolution-RS-1': 'value_as_method' })
+  assert.equal(a2.json.stop, 'needs_input')
+  assert.equal(a2.json.cause, 'hold_failed')
+  assert.equal(status(ctx).stopped.cause, 'hold_failed')
+  assert.equal(run('begin', '--state', ctx.state).json.step, null)
+})
+
+test('停止規則: 問いが 2 回落ちると変換を指定され、変換した裁定が落ちたら 1 回で converted_failed（B 案。D_ConvFailStops の変異 conv_fail_continue）', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [question()])
+  answer(ctx, { 'I-resolution-RS-1': 'decidable' })
+  assert.equal(item(ctx, 'RS-1').fails, 1)
+  assert.equal(run('begin', '--state', ctx.state).json.orders.find((x) => x.id === 'RS-1').order, 'rework')
+  ingest(ctx, [question()])
+  answer(ctx, { 'I-resolution-RS-1': 'decidable' })
+  assert.equal(item(ctx, 'RS-1').fails, 2)
+  assert.equal(run('begin', '--state', ctx.state).json.orders.find((x) => x.id === 'RS-1').order, 'convert')
+  ingest(ctx, [hold()])
+  assert.equal(item(ctx, 'RS-1').form, 'conv')
+  const a = answer(ctx, { 'I-resolution-RS-1': 'value_as_method' })
+  assert.equal(a.json.cause, 'converted_failed')
+  assert.equal(status(ctx).stopped.stop, 'needs_input')
+})
+
+test('停止規則: 周の上限 2 は、初回の波に加えて 2 回の再試行（計 3 波）。上限に達してなお落ちた項目が残れば cycle_limit（変異 no_settle_limit）', (t) => {
+  const ctx = setup(t, {}, 2)
+  const bad = { 'I-resolution-RS-1': 'insufficient_grounds' }
+  for (let wave = 0; wave < 2; wave++) {
+    ingest(ctx, [internal()])
+    answer(ctx, bad)
+    assert.equal(status(ctx).stopped, null, `波 ${wave} では止まらない`)
+    assert.equal(status(ctx).rounds, wave + 1)
+  }
+  ingest(ctx, [internal()])
+  const a = answer(ctx, bad)
+  assert.equal(a.json.cause, 'cycle_limit')
+  assert.equal(status(ctx).rounds, 2)
+})
+
+test('既定の上限 2 でも、変換した裁定の不合格（converted_failed）と hold の 2 回連続（hold_failed）に届く', (t) => {
+  const bad = { 'I-resolution-RS-1': 'decidable' }
+  const c = setup(t, {}, 2)
+  ingest(c, [question()])
+  answer(c, bad)
+  ingest(c, [question()])
+  answer(c, bad)
+  ingest(c, [hold()])
+  assert.equal(item(c, 'RS-1').form, 'conv')
+  assert.equal(answer(c, bad).json.cause, 'converted_failed')
+  const h = setup(t, {}, 2)
+  ingest(h, [hold()])
+  answer(h, {})
+  ingest(h, [hold()])
+  assert.equal(answer(h, bad).json.cause, 'hold_failed')
+})
+
+test('停止規則: 検証を通った問いは回答待ちで止まる（再開できる）。最後の周では問わず cycle_limit（変異 ask_at_cap）', (t) => {
+  const ctx = setup(t, {}, 3)
+  ingest(ctx, [question()])
+  const a = answer(ctx)
+  assert.equal(a.json.cause, 'question')
+  assert.equal(status(ctx).gates, 1)
+  assert.deepEqual(status(ctx).questions.map((x) => x.id), ['RS-1'])
+  // 上限 1: 初回の波で落ち、再試行（最後の周）で問いが通っても、回答のあとの再開に使える周が無いので問わない。
+  const last = setup(t, {}, 1)
+  ingest(last, [question()])
+  answer(last, { 'I-resolution-RS-1': 'decidable' })
+  ingest(last, [question()])
+  assert.equal(answer(last).json.cause, 'cycle_limit')
+})
+
+test('古い run の答えが同じ束の ID で残っていても、中身（key）が合わなければ合格にしない', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  seedProbeAnswer(ctx.state, bundleOf(ctx).id, Object.fromEntries(intentsOf(ctx).map((x) => [x, 'pass']))) // key が 'k'
+  run('absorb', '--state', ctx.state)
+  assert.ok(status(ctx).items.every((x) => x.state === 'failed' && x.reason === 'stale_answer'))
+})
+
+test('落ちた決定は、覆す裁定が無ければ ingest が拒む。覆す裁定（supersedes）を書けば通る', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  answer(ctx, { 'I-decision-D-1': 'value_as_method' })
+  assert.equal(item(ctx, 'D-1').state, 'failed')
+  assert.equal(run('begin', '--state', ctx.state).json.orders.find((x) => x.id === 'D-1').order, 'rework')
+  assert.equal(ingest(ctx, []).code, 2)
+  const ok = ingest(ctx, [{ ...internal('RS-2', 'O-T1'), about: { decision: 'D-1' }, supersedes: ['D-1'] }])
+  assert.equal(ok.code, 0, ok.err)
+})
+
+test('undecided と答え無しは合格に数えず、理由を残す（D_UndecidedNotPass の変異 undecided_pass）', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  answer(ctx, { 'I-resolution-RS-1': null }, { undecided: ['I-resolution-RS-1'] })
+  assert.equal(item(ctx, 'RS-1').state, 'failed')
+  assert.equal(item(ctx, 'RS-1').reason, 'undecided')
+  const ctx2 = setup(t)
+  ingest(ctx2, [internal()])
+  assert.equal(run('absorb', '--state', ctx2.state).code, 2) // 答えが無いのは拒む
+  const m = run('absorb', '--state', ctx2.state, '--missing', 'true')
+  assert.equal(m.code, 0, m.err)
+  assert.ok(status(ctx2).items.filter((x) => x.kind === 'resolution').every((x) => x.state === 'failed' && x.reason === 'no_answer'))
+})
+
+test('合格すれば連続失敗は 0 に戻る', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  answer(ctx, { 'I-resolution-RS-1': 'insufficient_grounds' })
+  assert.equal(item(ctx, 'RS-1').fails, 1)
+  ingest(ctx, [internal()])
+  answer(ctx)
+  assert.equal(item(ctx, 'RS-1').fails, 0)
+  assert.equal(status(ctx).stopped.stop, 'complete')
+})
+
+test('束を作ったあとに台帳が変わっていれば、取り込みを拒む', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  seedProbeAnswer(ctx.state, bundleOf(ctx).id, Object.fromEntries(intentsOf(ctx).map((x) => [x, 'pass'])), { keys: Object.fromEntries(queryOf(ctx).intents.map((x) => [x.id, x.key])) })
+  const st = status(ctx)
+  // 別の裁定で台帳を書き換える（settle 自身の ingest は phase が違うので通らない。台帳を直接書く）。
+  const p = path.join(ctx.d, 'tamper.mjs')
+  writeFileSync(p, `import { openLedger } from ${JSON.stringify(path.resolve(import.meta.dirname, '../.agents/skills/ledger/scripts/api.mjs'))}
+const H = openLedger(${JSON.stringify(`file://${CLI}`)}, ${JSON.stringify(ctx.state)})
+H.writeContract('resolutions.json', { schema: 1, resolutions: [], resolutions_digest: 'x' })`)
+  assert.equal(spawnSync(process.execPath, [p], { encoding: 'utf8' }).status, 0)
+  const a = run('absorb', '--state', ctx.state)
+  assert.equal(a.code, 2)
+  assert.equal(status(ctx).phase, st.phase)
+})
+
+test('入力ファイルが stateDir の中にあれば拒む。形の誤りは何も書かず拒む', (t) => {
+  const ctx = setup(t)
+  mkdirSync(ctx.state, { recursive: true })
+  const inner = put(ctx.state, 'r.json', { resolutions: [internal()] })
+  assert.equal(run('ingest', '--state', ctx.state, '--result', inner).code, 2)
+  assert.equal(ingest(ctx, []).code, 2) // O-T1 の裁定が無い
+  assert.equal(ingest(ctx, [{ ...internal(), question: { header: 'h', text: 't', searched: '' } }]).code, 2) // ruling internal は question を持てない
+  assert.equal(status(ctx).phase, 'rule')
+})
+
+test('measured の evidence が開けなければ evidence_not_found（静的）。命令は実行しない', (t) => {
+  const ctx = setup(t)
+  const r = { id: 'RS-1', about: { open: 'O-T1' }, ruling: 'measured', value: 'v', why: 'w', cycle: 0, evidence: [{ file: path.join(ctx.d, 'nothing.txt'), line: 1, quote: 'x' }] }
+  ingest(ctx, [r])
+  assert.equal(item(ctx, 'RS-1').reason, 'evidence_not_found')
+  assert.equal(item(ctx, 'RS-1').fails, 1)
+})

@@ -117,7 +117,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 名前 | 意味 |
 |---|---|
-| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（probe の `loadQuery` がこの一覧を引く。prd-spec-split の S5） |
+| `probeQueryKinds() → string[]` | 登録簿の項のうち `PROBE_QUERY_SCHEMA` を持つものの種類の一覧（凍結。今は `PROBE_QUERY`・`RETRO_QUERY`・`SETTLE_QUERY`）。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引くため（probe の `loadQuery` がこの一覧を引く。prd-spec-split の S5） |
 | `goalVerified(goal, status) → boolean` | Goal が完了し、契約版が Lean の照合済み版と一致するかを返す |
 | `pinSets(units) → { pins, pin_only }` | 設計の契約の `units` から、全ての単位の `pins` の和（重複を除き文字列の既定の順）と、単位の `T`（自分の `tests` から、どれかの単位の `test_uses` にあるものを除いたもの）が空でなく全て `pins` にある単位の `id`（文字列の既定の順）を返す。`units` が null か undefined なら空。意味の正本は test の [references/design.md](../../test/references/design.md#共有の判定ledger-の-pure)（#327） |
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
@@ -275,6 +275,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 | `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
 | `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`。S4 で登録） |
+| `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`）・`resolutions_digest`。S6 で登録。settle が書く） |
+| `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数）・`reflect`・`integrity` など。S6 で登録） |
+| `SETTLE_QUERY` | `out/settle/probe-query-<束>.json` | `PROBE_QUERY_SCHEMA`（settle が probe にかける問いの束。S6 で登録。`probeQueryKinds()` が引く） |
 
 **goal の契約（`goal.json`）。**
 

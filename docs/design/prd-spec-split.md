@@ -839,6 +839,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 23. 入口は loom の mode `author` になる。利用者の入口は loom で、author 専用の CLI・台帳・`continue` は無い。止まったら止まった子の CLI に `answer`・`config` を流し、同じ `stateDir` で loom の `next` に戻る。
 24. 質問の導出と `answer` は `settle` が持つ（旧は司令塔）。保存と INDEX は `draft` が持つ。
 25. 検証不能だけが残った版の保存と報告は `loom.md:319` に合わせる。
+26. 変換した裁定（連続 2 回落ちた問いを、保持規則か別の問いに変えたもの）が検証に落ちたら、1 回で `needs_input`（`converted_failed`）になる。旧は変換先が hold のとき、書き直しをもう 1 回させてから止めていた（停止点が 1 回早くなる。モデルの `D_ConvFailStops` は変えない）。
 
 ## 移行
 
@@ -855,7 +856,8 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S3 | `triage`（intake、plan の検査、precedent の Node 化）と `TRIAGE*` の登録 | `triage.test.mjs`（新） |
 | S4 | `flow`（flow の波、`check`・`begin`、`FIXERS_BY_CODE`・lintOnce の移し先）と `FLOW*` の登録 | `flow.test.mjs`（新。検査・符号ごとの行き先・前提 2 の fixture）、`tests/flow-cli.test.mjs`（新。CLI の流れ。前段 triage の契約を置くので、複数スキルのファイルを読むテストは tests/ に置く INV-1 に従う） |
 | S5 | probe の拡張（問いの契約の種類の一覧を `loadQuery` が引く。verdict の閉集合） | `probe` のテスト |
-| S6 | `settle`（resolver の波、取り込み、項目の状態、`SETTLE_QUERY` の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、停止規則の fixture（TLC の変異に対応） |
+| S6a | `settle` 本体（resolver の波、取り込み、項目の状態、`SETTLE_*` の 3 種の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、`tests/settle-cli.test.mjs`（新。停止規則の fixture。TLC の変異に対応） |
+| S6b | `settle` と `flow` の結び（flow の反映と組み直しの purpose、lint の `scope`、前提 2 の `SETTLE_RESOLUTIONS` 形での fixture、triage の先例の読み出しへの `SETTLE_RESOLUTIONS`）。S6a に依存する | `flow.test.mjs` の追加、`tests/flow-cli.test.mjs` の追加、先例の読み出しのテスト |
 | S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared） | `draft.test.mjs`（新） |
 | S8 | audit の拡張（文書の観点・排他の表・layer の付け方） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
 | S8b | loom の `init` を台帳の作成だけにし（`--goal` の必須を外す。`loom-cli.mjs:262-291`）、goal を `decide` の固定の段（`loom-core.mjs:345`）から外して mode ごとの並びの先頭へ移す（create・update・review は goal から）。triage の起動を `max_agents_total` で数える。入力ファイルの実在は使う段が呼ばれたときに確かめる。`init` の `--goal` の必須（`loom-cli.mjs:270`）に加え、台帳の検査（`loom-core.mjs:103`。sources が request と goal を持たない台帳を不正とする）も同じ段で直す。台帳は run のメモ帳で、goal.md の path は goal の段に渡すメモにすぎない。goal の段が呼ばれたとき、path が無いか実在しなければ、その段で止まる（`needs_input`） | 既存の loom のテストで create・update・review の振る舞いが変わらないこと |
@@ -901,11 +903,28 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **PR #352 の MEDIUM 6 件のうち S5 にかかるものは無い。** 1（tightness）・4（`I4_GatesBounded`）は形式モデル、2（再開できない停止、settle の分）は S6、3（goal の問い）・5（loom-core の子の一覧）は S9、6 は S4 で解消済み。
 - **入力ファイルの作法は変えていない。** S5 は新しい入力のファイルを足さないので、goal・triage の `rejectInside` は適用しない。`--query` は今の単独実行の入口のまま。
 
+### S6a で分かったこと（settle）
+
+- **範囲の分け方（依頼者の決定）。** S6 は大きすぎるので S6a（settle 本体と契約の登録）と S6b（flow との結び）に割る。S6a は settle だけで閉じる: `SETTLE_RESOLUTIONS`・`SETTLE_STATUS`・`SETTLE_QUERY` の登録、CLI（`init`・`begin`・`ingest`・`absorb`）、resolver の指示、停止規則の fixture。flow の反映・組み直しの purpose・lint の `scope`・前提 2 の `SETTLE_RESOLUTIONS` 形の fixture・triage の先例の読み出しは S6b。質問の導出と `answer` は S9。
+- **前提 1 は崩れなかった。** 共有部（`resolveCycle`・`ruleAndVerify`）が持ち越す状態は、`SETTLE_RESOLUTIONS`（裁定。周の印 `cycle` を持つ）と `SETTLE_STATUS`（`items` の `state`・`fails`・`form`・`prev_kind`・`reason`、`rounds`・`gates`・`bundle`（静的な落ちの控え `static_failed` を含む））に全て置けた。`holdLeft`・`adopt`・`newHoldsInW` は持たない（指定の無い hold は取り込みが不合格に数え、hold の指定は毎周の入力として `ordersOf` が連続失敗の回数から導く）。
+- **前提 15。** 上に書いたとおり、停止点が変わるのは変換先が hold の経路だけで、依頼者が設計の表どおり（1 回で止める）を選んだ。fixture（`tests/settle-cli.test.mjs`）は、hold の 2 回連続（`hold_failed`）・変換した裁定の 1 回（`converted_failed`）・周の上限（`cycle_limit`）・最後の周では問わない（`ask_at_cap`）・`undecided`／答え無しの不合格（`undecided_pass`）に対応する。
+- **前提 14（settle の分）。** 取り込みは判断を持たない: `pass` 以外の verdict・`undecided`・判定の欠け・確認の不一致・答えのファイルが無い停止は、全て不合格として連続失敗に足し、理由（`no_answer`・`undecided`・`unconfirmed` など）を `SETTLE_STATUS.items[].reason` に残す。答えが無いときは既定では拒み、`--missing true` のときだけ答え無しの不合格として数える。
+- **MEDIUM 2（非再開の停止、settle の分）。** `hold_failed`・`converted_failed`・`cycle_limit` は再開できず、`question`（回答待ち）だけが再開できる。flow と同じく、止める理由は `SETTLE_STATUS.stopped.cause`、再開の可否は `settle-core.mjs` の閉じた表 `CAUSES`（共有の `statusSchema` は変えない）。
+- **MEDIUM 4（`I4_GatesBounded`）。** `gates`（質問の停止の回数）を `SETTLE_STATUS` に持ち、検証を通った問いが回答を待つ停止の 1 回ごとに数える。上限は周の上限が兼ねる（最後の周では問わない）。主張の文面がモデルの範囲より広い問題の見直しは、再開が周を使う側（`answer`）を足す S9 で行う。
+- **周の数え方。** モデルと同じく、初回の波は数えない。`rounds` は 0 から始め、落ちた項目が残れば再試行で `rounds + 1`。`rounds` が上限に達してなお落ちた項目が残れば `cycle_limit`。上限 2 なら、初回の波に再試行が 2 回（計 3 波）で、既定の上限でも `converted_failed`（初回・再試行 1 回で問いが 2 回落ち、再試行 2 回目の変換が落ちる）と `hold_failed` に届く（fixture で固定）。
+- **静的な検査。** 旧 `not_reproduced` は `evidence_not_found` に改め、`measured` の evidence を取り込みの前に開いて文字列を照らす（命令は実行しない）。指定の無い hold は `unordered_hold`。どちらも検証の起動を使わず不合格に数える。
+- **古い答えの取り込み。** probe の答えは持ち主が probe で、`init` では消せない。束の ID は run ごとに振り直すので、`applyAnswer` が判定の `key`（項目の中身の digest から決まる意図の鍵）を照らし、合わなければ不合格（`stale_answer`）に数える。
+- **落ちた決定・要素。** 書き直さず、裁定で覆す（`supersedes` か `about.decision`・`about.element`）。覆う裁定が無い結果は `ingest` が拒む。
+- **照合の連鎖。** 束に載せた `resolutions_digest`・`decisions_digest` が `absorb` の時点の台帳と違えば取り込まない。決定・flow の要素の項目は digest で今の内容と照らし、変わっていれば検証前に戻す（flow の `rewritten` と同じ事実を、settle の側で digest から導く）。
+- **入力のファイル。** `ingest --result` は `stateDir` の中を拒む（triage と同じ作法）。probe にかける写しは `<stateDir>/settle/` の下に書き、`readable_files` で指す（前提 6）。
+- **配置。** `.agents/skills/settle/` に実体、`.claude/skills/settle` に symlink。`LOOM_NAMES`・`surface.test.mjs` の KIND の一覧・`api.md` の登録の一覧に足した。
+
+
 ## 未確認の前提
 
 | # | 前提 | 確かめ方 |
 |---|---|---|
-| 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること | S6 で共有部を関数ごとに読み、持ち越す状態を契約の欄に落とせるか確かめる。落とせなければ、波の間を loom の `next`（mode `author`）がつなぐ設計を見直す |
+| 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること | S6a で確かめた（[S6a で分かったこと](#s6a-で分かったことsettle)）: 持ち越す状態は全て契約の欄（`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`）に行き先があり、波の間を `next` がつなぐ設計は見直さない |
 | 2 | 回答を当てる 3a・3a' の flow.json の書き込みを、`flow` の flowFramer の反映の仕事で全て賄えること | S4 で確かめた（部分。下の「S4 で分かったこと」）: 出典の差し替え・判断の値と枝と case の追加・`obtain` の切り替え・要素の追加と削除は、flowFramer が `flow` の結果を書き直す 1 つの書き込みで賄える（`flow.test.mjs` の前提 2(a)〜(d)。CLI の流れは前段の契約を置くので `tests/flow-cli.test.mjs`（INV-1））。resolver が `SETTLE_*` と `FLOW` を同じ書き込みで変える必要は見つからなかった。S6 で、実際の裁定の形（`SETTLE_RESOLUTIONS`）で同じ fixture を流して確かめる |
 | 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
 | 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で確かめた（[S5 で分かったこと](#s5-で分かったことprobe)）: `readable_files[].file` の絶対 path をそのまま開くので、`<stateDir>/settle/` の写しを指して読める。probe に path の制約は無い |
@@ -916,8 +935,8 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |
 | 12 | 起動数の実測値。特に 1 周の resolver の 1 体で未裁定の全項目を処理できる大きさ | S11 |
 | 13 | 作業ディレクトリが repo の外のとき、audit の単位キー（`path.relative(L.repo, abs)`。`audit-cli.mjs:151`）が `../` を含んでも検査が通ること | S8 の fixture |
-| 14 | `prd-spec.js` の 1105–1487・1640–1975・2060–2358 のうち、`independentFlow`・`frameFlow` 内部・`checkQuestions`・`answersUnchecked` の本文は表の行き先が関数名と呼び出し点からの推定。`lintOnce` は 1896–1932 を読んだ | S6 で関数ごとに読む |
-| 15 | 連続失敗 2 回で hold・変換へ進める規則が、旧の「rework 1 回 → rehold → convert」の失敗の数え方（rework が 1 回の直し、rehold が 2 回目）と同じ停止点になること | S6 で旧の関数と fixture を並べて数える |
+| 14 | `prd-spec.js` の 1105–1487・1640–1975・2060–2358 のうち、`independentFlow`・`frameFlow` 内部・`checkQuestions`・`answersUnchecked` の本文は表の行き先が関数名と呼び出し点からの推定。`lintOnce` は 1896–1932 を読んだ | S6a で settle の分を読んだ（[S6a で分かったこと](#s6a-で分かったことsettle)）。`answersUnchecked`・`checkQuestions` は質問の導出と `answer` の側で S9 に、`independentFlow`・`frameFlow` 内部は flow の反映の側で S6b に残る |
+| 15 | 連続失敗 2 回で hold・変換へ進める規則が、旧の「rework 1 回 → rehold → convert」の失敗の数え方（rework が 1 回の直し、rehold が 2 回目）と同じ停止点になること | S6a で旧の関数と並べて数えた: hold・問い・裁定が落ち続ける経路は同じ停止点（理由だけが違う）。**変換先が hold の経路だけ、新は 1 回早く止まる**（依頼者の決定: 設計の表どおり、変換した裁定が落ちたら 1 回で `converted_failed`。旧は変換後の hold をもう 1 回書き直させていた）。「変わる振る舞い」の 26 に書いた |
 | 16 | 検証不能の指摘の一覧を報告に出すのに、`AUDIT_STATUS` の指摘が `path`・`layer` を持ち、検証不能の一覧を読めること。その schema は読んでいない | S8 で `audit-core.mjs` と `contracts.mjs` の指摘の欄を読む |
 | 17 | retro の前提確認の probe が、同じ原因の鍵で 2 回差し戻した後に限り、1 回の retro につき高々 1 回であること（起動数の式の前提）。`retro-cli.mjs:106-113`・`retro-core.mjs:297-310` を読んで確かめた | S10 のテストで守る |
 | 18 | 検証不能の指摘に利用者が答えたあと、止まった audit の CLI の `answer` と loom の `next`（同じ `stateDir`）で、audit が続けて `needs_input` が消えること。`audit-core.mjs:1070-1080` の `!answered.has` で答え済みとして `complete` へ進む想定 | S8・S9 の fixture と `audit-core.mjs:1070-1080` の読み |
