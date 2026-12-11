@@ -635,4 +635,79 @@ fn a_recorded_success_is_not_reused_once_the_model_contract_changes() {
             .contains("モデルの契約"),
         "{second}"
     );
+    // 古い成功の記録は残さない（status・集約が使わないように）
+    assert!(!dir.join("out/checks/c-tlc.json").exists(), "{second}");
+}
+
+/// TLC が使えない環境でも、モデルの契約と合わない検査の古い成功は再利用されず、記録も残らない。
+#[cfg(unix)]
+#[test]
+fn a_stale_success_is_not_reused_when_tlc_is_unavailable_and_the_model_changed() {
+    let dir = temp_dir("reuse_unavail");
+    stage_inputs(&dir, "ok.out\n0\n");
+    write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
+    let java = fake_java(&dir);
+    let jar = dir.join("tla2tools.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let first = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
+    let path = dir.join("out/models/m1.json");
+    let mut model: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    model["payload"]["properties"][0]["config_ref"] = json!("q/Other.cfg");
+    fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
+    fs::remove_file(&jar).unwrap();
+    let second = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(second["reused"], json!([]), "{second}");
+    assert_eq!(second["executed"][0]["verdict"], "未実行", "{second}");
+    let rec: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/checks/c-tlc.json")).unwrap()).unwrap();
+    assert!(
+        rec["payload"].to_string().contains("未実行")
+            || rec.to_string().contains("unavailable_reason"),
+        "古い成功が残ってはならない: {rec}"
+    );
+    assert!(!rec.to_string().contains("\"成功\""), "{rec}");
+}
+
+/// 契約に性質が無くなった検査の古い成功は、検証器の有無にかかわらず記録から消える（TLC があるとき）。
+#[cfg(unix)]
+#[test]
+fn a_stale_success_is_removed_when_the_model_no_longer_has_the_property() {
+    let dir = temp_dir("noprop");
+    stage_inputs(&dir, "ok.out\n0\n");
+    write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
+    let java = fake_java(&dir);
+    let jar = dir.join("tla2tools.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let first = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
+    fs::remove_file(dir.join("out/models/m1.json")).unwrap();
+    let second = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(second["reused"], json!([]), "{second}");
+    assert!(
+        second["skipped"][0]["reason"].as_str().is_some(),
+        "{second}"
+    );
+    assert!(!dir.join("out/checks/c-tlc.json").exists(), "{second}");
+}
+
+/// 同じ状況で TLC が無いときは、古い成功ではなく未実行の記録に置き換わる。
+#[cfg(unix)]
+#[test]
+fn a_stale_success_becomes_not_run_when_tlc_is_unavailable_and_the_property_is_gone() {
+    let dir = temp_dir("noprop_unavail");
+    stage_inputs(&dir, "ok.out\n0\n");
+    write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
+    let java = fake_java(&dir);
+    let jar = dir.join("tla2tools.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let first = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
+    fs::remove_file(dir.join("out/models/m1.json")).unwrap();
+    fs::remove_file(&jar).unwrap();
+    let second = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(second["reused"], json!([]), "{second}");
+    assert_eq!(second["executed"][0]["verdict"], "未実行", "{second}");
+    let rec = fs::read_to_string(dir.join("out/checks/c-tlc.json")).unwrap();
+    assert!(!rec.contains("\"成功\""), "{rec}");
 }

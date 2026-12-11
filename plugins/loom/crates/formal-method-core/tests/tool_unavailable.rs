@@ -263,6 +263,28 @@ fn a_found_lean_is_still_unavailable_until_its_adapter_exists() {
 fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
     let dir = temp_dir("reuse");
     write_plan(&dir, json!([check("c-tlc", Some("tlc"), "q/m.tla")]));
+    // 本物の結果を再利用できるのは、入力がモデルの契約と合う検査だけ。cfg とモデルの契約を足す
+    fs::write(dir.join("q/m.cfg"), "SPECIFICATION Spec\n").unwrap();
+    let mut plan: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/plan.json")).unwrap()).unwrap();
+    plan["payload"]["checks"][0]["input_refs"] = json!(["q/m.tla", "q/m.cfg"]);
+    fs::write(
+        dir.join("out/plan.json"),
+        serde_json::to_vec_pretty(&plan).unwrap(),
+    )
+    .unwrap();
+    let model = json!({
+        "meta": plan["meta"].clone(),
+        "payload": { "model_id": "m1", "formalism": "tla+", "states": [], "events": [],
+            "transitions": [], "queries": [],
+            "properties": [{ "id": "mp1", "query_ref": "q/m.tla", "config_ref": "q/m.cfg" }] }
+    });
+    fs::create_dir_all(dir.join("out/models")).unwrap();
+    fs::write(
+        dir.join("out/models/m1.json"),
+        serde_json::to_vec(&model).unwrap(),
+    )
+    .unwrap();
     run_without_tools(&dir, json!({}));
     // 2 回目: 未実行の記録は再利用せず、書き直す
     let (out2, _) = run_without_tools(&dir, json!({}));

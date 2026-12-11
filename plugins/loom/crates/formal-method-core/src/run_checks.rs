@@ -438,8 +438,8 @@ fn load_tla_inputs(state_dir: &Path) -> BTreeMap<String, (String, String)> {
         for prop in payload["properties"].as_array().into_iter().flatten() {
             if let (Some(id), Some(q), Some(c)) = (
                 prop["id"].as_str(),
-                prop["query_ref"].as_str(),
-                prop["config_ref"].as_str(),
+                prop["query_ref"].as_str().filter(|q| q.ends_with(".tla")),
+                prop["config_ref"].as_str().filter(|c| c.ends_with(".cfg")),
             ) {
                 map.insert(id.to_string(), (q.to_string(), c.to_string()));
             }
@@ -471,7 +471,7 @@ fn tlc_inputs_defect(
 }
 
 /// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
-/// 入力は計画の `input_refs`（`resolve_input_ref` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの、無ければ唯一の `.tla`。
+/// 入力は計画の `input_refs`（`resolve_input_ref` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
 fn prepare_tlc_job(
     state_dir: &Path,
     check_id: &str,
@@ -535,7 +535,6 @@ fn prepare_tlc_job_inner(
     let stem = file_stem(config_file);
     let spec_file = match tlas.iter().find(|t| file_stem(t) == stem) {
         Some(t) => t.clone(),
-        None if tlas.len() == 1 => tlas[0].clone(),
         None => {
             return Err(format!(
                 "TLC の主の .tla を決められない（{config_file} と同じ名前の .tla が無い）"
@@ -958,21 +957,37 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        // TLC の入力がモデルの契約と違うなら、記録の再利用より先に走らせない（指紋に out/models は入らない）
+        // TLC の入力がモデルの契約と違う（契約に性質が無い場合も含む）検査は、記録の再利用より先に止める。
+        // 指紋に out/models は入らないので、前回の記録は常に消す（古い成功が status・集約に残らないように）。
+        // 検証器があれば skipped、無ければ未実行の経路が新しい記録を書く。
+        let mut tlc_mismatch = false;
         if item.adapter == crate::methods::ADAPTER_TLC
-            && !unavailable.contains_key(&item.adapter)
             && let Some(reason) = tlc_inputs_defect(
                 &tla_inputs,
                 item.target_id.as_deref().unwrap_or(""),
                 &item.input_refs,
             )
         {
-            skipped.push(json!({ "check_id": item.id, "reason": reason }));
-            continue;
+            tlc_mismatch = true;
+            if let Ok(rel) = contract_rel_path("checks", Some(&item.id))
+                && let Err(e) = fs::remove_file(state_dir.join(rel))
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                skipped.push(json!({
+                    "check_id": item.id,
+                    "reason": format!("{reason}（前回の記録を消せない: {e}）"),
+                }));
+                continue;
+            }
+            if !unavailable.contains_key(&item.adapter) {
+                skipped.push(json!({ "check_id": item.id, "reason": reason }));
+                continue;
+            }
         }
 
         // 新 D4: 指紋一致かつ !force なら再利用
         if !parsed.force
+            && !tlc_mismatch
             && let Some(prev_verdict) = try_reuse_existing(&state_dir, &item.id, &digests)
         {
             precomputed_verdicts.insert(item.id.clone(), prev_verdict);
