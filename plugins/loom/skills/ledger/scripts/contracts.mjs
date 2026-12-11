@@ -602,8 +602,10 @@ export const FLOW_STATUS_SCHEMA = statusSchema({
   routes: list(obj({ code: text, route: { type: 'string', enum: ['framer_only', 'either', 'unknown'] }, ids: list(str) })),
   lint: int0,
   check_rework: int0,
-  phase: { type: 'string', enum: ['draft', 'lint', 'done'] },
-})
+  phase: { type: 'string', enum: ['draft', 'reflect', 'reframe', 'lint', 'done'] },
+  // 回答を flow に写し終えた問いの裁定の ID（reframe の入力から外す。settle の契約を読んだ結果で、flow が書く）。
+  reflected: list(str),
+}, ['reflected'])
 
 // settle の契約（docs/design/prd-spec-split.md「スキルの一覧」の settle、「項目の状態」）。旧 prd-spec の裁定の台帳（resolutions.json）・検証の記録（verifications.json）・
 // 質問と周の状態の移し先。裁定の欄は閉じた object で、持てない欄は欄ごと消す。ruling ごとの must/never は settle-core.mjs の resolutionProblems が指摘にする。

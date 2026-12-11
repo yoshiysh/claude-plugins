@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { baseFlow, src } from './flow-fixture.mjs'
-import { CAUSES, FIXERS, FLOW_TEXT, LINT_TEXT, MAX_CHECK_REWORK, checkFlow, elementDigests, invariantsOf, rewrittenIds, routeOf } from './flow-core.mjs'
+import { CAUSES, FIXERS, FLOW_TEXT, LINT_TEXT, MAX_CHECK_REWORK, checkFlow, elementDigests, invariantsOf, lintScope, reflectFindings, reflectionOf, rewrittenIds, routeOf, usableOf } from './flow-core.mjs'
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
 
@@ -67,14 +67,16 @@ for (const [code, [mutate, route]] of Object.entries(MUTATIONS)) {
   })
 }
 
+const REFLECT_CODE = 'FLOW_REFLECT_LEFT'
+
 test('行き先の表と文面の表は互いに閉じている（どの符号にも行き先と文面がある）', () => {
   const fix = new Set(Object.keys(FIXERS))
   const text = new Set(Object.keys(FLOW_TEXT))
   assert.deepEqual([...fix].filter((c) => !text.has(c)), [])
   assert.deepEqual([...text].filter((c) => !fix.has(c)), [])
   assert.deepEqual(Object.keys(MUTATIONS).filter((c) => !fix.has(c)), [])
-  assert.deepEqual([...fix].filter((c) => !(c in MUTATIONS)), [])
-  assert.deepEqual(Object.keys(FIXERS).filter((c) => FIXERS[c] === 'framer_only').sort(), ['FLOW_CASE_NOSOURCE', 'FLOW_DESTRUCTIVE_UNCONSTRAINED', 'FLOW_NOSOURCE'])
+  assert.deepEqual([...fix].filter((c) => !(c in MUTATIONS) && c !== REFLECT_CODE), [], 'checkFlow の変異で出す符号は MUTATIONS に、reflectFindings の符号は別に固定する')
+  assert.deepEqual(Object.keys(FIXERS).filter((c) => FIXERS[c] === 'framer_only').sort(), ['FLOW_CASE_NOSOURCE', 'FLOW_DESTRUCTIVE_UNCONSTRAINED', 'FLOW_NOSOURCE', 'FLOW_REFLECT_LEFT'])
   for (const c of Object.keys(FLOW_TEXT)) {
     const t = FLOW_TEXT[c]('x', 'y', 'z', 'w')
     assert.ok(t.id && t.issue && t.fix, c)
@@ -211,4 +213,146 @@ test('elementDigests: 欄の並び順に依らず、中身が同じなら同じ'
   const f = baseFlow()
   f.elements[0] = Object.fromEntries(Object.entries(f.elements[0]).reverse())
   assert.deepEqual(elementDigests(f), a)
+})
+
+// ---------------- S6b: 前提 2 を実際の裁定の形（SETTLE_RESOLUTIONS の RS-n）で流す ----------------
+// 裁定の写しは flowFramer の書き換えだけで賄える。SETTLE_* と FLOW を同じ書き込みで変えることは要らない（settle の契約は flow が書かない）。
+
+const rs = (id, about, o = {}) => ({ id, about, ruling: 'internal', value: 'v', why: 'w', cycle: 0, ...o })
+const item = (id, state, o = {}) => ({ id, kind: 'resolution', state, ...o })
+
+test('前提 2(a) RS: 閉じた未決の出典を { decision: RS-1 } に差し替えれば指摘 0。差し替える前は reflectionOf が left に数える', () => {
+  const before = baseFlow()
+  before.open = [{ id: 'O-F1', text: '未決', searched: '依頼を読んだ' }]
+  el(before, 'S1').source = [{ open: 'O-F1' }]
+  const resolutions = [rs('RS-1', { open: 'O-F1' })]
+  const items = [item('RS-1', 'verified')]
+  const r = reflectionOf({ flow: before, resolutions, items })
+  assert.deepEqual(r.left, [{ el: 'S1', open: 'O-F1', rulings: ['RS-1'] }])
+  assert.equal(r.needed, true)
+  const after = clone(before)
+  after.open = []
+  el(after, 'S1').source = [{ decision: 'RS-1' }]
+  const u = usableOf({ resolutions, items })
+  assert.deepEqual(checkFlow(ctx(after, { decisionIds: ['D-1', ...u.usable.map((x) => x.id)] })).codes, {})
+  assert.deepEqual(rewrittenIds(before, after), ['S1'])
+  assert.equal(reflectionOf({ flow: after, resolutions, items }).needed, false, '写した後は反映の要らない状態に戻る')
+})
+
+test('前提 2(a) RS: 検証に通っていない裁定は出典に使えず（FLOW_SOURCE_UNKNOWN）、反映の対象にもならない', () => {
+  const before = baseFlow()
+  before.open = [{ id: 'O-F1', text: '未決', searched: '依頼を読んだ' }]
+  el(before, 'S1').source = [{ open: 'O-F1' }]
+  const resolutions = [rs('RS-1', { open: 'O-F1' })]
+  for (const state of ['ruled', 'failed']) {
+    const items = [item('RS-1', state)]
+    assert.equal(reflectionOf({ flow: before, resolutions, items }).left.length, 0, state)
+    const u = usableOf({ resolutions, items })
+    const after = clone(before)
+    el(after, 'S1').source = [{ decision: 'RS-1' }]
+    assert.ok('FLOW_SOURCE_UNKNOWN' in checkFlow(ctx(after, { decisionIds: ['D-1', ...u.usable.map((x) => x.id)] })).codes, state)
+  }
+})
+
+test('前提 2(b) RS: 問いの回答で判断に値と case を足す → 指摘 0・rewritten は D1 だけ。回答は answers に載り、reflected に入れると外れる', () => {
+  const before = baseFlow()
+  const q = { ...rs('RS-2', { open: 'O-T2' }, { ruling: 'question', question: { header: 'h', text: 't', searched: '' }, options: [{ label: 'c', description: '', flow_effect: '', decision_text: '', flow_refs: [] }] }), answer: 'c' }
+  const items = [item('RS-2', 'verified')]
+  assert.deepEqual(reflectionOf({ flow: before, resolutions: [q], items }).answers.map((x) => [x.id, x.answer]), [['RS-2', 'c']])
+  assert.equal(reflectionOf({ flow: before, resolutions: [q], items, reflected: ['RS-2'] }).answers.length, 0)
+  const after = clone(before)
+  const d = el(after, 'D1')
+  d.inputs[0].values.push('c')
+  d.branches.push({ value: 'c', next: 'O1' })
+  d.cases.push({ when: [{ name: 'n', value: 'c' }], branch: 'c', source: [{ decision: 'RS-2' }] })
+  assert.deepEqual(checkFlow(ctx(after, { decisionIds: ['D-1', 'RS-2'] })).codes, {})
+  assert.deepEqual(rewrittenIds(before, after), ['D1'])
+})
+
+test('前提 2(c) RS: 検証に落ちた要素は、裁定（about.element）があれば verdicts、無ければ redo。落ちた版と今の版が違えば数えない', () => {
+  const f = baseFlow()
+  const now = elementDigests(f)
+  const resolutions = [rs('RS-3', { element: 'I1' })]
+  const items = [item('RS-3', 'verified'), { id: 'I1', kind: 'element', state: 'failed', digest: now.I1, reason: 'r' }, { id: 'S1', kind: 'element', state: 'failed', digest: now.S1, reason: 'q' }, { id: 'O1', kind: 'element', state: 'failed', digest: 'old' }]
+  const r = reflectionOf({ flow: f, resolutions, items })
+  assert.deepEqual(r.verdicts, [{ el: 'I1', rulings: ['RS-3'] }])
+  assert.deepEqual(r.redo, [{ el: 'S1', reason: 'q' }])
+})
+
+test('前提 2(d) RS: 要素の追加・削除は flowFramer の書き換えで足りる。覆された決定を出典に持つ要素は stale に数える', () => {
+  const before = baseFlow()
+  el(before, 'S1').source = [{ decision: 'D-1' }]
+  const resolutions = [rs('RS-4', { decision: 'D-1' }, { supersedes: ['D-1'] })]
+  const items = [item('RS-4', 'verified')]
+  const r = reflectionOf({ flow: before, resolutions, items })
+  assert.deepEqual(r.stale.map((x) => [x.el, x.ref]).sort(), [['D1', 'D-1'], ['S1', 'D-1']])
+  const after = clone(before)
+  el(after, 'S1').source = [{ decision: 'RS-4' }]
+  el(after, 'D1').cases[1].source = [{ decision: 'RS-4' }]
+  const u = usableOf({ resolutions, items })
+  assert.deepEqual(checkFlow(ctx(after, { decisionIds: ['RS-4'], superseded: u.superseded })).codes, {})
+  assert.equal(reflectionOf({ flow: after, resolutions, items }).stale.length, 0)
+})
+
+test('usableOf: 覆す側が検証に通っていなければ覆さない。落ちた決定は dead に入る', () => {
+  const resolutions = [rs('RS-1', { decision: 'D-1' }, { supersedes: ['D-1'] })]
+  assert.equal(usableOf({ resolutions, items: [item('RS-1', 'ruled')] }).superseded.size, 0)
+  const u = usableOf({ resolutions: [], items: [{ id: 'D-2', kind: 'decision', state: 'failed' }] })
+  assert.deepEqual([...u.dead], ['D-2'])
+})
+
+test('lintScope: 検証に通った版と今の版が同じ要素だけ外す。書き換えた要素・落ちた要素・記録の無い要素は範囲に残る', () => {
+  const f = baseFlow()
+  const now = elementDigests(f)
+  assert.deepEqual([...lintScope(f, [])].sort(), ['D1', 'I1', 'O1', 'S1'])
+  const items = [
+    { id: 'I1', kind: 'element', state: 'verified', digest: now.I1 },
+    { id: 'D1', kind: 'element', state: 'verified', digest: 'old' },
+    { id: 'S1', kind: 'element', state: 'failed', digest: now.S1 },
+  ]
+  assert.deepEqual([...lintScope(f, items)].sort(), ['D1', 'O1', 'S1'])
+})
+
+test('lint は範囲の外の要素を見ない（検証に通った要素の通知は出さない）', () => {
+  const f = baseFlow()
+  el(f, 'S1').effect = 'reversible'
+  assert.ok('LINT_OBTAIN_UNGROUNDED' in checkFlow(ctx(f, { lint: true })).lintCodes)
+  const now = elementDigests(f)
+  const scope = lintScope(f, [{ id: 'S1', kind: 'element', state: 'verified', digest: now.S1 }])
+  assert.deepEqual(checkFlow(ctx(f, { lint: true, scope })).lintCodes, {})
+  assert.deepEqual(checkFlow(ctx(f, { lint: true, scope: lintScope(f, []) })).lintCodes, { LINT_OBTAIN_UNGROUNDED: ['S1'] })
+})
+
+test('reflectFindings: 写っていない行を FLOW_REFLECT_LEFT の指摘にする（framer_only）。写した版は 0 件', () => {
+  const before = baseFlow()
+  before.open = [{ id: 'O-F1', text: '未決', searched: '依頼を読んだ' }]
+  el(before, 'S1').source = [{ open: 'O-F1' }]
+  const resolutions = [rs('RS-1', { open: 'O-F1' }), rs('RS-4', { decision: 'D-1' }, { supersedes: ['D-1'] })]
+  const items = [item('RS-1', 'verified'), item('RS-4', 'verified')]
+  const r = reflectFindings(reflectionOf({ flow: before, resolutions, items }))
+  assert.deepEqual(r.codes, { FLOW_REFLECT_LEFT: ['S1', 'D1'] })
+  assert.ok(r.list.every((x) => x.code === 'FLOW_REFLECT_LEFT' && x.fix))
+  assert.equal(routeOf('FLOW_REFLECT_LEFT'), 'framer_only')
+  const after = clone(before)
+  after.open = []
+  el(after, 'S1').source = [{ decision: 'RS-1' }]
+  el(after, 'D1').cases[1].source = [{ decision: 'RS-4' }]
+  assert.equal(reflectFindings(reflectionOf({ flow: after, resolutions, items })).list.length, 0)
+})
+
+test('usableOf: 回答待ちの問い・保持規則は検証に通っても使えない（出典にならず、未決を閉じず、覆さない）。回答が付けば使える', () => {
+  const hold = { id: 'RS-3', about: { open: 'O-F1' }, ruling: 'hold', cycle: 0, hold: { rule: 'r', issue_draft: '', item_ids: [] }, supersedes: ['D-1'] }
+  const waiting = rs('RS-2', { open: 'O-F1' }, { ruling: 'question', supersedes: ['D-1'] })
+  const items = [item('RS-2', 'verified'), item('RS-3', 'verified')]
+  const u = usableOf({ resolutions: [waiting, hold], items })
+  assert.deepEqual([u.usable.length, u.superseded.size], [0, 0])
+  const before = baseFlow()
+  before.open = [{ id: 'O-F1', text: '未決', searched: '依頼を読んだ' }]
+  el(before, 'S1').source = [{ open: 'O-F1' }]
+  assert.equal(reflectionOf({ flow: before, resolutions: [waiting, hold], items }).needed, false)
+  const after = clone(before)
+  el(after, 'S1').source = [{ decision: 'RS-2' }]
+  assert.ok('FLOW_SOURCE_UNKNOWN' in checkFlow(ctx(after, { decisionIds: ['D-1', ...u.usable.map((x) => x.id)] })).codes)
+  const answered = usableOf({ resolutions: [{ ...waiting, answer: 'c' }], items })
+  assert.deepEqual(answered.usable.map((x) => x.id), ['RS-2'])
 })
