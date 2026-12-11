@@ -2,6 +2,8 @@
 
 use crate::checks_common::{cycle_nodes, defect};
 use crate::error::InputError;
+use crate::methods;
+use crate::schema;
 use crate::sexpr::{has_check_sat, smt_violations, top_assert_names};
 use crate::types;
 use serde::Deserialize;
@@ -10,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const TOOL_TIME_LIMIT_MAX_S: i64 = 600;
 const Z3_ID: &str = "z3";
+/// 手法を選べない性質の `chosen.tool`（適した道具が無いので未実行にする）。
+const NO_TOOL: &str = "none";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +133,75 @@ fn check_input_refs(
     }
 }
 
+/// 選んだ手法の記録の整合: 手法は閉集合の中で、検証器・保証・理由コードと同じ表（methods.rs）に載る。
+fn selection_method_defects(pid: &str, tool: &str, chosen: &Value, out: &mut Vec<Value>) {
+    let formalism = chosen.get("formalism").and_then(Value::as_str);
+    let adapter = formalism.and_then(methods::adapter_for_formalism);
+    if adapter != Some(tool) {
+        out.push(defect(
+            "other",
+            format!("selection-method:{pid}"),
+            format!("性質 {pid} の chosen.formalism が無いか、検証器 {tool} の手法でない"),
+            None,
+            Some(pid),
+        ));
+    }
+    let by_code = chosen
+        .get("reason_code")
+        .and_then(Value::as_str)
+        .and_then(methods::method_of);
+    let guarantee = chosen.get("guarantee").and_then(Value::as_str);
+    if by_code.is_none() || by_code.map(|m| m.0) != formalism || by_code.map(|m| m.1) != guarantee {
+        out.push(defect(
+            "other",
+            format!("selection-reason_code:{pid}"),
+            format!("性質 {pid} の reason_code が無いか、手法・保証と表で合わない"),
+            None,
+            Some(pid),
+        ));
+    }
+}
+
+/// 選定の根拠にした性質の事実（`facts`）が計画に残り、表で引き直した理由コードが `chosen.reason_code` と一致する。
+/// 役が表を上書きして別の手法を書いても、事実が同じなら通らない。
+fn selection_facts_defects(pid: &str, s: &Value, chosen: &Value, out: &mut Vec<Value>) {
+    let bad =
+        |key: &str, text: String| defect("other", format!("{key}:{pid}"), text, None, Some(pid));
+    let Some(f) = s.get("facts").filter(|f| f.is_object()) else {
+        out.push(bad(
+            "selection-facts",
+            format!("性質 {pid} の selection.facts（選定の根拠にした事実）が無い"),
+        ));
+        return;
+    };
+    let get = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("");
+    let (kind, space, cert) = (get("kind"), get("state_space"), get("certificate"));
+    let Some(smt) = f.get("smt_expressible").and_then(Value::as_bool) else {
+        out.push(bad(
+            "selection-facts",
+            format!("性質 {pid} の facts.smt_expressible が無い"),
+        ));
+        return;
+    };
+    if schema::check_enum("PropertyKind", kind).is_err()
+        || schema::check_enum("StateSpaceSize", space).is_err()
+        || schema::check_enum("Certificate", cert).is_err()
+    {
+        out.push(bad(
+            "selection-facts",
+            format!("性質 {pid} の facts が閉集合の外"),
+        ));
+        return;
+    }
+    let code = methods::reason_for(kind, space, cert, smt);
+    if chosen.get("reason_code").and_then(Value::as_str) != Some(code) {
+        out.push(bad(
+            "selection-facts-mismatch",
+            format!("性質 {pid} の事実からは reason_code が {code} になるが、記録と違う"),
+        ));
+    }
+}
+
 /// `check-plan` サブコマンド。
 pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
     let parsed: CheckPlanInput = types::parse(input)?;
@@ -166,6 +239,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
 
     // selection 照合（property を付けて defectiveElements が検査へ波及できるようにする）
     let mut sel_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut sel_tools: BTreeMap<String, String> = BTreeMap::new();
     for s in &selection {
         let pid = s["property_id"].as_str().unwrap_or("");
         *sel_counts.entry(pid.to_string()).or_insert(0) += 1;
@@ -195,20 +269,61 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 Some(pid),
             ));
         }
-        let chosen_tool = s
-            .get("chosen")
-            .and_then(|ch| ch.get("tool"))
+        let chosen = s.get("chosen").cloned().unwrap_or(Value::Null);
+        let chosen_tool = chosen.get("tool").and_then(Value::as_str).unwrap_or("");
+        if chosen_tool == NO_TOOL {
+            // 選べない性質は候補に無くてよい。未実行の理由は、選べない側の理由コード
+            let code = chosen.get("reason_code").and_then(Value::as_str);
+            let blocked_code = code.is_some_and(|c| {
+                schema::enum_values("MethodReasonCode").is_some_and(|vs| vs.iter().any(|v| v == c))
+                    && methods::method_of(c).is_none()
+            });
+            if !blocked.contains(pid) {
+                out.push(defect(
+                    "other",
+                    format!("selection-none-not-blocked:{pid}"),
+                    format!("性質 {pid} は手法を選べないが、blocked に入っていない"),
+                    None,
+                    Some(pid),
+                ));
+            }
+            if !blocked_code || chosen.get("formalism").is_some() {
+                out.push(defect(
+                    "other",
+                    format!("selection-none:{pid}"),
+                    format!("性質 {pid} は手法を選べないが、理由コードが選べない側でないか手法が残っている"),
+                    None,
+                    Some(pid),
+                ));
+            }
+        } else {
+            if !cands.iter().any(|c| c["name"] == chosen_tool) {
+                out.push(defect(
+                    "reference",
+                    format!("selection-chosen:{pid}"),
+                    format!("性質 {pid} の chosen.tool {chosen_tool} が候補に無い"),
+                    None,
+                    Some(pid),
+                ));
+            }
+            selection_method_defects(pid, chosen_tool, &chosen, &mut out);
+        }
+        // 選んだ理由は常に残す（なぜその手法・検証器かを後から読めるように）
+        if chosen
+            .get("reason")
             .and_then(Value::as_str)
-            .unwrap_or("");
-        if !cands.iter().any(|c| c["name"] == chosen_tool) {
+            .is_none_or(|r| r.trim().is_empty())
+        {
             out.push(defect(
-                "reference",
-                format!("selection-chosen:{pid}"),
-                format!("性質 {pid} の chosen.tool {chosen_tool} が候補に無い"),
+                "other",
+                format!("selection-reason:{pid}"),
+                format!("性質 {pid} の chosen.reason が無いか空"),
                 None,
                 Some(pid),
             ));
         }
+        selection_facts_defects(pid, s, &chosen, &mut out);
+        sel_tools.insert(pid.to_string(), chosen_tool.to_string());
     }
     for eid in &parsed.eligible {
         let n = sel_counts.get(eid).copied().unwrap_or(0);
@@ -335,7 +450,44 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
+        let adapter = c.get("adapter").and_then(Value::as_str).unwrap_or(Z3_ID);
+        if schema::check_enum("AdapterId", adapter).is_err() {
+            out.push(defect(
+                "other",
+                format!("adapter:{cid}"),
+                format!("検査 {cid} の adapter {adapter} が未知"),
+                Some(cid),
+                None,
+            ));
+        }
+        // 検査の adapter は、その性質の selection の手法の adapter と同じ（黙って別の検証器に流さない）
+        if kind == "property"
+            && let Some(mp) = mps.get(tid)
+        {
+            for pid in &mp.inventory_property_ids {
+                match sel_tools.get(pid).map(String::as_str) {
+                    Some(NO_TOOL) => out.push(defect(
+                        "other",
+                        format!("selection-none-has-check:{cid}"),
+                        format!("検査 {cid} の性質 {pid} は手法を選べないのに検査がある"),
+                        Some(cid),
+                        None,
+                    )),
+                    Some(tool) if tool != adapter => out.push(defect(
+                        "other",
+                        format!("adapter-mismatch:{cid}:{pid}"),
+                        format!("検査 {cid} の adapter {adapter} が性質 {pid} の選んだ検証器 {tool} と違う"),
+                        Some(cid),
+                        None,
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Lean の入力は別の道具が読む）
+        if adapter == Z3_ID {
+            check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
+        }
     }
 
     let cycle_members = dependency_cycle_members(&checks);
@@ -349,6 +501,15 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
         ));
     }
 
+    // sanity と変異は z3 の SMT だけで実行する。tlc・lean の性質には置けない（実行 adapter とともに #383・#384 で足す）
+    let non_z3_targets: BTreeSet<&str> = checks
+        .iter()
+        .filter(|c| {
+            c["kind"] == "property"
+                && c.get("adapter").and_then(Value::as_str).unwrap_or(Z3_ID) != Z3_ID
+        })
+        .filter_map(|c| c["target_id"].as_str())
+        .collect();
     for s in &sanity {
         let sid = s["id"].as_str().unwrap_or("");
         let mpid = s["model_property_id"].as_str().unwrap_or("");
@@ -378,6 +539,15 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        if non_z3_targets.contains(mpid) {
+            out.push(defect(
+                "other",
+                format!("sanity-adapter:{sid}"),
+                format!("sanity {sid} の性質 {mpid} は z3 以外の検査で、sanity は z3 の SMT でしか実行できない"),
+                Some(sid),
+                None,
+            ));
+        }
         check_input_refs(refs, sid, "sanity", &parsed.smt_files, &mut out);
     }
 
@@ -393,6 +563,16 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 Some(mid),
                 None,
             ));
+        }
+        if non_z3_targets.contains(pid) {
+            out.push(defect(
+                "other",
+                format!("mutation-adapter:{mid}"),
+                format!("変異 {mid} の性質 {pid} は z3 以外の検査で、変異は z3 の SMT でしか実行できない"),
+                Some(mid),
+                None,
+            ));
+            continue;
         }
         let det = checks
             .iter()
@@ -499,7 +679,9 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 None,
             ));
         }
-        if !sanity.iter().any(|s| s["model_property_id"] == mp.id) {
+        if !non_z3_targets.contains(mp.id.as_str())
+            && !sanity.iter().any(|s| s["model_property_id"] == mp.id)
+        {
             missing_sanity.push(mp.id.clone());
             out.push(defect(
                 "other",

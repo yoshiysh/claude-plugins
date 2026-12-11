@@ -43,7 +43,7 @@ pub fn find_executable(name: &str, path_value: Option<&str>) -> Option<PathBuf> 
     None
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
@@ -78,14 +78,36 @@ fn parse_z3_version(stdout: &str) -> Option<String> {
     }
 }
 
-/// `-version` を空環境・タイムアウト付きで実行して標準出力を返す。
-fn run_version_probe(executable: &Path, timeout: Duration) -> Result<String, String> {
+/// 検証器の版確認の実行結果。
+pub(crate) struct ProbeOutput {
+    pub success: bool,
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// 検証器の版確認（`-version` など）を、空環境（`envs` だけ）・stdin なし・タイムアウト付きで実行する。
+/// `name` は失敗文言の頭に付ける（z3 は "z3 "、他は空）。起動・待機・時間切れだけが Err で、終了コードは呼び出し側が見る。
+pub(crate) fn run_probe(
+    executable: &Path,
+    args: &[&str],
+    envs: &[(&str, String)],
+    cwd: Option<&Path>,
+    timeout: Duration,
+    name: &str,
+) -> Result<ProbeOutput, String> {
     let mut cmd = Command::new(executable);
-    cmd.arg("-version")
+    cmd.args(args)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -93,30 +115,41 @@ fn run_version_probe(executable: &Path, timeout: Duration) -> Result<String, Str
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("z3 を起動できない（{e}）"))?;
+        .map_err(|e| format!("{name}を起動できない（{e}）"))?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let output = child
+                let out = child
                     .wait_with_output()
-                    .map_err(|e| format!("z3 の出力を読めない（{e}）"))?;
-                if !status.success() {
-                    return Err("z3 の版を読めない".to_string());
-                }
-                return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+                    .map_err(|e| format!("{name}の出力を読めない（{e}）"))?;
+                return Ok(ProbeOutput {
+                    success: status.success(),
+                    code: status.code(),
+                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                });
             }
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("z3 の版確認が時間切れになった".to_string());
+                    return Err(format!("{name}の版確認が時間切れになった"));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(e) => return Err(format!("z3 の終了を待てない（{e}）")),
+            Err(e) => return Err(format!("{name}の終了を待てない（{e}）")),
         }
     }
+}
+
+/// `-version` を空環境・タイムアウト付きで実行して標準出力を返す。
+fn run_version_probe(executable: &Path, timeout: Duration) -> Result<String, String> {
+    let out = run_probe(executable, &["-version"], &[], None, timeout, "z3 ")?;
+    if !out.success {
+        return Err("z3 の版を読めない".to_string());
+    }
+    Ok(out.stdout)
 }
 
 fn is_digits(s: &str) -> bool {

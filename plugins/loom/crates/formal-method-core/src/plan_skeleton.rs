@@ -3,6 +3,7 @@
 //! モデルと採った分割から一意に決まる。時間の上限・前提・範囲は計画作成役の `targets` から写す。
 
 use crate::error::InputError;
+use crate::methods;
 use crate::schema;
 use crate::types::{
     self, CompositionCondition, PartitionContract, PlanCheck, PlanSanity, PlanSkeletonInput,
@@ -103,6 +104,11 @@ pub fn run(input: Value) -> Result<Value, InputError> {
         }
     }
     check_unique_ids(&checks, &sanity)?;
+    // モデルの手法（formalism）が分かるなら、検査を流す adapter を写す（手法の対応表は methods.rs）
+    let adapters = model_adapters(&input.models)?;
+    for c in &mut checks {
+        c.adapter = adapters.get(c.model_id.as_str()).map(|a| (*a).to_string());
+    }
     // BTreeSet<String> の順は UTF-8 のバイト列の辞書順（order::cmp_ids と同じ）
     let missing_targets = missing.into_iter().collect();
     let out = PlanSkeletonOutput {
@@ -111,6 +117,21 @@ pub fn run(input: Value) -> Result<Value, InputError> {
         missing_targets,
     };
     types::output(&out)
+}
+
+/// モデルの id から、その手法を実行する adapter の id を引く。手法が閉集合の外なら入力の不備。
+fn model_adapters(models: &[SkeletonModel]) -> Result<BTreeMap<&str, &'static str>, InputError> {
+    let mut out = BTreeMap::new();
+    for m in models {
+        let Some(f) = m.formalism.as_deref() else {
+            continue;
+        };
+        schema::check_enum("Formalism", f)?;
+        if let Some(a) = methods::adapter_for_formalism(f) {
+            out.insert(m.model_id.as_str(), a);
+        }
+    }
+    Ok(out)
 }
 
 /// モデルの性質の id からその性質を引く。id の重なりは CLI の入力の不備。
@@ -176,6 +197,7 @@ fn check_unique_ids(checks: &[PlanCheck], sanity: &[PlanSanity]) -> Result<(), I
 
 fn property_check(m: &SkeletonModel, p: &SkeletonProperty, t: &PlanTarget) -> PlanCheck {
     PlanCheck {
+        adapter: None,
         id: format!("prop-{}", p.id),
         kind: KIND_PROPERTY.to_string(),
         target_id: p.id.clone(),
@@ -242,6 +264,7 @@ fn target_check(
     depends_on: Vec<String>,
 ) -> PlanCheck {
     PlanCheck {
+        adapter: None,
         id,
         kind: kind.to_string(),
         target_id: x.id().to_string(),

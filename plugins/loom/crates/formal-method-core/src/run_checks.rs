@@ -10,13 +10,15 @@ use crate::error::InputError;
 use crate::process::run_process;
 use crate::request::is_valid_id;
 use crate::scheduler::{ScheduledExecution, run_executions};
+use crate::schema;
 use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
 use crate::solver::{
-    AdapterRegistry, ExecutionOutcome, ExecutionSpec, ProcessStats, SolverAdapter,
+    AdapterRegistry, ExecutionOutcome, ExecutionSpec, PreparedTool, ProcessStats, SolverAdapter,
 };
 use crate::storage::{StateLock, sha256_bytes, write_checked};
+use crate::tools::{self, AdapterStatus, UnavailableReason};
 use crate::types;
-use crate::verdict::classify_check;
+use crate::verdict::{End, classify_check};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,8 +38,8 @@ const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
 #[serde(deny_unknown_fields)]
 struct RunChecksInput {
     state_dir: String,
-    #[serde(default = "default_adapter")]
-    adapter: String,
+    #[serde(default)]
+    adapter: Option<String>,
     #[serde(default)]
     executable_override: Option<String>,
     #[serde(default)]
@@ -54,12 +56,12 @@ struct RunChecksInput {
     now: Option<String>,
 }
 
-fn default_adapter() -> String {
-    "z3".to_string()
-}
+/// 検査が使う adapter の既定（計画の検査に `adapter` が無いとき・sanity・mutation）。
+const DEFAULT_ADAPTER: &str = "z3";
 
 struct PlannedCheck {
     id: String,
+    adapter: String,
     kind: String,
     target_id: Option<String>,
     expected: String,
@@ -208,6 +210,13 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .and_then(Value::as_str)
                 .unwrap_or("unsat")
                 .to_string();
+            let adapter = c
+                .get("adapter")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_ADAPTER)
+                .to_string();
+            schema::check_enum("AdapterId", &adapter)
+                .map_err(|_| InputError::new(format!("検査 {id} の adapter が未知: {adapter}")))?;
             let with_model = MODEL_CHECK_KINDS.contains(&kind.as_str());
             let tool_time_limit_seconds = c
                 .get("tool_time_limit_seconds")
@@ -236,6 +245,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
             checks_by_id.insert(id.clone(), (tool_time_limit_seconds, input_refs.clone()));
             out.push(PlannedCheck {
                 id,
+                adapter,
                 kind,
                 target_id,
                 expected,
@@ -283,6 +293,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .unwrap_or_default();
             out.push(PlannedCheck {
                 id,
+                adapter: DEFAULT_ADAPTER.to_string(),
                 kind: "sanity".to_string(),
                 target_id,
                 expected,
@@ -339,6 +350,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
             input_refs.push(mref.to_string());
             out.push(PlannedCheck {
                 id,
+                adapter: DEFAULT_ADAPTER.to_string(),
                 kind: "mutation".to_string(),
                 target_id,
                 expected,
@@ -352,6 +364,16 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 
     Ok(out)
 }
+
+/// 未実行の記録の書き込み待ち（check_id・kind・end・bytes・理由・入力の指紋）
+type UnavailableWrite = (
+    String,
+    String,
+    Value,
+    Vec<u8>,
+    UnavailableReason,
+    Vec<Value>,
+);
 
 /// 既存の `out/checks/<id>.json` が有効かつ `input_digests` が一致していれば、その判定を返す（新 D4 再利用）。
 fn try_reuse_existing(
@@ -371,6 +393,13 @@ fn try_reuse_existing(
         .and_then(|m| m.get("input_digests"))
         .and_then(Value::as_array)?;
     if cur_digests.as_slice() != expected_digests {
+        return None;
+    }
+    // 検証器が無くて書いた記録は結果でない。環境が整ったら流し直す
+    if val["payload"]
+        .get("unavailable_reason")
+        .is_some_and(|r| !r.is_null())
+    {
         return None;
     }
     val.get("payload")
@@ -617,11 +646,15 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let run_started = Instant::now();
     let state_dir = PathBuf::from(&parsed.state_dir);
 
-    // 1. Adapter 解決
+    // 1. Adapter 解決（z3 の実行体は z3 の検査があるときに使う。adapter の指定は流す検査を絞る）
+    if let Some(a) = &parsed.adapter {
+        schema::check_enum("AdapterId", a)
+            .map_err(|_| InputError::new(format!("未知の adapter: {a}")))?;
+    }
     let registry = AdapterRegistry::with_defaults();
     let adapter = registry
-        .get(&parsed.adapter)
-        .ok_or_else(|| InputError::new(format!("未知の adapter: {}", parsed.adapter)))?;
+        .get(DEFAULT_ADAPTER)
+        .ok_or_else(|| InputError::new("z3 の adapter が登録されていない"))?;
 
     // 2. out/plan.json の読み込みとスキーマ検証
     let plan_rel = contract_rel_path("plan", None)?;
@@ -647,41 +680,72 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .clone()
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
 
-    // 3. 道具の準備
-    let override_path = parsed.executable_override.as_deref().map(Path::new);
-    let prepared = match adapter.prepare(override_path) {
-        Ok(p) => p,
-        Err(reason) => {
-            return Ok(json!({
-                "ok": false,
-                "adapter": parsed.adapter,
-                "tool_version": Value::Null,
-                "prepare_error": reason,
-                "executed": [],
-                "reused": [],
-                "skipped": [],
-                "performance": {
-                    "total_ms": ms_metric(Some(run_started.elapsed().as_millis() as u64)),
-                    "preparation_ms": ms_metric(Some(run_started.elapsed().as_millis() as u64)),
-                    "build_ms": not_applicable_metric(adapter.build_not_applicable_reason()),
-                    "checks_ms": unavailable_metric("道具を準備できなかった"),
-                    "cost": unavailable_metric("費用は CLI から観測できない"),
-                    "human_interventions": unavailable_metric("人の介入の回数は CLI から観測できない"),
-                    "retries": { "value": 0, "unit": "count" },
-                    "findings": [],
-                },
-            }));
-        }
-    };
-
-    // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
-    let planned = extract_planned_checks(&plan_doc["payload"])?;
-    let model_clauses = load_model_clauses(&state_dir)?;
+    // 3. 計画の検査を adapter で絞り、使う adapter ごとに道具を準備する
+    // 流す検査は adapter と only_check_ids の両方で絞る（使わない adapter の準備を問わない）
     let only_set: Option<BTreeSet<String>> = parsed
         .only_check_ids
         .as_ref()
         .map(|ids| ids.iter().cloned().collect());
+    let planned: Vec<PlannedCheck> = extract_planned_checks(&plan_doc["payload"])?
+        .into_iter()
+        .filter(|p| parsed.adapter.as_deref().is_none_or(|a| a == p.adapter))
+        .filter(|p| only_set.as_ref().is_none_or(|o| o.contains(&p.id)))
+        .collect();
+    let mut used: Vec<&'static str> = Vec::new();
+    for id in [
+        crate::methods::ADAPTER_Z3,
+        crate::methods::ADAPTER_TLC,
+        crate::methods::ADAPTER_LEAN,
+    ] {
+        let wanted = parsed.adapter.as_deref().is_none_or(|a| a == id);
+        let in_plan = planned.iter().any(|p| p.adapter == id);
+        // 検査が 1 つも無い計画でも、指定が無ければ z3 の準備は確かめる（従来と同じ）
+        let default_probe = planned.is_empty() && id == DEFAULT_ADAPTER;
+        if wanted && (in_plan || default_probe) {
+            used.push(id);
+        }
+    }
+    let override_path = parsed.executable_override.as_deref().map(Path::new);
+    let mut statuses: Vec<AdapterStatus> = Vec::new();
+    let mut unavailable: BTreeMap<String, UnavailableReason> = BTreeMap::new();
+    let mut prepared: Option<PreparedTool> = None;
+    for id in &used {
+        let status = if *id == DEFAULT_ADAPTER {
+            match adapter.prepare(override_path) {
+                Ok(p) => {
+                    let st = AdapterStatus::available_z3(&p);
+                    prepared = Some(p);
+                    st
+                }
+                Err(reason) => AdapterStatus::z3_failure(reason),
+            }
+        } else {
+            tools::probe_for_run(id)
+        };
+        if let Some(r) = &status.unavailable_reason {
+            unavailable.insert(id.to_string(), r.clone());
+        }
+        statuses.push(status);
+    }
+    let prepare_error: Option<String> = if unavailable.is_empty() {
+        None
+    } else {
+        Some(
+            statuses
+                .iter()
+                .filter_map(|st| {
+                    st.unavailable_reason
+                        .as_ref()
+                        .map(|r| format!("{}: {}（{}）", st.adapter, r.detail, r.code))
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+    };
+    let preparation_ms = prepared.as_ref().map_or(0, |p| p.elapsed_ms);
 
+    // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
+    let model_clauses = load_model_clauses(&state_dir)?;
     let deadline = parsed
         .budget_seconds
         .map(|s| run_started + Duration::from_millis(usable_budget_ms(s)));
@@ -689,15 +753,11 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut reused = Vec::new();
     let mut precomputed_verdicts: BTreeMap<String, String> = BTreeMap::new();
     let mut skipped = Vec::new();
+    let mut unavailable_items: Vec<(PlannedCheck, Vec<Value>, UnavailableReason)> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for item in planned {
-        if let Some(ref only) = only_set
-            && !only.contains(&item.id)
-        {
-            continue;
-        }
         let mut query = String::new();
         let mut digests = vec![json!({
             "contract": "plan",
@@ -745,6 +805,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
+        // 検証器が無い・使えない adapter の検査は、実行せず「未実行」と理由を記録する（SP-FORMALMETHOD-007）
+        if let Some(reason) = unavailable.get(&item.adapter) {
+            unavailable_items.push((item, digests, reason.clone()));
+            continue;
+        }
+
         // max_checks 制限
         if let Some(max_n) = parsed.max_checks
             && to_run.len() >= max_n
@@ -776,7 +842,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     // 5. 並列スケジューラでソルバ実行
     let checks_started = Instant::now();
     let abort_flag = Arc::new(AtomicBool::new(false));
-    let exec_path = prepared.executable.clone();
+    let exec_path = prepared
+        .as_ref()
+        .map(|p| p.executable.clone())
+        .unwrap_or_default();
     let adapter_ref = Arc::clone(&adapter);
     let outcomes = run_executions(
         to_run,
@@ -788,8 +857,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let checks_elapsed_ms = checks_started.elapsed().as_millis() as u64;
 
     // 6. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
+    let exec_path_ref = prepared
+        .as_ref()
+        .map(|p| p.executable.clone())
+        .unwrap_or_default();
     let exec_ctx = ToolExecCtx {
-        executable: &prepared.executable,
+        executable: &exec_path_ref,
         adapter: adapter.as_ref(),
         abort_flag: &abort_flag,
         deadline,
@@ -906,9 +979,60 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         });
     }
 
+    // 検証器が使えない adapter の検査は、実行せずに未実行の記録を作る
+    let mut unavailable_writes: Vec<UnavailableWrite> = Vec::new();
+    for (item, digests, reason) in &unavailable_items {
+        let end = End::not_started();
+        let verdict = classify_check(&end).unwrap_or("未実行");
+        let why = "検証器を使えないので実行していない";
+        let contract_doc = json!({
+            "meta": {
+                "schema_version": schema_version,
+                "contract_kind": "checks",
+                "run_id": run_id,
+                "input_digests": digests,
+                "created_at": created_at,
+            },
+            "payload": {
+                "check_id": item.id,
+                "adapter": item.adapter,
+                "verdict": verdict,
+                "end": end,
+                "evidence_paths": [],
+                "counterexample": Value::Null,
+                "performance": {
+                    "elapsed_ms": unavailable_metric(why),
+                    "cpu_time_ms": unavailable_metric(why),
+                    "peak_rss_bytes": unavailable_metric(why),
+                    "cost": unavailable_metric("費用は CLI から観測できない"),
+                    "retries": { "value": 0, "unit": "count" },
+                },
+                "unavailable_reason": { "code": reason.code, "detail": reason.detail },
+            }
+        });
+        let problems = validate_against_def("ContractChecks", &contract_doc);
+        if !problems.is_empty() {
+            return Err(InputError::new(format!(
+                "ContractChecks ({}) の契約スキーマ検証に失敗: {}",
+                item.id,
+                problems.join("; ")
+            )));
+        }
+        let bytes = serde_json::to_vec_pretty(&contract_doc)
+            .map_err(|e| InputError::new(format!("ContractChecks を JSON 化できない: {e}")))?;
+        unavailable_writes.push((
+            item.id.clone(),
+            item.kind.clone(),
+            serde_json::to_value(&end).unwrap_or(Value::Null),
+            bytes,
+            reason.clone(),
+            digests.clone(),
+        ));
+    }
+
     // 7. atomic write の区間だけ StateLock を取得して書き込み、即解放する
     let mut executed = Vec::new();
-    if !pending_writes.is_empty() {
+    if !pending_writes.is_empty() || !unavailable_writes.is_empty() {
         let _lock = StateLock::acquire(&state_dir)
             .map_err(|e| InputError::new(format!("state.lock を取得できない: {e:?}")))?;
         for pw in pending_writes {
@@ -936,22 +1060,53 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "start_failure": pw.start_failure,
             }));
         }
+        for (id, kind, end, bytes, reason, digests) in unavailable_writes {
+            let rel = contract_rel_path("checks", Some(&id))?;
+            // force で流し直しても、入力が同じで確定済みの本物の結果は、検証器が無いことで消さない（書かず、報告にも載せない）。
+            // 入力が変わって古くなった結果は残さない
+            if try_reuse_existing(&state_dir, &id, &digests).is_some_and(|v| v != "未実行") {
+                continue;
+            }
+            let digest = write_checked(&state_dir.join(&rel), &bytes)
+                .map_err(|e| InputError::new(format!("{rel} に書けない: {e:?}")))?;
+            executed.push(json!({
+                "check_id": id,
+                "kind": kind,
+                "verdict": "未実行",
+                "end": end,
+                "path": rel,
+                "sha256": digest,
+                "model_cut": "none",
+                "not_started_reason": "unavailable",
+                "start_failure": Value::Null,
+                "unavailable_reason": { "code": reason.code, "detail": reason.detail },
+            }));
+        }
     }
 
     let findings = build_findings(&executed);
     let total_elapsed_ms = run_started.elapsed().as_millis() as u64;
 
+    let adapter_label = match used.as_slice() {
+        [one] => (*one).to_string(),
+        [] => parsed
+            .adapter
+            .clone()
+            .unwrap_or_else(|| DEFAULT_ADAPTER.to_string()),
+        _ => "mixed".to_string(),
+    };
     Ok(json!({
-        "ok": true,
-        "adapter": adapter.id(),
-        "tool_version": prepared.version,
-        "prepare_error": Value::Null,
+        "ok": unavailable.is_empty(),
+        "adapter": adapter_label,
+        "adapters": statuses,
+        "tool_version": prepared.as_ref().map(|p| p.version.clone()),
+        "prepare_error": prepare_error,
         "executed": executed,
         "reused": reused,
         "skipped": skipped,
         "performance": {
             "total_ms": ms_metric(Some(total_elapsed_ms)),
-            "preparation_ms": ms_metric(Some(prepared.elapsed_ms)),
+            "preparation_ms": ms_metric(Some(preparation_ms)),
             "build_ms": not_applicable_metric(adapter.build_not_applicable_reason()),
             "checks_ms": ms_metric(Some(checks_elapsed_ms)),
             "cpu_time_ms": ms_metric(total_cpu_ms),

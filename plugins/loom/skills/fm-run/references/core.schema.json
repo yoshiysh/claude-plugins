@@ -60,10 +60,7 @@
         {
           "type": "object",
           "required": ["kind", "id"],
-          "properties": {
-            "kind": { "enum": ["target", "goal", "known_requirement"] },
-            "id": { "$ref": "#/$defs/Id" }
-          },
+          "properties": { "kind": { "enum": ["target", "goal", "known_requirement"] }, "id": { "$ref": "#/$defs/Id" } },
           "additionalProperties": false
         },
         {
@@ -186,13 +183,9 @@
       "description": "確認役が見た観点か項目ごとの記録（SP-264-028）",
       "type": "object",
       "required": ["ref", "result"],
-      "properties": {
-        "ref": { "type": "string" },
-        "result": { "$ref": "#/$defs/ConfirmationResult" }
-      },
+      "properties": { "ref": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" } },
       "additionalProperties": false
     },
-
     "PartitionModelsInput": {
       "description": "SP-264-010・011",
       "type": "object",
@@ -245,7 +238,6 @@
       },
       "additionalProperties": false
     },
-
     "PlanSkeletonInput": {
       "description": "SP-264-020",
       "type": "object",
@@ -279,7 +271,8 @@
                   },
                   "additionalProperties": false
                 }
-              }
+              },
+              "formalism": { "$ref": "#/$defs/Formalism" }
             },
             "additionalProperties": false
           }
@@ -324,7 +317,8 @@
               "assumptions": { "type": "array", "items": { "type": "string" } },
               "scope": { "type": "string" },
               "tool_time_limit_seconds": { "type": "integer", "minimum": 1 },
-              "depends_on": { "type": "array", "items": { "$ref": "#/$defs/Id" } }
+              "depends_on": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+              "adapter": { "$ref": "#/$defs/AdapterId" }
             },
             "additionalProperties": false
           }
@@ -351,7 +345,6 @@
       },
       "additionalProperties": false
     },
-
     "PartitionAssembleInput": {
       "description": "SP-264-023",
       "type": "object",
@@ -362,10 +355,7 @@
           "items": {
             "type": "object",
             "required": ["id", "nodes"],
-            "properties": {
-              "id": { "$ref": "#/$defs/Id" },
-              "nodes": { "type": "array", "items": { "type": "string" } }
-            },
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "nodes": { "type": "array", "items": { "type": "string" } } },
             "additionalProperties": false
           }
         },
@@ -408,7 +398,6 @@
       },
       "additionalProperties": false
     },
-
     "MappingRowsInput": {
       "description": "SP-264-025",
       "type": "object",
@@ -434,10 +423,7 @@
           "items": {
             "type": "object",
             "required": ["id", "source"],
-            "properties": {
-              "id": { "$ref": "#/$defs/Id" },
-              "source": { "$ref": "#/$defs/SourceRef" }
-            },
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } },
             "additionalProperties": false
           }
         }
@@ -472,7 +458,6 @@
       },
       "additionalProperties": false
     },
-
     "ExtractSkeletonInput": {
       "description": "SP-264-026",
       "type": "object",
@@ -486,8 +471,15 @@
             "required": ["path", "text", "lines"],
             "properties": {
               "path": { "$ref": "#/$defs/FilePath" },
-              "text": { "description": "テキストのファイルなら true", "type": "boolean" },
-              "lines": { "description": "テキストなら受付で固定した行数、他は null", "type": ["integer", "null"], "minimum": 0 }
+              "text": {
+                "description": "テキストのファイルなら true",
+                "type": "boolean"
+              },
+              "lines": {
+                "description": "テキストなら受付で固定した行数、他は null",
+                "type": ["integer", "null"],
+                "minimum": 0
+              }
             },
             "additionalProperties": false
           }
@@ -554,7 +546,6 @@
       },
       "additionalProperties": false
     },
-
     "OmissionCandidatesInput": {
       "description": "SP-264-027",
       "type": "object",
@@ -565,10 +556,7 @@
           "items": {
             "type": "object",
             "required": ["id", "source"],
-            "properties": {
-              "id": { "$ref": "#/$defs/Id" },
-              "source": { "$ref": "#/$defs/SourceRef" }
-            },
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } },
             "additionalProperties": false
           }
         },
@@ -594,17 +582,13 @@
           "items": {
             "type": "object",
             "required": ["id", "source"],
-            "properties": {
-              "id": { "$ref": "#/$defs/Id" },
-              "source": { "$ref": "#/$defs/SourceRef" }
-            },
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } },
             "additionalProperties": false
           }
         }
       },
       "additionalProperties": false
     },
-
     "ReviewTallyInput": {
       "description": "SP-264-028。findings は件数だけを使う",
       "type": "object",
@@ -621,7 +605,6 @@
       "properties": { "result": { "$ref": "#/$defs/ConfirmationResult" } },
       "additionalProperties": false
     },
-
     "CompleteReturnInput": {
       "description": "SP-264-029",
       "type": "object",
@@ -640,8 +623,14 @@
           },
           "additionalProperties": false
         },
-        "worklog": { "description": "担当の作業記録の下書き", "type": "object" },
-        "ret": { "description": "担当の返り値の下書き", "type": "object" }
+        "worklog": {
+          "description": "担当の作業記録の下書き",
+          "type": "object"
+        },
+        "ret": {
+          "description": "担当の返り値の下書き",
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
@@ -649,8 +638,14 @@
       "type": "object",
       "required": ["worklog", "ret", "problems"],
       "properties": {
-        "worklog": { "description": "文脈の欄を task の値で補った作業記録", "type": "object" },
-        "ret": { "description": "文脈の欄を task の値で補った返り値", "type": "object" },
+        "worklog": {
+          "description": "文脈の欄を task の値で補った作業記録",
+          "type": "object"
+        },
+        "ret": {
+          "description": "文脈の欄を task の値で補った返り値",
+          "type": "object"
+        },
         "problems": {
           "description": "下書きにあって task の値と違った欄の名前",
           "type": "array",
@@ -659,7 +654,6 @@
       },
       "additionalProperties": false
     },
-
     "PlanDraft": {
       "description": "plan-author の計画の下書き（SP-264-021）。selection の要素の照合は今の planCheck に任せる",
       "type": "object",
@@ -766,19 +760,7 @@
     "StateSpace": {
       "description": "verification 分割設計（docs/design/verification-split.md）における状態空間の識別子",
       "type": "string",
-      "enum": [
-        "request",
-        "manifest",
-        "inventory",
-        "model",
-        "mapping",
-        "partitions",
-        "plan",
-        "checks",
-        "reviews",
-        "causes",
-        "result"
-      ]
+      "enum": ["request", "manifest", "inventory", "model", "mapping", "partitions", "plan", "checks", "reviews", "causes", "result"]
     },
     "Digest": {
       "description": "SHA-256 指紋",
@@ -804,10 +786,7 @@
         "schema_version": { "type": "string", "minLength": 1 },
         "contract_kind": { "$ref": "#/$defs/StateSpace" },
         "run_id": { "$ref": "#/$defs/Id" },
-        "input_digests": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/InputDigest" }
-        },
+        "input_digests": { "type": "array", "items": { "$ref": "#/$defs/InputDigest" } },
         "created_at": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
@@ -923,9 +902,7 @@
         "payload": {
           "type": "object",
           "required": ["rows"],
-          "properties": {
-            "rows": { "type": "array", "items": {} }
-          },
+          "properties": { "rows": { "type": "array", "items": {} } },
           "additionalProperties": false
         }
       },
@@ -965,7 +942,7 @@
           "type": "object",
           "required": ["selection", "checks", "sanity", "mutations"],
           "properties": {
-            "selection": { "type": "array", "items": {} },
+            "selection": { "type": "array", "items": { "$ref": "#/$defs/PlanSelection" } },
             "checks": { "type": "array", "items": {} },
             "sanity": { "type": "array", "items": {} },
             "mutations": { "type": "array", "items": {} },
@@ -992,7 +969,8 @@
             "end": { "type": "object" },
             "evidence_paths": { "type": "array", "items": { "$ref": "#/$defs/FilePath" } },
             "counterexample": { "type": ["object", "null"] },
-            "performance": { "type": "object" }
+            "performance": { "type": "object" },
+            "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] }
           },
           "additionalProperties": false
         }
@@ -1031,10 +1009,7 @@
         "payload": {
           "type": "object",
           "required": ["causes", "questions"],
-          "properties": {
-            "causes": { "type": "array", "items": {} },
-            "questions": { "type": "array", "items": {} }
-          },
+          "properties": { "causes": { "type": "array", "items": {} }, "questions": { "type": "array", "items": {} } },
           "additionalProperties": false
         }
       },
@@ -1048,7 +1023,20 @@
         "meta": { "$ref": "#/$defs/ContractMeta" },
         "payload": {
           "type": "object",
-          "required": ["status", "verified_scope", "properties", "checks", "models", "confirmations", "unverified", "counterexamples", "causes", "questions", "records", "performance"],
+          "required": [
+            "status",
+            "verified_scope",
+            "properties",
+            "checks",
+            "models",
+            "confirmations",
+            "unverified",
+            "counterexamples",
+            "causes",
+            "questions",
+            "records",
+            "performance"
+          ],
           "properties": {
             "status": { "type": "string", "enum": ["完了", "停止"] },
             "verified_scope": { "type": "object" },
@@ -1145,9 +1133,7 @@
       "description": "status サブコマンドの入力（stateDir の全状態空間の鮮度判定）",
       "type": "object",
       "required": ["state_dir"],
-      "properties": {
-        "state_dir": { "$ref": "#/$defs/FilePath" }
-      },
+      "properties": { "state_dir": { "$ref": "#/$defs/FilePath" } },
       "additionalProperties": false
     },
     "StatusOutput": {
@@ -1178,9 +1164,7 @@
       "description": "ledger サブコマンドの入力（読み取り専用）",
       "type": "object",
       "required": ["state_dir"],
-      "properties": {
-        "state_dir": { "$ref": "#/$defs/FilePath" }
-      },
+      "properties": { "state_dir": { "$ref": "#/$defs/FilePath" } },
       "additionalProperties": false
     },
     "LedgerOutput": {
@@ -1248,20 +1232,14 @@
       "description": "check-inventory サブコマンドの出力",
       "type": "object",
       "required": ["ok", "defects"],
-      "properties": {
-        "ok": { "type": "boolean" },
-        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } }
-      },
+      "properties": { "ok": { "type": "boolean" }, "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } } },
       "additionalProperties": false
     },
     "CheckModelInput": {
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": {
-        "model": { "type": "object" },
-        "smt_files": { "type": "object" }
-      },
+      "properties": { "model": { "type": "object" }, "smt_files": { "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {
@@ -1280,10 +1258,7 @@
       "description": "derive-graph サブコマンドの入力",
       "type": "object",
       "required": ["models"],
-      "properties": {
-        "models": { "type": "array", "items": {} },
-        "smt_files": { "type": "object" }
-      },
+      "properties": { "models": { "type": "array", "items": {} }, "smt_files": { "type": "object" } },
       "additionalProperties": false
     },
     "DeriveGraphOutput": {
@@ -1415,18 +1390,163 @@
       "description": "render サブコマンドの入力",
       "type": "object",
       "required": ["result"],
-      "properties": {
-        "result": { "type": "object" }
-      },
+      "properties": { "result": { "type": "object" } },
       "additionalProperties": false
     },
     "RenderOutput": {
       "description": "render サブコマンドの出力",
       "type": "object",
       "required": ["markdown"],
+      "properties": { "markdown": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "Formalism": {
+      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、lean4→lean）",
+      "enum": ["smt-lib", "tla+", "lean4"]
+    },
+    "AdapterId": { "enum": ["z3", "tlc", "lean"] },
+    "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
+    "PropertyKind": { "enum": ["safety", "liveness", "quantity_bound", "parametric_generality"] },
+    "StateSpaceSize": {
+      "description": "有限化した状態空間の見積り。small は時間内に列挙できる、large は有限だが列挙が重い、unbounded は有限化できない",
+      "enum": ["small", "large", "unbounded", "unknown"]
+    },
+    "Certificate": {
+      "description": "状態の列挙を避けられる証明の素材",
+      "enum": ["none", "inductive_invariant", "ranking", "potential", "interval_composition"]
+    },
+    "MethodReasonCode": {
+      "enum": [
+        "parametric-smt-lemma",
+        "parametric-lean-induction",
+        "certificate-smt",
+        "certificate-lean",
+        "bound-small-tlc",
+        "finite-tlc",
+        "bound-needs-certificate",
+        "unbounded-needs-certificate"
+      ]
+    },
+    "MethodAdvice": {
+      "enum": ["use-continue", "no-bisection", "no-full-enumeration-max", "check-state-count-first", "check-each-transition", "compose-interval-bounds"]
+    },
+    "UnavailableCode": {
+      "enum": ["executable_not_found", "dependency_missing", "version_unreadable", "adapter_not_implemented"]
+    },
+    "UnavailableReason": {
+      "type": "object",
+      "required": ["code", "detail"],
+      "properties": { "code": { "$ref": "#/$defs/UnavailableCode" }, "detail": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    },
+    "PlanSelection": {
+      "description": "性質ごとの手法と道具の選定の記録。chosen に選んだ理由（reason_code と reason）を残す。選べない性質の chosen.tool は none",
+      "type": "object",
+      "required": ["property_id", "candidates", "chosen"],
       "properties": {
-        "markdown": { "type": "string" }
+        "property_id": { "$ref": "#/$defs/Id" },
+        "candidates": { "type": "array", "items": { "type": "object" } },
+        "chosen": {
+          "type": "object",
+          "required": ["tool"],
+          "properties": {
+            "tool": { "type": "string", "minLength": 1 },
+            "formalism": { "$ref": "#/$defs/Formalism" },
+            "guarantee": { "$ref": "#/$defs/Guarantee" },
+            "reason_code": { "$ref": "#/$defs/MethodReasonCode" },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        },
+        "facts": {
+          "description": "選定の根拠にした性質の事実。check-plan が表で引き直した理由コードと chosen.reason_code を照らす",
+          "type": "object",
+          "required": ["kind", "state_space", "certificate", "smt_expressible"],
+          "properties": {
+            "kind": { "$ref": "#/$defs/PropertyKind" },
+            "state_space": { "$ref": "#/$defs/StateSpaceSize" },
+            "certificate": { "$ref": "#/$defs/Certificate" },
+            "smt_expressible": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "AdapterStatus": {
+      "type": "object",
+      "required": ["adapter", "available", "version", "unavailable_reason"],
+      "properties": {
+        "adapter": { "$ref": "#/$defs/AdapterId" },
+        "available": { "type": "boolean" },
+        "executable": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] }
       },
+      "additionalProperties": false
+    },
+    "SelectMethodInput": {
+      "description": "select-method サブコマンドの入力（役が判断した性質の事実）",
+      "type": "object",
+      "required": ["properties"],
+      "properties": {
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "state_space", "certificate", "smt_expressible"],
+            "properties": {
+              "id": { "$ref": "#/$defs/Id" },
+              "kind": { "$ref": "#/$defs/PropertyKind" },
+              "state_space": { "$ref": "#/$defs/StateSpaceSize" },
+              "certificate": { "$ref": "#/$defs/Certificate" },
+              "smt_expressible": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SelectMethodOutput": {
+      "description": "select-method サブコマンドの出力。formalism・adapter・guarantee が null の性質は、適した手法が無いので未実行とする（SP-FORMALMETHOD-007）",
+      "type": "object",
+      "required": ["selections"],
+      "properties": {
+        "selections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["property_id", "formalism", "adapter", "guarantee", "reason_code", "advice"],
+            "properties": {
+              "property_id": { "$ref": "#/$defs/Id" },
+              "formalism": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Formalism" }] },
+              "adapter": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/AdapterId" }] },
+              "guarantee": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Guarantee" }] },
+              "reason_code": { "$ref": "#/$defs/MethodReasonCode" },
+              "advice": { "type": "array", "items": { "$ref": "#/$defs/MethodAdvice" } }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProbeToolsInput": {
+      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME から検証器を探す（導入はしない）",
+      "type": "object",
+      "properties": {
+        "adapters": { "type": "array", "items": { "$ref": "#/$defs/AdapterId" } },
+        "lean_dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "lean-toolchain のあるディレクトリ。elan の shim はそこの toolchain で版を読む"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProbeToolsOutput": {
+      "type": "object",
+      "required": ["tools"],
+      "properties": { "tools": { "type": "array", "items": { "$ref": "#/$defs/AdapterStatus" } } },
       "additionalProperties": false
     },
     "RunChecksInput": {
@@ -1435,8 +1555,15 @@
       "required": ["state_dir"],
       "properties": {
         "state_dir": { "type": "string", "minLength": 1 },
-        "adapter": { "type": "string", "minLength": 1 },
-        "executable_override": { "type": ["string", "null"] },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "description": "指すとその adapter の検査だけを流す。無ければ計画の各検査の adapter（無ければ z3）"
+        },
+        "executable_override": {
+          "type": ["string", "null"],
+          "description": "z3 の実行体の指定（z3 の検査だけに効く。tlc・lean は検証器の発見の順で探す）"
+        },
         "concurrency": { "type": "integer", "minimum": 1 },
         "budget_seconds": { "type": "integer", "minimum": 1 },
         "max_checks": { "type": "integer", "minimum": 1 },
@@ -1452,9 +1579,21 @@
       "required": ["ok", "adapter", "tool_version", "prepare_error", "executed", "reused", "skipped", "performance"],
       "properties": {
         "ok": { "type": "boolean" },
-        "adapter": { "type": "string", "minLength": 1 },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "description": "計画の検査が使う adapter が 1 つならその id、複数なら mixed"
+        },
+        "adapters": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AdapterStatus" },
+          "description": "計画の検査が使う adapter ごとの準備の結果"
+        },
         "tool_version": { "type": ["string", "null"] },
-        "prepare_error": { "type": ["string", "null"] },
+        "prepare_error": {
+          "type": ["string", "null"],
+          "description": "準備できない adapter があるとき、その理由の要約。ok は false になる"
+        },
         "executed": { "type": "array", "items": { "type": "object" } },
         "reused": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
         "skipped": { "type": "array", "items": { "type": "object" } },

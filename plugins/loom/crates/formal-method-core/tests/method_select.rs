@@ -1,0 +1,260 @@
+//! #340: `select-method`。性質の事実（種類・状態空間の大きさ・証明の素材）から手法・adapter・保証・理由コードを静的な表で決める。
+//! 期待は実装の表を写さず、手法選びの知見（性質の種類ごとに向く手法）から独立に書く。
+mod common;
+
+use common::{assert_conforms, assert_deterministic, assert_input_error_value, call};
+use serde_json::{Value, json};
+
+const SUB: &str = "select-method";
+const KINDS: [&str; 4] = [
+    "safety",
+    "liveness",
+    "quantity_bound",
+    "parametric_generality",
+];
+const SIZES: [&str; 4] = ["small", "large", "unbounded", "unknown"];
+const CERTS: [&str; 5] = [
+    "none",
+    "inductive_invariant",
+    "ranking",
+    "potential",
+    "interval_composition",
+];
+
+fn prop(id: &str, kind: &str, size: &str, cert: &str, smt: bool) -> Value {
+    json!({ "id": id, "kind": kind, "state_space": size, "certificate": cert, "smt_expressible": smt })
+}
+
+fn pick(kind: &str, size: &str, cert: &str, smt: bool) -> Value {
+    let out = call(
+        SUB,
+        &json!({ "properties": [prop("p", kind, size, cert, smt)] }),
+    );
+    assert_conforms(&out, "SelectMethodOutput");
+    out["selections"][0].clone()
+}
+
+#[test]
+fn state_machine_safety_and_liveness_go_to_tlc_when_finite() {
+    // I1〜I8 のような状態機械の網羅: 状態の列挙（TLC）。有限化した範囲の検査にとどまる
+    for kind in ["safety", "liveness"] {
+        let s = pick(kind, "small", "none", false);
+        assert_eq!(s["formalism"], json!("tla+"), "{kind}");
+        assert_eq!(s["adapter"], json!("tlc"));
+        assert_eq!(s["guarantee"], json!("範囲を限った検査"));
+        assert_eq!(s["reason_code"], json!("finite-tlc"));
+    }
+    // 大きい・不明でも列挙できる見込みはあるので TLC。ただし状態数を先に見積もる助言を付ける
+    for size in ["large", "unknown"] {
+        let s = pick("safety", size, "none", false);
+        assert_eq!(s["adapter"], json!("tlc"), "{size}");
+        assert!(
+            s["advice"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("check-state-count-first"))
+        );
+    }
+}
+
+#[test]
+fn quantity_bound_without_certificate_never_searches_the_maximum_by_enumeration() {
+    // 数量の上界で素材が無いとき: 小さい構成だけ TLC。最大値の二分探索・全列挙での最大値探しは助言で禁じる
+    let s = pick("quantity_bound", "small", "none", false);
+    assert_eq!(s["adapter"], json!("tlc"));
+    assert_eq!(s["reason_code"], json!("bound-small-tlc"));
+    let advice: Vec<&str> = s["advice"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    for a in ["use-continue", "no-bisection", "no-full-enumeration-max"] {
+        assert!(advice.contains(&a), "{a} が無い: {advice:?}");
+    }
+    // 大きい・有限化できない・不明は、素材が要る。選べないときは null（未実行の理由）
+    for size in ["large", "unbounded", "unknown"] {
+        let s = pick("quantity_bound", size, "none", false);
+        assert_eq!(s["formalism"], Value::Null, "{size}");
+        assert_eq!(s["adapter"], Value::Null);
+        assert_eq!(s["guarantee"], Value::Null);
+        assert_eq!(s["reason_code"], json!("bound-needs-certificate"));
+    }
+}
+
+#[test]
+fn potential_and_interval_certificates_avoid_enumeration() {
+    // ポテンシャル関数・区間ごとの上界の合成: 算術で済むので SMT。状態数に依らず無界の証明
+    for (cert, advice) in [
+        ("potential", "check-each-transition"),
+        ("interval_composition", "compose-interval-bounds"),
+    ] {
+        for size in SIZES {
+            let s = pick("quantity_bound", size, cert, true);
+            assert_eq!(s["formalism"], json!("smt-lib"), "{cert} {size}");
+            assert_eq!(s["adapter"], json!("z3"));
+            assert_eq!(s["guarantee"], json!("無界の証明"));
+            assert_eq!(s["reason_code"], json!("certificate-smt"));
+            assert!(s["advice"].as_array().unwrap().contains(&json!(advice)));
+        }
+    }
+    // SMT で書けない素材は Lean
+    let s = pick("liveness", "unbounded", "ranking", false);
+    assert_eq!(s["adapter"], json!("lean"));
+    assert_eq!(s["reason_code"], json!("certificate-lean"));
+}
+
+#[test]
+fn parametric_generality_is_a_proof_not_a_bounded_check() {
+    // 任意の R・C で成り立つ: TLC は cfg の定数の値しか見ない。SMT の補題で書けなければ Lean
+    let s = pick("parametric_generality", "small", "none", true);
+    assert_eq!(s["adapter"], json!("z3"));
+    assert_eq!(s["reason_code"], json!("parametric-smt-lemma"));
+    let s = pick("parametric_generality", "small", "none", false);
+    assert_eq!(s["adapter"], json!("lean"));
+    assert_eq!(s["formalism"], json!("lean4"));
+    assert_eq!(s["reason_code"], json!("parametric-lean-induction"));
+    assert_eq!(s["guarantee"], json!("無界の証明"));
+}
+
+#[test]
+fn unbounded_state_machine_without_certificate_has_no_suitable_method() {
+    // 有限化できず素材も無い安全性・活性は、範囲を限った検査にも落とさない（黙って別手法にしない）
+    for kind in ["safety", "liveness"] {
+        let s = pick(kind, "unbounded", "none", false);
+        assert_eq!(s["adapter"], Value::Null, "{kind}");
+        assert_eq!(s["reason_code"], json!("unbounded-needs-certificate"));
+    }
+}
+
+#[test]
+fn every_combination_is_consistent_with_the_invariants() {
+    // 160 通りの全組合せ: 手法・adapter・保証・理由コードの対応と、選んではいけない組合せの不在
+    let mut props = Vec::new();
+    for k in KINDS {
+        for sz in SIZES {
+            for c in CERTS {
+                for smt in [false, true] {
+                    props.push(prop(&format!("{k}.{sz}.{c}.{smt}"), k, sz, c, smt));
+                }
+            }
+        }
+    }
+    let out = call(SUB, &json!({ "properties": props }));
+    assert_conforms(&out, "SelectMethodOutput");
+    let sels = out["selections"].as_array().unwrap();
+    assert_eq!(sels.len(), 160);
+    for (p, s) in props_iter(sels) {
+        let (kind, size, cert) = (p[0], p[1], p[2]);
+        let adapter = s["adapter"].as_str();
+        let formalism = s["formalism"].as_str();
+        let guarantee = s["guarantee"].as_str();
+        // 手法・adapter・保証は 3 つとも null か、3 つとも値を持つ
+        assert_eq!(adapter.is_some(), formalism.is_some(), "{p:?}");
+        assert_eq!(adapter.is_some(), guarantee.is_some(), "{p:?}");
+        // 写像: smt-lib→z3、tla+→tlc、lean4→lean
+        match (formalism, adapter) {
+            (Some("smt-lib"), Some("z3"))
+            | (Some("tla+"), Some("tlc"))
+            | (Some("lean4"), Some("lean"))
+            | (None, None) => {}
+            other => panic!("写像に合わない {other:?} {p:?}"),
+        }
+        // TLC の保証は範囲を限った検査。それ以外は無界の証明
+        match formalism {
+            Some("tla+") => assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}"),
+            Some(_) => assert_eq!(guarantee, Some("無界の証明"), "{p:?}"),
+            None => {}
+        }
+        // 有限化できない状態空間を TLC に流さない
+        if size == "unbounded" {
+            assert_ne!(adapter, Some("tlc"), "{p:?}");
+        }
+        // 数量の上界を、素材なしで小さくない構成の TLC に流さない
+        if kind == "quantity_bound" && cert == "none" && size != "small" {
+            assert_eq!(adapter, None, "{p:?}");
+        }
+        // パラメータに対する一般性を TLC に流さない
+        if kind == "parametric_generality" {
+            assert_ne!(adapter, Some("tlc"), "{p:?}");
+        }
+        // 選べないときは助言を付けない
+        if adapter.is_none() {
+            assert!(s["advice"].as_array().unwrap().is_empty(), "{p:?}");
+        }
+        // no-bisection は小さい構成の TLC の数量の上界にだけ付く
+        if s["advice"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "no-bisection")
+        {
+            assert_eq!(s["reason_code"], json!("bound-small-tlc"), "{p:?}");
+        }
+        // 保証の強さの理由: 無界の証明は素材か一般性が根拠
+        if guarantee == Some("無界の証明") {
+            assert!(cert != "none" || kind == "parametric_generality", "{p:?}");
+        }
+    }
+}
+
+fn props_iter(sels: &[Value]) -> Vec<([&'static str; 3], Value)> {
+    // id は "kind.size.cert.smt" なので、そこから事実を戻す
+    sels.iter()
+        .map(|s| {
+            let id = s["property_id"].as_str().unwrap();
+            let parts: Vec<&str> = id.split('.').collect();
+            let kind = KINDS.iter().find(|k| **k == parts[0]).unwrap();
+            let size = SIZES.iter().find(|k| **k == parts[1]).unwrap();
+            let cert = CERTS.iter().find(|k| **k == parts[2]).unwrap();
+            ([*kind, *size, *cert], s.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn output_keeps_input_order_and_is_deterministic() {
+    let input = json!({ "properties": [
+        prop("z", "safety", "small", "none", false),
+        prop("a", "quantity_bound", "large", "potential", true)
+    ]});
+    assert_deterministic(SUB, &input);
+    let out = call(SUB, &input);
+    let ids: Vec<&str> = out["selections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["property_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["z", "a"]);
+}
+
+#[test]
+fn bad_inputs_are_rejected() {
+    let mut dup = json!({ "properties": [
+        prop("p", "safety", "small", "none", false),
+        prop("p", "liveness", "small", "none", false)
+    ]});
+    assert_input_error_value(SUB, &dup);
+    dup["properties"] = json!([prop("p", "reachability", "small", "none", false)]);
+    assert_input_error_value(SUB, &dup);
+    dup["properties"] = json!([prop("p", "safety", "huge", "none", false)]);
+    assert_input_error_value(SUB, &dup);
+    dup["properties"] = json!([prop("p", "safety", "small", "magic", false)]);
+    assert_input_error_value(SUB, &dup);
+    dup["properties"] = json!([prop("bad id", "safety", "small", "none", false)]);
+    assert_input_error_value(SUB, &dup);
+}
+
+#[test]
+fn every_formalism_in_the_schema_maps_to_an_adapter() {
+    // schema の閉集合に値だけ足して、写像（methods.rs）を足し忘れると adapter が付かないまま進むので、ここで止める
+    let values = formal_method_core::schema::enum_values("Formalism").expect("Formalism");
+    assert!(!values.is_empty());
+    for f in values {
+        assert!(
+            formal_method_core::methods::adapter_for_formalism(f).is_some(),
+            "{f} に adapter の写像が無い"
+        );
+    }
+}
