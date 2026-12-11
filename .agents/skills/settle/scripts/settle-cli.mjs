@@ -98,7 +98,7 @@ function workOf(o, st) {
   const up = upstream(o)
   const resolutions = resolutionsOf(o)
   const topics = openTopics({ triageOpen: up.tri.open, flowOpen: up.flow.open, resolutions })
-  const orders = ordersOf(st.items)
+  const orders = ordersOf(st.items, resolutions)
   return { up, resolutions, topics, orders }
 }
 
@@ -123,7 +123,6 @@ function cmdBegin(o) {
 function cmdIngest(o) {
   const H = ledgerOf(o)
   const resultFile = need(o, 'result')
-  rejectInside(need(o, 'state'), [resultFile])
   const r = readJson(resultFile, '結果')
   if (!r || typeof r !== 'object' || !Array.isArray(r.resolutions)) throw failErr('resolver の結果の形が違う（resolutions の配列が無い。何も書いていない）')
   return H.withLock(() => {
@@ -141,7 +140,7 @@ function ingestList(o, H, st, written) {
   const w = workOf(o, st)
   const known = new Set(w.resolutions.map((x) => x.id))
   const orderedIds = new Set(w.orders.filter((x) => x.kind === 'resolution').map((x) => x.id))
-  const problems = listProblems(written, { known, orderedIds, topics: [] })
+  const problems = listProblems(written, { known, orderedIds, topics: [], existing: w.resolutions })
   // 指された論点の裁定が揃っているかは、既存の裁定と合わせて見る（直しだけの周は topics が空）。
   for (const t of w.topics) if (!written.some((x) => x.about && x.about.open === t.id)) problems.push(`裁定が無い open: ${t.id}`)
   for (const id of orderedIds) if (!written.some((x) => x.id === id)) problems.push(`直しの指定された裁定 ${id} が結果に無い`)

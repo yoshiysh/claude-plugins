@@ -916,7 +916,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **古い答えの取り込み。** probe の答えは持ち主が probe で、`init` では消せない。束の ID は run ごとに振り直すので、`applyAnswer` が判定の `key`（項目の中身の digest から決まる意図の鍵）を照らし、合わなければ不合格（`stale_answer`）に数える。
 - **落ちた決定・要素。** 書き直さず、裁定で覆す（`supersedes` か `about.decision`・`about.element`）。覆う裁定が無い結果は `ingest` が拒む。
 - **照合の連鎖。** 束に載せた `resolutions_digest`・`decisions_digest` が `absorb` の時点の台帳と違えば取り込まない。決定・flow の要素の項目は digest で今の内容と照らし、変わっていれば検証前に戻す（flow の `rewritten` と同じ事実を、settle の側で digest から導く）。
-- **入力のファイル。** `ingest --result` は `stateDir` の中を拒む（triage と同じ作法）。probe にかける写しは `<stateDir>/settle/` の下に書き、`readable_files` で指す（前提 6）。
+- **入力のファイル。** `init` の入力は `stateDir` の中を拒む。`ingest --result` は拒まない（`begin` が返す `result` が `stateDir` の中なので、triage・flow と同じ）。probe にかける写しは `<stateDir>/settle/` の下に書き、`readable_files` で指す（前提 6）。
 - **配置。** `.agents/skills/settle/` に実体、`.claude/skills/settle` に symlink。`LOOM_NAMES`・`surface.test.mjs` の KIND の一覧・`api.md` の登録の一覧に足した。
 
 

@@ -76,7 +76,7 @@ export function topicOf(r) {
 export const supersededIds = (resolutions) => new Set(arr(resolutions).flatMap((r) => arr(r && r.supersedes).map(String)))
 
 // 結果の裁定の一覧の形の誤り（検査落ちに数えない。resolver の直しでなく呼ぶ側の誤り）。
-export function listProblems(list, { known, orderedIds, topics }) {
+export function listProblems(list, { known, orderedIds, topics, existing = [] }) {
   const out = []
   if (!Array.isArray(list)) return ['resolutions の配列が無い']
   const ids = list.map((r) => r && r.id)
@@ -87,9 +87,12 @@ export function listProblems(list, { known, orderedIds, topics }) {
     if (known.has(r.id) && !orderedIds.has(r.id)) out.push(`裁定 ${r.id}: 既にある裁定を指定なしに書き直している（書き直せるのは直しの指定された ID だけ）`)
     out.push(...resolutionProblems(r))
   }
+  // 同じ論点の重複は、既存と今回をまとめた有効な裁定（supersedes で覆われていないもの）で数える。
+  const merged = [...arr(existing).filter((x) => !list.some((y) => y && y.id === x.id)), ...list.filter((r) => r && typeof r === 'object')]
+  const dead = supersededIds(merged)
   const seen = new Map()
-  for (const r of list) { const t = topicOf(r); if (t) seen.set(t, [...(seen.get(t) || []), r.id]) }
-  for (const [t, who] of seen) if (who.length > 1) out.push(`同じ論点 ${t} に裁定が複数ある: ${who.join(', ')}`)
+  for (const r of merged) { const t = topicOf(r); if (t && !dead.has(r.id)) seen.set(t, [...(seen.get(t) || []), r.id]) }
+  for (const [t, who] of seen) if (who.length > 1) out.push(`同じ論点 ${t} に有効な裁定が複数ある: ${who.join(', ')}`)
   for (const t of topics) if (!seen.has(t)) out.push(`裁定が無い論点: ${t}`)
   return out
 }
@@ -116,10 +119,11 @@ export const newItem = (kind, id, o = {}) => ({ kind, id, state: 'ruled', fails:
 
 // 連続失敗の回数から導く指定（設計「hold の指定の出どころ」。状態に持たず、毎周の入力として導く）。
 //   rework: 落ちた項目を 1 回直す。 rehold: 落ちた hold を書き直す（値を決めない）。 convert: 2 回落ちた問いを保持規則か別の問いに変える。
-export function ordersOf(items) {
+export function ordersOf(items, resolutions = []) {
   const out = []
+  const cov = coveredIds(items, resolutions)
   for (const it of items) {
-    if (it.state !== 'failed') continue
+    if (it.state !== 'failed' || cov.has(itemKey(it))) continue
     if (it.kind !== 'resolution') { out.push({ ...pick(it), order: 'rework' }); continue }
     if (it.form === 'hold') out.push({ ...pick(it), order: 'rehold' })
     else if (it.form === 'question' && it.fails >= CONVERT_AT) out.push({ ...pick(it), order: 'convert' })

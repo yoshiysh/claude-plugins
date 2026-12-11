@@ -213,11 +213,18 @@ H.writeContract('resolutions.json', { schema: 1, resolutions: [], resolutions_di
   assert.equal(status(ctx).phase, st.phase)
 })
 
-test('入力ファイルが stateDir の中にあれば拒む。形の誤りは何も書かず拒む', (t) => {
+test('begin が返す result（stateDir の中）をそのまま ingest に渡せる。形の誤りは何も書かず拒む', (t) => {
   const ctx = setup(t)
-  mkdirSync(ctx.state, { recursive: true })
-  const inner = put(ctx.state, 'r.json', { resolutions: [internal()] })
-  assert.equal(run('ingest', '--state', ctx.state, '--result', inner).code, 2)
+  const b = run('begin', '--state', ctx.state).json
+  assert.equal(b.step, 'resolver')
+  writeFileSync(b.result, JSON.stringify({ resolutions: [internal()] }))
+  const r = run('ingest', '--state', ctx.state, '--result', b.result)
+  assert.equal(r.code, 0, r.err)
+  assert.equal(r.json.step, 'probe')
+})
+
+test('形の誤りは何も書かず拒む', (t) => {
+  const ctx = setup(t)
   assert.equal(ingest(ctx, []).code, 2) // O-T1 の裁定が無い
   assert.equal(ingest(ctx, [{ ...internal(), question: { header: 'h', text: 't', searched: '' } }]).code, 2) // ruling internal は question を持てない
   assert.equal(status(ctx).phase, 'rule')
@@ -229,4 +236,28 @@ test('measured の evidence が開けなければ evidence_not_found（静的）
   ingest(ctx, [r])
   assert.equal(item(ctx, 'RS-1').reason, 'evidence_not_found')
   assert.equal(item(ctx, 'RS-1').fails, 1)
+})
+
+test('同じ論点の有効な裁定が既存にあれば、別 ID の裁定は拒む。覆う裁定（supersedes）があれば通る', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal('RS-1', 'O-T1')])
+  answer(ctx, { 'I-resolution-RS-1': 'insufficient_grounds' })
+  assert.equal(item(ctx, 'RS-1').state, 'failed')
+  const dup = ingest(ctx, [internal('RS-1', 'O-T1'), internal('RS-2', 'O-T1')])
+  assert.equal(dup.code, 2)
+  assert.match(dup.err, /同じ論点/)
+  const ok = ingest(ctx, [{ ...internal('RS-1', 'O-T1') }])
+  assert.equal(ok.code, 0, ok.err)
+})
+
+test('検証を通った裁定に覆われた決定の項目は、次の周で rework を指定されない', (t) => {
+  const ctx = setup(t)
+  ingest(ctx, [internal()])
+  answer(ctx, { 'I-decision-D-1': 'value_as_method', 'I-resolution-RS-1': 'insufficient_grounds' })
+  const ok = ingest(ctx, [internal(), { ...internal('RS-2', 'O-T1'), about: { decision: 'D-1' }, supersedes: ['D-1'] }])
+  assert.equal(ok.code, 0, ok.err)
+  answer(ctx, { 'I-resolution-RS-1': 'insufficient_grounds' }) // RS-2 は合格、RS-1 は再び落ちる
+  const b = run('begin', '--state', ctx.state).json
+  assert.equal(b.step, 'resolver')
+  assert.deepEqual(b.orders.map((x) => x.id), ['RS-1'])
 })

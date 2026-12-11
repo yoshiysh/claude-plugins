@@ -29,7 +29,7 @@ disable-model-invocation: true
 
 ## 手順
 
-CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は終了コード 2 と stderr の理由）。`stateDir` の中のファイルは `--result` に渡せない（拒む）。
+CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は終了コード 2 と stderr の理由）。`init` の入力ファイルは `stateDir` の外に置く（中なら拒む）。`ingest --result` は `begin` が返す `result`（`stateDir` の中）をそのまま渡せる。
 
 1. `init --state <stateDir> [--limit <周の上限>]`。`TRIAGE_STATUS`・`FLOW_STATUS` が complete でなければ拒む。上限の既定は 2（loom の config から渡す）。
 2. `begin --state <stateDir>`。`step` で分かれる。
@@ -37,8 +37,8 @@ CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は�
    - `probe`: 5 へ。問いの束（`SETTLE_QUERY`）は書き済み。
    - `null`: `stop` を読んで終わる（下の「止まったとき」）。
 3. resolver を 1 体起動する（[agents/resolver.md](agents/resolver.md)）。`begin` の出力をそのまま渡し、結果は `begin` が返した `result` のパスに書かせる（`{ "resolutions": [...] }`）。
-4. `ingest --state <stateDir> --result <result のパス>`。結果の形の誤りは何も書かずに拒む（直しの回数に数えない）。通れば `SETTLE_RESOLUTIONS` と問いの束を書き、`step: probe` を返す。指定の無い hold と開けない `measured` の evidence は、検証を待たず不合格に数える。
-5. 問いの束を probe に渡して流す（loom:probe の SKILL.md。束は `query` が指す `probe-query-<束>.json`）。
+4. `ingest --state <stateDir> --result <result のパス>`。結果の形の誤りは何も書かずに拒む（直しの回数に数えない）。通れば `SETTLE_RESOLUTIONS` を書き、`step` で分かれる。`probe` なら問いの束も書き済みで 5 へ。`resolver` なら検証に出す物が無く（束は無い）、2 に戻る。`null` なら `stop` を読んで終わる。指定の無い hold と、`measured` の evidence の不備（開けない・`line`／`quote` が無い・その行に `quote` が無い）は、検証を待たず不合格に数える（`measured` 以外の evidence は静的には照らさず probe が見る）。
+5. `step: probe` のときだけ、問いの束を probe に渡して流す（loom:probe の SKILL.md。束は `query` が指す `probe-query-<束>.json`）。
 6. `absorb --state <stateDir>`。probe の答えを項目の状態に機械的に写し、停止規則を当てる。答えが無いときは拒む（答えを待たず「答え無しの不合格」として数えるなら `--missing true`）。
 7. 2 に戻る。`begin` が `step: null` を返すまで繰り返す。
 
@@ -52,7 +52,7 @@ CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は�
 | `needs_input`（`converted_failed`） | 問いから変換した裁定が検証に落ちた（落ちた回数に猶予は無い） | しない。同上 |
 | `needs_input`（`cycle_limit`） | 周の上限に達してなお、検証を通っていない項目が残る。または回答のあとの再開に使える周が無い | しない。残った項目を人が裁定するか、上限を上げて `init` からやり直す |
 | `needs_input`（`question`） | 検証を通った問いが回答を待つ（`questions` に載る） | する。回答は S9 の `answer` が当てる |
-| 拒否（終了コード 2） | 結果の形の誤り・同じ論点の裁定の重複・`stateDir` の中の入力・束を作ったあとの台帳の変更 | 理由は stderr。呼ぶ側が直して同じコマンドを流す |
+| 拒否（終了コード 2） | 結果の形の誤り・同じ論点の有効な裁定の重複・`init` の入力が `stateDir` の中・束を作ったあとの台帳の変更 | 理由は stderr。呼ぶ側が直して同じコマンドを流す |
 
 周の上限は再試行の数で、初回の波は数えない（上限 2 なら計 3 波）。連続失敗は、合格で 0 に戻る。問いは 2 回落ちると次の周で変換（保持規則か別の問い）を指定される。`undecided`・答え無し・確認の不一致は合格に数えない。
 
@@ -70,5 +70,5 @@ CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は�
 
 | 役 | 指示 | 数 |
 |---|---|---|
-| resolver | [agents/resolver.md](agents/resolver.md) | 周ごとに 1 体（周の上限まで） |
-| probe | loom:probe | 周ごとに 1 束 |
+| resolver | [agents/resolver.md](agents/resolver.md) | 波ごとに最大 1 体（初回＋再試行。上限 2 なら最大 3 体） |
+| probe | loom:probe | 波ごとに最大 1 束（同） |
