@@ -1,8 +1,8 @@
 // 静的な検査器（tests/helpers/loom-inv.mjs）の fixture の表（.agents/skills/ledger/references/api.md「不変条件の静的な検査」、完了の条件 3）。
 // 各項は一時ディレクトリの skillsRoot に作るファイル（skillsRoot からの相対 path → 中身）。当たるべき行は行末の「// ←INV-n」の印で示し、
 // 印の無い項は違反 0 件を期待する。印の注釈は兄弟のスキル名を含まない（注釈の中の名前は拾わないことも同時に照らす）。
-// loom の 15 の名前（loom.md の決定 3 の 11 と決定 9 の issue と、prd-spec 分割の内部スキル triage・flow・settle。draft は作る S で足す）。ledger は兄弟とみなさず、ledger の引数で渡す。
-export const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue', 'triage', 'flow', 'settle']
+// loom の 16 の名前（loom.md の決定 3 の 11 と決定 9 の issue と、prd-spec 分割の内部スキル triage・flow・settle・draft）。ledger は兄弟とみなさず、ledger の引数で渡す。
+export const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue', 'triage', 'flow', 'settle', 'draft']
 export const SIBLINGS = LOOM_NAMES.filter((n) => n !== 'ledger')
 
 // ledger は本物の scripts のうちテストでないファイル（api.mjs・store.mjs など）をテストが一時ディレクトリへ写す（LEDGER_FILES）。

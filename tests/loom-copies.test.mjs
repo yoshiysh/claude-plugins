@@ -9,8 +9,8 @@ import path from 'node:path'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CANON = path.join(ROOT, '.agents', 'skills', 'ledger', 'scripts', 'canon.mjs')
-// loom.md の決定 3 の 11 と決定 9 の issue と、prd-spec 分割の内部スキル triage・flow・settle（S3・S4・S6。draft は作る S で足す）。
-const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue', 'triage', 'flow', 'settle']
+// loom.md の決定 3 の 11 と決定 9 の issue と、prd-spec 分割の内部スキル triage・flow・settle・draft（S3・S4・S6・S7）。
+const LOOM_NAMES = ['loom', 'ledger', 'goal', 'design', 'test', 'implement', 'verify', 'audit', 'probe', 'retro', 'locate', 'issue', 'triage', 'flow', 'settle', 'draft']
 const WAVE = ['// <wave-loop>', '// </wave-loop>']
 const CHECKS = ['// <ledger-checks>', '// </ledger-checks>']
 
