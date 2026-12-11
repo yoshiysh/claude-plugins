@@ -2,6 +2,7 @@
 // 旧 prd-spec.js の resolver 周りの制御（holdOrders・holdFails・cycleKinds・wasQuestion・resolveCycle の再試行）と、doc_check の resolutions の
 // 形の検査の移し先。台帳にも node:fs にも触れない純関数だけを持つ（文字列の照合に要る行の読み出しは呼ぶ側が関数で渡す）。
 import { createHash } from 'node:crypto'
+import { noAdvice } from '../../ledger/scripts/api.mjs'
 
 const sortDeep = (v) => (Array.isArray(v) ? v.map(sortDeep) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v)
 export const canonicalJson = (v) => JSON.stringify(sortDeep(v))
@@ -216,7 +217,9 @@ export function pendingQuestions(items, resolutions) {
   const dead = supersededIds(resolutions)
   return arr(resolutions)
     .filter((r) => r.ruling === 'question' && ok.has(r.id) && r.answer === undefined && !dead.has(r.id))
-    .map((r) => ({ id: r.id, text: r.question.text }))
+    // 裁定の役の出力（resolutions.json の question）には推奨の欄が無く、コードは根拠なしに推奨を作れない。だから noAdvice にして理由を残す暫定
+    // （ledger api.md「問いの推奨（#379）」）。役に 4 欄を出させる変更（SETTLE_RESOLUTION・settle の resolver.md・probe の GUIDES.question）は S9 で決める（prd-spec-split.md の S9 の行）。
+    .map((r) => ({ id: r.id, text: r.question.text, ...noAdvice('裁定の役の出力に推奨の欄が無く、コードは根拠なしに推奨を作れない（候補のどれを採るかは利用者の判断）', `out/settle/resolutions.json の ${r.id}（options・searched）`, '回答が無い間、settle は needs_input で止まったままで、裁定は先へ進まない') }))
 }
 
 // 周の終わりの遷移（設計「settle の周」の表の AfterProbe → Settle）。st は SETTLE_STATUS、failedNow はこの取り込みで落ちた項目の鍵。
