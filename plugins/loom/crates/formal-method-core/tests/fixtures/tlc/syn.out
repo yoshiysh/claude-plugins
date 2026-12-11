@@ -1,0 +1,43 @@
+@!@!@STARTMSG 2262:0 @!@!@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+@!@!@ENDMSG 2262 @!@!@
+@!@!@STARTMSG 2187:0 @!@!@
+Running breadth-first search Model-Checking with fp 76 and seed -7870318654048547969 with 1 worker on 16 cores with 14564MB heap and 64MB offheap memory [pid: 92686] (Mac OS X 27.2.1 aarch64, Eclipse Adoptium 27.0.1.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+@!@!@ENDMSG 2187 @!@!@
+@!@!@STARTMSG 2220:0 @!@!@
+Starting SANY...
+@!@!@ENDMSG 2220 @!@!@
+Parsing file /work/Syn.tla
+***Parse Error***
+Encountered "====" at line 5, column 1 and token "=" 
+
+Residual stack trace follows:
+ExtendableExpr starting at line 5, column 1.
+ExtendableExpr starting at line 4, column 9.
+Expression starting at line 4, column 9.
+Definition starting at line 4, column 1.
+Module body starting at line 3, column 1.
+
+
+Fatal errors while parsing TLA+ spec in file Syn
+
+tla2sany.semantic.AbortException
+*** Abort messages: 1
+
+In module Syn
+
+Could not parse module Syn from file Syn.tla
+
+
+@!@!@STARTMSG 2219:0 @!@!@
+SANY finished.
+@!@!@ENDMSG 2219 @!@!@
+@!@!@STARTMSG 2185:0 @!@!@
+Starting... (2026-12-11 16:29:21)
+@!@!@ENDMSG 2185 @!@!@
+@!@!@STARTMSG 3002:1 @!@!@
+Parsing or semantic analysis failed.
+@!@!@ENDMSG 3002 @!@!@
+@!@!@STARTMSG 2186:0 @!@!@
+Finished in 125ms at (2026-12-11 16:29:21)
+@!@!@ENDMSG 2186 @!@!@

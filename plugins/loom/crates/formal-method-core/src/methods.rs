@@ -60,6 +60,14 @@ struct Selection {
     guarantee: Option<&'static str>,
     reason_code: &'static str,
     advice: Vec<&'static str>,
+    /// 選ばなかった手法と理由（黙って切り替えない記録）。選べたとき、`tla+` が候補だったのに `smt-lib` を選んだ場合などに入る。
+    not_chosen: Vec<NotChosen>,
+}
+
+#[derive(Debug, Serialize)]
+struct NotChosen {
+    formalism: &'static str,
+    reason_code: &'static str,
 }
 
 /// 理由コードごとの手法・保証（表）。選べないコードは `None`。
@@ -70,6 +78,7 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
             Some((FORMALISM_LEAN, GUARANTEE_UNBOUNDED))
         }
         "bound-small-tlc" | "finite-tlc" => Some((FORMALISM_TLA, GUARANTEE_BOUNDED)),
+        "bound-small-smt" | "finite-smt" => Some((FORMALISM_SMT, GUARANTEE_BOUNDED)),
         _ => None,
     }
 }
@@ -100,10 +109,12 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     if p.kind == "quantity_bound" {
         // 素材なしの数量の上界: 小さい構成の検査だけ。最大値の探索は列挙でも二分探索でも行わない
         return if p.state_space == "small" {
-            (
-                "bound-small-tlc",
-                vec!["use-continue", "no-bisection", "no-full-enumeration-max"],
-            )
+            let code = if p.smt_expressible {
+                "bound-small-smt"
+            } else {
+                "bound-small-tlc"
+            };
+            (code, vec!["no-bisection", "no-full-enumeration-max"])
         } else {
             ("bound-needs-certificate", vec![])
         };
@@ -117,7 +128,23 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     } else {
         vec!["check-state-count-first"]
     };
+    // SMT で書ける安全性は z3（有限の展開）で範囲を限って検査する。TLC が無い環境でも止まらず、fm-model が作れるモデルと一致する。
+    // 活性と、SMT で書けない安全性だけが TLC に行く。
+    if p.kind == "safety" && p.smt_expressible {
+        return ("finite-smt", advice);
+    }
     ("finite-tlc", advice)
+}
+
+/// 選ばなかった手法。SMT で書ける性質は、状態機械の網羅（`tla+`）も候補だが、検証器が z3 だけの環境で止まらないよう `smt-lib` を選ぶ。
+fn not_chosen_for(code: &str) -> Vec<NotChosen> {
+    match code {
+        "finite-smt" | "bound-small-smt" => vec![NotChosen {
+            formalism: FORMALISM_TLA,
+            reason_code: "smt-expressible-prefers-smt",
+        }],
+        _ => vec![],
+    }
 }
 
 /// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
@@ -163,6 +190,7 @@ pub fn run_select_method(input: Value) -> Result<Value, InputError> {
             guarantee: method.map(|m| m.1),
             reason_code,
             advice,
+            not_chosen: not_chosen_for(reason_code),
         });
     }
     types::output(&SelectMethodOutput { selections })

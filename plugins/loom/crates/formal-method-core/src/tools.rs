@@ -153,6 +153,11 @@ fn tlc_jar(env: &ToolEnv) -> Result<PathBuf, String> {
     Err("tla2tools.jar が見つからない（TLA2TOOLS か ~/.local/share/tla/tla2tools.jar）".to_string())
 }
 
+/// run-checks が TLC の実行に使う tla2tools.jar（`TLA2TOOLS`、無ければ `~/.local/share/tla/tla2tools.jar`）。
+pub fn tlc_jar_path() -> Result<PathBuf, String> {
+    tlc_jar(&ToolEnv::from_process())
+}
+
 /// `openjdk version "17.0.9" ...` から `17.0.9` を取り出す。取れなければ先頭行をそのまま返す。
 fn parse_java_version(text: &str) -> Option<String> {
     let line = first_line(text)?;
@@ -279,7 +284,7 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
         .collect()
 }
 
-/// run-checks 用。TLC・Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。
+/// run-checks 用。Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。z3・TLC は実行 adapter がある。
 pub fn probe_for_run(adapter: &str) -> AdapterStatus {
     let ids = [adapter.to_string()];
     let mut status = probe(Some(&ids), None)
@@ -292,7 +297,8 @@ pub fn probe_for_run(adapter: &str) -> AdapterStatus {
                 format!("未知の adapter: {adapter}"),
             )
         });
-    if status.available {
+    // TLC は adapter_tlc.rs が実行できる。実行がまだ無いのは Lean だけ（#384）
+    if status.available && adapter != ADAPTER_TLC {
         status.available = false;
         status.unavailable_reason = Some(UnavailableReason {
             code: "adapter_not_implemented",

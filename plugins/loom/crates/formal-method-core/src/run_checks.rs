@@ -14,6 +14,7 @@ use crate::schema;
 use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
 use crate::solver::{
     AdapterRegistry, ExecutionOutcome, ExecutionSpec, PreparedTool, ProcessStats, SolverAdapter,
+    ToolJob,
 };
 use crate::storage::{StateLock, sha256_bytes, write_checked};
 use crate::tools::{self, AdapterStatus, UnavailableReason};
@@ -408,6 +409,146 @@ fn try_reuse_existing(
         .map(String::from)
 }
 
+/// パスの最後の要素から最後の拡張子を除いた名前。cfg と主の .tla の同名の判定に使う。
+fn file_stem(path: &str) -> &str {
+    let f = path.rsplit('/').next().unwrap_or(path);
+    f.rsplit_once('.').map_or(f, |(s, _)| s)
+}
+
+/// `out/models/*.json` の tla+ モデルの性質 `id -> (query_ref, config_ref)`。TLC が読む入力を、`check-model` が照らした値と突き合わせる正本。
+fn load_tla_inputs(state_dir: &Path) -> BTreeMap<String, (String, String)> {
+    let mut map = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(state_dir.join("out").join("models")) else {
+        return map;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let payload = &val["payload"];
+        if payload["formalism"].as_str() != Some("tla+") {
+            continue;
+        }
+        for prop in payload["properties"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(q), Some(c)) = (
+                prop["id"].as_str(),
+                prop["query_ref"].as_str().filter(|q| q.ends_with(".tla")),
+                prop["config_ref"].as_str().filter(|c| c.ends_with(".cfg")),
+            ) {
+                map.insert(id.to_string(), (q.to_string(), c.to_string()));
+            }
+        }
+    }
+    map
+}
+
+/// TLC の検査の `input_refs` が、モデルの契約の `query_ref`・`config_ref` を含み、同名であること。違えば理由を返す。
+fn tlc_inputs_defect(
+    tla: &BTreeMap<String, (String, String)>,
+    target_id: &str,
+    refs: &[String],
+) -> Option<String> {
+    let Some((q, c)) = tla.get(target_id) else {
+        return Some(format!(
+            "性質 {target_id} が out/models の tla+ モデルに無い、または config_ref が無い（TLC の入力を照らせない）"
+        ));
+    };
+    for x in [q, c] {
+        if !refs.contains(x) {
+            return Some(format!(
+                "input_refs にモデルの契約の {x} が無い（check-model が照らしたファイルと違う入力は流さない）"
+            ));
+        }
+    }
+    (file_stem(q) != file_stem(c))
+        .then(|| format!("{c} は {q} と同じ名前でない（TLC は cfg と同名の .tla を主に走らせる）"))
+}
+
+/// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
+/// 入力は計画の `input_refs`（`resolve_input_ref` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
+fn prepare_tlc_job(
+    state_dir: &Path,
+    check_id: &str,
+    input_refs: &[String],
+    jar: &Path,
+) -> Result<ToolJob, String> {
+    let r = prepare_tlc_job_inner(state_dir, check_id, input_refs, jar);
+    if r.is_err() {
+        // 途中で失敗した作業ディレクトリは残さない
+        let _ = fs::remove_dir_all(tlc_work_dir(state_dir, check_id));
+    }
+    r
+}
+
+fn tlc_work_dir(state_dir: &Path, check_id: &str) -> PathBuf {
+    state_dir
+        .join("work")
+        .join("tlc")
+        .join(format!("{check_id}-{}", std::process::id()))
+}
+
+fn prepare_tlc_job_inner(
+    state_dir: &Path,
+    check_id: &str,
+    input_refs: &[String],
+    jar: &Path,
+) -> Result<ToolJob, String> {
+    let work_dir = tlc_work_dir(state_dir, check_id);
+    let _ = fs::remove_dir_all(&work_dir);
+    for sub in ["tmp", "states"] {
+        fs::create_dir_all(work_dir.join(sub))
+            .map_err(|e| format!("TLC の作業ディレクトリを作れない: {e}"))?;
+    }
+    let mut cfgs: Vec<String> = Vec::new();
+    let mut tlas: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for r in input_refs {
+        let src = resolve_input_ref(state_dir, r).map_err(|e| e.line().to_string())?;
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("入力 {r} のファイル名を読めない"))?
+            .to_string();
+        if !seen.insert(name.clone()) {
+            return Err(format!("TLC の入力に同じ名前のファイルが複数ある: {name}"));
+        }
+        fs::copy(&src, work_dir.join(&name))
+            .map_err(|e| format!("入力 {r} を作業ディレクトリへ写せない: {e}"))?;
+        if name.ends_with(".cfg") {
+            cfgs.push(name);
+        } else if name.ends_with(".tla") {
+            tlas.push(name);
+        }
+    }
+    let [config_file] = cfgs.as_slice() else {
+        return Err(format!(
+            "TLC の入力に .cfg がちょうど 1 つ要る（{} 個）",
+            cfgs.len()
+        ));
+    };
+    let stem = file_stem(config_file);
+    let spec_file = match tlas.iter().find(|t| file_stem(t) == stem) {
+        Some(t) => t.clone(),
+        None => {
+            return Err(format!(
+                "TLC の主の .tla を決められない（{config_file} と同じ名前の .tla が無い）"
+            ));
+        }
+    };
+    Ok(ToolJob {
+        jar: jar.to_path_buf(),
+        work_dir,
+        spec_file,
+        config_file: config_file.clone(),
+    })
+}
+
 struct ToolExecCtx<'a> {
     executable: &'a Path,
     adapter: &'a dyn SolverAdapter,
@@ -452,6 +593,7 @@ fn run_counterexample_replay(
                 expected: "sat".to_string(),
                 tool_time_limit_seconds,
                 deadline: ctx.deadline,
+                job: None,
             };
             let replay_out = run_process(ctx.executable, &replay_spec, ctx.adapter, ctx.abort_flag);
             let replay_verdict = classify_check(&replay_out.end).unwrap_or("実行失敗");
@@ -527,6 +669,7 @@ fn run_static_ablation(
             expected: expected.to_string(),
             tool_time_limit_seconds,
             deadline: ctx.deadline,
+            job: None,
         };
         let out = run_process(ctx.executable, &spec, ctx.adapter, ctx.abort_flag);
         let verdict = classify_check(&out.end).unwrap_or("実行失敗");
@@ -547,6 +690,7 @@ fn check_performance_json(
     stats: &ProcessStats,
     adapter: &dyn SolverAdapter,
     static_checks: Option<Value>,
+    extra: Option<Value>,
 ) -> Value {
     let mut obj = json!({
         "elapsed_ms": ms_metric(stats.elapsed_ms),
@@ -558,6 +702,9 @@ fn check_performance_json(
     });
     if let Some(sc) = static_checks {
         obj["static_checks"] = sc;
+    }
+    if let Some(extra) = extra {
+        obj[adapter.id()] = extra;
     }
     obj
 }
@@ -709,6 +856,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut statuses: Vec<AdapterStatus> = Vec::new();
     let mut unavailable: BTreeMap<String, UnavailableReason> = BTreeMap::new();
     let mut prepared: Option<PreparedTool> = None;
+    let mut tlc_tool: Option<(PathBuf, PathBuf)> = None;
     for id in &used {
         let status = if *id == DEFAULT_ADAPTER {
             match adapter.prepare(override_path) {
@@ -722,6 +870,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         } else {
             tools::probe_for_run(id)
         };
+        if *id == crate::methods::ADAPTER_TLC
+            && status.available
+            && let (Some(java), Ok(jar)) = (&status.executable, tools::tlc_jar_path())
+        {
+            tlc_tool = Some((PathBuf::from(java), jar));
+        }
         if let Some(r) = &status.unavailable_reason {
             unavailable.insert(id.to_string(), r.clone());
         }
@@ -746,6 +900,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
     let model_clauses = load_model_clauses(&state_dir)?;
+    let tla_inputs = load_tla_inputs(&state_dir);
     let deadline = parsed
         .budget_seconds
         .map(|s| run_started + Duration::from_millis(usable_budget_ms(s)));
@@ -755,6 +910,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut skipped = Vec::new();
     let mut unavailable_items: Vec<(PlannedCheck, Vec<Value>, UnavailableReason)> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
+    let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, PathBuf)> = BTreeMap::new();
+    let mut tlc_work_dirs: Vec<PathBuf> = Vec::new();
+    let exec_path_z3: PathBuf = prepared
+        .as_ref()
+        .map(|p| p.executable.clone())
+        .unwrap_or_default();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for item in planned {
@@ -796,8 +957,37 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
+        // TLC の入力がモデルの契約と違う（契約に性質が無い場合も含む）検査は、記録の再利用より先に止める。
+        // 指紋に out/models は入らないので、前回の記録は常に消す（古い成功が status・集約に残らないように）。
+        // 検証器があれば skipped、無ければ未実行の経路が新しい記録を書く。
+        let mut tlc_mismatch = false;
+        if item.adapter == crate::methods::ADAPTER_TLC
+            && let Some(reason) = tlc_inputs_defect(
+                &tla_inputs,
+                item.target_id.as_deref().unwrap_or(""),
+                &item.input_refs,
+            )
+        {
+            tlc_mismatch = true;
+            if let Ok(rel) = contract_rel_path("checks", Some(&item.id))
+                && let Err(e) = fs::remove_file(state_dir.join(rel))
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                skipped.push(json!({
+                    "check_id": item.id,
+                    "reason": format!("{reason}（前回の記録を消せない: {e}）"),
+                }));
+                continue;
+            }
+            if !unavailable.contains_key(&item.adapter) {
+                skipped.push(json!({ "check_id": item.id, "reason": reason }));
+                continue;
+            }
+        }
+
         // 新 D4: 指紋一致かつ !force なら再利用
         if !parsed.force
+            && !tlc_mismatch
             && let Some(prev_verdict) = try_reuse_existing(&state_dir, &item.id, &digests)
         {
             precomputed_verdicts.insert(item.id.clone(), prev_verdict);
@@ -822,15 +1012,43 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
+        // TLC は query を標準入力で渡さず、入力のファイルを作業ディレクトリへ写して引数で指す
+        let (job, tool_path) = if item.adapter == crate::methods::ADAPTER_TLC {
+            let Some((java, jar)) = tlc_tool.as_ref() else {
+                skipped.push(json!({
+                    "check_id": item.id,
+                    "reason": "TLC の実行体を解決できない",
+                }));
+                continue;
+            };
+            match prepare_tlc_job(&state_dir, &item.id, &item.input_refs, jar) {
+                Ok(j) => {
+                    tlc_work_dirs.push(j.work_dir.clone());
+                    (Some(j), java.clone())
+                }
+                Err(reason) => {
+                    skipped.push(json!({ "check_id": item.id, "reason": reason }));
+                    continue;
+                }
+            }
+        } else {
+            (None, exec_path_z3.clone())
+        };
+        let is_tlc = job.is_some();
         let spec = ExecutionSpec {
             execution_id: item.id.clone(),
             kind: item.kind.clone(),
-            query: query.clone(),
-            with_model: item.with_model,
+            query: if is_tlc { String::new() } else { query.clone() },
+            with_model: item.with_model && !is_tlc,
             expected: item.expected.clone(),
             tool_time_limit_seconds: item.tool_time_limit_seconds,
             deadline,
+            job,
         };
+        let check_adapter = registry.get(&item.adapter).ok_or_else(|| {
+            InputError::new(format!("{} の adapter が登録されていない", item.adapter))
+        })?;
+        dispatch.insert(item.id.clone(), (check_adapter, tool_path));
         let deps = item.depends_on.clone();
         check_meta_map.insert(item.id.clone(), (item, query, digests));
         to_run.push(ScheduledExecution {
@@ -842,18 +1060,21 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     // 5. 並列スケジューラでソルバ実行
     let checks_started = Instant::now();
     let abort_flag = Arc::new(AtomicBool::new(false));
-    let exec_path = prepared
-        .as_ref()
-        .map(|p| p.executable.clone())
-        .unwrap_or_default();
-    let adapter_ref = Arc::clone(&adapter);
+    let dispatch = Arc::new(dispatch);
+    let dispatch_ref = Arc::clone(&dispatch);
     let outcomes = run_executions(
         to_run,
         parsed.concurrency,
         &precomputed_verdicts,
         Arc::clone(&abort_flag),
-        move |spec, abort| run_process(&exec_path, spec, adapter_ref.as_ref(), abort),
+        move |spec, abort| {
+            let (a, exe) = &dispatch_ref[&spec.execution_id];
+            run_process(exe, spec, a.as_ref(), abort)
+        },
     );
+    for wd in &tlc_work_dirs {
+        let _ = fs::remove_dir_all(wd);
+    }
     let checks_elapsed_ms = checks_started.elapsed().as_millis() as u64;
 
     // 6. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
@@ -876,9 +1097,18 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         };
         let verdict = classify_check(&outcome.end).unwrap_or("実行失敗");
+        let (check_adapter, _) = &dispatch[id];
+        let check_adapter = check_adapter.as_ref();
+        let is_z3 = check_adapter.id() == DEFAULT_ADAPTER;
 
-        // 反例再実行（MODEL_CHECK_KINDS = property / composition）
-        let counterexample = if MODEL_CHECK_KINDS.contains(&planned_item.kind.as_str())
+        // 反例再実行（MODEL_CHECK_KINDS = property / composition）。z3 は証人を再実行で確かめる。TLC はトレースをそのまま写す
+        let counterexample = if !is_z3 {
+            if verdict == "反例" {
+                check_adapter.counterexample(&outcome.stdout)
+            } else {
+                None
+            }
+        } else if MODEL_CHECK_KINDS.contains(&planned_item.kind.as_str())
             && verdict == "反例"
             && planned_item.with_model
         {
@@ -893,7 +1123,18 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         };
 
         // 静的確認（property が成功のときは必ず実施または理由付きで記録）
-        let static_checks = if planned_item.kind == "property" && verdict == "成功" {
+        let static_checks = if !is_z3 {
+            match check_adapter.no_static_check_reason() {
+                Some(reason) if planned_item.kind == "property" && verdict == "成功" => {
+                    Some(json!({
+                        "performed": false,
+                        "reason": reason,
+                        "runs": [],
+                    }))
+                }
+                _ => None,
+            }
+        } else if planned_item.kind == "property" && verdict == "成功" {
             match planned_item
                 .target_id
                 .as_deref()
@@ -924,7 +1165,13 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             evidence_paths.push(format!("out/checks/{id}.stderr.txt"));
         }
 
-        let perf_json = check_performance_json(&outcome.stats, adapter.as_ref(), static_checks);
+        let extra_perf = if is_z3 {
+            None
+        } else {
+            check_adapter.extra_performance(&outcome.stdout)
+        };
+        let perf_json =
+            check_performance_json(&outcome.stats, check_adapter, static_checks, extra_perf);
 
         match (total_cpu_ms, outcome.stats.cpu_time_ms) {
             (Some(acc), Some(v)) => total_cpu_ms = Some(acc.saturating_add(v)),
@@ -944,7 +1191,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             },
             "payload": {
                 "check_id": id,
-                "adapter": adapter.id(),
+                "adapter": check_adapter.id(),
                 "verdict": verdict,
                 "end": outcome.end,
                 "evidence_paths": evidence_paths,
@@ -1099,7 +1346,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         "ok": unavailable.is_empty(),
         "adapter": adapter_label,
         "adapters": statuses,
-        "tool_version": prepared.as_ref().map(|p| p.version.clone()),
+        "tool_version": prepared.as_ref().map(|p| p.version.clone()).or_else(|| {
+            statuses
+                .iter()
+                .find(|st| st.available)
+                .and_then(|st| st.version.clone())
+        }),
         "prepare_error": prepare_error,
         "executed": executed,
         "reused": reused,

@@ -185,6 +185,9 @@ pub struct ModelProperty {
     pub id: String,
     pub source_ids: Vec<String>,
     pub formalizable: bool,
+    /// 性質の手法（`select-method` の結果）。1 モデル 1 手法なので、手法が違う性質は同じ連結成分でも別のモデルに分ける。無ければ `smt-lib`。
+    #[serde(default)]
+    pub formalism: Option<String>,
 }
 
 /// モデルと性質の割り当て（前回の割り当てと出力のモデル）。
@@ -228,6 +231,12 @@ pub struct SkeletonProperty {
     pub id: String,
     pub inventory_property_ids: Vec<String>,
     pub query_ref: String,
+    /// 検査が query のほかに要る補助の `.tla`（EXTENDS 先）。smt-lib は無し。`.cfg` は `config_ref`。検査の `input_refs` に続けて写す。
+    #[serde(default)]
+    pub extra_refs: Vec<String>,
+    /// tla+ の `.cfg`。モデルの性質の `config_ref` と同じ値（check-model が照らしたもの）。検査の `input_refs` に写す。
+    #[serde(default)]
+    pub config_ref: Option<String>,
     pub sanity: Vec<SanityQuery>,
 }
 

@@ -199,7 +199,8 @@
             "properties": {
               "id": { "$ref": "#/$defs/Id" },
               "source_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Id" } },
-              "formalizable": { "type": "boolean" }
+              "formalizable": { "type": "boolean" },
+              "formalism": { "description": "性質の手法（select-method の結果）。1 モデル 1 手法なので、手法が違う性質は別のモデルに分ける。無ければ smt-lib", "$ref": "#/$defs/Formalism" }
             },
             "additionalProperties": false
           }
@@ -259,6 +260,8 @@
                     "id": { "$ref": "#/$defs/Id" },
                     "inventory_property_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Id" } },
                     "query_ref": { "$ref": "#/$defs/Ref" },
+                    "config_ref": { "$ref": "#/$defs/Ref" },
+                    "extra_refs": { "type": "array", "items": { "$ref": "#/$defs/Ref" } },
                     "sanity": {
                       "type": "array",
                       "items": {
@@ -1239,7 +1242,7 @@
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": { "model": { "type": "object" }, "smt_files": { "type": "object" } },
+      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg も入れる（check-model が MODULE 名・cfg の名前を照らす）", "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {
@@ -1258,7 +1261,7 @@
       "description": "derive-graph サブコマンドの入力",
       "type": "object",
       "required": ["models"],
-      "properties": { "models": { "type": "array", "items": {} }, "smt_files": { "type": "object" } },
+      "properties": { "models": { "type": "array", "items": {} }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query を入れる（tla+ の .tla・.cfg は S 式でないので、property 辺は導かれず未確認として残る）", "type": "object" } },
       "additionalProperties": false
     },
     "DeriveGraphOutput": {
@@ -1422,13 +1425,15 @@
         "certificate-smt",
         "certificate-lean",
         "bound-small-tlc",
+        "bound-small-smt",
         "finite-tlc",
+        "finite-smt",
         "bound-needs-certificate",
         "unbounded-needs-certificate"
       ]
     },
     "MethodAdvice": {
-      "enum": ["use-continue", "no-bisection", "no-full-enumeration-max", "check-state-count-first", "check-each-transition", "compose-interval-bounds"]
+      "enum": ["no-bisection", "no-full-enumeration-max", "check-state-count-first", "check-each-transition", "compose-interval-bounds"]
     },
     "UnavailableCode": {
       "enum": ["executable_not_found", "dependency_missing", "version_unreadable", "adapter_not_implemented"]
@@ -1515,14 +1520,27 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["property_id", "formalism", "adapter", "guarantee", "reason_code", "advice"],
+            "required": ["property_id", "formalism", "adapter", "guarantee", "reason_code", "advice", "not_chosen"],
             "properties": {
               "property_id": { "$ref": "#/$defs/Id" },
               "formalism": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Formalism" }] },
               "adapter": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/AdapterId" }] },
               "guarantee": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Guarantee" }] },
               "reason_code": { "$ref": "#/$defs/MethodReasonCode" },
-              "advice": { "type": "array", "items": { "$ref": "#/$defs/MethodAdvice" } }
+              "advice": { "type": "array", "items": { "$ref": "#/$defs/MethodAdvice" } },
+              "not_chosen": {
+                "description": "選ばなかった手法と理由。黙って別の手法に切り替えない記録",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["formalism", "reason_code"],
+                  "properties": {
+                    "formalism": { "$ref": "#/$defs/Formalism" },
+                    "reason_code": { "enum": ["smt-expressible-prefers-smt"] }
+                  },
+                  "additionalProperties": false
+                }
+              }
             },
             "additionalProperties": false
           }

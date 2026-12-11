@@ -24,6 +24,7 @@
 - [結合の禁止と不変条件](#結合の禁止と不変条件)
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
+  - [TLC の実行（#383）](#tlc-の実行383)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -169,16 +170,33 @@ flowchart TD
 - **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
   1. パラメータに対する一般性は、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。
   2. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
-  3. 素材が無く、数量の上界は、小さく有限化できるときだけ `tla+`（範囲を限った検査。`-continue` で上界と到達を 1 回で見る。最大値の二分探索と全状態の列挙での最大値探しはしない）。そうでなければ選べない（`bound-needs-certificate`）。
-  4. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）`tla+`。無界なら選べない（`unbounded-needs-certificate`）。
+  3. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
+  4. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）選べる。安全性で SMT で書けるなら `smt-lib`（`finite-smt`。有限の展開による範囲を限った検査）、書けない安全性と活性は `tla+`（`finite-tlc`）。無界なら選べない（`unbounded-needs-certificate`）。
+  選ばなかった手法は、選定の出力の `not_chosen`（手法と理由コード）に残す。SMT で書ける安全性・数量の上界は `tla+` を `smt-expressible-prefers-smt` で選ばない。TLC が要らず、CI のように検証器が z3 だけの環境でも `未実行` にならないためで、`tla+` の方が向く性質（SMT で書けない）は `tla+` に振る。黙って別の手法に切り替えない（`not_chosen` は `selection[].chosen.reason` に写す）。
   選べない性質は SP-FORMALMETHOD-007 に従い、`excluded_property_ids`・`blocked` に入れて検査を作らず、集約で `no_suitable_tool` として `未実行` にする。理由コードは `selection` に残る（結果へは運ばない）。
 - **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
-- **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。現状 fm-model が作るのは `smt-lib` のモデルだけで、`check-model` も `formalism` を見ない。`tla+`・`lean4` のモデル作成・照合と、手法が違う性質の分割（`partition-models` は `source_ids` だけで分ける）は後続（#383・#384・#385）。選定がモデルの手法と合わない性質は `adapter-mismatch` で計画を止める。
-- **sanity・変異**: z3 の SMT だけで走る。`tlc`・`lean` の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。実行 adapter と併せて後続（#383・#384）で足す。
+- **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。選定（fm-plan）はモデル化（fm-model）より後なので、手法が決まる前にモデルが `smt-lib` に固定されていた（#386 の後退。素材の無い安全性を一律 `tla+` に振りながら、モデルは `smt-lib` だけで、`check-plan` が `adapter-mismatch` で計画全体を止めた）。順序は 2 つの直しで解く。
+  - 表が `smt-lib` を選ぶ範囲を、fm-model が作れるモデルに合わせる（上の 3・4。SMT で書ける安全性・数量の上界）。
+  - `tla+` が要る性質（SMT で書けない安全性・活性・小さい数量の上界。上の 3・4 の表が正本）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
+  `lean4` のモデル作成・照合は後続（#384）。
+- **sanity・変異**: z3 の SMT だけで走る。`tlc`・`lean` の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
 - **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `tlc`・`lean` は `adapter_not_implemented` とする（実行 adapter は #340 の後続）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（実行 adapter は #384。`tlc` は #383 で入った）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
+
+### TLC の実行（#383）
+
+`run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
+
+- **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
+- **コマンド**: `java -XX:+UseParallelGC -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間だけで、状態数は `performance.tlc` に残す。
+- **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする。記録の再利用より先に照らし（指紋に `out/models` は入らない）、食い違う（契約に性質が無い場合も含む）検査は、前回の記録を常に消す。古い成功が `status` や集約に残らないためで、指紋が同じ本物の結果を残す規則（上の「無いときの扱い」）の例外になる。検証器があれば `skipped`、無ければ `未実行` の記録を書く。未解決: 性質が cfg のどの `INVARIANT`・`PROPERTY` に当たるかは機械で照らさない（smt-lib の `:named` 節の役に当たる物が tla+ に無い）。cfg に複数の不変条件を並べると、別の不変条件の違反もその性質の反例になり、性質に当たる名前を落としても `成功` になるので、機械では守れない。fm-review の入力（`.smt2`）と `fidelity` の項目は SMT 前提で、tla+ の照合の手順が無いので、守り手は未対応（fm-review に tla+ の照合を足すかは未決。追跡の issue はまだ無い）。`not_chosen` の `chosen.reason` への写しは `check-plan` で照合しない（理由コードは facts から引き直して照らす）。
+- **分類**（正本は `adapter_tlc.rs` の `classify` と、実物の TLC 2.19 の出力から採った fixture のテスト。ここは要旨）: 終了コードと message の両方を見る。成功は終了コード 0 かつ `2193`。反例は、不変条件・初期状態・時相・action property の違反の message と、それに合う終了コードのときだけ。一致しなければ成功にも反例にもせず、実行失敗（`unreadable_output`・`abnormal_exit`・`判定以外のエラー`）にする。行き止まりは違反として扱わない（宣言した性質の反例でない。cfg に `CHECK_DEADLOCK FALSE` を書く）。
+- **反例**: `counterexample` に `status: "TLC のトレース"`・違反した名前・各状態（番号・ラベル・状態の文）を載せる。z3 のような再実行での確認は無い（TLC が反例を状態遷移として直接出す）。
+- **sanity・節の切り取り**: 無い（SMT の `:named` 節の操作）。成功した `tlc` の性質は `static_checks.performed: false` と理由を記録する。
+- **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。
+- **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
 ## 移行順序と並存戦略
 

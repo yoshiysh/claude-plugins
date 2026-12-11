@@ -22,6 +22,12 @@ struct ModelPropSummary {
     model_id: String,
     inventory_property_ids: Vec<String>,
     query_ref: String,
+    /// query のほかに検査が要る補助の `.tla`。
+    #[serde(default)]
+    extra_refs: Vec<String>,
+    /// モデルの性質の `config_ref`（tla+）。検査の `.cfg` はこれと一致する。
+    #[serde(default)]
+    config_ref: Option<String>,
     #[serde(default)]
     clause_names: Vec<String>,
 }
@@ -395,6 +401,49 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                             None,
                         ));
                     }
+                    if let Some(refs) = c.get("input_refs").and_then(Value::as_array) {
+                        // 照らした cfg と実行する cfg を一致させる。主の .tla は cfg と同じ名前（run-checks の選び方）
+                        if let Some(cfg) = &mp.config_ref {
+                            if !refs.iter().any(|r| r.as_str() == Some(cfg.as_str())) {
+                                out.push(defect(
+                                    "reference",
+                                    format!("input-config:{cid}"),
+                                    format!("検査 {cid} の input_refs に性質 {tid} の config_ref {cfg} が無い"),
+                                    Some(cid),
+                                    None,
+                                ));
+                            }
+                            let stem = |s: &str| {
+                                let f = s.rsplit('/').next().unwrap_or(s);
+                                f.rsplit_once('.').map_or(f, |(a, _)| a).to_string()
+                            };
+                            if stem(cfg) != stem(&mp.query_ref) {
+                                out.push(defect(
+                                    "reference",
+                                    format!("tlc-main:{cid}"),
+                                    format!(
+                                        "性質 {tid} の config_ref {cfg} は query_ref {} と同じ名前でない（TLC は cfg と同名の .tla を主に走らせる）",
+                                        mp.query_ref
+                                    ),
+                                    Some(cid),
+                                    None,
+                                ));
+                            }
+                        }
+                        for x in &mp.extra_refs {
+                            if !refs.iter().any(|r| r.as_str() == Some(x.as_str())) {
+                                out.push(defect(
+                                    "reference",
+                                    format!("input-extra:{cid}:{x}"),
+                                    format!(
+                                        "検査 {cid} の input_refs に性質 {tid} の入力 {x} が無い"
+                                    ),
+                                    Some(cid),
+                                    None,
+                                ));
+                            }
+                        }
+                    }
                     if let Some(refs) = c.get("input_refs").and_then(Value::as_array)
                         && !refs
                             .iter()
@@ -484,6 +533,34 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 }
             }
         }
+        // TLC の入力は .cfg がちょうど 1 つ（run-checks が作業ディレクトリへ写して引数で指す）
+        if adapter == crate::methods::ADAPTER_TLC {
+            // 照らした cfg の値はモデルの性質の config_ref。無いと cfg の一致を照らせない
+            if mps.get(tid).is_none_or(|mp| mp.config_ref.is_none()) {
+                out.push(defect(
+                    "reference",
+                    format!("tlc-config-missing:{cid}"),
+                    format!("TLC の検査 {cid} の性質 {tid} に models[].config_ref が無い（cfg の一致を照らせない）"),
+                    Some(cid),
+                    None,
+                ));
+            }
+            let cfgs = refs
+                .iter()
+                .filter(|r| r.as_str().is_some_and(|s| s.ends_with(".cfg")))
+                .count();
+            if cfgs != 1 {
+                out.push(defect(
+                    "reference",
+                    format!("tlc-input:{cid}"),
+                    format!(
+                        "TLC の検査 {cid} の input_refs に .cfg がちょうど 1 つ要る（{cfgs} 個）"
+                    ),
+                    Some(cid),
+                    None,
+                ));
+            }
+        }
         // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Lean の入力は別の道具が読む）
         if adapter == Z3_ID {
             check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
@@ -501,7 +578,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
         ));
     }
 
-    // sanity と変異は z3 の SMT だけで実行する。tlc・lean の性質には置けない（実行 adapter とともに #383・#384 で足す）
+    // sanity と変異は z3 の SMT だけで実行する。tlc・lean の性質には置けない（TLC 向けの変異は #385、lean は #384）
     let non_z3_targets: BTreeSet<&str> = checks
         .iter()
         .filter(|c| {

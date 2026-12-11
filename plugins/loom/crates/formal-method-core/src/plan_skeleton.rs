@@ -202,7 +202,10 @@ fn property_check(m: &SkeletonModel, p: &SkeletonProperty, t: &PlanTarget) -> Pl
         kind: KIND_PROPERTY.to_string(),
         target_id: p.id.clone(),
         model_id: m.model_id.clone(),
-        input_refs: vec![p.query_ref.clone()],
+        input_refs: std::iter::once(p.query_ref.clone())
+            .chain(p.config_ref.iter().cloned())
+            .chain(p.extra_refs.iter().cloned())
+            .collect(),
         expected: EXPECTED.to_string(),
         assumptions: t.assumptions.clone(),
         scope: t.scope.clone(),
