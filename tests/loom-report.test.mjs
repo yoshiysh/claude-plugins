@@ -139,7 +139,7 @@ test('推奨を持たない子の問いは、子が書いた理由つきの「�
 
 test('推奨の欄を欠いた子の問いは、報告が作り話の推奨なしに落とさず、止まる（#379。旧い台帳は拒む）', () => {
   const mk = (q) => ({ stop: 'needs_input', reasons: [], halted_skill: haltedDesign, questions: [q] })
-  assert.throws(() => buildReport(L0(), snapWith(), mk({ id: 'Q1', text: '旧い形' })), /Q1.*推奨の欄/)
+  assert.throws(() => buildReport(L0(), snapWith(), mk({ id: 'Q1', text: '旧い形' })), (e) => e.name === 'LedgerError' && /Q1.*推奨の欄/.test(e.message), 'LedgerError（CLI の終了コード 2）で止まる')
   for (const k of ['recommendation', 'has_recommendation', 'evidence', 'risk']) {
     const { [k]: _drop, ...rest } = withAdvice({ id: 'Q1', text: 't' }, REC)
     assert.throws(() => buildReport(L0(), snapWith(), mk(rest)), /Q1/, `${k} を欠いても通った`)

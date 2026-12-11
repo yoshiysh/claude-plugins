@@ -111,9 +111,15 @@ export const filled = (kind, p) => {
 }
 
 
-// loom 自身の status の questions の 1 項（L.human の { id, reason, text }）。報告の項と同じ表から、推奨の 4 欄を出す。
-export function humanQuestion(h) {
+export const LOOM_STATUS_PATH = 'out/loom/status.json'
+// loom 自身の項目（L.human の { id, reason, text }）から報告の項を作る。報告（loom-report）と status の questions（humanQuestion）が同じ組み立てを使う。
+export function humanAction(h, statusPath, extra = {}) {
+  // 接頭辞の無い id は retro の human（集めた出来事の id。形は一定でない）。子の問いは halted_skill のある所で別に作る。
   const kind = idKind(h.id) || 'retro'
-  const f = filled(kind, { id: h.id, evidence: `out/loom/status.json: ${h.reason ? `${h.reason}: ` : ''}${h.text}` })
+  return filled(kind, { id: h.id, evidence: `${statusPath}: ${h.reason ? `${h.reason}: ` : ''}${h.text}`, ...extra })
+}
+// loom 自身の status の questions の 1 項。報告の項（humanAction）から推奨の 4 欄を取り出す。
+export function humanQuestion(h) {
+  const f = humanAction(h, LOOM_STATUS_PATH)
   return { id: h.id, text: h.reason ? `${h.reason}: ${h.text}` : h.text, recommendation: f.recommendation, has_recommendation: f.has_recommendation, evidence: f.evidence, risk: f.risk }
 }

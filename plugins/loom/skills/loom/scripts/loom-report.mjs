@@ -1,7 +1,7 @@
 // loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
-import { adviceProblems, numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
-import { ACTION_ADVICE, filled, idKind } from './loom-advice.mjs'
+import { LedgerError, adviceOf, adviceProblems, numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
+import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes, skippedAudits } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
@@ -30,11 +30,11 @@ const BLOCKED_COMMON = { risk: 'やり直すと、この stateDir の成果は�
 
 // 子スキルの問い。推奨・根拠・リスクは問いを出した役かスキルが書いたものをそのまま写す（作らない）。欠いた問いは契約違反なので止める
 // （子の status は ledger のスキーマが先に拒むので、ここへ来るのは契約を飛ばして呼んだときだけ）。
-const CHILD_FIELDS = ['recommendation', 'has_recommendation', 'evidence', 'risk']
 function childAction(q, h) {
-  const miss = CHILD_FIELDS.filter((k) => !Object.hasOwn(q, k))
-  const bad = miss.length ? [`推奨の欄が無い: ${miss.join('・')}`] : adviceProblems(q)
-  if (bad.length) throw new Error(`子スキル ${h.skill} の問い ${q.id} が推奨の欄の契約を破っている（${bad.join(' / ')}）。旧い台帳は拒む（新しい stateDir でやり直す）`)
+  let f
+  try { f = adviceOf(q) } catch (e) { throw new LedgerError(`子スキル ${h.skill} の問い ${q.id}: ${e.message}。旧い台帳は拒む（新しい stateDir でやり直す）`) } // 欄を欠く問いは LedgerError（旧い台帳は拒む）
+  const bad = adviceProblems(f)
+  if (bad.length) throw new LedgerError(`子スキル ${h.skill} の問い ${q.id} が推奨の欄の契約を破っている（${bad.join(' / ')}）。旧い台帳は拒む（新しい stateDir でやり直す）`)
   const a = ACTION_ADVICE.child
   return {
     id: q.id,
@@ -50,20 +50,13 @@ function childAction(q, h) {
   }
 }
 
-// loom 自身の項目（L.human の { id, reason, text }）から。
-function humanAction(h, statusPath, extra = {}) {
-  // 接頭辞の無い id は retro の human（集めた出来事の id。形は一定でない）。子の問いは halted_skill のある所で別に作る。
-  const kind = idKind(h.id) || 'retro'
-  return filled(kind, { id: h.id, evidence: `${statusPath}: ${h.reason ? `${h.reason}: ` : ''}${h.text}`, ...extra })
-}
-
 function limitAction(d, L, snap) {
   const used = d.agents_total
   const h = d.halted_skill
   return filled('limit', {
     id: 'limit',
     ask: h ? `スキル ${h.skill} の上限に達した。上限を上げて続けるか、ここで打ち切るか` : undefined,
-    evidence: h ? `${h.status_path}: ${arr(h.reasons).join('。')}` : `out/loom/status.json: agents_total ${used} / max_agents_total ${L.config.max_agents_total}（周 ${L.cycle} / ${cycleLimit(L)}）`,
+    evidence: h ? `${h.status_path}: ${arr(h.reasons).join('。')}` : `${LOOM_STATUS_PATH}: agents_total ${used} / max_agents_total ${L.config.max_agents_total}（周 ${L.cycle} / ${cycleLimit(L)}）`,
   })
 }
 
@@ -148,7 +141,7 @@ const HEADLINE = {
 // d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
-  const statusPath = 'out/loom/status.json'
+  const statusPath = LOOM_STATUS_PATH
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
   let actions = []
   if (stop === 'needs_input') {

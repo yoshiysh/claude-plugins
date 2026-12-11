@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, advice, adviceOf, canon, lineOf, noAdvice, roleAdvice, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -195,7 +195,7 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 }
 
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
-const REWORK_LIMIT_ADVICE = noAdvice('差し戻しを続ける費用と、直らず残る欠陥の重さの比べは利用者の判断', 'out/design/status.json の events と問いの文（差し戻しの原因）')
+const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
 export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [] }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
@@ -347,7 +347,7 @@ export function applyExperimentResults(L, results) {
 
 export function questionsOf(L) {
   const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）`, ...adviceOf(h) }))
-  const attempts = (what) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で補足して試行を戻す`, 'out/design/status.json の events（rejected_output）', '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
+  const attempts = (what) => attemptsAdvice(what, 'out/design/status.json')
   if (L.need_arch && (L.arch_tries || 0) >= MAX_ATTEMPTS) {
     qs.push({ id: 'attempts:arch', text: '方式設計が試行上限に達した。answer で方針を補足して再開する', ...attempts('方針') })
   }

@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { CRITERION_KINDS, advice, canon, noAdvice, workflowSource } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, attemptsAdvice, canon, noAdvice, workflowSource } from '../../ledger/scripts/api.mjs'
 
 // 照合の正本は Workflow source の <checks> 区間の 1 か所で、ここはそれを読み込んで使う（写しを持たない）。置き場は公開の前後で変わるので workflowSource で探す。
 const SRC = readFileSync(workflowSource('goal-run.js', import.meta.url), 'utf8')
@@ -177,5 +177,5 @@ export function ledgerProblems(L) {
 export const attemptsQuestion = () => ({
   id: 'attempts:goal',
   text: '照合役の提出が照合に落ち続けた。入力を確かめて answer --id attempts:goal --text で試行を戻すと、照合をやり直す',
-  ...advice('落ちた理由（出来事 rejected_output）を確かめ、入力の引用か path を直してから answer で試行を戻す', 'out/goal/status.json の events（rejected_output）', '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える'),
+  ...attemptsAdvice('入力の引用か path', 'out/goal/status.json'),
 })

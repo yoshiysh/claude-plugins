@@ -60,6 +60,10 @@ const NO_ADVICE_RE = /^推奨なし（.+）$/s
 const UNKNOWN_RISK = '不明'
 export const advice = (recommendation, evidence, risk) => ({ recommendation, has_recommendation: true, evidence, risk })
 export const noAdvice = (reason, evidence, risk = UNKNOWN_RISK) => ({ recommendation: `推奨なし（${reason}）`, has_recommendation: false, evidence, risk })
+// 試行の上限に達した問いの助言（#379）。落ちた理由を出来事で確かめ、直してから answer で試行を戻す。what は「直すもの」、statusRef は出来事の置き場。
+export const attemptsAdvice = (what, statusRef) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で補足して試行を戻す`, `${statusRef} の events（rejected_output）`, '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
+// 差し戻しの上限の問いの助言（#379）。続ける費用と残る欠陥の重さの比べは利用者の判断なので推奨を作らない。
+export const reworkLimitAdvice = (statusRef) => noAdvice('差し戻しを続ける費用と、直らず残る欠陥の重さの比べは利用者の判断', `${statusRef} の events と問いの文（差し戻しの原因）`)
 const filled = (x) => typeof x === 'string' && x.trim().length > 0
 // 1 つの問い（4 欄が揃っているもの）の整合。推奨を持つなら根拠とリスクを示せること、持たないなら理由を持つこと。
 export function adviceProblems(q) {
@@ -87,10 +91,11 @@ export function roleAdvice(a, options = []) {
   if (['recommendation', 'evidence', 'risk'].some((k) => typeof a[k] !== 'string')) return bad('recommendation・evidence・risk のどれかが文字列でない')
   if (a.has_recommendation && !(Array.isArray(options) && options.length)) return bad('推奨を持つのに options が空か無い（選べる物が無い問いに推奨は持てない）')
   if (a.has_recommendation && !options.includes(a.recommendation)) return bad(`推奨が options のどれとも一致しない: ${a.recommendation}`)
-  if (!a.has_recommendation && /^推奨なし[（(]\s*[）)]$/.test(a.recommendation.trim())) return bad('推奨なしの理由が空')
+  const wrapped = a.has_recommendation ? null : /^推奨なし[（(](.*)[）)]$/s.exec(a.recommendation.trim())
+  if (wrapped && !wrapped[1].trim()) return bad('推奨なしの理由が空')
   const out = a.has_recommendation
     ? advice(a.recommendation, a.evidence, a.risk)
-    : { recommendation: NO_ADVICE_RE.test(a.recommendation.trim()) ? a.recommendation.trim() : `推奨なし（${a.recommendation.trim()}）`, has_recommendation: false, evidence: a.evidence, risk: a.risk }
+    : { recommendation: `推奨なし（${(wrapped ? wrapped[1] : a.recommendation).trim()}）`, has_recommendation: false, evidence: a.evidence, risk: a.risk }
   const problems = adviceProblems(out)
   return { advice: problems.length ? null : out, problems }
 }

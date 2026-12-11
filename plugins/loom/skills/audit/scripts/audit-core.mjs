@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, advice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
+  AUDIT_LAYERS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
@@ -1052,7 +1052,6 @@ const planQuestionAdvice = (q) => {
   return r.advice
 }
 // コードが組む問いの助言。上の層の判断と検証不能の受け入れ・計画の欠陥の扱いは利用者の判断で、推奨を作らない。試行上限は落ちた理由を確かめて試行を戻す。
-const attemptsAdvice = (what) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で試行を戻す`, 'out/audit/ の status の events（rejected_output）', '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
 const STATUS_REF = 'out/audit/ の status の問い'
 
 export function decide(L) {
@@ -1073,10 +1072,10 @@ export function decide(L) {
     return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）`, ...noAdvice('計画の欠陥が巡を重ねても消えなかった。計画を受け入れるか目標を直すかは利用者の判断', STATUS_REF) })) }
   }
   if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && needPlan(L)) {
-    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）') }] }
+    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）', 'out/audit/ の status') }] }
   }
   if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
-    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義') }] }
+    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義', 'out/audit/ の status') }] }
   }
   if (planWanted(L) || openPlanDefects.length || L.plan_replan) return { step: 'plan' }
   if (L.plan) {
