@@ -1,6 +1,6 @@
 # fm-tool-dispatch の形式モデル
 
-fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当て、準備できない検証器の検査を `未実行` と理由で記録して止まる流れの形式モデル（#340）。設計は [検証の分割の設計「手法の選定と検証器の発見（#340）」](../../../docs/design/verification-split.md)。
+fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当て、準備できない検証器の検査を `未実行` と理由で記録して止まる流れの形式モデル（#340）。#383 で tlc の実行（道具の終わり方の分類と検査ごとの時間の上限）を足した。設計は [検証の分割の設計「手法の選定と検証器の発見（#340）」](../../../docs/design/verification-split.md)。
 
 | ファイル | 中身 |
 |---|---|
@@ -12,7 +12,7 @@ fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当�
 TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.sh
 ```
 
-`make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。TLA+ の文字列は ASCII しか書けないので、判定は `ok`・`unrun`・`failed`、状態は `complete`・`stopped`、性質は `verified`・`unconfirmed` と書く。
+`make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。TLA+ の文字列は ASCII しか書けないので、判定は `ok`・`unrun`・`failed`・`cex`・`timeout`、状態は `complete`・`stopped`、性質は `verified`・`unconfirmed` と書く。
 
 ## 不変条件と変異
 
@@ -25,10 +25,15 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 | `UnavailHasReason` | 準備できなかった検査は理由コードを持つ | `noreason` |
 | `UnavailStops` | 準備できなかった検査があれば状態は `停止` | `nounrunnable` |
 | `UnavailNotVerified` | 準備できなかった検査があれば性質は `検証済み` にならない | `unrunverified` |
+| `GarbledNotOk` | 道具が読めない出力（終了コードと message が合わない）を返した検査は成功にしない（#383） | `garbledok` |
+| `NotOkStops` | 成功でない性質（反例・実行失敗・時間切れ・飛ばした検査）があれば、状態は停止（SP-FORMALMETHOD-015） | `nofailstop` |
+| `SkipNoVerdict` | 入力を準備できずに飛ばした検査（記録なし）は判定を持たない | `skipok` |
+| `LimitNotOk` | 検査ごとの時間の上限に達した検査は成功にしない（#383） | `limitok` |
 
-証人 `W_*` は、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器が未実行になる道があることを示す。
+証人 `W_*` は、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
 
 ## 探索の範囲とモデルの外
 
-- 検査は 3 つ、adapter は `z3`・`tlc`・`lean`、各 adapter の見つかる・見つからないと検査ごとの計画 adapter の全ての組。実行 adapter があるのは `z3` だけ。性質は 1 つで、3 つの検査の全てに依存する。
+- 検査は 3 つ、adapter は `z3`・`tlc`・`lean`、各 adapter の見つかる・見つからないと検査ごとの計画 adapter の全ての組。実行 adapter があるのは `z3` と `tlc`（`lean` は #384）。道具の終わり方は 4 通り（正常・違反・読めない出力・時間切れ）を検査ごとに選ぶ。性質は 1 つで、3 つの検査の全てに依存する。
+- 飛ばした検査（`skipped`）は、実行できると判定した後に TLC の入力を準備・照合できなかった検査（`.cfg` が無い、入力がモデルの契約の `query_ref`・`config_ref` と違う、契約に性質が無いなど）で、`out/checks/<id>.json` を書かず `run-checks` の `skipped` に理由を残す。判定は付かない（`Skip`・`NotOkStops`）。記録の無い検査を性質の判定へどう入れるかは `aggregate` に渡す `check_verdicts` を作る呼び出し側の導出で、モデルの外（`has_unrunnable` と同じ扱い）。
 - モデルの外（テストは `plugins/loom/crates/formal-method-core/` の `tests/` と `src/`）: 検証器の探し方（`PATH`・`TLA2TOOLS`・`ELAN_HOME` の順と理由コードの種類。`tool_probe.rs`）、未実行の記録が再利用されないことと、`force` が本物の結果を消さないこと（`tool_unavailable.rs`）、`has_unrunnable` を呼び出し側が `unavailable_reason` から立てること（fm-run の SKILL の手順。`tool_unavailable.rs` は `aggregate` に真を渡したときの `停止` だけを確かめ、導出は確かめない）、sanity と変異が z3 だけで走ること（`check-plan` が `tlc`・`lean` の性質への配置を欠陥にする。`method_plan.rs`）、`max_checks`・`budget_seconds` による打ち切り、依存する検査の連鎖、判定の 6 値の優先順（`verdict.rs`）。

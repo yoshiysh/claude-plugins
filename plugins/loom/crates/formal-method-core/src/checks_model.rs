@@ -33,6 +33,29 @@ fn dedup_preserve_order(xs: &[String]) -> Vec<String> {
     out
 }
 
+/// 性質に残した選定の事実（`facts`）から表で引いた手法が、モデルの手法と違えば欠陥にする。
+/// 選定（fm-plan）がモデル化（fm-model）より後で、手法がモデルに黙って食い違うのを、計画の前に見つける。
+fn facts_formalism_defect(pid: &str, p: &Value, formalism: &str, out: &mut Vec<Value>) {
+    let Some(f) = p.get("facts").filter(|f| f.is_object()) else {
+        return;
+    };
+    let get = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("");
+    let Some(smt) = f.get("smt_expressible").and_then(Value::as_bool) else {
+        return;
+    };
+    let (kind, space, cert) = (get("kind"), get("state_space"), get("certificate"));
+    let code = crate::methods::reason_for(kind, space, cert, smt);
+    if let Some((want, _)) = crate::methods::method_of(code)
+        && want != formalism
+    {
+        out.push(defect(
+            "other",
+            format!("formalism-mismatch:{pid}"),
+            format!("性質 {pid} の事実からは手法が {want}（{code}）だが、モデルは {formalism}"),
+        ));
+    }
+}
+
 /// `check-model` サブコマンド。
 pub fn run_check_model(input: Value) -> Result<Value, InputError> {
     let parsed: CheckModelInput = types::parse(input)?;
@@ -251,8 +274,29 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
 
     if let Some(props) = model.get("properties").and_then(Value::as_array) {
         let mut prop_ids = BTreeSet::new();
+        let formalism = model
+            .get("formalism")
+            .and_then(Value::as_str)
+            .unwrap_or(crate::methods::FORMALISM_SMT);
         for p in props {
             let pid = p["id"].as_str().unwrap_or("");
+            facts_formalism_defect(pid, p, formalism, &mut out);
+            if formalism == crate::methods::FORMALISM_TLA {
+                // tla+ のモデルに SMT の構文・節の照合は当てない
+                if !prop_ids.insert(pid.to_string()) {
+                    out.push(defect(
+                        "other",
+                        format!("model-prop-dup:{pid}"),
+                        format!("モデルの性質 id {pid} が重なる"),
+                    ));
+                }
+                crate::checks_tla::check_property(pid, p, &parsed.smt_files, &mut out);
+                continue;
+            }
+            if formalism != crate::methods::FORMALISM_SMT {
+                // lean4 のモデルの照合は #384
+                continue;
+            }
             if !prop_ids.insert(pid.to_string()) {
                 out.push(defect(
                     "other",

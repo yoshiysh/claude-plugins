@@ -1,0 +1,25 @@
+@!@!@STARTMSG 2262:0 @!@!@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+@!@!@ENDMSG 2262 @!@!@
+@!@!@STARTMSG 2187:0 @!@!@
+Running breadth-first search Model-Checking with fp 0 and seed 6024929162249373600 with 1 worker on 16 cores with 14564MB heap and 64MB offheap memory [pid: 92483] (Mac OS X 27.2.1 aarch64, Eclipse Adoptium 27.0.1.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+@!@!@ENDMSG 2187 @!@!@
+@!@!@STARTMSG 2220:0 @!@!@
+Starting SANY...
+@!@!@ENDMSG 2220 @!@!@
+Parsing file /work/Asm.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Asm
+@!@!@STARTMSG 2219:0 @!@!@
+SANY finished.
+@!@!@ENDMSG 2219 @!@!@
+@!@!@STARTMSG 2185:0 @!@!@
+Starting... (2026-12-11 16:29:20)
+@!@!@ENDMSG 2185 @!@!@
+@!@!@STARTMSG 2104:1 @!@!@
+Assumption line 3, col 8 to line 3, col 12 of module Asm is false.
+@!@!@ENDMSG 2104 @!@!@
+@!@!@STARTMSG 2186:0 @!@!@
+Finished in 262ms at (2026-12-11 16:29:20)
+@!@!@ENDMSG 2186 @!@!@

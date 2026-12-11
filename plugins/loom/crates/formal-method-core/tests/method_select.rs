@@ -57,6 +57,33 @@ fn state_machine_safety_and_liveness_go_to_tlc_when_finite() {
     }
 }
 
+/// #383: SMT で書ける安全性・数量の上界は z3（TLC が無い環境でも止まらない）。`tla+` を選ばなかったことは `not_chosen` に残る。
+#[test]
+fn smt_expressible_safety_and_small_bounds_go_to_z3_and_record_the_unchosen_method() {
+    for (kind, size, code) in [
+        ("safety", "small", "finite-smt"),
+        ("safety", "large", "finite-smt"),
+        ("quantity_bound", "small", "bound-small-smt"),
+    ] {
+        let s = pick(kind, size, "none", true);
+        assert_eq!(s["formalism"], json!("smt-lib"), "{kind} {size}");
+        assert_eq!(s["adapter"], json!("z3"));
+        assert_eq!(s["guarantee"], json!("範囲を限った検査"));
+        assert_eq!(s["reason_code"], json!(code));
+        assert_eq!(
+            s["not_chosen"],
+            json!([{ "formalism": "tla+", "reason_code": "smt-expressible-prefers-smt" }])
+        );
+    }
+    // 活性は SMT で書けるとされても TLC（時相の性質は状態の列挙で見る）
+    let s = pick("liveness", "small", "none", true);
+    assert_eq!(s["adapter"], json!("tlc"));
+    assert_eq!(s["not_chosen"], json!([]));
+    // TLC が要る性質は not_chosen が空
+    let s = pick("safety", "small", "none", false);
+    assert_eq!(s["not_chosen"], json!([]));
+}
+
 #[test]
 fn quantity_bound_without_certificate_never_searches_the_maximum_by_enumeration() {
     // 数量の上界で素材が無いとき: 小さい構成だけ TLC。最大値の二分探索・全列挙での最大値探しは助言で禁じる
@@ -69,7 +96,7 @@ fn quantity_bound_without_certificate_never_searches_the_maximum_by_enumeration(
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    for a in ["use-continue", "no-bisection", "no-full-enumeration-max"] {
+    for a in ["no-bisection", "no-full-enumeration-max"] {
         assert!(advice.contains(&a), "{a} が無い: {advice:?}");
     }
     // 大きい・有限化できない・不明は、素材が要る。選べないときは null（未実行の理由）
@@ -160,11 +187,23 @@ fn every_combination_is_consistent_with_the_invariants() {
             | (None, None) => {}
             other => panic!("写像に合わない {other:?} {p:?}"),
         }
-        // TLC の保証は範囲を限った検査。それ以外は無界の証明
+        // 素材なしの有限化した検査（tla+・finite-smt・bound-small-smt）の保証は範囲を限った検査。それ以外は無界の証明
+        let bounded = matches!(
+            s["reason_code"].as_str(),
+            Some("finite-smt" | "bound-small-smt")
+        );
         match formalism {
             Some("tla+") => assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}"),
+            Some(_) if bounded => assert_eq!(guarantee, Some("範囲を限った検査"), "{p:?}"),
             Some(_) => assert_eq!(guarantee, Some("無界の証明"), "{p:?}"),
             None => {}
+        }
+        // SMT で書けない性質を z3 に流さず、書ける安全性・数量の上界は選ばなかった tla+ を残す
+        if bounded {
+            assert!(
+                s["not_chosen"].as_array().is_some_and(|a| a.len() == 1),
+                "{p:?}"
+            );
         }
         // 有限化できない状態空間を TLC に流さない
         if size == "unbounded" {
@@ -189,10 +228,16 @@ fn every_combination_is_consistent_with_the_invariants() {
             .iter()
             .any(|a| a == "no-bisection")
         {
-            assert_eq!(s["reason_code"], json!("bound-small-tlc"), "{p:?}");
+            assert!(
+                matches!(
+                    s["reason_code"].as_str(),
+                    Some("bound-small-tlc" | "bound-small-smt")
+                ),
+                "{p:?}"
+            );
         }
         // 保証の強さの理由: 無界の証明は素材か一般性が根拠
-        if guarantee == Some("無界の証明") {
+        if guarantee == Some("無界の証明") && !bounded {
             assert!(cert != "none" || kind == "parametric_generality", "{p:?}");
         }
     }

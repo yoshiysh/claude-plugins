@@ -17,7 +17,7 @@ pub fn run(input: Value) -> Result<Value, InputError> {
     check_previous(&input.previous)?;
     let mut properties = input.properties;
     properties.sort_by(|a, b| cmp_ids(&a.id, &b.id));
-    let components = components(&properties);
+    let components = split_by_formalism(&properties, components(&properties));
     let (formal, nonformal) = split_formal(&properties, &components);
     let ids = assign_ids(&formal, &input.previous);
     let models = build_models(formal, nonformal, ids);
@@ -31,6 +31,14 @@ fn error(message: String) -> InputError {
 fn check_properties(properties: &[ModelProperty]) -> Result<(), InputError> {
     let mut seen = BTreeSet::new();
     for p in properties {
+        if let Some(f) = &p.formalism
+            && crate::methods::adapter_for_formalism(f).is_none()
+        {
+            return Err(error(format!(
+                "性質 {} の formalism {f} が閉集合の外",
+                p.id
+            )));
+        }
         if p.source_ids.is_empty() {
             return Err(error(format!("性質 {} の source_ids が空", p.id)));
         }
@@ -79,6 +87,27 @@ fn components(properties: &[ModelProperty]) -> Vec<Vec<usize>> {
         groups.entry(root).or_default().push(i);
     }
     let mut out: Vec<Vec<usize>> = groups.into_values().collect();
+    out.sort_by_key(|c| c[0]);
+    out
+}
+
+/// 1 モデル 1 手法: 連結成分を性質の手法ごとに分ける。手法が無い性質は `smt-lib`。
+/// 手法が 1 種類だけなら成分は変わらない（従来のモデルの割り当てと一致する）。
+fn split_by_formalism(properties: &[ModelProperty], comps: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let key = |i: usize| {
+        properties[i]
+            .formalism
+            .as_deref()
+            .unwrap_or(crate::methods::FORMALISM_SMT)
+    };
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for c in comps {
+        let mut by: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for i in c {
+            by.entry(key(i)).or_default().push(i);
+        }
+        out.extend(by.into_values());
+    }
     out.sort_by_key(|c| c[0]);
     out
 }

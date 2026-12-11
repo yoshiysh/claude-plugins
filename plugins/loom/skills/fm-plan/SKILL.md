@@ -38,10 +38,10 @@ disable-model-invocation: true
 1. `out/inventory.json`・`out/models/*.json`・`out/mapping.json`・`out/partitions.json` を読む（前段の作業記録は読まない）。
 2. 形式化できる必要な性質（問い依存を除く）ごとに `selection` を設計する。
    - 性質の事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）を判断し、`select-method` に渡して手法・`adapter`・理由コードを得る。表を役が上書きしない。`selection[]` には判断した事実を `facts` に、結果を `chosen`（`tool` は `adapter`、`formalism`・`guarantee`・`reason_code`・`reason`＝なぜその手法・検証器か。助言は `reason` に含める）に写す。`check-plan` が `facts` から表で引き直した理由コードと `reason_code` が違えば欠陥にする。
-   - モデルの `formalism` は現状 `smt-lib`（fm-model）で、検査の adapter は `z3` になる。モデルを作るのは fm-model で、fm-plan は手法を決めない。表が `tlc`・`lean` を選んだ性質は `adapter-mismatch` になり、fm-plan の中では直せない（モデルは現状 `smt-lib` だけ。`tla+`・`lean4` のモデル作成は #383・#384）。計画を確定せず停止として報告し、未検証に残す。
+   - モデルの `formalism` は fm-model が `facts` から決めたもので、検査の adapter はその手法の adapter になる（`smt-lib` は `z3`、`tla+` は `tlc`）。fm-plan は手法を決めない。表が選んだ手法のモデルが無いと `adapter-mismatch` になり、fm-plan の中では直せない。計画を確定せず停止として報告し、未検証に残す。SMT で書ける安全性・小さい数量の上界は表が `z3` を選ぶので、TLC の無い環境でも止まらない（選ばなかった `tla+` は `select-method` の `not_chosen` に残るので、その理由コードを `chosen.reason` に写して「黙って切り替えない」記録にする。写しの照合は `check-plan` では行わない）。tla+ の検査の `.cfg` は、モデルの性質の `config_ref`（`check-model` が照らしたもの）を `plan-skeleton` の性質の `config_ref` に、補助 `.tla` は `extra_refs` に、そのまま渡して検査の `input_refs` に写す。`check-plan` の `models[]` にも同じ値を渡し、`config_ref` が `input_refs` に無い、または `query_ref` と同名でない（TLC は cfg と同名の `.tla` を主に走らせる）計画、`models[].config_ref` が無い tla+ の検査を欠陥にする。`run-checks` も `out/models` の値と照らし、違えば走らせない。
    - 選べない性質（`adapter: null`・`chosen.tool: "none"`）は、`plan-skeleton` の入力 `excluded_property_ids` に入れて検査と sanity を作らせず、`check-plan` の入力 `blocked` にもその性質 id を入れる。結果の集約では、その性質に `no_suitable_tool: true` を渡す（`未実行`。理由コードは `out/plan.json` の `selection` に残る）。
    - 検証器が実行環境にあるかは計画段で調べない（検証ツールを実行しない）。無い検証器の検査も計画には残し、`run-checks` が実行時に `未実行` と理由コードで止まる。導入を試みず、別の手法へ黙って切り替えない。
-   - sanity と変異は z3 の SMT だけで実行する。`z3` 以外の検査の性質には置かず、`check-plan` が置いた計画を欠陥にする。その性質の検出能力は未確認のまま残る（`tlc`・`lean` の実行 adapter と併せて #383・#384）。
+   - sanity と変異は z3 の SMT だけで実行する。`z3` 以外の検査の性質には置かず、`check-plan` が置いた計画を欠陥にする。TLC の検査には節の切り取りが無く、その性質の検出能力は未確認のまま残る（`run-checks` が `static_checks.performed: false` と理由を記録する。TLC 向けの変異は #385）。
    - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
    - 性能比較を主張する場合だけ `performance_claim` と比較条件 `comparison_basis` を明記する。
 3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。
@@ -58,7 +58,7 @@ disable-model-invocation: true
 
 - **初回実行**: `state_dir` を指定して `formal-method-core run-checks` を呼ぶと、`out/plan.json`・`out/models/` および計画が参照する query / 変異ファイル（`input_refs`・`mutation_ref`）から全検査・`sanity`・変異を実行し、`out/checks/*.json` を確定する。
 - **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、指紋が変わった検査や未実行分だけを進められる（`max_checks` / `budget_seconds` 指定可）。
-- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（実行 adapter が登録済みなのは `z3` だけ。`tlc`・`lean` の検査は、道具が見つかっても `adapter_not_implemented` で `未実行` になる）。
+- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（実行 adapter が登録済みなのは `z3` と `tlc`。`lean` の検査は、道具が見つかっても `adapter_not_implemented` で `未実行` になる。`tlc` の検査は、java と tla2tools.jar（`TLA2TOOLS` か `~/.local/share/tla/tla2tools.jar`）の両方が見つかったときだけ走る）。
 - **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。この記録は再利用されず、道具を用意して再度 `run-checks` を呼べばその検査だけが走る。
 
 ## 禁止

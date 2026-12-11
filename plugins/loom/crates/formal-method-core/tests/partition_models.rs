@@ -266,3 +266,30 @@ fn split_component_gives_the_new_part_a_hashed_id() {
     assert!(fresh.starts_with("m-") && fresh.len() == 14);
     assert_eq!(got, sorted(vec![m("A", &["P1", "P2"]), m(&fresh, &["P3"])]));
 }
+
+/// #383: 1 モデル 1 手法。連結成分が同じでも、手法（formalism）が違う性質は別のモデルに分かれる。
+#[test]
+fn properties_with_different_formalisms_never_share_a_model() {
+    let mut list = props(&[
+        ("a", &["S1"], true),
+        ("b", &["S1"], true),
+        ("c", &["S1"], true),
+    ]);
+    list[1]["formalism"] = json!("tla+");
+    let models = run_models(&input(list, json!([])));
+    assert_eq!(models.len(), 2, "{models:?}");
+    let sets: Vec<Vec<String>> = models.iter().map(|(_, p)| p.clone()).collect();
+    assert!(sets.contains(&vec!["b".to_string()]), "{sets:?}");
+    assert!(
+        sets.contains(&vec!["a".to_string(), "c".to_string()]),
+        "{sets:?}"
+    );
+    // 手法が揃っていれば、従来どおり 1 つのモデル
+    let mut same = props(&[("a", &["S1"], true), ("b", &["S1"], true)]);
+    same[0]["formalism"] = json!("smt-lib");
+    assert_eq!(run_models(&input(same, json!([]))).len(), 1);
+    // 閉集合の外
+    let mut bad = props(&[("a", &["S1"], true)]);
+    bad[0]["formalism"] = json!("coq");
+    assert_input_error_value(SUB, &input(bad, json!([])));
+}

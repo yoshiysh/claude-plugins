@@ -6,6 +6,7 @@
 use crate::adapter_z3::Z3Adapter;
 use crate::verdict::End;
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +38,21 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
+    /// 標準入力で query を渡さない adapter（TLC）が、コマンドラインに要る入力の場所。z3 は `None`。
+    pub job: Option<ToolJob>,
+}
+
+/// ファイルを作業ディレクトリに置いて実行する adapter（TLC）の 1 回分の入力（#383）。
+#[derive(Debug, Clone)]
+pub struct ToolJob {
+    /// tla2tools.jar の絶対パス。
+    pub jar: PathBuf,
+    /// 実行ごとの作業ディレクトリ（絶対パス）。入力を元のファイル名で写し、`tmp`・`states` を置く。
+    pub work_dir: PathBuf,
+    /// 仕様の `.tla` のファイル名（`work_dir` 直下）。
+    pub spec_file: String,
+    /// 設定の `.cfg` のファイル名（`work_dir` 直下）。
+    pub config_file: String,
 }
 
 /// `-model` 出力から検出した先頭答え行の情報。
@@ -121,6 +137,27 @@ pub trait SolverAdapter: Send + Sync {
     /// 証人の固定 assert を元の query に挿入した再実行 query を作る。
     fn replay_query(&self, query_text: &str, asserts: &[WitnessAssert]) -> Option<String>;
 
+    /// 道具自身には時間の上限の flag が無く、検査ごとの `tool_time_limit_seconds` を呼び出し側が強制する adapter か。
+    /// `true` のとき、上限に達したら実行を止め、`判定できない`＋道具の時間切れとして記録する。z3 は `-T:` で自分が止まる。
+    fn enforces_tool_limit(&self) -> bool {
+        false
+    }
+
+    /// 反例のとき、標準出力から契約の `counterexample` を作る（z3 は証人の再実行で別に作るので `None`）。
+    fn counterexample(&self, _stdout: &[u8]) -> Option<Value> {
+        None
+    }
+
+    /// 検査の性能記録に足す、道具ごとの観測値（TLC の状態数など）。無ければ `None`。
+    fn extra_performance(&self, _stdout: &[u8]) -> Option<Value> {
+        None
+    }
+
+    /// 成功した性質に節の切り取り（静的確認）を当てられない理由。当てられる adapter は `None`。
+    fn no_static_check_reason(&self) -> Option<&'static str> {
+        None
+    }
+
     /// 性能記録の `build_ms` に出す「該当なし」の理由（ビルドを持つソルバは上書きできる）。
     fn build_not_applicable_reason(&self) -> &'static str {
         "ビルドを持たない"
@@ -133,12 +170,13 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（現在は Z3）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),
         };
         reg.register(Arc::new(Z3Adapter));
+        reg.register(Arc::new(crate::adapter_tlc::TlcAdapter));
         reg
     }
 

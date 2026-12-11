@@ -8,21 +8,24 @@ CONSTANT Mut
 
 Adapters == {"z3", "tlc", "lean"}
 Checks   == {"c1", "c2", "c3"}
-\* 実行 adapter があるのは z3 だけ（tlc・lean は見つかっても adapter_not_implemented）
-Impl     == {"z3"}
+\* 実行 adapter があるのは z3 と tlc（lean は見つかっても adapter_not_implemented。#384）。tlc は java と jar の両方が見つかったときだけ found
+Impl     == {"z3", "tlc"}
+\* 道具が返す終わり方: 成功の message つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限
+Outs     == {"clean", "viol", "garbled", "limit"}
 
-VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop
+VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc
 
-vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop>>
+vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc>>
 
 Usable(a) == a \in Impl /\ found[a]
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
   /\ plan \in [Checks -> Adapters]
-  /\ st \in [Checks -> {"pending", "ran", "recorded", "dropped"}]
+  /\ st \in [Checks -> {"pending", "ran", "recorded", "dropped", "skipped"}]
   /\ ranOn \in [Checks -> Adapters \cup {"none"}]
-  /\ verdict \in [Checks -> {"none", "ok", "unrun", "failed"}]
+  /\ verdict \in [Checks -> {"none", "ok", "unrun", "failed", "cex", "timeout"}]
+  /\ outc \in [Checks -> Outs \cup {"none"}]
   /\ reason \in [Checks -> BOOLEAN]
   /\ phase \in {"running", "done"}
   /\ status \in {"none", "complete", "stopped"}
@@ -34,6 +37,7 @@ Init ==
   /\ st = [c \in Checks |-> "pending"]
   /\ ranOn = [c \in Checks |-> "none"]
   /\ verdict = [c \in Checks |-> "none"]
+  /\ outc = [c \in Checks |-> "none"]
   /\ reason = [c \in Checks |-> FALSE]
   /\ phase = "running"
   /\ status = "none"
@@ -42,37 +46,56 @@ Init ==
 \* 変異 runnotimpl: 実行 adapter の有無を見ず、見つかっただけで走らせる
 UsableM(a) == IF Mut = "runnotimpl" THEN found[a] ELSE Usable(a)
 
-RunCheck(c) ==
+\* 道具の終わり方から検査の判定を決める。変異 garbledok・limitok は、読めない出力・時間切れを成功にする
+Judge(o) ==
+  IF o = "clean" THEN "ok"
+  ELSE IF o = "viol" THEN "cex"
+  ELSE IF o = "garbled" THEN (IF Mut = "garbledok" THEN "ok" ELSE "failed")
+  ELSE (IF Mut = "limitok" THEN "ok" ELSE "timeout")
+
+RunWith(c, o) ==
   /\ phase = "running" /\ st[c] = "pending"
   /\ IF UsableM(plan[c])
        THEN /\ st' = [st EXCEPT ![c] = "ran"]
             /\ ranOn' = [ranOn EXCEPT ![c] = plan[c]]
-            /\ verdict' = [verdict EXCEPT ![c] = "ok"]
+            /\ outc' = [outc EXCEPT ![c] = o]
+            /\ verdict' = [verdict EXCEPT ![c] = Judge(o)]
             /\ reason' = reason
        ELSE IF Mut = "fallback"
               \* 別の adapter（z3）へ黙って流す
               THEN /\ st' = [st EXCEPT ![c] = "ran"]
                    /\ ranOn' = [ranOn EXCEPT ![c] = "z3"]
+                   /\ outc' = [outc EXCEPT ![c] = "clean"]
                    /\ verdict' = [verdict EXCEPT ![c] = "ok"]
                    /\ reason' = reason
             ELSE IF Mut = "droprecord"
               \* 記録を書かない
               THEN /\ st' = [st EXCEPT ![c] = "dropped"]
-                   /\ UNCHANGED <<ranOn, verdict, reason>>
+                   /\ UNCHANGED <<ranOn, verdict, reason, outc>>
             ELSE IF Mut = "asfailure"
               \* 実行失敗として数える（理由も残さない）
               THEN /\ st' = [st EXCEPT ![c] = "recorded"]
                    /\ verdict' = [verdict EXCEPT ![c] = "failed"]
-                   /\ UNCHANGED <<ranOn, reason>>
+                   /\ UNCHANGED <<ranOn, reason, outc>>
             ELSE IF Mut = "noreason"
               THEN /\ st' = [st EXCEPT ![c] = "recorded"]
                    /\ verdict' = [verdict EXCEPT ![c] = "unrun"]
-                   /\ UNCHANGED <<ranOn, reason>>
+                   /\ UNCHANGED <<ranOn, reason, outc>>
             ELSE /\ st' = [st EXCEPT ![c] = "recorded"]
                  /\ verdict' = [verdict EXCEPT ![c] = "unrun"]
                  /\ reason' = [reason EXCEPT ![c] = TRUE]
-                 /\ UNCHANGED ranOn
+                 /\ UNCHANGED <<ranOn, outc>>
   /\ UNCHANGED <<found, plan, phase, status, prop>>
+
+\* 実行できると判定した後に入力を準備できなかった検査（TLC の .cfg が無いなど）は、記録を書かず skipped に入る。
+\* 判定は付かない（未確認）ので、性質は検証済みにならず、状態は停止。変異 skipok は skipped に成功を付ける
+Skip(c) ==
+  /\ phase = "running" /\ st[c] = "pending" /\ UsableM(plan[c])
+  /\ st' = [st EXCEPT ![c] = "skipped"]
+  /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "skipok" THEN "ok" ELSE "none"]
+  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc>>
+
+RunCheck(c) == (\E o \in Outs : RunWith(c, o)) \/ Skip(c)
 
 Unrunnable == \E c \in Checks : st[c] = "recorded" /\ reason[c]
 
@@ -86,10 +109,12 @@ Aggregate ==
   /\ phase = "running"
   /\ \A c \in Checks : st[c] # "pending"
   /\ phase' = "done"
+  \* 成功でない性質があれば停止（SP-FORMALMETHOD-015）。変異 nofailstop は未実行の記録だけを見る
   /\ status' = IF Mut = "nounrunnable" THEN "complete"
-               ELSE IF Unrunnable THEN "stopped" ELSE "complete"
+               ELSE IF Mut = "nofailstop" THEN (IF Unrunnable THEN "stopped" ELSE "complete")
+               ELSE IF Unrunnable \/ ~AllOk THEN "stopped" ELSE "complete"
   /\ prop' = IF AllOk THEN "verified" ELSE "unconfirmed"
-  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason>>
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -103,7 +128,7 @@ NoCrossAdapter == \A c \in Checks : ranOn[c] \in {"none", plan[c]}
 \* 実行 adapter の無い検証器では走らない
 RanOnlyImplemented == \A c \in Checks : ranOn[c] = "none" \/ ranOn[c] \in Impl
 \* 終わったとき、全ての検査に記録がある
-AllRecorded == phase = "done" => \A c \in Checks : st[c] \in {"ran", "recorded"}
+AllRecorded == phase = "done" => \A c \in Checks : st[c] \in {"ran", "recorded", "skipped"}
 \* 準備できなかった検査は未実行
 UnavailIsUnrun == \A c \in Checks : st[c] = "recorded" => verdict[c] = "unrun"
 \* 準備できなかった検査は理由コードを持つ
@@ -113,11 +138,26 @@ UnavailStops == phase = "done" => (Unrunnable => status = "stopped")
 \* 準備できなかった検査があれば、性質は検証済みにならない
 UnavailNotVerified == phase = "done" => (Unrunnable => prop # "verified")
 
+\* 道具が読めない出力を返した検査は成功にしない（終了コードと message の両方が合うときだけ成功）
+GarbledNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "garbled"
+\* 検査ごとの時間の上限に達した検査は成功にしない
+LimitNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "limit"
+
+\* 成功でない性質があれば、状態は停止
+NotOkStops == phase = "done" => (prop # "verified" => status = "stopped")
+\* 入力を準備できずに飛ばした検査は判定を持たない
+SkipNoVerdict == \A c \in Checks : st[c] = "skipped" => verdict[c] = "none"
+
 \* ---- 証人（破れる＝その状態に届く道がある） ----
 W_Unavail  == ~(\E c \in Checks : st[c] = "recorded")
 W_Ran      == ~(\E c \in Checks : st[c] = "ran")
 W_Stop     == status # "stopped"
 W_Complete == status # "complete"
 W_Verified == prop # "verified"
+W_TlcRan   == ~(\E c \in Checks : st[c] = "ran" /\ ranOn[c] = "tlc")
+W_Viol     == ~(\E c \in Checks : verdict[c] = "cex")
+W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
+W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
+W_Skip     == ~(\E c \in Checks : st[c] = "skipped")
 W_NotImplFound == ~(\E c \in Checks : st[c] = "recorded" /\ found[plan[c]] /\ plan[c] \notin Impl)
 ====

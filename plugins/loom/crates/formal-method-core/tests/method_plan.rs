@@ -10,12 +10,14 @@ fn chosen(tool: &str, formalism: &str, guarantee: &str, code: &str, reason: &str
 
 /// chosen の reason_code が表から引き直せる性質の事実
 fn facts_for(chosen: &Value) -> Value {
-    let (kind, space, cert) = match chosen["reason_code"].as_str() {
-        Some("certificate-smt") => ("quantity_bound", "large", "potential"),
-        Some("finite-tlc") => ("safety", "small", "none"),
-        _ => ("quantity_bound", "large", "none"),
+    let (kind, space, cert, smt) = match chosen["reason_code"].as_str() {
+        Some("certificate-smt") => ("quantity_bound", "large", "potential", true),
+        // SMT で書けない安全性だけが TLC に行く（#383）
+        Some("finite-tlc") => ("safety", "small", "none", false),
+        Some("finite-smt") => ("safety", "small", "none", true),
+        _ => ("quantity_bound", "large", "none", true),
     };
-    json!({ "kind": kind, "state_space": space, "certificate": cert, "smt_expressible": true })
+    json!({ "kind": kind, "state_space": space, "certificate": cert, "smt_expressible": smt })
 }
 
 fn plan_input(chosen: Value, adapter: Option<&str>, smt: &str) -> Value {
@@ -91,6 +93,29 @@ fn a_recorded_method_with_its_reason_has_no_selection_defect() {
         assert!(!has(&out, "selection-"), "{:?}", keys(&out));
         assert!(!has(&out, "adapter-"), "{:?}", keys(&out));
     }
+}
+
+/// #383: 素材の無い、SMT で書ける安全性は z3 に選ばれ、fm-model が作る smt-lib のモデルと
+/// 食い違わない（#386 では tla+ に振られ、`adapter-mismatch` で計画全体が止まった）。TLC の有無に依らない。
+#[test]
+fn a_no_material_smt_expressible_safety_property_runs_on_z3_without_adapter_mismatch() {
+    let c = chosen(
+        "z3",
+        "smt-lib",
+        "範囲を限った検査",
+        "finite-smt",
+        "有限の展開で範囲を限って検査できる",
+    );
+    let out = call("check-plan", &plan_input(c, Some("z3"), SMT_OK));
+    assert!(!has(&out, "selection-"), "{:?}", keys(&out));
+    assert!(!has(&out, "adapter-"), "{:?}", keys(&out));
+    // 同じ事実を tla+ と記録すれば、表から引き直した理由コードと合わず欠陥になる
+    let mut input = plan_input(tlc_choice(), Some("tlc"), "x");
+    input["plan"]["selection"][0]["facts"] = json!({ "kind": "safety", "state_space": "small", "certificate": "none", "smt_expressible": true });
+    assert!(has(
+        &call("check-plan", &input),
+        "selection-facts-mismatch:p1"
+    ));
 }
 
 #[test]
@@ -239,11 +264,17 @@ fn a_reason_code_the_recorded_facts_do_not_give_is_a_defect() {
 #[test]
 fn sanity_and_mutations_are_z3_only() {
     // tlc の性質: sanity は要らない（missing-sanity を出さない）。tlc の計画が ok になる
-    let out = call("check-plan", &plan_input(tlc_choice(), Some("tlc"), "x"));
+    let tlc_plan = || {
+        let mut i = plan_input(tlc_choice(), Some("tlc"), "x");
+        i["plan"]["checks"][0]["input_refs"] = json!(["q/mp1.smt2", "q/mp1.cfg"]);
+        i["models"][0]["config_ref"] = json!("q/mp1.cfg");
+        i
+    };
+    let out = call("check-plan", &tlc_plan());
     assert_eq!(out["ok"], json!(true), "{:?}", keys(&out));
     assert!(out["missing_sanity"].as_array().unwrap().is_empty());
     // tlc の性質に sanity・変異を置くと欠陥（z3 の SMT として走ってしまう）
-    let mut input = plan_input(tlc_choice(), Some("tlc"), "x");
+    let mut input = tlc_plan();
     input["plan"]["sanity"] = json!([{ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/mp1.smt2"],
         "expected": "sat", "tool_time_limit_seconds": 30 }]);
     input["plan"]["mutations"] = json!([{ "id": "mut-p1", "property_id": "mp1", "detector_check_id": "chk1",

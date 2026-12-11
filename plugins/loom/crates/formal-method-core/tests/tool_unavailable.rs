@@ -219,39 +219,38 @@ fn adapter_filter_and_unknown_adapters() {
 
 #[cfg(unix)]
 #[test]
-fn a_found_tlc_is_still_unavailable_until_its_adapter_exists() {
-    // jar と java が見つかっても、実行 adapter が無い間は adapter_not_implemented（成功を装わない）
+fn a_found_lean_is_still_unavailable_until_its_adapter_exists() {
+    // lean が見つかっても、実行 adapter が無い間は adapter_not_implemented（成功を装わない。Lean の実行は #384）
     let dir = temp_dir("notimpl");
-    write_plan(&dir, json!([check("c-tlc", Some("tlc"), "q/m.tla")]));
+    write_plan(&dir, json!([check("c-lean", Some("lean"), "q/m.tla")]));
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let java = bin.join("java");
-    fs::write(&java, "#!/bin/sh\necho 'openjdk version \"17.0.9\"' >&2\n").unwrap();
+    let lean = bin.join("lean");
+    fs::write(
+        &lean,
+        "#!/bin/sh\necho 'Lean (version 4.12.0, aarch64-apple-darwin, Release)'\n",
+    )
+    .unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut p = fs::metadata(&java).unwrap().permissions();
+        let mut p = fs::metadata(&lean).unwrap().permissions();
         p.set_mode(0o755);
-        fs::set_permissions(&java, p).unwrap();
+        fs::set_permissions(&lean, p).unwrap();
     }
-    let jar = dir.join("tla2tools.jar");
-    fs::write(&jar, b"PK").unwrap();
-    let (b, j) = (
-        bin.to_string_lossy().to_string(),
-        jar.to_string_lossy().to_string(),
-    );
+    let b = bin.to_string_lossy().to_string();
     let o = run_env(
         &["run-checks"],
         &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" }).to_string(),
         &[
             ("PATH", &b),
             ("HOME", &b),
-            ("TLA2TOOLS", &j),
+            ("TLA2TOOLS", ""),
             ("JAVA", ""),
             ("ELAN_HOME", ""),
         ],
     );
     assert_eq!(o.code, Some(0), "{}", o.stderr);
-    let r = record(&dir, "c-tlc");
+    let r = record(&dir, "c-lean");
     assert_eq!(r["payload"]["verdict"], json!("未実行"));
     assert_eq!(
         r["payload"]["unavailable_reason"]["code"],

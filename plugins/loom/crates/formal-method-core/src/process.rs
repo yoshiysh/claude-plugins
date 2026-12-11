@@ -206,6 +206,12 @@ pub fn run_process(
                     break;
                 }
                 Ok(None) => {
+                    if adapter.enforces_tool_limit()
+                        && started.elapsed() >= Duration::from_secs(spec.tool_time_limit_seconds)
+                        && sm.lock().unwrap().on_tool_limit()
+                    {
+                        kill_group(pgid);
+                    }
                     let hit_abort = abort_flag.load(Ordering::Acquire);
                     let hit_deadline = spec.deadline.is_some_and(|d| Instant::now() >= d);
                     if hit_abort || hit_deadline {
@@ -307,6 +313,7 @@ mod tests {
             expected: "unsat".into(),
             tool_time_limit_seconds: 30,
             deadline: Some(Instant::now() + Duration::from_millis(120)),
+            job: None,
         };
         let out = run_process(&sleeper, &spec, &z3, &Arc::new(AtomicBool::new(false)));
         assert_eq!(out.end.stopped_by.as_deref(), Some("時間"));

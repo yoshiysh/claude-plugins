@@ -1,0 +1,228 @@
+@!@!@STARTMSG 2262:0 @!@!@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+@!@!@ENDMSG 2262 @!@!@
+@!@!@STARTMSG 2187:0 @!@!@
+Running breadth-first search Model-Checking with fp 9 and seed -9033512824573512885 with 1 worker on 16 cores with 14564MB heap and 64MB offheap memory [pid: 87117] (Mac OS X 27.2.1 aarch64, Eclipse Adoptium 27.0.1.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+@!@!@ENDMSG 2187 @!@!@
+@!@!@STARTMSG 2220:0 @!@!@
+Starting SANY...
+@!@!@ENDMSG 2220 @!@!@
+Parsing file /work/Reference.tla
+Parsing file /work/Env.tla
+Parsing file /work/Acceptance.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module Acceptance
+Semantic processing of module Env
+Semantic processing of module Reference
+@!@!@STARTMSG 2219:0 @!@!@
+SANY finished.
+@!@!@ENDMSG 2219 @!@!@
+@!@!@STARTMSG 2185:0 @!@!@
+Starting... (2026-12-11 16:28:33)
+@!@!@ENDMSG 2185 @!@!@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 1 distinct state generated at 2026-12-11 16:28:33.
+@!@!@ENDMSG 2190 @!@!@
+@!@!@STARTMSG 2110:1 @!@!@
+Invariant RunsBounded is violated.
+@!@!@ENDMSG 2110 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ phase = "settle"
+/\ treeDigest = "d1"
+/\ runs = 0
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 0
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "none" @@ q1 :> "none")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+2: <Settle line 21, col 3 to line 27, col 123 of module Reference>
+/\ phase = "probe"
+/\ treeDigest = "d1"
+/\ runs = 1
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 0
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "none" @@ q1 :> "none")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+3: <Probe line 30, col 3 to line 39, col 123 of module Reference>
+/\ phase = "afterProbe"
+/\ treeDigest = "d1"
+/\ runs = 2
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 0
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "pass" @@ q1 :> "fail")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+4: <AfterProbe line 42, col 3 to line 53, col 123 of module Reference>
+/\ phase = "settle"
+/\ treeDigest = "d1"
+/\ runs = 2
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 1
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "pass" @@ q1 :> "none")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+5: <Settle line 21, col 3 to line 27, col 123 of module Reference>
+/\ phase = "probe"
+/\ treeDigest = "d1"
+/\ runs = 3
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 1
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "pass" @@ q1 :> "none")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+6: <Probe line 30, col 3 to line 39, col 123 of module Reference>
+/\ phase = "afterProbe"
+/\ treeDigest = "d1"
+/\ runs = 4
+/\ auditOut = "none"
+/\ raised = {}
+/\ flowDirty = FALSE
+/\ asked = {}
+/\ inDraft = {}
+/\ collected = {}
+/\ hist = ({fp} :> 0 @@ {fi, fj} :> 0)
+/\ gates = 0
+/\ probed = {}
+/\ fixer = (c1 :> "none" @@ c3 :> "none")
+/\ drafted = FALSE
+/\ cycles = 1
+/\ savedDigest = "none"
+/\ auditSteps = 0
+/\ rewritten = {}
+/\ answered = {}
+/\ premised = {}
+/\ held = {}
+/\ routeOf = (fp :> "none" @@ fi :> "none" @@ fj :> "none")
+/\ verdict = (h1 :> "pass" @@ q1 :> "pass")
+/\ audited = {}
+/\ seen = {}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(6) at 2026-12-11 16:28:33: 17 states generated (3,344 s/min), 17 distinct states found (3,344 ds/min), 4 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+17 states generated, 17 distinct states found, 4 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 6.
+@!@!@ENDMSG 2194 @!@!@
+@!@!@STARTMSG 2268:0 @!@!@
+The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 4 and the 95th percentile is 4).
+@!@!@ENDMSG 2268 @!@!@
+@!@!@STARTMSG 2186:0 @!@!@
+Finished in 308ms at (2026-12-11 16:28:33)
+@!@!@ENDMSG 2186 @!@!@

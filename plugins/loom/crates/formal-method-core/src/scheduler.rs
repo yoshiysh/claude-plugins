@@ -96,6 +96,24 @@ impl<'a> ExecutionStateMachine<'a> {
         self.on_stop_event(true)
     }
 
+    /// 道具自身の時間の上限（`tool_time_limit_seconds`）に達したイベント。道具が上限を持たない adapter だけ呼ばれる。
+    /// 判定できないまま止めた実行として確定する（`時間切れ`）。
+    pub fn on_tool_limit(&mut self) -> bool {
+        if self.decided.is_some() {
+            return false;
+        }
+        self.decided = Some(End {
+            started: true,
+            tool_result: "判定できない".to_string(),
+            abnormal_exit: false,
+            unreadable_output: false,
+            stopped_by: None,
+            time_limit_hit: Some("道具".to_string()),
+        });
+        self.kill_requested = true;
+        true
+    }
+
     /// 外部中断イベント（`abort`）。停止を要する場合 `true` を返す。
     pub fn on_abort(&mut self) -> bool {
         self.on_stop_event(false)
@@ -319,6 +337,7 @@ mod tests {
             expected: expected.to_string(),
             tool_time_limit_seconds: 30,
             deadline: Some(Instant::now() + Duration::from_secs(10)),
+            job: None,
         }
     }
 
