@@ -157,13 +157,18 @@ function graph(flow) {
   return out
 }
 
+// 出典の欄の値を並びにし、1 つの出典が持つ種類（空でない欄）を数える。source・lint の根拠・反映の参照の 3 つがこの 2 つを使う（種類の数え方を揃える）。
+const SOURCE_KINDS = ['input', 'decision', 'open']
+const sourcesOf = (src) => (Array.isArray(src) ? src : src ? [src] : [])
+const kindsOf = (s) => (s && typeof s === 'object' && !Array.isArray(s) ? SOURCE_KINDS.filter((k) => String(s[k] ?? '').trim()) : [])
+
 function source(flow, decisionIds, openIds, inv) {
   const out = []
   const check = (where, src, badShape, allowed = ['input', 'decision', 'open']) => {
-    const sources = Array.isArray(src) ? src : src ? [src] : []
+    const sources = sourcesOf(src)
     if (!sources.length) return badShape(true)
     for (const s of sources) {
-      const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
+      const kinds = kindsOf(s)
       if (kinds.length !== 1 || !allowed.includes(kinds[0])) {
         badShape(false)
         continue
@@ -334,9 +339,9 @@ function table(flow, writesSpec) {
 function lintFindings(flow, scope, decisionIds, superseded) {
   const out = []
   const grounded = (where, src) => {
-    const sources = Array.isArray(src) ? src : src ? [src] : []
+    const sources = sourcesOf(src)
     for (const s of sources) {
-      const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
+      const kinds = kindsOf(s)
       if (kinds.length !== 1 || kinds[0] === 'open') {
         out.push({ c: 'LINT_GROUNDS_SHAPE', d: 'flow', a: [where] })
         continue
@@ -461,7 +466,10 @@ export function lintScope(flow, items = []) {
 function refsOf(el) {
   const out = []
   const add = (src, where) => {
-    for (const s of Array.isArray(src) ? src : src ? [src] : []) if (s && typeof s === 'object' && !Array.isArray(s)) out.push({ s, where })
+    for (const s of sourcesOf(src)) {
+      const kinds = kindsOf(s)
+      if (kinds.length === 1) out.push({ kind: kinds[0], ref: String(s[kinds[0]]).trim(), where })
+    }
   }
   add(el.source, null)
   add(el.obtain_source, null)
@@ -486,9 +494,9 @@ export function reflectionOf({ flow, resolutions = [], items = [], reflected = [
   const stale = []
   for (const el of listOf(flow, 'elements')) {
     if (!el || !el.id) continue
-    for (const { s, where } of refsOf(el)) {
-      if (s.open !== undefined && closedBy.has(String(s.open))) left.push({ el: el.id, ...(where === null ? {} : { case: where }), open: String(s.open), rulings: closedBy.get(String(s.open)) })
-      if (s.decision !== undefined && u.dead.has(String(s.decision))) stale.push({ el: el.id, ref: String(s.decision) })
+    for (const { kind, ref, where } of refsOf(el)) {
+      if (kind === 'open' && closedBy.has(ref)) left.push({ el: el.id, ...(where === null ? {} : { case: where }), open: ref, rulings: closedBy.get(ref) })
+      if (kind === 'decision' && u.dead.has(ref)) stale.push({ el: el.id, ref })
     }
     for (const c of arr(el.constraints).map(String)) {
       if (closedBy.has(c)) constraint.push({ el: el.id, open: c, rulings: closedBy.get(c) })

@@ -52,3 +52,9 @@ test('決定と裁定の両方がある stateDir は決定→裁定の順。裁�
   assert.deepEqual(rows.map((r) => [path.basename(r.from), r.kind, r.id]), [['b', 'decision', 'D-1'], ['b', 'resolution', 'RS-1'], ['o', 'resolution', 'RS-7']])
   assert.deepEqual(skipped, [none])
 })
+
+test('pair の topic は並び順に依らず昇順（settle の topicOf と同じ）', (t) => {
+  const past = path.join(tmp(t), 'past')
+  seedSettleContracts(past, { resolutions: [rs('RS-1', { pair: ['D-2', 'D-1'] }, { ruling: 'method', value: '標準' })] })
+  assert.equal(collectPrecedent([past]).rows[0].topic, 'pair:D-1+D-2')
+})

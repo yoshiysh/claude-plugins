@@ -34,7 +34,7 @@ CLI は `[SKILL_DIR]/scripts/flow-cli.mjs`。出力は JSON 1 行（拒否は終
 
 1. `init --state <stateDir>`。`TRIAGE_STATUS` が complete でなければ拒む。前の run の `FLOW` と控えを消し、`FLOW_STATUS` を作る。
 2. `begin --state <stateDir>`。`step` が `flowFramer` なら 3 へ。`null` なら `stop` を読んで終わる。complete の flow に対しては、裁定の台帳の digest（`SETTLE_RESOLUTIONS.resolutions_digest`）が `FLOW_STATUS.resolutions_digest` と違うときだけ静的に数え直す（波を起こさない）。指摘も反映する箇所も無ければ digest を記録して complete のまま返し（`recount`）、あれば `reflect`・`reframe` の波に入る（設計文書「照合の連鎖」）。
-3. flowFramer を 1 体起動する（[agents/flow-framer.md](agents/flow-framer.md)）。プロンプトに `begin` の `purpose`・`plan`・`decisions`・`open`・`writes_spec`・`findings`・`lint`・`flow` と、結果を書く `result` のパスを渡す。flowFramer は `result` に JSON を 1 つ（`kinds`・`closure`・`elements`・`open`）書いて返る。結果は `begin` が返した `result` のパス（`stateDir` の `flow/` の中）に書き、そのまま `check --result` に渡す。
+3. flowFramer を 1 体起動する（[agents/flow-framer.md](agents/flow-framer.md)）。プロンプトに `begin` の `purpose`・`plan`・`decisions`・`open`・`writes_spec`・`findings`・`lint`・`flow`（`reflect`・`reframe` の波では `reflect`・`resolutions` も。flowFramer はこの 2 欄から写す箇所と決まった裁定を読む）と、結果を書く `result` のパスを渡す。flowFramer は `result` に JSON を 1 つ（`kinds`・`closure`・`elements`・`open`）書いて返る。結果は `begin` が返した `result` のパス（`stateDir` の `flow/` の中）に書き、そのまま `check --result` に渡す。
 4. `check --state <stateDir> --result <result のパス>`。検査が落ちれば契約を書かず、指摘（`routes`: 符号・行き先・要素の ID）を返す。通れば `FLOW` を書く。スキーマに合わない結果（余分な欄・型の違い）も `FLOW_SHAPE` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`begin` が `step: null` を返すまで繰り返す。`purpose` は `draft`（初稿）・`rework`（検査落ちの直し。前回の指摘つき）・`lint`（閉じた後の自己点検の直し）・`reflect`（検証に通った裁定を flow に写す。`reflect`・`resolutions` つき）・`reframe`（`reflect` に加えて、回答を持つ問いの裁定で組み直す）。波の中で検査が落ちれば `rework` で直し、直しの回数は波ごとに数え直す。
 

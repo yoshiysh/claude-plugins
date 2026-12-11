@@ -683,7 +683,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 新しい source | 取る関数（行） | 取らない関数 |
 |---|---|---|
 | `triage-run.js` | `stage1` 2359 の intake 部、`header`、plan の差し戻しの数え（`rework`） | `resetEntry` 2312（`triage` の CLI の `init` に。`fixed_sha` は S3。`entry_digest`・初期の `open_tbd`・`new_tbd` は S7 の draft に送った） |
-| `flow-run.js` | `stage2` 2404、`frameFlow` 1866、`stage3b` の組み直し部 2524–、`settleRound` 2057 の flowFramer 呼び出し部（裁定・回答の反映） | `reflection`・`reflects`（反映が要るかは `SETTLE_STATUS.reflect` から mode `author` の並びが決める） |
+| `flow-run.js` | `stage2` 2404、`frameFlow` 1866、`stage3b` の組み直し部 2524–、`settleRound` 2057 の flowFramer 呼び出し部（裁定・回答の反映） | `reflection`・`reflects`（反映が要るかは flow の `begin` が `reflectionOf` で契約から数える。`SETTLE_STATUS.reflect` は空のまま。S6b） |
 | `settle-run.js` | `resolverPrompt`、`absorbResolver` 1310、`ruleUnruled`（未裁定の一括裁定） | `ruleAndVerify`・`fixFailed`・`convertFailed`・`reholdFailed`・`verifyLeft`・`adopt`・`settle`・`independentFlow`・`askVerifier`・`absorbVerifier`（検証と再試行は probe と項目の状態遷移、再計数は flow の CLI に置き換わる） |
 | `draft-run.js` | `writerPrompt` 2586、`stage4` 2630、`stage7` 2853 の writer 部、`absorbWriter` | `backupDocs`（CLI）、`scopedAuditPlan`・`undeclaredByDoc`（捨てる） |
 | audit | `stage5`・`stage8` の監査役は audit の既存の `audit-run.js` に置き換わり、移す関数は無い | 全て |

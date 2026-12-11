@@ -9,7 +9,6 @@ import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
 import { CAUSES, MAX_CHECK_REWORK, elementDigests, routeOf, stopOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
 import { baseFlow } from '../.agents/skills/flow/scripts/flow-fixture.mjs'
 import { internalRs, questionRs, seedSettleContracts } from './helpers/settle-seed.mjs'
-import { readFileSync as readBytes } from 'node:fs'
 import { seedTriageContracts } from './helpers/flow-triage-seed.mjs'
 
 const CLI = path.resolve(import.meta.dirname, '../.agents/skills/flow/scripts/flow-cli.mjs')
@@ -195,7 +194,7 @@ test('CLI: FLOW を読む側が使う契約の欄（kinds・closure・elements�
 
 const rs = internalRs
 const rsItem = (id, state = 'verified') => ({ kind: 'resolution', id, state })
-const settleFiles = (state) => ['resolutions.json', 'status.json'].map((n) => readBytes(path.join(state, 'out', 'settle', n), 'utf8'))
+const settleFiles = (state) => ['resolutions.json', 'status.json'].map((n) => readFileSync(path.join(state, 'out', 'settle', n), 'utf8'))
 
 // 初稿を閉じて complete にした run。flow（draft）は open O-F1 を出典に持つ S1 を含む。
 async function completeRun(t, draft) {
@@ -355,4 +354,26 @@ test('CLI 回答待ちの問い・保持規則は未決を閉じず、出典に�
   const b = run('begin', '--state', state)
   assert.equal(b.json.purpose, 'reframe')
   assert.deepEqual(b.json.reflect.left, [{ el: 'S1', open: 'O-F1', rulings: ['RS-2'] }])
+})
+
+test('CLI reflect → lint: 波の後の lint の直しが閉じた未決の出典に戻しても閉じない（restored で波の版が残る）', async (t) => {
+  const { d, state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  run('begin', '--state', state)
+  const wave = clone(draftWithOpen())
+  wave.open = []
+  el(wave, 'S1').source = [{ decision: 'RS-1' }]
+  el(wave, 'S1').effect = 'reversible'
+  const c1 = run('check', '--state', state, '--result', put(d, 'w.json', resultOf(wave)))
+  assert.equal(c1.json.findings, 0, JSON.stringify(c1.json))
+  assert.equal(c1.json.lint, 1)
+  assert.equal(c1.json.stop, null)
+  assert.equal(readContract(state, KIND.FLOW_STATUS).phase, 'lint')
+  assert.equal(run('begin', '--state', state).json.purpose, 'lint')
+  const back = clone(wave)
+  back.open = draftWithOpen().open
+  el(back, 'S1').source = [{ open: 'O-F1' }]
+  const c2 = run('check', '--state', state, '--result', put(d, 'l.json', resultOf(back)))
+  assert.equal(c2.json.restored, true, JSON.stringify(c2.json))
+  assert.deepEqual(el(readContract(state, KIND.FLOW), 'S1').source, [{ decision: 'RS-1' }], '波の版が残る')
 })

@@ -111,7 +111,7 @@ function waveInput(o, H, st) {
   const findings = H.ownExists(FINDINGS) ? JSON.parse(H.readOwn(FINDINGS)) : []
   const lint = st.phase === 'lint' && H.ownExists(LINT) ? JSON.parse(H.readOwn(LINT)) : []
   const current = H.ownExists(DRAFT) ? JSON.parse(H.readOwn(DRAFT)) : st.phase === 'lint' || isWave(st) ? readContract(o.state, KIND.FLOW) : null
-  const reflect = isWave(st) && current ? reflectionOf({ flow: current, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected || [] }) : null
+  const reflect = isWave(st) && current ? reflectionOf({ flow: current, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected }) : null
   const purpose = st.phase === 'lint' ? 'lint'
     : isWave(st) ? (st.check_rework > 0 || !reflect.needed ? 'rework' : st.phase)
     : findings.length ? 'rework' : 'draft'
@@ -132,7 +132,7 @@ function recount(o, H) {
   if (up.settle.digest === null || up.settle.digest === st.resolutions_digest) return complete
   const flow = readContract(o.state, KIND.FLOW)
   const checked = checkFlow({ flow, triageOpen: up.tri.open.map((x) => x.id), decisionIds: up.ids, inv: up.inv, writesSpec: up.writesSpec })
-  const refl = reflectionOf({ flow, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected || [] })
+  const refl = reflectionOf({ flow, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected })
   if (!checked.findings.length && !refl.needed) {
     H.writeContract(FILES.status, { ...st, resolutions_digest: up.settle.digest, findings: 0, routes: [] })
     return { ...complete, recount: { findings: 0, reflect: false } }
@@ -187,8 +187,9 @@ function cmdCheck(o) {
       lint: true, scope: lintScope(flow, up.settle.items), superseded: up.superseded,
     })
     // 反映・組み直しの波は、裁定が決めた内容を写し終えるまで閉じない（checkFlow は閉じた未決・覆された決定の出典を数えないので、ここで数える）。
-    if (waving) {
-      const left = reflectFindings(reflectionOf({ flow, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected || [] }))
+    // 波が閉じて lint の差し戻しが続く間（WAVE が残る間）も波の延長で、lint の直しが閉じた未決・覆された決定を出典に戻した版は閉じない（restored で波の版が残る）。
+    if (waving || (linting && H.ownExists(WAVE))) {
+      const left = reflectFindings(reflectionOf({ flow, resolutions: up.settle.resolutions, items: up.settle.items, reflected: st.reflected }))
       checked.findings.push(...left.list)
       for (const [c, ids] of Object.entries(left.codes)) checked.codes[c] = [...(checked.codes[c] || []), ...ids]
     }
@@ -230,7 +231,7 @@ function cmdCheck(o) {
     // 初稿は settle の前なので null。lint の差し戻しは直前の波の記録を持ち越す。
     const wave = waving && H.ownExists(WAVE) ? JSON.parse(H.readOwn(WAVE)) : null
     const resolutionsDigest = linting ? st.resolutions_digest : wave ? wave.resolutions_digest : null
-    const reflected = wave ? [...new Set([...(st.reflected || []), ...wave.answers])].sort() : st.reflected || []
+    const reflected = wave ? [...new Set([...st.reflected, ...wave.answers])].sort() : st.reflected
     if (!again && H.ownExists(WAVE)) H.removeOwn(WAVE)
     // rewritten は 1 つの波の中で積む（反映の後に lint の差し戻しが続いても、反映で書き換えた要素を失わない）。
     H.writeContract(FILES.status, {
