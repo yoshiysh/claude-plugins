@@ -108,6 +108,6 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 1. `headline` を 1 文で。
 2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
-3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`blocking: false` の項（review の complete が返す retro の `human`（`kind: "retro"`）、retro の `prevent`）は止めていない提案として別に分ける。review の `human` は loom の `CLI answer` では答えられない。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）は推奨を持たない（問いを出した役の文があれば、そのまま引用して loom の項と区別する）。
+3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`blocking: false` の項（review の complete が返す retro の `human`（`kind: "retro"`）、retro の `prevent`）は止めていない提案として別に分ける。review の `human` は loom の `CLI answer` では答えられない。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
 4. `disclosures`: review の戻す先（`routes`。review の成果そのもの）・`notes`・未検証・外した検査の段の順。
 5. 自分でできる作業（実験で決まる問い・`rework` の保留・`action` の返り値）は報告に含めず、流してから報告する。

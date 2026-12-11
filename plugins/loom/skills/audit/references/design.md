@@ -110,9 +110,9 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - `config`: `--max-cycles`・`--max-agents-total` を更新し、`H.log({ kind: 'limit', ... })` を判断ログに書く。
 - `hint`: `H.addHint(text)`。
 
-## 原則の索引と観点の種（#333）
-
 **問いの推奨（#379）。** 計画の質問（`questions`）は `{ id, question, why_value_judgment, options, has_recommendation, recommendation, evidence, risk }`。推奨を持つなら `recommendation` は `options` のどれかと逐語で一致し、根拠を示せなければ `has_recommendation: false` と理由（CLI が `推奨なし（理由）` に包む。ledger の api.md「問いの推奨」）。コードが組む問い（`P<n>` の計画欠陥・受け皿の無い目標・上の層の指摘/群・検証不能）は `noAdvice` で理由を書く（上の層の判断と検証不能の受け入れは利用者の判断）。`attempts:*` は `advice`（落ちた理由を出来事で確かめて answer で試行を戻す）。status の `questions` は常に 4 欄を持つ。
+
+## 原則の索引と観点の種（#333）
 
 上位の判断は loom.md「スキル audit」の原則の 2 つの判断。pstack の poteto-mode は、原則を「いつ使うか」の索引で選び、当てはまる原則の本文を読んでから使う 2 段で渡す。audit は同じ形を計画役に渡す。静的なもの（原則の集合、索引、観点の種の写し、指摘の対の形）は scripts と契約が持ち、役は判断（どの原則が当てはまるか、それで判断がどう変わったか）だけを書く。
 
