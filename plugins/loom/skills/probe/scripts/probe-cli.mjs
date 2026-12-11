@@ -3,10 +3,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, openLedger, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, openLedger, probeQueryKinds, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, answerOf, checkConfirmResult, checkExamResult, decide, fallbackTextsFor, groupTargetKeys, isAcceptedHypothesis,
-  ledgerProblems, needsConfirm, newLedger, packExamBatch, pendingConfirmIntents, rangeText, settleRound, sha, statusOf,
+  ledgerProblems, needsConfirm, newLedger, packExamBatch, pendingConfirmIntents, rangeText, settleRound, sha, statusOf, verdictsProblems,
 } from './probe-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -62,15 +62,29 @@ function rolesOf(o) {
   return out
 }
 
-// 問いの束を契約（PROBE_QUERY / RETRO_QUERY）または単独ファイルから読む。どちらの契約から読んだかは記録も分岐もしない。
+// 意図ごとの閉集合の形を照らす（中身は問いが持つ）。
+function checkVerdicts(q, where) {
+  for (const it of q.intents) {
+    const ps = verdictsProblems(it.verdicts)
+    if (ps.length) throw fail(`${where} の意図 ${it.id} の verdicts が閉集合でない: ${ps.join(' / ')}`)
+  }
+  return q
+}
+
+// 問いの束を、ledger が挙げる問いの契約の種類の一覧（probeQueryKinds）の順に引いて読む（持ち主の名前は持たない）。
+// 同じ file が複数の持ち主にあれば一覧の順で最初のものを読む。どの契約から読んだかは記録も分岐もしない。
 function loadQuery(o) {
   if (o.bundle && o.query) throw fail('--bundle と --query はどちらか 1 つだけ指定する')
   if (o.bundle) {
     const file = `probe-query-${o.bundle}.json`
     const stateArg = need(o, 'state')
-    const q = readContract(stateArg, KIND.PROBE_QUERY, { file }) || readContract(stateArg, KIND.RETRO_QUERY, { file })
+    let q = null
+    for (const kind of probeQueryKinds()) {
+      q = readContract(stateArg, KIND[kind], { file })
+      if (q) break
+    }
     if (!q) throw fail(`問いの束が見つからない: ${file}`)
-    return q
+    return checkVerdicts(q, file)
   }
   if (o.query) {
     const f = path.resolve(o.query)
@@ -85,7 +99,7 @@ function loadQuery(o) {
         throw fail('--query の intents 要素に必須欄（id・verdicts・verify）が無い')
       }
     }
-    return q
+    return checkVerdicts(q, '--query')
   }
   throw fail('--bundle か --query のどちらか 1 つが要る')
 }

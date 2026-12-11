@@ -500,7 +500,7 @@ verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_ground
 
 必要な変更:
 - `REGISTRY`（`contracts.mjs:437-454`）に `SETTLE_QUERY`（`dir: 'settle'`、`file: /^probe-query-[a-z0-9_-]+\.json$/`、`PROBE_QUERY_SCHEMA`）を足す。今は `PROBE_QUERY` が `dir: 'audit'`（`contracts.mjs` の `kind: 'PROBE_QUERY'` の項）、`RETRO_QUERY` が `dir: 'retro'` で、持ち主が違う。登録は `settle` を作る S6 の PR で行う。
-- `probe-cli.mjs:66` の `loadQuery` は、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試す。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧。S1 で `probeQueryKinds()` として export 済み）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
+- （S5 で変更済み）`loadQuery` は変更前、`PROBE_QUERY` と `RETRO_QUERY` を名前で順に試していた。`settle` を足すと兄弟の名前を足す形になる。ledger が「問いの契約の種類の一覧」（`PROBE_QUERY_SCHEMA` を持つ項の一覧。S1 で `probeQueryKinds()` として export 済み）を export し、`loadQuery` がそれを引く形に変える（INV-3(c) を保つ）。
 - 問いの束の facts は読めるファイルを指す（`PROBE_QUERY_SCHEMA` の `units` の `path`・`file`・`start`・`end`）。裁定と flow の要素は台帳の JSON なので、`settle` の CLI が検証用の写し（裁定ごとの本文・evidence・`answered_by` の回答の行）を `<stateDir>/settle/` に書き、`units` で指す。問いの `readable_files` は `{file, start, end}` を `existsSync` で読む（`probe-cli.mjs:93-96`）。audit も自分の `stateDir` の写し（`H.writeSnap`）を指す。`settle` も自分の `<stateDir>/settle/` に書いた写しを指し、他スキルの `stateDir` は指さない（`loom.md` の「台帳の置き場と契約ファイル」）。
 
 probe の答えを適用するのは `settle` の CLI の機械的な規則にする。`verdict` が `pass` なら検証済み、それ以外は不合格として連続失敗の回数に 1 を足す。`undecided` と、答えのファイルが無い停止（needs_input・limit。`probe-cli.mjs:149-157`）も不合格として数え、合格にしない。理由（`undecided`・`no_answer`）は `SETTLE_STATUS` に残す。不合格の項目は次の周の `settle` の波で一括して再裁定される（その場の即時の差し戻しはしない。[settle の周](#settle-の周)）。判断を要する適用は無いので、生成した resolver が自分の検証を裁くことも、`settle` の役が probe の答えを解釈することも無い。sha の照合は[契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖)のとおり。
@@ -892,6 +892,15 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **配置。** `.agents/skills/flow/` に実体、`.claude/skills/flow` に symlink。`LOOM_NAMES`・`surface.test.mjs` の KIND の一覧・`api.md` の登録の一覧に足した。router・plugin の登録は S12。
 - **欄名 `constrained_by` は `constraints` にした。** INV-3(a)（契約の欄名に「誰が」を表す語を置かない）の走査が `by` を含む欄名を拒む。旧 flow の欄 `constrained_by` は、新の `FLOW` では `constraints`（縛る決定・不変条件の ID の配列）で持つ。意味は変えない。
 
+### S5 で分かったこと（probe）
+
+- **`loadQuery` は一覧を引く。** `probeQueryKinds()` の順に `readContract` を呼び、持ち主の名前を持たない。同じ file が複数の持ち主にあれば一覧の順（今は audit が先）で最初のものを読む。今の振る舞いと同じで、`settle` の `SETTLE_QUERY` を S6 で登録すれば probe は変えずに読める。
+- **verdict の閉集合は問いが持ち、probe は形だけを照らす。** 判定が集合の中にあるかは既にあった（`checkExamResult`）。S5 は集合の形（空・重複・非空文字列・`undecided`）を `init` で拒む `verdictsProblems` を足した。settle の集合（`pass`・`insufficient_grounds`・`value_as_method`・`decidable`・`mapping`）は probe に書かず、S6 の `settle` が問いに載せる。`not_reproduced` は集合の外で拒まれる（`evidence_not_found` として settle の静的な検査に置く）。
+- **確認の要否は `drop` に結びつく。** `sample` は判定 `drop`、または exam が `added_findings` を返したときに確認が走る（`drop` を持たない集合でも `added_findings` が返れば起動する）。起動数を固定したい問いは `all` か `none` を指定する。`settle` の問いが確認の起動を増やさないよう `none` を使える（起動数は S6・S11 で数える）。
+- **未確認の前提 6 は崩れなかった。** 上の表に書いた。probe の変更は S5 の範囲に収まり、既存の呼び手（audit・retro）の問いは変えずに通る（`core.test.mjs` の `verdictsProblems` が旧の集合 7 種と settle の集合の形を固定し、`flow.test.mjs` が audit・retro の両方の持ち主で `init` が通ることを固定）。
+- **PR #352 の MEDIUM 6 件のうち S5 にかかるものは無い。** 1（tightness）・4（`I4_GatesBounded`）は形式モデル、2（再開できない停止、settle の分）は S6、3（goal の問い）・5（loom-core の子の一覧）は S9、6 は S4 で解消済み。
+- **入力ファイルの作法は変えていない。** S5 は新しい入力のファイルを足さないので、goal・triage の `rejectInside` は適用しない。`--query` は今の単独実行の入口のまま。
+
 ## 未確認の前提
 
 | # | 前提 | 確かめ方 |
@@ -899,7 +908,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること | S6 で共有部を関数ごとに読み、持ち越す状態を契約の欄に落とせるか確かめる。落とせなければ、波の間を loom の `next`（mode `author`）がつなぐ設計を見直す |
 | 2 | 回答を当てる 3a・3a' の flow.json の書き込みを、`flow` の flowFramer の反映の仕事で全て賄えること | S4 で確かめた（部分。下の「S4 で分かったこと」）: 出典の差し替え・判断の値と枝と case の追加・`obtain` の切り替え・要素の追加と削除は、flowFramer が `flow` の結果を書き直す 1 つの書き込みで賄える（`flow.test.mjs` の前提 2(a)〜(d)。CLI の流れは前段の契約を置くので `tests/flow-cli.test.mjs`（INV-1））。resolver が `SETTLE_*` と `FLOW` を同じ書き込みで変える必要は見つからなかった。S6 で、実際の裁定の形（`SETTLE_RESOLUTIONS`）で同じ fixture を流して確かめる |
 | 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
-| 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で probe の `units` の path の制約を読む |
+| 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で確かめた（[S5 で分かったこと](#s5-で分かったことprobe)）: `readable_files[].file` の絶対 path をそのまま開くので、`<stateDir>/settle/` の写しを指して読める。probe に path の制約は無い |
 | 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
 | 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で確かめた（部分）: 保存する文書の側（`plugins/loom/references/doc-principles/`）には `O-T`・`O-F` の ID が出ない（grep 0 件）。保存形（INDEX・文書本体）を作る draft の側は S7 で確かめる。triage の CLI は、intake が書く `O-T<数字>` を検査する（採番は intake、接頭辞の検査は CLI） |
 | 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で確かめ済み: 1 ファイルのまま割らない（[原則の単位](#原則の単位)。節単位に読まれ、節の番号が 50 行余りで引かれる）。節ごとの読む役の表を足した |

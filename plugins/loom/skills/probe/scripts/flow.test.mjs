@@ -1,7 +1,10 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { cli, putFile, seededQuery, setup, unseededQuery } from './test-harness.mjs'
+import { cli, putContract, putFile, seededQuery, setup, unseededQuery } from './test-harness.mjs'
 
 test('意図ありの束: plan を起動せず exam → confirm → group で answer-<id>.json を書く', async (t) => {
   const s = setup(t, { owner: 'audit' })
@@ -312,4 +315,115 @@ test('prevention_guide が無い問いでは依頼せず、exam が prevention �
   assert.doesNotMatch(guide, /prevention/)
   const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
   assert.equal('prevention' in ans.judgments[0], false)
+})
+
+// ---- prd-spec-split S5: loadQuery は台帳の問いの契約の種類の一覧を引く / verdict の閉集合 ----
+const SETTLE_VERDICTS = ['pass', 'insufficient_grounds', 'value_as_method', 'decidable', 'mapping']
+const noGroup = { enabled: false, guide: '', schema_hint: '{}' }
+const settleIntent = (id, file, mode) => ({
+  id, key: `k-${id}`, kind: 'resolution_check', guide: '裁定が出典に照らして成り立つか', verdicts: SETTLE_VERDICTS,
+  verify: { mode, confirm_guide: mode === 'none' ? null : '判定が妥当か' },
+  basis: ['F1'], related: [], omitted: 0, omitted_ids: [], omitted_more: 0, same_location: [], obligation: null,
+  readable_files: [{ id: 'U1', file, start: 1, end: 10 }],
+})
+
+test('loadQuery は持ち主の名前を持たず、問いの契約の種類の一覧（probeQueryKinds）を引く', () => {
+  const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'probe-cli.mjs'), 'utf8')
+  assert.match(src, /probeQueryKinds/)
+  assert.doesNotMatch(src, /KIND\.(PROBE_QUERY|RETRO_QUERY)/)
+})
+
+test('--bundle: 一覧のどの持ち主（audit・retro）の問いも同じ手順で読め、どちらにも無ければ拒む', async (t) => {
+  for (const owner of ['audit', 'retro']) {
+    const s = setup(t, { owner })
+    assert.equal(s.r.code, 0, owner)
+    assert.equal(s.r.bundle_id, 'b-seeded')
+  }
+  const s = setup(t, { init: false })
+  const r = cli('init', '--state', s.state, '--bundle', 'no-such')
+  assert.notEqual(r.code, 0)
+  assert.match(r.error, /問いの束が見つからない/)
+})
+
+test('--bundle: 同じ file が複数の持ち主にあるとき、一覧の順（audit が先）で最初のものを読む（今の振る舞いを固定）', (t) => {
+  const s = setup(t, { owner: 'audit', init: false })
+  const base = seededQuery(s.doc)
+  const other = { ...base, intents: [base.intents[0], { ...base.intents[0], id: 'I2', key: 'k2' }] }
+  putContract(s.state, 'retro', `probe-query-${other.bundle_id}.json`, other)
+  const r = cli('init', '--state', s.state, '--bundle', s.query.bundle_id)
+  assert.equal(r.code, 0)
+  assert.equal(r.intents, 1)
+})
+
+test('閉集合が空・重複・予約語（undecided）の問いは init で拒む（--bundle・--query とも）', (t) => {
+  for (const standalone of [false, true]) {
+    for (const verdicts of [[], ['keep', 'keep'], ['keep', 'undecided']]) {
+      const s = setup(t, {
+        standalone,
+        query: (doc) => {
+          const q = seededQuery(doc)
+          q.intents[0].verdicts = verdicts
+          return q
+        },
+      })
+      assert.notEqual(s.r.code, 0, JSON.stringify(verdicts))
+      assert.match(s.r.error, /verdicts/)
+    }
+  }
+})
+
+test('settle の閉集合（pass と旧 fail の 4 種）の問い: 集合内の verdict が答えへそのまま通り、集合外は拒まれて undecided になる', async (t) => {
+  const s = setup(t, {
+    standalone: true,
+    query: (doc) => seededQuery(doc, {
+      bundle_id: 'b-settle',
+      group: noGroup,
+      intents: [settleIntent('I1', doc, 'none'), settleIntent('I2', doc, 'none'), settleIntent('I3', doc, 'none')],
+    }),
+  })
+  assert.equal(s.r.code, 0)
+  const quote = 'エラー時に終了状態 1 を返す実装になっている。'
+  const r = await s.drive({
+    exam: ({ task }) => (task.id === 'I3'
+      ? { verdict: 'not_reproduced', summary: '集合の外', quote, support: ['F1'], added_findings: [] }
+      : { verdict: task.id === 'I1' ? 'pass' : 'insufficient_grounds', summary: `${task.id} の判定`, quote, support: ['F1'], added_findings: [] }),
+  }, { maxSteps: 20 })
+  assert.equal(r.stop.stop, 'complete')
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.deepEqual(ans.judgments.map((j) => [j.intent_id, j.verdict]), [['I1', 'pass'], ['I2', 'insufficient_grounds']])
+  assert.ok(ans.judgments.every((j) => j.confirm === null))
+  assert.deepEqual(ans.undecided.map((u) => u.intent_id), ['I3'])
+  assert.match(ans.undecided[0].reason, /閉集合.*の外: not_reproduced/)
+  assert.equal(ans.groups, null)
+})
+
+test('settle の閉集合で確認が要る（mode all）と、judge が起動して confirm が答えに載る', async (t) => {
+  const s = setup(t, {
+    standalone: true,
+    query: (doc) => seededQuery(doc, { bundle_id: 'b-settle-all', group: noGroup, intents: [settleIntent('I1', doc, 'all')] }),
+  })
+  const quote = 'エラー時に終了状態 1 を返す実装になっている。'
+  const r = await s.drive({
+    exam: () => ({ verdict: 'decidable', summary: 's', quote, support: ['F1'], added_findings: [] }),
+    confirm: () => ({ verdict: 'agree', quote, reason: '一致する' }),
+  })
+  assert.equal(r.stop.stop, 'complete')
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: r.stop.answer_file })
+  assert.equal(ans.judgments[0].verdict, 'decidable')
+  assert.equal(ans.judgments[0].confirm.verdict, 'agree')
+})
+
+test('未確認の前提 6: 問いを書いたスキル自身の stateDir（<state>/settle/ の写し）の絶対 path を指して、引用の照合が読める', async (t) => {
+  const s = setup(t, { init: false })
+  const snap = putFile(s.state, 'settle/snap/copy.txt', '# 裁定の写し\n\nエラー時に終了状態 1 を返す実装になっている。\n')
+  assert.ok(snap.startsWith(s.state))
+  const q = seededQuery(snap, { bundle_id: 'b-own-state', group: noGroup, intents: [settleIntent('I1', snap, 'none')] })
+  putContract(s.state, 'audit', `probe-query-${q.bundle_id}.json`, q)
+  assert.equal(cli('init', '--state', s.state, '--bundle', q.bundle_id).code, 0)
+  const quote = 'エラー時に終了状態 1 を返す実装になっている。'
+  const ok = await s.drive({ exam: () => ({ verdict: 'pass', summary: 's', quote, support: ['F1'], added_findings: [] }) })
+  assert.equal(ok.stop.stop, 'complete')
+  const ans = readContract(s.state, KIND.PROBE_ANSWER, { file: ok.stop.answer_file })
+  assert.equal(ans.judgments.length, 1)
+  assert.equal(ans.undecided.length, 0)
 })

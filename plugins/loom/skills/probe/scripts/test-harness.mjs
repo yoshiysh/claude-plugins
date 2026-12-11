@@ -20,7 +20,7 @@ export function cli(...argv) {
   return { code: r.code, ...r.output }
 }
 
-function putContract(dir, owner, file, data) {
+export function putContract(dir, owner, file, data) {
   const out = path.join(dir, 'out', owner)
   mkdirSync(out, { recursive: true })
   writeFileSync(path.join(out, file), JSON.stringify(data, null, 2))
