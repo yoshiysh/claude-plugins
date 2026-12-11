@@ -1,96 +1,12 @@
 // loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
-import { numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
+import { adviceProblems, numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
+import { ACTION_ADVICE, filled, idKind } from './loom-advice.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes, skippedAudits } from './loom-core.mjs'
 
+export { ACTION_ADVICE }
+
 const arr = (x) => (Array.isArray(x) ? x : [])
-const NONE = '推奨なし'
-const UNKNOWN = '不明'
-
-// loom が組む行動項目の静的な表。id の接頭辞ごと。recommendation を null にした項は「推奨なし（理由）」にする。
-export const ACTION_ADVICE = Object.freeze({
-  cycles: {
-    kind: 'cycles',
-    ask: '周の上限に達した。保留した差し戻しを続けるか、打ち切るか',
-    recommendation: null, why_none: '続ける費用（起動数）と残る欠陥の重さの比べは利用者の判断',
-    impact: 'answer なら周の上限を 1 つ増やして保留した差し戻しを流す。dismiss なら差し戻しを打ち切り、残る欠陥を notes に開示して先へ進む',
-    risk: 'answer は追加の起動数がかかる（上限は max_agents_total）。dismiss は保留した欠陥が直らないまま残る',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  baseline: {
-    kind: 'baseline',
-    ask: '現状の検査で出た目標・方針の層の指摘をどう扱うか',
-    recommendation: null, why_none: '目標・方針の変更は依頼の意図に関わり、利用者にしか決められない',
-    impact: 'goal の入力（decisions など）に判断を反映して answer すると goal を再照合する。dismiss は受け入れて先へ進む',
-    risk: '放置すると目標が現状とずれたまま設計へ進む',
-    answer_with: 'goal の CLI で判断を反映してから CLI answer --id <id> --text <判断>',
-  },
-  route: {
-    kind: 'route',
-    ask: '振り返りが人間の決めることとして返した欠陥（または目標・方針の層への差し戻し）をどう扱うか',
-    recommendation: null, why_none: '欠陥の扱いは目標・方針の判断で、利用者にしか決められない',
-    impact: 'goal の入力に判断を反映して answer すると goal を再照合する。dismiss は受け入れる',
-    risk: '放置すると同じ欠陥が残ったまま完了を報告する',
-    answer_with: 'goal の CLI で判断を反映してから CLI answer --id <id> --text <判断>',
-  },
-  symptom: {
-    kind: 'symptom',
-    ask: '依頼の症状が今の実装で起きなかった。再現できないまま進めるか',
-    recommendation: '再現の手順が分かるなら受け入れず、goal の症状を直した新しい stateDir でやり直す。分からないなら受け入れて進める',
-    impact: 'answer か dismiss で受け入れると設計へ進む。この基準の修正の再現テストは求めず、報告に「未再現」と開示する',
-    risk: '症状が本当に起きていたとしても、直ったかを再現で示せない',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  numeric: {
-    kind: 'numeric',
-    ask: '数値の基準の測定が判断不能だった。判断不能のまま進めるか',
-    recommendation: '測定の定義（--measure）を直して新しい stateDir でやり直す。測定を直せないなら受け入れて進める',
-    impact: '受け入れると進み、この基準は合格に数えず報告に判断不能と開示する',
-    risk: '修正の前後の比較が無いまま進むので、悪化に気づけない',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  mutants: {
-    kind: 'mutants',
-    ask: '固定のテストだけの単位で変異が生き残った。受け入れるか',
-    recommendation: '受け入れずに新しい stateDir でやり直す（生き残りはテストが振る舞いを固定していない印）',
-    impact: 'dismiss か answer で受け入れると先へ進む。受け入れなければ新しい stateDir でやり直す',
-    risk: '受け入れると、固定したはずの振る舞いが壊れても落ちないテストが残る',
-    answer_with: 'CLI dismiss --id <id> --reason <理由> / CLI answer --id <id> --text <理由>',
-  },
-  limit: {
-    kind: 'limit',
-    ask: '起動数の上限に達した。上限を上げて続けるか、ここで打ち切るか',
-    recommendation: null, why_none: '予算を足す判断で、残りの作業量は loom の status から見積もれない',
-    impact: '上限を上げて CLI next に戻ると続きから進む。打ち切るとここまでの成果と未完了を報告して終える',
-    risk: '上げた分だけ起動数と費用が増える',
-    answer_with: 'CLI config --state <stateDir> --max-agents-total <N>（子スキルが止まっていれば子の config も）',
-  },
-  retro: {
-    kind: 'retro',
-    ask: '振り返りが人間の決めることとして返した欠陥をどう扱うか',
-    recommendation: null, why_none: '欠陥の扱いは目標・方針の判断で、利用者にしか決められない（retro は推奨を持たない）',
-    impact: '答えは判断の記録になる（goal の再照合は起きない）。dismiss は受け入れる',
-    risk: '放置すると同じ欠陥が残ったまま完了を報告する',
-    answer_with: 'CLI answer --id <id> --text <判断> / CLI dismiss --id <id> --reason <理由>',
-  },
-  child: {
-    kind: 'child',
-    ask: '止まった子スキルの問いに答える',
-    recommendation: null, why_none: '問いを出した役が推奨を持たない（問いの契約は { id, text } だけ）',
-    impact: '答えは止まった子スキルの台帳に入り、CLI next で続きから進む',
-    risk: UNKNOWN,
-    answer_with: '止まったスキルの CLI の answer / dismiss',
-  },
-  prevent: {
-    kind: 'prevent',
-    ask: '再発を止める提案を採るか',
-    recommendation: null, why_none: '',
-    impact: 'loom は当てない。採るなら利用者が別の変更として入れる',
-    risk: UNKNOWN,
-    answer_with: '利用者が別の変更として入れる（loom の CLI では答えない）',
-  },
-})
-
 // blocked の cause ごとの推奨と影響。decide が返す cause は全て載せる（テストがソースと照らす）。子の cause は GENERIC_BLOCKED。
 export const CAUSE_ADVICE = Object.freeze({
   issue_repo_mismatch: { recommendation: '--issue-repo を正しい repo にして新しい stateDir でやり直す', impact: '同じ stateDir では進まない' },
@@ -112,28 +28,25 @@ export const GENERIC_BLOCKED = Object.freeze({
 })
 const BLOCKED_COMMON = { risk: 'やり直すと、この stateDir の成果は引き継がれない', answer_with: '新しい stateDir で CLI init からやり直す（子スキルの原因なら子の CLI で解いて CLI next）' }
 
-const idKind = (id) => {
-  for (const [prefix, kind] of [['cycles#', 'cycles'], ['baseline:', 'baseline'], ['route:', 'route'], ['symptom:', 'symptom'], ['numeric:', 'numeric'], ['mutants:', 'mutants']]) {
-    if (String(id).startsWith(prefix)) return kind
-  }
-  return null
-}
-
-const filled = (kind, p) => {
-  const a = ACTION_ADVICE[kind]
-  const recommendation = p.recommendation !== undefined ? p.recommendation : a.recommendation
-  const has = typeof recommendation === 'string' && recommendation.length > 0
+// 子スキルの問い。推奨・根拠・リスクは問いを出した役かスキルが書いたものをそのまま写す（作らない）。欠いた問いは契約違反なので止める
+// （子の status は ledger のスキーマが先に拒むので、ここへ来るのは契約を飛ばして呼んだときだけ）。
+const CHILD_FIELDS = ['recommendation', 'has_recommendation', 'evidence', 'risk']
+function childAction(q, h) {
+  const miss = CHILD_FIELDS.filter((k) => !Object.hasOwn(q, k))
+  const bad = miss.length ? [`推奨の欄が無い: ${miss.join('・')}`] : adviceProblems(q)
+  if (bad.length) throw new Error(`子スキル ${h.skill} の問い ${q.id} が推奨の欄の契約を破っている（${bad.join(' / ')}）。旧い台帳は拒む（新しい stateDir でやり直す）`)
+  const a = ACTION_ADVICE.child
   return {
-    id: p.id,
-    kind,
-    blocking: p.blocking !== false,
-    ask: p.ask || a.ask,
-    recommendation: has ? recommendation : `${NONE}（${p.why_none !== undefined ? p.why_none : a.why_none || UNKNOWN}）`,
-    has_recommendation: has,
-    impact: p.impact || a.impact,
-    evidence: p.evidence,
-    risk: p.risk || a.risk,
-    answer_with: p.answer_with || a.answer_with,
+    id: q.id,
+    kind: 'child',
+    blocking: true,
+    ask: `止まった ${h.skill} の問いに答える`,
+    recommendation: q.recommendation,
+    has_recommendation: q.has_recommendation,
+    impact: a.impact,
+    evidence: q.evidence.startsWith(h.status_path) ? q.evidence : `${h.status_path}: ${q.evidence}`,
+    risk: q.risk,
+    answer_with: `${h.skill} の CLI で answer --id ${q.id} --text <回答> / dismiss --id ${q.id} --reason <理由>`,
   }
 }
 
@@ -239,9 +152,7 @@ export function buildReport(L, snap, d) {
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
   let actions = []
   if (stop === 'needs_input') {
-    actions = arr(d.questions).filter((q) => !experimentIds.has(q.id)).map((q) => (d.halted_skill
-      ? filled('child', { id: q.id, ask: `止まった ${d.halted_skill.skill} の問いに答える`, why_none: `問いを出した ${d.halted_skill.skill} が推奨を持たない（問いの契約は { id, text } だけ）`, answer_with: `${d.halted_skill.skill} の CLI で answer --id ${q.id} --text <回答> / dismiss --id ${q.id} --reason <理由>`, evidence: `${d.halted_skill.status_path}: ${q.text}` })
-      : humanAction(q, statusPath)))
+    actions = arr(d.questions).filter((q) => !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
   } else if (stop === 'limit') {
     actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]
   } else if (stop === 'blocked') {

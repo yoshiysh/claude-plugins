@@ -547,3 +547,7 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 
 - 実行役が症状の面（利用者が見た経路）で再現するか、test の役が同じ面でテストを書くかは、確かめていない。面の取り違えは再現のファイルが修正の前に通る（`repro_not_red`）か、落ちたまま通らない（差し戻し）ことで見つかるが、両方とも取り違えると見つからない。
 - `symptom` の行の `evidence` を test の役が読めること（`evidence_dir` の写しの path）は、`query` が渡す path に拠り、実環境では確かめていない。
+
+## 問いの推奨（#379）
+
+`questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:<unit>` は `advice`、差し戻し上限の `rounds:*` は `noAdvice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。

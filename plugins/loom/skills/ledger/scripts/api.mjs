@@ -6,7 +6,7 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
-import { CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
+import { advice, adviceOf, adviceProblems, noAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, LAYER_MAP, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 
@@ -199,6 +199,7 @@ export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource, pendingWorker,
   canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, UNCERTAINTY,
+  advice, adviceOf, adviceProblems, noAdvice, roleAdvice,
 }
 
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
@@ -212,5 +213,6 @@ export const SURFACE = Object.freeze({
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
+    'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'roleAdvice',
   ]),
 })

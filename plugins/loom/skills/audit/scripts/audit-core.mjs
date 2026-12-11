@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, canon, fenceMask, lineOf, norm, packUnitsTo, quoteProblem, workflowSource,
+  AUDIT_LAYERS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, advice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
@@ -1044,6 +1044,17 @@ export function unverifiedPlanLenses(L) {
   return L.plan.lenses.filter((l) => !L.plan_verdicts[C.unitKey(l)])
 }
 
+// 計画役の質問の推奨の 4 欄（#379）を options と照らす。通らなければ問題の文を返す（提出を落とす側が使う）。
+export const planAdviceProblems = (plan) => (plan && Array.isArray(plan.questions) ? plan.questions : []).flatMap((q) => roleAdvice(q, q.options).problems.map((x) => `質問 ${q.id}: ${x}`))
+const planQuestionAdvice = (q) => {
+  const r = roleAdvice(q, q.options)
+  if (!r.advice) throw new LedgerError(`計画の質問 ${q.id} が推奨の欄の契約を破っている（${r.problems.join(' / ')}）。旧い台帳は拒む（新しい stateDir でやり直す）`)
+  return r.advice
+}
+// コードが組む問いの助言。上の層の判断と検証不能の受け入れ・計画の欠陥の扱いは利用者の判断で、推奨を作らない。試行上限は落ちた理由を確かめて試行を戻す。
+const attemptsAdvice = (what) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で試行を戻す`, 'out/audit/ の status の events（rejected_output）', '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
+const STATUS_REF = 'out/audit/ の status の問い'
+
 export function decide(L) {
   const b = board(L)
   const answered = new Set((L.answers || []).map((a) => a.target))
@@ -1055,22 +1066,22 @@ export function decide(L) {
   // 計画の段
   if (L.target_gaps.length) {
     const open = L.target_gaps.filter((g) => !answered.has(g.id))
-    if (open.length) return { stop: 'needs_input', reasons: ['対象に受け持てる単位が無い目標の部分がある'], questions: open.map((g) => ({ id: g.id, text: `${g.goal_id}: ${g.reason}` })) }
+    if (open.length) return { stop: 'needs_input', reasons: ['対象に受け持てる単位が無い目標の部分がある'], questions: open.map((g) => ({ id: g.id, text: `${g.goal_id}: ${g.reason}`, ...noAdvice('対象に受け持てる単位が無い目標の部分を、対象を足すか目標から外すかは依頼の意図の判断', STATUS_REF) })) }
   }
   const openPlanDefects = L.plan_defects.filter((d) => !answered.has(d.id))
   if (openPlanDefects.length && L.plan_round > PLAN_ROUNDS) {
-    return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）` })) }
+    return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）`, ...noAdvice('計画の欠陥が巡を重ねても消えなかった。計画を受け入れるか目標を直すかは利用者の判断', STATUS_REF) })) }
   }
   if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && needPlan(L)) {
-    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す' }] }
+    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）') }] }
   }
   if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
-    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す' }] }
+    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義') }] }
   }
   if (planWanted(L) || openPlanDefects.length || L.plan_replan) return { step: 'plan' }
   if (L.plan) {
     const openQ = (L.plan.questions || []).filter((q) => !answered.has(q.id))
-    if (openQ.length) return { stop: 'needs_input', reasons: ['計画役が利用者への質問を出した'], questions: openQ.map((q) => ({ id: q.id, text: `${q.question}（理由: ${q.why_value_judgment}）` })) }
+    if (openQ.length) return { stop: 'needs_input', reasons: ['計画役が利用者への質問を出した'], questions: openQ.map((q) => ({ id: q.id, text: `${q.question}（理由: ${q.why_value_judgment}）`, ...planQuestionAdvice(q) })) }
     if (unverifiedPlanLenses(L).length) return { step: 'unit_verify' }
   }
 
@@ -1093,10 +1104,11 @@ export function decide(L) {
   const upperFindings = b.findings.list.filter((f) => f.verdict === 'confirmed' && C.UPPER.includes(f.layer) && !answered.has(f.id))
   const unverif = b.findings.list.filter((f) => f.verdict === 'unverifiable' && !answered.has(f.id))
   if (upperGroups.length || upperFindings.length || unverif.length) {
+    const upperNone = noAdvice('上の層（方針・要求）の指摘を受け入れて直すか退けるかは、依頼の意図に関わる利用者の判断', STATUS_REF)
     const qs = [
-      ...upperGroups.map((g) => ({ id: g.id, text: `上の層（${g.layer}）の群: ${g.root_cause}` })),
-      ...upperFindings.map((f) => ({ id: f.id, text: `上の層（${f.layer}）の指摘: ${f.claim}` })),
-      ...unverif.map((f) => ({ id: f.id, text: `検証不能の指摘: ${f.claim}` })),
+      ...upperGroups.map((g) => ({ id: g.id, text: `上の層（${g.layer}）の群: ${g.root_cause}`, ...upperNone })),
+      ...upperFindings.map((f) => ({ id: f.id, text: `上の層（${f.layer}）の指摘: ${f.claim}`, ...upperNone })),
+      ...unverif.map((f) => ({ id: f.id, text: `検証不能の指摘: ${f.claim}`, ...noAdvice('検証できなかった指摘を受け入れるかは、検証の手段を足せるかを含めた利用者の判断', STATUS_REF) })),
     ]
     return { stop: 'needs_input', reasons: ['上の層（方針・要求）の指摘・群、または検証不能の指摘への判断が要る'], questions: qs }
   }

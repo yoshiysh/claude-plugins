@@ -53,7 +53,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | `attempts` | 照合役の提出が照合に落ちた回数（整数） |
 | `answers` | `[{ id: 'N<n>', target, path \| null }]`。受け付けた回答（判断ログの `id:` のポインタが解ける先） |
 | `roles` | `roles.json` と `--roles` を合わせた値 |
-| `questions` | `next` が止まったときの問い（`O<n>`・`attempts:goal`・`criteria`）。status の `questions` に写し、呼び出しを開くときと回答を受け付けたときに空にする |
+| `questions` | `next` が止まったときの問い（`O<n>`・`attempts:goal`・`criteria`）。各項は `{ id, text }` に ledger の推奨の 4 欄を足した形（#379。`O<n>`・`criteria` は `noAdvice`: 受け止める項目の中身・基準の値の出どころは利用者の言葉でしか決まらない。`attempts:goal` は `advice`）。status の `questions` に写し、呼び出しを開くときと回答を受け付けたときに空にする |
 
 `texts` と `inputs` を分けるのは、回答で台帳の本文だけが変わったとき（`O<n>` への回答が決定の記録に行を足すなど）、ファイルの hash と本文を比べると毎回変化に見えるため。本文が台帳だけのものになったら、その `inputs` の値を null にし、以後の変化は回答で受ける。
 
@@ -98,10 +98,10 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles`・`framePathProblems`・`fieldProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
 | 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
 | 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
-| 4'' | `match.done` で、`kinds` の種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）がある | 契約を取り下げて書かずに `needs_input`。`questions` は `{ id: 'criteria', text: 合わない基準ごとの種類・足りない欄・余る欄と答え方 }` の 1 件だけ（`unmet` は直した後の照合で出し直される）。`attempts` は増やさない（「受け入れ基準の種類」） |
+| 4'' | `match.done` で、`kinds` の種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）がある | 契約を取り下げて書かずに `needs_input`。`questions` は `{ id: 'criteria', text: 合わない基準ごとの種類・足りない欄・余る欄と答え方 }`（推奨の 4 欄は `noAdvice`）の 1 件だけ（`unmet` は直した後の照合で出し直される）。`attempts` は増やさない（「受け入れ基準の種類」） |
 | 5 | `match.done` | 契約を取り下げ、Goal CLI が入力本文の指紋を算出し、引用と本文は既存の引用規則で正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめる。Goal CLI は入力ファイルを再読込して手順 2・3・3' の確認を行う。入力が変われば照合を開き直す。Lean が引用を拒否したら `blocked`・`cause: 'input'`、検証器が実行できないか応答が不正なら `blocked`・`cause: 'failure'`。成功したら 6 へ |
-| 6 | 5 の照合に成功 | `goal.json` を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` |
-| 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` |
+| 6 | 5 の照合に成功 | `goal.json` を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` に推奨の 4 欄（`noAdvice`）を足した形 |
+| 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` に推奨の 4 欄（`advice`）を足した形 |
 | 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
 
 引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。audit と design が古い目標で進まないことは、契約を取り下げるときに照合済み版の記録も消すことと、下流が Goal の完了と照合済み版を確認することで保つ。

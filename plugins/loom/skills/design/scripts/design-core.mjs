@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, canon, lineOf, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, advice, adviceOf, canon, lineOf, noAdvice, roleAdvice, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -165,7 +165,7 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
     if (L.arch_rounds > L.config.max_unit_rounds) {
       const hid = `rounds:arch#${L.cycle}`
       if (!L.human.some((h) => h.id === hid)) {
-        L.human.push({ id: hid, reason: `方式設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: L.arch_causes.join(' / ') || '方式設計の差し戻し' })
+        L.human.push({ id: hid, reason: `方式設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: L.arch_causes.join(' / ') || '方式設計の差し戻し', ...REWORK_LIMIT_ADVICE })
       }
     }
   }
@@ -185,7 +185,7 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
     if (u.rounds > L.config.max_unit_rounds) {
       const hid = `rounds:${id}#${L.cycle}`
       if (!L.human.some((h) => h.id === hid)) {
-        L.human.push({ id: hid, reason: `単位 ${id} の詳細設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: u.causes.join(' / ') })
+        L.human.push({ id: hid, reason: `単位 ${id} の詳細設計のやり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: u.causes.join(' / '), ...REWORK_LIMIT_ADVICE })
       }
     }
   }
@@ -193,6 +193,9 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
   L.stopped = null
   return { arch: !!arch, touched: [...touched] }
 }
+
+// コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
+const REWORK_LIMIT_ADVICE = noAdvice('差し戻しを続ける費用と、直らず残る欠陥の重さの比べは利用者の判断', 'out/design/status.json の events と問いの文（差し戻しの原因）')
 
 export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [] }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
@@ -216,6 +219,14 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   const norm = (s) => String(s).replace(/\s+/g, ' ').trim()
   const answeredTexts = new Set(arr(L.answers).map((a) => arr(L.human).find((h) => h.id === a.target)).filter(Boolean).map((h) => norm(h.text)))
   for (const q of rep.questions) if (answeredTexts.has(norm(q.question))) p.push(`質問 ${q.id}: 答え済みの問いを出し直さない（答えは入力の answers にある）: ${q.question}`)
+  // 価値判断の問いの推奨の 4 欄（#379）。台帳を変える前に照らし、通らない提出は落とす。
+  const advices = new Map()
+  for (const q of rep.questions) {
+    if (q.kind === 'experiment') continue
+    const ra = roleAdvice(q, q.options)
+    if (ra.problems.length) p.push(`質問 ${q.id}: ${ra.problems.join(' / ')}`)
+    else advices.set(q.id, ra.advice)
+  }
   if (p.length) return p
 
   const nextIds = new Set(rep.units.map((u) => u.id))
@@ -243,9 +254,11 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   for (const q of rep.questions) {
     const qid = `${q.id}#${L.cycle}`
     if (L.human.some((h) => h.id === qid)) continue
-    L.human.push(q.kind === 'experiment'
-      ? { id: qid, reason: q.why_by_run, text: q.question, kind: 'experiment', observation: q.observation, options: q.options, outcomes: q.outcomes }
-      : { id: qid, reason: q.why_value_judgment, text: q.question, kind: 'value' })
+    if (q.kind === 'experiment') {
+      L.human.push({ id: qid, reason: q.why_by_run, text: q.question, kind: 'experiment', observation: q.observation, outcomes: q.outcomes, options: q.options, ...noAdvice('動かして決める問いで、利用者に返す問いではない（実験の結果が答える）', 'out/design/status.json の experiments') })
+      continue
+    }
+    L.human.push({ id: qid, reason: q.why_value_judgment, text: q.question, kind: 'value', ...advices.get(q.id) })
   }
   L.arch = {
     alternatives: rep.alternatives,
@@ -296,6 +309,8 @@ export const openHuman = (L) => {
   return arr(L.human).filter((h) => !answered.has(h.id))
 }
 
+// 決まらなかった実験の問いは利用者へ返る。提出時の「利用者に返さない」の理由を、事実に合う推奨なしへ替える（#379）。
+const undecide = (h, why) => { h.undecided = true; Object.assign(h, noAdvice(`実験で決まらなかった。${why}`, 'out/verify/experiments.json の結果と out/design/status.json の問い')) }
 // 実験で決まる問い（#330）: 答えも undecided も無い experiment の項、答えが experiment の項。
 const isOpenExperiment = (h, answered) => h.kind === 'experiment' && !h.undecided && !answered.has(h.id)
 export function experimentsOf(L) {
@@ -319,10 +334,10 @@ export function applyExperimentResults(L, results) {
     if (!h && arr(L.closed_human).includes(r.id)) { out.skipped.push(r.id); continue }
     if (!h || h.kind !== 'experiment') { out.skipped.push(r.id); continue } // 台帳に無い・実験の問いでない id は答えにしない（飛ばす）
     if (answered.has(r.id) || h.undecided) continue
-    if (r.status === 'undecided') { h.undecided = true; out.undecided.push(r.id); continue }
+    if (r.status === 'undecided') { undecide(h, `動かす役が決まらないと返した（${String(r.summary || '理由の記載なし').slice(0, 200)}）`); out.undecided.push(r.id); continue }
     // 答えにできない結果（選択肢が登録外・証拠が無い）は undecided と同じく利用者へ返す。全体を拒むと、loom が同じ結果で呼び直し続けて進まない。
-    if (!arr(h.options).includes(r.option)) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: `option が登録済みの選択肢でない: ${r.option}` }); continue }
-    if (!arr(r.evidence).length) { h.undecided = true; out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: '証拠が無い' }); continue }
+    if (!arr(h.options).includes(r.option)) { undecide(h, `結果の選択肢（${r.option}）が登録済みの選択肢にない`); out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: `option が登録済みの選択肢でない: ${r.option}` }); continue }
+    if (!arr(r.evidence).length) { undecide(h, '結果に証拠が付いていない'); out.undecided.push(r.id); out.rejected.push({ id: r.id, reason: '証拠が無い' }); continue }
     out.applied.push({ id: r.id, option: r.option })
     L.answers.push({ target: r.id, kind: 'answer', text: r.option, by: 'experiment', observed: r.observed, evidence: r.evidence })
     answered.add(r.id)
@@ -331,13 +346,14 @@ export function applyExperimentResults(L, results) {
 }
 
 export function questionsOf(L) {
-  const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）` }))
+  const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）`, ...adviceOf(h) }))
+  const attempts = (what) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で補足して試行を戻す`, 'out/design/status.json の events（rejected_output）', '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
   if (L.need_arch && (L.arch_tries || 0) >= MAX_ATTEMPTS) {
-    qs.push({ id: 'attempts:arch', text: '方式設計が試行上限に達した。answer で方針を補足して再開する' })
+    qs.push({ id: 'attempts:arch', text: '方式設計が試行上限に達した。answer で方針を補足して再開する', ...attempts('方針') })
   }
   for (const u of unitList(L)) {
     if (u.need_design && (u.tries || 0) >= MAX_ATTEMPTS) {
-      qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の詳細設計が試行上限に達した。answer で補足して再開する` })
+      qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の詳細設計が試行上限に達した。answer で補足して再開する`, ...attempts('単位の受け持ち') })
     }
   }
   return qs

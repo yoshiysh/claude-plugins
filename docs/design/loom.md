@@ -169,7 +169,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 受理：必須の欠陥に数える指摘は、[スキル audit](#スキル-audit) の根拠の段の規則で決め、loom はその規則で受理を判定する。
 - 回答：止まったスキルへの回答（`answer`・`dismiss`）は、止まったスキルの CLI が受ける。loom の status は、止まったスキルと回答の id を載せ、司令塔はそのスキルの CLI に回答を流してから loom の `next` に戻る。目標・方針の層への回答は goal の CLI が受ける。
 - 問いの振り分け：方式設計の問いに種類（`value`・`experiment`）を付け、`experiment` だけを verify の実行役が動かして確かめる。残りと、動かして決まらなかった問いは、今まで通り利用者に返す（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。
-- 報告：complete・needs_input・blocked・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、loom 自身の項は推奨・影響・根拠・リスクまで scripts が組み、根拠を示せない推奨は「推奨なし」と書く。子の問いの推奨は、問いを出した役が書く形へ変える作業が要るので #334 では未達とし、推奨なしと表示する。形は [報告の形（#334）](../../plugins/loom/skills/loom/references/design.md#報告の形334)。
+- 報告：complete・needs_input・blocked・limit の報告を、頼まれたことごとの結果と状態と、利用者にしかできない判断だけの行動項目の形にする。status から組める項目は loom の scripts が組み、loom 自身の項は推奨・影響・根拠・リスクまで scripts が組み、根拠を示せない推奨は「推奨なし」と書く。子の問いの推奨は問いを出した役が書き（役が書く問いは design の arch の価値判断と audit の計画の質問。コードが組む問いはスキルのコードが静的に書く）、報告はそのまま写す（#379）。根拠を示せない問いは `推奨なし（理由）`。形は [報告の形（#334）](../../plugins/loom/skills/loom/references/design.md#報告の形334)。
 - pstack：判断ログ（司令塔の mode の選択・回答・上限の変更を 1 行ずつ。[スキル ledger](#スキル-ledger)）。
 
 ### スキル ledger
@@ -572,7 +572,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 数値は、測る前に判断を変える結果とノイズの床を決め、基準を先に測り、報告や判断の前に吟味する（制限要因・両側の調整・限界・エラー・再現性・重要さ・処理が走ったか）。判定は速い・遅い・差なし・判断不能 | goal の基準の種類、verify（測定と統計は scripts、吟味は実行役で、基準値は設計の前、変更後は実装の後。[スキル verify](#スキル-verify)、#329） | `skills/benchmark-checklist/SKILL.md`、`skills/principle-explain-the-number/SKILL.md`、`skills/poteto-mode/playbooks/perf-issue.md` の 1 節 |
 | 書く前に変更が触るシステムを辿り、異なる 2 つの形を描いて、状態の持ち主が 1 つ・やり方が 1 つ・呼び出し側の知ることが最も少ない形を選ぶ。前例の無い構造上の判断では、確定の前に 2〜3 の競合する試作を並べて比べる | design（描いて選ぶのは方式設計の役、欠けを拒むのは scripts。[方式設計の対案と不確かな単位を先に（#331）](#方式設計の対案と不確かな単位を先に331)） | `skills/architect/SKILL.md`、`skills/principle-exhaust-the-design-space/SKILL.md` |
 | 単独で着地できる単位に分け、最も不確かなものから並べる | design（不確かさは役）、implement（並びは scripts。同上） | `skills/figure-it-out/SKILL.md` の Phase B |
-| 頼まれたことごとの結果と状態を 1 行にし、利用者にしかできない判断だけを、推奨・影響・根拠・リスクつきの行動項目にする。自分でできる作業は含めない | loom（status から組める項目は推奨・根拠まで scripts、子の問いは推奨なしと表示。[スキル loom](#スキル-loom)、#334） | `skills/ketchup/SKILL.md` |
+| 頼まれたことごとの結果と状態を 1 行にし、利用者にしかできない判断だけを、推奨・影響・根拠・リスクつきの行動項目にする。自分でできる作業は含めない | loom（status から組める項目は推奨・根拠まで scripts、子の問いは問いを出した役かスキルが書いた推奨を写す（#379）。[スキル loom](#スキル-loom)、#334） | `skills/ketchup/SKILL.md` |
 | 複数の PR に分かれる作業では計画だけを成果物にし、PR を着地の順と依存のグラフ（trunk から独立に分かれるものを示す）で並べ、PR ごとに依存・触るファイル・1 つの変更・見える結果・確かめ方を書く。1〜2 ファイルで方針が明らかなら計画しない。実行は利用者の明示の指示で始める | design（phase と順は方式設計の役、照合は scripts）、issue（描画と発行）、loom の plan（[issue と plan](loom-issue.md#スキル-issue)、[スキル loom](#スキル-loom)） | `skills/poteto-mode/playbooks/multi-phase-plan.md` |
 | mode の構成：全てのスキルを `disable-model-invocation: true` にし、mode の SKILL.md が principle と playbook の「いつ使うか」の索引を持ち、使うと決めた本文だけを `../<name>/SKILL.md` の path で読む | router（索引と、本文を path で読む代わりに ledger の CLI の `body` で出すこと）、全ての兄弟の frontmatter（[入口と playbook](#入口と-playbook341)、#341） | `skills/poteto-mode/SKILL.md` の冒頭（Bundled skills live at）と Playbooks |
 

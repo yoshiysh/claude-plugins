@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
 import {
   PARENT, REPO_RE, draftHash, fillBody, hashText, isPhaseKey, issueContract, judgeRecorded, ledgerProblems, markerLine, newLedger,
-  orderMoves, preconditionProblems, removedQuestions, render, statusOf,
+  ISSUE_NO, orderMoves, preconditionProblems, questionOut, removedQuestions, render, statusOf,
 } from './issue-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -113,7 +113,7 @@ function stop(H, L, stopKind, { reasons = [], cause = null, questions = [] } = {
   L.stopped = { stop: stopKind, reasons, ...(cause ? { cause } : {}) }
   persist(H, L)
   return {
-    ok: true, stop: stopKind, ...(cause ? { cause } : {}), reasons, questions: questions.map(({ id, text }) => ({ id, text })),
+    ok: true, stop: stopKind, ...(cause ? { cause } : {}), reasons, questions: questions.map(questionOut),
     issues: Object.fromEntries(Object.entries(L.issues).map(([k, r]) => [k, r.number])),
     ...(L.draft ? { draft_hash: L.draft.hash } : {}),
   }
@@ -239,7 +239,7 @@ function run(ctx) {
 }
 
 function askApproval(H, L, hash, questions) {
-  const approve = { id: 'approve', text: `下書き out/issue/draft.json（指紋 ${hash}）を利用者が確かめて承認する`, hash }
+  const approve = { id: 'approve', text: `下書き out/issue/draft.json（指紋 ${hash}）を利用者が確かめて承認する`, ...ISSUE_NO.approve, hash }
   return stop(H, L, 'needs_input', { reasons: ['作る・本文を直す・結ぶ・並べ直す操作に承認が要る'], questions: [approve, ...questions] })
 }
 

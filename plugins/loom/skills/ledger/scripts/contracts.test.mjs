@@ -399,7 +399,7 @@ for (const [owner, file] of CLOSED_TARGETS) {
 // ---------------- INV-3(a) のスキーマのテスト: 登録簿（contracts.mjs の REGISTRY）の loom を除く全てのスキーマを辿る ----------------
 
 const WHO = /(^|_)(by|caller)(_|$)/
-const OBJECT_KEYS = ['type', 'fields', 'optional']
+const OBJECT_KEYS = ['type', 'fields', 'optional', 'refine'] // refine は欄の間の整合を照らす関数（#379。欄は増やさない）
 // スキーマを辿り、閉じていない object と「誰が」の欄の名前を { path, why } で返す。visit は辿った object の数を数える。
 function schemaProblems(schema, at, seen = { objects: 0 }) {
   const out = []
@@ -413,6 +413,7 @@ function schemaProblems(schema, at, seen = { objects: 0 }) {
   seen.objects++
   const extra = Object.keys(schema).filter((k) => !OBJECT_KEYS.includes(k))
   if (extra.length) out.push({ path: at, why: `閉じた object の書き方の外の鍵: ${extra.join(',')}` })
+  if (schema.refine !== undefined && typeof schema.refine !== 'function') out.push({ path: at, why: 'refine が関数でない' })
   if (!schema.fields || typeof schema.fields !== 'object' || Array.isArray(schema.fields)) out.push({ path: at, why: 'fields が無い（閉じていない）' })
   for (const o of schema.optional || []) if (!schema.fields || !Object.hasOwn(schema.fields, o)) out.push({ path: at, why: `optional の ${o} が fields に無い` })
   for (const [k, s] of Object.entries(schema.fields || {})) {

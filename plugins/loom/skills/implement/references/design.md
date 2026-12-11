@@ -27,3 +27,7 @@ loom の S6（Issue #281）のうち、設計とテストに合わせて依存�
    - さらに `submit` と `closeWave` で、`u.tests` の現在ハッシュを `KIND.TEST_STATUS` の `u.tests_hash` と照合し、1 ファイルでも異なれば拒否する（波をまたいだ改変も検知）。
 4. **契約の出力**: `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
 5. **差し戻し（`rework`）**: 指定された単位の `impl_for` を `null` に戻し（テストは維持）、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。
+
+## 問いの推奨（#379）
+
+`questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:<unit>` は `advice`、差し戻し上限の `rounds:*` は `noAdvice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。

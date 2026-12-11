@@ -370,3 +370,7 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 - **実行役。** repro 段の runner 1 体が、キューの全ての項を束ねる（担当が複数でも 1 体）。結果の形は `EXPERIMENT_SCHEMA`（`status: 'decided' | 'undecided'`、`option`、`observed`、`command`、`summary`、`cleanup_done`、`evidence`）。まず動かして決まる問いかを判断し、決まらなければ `undecided`（理由を `summary` に）。`decided` は `option` が `inputs.finding.outcomes` の 1 つで、`observed` が登録済みの予想される観測のどれに当たったかを書き、`command` と証拠（1 件以上。`evidence_dir` に残す）と後片付けを要る。プロトタイプ・測定は `stateDir/verify/experiment/<問いの id>/`（問いの id の英数字・`_`・`.`・`-` 以外は `_` に置き換える。`Q2#1` は `Q2_1`。解決済みのパスが入力の `experiment_dir` で渡る）に置き、repo は変えない。これは役への指示で、機械は強制しない（`outsideChanges` は設計の所有ファイルの中身だけを見て、実験は設計の前に走るので対象が空。repo の新規ファイルも見つけない。限界）。
 - **契約 `out/verify/experiments.json`。** 項ごとの今の鍵の結果 `{ id（問いの id）, status, option, observed, summary, evidence }`。ledger の `EXPERIMENT_RESULTS_SCHEMA`。status が書かれるたびに作り直す。
 - **やらないこと。** 結果の意味の検査（観測が本当に選択肢に当たるか）は役の判断で、scripts は形と登録済みの選択肢との一致だけを見る。限界は loom.md の機械が覆えないもの。
+
+## 問いの推奨（#379）
+
+`questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:*` は `advice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。

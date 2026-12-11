@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CRITERION_KINDS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, sq, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, allIds, contractOf, criteriaQuestion, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems, ledgerProblems, sha, sourcesOf,
+  C, allIds, attemptsQuestion, contractOf, criteriaQuestion, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems, ledgerProblems, sha, sourcesOf,
   statusOf, unmetQuestions,
 } from './goal-core.mjs'
 
@@ -290,7 +290,7 @@ function cmdNext(o) {
     }
     // 7. 照合役の提出が試行の上限まで照合に落ちた。
     if (L.attempts >= MAX_ATTEMPTS) {
-      return stop(H, L, 'needs_input', [`目標の照合役の提出が照合に ${L.attempts} 回落ちた（理由は出来事 rejected_output）`], { questions: [{ id: 'attempts:goal', text: '照合役の提出が照合に落ち続けた。入力を確かめて answer --id attempts:goal --text で試行を戻すと、照合をやり直す' }] })
+      return stop(H, L, 'needs_input', [`目標の照合役の提出が照合に ${L.attempts} 回落ちた（理由は出来事 rejected_output）`], { questions: [attemptsQuestion()] })
     }
     // 8. 照合の呼び出しを開く。
     return openCall(H, L, o)

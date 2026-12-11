@@ -435,7 +435,7 @@ test('update: baseline で上層指摘のみの needs_input を受け、answer �
   writeChildContract(state, 'audit', 'status-baseline.json', auditContract('baseline', 'gv1', {
     confirmed: [fg],
     stop: 'needs_input',
-    questions: [{ id: 'FG1', text: '上の層（目標）の指摘: 目標が矛盾している' }],
+    questions: [{ id: 'FG1', text: '上の層（目標）の指摘: 目標が矛盾している', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
   }))
 
   // childHalts で止まらず baseline_goal_halt → baseline:FG1 で needs_input 停止
@@ -520,7 +520,7 @@ test('--no-exec・config・childHalts 伝播（out/loom/status.json の question
   // 子スキル（goal）が needs_input で止まると out/loom/status.json の questions にも回答 ID が載る
   writeChildContract(state, 'goal', 'status.json', baseStatus({
     stopped: { stop: 'needs_input', reasons: ['未充足の成果あり'] },
-    questions: [{ id: 'O1', text: '成果 O1 を確認' }],
+    questions: [{ id: 'O1', text: '成果 O1 を確認', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
   }))
   let n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'needs_input')
@@ -766,7 +766,7 @@ test('plan: issue が needs_input（承認）で止まれば halted_skill の is
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
-  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }] }))
   const n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'needs_input', JSON.stringify(n.output))
   assert.equal(n.output.halted_skill.skill, 'issue')
@@ -793,7 +793,7 @@ test('plan: issue の台帳の repo が --issue-repo と違えば、下書きの
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'issue', 'issue.json', { ...issueContract(), repo: 'octo/other-repo' })
-  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }] }))
   const n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
   assert.equal(n.output.cause, 'issue_repo_mismatch')
@@ -828,7 +828,7 @@ test('create: 同じ stateDir で issue を単体で流して needs_input で止
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する' }] }))
+  writeChildContract(state, 'issue', 'status.json', baseStatus({ agents_total: 0, stopped: { stop: 'needs_input', reasons: ['承認を待つ'] }, questions: [{ id: 'approve', text: '下書きを承認する', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }] }))
   const n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'design', JSON.stringify(n.output))
   assert.ok(!readContract(state, KIND.LOOM_STATUS).skills.some((x) => x.name === 'issue'))
@@ -1161,7 +1161,7 @@ test('#326 関門: 実装の前の関門の差し戻しが同じ単位で 3 回�
   writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: beforeRun({ results: [beforeResult({ code: 0, ok: false })] }), events: [beforeEvent('E1')] }))
   writeChildContract(state, 'test', 'status.json', testStatusDone(TESTS_HASH, {
     stopped: { stop: 'needs_input', reasons: ['単位 U1 の差し戻しが上限に達した'] },
-    questions: [{ id: 'rounds:U1#1', text: '単位 U1 の書き直しの上限' }],
+    questions: [{ id: 'rounds:U1#1', text: '単位 U1 の書き直しの上限', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
   }))
   const n = run(['next', '--state', state])
   assert.equal(n.code, 0, JSON.stringify(n))
@@ -2059,7 +2059,7 @@ test('#329 loom: 実装の後の行が古い指紋の failed なら retro を呼
 
 // ---- #330 実験で決まる問い ----
 const EXP_OUTCOMES = [{ option: '使える', observed: '終了状態 0' }, { option: '使えない', observed: 'ReferenceError' }]
-const expQ = (id = 'Q2#1') => ({ id, text: 'fetch を使えるか' })
+const expQ = (id = 'Q2#1') => ({ id, text: 'fetch を使えるか', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' })
 const expItem = (id = 'Q2#1') => ({ id, question: 'fetch を使えるか', observation: 'node -e で fetch を呼ぶ', outcomes: EXP_OUTCOMES })
 const EXP_EV = [{ path: 'evidence/x.log', description: '出力' }]
 
@@ -2112,7 +2112,7 @@ test('#330 verify の結果が出ていれば、答えを取り込む design の
 })
 
 test('#330 undecided の問い（design が experiments から外した後）と価値の問いは needs_input のまま利用者へ返す', (t) => {
-  const state = expEnv(t, { experiments: [], questions: [{ id: 'Q1#1', text: '拡張を許すか' }, expQ('Q2#1')] })
+  const state = expEnv(t, { experiments: [], questions: [{ id: 'Q1#1', text: '拡張を許すか', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }, expQ('Q2#1')] })
   const n = run(['next', '--state', state]).output
   assert.equal(n.stop, 'needs_input')
   assert.equal(n.halted_skill.skill, 'design')
@@ -2121,7 +2121,7 @@ test('#330 undecided の問い（design が experiments から外した後）と
 
 test('#330 goal が needs_input なら実験の問いがあっても goal の停止が先に利用者へ返る（目標・方針の層は実験に回さない）', (t) => {
   const state = expEnv(t)
-  writeChildContract(state, 'goal', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['未充足の成果あり'] }, questions: [{ id: 'O1', text: '成果 O1 を確認' }] }))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['未充足の成果あり'] }, questions: [{ id: 'O1', text: '成果 O1 を確認', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }] }))
   const n = run(['next', '--state', state]).output
   assert.equal(n.stop, 'needs_input')
   assert.equal(n.halted_skill.skill, 'goal')
