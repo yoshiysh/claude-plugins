@@ -714,6 +714,31 @@ export const SETTLE_STATUS_SCHEMA = statusSchema({
   integrity: list(str),
 })
 
+// draft の契約（docs/design/prd-spec-split.md「スキルの一覧」の draft、「照合の連鎖」）。旧 prd-spec の checks/doc.json・checks/entry.json・
+// diff-audited・stray・tree-digest と、writer の申告の取り込み（absorbWriter）の移し先。保存・INDEX の欄は S9 で足す。
+export const DRAFT_STATUS_SCHEMA = statusSchema({
+  work: text, // 作業ディレクトリ（repo の外。文書は <work>/docs/）
+  phase: { type: 'string', enum: ['write', 'audit'] },
+  runs: int0, // writer の波を書き終えた回数（設計の Draft の runs）
+  waves: list(list(text)), // 依存の順の単位の波（TRIAGE の units から）
+  wave: int0, // 次に流す波の番号
+  done: list(text), // この周で書き終えた単位
+  rework: list(obj({ unit: text, causes: list(str) })), // 差し戻された単位と原因の記述（retro の行き先の記述をそのまま）
+  docs: list(obj({ key: text, fixed: bool, digest: orNull(text) })),
+  entry_digest: orNull(text),
+  open_tbd: list(text),
+  new_tbd: list(text),
+  settled_written: list(text),
+  revised: list(text),
+  checks: obj({ findings: int0, blocking: int0, degraded: int0, fixed_findings: int0, preexisting: int0, not_checked: int0, lint: int0 }),
+  undeclared: list(obj({ doc: text, items: list(text) })),
+  stray: list(text),
+  tree_digest: orNull(text),
+  audited_digest: orNull(text),
+  resolutions_digest: orNull(text),
+  integrity: list(str),
+})
+
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -740,6 +765,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'SETTLE_RESOLUTIONS', dir: 'settle', file: 'resolutions.json', schema: SETTLE_RESOLUTIONS_SCHEMA, status: false },
   { kind: 'SETTLE_STATUS', dir: 'settle', file: 'status.json', schema: SETTLE_STATUS_SCHEMA, status: true },
   { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
+  { kind: 'DRAFT_STATUS', dir: 'draft', file: 'status.json', schema: DRAFT_STATUS_SCHEMA, status: true },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

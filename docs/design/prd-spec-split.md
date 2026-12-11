@@ -369,8 +369,9 @@ REQUIRES の 12 のキー（`prd-spec.js:634-646`）が段ごとの state の必
 | 欄 | 持ち主 | 契約 |
 |---|---|---|
 | `units`、`covers`、`plan_sha256` | `triage` | `TRIAGE`、`TRIAGE_STATUS` |
-| `fixed_sha`、`entry_digest`（既存文書の基準。旧は司令塔の `resetEntry`（2312）が生む。`triage` の CLI の `init` に移す。ただし `entry_digest` は S3 で S7 の draft に送った（null で置く）。`fixed_sha` は S3 の `init`） | `triage` | `TRIAGE_STATUS` |
-| `open_tbd`、`new_tbd`（初期値。旧は `resetEntry`）、`open`（triage 分）、`precedent` | `triage`（決定側） | `TRIAGE_STATUS`、`TRIAGE` |
+| `fixed_sha`、`entry_digest`（既存文書の基準。旧は司令塔の `resetEntry`（2312）が生む。`triage` の CLI の `init` に移す。ただし `entry_digest` は S3 で S7 の draft に送った（`TRIAGE_STATUS` には null で残す）。`fixed_sha` は S3 の `init`） | `triage` | `TRIAGE_STATUS` |
+| `entry_digest`（S7。draft の `init` が既存文書の項目ごとの指紋から書く）、`open_tbd`・`new_tbd`（S7。初期値も draft の `init` が隣の `.tbd.json` から書く） | `draft` | `DRAFT_STATUS` |
+| `open_tbd`、`new_tbd`（初期値。旧は `resetEntry`。S7 で draft に移した。`TRIAGE_STATUS` には空で残す）、`open`（triage 分）、`precedent` | `triage`（決定側） | `TRIAGE_STATUS`、`TRIAGE` |
 | `flow_digest`、符号の行き先、`restored`、`rewritten`（書き換えた要素の ID）、`open`（flow 分） | `flow` | `FLOW_STATUS`、`FLOW` |
 | `about`・`passed`・`failed_ids`・`holds`・`answered`・`superseded`・`missed`・`resolutions_sha256`・`deferred`・`reflect`・連続失敗の回数・不合格の理由 | `settle` | `SETTLE_RESOLUTIONS`、`SETTLE_STATUS` |
 | `questions` | `settle` | `SETTLE_STATUS` |
@@ -595,15 +596,15 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 4 | 数量に単位・境界・上下限・超過時挙動の 4 点 | 原則 `req-writing.md` §2.6、audit の implementer | 無（旧も目視） |
 | 5 | 全項目に ID があり、仕様項目→要求 ID の紐付けが 100% | 静的な検査 `ST-ORPHAN-REQ-`・`ST-ORPHAN-SPEC-`・`ST-DANGLING-`、原則 `trace-ids.md` §1–3、audit の cross-doc（紐付けの意味） | 有 |
 | 6 | 要求文書に仕様書へ回すもの・内部の実現の選択が無い | 原則 `doc-kinds.md` §11・§5、audit の implementer（要求文書の問い、§11.4 の順） | 無（旧も目視） |
-| 7 | スコープ外の節が非空 | 原則 `doc-structure.md` §1、audit の cross-doc（必須の欠け） | **無**（旧は「機械（見出し照合）」と書くが検査が無い。静的な検査にするかは S7 で決める） |
+| 7 | スコープ外の節が非空 | 原則 `doc-structure.md` §1、audit の cross-doc（必須の欠け） | **無**（旧は「機械（見出し照合）」と書くが検査が無い。S7 で audit の観点に決めた（[S7 で分かったこと](#s7-で分かったことdraft)）） |
 | 8 | 全要求に trace の根拠があり、引用が実在し、認められた根拠原本以外の出所が無い | 静的な検査 `ST-NO-EVIDENCE-`・`ST-REQ-NO-ORIGIN-`、audit の grounding、原則 `question-policy.md`・`fixed-premises.md`・`doc-kinds.md` §11.1 | 有 |
-| 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「見出し照合」と書くだけで、`doc_check` に検査が無い。S7 で決める） |
+| 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「見出し照合」と書くだけで、`doc_check` に検査が無い。S7 で audit の観点に決めた） |
 | 10 | 本文が規範だけで、決まっていない論点は保持規則の形 | 静的な検査 `ST-NON-NORMATIVE-`、原則 `doc-structure.md` §4 | 有 |
 | 11 | 改修案件で、保持すべき既存挙動が明示されている | 原則 `req-writing.md` §7（本文のみ。audit の観点に直接の行が無い。足すかは S8 で決める） | 無（旧も目視） |
 | 12 | 期待挙動を規定しない冗長記述が無い | 原則 `req-writing.md` §7「冗長な記述の見分け」（較正の知見）、audit の implementer（`relax`）。script は消す（S12） | 補助の script のみ。失格にしない |
 | 13 | 文脈ゼロの読者が各要求文を一意に解釈できる | 原則 `req-writing.md`、audit の implementer（「複数の解釈が成り立つ」「用語が定義されていない」） | 無（旧も目視） |
 | 14 | 内容が文書の定義した価値と整合する | 原則 `doc-kinds.md` §4、audit の implementer（項目自身の目的に対する過不足） | 無（旧も目視） |
-| S1 | 各仕様項目に検証方法が明記されている | 原則 `req-writing.md` §8、audit の cross-doc（紐付けの意味。検証方法が分かる形か） | **無**（旧は「機械（表と突合）」と書くが検査が無い。S7 で決める） |
+| S1 | 各仕様項目に検証方法が明記されている | 原則 `req-writing.md` §8、audit の cross-doc（紐付けの意味。検証方法が分かる形か） | **無**（旧は「機械（表と突合）」と書くが検査が無い。S7 で audit の観点に決めた） |
 | S2 | 定義した全入力に invalid 時の応答 | 原則 `req-writing.md` §8、audit の implementer（分岐が足りない） | 無（旧も目視） |
 | S3 | 状態×イベントの未定義の組が 0 または明記 | 静的な検査 `ST-STATE-`、原則 `doc-structure.md` §6 | 有 |
 | S4 | 外部境界ごとにインタフェース記述 | 原則 `req-writing.md` §8、audit の implementer（前提の形が無い） | 無（旧も目視） |
@@ -858,7 +859,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S5 | probe の拡張（問いの契約の種類の一覧を `loadQuery` が引く。verdict の閉集合） | `probe` のテスト |
 | S6a | `settle` 本体（resolver の波、取り込み、項目の状態、`SETTLE_*` の 3 種の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、`tests/settle-cli.test.mjs`（新。停止規則の fixture。TLC の変異に対応） |
 | S6b | `settle` と `flow` の結び（flow の反映と組み直しの purpose、lint の `scope`、前提 2 の `SETTLE_RESOLUTIONS` 形での fixture、triage の先例の読み出しへの `SETTLE_RESOLUTIONS`）。S6a に依存する。S6b は実装済み（[S6b で分かったこと](#s6b-で分かったことsettle-と-flow-の結び)） | `flow.test.mjs` の追加、`tests/flow-cli.test.mjs` の追加、先例の読み出しのテスト |
-| S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared） | `draft.test.mjs`（新） |
+| S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared）。S7 は実装済み（[S7 で分かったこと](#s7-で分かったことdraft)） | `draft.test.mjs`（新）、`tests/draft-cli.test.mjs`（新） |
 | S8 | audit の拡張（文書の観点・排他の表・layer の付け方） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
 | S8b | loom の `init` を台帳の作成だけにし（`--goal` の必須を外す。`loom-cli.mjs:262-291`）、goal を `decide` の固定の段（`loom-core.mjs:345`）から外して mode ごとの並びの先頭へ移す（create・update・review は goal から）。triage の起動を `max_agents_total` で数える。入力ファイルの実在は使う段が呼ばれたときに確かめる。`init` の `--goal` の必須（`loom-cli.mjs:270`）に加え、台帳の検査（`loom-core.mjs:103`。sources が request と goal を持たない台帳を不正とする）も同じ段で直す。台帳は run のメモ帳で、goal.md の path は goal の段に渡すメモにすぎない。goal の段が呼ばれたとき、path が無いか実在しなければ、その段で止まる（`needs_input`） | 既存の loom のテストで create・update・review の振る舞いが変わらないこと |
 | S9 | loom に mode `author` を足す（`modes/author.mjs` の並びの表、`playbooks/author.md`、`SKILL.md` の原則の索引）。`settle` の質問の導出（問いの推奨の 4 欄を裁定の役に出させるか。今は `pendingQuestions` が理由つきの `推奨なし` を組む暫定、#379）と `answer`、`draft` の保存・INDEX・`formal-model`（S6・S7 の行は変えず、ここで足す）。周の計数（loom の `max_cycles` と `settle` の周の上限）、retro の層の呼び分け、止まった子からの戻り方 | mode `author` のテスト（遷移の表と `Design.tla` の対応。止まった子の CLI へ `answer`・`config` を流して同じ `stateDir` で `next` に戻る fixture。`decide` に prd の分岐が無いこと。`goal`・`triage`・初回の `draft` が再実行されず周が持ち越されること。retro が `unit_*`・`arch` へ送り、再 draft（loom の周 +1）が起き、`max_cycles` = 2 で `cycles#` で止まること）、`settle`・`draft` の追加分のテスト |
@@ -935,6 +936,19 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **`rewritten` は波の中で積む。** 波の中で検査落ちを挟んでも、書き換えた要素の記録が消えないよう、前の記録との和集合にする（lint の差し戻しが閉じなかったときは前の記録を残す）。
 - **先例。** triage の先例の読み出しに過去の `SETTLE_RESOLUTIONS` を足した（`kind: resolution`）。検証の合否は見ずに全部並べる（旧 `precedent.py` と同じ。選ぶのは intake）。利用者の回答に由来する裁定（回答つきの問い・`answered_by`）だけ `source: input`、ほかは `source` を付けない。intake は `source: input` の行だけを先例に使う。`topicOf` は settle から import せず（INV-1）、同じ意味を写した。
 
+### S7 で分かったこと（draft）
+
+- **範囲（依頼者の決定）。** 1 つの PR で進め、S9 との境界は「検査と導出だけ」。draft は CLI（`init`・`begin`・`ingest`・`check`・`tree-digest`・`mark-audited`・`rework`）と writer の指示（`agents/writer.md`）、`DRAFT_STATUS` の登録を持つ。保存の CLI（`put`）、INDEX と `report` の md の描画、`formal-model` の写しは S9 に残す。
+- **入口。** `init` は triage・flow・settle が complete で、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` の digest と一致するときだけ受ける（違えば flow の再計数が先）。文書のキーは `plan.docs` にあり、固定の文書は `TRIAGE_STATUS.fixed_sha` と sha が一致すること。入力は stateDir の外（`rejectInside`）。既存文書は `<work>/docs/` に逐語で置き、隣の `.tbd.json` を meta の `tbd` に写す。`entry_digest`（旧 `resetEntry` の項目ごとの指紋、`itemDigests`）と `open_tbd`・`new_tbd` は draft の `init` が `DRAFT_STATUS` に書く。`TRIAGE_STATUS` の同名の欄は形を変えず、null・空のまま残す（前段の契約の形を変えない）。
+- **波。** `TRIAGE` の `units` の `depends_on` から波を組む（`wavesOf`。知らない依存先と循環は拒む）。`begin` が今の波の writer の入力（根拠の写しは自分の台帳の `ctx/`、組み立て済みの `check`・`tree_digest` のコマンド）を返し、`ingest` が単位ごとの返り値（`unit`・`changed_items`・`resolutions_digest`）と meta を照らして取り込む。最後の波を取り込むと `phase` を `audit`、`runs` を +1 にし、件数・`tree_digest`・`stray`・`undeclared` を書く（`Reference.tla` の `Draft`）。
+- **`tree_digest`・`audited_digest`。** 木の digest は `docs/` の文書形の名前の本文と meta の全部から作る（meta の trace の変更も入る）。`mark-audited` は今の木が `tree_digest` と同じときだけ `audited_digest` を書く（Env の audit の出口の `audited ∪ {treeDigest}`）。保存（S9）は `tree_digest = audited_digest` のときだけ受ける。
+- **stray と undeclared。** `stray` は plan のキーから導いた名前（`<kind>-<topic>.md`・`.meta.json`・`.tbd.json`）の外のファイル。版名の写し（`-v2`）も文書形の名前なら読み、検査と木の digest に入れる（黙って外さない。保存が拒む）。`undeclared` は監査した木からの項目の差のうち writer が申告しなかったもので、監査した木があるとき（改稿の周）だけ数える。
+- **MEDIUM 5（PR #352）。** draft の分は解消した: 差し戻しを受ける `rework`（`--unit`・`--cause` か `--file`）を足した。受けるのは `audit` の段だけ（モデルの差し戻しは retro の後。書く段の途中の差し戻しはモデルに無いので足さない）。単位は TRIAGE の ID か文書の単位の名前 `<kind>-<topic>` で受け、差し戻した単位だけで波を組み直す。loom-core の子の一覧（起動数・停止・差し戻しの行き先）を draft へ広げる配線は S9。
+- **`ST-*`・`FLOW_UNKNOWN_REF`・`FLOW_UNATTACHED`。** 旧 `doc_check.mjs` の純粋な部分を `scripts/doc-checks.mjs` に写した（旧は S12 まで凍結し、照合のテストは置かない）。文面と注記が指す旧 references の名前は `doc-principles/<新名>.md` に直した。flow の trace の参照の検査 2 つは draft が文書を読むときに走らせる。prd-graph の wrapper は draft の `scripts/` に置き、crate は loom のものを使う。
+- **品質チェックリスト #7・#9・S1 は audit の観点にする（静的な検査にしない）。** 理由: (1) 章の名前は固定の見出しの照合に向かない。`doc-structure.md` §7 の分割では、持たない章を「対象外」と 1 行で書く。(2) 案件ごとに条件付きの章があり、見出しの有無だけでは欠けと対象外を分けられない。(3) 検証方法（S1）は判断として選んだ方法を書くもので、機械で決める決定表が無い。いずれも audit の cross-doc の「必須の欠け」「紐付けの意味」で見る（S8）。
+- **writer の役の契約。** 旧 `agents/writer.md` と `schemas/role-map.md` の §writer、`agent-contracts.md` の共通の約束を `agents/writer.md` に移した。参照先は `doc-principles/` の名前。
+- **S9 に残すもの。** 保存（`put`）・INDEX・`report` の md、`formal-model`、`no_progress`、loom の `pending_rework` から `rework` への配線、loom-core の子の一覧。writer が固定の文書を書き換えたことの機械の検出（今は `fixed` の文書を件数から外すだけで、writer.md の指示で禁じる）。`sync-bp-criteria` は S12。
+
 
 ## 未確認の前提
 
@@ -945,7 +959,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
 | 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で確かめた（[S5 で分かったこと](#s5-で分かったことprobe)）: `readable_files[].file` の絶対 path をそのまま開くので、`<stateDir>/settle/` の写しを指して読める。probe に path の制約は無い |
 | 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
-| 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で確かめた（部分）: 保存する文書の側（`plugins/loom/references/doc-principles/`）には `O-T`・`O-F` の ID が出ない（grep 0 件）。保存形（INDEX・文書本体）を作る draft の側は S7 で確かめる。triage の CLI は、intake が書く `O-T<数字>` を検査する（採番は intake、接頭辞の検査は CLI） |
+| 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で確かめた（部分）: 保存する文書の側（`plugins/loom/references/doc-principles/`）には `O-T`・`O-F` の ID が出ない（grep 0 件）。保存形（INDEX・文書本体）を作る draft の側は S7 で確かめた: 項目 ID・参照・TBD の抽出（`ID_IN_TEXT`・`TBD_ID_IN_TEXT`）は `O-` を拾わず、本文に `O-T1`・`O-F1` を書いても項目・参照・snapshot の key にならず、`LINT-OPEN-ID-` の lint だけが出る（`draft.test.mjs`）。INDEX は S9。triage の CLI は、intake が書く `O-T<数字>` を検査する（採番は intake、接頭辞の検査は CLI） |
 | 9 | `prd-and-spec.md`（595 行）が 1 ファイル 1 原則に収まるか、節で割る必要があるか | S2 で確かめ済み: 1 ファイルのまま割らない（[原則の単位](#原則の単位)。節単位に読まれ、節の番号が 50 行余りで引かれる）。節ごとの読む役の表を足した |
 | 10 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
 | 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |

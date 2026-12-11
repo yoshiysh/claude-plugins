@@ -1,0 +1,204 @@
+// draft の CLI（init・begin・ingest・check・tree-digest・mark-audited・rework）の流れのテスト。前段（triage・flow・settle）の契約を置くので、
+// 複数のスキルのファイルを読む tests/ に置く（INV-1）。prd-graph は本物を呼ぶ（CI の Node のテストの job は Rust の toolchain を置く）。
+// 遷移はモデル（tests/formal/prd-spec-split/Reference.tla の Draft・Env の AuditNext・RetroNext）に対応する:
+// Draft は phase "next" から runs + 1 で "audit" へ進み、treeDigest を書く。audit の合格は audited に treeDigest を足す（mark-audited）。差し戻しは retro の後（rework は audit の段だけ）。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { main } from '../.agents/skills/draft/scripts/draft-cli.mjs'
+import { seedDraftInputs } from './helpers/draft-seed.mjs'
+
+const REQ = '# 認証の要求\n\n## 要求一覧\n\n#### PR-AUTH-001 ログイン\n\nシステムは利用者を認証しなければならない。\n\n#### PR-AUTH-002 通知\n\nシステムは失敗を記録しなければならない。\n'
+const META = { tbd: [], trace: [{ item_id: 'PR-AUTH-001', kind: 'input', quote: 'ログイン' }, { item_id: 'PR-AUTH-002', kind: 'input', quote: '通知' }] }
+const run = (...args) => {
+  const r = main(args)
+  return { code: r.code, json: r.output, err: r.output && r.output.error }
+}
+function setup(t, seed = {}) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'draft-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  const ctx = { d, state: path.join(d, 'state'), work: path.join(d, 'work'), request: path.join(d, 'request.md') }
+  writeFileSync(ctx.request, 'ログインと通知を作る')
+  seedDraftInputs(ctx.state, { docs: [{ key: 'requirements/auth' }], ...seed })
+  return ctx
+}
+const init = (ctx, ...extra) => run('init', '--state', ctx.state, '--work', ctx.work, '--request', ctx.request, ...extra)
+const doc = (ctx, name) => path.join(ctx.work, 'docs', name)
+const write = (ctx, md = REQ, meta = META, key = 'auth') => {
+  writeFileSync(doc(ctx, `requirements-${key}.md`), md)
+  writeFileSync(doc(ctx, `requirements-${key}.meta.json`), JSON.stringify(meta))
+}
+const result = (ctx, unit, o = {}) => {
+  const p = path.join(ctx.d, `result-${unit}.json`)
+  writeFileSync(p, JSON.stringify({ unit, changed_items: [], resolutions_digest: null, ...o }))
+  return p
+}
+const ingest = (ctx, unit = 'U-1', o) => run('ingest', '--state', ctx.state, '--unit', unit, '--result', result(ctx, unit, o))
+const status = (ctx) => readContract(ctx.state, KIND.DRAFT_STATUS)
+// 初稿を書いて audit の段まで進める。
+function drafted(t, seed) {
+  const ctx = setup(t, seed)
+  assert.equal(init(ctx).code, 0)
+  assert.equal(run('begin', '--state', ctx.state).json.step, 'writer')
+  write(ctx)
+  const g = ingest(ctx)
+  assert.equal(g.code, 0, g.err)
+  return ctx
+}
+
+// ---------------- init ----------------
+
+test('init は前段（triage・flow・settle）が complete でなければ何も書かずに拒む', (t) => {
+  for (const which of ['triage', 'flow', 'settle']) {
+    const ctx = setup(t, { complete: { [which]: false } })
+    const r = init(ctx)
+    assert.equal(r.code, 2)
+    assert.match(r.err, new RegExp(`${which} が complete でない`))
+    assert.equal(status(ctx), null)
+  }
+})
+test('init は flow が数えた裁定の台帳の版が今の SETTLE_RESOLUTIONS と違えば拒む（照合の連鎖）', (t) => {
+  const ctx = setup(t, { digest: 'rd-2', flowDigest: 'rd-1' })
+  const r = init(ctx)
+  assert.equal(r.code, 2)
+  assert.match(r.err, /flow の再計数が先/)
+})
+test('init は plan.docs に無いキー・fixed の渡し方の違い・固定の文書の sha の不一致・stateDir の中の入力を拒む', (t) => {
+  const ctx = setup(t)
+  writeFileSync(path.join(ctx.d, 'x.md'), REQ)
+  assert.match(init(ctx, '--existing', `requirements/other=${path.join(ctx.d, 'x.md')}`).err, /plan.docs に無い/)
+  assert.match(init(ctx, '--fixed', `requirements/auth=${path.join(ctx.d, 'x.md')}`).err, /fixed/)
+  assert.match(run('init', '--state', ctx.state, '--work', path.join(ctx.state, 'w'), '--request', ctx.request).err, /stateDir の中/)
+  const f = setup(t)
+  writeFileSync(path.join(f.d, 'fixed.md'), REQ)
+  seedDraftInputs(f.state, { docs: [{ key: 'requirements/auth', fixed: true, file: path.join(f.d, 'fixed.md') }] })
+  writeFileSync(path.join(f.d, 'fixed.md'), `${REQ}\n`)
+  assert.match(init(f, '--fixed', `requirements/auth=${path.join(f.d, 'fixed.md')}`).err, /fixed_sha/)
+  assert.equal(status(f), null)
+})
+test('init は既存の文書を逐語で置き、隣の .tbd.json を meta に写して、入口の基準と引き継ぐ TBD を書く', (t) => {
+  const ctx = setup(t)
+  const src = path.join(ctx.d, 'requirements-auth.md')
+  writeFileSync(src, REQ)
+  const carry = { tbd: [{ id: 'TBD-RAUTH-001', text: '保存先。解消: 回答', blocking: true }] }
+  writeFileSync(path.join(ctx.d, 'requirements-auth.tbd.json'), JSON.stringify(carry))
+  const r = init(ctx, '--existing', `requirements/auth=${src}`)
+  assert.equal(r.code, 0, r.err)
+  assert.equal(readFileSync(doc(ctx, 'requirements-auth.md'), 'utf8'), REQ)
+  assert.deepEqual(JSON.parse(readFileSync(doc(ctx, 'requirements-auth.meta.json'), 'utf8')), { tbd: carry.tbd, trace: [] })
+  const st = status(ctx)
+  assert.match(st.entry_digest, /^[0-9a-f]{64}$/)
+  assert.deepEqual([st.open_tbd, st.new_tbd], [['TBD-RAUTH-001'], ['TBD-RAUTH-001']])
+  assert.deepEqual([st.phase, st.runs, st.waves], ['write', 0, [['U-1']]])
+  // 新規だけの run は入口の基準を持たない。
+  const fresh = setup(t)
+  assert.equal(init(fresh).code, 0)
+  assert.equal(status(fresh).entry_digest, null)
+})
+
+// ---------------- 波と取り込み ----------------
+
+test('begin は writer の入力（文書・根拠の写し・組み立て済みの check と tree_digest）を返す', (t) => {
+  const ctx = setup(t)
+  init(ctx)
+  const b = run('begin', '--state', ctx.state).json
+  assert.equal(b.units.length, 1)
+  const u = b.units[0]
+  assert.equal(u.docs[0].path, doc(ctx, 'requirements-auth.md'))
+  for (const k of ['request', 'plan', 'decisions', 'flow', 'resolutions']) assert.ok(readFileSync(u[k], 'utf8').length > 0, k)
+  assert.match(u.check, /'check' '--state' .* '--doc' 'requirements\/auth'/)
+  assert.ok(readFileSync(path.join(u.principles, 'req-writing.md'), 'utf8').length > 0)
+})
+test('依存の波の順に取り込む: 後の波の単位は先に取り込めず、全部済むと audit の段になる', (t) => {
+  const ctx = setup(t, { docs: [{ key: 'requirements/auth' }, { key: 'requirements/log' }], units: [{ id: 'U-1', docs: ['requirements/auth'], depends_on: [] }, { id: 'U-2', docs: ['requirements/log'], depends_on: ['U-1'] }] })
+  init(ctx)
+  assert.deepEqual(status(ctx).waves, [['U-1'], ['U-2']])
+  write(ctx)
+  write(ctx, REQ.replace(/AUTH/g, 'LOG'), { tbd: [], trace: META.trace.map((x) => ({ ...x, item_id: x.item_id.replace('AUTH', 'LOG') })) }, 'log')
+  assert.match(ingest(ctx, 'U-2').err, /今の波/)
+  assert.equal(ingest(ctx, 'U-1').json.step, 'writer')
+  assert.match(ingest(ctx, 'U-1').err, /今の波/)
+  const g = ingest(ctx, 'U-2')
+  assert.equal(g.code, 0, g.err)
+  assert.deepEqual([status(ctx).phase, status(ctx).runs], ['audit', 1])
+})
+test('ingest は結果の形・meta の誤り・依頼文に逐語で無い引用を、何も書かずに拒む', (t) => {
+  const ctx = setup(t)
+  init(ctx)
+  write(ctx, REQ, { ...META, trace: [{ item_id: 'PR-AUTH-001', kind: 'input', quote: '依頼に無い文' }] })
+  const r = ingest(ctx)
+  assert.equal(r.code, 2)
+  assert.match(r.err, /依頼文に逐語で無い/)
+  assert.match(ingest(ctx, 'U-1', { extra: 1 }).err, /結果の欄ではない: extra/)
+  assert.deepEqual([status(ctx).done, status(ctx).phase], [[], 'write'])
+  assert.match(run('ingest', '--state', ctx.state, '--unit', 'U-1', '--unit', 'U-1', '--result', 'x').err, /--unit が 2 つある/)
+})
+test('全ての波の後、検査の件数・木の digest・stray・版の食い違いを DRAFT_STATUS に書く', (t) => {
+  const ctx = setup(t, { digest: 'rd-1', resolutions: [] })
+  init(ctx)
+  write(ctx)
+  writeFileSync(doc(ctx, 'requirements-auth-v2.md'), REQ)
+  const g = ingest(ctx, 'U-1', { resolutions_digest: 'rd-0' })
+  assert.equal(g.code, 0, g.err)
+  const st = status(ctx)
+  assert.equal(st.tree_digest, run('tree-digest', '--state', ctx.state).json.tree_digest)
+  assert.deepEqual(st.stray, ['requirements-auth-v2.md'])
+  assert.equal(st.integrity.length, 1)
+  assert.match(st.integrity[0], /rd-0/)
+  assert.equal(typeof st.checks.blocking, 'number')
+  // stray の写しも文書の形の名前なら読み、検査と木の digest に入れる（黙って外さない。保存は S9 が stray で拒む）。
+  assert.deepEqual(st.docs.map((d) => d.key).sort(), ['requirements/auth', 'requirements/auth-v2'])
+  assert.deepEqual(st.undeclared, [])
+})
+
+// ---------------- 監査と差し戻し ----------------
+
+test('mark-audited は書き終わりの木だけを控え、木が変わっていれば拒む', (t) => {
+  const ctx = drafted(t)
+  writeFileSync(doc(ctx, 'requirements-auth.md'), `${REQ}\n追記`)
+  assert.match(run('mark-audited', '--state', ctx.state).err, /変わった/)
+  assert.equal(status(ctx).audited_digest, null)
+  writeFileSync(doc(ctx, 'requirements-auth.md'), REQ)
+  const m = run('mark-audited', '--state', ctx.state)
+  assert.equal(m.code, 0, m.err)
+  assert.equal(status(ctx).audited_digest, status(ctx).tree_digest)
+})
+test('rework は audit の段だけで受け、文書の単位の名前を TRIAGE の単位に引き直す', (t) => {
+  const ctx = setup(t)
+  init(ctx)
+  assert.match(run('rework', '--state', ctx.state, '--unit', 'U-1').err, /差し戻しを受ける段でない/)
+  const a = drafted(t)
+  assert.match(run('rework', '--state', a.state, '--unit', 'requirements-nothing').err, /単位にも文書の単位にも無い/)
+  const r = run('rework', '--state', a.state, '--unit', 'requirements-auth', '--cause', '語尾を直す')
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual(status(a).rework, [{ unit: 'U-1', causes: ['語尾を直す'] }])
+  assert.equal(status(a).phase, 'write')
+  assert.deepEqual(run('begin', '--state', a.state).json.units[0].causes, ['語尾を直す'])
+})
+test('改稿の周: 監査した木から変わった項目のうち申告に無いものを undeclared に数え、runs を進める', (t) => {
+  const ctx = drafted(t)
+  run('mark-audited', '--state', ctx.state)
+  run('rework', '--state', ctx.state, '--unit', 'U-1')
+  run('begin', '--state', ctx.state)
+  const md = REQ.replace('失敗を記録', '失敗を必ず記録') + '\n#### PR-AUTH-003 追加\n\nシステムは通知しなければならない。\n'
+  write(ctx, md, { ...META, trace: [...META.trace, { item_id: 'PR-AUTH-003', kind: 'input', quote: '通知' }] })
+  const g = ingest(ctx, 'U-1', { changed_items: ['PR-AUTH-002'] })
+  assert.equal(g.code, 0, g.err)
+  const st = status(ctx)
+  assert.deepEqual(st.undeclared, [{ doc: 'requirements/auth', items: ['PR-AUTH-003'] }])
+  assert.equal(st.runs, 2)
+  assert.notEqual(st.tree_digest, st.audited_digest)
+  assert.deepEqual(st.revised, ['requirements/auth'])
+})
+test('check は読むだけで、知らない文書のキーを拒む', (t) => {
+  const ctx = drafted(t)
+  const before = JSON.stringify(status(ctx))
+  const c = run('check', '--state', ctx.state, '--doc', 'requirements/auth')
+  assert.equal(c.code, 0, c.err)
+  assert.deepEqual(c.json.meta_problems, [])
+  assert.match(run('check', '--state', ctx.state, '--doc', 'requirements/none').err, /docs\/ に無い文書/)
+  assert.equal(JSON.stringify(status(ctx)), before)
+})
