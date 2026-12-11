@@ -605,6 +605,54 @@ export const FLOW_STATUS_SCHEMA = statusSchema({
   phase: { type: 'string', enum: ['draft', 'lint', 'done'] },
 })
 
+// settle の契約（docs/design/prd-spec-split.md「スキルの一覧」の settle、「項目の状態」）。旧 prd-spec の裁定の台帳（resolutions.json）・検証の記録（verifications.json）・
+// 質問と周の状態の移し先。裁定の欄は閉じた object で、持てない欄は欄ごと消す。ruling ごとの must/never は settle-core.mjs の resolutionProblems が指摘にする。
+export const SETTLE_RULINGS = Object.freeze(['answered_by', 'precedent', 'internal', 'measured', 'method', 'question', 'hold'])
+export const SETTLE_FORMS = Object.freeze(['value', 'question', 'hold', 'conv'])
+const SETTLE_EVIDENCE = list(obj({ file: text, line: { type: 'int', min: 1 }, quote: str }, ['line', 'quote']))
+const SETTLE_RESOLUTION = obj({
+  id: { type: 'string', pattern: /^RS-\d+$/ },
+  about: obj({ open: text, element: text, decision: text, pair: list(text), finding: text }, ['open', 'element', 'decision', 'pair', 'finding']),
+  ruling: { type: 'string', enum: [...SETTLE_RULINGS] },
+  cycle: int0,
+  value: str, why: str,
+  evidence: SETTLE_EVIDENCE,
+  supersedes: list(text),
+  layer: str, targets: list(text), kind: { type: 'string', enum: ['invariant'] },
+  question: obj({ header: text, text, searched: str }),
+  options: list(obj({ label: text, description: str, flow_effect: str, decision_text: str, flow_refs: list(text) }, ['flow_effect', 'decision_text', 'flow_refs'])),
+  answer: str,
+  hold: obj({ rule: text, issue_draft: str, item_ids: list(text) }),
+  upstream_revision: str,
+}, ['value', 'why', 'evidence', 'supersedes', 'layer', 'targets', 'kind', 'question', 'options', 'answer', 'hold', 'upstream_revision'])
+export const SETTLE_RESOLUTIONS_SCHEMA = obj({ schema: { type: 'int', enum: [1] }, resolutions: list(SETTLE_RESOLUTION), resolutions_digest: text })
+export const SETTLE_STATUS_SCHEMA = statusSchema({
+  limit: { type: 'int', min: 1 },
+  run: text, // init ごとの印。束の ID に入れ、前の run の probe の答えを同じ ID で拾わないようにする
+  rounds: int0,
+  gates: int0,
+  bundles: int0,
+  phase: { type: 'string', enum: ['rule', 'verify', 'done'] },
+  resolutions_digest: orNull(text),
+  decisions_digest: orNull(text),
+  bundle: orNull(obj({ id: text, resolutions_digest: text, decisions_digest: text, items: list(text), static_failed: list(text) })),
+  // 項目: kind は resolution（裁定。id は RS-n）・decision（intake の既定・先例・不変条件。D-n）・element（flow の要素の出典）。
+  // state は ruled（検証前）・verified・failed。fails は連続した不合格の回数（合格で 0）。form は今の種類、prev_kind は前の周の種類。
+  items: list(obj({
+    kind: { type: 'string', enum: ['resolution', 'decision', 'element'] },
+    id: text,
+    state: { type: 'string', enum: ['ruled', 'verified', 'failed'] },
+    fails: int0,
+    form: { type: 'string', enum: [...SETTLE_FORMS] },
+    prev_kind: orNull({ type: 'string', enum: [...SETTLE_FORMS] }),
+    reason: str,
+    cycle: int0,
+    digest: orNull(text),
+  })),
+  reflect: list(text),
+  integrity: list(str),
+})
+
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -628,6 +676,9 @@ export const REGISTRY = Object.freeze([
   { kind: 'TRIAGE_STATUS', dir: 'triage', file: 'status.json', schema: TRIAGE_STATUS_SCHEMA, status: true },
   { kind: 'FLOW', dir: 'flow', file: 'flow.json', schema: FLOW_SCHEMA, status: false },
   { kind: 'FLOW_STATUS', dir: 'flow', file: 'status.json', schema: FLOW_STATUS_SCHEMA, status: true },
+  { kind: 'SETTLE_RESOLUTIONS', dir: 'settle', file: 'resolutions.json', schema: SETTLE_RESOLUTIONS_SCHEMA, status: false },
+  { kind: 'SETTLE_STATUS', dir: 'settle', file: 'status.json', schema: SETTLE_STATUS_SCHEMA, status: true },
+  { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

@@ -1,0 +1,74 @@
+---
+name: settle
+description: >
+  triage の未決・flow の未決と、検証を通っていない決定・要素の出典を、裁定の種類のどれかで閉じ、probe で独立に検証して、
+  通ったものだけを loom の stateDir に settle の契約（out/settle/resolutions.json・status.json）として残す内部スキル。
+  loom の mode author が flow の後で呼ぶ。利用者が直接呼ばない。
+  対象外: 依頼の仕分け（triage）、流れの描画（flow）、文書の執筆（draft）、独立した検証そのもの（probe）、通しの依頼（loom）。
+disable-model-invocation: true
+---
+
+# Settle
+
+## 目次
+
+- [位置づけ](#位置づけ)
+- [手順](#手順)
+- [止まったとき](#止まったとき)
+- [出力](#出力)
+- [役とモデル](#役とモデル)
+
+## 位置づけ
+
+決めきれていない論点を、書く役が自分で合格扱いにすると、依頼者が決めていないことが仮置きとして文書に入る。裁定は書く役と別の検証（probe）を通ったものだけを使う。
+
+- 静的に決まること（裁定の形・同じ論点の重複・指定の無い hold・evidence の実在・項目の状態と連続失敗の回数・停止規則・probe の答えの取り込み）は CLI が決める。
+- 判断（どの種類で閉じるか・値・問いの候補）は resolver、検証の判定は probe が行う。司令塔（この SKILL.md を読む session）は CLI と役を流し、出力に手を加えない。
+- **loom の `next` はこの CLI を呼ばない。** `next` は段（`settle`）を返し、司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
+- settle は他のスキルを呼ばない。前段（`TRIAGE`・`TRIAGE_DECISIONS`・`FLOW`）は `readContract` で読み、検証は問いの束（`SETTLE_QUERY`）を書いて、司令塔が probe を流す。probe の答え（`PROBE_ANSWER`）は `readContract` で読む。
+
+## 手順
+
+CLI は `[SKILL_DIR]/scripts/settle-cli.mjs`。出力は JSON 1 行（拒否は終了コード 2 と stderr の理由）。`init` の入力ファイルは `stateDir` の外に置く（中なら拒む）。`ingest --result` は `begin` が返す `result`（`stateDir` の中）をそのまま渡せる。
+
+1. `init --state <stateDir> [--limit <周の上限>]`。`TRIAGE_STATUS`・`FLOW_STATUS` が complete でなければ拒む。上限の既定は 2（loom の config から渡す）。
+2. `begin --state <stateDir>`。`step` で分かれる。
+   - `resolver`: 3 へ。裁定する物（`topics`）と、失敗した項目への指定（`orders`）を返す。どちらも無い周は CLI が自分で検証に進める。
+   - `probe`: 5 へ。問いの束（`SETTLE_QUERY`）は書き済み。
+   - `null`: `stop` を読んで終わる（下の「止まったとき」）。
+3. resolver を 1 体起動する（[agents/resolver.md](agents/resolver.md)）。`begin` の出力をそのまま渡し、結果は `begin` が返した `result` のパスに書かせる（`{ "resolutions": [...] }`）。
+4. `ingest --state <stateDir> --result <result のパス>`。結果の形の誤りは何も書かずに拒む（直しの回数に数えない）。通れば `SETTLE_RESOLUTIONS` を書き、`step` で分かれる。`probe` なら問いの束も書き済みで 5 へ。`resolver` なら検証に出す物が無く（束は無い）、2 に戻る。`null` なら `stop` を読んで終わる。指定の無い hold と、`measured` の evidence の不備（開けない・`line`／`quote` が無い・その行に `quote` が無い）は、検証を待たず不合格に数える（`measured` 以外の evidence は静的には照らさず probe が見る）。
+5. `step: probe` のときだけ、問いの束を probe に渡して流す（loom:probe の SKILL.md。束は `query` が指す `probe-query-<束>.json`）。
+6. `absorb --state <stateDir>`。probe の答えを項目の状態に機械的に写し、停止規則を当てる。答えが無いときは拒む（答えを待たず「答え無しの不合格」として数えるなら `--missing true`）。
+7. 2 に戻る。`begin` が `step: null` を返すまで繰り返す。
+
+## 止まったとき
+
+止まる理由は `SETTLE_STATUS.stopped.cause`、再開の可否は `scripts/settle-core.mjs` の `CAUSES` が持つ。
+
+| 止まり | 条件 | 再開 |
+|---|---|---|
+| `needs_input`（`hold_failed`） | 保持規則が連続 2 回、検証に落ちた | しない。落ちた理由（`items[].reason`）を読んで入力か決定を直し、`init` からやり直す |
+| `needs_input`（`converted_failed`） | 問いから変換した裁定が検証に落ちた（落ちた回数に猶予は無い） | しない。同上 |
+| `needs_input`（`cycle_limit`） | 周の上限に達してなお、検証を通っていない項目が残る。または回答のあとの再開に使える周が無い | しない。残った項目を人が裁定するか、上限を上げて `init` からやり直す |
+| `needs_input`（`question`） | 検証を通った問いが回答を待つ（`questions` に載る） | する。回答は S9 の `answer` が当てる |
+| 拒否（終了コード 2） | 結果の形の誤り・同じ論点の有効な裁定の重複・`init` の入力が `stateDir` の中・束を作ったあとの台帳の変更 | 理由は stderr。呼ぶ側が直して同じコマンドを流す |
+
+周の上限は再試行の数で、初回の波は数えない（上限 2 なら計 3 波）。連続失敗は、合格で 0 に戻る。問いは 2 回落ちると次の周で変換（保持規則か別の問い）を指定される。`undecided`・答え無し・確認の不一致は合格に数えない。
+
+## 出力
+
+契約ファイルは `stateDir/out/settle/` の下。読む側は ledger の `readContract` で読む。
+
+| 種類 | ファイル | 中身 |
+|---|---|---|
+| `SETTLE_RESOLUTIONS` | `resolutions.json` | `resolutions`（ID は `RS-<数字>`。`ruling`・`about`・`cycle` と、ruling ごとの欄）と自分の `resolutions_digest`。持てない欄は欄ごと消す |
+| `SETTLE_STATUS` | `status.json` | 停止の状態、`limit`・`rounds`・`gates`・`phase`、`items`（`kind`・`id`・`state`・`fails`・`form`・`prev_kind`・`reason`）、問いの束の `bundle`、`reflect`・`integrity` |
+| `SETTLE_QUERY` | `probe-query-<束>.json` | probe にかける問いの束（verdict は `pass`・`insufficient_grounds`・`value_as_method`・`decidable`・`mapping`。`verify.mode` は `none`） |
+
+## 役とモデル
+
+| 役 | 指示 | 数 |
+|---|---|---|
+| resolver | [agents/resolver.md](agents/resolver.md) | 波ごとに最大 1 体（初回＋再試行。上限 2 なら最大 3 体） |
+| probe | loom:probe | 波ごとに最大 1 束（同） |
