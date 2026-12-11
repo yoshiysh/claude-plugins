@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
   CARRY_SUFFIX, DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
-  keyOfDocFile, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, strayOf, treeDigest, undeclaredOf, wavesOf,
+  fixedMismatch, keyOfDocFile, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, strayOf, treeDigest, undeclaredOf, wavesOf,
 } from './draft-core.mjs'
-import { snapshotOf, supersededIds } from './doc-checks.mjs'
+import { snapshotOf } from './doc-checks.mjs'
 import { createHash } from 'node:crypto'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -217,7 +217,7 @@ const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 function writerInput(H, st, up, unit, tree, state) {
   const cmd = (...args) => [sq(process.execPath), sq(CLI_PATH), ...args.map(sq)].join(' ')
   const docOf = new Map(arr(up.tri.plan.docs).map((d) => [d.key, d]))
-  const docEntry = (key) => ({ key, path: path.join(docsDir(st.work), docFileOf(key)), meta: path.join(docsDir(st.work), metaFileOf(key)), fixed: Boolean(docOf.get(key) && docOf.get(key).fixed), concern: (docOf.get(key) || {}).concern ?? '' })
+  const docEntry = (key) => ({ key, path: path.join(docsDir(st.work), docFileOf(key)), meta: path.join(docsDir(st.work), metaFileOf(key)), fixed: Boolean(docOf.get(key) && docOf.get(key).fixed), concern: (docOf.get(key) || {}).concern ?? '', base_digest: (arr(st.docs).find((d) => d.key === key) || {}).digest ?? null })
   const deps = unitsOf(up).filter((u) => arr(unit.depends_on).includes(u.id)).flatMap((u) => arr(u.docs))
   const openTbd = uniq(tree.wsDocs.flatMap((d) => arr(d.meta && d.meta.tbd).map((t) => t && t.id).filter(Boolean)))
   const rw = st.rework.find((r) => r.unit === unit.id)
@@ -230,7 +230,7 @@ function writerInput(H, st, up, unit, tree, state) {
     decisions: H.ownPath(CTX.decisions),
     flow: H.ownPath(CTX.flow),
     resolutions: H.ownPath(CTX.resolutions),
-    invalid_decisions: [...supersededIds({ resolutions: up.resolutions })].sort(),
+    invalid_decisions: standingOf({ decisions: up.decisions, resolutions: up.resolutions, items: up.items }).invalid,
     principles: principlesDir(),
     open: openIdsOf(up.tri.open, up.flow.open),
     open_tbd: openTbd,
@@ -294,7 +294,7 @@ function cmdIngest(o) {
     const unit = unitsOf(up).find((u) => u.id === unitId)
     const tree = readTree(st.work)
     const problems = resultProblems(r, unitId)
-    const fixedKeys = new Set(arr(up.tri.plan.docs).filter((d) => d.fixed).map((d) => d.key))
+    const fixedKeys = fixedKeysOf(up)
     const answers = answerTextsOf(up.resolutions)
     const request = H.readOwn(OWN.request)
     for (const key of arr(unit.docs).filter((k) => !fixedKeys.has(k))) {
@@ -306,6 +306,7 @@ function cmdIngest(o) {
       if (d.meta === null) problems.push(`${key}: meta が無い（${metaFileOf(key)}）`)
       else problems.push(...metaProblems(d.meta, { request, answers }).map((p) => `${key}: ${p}`))
     }
+    for (const key of fixedMismatch(tree.wsDocs, up.tri.plan)) problems.push(`${key}: meta の fixed が plan.docs と違う（固定かどうかは plan.docs が決める。writer は fixed を書かない）`)
     if (problems.length) throw fail(`writer の結果を受けない（何も書いていない）: ${problems.join(' / ')}`, { problems })
     const declared = ownJson(H, OWN.declared, {})
     declared[unitId] = uniq(r.changed_items)
@@ -340,7 +341,7 @@ function finish(H, st, up, tree, declared) {
   const out = {
     ...st,
     phase: 'audit', runs: st.runs + 1, done: [], wave: 0, rework: [],
-    docs: tree.wsDocs.map((d) => ({ key: d.key, fixed: Boolean(d.meta && d.meta.fixed), digest: digestOf(snap[d.key]) })),
+    docs: tree.wsDocs.map((d) => ({ key: d.key, fixed: fixedKeysOf(up).has(d.key), digest: digestOf(snap[d.key]) })),
     open_tbd: openNow,
     new_tbd: uniq([...st.new_tbd.filter((id) => openNow.includes(id)), ...openNow.filter((id) => !carriedOpen.has(id))]),
     settled_written: settledOf(up.resolutions, up.items),
@@ -357,6 +358,8 @@ function finish(H, st, up, tree, declared) {
   H.writeContract(FILES.status, out)
   return { ok: true, step: null, phase: 'audit', runs: out.runs, tree_digest: out.tree_digest, checks: out.checks, undeclared: out.undeclared, stray: out.stray, integrity: out.integrity }
 }
+
+const fixedKeysOf = (up) => new Set(arr(up.tri.plan.docs).filter((d) => d && d.fixed).map((d) => d.key))
 
 function runChecks(H, st, up, tree, selected = []) {
   const entry = ownJson(H, OWN.entry, {})
@@ -388,7 +391,11 @@ function cmdCheck(o) {
   }
   const request = H.readOwn(OWN.request)
   const answers = answerTextsOf(up.resolutions)
-  const meta = tree.wsDocs.filter((d) => !selected.length || selected.includes(d.key)).flatMap((d) => metaProblems(d.meta, { request, answers }).map((p) => ({ doc: d.key, problem: p })))
+  const shown = (k) => !selected.length || selected.includes(k)
+  const meta = [
+    ...tree.wsDocs.filter((d) => shown(d.key)).flatMap((d) => metaProblems(d.meta, { request, answers }).map((p) => ({ doc: d.key, problem: p }))),
+    ...fixedMismatch(tree.wsDocs, up.tri.plan).filter(shown).map((k) => ({ doc: k, problem: 'meta の fixed が plan.docs と違う（固定かどうかは plan.docs が決める。writer は fixed を書かない）' })),
+  ]
   return { ok: true, ...res.counts, meta_problems: meta, findings: res.findings, not_checked: res.not_checked, lint: res.lint, flow_refs: res.flow_refs, tree_digest: treeDigest(tree.wsDocs) }
 }
 

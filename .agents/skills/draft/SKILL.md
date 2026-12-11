@@ -29,7 +29,7 @@ disable-model-invocation: true
 
 ## 手順
 
-CLI は `[SKILL_DIR]/scripts/draft-cli.mjs`。出力は JSON 1 行（拒否は終了コード 2 と stderr の理由）。作業ディレクトリと `init` の入力ファイルは `stateDir` の外に置く（中なら拒む）。文書の検査は `[SKILL_DIR]/scripts/prd-graph`（`plugins/loom/crates/prd-graph`）を呼ぶ。cargo が無く binary も無ければ検査は終了コード 1 で止まる。
+CLI は `[SKILL_DIR]/scripts/draft-cli.mjs`。出力は JSON 1 行（拒否は終了コード 2 と stderr の理由）。作業ディレクトリと `init` の入力ファイルは `stateDir` の外に置く（中なら拒む）。文書の検査は `[SKILL_DIR]/scripts/prd-graph`（`plugins/loom/crates/prd-graph`）を呼ぶ。binary が無いか crate の source より古く、cargo も無ければ検査は終了コード 1 で止まる。
 
 1. `init --state <stateDir> --work <作業ディレクトリ> --request <依頼文> [--existing <キー>=<文書>]… [--fixed <キー>=<文書>]…`。
    - triage・flow・settle が complete でない、`FLOW_STATUS.resolutions_digest` が今の `SETTLE_RESOLUTIONS` と違う（flow の再計数が先）、キーが `TRIAGE` の `plan.docs` に無いか `fixed` の渡し方が違う、固定の文書が `TRIAGE_STATUS.fixed_sha` と合わないときは、何も書かずに拒む。
@@ -51,7 +51,7 @@ draft は止まりの状態を持たない。検査で残った指摘は `checks
 | 止まり | 条件 | 再開 |
 |---|---|---|
 | 拒否（終了コード 2） | `init` の前提の不一致・writer の結果の形・meta の誤り・段の違うコマンド（書いている途中の `rework` など）・監査の後に木が変わった `mark-audited` | 理由は stderr。呼ぶ側が直して同じコマンドを流す |
-| 失敗（終了コード 1） | prd-graph が起動できない（cargo も binary も無い） | Rust の toolchain を入れて同じコマンドを流す |
+| 失敗（終了コード 1） | prd-graph が起動できない（binary が無いか crate の source より古く、cargo も無い） | Rust の toolchain を入れて同じコマンドを流す |
 
 保存（tree_digest と audited_digest が一致するときだけ）・INDEX・formal-model と、改善しない周の判定（no_progress）は S9 が足す。
 

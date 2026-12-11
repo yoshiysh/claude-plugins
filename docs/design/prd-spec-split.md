@@ -316,7 +316,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 ### draft
 
 - 責務: 要求文書・仕様書の本文と meta を書き、申告を返す。`tree_digest` を持つ。保存と INDEX も持ち、implement と同じく repo の受け持ちファイル（`docs/`・INDEX・`tests/formal/<topic>/`）へ直接書く（`implement/SKILL.md:28,74`）。
-- 読む契約: `TRIAGE`、`FLOW`、`SETTLE_RESOLUTIONS`。書く契約: `DRAFT_STATUS`（`tree_digest`・`audited_digest` を含む）。
+- 読む契約: `TRIAGE`、`TRIAGE_DECISIONS`、`TRIAGE_STATUS`（complete と `fixed_sha`）、`FLOW`、`FLOW_STATUS`（complete と `resolutions_digest`）、`SETTLE_RESOLUTIONS`、`SETTLE_STATUS`（complete と `items`）。書く契約: `DRAFT_STATUS`（`tree_digest`・`audited_digest` を含む）。
 - 波: writer（依存の波ごとに単位を並列）。保存・INDEX・`formal-model` の写しは波でなく `draft` の CLI（静的）。
 
 ### 入口（author）
@@ -570,7 +570,7 @@ S2 で複製するのは原則の 10 ファイルだけ（`tests/loom-doc-princi
 
 | 残る参照 | 置かれたファイル | 書き換える S |
 |---|---|---|
-| `scripts/doc_check.mjs` の呼び出し（`plan`・`index`・`put`・`questions`・`answers`・`report` と `ST-*` の名前） | `citation`・`req-writing`・`trace-ids`・`doc-split`・`doc-kinds`・`doc-structure`・`domain-check`・`io-example` | その検査を移す S（plan は S3、questions・answers は S6、put・index・report と `ST-*` は S7、S9 で通しを確かめる） |
+| `scripts/doc_check.mjs` の呼び出し（`plan`・`index`・`put`・`questions`・`answers`・`report` と `ST-*` の名前） | `citation`・`req-writing`・`trace-ids`・`doc-split`・`doc-kinds`・`doc-structure`・`domain-check`・`io-example` | その検査を移す S（plan は S3、questions・answers は S6、`ST-*` の検査は S7 で draft の `scripts/doc-checks.mjs` に写した。put・index・report は S9、S9 で通しを確かめる。原則の本文が旧 `doc_check.mjs` を指す参照（`req-writing.md`・`citation.md`・`trace-ids.md`・`doc-kinds.md`）は、旧が S12 まで残り参照が今も正しいので、旧を消す S12 で張り替える（原則の本文から内部スキルの scripts のパスを指さない）） |
 | `schemas/role-map.md`（`req-writing.md`。移行で消すと決めたもの）・`schemas/agent-contracts.md` | `req-writing`・`doc-structure`・`domain-check`・`question-policy`・`trace-ids` | 起草を持つ S7 と、役の契約を持つ S3〜S8。置き換え先が決まらないものは S12 で消す前に洗い出す |
 | `prd-spec.js` の返り値（`open_tbd`） | `trace-ids` | S9（`author` の返り値と INDEX の「未解決」） |
 | `workflow-io` §3 | `io-example` | S3〜S9（行き先のスキルの `references/`） |
@@ -611,7 +611,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S5 | 仕様書にコード・擬似コード・特定実装の指定が無い | 原則 `doc-kinds.md` §5（上限）、audit の implementer（書きすぎは `relax`） | 無（旧も目視） |
 | S6 | 残った未確定事項が返り値側にだけあり、解消条件を持つ | 静的な検査 `ST-TBD-NORESOLVE-`、原則 `trace-ids.md` §4 | 有 |
 
-表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。静的な検査にするか観点に足すかは、検査を持つ S7（draft）と S8（audit）で決める。
+表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。#7・#9・S1 は S7 で audit の観点に決めた（[S7 で分かったこと](#s7-で分かったことdraft)）。#11 を観点に足すかは S8（audit）で決める。
 
 「採点の規律」の節（四値 pass・fail・not-applicable・not-checked と、引用の無い fail を受け取らない、採点の材料に W の記録を含める）は項目でなく採点者への指示である。行き先は、新しい設計では audit の指摘の形（根拠の段と主張の種類。`out/audit` の契約）と `not_checked` の別配列（旧 `agent-contracts.md` の `ST-NOTCHECKED-`）が同じ役を持つので、複製しない。
 
@@ -946,7 +946,8 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **MEDIUM 5（PR #352）。** draft の分は解消した: 差し戻しを受ける `rework`（`--unit`・`--cause` か `--file`）を足した。受けるのは `audit` の段だけ（モデルの差し戻しは retro の後。書く段の途中の差し戻しはモデルに無いので足さない）。単位は TRIAGE の ID か文書の単位の名前 `<kind>-<topic>` で受け、差し戻した単位だけで波を組み直す。loom-core の子の一覧（起動数・停止・差し戻しの行き先）を draft へ広げる配線は S9。
 - **`ST-*`・`FLOW_UNKNOWN_REF`・`FLOW_UNATTACHED`。** 旧 `doc_check.mjs` の純粋な部分を `scripts/doc-checks.mjs` に写した（旧は S12 まで凍結し、照合のテストは置かない）。文面と注記が指す旧 references の名前は `doc-principles/<新名>.md` に直した。flow の trace の参照の検査 2 つは draft が文書を読むときに走らせる。prd-graph の wrapper は draft の `scripts/` に置き、crate は loom のものを使う。
 - **品質チェックリスト #7・#9・S1 は audit の観点にする（静的な検査にしない）。** 理由: (1) 章の名前は固定の見出しの照合に向かない。`doc-structure.md` §7 の分割では、持たない章を「対象外」と 1 行で書く。(2) 案件ごとに条件付きの章があり、見出しの有無だけでは欠けと対象外を分けられない。(3) 検証方法（S1）は判断として選んだ方法を書くもので、機械で決める決定表が無い。いずれも audit の cross-doc の「必須の欠け」「紐付けの意味」で見る（S8）。
-- **writer の役の契約。** 旧 `agents/writer.md` と `schemas/role-map.md` の §writer、`agent-contracts.md` の共通の約束を `agents/writer.md` に移した。参照先は `doc-principles/` の名前。
+- **固定かどうかの正本と、根拠にしない決定。** 文書が固定かどうかは `plan.docs` の `fixed` が決め、meta の `fixed`（writer が書ける）は検査に使わない。食い違いは `ingest` が拒み、`check` が返す。根拠にしない決定（writer の `invalid_decisions`、写しの検査と prd-graph が外す決定）は、覆された決定と検証に落ちた決定の和（旧 `invalidIds` と同じ。落ちた決定は `about.decision` だけで覆われ `supersedes` に出ないことがある）。覆す側は検証に通り値を決めた裁定だけ（flow の `usableOf` と同じ線）で、draft の中では `standingOf` 1 か所が持つ（PR #389 のレビュー）。
+- **writer の役の契約。** 旧 `agents/writer.md`、`schemas/agent-contracts.md` の §writer・「共通の約束」・「現物と既存実装の扱い」、`schemas/role-map.md` の writer の行の理由を `agents/writer.md` に移した。参照先は `doc-principles/` の名前。改稿の手順の「改稿前の digest と比べる」は、`begin` が文書ごとに `base_digest`（前の周の `DRAFT_STATUS.docs[].digest`）を渡して保った。
 - **S9 に残すもの。** 保存（`put`）・INDEX・`report` の md、`formal-model`、`no_progress`、loom の `pending_rework` から `rework` への配線、loom-core の子の一覧。writer が固定の文書を書き換えたことの機械の検出（今は `fixed` の文書を件数から外すだけで、writer.md の指示で禁じる）。保存は `docs` を回す前に `stray` を拒む（`stray` の写しも文書形の名前なら `DRAFT_STATUS.docs` と件数に入るので、先に拒まないと写しを保存しようとする）。`sync-bp-criteria` は S12。
 
 

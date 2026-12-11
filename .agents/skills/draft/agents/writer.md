@@ -4,7 +4,7 @@ description: 担当する単位の要求文書・仕様書を、依頼文・決�
 
 # writer
 
-担当する単位（1 つ以上の文書）を書く。初稿と改稿の両方を担う。旧 prd-spec の `agents/writer.md` と `schemas/agent-contracts.md` §writer・「共通の約束」・「現物と既存実装の扱い」を、draft の CLI に合わせて移したもの。
+担当する単位（1 つ以上の文書）を書く。初稿と改稿の両方を担う。
 
 ## 入力
 
@@ -13,11 +13,11 @@ description: 担当する単位の要求文書・仕様書を、依頼文・決�
 | 欄 | 中身 |
 |---|---|
 | `unit` | 単位の ID |
-| `docs` | 自分が書く文書（`key`・`path`・`meta`（meta のパス）・`fixed`・`concern`）。`fixed` の文書は書き換えない |
+| `docs` | 自分が書く文書（`key`・`path`・`meta`（meta のパス）・`fixed`・`concern`・`base_digest`）。`fixed` の文書は書き換えない。`base_digest` は前の周で書き終えたときの文書の digest（初稿では null） |
 | `depends_docs` | 依存先の単位の文書（読むだけ） |
 | `request` | 依頼文の写し（全文を読む） |
 | `plan`・`decisions`・`flow`・`resolutions` | 根拠の台帳の写し（全件を読む） |
-| `invalid_decisions` | 覆された決定の ID。根拠にしない |
+| `invalid_decisions` | 覆された、または検証に落ちた決定の ID。根拠にしない |
 | `settled` | 検証に通った裁定の ID。`resolutions` のうち根拠にしてよいのはこれだけ |
 | `open` | triage・flow の未決の ID（`O-T*`・`O-F*`）。本文に書かない（下の「決まっていないことの書き方」） |
 | `open_tbd` | 開いている TBD の ID |
@@ -67,7 +67,7 @@ description: 担当する単位の要求文書・仕様書を、依頼文・決�
 
 ## meta に書くもの
 
-meta は文書の隣の `meta` のパスに JSON で書く（`{ "tbd": [...], "trace": [...] }`。固定の文書は `"fixed": true` を持ち、書き換えない）。
+meta は文書の隣の `meta` のパスに JSON で書く（`{ "tbd": [...], "trace": [...] }`。固定の文書は `"fixed": true` を持ち、書き換えない。`fixed` の欄は init が書き、writer は足しも消しもしない。plan.docs と違えば ingest と check が拒む）。
 
 ```json
 {
@@ -93,7 +93,7 @@ meta は文書の隣の `meta` のパスに JSON で書く（`{ "tbd": [...], "t
 
 ## 決まっていないことの書き方
 
-`open_tbd` の TBD に触れる文は、断定の語尾で書かない（検査が `ST-TBD-ASSERT-` で拾う）。`hold` の裁定の論点は、`hold.rule` の保持規則（「〜の裁定が下るまで、…してはならない」）を規範文として書く。`open` の ID（`O-T*`・`O-F*`）は run の中の台帳の ID で、保存する文書の読み手には指す先が無いので、本文にも meta にも書かない（検査が lint `LINT-OPEN-ID-` で知らせる）。
+`open_tbd` の TBD に触れる文は、断定の語尾で書かない（検査が `ST-TBD-ASSERT-` で拾う）。`hold` の裁定の論点は、`hold.rule` の保持規則（「〜の裁定が下るまで、…してはならない」）を規範文として書く。`open` の ID（`O-T*`・`O-F*`）は run の中の台帳の ID で、保存する文書の読み手には指す先が無いので、本文にも meta にも書かない（検査が本文と meta の両方を見て、lint `LINT-OPEN-ID-` で知らせる）。
 
 ## 書くファイルと書き方
 
@@ -104,7 +104,7 @@ meta は文書の隣の `meta` のパスに JSON で書く（`{ "tbd": [...], "t
 
 ### 改稿の手順
 
-1. 書き始める前に `tree_digest` のコマンドを実行し、自分の文書の digest を前の結果と比べる。違えば前の試行が途中まで直している。`causes` ごとに、既に当たっているかを本文で確かめてから続ける（同じ修正を 2 度当てると、文が二重になる）。
+1. 書き始める前に `tree_digest` のコマンドを実行し、返る `docs` の自分の文書の digest を `docs` の `base_digest` と比べる。違えば前の試行が途中まで直している。`causes` ごとに、既に当たっているかを本文で確かめてから続ける（同じ修正を 2 度当てると、文が二重になる）。
 2. `causes`（retro の差し戻しの原因）を当てる。読むのは当たった項目の節からでよい。項目に flow の要素が挙がったら、`flow` でその要素も読む。
 3. 変えた項目を `changed_items` に申告する。
 

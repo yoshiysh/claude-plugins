@@ -112,6 +112,7 @@ test('begin は writer の入力（文書・根拠の写し・組み立て済み
   const b = run('begin', '--state', ctx.state).json
   assert.equal(b.units.length, 1)
   const u = b.units[0]
+  assert.equal(u.docs[0].base_digest, null)
   assert.equal(u.docs[0].path, doc(ctx, 'requirements-auth.md'))
   for (const k of ['request', 'plan', 'decisions', 'flow', 'resolutions']) assert.ok(readFileSync(u[k], 'utf8').length > 0, k)
   assert.match(u.check, /'check' '--state' .* '--doc' 'requirements\/auth'/)
@@ -181,7 +182,10 @@ test('rework は audit の段だけで受け、文書の単位の名前を TRIAG
   assert.equal(r.code, 0, r.err)
   assert.deepEqual(status(a).rework, [{ unit: 'U-1', causes: ['語尾を直す'] }])
   assert.equal(status(a).phase, 'write')
-  assert.deepEqual(run('begin', '--state', a.state).json.units[0].causes, ['語尾を直す'])
+  const u = run('begin', '--state', a.state).json.units[0]
+  assert.deepEqual(u.causes, ['語尾を直す'])
+  // 改稿前の文書の digest（writer が tree_digest の docs と比べて、前の試行の途中の直しを見つける基準）。
+  assert.equal(u.docs[0].base_digest, run('tree-digest', '--state', a.state).json.docs['requirements/auth'])
 })
 test('改稿の周: 監査した木から変わった項目のうち申告に無いものを undeclared に数え、runs を進める', (t) => {
   const ctx = drafted(t)
@@ -206,4 +210,23 @@ test('check は読むだけで、知らない文書のキーを拒む', (t) => {
   assert.deepEqual(c.json.meta_problems, [])
   assert.match(run('check', '--state', ctx.state, '--doc', 'requirements/none').err, /docs\/ に無い文書/)
   assert.equal(JSON.stringify(status(ctx)), before)
+})
+
+test('ingest は固定でない文書の meta に fixed: true を書いた結果を拒み、check も食い違いを返す', (t) => {
+  const ctx = setup(t)
+  init(ctx)
+  write(ctx, REQ, { ...META, fixed: true })
+  const r = ingest(ctx)
+  assert.equal(r.code, 2)
+  assert.match(r.err, /meta の fixed が plan.docs と違う/)
+  assert.equal(status(ctx).phase, 'write')
+  assert.ok(run('check', '--state', ctx.state).json.meta_problems.some((p) => /fixed が plan.docs と違う/.test(p.problem)))
+})
+test('begin の invalid_decisions は、覆された決定と、about.decision だけで覆われた検証に落ちた決定を持つ', (t) => {
+  const ctx = setup(t, {
+    decisions: [{ id: 'D-1', topic: 't', value: 'v', why: 'w', source: 'input', quote: 'q' }, { id: 'D-2', topic: 't', value: 'v', why: 'w', source: 'input', quote: 'q' }],
+    items: [{ kind: 'decision', id: 'D-1', state: 'failed' }],
+  })
+  assert.equal(init(ctx).code, 0)
+  assert.deepEqual(run('begin', '--state', ctx.state).json.units[0].invalid_decisions, ['D-1'])
 })

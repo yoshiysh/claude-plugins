@@ -114,7 +114,7 @@ function changedLineRanges(prevMarkdown, nextMarkdown) {
 
 // CLI は指摘を { c: 種別, d: 文書キー, a: 引数 } の短い形で出し、文面はこの表から組み立てる。agent は CLI の出力を
 // 書き写して返すので、指摘ごとに同じ説明文を載せると出力が数百 KB に膨らみ、写すトークンと写し間違いの機会が増える。
-// 組み立て結果は tests/test_doc_check.py が golden と照合する（文面を変えたら golden も直す）。
+// この写しには golden の照合が無い（golden が照合するのは旧 prd-spec の scripts/doc_check.mjs だけ）。
 // FINDING_TEXT_BEGIN
 const KIND_LABEL = { R: '要求', S: '仕様項目' }
 
@@ -916,7 +916,7 @@ function originJudge(ledgers, flow, plan) {
   return { element: (id) => element(id), item: (itemId, traces) => traces.some((t) => trace(t, itemId)) }
 }
 
-// 構造検査の正本はこのファイルだけである。Workflow script は複製を持たず、agent にこの CLI を実行させる。
+// draft の構造検査はこの写しが持ち、draft の CLI（draft-cli.mjs の check・ingest）が呼ぶ。旧 doc_check.mjs にも同じ検査が S12 まで残る。
 // not_checked は「材料が無くて実行できなかった検査」で、失格ではない。これを返さないと、片側の文書が対象外のランで
 // 「検査して 0 件」と「そもそも検査していない」が区別できず、後者が合格として提示される。
 // ledgers（decisions・resolutions・items）が undefined なら発生源の検査を行わない（flow の undefined と同じ扱い）。
@@ -1344,8 +1344,8 @@ const WORKSPACE_TEXT = {
 }
 // WORKSPACE_TEXT_END
 
-// LINT_TEXT: 生成者（flow-framer・writer）が自分のループで --lint を付けたときだけ出す指摘。findings・codes・blocking・digest に
-// 入れないのは、verifier・flow-check・監査役がその数で止まる（codes は FIXERS_BY_CODE に無い符号で段を止める）ため。
+// LINT_TEXT: writer に知らせるだけの指摘。draft の check は常に lint を返し、findings・blocking・digest には入れない
+// （司令塔と監査はそれらの数で止まるので、止める規則でない指摘を混ぜない）。
 // LINT_TEXT_BEGIN
 const LINT_TEXT = {
   LINT_TABLE_ELSEWHERE: (itemId, docKey, phrase) => ({

@@ -70,7 +70,7 @@ plan の検査が落ちる符号: `PLAN_UNITS`（units の形・依存の循環�
 | `TRIAGE_DECISIONS` | `decisions.json` | 決定（`D-<n>`。`source` は input・default・precedent） |
 | `TRIAGE_STATUS` | `status.json` | 停止の状態、`units`・`covers`・`plan_sha256`、固定の文書の `fixed_sha`、`open_tbd`・`new_tbd`・`entry_digest`、`check_rework`（差し戻しの回数）・`check_findings` |
 
-`entry_digest`（既存文書の項目ごとの本文の指紋）と、既存文書から引き継ぐ開いている TBD（`open_tbd`・`new_tbd`）は、文書を読む draft の段で足す。この段では null と空の配列にする。
+`entry_digest`（既存文書の項目ごとの本文の指紋）と、既存文書から引き継ぐ開いている TBD（`open_tbd`・`new_tbd`）は、文書を読む draft が `DRAFT_STATUS` に書く。`TRIAGE_STATUS` の同名の欄は null と空の配列のまま残り、後から値は入らない（読む側は `DRAFT_STATUS` を読む）。
 
 ## 役とモデル
 

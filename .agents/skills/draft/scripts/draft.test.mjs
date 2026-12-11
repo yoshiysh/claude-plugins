@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   carriedTbd, checkDocs, diffItems, docFileOf, entryOf, idPatterns, keyOfDocFile, loadDocs, metaFileOf, metaProblems, openIdLint, settledOf,
-  strayOf, treeDigest, undeclaredOf, wavesOf,
+  fixedMismatch, ledgersOf, standingOf, strayOf, treeDigest, undeclaredOf, wavesOf,
 } from './draft-core.mjs'
 import { snapshotOf } from './doc-checks.mjs'
 
@@ -152,4 +152,49 @@ test('settledOf は検証済みで、覆されず、回答待ちでない裁定�
   const rs = [{ id: 'RS-1', ruling: 'internal' }, { id: 'RS-2', ruling: 'internal', supersedes: ['RS-1'] }, { id: 'RS-3', ruling: 'question' }, { id: 'RS-4', ruling: 'question', answer: 'a' }, { id: 'RS-5', ruling: 'hold' }, { id: 'RS-6', ruling: 'internal' }]
   const items = ['RS-1', 'RS-2', 'RS-3', 'RS-4', 'RS-5'].map((id) => ({ kind: 'resolution', id, state: 'verified' }))
   assert.deepEqual(settledOf(rs, [...items, { kind: 'resolution', id: 'RS-6', state: 'failed' }]), ['RS-2', 'RS-4', 'RS-5'])
+})
+
+test('standingOf: 落ちた決定は about.decision だけで覆われても invalid に入り、回答待ちの問いと保持規則は覆す側にならない', () => {
+  const decisions = [{ id: 'D-1' }, { id: 'D-2' }, { id: 'D-3' }, { id: 'D-4' }]
+  const resolutions = [
+    { id: 'RS-1', ruling: 'internal', about: { decision: 'D-1' } },
+    { id: 'RS-2', ruling: 'internal', supersedes: ['D-2'] },
+    { id: 'RS-3', ruling: 'question', supersedes: ['D-3'] },
+    { id: 'RS-4', ruling: 'hold', supersedes: ['D-4'] },
+    { id: 'RS-5', ruling: 'internal', supersedes: ['D-4'] },
+  ]
+  const items = [
+    { kind: 'decision', id: 'D-1', state: 'failed' },
+    ...['RS-1', 'RS-2', 'RS-3', 'RS-4'].map((id) => ({ kind: 'resolution', id, state: 'verified' })),
+    { kind: 'resolution', id: 'RS-5', state: 'failed' },
+  ]
+  const s = standingOf({ decisions, resolutions, items })
+  assert.deepEqual(s.invalid, ['D-1', 'D-2'])
+  assert.deepEqual(s.settled, ['RS-1', 'RS-2', 'RS-4'])
+  assert.deepEqual(ledgersOf({ decisions, resolutions, items }).decisions.decisions.map((d) => d.id), ['D-3', 'D-4'])
+})
+test('検証に落ちた決定を根拠にした要求は、発生源に届かない（ST-REQ-NO-ORIGIN）', () => {
+  const meta = { tbd: [], trace: [{ item_id: 'PR-AUTH-001', kind: 'decision', ref: 'D-1' }, META.trace[1]] }
+  const decisions = [{ id: 'D-1', source: 'input', quote: 'ログイン' }]
+  const run = (items) => check(loadDocs(files(REQ, meta)), { ledgers: ledgersOf({ decisions, resolutions: [], items }) }).findings.map((f) => f.id)
+  assert.ok(!run([]).some((x) => x.startsWith('ST-REQ-NO-ORIGIN-PR-AUTH-001')), JSON.stringify(run([])))
+  assert.ok(run([{ kind: 'decision', id: 'D-1', state: 'failed' }]).some((x) => x.startsWith('ST-REQ-NO-ORIGIN-PR-AUTH-001')))
+})
+test('固定かどうかは plan.docs が決める: 固定でない文書の meta に fixed: true を書いても指摘は減らず、食い違いとして返る', () => {
+  const meta = { tbd: [], trace: [META.trace[0]] }
+  const honest = check(loadDocs(files(REQ, meta)))
+  const forged = check(loadDocs(files(REQ, { ...meta, fixed: true })))
+  assert.ok(honest.counts.blocking > 0)
+  assert.equal(forged.counts.blocking, honest.counts.blocking)
+  assert.equal(forged.counts.fixed_findings, 0)
+  assert.deepEqual(fixedMismatch(loadDocs(files(REQ, { ...meta, fixed: true })), plan), ['requirements/auth'])
+  assert.deepEqual(fixedMismatch(loadDocs(files(REQ, meta)), plan), [])
+  const fixedPlan = { docs: [{ key: 'requirements/auth', fixed: true }] }
+  assert.deepEqual(fixedMismatch(loadDocs(files(REQ, meta)), fixedPlan), ['requirements/auth'])
+})
+
+test('前提 8: meta の tbd・trace に書いた O-T・O-F も LINT-OPEN-ID- で知らせる', () => {
+  const meta = { tbd: [{ id: 'TBD-RAUTH-001', text: 'O-T3 の扱い。解消: 回答', blocking: true }], trace: [{ ...META.trace[0], quote: 'O-F4' }, META.trace[1]] }
+  const lint = openIdLint(loadDocs(files(REQ, meta)))
+  assert.deepEqual(lint.map((l) => [l.location, l.quote]), [['meta', 'O-F4'], ['meta', 'O-T3']])
 })

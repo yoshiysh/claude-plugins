@@ -25,9 +25,9 @@ import {
   itemSections,
   lineTotal,
   listOf,
+  passedResolutions,
   snapshotOf,
   structuralCompact,
-  supersededIds,
   tablesOf,
   tbdItemOk,
   workspaceExtraCompact,
@@ -195,18 +195,33 @@ export function metaProblems(meta, { request = '', answers = [] } = {}) {
 
 // ledgersOf: 写しの検査（originJudge）が読む形。決定は TRIAGE_DECISIONS、裁定は SETTLE_RESOLUTIONS、検証は SETTLE_STATUS.items。
 // 旧の flow の欄 constrained_by は新の FLOW では constraints（S4）。写しの検査は flow の要素の constraints を読まないので、読み替えは要らない。
-export const ledgersOf = ({ decisions = [], resolutions = [], items = [] }) => ({ decisions: { decisions }, resolutions: { resolutions }, items: { items } })
+// 根拠にしない決定（standingOf の invalid）は決定の一覧から外す。写しの検査（originJudge）と prd-graph の事実（graphFacts）が、
+// 覆された決定・検証に落ちた決定を根拠の終点として数えないため。
+export const ledgersOf = ({ decisions = [], resolutions = [], items = [] }) => {
+  const invalid = new Set(standingOf({ decisions, resolutions, items }).invalid)
+  return { decisions: { decisions: arr(decisions).filter((d) => !(d && invalid.has(String(d.id)))) }, resolutions: { resolutions }, items: { items } }
+}
 // answerTextsOf: 回答の逐語（trace の kind answers の照合先）。settle の裁定の answer。
 export const answerTextsOf = (resolutions) => arr(resolutions).map((r) => r && r.answer).filter((a) => typeof a === 'string' && a)
 // openIdsOf: 開いている未決の ID（triage 分 O-T と flow 分 O-F を合わせる）。
 export const openIdsOf = (triageOpen, flowOpen) => uniq([...arr(triageOpen), ...arr(flowOpen)].map((o) => o && o.id).filter(Boolean))
-// usableResolutions: 検証に通り、覆されていない裁定の ID と、保持規則（hold）の ID（旧 settled_written の材料）。
-export function settledOf(resolutions, items) {
-  const ok = new Set(arr(items).filter((i) => i && i.kind === 'resolution' && i.state === 'verified').map((i) => String(i.id)))
-  const verified = arr(resolutions).filter((r) => r && ok.has(String(r.id)))
-  const superseded = new Set(verified.filter((r) => r.ruling !== 'hold').flatMap((r) => arr(r.supersedes)).map(String))
-  return uniq(verified.filter((r) => !superseded.has(String(r.id)) && !(r.ruling === 'question' && r.answer === undefined)).map((r) => String(r.id)))
+// standingOf: 裁定と決定の扱いの正本（draft の中はここだけを使う）。線は flow の usableOf と同じ（INV-1 で import せず、意味を写す）:
+// 検証に通った裁定（passedResolutions）のうち、値を決めたもの（保持規則でも回答待ちの問いでもないもの）だけが覆す側になる。
+// invalid: 根拠にしない決定の ID。覆された決定と、検証に落ちた決定（SETTLE_STATUS.items の decision が failed）の和。
+// 落ちた決定は about.decision だけで覆われ、supersedes に出ないことがある（旧 prd-spec.js の invalidIds と同じ和）。
+export function standingOf({ decisions = [], resolutions = [], items = [] }) {
+  const passed = passedResolutions(resolutions, items)
+  const pending = (r) => r.ruling === 'question' && r.answer === undefined
+  const superseded = new Set(passed.filter((r) => r.ruling !== 'hold' && !pending(r)).flatMap((r) => arr(r.supersedes)).map(String))
+  const failed = arr(items).filter((i) => i && i.kind === 'decision' && i.state === 'failed').map((i) => String(i.id))
+  const decisionIds = new Set(listOf(decisions, 'decisions').filter((d) => d && d.id).map((d) => String(d.id)))
+  return {
+    settled: uniq(passed.filter((r) => !superseded.has(String(r.id)) && !pending(r)).map((r) => String(r.id))),
+    invalid: uniq([...failed, ...[...superseded].filter((id) => decisionIds.has(id))]).sort(),
+  }
 }
+// settledOf: 検証に通り、覆されていない裁定の ID と、保持規則（hold）の ID（旧 settled_written の材料）。回答待ちの問いは入れない。
+export const settledOf = (resolutions, items) => standingOf({ resolutions, items }).settled
 
 // ---------------- prd-graph に渡す事実（旧 impactOf・graphCheck の事実の組み立て。spawn は CLI） ----------------
 
@@ -237,7 +252,6 @@ export function graphFacts(docs, ledgers, flow, impact) {
           })
         )
       )
-  const superseded = supersededIds(ledgers.resolutions)
   return {
     docs: docs.map((d) => {
       const secs = itemSections(d.markdown, d.kind)
@@ -250,7 +264,7 @@ export function graphFacts(docs, ledgers, flow, impact) {
       }
     }),
     decisions: listOf(ledgers.decisions, 'decisions')
-      .filter((x) => x && x.id && !superseded.has(String(x.id)))
+      .filter((x) => x && x.id)
       .map((x) => ({ id: String(x.id), named: idsIn(`${x.value || ''} ${x.quote || ''}`).filter((id) => !(x.layer === '手段' && id.startsWith('PR-'))) })),
     flow: listOf(flow, 'elements').filter((e) => e && e.type === 'decision' && Array.isArray(e.inputs)).map((e) => ({ id: String(e.id), inputs: e.inputs.filter((i) => i && i.name && Array.isArray(i.values)).map((i) => ({ name: String(i.name), values: i.values.map(String) })) })),
     holds: listOf(ledgers.resolutions, 'resolutions').filter((r) => r && r.ruling === 'hold' && r.hold && Array.isArray(r.hold.item_ids)).map((r) => ({ id: String(r.id), item_ids: r.hold.item_ids.map(String) })),
@@ -269,16 +283,25 @@ export function graphFindings(out) {
 
 // 前提 8（docs/design/prd-spec-split.md「未確認の前提」）: triage と flow の未決の ID（O-T・O-F）は内部の ID で、保存する文書に出さない。
 // 写しの ID の抽出（ID_IN_TEXT・TBD_ID_IN_TEXT）は PR-・SP-・TBD- だけを拾うので、O- は項目 ID にも参照にも snapshot の key にもならない。
-// 本文に O- を書いたことは lint（LINT_OPEN_ID）で writer に知らせる（止める規則ではない）。
+// 本文と meta（tbd・trace の文字列）に O- を書いたことは lint（LINT_OPEN_ID）で writer に知らせる（止める規則ではない）。
 const OPEN_ID_IN_TEXT = /(?<![A-Za-z0-9-])O-[TF]\d+\b/g
+const stringsIn = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(stringsIn) : v && typeof v === 'object' ? Object.values(v).flatMap(stringsIn) : [])
 export function openIdLint(docs) {
   const out = []
   for (const d of docs) {
     for (const s of itemSections(d.markdown, d.kind)) {
       for (const id of uniq(s.text.match(OPEN_ID_IN_TEXT) || [])) out.push({ id: `LINT-OPEN-ID-${d.key}-${s.key}-${id}`, document: d.key, location: s.id || s.key, quote: id, issue: `本文に未決の内部の ID ${id} がある。O-T・O-F は run の中の台帳の ID で、保存する文書の読み手には指す先が無い。`, fix: '内部の ID を消し、決まっていないことは保持規則か未確定事項（meta の tbd）として書く。' })
     }
+    for (const id of uniq(stringsIn(d.meta).join('\n').match(OPEN_ID_IN_TEXT) || [])) out.push({ id: `LINT-OPEN-ID-${d.key}-meta-${id}`, document: d.key, location: 'meta', quote: id, issue: `meta に未決の内部の ID ${id} がある。meta の tbd は保存する文書の未確定事項になり、読み手には指す先が無い。`, fix: '内部の ID を消し、未決の中身を TBD の文として書く。' })
   }
   return out
+}
+
+export const planDocsOf = (plan) => new Map(listOf(plan, 'docs').filter((p) => p && p.key).map((p) => [p.key, p]))
+// fixedMismatch: meta の fixed が plan.docs の fixed と違う文書（init は固定の文書にだけ fixed: true を書く。writer はこの欄を変えない）。
+export const fixedMismatch = (wsDocs, plan) => {
+  const planDocs = planDocsOf(plan)
+  return wsDocs.filter((d) => d.meta && typeof d.meta === 'object' && Boolean(d.meta.fixed) !== Boolean(planDocs.get(d.key) && planDocs.get(d.key).fixed)).map((d) => d.key)
 }
 
 // checkDocs: 文書の検査（旧 wsDoc）。入力は全文書（wsDocs）と、検査する文書（selected。空なら全部）、前段の契約の値、入口の基準（entry。無ければ null）。
@@ -290,8 +313,12 @@ export function checkDocs({ wsDocs, selected = [], plan, units, flow, ledgers, o
   const unknown = selected.filter((k) => !keys.includes(k))
   if (unknown.length) throw new Error(`docs/ に無い文書: ${unknown.join(', ')}`)
   const chosen = selected.length ? selected : keys
-  const coversOf = new Map(listOf(plan, 'docs').filter((p) => p && p.key).map((p) => [p.key, Array.isArray(p.covers) ? p.covers : []]))
-  const docs = deriveDocs(wsDocs).map((d) => ({ ...d, covers: coversOf.get(d.key) || [] }))
+  // fixed は plan.docs が正本。meta.fixed は writer が書ける自己申告なので、検査の入力にしない（固定の印で自分の指摘を外させない）。
+  const planDocs = planDocsOf(plan)
+  const docs = deriveDocs(wsDocs).map((d) => {
+    const p = planDocs.get(d.key)
+    return { ...d, covers: p && Array.isArray(p.covers) ? p.covers : [], fixed: Boolean(p && p.fixed) }
+  })
   const unitDocs = arr(units).flatMap((u) => arr(u.docs))
   const structural = structuralCompact(docs, flow, writesSpecOf(unitDocs), ledgers, plan)
   const open = new Set(openTbd === undefined ? docs.flatMap((d) => d.tbd_items.map((x) => x && x.id).filter(Boolean)) : arr(openTbd))
