@@ -947,7 +947,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **`ST-*`・`FLOW_UNKNOWN_REF`・`FLOW_UNATTACHED`。** 旧 `doc_check.mjs` の純粋な部分を `scripts/doc-checks.mjs` に写した（旧は S12 まで凍結し、照合のテストは置かない）。文面と注記が指す旧 references の名前は `doc-principles/<新名>.md` に直した。flow の trace の参照の検査 2 つは draft が文書を読むときに走らせる。prd-graph の wrapper は draft の `scripts/` に置き、crate は loom のものを使う。
 - **品質チェックリスト #7・#9・S1 は audit の観点にする（静的な検査にしない）。** 理由: (1) 章の名前は固定の見出しの照合に向かない。`doc-structure.md` §7 の分割では、持たない章を「対象外」と 1 行で書く。(2) 案件ごとに条件付きの章があり、見出しの有無だけでは欠けと対象外を分けられない。(3) 検証方法（S1）は判断として選んだ方法を書くもので、機械で決める決定表が無い。いずれも audit の cross-doc の「必須の欠け」「紐付けの意味」で見る（S8）。
 - **writer の役の契約。** 旧 `agents/writer.md` と `schemas/role-map.md` の §writer、`agent-contracts.md` の共通の約束を `agents/writer.md` に移した。参照先は `doc-principles/` の名前。
-- **S9 に残すもの。** 保存（`put`）・INDEX・`report` の md、`formal-model`、`no_progress`、loom の `pending_rework` から `rework` への配線、loom-core の子の一覧。writer が固定の文書を書き換えたことの機械の検出（今は `fixed` の文書を件数から外すだけで、writer.md の指示で禁じる）。`sync-bp-criteria` は S12。
+- **S9 に残すもの。** 保存（`put`）・INDEX・`report` の md、`formal-model`、`no_progress`、loom の `pending_rework` から `rework` への配線、loom-core の子の一覧。writer が固定の文書を書き換えたことの機械の検出（今は `fixed` の文書を件数から外すだけで、writer.md の指示で禁じる）。保存は `docs` を回す前に `stray` を拒む（`stray` の写しも文書形の名前なら `DRAFT_STATUS.docs` と件数に入るので、先に拒まないと写しを保存しようとする）。`sync-bp-criteria` は S12。
 
 
 ## 未確認の前提

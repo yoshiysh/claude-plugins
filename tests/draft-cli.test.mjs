@@ -2,6 +2,11 @@
 // 複数のスキルのファイルを読む tests/ に置く（INV-1）。prd-graph は本物を呼ぶ（CI の Node のテストの job は Rust の toolchain を置く）。
 // 遷移はモデル（tests/formal/prd-spec-split/Reference.tla の Draft・Env の AuditNext・RetroNext）に対応する:
 // Draft は phase "next" から runs + 1 で "audit" へ進み、treeDigest を書く。audit の合格は audited に treeDigest を足す（mark-audited）。差し戻しは retro の後（rework は audit の段だけ）。
+// check.sh・check-design.sh の変異のうち draft にかかるものとの対応:
+//   draft_unprobed（I1）→ 「init は前段が complete でなければ拒む」（settle が complete でない）
+//   recount_noop（I3）→ 「init は flow が数えた裁定の台帳の版が今の SETTLE_RESOLUTIONS と違えば拒む」
+//   runs_double（RunsStep）→ 「依存の波の順に取り込む」「改稿の周」（全ての波で runs が 1 だけ進む）
+//   save_unaudited・save_stale（I6）→ 保存は S9。ここでは前提になる「mark-audited は木が変わっていれば拒む」と「改稿の周」（tree_digest ≠ audited_digest）を見る。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
