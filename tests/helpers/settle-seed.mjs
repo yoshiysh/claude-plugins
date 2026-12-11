@@ -20,7 +20,7 @@ export function seedSettleInputs(state, { open = [], flowOpen = [], decisions } 
   F.writeContract('flow.json', flow)
   F.writeContract('status.json', {
     ...base, stopped: { stop: 'complete', reasons: ['ok'] }, flow_digest: 'x', decisions_digest: 'x', resolutions_digest: null, rewritten: [], restored: false, notices: [],
-    findings: 0, routes: [], lint: 0, check_rework: 0, phase: 'done',
+    findings: 0, routes: [], lint: 0, check_rework: 0, phase: 'done', reflected: [],
   })
   return flow
 }
