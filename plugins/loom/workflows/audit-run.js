@@ -138,7 +138,18 @@ function checkPlan(L, ctx) {
     }
     if (l.seeds !== undefined) p.push(...checkSeeds(l, ctx))
   }
-  for (const q of arr(L.questions)) { add(q.id, '質問'); if (!isStr(q.why_value_judgment)) p.push(`質問 ${q.id} に価値判断の理由が無い`) }
+  for (const q of arr(L.questions)) {
+    add(q.id, '質問')
+    if (!isStr(q.why_value_judgment)) p.push(`質問 ${q.id} に価値判断の理由が無い`)
+    // 推奨の 4 欄（#379。欄の有無と型だけをここで照らす。整合は ledger の roleAdvice が提出時に照らす（規則を写さない））。
+    if (!Array.isArray(q.options)) p.push(`質問 ${q.id} の options が配列でない`)
+    if (typeof q.has_recommendation !== 'boolean') p.push(`質問 ${q.id} に has_recommendation（真偽）が無い`)
+    else {
+      if (!isStr(q.recommendation)) p.push(`質問 ${q.id} に recommendation が無い（推奨を持つなら options の 1 つ、持たないなら理由）`)
+      if (!isStr(q.evidence)) p.push(`質問 ${q.id} に evidence（根拠の現物への参照）が無い`)
+      if (!isStr(q.risk)) p.push(`質問 ${q.id} に risk（推奨を採るリスク。分からなければ「不明」）が無い`)
+    }
+  }
   if (!ctx.lensesGiven && !arr(L.lenses).length) p.push('観点が 0 件')
   if (!ctx.lensesGiven || arr(L.lenses).length) p.push(...checkGoals(L.lenses, ctx.goalItemIds, ctx.goalTexts, { cover: !ctx.lensesGiven }))
   const units = new Set([...arr(L.lenses).map((l) => l.id), ...arr(ctx.givenLensIds)])
@@ -283,7 +294,7 @@ const PLAN_RULES = `### 観点の規則
 - 観点（lenses）: { id, name, procedure: { enumerate, compare_with }, goals: [{ id, part }] }。
 - 受け入れ基準と制約の全てに、受け皿の観点を constraint_map で付ける（{ constraint_id, handled_by: [観点の id] }）。
 - 原則（principle_index。query の inputs にある { name, use_when } の一覧）: use_when だけを見て、この目標と対象に当てはまる原則を選ぶ。選んだ原則だけ、本文を principle の命令で読む（読む前に観点の seeds に挙げない。読んでいない原則と、索引にない名前は拒まれる）。当てはまる原則が無ければ読まず、seeds も付けない。読んだ原則は、観点の procedure の種にして、観点に seeds: [{ principle, changed }] を付ける。changed は、その原則を読んで観点の切り方・列挙するもの・照らす先がどう変わったかを 1 文で書く。
-- 利用者への質問（questions）: 価値判断が要り、制約で答えが出ていないものだけ { id, question, why_value_judgment, options }。`
+- 利用者への質問（questions）: 価値判断が要り、制約で答えが出ていないものだけ { id, question, why_value_judgment, options, has_recommendation, recommendation, evidence, risk }。has_recommendation: true なら recommendation は options の 1 つ（逐語）、evidence は目標・基準・制約・対象の現物への参照、risk は推奨を採るリスク（「不明」は不可）。根拠を示せない問い（好み・予算・方針の優先）は、もっともらしい推奨を作らず has_recommendation: false にして recommendation に「なぜ推奨できないか」の理由を書く（evidence は問いの出どころの参照、risk は分からなければ「不明」）。`
 
 const FULL_REVIEW_GUIDE = `#### kind: full_review（全文レビュー。読む範囲の全ての単位を、目標だけを手に通して読む）
 query の inputs は goal・items・criteria・constraints と units（読む範囲の単位。context: true は参照）だけ。観点に縛られず全ての単位を読んで、目標・基準・制約に照らして欠陥を探す。

@@ -2,6 +2,7 @@
 // 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
+import { humanQuestion } from './loom-advice.mjs'
 import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
@@ -801,7 +802,7 @@ export function buildStatus(L, snap0, unverified = []) {
     if (st) skills.push({ name: `audit:${phase}`, status_path: `out/audit/status-${phase}.json`, stop: st.stopped ? st.stopped.stop : null })
   }
   const childQuestions = childHalts(snap).flatMap((h) => arr(h.questions).map((q) => ({
-    id: q.id,
+    ...q,
     text: `[${h.skill}${h.phase ? `:${h.phase}` : ''}] ${q.text}`,
   })))
   return {
@@ -809,7 +810,7 @@ export function buildStatus(L, snap0, unverified = []) {
     cycle: L.cycle,
     stopped: L.stopped,
     questions: [
-      ...openHuman(L).map((h) => ({ id: h.id, text: h.reason ? `${h.reason}: ${h.text}` : h.text })),
+      ...openHuman(L).map(humanQuestion),
       ...childQuestions,
     ],
     pending: L.pending,

@@ -39,6 +39,8 @@ const EXPECTED = {
     'UNCERTAINTY',
     // 再発を止める提案の層の順と形の照合（retro の references/design.md「再発を止める提案（#332）」）。
     'PREVENT_LEVELS', 'preventionProblems',
+    // 子スキルの問いの推奨の 4 欄（ledger の references/api.md「問いの推奨（#379）」）。
+    'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
   ],
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY']

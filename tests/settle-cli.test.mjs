@@ -145,6 +145,11 @@ test('停止規則: 検証を通った問いは回答待ちで止まる（再開
   assert.equal(a.json.cause, 'question')
   assert.equal(status(ctx).gates, 1)
   assert.deepEqual(status(ctx).questions.map((x) => x.id), ['RS-1'])
+  const q1 = status(ctx).questions[0]
+  assert.equal(q1.has_recommendation, false, '裁定の役に推奨の欄が無いので推奨なし（理由つき）')
+  assert.match(q1.recommendation, /^推奨なし（裁定の役の出力に推奨の欄が無く/)
+  assert.match(q1.evidence, /resolutions\.json の RS-1/)
+  assert.notEqual(q1.risk, '不明')
   // 上限 1: 初回の波で落ち、再試行（最後の周）で問いが通っても、回答のあとの再開に使える周が無いので問わない。
   const last = setup(t, {}, 1)
   ingest(last, [question()])

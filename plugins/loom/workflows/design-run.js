@@ -335,9 +335,17 @@ function questionProblems(q) {
   const has = (k) => q[k] !== undefined && q[k] !== null
   if (q.kind === 'value') {
     if (!isStr(q.why_value_judgment)) p.push(`${at} に価値判断の理由が無い`)
+    // 推奨の 4 欄（#379。欄の有無と型だけをここで照らす。options との一致・risk の「不明」などの整合は ledger の roleAdvice が提出時に照らす（規則を写さない））。
+    if (typeof q.has_recommendation !== 'boolean') p.push(`${at} に has_recommendation（真偽）が無い`)
+    else {
+      if (!isStr(q.recommendation)) p.push(`${at} に recommendation が無い（推奨を持つなら options の 1 つ、持たないなら理由）`)
+      if (!isStr(q.evidence)) p.push(`${at} に evidence（根拠の現物への参照）が無い`)
+      if (!isStr(q.risk)) p.push(`${at} に risk（推奨を採るリスク。分からなければ「不明」）が無い`)
+    }
     for (const k of ['observation', 'outcomes', 'why_by_run']) if (has(k)) p.push(`${at} は value なのに ${k} を持つ（実験の欄）`)
     return p
   }
+  for (const k of ['has_recommendation', 'recommendation', 'evidence', 'risk']) if (has(k)) p.push(`${at} は experiment なのに ${k} を持つ（推奨は価値判断の問いだけ。実験は動かして決める）`)
   if (has('why_value_judgment')) p.push(`${at} は experiment なのに why_value_judgment を持つ（価値判断は実験で決めない）`)
   if (!isStr(q.observation)) p.push(`${at} に観測（何をどう動かして何を見るか）が無い`)
   if (!isStr(q.why_by_run)) p.push(`${at} に動かして決まる理由が無い`)
@@ -432,7 +440,7 @@ const ARCH_SCHEMA = {
     alternatives: { type: 'object', properties: { chosen: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, summary: { type: 'string' }, units: { type: 'array', items: { type: 'string' } }, split: { type: 'string' }, state_owner: { type: 'string' }, ways: { type: 'string' }, caller_knows: { type: 'string' } }, required: ['id', 'summary', 'units', 'split', 'state_owner', 'ways', 'caller_knows'] } }, lost_on: { type: 'array', items: { type: 'string' } }, rejected_reason: { type: 'string' } }, required: ['chosen', 'options', 'lost_on', 'rejected_reason'] },
     inputs_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, quotes: { type: 'array', items: { type: 'string' } } }, required: ['path', 'quotes'] } },
     inputs_not_read: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, reason: { type: 'string' } }, required: ['path', 'reason'] } },
-    questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, kind: { type: 'string', enum: ['value', 'experiment'] }, why_value_judgment: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, observation: { type: 'string' }, outcomes: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, observed: { type: 'string' } }, required: ['option', 'observed'] } }, why_by_run: { type: 'string' } }, required: ['id', 'question', 'kind', 'options'] } },
+    questions: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, kind: { type: 'string', enum: ['value', 'experiment'] }, why_value_judgment: { type: 'string' }, has_recommendation: { type: 'boolean' }, recommendation: { type: 'string' }, evidence: { type: 'string' }, risk: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, observation: { type: 'string' }, outcomes: { type: 'array', items: { type: 'object', properties: { option: { type: 'string' }, observed: { type: 'string' } }, required: ['option', 'observed'] } }, why_by_run: { type: 'string' } }, required: ['id', 'question', 'kind', 'options'] } },
     contracts: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, subject: { type: 'string' }, producer: { type: 'string' }, consumers: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, producer_does: { type: 'string' }, handling: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, does: { type: 'string' } }, required: ['unit', 'does'] } } }, required: ['value', 'producer_does', 'handling'] } } }, required: ['id', 'subject', 'producer', 'consumers', 'rows'] } },
     copies: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, rule: { type: 'string' }, canonical: { type: 'string' }, copies: { type: 'array', items: { type: 'string' } }, check: { type: 'string' } }, required: ['id', 'rule', 'canonical', 'copies', 'check'] } },
     landings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, purpose: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } }, units: { type: 'array', items: { type: 'string' } } }, required: ['id', 'purpose', 'depends_on', 'units'] } },
@@ -510,7 +518,7 @@ const GUIDES = {
 - 単位ごとの不確かさ（uncertainty。query の inputs の uncertainty_levels から選ぶ）: 実装して初めて分かること（外の部品の振る舞い・性能・互換・前例の無い構造）が多い単位ほど高くする。最も低い段以外の単位は、何が分からないかを uncertain_about に 1 文で書く（最も低い段は空でよい。段の名前と意味は uncertainty_levels が正本）。implement はこの段が高い単位とその前提を先に実装する（依存の順は破らない）ので、確かめたいことが残る単位を後に回さないために付ける。全ての単位に同じ段を付けても害は無いが、順の手がかりにならない。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
 - 質問（questions）は、基準・制約・入力の answers（利用者か実験が答えた問いとその答え。question に問いの文面）で答えが出ていないものだけ。answers にある問いを出し直さない（利用者が直した答えを実験が上書きしないため。CLI は文面の一致で落とす）。各質問に kind を付ける。
-  - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。
+  - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。value には推奨の 4 欄を必ず書く。has_recommendation: true なら recommendation は options の 1 つ（逐語）、evidence は入力・基準・制約の現物への参照（パスと項目 id）、risk は推奨を採るリスク（「不明」は不可）。入力にも基準にも根拠を示せない問い（好み・予算・方針の優先）は、もっともらしい推奨を作らず has_recommendation: false にして recommendation に「なぜ推奨できないか」の理由を書く（evidence は問いの出どころの参照、risk は分からなければ「不明」）。experiment には推奨の欄を書かない。
   - kind: "experiment" は、動かして観測すれば選択肢の 1 つに決まる、方式の事実の問い（どちらが動くか・速いか・互換か）だけ。observation（何をどう動かして何を見るか）、why_by_run（動かして決まる理由）、outcomes（options の各項について、その選択肢が正しいときに観測されるもの。options と 1 対 1）を書く。価値判断・好み・方針を含む問いは experiment にしない（why_value_judgment を書くべき問いは value）。experiment の答えは verify が動かして選ぶので、outcomes の観測は互いに排他にする。
 ${READ_ONLY}`,
   spec: `## あなたの役: 詳細設計の役（unit_designer、担当ごとに単位 1 つ）

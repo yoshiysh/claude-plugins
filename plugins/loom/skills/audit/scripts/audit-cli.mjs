@@ -11,7 +11,7 @@ import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensesFor, lensSetVersion,
   locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, refresh, sha, splitAssets, startPhase, staticFacts,
-  statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses,
+  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -741,7 +741,7 @@ function cmdSubmit(o) {
           principleNames: principleIndex(loadPrinciples()).map((x) => x.name),
           principleReads: C.arr(P.principle_reads && P.principle_reads[w.id]),
         }
-        const ps = C.checkPlan(result, ctx)
+        const ps = [...C.checkPlan(result, ctx), ...planAdviceProblems(result)]
         if (ps.length) {
           return reject(ps, () => {
             L.plan_attempts.plan = (L.plan_attempts.plan || 0) + 1

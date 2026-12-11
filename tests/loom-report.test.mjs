@@ -109,21 +109,54 @@ test('欄を欠いた行動項目と、知らない種類・状態は、スキ�
   assert.deepEqual([...ASKED_STATES], ['met', 'unmet', 'unverified', 'pending'])
 })
 
-test('子スキルの問いは推奨を作らず、実験の問いは行動項目に入れない', () => {
+const withAdvice = (q, a) => ({ ...q, ...a })
+const REC = { recommendation: '案 A（段階移行）', has_recommendation: true, evidence: 'out/goal/goal.json の C1 は互換を求める', risk: '案 A は移行期間に二重の保守がかかる' }
+const NONE = { recommendation: '推奨なし（方針の好みで、材料が入力に無い）', has_recommendation: false, evidence: 'out/design/status.json の Q2 の問いの文', risk: '不明' }
+const haltedDesign = { skill: 'design', status_path: 'out/design/status.json', stop: 'needs_input', reasons: [], questions: [] }
+
+test('子スキルの問いの推奨・根拠・リスクは、そのまま行動項目に写る（#379）', () => {
+  const d = { stop: 'needs_input', reasons: [], halted_skill: haltedDesign, questions: [withAdvice({ id: 'Q1', text: '価値の問い' }, REC)] }
+  const r = buildReport(L0(), snapWith(), d)
+  const a = r.actions[0]
+  assert.equal(a.kind, 'child')
+  assert.equal(a.has_recommendation, true)
+  assert.equal(a.recommendation, REC.recommendation)
+  assert.equal(a.risk, REC.risk)
+  assert.ok(a.evidence.includes(REC.evidence) && a.evidence.includes('out/design/status.json'), a.evidence)
+  assert.match(a.answer_with, /^design の CLI で answer --id Q1/)
+  assert.deepEqual(check(REPORT_ACTION, a), [])
+})
+
+test('推奨を持たない子の問いは、子が書いた理由つきの「推奨なし」になる（#379）', () => {
+  const d = { stop: 'needs_input', reasons: [], halted_skill: haltedDesign, questions: [withAdvice({ id: 'Q2', text: '好みの問い' }, NONE)] }
+  const a = buildReport(L0(), snapWith(), d).actions[0]
+  assert.equal(a.has_recommendation, false)
+  assert.equal(a.recommendation, NONE.recommendation)
+  assert.match(a.recommendation, /^推奨なし（.+）$/)
+  assert.equal(a.risk, '不明')
+  assert.deepEqual(check(REPORT_ACTION, a), [])
+})
+
+test('推奨の欄を欠いた子の問いは、報告が作り話の推奨なしに落とさず、止まる（#379。旧い台帳は拒む）', () => {
+  const mk = (q) => ({ stop: 'needs_input', reasons: [], halted_skill: haltedDesign, questions: [q] })
+  assert.throws(() => buildReport(L0(), snapWith(), mk({ id: 'Q1', text: '旧い形' })), (e) => e.name === 'LedgerError' && /Q1.*推奨の欄/.test(e.message), 'LedgerError（CLI の終了コード 2）で止まる')
+  for (const k of ['recommendation', 'has_recommendation', 'evidence', 'risk']) {
+    const { [k]: _drop, ...rest } = withAdvice({ id: 'Q1', text: 't' }, REC)
+    assert.throws(() => buildReport(L0(), snapWith(), mk(rest)), /Q1/, `${k} を欠いても通った`)
+  }
+  // 欄は揃っていても整合が崩れた問い（推奨ありなのに推奨なしの文）も作り話を通さない
+  assert.throws(() => buildReport(L0(), snapWith(), mk(withAdvice({ id: 'Q1', text: 't' }, { ...REC, recommendation: '推奨なし（x）' }))), /Q1/)
+})
+
+test('実験の問いは子の questions に混ざっても行動項目に入れない', () => {
   const snap = snapWith({ designStatus: { experiments: [{ id: 'Q9#1' }] } })
   const d = {
-    stop: 'needs_input', reasons: [], halted_skill: { skill: 'design', status_path: 'out/design/status.json', stop: 'needs_input', reasons: [], questions: [] },
-    questions: [{ id: 'Q1', text: '価値の問い' }, { id: 'Q9#1', text: '動かして決まる問い' }],
+    stop: 'needs_input', reasons: [], halted_skill: haltedDesign,
+    questions: [withAdvice({ id: 'Q1', text: '価値の問い' }, REC), withAdvice({ id: 'Q9#1', text: '動かして決まる問い' }, NONE)],
   }
   const L = L0({ pending_rework: [{ skill: 'test', file: '/f', summary: 's', payload: {} }] })
   const r = buildReport(L, snap, d)
   assert.deepEqual(r.actions.map((a) => a.id), ['Q1'])
-  assert.equal(r.actions[0].kind, 'child')
-  assert.equal(r.actions[0].has_recommendation, false)
-  assert.match(r.actions[0].risk, /不明/)
-  assert.match(r.actions[0].recommendation, /問いを出した design が推奨を持たない/)
-  assert.match(r.actions[0].answer_with, /^design の CLI で answer --id Q1/)
-  assert.doesNotMatch(r.actions[0].recommendation, /#334/)
 })
 
 test('complete: 頼まれたことごとに 1 項。基準の種類ごとの状態を、状態の元から決める', () => {
@@ -291,7 +324,31 @@ test('limit: next の出力・status.json・CLI status が同じ報告を持つ'
   assert.equal(run(['status', '--state', s.state]).output.report, undefined)
 })
 
-test('needs_input（子の問い）: 推奨なしの child 項。子の停止が外れると報告は消える', (t) => {
+test('needs_input（子の問い）: 子の推奨が child 項に写る。子の停止が外れると報告は消える', (t) => {
+  const s = setupEnv(t)
+  initCreate(s)
+  writeChild(s.state, 'goal', 'goal.json', goalContract())
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'design', 'design.json', designContract())
+  writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [withAdvice({ id: 'Q1', text: 'どちらの方式にするか' }, REC), withAdvice({ id: 'Q2', text: '好み' }, NONE)] }))
+  const n = run(['next', '--state', s.state])
+  assert.equal(n.output.stop, 'needs_input')
+  assert.deepEqual(n.output.report.actions.map((a) => [a.kind, a.id, a.has_recommendation]), [['child', 'Q1', true], ['child', 'Q2', false]])
+  assert.equal(n.output.report.actions[0].recommendation, REC.recommendation)
+  assert.equal(n.output.report.actions[1].recommendation, NONE.recommendation)
+  assert.match(n.output.report.actions[0].evidence, /out\/design\/status.json/)
+  // loom 自身の status の questions も 4 欄を持ち、子の問いの推奨をそのまま運ぶ
+  const st = readContract(s.state, KIND.LOOM_STATUS)
+  assert.deepEqual(st.questions.map((q) => [q.id, q.has_recommendation]), [['Q1', true], ['Q2', false]])
+  assert.equal(st.questions[0].recommendation, REC.recommendation)
+  // 停止を外した status.json は report を持たない
+  writeChild(s.state, 'design', 'status.json', baseStatus())
+  const n2 = run(['next', '--state', s.state])
+  assert.notEqual(n2.output.stop, 'needs_input')
+  assert.equal(readContract(s.state, KIND.LOOM_STATUS).report, undefined)
+})
+
+test('旧い形（推奨の欄を持たない問い）の子の status は、loom が読む時点で拒む（#379。移行は書かない）', (t) => {
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
@@ -299,14 +356,9 @@ test('needs_input（子の問い）: 推奨なしの child 項。子の停止が
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [{ id: 'Q1', text: 'どちらの方式にするか' }] }))
   const n = run(['next', '--state', s.state])
-  assert.equal(n.output.stop, 'needs_input')
-  assert.deepEqual(n.output.report.actions.map((a) => [a.kind, a.id, a.has_recommendation]), [['child', 'Q1', false]])
-  assert.match(n.output.report.actions[0].evidence, /out\/design\/status.json/)
-  // 停止を外した status.json は report を持たない
-  writeChild(s.state, 'design', 'status.json', baseStatus())
-  const n2 = run(['next', '--state', s.state])
-  assert.notEqual(n2.output.stop, 'needs_input')
-  assert.equal(readContract(s.state, KIND.LOOM_STATUS).report, undefined)
+  assert.notEqual(n.code, 0, JSON.stringify(n.output))
+  assert.match(JSON.stringify(n.output), /スキーマに合わない|recommendation/)
+  assert.equal(readContract(s.state, KIND.LOOM_STATUS)?.report, undefined, '作り話の報告を書かない')
 })
 
 test('blocked: loom の cause（invariant_without_test）の項が、推奨と asked を持つ', (t) => {

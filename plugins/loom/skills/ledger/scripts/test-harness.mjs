@@ -40,7 +40,7 @@ export const validStatus = (extra = {}) => ({
   schema: 1,
   cycle: 1,
   stopped: { stop: 'needs_input', reasons: ['問いに答えが要る'] },
-  questions: [{ id: 'Q1', text: '対象はどれか' }],
+  questions: [{ id: 'Q1', text: '対象はどれか', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
   pending: { call_id: 'c1', step: 'design', wave: 1 },
   events: [{ id: 'E1', cycle: 1, stage: 'design', kind: 'blocked', text: '止まった', ref: null, unit: null }],
   calls: [{ call_id: 'c1', agents: 2, failed: 0, tokens: 100 }],

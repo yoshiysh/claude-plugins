@@ -1,6 +1,6 @@
 // issue の台帳と GitHub に触れない処理（references/design.md）。前提の照合、本文の描画、絶対 path の置き換え、下書きの指紋、
 // 記録と今の描画・GitHub の今の状態からの次の操作の決定、台帳と契約の形。
-import { GH_REPO_RE, contentHash, goalVerified } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, adviceProblems, contentHash, goalVerified, noAdvice } from '../../ledger/scripts/api.mjs'
 
 export const BODY_MAX = 65536
 export const TITLE_MAX = 120
@@ -205,7 +205,7 @@ export function newLedger({ repo, marker, since }) {
     draft: null, // 最後に描いて draft.json に書いた下書き { hash, goal_version, design_version, landings_version }
     synced: null, // 最後に complete まで同期した版 { goal_version, design_version, landings_version }
     issues: {}, // 鍵 → { number, id, body_hash, linked, ordered, state }
-    questions: [], // { id, text, hash }
+    questions: [], // { id, text, hash, 推奨の 4 欄 }
     dismissed: {}, // 問いの id → { hash, reason }
   }
 }
@@ -220,6 +220,7 @@ export function ledgerProblems(L) {
   if (!isObj(L.issues)) p.push('issues が object でない')
   if (!isObj(L.dismissed)) p.push('dismissed が object でない')
   if (!Array.isArray(L.questions)) p.push('questions が配列でない')
+  else p.push(...issueQuestionProblems(L)) // 旧い台帳（推奨の欄が無い問い）は拒む（#379）
   return p
 }
 
@@ -233,9 +234,19 @@ export function issueContract(L) {
   }
 }
 
+// 問いの推奨（#379）。Issue の操作の承認・人の手の変更・使わなくなった Issue は利用者の判断で、推奨を作らない。
+const NO = {
+  approve: noAdvice('作る・直す・結ぶ操作の承認は、下書きを利用者が確かめて決める', 'out/issue/draft.json'),
+  closed: noAdvice('閉じた Issue を描画に合わせ直すかは、閉じた意図を知る利用者の判断', 'GitHub 上の Issue の状態と out/issue/draft.json'),
+  edited: noAdvice('人の手の本文を描画で上書きするかは、手で直した意図を知る利用者の判断', 'GitHub 上の Issue 本文と out/issue/draft.json'),
+  removed: noAdvice('今の landings に無い Issue を触らないか閉じるかは利用者の判断', '台帳の issues と out/issue/draft.json'),
+}
+export const questionOut = ({ id, text, recommendation, has_recommendation, evidence, risk }) => ({ id, text, recommendation, has_recommendation, evidence, risk })
+export const issueQuestionProblems = (L) => L.questions.flatMap((q) => adviceProblems(q).map((x) => `問い ${q.id}: ${x}`))
+export { NO as ISSUE_NO }
 export function statusOf(L) {
   return {
-    schema: 1, cycle: L.cycle, stopped: L.stopped, questions: L.questions.map(({ id, text }) => ({ id, text })),
+    schema: 1, cycle: L.cycle, stopped: L.stopped, questions: L.questions.map(questionOut),
     pending: null, events: [], calls: [], agents_total: 0, unseen: [],
   }
 }
@@ -249,13 +260,13 @@ export function judgeRecorded(key, rec, remote, renderHash, dismissed) {
   if (renderHash === rec.body_hash) return { op: 'keep' }
   if (remote.state === 'closed') {
     const id = `closed:${key}`
-    return dismissedFor(id) ? { op: 'keep' } : { op: 'keep', question: { id, text: `閉じた Issue #${rec.number} の描画が変わった。直さない`, hash: renderHash } }
+    return dismissedFor(id) ? { op: 'keep' } : { op: 'keep', question: { id, text: `閉じた Issue #${rec.number} の描画が変わった。直さない`, ...NO.closed, hash: renderHash } }
   }
   const remoteHash = hashText(remote.body || '')
   if (remoteHash === renderHash) return { op: 'record' }
   if (remoteHash === rec.body_hash) return { op: 'update' }
   const id = `edited:${key}`
-  return dismissedFor(id) ? { op: 'keep' } : { op: 'keep', question: { id, text: `Issue #${rec.number} の本文が人の手で直されている。直さない`, hash: renderHash } }
+  return dismissedFor(id) ? { op: 'keep' } : { op: 'keep', question: { id, text: `Issue #${rec.number} の本文が人の手で直されている。直さない`, ...NO.edited, hash: renderHash } }
 }
 
 // 受け流した removed の問いは、その phase が描画に戻っても問い直さない（指紋は描画でなくこの定数に結ぶ）。
@@ -265,7 +276,7 @@ export function removedQuestions(L, keys, landingIds = []) {
   const now = new Set(keys)
   const inLandings = new Set(landingIds.map(phaseKey))
   return Object.keys(L.issues).filter((k) => !now.has(k)).map((k) => ({
-    id: `removed:${k}`, hash: REMOVED_HASH,
+    id: `removed:${k}`, ...NO.removed, hash: REMOVED_HASH,
     text: inLandings.has(k)
       ? `Issue #${L.issues[k].number}（${k}）は、phase が 1 つになり親の本文へ入ったので使わない。触らない`
       : `Issue #${L.issues[k].number}（${k}）は今の landings に無い。触らない`,

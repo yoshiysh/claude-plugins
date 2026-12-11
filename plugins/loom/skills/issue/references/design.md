@@ -186,3 +186,7 @@ ledger の登録簿に 3 つの種類を足す（持ち主 `issue`）。
 - `scripts/flow.test.mjs`: `gh` を PATH の差し替えに置いた通し（`scripts/fake-gh.cjs`）。偽の `gh` は 1 つの node のファイルで、状態を JSON のファイル（環境変数 `GH_FAKE_STATE` の path）に持ち、その `faults` で「操作の後に失敗を返す」（作用はある）と「作用なしに失敗する」を注入する（`create`・`update`・`link`・`order` と、読むだけの `get`）。
 - 完了の前の sub-issue の読み直しは手順の誤りへの守りで、それだけを外した変異を落とすテストは無い（偽の `gh` に、2 の後の sub-issue の一覧の読み出しで並びを変える注入を足せば書けるが、足していない）。
 - 子 process の数を抑えるため、通しの run は 1 つの fixture の中で状況をつなげて確かめる。
+
+## 問いの推奨（#379）
+
+`questions` の各項は ledger の推奨の 4 欄を持つ（api.md「問いの推奨」）。`approve` は `noAdvice`（承認は下書きを確かめた利用者の判断）、直さない問い（人の手で直された・閉じた Issue・今の landings に無い `removed:*`）は `noAdvice`（人の編集を上書きするかは利用者の判断）。台帳の `L.questions` の項が 4 欄を持ち、`statusOf` が写す。欠く台帳は拒む（移行は書かない）。

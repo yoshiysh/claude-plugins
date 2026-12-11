@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { CRITERION_KINDS, canon, workflowSource } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, attemptsAdvice, canon, noAdvice, workflowSource } from '../../ledger/scripts/api.mjs'
 
 // 照合の正本は Workflow source の <checks> 区間の 1 か所で、ここはそれを読み込んで使う（写しを持たない）。置き場は公開の前後で変わるので workflowSource で探す。
 const SRC = readFileSync(workflowSource('goal-run.js', import.meta.url), 'utf8')
@@ -121,7 +121,7 @@ export function kindMismatches(criteria, kinds) {
 // next の 4'' の問い（id criteria の 1 件）。
 export function criteriaQuestion(ms) {
   const rows = ms.map((m) => `${m.id}（種類 ${m.kind}${m.missing.length ? `、足りない欄 ${m.missing.join('・')}` : ''}${m.extra.length ? `、余る欄 ${m.extra.join('・')}` : ''}）`).join('、')
-  return { id: 'criteria', text: `照合役が付けた種類と書かれた欄が合わない受け入れ基準がある: ${rows}。直し方は 2 つ。欄を足すなら、値が依頼文・決定の記録・仕様に無ければ、先に利用者の言葉を決定の記録に足して answer --id decisions --file で流し、次にその行を引く欄を足した基準を answer --id criteria --file で流す（1 段目を受け付けた時点で照合の結果が戻り、この問いは消える。2 段目が拒まれたまま next を流すと、照合役がもう 1 体起動し、同じ問いに戻る）。欄を外すか基準の本文を直すなら、直した基準を answer --id criteria --file で流す。どちらも次の next で照合をやり直し、種類を付け直す` }
+  return { id: 'criteria', text: `照合役が付けた種類と書かれた欄が合わない受け入れ基準がある: ${rows}。直し方は 2 つ。欄を足すなら、値が依頼文・決定の記録・仕様に無ければ、先に利用者の言葉を決定の記録に足して answer --id decisions --file で流し、次にその行を引く欄を足した基準を answer --id criteria --file で流す（1 段目を受け付けた時点で照合の結果が戻り、この問いは消える。2 段目が拒まれたまま next を流すと、照合役がもう 1 体起動し、同じ問いに戻る）。欄を外すか基準の本文を直すなら、直した基準を answer --id criteria --file で流す。どちらも次の next で照合をやり直し、種類を付け直す`, ...noAdvice('基準の値の出どころは利用者の言葉でしか決まらず、欄を足すか外すかは依頼の意図の判断', 'out/goal/status.json: 種類と欄が合わない基準の一覧（問いの文）') }
 }
 
 // 契約の基準: 照合役が付けた種類と、台帳の fields を名前つきの欄に写したもの（fail は { op, value, unit } に解く）。
@@ -155,7 +155,7 @@ export function statusOf(L) {
 }
 
 // 受け止められていない成果の問い（id は O<n>）。
-export const unmetQuestions = (unmet) => unmet.map((u) => ({ id: u.id, text: `目標・基準・制約のどの項目も受け止めていない成果: ${u.outcome}（根拠: ${u.quotes.map((q) => `〔${q.source}: ${q.quote}〕`).join(' ')}）。項目を直すか、answer --id ${u.id} --text で答える` }))
+export const unmetQuestions = (unmet) => unmet.map((u) => ({ id: u.id, text: `目標・基準・制約のどの項目も受け止めていない成果: ${u.outcome}（根拠: ${u.quotes.map((q) => `〔${q.source}: ${q.quote}〕`).join(' ')}）。項目を直すか、answer --id ${u.id} --text で答える`, ...noAdvice('成果を項目で受け止めるか成果を外すかは依頼の意図の判断', `out/goal/goal.json の unmet ${u.id}（成果と引用）`) }))
 
 // 台帳の固有の欄の形。問題の文の配列を返す。
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
@@ -172,3 +172,10 @@ export function ledgerProblems(L) {
   if (!isObj(L.roles) || !isObj(L.roles.goal_checker)) p.push('roles に goal_checker が無い')
   return p
 }
+
+// 照合役の提出が照合に落ち続けた問い（goal・コードが静的に書く）。
+export const attemptsQuestion = () => ({
+  id: 'attempts:goal',
+  text: '照合役の提出が照合に落ち続けた。入力を確かめて answer --id attempts:goal --text で試行を戻すと、照合をやり直す',
+  ...attemptsAdvice('入力の引用か path', 'out/goal/status.json'),
+})

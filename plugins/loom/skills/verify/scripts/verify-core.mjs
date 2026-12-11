@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
@@ -580,14 +580,15 @@ export function submitRepro(L, findingId, rep, { evidenceDir, checkEvidence }) {
   return []
 }
 
+
 export function questionsOf(L) {
   const qs = []
   if (e2ePending(L) && (L.e2e_tries || 0) >= MAX_ATTEMPTS) {
-    qs.push({ id: 'attempts:e2e', text: '通しの実行が試行上限に達した。answer で補足して再開する' })
+    qs.push({ id: 'attempts:e2e', text: '通しの実行が試行上限に達した。answer で補足して再開する', ...attemptsAdvice('通しの実行の手順', 'out/verify/status.json') })
   }
   for (const f of reproTodo(L)) {
     if ((L.repro_tries[f.id] || 0) >= MAX_ATTEMPTS) {
-      qs.push({ id: `attempts:${f.id}`, text: `指摘 ${f.id} の再現が試行上限に達した。answer で補足して再開する` })
+      qs.push({ id: `attempts:${f.id}`, text: `指摘 ${f.id} の再現が試行上限に達した。answer で補足して再開する`, ...attemptsAdvice('指摘の再現の手順', 'out/verify/status.json') })
     }
   }
   return qs

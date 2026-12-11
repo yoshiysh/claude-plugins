@@ -39,6 +39,8 @@ export function check(schema, v, at = '$') {
         if (!Object.hasOwn(v, k)) { if (!opt.includes(k)) p.push({ path: `${at}.${k}`, why: '欄が無い' }); continue }
         p.push(...check(s, v[k], `${at}.${k}`))
       }
+      // 欄の組の整合は宣言だけでは書けないので、object が refine を持てる（欄が揃ったときだけ照らす）。
+      if (schema.refine && !p.length) p.push(...schema.refine(v).map((why) => ({ path: at, why })))
       return p
     }
     default: throw new LedgerError(`スキーマの型が知らない形: ${schema.type}`)
@@ -53,6 +55,63 @@ const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
 export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit'])
 
+// 子スキルの問いの推奨の 4 欄（references/api.md「問いの推奨（#379）」）。
+const NO_ADVICE_RE = /^推奨なし（.+）$/s
+const UNKNOWN_RISK = '不明'
+export const advice = (recommendation, evidence, risk) => ({ recommendation, has_recommendation: true, evidence, risk })
+export const noAdvice = (reason, evidence, risk = UNKNOWN_RISK) => ({ recommendation: `推奨なし（${reason}）`, has_recommendation: false, evidence, risk })
+// 試行の上限に達した問いの助言（#379）。落ちた理由を出来事で確かめ、直してから answer で試行を戻す。what は「直すもの」、statusRef は出来事の置き場。
+export const attemptsAdvice = (what, statusRef) => advice(`落ちた理由（出来事の rejected_output）を確かめ、${what}を直してから answer で補足して試行を戻す`, `${statusRef} の events（rejected_output）`, '直さずに試行を戻すと、同じ理由で落ちて起動数だけ増える')
+// 差し戻しの上限の問いの助言（#379）。続ける費用と残る欠陥の重さの比べは利用者の判断なので推奨を作らない。
+export const reworkLimitAdvice = (statusRef) => noAdvice('差し戻しを続ける費用と、直らず残る欠陥の重さの比べは利用者の判断', `${statusRef} の events と問いの文（差し戻しの原因）`)
+const filled = (x) => typeof x === 'string' && x.trim().length > 0
+// 1 つの問い（4 欄が揃っているもの）の整合。推奨を持つなら根拠とリスクを示せること、持たないなら理由を持つこと。
+export function adviceProblems(q) {
+  const p = []
+  if (q.has_recommendation) {
+    if (!filled(q.recommendation) || q.recommendation.startsWith('推奨なし')) p.push('推奨を持つのに recommendation が空か「推奨なし」の文')
+    if (!filled(q.evidence)) p.push('推奨を持つのに evidence（根拠）が空')
+    if (!filled(q.risk) || q.risk.trim() === UNKNOWN_RISK) p.push('推奨を持つのに risk（推奨を採るリスク）が空か「不明」（リスクを言えない推奨は持てない）')
+  } else {
+    if (typeof q.recommendation !== 'string' || !NO_ADVICE_RE.test(q.recommendation) || !q.recommendation.slice(5, -1).trim()) p.push('推奨を持たないのに recommendation が「推奨なし（理由）」の形でない（理由が空を含む）')
+    if (!filled(q.evidence)) p.push('evidence が空')
+    if (!filled(q.risk)) p.push('risk が空（分からないなら「不明」と書く）')
+  }
+  return p
+}
+// 役の提出 { has_recommendation, recommendation, evidence, risk } を options と照らして 4 欄に組む。
+// 推奨を持つなら recommendation は options のどれかと逐語で一致する（options が空・無いなら推奨は持てない。選べる物が無いのに推奨は書けない）。
+// 持たないなら recommendation は理由（既に「推奨なし（…）」の形なら二重に包まない）。
+export function roleAdvice(a, options = []) {
+  const bad = (why) => ({ advice: null, problems: [why] })
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return bad('推奨の欄（has_recommendation・recommendation・evidence・risk）が無い')
+  const miss = ['has_recommendation', 'recommendation', 'evidence', 'risk'].filter((k) => !Object.hasOwn(a, k))
+  if (miss.length) return bad(`推奨の欄が無い: ${miss.join('・')}`)
+  if (typeof a.has_recommendation !== 'boolean') return bad('has_recommendation が真偽でない')
+  if (['recommendation', 'evidence', 'risk'].some((k) => typeof a[k] !== 'string')) return bad('recommendation・evidence・risk のどれかが文字列でない')
+  if (a.has_recommendation && !(Array.isArray(options) && options.length)) return bad('推奨を持つのに options が空か無い（選べる物が無い問いに推奨は持てない）')
+  if (a.has_recommendation && !options.includes(a.recommendation)) return bad(`推奨が options のどれとも一致しない: ${a.recommendation}`)
+  const wrapped = a.has_recommendation ? null : /^推奨なし[（(](.*)[）)]$/s.exec(a.recommendation.trim())
+  if (wrapped && !wrapped[1].trim()) return bad('推奨なしの理由が空')
+  const out = a.has_recommendation
+    ? advice(a.recommendation, a.evidence, a.risk)
+    : { recommendation: `推奨なし（${(wrapped ? wrapped[1] : a.recommendation).trim()}）`, has_recommendation: false, evidence: a.evidence, risk: a.risk }
+  const problems = adviceProblems(out)
+  return { advice: problems.length ? null : out, problems }
+}
+// 台帳に積んだ項（{ id, ... } に 4 欄を持つもの）から 4 欄だけ取り出す。欠く項（旧い台帳）は拒む。
+export function adviceOf(h) {
+  const miss = ['recommendation', 'has_recommendation', 'evidence', 'risk'].filter((k) => !Object.hasOwn(h, k))
+  if (miss.length) throw new LedgerError(`問い ${h.id} が推奨の欄（${miss.join('・')}）を持たない。旧い台帳は拒む（移行は書かない。新しい stateDir でやり直す）`)
+  return { recommendation: h.recommendation, has_recommendation: h.has_recommendation, evidence: h.evidence, risk: h.risk }
+}
+// 問いの項（status の questions の 1 項）。refine で整合を照らす。
+const QUESTION = {
+  type: 'object',
+  fields: { id: { type: 'string', min: 1 }, text: { type: 'string' }, recommendation: { type: 'string' }, has_recommendation: { type: 'bool' }, evidence: { type: 'string' }, risk: { type: 'string' } },
+  refine: adviceProblems,
+}
+
 // 出来事の形（api.md「出来事の形」）。
 const EVENT = obj({ id: { type: 'string', pattern: /^E\d+$/ }, cycle: { type: 'int', min: 1 }, stage: str, kind: text, text: str, ref: orNull(str), unit: orNull(str) })
 // status の共通の欄と固有の欄を 1 つの閉じた object にする。
@@ -61,7 +120,7 @@ export function statusSchema(own = {}, optional = []) {
     schema: { type: 'int', enum: [1] },
     cycle: { type: 'int', min: 1 },
     stopped: orNull(obj({ stop: { type: 'string', enum: [...STOP_KINDS] }, reasons: list(str), cause: str }, ['cause'])),
-    questions: list(obj({ id: text, text: str })),
+    questions: list(QUESTION),
     pending: orNull(obj({ call_id: text, step: text, wave: { type: 'int', min: 1 } })),
     events: list(EVENT),
     calls: list(obj({ call_id: text, agents: int0, failed: int0, tokens: orNull(int0) })),

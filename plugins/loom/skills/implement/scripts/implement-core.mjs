@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, UNCERTAINTY, addEvent, lineOf, packUnitsTo, workflowSource,
+  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, UNCERTAINTY, addEvent, attemptsAdvice, adviceOf, lineOf, reworkLimitAdvice, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('implement-run.js', import.meta.url)
@@ -205,7 +205,7 @@ export function applyRework(L, { units = [], causes = {} } = {}) {
     if (u.rounds > L.config.max_unit_rounds) {
       const hid = `rounds:${id}#${L.cycle}`
       if (!L.human.some((h) => h.id === hid)) {
-        L.human.push({ id: hid, reason: `単位 ${id} の実装やり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: u.causes.join(' / ') })
+        L.human.push({ id: hid, reason: `単位 ${id} の実装やり直しが上限（${L.config.max_unit_rounds} 回）を超えた`, text: u.causes.join(' / '), ...reworkLimitAdvice('out/implement/status.json') })
       }
     }
   }
@@ -220,11 +220,11 @@ export const openHuman = (L) => {
 }
 
 export function questionsOf(L) {
-  const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）` }))
+  const qs = openHuman(L).map((h) => ({ id: h.id, text: `${h.text}（${h.reason}）`, ...adviceOf(h) }))
   // 問いは id の自然順のまま（implOrder は着手の順で、利用者に見せる問いの順は変えない）。
   for (const u of implPending(L).sort(naturalId)) {
     if ((u.tries || 0) >= MAX_ATTEMPTS) {
-      qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の実装が試行上限に達した。answer で補足して再開する` })
+      qs.push({ id: `attempts:${u.id}`, text: `単位 ${u.id} の実装が試行上限に達した。answer で補足して再開する`, ...attemptsAdvice('受け持ちのファイルか設計', 'out/implement/status.json') })
     }
   }
   return qs

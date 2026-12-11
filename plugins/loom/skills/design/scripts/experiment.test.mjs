@@ -11,7 +11,7 @@ const EXP = {
   observation: 'node -e で fetch を呼んで終了状態を見る', why_by_run: '動かせば真偽が分かる事実',
   outcomes: [{ option: '使える', observed: '終了状態 0' }, { option: '使えない', observed: 'ReferenceError' }],
 }
-const VAL = { id: 'Q1', kind: 'value', question: '終了コードの拡張を許すか', why_value_judgment: '利用者判断', options: ['はい', 'いいえ'] }
+const VAL = { id: 'Q1', kind: 'value', question: '終了コードの拡張を許すか', why_value_judgment: '利用者判断', options: ['はい', 'いいえ'], has_recommendation: true, recommendation: 'いいえ', evidence: 'out/goal/goal.json の C1（互換を保つ）', risk: '拡張を許さないと将来の追加で破壊的変更になる' }
 const ev = [{ path: 'evidence/q2.log', description: '動かした出力' }]
 
 const problems = (q) => {
@@ -33,6 +33,41 @@ test('問いの種類は閉じている: kind が無い・集合の外、種類�
   assert.ok(problems({ ...EXP, outcomes: undefined }).some((x) => x.includes('outcomes')))
   assert.ok(problems({ ...EXP, observation: '' }).some((x) => x.includes('観測')))
   assert.ok(problems({ ...EXP, options: ['使える'], outcomes: [{ option: '使える', observed: 'x' }] }).some((x) => x.includes('2 件未満')))
+})
+
+test('価値判断の問いの推奨の 4 欄（#379）: 欠く・experiment が持つのを静的に落とす（options・リスクの整合は ledger の roleAdvice が提出時に落とす）', () => {
+  for (const k of ['has_recommendation', 'recommendation', 'evidence', 'risk']) {
+    const { [k]: _d, ...rest } = VAL
+    assert.ok(problems(rest).length, `${k} を欠いても通った`)
+  }
+  assert.ok(problems({ ...EXP, risk: 'x' }).some((x) => x.includes('experiment なのに')))
+  // 根拠を示せない問いは、理由つきの「推奨なし」として通る
+  assert.deepEqual(problems({ ...VAL, has_recommendation: false, recommendation: '好みで、材料が入力に無い', evidence: '問いの出どころ: 目標の G1', risk: '不明' }), [])
+})
+
+test('価値判断の問いは、推奨（または理由つきの推奨なし）を status の questions に運び、選択肢に無い推奨の提出は落とす（#379）', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0)
+  const NONE_Q = { ...VAL, id: 'Q3', question: '色の好み', has_recommendation: false, recommendation: '好みで、入力にも基準にも材料が無い', evidence: '問いの出どころ: out/goal/goal.json の G1', risk: '不明' }
+  // 1 回目: 選択肢に無い推奨を出すと提出が落ちる（質問は積まれない）
+  let n = 0
+  const r = await s.drive({
+    arch: ({ inputs }) => {
+      n += 1
+      return { ...defaultArch(inputs), questions: n === 1 ? [{ ...VAL, recommendation: '第三案' }] : [VAL, NONE_Q] }
+    },
+  })
+  assert.ok(n >= 2, '1 回目の提出が落ちて、役が出し直した')
+  assert.equal(r.stop.stop, 'needs_input')
+  const qs = readContract(s.state, KIND.DESIGN_STATUS).questions
+  const rec = qs.find((q) => q.id.startsWith('Q1#'))
+  assert.equal(rec.has_recommendation, true)
+  assert.equal(rec.recommendation, 'いいえ')
+  assert.match(rec.evidence, /goal\.json/)
+  const none = qs.find((q) => q.id.startsWith('Q3#'))
+  assert.equal(none.has_recommendation, false)
+  assert.equal(none.recommendation, '推奨なし（好みで、入力にも基準にも材料が無い）')
+  assert.equal(none.risk, '不明')
 })
 
 async function stopWith(t, questions) {
@@ -86,6 +121,11 @@ test('undecided の問いは experiments から外れ、利用者への問いの
   const n = cli('next', '--state', s.state)
   assert.equal(n.stop, 'needs_input')
   assert.ok(n.questions.some((q) => q.id === qid))
+  // 利用者へ返る問いに「利用者に返さない」の理由を付けない（#379）
+  const back = n.questions.find((q) => q.id === qid)
+  assert.equal(back.has_recommendation, false)
+  assert.match(back.recommendation, /実験で決まらなかった.*動かす役が決まらないと返した.*好みが決め手で動かして決まらない/)
+  assert.doesNotMatch(back.recommendation, /返す問いではない/)
 })
 
 test('価値の問い・登録外の選択肢・証拠の無い答え・知らない id には、実験の答えを付けない（答えにできない結果は利用者へ返し、呼び直しが止まらない）', async (t) => {
