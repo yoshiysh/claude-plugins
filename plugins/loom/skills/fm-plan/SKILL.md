@@ -38,7 +38,7 @@ disable-model-invocation: true
 1. `out/inventory.json`・`out/models/*.json`・`out/mapping.json`・`out/partitions.json` を読む（前段の作業記録は読まない）。
 2. 形式化できる必要な性質（問い依存を除く）ごとに `selection` を設計する。
    - 性質の事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）を判断し、`select-method` に渡して手法・`adapter`・理由コードを得る。表を役が上書きしない。`selection[]` には判断した事実を `facts` に、結果を `chosen`（`tool` は `adapter`、`formalism`・`guarantee`・`reason_code`・`reason`＝なぜその手法・検証器か。助言は `reason` に含める）に写す。`check-plan` が `facts` から表で引き直した理由コードと `reason_code` が違えば欠陥にする。
-   - モデルの `formalism` は現状 `smt-lib`（fm-model）で、検査の adapter は `z3` になる。表が `tlc`・`lean` を選ぶ性質は `adapter-mismatch` が出たら、fm-plan の中では直せない（モデルは現状 `smt-lib` だけ。`tla+`・`lean4` のモデル作成は #383・#384）。計画を確定せず停止として報告し、未検証に残す。
+   - モデルの `formalism` は現状 `smt-lib`（fm-model）で、検査の adapter は `z3` になる。モデルを作るのは fm-model で、fm-plan は手法を決めない。表が `tlc`・`lean` を選んだ性質は `adapter-mismatch` になり、fm-plan の中では直せない（モデルは現状 `smt-lib` だけ。`tla+`・`lean4` のモデル作成は #383・#384）。計画を確定せず停止として報告し、未検証に残す。
    - 選べない性質（`adapter: null`・`chosen.tool: "none"`）は、`plan-skeleton` の入力 `excluded_property_ids` に入れて検査と sanity を作らせず、`check-plan` の入力 `blocked` にもその性質 id を入れる。結果の集約では、その性質に `no_suitable_tool: true` を渡す（`未実行`。理由コードは `out/plan.json` の `selection` に残る）。
    - 検証器が実行環境にあるかは計画段で調べない（検証ツールを実行しない）。無い検証器の検査も計画には残し、`run-checks` が実行時に `未実行` と理由コードで止まる。導入を試みず、別の手法へ黙って切り替えない。
    - sanity と変異は z3 の SMT だけで実行する。`z3` 以外の検査の性質には置かず、`check-plan` が置いた計画を欠陥にする。その性質の検出能力は未確認のまま残る（`tlc`・`lean` の実行 adapter と併せて #383・#384）。

@@ -178,9 +178,18 @@ fn every_combination_is_consistent_with_the_invariants() {
         if kind == "parametric_generality" {
             assert_ne!(adapter, Some("tlc"), "{p:?}");
         }
-        // 選べないとき以外は、TLC を使う助言以外で no-bisection を付けない
+        // 選べないときは助言を付けない
         if adapter.is_none() {
             assert!(s["advice"].as_array().unwrap().is_empty(), "{p:?}");
+        }
+        // no-bisection は小さい構成の TLC の数量の上界にだけ付く
+        if s["advice"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "no-bisection")
+        {
+            assert_eq!(s["reason_code"], json!("bound-small-tlc"), "{p:?}");
         }
         // 保証の強さの理由: 無界の証明は素材か一般性が根拠
         if guarantee == Some("無界の証明") {
@@ -235,4 +244,17 @@ fn bad_inputs_are_rejected() {
     assert_input_error_value(SUB, &dup);
     dup["properties"] = json!([prop("bad id", "safety", "small", "none", false)]);
     assert_input_error_value(SUB, &dup);
+}
+
+#[test]
+fn every_formalism_in_the_schema_maps_to_an_adapter() {
+    // schema の閉集合に値だけ足して、写像（methods.rs）を足し忘れると adapter が付かないまま進むので、ここで止める
+    let values = formal_method_core::schema::enum_values("Formalism").expect("Formalism");
+    assert!(!values.is_empty());
+    for f in values {
+        assert!(
+            formal_method_core::methods::adapter_for_formalism(f).is_some(),
+            "{f} に adapter の写像が無い"
+        );
+    }
 }

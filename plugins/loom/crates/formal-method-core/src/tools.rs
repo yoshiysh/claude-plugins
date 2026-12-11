@@ -1,7 +1,7 @@
 //! #340: 検証器の発見（`probe-tools`）。z3・TLC（tla2tools.jar と java）・Lean を、いまの環境にあるものだけで探す。
 //! 導入はしない。見つからない・使えないときは閉集合の理由コードで返し、`run-checks` がその adapter の検査を未実行にする。
 
-use crate::adapter_z3::{Z3Adapter, find_executable};
+use crate::adapter_z3::{Z3Adapter, find_executable, is_executable_file, run_probe};
 use crate::error::InputError;
 use crate::methods::{ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
 use crate::schema;
@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const ALL: [&str; 3] = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_LEAN];
@@ -103,24 +102,6 @@ impl ToolEnv {
     }
 }
 
-fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
 /// 検証器の版を読むために実行体を起こす。環境は渡した変数だけにする。出力は（標準出力, 標準error）。
 fn run_version(
     exe: &Path,
@@ -128,51 +109,13 @@ fn run_version(
     envs: &[(&str, String)],
     cwd: Option<&Path>,
 ) -> Result<(String, String), String> {
-    let mut cmd = Command::new(exe);
-    cmd.args(args)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in envs {
-        cmd.env(k, v);
+    let out = run_probe(exe, args, envs, cwd, PROBE_TIMEOUT, "")?;
+    if !out.success {
+        return Err(first_line(&out.stderr)
+            .or_else(|| first_line(&out.stdout))
+            .unwrap_or_else(|| format!("終了コード {:?}", out.code)));
     }
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("起動できない（{e}）"))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = child
-                    .wait_with_output()
-                    .map_err(|e| format!("出力を読めない（{e}）"))?;
-                let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-                let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-                if !status.success() {
-                    return Err(first_line(&stderr)
-                        .or_else(|| first_line(&stdout))
-                        .unwrap_or_else(|| format!("終了コード {:?}", status.code())));
-                }
-                return Ok((stdout, stderr));
-            }
-            Ok(None) => {
-                if start.elapsed() >= PROBE_TIMEOUT {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("版の確認が時間切れになった".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(format!("終了を待てない（{e}）")),
-        }
-    }
+    Ok((out.stdout, out.stderr))
 }
 
 fn first_line(s: &str) -> Option<String> {
@@ -182,23 +125,10 @@ fn first_line(s: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn probe_z3(env: &ToolEnv) -> AdapterStatus {
-    if find_executable("z3", env.path.as_deref().or(Some(""))).is_none() {
-        return AdapterStatus::unavailable(
-            ADAPTER_Z3,
-            "executable_not_found",
-            "PATH に z3 の実行体が見つからない".to_string(),
-        );
-    }
+fn probe_z3() -> AdapterStatus {
     match Z3Adapter.prepare(None) {
-        Ok(tool) => AdapterStatus {
-            adapter: ADAPTER_Z3,
-            available: true,
-            executable: Some(tool.executable.display().to_string()),
-            version: Some(tool.version),
-            unavailable_reason: None,
-        },
-        Err(e) => AdapterStatus::unavailable(ADAPTER_Z3, "version_unreadable", e),
+        Ok(tool) => AdapterStatus::available_z3(&tool),
+        Err(e) => AdapterStatus::z3_failure(e),
     }
 }
 
@@ -237,7 +167,7 @@ fn probe_tlc(env: &ToolEnv) -> AdapterStatus {
         return AdapterStatus::unavailable(ADAPTER_TLC, "executable_not_found", detail);
     }
     let java = match &env.java {
-        Some(p) if is_executable(p) => Some(p.clone()),
+        Some(p) if is_executable_file(p) => Some(p.clone()),
         Some(_) => None,
         None => find_executable("java", env.path.as_deref().or(Some(""))),
     };
@@ -291,7 +221,7 @@ fn find_lean(env: &ToolEnv) -> Option<PathBuf> {
     }
     dirs.into_iter()
         .map(|d| d.join("lean"))
-        .find(|c| is_executable(c))
+        .find(|c| is_executable_file(c))
 }
 
 fn probe_lean(env: &ToolEnv, lean_dir: Option<&Path>) -> AdapterStatus {
@@ -342,7 +272,7 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
     ALL.iter()
         .filter(|id| adapters.is_none_or(|a| a.iter().any(|x| x == *id)))
         .map(|id| match *id {
-            ADAPTER_Z3 => probe_z3(&env),
+            ADAPTER_Z3 => probe_z3(),
             ADAPTER_TLC => probe_tlc(&env),
             _ => probe_lean(&env, lean_dir),
         })

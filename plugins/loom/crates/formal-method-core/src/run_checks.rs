@@ -681,9 +681,15 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
 
     // 3. 計画の検査を adapter で絞り、使う adapter ごとに道具を準備する
+    // 流す検査は adapter と only_check_ids の両方で絞る（使わない adapter の準備を問わない）
+    let only_set: Option<BTreeSet<String>> = parsed
+        .only_check_ids
+        .as_ref()
+        .map(|ids| ids.iter().cloned().collect());
     let planned: Vec<PlannedCheck> = extract_planned_checks(&plan_doc["payload"])?
         .into_iter()
         .filter(|p| parsed.adapter.as_deref().is_none_or(|a| a == p.adapter))
+        .filter(|p| only_set.as_ref().is_none_or(|o| o.contains(&p.id)))
         .collect();
     let mut used: Vec<&'static str> = Vec::new();
     for id in [
@@ -740,11 +746,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
     let model_clauses = load_model_clauses(&state_dir)?;
-    let only_set: Option<BTreeSet<String>> = parsed
-        .only_check_ids
-        .as_ref()
-        .map(|ids| ids.iter().cloned().collect());
-
     let deadline = parsed
         .budget_seconds
         .map(|s| run_started + Duration::from_millis(usable_budget_ms(s)));
@@ -757,11 +758,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for item in planned {
-        if let Some(ref only) = only_set
-            && !only.contains(&item.id)
-        {
-            continue;
-        }
         let mut query = String::new();
         let mut digests = vec![json!({
             "contract": "plan",
@@ -1093,7 +1089,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     let adapter_label = match used.as_slice() {
         [one] => (*one).to_string(),
-        [] => String::new(),
+        [] => parsed
+            .adapter
+            .clone()
+            .unwrap_or_else(|| DEFAULT_ADAPTER.to_string()),
         _ => "mixed".to_string(),
     };
     Ok(json!({

@@ -158,7 +158,8 @@ fn not_run_checks_stop_the_run_instead_of_verifying_the_property() {
                 "alternative_confirmed": false, "no_suitable_tool": false } }],
             "confirmations_unresolved": false, "uncovered_combinations": 0, "pending_questions": 0,
             "all_records_saved": true, "detection_unconfirmed": 0, "has_counterexample": false,
-            "has_unrunnable": true
+            // fm-run SKILL の手順どおり、記録の unavailable_reason から導く
+            "has_unrunnable": !r["payload"]["unavailable_reason"].is_null()
         }),
     );
     assert_eq!(agg["status"], json!("停止"));
@@ -182,6 +183,22 @@ fn adapter_filter_and_unknown_adapters() {
     let (out, _) = run_without_tools(&dir, json!({ "adapter": "tlc" }));
     assert_eq!(out["adapter"], json!("tlc"));
     assert_eq!(out["executed"].as_array().unwrap().len(), 1);
+    assert!(!dir.join("out/checks/c-z3.json").exists());
+    // 指した adapter の検査が計画に無くても、出力の adapter は指した値で契約に合う
+    write_plan(&dir, json!([check("c-z3", None, "q/a.smt2")]));
+    let (out, _) = run_without_tools(&dir, json!({ "adapter": "tlc" }));
+    assert_eq!(out["adapter"], json!("tlc"));
+    assert_conforms(&out, "RunChecksOutput");
+    // only_check_ids で z3 の検査だけを指すと、使わない adapter の準備を問わない
+    write_plan(
+        &dir,
+        json!([
+            check("c-z3", None, "q/a.smt2"),
+            check("c-tlc", Some("tlc"), "q/m.tla")
+        ]),
+    );
+    let (out, _) = run_without_tools(&dir, json!({ "only_check_ids": ["c-tlc"] }));
+    assert_eq!(out["adapter"], json!("tlc"));
     assert!(!dir.join("out/checks/c-z3.json").exists());
     // 未知の adapter は入力の誤り
     let o = run_env(
