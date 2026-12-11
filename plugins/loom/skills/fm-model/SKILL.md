@@ -42,14 +42,14 @@ disable-model-invocation: true
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
 - **拡張手法（`tla+` / `lean4`）**: `formalism` の閉集合は `smt-lib`・`tla+`・`lean4`（正本は `$defs/Formalism`）。手法から検証器 adapter への写像は `z3`・`tlc`・`lean` で、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持ち、このスキルが作るのは既定の `smt-lib` のモデルである。`check-model` は `formalism` を見ずに query へ SMT の検査を当てるので、`tla+`・`lean4` のモデルの作成と照合は未対応（実行 adapter と併せて #383・#384）。fm-plan の `select-method` が別の手法を選んで `adapter-mismatch` になった性質は、計画を確定できず停止として報告に残る。
-  - `formalism` に手法名を設定し、その手法の仕様ファイル・検査式を `queries` に格納する。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
+  - 現状は `smt-lib` だけを作る。`tla+`・`lean4` を足すときは（#383・#384）、`formalism` に手法名を設定し、その手法の仕様ファイル・検査式を `queries` に格納する。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
 
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
 2. `formal-method-core partition-models` で対象 `model_id` と担当 `property_ids` を決定する。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
-4. 選んだ `formalism` に従い、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
+4. `smt-lib` のモデルとして、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
 

@@ -81,6 +81,7 @@ JSON
 - 手法と検証器は性質ごとに fm-plan が表（`select-method`）で選び、`out/plan.json` の `selection` と各検査の `adapter` に理由つきで残る。検証器（`z3`・`tlc`・`lean`）は導入しない。環境にあるものだけを使う。
 - 段 5 の前に `formal-method-core probe-tools` で検証器の有無を見て、利用者へ先に示してよい（`run-checks` は結果に `adapters` を返す）。
 - 検査の検証器が無いとき、`run-checks` はその検査を実行せず `未実行` の記録に `unavailable_reason` を付ける。段 8 の `check-det` に渡す検査の記録のうち `unavailable_reason` が null でないものが 1 件でもあれば、`aggregate` の `has_unrunnable` を `true` にする（状態は `停止`、未検証に「実行できない検査」が残る）。fm-plan が手法を選べないとした性質（`out/plan.json` の `selection[].chosen.tool` が `"none"`）は、検査が無く `no_suitable_tool: true` で `未実行` になる。`force: true` で流し直して検証器が無くても、確定済みの本物の結果は上書きしない。
+- 段 4 で `check-plan` が `adapter-mismatch` を返して計画を確定できなかったときは、段 4 の途中停止として扱い、結果の未検証に「選定された手法のモデルを作れない」と性質を挙げる。現状 fm-model は `smt-lib` のモデルだけを作るので、素材の無い安全性・活性（表は `tla+`）で起きる（#383 が入るまでの制限）。
 - 別の手法・別の検証器へ黙って切り替えない。`tlc`・`lean` の実行 adapter は未実装で、見つかっても `adapter_not_implemented` で止まる。
 
 ### 再開と再利用（新 D4）

@@ -169,7 +169,7 @@ flowchart TD
   1. パラメータに対する一般性は、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。
   2. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
   3. 素材が無く、数量の上界は、小さく有限化できるときだけ `tla+`（範囲を限った検査。`-continue` で上界と到達を 1 回で見る。最大値の二分探索と全状態の列挙での最大値探しはしない）。そうでなければ選べない（`bound-needs-certificate`）。
-  4. 素材が無く、安全性と活性は、有限化できるなら `tla+`。無界なら選べない（`unbounded-needs-certificate`）。
+  4. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）`tla+`。無界なら選べない（`unbounded-needs-certificate`）。
   選べない性質は SP-FORMALMETHOD-007 に従い、`excluded_property_ids`・`blocked` に入れて検査を作らず、集約で `no_suitable_tool` として `未実行` にする。理由コードは `selection` に残る（結果へは運ばない）。
 - **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
 - **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。現状 fm-model が作るのは `smt-lib` のモデルだけで、`check-model` も `formalism` を見ない。`tla+`・`lean4` のモデル作成・照合と、手法が違う性質の分割（`partition-models` は `source_ids` だけで分ける）は後続（#383・#384・#385）。選定がモデルの手法と合わない性質は `adapter-mismatch` で計画を止める。
