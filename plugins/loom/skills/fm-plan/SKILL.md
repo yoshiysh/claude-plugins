@@ -3,7 +3,7 @@ name: fm-plan
 description: >
   fm-run の計画段（状態空間 4: plan）を担う内部スキル。確定済みの out/inventory.json・out/models/*.json・out/mapping.json・out/partitions.json から、
   性質ごとの道具選定・検査対象ごとの時間上限と範囲・検出能力確認用の変異を設計し、
-  formal-method-core（plan-skeleton / check-plan / validate-contract）で単体検証を完結させて out/plan.json を確定する。
+  formal-method-core（select-method / plan-skeleton / check-plan / validate-contract）で単体検証を完結させて out/plan.json を確定する。
   確定した out/plan.json は単独で formal-method-core run-checks に渡して再現実行・再実行できる。
   対象外: 性質抽出・モデル本体作成・依存グラフ分割・ソルバ直接実行・独立確認（Use internally when authoring and standalone-verifying out/plan.json before running solver checks）.
 disable-model-invocation: true
@@ -28,22 +28,28 @@ disable-model-invocation: true
 
 ## 使う Rust サブコマンド（`formal-method-core`）
 
-1. `plan-skeleton`: モデル・採択済み分割・対象ごとの時間上限から、検査（`checks`）・`sanity`・不足対象（`missing_targets`）の骨組みを決定的に組み立てる（変異は本スキルが設計する）。
-2. `check-plan`: 道具選定の網羅・ID 名前空間の一意性・依存グラフの非循環・`tool_time_limit_seconds` 上限・`sanity` 網羅・`input_refs` および変異 query の構文と `:named` 節一致を単体で機械照合する。
-3. `validate-contract`: 組み立てた `out/plan.json` が `$defs/ContractPlan` に適合することを検証する。
+1. `select-method`: 性質ごとの事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）から、手法（`formalism`）・`adapter`・保証・理由コード・助言を決定的に返す。選べない性質は `adapter: null` と選べない側の理由コードを返す。
+2. `plan-skeleton`: モデル・採択済み分割・対象ごとの時間上限から、検査（`checks`）・`sanity`・不足対象（`missing_targets`）の骨組みを決定的に組み立てる（変異は本スキルが設計する）。
+3. `check-plan`: 道具選定の網羅・選定の記録（手法・理由コード・理由）の整合と、残した事実（`facts`）から表で引き直した理由コードとの一致・検査の `adapter` と選定の一致・ID 名前空間の一意性・依存グラフの非循環・`tool_time_limit_seconds` 上限・`sanity` 網羅・`input_refs` および変異 query の構文と `:named` 節一致を単体で機械照合する。
+4. `validate-contract`: 組み立てた `out/plan.json` が `$defs/ContractPlan` に適合することを検証する。
 
 ## 手順
 
 1. `out/inventory.json`・`out/models/*.json`・`out/mapping.json`・`out/partitions.json` を読む（前段の作業記録は読まない）。
 2. 形式化できる必要な性質（問い依存を除く）ごとに `selection` を設計する。
-   - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
+   - 性質の事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）を判断し、`select-method` に渡して手法・`adapter`・理由コードを得る。表を役が上書きしない。`selection[]` には判断した事実を `facts` に、結果を `chosen`（`tool` は `adapter`、`formalism`・`guarantee`・`reason_code`・`reason`＝なぜその手法・検証器か。助言は `reason` に含める）に写す。`check-plan` が `facts` から表で引き直した理由コードと `reason_code` が違えば欠陥にする。
+   - 手法はモデルの段（fm-model）が同じ表で決めて、モデルの `formalism` になっている。`adapter-mismatch` が出たら、fm-plan の中では直せない（モデルは現状 `smt-lib` だけ。`tla+`・`lean4` のモデル作成は #383・#384）。計画を確定せず停止として報告し、未検証に残す。
+   - 選べない性質（`adapter: null`・`chosen.tool: "none"`）は、`plan-skeleton` の入力 `excluded_property_ids` に入れて検査と sanity を作らせず、`check-plan` の入力 `blocked` にもその性質 id を入れる。結果の集約では、その性質に `no_suitable_tool: true` を渡す（`未実行`。理由コードは `out/plan.json` の `selection` に残る）。
+   - 検証器が実行環境にあるかは計画段で調べない（検証ツールを実行しない）。無い検証器の検査も計画には残し、`run-checks` が実行時に `未実行` と理由コードで止まる。導入を試みず、別の手法へ黙って切り替えない。
+   - sanity と変異は z3 の SMT だけで実行する。`z3` 以外の検査の性質には置かず、`check-plan` が置いた計画を欠陥にする。その性質の検出能力は未確認のまま残る（`tlc`・`lean` の実行 adapter と併せて #383・#384）。
+   - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
    - 性能比較を主張する場合だけ `performance_claim` と比較条件 `comparison_basis` を明記する。
 3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。
-4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。
+4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。`z3` 以外の検査の性質は変異を作れないので、`unavailable` に「変異は z3 の SMT だけで実行できない」旨と、検出能力が未確認になることを書く。
    - 変異 query は元の性質 query と同じ `:named` 節名集合を保ち、`role: "rule"` の節の項だけを変更する。構文を壊す変異は作らない。
    - 期待する違反（`expected_violation`: `sat` または `unsat`）を実行前に固定し、末尾に `(check-sat)` を 1 つだけ置き、禁止コマンドと並列設定を書かない。
    - 変異 ID は性質 ID を含めて一意にし、`confirm-` で始めない。
-5. `formal-method-core plan-skeleton` で `checks` と `sanity` の骨組みを組み立て、設計した `selection`・`mutations`・`unavailable` と合わせて `formal-method-core check-plan` で単体検証する。欠陥（`ok: false`）があればソルバ実行の前に修正して再照合する。
+5. `formal-method-core plan-skeleton`（モデルの `formalism` から各検査の `adapter` を決める）で `checks` と `sanity` の骨組みを組み立て、設計した `selection`・`mutations`・`unavailable` と合わせて `formal-method-core check-plan` で単体検証する。欠陥（`ok: false`）があればソルバ実行の前に修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `$defs/ContractPlan` への適合を確認してから `out/plan.json` を確定する。
 
 ## 確定済み計画の単独実行・再実行
@@ -52,7 +58,8 @@ disable-model-invocation: true
 
 - **初回実行**: `state_dir` を指定して `formal-method-core run-checks` を呼ぶと、`out/plan.json`・`out/models/` および計画が参照する query / 変異ファイル（`input_refs`・`mutation_ref`）から全検査・`sanity`・変異を実行し、`out/checks/*.json` を確定する。
 - **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、指紋が変わった検査や未実行分だけを進められる（`max_checks` / `budget_seconds` 指定可）。
-- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（現行の登録済み adapter は `z3` のみ。将来の拡張で別 adapter へ切り替えて再実行する際も `force: true` を併用する）。
+- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（実行 adapter が登録済みなのは `z3` だけ。`tlc`・`lean` の検査は、道具が見つかっても `adapter_not_implemented` で `未実行` になる）。
+- **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。この記録は再利用されず、道具を用意して再度 `run-checks` を呼べばその検査だけが走る。
 
 ## 禁止
 

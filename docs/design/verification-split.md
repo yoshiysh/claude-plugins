@@ -23,6 +23,7 @@
 - [スキルと Rust コアの責務境界](#スキルと-rust-コアの責務境界)
 - [結合の禁止と不変条件](#結合の禁止と不変条件)
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
+- [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -104,7 +105,7 @@ flowchart TD
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
-| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `plan-skeleton`, `check-plan`, `validate-contract` |
+| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
 | `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問いの原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
@@ -153,6 +154,30 @@ flowchart TD
 - **時間上限に達した場合**: `formal-method-core run-checks` が Rust プロセス内で直接並列実行・タイムアウト制御（`std::time::Instant`）・プロセスグループ停止を行い、完了した検査ごとに `out/checks/<check_id>.json` を確定する。途中で時間上限に達した場合も、確定済みの `out/checks/*.json` と未実行の差分がそのまま状態空間に残るため、`aggregate` で `停止` の結果を組み立てられる。
 - **保存先に全く書けない場合（AC-13）**: `intake` または `aggregate` が保存先への書き込み失敗を検出した時点で、契約ファイルへの保存を行わず、SP-FORMALMETHOD-003 の全項目と `records.unsaved` を持つ `停止` の結果 JSON を標準出力で直接返す。router はその本文をそのまま依頼元へ返す（参照ではなく本文で返す AC-13 の要件を満たす）。
 - **処理の途中で異常終了した場合**: 契約ファイルの確定は atomic write のみで行うため、異常終了後も確定済みの `out/*.json` と `ledger.json` だけが残る（書きかけの一時ファイルは無視する）。router または利用者が `aggregate` を呼べば、確定済み契約ファイルの範囲から `停止` の結果を決定的に組み立てられる。
+
+## 手法の選定と検証器の発見（#340）
+
+手法と検証器を選ぶ段は、新しい内部スキルにせず、`fm-plan` の選定（`selection`）が表（`select-method`）を使って持つ。状態空間は増やさず、`out/plan.json` の `selection` と各検査の `adapter` に選定を記録する。
+
+| 決める物 | 置き場 | 理由 |
+|---|---|---|
+| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`lean4`、手法から adapter（`z3`・`tlc`・`lean`）への写像 | `formal-method-core` の `methods.rs` | 字面と写像は役の判断で変えさせない |
+| 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材）の判断だけをする |
+| 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | 実行体の探し方と理由を静的に固定し、黙って別手法にしない |
+
+- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
+  1. パラメータに対する一般性は、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。
+  2. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
+  3. 素材が無く、数量の上界は、小さく有限化できるときだけ `tla+`（範囲を限った検査。`-continue` で上界と到達を 1 回で見る。最大値の二分探索と全状態の列挙での最大値探しはしない）。そうでなければ選べない（`bound-needs-certificate`）。
+  4. 素材が無く、安全性と活性は、有限化できるなら `tla+`。無界なら選べない（`unbounded-needs-certificate`）。
+  選べない性質は SP-FORMALMETHOD-007 に従い、`excluded_property_ids`・`blocked` に入れて検査を作らず、集約で `no_suitable_tool` として `未実行` にする。理由コードは `selection` に残る（結果へは運ばない）。
+- **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
+- **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。現状 fm-model が作るのは `smt-lib` のモデルだけで、`check-model` も `formalism` を見ない。`tla+`・`lean4` のモデル作成・照合と、手法が違う性質の分割（`partition-models` は `source_ids` だけで分ける）は後続（#383・#384・#385）。選定がモデルの手法と合わない性質は `adapter-mismatch` で計画を止める。
+- **sanity・変異**: z3 の SMT だけで走る。`tlc`・`lean` の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。実行 adapter と併せて後続（#383・#384）で足す。
+- **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
+- **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `tlc`・`lean` は `adapter_not_implemented` とする（実行 adapter は #340 の後続）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ## 移行順序と並存戦略
 

@@ -14,6 +14,7 @@ pub mod error;
 pub mod graph;
 pub mod intake;
 pub mod ledger;
+pub mod methods;
 pub mod order;
 pub mod process;
 pub mod request;
@@ -24,6 +25,7 @@ pub mod secrets;
 pub mod sexpr;
 pub mod solver;
 pub mod storage;
+pub mod tools;
 pub mod types;
 pub mod verdict;
 
@@ -40,7 +42,7 @@ use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 22] = [
+pub const SUBCOMMANDS: [&str; 24] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -63,6 +65,8 @@ pub const SUBCOMMANDS: [&str; 22] = [
     "aggregate",
     "render",
     "run-checks",
+    "select-method",
+    "probe-tools",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -101,6 +105,8 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "aggregate" => checks_det::run_aggregate,
         "render" => checks_det::run_render,
         "run-checks" => run_checks::run_checks,
+        "select-method" => methods::run_select_method,
+        "probe-tools" => tools::run_probe_tools,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)

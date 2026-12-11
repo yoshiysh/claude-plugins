@@ -41,7 +41,7 @@ disable-model-invocation: true
   - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
-- **将来の拡張手法（`tla+` / `alloy` / `lean4` 等）**:
+- **拡張手法（`tla+` / `lean4`）**: `formalism` の閉集合は `smt-lib`・`tla+`・`lean4`（正本は `$defs/Formalism`）。手法から検証器 adapter への写像は `z3`・`tlc`・`lean` で、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持ち、このスキルが作るのは既定の `smt-lib` のモデルである。`check-model` は `formalism` を見ずに query へ SMT の検査を当てるので、`tla+`・`lean4` のモデルの作成と照合は未対応（実行 adapter と併せて #383・#384）。fm-plan の `select-method` が別の手法を選んで `adapter-mismatch` になった性質は、計画を確定できず停止として報告に残る。
   - `formalism` に手法名を設定し、その手法の仕様ファイル・検査式を `queries` に格納する。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
 
 ## 手順

@@ -217,6 +217,8 @@ pub struct PlanSkeletonInput {
 #[serde(deny_unknown_fields)]
 pub struct SkeletonModel {
     pub model_id: String,
+    #[serde(default)]
+    pub formalism: Option<String>,
     pub properties: Vec<SkeletonProperty>,
 }
 
@@ -255,6 +257,9 @@ pub struct PlanSkeletonOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanCheck {
     pub id: String,
+    /// 検査を流す adapter（モデルの手法 `formalism` から決まる。手法が無ければ出さない）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
     pub kind: String,
     pub target_id: String,
     pub model_id: String,
