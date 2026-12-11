@@ -19,7 +19,7 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 | 不変条件 | 意味 | 落とす変異（`Mut`） |
 |---|---|---|
 | `NoCrossAdapter` | 検査は計画した adapter でしか走らない | `fallback`（準備できないとき z3 へ黙って流す） |
-| `RanOnlyImplemented` | 実行 adapter の無い検証器では走らない（tlc・lean は見つかっても未実装） | `runnotimpl` |
+| `RanOnlyImplemented` | 実行 adapter の無い検証器では走らない（lean は見つかっても未実装。z3・tlc は実装済み） | `runnotimpl` |
 | `AllRecorded` | 終わったとき、全ての検査に記録がある | `droprecord` |
 | `UnavailIsUnrun` | 準備できなかった検査は `未実行` | `asfailure`（実行失敗として数える） |
 | `UnavailHasReason` | 準備できなかった検査は理由コードを持つ | `noreason` |

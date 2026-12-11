@@ -607,3 +607,32 @@ fn check_plan_rejects_a_tlc_check_whose_model_has_no_config_ref() {
         v["defects"]
     );
 }
+
+/// 既に成功の記録がある TLC の検査でも、モデルの契約の config_ref が変われば再利用せず skipped にする。
+#[cfg(unix)]
+#[test]
+fn a_recorded_success_is_not_reused_once_the_model_contract_changes() {
+    let dir = temp_dir("reuse");
+    stage_inputs(&dir, "ok.out\n0\n");
+    write_plan(&dir, &["q/Spec.tla", "q/Spec.cfg", "q/mode.txt"], 30);
+    let java = fake_java(&dir);
+    let jar = dir.join("tla2tools.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let first = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(first["executed"].as_array().unwrap().len(), 1, "{first}");
+    // 計画と入力ファイルはそのまま、モデルの性質の config_ref だけを変える
+    let path = dir.join("out/models/m1.json");
+    let mut model: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    model["payload"]["properties"][0]["config_ref"] = json!("q/Other.cfg");
+    fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
+    let second = run_with(&dir, &java, &jar, json!({}));
+    assert_eq!(second["reused"], json!([]), "{second}");
+    assert_eq!(second["executed"], json!([]), "{second}");
+    assert!(
+        second["skipped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("モデルの契約"),
+        "{second}"
+    );
+}

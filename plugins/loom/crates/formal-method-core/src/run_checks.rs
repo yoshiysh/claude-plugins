@@ -409,6 +409,12 @@ fn try_reuse_existing(
         .map(String::from)
 }
 
+/// パスの最後の要素から最後の拡張子を除いた名前。cfg と主の .tla の同名の判定に使う。
+fn file_stem(path: &str) -> &str {
+    let f = path.rsplit('/').next().unwrap_or(path);
+    f.rsplit_once('.').map_or(f, |(s, _)| s)
+}
+
 /// `out/models/*.json` の tla+ モデルの性質 `id -> (query_ref, config_ref)`。TLC が読む入力を、`check-model` が照らした値と突き合わせる正本。
 fn load_tla_inputs(state_dir: &Path) -> BTreeMap<String, (String, String)> {
     let mut map = BTreeMap::new();
@@ -418,7 +424,6 @@ fn load_tla_inputs(state_dir: &Path) -> BTreeMap<String, (String, String)> {
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .filter(|p| !p.to_string_lossy().contains(".tmp-"))
         .collect();
     paths.sort();
     for path in paths {
@@ -461,11 +466,7 @@ fn tlc_inputs_defect(
             ));
         }
     }
-    let stem = |s: &str| {
-        let f = s.rsplit('/').next().unwrap_or(s);
-        f.rsplit_once('.').map_or(f, |(a, _)| a).to_string()
-    };
-    (stem(q) != stem(c))
+    (file_stem(q) != file_stem(c))
         .then(|| format!("{c} は {q} と同じ名前でない（TLC は cfg と同名の .tla を主に走らせる）"))
 }
 
@@ -531,8 +532,8 @@ fn prepare_tlc_job_inner(
             cfgs.len()
         ));
     };
-    let stem = config_file.trim_end_matches(".cfg");
-    let spec_file = match tlas.iter().find(|t| t.trim_end_matches(".tla") == stem) {
+    let stem = file_stem(config_file);
+    let spec_file = match tlas.iter().find(|t| file_stem(t) == stem) {
         Some(t) => t.clone(),
         None if tlas.len() == 1 => tlas[0].clone(),
         None => {
@@ -957,6 +958,19 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
+        // TLC の入力がモデルの契約と違うなら、記録の再利用より先に走らせない（指紋に out/models は入らない）
+        if item.adapter == crate::methods::ADAPTER_TLC
+            && !unavailable.contains_key(&item.adapter)
+            && let Some(reason) = tlc_inputs_defect(
+                &tla_inputs,
+                item.target_id.as_deref().unwrap_or(""),
+                &item.input_refs,
+            )
+        {
+            skipped.push(json!({ "check_id": item.id, "reason": reason }));
+            continue;
+        }
+
         // 新 D4: 指紋一致かつ !force なら再利用
         if !parsed.force
             && let Some(prev_verdict) = try_reuse_existing(&state_dir, &item.id, &digests)
@@ -992,14 +1006,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 }));
                 continue;
             };
-            if let Some(reason) = tlc_inputs_defect(
-                &tla_inputs,
-                item.target_id.as_deref().unwrap_or(""),
-                &item.input_refs,
-            ) {
-                skipped.push(json!({ "check_id": item.id, "reason": reason }));
-                continue;
-            }
             match prepare_tlc_job(&state_dir, &item.id, &item.input_refs, jar) {
                 Ok(j) => {
                     tlc_work_dirs.push(j.work_dir.clone());

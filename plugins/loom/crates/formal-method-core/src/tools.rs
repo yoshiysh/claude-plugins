@@ -284,7 +284,7 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
         .collect()
 }
 
-/// run-checks 用。TLC・Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。
+/// run-checks 用。Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。z3・TLC は実行 adapter がある。
 pub fn probe_for_run(adapter: &str) -> AdapterStatus {
     let ids = [adapter.to_string()];
     let mut status = probe(Some(&ids), None)

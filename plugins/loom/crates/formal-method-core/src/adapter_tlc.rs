@@ -5,7 +5,7 @@
 //!
 //! 終わり方の対応（終了コードと message code の両方を見る。どちらかだけでは成功にも反例にもしない）:
 //! - 終了コード 0 かつ `2193`（No error has been found）: `満たす`
-//! - 終了コード 12 かつ `2110`・`2107`（不変条件の違反）、13 かつ `2116`（時相の違反）: `反する`
+//! - 終了コード 12 かつ `2110`・`2107`（不変条件の違反）、13 かつ `2116`（時相の違反）・`2112`（action property の違反）: `反する`
 //! - 上の終了コードでも対応する message が無い、終了コード 0 でも `2193` が無い: `読めない出力`
 //! - 他の非 0 で error（class 1）の message がある（前提の偽 2104・行き止まり 2114・仕様の誤り 3002・設定の誤り 2229・例外 1000 ほか）: `判定以外のエラー`
 //! - 他の非 0 で error の message が無い: `異常終了`
@@ -89,7 +89,7 @@ pub fn classify(stdout: &[u8], exit_code: Option<i32>) -> End {
             }
         }
         Some(13) => {
-            if has(2116) {
+            if has(2116) || has(2112) {
                 end.tool_result = "反する".to_string();
             } else {
                 end.unreadable_output = true;
@@ -208,14 +208,32 @@ impl SolverAdapter for TlcAdapter {
     /// 違反した性質と、状態のトレース（番号・ラベル・状態の文）。TLC が反例を状態遷移として直接出すので、再実行での確認は無い。
     fn counterexample(&self, stdout: &[u8]) -> Option<Value> {
         let msgs = parse_messages(stdout);
-        let violation = msgs.iter().find(|m| matches!(m.code, 2110 | 2107 | 2116))?;
+        let violation = msgs
+            .iter()
+            .find(|m| matches!(m.code, 2110 | 2107 | 2116 | 2112))?;
         let (kind, violated) = match violation.code {
             2116 => ("temporal", None),
+            2112 => (
+                "action",
+                violation
+                    .body
+                    .trim_start()
+                    .strip_prefix("Action property ")
+                    .and_then(|r| r.split_whitespace().next())
+                    .map(String::from),
+            ),
             2107 => ("initial-state", violated_name(&violation.body)),
             _ => ("invariant", violated_name(&violation.body)),
         };
         let mut trace = Vec::new();
         let mut stuttering = false;
+        // 初期状態の違反は 2217・2218 を出さず、状態が 2107 の本文の 2 行目以降にある
+        if violation.code == 2107
+            && let Some((_, state)) = violation.body.split_once('\n')
+            && !state.trim().is_empty()
+        {
+            trace.push(json!({ "step": 1, "label": "<Initial predicate>", "state": state.trim() }));
+        }
         for m in msgs.iter().filter(|m| matches!(m.code, 2217 | 2218)) {
             let (head, state) = m.body.split_once('\n').unwrap_or((m.body.as_str(), ""));
             let Some((step, label)) = head.split_once(':') else {
@@ -266,6 +284,7 @@ mod tests {
             "invinit" => include_bytes!("../tests/fixtures/tlc/invinit.out"),
             "dead" => include_bytes!("../tests/fixtures/tlc/dead.out"),
             "live" => include_bytes!("../tests/fixtures/tlc/live.out"),
+            "action" => include_bytes!("../tests/fixtures/tlc/action.out"),
             "undef" => include_bytes!("../tests/fixtures/tlc/undef.out"),
             "asm" => include_bytes!("../tests/fixtures/tlc/asm.out"),
             "syn" => include_bytes!("../tests/fixtures/tlc/syn.out"),
@@ -278,13 +297,14 @@ mod tests {
     }
 
     /// (fixture, 実物の終了コード, 期待する検査の判定)
-    const CASES: [(&str, i32, &str); 12] = [
+    const CASES: [(&str, i32, &str); 13] = [
         ("ok", 0, "成功"),
         ("prd_ok", 0, "成功"),
         ("inv", 12, "反例"),
         ("invinit", 12, "反例"),
         ("prd_viol", 12, "反例"),
         ("live", 13, "反例"),
+        ("action", 13, "反例"),
         ("dead", 11, "実行失敗"),
         ("asm", 10, "実行失敗"),
         ("undef", 151, "実行失敗"),
@@ -338,6 +358,13 @@ mod tests {
         let cx = TlcAdapter.counterexample(fixture("invinit")).unwrap();
         assert_eq!(cx["kind"], "initial-state");
         assert_eq!(cx["violated"], "InvInit");
+        assert_eq!(
+            cx["trace"][0]["state"], "x = 0",
+            "初期状態の違反も状態を残す"
+        );
+        let cx = TlcAdapter.counterexample(fixture("action")).unwrap();
+        assert_eq!(cx["kind"], "action");
+        assert_eq!(cx["violated"], "NoJump");
         let cx = TlcAdapter.counterexample(fixture("live")).unwrap();
         assert_eq!(cx["kind"], "temporal");
         assert_eq!(cx["violated"], Value::Null);

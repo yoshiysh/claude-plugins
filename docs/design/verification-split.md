@@ -24,6 +24,7 @@
 - [結合の禁止と不変条件](#結合の禁止と不変条件)
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
+  - [TLC の実行（#383）](#tlc-の実行383)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -176,13 +177,26 @@ flowchart TD
 - **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
 - **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。選定（fm-plan）はモデル化（fm-model）より後なので、手法が決まる前にモデルが `smt-lib` に固定されていた（#386 の後退。素材の無い安全性を一律 `tla+` に振りながら、モデルは `smt-lib` だけで、`check-plan` が `adapter-mismatch` で計画全体を止めた）。順序は 2 つの直しで解く。
   - 表が `smt-lib` を選ぶ範囲を、fm-model が作れるモデルに合わせる（上の 3・4。SMT で書ける安全性・数量の上界）。
-  - `tla+` が要る性質（SMT で書けない安全性・活性）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
+  - `tla+` が要る性質（SMT で書けない安全性・活性・小さい数量の上界。上の 3・4 の表が正本）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
   `lean4` のモデル作成・照合は後続（#384）。
 - **sanity・変異**: z3 の SMT だけで走る。`tlc`・`lean` の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
 - **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
 - **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（実行 adapter は #384。`tlc` は #383 で入った）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
+
+### TLC の実行（#383）
+
+`run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
+
+- **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
+- **コマンド**: `java -XX:+UseParallelGC -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間だけで、状態数は `performance.tlc` に残す。
+- **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする（記録は書かない）。未解決: 性質が cfg のどの `INVARIANT`・`PROPERTY` に当たるかは機械で照らさない（smt-lib の `:named` 節の役に当たる物が tla+ に無い）。cfg に複数の不変条件を並べると、別の不変条件の違反もその性質の反例になり、性質に当たる名前を落としても `成功` になるので、機械では守れない。fm-review の入力（`.smt2`）と `fidelity` の項目は SMT 前提で、tla+ の照合の手順が無いので、守り手は未対応（fm-review に tla+ の照合を足すかは未決で、追跡する）。`not_chosen` の `chosen.reason` への写しは `check-plan` で照合しない（理由コードは facts から引き直して照らす）。
+- **分類**（正本は `adapter_tlc.rs` の `classify` と、実物の TLC 2.19 の出力から採った fixture のテスト。ここは要旨）: 終了コードと message の両方を見る。成功は終了コード 0 かつ `2193`。反例は、不変条件・初期状態・時相・action property の違反の message と、それに合う終了コードのときだけ。一致しなければ成功にも反例にもせず、実行失敗（`unreadable_output`・`abnormal_exit`・`判定以外のエラー`）にする。行き止まりは違反として扱わない（宣言した性質の反例でない。cfg に `CHECK_DEADLOCK FALSE` を書く）。
+- **反例**: `counterexample` に `status: "TLC のトレース"`・違反した名前・各状態（番号・ラベル・状態の文）を載せる。z3 のような再実行での確認は無い（TLC が反例を状態遷移として直接出す）。
+- **sanity・節の切り取り**: 無い（SMT の `:named` 節の操作）。成功した `tlc` の性質は `static_checks.performed: false` と理由を記録する。
+- **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。
+- **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
 ## 移行順序と並存戦略
 
@@ -214,12 +228,3 @@ flowchart TD
 - 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜015・AC-01〜23 を緩めない。
 - `loom` plugin のスキルやスクリプトへ直接依存しない（plugin 間のコード共有禁止規約を守る）。
 - 事前診断（#262 Verifiability Triage）や新ソルバ（TLA+ / Lean 4）の実装自体は本計画（FM-1〜FM-8）に含めない。本計画はそれらを後から差し込める境界と契約だけを整える。
-- **TLC の実行（#383）**: `run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
-  - **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla`（無ければ `.tla` が 1 つならそれ）を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
-  - **コマンド**: `java -XX:+UseParallelGC -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間だけで、状態数は `performance.tlc` に残す。
-  - **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする（記録は書かない）。未解決: 性質が cfg のどの `INVARIANT`・`PROPERTY` に当たるかは機械で照らさない（smt-lib の `:named` 節の役に当たる物が tla+ に無い）。cfg に複数の不変条件を並べると、別の不変条件の違反もその性質の反例になり、性質に当たる名前を落としても `成功` になるので、忠実性のレビュー（fm-review）で守る。`not_chosen` の `chosen.reason` への写しは `check-plan` で照合しない（理由コードは facts から引き直して照らす）。
-  - **分類**（正本は `adapter_tlc.rs`。実物の TLC 2.19 の出力から採った fixture で照らす）: 終了コード 0 かつ message `2193`＝`満たす`。終了コード 12 かつ `2110`・`2107`（不変条件の違反）、13 かつ `2116`（時相の違反）＝`反する`（反例）。他の終了コード（10 前提の偽、11 行き止まり、150〜153 の仕様・設定の誤り、255）で error の message があれば `判定以外のエラー`、無ければ `abnormal_exit`。終了コード 0 でも `2193` が無い、違反の終了コードで違反の message が無いものは `unreadable_output`（成功にしない）。行き止まりは違反として扱わない（宣言した性質の反例でない。cfg に `CHECK_DEADLOCK FALSE` を書く）。
-  - **反例**: `counterexample` に `status: "TLC のトレース"`・違反した名前・各状態（番号・ラベル・状態の文）を載せる。z3 のような再実行での確認は無い（TLC が反例を状態遷移として直接出す）。
-  - **sanity・節の切り取り**: 無い（SMT の `:named` 節の操作）。成功した `tlc` の性質は `static_checks.performed: false` と理由を記録する。
-  - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。
-  - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。

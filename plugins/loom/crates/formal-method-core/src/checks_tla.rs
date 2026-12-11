@@ -171,13 +171,7 @@ pub fn check_property(
         );
         return;
     };
-    let stem = |s: &str| {
-        let f = s.rsplit('/').next().unwrap_or(s);
-        f.rsplit_once('.').map_or(f, |(a, _)| a).to_string()
-    };
-    if let Some(qref) = p.get("query_ref").and_then(Value::as_str)
-        && stem(qref) != stem(cref)
-    {
+    if stem(qref) != stem(cref) {
         bad(
             "reference",
             "tla-config-name",
