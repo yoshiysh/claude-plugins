@@ -3,7 +3,7 @@ name: triage
 description: >
   依頼文を読んで、執筆に要る論点を「確定・決定・未決」に仕分け、ドメインの 10 観点の判定・文書の分割・writer の単位（plan）を決定として起票し、
   plan の静的な検査を通して、loom の stateDir に triage の契約（out/triage/triage.json・decisions.json・status.json）を書く内部スキル。
-  過去の run の決定は、利用者が渡す過去の stateDir から先例として集める（過去の裁定は settle を作る段で足す）。loom の mode author が並びの先頭で呼ぶ。利用者が直接呼ばない。
+  過去の run の決定と裁定は、利用者が渡す過去の stateDir から先例として集める。loom の mode author が並びの先頭で呼ぶ。利用者が直接呼ばない。
   対象外: 目標の固定（loom:goal）、流れ図の作成（flow）、前提の裁定（settle）、文書の執筆（draft）、通しの依頼（loom）。
 disable-model-invocation: true
 ---
@@ -37,7 +37,7 @@ disable-model-invocation: true
 | `--request` | 依頼文（必須） |
 | `--fixed <文書のキー>=<ファイル>` | 改稿しない既存の文書（固定の要求文書・run の外の文書）。何度でも。sha256 を控え、どの単位にも入れさせない |
 | `--existing <文書のキー>=<ファイル>` | 改稿する既存の文書。何度でも。どれかの単位に入れさせる |
-| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）を全部並べる（選ばない。過去の裁定 `SETTLE_RESOLUTIONS` は settle を作る段で足す） |
+| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）と裁定（`SETTLE_RESOLUTIONS`。検証の合否は見ない）を全部並べる（選ばない）。裁定の行は `kind: resolution`、利用者の回答に由来するものだけ `source: input` |
 
 文書のキーは `requirements/<topic>`・`specifications/<topic>`（topic は英数字始まりで `.`・`_`・`-` を含められる）。分割前の run（旧 prd-spec の W）は先例として読まない。
 

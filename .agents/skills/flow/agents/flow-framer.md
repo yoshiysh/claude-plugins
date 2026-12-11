@@ -51,3 +51,15 @@ triage の決定と未決から、対象システムの工程の流れ（PFD）�
 
 - `rework`: `findings` の各 `fix` に従って直す。`FLOW_NOSOURCE`・`FLOW_DESTRUCTIVE_UNCONSTRAINED`・`FLOW_CASE_NOSOURCE` の指摘は、この波でしか直せない。要らなくなった要素は消し、そこへ向いていた `next`・`branches` を付け替える。
 - `lint`: `lint` の各 `fix` に従って直す（既定値で埋めた `obtain: always` は根拠が足りない）。直したことで検査が落ちる版は戻される。
+- `reflect`: 裁定を写す。プロンプトの `reflect` が数えた箇所を、`resolutions`（検証に通り覆されていない裁定。中身はここから読む）に合わせて直す。裁定の中身は変えず、読むだけにする（裁定を変えるのは settle で、ここで変えると検証を通っていない値が flow に入る）。直さずに残すと、決まったことが「未決」の出力として文書に届く。
+- `reframe`: `reflect` に加えて、`reflect.answers`（回答を持つ問いの裁定）で組み直す。回答で値が決まった decision の `inputs`・`cases` を埋め直し、回答でも決まらないマスは `open` に足してその ID を出典にする。回答の出典は、その回答が当たった裁定の ID（`{decision: RS-…}`）で、`resolutions` に並んだものだけを使う（検証に通っていない裁定を出典にすると、決まっていない値が決まった顔で flow に入る）。組み直さないと、回答で変わった分岐から出る問いが初稿の後まで見つからない。
+
+### `reflect` の各行の直し方
+
+- `left`（`el`・`case`?・`open`・`rulings`）: 閉じた未決を出典に持つ要素（`case` があればそのマスの出典）。出典を `{decision: <rulings の RS-…>}` に差し替え、裁定で行き先が決まったなら枝や `label` を直す。要らなくなった「未決」の終端は消し、そこへ向いていた `next`・`branches` を付け替える。`open` に残った閉じた未決は消す。
+- `constraint`: 閉じた未決を `constraints` に挙げた要素。その未決を `rulings` の裁定の ID に差し替える。
+- `stale`: 覆された決定・検証に落ちた決定（不変条件）を出典か `constraints` に持つ要素。覆した側の裁定の ID に差し替える。差し替え先が無ければ `open` に未決として足す。
+- `verdicts`（`el`・`rulings`）: 検証に落ちた要素。`rulings` の裁定の `value` どおりに直す（出典の差し替え・`constraints` の除去など）。
+- `redo`（`el`・`reason`）: 検証に落ちて、直し方を決めた裁定が無い要素。`reason` を読み、出典を取り直すか `open` に足す。
+
+`reflect` の行が 1 つでも残る版は閉じない（`FLOW_REFLECT_LEFT`）。`reflect` と `rework`（検査落ち）は同じ波で重なることがある。`purpose` が `rework` なら `findings` を先に直し、`reflect` の残りも同じ版で直す。`reflect` の行に無い要素と、裁定の中身は書き換えない。

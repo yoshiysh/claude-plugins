@@ -6,8 +6,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
-import { CAUSES, MAX_CHECK_REWORK, routeOf, stopOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
+import { CAUSES, MAX_CHECK_REWORK, elementDigests, routeOf, stopOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
 import { baseFlow } from '../.agents/skills/flow/scripts/flow-fixture.mjs'
+import { internalRs, questionRs, seedSettleContracts } from './helpers/settle-seed.mjs'
 import { seedTriageContracts } from './helpers/flow-triage-seed.mjs'
 
 const CLI = path.resolve(import.meta.dirname, '../.agents/skills/flow/scripts/flow-cli.mjs')
@@ -186,4 +187,193 @@ test('CLI: FLOW を読む側が使う契約の欄（kinds・closure・elements�
   bad.open[0].id = 'O-T1'
   assert.equal(run('check', '--state', state, '--result', put(d, 'r2.json', resultOf(bad))).code, 2)
   assert.match(readFileSync(path.join(path.dirname(CLI), '../SKILL.md'), 'utf8'), /^name: flow$/m)
+})
+
+// ---------------- S6b: 裁定の反映・組み直し・lint の範囲（settle の契約を読む） ----------------
+// flow は settle の契約を読むだけで書かない（設計「照合の連鎖」。裁定の写しは flow だけを書き換える）。
+
+const rs = internalRs
+const rsItem = (id, state = 'verified') => ({ kind: 'resolution', id, state })
+const settleFiles = (state) => ['resolutions.json', 'status.json'].map((n) => readFileSync(path.join(state, 'out', 'settle', n), 'utf8'))
+
+// 初稿を閉じて complete にした run。flow（draft）は open O-F1 を出典に持つ S1 を含む。
+async function completeRun(t, draft) {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  await seedTriage(state)
+  run('init', '--state', state)
+  run('begin', '--state', state)
+  const c = run('check', '--state', state, '--result', put(d, 'draft.json', resultOf(draft)))
+  assert.equal(c.json.stop, 'complete', JSON.stringify(c.json))
+  return { d, state }
+}
+const draftWithOpen = () => {
+  const f = baseFlow()
+  f.open = [{ id: 'O-F1', text: '未決', searched: '依頼を読んだ' }]
+  el(f, 'S1').source = [{ open: 'O-F1' }]
+  return f
+}
+
+test('CLI 再計数: settle の裁定が無ければ complete のまま（S4 と同じ）。反映の要らない裁定は digest を記録するだけで波を起こさない', async (t) => {
+  const { state } = await completeRun(t, baseFlow())
+  assert.equal(run('begin', '--state', state).json.stop, 'complete')
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-T9' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  const before = settleFiles(state)
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.step, null)
+  assert.deepEqual(b.json.recount, { findings: 0, reflect: false })
+  assert.equal(readContract(state, KIND.FLOW_STATUS).resolutions_digest, 'rd-1')
+  assert.deepEqual(settleFiles(state), before, 'flow は settle の契約を書かない')
+})
+
+test('CLI reflect: 閉じた未決を出典に持つ flow は reflect の波に入り、写せば complete に戻る。書き換えた要素だけが rewritten', async (t) => {
+  const { d, state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  const before = settleFiles(state)
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.step, 'flowFramer')
+  assert.equal(b.json.purpose, 'reflect')
+  assert.deepEqual(b.json.reflect.left, [{ el: 'S1', open: 'O-F1', rulings: ['RS-1'] }])
+  assert.deepEqual(b.json.resolutions.map((x) => x.id), ['RS-1'])
+  assert.equal(readContract(state, KIND.FLOW_STATUS).phase, 'reflect')
+  const after = clone(draftWithOpen())
+  after.open = []
+  el(after, 'S1').source = [{ decision: 'RS-1' }]
+  const c = run('check', '--state', state, '--result', put(d, 'r.json', resultOf(after)))
+  assert.equal(c.code, 0, c.err + JSON.stringify(c.json))
+  assert.equal(c.json.stop, 'complete')
+  const st = readContract(state, KIND.FLOW_STATUS)
+  assert.equal(st.resolutions_digest, 'rd-1')
+  assert.deepEqual(st.rewritten, ['S1'])
+  assert.equal(run('begin', '--state', state).json.step, null)
+  assert.deepEqual(settleFiles(state), before)
+})
+
+test('CLI reflect: 写さずに（今の版のまま）返すと閉じない（FLOW_REFLECT_LEFT）。digest も進めず、直しの回数に数え、上限で needs_input', async (t) => {
+  const { d, state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  run('begin', '--state', state)
+  const unchanged = put(d, 'r.json', resultOf(draftWithOpen()))
+  const c = run('check', '--state', state, '--result', unchanged)
+  assert.equal(c.code, 0, c.err)
+  assert.equal(c.json.findings, 1)
+  assert.deepEqual(c.json.routes, [{ code: 'FLOW_REFLECT_LEFT', route: 'framer_only', ids: ['S1'] }])
+  const st = readContract(state, KIND.FLOW_STATUS)
+  assert.equal(st.resolutions_digest, null)
+  assert.equal(st.phase, 'reflect')
+  assert.equal(st.check_rework, 1)
+  // 次の波は rework（直しの回数が付く）。写さずに返し続けると上限で止まる。
+  assert.equal(run('begin', '--state', state).json.purpose, 'rework')
+  let last
+  for (let i = 0; i < MAX_CHECK_REWORK; i += 1) last = run('check', '--state', state, '--result', unchanged)
+  assert.equal(last.json.stop, 'needs_input')
+  assert.equal(readContract(state, KIND.FLOW_STATUS).stopped.cause, 'check_rework')
+})
+
+test('CLI reflect: 存在しない裁定を出典にした版は FLOW_SOURCE_UNKNOWN で閉じない', async (t) => {
+  const { d, state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  run('begin', '--state', state)
+  const bad = clone(draftWithOpen())
+  bad.open = []
+  el(bad, 'S1').source = [{ decision: 'RS-9' }]
+  const c = run('check', '--state', state, '--result', put(d, 'r.json', resultOf(bad)))
+  assert.ok(c.json.routes.some((x) => x.code === 'FLOW_SOURCE_UNKNOWN'))
+  assert.equal(readContract(state, KIND.FLOW_STATUS).resolutions_digest, null)
+})
+
+test('CLI 検証に通っていない裁定（ruled）は出典に使えず、反映の対象にもならない', async (t) => {
+  const { state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1', 'ruled')], digest: 'rd-1' })
+  assert.equal(run('begin', '--state', state).json.step, null)
+  const f = baseFlow()
+  el(f, 'S1').source = [{ decision: 'RS-1' }]
+  const d2 = tmp(t)
+  const state2 = path.join(d2, 'state')
+  await seedTriage(state2)
+  run('init', '--state', state2)
+  run('begin', '--state', state2)
+  seedSettleContracts(state2, { resolutions: [rs('RS-1', { open: 'O-T1' })], items: [rsItem('RS-1', 'ruled')] })
+  const c = run('check', '--state', state2, '--result', put(d2, 'r.json', resultOf(f)))
+  assert.ok(c.json.routes.some((x) => x.code === 'FLOW_SOURCE_UNKNOWN'), '未検証の RS-1 は FLOW_SOURCE_UNKNOWN')
+})
+
+test('CLI reframe: 回答を持つ問いの裁定は reframe の波になり、写した後は reflected に入って再び起こさない', async (t) => {
+  const { d, state } = await completeRun(t, baseFlow())
+  const q = questionRs('RS-2', { open: 'O-T1' }, 'c')
+  seedSettleContracts(state, { resolutions: [q], items: [rsItem('RS-2')], digest: 'rd-2' })
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.purpose, 'reframe')
+  assert.deepEqual(b.json.reflect.answers.map((x) => [x.id, x.answer]), [['RS-2', 'c']])
+  const after = clone(baseFlow())
+  const dd = el(after, 'D1')
+  dd.inputs[0].values.push('c')
+  dd.branches.push({ value: 'c', next: 'O1' })
+  dd.cases.push({ when: [{ name: 'n', value: 'c' }], branch: 'c', source: [{ decision: 'RS-2' }] })
+  const c = run('check', '--state', state, '--result', put(d, 'r.json', resultOf(after)))
+  assert.equal(c.json.stop, 'complete', JSON.stringify(c.json))
+  const st = readContract(state, KIND.FLOW_STATUS)
+  assert.deepEqual(st.reflected, ['RS-2'])
+  assert.deepEqual(st.rewritten, ['D1'])
+  assert.equal(run('begin', '--state', state).json.step, null)
+})
+
+test('CLI lint の範囲: 検証に通った要素（今の版と同じ digest）は lint の通知から外れ、通っていない要素は通知される', async (t) => {
+  const f = baseFlow()
+  el(f, 'S1').effect = 'reversible'
+  const digestOfS1 = elementDigests(f).S1
+  for (const verified of [false, true]) {
+    const d = tmp(t)
+    const state = path.join(d, 'state')
+    await seedTriage(state)
+    run('init', '--state', state)
+    run('begin', '--state', state)
+    if (verified) seedSettleContracts(state, { resolutions: [], items: [{ kind: 'element', id: 'S1', state: 'verified', digest: digestOfS1 }], digest: 'rd-0' })
+    const c = run('check', '--state', state, '--result', put(d, 'r.json', resultOf(f)))
+    assert.equal(c.code, 0, c.err)
+    assert.equal(c.json.stop === 'complete' || c.json.lint === 0, verified, JSON.stringify(c.json))
+  }
+})
+
+test('flow の elementDigests は settle の digestOf と同じ値（lint の範囲が settle の検証した版と同じ版を指す）', async () => {
+  const { digestOf } = await import('../.agents/skills/settle/scripts/settle-core.mjs')
+  const f = baseFlow()
+  for (const e of f.elements) assert.equal(elementDigests(f)[e.id], digestOf(e), e.id)
+})
+
+test('CLI 回答待ちの問い・保持規則は未決を閉じず、出典にもならない。回答が付くと reframe の波になる', async (t) => {
+  const { state } = await completeRun(t, draftWithOpen())
+  const hold = { id: 'RS-3', about: { open: 'O-F1' }, ruling: 'hold', cycle: 0, hold: { rule: '保留', issue_draft: '', item_ids: ['I1'] } }
+  for (const pending of [questionRs('RS-2', { open: 'O-F1' }), hold]) {
+    seedSettleContracts(state, { resolutions: [pending], items: [rsItem(pending.id)], digest: `rd-${pending.id}` })
+    const b = run('begin', '--state', state)
+    assert.equal(b.json.step, null, pending.ruling)
+    assert.deepEqual(b.json.recount, { findings: 0, reflect: false })
+  }
+  seedSettleContracts(state, { resolutions: [questionRs('RS-2', { open: 'O-F1' }, 'c')], items: [rsItem('RS-2')], digest: 'rd-ans' })
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.purpose, 'reframe')
+  assert.deepEqual(b.json.reflect.left, [{ el: 'S1', open: 'O-F1', rulings: ['RS-2'] }])
+})
+
+test('CLI reflect → lint: 波の後の lint の直しが閉じた未決の出典に戻しても閉じない（restored で波の版が残る）', async (t) => {
+  const { d, state } = await completeRun(t, draftWithOpen())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  run('begin', '--state', state)
+  const wave = clone(draftWithOpen())
+  wave.open = []
+  el(wave, 'S1').source = [{ decision: 'RS-1' }]
+  el(wave, 'S1').effect = 'reversible'
+  const c1 = run('check', '--state', state, '--result', put(d, 'w.json', resultOf(wave)))
+  assert.equal(c1.json.findings, 0, JSON.stringify(c1.json))
+  assert.equal(c1.json.lint, 1)
+  assert.equal(c1.json.stop, null)
+  assert.equal(readContract(state, KIND.FLOW_STATUS).phase, 'lint')
+  assert.equal(run('begin', '--state', state).json.purpose, 'lint')
+  const back = clone(wave)
+  back.open = draftWithOpen().open
+  el(back, 'S1').source = [{ open: 'O-F1' }]
+  const c2 = run('check', '--state', state, '--result', put(d, 'l.json', resultOf(back)))
+  assert.equal(c2.json.restored, true, JSON.stringify(c2.json))
+  assert.deepEqual(el(readContract(state, KIND.FLOW), 'S1').source, [{ decision: 'RS-1' }], '波の版が残る')
 })

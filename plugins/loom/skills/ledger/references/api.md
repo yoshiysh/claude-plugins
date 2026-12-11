@@ -281,7 +281,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
 | `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 | `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
-| `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`。S4 で登録） |
+| `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`（draft・reflect・reframe・lint・done）。S4 で登録。S6b で `reflected`（回答を写し終えた問いの裁定の ID。任意）と phase の reflect・reframe を足した） |
 | `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`）・`resolutions_digest`。S6 で登録。settle が書く） |
 | `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数）・`reflect`・`integrity` など。S6 で登録） |
 | `SETTLE_QUERY` | `out/settle/probe-query-<束>.json` | `PROBE_QUERY_SCHEMA`（settle が probe にかける問いの束。S6 で登録。`probeQueryKinds()` が引く） |

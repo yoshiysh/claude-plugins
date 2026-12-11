@@ -32,7 +32,7 @@ const FRAMER_ONLY = 'framer_only'
 export const FIXERS = Object.freeze({
   FLOW_SHAPE: EITHER, FLOW_BRANCH_OPEN: EITHER, FLOW_DANGLING: EITHER, FLOW_DEADEND: EITHER, FLOW_UNREACHABLE: EITHER,
   FLOW_NOSOURCE: FRAMER_ONLY, FLOW_SOURCE_SHAPE: EITHER, FLOW_SOURCE_UNKNOWN: EITHER, FLOW_CONSTRAINT_UNKNOWN: EITHER, FLOW_EFFECT_MISSING: EITHER,
-  FLOW_DESTRUCTIVE_UNCONSTRAINED: FRAMER_ONLY, FLOW_HISTORY: EITHER, FLOW_CASE_NOSOURCE: FRAMER_ONLY, FLOW_NO_TABLE: EITHER,
+  FLOW_DESTRUCTIVE_UNCONSTRAINED: FRAMER_ONLY, FLOW_HISTORY: EITHER, FLOW_REFLECT_LEFT: FRAMER_ONLY, FLOW_CASE_NOSOURCE: FRAMER_ONLY, FLOW_NO_TABLE: EITHER,
   FLOW_INPUT_FROM: EITHER, FLOW_FAIL_UNHANDLED: EITHER, FLOW_ON_FAIL_AS: EITHER, FLOW_INPUT_ON_FAIL: EITHER, FLOW_OBTAIN_MISSING: EITHER,
   FLOW_INPUT_UNKNOWN: EITHER, FLOW_UNKNOWN_CASE: EITHER, FLOW_CASE_BRANCH: EITHER, FLOW_BRANCH_UNUSED: EITHER,
   FLOW_DT_GAP: EITHER, FLOW_DT_OVERLAP: EITHER, FLOW_DT_VALUE: EITHER, FLOW_DT_SIZE: EITHER, FLOW_SAME_NEXT: EITHER,
@@ -63,6 +63,7 @@ export const FLOW_TEXT = {
   FLOW_EFFECT_MISSING: (id, value) => ({ id: `ST-FLOW-EFFECT-MISSING-${id}`, location: AT, quote: `${id}: ${value}`, issue: `工程 ${id} の effect が ${EFFECT.join(' / ')} のどれでもない。何を失いうるかを宣言しない工程は、名前が「削除」でない破壊的な操作（reset など）を不変条件と組にできない。`, fix: `${id} に effect を付ける。ref・作業ツリー・未反映の変更・外部の状態のどれかを戻せない形で変えるなら destructive にする。` }),
   FLOW_DESTRUCTIVE_UNCONSTRAINED: (id) => ({ id: `ST-FLOW-DESTRUCTIVE-UNCONSTRAINED-${id}`, location: AT, quote: id, issue: `破壊的な工程 ${id} の constraints に、kind が invariant の決定も未決も無い。何を失ってはならないかと組にならず、破壊の範囲の論点が初稿の後まで見つからない。`, fix: `${id} の constraints に、その工程を縛る kind が invariant の決定を挙げる。無ければ flow の open に kind が invariant の O-F を足して挙げる。` }),
   FLOW_HISTORY: (where, mark) => ({ id: `ST-FLOW-HISTORY-${where}`, location: AT, quote: `${where}: ${mark}`, issue: `流れの ${where} に経緯の印「${mark}」がある。経緯が混ざると、どれが現行の値か読み手が区別できない。`, fix: `${where} を現行の値だけに書き直す。判断の記録は決定の記録と commit に置く。` }),
+  FLOW_REFLECT_LEFT: (id, what, ref) => ({ id: `ST-FLOW-REFLECT-LEFT-${id}-${ref}`, location: AT, quote: `${id}: ${what} ${ref}`, issue: `流れの要素 ${id} に、裁定が決めた内容が写っていない（${what}: ${ref}）。写さずに閉じると、決まったことが「未決」や不合格の版のまま文書に届き、次の再計数も digest が一致して起きない。`, fix: `reflect の該当行（SKILL.md「手順」・flow-framer の「reflect の各行の直し方」）に従って ${id} を直す。裁定の中身は変えない。` }),
   FLOW_CASE_NOSOURCE: (id, no) => ({ id: `ST-FLOW-CASE-NOSOURCE-${id}-${no}`, location: AT, quote: `${id}: case ${no}`, issue: `判断 ${id} の ${no} 件目の case に、{ input } / { decision } / { open } の形の出典が無い。出典の無いマスは推測で埋めたものであり、grounding は flow を根拠と認めるので、そのまま要求文になる。`, fix: 'case に source を付ける。根拠から決まらないマスは open に起票し、その ID を出典にする。' }),
   FLOW_NO_TABLE: (id) => ({ id: `ST-FLOW-NO-TABLE-${id}`, location: AT, quote: id, issue: `判断 ${id} に入力（inputs: name・values・from）か case（cases）が無い。入力の値の組み合わせが無いと、欠けたマスも重なったマスも検査できない。`, fix: `${id} の入力の変数と取りうる値を inputs に閉じて書き、値の組み合わせごとの枝を cases に書く。` }),
   FLOW_INPUT_FROM: (id, name, from) => ({ id: `ST-FLOW-INPUT-FROM-${id}-${name}`, location: AT, quote: `${id}: ${name} ← ${from || '無し'}`, issue: `判断 ${id} の入力「${name}」の from（${from || '無し'}）が flow の要素に無い。値を作る上流が分からないと、その値の集合が閉じているかを確かめられない。`, fix: 'from に、その値を作る上流の要素の ID を書く。' }),
@@ -156,13 +157,18 @@ function graph(flow) {
   return out
 }
 
+// 出典の欄の値を並びにし、1 つの出典が持つ種類（空でない欄）を数える。source・lint の根拠・反映の参照の 3 つがこの 2 つを使う（種類の数え方を揃える）。
+const SOURCE_KINDS = ['input', 'decision', 'open']
+const sourcesOf = (src) => (Array.isArray(src) ? src : src ? [src] : [])
+const kindsOf = (s) => (s && typeof s === 'object' && !Array.isArray(s) ? SOURCE_KINDS.filter((k) => String(s[k] ?? '').trim()) : [])
+
 function source(flow, decisionIds, openIds, inv) {
   const out = []
   const check = (where, src, badShape, allowed = ['input', 'decision', 'open']) => {
-    const sources = Array.isArray(src) ? src : src ? [src] : []
+    const sources = sourcesOf(src)
     if (!sources.length) return badShape(true)
     for (const s of sources) {
-      const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
+      const kinds = kindsOf(s)
       if (kinds.length !== 1 || !allowed.includes(kinds[0])) {
         badShape(false)
         continue
@@ -333,9 +339,9 @@ function table(flow, writesSpec) {
 function lintFindings(flow, scope, decisionIds, superseded) {
   const out = []
   const grounded = (where, src) => {
-    const sources = Array.isArray(src) ? src : src ? [src] : []
+    const sources = sourcesOf(src)
     for (const s of sources) {
-      const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
+      const kinds = kindsOf(s)
       if (kinds.length !== 1 || kinds[0] === 'open') {
         out.push({ c: 'LINT_GROUNDS_SHAPE', d: 'flow', a: [where] })
         continue
@@ -412,7 +418,7 @@ export function invariantsOf({ decisions = [], resolutions = [], open = [], fail
 
 // checkFlow: flowFramer の結果（flow = { kinds, closure, elements, open }）を静的に数える。前段の決定と未決の ID・不変条件・要求文書だけの run かは引数で受ける（台帳を読まない）。
 // 戻り: findings（展開した指摘）・codes（符号 → 要素の ID）・lint・lintCodes。lint は通知で、findings・codes に混ぜない。
-// scope は lint を見る要素（今の版に合格の無い要素）。既定は全要素（S4 は検証の記録が無い。settle を作る段で、検証に通った要素を外す）。
+// scope は lint を見る要素（今の版に合格の無い要素）。既定は全要素（検証の記録が無いとき）。検証の記録がある run では lintScope が検証に通った要素を外す。
 export function checkFlow({ flow, triageOpen = [], decisionIds = [], inv, writesSpec = true, scope, lint = false, superseded = new Set() }) {
   const own = listOf(flow, 'open').filter((x) => x && x.id)
   const openIds = new Set([...arr(triageOpen).map(String), ...own.map((x) => String(x.id))])
@@ -432,4 +438,95 @@ export function rewrittenIds(before, after) {
   const b = elementDigests(before)
   const a = elementDigests(after)
   return Object.keys(a).filter((id) => b[id] !== a[id]).sort()
+}
+
+// ---------------- settle の契約を読んだ結果（flow は settle の scripts を import せず、契約のファイルを読んだ値だけを受ける） ----------------
+
+// 使える裁定: 検証に通った（SETTLE_STATUS.items の resolution が verified）うち、値を決めたもの（下）で、覆されていないもの。覆す側（supersedes）は検証に通った裁定だけが持てる。
+// dead: 覆された決定・裁定の ID と、検証に落ちた決定の ID（不変条件が縛りにならない）。
+export function usableOf({ resolutions = [], items = [] }) {
+  const ok = new Set(arr(items).filter((i) => i && i.kind === 'resolution' && i.state === 'verified').map((i) => String(i.id)))
+  // 回答待ちの問い（answer の無い question）と保持規則（hold）は、検証に通っても値を決めていない。出典にも、未決を閉じるものにも、覆す側にもしない
+  // （決まっていない値が決まった顔で flow に入る。旧 flow-framer の「回答待ちの問いや保持規則を出典にすると…」、旧 prd-spec.js の「回答待ちの問いでも保持規則でもない」と同じ線）。
+  const verified = arr(resolutions).filter((r) => r && ok.has(String(r.id)) && r.ruling !== 'hold' && !(r.ruling === 'question' && r.answer === undefined))
+  const superseded = new Set(verified.flatMap((r) => arr(r.supersedes)).map(String))
+  const failed = arr(items).filter((i) => i && i.kind === 'decision' && i.state === 'failed').map((i) => String(i.id))
+  return { verified, usable: verified.filter((r) => !superseded.has(String(r.id))), superseded, failed, dead: new Set([...superseded, ...failed]) }
+}
+
+// lint の範囲: 検証に通った要素を外す。外すのは、検証した版（item.digest）が今検査している版の要素と同じものだけ。
+// flow が書き換えた要素は、settle が同期するまで item が古い digest を持つので、範囲に戻る。
+export function lintScope(flow, items = []) {
+  const now = elementDigests(flow)
+  const passed = new Set(arr(items).filter((i) => i && i.kind === 'element' && i.state === 'verified' && i.digest === now[String(i.id)]).map((i) => String(i.id)))
+  return new Set(Object.keys(now).filter((id) => !passed.has(id)))
+}
+
+// 要素が出典として持つ参照（source・obtain_source・on_fail.source・判断の case の source）。where は case なら case の枝。
+function refsOf(el) {
+  const out = []
+  const add = (src, where) => {
+    for (const s of sourcesOf(src)) {
+      const kinds = kindsOf(s)
+      if (kinds.length === 1) out.push({ kind: kinds[0], ref: String(s[kinds[0]]).trim(), where })
+    }
+  }
+  add(el.source, null)
+  add(el.obtain_source, null)
+  add(el.on_fail && el.on_fail.source, null)
+  for (const c of arr(el.cases)) add(c && c.source, c && c.branch !== undefined ? String(c.branch) : '')
+  return out
+}
+
+// 裁定の反映が要る箇所の静的な数え上げ（旧 reflection の移し先。旧 doc_check flow の open_only・stale_refs・failed_current に当たる）。
+//   rulings は、その箇所を決めた裁定の ID。
+//   left: 閉じた未決（検証に通った裁定の about.open）を出典に持つ要素（case なら枝つき）。constraint: 閉じた未決を constraints に持つ要素。
+//   stale: 覆された決定・落ちた不変条件を出典か constraints に持つ要素。
+//   verdicts: 検証に落ちた要素のうち、使える裁定（about.element）が直し方を決めたもの。redo: 裁定の無い、検証に落ちた要素。
+//   answers: 回答を持つ問いの裁定のうち、まだ flow に写していないもの（reflected に無い）。組み直し（reframe）の入力。
+// 検証に落ちた要素は、落ちた版（item.digest）が今の版と同じものだけ数える（書き換え済みなら、settle が同期するまで待つ）。
+export function reflectionOf({ flow, resolutions = [], items = [], reflected = [] }) {
+  const u = usableOf({ resolutions, items })
+  const closedBy = new Map()
+  for (const r of u.usable) if (r.about && r.about.open) closedBy.set(String(r.about.open), [...(closedBy.get(String(r.about.open)) || []), String(r.id)])
+  const left = []
+  const constraint = []
+  const stale = []
+  for (const el of listOf(flow, 'elements')) {
+    if (!el || !el.id) continue
+    for (const { kind, ref, where } of refsOf(el)) {
+      if (kind === 'open' && closedBy.has(ref)) left.push({ el: el.id, ...(where === null ? {} : { case: where }), open: ref, rulings: closedBy.get(ref) })
+      if (kind === 'decision' && u.dead.has(ref)) stale.push({ el: el.id, ref })
+    }
+    for (const c of arr(el.constraints).map(String)) {
+      if (closedBy.has(c)) constraint.push({ el: el.id, open: c, rulings: closedBy.get(c) })
+      if (u.dead.has(c)) stale.push({ el: el.id, ref: c })
+    }
+  }
+  const now = elementDigests(flow)
+  const verdicts = []
+  const redo = []
+  for (const i of arr(items)) {
+    if (!i || i.kind !== 'element' || i.state !== 'failed' || i.digest !== now[String(i.id)]) continue
+    const rulings = u.usable.filter((r) => r.about && r.about.element === i.id).map((r) => String(r.id))
+    if (rulings.length) verdicts.push({ el: String(i.id), rulings })
+    else redo.push({ el: String(i.id), reason: i.reason || '' })
+  }
+  const seen = new Set(arr(reflected).map(String))
+  const answers = u.usable.filter((r) => r.ruling === 'question' && r.answer !== undefined && !seen.has(String(r.id)))
+    .map((r) => ({ id: String(r.id), about: r.about, question: r.question, options: r.options, answer: r.answer }))
+  const needed = [left, constraint, stale, verdicts, redo, answers].some((x) => x.length > 0)
+  return { left, constraint, stale, verdicts, redo, answers, needed }
+}
+
+// 波が閉じる条件: reflectionOf の行のうち、写し直す要素に関わるもの（answers は組み直しの入力で、写したかは reflected が持つ）を指摘にする。
+// checkFlow は閉じた未決が残る出典も、覆された決定の出典も数えない（未決・決定は実在する）ので、写さずに返す版を閉じてしまう。ここで数える。
+export function reflectFindings(r) {
+  const out = []
+  for (const x of r.left) out.push({ c: 'FLOW_REFLECT_LEFT', d: 'flow', a: [x.el, '閉じた未決', x.open] })
+  for (const x of r.constraint) out.push({ c: 'FLOW_REFLECT_LEFT', d: 'flow', a: [x.el, '閉じた未決（constraints）', x.open] })
+  for (const x of r.stale) out.push({ c: 'FLOW_REFLECT_LEFT', d: 'flow', a: [x.el, '覆された・落ちた決定', x.ref] })
+  for (const x of r.verdicts) out.push({ c: 'FLOW_REFLECT_LEFT', d: 'flow', a: [x.el, '検証に落ちた要素の裁定', x.rulings.join('+')] })
+  for (const x of r.redo) out.push({ c: 'FLOW_REFLECT_LEFT', d: 'flow', a: [x.el, '検証に落ちた要素', 'redo'] })
+  return expand(group(out), FLOW_TEXT)
 }
