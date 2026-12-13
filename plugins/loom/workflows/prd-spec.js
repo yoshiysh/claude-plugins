@@ -3143,19 +3143,20 @@ async function finalHold(blocking, newTbd, stopReason, why, stage) {
 // stage9: 事後報告そのものは resolutions からの導出物なので、生成する役を起動しない。report.md は司令塔が doc_check report で作る。
 // 実装との食い違いの一覧（drift.json）だけは現物を読む surveyor の生成物で、report はそれを載せる。to-be で現物（subject）がある run に限り、
 // 文書が収束した後（done の直前）に起動する。blocked で終わる run は文書が確定していないので照らさない（finalHold は段 9 に来ない）。
+// 段 1 と同じく subject の要素ごとに 1 体にする（1 体で全要素を読むと、要素ごとの量の上限が段 9 の読む量を抑えない）。drift.json の put と
+// DR- の採番がぶつからないよう、順番に起動する。
 async function stage9() {
-  const subject = state.drift_subject
-  if (subject) {
-    const label = 'surveyor:9-drift'
-    const cmd = cli('drift')
+  const cmd = cli('drift')
+  for (const [i, path] of (state.drift_subject || []).entries()) {
+    const label = `surveyor:9-drift:${i + 1}`
     const prompt = [
       header('surveyor', '9（実装との食い違い）', label),
-      `読む: 書いた文書 ${auditDocs().map((k) => `${W}/${k.replace('/', '-')}.md`).join('、')} と、現物 ${list(subject)}`,
+      `読む: 書いた文書 ${auditDocs().map((k) => `${W}/${k.replace('/', '-')}.md`).join('、')} と、現物 ${path}（この呼び出しが受け持つのは subject の ${i + 1} 番目の要素だけ）`,
       `書く: put で \`--ledger drift\`（surveyor.md の「段 9」）。文書の本文は変えない。最後に \`${cmd}\` の stdout をそのまま drift_check に入れて返す。`,
     ].join('\n\n')
     const x = await once(label, 'surveyor', prompt, DRIFT_SCHEMA, 'Report', { drift_check: cmd })
     const dc = parseStdout(x.drift_check)
-    if (!dc || !Number.isInteger(dc.drift)) return blocked(`${label} が \`${cmd}\` の stdout を返しませんでした`, '9')
+    if (!dc || !Number.isInteger(dc.drift)) return blocked(`${label}（subject の ${i + 1} 番目 ${path}）が \`${cmd}\` の stdout を返しませんでした`, '9')
   }
   return finish('done', { report_path: `${W}/report.md`, tree_digest: state.tree_digest, docs: auditDocs(), fixed_docs: FIXED_KEYS })
 }

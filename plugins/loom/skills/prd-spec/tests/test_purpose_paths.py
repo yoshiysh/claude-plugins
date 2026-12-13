@@ -107,7 +107,8 @@ class PurposePaths(unittest.TestCase):
         r = self.run_spec({"args": args(), "purpose": TO_BE, "drift_text": "Error: drift.json が読めません"})
         res = r["result"]
         self.assertEqual(res["status"], "blocked", res.get("reason"))
-        self.assertIn("surveyor:9-drift", res["reason"])
+        self.assertIn("surveyor:9-drift:1", res["reason"])
+        self.assertNotIn("surveyor:9-drift:2", r["labels"], "返さなかった要素の後は起動しない")
         self.assertEqual(res["next_args"]["from"], "9")
 
     def test_boundary_kindでは段9のdriftのsurveyorはmakeのrunで走る(self):
@@ -122,8 +123,8 @@ class PurposePaths(unittest.TestCase):
             a = r["result"]["next_args"]
         self.assertEqual(runs[-1]["result"]["status"], "done", runs[-1]["result"].get("reason"))
         self.assertEqual((runs[-2]["result"]["next_kind"], runs[-2]["result"]["next_args"]["from"]), ("make", "9"))
-        self.assertIn("surveyor:9-drift", runs[-1]["labels"])
-        self.assertFalse(any("surveyor:9-drift" in r["labels"] for r in runs[:-1]), "check の run では起動しない")
+        self.assertEqual([l for l in runs[-1]["labels"] if l.startswith("surveyor:")], ["surveyor:9-drift:1", "surveyor:9-drift:2"])
+        self.assertFalse(any(l.startswith("surveyor:9-drift") for r in runs[:-1] for l in r["labels"]), "check の run では起動しない")
 
 
 if __name__ == "__main__":

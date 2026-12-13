@@ -32,7 +32,7 @@ N = r"(?:-\d+)?"
 LABEL_FAMILIES = [
     ("intake", "base", r"intake", ["once('intake'"]),
     ("survey", "base", r"surveyor:1:\d+", ["`surveyor:1:${n}`"]),
-    ("drift", "段 9 の実装との食い違い（to-be で現物があり done になる run）", r"surveyor:9-drift", ["'surveyor:9-drift'"]),
+    ("drift", "段 9 の実装との食い違い（to-be で現物があり done になる run）", r"surveyor:9-drift:\d+", ["`surveyor:9-drift:${i + 1}`"]),
     ("flow-framer", "base", r"flow-framer", ["frameFlow('flow-framer'"]),
     ("main-resolver", "base", rf"resolver:{S}", ["`resolver:${stage}`"]),
     ("main-verifier", "base", rf"verifier:{S}v", ["`verifier:${stage}v`"]),
@@ -237,7 +237,7 @@ class Clues(unittest.TestCase):
             "crossDoc:r1:all": ("audit-first",),
             "surveyor:1:2": ("survey",),
             "surveyor:1:2:rework-2": ("framer-rework",),
-            "surveyor:9-drift": ("drift",),
+            "surveyor:9-drift:2": ("drift",),
             "flow-check:surveyor-1-2-recopy": ("recopy",),
             "crossDoc:r2:all": ("crossdoc-reaudit",),
             "grounding:r3:requirements/x:extra": ("audit-scoped",),

@@ -10,7 +10,7 @@ test_prd_stages.py の stub の harness（HARNESS）を、このファイルの�
 - 段 1 の surveyor のプロンプトに段の token が無ければ stub の契約違反にする（段 1 の token の下で decisions.json を書く）
 - surveyor が並行に起動したら stub の契約違反にする（設計 §2: decisions.json の put と D- の採番がぶつからないよう順番に起動する）
 
-設計で未指定のため仮定した名前（実装はこれに合わせる）:
+テストが使う名前:
 - 段 1 の surveyor の label: `surveyor:1:<n>`（n は plan.purpose.subject の 1 始まりの番号。label は `:` で分けるのでパスを入れない）
 - 段 9 の surveyor の label: `surveyor:9-drift`（設計の名前）
 - surveyor の返り値: 段 1 は { survey_check: <doc_check survey の stdout> }、段 9 は { drift_check: <stdout> }
@@ -140,7 +140,7 @@ class FirstGate(_Stages):
         self.assertNotIn("deferred", res["next_args"]["state"], "持ち越しの印を使わない")
 
     def test_仕様書だけを書くrunは段6まで持ち越してupstream_gapで止まる(self):
-        """回帰の番人（今の実装でも通る）。"""
+        """回帰の番人。"""
         a = args(entry="expand", existing_docs=[{"key": "requirements/x", "fixed": True}, {"key": "specifications/x", "fixed": False}])
         r = self.run_spec({"args": a, "units": [{"id": "U-1", "docs": ["specifications/x"], "depends_on": []}], "flow_open": 1, "questions_at": {"3": ["RS-001"]}})
         res = r["result"]
@@ -155,9 +155,14 @@ class DriftStage(_Stages):
     def test_to_beでsubjectがありdoneになるrunは段9でdriftのsurveyorを起動する(self):
         r = self.run_spec({"args": args(), "purpose": {"mode": "to-be", "subject": SUBJECT, "decision": "D-001"}})
         labels = r["labels"]
-        self.assertIn("surveyor:9-drift", labels, r["result"].get("reason"))
+        drift = [l for l in labels if l.startswith("surveyor:9-drift")]
+        self.assertEqual(drift, ["surveyor:9-drift:1", "surveyor:9-drift:2"], r["result"].get("reason"))
         last_audit = max(i for i, l in enumerate(labels) if l.split(":")[0] in ("implementer", "grounding", "crossDoc"))
-        self.assertGreater(labels.index("surveyor:9-drift"), last_audit, "収束した後（段 9）に照らす")
+        self.assertGreater(labels.index("surveyor:9-drift:1"), last_audit, "収束した後（段 9）に照らす")
+        for n, path in enumerate(SUBJECT, 1):
+            prompt = next(p["prompt"] for p in r["prompts"] if p["label"] == f"surveyor:9-drift:{n}")
+            self.assertIn(path, prompt)
+            self.assertNotIn(SUBJECT[2 - n], prompt, "1 体が読むのは subject の 1 要素")
 
     def test_subjectが無いか止まったrunでは段9のsurveyorを起動しない(self):
         cases = (
@@ -167,7 +172,7 @@ class DriftStage(_Stages):
         for name, spec in cases:
             with self.subTest(name):
                 r = self.run_spec(spec)
-                self.assertNotIn("surveyor:9-drift", r["labels"])
+                self.assertFalse(any(l.startswith("surveyor:9-drift") for l in r["labels"]))
         self.assertEqual(r["result"]["status"], "blocked")
 
 

@@ -336,7 +336,8 @@
 - `purpose` は書く文書の目的（「## 現物と既存実装の扱い」）。`subject` は依頼文が名指した既存の実装・設定のパス（無ければ `[]` で、mode は
   `to-be`）。`mode` は、依頼文が今の実装を文書にすると言えば `as-is`、あるべき形を書くと言えば `to-be`、決まらなければ `unset` にする（既定で
   埋めない。script が段 1 の後で依頼者に聞く）。`decision` は mode を決めた依頼文の逐語を `quote` に持つ `source: input` の決定で、`as-is` と
-  subject のある `to-be` で要る。subject の 1 要素の下のファイルが doc_check の `MAX_SURVEY_FILES` を超えれば、細かいパスに分ける。
+  subject のある `to-be` で要る。surveyor は mode に依らず subject の要素ごとに 1 体で読むので、1 要素の下のファイルが doc_check の
+  `MAX_SURVEY_FILES` を超えれば細かいパスに分ける。要素はカンマを含まない。
 - `docs[].stateful` は状態機械を持つ文書に `true`。機械の分け方と文書との対応は flow-framer が決める（「## flow.json の機械」）。
 - `units[].docs` は doc_check の `MAX_UNIT_DOCS`（1）本まで。`depends_on` は先に書き終える単位の ID で、一方向にする。両方向に参照したく
   なるなら、共有するもの（状態・語・値）を機械か決定に置く。
@@ -362,7 +363,7 @@ plan.json が検査の後に書き換えられたとして段 1 で止まる）:
 
 ## §surveyor
 
-purpose の mode が as-is のとき段 1 の intake の後に subject の要素ごとに 1 体ずつ順に、to-be で subject のある run では段 9 に 1 体が起動する。
+subject の要素ごとに 1 体ずつ順に起動する。purpose の mode が as-is のときは段 1 の intake の後、to-be で subject のある run では段 9 である。
 読むもの: プロンプトの現物、`W/input.md`、`W/plan.json`、`W/decisions.json`（段 9 は書き終えた文書も）。
 
 - 段 1: 現物を読み、外から観測できる事実を `source: fact` の決定として put で書く（形は「## 決定の台帳」）。`evidence` は現物の行の逐語で、

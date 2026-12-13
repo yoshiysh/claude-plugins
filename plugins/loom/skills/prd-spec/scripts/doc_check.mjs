@@ -653,6 +653,24 @@ function namesIn(text, names) {
   return hits
 }
 
+// eventAxisOf: 節の「> 対象のイベント:」の軸。`E1 開始の依頼` の形の項目は記号（code）と名前に分け、表のセルと図のラベルは記号でも
+// 名前でも書ける（document-structure.md §6）。ofCell は表のセル、ofLabel は図の辺のラベル（記号か名前で始まる）を軸の項目に戻す。
+function eventAxisOf(sec) {
+  const AXIS = /^対象[^:：]{0,6}イベント\s*[:：]\s*/
+  const p = quoteParagraphs(sec).find((x) => AXIS.test(x))
+  const events = (p ? splitAxis(p.replace(AXIS, '')) : []).map((s) => {
+    const m = /^([A-Z][A-Z0-9]*\d+)\s+(.+)$/.exec(s)
+    return m ? { code: m[1], name: m[2].trim(), label: m[1] } : { code: '', name: s, label: s }
+  })
+  const squash = (x) => String(x || '').replace(/\s+/g, '')
+  const ofCell = (cell) => {
+    const c = String(cell || '').trim()
+    return events.find((e) => (e.code && (c === e.code || squash(c) === squash(`${e.code} ${e.name}`))) || squash(c) === squash(e.name)) || null
+  }
+  const ofLabel = (label) => events.find((x) => (x.code && new RegExp(`^${x.code}(?![0-9])`).test(label)) || (x.name && label.startsWith(x.name))) || null
+  return { events, ofCell, ofLabel }
+}
+
 function stateCheck(d, sec, out, fallbackEdges) {
   const tables = tablesOf(sec).filter((t) => {
     const h = t.header
@@ -668,16 +686,7 @@ function stateCheck(d, sec, out, fallbackEdges) {
     return p ? splitAxis(p.replace(re, '')) : null
   }
   const declaredStates = axisOf(/^対象[^:：]{0,6}状態\s*[:：]\s*/)
-  const eventItems = axisOf(/^対象[^:：]{0,6}イベント\s*[:：]\s*/)
-  const events = (eventItems || []).map((s) => {
-    const m = /^([A-Z][A-Z0-9]*\d+)\s+(.+)$/.exec(s)
-    return m ? { code: m[1], name: m[2].trim(), label: m[1] } : { code: '', name: s, label: s }
-  })
-  const squash = (x) => String(x || '').replace(/\s+/g, '')
-  const eventOf = (cell) => {
-    const c = String(cell || '').trim()
-    return events.find((e) => (e.code && (c === e.code || squash(c) === squash(`${e.code} ${e.name}`))) || squash(c) === squash(e.name)) || null
-  }
+  const { events, ofCell: eventOf, ofLabel } = eventAxisOf(sec)
   const diagramEdges = (edges || []).filter((e) => e.from !== '[*]' || e.to !== '[*]')
   const terminal = new Set(diagramEdges.filter((e) => e.to === '[*]').map((e) => e.from))
   const diagramStates = new Set(diagramEdges.flatMap((e) => [e.from, e.to]).filter((s) => s !== '[*]'))
@@ -743,7 +752,7 @@ function stateCheck(d, sec, out, fallbackEdges) {
   for (const e of diagramEdges) {
     if (e.from === '[*]' || e.to === '[*]') continue
     transitions.push({ from: e.from, to: e.to })
-    const ev = events.find((x) => (x.code && new RegExp(`^${x.code}(?![0-9])`).test(e.label)) || (x.name && e.label.startsWith(x.name)))
+    const ev = ofLabel(e.label)
     if (!ev) continue
     const k = `${e.from}\u0000${ev.label}`
     if (!diagramByCell.has(k)) diagramByCell.set(k, { s: e.from, e: ev.label, targets: new Set() })
@@ -1764,12 +1773,13 @@ const WORKSPACE_TEXT = {
     issue: `状態機械の行 ${at} の名前が ${first} と重なる。状態名・イベント名・ガード名はファイル全体で 1 か所で定義するので、重なるとどちらの定義か決まらない。`,
     fix: '一方の名前を、機械をまたいでも重ならない名前に変える。',
   }),
+  // doc が null なら docs が文書の key（文字列）の配列でない（欠けを含む）。
   MACHINE_DOC: (at, doc) => ({
-    id: `ST-MACHINE-DOC-${at}-${doc}`,
+    id: doc === null ? `ST-MACHINE-DOC-${at}` : `ST-MACHINE-DOC-${at}-${doc}`,
     location: '状態機械（flow）',
-    quote: `${at}: ${doc}`,
-    issue: `機械 ${at} の docs が、plan.json の docs に無い文書 ${doc} を指す。その文書の状態表は機械と照合されない。`,
-    fix: 'docs を plan.json の docs の key に直す。',
+    quote: doc === null ? `${at}: docs` : `${at}: ${doc}`,
+    issue: doc === null ? `機械 ${at} の docs が文書の key（文字列）の配列ではない。どの文書の状態表とも照合されない。` : `機械 ${at} の docs が、plan.json の docs に無い文書 ${doc} を指す。その文書の状態表は機械と照合されない。`,
+    fix: 'docs を plan.json の docs の key の配列に直す。',
   }),
   MACHINE_MISSING: (doc) => ({
     id: `ST-MACHINE-MISSING-${doc}`,
@@ -4188,7 +4198,10 @@ function machineCompact(flow, plan, refs) {
   }
   const docKeys = new Set(listOf(plan, 'docs').map((d) => d && String(d.key)))
   for (const m of rows.machines) {
-    for (const doc of Array.isArray(m.docs) ? m.docs : [m.docs]) if (!docKeys.has(String(doc))) out.push({ c: 'MACHINE_DOC', d: 'flow', a: [`machines:${m.id}`, String(doc)] })
+    // docs は文書の key の配列。配列でない値を包んで数えると、bound（MACHINE_MISSING）と stateMachineCompact が数えない文書を、ここだけが指す。
+    const docsOk = Array.isArray(m.docs) && m.docs.every((x) => typeof x === 'string')
+    if (!docsOk) out.push({ c: 'MACHINE_DOC', d: 'flow', a: [`machines:${m.id}`, null] })
+    for (const doc of docsOk ? m.docs : []) if (!docKeys.has(doc)) out.push({ c: 'MACHINE_DOC', d: 'flow', a: [`machines:${m.id}`, doc] })
     const mine = (list) => rows[list].filter((r) => r.machine === m.id)
     const states = mine('states')
     const stateNames = new Set(states.map((x) => x.name))
@@ -4393,8 +4406,8 @@ function wsPlan(ws) {
 
 // PURPOSE_MODES: plan.purpose.mode の閉集合。as-is は今の実装を文書にする、to-be はあるべき形を書く、unset は依頼文で決まらない（段 1 の後で依頼者に聞く）。
 const PURPOSE_MODES = ['as-is', 'to-be', 'unset']
-// MAX_SURVEY_FILES: 1 体の surveyor が読む subject の 1 要素の下のファイル数の上限。超えると 1 体の文脈に現物が収まらず、読み残しが網羅の検査を
-// すり抜ける前に surveyor が止まる。仮の値で、試走の実測で決め直す。
+// MAX_SURVEY_FILES: 1 体の surveyor が読む subject の 1 要素の下のファイル数の上限。surveyor は要素ごとに 1 体で、as-is の段 1 でも to-be の
+// 段 9 でも同じ要素を読むので、mode に依らず plan で当てる。超えると 1 体の文脈に現物が収まらず、読み残される。仮の値で、試走の実測で決め直す。
 const MAX_SURVEY_FILES = 30
 // MAX_UNIT_DOCS: 1 つの writer の単位が持つ文書の数の上限。文書の間の語と状態は決定の targets と flow.json の機械が 1 か所で持つので、同じ writer に
 // 複数を書かせる理由が無く、1 体の量だけが増える。
@@ -4409,6 +4422,8 @@ function purposeFaultsOf(purpose, decisions) {
   if (!subject) faults.push('subject が配列ではない')
   for (const x of subject || []) {
     if (typeof x !== 'string' || !path.isAbsolute(x)) faults.push(`subject の ${JSON.stringify(x)} が絶対パスではない`)
+    // survey の --subject は要素をカンマでつないで受けるので、カンマを含む要素は別のパスに割れる。
+    else if (x.includes(',')) faults.push(`subject の ${x} がカンマを含む（survey の --subject で別のパスに割れる）`)
     else if (!fs.existsSync(x)) faults.push(`subject の ${x} が無い`)
   }
   const named = Boolean(subject && subject.length)
@@ -4513,7 +4528,8 @@ function stateMachineCompact(docs, flow) {
     const states = mine('states').map((x) => String(x.name))
     const events = mine('events').map((x) => String(x.name))
     const ts = mine('transitions')
-    const eventOf = (cell) => events.find((e) => squash(cell) === squash(e) || squash(String(cell).replace(/^[A-Z][A-Z0-9]*\d+\s+/, '')) === squash(e))
+    // 記号（E1）は節の軸で名前に戻してから機械の名前と照らす（軸の無い節は STATE_NOAXIS が stateCheck から出るので、セルをそのまま名前とみなす）。
+    const machineEvent = (n) => events.find((e) => squash(n) === squash(e))
     const allowed = (s, e) => new Set(ts.filter((t) => t.state === s && t.event === e).map((t) => t.to))
     const checkTo = (s, e, to) => {
       if (states.includes(s) && e && !allowed(s, e).has(to)) out.push({ c: 'STATE_MACHINE_TO', d: d.key, a: [d.key, s, e, to] })
@@ -4528,6 +4544,8 @@ function stateMachineCompact(docs, flow) {
       const name = (n) => {
         if (!states.includes(n)) out.push({ c: 'STATE_MACHINE_NAME', d: d.key, a: [d.key, n] })
       }
+      const axis = eventAxisOf(sec)
+      const eventOf = (cell) => machineEvent((axis.ofCell(cell) || { name: cell }).name)
       for (const t of tables) {
         const [cS, cE, cN] = ['現在の状態', 'イベント', '次の状態'].map((h) => t.header.findIndex((c) => (h === 'イベント' ? c.includes(h) : c === h)))
         const cD = t.header.findIndex((c) => c.includes('定義済み'))
@@ -4545,7 +4563,8 @@ function stateMachineCompact(docs, flow) {
       }
       for (const edge of stateDiagramOf(sec) || []) {
         for (const n of [edge.from, edge.to].filter((x) => x !== '[*]')) name(n)
-        const e = events.find((x) => edge.label.startsWith(x))
+        const ax = axis.ofLabel(edge.label)
+        const e = ax ? machineEvent(ax.name) : events.find((x) => edge.label.startsWith(x))
         if (edge.from !== '[*]' && edge.to !== '[*]' && e) checkTo(edge.from, e, edge.to)
       }
     }

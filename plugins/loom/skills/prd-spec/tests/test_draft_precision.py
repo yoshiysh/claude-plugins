@@ -12,7 +12,7 @@
 - §7 量: 1 単位 1 文書（PLAN_UNIT_SIZE）
 - §8 to-be の measured: subject の下だけを引く measured の put を拒否する
 
-設計で未指定のため仮定した名前（実装はこれに合わせる）:
+テストが使う名前:
 - 機械の指摘の符号: 「状態 × イベント」の欠け MACHINE_GAP、ガードの欠け MACHINE_GUARD_GAP、ガードの重なり MACHINE_GUARD_OVERLAP、
   初期状態の数 MACHINE_INITIAL、名前の重複 MACHINE_DUP_NAME（MACHINE_MISSING・MACHINE_DOC・MACHINE_NOSOURCE は設計の名前）
 - 指摘の ID の接頭辞: 符号の `_` を `-` にして `ST-` を付けたもの（既存の PLAN_* と同じ規則）。PLAN_PURPOSE → ST-PLAN-PURPOSE、
@@ -57,7 +57,7 @@ PD = PURPOSE_DECISION["id"]
 
 def _ledger_text(value):
     """doc_check の台帳の正規形（ledgerText: キーを並べ替え、1 字下げ、末尾に改行）。put を通さずに前提の台帳を書くときに使う
-    （今の put は新しい欄を拒否するので、テストの前提は直接書く。正規形でなければ readLedger が止める）。"""
+    （正規形でなければ readLedger が止める）。"""
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
 
 
@@ -119,7 +119,7 @@ def _starts(ids, prefix):
 
 
 class LedgerHelper(_Base):
-    """前提の台帳を直接書く _ledger_text が doc_check の正規形と同じであること（今の実装でも通る。helper の番人）。"""
+    """前提の台帳を直接書く _ledger_text が doc_check の正規形と同じであること（helper の番人）。"""
 
     def test_直接書いた台帳を今のdoc_checkが読む(self):
         self._write_decisions([])
