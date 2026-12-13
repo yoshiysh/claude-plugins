@@ -31,6 +31,8 @@ N = r"(?:-\d+)?"
 # source: prd-spec.js の本文にそのまま在る、その label を組み立てる断片。
 LABEL_FAMILIES = [
     ("intake", "base", r"intake", ["once('intake'"]),
+    ("survey", "base", r"surveyor:1:\d+", ["`surveyor:1:${n}`"]),
+    ("drift", "段 9 の実装との食い違い（to-be で現物があり done になる run）", r"surveyor:9-drift", ["'surveyor:9-drift'"]),
     ("flow-framer", "base", r"flow-framer", ["frameFlow('flow-framer'"]),
     ("main-resolver", "base", rf"resolver:{S}", ["`resolver:${stage}`"]),
     ("main-verifier", "base", rf"verifier:{S}v", ["`verifier:${stage}v`"]),
@@ -56,7 +58,7 @@ LABEL_FAMILIES = [
     ("pairs", "組の再検査", r"resolver:.+-pairs", ["`resolver:${owner}-${tag}`", "opens.length ? 'opens' : 'pairs'"]),
     ("questions", "問いの形の修正", rf"resolver:.+-questions{N}", ["reworkLabel(`resolver:${owner}-questions`, n)"]),
     ("flow-rework", "doc_check の差し戻し", rf"resolver:.+-flow{N}", ["reworkLabel(`resolver:${stage}-flow`, n)"]),
-    ("framer-rework", "doc_check の差し戻し", rf"(?:intake|flow-framer(?::.+)?):rework{N}", ["redo(`${label}:rework`)", "reworkLabel('intake:rework', n)"]),
+    ("framer-rework", "doc_check の差し戻し", rf"(?:intake|surveyor:1:\d+|flow-framer(?::.+)?):rework{N}", ["redo(`${label}:rework`)", "reworkLabel('intake:rework', n)", "reworkLabel(`surveyor:1:${n}:rework`, k)"]),
     ("framer-lint", "lint の差し戻し（flow-framer の自己点検。1 回きり）", r"flow-framer(?::.+)?:lint", ["redo(`${label}:lint`)"]),
     ("lint-stash", "lint の差し戻しの前の控えと、閉じなくなったときの戻し", r"flow-check:.+-lint-(?:stash|unstash)", ["`flow-check:${tag}-${suffix}`", "`${label.replace(/:/g, '-')}-lint`"]),
     ("left-verifier", "検証し残しの拾い直し（settle の前と後・再実行の入口）", rf"verifier:.+v-(?:left{N}|entry)", ["`verifier:${stage}v-${tag}`", "reworkLabel('left', n + 1)", "verifyLeft(from, 'entry'"]),
@@ -125,6 +127,28 @@ def recurring_ledger_spec():
                 "grounding:r2": [{"id": "r2-gr-requirements__x-001", "direction": d[1], "origin": "ledger"}]}
     about = {"RS-010": {"finding": "r1-cd-all-001"}, "RS-011": {"finding": "r2-gr-requirements__x-001"}}
     return {"args": test_prd_stages.args(), "findings": findings, "ruled_seq_at": {"6": [["RS-010"], ["RS-011"]]}, "about": about}
+
+
+def purpose_runs():
+    """目的で分かれる起動（段 1 の surveyor・段 9 の drift）は test_prd_stages の stub に無いので、test_draft_precision_stages の
+    harness（surveyor の応答を足したもの）で as-is と to-be（現物あり）の run を 1 本ずつ流す。"""
+    import json
+    import subprocess
+    import tempfile
+    from test_draft_precision_stages import _source, SUBJECT
+    from test_prd_stages import SKILL, VERIFY_ALL_MARK
+
+    runs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "purpose.mjs"
+        script.write_text(_source(), encoding="utf-8")
+        for purpose in ({"mode": "as-is", "subject": SUBJECT, "decision": "D-001"}, {"mode": "to-be", "subject": SUBJECT, "decision": "D-001"}):
+            spec = {"args": test_prd_stages.args(), "purpose": purpose, "verify_all_mark": VERIFY_ALL_MARK, "doc_check_url": (SKILL / "scripts" / "doc_check.mjs").as_uri()}
+            out = subprocess.run(["node", str(script), json.dumps(spec, ensure_ascii=False)], capture_output=True, text=True, check=True)
+            got = json.loads(out.stdout)
+            assert not got["stubErrors"] and got["result"]["status"] == "done", (got["stubErrors"], got["result"].get("reason"))
+            runs.append({"prompts": got["prompts"], "skipped": got["result"].get("skipped") or []})
+    return runs
 
 
 def families_of(label):
@@ -211,6 +235,10 @@ class Clues(unittest.TestCase):
             "flow-check:flow-framer-3b-reframe-lint-unstash": ("lint-stash",),
             "flow-framer:6-hold-settle-2": ("settle-framer",),
             "crossDoc:r1:all": ("audit-first",),
+            "surveyor:1:2": ("survey",),
+            "surveyor:1:2:rework-2": ("framer-rework",),
+            "surveyor:9-drift": ("drift",),
+            "flow-check:surveyor-1-2-recopy": ("recopy",),
             "crossDoc:r2:all": ("crossdoc-reaudit",),
             "grounding:r3:requirements/x:extra": ("audit-scoped",),
         }
@@ -232,6 +260,7 @@ class Launched(unittest.TestCase):
         got = test_prd_stages.run(recurring_ledger_spec())
         cls.recurring = got
         cls.runs.append({"prompts": got["prompts"], "skipped": got["result"].get("skipped") or []})
+        cls.runs.extend(purpose_runs())
 
     def test_流用した段のテストが通る(self):
         self.assertTrue(self.outcome.wasSuccessful(), [str(t) for t, _ in self.outcome.failures + self.outcome.errors])

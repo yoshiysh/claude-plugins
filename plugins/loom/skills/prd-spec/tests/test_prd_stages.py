@@ -264,6 +264,9 @@ const planCovers = () => spec.covers || Object.fromEntries((spec.units || []).fl
 // planUnits: doc_check plan の stdout の units（plan.json の units の写し。script の state.units はここからだけ入る）。
 const planUnits = () => spec.units || [{ id: 'U-1', docs: ['requirements/x'], depends_on: [] }]
 
+// harnessPurpose: doc_check plan の stdout の purpose（plan.json の目的の写し）。既定は現物の無い to-be（surveyor を起動しない）。
+const harnessPurpose = () => spec.purpose || { mode: 'to-be', subject: [] }
+
 function respond(prompt, label) {
   const base = label
   const [role, stage, target] = base.split(':')
@@ -271,7 +274,7 @@ function respond(prompt, label) {
   if (TX_ROLES.includes(role) && !curToken) throw new Error(`${label}: 台帳を書く役のプロンプトにトークンがありません`)
   if (role === 'intake') {
     const plan = (spec.plan_findings || {})[base]
-    return { plan_check: plan === null ? '' : JSON.stringify({ findings: plan || 0, path: 'checks/plan.json', digest: 'p', content_sha256: H('plan'), covers: planCovers(), units: planUnits() }), ...(spec.intake_units ? { units: spec.intake_units } : {}) }
+    return { plan_check: plan === null ? '' : JSON.stringify({ purpose: harnessPurpose(), findings: plan || 0, path: 'checks/plan.json', digest: 'p', content_sha256: H('plan'), covers: planCovers(), units: planUnits() }), ...(spec.intake_units ? { units: spec.intake_units } : {}) }
   }
   if (role === 'flow-framer') {
     setFlow(H(`f-${stage || 'framer'}`))
@@ -292,7 +295,7 @@ function respond(prompt, label) {
     // plan_seen: flow-framer が実行した doc_check plan の stdout（null は返さない）。
     if (prompt.includes('doc_check.mjs plan ') && spec.plan_seen !== null) {
       const seen = spec.plan_seen || {}
-      out.plan_check = JSON.stringify({ findings: seen.findings || 0, path: 'checks/plan.json', digest: 'p', content_sha256: H(seen.sha || 'plan'), covers: seen.covers || planCovers(), units: seen.units || planUnits() })
+      out.plan_check = JSON.stringify({ purpose: harnessPurpose(), findings: seen.findings || 0, path: 'checks/plan.json', digest: 'p', content_sha256: H(seen.sha || 'plan'), covers: seen.covers || planCovers(), units: seen.units || planUnits() })
     }
     const asked = ids((/--ids (\S+) --check/.exec(prompt) || [])[1], /RS-\d+/g)
     if (asked.length) {
@@ -874,7 +877,7 @@ class Stages(unittest.TestCase):
         self.assertIn("verifier:3-settle-fixv", r["labels"])
         self.assertNotIn("resolver:3-settle-convert", r["labels"])
 
-    def test_段3の問いは初稿の監査の後のg1で聞きnext_argsで3aから書き直す(self):
+    def test_段3の問いは初稿の前のg1で聞きnext_argsで3aから回答を当ててから初稿を書く(self):
         spec = {"args": args(), "flow_open": 1, "questions_at": {"3": ["RS-001"]}}
         r1 = run(spec)
         res = r1["result"]
@@ -882,12 +885,10 @@ class Stages(unittest.TestCase):
         self.assertEqual(res["question_ids"], ["RS-001"])
         self.assertEqual((res["gate"], res["answers_path"]), ("g1", "/tmp/prd-w/answers/g1.md"))
         self.assertEqual(res["next_args"]["state"]["gates"], 1, "next_args の state は開いたゲートを数えた後の数")
-        self.assertEqual(res["next_args"]["from"], "3a", "持ち越した問いで書いた初稿は回答を知らないので、回答を当てて組み直す段から入る")
-        self.assertNotIn("deferred", res["next_args"]["state"], "ゲートを開いたら持ち越しの印は運ばない")
+        self.assertEqual(res["next_args"]["from"], "3a", "回答を当てて組み直す段から入る")
+        self.assertNotIn("deferred", res["next_args"]["state"], "持ち越しの印を使わない")
         labels = r1["labels"]
-        self.assertTrue(has(labels, "writer") and has(labels, "implementer"), "段 3 の問いは聞かずに持ち越し、初稿と監査で出る問いと一緒に聞く")
-        writer = next(p["prompt"] for p in r1["prompts"] if p["label"].startswith("writer:"))
-        self.assertIn("回答待ちの問い RS-001", writer, "writer は持ち越した問いの論点を決めない")
+        self.assertFalse(has(labels, "writer") or has(labels, "implementer"), "段 3 の問いは初稿の前に聞く（答えを知らずに初稿を書かない）")
         self.assertEqual(json.loads(json.dumps(res["next_args"])), res["next_args"])
 
         r2 = run({"args": res["next_args"], "ruled_at": {"3a": ["RS-001"]}})
@@ -897,22 +898,24 @@ class Stages(unittest.TestCase):
         self.assertFalse(has(r2["labels"], "intake"))
         self.assertNotIn("verifier:3av", r2["labels"], "候補の選択だけで flow も変わらなければ verifier を起動しない")
         self.assertIn("flow-check:3a", r2["labels"], "代わりに settle の flow-check が別の agent の stdout を取る")
-        self.assertTrue(has(r2["labels"][r2["labels"].index("resolver:3a"):], "writer"), "回答の後に初稿を書き直す")
+        self.assertTrue(has(r2["labels"][r2["labels"].index("resolver:3a"):], "writer"), "回答を当てた後に初稿を書く")
+        writer = next(p["prompt"] for p in r2["prompts"] if p["label"].startswith("writer:"))
+        self.assertNotIn("回答待ちの問い", writer, "初稿の writer に回答待ちの問いは残っていない")
 
-    def test_書き直した初稿の監査は前の監査の続きの回で指摘を出し段6に届く(self):
-        # 同じ回の番号で監査し直すと指摘の ID が仮の初稿の監査と重なり、その指摘を閉じた裁定が新しい指摘も閉じたことになる。
+    def test_初稿の前のゲートの後の初稿の監査はr1で指摘を出し段6に届く(self):
+        # 初稿は run に 1 回だけ書くので、監査の回は r1 から始まる（書き直しの続きの回は無い）。
         spec = {"args": args(), "flow_open": 1, "questions_at": {"3": ["RS-001"]},
-                "findings": {"crossDoc:r1": [{"id": "r1-cd-all-001", "route": "decision"}], "crossDoc:r2": [{"id": "r2-cd-all-001", "route": "decision"}]},
-                "about": {"RS-010": {"finding": "r1-cd-all-001"}, "RS-011": {"finding": "r2-cd-all-001"}}, "ruled_at": {"6": ["RS-010"]}}
+                "findings": {"crossDoc:r1": [{"id": "r1-cd-all-001", "route": "decision"}]},
+                "about": {"RS-010": {"finding": "r1-cd-all-001"}}, "ruled_at": {"6": ["RS-010"]}}
         g1 = run(spec)
         self.assertEqual((g1["result"]["status"], g1["result"]["question_ids"]), ("needs_answers", ["RS-001"]), g1["result"].get("reason"))
-        r2 = run({**spec, "args": g1["result"]["next_args"], "ruled_at": {"3a": ["RS-001"], "6": ["RS-011"]}})
+        self.assertFalse(has(g1["labels"], "crossDoc"), "ゲートの前に監査しない")
+        r2 = run({**spec, "args": g1["result"]["next_args"], "ruled_at": {"3a": ["RS-001"], "6": ["RS-010"]}})
         self.assertEqual(r2["result"]["status"], "done", r2["result"].get("reason"))
-        self.assertIn("crossDoc:r2:all", r2["labels"], "書き直した初稿の監査は r2")
-        self.assertNotIn("crossDoc:r1:all", r2["labels"])
+        self.assertIn("crossDoc:r1:all", r2["labels"])
         prompt = lambda label: next(p["prompt"] for p in r2["prompts"] if p["label"] == label)
-        self.assertIn("r2-cd-all-001", prompt("resolver:6"), "書き直した初稿の監査の指摘が段 6 に届く")
-        self.assertIn("--save audited-2", prompt("crossDoc:r2:all"))
+        self.assertIn("r1-cd-all-001", prompt("resolver:6"), "初稿の監査の指摘が段 6 に届く")
+        self.assertIn("--save audited-1", prompt("crossDoc:r1:all"))
 
     def test_自由記述の回答はverifierに通す(self):
         spec = {"args": args(), "flow_open": 1, "questions_at": {"3": ["RS-001"]}}
@@ -3713,7 +3716,7 @@ class FlowFixerRoutes(unittest.TestCase):
         table = value("FIXERS_BY_CODE")
         leave = [l for l in self._prompt(r, "resolver:3a").split("\n") if "は触らない" in l]
         self.assertEqual(len(leave), 1, "回答を当てる resolver に、flow-framer に残す符号を最初のプロンプトで渡す")
-        self.assertEqual(set(re.findall(r"FLOW_[A-Z_]+", leave[0])), {k for k, v in table.items() if "resolver" not in v["fixers"]})
+        self.assertEqual(set(re.findall(r"(?:FLOW|MACHINE)_[A-Z_]+", leave[0])), {k for k, v in table.items() if "resolver" not in v["fixers"]})
         opens = self._prompt(r, "resolver:3b")
         self.assertIn("まだ裁定の無い open: O-009", opens)
         self.assertNotIn("question ではなく hold", opens)
@@ -3926,7 +3929,9 @@ class FlowFixerRoutes(unittest.TestCase):
         r = run({"args": args(), "flow_open": 1, "ruled_at": {"3": ["RS-001"], "3-fix": ["RS-001"]}, "verifier_fail": {"3v": vam, "3-fixv": vam},
                  "questions_at": {"3-convert": ["RS-001"]}, "bad_questions_at": ["3-convert"], "supersedes_at": {"3-convert-questions": ["D-001"]},
                  "stale_refs_at": {"3-convert-questions": stale, "3-convertv": stale}, "unverified_at": {"3-settle": ["F-002"]}})
-        pre = r["labels"][: r["labels"].index("flow-check:4-backup")]
+        # 問いは初稿の前のゲート（g1）で聞くので、run は段 3 の後に止まる。
+        pre = r["labels"]
+        self.assertFalse(has(pre, "writer:"))
         self.assertEqual([l for l in pre if l.startswith("flow-check:")], ["flow-check:1-entry", "flow-check:3-convert-questions"])
         self.assertEqual([l for l in pre if l.startswith("flow-framer:")], ["flow-framer:3-settle"])
         self.assertIn("F-002 ← D-001", self._prompt(r, "flow-framer:3-settle"))
@@ -5236,8 +5241,8 @@ class NextArgsBudget(unittest.TestCase):
     # _assert_lean が欄ごとに見る。
     ITEMS_N = 19
     UNAPPLIED = 7
-    # R: 段 3 の問いを持ち越した run の、回答の後に書き直した初稿の監査の回（仮の初稿の監査が r1）。
-    R = 2
+    # R: 初稿の監査の回。最初のゲートは初稿の前に開くので、g1・g2 の回答の後に書いた初稿の監査が r1 になる。
+    R = 1
 
     @staticmethod
     def _rs(a, b):
@@ -5582,6 +5587,9 @@ class OfficialAlignment(unittest.TestCase):
 
     def test_DOC_KEYはdoc_checkの文書のキーの形と同じ(self):
         self.assertEqual(value("DOC_KEY.source"), _exported("m.DOC_KEY.source"))
+
+    def test_PURPOSE_MODESはdoc_checkの目的の閉集合と同じ(self):
+        self.assertEqual(value("PURPOSE_MODES"), _exported("m.PURPOSE_MODES"))
 
     def test_段4と7の再実行は止まったrunが書いた文書の本文も段に入った時点へ戻す(self):
         # writer は本文を Edit で書き doc_check を通らないので、writer の前の backup の控えを入口の restore が戻す。

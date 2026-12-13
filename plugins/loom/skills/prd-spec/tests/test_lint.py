@@ -92,7 +92,7 @@ class FlowLint(_Workspace):
         _ok(self.ws, "flow", "--lint")
         self.assertEqual(lint_ids(self.ws, "flow.lint.json"), ["LINT-GROUNDS-SHAPE-F-002.obtain_source"])
         _put(self.ws, "flow", {"elements": [{"id": "F-002", "obtain_source": {"decision": "D-004"}}]})
-        _ok(self.ws, "del", "--ledger", "decisions", "--ids", "D-004")
+        _ok(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-004")
         _ok(self.ws, "flow", "--lint")
         self.assertIn("LINT-GROUNDS-UNKNOWN-F-002.obtain_source-D-004", lint_ids(self.ws, "flow.lint.json"))
 
@@ -273,8 +273,9 @@ class LintStaysOutOfStopPaths(unittest.TestCase):
         for name in ("designatedCmds", "RULINGS_FLOW", "copyCmds", "independentFlow"):
             start = src.index(name)
             self.assertNotIn("--lint", src[start:src.index("\n\n", start)], name)
-        self.assertEqual(src.count("{ lint: true }"), 2)
-        self.assertIn("], 'Flow', { lint: true })", src)
+        # 段 2 は lint と並べて取り直しのコマンド（as-is の survey）も渡す。
+        self.assertEqual(src.count("{ lint: true"), 2)
+        self.assertIn("], 'Flow', { lint: true, copy: ", src)
         self.assertIn("], 'Answers', { lint: true })", src)
         settle = src[src.index("async function settleRound("):]
         self.assertIn("], phaseTitle)\n", settle[: settle.index("\n}\n")], "settle の flow-framer は lint を付けずに呼ぶ")

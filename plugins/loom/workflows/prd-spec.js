@@ -3,15 +3,15 @@ export const meta = {
   description: 'prd-spec の波を流す',
   whenToUse: 'prd-spec から呼ぶ。直接は起動しない',
   phases: [
-    { title: 'Intake', detail: '段 1: 依頼を確定・決定・未決に仕分け、分割と writer の単位を決める' },
+    { title: 'Intake', detail: '段 1: 依頼を確定・決定・未決に仕分け、目的（as-is / to-be）と分割と writer の単位を決める。as-is は現物の事実を subject の要素ごとに起票する' },
     { title: 'Flow', detail: '段 2: 出典付きの流れを描き、閉包を検査する' },
     { title: 'Resolve', detail: '段 3・3v: 未決と組を裁定し、独立に検証する（差し戻しは 1 回）' },
-    { title: 'Answers', detail: '段 3a・3b・3a\': 依頼者の回答を流れと裁定に当て、最初のゲートの後は回答で flow を組み直す' },
+    { title: 'Answers', detail: '段 3a・3b・3a\': 依頼者の回答を流れと裁定に当て、最初のゲートの後は回答で flow と機械を組み直す（最初のゲートは初稿の前）' },
     { title: 'Draft', detail: '段 4: writer の単位ごとに初稿を書く（依存の向きに順番、独立な単位は並列）' },
     { title: 'Audit', detail: '段 5: implementer・grounding を文書ごと、cross-doc を全文書で 1 回当てる' },
     { title: 'Decide', detail: '段 6: 決定が要る指摘と新しい TBD を裁定する' },
     { title: 'Revise', detail: '段 7・8: 改稿し、変えた範囲だけを監査する（収束の条件と上限の定数で回す）' },
-    { title: 'Report', detail: '段 9: 収束せずに止まったときは残った論点を保持規則にする（事後報告は司令塔が doc_check report で導出する）' },
+    { title: 'Report', detail: '段 9: 収束せずに止まったときは残った論点を保持規則にする。to-be で現物があれば収束の後に実装との食い違いを一覧にする（事後報告は司令塔が doc_check report で導出する）' },
   ],
 }
 
@@ -21,18 +21,21 @@ export const meta = {
 // state は plain JSON に限る。Map・Set・class を pipeline / parallel の境界や返り値に載せると、runtime で中身が失われる。
 
 // ROLE_OPTS: 全役に既定を置く。省略するとセッションの設定を継承し、全呼び出しが最重量で走って利用上限に達する。
-// intake〜writer は判断と生成を要する（知識作業では medium で high と同等の結果が出る）。implementer・grounding の見落としはそのまま
-// 欠陥（着手不能・捏造）になる。crossDoc は項目の間の関係を見るだけで、1 文ずつの深い判断は要らない。flowCheck は判断を要しないが、
-// 数 KB の stdout を逐語で写す。値は既定であって、E2 の実測で較正する。
+// 深さは、作る役をそれを確かめる役より浅くしない（浅い役が書いた欠陥は、深い役が指摘しても直す側が同じ浅さで直すので収束しない）。
+// intake・flowFramer・resolver・verifier は作る側と確かめる側が同じ深さで組む。surveyor は現物を網羅して読む役で、確かめるのは put の
+// 逐語の照合と grounding（high）なので high にする。writer は確かめる implementer・grounding・crossDoc と同じ high にする。crossDoc は
+// 文書の間の食い違いを見る唯一の役なので、ほかの監査役より軽くしない。flowCheck は判断せず stdout を写すだけなので最も軽くする。
+// 値は既定であって、E2 の実測で較正する（tests が上の大小の関係を不変条件として照合する）。
 const ROLE_OPTS = {
   intake: { model: 'opus', effort: 'medium' },
+  surveyor: { model: 'opus', effort: 'high' },
   flowFramer: { model: 'opus', effort: 'medium' },
   resolver: { model: 'opus', effort: 'medium' },
   verifier: { model: 'opus', effort: 'medium' },
-  writer: { model: 'opus', effort: 'medium' },
+  writer: { model: 'opus', effort: 'high' },
   implementer: { model: 'opus', effort: 'high' },
   grounding: { model: 'opus', effort: 'high' },
-  crossDoc: { model: 'sonnet', effort: 'medium' },
+  crossDoc: { model: 'opus', effort: 'high' },
   flowCheck: { model: 'sonnet', effort: 'low' },
 }
 
@@ -40,6 +43,7 @@ const ROLE_OPTS = {
 // このファイル名を渡す（節の一覧を script に写すと、片方だけ直されて役が読む節がずれる）。
 const ROLE_FILES = {
   intake: 'intake',
+  surveyor: 'surveyor',
   flowFramer: 'flow-framer',
   resolver: 'resolver',
   verifier: 'resolver-verifier',
@@ -54,9 +58,9 @@ const ROLE_FILES = {
 const MAX_AUDIT_PASSES = 4
 const MAX_CHECK_REWORK = 3
 const MAX_SETTLE_ROUNDS = 3
-// 依頼者を止める回数の上限。最初のゲートは初稿の監査の後に開き（collecting）、そこまでに出た問いをまとめて聞く。その後に聞けるのは、
-// 回答で flow を組み直した後の問いと、改稿のパスごとの問い。答えを当てた段から出る続きの問いも同じ上限から引くので、問いと回答の連鎖は
-// ここで必ず終わる。
+// 依頼者を止める回数の上限。2 は初稿の前の 2 回（段 3 の問いと、回答で flow を組み直した 3b の問い）で、残りは改稿のパスごとの問い。
+// 最初のゲートは初稿の前に開くので、監査の 1 回目の問いとはまとまらず、上限に 1 回早く達しうる（仕様書だけを書く run は collecting で
+// 段 6 まで持ち越す）。答えを当てた段から出る続きの問いも同じ上限から引くので、問いと回答の連鎖はここで必ず終わる。
 const MAX_GATES = 2 + MAX_AUDIT_PASSES
 
 const ENTRIES = ['new', 'existing', 'expand']
@@ -119,6 +123,19 @@ const FIXERS_BY_CODE = {
   FLOW_DT_VALUE: EITHER,
   FLOW_DT_SIZE: EITHER,
   FLOW_SAME_NEXT: EITHER,
+  MACHINE_GAP: EITHER,
+  MACHINE_GUARD_GAP: EITHER,
+  MACHINE_GUARD_OVERLAP: EITHER,
+  MACHINE_INITIAL: EITHER,
+  MACHINE_DUP_NAME: EITHER,
+  MACHINE_UNKNOWN: EITHER,
+  MACHINE_GUARD_VALUE: EITHER,
+  MACHINE_GUARD_SIZE: EITHER,
+  MACHINE_UNREACHABLE: EITHER,
+  MACHINE_DEADEND: EITHER,
+  MACHINE_NOSOURCE: framerOnly('機械の行の出典が無い'),
+  MACHINE_MISSING: framerOnly('stateful の文書に機械が無い'),
+  MACHINE_DOC: framerOnly('機械の docs の文書が plan に無い'),
 }
 const FRAMER_ONLY_CODES = Object.keys(FIXERS_BY_CODE).filter((c) => !FIXERS_BY_CODE[c].fixers.includes('resolver'))
 
@@ -543,15 +560,25 @@ function parseStdout(text) {
 // copyFault: JSON の行はあるのに受け取れない（写し損ね）。JSON の行の無い値（失敗したコマンドの stderr）は写し損ねではなく、これまでの経路で扱う。
 const copyFault = (text) => stdoutRaw(text) !== null && !parseStdout(text)
 
-// units は plan.json の units をそのまま写したもので、state.units の唯一の出所（doc_check の writesSpecOf と同じ材料）。
-function planCheckOf(text) {
+// units は plan.json の units をそのまま写したもので、state.units の唯一の出所（doc_check の writesSpecOf と同じ材料）。purpose も同じく
+// plan.json の目的の写しで、段 1 の分岐（purpose_unset・surveyor）と段 9 の食い違いの一覧の唯一の出所。
+const PURPOSE_MODES = ['as-is', 'to-be', 'unset']
+function planStdoutOf(text) {
   const o = parseStdout(text)
   const strs = (v) => Array.isArray(v) && v.every((k) => typeof k === 'string')
   const coversOk = (c) => c && typeof c === 'object' && !Array.isArray(c) && Object.values(c).every(strs)
   const unitsOk = (u) => Array.isArray(u) && u.length > 0 && u.every((x) => isMap(x) && typeof x.id === 'string' && strs(x.docs) && x.docs.length > 0 && strs(x.depends_on))
   return o && Number.isInteger(o.findings) && typeof o.content_sha256 === 'string' && o.content_sha256 && coversOk(o.covers) && unitsOk(o.units) ? o : null
 }
+const purposeOk = (p) => isMap(p) && PURPOSE_MODES.includes(p.mode) && Array.isArray(p.subject) && p.subject.every((k) => typeof k === 'string' && k)
+// planCheckOf: 目的の形まで満たす stdout だけを受け取る。段 1 の差し戻しは planStdoutOf で受け、目的の崩れを指摘の件数に数える
+// （stdout の欠如と同じ Infinity にすると、件数が減っていても次の差し戻しで止まる）。
+const planCheckOf = (text) => {
+  const o = planStdoutOf(text)
+  return o && purposeOk(o.purpose) ? o : null
+}
 const unitsOf = (pc) => pc.units.map((u) => ({ id: u.id, docs: uniq(u.docs), depends_on: uniq(u.depends_on) }))
+const purposeOf = (pc) => ({ mode: pc.purpose.mode, subject: [...pc.purpose.subject] })
 
 // rulingRows: doc_check flow --rulings の resolutions（ruling・has_answer・verdict・fail_kind の組ごとに束ねたもの。束ね方は doc_check の rulingsCompact）を
 // resolution ごとの行 {id, about, ruling, has_answer, verdict}（不合格は fail_kind も）に戻す。形の外の組が 1 つでもあれば null。並びは ID の番号順にする
@@ -633,7 +660,7 @@ function questionsDefect(text, ids) {
 // REQUIRES: from の入口ごとに、state に要る値。script はファイルを読めないので、ここに無ければ再開できない。
 const REQUIRES = {
   1: [],
-  2: ['units', 'plan_sha256'],
+  2: ['units', 'plan_sha256', 'purpose'],
   3: ['units', 'flow_digest'],
   '3a': ['units', 'flow_digest', 'gate', 'gates', 'questions'],
   '3b': ['units', 'flow_digest', 'gate', 'gates', 'questions'],
@@ -666,16 +693,20 @@ const NOT_RUN = `応答しませんでした（${NOT_RUN_WHY}。この段から�
 
 // STOP_REASONS: 返り値の stop_reason の閉集合（references/workflow-io.md §3。tests が照合する）。budget は token の目標（budget.total）に
 // 達して agent を起動できなくなったとき。upstream_gap は仕様書だけを書く run（specOnly）で、初稿の監査の裁定（段 6）までに価値の問いが出たとき。
-const STOP_REASONS = ['pass_limit', 'no_progress', 'budget', 'upstream_gap']
+// purpose_unset は段 1 で目的（as-is / to-be）が依頼文から決まらなかったとき（司令塔が固定の問いを出し、回答を input.md に足して S0 からやり直す）。
+const STOP_REASONS = ['pass_limit', 'no_progress', 'budget', 'upstream_gap', 'purpose_unset']
 // BOUNDARIES: args.boundary の値。none は段をまたいで 1 回の run で進める。kind は、次の段の種類（STAGE_KIND）が今の run で最後に流した段の種類と
 // 違えば、その段を始めずに status continue で返す（next_args はその段から始める）。呼ぶ側が作る段と確かめる段で別の runner を選べるようにする。
 const BOUNDARIES = ['none', 'kind']
-// STAGE_KIND: 段の種類。check は監査の役（implementer・grounding・crossDoc）を起動する段、make はそれ以外の役を起動する段。段 9 は役を起動しないので種類を持たない。
+// STAGE_KIND: 段の種類。check は監査の役（implementer・grounding・crossDoc）を起動する段、make はそれ以外の役を起動する段。段 9 は、食い違いの一覧を
+// 書く surveyor（to-be で現物がある run。state.drift_subject）を起動するときだけ make で、それ以外は役を起動しないので種類を持たない（kindOf）。
+// 段 9 を常に make にすると、役を起動しない run でも段 8（check）の後に区切りの continue が 1 回増える。
 // 区切りは段の境界だけで、段の中の起動は分けない。そのため次は種類と違う run で走る（next_args で続けられる段の境界が無いので、割り切っている）:
 // - make の段の中の裁定の独立した検証（verifier）。裁定と同じ段の中で差し戻しを 1 回挟んで回る。
 // - check の段 8 が輪を出るとき（pass_limit・no_progress）の finalHold の resolver（resolver:final）。この run は next_args の無い blocked で終わる。
 // - check の段から始めた run の入口の照合（enterFromDisk → verifyLeft）が、不合格の要素を直す resolver・flow-framer を起動するとき（所有表の外の書き込みがあったときだけ）。
 const STAGE_KIND = { 1: 'make', 2: 'make', 3: 'make', '3a': 'make', '3b': 'make', 4: 'make', 5: 'check', 6: 'make', "3a'": 'make', 7: 'make', 8: 'check', 9: null }
+const kindOf = (s) => (String(s) === '9' && state.drift_subject ? 'make' : STAGE_KIND[s])
 
 // SKIP_FACTS: 返り値の skipped の fact の閉集合（references/workflow-io.md §3。tests が照合する）。skipped は制御の流れの記録なので、
 // W の状態の所見（notices）に混ぜず、state にも載せない（next_args を増やさない）。
@@ -748,6 +779,8 @@ const ABOUT = {
 const RULED = { type: 'array', items: { type: 'object', properties: { id: STR, about: ABOUT }, required: ['id', 'about'] } }
 
 const INTAKE_SCHEMA = { type: 'object', properties: { plan_check: STR }, required: ['plan_check'] }
+const SURVEY_SCHEMA = { type: 'object', properties: { survey_check: STR }, required: ['survey_check'] }
+const DRIFT_SCHEMA = { type: 'object', properties: { drift_check: STR }, required: ['drift_check'] }
 
 const FLOW_CHECK_SCHEMA = { type: 'object', properties: { flow_check: STR, restore_check: STR }, required: ['flow_check'] }
 const RESTORE_SCHEMA = { type: 'object', properties: { restore_check: STR }, required: ['restore_check'] }
@@ -757,12 +790,12 @@ const BACKUP_SCHEMA = { type: 'object', properties: { backup_check: STR }, requi
 const STASH_SCHEMA = { type: 'object', properties: { stash_check: STR, unstash_check: STR, flow_check: STR } }
 const RECOPY_SCHEMA = {
   type: 'object',
-  properties: { flow_check: STR, conflicts_check: STR, plan_check: STR, questions_check: STR, answers_check: STR, restore_check: STR, reset_check: STR, backup_check: STR, stash_check: STR, unstash_check: STR, doc_check: STR, tree_digest: STR },
+  properties: { flow_check: STR, conflicts_check: STR, plan_check: STR, survey_check: STR, drift_check: STR, questions_check: STR, answers_check: STR, restore_check: STR, reset_check: STR, backup_check: STR, stash_check: STR, unstash_check: STR, doc_check: STR, tree_digest: STR },
 }
 
 const FLOW_SCHEMA = {
   type: 'object',
-  properties: { flow_check: STR, conflicts_check: STR, questions_check: STR, plan_check: STR },
+  properties: { flow_check: STR, conflicts_check: STR, questions_check: STR, plan_check: STR, survey_check: STR },
   required: ['flow_check', 'conflicts_check'],
 }
 
@@ -884,7 +917,7 @@ if (ENTRY !== 'new' && !EXISTING.length) throw new Error(`entry "${ENTRY}" に�
 const FIXED_KEYS = uniq(EXISTING.filter((d) => d.fixed).map((d) => d.key))
 const KEEP_KEYS = uniq(EXISTING.map((d) => d.key))
 const OPTS = applyRoleOverrides(ROLE_OPTS, input.role_opts)
-const SCHEMAS = { INTAKE_SCHEMA, FLOW_CHECK_SCHEMA, RESTORE_SCHEMA, RESET_SCHEMA, ANSWERS_SCHEMA, BACKUP_SCHEMA, STASH_SCHEMA, RECOPY_SCHEMA, FLOW_SCHEMA, RESOLVER_SCHEMA, VERIFIER_SCHEMA, WRITER_SCHEMA, AUDIT_SCHEMA }
+const SCHEMAS = { INTAKE_SCHEMA, SURVEY_SCHEMA, DRIFT_SCHEMA, FLOW_CHECK_SCHEMA, RESTORE_SCHEMA, RESET_SCHEMA, ANSWERS_SCHEMA, BACKUP_SCHEMA, STASH_SCHEMA, RECOPY_SCHEMA, FLOW_SCHEMA, RESOLVER_SCHEMA, VERIFIER_SCHEMA, WRITER_SCHEMA, AUDIT_SCHEMA }
 const KNOWN_CALL = { schemas: new Set(Object.values(SCHEMAS)) }
 {
   const defects = [
@@ -933,7 +966,7 @@ if (RESUME_TX && !(Number.isInteger(RESUME_TX.try) && RESUME_TX.try > 0)) throw 
 // txTry は state.tx に置かない（段を出た後の next_args を止まらなかった run と同じにする）。
 let txTry = 0
 const txToken = () => `t${state.tx.seq}${txTry ? `r${txTry}` : ''}`
-const TX_ROLES = ['intake', 'flowFramer', 'resolver', 'verifier', 'writer']
+const TX_ROLES = ['intake', 'surveyor', 'flowFramer', 'resolver', 'verifier', 'writer']
 
 // failedCalls: 結果を返さずに終わった agent() の数。resume は完了した agent を保存された結果で返すので、失敗した agent が無い blocked を
 // resume すると同じ結果を同じ所で返す（resumable が false）。
@@ -1863,20 +1896,20 @@ function lintOf(fc) {
 // frameFlow: lint の指摘と lint の欄の無い stdout は、flow が閉じた後に 1 回だけ差し戻し、残っても段を止めない（notices に出す）。lint は
 // 生成者の自己点検で、止める判断は verifier の flow の検査が持つ。差し戻しで flow が閉じなくなったら、差し戻しの前の版に戻して進む
 // （通常の差し戻しに入ると、直らないときに段が止まり、next_args の再実行も同じ差し戻しを通るので抜けられない）。
-async function frameFlow(label, lines, phaseTitle, { lint = false } = {}) {
+async function frameFlow(label, lines, phaseTitle, { lint = false, copy = {} } = {}) {
   const run = frameRun(lint)
   const prompt = (l) => {
     const [head, ...rest] = lines(l, run)
     // 仕様書を書かない run では、flow の要素は要求文書の要求になる。発生源の無い要素は doc_check が振らず NC_FLOW_NO_ORIGIN に回す（prd-and-spec.md §11.1）ので、描く範囲を絞らせる。
     return [head, !writesSpec() ? '作る文書は要求文書だけなので、flow-framer.md の「### 要求文書だけのラン」で描く。' : null, ...rest].filter(Boolean).join('\n\n')
   }
-  const read = (x) => ({ fc: flowCheckOf(x.flow_check), cc: conflictsCheckOf(x.conflicts_check), conflicts: x.conflicts_check, questions_check: x.questions_check, plan_check: x.plan_check })
+  const read = (x) => ({ fc: flowCheckOf(x.flow_check), cc: conflictsCheckOf(x.conflicts_check), conflicts: x.conflicts_check, questions_check: x.questions_check, plan_check: x.plan_check, survey_check: x.survey_check })
   const defectOf = (x) => {
     const { fc, cc } = read(x)
     return flowDefect(fc, 'flowFramer', `${W}/checks/flow.json`, reflector(running)) || (cc ? null : { count: Infinity, text: 'doc_check conflicts の stdout がありません' })
   }
   const lintCmd = cli('flow', '--lint')
-  const cmds = lint ? { flow_check: lintCmd } : undefined
+  const cmds = { ...(lint ? { flow_check: lintCmd } : {}), ...copy }
   const redo = (base) => (_, d, n) => {
     const l = reworkLabel(base, n)
     return once(l, 'flowFramer', `${prompt(l)}\n\n返した stdout が不合格だった: ${d.text}。直して返す。`, FLOW_SCHEMA, phaseTitle, cmds)
@@ -2201,30 +2234,21 @@ async function checkQuestions(stage, owner, r, phaseTitle, recheck) {
 // gatePassed: 回答済みのゲート（args.gates_answered）を通った段。聞くゲートを通ったのと同じく、回答待ちの問いを持って段を出てよい（exitViolation）。
 let gatePassed = null
 
-// collecting: 最初のゲートを開く前の、段 6 より前の段。問いを見つけた段ごとに止めると、後の段（初稿・監査）でしか見えない論点が次のゲートか
-// 次の run に回り、依頼者を止める回数と要求文書の改訂が、論点の見つかった段の数だけ増える（実測: 仕様書だけの run が初稿の前の 3 問で止まり、
-// 要求文書を改訂して起こし直した run が初稿の監査で 4 問目に止まった）。初稿の監査は全文書を読むので、最初のゲート（仕様書だけを書く run では
-// upstream_gap）は、その裁定の段 6 で開く。
-const collecting = () => running !== '6' && (specOnly() || gatesOpened() === 0)
-// carrying: 持ち越した問いを持って、最初のゲート（仕様書だけを書く run では upstream_gap）までの段を通っている。聞くゲートを通ったのと同じく、
-// 回答待ちの問いを持って段を出てよい（exitViolation）。
-const carrying = () => specOnly() || Boolean(state.deferred)
+// collecting: 仕様書だけを書く run の、段 6 より前の段。この run の問いは要求文書の抜けで、答えるには要求文書の改訂と run の起こし直しが要る。
+// 段ごとに止めると、後の段（初稿・監査）でしか見えない論点が次の run に回り、要求文書の改訂が論点の見つかった段の数だけ増える（実測: 仕様書だけの
+// run が初稿の前の 3 問で止まり、要求文書を改訂して起こし直した run が初稿の監査で 4 問目に止まった）ので、初稿の監査の裁定（段 6）まで持ち越して
+// upstream_gap でまとめて返す。ほかの run は持ち越さない: 答えを知らずに書いた初稿は、回答の後に書き直すことになる（最初のゲートは初稿の前）。
+const collecting = () => running !== '6' && specOnly()
+// carrying: 持ち越した問いを持って、upstream_gap までの段を通っている。聞くゲートを通ったのと同じく、回答待ちの問いを持って段を出てよい（exitViolation）。
+const carrying = () => specOnly()
 
 // needsAnswers: 開いた順に g1, g2, … と名乗る。resume も next_args の再開も同じ段を同じ順に通るので、同じ名前になる。
 // gates_answered のゲートを越えるのは、今の問いが聞いた問いと同じで、回答のファイルがそのすべてに答えているときだけ。
 // resume が保存された結果から外れると（pipeline の起動の順・追い出し・runtime の違い）run は live で走り直し、違う問いに古い回答を当てるか、
-// 段 1 の reset が消した回答の無いまま進む。onward は、問いを持ち越すとき（collecting）に進む段。持ち越した問いで書いた初稿は回答を
-// 知らないので、最初のゲートの後は 3a から入り、組み直した flow で書き直す（state.deferred）。
+// 段 1 の reset が消した回答の無いまま進む。onward は、問いを持ち越すとき（collecting）に進む段。
 async function needsAnswers(from, onward) {
-  if (onward && collecting()) {
-    if (!specOnly()) state.deferred = true
-    return onward
-  }
+  if (onward && collecting()) return onward
   if (specOnly()) return upstreamGap()
-  if (state.deferred) {
-    from = '3a'
-    delete state.deferred
-  }
   state.gates = gatesOpened() + 1
   const gate = `g${state.gates}`
   state.gate = gate
@@ -2369,8 +2393,9 @@ async function stage1() {
       .filter(Boolean)
       .join('\n\n')
   const defectOf = (x) => {
-    const pc = planCheckOf(x.plan_check)
+    const pc = planStdoutOf(x.plan_check)
     if (!pc) return { count: Infinity, text: 'doc_check plan の stdout が無いか、plan.json の units が形（id・空でない docs・depends_on）を満たしません' }
+    if (!purposeOk(pc.purpose)) return { count: Math.max(pc.findings, 1), text: `plan.json の purpose が形（mode は as-is / to-be / unset、subject は空でない文字列の配列）を満たしません（doc_check plan の指摘 ${pc.findings} 件。${W}/checks/plan.json）` }
     return pc.findings > 0 ? { count: pc.findings, text: `doc_check plan の指摘が ${pc.findings} 件あります（${W}/checks/plan.json）` } : null
   }
   const first = await once('intake', 'intake', prompt('intake'), INTAKE_SCHEMA, 'Intake')
@@ -2398,19 +2423,67 @@ async function stage1() {
   state.units = units
   state.plan_sha256 = pc.content_sha256
   state.covers = pc.covers
+  // 目的は事実の調査・段 3 の問い・writer の根拠を全部変えるので、決まらないまま段 2 に進まない。ゲートにしないのは、ゲートの機構（resolver の
+  // 問い・3a の反映）が flow と台帳を前提にしていて、段 1 の直後には重すぎるため。回答は input.md に足すので、同じ next_args では再開しない。
+  const purpose = purposeOf(pc)
+  if (purpose.mode === 'unset') {
+    return blocked(`依頼文から文書の目的（as-is: 今の実装を文書にする / to-be: あるべき形を書く）が決まりませんでした（現物: ${list(purpose.subject)}）。SKILL.md「## 中継」の purpose_unset の問いを文面を変えずに依頼者に出し、回答を input.md の末尾に足して S0 からやり直してください`, null, { stop_reason: 'purpose_unset' })
+  }
+  state.purpose = purpose
+  if (purpose.mode === 'as-is') {
+    const se = await surveySubject(purpose.subject)
+    if (se) return se
+  }
   return '2'
 }
 
+// surveySubject: as-is の現物の事実を subject の要素ごとに 1 体の surveyor に起票させる。並行にすると decisions.json の put と D- の採番が
+// ぶつかるので、順番に起動する。網羅（survey）は surveyor の自己申告だけで通さず、段 2 の flow-framer が subject 全体で独立に実行し直す。
+async function surveySubject(subject) {
+  for (const [i, path] of subject.entries()) {
+    const n = i + 1
+    const cmd = cli('survey', `--subject ${path}`)
+    const prompt = (label) =>
+      [
+        header('surveyor', '1', label),
+        `読む: ${path} の下のファイル（この呼び出しが受け持つのは subject の ${n} 番目の要素だけ）と ${W}/input.md、${W}/plan.json`,
+        `書く: put で \`--ledger decisions\`（source: fact の決定と surveyed の行）。返る前に \`${cmd}\` の指摘が無くなるまで直し、その stdout をそのまま survey_check に入れる。`,
+      ].join('\n\n')
+    const defectOf = (x) => {
+      const sc = parseStdout(x.survey_check)
+      if (!sc || !Number.isInteger(sc.findings) || canonicalText([].concat(sc.subject)) !== canonicalText([path])) return { count: Infinity, text: `\`${cmd}\` の stdout がありません` }
+      // 読むファイルが 0 個（SURVEY_NO_FILES）は subject の要素の誤りで、surveyor の書き込みでは消えないので差し戻さない。
+      if (sc.files === 0) return { count: sc.findings, stop: true, text: `subject の ${path} の下に読むファイルがありません（除外: ${canonicalText(sc.excluded ?? null)}。${W}/checks/survey.json）。intake が決めた subject か依頼文の現物のパスを確かめてください` }
+      return sc.findings > 0 ? { count: sc.findings, text: `doc_check survey の指摘が ${sc.findings} 件あります（${W}/checks/survey.json）` } : null
+    }
+    const label = `surveyor:1:${n}`
+    const first = await once(label, 'surveyor', prompt(label), SURVEY_SCHEMA, 'Intake', { survey_check: cmd })
+    const done = await rework(first, defectOf, (_, d, k) => {
+      const l = reworkLabel(`surveyor:1:${n}:rework`, k)
+      return once(l, 'surveyor', `${prompt(l)}\n\n返した stdout が不合格だった: ${d.text}。直して返す。`, SURVEY_SCHEMA, 'Intake', { survey_check: cmd })
+    }, MAX_CHECK_REWORK)
+    if (done.defect) return blocked(`surveyor（subject の ${n} 番目 ${path}）の出力が検査を通りません: ${done.defect.text}`, '1')
+  }
+  return null
+}
+
 async function stage2() {
+  const purpose = state.purpose
+  const asIs = purpose.mode === 'as-is'
+  const SURVEY_ALL = cli('survey', `--subject ${purpose.subject.join(',')}`)
   const planSha = state.plan_sha256
   delete state.plan_sha256
+  // 段 2 の後に目的を読むのは段 9 の食い違いの一覧だけなので、それが要る run（to-be で現物がある）の subject だけを運ぶ（next_args の上限）。
+  delete state.purpose
+  if (purpose.mode === 'to-be' && purpose.subject.length) state.drift_subject = purpose.subject
   const got = await frameFlow('flow-framer', (label, run) => [
     header('flowFramer', '2', label),
     `読む: ${W}/input.md、${W}/decisions.json、${W}/precedent.json、${W}/open.json`,
     existingNote(),
     run,
     `続けて \`${cli('plan')}\` を実行し、stdout を加工せずに plan_check に入れる。`,
-  ], 'Flow', { lint: true })
+    asIs ? `続けて \`${SURVEY_ALL}\` を実行し、stdout を加工せずに survey_check に入れる（段 1 の現物の網羅を独立に確かめる）。` : '',
+  ], 'Flow', { lint: true, copy: asIs ? { survey_check: SURVEY_ALL } : {} })
   if (got.error) return blocked(`初稿を始めません（writer には flow を直す手段が無い）: ${got.error}`, got.rerun === false ? null : '2')
   // plan_check を intake の申告だけにすると、検査の後に書き換えた plan.json が通る。別の agent が実行した stdout と照合する。
   const pc = planCheckOf(got.plan_check)
@@ -2418,11 +2491,22 @@ async function stage2() {
   // covers・units も intake の写した stdout だけから入るので、同じ照合に含める（specOnly・writesSpec が読む）。
   const coversMoved = canonicalText(pc.covers) !== canonicalText(state.covers)
   const unitsMoved = canonicalText(unitsOf(pc)) !== canonicalText(state.units)
-  if (pc.content_sha256 !== planSha || pc.findings > 0 || coversMoved || unitsMoved) {
+  const purposeMoved = canonicalText(purposeOf(pc)) !== canonicalText(purpose)
+  if (pc.content_sha256 !== planSha || pc.findings > 0 || coversMoved || unitsMoved || purposeMoved) {
     if (pc.content_sha256 !== planSha) noteIntegrity(`flow-framer が検査した plan.json（${pc.content_sha256}）が、intake が検査した版（${planSha}）と違う`)
     else if (coversMoved) noteIntegrity(`flow-framer が返した plan の covers が、intake が返した covers と違う（${canonicalText(pc.covers)} / ${canonicalText(state.covers)}）`)
     else if (unitsMoved) noteIntegrity(`flow-framer が返した plan の units が、intake が返した units と違う（${canonicalText(unitsOf(pc))} / ${canonicalText(state.units)}）`)
+    else if (purposeMoved) noteIntegrity(`flow-framer が返した plan の purpose が、intake が返した purpose と違う（${canonicalText(purposeOf(pc))} / ${canonicalText(purpose)}）`)
     return blocked(`plan.json が intake の検査を通った版ではありません（doc_check plan の指摘 ${pc.findings} 件。${W}/checks/plan.json）`, '1')
+  }
+  // 段 1 の surveyor の 0 件は自己申告なので、別の agent が subject 全体で実行した survey と照合する（decisions.json は段 1 の後は誰も書かない）。
+  if (asIs) {
+    const sc = parseStdout(got.survey_check)
+    if (!sc || !Number.isInteger(sc.findings) || canonicalText(sc.subject) !== canonicalText(purpose.subject)) return blocked(`flow-framer が \`${SURVEY_ALL}\` の stdout を返しませんでした`, '2')
+    if (sc.findings > 0) {
+      noteIntegrity(`段 1 の surveyor が 0 件で返した現物の網羅に、段 2 の flow-framer の survey が ${sc.findings} 件の指摘を返した`)
+      return blocked(`現物の網羅が段 1 の surveyor の申告と合いません（doc_check survey の指摘 ${sc.findings} 件。${W}/checks/survey.json）`, '1')
+    }
   }
   framed = { open_ids: got.fc.open_ids, pair_keys: got.cc.pair_keys }
   return '3'
@@ -2472,7 +2556,7 @@ async function stage3() {
           .join('\n')
       : null,
     verifyExtra:
-      'あわせて検証する: decisions.json の source が default / precedent の決定と kind が invariant の決定すべて。これらの D- も pass / fail に入れる（open も組も 0 件でも省かない。intake の既定が残るため）。',
+      'あわせて検証する: decisions.json の source が default / precedent / fact の決定と kind が invariant の決定すべて（fact は evidence の行で言える以上を value に書いていないか）。これらの D- も pass / fail に入れる（open も組も 0 件でも省かない。intake の既定と surveyor の事実が残るため）。',
     allowQuestions: ASKS[3](),
   })
   if (res.error) return blocked(res.error, res.rerun === false ? null : '3')
@@ -2575,7 +2659,7 @@ async function stage3b() {
 
 const writerLabel = (unit, mode) => `writer:${unit.id}:${mode}`
 
-// waitingNote: 持ち越した回答待ちの問い（collecting）。writer が決めると依頼者の判断の置き換えになり、監査役が「決まっていない」と指摘すると
+// waitingNote: 持ち越した回答待ちの問い（仕様書だけを書く run の collecting）。writer が決めると依頼者の判断の置き換えになり、監査役が「決まっていない」と指摘すると
 // 同じ論点の問いがもう 1 つ立つ。
 const WAITING_DO = { writer: '本文で決めず、TBD にも起票しない', auditor: '決まっていないことを指摘にしない', resolver: '同じ論点か、候補が互いを縛る論点を別の問いにしない' }
 function waitingNote(role) {
@@ -2592,7 +2676,7 @@ function writerPrompt(unit, mode, extra) {
     deps.length ? `依存先の単位の文書（読むだけ）: ${deps.map((k) => `${W}/${k.replace('/', '-')}.md`).join('、')}` : '',
     existingNote(),
     waitingNote('writer'),
-    `doc_check の内部ループ: \`${cli('doc', `--doc <キー> --lint --open-tbd "${openTbdOf(state).join(',')}"`)}\`（findings と lint の両方を直す。3 回まで）。最後に \`${cli('tree-digest', '--doc <キー>')}\` の digest を返す。`,
+    `doc_check の内部ループ: \`${cli('doc', `--doc <キー> --lint --open-tbd "${openTbdOf(state).join(',')}"`)}\`（findings と lint の両方を直す。3 回まで）。続けて書いた項目ごとに契約の「着手できるかの表」を自分に当て、直せないものは TBD にする。最後に \`${cli('tree-digest', '--doc <キー>')}\` の digest を返す。`,
     extra || '',
   ]
     .filter(Boolean)
@@ -2716,13 +2800,9 @@ function recordFindings(plan, results) {
 
 async function stage5() {
   state.pass = 1
-  // 最初のゲートの後に書き直した初稿の監査は、持ち越した問いのまま書いた初稿の監査の経路と項目の役を引き継がない（項目は書き直しで別物になる）。
-  // 回の番号は前の監査の続きにする。同じ回の番号で監査すると指摘の ID が前の監査の指摘と重なり、その指摘を閉じた裁定が新しい指摘も閉じたことに
-  // なって（unruled）、新しい指摘が段 6 に届かない。
-  const round = state.audit ? state.audit.n + 1 : 1
+  // 初稿の監査は run に 1 回（最初のゲートは初稿の前なので、初稿を書き直して監査し直す経路は無い）。
+  const round = 1
   const base = `audited-${round}`
-  delete state.item_routes
-  delete state.roles_by_item
   // 組み直しの印は初稿の前の 3a だけが読む。この先の next_args に運ぶと、読まれない値が字数を使う。
   delete state.reframed
   // existing は段 4 を通らず、この run の裁定をまだどの writer にも渡していない。
@@ -3060,8 +3140,23 @@ async function finalHold(blocking, newTbd, stopReason, why, stage) {
   return blocked(`${why}。blocking が ${blocking} 件残りました（尽きた項目: ${byRoute('exhausted')} / 経路を変えた項目: ${byRoute('rerouted')}）${flowLeft}${noDrafts}`, null, report)
 }
 
-// stage9: 事後報告は resolutions からの導出物なので、生成する役を起動しない。report.md は司令塔が doc_check report で作る。
+// stage9: 事後報告そのものは resolutions からの導出物なので、生成する役を起動しない。report.md は司令塔が doc_check report で作る。
+// 実装との食い違いの一覧（drift.json）だけは現物を読む surveyor の生成物で、report はそれを載せる。to-be で現物（subject）がある run に限り、
+// 文書が収束した後（done の直前）に起動する。blocked で終わる run は文書が確定していないので照らさない（finalHold は段 9 に来ない）。
 async function stage9() {
+  const subject = state.drift_subject
+  if (subject) {
+    const label = 'surveyor:9-drift'
+    const cmd = cli('drift')
+    const prompt = [
+      header('surveyor', '9（実装との食い違い）', label),
+      `読む: 書いた文書 ${auditDocs().map((k) => `${W}/${k.replace('/', '-')}.md`).join('、')} と、現物 ${list(subject)}`,
+      `書く: put で \`--ledger drift\`（surveyor.md の「段 9」）。文書の本文は変えない。最後に \`${cmd}\` の stdout をそのまま drift_check に入れて返す。`,
+    ].join('\n\n')
+    const x = await once(label, 'surveyor', prompt, DRIFT_SCHEMA, 'Report', { drift_check: cmd })
+    const dc = parseStdout(x.drift_check)
+    if (!dc || !Number.isInteger(dc.drift)) return blocked(`${label} が \`${cmd}\` の stdout を返しませんでした`, '9')
+  }
   return finish('done', { report_path: `${W}/report.md`, tree_digest: state.tree_digest, docs: auditDocs(), fixed_docs: FIXED_KEYS })
 }
 
@@ -3164,8 +3259,8 @@ let outcome = null
 let ranKind = null
 while (outcome === null) {
   // 段の境界で返すので、next_args は次の段から始める（budget の止まりと同じ。段を出た run の台帳は戻さない）。
-  if (BOUNDARY === 'kind' && ranKind && STAGE_KIND[next] && STAGE_KIND[next] !== ranKind) {
-    outcome = finish('continue', { reason: `段の種類の区切り（boundary: kind）: 段 ${next} は ${STAGE_KIND[next]} の段なので、この run（${ranKind}）では始めません。next_args で段 ${next} から続ける`, next_args: nextArgs(next), next_kind: STAGE_KIND[next] })
+  if (BOUNDARY === 'kind' && ranKind && kindOf(next) && kindOf(next) !== ranKind) {
+    outcome = finish('continue', { reason: `段の種類の区切り（boundary: kind）: 段 ${next} は ${kindOf(next)} の段なので、この run（${ranKind}）では始めません。next_args で段 ${next} から続ける`, next_args: nextArgs(next), next_kind: kindOf(next) })
     break
   }
   // 段の境界で止めるので、next_args は次の段から始める（その段の token を決める前。段を出た run の台帳は戻さない）。
@@ -3186,7 +3281,7 @@ while (outcome === null) {
     phase(PHASE_OF[next])
     r = next !== FROM ? null : ENTRY_CHECK ? await enterFromDisk(FROM) : restorePending ? await restoreEntry(FROM) : null
     if (!r) r = await STAGE_FNS[next]()
-    if (STAGE_KIND[next]) ranKind = STAGE_KIND[next]
+    if (kindOf(next)) ranKind = kindOf(next)
   } catch (e) {
     if (scriptDefect) r = null
     else if (e && e.budgetStop) r = blocked(e.message, running, { stop_reason: 'budget' })

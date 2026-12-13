@@ -471,14 +471,22 @@ def flow_mode_codes():
     """doc_check flow（wsFlow）が組み合わせる検査の関数が出しうる符号。関数名は wsFlow の list の行から取る。"""
     src = DOC_CHECK.read_text(encoding="utf-8")
     body = src[src.index("function wsFlow(") :]
-    line = re.search(r"const list = \[(.*)\]\n", body).group(1)
+    line = re.search(r"const list = \[(.*?)\n?\s*\]\n", body, re.S).group(1)
     names = re.findall(r"\.\.\.(\w+)\(", line)
     assert len(names) >= 4, names
-    codes = set()
-    for name in names:
+    # 検査の関数が呼ぶ下請けの関数（出典の検査など、要素と機械の行で共有するもの）の符号も flow モードが出す。
+    defined = set(re.findall(r"^function (\w+)\(", src, re.M))
+    codes, seen = set(), set()
+    while names:
+        name = names.pop()
+        if name in seen:
+            continue
+        seen.add(name)
         start = src.index(f"function {name}(")
         end = src.index("\n}\n", start)
-        codes |= set(re.findall(r"'(FLOW_[A-Z_]+)'", src[start:end]))
+        body = src[start:end]
+        codes |= set(re.findall(r"'((?:FLOW|MACHINE)_[A-Z_]+)'", body))
+        names += [n for n in re.findall(r"\b(\w+)\(", body) if n in defined and n != name]
     return codes
 
 
@@ -516,7 +524,9 @@ class FlowFixers(unittest.TestCase):
             els["F-004"]["cases"][0].pop("source")
             els["F-002"]["effect"] = "destructive"
         table = value("FIXERS_BY_CODE")
-        self.assertEqual(set(self._flow_codes(strip)), {k for k, v in table.items() if "resolver" not in v["fixers"]})
+        # 機械の行の flow-framer 専用の符号（MACHINE_NOSOURCE・MACHINE_MISSING・MACHINE_DOC）は fixture に機械が無いのでここでは出ない。
+        # それらの直し手は test_draft_precision の Machines が見る。
+        self.assertEqual(set(self._flow_codes(strip)), {k for k, v in table.items() if "resolver" not in v["fixers"] and k.startswith("FLOW_")})
 
     def test_欠けたマスは出典が決まらなくてもcaseを足せばflow_framer専用の符号だけが残る(self):
         def gap(els):

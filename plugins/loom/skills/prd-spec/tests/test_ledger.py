@@ -127,7 +127,7 @@ class StageTransaction(_Workspace):
 
     def test_tokenの無いputとdelは何も書かずに止まる(self):
         before = self._files()
-        for mode in (("put", "--ledger", "decisions"), ("del", "--ledger", "decisions", "--ids", "D-003")):
+        for mode in (("put", "--ledger", "decisions"), ("del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-003")):
             with self.subTest(mode=mode[0]):
                 r = subprocess.run(["node", str(DOC_CHECK), *mode, "--workspace", str(self.ws)], input=json.dumps({"decisions": [{"id": "D-003", "value": "x"}]}),
                                    capture_output=True, text=True)
@@ -221,7 +221,7 @@ class StageTransaction(_Workspace):
                 r = _run(self.ws, "put", "--ledger", "decisions", "--token", old, stdin={"decisions": [{"id": "D-003", "value": "遅れた書き込み"}]})
                 self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertIn("t3r1", r.stderr)
-                r = _run(self.ws, "del", "--ledger", "decisions", "--ids", "D-003", "--token", old)
+                r = _run(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-003", "--token", old)
                 self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(self._files(), written)
         self.assertEqual(sorted(p.name for p in (self.ws / "tx").iterdir()), ["t3r1"])
@@ -395,7 +395,7 @@ class Idempotent(_Workspace):
         stamp = _stamp(p)
         el = json.loads(p.read_text())["decisions"][0]
         self.assertEqual(_ok(self.ws, "put", "--ledger", "decisions", stdin={"decisions": [el]})["unchanged"], ["D-001"])
-        self.assertEqual(_ok(self.ws, "del", "--ledger", "decisions", "--ids", "D-404")["unchanged"], ["D-404"])
+        self.assertEqual(_ok(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-404")["unchanged"], ["D-404"])
         self.assertEqual(_stamp(p), stamp)
 
     def test_台帳ファイルが無い_del_は何も作らない(self):
@@ -406,15 +406,15 @@ class Idempotent(_Workspace):
 
     def test_同じ_ID_の_put_はその位置で置き換える(self):
         out = _ok(self.ws, "put", "--ledger", "decisions", stdin={"decisions": [{"id": "D-001", "value": "承認は人間が 2 人で行う"}]})
-        self.assertEqual((out["added"], out["replaced"], out["count"]), ([], ["D-001"], {"decisions": 3}))
+        self.assertEqual((out["added"], out["replaced"], out["count"]), ([], ["D-001"], {"decisions": 3, "surveyed": 0}))
         ids = [d["id"] for d in json.loads((self.ws / "decisions.json").read_text())["decisions"]]
         self.assertEqual(ids, ["D-001", "D-002", "D-003"])
 
     def test_同じ入力の_del_は_2_回目に何も変えない(self):
-        first = _ok(self.ws, "del", "--ledger", "decisions", "--ids", "D-002,D-404")
+        first = _ok(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-002,D-404")
         self.assertEqual((first["removed"], first["unchanged"]), (["D-002"], ["D-404"]))
         after_first = (self.ws / "decisions.json").read_bytes()
-        second = _ok(self.ws, "del", "--ledger", "decisions", "--ids", "D-002,D-404")
+        second = _ok(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-002,D-404")
         self.assertEqual((second["removed"], second["unchanged"]), ([], ["D-002", "D-404"]))
         self.assertEqual((self.ws / "decisions.json").read_bytes(), after_first)
 
@@ -508,6 +508,12 @@ class Canonical(_Workspace):
     def test_台帳の欄でない最上位のキーは止まる(self):
         _ok(self.ws, "put", "--ledger", "resolutions", stdin={"resolutions": []})
         self._unchanged_after("resolutions.json", "put", "--ledger", "resolutions", stdin={"sha256": "x"})
+
+    def test_配列の無い保存済みの裁定の台帳へのputは止まらない(self):
+        # put は保存済みの台帳に無い配列を補わないので、配列の無い resolutions.json に配列を送らない put でも同じ論点の照合が落ちない。
+        (self.ws / "resolutions.json").write_text("{}\n", encoding="utf-8")
+        out = _ok(self.ws, "put", "--ledger", "resolutions", stdin={})
+        self.assertEqual(out["count"], {"resolutions": 0})
 
     def test_形の外の_resolution_の_ID_は何も書かない(self):
         _ok(self.ws, "put", "--ledger", "resolutions", stdin={"resolutions": [{"id": "RS-001"}]})
@@ -1372,6 +1378,7 @@ class ContractExamplesUseLedgerFields(unittest.TestCase):
         ledgers = _exported("Object.fromEntries(Object.entries(m.LEDGERS).map(([k, v]) => [k, { lists: v.lists, scalars: Object.keys(v.scalars), fields: v.fields }]))")
         text = CONTRACTS.read_text(encoding="utf-8")
         flow_sec = text[text.index("\n## flow.json の形\n"):]
+        machine_sec = text[text.index("\n## flow.json の機械\n"):]
         examples = {
             "decisions": _json_after(text, "**decisions.json**"),
             "resolutions": _json_after(text, "**resolutions.json**"),
@@ -1379,7 +1386,9 @@ class ContractExamplesUseLedgerFields(unittest.TestCase):
             "open": json.loads(re.search(r"\*\*open\.json\*\*\n\n```json\n(.*?)\n```", text, re.S).group(1)),
             "routes": _json_after(text, "**routes.json**"),
             "meta": _json_after(text, "**meta.json**"),
-            "flow": json.loads(re.search(r"```json\n(.*?)\n```", flow_sec, re.S).group(1)),
+            # 状態機械の配列は flow.json の別の節に例を置く（writer と grounding には機械の節だけを配る）。
+            "flow": {**json.loads(re.search(r"```json\n(.*?)\n```", flow_sec, re.S).group(1)), **json.loads(re.search(r"```json\n(.*?)\n```", machine_sec, re.S).group(1))},
+            "drift": _json_after(text, "**drift.json**"),
         }
         self.assertEqual(set(examples), set(ledgers))
         for name, ex in examples.items():
