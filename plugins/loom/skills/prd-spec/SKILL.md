@@ -42,7 +42,7 @@ workspace を用意し、保存することだけである。** 決定・問い�
 
 ## 流れ
 
-`/loom:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数 `MAX_GATES` の内で開く）と、段 1 で文書の目的が依頼文から決まらなかったとき（`purpose_unset`。「## 中継」）だけである。問いが 0 件で目的が決まれば 1 回で終わる。ただし args の `boundary` を `kind` にすると、作る段と監査の段の境界でも `continue` で返る（`references/workflow-io.md` §1）。
+`/loom:prd-spec-run` が 1 本で走り、止まるのは依頼者の入力を待つ地点（ゲート。価値の問いが出たとき、聞ける回数（`MAX_GATES`。改稿の輪を出た blocked から続けるたびに増える）の内で開く）と、段 1 で文書の目的が依頼文から決まらなかったとき（`purpose_unset`。「## 中継」）だけである。問いが 0 件で目的が決まれば 1 回で終わる。ただし args の `boundary` を `kind` にすると、作る段と監査の段の境界でも `continue` で返る（`references/workflow-io.md` §1）。
 
 | 段 | 何をするか |
 |---|---|
@@ -52,7 +52,7 @@ workspace を用意し、保存することだけである。** 決定・問い�
 | 3a・3b | ゲートの回答を当てて flow と状態機械を組み直す。回答の反映で出た問い（差し戻しで問いに戻したものを含む）と、組み直した flow から出た問いを 1 回にまとめて聞く。問いが残らなければ初稿へ進む |
 | 4〜5 | 初稿を書き（writer）、implementer・grounding・cross-doc で 1 回監査する |
 | 6・3a' | 決定が要る指摘を裁定する。価値の問いはどのパスでも聞き、回答を当ててから改稿する。答えたか保持規則にした論点の再発は聞き直さない |
-| 7〜8 | 改稿し、変えた範囲だけを監査する。blocking が 0 になるか進展が止まるまで回す（上限は `MAX_AUDIT_PASSES`。残れば blocked） |
+| 7〜8 | 改稿し、変えた範囲だけを監査する。blocking が 0 になるか進展が止まるまで回す（上限は `MAX_AUDIT_PASSES`、続けるたびに同じ数を足す。残れば blocked） |
 | 9 | to-be で現物が名指しされていれば、surveyor が subject の要素ごとに 1 体ずつ、文書と実装の食い違いを一覧にする。司令塔が事後報告を導出し、照合して保存する |
 
 段ごとの入出力、返り値の読み方、再実行は `references/workflow-io.md` を正とする。
@@ -75,7 +75,7 @@ workspace を用意し、保存することだけである。** 決定・問い�
    依頼者が言っていないことが入力の顔をして全員に届く。
 4. **既存文書**（`existing`・`expand` の対象の文書と、保存先にあって INDEX に載せる他の文書。entry を問わない）は `node [SKILL_DIR]/scripts/doc_check.mjs place --workspace <W> --doc <kind>/<topic> --source <元のパス>`
    で W に置き、`existing_docs` に `{ key: "<kind>/<topic>", source: "<元のパス>", fixed }` で並べる。place は文書と、その隣の
-   開いている TBD の写し（`.md` を `.tbd.json` に替えたファイル。`references/traceability.md` §4）をまとめて逐語で写す。手で写さない
+   開いている TBD の写し（`.md` を `.tbd.json` に替えたファイル。`references/traceability.md` §4）と監査の台帳（`.audit.json`）をまとめて逐語で写す。手で写さない
    （写しを置き忘れると、その TBD を誰も知らないまま保存の 3 が写しを上書きするか消す）。`expand` の要求文書と、保存先にある他の文書は `fixed: true` に
    する（固定の文書は別のランで承認されたもので、ここで書き換えるとその承認を迂回する）。meta は書かない。段 1 の入口の `doc_check reset` が
    W を S0 の直後に戻すときに、`existing_docs` の `fixed` と写しから書く。`existing_docs` に無い文書はその reset が消す
@@ -117,6 +117,8 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
   `node [SKILL_DIR]/scripts/doc_check.mjs report --workspace <W> --drafts "<返り値の hold_drafts をカンマで>"` で導出して
   そのまま見せ、止まった理由（`stop_reason`）、返り値の `holds` と `hold_drafts`、残った blocking（`remaining_blocking`・`carried_blocking`・`doc_blocking`）を
   並べて見せる（意味は `references/workflow-io.md` §3）。blocked のまま保存しない。
+  `continue_ids` があれば、その hold の保持規則を見せ、決めたいものがあるかを聞く。決めた hold は `<ID>: <決定>`、決めない hold は `<ID>:` の行として
+  `answers_path` に**逐語で**書き、`next_args` を変えずに渡して呼び直す（改稿と監査が続く）。どれも決めないなら呼び直さない。
   `stop_reason` が `upstream_gap` なら、固定の要求文書に答えが見つからなかった価値の論点が出ている（初稿の監査の裁定までに出た論点がまとめて載る）。問いとして聞かずに、
   `node [SKILL_DIR]/scripts/doc_check.mjs questions --ids <question_ids をカンマで> --workspace <W>` で導出した `questions_path` の本文をそのまま見せ、
   要求文書の改訂（`entry: existing`）を先に走らせてから仕様書を起こし直すことを伝える。
@@ -141,6 +143,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
 
 - **Codex runner は毎回 `next_args` で起動する。** source が返す `resumable` は native 用の hint であり、Codex での resume 可否の判定には使わない。回答を answers に逐語で書き、返った `next_args` を変えずに同じ名前へ渡す。`gates_answered` は足さず、runDir は新規にする。native `resumeFromRunId` と runner checkpoint は使わない。`next_args` が無ければ原因を直すまで再起動しない。以下の resume の規則は native のみに適用する。
 
+- **`continue_ids` があれば `next_args` で続ける。** 改稿の輪を出た blocked の続きは resume しない（`resumable` は false）。上の `blocked` のとおり回答を書き、`next_args` を変えずに渡す。
 - **同じセッションの中では resume する。** 返り値の `resumable` が true なら、返った run の `runId` を `resumeFromRunId` に渡し、
   args はその run を起動した args を変えずに渡す。needs_answers の後は、返り値の `gate` をキーに、同じ返り値の `question_ids` を
   そのまま `gates_answered` に足す（前の resume で足したゲートも残す）:
@@ -177,6 +180,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
 3. **文書**: `W/<kind>-<topic>.md` を保存先へ写す。`new`・`expand` の保存先は既定で `docs/requirements/<topic>.md`・
    `docs/specifications/<topic>.md`、`existing` は `existing_docs[].source`（元の場所。別の場所に写すと、改訂が
    新規の文書に化けて元の文書が古いまま残る）。INDEX の `--req-dir`・`--spec-dir` も保存先に合わせる。`fixed` の文書は写さない。meta は写さない（根拠は W と commit に残る）。
+   文書の隣に `W/<kind>-<topic>.audit.json`（監査の台帳）があれば、写した先の `.md` を `.audit.json` に替えたパスへ逐語で写す（次のランが、指摘の無かった項目を読み直さずに済む）。
    文書を写したら、2 の出力の `open_tbd_files` にその文書があれば `path` のファイルを、写した先の `.md` を `.tbd.json` に替えたパスへ逐語で写し、
    `open_tbd_clear` にあれば同じパスのファイルを消す（開いている TBD の正本。`references/traceability.md` §4。消さないと、閉じた TBD が
    次のランの「未解決」に戻る）。下の衝突で写さなかった文書の写しには触れない。
@@ -186,9 +190,9 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
    `node [SKILL_DIR]/scripts/doc_check.mjs formal-model --workspace <W> --doc specifications/<topic>`
    を実行し、出力の `formal_models[].files`（`W/formal/<topic>/` の TLA+ モデル・TLC 設定・README・有界モデル検査 `check.test.mjs`）を
    保存先の `tests/formal/<topic>/` 配下へ逐語で写す。これにより、仕様書とともに多層防御（Layer 2 状態遷移モデル検査）のモデルが成果物として納品され、`node --test tests/formal/<topic>/check.test.mjs` で即座に機械検証できる。
-5. **事後報告**: 1 で導出した `W/report.md` をそのまま見せる。方法論として決めたこと・既にある回答の当てはめ・現物で決めたこと・保持規則・Issue の文案・上位文書の改訂の文案と、to-be で現物があった run では実装との食い違いの一覧（surveyor が段 9 で `drift.json` に書いたもの）がそこにある。
+5. **事後報告**: 1 で導出した `W/report.md` をそのまま見せる。方法論として決めたこと・依頼文と回答から決めたこと・現物で決めたこと・保持規則・Issue の文案・上位文書の改訂の文案と、to-be で現物があった run では実装との食い違いの一覧（surveyor が段 9 で `drift.json` に書いたもの）がそこにある。
    依頼者はここで覆せる。返り値の `open_tbd` が 1 件以上なら「完成しました」と言わず、「あと N 個決まれば着手
-   できます」と件数と ID を示す。`integrity`・`notices`・`missed`・`undeclared` が空でなければ、その行をそのまま添える（`undeclared` は writer が申告せずに変えた項目で、追加の監査は済んでいるが、申告漏れがあった事実は依頼者に見えるようにする）。
+   できます」と件数と ID を示す。`integrity`・`notices`・`missed`・`undeclared` が空でなければ、その行をそのまま添える（`undeclared` は writer が申告せずに変えた項目で、監査は済んでいるが、申告漏れがあった事実は依頼者に見えるようにする）。
    `integrity` は sha256・digest の照合で食い違った事実、`notices` は照合ではない所見（監査の時点で W に所有表に無いファイルがあった、分量の目安を超えたファイルがあった、など）である。
 6. **Issue**: `report.md` の Issue の文案は、依頼者の承認を得てから `gh issue create` で起票し、番号を報告する。
    文案は書き換えない。

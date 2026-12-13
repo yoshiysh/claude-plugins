@@ -2011,7 +2011,7 @@ const LINT_TEXT = {
 }
 // LINT_TEXT_END
 
-const WS_MODES = ['plan', 'survey', 'drift', 'flow', 'conflicts', 'doc', 'snapshot', 'diff', 'tree-digest', 'index', 'put', 'del', 'backup', 'restore', 'stash', 'unstash', 'reset', 'place', 'questions', 'answers', 'sha', 'report', 'get', 'view', 'describe', 'contract', 'formal-model']
+const WS_MODES = ['plan', 'survey', 'drift', 'flow', 'conflicts', 'doc', 'snapshot', 'diff', 'tree-digest', 'index', 'put', 'del', 'backup', 'restore', 'stash', 'unstash', 'reset', 'place', 'coverage', 'questions', 'answers', 'sha', 'report', 'get', 'view', 'describe', 'contract', 'formal-model']
 const DOC_FILE = /^(requirements|specifications)-(.+)\.md$/
 const DOC_PREFIX = /^(requirements|specifications)-/
 // CARRY_FILE: 保存した文書の開いている TBD の正本（保存先では文書の .md を .tbd.json に替えたファイル）を place が W に置いた写し。
@@ -2021,6 +2021,13 @@ const carryPathOf = (docPath) => docPath.replace(/\.md$/, CARRY_SUFFIX)
 const CARRY_FILE = new RegExp(`^(requirements|specifications)-(.+)${CARRY_SUFFIX.replace(/\./g, '\\.')}$`)
 const docFileOf = (key) => ledgerOf('meta').file(key).replace(/\.meta\.json$/, '.md')
 const carryFileOf = (key) => carryPathOf(docFileOf(key))
+// AUDIT_FILE: 監査の台帳（項目 × 観点の、見た版の digest・round・指摘の ID）。書き手は coverage --record だけ。meta に入れないのは、meta が
+// snapshot の <文書>§(meta) の digest に入り、記録するたびに監査の対象が変わるため。保存先では文書の .md を .audit.json に替えたファイルで、
+// .tbd.json と同じく place が W に写し、reset が残す文書の「見た・指摘なし」の行だけを残す。
+const AUDIT_SUFFIX = '.audit.json'
+const auditPathOf = (docPath) => docPath.replace(/\.md$/, AUDIT_SUFFIX)
+const AUDIT_FILE = new RegExp(`^(requirements|specifications)-(.+)${AUDIT_SUFFIX.replace(/\./g, '\\.')}$`)
+const auditFileOf = (key) => auditPathOf(docFileOf(key))
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 class DigestMismatch extends Error {}
@@ -2125,8 +2132,9 @@ const LEDGERS = {
         {
           by: (r) => (r.ruling === undefined ? '（ruling なし）' : r.ruling === 'question' ? `question（answer ${r.answer === undefined ? 'なし' : 'あり'}）` : r.ruling),
           rows: {
-            'question（answer なし）': { must: ['question', 'options'], never: ['answer', 'value', 'hold'] },
-            'question（answer あり）': { must: ['question', 'options', 'value'], never: ['hold'] },
+            // targets: 回答の当たった問いが触れるもの（conflicts の answer の組の材料）。無いと回答が決定や別の回答と食い違っても組にならない。
+            'question（answer なし）': { must: ['question', 'options', 'targets'], never: ['answer', 'value', 'hold'] },
+            'question（answer あり）': { must: ['question', 'options', 'value', 'targets'], never: ['hold'] },
             hold: { must: ['hold'], never: ['question', 'options', 'answer', 'value'] },
             precedent: OTHER_RULING,
             internal: OTHER_RULING,
@@ -2484,8 +2492,8 @@ function txBegin(ws, token, file) {
 }
 
 const txLedgerFile = (name) => Object.keys(LEDGERS).some((n) => n !== 'meta' && ledgerOf(n).file() === name) || META_FILE.test(name)
-// txFile: 控えを取ってよいファイル（台帳と、backup が取る文書の本文）。
-const txFile = (name) => txLedgerFile(name) || /^(requirements|specifications)-[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(name)
+// txFile: 控えを取ってよいファイル（台帳と、backup が取る文書の本文と、coverage --record が書く監査の台帳）。
+const txFile = (name) => txLedgerFile(name) || /^(requirements|specifications)-[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(name) || AUDIT_FILE.test(name)
 
 // backup: writer は文書の本文を Edit で書き、doc_check を通らないので、put のように書き込みの前に控えを取れない。writer を起動する前に、
 // 段の token で本文の控えを取る（無い文書は無い印）。blocked の後の同じ段の再実行の入口の restore が、台帳と一緒に本文を段に入った時点へ戻す。
@@ -2600,14 +2608,27 @@ function wsReset(ws, opts) {
   const carried = Object.fromEntries(keep.map((key) => [key, carriedTbd(ws, key)]).filter(([, tbd]) => tbd))
   const metas = keep.filter((key) => fixed.includes(key) || carried[key]).map((key) => ledgerOf('meta').file(key))
   const carries = keep.map(carryFileOf)
+  const audits = keep.map(auditFileOf)
+  // 残す文書の台帳の形は、何かを消す前に確かめる（形の合わない台帳で止まると、消した後の W が S0 の直後でも前のままでもなくなる）。
+  const keptLedgers = audits.map((file) => [path.join(ws, file), readAuditFile(path.join(ws, file))])
   const removes = RESET_REMOVES
   // checks/ の中の入口（reset 自身の出力）は消したものに数えない。数えると、流し直した reset が同じ W に戻らない。
   const ownEntry = (n) => n === 'checks' && fs.existsSync(path.join(ws, n)) && fs.readdirSync(path.join(ws, n)).every((f) => `checks/${f}` === ENTRY_FILE)
   const removed = fs
     .readdirSync(ws)
-    .filter((n) => (txLedgerFile(n) && !metas.includes(n)) || (removes.includes(n) && !ownEntry(n)) || (DOC_FILE.test(n) && !docs.includes(n)) || (CARRY_FILE.test(n) && !carries.includes(n)))
+    .filter((n) => (txLedgerFile(n) && !metas.includes(n)) || (removes.includes(n) && !ownEntry(n)) || (DOC_FILE.test(n) && !docs.includes(n)) || (CARRY_FILE.test(n) && !carries.includes(n)) || (AUDIT_FILE.test(n) && !audits.includes(n)))
     .sort()
   for (const n of removed) fs.rmSync(path.join(ws, n), { recursive: true, force: true })
+  // 残す文書の台帳は「見た・指摘なし」の行だけを残す。指摘のある行を残すと、findings/ を消した新しい run がその指摘を数え直さない。
+  for (const [p, ledger] of keptLedgers) {
+    if (!ledger) continue
+    const rows = Object.fromEntries(
+      Object.entries(ledger.rows)
+        .map(([k, roles]) => [k, Object.fromEntries(Object.entries(roles).filter(([, row]) => row.findings.length === 0))])
+        .filter(([, roles]) => Object.keys(roles).length)
+    )
+    writeAtomic([p, ledgerText({ rows })])
+  }
   fs.rmSync(path.join(ws, ENTRY_FILE), { force: true })
   for (const key of keep.filter((k) => fixed.includes(k) || carried[k])) {
     const meta = { ...emptyLedger(ledgerOf('meta')), ...(fixed.includes(key) ? { fixed: true } : {}), ...(carried[key] ? { tbd: carried[key] } : {}) }
@@ -2722,7 +2743,7 @@ function graphCheck(docs, ledgers, flow, impact) {
 // GRAPH_CODES: prd-graph check が返す種別（文面は WORKSPACE_TEXT）。crates/prd-graph/src/checks.rs の Finding.code と一致させる。
 const GRAPH_CODES = ['DECISION_UNAPPLIED', 'ABBREV_ID', 'DOC_FLOW_TABLE', 'GLOSSARY_BACKREF', 'HOLD_PROPAGATION', 'FIELD_SPELLING']
 
-// place: S0 が既存文書を W に置く。文書と、その隣の開いている TBD の写しを 1 回でまとめて逐語で写す（写しを別の手順にすると置き忘れが起き、
+// place: S0 が既存文書を W に置く。文書と、その隣の開いている TBD の写しと監査の台帳を 1 回でまとめて逐語で写す（写しを別の手順にすると置き忘れが起き、
 // 次の保存で写しの無い文書として正本を上書きするか消す）。隣に写しが無ければ、前に置いた W の写しを消す。
 function wsPlace(ws, opts) {
   if (opts.doc.length !== 1 || !opts.source) throw new Error('place には --doc <requirements|specifications>/<topic> と --source <元の文書のパス> が要ります')
@@ -2735,10 +2756,16 @@ function wsPlace(ws, opts) {
   const carrySource = carryPathOf(source)
   const hasCarry = fs.existsSync(carrySource)
   if (hasCarry && !carryShapeOk(readJsonFile(carrySource))) throw new Error(`${carrySource} の形が ${CARRY_SHAPE} ではありません（何も置いていません）`)
+  const audit = auditFileOf(key)
+  const auditSource = auditPathOf(source)
+  const hasAudit = fs.existsSync(auditSource)
+  if (hasAudit) readAuditFile(auditSource)
   fs.copyFileSync(source, path.join(ws, doc))
   if (hasCarry) fs.copyFileSync(carrySource, path.join(ws, carry))
   else fs.rmSync(path.join(ws, carry), { force: true })
-  return { placed: key, doc, carry: hasCarry ? carry : null }
+  if (hasAudit) fs.copyFileSync(auditSource, path.join(ws, audit))
+  else fs.rmSync(path.join(ws, audit), { force: true })
+  return { placed: key, doc, carry: hasCarry ? carry : null, audit: hasAudit ? audit : null }
 }
 
 // tbdItemOk: meta の tbd の要素の形。put（storedRejects）と写しの読み手（reset・place）が同じ判定を使う。put が緩いと、監査を通った meta から
@@ -2860,10 +2887,11 @@ function evidenceRejects(id, evidence) {
   return bad
 }
 
-// flowRefRejects: 候補の flow_refs が指す要素の実在。無い要素を指す候補は、回答を当てる resolver が変える要素を辿れない。
+// flowRefRejects: 候補の flow_refs が指す要素か状態機械の遷移（T-）の実在。無いものを指す候補は、回答を当てる resolver が変える要素を辿れない。
 function flowRefRejects(ws, resolutions) {
   const [elementsOf, elementKey] = Object.entries(ledgerOf('flow').lists)[0]
-  const els = new Set(listOf(readLedger(ws, 'flow'), elementsOf).map((el) => el && String(el[elementKey])))
+  const flow = readLedger(ws, 'flow')
+  const els = new Set([...listOf(flow, elementsOf).map((el) => el && String(el[elementKey])), ...listOf(flow, 'transitions').map((t) => t && String(t[LEDGERS.flow.lists.transitions]))])
   const bad = []
   for (const r of resolutions) {
     for (const [i, o] of (Array.isArray(r.options) ? r.options : []).entries()) {
@@ -3002,17 +3030,18 @@ function answerHolds(ws, resolutions) {
   return [...new Map(out.map((x) => [canonicalJson(x), x])).values()].sort((a, b) => (a.id + a.file + a.from < b.id + b.file + b.from ? -1 : 1))
 }
 
-// answeredByRejects: answered_by は依頼者の既にある回答を別の論点に当てる裁定で、その回答の行（answerCites）を evidence に引く。引かないと
-// verifier が当てた回答を照合できず、依頼者が決めていない値が回答の顔で入る。合格した問いの回答を当てるときも、その問いの answer の行を引く。
+// answeredByRejects: answered_by は依頼者の言葉（依頼文の目標・回答）で値が決まる論点の裁定で、その行（回答のファイルの行か input.md の行）を
+// evidence に引く。引かないと verifier が決めた出典を照合できず、依頼者が決めていない値が依頼者の顔で入る。合格した問いの回答を当てるときも、その問いの answer の行を引く。
 // 回答待ちの問いを answered_by に変えない: 候補の選択として返されると検証を飛ばして回答済みになり、依頼者が答えていない値が根拠になる。
 // その問いに既にある回答を当てるなら、問いのまま answer と value を put する（resolver.md の「回答の反映」）。
+const requestCites = (ws, r) => (Array.isArray(r.evidence) ? r.evidence : []).filter((e) => e && typeof e.file === 'string' && answersRel(ws, e.file) === 'input.md')
 function answeredByRejects(ws, cur, next, body) {
   const touched = new Set((body.resolutions || []).map((r) => r && r.id))
-  const cites = (r) => answerCites(ws, r).length > 0
+  const cites = (r) => answerCites(ws, r).length + requestCites(ws, r).length > 0
   const waiting = new Set((cur.resolutions || []).filter((r) => r && r.ruling === 'question' && r.answer == null).map((r) => r.id))
   const mine = (next.resolutions || []).filter((r) => r && touched.has(r.id) && r.ruling === 'answered_by')
   return [
-    ...mine.filter((r) => !(r.about && r.about.domain !== undefined) && !cites(r)).map((r) => `resolutions ${r.id}: answered_by の evidence に回答のファイル（所有表の answers/ の下）の行がありません`),
+    ...mine.filter((r) => !(r.about && r.about.domain !== undefined) && !cites(r)).map((r) => `resolutions ${r.id}: answered_by の evidence に依頼者の言葉の行（回答のファイル（所有表の answers/ の下）か input.md）がありません`),
     ...mine.filter((r) => waiting.has(r.id)).map((r) => `resolutions ${r.id}: 回答待ちの問いは answered_by にできません（その問いに回答を当てるなら、question のまま answer と value を put する）`),
   ]
 }
@@ -3417,13 +3446,54 @@ function wsAnswers(ws, opts) {
   return { file: opts.file, exists, ids, missing: ids.filter((id) => !heads.has(id)), free }
 }
 
+// followUpRejects: 候補の follow_up（その候補を選ぶと新しく決める論点の先読み）。続きの問いを次のゲートに回さず、同じゲートで聞くか候補の文で
+// 決めておくため。settled はその候補の decision_text と description の両方に逐語で入る（依頼者に見せる文と、回答で入る値の両方で決まる）。
+// asked は、照合の束（asked。同じゲートで聞く問い）にある問いか、決まった（回答待ちの question でない）resolution。後で decidable・組の
+// 裁定・変換で決まった問いを指していても、続きの論点はもう決まっているので、照らす時点によらず合格にする。無い ID と、束に無い回答待ちの
+// 問い（後から別のゲートで聞くことになる）は落とす。
+const FOLLOW_UP_SHAPE = '{ issue, settled } か { issue, asked }'
+// waitingQuestion: 回答待ちの問い（ruling が question で answer が無く、supersedes で覆されていない）。follow_up の照合と束の両方がこれを使う。
+const waitingQuestion = (r, dead) => Boolean(r) && r.ruling === 'question' && r.answer == null && !dead.has(String(r.id))
+// askedText: questions.md の follow_up の asked の行。指す問いが束にあれば聞く、保留なら保留、ほかは決まった（照合を通った後に回答待ちから外れた）。
+const askedText = (f, asked, byId) => (asked.includes(f.asked) ? `${f.asked} で聞く` : (byId.get(f.asked) || {}).ruling === 'hold' ? `${f.asked} は保留` : `${f.asked} で決めた`)
+function followUpRejects(id, options, asked, byId, dead) {
+  const bad = []
+  for (const [i, o] of options.entries()) {
+    const where = `${id}: options[${i}].follow_up`
+    if (!Array.isArray(o.follow_up)) {
+      bad.push(`${where} がありません（続きの論点が無ければ []）`)
+      continue
+    }
+    for (const [j, f] of o.follow_up.entries()) {
+      const at = `${where}[${j}]`
+      const has = (k) => f && typeof f[k] === 'string' && f[k].trim() !== ''
+      if (!f || typeof f !== 'object' || Array.isArray(f) || Object.keys(f).some((k) => !['issue', 'settled', 'asked'].includes(k)) || !has('issue') || has('settled') === has('asked')) {
+        bad.push(`${at}: ${FOLLOW_UP_SHAPE} の形ではありません（issue と、settled か asked のどちらか 1 つ）`)
+      } else if (has('settled') && !(String(o.decision_text || '').includes(f.settled) && String(o.description || '').includes(f.settled))) {
+        bad.push(`${at}: settled ${JSON.stringify(f.settled)} が候補の decision_text と description の両方に逐語でありません`)
+      } else if (has('asked')) {
+        const r = byId.get(f.asked)
+        const waiting = waitingQuestion(r, dead)
+        if (f.asked === id || !r || (waiting && !asked.includes(f.asked))) bad.push(`${at}: asked ${f.asked} は同じゲートで聞く問いでも決まった resolution でもありません`)
+      }
+    }
+  }
+  return bad
+}
+
 function wsQuestions(ws, opts) {
   if (!opts.ids || !opts.ids.length) throw new LedgerRejected('questions には --ids RS-… が要ります')
   const [listName, key] = Object.entries(ledgerOf('resolutions').lists)[0]
   const byId = new Map(listOf(readLedger(ws, 'resolutions'), listName).map((r) => [r[key], r]))
   const bad = []
   const qs = []
-  for (const id of [...new Set(opts.ids)]) {
+  const asked = [...new Set(opts.ids)]
+  // sameGate: follow_up の asked が挙げてよい回答待ちの問い（照合の束）。--check はその呼び出しの ids とその時点の回答待ちの問い（後で同じ
+  // ゲートに並ぶ）、導出はゲートの ids だけ。
+  const dead = supersededIds(readLedger(ws, 'resolutions'))
+  const waiting = opts.check ? [...byId.values()].filter((r) => waitingQuestion(r, dead)).map((r) => String(r[key])) : []
+  const sameGate = [...new Set([...asked, ...waiting])]
+  for (const id of asked) {
     const r = byId.get(id)
     const q = r && r.question
     const options = r && Array.isArray(r.options) ? r.options : []
@@ -3435,11 +3505,15 @@ function wsQuestions(ws, opts) {
     else if (options.length < QUESTION_OPTIONS.min || options.length > QUESTION_OPTIONS.max) bad.push(`${id}: 候補が ${options.length} 個です（${QUESTION_OPTIONS.min}〜${QUESTION_OPTIONS.max} 個）`)
     else if (options.some((o) => !o || typeof o.label !== 'string' || typeof o.description !== 'string' || typeof o.flow_effect !== 'string')) bad.push(`${id}: 候補に label・description・flow_effect の無いものがあります`)
     else if (refBad.length) bad.push(`${id}: ${refBad.join(' / ')}`)
-    else qs.push({ id, q, options })
+    else {
+      const followBad = followUpRejects(id, options, sameGate, byId, dead)
+      if (followBad.length) bad.push(followBad.join(' / '))
+      else qs.push({ id, q, options })
+    }
   }
   if (opts.check) {
     if (bad.length) process.stderr.write(`${bad.join('\n')}\n`)
-    return { check: true, ids: [...new Set(opts.ids)], questions: qs.length, findings: bad.length, bad_ids: bad.map((b) => b.split(':')[0]), bad }
+    return { check: true, ids: asked, questions: qs.length, findings: bad.length, bad_ids: bad.map((b) => b.split(':')[0]), bad }
   }
   if (bad.length) throw new LedgerRejected(`問いを導出できません（何も書いていません）:\n${bad.join('\n')}`)
   const md = qs
@@ -3450,7 +3524,7 @@ function wsQuestions(ws, opts) {
       '',
       `依頼文で探したところ: ${q.searched}`,
       '',
-      ...options.map((o) => `- **${o.label}**: ${o.description}（選ばれたら: ${o.flow_effect}）`),
+      ...options.map((o) => `- **${o.label}**: ${o.description}（選ばれたら: ${o.flow_effect}）${o.follow_up.length ? `（続けて決まること: ${o.follow_up.map((f) => `${f.issue} → ${f.settled !== undefined ? `「${f.settled}」` : askedText(f, sameGate, byId)}`).join(' / ')}）` : ''}`),
       '',
     ])
     .join('\n')
@@ -3501,9 +3575,9 @@ function wsReport(ws, opts) {
     '',
     ...(method.length ? method.map((r) => `- ${r.id}: ${r.value ?? ''}（${r.why ?? ''}）`) : ['0 件。']),
     '',
-    '## 既にある回答の当てはめ',
+    '## 依頼文と回答から決めたこと（覆せる）',
     '',
-    ...(answeredBy.length ? answeredBy.map((r) => `- ${r.id}: ${r.value ?? ''}（${r.why ?? ''}。回答: ${cited(r)}）`) : ['0 件。']),
+    ...(answeredBy.length ? answeredBy.map((r) => `- ${r.id}: ${r.value ?? ''}（${r.why ?? ''}。出典: ${cited(r)}）`) : ['0 件。']),
     '',
     '## 現物で決めたこと',
     '',
@@ -4170,7 +4244,7 @@ function wsFlow(ws, opts) {
     open_only: openOnly,
     stale_refs: staleRefs,
     open_ids: [...openIds].sort(),
-    pair_keys: pairKeysOf(conflictPairs(readLedger(ws, 'decisions'), flow, readLedger(ws, 'open')).pairs),
+    pair_keys: pairKeysOf(conflictPairs(readLedger(ws, 'decisions'), flow, readLedger(ws, 'open'), readLedger(ws, 'resolutions')).pairs),
     ...(opts.lint ? lintResult(ws, 'flow.lint.json', flowLintCompact(flow, new Set(unverified), decisionIdsOf(ws), superseded)) : {}),
   }
 }
@@ -4266,7 +4340,10 @@ function machineCompact(flow, plan, refs) {
 // 組の探索を resolver の生成に任せると探索の量に上限が無くなるので、ここで閉集合にして resolver には
 // 判定だけをさせる。target の無い決定は組を作れないので untargeted として件数とともに返す（見ていないものを宣言する）。
 // conflictPairs: flow の stdout も同じ組を出す（verifier と flow-check が、組を申告した生成者と別に数える）。
-function conflictPairs(decisions, flow, open) {
+// answer の組: 片側は依頼者の回答が当たった問い、他側はほかの回答が当たった問いと決定（事実を含む。覆されたものは除く）。触れるものは、問いは
+// targets と選んだ候補（decision_text が value）の flow_refs、決定は targets で、要素の id か label に当たる語はその要素として照らす。組の裁定・
+// answered_by・ほかの裁定はどちらの側にも入れない: 組を裁定した resolution が側に入ると、裁定するたびに新しい組ができて輪が閉じない。
+function conflictPairs(decisions, flow, open, resolutions) {
   const ds = listOf(decisions, 'decisions')
     .filter((x) => x && x.id)
     .map((x) => ({ id: String(x.id), fact: x.source === FACT, targets: [...new Set((Array.isArray(x.targets) ? x.targets : []).map((t) => String(t).trim()).filter(Boolean))] }))
@@ -4284,6 +4361,7 @@ function conflictPairs(decisions, flow, open) {
       if (shared.length) pairs.push({ kind: 'decision-flow', a: ds[i].id, b: String(el.id), targets: shared.sort() })
     }
   }
+  pairs.push(...answerPairs(ds, els, listOf(resolutions, 'resolutions')))
   const paired = new Set(pairs.map((p) => `${p.a}|${p.b}`))
   const openIds = invariantOpenIds(open)
   const selfSourced = []
@@ -4300,6 +4378,31 @@ function conflictPairs(decisions, flow, open) {
   return { ds, pairs, selfSourced }
 }
 
+// answerPairs: 回答が当たった問いと、触れるものが重なる回答・決定の組。組の裁定（about が pair。回答が当たった question も）と answered_by は
+// どちらの側にも入れない（入れると裁定のたびに組が増え、組の裁定の輪が閉じない）。
+function answerPairs(ds, els, rows) {
+  const dead = supersededIds({ resolutions: rows })
+  const asElement = new Map(els.flatMap((el) => [[String(el.id), String(el.id)], ...(String(el.label || '').trim() ? [[String(el.label).trim(), String(el.id)]] : [])]))
+  const touched = (terms) => new Set(terms.map((t) => String(t).trim()).filter(Boolean).map((t) => asElement.get(t) || t))
+  const answered = rows
+    .filter((r) => r && r.id && r.ruling === 'question' && r.answer != null && !dead.has(String(r.id)) && !(r.about && r.about.pair != null))
+    .map((r) => {
+      const chosen = (Array.isArray(r.options) ? r.options : []).find((o) => o && o.decision_text === r.value)
+      return { id: String(r.id), touch: touched([...(Array.isArray(r.targets) ? r.targets : []), ...(chosen && Array.isArray(chosen.flow_refs) ? chosen.flow_refs : [])]) }
+    })
+  const others = [...answered, ...ds.filter((d) => !dead.has(d.id)).map((d) => ({ id: d.id, touch: touched(d.targets) }))]
+  const out = new Map()
+  for (const a of answered) {
+    for (const b of others) {
+      if (b.id === a.id) continue
+      const shared = [...a.touch].filter((t) => b.touch.has(t)).sort()
+      const [x, y] = [a.id, b.id].sort()
+      if (shared.length && !out.has(`${x}|${y}`)) out.set(`${x}|${y}`, { kind: 'answer', a: x, b: y, targets: shared })
+    }
+  }
+  return [...out.values()]
+}
+
 const sourcedDecisions = (el) => {
   const cases = el.type === 'decision' && Array.isArray(el.cases) ? el.cases : []
   return new Set([...decisionRefs(el.source), ...cases.flatMap((c) => decisionRefs(c && c.source))])
@@ -4312,7 +4415,7 @@ function wsConflicts(ws) {
   const decisions = readLedger(ws, 'decisions')
   if (decisions === null) throw new Error(`${ledgerOf('decisions').file()} がありません`)
   const flow = readLedger(ws, 'flow')
-  const { ds, pairs, selfSourced } = conflictPairs(decisions, flow, readLedger(ws, 'open'))
+  const { ds, pairs, selfSourced } = conflictPairs(decisions, flow, readLedger(ws, 'open'), readLedger(ws, 'resolutions'))
   const untargeted = ds.filter((x) => !x.targets.length).map((x) => x.id).sort()
   const body = { pairs, untargeted, self_sourced: selfSourced, flow_checked: flow !== null }
   const digest = digestOf(body)
@@ -4321,6 +4424,7 @@ function wsConflicts(ws) {
     decision_pairs: pairs.filter((p) => p.kind === 'decision-decision').length,
     flow_pairs: pairs.filter((p) => p.kind === 'decision-flow').length,
     constraint_pairs: pairs.filter((p) => p.kind === 'constrained-by').length,
+    answer_pairs: pairs.filter((p) => p.kind === 'answer').length,
     untargeted: untargeted.length,
     self_sourced: selfSourced.length,
     flow_checked: flow !== null,
@@ -4765,7 +4869,7 @@ function planDocFiles(ws) {
   const plan = readJsonFile(path.join(ws, 'plan.json'))
   if (plan === null) throw new Error('plan.json がありません。置いてよい文書のファイル名が決まらないので、stray を判定できません')
   const keys = listOf(plan, 'docs').map((d) => d && d.key)
-  return new Set(keys.flatMap((k) => [docFileOf(k), ledgerOf('meta').file(k), carryFileOf(k)]))
+  return new Set(keys.flatMap((k) => [docFileOf(k), ledgerOf('meta').file(k), carryFileOf(k), auditFileOf(k)]))
 }
 
 function strayFiles(ws, live) {
@@ -4891,6 +4995,172 @@ function wsTreeDigest(ws, opts) {
   const selected = selectDocs(Object.keys(items), opts.doc)
   const subset = Object.fromEntries(selected.map((k) => [k, items[k]]))
   return { digest: digestOf(subset), docs: selected.length, items: selected.reduce((n, k) => n + Object.keys(items[k]).length, 0), ...treeFindings(ws, wsDocs, opts.live, 'tree-digest') }
+}
+
+// ---------------------------------------------------------------- 監査の台帳（coverage）
+// 監査の 1 回は「項目 × 観点」の台帳を埋めきるまでで、digest が変わった（項目, 観点）と読み直す指摘の（項目, 観点）だけを読み直す。
+// 項目は snapshot の項目キーのうち TBD の ID と <文書>§(meta) を除いたもの。crossDoc は文書ごとの全体の行（境界の抜け・依頼に照らした欠落・
+// 必須の欠け）も持つ。監査役が読んだ項目は返り値の checked_items（と指摘のある項目）だけから記録する（申告を本当に読んだかは確かめられない）。
+const AUDIT_ROLES = { im: 'implementer', gr: 'grounding', cd: 'crossDoc' }
+const WHOLE_ITEM = '§(全体)'
+// FINDINGS_NAME: findings のファイル名 r<n>-<役の印>[c<k>]-<文書の fileKey か all> の正本（prd-spec.js の findingsName はその写しで、
+// tests が全役・全 tag で照らす）。指摘の ID はその後に -<3 桁>。
+const FINDINGS_NAME = /^r(\d+)-(im|gr|cd)(?:c\d+)?-(.+)$/
+const fileKeyOf = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '__')
+const AUDIT_ROW = (row) => row && typeof row === 'object' && typeof row.digest === 'string' && Number.isInteger(row.round) && row.round >= 1 && Array.isArray(row.findings) && row.findings.every((f) => typeof f === 'string')
+
+function readAuditFile(file) {
+  const data = readJsonFile(file)
+  if (data === null) return null
+  const ok = data && typeof data === 'object' && data.rows && typeof data.rows === 'object' && !Array.isArray(data.rows) &&
+    Object.values(data.rows).every((roles) => roles && typeof roles === 'object' && Object.entries(roles).every(([role, row]) => Object.values(AUDIT_ROLES).includes(role) && AUDIT_ROW(row)))
+  if (!ok) throw new LedgerRejected(`${file} の形が { rows: { <項目キー>: { <implementer|grounding|crossDoc>: { digest, round, findings } } } } ではありません（何も書いていません）`)
+  return data
+}
+
+// auditDigests: 監査の対象の文書（plan.json の units の docs のうち固定でないもの）の項目ごとの監査 digest。材料は、項目の本文の区間と自身の trace
+// （snapshot の項目 digest）／trace が ID で引く決定・裁定・flow の要素・状態機械の行の中身とその ID の verdict／本文が名指す他の項目（1 hop）の
+// 項目 digest。grounding の役の行は、それに input.md の中身を足す（依頼が変われば、根拠に照らす役は全項目を読み直す。implementer・crossDoc の
+// 項目は足さない）。全体の行は、全文書の項目キーの集合・plan.json・input.md・answers/ の全ファイルの中身。
+function auditDigests(ws) {
+  const plan = readJsonFile(path.join(ws, 'plan.json'))
+  if (plan === null) throw new Error('plan.json がありません。監査の対象の文書が決まらないので、台帳の空きを数えられません')
+  const fixed = new Set(listOf(plan, 'docs').filter((d) => d && d.fixed === true).map((d) => String(d.key)))
+  const keys = [...new Set(planUnitDocs(plan))].filter((k) => !fixed.has(k)).sort()
+  const wsDocs = workspaceDocs(ws)
+  const missing = keys.filter((k) => !wsDocs.some((d) => d.key === k))
+  if (missing.length) throw new Error(`監査の対象の文書が W にありません: ${missing.join(', ')}`)
+  const snap = snapshotOf(wsDocs)
+  const flat = Object.assign({}, ...Object.values(snap))
+  const rowsOf = (list, key, value) => listOf(value, list).filter((x) => x && x[key] != null).map((x) => [String(x[key]), x])
+  const flow = readLedger(ws, 'flow')
+  const grounds = new Map([
+    ...rowsOf('decisions', 'id', readLedger(ws, 'decisions')),
+    ...rowsOf('resolutions', 'id', readLedger(ws, 'resolutions')),
+    ...rowsOf('elements', 'id', flow),
+    ...rowsOf('transitions', 'id', flow),
+    ...rowsOf('machines', 'id', flow),
+  ])
+  const verdicts = new Map(rowsOf('items', 'id', readLedger(ws, 'verifications')).map(([id, it]) => [id, it.verdict ?? null]))
+  const items = {}
+  for (const d of wsDocs.filter((x) => keys.includes(x.key))) {
+    const trace = d.meta && Array.isArray(d.meta.trace) ? d.meta.trace : []
+    const texts = new Map()
+    for (const sec of itemSections(d.markdown, d.kind)) {
+      const key = sec.id && sec.key === sec.id ? sec.key : `${d.key}${sec.key}`
+      texts.set(key, [...(texts.get(key) || []), sec.text])
+    }
+    const own = {}
+    for (const key of Object.keys(snap[d.key])) {
+      if (new RegExp(`^${TBD_ID_IN_TEXT.source}$`).test(key) || key === `${d.key}§(meta)`) continue
+      const refs = uniqSorted(trace.filter((t) => t && t.item_id === key && t.ref != null).map((t) => String(t.ref)))
+      const hops = idsIn((texts.get(key) || []).join('\n'), key)
+      own[key] = digestOf({
+        item: snap[d.key][key],
+        grounds: refs.map((ref) => ({ ref, row: grounds.get(ref) ?? null, verdict: verdicts.get(ref) ?? null })),
+        hops: hops.map((id) => [id, flat[id] ?? null]),
+      })
+    }
+    items[d.key] = own
+  }
+  const answersDir = path.join(ws, 'answers')
+  const answers = fs.existsSync(answersDir) ? Object.fromEntries(fs.readdirSync(answersDir).filter((n) => fs.statSync(path.join(answersDir, n)).isFile()).sort().map((n) => [n, fs.readFileSync(path.join(answersDir, n), 'utf8')])) : {}
+  const read = (n) => (fs.existsSync(path.join(ws, n)) ? fs.readFileSync(path.join(ws, n), 'utf8') : null)
+  const whole = digestOf({ keys: Object.values(items).flatMap((x) => Object.keys(x)).sort(), plan: read('plan.json'), input: read('input.md'), answers })
+  return { keys, items, whole, input: digestOf(read('input.md')), tree: digestOf(snap) }
+}
+const uniqSorted = (xs) => [...new Set(xs)].sort()
+
+// rereadRows: --reread の指摘を（役, 項目）に戻す。findings に無い ID は止めずに missing に返す（stdout の unknown。script は integrity に
+// 記録して止める。例外にすると flow-check の stdout が無くなり、同じ所で回り続ける）。
+function rereadRows(ws, ids) {
+  const rows = []
+  const missing = []
+  for (const id of ids || []) {
+    const m = /^(.+)-\d+$/.exec(id)
+    const name = m && FINDINGS_NAME.exec(m[1]) ? m[1] : null
+    const data = name ? readJsonFile(path.join(ws, 'findings', `${name}.json`)) : null
+    const f = data && Array.isArray(data.findings) ? data.findings.find((x) => x && x.id === id) : null
+    if (!f || typeof f.item_id !== 'string') missing.push(id)
+    else rows.push({ role: AUDIT_ROLES[FINDINGS_NAME.exec(name)[2]], item: f.item_id })
+  }
+  return { rows, missing }
+}
+
+function wsCoverage(ws, opts) {
+  const n = Number(opts.round)
+  if (!Number.isInteger(n) || n < 1) throw new LedgerRejected(`coverage には --round <1 以上の整数> が要ります: ${opts.round}`)
+  if (opts.record && !(opts.files || []).length) throw new LedgerRejected('coverage --record には --files <findings のファイル名,…> が要ります（この試行の監査役が書いたファイルだけを挙げる）')
+  const token = opts.record ? txToken(opts, 'coverage --record') : null
+  const cur = auditDigests(ws)
+  const docOfItem = new Map(Object.entries(cur.items).flatMap(([doc, xs]) => Object.keys(xs).map((k) => [k, doc])))
+  const wholeKey = (doc) => `${doc}${WHOLE_ITEM}`
+  for (const doc of cur.keys) docOfItem.set(wholeKey(doc), doc)
+  const digestNow = (key, role) => {
+    if (key.endsWith(WHOLE_ITEM)) return cur.whole
+    const item = cur.items[docOfItem.get(key)][key]
+    return role === 'grounding' ? digestOf({ item, input: cur.input }) : item
+  }
+  const ledgers = Object.fromEntries(cur.keys.map((doc) => [doc, readAuditFile(path.join(ws, auditFileOf(doc))) || { rows: {} }]))
+  const { rows: reread, missing: unknownReread } = rereadRows(ws, opts.reread)
+  const unrecorded = []
+  const unknown = [...unknownReread]
+  if (opts.record) {
+    const touched = new Set()
+    const seen = new Map()
+    for (const given of uniqSorted(opts.files)) {
+      const name = path.basename(given).replace(/\.json$/, '')
+      const m = FINDINGS_NAME.exec(name)
+      const data = m ? readJsonFile(path.join(ws, 'findings', `${name}.json`)) : null
+      if (!m || !data || !Array.isArray(data.checked_items) || Number(m[1]) !== n) {
+        unrecorded.push(given)
+        continue
+      }
+      const role = AUDIT_ROLES[m[2]]
+      const doc = role === 'crossDoc' ? null : cur.keys.find((k) => fileKeyOf(k) === m[3])
+      const allowed = (key) => docOfItem.has(key) && (role === 'crossDoc' || (doc && docOfItem.get(key) === doc && !key.endsWith(WHOLE_ITEM)))
+      const findings = (Array.isArray(data.findings) ? data.findings : []).filter((f) => f && typeof f.item_id === 'string')
+      for (const key of uniqSorted([...data.checked_items.map(String), ...findings.map((f) => f.item_id)])) {
+        if (!allowed(key)) {
+          unknown.push(key)
+          continue
+        }
+        const k = `${key}\u0000${role}`
+        seen.set(k, uniqSorted([...(seen.get(k) || []), ...findings.filter((f) => f.item_id === key && typeof f.id === 'string').map((f) => f.id)]))
+      }
+    }
+    for (const [k, ids] of seen) {
+      const [key, role] = k.split('\u0000')
+      const doc = docOfItem.get(key)
+      // 同じ round・同じ digest の行は、同じ監査の渡し直し（台帳の空きの再割り当て）なので指摘を足し合わせる。指摘を消すのは、次の round の
+      // 読み直しの記録だけ（round か digest が違えば置き換える）。
+      const prev = (ledgers[doc].rows[key] || {})[role]
+      const same = prev && prev.round === n && prev.digest === digestNow(key, role)
+      ledgers[doc].rows[key] = { ...(ledgers[doc].rows[key] || {}), [role]: { digest: digestNow(key, role), round: n, findings: same ? uniqSorted([...prev.findings, ...ids]) : ids } }
+      touched.add(doc)
+    }
+    for (const doc of [...touched].sort()) {
+      const file = auditFileOf(doc)
+      txBegin(ws, token, file)
+      writeAtomic([path.join(ws, file), ledgerText(ledgers[doc])])
+    }
+  }
+  const stale = (key, role) => {
+    const row = (ledgers[docOfItem.get(key)].rows[key] || {})[role]
+    return !row || row.digest !== digestNow(key, role) || (row.round < n && reread.some((x) => x.item === key && x.role === role))
+  }
+  const gaps = { implementer: {}, grounding: {}, crossDoc: [] }
+  for (const doc of cur.keys) {
+    for (const role of ['implementer', 'grounding']) {
+      const xs = Object.keys(cur.items[doc]).filter((key) => stale(key, role)).sort()
+      if (xs.length) gaps[role][doc] = xs
+    }
+    gaps.crossDoc.push(...[...Object.keys(cur.items[doc]), wholeKey(doc)].filter((key) => stale(key, 'crossDoc')))
+  }
+  gaps.crossDoc.sort()
+  const gapCount = Object.values(gaps.implementer).flat().length + Object.values(gaps.grounding).flat().length + gaps.crossDoc.length
+  const out = { round: n, recorded: Boolean(opts.record), gaps, gap_count: gapCount, unrecorded: uniqSorted(unrecorded), unknown: uniqSorted(unknown), tree_digest: cur.tree }
+  return { ...out, path: writeCheck(ws, 'coverage.json', out) }
 }
 
 // index: INDEX は本体の写しなので、手で書くと必ず本体と drift する。司令塔はこの
@@ -5305,6 +5575,10 @@ function parseWorkspaceArgs(argv) {
     else if (a === '--input') o.input = take()
     else if (a === '--sweep') o.sweep = true
     else if (a === '--keep') o.keep = take().split(',').map((s) => s.trim()).filter(Boolean)
+    else if (a === '--round') o.round = take()
+    else if (a === '--reread') o.reread = take().split(',').map((s) => s.trim()).filter(Boolean)
+    else if (a === '--files') o.files = take().split(',').map((s) => s.trim()).filter(Boolean)
+    else if (a === '--record') o.record = true
     else throw new Error(`不明な引数です: ${a}`)
   }
   return o
@@ -5335,6 +5609,7 @@ function runWorkspace(mode, argv) {
   if (mode === 'restore') return wsRestore(ws, opts)
   if (mode === 'reset') return wsReset(ws, opts)
   if (mode === 'place') return wsPlace(ws, opts)
+  if (mode === 'coverage') return wsCoverage(ws, opts)
   if (mode === 'questions') return wsQuestions(ws, opts)
   if (mode === 'answers') return wsAnswers(ws, opts)
   if (mode === 'sha') return wsSha(ws, opts)
@@ -5416,6 +5691,9 @@ export {
   STDOUT_BUDGET,
   WS_MODES,
   CONTRACT_SECTIONS,
+  FINDINGS_NAME,
+  AUDIT_ROLES,
+  fileKeyOf,
   COMMON_SECTIONS,
   CONTRACT_BUDGET,
   CONTRACT_PARTS,

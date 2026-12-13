@@ -62,6 +62,11 @@ const MAX_SETTLE_ROUNDS = 3
 // 最初のゲートは初稿の前に開くので、監査の 1 回目の問いとはまとまらず、上限に 1 回早く達しうる（仕様書だけを書く run は collecting で
 // 段 6 まで持ち越す）。答えを当てた段から出る続きの問いも同じ上限から引くので、問いと回答の連鎖はここで必ず終わる。
 const MAX_GATES = 2 + MAX_AUDIT_PASSES
+// 改稿の輪を出た blocked から依頼者の決定を足して続けるたびに（cont_n。続きの途中は cont）、パスは MAX_AUDIT_PASSES、ゲートは 2（続きのゲート
+// 自身と、その回答の反映で出る続きの問いの 1 回）を足す。続けるかは依頼者が決め、決定の無い続きはパスを足さずに止まるので、上限は続きごとに有限である。
+const contCount = (st) => ((st && st.cont_n) || 0) + (st && st.cont ? 1 : 0)
+const passLimit = (st) => MAX_AUDIT_PASSES * (1 + ((st && st.cont_n) || 0))
+const gateLimit = (st) => MAX_GATES + 2 * contCount(st)
 
 const ENTRIES = ['new', 'existing', 'expand']
 const STAGES = ['1', '2', '3', '3a', '3b', '4', '5', '6', "3a'", '7', '8', '9']
@@ -484,40 +489,13 @@ function settledFlowFindings(pendingFindings, state, before, recurring) {
   return uniq((pendingFindings || []).filter((f) => f && toFlow(f) && closed.has(f.id)).map((f) => f.id))
 }
 
-function rolesByItem(history, findings, role) {
-  const out = JSON.parse(JSON.stringify(history || {}))
-  for (const f of findings || []) {
-    if (!f || !f.item_id) continue
-    out[f.item_id] = uniq([...(out[f.item_id] || []), role])
-  }
-  return out
-}
-
-// scopedAuditPlan: grounding は新しく入った規範文を見るので、変えた文書すべてに起動する。先頭を指名するのは、
-// 改稿の後は必ず 1 体以上起動し、木全体の diff の照合が飛ばないため。
-function scopedAuditPlan(changes, roles) {
-  const plan = []
-  const docs = Object.keys(changes || {}).sort()
-  let crossItems = []
-  for (const doc of docs) {
-    const items = uniq(changes[doc])
-    plan.push({ role: 'grounding', doc, items })
-    const im = items.filter((i) => (roles[i] || []).includes('implementer'))
-    if (im.length) plan.push({ role: 'implementer', doc, items: im })
-    crossItems = crossItems.concat(items.filter((i) => (roles[i] || []).includes('crossDoc')))
-  }
-  if (crossItems.length) plan.push({ role: 'crossDoc', doc: 'all', items: uniq(crossItems) })
-  if (plan.length) plan[0].designated = true
-  return plan
-}
-
-// undeclaredChanges: 生成した側だけに検証の範囲を決めさせないため、申告に無い項目には監査を追加で起動する。
+// undeclaredChanges: 生成した側の申告に無い変更の項目。監査の範囲は台帳の digest が決めるので、ここでは返り値の undeclared に挙げるだけである。
 function undeclaredChanges(diff, declared) {
   const all = uniq([...((diff && diff.changed) || []), ...((diff && diff.added) || []), ...((diff && diff.removed) || [])])
   return minus(all, declared)
 }
 
-// undeclaredByDoc: 監査は文書単位で起動するので、木全体の集合だけでは、何も申告しなかった単位の文書に監査が届かない。
+// undeclaredByDoc: 文書ごとの申告漏れ。木全体の集合だけでは、何も申告しなかった単位の文書の分が分からない。
 function undeclaredByDoc(diff, changes, targetDocs) {
   const byDoc = diff && diff.by_doc
   const out = {}
@@ -787,10 +765,11 @@ const RESTORE_SCHEMA = { type: 'object', properties: { restore_check: STR }, req
 const RESET_SCHEMA = { type: 'object', properties: { reset_check: STR }, required: ['reset_check'] }
 const ANSWERS_SCHEMA = { type: 'object', properties: { answers_check: STR }, required: ['answers_check'] }
 const BACKUP_SCHEMA = { type: 'object', properties: { backup_check: STR }, required: ['backup_check'] }
+const COVERAGE_SCHEMA = { type: 'object', properties: { coverage_check: STR }, required: ['coverage_check'] }
 const STASH_SCHEMA = { type: 'object', properties: { stash_check: STR, unstash_check: STR, flow_check: STR } }
 const RECOPY_SCHEMA = {
   type: 'object',
-  properties: { flow_check: STR, conflicts_check: STR, plan_check: STR, survey_check: STR, drift_check: STR, questions_check: STR, answers_check: STR, restore_check: STR, reset_check: STR, backup_check: STR, stash_check: STR, unstash_check: STR, doc_check: STR, tree_digest: STR },
+  properties: { flow_check: STR, conflicts_check: STR, plan_check: STR, survey_check: STR, drift_check: STR, questions_check: STR, answers_check: STR, restore_check: STR, reset_check: STR, backup_check: STR, coverage_check: STR, stash_check: STR, unstash_check: STR, doc_check: STR, tree_digest: STR },
 }
 
 const FLOW_SCHEMA = {
@@ -917,7 +896,7 @@ if (ENTRY !== 'new' && !EXISTING.length) throw new Error(`entry "${ENTRY}" に�
 const FIXED_KEYS = uniq(EXISTING.filter((d) => d.fixed).map((d) => d.key))
 const KEEP_KEYS = uniq(EXISTING.map((d) => d.key))
 const OPTS = applyRoleOverrides(ROLE_OPTS, input.role_opts)
-const SCHEMAS = { INTAKE_SCHEMA, SURVEY_SCHEMA, DRIFT_SCHEMA, FLOW_CHECK_SCHEMA, RESTORE_SCHEMA, RESET_SCHEMA, ANSWERS_SCHEMA, BACKUP_SCHEMA, STASH_SCHEMA, RECOPY_SCHEMA, FLOW_SCHEMA, RESOLVER_SCHEMA, VERIFIER_SCHEMA, WRITER_SCHEMA, AUDIT_SCHEMA }
+const SCHEMAS = { INTAKE_SCHEMA, SURVEY_SCHEMA, DRIFT_SCHEMA, FLOW_CHECK_SCHEMA, RESTORE_SCHEMA, RESET_SCHEMA, ANSWERS_SCHEMA, BACKUP_SCHEMA, COVERAGE_SCHEMA, STASH_SCHEMA, RECOPY_SCHEMA, FLOW_SCHEMA, RESOLVER_SCHEMA, VERIFIER_SCHEMA, WRITER_SCHEMA, AUDIT_SCHEMA }
 const KNOWN_CALL = { schemas: new Set(Object.values(SCHEMAS)) }
 {
   const defects = [
@@ -931,9 +910,9 @@ const KNOWN_CALL = { schemas: new Set(Object.values(SCHEMAS)) }
 const GATES_ANSWERED = input.gates_answered === undefined ? {} : input.gates_answered
 if (
   !GATES_ANSWERED || typeof GATES_ANSWERED !== 'object' || Array.isArray(GATES_ANSWERED) ||
-  Object.entries(GATES_ANSWERED).some(([g, ids]) => !GATE_NAME.test(g) || Number(GATE_NAME.exec(g)[1]) > MAX_GATES || !Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !RESOLUTION_ID.test(id)))
+  Object.entries(GATES_ANSWERED).some(([g, ids]) => !GATE_NAME.test(g) || Number(GATE_NAME.exec(g)[1]) > gateLimit(input.state) || !Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !RESOLUTION_ID.test(id)))
 ) {
-  throw new Error(`args.gates_answered は { <ゲート（g1〜g${MAX_GATES}）>: [<needs_answers の question_ids>] } です: ${canonicalText(GATES_ANSWERED)}`)
+  throw new Error(`args.gates_answered は { <ゲート（g1〜g${gateLimit(input.state)}）>: [<needs_answers の question_ids>] } です: ${canonicalText(GATES_ANSWERED)}`)
 }
 if (input.state !== undefined && input.state_hash !== nextArgsHash(input)) {
   throw new Error('args が next_args の版と違います（state_hash が合いません）。環境の欄（ENV_ARGS）のほかは、返った next_args を変えずに渡し直してください（references/workflow-io.md §3）')
@@ -1146,7 +1125,10 @@ function reconcile(fc) {
   const passed = new Set(state.passed || [])
   const failed = new Set(state.failed_ids || [])
   const held = (id) => (passed.has(id) ? 'pass' : failed.has(id) ? 'fail' : null)
-  carry = where((x) => !x.verdict || x.verdict !== held(x.id))
+  // 続きの途中（state.cont）は、resolver:final が書いた hold の文案（continue_ids）を検証に回さない。検証するのは 3a'-continue が決定に変えたものだけで、
+  // それは 3a'-continue の verifier に ruled として渡る（決定の無い文案を入口で検証すると、依頼者が決めていない hold の直しに回る）。
+  const drafts = new Set(state.cont ? state.cont.ids : [])
+  carry = where((x) => !drafts.has(x.id) && (!x.verdict || x.verdict !== held(x.id)))
   if (carry.length) {
     state.passed = minus(state.passed, carry)
     state.failed_ids = minus(state.failed_ids, carry)
@@ -1350,6 +1332,12 @@ function absorbResolver(r, reRuled) {
   // 問いとして返した ID は、前に回答が当たっていても今は回答待ちである（同じ ID の続きの問い。resolver.md の「回答の反映」）。
   if (asked.some((id) => (state.answered || []).includes(id))) state.answered = minus(state.answered, asked)
   state.holds = uniq([...(state.holds || []), ...(r.holds || []).map((x) => x.id)])
+  // hold_items: 指摘を hold にした保持規則の項目。blocked から続けるとき、決定を得た hold の項目の経路を戻すのに使う（script は W の hold の
+  // item_ids を読めないので、この run で見た指摘から引く）。
+  for (const x of r.holds || []) {
+    const item = x && x.about && x.about.finding ? findingItemOf(x.about.finding) : null
+    if (item) state.hold_items = { ...(state.hold_items || {}), [x.id]: item }
+  }
   state.superseded = uniq([...(state.superseded || []), ...(r.supersedes || [])])
   const seenRoutes = new Set((state.routes || []).map((x) => `${x.unit}|${x.id}`))
   state.routes = [...(state.routes || []), ...(r.routes || []).filter((x) => !seenRoutes.has(`${x.unit}|${x.id}`)).map((x) => ({ unit: x.unit, id: x.id }))]
@@ -1374,13 +1362,8 @@ function absorbVerifier(v, expectedSha, stage, flowChecked, generator, ledgerMov
     const noFixer = flowChecked ? '' : '。この段には flow を書く生成者がいないので、同じ段からやり直しても直らない。所有表の外で flow.json を書いたものを確かめる'
     return { error: `段 ${stage}: verifier が検査した flow.json が、生成者が doc_check flow で検査した版と違います${noFixer}`, rerun: flowChecked }
   }
-  const told = claimedIssues
-  claimedIssues = null
-  const differ = told ? ['pair_keys', ...(told.open_ids ? ['open_ids'] : [])].filter((k) => canonicalText(uniq(told[k]).sort()) !== canonicalText(uniq(fc[k]).sort())) : []
-  if (differ.length) {
-    noteIntegrity(`${told.by} が申告した ${differ.join('・')} が、verifier（段 ${stage}）の doc_check flow の stdout と違う`)
-    return { error: `段 ${stage}: 裁定に回した未裁定の論点（${differ.join('・')}）が、verifier が同じ flow.json で数えたものと違います（${told.by} の申告）`, rerun: true }
-  }
+  const ce = checkClaims(fc, `verifier（段 ${stage}）`, stage)
+  if (ce) return ce
   const split = splitFlowFindings(fc, generator)
   if (split.unknown.length) return { error: `段 ${stage}: verifier の doc_check flow に直し手の表（FIXERS_BY_CODE）に無い符号があります: ${split.unknown.join(', ')}`, rerun: false }
   if (ledgerMoved) split.own = 0
@@ -1536,12 +1519,35 @@ async function resolveCycle(stage, opt) {
 
 // unchanged: 回答を当てた resolver が、検証する resolution も flow の変更も持ち込まず、今の版に合否の無い要素も無い（依頼者の「変えたものの
 // 再検証は AI の判断で飛ばさない」に触れないよう、変えたものが無いという事実だけで決める）。flow が段の入口の版のままなら、その版は前の段の出口
-// （exitViolation の seen）か入口の enterFromDisk で別の agent が照合している。changed を見るのは、flow を変えた cycle の ruleUnruled が残す
-// claimedIssues を、この cycle の verifier 以外に照合させないためでもある。生成者の自己申告で外すが、settle の independentFlow が flow-check に
-// 数え直させ、verifyLeft が reconcile で carry を数え直して残りを検証させる。
+// （exitViolation の seen）か入口の enterFromDisk で別の agent が照合している。生成者の自己申告で外すが、settle の independentFlow が flow-check に
+// 数え直させ、verifyLeft が reconcile で carry を数え直して残りを検証させる。外した cycle の ruleUnruled が申告した組（claimedIssues）は、
+// その flow-check の doc_check flow の stdout の pair_keys と照合する（checkClaims）。
 const unchanged = (fe, ids) => Boolean(fe && fe.fc) && !fe.changed && !ids.length && !unjudgedElements(fe.fc).length
 
-const takeFlow = async (stage, r, phaseTitle, writesFlow, required) => (writesFlow ? applyReturnedFlow(stage, r, phaseTitle, required) : flowKept(stage, r) || { checked: false })
+// answering: 今の段で回答を当てている問い（stageApply が入れる）。差し戻しで問い（回答待ちの問いの decidable を含む）か回答の当たった問いを
+// 直す resolver は、回答（answer）を put しうる。
+let answering = new Set()
+const putsAnswers = (ids) => ids.some((id) => answering.has(id) || pendingQuestions(state).includes(id) || (state.answered || []).includes(id))
+
+// afterResolver: 生成者の resolver の結果を受ける 1 か所。flow を書ける呼び出し（writesFlow）は返した flow の stdout を照合し、flow を変えたか
+// 回答を put しうる呼び出し（puts）は、返した conflicts の stdout から未裁定の組を同じ cycle で裁定に回す（組は flow と回答が当たった問いで決まる）。
+// 段の本体・その差し戻し・settle と verifyLeft の差し戻し（fixFailed）が、呼び出し側ごとの条件を持たずにここを通る。conflicts の stdout が
+// 無ければ、その stdout だけを取り直させる（上限は MAX_CHECK_REWORK。組を数えないまま段を止めない）。
+async function afterResolver(stage, owner, r, phaseTitle, allowQuestions, { writesFlow, puts }) {
+  const fe = writesFlow ? await applyReturnedFlow(owner, r, phaseTitle, puts) : flowKept(owner, r) || { checked: false }
+  if (fe.error) return fe
+  if (!fe.changed && !puts) return { fe, ids: [] }
+  const missing = (x) => (conflictsCheckOf(x.conflicts_check) ? null : { text: 'conflicts_check が無い' })
+  const done = await rework({ conflicts_check: writesFlow ? fe.conflicts : r.conflicts_check }, missing, async (_, d, n) => {
+    const label = reworkLabel(`resolver:${owner}-conflicts`, n)
+    const again = await once(label, 'resolver', resolverPrompt(label, `${owner}（組の数え直し）`, keepFlow(`組を数え直す（裁定は変えない）。\`${cli('conflicts')}\` → conflicts_check（stdout を加工せずに入れる）。`, '組を数え直すだけである')), RESOLVER_SCHEMA, phaseTitle)
+    absorbResolver(again)
+    return again
+  }, MAX_CHECK_REWORK)
+  const pe = await ruleUnruled(stage, owner, done.got.conflicts_check, null, phaseTitle, allowQuestions)
+  if (pe.error) return pe
+  return { fe, ids: pe.ids }
+}
 
 async function ruleAndVerify(stage, opt) {
   const phaseTitle = opt.phase
@@ -1564,8 +1570,9 @@ async function ruleAndVerify(stage, opt) {
     const r = await once(label, 'resolver', resolverPrompt(label, stage, asTask(opt.task)), RESOLVER_SCHEMA, phaseTitle)
     ids = absorbResolver(r, !writesFlow)
     if (opt.targets) state.missed = uniq([...(state.missed || []), ...missedTargets(opt.targets, r)])
-    const fe = await takeFlow(stage, r, phaseTitle, writesFlow, Boolean(opt.requireFlow))
-    if (fe.error) return fe
+    const after = await afterResolver(stage, stage, r, phaseTitle, opt.allowQuestions, { writesFlow, puts: writesFlow })
+    if (after.error) return after
+    const fe = after.fe
     flowChecked = flowChecked || fe.checked
     returned = fe
     const qe = await checkQuestions(stage, stage, r, phaseTitle, opt.recheck)
@@ -1577,11 +1584,7 @@ async function ruleAndVerify(stage, opt) {
       state.answered = uniq([...(state.answered || []), ...byOption])
       ids = minus(ids, byOption)
     }
-    if (fe.changed) {
-      const pe = await ruleUnruled(stage, stage, fe.conflicts, null, phaseTitle, opt.allowQuestions)
-      if (pe.error) return pe
-      ids = uniq([...ids, ...pe.ids])
-    }
+    ids = uniq([...ids, ...after.ids])
   }
   if (!ids.length && !carry.length && !opt.verifyExtra && !flowChecked) return { ok: true, passed: [], kinds }
   const v1Label = `verifier:${stage}v`
@@ -1600,10 +1603,11 @@ async function ruleAndVerify(stage, opt) {
   // 落ちた決定・要素の検証の裁定は価値の論点ではない（落ちた出典の扱い）ので、変換と同じく聞ける段でも保持規則にしてよい。
   orderHolds([], v1.fail.filter((f) => !RESOLUTION_ID.test(f.id)).map((f) => `verification:${f.id}`))
   const r2Label = `resolver:${fix}`
+  const puts2 = writesFlow || putsAnswers(v1.fail.map((f) => f.id))
   const r2 = await once(
     r2Label,
     'resolver',
-    resolverPrompt(r2Label, `${fix}（差し戻し）`, asTask([`verifier が不合格にした項目だけを 1 回直す（resolver.md の「差し戻し」）。D- / F- の項目は about を {verification} にした resolution で置き換える。`, reworkLines(v1.fail), pointedLines(ownItems(v1.fail.map((f) => f.id), state)), opt.answered ? answerExcerpt(state.gate, v1.fail.map((f) => f.id)) : '', `${askNote(opt.allowQuestions)}${DECIDABLE_NOTE}`].filter(Boolean).join('\n'))),
+    resolverPrompt(r2Label, `${fix}（差し戻し）`, asTask([`verifier が不合格にした項目だけを 1 回直す（resolver.md の「差し戻し」）。D- / F- の項目は about を {verification} にした resolution で置き換える。`, reworkLines(v1.fail), pointedLines(ownItems(v1.fail.map((f) => f.id), state)), opt.answered ? answerExcerpt(state.gate, v1.fail.map((f) => f.id)) : '', puts2 ? ANSWER_CONFLICTS : '', `${askNote(opt.allowQuestions)}${DECIDABLE_NOTE}`].filter(Boolean).join('\n'))),
     RESOLVER_SCHEMA,
     phaseTitle
   )
@@ -1614,16 +1618,12 @@ async function ruleAndVerify(stage, opt) {
   const unruledEls = v1.fail.map((f) => f.id).filter((id) => /^F-/.test(id) && !ruledAbout.has(`verification:${id}`))
   if (unruledEls.length) return { error: `段 ${fix}: 検証に落ちた要素 ${list(unruledEls)} の about を {verification} にした resolution を resolver が返しませんでした`, rerun: true }
   let ids2 = absorbResolver(r2, !writesFlow)
-  const fe2 = await takeFlow(fix, r2, phaseTitle, writesFlow, false)
-  if (fe2.error) return fe2
-  flowChecked = flowChecked || fe2.checked
+  const after2 = await afterResolver(stage, fix, r2, phaseTitle, opt.allowQuestions, { writesFlow, puts: puts2 })
+  if (after2.error) return after2
+  flowChecked = flowChecked || after2.fe.checked
   const qe2 = await checkQuestions(stage, fix, r2, phaseTitle, null)
   if (qe2) return qe2
-  if (fe2.changed) {
-    const pe2 = await ruleUnruled(stage, fix, fe2.conflicts, null, phaseTitle, opt.allowQuestions)
-    if (pe2.error) return pe2
-    ids2 = uniq([...ids2, ...pe2.ids])
-  }
+  ids2 = uniq([...ids2, ...after2.ids])
   const v2Label = `verifier:${fix}v`
   const v2 = await askVerifier(v2Label, `${fix}v`, ids2, '', phaseTitle)
   const ve2 = absorbVerifier(v2, state.resolutions_sha256, `${fix}v`, flowChecked, flowWriter(), ledgerMoved())
@@ -1656,6 +1656,7 @@ const askNote = (allowQuestions) =>
     ? 'この段では依頼者に聞けるので、script が指定しない hold を作らない（根拠を補えない価値の判断は question にする）。'
     : 'この段では依頼者に聞けないので、根拠を補えない価値の判断は question ではなく hold にする。'
 const DECIDABLE_NOTE = 'decidable の項目は、その出典で値を決める。'
+const ANSWER_CONFLICTS = `最後に \`${cli('flow')}\` → flow_check と \`${cli('conflicts')}\` → conflicts_check（回答を当て直すと組が変わる）。`
 
 // convertible: 差し戻しの後も落ちた裁定のうち、変換に回すもの。hold のまま落ちた保持規則は書き直し（reholdFailed）に回すが、decidable で
 // 落ちた保持規則は文面の誤りではないので変換に回す（聞ける段で価値の論点なら問いにする）。
@@ -1667,21 +1668,22 @@ const convertible = (fails) => fails.filter((f) => RESOLUTION_ID.test(f.id) && (
 async function fixFailed(stage, owner, fails, phaseTitle, allowQuestions) {
   const ids = uniq(fails.map((f) => f.id))
   const label = `resolver:${owner}-fix`
+  const puts = putsAnswers(ids)
   const r = await once(
     label,
     'resolver',
-    resolverPrompt(label, `${owner}（差し戻し）`, keepFlow([`verifier が不合格にした項目だけを 1 回直す（resolver.md の「差し戻し」。理由は \`${getCli('verifications', ids)}\`）。`, reworkLines(fails), pointedLines(ownItems(ids, state)), answerExcerpt(state.gate, ids), `${askNote(allowQuestions)}${DECIDABLE_NOTE}`].filter(Boolean).join('\n'))),
+    resolverPrompt(label, `${owner}（差し戻し）`, keepFlow([`verifier が不合格にした項目だけを 1 回直す（resolver.md の「差し戻し」。理由は \`${getCli('verifications', ids)}\`）。`, reworkLines(fails), pointedLines(ownItems(ids, state)), answerExcerpt(state.gate, ids), puts ? ANSWER_CONFLICTS : '', `${askNote(allowQuestions)}${DECIDABLE_NOTE}`].filter(Boolean).join('\n'))),
     RESOLVER_SCHEMA,
     phaseTitle
   )
   const bad = onlyAsked(`${owner}-fix`, r, ids, ['ruled', ...answerKinds(allowQuestions)])
   if (bad) return { error: bad }
   absorbResolver(r)
-  const kept = flowKept(`${owner}-fix`, r)
-  if (kept) return kept
+  const after = await afterResolver(stage, `${owner}-fix`, r, phaseTitle, allowQuestions, { writesFlow: false, puts })
+  if (after.error) return after
   const qe = await checkQuestions(stage, `${owner}-fix`, r, phaseTitle, null)
   if (qe) return qe
-  const v = await askVerifier(`verifier:${owner}-fixv`, `${owner}v（差し戻し）`, ids, '', phaseTitle)
+  const v = await askVerifier(`verifier:${owner}-fixv`, `${owner}v（差し戻し）`, uniq([...ids, ...after.ids]), '', phaseTitle)
   const ve = absorbVerifier(v, state.resolutions_sha256, `${owner}-fixv`, false, null)
   if (ve) return ve
   let fc = flowCheckOf(v.flow_check, true)
@@ -1713,6 +1715,8 @@ async function independentFlow(verified, phaseTitle) {
   }
   const unknown = Object.keys(fc.codes).filter((code) => !FIXERS_BY_CODE[code])
   if (unknown.length) return { error: `段 ${tag}: flow-check の doc_check flow に直し手の表（FIXERS_BY_CODE）に無い符号があります: ${unknown.join(', ')}`, rerun: false }
+  const ce = checkClaims(fc, `flow-check（段 ${tag}）`, running)
+  if (ce) return ce
   see(fc)
   // resolutions は --rulings、lint の欄は --lint の実行にだけ出るので、両側から外して比べる（付けて実行しても申告の食い違いにしない）。
   const plain = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'resolutions' && !k.startsWith('lint')))
@@ -1819,12 +1823,26 @@ async function convertFailed(stage, owner, fails, phaseTitle, allowQuestions, wa
   return { fc: flowCheckOf(v.flow_check, true), passed: v.pass.filter((id) => questions.includes(id)) }
 }
 
-// claimedIssues: 未裁定の論点を選ぶのに使った組と O- は、flow を書いた生成者の自己申告である。組と O- は flow.json・decisions.json・
-// open.json だけで決まり、その後の resolver も verifier も書かないので、次の verifier の doc_check flow（同じ flow.json と照合済み）と
-// 一致しなければ、申告から漏れた論点が裁定されないまま進む。照合は absorbVerifier の 1 か所で行う。
+// claimedIssues: 未裁定の論点を選ぶのに使った組と O- は、flow か回答を書いた生成者の自己申告である。組と O- は flow.json・decisions.json・
+// open.json と回答が当たった問いで決まる。申告の後の resolver は組を増やさない（組の裁定は組にならない）が、supersedes を書く put と
+// 回答が外れることで組は減る（減った組は解消である）。照合する側が数えた組・O- のうち、申告にもどの resolution の about にも無いものが
+// あれば、申告から漏れた論点が裁定されないまま進むので不一致にする（申告にあって今は無いものは不一致にしない）。
 let claimedIssues = null
 const claimIssues = (by, pairKeys, openIds) => {
   claimedIssues = { by, pair_keys: pairKeys, open_ids: openIds || null }
+}
+// checkClaims: 申告を照合するのは、申告の後で最初に同じ flow.json の doc_check flow を実行した別の agent（verifier か、verifier を外した
+// cycle の後の settle の flow-check）である。
+function checkClaims(fc, who, stage) {
+  const told = claimedIssues
+  claimedIssues = null
+  const known = new Set(Object.values(state.about || {}))
+  const keyOf = { pair_keys: (k) => k, open_ids: (id) => `open:${id}` }
+  const leaked = (k) => uniq(fc[k] || []).filter((x) => !uniq(told[k]).includes(x) && !known.has(keyOf[k](x)))
+  const differ = told ? ['pair_keys', ...(told.open_ids ? ['open_ids'] : [])].filter((k) => leaked(k).length) : []
+  if (!differ.length) return null
+  noteIntegrity(`${told.by} が申告した ${differ.join('・')} が、${who} の doc_check flow の stdout と違う`)
+  return { error: `段 ${stage}: 裁定に回した未裁定の論点（${differ.join('・')}）が、${who} が同じ flow.json で数えたものと違います（${told.by} の申告）`, rerun: true }
 }
 
 // unruled: about の種類（pair: / open:）ごとに、どの resolution の about にもまだ無いキー。同じ呼び出しで裁定中の論点（まだ
@@ -1837,13 +1855,14 @@ const unruled = (keys, kind) => {
 // unruledIssues: flow を書いた後の、まだどの resolution の about にも無い O- と組。3b の組み直しの後も settle の後も、この集合を裁定に回す。
 const unruledIssues = (openIds, pairKeys) => ({ opens: unruled((openIds || []).map((id) => `open:${id}`), 'open'), pairs: unruled(pairKeys, 'pair') })
 
-// ruleUnruled: 組は要素の id・label・constrained_by で決まるので、回答や裁定の反映で要素を足すと、まだ誰も裁定していない組が生まれる。
+// ruleUnruled: 組は要素の id・label・constrained_by と、回答が当たった問い（answer の組）で決まるので、回答を当てるか裁定の反映で要素を足すと、
+// まだ誰も裁定していない組が生まれる。組の裁定は組の側に入らない（doc_check の answerPairs）ので、この輪は 1 回で閉じる。
 // settle の flow-framer は open.json に O- を足しうる（kind が invariant の O- で破壊的な工程を縛る）ので、その O- も同じ呼び出しで裁定に回す。
 // openIds を渡すのは open.json を書く flow-framer の後だけ（resolver は open.json を書かない。それ以外は null）。
 async function ruleUnruled(stage, owner, conflictsText, openIds, phaseTitle, allowQuestions) {
   const cc = conflictsCheckOf(conflictsText)
-  if (!cc) return { error: `段 ${stage}: flow を変えた呼び出しが doc_check conflicts の stdout を返しませんでした`, rerun: true }
-  claimIssues(`段 ${owner} で flow を書いた生成者`, cc.pair_keys, openIds)
+  if (!cc) return { error: `段 ${stage}: flow を変えたか回答を当てた呼び出しが doc_check conflicts の stdout を返しませんでした`, rerun: true }
+  claimIssues(`段 ${owner} で flow か回答を書いた生成者`, cc.pair_keys, openIds)
   return ruleIssues(stage, owner, cc.pair_keys, openIds, phaseTitle, allowQuestions)
 }
 
@@ -1854,7 +1873,7 @@ async function ruleIssues(stage, owner, pairKeys, openIds, phaseTitle, allowQues
   const tag = opens.length ? 'opens' : 'pairs'
   const label = `resolver:${owner}-${tag}`
   const task = [
-    `flow を変えた後に、まだ裁定の無い論点がある。これだけを裁定する（resolver.md の「flow を変えた後の未裁定の論点」）。`,
+    `flow を変えたか回答を当てた後に、まだ裁定の無い論点がある。これだけを裁定する（resolver.md の「未裁定の論点」）。`,
     pairs.length ? `- まだ裁定の無い組（${W}/checks/conflicts.json）: ${list(pairs)}` : '',
     opens.length ? `- まだ裁定の無い open: ${list(opens.map((k) => k.slice(5)))}（\`${getCli('open', opens.map((k) => k.slice(5)))}\`）` : '',
     pointedLines(issueItems([...opens, ...pairs])),
@@ -2313,6 +2332,10 @@ async function answersUnchecked(gate, from, ids) {
     return null
   }
   const why = !echoed ? 'doc_check answers の stdout が返りませんでした' : ac.exists !== true ? 'ファイルがありません（段 1 の reset が消したことがある）' : `回答の行の無い問い ${list(ac.missing)}`
+  // 続きの run の宛先は hold で問いではないので、問いとして聞き直させない（questions の導出が hold を受けない）。同じ続きの呼び出しを返す。
+  if (state.cont && from === "3a'") {
+    return blocked(`${W}/${gateAnswers(gate)}: ${why.replace('問い', 'hold')}。continue_ids の hold ごとに \`<ID>: <決定>\` か \`<ID>:\` の行を書いた回答のファイルが要ります。書いてから next_args で呼び直してください`, "3a'", { answers_path: `${W}/${gateAnswers(gate)}`, continue_ids: ids, resumable: false })
+  }
   return answersStop(gate, from, ids, { reason: `${W}/${gateAnswers(gate)}: ${why}。問いを聞き直して回答を書き、next_args で呼び直してください`, resumable: false })
 }
 
@@ -2517,9 +2540,10 @@ async function stage2() {
 // すると、段の本体では問いになる不合格が、入口では保持規則になる）。数は段の入口の値を使う: 段の中でゲートを開いた後に偽になると、その段の出口の
 // newHoldsInW の検査が抜ける。
 const gatesOpened = () => state.gates || 0
-const canAsk = () => (entryState.gates || 0) < MAX_GATES
+const canAsk = () => (entryState.gates || 0) < gateLimit(entryState)
 const ASKS = { 3: canAsk, '3a': canAsk, '3b': canAsk, 6: canAsk, "3a'": canAsk }
-const LIMIT_WHY = `依頼者に聞ける回数の上限（MAX_GATES = ${MAX_GATES}）に達した`
+// limitWhy: 上限の数は段の入口の gateLimit（続けた回数で増える）。
+const limitWhy = () => `依頼者に聞ける回数の上限（${gateLimit(entryState)} 回）に達した`
 
 // REFLECT_STAGE: 聞ける回答の段（3b の組み直しの前の 3a）が settle の裁定の反映を回さずに渡す段。3b-reframe は同じ回答で flow を組み直すので、3a の反映も
 // そこで書かせ、未裁定の組と O- は resolver:3b に、flow の検証は 3bv に 1 回にまとめる（別々に回すと同じ回答の反映を 2 回書いて 2 回検証する）。
@@ -2569,12 +2593,16 @@ async function stage3() {
 // （REFLECT_STAGE）。ほかの回答の段で出た続きの問いは、聞ける回数が残っていれば次のゲートで聞き、残っていなければ保持規則にする。
 async function stageApply(stageId) {
   const gate = state.gate
-  const pending = pendingQuestions(state)
+  // cont: 改稿の輪を出た blocked から続ける run。当てるのは問いではなく、続ける宛先の hold（continue_ids）への依頼者の決定である。
+  const cont = stageId === "3a'" && state.cont
+  const pending = cont ? uniq(state.cont.ids) : pendingQuestions(state)
   // 回答の逐語はこの stdout にしか無い。ゲートを越えた run（needsAnswers で取った）のほか、入口から始めた run もここで取る。
   if (!answersFree[gate]) {
     const unanswered = await answersUnchecked(gate, stageId, pending)
     if (unanswered) return unanswered
   }
+  if (cont) return continueHolds(pending)
+  answering = new Set(pending)
   const allowQuestions = ASKS[stageId]()
   const nextStage = defersReflection(stageId) ? REFLECT_STAGE : null
   const res = await resolveCycle(stageId, {
@@ -2583,14 +2611,13 @@ async function stageApply(stageId) {
       `段 ${stageId}: ${W}/${gateAnswers(gate)} の回答を、問い ${list(pending)} に当てる（resolver.md の「回答の反映」）。`,
       answerExcerpt(gate, pending),
       `同じ回答で、初期 plan.domain の verdict / categories を変える具体的な signal があれば about.domain の effective assessment を作成または更新する。初期 verdict は該当・非該当・未評価のいずれでもよい。signal が無ければ変更しない。`,
-      `実行する: \`${cli('flow')}\`（flow.json を変えなくても）→ flow_check。flow.json を変えたら \`${cli('conflicts')}\` → conflicts_check。`,
-      allowQuestions ? `反映で価値に関わる新しい矛盾が出たら question にする。${askNote(true)}` : `${LIMIT_WHY}ので、価値に関わる新しい矛盾は hold にする（resolver.md の「8'」）。`,
+      `実行する: \`${cli('flow')}\` → flow_check と \`${cli('conflicts')}\` → conflicts_check（flow.json を変えなくても。回答どうし・回答と決定の組が出る）。`,
+      allowQuestions ? `反映で価値に関わる新しい矛盾が出たら question にする。${askNote(true)}` : `${limitWhy()}ので、価値に関わる新しい矛盾は hold にする（resolver.md の「8'」）。`,
     ]
       .filter(Boolean)
       .join('\n'),
     answered: pending,
     allowQuestions,
-    requireFlow: true,
     reflectLater: Boolean(nextStage),
   })
   if (res.error) return blocked(res.error, res.rerun === false ? null : stageId)
@@ -2598,11 +2625,52 @@ async function stageApply(stageId) {
   const left = pendingQuestions(state)
   if (left.length) {
     if (allowQuestions) return needsAnswers(stageId)
-    const he = await holdLeft(stageId, left, 'Answers', LIMIT_WHY)
+    const he = await holdLeft(stageId, left, 'Answers', limitWhy())
     if (he) return blocked(he.error, he.rerun === false ? null : stageId)
   }
   if (stageId === "3a'") return '7'
   return ENTRY === 'existing' ? '5' : '4'
+}
+
+// continueHolds: 改稿の輪を出た blocked から続ける run（3a' で state.cont がある）。依頼者が決めた hold だけを同じ ID の answered_by に変えて
+// 検証し、その項目の経路を戻して段 7 へ進む。どの ID にも決定が無ければ、足す決定の無いままパスを足さずに止まる。
+async function continueHolds(ids) {
+  const gate = state.gate
+  const decided = uniq((answersFree[gate] || []).filter((x) => ids.includes(x.id)).map((x) => x.id))
+  if (!decided.length) {
+    return finish('blocked', { reason: `${W}/${gateAnswers(gate)} のどの ID（${list(ids)}）にも依頼者の決定がありません。続ける決定が無いのでパスを足さずに止めます`, report_path: `${W}/report.md`, stop_reason: 'no_progress' })
+  }
+  const keep = minus(ids, decided)
+  orderHolds(keep)
+  const res = await resolveCycle("3a'-continue", {
+    phase: 'Answers',
+    task: [
+      `改稿の輪を出た後の続き: ${W}/${gateAnswers(gate)} に依頼者が決めた hold ${list(decided)} を、同じ ID の answered_by（evidence は回答の行、hold の欄は null）に変えて ruled で返す（resolver.md の「回答の反映」）。`,
+      answerExcerpt(gate, decided),
+      keep.length ? `決定の無い ${list(keep)} は hold のまま holds で返す（script が指定した hold）。` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    targets: decided.map((id) => (state.about || {})[id]).filter(Boolean),
+    allowQuestions: false,
+  })
+  if (res.error) return blocked(res.error, res.rerun === false ? null : "3a'")
+  // 続けた決定が 1 つも検証に通らなければ、足す決定の無いのと同じなので cont_n を足さずに止まる（パスの上限を増やさない）。
+  const passedIds = new Set(state.passed || [])
+  if (!decided.some((id) => passedIds.has(id))) {
+    return finish('blocked', { reason: `段 3a'-continue: 依頼者の決定を当てた ${list(decided)} がどれも検証に通りませんでした（${W}/verifications.json）。続ける決定が無いのでパスを足さずに止めます`, report_path: `${W}/report.md`, stop_reason: 'no_progress' })
+  }
+  const holdItems = { ...(state.hold_items || {}) }
+  const routes = { ...(state.item_routes || {}) }
+  for (const id of decided.filter((x) => !(state.holds || []).includes(x))) {
+    if (holdItems[id]) delete routes[holdItems[id]]
+    delete holdItems[id]
+  }
+  state.item_routes = routes
+  state.hold_items = holdItems
+  delete state.cont
+  state.cont_n = (state.cont_n || 0) + 1
+  return '7'
 }
 
 async function stage3b() {
@@ -2728,8 +2796,9 @@ async function stage4() {
 
 function auditorPrompt(role, doc, round, opt) {
   const docs = auditDocs()
-  const prev = uniq(pendingFindings(state.pending).filter((f) => (opt.items || []).includes(f.item_id)).map((f) => f.id))
-  const ruled = uniq(((state.pending || {}).again || []).filter((f) => (opt.items || []).includes(f.item_id)).flatMap((f) => f.rulings))
+  const items = opt.items || []
+  const prev = uniq(pendingFindings(state.pending).filter((f) => items.includes(f.item_id)).map((f) => f.id))
+  const ruled = uniq(((state.pending || {}).again || []).filter((f) => items.includes(f.item_id)).flatMap((f) => f.rulings))
   const target = doc === 'all' ? `全文書: ${docs.map((k) => `${W}/${k.replace('/', '-')}.md`).join('、')}、${W}/plan.json` : `文書: ${W}/${doc.replace('/', '-')}.md とその .meta.json`
   const lines = [
     header(role, opt.stage, opt.label),
@@ -2737,18 +2806,23 @@ function auditorPrompt(role, doc, round, opt) {
     target,
     existingNote(),
     waitingNote('auditor'),
-    opt.items ? `範囲を絞った監査: 対象は項目 ${list(opt.items)}（その項目の節から読む）。` : '',
-    opt.items && prev.length ? `同じ項目への前のパスの指摘: ${list(prev)}（${FINDINGS_READ}）` : '',
-    opt.items && ruled.length ? `同じ項目への前のパスの指摘を裁定した resolution: ${list(ruled)}（中身は \`${getCli('resolutions', ruled)}\`）` : '',
-    `指摘は ${W}/findings/${findingsName(role, doc, round, opt.extra)}.json に書き、ID の振り方は契約の「### 指摘の形」に従う。`,
+    items.length
+      ? `対象の項目（台帳の空き。doc_check coverage）: ${list(items)}（その項目の節から読む）。判定のために読んだ項目は、指摘の無いものも指摘のファイルの checked_items に入れる（入れない項目は台帳の空きのまま残り、渡し直される）。`
+      : 'この役の台帳の空きは無い。指名された役の実行だけを行い、指摘のファイルの checked_items は [] にする。',
+    prev.length ? `同じ項目への前のパスの指摘: ${list(prev)}（${FINDINGS_READ}）` : '',
+    ruled.length ? `同じ項目への前のパスの指摘を裁定した resolution: ${list(ruled)}（中身は \`${getCli('resolutions', ruled)}\`）` : '',
+    `指摘は ${W}/findings/${findingsName(role, doc, round, opt.cover)}.json に書き、ID の振り方は契約の「### 指摘の形」に従う。`,
   ]
   if (opt.designated) lines.push(`あなたは指名された監査役である。${opt.designated}`)
   return lines.filter(Boolean).join('\n\n')
 }
 const ROLE_TAG = { implementer: 'im', grounding: 'gr', crossDoc: 'cd' }
-// 追加の監査役は役の印に x を付ける（文書の側に付けると、キーが -extra で終わる文書の 1 体目と名前が重なる）。
-const findingsName = (role, doc, round, extra) => `r${round}-${ROLE_TAG[role]}${extra ? 'x' : ''}-${doc === 'all' ? 'all' : fileKey(doc)}`
-const auditorLabel = (p, round) => `${p.role}:r${round}:${p.doc}${p.extra ? ':extra' : ''}`
+// ROLE_OF_FINDING: 指摘の ID（r<n>-<役の印>…）の役。findingsName と同じく doc_check の FINDINGS_NAME の写し。
+const ROLE_OF_FINDING = (id) => Object.keys(ROLE_TAG).find((role) => ROLE_TAG[role] === (/^r\d+-([a-z]{2})/.exec(id) || [])[1]) || null
+// 渡し直しの監査役は役の印に c<k> を付ける（文書の側に付けると、キーが -c1 で終わる文書の 1 体目と名前が重なる）。
+// findingsName: doc_check の FINDINGS_NAME の写し（Workflow の script は doc_check.mjs を import できない。tests が全役・全 tag で照らす）。
+const findingsName = (role, doc, round, cover) => `r${round}-${ROLE_TAG[role]}${cover ? `c${cover}` : ''}-${doc === 'all' ? 'all' : fileKey(doc)}`
+const auditorLabel = (p, round) => `${p.role}:r${round}:${p.doc}${p.cover ? `:cover${p.cover}` : ''}`
 
 // liveDirs: 指名された監査役が snapshot を取る間も、同じ plan の他の監査役が作業用ディレクトリを使っている。snapshot の --sweep は
 // ここに無い label の作業用ディレクトリを消すので、snapshot と並行して動く呼び出しはすべてここに挙がっていなければならない。
@@ -2777,7 +2851,7 @@ function auditDocs() {
 // runAuditors: 未実施の監査を「指摘 0 件」にしないため、返り値の無い監査役は missing に挙げる（呼び出した段が止める）。
 async function runAuditors(plan, round, stage) {
   const results = await runEach(plan, (p) =>
-    call(auditorPrompt(p.role, p.doc, round, { stage, items: p.items, designated: p.designatedText, extra: p.extra, label: auditorLabel(p, round) }), {
+    call(auditorPrompt(p.role, p.doc, round, { stage, items: p.items, designated: p.designatedText, cover: p.cover, label: auditorLabel(p, round) }), {
       ...OPTS[p.role],
       schema: AUDIT_SCHEMA,
       phase: stage === '5' ? 'Audit' : 'Revise',
@@ -2788,14 +2862,76 @@ async function runAuditors(plan, round, stage) {
   return { results, missing }
 }
 
-function recordFindings(plan, results) {
-  const all = []
-  plan.forEach((p, i) => {
-    const fs = (results[i] && results[i].findings) || []
-    state.roles_by_item = rolesByItem(state.roles_by_item, fs, p.role)
-    all.push(...fs)
-  })
-  return all
+// coverage: 台帳の空きを数える（record なら、この試行の監査役が書いたファイルから記録してから数える）。stdout の形と round を照合する。
+async function coverage(stage, label, round, reread, record) {
+  const flags = [reread.length ? `--reread ${reread.join(',')}` : '', `--round ${round}`, record ? `--record --files ${record.files.join(',')} --token ${txToken()}` : ''].filter(Boolean).join(' ')
+  const cmd = cli('coverage', flags)
+  const x = await once(label, 'flowCheck', [header('flowCheck', stage, label), `実行する: \`${cmd}\`。stdout を加工せずに coverage_check に入れて返す。`].join('\n\n'), COVERAGE_SCHEMA, PHASE_OF[stage], { coverage_check: cmd })
+  const cv = parseStdout(x && x.coverage_check)
+  const ok = cv && cv.round === round && cv.recorded === Boolean(record) && cv.gaps && Array.isArray(cv.gaps.crossDoc) && Number.isInteger(cv.gap_count) && typeof cv.tree_digest === 'string'
+  if (!ok) throw Object.assign(new Error(`flow-check（段 ${stage}）が \`${cmd}\` の stdout を返しませんでした（台帳の空きが分からないまま監査役を起動しない）`), { rerunStage: true })
+  return cv
+}
+
+// gapPlan: 空きのある（役, 文書）ごとに 1 体。order は文書ごとの役の順（指名する役を先頭に置ける）。
+function gapPlan(gaps, docs, order) {
+  const plan = []
+  for (const doc of docs) for (const role of order) if (((gaps[role] || {})[doc] || []).length) plan.push({ role, doc, items: gaps[role][doc] })
+  if (gaps.crossDoc.length) plan.push({ role: 'crossDoc', doc: 'all', items: gaps.crossDoc })
+  return plan
+}
+
+// auditRound: 監査の 1 回。台帳の空き（doc_check coverage）だけを監査役に渡し、記録の後に残った空き（読んだと申告されなかった項目）を
+// 同じ round で渡し直す。空きが減らなければ段から止める（埋まらない台帳のまま次の段へ進むと、読まれていない項目を「指摘 0 件」にする）。
+// 指名された役は空きが無くても起動する（snapshot・diff の照合を飛ばさない）。記録の tree_digest は指名された役の snapshot と照合する。
+async function auditRound(stage, round, reread, designated) {
+  const docs = auditDocs()
+  const first = await coverage(stage, `flow-check:${stage}-coverage`, round, reread, null)
+  // 読み直させる前の指摘が findings に無い（所有表の外で消えた）。同じ所で回り続けないよう、やり直しを付けずに止める。
+  const lost = (first.unknown || []).filter((id) => reread.includes(id))
+  if (lost.length) {
+    noteIntegrity(`段 ${stage} の --reread の指摘 ${list(lost)} が ${W}/findings に無い`)
+    return { error: `段 ${stage}: 読み直させる前のパスの指摘 ${list(lost)} が ${W}/findings にありません。所有表の外で findings を消したものを確かめる`, rerun: false }
+  }
+  const order = stage === '5' ? ['implementer', 'grounding'] : ['grounding', 'implementer']
+  const plan = gapPlan(first.gaps, docs, order)
+  const isLead = (p) => p.role === designated.role && p.doc === designated.doc
+  if (!plan.some(isLead)) plan.push({ role: designated.role, doc: designated.doc, items: [] })
+  const lead = plan.splice(plan.findIndex(isLead), 1)[0]
+  if (stage === '5') plan.push(lead)
+  else plan.unshift(lead)
+  lead.designatedText = designated.text(plan)
+  const { results, missing } = await runAuditors(plan, round, stage)
+  if (missing.length) throw notRun(missing.join(', '))
+  const leadAt = plan.indexOf(lead)
+  const fixed = await designated.check(results[leadAt], lead)
+  if (fixed.error) return fixed
+  const files = (pl) => pl.map((p) => findingsName(p.role, p.doc, round, p.cover))
+  const findings = plan.flatMap((p, i) => (results[i] && results[i].findings) || [])
+  const recordLabel = `flow-check:${stage}-record`
+  const recorded = async (label, pl) => {
+    const cv = await coverage(stage, label, round, reread, { files: files(pl) })
+    if (cv.tree_digest !== fixed.digest) {
+      noteIntegrity(`${label} の台帳が数えた木（${cv.tree_digest}）が、指名された監査役の snapshot（${fixed.digest}）と違う`)
+      return { error: `段 ${stage}: 監査の台帳を記録した W の文書が、監査の基準の snapshot と違います。監査の間に所有表の外で文書を書いたものを確かめる`, rerun: true }
+    }
+    return { cv }
+  }
+  const r1 = await recorded(recordLabel, plan)
+  if (r1.error) return r1
+  const defectOf = (x) => (x.cv.gap_count > 0 ? { count: x.cv.gap_count } : null)
+  const done = await rework(r1, defectOf, async (x, _, k) => {
+    const again = gapPlan(x.cv.gaps, docs, order).map((p) => ({ ...p, cover: k }))
+    log(`監査 r${round}: 読んだと申告されなかった台帳の空きが ${x.cv.gap_count} 件ある。その役・文書に渡し直します（${k}/${MAX_CHECK_REWORK}）`)
+    const more = await runAuditors(again, round, stage)
+    if (more.missing.length) throw notRun(more.missing.join(', '))
+    again.forEach((p, i) => findings.push(...((more.results[i] && more.results[i].findings) || [])))
+    const next = await recorded(reworkLabel(recordLabel, k + 1), again)
+    return next.error ? { error: next } : next
+  }, MAX_CHECK_REWORK)
+  if (done.error) return done.error.error
+  if (done.defect) return { error: `段 ${stage}: 監査役に渡し直しても台帳の空きが ${done.got.cv.gap_count} 件残りました（${W}/${done.got.cv.path}）。読まれていない項目を指摘 0 件にして進めません`, rerun: true }
+  return { findings, first, ...fixed }
 }
 
 async function stage5() {
@@ -2807,41 +2943,49 @@ async function stage5() {
   delete state.reframed
   // existing は段 4 を通らず、この run の裁定をまだどの writer にも渡していない。
   if (ENTRY === 'existing') state.settled_written = []
-  const docs = auditDocs()
-  const plan = [
-    ...docs.flatMap((doc) => [
-      { role: 'implementer', doc },
-      { role: 'grounding', doc },
-    ]),
-    { role: 'crossDoc', doc: 'all' },
-  ]
-  plan[plan.length - 1].designatedText = [
-    `監査の判定とは別に、次を実行して stdout を加工せずに designated に入れる。`,
-    `最初に: \`${cli('doc', `--open-tbd "${openTbdOf(state).join(',')}"`)}\` → designated.doc_check`,
-    `最後に: \`${cli('snapshot', `--save ${base} --role auditor --live ${liveDirs(plan, round)} --sweep${FIXED_FLAG}`)}\` → designated.audited`,
-  ].join('\n')
-  const { results, missing } = await runAuditors(plan, round, '5')
-  if (missing.length) throw notRun(missing.join(', '))
-  const cd = results[results.length - 1]
-  if (cd.designated) cd.designated = await recopy(auditorLabel(plan[plan.length - 1], round), cd.designated, designatedCmds(), 'Audit')
-  const audited = parseStdout(cd.designated && cd.designated.audited)
-  const docCheck = parseStdout(cd.designated && cd.designated.doc_check)
-  if (!audited || !audited.digest) return blocked(`cross-doc が監査の基準（${base} の snapshot）を返しませんでした${snapshotFault(cd.designated)}。どの版を監査したかの記録が無いまま進めません`, '5')
-  const moved1 = fixedMoved(audited, base)
-  if (moved1) return blocked(moved1.error, moved1.rerun ? '5' : null)
-  const entry1 = entryMoved(docCheck)
-  if (entry1) return blocked(entry1, null)
-  state.audit = { n: round, digest: audited.digest }
-  state.tree_digest = audited.digest
-  noteAudited(audited, base)
-  const findings = recordFindings(plan, results)
-  setPending(findings, docCheck, [])
+  let docCheck = null
+  const designated = {
+    role: 'crossDoc',
+    doc: 'all',
+    text: (plan) =>
+      [
+        `監査の判定とは別に、次を実行して stdout を加工せずに designated に入れる。`,
+        `最初に: \`${cli('doc', `--open-tbd "${openTbdOf(state).join(',')}"`)}\` → designated.doc_check`,
+        `最後に: \`${cli('snapshot', `--save ${base} --role auditor --live ${liveDirs(plan, round)} --sweep${FIXED_FLAG}`)}\` → designated.audited`,
+      ].join('\n'),
+    check: async (cd, p) => {
+      if (cd.designated) cd.designated = await recopy(auditorLabel(p, round), cd.designated, designatedCmds(), 'Audit')
+      const audited = parseStdout(cd.designated && cd.designated.audited)
+      docCheck = parseStdout(cd.designated && cd.designated.doc_check)
+      if (!audited || !audited.digest) return { error: `cross-doc が監査の基準（${base} の snapshot）を返しませんでした${snapshotFault(cd.designated)}。どの版を監査したかの記録が無いまま進めません`, rerun: true }
+      const moved1 = fixedMoved(audited, base)
+      if (moved1) return { error: moved1.error, rerun: moved1.rerun }
+      const entry1 = entryMoved(docCheck)
+      if (entry1) return { error: entry1, rerun: false }
+      noteAudited(audited, base)
+      return { digest: audited.digest }
+    },
+  }
+  const got = await auditRound('5', round, [], designated)
+  if (got.error) return blocked(got.error, got.rerun === false ? null : '5')
+  state.audit = { n: round, digest: got.digest }
+  state.tree_digest = got.digest
+  setPending(got.findings, docCheck, [])
   return '6'
+}
+
+// seenItems: この run で pending に入れた指摘の項目（指摘の ID → 項目）。前のパスの指摘を hold にした保持規則の項目を引く（hold_items）。
+// state に載せない（next_args の上限。続ける宛先は同じ run の resolver:final が決める）。
+const seenItems = new Map()
+function findingItemOf(id) {
+  const f = pendingFindings(state.pending).find((x) => x.id === id)
+  return f ? itemKey(f) : seenItems.get(id) || null
 }
 
 // recurring: 再発した項目と、その項目への前のパスの指摘（段 6 に渡す）。again: 既裁定の再出。経路にも blocking にも入れず、次のパスの
 // 照合のために裁定の ID だけを持ち越す。尽きた項目の指摘は経路に回さず、blocking には残す。
 function setPending(findings, docCheck, carried, opt = {}) {
+  for (const f of [...pendingFindings(state.pending), ...findings]) if (f && f.id) seenItems.set(f.id, itemKey(f))
   const drop = new Set((opt.again || []).map((x) => x.id))
   const recurring = opt.recurring || {}
   const kept = [...findings, ...carried].filter((f) => f && !drop.has(f.id))
@@ -2888,7 +3032,7 @@ async function stage6() {
   }
   if (pendingQuestions(state).length) {
     if (allowQuestions) return needsAnswers("3a'", '7')
-    const he = await holdLeft('6', pendingQuestions(state), 'Decide', LIMIT_WHY)
+    const he = await holdLeft('6', pendingQuestions(state), 'Decide', limitWhy())
     if (he) return blocked(he.error, he.rerun === false ? null : '6')
   }
   return '7'
@@ -2921,7 +3065,7 @@ function decide(decision, tbd, allowQuestions, reasked) {
       reasked.size ? `前の裁定に回答か保持規則がある再発の指摘（resolver.md の「段 6」）: ${list([...reasked].map((k) => k.slice(8)))}` : '',
       pointedLines([...findingItems(decision, state), ...issueItems(tbd.map((id) => `tbd:${id}`))]),
       waitingNote('resolver'),
-      allowQuestions ? askNote(true) : `${LIMIT_WHY}ので、価値の判断は question ではなく hold にする（resolver.md の「8'」）。`,
+      allowQuestions ? askNote(true) : `${limitWhy()}ので、価値の判断は question ではなく hold にする（resolver.md の「8'」）。`,
     ]
       .filter(Boolean)
       .join('\n'),
@@ -2970,21 +3114,17 @@ async function stage7() {
   })
   const missing = targets.filter((_, i) => !results[i]).map((t) => writerLabel(t.unit, 'revise'))
   if (missing.length) throw notRun(missing.join(', '))
+  // writer の申告（changed_items）は返り値の undeclared との突き合わせにだけ使う。読み直す範囲は台帳の digest と前のパスの指摘（--reread）が決める。
   const changes = {}
-  let unapplied = []
   targets.forEach((t, i) => {
     const r = results[i]
     absorbWriter(r)
     if (r.changed_items && r.changed_items.length) for (const k of t.unit.docs) changes[k] = uniq([...(changes[k] || []), ...r.changed_items])
-    const gave = t.bundles.flatMap((b) => b.findings)
-    unapplied = unapplied.concat(minus(gave, r.applied_findings))
     state.applied_routes = uniq([...(state.applied_routes || []), ...(r.applied_routes || [])])
   })
   if (!Object.keys(changes).length) for (const t of targets) for (const k of t.unit.docs) changes[k] = []
-  const carried = p.findings.filter((f) => unapplied.includes(f.id))
-  if (carried.length) log(`改稿で当たらなかった指摘が ${carried.length} 件ある。次のパスへ持ち越します`)
   state.settled_written = uniq([...usableResolutions(state), ...(state.holds || [])])
-  state.revised = { changes, unapplied: uniq(carried.map((f) => f.id)), docs: uniq(targets.flatMap((t) => t.unit.docs)) }
+  state.revised = { changes, docs: uniq(targets.flatMap((t) => t.unit.docs)) }
   return '8'
 }
 
@@ -2992,70 +3132,60 @@ async function stage8() {
   const n = state.audit.n
   const round = n + 1
   const { changes } = state.revised
-  const plan = scopedAuditPlan(changes, state.roles_by_item || {})
-  const designatedText = [
-    '監査の判定とは別に、次を実行して stdout を加工せずに designated に入れる。',
-    `最初に（判定の前に）: \`${cli('diff', `--against audited-${n} --expect ${state.audit.digest}`)}\`。${W}/checks/diff-audited-${n}.json の changed・added・removed・by_doc を designated.diff に入れる（exit 3 なら designated.diff_error）。`,
-    `最後に: \`${cli('snapshot', `--save audited-${round} --role auditor --live ${liveDirs(plan, round)} --sweep${FIXED_FLAG}`)}\` → designated.audited、\`${cli('doc', `--open-tbd "${openTbdOf(state).join(',')}"`)}\` → designated.doc_check、\`${cli('tree-digest')}\` → designated.tree_digest`,
-  ].join('\n')
-  plan[0].designatedText = designatedText
-  const designatedOf = (h) => (h.results[0] && h.results[0].designated) || {}
-  const readDesignated = (d) => ({ audited: parseStdout(d.audited), tree: parseStdout(d.tree_digest) })
-  const usable = (d) => {
-    const { audited, tree } = readDesignated(d)
-    return !d.diff_error && d.diff && audited && audited.digest && tree && tree.digest
+  const prev = pendingView(state.pending, state.item_routes)
+  // 前のパスの指摘はすべて（項目, 役）を読み直させる。尽きた項目は経路に回さないので読み直さず、版が変わらなければ持ち越す。
+  const spent = (f) => (state.item_routes || {})[itemKey(f)] === 'exhausted'
+  const reread = uniq(prev.findings.filter((f) => !spent(f)).map((f) => f.id))
+  const docs = auditDocs()
+  let d = null
+  const designated = {
+    role: 'grounding',
+    doc: docs[0],
+    text: (plan) =>
+      [
+        '監査の判定とは別に、次を実行して stdout を加工せずに designated に入れる。',
+        `最初に（判定の前に）: \`${cli('diff', `--against audited-${n} --expect ${state.audit.digest}`)}\`。${W}/checks/diff-audited-${n}.json の changed・added・removed・by_doc を designated.diff に入れる（exit 3 なら designated.diff_error）。`,
+        `最後に: \`${cli('snapshot', `--save audited-${round} --role auditor --live ${liveDirs(plan, round)} --sweep${FIXED_FLAG}`)}\` → designated.audited、\`${cli('doc', `--open-tbd "${openTbdOf(state).join(',')}"`)}\` → designated.doc_check、\`${cli('tree-digest')}\` → designated.tree_digest`,
+      ].join('\n'),
+    check: async (h, p) => {
+      if (h.designated) h.designated = await recopy(auditorLabel(p, round), h.designated, designatedCmds(), 'Revise')
+      d = h.designated || {}
+      if (d.diff_error) return { error: `監査の基準 audited-${n} の digest が一致しません。基準が差し替わっているので、この監査が何と比べたのか分かりません: ${d.diff_error}`, rerun: false }
+      if (!d.diff) return { error: '指名された監査役が diff の結果を返しませんでした', rerun: true }
+      const audited = parseStdout(d.audited)
+      const tree = parseStdout(d.tree_digest)
+      if (!audited || !audited.digest || !tree || !tree.digest) return { error: `指名された監査役が audited-${round} の snapshot か tree-digest を返しませんでした${snapshotFault(d)}`, rerun: true }
+      const moved = fixedMoved(audited, `audited-${round}`)
+      if (moved) return { error: moved.error, rerun: moved.rerun }
+      noteAudited(audited, `audited-${round}`)
+      return { digest: audited.digest, tree: tree.digest }
+    },
   }
-  // 追加の監査役は指名された監査役の diff だけで決まるので、plan 全体を待たずにその返り値に連ねて起動する。起動はその返り値の後
-  // （指名された監査役の snapshot の後）なので、snapshot の --live に挙げなくても stray に出ない。
-  const extraOf = (d) => undeclaredByDoc(d.diff, changes, state.revised.docs || Object.keys(changes))
-  const head = runAuditors([plan[0]], round, '8')
-  const rest = runAuditors(plan.slice(1), round, '8')
-  const extraRun = head.then(async (h) => {
-    if (h.results[0] && h.results[0].designated) h.results[0].designated = await recopy(auditorLabel(plan[0], round), h.results[0].designated, designatedCmds(), 'Revise')
-    const d = designatedOf(h)
-    if (!h.results[0] || !usable(d)) return null
-    const extra = extraOf(d)
-    const extraDocs = Object.keys(extra)
-    if (!extraDocs.length) return null
-    const shown = (doc) => `${doc}: ${extra[doc].slice(0, 5).join(', ')}${extra[doc].length > 5 ? ` ほか ${extra[doc].length - 5} 件（全件は返り値の undeclared）` : ''}`
-    log(`writer の申告に無い変更がある（${extraDocs.map(shown).join(' / ')}）。その文書の項目に implementer と grounding を追加で起動します`)
-    const extraPlan = extraDocs.flatMap((doc) => [
-      { role: 'implementer', doc, items: extra[doc], extra: true },
-      { role: 'grounding', doc, items: extra[doc], extra: true },
-    ])
-    return runAuditors(extraPlan, round, '8').then((more) => ({ extraPlan, more }))
-  })
-  // 1 つの枝が throw しても残りの監査役を待ってから止める（待たずに返ると、run の後に監査役が W に指摘を書く）。
-  const settled = await Promise.allSettled([head, rest, extraRun])
-  const thrown = settled.find((x) => x.status === 'rejected')
-  if (thrown) throw thrown.reason
-  const [first, others, added] = settled.map((x) => x.value)
-  const missing = [...first.missing, ...others.missing, ...(added ? added.more.missing : [])]
-  if (missing.length) throw notRun(missing.join(', '))
-  const d = designatedOf(first)
-  if (d.diff_error) return blocked(`監査の基準 audited-${n} の digest が一致しません。基準が差し替わっているので、この監査が何と比べたのか分かりません: ${d.diff_error}`, null)
-  if (!d.diff) return blocked('指名された監査役が diff の結果を返しませんでした', '8')
-  const { audited, tree } = readDesignated(d)
-  if (!usable(d)) return blocked(`指名された監査役が audited-${round} の snapshot か tree-digest を返しませんでした${snapshotFault(d)}`, '8')
-  const moved = fixedMoved(audited, `audited-${round}`)
-  if (moved) return blocked(moved.error, moved.rerun ? '8' : null)
-  const extra = extraOf(d)
+  const got = await auditRound('8', round, reread, designated)
+  if (got.error) return blocked(got.error, got.rerun === false ? null : '8')
+  const findings = got.findings
+  const extra = undeclaredByDoc(d.diff, changes, state.revised.docs || Object.keys(changes))
   const extraDocs = Object.keys(extra)
-  const allPlan = [...plan, ...(added ? added.extraPlan : [])]
-  const allResults = [...first.results, ...others.results, ...(added ? added.more.results : [])]
+  if (extraDocs.length) {
+    const shown = (doc) => `${doc}: ${extra[doc].slice(0, 5).join(', ')}${extra[doc].length > 5 ? ` ほか ${extra[doc].length - 5} 件（全件は返り値の undeclared）` : ''}`
+    log(`writer の申告に無い変更がある（${extraDocs.map(shown).join(' / ')}）。台帳の空きとして監査しました`)
+  }
   const undeclared = { ...(state.undeclared || {}) }
   for (const doc of extraDocs) undeclared[doc] = uniq([...(undeclared[doc] || []), ...extra[doc]])
   state.undeclared = undeclared
-  state.audit = { n: round, digest: audited.digest }
-  state.tree_digest = tree.digest
-  noteAudited(audited, `audited-${round}`)
-  const findings = recordFindings(allPlan, allResults)
+  state.audit = { n: round, digest: got.digest }
+  state.tree_digest = got.tree
   const docCheck = parseStdout(d.doc_check)
   const entryN = entryMoved(docCheck)
   if (entryN) return blocked(entryN, null)
   // 進展は前後のパスの指摘と doc_check の件数だけから決める（agent の自己申告を読まない）。
-  const prev = pendingView(state.pending, state.item_routes)
-  const carried = prev.findings.filter((f) => state.revised.unapplied.includes(f.id))
+  // 持ち越す: 尽きた項目の指摘のうち、その（項目, 役）がこの回の空きに無かった（誰も読み直していない）もの。
+  const gapped = (f) => {
+    const role = ROLE_OF_FINDING(f.id)
+    const gaps = got.first.gaps
+    return role === 'crossDoc' ? gaps.crossDoc.includes(f.item_id) : ((gaps[role] || {})[f.doc] || []).includes(f.item_id)
+  }
+  const carried = prev.findings.filter((f) => spent(f) && !gapped(f))
   const changed = { ...changes }
   for (const doc of extraDocs) changed[doc] = uniq([...(changed[doc] || []), ...extra[doc]])
   const again = reRaised(prev.findings, prev.again, findings, state, changed)
@@ -3064,15 +3194,12 @@ async function stage8() {
     state.notices = [...(state.notices || []), line]
     log(line)
   }
-  // 指摘ごとの役は持たず roles_by_item で代える（next_args の上限に収めるため）。
-  const reaudited = (f) => (state.roles_by_item[f.item_id] || []).every((role) => allPlan.some((p) => p.role === role && (p.doc === 'all' || p.doc === f.doc) && (p.items || []).includes(f.item_id)))
-  const stuck = prev.findings.filter((f) => f.blocking && (state.item_routes || {})[itemKey(f)] === 'exhausted' && !reaudited(f))
   const recurring = recurringItems(prev.findings, [...findings, ...carried], again)
   state.item_routes = { ...(state.item_routes || {}), ...routeRecurring(recurring, state) }
   const recurPrev = {}
   for (const k of recurring) recurPrev[k] = uniq(prev.findings.filter((f) => itemKey(f) === k).map((f) => f.id))
   // 既裁定の再出も直前のパスの指摘なので、逆向きの判定には入れる（外すと、裁定に逆らう向きの指摘が writer に届く）。
-  setPending(findings, docCheck, [...carried, ...stuck], { reversed: reversedFindings([...prev.findings, ...(prev.again || [])], findings), recurring: recurPrev, again })
+  setPending(findings, docCheck, carried, { reversed: reversedFindings([...prev.findings, ...(prev.again || [])], findings), recurring: recurPrev, again })
   // 改稿で新しく起票された TBD も、裁定されないまま終わると「開いたまま完了」になる。blocking と同じく
   // もう 1 パスの理由にする。
   const newTbd = minus(state.new_tbd || [], closedKeys(state).filter((k) => k.startsWith('tbd:')).map((k) => k.slice(4)))
@@ -3086,9 +3213,9 @@ async function stage8() {
   if (!newTbd.length && exhausted && now.doc_blocking >= (prev.doc_blocking || 0)) {
     return finalHold(blocking, newTbd, 'no_progress', '残った blocking の項目がすべて経路を変え尽くし（尽きた項目）、doc_check の blocking も減らなかった', '8')
   }
-  if (state.pass >= MAX_AUDIT_PASSES) return finalHold(blocking, newTbd, 'pass_limit', `改稿と監査のパスが上限（MAX_AUDIT_PASSES = ${MAX_AUDIT_PASSES}）に達した`, '8')
+  if (state.pass >= passLimit(state)) return finalHold(blocking, newTbd, 'pass_limit', `改稿と監査のパスが上限（MAX_AUDIT_PASSES = ${MAX_AUDIT_PASSES} × (1 + 続けた回数)）に達した`, '8')
   state.pass += 1
-  log(`blocking が ${blocking} 件残った（新しい TBD ${newTbd.length} 件を含む。経路を変えた項目 ${list(recurring)}）。段 6 → 7 → 8 をもう 1 パス回します（${state.pass}/${MAX_AUDIT_PASSES}）`)
+  log(`blocking が ${blocking} 件残った（新しい TBD ${newTbd.length} 件を含む。経路を変えた項目 ${list(recurring)}）。段 6 → 7 → 8 をもう 1 パス回します（${state.pass}/${passLimit(state)}）`)
   return '6'
 }
 
@@ -3137,7 +3264,17 @@ async function finalHold(blocking, newTbd, stopReason, why, stage) {
     : ''
   const byRoute = (route) => list(Object.keys(routes).filter((k) => (routes[k] === 'exhausted') === (route === 'exhausted')))
   const noDrafts = r ? '' : `。${threw || `${label} が応答しなかった（${NOT_RUN_WHY}）`}ので、残った論点の保持規則と Issue の文案はありません`
-  return blocked(`${why}。blocking が ${blocking} 件残りました（尽きた項目: ${byRoute('exhausted')} / 経路を変えた項目: ${byRoute('rerouted')}）${flowLeft}${noDrafts}`, null, report)
+  const reason = `${why}。blocking が ${blocking} 件残りました（尽きた項目: ${byRoute('exhausted')} / 経路を変えた項目: ${byRoute('rerouted')}）${flowLeft}${noDrafts}`
+  // 続ける宛先: 残った blocking の項目と尽きた項目（改稿で直らなかった）を指す hold と、残った新しい TBD の hold。無ければ足す決定の宛先が無いので
+  // next_args を付けない。
+  const blockingItems = new Set([...p.findings.filter((f) => f.blocking).map(itemKey), ...Object.keys(routes).filter((k) => routes[k] === 'exhausted')])
+  const tbdKeys = new Set(newTbd.map((id) => `tbd:${id}`))
+  const continueIds = uniq((state.holds || []).filter((id) => blockingItems.has((state.hold_items || {})[id]) || tbdKeys.has((state.about || {})[id])))
+  if (!continueIds.length) return blocked(reason, null, report)
+  const gates = gatesOpened() + 1
+  const gate = `g${gates}`
+  const contState = { ...state, gates, gate, questions: state.questions || [], cont: { ids: continueIds } }
+  return finish('blocked', { reason, ...report, next_args: argsFrom("3a'", contState), answers_path: `${W}/${gateAnswers(gate)}`, continue_ids: continueIds, resumable: false })
 }
 
 // stage9: 事後報告そのものは resolutions からの導出物なので、生成する役を起動しない。report.md は司令塔が doc_check report で作る。
@@ -3289,11 +3426,14 @@ while (outcome === null) {
     else if (e && e.rerunStage) r = blocked(e.message, running)
     else throw e
   }
+  // answering は今の段で回答を当てている問いなので、段を出るときに戻す（次の段の差し戻しに持ち越さない）。
+  answering = new Set()
   // 不変条件の違反は script の欠陥で、同じ段からやり直しても同じ所で破るので next_args を付けない。
   if (scriptDefect) r = blocked(`script の不変条件に反しました（段 ${running}）: ${scriptDefect}`, null)
   const violation = r.status === 'blocked' ? null : exitViolation(running, r)
   if (violation) r = blocked(`script の不変条件に反しました（段 ${running}）: ${violation}`, null)
-  const drift = r.status === 'blocked' ? null : questionsDrift()
+  // upstream_gap の blocked も question_ids を run の外へ返すので、needs_answers と同じく台帳と照らす。
+  const drift = r.status === 'blocked' && r.stop_reason !== 'upstream_gap' ? null : questionsDrift()
   if (drift) r = blocked(`段 ${running}: ${drift}`, running)
   const unasked = r.status === 'blocked' || !seen ? [] : newHoldsInW(seen)
   if (unasked.length) r = blocked(`段 ${running}: 依頼者に聞ける段で、script が hold を指定していない ${list(unasked)} を持ったまま段を出ようとしました`, running)

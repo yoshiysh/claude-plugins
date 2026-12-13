@@ -258,6 +258,61 @@ const about = (id) => (spec.about || {})[id] || { open: `O-${id}` }
 // state から始めた W の open.json は、段 2 の flow-framer が書いたものにする。
 if (!saved && st0.flow_digest) disk.open_ids = framerOpens()
 const TX_ROLES = ['intake', 'flow-framer', 'resolver', 'verifier', 'writer']
+// 監査の台帳（#392 の B。W/<kind>-<topic>.audit.json）の stub。iv は項目の版で、監査の段 r<n>（n ≥ 2）の最初の coverage が、その段の diff の
+// 項目（designated の diff と同じ値）を 1 増やす。ledger の行（役|項目）は coverage --record が、--files に挙げたファイルの checked_items と
+// 指摘の項目に今の版と round を書く。空き = 行が無い／版が違う／--reread の指摘の（項目, 役）で round が n より前（1 hop の参照元は数えない）。
+// ledger_items: { 文書: [項目] }（無ければ文書ごとに 1 項目 PR-<TOPIC>-001）。item_docs: 項目の文書（無ければ ID の接頭辞から引く）。
+// under_claim: { 監査役の label: [項目] } はその起動だけが読んだと申告しない項目、never_claims: { 役: [項目] } はその役が一度も申告しない項目。
+// coverage_tree_digest_at: { flow-check の label: digest } は coverage の stdout の tree_digest（無ければ指名役の snapshot と同じ a<n>）。
+disk.iv = disk.iv || {}
+disk.ledger = disk.ledger || {}
+disk.bumped = disk.bumped || {}
+const ROLE_OF_TAG = { im: 'implementer', gr: 'grounding', cd: 'crossDoc' }
+const auditDocsOf = () => planUnits().flatMap((u) => u.docs)
+const defaultItem = (doc) => `${doc.startsWith('specifications/') ? 'SP' : 'PR'}-${doc.split('/')[1].toUpperCase()}-001`
+const docOfItem = (item) => (spec.item_docs || {})[item] || auditDocsOf().map((d) => [d, defaultItem(d).slice(0, -3)]).filter(([, pre]) => item.startsWith(pre)).sort((a, b) => b[1].length - a[1].length).map(([d]) => d)[0] || auditDocsOf()[0]
+const ledgerItems = () => {
+  const by = {}
+  for (const d of auditDocsOf()) by[d] = new Set((spec.ledger_items || {})[d] || [defaultItem(d)])
+  for (const it of Object.keys(disk.iv)) (by[docOfItem(it)] = by[docOfItem(it)] || new Set()).add(it)
+  return Object.fromEntries(Object.entries(by).map(([d, xs]) => [d, [...xs].sort()]))
+}
+const diffItemsOf = (n) => {
+  const stage = `r${n}`
+  const byDoc = (spec.by_doc || {})[stage] || {}
+  return [...new Set([...((spec.diff || {})[stage] || spec.writer_changed || ['PR-X-001']), ...Object.values(byDoc).flatMap((d) => [...(d.changed || []), ...(d.added || [])])])]
+}
+const bumpRound = (n) => {
+  if (n < 2 || disk.bumped[n]) return
+  disk.bumped[n] = true
+  for (const it of diffItemsOf(n)) disk.iv[it] = (disk.iv[it] ?? 0) + 1
+}
+const findingInfo = (id) => {
+  for (const fs of Object.values(spec.findings || {})) for (const f of fs) if (f.id === id) return { item: f.item_id || 'PR-X-001' }
+  return { item: 'PR-X-001' }
+}
+const rereadSet = (text) => new Set(String(text || '').split(',').filter(Boolean).map((id) => {
+  const tag = (/^r\d+-([a-z]{2})/.exec(id) || [])[1]
+  return `${ROLE_OF_TAG[tag]}|${findingInfo(id).item}`
+}))
+const rowGap = (role, item, n, rr) => {
+  const row = disk.ledger[`${role}|${item}`]
+  return !row || row.v !== (disk.iv[item] ?? 0) || (rr.has(`${role}|${item}`) && row.round < n)
+}
+const coverageGaps = (n, rr) => {
+  const items = ledgerItems()
+  const g = { implementer: {}, grounding: {}, crossDoc: [] }
+  for (const [d, its] of Object.entries(items)) for (const role of ['implementer', 'grounding']) {
+    const xs = its.filter((it) => rowGap(role, it, n, rr))
+    if (xs.length) g[role][d] = xs
+  }
+  g.crossDoc = Object.values(items).flat().filter((it) => rowGap('crossDoc', it, n, rr)).sort()
+  return g
+}
+const gapCount = (g) => Object.values(g.implementer).flat().length + Object.values(g.grounding).flat().length + g.crossDoc.length
+// auditFiles: 監査役が書いた（ことにした）findings のファイル名 → 役・読んだと申告した項目・指摘の項目。lastGaps: 最後の coverage の空き。
+const auditFiles = {}
+let lastGaps = null
 // planCovers: doc_check plan の stdout の covers。既定では仕様文書 specifications/<t> が同じ topic の requirements/<t> を実現する。
 const planCovers = () => spec.covers || Object.fromEntries((spec.units || []).flatMap((u) => u.docs).filter((k) => k.startsWith('specifications/')).map((k) => [k, [`requirements/${k.split('/')[1]}`]]))
 
@@ -362,7 +417,8 @@ function respond(prompt, label) {
       if (at('claimed_answer_holds_at', stage)) out.flow_check = JSON.stringify({ ...JSON.parse(out.flow_check), answer_holds: at('claimed_answer_holds_at', stage).map(answerSection) })
       // resolver_lint_at: --lint を付けて doc_check flow を実行した resolver（stdout に lint の欄が載る）。
       if ((spec.resolver_lint_at || []).includes(stage)) out.flow_check = JSON.stringify({ ...JSON.parse(out.flow_check), lint: 1, lint_codes: { LINT_OBTAIN_UNGROUNDED: ['F-900'] }, lint_path: 'checks/flow.lint.json' })
-      if (!keepsFlow && !(spec.no_conflicts_check_at || []).includes(stage)) out.conflicts_check = conflictsStdout(stage)
+      // flow を書かない呼び出しも、回答を put し直す差し戻し（プロンプトが conflicts_check を求める）は conflicts を返す。
+      if ((!keepsFlow || prompt.includes('→ conflicts_check')) && !(spec.no_conflicts_check_at || []).includes(stage)) out.conflicts_check = conflictsStdout(stage)
     }
     return out
   }
@@ -414,6 +470,40 @@ function respond(prompt, label) {
     if (reset) return (spec.no_reset_at || []).includes(base) ? {} : { reset_check: resetWorld(reset[1], reset[2]) }
     const tx = /doc_check\.mjs restore --workspace \S+ --token (\S+?)`/.exec(prompt)
     const restored = tx && !(spec.no_restore_at || []).includes(base) ? { restore_check: restoreTx(tx[1]) } : {}
+    const cov = /doc_check\.mjs coverage --workspace \S+ ([^`]*)`/.exec(prompt)
+    if (cov) {
+      const flag = (name) => (new RegExp(`--${name} (\\S+)`).exec(cov[1]) || [])[1]
+      const n = Number(flag('round'))
+      bumpRound(n)
+      const rr = rereadSet(flag('reread'))
+      const recording = /--record\b/.test(cov[1])
+      const unrecorded = []
+      const unknown = []
+      if (recording) {
+        const all = new Set(Object.values(ledgerItems()).flat())
+        for (const name of String(flag('files') || '').split(',').filter(Boolean)) {
+          const f = auditFiles[name.replace(/\.json$/, '').replace(/^.*\//, '')]
+          if (!f) {
+            unrecorded.push(name)
+            continue
+          }
+          for (const it of [...new Set([...f.checked, ...f.items])]) {
+            if (!all.has(it)) unknown.push(it)
+            else disk.ledger[`${f.role}|${it}`] = { v: disk.iv[it] ?? 0, round: n }
+          }
+        }
+      }
+      persist()
+      const gaps = coverageGaps(n, rr)
+      lastGaps = gaps
+      const td = (spec.coverage_tree_digest_at || {})[base] !== undefined ? spec.coverage_tree_digest_at[base] : H(`a${n}`)
+      const text = stampText(JSON.stringify({ round: n, recorded: recording, gaps, gap_count: gapCount(gaps), unrecorded, unknown, tree_digest: td, path: 'checks/coverage.json' }))
+      // coverage の stdout を入れる欄の名前は設計が決めていないので、プロンプトの「stdout を加工せずに <欄> に」から取る。
+      const keys = [...prompt.matchAll(/stdout を加工せずに (\w+) に/g)].map((x) => x[1])
+      const key = keys.find((x) => /cover|record|ledger|gap|audit/i.test(x)) || keys.find((x) => !['flow_check', 'restore_check'].includes(x)) || 'coverage_check'
+      truth[key] = text
+      return { ...restored, [key]: text, ...(keys.includes('flow_check') ? { flow_check: latestStdout(flowSha, false) } : {}) }
+    }
     const rulings = asksRulings(prompt)
     return { ...restored, flow_check: k ? flowStdout(at('flow_findings_at', k) || 0, flowSha, k, false, false, rulings) : latestStdout(flowSha, rulings) }
   }
@@ -457,7 +547,7 @@ function respond(prompt, label) {
       open_tbd: spec.open_tbd || [],
       new_tbd: revise ? spec.new_tbd_revise || [] : spec.new_tbd || [],
       // unapplied_seq: パスごとの改稿で当て損ねた指摘（呼ばれた順に取る）。
-      applied_findings: revise ? minusIds(ids(prompt, /r\d+-[a-z]{2}x?-[A-Za-z0-9_.-]+-\d+/g), (spec.unapplied_seq || [])[unappliedN++] || []) : [],
+      applied_findings: revise ? minusIds(ids(prompt, /r\d+-[a-z]{2}(?:x|c\d+)?-[A-Za-z0-9_.-]+-\d+/g), (spec.unapplied_seq || [])[unappliedN++] || []) : [],
       applied_routes: revise ? ids(prompt, /RT-\d+/g) : [],
       resolutions_sha256: sha,
     }
@@ -465,9 +555,15 @@ function respond(prompt, label) {
   if (['implementer', 'grounding', 'crossDoc'].includes(role)) {
     const n = Number(stage.slice(1))
     const byKey = spec.findings || {}
-    // 追加の監査役（label の末尾が :extra）には、その label で明示した指摘だけを返す（1 体目と同じ指摘を返すと ID が重なる）。
-    const findings = (base.endsWith(':extra') ? byKey[base] || [] : byKey[`${role}:${stage}:${target}`] || byKey[`${role}:${stage}`] || []).map((f) => ({ doc: 'requirements/x', item_id: 'PR-X-001', blocking: true, route: 'writer', direction: 'remove', origin: 'text', ...f }))
-    const out = { path: `findings/${stage}-${role}.json`, findings }
+    // 追加の起動（label の 4 つ目の区切り。:extra・渡し直しの :cover<k>）には、その label で明示した指摘だけを返す（1 体目と同じ指摘を返すと ID が重なる）。
+    const findings = (base.split(':').length > 3 ? byKey[base] || [] : byKey[`${role}:${stage}:${target}`] || byKey[`${role}:${stage}`] || []).map((f) => ({ doc: 'requirements/x', item_id: 'PR-X-001', blocking: true, route: 'writer', direction: 'remove', origin: 'text', ...f }))
+    // checked_items: 最後の coverage の空きのうち、その役・文書の分（under_claim・never_claims の項目は申告しない）。
+    const gapsOf = lastGaps ? (role === 'crossDoc' ? lastGaps.crossDoc : lastGaps[role][target] || []) : []
+    const omit = [...((spec.under_claim || {})[base] || []), ...((spec.never_claims || {})[role] || [])]
+    const checkedItems = gapsOf.filter((it) => !omit.includes(it))
+    const file = (/findings\/(r\d+-[^\s/]+?)\.json に書き/.exec(prompt) || [])[1]
+    if (file) auditFiles[file] = { role, checked: checkedItems, items: findings.map((f) => f.item_id).filter((it) => !omit.includes(it)) }
+    const out = { path: `findings/${stage}-${role}.json`, findings, checked_items: checkedItems }
     if (prompt.includes('あなたは指名された監査役')) {
       // files は snapshot の stdout に無い一覧で、script が一覧を notices に写したら next_args の上限テストが落ちるように置く。
       const listed = (count, kind) => Array.from({ length: count }, (_, i) => `tmp/writer__U-1__draft/${kind}-${String(i).padStart(3, '0')}.pre${i}.json`)
@@ -703,7 +799,7 @@ def const(name):
 MAX_AUDIT_PASSES = const("MAX_AUDIT_PASSES")
 # MAX_GATES: prd-spec.js の `const MAX_GATES = 2 + MAX_AUDIT_PASSES`（Gates.test_聞ける回数の上限は監査のパスの数から決まる が本文と照合する）。
 MAX_GATES = 2 + MAX_AUDIT_PASSES
-LIMIT_WHY = f"依頼者に聞ける回数の上限（MAX_GATES = {MAX_GATES}）に達した"
+LIMIT_WHY = f"依頼者に聞ける回数の上限（{MAX_GATES} 回）に達した"
 
 
 def with_state(next_args, **state):
@@ -1268,7 +1364,8 @@ class Stages(unittest.TestCase):
         self.assertIn("RS-020", res["holds"])
         self.assertEqual(res["hold_drafts"], [])
 
-    def test_申告に無い変更があれば監査を追加で起動する(self):
+    def test_申告に無い変更の項目も台帳の空きとして全観点の監査役に渡りextraは起動しない(self):
+        # #392: 申告に無い変更は diff の digest で台帳の空きになり、implementer・grounding・crossDoc の通常の起動が読む。追加の監査役（:extra）は無い。
         spec = {
             "args": args(),
             "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001", "blocking": False}]},
@@ -1276,13 +1373,14 @@ class Stages(unittest.TestCase):
             "diff": {"r2": ["PR-X-001", "PR-X-009"]},
         }
         r = run(spec)
-        extra = [l for l in r["labels"] if l.endswith(":extra")]
-        self.assertTrue(extra, "申告に無い PR-X-009 に監査が追加で起動していない")
-        self.assertTrue(any(l.startswith("implementer:") for l in extra))
-        self.assertTrue(any(l.startswith("grounding:") for l in extra))
-        self.assertEqual(r["result"]["status"], "done")
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+        self.assertEqual([l for l in r["labels"] if l.endswith(":extra")], [])
+        for label in ("implementer:r2:requirements/x", "grounding:r2:requirements/x", "crossDoc:r2:all"):
+            self.assertIn(label, r["labels"])
+            self.assertIn("PR-X-009", nth_prompt(r, label, 0), f"{label} に申告に無い PR-X-009 が対象として渡っていない")
+        self.assertEqual(r["result"]["undeclared"], {"requirements/x": ["PR-X-009"]})
 
-    def test_何も申告しなかった単位の変更にもその文書で監査を追加で起動する(self):
+    def test_何も申告しなかった単位の変更もその文書の監査役に渡る(self):
         units = [
             {"id": "U-1", "docs": ["requirements/x"], "depends_on": []},
             {"id": "U-2", "docs": ["requirements/y"], "depends_on": []},
@@ -1307,30 +1405,12 @@ class Stages(unittest.TestCase):
         }
         r = run(spec)
         self.assertIsNone(r["error"], r["error"])
-        extra = [l for l in r["labels"] if l.endswith(":extra")]
-        self.assertIn("implementer:r2:requirements/y:extra", extra, "申告しなかった U-2 の文書に監査が届いていない")
-        self.assertIn("grounding:r2:requirements/y:extra", extra)
-        self.assertFalse(any(":requirements/x:" in l for l in extra), "申告どおりの文書に追加の監査は要らない")
+        self.assertEqual([l for l in r["labels"] if l.endswith(":extra")], [])
+        for label in ("implementer:r2:requirements/y", "grounding:r2:requirements/y"):
+            self.assertIn(label, r["labels"], "申告しなかった U-2 の文書に監査が届いていない")
+            self.assertIn("PR-Y-003", nth_prompt(r, label, 0))
         self.assertEqual(r["result"]["undeclared"], {"requirements/y": ["PR-Y-003"]})
         self.assertEqual(r["result"]["status"], "done")
-
-    def test_追加の監査役は1体目の指摘ファイルを上書きしない(self):
-        spec = {
-            "args": args(),
-            "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001", "blocking": False}]},
-            "writer_changed": ["PR-X-001"],
-            "diff": {"r2": ["PR-X-001", "PR-X-009"]},
-        }
-        files = run(spec)["findingFiles"]
-        self.assertEqual(len(files), len(set(files)), f"指摘ファイルが重なっている: {files}")
-        self.assertIn("r2-grx-requirements__x", files)
-        # キーが -extra で終わる文書の 1 体目とも重ならない。
-        docs = ["requirements/x", "requirements/x-extra"]
-        by_doc = {"r2": {"requirements/x": {"changed": ["PR-X-001", "PR-X-009"], "added": [], "removed": []}, "requirements/x-extra": {"changed": ["PR-X-001"], "added": [], "removed": []}}}
-        files = run({**spec, "units": [{"id": "U-1", "docs": docs, "depends_on": []}], "by_doc": by_doc})["findingFiles"]
-        self.assertIn("r2-gr-requirements__x-extra", files)
-        self.assertIn("r2-grx-requirements__x", files)
-        self.assertEqual(len(files), len(set(files)), f"指摘ファイルが重なっている: {files}")
 
     def test_diffのdigestが一致しなければblocked(self):
         spec = {
@@ -1347,7 +1427,7 @@ class Stages(unittest.TestCase):
             "units": [{"id": "U-1", "docs": ["requirements/x"], "depends_on": []}],
             "flow_digest": "f-framer",
         }
-        for frm, first in (("4", "flow-check:4-backup"), ("5", "implementer:r1:requirements/x"), ("3", "verifier:3v")):
+        for frm, first in (("4", "flow-check:4-backup"), ("5", "flow-check:5-coverage"), ("3", "verifier:3v")):
             with self.subTest(frm=frm):
                 r = run({"args": args(**{"from": frm, "state": state})})
                 self.assertIsNone(r["error"])
@@ -1387,20 +1467,20 @@ class Stages(unittest.TestCase):
         self.assertEqual((na["skillDir"], na["role_opts"]), ("/tmp/prd-spec-1.2.4", {"writer": {"effort": "high"}}))
         self.assertIn("/tmp/prd-spec-1.2.4/", next(p["prompt"] for p in res["prompts"] if p["label"] == "writer:U-1:draft"))
 
-    def test_段8で止まったnext_argsから再開すると当て損ねた指摘が次のパスへ持ち越される(self):
+    def test_段8で止まったnext_argsから再開すると前のパスの指摘を読み直す(self):
+        # #392: 当て損ねの持ち越し（state.revised.unapplied）は消し、前のパスの指摘はすべて --reread で（項目, 役）を読み直させる。
         findings = {"implementer:r1": [{"id": "r1-im-requirements__x-001"}, {"id": "r1-im-requirements__x-002", "item_id": "PR-X-002"}]}
         auditor = "grounding:r2:requirements/x"
         stopped = run({"args": args(), "findings": findings, "unapplied_seq": [["r1-im-requirements__x-002"]], "null_labels": [auditor]})["result"]
         self.assertEqual((stopped["status"], stopped["next_args"]["from"]), ("blocked", "8"), stopped.get("reason"))
-        self.assertEqual(stopped["next_args"]["state"]["revised"]["unapplied"], ["r1-im-requirements__x-002"])
-        # 持ち越した指摘は 2 パス続けて blocking なので段 6 に回る。そこで止め、段 8 が作った pending を next_args で見る。
+        self.assertNotIn("unapplied", stopped["next_args"]["state"].get("revised") or {})
         again = run({"args": stopped["next_args"], "null_labels": ["resolver:6"]})
         self.assertIsNone(again["error"], again["error"])
-        self.assertEqual(again["labels"][:2], ["flow-check:8-entry", auditor])
-        res = again["result"]
-        self.assertEqual(res["status"], "blocked", res.get("reason"))
-        self.assertEqual(res["next_args"]["from"], "6")
-        self.assertEqual(res["next_args"]["state"]["pending"]["carried"], ["r1-im-requirements__x-002"])
+        self.assertEqual(again["labels"][:2], ["flow-check:8-entry", "flow-check:8-coverage"])
+        reread = re.search(r"coverage --workspace \S+ [^`]*--reread (\S+)", nth_prompt(again, "flow-check:8-coverage", 0))
+        self.assertTrue(reread, "段 8 の coverage に読み直す指摘が無い")
+        self.assertEqual(set(reread.group(1).strip("`").split(",")), {"r1-im-requirements__x-001", "r1-im-requirements__x-002"})
+        self.assertIn("implementer:r2:requirements/x", again["labels"], "読み直す指摘の役（implementer）が起動していない")
 
     def test_差し戻しの再検証で合格した決定はwriterに無効として渡さない(self):
         r = run({"args": args(), "verifier_fail": {"3v": [{"id": "D-004", "kind": "unsupported", "reason": "r"}]}, "verifier_extra_pass": {"3-fixv": ["D-004"]}})
@@ -1529,6 +1609,19 @@ class Stages(unittest.TestCase):
         self.assertEqual((res["status"], res["stop_reason"], res["question_ids"]), ("blocked", "upstream_gap", ["RS-001", "RS-010"]), res.get("reason"))
         decide = next(p["prompt"] for p in r["prompts"] if p["label"] == "resolver:6")
         self.assertIn("回答待ちの問い RS-001", decide, "段 6 は持ち越した問いと同じ論点を別の問いにしない")
+
+    def test_upstream_gapでも回答待ちの写しが台帳とずれれば段の出口で止める(self):
+        # #392 再レビュー: upstream_gap の blocked も question_ids を run の外へ返すので、needs_answers と同じく段の出口で台帳と照らす。
+        # ずれは段 6 の中の reconcile が拾うので、写し（state.questions）に台帳に無い ID を足す欠陥を patch で作る。
+        finding = {"id": "r1-cd-all-001", "route": "decision"}
+        spec = {**self._expand(), "findings": {"crossDoc:r1": [finding]}, "questions_at": {"6": ["RS-010"]}}
+        defect = ("function upstreamGap() {\n", "function upstreamGap() {\n  state.questions = [...(state.questions || []), 'RS-099']\n")
+        res = run(spec, patch=[defect])["result"]
+        self.assertEqual((res["status"], res.get("stop_reason"), res["next_args"]["from"]), ("blocked", None, "6"), res.get("reason"))
+        self.assertIn("台帳にだけある: （なし） / script にだけある: RS-099", res["reason"])
+        self.assertNotIn("question_ids", res)
+        mutated = run(spec, patch=[defect, ("const drift = r.status === 'blocked' && r.stop_reason !== 'upstream_gap' ? null : questionsDrift()", "const drift = r.status === 'blocked' ? null : questionsDrift()")])
+        self.assertEqual(mutated["result"]["stop_reason"], "upstream_gap")
 
     def test_仕様書だけを書くrunで段6に価値の問いが出ても止める(self):
         finding = {"id": "r1-cd-all-001", "route": "decision"}
@@ -1895,7 +1988,7 @@ class Transcription(unittest.TestCase):
         self.assertEqual(a["result"]["status"], "done", a["result"].get("reason"))
         self.assertIn("answers --workspace /tmp/prd-w --file answers/g1.md --ids RS-001`", nth_prompt(a, "flow-check:g1-answers-recopy", 0))
 
-    def test_段8のtree_digestの写し損ねは追加の監査役を決める前に取り直す(self):
+    def test_段8のtree_digestの写し損ねは取り直して台帳の記録へ進む(self):
         r = run({
             "args": args(),
             "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001", "blocking": False}]},
@@ -1905,9 +1998,8 @@ class Transcription(unittest.TestCase):
         })
         self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
         labels = r["labels"]
-        extra = [i for i, l in enumerate(labels) if l.endswith(":extra")]
-        self.assertTrue(extra, "写し損ねで追加の監査役が黙って飛んだ")
-        self.assertLess(labels.index("flow-check:grounding-r2-requirements/x-recopy"), extra[0])
+        self.assertEqual([l for l in labels if l.endswith(":extra")], [])
+        self.assertLess(labels.index("flow-check:grounding-r2-requirements/x-recopy"), labels.index("flow-check:8-record"))
 
     def test_snapshotの写し損ねは取り直さずに段からやり直させる(self):
         r = run({"args": args(), "corrupt": {"crossDoc:r1:all": {"audited": bad_literal('{"digest": "a1"')}}})
@@ -3328,15 +3420,79 @@ class FlowRecheck(unittest.TestCase):
                 self.assertIn(f"裁定に回した未裁定の論点（{key}）", res["reason"])
                 self.assertEqual(len(res["integrity"]), 1, res["integrity"])
         reframe = run({"args": g0, "ruled_at": {"3a": ["RS-001"], "3b": ["RS-003"]}, "pair_keys_at": {"3b-reframe": ["pair:D-010|F-035"]},
-                       "about": {"RS-003": {"pair": ["D-010", "F-035"]}}, "verifier_pair_keys_at": {"3bv": []}})["result"]
+                       "about": {"RS-003": {"pair": ["D-010", "F-035"]}}, "verifier_pair_keys_at": {"3bv": ["pair:D-010|F-035", "pair:D-011|F-036"]}})["result"]
         self.assertEqual((reframe["status"], reframe["next_args"]["from"]), ("blocked", "3b"), reframe.get("reason"))
         self.assertIn("flow-framer:3b-reframe の申告", reframe["reason"])
 
-    def test_flowが変わらなければ組を検査し直さない(self):
-        r = run({"args": self._g0()["next_args"], "ruled_at": {"3a": ["RS-001"]}, "pair_keys_at": {"3a": ["pair:D-001|F-099"]}})
-        self.assertNotIn("resolver:3a-pairs", r["labels"])
-        self.assertNotIn("verifier:3av", r["labels"])
+    def test_申告した組が後で消えても照合は止めない(self):
+        # #392 追補 F1: 組の裁定が supersedes を書くと組は消える（解消である）。照合は包含で見るので、申告にあって今は無い組では止めない。
+        g0 = self._g0()["next_args"]
+        spec = {"args": g0, "ruled_at": {"3a": ["RS-001"], "3a-pairs": ["RS-002"]}, "flow_sha_at": {"3a": "f-3a"}, "pair_keys_at": {"3a": ["pair:D-001|F-099"]},
+                "about": {"RS-002": {"pair": ["D-001", "F-099"]}}, "verifier_pair_keys_at": {"3av": []}}
+        res = run(spec)["result"]
+        self.assertEqual((res["status"], res["integrity"]), ("done", []), res.get("reason"))
+        # 変異: 等号で照合すると、消えた組で段の頭からやり直し、同じ所に止まり続ける。
+        equal = ("filter((k) => leaked(k).length)", "filter((k) => canonicalText(uniq(told[k]).sort()) !== canonicalText(uniq(fc[k]).sort()))")
+        self.assertEqual(run(spec, patch=[equal])["result"]["status"], "blocked")
+
+    def test_flowが変わらなくても回答を当てたcycleは組を裁定する(self):
+        # #392 の A1: 回答（answer）を put した resolver は flow を変えなくても conflicts を返し、裁定の無い answer の組を同じ cycle で裁定に回す。
+        spec = {"args": self._g0()["next_args"], "ruled_at": {"3a": ["RS-001"], "3a-pairs": ["RS-002"]}, "pair_keys_at": {"3a": ["pair:D-001|RS-001"]},
+                "about": {"RS-002": {"pair": ["D-001", "RS-001"]}}}
+        r = run(spec)
+        self.assertIn("resolver:3a-pairs", r["labels"])
+        self.assertIn("pair:D-001|RS-001", self._prompt(r, "resolver:3a-pairs"))
+        self.assertIn("RS-002", self._prompt(r, "verifier:3av").split("検証する resolution の ID:")[1].split("\n")[0])
         self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+
+    def test_差し戻しで回答を当て直した後も組を裁定する(self):
+        fail = [{"id": "RS-001", "kind": "insufficient_grounds", "reason": "回答の行を引いていない"}]
+        # 自由記述の回答は 3av が検証する（候補の選択だけなら verifier を外すので差し戻しに届かない）。どちらの呼び出しも flow を変えない。
+        spec = {"args": self._g0()["next_args"], "free_text_at": {"3a": ["RS-001"], "3a-fix": ["RS-001"]}, "ruled_at": {"3a-fix-pairs": ["RS-002"]}, "verifier_fail": {"3av": fail},
+                "pair_keys_at": {"3a-fix": ["pair:D-001|RS-001"]}, "about": {"RS-002": {"pair": ["D-001", "RS-001"]}}}
+        r = run(spec)
+        self.assertIn("resolver:3a-fix", r["labels"])
+        self.assertIn("resolver:3a-fix-pairs", r["labels"])
+        self.assertLess(r["labels"].index("resolver:3a-fix-pairs"), r["labels"].index("verifier:3a-fixv"), "同じ cycle の検証の前に裁定する")
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+
+    def test_回答をputしうる差し戻しは同じcycleで組を裁定する(self):
+        # #392 追補 F3: decidable で落ちた回答待ちの問いを、差し戻しの resolver は回答で決めうる（answer と value の put）。回答が当たると組が
+        # 増えるので、flow を書かない呼び出しでも conflicts を返させ、同じ cycle で未裁定の組を裁定に回す（resolver の結果を受ける 1 か所）。
+        fail = {"id": "RS-001", "kind": "decidable", "reason": "依頼文が決めている", "source": "input.md#L1"}
+        spec = {"args": args(), "flow_open": 1, "questions_at": {"3": ["RS-001"]}, "ruled_at": {"3-fix": ["RS-001"], "3-fix-pairs": ["RS-002"]},
+                "verifier_fail": {"3v": [fail]}, "pair_keys_at": {"3-fix": ["pair:D-001|RS-001"]}, "about": {"RS-002": {"pair": ["D-001", "RS-001"]}}}
+        r = run(spec)
+        self.assertIn("→ conflicts_check", self._prompt(r, "resolver:3-fix"))
+        self.assertIn("resolver:3-fix-pairs", r["labels"])
+        self.assertIn("RS-002", self._prompt(r, "verifier:3-fixv").split("検証する resolution の ID:")[1].split("\n")[0])
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+        # 変異: 差し戻しの判定を flow を書く段だけに戻すと、組が裁定されないまま進む。
+        mutated = run(spec, patch=[("const puts2 = writesFlow || putsAnswers(v1.fail.map((f) => f.id))", "const puts2 = writesFlow")])
+        self.assertNotIn("resolver:3-fix-pairs", mutated["labels"])
+
+    def test_回答を当てている問いの集合は段を出るときに戻す(self):
+        # #392 追補 2: answering は stageApply が段の中だけで使う。段をまたいで残すと、後の段の差し戻しが回答を put しうると誤って数える。
+        src = PRD.read_text(encoding="utf-8")
+        loop = src[src.index("while (outcome === null) {"):]
+        self.assertLess(loop.index("r = await STAGE_FNS[next]()"), loop.index("  answering = new Set()\n"))
+        self.assertLess(loop.index("  answering = new Set()\n"), loop.index("if (typeof r === 'string') next = r"))
+
+    def test_settleの差し戻しが回答をputしうるときも同じcycleで組を裁定する(self):
+        # #392 追補 2（F3）: fixFailed（settle-fix・left-fix の共通）も afterResolver を通る。settle の verifier が回答待ちの問いを decidable で
+        # 落とすと、差し戻しの resolver は回答で決めうるので conflicts を返させ、未裁定の組を同じ cycle で裁定に回す。
+        D = {"FLOW_DESTRUCTIVE_UNCONSTRAINED": ["F-053"]}
+        fail = [{"id": "RS-060", "kind": "decidable", "reason": "依頼文が決めている", "source": "input.md#L1"}]
+        spec = {"args": args(), "flow_open": 1, "flow_codes_at": {"3": D, "3v": D}, "open_ids_at": {"framer": ["O-RS-001"], "3-settle": ["O-060"]},
+                "unverified_at": {"3-settle": ["F-053"]}, "ruled_at": {"3": ["RS-001"], "3-settle-fix": ["RS-060"], "3-settle-fix-pairs": ["RS-061"]},
+                "questions_at": {"3-settle-opens": ["RS-060"]}, "verifier_fail": {"3v-settle": fail}, "pair_keys_at": {"3-settle-fix": ["pair:D-001|RS-060"]},
+                "about": {"RS-060": {"open": "O-060"}, "RS-061": {"pair": ["D-001", "RS-060"]}}}
+        r = run(spec)
+        self.assertIn("→ conflicts_check", self._prompt(r, "resolver:3-settle-fix"))
+        self.assertIn("resolver:3-settle-fix-pairs", r["labels"])
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+        mutated = run(spec, patch=[("  const puts = putsAnswers(ids)\n", "  const puts = false\n")])
+        self.assertNotIn("resolver:3-settle-fix-pairs", mutated["labels"])
 
     def test_同じ呼び出しで裁定中の組は渡し直さない(self):
         # RS-005 はまだ verifier を通っていない（closedKeys に無い）が、about には入っている。
@@ -3359,10 +3515,23 @@ class FlowRecheck(unittest.TestCase):
         self.assertIn("flow-framer:3a-settle", g02["labels"])
         self.assertEqual(g02["result"]["status"], "done")
 
-    def test_flowを変えたのにconflictsのstdoutが無ければblocked(self):
-        r = run({"args": self._g0()["next_args"], "ruled_at": {"3a": ["RS-001"]}, "flow_sha_at": {"3a": "f-3a"}, "no_conflicts_check_at": ["3a"]})
-        self.assertNotIn("verifier:3av", r["labels"])
-        self.assertEqual((r["result"]["status"], r["result"]["next_args"]["from"]), ("blocked", "3a"))
+    def test_flowを変えたのにconflictsのstdoutが無ければその取り直しを差し戻す(self):
+        # #392 追補 F3: 組を数えないまま段を止めない。conflicts の stdout だけを取り直させ（上限 MAX_CHECK_REWORK）、取れれば進む。
+        spec = {"args": self._g0()["next_args"], "ruled_at": {"3a": ["RS-001"]}, "flow_sha_at": {"3a": "f-3a"}, "no_conflicts_check_at": ["3a"]}
+        r = run(spec)
+        self.assertIn("resolver:3a-conflicts", r["labels"])
+        self.assertIn("→ conflicts_check", self._prompt(r, "resolver:3a-conflicts"))
+        self.assertIn("verifier:3av", r["labels"])
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+        # 取り直しても返らなければ、上限の後に段の頭から止まる。
+        never = ["3a", "3a-conflicts", *[f"3a-conflicts-{n}" for n in range(2, MAX_CHECK_REWORK + 1)]]
+        stuck = run({**spec, "no_conflicts_check_at": never})
+        self.assertEqual([l for l in stuck["labels"] if "-conflicts" in l], ["resolver:3a-conflicts", *[f"resolver:3a-conflicts-{n}" for n in range(2, MAX_CHECK_REWORK + 1)]])
+        self.assertNotIn("verifier:3av", stuck["labels"])
+        self.assertEqual((stuck["result"]["status"], stuck["result"]["next_args"]["from"]), ("blocked", "3a"))
+        # 変異: 取り直さずに止める（前の振る舞い）。
+        mutated = run(spec, patch=[("  }, MAX_CHECK_REWORK)\n  const pe = await ruleUnruled(stage, owner, done.got.conflicts_check", "  }, 0)\n  const pe = await ruleUnruled(stage, owner, done.got.conflicts_check")])
+        self.assertEqual(mutated["result"]["status"], "blocked")
 
     def test_同じcycleで閉じたOだけを出典に持つ要素はsettleで直す(self):
         g0 = reasked_at_limit()
@@ -4762,7 +4931,6 @@ class Reframe(unittest.TestCase):
         self.assertIn("台帳にだけある: RS-001 / script にだけある: （なし）", res["reason"])
 
 
-@unittest.skipIf(shutil.which("node") is None, "node が無い環境ではスキップする")
 class PendingQuestionsLedger(unittest.TestCase):
     """回答待ちの問いの正本は台帳（ruling が question で answer の無い resolution）で、pendingQuestions はその写し。段の出口で照合し、
     食い違えばその段からやり直せる blocked にする（resolver の返り値と台帳の書き込みの食い違いで、同じ段をやり直せば直りうる）。"""
@@ -4846,8 +5014,12 @@ class Gates(unittest.TestCase):
     def test_聞ける回数の上限は監査のパスの数から決まる(self):
         src = PRD.read_text(encoding="utf-8")
         self.assertIn("const MAX_GATES = 2 + MAX_AUDIT_PASSES\n", src)
-        self.assertIn(f"const LIMIT_WHY = `依頼者に聞ける回数の上限（MAX_GATES = ${{MAX_GATES}}）に達した`", src)
-        self.assertIn("const canAsk = () => (entryState.gates || 0) < MAX_GATES", src, "聞けるかは段の入口の数で決める")
+        # #392 追補 2: 理由の文言は、続けた後の実際の上限（gateLimit）から作る。
+        self.assertIn("const limitWhy = () => `依頼者に聞ける回数の上限（${gateLimit(entryState)} 回）に達した`", src)
+        self.assertNotIn("LIMIT_WHY", src)
+        # #392 の C: blocked から続けるたびに上限が 2 増える（続きのゲートと、その回答の反映の続きの問い）。数は段の入口の値で決める。
+        self.assertIn("const gateLimit = (st) => MAX_GATES + 2 * contCount(st)\n", src)
+        self.assertIn("const canAsk = () => (entryState.gates || 0) < gateLimit(entryState)", src, "聞けるかは段の入口の数で決める")
 
     def test_3パス目以降の段6の問いもゲートで聞く(self):
         findings = new_item_each_round(3)
@@ -4897,6 +5069,14 @@ class Gates(unittest.TestCase):
         self.assertIn(LIMIT_WHY, nth_prompt(r, "resolver:3a'", 0))
         self.assertIn(f"次の問いは依頼者に聞かない（{LIMIT_WHY}）", nth_prompt(r, "resolver:3a'-hold", 0))
         self.assertIn("RS-011", res["holds"])
+
+    def test_続けた後の上限の理由は増えた上限の数を書く(self):
+        # #392 追補 2: 理由の数は gateLimit（MAX_GATES に、続けた回数ごとに 2 を足す）から作る。cont_n = 1 なら MAX_GATES + 2。
+        g1 = run({"args": args(), "findings": self.CROSS, "questions_at": {"6": ["RS-010"]}})["result"]
+        r = run({"args": with_state(g1["next_args"], gates=MAX_GATES + 2, cont_n=1), "ruled_at": {"3a'": ["RS-010"]}, "questions_at": {"3a'": ["RS-011"]}})
+        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
+        self.assertIn(f"依頼者に聞ける回数の上限（{MAX_GATES + 2} 回）に達した", nth_prompt(r, "resolver:3a'", 0))
+        self.assertIn("RS-011", r["result"]["holds"])
 
     def test_next_argsで再開した後に開くゲートは前の回答のファイルと重ならない(self):
         runs = [run({"args": args(), "flow_open": 1, "questions_at": {"3": ["RS-001"]}})["result"]]
@@ -5047,15 +5227,24 @@ class Convergence(unittest.TestCase):
         res = self._exhausted_cd(seq, {f"r{i + 2}": c for i, c in enumerate(seq)})
         self.assertEqual((res["status"], res["item_routes"]), ("done", {self.KEY: "exhausted"}))
 
-    def test_尽きた項目は指摘を出した役が再監査しなければ他の役が監査しても落ちない(self):
-        # 4 パス目の申告は PR-X-002 だけで、PR-X-001 の変更は申告に無い。追加の監査は implementer と grounding で（grounding は PR-X-001 に別の指摘を出す）、crossDoc は見ていない。
+    def test_尽きた項目の指摘は読み直さず持ち越す(self):
+        # #392 の B4: 段 8 の読み直し（--reread）は前のパスの指摘のうち尽きた項目でないもの。4 パス目の改稿は PR-X-002 だけを変え、
+        # PR-X-001 は版が変わらないので誰も読み直さず、尽きた項目の r4-cd-all-001 は持ち越す。
         seq = [["PR-X-001"]] * 3 + [["PR-X-002"]]
-        diff = {f"r{i + 2}": c for i, c in enumerate(seq)}
-        diff["r5"] = ["PR-X-001", "PR-X-002"]
-        other = {"grounding:r5:requirements/x:extra": [{"id": "r5-grx-requirements__x-001", "blocking": False}]}
-        res = self._exhausted_cd(seq, diff, other)
+        findings = {"crossDoc:r1": [{"id": "r1-cd-all-001", "route": "decision", "direction": self.DIRECTIONS[0]}]}
+        for k in range(2, 5):
+            findings[f"crossDoc:r{k}"] = [{"id": f"r{k}-cd-all-001", "direction": self.DIRECTIONS[k - 1]}]
+        findings["grounding:r4"] = [{"id": "r4-gr-requirements__x-002", "item_id": "PR-X-002"}]
+        rulings = {f"RS-01{k}": {"finding": f"r{k + 1}-cd-all-001"} for k in range(4)}
+        r = run({"args": args(), "findings": findings, "ruled_seq_at": {"6": [[rs] for rs in rulings]}, "about": rulings,
+                 "ledger_items": {"requirements/x": ["PR-X-001", "PR-X-002"]}, "writer_changed_seq": seq, "diff": {f"r{i + 2}": c for i, c in enumerate(seq)}})
+        res = r["result"]
         self.assertEqual((res["status"], res["stop_reason"], res["remaining_blocking"]), ("blocked", "no_progress", ["r4-cd-all-001"]))
         self.assertEqual(res["carried_blocking"], ["r4-cd-all-001"], "最後のパスの監査が出した指摘ではない")
+        last = [p["prompt"] for p in r["prompts"] if p["label"].startswith("flow-check:8-coverage")][-1]
+        self.assertIn("--round 5", last)
+        self.assertIn("r4-gr-requirements__x-002", last)
+        self.assertNotIn("r4-cd-all-001", last, "尽きた項目の指摘は読み直さない")
 
     def test_doc_checkのblockingだけが残るときは上限まで回す(self):
         fixed = run({"args": args(), "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001"}]}, "doc_blocking_at": {"r2": 1}})["result"]
@@ -5101,11 +5290,9 @@ class Convergence(unittest.TestCase):
                              "grounding:r3": [{"id": "r3-gr-requirements__x-001", "direction": "tighten"}]}}
         declared = [["PR-X-001"], ["PR-X-001", "PR-X-002"]]
         r3 = spec["findings"]["grounding:r3"]
-        extra_r3 = {**spec["findings"], "grounding:r3": [], "grounding:r3:requirements/x:extra": [{**r3[0], "id": "r3-grx-requirements__x-001"}]}
         for name, extra, found in (
             ("doc_check の直し", {"writer_changed_seq": declared, "diff": {"r2": declared[0], "r3": declared[1]}, "doc_blocking_at": {"r2": 1}}, r3[0]["id"]),
-            ("申告に無い変更", {"writer_changed_seq": [["PR-X-001"], ["PR-X-002"]], "diff": {"r2": ["PR-X-001"], "r3": ["PR-X-001", "PR-X-002"]}, "doc_blocking_at": {"r2": 1},
-                                "findings": extra_r3}, "r3-grx-requirements__x-001"),
+            ("申告に無い変更", {"writer_changed_seq": [["PR-X-001"], ["PR-X-002"]], "diff": {"r2": ["PR-X-001"], "r3": ["PR-X-001", "PR-X-002"]}, "doc_blocking_at": {"r2": 1}}, r3[0]["id"]),
             ("別の項目の指摘の改稿", {"writer_changed_seq": declared, "diff": {"r2": declared[0], "r3": declared[1]}}, r3[0]["id"]),
         ):
             with self.subTest(name):
@@ -5118,12 +5305,13 @@ class Convergence(unittest.TestCase):
         self.assertIn("監査 r2: 既裁定の再出（再発に数えない）: r2-gr-requirements__x-001 ← RS-010", same["notices"],
                       "裁定を渡したパスの変更は、doc_check の直しと混ざっていても裁定を当てたのと見分けられないので再出にする")
 
-    def test_当て損ねて持ち越した指摘を段6が裁定して当てた後の同じ向きの指摘は再出にする(self):
-        # r1 の writer の指摘を 1 パス目の改稿が当て損ね、r2 で再発して decision に回り、2 パス目の段 6 が RS-010 で裁定して同じパスの改稿が当てる。
-        spec = {"args": args(), "ruled_seq_at": {"6": [["RS-010"]]}, "about": {"RS-010": {"finding": "r1-im-requirements__x-001"}},
+    def test_読み直しで再び出た指摘を段6が裁定して当てた後の同じ向きの指摘は再出にする(self):
+        # r1 の writer の指摘を 1 パス目の改稿が当て損ね、r2 の読み直し（--reread）で同じ向きに再び出て decision に回り、2 パス目の段 6 が RS-010 で裁定して同じパスの改稿が当てる。
+        spec = {"args": args(), "ruled_seq_at": {"6": [["RS-010"]]}, "about": {"RS-010": {"finding": "r2-im-requirements__x-001"}},
                 "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001", "direction": "tighten"}],
+                             "implementer:r2": [{"id": "r2-im-requirements__x-001", "direction": "tighten"}],
                              "implementer:r3": [{"id": "r3-im-requirements__x-001", "direction": "tighten"}]},
-                "unapplied_seq": [["r1-im-requirements__x-001"]], "writer_changed_seq": [["PR-X-001"]] * 3}
+                "writer_changed_seq": [["PR-X-001"]] * 3}
         res = run(spec)["result"]
         self.assertEqual((res["status"], res["passes"]), ("done", 2), res.get("reason"))
         self.assertIn("監査 r3: 既裁定の再出（再発に数えない）: r3-im-requirements__x-001 ← RS-010", res["notices"])
@@ -5239,7 +5427,8 @@ class NextArgsBudget(unittest.TestCase):
     # ITEMS_N: 上限に収まる項目の数の境界。ITEMS_N で収まり ITEMS_N + 1 の段 8 の最悪の形で超えることを両方確かめるので、
     # next_args の増減が境界をまたげば落ちる。1 項目分に満たない増減は落ちないので、再開で読まない値が載っていないことは
     # _assert_lean が欄ごとに見る。
-    ITEMS_N = 19
+    # #392 で 19 → 26: 監査の範囲を台帳（W の .audit.json）が持つので、state の roles_by_item（項目ごとの役）と revised.unapplied が消えた。
+    ITEMS_N = 26
     UNAPPLIED = 7
     # R: 初稿の監査の回。最初のゲートは初稿の前に開くので、g1・g2 の回答の後に書いた初稿の監査が r1 になる。
     R = 1
@@ -5294,7 +5483,6 @@ class NextArgsBudget(unittest.TestCase):
         ids = [self._writer(k + 1, it)["id"] for k, it in enumerate(self._writer_items(n))][:unapplied]
         res = run({"args": g1["next_args"], **self._common(n), "ruled_at": {"3a'": self._rs(23, 25)}, "null_labels": [auditor], "unapplied_seq": [ids]})["result"]
         self.assertEqual((res["status"], res["next_args"]["from"]), ("blocked", "8"), res.get("reason"))
-        self.assertEqual(res["next_args"]["state"]["revised"]["unapplied"], ids)
         self._assert_lean(res["next_args"]["state"])
         return self._chars(res["next_args"])
 
@@ -5345,7 +5533,7 @@ class NextArgsBudget(unittest.TestCase):
         self.assertLess(self._chars(res["next_args"]), NEXT_ARGS_MAX_CHARS)
 
     def test_段8で裁定を持って止まったnext_argsも上限に収まる(self):
-        # 改稿が writer の指摘のうち UNAPPLIED 件を当て損ねた形も見る（当て損ねは次のパスへ持ち越す）。
+        # 改稿が writer の指摘のうち UNAPPLIED 件を当て損ねた形も見る（#392: 当て損ねは state に持ち越さず、段 8 の --reread で読み直す）。
         for entry in ("new", "existing"):
             for unapplied in (0, self.UNAPPLIED):
                 with self.subTest(entry=entry, unapplied=unapplied):
@@ -5410,7 +5598,9 @@ class EveryEntry(unittest.TestCase):
     def test_各段から再開できる(self):
         for stage, (extra, label) in STAGE_CASES.items():
             with self.subTest(stage=stage):
-                self.assertEqual(self._recover({"args": args(), **extra}, label, stage)["status"], "done")
+                # #392: 監査の段（5・8）は入口の次に台帳の空きを数える（flow-check:<段>-coverage）。
+                checked = [f"flow-check:{stage}-coverage"] if stage in ("5", "8") else []
+                self.assertEqual(self._recover({"args": args(), **extra}, label, stage, checked)["status"], "done")
 
     def test_段9から再開すると誰も起動せずにdoneになる(self):
         r = run({"args": args(**{"from": "9", "state": {"units": [{"id": "U-1", "docs": ["requirements/x"], "depends_on": []}], "tree_digest": "t2"}})})
@@ -5514,7 +5704,7 @@ class OfficialAlignment(unittest.TestCase):
         full = run({"args": args(), **spec})["labels"]
         # 段の途中（逐次の呼び出し・並列の 2 体目）と、段の境界（段 5 の最初の起動の前）。
         cases = (("段 3 の verifier の前", full.index("verifier:3v"), "3", True), ("段 5 の並列の 2 体目", full.index("grounding:r1:requirements/x"), "5", True),
-                 ("段 5 の入口", full.index("implementer:r1:requirements/x"), "5", False))
+                 ("段 5 の入口", full.index("flow-check:5-coverage"), "5", False))
         for name, n, stage, mid in cases:
             with self.subTest(name):
                 Path(self.world).unlink(missing_ok=True)
@@ -5544,13 +5734,6 @@ class OfficialAlignment(unittest.TestCase):
         r = run({"args": json.dumps(args())})
         self.assertIn("JSON の値", r["error"])
         self.assertEqual(r["labels"], [])
-
-    def test_追加の監査役は指名された監査役の返り値だけを待って起動する(self):
-        spec = {"args": args(), "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-001", "blocking": False}]},
-                "writer_changed": ["PR-X-001"], "diff": {"r2": ["PR-X-001", "PR-X-009"]}, "hold_until_extra": "implementer:r2:requirements/x"}
-        r = run(spec)
-        self.assertEqual(r["result"]["status"], "done", r["result"].get("reason"))
-        self.assertFalse(r["heldTimeout"], "他の監査役の返りを待ってから追加の監査役を起動した")
 
     def test_追加の監査の対象を打ち切って見せたら残りの件数を書く(self):
         items = [f"PR-X-{i:03d}" for i in range(1, 9)]
@@ -6057,6 +6240,209 @@ class BoundaryKind(unittest.TestCase):
         self.assertIn("args.boundary は none / kind のどれかです", run({"args": args(boundary="stage")})["error"] or "")
         done = run({"args": args(boundary="none"), **self.SPEC})["result"]
         self.assertEqual(done["status"], "done")
+
+
+MAX_CHECK_REWORK = const("MAX_CHECK_REWORK")
+
+
+@unittest.skipIf(shutil.which("node") is None, "node が無い環境ではスキップする")
+class AuditLedger(unittest.TestCase):
+    """#392 の B4: 段 5・8 は台帳の空き（doc_check coverage）だけを監査役に渡し、記録の後に残った空きを同じ round で渡し直す。
+    stub の台帳は HARNESS の「監査の台帳」の注記のとおり（項目の版・行・--reread）。"""
+
+    def test_段5は読んだと申告しなかった役の空きだけを渡し直して埋めきる(self):
+        r = run({"args": args(), "under_claim": {"implementer:r1:requirements/x": ["PR-X-001"]}})
+        res, labels = r["result"], r["labels"]
+        self.assertEqual(res["status"], "done", res.get("reason"))
+        self.assertLess(labels.index("flow-check:5-coverage"), labels.index("crossDoc:r1:all"), "空きを数えてから監査役を起動する")
+        self.assertIn("flow-check:5-record", labels)
+        covers = [l for l in labels if re.fullmatch(r"(implementer|grounding|crossDoc):r1:[^:]+:cover\d+", l)]
+        self.assertEqual(covers, ["implementer:r1:requirements/x:cover1"], "空きの残った役・文書だけを渡し直す")
+        self.assertIn("PR-X-001", nth_prompt(r, "implementer:r1:requirements/x:cover1", 0))
+        files = r["findingFiles"]
+        self.assertEqual(len(files), len(set(files)), f"渡し直しの指摘ファイルが 1 体目と重なっている: {files}")
+        self.assertEqual(len([f for f in files if f.startswith("r1-im") and f.endswith("requirements__x")]), 2, files)
+        record = nth_prompt(r, "flow-check:5-record", 0)
+        self.assertRegex(record, r"coverage --workspace \S+ [^`]*--round 1[^`]*--record --files \S+ --token \S+")
+
+    def test_段5で渡し直しても空きが減らなければ段から止まる(self):
+        r = run({"args": args(), "never_claims": {"implementer": ["PR-X-001"]}})
+        res = r["result"]
+        self.assertEqual(res["status"], "blocked", res.get("reason"))
+        self.assertEqual(res["next_args"]["from"], "5")
+        covers = [l for l in r["labels"] if ":cover" in l]
+        self.assertTrue(covers, "1 回は渡し直す")
+        self.assertLessEqual(len(covers), MAX_CHECK_REWORK)
+        self.assertFalse(any(l.startswith("writer:") and l.endswith(":revise") for l in r["labels"]), "空きが残ったまま次の段へ進まない")
+
+    def test_記録のtree_digestが指名役のsnapshotと違えばintegrityに足して段から止まる(self):
+        r = run({"args": args(), "coverage_tree_digest_at": {"flow-check:5-record": "moved"}})
+        res = r["result"]
+        self.assertEqual(res["status"], "blocked", res.get("reason"))
+        self.assertEqual(res["next_args"]["from"], "5")
+        self.assertEqual(len(res["integrity"]), 1, res["integrity"])
+
+    def test_段8は書き直した項目と読み直す指摘を全観点に渡す(self):
+        spec = {"args": args(), "ledger_items": {"requirements/x": ["PR-X-001", "PR-X-002"]},
+                "findings": {"implementer:r1": [{"id": "r1-im-requirements__x-002", "item_id": "PR-X-002"}]}, "writer_changed": ["PR-X-001"]}
+        r = run(spec)
+        res, labels = r["result"], r["labels"]
+        self.assertEqual(res["status"], "done", res.get("reason"))
+        coverage = nth_prompt(r, "flow-check:8-coverage", 0)
+        self.assertRegex(coverage, r"coverage --workspace \S+ [^`]*--round 2")
+        self.assertRegex(coverage, r"--reread \S*r1-im-requirements__x-002")
+        for label in ("implementer:r2:requirements/x", "grounding:r2:requirements/x", "crossDoc:r2:all"):
+            self.assertIn(label, labels, "書き直した PR-X-001 は全観点の空き")
+            self.assertIn("PR-X-001", nth_prompt(r, label, 0))
+        self.assertIn("PR-X-002", nth_prompt(r, "implementer:r2:requirements/x", 0), "読み直す指摘の（項目, 役）")
+        self.assertEqual([l for l in labels if l.endswith(":extra")], [])
+
+    def test_checked_itemsの正は指摘のファイルで返り値のスキーマには無い(self):
+        # #392 追補 軽微 6: script は返り値の checked_items を使わない（台帳は doc_check がファイルから記録する）。返り値にも求めると正が 2 つになる。
+        schema = run({"args": args()})["auditSchema"]
+        self.assertNotIn("checked_items", schema["properties"])
+        self.assertNotIn("checked_items", schema["required"])
+
+
+@unittest.skipIf(shutil.which("node") is None, "node が無い環境ではスキップする")
+class ContinueFromBlocked(unittest.TestCase):
+    """#392 の C: 改稿の輪を出た blocked（pass_limit・no_progress）から、残りの hold に依頼者の決定を足して続ける。"""
+
+    KEY = "requirements/x#PR-X-001"
+    HOLD = "RS-090"
+
+    def _spec(self, holds=True, **kw):
+        # Convergence._recurring(4) と同じ世界: PR-X-001 に r2 以降も毎回違う向きの blocking が出て尽きる。holds なら resolver:final が残った指摘を hold（RS-090）にする。
+        d = Convergence.DIRECTIONS
+        findings = {"crossDoc:r1": [{"id": "r1-cd-all-001", "route": "decision", "direction": d[0]}]}
+        for k in range(2, 5):
+            findings[f"grounding:r{k}"] = [{"id": f"r{k}-gr-requirements__x-001", "direction": d[k - 1]}]
+        spec = {"args": args(), "findings": findings, "ruled_seq_at": {"6": [[f"RS-01{k}"] for k in range(4)]}, "about": self._about(), **kw}
+        if holds:
+            spec["holds_at"] = {"final": [self.HOLD]}
+        return spec
+
+    def _about(self):
+        rulings = {f"RS-01{k}": {"finding": f"r{k + 1}-gr-requirements__x-001" if k else "r1-cd-all-001"} for k in range(4)}
+        return {**rulings, self.HOLD: {"finding": "r4-gr-requirements__x-001"}}
+
+    def _stopped(self, **kw):
+        res = run(self._spec(**kw))["result"]
+        self.assertIsNotNone(res.get("next_args"), f"続きの next_args が無い: {res.get('stop_reason')} {res.get('reason')}")
+        return res
+
+    def test_no_progressで止まったら残りのholdからnext_argsを3aダッシュに付ける(self):
+        res = run(self._spec())["result"]
+        self.assertEqual((res["status"], res["stop_reason"]), ("blocked", "no_progress"), res.get("reason"))
+        na = res["next_args"]
+        self.assertIsNotNone(na, "continue_ids があれば続きの next_args を付ける")
+        self.assertEqual(na["from"], "3a'")
+        st = na["state"]
+        self.assertEqual((st["gates"], st["gate"], st["questions"]), (1, "g1", []))
+        self.assertEqual(st["cont"], {"ids": [self.HOLD]})
+        self.assertEqual(st["hold_items"], {self.HOLD: self.KEY})
+        self.assertTrue(res["answers_path"].endswith("answers/g1.md"), res["answers_path"])
+        self.assertIs(res["resumable"], False, "続きは resume でなく next_args で呼び直す（#392 追補 軽微 3）")
+
+    def test_pass_limitで止まってもcontinue_idsを出す(self):
+        res = run(self._spec(new_tbd_revise=["TBD-X-001"]))["result"]
+        self.assertEqual((res["status"], res["stop_reason"]), ("blocked", "pass_limit"), res.get("reason"))
+        self.assertIsNotNone(res["next_args"])
+        self.assertEqual(res["next_args"]["from"], "3a'")
+        self.assertIn(self.HOLD, res["next_args"]["state"]["cont"]["ids"])
+
+    def test_resolver_finalがholdを返さなければnext_argsを付けない(self):
+        res = run(self._spec(holds=False))["result"]
+        self.assertEqual((res["status"], res["stop_reason"]), ("blocked", "no_progress"))
+        self.assertIsNone(res["next_args"])
+
+    def test_どのIDの回答も空なら続けずパスを足さずに止まる(self):
+        # 司令塔は決めない ID に `<ID>:` を逐語で書く（設計 C）。行はあるが中身が無い（missing にも free にも出ない）。
+        stopped = self._stopped()
+        r = run({"args": stopped["next_args"], "about": self._about(), "write_answers": {"answers/g1.md": [self.HOLD]}})
+        res = r["result"]
+        self.assertEqual(res["status"], "blocked", res.get("reason"))
+        self.assertIsNone(res["next_args"])
+        self.assertNotIn("resolver:3a'-continue", r["labels"])
+        self.assertFalse([l for l in r["labels"] if l.startswith("writer:")], "パスを足さない")
+        self.assertEqual(res["passes"], stopped["passes"])
+
+    def test_続きの回答のファイルが無ければneeds_answersでなく同じ続きのblockedを返す(self):
+        # #392 追補 F5: 続きの宛先は hold で、questions の導出は hold を受けない。needs_answers にすると run の外で止まり続ける。
+        stopped = self._stopped()
+        r = run({"args": stopped["next_args"], "about": self._about(), "write_answers": {}})
+        res = r["result"]
+        self.assertEqual(res["status"], "blocked", res.get("reason"))
+        self.assertIn("continue_ids の hold ごとに", res["reason"])
+        self.assertEqual((res["next_args"]["from"], res["next_args"]["state"]["cont"]), ("3a'", {"ids": [self.HOLD]}))
+        self.assertEqual((res["continue_ids"], res["resumable"]), ([self.HOLD], False))
+        self.assertNotIn("question_ids", res)
+        mutated = run({"args": stopped["next_args"], "about": self._about(), "write_answers": {}}, patch=[('  if (state.cont && from === "3a\'") {', '  if (false) {')])
+        self.assertEqual(mutated["result"]["status"], "needs_answers")
+
+    def _continued(self, stopped, patch=None, **kw):
+        spec = {"args": stopped["next_args"], "about": self._about(), "write_answers": {"answers/g1.md": [self.HOLD]},
+                "answers_free": {"answers/g1.md": [{"id": self.HOLD, "from": 1, "to": 1, "text": "PR-X-001 は監査ログに残す"}]},
+                "ruled_at": {"3a'-continue": [self.HOLD]}, "answered_by_at": {"3a'-continue": [self.HOLD]}, **kw}
+        return run(spec, patch=patch) if patch else run(spec)
+
+    def test_決定のあるholdはanswered_byになり経路が戻って段7へ進む(self):
+        stopped = self._stopped()
+        r = self._continued(stopped, null_labels=[f"grounding:r{stopped['passes'] + 2}:requirements/x"])
+        labels = r["labels"]
+        self.assertIn("resolver:3a'-continue", labels)
+        self.assertIn(self.HOLD, nth_prompt(r, "resolver:3a'-continue", 0))
+        self.assertIn("writer:U-1:revise", labels, "段 7 へ進む")
+        res = r["result"]
+        self.assertEqual((res["status"], res["next_args"]["from"]), ("blocked", "8"), res.get("reason"))
+        st = res["next_args"]["state"]
+        self.assertEqual(st["cont_n"], 1)
+        self.assertNotIn("cont", st)
+        self.assertNotIn(self.KEY, st.get("item_routes") or {}, "決定を得た hold の項目の経路を消す")
+        self.assertEqual(next(x for x in r["disk"]["resolutions"] if x["id"] == self.HOLD)["ruling"], "answered_by")
+
+    def test_続きの入口ではresolver_finalのholdの文案を検証に回さない(self):
+        # #392 追補 軽微 4: 検証するのは 3a'-continue が決定に変えたものだけ。
+        stopped = self._stopped()
+        r = self._continued(stopped)
+        entry = [l for l in r["labels"] if l.startswith("verifier:3a'v-entry")]
+        self.assertFalse(entry and self.HOLD in nth_prompt(r, entry[0], 0), "入口の verifier に hold の文案を渡さない")
+        self.assertIn(self.HOLD, nth_prompt(r, "verifier:3a'-continuev", 0))
+        mutated = self._continued(stopped, patch=[("  const drafts = new Set(state.cont ? state.cont.ids : [])", "  const drafts = new Set()")])
+        self.assertIn(self.HOLD, nth_prompt(mutated, "verifier:3a'v-entry", 0))
+
+    def test_続けた決定がどれも検証に通らなければcont_nを足さずに止まる(self):
+        # #392 追補 軽微 8: 通らない決定でパスの上限を増やさない。
+        stopped = self._stopped()
+        fail = {"id": self.HOLD, "kind": "insufficient_grounds", "reason": "回答の行と決定が合わない"}
+        r = self._continued(stopped, verifier_fail={"3a'-continuev": [fail], "3a'-continue-fixv": [fail]}, ruled_at={"3a'-continue": [self.HOLD], "3a'-continue-fix": [self.HOLD]})
+        res = r["result"]
+        self.assertEqual((res["status"], res["stop_reason"]), ("blocked", "no_progress"), res.get("reason"))
+        self.assertIsNone(res["next_args"])
+        self.assertFalse([l for l in r["labels"] if l.startswith("writer:")], "パスを足さない")
+        self.assertEqual(res["passes"], stopped["passes"])
+        mutated = self._continued(stopped, patch=[("  if (!decided.some((id) => passedIds.has(id))) {", "  if (false) {")], verifier_fail={"3a'-continuev": [fail], "3a'-continue-fixv": [fail]}, ruled_at={"3a'-continue": [self.HOLD], "3a'-continue-fix": [self.HOLD]})
+        self.assertTrue([l for l in mutated["labels"] if l.startswith("writer:")], "変異はパスを足す")
+
+    def test_3aダッシュcontinueのresolverもafterResolverを通る(self):
+        # #392 追補 2（F3）: 続きの resolver の結果も同じ関数で受ける（flow を書く権限が無いのに flow を変えれば止める）。
+        stopped = self._stopped()
+        r = self._continued(stopped, flow_sha_at={"3a'-continue": "f-cont"})
+        self.assertEqual(r["result"]["status"], "blocked", r["result"].get("reason"))
+        self.assertIn("flow.json を書く権限の無い resolver", r["result"]["reason"])
+        mutated = self._continued(stopped, flow_sha_at={"3a'-continue": "f-cont"},
+                                  patch=[("    const after = await afterResolver(stage, stage, r, phaseTitle, opt.allowQuestions, { writesFlow, puts: writesFlow })\n",
+                                          "    const after = { fe: { checked: false }, ids: [] }\n")])
+        self.assertNotIn("flow.json を書く権限の無い resolver", mutated["result"].get("reason") or "")
+
+    def test_続けるとパスの上限が増える(self):
+        stopped = self._stopped(new_tbd_revise=["TBD-X-001"])
+        self.assertEqual(stopped["passes"], MAX_AUDIT_PASSES)
+        r = self._continued(stopped)
+        self.assertIn("writer:U-1:revise", r["labels"], "上限 MAX_AUDIT_PASSES × (1 + cont_n) までパスを足す")
+        res = r["result"]
+        passes = res.get("passes") if res.get("passes") is not None else res["next_args"]["state"]["pass"]
+        self.assertGreater(passes, MAX_AUDIT_PASSES)
 
 
 if __name__ == "__main__":

@@ -188,9 +188,10 @@ class Questions(_Workspace):
             "ruling": "question",
             "why": "入力はログイン後に結果を返すと定めるが、画面表示と通知では結果を受け取る工程が変わり、適用できる既定は無い。誤った想定を実装すると出力経路の作り直しが発生するため、選択は依頼者にしか決められない。",
             "question": {"header": "返し方", "text": "結果をどのように返しますか", "searched": "input.md のログイン後の工程"},
+            "targets": ["F-003"],
             "options": [
-                {"label": "画面", "description": "ログイン画面に表示する", "flow_effect": "結果を画面に表示する"},
-                {"label": "通知", "description": "通知で送る", "flow_effect": "結果を通知する"},
+                {"label": "画面", "description": "ログイン画面に表示する", "flow_effect": "結果を画面に表示する", "follow_up": []},
+                {"label": "通知", "description": "通知で送る", "flow_effect": "結果を通知する", "follow_up": []},
             ],
         }
         if with_evidence:
@@ -802,7 +803,7 @@ class FlowAndConflicts(_Workspace):
         (self.ws / "answers" / "g1.md").write_text("RS-005: 画面に出してください\n")
         options = [{"label": "画面", "description": "画面に出す", "flow_effect": "F-003 が画面表示になる", "decision_text": "結果は画面に出す"},
                    {"label": "メール", "description": "メールで送る", "flow_effect": "F-003 がメール送信になる", "decision_text": "結果はメールで送る"}]
-        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-005", "about": {"open": "O-001"}, "ruling": "question", "options": options,
+        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-005", "about": {"open": "O-001"}, "ruling": "question", "options": options, "targets": ["F-003"],
                                                        "question": {"header": "返し方", "text": "結果をどう返しますか", "searched": "依頼文に無い"}}]})
         self._judge([{"id": "RS-005", "verdict": "pass"}])
         _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-005", "value": "結果は画面に出す", "answer": {"path": "answers/g1.md", "quote": "画面に出して"}}]})
@@ -815,7 +816,7 @@ class FlowAndConflicts(_Workspace):
         self.assertIsNone(self._verdict("RS-005"), "問いの形の修正で変わった候補の文は検証していない")
         _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-006", "about": {"tbd": "TBD-X-001"}, "ruling": "internal", "value": "v", "why": "w"}]})
         self._judge([{"id": "RS-006", "verdict": "fail", "fail_kind": "value_as_method", "reason": "r"}])
-        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-006", "ruling": "question", "value": None, "options": options,
+        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-006", "ruling": "question", "value": None, "options": options, "targets": ["F-003"],
                                                        "question": {"header": "h", "text": "t", "searched": "s"}}]})
         self.assertEqual(self._verdict("RS-006"), "fail", "変換後の独立検証が合否を更新するまで、不合格を引き継ぐ")
 
@@ -836,7 +837,7 @@ class FlowAndConflicts(_Workspace):
         (self.ws / "answers" / "g1.md").write_text("RS-001: 画面\n")
         cite = {"file": str(self.ws / "answers" / "g1.md"), "line": 1, "quote": "RS-001: 画面"}
         options = [{"label": "画面", "description": "d", "flow_effect": "e", "decision_text": "画面に出す"}, {"label": "メール", "description": "d", "flow_effect": "e", "decision_text": "メールで送る"}]
-        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-009", "about": {"tbd": "TBD-X-001"}, "ruling": "question", "options": options,
+        _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-009", "about": {"tbd": "TBD-X-001"}, "ruling": "question", "options": options, "targets": ["F-003"],
                                                        "question": {"header": "h", "text": "t?", "searched": "s"}}]})
         before = (self.ws / "resolutions.json").read_bytes()
         r = _put_run(self.ws, "resolutions", {"resolutions": [{"id": "RS-009", "ruling": "answered_by", "value": "画面に出す", "evidence": [cite], "question": None, "options": None}]})
@@ -1232,8 +1233,8 @@ class Report(_Workspace):
         _put(self.ws, "resolutions", {"resolutions": [{"id": "RS-004", "ruling": "answered_by", "value": "通知も画面に出す", "why": "RS-001 の回答", "evidence": [cite]}]})
         out = _ok(self.ws, "report")
         self.assertEqual(out["answered_by"], 1)
-        section = (self.ws / "report.md").read_text().split("## 既にある回答の当てはめ")[1].split("## ")[0]
-        self.assertIn("- RS-004: 通知も画面に出す（RS-001 の回答。回答: answers/g1.md#L1「RS-001: 画面」）", section)
+        section = (self.ws / "report.md").read_text().split("## 依頼文と回答から決めたこと（覆せる）")[1].split("## ")[0]
+        self.assertIn("- RS-004: 通知も画面に出す（RS-001 の回答。出典: answers/g1.md#L1「RS-001: 画面」）", section)
 
     def test_現物で決めた裁定は出典つきで依頼者に見せる(self):
         # measured は依頼者に聞かずに現物で決めた（仕様書の実現の手段を含む）。事後報告に出さないと、依頼者は覆す機会を持てない。
