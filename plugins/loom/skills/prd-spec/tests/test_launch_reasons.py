@@ -37,8 +37,12 @@ LABEL_FAMILIES = [
     ("main-resolver", "base", rf"resolver:{S}", ["`resolver:${stage}`"]),
     ("main-verifier", "base", rf"verifier:{S}v", ["`verifier:${stage}v`"]),
     ("writer", "base", r"writer:[^:]+:(?:draft|revise)", ["`writer:${unit.id}:${mode}`"]),
-    ("audit-first", "base", r"(?:implementer|grounding|crossDoc):r1:[^:]+(?::extra)?", ["`${p.role}:r${round}:${p.doc}${p.extra ? ':extra' : ''}`"]),
-    ("audit-scoped", "base", r"(?:implementer|grounding):r(?:[2-9]|\d{2,}):[^:]+(?::extra)?", []),
+    # #392: 段 5・8 の監査役は台帳の空き（doc_check coverage）の分だけ起動し、記録の後に残った空きを同じ round で :cover<k> に渡し直す。
+    # 追加の監査役（:extra）と範囲を絞った監査（scopedAuditPlan）は無い。label を組み立てる断片は実装が決めるので照合しない（[]）。
+    ("audit-first", "base", r"(?:implementer|grounding|crossDoc):r1:[^:]+", []),
+    ("audit-later", "base", r"(?:implementer|grounding|crossDoc):r(?:[2-9]|\d{2,}):[^:]+", []),
+    ("audit-cover", "台帳の空きの渡し直し（読んだと申告されなかった項目）", r"(?:implementer|grounding|crossDoc):r\d+:[^:]+:cover\d+", []),
+    ("audit-coverage", "base", r"flow-check:[58]-(?:coverage|record)(?:-\d+)?", []),
     ("flow-check-entry", "base", r"flow-check:.+-entry", ["`flow-check:${from}-entry`", "'flow-check:1-entry'"]),
     ("flow-check-answers", "base", r"flow-check:.+-answers", ["`flow-check:${gate}-answers`"]),
     ("flow-check-backup", "base", r"flow-check:.+-backup", ["`flow-check:${stage}-backup`"]),
@@ -58,17 +62,17 @@ LABEL_FAMILIES = [
     ("pairs", "組の再検査", r"resolver:.+-pairs", ["`resolver:${owner}-${tag}`", "opens.length ? 'opens' : 'pairs'"]),
     ("questions", "問いの形の修正", rf"resolver:.+-questions{N}", ["reworkLabel(`resolver:${owner}-questions`, n)"]),
     ("flow-rework", "doc_check の差し戻し", rf"resolver:.+-flow{N}", ["reworkLabel(`resolver:${stage}-flow`, n)"]),
+    ("conflicts-rework", "conflicts の stdout の取り直し", rf"resolver:.+-conflicts{N}", ["reworkLabel(`resolver:${owner}-conflicts`, n)"]),
     ("framer-rework", "doc_check の差し戻し", rf"(?:intake|surveyor:1:\d+|flow-framer(?::.+)?):rework{N}", ["redo(`${label}:rework`)", "reworkLabel('intake:rework', n)", "reworkLabel(`surveyor:1:${n}:rework`, k)"]),
     ("framer-lint", "lint の差し戻し（flow-framer の自己点検。1 回きり）", r"flow-framer(?::.+)?:lint", ["redo(`${label}:lint`)"]),
     ("lint-stash", "lint の差し戻しの前の控えと、閉じなくなったときの戻し", r"flow-check:.+-lint-(?:stash|unstash)", ["`flow-check:${tag}-${suffix}`", "`${label.replace(/:/g, '-')}-lint`"]),
     ("left-verifier", "検証し残しの拾い直し（settle の前と後・再実行の入口）", rf"verifier:.+v-(?:left{N}|entry)", ["`verifier:${stage}v-${tag}`", "reworkLabel('left', n + 1)", "verifyLeft(from, 'entry'"]),
-    ("independent-flow", "独立な flow の数え直し", r"flow-check:(?!.*-(?:entry|answers|backup|recopy|stash|unstash)$).+", ["`flow-check:${tag}`"]),
+    ("independent-flow", "独立な flow の数え直し", r"flow-check:(?!.*-(?:entry|answers|backup|recopy|stash|unstash)$)(?![58]-(?:coverage|record)(?:-\d+)?$).+", ["`flow-check:${tag}`"]),
     ("recopy", "写しの取り直し（doc_check の stdout が checksum に合わない）", r"flow-check:.+-recopy", ["label.startsWith('flow-check:') ? `${label}-recopy` : `flow-check:${label.replace(/:/g, '-')}-recopy`"]),
     ("rehold", "保持規則の書き直し", r"resolver:.+-rehold", ["`resolver:${owner}-rehold`"]),
     ("rehold-verifier", "保持規則の書き直し", r"verifier:.+-reholdv", ["`verifier:${owner}-reholdv`"]),
     ("hold-left", "依頼者に聞かない問いの保持規則への変換（聞ける回数の上限・回答済みの論点の再発）", r"resolver:.+-hold", ["`resolver:${stage}-hold`"]),
     ("reframe", "段 3b の組み直し", r"flow-framer:3b-reframe", ["'flow-framer:3b-reframe'"]),
-    ("crossdoc-reaudit", "crossDoc の再監査", r"crossDoc:r(?:[2-9]|\d{2,}):all(?::extra)?", []),
 ]
 
 # AMBIGUOUS: label だけでは分かれない組と、分けるプロンプトの行。journal の started は label だけなので、組があると体数を理由ごとに数えられない。
@@ -91,7 +95,6 @@ PROMPT_CLUES = [
     ("main-resolver", "収束のループの経路の変更（R6、再発した項目）", "再発した項目（項目: 前のパスの指摘 ← その裁定）: "),
     ("main-resolver", "収束のループの経路の変更（R6、hold の指示）", "再発が続いた項目の指摘（hold にする）: "),
     ("rework-resolver", "差し戻し（v1 の不合格）", "（差し戻し）"),
-    ("crossdoc-reaudit", "crossDoc の再監査（scopedAuditPlan が当てた項目）", "範囲を絞った監査: 対象は項目 "),
 ]
 
 # SKIPPED_CLUES: 事実の条件で外した手順（返り値の skipped）。fact ごとに外した step の label の形。
@@ -116,6 +119,8 @@ COVERING_TESTS = [
     "DecidedNotHeld.test_揃えても受け取れないdecidableは同じverifierに1回だけ聞き直す",
     "FramerLint.test_lintが残ったflow_framerは1回だけ差し戻し_それ以外の起動と止まり方は変わらない",
     "FramerLint.test_lintの差し戻しでflowが閉じなくなれば差し戻しの前の版に戻して進む",
+    "AuditLedger.test_段5は読んだと申告しなかった役の空きだけを渡し直して埋めきる",
+    "FlowRecheck.test_flowを変えたのにconflictsのstdoutが無ければその取り直しを差し戻す",
 ]
 
 
@@ -205,6 +210,8 @@ class Clues(unittest.TestCase):
             "verifier:3a-fixv": ("rework-verifier",),
             "verifier:3a'-fixv": ("rework-verifier",),
             "resolver:3a-fix-flow": ("flow-rework",),
+            "resolver:3a-conflicts": ("conflicts-rework",),
+            "resolver:3-fix-conflicts-2": ("conflicts-rework",),
             "resolver:3a'-fix-questions": ("questions",),
             "resolver:3-fix-opens": ("opens",),
             "resolver:3-fix-pairs": ("pairs",),
@@ -239,8 +246,12 @@ class Clues(unittest.TestCase):
             "surveyor:1:2:rework-2": ("framer-rework",),
             "surveyor:9-drift:2": ("drift",),
             "flow-check:surveyor-1-2-recopy": ("recopy",),
-            "crossDoc:r2:all": ("crossdoc-reaudit",),
-            "grounding:r3:requirements/x:extra": ("audit-scoped",),
+            "crossDoc:r2:all": ("audit-later",),
+            "grounding:r3:requirements/x": ("audit-later",),
+            "grounding:r3:requirements/x:cover1": ("audit-cover",),
+            "flow-check:5-coverage": ("audit-coverage",),
+            "flow-check:8-record": ("audit-coverage",),
+            "flow-check:8-record-2": ("audit-coverage",),
         }
         for label, want in samples.items():
             with self.subTest(label=label):

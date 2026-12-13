@@ -83,9 +83,10 @@ RESOLUTION_Q = {
     "why": "依頼文はログイン後に結果を返すと定めるが、画面表示とメール送信で受け取り方が変わり、どちらが正しいか選べる既定は無い。誤った想定は出力経路の作り直しにつながるため確認する。",
     "evidence": [{"file": str(FIXTURE / "input.md"), "line": 1, "quote": "結果を返す"}],
     "question": {"header": "結果の返し方", "text": "結果をどう返しますか", "searched": "依頼文に返し方の記述が無い"},
+    "targets": ["F-003"],
     "options": [
-        {"label": "画面", "description": "画面に出す", "flow_effect": "F-003 が画面表示になる", "decision_text": "結果は画面に出す"},
-        {"label": "メール", "description": "メールで送る", "flow_effect": "F-003 がメール送信になる", "decision_text": "結果はメールで送る"},
+        {"label": "画面", "description": "画面に出す", "flow_effect": "F-003 が画面表示になる", "decision_text": "結果は画面に出す", "follow_up": []},
+        {"label": "メール", "description": "メールで送る", "flow_effect": "F-003 がメール送信になる", "decision_text": "結果はメールで送る", "follow_up": []},
     ],
 }
 
@@ -847,8 +848,8 @@ class Answers(_Workspace):
         # 回答を当てる resolver にはパスしか渡らないので、label の後の自由欄を読み落とすと、選ばなかった候補に当てる。
         # script はファイルを読めず、プロンプトに写す逐語はこの stdout にしか無い。
         free_label = {**RESOLUTION_Q, "id": "RS-002", "about": {"open": "O-002"},
-                      "options": [{"label": "無い", "description": "d", "flow_effect": "e", "decision_text": "足さない"},
-                                  {"label": "ある（自由欄に書く）", "description": "d", "flow_effect": "e", "decision_text": "足す"}]}
+                      "options": [{"label": "無い", "description": "d", "flow_effect": "e", "decision_text": "足さない", "follow_up": []},
+                                  {"label": "ある（自由欄に書く）", "description": "d", "flow_effect": "e", "decision_text": "足す", "follow_up": []}]}
         asked = [{**RESOLUTION_Q, "id": i, "about": {"open": f"O-{i[3:]}"}} for i in ("RS-003", "RS-004")]
         _ok(self.ws, "put", "--ledger", "resolutions", stdin={"resolutions": [RESOLUTION_Q, free_label, *asked]})
         (self.ws / "answers").mkdir()
@@ -1253,7 +1254,7 @@ class Cases(_Workspace):
                     "evidence": [{"file": str(src), "line": 2, "quote": "return 'abort'"}]}
         _ok(self.ws, "put", "--ledger", "resolutions", stdin={"resolutions": [measured]})
         q = {"ruling": "question", "why": RESOLUTION_Q["why"], "evidence": RESOLUTION_Q["evidence"],
-             "question": RESOLUTION_Q["question"], "options": RESOLUTION_Q["options"]}
+             "question": RESOLUTION_Q["question"], "options": RESOLUTION_Q["options"], "targets": RESOLUTION_Q["targets"]}
         self._rejected({"resolutions": [{"id": "RS-010", **q}]}, "value", "null")
         _ok(self.ws, "put", "--ledger", "resolutions", stdin={"resolutions": [{"id": "RS-010", **q, "value": None}]})
         ok = _ok(self.ws, "questions", "--ids", "RS-010", "--check")
@@ -1274,16 +1275,15 @@ class Cases(_Workspace):
         self._rejected({"resolutions": [{"id": "RS-003", "answer": self._answer()}]}, "answer")
 
     def test_questionは問いと候補が要り_未知のrulingは拒否する(self):
-        self._rejected({"resolutions": [{"id": "RS-004", "ruling": "question"}]}, "question・options が要ります")
+        self._rejected({"resolutions": [{"id": "RS-004", "ruling": "question"}]}, "question", "options", "が要ります")
         self._rejected({"resolutions": [{"id": "RS-004", "ruling": "questoin"}]}, "questoin")
 
-    def test_answered_byは既にある回答の行をevidenceに引きvalueが要る(self):
-        # 依頼者の回答を別の論点に当てる裁定。回答の行を引かないと verifier が当てた回答を照合できず、依頼者が決めていない値が回答の顔で入る。
+    def test_answered_byは依頼者の言葉の行をevidenceに引きvalueが要る(self):
+        # 依頼者の言葉（回答・依頼文の目標）で値が決まる論点の裁定（#392）。その行を引かないと verifier が照合できず、依頼者が決めていない値が依頼者の顔で入る。
+        # input.md の行を引くものは test_question_batch.AnsweredByFromRequest が受け取ることを確かめる。
         self._answer()
         cite = {"file": str(self.ws / "answers" / "g0.md"), "line": 1, "quote": "RS-001: 画面"}
-        first = (self.ws / "input.md").read_text().split("\n")[0]
         row = {"id": "RS-005", "ruling": "answered_by", "value": "結果は画面に出す", "why": "RS-001 の回答が同じ返し方を決めている"}
-        self._rejected({"resolutions": [{**row, "evidence": [{"file": str(self.ws / "input.md"), "line": 1, "quote": first}]}]}, "answered_by の evidence")
         self._rejected({"resolutions": [{**row, "evidence": [cite], "question": RESOLUTION_Q["question"]}]}, "question")
         self._rejected({"resolutions": [{**{k: v for k, v in row.items() if k != "value"}, "evidence": [cite]}]}, "value が要ります")
         (self.ws / "answers" / "mine.md").write_text("RS-001: 画面\n")

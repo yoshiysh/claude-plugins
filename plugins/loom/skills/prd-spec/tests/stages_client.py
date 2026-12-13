@@ -37,7 +37,7 @@ def _build_worker_script():
     target_start = "const spec = JSON.parse(process.argv[2])\n"
     target_end = (
         "console.log(JSON.stringify({ result, labels, logs, error, findingFiles, prompts, auditSchema, "
-        "resolverSchema, disk: { ...onDisk(false), resolutions: rulingRowsOnDisk() }, writerDisk, "
+        "resolverSchema, writerSchema, disk: { ...onDisk(false), resolutions: rulingRowsOnDisk() }, writerDisk, "
         "docs: disk.docs || {}, heldTimeout, opts: optsSeen, attempted, stubErrors, calls, replayed, "
         "atReads: atReads() }))\n"
     )
@@ -48,7 +48,7 @@ def _build_worker_script():
     func_start = "async function runSingle(spec) {\n  delete globalThis.budget\n  try {\n"
     func_end = (
         "    delete globalThis.budget\n"
-        "    return { result, labels, logs, error, findingFiles, prompts, auditSchema, resolverSchema, "
+        "    return { result, labels, logs, error, findingFiles, prompts, auditSchema, resolverSchema, writerSchema, "
         "disk: { ...onDisk(false), resolutions: rulingRowsOnDisk() }, writerDisk, docs: disk.docs || {}, "
         "heldTimeout, opts: optsSeen, attempted, stubErrors, calls, replayed, atReads: atReads() }\n"
         "  } catch (err) {\n"

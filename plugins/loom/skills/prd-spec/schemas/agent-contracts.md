@@ -125,6 +125,7 @@
 | `verifications.json` | resolver-verifier。put で書く | [決定の台帳](#決定の台帳) | writer が読んだ sha256 と verifier が検証した sha256 の照合 |
 | `<kind>-<topic>.md`、`<kind>-<topic>.meta.json` | その文書を持つ単位の writer だけ。meta は put で書く（固定の文書の meta と、`<kind>-<topic>.tbd.json` のある文書の meta は、段 1 の入口の `doc_check reset` が `existing_docs` の `fixed` とその写しから書く。文書は司令塔が S0 で `doc_check place` で逐語で置く） | [§writer](#writer) | 段 8 の木全体の diff と writer の申告の照合 |
 | `<kind>-<topic>.tbd.json` | 司令塔（S0 で、`doc_check place` が文書と一緒に、保存した文書の隣の `.tbd.json` を逐語で置く。誰も書き換えない。段 1 の入口の `doc_check reset` がこれを meta の `tbd` に写す） | `{ "tbd": [...] }`（要素は [§writer](#writer) の meta の `tbd`） | reset が形を検査し、合わなければ何も消さずに止まる |
+| `<kind>-<topic>.audit.json` | doc_check の `coverage --record`・`place`・`reset` | [監査の台帳](#監査の台帳) | — |
 | `findings/r<n>-<役>-<文書>.json` | 各監査役（自分のファイルだけ） | [監査役の共通節](#監査役の共通節) | — |
 | `checks/*` | doc_check。`audited-*` の snapshot は監査役だけが保存する | doc_check の出力 | `audited-*` は保存時の digest を script が持ち、diff の `--expect` で照合する |
 | `tx/<token>/*` | doc_check（put・del が token の下の最初の書き込みの前に台帳の控えを取り、段 4・7 の writer の前に `backup` が文書の本文の控えを取り、`restore` が戻して消す。新しい token の最初の書き込みが他の token の控えを消す。段 1 の入口の `reset` が全部消す） | 台帳か本文のバイト列（`<ファイル>.pre`）か、token の下で作られた印（`<ファイル>.absent`） | — |
@@ -169,10 +170,11 @@
   しない。依頼文と食い違う事実は、事実でない決定との組から問いになる。
 
 - `layer` は decisions と resolutions で同じ欄であり、intake も resolver も `references/prd-and-spec.md` §11.4 の定義で
-  値を選ぶ（ここに定義を置くと、課された設計制約の扱いが決定の出所で分かれる）。writer は `手段` の決定（名指しされていない手段）を要求文書に書かない。名指しされた手段の扱いも同じ §11.4 が正。
+  値を選ぶ（ここに定義を置くと、課された設計制約の扱いが決定の出所で分かれる）。writer は `手段` の決定（名指しされていない手段）を要求文書に書かない。
   `references/prd-and-spec.md` §5「書きすぎとは何か（上限）」が書かないとする内部の実現の選択は、現物が定めていても決定にも未決（open）にもしない。
 - `targets` は doc_check の `conflicts` が「同じ target を持つ決定どうし」「target が流れの要素の id か label と
-  一致する決定と要素」の組を列挙するのに使う。名前が揃わないと組が見つからず、矛盾が初稿まで残る。
+  一致する決定と要素」「回答が当たった問いと、`targets` か選んだ候補の `flow_refs` が重なる回答・決定」の組を列挙するのに使う。名前が揃わないと組が見つからず、矛盾が初稿まで残る。
+  問いは `targets` が必須（put が検査）。組の裁定（回答が当たっても）と `answered_by` は組に入れない（裁定のたびに組が増える）。
 - `kind` は「## 不変条件の kind」が正。
 
 **resolutions.json**（resolver が書く）
@@ -192,8 +194,8 @@
       "targets": ["decisions と同じ意味"],
       "question": { "header": "表示の見出し", "text": "依頼者に見せる問いの文（1 論点・専門用語なし）", "searched": "依頼文のどこを探して答えが無かったか" },
       "options": [
-        { "label": "案 A", "description": "選ばれたら何が変わるか（依頼者向けの短い文）", "flow_effect": "選ばれたら flow のどの要素がどこへ行くか", "decision_text": "選ばれたら value になる文", "flow_refs": ["F-003"] },
-        { "label": "案 B", "description": "選ばれたら何が変わるか（依頼者向けの短い文）", "flow_effect": "選ばれたら flow のどの要素がどこへ行くか", "decision_text": "選ばれたら value になる文" }
+        { "label": "案 A", "description": "選ばれたら何が変わるか（依頼者向けの短い文）", "flow_effect": "選ばれたら flow のどの要素がどこへ行くか", "decision_text": "選ばれたら value になる文", "flow_refs": ["F-003"], "follow_up": [] },
+        { "label": "案 B", "description": "選ばれたら何が変わるか（依頼者向けの短い文）", "flow_effect": "選ばれたら flow のどの要素がどこへ行くか", "decision_text": "選ばれたら value になる文", "follow_up": [] }
       ],
       "answer": { "path": "answers/g1.md", "quote": "回答の該当箇所を逐語で" }
     },
@@ -231,18 +233,19 @@
   有効な必須カテゴリは、初期 `plan.required_categories` から `supersedes` が指す初期 domain decision に紐付いたカテゴリだけを除き、後段 `domain_assessment.required_categories` を加えて導く。その他の初期カテゴリは維持し、後段カテゴリが空でも除外したカテゴリを戻さない。この集合の導出と supersession はここを正とする。writer と cross-doc はこの有効集合を使う。
   有効カテゴリの実現要件は §writer を正とする。cross-doc はその要件に従って文書の中身を検証し、詳細が開いた TBD として残るカテゴリは欠けとしない。
   domain assessment が 1 回修正された後も independent verifier が不合格にした場合は、question / hold に変換せず blocked にする。台帳の評価と不合格 trace は残し、writer に渡さない。
-- ドメイン再評価は `question` ではない。適用評価で必要カテゴリを出す処理と、そのカテゴリ内の具体的な価値判断を分ける。後者を質問にする場合も、`question-policy.md` の条件を別途満たす。
+- ドメイン再評価は `question` ではない。適用評価で必要カテゴリを出す処理と、そのカテゴリ内の具体的な価値判断（問いにするなら下の question の条件）を分ける。
 - `ruling` は `answered_by` / `precedent` / `internal` / `measured` / `method` / `question` / `hold` のどれかで、意味と順序は
-  `agents/resolver.md` が正。`answered_by` の `evidence` は回答のファイル（所有表の `answers/` の下）の行を 1 つ以上引く（put が検査する。合格した問いの回答を
+  `agents/resolver.md` が正。`answered_by` の `evidence` は回答のファイル（所有表の `answers/` の下）か `input.md` の行を 1 つ以上引く（put が検査する。合格した問いの回答を
   当てるときも、その問いの `answer` の行を引く。引かないと verifier が当てた回答を照合できない）。どの `ruling` がどの欄を持てるかは doc_check の `LEDGERS` の欄の条件が正で、put が
   検査する。回答が当たっても `ruling` は `question` のままにし、回答の前後は `answer` の有無で分ける（依頼者が
   決めた値と resolver が決めた値を、台帳の上で区別するため）。
 - `evidence[].file` は絶対パスにする。put はそのファイルを開き、`line` 行目から `end` 行目（無ければ `line` 行目だけ）を
   改行でつないだ文字列が `quote` を含むかを照合し、読めない相対パスは拒否する。
-- `options[].flow_refs` は、その候補が選ばれたら変わる flow の要素の ID。put は flow.json に無い ID を拒否する。
+- `options[].flow_refs` は、その候補が選ばれたら変わる flow の要素か状態機械の遷移（`T-`）の ID。put は flow.json に無い ID を拒否する。
+- `options[].follow_up`（必須）は、その候補を選ぶと新しく決める論点の先読み（`references/question-policy.md`「## 問いをまとめる」）。
 - 問いの文面の正本は `question` と `options` だけである。依頼者に見せる `questions.md`・`questions.json` は、ここから
   `doc_check questions` が導出する。候補の数は `doc_check questions` が検査する（選択式の表示の制約による）。
-- `ruling: question` の採否・根拠・説明の条件は `references/question-policy.md` を正とする。この契約は格納欄を定め、`evidence` に出典を、`why` に裁定理由を、`question.searched` に回答を探した箇所を記録する。
+- `ruling: question` の採否・根拠・説明の条件は `references/question-policy.md` を正とする。この契約は格納欄（上の例）だけを定める。
 - 回答を当てるときは、候補の選択でも自由記述でも、その問いの resolution に `answer` と `value` を足す（question の `answer` と `value` は
   両方あるか両方無いかで、put が検査する）。ID は変えない（writer の trace が回答の
   前後で同じ ID を指し続けるため）。
@@ -270,9 +273,9 @@
   （検証していない版の値を合格の記録に残さないため）。`F-` の項目には、put がその時点の流れの要素の digest を
   `digest` に入れる。
 - `fail_kind`: `value_as_method` = プロダクトの価値の判断を方法論・先例・内部整合として決めた。実測・既存実装を
-  「## 現物と既存実装の扱い」が許す範囲の外で価値の判断に使ったものも含む。`not_reproduced` =
+  「## 現物と既存実装の扱い」が許す範囲の外で価値の判断に使ったものと、ほかの候補も依頼者の言葉と矛盾しないのに `answered_by` で 1 つに決めたものも含む。`not_reproduced` =
   実測を再実行しても同じ証拠が出ない。`insufficient_grounds` = 出典が実在しない・支えていない。`mapping` =
-  自由記述の回答の問いへの対応づけか、`answered_by` の回答の当てはめが回答の文面から言えない。`decidable` = 回答待ちの問いか保持規則なのに、
+  自由記述の回答の問いへの対応づけか、`answered_by` の依頼文か回答の文面が別の問いのもの、または値に届かない。`decidable` = 回答待ちの問いか保持規則なのに、
   入力・回答・合格した裁定で値が決まる（前の 4 つは決めすぎ、これは決めなさすぎを落とす）。
 
 ## 不変条件の kind
@@ -560,7 +563,7 @@ resolutions・verifications・precedent。どれを get・grep で引くかは�
 { "routes": [{ "id": "RT-001", "unit": "U-1", "doc": "requirements/auth", "item_id": "PR-AUTH-003", "resolutions": ["RS-007"] }] }
 ```
 
-- routes は resolution の ID と項目 ID を束ねるだけで、引用の欄を持たない（put も routes の引用は照合しない）。
+- routes は resolution の ID と項目 ID を束ねるだけで、引用の欄を持たない。
 
 - 持つのは resolution を伴う項目だけである。route が `writer` の指摘は載せない。それは script が項目 ID ごとに
   束ねて writer へ直接渡す（[§writer](#writer)）。段 6 が起動しないとき（decision の指摘も新しい TBD も 0 件）は
@@ -579,7 +582,7 @@ resolutions・verifications・precedent。どれを get・grep で引くかは�
   "supersedes": ["D-003"], "free_text": ["RS-005"], "routes": [{ "id": "RT-001", "unit": "U-1" }],
   "resolutions_sha256": "書き終えた resolutions.json の sha256",
   "flow_check": "どの呼び出しでも必ず、最後に実行した doc_check flow の stdout（回答を当てる 3a・3a' 以外では、flow.json が変わっていないことを script が確かめる）",
-  "conflicts_check": "flow.json を変えたときだけ、その後に実行した doc_check conflicts の stdout",
+  "conflicts_check": "flow.json を変えたか回答を当てたとき、その後に実行した doc_check conflicts の stdout",
   "questions_check": "問いを出したときだけ、返る前に実行した doc_check questions --ids <問いの ID> --check の stdout"
 }
 ```
@@ -609,7 +612,7 @@ resolutions・verifications・precedent。どれを get・grep で引くかは�
 - `free_text` は、回答が候補の外の自由記述で、問いへの対応づけを自分で解釈した ID。script は verifier の検証対象に回し、合格して初めて回答済みにする。
 - `flow_check` に resolver が消せる指摘（「## flow.json の形」の直し手）があるとき、`questions_check` が無いか問いの ID を検査していないか
   不合格のとき、script は prd-spec.js の `MAX_CHECK_REWORK` を上限に差し戻し、直らなければ blocked にする。resolver が消せない指摘は差し戻さない。
-- flow.json を変えた呼び出しの後、script は `conflicts_check` の `pair_keys` のうちどの resolution の `about` にも無い組を、settle の
+- flow.json を変えたか回答を当てた呼び出しの後、script は `conflicts_check` の `pair_keys` のうちどの resolution の `about` にも無い組を、settle の
   flow-framer（3b の組み直しの前の 3a の反映は 3b-reframe。references/workflow-io.md §4 の 3a の行）の後はさらに `open_ids` のうちどの resolution の `about` にも無い O- を、同じ段の resolver 1 回（flow は書かない）に渡し、
   検証を通っていない要素の出典を verifier に回す（除くものは §flow-framer の `failed_current`。起動の条件・label・聞けない段の扱いは
   references/workflow-io.md §4）。聞けない段のこの呼び出しが `questions` を返せば、script は段を止める（聞けない段の問いは、聞くゲートにも
@@ -650,8 +653,9 @@ blocked にする。生成者が消せない指摘（「## flow.json の形」�
 settle の flow-framer が返した同じ digest の stdout に無く、その後に resolutions.json が変わった（`resolutions_sha256` が動いた）回の指摘がそれで、
 settle では次の回の flow-framer に渡る（台帳が変わっていない回に stdout に無かった指摘は flow-framer の過少申告で、`integrity` に 1 行足して止める。3b-reframe の書き込みを照合する `verifier:3bv` も同じ）。
 この stdout の `pair_keys`（doc_check `conflicts` と同じ組）と `open_ids` は、flow を書いた生成者が未裁定の論点を選ぶのに申告した組
-（`conflicts_check`）と O-（settle の flow-framer の `open_ids`）とも照合する。組と O- は flow.json・decisions.json・open.json だけで決まるので、
-違えば申告から漏れた論点が裁定されないまま進む。script は `integrity` に 1 行足して段の頭からやり直させる。
+（`conflicts_check`）と O-（settle の flow-framer の `open_ids`）とも、包含で照合する。数え直した組・O- のうち、申告にもどの resolution の `about` にも無いものが
+あれば、申告から漏れた論点が裁定されないまま進む。script は `integrity` に 1 行足して段の頭からやり直させる（verifier を外した cycle の申告は settle の flow-check の stdout と照合する）。
+申告にあって今は無い組は不一致にしない（裁定の supersedes や回答の当て直しで組は減る）。
 script はファイルを読めないので、生成者が 0 件と申告した flow を確かめる手段は、別の agent の実行した検査しかない。
 
 ## §flow-check
@@ -662,15 +666,16 @@ script はファイルを読めないので、生成者が 0 件と申告した 
 段 1 から始める run は、最初に `flow-check:1-entry` で `reset` を実行し、W を S0 の直後に戻す。段 4・7 は writer を起動する前に `flow-check:<段>-backup` で
 `backup` を実行し、writer が Edit で書く文書の本文の控えを段の token で取る（扱いはどれも references/workflow-io.md §3）。
 resume の args の `gates_answered` のゲートを越える前は、`flow-check:<ゲート>-answers` で `answers` を実行し、回答のファイルが問いのすべてに答えているかを返す。
+段 5・8 は監査役の前に `flow-check:<段>-coverage` で、記録の後に `flow-check:<段>-record`（渡し直しの後は `-record-<k+1>`）で `coverage` を実行する（[監査の台帳](#監査の台帳)）。
 ほかの役か flow-check が返した doc_check の stdout の写しが checksum に合わなければ、`flow-check:<…>-recopy` でプロンプトの挙げたコマンドを実行し直し、
 プロンプトが名指しした欄に入れて返す（どのコマンドを取り直すかは references/workflow-io.md §3）。
 段 2・`3b-reframe` の flow-framer の lint の差し戻しの前後は、`flow-check:<…>-lint-stash` で `stash` を、`flow-check:<…>-lint-unstash` で `unstash` と `flow --lint` を実行する（§flow-framer）。
 flow-check が実行するのは `doc_check flow --rulings` である。どの呼び出しで起動するかは呼び出しの場所ごとに決めず、
 prd-spec.js の `unchecked`（resolver の起動で付き、verifier と flow-check の応答で消える印）で決まる。印を残したまま段を出ようとすれば run は止まる（references/workflow-io.md §5）。
-入力: プロンプトの doc_check のコマンド（`flow --rulings`、入口では `restore` か `reset` も、段 4・7 の writer の前は `backup` だけ、ゲートを越える前は `answers` だけ、`-recopy` と `-lint-stash`・`-lint-unstash` ではプロンプトが挙げたものだけ）だけ。書くもの: なし（`W/checks/flow.json` と restore・reset・unstash の書き戻しと backup・stash の控えは doc_check が書く）。
+入力: プロンプトの doc_check のコマンド（`flow --rulings`、入口では `restore` か `reset` も、段 4・7 の writer の前は `backup` だけ、ゲートを越える前は `answers` だけ、段 5・8 の監査の台帳では `coverage` だけ、`-recopy` と `-lint-stash`・`-lint-unstash` ではプロンプトが挙げたものだけ）だけ。書くもの: なし（`W/checks/flow.json` と restore・reset・unstash の書き戻しと backup・stash の控えと監査の台帳は doc_check が書く）。
 
 ```json
-{ "flow_check": "プロンプトが flow を挙げたときだけ。実行した doc_check flow の stdout（加工しない）", "restore_check": "プロンプトが restore を挙げたときだけ。実行した doc_check restore の stdout（加工しない）", "reset_check": "プロンプトが reset を挙げたときだけ。実行した doc_check reset の stdout（加工しない）", "backup_check": "プロンプトが backup を挙げたときだけ。実行した doc_check backup の stdout（加工しない）", "answers_check": "プロンプトが answers を挙げたときだけ。実行した doc_check answers の stdout（加工しない）", "stash_check": "stash を挙げたときだけ（同上）", "unstash_check": "unstash を挙げたときだけ（同上）" }
+{ "flow_check": "プロンプトが flow を挙げたときだけ。実行した doc_check flow の stdout（加工しない）", "restore_check": "プロンプトが restore を挙げたときだけ。実行した doc_check restore の stdout（加工しない）", "reset_check": "プロンプトが reset を挙げたときだけ。実行した doc_check reset の stdout（加工しない）", "backup_check": "プロンプトが backup を挙げたときだけ。実行した doc_check backup の stdout（加工しない）", "answers_check": "プロンプトが answers を挙げたときだけ。実行した doc_check answers の stdout（加工しない）", "coverage_check": "coverage を挙げたときだけ（同上）", "stash_check": "stash を挙げたときだけ（同上）", "unstash_check": "unstash を挙げたときだけ（同上）" }
 ```
 
 resolver はどの呼び出しでも台帳を書く。台帳の `kind`・`supersedes`・`hold` は flow.json を変えずに指摘と `stale_refs` を変えるので、
@@ -724,7 +729,6 @@ digest と、次の 2 つ。
   "changed_items": ["PR-AUTH-003", "requirements/auth§用語", "requirements/auth§(meta)", "TBD-RAUTH-002"],
   "open_tbd": ["TBD-RAUTH-001"],
   "new_tbd": ["TBD-RAUTH-002"],
-  "applied_findings": ["r1-im-requirements__auth-002"],
   "applied_routes": ["RT-001"],
   "resolutions_sha256": "読んだ resolutions.json の sha256"
 }
@@ -732,13 +736,12 @@ digest と、次の 2 つ。
 
 - 内部ループの `doc` には `--lint` を付け、`lint` も直す（直し方は stdout の `lint_path` の fix。何を見るかの正本は doc_check の `docLintCompact`）。
   lint は `findings`・`blocking`・`digest` に入らず、監査役の `doc` には付かない。返り値の件数は lint を含めない。
-- `applied_findings` は当てた writer の指摘の ID、`applied_routes` は当てた routes.json の ID。段 6 が起動せず
-  routes.json を渡されなかったときは、`applied_routes` は空配列にする。script は渡した ID とこの 2 つを比べ、
-  当たっていない分を残りとして数える。初稿では両方とも空配列でよい。
+- `applied_routes` は当てた routes.json の ID。段 6 が起動せず routes.json を渡されなかったときと初稿では空配列にする。
+  当て損ねた writer の指摘は、変わった項目と前のパスの指摘を読み直す段 8 の監査が拾う。
 - `changed_items` は doc_check の snapshot と同じ項目キーで書く: ID を持つ項目は ID、ID を持たない節は
   `<文書キー>§<見出し>`（同じ見出しが続けば `#2`）、冒頭は `<文書キー>§(冒頭)`、meta の trace・TBD 以外は
   `<文書キー>§(meta)`、TBD の候補は TBD の ID。script はこれを段 8 の diff と文字列で比べる。形が違うと、
-  直した項目がすべて「申告に無い変更」になり、監査が余分に起動する。初稿では空配列でよい。
+  直した項目がすべて「申告に無い変更」として返り値の `undeclared` に載る（監査の範囲は台帳の digest が決める）。初稿では空配列でよい。
 
 有効な必須カテゴリの集合と supersession は「決定の台帳」の後段 domain assessment 規則を正とする。writer は各有効カテゴリを、置き場を `references/prd-and-spec.md` §11.1 に従って決めた項目の中身として実現し、その `trace` は対応する初期 decision または後段 resolution ID を指す。詳細が決まっていない場合はカテゴリ自体を落とさず TBD にする。
 
@@ -764,7 +767,7 @@ implementer・grounding・cross-doc の 3 役に共通する契約。**route の
 
 文書が 350 行以下なら全文を読む。350 行を超えるなら、shunt の locate で候補の箇所を逐語の引用で探させ、
 原文の該当節を読んで判定してよい。判定は必ず原文で行う（要約を材料にすると、原文に無いことで指摘する）。
-shunt が使えない環境では全文を読む。範囲を絞った監査（段 8）では、script が渡した項目の節から読む。script が渡した
+shunt が使えない環境では全文を読む。script が渡した対象の項目（監査の台帳の空き）の節から読む。script が渡した
 同じ項目への前のパスの指摘も読む。それと逆向きに直させたくなったら、原因は本文の外にあることが多いので `origin` を確かめる。
 
 ### 観点の守備範囲（排他）
@@ -782,8 +785,8 @@ doc_check が判定するものを LLM の観点で重ねて出さない。機�
 
 ### 指摘の形（`W/findings/r<n>-<役>-<文書>.json`）
 
-`<役>` は `im` / `gr` / `cd`、`<文書>` はキーを変換した名前（cross-doc は `all`）。段 8 で申告に無い変更のために追加で
-起動した監査役は、`<役>` に `x` を付けたファイル（`r2-grx-requirements__auth.json`）に書く（同じ段・同じ文書の 1 体目のファイルと、指摘の ID が重ならないため）。
+`<役>` は `im` / `gr` / `cd`、`<文書>` はキーを変換した名前（cross-doc は `all`）。台帳の空きを同じ round で渡し直された k 回目の監査役は、
+`<役>` に `c<k>` を付けたファイル（`r2-grc1-requirements__auth.json`）に書く（同じ段・同じ文書の 1 体目のファイルと、指摘の ID が重ならないため）。
 指摘の ID はファイル名（`.json` を除く）に `-001` からの連番を付けて振る。
 指摘を ID から読むときは、この振り方を逆にたどる: ID の末尾の `-<連番>` を除いた名前のファイル（`r1-im-requirements__auth-002` なら
 `W/findings/r1-im-requirements__auth.json`）を Read し、その `findings` の中で `id` が一致する要素を読む。指摘のファイルは doc_check の
@@ -807,17 +810,19 @@ doc_check が判定するものを LLM の観点で重ねて出さない。機�
       "action": "冗長の指摘だけ。delete | merge_into:<ID> | replace_with_reference:<文書#ID>"
     }
   ],
-  "checked": "実際に読んだ範囲と、当てた観点"
+  "checked": "実際に読んだ範囲と、当てた観点",
+  "checked_items": ["判定のために読んだ項目キー（指摘の無い項目も）"]
 }
 ```
 
-- `item_id` は snapshot と同じ項目キー（[§writer](#writer)）。script はこれで指摘を項目ごとにまとめ、段 8 の
-  監査範囲を決める。
+- `item_id` は snapshot と同じ項目キー（[§writer](#writer)）。script はこれで指摘を項目ごとにまとめる。
+- `checked_items` は必須で、正はこのファイル（返り値には入れない）。doc_check の `coverage --record` が、ここに挙げた項目と指摘のある項目を台帳に「見た」と記録する。挙げなかった
+  対象の項目は空きのまま残り、同じ round で渡し直される。
 - **`direction` は解消の方向だけを示す。新しい要求文を創作して与えない。** `direction_note` にも文案・候補値を
   書かない。検査者の文案は writer をアンカリングさせ、根拠からではなく文案から書かせる（実測）。しかもその文案は
   誰にも検証されない。
 - **`repro` を書けない指摘は出さない。** 具体入力を構成できない指摘は仕上げの好みで、改稿しても総数が減らない。
-- 指摘 0 件なら `findings: []`。`checked` は必須（何も読まずに 0 件を返す経路を残さないため）。
+- 指摘 0 件なら `findings: []`。`checked` と `checked_items` は必須（何も読まずに 0 件を返す経路を残さないため）。
 - 開いている TBD と、保持規則（「〜の裁定が下るまで…してはならない」）は指摘しない。決まっていないことが
   見えている正しい状態である。
 
@@ -873,6 +878,18 @@ doc_check が判定するものを LLM の観点で重ねて出さない。機�
   `decision` に書き換える。writer に回すと、本文で根本原因を繕い、片側を直すたびに他方を壊す（実測: 判定表の欠けを
   2 パスで逆向きに直した）。
 
+### 監査の台帳
+
+監査の 1 回は、項目 × 観点の台帳（`W/<kind>-<topic>.audit.json`）を埋めきるまでである。台帳の行は（項目, 役）ごとに、見た版の digest・round・その項目への指摘の ID を持つ。
+
+- S0 の `place` が保存先の隣の `.audit.json` を置き、段 1 の `reset` は残す文書の指摘の無い行だけを残す（findings/ は消えるので、指摘は新しい run が数え直す）。
+- 項目は snapshot の項目キーのうち TBD の ID と `<文書>§(meta)` を除いたもの。cross-doc は文書ごとの全体の行 `<文書>§(全体)` も持つ（境界の抜け・依頼に照らした欠落・必須の欠けは項目に属さない）。
+- 空き = 行が無い／digest（材料と記録の規則の正本は doc_check の注記）が今と違う／`--reread` に挙げた指摘の（項目, 役）で行の round が今より前。script は空きのある役・文書の監査役だけを起動し（指名する役は空きが無くても起動する）、記録の後に残った空きを同じ round で渡し直し、減らなければ段を止める（references/workflow-io.md §4 の段 5・8）。
+- `doc_check coverage --round <n> [--reread <指摘 ID,…>] [--record --files <findings のファイル名,…> --token <t>]` の stdout:
+  `{ round, recorded, gaps: { implementer: { "<文書>": [キー] }, grounding: { "<文書>": [キー] }, crossDoc: [キー] }, gap_count, unrecorded, unknown, tree_digest, path }`。
+  `--record` は `--files` に挙げたファイルだけを読む（止まった試行のファイルを拾わない）。`checked_items` の無いファイルは `unrecorded`、台帳に無い項目キーと findings に無い `--reread` の指摘 ID は `unknown` に出る（script は後者を integrity に記録して止まる）。`tree_digest` は snapshot の digest と同じ値で、script は指名された監査役の snapshot と照合する。
+- 台帳は申告を数えるところまでで、申告した項目を本当に読んだかは確かめられない。
+
 ### 指名されたとき
 
 script は起動した監査役のうち 1 体を指名し、プロンプトでコマンド（`<n>`・`<digest>`・`<ID>` を埋めたもの）を
@@ -912,16 +929,16 @@ script は起動した監査役のうち 1 体を指名し、プロンプトで�
 
 `designated` は指名されたときだけ、実行した項目だけを入れる。
 
-`diff.by_doc` は diff の結果ファイルの `by_doc` をそのまま入れる。script は申告に無い変更の追加監査を文書ごとに起動するので、
-木全体の集合だけでは、何も申告しなかった単位の文書に監査が届かない。
+`diff.by_doc` は diff の結果ファイルの `by_doc` をそのまま入れる。script はこれを writer の申告と文書ごとに突き合わせ、申告に無い変更を返り値の
+`undeclared` に挙げる（木全体の集合だけでは、何も申告しなかった単位の文書の分が分からない）。読み直す範囲は台帳の digest が決める。
 
 ## §implementer
 
-監査役の共通節に従う。入力は 1 文書（範囲を絞った監査では、その文書の対象の項目）。
+監査役の共通節に従う。入力は 1 文書の対象の項目。
 
 ## §grounding
 
-監査役の共通節に従う。入力は 1 文書。範囲を絞った監査では、変わった項目と新しく入った規範文。
+監査役の共通節に従う。入力は 1 文書の対象の項目。
 
 ## §cross-doc
 

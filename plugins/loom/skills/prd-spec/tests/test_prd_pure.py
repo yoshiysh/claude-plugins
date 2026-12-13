@@ -95,22 +95,12 @@ class Pure(unittest.TestCase):
         self.assertEqual(p["decision"], ["f3"])
         self.assertEqual(p["blocking"], ["f2", "f3"])
 
-    def test_scopedAuditPlanは指摘を出した観点だけを当て直す(self):
-        changes = {"requirements/a": ["PR-A-001", "PR-A-002"], "specifications/b": ["SP-B-001"]}
-        roles = {"PR-A-001": ["implementer"], "SP-B-001": ["crossDoc"]}
-        plan = value(f"scopedAuditPlan({json.dumps(changes)}, {json.dumps(roles)})")
-        self.assertEqual(
-            plan,
-            [
-                {"role": "grounding", "doc": "requirements/a", "items": ["PR-A-001", "PR-A-002"], "designated": True},
-                {"role": "implementer", "doc": "requirements/a", "items": ["PR-A-001"]},
-                {"role": "grounding", "doc": "specifications/b", "items": ["SP-B-001"]},
-                {"role": "crossDoc", "doc": "all", "items": ["SP-B-001"]},
-            ],
-        )
-
-    def test_scopedAuditPlanは変更の無い文書に起動しない(self):
-        self.assertEqual(value("scopedAuditPlan({}, {})"), [])
+    def test_scopedAuditPlanとrolesByItemは無い(self):
+        # #392 の B4: 段 8 の監査の範囲は台帳（doc_check coverage）の空きで決め、前にその項目を指摘した役だけを当て直す規則は消す。
+        src = PRD.read_text(encoding="utf-8")
+        for name in ("scopedAuditPlan", "rolesByItem", "roles_by_item"):
+            with self.subTest(name):
+                self.assertNotIn(name, src)
 
     def test_undeclaredChangesは申告に無い項目だけを返す(self):
         diff = {"changed": ["PR-A-001"], "added": ["PR-A-009"], "removed": ["requirements/a§用語"]}
@@ -430,10 +420,6 @@ class Pure(unittest.TestCase):
         self.assertEqual(value("stateErrors('4', {units: [], flow: {}, failed_ids: ['F-001']})"),
                          ['from "4" には state.flow_digest が要ります'])
         self.assertIn("段の境界", value("stateErrors('x', {})")[0])
-
-    def test_rolesByItemは観点を重ねて持つ(self):
-        h = value("rolesByItem({'PR-A-1': ['grounding']}, [{item_id: 'PR-A-1'}, {item_id: 'PR-A-2'}], 'implementer')")
-        self.assertEqual(h, {"PR-A-1": ["grounding", "implementer"], "PR-A-2": ["implementer"]})
 
     def test_parseStdoutは最後のJSON行を読みdigestの合う写しだけを受け取る(self):
         text = stamped({"digest": "x", "ids": ["RS-001", "RS-002"]})

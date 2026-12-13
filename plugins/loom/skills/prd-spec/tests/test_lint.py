@@ -144,6 +144,11 @@ class TrialEvidence(unittest.TestCase):
                                 el["obtain"] = "always"
                             if el.get("obtain") == "always":
                                 writes.add(el["id"])
+                if name == "resolutions":
+                    # 証拠は targets を問いの必須にした #392 より前の版で、RS-033 だけが targets を持たない。この検査は flow の lint を見るので、空で足す。
+                    for r in body["resolutions"]:
+                        if r.get("ruling") == "question" and r.get("targets") is None:
+                            r["targets"] = []
                 (ws / f"{name}.json").write_text(canonical(body))
             self.assertGreaterEqual(len(writes), 3)
             # 証拠の plan は要求文書だけのランだが、そのままでは扱いの無い may_fail を指摘しなくなり検査が弱まるので、
