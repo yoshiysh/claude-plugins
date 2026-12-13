@@ -349,7 +349,7 @@ class LimitsLiveInDocCheck(unittest.TestCase):
 
 class LedgerFileNamesComeFromLedgers(unittest.TestCase):
     def test_台帳のファイル名はLEDGERSとwriteCheckの外に無い(self):
-        self.assertEqual(len(LEDGER_FILES), 6)
+        self.assertEqual(len(LEDGER_FILES), 7)
         lines = SOURCE.splitlines()
         start = lines.index("const LEDGERS = {")
         end = lines.index("}", start)

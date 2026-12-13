@@ -1,6 +1,6 @@
 # agent 間の入出力契約
 
-**目次**: [共通の約束](#共通の約束) · [W のファイルと書き手](#w-のファイルと書き手) · [決定の台帳](#決定の台帳) · [不変条件の kind](#不変条件の-kind) · [現物と既存実装の扱い](#現物と既存実装の扱い) · [§intake](#intake) · [flow.json の形](#flowjson-の形) · [§flow-framer](#flow-framer) · [§resolver](#resolver) · [§resolver-verifier](#resolver-verifier) · [§flow-check](#flow-check) · [§writer](#writer) · [監査役の共通節](#監査役の共通節) · [§implementer](#implementer) · [§grounding](#grounding) · [§cross-doc](#cross-doc) · [§structural（doc_check が生成する finding）](#structuraldoc_check-が生成する-finding)
+**目次**: [共通の約束](#共通の約束) · [W のファイルと書き手](#w-のファイルと書き手) · [決定の台帳](#決定の台帳) · [不変条件の kind](#不変条件の-kind) · [現物と既存実装の扱い](#現物と既存実装の扱い) · [§intake](#intake) · [§surveyor](#surveyor) · [flow.json の形](#flowjson-の形) · [flow.json の機械](#flowjson-の機械) · [§flow-framer](#flow-framer) · [§resolver](#resolver) · [§resolver-verifier](#resolver-verifier) · [§flow-check](#flow-check) · [§writer](#writer) · [着手できるかの表](#着手できるかの表) · [監査役の共通節](#監査役の共通節) · [§implementer](#implementer) · [§grounding](#grounding) · [§cross-doc](#cross-doc) · [§structural（doc_check が生成する finding）](#structuraldoc_check-が生成する-finding)
 
 各 agent が読むファイル・書くファイル・返す値の正本。役割と責務の境界は `schemas/role-map.md` を正とする。
 `agents/*.md` は振る舞いを書き、形はここを指す。
@@ -55,6 +55,7 @@
   | 役 | input.md | 台帳 | grep・get の役が見ない部分を見る役 |
   |---|---|---|---|
   | intake | 全文（依頼のすべての文から決定と未決を起こす） | 全件 | — |
+  | surveyor | 全文（事実の targets を依頼文の名前に揃える） | 全件 | — |
   | flow-framer | 全文（流れを依頼に対して閉じる） | 全件 | — |
   | resolver | grep | get（プロンプトの ID と、その要素が引く ID。flow.json を書く呼び出しは flow.json を全件） | resolver-verifier（input.md）、監査役（台帳） |
   | resolver-verifier | 全文（引用の逐語と、出典が要素を支えるかを照らす） | get（プロンプトの ID、`doc_check flow` の stdout の未検証の要素、それらが引く ID） | 監査役（台帳） |
@@ -114,10 +115,11 @@
 |---|---|---|---|
 | `input.md`、`answers/g<n>.md` | 司令塔（依頼者の言葉を逐語で書くだけ） | テキスト | — |
 | `precedent.json` | 司令塔（`[SKILL_DIR]/scripts/precedent.py list` の出力をそのまま） | `{ "paths": ["過去の decisions.json / verifications.json の絶対パス"] }`。旧い形式のランを変換したものは、`legacy: true` の decisions.json と、依頼者の回答を逐語で写した `answers.md` になる（検証を通っていないので verifications.json は無い。回答を引くときは ref を `<パス>#L<行>` にする） | — |
-| `decisions.json`、`plan.json` | intake。decisions は put で書く。plan.json は Write で書く（段 1 の差し戻しでは書き直す）。段 1 の後は誰も書かない（決定の追加と置き換えは resolutions に置く） | [決定の台帳](#決定の台帳)・[§intake](#intake) | 検証の put（`--expect-decisions`）が、検証の途中で変わった decisions.json への合否の記録を拒否する |
+| `decisions.json`、`plan.json` | intake（decisions の事実と `surveyed` は段 1 の surveyor）。decisions は put で書く。plan.json は Write で書く（段 1 の差し戻しでは書き直す）。段 1 の後は誰も書かない（決定の追加と置き換えは resolutions に置く） | [決定の台帳](#決定の台帳)・[§intake](#intake) | 検証の put（`--expect-decisions`）が、検証の途中で変わった decisions.json への合否の記録を拒否する |
 | `open.json` | intake、flow-framer（追記だけ）。put で書く | [§intake](#intake) | — |
 | `flow.json` | flow-framer（段 2、回答で組み直す 3b、裁定を反映する `<段>-settle`）。resolver は 3a・3a' で回答を当てる呼び出し（とその flow の差し戻し）だけで、他の resolver の呼び出しは書かない。put / del で書く | [flow.json の形](#flowjson-の形) | 生成者と verifier がそれぞれ実行した `doc_check flow` の `content_sha256` の照合 |
 | `resolutions.json`、`routes.json`（段 6 で resolver が起動したときだけ） | resolver。put で書く | [決定の台帳](#決定の台帳)・[§resolver](#resolver) | writer が読んだ sha256 と verifier が検証した sha256 の照合 |
+| `drift.json` | 段 9 の surveyor（`surveyor:9-drift`）。put で書く | [§surveyor](#surveyor) | — |
 | `questions.md`、`questions.json` | `doc_check questions` の導出物。司令塔が実行する（形の検査 `--check` は、問いを出した resolver が返る前に行う） | [決定の台帳](#決定の台帳) | 導出物なので、手で直しても次の導出で上書きされる |
 | `report.md` | `doc_check report` の導出物。司令塔が実行する | [§resolver](#resolver) | 導出物なので、手で直しても次の導出で上書きされる |
 | `verifications.json` | resolver-verifier。put で書く | [決定の台帳](#決定の台帳) | writer が読んだ sha256 と verifier が検証した sha256 の照合 |
@@ -139,7 +141,7 @@
 決定の台帳は、`decisions.json` と、`resolutions.json` のうち `verifications.json` で合格したものを合わせたもの
 である。`supersedes` で置き換えられた決定は無効で、script が無効な ID の一覧を writer と監査役に渡す。
 
-**decisions.json**（intake が書く）
+**decisions.json**（intake が書く。`source: fact` の決定と `surveyed` は surveyor）
 
 ```json
 {
@@ -149,17 +151,22 @@
       "topic": "何についての決定か（1 行）",
       "value": "決めた内容",
       "why": "なぜこの値か。source が input なら依頼文のどの記述か、default なら 上位互換 / 正しさ不変 / 標準的選択 のどれか",
-      "source": "input | default | precedent",
+      "source": "input | default | precedent | fact",
       "quote": "source が input のとき。input.md に実在する文字列をそのまま写す",
       "ref": "source が precedent のとき。<precedent のパス>#<ID>",
+      "evidence": "source が fact のとき。現物の行（resolutions の evidence と同じ形）",
       "layer": "要求 | 手段",
       "targets": ["この決定が関わる流れの要素・状態の名前（例 F-002、承認の主体）"],
       "reversibility": "変えるとき何を直せばよいか（1 行）",
       "kind": "invariant（下の定義に当たるときだけ）"
     }
-  ]
+  ],
+  "surveyed": [{ "path": "現物のファイルの絶対パス", "decisions": ["D-…"], "none": "事実が無い理由" }]
 }
 ```
+
+- `source: fact` は現物の事実で、`surveyed` とともに surveyor が書く（§surveyor）。事実どうしは同じ現物の別の行なので conflicts の組に
+  しない。依頼文と食い違う事実は、事実でない決定との組から問いになる。
 
 - `layer` は decisions と resolutions で同じ欄であり、intake も resolver も `references/prd-and-spec.md` §11.4 の定義で
   値を選ぶ（ここに定義を置くと、課された設計制約の扱いが決定の出所で分かれる）。writer は `手段` の決定（名指しされていない手段）を要求文書に書かない。名指しされた手段の扱いも同じ §11.4 が正。
@@ -284,25 +291,23 @@
 
 ## 現物と既存実装の扱い
 
-現物（対象リポジトリの実装・設定・既存文書）は将来の意図を持っていない。守らないと、価値の判断が実測の顔で台帳に入り、
-監査で差し戻されて、初稿の後の問いに化ける。要求文書は現行実装の説明書になり、読み手は何を作りたいのかを知れなくなる。
+現物（対象リポジトリの実装・設定・既存文書）は将来の意図を持っていない。今の実装の扱いは plan.json の `purpose.mode`（§intake）で分ける。
+分けないと、価値の判断が実測の顔で台帳に入り、要求文書が現行実装の説明書になる。
 
-- `measured` が決めてよいのは「今どうなっているか」という事実だけである。「今後どうするか」「続けるか・止めるか」
-  「失敗したら何をするか」を現物の挙動で決めない（下の、仕様書で現物を根拠にしてよい範囲を除く）。
-- 要求文書では、既存実装は（依頼文が読んでよいと言っていても）根拠にならない。仕様書では、次の範囲だけ現物を根拠にしてよい。
-  - 依頼者が「現状どおり」と答えた範囲
-  - 固定の要求文書が実行の手段を既存の実装に委ねている範囲。`measured` の `evidence` に、現物の行と並べて委ねている要求文書の行
-    （`requirements-<topic>.md` の file・line・quote）も引く
-  - 要求文書が決めていない実現の手段のうち、`references/prd-and-spec.md` §5「書きすぎとは何か（上限）」が外から観測できる振る舞いとするもので、現物か固定の文書が手段を 1 つに定めていて、入力にも要求文書にも
-    それを変える記述が無い範囲。`evidence` に、手段を定める現物か固定の文書の行と、その手段が実現する要求文書の行を引く。手段の候補が
-    2 つ以上あるか、候補によって依頼者がすることや見えるものが変わるのに現物がどれも定めていなければ、価値の問いにする
-- 既存の実装から文書を起こす依頼では、観測した挙動を決定にせず、次の 3 つを未決に置く。
-  - 現在の実装のうち、本当は違う形にしたい挙動はあるか
-  - 今は無いが、今後させたいことはあるか
-  - 実装がそうなっているだけで、要求として決めたわけではない箇所はあるか
-- ただし、仕様書だけを書く run（書く文書がすべて仕様書で、どれも plan の `covers` で固定の要求文書を実現する）では、この 3 つを置かない。3 つとも何を作るかの問いで、
-  答えは固定の要求文書が持つ。この run で価値の問いが出たら、それは固定の要求文書の抜けで、script は聞かずに止まる（prd-spec.js の
-  `specOnly`、references/workflow-io.md §3 の `upstream_gap`）。
+- as-is（今の実装を文書にする）: 現物の事実（`source: fact`）が「今どうなっているか」の根拠である。依頼文が今の実装を文書にすると指定した
+  （`purpose.decision`）ので、`references/prd-and-spec.md` §11.1 の発生源の例外として、as-is の run では事実を発生源に数える。`layer` が `要求` の事実は要求文書、`手段` の事実は仕様書に書く。問いは、事実と依頼文・回答の食い違い
+  （conflicts の組）と、機械のガードの穴・重なりから出る。
+- to-be（あるべき形を書く）: 今の実装（`purpose.subject` の下）を本文の根拠にも問いの軸にもしない。監査役は現物と本文を照らさない。
+  `measured` が決めてよいのは「今どうなっているか」という事実だけで、「今後どうするか」「失敗したら何をするか」を現物の挙動で決めない。
+  要求文書では現物は根拠にならない。仕様書で根拠にしてよいのは次の範囲だけである。
+  - 依頼者が「現状どおり」と答えた範囲。回答が根拠なので `answers` を引き、現物は引かない
+  - 固定の要求文書が実行の手段を既存の実装に委ねている範囲。`measured` の `evidence` に、現物の行と並べて委ねている固定の要求文書の行も
+    引く（subject の下の行だけを引く `measured` は put が拒否する）
+  - 要求文書が決めていない手段を現物が 1 つに定めていても、それだけでは根拠にしない。候補によって依頼者がすることや見えるものが変わるなら
+    価値の問いにする
+- to-be で subject のある run は、収束した後に surveyor が文書と現物の食い違いを `drift.json` に書き、report が載せる（本文は変えない）。
+- 仕様書だけを書く run（書く文書がすべて仕様書で、どれも `covers` で固定の要求文書を実現する）で価値の問いが出たら、固定の要求文書の
+  抜けで、script は聞かずに止まる（prd-spec.js の `specOnly`、references/workflow-io.md §3 の `upstream_gap`）。
 
 ## §intake
 
@@ -314,7 +319,8 @@
 ```json
 {
   "targets": ["requirements", "specifications"],
-  "docs": [{ "key": "requirements/auth", "concern": "認証と権限", "covers": [], "fixed": false, "decision": "D-010" }],
+  "purpose": { "mode": "as-is | to-be | unset", "subject": ["依頼文が名指した現物の絶対パス"], "decision": "D-020" },
+  "docs": [{ "key": "requirements/auth", "concern": "認証と権限", "covers": [], "fixed": false, "decision": "D-010", "stateful": true }],
   "units": [{ "id": "U-1", "docs": ["requirements/auth"], "depends_on": [] }],
   "domain": [
     { "aspect": "irreversible", "verdict": "該当 | 非該当 | 未評価", "decision": "D-012", "revisit_when": "明示された削除・送信・公開の操作が追加されたとき" },
@@ -327,7 +333,14 @@
 
 - `docs[].covers` は仕様文書が実現する要求文書のキー。構造検査はこれで `ST-ORPHAN-REQ-` を問う要求文書を決める。`fixed: true` は固定の入力（`expand` の要求文書・
   ラン外の文書）で、どの単位にも入れない。
-- `units[].depends_on` は先に書き終える単位の ID。互いに参照し合う文書は同じ単位に入れる。
+- `purpose` は書く文書の目的（「## 現物と既存実装の扱い」）。`subject` は依頼文が名指した既存の実装・設定のパス（無ければ `[]` で、mode は
+  `to-be`）。`mode` は、依頼文が今の実装を文書にすると言えば `as-is`、あるべき形を書くと言えば `to-be`、決まらなければ `unset` にする（既定で
+  埋めない。script が段 1 の後で依頼者に聞く）。`decision` は mode を決めた依頼文の逐語を `quote` に持つ `source: input` の決定で、`as-is` と
+  subject のある `to-be` で要る。surveyor は mode に依らず subject の要素ごとに 1 体で読むので、1 要素の下のファイルが doc_check の
+  `MAX_SURVEY_FILES` を超えれば細かいパスに分ける。要素はカンマを含まない。
+- `docs[].stateful` は状態機械を持つ文書に `true`。機械の分け方と文書との対応は flow-framer が決める（「## flow.json の機械」）。
+- `units[].docs` は doc_check の `MAX_UNIT_DOCS`（1）本まで。`depends_on` は先に書き終える単位の ID で、一方向にする。両方向に参照したく
+  なるなら、共有するもの（状態・語・値）を機械か決定に置く。
 - `domain` は `references/domain-analysis.md` §2 の観点ごとに 1 つで、`aspect` はそのキー。初期の `該当` / `非該当` は根拠のある `decision` を持つ。
   `未評価` は適用の有無を断定しない intake 時点の状態で、open や決定を作らず、再評価する具体的な信号を `revisit_when` に持つ。後段状態とカテゴリ置換の正本は「決定の台帳」の後段 domain assessment 規則とする。
   依頼文に観点の記載が無いだけでは `非該当` にせず、`未評価` を質問へ昇格させない。質問にする場合は `question-policy.md` の全条件を満たす別個の論点と、
@@ -340,13 +353,36 @@
 ```
 
 返り値（`plan_check` は、返る前に最後に実行した doc_check `plan` の stdout を加工せずに。指摘があれば script が prd-spec.js の
-`MAX_CHECK_REWORK` を上限に差し戻し、直らなければ段 1 で止まる。stdout の `units` は plan.json の `units` の写しで、script の writer の
-単位はここからだけ入る（形が違えば差し戻す）。段 2 の flow-framer が実行した `plan` の `content_sha256`・`covers`・`units` のどれかが違えば、
+`MAX_CHECK_REWORK` を上限に差し戻し、直らなければ段 1 で止まる。stdout の `units` と `purpose`（mode と subject。形が崩れていれば mode は
+`null`）は plan.json の写しで、script の writer の単位と目的はここからだけ入る（形が違えば差し戻す）。段 2 の flow-framer が実行した `plan` の `content_sha256`・`covers`・`units`・`purpose` のどれかが違えば、
 plan.json が検査の後に書き換えられたとして段 1 で止まる）:
 
 ```json
-{ "plan_check": "{\"findings\":0,\"path\":\"checks/plan.json\",\"digest\":\"…\",\"content_sha256\":\"…\",\"covers\":{\"specifications/auth\":[\"requirements/auth\"]},\"units\":[{\"id\":\"U-1\",\"docs\":[\"requirements/auth\"],\"depends_on\":[]}]}" }
+{ "plan_check": "{\"findings\":0,\"path\":\"checks/plan.json\",\"digest\":\"…\",\"content_sha256\":\"…\",\"covers\":{\"specifications/auth\":[\"requirements/auth\"]},\"units\":[{\"id\":\"U-1\",\"docs\":[\"requirements/auth\"],\"depends_on\":[]}],\"purpose\":{\"mode\":\"to-be\",\"subject\":[]}}" }
 ```
+
+## §surveyor
+
+subject の要素ごとに 1 体ずつ順に起動する。purpose の mode が as-is のときは段 1 の intake の後、to-be で subject のある run では段 9 である。
+読むもの: プロンプトの現物、`W/input.md`、`W/plan.json`、`W/decisions.json`（段 9 は書き終えた文書も）。
+
+- 段 1: 現物を読み、外から観測できる事実を `source: fact` の決定として put で書く（形は「## 決定の台帳」）。`evidence` は現物の行の逐語で、
+  put が照合する。`value` は evidence の行から言える範囲に留める（段 3 の verifier が照合する）。`layer` は `references/prd-and-spec.md` §11.4 で
+  付け、§5「書きすぎとは何か（上限）」が書かないとする内部の選択は事実にしない。`targets` は依頼文の決定・流れの要素と同じ名前にする（揃わ
+  ないと、意図と違う所が conflicts の組にならない）。
+- 段 1 の網羅: 受け持った要素の下のファイルごとに `surveyed` に 1 行を書く（事実の決定の ID か、事実が無い理由の `none`）。返る前に
+  `doc_check survey --subject <要素>` の指摘（`ST-SURVEY-`）を 0 件にし、最後の stdout を加工せずに `survey_check` に入れて返す。
+  survey が数えるのは git の追跡・未追跡のファイルで、`.gitignore` に当たるものと隠しファイルは外して stdout の `excluded` に数を出す（`ignored_entries` は丸ごと外れたディレクトリを 1 と数える）。
+- 段 9: 書き終えた文書の項目と現物を照らし、食い違いを `drift.json` に put で書く（evidence は現物の行で、put が照合する）。本文は変えない。
+  返る前に `doc_check drift` を実行し、stdout を加工せずに `drift_check` に入れて返す。
+
+**drift.json**（段 9）
+
+```json
+{ "drift": [{ "id": "DR-001", "doc": "specifications/run", "item_id": "SP-RUN-003", "statement": "何が食い違うか（1 文）", "evidence": [{ "file": "/repo/src/run.py", "line": 1, "quote": "SLOTS = 2" }] }] }
+```
+
+- 見ていない範囲: 網羅は subject の下のファイル単位で、1 ファイルの中の読み残しは doc_check が見ない。
 
 ## flow.json の形
 
@@ -426,6 +462,37 @@ flow.json の形の正本。書くのは flow-framer と、回答を当てる re
   件数を `self_sourced` に出す。D- は両方に挙げても組にする: 不変条件 × 破壊的な工程の組が初稿の前に論点を出す）。put は
   実在しない ID と `kind` が `invariant` でない O- を拒否し、`flow` は後で消えた ID を指摘する。
 
+## flow.json の機械
+
+状態を持つ対象の状態と遷移の正本。flow.json の中の 5 つの配列で、書き手・`content_sha256` の照合・控え・put は要素と同じである。
+文書の状態 × イベント表と状態遷移図（形は `references/document-structure.md` §6）の名前と行き先は、ここのとおりに書く。受け付けないマスは表でも次の状態を現在の状態にした行にする。
+
+```json
+{
+  "machines": [{ "id": "M-run", "label": "run", "docs": ["specifications/run"], "source": { "input": "…" } }],
+  "states": [{ "name": "待機", "machine": "M-run", "definition": "…", "initial": true, "terminal": false, "source": { "decision": "D-003" } }],
+  "events": [{ "name": "開始の依頼", "machine": "M-run", "definition": "…", "source": { "input": "…" } }],
+  "guards": [{ "name": "スロット", "machine": "M-run", "values": ["空きあり", "空きなし"], "source": { "decision": "D-005" } }],
+  "transitions": [
+    { "id": "T-001", "machine": "M-run", "state": "待機", "event": "開始の依頼", "when": { "スロット": "空きあり" }, "to": "実行中", "source": { "decision": "D-004" } },
+    { "id": "T-002", "machine": "M-run", "state": "待機", "event": "開始の依頼", "when": { "スロット": "空きなし" }, "to": "待機", "refuse": true, "source": { "open": "O-007" } }
+  ]
+}
+```
+
+- 機械は独立した対象ごとに置ける。状態名・イベント名・ガード名はファイル全体で一意にする。初期状態（`initial: true`）は機械ごとに 1 つ。
+  `terminal: true` でない状態は、他の状態へ出る遷移を持つ。
+- `transitions` は機械ごとの「状態 × イベント」のすべてのマスに行を置く。受け付けないマスは、行き先を同じ状態にした `refuse: true` の行で
+  明示する。`when` はガードの名前 → 宣言した値か `*`（`{ "上記以外": true }` は他の行に当たらない組み合わせ）で、`when` の無い行と書かれて
+  いないガードは全値に当たる。1 つのマスの組み合わせには、ちょうど 1 つの行き先が当たる。
+- `machines[].docs` は、その機械を状態表に書く文書のキー。`stateful` の文書はどれかの機械の docs に挙げる。
+- `source` は要素と同じ形。決まらない遷移・ガードは open に起票して出典にする。裁定で閉じた O- だけを出典に持つ行は `open_only` に、
+  覆された決定を引く行は `stale_refs` に出る（`el` は遷移なら `T-` の ID、他は `<配列>:<名前>`）。
+- doc_check `flow` は機械の欠陥を `ST-MACHINE-` で `codes` に入れる（直し手は `FIXERS_BY_CODE`）。doc_check `doc` は、機械に結び付いた文書の
+  表と図の名前・行き先を機械と照合する（`ST-STATE-MACHINE-`）。どの機械にも結び付かない文書の状態表は `ST-STATE-MACHINE-UNBOUND-` で、
+  writer は表を書かずに状態機械の抜けを TBD にする。
+- 見ていない範囲: 行の出典が遷移を本当に支えるかを resolver-verifier は見ない（検証は流れの要素に限る）。grounding が本文の側で見る。
+
 ## §flow-framer
 
 入力: `W/input.md`、`W/decisions.json`、`W/precedent.json`、`W/open.json`（entry が `existing` なら既存文書も）。
@@ -471,6 +538,8 @@ flow.json の形の正本。書くのは flow-framer と、回答を当てる re
 ```
 
 - `plan_check`: 段 2 だけ、doc_check `plan` の stdout を加工せずに返す（script が intake の `plan_check` と照合する）。
+- `survey_check`: purpose が as-is の段 2 だけ、プロンプトが渡した subject 全体の doc_check `survey --subject <要素をカンマでつないだもの>` の
+  stdout を加工せずに返す（指摘があっても直さない。script が段 1 の surveyor の 0 件を照らす）。
 - `questions_check`: プロンプトが回答待ちの問いの ID を渡したとき（settle と `3b-reframe`）だけ、`questions --ids <その ID> --check` の stdout を
   加工せずに返す。消した要素を問いの候補の `flow_refs` が指したままだと、ゲートで問いを導出できない。
 
@@ -479,7 +548,7 @@ flow.json の形の正本。書くのは flow-framer と、回答を当てる re
 入力: 段ごとに script が渡す対象の ID と、上流のファイル（input・answers・decisions・plan・open・flow・`checks/conflicts.json`・
 resolutions・verifications・precedent。どれを get・grep で引くかは「## 共通の約束」の表）。組・open・差し戻しの項目・指摘・TBD を
 裁定する呼び出しでは、script が論点ごとに、同じ要素・不変条件・項目に触れる根拠にしてよい resolution の ID と `about` を「指された根拠」として渡す
-（state の `about` から導く。prd-spec.js の `pointedGrounds`。要素の `source` が引く裁定と、問いの候補の `flow_refs` は script に見えないので含まない。再発した項目を裁定し直すとき（項目の経路が `decision`）は、前のパスでその項目の指摘を閉じた裁定も含まない（それは再発した項目の行で渡る））。
+（prd-spec.js の `pointedGrounds`。script に見えない要素の `source` が引く裁定・候補の `flow_refs` と、再発した項目の行で渡る前のパスの裁定は含まない）。
 回答を当てる呼び出し（3a・3a' とその差し戻し）では、候補の `label` 1 つだけではない回答の逐語を、`doc_check answers` の `free` から写して渡す。書くもの: `W/resolutions.json`（追記と、回答・差し戻しで
 の更新。put）、`W/routes.json`（段 6。put）、`W/flow.json`（回答を当てるときだけ。put / del）。
 
@@ -497,9 +566,8 @@ resolutions・verifications・precedent。どれを get・grep で引くかは�
   束ねて writer へ直接渡す（[§writer](#writer)）。段 6 が起動しないとき（decision の指摘も新しい TBD も 0 件）は
   routes.json は書かれず、writer の指摘はそれでも改稿に届く。
 
-**report.md** は依頼者にそのまま見せる事後報告で、`doc_check report` が resolutions の `method`（value・why）、
-`hold`（rule・item_ids・issue_draft）、`upstream_revision` から導出する。resolver は書かない（同じ事実を resolutions
-と 2 か所に持つと、片方だけ直されて食い違う）。
+**report.md** は依頼者に見せる事後報告で、`doc_check report` が resolutions（`method`・`hold`・`upstream_revision` など）と `drift.json` から
+導出する。resolver は書かない（同じ事実を 2 か所に持つと、片方だけ直されて食い違う）。
 
 返り値:
 
@@ -673,6 +741,18 @@ digest と、次の 2 つ。
   直した項目がすべて「申告に無い変更」になり、監査が余分に起動する。初稿では空配列でよい。
 
 有効な必須カテゴリの集合と supersession は「決定の台帳」の後段 domain assessment 規則を正とする。writer は各有効カテゴリを、置き場を `references/prd-and-spec.md` §11.1 に従って決めた項目の中身として実現し、その `trace` は対応する初期 decision または後段 resolution ID を指す。詳細が決まっていない場合はカテゴリ自体を落とさず TBD にする。
+
+## 着手できるかの表
+
+実装者が項目だけを読んで手が止まる型。implementer はこれで指摘し、writer は返る前に書いた項目ごとに自分に当てる（直せないものは TBD にする）。
+
+| 型 | 例 |
+|---|---|
+| 振る舞いの判断を実装者に委ねている | 「状況に応じて」「必要な場合は」 |
+| 分岐が足りない | 正常系だけで、失敗時・タイムアウト時・権限が無い場合が無い（要求文書では、依頼者側の発生源のある分岐に限る。`references/prd-and-spec.md` §11.1） |
+| 前提の形が無い | 「既存の顧客マスタを参照する」— 参照する項目も、得られないときの振る舞いも無い |
+| 複数の解釈が成り立つ | 「申請日から 3 営業日」— 申請日を含むか |
+| 用語が定義されていない | 「有効な申請」の有効の条件がどこにも無い |
 
 ## 監査役の共通節
 
@@ -863,6 +943,10 @@ script は起動した監査役のうち 1 体を指名し、プロンプトで�
 | `ST-NO-EVIDENCE-` | 項目 ID に対応する trace が meta に無い |
 | `ST-REQ-NO-ORIGIN-` | 要求文書の項目の trace が、要求の発生源（`references/prd-and-spec.md` §11.1）に届かない。台帳（decisions・resolutions・verifications）と plan.json の domain を使うので、`doc` の検査だけが出す |
 | `ST-PLAN-UNITS` | plan.json の `units` が無いか、形（`id`・空でない `docs`・`depends_on`）を満たさない。`doc_check plan` が出す（`doc` と `flow` は止まる） |
+| `ST-PLAN-PURPOSE` / `ST-PLAN-FACT-IN-TOBE-` / `ST-PLAN-SURVEY-SIZE-` / `ST-PLAN-SURVEY-EMPTY-` / `ST-PLAN-UNIT-SIZE-` | plan.json の `purpose` の形の欠陥・as-is でない run の事実の決定・subject の 1 要素の下のファイルが `MAX_SURVEY_FILES` を超えるか 0 個・単位の文書が `MAX_UNIT_DOCS` を超える（`doc_check plan`。§intake） |
+| `ST-SURVEY-` | subject の下の現物のファイルが `surveyed` に無い・事実も理由も持たない・事実でない決定を指す・subject の要素の下に読むファイルが無い（`doc_check survey`。§surveyor） |
+| `ST-MACHINE-` | flow.json の状態機械の欠陥（`doc_check flow`。「## flow.json の機械」） |
+| `ST-STATE-MACHINE-` | 文書の状態表・図の名前と行き先が、文書を docs に持つ機械と合わない。どの機械にも結び付かない文書の状態表は `ST-STATE-MACHINE-UNBOUND-`（`doc_check doc`） |
 | `ST-NON-NORMATIVE-` | 本文に根拠句・決定ログ・経緯・未確定事項の章が混ざっている |
 | `ST-AMBIGUOUS-` | ID を持つ項目の文に曖昧語リストの語がある |
 | `ST-TBD-ASSERT-` | 開いている TBD に触れる文が断定の語尾で終わる |

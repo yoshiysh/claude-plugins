@@ -1,8 +1,9 @@
 {
  "targets": ["requirements", "specifications"],
+ "purpose": { "mode": "to-be", "subject": [] },
  "docs": [
   { "key": "requirements/auth", "concern": "認証と承認", "covers": [], "fixed": false },
   { "key": "specifications/auth", "concern": "認証と承認", "covers": ["requirements/auth"], "fixed": false }
  ],
- "units": [{ "id": "U-1", "docs": ["requirements/auth", "specifications/auth"], "depends_on": [] }]
+ "units": [{ "id": "U-1", "docs": ["requirements/auth"], "depends_on": [] }, { "id": "U-2", "docs": ["specifications/auth"], "depends_on": ["U-1"] }]
 }

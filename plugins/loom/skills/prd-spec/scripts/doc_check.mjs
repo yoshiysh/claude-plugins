@@ -653,6 +653,24 @@ function namesIn(text, names) {
   return hits
 }
 
+// eventAxisOf: 節の「> 対象のイベント:」の軸。`E1 開始の依頼` の形の項目は記号（code）と名前に分け、表のセルと図のラベルは記号でも
+// 名前でも書ける（document-structure.md §6）。ofCell は表のセル、ofLabel は図の辺のラベル（記号か名前で始まる）を軸の項目に戻す。
+function eventAxisOf(sec) {
+  const AXIS = /^対象[^:：]{0,6}イベント\s*[:：]\s*/
+  const p = quoteParagraphs(sec).find((x) => AXIS.test(x))
+  const events = (p ? splitAxis(p.replace(AXIS, '')) : []).map((s) => {
+    const m = /^([A-Z][A-Z0-9]*\d+)\s+(.+)$/.exec(s)
+    return m ? { code: m[1], name: m[2].trim(), label: m[1] } : { code: '', name: s, label: s }
+  })
+  const squash = (x) => String(x || '').replace(/\s+/g, '')
+  const ofCell = (cell) => {
+    const c = String(cell || '').trim()
+    return events.find((e) => (e.code && (c === e.code || squash(c) === squash(`${e.code} ${e.name}`))) || squash(c) === squash(e.name)) || null
+  }
+  const ofLabel = (label) => events.find((x) => (x.code && new RegExp(`^${x.code}(?![0-9])`).test(label)) || (x.name && label.startsWith(x.name))) || null
+  return { events, ofCell, ofLabel }
+}
+
 function stateCheck(d, sec, out, fallbackEdges) {
   const tables = tablesOf(sec).filter((t) => {
     const h = t.header
@@ -668,16 +686,7 @@ function stateCheck(d, sec, out, fallbackEdges) {
     return p ? splitAxis(p.replace(re, '')) : null
   }
   const declaredStates = axisOf(/^対象[^:：]{0,6}状態\s*[:：]\s*/)
-  const eventItems = axisOf(/^対象[^:：]{0,6}イベント\s*[:：]\s*/)
-  const events = (eventItems || []).map((s) => {
-    const m = /^([A-Z][A-Z0-9]*\d+)\s+(.+)$/.exec(s)
-    return m ? { code: m[1], name: m[2].trim(), label: m[1] } : { code: '', name: s, label: s }
-  })
-  const squash = (x) => String(x || '').replace(/\s+/g, '')
-  const eventOf = (cell) => {
-    const c = String(cell || '').trim()
-    return events.find((e) => (e.code && (c === e.code || squash(c) === squash(`${e.code} ${e.name}`))) || squash(c) === squash(e.name)) || null
-  }
+  const { events, ofCell: eventOf, ofLabel } = eventAxisOf(sec)
   const diagramEdges = (edges || []).filter((e) => e.from !== '[*]' || e.to !== '[*]')
   const terminal = new Set(diagramEdges.filter((e) => e.to === '[*]').map((e) => e.from))
   const diagramStates = new Set(diagramEdges.flatMap((e) => [e.from, e.to]).filter((s) => s !== '[*]'))
@@ -743,7 +752,7 @@ function stateCheck(d, sec, out, fallbackEdges) {
   for (const e of diagramEdges) {
     if (e.from === '[*]' || e.to === '[*]') continue
     transitions.push({ from: e.from, to: e.to })
-    const ev = events.find((x) => (x.code && new RegExp(`^${x.code}(?![0-9])`).test(e.label)) || (x.name && e.label.startsWith(x.name)))
+    const ev = ofLabel(e.label)
     if (!ev) continue
     const k = `${e.from}\u0000${ev.label}`
     if (!diagramByCell.has(k)) diagramByCell.set(k, { s: e.from, e: ev.label, targets: new Set() })
@@ -990,9 +999,11 @@ function originJudge(ledgers, flow, plan) {
   const passed = passedResolutions(ledgers.resolutions, ledgers.verifications)
   const rulings = new Map(passed.map((r) => [String(r.id), r]))
   const elements = new Map(listOf(flow, 'elements').filter((el) => el && el.id).map((el) => [String(el.id), el]))
+  // as-is の run では、依頼文が今の実装を文書にすると指定した（purpose.decision）ので、現物の事実はその指定の中身として発生源に数える。
+  const origins = plan && plan.purpose && plan.purpose.mode === 'as-is' ? ['input', 'precedent', FACT] : ['input', 'precedent']
   const byId = (id, itemId) => {
     const d = decisions.get(id)
-    if (d) return !domainDecisions.has(id) && ['input', 'precedent'].includes(d.source)
+    if (d) return !domainDecisions.has(id) && origins.includes(d.source)
     const r = rulings.get(id)
     if (!r || (r.about && r.about.domain != null)) return false
     if (r.ruling === 'hold') return itemId != null && listOf(r.hold, 'item_ids').map(String).includes(String(itemId))
@@ -1720,6 +1731,182 @@ const WORKSPACE_TEXT = {
     issue: '不可逆な操作が該当なのに、kind が invariant の決定も未決も無い。破壊的な工程が縛りを挙げられず、flow の検査を通れない。',
     fix: `依頼文が失ってはならないものを述べていれば、その逐語を quote にした kind が invariant の決定にする。述べていなければ kind が invariant の O- を ${ledgerOf('open').file()} に足す。`,
   }),
+  STATE_MACHINE_UNBOUND: (docKey, heading) => ({
+    id: `ST-STATE-MACHINE-UNBOUND-${docKey}-${heading}`,
+    location: heading,
+    quote: heading,
+    issue: `文書 ${docKey} に状態 × イベント表があるが、どの機械（${ledgerOf('flow').file()} の machines）の docs にもこの文書が無い。状態表は機械から書くので、元の機械の無い表は名前と遷移を照合できない。`,
+    fix: '状態表を書かず、状態機械の抜けを TBD にする（機械は段 6 の後の settle で flow-framer が足す）。',
+  }),
+  STATE_MACHINE_NAME: (docKey, name) => ({
+    id: `ST-STATE-MACHINE-NAME-${docKey}-${name}`,
+    location: '状態とイベント',
+    quote: name,
+    issue: `文書 ${docKey} の状態表か状態遷移図の「${name}」が、この文書を docs に持つ機械の状態名・イベント名に無い。文書の間と機械とで同じ状態を別の名前で呼ぶことになる。`,
+    fix: `状態名とイベント名を機械（${ledgerOf('flow').file()} の states・events）の名前に揃える。機械に無い状態なら、表に書かずに TBD にする。`,
+  }),
+  STATE_MACHINE_TO: (docKey, state, event, to) => ({
+    id: `ST-STATE-MACHINE-TO-${docKey}-${state}-${event}-${to}`,
+    location: '状態とイベント',
+    quote: `${state} × ${event} → ${to}`,
+    issue: `文書 ${docKey} が「${state} × ${event}」の行き先を ${to} とするが、機械のそのマスの遷移の行き先に ${to} が無い。本文と機械が別の振る舞いを定めている。`,
+    fix: '行き先を機械の transitions の to に揃える。機械の側が誤っているなら、表に書かずに TBD にする。',
+  }),
+  MACHINE_NOSOURCE: (at) => ({
+    id: `ST-MACHINE-NOSOURCE-${at}`,
+    location: '状態機械（flow）',
+    quote: at,
+    issue: `状態機械の行 ${at} に出典（source）が無い。状態表は機械から書くので、出典の無い行は根拠の無い遷移のまま文書に流れ込む。`,
+    fix: `${at} に source として依頼文の引用（input）・決定の ID（decision）・未決の ID（open）のどれかを付ける。どれも付けられないなら open に起票して出典にする。`,
+  }),
+  MACHINE_UNKNOWN: (at, field, value) => ({
+    id: `ST-MACHINE-UNKNOWN-${at}-${field}-${value}`,
+    location: '状態機械（flow）',
+    quote: `${at}: ${field} ${value || '無し'}`,
+    issue: `状態機械の行 ${at} の ${field}「${value}」が、${field === 'machine' ? 'machines に無い' : 'その機械の宣言（states・events・guards）に無い'}。宣言の外の名前は網羅の検査に乗らない。`,
+    fix: `${field} を宣言した名前に直すか、宣言を出典付きで足す。`,
+  }),
+  MACHINE_DUP_NAME: (at, first) => ({
+    id: `ST-MACHINE-DUP-NAME-${at}`,
+    location: '状態機械（flow）',
+    quote: `${at} / ${first}`,
+    issue: `状態機械の行 ${at} の名前が ${first} と重なる。状態名・イベント名・ガード名はファイル全体で 1 か所で定義するので、重なるとどちらの定義か決まらない。`,
+    fix: '一方の名前を、機械をまたいでも重ならない名前に変える。',
+  }),
+  // doc が null なら docs が文書の key（文字列）の配列でない（欠けを含む）。
+  MACHINE_DOC: (at, doc) => ({
+    id: doc === null ? `ST-MACHINE-DOC-${at}` : `ST-MACHINE-DOC-${at}-${doc}`,
+    location: '状態機械（flow）',
+    quote: doc === null ? `${at}: docs` : `${at}: ${doc}`,
+    issue: doc === null ? `機械 ${at} の docs が文書の key（文字列）の配列ではない。どの文書の状態表とも照合されない。` : `機械 ${at} の docs が、plan.json の docs に無い文書 ${doc} を指す。その文書の状態表は機械と照合されない。`,
+    fix: 'docs を plan.json の docs の key の配列に直す。',
+  }),
+  MACHINE_MISSING: (doc) => ({
+    id: `ST-MACHINE-MISSING-${doc}`,
+    location: '状態機械（flow）',
+    quote: doc,
+    issue: `plan.json で状態機械を持つ（stateful）とした文書 ${doc} が、どの機械の docs にも無い。状態表を書く元の機械が無いまま初稿を書くことになる。`,
+    fix: `その文書の状態と遷移を機械として起こし、docs に ${doc} を挙げる。`,
+  }),
+  MACHINE_INITIAL: (machine, n) => ({
+    id: `ST-MACHINE-INITIAL-${machine}`,
+    location: '状態機械（flow）',
+    quote: machine,
+    issue: `機械 ${machine} の初期状態（initial: true）が ${n} 個ある。初期状態がちょうど 1 つでないと、到達できるかが決まらない。`,
+    fix: '初期状態を 1 つにする。独立した対象なら、機械を分ける。',
+  }),
+  MACHINE_GAP: (at) => ({
+    id: `ST-MACHINE-GAP-${at}`,
+    location: '状態機械（flow）',
+    quote: at,
+    issue: `「状態 × イベント」${at} の遷移の行が無い。そのマスで何が起きるかを誰も決めていない。`,
+    fix: 'そのマスの遷移を出典付きで足す。受け付けないなら、行き先を同じ状態にした refuse: true の行で明示する。',
+  }),
+  MACHINE_GUARD_GAP: (at, combo) => ({
+    id: `ST-MACHINE-GUARD-GAP-${at}-${combo}`,
+    location: '状態機械（flow）',
+    quote: `${at}: ${combo}`,
+    issue: `「状態 × イベント」${at} で、ガードの組み合わせ「${combo}」に当たる遷移が無い。その値のときの行き先が決まらない。`,
+    fix: 'その組み合わせの遷移を出典付きで足す。決まらないなら open に起票して出典にする。',
+  }),
+  MACHINE_GUARD_OVERLAP: (at, combo) => ({
+    id: `ST-MACHINE-GUARD-OVERLAP-${at}-${combo}`,
+    location: '状態機械（flow）',
+    quote: `${at}: ${combo}`,
+    issue: `「状態 × イベント」${at} で、ガードの組み合わせ「${combo}」に行き先の違う遷移が 2 つ以上当たる。どちらを採るか決まらない。`,
+    fix: 'when の値を分けて、1 つの組み合わせに 1 つの遷移だけが当たるようにする。',
+  }),
+  MACHINE_GUARD_VALUE: (at, name, value) => ({
+    id: `ST-MACHINE-GUARD-VALUE-${at}-${name}-${value}`,
+    location: '状態機械（flow）',
+    quote: `${at}: ${name}=${value}`,
+    issue: `遷移 ${at} の when のガード「${name}」の値「${value}」が、guards に宣言した値に無い。宣言の外の値は網羅の検査に乗らない。`,
+    fix: '値を宣言した値か * にするか、guards の values に出典付きで足す。',
+  }),
+  MACHINE_GUARD_SIZE: (at, n) => ({
+    id: `ST-MACHINE-GUARD-SIZE-${at}`,
+    location: '状態機械（flow）',
+    quote: at,
+    issue: `「状態 × イベント」${at} のガードの組み合わせが ${n} 通りあり、網羅を検査できない。`,
+    fix: 'ガードを減らすか、機械を分ける。',
+  }),
+  MACHINE_UNREACHABLE: (at, machine) => ({
+    id: `ST-MACHINE-UNREACHABLE-${at}`,
+    location: '状態機械（flow）',
+    quote: at,
+    issue: `機械 ${machine} の ${at} に、初期状態から遷移で辿り着けない。辿り着けない状態の振る舞いは、書いても起きない。`,
+    fix: 'その状態へ入る遷移を出典付きで足すか、要らない状態なら消す。',
+  }),
+  MACHINE_DEADEND: (at, machine) => ({
+    id: `ST-MACHINE-DEADEND-${at}`,
+    location: '状態機械（flow）',
+    quote: at,
+    issue: `機械 ${machine} の ${at} は終端（terminal: true）でないのに、他の状態へ出る遷移が無い。そこに入ると抜けられない。`,
+    fix: '他の状態へ出る遷移を出典付きで足すか、終わりの状態なら terminal: true にする。',
+  }),
+  SURVEY_UNSURVEYED: (file) => ({
+    id: `ST-SURVEY-UNSURVEYED-${file}`,
+    location: `${ledgerOf('decisions').file()} の surveyed`,
+    quote: file,
+    issue: `現物の ${file} が surveyed に無い。読んでいないファイルの振る舞いは、事実にならないまま初稿から落ちる。`,
+    fix: `${file} を読み、事実を source: ${FACT} の決定に書いて surveyed の decisions に挙げる。外から観測できる振る舞いが無ければ none に理由を書く。`,
+  }),
+  SURVEY_NO_FILES: (subject, ignored, hidden) => ({
+    id: `ST-SURVEY-NO-FILES-${subject}`,
+    location: 'plan.json の purpose.subject',
+    quote: subject,
+    issue: `subject の ${subject} の下に読む現物のファイルが無い（.gitignore に当たる項目 ${ignored} 個（丸ごと外れたディレクトリは 1 個と数える）と隠しファイル ${hidden} 個は外した）。網羅の検査が何も見ずに合格する。`,
+    fix: `${subject} を、読む現物のファイルを持つパスに直す。外したファイルが現物なら、そのファイルのパスを subject に挙げる。`,
+  }),
+  SURVEY_EMPTY: (file) => ({
+    id: `ST-SURVEY-EMPTY-${file}`,
+    location: `${ledgerOf('decisions').file()} の surveyed`,
+    quote: file,
+    issue: `surveyed の ${file} の行が、事実の決定（decisions）も事実が無い理由（none）も持たない。読んだかどうかが記録から分からない。`,
+    fix: 'decisions に事実の決定の ID を挙げるか、none に事実が無い理由を書く。',
+  }),
+  SURVEY_NOT_FACT: (file, ref) => ({
+    id: `ST-SURVEY-NOT-FACT-${file}-${ref}`,
+    location: `${ledgerOf('decisions').file()} の surveyed`,
+    quote: `${file}: ${ref}`,
+    issue: `surveyed の ${file} の行が挙げる ${ref} が、source: ${FACT} の決定ではない（無い ID を含む）。現物の行に照合された事実でなければ、読んだ証拠にならない。`,
+    fix: `${ref} を、${file} の行を evidence に持つ source: ${FACT} の決定の ID に直す。`,
+  }),
+  PLAN_PURPOSE: (faults) => ({
+    id: 'ST-PLAN-PURPOSE',
+    location: 'plan.json の purpose',
+    quote: 'purpose',
+    issue: `plan.json の purpose が形を満たさない: ${faults}。目的が決まらないと、現物の事実を集めるか・今の実装を根拠にしてよいかが決まらない。`,
+    fix: 'purpose を { mode, subject, decision } にする（形は契約の §intake）。mode は依頼文で決まらなければ unset にし、既定で埋めない。',
+  }),
+  PLAN_FACT_IN_TOBE: (id) => ({
+    id: `ST-PLAN-FACT-IN-TOBE-${id}`,
+    location: `${ledgerOf('decisions').file()} の ${id}`,
+    quote: id,
+    issue: `purpose の mode が as-is でないのに、現物の事実（source: ${FACT}）の決定 ${id} がある。あるべき形を書く run で今の実装の事実を根拠にすると、要求文書が現行実装の説明書になる。`,
+    fix: `${id} を消す。今の実装を文書にする依頼なら、purpose の mode を as-is にする。`,
+  }),
+  PLAN_SURVEY_EMPTY: (subject, ignored, hidden) => ({
+    id: `ST-PLAN-SURVEY-EMPTY-${subject}`,
+    location: 'plan.json の purpose.subject',
+    quote: subject,
+    issue: `subject の ${subject} の下に読む現物のファイルが無い（.gitignore に当たる項目 ${ignored} 個（丸ごと外れたディレクトリは 1 個と数える）と隠しファイル ${hidden} 個は外した）。surveyor が読むものが無く、段 1 の網羅が何も確かめない。`,
+    fix: `${subject} を、依頼文が名指した現物のファイルを持つパスに直す。`,
+  }),
+  PLAN_SURVEY_SIZE: (subject, n) => ({
+    id: `ST-PLAN-SURVEY-SIZE-${subject}`,
+    location: 'plan.json の purpose.subject',
+    quote: subject,
+    issue: `subject の ${subject} の下に現物のファイルが ${n} 個あり、1 体の surveyor が読む上限 ${MAX_SURVEY_FILES} を超える。1 体の文脈に収まらない現物は読み残される。`,
+    fix: `${subject} を、それぞれの下のファイルが ${MAX_SURVEY_FILES} 個以下になる細かいパスに分けて subject に並べる。`,
+  }),
+  PLAN_UNIT_SIZE: (unit, n) => ({
+    id: `ST-PLAN-UNIT-SIZE-${unit}`,
+    location: 'plan.json の units',
+    quote: unit,
+    issue: `単位 ${unit} が文書を ${n} 本持ち、1 単位の上限 ${MAX_UNIT_DOCS} 本を超える。1 体の writer の量が増えるだけで、文書の間の語と状態は決定の targets と ${ledgerOf('flow').file()} の機械が揃える。`,
+    fix: `${unit} を 1 文書ずつの単位に分け、文書の間の依存は depends_on の一方向にする。`,
+  }),
   // prd-graph check（Rust）が返す静的な検査。引数の並びは crates/prd-graph/src/checks.rs の各検査が正本。
   DECISION_UNAPPLIED: (itemId, decisionId, items) => ({
     id: `ST-DECISION-UNAPPLIED-${decisionId}`,
@@ -1824,7 +2011,7 @@ const LINT_TEXT = {
 }
 // LINT_TEXT_END
 
-const WS_MODES = ['plan', 'flow', 'conflicts', 'doc', 'snapshot', 'diff', 'tree-digest', 'index', 'put', 'del', 'backup', 'restore', 'stash', 'unstash', 'reset', 'place', 'questions', 'answers', 'sha', 'report', 'get', 'view', 'describe', 'contract', 'formal-model']
+const WS_MODES = ['plan', 'survey', 'drift', 'flow', 'conflicts', 'doc', 'snapshot', 'diff', 'tree-digest', 'index', 'put', 'del', 'backup', 'restore', 'stash', 'unstash', 'reset', 'place', 'questions', 'answers', 'sha', 'report', 'get', 'view', 'describe', 'contract', 'formal-model']
 const DOC_FILE = /^(requirements|specifications)-(.+)\.md$/
 const DOC_PREFIX = /^(requirements|specifications)-/
 // CARRY_FILE: 保存した文書の開いている TBD の正本（保存先では文書の .md を .tbd.json に替えたファイル）を place が W に置いた写し。
@@ -1868,17 +2055,29 @@ const OTHER_RULING = { never: ['question', 'options', 'answer', 'hold'] }
 const KIND = { kind: ['invariant'] }
 const FLOW_TYPES = ['input', 'step', 'decision', 'output']
 const OUT_OF_TYPE = '（型の外）'
+// FACT: 現物の事実を記録した決定の source（surveyor が書く）。
+const FACT = 'fact'
 // DOC_KEY: 文書のキー（<kind>/<topic>）の形。prd-spec.js の DOC_KEY と同じ（tests が照合する）。
 const DOC_KEY = /^(requirements|specifications)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/
 
 const LEDGERS = {
   decisions: {
     file: () => 'decisions.json',
-    lists: { decisions: 'id' },
+    // surveyed: 現物の網羅の記録（キーは現物のファイルの絶対パス）。欠けた行は survey の SURVEY_* が返すので、ここでは形を縛らない。
+    lists: { decisions: 'id', surveyed: 'path' },
     scalars: {},
-    fields: { decisions: ['id', 'topic', 'value', 'why', 'source', 'quote', 'ref', 'layer', 'targets', 'reversibility', 'kind'] },
+    fields: {
+      decisions: ['id', 'topic', 'value', 'why', 'source', 'quote', 'ref', 'layer', 'targets', 'reversibility', 'kind', 'evidence'],
+      surveyed: ['path', 'decisions', 'none'],
+    },
     enums: { decisions: KIND },
-    cases: { decisions: { by: (d) => (d.kind === undefined ? '（kind なし）' : d.kind), rows: { invariant: { must: ['quote'] }, '（kind なし）': {} } } },
+    cases: {
+      decisions: [
+        { by: (d) => (d.kind === undefined ? '（kind なし）' : d.kind), rows: { invariant: { must: ['quote'] }, '（kind なし）': {} } },
+        // fact の根拠は現物の行の逐語（put が照合する）。依頼文の quote・先例の ref を混ぜると、どの出典で照合したかが決まらない。
+        { by: (d) => (d.source === FACT ? FACT : `${FACT} 以外`), rows: { [FACT]: { must: ['evidence'], never: ['quote', 'ref', 'kind'] }, [`${FACT} 以外`]: { never: ['evidence'] } } },
+      ],
+    },
   },
   open: {
     file: () => 'open.json',
@@ -1957,9 +2156,18 @@ const LEDGERS = {
   routes: { file: () => 'routes.json', lists: { routes: 'id' }, scalars: {}, fields: { routes: ['id', 'unit', 'doc', 'item_id', 'resolutions'] } },
   flow: {
     file: () => 'flow.json',
-    lists: { elements: 'id', kinds: 'name' },
+    // 状態機械は平らな配列で持つ（put が要素ごとに上書きするので、1 つの遷移を直すのに機械を丸ごと送らない）。elements は先頭に置く（flowRefRejects が最初の配列を要素として読む）。
+    lists: { elements: 'id', kinds: 'name', machines: 'id', states: 'name', events: 'name', guards: 'name', transitions: 'id' },
     scalars: { closure: 'string' },
-    fields: { elements: ['id', 'type', 'kind', 'label', 'next', 'source', 'branches', 'inputs', 'cases', 'constrained_by', 'obtain', 'effect', 'on_fail', 'obtain_source'], kinds: ['name', 'definition'] },
+    fields: {
+      elements: ['id', 'type', 'kind', 'label', 'next', 'source', 'branches', 'inputs', 'cases', 'constrained_by', 'obtain', 'effect', 'on_fail', 'obtain_source'],
+      kinds: ['name', 'definition'],
+      machines: ['id', 'label', 'docs', 'source'],
+      states: ['name', 'machine', 'definition', 'initial', 'terminal', 'source'],
+      events: ['name', 'machine', 'definition', 'source'],
+      guards: ['name', 'machine', 'values', 'source'],
+      transitions: ['id', 'machine', 'state', 'event', 'when', 'to', 'refuse', 'source'],
+    },
     subfields: { elements: { inputs: ['name', 'values', 'from', 'unknown'] } },
     enums: { elements: { obtain: ['always', 'may_fail'], effect: ['read', 'reversible', 'destructive'] } },
     cases: {
@@ -1980,6 +2188,7 @@ const LEDGERS = {
       ],
     },
   },
+  drift: { file: () => 'drift.json', lists: { drift: 'id' }, scalars: {}, fields: { drift: ['id', 'doc', 'item_id', 'statement', 'evidence'] } },
   meta: {
     file: (doc) => {
       const m = DOC_KEY.exec(String(doc || ''))
@@ -1992,6 +2201,9 @@ const LEDGERS = {
     fields: { tbd: ['id', 'text', 'blocking', 'candidates'], trace: ['item_id', 'kind', 'quote', 'ref'] },
   },
 }
+
+// MACHINE_LISTS: flow.json の状態機械の配列とキー（machines・states・events・guards・transitions）。
+const MACHINE_LISTS = ['machines', 'states', 'events', 'guards', 'transitions'].map((k) => [k, LEDGERS.flow.lists[k]])
 
 // 経緯の印は prd-spec の工程にしか出ない形に限る。版・旧・v2・RS-232・G1 GC・§ 3a のような語は案件の分野にも
 // 出るので、裸の G1・3a は印にせず「段 3a」の接頭辞付きの形で拾う（偽陽性で put が止まるより、取りこぼしを選ぶ）。
@@ -2575,7 +2787,12 @@ function verbatimRejects(ws, name, body) {
   const inAnswers = (where, q, texts) => {
     if (typeof q !== 'string' || !q || !texts.some((t) => t.includes(q))) bad.push(`${where}: 回答に逐語で無い ${JSON.stringify(q)}`)
   }
-  if (name === 'decisions') for (const d of body.decisions || []) if (d.quote != null) inInput(d.id, d.quote)
+  if (name === 'decisions') {
+    for (const d of body.decisions || []) {
+      if (d.quote != null) inInput(d.id, d.quote)
+      bad.push(...evidenceRejects(d.id, d.evidence))
+    }
+  }
   if (name === 'flow') {
     const quotes = (where, source) => {
       for (const s of Array.isArray(source) ? source : source ? [source] : []) {
@@ -2588,6 +2805,7 @@ function verbatimRejects(ws, name, body) {
       quotes(`${el.id} obtain_source`, el.obtain_source)
       for (const [i, c] of (Array.isArray(el.cases) ? el.cases : []).entries()) quotes(`${el.id} cases[${i}]`, c && c.source)
     }
+    for (const [list, key] of MACHINE_LISTS) for (const row of body[list] || []) quotes(`${list} ${row && row[key]}`, row && row.source)
   }
   if (name === 'meta') {
     for (const t of body.trace || []) {
@@ -2609,26 +2827,34 @@ function verbatimRejects(ws, name, body) {
         }
         inAnswers(`${r.id} answer`, a.quote, texts)
       }
-      for (const [i, e] of (Array.isArray(r.evidence) ? r.evidence : r.evidence == null ? [] : [null]).entries()) {
-        const where = `${r.id} evidence[${i}]`
-        const { file, line, end, quote } = e || {}
-        const last = end === undefined ? line : end
-        if (typeof file !== 'string' || !path.isAbsolute(file) || !Number.isInteger(line) || line < 1 || !Number.isInteger(last) || last < line) {
-          bad.push(`${where}: { file（絶対パス）, line, end?（line 以上）, quote } の形ではありません`)
-          continue
-        }
-        let lines
-        try {
-          lines = fs.readFileSync(file, 'utf8').split('\n')
-        } catch {
-          bad.push(`${where}: ${file} を読めません`)
-          continue
-        }
-        const span = lines.slice(line - 1, last).join('\n')
-        if (last > lines.length || typeof quote !== 'string' || !quote || !span.includes(quote)) {
-          bad.push(`${where}: ${file} の ${line}${last === line ? '' : `〜${last}`} 行目に逐語で無い ${JSON.stringify(quote)}`)
-        }
-      }
+      bad.push(...evidenceRejects(r.id, r.evidence))
+    }
+  }
+  if (name === 'drift') for (const x of body.drift || []) bad.push(...evidenceRejects(x.id, x.evidence))
+  return bad
+}
+
+// evidenceRejects: evidence（{ file, line, end?, quote } の配列）の各行が、ファイルのその行範囲に逐語であるか。null は欄を消す指示なので見ない。
+function evidenceRejects(id, evidence) {
+  const bad = []
+  for (const [i, e] of (Array.isArray(evidence) ? evidence : evidence == null ? [] : [null]).entries()) {
+    const where = `${id} evidence[${i}]`
+    const { file, line, end, quote } = e || {}
+    const last = end === undefined ? line : end
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !Number.isInteger(line) || line < 1 || !Number.isInteger(last) || last < line) {
+      bad.push(`${where}: { file（絶対パス）, line, end?（line 以上）, quote } の形ではありません`)
+      continue
+    }
+    let lines
+    try {
+      lines = fs.readFileSync(file, 'utf8').split('\n')
+    } catch {
+      bad.push(`${where}: ${file} を読めません`)
+      continue
+    }
+    const span = lines.slice(line - 1, last).join('\n')
+    if (last > lines.length || typeof quote !== 'string' || !quote || !span.includes(quote)) {
+      bad.push(`${where}: ${file} の ${line}${last === line ? '' : `〜${last}`} 行目に逐語で無い ${JSON.stringify(quote)}`)
     }
   }
   return bad
@@ -2797,7 +3023,7 @@ function caseRejects(ws, name, next, body) {
   for (const list of Object.keys(spec.cases || {})) {
     const key = spec.lists[list]
     const touched = new Set((body[list] || []).map((el) => el[key]))
-    for (const { el, row, rows, extra, lack, fix } of caseViolations(ws, name, list, next[list].filter((x) => touched.has(x[key])))) {
+    for (const { el, row, rows, extra, lack, fix } of caseViolations(ws, name, list, listOf(next, list).filter((x) => touched.has(x[key])))) {
       const how = fix ? `。直し方: ${fix}` : ''
       if (rows) bad.push(`${list} ${el[key]}: ${row} は ${rows.join(' / ')} のどれでもありません`)
       if (extra && extra.length) bad.push(`${list} ${el[key]}: ${row} では ${extra.join('・')} を持てません${how || '。消すには、その欄に null を送ってください'}`)
@@ -3012,7 +3238,7 @@ function ledgerResult(name, file, tally, value, ws, doc) {
     ledger: name,
     path: file,
     ...tally,
-    count: value ? Object.fromEntries(Object.keys(spec.lists).map((k) => [k, value[k].length])) : {},
+    count: value ? Object.fromEntries(Object.keys(spec.lists).map((k) => [k, listOf(value, k).length])) : {},
     sha256: ledgerSha(ws, name, doc),
     ...(value && spec.filled ? Object.fromEntries(spec.filled.map((k) => [k, value[k]])) : {}),
   }
@@ -3026,7 +3252,7 @@ const aboutText = (a) => (a && typeof a === 'object' ? canonicalJson(Array.isArr
 function aboutRejects(next, body) {
   const [list, key] = Object.entries(ledgerOf('resolutions').lists)[0]
   const dead = supersededIds(next)
-  const live = next[list].filter((r) => !dead.has(String(r[key])) && aboutText(r.about) !== null)
+  const live = listOf(next, list).filter((r) => !dead.has(String(r[key])) && aboutText(r.about) !== null)
   const sent = new Set(listOf(body, list).map((r) => r[key]))
   return live
     .filter((r) => sent.has(r[key]))
@@ -3066,10 +3292,11 @@ function wsPut(ws, opts, readStdin) {
   if (bad.length) throw new LedgerRejected(`逐語の照合に落ちました（何も書いていません）:\n${bad.join('\n')}`)
   const refBad = refRejects(ws, name, body)
   if (refBad.length) throw new LedgerRejected(`参照先の照合に落ちました（何も書いていません）:\n${refBad.join('\n')}`)
-  let next = { ...emptyLedger(spec), ...cur }
+  // 保存済みの台帳に無い配列は、送られたときだけ足す（後から足した配列の空の欄で、変更の無い put がファイルを書き直さない）。
+  let next = { ...cur }
   const tally = { added: [], replaced: [], unchanged: [], removed: [] }
   for (const [k, key] of Object.entries(spec.lists)) {
-    if (body[k]) next[k] = dropByCase(spec, k, mergeList(next[k], body[k], key, (spec.groupBy || []).includes(k), tally), body[k])
+    if (body[k]) next[k] = dropByCase(spec, k, mergeList(listOf(next, k), body[k], key, (spec.groupBy || []).includes(k), tally), body[k])
   }
   for (const k of Object.keys(spec.scalars)) {
     if (!(k in body)) continue
@@ -3081,6 +3308,8 @@ function wsPut(ws, opts, readStdin) {
     tally[!(k in next) ? 'added' : next[k] === body[k] ? 'unchanged' : 'replaced'].push(k)
     next[k] = body[k]
   }
+  const purposeBad = name === 'resolutions' ? toBeMeasuredRejects(ws, next, body) : []
+  if (purposeBad.length) throw new LedgerRejected(`目的（plan.json の purpose）に合いません（何も書いていません）:\n${purposeBad.join('\n')}`)
   const aboutBad = name === 'resolutions' ? aboutRejects(next, body) : []
   if (aboutBad.length) throw new LedgerRejected(`同じ論点の裁定が 2 つになります（何も書いていません）:\n${aboutBad.join('\n')}`)
   const caseBad = [...caseRejects(ws, name, next, body), ...(name === 'resolutions' ? answeredByRejects(ws, cur, next, body) : [])]
@@ -3098,6 +3327,32 @@ function wsPut(ws, opts, readStdin) {
   }
   if (input) fs.rmSync(input.abs)
   return ledgerResult(name, file, tally, next, ws, opts.doc[0])
+}
+
+// toBeMeasuredRejects: to-be の run では、今の実装（purpose.subject の下）は、固定の要求文書が手段を既存の実装に委ねている範囲でしか
+// 根拠にならない（契約「現物と既存実装の扱い」）。現物の行だけを引く measured を通すと、今の実装の説明があるべき形の顔で本文に入る。
+function toBeMeasuredRejects(ws, next, body) {
+  const plan = readJsonFile(path.join(ws, 'plan.json'))
+  const purpose = plan && plan.purpose
+  const subject = purpose && purpose.mode === 'to-be' ? stringsOf(purpose.subject) : []
+  if (!subject.length) return []
+  const fixedReqs = new Set(listOf(plan, 'docs').filter((d) => d && d.fixed === true && DOC_KEY.exec(String(d.key))?.[1] === 'requirements').map((d) => path.join(ws, docFileOf(d.key))))
+  const sent = new Set(listOf(body, 'resolutions').map((r) => r && r.id))
+  const bad = []
+  for (const r of listOf(next, 'resolutions').filter((x) => x && sent.has(x.id) && x.ruling === 'measured')) {
+    const files = listOf(r, 'evidence').map((e) => e && e.file).filter((f) => typeof f === 'string')
+    if (files.some((f) => subject.some((s) => isUnder(f, s))) && !files.some((f) => fixedReqs.has(path.resolve(f)))) {
+      bad.push(`${r.id}: to-be の run で今の実装（${subject.join('・')} の下）を引く measured は、手段を既存の実装に委ねる固定の要求文書の行も evidence に引く`)
+    }
+  }
+  return bad
+}
+
+const stringsOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])
+// isUnder: パスを文字列のまま比べる（realpath にすると /var と /private/var のように、書かれたパスと別の名前になる）。
+const isUnder = (file, dir) => {
+  const rel = path.relative(path.resolve(dir), path.resolve(file))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
 function wsDel(ws, opts) {
@@ -3119,9 +3374,9 @@ function wsDel(ws, opts) {
     const removing = ids.filter((id) => protectedIds.has(id))
     if (removing.length) throw new LedgerRejected(`domain assessment ${removing.join(', ')} は削除できません。verdict と categories を同じ ID で更新してください`)
   }
-  for (const id of ids) tally[cur && cur[coll].some((r) => r[key] === id) ? 'removed' : 'unchanged'].push(id)
+  for (const id of ids) tally[cur && listOf(cur, coll).some((r) => r[key] === id) ? 'removed' : 'unchanged'].push(id)
   if (!cur || !tally.removed.length) return ledgerResult(name, file, tally, cur, ws, opts.doc[0])
-  const next = { ...cur, [coll]: cur[coll].filter((r) => !tally.removed.includes(r[key])) }
+  const next = { ...cur, [coll]: listOf(cur, coll).filter((r) => !tally.removed.includes(r[key])) }
   const storedBad = storedRejects(ws, name, next)
   if (storedBad.length) throw new LedgerRejected(`消した後の版が台帳の形に合いません（何も書いていません。先に put で直す: ${STORED_FIX}）:\n${storedBad.join('\n')}`)
   txBegin(ws, token, file)
@@ -3230,6 +3485,7 @@ function wsReport(ws, opts) {
   const holds = rs.filter((r) => r.ruling === 'hold' && !draftIds.has(r.id))
   const drafts = rs.filter((r) => draftIds.has(r.id))
   const upstream = rs.filter((r) => r.upstream_revision != null)
+  const drift = listOf(readLedger(ws, 'drift'), 'drift')
   const block = (label, text) => {
     const fence = fenceOf(text)
     return [`**${label}**:`, '', `${fence}markdown`, String(text ?? ''), fence, '']
@@ -3265,11 +3521,15 @@ function wsReport(ws, opts) {
     '',
     ...(upstream.length ? [] : ['0 件。', '']),
     ...upstream.flatMap((r) => [`### ${r.id}`, '', ...block('改訂の文案', r.upstream_revision)]),
+    '## 実装との食い違い',
+    '',
+    ...(drift.length ? drift.map((x) => `- ${x.id}: ${x.doc ?? ''} の ${x.item_id ?? ''}: ${x.statement ?? ''}（現物: ${cited(x)}）`) : ['0 件。']),
+    '',
   ].join('\n')
   writeAtomic([path.join(ws, 'report.md'), md])
   // report は司令塔が run の返った後に実行するので、動いている label は無い。
   const swept = sweepWorkDirs(ws, [], 'report')
-  return { path: 'report.md', method: method.length, answered_by: answeredBy.length, measured: measured.length, holds: holds.length, drafts: drafts.length, upstream_revisions: upstream.length, sha256: sha256Bytes(Buffer.from(md)), ...swept }
+  return { path: 'report.md', method: method.length, answered_by: answeredBy.length, measured: measured.length, holds: holds.length, drafts: drafts.length, upstream_revisions: upstream.length, drift: drift.length, sha256: sha256Bytes(Buffer.from(md)), ...swept }
 }
 
 // isResetMeta: meta が、段 1 の入口の reset が写しから書いたもの（固定でない文書）のままか。
@@ -3516,22 +3776,25 @@ const constraintsOf = (el) => [...new Set((Array.isArray(el.constrained_by) ? el
 
 const EFFECT = LEDGERS.flow.enums.elements.effect
 
+// sourceCheck: flow の出典（要素・case・機械の行）の形と実在。形が崩れていれば badShape(出典が無いか) を呼ぶ。
+function sourceCheck(out, where, source, badShape, refs, allowed = ['input', 'decision', 'open']) {
+  const sources = Array.isArray(source) ? source : source ? [source] : []
+  if (!sources.length) return badShape(true)
+  for (const s of sources) {
+    const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
+    if (kinds.length !== 1 || !allowed.includes(kinds[0])) {
+      badShape(false)
+      continue
+    }
+    const ref = String(s[kinds[0]]).trim()
+    if (kinds[0] === 'decision' && !refs.decision.has(ref)) out.push({ c: 'FLOW_SOURCE_UNKNOWN', d: 'flow', a: [where, 'decision', ref] })
+    if (kinds[0] === 'open' && !refs.open.has(ref)) out.push({ c: 'FLOW_SOURCE_UNKNOWN', d: 'flow', a: [where, 'open', ref] })
+  }
+}
+
 function flowSourceCompact(flow, decisionIds, openIds, inv) {
   const out = []
-  const check = (where, source, badShape, allowed = ['input', 'decision', 'open']) => {
-    const sources = Array.isArray(source) ? source : source ? [source] : []
-    if (!sources.length) return badShape(true)
-    for (const s of sources) {
-      const kinds = s && typeof s === 'object' && !Array.isArray(s) ? ['input', 'decision', 'open'].filter((k) => String(s[k] ?? '').trim()) : []
-      if (kinds.length !== 1 || !allowed.includes(kinds[0])) {
-        badShape(false)
-        continue
-      }
-      const ref = String(s[kinds[0]]).trim()
-      if (kinds[0] === 'decision' && !decisionIds.has(ref)) out.push({ c: 'FLOW_SOURCE_UNKNOWN', d: 'flow', a: [where, 'decision', ref] })
-      if (kinds[0] === 'open' && !openIds.has(ref)) out.push({ c: 'FLOW_SOURCE_UNKNOWN', d: 'flow', a: [where, 'open', ref] })
-    }
-  }
+  const check = (where, source, badShape, allowed) => sourceCheck(out, where, source, badShape, { decision: decisionIds, open: openIds }, allowed)
   for (const el of listOf(flow, 'elements')) {
     if (!el || !el.id) continue
     check(el.id, el.source, (none) => (none ? out.push({ c: 'FLOW_NOSOURCE', d: 'flow', a: [el.id] }) : out.push({ c: 'FLOW_SOURCE_SHAPE', d: 'flow', a: [el.id] })))
@@ -3842,7 +4105,13 @@ function wsFlow(ws, opts) {
   const inv = invariantsOf(ws)
   const plan = readJsonFile(path.join(ws, 'plan.json'))
   if (plan === null) throw new Error('plan.json がありません')
-  const list = [...flowGraphCompact(flow), ...flowSourceCompact(flow, decisionIdsOf(ws), openIds, inv), ...flowTableCompact(flow, writesSpecOf(planUnitDocs(plan))), ...flowHistoryCompact(flow)]
+  const list = [
+    ...flowGraphCompact(flow),
+    ...flowSourceCompact(flow, decisionIdsOf(ws), openIds, inv),
+    ...flowTableCompact(flow, writesSpecOf(planUnitDocs(plan))),
+    ...flowHistoryCompact(flow),
+    ...machineCompact(flow, plan, { decision: decisionIdsOf(ws), open: openIds }),
+  ]
   const grouped = groupCompact(list)
   const body = expandWorkspace({ findings: grouped, not_checked: [] })
   const digest = digestOf(body)
@@ -3876,6 +4145,8 @@ function wsFlow(ws, opts) {
     ...(el.type === 'decision' && Array.isArray(el.cases) ? el.cases : []).flatMap((c, i) => opensOnly(c && c.source).map((o) => ({ el: el.id, case: i + 1, open: o }))),
     ...constraintsOf(el).filter((ref) => openIds.has(ref)).map((o) => ({ el: el.id, constraint: o })),
   ])
+  // 機械の行も、裁定で閉じた O- だけを出典に持てば settle が出典を写す（遷移は ID、他は「配列:名前」）。
+  for (const { row, at } of machineRows(flow)) openOnly.push(...opensOnly(row.source).map((o) => ({ el: at, open: o })))
   // supersedes で覆された決定を引く要素。出典の実在だけを見る FLOW_SOURCE_UNKNOWN では、覆された ID も実在するので出ない。
   const superseded = supersededIds(readLedger(ws, 'resolutions'))
   const staleRefs = els.flatMap((el) => {
@@ -3883,6 +4154,7 @@ function wsFlow(ws, opts) {
     const refs = new Set([...decisionRefs(el.source), ...decisionRefs(el.on_fail && el.on_fail.source), ...cases.flatMap((c) => decisionRefs(c && c.source)), ...constraintsOf(el)])
     return [...refs].filter((ref) => superseded.has(ref) || (inv.dead.has(ref) && constraintsOf(el).includes(ref))).map((ref) => ({ el: String(el.id), ref }))
   })
+  for (const { row, at } of machineRows(flow)) staleRefs.push(...decisionRefs(row.source).filter((ref) => superseded.has(ref)).map((ref) => ({ el: at, ref })))
   // content_sha256 は flow.json のバイト列から取る。digest は指摘の一覧の値で、指摘が 0 件の flow どうしを区別できない。
   return {
     findings: body.findings.length,
@@ -3903,6 +4175,92 @@ function wsFlow(ws, opts) {
   }
 }
 
+// machineRowId: 機械の行の場所（codes・open_only・stale_refs の el）。遷移は ID、他は「配列:名前」で、流れの要素の F- と区別できる。
+const machineRowId = (list, row) => (list === 'transitions' ? String(row.id) : `${list}:${row[LEDGERS.flow.lists[list]]}`)
+const machineRows = (flow) => MACHINE_LISTS.flatMap(([list]) => listOf(flow, list).filter((r) => r && typeof r === 'object').map((row) => ({ list, row, at: machineRowId(list, row) })))
+const ELSE_KEY = '上記以外'
+
+// machineCompact: flow.json の状態機械の検査（契約「flow.json の機械」）。網羅は機械ごとの「その機械の状態 × その機械のイベント」で、
+// 1 つのマスの中のガードの網羅と排他は判定表と同じ tableFindings で見る。機械の行の出典が遷移を本当に支えるかは見ない（grounding が本文の側で見る）。
+function machineCompact(flow, plan, refs) {
+  const out = []
+  const rows = Object.fromEntries(MACHINE_LISTS.map(([list]) => [list, listOf(flow, list).filter((r) => r && typeof r === 'object')]))
+  for (const { list, row, at } of machineRows(flow)) {
+    sourceCheck(out, at, row.source, (none) => (none ? out.push({ c: 'MACHINE_NOSOURCE', d: 'flow', a: [at] }) : out.push({ c: 'FLOW_SOURCE_SHAPE', d: 'flow', a: [at] })), refs)
+    if (list !== 'machines' && !rows.machines.some((m) => m.id === row.machine)) out.push({ c: 'MACHINE_UNKNOWN', d: 'flow', a: [at, 'machine', String(row.machine ?? '')] })
+  }
+  // 名前は 1 か所で定義する: 文書の状態表は名前で機械の行を引くので、2 つの行が同じ名前を持つと、どちらの定義か決まらない。
+  const seen = new Map()
+  for (const { list, row, at } of machineRows(flow)) {
+    const name = list === 'states' || list === 'events' || list === 'guards' ? `名前 ${row.name}` : `${list} の ID ${row[LEDGERS.flow.lists[list]]}`
+    if (seen.has(name)) out.push({ c: 'MACHINE_DUP_NAME', d: 'flow', a: [at, seen.get(name)] })
+    else seen.set(name, at)
+  }
+  const docKeys = new Set(listOf(plan, 'docs').map((d) => d && String(d.key)))
+  for (const m of rows.machines) {
+    // docs は文書の key の配列。配列でない値を包んで数えると、bound（MACHINE_MISSING）と stateMachineCompact が数えない文書を、ここだけが指す。
+    const docsOk = Array.isArray(m.docs) && m.docs.every((x) => typeof x === 'string')
+    if (!docsOk) out.push({ c: 'MACHINE_DOC', d: 'flow', a: [`machines:${m.id}`, null] })
+    for (const doc of docsOk ? m.docs : []) if (!docKeys.has(doc)) out.push({ c: 'MACHINE_DOC', d: 'flow', a: [`machines:${m.id}`, doc] })
+    const mine = (list) => rows[list].filter((r) => r.machine === m.id)
+    const states = mine('states')
+    const stateNames = new Set(states.map((x) => x.name))
+    const eventNames = mine('events').map((x) => x.name)
+    const guards = new Map(mine('guards').map((g) => [g.name, Array.isArray(g.values) ? g.values.map(String) : []]))
+    const ts = mine('transitions')
+    const initial = states.filter((x) => x.initial === true).map((x) => x.name)
+    if (initial.length !== 1) out.push({ c: 'MACHINE_INITIAL', d: 'flow', a: [m.id, initial.length] })
+    for (const t of ts) {
+      for (const [field, known] of [['state', stateNames], ['event', new Set(eventNames)], ['to', stateNames]]) {
+        if (!known.has(t[field])) out.push({ c: 'MACHINE_UNKNOWN', d: 'flow', a: [String(t.id), field, String(t[field] ?? '')] })
+      }
+      const when = t.when && typeof t.when === 'object' && !Array.isArray(t.when) ? t.when : {}
+      for (const [k, v] of Object.entries(when)) {
+        if (k === ELSE_KEY) continue
+        if (!guards.has(k)) out.push({ c: 'MACHINE_UNKNOWN', d: 'flow', a: [String(t.id), 'guard', k] })
+        else if (!DT_WILDCARD.test(String(v)) && !guards.get(k).includes(String(v))) out.push({ c: 'MACHINE_GUARD_VALUE', d: 'flow', a: [String(t.id), k, String(v)] })
+      }
+    }
+    for (const s of stateNames) {
+      for (const e of eventNames) {
+        const cell = ts.filter((t) => t.state === s && t.event === e)
+        const at = `${m.id}:${s}:${e}`
+        if (!cell.length) {
+          out.push({ c: 'MACHINE_GAP', d: 'flow', a: [at] })
+          continue
+        }
+        // when の無い行と書かれていないガードは、そのガードの全値に当たる（* と同じ）。
+        const whenOf = (t) => (t.when && typeof t.when === 'object' && !Array.isArray(t.when) ? t.when : {})
+        const isElse = (t) => whenOf(t)[ELSE_KEY] === true
+        const used = [...guards.keys()].filter((g) => cell.some((t) => Object.hasOwn(whenOf(t), g)))
+        const conds = used.map((g) => ({ name: g, values: guards.get(g) }))
+        const dtRows = cell.filter((t) => !isElse(t)).map((t, i) => ({ no: i + 1, vals: used.map((g) => String(whenOf(t)[g] ?? '*')), res: `${t.to}${t.refuse === true ? '（受け付けない）' : ''}` }))
+        for (const f of tableFindings(conds, dtRows, cell.some(isElse))) {
+          if (f.kind === 'gap') out.push({ c: 'MACHINE_GUARD_GAP', d: 'flow', a: [at, f.combo] })
+          if (f.kind === 'overlap') out.push({ c: 'MACHINE_GUARD_OVERLAP', d: 'flow', a: [at, f.combo] })
+          if (f.kind === 'too_many') out.push({ c: 'MACHINE_GUARD_SIZE', d: 'flow', a: [at, f.total] })
+        }
+      }
+    }
+    const nexts = new Map([...stateNames].map((s) => [s, new Set(ts.filter((t) => t.state === s && stateNames.has(t.to)).map((t) => t.to))]))
+    const reached = new Set()
+    const queue = initial.filter((s) => stateNames.has(s))
+    while (queue.length) {
+      const s = queue.shift()
+      if (reached.has(s)) continue
+      reached.add(s)
+      queue.push(...nexts.get(s))
+    }
+    for (const x of states) {
+      if (initial.length && !reached.has(x.name)) out.push({ c: 'MACHINE_UNREACHABLE', d: 'flow', a: [`states:${x.name}`, m.id] })
+      if (x.terminal !== true && ![...nexts.get(x.name)].some((to) => to !== x.name)) out.push({ c: 'MACHINE_DEADEND', d: 'flow', a: [`states:${x.name}`, m.id] })
+    }
+  }
+  const bound = new Set(rows.machines.flatMap((m) => (Array.isArray(m.docs) ? m.docs.map(String) : [])))
+  for (const d of listOf(plan, 'docs')) if (d && d.stateful === true && !bound.has(String(d.key))) out.push({ c: 'MACHINE_MISSING', d: 'flow', a: [String(d.key)] })
+  return out
+}
+
 // conflicts: 同じ target を持つ決定どうし、決定と flow の要素（id か label が target に一致するか、要素の constrained_by が
 // その決定を挙げる）の組を列挙する。target の一致だけでは、名前の違う決定と要素（不可逆な操作の禁止と reset の工程）が組にならない。
 // 組の探索を resolver の生成に任せると探索の量に上限が無くなるので、ここで閉集合にして resolver には
@@ -3911,11 +4269,13 @@ function wsFlow(ws, opts) {
 function conflictPairs(decisions, flow, open) {
   const ds = listOf(decisions, 'decisions')
     .filter((x) => x && x.id)
-    .map((x) => ({ id: String(x.id), targets: [...new Set((Array.isArray(x.targets) ? x.targets : []).map((t) => String(t).trim()).filter(Boolean))] }))
+    .map((x) => ({ id: String(x.id), fact: x.source === FACT, targets: [...new Set((Array.isArray(x.targets) ? x.targets : []).map((t) => String(t).trim()).filter(Boolean))] }))
   const els = listOf(flow, 'elements').filter((el) => el && el.id)
   const pairs = []
   for (let i = 0; i < ds.length; i++) {
     for (let j = i + 1; j < ds.length; j++) {
+      // 事実どうしは同じ現物の別の行なので組にしない。食い違いを問うのは、事実と意図（依頼文・既定・先例）の組である。
+      if (ds[i].fact && ds[j].fact) continue
       const shared = ds[i].targets.filter((t) => ds[j].targets.includes(t))
       if (shared.length) pairs.push({ kind: 'decision-decision', a: ds[i].id, b: ds[j].id, targets: shared.sort() })
     }
@@ -4020,13 +4380,201 @@ function wsPlan(ws) {
   }
   const irreversible = domain.some((d) => d && d.aspect === DOMAIN.irreversible && d.verdict === '該当')
   if (irreversible && !inv.live.size && !inv.open.size) out.push({ c: 'PLAN_INVARIANT_MISSING', d: 'plan', a: [] })
+  const purpose = plan.purpose && typeof plan.purpose === 'object' && !Array.isArray(plan.purpose) ? plan.purpose : null
+  const decisions = listOf(readLedger(ws, 'decisions'), 'decisions').filter((x) => x && x.id)
+  const purposeFaults = purposeFaultsOf(purpose, new Map(decisions.map((x) => [String(x.id), x])))
+  if (purposeFaults.length) out.push({ c: 'PLAN_PURPOSE', d: 'plan', a: [purposeFaults.join('。')] })
+  if (!purpose || purpose.mode !== 'as-is') for (const x of decisions.filter((x) => x.source === FACT)) out.push({ c: 'PLAN_FACT_IN_TOBE', d: 'plan', a: [String(x.id)] })
+  for (const p of stringsOf(purpose && purpose.subject).filter((x) => path.isAbsolute(x))) {
+    const found = subjectFiles(p)
+    if (!found) continue
+    const n = found.files.length
+    if (!n) out.push({ c: 'PLAN_SURVEY_EMPTY', d: 'plan', a: [p, found.ignored_entries, found.hidden] })
+    if (n > MAX_SURVEY_FILES) out.push({ c: 'PLAN_SURVEY_SIZE', d: 'plan', a: [p, n] })
+  }
+  if (!unitsProblem) for (const u of plan.units.filter((x) => x.docs.length > MAX_UNIT_DOCS)) out.push({ c: 'PLAN_UNIT_SIZE', d: 'plan', a: [u.id, u.docs.length] })
   const body = expandWorkspace({ findings: groupCompact(out), not_checked: [] })
   const digest = digestOf(body)
   // content_sha256: intake の後で plan.json が書き換えられていないかを、script が次の段の stdout と照合する。
   // covers・units: script は plan.json を読めないので、ここから渡す。covers は仕様書だけを書く run の判定（prd-spec.js の specOnly）に、
   // units は書く文書の正本として state.units に入る（intake の申告で別に受けると、wsDoc の writesSpecOf と材料が分かれる）。
   const covers = Object.fromEntries(listOf(plan, 'docs').filter((d) => d && String(d.key).startsWith('specifications/')).map((d) => [String(d.key), Array.isArray(d.covers) ? d.covers.map(String) : []]))
-  return { findings: body.findings.length, path: writeCheck(ws, 'plan.json', { ...body, digest }), digest, content_sha256: sha256Bytes(fs.readFileSync(path.join(ws, 'plan.json'))), covers, units: listOf(plan, 'units') }
+  // purpose: script は目的で段 1 の後の分岐（surveyor の起動・purpose_unset）を決めるので、mode と subject だけを渡す。形が崩れていれば mode は null。
+  const shownPurpose = purpose ? { mode: PURPOSE_MODES.includes(purpose.mode) ? purpose.mode : null, subject: stringsOf(purpose.subject) } : null
+  return { findings: body.findings.length, path: writeCheck(ws, 'plan.json', { ...body, digest }), digest, content_sha256: sha256Bytes(fs.readFileSync(path.join(ws, 'plan.json'))), covers, units: listOf(plan, 'units'), purpose: shownPurpose }
+}
+
+// PURPOSE_MODES: plan.purpose.mode の閉集合。as-is は今の実装を文書にする、to-be はあるべき形を書く、unset は依頼文で決まらない（段 1 の後で依頼者に聞く）。
+const PURPOSE_MODES = ['as-is', 'to-be', 'unset']
+// MAX_SURVEY_FILES: 1 体の surveyor が読む subject の 1 要素の下のファイル数の上限。surveyor は要素ごとに 1 体で、as-is の段 1 でも to-be の
+// 段 9 でも同じ要素を読むので、mode に依らず plan で当てる。超えると 1 体の文脈に現物が収まらず、読み残される。仮の値で、試走の実測で決め直す。
+const MAX_SURVEY_FILES = 30
+// MAX_UNIT_DOCS: 1 つの writer の単位が持つ文書の数の上限。文書の間の語と状態は決定の targets と flow.json の機械が 1 か所で持つので、同じ writer に
+// 複数を書かせる理由が無く、1 体の量だけが増える。
+const MAX_UNIT_DOCS = 1
+
+// purposeFaultsOf: plan.purpose の形の欠陥（文の配列）。decision は依頼文の逐語を quote に持つ source: input の決定で、目的を決めた依頼文の記述を辿れるようにする。
+function purposeFaultsOf(purpose, decisions) {
+  if (!purpose) return ['plan.json に purpose（{ mode, subject, decision? }）が無い']
+  const faults = []
+  if (!PURPOSE_MODES.includes(purpose.mode)) faults.push(`mode ${JSON.stringify(purpose.mode ?? null)} が ${PURPOSE_MODES.join(' / ')} のどれでもない`)
+  const subject = Array.isArray(purpose.subject) ? purpose.subject : null
+  if (!subject) faults.push('subject が配列ではない')
+  for (const x of subject || []) {
+    if (typeof x !== 'string' || !path.isAbsolute(x)) faults.push(`subject の ${JSON.stringify(x)} が絶対パスではない`)
+    // survey の --subject は要素をカンマでつないで受けるので、カンマを含む要素は別のパスに割れる。
+    else if (x.includes(',')) faults.push(`subject の ${x} がカンマを含む（survey の --subject で別のパスに割れる）`)
+    else if (!fs.existsSync(x)) faults.push(`subject の ${x} が無い`)
+  }
+  const named = Boolean(subject && subject.length)
+  if (['as-is', 'unset'].includes(purpose.mode) && !named) faults.push(`mode が ${purpose.mode} なのに subject が空（文書にする現物が無いなら to-be）`)
+  if (purpose.mode === 'as-is' || (purpose.mode === 'to-be' && named)) {
+    const d = decisions.get(String(purpose.decision ?? ''))
+    if (!d) faults.push(`decision ${JSON.stringify(purpose.decision ?? null)} が ${ledgerOf('decisions').file()} に無い`)
+    else if (d.source !== 'input') faults.push(`decision ${d.id} の source が input ではない`)
+  }
+  return faults
+}
+
+// subjectFiles: subject の 1 要素の下の現物のファイル（絶対パス）と、外したものの数。git の作業ツリーの中なら追跡と未追跡のファイル（追跡だけに
+// すると、未 commit の現物が 0 件で合格する）で、.gitignore に当たるものは ignored_entries に数えて外す。ignored_entries は git の
+// `--directory` の項目数で、丸ごと外れたディレクトリ（node_modules など）は中のファイル数に依らず 1 と数える（1 件ずつ列挙すると出力が膨らむ）。
+// 作業ツリーの外なら走査する。どちらも隠しディレクトリ・隠しファイルを hidden に数えて外す。git が作業ツリーの中で失敗したら、.gitignore を
+// 無視した数え方に替えずに止める。パスは subject の文字列につなぐ（実パスにすると surveyed の path と別の名前になる）。無ければ null。
+function subjectFiles(subject) {
+  if (!fs.existsSync(subject)) return null
+  if (!fs.statSync(subject).isDirectory()) return { files: [subject], ignored_entries: 0, hidden: 0 }
+  const visible = (rel) => rel.split('/').every((seg) => seg && !seg.startsWith('.'))
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', subject, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    // 出力が maxBuffer を超えると、node は status 0 のまま error（ENOBUFS）を立てて途中で切ることがあるので、error も失敗に数える。
+    if (r.error && r.error.code === 'ENOENT') throw new Error(`git が無いので、${subject} が git の作業ツリーの中かを決められません`)
+    return r
+  }
+  const inside = git('rev-parse', '--is-inside-work-tree')
+  const fail = (what, r) => new Error(`git ls-files が ${subject} の${what}を返しませんでした: ${r.error ? r.error.message : String(r.stderr).trim()}`)
+  let rels
+  let ignored = 0
+  if (inside.status === 0 && inside.stdout.trim() === 'true') {
+    const all = git('ls-files', '-z', '--cached', '--others', '--exclude-standard')
+    if (all.status !== 0 || all.error) throw fail('ファイル', all)
+    // --cached は作業ツリーで消したファイルも返すので、在るものだけにする。
+    rels = [...new Set(all.stdout.split('\0').filter(Boolean))].filter((r) => fs.existsSync(path.join(subject, r)))
+    const ign = git('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory')
+    if (ign.status !== 0 || ign.error) throw fail(' .gitignore に当たる項目', ign)
+    const entries = [...new Set(ign.stdout.split('\0').filter(Boolean))]
+    const dirs = entries.filter((e) => e.endsWith('/'))
+    ignored = entries.filter((e) => visible(e.replace(/\/$/, '')) && !dirs.some((d) => d !== e && e.startsWith(d))).length
+  } else {
+    rels = []
+    const walk = (rel) => {
+      for (const e of fs.readdirSync(path.join(subject, rel), { withFileTypes: true })) {
+        const r = rel ? `${rel}/${e.name}` : e.name
+        if (e.isDirectory()) walk(r)
+        else if (e.isFile()) rels.push(r)
+      }
+    }
+    walk('')
+  }
+  const files = rels.filter(visible).sort().map((r) => path.join(subject, r))
+  return { files, ignored_entries: ignored, hidden: rels.length - files.length }
+}
+
+// survey: surveyor の網羅の検査。subject の下の現物のファイルごとに、decisions.json の surveyed が事実の決定か事実が無い理由を持つかを見る。
+// 1 ファイルの中の読み残しは見ない（契約の §surveyor の見ていない範囲）。
+function wsSurvey(ws, opts) {
+  const plan = readJsonFile(path.join(ws, 'plan.json'))
+  const subjects = opts.subject.length ? opts.subject : stringsOf(plan && plan.purpose && plan.purpose.subject)
+  if (!subjects.length) throw new Error('--subject <現物の絶対パス> か、plan.json の purpose.subject が要ります')
+  const ledger = readLedger(ws, 'decisions')
+  const decisions = new Map(listOf(ledger, 'decisions').filter((x) => x && x.id).map((x) => [String(x.id), x]))
+  const surveyed = new Map(listOf(ledger, 'surveyed').filter((x) => x && typeof x.path === 'string').map((x) => [path.resolve(x.path), x]))
+  const out = []
+  let files = 0
+  const excluded = { ignored_entries: 0, hidden: 0 }
+  for (const sub of subjects) {
+    const found = path.isAbsolute(sub) ? subjectFiles(sub) : null
+    if (found === null) throw new Error(`--subject の ${sub} が無いか、絶対パスではありません`)
+    const list = found.files
+    files += list.length
+    excluded.ignored_entries += found.ignored_entries
+    excluded.hidden += found.hidden
+    // 読むファイルが 0 個の要素は、網羅の検査が何も見ずに 0 件で合格する。
+    if (!list.length) out.push({ c: 'SURVEY_NO_FILES', d: 'survey', a: [sub, found.ignored_entries, found.hidden] })
+    for (const f of list) {
+      const row = surveyed.get(path.resolve(f))
+      const refs = stringsOf(row && row.decisions)
+      if (!row) out.push({ c: 'SURVEY_UNSURVEYED', d: 'survey', a: [f] })
+      else if (!refs.length && !(typeof row.none === 'string' && row.none.trim())) out.push({ c: 'SURVEY_EMPTY', d: 'survey', a: [f] })
+      else for (const r of refs.filter((r) => (decisions.get(r) || {}).source !== FACT)) out.push({ c: 'SURVEY_NOT_FACT', d: 'survey', a: [f, r] })
+    }
+  }
+  const body = expandWorkspace({ findings: groupCompact(out), not_checked: [] })
+  const digest = digestOf(body)
+  return { findings: body.findings.length, path: writeCheck(ws, 'survey.json', { ...body, digest }), digest, files, excluded, subject: subjects }
+}
+
+// stateMachineCompact: 文書の状態 × イベント表と状態遷移図を、その文書を docs に持つ機械（flow.json）と照合する。表と図の形の検査は stateCheck が持ち、
+// ここは名前と行き先が機械にあるかだけを見る。flow が無ければ照合しない（機械の有無が決まらない）。
+function stateMachineCompact(docs, flow) {
+  const out = []
+  if (!flow) return out
+  const STATE_TABLE = (t) => t.header.includes('現在の状態') && t.header.includes('次の状態') && t.header.some((c) => c.includes('イベント'))
+  const squash = (x) => String(x || '').replace(/\s+/g, '')
+  for (const d of docs) {
+    if (d.fixed || !d.markdown) continue
+    const bound = new Set(listOf(flow, 'machines').filter((m) => m && Array.isArray(m.docs) && m.docs.map(String).includes(d.key)).map((m) => m.id))
+    const mine = (list) => listOf(flow, list).filter((r) => r && bound.has(r.machine))
+    const states = mine('states').map((x) => String(x.name))
+    const events = mine('events').map((x) => String(x.name))
+    const ts = mine('transitions')
+    // 記号（E1）は節の軸で名前に戻してから機械の名前と照らす（軸の無い節は STATE_NOAXIS が stateCheck から出るので、セルをそのまま名前とみなす）。
+    const machineEvent = (n) => events.find((e) => squash(n) === squash(e))
+    const allowed = (s, e) => new Set(ts.filter((t) => t.state === s && t.event === e).map((t) => t.to))
+    const checkTo = (s, e, to) => {
+      if (states.includes(s) && e && !allowed(s, e).has(to)) out.push({ c: 'STATE_MACHINE_TO', d: d.key, a: [d.key, s, e, to] })
+    }
+    for (const sec of sectionsOf2(d.markdown)) {
+      const tables = tablesOf(sec).filter(STATE_TABLE)
+      if (!tables.length) continue
+      if (!bound.size) {
+        out.push({ c: 'STATE_MACHINE_UNBOUND', d: d.key, a: [d.key, sec.heading || '(冒頭)'] })
+        continue
+      }
+      const name = (n) => {
+        if (!states.includes(n)) out.push({ c: 'STATE_MACHINE_NAME', d: d.key, a: [d.key, n] })
+      }
+      const axis = eventAxisOf(sec)
+      const eventOf = (cell) => machineEvent((axis.ofCell(cell) || { name: cell }).name)
+      for (const t of tables) {
+        const [cS, cE, cN] = ['現在の状態', 'イベント', '次の状態'].map((h) => t.header.findIndex((c) => (h === 'イベント' ? c.includes(h) : c === h)))
+        const cD = t.header.findIndex((c) => c.includes('定義済み'))
+        for (const r of t.rows) {
+          const [s, eCell, next, note] = [r.cells[cS] || '', r.cells[cE] || '', r.cells[cN] || '', cD >= 0 ? r.cells[cD] || '' : '']
+          name(s)
+          const e = eventOf(eCell)
+          if (!e) out.push({ c: 'STATE_MACHINE_NAME', d: d.key, a: [d.key, eCell] })
+          // 行き先を書かない行（発生しない・未定義・空）は stateCheck が見る。
+          if (note.includes('発生しない') || next.startsWith('発生しない') || /❌|未定義/.test(note) || BLANK_CELL.test(next.trim())) continue
+          const named = namesIn(next, states)
+          if (!named.length) out.push({ c: 'STATE_MACHINE_NAME', d: d.key, a: [d.key, next] })
+          for (const to of named) checkTo(s, e, to)
+        }
+      }
+      for (const edge of stateDiagramOf(sec) || []) {
+        for (const n of [edge.from, edge.to].filter((x) => x !== '[*]')) name(n)
+        const ax = axis.ofLabel(edge.label)
+        const e = ax ? machineEvent(ax.name) : events.find((x) => edge.label.startsWith(x))
+        if (edge.from !== '[*]' && edge.to !== '[*]' && e) checkTo(edge.from, e, edge.to)
+      }
+    }
+  }
+  return out
+}
+
+// drift: 段 9 の surveyor が返す、実装との食い違いの台帳の件数（script は drift.json を読めない）。台帳の形は readLedger が検査する。
+function wsDrift(ws) {
+  return { drift: listOf(readLedger(ws, 'drift'), 'drift').length, path: ledgerOf('drift').file(), sha256: ledgerSha(ws, 'drift') }
 }
 
 // doc: 開いている TBD は --open-tbd
@@ -4058,7 +4606,7 @@ function wsDoc(ws, opts) {
   const impactName = opts.doc.length ? `impact.${selected.map(indexName).join('+')}.json` : 'impact.json'
   const impact = entry ? impactOf(ws, withMeta, entry, impactName) : null
   const graph = graphCheck(withMeta, ledgers, flow, impact)
-  const all = [...kept, ...groupCompact([...workspaceExtraCompact(docs, openTbd.ids), ...graph])]
+  const all = [...kept, ...groupCompact([...workspaceExtraCompact(docs, openTbd.ids), ...graph, ...stateMachineCompact(docs, flow)])]
   const expanded = expandWorkspace({ findings: opts.doc.length ? all.filter((g) => selected.includes(g.d)) : all, not_checked: structural.not_checked })
   // 既存の指摘: 入口から本文が変わっていない項目に帰属する指摘のうち、改訂が原因になりえないもの。報告には残すが blocking に数えない。
   // 項目の本文と trace だけで決まる検査（ITEM_LOCAL）は、本文が変わらなければ改訂で生じないので、影響の範囲の中でも既存の指摘にする。
@@ -4130,15 +4678,19 @@ function contractSection(lines, heading) {
 // 書き込みの規則で、書く役にだけ配る（flow-check は何も書かない）。
 const COMMON_SECTIONS = ['共通の約束', 'W のファイルと書き手']
 // FLOW_SHAPE: 見出しは台帳のファイル名を含むので、名前は LEDGERS から取る（ファイル名の正本は LEDGERS）。
+// MACHINE_SHAPE: 状態機械の節。状態表を機械から書く writer と、機械の行の出典を本文の側で見る grounding にも配るので、要素の形と別の節にする。
 const FLOW_SHAPE = `${ledgerOf('flow').file()} の形`
+const MACHINE_SHAPE = `${ledgerOf('flow').file()} の機械`
+const READY_TABLE = '着手できるかの表'
 const CONTRACT_SECTIONS = {
   intake: [...COMMON_SECTIONS, '§intake', '決定の台帳', '現物と既存実装の扱い', '不変条件の kind'],
-  'flow-framer': [...COMMON_SECTIONS, '§flow-framer', FLOW_SHAPE, '不変条件の kind'],
-  resolver: [...COMMON_SECTIONS, '§resolver', '決定の台帳', '現物と既存実装の扱い', FLOW_SHAPE, '不変条件の kind'],
-  'resolver-verifier': [...COMMON_SECTIONS, '§resolver-verifier', '決定の台帳', '現物と既存実装の扱い', FLOW_SHAPE, '不変条件の kind'],
-  writer: [...COMMON_SECTIONS, '§writer', '決定の台帳', '現物と既存実装の扱い'],
-  implementer: [...COMMON_SECTIONS, '監査役の共通節', '§implementer'],
-  grounding: [...COMMON_SECTIONS, '監査役の共通節', '§grounding', '現物と既存実装の扱い'],
+  surveyor: [...COMMON_SECTIONS, '§surveyor', '決定の台帳', '現物と既存実装の扱い'],
+  'flow-framer': [...COMMON_SECTIONS, '§flow-framer', FLOW_SHAPE, MACHINE_SHAPE, '不変条件の kind'],
+  resolver: [...COMMON_SECTIONS, '§resolver', '決定の台帳', '現物と既存実装の扱い', FLOW_SHAPE, MACHINE_SHAPE, '不変条件の kind'],
+  'resolver-verifier': [...COMMON_SECTIONS, '§resolver-verifier', '決定の台帳', '現物と既存実装の扱い', FLOW_SHAPE, MACHINE_SHAPE, '不変条件の kind'],
+  writer: [...COMMON_SECTIONS, '§writer', READY_TABLE, '決定の台帳', '現物と既存実装の扱い', MACHINE_SHAPE],
+  implementer: [...COMMON_SECTIONS, '監査役の共通節', '§implementer', READY_TABLE],
+  grounding: [...COMMON_SECTIONS, '監査役の共通節', '§grounding', '現物と既存実装の扱い', MACHINE_SHAPE],
   'cross-doc': [...COMMON_SECTIONS, '監査役の共通節', '決定の台帳', '§cross-doc'],
   'flow-check': ['§flow-check'],
 }
@@ -4716,7 +5268,7 @@ function wsFormalModel(ws, opts) {
 }
 
 function parseWorkspaceArgs(argv) {
-  const o = { doc: [] }
+  const o = { doc: [], subject: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const take = () => {
@@ -4731,6 +5283,7 @@ function parseWorkspaceArgs(argv) {
     else if (a === '--role') o.role = take()
     else if (a === '--part') o.part = take()
     else if (a === '--doc') o.doc.push(take())
+    else if (a === '--subject') o.subject.push(...take().split(',').map((s) => s.trim()).filter(Boolean))
     else if (a === '--req-dir') o.reqDir = take()
     else if (a === '--spec-dir') o.specDir = take()
     else if (a === '--open-tbd') o.openTbd = take().split(',').map((s) => s.trim()).filter(Boolean)
@@ -4765,6 +5318,8 @@ function runWorkspace(mode, argv) {
   const ws = path.resolve(opts.workspace)
   if (!fs.existsSync(ws) || !fs.statSync(ws).isDirectory()) throw new Error(`workspace がディレクトリではありません: ${opts.workspace}`)
   if (mode === 'plan') return wsPlan(ws)
+  if (mode === 'survey') return wsSurvey(ws, opts)
+  if (mode === 'drift') return wsDrift(ws)
   if (mode === 'flow') return wsFlow(ws, opts)
   if (mode === 'conflicts') return wsConflicts(ws)
   if (mode === 'doc') return wsDoc(ws, opts)
@@ -4871,4 +5426,7 @@ export {
   carryPathOf,
   CARRY_SUFFIX,
   wsFormalModel,
+  MAX_SURVEY_FILES,
+  PURPOSE_MODES,
+  MAX_UNIT_DOCS,
 }

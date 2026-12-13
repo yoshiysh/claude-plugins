@@ -84,7 +84,7 @@ class RoleMapTests(unittest.TestCase):
 
 class ExistingImplementationRuleLivesInOnePlace(unittest.TestCase):
     SECTION = "現物と既存実装の扱い"
-    READERS = {"intake": "intake.md", "resolver": "resolver.md", "resolver-verifier": "resolver-verifier.md", "writer": "writer.md", "grounding": "grounding.md"}
+    READERS = {"intake": "intake.md", "surveyor": "surveyor.md", "resolver": "resolver.md", "resolver-verifier": "resolver-verifier.md", "writer": "writer.md", "grounding": "grounding.md"}
 
     def _sections(self):
         return _exported("m.CONTRACT_SECTIONS")

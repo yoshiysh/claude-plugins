@@ -109,6 +109,75 @@ class _Workspace(unittest.TestCase):
         self._tmp.cleanup()
 
 
+@unittest.skipUnless(shutil.which("node") and shutil.which("git"), "node か git が無い環境ではスキップ")
+class SurveyEnumeration(_Workspace):
+    """survey の現物の列挙: git の管理下でも未追跡のファイルを数え、.gitignore で外した数を出し、読むファイルの無い subject を通さない。"""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        (self.repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+        (self.repo / "tracked.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "tracked.py", ".gitignore"], check=True)
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / "run.py").write_text("SLOTS = 2\n", encoding="utf-8")
+        (self.repo / "sub" / "run.log").write_text("log\n", encoding="utf-8")
+        (self.repo / "logs").mkdir()
+        (self.repo / "logs" / "a.log").write_text("log\n", encoding="utf-8")
+
+    def test_未追跡のディレクトリの現物も数え_ignoreで外した数を出す(self):
+        out = _ok(self.ws, "survey", "--subject", str(self.repo / "sub"))
+        self.assertEqual((out["files"], out["findings"]), (1, 1), out)
+        self.assertEqual(out["excluded"], {"ignored_entries": 1, "hidden": 0})
+        ids = [f["id"] for f in json.loads((self.ws / out["path"]).read_text(encoding="utf-8"))["findings"]]
+        self.assertEqual(ids, [f"ST-SURVEY-UNSURVEYED-{self.repo / 'sub' / 'run.py'}"])
+
+    def test_読むファイルが無いsubjectはSURVEY_NO_FILES(self):
+        out = _ok(self.ws, "survey", "--subject", str(self.repo / "logs"))
+        self.assertEqual((out["files"], out["findings"]), (0, 1), "0 個のファイルで合格させない")
+        self.assertEqual(out["excluded"], {"ignored_entries": 1, "hidden": 0})
+        ids = [f["id"] for f in json.loads((self.ws / out["path"]).read_text(encoding="utf-8"))["findings"]]
+        self.assertEqual(ids, [f"ST-SURVEY-NO-FILES-{self.repo / 'logs'}"])
+
+    def _many(self, d, n):
+        # 1 件が 240 字ほどの名前を n 個。4,500 個で git の 1 件ずつの列挙が spawnSync の既定の上限 1 MiB を超える。
+        d.mkdir(parents=True)
+        for i in range(n):
+            (d / f"{i:05}{'x' * 230}.js").write_text("", encoding="utf-8")
+
+    def test_丸ごとignoreされた大きなディレクトリは1項目と数えて止まらない(self):
+        proj = self.repo / "proj"
+        proj.mkdir()
+        (proj / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+        (proj / "app.py").write_text("x = 1\n", encoding="utf-8")
+        self._many(proj / "node_modules" / "pkg", 4500)
+        out = _ok(self.ws, "survey", "--subject", str(proj))
+        self.assertEqual(out["files"], 1)
+        self.assertEqual(out["excluded"], {"ignored_entries": 1, "hidden": 1})
+
+    def test_読むファイルの列挙が1MiBを超えても止まらない(self):
+        self._many(self.repo / "big", 4500)
+        out = _ok(self.ws, "survey", "--subject", str(self.repo / "big"))
+        self.assertEqual(out["files"], 4500)
+
+    def test_作業ツリーの中でgitが失敗したら走査に替えずに止まる(self):
+        (self.repo / ".git" / "index").write_text("garbage", encoding="utf-8")
+        r = _run(self.ws, "survey", "--subject", str(self.repo / "sub"))
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("git ls-files", r.stderr)
+
+    def test_読むファイルが無いsubjectはplanでもPLAN_SURVEY_EMPTY(self):
+        plan = json.loads((self.ws / "plan.json").read_text(encoding="utf-8"))
+        for sub, want in (("sub", []), ("logs", [f"ST-PLAN-SURVEY-EMPTY-{self.repo / 'logs'}"])):
+            with self.subTest(sub):
+                plan["purpose"] = {"mode": "to-be", "subject": [str(self.repo / sub)], "decision": "D-001"}
+                (self.ws / "plan.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+                _ok(self.ws, "plan")
+                self.assertEqual([i for i in _findings(self.ws, "plan.json") if i.startswith("ST-PLAN-SURVEY-")], want)
+
+
 @unittest.skipUnless(shutil.which("node"), "node が無い環境ではスキップ")
 class Questions(_Workspace):
     def _put_question(self, with_evidence):
@@ -608,7 +677,7 @@ class FlowAndConflicts(_Workspace):
         self.assertIn("D-099", r.stderr)
         self.assertEqual((self.ws / "flow.json").read_bytes(), before)
         _put(self.ws, "flow", {"elements": [{"id": "F-003", "constrained_by": ["D-003"]}]})
-        _ok(self.ws, "del", "--ledger", "decisions", "--ids", "D-003")
+        _ok(self.ws, "del", "--ledger", "decisions", "--collection", "decisions", "--ids", "D-003")
         self.assertEqual(_ok(self.ws, "flow")["findings"], 1)
         self.assertEqual(_findings(self.ws, "flow.json"), ["ST-FLOW-CONSTRAINT-UNKNOWN-F-003-D-003"])
 
@@ -1136,8 +1205,24 @@ class Report(_Workspace):
 
     def test_resolutionsが無くても型どおりに0件を書く(self):
         out = _ok(self.ws, "report")
-        self.assertEqual((out["method"], out["answered_by"], out["measured"], out["holds"], out["drafts"], out["upstream_revisions"]), (0, 0, 0, 0, 0, 0))
-        self.assertEqual((self.ws / "report.md").read_text().count("0 件。"), 6)
+        self.assertEqual((out["method"], out["answered_by"], out["measured"], out["holds"], out["drafts"], out["upstream_revisions"], out["drift"]), (0, 0, 0, 0, 0, 0, 0))
+        self.assertEqual((self.ws / "report.md").read_text().count("0 件。"), 7)
+
+    def test_実装との食い違いは現物の出典つきで載せる(self):
+        # 食い違いは surveyor が drift.json に書く生成物で、report は載せるだけ。現物の行と照合できないものは put が拒否する。
+        repo = self.ws.parent / "repo"
+        repo.mkdir(exist_ok=True)
+        (repo / "run.py").write_text("SLOTS = 2\n")
+        row = {"id": "DR-001", "doc": "specifications/auth", "item_id": "SP-AUTH-001", "statement": "文書は枠を 3 つとするが、現物は 2 つ"}
+        r = _put_run(self.ws, "drift", {"drift": [{**row, "evidence": [{"file": str(repo / "run.py"), "line": 1, "quote": "SLOTS = 3"}]}]})
+        self.assertNotEqual(r.returncode, 0, "現物に逐語で無い evidence は拒否する")
+        self.assertEqual(_ok(self.ws, "drift")["drift"], 0, "台帳が無ければ 0 件")
+        _put(self.ws, "drift", {"drift": [{**row, "evidence": [{"file": str(repo / "run.py"), "line": 1, "quote": "SLOTS = 2"}]}]})
+        self.assertEqual(_ok(self.ws, "drift")["drift"], 1, "script は drift.json を読めないので、件数は drift の stdout で渡す")
+        out = _ok(self.ws, "report")
+        self.assertEqual(out["drift"], 1)
+        section = (self.ws / "report.md").read_text().split("## 実装との食い違い")[1]
+        self.assertIn(f"- DR-001: specifications/auth の SP-AUTH-001: 文書は枠を 3 つとするが、現物は 2 つ（現物: {repo / 'run.py'}#L1「SLOTS = 2」）", section)
 
     def test_既にある回答を別の論点に当てた裁定は依頼者に見せる(self):
         # answered_by は依頼者の回答を依頼者の知らない論点に広げる。事後報告に出さないと、依頼者は覆す機会を持てない。
