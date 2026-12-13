@@ -243,6 +243,7 @@ const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 const LAYER_LIST = AUDIT_LAYERS.join('・')
 const SEV_LIST = SEVERITIES.join('・')
 const CLAIM_KIND_LIST = CLAIM_KINDS.join('・')
+const LAYER_RULE = (where) => `layer は原因の層。${where}に rules があれば、layer は rules.layers から選び、rules.text に従う。無ければ ${LAYER_LIST} から選ぶ。`
 const EVIDENCE_RULE = `claim_kind は ${CLAIM_KIND_LIST}（doc_mismatch: 文書の食い違い、behavior: 振る舞いの主張）。evidence_level は根拠の段（1: 言っただけ、2: 行を指した、3: 起きないことを手順で示した）。audit は対象を実行しないため 1〜3 の整数だけを書く（4・5 は拒まれる）。`
 
 const COMMON = `
@@ -274,14 +275,15 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 内容（指摘・判定）は返り値に書かない。`
 
 const READ_RESULT = `- seen: 観点ごとにちょうど 1 つ { lens, answer, quote }。answer は found・checked・not_applicable。どの answer にも確かめた箇所の逐語の引用を quote に付ける。
-- findings: 観点に当たる欠陥ごとに { lens, claim, quote, obligation, confidence, severity, layer, claim_kind, evidence_level }。obligation は結ぶ義務の id（結べないものは references に書く）。confidence は high・medium・low。severity は ${SEV_LIST}。layer は原因の層（${LAYER_LIST}）。${EVIDENCE_RULE} found の観点は指摘を 1 つ以上持つ。観点に principles があるときだけ、その観点の指摘に { principle, changed } を対で足してよい（principle は観点の principles にある名前、changed はその原則で変わった判断。観点にない名前は拒まれる。書かなくても観点の principles が写される）。
+- findings: 観点に当たる欠陥ごとに { lens, claim, quote, obligation, confidence, severity, layer, claim_kind, evidence_level }。obligation は結ぶ義務の id（結べないものは references に書く）。confidence は high・medium・low。severity は ${SEV_LIST}。${LAYER_RULE('担当')}${EVIDENCE_RULE} found の観点は指摘を 1 つ以上持つ。観点に principles があるときだけ、その観点の指摘に { principle, changed } を対で足してよい（principle は観点の principles にある名前、changed はその原則で変わった判断。観点にない名前は拒まれる。書かなくても観点の principles が写される）。
 - references: 義務に結べない気づき { claim, quote }。`
 
 const BOUNDARY_RULE = `#### 境界の答えを抜けと数えない
 対象が、ある責務を対象の外に明示して預けている所と、対象に含めないと明示している所は、その境界の答えであって抜けではない。抜けとして数えるのは、目標・要求・仕様がその責務を対象の中で果たすことを求めているときだけで、その求めを claim に逐語で引く。預け方や範囲の外し方が目標・要求・仕様と食い違うなら、抜けでなく食い違いとして指摘する。`
 
 const FILE_GUIDE = `#### kind: file（1 つの単位の全文を、全ての観点で読む）
-claim は、文脈に収まる分の単位を詰めた担当を返す。担当の lenses・obligations・hints を使い、単位の全文を読んでから観点ごとに確かめる。結果は単位ごとに書く。
+claim は、文脈に収まる分の単位を詰めた担当を返す。担当の lenses・obligations・hints（あれば rules）を使い、単位の全文を読んでから観点ごとに確かめる。結果は単位ごとに書く。
+担当の context（{ id, path, file, start, end } の列）は参照の単位で、照らす先として file の start から end の行を Read してよい。context は検査の対象ではなく、引用には使わない。
 ${READ_RESULT}
 - guarantees: この単位が保証していること { subject, quote, confidence, obligation? }。
 - premises: この単位が前提にしていること { subject, quote, confidence, obligation? }。
@@ -297,9 +299,9 @@ const PLAN_RULES = `### 観点の規則
 - 利用者への質問（questions）: 価値判断が要り、制約で答えが出ていないものだけ { id, question, why_value_judgment, options, has_recommendation, recommendation, evidence, risk }。has_recommendation: true なら recommendation は options の 1 つ（逐語）、evidence は目標・基準・制約・対象の現物への参照、risk は推奨を採るリスク（「不明」は不可）。根拠を示せない問い（好み・予算・方針の優先）は、もっともらしい推奨を作らず has_recommendation: false にして recommendation に「なぜ推奨できないか」の理由を書く（evidence は問いの出どころの参照、risk は分からなければ「不明」）。`
 
 const FULL_REVIEW_GUIDE = `#### kind: full_review（全文レビュー。読む範囲の全ての単位を、目標だけを手に通して読む）
-query の inputs は goal・items・criteria・constraints と units（読む範囲の単位。context: true は参照）だけ。観点に縛られず全ての単位を読んで、目標・基準・制約に照らして欠陥を探す。
+query の inputs は goal・items・criteria・constraints と units（読む範囲の単位。context: true は参照）、束の規則があれば rules（{ layers, text }）だけ。観点に縛られず全ての単位を読んで、目標・基準・制約に照らして欠陥を探す。
 結果は { findings, references }。
-- findings: { claim, locations: [{ unit, quote }], obligation, confidence, severity, layer, claim_kind, evidence_level }。locations は 1 つ以上、unit は inputs の units の id。obligation は義務の id。confidence は high・medium・low。severity は ${SEV_LIST}。layer は原因の層（${LAYER_LIST}）。${EVIDENCE_RULE}
+- findings: { claim, locations: [{ unit, quote }], obligation, confidence, severity, layer, claim_kind, evidence_level }。locations は 1 つ以上、unit は inputs の units の id。obligation は義務の id。confidence は high・medium・low。severity は ${SEV_LIST}。${LAYER_RULE('inputs ')}${EVIDENCE_RULE}
 - references: { claim, locations: [{ unit, quote }] }。
 - guarantees・premises・seen は書かない。
 ${BOUNDARY_RULE}`

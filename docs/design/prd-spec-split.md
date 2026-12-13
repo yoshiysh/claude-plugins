@@ -470,10 +470,10 @@ INV-1〜5 は `loom.md` の「結合の禁止と不変条件」 が正本。こ�
 | 差分 | 決め方 |
 |---|---|
 | 役ごとの排他な観点（1 つの欠陥を 1 つの観点だけが持つ） | `--lenses` で渡す観点（`id`・`name`・`procedure`）に、持たないものを `procedure` の文で書く。audit のスキーマは変えない |
-| 観点ごとのモデル（旧 implementer・grounding は opus、crossDoc は sonnet） | audit の `roles.json` の役のモデルで賄う。観点ごとの差は付けない。文書の品質への影響は S8 で実測し、足りなければ「利用者に聞くこと」に上げる |
-| cross-doc の全文書の同時読み | `full_reviewer`（観点に縛られず全単位を 1 体で読む）が受け持つ。観点としての cross-doc は置かない |
+| 観点ごとのモデル（旧 implementer・grounding は opus、crossDoc は sonnet） | audit の `roles.json` の役のモデルで賄う。観点ごとの差は付けない。文書の品質への影響は fixture では測れないので S11 で実測し、足りなければ「利用者に聞くこと」に上げる |
+| cross-doc の全文書の同時読み | 全文書の同時読みは `full_reviewer`。cross-doc の見るもの（項目の間・必須の欠け・紐付け）は観点 `D3` の `procedure`。文書をまたぐ食い違いは、気づいた側の単位の前提（`premises`）として書き、probe の `subject`・`premise` の意図が照合する。引用は担当の単位からだけ（[S8 で分かったこと](#s8-で分かったことaudit)） |
 
-**文書監査での layer の付け方。** `UPPER` は方針・要求（`audit-run.js:68`）。文書では次のように付けさせる（観点の `procedure` に書く）。
+**文書監査での layer の付け方。** `UPPER` は方針・要求（`audit-run.js:68`）。文書では次のように付けさせる（`doc-lenses.json` の束の規則 `rules.text` に書き、使える層は `rules.layers` が持つ）。
 - 方針: 依頼の読み違い（goal の項目を満たさない）。
 - 要求: 前提・決定・flow の誤り（旧 `origin` が `text` 以外のもの）。
 - 実装: 本文の書き方の誤り（旧 `origin: text`）。
@@ -481,7 +481,7 @@ INV-1〜5 は `loom.md` の「結合の禁止と不変条件」 が正本。こ�
 
 **audit の停止。** [差し戻し](#差し戻し)が決める。loom の扱いは[差し戻し](#差し戻し)の表のとおり（`complete` は先へ。上の層以外の `needs_input`・`blocked`・`limit` は止めて返す。上の層・検証不能の `needs_input` は retro へ進める。検証不能だけの版は `loom.md:319` に従い保存して進め、一覧を報告に出す）。audit の probe 呼び出しは audit の中の波で、loom の `next` は意識しない。起動数の勘定には入れる。
 
-`draft` の検査は audit が呼ばない。結果は `DRAFT_STATUS.checks` の契約で渡し、audit は `draft` の scripts を import も呼びもしない（INV-1、`loom.md` の「結合の禁止と不変条件」）。観点の `procedure` には「機械で判定するもの（語尾・曖昧語・ID の参照・trace・判定表と流れの網羅）は指摘しない」と書く。
+`draft` の検査は audit が呼ばない。結果は `DRAFT_STATUS.checks` の契約で渡し、audit は `draft` の scripts を import も呼びもしない（INV-1、`loom.md` の「結合の禁止と不変条件」）。束の規則 `rules.text` に「機械で判定するもの（語尾・曖昧語・ID の参照・trace・判定表と流れの網羅）は指摘しない」と書く（全ての読み手に届く）。
 
 ## probe への結合
 
@@ -600,7 +600,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 8 | 全要求に trace の根拠があり、引用が実在し、認められた根拠原本以外の出所が無い | 静的な検査 `ST-NO-EVIDENCE-`・`ST-REQ-NO-ORIGIN-`、audit の grounding、原則 `question-policy.md`・`fixed-premises.md`・`doc-kinds.md` §11.1 | 有 |
 | 9 | 必須の内容項目・常設章が揃い、対象外は明記されている | 原則 `doc-structure.md` §1・§2・§3・§7、audit の cross-doc（必須の欠け） | **無**（旧は「見出し照合」と書くだけで、`doc_check` に検査が無い。S7 で audit の観点に決めた） |
 | 10 | 本文が規範だけで、決まっていない論点は保持規則の形 | 静的な検査 `ST-NON-NORMATIVE-`、原則 `doc-structure.md` §4 | 有 |
-| 11 | 改修案件で、保持すべき既存挙動が明示されている | 原則 `req-writing.md` §7（本文のみ。audit の観点に直接の行が無い。足すかは S8 で決める） | 無（旧も目視） |
+| 11 | 改修案件で、保持すべき既存挙動が明示されている | 原則 `req-writing.md` §7、audit の cross-doc（`D3` の必須の欠け。S8 で足した） | 無（旧も目視） |
 | 12 | 期待挙動を規定しない冗長記述が無い | 原則 `req-writing.md` §7「冗長な記述の見分け」（較正の知見）、audit の implementer（`relax`）。script は消す（S12） | 補助の script のみ。失格にしない |
 | 13 | 文脈ゼロの読者が各要求文を一意に解釈できる | 原則 `req-writing.md`、audit の implementer（「複数の解釈が成り立つ」「用語が定義されていない」） | 無（旧も目視） |
 | 14 | 内容が文書の定義した価値と整合する | 原則 `doc-kinds.md` §4、audit の implementer（項目自身の目的に対する過不足） | 無（旧も目視） |
@@ -611,7 +611,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S5 | 仕様書にコード・擬似コード・特定実装の指定が無い | 原則 `doc-kinds.md` §5（上限）、audit の implementer（書きすぎは `relax`） | 無（旧も目視） |
 | S6 | 残った未確定事項が返り値側にだけあり、解消条件を持つ | 静的な検査 `ST-TBD-NORESOLVE-`、原則 `trace-ids.md` §4 | 有 |
 
-表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無い。S2 は新しい検査を足さず、行き先の事実だけを残す。#7・#9・S1 は S7 で audit の観点に決めた（[S7 で分かったこと](#s7-で分かったことdraft)）。#11 を観点に足すかは S8（audit）で決める。
+表が示す穴は 4 つで、どれも旧から続くもの: #7・S1 は旧が「機械」と書いた検査が実在しない、#9 は旧が「見出し照合」と書くだけで `doc_check` に検査が無い（いずれも audit の観点と原則の本文で見ていた）、#11 は audit の観点に行が無かった。S2 は新しい検査を足さず、行き先の事実だけを残す。#7・#9・S1 は S7 で audit の観点に決めた（[S7 で分かったこと](#s7-で分かったことdraft)）。#11 は S8 で `D3` の必須の欠けに入れた（[S8 で分かったこと](#s8-で分かったことaudit)）。
 
 「採点の規律」の節（四値 pass・fail・not-applicable・not-checked と、引用の無い fail を受け取らない、採点の材料に W の記録を含める）は項目でなく採点者への指示である。行き先は、新しい設計では audit の指摘の形（根拠の段と主張の種類。`out/audit` の契約）と `not_checked` の別配列（旧 `agent-contracts.md` の `ST-NOTCHECKED-`）が同じ役を持つので、複製しない。
 
@@ -657,7 +657,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | `agents/resolver.md`（160） | `settle/agents/` | `settle.test.mjs`（新） |
 | `agents/resolver-verifier.md`（59） | `settle/references/` の問いの手引きに写す（probe の問いの `guide` 文の元）。役としては消す | `settle.test.mjs` の問いの束の fixture |
 | `agents/writer.md`（128） | `draft/agents/` | `draft.test.mjs`（新） |
-| `agents/implementer.md`（71）・`grounding.md`（62）・`cross-doc.md`（54） | audit の観点の `procedure` と排他の表（`audit/references/` の文書観点の節） | `audit` の固定の観点の fixture（S8） |
+| `agents/implementer.md`（71）・`grounding.md`（62）・`cross-doc.md`（54） | audit の固定の観点 `audit/references/doc-lenses.json` の `procedure`。排他は各観点の「見ないもの」だけが持ち、別の表は作らない（`audit/references/design.md` の「文書の観点」） | `audit` の固定の観点の fixture（S8） |
 | `agents/flow-check.md`（28） | 消す（役をやめる） | — |
 | `schemas/role-map.md`（46） | 消す。責務の宣言は各スキルの `SKILL.md`、書き手は `REGISTRY` | `loom-inv.test.mjs`（INV-2・INV-4） |
 | `schemas/agent-contracts.md`（882） | 各スキルの `references/`（役の節）、`contracts.mjs`（形）、`doc-principles/`（観点の守備範囲は audit の `references/`） | `contracts.test.mjs` |
@@ -808,7 +808,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 - 典型（フィードバックなしの 1 回通し）は、前段 3 + `settle` 1 + probe 1 + `draft` 1 + audit 6（計画・検証・ファイル・全文レビュー・alias と global）= 12。retro の確定指摘があれば +1、`flow` の書き換えがあれば +2。典型の起動数と audit の段数は S8・S11 で測る（未確認の前提 12）。
 - 式の `Sa` は上界で、実際に起動する段数は audit の `decide` が決める。実測が上界を超えたら式の定数を直す。
-- 上界でない場合（C3 の判断。式に入れず、[未確認の前提](#未確認の前提)の 20・21 に移した）: unit_verify の欠陥を受けて計画をやり直すとき、`needPlan` が偽（`--lenses`）だと計画の落ちを数える上限（core:1043）が効かないので、落ちの連続は `max_agents_total` = 600（core:19,1032）まで続きうること（audit の欠陥の疑い。20）。plan・unit_verify・全文レビューの段で役が担当を取らずに返る経路（既存の audit の欠陥として Issue #345。指示どおりの終わり方でも起き、式から外す。21）と、probe の答えの検証に失敗して例外を投げる経路（cli:321 の `next`、cli:381 の `import-probe`）の起動数、ファイルの段で担当を一部だけ取る場合（21）。今回の PR は docs だけで、audit のコードは直さない。
+- 上界でない場合（C3 の判断。式に入れず、[未確認の前提](#未確認の前提)の 20・21 に移した）: unit_verify の欠陥を受けて計画をやり直すとき、`needPlan` が偽（`--lenses`）だと計画の落ちを数える上限（core:1043）が効かないので、落ちの連続は `max_agents_total` = 600（core:19,1032）まで続きうること（audit の欠陥の疑い。20）。plan・unit_verify・全文レビューの段で役が担当を取らずに返る経路（既存の audit の欠陥として Issue #345。指示どおりの終わり方でも起き、式から外す。21）と、probe の答えの検証に失敗して例外を投げる経路（cli:321 の `next`、cli:381 の `import-probe`）の起動数、ファイルの段で担当を一部だけ取る場合（21）。今回の PR は docs だけで、audit のコードは直さない。前提 20 は S8 で直したので、上界の外の経路ではなくなった（計画が既にあれば `--lenses` でも `decide` の `attempts:plan` で止まる。[S8 で分かったこと](#s8-で分かったことaudit)）。
 - 旧は段 3 で 120〜198 回、段 6 で 338〜556 回の起動だった（検証役の調べ）。旧の flowCheck の起動（司令塔の reset・`independentFlow`・ゲートの回答の検査・`4-backup`・`7-backup`・questions の検査）は全て無くなる。
 
 ## 変わる振る舞い
@@ -860,7 +860,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S6a | `settle` 本体（resolver の波、取り込み、項目の状態、`SETTLE_*` の 3 種の登録）。停止規則と hold の指定の導出を実装する | `settle.test.mjs`（新）、`tests/settle-cli.test.mjs`（新。停止規則の fixture。TLC の変異に対応） |
 | S6b | `settle` と `flow` の結び（flow の反映と組み直しの purpose、lint の `scope`、前提 2 の `SETTLE_RESOLUTIONS` 形での fixture、triage の先例の読み出しへの `SETTLE_RESOLUTIONS`）。S6a に依存する。S6b は実装済み（[S6b で分かったこと](#s6b-で分かったことsettle-と-flow-の結び)） | `flow.test.mjs` の追加、`tests/flow-cli.test.mjs` の追加、先例の読み出しのテスト |
 | S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared）。S7 は実装済み（[S7 で分かったこと](#s7-で分かったことdraft)） | `draft.test.mjs`（新）、`tests/draft-cli.test.mjs`（新） |
-| S8 | audit の拡張（文書の観点・排他の表・layer の付け方） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
+| S8 | audit の拡張（文書の観点・排他の表・layer の付け方）。S8 は実装済み（[S8 で分かったこと](#s8-で分かったことaudit)） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
 | S8b | loom の `init` を台帳の作成だけにし（`--goal` の必須を外す。`loom-cli.mjs:262-291`）、goal を `decide` の固定の段（`loom-core.mjs:345`）から外して mode ごとの並びの先頭へ移す（create・update・review は goal から）。triage の起動を `max_agents_total` で数える。入力ファイルの実在は使う段が呼ばれたときに確かめる。`init` の `--goal` の必須（`loom-cli.mjs:270`）に加え、台帳の検査（`loom-core.mjs:103`。sources が request と goal を持たない台帳を不正とする）も同じ段で直す。台帳は run のメモ帳で、goal.md の path は goal の段に渡すメモにすぎない。goal の段が呼ばれたとき、path が無いか実在しなければ、その段で止まる（`needs_input`） | 既存の loom のテストで create・update・review の振る舞いが変わらないこと |
 | S9 | loom に mode `author` を足す（`modes/author.mjs` の並びの表、`playbooks/author.md`、`SKILL.md` の原則の索引）。`settle` の質問の導出（問いの推奨の 4 欄を裁定の役に出させるか。今は `pendingQuestions` が理由つきの `推奨なし` を組む暫定、#379）と `answer`、`draft` の保存・INDEX・`formal-model`（S6・S7 の行は変えず、ここで足す）。周の計数（loom の `max_cycles` と `settle` の周の上限）、retro の層の呼び分け、止まった子からの戻り方 | mode `author` のテスト（遷移の表と `Design.tla` の対応。止まった子の CLI へ `answer`・`config` を流して同じ `stateDir` で `next` に戻る fixture。`decide` に prd の分岐が無いこと。`goal`・`triage`・初回の `draft` が再実行されず周が持ち越されること。retro が `unit_*`・`arch` へ送り、再 draft（loom の周 +1）が起き、`max_cycles` = 2 で `cycles#` で止まること）、`settle`・`draft` の追加分のテスト |
 | S10 | retro（telemetry・selector・usage の Node 化。retro の行き先の決め方は変えない） | retro のテスト、`goal_selector` の入力の欄の検査 |
@@ -951,13 +951,29 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 - **S9 に残すもの。** 保存（`put`）・INDEX・`report` の md、`formal-model`、`no_progress`、loom の `pending_rework` から `rework` への配線、loom-core の子の一覧。writer が固定の文書を書き換えたことの機械の検出（今は `fixed` の文書を件数から外すだけで、writer.md の指示で禁じる）。保存は `docs` を回す前に `stray` を拒む（`stray` の写しも文書形の名前なら `DRAFT_STATUS.docs` と件数に入るので、先に拒まないと写しを保存しようとする）。`sync-bp-criteria` は S12。
 
 
+### S8 で分かったこと（audit）
+
+- **形（依頼者の決定 (A)、2026-12-14）。** 文書の観点は audit が持つ固定の束 `audit/references/doc-lenses.json` の 3 観点（`D1` implementer・`D2` grounding・`D3` cross-doc）にし、`--lenses` の束に共通の規則 `rules`（使える層と規則の文）を足す。理由になった現物の事実は 4 つ。(1) ファイルの段の担当は単位だけを渡され、`--context` の単位を渡されなかった（`audit-cli.mjs` の `cmdClaim` の file の分岐）。(2) 全文レビューは全ての単位と context を読むが観点を受けない（`cmdQuery` の全文レビューの分岐。ヒントも渡らない）。(3) 標準観点 `S1` は常に足され、指摘の `layer` は `AUDIT_LAYERS` のどれでも受けていた（`findingFieldProblems`）。上の層（方針・要求）の確定指摘は `decide` が `needs_input` にする。(4) 決定 7 で `AUDIT_FINDING` に route・direction・item・cause・blocking を足さない。だから層の付け方と指摘しないものは、指摘の欄でなく、束の規則としてファイルの段・全文レビュー・probe の全ての読み手へ配り、使える層はファイルの段と全文レビューの submit が静的に拒み、probe の取り込みでは外の層を使わない（下の HIGH の直し）。担当には context を参照として渡す。`AUDIT_FINDING`・`AUDIT_STATUS`・`PROBE_QUERY` のスキーマは変えていない。
+- **`--lenses` は 1 つの形にした。** `{ lenses, rules? }` だけを受け、観点の配列だけの旧い形は拒む。旧い形を書いていたのは audit のテストのほかに loom の `loom-cli.mjs` の audit の段（`lenses-<段>.json`）で、同じ PR で新しい形に直した。`rules` は台帳の `lens_rules` に持ち、`frame_sig`・観点の指紋・全文レビューの `sig` に入れる。単位の読みの版には context の単位の hash も入れ、context か規則が変われば読み直す。詳細は `audit/references/design.md` の「観点の束」「文書の観点」。
+- **使わない層は `rules.layers` が持つ。** `rules.text` は probe の手引きにも足されるので、手引きに使わない層の名前を出さないよう、文には書かずに `rules.layers` だけで外した。`rules.layers` = 方針・要求・実装で、方式設計・詳細設計は束から外した（上の「文書監査での layer の付け方」のとおり）。
+- **前提 20 は欠陥だった。** `--lenses` で unit_verify の欠陥のあと計画役の提出が落ち続けると、止めるのは `max_agents_total` だけだった。`needPlan` が偽なので `decide` の `attempts:plan` が効かず、計画が既にあるので `plan_skipped` も立たない。落ちた担当は 1 呼び出しの中で次の波として起こし直され、計画役の返り値はあるので `fail_streak` も進まない。直す前の fixture では、既定の上限で計画役が 599 体まで起動した。直し方: 計画が既にある（再計画）ときは、`needPlan` によらず計画の落ちが試行の上限に達したら `needs_input`（`attempts:plan` を再利用し、`answer` で試行を戻す）。初回の計画で `--lenses` があるときの `plan_skipped` は変えない。直した後は計画役 2 体で止まる（`lenses.test.mjs` の前提 20）。
+- **品質チェックリスト #11 も cross-doc の必須の欠けに入れた。** #7・#9・S1（[S7 で分かったこと](#s7-で分かったことdraft)）に加え、#11（改修の案件で保持すべき既存の挙動の明示）も `D3` の「必須の欠け」に置いた。どれも観点の `procedure` の文で、静的な検査にはしない。
+- **排他は観点の「見ないもの」だけが持つ。** 旧の「観点の守備範囲（排他）」の表は別に作らず、各観点の `procedure` の「見ないもの（どの観点が持つか）」に分けて書いた。読み手に届くのは `procedure` だけなので、別の表は届かず、2 か所が離れる。計画役が足す観点と `S1` は排他の外で全体を見る（限界）。
+- **probe の答えは層を理由に拒まない（独立検証の HIGH）。** probe は答えを出し直す経路を持たないので、層で拒むと `next` が同じ答えを取り込もうとして落ち続ける（`rules` の無い run でも、判定の層が自由文なら落ちる退行になる）。そこで、判定の `layer`・`confirm.layer`・`added_findings` の `layer` が使える層の外なら、その値を使わない。指摘が自分の層を持てばその層だけで決め、判定・confirm の層に下りるのは指摘の層が無い静的な指摘だけ（外の層を判定の層に置き換えると、別の層、たとえば上の層で確定しうる。再検証の MEDIUM）。指摘の層が決まらなければ確定にせず、参照に理由「使える層の外」で開示する。群の層が外なら群を取り込まず出来事に残し、その鍵は束ねない扱いにして群の問いを出し直さない。ファイルの段と全文レビューの submit は出し直しの経路があるので、今までどおり拒む。あわせて、受け入れた計画で計画の試行を 0 に戻し（初回の落ちが再計画の上限を食わない）、全文レビューの sig にも context の hash を入れた。
+- **readers と出典の食い違いは残した。** `doc-lenses.json` の出典と doc-principles の front matter の `readers` は一致しない: `doc-structure` と `req-writing` は `D3`（cross-doc）の出典だが `readers` に `audit:cross-doc` が無い。`doc-kinds` §10 は `D2`（grounding）の出典に足した。`readers` は原則を読む役の索引で、ファイルの段の読み手は原則の本文を読まない（`procedure` が自己完結）ので、`readers` は変えていない。
+- **S9 に残すもの: author が triage の計画を context に渡す。** `D3` の境界の抜け（計画の関心事）と必須カテゴリ（計画の `required_categories`）は、計画が context にあるときだけ見る（無ければ見ず、見なかった旨を notes に書く）。mode `author` が audit を呼ぶとき、triage の計画を `--context` に渡す必要がある。渡さなければこの 2 つは誰も見ない。
+- **PR #352 の MEDIUM 6 件はどれも S8 にかからない。** 1（tightness）・4（`I4_GatesBounded`）は形式モデル、2 は S6 で解消、3・5 は S9、6 は S4 で解消済み。
+- **典型の audit の起動数（実測）。** alias の無い 1 文書で、Workflow 1 回（計画役・観点の検証役・全文レビュー・読む役の 4 体）と probe 1 束（global が群も束ねる）。alias があれば probe は 2 束（[未確認の前提](#未確認の前提)の 19・21）。#345 の経路（役が claim せずに返る）は流していない。
+- **観点ごとのモデルの品質は fixture では測れない。** 観点ごとのモデルの差は付けず（`roles.json` の役のモデル）、文書の品質への影響は S11 の実測で見る。足りなければ「利用者に聞くこと」に上げる。
+
+
 ## 未確認の前提
 
 | # | 前提 | 確かめ方 |
 |---|---|---|
 | 1 | `settle`・`flow` の波に分けても、`resolveCycle`・`ruleAndVerify` の 1105–2358 行の共有部を、状態を持ち越さずに割れること | S6a で確かめた（[S6a で分かったこと](#s6a-で分かったことsettle)）: 持ち越す状態は全て契約の欄（`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`）に行き先があり、波の間を `next` がつなぐ設計は見直さない |
 | 2 | 回答を当てる 3a・3a' の flow.json の書き込みを、`flow` の flowFramer の反映の仕事で全て賄えること | S4 で確かめた（部分。下の「S4 で分かったこと」）: 出典の差し替え・判断の値と枝と case の追加・`obtain` の切り替え・要素の追加と削除は、flowFramer が `flow` の結果を書き直す 1 つの書き込みで賄える（`flow.test.mjs` の前提 2(a)〜(d)。CLI の流れは前段の契約を置くので `tests/flow-cli.test.mjs`（INV-1））。resolver が `SETTLE_*` と `FLOW` を同じ書き込みで変える必要は見つからなかった。S6b で確かめた（実際の裁定の形 `RS-n` で同じ fixture を流した。[S6b で分かったこと](#s6b-で分かったことsettle-と-flow-の結び)）。崩れなかった |
-| 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 の fixture と S11 |
+| 4 | 文書監査の `layer` の付け方で audit の停止が過剰に起きないこと | S8 で確かめた（部分。[S8 で分かったこと](#s8-で分かったことaudit)）: 固定の文書の観点（`doc-lenses.json`）の run で、`layer` 実装の確定指摘は止めずに `complete`、要求の確定指摘だけが `needs_input` で止まる。使える層の外（方式設計・詳細設計）の指摘はファイルの段と全文レビューの submit が拒み、probe の答えの外の層は使わずに参照（理由「使える層の外」）へ回し、probe の手引きは使える層だけを並べる（`lenses.test.mjs`）。読み手が層を正しく付けるかは fixture では測れず、S11 の実測に残す |
 | 6 | probe の問いの `units`・`readable_files` が、問いを書いたスキル自身の `stateDir` のファイルを指して読めること | S5 で確かめた（[S5 で分かったこと](#s5-で分かったことprobe)）: `readable_files[].file` の絶対 path をそのまま開くので、`<stateDir>/settle/` の写しを指して読める。probe に path の制約は無い |
 | 7 | `loom:goal` が repo のファイルでない作成対象（まだ無い文書）の依頼を受理すること | S9 の fixture |
 | 8 | `O-T`・`O-F` の接頭辞が、保存する文書に ID として出ないこと | S3 で確かめた（部分）: 保存する文書の側（`plugins/loom/references/doc-principles/`）には `O-T`・`O-F` の ID が出ない（grep 0 件）。保存形（INDEX・文書本体）を作る draft の側は S7 で確かめた: 項目 ID・参照・TBD の抽出（`ID_IN_TEXT`・`TBD_ID_IN_TEXT`）は `O-` を拾わず、本文に `O-T1`・`O-F1` を書いても項目・参照・snapshot の key にならず、`LINT-OPEN-ID-` の lint だけが出る（`draft.test.mjs`）。INDEX は S9。triage の CLI は、intake が書く `O-T<数字>` を検査する（採番は intake、接頭辞の検査は CLI） |
@@ -965,15 +981,15 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 10 | 各 python テストの内訳（1 ファイルに複数のモードの検査が混ざる可能性） | 各 S の始めにテスト関数を分類する |
 | 11 | `agents/*.md` の本文と `evals/*.json` の中身（見出しと検証の節しか読んでいない） | 各 S の始めに読む |
 | 12 | 起動数の実測値。特に 1 周の resolver の 1 体で未裁定の全項目を処理できる大きさ | S11 |
-| 13 | 作業ディレクトリが repo の外のとき、audit の単位キー（`path.relative(L.repo, abs)`。`audit-cli.mjs:151`）が `../` を含んでも検査が通ること | S8 の fixture |
+| 13 | 作業ディレクトリが repo の外のとき、audit の単位キー（`path.relative(L.repo, abs)`。`audit-cli.mjs` の `currentAssets`）が `../` を含んでも検査が通ること | S8 で確かめた: 単位キーが `../outside/spec.md` の対象で、ファイルの段・probe・`complete` まで通り、確定指摘の `paths` も同じキーを持つ（`flow.test.mjs` の前提 13）。崩れなかった |
 | 14 | `prd-spec.js` の 1105–1487・1640–1975・2060–2358 のうち、`independentFlow`・`frameFlow` 内部・`checkQuestions`・`answersUnchecked` の本文は表の行き先が関数名と呼び出し点からの推定。`lintOnce` は 1896–1932 を読んだ | S6a で settle の分を読んだ（[S6a で分かったこと](#s6a-で分かったことsettle)）。`answersUnchecked`・`checkQuestions` は質問の導出と `answer` の側で S9 に、`independentFlow`・`frameFlow` 内部は S6b で読んだ（旧 `frameFlow` の反映の分類 left・constraint・verdicts・stale・redo と、回答での組み直しを `reflectionOf` と `reflect`・`reframe` に移した。found（audit の指摘）は audit の指摘を flow が読まない設計なので移していない） |
 | 15 | 連続失敗 2 回で hold・変換へ進める規則が、旧の「rework 1 回 → rehold → convert」の失敗の数え方（rework が 1 回の直し、rehold が 2 回目）と同じ停止点になること | S6a で旧の関数と並べて数えた: hold・問い・裁定が落ち続ける経路は同じ停止点（理由だけが違う）。**変換先が hold の経路だけ、新は 1 回早く止まる**（依頼者の決定: 設計の表どおり、変換した裁定が落ちたら 1 回で `converted_failed`。旧は変換後の hold をもう 1 回書き直させていた）。「変わる振る舞い」の 26 に書いた |
-| 16 | 検証不能の指摘の一覧を報告に出すのに、`AUDIT_STATUS` の指摘が `path`・`layer` を持ち、検証不能の一覧を読めること。その schema は読んでいない | S8 で `audit-core.mjs` と `contracts.mjs` の指摘の欄を読む |
+| 16 | 検証不能の指摘の一覧を報告に出すのに、`AUDIT_STATUS` の指摘が `paths`・`layer` を持ち、検証不能の一覧を読めること | S8 で確かめた: `AUDIT_STATUS.findings.unverifiable` が検証不能の一覧で、各指摘は `paths`（配列）・`layer`・`dropped` を持つ（`audit-core.mjs` の `dedupeFindings`、`contracts.mjs` の `AUDIT_FINDING`）。答えた後も一覧から消えない（`flow.test.mjs` の完了の条件 (b)） |
 | 17 | retro の前提確認の probe が、同じ原因の鍵で 2 回差し戻した後に限り、1 回の retro につき高々 1 回であること（起動数の式の前提）。`retro-cli.mjs:106-113`・`retro-core.mjs:297-310` を読んで確かめた | S10 のテストで守る |
-| 18 | 検証不能の指摘に利用者が答えたあと、止まった audit の CLI の `answer` と loom の `next`（同じ `stateDir`）で、audit が続けて `needs_input` が消えること。`audit-core.mjs:1070-1080` の `!answered.has` で答え済みとして `complete` へ進む想定 | S8・S9 の fixture と `audit-core.mjs:1070-1080` の読み |
-| 19 | 起動数の式の値（最悪 116。`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）。TLC が最大に届くと確かめたのは 4 つの小さい構成（`tight-front` 13・`tight-settle` 18・`tight-combined` 17・`tight-premise` 18）で、実値は式の外挿。`Sa` の内訳（plan 4・unit_verify 4・全文レビュー 2・file 2`K`・probe 4・進みの無い呼び出し 11 + 2`K`）は実物を読んで導いたが、実行して数えていない。probe の 4（alias 1・global 2・group 1）は最も確かめが浅い | S8 の fixture と S11 の実測で audit の 1 回の呼び出しの起動数を数える。上回れば式の定数を直す |
-| 20 | unit_verify の欠陥を受けて計画をやり直すとき、`--lenses`（`needPlan` が偽）だと計画の落ちを数える上限（`audit-core.mjs:1043`）が効かず、落ちの連続の上限が `max_agents_total` = 600（`:1032`）だけの可能性。`--lenses` でも最初の計画の落ちは 2 回までで `plan_skipped` になる（`audit-cli.mjs:257-260`）が、skip の後は `planWanted` が偽で 257 が効かない。author は排他の観点を `--lenses` で渡す設計（上の差分の表）なので、これは通常の経路。上界でないので式に入れていない（C3 の判断）。audit の欠陥の疑い | S8 で unit_verify の欠陥のあとの計画の落ちを `--lenses` つきで fixture に流す。上限が無ければ audit 側で直す（今回の PR は直さない） |
-| 21 | plan・unit_verify・全文レビューの段で、役が claim せずに返る経路。`ok` は返り値の有無で立ち（`audit-run.js:310`）、試行は claim があるときだけ増え（`audit-cli.mjs:402,423`）、進みの判定は 'accepted'・'always' なので `fail_streak` が戻り（`calls.mjs:80,107`、cli:388）、止まるのは `max_agents_total` = 600 だけ。役への指示「claim が終了状態 2 で拒まれたら error を notes に書いて終える」（`audit-run.js:232`）どおりの終わり方でも起きる。既存の audit の欠陥で、Issue #345。#345 が直るまで上界の外の経路として扱い、式に入れない（`--lenses` の有無によらない）。あわせて、probe の答えの検証に失敗して例外を投げる経路（`audit-cli.mjs:321` の `next`、`381` の `import-probe`）の起動数と、ファイルの段で担当を一部だけ取る場合の起動数も式に入れていない | #345 の対応を待つ。S8 の fixture で数える |
+| 18 | 検証不能の指摘に利用者が答えたあと、止まった audit の CLI の `answer` と loom の `next`（同じ `stateDir`）で、audit が続けて `needs_input` が消えること。`audit-core.mjs` の `decide` の `!answered.has` で答え済みとして `complete` へ進む想定 | S8 で audit の分を確かめた: 検証不能の指摘 1 件で `needs_input` に止まり、その id に `answer` を流すと、同じ `stateDir` の `next` が `complete` を返す（`flow.test.mjs` の完了の条件 (b)）。loom の `next` からの戻りは S9 の fixture |
+| 19 | 起動数の式の値（最悪 116。`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）。TLC が最大に届くと確かめたのは 4 つの小さい構成（`tight-front` 13・`tight-settle` 18・`tight-combined` 17・`tight-premise` 18）で、実値は式の外挿。`Sa` の内訳（plan 4・unit_verify 4・全文レビュー 2・file 2`K`・probe 4・進みの無い呼び出し 11 + 2`K`）は実物を読んで導いたが、実行して数えていない。probe の 4（alias 1・global 2・group 1）は最も確かめが浅い | S8 で典型の経路を数えた（[S8 で分かったこと](#s8-で分かったことaudit)）: alias の無い 1 文書で、Workflow 1 回（plan・unit_verify・全文レビュー・file の 4 体が 1 回の呼び出しの波として連なる）と probe 1 束（global が群も束ねる）。alias があれば probe は 2 束（alias・global。`flow.test.mjs` の名寄せの fixture）。どちらも典型の経路で、最悪の値（式の外挿）は S11 の実測 |
+| 20 | unit_verify の欠陥を受けて計画をやり直すとき、`--lenses`（`needPlan` が偽）だと計画の落ちを数える上限（`audit-core.mjs` の `decide` の `attempts:plan`）が効かず、落ちの連続の上限が `max_agents_total` = 600 だけの可能性。`--lenses` でも最初の計画の落ちは 2 回までで `plan_skipped` になる（`audit-cli.mjs` の `advance`）が、skip の後は `planWanted` が偽で効かない。author は排他の観点を `--lenses` で渡す設計（上の差分の表）なので、これは通常の経路。上界でないので式に入れていない（C3 の判断）。audit の欠陥の疑い | S8 で欠陥を確かめ、audit 側で直した（[S8 で分かったこと](#s8-で分かったことaudit)）: 計画が既にあるときは `--lenses` があっても、計画の落ちが試行の上限に達したら `needs_input`（`attempts:plan`）で止まる。fixture は `max_agents_total` = 60 で計画役が 2 体のうちに止まることを固定する（`lenses.test.mjs` の前提 20）。上界の外の経路ではなくなった |
+| 21 | plan・unit_verify・全文レビューの段で、役が claim せずに返る経路。`ok` は返り値の有無で立ち（`audit-run.js` の `<wave-loop>`）、試行は claim があるときだけ増え（`audit-cli.mjs` の `closeWave`）、進みの判定は 'accepted'・'always' なので `fail_streak` が戻り（`calls.mjs:80,107`、`audit-cli.mjs` の `progressOf`）、止まるのは `max_agents_total` = 600 だけ。役への指示「claim が終了状態 2 で拒まれたら error を notes に書いて終える」（`audit-run.js` の `loop`）どおりの終わり方でも起きる。既存の audit の欠陥で、Issue #345。#345 が直るまで上界の外の経路として扱い、式に入れない（`--lenses` の有無によらない）。あわせて、probe の答えの検証に失敗して例外を投げる経路（`audit-cli.mjs` の `cmdNext`・`cmdImportProbe`）の起動数と、ファイルの段で担当を一部だけ取る場合の起動数も式に入れていない | #345 の対応を待つ。S8 の fixture で典型の経路を数えた（前提 19 の欄）。#345 の経路は流していない |
 | 22 | 止まった子からの再開で、数えた値（`runs`・周・`auditSteps`・`gates`・版）が台帳に持ち越されること。モデルは `StopReturnKeeps` で保つが、実物の loom の台帳が `settle` の周と audit の段数を持ち越すかは読んでいない | S9 の fixture |
 | 24 | `report.md` の描画の持ち主（loom の報告か `draft` の `scripts/`）。loom は成果物を書かない（`loom.md:144`）ので、報告の md を repo へ置くのは `draft` | S9 |
 | 25 | 旧 `AUTHOR_STATUS` の `integrity`・`missed`・`undeclared`・`gates`・`pass` を retro の選別（R1〜R5）が読む元を、各スキルの status に分けて retro が集められること。`goal_selector.py` の入力の名前を変えずに済むか | S10 の `goal_selector` の入力の検査 |

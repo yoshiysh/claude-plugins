@@ -171,7 +171,7 @@ function callHints(H, L, d, snap, stateDir) {
   if (d.skill === 'audit') {
     const frame = AUDIT_FRAMES[d.phase]
     const lensRel = `lenses-${d.phase}.json`
-    H.writeOwn(lensRel, JSON.stringify([frame.lens], null, 1))
+    H.writeOwn(lensRel, JSON.stringify({ lenses: [frame.lens] }, null, 1))
     const lensesFile = H.ownPath(lensRel)
     let targets = L.targets
     // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを、契約の指紋と照らしてから指す。

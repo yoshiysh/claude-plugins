@@ -53,10 +53,10 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 
 | 遷移・定義 | 写し元（file:line） | 内容 |
 |---|---|---|
-| `AuditNext` 段 | `audit/scripts/audit-core.mjs:1049`（plan。`--lenses` でも起動する。1010、`audit-cli.mjs:238,257-259`）、`1053`（unit_verify）、`1061`（全文レビュー）、`1064`（file）、`1068`（probe。alias と global は別起動、`817`） | 1 段 = Workflow 1 回。`auditSteps < MaxAuditSteps`（= `MaxAuditCycles × StagesPerCycle`）の間。起動を止める門は無い |
+| `AuditNext` 段 | `audit/scripts/audit-core.mjs:1049`（plan。`--lenses` でも起動する。1010、`audit-cli.mjs:238,257-259`。計画役の落ちは試行の上限で止まる。S8 から、計画が既にある再計画では `--lenses` があっても `decide` の `attempts:plan` で止まる）、`1053`（unit_verify）、`1061`（全文レビュー）、`1064`（file）、`1068`（probe。alias と global は別起動、`817`） | 1 段 = Workflow 1 回。`auditSteps < MaxAuditSteps`（= `MaxAuditCycles × StagesPerCycle`）の間。起動を止める門は無い |
 | `AuditNext` limit | 同 `:1031`（周の上限。`DEFAULT_CONFIG.max_cycles` は `:19`、周は `:1001-1004`）、`:1032`（起動数 `max_agents_total` の上限） | いつでも起こりうる（上近似）。`auditOut = "limit"`、loom は止まって返す（needs_input） |
 | `AuditNext` blocked | 同 `:1030`（失敗の連続）、`:1058`（対象 0 件）、`:1065`（読みを受け付けた単位が無い）。対象の読み込みは `audit/scripts/audit-cli.mjs:141-160`（`currentAssets`、無いファイルは missing） | `auditOut = "blocked"` |
-| `AuditNext` ni_other | 同 `:1037`（対象に受け持てる部分が無い）、`:1041`（計画の欠陥）、`:1044,1047`（試行の上限）、`:1052`（計画役の質問） | 上の層以外の needs_input。loom は進めず止まる（`docs/design/loom.md` の受け取りの表、311-340） |
+| `AuditNext` ni_other | 同 `:1037`（対象に受け持てる部分が無い）、`:1041`（計画の欠陥）、`:1044,1047`（試行の上限。S8 から、計画の試行の上限は `--lenses` の再計画でも効く。行番号は S8 の前の版）、`:1052`（計画役の質問） | 上の層以外の needs_input。loom は進めず止まる（`docs/design/loom.md` の受け取りの表、311-340） |
 | `AuditNext` complete | 同 `:1083`。到達の条件は `:1070-1080` の裏（上の層の確定指摘・群・検証不能があれば 1080 で止まる） | 確定指摘は下流の層（方式設計・詳細設計・実装）だけ。出来事 `<<f, 周>>` として集め（再監査で同じ欠陥が出れば別の出来事）、`audited` に `treeDigest` を入れ、retro へ |
 | `AuditNext` ni_upper | 同 `:1070-1080` | 上の層（方針・要求）の確定指摘、または検証不能。loom は先へ進める（同上の表）。`audited` に入れ retro へ |
 | `RetroNext`（収集） | `retro/scripts/retro-core.mjs:71-78`（`findings.confirmed` を `LAYER_MAP` で写して収集） | 出来事の id は周を含む（`:72` の `c${data.cycle}`）。`collected` は確定指摘のみ。検証不能は入らない |
