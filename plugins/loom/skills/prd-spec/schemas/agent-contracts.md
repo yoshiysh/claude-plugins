@@ -537,6 +537,8 @@ flow.json の形の正本。書くのは flow-framer と、回答を当てる re
 ```
 
 - `plan_check`: 段 2 だけ、doc_check `plan` の stdout を加工せずに返す（script が intake の `plan_check` と照合する）。
+- `survey_check`: purpose が as-is の段 2 だけ、プロンプトが渡した subject 全体の doc_check `survey --subject <要素をカンマでつないだもの>` の
+  stdout を加工せずに返す（指摘があっても直さない。script が段 1 の surveyor の 0 件を照らす）。
 - `questions_check`: プロンプトが回答待ちの問いの ID を渡したとき（settle と `3b-reframe`）だけ、`questions --ids <その ID> --check` の stdout を
   加工せずに返す。消した要素を問いの候補の `flow_refs` が指したままだと、ゲートで問いを導出できない。
 
