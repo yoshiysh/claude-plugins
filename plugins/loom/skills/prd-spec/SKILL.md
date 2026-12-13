@@ -113,7 +113,7 @@ args に打ち直すのは ID・件数・digest と、返った `next_args`・�
   回答の無い問いを既定で埋めたりしない。回答の解釈は resolver が行い、候補の外の自由記述は verifier が検証する。
   司令塔が解釈すると、その解釈は誰にも検証されない。
 - **`blocked`**: `reason` をそのまま伝える。`next_args` があるのは、その段からやり直せる失敗（agent が応答
-  しなかったなど）のときで、原因を除いてから下の「呼び直し」のとおりに呼び直す。`report_path` があれば
+  しなかったなど）か、続けられる hold が残った改稿の輪の出口（下の `continue_ids`）のときで、原因を除いてから下の「呼び直し」のとおりに呼び直す。`report_path` があれば
   `node [SKILL_DIR]/scripts/doc_check.mjs report --workspace <W> --drafts "<返り値の hold_drafts をカンマで>"` で導出して
   そのまま見せ、止まった理由（`stop_reason`）、返り値の `holds` と `hold_drafts`、残った blocking（`remaining_blocking`・`carried_blocking`・`doc_blocking`）を
   並べて見せる（意味は `references/workflow-io.md` §3）。blocked のまま保存しない。

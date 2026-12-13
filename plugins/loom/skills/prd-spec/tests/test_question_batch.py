@@ -219,6 +219,11 @@ class FollowUp(_W):
             "settled と asked の両方": ([{"issue": "i", "settled": self.SETTLED, "asked": "RS-002"}], False),
             "どちらも無い": ([{"issue": "i"}], False),
             "issue が無い": ([{"settled": self.SETTLED}], False),
+            # 鍵があるのに空でない文字列でない値は、もう片方が正しくても形の不合格（描画が「null」「」を出さない）。
+            "settled が null で asked がある": ([{"issue": "i", "settled": None, "asked": "RS-002"}], False),
+            "settled が空文字で asked がある": ([{"issue": "i", "settled": "", "asked": "RS-002"}], False),
+            "asked が null で settled がある": ([{"issue": "i", "settled": self.SETTLED, "asked": None}], False),
+            "asked が文字列でない": ([{"issue": "i", "asked": 2}], False),
         }
         for name, (follow, good) in cases.items():
             with self.subTest(name):

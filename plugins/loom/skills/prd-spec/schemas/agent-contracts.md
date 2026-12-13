@@ -129,7 +129,7 @@
 | `findings/r<n>-<役>-<文書>.json` | 各監査役（自分のファイルだけ） | [監査役の共通節](#監査役の共通節) | — |
 | `checks/*` | doc_check。`audited-*` の snapshot は監査役だけが保存する | doc_check の出力 | `audited-*` は保存時の digest を script が持ち、diff の `--expect` で照合する |
 | `tx/<token>/*` | doc_check（put・del が token の下の最初の書き込みの前に台帳の控えを取り、段 4・7 の writer の前に `backup` が文書の本文の控えを取り、`restore` が戻して消す。新しい token の最初の書き込みが他の token の控えを消す。段 1 の入口の `reset` が全部消す） | 台帳か本文のバイト列（`<ファイル>.pre`）か、token の下で作られた印（`<ファイル>.absent`） | — |
-| `tmp/<label>/` | その label の呼び出しの agent だけ。片付けは doc_check が持つ（put の `--input` は書けたら消え、監査の `snapshot --sweep` が `--live` に無い label のディレクトリを、run の後の `report` が残りのすべてを消して `swept` に出す）ので、agent は消さない。他の label の tmp は読まない | 作業用の script・一時ファイル | 消えるまでは `snapshot`（`--sweep` なし）と `tree-digest` の `stray` に出る。消したものは `swept` に出る。役と段の組ではなく label で分けるのは、同じ波の writer や文書ごとの監査役が同じ役・同じ段で並列に動き、片方の後片付けが他方の作業中のファイルを消すからである |
+| `tmp/<label>/` | その label の呼び出しの agent だけ。片付けは doc_check が持つ（put の `--input` は書けたら消え、監査の `snapshot --sweep` が `--live` に無い label のディレクトリを、run の後の `report` が残りのすべてを消して `swept` に出す）ので、agent は消さない（自分で消すと、消し忘れと、消した後に要る中身を W の外へ写す動きが出た）。他の label の tmp は読まない | 作業用の script・一時ファイル | 消えるまでは `snapshot`（`--sweep` なし）と `tree-digest` の `stray` に出る。消したものは `swept` に出る。役と段の組ではなく label で分けるのは、同じ波の writer や文書ごとの監査役が同じ役・同じ段で並列に動き、片方の後片付けが他方の作業中のファイルを消すからである |
 
 見ていない範囲: W の外、`--live` に挙げた label の `tmp/<label>/`（`report` を導出しない止まり方の run では、最後の監査の snapshot の後に動いた label のものが残る）、`plan.json` に載った文書の中身（中身は snapshot と
 監査が見る）。`questions` の 2 ファイルは、1 本目の rename の後に 2 本目が落ちると片方だけが新しくなる
@@ -170,7 +170,7 @@
   しない。依頼文と食い違う事実は、事実でない決定との組から問いになる。
 
 - `layer` は decisions と resolutions で同じ欄であり、intake も resolver も `references/prd-and-spec.md` §11.4 の定義で
-  値を選ぶ（ここに定義を置くと、課された設計制約の扱いが決定の出所で分かれる）。writer は `手段` の決定（名指しされていない手段）を要求文書に書かない。名指しされた手段の扱いも同じ §11.4 が正。
+  値を選ぶ（ここに定義を置くと、課された設計制約の扱いが決定の出所で分かれる）。writer は `手段` の決定（名指しされていない手段）を要求文書に書かない。
   `references/prd-and-spec.md` §5「書きすぎとは何か（上限）」が書かないとする内部の実現の選択は、現物が定めていても決定にも未決（open）にもしない。
 - `targets` は doc_check の `conflicts` が「同じ target を持つ決定どうし」「target が流れの要素の id か label と
   一致する決定と要素」「回答が当たった問いと、`targets` か選んだ候補の `flow_refs` が重なる回答・決定」の組を列挙するのに使う。名前が揃わないと組が見つからず、矛盾が初稿まで残る。
@@ -233,7 +233,7 @@
   有効な必須カテゴリは、初期 `plan.required_categories` から `supersedes` が指す初期 domain decision に紐付いたカテゴリだけを除き、後段 `domain_assessment.required_categories` を加えて導く。その他の初期カテゴリは維持し、後段カテゴリが空でも除外したカテゴリを戻さない。この集合の導出と supersession はここを正とする。writer と cross-doc はこの有効集合を使う。
   有効カテゴリの実現要件は §writer を正とする。cross-doc はその要件に従って文書の中身を検証し、詳細が開いた TBD として残るカテゴリは欠けとしない。
   domain assessment が 1 回修正された後も independent verifier が不合格にした場合は、question / hold に変換せず blocked にする。台帳の評価と不合格 trace は残し、writer に渡さない。
-- ドメイン再評価は `question` ではない。適用評価で必要カテゴリを出す処理と、そのカテゴリ内の具体的な価値判断を分ける。後者を質問にする場合も、`question-policy.md` の条件を別途満たす。
+- ドメイン再評価は `question` ではない。適用評価で必要カテゴリを出す処理と、そのカテゴリ内の具体的な価値判断（問いにするなら下の question の条件）を分ける。
 - `ruling` は `answered_by` / `precedent` / `internal` / `measured` / `method` / `question` / `hold` のどれかで、意味と順序は
   `agents/resolver.md` が正。`answered_by` の `evidence` は回答のファイル（所有表の `answers/` の下）か `input.md` の行を 1 つ以上引く（put が検査する。合格した問いの回答を
   当てるときも、その問いの `answer` の行を引く。引かないと verifier が当てた回答を照合できない）。どの `ruling` がどの欄を持てるかは doc_check の `LEDGERS` の欄の条件が正で、put が
@@ -245,7 +245,7 @@
 - `options[].follow_up`（必須）は、その候補を選ぶと新しく決める論点の先読み（`references/question-policy.md`「## 問いをまとめる」）。
 - 問いの文面の正本は `question` と `options` だけである。依頼者に見せる `questions.md`・`questions.json` は、ここから
   `doc_check questions` が導出する。候補の数は `doc_check questions` が検査する（選択式の表示の制約による）。
-- `ruling: question` の採否・根拠・説明の条件は `references/question-policy.md` を正とする。この契約は格納欄を定め、`evidence` に出典を、`why` に裁定理由を、`question.searched` に回答を探した箇所を記録する。
+- `ruling: question` の採否・根拠・説明の条件は `references/question-policy.md` を正とする。この契約は格納欄（上の例）だけを定める。
 - 回答を当てるときは、候補の選択でも自由記述でも、その問いの resolution に `answer` と `value` を足す（question の `answer` と `value` は
   両方あるか両方無いかで、put が検査する）。ID は変えない（writer の trace が回答の
   前後で同じ ID を指し続けるため）。
@@ -273,9 +273,9 @@
   （検証していない版の値を合格の記録に残さないため）。`F-` の項目には、put がその時点の流れの要素の digest を
   `digest` に入れる。
 - `fail_kind`: `value_as_method` = プロダクトの価値の判断を方法論・先例・内部整合として決めた。実測・既存実装を
-  「## 現物と既存実装の扱い」が許す範囲の外で価値の判断に使ったものも含む。`not_reproduced` =
+  「## 現物と既存実装の扱い」が許す範囲の外で価値の判断に使ったものと、ほかの候補も依頼者の言葉と矛盾しないのに `answered_by` で 1 つに決めたものも含む。`not_reproduced` =
   実測を再実行しても同じ証拠が出ない。`insufficient_grounds` = 出典が実在しない・支えていない。`mapping` =
-  自由記述の回答の問いへの対応づけか、`answered_by` の依頼文か回答の当てはめがその文面から言えない。`decidable` = 回答待ちの問いか保持規則なのに、
+  自由記述の回答の問いへの対応づけか、`answered_by` の依頼文か回答の文面が別の問いのもの、または値に届かない。`decidable` = 回答待ちの問いか保持規則なのに、
   入力・回答・合格した裁定で値が決まる（前の 4 つは決めすぎ、これは決めなさすぎを落とす）。
 
 ## 不変条件の kind
@@ -563,7 +563,7 @@ resolutions・verifications・precedent。どれを get・grep で引くかは�
 { "routes": [{ "id": "RT-001", "unit": "U-1", "doc": "requirements/auth", "item_id": "PR-AUTH-003", "resolutions": ["RS-007"] }] }
 ```
 
-- routes は resolution の ID と項目 ID を束ねるだけで、引用の欄を持たない（put も routes の引用は照合しない）。
+- routes は resolution の ID と項目 ID を束ねるだけで、引用の欄を持たない。
 
 - 持つのは resolution を伴う項目だけである。route が `writer` の指摘は載せない。それは script が項目 ID ごとに
   束ねて writer へ直接渡す（[§writer](#writer)）。段 6 が起動しないとき（decision の指摘も新しい TBD も 0 件）は
@@ -729,7 +729,6 @@ digest と、次の 2 つ。
   "changed_items": ["PR-AUTH-003", "requirements/auth§用語", "requirements/auth§(meta)", "TBD-RAUTH-002"],
   "open_tbd": ["TBD-RAUTH-001"],
   "new_tbd": ["TBD-RAUTH-002"],
-  "applied_findings": ["r1-im-requirements__auth-002"],
   "applied_routes": ["RT-001"],
   "resolutions_sha256": "読んだ resolutions.json の sha256"
 }
@@ -737,13 +736,12 @@ digest と、次の 2 つ。
 
 - 内部ループの `doc` には `--lint` を付け、`lint` も直す（直し方は stdout の `lint_path` の fix。何を見るかの正本は doc_check の `docLintCompact`）。
   lint は `findings`・`blocking`・`digest` に入らず、監査役の `doc` には付かない。返り値の件数は lint を含めない。
-- `applied_findings` は当てた writer の指摘の ID、`applied_routes` は当てた routes.json の ID。段 6 が起動せず
-  routes.json を渡されなかったときは、`applied_routes` は空配列にする。script は渡した ID とこの 2 つを比べ、
-  当たっていない分を残りとして数える。初稿では両方とも空配列でよい。
+- `applied_routes` は当てた routes.json の ID。段 6 が起動せず routes.json を渡されなかったときと初稿では空配列にする。
+  当て損ねた writer の指摘は、変わった項目と前のパスの指摘を読み直す段 8 の監査が拾う。
 - `changed_items` は doc_check の snapshot と同じ項目キーで書く: ID を持つ項目は ID、ID を持たない節は
   `<文書キー>§<見出し>`（同じ見出しが続けば `#2`）、冒頭は `<文書キー>§(冒頭)`、meta の trace・TBD 以外は
   `<文書キー>§(meta)`、TBD の候補は TBD の ID。script はこれを段 8 の diff と文字列で比べる。形が違うと、
-  直した項目がすべて「申告に無い変更」になり、監査が余分に起動する。初稿では空配列でよい。
+  直した項目がすべて「申告に無い変更」として返り値の `undeclared` に載る（監査の範囲は台帳の digest が決める）。初稿では空配列でよい。
 
 有効な必須カテゴリの集合と supersession は「決定の台帳」の後段 domain assessment 規則を正とする。writer は各有効カテゴリを、置き場を `references/prd-and-spec.md` §11.1 に従って決めた項目の中身として実現し、その `trace` は対応する初期 decision または後段 resolution ID を指す。詳細が決まっていない場合はカテゴリ自体を落とさず TBD にする。
 

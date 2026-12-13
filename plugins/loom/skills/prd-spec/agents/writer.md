@@ -119,7 +119,7 @@ script が渡す「開いている TBD」に触れる文は、断定の語尾で
      本文だけで直すと、流れと食い違う規範を書く）。
    - `routes.json` の担当の ID（段 6 で resolver が裁定した分だけ）。合格した裁定を当てる。段 6 が起動しなかった
      ときは渡されない。
-3. 当てた指摘の ID を `applied_findings` に、当てた route の ID を `applied_routes` に返す。
+3. 当てた route の ID を `applied_routes` に返す。
 4. 変えた項目を、snapshot の項目キーの形で `changed_items` に申告する。
 
 ## 検査を通してから返す

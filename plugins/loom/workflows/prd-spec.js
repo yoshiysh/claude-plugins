@@ -826,11 +826,10 @@ const WRITER_SCHEMA = {
     changed_items: STRS,
     open_tbd: STRS,
     new_tbd: STRS,
-    applied_findings: STRS,
     applied_routes: STRS,
     resolutions_sha256: STR,
   },
-  required: ['unit', 'docs', 'changed_items', 'open_tbd', 'new_tbd', 'applied_findings', 'applied_routes', 'resolutions_sha256'],
+  required: ['unit', 'docs', 'changed_items', 'open_tbd', 'new_tbd', 'applied_routes', 'resolutions_sha256'],
 }
 
 const AUDIT_SCHEMA = {

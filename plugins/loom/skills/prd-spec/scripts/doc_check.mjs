@@ -2653,7 +2653,7 @@ function itemDigests(d) {
   const trace = d.meta && Array.isArray(d.meta.trace) ? d.meta.trace : []
   const byId = new Map()
   for (const s of itemSections(d.markdown, d.kind)) {
-    const key = s.id || `${d.key}${s.key}`
+    const key = sectionKey(d, s, true)
     byId.set(key, [...(byId.get(key) || []), s])
   }
   return new Map([...byId].map(([id, secs]) => [id, { secs, digest: digestOf({ text: secs.map((s) => s.text), trace: trace.filter((t) => t && t.item_id === id) }) }]))
@@ -3456,6 +3456,9 @@ const FOLLOW_UP_SHAPE = '{ issue, settled } か { issue, asked }'
 const waitingQuestion = (r, dead) => Boolean(r) && r.ruling === 'question' && r.answer == null && !dead.has(String(r.id))
 // askedText: questions.md の follow_up の asked の行。指す問いが束にあれば聞く、保留なら保留、ほかは決まった（照合を通った後に回答待ちから外れた）。
 const askedText = (f, asked, byId) => (asked.includes(f.asked) ? `${f.asked} で聞く` : (byId.get(f.asked) || {}).ruling === 'hold' ? `${f.asked} は保留` : `${f.asked} で決めた`)
+// followUpText: follow_up の欄（issue・settled・asked）の値。空でない文字列だけを値とし、ほかは null。形の検査と questions.md の描画が
+// 同じ判定を使う（鍵があるのに null・空文字・文字列でない値は形の不合格。描画に「null」「」を出さない）。
+const followUpText = (f, k) => (f && typeof f[k] === 'string' && f[k].trim() !== '' ? f[k] : null)
 function followUpRejects(id, options, asked, byId, dead) {
   const bad = []
   for (const [i, o] of options.entries()) {
@@ -3466,9 +3469,9 @@ function followUpRejects(id, options, asked, byId, dead) {
     }
     for (const [j, f] of o.follow_up.entries()) {
       const at = `${where}[${j}]`
-      const has = (k) => f && typeof f[k] === 'string' && f[k].trim() !== ''
-      if (!f || typeof f !== 'object' || Array.isArray(f) || Object.keys(f).some((k) => !['issue', 'settled', 'asked'].includes(k)) || !has('issue') || has('settled') === has('asked')) {
-        bad.push(`${at}: ${FOLLOW_UP_SHAPE} の形ではありません（issue と、settled か asked のどちらか 1 つ）`)
+      const has = (k) => followUpText(f, k) !== null
+      if (!f || typeof f !== 'object' || Array.isArray(f) || Object.keys(f).some((k) => !['issue', 'settled', 'asked'].includes(k) || !has(k)) || !has('issue') || has('settled') === has('asked')) {
+        bad.push(`${at}: ${FOLLOW_UP_SHAPE} の形ではありません（issue と、settled か asked のどちらか 1 つ。値は空でない文字列）`)
       } else if (has('settled') && !(String(o.decision_text || '').includes(f.settled) && String(o.description || '').includes(f.settled))) {
         bad.push(`${at}: settled ${JSON.stringify(f.settled)} が候補の decision_text と description の両方に逐語でありません`)
       } else if (has('asked')) {
@@ -3524,7 +3527,7 @@ function wsQuestions(ws, opts) {
       '',
       `依頼文で探したところ: ${q.searched}`,
       '',
-      ...options.map((o) => `- **${o.label}**: ${o.description}（選ばれたら: ${o.flow_effect}）${o.follow_up.length ? `（続けて決まること: ${o.follow_up.map((f) => `${f.issue} → ${f.settled !== undefined ? `「${f.settled}」` : askedText(f, sameGate, byId)}`).join(' / ')}）` : ''}`),
+      ...options.map((o) => `- **${o.label}**: ${o.description}（選ばれたら: ${o.flow_effect}）${o.follow_up.length ? `（続けて決まること: ${o.follow_up.map((f) => `${f.issue} → ${followUpText(f, 'settled') !== null ? `「${f.settled}」` : askedText(f, sameGate, byId)}`).join(' / ')}）` : ''}`),
       '',
     ])
     .join('\n')
@@ -3652,6 +3655,13 @@ function itemSections(md, kind) {
   return out
 }
 
+// sectionKey: 区間の項目キーの作り方（snapshot の docItems・監査の台帳の auditDigests・入口の itemDigests が使う 1 つの規則）。ID の見出しは
+// ID、ほかは <文書キー><区間の key>（文書を跨いで一意にするため）。byId は同じ ID の見出しの 2 つ目以降の区間も ID にまとめる（itemDigests）。
+const sectionKey = (d, s, byId = false) => (s.id && (byId || s.key === s.id) ? s.id : `${d.key}${s.key}`)
+// metaKeyOf・isAuditItem: snapshot の meta の残りの項目キーと、監査の項目か（TBD の ID と <文書>§(meta) は監査の項目でない）。
+const metaKeyOf = (docKey) => `${docKey}§(meta)`
+const isAuditItem = (docKey, key) => !new RegExp(`^${TBD_ID_IN_TEXT.source}$`).test(key) && key !== metaKeyOf(docKey)
+
 // docItems: snapshot に載せる項目ごとの hash。ID の項目は本文の区間とその項目の trace を合わせて hash する
 // （根拠だけを差し替えた変更も監査の範囲に入れるため）。TBD の候補は TBD の ID を key にし、meta の残りは
 // 「<文書>§(meta)」にまとめる。ID を持たない区間の key には文書キーを前に付ける（文書を跨いで一意にするため）。
@@ -3663,13 +3673,13 @@ function docItems(d) {
   const items = {}
   for (const s of secs) {
     const own = s.id && s.key === s.id
-    items[own ? s.key : `${d.key}${s.key}`] = digestOf({ text: s.text, trace: own ? trace.filter((t) => t && t.item_id === s.id) : [] })
+    items[sectionKey(d, s)] = digestOf({ text: s.text, trace: own ? trace.filter((t) => t && t.item_id === s.id) : [] })
   }
   if (d.meta) {
     const tbd = Array.isArray(meta.tbd) ? meta.tbd : []
     for (const t of tbd) if (t && t.id) items[String(t.id)] = digestOf(t)
     const rest = { ...meta, trace: trace.filter((t) => !t || !idKeys.has(t.item_id)), tbd: tbd.filter((t) => !t || !t.id) }
-    items[`${d.key}§(meta)`] = digestOf(rest)
+    items[metaKeyOf(d.key)] = digestOf(rest)
   }
   return items
 }
@@ -5047,12 +5057,12 @@ function auditDigests(ws) {
     const trace = d.meta && Array.isArray(d.meta.trace) ? d.meta.trace : []
     const texts = new Map()
     for (const sec of itemSections(d.markdown, d.kind)) {
-      const key = sec.id && sec.key === sec.id ? sec.key : `${d.key}${sec.key}`
+      const key = sectionKey(d, sec)
       texts.set(key, [...(texts.get(key) || []), sec.text])
     }
     const own = {}
     for (const key of Object.keys(snap[d.key])) {
-      if (new RegExp(`^${TBD_ID_IN_TEXT.source}$`).test(key) || key === `${d.key}§(meta)`) continue
+      if (!isAuditItem(d.key, key)) continue
       const refs = uniqSorted(trace.filter((t) => t && t.item_id === key && t.ref != null).map((t) => String(t.ref)))
       const hops = idsIn((texts.get(key) || []).join('\n'), key)
       own[key] = digestOf({

@@ -94,7 +94,7 @@ stdout の digest を突き合わせる（flow は `doc_check flow` の `content
   最後に照合を通した flow の版（`flow`。段に入った時点の版と同じなら無い）が付く。
   監査の基準の digest が合わない・改稿と監査の輪を収束せずに出た（`stop_reason`）・その段に flow を書く生成者がいないのに flow.json が
   生成者の検査した版から変わっていた・段の入口の flow に不合格の要素があった（3b（prd-spec.js の `REFLECT_STAGE`）の入口だけは、3a が渡した検証の裁定を持つ不合格の要素を受け入れる。§4 の 3a の行）・段の出口の不変条件に反した（§5）、
-  のように、同じ段をやり直しても変わらないときは付かない。段の入口の不合格は、その前の段が不合格の要素を持って出られない（§5。3a から 3b へ渡すものだけが例外）ので、
+  のように、同じ段をやり直しても変わらないときは、同じ段の再実行の `next_args` は付かない（輪の収束失敗に続けられる hold があれば、続きの `next_args` が付く。下の「改稿の輪を出た blocked から続ける」）。段の入口の不合格は、その前の段が不合格の要素を持って出られない（§5。3a から 3b へ渡すものだけが例外）ので、
   所有表の外の書き込みである。司令塔は `reason` の要素と `W/verifications.json` を依頼者に示し、W を戻すか S0 からやり直すかを決めてもらう。
 - **段の書き込みは token ごとの取引にする。** script は段に入るたびに token（`prd-spec.js` の `txToken`。`t<段の通し番号>` と、同じ段の再実行の
   `r<回数>`。state から決まり、nonce を含まない。nonce にするとプロンプトが run ごとに変わり、キャッシュが効かない）を決め、台帳を書く役の
@@ -165,7 +165,7 @@ stdout の digest を突き合わせる（flow は `doc_check flow` の `content
   | resolver・flow-framer | `questions --check` | する（問いの形の検査の対象の ID で。読むだけ） |
   | intake | `plan` | する（読むだけ） |
   | 指名された監査役 | `doc`・`tree-digest` | する（読むだけ） |
-  | flow-check（`<段>-coverage`・`<段>-record`） | `coverage` | しない（写しが合わなければ段から `next_args` で止まる） |
+  | flow-check（`<段>-coverage`・`<段>-record`） | `coverage` | する（`--record` を流し直しても台帳は同じ: 同じ round・digest の行は指摘を足し合わせ、同じ token の控えは取り直さない） |
   | 指名された監査役 | `snapshot --save` | しない（監査の基準を書き直し、`--live` は監査役の実行中の値）。段 5・8 から `next_args` で止まる |
 
 - `holds` と `hold_drafts` は、writer に渡したか（`state.settled_written`）で分ける。渡しただけで本文に入ったとは限らず、
@@ -260,7 +260,7 @@ state_hash と同じ `fnv(canonicalText(...))`）が付き、script は写しか
 | `contract --role <役のファイル名> --part <n>` | どの役も（起動の最初。プロンプトが全部の `--part` を挙げる） | 役が読む契約の節（`CONTRACT_SECTIONS`）を契約から逐語で切り出し、`CONTRACT_BUDGET` バイト以下の `n` 番目の断片を出す（断片は節か行の頭で切れ、つなげると全体に戻る。断片が無い `n` は空）。stdout は JSON ではなく節の本文。見出しが 1 つでも無いか、断片が `CONTRACT_PARTS` を超えれば何も出さずに exit 1 |
 | `describe` | どの役も（台帳の名前と欄を確かめるとき） | `LEDGERS` から導出した台帳の名前・ファイル・配列・欄・閉集合と、モードの一覧、指摘の符号を出す。W を読まず何も書かない |
 | `sha --ledger <台帳> [--doc <キー>]` | resolver-verifier（検証を始めるとき）、writer | 台帳の sha256。まだ無い台帳は空の台帳の値 |
-| `questions --ids <RS-…> [--check]` | 司令塔（`needs_answers` で問いを出す前）。`--check` は問いを出した resolver（返る前） | resolutions.json の問いから `questions.md`・`questions.json` を導出する。候補の `flow_refs` が flow.json に無い要素を指すか、`answer` が残っていれば（回答済みの問い）不合格。`--check` は同じ形の検査だけを行って何も書かず、stdout に検査した `ids` と不合格の件数（`findings`）と `bad_ids` と理由（`bad`。stderr にも）を出す |
+| `questions --ids <RS-…> [--check]` | 司令塔（`needs_answers` で問いを出す前）。`--check` は問いを出した resolver（返る前） | resolutions.json の問いから `questions.md`・`questions.json` を導出する（`questions.md` は候補ごとに `follow_up` を「続けて決まること」として出す）。候補の `flow_refs` が flow.json に無い要素を指すか、`answer` が残っているか（回答済みの問い）、`follow_up` が形（`{ issue, settled }` か `{ issue, asked }`、値は空でない文字列）に合わないか、`settled` が候補の `decision_text` と `description` の両方に逐語で無いか、`asked` が同じゲートで聞く別の問いでも決まった resolution でもなければ不合格。`--check` は同じ形の検査だけを行って何も書かず、stdout に検査した `ids` と不合格の件数（`findings`）と `bad_ids` と理由（`bad`。stderr にも）を出す |
 | `answers --file answers/<ゲート>.md --ids <RS-…>` | flow-check（`gates_answered` のゲートを越える前と、回答を当てる段がそのゲートの stdout を持っていないとき（`next_args` で 3a・3a' から始めた run を含む）） | 回答のファイルがあるか（`exists`）と、`<ID>:` で始まる行の無い問い（`missing`）と、候補の `label` 1 つだけではない回答の節の逐語（`free`。`{id, from, to, text}`。label の後に自由欄が続くか label と違う回答。節の切り方は answer_holds と同じ doc_check の `answerSections`（頭は台帳にある ID の行）。空の回答は入らない）を stdout に出す。script は `free` を回答を当てる resolver のプロンプトに写す（prd-spec.js の `answerExcerpt`）。何も書かない |
 | `report [--drafts <RS-…>]` | 司令塔（`report_path` が返ったとき） | resolutions.json の `method`・`answered_by`・`hold`・`upstream_revision` から `report.md` を導出する。`--drafts` に挙げた hold は「本文に未反映」の節に分ける（hold でない ID があれば何も書かない）。run の後なので動いている label は無く、`tmp/<label>/` をすべて消して `checks/report.swept.json` と stdout の `swept` に出す |
 | `formal-model [--doc <キー,…>]` | 司令塔（保存の前） | 仕様書（`specifications/<topic>`）の状態図と状態表から TLA+ 形式モデル（`<Topic>.tla`, `<Topic>.cfg`, `README.md`, `check.test.mjs`）を導出して `W/formal/<topic>/` に書く。stdout の `formal_models[].files` に生成したファイル一覧を出す |

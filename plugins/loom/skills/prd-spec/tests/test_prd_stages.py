@@ -56,8 +56,6 @@ const hash = (text) => {
   return h.toString(16).padStart(8, '0')
 }
 let reviseN = 0
-let unappliedN = 0
-const minusIds = (xs, drop) => xs.filter((x) => !drop.includes(x))
 const nulls = new Set(spec.null_labels || [])
 // long_digests: sha256・digest を実物と同じ 64 字にする（next_args の上限テストで字数を実測に合わせるため）。
 const H = (x) => (spec.long_digests ? String(x).padEnd(64, '0') : x)
@@ -546,8 +544,6 @@ function respond(prompt, label) {
       changed_items: revise ? (spec.writer_changed_seq ? spec.writer_changed_seq[reviseN++] : ((spec.writer_changed_by_unit || {})[unit] || spec.writer_changed || ['PR-X-001'])) : [],
       open_tbd: spec.open_tbd || [],
       new_tbd: revise ? spec.new_tbd_revise || [] : spec.new_tbd || [],
-      // unapplied_seq: パスごとの改稿で当て損ねた指摘（呼ばれた順に取る）。
-      applied_findings: revise ? minusIds(ids(prompt, /r\d+-[a-z]{2}(?:x|c\d+)?-[A-Za-z0-9_.-]+-\d+/g), (spec.unapplied_seq || [])[unappliedN++] || []) : [],
       applied_routes: revise ? ids(prompt, /RT-\d+/g) : [],
       resolutions_sha256: sha,
     }
@@ -606,6 +602,7 @@ let heldTimeout = false
 const findingFiles = []
 const prompts = []
 let auditSchema = null
+let writerSchema = null
 const optsSeen = {}
 let resolverSchema = null
 let attempted = 0
@@ -652,6 +649,7 @@ const stubAgent = async (prompt, opts) => {
   if (opts.label.endsWith(':extra')) releaseExtra()
   if (spec.hold_until_extra === opts.label) heldTimeout = await Promise.race([extraStarted.then(() => false), new Promise((r) => setTimeout(() => r(true), 1500))])
   if (['implementer', 'grounding', 'crossDoc'].includes(opts.label.split(':')[0])) auditSchema = opts.schema
+  if (opts.label.startsWith('writer:')) writerSchema = opts.schema
   if (opts.label.startsWith('resolver:')) resolverSchema = opts.schema
   // tamper_before: その label の agent が動く前に、所有表の外の誰かが flow.json を書き換えたことにする。
   if ((spec.tamper_before || {})[opts.label] !== undefined) {
@@ -721,7 +719,7 @@ try {
 } catch (e) {
   error = String(e && e.message ? e.message : e)
 }
-console.log(JSON.stringify({ result, labels, logs, error, findingFiles, prompts, auditSchema, resolverSchema, disk: { ...onDisk(false), resolutions: rulingRowsOnDisk() }, writerDisk, docs: disk.docs || {}, heldTimeout, opts: optsSeen, attempted, stubErrors, calls, replayed, atReads: atReads() }))
+console.log(JSON.stringify({ result, labels, logs, error, findingFiles, prompts, auditSchema, resolverSchema, writerSchema, disk: { ...onDisk(false), resolutions: rulingRowsOnDisk() }, writerDisk, docs: disk.docs || {}, heldTimeout, opts: optsSeen, attempted, stubErrors, calls, replayed, atReads: atReads() }))
 """
 
 
@@ -1471,7 +1469,7 @@ class Stages(unittest.TestCase):
         # #392: 当て損ねの持ち越し（state.revised.unapplied）は消し、前のパスの指摘はすべて --reread で（項目, 役）を読み直させる。
         findings = {"implementer:r1": [{"id": "r1-im-requirements__x-001"}, {"id": "r1-im-requirements__x-002", "item_id": "PR-X-002"}]}
         auditor = "grounding:r2:requirements/x"
-        stopped = run({"args": args(), "findings": findings, "unapplied_seq": [["r1-im-requirements__x-002"]], "null_labels": [auditor]})["result"]
+        stopped = run({"args": args(), "findings": findings, "null_labels": [auditor]})["result"]
         self.assertEqual((stopped["status"], stopped["next_args"]["from"]), ("blocked", "8"), stopped.get("reason"))
         self.assertNotIn("unapplied", stopped["next_args"]["state"].get("revised") or {})
         again = run({"args": stopped["next_args"], "null_labels": ["resolver:6"]})
@@ -4931,6 +4929,7 @@ class Reframe(unittest.TestCase):
         self.assertIn("台帳にだけある: RS-001 / script にだけある: （なし）", res["reason"])
 
 
+@unittest.skipIf(shutil.which("node") is None, "node が無い環境ではスキップする")
 class PendingQuestionsLedger(unittest.TestCase):
     """回答待ちの問いの正本は台帳（ruling が question で answer の無い resolution）で、pendingQuestions はその写し。段の出口で照合し、
     食い違えばその段からやり直せる blocked にする（resolver の返り値と台帳の書き込みの食い違いで、同じ段をやり直せば直りうる）。"""
@@ -5429,7 +5428,6 @@ class NextArgsBudget(unittest.TestCase):
     # _assert_lean が欄ごとに見る。
     # #392 で 19 → 26: 監査の範囲を台帳（W の .audit.json）が持つので、state の roles_by_item（項目ごとの役）と revised.unapplied が消えた。
     ITEMS_N = 26
-    UNAPPLIED = 7
     # R: 初稿の監査の回。最初のゲートは初稿の前に開くので、g1・g2 の回答の後に書いた初稿の監査が r1 になる。
     R = 1
 
@@ -5475,13 +5473,12 @@ class NextArgsBudget(unittest.TestCase):
         g1 = run({"args": g02["next_args"], **common, "ruled_at": {"3a": ["RS-022"], "6": rs(26, 28)}, "questions_at": {"6": rs(23, 25)}})["result"]
         return g0, g02, g1
 
-    def _stage8(self, entry, n, unapplied):
+    def _stage8(self, entry, n):
         # 段 6 のゲート（g3）の回答を当て、改稿の後の監査役が応答しない。existing は段 5 が settled_written を空にするので、全 resolution を改稿に渡す。
         a = self._args() if entry == "new" else self._args(entry="existing", existing_docs=[{"key": self.DOC, "fixed": False}])
         g1 = self._gates(a, n)[2]
         auditor = f"grounding:r{self.R + 1}:{self.DOC}"
-        ids = [self._writer(k + 1, it)["id"] for k, it in enumerate(self._writer_items(n))][:unapplied]
-        res = run({"args": g1["next_args"], **self._common(n), "ruled_at": {"3a'": self._rs(23, 25)}, "null_labels": [auditor], "unapplied_seq": [ids]})["result"]
+        res = run({"args": g1["next_args"], **self._common(n), "ruled_at": {"3a'": self._rs(23, 25)}, "null_labels": [auditor]})["result"]
         self.assertEqual((res["status"], res["next_args"]["from"]), ("blocked", "8"), res.get("reason"))
         self._assert_lean(res["next_args"]["state"])
         return self._chars(res["next_args"])
@@ -5533,11 +5530,10 @@ class NextArgsBudget(unittest.TestCase):
         self.assertLess(self._chars(res["next_args"]), NEXT_ARGS_MAX_CHARS)
 
     def test_段8で裁定を持って止まったnext_argsも上限に収まる(self):
-        # 改稿が writer の指摘のうち UNAPPLIED 件を当て損ねた形も見る（#392: 当て損ねは state に持ち越さず、段 8 の --reread で読み直す）。
+        # #392: 当て損ねは state に持ち越さず（writer の返り値に当てた指摘の欄も無い）、段 8 の --reread で読み直す。
         for entry in ("new", "existing"):
-            for unapplied in (0, self.UNAPPLIED):
-                with self.subTest(entry=entry, unapplied=unapplied):
-                    self.assertLess(self._stage8(entry, self.ITEMS_N, unapplied), NEXT_ARGS_MAX_CHARS)
+            with self.subTest(entry=entry):
+                self.assertLess(self._stage8(entry, self.ITEMS_N), NEXT_ARGS_MAX_CHARS)
 
     def _stage6(self, entry, n):
         # 2 パス目の監査が decision の指摘を出し、段 6 の resolver が応答しない。段 6 は flow を書く段なので、最悪の tx は tx.flow を持つ。
@@ -5545,9 +5541,8 @@ class NextArgsBudget(unittest.TestCase):
         g1 = self._gates(a, n)[2]
         common = self._common(n)
         decision = [{"id": f"r{self.R + 1}-gr-requirements__cleanup-branches-{k:03d}", "doc": self.DOC, "item_id": self._item(k), "route": "decision"} for k in (1, 2, 3)]
-        ids = [self._writer(k + 1, it)["id"] for k, it in enumerate(self._writer_items(n))][:self.UNAPPLIED]
         res = run({"args": g1["next_args"], **common, "findings": {**common["findings"], f"grounding:r{self.R + 1}": decision}, "ruled_at": {"3a'": self._rs(23, 25)},
-                   "null_labels": ["resolver:6"], "unapplied_seq": [ids]})["result"]
+                   "null_labels": ["resolver:6"]})["result"]
         self.assertEqual((res["status"], res["next_args"]["from"], res["next_args"]["state"]["pass"]), ("blocked", "6", 2), res.get("reason"))
         self._assert_lean(res["next_args"]["state"])
         return self._chars(res["next_args"])
@@ -5556,10 +5551,10 @@ class NextArgsBudget(unittest.TestCase):
         # 境界（ITEMS_N + 1 で超える）は段 8 でだけ測る。tx.flow を持つ段 6 の再実行（2 パス目）が段 8 より大きければ、境界は段 6 が決める。
         for entry in ("new", "existing"):
             with self.subTest(entry=entry):
-                self.assertLessEqual(self._stage6(entry, self.ITEMS_N + 1), self._stage8(entry, self.ITEMS_N + 1, self.UNAPPLIED))
+                self.assertLessEqual(self._stage6(entry, self.ITEMS_N + 1), self._stage8(entry, self.ITEMS_N + 1))
 
     def test_項目がITEMS_Nを超えると段8の最悪の形は上限を超える(self):
-        self.assertGreaterEqual(self._stage8("existing", self.ITEMS_N + 1, self.UNAPPLIED), NEXT_ARGS_MAX_CHARS)
+        self.assertGreaterEqual(self._stage8("existing", self.ITEMS_N + 1), NEXT_ARGS_MAX_CHARS)
 
 
 # 段ごとに、その段を通るシナリオと、その段で最初に起動する agent の label。
@@ -6296,6 +6291,13 @@ class AuditLedger(unittest.TestCase):
             self.assertIn("PR-X-001", nth_prompt(r, label, 0))
         self.assertIn("PR-X-002", nth_prompt(r, "implementer:r2:requirements/x", 0), "読み直す指摘の（項目, 役）")
         self.assertEqual([l for l in labels if l.endswith(":extra")], [])
+
+    def test_writerの返り値は当てた指摘の欄を持たない(self):
+        # #392: 当て損ねは段 8 の台帳と --reread で読み直すので、script は writer の当てた指摘を読まない。読まない欄は返り値に求めない。
+        schema = run({"args": args()})["writerSchema"]
+        self.assertNotIn("applied_findings", schema["properties"])
+        self.assertNotIn("applied_findings", schema["required"])
+        self.assertIn("applied_routes", schema["required"])
 
     def test_checked_itemsの正は指摘のファイルで返り値のスキーマには無い(self):
         # #392 追補 軽微 6: script は返り値の checked_items を使わない（台帳は doc_check がファイルから記録する）。返り値にも求めると正が 2 つになる。

@@ -32,8 +32,8 @@ put に渡す（渡し方は契約の verifications.json の節、返し方は�
   「根拠にしてよい resolution」）で値の決まる論点ではないか（候補ごとに照らして矛盾しない候補が 1 つだけのときを含む）→ 決まるなら `decidable`。上の 3 つは決めすぎを落とすが、これは決めなさすぎを落とす
   （落とさないと、依頼者が既に答えたことを聞き直すか、決まっていることが保持規則として本文に残る）。`decidable` には、決める出典を `source` に
   1 つ書く（形は契約 §resolver-verifier）。出典を書けないなら合格にする（出典の無い `decidable` を script は受け取らず、段を止める）。
-- **依頼者の言葉の当てはめ**（`answered_by`）: `evidence` の回答か依頼文の行が実在し、その文面からこの論点の値が言えるか → 言えなければ `mapping`
-  （別の問いへの答えを、その問いの範囲を超えて当てはめたものも含む）。ほかの候補もその言葉と矛盾しないのに 1 つに決めたものは `value_as_method`。
+- **依頼者の言葉の当てはめ**（`answered_by`）: `evidence` の回答か依頼文の行が実在し、その文面からこの論点の値が 1 つに言えるか → 言えなければ
+  契約 §resolver-verifier の `fail_kind`（`mapping` か `value_as_method`）の定義で種類を選ぶ。
 - **domain assessment**（`about.domain`）: `agent-contracts.md`「決定の台帳」の規則に従う。`value` は `domain_assessment.verdict` と一致する。`required_categories` は `value` と比較せず、
   後段の回答信号から必要カテゴリを独立して評価し、`domain_assessment.required_categories` の中身と照合する。
 - `supersedes` があるときは、覆す理由が `why` と `evidence` から言えるか。
