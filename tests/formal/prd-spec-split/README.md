@@ -150,7 +150,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 | 2 | 未回答の人間判断（`openHuman`、:129）→ `needs_input` | `UserRoutes`（retro の `goal`・`human`）、Env の `cycles#` | 再開できない（`hp` = `none`）。回答の往復はモデルの外 |
 | 3 | 保留中の rework | Env の `RetroNext` の rework 辺 | 差し戻しの再 draft。`cycles` +1 |
 | 4 | 子スキルの停止（`halted_skill`）→ `answer`・`config` → `next` | `Continue`（audit の `limit`・`ni_other`、起動数の上限）、`RulingAnswer`（settle の hold・変換した問いの停止）、`Resume`（settle の問い） | 戻っても `runs`・`cycles`・`auditSteps`・`gates`・版を保つ（`StopReturnKeeps`）。`sc` は `Resume`・`RulingAnswer` だけ +1 |
-| 5 | goal・mode の並び（静的） | `Triage` → `GoalRun` → `Flow0` → `Settle` → `Probe` → `AfterProbe` → `Pose` → `Flow` → `Recount` → `Draft` → audit → retro → `Save` | 検査落ちの再起動は `MaxCheckRework` まで。並びの順は文書の通り（goal を mode の並びの中に置く。decide の goal の再照合 `route:`・`baseline:` はモデルの外） |
+| 5 | goal・mode の並び（静的） | `Triage` → `GoalRun` → `Flow0` → `Settle` → `Probe` → `AfterProbe` → `Pose` → `Flow` → `Recount` → `Draft` → audit → retro → `Save` | 検査落ちの再起動は `MaxCheckRework` まで。前段の順は設計文書では goal → triage（決定 15）だが、モデルは `Triage` → `GoalRun` のままで食い違う（起動数の上界は順序に依らない。S9 で直す）。decide の goal の再照合 `route:`・`baseline:` はモデルの外 |
 | 完了 | `complete`（loom.md:319 の受け取り） | `Save` | `complete` と、検証不能だけの `ni_upper` は進める。後者は一覧を報告に載せる。draft が repo の受け持ちファイルと INDEX に直接書く（implement と同じ） |
 
 再開できない停止（`hp` = `none`）: settle の周の上限、前段の検査落ちの上限、`Pose`・`Recount` の周の上限、表に無い符号、audit の `blocked`（`SKILL.md` の手順 3 で `blocked` は終了）、retro の `goal`・`human`、Env の loom の周の上限。
@@ -213,7 +213,7 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 
 | 項 | 内訳 | 呼び出し点 |
 |---|---|---|
-| 3 + 2`R` | 前段: `triage`・`goal`・初稿の `flow` と、検査落ちの再起動（波ごとに `R` 回） | 前段 3 波（`prd-spec.js`。検査落ちの再起動は `MAX_CHECK_REWORK`） |
+| 3 + 2`R` | 前段: `goal`・`triage`・初稿の `flow` と、検査落ちの再起動（波ごとに `R` 回） | 前段 3 波（`prd-spec.js`。検査落ちの再起動は `MAX_CHECK_REWORK`） |
 | 6 + `Sa` | 初回の通し: `settle` 1、probe 1、`flow` の書き換え 1、再計数の probe 1、`draft` 1、audit `Sa`、retro の probe 1 | `Sa` は文書の「起動数」の表（`Sa` = 29 + 4`K`）。実物の audit の段ごとの数は同表が引く audit-core.mjs |
 | 4`SC` | `settle` の周ごと: `settle`・probe・`flow` の波・再計数の probe。周は draft の前だけで起こる（draft の後は loom の周）。再開（回答・裁定）は周を 1 つ使うだけで、起動数は足さない（`StopReturnKeeps`） | `SC` は子スキルの上限（loom の config から渡す。audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型） |
 | `C` × (`Sa` + 3) | loom の周ごと（retro の差し戻し）: `draft` 1、audit `Sa`、retro の probe 1、前提確認の probe 1。差し戻しは `cycleLimit`（`max_cycles` = 2、`loom-core.mjs:12`・:125-126）に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まる。`L.cycle` は差し戻しごとに +1（`loom-cli.mjs:134`） | retro の前提確認: `retro-cli.mjs:106-113`、`retro-core.mjs:297-310`・358-360 |
@@ -245,6 +245,6 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 ### 限界
 
 - 方針・要求層の指摘への回答の往復と、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）は、モデルに無い。retro が `goal`・`human` へ返して `needs_input` で止まる。
-- goal は `decide` の固定の段でなく mode の並びの先頭にある（設計文書の決定 15）。author の並びは triage → goal で、モデルの `Triage` → `GoalRun` → `Flow0` と一致する。
+- 前段の順は goal → triage（設計文書の決定 15）。モデルは `Triage` → `GoalRun` → `Flow0` のままで食い違うが、前段の各段の起動数は段ごとに閉じており（goal 1、triage・初稿の flow は各 1 + 検査落ちの再起動 `R` 以下）、和は順序に依らない。S9 で直す（設計文書の「S8b で分かったこと」）。
 - `no_progress`、domain 評価の失敗による停止は、周の遷移と独立で、変異を置いていない。`budget` は `BudgetLimit` で上近似している。
 - 変数は Holds 2・Qs 1・Codes 3 の小さい定数。

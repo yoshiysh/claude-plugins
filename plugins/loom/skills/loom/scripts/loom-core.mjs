@@ -203,6 +203,7 @@ export function totalAgents(snap) {
   const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
   const others = [
     snap.goalStatus,
+    snap.triageStatus,
     snap.designStatus,
     snap.testStatus,
     snap.implementStatus,
@@ -216,6 +217,7 @@ export function totalAgents(snap) {
 }
 
 // 子スキルの停止状態（complete 以外で止まっているスキル）を列挙する。
+// triage は起動数だけを合計に数え、停止は伝えない（triage を呼ぶ mode がまだ無い）。
 const CHILD_LIST = [
   ['goal', (s) => s.goalStatus, 'out/goal/status.json'],
   ['design', (s) => s.designStatus, 'out/design/status.json'],
