@@ -14,7 +14,7 @@
 \*   2. 未回答の人間判断 -> stop needs_input    = phase = needs_input で、hp が none（再開できない停止）。UserRoutes（retro の goal・human）、cycles#（Env の rework の上限）
 \*   3. 保留中の rework                         = Env の RetroNext の rework 辺（差し戻しの再 draft）
 \*   4. 子スキルの停止 -> stop + halted_skill   = needs_input / limit。止まった子の answer・config の後に Continue / RulingAnswer で同じ run に戻る
-\*   5. mode の並び（先頭が goal。author は triage → goal）（静的） = Triage 以下の遷移の phase の連鎖
+\*   5. goal の段と mode の並び（設計は goal → triage。モデルは Triage → GoalRun のままで、S9 で直す。起動数の上界は順序に依らない）（静的） = Triage 以下の遷移の phase の連鎖
 \* 停止中（phase = needs_input）は、並びの遷移が全て無効（phase の条件）。戻れるのは Continue・RulingAnswer だけで、数えた値は持ち越す。
 \*
 \* 設計の遷移と、設計文書の呼び出し点との対応:

@@ -97,6 +97,7 @@ function readSnapshot(stateDir, L) {
   return {
     goal: readContract(stateDir, KIND.GOAL),
     goalStatus: readContract(stateDir, KIND.GOAL_STATUS),
+    triageStatus: readContract(stateDir, KIND.TRIAGE_STATUS),
     design: readContract(stateDir, KIND.DESIGN),
     designStatus: readContract(stateDir, KIND.DESIGN_STATUS),
     testStatus: readContract(stateDir, KIND.TEST_STATUS),
