@@ -49,16 +49,16 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 
 ## 環境モデル（Env.tla）の写し元
 
-各遷移は実コードの条件を写す。`plugins/loom/skills/...` の相対で示す。
+各遷移は実コードの条件を写す。`plugins/loom/skills/...` の相対で示す。`audit/` は行番号でなく関数名と止まる理由で引く（`decide` は `audit/scripts/audit-core.mjs` の段の決定）。
 
 | 遷移・定義 | 写し元（file:line） | 内容 |
 |---|---|---|
-| `AuditNext` 段 | `audit/scripts/audit-core.mjs:1049`（plan。`--lenses` でも起動する。1010、`audit-cli.mjs:238,257-259`。計画役の落ちは試行の上限で止まる。S8 から、計画が既にある再計画では `--lenses` があっても `decide` の `attempts:plan` で止まる）、`1053`（unit_verify）、`1061`（全文レビュー）、`1064`（file）、`1068`（probe。alias と global は別起動、`817`） | 1 段 = Workflow 1 回。`auditSteps < MaxAuditSteps`（= `MaxAuditCycles × StagesPerCycle`）の間。起動を止める門は無い |
-| `AuditNext` limit | 同 `:1031`（周の上限。`DEFAULT_CONFIG.max_cycles` は `:19`、周は `:1001-1004`）、`:1032`（起動数 `max_agents_total` の上限） | いつでも起こりうる（上近似）。`auditOut = "limit"`、loom は止まって返す（needs_input） |
-| `AuditNext` blocked | 同 `:1030`（失敗の連続）、`:1058`（対象 0 件）、`:1065`（読みを受け付けた単位が無い）。対象の読み込みは `audit/scripts/audit-cli.mjs:141-160`（`currentAssets`、無いファイルは missing） | `auditOut = "blocked"` |
-| `AuditNext` ni_other | 同 `:1037`（対象に受け持てる部分が無い）、`:1041`（計画の欠陥）、`:1044,1047`（試行の上限。S8 から、計画の試行の上限は `--lenses` の再計画でも効く。行番号は S8 の前の版）、`:1052`（計画役の質問） | 上の層以外の needs_input。loom は進めず止まる（`docs/design/loom.md` の受け取りの表、311-340） |
-| `AuditNext` complete | 同 `:1083`。到達の条件は `:1070-1080` の裏（上の層の確定指摘・群・検証不能があれば 1080 で止まる） | 確定指摘は下流の層（方式設計・詳細設計・実装）だけ。出来事 `<<f, 周>>` として集め（再監査で同じ欠陥が出れば別の出来事）、`audited` に `treeDigest` を入れ、retro へ |
-| `AuditNext` ni_upper | 同 `:1070-1080` | 上の層（方針・要求）の確定指摘、または検証不能。loom は先へ進める（同上の表）。`audited` に入れ retro へ |
+| `AuditNext` 段 | `audit/scripts/audit-core.mjs` の `decide` の `step`: plan（`--lenses` でも起動する。`planWanted`、`audit-cli.mjs` の `advance` の `plan_skipped`。計画役の落ちは試行の上限で止まる。S8 から、計画が既にある再計画では `--lenses` があっても `decide` の `attempts:plan` で止まる）、unit_verify、全文レビュー、file、probe（alias と global は別起動、`buildProbeQuery`） | 1 段 = Workflow 1 回。`auditSteps < MaxAuditSteps`（= `MaxAuditCycles × StagesPerCycle`）の間。起動を止める門は無い |
+| `AuditNext` limit | 同 `decide` の「周の上限」（`DEFAULT_CONFIG.max_cycles`、周は `L.cycle - L.round_start`）、「起動数の上限」（`max_agents_total`） | いつでも起こりうる（上近似）。`auditOut = "limit"`、loom は止まって返す（needs_input） |
+| `AuditNext` blocked | 同 `decide` の「進みの無い呼び出しが続いた」（失敗の連続）、「検査対象の単位が 0 件」、「読みを受け付けた単位が 1 つも無い」。対象の読み込みは `audit/scripts/audit-cli.mjs` の `currentAssets`（無いファイルは missing） | `auditOut = "blocked"` |
+| `AuditNext` ni_other | 同 `decide` の「対象に受け持てる単位が無い目標の部分がある」、「計画の欠陥が巡で消えなかった」、試行の上限（`attempts:plan`・`attempts:unit_verify`。S8 から、計画の試行の上限は `--lenses` の再計画でも効く）、「計画役が利用者への質問を出した」 | 上の層以外の needs_input。loom は進めず止まる（`docs/design/loom.md` の受け取りの表、311-340） |
+| `AuditNext` complete | 同 `decide` の `complete`。到達の条件は直前の「上の層（方針・要求）の指摘・群、または検証不能の指摘への判断が要る」の裏 | 確定指摘は下流の層（方式設計・詳細設計・実装）だけ。出来事 `<<f, 周>>` として集め（再監査で同じ欠陥が出れば別の出来事）、`audited` に `treeDigest` を入れ、retro へ |
+| `AuditNext` ni_upper | 同 `decide` の「上の層（方針・要求）の指摘・群、または検証不能の指摘への判断が要る」 | 上の層（方針・要求）の確定指摘、または検証不能。loom は先へ進める（同上の表）。`audited` に入れ retro へ |
 | `RetroNext`（収集） | `retro/scripts/retro-core.mjs:71-78`（`findings.confirmed` を `LAYER_MAP` で写して収集） | 出来事の id は周を含む（`:72` の `c${data.cycle}`）。`collected` は確定指摘のみ。検証不能は入らない |
 | `RetroNext`（complete） | `retro/scripts/retro-cli.mjs:98-102` | 未処理の出来事が無ければ先へ（`save`） |
 | `RetroNext`（probe） | `retro-cli.mjs:119-130`（未 probe の出来事すべてに `buildRetroQuery`）、`retro-core.mjs:136-139`（`dueEvents`）、`343-345` 付近のルート決定の前提 | `probed` に全部入れて Workflow 1 回。前に行き先は決めない（`RetroProbedBeforeRoute`） |

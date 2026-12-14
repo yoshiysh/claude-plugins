@@ -11,7 +11,7 @@ import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, usableLayers,
+  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -531,7 +531,7 @@ function cmdClaim(o) {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
             obligations: obligations(L), hints: activeHints, context,
-            ...(L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {}),
+            ...rulesFor(L),
             result_path: H.resultPath(P.call_id, w.id, id),
           }
         })
@@ -571,7 +571,7 @@ function cmdQuery(o) {
             criteria: L.goal.criteria.map((x) => ({ id: x.id, text: x.text })),
             constraints: L.goal.constraints.map((x) => ({ id: x.id, text: x.text })),
             units,
-            ...(L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {}),
+            ...rulesFor(L),
           },
         }
       }

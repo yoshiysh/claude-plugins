@@ -221,6 +221,8 @@ export function lensRulesProblems(rules) {
 }
 // 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
 export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : AUDIT_LAYERS)
+// 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
+export const rulesFor = (L) => (L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {})
 const goalOf = (goalContract) => ({
   version: goalContract.version,
   text: goalContract.text,
@@ -623,12 +625,12 @@ export const sampled = (f) => f.severity === 'HIGH' || parseInt(sha(f.id).slice(
 export const fileFacts = (L) => L.facts.filter((f) => f.origin === 'file' && (() => { const a = L.assets[f.unit]; return a && !a.context && a.read && a.read.id === f.read })())
 export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filter(([, a]) => isTarget(a)).map(([id, a]) => [id, a.read ? a.read.id : null]).sort())).slice(0, 16)
 
-// audit が所有する probe への判定手引きの文。層は台帳の束の規則（lens_rules）から組み、規則の文を層の付け方として足す。
+// audit が所有する probe への判定手引きの文。層は台帳の束の規則（lens_rules）から組み、規則の文を束の共通の規則として足す。
 const SEV_LIST = C.SEVERITIES.join('・')
 const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
 export function probeGuides(L) {
   const layerList = usableLayers(L).join('・')
-  const rulesText = L.lens_rules ? ` layer の付け方: ${L.lens_rules.text}` : ''
+  const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
   const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}`
   return {
     alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
@@ -803,7 +805,7 @@ function deriveFindings(L, facts, intents) {
   }
   const strip = ({ outside_layers, ...x }) => x
   const pushConfirmed = (x, f) => (x.obligation && x.layer && !onlyContext(f) ? out.push(strip(x)) : refs.push(ref(x, refReason(x, f))))
-  const pushUnverif = (x, f) => (onlyContext(f) ? refs.push(ref(x, '参照のみ')) : out.push(strip(x)))
+  const pushUnverif = (x, f) => (onlyContext(f) || (!x.layer && x.outside_layers.out.length) ? refs.push(ref(x, refReason(x, f))) : out.push(strip(x)))
 
   for (const it of intents) {
     if (it.kind !== K_FINDING || !it.judgment) continue

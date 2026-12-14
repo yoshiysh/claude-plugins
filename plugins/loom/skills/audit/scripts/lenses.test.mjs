@@ -15,7 +15,7 @@ const OUTSIDE = AUDIT_LAYERS.filter((l) => !DOC_RULE_LAYERS.includes(l))
 const QUOTE = 'エラー時に終了状態 2 を返す。'
 
 const readDocLenses = () => {
-  assert.ok(existsSync(DOC_LENSES), `doc-lenses.json が無い（未実装）: ${DOC_LENSES}`)
+  assert.ok(existsSync(DOC_LENSES), `doc-lenses.json が存在しない: ${DOC_LENSES}`)
   return JSON.parse(readFileSync(DOC_LENSES, 'utf8'))
 }
 const lensesFile = (s, data, name = 'lenses.json') => putFile(s.d, name, JSON.stringify(data))
@@ -27,13 +27,13 @@ function setupWith(t, data, opts = {}) {
   const pre = setup(t, { init: false })
   const f = lensesFile(pre, data)
   const s = setup(t, { ...opts, args: [...(opts.args || []), '--lenses', f] })
-  assert.equal(s.r.code, 0, `新しい形の --lenses を init が受けない（未実装）: ${JSON.stringify(s.r)}`)
+  assert.equal(s.r.code, 0, `新しい形の --lenses を init が受けなかった: ${JSON.stringify(s.r)}`)
   return s
 }
 function setupDoc(t, opts = {}) {
   readDocLenses()
   const s = setup(t, { ...opts, args: [...(opts.args || []), '--lenses', DOC_LENSES] })
-  assert.equal(s.r.code, 0, `doc-lenses.json を init が受けない（新しい形が未実装）: ${JSON.stringify(s.r)}`)
+  assert.equal(s.r.code, 0, `doc-lenses.json を init が受けなかった: ${JSON.stringify(s.r)}`)
   return s
 }
 
@@ -72,11 +72,11 @@ test('--lenses の旧い形（観点の配列だけ）は init も reframe も�
   const pre = setup(t, { init: false })
   const f = lensesFile(pre, [{ id: 'U1', name: '利用者の観点', procedure: '本文を読む' }])
   const r = setup(t, { args: ['--lenses', f] }).r
-  assert.equal(r.code, 2, `旧い形が通った（未実装）: ${JSON.stringify(r)}`)
+  assert.equal(r.code, 2, `旧い形（配列だけ）が init で拒まれなかった: ${JSON.stringify(r)}`)
 
   const s = setup(t)
   const rf = cli('reframe', '--state', s.state, '--phase', 'p2', '--repo', s.repo, '--target', s.targetPaths[0], '--lenses', f)
-  assert.equal(rf.code, 2, `reframe が旧い形を通した（未実装）: ${JSON.stringify(rf)}`)
+  assert.equal(rf.code, 2, `旧い形（配列だけ）が reframe で拒まれなかった: ${JSON.stringify(rf)}`)
 })
 
 const SHAPES = [
@@ -316,6 +316,22 @@ for (const c of OUT_OF_LAYER) {
   })
 }
 
+test(`使える layer: confirm が unverifiable でも、使える層の外の指摘は検証不能にせず参照に「${OUTSIDE_REASON}」で出す`, async (t) => {
+  const { s, importWith } = await staticProbe(t, INLINE)
+  const imp = importWith({
+    finding: { layer: '実装' },
+    goal: () => ({ verdict: 'gap', support: [], confirm: { verdict: 'unverifiable', quote: QUOTE, reason: '確かめられない' }, added_findings: [{ claim: '方式の抜けがある', quote: QUOTE, obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }], layer: '方式設計' }] }),
+  })
+  assert.equal(imp.code, 0, JSON.stringify(imp))
+  const n = cli('next', '--state', s.state)
+  assert.notEqual(n.code, 2, JSON.stringify(n))
+  const st = statusOfDoc(s)
+  assert.ok(!st.findings.unverifiable.some((f) => f.claim.includes('方式の抜け')), '使える層の外の指摘が検証不能に入った')
+  const ref = st.references.find((x) => x.claim.includes('方式の抜け'))
+  assert.ok(ref, `参照に出ない: ${JSON.stringify(st.references)}`)
+  assert.ok(String(ref.reason).includes(OUTSIDE_REASON), ref.reason)
+})
+
 test('使える layer: probe の群の layer が使える層の外なら、答えは取り込むが群は取り込まず出来事に残し、complete まで進む', async (t) => {
   const s = setupWith(t, INLINE, { phase: 'doc' })
   const r = await s.drive({ file: ({ task }) => fileFinding(task, '実装') }, { maxSteps: 6, onProbe: () => null })
@@ -332,7 +348,7 @@ test('使える layer: probe の群の layer が使える層の外なら、答�
   assert.equal(n.stop && n.stop.stop, 'complete', JSON.stringify(n.stop || n.probe))
 })
 
-test('使える layer: rules の無い run で、判定の layer が自由文でも取り込みは落ちない（S8 の前と同じ）', async (t) => {
+test('使える layer: rules の無い run で、判定の layer が自由文でも取り込みは落ちない', async (t) => {
   const { s, importWith } = await staticProbe(t, null)
   const imp = importWith({ finding: { layer: 'なにかの層' } })
   assert.equal(imp.code, 0, JSON.stringify(imp))
@@ -344,8 +360,8 @@ test('使える layer: rules の無い run で、判定の layer が自由文で
 })
 
 // ---------------- 前提 20: --lenses で unit_verify の欠陥のあと計画役が落ち続ける ----------------
-// 現物（S8 の前）: needPlan が偽なので試行の上限（core の decide の attempts:plan）が効かず、L.plan があるので plan_skipped も立たない。
-// 落ちた担当は 1 呼び出しの中で次の波として起こし直され、計画役の返り値はあるので fail_streak も進まない。止めるのは max_agents_total だけ。
+// 再計画（計画が既にある）では、needPlan が偽でも計画の落ちが試行の上限（decide の attempts:plan）に達したら止める。
+// 止めないと、落ちた担当が 1 呼び出しの中で起こし直され、計画役の返り値はあるので fail_streak も進まず、max_agents_total まで起動し続ける。
 const plannerCount = (st) => (st.metrics.role_agents.find((r) => r.role === 'planner') || { count: 0 }).count
 const verifyNoOnce = () => {
   let n = 0
@@ -464,7 +480,7 @@ for (const c of DOC_KEYWORDS) {
   })
 }
 
-// ---------------- 指摘が自分の層を持つなら、その層だけで決める（3 回目の決定） ----------------
+// ---------------- 指摘が自分の層を持つなら、その層だけで決める ----------------
 test('doc-lenses の run: goal の判定の層が 要求 でも、足された指摘の層が 方式設計 なら確定せず参照に「使える層の外」で出し、上の層の needs_input にしない', async (t) => {
   const s = setupDoc(t, { phase: 'doc' })
   const added = { claim: '方式の抜けがある', quote: QUOTE, layer: '方式設計', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }] }
