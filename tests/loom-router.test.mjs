@@ -646,6 +646,60 @@ test('totalAgents の audit 累積重複防止・残り起動数の子スキル�
   assert.equal(b.output.cause, 'goal_changed')
 })
 
+// triage の起動数（S8b、#362）。triage は author の前段で、起動数を max_agents_total の合計へ数える。停止の伝播は持たない（S9）。
+function triageStatus(extra = {}) {
+  return baseStatus({
+    units: [], covers: [], plan_sha256: null, fixed_sha: [], entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0,
+    ...extra,
+  })
+}
+
+test('triage の起動数も全体の合計に数え、limit 停止と子へ渡す残りに効く', (t) => {
+  // 1. 合計は子スキルの起動数の和に triage を含める
+  assert.equal(
+    totalAgents({ goalStatus: baseStatus({ agents_total: 2 }), triageStatus: triageStatus({ agents_total: 3 }) }),
+    5,
+    'goal(2) + triage(3) = 5',
+  )
+
+  // 2. 合計が上限以上なら limit。triage を数えなければ goal(2) < 上限(5) で次の段へ進んでしまう
+  const env = setupEnv(t)
+  assert.equal(run(['init', '--state', env.state, '--mode', 'create', '--repo', env.repo, '--request', env.request, '--goal', env.goal, '--max-agents-total', '5']).code, 0)
+  writeChildContract(env.state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(env.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 2 }))
+  writeChildContract(env.state, 'triage', 'status.json', triageStatus({ agents_total: 3 }))
+  const lim = run(['next', '--state', env.state])
+  assert.equal(lim.output.stop, 'limit')
+  assert.equal(lim.output.agents_total, 5, 'goal(2) + triage(3) = 5 >= 上限 5')
+
+  // 3. 上限未満なら、子へ渡す残りが triage の分だけ減る
+  const env2 = setupEnv(t)
+  run(['init', '--state', env2.state, '--mode', 'review', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal, '--target', env2.target, '--max-agents-total', '15'])
+  writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 3 }))
+  writeChildContract(env2.state, 'triage', 'status.json', triageStatus({ agents_total: 4 }))
+  const n = run(['next', '--state', env2.state])
+  assert.equal(n.output.skill, 'audit')
+  assert.equal(n.output.max_agents_total, 8, 'auditUsed(0) + remaining(15 - goal(3) - triage(4)) = 8')
+})
+
+test('triage が complete 以外で止まっていても loom は停止を返さず、起動数だけ数える（停止の伝播は S9）', (t) => {
+  const { state, repo, request, goal, target } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target, '--max-agents-total', '15'])
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 3 }))
+  writeChildContract(state, 'triage', 'status.json', triageStatus({
+    agents_total: 4,
+    stopped: { stop: 'needs_input', reasons: ['論点の仕分けに入力が要る'] },
+    questions: [{ id: 'O-T1', text: '文書の分け方を確認', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
+  }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.stop, undefined, 'triage の needs_input を loom の停止として返さない')
+  assert.equal(n.output.halted_skill, undefined)
+  assert.equal(n.output.skill, 'audit')
+  assert.equal(n.output.max_agents_total, 8, 'auditUsed(0) + remaining(15 - goal(3) - triage(4)) = 8。止まっていても起動数は数える')
+})
+
 test('旧 Loom 実行の再開時は後段より先に Goal の Lean 照合を要求する', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])

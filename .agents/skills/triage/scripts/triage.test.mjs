@@ -408,6 +408,125 @@ test('CLI ingest: 結果の形の誤り（JSON でない・decisions の欠け�
   assert.equal(readContract(state, KIND.TRIAGE_STATUS).check_rework, 0, '形の誤りは検査落ちの回数に数えない')
 })
 
+// agents_total は loom の max_agents_total の合計に入る（loom-core.mjs の totalAgents）。数えるのは intake の起動 1 つにつき 1 回。
+// next が intake の手を返すと起動の印を控え、印があるときの ingest だけが +1 して印を消す（拒否・検査落ち・complete のどれでも同じ）。
+// 拒否のあと next を呼ばずに直した結果を流し直しても、intake は起動し直していないので数えない。
+const next = (state) => run('next', '--state', state)
+const totalOf = (state) => readContract(state, KIND.TRIAGE_STATUS).agents_total
+// 印のファイルは triage の own 領域（next が返す result と同じ置き場）の launch-open。
+const launchOf = (nextOut) => path.join(path.dirname(nextOut.result), 'launch-open')
+
+test('CLI ingest: agents_total は next で開いた intake の起動を ingest が 1 つずつ数える（印が無い ingest・止まった後の ingest は数えない）', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  assert.equal(totalOf(state), 0, 'init 直後は intake を起動していないので 0')
+
+  const noDecisions = goodPlan()
+  delete noDecisions.decisions
+  assert.equal(next(state).json.step, 'intake')
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, noDecisions, 1)).code, 2, '形の誤りは拒否（終了コード 2）のまま')
+  assert.equal(totalOf(state), 1, '0 + next で開いた起動 1 つの ingest（形の誤りで拒否）= 1')
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).check_rework, 0, '形の誤りは検査落ちの回数に数えない（agents_total だけ増える）')
+
+  const bad = goodPlan()
+  bad.plan.units = []
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 2)).code, 0)
+  assert.equal(totalOf(state), 1, '1 + 印の無い ingest（next を呼ばず直して流し直し）0 = 1。intake を起動し直していない')
+
+  next(state)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 3)).code, 0)
+  assert.equal(totalOf(state), 2, '1 + next で開いた起動 1 つの ingest（検査落ち）= 2')
+
+  next(state)
+  next(state)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan(), 4)).json.stop, 'complete')
+  assert.equal(totalOf(state), 3, '2 + 印は 1 つのまま（next を 2 回呼んでも 1 つ）の ingest（complete）= 3')
+
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan(), 5)).code, 2, 'complete で止まっているので拒む')
+  assert.equal(totalOf(state), 3, '止まっていて拒んだ ingest は数えないので 3 のまま')
+})
+
+test('CLI ingest: 読めない JSON・無いファイルの拒否も、next で開いた起動なら 1 つ数える。同じ起動の流し直しは数えない', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const notJson = path.join(root, 'bad.json')
+  writeFileSync(notJson, '{')
+
+  next(state)
+  assert.equal(run('ingest', '--state', state, '--result', notJson).code, 2)
+  assert.equal(totalOf(state), 1, '0 + next で開いた起動 1 つの ingest（読めない JSON で拒否）= 1')
+
+  next(state)
+  assert.equal(run('ingest', '--state', state, '--result', path.join(root, 'missing.json')).code, 2)
+  assert.equal(totalOf(state), 2, '1 + next で開いた起動 1 つの ingest（ファイルが無くて拒否）= 2')
+
+  assert.equal(run('ingest', '--state', state, '--result', notJson).code, 2)
+  assert.equal(totalOf(state), 2, '2 + 印の無い ingest 0 = 2')
+})
+
+test(`CLI ingest: 検査落ちが ${MAX_CHECK_REWORK} 回を超えて needs_input で止まった後は、next が印を立てず、ingest は拒んで数えない`, (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const bad = goodPlan()
+  bad.plan.units = []
+  let launch = null
+  for (let i = 1; i <= MAX_CHECK_REWORK + 1; i++) {
+    const n = next(state).json
+    assert.equal(n.step, 'intake')
+    launch = launchOf(n)
+    assert.ok(existsSync(launch), `intake の手を返した next は印（${launch}）を立てる`)
+    assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, i)).code, 0)
+    assert.ok(!existsSync(launch), '数えた ingest は印を消す')
+  }
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).stopped.cause, 'check_rework')
+  assert.equal(totalOf(state), MAX_CHECK_REWORK + 1, `next と検査落ちの ingest を ${MAX_CHECK_REWORK + 1} 回（上限 ${MAX_CHECK_REWORK} を超えた回を含む）= ${MAX_CHECK_REWORK + 1}`)
+
+  assert.equal(next(state).json.step, null, '止まっているので next は手を返さない')
+  assert.ok(!existsSync(launch), '止まった triage の next は印のファイルを作らない')
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan(), 9)).code, 2, '止まっているので拒む')
+  assert.equal(totalOf(state), MAX_CHECK_REWORK + 1, '止まった triage の next は印を立てず、ingest も数えないので増えない')
+})
+
+test('CLI init: やり直しは agents_total を引き継ぎ（0 に戻さない）、開いた起動の印だけを消す。init の前の ingest は拒んで何も書かない', (t) => {
+  const { root, state, request } = setup(t)
+  const bad = goodPlan()
+  bad.plan.units = []
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 1)).code, 2, 'init が無いので拒む')
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS), null)
+
+  run('init', '--state', state, '--request', request)
+  next(state)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 2)).code, 0)
+  assert.equal(totalOf(state), 1, '0 + next で開いた起動 1 つの ingest = 1')
+
+  next(state)
+  assert.equal(run('init', '--state', state, '--request', request).code, 0)
+  assert.equal(totalOf(state), 1, 'init のやり直しは前の agents_total 1 を引き継ぐ')
+  assert.equal(readContract(state, KIND.TRIAGE_STATUS).check_rework, 0, 'ほかの欄は取り直す')
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, bad, 3)).code, 0)
+  assert.equal(totalOf(state), 1, '1 + init が印を消したので next 無しの ingest 0 = 1')
+})
+
+test('CLI init: 壊れた前の status では拒否（終了コード 2）し、input・印・status のどれも書き換えない', (t) => {
+  const { root, state, request } = setup(t)
+  run('init', '--state', state, '--request', request)
+  const n = next(state).json
+  const launch = launchOf(n)
+  const inputFile = path.join(path.dirname(n.result), 'input.json')
+  const statusFile = path.join(state, 'out', 'triage', 'status.json')
+  const inputBefore = readFileSync(inputFile, 'utf8')
+  assert.ok(existsSync(launch), 'next が印を立てた')
+  const broken = '{"schema":1,"broken":true}'
+  writeFileSync(statusFile, broken)
+
+  const other = path.join(root, 'other-request.md')
+  writeFileSync(other, '別の依頼文。\n')
+  assert.equal(run('init', '--state', state, '--request', other).code, 2, '前の status が読めないので init は拒否')
+  assert.equal(readFileSync(inputFile, 'utf8'), inputBefore, 'input.json は前の依頼文のまま（拒否の前に書き換えない）')
+  assert.ok(existsSync(launch), '印は残る（拒否の前に消さない）')
+  assert.equal(readFileSync(statusFile, 'utf8'), broken, 'status は壊したときのまま')
+})
+
 test('CLI ingest: 既存の固定の文書が単位に入る・既存文書が単位に入らない plan は検査落ちとして数える', (t) => {
   const { root, state, request } = setup(t)
   const fixed = path.join(root, 'fixed.md')
