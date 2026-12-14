@@ -9,9 +9,9 @@ import {
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
-  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensesFor, lensSetVersion,
-  locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, refresh, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses,
+  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensRulesProblems, lensesFor,
+  locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
+  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -107,11 +107,20 @@ function rolesOf(o) {
   return out
 }
 
+// --lenses の束: { lenses: [{ id, name, procedure }], rules?: { layers, text } }。
 function lensesOf(file) {
-  if (file === undefined) return []
-  let arr
-  try { arr = JSON.parse(read(file)) } catch (e) { throw fail(`--lenses を JSON として読めない: ${file}（${e.message}）`) }
-  if (!Array.isArray(arr)) throw fail('--lenses は観点の配列 [{ id, name, procedure }]')
+  if (file === undefined) return { lenses: [], rules: null }
+  let data
+  try { data = JSON.parse(read(file)) } catch (e) { throw fail(`--lenses を JSON として読めない: ${file}（${e.message}）`) }
+  const SHAPE = '--lenses は { lenses: [{ id, name, procedure }], rules?: { layers, text } }'
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(`${SHAPE}（観点の配列だけの形は受けない）`)
+  const extra = Object.keys(data).filter((k) => !['lenses', 'rules'].includes(k))
+  if (extra.length) throw fail(`${SHAPE}。知らない欄: ${extra.join('・')}`)
+  const arr = data.lenses
+  if (!Array.isArray(arr)) throw fail(`${SHAPE}。lenses が配列でない`)
+  const rules = data.rules === undefined ? null : data.rules
+  const rp = rules === null && data.rules !== undefined ? ['rules が { layers, text } の object でない'] : lensRulesProblems(rules)
+  if (rp.length) throw fail(`--lenses の rules が不正: ${rp.join(' / ')}`)
   for (const l of arr) {
     if (!l || typeof l !== 'object' || !C.isStr(l.id) || !C.isStr(l.name)) throw fail('--lenses の要素に id か name が無い')
     if ('seeds' in l) throw fail(`観点 ${l.id} は seeds を持てない（原則の種は計画役が principle で読んだ上で計画に載せる）`)
@@ -119,7 +128,7 @@ function lensesOf(file) {
       throw fail(`観点 ${l.id} の procedure が不正`)
     }
   }
-  return arr
+  return { lenses: arr, rules }
 }
 
 function seedsOf(file) {
@@ -174,14 +183,14 @@ function cmdInit(o) {
   const contexts = resolveFiles(o.context, repo)
   const phase = checkPhaseLabel(o.phase)
   const link = checkLinkRe(o.link)
-  const lenses = lensesOf(o.lenses)
+  const { lenses, rules } = lensesOf(o.lenses)
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
   const config = {
     max_cycles: o['max-cycles'] !== undefined ? posInt(o['max-cycles'], 'max-cycles') : DEFAULT_CONFIG.max_cycles,
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const L = newLedger({ goalContract, targets, contexts, repo, lenses, roles, seeds, config, phase, link })
+  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link })
   const H = ledgerOf(o)
   H.withLock(() => {
     const { units } = currentAssets(H, L)
@@ -203,7 +212,7 @@ function cmdReframe(o) {
   const phase = checkPhaseLabel(need(o, 'phase'))
   const link = checkLinkRe(o.link)
   if (!o.target || !o.target.length) throw fail('--target が 1 つ以上要る')
-  const lenses = o.lenses !== undefined ? lensesOf(o.lenses) : undefined
+  const bundle = o.lenses !== undefined ? lensesOf(o.lenses) : undefined
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
@@ -211,9 +220,11 @@ function cmdReframe(o) {
     if (!existsSync(repo)) throw fail(`--repo が存在しない: ${repo}`, { stop: 'blocked', cause: 'input', missing: [repo] })
     const targets = resolveFiles(o.target, repo)
     const contexts = resolveFiles(o.context, repo)
-    const nextUserLenses = lenses !== undefined ? lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
-    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, link: L.link })
-    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, link })
+    // --lenses を省けば観点も規則も保つ。
+    const nextUserLenses = bundle ? bundle.lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
+    const nextRules = bundle ? bundle.rules : L.lens_rules
+    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link })
+    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: nextRules, link })
     const kept = L.phase === phase && prevSig === nextSig
     if (kept) {
       L.repo = repo
@@ -221,7 +232,7 @@ function cmdReframe(o) {
       L.contexts = contexts
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
     } else {
-      startPhase(L, { goalContract, targets, contexts, repo, lenses, phase, link })
+      startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link })
     }
     const { units } = currentAssets(H, L)
     refresh(L, units)
@@ -243,7 +254,9 @@ function stageRows(L, step, inCallRows = 0) {
   if (step === FULL_REVIEW) return { rows: budgetLeft >= 1 ? [mk('W1', 'full_reviewer', FULL_REVIEW)] : [], bundles: null }
   if (step === 'file') {
     const todo = todoUnits(L)
-    const max = lineOf(L.roles, READER_ROLES)
+    // 担当は context も読むので、詰める大きさは context の合計を引いた残り。残りが単位 1 つに満たなくても packUnitsTo が 1 単位ずつ詰める。
+    const ctxBytes = contextUnits(L).reduce((n, a) => n + (a.bytes || 0), 0)
+    const max = Math.max(0, lineOf(L.roles, READER_ROLES) - ctxBytes)
     const packs = packUnitsTo(todo, (id) => (L.assets[id] ? L.assets[id].bytes : 0), max)
     const cap = Math.min(C.LIMITS.maxAgents, budgetLeft, packs.length)
     const chosen = packs.slice(0, cap)
@@ -511,12 +524,14 @@ function cmdClaim(o) {
         }
         P.taken[w.id] = todo
         P.claims += 1
+        const context = contextUnits(L).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end }))
         const tasks = todo.map((id) => {
           const a = L.assets[id]
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
-            obligations: obligations(L), hints: activeHints,
+            obligations: obligations(L), hints: activeHints, context,
+            ...rulesFor(L),
             result_path: H.resultPath(P.call_id, w.id, id),
           }
         })
@@ -556,6 +571,7 @@ function cmdQuery(o) {
             criteria: L.goal.criteria.map((x) => ({ id: x.id, text: x.text })),
             constraints: L.goal.constraints.map((x) => ({ id: x.id, text: x.text })),
             units,
+            ...rulesFor(L),
           },
         }
       }
@@ -620,7 +636,7 @@ function fullReviewProblems(L, rep, H) {
   C.arr(rep.findings).forEach((f, i) => {
     const w = `findings[${i}]`
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
-    p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true }))
+    p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true, layers: usableLayers(L) }))
     p.push(...locationProblems(f.locations, w, allowed, textOf))
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
@@ -672,7 +688,7 @@ function cmdSubmit(o) {
       if (P.step === 'file') {
         const a = L.assets[taskId]
         const text = snapText(H, a)
-        const ps = checkFileResult(result, { unitText: text, lenses: lensesFor(L), obligationIds: obligations(L).map((x) => x.id) })
+        const ps = checkFileResult(result, { unitText: text, lenses: lensesFor(L), obligationIds: obligations(L).map((x) => x.id), layers: usableLayers(L) })
         if (ps.length) {
           return reject(ps, () => {
             a.attempts = (a.attempts || 0) + 1
@@ -680,9 +696,10 @@ function cmdSubmit(o) {
             return false
           })
         }
-        const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, lensSetVersion(L), L.rev])).slice(0, 8)}`
+        const rver = readVersion(L)
+        const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
         a.state = 'seen'
-        a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: lensSetVersion(L), seen: result.seen }
+        a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen }
         for (const f of factsOf(a, readId, result, lensesFor(L))) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
         done.push(taskId)
         P.accepted += 1
@@ -756,6 +773,8 @@ function cmdSubmit(o) {
         }
         if (L.plan) { L.plan_history.push(L.plan); L.plan_round += 1 }
         L.plan = result
+        // 受け入れた計画で試行を戻す。戻さないと、初回の落ちが再計画の試行の上限を食う。
+        L.plan_attempts.plan = 0
         L.plan_defects = []
         L.plan_replan = false
         L.lenses = [...STANDARD_LENSES, ...L.user_lenses, ...C.arr(result.lenses).map((l) => ({ ...l, origin: 'plan' }))]

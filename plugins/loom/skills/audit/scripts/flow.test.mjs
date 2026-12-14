@@ -356,3 +356,87 @@ test('#6: max_cycles に達すると stop: limit で止まり、config --max-cyc
   const n2 = cli('next', '--state', s.state)
   assert.equal(n2.step, 'probe')
 })
+
+// ---------------- #361 S8 ----------------
+const S8_QUOTE = 'エラー時に終了状態 2 を返す。'
+const s8Finding = (task) => {
+  const base = defaultFile(task)
+  base.seen[0].answer = 'found'
+  base.seen[0].quote = S8_QUOTE
+  base.findings.push({ lens: base.seen[0].lens, claim: '終了状態の記述が目標と食い違う', quote: S8_QUOTE, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  return base
+}
+// 指摘を verdict（keep・drop）と confirm で判じ、目標は supported、群は確定する指摘だけで 1 つ。
+const s8Answer = (q, { verdict = 'keep', confirm = null, grouped = true } = {}) => {
+  const fids = q.intents.filter((it) => it.kind === 'finding').flatMap((it) => it.basis)
+  return {
+    schema: 1,
+    bundle_id: q.bundle_id,
+    judgments: q.intents.map((it) => (it.kind === 'finding'
+      ? { intent_id: it.id, key: it.key, verdict, summary: '判じた', quote: S8_QUOTE, support: [], added_findings: [], confirm }
+      : { intent_id: it.id, key: it.key, verdict: 'supported', summary: '支えあり', quote: S8_QUOTE, support: it.related, added_findings: [], confirm: null })),
+    undecided: [],
+    groups: q.group.enabled && grouped && fids.length ? { groups: [{ id: '1', layer: '実装', root_cause: '終了状態の記述', keys: fids }], unassigned: [] } : null,
+  }
+}
+
+test('完了の条件 (b)・前提 16・18: 検証不能の指摘に answer を流すと、同じ stateDir の next で needs_input が消えて complete になり、status に paths・layer つきで残る', async (t) => {
+  const s = setup(t, { phase: 'impl' })
+  const r1 = await s.drive({ file: ({ task }) => s8Finding(task) }, {
+    maxSteps: 10,
+    onProbe: (n) => s8Answer(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), { verdict: 'drop', confirm: { verdict: 'unverifiable', quote: S8_QUOTE, reason: '本文だけでは確かめられない' }, grouped: false }),
+  })
+  assert.equal(r1.stop.stop, 'needs_input', JSON.stringify(r1.stop))
+  const st1 = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st1.findings.confirmed.length, 0)
+  assert.equal(st1.findings.unverifiable.length, 1)
+  const u = st1.findings.unverifiable[0]
+  assert.deepEqual(r1.stop.questions.map((q) => q.id), [u.id])
+
+  const a = cli('answer', '--state', s.state, '--id', u.id, '--text', '検証できないまま受け入れる')
+  assert.equal(a.code, 0, JSON.stringify(a))
+  const n2 = cli('next', '--state', s.state)
+  assert.equal(n2.stop, 'complete', JSON.stringify(n2))
+  assert.deepEqual(n2.questions, [])
+
+  const st2 = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st2.stopped.stop, 'complete')
+  assert.equal(st2.findings.unverifiable.length, 1, '答えた検証不能の指摘が一覧から消えた')
+  const v = st2.findings.unverifiable[0]
+  assert.equal(v.id, u.id)
+  assert.deepEqual(v.paths, ['doc.md'])
+  assert.equal(v.layer, '実装')
+  assert.equal(v.dropped, true)
+})
+
+test('前提 13: --repo の外の対象（単位キーが ../ で始まる）で、ファイルの段・probe・complete まで通る', async (t) => {
+  const s = setup(t, { phase: 'impl', files: { '../outside/spec.md': '# 仕様\n\nエラー時に終了状態 2 を返す。\n' } })
+  assert.equal(s.r.code, 0, JSON.stringify(s.r))
+  const st0 = cli('status', '--state', s.state)
+  assert.deepEqual(st0.units.map((x) => x.id), ['../outside/spec.md'])
+  const res = await s.drive({ file: ({ task }) => s8Finding(task) }, {
+    maxSteps: 10,
+    onProbe: (n) => s8Answer(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })),
+  })
+  assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st.coverage.seen, 1)
+  assert.equal(st.findings.confirmed.length, 1)
+  assert.deepEqual(st.findings.confirmed[0].paths, ['../outside/spec.md'])
+})
+
+test('前提 19・21: 1 文書の通しで、audit 1 回の起動は Workflow 1 回（4 役）と probe 1 束', async (t) => {
+  const s = setup(t, { phase: 'impl' })
+  const bundles = []
+  const res = await s.drive({ file: ({ task }) => s8Finding(task) }, {
+    maxSteps: 10,
+    onProbe: (n) => { const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }); bundles.push(q.stage_label); return s8Answer(q) },
+  })
+  assert.equal(res.stop.stop, 'complete')
+  const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-impl.json' })
+  assert.equal(st.calls.length, 1, 'plan・unit_verify・全文レビュー・file は 1 回の Workflow の波として連なる')
+  assert.equal(st.calls[0].agents, 4)
+  assert.deepEqual(bundles, ['global'], 'alias の名寄せが無いときは global の 1 束で群も束ねる')
+  assert.deepEqual(st.metrics.role_agents.map((r) => [r.role, r.count, r.failed]), [['file_reader', 1, 0], ['full_reviewer', 1, 0], ['planner', 1, 0], ['unit_verifier', 1, 0]])
+  assert.equal(st.agents_total, 4)
+})

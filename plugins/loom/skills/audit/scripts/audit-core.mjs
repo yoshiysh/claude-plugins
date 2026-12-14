@@ -201,7 +201,28 @@ function jsGroups(lines, size, max) {
 
 // ---------------- 台帳の構築と段の切り替え ----------------
 export const goalIds = (L) => [...L.goal.items, ...L.goal.criteria, ...L.goal.constraints].map((x) => x.id)
-export const frameSigOf = ({ goalVersion, userLenses, link }) => sha(canon({ goalVersion, userLenses: userLenses || [], link: link || null })).slice(0, 16)
+export const frameSigOf = ({ goalVersion, userLenses, rules, link }) => sha(canon({ goalVersion, userLenses: userLenses || [], rules: rules || null, link: link || null })).slice(0, 16)
+
+// --lenses の束の規則（{ layers, text }）。layers は AUDIT_LAYERS の空でない重複の無い部分集合、text は空でない文字列。
+export function lensRulesProblems(rules) {
+  if (rules === null) return []
+  if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return ['rules が { layers, text } の object でない']
+  const p = []
+  const extra = Object.keys(rules).filter((k) => !['layers', 'text'].includes(k))
+  if (extra.length) p.push(`rules に知らない欄: ${extra.join('・')}`)
+  if (!Array.isArray(rules.layers) || !rules.layers.length) p.push(`rules.layers が空でない配列でない（層は ${AUDIT_LAYERS.join('・')} から選ぶ）`)
+  else {
+    const out = rules.layers.filter((l) => !AUDIT_LAYERS.includes(l))
+    if (out.length) p.push(`rules.layers に層の外の名前: ${out.join('・')}（層は ${AUDIT_LAYERS.join('・')}）`)
+    if (new Set(rules.layers).size !== rules.layers.length) p.push('rules.layers に重複がある')
+  }
+  if (!C.isStr(rules.text)) p.push('rules.text が空')
+  return p
+}
+// 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
+export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : AUDIT_LAYERS)
+// 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
+export const rulesFor = (L) => (L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {})
 const goalOf = (goalContract) => ({
   version: goalContract.version,
   text: goalContract.text,
@@ -211,7 +232,7 @@ const goalOf = (goalContract) => ({
   decisions: goalContract.decisions.map((x) => ({ ...x })),
 })
 
-export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], roles, seeds = [], config = {}, phase = null, link = null }) {
+export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null }) {
   const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
   return {
     version: 1,
@@ -238,6 +259,7 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     goal: goalOf(goalContract),
     user_lenses: userLenses,
     lenses: [...STANDARD_LENSES, ...userLenses],
+    lens_rules: rules,
     plan: null,
     plan_history: [],
     plan_defects: [],
@@ -272,7 +294,7 @@ function resetUnit(a, cycle) {
   a.cycle = cycle
 }
 
-export function startPhase(L, { goalContract, targets, contexts, repo, lenses, phase, link }) {
+export function startPhase(L, { goalContract, targets, contexts, repo, lenses, rules = null, phase, link }) {
   const curLabel = L.phase || 'default'
   const prevEvents = phaseEvents(L)
   const b = board(L)
@@ -296,7 +318,10 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, p
   L.contexts = [...contexts]
   L.link = link
   L.goal = goalOf(goalContract)
-  if (lenses !== undefined) L.user_lenses = lenses.map((l) => ({ ...l, origin: 'user' }))
+  if (lenses !== undefined) {
+    L.user_lenses = lenses.map((l) => ({ ...l, origin: 'user' }))
+    L.lens_rules = rules
+  }
   L.lenses = [...STANDARD_LENSES, ...L.user_lenses]
   L.plan = null
   L.plan_history = []
@@ -317,17 +342,19 @@ export const phaseEvents = (L) => L.events.slice(L.phase_start ? L.phase_start.e
 export const targetLenses = (L) => L.lenses
 export const isTarget = (a) => !!a && !a.context
 export const lensesFor = (L) => targetLenses(L)
-export const lensSetVersion = (L) => sha(canon(targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })))).slice(0, 16)
+export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: L.lens_rules })).slice(0, 16)
+// 単位の読みの版。ファイルの段の担当は context を参照として読むので、観点・規則に加えて context の中身が変われば読み直す。
+export const readVersion = (L) => sha(canon([lensSetVersion(L), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
 export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
 
 // ---------------- 持ち越し同期 ----------------
 export function refresh(L, nextUnits) {
-  const lver = lensSetVersion(L)
   const nextIds = new Set(nextUnits.map((u) => u.id))
   let changed = false
   for (const id of Object.keys(L.assets)) {
     if (!nextIds.has(id)) { delete L.assets[id]; changed = true }
   }
+  const contentChanged = new Set()
   for (const u of nextUnits) {
     const cur = L.assets[u.id]
     if (!cur) {
@@ -339,11 +366,15 @@ export function refresh(L, nextUnits) {
       if (!u.context) changed = true
       continue
     }
-    const contentChanged = cur.hash !== u.hash
-    const lensChanged = !u.context && cur.read && cur.read.lens_version !== lver
+    if (cur.hash !== u.hash) contentChanged.add(u.id)
     cur.path = u.path; cur.file = u.file; cur.heading = u.heading || ''; cur.trail = u.trail || []
     cur.kind = u.kind || 'file'; cur.start = u.start; cur.end = u.end; cur.hash = u.hash; cur.bytes = u.bytes; cur.context = !!u.context
-    if (!u.context && (contentChanged || lensChanged)) {
+  }
+  // 読みの版は context を写し終えた後に組む（前の context の hash で照らすと、context の変更を見逃す）。
+  const rver = readVersion(L)
+  for (const cur of Object.values(L.assets)) {
+    if (cur.context) continue
+    if (contentChanged.has(cur.id) || (cur.read && cur.read.lens_version !== rver)) {
       resetUnit(cur, L.cycle)
       changed = true
     }
@@ -393,14 +424,14 @@ export function principlesOfFinding(f, lens) {
   return C.arr(lens && lens.seeds).map((s) => ({ principle: s.principle, changed: s.changed }))
 }
 
-export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null } = {}) {
+export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null, layers = AUDIT_LAYERS } = {}) {
   const p = []
   p.push(...findingPrincipleProblems(f, where, principleSeeds))
   if (!C.isStr(f.claim)) p.push(`${where}: claim が空`)
   if (requireObligation && obligationIds && !obligationIds.includes(f.obligation)) p.push(`${where}: obligation が義務の id でない: ${f.obligation}`)
   if (!CONFIDENCES.includes(f.confidence)) p.push(`${where}: confidence が不正`)
   if (!C.SEVERITIES.includes(f.severity)) p.push(`${where}: severity が不正`)
-  if (!AUDIT_LAYERS.includes(f.layer)) p.push(`${where}: layer が不正: ${f.layer}`)
+  if (layers && !layers.includes(f.layer)) p.push(`${where}: layer が使える層（${layers.join('・')}）の外: ${f.layer}`)
   p.push(...evidenceProblems(f, where))
   return p
 }
@@ -418,7 +449,7 @@ export function locationProblems(locs, where, allowed, textOf) {
 }
 
 // ---------------- ファイルの段の結果照合 ----------------
-export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
+export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = AUDIT_LAYERS }) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const lIds = new Set(lenses.map((l) => l.id))
@@ -445,7 +476,7 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds }) {
     else foundLenses.add(f.lens)
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
-    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds) }))
+    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds), layers }))
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
 
@@ -570,7 +601,7 @@ export function fullReviewScope(L) {
 }
 export function syncFullReview(L) {
   const scope = fullReviewScope(L)
-  const sig = sha(canon({ goal: L.goal.version, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]) })).slice(0, 16)
+  const sig = sha(canon({ goal: L.goal.version, rules: L.lens_rules, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
   if (!scope.read.length) { L.full_review = null; return }
   if (!L.full_review || L.full_review.sig !== sig) {
     L.full_review = { state: 'open', sig, read: scope.read, unread: scope.unread, attempts: 0, read_id: null, reason: null, cause: null }
@@ -594,19 +625,22 @@ export const sampled = (f) => f.severity === 'HIGH' || parseInt(sha(f.id).slice(
 export const fileFacts = (L) => L.facts.filter((f) => f.origin === 'file' && (() => { const a = L.assets[f.unit]; return a && !a.context && a.read && a.read.id === f.read })())
 export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filter(([, a]) => isTarget(a)).map(([id, a]) => [id, a.read ? a.read.id : null]).sort())).slice(0, 16)
 
-// audit が所有する probe への判定手引きの文。
-const LAYER_LIST = AUDIT_LAYERS.join('・')
+// audit が所有する probe への判定手引きの文。層は台帳の束の規則（lens_rules）から組み、規則の文を束の共通の規則として足す。
 const SEV_LIST = C.SEVERITIES.join('・')
 const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
-const ADD_GUIDE = `added_findings の要素は { claim, quote, layer（${LAYER_LIST}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。`
-export const PROBE_GUIDES = {
-  alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
-  subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
-  finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}`,
-  premise: `前提が他の単位の保証で満たされているか判定する。verdict は satisfied・unsatisfied。満たす保証があれば satisfied、無ければ unsatisfied にして added_findings に指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
-  goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${ADD_GUIDE} ${QUOTE_RULE}`,
-  confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}`,
-  group: `確定した指摘の事実を根本原因で束ねる。全ての key をちょうど 1 つの群か unassigned に入れる。layer は ${LAYER_LIST}。`,
+export function probeGuides(L) {
+  const layerList = usableLayers(L).join('・')
+  const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
+  const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}`
+  return {
+    alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
+    subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
+    finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}`,
+    premise: `前提が他の単位の保証で満たされているか判定する。verdict は satisfied・unsatisfied。満たす保証があれば satisfied、無ければ unsatisfied にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
+    goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${add} ${QUOTE_RULE}`,
+    confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}`,
+    group: `確定した指摘の事実を根本原因で束ねる。全ての key をちょうど 1 つの群か unassigned に入れる。layer は ${layerList}。${rulesText}`,
+  }
 }
 
 // 意図の kind をリテラル定数で保持（INV-3(c) の誤検知を避けるため、契約ファイルから読んだ値とは比較しない）。
@@ -732,6 +766,17 @@ function deriveFindings(L, facts, intents) {
   }
   const out = []
   const refs = []
+  const layers = usableLayers(L)
+  // probe は答えを出し直せないので、使える層の外の層は拒まずに使わない。指摘が自分の層を持てばその層だけで決め、
+  // 判定・confirm の層に下りるのは指摘の層が無い（静的な指摘）ときだけ。外の層を別の層に置き換えて確定させない。
+  const given = (x) => x !== undefined && x !== null
+  const candidates = (f, j, c) => (given(f.layer) ? [f.layer] : [j && j.layer, c && c.layer].filter(given))
+  const layerOf = (f, j, c) => candidates(f, j, c).find((x) => layers.includes(x)) || null
+  const outsideOf = (f, j, c) => {
+    const out = candidates(f, j, c).filter((x) => !layers.includes(x))
+    const kept = given(f.layer) && !layers.includes(f.layer) ? [j && j.layer, c && c.layer].filter((x) => given(x) && layers.includes(x)) : []
+    return { out, kept }
+  }
   const shape = (f, verdict, j, c, extra = {}) => {
     const claim_kind = (c && c.claim_kind) || f.claim_kind || 'doc_mismatch'
     const evidence_level = (c && c.evidence_level) || f.evidence_level || 2
@@ -740,7 +785,7 @@ function deriveFindings(L, facts, intents) {
       id: f.id, verdict, claim: f.claim, quote: f.quote, paths: f.paths || [f.path],
       obligation: f.obligation || (j && j.obligation) || (c && c.obligation) || null,
       confidence: f.confidence || null, severity: f.severity || null,
-      layer: f.layer || (j && j.layer) || (c && c.layer) || null,
+      layer: layerOf(f, j, c), outside_layers: outsideOf(f, j, c),
       origin: f.origin, cycle: (j && j.cycle) || L.cycle,
       claim_kind, evidence_level, unverified,
       principles: C.arr(f.principles),
@@ -750,8 +795,17 @@ function deriveFindings(L, facts, intents) {
   }
   const ref = (f, reason = null) => ({ id: f.id, claim: f.claim, quote: f.quote, origin: f.origin, paths: f.paths || [f.path], reason })
   const onlyContext = (f) => { const us = unitsOf(f); return us.length > 0 && us.every((u) => L.assets[u] && L.assets[u].context) }
-  const pushConfirmed = (x, f) => (x.obligation && AUDIT_LAYERS.includes(x.layer) && !onlyContext(f) ? out.push(x) : refs.push(ref(x, onlyContext(f) ? '参照のみ' : '義務または層が未指定')))
-  const pushUnverif = (x, f) => (onlyContext(f) ? refs.push(ref(x, '参照のみ')) : out.push(x))
+  const refReason = (x, f) => {
+    if (onlyContext(f)) return '参照のみ'
+    if (!x.layer && x.outside_layers.out.length) {
+      const { out: o, kept } = x.outside_layers
+      return `使える層の外（${[...new Set(o)].join('・')}）${kept.length ? `。判定の層（${[...new Set(kept)].join('・')}）には置き換えない` : ''}`
+    }
+    return '義務または層が未指定'
+  }
+  const strip = ({ outside_layers, ...x }) => x
+  const pushConfirmed = (x, f) => (x.obligation && x.layer && !onlyContext(f) ? out.push(strip(x)) : refs.push(ref(x, refReason(x, f))))
+  const pushUnverif = (x, f) => (onlyContext(f) || (!x.layer && x.outside_layers.out.length) ? refs.push(ref(x, refReason(x, f))) : out.push(strip(x)))
 
   for (const it of intents) {
     if (it.kind !== K_FINDING || !it.judgment) continue
@@ -801,6 +855,7 @@ export function needsGrouping(L, b = board(L)) {
 // ---------------- probe への問いの束の作成と答えの取り込み ----------------
 export function buildProbeQuery(L) {
   const b = board(L)
+  const guides = probeGuides(L)
   const open = b.intents.filter((i) => i.state === 'open')
   const units = Object.values(L.assets).sort((a, b2) => a.id.localeCompare(b2.id)).map((a) => ({ id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context }))
   if (!open.length) {
@@ -825,7 +880,7 @@ export function buildProbeQuery(L) {
         schema: 1,
         bundle_id: bundleId,
         stage_label: stageLabel,
-        group: { enabled: true, guide: PROBE_GUIDES.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }', keys: confirmedIds },
+        group: { enabled: true, guide: guides.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }', keys: confirmedIds },
         units,
         facts,
         intents: [],
@@ -869,9 +924,9 @@ export function buildProbeQuery(L) {
       id: it.id,
       key: it.key,
       kind: it.kind,
-      guide: PROBE_GUIDES[it.kind] || '',
+      guide: guides[it.kind] || '',
       verdicts: [...verdicts],
-      verify: { mode: verifyMode, confirm_guide: verifyMode === 'none' ? null : PROBE_GUIDES.confirm },
+      verify: { mode: verifyMode, confirm_guide: verifyMode === 'none' ? null : guides.confirm },
       basis: [...it.basis],
       related: [...(it.related || [])],
       omitted: it.omitted || 0,
@@ -901,7 +956,7 @@ export function buildProbeQuery(L) {
       schema: 1,
       bundle_id: bundleId,
       stage_label: stageLabel,
-      group: { enabled: !isAliasWave, guide: PROBE_GUIDES.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }' },
+      group: { enabled: !isAliasWave, guide: guides.group, schema_hint: '{ groups: [{ id, layer, root_cause, keys }], unassigned: [] }' },
       units,
       facts,
       intents,
@@ -917,6 +972,7 @@ export function applyProbeAnswer(L, answer, textOf) {
 
   const rs = readsSig(L)
   const phase = L.phase_start.cycle
+  const layers = usableLayers(L)
   const problems = []
   const newFacts = []
   const newUndecided = []
@@ -950,7 +1006,7 @@ export function applyProbeAnswer(L, answer, textOf) {
     const jid = factId('judgment', [phase, it.id, it.key, j.verdict, norm(j.quote)])
     const addedIds = []
     for (const af of j.added_findings || []) {
-      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false })
+      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false, layers: null })
       if (fp.length) { problems.push(...fp); continue }
       const locs = []
       for (const loc of af.locations || []) {
@@ -997,12 +1053,16 @@ export function applyProbeAnswer(L, answer, textOf) {
   let nextSat = L.probe.saturation
   let nextGroupedSig = L.probe.grouped_sig || null
   let nextGroupFailedSig = L.probe.group_failed_sig || null
+  let droppedGroups = []
   const after = board({ ...L, facts: mergedFacts, probe: { ...L.probe, undecided: mergedUndec } })
   const confirmedIds = after.findings.list.filter((f) => f.verdict === 'confirmed').map((f) => f.id)
   if (answer.groups) {
     const gp = C.checkGroups(answer.groups, confirmedIds)
     if (gp.length) return { problems: gp }
-    nextGroups = (answer.groups.groups || []).map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
+    // 使える層の外の群は取り込まず、その鍵は unassigned と同じに扱う（probe は出し直せないので答えを拒まない。群の問いも出し直さない）。
+    const usable = (answer.groups.groups || []).filter((g) => layers.includes(g.layer))
+    droppedGroups = (answer.groups.groups || []).filter((g) => !layers.includes(g.layer))
+    nextGroups = usable.map((g) => ({ id: `G${L.cycle}-${g.id}`, layer: g.layer, root_cause: g.root_cause, keys: [...g.keys] }))
     nextSat = [...(L.probe.saturation || []), { cycle: L.cycle, confirmed: confirmedIds.length, groups: nextGroups.length }]
     nextGroupedSig = canon([...confirmedIds].sort())
     nextGroupFailedSig = null
@@ -1016,6 +1076,7 @@ export function applyProbeAnswer(L, answer, textOf) {
   L.probe.saturation = nextSat
   L.probe.grouped_sig = nextGroupedSig
   L.probe.group_failed_sig = nextGroupFailedSig
+  for (const g of droppedGroups) addEvent(L, { stage: 'probe', kind: 'group_dropped', text: `群 ${g.id} の layer（${g.layer}）が使える層（${layers.join('・')}）の外なので、群を取り込まなかった（鍵は束ねない扱い）`, ref: pending.id })
   L.probe.imported.push(pending.id)
   L.probe.pending_bundle = null
   L.probe.rounds = (L.probe.rounds || 0) + 1
@@ -1071,7 +1132,8 @@ export function decide(L) {
   if (openPlanDefects.length && L.plan_round > PLAN_ROUNDS) {
     return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）`, ...noAdvice('計画の欠陥が巡を重ねても消えなかった。計画を受け入れるか目標を直すかは利用者の判断', STATUS_REF) })) }
   }
-  if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && needPlan(L)) {
+  // 計画が既にある（再計画）ときは、呼ぶ側の観点があっても計画の落ちで止める。止めないと落ちた計画役が max_agents_total まで起こし直される。
+  if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && (needPlan(L) || L.plan)) {
     return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）', 'out/audit/ の status') }] }
   }
   if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
@@ -1233,7 +1295,7 @@ export function phaseOf(L) {
   return {
     schema: 1,
     phase: L.phase,
-    frame_sig: frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, link: L.link }),
+    frame_sig: frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link }),
     phase_start: { ...L.phase_start },
   }
 }
@@ -1252,5 +1314,7 @@ export function ledgerProblems(L) {
   if (!isObj(L.phase_start) || !Number.isInteger(L.phase_start.cycle)) p.push('phase_start が不正')
   if (!isObj(L.config) || !Number.isInteger(L.config.max_cycles) || !Number.isInteger(L.config.max_agents_total)) p.push('config が不正')
   if (!isObj(L.roles) || !['planner', 'unit_verifier', 'full_reviewer', 'file_reader'].every((r) => isObj(L.roles[r]))) p.push('roles に 4 役が揃っていない')
+  if (L.lens_rules === undefined) p.push('lens_rules が無い')
+  else p.push(...lensRulesProblems(L.lens_rules).map((x) => `lens_rules: ${x}`))
   return p
 }

@@ -50,7 +50,9 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
      [--seeds seeds.json] [--max-cycles N] [--max-agents-total N] [--phase <段>] [--link <正規表現>]
    ```
 
-   枠を差し替えるときは `reframe` を使う（同じ段で `frame_sig` が同じなら `kept: true` で読みを持ち越す）。
+   `--lenses` は観点の束 `{ "lenses": [{ id, name, procedure }], "rules": { "layers": [...], "text": "..." } }`（`rules` は任意。観点の配列だけの形は拒む）。`rules.layers` は指摘に付けてよい層、`rules.text` は束の全ての読み手に渡す共通の規則。文書（要求文書・仕様書）を監査する固定の観点は [references/doc-lenses.json](references/doc-lenses.json) で、そのまま `--lenses` に渡す（[文書の観点](references/design.md#文書の観点)）。
+
+   枠を差し替えるときは `reframe` を使う（同じ段で `frame_sig` が同じなら `kept: true` で読みを持ち越す。`--lenses` を省けば観点と規則を保つ）。
 
    ```bash
    CLI reframe --state <stateDir> --phase <段> --target <file> [--target <file> ...] \

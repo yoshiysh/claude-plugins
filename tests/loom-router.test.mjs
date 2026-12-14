@@ -11,6 +11,7 @@ import { classifyFindings, totalAgents } from '../.agents/skills/loom/scripts/lo
 import { spawnSync } from 'node:child_process'
 import { unlinkSync } from 'node:fs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { setup as auditSetup } from '../.agents/skills/audit/scripts/test-harness.mjs'
 import {
   ALLOWED_EDGES, allowRules, checkBodyCommands, escapeCommands, ruleMatches, checkCallGraph, checkHidden, checkIndex, checkReferences, checkRouterDescription,
   checkWorkflowMeta, decideSkills, eScopeFiles, indexRows, loomLoomHits, nameCell, section, firstTable,
@@ -240,6 +241,9 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.output.repo, repo)
   assert.deepEqual(n.output.pre_check, { skill: 'goal', command: 'next' })
   assert.ok(n.output.lenses_file.endsWith('lenses-design.json'))
+  // loom が書いた観点の束そのものが audit の init の --lenses に通る。
+  const auditInit = auditSetup(t, { phase: 'design', args: ['--lenses', n.output.lenses_file] })
+  assert.equal(auditInit.r.code, 0, JSON.stringify(auditInit.r))
   // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを指す。
   const docsOut = path.join(realpathSync(state), 'out', 'design', 'docs')
   assert.deepEqual(n.output.targets, [path.join(docsOut, '_architecture.md'), path.join(docsOut, 'U1.md')])

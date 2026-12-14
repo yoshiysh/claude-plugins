@@ -260,7 +260,7 @@ test('観点の同一性: seeds だけが違う観点は同じ鍵で、検証し
 
 test('--lenses の観点は seeds を持てない（読みの関門を通らずに指摘と出力へ載せない）', (t) => {
   const f = path.join(tmp(t), 'lenses.json')
-  writeFileSync(f, JSON.stringify([{ id: 'U1', name: 'n', procedure: 'p', seeds: [{ principle: 'a-r', changed: 'x' }] }]))
+  writeFileSync(f, JSON.stringify({ lenses: [{ id: 'U1', name: 'n', procedure: 'p', seeds: [{ principle: 'a-r', changed: 'x' }] }] }))
   const r = setup(t, { args: ['--lenses', f] }).r
   assert.equal(r.code, 2)
   assert.match(JSON.stringify(r), /seeds を持てない/)

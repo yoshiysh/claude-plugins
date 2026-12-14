@@ -8,6 +8,8 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [台帳](#台帳)
 - [CLI](#cli)
 - [次の 1 手と波](#次の-1-手と波)
+- [観点の束（`--lenses`）](#観点の束--lenses)
+- [文書の観点](#文書の観点)
 - [全体の段と probe の契約](#全体の段と-probe-の契約)
 - [根拠の 5 段階と主張の種類](#根拠の-5-段階と主張の種類)
 - [回答・設定・ヒント](#回答設定ヒント)
@@ -22,6 +24,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 |---|---|
 | `SKILL.md` | 入口。goal 契約の受理条件を満たさないときは goal の本文を先に ledger の CLI の `body` で出して従うこと、手順（`init`/`reframe`/`next`/`ingest`/probe の本文を出して従うこと）、Workflow 呼び出し、止まったとき、出力、役とモデル |
 | `references/design.md` | この文書 |
+| `references/doc-lenses.json` | 文書（要求文書・仕様書）を監査する固定の観点の束（[文書の観点](#文書の観点)） |
 | `audit-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'audit-run'`）。`// <checks>` 区間（`<ledger-checks>` の正本写し・根拠と主張の閉集合・計画と観点検証と束ねの照合）、役の手引き（`plan`・`unit_verify`・`full_review`・`file` の 4 段のみ）、`promptFor`、`rowsOk`、`<wave-loop>` の正本写し |
 | `scripts/roles.json` | `planner`・`unit_verifier`・`full_reviewer`・`file_reader` の 4 役のみ（`global_judge`・`confirmer` は S4 `probe` へ移る） |
 | `scripts/audit-core.mjs` | 台帳を読み書きしない処理: `<checks>` の読み込み（`C`）、単位分割・持ち越し・`checkFileResult`・`factsOf`・`staticFacts`・`board`（意図生成と確定の規則）・`deriveFindings`・`sameLocationPairs`・`fullReviewScope`・`decide`・`buildProbeQuery`・`applyProbeAnswer`・`statusOf`・`ledgerProblems` |
@@ -42,6 +45,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `phase`（`string | null`。`--phase` のラベル。値で分岐しない）・`phase_start`（`{ cycle, agents, events, reframes }`）・`phase_records`（`[{ phase, confirmed, unverifiable, groups, events }]`）・`round_start`
 - `goal`: `{ version, text, items, criteria, constraints, decisions }`（`out/goal/goal.json` から取り込んだ写し。`checked_by`・`checked`・`problems` は持たない）
 - `user_lenses`・`lenses`（標準観点 `S1` + 利用者の観点 + 計画の観点。振り返り観点 `R1〜R4` は持たない）
+- `lens_rules`（`{ layers, text } | null`。`--lenses` の束の規則。`validate` が形を照らす。[観点の束](#観点の束--lenses)）
 - `plan`・`plan_history`・`plan_defects`・`target_gaps`・`plan_round`・`plan_verdicts`・`plan_attempts`・`plan_skipped`・`defect_seq`
 - `assets`（単位。status と問いの束では `units` として出力する。`retro` フラグは持たない）
 - `full_review`
@@ -57,12 +61,12 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | コマンド | 引数 | 責務 |
 |---|---|---|
 | `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
-| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
+| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
 | `next` | `--state` | `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。開いた呼び出しがあれば同じ `args` を返す。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | `H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
 | `claim` | `--state`・`--call`・`--worker`・`--wave`・`--model`・`--effort`・`--stage` | `H.claim` で担当を渡す。担当が尽きたら次波（`next_wave`）または `halt`（`stop`/`time`/`limit`/`rows`）を返す |
-| `query` | `--state`・`--call`・`--worker`・`--task` | `H.query` で担当の入力を返す（`file` は拒否、`full_review` は目標と範囲のみ、`plan`/`unit_verify` はそれぞれの入力） |
+| `query` | `--state`・`--call`・`--worker`・`--task` | `H.query` で担当の入力を返す（`file` は拒否、`full_review` は目標と範囲と、あれば束の規則 `rules`、`plan`/`unit_verify` はそれぞれの入力） |
 | `principle` | `--state`・`--call`・`--worker`・`--name` | 計画の段の worker に、原則 `<name>` の本文を返し、読んだ記録を今の波の worker ごとに台帳へ残す。呼び出し・worker・段（`plan` だけ）・名前の型と実在を拒む（[原則の索引と観点の種（#333）](#原則の索引と観点の種333)） |
 | `submit` | `--state`・`--call`・`--worker`・`--task`（`submit_cmd` の末尾に役が足す） | `H.submit` で担当の結果を照合して台帳へ取り込む（`plan`・`unit_verify`・`full_review`・`file`） |
 | `answer` | `--state`・`--id`・`--text` | 計画の質問・`P<n>`（計画欠陥 / `target_gaps`）・上の層の指摘/群・検証不能・`attempts:<key>` への回答を受け、判断ログに 1 行書く。目標自体の修正（`goal`/`criteria`/`constraints`/`decisions`/`spec`）は受けない（`loom:goal` の責務） |
@@ -80,8 +84,59 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - `plan`: 観点の計画と欠陥の見直しのみ（目標の照合は行わない）。`PLAN_ROUNDS = 1`（2 巡）。
 - `unit_verify`: 観点の閉じた問い（Q1〜Q3）の検証。
 - `full_review`: 読む範囲の単位を観点に縛られずに目標だけで読む。`claim_kind` と `evidence_level`（1〜3）を付ける。
-- `file`: 詰め合わせの単位を全ての観点で読む。`claim_kind` と `evidence_level`（1〜3）を付ける。
+- `file`: 詰め合わせの単位を全ての観点で読む。`claim_kind` と `evidence_level`（1〜3）を付ける。担当は参照の単位（`context`）を照らす先として読めるので、詰める大きさは線から `context` の合計を引いた残り（残りが単位 1 つに満たなくても 1 単位ずつは詰め、線を超える単位は今の扱いのまま 1 つで渡す）。
+- 計画の試行の停止: 試行は計画を受け入れるたびに 0 に戻す（初回の落ちが再計画の上限を食わない）。計画役の提出の落ちが `MAX_ATTEMPTS` に達したら、計画を立てる必要があるとき（`--lenses` が無い）か、計画が既にある（再計画）ときは `needs_input`（`attempts:plan`。`answer` で試行を戻す）。初回の計画で `--lenses` があるときだけは止めずに `plan_skipped` を立てて読み進める（呼ぶ側の観点だけで読める）。再計画で止めないと、落ちた計画役が 1 呼び出しの中で次の波として起こし直され、計画役の返り値はあるので `fail_streak` も進まず、止めるのが `max_agents_total` だけになる。
 - `probe`: ファイルの段が完了した後に開いた意図があれば、問いの束を契約ファイルに書いて probe の本文を出して従う手を返す（Workflow の波には入れない）。
+
+## 観点の束（`--lenses`）
+
+`--lenses` のファイルは `{ lenses: [{ id, name, procedure }], rules?: { layers, text } }` の 1 つの形。観点の配列だけの旧い形は `init`・`reframe` が拒む。`lenses: []` と `rules` だけの束も受ける。
+
+- `rules.layers`: `AUDIT_LAYERS` の空でない、重複の無い部分集合。指摘に付けてよい層。
+- `rules.text`: 空でない文字列。束の全ての読み手に共通の規則（層の付け方、指摘しないもの）。
+- 台帳は `lens_rules`（`{ layers, text } | null`）に持つ。`init` と、`--lenses` を渡した `reframe` が差し替え、`--lenses` を省いた `reframe` は観点と一緒に保つ。`frame_sig` と観点の指紋（`lensSetVersion`）に入れるので、規則が変われば段を始め直し、単位を読み直す。
+
+**規則と context の配り方。** 規則は束の全ての読み手に届ける。読み手ごとに届く経路が違う。
+
+| 読み手 | 届くもの |
+|---|---|
+| ファイルの段の担当（`claim` の task） | `rules`（規則があるときだけ）と `context`（参照の単位の `{ id, path, file, start, end }` の列） |
+| 全文レビュー（`query` の inputs） | `rules`（規則があるときだけ）。`context` は今までどおり `units` に `context: true` で入る |
+| probe（問いの束の判定手引き） | 使える層を並べた手引き（`added_findings` の要素と群の文）に、`rules.text` を束の共通の規則として足す。`PROBE_QUERY` のスキーマは変えない（手引きの文は audit の持ち物） |
+
+単位の読みの版（`read.lens_version`）は、観点の指紋に `context` の単位の hash を足したもの（`readVersion`）。`context` か規則が変われば対象の単位を読み直す。全文レビューの `sig` にも規則と `context` の hash を入れる。
+
+**使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `AUDIT_LAYERS`）に限る（`usableLayers`）。
+
+- ファイルの段と全文レビューの `submit` は、外れた指摘を拒む（読み手が直して出し直す）。
+- probe の答えは層を理由に拒まない。probe は答えを出し直す経路を持たず、拒むと `next` が同じ答えを取り込もうとして落ち続ける。代わりに、使える層の外の値を使わない。
+  - 指摘（`added_findings` を含む）が自分の層を持てば、その層だけで決める。判定の `layer`・`confirm.layer` に下りるのは、指摘の層が無い（`--link` の静的な指摘）ときだけ。層が外なら層を決めず、確定にも検証不能にもせず参照に理由「使える層の外（…）」で開示する（層を書いていないときの「義務または層が未指定」と分ける）。判定の層が使える層でも、指摘の外の層をそれに置き換えない（置き換えると、上の層の判定のような別の層で確定しうる）。置き換えなかったことは参照の理由に残す。
+  - 群の層が外なら、その群は取り込まずに出来事（`group_dropped`）に残し、鍵は束ねない扱いにする（群の問いは出し直さない）。上の層の判定には使える層の群だけが効く。群の形は `<checks>` の `checkGroups` が今までどおり照らす。
+  - `rules` の無い run も同じで、層が `AUDIT_LAYERS` の外なら使わない。S8 の前は、`added_findings` の層が `AUDIT_LAYERS` の外なら答え全体を拒んでいた（判定の層は照らさずに受けていた）。今はどちらも拒まず、その指摘を参照に回す。
+
+## 文書の観点
+
+`references/doc-lenses.json` は、文書（要求文書・仕様書）を監査する固定の観点の束。旧 prd-spec の監査役 implementer・grounding・cross-doc の指示と、その契約（着手できるかの表・監査役の共通節・観点の守備範囲）から、観点の見るもの・見ないもの・判定の手順を移した。全てを移してはいない。落としたものと理由:
+- 指摘の行き先と直し方を決める欄（旧の route・direction・blocking・origin・action・item_id）: 決定 7 で `AUDIT_FINDING` に足さない。行き先は audit の層（`layer`）と loom の差し戻しが決める。層の付け方は束の規則 `rules.text` に移した。
+- 旧の作業場所（W）の path・指摘のファイルの形・`checked_items`・機械の検査（`doc_check`）との分担の表: audit は台帳と submit の照合で網羅を数え、機械の検査は draft が持つ（`rules.text` は機械で判定するものを指摘しないとだけ書く）。
+- 旧の段番号と役の名前（writer・resolver・surveyor）に依る文: 新しい形に直すか落とした。
+
+| id | name | 見るもの |
+|---|---|---|
+| `D1` | `implementer` | 1 項目の中: 着手できるか、項目自身の目的に対する過不足、曖昧さ |
+| `D2` | `grounding` | 1 文の根拠: 根拠が実在し支えているか、捏造・出所の偽装・未決の断定・入力への違反 |
+| `D3` | `cross-doc` | 項目の間: 矛盾・重複・用語の揺れ・上位の範囲・紐付けの意味と検証方法・必須の欠け・宣言漏れ |
+
+- `name` は doc-principles の front matter の `readers`（`audit:implementer` など）と名前で対応する。`procedure` は自己完結に書き、原則の名前は出典として末尾に添えるだけ（ファイルの段の読み手は原則の本文を読めない）。
+- `rules.layers` は 方針・要求・実装（使わない層は文に書かず `rules.layers` だけで外す。`rules.text` は probe の手引きにも足されるため）。`rules.text` が層の付け方（方針: 依頼の読み違い、要求: 前提・決定・流れの誤り、実装: 本文の書き方の誤り）と、指摘しないもの（機械で判定するもの、開いている TBD と保持規則）を持つ。
+- 文書をまたぐ食い違いは、ファイルの段の読み手が気づいた側の単位の前提（`premises`）として書き、probe の `subject`・`premise` の意図が照合する。全文書の同時読みは全文レビュー（`full_reviewer`）が受け持つ。引用は担当の単位からだけ。
+
+**排他を観点の「見ないもの」だけに置く理由。** 1 つの欠陥を 1 つの観点だけが出すための排他は、各観点の `procedure` の「見ないもの（どの観点が持つか）」だけが持ち、別の排他の表を作らない。読み手が受け取るのは観点の `procedure` だけなので、別の表は読み手に届かない。届かない表を正本にすると、表と `procedure` の 2 か所が離れる。
+
+**限界。**
+- 出典と doc-principles の `readers` は一致しない（`doc-structure`・`req-writing` は `D3` の出典だが `readers` に `audit:cross-doc` が無い）。`readers` は原則を読む役の索引で、ファイルの段の読み手は原則の本文を読まないので変えていない。
+- 計画役が足す観点と標準観点 `S1` は排他の外で、全体を見る。同じ欠陥が文書の観点と重ねて出うる（probe の `finding` の意図と名寄せの指摘のまとめ方が受ける）。
+- 観点ごとのモデルの差は付けない（`roles.json` の役のモデルで読む）。文書の品質への影響は fixture では測れない。
 
 ## 全体の段と probe の契約
 
@@ -105,7 +160,7 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - `answer --id <id> --text <text>`:
   - 計画の質問（`Q<n>`）・計画の欠陥（`P<n>`）・`target_gaps`（`P<n>`）: 利用者の回答を `L.goal.decisions` と制約 `A<n>` に足し、`P<n>` なら計画を 1 巡だけ追加する。
   - 上の層の指摘・群・検証不能の指摘: `L.answers` に記録して `needs_input` から進める。
-  - `attempts:<key>`（`plan`・`unit_verify`）: 試行回数を 0 に戻す。
+  - `attempts:<key>`（`plan`・`unit_verify`）: 試行回数を 0 に戻す（`attempts:plan` は初回の計画と再計画の両方の停止に使う）。
   - 受け付け後、`H.log({ kind: 'answer', decision: 'answer <id>', pointers: ['id:<answerId>'] })` を判断ログに書く。
 - `config`: `--max-cycles`・`--max-agents-total` を更新し、`H.log({ kind: 'limit', ... })` を判断ログに書く。
 - `hint`: `H.addHint(text)`。
