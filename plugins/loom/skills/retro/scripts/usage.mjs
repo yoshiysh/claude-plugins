@@ -122,8 +122,14 @@ function collect(paths) {
     }
     return out
   }
-  return paths.flatMap((a) => (existsSync(a) && statSync(a).isDirectory() ? walk(a, []).sort() : [a]))
+  return paths.flatMap((a) => {
+    if (!existsSync(a)) throw fail(`transcript のパスが存在しない: ${path.resolve(a)}`)
+    return statSync(a).isDirectory() ? walk(a, []).sort() : [a]
+  })
 }
+
+// stateDir の絶対パスを区切りつきで探す: 素の部分文字列では、接頭辞を共有する兄弟の stateDir（s1 と s10・s1-old）の transcript まで数える。
+const refersTo = (abs) => new RegExp(`${abs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_])`, 'u')
 
 const sumRows = (rows) => {
   const out = zeros(['turns', ...FIELDS])
@@ -163,11 +169,12 @@ function findingsOf(state) {
 // 倍率はここに持たない（試走の時点の公式の料金表から呼ぶ側が渡す。書き写すと料金の改定でずれる）。
 export function summarize({ state, paths, weights = null }) {
   const abs = path.resolve(state)
+  const ownRef = refersTo(abs)
   const included = []
   const excluded = []
   for (const f of collect(paths)) {
     const r = scanTranscript(f)
-    const reason = r.row.turns === 0 ? 'empty' : !r.text.includes(abs) ? 'other_case' : null
+    const reason = r.row.turns === 0 ? 'empty' : !ownRef.test(r.text) ? 'other_case' : null
     if (reason) excluded.push({ file: r.row.file, reason, turns: r.row.turns })
     else included.push(r)
   }

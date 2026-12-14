@@ -282,3 +282,27 @@ test('schema に合わない AUDIT_STATUS があれば summarize は例外、CLI
   assert.equal(r.code, 2, JSON.stringify(r))
   assert.equal(r.ok, false)
 })
+
+test('母集団: 接頭辞を共有する兄弟の stateDir だけを参照する transcript は other_case', (t) => {
+  const { state, tr } = basic(t)
+  writeLines(tr, 'agent-s0.jsonl', [line('2026-01-01T00:00:00Z', null, null, `${state}0/input.md`), line('2026-01-01T00:00:05Z', 'n1', U)])
+  writeLines(tr, 'agent-old.jsonl', [line('2026-01-01T00:00:00Z', null, null, `${state}-old/input.md`), line('2026-01-01T00:00:05Z', 'n2', U)])
+  writeLines(tr, 'agent-ext.jsonl', [line('2026-01-01T00:00:00Z', null, null, `${state}.bak/input.md`), line('2026-01-01T00:00:05Z', 'n3', U)])
+  writeLines(tr, 'agent-dot.jsonl', [line('2026-01-01T00:00:00Z', null, null, `see ${state}.`), line('2026-01-01T00:00:05Z', 'n4', U)])
+  const s = summarize({ state, paths: [tr], weights: null })
+  const reasons = Object.fromEntries(s.excluded.map((e) => [e.file, e.reason]))
+  assert.equal(reasons['agent-s0.jsonl'], 'other_case')
+  assert.equal(reasons['agent-old.jsonl'], 'other_case')
+  assert.equal(reasons['agent-ext.jsonl'], 'other_case')
+  assert.equal(reasons['agent-dot.jsonl'], undefined)
+  assert.equal(s.agents, 3)
+})
+
+test('存在しない transcript のパスは summarize が例外、CLI は code 2', (t) => {
+  const { d, state } = basic(t)
+  const missing = path.join(d, 'no-such-transcript.jsonl')
+  assert.throws(() => summarize({ state, paths: [missing], weights: null }), /存在しない/)
+  const r = run('--state', state, missing)
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.equal(r.ok, false)
+})

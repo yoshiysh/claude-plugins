@@ -36,7 +36,7 @@ node [SKILL_DIR]/scripts/telemetry.mjs compare --skill <対象> \
 
 基準ファイルは `criteria{metric, higher_is_better, threshold}` を持つ JSON で、run の前に固定し、改変されていないことを呼び出し側が digest で照合する。指標・向き・閾値を CLI に手で書くと、差分を入れた本人が判定の時点で判定の仕方を選び直せてしまう。
 
-`compare` は、記録が欠ける・`input_ref` が空か一致しない・指標が両条件で数値として取れない・基準ファイルと手入力の基準を併用した、のどれかなら exit 2 で判定を返さない。exit 2 は「差が無い」ではなく「測定が成立していない」なので、判定に進まず対照を組み直す。
+`compare` が exit 2 で判定を返さない条件は `scripts/telemetry.mjs` の `criteriaOf`・`cmdCompare` を正とする（ここには書き写さない）。exit 2 は「差が無い」ではなく「測定が成立していない」なので、判定に進まず対照を組み直す。
 
 ## 1 run の費用と時間
 
