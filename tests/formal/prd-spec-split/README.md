@@ -245,6 +245,6 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 ### 限界
 
 - 方針・要求層の指摘への回答の往復と、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）は、モデルに無い。retro が `goal`・`human` へ返して `needs_input` で止まる。
-- 前段の順は goal → triage（設計文書の決定 15）。モデルは `Triage` → `GoalRun` → `Flow0` のままで食い違うが、前段の各段は 1 回ずつなので起動数の上界は順序に依らない。S9 で直す（設計文書の「S8b で分かったこと」）。
+- 前段の順は goal → triage（設計文書の決定 15）。モデルは `Triage` → `GoalRun` → `Flow0` のままで食い違うが、前段の各段の起動数は段ごとに閉じており（goal 1、triage・初稿の flow は各 1 + 検査落ちの再起動 `R` 以下）、和は順序に依らない。S9 で直す（設計文書の「S8b で分かったこと」）。
 - `no_progress`、domain 評価の失敗による停止は、周の遷移と独立で、変異を置いていない。`budget` は `BudgetLimit` で上近似している。
 - 変数は Holds 2・Qs 1・Codes 3 の小さい定数。

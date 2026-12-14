@@ -106,7 +106,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 | `flow` | 内部 | flow.json を作り、閉じる |
 | `settle` | 内部 | 未決・組・指摘の裁定、質問の導出と回答（`answer`） |
 | `draft` | 内部 | 要求文書・仕様書の本文と meta を書き、申告を返す。保存と INDEX も持つ |
-| `author`（loom の mode。決定 8） | loom の mode（スキルを足さない） | 上の 4 つと goal・audit・retro を順に呼ぶ並び（`modes/author.mjs`）と文章の手順（`playbooks/author.md`） |
+| `author`（loom の mode。決定 8） | loom の mode（スキルを足さない） | 全 mode に共通の goal の段の後に、`triage` → `flow` → `settle` → `draft` → audit → retro を順に呼ぶ並び（`modes/author.mjs`）と文章の手順（`playbooks/author.md`） |
 
 既存の名前（`loom, ledger, goal, design, test, implement, verify, audit, probe, retro, locate`。`tests/loom-copies.test.mjs:13`）と `fm-*` に当たらない。`author` は mode の名前で、スキル名ではない。
 
@@ -236,7 +236,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 
 モデルは抽象で、次を持たない。項目ごとの細かい順序、保存する文書の中身。`MaxGates`（= `MaxSettleCycles` = 2）は `I4_GatesBounded` のためだけの定数で、門の条件ではない。変異 `resume_free`（回答の再開が周を使わない）が `I4_GatesBounded` と `StopReturnKeeps` で kill されることが、`MAX_GATES` を置かない根拠になる。モデルの定数は小さい値（`MaxCycles` = 2、`MaxSettleCycles` = 2、`MaxCheckRework` = 0、audit は 1 周 1 段）で、実値の式の値は[起動数](#起動数)の式に入れて求める。
 
-モデルの外にある停止規則: `no_progress`（audit と `draft` の件数比較）、`budget`（loom が渡す残り。`BudgetLimit` で上近似）、domain 評価の失敗による `needs_input`（1603）。いずれも静的な比較か外から渡る値で、周の遷移と独立なので変異を置かない。実装の S9 のテストで直接守る。方針・要求層の指摘への回答の往復、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）もモデルに無い。前段の順は goal → triage（決定 15）だが、モデルは `Triage` → `GoalRun` → `Flow0` の並び（`Init` の `phase` = `"triage"`）で食い違っている。前段の各段は 1 回ずつで、起動数の上界は順序に依らない。S9 で、author の遷移の表と `Design.tla` の対応のテストとあわせて直す（[S8b で分かったこと](#s8b-で分かったこと)）。
+モデルの外にある停止規則: `no_progress`（audit と `draft` の件数比較）、`budget`（loom が渡す残り。`BudgetLimit` で上近似）、domain 評価の失敗による `needs_input`（1603）。いずれも静的な比較か外から渡る値で、周の遷移と独立なので変異を置かない。実装の S9 のテストで直接守る。方針・要求層の指摘への回答の往復、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）もモデルに無い。前段の順は goal → triage（決定 15）だが、モデルは `Triage` → `GoalRun` → `Flow0` の並び（`Init` の `phase` = `"triage"`）で食い違っている。前段の各段の起動数は段ごとに閉じており（goal 1、triage・初稿の flow は各 1 + 検査落ちの再起動 R 以下）、和は順序に依らない。S9 で、author の遷移の表と `Design.tla` の対応のテストとあわせて直す（[S8b で分かったこと](#s8b-で分かったこと)）。
 
 ## 段からスキルへの対応
 
@@ -326,7 +326,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 - 契約: author 固有の契約（旧 `AUTHOR_INPUT`・`AUTHOR_QUESTIONS`・`AUTHOR_STATUS`・`AUTHOR_REPORT`）は作らない。依頼は loom の `init` の `--request` と `--goal`（司令塔が依頼文から書く goal.md の草案。決定 15）、質問と `gates` は `SETTLE_STATUS`、周は loom の台帳と `SETTLE_STATUS`、止まる理由は止めたスキルの status が持つ。
 - 成果物を書く点: loom は成果物を書かない（`loom.md:144`）。author も書かず、`docs/`・INDEX・`tests/formal/<topic>/` は `draft` が書く。
 - `decide` に prd の分岐は混ぜない。mode の並びが `decide` の最後（予算・人間・差し戻し・子の停止と goal の段の後）に位置する。goal は並びに入れず、全 mode に共通の `decide` の段のまま置く（決定 15）。
-- 呼ぶスキル: `triage`・`flow`・`settle`・`draft`・`goal`・`audit`・`retro`。
+- 並びが呼ぶスキル: `triage`・`flow`・`settle`・`draft`・`audit`・`retro`（`goal` は並びでなく、全 mode に共通の `decide` の段が呼ぶ）。
 
 ### 目標の契約（goal）
 
@@ -861,7 +861,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | S6b | `settle` と `flow` の結び（flow の反映と組み直しの purpose、lint の `scope`、前提 2 の `SETTLE_RESOLUTIONS` 形での fixture、triage の先例の読み出しへの `SETTLE_RESOLUTIONS`）。S6a に依存する。S6b は実装済み（[S6b で分かったこと](#s6b-で分かったことsettle-と-flow-の結び)） | `flow.test.mjs` の追加、`tests/flow-cli.test.mjs` の追加、先例の読み出しのテスト |
 | S7 | `draft`（writer の波、`tree_digest`・`audited_digest`、stray、undeclared）。S7 は実装済み（[S7 で分かったこと](#s7-で分かったことdraft)） | `draft.test.mjs`（新）、`tests/draft-cli.test.mjs`（新） |
 | S8 | audit の拡張（文書の観点・排他の表・layer の付け方）。S8 は実装済み（[S8 で分かったこと](#s8-で分かったことaudit)） | audit の固定の観点の fixture、検証不能の `answer` のあと同じ `stateDir` の audit を `next` で続けて `needs_input` が消える fixture |
-| S8b | triage の起動を `max_agents_total` で数える（`readSnapshot` と `totalAgents`。停止の伝播は S9）。S8b は実装済み（[S8b で分かったこと](#s8b-で分かったこと)） | 既存の loom のテストで create・update・review・plan の振る舞いが変わらないこと、triage の起動が合計に数えられること |
+| S8b | triage の起動を `max_agents_total` で数える。triage の CLI が intake の起動を `agents_total` に数え（`next` が intake の手を返して開いた起動ごとに 1。`next` 無しの流し直しは数えない）、loom が `readSnapshot` と `totalAgents` で合計に入れる（停止の伝播は S9）。S8b は実装済み（[S8b で分かったこと](#s8b-で分かったこと)） | 既存の loom のテストで create・update・review・plan の振る舞いが変わらないこと、triage の起動が合計に数えられること |
 | S9 | 始めに、未確認の前提の 27 の後半（`decide` が並びを mode のモジュールへ委ねる範囲）を決める。loom に mode `author` を足す（`modes/author.mjs` の並びの表、`playbooks/author.md`、`SKILL.md` の原則の索引）。`triage` に goal の契約（`out/goal/goal.json`）を読ませる（intake の仕分けの順序、SKILL.md の description の「並びの先頭で呼ぶ」）。形式モデル（`Design.tla` と `tests/formal/prd-spec-split/README.md` の記述）の前段の順序を goal → triage に直す（[S8b で分かったこと](#s8b-で分かったこと)）。`settle` の質問の導出（問いの推奨の 4 欄を裁定の役に出させるか。今は `pendingQuestions` が理由つきの `推奨なし` を組む暫定、#379）と `answer`、`draft` の保存・INDEX・`formal-model`（S6・S7 の行は変えず、ここで足す）。周の計数（loom の `max_cycles` と `settle` の周の上限）、retro の層の呼び分け、止まった子からの戻り方 | mode `author` のテスト（遷移の表と `Design.tla` の対応。止まった子の CLI へ `answer`・`config` を流して同じ `stateDir` で `next` に戻る fixture。`decide` に prd の分岐が無いこと。`goal`・`triage`・初回の `draft` が再実行されず周が持ち越されること。retro が `unit_*`・`arch` へ送り、再 draft（loom の周 +1）が起き、`max_cycles` = 2 で `cycles#` で止まること）、`settle`・`draft` の追加分のテスト |
 | S10 | retro（telemetry・selector・usage の Node 化。retro の行き先の決め方は変えない） | retro のテスト、`goal_selector` の入力の欄の検査 |
 | S11 | 起動数と時間の測定。[起動数](#起動数)の表に書き戻す | 実測と表の照合 |
@@ -969,11 +969,11 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 ### S8b で分かったこと
 
 - **決定 15 を改めた（依頼者の決定、2026-12-14）。** 前の版の「author は triage → goal から始まり、`init` は `--goal` を要さず、goal を `decide` の固定の段から外す」は記録の誤りで、全 mode が goal から始まり、author は goal → triage にした。理由は 3 つ。(1) 目標が無いと triage は論点を絞る基準を持たない（今の intake は依頼文・固定の前提・先例・既定だけで仕分ける）。(2) intake が案件の要求そのものを扱うと goal の責務と重なる。(3) 他の 4 mode は goal → 設計で、author だけ逆にする理由は旧 prd-spec の段 1 の形しか無い。帰結として、`--goal` の任意化・台帳の検査（`validateLedger`）の緩和・goal の段の `needs_input` は行わない。未確認の前提 27 の後半は S8b に要らなくなり、S9 の始めに決める。
-- **コードの変更は 1 つ。** `readSnapshot` に `TRIAGE_STATUS` を足し、`totalAgents` に入れた。子の停止の一覧（childHalts の `CHILD_LIST`）には入れない。停止の伝播は author を足す S9 で、`flow`・`settle`・`draft` の起動数（PR #352 の MEDIUM 5）も S9。`readSnapshot` は mode に依らず `out/triage/status.json` を読むので、スキーマに合わない triage の status が stateDir にあると create・update・review・plan の `next` も `readContract` の拒否で止まる（issue の status を plan のときだけ読むのとは扱いが違う）。今は triage を呼ぶ mode が無く、同じ stateDir で triage を別に流したときだけ起き、mode で読み分けるかは author を足す S9 で決める。
+- **コードの変更は 2 つ。** (1) triage の CLI が intake の起動を `agents_total` に数える。`next` が intake の手を返すと起動を開いた印を立て、印があるときの `ingest` だけを intake 1 体として数えて印を消す（拒否・検査落ち・complete のどの経路でも同じ）。拒否のあと直した結果を `next` 無しで流し直しても数えず、`init` のやり直しは `agents_total` を引き継いで印を消す。S3 の triage は `agents_total` を 0 に置くだけで数えていなかった（loom が読むだけでは合計に入らない。PR #398 のレビューで分かった）。最初に考えた「`ingest` ごとに 1」は、流し直しを二重に数え、`init` のやり直しで 0 に戻っていたので改めた。限界: `next` で開いたまま `ingest` されない起動（intake が結果を書かずに終わる）は数えない。[起動数](#起動数)の表の `triage` 1 + `R` は通常の流れの数で、拒否された起動は呼ぶ側の誤りとして式の外で数える。(2) loom の `readSnapshot` に `TRIAGE_STATUS` を足し、`totalAgents` に入れた。子の停止の一覧（childHalts の `CHILD_LIST`）には入れない。停止の伝播は author を足す S9 で、`flow`・`settle`・`draft` の起動数（PR #352 の MEDIUM 5）も S9。`readSnapshot` は mode に依らず `out/triage/status.json` を読むので、スキーマに合わない triage の status が stateDir にあると create・update・review・plan の `next` も `readContract` の拒否で止まる（issue の status を plan のときだけ読むのとは扱いが違う）。今は triage を呼ぶ mode が無く、同じ stateDir で triage を別に流したときだけ起き、mode で読み分けるかは author を足す S9 で決める。
 - **triage は goal の入力を書かない。** 前の版の[目標の契約](#目標の契約goal)は「`triage` が `goal/` に request・decisions・goal.md を書く」としていたが、S3 の triage（`.agents/skills/triage/`）は goal.md も goal の入力も書かない（scripts と `agents/intake.md` に goal の語が無い）。決定を改めたので、この記述は誤りとして消した。triage に goal の契約を読ませる変更（intake の仕分けの順序、SKILL.md の description の「loom の mode author が並びの先頭で呼ぶ」）は S9。
 - **goal の問いは openHuman で止まらない（PR #352 の MEDIUM 3）。** 前の版は「`O<n>` は loom の人間判断（`openHuman`）として止まる」としていたが、実際は goal が `needs_input` で止まり、loom の子の停止（`decide` の 4、childHalts）が `halted_skill` と `questions` として返す。[目標の契約](#目標の契約goal)と `MAX_GATES` の行を直した。
 - **plan mode の計画は goal の引用元にならない。** plan mode（Claude Code 等）の計画は `--input` として渡り、goal と design の方式設計の役が読む。goal の項目の引用元にはならない（`docs/design/loom-issue.md:18`。goal の SKILL.md の `--context` は path の照合にだけ使う）。S8b では変えない。
-- **形式モデルの前段の順序が食い違う（S9 で直す）。** `tests/formal/prd-spec-split/Design.tla` は前段を `Triage` → `GoalRun` の順で持つ（`Init` の `phase` = `"triage"`）。決定を改めて順序が逆になった。前段の各段は 1 回ずつで起動数の上界は順序に依らないが、手元の java がスタブで TLC を流せないので、S8b ではモデルを変えず、S9（author の遷移の表と `Design.tla` の対応のテストを置く段）で直す。
+- **形式モデルの前段の順序が食い違う（S9 で直す）。** `tests/formal/prd-spec-split/Design.tla` は前段を `Triage` → `GoalRun` の順で持つ（`Init` の `phase` = `"triage"`）。決定を改めて順序が逆になった。前段の各段の起動数は段ごとに閉じており（goal 1、`triage`・初稿の `flow` は各 1 + 検査落ちの再起動 `R` 以下）、和は順序に依らないが、手元の java がスタブで TLC を流せないので、S8b ではモデルを変えず、S9（author の遷移の表と `Design.tla` の対応のテストを置く段）で直す。
 
 
 ## 未確認の前提

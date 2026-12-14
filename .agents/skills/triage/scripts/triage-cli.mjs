@@ -15,6 +15,7 @@ const FILES = { triage: 'triage.json', decisions: 'decisions.json', status: 'sta
 const INPUT = 'input.json'
 const FINDINGS = 'findings.json'
 const RESULT = 'result.json'
+const LAUNCH = 'launch-open'
 const OPEN_ID = /^O-T\d+$/
 const REPEAT = new Set(['fixed', 'existing', 'past'])
 const FLAGS = { init: ['state', 'request', 'fixed', 'existing', 'past'], next: ['state'], ingest: ['state', 'result'] }
@@ -102,10 +103,17 @@ function cmdInit(o) {
   // 何かを消す前に読む（読めない入力で止まったとき、前の run の契約と status を半端に残さない。入力は stateDir の外）。
   const fixed_sha = fixed.map((f) => ({ key: f.key, sha256: sha256(readFileSync(f.file)) })).sort((a, b) => (a.key < b.key ? -1 : 1))
   return H.withLock(() => {
+    let prev
+    try {
+      prev = statusOf(o)
+    } catch (e) {
+      if (!(e instanceof LedgerError)) throw e
+      throw fail(`前の status が読めない（起動数を引き継げない。何も書いていない）。新しい stateDir でやり直す: ${e.message}`)
+    }
     for (const f of [FILES.triage, FILES.decisions]) H.removeContract(f)
-    for (const f of [FINDINGS, RESULT]) if (H.ownExists(f)) H.removeOwn(f)
+    for (const f of [FINDINGS, RESULT, LAUNCH]) if (H.ownExists(f)) H.removeOwn(f)
     H.writeOwn(INPUT, JSON.stringify({ request: path.resolve(request), existing: [...fixed.map((f) => ({ key: f.key, fixed: true })), ...revise.map((f) => ({ key: f.key, fixed: false }))].sort((a, b) => (a.key < b.key ? -1 : 1)), precedent: prec.rows, skipped: prec.skipped }, null, 1))
-    H.writeContract(FILES.status, { ...statusBase(), fixed_sha })
+    H.writeContract(FILES.status, { ...statusBase(), agents_total: prev ? prev.agents_total : 0, fixed_sha })
     return { ok: true, fixed: fixed_sha.length, precedent: prec.rows.length, skipped: prec.skipped.length }
   })
 }
@@ -113,8 +121,12 @@ function cmdInit(o) {
 // next: 次の 1 手。完了か止まりなら step が null で stop を返す。それ以外は intake の 1 手（直しのときは前回の指摘つき）。
 function cmdNext(o) {
   const H = ledgerOf(o)
-  const st = statusOf(o)
-  if (!st) throw fail('init が先（TRIAGE_STATUS が無い）')
+  const st = H.withLock(() => {
+    const cur = statusOf(o)
+    if (!cur) throw fail('init が先（TRIAGE_STATUS が無い）')
+    if (!cur.stopped) H.writeOwn(LAUNCH, '')
+    return cur
+  })
   if (st.stopped) return { step: null, stop: st.stopped.stop, cause: st.stopped.cause ?? null, reasons: st.stopped.reasons }
   const input = JSON.parse(H.readOwn(INPUT))
   return {
@@ -150,13 +162,29 @@ function shapeProblems(r) {
 function cmdIngest(o) {
   const H = ledgerOf(o)
   const resultFile = need(o, 'result')
-  const r = readJson(resultFile, '結果')
-  const shape = shapeProblems(r)
-  if (shape.length) throw fail(`intake の結果の形が違う（何も書いていない）: ${shape.join(' / ')}`)
   return H.withLock(() => {
-    const st = statusOf(o)
-    if (!st) throw fail('init が先（TRIAGE_STATUS が無い）')
-    if (st.stopped) throw fail(`triage は止まっている（${st.stopped.stop}）。init からやり直す`)
+    const cur = statusOf(o)
+    if (!cur) throw fail('init が先（TRIAGE_STATUS が無い）')
+    if (cur.stopped) throw fail(`triage は止まっている（${cur.stopped.stop}）。init からやり直す`)
+    // 起動数は next が開いた intake の 1 つにつき 1 回。結果が読めない・形が違う拒否でも intake は動いたので数え、直した結果の流し直し（印なし）は数えない。
+    const launched = H.ownExists(LAUNCH)
+    const st = launched ? { ...cur, agents_total: cur.agents_total + 1 } : cur
+    const record = (status) => {
+      H.writeContract(FILES.status, status)
+      if (launched) H.removeOwn(LAUNCH)
+    }
+    const reject = (message) => {
+      if (launched) record(st)
+      throw fail(message)
+    }
+    let r
+    try {
+      r = readJson(resultFile, '結果')
+    } catch (e) {
+      reject(e.message)
+    }
+    const shape = shapeProblems(r)
+    if (shape.length) reject(`intake の結果の形が違う（契約は書いていない）: ${shape.join(' / ')}`)
     const input = JSON.parse(H.readOwn(INPUT))
     const checked = planCheck({ plan: r.plan, decisions: r.decisions, open: r.open, aspects: aspectsOf() })
     const findings = [...checked.findings]
@@ -178,14 +206,14 @@ function cmdIngest(o) {
       const rework = st.check_rework + 1
       const over = rework > MAX_CHECK_REWORK
       H.writeOwn(FINDINGS, JSON.stringify(findings, null, 1))
-      H.writeContract(FILES.status, {
+      record({
         ...st, check_rework: rework, check_findings: findings.length,
         stopped: over ? { stop: 'needs_input', reasons: [`plan の検査が ${MAX_CHECK_REWORK} 回の直しでも通らない（${findings.length} 件）`], cause: 'check_rework' } : null,
       })
       return { ok: true, findings: findings.length, codes: codesOf(findings), rework, stop: over ? 'needs_input' : null }
     }
     if (H.ownExists(FINDINGS)) H.removeOwn(FINDINGS)
-    H.writeContract(FILES.status, { ...st, units: checked.units, covers: checked.covers, plan_sha256: planSha, check_findings: 0, stopped: { stop: 'complete', reasons: ['plan の検査が通った'] } })
+    record({ ...st, units: checked.units, covers: checked.covers, plan_sha256: planSha, check_findings: 0, stopped: { stop: 'complete', reasons: ['plan の検査が通った'] } })
     return { ok: true, findings: 0, codes: {}, rework: st.check_rework, stop: 'complete' }
   })
 }
