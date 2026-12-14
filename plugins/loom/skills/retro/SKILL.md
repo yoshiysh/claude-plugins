@@ -22,7 +22,8 @@ disable-model-invocation: true
 
 ## 位置づけ
 
-- `retro` は判断の役（Workflow）を持たず、出来事の収集・原因の層への静的な写し・同じ前提の再発検出だけを行う。判断は全て probe に委ねる。
+- `retro` は判断の役（Workflow）を持たない。振り返り（`retro-cli.mjs` の `next` の流れ）は出来事の収集・原因の層への静的な写し・同じ前提の再発検出だけを行い、判断は全て probe に委ねる。
+- これと別の CLI（`telemetry.mjs`・`selector.mjs`・`usage.mjs`）が、run の実測の記録・改善候補の選別・費用と時間の集計を持つ（[references/telemetry.md](references/telemetry.md)）。
 - 振り返った出来事の印と差し戻し履歴は `retro` 自身の台帳に持ち、他のスキルの台帳は書き換えない。
 - 司令塔の判断（loom の status の `decision_` の出来事）は悪かった出来事に数えず、文脈の事実として問いに添える。原因が判断なら層は 進め方 で、出来事を覆う事実が全てそうなら `notes` に行く（条件は [references/design.md](references/design.md) の「判断の出来事」）。
 - 支持した原因には、再発を止める提案（`routes.json` の `prevent`）を添える。戻し先は変えず、loom は当てずに報告に載せる。
@@ -60,3 +61,4 @@ CLI は `node [SKILL_DIR]/scripts/retro-cli.mjs`（以下 `CLI`）。出力は J
 ## 参照
 
 - [references/design.md](references/design.md): 出来事の収集・`layerOf`・前提の検証（`attack-the-premise`）・`routes.json` の契約。
+- [references/telemetry.md](references/telemetry.md): スキル実行の実測の記録（`telemetry.mjs`）・改善候補の選別（`selector.mjs`）・1 run の費用と時間（`usage.mjs`）。

@@ -29,7 +29,7 @@ export function putJson(dir, rel, data) {
   return f
 }
 
-export function auditStatusFixture({ phase = 'impl', cycle = 1, confirmed = [], events = [] } = {}) {
+export function auditStatusFixture({ phase = 'impl', cycle = 1, confirmed = [], events = [], verdict_counts = [], saturation = [] } = {}) {
   return {
     schema: 1,
     phase,
@@ -47,24 +47,56 @@ export function auditStatusFixture({ phase = 'impl', cycle = 1, confirmed = [], 
     coverage: { total: 0, seen: 0, disclosed: 0, unseen: 0, ratio: 1 },
     skip: [],
     full_review: { read: [], unread: [], state: 'read', reason: null, cause: null },
-    findings: { verdict_counts: [], layer_counts: [], confirmed, unverifiable: [] },
+    findings: { verdict_counts, layer_counts: [], confirmed, unverifiable: [] },
     references: [],
     groups: [],
     intents: [],
     undecided: [],
     phases: [],
-    saturation: [],
+    saturation,
     calibration: null,
     metrics: { reads_new: 0, reads_carried: 0, role_agents: [] },
   }
 }
 
 // loom の status（司令塔の判断の出来事を載せる。LOOM_STATUS_SCHEMA の最小の形）。
-export function loomStatusFixture({ events = [] } = {}) {
+export function loomStatusFixture({ events = [], stopped = { stop: 'complete', reasons: ['ok'] }, agents_total = 0 } = {}) {
   return {
-    schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events, calls: [], agents_total: 0, unseen: [],
+    schema: 1, cycle: 1, stopped, questions: [], pending: null, events, calls: [], agents_total, unseen: [],
     mode: 'create', cycle_limit: 3, skills: [], skipped_audits: [], unverified: [], notes: [],
   }
+}
+
+const STATUS_BASE = { schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [] }
+
+// draft の status（DRAFT_STATUS_SCHEMA の完全な形）。telemetry が integrity と undeclared を読む。
+export function draftStatusFixture({ integrity = [], undeclared = [] } = {}) {
+  return {
+    ...STATUS_BASE, work: '/work', phase: 'audit', runs: 1, waves: [['U-1']], wave: 1, done: ['U-1'], rework: [], docs: [{ key: 'requirements/a', fixed: false, digest: null }],
+    entry_digest: null, open_tbd: [], new_tbd: [], settled_written: [], revised: [],
+    checks: { findings: 0, blocking: 0, degraded: 0, fixed_findings: 0, preexisting: 0, not_checked: 0, lint: 0 },
+    undeclared, stray: [], tree_digest: null, audited_digest: null, resolutions_digest: null, integrity,
+  }
+}
+
+// settle の status（SETTLE_STATUS_SCHEMA の完全な形）。telemetry が integrity を読む。
+export function settleStatusFixture({ integrity = [] } = {}) {
+  return {
+    ...STATUS_BASE, limit: 2, run: 'r', rounds: 1, gates: 0, bundles: 0, phase: 'done', resolutions_digest: null, decisions_digest: null, bundle: null, items: [], reflect: [], integrity,
+  }
+}
+
+// retro の init を通さずに stateDir を作り、渡した status を契約の置き場に書く（telemetry・usage のテスト用）。
+// loom・draft・settle は status の値（null なら書かない）、audits は AUDIT_STATUS の配列。
+export function makeState(t, { loom = null, draft = null, settle = null, audits = [] } = {}) {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  mkdirSync(state, { recursive: true })
+  if (loom) putContract(state, 'loom', 'status.json', loom)
+  if (draft) putContract(state, 'draft', 'status.json', draft)
+  if (settle) putContract(state, 'settle', 'status.json', settle)
+  for (const st of audits) putContract(state, 'audit', `status-${st.phase}.json`, st)
+  return { d, state }
 }
 
 export function setup(t, { units = [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }], auditStatuses = [], loomEvents = null, events = null, init = true } = {}) {
@@ -89,4 +121,12 @@ export function setup(t, { units = [{ id: 'U1', paths: ['src/app.mjs'], tests: [
     putProbeAnswer: (file, ans) => putContract(state, 'probe', file, ans),
     writeEvents: (name, list) => putJson(d, name, list),
   }
+}
+
+// 環境変数をテストの間だけ value にし、後で元に戻す（元が無ければ消す）。
+export function useEnv(t, name, value) {
+  const had = Object.hasOwn(process.env, name)
+  const old = process.env[name]
+  process.env[name] = value
+  t.after(() => { if (had) process.env[name] = old; else delete process.env[name] })
 }

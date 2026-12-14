@@ -120,5 +120,5 @@ meta は文書の隣の `meta` のパスに JSON で書く（`{ "tbd": [...], "t
 { "unit": "U-1", "changed_items": ["PR-AUTH-003", "requirements/auth§用語", "requirements/auth§(meta)", "TBD-RAUTH-002"], "resolutions_digest": "読んだ resolutions の resolutions_digest" }
 ```
 
-- `changed_items` は、ID を持つ項目は ID、ID を持たない節は `<文書キー>§<見出し>`（同じ見出しが続けば `#2`）、冒頭は `<文書キー>§(冒頭)`、meta の trace・TBD 以外は `<文書キー>§(meta)`、TBD は TBD の ID。CLI は監査した木からの差とこれを文字列で比べ、申告に無い変更を `undeclared` に数える。初稿では空配列でよい。
+- `changed_items` は、ID を持つ項目は ID、ID を持たない節は `<文書キー>§<見出し>`（同じ見出しが続けば `#2`）、冒頭は `<文書キー>§(冒頭)`、meta の trace・TBD 以外は `<文書キー>§(meta)`、TBD は TBD の ID。CLI は監査した木からの差とこれを文字列で比べ、申告に無い変更を `undeclared` に数える（周をまたいで積む）。初稿では空配列でよい。
 - `resolutions_digest` は、読んだ `resolutions` の写しの `resolutions_digest`。CLI が今の台帳と比べ、違えば `integrity` に残す。

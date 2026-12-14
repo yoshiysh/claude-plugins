@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   carriedTbd, checkDocs, diffItems, docFileOf, entryOf, idPatterns, keyOfDocFile, loadDocs, metaFileOf, metaProblems, openIdLint, settledOf,
-  fixedMismatch, ledgersOf, standingOf, strayOf, treeDigest, undeclaredOf, wavesOf,
+  fixedMismatch, ledgersOf, standingOf, strayOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
 import { snapshotOf } from './doc-checks.mjs'
 
@@ -72,6 +72,24 @@ test('undeclaredOf は監査した木からの差のうち申告に無い項目�
   assert.deepEqual(undeclaredOf(diff, ['PR-AUTH-002', 'PR-AUTH-003']), [])
   assert.deepEqual(undeclaredOf(diffItems(before, before), []), [])
 })
+
+// undeclaredUnion: 周をまたいで積む申告漏れ（依頼者の決定 2026-12-14）。文書ごとに items の和集合（重複なし・昇順）、文書も昇順。
+const UNION_CASES = [
+  ['2 つの文書をまたぐ和は文書の昇順', [{ doc: 'requirements/b', items: ['PR-B-001'] }], [{ doc: 'requirements/a', items: ['PR-A-001'] }],
+    [{ doc: 'requirements/a', items: ['PR-A-001'] }, { doc: 'requirements/b', items: ['PR-B-001'] }]],
+  ['前と今の両方にある項目は 1 回だけ、items は昇順', [{ doc: 'requirements/a', items: ['PR-A-003', 'PR-A-001'] }], [{ doc: 'requirements/a', items: ['PR-A-002', 'PR-A-001'] }],
+    [{ doc: 'requirements/a', items: ['PR-A-001', 'PR-A-002', 'PR-A-003'] }]],
+  ['items が空の文書は出さない', [{ doc: 'requirements/a', items: [] }], [{ doc: 'requirements/b', items: [] }, { doc: 'requirements/c', items: ['PR-C-001'] }],
+    [{ doc: 'requirements/c', items: ['PR-C-001'] }]],
+  ['前が [] なら今の値と同じ', [], [{ doc: 'requirements/a', items: ['PR-A-001', 'PR-A-002'] }, { doc: 'requirements/b', items: ['PR-B-001'] }],
+    [{ doc: 'requirements/a', items: ['PR-A-001', 'PR-A-002'] }, { doc: 'requirements/b', items: ['PR-B-001'] }]],
+  ['今が [] なら前の値が残る', [{ doc: 'requirements/a', items: ['PR-A-001'] }], [], [{ doc: 'requirements/a', items: ['PR-A-001'] }]],
+]
+for (const [name, prev, cur, expected] of UNION_CASES) {
+  test(`undeclaredUnion: ${name}`, () => {
+    assert.deepEqual(undeclaredUnion(prev, cur), expected)
+  })
+}
 
 // ---------------- 入口の基準と引き継ぐ TBD ----------------
 

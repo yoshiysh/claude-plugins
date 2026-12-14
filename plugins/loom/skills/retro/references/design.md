@@ -10,6 +10,10 @@ loom の S4（Issue #279）のうち、振り返りと層への差し戻し・�
 | `references/design.md` | この文書 |
 | `scripts/retro-core.mjs` | 出来事の収集・`coveredBy`・`layerOf`・層と単位への静的な写し・同じ前提の差し戻し回数検出（`attack-the-premise`）・問いの束と `routes.json` の組み立て |
 | `scripts/retro-cli.mjs` | CLI（`init`・`next`・`import-probe`・`status`）。`openLedger(import.meta.url, stateDir)` と `readContract` / `listContracts` のみを使う |
+| `references/telemetry.md` | スキル実行の実測の記録・改善候補の選別・費用と時間の集計の呼び出し手順 |
+| `scripts/telemetry.mjs` | 止まった run 1 件の実測を契約から写す `record`・`summary`・`compare`。欄と出どころの表 `SOURCES` |
+| `scripts/selector.mjs` | 在庫から規則表 `RULES` で改善候補を選ぶ `select`・`decide`・`list` |
+| `scripts/usage.mjs` | transcript からの 1 run の費用と時間、`AUDIT_STATUS` からの指摘の件数 |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
 - `retro` は判断の役（Workflow・`roles.json`）を持たない。判断は全て probe に委ねる（probe の本文を ledger の CLI の `body` で出して従う）。
