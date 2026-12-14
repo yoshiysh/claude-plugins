@@ -60,3 +60,4 @@ CLI は `node [SKILL_DIR]/scripts/retro-cli.mjs`（以下 `CLI`）。出力は J
 ## 参照
 
 - [references/design.md](references/design.md): 出来事の収集・`layerOf`・前提の検証（`attack-the-premise`）・`routes.json` の契約。
+- [references/telemetry.md](references/telemetry.md): スキル実行の実測の記録（`telemetry.mjs`）・改善候補の選別（`selector.mjs`）・1 run の費用と時間（`usage.mjs`）。

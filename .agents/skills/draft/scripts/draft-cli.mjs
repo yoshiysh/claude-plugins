@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
   CARRY_SUFFIX, DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
-  fixedMismatch, keyOfDocFile, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, strayOf, treeDigest, undeclaredOf, wavesOf,
+  fixedMismatch, keyOfDocFile, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, strayOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
 import { snapshotOf } from './doc-checks.mjs'
 import { createHash } from 'node:crypto'
@@ -348,7 +348,8 @@ function finish(H, st, up, tree, declared) {
     revised: Object.keys(diffItems(base, snap)).sort(),
     checks: res.counts,
     // 申告漏れは監査した木（前の周）からの差で数える。初稿の周は監査した木が無く、全てが新しいので数えない（旧と同じ）。
-    undeclared: audited ? undeclaredOf(diffItems(audited, snap), said) : [],
+    // 周をまたいで積む: retro の R5 が run 全体の申告漏れを 1 回の記録で読むため。
+    undeclared: audited ? undeclaredUnion(st.undeclared, undeclaredOf(diffItems(audited, snap), said)) : st.undeclared,
     stray: strayOf(tree.names, planKeys(up)),
     tree_digest: treeDigest(tree.wsDocs),
     resolutions_digest: up.resolutionsDigest,

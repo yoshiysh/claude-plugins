@@ -39,14 +39,14 @@ CLI は `[SKILL_DIR]/scripts/draft-cli.mjs`。出力は JSON 1 行（拒否は�
    - `null`: `phase` が `audit` なら書き終わっている。6 へ。
 3. 単位ごとに writer を 1 体起動する（[agents/writer.md](agents/writer.md)）。`units` の要素をそのまま渡し、結果は要素の `result` のパスに書かせる（`{ "unit", "changed_items", "resolutions_digest" }`）。
 4. `ingest --state <stateDir> --unit <単位> --result <result のパス>`。結果の形の誤り、単位の文書か meta が無い、meta の形の誤り（欄・TBD の形と重複・trace の欄）、`input`／`answers` の引用が依頼文・回答に逐語で無いときは、何も書かずに拒む。writer を同じ入力で起動し直す。
-5. 波の全ての単位を取り込んだら 2 に戻る。最後の波を取り込んだ `ingest` は、検査の件数・木の digest・申告漏れ・stray を `DRAFT_STATUS` に書き、`phase` を `audit` にする（`step: null`）。
+5. 波の全ての単位を取り込んだら 2 に戻る。最後の波を取り込んだ `ingest` は、検査の件数・木の digest・申告漏れ（前の周までとの和）・stray を `DRAFT_STATUS` に書き、`phase` を `audit` にする（`step: null`）。
 6. loom が audit を流す。audit が complete を返したら `mark-audited --state <stateDir>` で監査した木を控える（木が書き終わりから変わっていれば拒む）。retro が文書の層へ差し戻したら `rework --state <stateDir> --unit <単位>… [--cause <原因>]…`（または `--file <{ units, causes }>`）で受け、2 に戻る。差し戻しは `phase` が `audit` のときだけ受け、1 回の `rework` に全ての単位を渡す（単位は TRIAGE の単位の ID か、retro の `--units` に渡す文書の単位の名前 `<kind>-<topic>`）。
 
 読むだけのコマンド: `check --state <stateDir> [--doc <キー>]…`（文書の検査。writer の内部ループと司令塔が使う）、`tree-digest --state <stateDir>`（木と文書ごとの digest と stray）。
 
 ## 止まったとき
 
-draft は止まりの状態を持たない。検査で残った指摘は `checks` の件数に、申告漏れは `undeclared` に、版の食い違いは `integrity` に残し、audit・loom が読む。
+draft は止まりの状態を持たない。検査で残った指摘は `checks` の件数に、申告漏れは `undeclared` に（周をまたいで積む）、版の食い違いは `integrity` に残す。`undeclared` と `integrity` を読むのは retro の telemetry（R5・R4）。
 
 | 止まり | 条件 | 再開 |
 |---|---|---|
@@ -61,7 +61,7 @@ draft は止まりの状態を持たない。検査で残った指摘は `checks
 
 | 種類 | ファイル | 中身 |
 |---|---|---|
-| `DRAFT_STATUS` | `status.json` | `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`、`docs`（キー・固定・digest）、`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`、`checks`（検査の件数）・`undeclared`・`stray`、`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity` |
+| `DRAFT_STATUS` | `status.json` | `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`、`docs`（キー・固定・digest）、`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`、`checks`（検査の件数）・`undeclared`（周をまたいだ和）・`stray`、`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity` |
 
 ## 役とモデル
 

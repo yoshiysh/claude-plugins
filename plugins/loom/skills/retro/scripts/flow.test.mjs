@@ -236,6 +236,77 @@ test('前提検証で holds + disagree および refuted + disagree は対称に
   }
 })
 
+// 設計文書 docs/design/prd-spec-split.md の未確認の前提 17: 前提確認の probe は同じ原因の鍵で 2 回差し戻した後に限り、1 回の retro につき高々 1 回。
+// 答えを取り込んだ後の同じ鍵の出来事は、前提の問いも原因探索の問いも出さず、答えに応じた層（holds は実装、refuted は設計）か human へ返す。
+const PREMISE_ONCE = [
+  ['holds', { verdict: 'holds', confirm: 'agree' }, { target: 'unit_impl', layer: '実装', premise_refuted: false }],
+  ['refuted', { verdict: 'refuted', confirm: 'agree' }, { target: 'unit_design', layer: '設計', premise_refuted: true }],
+  ['判定できない（確認役が unverifiable）', { verdict: 'holds', confirm: 'unverifiable' }, { target: 'human', layer: '実装', premise_refuted: false }],
+]
+for (const [name, answer, expected] of PREMISE_ONCE) {
+  test(`前提の確認は 2 回の差し戻しの後に 1 回だけ: ${name}なら、続く同じ鍵の出来事は前提を問い直さず ${expected.target} へ返す`, (t) => {
+    const s = setup(t)
+    assert.equal(s.r.code, 0)
+    const text = '終了状態 2 を返すべき箇所で 1 を返す'
+    const event = (id) => s.writeEvents(`${id}.json`, [{ id, gate: 'audit:impl', kind: 'finding', text, layer: '実装', unit: 'U1' }])
+
+    // (a) 1 回目・2 回目の差し戻しまでは前提の問いを出さない（原因探索の問いだけ）。
+    for (const id of ['P-c1', 'P-c2']) {
+      const n1 = cli('next', '--state', s.state, '--events', event(id))
+      assert.equal(n1.code, 0)
+      assert.equal(n1.step, 'probe')
+      assert.equal(n1.mode, 'retro', `${id} で前提の問いが出た`)
+      s.putProbeAnswer(n1.answer_file, {
+        schema: 1, bundle_id: n1.bundle_id,
+        judgments: [{
+          intent_id: 'I-p-1', key: 'k', verdict: 'supported', summary: '実装の返り値ミス', quote: text,
+          support: [id], basis: [id], layer: '実装', added_findings: [],
+          confirm: { verdict: 'agree', quote: text, reason: '妥当' },
+        }],
+        undecided: [], groups: null,
+      })
+      const n2 = cli('next', '--state', s.state)
+      assert.equal(n2.stop, 'complete')
+      assert.equal(readContract(s.state, KIND.RETRO_ROUTES).routes[0].target, 'unit_impl')
+    }
+
+    // (b) 3 回目で前提の問いが 1 回出る。
+    const n3 = cli('next', '--state', s.state, '--events', event('P-c3'))
+    assert.equal(n3.code, 0)
+    assert.equal(n3.step, 'probe')
+    assert.equal(n3.mode, 'premise')
+    const pq = readContract(s.state, KIND.RETRO_QUERY, { file: n3.query_file })
+    s.putProbeAnswer(n3.answer_file, {
+      schema: 1, bundle_id: n3.bundle_id,
+      judgments: [{
+        intent_id: 'I-prem-1', key: pq.intents[0].key, verdict: answer.verdict, summary: '前提の判定', quote: text,
+        support: ['P-c3'], basis: ['P-c3'], added_findings: [],
+        confirm: { verdict: answer.confirm, quote: text, reason: '確認' },
+      }],
+      undecided: [], groups: null,
+    })
+    const n4 = cli('next', '--state', s.state)
+    assert.equal(n4.code, 0)
+    assert.equal(n4.stop, 'complete')
+    const r3 = readContract(s.state, KIND.RETRO_ROUTES)
+    assert.deepEqual([r3.routes[0].event_id, r3.routes[0].target], ['P-c3', expected.target])
+
+    // 同じ retro の続く next: 同じ原因の鍵の出来事が 2 回続いても、前提の問いも原因探索の問いも出さずに routes を書く。
+    for (const id of ['P-c4', 'P-c5']) {
+      const n5 = cli('next', '--state', s.state, '--events', event(id))
+      assert.equal(n5.code, 0)
+      assert.notEqual(n5.step, 'probe', `${id} で問い（${n5.mode}）が再び出た`)
+      assert.equal(n5.stop, 'complete')
+      const r = readContract(s.state, KIND.RETRO_ROUTES)
+      assert.equal(r.routes.length, 1)
+      assert.deepEqual(
+        { event_id: r.routes[0].event_id, target: r.routes[0].target, layer: r.routes[0].layer, premise_refuted: r.routes[0].premise_refuted },
+        { event_id: id, ...expected },
+      )
+    }
+  })
+}
+
 // ---------------- 再発を止める提案と司令塔の判断の出来事（#332） ----------------
 
 const FINDING = {

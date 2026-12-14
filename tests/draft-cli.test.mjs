@@ -202,6 +202,32 @@ test('改稿の周: 監査した木から変わった項目のうち申告に無
   assert.notEqual(st.tree_digest, st.audited_digest)
   assert.deepEqual(st.revised, ['requirements/auth'])
 })
+// 依頼者の決定（2026-12-14）: undeclared は周をまたいで積む。文書ごとに items の和集合（重複なし・昇順）、doc も昇順。
+// 2 周目に PR-AUTH-001 の申告漏れ、3 周目は漏れ無しか PR-AUTH-002 の漏れ。
+const UNDECLARED_ACROSS = [
+  ['3 周目に漏れが無くても 2 周目の漏れが残る', { changed_items: ['PR-AUTH-002'] }, ['PR-AUTH-001']],
+  ['3 周目に別の項目の漏れがあれば両方を積む', { changed_items: [] }, ['PR-AUTH-001', 'PR-AUTH-002']],
+]
+for (const [name, third, items] of UNDECLARED_ACROSS) {
+  test(`改稿の周をまたいで undeclared を積む: ${name}`, (t) => {
+    const ctx = drafted(t)
+    const round = (md, o) => {
+      assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
+      assert.equal(run('rework', '--state', ctx.state, '--unit', 'U-1').code, 0)
+      run('begin', '--state', ctx.state)
+      write(ctx, md)
+      const g = ingest(ctx, 'U-1', o)
+      assert.equal(g.code, 0, g.err)
+      return status(ctx)
+    }
+    const md2 = REQ.replace('利用者を認証', '利用者を必ず認証')
+    const st2 = round(md2, { changed_items: [] })
+    assert.deepEqual(st2.undeclared, [{ doc: 'requirements/auth', items: ['PR-AUTH-001'] }])
+    const st3 = round(md2.replace('失敗を記録', '失敗を必ず記録'), third)
+    assert.equal(st3.runs, 3)
+    assert.deepEqual(st3.undeclared, [{ doc: 'requirements/auth', items }])
+  })
+}
 test('check は読むだけで、知らない文書のキーを拒む', (t) => {
   const ctx = drafted(t)
   const before = JSON.stringify(status(ctx))

@@ -160,6 +160,12 @@ export function undeclaredOf(diff, declared) {
     .map((doc) => ({ doc, items: uniq([...diff[doc].changed, ...diff[doc].added, ...diff[doc].removed]).filter((k) => !said.has(k)) }))
     .filter((x) => x.items.length)
 }
+// undeclaredUnion: 文書ごとの申告漏れの和（items は和集合で昇順、文書も昇順）。
+export function undeclaredUnion(prev, cur) {
+  const by = new Map()
+  for (const { doc, items } of [...arr(prev), ...arr(cur)]) by.set(doc, [...(by.get(doc) || []), ...arr(items)])
+  return [...by.keys()].sort().map((doc) => ({ doc, items: uniq(by.get(doc)) })).filter((x) => x.items.length)
+}
 
 // ---------------- meta の拒否（旧 put の meta の拒否の写し） ----------------
 
