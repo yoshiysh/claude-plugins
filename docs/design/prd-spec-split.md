@@ -74,7 +74,7 @@ plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに
 - `references/` の 14 ファイルは、10 の原則（1 ファイル 1 原則）と、行き先が別の 4 つに分ける。
 - 保存する文書の形（要求文書・仕様書・`.tbd.json`・INDEX）は変えない。
 - 実装は 13 の PR（S1〜S12 と S8b）に分ける。旧 `prd-spec` は S12 まで今のまま動かし続け、新しいスキルは並べて足す（[移行](#移行)）。
-- 起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで文書に書き、その値を `Design.cfg` の `MaxRuns` に入れて TLC が上から確かめる。起動を止める門は置かない。式は W = (3 + 2`R`) + (6 + `Sa`) + 4`SC` + `C` × (`Sa` + 3)。実値（`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）で 116、典型は約 12 で、典型は S11 で測る。式は項ごとに 4 つの構成で、上から（W で `RunsBounded` が破れない）・下から（W − 1 で破れる）TLC が確かめ、止まった子スキルからの再開が W を超えないことも確かめた。実値の `Sa`・`R` はモデルより大きく、そこは式の外挿で、audit が担当を取らずに返る経路（Issue #345）など上界にならない経路は含めない（[起動数](#起動数)、[未確認の前提](#未確認の前提)の 19〜21）。
+- 起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで文書に書き、その値を `Design.cfg` の `MaxRuns` に入れて TLC が上から確かめる。起動を止める門は置かない。式は W = (3 + 2`R`) + (6 + `Sa`) + 4`SC` + `C` × (`Sa` + 3)。実値（`R` = 3、`Sa` = 33、`SC` = 2、`C` = 2）で 128、典型は約 12 で、典型は S11 で測る。式は項ごとに 4 つの構成で、上から（W で `RunsBounded` が破れない）・下から（W − 1 で破れる）TLC が確かめ、止まった子スキルからの再開が W を超えないことも確かめた。実値の `Sa`・`R` はモデルより大きく、そこは式の外挿で、audit が担当を取らずに返る経路（Issue #345）など上界にならない経路は含めない（[起動数](#起動数)、[未確認の前提](#未確認の前提)の 19〜21）。
 
 ## 背景
 
@@ -777,18 +777,18 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 | 段 | 起動数の上界 | 根拠（file:line。`audit-core.mjs` を core、`audit-cli.mjs` を cli と書く） |
 |---|---|---|
-| 計画（`plan`） | 4 | 受理した計画は 3 回まで。2 回目以降の受理のたびに `plan_round` が +1（cli:728。最初の受理は `if (L.plan)` が偽で増えない）、止める条件は `plan_round > PLAN_ROUNDS` の厳密な `>`（core:1040、`PLAN_ROUNDS` = 1 は :16）で、`plan_round` が 2 になる 3 回目の受理で欠陥が残れば止まる。落ちた提出は累計 `MAX_ATTEMPTS` = 2（cli:718-719、core:1043。`ledger/scripts/calls.mjs:9`）で、2 回目の落ちで止まる（`needPlan` のとき）ので、止まらずに続く落ちは 1。3 + 1 |
+| 計画（`plan`） | 6 | 受理した計画は 3 回まで。2 回目以降の受理のたびに `plan_round` が +1（cli:728。最初の受理は `if (L.plan)` が偽で増えない）、止める条件は `plan_round > PLAN_ROUNDS` の厳密な `>`（core:1040、`PLAN_ROUNDS` = 1 は :16）で、`plan_round` が 2 になる 3 回目の受理で欠陥が残れば止まる。落ちた提出は `MAX_ATTEMPTS` = 2（cli:718-719、core:1043。`ledger/scripts/calls.mjs:9`）で、2 回目の落ちで止まる。S8 から試行は計画を受け入れるたびに 0 に戻り（`audit-cli.mjs` の計画の受理）、再計画でも `--lenses` に関わらず止まる（`decide` の `attempts:plan`）ので、止まらずに続く落ちは受理ごとに 1。3 + 3 |
 | 観点の検証（`unit_verify`） | 4 | 受理した計画ごとに 1 回（core:1053）= 3。落ちた提出は累計 2 回目で止まる（cli:754-755、core:1046）ので、続く落ちは 1。3 + 1 |
 | 全文レビュー | 2 | 試行 `MAX_ATTEMPTS` = 2（cli:405。core:1061） |
 | ファイルの段 | 2`K` | 束 1 つあたり試行 2（cli:419,632,652）。1 回の段が並べる束は `maxAgents` = 24 まで（cli:236-256 の `stageRows`、`audit-run.js:15`）なので、束の数が 24 を超えると `K` = ⌈束の数 / 24⌉ 回に分かれる |
 | 名前の統合の probe | 4 | alias 1 + global 2 + group 1（core:1068）。非 alias の取り込みで周が +1（core:1001-1004）、周の上限 `max_cycles` = 2（core:19,1031） |
-| 進みの無い呼び出し | 11 + 2`K` | `fail_streak` は呼び出しの締めで更新され（`ledger/scripts/calls.mjs:80`）、probe の段は戻さない。連続 `MAX_FAIL_STREAK` = 2 で `blocked`（core:17,1030）。進みのある段（plan・unit_verify・全文レビュー・file = 10 + 2`K`）の間に 1 回ずつ、最後に 1 回挟めるので、進みのある段の数 + 1。これが成り立つのは、進みの無い呼び出しが起動の失敗（役が返らない）で数えられる範囲に限る。plan・unit_verify（進みの判定は `'accepted'`）と全文レビュー（`'always'`）の段で、役が担当を取らずに返る場合は除く（`ok` は返り値の有無だけで立ち、試行も `fail_streak` も進まない。`audit-run.js:310`、cli:402,423、`calls.mjs:107`、cli:388）。その経路は式から外した（未確認の前提 21、Issue #345） |
+| 進みの無い呼び出し | 13 + 2`K` | `fail_streak` は呼び出しの締めで更新され（`ledger/scripts/calls.mjs:80`）、probe の段は戻さない。連続 `MAX_FAIL_STREAK` = 2 で `blocked`（core:17,1030）。進みのある段（plan・unit_verify・全文レビュー・file = 12 + 2`K`）の間に 1 回ずつ、最後に 1 回挟めるので、進みのある段の数 + 1。これが成り立つのは、進みの無い呼び出しが起動の失敗（役が返らない）で数えられる範囲に限る。plan・unit_verify（進みの判定は `'accepted'`）と全文レビュー（`'always'`）の段で、役が担当を取らずに返る場合は除く（`ok` は返り値の有無だけで立ち、試行も `fail_streak` も進まない。`audit-run.js:310`、cli:402,423、`calls.mjs:107`、cli:388）。その経路は式から外した（未確認の前提 21、Issue #345） |
 
-`Sa` = 4 + 4 + 2 + 2`K` + 4 + (11 + 2`K`) = 25 + 4`K`。`K` = 1（束が 24 以下）で 29。モデルでは種類別に持たず、`MaxAuditSteps` = `MaxAuditCycles` × `StagesPerCycle`。
+`Sa` = 6 + 4 + 2 + 2`K` + 4 + (13 + 2`K`) = 29 + 4`K`。`K` = 1（束が 24 以下）で 33。モデルでは種類別に持たず、`MaxAuditSteps` = `MaxAuditCycles` × `StagesPerCycle`。
 
-実値（`R` = 3、`K` = 1、`Sa` = 29、`SC` = 2、`C` = 2）の最悪。
+実値（`R` = 3、`K` = 1、`Sa` = 33、`SC` = 2、`C` = 2）の最悪。
 
-`W` = (3 + 6) + (6 + 29) + 4 × 2 + 2 × (29 + 3) = 9 + 35 + 8 + 64 = **116**。
+`W` = (3 + 6) + (6 + 33) + 4 × 2 + 2 × (33 + 3) = 9 + 39 + 8 + 72 = **128**。
 
 周の上限は loom の `max_cycles` = 2 と `settle` の周の上限 2 に固定した（依頼者の決定 12）。値は上界で、典型は約 12（下）。
 
@@ -808,7 +808,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 - 典型（フィードバックなしの 1 回通し）は、前段 3 + `settle` 1 + probe 1 + `draft` 1 + audit 6（計画・検証・ファイル・全文レビュー・alias と global）= 12。retro の確定指摘があれば +1、`flow` の書き換えがあれば +2。典型の起動数と audit の段数は S8・S11 で測る（未確認の前提 12）。
 - 式の `Sa` は上界で、実際に起動する段数は audit の `decide` が決める。実測が上界を超えたら式の定数を直す。
-- 上界でない場合（C3 の判断。式に入れず、[未確認の前提](#未確認の前提)の 20・21 に移した）: unit_verify の欠陥を受けて計画をやり直すとき、`needPlan` が偽（`--lenses`）だと計画の落ちを数える上限（core:1043）が効かないので、落ちの連続は `max_agents_total` = 600（core:19,1032）まで続きうること（audit の欠陥の疑い。20）。plan・unit_verify・全文レビューの段で役が担当を取らずに返る経路（既存の audit の欠陥として Issue #345。指示どおりの終わり方でも起き、式から外す。21）と、probe の答えの検証に失敗して例外を投げる経路（cli:321 の `next`、cli:381 の `import-probe`）の起動数、ファイルの段で担当を一部だけ取る場合（21）。今回の PR は docs だけで、audit のコードは直さない。前提 20 は S8 で直したので、上界の外の経路ではなくなった（計画が既にあれば `--lenses` でも `decide` の `attempts:plan` で止まる。[S8 で分かったこと](#s8-で分かったことaudit)）。
+- 上界でない場合（C3 の判断。式に入れず、[未確認の前提](#未確認の前提)の 20・21 に移した）: unit_verify の欠陥を受けて計画をやり直すとき、`needPlan` が偽（`--lenses`）だと計画の落ちを数える上限（core:1043）が効かないので、落ちの連続は `max_agents_total` = 600（core:19,1032）まで続きうること（audit の欠陥の疑い。20）。plan・unit_verify・全文レビューの段で役が担当を取らずに返る経路（既存の audit の欠陥として Issue #345。指示どおりの終わり方でも起き、式から外す。21）と、probe の答えの検証に失敗して例外を投げる経路（cli:321 の `next`、cli:381 の `import-probe`）の起動数、ファイルの段で担当を一部だけ取る場合（21）。前提 20 は S8 で直したので、上界の外の経路ではなくなった（計画が既にあれば `--lenses` でも `decide` の `attempts:plan` で止まる。[S8 で分かったこと](#s8-で分かったことaudit)）。
 - 旧は段 3 で 120〜198 回、段 6 で 338〜556 回の起動だった（検証役の調べ）。旧の flowCheck の起動（司令塔の reset・`independentFlow`・ゲートの回答の検査・`4-backup`・`7-backup`・questions の検査）は全て無くなる。
 
 ## 変わる振る舞い
@@ -987,7 +987,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | 16 | 検証不能の指摘の一覧を報告に出すのに、`AUDIT_STATUS` の指摘が `paths`・`layer` を持ち、検証不能の一覧を読めること | S8 で確かめた: `AUDIT_STATUS.findings.unverifiable` が検証不能の一覧で、各指摘は `paths`（配列）・`layer`・`dropped` を持つ（`audit-core.mjs` の `dedupeFindings`、`contracts.mjs` の `AUDIT_FINDING`）。答えた後も一覧から消えない（`flow.test.mjs` の完了の条件 (b)） |
 | 17 | retro の前提確認の probe が、同じ原因の鍵で 2 回差し戻した後に限り、1 回の retro につき高々 1 回であること（起動数の式の前提）。`retro-cli.mjs:106-113`・`retro-core.mjs:297-310` を読んで確かめた | S10 のテストで守る |
 | 18 | 検証不能の指摘に利用者が答えたあと、止まった audit の CLI の `answer` と loom の `next`（同じ `stateDir`）で、audit が続けて `needs_input` が消えること。`audit-core.mjs` の `decide` の `!answered.has` で答え済みとして `complete` へ進む想定 | S8 で audit の分を確かめた: 検証不能の指摘 1 件で `needs_input` に止まり、その id に `answer` を流すと、同じ `stateDir` の `next` が `complete` を返す（`flow.test.mjs` の完了の条件 (b)）。loom の `next` からの戻りは S9 の fixture |
-| 19 | 起動数の式の値（最悪 116。`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）。TLC が最大に届くと確かめたのは 4 つの小さい構成（`tight-front` 13・`tight-settle` 18・`tight-combined` 17・`tight-premise` 18）で、実値は式の外挿。`Sa` の内訳（plan 4・unit_verify 4・全文レビュー 2・file 2`K`・probe 4・進みの無い呼び出し 11 + 2`K`）は実物を読んで導いたが、実行して数えていない。probe の 4（alias 1・global 2・group 1）は最も確かめが浅い | S8 で典型の経路を数えた（[S8 で分かったこと](#s8-で分かったことaudit)）: alias の無い 1 文書で、Workflow 1 回（plan・unit_verify・全文レビュー・file の 4 体が 1 回の呼び出しの波として連なる）と probe 1 束（global が群も束ねる）。alias があれば probe は 2 束（alias・global。`flow.test.mjs` の名寄せの fixture）。どちらも典型の経路で、最悪の値（式の外挿）は S11 の実測 |
+| 19 | 起動数の式の値（最悪 128。`R` = 3、`Sa` = 33、`SC` = 2、`C` = 2）。TLC が最大に届くと確かめたのは 4 つの小さい構成（`tight-front` 13・`tight-settle` 18・`tight-combined` 17・`tight-premise` 18）で、実値は式の外挿。`Sa` の内訳（plan 6・unit_verify 4・全文レビュー 2・file 2`K`・probe 4・進みの無い呼び出し 13 + 2`K`）は実物を読んで導いたが、実行して数えていない。probe の 4（alias 1・global 2・group 1）は最も確かめが浅い | S8 で典型の経路を数えた（[S8 で分かったこと](#s8-で分かったことaudit)）: alias の無い 1 文書で、Workflow 1 回（plan・unit_verify・全文レビュー・file の 4 体が 1 回の呼び出しの波として連なる）と probe 1 束（global が群も束ねる）。alias があれば probe は 2 束（alias・global。`flow.test.mjs` の名寄せの fixture）。どちらも典型の経路で、最悪の値（式の外挿）は S11 の実測 |
 | 20 | unit_verify の欠陥を受けて計画をやり直すとき、`--lenses`（`needPlan` が偽）だと計画の落ちを数える上限（`audit-core.mjs` の `decide` の `attempts:plan`）が効かず、落ちの連続の上限が `max_agents_total` = 600 だけの可能性。`--lenses` でも最初の計画の落ちは 2 回までで `plan_skipped` になる（`audit-cli.mjs` の `advance`）が、skip の後は `planWanted` が偽で効かない。author は排他の観点を `--lenses` で渡す設計（上の差分の表）なので、これは通常の経路。上界でないので式に入れていない（C3 の判断）。audit の欠陥の疑い | S8 で欠陥を確かめ、audit 側で直した（[S8 で分かったこと](#s8-で分かったことaudit)）: 計画が既にあるときは `--lenses` があっても、計画の落ちが試行の上限に達したら `needs_input`（`attempts:plan`）で止まる。fixture は `max_agents_total` = 60 で計画役が 2 体のうちに止まることを固定する（`lenses.test.mjs` の前提 20）。上界の外の経路ではなくなった |
 | 21 | plan・unit_verify・全文レビューの段で、役が claim せずに返る経路。`ok` は返り値の有無で立ち（`audit-run.js` の `<wave-loop>`）、試行は claim があるときだけ増え（`audit-cli.mjs` の `closeWave`）、進みの判定は 'accepted'・'always' なので `fail_streak` が戻り（`calls.mjs:80,107`、`audit-cli.mjs` の `progressOf`）、止まるのは `max_agents_total` = 600 だけ。役への指示「claim が終了状態 2 で拒まれたら error を notes に書いて終える」（`audit-run.js` の `loop`）どおりの終わり方でも起きる。既存の audit の欠陥で、Issue #345。#345 が直るまで上界の外の経路として扱い、式に入れない（`--lenses` の有無によらない）。あわせて、probe の答えの検証に失敗して例外を投げる経路（`audit-cli.mjs` の `cmdNext`・`cmdImportProbe`）の起動数と、ファイルの段で担当を一部だけ取る場合の起動数も式に入れていない | #345 の対応を待つ。S8 の fixture で典型の経路を数えた（前提 19 の欄）。#345 の経路は流していない |
 | 22 | 止まった子からの再開で、数えた値（`runs`・周・`auditSteps`・`gates`・版）が台帳に持ち越されること。モデルは `StopReturnKeeps` で保つが、実物の loom の台帳が `settle` の周と audit の段数を持ち越すかは読んでいない | S9 の fixture |

@@ -214,13 +214,13 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 | 項 | 内訳 | 呼び出し点 |
 |---|---|---|
 | 3 + 2`R` | 前段: `triage`・`goal`・初稿の `flow` と、検査落ちの再起動（波ごとに `R` 回） | 前段 3 波（`prd-spec.js`。検査落ちの再起動は `MAX_CHECK_REWORK`） |
-| 6 + `Sa` | 初回の通し: `settle` 1、probe 1、`flow` の書き換え 1、再計数の probe 1、`draft` 1、audit `Sa`、retro の probe 1 | `Sa` は文書の「起動数」の表（`Sa` = 25 + 4`K`）。実物の audit の段ごとの数は同表が引く audit-core.mjs |
+| 6 + `Sa` | 初回の通し: `settle` 1、probe 1、`flow` の書き換え 1、再計数の probe 1、`draft` 1、audit `Sa`、retro の probe 1 | `Sa` は文書の「起動数」の表（`Sa` = 29 + 4`K`）。実物の audit の段ごとの数は同表が引く audit-core.mjs |
 | 4`SC` | `settle` の周ごと: `settle`・probe・`flow` の波・再計数の probe。周は draft の前だけで起こる（draft の後は loom の周）。再開（回答・裁定）は周を 1 つ使うだけで、起動数は足さない（`StopReturnKeeps`） | `SC` は子スキルの上限（loom の config から渡す。audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型） |
 | `C` × (`Sa` + 3) | loom の周ごと（retro の差し戻し）: `draft` 1、audit `Sa`、retro の probe 1、前提確認の probe 1。差し戻しは `cycleLimit`（`max_cycles` = 2、`loom-core.mjs:12`・:125-126）に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まる。`L.cycle` は差し戻しごとに +1（`loom-cli.mjs:134`） | retro の前提確認: `retro-cli.mjs:106-113`、`retro-core.mjs:297-310`・358-360 |
 
 起動数の上限 `max_agents_total`（`loom-core.mjs:316-319`）の停止と、止まった子の `answer`・`config` からの再開は、数えた値を持ち越すので式に項を足さない。旧式の「続きの run は +1」は、続きの run という概念をなくしたので消えた。
 
-実物の値（`R` = 3、`Sa` = 29、`SC` = 2、`C` = 2）: 9 + 35 + 8 + 64 = **116**。
+実物の値（`R` = 3、`Sa` = 33、`SC` = 2、`C` = 2）: 9 + 39 + 8 + 72 = **128**。
 
 `check-design.sh` が、項ごとにその項だけが効く構成で上から（`MaxRuns` = W で `RunsBounded` が破れない）・下から（W − 1 で破れる）確かめる。
 
