@@ -47,6 +47,8 @@ make check
 
 レビューは [REVIEW.md](REVIEW.md) が入口。機械的な検査の成功と意味の合格を区別する。
 
+テストと実装を足す変更では、ケースを書く前に、仕様に `SP-` の ID と検証表を置いて `traceability.config.json` の対象に入れ、ケースはテスト名の仕様 ID とシナリオの注釈で結ぶ（[テスト](docs/guidelines/testing.md#検査の入口)）。網羅を文書の自己申告で済ませない。状態と遷移を持つ仕様は形式のモデルを `make check` に足す（[形式検証](docs/guidelines/agent-work.md#設計・実装・レビューを進める)）。`formal-*` や TLC のテストが道具の不在で落ちたら、合否を言う前に `make setup-formal` と java を揃えて流し直す。道具の不在による落ちは「main と同じ」でも検証済みではない。
+
 ## 注意点
 
 配布のmanifest、symlink走査、runtimeの拒否条件、opt-inは [リポジトリの運用](docs/guidelines/repository-operations.md) にまとめている。
