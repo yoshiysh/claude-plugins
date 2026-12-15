@@ -55,7 +55,8 @@ driver の全ての判定は、次の 3 つから導く。
   - 記録を書く部分（機械検査・記録）: `call` が今の呼び出しの id の記録が在る。
   - 子を動かす部分（設計・LLM・再現・生成）: 子の status が complete で、`loom_call` が今の呼び出しの id。
 - **前の id の complete。** 前の id の complete は、まだ流していない呼び出しとみなし、同じ `call` を返す。生成物の版から後で推し量ることはしない。
-- **呼び直し。** 手 2・4 の部分が全て終わった時、今の照らすものの指紋がその手の最後の呼び出しの `sig` と違えば、検査の後に対象が変わったことになる。そのときは、その手の部分を初めから新しい id で返し直す。周は進めない。
+- **呼び直し。** 手 2・4 の部分が全て終わった時、その手の部分の呼び出し（最後に初めから返し直した後のもの）の `sig` のどれかが今の照らすものの指紋と違えば、検査の後に対象が変わったことになる。そのときは、その手の部分を初めから新しい id で返し直す。周は進めない。
+  - 最後の呼び出しの `sig` だけと比べると、手の途中（前の部分の後、最後の部分を返す前）の変化を見落とす。前の部分は変わる前の対象を照らしたので、手の全ての部分が同じ対象を照らしたことにならないため。
 
 ### 2. 止まり方は 2 つだけ
 
@@ -162,8 +163,10 @@ ledger から import し、写さないもの:
 | `targets` | 照らす先の層。`test` は `['spec']`、`impl` は `['spec', 'test']` |
 | `parts` | `[{ hand, part, skill, check?, layers? }]`。`part` は `design`・`machine`・`llm`・`repro`・`record`・`generate`。`layers` は LLM の部分に渡す対象の層 |
 | `requires` | その段を外させない基準の種類。`test`・`impl` はどちらも `['repro', 'numeric', 'invariant']` |
+| `inputs` | その段を外さないときに要る `expand` の入力。`[{ flag, when? }]`。`flag` は `INPUT_FLAGS` のどれか、`when` は `CRITERION_KINDS` の鍵で、goal にその種類の基準があるときだけ要る。`test` は `[{ flag: 'test' }]`、`impl` は `[{ flag: 'measure', when: 'numeric' }]`、ほかの段は `[]` |
 
 - `analyze`・`prd`・`spec`・`check` は `parts: null`。
+- `INPUT_FLAGS` は `expand` の入力の全て（`repo`・`spec`・`check`・`test`・`measure`）を持つ（[前の run と入力を比べる](#run-を始める-入力の固定と-todo-の展開)）。`inputs` は、そのうち段を外さないときだけ要るものを引く。`repo` は常に要り、`spec` が要るかは todo の T2 が照らすので、どの段の `inputs` にも置かない。
 - `PLAYBOOKS` は設計文書の表と同じ 3 つ（`create`・`fix`・`review`）で、項は `{ id, stages, when }`。
 
 `dataProblems(STAGES, PLAYBOOKS)` は純関数で、テストで空になることを照らす。一覧に data を足すときの検査になる。
@@ -171,6 +174,7 @@ ledger から import し、写さないもの:
 - 段の id が `STAGE_IDS` に在って重ならない。`STAGES` は `STAGE_IDS` の全てを持つ。
 - `targets`・`layers` は `LAYER_IDS` に在る。`requires` は `CRITERION_KINDS` の鍵に在る。
 - `check` は `FINDING_CHECKS` のどれかの種類の名前に在る。手 2・4 の部分は、機械 → LLM → 再現 → 記録の順に並ぶ。
+- `inputs` の `flag` は `INPUT_FLAGS` に、`when` は `CRITERION_KINDS` の鍵に在る。
 - playbook の `stages` は `STAGES` に在り、`check` を除いて `STAGE_RANK` の昇順に並ぶ。`id` は重ならない。
 
 ## run を始める: 入力の固定と todo の展開
@@ -181,6 +185,8 @@ expand --state <stateDir> --playbook <id> --repo <repo>
        [--check '<argv の JSON>' ...] [--test '<argv の JSON>'] [--measure <file>]
 ```
 
+この節の「前の run」は、todo を持つ最後の run。todo の無い run（前の `expand` が途中で落ちたもの）では `step` が流れておらず、どの子もその入力を受けていないので、前の run にしない（下の「番号と書く順」の書き直しで置き換わる）。
+
 **始めてよい黒板。** 次の 4 つを満たすときだけ始める。
 - goal の契約が照合済み（ledger の `goalVerified`）。
 - mode の台帳が無い。
@@ -189,6 +195,9 @@ expand --state <stateDir> --playbook <id> --repo <repo>
 
 **前の run と入力を比べる。** 子の台帳は run をまたいで残り、`init` の時の入力を持ち続ける（`restart`・`before`・`full` は読み直さない）。入力を変えた run を許すと、子は古い入力で動くため。
 - 比べる入力は、spec の path の集合・`repo`・`check`・`test`・`measure`。`measure` は写した定義の中身で比べる（path は run ごとに変わる）。
+  - 比べるのは `LOOM_RUN` に書く値どうしで、子が受けるのもその値。`repo` は realpath、spec の path はその `repo` からの相対 path にしてから比べる（symlink や末尾の `/` だけが違う表記は、子が読むファイルが同じなので同じ入力）。
+  - 集合として比べるのは spec の path だけ。`check` は argv の列として順も比べる（verify はその順に流し、子の台帳は `init` の時の順を持つ）。
+  - todo を持つ run が無ければ比べない。
 - 比べる集合は data の `INPUT_FLAGS` から導き、ここや CLI に並べ直さない。そのため `INPUT_FLAGS` は `expand` の入力の全て（`repo`・`spec`・`check`・`test`・`measure`）を持つ。段の `inputs` は、そのうち段が要るものを引く。
 - 違えば、どのファイルも書く前に拒む（終了コード 2）。`problems` に違う欄を全て挙げる。
 - 同じなら、残っている子の台帳をそのまま続けて使う。
@@ -215,8 +224,7 @@ expand --state <stateDir> --playbook <id> --repo <repo>
 | `end` | `null` か `{ kind, reason }`。終わった時の呼び出しは `calls` の最後の項から導く | driver。1 回 |
 
 - `--spec` は repo の中の通常のファイルで、`SP-` の ID を 1 つ以上持つ。
-- `--test` は、`test` の段を外さないとき必須。
-- `--measure` は、goal に `numeric` の基準があり `impl` を外さないとき必須。
+- `--test`・`--measure` が要るかは、外さない段の data の `inputs` から導く（`--test` は `test` の段を外さないとき、`--measure` は goal に `numeric` の基準があり `impl` を外さないとき）。
 - 測定の定義は `expand` が 1 回だけ `out/loom/measure-<n>.json` に写し、`LOOM_RUN.measure` はその path を持つ。`step` の `snap` は読むだけで、黒板に書かない。`snap` は核に渡す読みの値で、書くのは [手の進め方](#手の進め方) の 5 だけにするため。
 
 ### todo の展開
@@ -266,16 +274,18 @@ expand --state <stateDir> --playbook <id> --repo <repo>
 | スキル | `TEST_DESIGN` があり `DESIGN` が無い | `TEST_DESIGN` と `DESIGN` がある | `TEST_DESIGN` が無い（mode） |
 |---|---|---|---|
 | test `init` | `--spec` で受け、`DESIGN` を求めない | 同左 | 今のまま（`DESIGN` が無ければ拒む） |
-| test の単位 | `TEST_DESIGN.files`。単位の id はファイルの id。`design_hash` はファイルの項の sha。`design_version` は `TEST_DESIGN.version` | 同左 | `DESIGN` の code の単位 |
+| test の単位 | `TEST_DESIGN.files`。単位の id はファイルの id。`design_hash` はファイルの項の canon の sha の 16 桁（`TEST_DESIGN.version` と同じ式）。`design_version` は `TEST_DESIGN.version` | 同左 | `DESIGN` の code の単位 |
 | test `test_writer` の inputs | `unit` はファイルの項、`design` は `TEST_DESIGN` | 同左 | 今のまま |
 | design `init` | — | `--spec` で受ける。`covers` は SP の ID。単位の `tests` が `TEST_DESIGN.files` の path を受け持つ。`cases`・`pins`・`repros` は書かない | 今のまま |
 | implement | — | 単位の `tests` の全ての path が `TEST_STATUS` に指紋を持てば、テストが揃った | 今の `tests_for === design_hash` |
 | verify `syncState` | `units` は空。`all_owned` は `TEST_DESIGN` の path。`pins`・`repros` は `role` から取る | `units` は `DESIGN`。`all_owned` は `DESIGN` の paths と `TEST_DESIGN` の path。`pins`・`repros` は `role` から取る | 今のまま |
-| `impl_key` | `null` | `implKey({ design_version, files: implFiles(design, testDesign) })` | 同左の関数 |
+| `impl_key` | `null` | `implKey({ design_version, files: implFiles(design, testDesign) })` | 同左の関数 `implKey`。`files` は今の `all_owned`（`implFiles` を通さない） |
 
 - **`implKey` の置き場。** `implKey` と、そのファイルの集合を返す `implFiles` は ledger の pure の関数で、verify（今の `implKeyOf`）と loom の両方がこれを呼ぶ（[共通の部品](#子のスキルの入力)）。
+  - mode の流れの verify は `implFiles` を呼ばず、今の `all_owned`（単位の `paths`・`tests`・`test_uses`）で `implKey` を作る。mode の `impl_key` を変えないためで、mode の loom は verify の `impl_key` と同じ値を自分で導かない（比べるのは verify の status の中の `key` どうし）ので、共通の部品の規則に当たらない。
 - **固定・再現のファイルの判定。** ledger の `pinSets`・`reproSets` に `TEST_DESIGN` の形を受けさせ、1 か所に置く。
 - **`restart`。** test・design・implement に足すコマンド。子の止まりを外し、`--loom-call` を status に書き、黒板の契約から同期し直す。
+  - 台帳が無ければ拒む（終了コード 2、何も書かない）。`restart` は在る台帳を同期し直すコマンドで、台帳を作るのに要る `init` の入力（`--repo`・`--spec`）を受けないため。driver は台帳が無ければ `init` を返す（[手の表](#手の表)）。
   - test の `--step plan|write` は、テストの設計とテストの執筆のどちらを始めるかを決める。
 - **`--stage`。** `init`・`restart` のどちらでも受ける。受けると `openFindings(todo, records, 段)` で開いている指摘を読み、作り直しの原因として設計の役に渡す。写したファイルは作らない。
   - 周 1 の `init` でも渡す。下流の段の周から持ち越された指摘（P1 の D1）や、`revive` の後の指摘が、周 1 から開いているため。
@@ -286,7 +296,7 @@ verify と audit の CLI に足す引数は次のとおり。どれも渡さな�
 | スキル | コマンド | 足す引数 | 意味 |
 |---|---|---|---|
 | verify | `init`・`before`・`full` | `--stage`・`--loom-call` | 段に結んだ手がかりで、`before`・`full` の記録を `writeFindings` で書く。status の `loom_call` に id を書く |
-| verify | `repro` | `--loom-call` | status の `loom_call` と、再現の結果の各項の `loom_call` に id を書く（`reproResults` が鍵を引くため）。指摘は `--phase` の audit の status から読む（`--file` は渡さない） |
+| verify | `repro` | `--loom-call` | status の `loom_call` と、再現の結果の各項の `loom_call` に id を書く（`reproResults` が鍵を引くため）。指摘は `--phase` の audit の status から読み（`--file` は渡さない）、再現するのは `--loom-call` の項の鍵の `classifyFindings` の `needsRepro`。それが空なら、役を起動せず、結果を足さずに status（`loom_call` を含む）を complete で書く（指摘の記録を 0 件でも書くのと同じく、対象が 0 件の検査も終わった検査にする） |
 | audit | `init`・`reframe` | `--stage`・`--loom-call`・`--layer-target <層>=<表記>`（複数） | 層と重さを閉集合で返させ、引用を表記を解いたファイルで照らす。status の `loom_call` に id を書く |
 | audit | `record`（新） | `--phase`・`--stage`・`--loom-call` | その phase の status の `classifyFindings` の `required` を記録に書く |
 | test・design | `check`（新） | `--stage`・`--loom-call` | 手の機械検査を流し、`writeFindings` で記録を書く |
@@ -296,11 +306,12 @@ verify と audit の CLI に足す引数は次のとおり。どれも渡さな�
   - 呼び出しの id の判定 `CALL_ID` と、部分の表 `PART_HANDS`・`PART_METHOD`（pure）。
   - 子の台帳の開いた呼び出しを閉じる処理（`calls.mjs` の領分）。
   - `check` の骨組み（段に結んだ手がかりを開き、`call` を照らし、検査の関数の結果を `writeFindings` で書く）。test と design で同じ形なので、`calls.mjs` に `runStagedCheck(metaUrl, stateDir, { stage, call }, compute)` として置く。持ち主は呼ぶ側の `metaUrl` から導くので、INV-2 を保つ。status の `loom_call` は書かない。機械検査の部分の終わりは記録の `call` で決まり（[規則 1](#1-部分が終わったかは呼び出しの-id-で決める)）、status の `loom_call` は子を動かす部分の終わりの判定にだけ使うため。
-  - `impl_key` のファイルの集合 `implFiles(design, testDesign) → [path]`（pure）。`DESIGN` の単位の `paths` と `TEST_DESIGN.files[].path` を重ねずに並べて返す。`DESIGN` が無ければ `TEST_DESIGN` の path だけ。`implKey({ design_version, files: implFiles(design, testDesign) })` の形で、loom（手 4 の指紋と呼び直し）と verify（今の `implKeyOf`）の両方がこれを呼ぶ。
-    - 集合は、verify の `syncState` の `all_owned`（[子の入力の前提](#子のスキルの入力) の verify の行）と同じにする。`impl_key` は「手 4 の検査の後に、この段が作るものが変わったか」を照らす指紋で、段が作るのは `DESIGN` の単位が持つファイルと `TEST_DESIGN` のファイルだけだから。
+  - `impl_key` のファイルの集合 `implFiles(design, testDesign) → [path]`（pure）。`DESIGN` の単位の `paths` と `TEST_DESIGN.files[].path` の和を、重ねずに文字列の既定の順で返す。null の引数は空として扱う（`DESIGN` が無ければ `TEST_DESIGN` の path だけ、`TEST_DESIGN` が無ければ `DESIGN` の `paths` だけ）。`implKey({ design_version, files: implFiles(design, testDesign) })` の形で、loom（手 4 の指紋と呼び直し）と verify（今の `implKeyOf`）の両方がこれを呼ぶ。
+    - 集合は、段の流れの verify の `syncState` の `all_owned`（[子の入力の前提](#子のスキルの入力) の verify の行の `TEST_DESIGN` がある 2 列）と同じにする。`impl_key` は「手 4 の検査の後に、この段が作るものが変わったか」を照らす指紋で、段が作るのは `DESIGN` の単位が持つファイルと `TEST_DESIGN` のファイルだけだから。
     - 単位の `tests` は `TEST_DESIGN.files` の path を受け持つだけなので、`TEST_DESIGN` の path に含まれる。`test_uses` は単位が参照するだけで持たないファイルなので、入れると、段の外の変化で手 4 を呼び直す。今の loom の `stageSnap` が `tests`・`test_uses` を入れているのは、この理由で誤り。
-  - 再現の結果の選び方 `reproResults(verifyStatus, run, { stage, entry, round, hand }) → [結果]`（pure）。verify の status の再現の結果のうち、`loom_call` の `LOOM_RUN.calls` の項が段・入り・周・手の 4 つの欄で一致するものを返す。同じ鍵に複数あれば、`calls` で後の id のものを使う（呼び直しの後の結果）。
-    - `classifyFindings(auditStatus, verifyStatus, run, key)` は、再現の結果をこの関数で選ぶ。audit の `record` が記録に入れる `required` と、driver の [開示](#開示) の 2 の `unverified`・`refuted`・`needsRepro` は、同じ鍵で同じ関数を呼んで分ける。鍵は、どちらも `--loom-call` の id の `LOOM_RUN.calls` の項から取る（同じ手の部分は 4 つの欄が同じ）。
+  - 再現の結果の選び方 `reproResults(verifyStatus, run, { stage, entry, round, hand }) → [結果]`（pure）。verify の status の再現の結果のうち、`loom_call` の `LOOM_RUN.calls` の項が `part: 'repro'` で、段・入り・周・手の 4 つの欄で一致するものを返す。同じ指摘の id に複数あれば、`calls` で後の id のものを使う（呼び直しの後の結果）。`verifyStatus` が null なら空。
+    - `classifyFindings(auditStatus, verifyStatus, run, key)` は、再現の結果をこの関数で選ぶ。audit の `record` が記録に入れる `required`、verify の `repro` が再現する `needsRepro`、driver の [再現を流す条件](#手の中の順と周の終わり) と [開示](#開示) の 2 の `unverified`・`refuted`・`needsRepro` は、同じ鍵で同じ関数を呼んで分ける。鍵は、子は `--loom-call` の id の、driver はその手の呼び出しの、`LOOM_RUN.calls` の項から取る（同じ手の部分は 4 つの欄が同じ）。
+    - mode の流れは `run`・`key` を渡さない（null）。そのときは verify の status の再現の結果を全て使う（今の 2 つの引数の振る舞い）。mode の流れには `LOOM_RUN` が無く、P7 で消す（[mode の流れとの両立](#mode-の流れとの両立) の二重の表）。
     - 今の driver の `reproStatus`（段と手だけの鍵）と audit の `reproStatusFor` は、これに置き換えて消す。段と手だけでは、別の周や入りの再現の結果を取り違えるため。
 - **`--layer-target` と `--target`・`--context`。** audit は `--layer-target` を受けると、全ての表記を解いたファイルを検査の対象にする。`--target`・`--context` は一緒に受けず、渡せば拒む。照らす先（仕様・goal）の欠陥も、層つきで確かめた指摘にするため。今の `--context` だけのファイルにある指摘は「参照のみ」になり、確かめた指摘にならない。
 
@@ -345,20 +356,22 @@ ledger の段に結んだ手がかり（`openLedger(…, { stage })`）に、メ
 
 層は、設計文書「差し戻し」の「機械検査の指摘は、その検査を持つ生成物の層」に従って静的に決める。重さは全て `block`。
 
-| `check` | 指摘にするもの | 層 |
-|---|---|---|
-| `cases` | 仕様の SP の ID で、どのケースの `covers` にも無いもの | `test` |
-| `cases` | `covers` の ID が仕様に無い | `test` |
-| `cases` | goal の `repro`・`invariant` の基準で、その `role` のファイルが無いもの | `test` |
-| `cases` | `path` が重なる | `test` |
-| `before` | `case`・`repro` のファイルが実装の前に通った | `test` |
-| `before` | `pin` のファイルが実装の前に落ちた | `test` |
-| `before` | 実装の前の結果を読めない | `test` |
-| `ids` | `TEST_DESIGN` のファイルが `TEST_STATUS` に指紋を持たない | `test` |
-| `ids` | ファイルの中身に、そのファイルのケースの SP の ID が無い | `test` |
-| `units` | 仕様の SP の ID で、どの単位の `covers` にも無いもの | `design` |
-| `units` | `TEST_DESIGN` の path で、ちょうど 1 つの code の単位の `tests` に無いもの | `design` |
-| `full` | check の失敗、実装の後のテストの失敗（設計文書「差し戻し」の既定）、変異の生き残り、通しの実行の失敗、数値の基準の未達・悪化、固定・再現のファイルの実装の後の失敗 | `impl` |
+1 件の指摘は、下の表の「1 件の単位」の 1 つに当たる。driver の判定（開いている指摘が在るか、重さ）は件数に依らないが、単位を決めないと、同じ黒板から書く記録とその鍵が実装しだいで変わり、次の周の設計の役が受ける指摘にも期待を置けないため。
+
+| `check` | 指摘にするもの | 1 件の単位 | 層 |
+|---|---|---|---|
+| `cases` | 仕様の SP の ID で、どのケースの `covers` にも無いもの | 欠けた ID | `test` |
+| `cases` | `covers` の ID が仕様に無い | 仕様に無い ID | `test` |
+| `cases` | goal の `repro`・`invariant` の基準で、その `role` のファイルが無いもの | 基準 | `test` |
+| `cases` | `path` が重なる | 重なった path | `test` |
+| `before` | `case`・`repro` のファイルが実装の前に通った | ファイル | `test` |
+| `before` | `pin` のファイルが実装の前に落ちた | ファイル | `test` |
+| `before` | 実装の前の結果を読めない | 読めないファイル。実行そのものが無いか読めなければ 1 件 | `test` |
+| `ids` | `TEST_DESIGN` のファイルが `TEST_STATUS` に指紋を持たない | ファイル | `test` |
+| `ids` | ファイルの中身に、そのファイルのケースの SP の ID が無い。一部の ID だけが在るときも指摘にする（役は `covers` の全ての ID を書く） | ファイル（欠けた ID を全て `claim` に挙げる） | `test` |
+| `units` | 仕様の SP の ID で、どの単位の `covers` にも無いもの | 欠けた ID | `design` |
+| `units` | `TEST_DESIGN` の path で、ちょうど 1 つの code の単位の `tests` に無いもの | path | `design` |
+| `full` | check の失敗、実装の後のテストの失敗（設計文書「差し戻し」の既定）、変異の生き残り、通しの実行の失敗、数値の基準の未達・悪化、固定・再現のファイルの実装の後の失敗 | 失敗した check の argv、落ちたファイル、生き残った変異、通しの実行、基準。結果を読めないときは読めない実行ごとに 1 件 | `impl` |
 
 指摘にしないものと、その扱い:
 - テストの受け持ちの照合: test の `ingest` の拒み（`write_outside`）に任せる。
@@ -392,7 +405,12 @@ audit の `init`・`reframe` に `--stage`・`--loom-call`・`--layer-target` �
 `step` の返り値は次の 3 つのどれか。
 - `{ action: 'call', id, stage, round, hand, part, skill, command, args }`
 - `{ action: 'stop', stop: 'needs_input', halted_skill, questions, disclosures }`
-- `{ action: 'stop', stop: 'return' | 'complete', kind, reason, findings, disclosures }`
+- `{ action: 'stop', stop: 'return' | 'complete', kind, reason, findings, disclosures }`。`reason` は `complete` では持たない。`upstream` のときだけ `from`・`cause` を足す（[周の後](#周の後)）。
+
+欄はこれで閉じ、ほかの欄を持たない。呼ぶ側（司令塔）が読む欄を、ここで決めた所だけにするため。拒むとき（終了コード 2）の出力は、loom の CLI の共通の `{ ok: false, error, problems? }` で、返り値ではない。
+
+- **`end` の後の `step`。** `LOOM_RUN.end` があれば、`--failed` の有無によらず何も書かず、`end` から同じ終わる返し（`complete` なら `stop: 'complete'`）を返す。`findings`・`disclosures`、`upstream` の `from`・`cause` は、黒板から同じ関数で導き直す（`afterRound` の `from`・`cause` は記録と `items` の段の集合だけで決まる）。黒板が変わっていなければ、`end` を書いた時と同じ返り値になる。`end` を書いた後に返り値を受け取る前に落ちても、呼ぶ側が `step` を呼び直せば同じ返り値を受けるため。
+- **`--failed` の id。** `end` が無く、渡した id が `LOOM_RUN.calls` の最後の項（今の呼び出し）でなければ、何も書かずに拒む（終了コード 2）。`writeFindings` と同じく、driver が今頼んでいない呼び出しの知らせを受けないため。
 
 ### 照らすものの指紋
 
@@ -400,7 +418,7 @@ audit の `init`・`reframe` に `--stage`・`--loom-call`・`--layer-target` �
 |---|---|---|
 | 2 | `test` | `TEST_DESIGN.version` |
 | 2 | `impl` | `DESIGN.version` |
-| 4 | `test` | `TEST_DESIGN` の全ての path のファイルの今の指紋（ledger の `hashFiles`）の canon の sha |
+| 4 | `test` | `TEST_DESIGN` の全ての path（repo からの相対）から、そのファイルの今の指紋（ledger の `hashFiles`）か null への object の `canon` の `contentHash`。鍵を相対 path にするのは `implKey` の `files` と同じ形にするため |
 | 4 | `impl` | `implKey` |
 | 1・3 | 全て | 照らすものが無いので `null` |
 
@@ -498,6 +516,8 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 | `covers` が指すもの: goal の id と仕様の ID | P7 |
 | 回数の上限: loom の `max_cycles`・`cycles#` と、段の 2 周 | P7 |
 | 差し戻しの入口: 子の `rework` と `restart` | P7 |
+| 受理の判定の再現の結果: mode の verify の status の全ての結果（`classifyFindings` の `run`・`key` が null）と、段の `reproResults` で選んだ結果 | P7 |
+| `impl_key` のファイルの集合: mode の verify の `all_owned`（`tests`・`test_uses` を含む）と、段の `implFiles` | P7 |
 | audit・verify の指摘: status の旧い形と、指摘の記録 | P7（設計文書の P7 の行に足す） |
 | 仕様の ID の抽出: `specIds` と draft の写し | P5 |
 | 仕様の ID の抽出: `specIds` と prd-spec の写し | P10 |
@@ -541,17 +561,18 @@ P2 の PR で、`loom-playbook.md` と P1 の `api.md` を直す。
    - 名前は今の `findingsFile` のまま。
    - 導出（`board.mjs`）は `call` を読まない。
 8. **bind の類。** `writeFindings` を、段に結んだ Ledger のメソッドとして足す。
-9. **登録簿。** `TEST_FINDINGS`・`DESIGN_FINDINGS`、`LOOM_RUN`、`TEST_DESIGN` を足す。status の共通の欄に `loom_call` を足す。`TEST_STATUS.design_version` は null を許す（`DESIGN` が無い `test` の段で、仮の値を入れないため）。
+9. **登録簿。** `TEST_FINDINGS`・`DESIGN_FINDINGS`、`LOOM_RUN`、`TEST_DESIGN` を足す。status の共通の欄に `loom_call` を足す。`TEST_STATUS.design_version` は null を許す（`DESIGN` が無い `test` の段で、仮の値を入れないため）。`LOOM_RUN_SCHEMA` の `end` の `reason` は、[終わる返しの理由](#終わる返しの理由) の表の全て（`child_failed` を含む）にする。
 10. **pure の類。**
-    - 新しく足す: `FINDING_CHECKS`・`specIds`・`implKey`・`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`。
+    - 新しく足す: `FINDING_CHECKS`・`specIds`・`implKey`・`implFiles`・`reproResults`・`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`。
     - `calls.mjs` に足す: 子の台帳の開いた呼び出しを閉じる処理、`runStagedCheck`。
-    - loom から移す: `classifyFindings`。
+    - loom から移す: `classifyFindings`。引数を `(auditStatus, verifyStatus, run, key)` にし、再現の結果を `reproResults` で選ぶ（`run`・`key` が null の mode の流れは今のまま）。
     - 受ける形を広げる: `pinSets`・`reproSets` に `TEST_DESIGN` の形を受けさせる。
 11. **「書く時点」の節。** 「P2 の driver は `reorder` を受けたら返し」を、上の 4 の扱いに書き直す。
 12. **LLM の引用の照合の置き場。**
     - 設計文書は「scripts は、引用がその層の生成物のファイルにあることを確かめる」とする。その照合を、書き手（audit）が自分の path の空間で行う形にする。
     - driver は path の所属だけを照らす。
     - 理由は 2 つある。記録を消せるのは持ち主だけ（INV-2）なので、書いた後には拒めない。添付と repo のファイルを、照らす側と書く側で別々に解くと食い違う。
+13. **テストの置き場。** 子のスキルに共通の部品の写しが無いことは、静的な照合でなく、driver と子を実際の入口から動かして値を比べる一致の性質で照らす（[P2 のテストの設計](loom-p2-test-design.md) の「一致の性質」）。写しが無くても値が食い違う形（同じ値を別の入力から導く関数）は、静的な照合では拾えないため。
 
 ## 利用者の判断が要る点
 

@@ -171,10 +171,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `implKey({ design_version, files }) → string` | 実装の指紋。`{ design_version, files }`（`files` は repo からの相対 path から `hashFiles` の指紋か null への object）の `canon` の `contentHash`。verify の `impl_key` と loom の手 4 の照らすものの指紋が同じ式を使う（P2） |
 | `CALL_ID` | loom の呼び出しの id の型（凍結した `{ type: 'string', pattern: /^c[1-9]\d*$/ }`）。`LOOM_RUN.calls`・指摘の記録の `call`・status の `loom_call` のスキーマと、子のスキルの `--loom-call` の照合（`CALL_ID.pattern.test(v)`）が同じ 1 つを使う（P2） |
 | `PART_HANDS`・`PART_METHOD` | 呼び出しの部分ごとの置ける手（`{ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] }`）と、記録を書く部分の記録の method（`{ machine: 'machine', record: 'llm' }`）。入れ子まで凍結。`LOOM_RUN_SCHEMA`・`writeFindings` と loom の段の data の照合が同じ表を使う（P2） |
+| `implFiles(design, testDesign) → [path]` | `impl_key` のファイルの集合。`DESIGN` の単位の `paths` と `TEST_DESIGN.files[].path` の和（重複を除き文字列の既定の順。null の引数は空）。段の流れの loom の手 4 の指紋と verify の `impl_key` が `implKey({ design_version, files })` の `files` をこれから作る。mode の流れの verify は呼ばない。意味の正本は `docs/design/loom-p2-stage-driver.md` の「共通の部品」（P2） |
+| `reproResults(verifyStatus, run, { stage, entry, round, hand }) → [結果]` | verify の status の再現の結果のうち、`loom_call` の `run.calls` の項が `part: 'repro'` で 4 つの欄が鍵と一致するもの。同じ指摘の id に複数あれば `calls` で後の id のもの。`verifyStatus` が null なら空。`classifyFindings` が使う。意味の正本は同じ節（P2） |
 | `contractProblems(kind, data) → string[]` | `kind` のスキーマの照合の問題（`<path>: <理由>`）の配列を返し、投げない。`writeContract` は同じ照合で拒む。書く前に問題を集めたい書き手（test の `TEST_DESIGN` の組み立て）が使う（P2） |
 | `contractText(data) → string` | 契約のファイルの本文（`writeContract` が書くバイトと同じ直列化）。契約を引用の照合の本文に使う読み手（audit の `contract:<種類>` の表記）が使う（P2） |
 | `dropCall(L, closeWave) → call_id \| null` | 段の流れの `restart` が、開いたままの呼び出しを結果を取り込まずに閉じる。`closeWave(L, {})` で波を締め、`L.calls` に `agents: 0` の行を、出来事 `call_dropped` を足して `pending` を外し、閉じた id を返す（開いていなければ何もせず null）。id は `calls` に残るので、次の呼び出しに同じ id を振らず、遅れて届いた結果は `ingest` が拒む（P2） |
-| `classifyFindings(auditStatus, verifyStatus = null) → { required, needsRepro, unverified, refuted }` | audit の status の確定の指摘を、`claim_kind`・`evidence_level` と verify の status の `repro` から分ける受理の判定（表は loom の [references/design.md](../../loom/references/design.md#受理の判定classifyfindings)）。loom の mode の流れと段の流れ、audit の `record` が同じ 1 つを使う（P2 で loom から移した。loom-core は import して同じ名前で出す） |
+| `classifyFindings(auditStatus, verifyStatus = null, run = null, key = null) → { required, needsRepro, unverified, refuted }` | audit の status の確定の指摘を、`claim_kind`・`evidence_level` と再現の結果から分ける受理の判定（表は loom の [references/design.md](../../loom/references/design.md#受理の判定classifyfindings)）。再現の結果は `reproResults(verifyStatus, run, key)` で選ぶ。`run` と `key` は両方 null か両方を渡し、片方だけなら `LedgerError`。両方 null（mode の流れ）なら verify の status の `repro` の全て（P7 で消す）。loom の mode の流れと段の流れ、audit の `record`、verify の `repro` が同じ 1 つを使う（P2 で loom から移した。loom-core は import して同じ名前で出す。段の流れでの鍵の取り方は `docs/design/loom-p2-stage-driver.md` の「共通の部品」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -496,7 +498,7 @@ triage・settle・flow・draft・probe・implement の検査と、流す CLI が
 
 - `calls` の項は閉じた `{ id: /^c[1-9]\d*$/, stage: STAGE_IDS, entry, round: 1 以上の整数, hand: 1〜4, part, check?, sig: 空でない文字列か null }`。id は重ならない。`part` と手は `design` が 1、`generate` が 3、`machine`・`llm`・`record` が 2 か 4、`repro` が 4。`check`（`FINDINGS_SCHEMA` の `check` の型）は記録を書く部分（`machine`・`record`）だけが持ち、そのときは必ず持つ。
 - `frames` は鍵が `<段>#<入り>` の map で、値は閉じた `{ checks: [check の名前], sig: 空でない文字列 }`。
-- `end` は `null`・`{ kind: 'complete' }`・`{ kind: 'goal', reason: 'goal_layer' }`・`{ kind: 'limit', reason }` のどれか。`limit` の `reason` は `round_limit`・`upstream`・`no_stage`・`unplaceable`・`child_limit`・`goal_changed`・`ref_changed`・`frame_changed`・`board`・`bad_record`・`child_blocked`。
+- `end` は `null`・`{ kind: 'complete' }`・`{ kind: 'goal', reason: 'goal_layer' }`・`{ kind: 'limit', reason }` のどれか。`limit` の `reason` は `round_limit`・`upstream`・`no_stage`・`unplaceable`・`child_limit`・`goal_changed`・`ref_changed`・`frame_changed`・`board`・`bad_record`・`child_blocked`・`child_failed`（`docs/design/loom-p2-stage-driver.md` の「終わる返しの理由」の表の全て）。
 
 ### テストの設計の契約
 
@@ -743,8 +745,9 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 | P1 | 段・層・todo・指摘の語彙、指摘と todo の契約、今の run、導出（`board.mjs`） | ledger の `scripts/board.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む |
 | P1 | 導出の不変条件（I1〜I9）と鍵の整合（B1〜B6）の性質のテスト | ledger の `scripts/board.property.test.mjs` | ファイルに触れない（純関数を生成した黒板で照らす） |
 | P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
-| P2 | `writeFindings`（`call` の照合・欄の導き・書き直し）、記録の `call`、`FINDING_CHECKS` と登録簿の名前の重なり、`LOOM_RUN`・`TEST_DESIGN`、status の `loom_call`、`specIds`・`implKey`・`classifyFindings` | ledger の `scripts/findings-p2.test.mjs` | 同上（まだ無い export を静的に import すると `board.test.mjs` の既存のテストまで読み込みで落ちるので、別のファイルに置いた） |
-| P2 | 共通の部品（`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`・`runStagedCheck`）と `TEST_STATUS.design_version` の null | ledger の `scripts/common-p2.test.mjs` | 同上。子のスキルに写しが無いことの静的な照合は、兄弟のファイルを読むので `tests/loom-playbook.test.mjs` に置く |
+| P2 | `writeFindings`（`call` の照合・欄の導き・書き直し）、記録の `call`、`FINDING_CHECKS` と登録簿の名前の重なり、`LOOM_RUN`・`TEST_DESIGN`、status の `loom_call`、`specIds`・`implKey`・`implFiles`・`reproResults`・`classifyFindings` | ledger の `scripts/findings-p2.test.mjs` | 同上（まだ無い export を静的に import すると `board.test.mjs` の既存のテストまで読み込みで落ちるので、別のファイルに置いた） |
+| P2 | 共通の部品（`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`・`runStagedCheck`）と `TEST_STATUS.design_version` の null | ledger の `scripts/common-p2.test.mjs` | 同上 |
+| P2 | driver と子が共通の部品から同じ値を導くこと（一致の性質。driver と子をそれぞれの実際の入口から同じ黒板で動かし、出た値を比べる。子に写しが無いことの静的な照合は置かない） | `tests/loom-p2-agreement.test.mjs` | 兄弟のスキルの CLI を動かす。ケースは `docs/design/loom-p2-test-design.md` の「一致の性質」 |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
 | S1a | 写しの一致と、正本が今の文と同じこと | `tests/loom-copies.test.mjs` | 複数のスキルのファイルを読む |
 | S1a | ledger に移す Workflow script が無いこと（`inspect_workflow_scripts` が空）と、公開後の形（`plugins/loom/skills/{ledger,<fixture>}`）で兄弟の import が解けること | `tests/loom-publish-layout.test.mjs` | 公開の操作のファイルを読む |
