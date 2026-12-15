@@ -122,32 +122,45 @@ test('P4 結果の取り違え（異常）: prd と spec の台帳がどちら�
   assert.deepEqual(S.submit(argv, hooks), { from: 'spec' })
 })
 
-// 平らな手がかりで、名前の最初の区切りが stages の操作（全て拒まれ、何も書かない）。
-const RESERVED_OPS = [
-  ['ownPath', (c) => c.F.ownPath('stages/x.txt')],
-  ['ownExists', (c) => c.F.ownExists('stages/prd/k.txt')],
-  ['readOwn', (c) => c.F.readOwn('stages/prd/k.txt')],
-  ['writeOwn', (c) => c.F.writeOwn('stages/x.txt', 'x')],
-  ['linkOwn の元', (c) => c.F.linkOwn('stages/prd/k.txt', 'b.txt')],
-  ['linkOwn の先', (c) => c.F.linkOwn('a.txt', 'stages/b.txt')],
-  ['copyIn の先', (c) => c.F.copyIn(c.src, 'stages/x')],
-  ['removeOwn（stages の木）', (c) => c.F.removeOwn('stages')],
-  ['removeOwn（段の中）', (c) => c.F.removeOwn('stages/prd/k.txt')],
-  ['appendOwn', (c) => c.F.appendOwn('stages/x.txt', 'x')],
-  ['withLock の name', (c) => c.F.withLock(() => 1, { name: 'stages/x.lock' })],
-  ['writeLauncher の name', (c) => c.F.writeLauncher(c.cli, 'stages/entry.mjs')],
-  ['design の attach', (c) => c.D.attach('stages/x.md', '# x\n')],
-  ['readLatestOwn の relFile', (c) => readLatestOwn(c.url, c.parent, 'stages/x.txt')],
+// 平らな手がかりで、名前の最初の区切りが stages の操作（全て拒まれ、何も書かない）。s は予約の区切りの綴り。
+// FS（macOS の既定の APFS）は大文字と小文字を区別しないので、Stages・STAGES も同じ置き場を指す。照合の段階で綴りに依らず拒む。
+const RESERVED_OPS = (s) => [
+  ['ownPath', (c) => c.F.ownPath(`${s}/x.txt`)],
+  ['ownExists', (c) => c.F.ownExists(`${s}/prd/k.txt`)],
+  ['readOwn', (c) => c.F.readOwn(`${s}/prd/k.txt`)],
+  ['writeOwn', (c) => c.F.writeOwn(`${s}/x.txt`, 'x')],
+  ['linkOwn の元', (c) => c.F.linkOwn(`${s}/prd/k.txt`, 'b.txt')],
+  ['linkOwn の先', (c) => c.F.linkOwn('a.txt', `${s}/b.txt`)],
+  ['copyIn の先', (c) => c.F.copyIn(c.src, `${s}/x`)],
+  ['removeOwn（stages の木）', (c) => c.F.removeOwn(`${s}`)],
+  ['removeOwn（段の中）', (c) => c.F.removeOwn(`${s}/prd/k.txt`)],
+  ['appendOwn', (c) => c.F.appendOwn(`${s}/x.txt`, 'x')],
+  ['withLock の name', (c) => c.F.withLock(() => 1, { name: `${s}/x.lock` })],
+  ['writeLauncher の name', (c) => c.F.writeLauncher(c.cli, `${s}/entry.mjs`)],
+  ['design の attach', (c) => c.D.attach(`${s}/x.md`, '# x\n')],
+  ['readLatestOwn の relFile', (c) => readLatestOwn(c.url, c.parent, `${s}/x.txt`)],
   ...['flat', 'prd'].flatMap((w) => [
-    [`workspace（${w}）の put`, (c) => c.W[w].put('stages/x.md', 'x', { token: 't1' })],
-    [`workspace（${w}）の del`, (c) => c.W[w].del('stages/x.md', { token: 't1' })],
-    [`workspace（${w}）の backup`, (c) => c.W[w].backup('t1', ['stages/x.md'])],
-    [`workspace（${w}）の stash`, (c) => c.W[w].stash('s1', ['stages/x.md'])],
-    [`workspace（${w}）の sha`, (c) => c.W[w].sha('stages/x.md')],
-    [`workspace（${w}）の view`, (c) => c.W[w].view('stages/x.md')],
+    [`workspace（${w}）の put`, (c) => c.W[w].put(`${s}/x.md`, 'x', { token: 't1' })],
+    [`workspace（${w}）の del`, (c) => c.W[w].del(`${s}/x.md`, { token: 't1' })],
+    [`workspace（${w}）の backup`, (c) => c.W[w].backup('t1', [`${s}/x.md`])],
+    [`workspace（${w}）の stash`, (c) => c.W[w].stash('s1', [`${s}/x.md`])],
+    [`workspace（${w}）の sha`, (c) => c.W[w].sha(`${s}/x.md`)],
+    [`workspace（${w}）の view`, (c) => c.W[w].view(`${s}/x.md`)],
   ]),
 ]
-for (const [what, op] of RESERVED_OPS) {
+// 既存の workspace の予約（控え tx・退避 tmp・台帳と lock のファイル）の大文字と小文字の変種。書く・消す・控える・退避する操作が拒む。
+const WS_RESERVED = ['Tx/t1/x.pre', 'TX/t1/x.pre', 'Tmp/x/y', 'TMP/x/y', 'Ledger.json', 'LEDGER.JSON', 'Ledger.lock', 'WS.LOCK']
+const WS_RESERVED_OPS = WS_RESERVED.flatMap((rel) => ['flat', 'prd'].flatMap((w) => [
+  [`${rel}・workspace（${w}）の put`, (c) => c.W[w].put(rel, 'x', { token: 't1' })],
+  [`${rel}・workspace（${w}）の del`, (c) => c.W[w].del(rel, { token: 't1' })],
+  [`${rel}・workspace（${w}）の backup`, (c) => c.W[w].backup('t1', [rel])],
+  [`${rel}・workspace（${w}）の stash`, (c) => c.W[w].stash('s1', [rel])],
+]))
+const P6_CASES = [
+  ...['stages', 'Stages', 'STAGES'].flatMap((seg) => RESERVED_OPS(seg).map(([what, op]) => [seg === 'stages' ? what : `${seg}・${what}`, op])),
+  ...WS_RESERVED_OPS,
+]
+for (const [what, op] of P6_CASES) {
   test(`P6 予約の区切り stages（異常・${what}）: LedgerError で、何も書かない`, (t) => {
     const { root, state, url, L, W } = openAll(t)
     const F = L()
