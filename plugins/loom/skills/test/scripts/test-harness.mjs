@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { workflowSource } from '../../ledger/scripts/api.mjs'
+import { canon, contentHash, workflowSource } from '../../ledger/scripts/api.mjs'
 import { main } from './test-cli.mjs'
 
 export const SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -191,4 +191,32 @@ export async function drive(state, repo, handlers = {}, { out, maxSteps = 10, lo
     if (g.code !== 0) return { stop: g, steps }
   }
   return { stop: null, steps }
+}
+
+
+// ---------------- P2 の段の流れ（docs/design/loom-p2-stage-driver.md） ----------------
+// loom が書く LOOM_RUN（out/loom/run-<n>.json）と todo（out/loom/todo-<n>.json）、test が書く TEST_DESIGN（out/test/test-design.json）を、
+// 子のスキルのテストのために手で置く道具。呼び出しの項は LOOM_RUN.calls の { id, stage, entry, round, hand, part, check?, sig }。
+export const P2_SPEC = '# 仕様\n\n- SP-A-1: 入力 1 に 1 を返す。\n- SP-A-2: 入力 0 で終了状態 2 を返す。\n'
+export const p2Call = (extra = {}) => ({ id: 'c1', stage: 'test', entry: 1, round: 1, hand: 2, part: 'machine', check: 'cases', sig: null, ...extra })
+export function putBoard(state, calls, { run = 1, repo = '/', goalVersion = 'goal-v1', refs = [], items = null } = {}) {
+  const its = items || [
+    { stage: 'prd', state: 'skipped', reason: '既存の仕様を使う' },
+    { stage: 'spec', state: 'skipped', reason: '既存の仕様を使う' },
+    { stage: 'test', state: 'in_progress' },
+    { stage: 'impl', state: 'pending' },
+  ]
+  putContract(state, 'loom', `run-${run}.json`, { schema: 1, run, repo, goal_version: goalVersion, refs, checks: [], test: null, measure: [], calls, frames: {}, end: null })
+  putContract(state, 'loom', `todo-${run}.json`, { schema: 1, playbook: 'create', run, items: its, reorders: [] })
+}
+// TEST_DESIGN の見本。version は files と spec の canon の sha の 16 桁。
+export const p2File = (extra = {}) => ({ id: 'TF1', path: 'src/a.test.mjs', role: 'case', criteria: ['AC1'], cases: [{ id: 'TF1C1', covers: ['SP-A-1', 'SP-A-2'], condition: '入力 1 と 0', expect: '1 と終了状態 2' }], ...extra })
+export function testDesignP2(files = [p2File()], { spec = [{ path: 'docs/spec.md', hash: contentHash(Buffer.from(P2_SPEC)) }], goalVersion = 'goal-v1' } = {}) {
+  return { schema: 1, version: contentHash(Buffer.from(canon({ files, spec }))), goal_version: goalVersion, spec, files }
+}
+export const putTestDesign = (state, td) => putContract(state, 'test', 'test-design.json', td)
+
+// 指摘の記録（out/<書き手>/stages/<段>/findings-<run>-<entry>-<round>-<hand>-<check>.json）を手で置く（restart の --stage が読む開いている指摘）。
+export function putRecord(state, owner, stage, data) {
+  putContract(state, path.join(owner, 'stages', stage), `findings-${data.run}-${data.entry}-${data.round}-${data.hand}-${data.check}.json`, data)
 }
