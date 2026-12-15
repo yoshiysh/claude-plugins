@@ -771,10 +771,11 @@ test('O20 開示（外した段）: disclosures に外した段と理由が載�
 
 const SKIP_REASONS = [['prd', '要求は書き起こし済み'], ['spec', '仕様は書き起こし済み'], ['impl', '実装はこの run で扱わない']]
 
-test('O20b 外した段の判断ログ: expand が外した段ごとに判断ログへ 1 行を書く（readLog で読める）', (t) => {
+test('O20b 外した段の判断ログ: expand が外した段ごとに、kind が skip の行を判断ログへ 1 行書く（readLog で読める）', (t) => {
   const w = started(t, { expand: { skips: SKIP_REASONS } })
   const rows = readLog(w.state).filter((r) => r.skill === 'loom')
   assert.equal(rows.length, SKIP_REASONS.length, JSON.stringify(rows))
+  assert.deepEqual(rows.map((r) => r.kind), SKIP_REASONS.map(() => 'skip'), '外した段の行は kind skip（mode には入れない）')
   for (const [stage, reason] of SKIP_REASONS) {
     assert.equal(rows.filter((r) => r.decision.includes(stage) && r.decision.includes(reason)).length, 1, `${stage} の行`)
   }

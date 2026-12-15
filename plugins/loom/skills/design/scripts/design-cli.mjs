@@ -4,7 +4,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openFindings, openLedger, packUnitsTo, readContract, readFindings, readTodo, reproIds, specIds, submitCmd,
+  CALL_ID, KIND, LedgerError, MAX_ATTEMPTS, addEvent, dropCall, goalVerified, invariantIds, lineOf, openFindings, openLedger, packUnitsTo, readContract, readFindings, readTodo, reproIds,
+  runStagedCheck, specIds, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
@@ -151,7 +152,7 @@ function stageOf(o) {
 }
 function loomCallOf(o) {
   if (o['loom-call'] === undefined) return null
-  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  if (!CALL_ID.pattern.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
   return o['loom-call']
 }
 const toRel = (repo, abs) => path.relative(repo, abs).split(path.sep).join('/')
@@ -755,17 +756,6 @@ function cmdConfig(o) {
 }
 
 // ---------------- restart / check（段の流れ） ----------------
-// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
-function dropPending(L) {
-  const P = L.pending
-  if (!P) return
-  closeWave(L)
-  const launched = P.launched || []
-  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
-  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
-  L.pending = null
-}
-
 // 子の止まりを外し、--loom-call を status に書き、方式設計から作り直す。作り直しの原因は --stage の開いている指摘で、役の query が読む。
 // rework と違ってやり直しの回数を数えない（段の流れの上限は loom の段の 2 周）。
 function cmdRestart(o) {
@@ -778,7 +768,7 @@ function cmdRestart(o) {
     if (!L.spec) throw fail('restart は --spec で始めた台帳（段の流れ）だけが受ける（mode の流れは rework）')
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が設計の初期化時から変わった（新しい stateDir でやり直す）')
     testDesignOf(stateArg)
-    dropPending(L)
+    dropCall(L, closeWave)
     unblock(L)
     L.need_arch = true
     L.arch_tries = 0
@@ -793,25 +783,20 @@ function cmdRestart(o) {
   })
 }
 
-// 段に結んだ手がかりで、呼び出しの項の check（units）の記録を書く。呼び出しの項に無い id は ledger の前に拒む。
+// 呼び出しの項の check（units）の記録を、ledger の骨組み（runStagedCheck）で書く。呼び出しの照合は検査の前に ledger が済ませる。
 function cmdCheck(o) {
   const stateArg = need(o, 'state')
   const call = loomCallOf({ 'loom-call': need(o, 'loom-call') })
-  const S = openLedger(import.meta.url, stateArg, { stage: need(o, 'stage') })
-  const todo = readTodo(stateArg)
-  if (!todo) throw fail('todo が無い（段の流れの外では check を流さない）')
-  const run = readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
-  const item = run && run.calls.find((c) => c.id === call)
-  if (!item) throw fail(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
-  const L = ledgerOf(o).load(validate)
-  if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
-  const design = readContract(stateArg, KIND.DESIGN)
-  if (!design) throw fail('設計の契約（out/design/design.json）が無い')
-  const checks = { units: () => unitsFindings(design, testDesignOf(stateArg), specText(L)) }
-  if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は design の検査でない（${Object.keys(checks).join('・')}）`)
-  const findings = checks[item.check]()
-  S.writeFindings({ call, method: 'machine', findings })
-  return { ok: true, call, check: item.check, findings: findings.length }
+  const out = runStagedCheck(import.meta.url, stateArg, { stage: need(o, 'stage'), call }, (item) => {
+    const L = ledgerOf(o).load(validate)
+    if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
+    const design = readContract(stateArg, KIND.DESIGN)
+    if (!design) throw fail('設計の契約（out/design/design.json）が無い')
+    const checks = { units: () => unitsFindings(design, testDesignOf(stateArg), specText(L)) }
+    if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は design の検査でない（${Object.keys(checks).join('・')}）`)
+    return checks[item.check]()
+  })
+  return { ok: true, ...out }
 }
 
 function cmdHint(o) {

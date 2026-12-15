@@ -465,7 +465,10 @@ function analyzeSkill(ctx, name) {
           const use = p.type === 'MemberExpression' && p.object === n ? p : n
           const call = use.__parent
           const inRead = call && call.type === 'CallExpression' && call.arguments[1] === use && roleOf(call.callee, scope) === 'read'
-          if (!inRead) push('INV-3(b)', file, use, TEXT.inv3.b)
+          // 照合の口 contractProblems(kind, data) の第 1 引数（api.md の INV-3(b)。読み出しの口と同じ扱い）。api.mjs から名前つきで束縛した関数の呼び出しだけ。
+          const callee = call && call.type === 'CallExpression' ? moduleOf(call.callee, scope) : null
+          const inCheck = !!callee && call.arguments[0] === use && callee.type === 'ImportSpecifier' && callee.imported === 'contractProblems' && isApi(resolve(call.callee.name, scope).file, callee.source)
+          if (!inRead && !inCheck) push('INV-3(b)', file, use, TEXT.inv3.b)
         }
       }
       if (want('INV-4')) {

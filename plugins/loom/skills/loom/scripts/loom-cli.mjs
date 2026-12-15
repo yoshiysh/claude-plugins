@@ -571,6 +571,8 @@ function cmdStatus(o) {
 // ---------------- 段の流れ（docs/design/loom-p2-stage-driver.md） ----------------
 
 const runNo = (file) => Number(/^(?:run|todo)-([1-9]\d*)\.json$/.exec(file)[1])
+// 判断ログの行に載せる外した理由の字数（行の上限 200 字から、前置きの文の分を引いたもの）。
+const SKIP_LOG_REASON = 150
 
 
 // 黒板に載せる既存の仕様。repo の中の通常のファイルで、SP- の ID を 1 つ以上持つ。
@@ -635,8 +637,12 @@ function cmdExpand(o) {
     const run = { schema: 1, run: n, repo, goal_version: goal.version, refs, checks, test, measure, calls: [], frames: {}, end: null }
     H.writeContract(`run-${n}.json`, run)
     H.writeContract(`todo-${n}.json`, todo)
-    // 外した段と理由は todo の契約が持ち、step の disclosures が毎回出す。判断ログには書かない:
-    // decide は loom の台帳（mode の流れの印）を作り、出来事の対を持たない H.log は loom の CLI では使わない。
+    // 外した段は司令塔の判断なので、段ごとに判断ログへ 1 行を書く。decide は loom の台帳（mode の流れの印）を作るので使わず、台帳を作らない log で書く。
+    // 理由の全文は todo の契約が持つ。行は 200 字までなので、長い理由は行では切る。
+    for (const it of todo.items.filter((x) => x.state === 'skipped')) {
+      const reason = [...it.reason].length > SKIP_LOG_REASON ? `${[...it.reason].slice(0, SKIP_LOG_REASON).join('')}…` : it.reason
+      H.log({ kind: 'mode', decision: `run ${n} で段 ${it.stage} を外した: ${reason}`, pointers: [`path:${repo}`] })
+    }
     return { ok: true, run: n, playbook: playbook.id, items: todo.items }
   })
 }
@@ -665,10 +671,13 @@ function stageSnap(H, stateDir, todo, run) {
     H.writeOwn(`measure-${run.run}.json`, JSON.stringify(run.measure))
     measureFile = H.ownPath(`measure-${run.run}.json`)
   }
+  // 前の run の呼び出しの番号の最大。driver は番号をこの続きから振る。
+  const prevCallMax = Math.max(0, ...listContracts(stateDir, KIND.LOOM_RUN).filter((x) => x.data.run !== run.run).flatMap((x) => x.data.calls.map((c) => Number(c.id.slice(1)))))
   return {
     state: stateDir,
     todo,
     run,
+    prevCallMax,
     records: readFindings(stateDir),
     goal: readContract(stateDir, KIND.GOAL),
     statuses: {

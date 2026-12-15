@@ -13,9 +13,10 @@ const deepFreeze = (v) => {
 // 始めの引数の語。--state は全ての呼び出しの先頭に driver が置く。
 export const ARG_TOKENS = Object.freeze(['$repo', '$spec', '$stage', '$call', '$phase', '$targets', '$checks', '$test', '$measure'])
 
+// audit には $repo を渡さない。repo の根は audit が LOOM_RUN.repo から取り、対象は $targets の表記で解く。
 const auditLlm = (hand, layers) => ({
   hand, part: 'llm', skill: 'audit', layers,
-  start: { command: 'reframe', args: ['$repo', '$phase', '$stage', '$call', '$targets'], init: ['$repo', '$phase', '$stage', '$call', '$targets'] },
+  start: { command: 'reframe', args: ['$phase', '$stage', '$call', '$targets'], init: ['$phase', '$stage', '$call', '$targets'] },
 })
 const auditRecord = (hand) => ({ hand, part: 'record', skill: 'audit', check: 'llm', start: { command: 'record', args: ['$phase', '$stage', '$call'] } })
 const childCheck = (hand, skill, check) => ({ hand, part: 'machine', skill, check, start: { command: 'check', args: ['$stage', '$call'] } })

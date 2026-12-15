@@ -17,7 +17,7 @@ function exportsOfApi() {
 
 // api.md の表のとおりの分類。
 const EXPECTED = {
-  bind: ['openLedger', 'openWorkspace', 'readLatestOwn'],
+  bind: ['openLedger', 'openWorkspace', 'readLatestOwn', 'runStagedCheck'],
   read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo'],
   kinds: ['KIND'],
   pure: [
@@ -46,6 +46,8 @@ const EXPECTED = {
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
     // 段の流れの指摘の記録・仕様の ID・実装の指紋・受理の判定（ledger の references/api.md「pure」の P2）。
     'FINDING_CHECKS', 'specIds', 'implKey', 'classifyFindings',
+    // 段の流れの共通の部品（ledger の references/api.md の P2。呼び出しの id・部分の表・契約の照合と本文・開いた呼び出しを閉じる処理）。
+    'CALL_ID', 'PART_HANDS', 'PART_METHOD', 'contractProblems', 'contractText', 'dropCall',
   ],
 }
 const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'LOOM_RUN', 'TEST_DESIGN', 'TEST_FINDINGS', 'DESIGN_FINDINGS']

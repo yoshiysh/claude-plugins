@@ -225,6 +225,21 @@ export const CASES = [
       ),
     },
   },
+  {
+    // 照合の口 contractProblems の第 1 引数だけは種類の定数を受ける（読み出しの口と同じ扱い）。ほかの位置・ほかの pure の関数では今のまま違反。
+    name: 'contractProblems の第 1 引数の KIND は許し、第 2 引数・ほかの pure の関数・別名の関数への KIND は違反',
+    files: {
+      'goal/scripts/a.mjs': src(
+        "import { contractProblems, contractText, KIND } from '../../ledger/scripts/api.mjs'",
+        'const data = JSON.parse(process.argv[2])',
+        'export const p = contractProblems(KIND.GOAL, data)',
+        'export const q = contractProblems(data, KIND.GOAL) // ←INV-3',
+        'export const t = contractText(KIND.GOAL) // ←INV-3',
+        'const check = (k, d) => contractProblems(k, d)',
+        'export const r = check(KIND.GOAL, data) // ←INV-3',
+      ),
+    },
+  },
   // ---------------- 変異テストで生き残った規則（1〜7 の当たる側） ----------------
   {
     name: 'openLedger の第 2 引数の束縛 dir（CLI の印を持たない値）から作った path を writeFileSync に渡す',

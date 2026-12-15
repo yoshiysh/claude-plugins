@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, contentHash, lineOf, reworkLimitAdvice, packUnitsTo, specIds, workflowSource,
+  KIND, LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, contentHash, contractProblems, lineOf, reworkLimitAdvice, packUnitsTo, specIds,
+  workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -30,9 +31,6 @@ export function assertRepoRelative(repo, rel) {
   return rel
 }
 
-// テストの設計がまだ無い台帳の design_version（TEST_STATUS の design_version は空にできない）。どの設計の版とも等しくならない。
-export const NO_TEST_DESIGN = 'none'
-
 // spec は段の流れ（--spec）の仕様の repo からの相対 path。spec があれば単位は TEST_DESIGN から、無ければ DESIGN から作る。
 export function newLedger({ design = null, testDesign = null, spec = null, repo, roles, config = {} }) {
   const L = {
@@ -53,7 +51,8 @@ export function newLedger({ design = null, testDesign = null, spec = null, repo,
     step: spec ? 'plan' : null,
     planned: false,
     plan_tries: 0,
-    design_version: NO_TEST_DESIGN,
+    // 段の流れで TEST_DESIGN をまだ書いていない間は null。
+    design_version: null,
     arch_file: null,
     units: {},
     all_owned: [], // repo 相対パスの全所有ファイル（outsideChanges の監視対象）
@@ -166,34 +165,21 @@ export function submitWrite(L, unitId, rep, { after, outside }) {
 
 const isRel = (p) => C.isStr(p) && !p.startsWith('/') && !p.includes('\\') && !p.split('/').some((x) => x === '..' || x === '.' || x === '')
 
-// テストの設計の担当の結果を、TEST_DESIGN の契約にする（段の流れ）。形と TEST_DESIGN の契約が拒む所だけを照らし、
-// 仕様の ID の受け持ち・基準の role・path の重なりは check の cases が指摘にする（記録の元になる契約は書ける必要がある）。
-// 返り値: { problems } か { testDesign }。
+// テストの設計の担当の結果を、TEST_DESIGN の契約にする（段の流れ）。契約の形と id の照合は ledger の contractProblems に任せ、
+// ここは goal の基準と repo からの相対 path だけを照らす。仕様の ID の受け持ち・基準の role・path の重なりは check の cases が指摘にする
+// （記録の元になる契約は書ける必要がある）。返り値: { problems } か { testDesign }。
 export function planContract(rep, { goal, spec }) {
   const sp = C.shapeProblems(rep, C.PLAN_SCHEMA)
   if (sp.length) return { problems: sp }
-  const p = []
   const criteria = new Set(arr(goal && goal.criteria).map((c) => c.id))
-  const ids = new Set()
-  if (!rep.files.length) p.push('files が 0 件')
-  for (const f of rep.files) {
-    if (!/^TF\d+$/.test(f.id)) p.push(`ファイルの id が TF<数> でない: ${f.id}`)
-    else if (ids.has(f.id)) p.push(`ファイルの id の重複: ${f.id}`)
-    ids.add(f.id)
+  const files = rep.files.map((f) => ({ id: f.id, path: f.path, role: f.role, criteria: [...f.criteria], cases: f.cases.map((c) => ({ id: c.id, covers: [...c.covers], condition: c.condition, expect: c.expect })) }))
+  const testDesign = { schema: 1, version: contentHash(Buffer.from(canon({ files, spec }))), goal_version: goal.version, spec, files }
+  const p = [...contractProblems(KIND.TEST_DESIGN, testDesign)]
+  for (const f of files) {
     if (!isRel(f.path)) p.push(`${f.id}: repo からの相対 path でない: ${f.path}`)
     for (const c of f.criteria) if (!criteria.has(c)) p.push(`${f.id}: goal の基準に無い id: ${c}`)
-    const cids = new Set()
-    for (const c of f.cases) {
-      if (!new RegExp(`^${f.id}C\\d+$`).test(c.id)) p.push(`${f.id}: ケースの id が ${f.id}C<数> でない: ${c.id}`)
-      else if (cids.has(c.id)) p.push(`${f.id}: ケースの id の重複: ${c.id}`)
-      cids.add(c.id)
-      if (!C.isStr(c.condition) || !C.isStr(c.expect)) p.push(`${c.id}: condition か expect が空`)
-      for (const id of c.covers) if (specIds(id).join() !== id) p.push(`${c.id}: covers が仕様の ID（SP-<英大文字>-<数>）の形でない: ${id}`)
-    }
   }
-  if (p.length) return { problems: p }
-  const files = rep.files.map((f) => ({ id: f.id, path: f.path, role: f.role, criteria: [...f.criteria], cases: f.cases.map((c) => ({ id: c.id, covers: [...c.covers], condition: c.condition, expect: c.expect })) }))
-  return { testDesign: { schema: 1, version: contentHash(Buffer.from(canon({ files, spec }))), goal_version: goal.version, spec, files } }
+  return p.length ? { problems: p } : { testDesign }
 }
 
 // ---------------- 機械検査（docs/design/loom-p2-stage-driver.md「機械検査の指摘」） ----------------
@@ -329,7 +315,7 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
   if (!C.isStr(L.repo)) p.push('repo が空')
-  if (!C.isStr(L.design_version)) p.push('design_version が空')
+  if (L.design_version === null ? !L.spec : !C.isStr(L.design_version)) p.push('design_version が空')
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['all_owned', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.roles) || !isObj(L.roles.test_writer)) p.push('roles に test_writer が無い')

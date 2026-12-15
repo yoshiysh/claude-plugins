@@ -4,8 +4,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, contentHash, hashFiles, lineOf, openFindings, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, readFindings, readTodo,
-  specIds, submitCmd, unitInvariants, unitRepros,
+  CALL_ID, KIND, LedgerError, MAX_ATTEMPTS, addEvent, contentHash, dropCall, hashFiles, lineOf, openFindings, openLedger, outsideChanges, packUnitsTo, readAttached, readContract,
+  readFindings, readTodo, runStagedCheck, specIds, submitCmd, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, PLAN_ATTEMPTS, applyRework, arr, assertRepoRelative, casesFindings, decide, idsFindings, ledgerProblems, newLedger, planContract, planOpen, statusOf, submitWrite,
@@ -141,7 +141,7 @@ function stageOf(o) {
 }
 function loomCallOf(o) {
   if (o['loom-call'] === undefined) return null
-  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  if (!CALL_ID.pattern.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
   return o['loom-call']
 }
 function specOf(repo, spec) {
@@ -633,17 +633,6 @@ function cmdConfig(o) {
 }
 
 // ---------------- restart / check（段の流れ。docs/design/loom-p2-stage-driver.md「子の入力の前提」「機械検査の指摘」） ----------------
-// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
-function dropPending(L) {
-  const P = L.pending
-  if (!P) return
-  closeWave(L)
-  const launched = P.launched || []
-  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
-  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
-  L.pending = null
-}
-
 // 子の止まりを外し、--loom-call を status に書き、黒板の契約から同期し直す。--step plan はテストの設計を、write はテストの執筆を始める。
 function cmdRestart(o) {
   const stateArg = need(o, 'state')
@@ -655,7 +644,7 @@ function cmdRestart(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (!L.spec) throw fail('restart は --spec で始めた台帳（段の流れ）だけが受ける（mode の流れは rework）')
-    dropPending(L)
+    dropCall(L, closeWave)
     unblock(L)
     L.step = step
     if (step === 'plan') {
@@ -672,28 +661,23 @@ function cmdRestart(o) {
   })
 }
 
-// 段に結んだ手がかりで、呼び出しの項の check（cases か ids）の記録を書く。呼び出しの項に無い id は ledger の前に拒む。
+// 呼び出しの項の check（cases か ids）の記録を、ledger の骨組み（runStagedCheck）で書く。呼び出しの照合は検査の前に ledger が済ませる。
 function cmdCheck(o) {
   const stateArg = need(o, 'state')
   const call = loomCallOf({ 'loom-call': need(o, 'loom-call') })
-  const S = openLedger(import.meta.url, stateArg, { stage: need(o, 'stage') })
-  const todo = readTodo(stateArg)
-  if (!todo) throw fail('todo が無い（段の流れの外では check を流さない）')
-  const run = readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
-  const item = run && run.calls.find((c) => c.id === call)
-  if (!item) throw fail(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
-  const L = ledgerOf(o).load(validate)
-  if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
-  const td = readContract(stateArg, KIND.TEST_DESIGN)
-  if (!td) throw fail('テストの設計の契約（out/test/test-design.json）が無い')
-  const checks = {
-    cases: () => casesFindings(td, { specText: specText(L), goal: readContract(stateArg, KIND.GOAL) }),
-    ids: () => idsFindings(td, { testStatus: readContract(stateArg, KIND.TEST_STATUS), readText: (rel) => readRepo(L, rel) }),
-  }
-  if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は test の検査でない（${Object.keys(checks).join('・')}）`)
-  const findings = checks[item.check]()
-  S.writeFindings({ call, method: 'machine', findings })
-  return { ok: true, call, check: item.check, findings: findings.length }
+  const out = runStagedCheck(import.meta.url, stateArg, { stage: need(o, 'stage'), call }, (item) => {
+    const L = ledgerOf(o).load(validate)
+    if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
+    const td = readContract(stateArg, KIND.TEST_DESIGN)
+    if (!td) throw fail('テストの設計の契約（out/test/test-design.json）が無い')
+    const checks = {
+      cases: () => casesFindings(td, { specText: specText(L), goal: readContract(stateArg, KIND.GOAL) }),
+      ids: () => idsFindings(td, { testStatus: readContract(stateArg, KIND.TEST_STATUS), readText: (rel) => readRepo(L, rel) }),
+    }
+    if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は test の検査でない（${Object.keys(checks).join('・')}）`)
+    return checks[item.check]()
+  })
+  return { ok: true, ...out }
 }
 function readRepo(L, rel) {
   const abs = path.resolve(L.repo, rel)

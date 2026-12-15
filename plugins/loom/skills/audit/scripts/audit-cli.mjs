@@ -4,8 +4,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, classifyFindings, goalVerified, lineOf, norm, openLedger, packUnitsTo,
-  pendingWorker, quoteProblem, readAttached, readContract, readTodo, sq, submitCmd,
+  AUDIT_LAYERS, CALL_ID, FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, classifyFindings, goalVerified, lineOf, norm, openLedger, packUnitsTo,
+  contractText, pendingWorker, quoteProblem, readAttached, readContract, readTodo, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -155,9 +155,8 @@ function resolveFiles(list, repo) {
 }
 
 // ---------------- 段の流れの引数（docs/design/loom-p2-stage-driver.md「3 つの規則」の 3・「audit の record」） ----------------
-const CALL_RE = /^c[1-9]\d*$/
 const loomCallOf = (o) => {
-  if (!CALL_RE.test(need(o, 'loom-call'))) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
+  if (!CALL_ID.pattern.test(need(o, 'loom-call'))) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
   return o['loom-call']
 }
 const stageIdOf = (o) => {
@@ -210,7 +209,7 @@ function targetText(stateArg, repo, ref) {
     default: throw fail(`表記 ${ref} の契約の種類は TEST_DESIGN・GOAL のどれか`)
   }
   if (!data) throw fail(`表記 ${ref} の契約が無い`)
-  return `${JSON.stringify(data, null, 2)}\n`
+  return contractText(data)
 }
 
 // 対象と参照のファイルを読み、snap へ書いて単位の配列を返す。段の流れでは、対象は表記で、単位の path は表記そのもの。
@@ -994,14 +993,14 @@ function reproStatusFor(stateArg, call) {
   const same = r && r.part === 'repro' && ['stage', 'entry', 'round', 'hand'].every((k) => r[k] === c[k])
   return same ? vs : null
 }
-// 層は指摘の path（表記）が属する層、重さは FINDING_SEVERITIES の綴り（小文字）にそろえる。
+// 層は指摘の path（表記）が属する層。重さは --stage のときに役が返した FINDING_SEVERITIES の値をそのまま使い、旧い重さを読み替えない
+// （読み替えると、段の語彙で返さなかった指摘が記録に紛れる）。
 function recordFinding(L, f) {
   const p = C.arr(f.paths)[0]
   const at = p ? layersAt(L, p) : []
   if (at.length !== 1) throw fail(`指摘 ${f.id} の path ${p} が --layer-target の表記に無い`)
-  const severity = String(f.severity || '').toLowerCase()
-  if (!FINDING_SEVERITIES.includes(severity)) throw fail(`指摘 ${f.id} の重さ ${f.severity} が ${FINDING_SEVERITIES.join('・')} のどれでもない`)
-  return { layer: at[0], severity, claim: f.claim, path: p, quote: f.quote }
+  if (!FINDING_SEVERITIES.includes(f.severity)) throw fail(`指摘 ${f.id} の重さ ${f.severity} が ${FINDING_SEVERITIES.join('・')} のどれでもない`)
+  return { layer: at[0], severity: f.severity, claim: f.claim, path: p, quote: f.quote }
 }
 function cmdRecord(o) {
   const stateArg = need(o, 'state')

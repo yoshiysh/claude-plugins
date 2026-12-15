@@ -5,11 +5,12 @@ import { LedgerError, checkRel, contentHash, makeStore, readLatestOwn } from './
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
+  dropCall, runStagedCheck, writeFindingsIn,
 } from './calls.mjs'
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID,
-  attachedEntry, checkContract, checkName, checkSequence, entryFor, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
-  FINDING_CHECKS, NUMERIC_MAX_RUNS, NUMERIC_MIN_RUNS, PART_METHOD, numericMeasureProblems, specIds,
+  attachedEntry, entryFor, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo, writeContractIn,
+  CALL_ID, FINDING_CHECKS, NUMERIC_MAX_RUNS, NUMERIC_MIN_RUNS, PART_HANDS, PART_METHOD, contractProblems, contractText, numericMeasureProblems, specIds,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
@@ -26,18 +27,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     placement(e, S.stage)
     return e
   }
-  const writeContract = (file, data) => {
-    const e = outFile(file)
-    checkContract(e, data, `契約ファイル ${file}`)
-    checkName(e, file, data)
-    if (e.sequence) checkSequence(e, file, S.outNames())
-    if (e.attached) {
-      const names = data.files.map((f) => f.name)
-      if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
-      for (const f of data.files) S.checkAttached(f.name, f.hash)
-    }
-    S.writeOut(file, JSON.stringify(data, null, 1))
-  }
+  const writeContract = (file, data) => writeContractIn(S, file, data)
   return Object.freeze({
     withLock: (fn, o) => S.withLock(fn, o),
     init: (L) => S.init(L),
@@ -71,25 +61,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     },
     writeContract,
     // 段の流れの指摘の記録（references/api.md「指摘の記録を書く口」）。欄は driver が振った呼び出しの項と今の todo から導き、書き手に渡させない。
-    writeFindings: ({ call, method, findings } = {}) => {
-      if (S.stage === undefined) throw new LedgerError('writeFindings は段に結んだ手がかりだけが呼べる')
-      const todo = readTodo(S.state)
-      if (!todo) throw new LedgerError('todo が無いので指摘の記録を書かない')
-      const run = readContract(S.state, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
-      if (!run) throw new LedgerError(`run ${todo.run} の LOOM_RUN が無いので指摘の記録を書かない`)
-      const c = run.calls.find((x) => x.id === call)
-      // driver が頼んでいない記録を書かせない。
-      if (!c) throw new LedgerError(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
-      if (c.stage !== S.stage) throw new LedgerError(`呼び出し ${call} は段 ${c.stage} の項で、手がかりの段 ${S.stage} のものでない`)
-      if (!Object.hasOwn(PART_METHOD, c.part)) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} は記録を書く部分でない`)
-      if (method !== PART_METHOD[c.part]) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} の記録の method は ${PART_METHOD[c.part]}: ${method}`)
-      if (!Array.isArray(findings)) throw new LedgerError('findings が配列でない')
-      const data = {
-        schema: 1, run: todo.run, entry: c.entry, round: c.round, hand: c.hand, check: c.check, method, call,
-        findings: findings.map((f, i) => ({ ...f, id: `F${i + 1}` })),
-      }
-      writeContract(findingsFile(data), data)
-    },
+    writeFindings: (args) => writeFindingsIn(S, args),
     removeContract: (file) => {
       // 番号つきの種類を消すと番号の抜けを作る。
       if (outFile(file).sequence) throw new LedgerError(`番号つきの契約ファイルは消せない: ${file}`)
@@ -255,6 +227,10 @@ export function classifyFindings(auditStatus, verifyStatus = null) {
 }
 
 export { FINDING_CHECKS, specIds }
+// 段の流れの共通の部品（docs/design/loom-p2-stage-driver.md「子の入力の前提」の共通の部品）。子のスキルと loom は写しを持たずにこれを import する。
+export { CALL_ID, PART_HANDS, PART_METHOD, contractProblems, contractText, dropCall }
+// 段に結んだ機械検査の骨組み。持ち主は metaUrl から導くので bind の類に置き、INV-2 の照合（第 1 引数は import.meta.url）を当てる。
+export { runStagedCheck }
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource, pendingWorker,
@@ -264,7 +240,7 @@ export {
 
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
-  bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
+  bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn', 'runStagedCheck']),
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
@@ -277,5 +253,6 @@ export const SURFACE = Object.freeze({
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
     'FINDING_CHECKS', 'specIds', 'implKey', 'classifyFindings',
+    'CALL_ID', 'PART_HANDS', 'PART_METHOD', 'contractProblems', 'contractText', 'dropCall',
   ]),
 })

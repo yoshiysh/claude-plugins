@@ -35,7 +35,7 @@ loom の playbook の `impl` の段の手 3（[P2 の詳細設計](../../../../.
 
 - **テストが揃ったか。** `TEST_STATUS` の単位はテストのファイルで、設計の単位と id が合わない。単位の `tests` の全ての path が `TEST_STATUS` のどれかの単位の `tests_hash` に指紋を持てば揃ったとし、`tests_for` に設計の指紋を置く。指紋は path ごとに `TEST_STATUS` から取り、実装時の `impl_tests` との比べ方は mode の流れと同じ。
 - **`init --loom-call <id>`。** 揃っていない単位があっても拒まない（`next` が `blocked`（`cause: 'test'`）で返し、loom が段の結果として扱う）。
-- **`restart [--loom-call <id>]`。** 開いた呼び出しを結果を取り込まずに閉じ（id は `calls` に残し、次の呼び出しに同じ id を振らない）、環境の失敗の止まりを戻し、契約から同期し直し、`--loom-call` を status に書く。設計の指紋かテストの指紋が変わった単位は同期で実装し直しに戻る。`rework` と違ってやり直しの回数を数えない（上限は loom の段の 2 周）。
+- **`restart [--loom-call <id>]`。** 開いた呼び出しを結果を取り込まずに閉じ（ledger の `dropCall`。id は `calls` に残し、次の呼び出しに同じ id を振らない）、環境の失敗の止まりを戻し、契約から同期し直し、`--loom-call` を status に書く。設計の指紋かテストの指紋が変わった単位は同期で実装し直しに戻る。`rework` と違ってやり直しの回数を数えない（上限は loom の段の 2 周）。
 
 ## 問いの推奨（#379）
 

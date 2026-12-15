@@ -2,17 +2,16 @@
 // 段ごとの違いは playbook-data.mjs の data が持ち、ここは段の名前で分けない。黒板の読み書きは loom-cli.mjs の expand・step。
 import path from 'node:path'
 import {
-  CRITERION_KINDS, FINDING_CHECKS, LAYER_IDS, LAYER_STAGE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
+  CRITERION_KINDS, FINDING_CHECKS, LAYER_IDS, LAYER_STAGE, PART_HANDS, PART_METHOD, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
   afterRound, boardProblems, canon, classifyFindings, contentHash, findingKey, openFindings, stageEntry, stageRounds,
 } from '../../ledger/scripts/api.mjs'
 import { ARG_TOKENS, INPUT_FLAGS, PHASED_STATUS, SIG_NAMES, STAGES } from './playbook-data.mjs'
 
 const arr = (x) => (Array.isArray(x) ? x : [])
 const isText = (x) => typeof x === 'string' && x.trim() !== ''
-const PART_HANDS = Object.freeze({ design: [1], generate: [3], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4] })
 // 手 2・4 の中の順（同「手の中の順と周の終わり」）。機械が先、記録が最後。
 const CHECK_ORDER = Object.freeze(['machine', 'llm', 'repro', 'record'])
-const WRITES_RECORD = new Set(['machine', 'record'])
+const WRITES_RECORD = new Set(Object.keys(PART_METHOD))
 const ALL_CHECKS = new Set(Object.values(FINDING_CHECKS).flat())
 // 同じ段の周の上限と、周 2 で開示して合格にできない重さ（設計文書「利用者へ返すとき」の 2）。
 const MAX_ROUNDS = 2
@@ -240,13 +239,9 @@ function openAll(w) {
 }
 
 // 開示（同「開示」）。毎回導き、写しを持たない。
+// 外した段を先頭に出す（設計文書「todo の展開」の「報告の先頭」）。
 function disclosuresOf(w) {
-  const out = []
-  for (const it of w.t.items.filter((x) => x.state === 'passed')) {
-    for (const f of openFindings(w.t, w.records, it.stage)) {
-      if (!HEAVY.has(f.severity)) out.push(`段 ${it.stage} は軽い指摘を残して合格にした（${f.severity}・${f.key}）: ${f.claim}`)
-    }
-  }
+  const out = w.t.items.filter((x) => x.state === 'skipped').map((it) => `段 ${it.stage} を外した: ${it.reason}`)
   const phases = new Map()
   for (const c of w.r.calls) if (c.part === 'llm') phases.set(phaseOf(c.stage, c.hand), c)
   const ids = new Set(w.r.calls.map((c) => c.id))
@@ -255,22 +250,26 @@ function disclosuresOf(w) {
     if (!audit || !ids.has(audit.loom_call)) continue
     out.push(...unrecorded(w, c, audit).map(([why, f]) => `記録に入れなかった LLM の指摘（${why}・${phase}）: ${f.claim}`))
   }
-  for (const it of w.t.items.filter((x) => x.state === 'skipped')) out.push(`段 ${it.stage} を外した: ${it.reason}`)
+  for (const it of w.t.items.filter((x) => x.state === 'passed')) {
+    for (const f of openFindings(w.t, w.records, it.stage)) {
+      if (!HEAVY.has(f.severity)) out.push(`段 ${it.stage} は軽い指摘を残して合格にした（${f.severity}・${f.key}）: ${f.claim}`)
+    }
+  }
   out.push(GOAL_LINE)
   return out
 }
 
 // 再現の status は、同じ phase の再現の呼び出しが書いたものだけを使う（別の phase の指摘の id と混ぜない）。
-function reproStatus(w, stage, hand, callIds) {
+function reproStatus(w, stage, hand) {
   const rp = stageData(stage).parts.find((x) => x.hand === hand && x.part === 'repro')
   if (!rp) return null
   const vs = statusOf(w.snap, rp.skill, phaseOf(stage, hand))
-  const reproIds = new Set(w.r.calls.filter((c) => callIds.has(c.id) && c.part === 'repro' && c.stage === stage && c.hand === hand).map((c) => c.id))
+  const reproIds = new Set(w.r.calls.filter((c) => c.part === 'repro' && c.stage === stage && c.hand === hand).map((c) => c.id))
   return vs && reproIds.has(vs.loom_call) ? vs : null
 }
 
 function unrecorded(w, llmCall, audit) {
-  const vs = reproStatus(w, llmCall.stage, llmCall.hand, new Set(w.r.calls.map((c) => c.id)))
+  const vs = reproStatus(w, llmCall.stage, llmCall.hand)
   const cls = classifyFindings(audit, vs)
   return [...cls.unverified.map((f) => ['未実証', f]), ...cls.refuted.map((f) => ['再現で解消', f])]
 }
@@ -324,8 +323,12 @@ function sigFor(w, sd, hand) {
   return v === undefined ? null : v
 }
 
+// 呼び出しの番号は黒板の中で一意にし、前の run の calls の続きから振る。子の台帳は run をまたいで残るので、
+// run ごとに振り直すと、前の run の子の status の loom_call を今の呼び出しの終わりと取り違える。
+const callNo = (id) => Number(id.slice(1))
 function emit(w, sd, entry, round, part) {
-  const call = { id: `c${w.r.calls.length + 1}`, stage: sd.id, entry, round, hand: part.hand, part: part.part, ...(part.check ? { check: part.check } : {}), sig: sigFor(w, sd, part.hand) }
+  const n = Math.max(w.snap.prevCallMax || 0, ...w.r.calls.map((c) => callNo(c.id))) + 1
+  const call = { id: `c${n}`, stage: sd.id, entry, round, hand: part.hand, part: part.part, ...(part.check ? { check: part.check } : {}), sig: sigFor(w, sd, part.hand) }
   w.r.calls.push(call)
   return result(w, callOutput(w, call))
 }
@@ -354,11 +357,11 @@ function partDone(w, call) {
   return !!st && st.loom_call === call.id && !!st.stopped && st.stopped.stop === 'complete'
 }
 
-function needsRepro(w, stage, hand, attempt) {
-  const llm = attempt.find((c) => c.part === 'llm')
-  const audit = llm && statusOf(w.snap, partOf(llm).skill, phaseOf(stage, hand))
+// LLM の部分の直後だけに呼ぶので、照らす再現の結果はまだ無い。
+function needsRepro(w, llm) {
+  const audit = statusOf(w.snap, partOf(llm).skill, phaseOf(llm.stage, llm.hand))
   if (!audit || audit.loom_call !== llm.id) return false
-  return classifyFindings(audit, reproStatus(w, stage, hand, new Set(attempt.map((c) => c.id)))).needsRepro.length > 0
+  return classifyFindings(audit).needsRepro.length > 0
 }
 
 // 手の中で次に返す部分（無ければ手が終わった）。
@@ -373,21 +376,20 @@ function nextPart(w, sd, hand, attempt) {
     const failed = attempt.filter((c) => c.part === 'machine').some((c) => (recordOf(w, c)?.data.findings || []).length > 0)
     return failed ? null : after[0] || null
   }
-  if (last.part === 'llm' || last.part === 'repro') {
-    if (byPart('repro') && needsRepro(w, sd.id, hand, attempt)) return byPart('repro')
-    return byPart('record')
-  }
+  // 再現は 1 つの手に 1 回だけ返す。その後に残る needsRepro は記録に入れず、開示に回す（同「再現を流す条件」）。
+  if (last.part === 'llm') return byPart('repro') && needsRepro(w, last) ? byPart('repro') : byPart('record')
+  if (last.part === 'repro') return byPart('record')
   return null
 }
 
-// 周の記録の LLM の指摘の path が、その層に渡した表記に入るか（同「3 つの規則」の 3）。渡していない層の指摘は照らさない。
+// 周の記録の LLM の指摘の path が、その層に渡した表記に入るか（同「3 つの規則」の 3）。全ての層の指摘に当て、例外を置かない。
 function badRecord(w, sd, entry, round, hand) {
   const llm = sd.parts.find((x) => x.hand === hand && x.part === 'llm')
   if (!llm) return false
   const targets = new Map(layerTargets(w.snap, sd.id, hand, llm.layers))
   return w.runRecords
     .filter((x) => x.stage === sd.id && x.data.entry === entry && x.data.round === round && x.data.hand === hand && x.data.method === 'llm')
-    .some((x) => x.data.findings.some((f) => targets.has(f.layer) && !targets.get(f.layer).includes(f.path)))
+    .some((x) => x.data.findings.some((f) => !(targets.get(f.layer) || []).includes(f.path)))
 }
 
 // 周の後の黒板（ledger の api.md「定義域と呼ぶ順」）: 問題が無いか、B6 だけでその鍵が全てこの周の指摘。

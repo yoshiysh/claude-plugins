@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, classifyFindings, hashFiles, listContracts, openLedger, outsideChanges, readAttached, readContract, submitCmd, unitInvariants,
+  CALL_ID, KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, classifyFindings, hashFiles, listContracts, openLedger, outsideChanges, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addSymptomItems, afterFilesOf, arr, currentImplKey, decide, experimentResultsOf, ledgerProblems, machineFindings, newLedger, numericInputs, parseArgv, parseCheckArgv,
@@ -110,10 +110,9 @@ function syncState(L, stateArg) {
 }
 
 // 段の流れの引数（docs/design/loom-p2-stage-driver.md「verify と audit の CLI に足す引数」）。渡さなければ null で、今のまま記録を書かない。
-const CALL_RE = /^c[1-9]\d*$/
 function loomCallOf(o) {
   if (o['loom-call'] === undefined) return null
-  if (!CALL_RE.test(o['loom-call'])) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
+  if (!CALL_ID.pattern.test(o['loom-call'])) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
   return o['loom-call']
 }
 function stageOf(o) {

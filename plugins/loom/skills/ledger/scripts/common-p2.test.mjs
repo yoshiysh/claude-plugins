@@ -1,5 +1,5 @@
-// P2 で ledger に 1 つずつ置く共通の部品（docs/design/loom-p2-stage-driver.md「子の入力の前提」の共通の部品、「設計文書から変えた点」の 9・10）:
-// contractProblems・contractText・CALL_ID・PART_HANDS・PART_METHOD と、calls.mjs の runStagedCheck、TEST_STATUS.design_version の null。
+// P2 で ledger に 1 つずつ置く共通の部品（名前と返り値は references/api.md の P2 の決定）（docs/design/loom-p2-stage-driver.md「子の入力の前提」の共通の部品、「設計文書から変えた点」の 9・10）:
+// contractProblems・contractText・CALL_ID・PART_HANDS・PART_METHOD と、calls.mjs の dropCall・runStagedCheck、TEST_STATUS.design_version の null。
 // 子のスキルに写しが無いことの静的な照合は、兄弟のスキルのファイルを読むので tests/loom-playbook.test.mjs（O28b）に置く。
 // まだ無い export を静的に import すると findings-p2.test.mjs まで読み込みで落ちるので、別のファイルに置く。
 import test from 'node:test'
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  CALL_ID, KIND, LedgerError, PART_HANDS, PART_METHOD, contractProblems, contractText, openLedger, readContract, readFindings, runStagedCheck,
+  CALL_ID, KIND, LedgerError, PART_HANDS, PART_METHOD, contractProblems, contractText, dropCall, openLedger, readContract, readFindings, runStagedCheck,
 } from './api.mjs'
 import { bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validStatus, validTodo } from './test-harness.mjs'
 
@@ -184,4 +184,85 @@ test('R5 runStagedCheck（異常）: todo が無ければ（段の流れの外�
   const root = tmpRoot(t)
   const state = makeState(root)
   assert.throws(() => runStagedCheck(skillFile(root, 'test'), state, { stage: 'test', call: 'c1' }, () => []), isLE)
+})
+
+test('R6 runStagedCheck（正常・返り値）: { call, check, findings } を返す', (t) => {
+  const { state, url } = board(t)
+  const got = runStagedCheck(url('test'), state, { stage: 'test', call: 'c1' }, () => [item(), item({ claim: '二つ目' })])
+  assert.equal(got.call, 'c1')
+  assert.equal(got.check, 'cases')
+  assert.ok(got.findings === 2 || (Array.isArray(got.findings) && got.findings.length === 2), JSON.stringify(got))
+})
+
+test('R7 runStagedCheck（正常）: 持ち主の status の loom_call を書かない（driver は機械の部分の終わりを記録の call で決める）', (t) => {
+  const { state, url, as } = board(t)
+  const st = validStatus({ design_version: null, units: [], loom_call: 'c7' })
+  as('test').writeContract('status.json', st)
+  const file = path.join(state, 'out', 'test', 'status.json')
+  const before = readFileSync(file, 'utf8')
+  runStagedCheck(url('test'), state, { stage: 'test', call: 'c1' }, () => [])
+  assert.equal(readFileSync(file, 'utf8'), before, 'status のバイトを変えない')
+  assert.equal(readContract(state, KIND.TEST_STATUS).loom_call, 'c7')
+})
+
+test('R7b runStagedCheck（正常）: loom_call を持たない status にも足さない', (t) => {
+  const { state, url, as } = board(t)
+  as('test').writeContract('status.json', validStatus({ design_version: null, units: [] }))
+  runStagedCheck(url('test'), state, { stage: 'test', call: 'c1' }, () => [])
+  assert.ok(!Object.hasOwn(readContract(state, KIND.TEST_STATUS), 'loom_call'))
+})
+
+// ---------------- dropCall ----------------
+
+// 子の台帳の最小の形（dropCall が読む欄だけ）。
+const ledgerWith = (pending) => ({
+  cycle: 2,
+  calls: [{ call_id: 'C1', cycle: 1, step: 'plan', stages: ['plan'], waves: 1, agents: 1, failed: 0, submits: 1, tokens: null, tokens_note: '前の呼び出し' }],
+  events: [{ id: 'E1', cycle: 1, stage: 'plan', kind: 'blocked', text: '前の出来事', ref: null, unit: null }],
+  pending,
+})
+const openCall = () => ({ call_id: 'C2', step: 'write', wave_id: 3, workers: [], launched: [{ id: 3, step: 'write', workers: [] }], submits: 1 })
+
+test('D1 dropCall（正常）: 開いた呼び出しがあれば波を締め、pending を null にし、calls に行を、出来事 call_dropped を足して、閉じた id を返す', () => {
+  const L = ledgerWith(openCall())
+  const waves = []
+  const got = dropCall(L, (l, info) => { waves.push([l === L, info]) })
+  assert.equal(got, 'C2')
+  assert.equal(L.pending, null)
+  assert.equal(waves.length, 1, 'closeWave を 1 回呼ぶ')
+  assert.equal(waves[0][0], true)
+  assert.equal(L.calls.length, 2)
+  const row = L.calls.at(-1)
+  assert.equal(row.call_id, 'C2')
+  assert.equal(row.agents, 0, '結果を取り込まずに閉じた行')
+  const ev = L.events.filter((e) => e.kind === 'call_dropped')
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].ref, 'C2')
+  assert.equal(ev[0].id, 'E2')
+})
+
+test('D2 dropCall（境界）: 開いた呼び出しが無ければ何もせず null を返す（closeWave も呼ばない）', () => {
+  const L = ledgerWith(null)
+  const before = JSON.stringify(L)
+  let waves = 0
+  assert.equal(dropCall(L, () => { waves += 1 }), null)
+  assert.equal(waves, 0)
+  assert.equal(JSON.stringify(L), before)
+})
+
+test('D3 dropCall（正常）: 閉じた id は calls に残り、calls から振る次の id（C<calls の数 + 1>）と重ならない', () => {
+  const L = ledgerWith(openCall())
+  const dropped = dropCall(L, () => {})
+  assert.ok(L.calls.some((c) => c.call_id === dropped), '閉じた id は calls に残る')
+  const next = `C${L.calls.length + 1}`
+  assert.notEqual(next, dropped)
+  assert.ok(!L.calls.some((c) => c.call_id === next), '次の id はまだ使われていない')
+  assert.equal(dropCall(L, () => {}), null, '二度は閉じない')
+})
+
+test('D4 dropCall（異常）: closeWave が関数でなければ、台帳を変えずに LedgerError', () => {
+  const L = ledgerWith(openCall())
+  const before = JSON.stringify(L)
+  assert.throws(() => dropCall(L, null), isLE)
+  assert.equal(JSON.stringify(L), before)
 })

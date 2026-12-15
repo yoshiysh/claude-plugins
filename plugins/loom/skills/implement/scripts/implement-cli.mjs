@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
+  CALL_ID, KIND, LedgerError, MAX_ATTEMPTS, addEvent, dropCall, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
@@ -172,7 +172,7 @@ function cmdInit(o) {
 
 function loomCallOf(o) {
   if (o['loom-call'] === undefined) return null
-  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  if (!CALL_ID.pattern.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
   return o['loom-call']
 }
 
@@ -561,17 +561,6 @@ function cmdConfig(o) {
 }
 
 // ---------------- restart（段の流れ。docs/design/loom-p2-stage-driver.md「子の入力の前提」） ----------------
-// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
-function dropPending(L) {
-  const P = L.pending
-  if (!P) return
-  closeWave(L)
-  const launched = P.launched || []
-  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
-  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
-  L.pending = null
-}
-
 // 子の止まりを外し、--loom-call を status に書き、黒板の契約から同期し直す。設計の指紋かテストの指紋が変わった単位は、同期で実装し直しの対象に戻る。
 // rework と違ってやり直しの回数を数えない（段の流れの上限は loom の段の 2 周）。
 function cmdRestart(o) {
@@ -582,7 +571,7 @@ function cmdRestart(o) {
     const L = H.load(validate)
     const design = readContract(stateArg, KIND.DESIGN)
     if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
-    dropPending(L)
+    dropCall(L, closeWave)
     unblock(L)
     syncContracts(L, design, readContract(stateArg, KIND.TEST_STATUS), readContract(stateArg, KIND.TEST_DESIGN))
     L.loom_call = loomCall

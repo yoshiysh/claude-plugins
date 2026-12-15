@@ -60,7 +60,7 @@
 
 ## 判断ログ
 
-`init`（mode 選択）・`answer`・`dismiss`・`config` の司令塔の判断を `ledger` の `H.decide(L, ...)` で、出来事（種類 `decision_<kind>`）と判断ログの行を対にして記録する。
+`init`（mode 選択）・`answer`・`dismiss`・`config` の司令塔の判断を `ledger` の `H.decide(L, ...)` で、出来事（種類 `decision_<kind>`）と判断ログの行を対にして記録する。段の流れの `expand` が外した段は、台帳を作らない `H.log` で書く（[段の流れ（P2）](#段の流れp2)）。
 
 ## description の競合解消
 
@@ -466,6 +466,11 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 - **`step` の返り値。** `{ action: 'call', id, stage, round, hand, part, skill, command, args }` の `args` は、子の CLI にそのまま渡す引数の配列（先頭は `--state <stateDir>`）。`command` が `next` のときは、子がその呼び出しを始めた後（status の `loom_call` が `id`）なので、子の手順のとおり `next` を止まるまで回す。それ以外は `command` で始めてから子の `next` を回す。子が止まったら `step` に戻る。
 - **始めのコマンド。** 部分の `start.init` は、子の台帳が無いとき（子の status が無く、この run で前にそのスキルを呼んでいない）に使う。`audit` は phase によらず 1 つの台帳なので、どれかの phase の status があれば在るとする。
 - **層ごとの表記（`--layer-target`）。** 手 2 は各層の設計の形（`test` は `contract:TEST_DESIGN`、`design` は `attached:DESIGN:<名前>`、`spec` は `refs` の path、`goal` は `contract:GOAL`）。手 4 は生成物の形（`test` は `TEST_DESIGN` の path、`impl` は `IMPLEMENT_STATUS` の path）で、生成物の形を持たない層と、今の段が作る層には設計の形も渡す。これで詳細設計の手の表の 4 つの LLM の行になる。
-- **記録の path の照合。** 記録の層が、その LLM の部分に渡した層のときだけ、path が渡した表記に入るかを照らす（`bad_record`）。渡していない層（下流の層の指摘）は照らさない。
-- **外した段の記録。** 外した段と理由は todo の契約が持ち、`step` の `disclosures` が毎回出す。判断ログには書かない（`decide` は loom の台帳＝mode の流れの印を作り、loom の CLI は出来事の対を持たない `log` を使わない）。
+- **記録の path の照合。** LLM の記録の全ての指摘について、path がその層に渡した表記に入るかを照らす。渡していない層の指摘も例外にせず、入らなければ `bad_record` で終わる。
+- **呼び出しの id。** 黒板の中で一意にし、番号は前の run の `LOOM_RUN.calls` の最大の続きから振る（`step` が前の run の最大を `snap` に載せる）。子の台帳は run をまたいで残るので、振り直すと前の run の子の status の `loom_call` を今の呼び出しの終わりと取り違える。
+- **再現。** 1 つの手に 1 回だけ、LLM の部分の直後に `needsRepro` が空でないときに返す。再現の後は必ず記録の部分へ進み、残った `needsRepro` は記録に入れず、`disclosures` の「記録に入れなかった LLM の指摘」に未実証として出す。
+- **部分の表と id の型。** 部分ごとの置ける手（`PART_HANDS`）・記録を書く部分の method（`PART_METHOD`）・id の型（`CALL_ID`）は ledger の pure から import し、写しを持たない。
+- **外した段の記録。** 外した段と理由は todo の契約が持ち、`step` の `disclosures` が毎回先頭に出す。`expand` は todo と `LOOM_RUN` を書いた後に、外した段ごとに判断ログへ ledger の `log` で 1 行（`kind: 'mode'`、ポインタは `path:<repo>`。理由が長ければ行では切り、全文は todo が持つ）を書く。`decide` は loom の台帳（mode の流れの印）を作るので使わない。拒んだ `expand` は書かない。
+- **`disclosures` の順。** 外した段 → 記録に入れなかった LLM の指摘 → 開示して合格にした指摘 → goal の引用元を照らし直していないこと。
+- **audit の始め。** audit の `init`・`reframe` には `--repo` を渡さない。audit が repo の根を `LOOM_RUN.repo` から取る。
 

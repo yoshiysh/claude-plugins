@@ -27,8 +27,8 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/api.mjs` | 公開 API の全て（下の各ファイルから選んで export する）と `SURFACE` | よい（唯一） |
 | `scripts/store.mjs` | 持ち主の導出、path の照合、`writeAtomic`、lock、台帳の読み書き、写し、launcher、ヒント | いけない |
 | `scripts/workspace.mjs` | workspace API（`openWorkspace` の手がかり。控え・退避・指紋・展開） | いけない |
-| `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、出来事、詰め合わせの線、書き込みの受け持ちの照合 | いけない |
-| `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
+| `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、開いた呼び出しを結果を取り込まずに閉じる処理（`dropCall`）、出来事、詰め合わせの線、書き込みの受け持ちの照合、段の流れの記録（`writeFindings` の本体と `runStagedCheck`。P2） | いけない |
+| `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ）、書く口の本体（`writeContract` が呼ぶ）と、その照合の文（`contractProblems`）と直列化（`contractText`） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
 | `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
@@ -39,7 +39,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 ## 公開 API
 
-`api.mjs` が export するものは次の 4 つの類だけで（bind は `openLedger`・`openWorkspace`・`readLatestOwn`）、`SURFACE`（`{ bind, read, kinds, pure }` の名前の配列）がその分類を持つ。静的な検査は `SURFACE` から書き込みの口と読み出しの口の名前を取り（名前を検査器に写さない）、ledger のテストは `api.mjs` の export の全てが `SURFACE` のどれか 1 つに入ることを照らす。
+`api.mjs` が export するものは次の 4 つの類だけで（bind は `openLedger`・`openWorkspace`・`readLatestOwn`・`runStagedCheck`）、`SURFACE`（`{ bind, read, kinds, pure }` の名前の配列）がその分類を持つ。静的な検査は `SURFACE` から書き込みの口と読み出しの口の名前を取り（名前を検査器に写さない）、ledger のテストは `api.mjs` の export の全てが `SURFACE` のどれか 1 つに入ることを照らす。
 
 ### bind: 持ち主に結んだ手がかり
 
@@ -99,6 +99,15 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 持ち主の導出と `stateDir` の在ることは `openLedger` で照らして拒み、置き場そのものの symlink は、その置き場に触れる最初の操作で拒む。必須の引数（`load` の `validate`、各枠の hook の関数、`writeLauncher` の `cliPath`・`name`、`lineOf` の `roleNames`、`submitCmd` の `cliPath`）が欠ければ `LedgerError`。`init`・`load`・`save` は lock を取らず（呼ぶ側が `withLock` で囲む）、`addHint` と `ingest`・`claim`・`submit` は自分で lock を取る。
 
 手がかりは持ち主の名前と置き場の path を外へ出さない（`writeSnap` などが返す path は役の prompt に載せるためのもので、静的な検査はそれを `node:fs` に渡すことを INV-2 の違反にする）。
+
+`runStagedCheck(metaUrl, stateDir, { stage, call }, compute) → { call, check, findings }`（P2）
+
+- 段の流れの機械検査の部分（test・design の `check`）の骨組み。持ち主は `metaUrl` から導くので bind の類に置き、INV-2 の検査が第 1 引数 `import.meta.url` を照らす。
+- 照合は全て `compute` を呼ぶ前に済ませ、外れたら `compute` を呼ばず、何も書かずに `LedgerError`。照らすのは、`stage` が `STAGE_IDS` にあること、todo と今の run の `LOOM_RUN` が在ること、`call` がその `calls` の項であること、項の段が `stage` で項の部分が `machine` であること、持ち主がその `check` の書き手であること（`findingsFile` の名前を登録簿の持ち主の項に通す）。
+- `compute(項)` は `LOOM_RUN.calls` の項（`{ id, stage, entry, round, hand, part, check, sig }`）を受け、指摘の項（`{ layer, severity, claim, path, quote }`）の配列を返す。1 回だけ呼ぶ。投げた `LedgerError` はそのまま出る（記録を書かない）。
+- 返った配列を `writeFindings` と同じ口で記録に書く（指摘 0 件でも書く）。
+- 記録を書いた後に、持ち主の平らな status の契約が在れば、その `loom_call` を `call` にして書き直す（持ち主の台帳の lock の中で。status が無ければ書かない）。子の台帳（`ledger.json`）には写さないので、子が次に自分の status を書くとき、`loom_call` は子の台帳の値に戻る。driver は機械の部分の終わりを記録で決めるので、この欄は補助の写しで、記録より先に書かない（status を先に書いて落ちると、driver が同じ呼び出しを `check` でなく `next` で返し直すため）。
+- 返り値の `findings` は書いた指摘の数。
 
 **台帳の共通の枠。** `load` と `init` が照らすのは、呼び出しの枠が読み書きする欄だけ: `version`（整数）・`rev`（整数）・`cycle`（1 以上の整数）・`pending`（null か object で `call_id` を持つ）・`calls`・`agents`・`events`（配列）・`fail_streak`（整数）・`wave_seq`（整数）・`hints_read`（配列）・`stopped`（null か `{ stop, reasons }`）。ほかの欄はスキルの `validate` が照らす。今の `load`（`ledger-cli.mjs:56`）の形式の検査のうち、目標の項目・計画・観点・意図・全文レビューなどの欄の検査は audit の欄なので、S3 で audit の `validate` に移る。
 
@@ -160,6 +169,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `FINDING_CHECKS` | 登録簿から導いた、指摘の記録の書き手の種類ごとの `check` の名前 `{ 種類: [check] }`（入れ子まで凍結）。loom の段の data が写しを持たずに読む（同「指摘の契約」の「書き手の登録」） |
 | `specIds(text) → [id]` | 文の中の仕様の ID（`/\bSP-[A-Z][A-Z0-9]*-\d+\b/g`）を、重ねずに出た順に返す。`TEST_DESIGN` の `covers` も同じ型で照らす（P2） |
 | `implKey({ design_version, files }) → string` | 実装の指紋。`{ design_version, files }`（`files` は repo からの相対 path から `hashFiles` の指紋か null への object）の `canon` の `contentHash`。verify の `impl_key` と loom の手 4 の照らすものの指紋が同じ式を使う（P2） |
+| `CALL_ID` | loom の呼び出しの id の型（凍結した `{ type: 'string', pattern: /^c[1-9]\d*$/ }`）。`LOOM_RUN.calls`・指摘の記録の `call`・status の `loom_call` のスキーマと、子のスキルの `--loom-call` の照合（`CALL_ID.pattern.test(v)`）が同じ 1 つを使う（P2） |
+| `PART_HANDS`・`PART_METHOD` | 呼び出しの部分ごとの置ける手（`{ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] }`）と、記録を書く部分の記録の method（`{ machine: 'machine', record: 'llm' }`）。入れ子まで凍結。`LOOM_RUN_SCHEMA`・`writeFindings` と loom の段の data の照合が同じ表を使う（P2） |
+| `contractProblems(kind, data) → string[]` | `kind` のスキーマの照合の問題（`<path>: <理由>`）の配列を返し、投げない。`writeContract` は同じ照合で拒む。書く前に問題を集めたい書き手（test の `TEST_DESIGN` の組み立て）が使う（P2） |
+| `contractText(data) → string` | 契約のファイルの本文（`writeContract` が書くバイトと同じ直列化）。契約を引用の照合の本文に使う読み手（audit の `contract:<種類>` の表記）が使う（P2） |
+| `dropCall(L, closeWave) → call_id \| null` | 段の流れの `restart` が、開いたままの呼び出しを結果を取り込まずに閉じる。`closeWave(L, {})` で波を締め、`L.calls` に `agents: 0` の行を、出来事 `call_dropped` を足して `pending` を外し、閉じた id を返す（開いていなければ何もせず null）。id は `calls` に残るので、次の呼び出しに同じ id を振らず、遅れて届いた結果は `ingest` が拒む（P2） |
 | `classifyFindings(auditStatus, verifyStatus = null) → { required, needsRepro, unverified, refuted }` | audit の status の確定の指摘を、`claim_kind`・`evidence_level` と verify の status の `repro` から分ける受理の判定（表は loom の [references/design.md](../../loom/references/design.md#受理の判定classifyfindings)）。loom の mode の流れと段の流れ、audit の `record` が同じ 1 つを使う（P2 で loom から移した。loom-core は import して同じ名前で出す） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
@@ -265,7 +279,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `calls` | `[{ call_id: 空でない文字列, agents: 0 以上の整数, failed: 0 以上の整数, tokens: 0 以上の整数 \| null }]` |
 | `agents_total` | 整数（loom が流れ全体の起動数を足す元） |
 | `unseen` | `[{ what, why }]`（見ていないもの） |
-| `loom_call` | 任意。loom の段の流れで呼ばれたときの呼び出しの id（`/^c[1-9]\d*$/`。`--loom-call` で受けた値）。loom は status が complete でこの欄が今の呼び出しの id のときに、子を動かす部分が終わったとする（P2） |
+| `loom_call` | 任意。loom の段の流れで呼ばれたときの呼び出しの id（`CALL_ID`。`--loom-call` で受けた値か、`runStagedCheck` が記録の後に書いた値）。loom は status が complete でこの欄が今の呼び出しの id のときに、子を動かす部分が終わったとする（P2） |
 
 **問いの推奨（#379）。** `questions` の各項は `id`・`text` に加えて推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`）を全て持ち、欠くと status のスキーマが拒む（閉じた object。`schema` の `refine` として `adviceProblems` を載せ、欄の整合も同じ照合で落とす）。loom の報告（`actions` の `child` 項）が写す元で、loom が推奨を作らないための欄。
 - `has_recommendation: true`: `recommendation` は空でなく `推奨なし` で始まらない。`evidence` は空でない（現物への参照）。`risk` は空でなく `不明` でない（推奨を採るリスクを言えないなら推奨を持てない）。
@@ -284,7 +298,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、Lean で照合済みの契約版 `verified_goal_version`（任意）を加える |
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
-| `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
+| `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録。`design_version` は、段の流れで `TEST_DESIGN` をまだ書いていない間だけ null（P2）） |
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」。`before.pins` と実装の後の段 `after` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
@@ -441,7 +455,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 - **導出は `call` を読まない。** `board.mjs` の導出は（段・入り・周）だけを鍵にし、`call` は loom が部分の終わりを決めるためだけに読む。
 - **引用と path は書き手が照らす。** 引用がファイルにあるかは、書き手（audit）が自分の path の空間で、受けた対象の表記を解いたファイルに `quoteProblem` で照らしてから書く。driver は記録の `path` が渡した表記の集合に入るかだけを照らす（`docs/design/loom-p2-stage-driver.md` の「3 つの規則」の 3）。記録を消せるのは持ち主だけ（INV-2）なので書いた後には拒めず、添付と repo のファイルを照らす側と書く側で別々に解くと食い違うため。
 
-**指摘の記録を書く口（`writeFindings`）。** 段に結んだ Ledger のメソッド `writeFindings({ call, method, findings })`。返り値は無い。
+**指摘の記録を書く口（`writeFindings`）。** 段に結んだ Ledger のメソッド `writeFindings({ call, method, findings })`。返り値は無い。本体は `calls.mjs` にあり、`runStagedCheck` も同じ本体で書く。
 
 1. 手がかりが段に結ばれていなければ `LedgerError`。
 2. `readTodo` の今の run の `run-<run>.json`（`LOOM_RUN`）を読む。todo か `LOOM_RUN` が無ければ `LedgerError`。
@@ -680,13 +694,13 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 
 | 規則 | 判定 |
 |---|---|
-| `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`・`openWorkspace`・`readLatestOwn`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
+| `SURFACE.bind` の関数（ledger の api.mjs から import した `openLedger`・`openWorkspace`・`readLatestOwn`・`runStagedCheck`）の呼び出しの第 1 引数 | `import.meta.url`（`MetaProperty` の `.url`）そのものでなければ違反。直し方「第 1 引数に import.meta.url をそのまま書く。持ち主を引数で渡す関数を挟まない」 |
 | 同じ関数の、呼び出しの callee 以外の参照（別名・引数に渡す・object に入れる） | 違反（呼ぶ file と持ち主の結びを切る経路のため） |
 | `node:fs`・`node:fs/promises` の import の形 | 名前つきの静的な import（`ImportSpecifier`）だけを許す。default import・namespace import・動的な `import()`・`require`（`createRequire(...)` で初期化した束縛を含む）・`process.getBuiltinModule` と、`node:fs`・`node:fs/promises` の `promises`・`default` の名前つきの import（`import { default as fs }`。`promises.writeFile`・`fs.writeFileSync` のように object 越しに呼べる）は違反。理由「`fs.writeFileSync` のように object 越しに呼ぶと、path の引数の規則が呼び出しを見つけられない」、直し方「`import { writeFileSync } from 'node:fs'` の形で読む」。この規則を INV-1 でなく INV-2 に置くのは、coverage-* が `await import('node:fs')`（`coverage-audit/scripts/ledger.test.mjs:204`・`plan-roles.mjs:74`）を持ち、INV-1 の既知の結合との一致を変えないため |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
-**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（上の「read: 他のスキルの出力を読む」の表の全て）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
+**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`・`runStagedCheck`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（上の「read: 他のスキルの出力を読む」の表の全て）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
 
 ### INV-3 呼ぶ側の名前
 
@@ -730,6 +744,7 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 | P1 | 導出の不変条件（I1〜I9）と鍵の整合（B1〜B6）の性質のテスト | ledger の `scripts/board.property.test.mjs` | ファイルに触れない（純関数を生成した黒板で照らす） |
 | P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
 | P2 | `writeFindings`（`call` の照合・欄の導き・書き直し）、記録の `call`、`FINDING_CHECKS` と登録簿の名前の重なり、`LOOM_RUN`・`TEST_DESIGN`、status の `loom_call`、`specIds`・`implKey`・`classifyFindings` | ledger の `scripts/findings-p2.test.mjs` | 同上（まだ無い export を静的に import すると `board.test.mjs` の既存のテストまで読み込みで落ちるので、別のファイルに置いた） |
+| P2 | 共通の部品（`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`・`runStagedCheck`）と `TEST_STATUS.design_version` の null | ledger の `scripts/common-p2.test.mjs` | 同上。子のスキルに写しが無いことの静的な照合は、兄弟のファイルを読むので `tests/loom-playbook.test.mjs` に置く |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
 | S1a | 写しの一致と、正本が今の文と同じこと | `tests/loom-copies.test.mjs` | 複数のスキルのファイルを読む |
 | S1a | ledger に移す Workflow script が無いこと（`inspect_workflow_scripts` が空）と、公開後の形（`plugins/loom/skills/{ledger,<fixture>}`）で兄弟の import が解けること | `tests/loom-publish-layout.test.mjs` | 公開の操作のファイルを読む |

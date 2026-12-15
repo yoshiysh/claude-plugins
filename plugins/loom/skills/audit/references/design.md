@@ -219,12 +219,12 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 
   | 表記 | 解き方 |
   |---|---|
-  | repo からの相対 path | 今の run の `LOOM_RUN.repo` の中のファイル（外を指せば拒む。`--repo` は渡さなくてよく、渡すなら同じ値でなければ拒む） |
+  | repo からの相対 path | 今の run の `LOOM_RUN.repo` の中のファイル（外を指せば拒む。loom の driver は `--repo` を渡さない。渡すなら同じ値でなければ拒む） |
   | `attached:DESIGN:<名前>` | `readAttached(stateDir, KIND.DESIGN, 名前)` の本文 |
-  | `contract:TEST_DESIGN`・`contract:GOAL` | `readContract` の値を `JSON.stringify(値, null, 2)` にした本文 |
+  | `contract:TEST_DESIGN`・`contract:GOAL` | `readContract` の値を ledger の `contractText` で直列化した本文（`writeContract` が契約のファイルに書く本文と同じ） |
 
 - **層と重さ。** 役には `rules`（`layers` は受けた層、`text` は層と表記の対応と重さの意味）と `severities`（`FINDING_SEVERITIES`）を渡し、`layer` と `severity` をこの閉集合で返させる。ファイルの段と全文レビューは、指摘の `layer` が引用を取った単位（全文レビューは最初の location）の表記の層でなければ拒む。status の旧い 5 層の `layer` は null にし、重さは今の欄 `severity` に持つ。
-- **`record`。** その phase の status が `complete` のときだけ書く。記録の項は確定の指摘 1 つにつき `{ layer: paths[0] の表記の層, severity: severity を小文字にした値（FINDING_SEVERITIES のどれか）, claim, path: paths[0], quote }`。再現の結果は、verify の status の `loom_call` が、記録の呼び出しと同じ（段・入り・周・手）の再現の呼び出し（`LOOM_RUN.calls` の `part: 'repro'`）のときだけ渡し、それ以外は渡さない（再現の部分を持たない手では、振る舞いの指摘は根拠の段 4 以上のときだけ `required` に入る）。記録は段に結んだ手がかりの `writeFindings({ call, method: 'llm', findings })` で書き、指摘が 0 件でも書く。
+- **`record`。** その phase の status が `complete` のときだけ書く。記録の項は確定の指摘 1 つにつき `{ layer: paths[0] の表記の層, severity, claim, path: paths[0], quote }`。`severity` は役が `--stage` のときに返した `FINDING_SEVERITIES` の値をそのまま使い、旧い重さ（`HIGH` など）を小文字に読み替えない。`FINDING_SEVERITIES` に無い重さの指摘があれば、記録を書かずに拒む。再現の結果は、verify の status の `loom_call` が、記録の呼び出しと同じ（段・入り・周・手）の再現の呼び出し（`LOOM_RUN.calls` の `part: 'repro'`）のときだけ渡し、それ以外は渡さない（再現の部分を持たない手では、振る舞いの指摘は根拠の段 4 以上のときだけ `required` に入る）。記録は段に結んだ手がかりの `writeFindings({ call, method: 'llm', findings })` で書き、指摘が 0 件でも書く。
 
 ## 契約ファイルと ledger の変更
 

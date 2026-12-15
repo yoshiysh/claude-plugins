@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS, STAGE_RANK } from './canon.mjs'
-import { LedgerError, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
+import { LedgerError, attachedName, checkRel, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -59,8 +59,9 @@ const obj = (fields, optional) => ({ type: 'object', fields, ...(optional ? { op
 const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
 export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit'])
-// loom の呼び出しの id（docs/design/loom-p2-stage-driver.md「3 つの規則」の 1）。LOOM_RUN.calls・指摘の記録の call・status の loom_call が同じ型を使う。
-const CALL_ID = { type: 'string', pattern: /^c[1-9]\d*$/ }
+// loom の呼び出しの id（docs/design/loom-p2-stage-driver.md「3 つの規則」の 1）。LOOM_RUN.calls・指摘の記録の call・status の loom_call と、
+// 子のスキルの --loom-call の照合が同じ 1 つを使う。
+export const CALL_ID = Object.freeze({ type: 'string', pattern: /^c[1-9]\d*$/ })
 
 // 子スキルの問いの推奨の 4 欄（references/api.md「問いの推奨（#379）」）。
 const NO_ADVICE_RE = /^推奨なし（.+）$/s
@@ -398,7 +399,8 @@ export const DESIGN_SCHEMA = obj({
 const FILE_HASH = obj({ path: text, hash: text })
 const EVIDENCE_REF = obj({ path: text, description: text })
 export const TEST_STATUS_SCHEMA = statusSchema({
-  design_version: text,
+  // 段の流れで TEST_DESIGN をまだ書いていない間は null（設計の版の無い台帳に仮の値を入れない）。
+  design_version: orNull(text),
   units: list(obj({
     id: text,
     design_hash: text,
@@ -656,7 +658,7 @@ const SPEC_ID_IN_TEXT = new RegExp(`\\b${SPEC_ID}\\b`, 'g')
 export const specIds = (text) => [...new Set(String(text).match(SPEC_ID_IN_TEXT) || [])]
 
 // 呼び出しの部分（同「手の表」）ごとの、置ける手と、記録を書く部分の方法。記録を書く部分だけが check を持つ。
-const PART_HANDS = Object.freeze({ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] })
+export const PART_HANDS = Object.freeze(Object.fromEntries(Object.entries({ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] }).map(([k, v]) => [k, Object.freeze(v)])))
 export const PART_METHOD = Object.freeze({ machine: 'machine', record: 'llm' })
 // 終わる返しの理由（同「終わる返しの理由」）。complete は理由を持たない。
 const END_REASONS = Object.freeze({
@@ -975,6 +977,8 @@ export const REGISTRY = Object.freeze([
   ].map(([kind, dir, checks]) => ({ kind, dir, file: findingsName(checks), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile, checks: Object.freeze(checks) })),
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
+// 持ち主の平らな status の項（無ければ null）。段の記録を書いた書き手の status へ、呼び出しの id を書くときに引く。
+export const statusEntryOf = (owner) => REGISTRY.find((e) => e.dir === owner && e.status && typeof e.file === 'string') || null
 
 // 問いの契約の種類の一覧（references/api.md「pure」の probeQueryKinds）: PROBE_QUERY_SCHEMA を持つ登録簿の項の種類。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引く。
 // 指摘の記録の書き手の種類ごとの check の名前（{ 種類: [check] }）。loom は写しを持たずにこれを読む。
@@ -990,9 +994,28 @@ export function entryFor(owner, file) {
   return e
 }
 const problemText = (ps) => ps.map((p) => `${p.path}: ${p.why}`)
+// 種類のスキーマの照合の問題を文の配列で返し、投げない。書く口（checkContract）と、書く前に問題を指摘にしたい書き手が同じ照合を使う。
+export const contractProblems = (kind, data) => problemText(check(entryOf(kind).schema, data))
 export function checkContract(e, data, where) {
-  const ps = check(e.schema, data)
-  if (ps.length) throw new LedgerError(`${where} が ${e.kind} のスキーマに合わない（${problemText(ps).join(' / ')}）`, { problems: problemText(ps) })
+  const ps = contractProblems(e.kind, data)
+  if (ps.length) throw new LedgerError(`${where} が ${e.kind} のスキーマに合わない（${ps.join(' / ')}）`, { problems: ps })
+}
+// 契約のファイルの本文。書く口と、契約の本文を引用の照合に使う読み手（audit の contract: の表記）が同じ直列化を使う。
+export const contractText = (data) => JSON.stringify(data, null, 1)
+// 書く口の本体（api.mjs の手がかりの writeContract と、calls.mjs の段の記録が使う）。S は store の操作。
+export function writeContractIn(S, file, data) {
+  const e = entryFor(S.owner, file)
+  checkRel(file)
+  placement(e, S.stage)
+  checkContract(e, data, `契約ファイル ${file}`)
+  checkName(e, file, data)
+  if (e.sequence) checkSequence(e, file, S.outNames())
+  if (e.attached) {
+    const names = data.files.map((f) => f.name)
+    if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
+    for (const f of data.files) S.checkAttached(f.name, f.hash)
+  }
+  S.writeOut(file, contractText(data))
 }
 // 種類の置き場（stateDir からの相対）を決める。書く口（手がかりの段）と読む口（stage の引数）の全てがここを通る。
 export function placement(e, stage) {

@@ -3,7 +3,9 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LedgerError, contentHash, needFn } from './store.mjs'
+import { findingsFile } from './board.mjs'
+import { KIND, PART_METHOD, entryFor, readContract, readTodo, statusEntryOf, writeContractIn } from './contracts.mjs'
+import { LedgerError, contentHash, makeStore, needFn } from './store.mjs'
 
 export const MAX_ATTEMPTS = 2 // 同じ単位・担当・段の欠け（返らない・照合に落ちる）の上限
 export const UNIT_MAX_BYTES = 500000 // 単位の本文のバイト数の既定の線（1M token の文脈）
@@ -82,6 +84,18 @@ export function recordCall(L, P, res, failed) {
 export function closeCall(L, closeWave, info = {}) {
   needFn(closeWave, 'closeCall の closeWave')(L, info)
   L.pending = null
+}
+// 開いたままの呼び出しを、結果を取り込まずに閉じる（段の流れの restart）。呼び出しの id を記録に残すので、
+// 次の呼び出しに同じ id を振らず、遅れて届いた結果を ingest が拒む。閉じた呼び出しの id を返す（開いていなければ null）。
+export function dropCall(L, closeWave) {
+  const P = L.pending
+  if (!P) return null
+  needFn(closeWave, 'dropCall の closeWave')(L, {})
+  const launched = P.launched || []
+  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
+  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
+  L.pending = null
+  return P.call_id
 }
 
 // 進みの種類: progressOf(step) が返す 'always'・'claims'・'submits'・'accepted'。
@@ -205,4 +219,55 @@ export function submit(S, argv, hooks) {
     S.save(L)
     return out
   })
+}
+
+// ---------------- 段の流れの記録（references/api.md「指摘の記録を書く口」「check の骨組み」） ----------------
+
+// 今の run の LOOM_RUN.calls から、段に結んだ store の段の呼び出しの項を引く。driver が頼んでいない記録を書かせない。
+function stagedCall(S, call) {
+  if (S.stage === undefined) throw new LedgerError('段の記録は段に結んだ手がかりだけが書ける')
+  const todo = readTodo(S.state)
+  if (!todo) throw new LedgerError('todo が無いので指摘の記録を書かない')
+  const run = readContract(S.state, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+  if (!run) throw new LedgerError(`run ${todo.run} の LOOM_RUN が無いので指摘の記録を書かない`)
+  const c = run.calls.find((x) => x.id === call)
+  if (!c) throw new LedgerError(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
+  if (c.stage !== S.stage) throw new LedgerError(`呼び出し ${call} は段 ${c.stage} の項で、手がかりの段 ${S.stage} のものでない`)
+  if (!Object.hasOwn(PART_METHOD, c.part)) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} は記録を書く部分でない`)
+  return { todo, c }
+}
+
+// 欄は呼び出しの項と今の todo から導き、書き手に渡させない。
+export function writeFindingsIn(S, { call, method, findings } = {}) {
+  const { todo, c } = stagedCall(S, call)
+  if (method !== PART_METHOD[c.part]) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} の記録の method は ${PART_METHOD[c.part]}: ${method}`)
+  if (!Array.isArray(findings)) throw new LedgerError('findings が配列でない')
+  const data = {
+    schema: 1, run: todo.run, entry: c.entry, round: c.round, hand: c.hand, check: c.check, method, call,
+    findings: findings.map((f, i) => ({ ...f, id: `F${i + 1}` })),
+  }
+  writeContractIn(S, findingsFile(data), data)
+}
+
+// 機械検査の部分の骨組み。照合を全て済ませてから compute(呼び出しの項) を 1 回呼び、返った指摘の配列を記録に書き、
+// 持ち主の status が在ればその loom_call を呼び出しの id にする。持ち主は metaUrl から導く（INV-2）。
+export function runStagedCheck(metaUrl, stateDir, { stage, call } = {}, compute) {
+  needFn(compute, 'runStagedCheck の compute')
+  const S = makeStore(metaUrl, stateDir, stage === undefined ? {} : { stage })
+  const { todo, c } = stagedCall(S, call)
+  if (PART_METHOD[c.part] !== 'machine') throw new LedgerError(`呼び出し ${call} の部分 ${c.part} は機械検査でない`)
+  // 持ち主がこの check の書き手でなければ、検査を流す前に登録簿の名前の照合で拒む。
+  entryFor(S.owner, findingsFile({ run: todo.run, entry: c.entry, round: c.round, hand: c.hand, check: c.check }))
+  const findings = compute(c)
+  writeFindingsIn(S, { call, method: 'machine', findings })
+  // 記録の後に書く。driver は機械の部分の終わりを記録で決めるので、status を先に書いて落ちても、同じ呼び出しを check で返し直せる。
+  const e = statusEntryOf(S.owner)
+  if (e) {
+    const F = makeStore(metaUrl, stateDir)
+    F.withLock(() => {
+      const st = readContract(F.state, e.kind)
+      if (st) writeContractIn(F, e.file, { ...st, loom_call: call })
+    })
+  }
+  return { call, check: c.check, findings: findings.length }
 }
