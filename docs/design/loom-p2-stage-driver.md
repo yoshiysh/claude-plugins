@@ -181,10 +181,17 @@ expand --state <stateDir> --playbook <id> --repo <repo>
        [--check '<argv の JSON>' ...] [--test '<argv の JSON>'] [--measure <file>]
 ```
 
-**始めてよい黒板。** 次の 3 つを満たすときだけ始める。
+**始めてよい黒板。** 次の 4 つを満たすときだけ始める。
 - goal の契約が照合済み（ledger の `goalVerified`）。
 - mode の台帳が無い。
 - 前の run が無いか、`end` を持つ。
+- 前の run があれば、入力が前の run の `LOOM_RUN` と同じ（下の「前の run と入力を比べる」）。
+
+**前の run と入力を比べる。** 子の台帳は run をまたいで残り、`init` の時の入力を持ち続ける（`restart`・`before`・`full` は読み直さない）。入力を変えた run を許すと、子は古い入力で動くため。
+- 比べる入力は、spec の path の集合・`repo`・`check`・`test`・`measure`。`measure` は写した定義の中身で比べる（path は run ごとに変わる）。
+- 比べる集合は data の `INPUT_FLAGS` から導き、ここや CLI に並べ直さない。そのため `INPUT_FLAGS` は `expand` の入力の全て（`repo`・`spec`・`check`・`test`・`measure`）を持つ。段の `inputs` は、そのうち段が要るものを引く。
+- 違えば、どのファイルも書く前に拒む（終了コード 2）。`problems` に違う欄を全て挙げる。
+- 同じなら、残っている子の台帳をそのまま続けて使う。
 
 **番号と書く順。**
 - 番号は前の run の次。ただし、`LOOM_RUN` があって同じ番号の todo が無い（前の `expand` が途中で落ちた）ときは、同じ番号で両方を書き直す。
@@ -503,50 +510,7 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 
 ## テストの計画
 
-テストは外部コマンドに依存させない。
-- 子の契約と status は fixture で置き、Workflow は呼ばない。今の `tests/loom-router.test.mjs` と同じく、契約を直に置いて CLI を叩く。
-- verify の実行は、今の verify のテストの harness の偽の argv で流す。
-
-| ファイル | 中身 |
-|---|---|
-| `plugins/loom/skills/loom/scripts/stage-driver.test.mjs` | `stageStep`・`todoProblems`・`dataProblems`。黒板は fixture の値で作る |
-| `tests/loom-playbook.test.mjs` | `expand`・`step` を CLI で叩く通し。子の契約と記録は兄弟の test-harness で置く |
-| `plugins/loom/skills/ledger/scripts/findings-p2.test.mjs`（足す） | `writeFindings`（`call` の照合、欄の導き、書き直し）、記録の `call` の欄、`FINDING_CHECKS`、`specIds`、`implKey`・`implFiles`（`test_uses` を入れない）、`classifyFindings`・`reproResults`（別の周・入りの再現の結果を選ばない）、新しい登録の名前の重なり（F6）、status の `loom_call`、`runStagedCheck` が status の `loom_call` を書かないこと |
-| test・design・implement・verify・audit の `scripts/*.test.mjs`（足す） | `TEST_DESIGN` と `check` の `cases`・`ids`。`--spec` と `check` の `units`。`restart` と `--stage`。子の入力の前提の表の各行。audit の `--layer-target` での引用の照合と、`record` の `required` |
-
-### 完了の確認の 4 項目
-
-| 項目 | 正例 | 負例 |
-|---|---|---|
-| テストが合格してから実装へ進む | `test` の手 4 の記録（`before`・`ids`・`llm`）が全て指摘 0 なら、`step` が `impl` の周 1 の手 1（`design init`）を返す | `test` の手 4 の `before` に `block` があれば、`impl` を返さず `test` の周 2 の手 1 を返す。手 4 の LLM の部分は返さない |
-| 指摘を設計へ戻す | 手 2 の LLM の記録に層 `test` の `high` があれば、周 2 の手 1（`test restart --step plan --stage test`）を返し、手 3 を返さない。test が読む開いている指摘に、その鍵が入る 周 2 の手 2 の指摘が今の段の層の `medium` だけなら、設計へ戻さずに手 3 を返す（開示して合格）。下流の層の指摘の持ち越し（P1 の D1）は、P2 の段の流れでは起こらない（`test` の段の LLM には `impl` の対象を渡さず、機械検査の層は全て今の段の層）ので、ledger の導出の単体テスト（P1 の `board.test.mjs`）で確かめる |
-| 2 周目で返す | 周 2 の手 4 に `block` があれば `stop: 'return'`・`reason: 'round_limit'` になり、`end` が書かれる。次の `expand` が `run-2` を書ける | 周 2 の指摘が `medium` だけなら返さずに合格し、`disclosures` に載る。周 1 の指摘が `low` だけなら、合格にせず周 2 へ進む |
-| 外す段の負例 | goal の基準が `none` だけなら、`test`・`impl` を外した todo も T3 を通る | goal に `repro` の基準があるのに `test` を外すと、`expand` が終了コード 2 で T3 を返し、ファイルを書かない。`--spec` 無しで `prd`・`spec` を外すと T2 で拒む |
-
-### ほかに確かめること
-
-| 確かめること | 筋書き | 期待 |
-|---|---|---|
-| 部分の終わりの判定 | 前の id の記録か status しか無い | 同じ `call` を返す |
-| id の一意 | run-2 を始めた後の呼び出し | 番号が run-1 の `calls` の最大より大きく、前の run の子の status の `loom_call` と当たらない |
-| 部分の終わりの判定 | 今の id の記録が在る | 次の部分へ進む |
-| 呼び直し | 手 4 の後に `implKey` が変わる | 手 4 を新しい id で初めから返し直し、記録を置き換える |
-| 枠・goal・仕様の変化 | 同じ（段・入り）で枠が変わる／goal の版が変わる／`refs` の指紋が変わる | どれも終わる返し 2 で `end` を書き、`reason` が `frame_changed`・`goal_changed`・`ref_changed` になる |
-| 子の止まり | 子が `needs_input` | `end` を書かず、答えた後の `step` が同じ呼び出しを続ける |
-| 子の止まり | 子が `limit` | `child_limit` で `end` を書く |
-| 子の止まり | 子が `blocked` | `child_blocked` で `end` を書く |
-| 子の失敗 | `step --failed` で、子の status に止まりが無い／`needs_input` がある | `child_failed` で `end` を書く／`end` を書かず答えて続く問い |
-| 記録の path | path が渡した対象に無い | `bad_record` |
-| 再現 | `needsRepro` が空でない | 再現の部分を返す |
-| 再現 | `not_reproduced` の指摘 | 記録に入らず、`disclosures` に載る |
-| goal の層 | 層 `goal` の指摘 | 終わる返し 1 |
-| `revive` | 外した段が持ち主の指摘が出る | その周の後、その段が `pending` に戻る |
-| `reorder` | `impl` の周に層 `test` の指摘 | `upstream` で `end` を書き、`reorders` を書かない |
-| 書く順 | `expand` の途中で落ちる | 次の `expand` が同じ番号で書き直す |
-| 書く順 | 周の後の途中で落ちる | 次の `step` が同じ値を書き直す |
-| mode の流れ | 既存のテスト（下の一覧） | 変えずに通る |
-
-既存のテストの一覧: `tests/loom-router.test.mjs`・`tests/loom-verify.test.mjs`・`tests/loom-report.test.mjs`・`tests/loom-test-implement.test.mjs`・`tests/loom-inv.test.mjs` と、design・test・implement・verify・audit の既存のテスト。
+テストは [P2 のテストの設計](loom-p2-test-design.md) から導く。ケース・負例・fixture の置き方はその文書が持ち、ここには写さない。
 
 ## 設計文書から変えた点
 
@@ -601,4 +565,5 @@ P2 の PR で、`loom-playbook.md` と P1 の `api.md` を直す。
 
 ### 未決
 
-- **run-2 の `expand` の入力が、残っている子の台帳に届かない。** `expand` で run-2 に渡した `--check`・`--test`・`--measure`・`--spec` は `LOOM_RUN` に入るが、run-1 から残る test・design・verify の台帳は `init` の時の値を持ち続け、`restart` や `before`・`full` では読み直さない。そのため run-2 で入力を変えても、子は古い入力で動く。利用者に扱いを聞いている。
+- **run-2 の `expand` の入力が、残っている子の台帳に届かない。** `expand` で run-2 に渡した `--check`・`--test`・`--measure`・`--spec` は `LOOM_RUN` に入るが、run-1 から残る test・design・verify の台帳は `init` の時の値を持ち続け、`restart` や `before`・`full` では読み直さない。そのため run-2 で入力を変えても、子は古い入力で動く。
+  - 推奨の「違う入力は拒む」で進め（[前の run と入力を比べる](#run-を始める-入力の固定と-todo-の展開)）、PR で利用者に確かめる。
