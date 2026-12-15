@@ -6,12 +6,10 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_MAP, LAYER_STAGE, LedgerError, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, TODO_STATES,
+  AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_MAP, LAYER_STAGE, LedgerError, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
   afterRound, boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reorderCount, stageEntry, stageRounds,
 } from './api.mjs'
 import { FINDINGS_SCHEMA, REGISTRY } from './contracts.mjs'
-// STAGE_RANK は P1 の第 9 版で足す定数。名前を指定して静的に import すると、まだ無い間はこのファイル全体が読み込みで落ちるので、ledger の自分のファイルを namespace で引く（api.mjs の export は surface.test.mjs が照らす）。
-import * as canonNs from './canon.mjs'
 import { bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validFinding, validFindings, validTodo } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -23,7 +21,7 @@ const deepFrozen = (v) => !v || typeof v !== 'object' || (Object.isFrozen(v) && 
 test('V1 語彙（正常）: STAGE_IDS・STAGE_RANK・LAYER_IDS・LAYER_STAGE・STAGE_LAYERS・FINDING_SEVERITIES・TODO_STATES が設計の表の値で、入れ子まで凍結', () => {
   const want = [
     ['STAGE_IDS', STAGE_IDS, ['check', 'analyze', 'prd', 'spec', 'test', 'impl']],
-    ['STAGE_RANK', canonNs.STAGE_RANK, { analyze: 0, prd: 1, spec: 2, test: 3, impl: 4 }],
+    ['STAGE_RANK', STAGE_RANK, { analyze: 0, prd: 1, spec: 2, test: 3, impl: 4 }],
     ['LAYER_IDS', LAYER_IDS, ['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl']],
     ['LAYER_STAGE', LAYER_STAGE, { analysis: 'analyze', prd: 'prd', spec: 'spec', test: 'test', design: 'impl', impl: 'impl' }],
     ['STAGE_LAYERS', STAGE_LAYERS, { check: [], analyze: ['analysis'], prd: ['prd'], spec: ['spec'], test: ['test'], impl: ['design', 'impl'] }],

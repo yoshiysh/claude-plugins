@@ -4,10 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
+import { KIND, LedgerError, UNIT_ID, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-// UNIT_ID は P1 の第 9 版で足す定数。名前を指定して静的に import すると、まだ無い間はこのファイル全体が読み込みで落ちるので、ledger の自分のファイルを namespace で引く（api.mjs の export は surface.test.mjs が照らす）。
-import * as contractsNs from './contracts.mjs'
 import { attachDesign, bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -648,7 +646,6 @@ for (const [site, file, kind, make] of UNIT_SITES) {
 }
 
 test('UI4 単位の ID の型（正常）: UNIT_ID は ^[A-Za-z0-9_-]+$ で、UI1 の id x の result-${x}.json は名前の最初の区切りの型に合い、台帳の置き場に書ける', (t) => {
-  const { UNIT_ID } = contractsNs
   assert.ok(UNIT_ID instanceof RegExp, 'UNIT_ID は正規表現')
   assert.equal(UNIT_ID.source, '^[A-Za-z0-9_-]+$')
   const { as } = setup(t)
