@@ -2,8 +2,9 @@
 // （references/api.md「契約ファイル」）。書く口は api.mjs の手がかりの writeContract だけで、ここは照合と読み出しを持つ。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { PREVENT_LEVELS } from './canon.mjs'
-import { LedgerError, attachedName, outArea, readVerified, realState } from './store.mjs'
+import { findingsFile } from './board.mjs'
+import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS } from './canon.mjs'
+import { LedgerError, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -586,7 +587,75 @@ export const ISSUE_DRAFT_SCHEMA = obj({
   })),
 })
 
-// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status }。固有の欄と新しい種類は各段が足す。
+// 指摘の契約（references/api.md「段・層・todo・指摘（P1）」の「指摘の契約」）。1 つの検査を 1 回流した結果を 1 ファイルにし、指摘が 0 件でも書く。
+// 段の鍵は置き場が持ち、データには持たない。名前は findingsFile(data) で、書き手の種類ごとに check の名前を重ねない（名前の型が書き手を分ける）。
+const HANDS = [2, 4]
+const CHECK_NAME = '[a-z0-9][a-z0-9_]*'
+const FINDINGS_STEM = `findings-[1-9]\\d*-[1-9]\\d*-[1-9]\\d*-[${HANDS.join('')}]-`
+const findingsName = (checks) => new RegExp(`^${FINDINGS_STEM}(${checks.join('|')})\\.json$`)
+const INT1 = { type: 'int', min: 1 }
+const FINDING = obj({
+  id: { type: 'string', pattern: /^F[1-9]\d*$/ },
+  layer: { type: 'string', enum: [...LAYER_IDS] },
+  severity: { type: 'string', enum: [...FINDING_SEVERITIES] },
+  claim: text,
+  path: orNull(text),
+  quote: str,
+})
+export const FINDINGS_SCHEMA = {
+  ...obj({
+    schema: { type: 'int', enum: [1] },
+    run: INT1,
+    entry: INT1,
+    round: INT1,
+    hand: { type: 'int', enum: HANDS },
+    check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
+    method: { type: 'string', enum: ['machine', 'llm'] },
+    findings: list(FINDING),
+  }),
+  refine: (d) => {
+    const p = []
+    d.findings.forEach((f, i) => {
+      if (f.id !== `F${i + 1}`) p.push(`findings[${i}].id が F${i + 1} でない: ${f.id}`)
+      // LLM の指摘は欠陥の箇所を引用する（引用がファイルにあるかはファイルを読む driver が照らす）。
+      if (d.method === 'llm' && (f.path === null || !filled(f.quote))) p.push(`findings[${i}] は llm の指摘なのに path か quote が無い`)
+    })
+    return p
+  },
+}
+
+// run ごとの todo の契約（同「todo の契約」）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持つ。
+export const TODO_STATES = Object.freeze(['pending', 'in_progress', 'passed', 'skipped'])
+const FINDING_KEY = new RegExp(`^(${STAGE_IDS.join('|')})/${FINDINGS_STEM}${CHECK_NAME}#F[1-9]\\d*$`)
+export const LOOM_TODO_SCHEMA = {
+  ...obj({
+    schema: { type: 'int', enum: [1] },
+    playbook: text,
+    run: INT1,
+    items: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, state: { type: 'string', enum: [...TODO_STATES] }, reason: text }, ['reason'])),
+    reorders: list(obj({ from: { type: 'string', enum: LAYER_IDS.filter((l) => Object.hasOwn(LAYER_STAGE, l)) }, cause: list({ type: 'string', pattern: FINDING_KEY }) })),
+  }),
+  refine: (d) => {
+    const p = []
+    const stages = d.items.map((i) => i.stage)
+    if (!stages.length) p.push('items が空')
+    if (new Set(stages).size !== stages.length) p.push(`items の stage が重なる: ${stages.join('・')}`)
+    d.items.forEach((i, n) => {
+      if ((i.state === 'skipped') !== Object.hasOwn(i, 'reason')) p.push(`items[${n}] の reason は state が skipped のときだけ持ち、そのときは必ず持つ`)
+    })
+    d.reorders.forEach((r, n) => {
+      if (!r.cause.length) p.push(`reorders[${n}].cause が空`)
+      if (new Set(r.cause).size !== r.cause.length) p.push(`reorders[${n}].cause に同じ鍵が重なる`)
+      // 並べ直せない層の記録を書かせない。
+      if (!stages.includes(LAYER_STAGE[r.from])) p.push(`reorders[${n}].from（${r.from}）を作る段 ${LAYER_STAGE[r.from]} が items に無い`)
+    })
+    return p
+  },
+}
+
+// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence? }。固有の欄と新しい種類は各段が足す。
+// place: 欄なしは平らな置き場（out/<dir>/）、'staged' は段の置き場（out/<dir>/stages/<stage>/）だけ（placement）。
+// nameOf: 中身から決まるファイル名（書く時と読む時に名前と照らす）。sequence: ファイル名から run の番号を取る正規表現（書く時に番号の飛びと前の run の書き換えを拒む）。
 const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
 // triage の契約（docs/design/prd-spec-split.md「スキルの一覧」の triage、「契約ファイルと照合の連鎖」）。
 // 旧 prd-spec の decisions 台帳・open 台帳（triage 分）・plan.json・checks/plan.json・precedent.json の移し先。
@@ -766,6 +835,10 @@ export const REGISTRY = Object.freeze([
   { kind: 'SETTLE_STATUS', dir: 'settle', file: 'status.json', schema: SETTLE_STATUS_SCHEMA, status: true },
   { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'DRAFT_STATUS', dir: 'draft', file: 'status.json', schema: DRAFT_STATUS_SCHEMA, status: true },
+  { kind: 'LOOM_TODO', dir: 'loom', file: /^todo-[1-9]\d*\.json$/, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: /^todo-([1-9]\d*)\.json$/ },
+  // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
+  { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
@@ -785,43 +858,71 @@ export function checkContract(e, data, where) {
   const ps = check(e.schema, data)
   if (ps.length) throw new LedgerError(`${where} が ${e.kind} のスキーマに合わない（${problemText(ps).join(' / ')}）`, { problems: problemText(ps) })
 }
+// 種類の置き場（stateDir からの相対）を決める。書く口（手がかりの段）と読む口（stage の引数）の全てがここを通る。
+export function placement(e, stage) {
+  const st = checkStage(stage)
+  if (e.place === 'staged' && st === undefined) throw new LedgerError(`${e.kind} は段の置き場だけの種類なので段が要る`)
+  if (e.place !== 'staged' && st !== undefined) throw new LedgerError(`${e.kind} は平らな置き場の種類なので段を受けない: ${st}`)
+  return outAreaRel(e.dir, st)
+}
+// 名前と中身の照合（nameOf を持つ種類）。問題の文か null。1 つの書き手の誤りが黒板の全ての導出を止めないよう、書く時にも照らす。
+function nameProblem(e, file, data) {
+  if (!e.nameOf) return null
+  const want = e.nameOf(data)
+  return file === want ? null : `ファイル名 ${file} が中身から決まる名前 ${want} と違う`
+}
+export function checkName(e, file, data) {
+  const why = nameProblem(e, file, data)
+  if (why) throw new LedgerError(`契約ファイル ${file}（${e.kind}）: ${why}`)
+}
+// 番号の照合（sequence を持つ種類）。names は同じ置き場の直下の名前。書けるのは今の最大の番号（書き直し）か次の番号（新しい run）だけ。
+export function checkSequence(e, file, names) {
+  const num = (f) => Number(e.sequence.exec(f)[1])
+  const max = names.filter((f) => e.sequence.test(f)).reduce((m, f) => Math.max(m, num(f)), 0)
+  const n = num(file)
+  if (n !== max && n !== max + 1) throw new LedgerError(`${e.kind} の ${file} は書けない（書けるのは、今の番号の最大 ${max} の書き直しか、次の番号 ${max + 1} だけ）`)
+}
 function entryOf(kind) {
   const e = REGISTRY.find((x) => x.kind === kind)
   if (!e) throw new LedgerError(`KIND の定数でない: ${kind}`)
   return e
 }
 
-// 1 つの契約ファイルを読み、{ file, data } か { file, problems } を返す（無ければ null）。
-function inspect(state, e, file) {
-  const f = path.join(state, 'out', e.dir, file)
+// 1 つの契約ファイルを読み、{ file, data } か { file, problems } を返す（無ければ null）。dir は placement の置き場。
+function inspect(state, e, dir, file) {
+  const f = path.join(state, dir, file)
   if (!existsSync(f)) return null
   let data
   try { data = JSON.parse(readFileSync(f, 'utf8')) } catch (err) { return { file, problems: [`JSON として読めない（${err.message}）`] } }
   const ps = check(e.schema, data)
-  return ps.length ? { file, problems: problemText(ps) } : { file, data }
+  if (ps.length) return { file, problems: problemText(ps) }
+  const why = nameProblem(e, file, data)
+  return why ? { file, problems: [why] } : { file, data }
 }
 // 種類の置き場の全ての契約ファイルを、照合の結果つきで返す（人が読む CLI が 1 つの崩れで止めずに全体を見せるため）。
-export function inspectKind(stateDir, kind) {
-  const state = realState(stateDir)
+export function inspectKind(stateDir, kind, { stage } = {}) {
   const e = entryOf(kind)
-  if (typeof e.file === 'string') { const r = inspect(state, e, e.file); return r ? [r] : [] }
-  const dir = path.join(state, 'out', e.dir)
-  if (!existsSync(dir)) return []
-  return readdirSync(dir).filter((f) => e.file.test(f)).sort().map((f) => inspect(state, e, f)).filter(Boolean)
+  const dir = placement(e, stage)
+  const state = realState(stateDir)
+  if (typeof e.file === 'string') { const r = inspect(state, e, dir, e.file); return r ? [r] : [] }
+  const abs = path.join(state, dir)
+  if (!existsSync(abs)) return []
+  return readdirSync(abs).filter((f) => e.file.test(f)).sort().map((f) => inspect(state, e, dir, f)).filter(Boolean)
 }
 const unwrapOne = (kind, r) => {
   if (r.problems) throw new LedgerError(`契約ファイル ${r.file}（${kind}）がスキーマに合わない（${r.problems.join(' / ')}）`, { problems: r.problems })
   return r.data
 }
-export function readContract(stateDir, kind, { file } = {}) {
+export function readContract(stateDir, kind, { file, stage } = {}) {
   const e = entryOf(kind)
+  const dir = placement(e, stage)
   let name = e.file
   if (typeof e.file !== 'string') {
     if (file === undefined) throw new LedgerError(`${kind} は名前の型の種類なので file が要る`)
     if (!fileOk(e, file)) throw new LedgerError(`${kind} の名前の型に合わない file: ${file}`)
     name = file
   } else if (file !== undefined && file !== e.file) throw new LedgerError(`${kind} の file は ${e.file} だけ: ${file}`)
-  const r = inspect(realState(stateDir), e, name)
+  const r = inspect(realState(stateDir), e, dir, name)
   return r ? unwrapOne(kind, r) : null
 }
 // 添付を持つ種類の持ち主の項（無ければ null）。
@@ -840,6 +941,37 @@ export function readAttached(stateDir, kind, name) {
   const { path: f, buf } = readVerified(dir, n, item.hash)
   return { path: f, text: buf.toString('utf8') }
 }
-export function listContracts(stateDir, kind) {
-  return inspectKind(stateDir, kind).map((r) => ({ file: r.file, data: unwrapOne(kind, r) }))
+export function listContracts(stateDir, kind, { stage } = {}) {
+  return inspectKind(stateDir, kind, { stage }).map((r) => ({ file: r.file, data: unwrapOne(kind, r) }))
+}
+
+// 全ての書き手・全ての段の指摘の記録を [{ stage, file, data }] で返す（書き手は載せない。INV-3(a)）。並びは段（STAGE_IDS の順）、
+// run・entry・round・hand の数の昇順、check の文字列の順（ファイル名の文字列の順だと 10 以上で崩れるため）。
+const FINDINGS_KINDS = Object.freeze(REGISTRY.filter((e) => e.schema === FINDINGS_SCHEMA).map((e) => e.kind))
+export function readFindings(stateDir) {
+  const out = []
+  const seen = new Set()
+  for (const kind of FINDINGS_KINDS) {
+    for (const stage of STAGE_IDS) {
+      for (const { file, data } of listContracts(stateDir, kind, { stage })) {
+        if (seen.has(`${stage}/${file}`)) throw new LedgerError(`段 ${stage} の指摘の記録 ${file} が 2 つの書き手に在る`)
+        seen.add(`${stage}/${file}`)
+        out.push({ stage, file, data })
+      }
+    }
+  }
+  const order = (a, b) => STAGE_IDS.indexOf(a.stage) - STAGE_IDS.indexOf(b.stage)
+    || a.data.run - b.data.run || a.data.entry - b.data.entry || a.data.round - b.data.round || a.data.hand - b.data.hand
+    || (a.data.check < b.data.check ? -1 : a.data.check > b.data.check ? 1 : 0)
+  return out.sort(order)
+}
+
+// 今の run の todo（番号が最大のもの。無ければ null）。番号が 1 から抜けなく続いていなければ拒む（名前と中身の違いは listContracts が拒む）。
+export function readTodo(stateDir) {
+  const e = entryOf(KIND.LOOM_TODO)
+  const rows = listContracts(stateDir, KIND.LOOM_TODO).map((r) => ({ n: Number(e.sequence.exec(r.file)[1]), data: r.data })).sort((a, b) => a.n - b.n)
+  if (!rows.length) return null
+  const gap = rows.findIndex((r, i) => r.n !== i + 1)
+  if (gap >= 0) throw new LedgerError(`todo の番号が 1 から抜けなく続いていない（${rows.map((r) => r.n).join('・')}）`)
+  return rows[rows.length - 1].data
 }

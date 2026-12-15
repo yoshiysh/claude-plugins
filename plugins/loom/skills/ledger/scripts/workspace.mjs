@@ -2,14 +2,15 @@
 // 持ち主は openWorkspace の metaUrl から導かれ（INV-2）、操作はスキル名も呼び手も受けない（INV-3(a)）。置き場の外は書けず、読めない。兄弟のスキルは import しない（api.mjs から使う）。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, checkRel, checkSegment, contentHash, needFn, regularOrMissing } from './store.mjs'
+import { LedgerError, checkRel, checkSegment, contentHash, flatRel, needFn, regularOrMissing } from './store.mjs'
 
 const TX_TOKEN = /^t(\d+)(?:r(\d+))?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PRE = '.pre'
 const ABSENT = '.absent'
-// 控え（tx/）・退避（tmp/）・台帳と lock は ledger の操作が持つ。workspace の put・del・backup・stash が書く名前にしない。
-const RESERVED_TOP = ['tx', 'tmp']
+// 控え（tx/）・退避（tmp/）・段の置き場（stages/）・台帳と lock は ledger の操作が持つ。workspace の put・del・backup・stash が書く名前にしない。
+// stages は段に結んだ workspace でも拒む（txCommit が控えを書いた後に writeOwn が拒む半端を作らないよう、名前の照合を最初に済ませる）。
+const RESERVED_TOP = ['tx', 'tmp', 'stages']
 const RESERVED_FILE = ['ledger.json', 'ledger.lock', 'ws.lock']
 const LOCK = { name: 'ws.lock' }
 
@@ -27,7 +28,7 @@ const labelOf = (label) => {
   if (!LABEL.test(label)) throw new LedgerError(`label は英数字と . _ - だけ: ${label}`)
   return label
 }
-// 書く・消す・控える・退避する名前の照合（読む側は checkRel だけ）。
+// 書く・消す・控える・退避する名前の照合（読む側の sha・view は flatRel だけ。段に結んだ workspace でも stages/ は名前にしない）。
 function workRel(rel) {
   const n = checkRel(rel)
   if (RESERVED_TOP.includes(n.split(path.sep)[0])) throw new LedgerError(`workspace の名前が控えか退避の置き場（${RESERVED_TOP.join('・')}）の中: ${rel}`)
@@ -175,14 +176,14 @@ export function makeWorkspace(S) {
 
   // 内容の指紋（バイト）。無ければ absent（既定は空）の指紋 — 空の台帳の正規形を absent に渡すと、あるものと無いものが同じ値になる。
   const sha = (rel, { absent = '' } = {}) => {
-    const n = checkRel(rel)
+    const n = flatRel(rel)
     const b = bytes(n)
     return contentHash(b || Buffer.from(String(absent)))
   }
   // view: object の JSON を、配列の要素と欄を 1 行ずつに展開した txt にする（Read が 2000 字を超える行を切るから）。名前は rel を encodeURIComponent した 1 対 1 の名前で、
   // 並列の呼び出しは、同じ rel なら同じ中身を同じ名前に書き、違う rel は違う名前に書く。
   const view = (rel) => {
-    const n = checkRel(rel)
+    const n = flatRel(rel)
     const b = bytes(n)
     if (!b) throw new LedgerError(`置き場に無い: ${n}`)
     let doc

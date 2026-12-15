@@ -35,6 +35,8 @@ API の形・置き場の保証・契約ファイルのスキーマ・判断ロ�
 
 この 5 つは静的な検査が file:line・理由・直し方で照らす（[references/api.md](references/api.md) の「不変条件の静的な検査」）。破ると、呼ぶ側を知らないはずのスキルが他のスキルの台帳や呼ぶ側の名前に依って動き、1 つのスキルを直すときに他のスキルの内側を読むことになる。
 
+段で使うスキルは `openLedger(import.meta.url, stateDir, { stage })` で開き、指摘は `readFindings`、今の todo は `readTodo` で読み、段と層の値は literal と比べずに ledger の導出に渡す（[references/api.md](references/api.md) の「段・層・todo・指摘（P1）」）。
+
 ## 人が読む
 
 stateDir の各スキルの status（止まった理由・問い・起動の数）と判断ログ（打ち消された行の印つき）を読むだけの CLI を `[SKILL_DIR]/scripts/ledger-cli.mjs` に置く。
