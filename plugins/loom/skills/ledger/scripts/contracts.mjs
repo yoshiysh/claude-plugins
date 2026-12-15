@@ -627,6 +627,8 @@ export const FINDINGS_SCHEMA = {
 // run ごとの todo の契約（同「todo の契約」）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持つ。
 export const TODO_STATES = Object.freeze(['pending', 'in_progress', 'passed', 'skipped'])
 const FINDING_KEY = new RegExp(`^(${STAGE_IDS.join('|')})/${FINDINGS_STEM}${CHECK_NAME}#F[1-9]\\d*$`)
+// todo のファイル名。登録簿の file（名前の照合）と sequence（番号の取り出し。exec(...)[1] が番号）が同じ正規表現を使う。
+const TODO_NAME = /^todo-([1-9]\d*)\.json$/
 export const LOOM_TODO_SCHEMA = {
   ...obj({
     schema: { type: 'int', enum: [1] },
@@ -835,7 +837,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'SETTLE_STATUS', dir: 'settle', file: 'status.json', schema: SETTLE_STATUS_SCHEMA, status: true },
   { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'DRAFT_STATUS', dir: 'draft', file: 'status.json', schema: DRAFT_STATUS_SCHEMA, status: true },
-  { kind: 'LOOM_TODO', dir: 'loom', file: /^todo-[1-9]\d*\.json$/, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: /^todo-([1-9]\d*)\.json$/ },
+  { kind: 'LOOM_TODO', dir: 'loom', file: TODO_NAME, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: TODO_NAME },
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },

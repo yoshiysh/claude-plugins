@@ -131,17 +131,12 @@ export function walkFiles(dir) {
 // dir の下の全てのファイルを { dir からの相対 path: 中身の sha256 } で返す。symlink は辿らず、`link:<先>` の印にする。
 // 操作の前後で、他の置き場のバイトが等しいことを照らす（段の置き場の「巻き込まない」の検査）。dir が無ければ {}。
 export function bytesOf(dir) {
+  if (!existsSync(dir)) return {}
   const out = {}
-  const rec = (d) => {
-    for (const e of readdirSync(d).sort()) {
-      const p = path.join(d, e)
-      const st = lstatSync(p)
-      if (st.isSymbolicLink()) out[path.relative(dir, p)] = `link:${readlinkSync(p)}`
-      else if (st.isDirectory()) rec(p)
-      else out[path.relative(dir, p)] = createHash('sha256').update(readFileSync(p)).digest('hex')
-    }
+  for (const rel of [...walkFiles(dir)].sort()) {
+    const p = path.join(dir, rel)
+    out[rel] = lstatSync(p).isSymbolicLink() ? `link:${readlinkSync(p)}` : createHash('sha256').update(readFileSync(p)).digest('hex')
   }
-  if (existsSync(dir)) rec(dir)
   return out
 }
 

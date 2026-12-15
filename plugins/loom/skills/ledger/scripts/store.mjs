@@ -145,7 +145,7 @@ export function readVerified(root, rel, hash) {
   return r
 }
 // 契約の種類の置き場（<state>/out/<dir>）。symlink でないディレクトリのときだけ返し、無ければ null。
-export const outArea = (state, dir) => area(state, path.join('out', dir), false)
+export const outArea = (state, dir) => area(state, outAreaRel(dir), false)
 // 置き場（area = <state>/<rel>）を、symlink でないディレクトリとして用意し、その path を返す。create が false なら作らない（無ければ null）。
 function area(state, relArea, create) {
   const dir = path.join(state, relArea)

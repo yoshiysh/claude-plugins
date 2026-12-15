@@ -7,8 +7,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, listContracts, openLedger, openWorkspace, readContract, readLatestOwn } from './api.mjs'
-// placement は api.mjs が export しない（設計「段の置き場」）。今の contracts.mjs に無い名前を名前つきで import すると、このファイルの全てが link で落ちるので、namespace で引く。
-import * as contracts from './contracts.mjs'
+// placement は api.mjs が export しない（設計「段の置き場」）ので contracts.mjs から引く。
+import { placement } from './contracts.mjs'
 import { bytesOf, copyLedger, frame, isLedgerError, makeState, runFixture, skillFile, tmpRoot, validAuditStatus, validFinding, validFindings, walkFiles, writeFixture } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -359,9 +359,8 @@ const PLACEMENT = [
 ]
 for (const [what, entry, stage, ok] of PLACEMENT) {
   test(`C4 placement（${what}）: ${ok ? '置き場を決める' : 'LedgerError'}`, () => {
-    assert.equal(typeof contracts.placement, 'function', 'contracts.mjs が placement を export する')
-    if (ok) assert.doesNotThrow(() => contracts.placement(entry, stage))
-    else assert.throws(() => contracts.placement(entry, stage), isLE)
+    if (ok) assert.doesNotThrow(() => placement(entry, stage))
+    else assert.throws(() => placement(entry, stage), isLE)
   })
 }
 
