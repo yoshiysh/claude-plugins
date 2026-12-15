@@ -45,7 +45,8 @@ driver の全ての判定は、次の 3 つから導く。
 ### 1. 部分が終わったかは、呼び出しの id で決める
 
 - **id を振る。** driver は `call` を返すたびに id を振り、`LOOM_RUN.calls` に `{ id, stage, entry, round, hand, part, check?, sig }` を足してから返す。
-  - id は run の中で `c<連番>`。
+  - id は黒板の中で一意の `c<連番>`。番号は前の run の `calls` から続けて振る（run-2 の最初は run-1 の最大の次）。子の台帳は run をまたいで残るので、run ごとに振り直すと、前の run の子の status の `loom_call` と取り違えるため。
+  - id の形の判定（`CALL_ID`）と、部分の表（`PART_HANDS`・`PART_METHOD`）は ledger の pure に 1 つずつ置き、driver と子のスキルが import する。
   - `sig` は、その時の照らすものの指紋（[照らすものの指紋](#照らすものの指紋)）。
 - **id を残す。** 子は id を `--loom-call` で受け、次のどちらかに残す。
   - 指摘の記録の欄 `call`（P1 の `FINDINGS_SCHEMA` に足す）
@@ -73,7 +74,8 @@ driver の全ての判定は、次の 3 つから導く。
 
 - **driver が渡すもの。** driver は LLM の部分の呼び出しごとに、層ごとの対象（`--layer-target <層>=<表記>`）を args で渡す。
 - **書き手が照らすもの。** audit は、受けた対象を自分で解いて読み、引用を `quoteProblem`（ledger の `canon.mjs`）で照らす。記録の `path` には、受けた表記をそのまま書く。
-- **driver が照らすもの。** driver は、記録の `path` が、その指摘の層に自分が渡した表記の集合に入るかだけを照らす。
+- **driver が照らすもの。** driver は、記録の `path` が、その指摘の層に自分が渡した表記の集合に入るかだけを照らす。全ての層の LLM の指摘に当て、例外を置かない。入らなければ終わる返し 2（`bad_record`）。
+- **`contract:` の本文。** `contract:` の表記の引用は、ledger が契約のファイルを書くときと同じ直列化の本文で照らす。直列化の関数（`contractText(data)`）を ledger の pure に 1 つ置き、`writeContract` と audit の両方が使う。照らす側と書く側の本文が食い違わないため。
 
 | 表記 | 指すもの | 解き方 |
 |---|---|---|
@@ -135,7 +137,7 @@ driver の正本はこの表で、ほかの節はここから導く。
 **再現を流す条件。** `classifyFindings(audit の status, verify の status).needsRepro` が空でないとき、再現を返す。
 - この関数は今の loom の関数で、ledger の pure の類へ移して共有する。
 - `needsRepro` は、根拠の段が 4 未満で再現の結果が無い振る舞いの指摘。
-- 再現の部分が終わった後に `needsRepro` が空でなければ、再現を新しい id で返し直す（verify が一部の指摘を流せなかったとき）。
+- 再現は 1 つの手に 1 回だけ返す。それが complete した後に残る `needsRepro` は記録に入れず、未実証として開示する（[開示](#開示) の 2）。新しい上限は足さない（設計文書「変わるもの」15）。
 - 再現の部分は `impl` の手 4 だけに置く（設計文書の検証の表で、振る舞いの指摘の再現は実装の検証にだけある）。
 
 **記録に入れる指摘。** `audit record` が記録に入れるのは、同じ関数の `required` だけ。
@@ -211,7 +213,7 @@ expand --state <stateDir> --playbook <id> --repo <repo>
 
 `--skip` の無い段を `pending`、ある段を `skipped`（`reason` は渡した理由）にして、playbook の段の順に並べる。外す判断は呼ぶ側（司令塔）が goal に照らして行い、loom は機械検査で照らすだけにする。
 
-`todoProblems(todo, playbook, goal, refs)` は純関数。1 つでも外れたら、どちらのファイルも書かずに拒む（終了コード 2、問題の全てを `problems` で返す）。外した段は、判断ログに `decide` で 1 行ずつ残す。
+`todoProblems(todo, playbook, goal, refs)` は純関数。1 つでも外れたら、どちらのファイルも書かずに拒む（終了コード 2、問題の全てを `problems` で返す）。外した段は、ledger の判断ログの口 `log`（台帳を作らずに 1 行を書く）で、段ごとに 1 行を書く。`tests/loom-retro-prevent.test.mjs` が loom の `H.log` を禁じているのは mode の流れの前提なので、その照合の対象を mode の流れのコードに絞る。
 
 | # | 条件 | 拒む例 |
 |---|---|---|
@@ -242,10 +244,10 @@ expand --state <stateDir> --playbook <id> --repo <repo>
 | `path` | テストのファイル |
 | `role` | `'case'`・`'pin'`・`'repro'` のどれか |
 | `criteria` | goal の基準の id の配列 |
-| `cases` | `[{ id: '<TF>C<n>', covers: [SP の ID], condition, expect }]` |
+| `cases` | `[{ id: '<ファイルの id>C<n>'（例 `TF1C2`）, covers: [SP の ID], condition, expect }]` |
 
 - `pin` は振る舞い不変（`invariant`）の基準を固定するファイル、`repro` は再現（`repro`）の基準を固定するファイル。今の design の単位の `pins`・`repros` を、ここへ移す。期待値の決め方は今の test の文面のまま。
-- 役は、テストの名前か本文に、ケースの `covers` の SP の ID を書く（手 4 の `ids` が照らす。[利用者の判断が要る点](#利用者の判断が要る点) の 2）。
+- 役は、テストの名前か本文に、ケースの `covers` の SP の ID を書く（手 4 の `ids` が照らす。2026-12-15 の利用者の決定）。
 
 ### 子の入力の前提
 
@@ -277,7 +279,13 @@ verify と audit の CLI に足す引数は次のとおり。どれも渡さな�
 | verify | `repro` | `--loom-call` | status の `loom_call` に id を書く。指摘は `--phase` の audit の status から読む（`--file` は渡さない） |
 | audit | `init`・`reframe` | `--stage`・`--loom-call`・`--layer-target <層>=<表記>`（複数） | 層と重さを閉集合で返させ、引用を表記を解いたファイルで照らす。status の `loom_call` に id を書く |
 | audit | `record`（新） | `--phase`・`--stage`・`--loom-call` | その phase の status の `classifyFindings` の `required` を記録に書く |
+| test・design | `check`（新） | `--stage`・`--loom-call` | 手の機械検査を流し、`writeFindings` で記録を書く |
 
+- **共通の部品。** 次の 4 つを ledger に 1 つずつ置き、子のスキルと driver が import する。写しを持たない。
+  - 契約の照合で問題の列を返す pure の関数 `contractProblems(kind, data)`。test の `TEST_DESIGN` の照合（`planContract`）は、これに加えて goal の基準と相対 path の照合だけを持つ。
+  - 呼び出しの id の判定 `CALL_ID` と、部分の表 `PART_HANDS`・`PART_METHOD`（pure）。
+  - 子の台帳の開いた呼び出しを閉じる処理（`calls.mjs` の領分）。
+  - `check` の骨組み（段に結んだ手がかりを開き、`call` を照らし、検査の関数の結果を `writeFindings` で書き、status の `loom_call` を書く）。test と design で同じ形なので、`calls.mjs` に `runStagedCheck(metaUrl, stateDir, { stage, call }, compute)` として置く。持ち主は呼ぶ側の `metaUrl` から導くので、INV-2 を保つ。
 - **`--layer-target` と `--target`・`--context`。** audit は `--layer-target` を受けると、全ての表記を解いたファイルを検査の対象にする。`--target`・`--context` は一緒に受けず、渡せば拒む。照らす先（仕様・goal）の欠陥も、層つきで確かめた指摘にするため。今の `--context` だけのファイルにある指摘は「参照のみ」になり、確かめた指摘にならない。
 
 ### 仕様の ID
@@ -348,7 +356,8 @@ audit の `init`・`reframe` に `--stage`・`--loom-call`・`--layer-target` �
 
 - **層と重さ。** `--stage` を受けると、役に `LAYER_IDS` の層と `FINDING_SEVERITIES` の重さを閉集合で返させる。旧い 5 層の `layer` は null にし、旧い重さは今の欄のまま持つ。
 - **path と引用。** 役が返す path は、その層の `--layer-target` の表記のどれか。audit はその表記を解いたファイルで引用を `quoteProblem` で照らし、通らない指摘を確かめた指摘にしない（今の ingest の照合と同じ所で拒む）。
-- **記録。** `record` は `classifyFindings` の `required` を `writeFindings` に渡す。
+- **記録。** `record` は `classifyFindings` の `required` を `writeFindings` に渡す。旧い重さ（`HIGH` など）を記録の重さに写すとき、小文字に直す変換は置かない。記録の重さは役が `--stage` のときに返した `FINDING_SEVERITIES` の値をそのまま使う。
+- **`--repo`。** audit の `init`・`reframe` には `--repo` を渡さない。対象は `--layer-target` の表記で解き、repo の根は `LOOM_RUN.repo` から取る。
 
 ## 段の driver
 
@@ -425,7 +434,7 @@ audit の `init`・`reframe` に `--stage`・`--loom-call`・`--layer-target` �
 | `limit` | 上限と未達 | `unplaceable` | 持ち主の無い層（`goal` 以外）の指摘 |
 | `limit` | 上限と未達 | `child_limit` | 子が `limit` で止まった（起動数の上限、audit の飽和の周） |
 | `limit` | 前提の変化と崩れ | `goal_changed` | goal の契約の `version` が `goal_version` と違う |
-| `limit` | 前提の変化と崩れ | `ref_changed` | `refs` の指紋が違う（[利用者の判断が要る点](#利用者の判断が要る点) の 1 の推奨） |
+| `limit` | 前提の変化と崩れ | `ref_changed` | `refs` の指紋が違う（2026-12-15 の利用者の決定） |
 | `limit` | 前提の変化と崩れ | `frame_changed` | 同じ（段・入り）で枠が変わった |
 | `limit` | 前提の変化と崩れ | `board` | `boardProblems` が空でない |
 | `limit` | 前提の変化と崩れ | `bad_record` | 記録の `path` が渡した対象に無い |
@@ -449,11 +458,11 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 
 ### 開示
 
-`disclosures` は `step` の返り値の欄で、毎回導き、写しを持たない。報告の契約の `disclosures`（`REPORT_SCHEMA`）と同じ形（文の配列）にする。導くものは次の 4 つ。
+`disclosures` は `step` の返り値の欄で、毎回導き、写しを持たない。報告の契約の `disclosures`（`REPORT_SCHEMA`）と同じ形（文の配列）にする。導くものは次の 4 つで、この順に並べる（外した段を先頭に出す。設計文書「todo の展開」の「報告の先頭」）。
 
-1. 開示して合格にした指摘。`passed` の段の `openFindings` のうち、`medium`・`low` のもの。
-2. 記録に入れなかった LLM の指摘。今の run の `calls` にある LLM の部分の phase だけを見て、その phase の status（`loom_call` が今の run の呼び出しの id のもの）で、`classifyFindings` の `unverified`・`refuted` に入ったもの。
-3. 外した段と理由。todo の `skipped` の項から取る。
+1. 外した段と理由。todo の `skipped` の項から取る。
+2. 記録に入れなかった LLM の指摘。今の run の `calls` にある LLM の部分の phase だけを見て、その phase の status（`loom_call` が今の run の呼び出しの id のもの）で、`classifyFindings` の `unverified`・`refuted` に入ったもの。 再現の後も `needsRepro` に残ったものを含む。
+3. 開示して合格にした指摘。`passed` の段の `openFindings` のうち、`medium`・`low` のもの。
 4. goal の引用元を run の中で照らし直していないこと。
 
 ## mode の流れとの両立
@@ -474,6 +483,8 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 | audit・verify の指摘: status の旧い形と、指摘の記録 | P7（設計文書の P7 の行に足す） |
 | 仕様の ID の抽出: `specIds` と draft の写し | P5 |
 | 仕様の ID の抽出: `specIds` と prd-spec の写し | P10 |
+
+**pin だけの単位の変異の生き残り。** mode の流れは、固定のファイルだけを持つ単位で変異が生き残ったとき、利用者に問う（#327）。段の流れはこの扱いを持たず、正本のとおり `full` の指摘（層 `impl`・`block`）にする。その結果、2 周で同じ生き残りが残れば `round_limit` で返る。
 
 **段の流れの上限。** 段の流れでは同じ段の 2 周だけを、反復の上限にする（設計文書「変わるもの」15）。
 - test・implement の `max_unit_rounds` は、`rework` で数える。段の流れは `rework` を呼ばないので、当たらない。
@@ -497,7 +508,7 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 | 項目 | 正例 | 負例 |
 |---|---|---|
 | テストが合格してから実装へ進む | `test` の手 4 の記録（`before`・`ids`・`llm`）が全て指摘 0 なら、`step` が `impl` の周 1 の手 1（`design init`）を返す | `test` の手 4 の `before` に `block` があれば、`impl` を返さず `test` の周 2 の手 1 を返す。手 4 の LLM の部分は返さない |
-| 指摘を設計へ戻す | 手 2 の LLM の記録に層 `test` の `high` があれば、周 2 の手 1（`test restart --step plan --stage test`）を返し、手 3 を返さない。test が読む開いている指摘に、その鍵が入る | `test` の周に層 `impl` の指摘（下流）だけなら、その周は合格する。その指摘は、`impl` の周 1 の `design init --stage impl` が読む開いている指摘になる |
+| 指摘を設計へ戻す | 手 2 の LLM の記録に層 `test` の `high` があれば、周 2 の手 1（`test restart --step plan --stage test`）を返し、手 3 を返さない。test が読む開いている指摘に、その鍵が入る 周 2 の手 2 の指摘が今の段の層の `medium` だけなら、設計へ戻さずに手 3 を返す（開示して合格）。下流の層の指摘の持ち越し（P1 の D1）は、P2 の段の流れでは起こらない（`test` の段の LLM には `impl` の対象を渡さず、機械検査の層は全て今の段の層）ので、ledger の導出の単体テスト（P1 の `board.test.mjs`）で確かめる |
 | 2 周目で返す | 周 2 の手 4 に `block` があれば `stop: 'return'`・`reason: 'round_limit'` になり、`end` が書かれる。次の `expand` が `run-2` を書ける | 周 2 の指摘が `medium` だけなら返さずに合格し、`disclosures` に載る。周 1 の指摘が `low` だけなら、合格にせず周 2 へ進む |
 | 外す段の負例 | goal の基準が `none` だけなら、`test`・`impl` を外した todo も T3 を通る | goal に `repro` の基準があるのに `test` を外すと、`expand` が終了コード 2 で T3 を返し、ファイルを書かない。`--spec` 無しで `prd`・`spec` を外すと T2 で拒む |
 
@@ -506,6 +517,7 @@ run の中では goal の照合を呼ばない（今の `pre_check` に当たる
 | 確かめること | 筋書き | 期待 |
 |---|---|---|
 | 部分の終わりの判定 | 前の id の記録か status しか無い | 同じ `call` を返す |
+| id の一意 | run-2 を始めた後の呼び出し | 番号が run-1 の `calls` の最大より大きく、前の run の子の status の `loom_call` と当たらない |
 | 部分の終わりの判定 | 今の id の記録が在る | 次の部分へ進む |
 | 呼び直し | 手 4 の後に `implKey` が変わる | 手 4 を新しい id で初めから返し直し、記録を置き換える |
 | 枠・goal・仕様の変化 | 同じ（段・入り）で枠が変わる／goal の版が変わる／`refs` の指紋が変わる | どれも終わる返し 2 で `end` を書き、`reason` が `frame_changed`・`goal_changed`・`ref_changed` になる |
@@ -553,9 +565,10 @@ P2 の PR で、`loom-playbook.md` と P1 の `api.md` を直す。
    - 名前は今の `findingsFile` のまま。
    - 導出（`board.mjs`）は `call` を読まない。
 8. **bind の類。** `writeFindings` を、段に結んだ Ledger のメソッドとして足す。
-9. **登録簿。** `TEST_FINDINGS`・`DESIGN_FINDINGS`、`LOOM_RUN`、`TEST_DESIGN` を足す。status の共通の欄に `loom_call` を足す。
+9. **登録簿。** `TEST_FINDINGS`・`DESIGN_FINDINGS`、`LOOM_RUN`、`TEST_DESIGN` を足す。status の共通の欄に `loom_call` を足す。`TEST_STATUS.design_version` は null を許す（`DESIGN` が無い `test` の段で、仮の値を入れないため）。
 10. **pure の類。**
-    - 新しく足す: `FINDING_CHECKS`・`specIds`・`implKey`。
+    - 新しく足す: `FINDING_CHECKS`・`specIds`・`implKey`・`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`。
+    - `calls.mjs` に足す: 子の台帳の開いた呼び出しを閉じる処理、`runStagedCheck`。
     - loom から移す: `classifyFindings`。
     - 受ける形を広げる: `pinSets`・`reproSets` に `TEST_DESIGN` の形を受けさせる。
 11. **「書く時点」の節。** 「P2 の driver は `reorder` を受けたら返し」を、上の 4 の扱いに書き直す。
@@ -569,22 +582,11 @@ P2 の PR で、`loom-playbook.md` と P1 の `api.md` を直す。
 ### 決めたこと（呼ぶ側の決定）
 
 - **照らす ID の範囲。** 渡した仕様の、全ての `SP-` の ID を照らす。
+- **run の中で仕様の指紋が変わったとき（2026-12-15 の利用者の決定）。** 止めて、終わる返し 2（`ref_changed`）で `end` を書く。利用者は `expand` で新しい run を始める。
+- **テストのファイルに SP の ID を書かせる（2026-12-15 の利用者の決定）。** 手 4 の `ids` で照らす。
 - **振る舞いの指摘の再現。** P2 に入れる。`impl` の手 4 で `full` → LLM → 再現 → 記録の順に流し、記録には `classifyFindings` の `required` だけを入れる。
+- **goal の引用元のファイルの変化。** 設計文書「変わるもの」9（run の中では照らし直さない。報告で開示する）に従い、照らし直さず確かめもしないことを、毎回 `disclosures` で開示する（[開示](#開示) の 4）。引用元の path は goal の台帳にあり、loom は持たないので、契約に映らない変化は loom からは見えない。
 
-### 未決（利用者に確認中）
+### 未決
 
-1. **run の中で仕様（`refs`）の指紋が変わったとき。**
-   - 推奨: 終わる返し 2（`ref_changed`）で `end` を書き、利用者は `expand` で新しい run を始める。
-   - 失うもの: 仕様を直しながら回し続けることはできない。
-   - 代わりの案: 照らし直さずに開示して続ける。この案では、古い版と新しい版の仕様に照らした記録が、同じ run に混ざる。
-2. **テストのファイルに SP の ID を書かせるか。**
-   - 推奨: 書かせる。手 4 の `ids` で、テストと仕様の対応を機械で照らせる形が、これしか無いため。
-   - 失うもの: テストの名前に ID が入る。
-   - 代わりの案: 書かせずに、ファイルが書かれたことだけを照らし、対応は LLM に任せる。
-
-### 新しく出た点
-
-3. **goal の引用元のファイルの変化。**
-   - 前提: 契約の `sources` は `version` に入るので、契約が書き直されれば `goal_changed` で止まる。一方、引用元のファイルだけが変わり goal の契約を書き直していないときは、loom はその変化を知り得ない（引用元の path は goal の台帳にあり、loom は持たない）。
-   - 推奨: 照らし直さず確かめもしないことを、毎回 `disclosures` で開示する（N5 の「開示する」を、この形で満たす）。
-   - 代わりの案: run の始めに goal の CLI で引用元の sha を読ませ、変化を開示する。この案では、goal のスキルに読む口を足すことになる。
+無い。
