@@ -1,3 +1,4 @@
 {
+  "test_designer": { "model": "sonnet", "effort": "high", "context_tokens": 1000000, "why": "実装の担当と別のモデルにし、仕様からケースを決める所に実装の盲点を持ち込まない" },
   "test_writer": { "model": "sonnet", "effort": "high", "context_tokens": 1000000, "why": "実装の担当と別のモデルにし、同じ盲点を持ち込まない" }
 }

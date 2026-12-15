@@ -3,10 +3,12 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
+import {
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openFindings, openLedger, packUnitsTo, readContract, readFindings, readTodo, reproIds, specIds, submitCmd,
+} from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
-  ARCH_KEY, attachedDoc, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
+  ARCH_KEY, attachedDoc, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList, unitsFindings,
 } from './design-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -16,7 +18,9 @@ const DESIGN_FILE = 'design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'input', 'target', 'baseline', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'input', 'target', 'baseline', 'mode', 'spec', 'stage', 'loom-call', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  restart: ['state', 'stage', 'loom-call'],
+  check: ['state', 'stage', 'loom-call'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -138,6 +142,42 @@ function loadGoalContract(stateArg) {
   return goal
 }
 
+// ---------------- 段の流れ（docs/design/loom-p2-stage-driver.md「子の入力の前提」） ----------------
+// --stage は ledger の段の照合に通して受け、値を比べずに導出へ渡す。
+function stageOf(o) {
+  if (o.stage === undefined) return null
+  openLedger(import.meta.url, need(o, 'state'), { stage: o.stage })
+  return o.stage
+}
+function loomCallOf(o) {
+  if (o['loom-call'] === undefined) return null
+  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  return o['loom-call']
+}
+const toRel = (repo, abs) => path.relative(repo, abs).split(path.sep).join('/')
+function specOf(repo, spec) {
+  const abs = path.resolve(repo, spec)
+  if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--spec が読めない: ${abs}`)
+  const rel = toRel(repo, abs)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw fail(`--spec が repo の外にある: ${abs}`)
+  if (!specIds(read(abs)).length) throw fail(`--spec に仕様の ID（SP-<英大文字>-<数>）が無い: ${rel}`)
+  return rel
+}
+const specText = (L) => read(path.join(L.repo, L.spec))
+// 受け持つ基準の id。段の流れでは仕様の ID、mode の流れでは goal の基準・制約。
+const coversOf = (L) => (L.spec ? specIds(specText(L)) : coverIdsOf(L))
+function testDesignOf(stateArg) {
+  const td = readContract(stateArg, KIND.TEST_DESIGN)
+  if (!td) throw fail('テストの設計の契約（out/test/test-design.json）が無い（段の流れでは test の段が先に書く）')
+  return td
+}
+// 開いている指摘（ledger の openFindings）。台帳に写さず、読むたびに黒板から導く。
+function findingsOf(stateArg, L) {
+  const todo = L.stage ? readTodo(stateArg) : null
+  if (!todo) return []
+  return openFindings(todo, readFindings(stateArg), L.stage).map((f) => ({ key: f.key, layer: f.layer, severity: f.severity, claim: f.claim, path: f.path, quote: f.quote }))
+}
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
@@ -147,6 +187,10 @@ function cmdInit(o) {
   if (!['create', 'update'].includes(mode)) throw fail(`--mode は create か update: ${mode}`)
 
   const goal = loadGoalContract(stateArg)
+  const stage = stageOf(o)
+  const loomCall = loomCallOf(o)
+  const spec = o.spec === undefined ? null : specOf(repo, o.spec)
+  if (spec) testDesignOf(stateArg)
 
   const inputs = arr(o.input).map((p) => {
     const abs = path.resolve(p)
@@ -164,6 +208,8 @@ function cmdInit(o) {
     if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--baseline が読めない: ${abs}`)
     baseline = abs
   }
+  // 仕様は方式設計の入力でもある（読んだ証拠の引用を照らす）。
+  if (spec && !inputs.includes(path.join(repo, spec))) inputs.push(path.join(repo, spec))
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -172,7 +218,9 @@ function cmdInit(o) {
 
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, roles, config })
+    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, spec, roles, config })
+    if (stage) L.stage = stage
+    if (loomCall) L.loom_call = loomCall
     H.init(L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'design-cli.mjs')
@@ -213,6 +261,18 @@ function stageRows(L, d, inCallRows = 0) {
   return []
 }
 
+// 環境の失敗で止まった呼び出しの数え分を戻す（next と restart が同じ戻し方を使う）。
+function unblock(L) {
+  L.fail_streak = 0
+  const et = L.env_tries || { arch: 0, units: {} }
+  if (et.arch) L.arch_tries = Math.max(0, (L.arch_tries || 0) - et.arch)
+  for (const [uid, n] of Object.entries(et.units || {})) {
+    if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
+  }
+  L.env_tries = { arch: 0, units: {} }
+  L.stopped = null
+}
+
 // ---------------- next ----------------
 function cmdNext(o) {
   const stateArg = need(o, 'state')
@@ -221,16 +281,7 @@ function cmdNext(o) {
     const L = H.load(validate)
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が設計の初期化時から変わった（新しい stateDir でやり直す）')
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
-    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
-      L.fail_streak = 0
-      const et = L.env_tries || { arch: 0, units: {} }
-      if (et.arch) L.arch_tries = Math.max(0, (L.arch_tries || 0) - et.arch)
-      for (const [uid, n] of Object.entries(et.units || {})) {
-        if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
-      }
-      L.env_tries = { arch: 0, units: {} }
-      L.stopped = null
-    }
+    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') unblock(L)
     syncRenderedDocs(H, L)
     const d = decide(L)
     if (d.stop) {
@@ -415,6 +466,8 @@ function cmdQuery(o) {
         decisions: L.goal.decisions,
         answers: arr(L.answers).map((a) => ({ ...a, question: (arr(L.human).find((h) => h.id === a.target) || {}).text })),
         hints: H.hints(),
+        ...(L.stage ? { findings: findingsOf(stateArg, L) } : {}),
+        ...(L.spec ? { spec: path.join(L.repo, L.spec), test_design: testDesignOf(stateArg).files.map((f) => ({ id: f.id, path: f.path, role: f.role, criteria: f.criteria })) } : {}),
       }
       if (P.step === 'arch') {
         if (taskId !== 'arch') throw fail(`arch の段に知らない task: ${taskId}`)
@@ -423,9 +476,9 @@ function cmdQuery(o) {
           inputs: {
             ...base,
             input_paths: archInputsOf(L),
-            cover_ids: coverIdsOf(L),
+            cover_ids: coversOf(L),
             uncertainty_levels: uncertaintyLevels(),
-            repro_ids: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
+            repro_ids: L.spec ? [] : reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
             baseline: L.baseline,
             previous: L.arch ? path.join(docsDir, ARCH_KEY) : null,
             causes: L.arch ? arr(L.arch_causes) : [],
@@ -493,7 +546,9 @@ function cmdSubmit(o) {
       if (P.step === 'arch') {
         const ps = result === null
           ? [NO_RESULT]
-          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }) })
+          : submitArch(L, result, L.spec
+            ? { coverIds: coversOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), testPaths: testDesignOf(need(o, 'state')).files.map((f) => f.path) }
+            : { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }) })
         if (ps.length) {
           return reject(ps, () => {
             L.arch_tries = (L.arch_tries || 0) + 1
@@ -699,6 +754,66 @@ function cmdConfig(o) {
   })
 }
 
+// ---------------- restart / check（段の流れ） ----------------
+// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
+function dropPending(L) {
+  const P = L.pending
+  if (!P) return
+  closeWave(L)
+  const launched = P.launched || []
+  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
+  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
+  L.pending = null
+}
+
+// 子の止まりを外し、--loom-call を status に書き、方式設計から作り直す。作り直しの原因は --stage の開いている指摘で、役の query が読む。
+// rework と違ってやり直しの回数を数えない（段の流れの上限は loom の段の 2 周）。
+function cmdRestart(o) {
+  const stateArg = need(o, 'state')
+  const stage = stageOf(o)
+  const loomCall = loomCallOf(o)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (!L.spec) throw fail('restart は --spec で始めた台帳（段の流れ）だけが受ける（mode の流れは rework）')
+    if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が設計の初期化時から変わった（新しい stateDir でやり直す）')
+    testDesignOf(stateArg)
+    dropPending(L)
+    unblock(L)
+    L.need_arch = true
+    L.arch_tries = 0
+    L.arch_causes = []
+    L.stage = stage
+    L.loom_call = loomCall
+    L.cycle += 1
+    addEvent(L, { stage: 'restart', kind: 'restarted', text: `restart で方式設計から作り直す${loomCall ? `（${loomCall}）` : ''}` })
+    H.removeContract(DESIGN_FILE)
+    persist(H, L)
+    return { ok: true, cycle: L.cycle }
+  })
+}
+
+// 段に結んだ手がかりで、呼び出しの項の check（units）の記録を書く。呼び出しの項に無い id は ledger の前に拒む。
+function cmdCheck(o) {
+  const stateArg = need(o, 'state')
+  const call = loomCallOf({ 'loom-call': need(o, 'loom-call') })
+  const S = openLedger(import.meta.url, stateArg, { stage: need(o, 'stage') })
+  const todo = readTodo(stateArg)
+  if (!todo) throw fail('todo が無い（段の流れの外では check を流さない）')
+  const run = readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+  const item = run && run.calls.find((c) => c.id === call)
+  if (!item) throw fail(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
+  const L = ledgerOf(o).load(validate)
+  if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
+  const design = readContract(stateArg, KIND.DESIGN)
+  if (!design) throw fail('設計の契約（out/design/design.json）が無い')
+  const checks = { units: () => unitsFindings(design, testDesignOf(stateArg), specText(L)) }
+  if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は design の検査でない（${Object.keys(checks).join('・')}）`)
+  const findings = checks[item.check]()
+  S.writeFindings({ call, method: 'machine', findings })
+  return { ok: true, call, check: item.check, findings: findings.length }
+}
+
 function cmdHint(o) {
   return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')) }
 }
@@ -710,7 +825,7 @@ function cmdStatus(o) {
 
 const COMMANDS = {
   init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
-  rework: cmdRework, experiment: cmdExperiment, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+  rework: cmdRework, restart: cmdRestart, check: cmdCheck, experiment: cmdExperiment, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 
 export function main(argv) {

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, hashFiles, implKey, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
@@ -126,6 +126,10 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     e2e_tries: 0,
     // 数値の基準（#329）: 固定した測定（goal の fail を写す）、goal の版、基準側・変更後の実行と吟味。
     measure,
+    // 段の流れ（docs/design/loom-p2-stage-driver.md）: 記録を書く段と loom の呼び出しの id、TEST_DESIGN のファイルの { path, role }。
+    stage: null,
+    loom_call: null,
+    test_files: null,
     goal_version: null,
     numeric: { base: {}, after: {}, reviews: {} },
     repro_queue: [], // [{ id, claim, paths, evidence_level, claim_kind }]
@@ -170,6 +174,30 @@ export function syncDesignInfo(L, design) {
   L.all_owned = [...allOwned].sort()
 }
 
+// TEST_DESIGN（段の流れ）を台帳に写す。DESIGN が無ければ単位は空で、受け持つファイルは TEST_DESIGN の path だけ。
+// DESIGN があれば、受け持つファイルは DESIGN の paths と TEST_DESIGN の path（loom の手 4 の指紋と同じ集合にする）。
+export function syncTestDesign(L, testDesign) {
+  if (!testDesign) {
+    L.test_files = null
+    return
+  }
+  L.test_files = arr(testDesign.files).map((f) => ({ path: assertRepoRelative(L.repo, f.path), role: f.role }))
+  L.all_owned = [...new Set([...L.units.flatMap((u) => u.paths.map((p) => assertRepoRelative(L.repo, p))), ...L.test_files.map((f) => f.path)])].sort()
+}
+const testDesignOf = (L) => (L.test_files ? { files: L.test_files } : null)
+export const pinsOf = (L) => pinSets(L.units, testDesignOf(L))
+// 単位の固定のファイル。段の流れでは design が pins を書かず、TEST_DESIGN の role が持つ。
+export function unitPins(L, u) {
+  const tdPins = new Set(pinSets([], testDesignOf(L)).pins)
+  return [...new Set([...arr(u.pins), ...arr(u.tests).filter((f) => tdPins.has(f))])]
+}
+// 実装の指紋。設計の契約が無ければ（TEST_DESIGN だけの段も）null。
+export const currentImplKey = (L) => {
+  if (!L.design_version || !arr(L.all_owned).length) return null
+  const hs = hashFiles(L.all_owned.map((rel) => path.resolve(L.repo, rel)))
+  return implKey({ design_version: L.design_version, files: Object.fromEntries(L.all_owned.map((rel) => [rel, hs[path.resolve(L.repo, rel)]])) })
+}
+
 // ---------------- テストの検出力（#326。references/design.md「テストの検出力」） ----------------
 const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 // test の契約（out/test/status.json）のうち、完了したかと単位ごとの tests_hash だけを台帳に写す。
@@ -181,10 +209,12 @@ export function syncTests(L, testStatus) {
 // test の契約の全ての単位の tests_hash の和（path の順）。
 export const testsHashOf = (L) => (L.tests_now ? L.tests_now.units.flatMap((u) => u.tests_hash).sort(byPath) : [])
 // 切り替える集合 T（tests の和から、どれかの単位の test_uses にあるものを除く）を { unit, path, hash } で path の順に返す。
+// 段の流れで DESIGN もあるとき、test の契約の単位はファイルの id なので、変異と結ぶ単位は path を tests に持つ設計の単位にする。
 export function switchedTests(L) {
   const uses = new Set(arr(L.units).flatMap((u) => u.test_uses))
   if (!L.tests_now) return []
-  return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: u.id, path: x.path, hash: x.hash }))).sort(byPath)
+  const owner = L.test_files && L.units.length ? new Map(L.units.flatMap((u) => u.tests.map((p) => [p, u.id]))) : new Map()
+  return L.tests_now.units.flatMap((u) => u.tests_hash.filter((x) => !uses.has(x.path)).map((x) => ({ unit: owner.get(x.path) || u.id, path: x.path, hash: x.hash }))).sort(byPath)
 }
 // 落ちた理由の要る実装の前の結果: 読めて、0 以外で落ち、hash が今の test の契約と同じで、まだ判定の無いもの。固定のファイルは除く（#327）。
 export function reasonsTodo(L) {
@@ -229,11 +259,11 @@ export function addReproFindings(L, findings) {
 }
 
 const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
-  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinSets(L.units).pins))
+  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinsOf(L).pins))
 // 実装の後に固定のファイルを流す段（#327）。
 // 実装の後に流す、通ることが期待のファイル: 固定のファイル（#327）と再現のファイル（#328）。
-export const afterFilesOf = (units) => [...new Set([...pinSets(units).pins, ...reproSets(units).repros])].sort()
-const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L.units).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
+export const afterFilesOf = (L) => [...new Set([...pinsOf(L).pins, ...reproSets(L.units, testDesignOf(L)).repros])].sort()
+const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
 export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
@@ -452,7 +482,7 @@ function mutantProblems(L, mutants, readRepo) {
   const count = {}
   const withT = new Set(switchedTests(L).map((f) => f.unit))
   // 固定のファイルを T に持つ単位は変異が 1 件以上要る（#327）。所属は設計の契約で決める（pins は tests の部分集合で test_uses に無い）。
-  for (const id of arr(L.units).filter((u) => arr(u.pins).length).map((u) => u.id)) {
+  for (const id of arr(L.units).filter((u) => unitPins(L, u).length).map((u) => u.id)) {
     if (!mutants.some((m) => m.unit === id)) p.push(`単位 ${id} は固定のファイルを持つが、変異が 0 件（固定のファイルの強さを確かめる変異が 1 件以上要る）`)
   }
   mutants.forEach((m, i) => {
@@ -619,7 +649,7 @@ function powerUnseen(L) {
   const u = []
   if (!L.test) {
     if (!['repro', 'symptom', 'experiment'].includes(L.mode)) u.push({ what: 'test', why: 'テストの argv が無いので、テストの検出力を確かめていない' })
-    if (L.mode === 'full' && afterFilesOf(L.units).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない' })
+    if (L.mode === 'full' && afterFilesOf(L).length) u.push({ what: 'after', why: 'テストの argv が無いので、固定のテストと再現のテストを実装の後に流していない' })
     return u
   }
   if (beforePending(L)) u.push({ what: 'before', why: '実装の前の実行が未完了' })
@@ -683,6 +713,7 @@ export function statusOf(L) {
     unseen,
     mode: L.mode,
     impl_key: L.impl_key,
+    ...(L.loom_call ? { loom_call: L.loom_call } : {}),
     checks: L.checks_run
       ? { passed: L.checks_run.passed, key: L.checks_run.key, results: L.checks_run.results }
       : { passed: null, key: null, results: [] },
@@ -706,6 +737,38 @@ export function statusOf(L) {
       ? { key: L.after_run.key, readable: L.after_run.readable, baseline: L.after_run.baseline, results: L.after_run.results.map(({ end, ...r }) => r) }
       : null,
   }
+}
+
+// 機械検査の指摘（docs/design/loom-p2-stage-driver.md「機械検査の指摘」）。層はその検査を持つ生成物（before は test、full は impl）、重さは全て block。
+// 実装の前の環境の失敗と数値の判断不能は指摘にせず、verify の止まりと問いに任せる。
+const block = (layer, claim, p = null) => ({ layer, severity: 'block', claim, path: p, quote: '' })
+export function machineFindings(L) {
+  if (L.mode === 'before') {
+    const B = L.before_run
+    if (!B) return [block('test', '実装の前の結果を読めない: 実装の前の実行が無い（テストの argv が無いか、test の契約が complete でない）')]
+    if (!B.readable) return [block('test', `実装の前の結果を読めない: ${B.why}`)]
+    const pins = new Set(arr(B.pins))
+    return B.results.filter((r) => r.ok !== true).map((r) => (r.ok === null
+      ? block('test', `実装の前の結果を読めない: 終了コードが無い（${r.end}）: ${r.path}`, r.path)
+      : block('test', pins.has(r.path) ? `固定のファイルが実装の前に落ちた: ${r.path}（ログ: ${r.log}）` : `実装の前に通った: ${r.path}（ログ: ${r.log}）`, r.path)))
+  }
+  if (L.mode !== 'full') return []
+  const out = []
+  const now = (x) => !!x && x.key === L.impl_key
+  const A = L.after_run
+  if (now(A)) {
+    if (!A.readable) out.push(block('impl', `固定・再現のファイルの実装の後の結果を読めない: ${A.why}`))
+    for (const r of A.results.filter((x) => x.ok !== true)) out.push(block('impl', `固定・再現のファイルが実装の後に${r.ok === null ? `終了コードを持たなかった（${r.end}）` : '落ちた'}: ${r.path}（ログ: ${r.log}）`, r.path))
+  }
+  if (now(L.checks_run)) for (const r of L.checks_run.results.filter((x) => x.code !== 0)) out.push(block('impl', `${r.id} ${JSON.stringify(r.argv)} が exit ${r.code} で失敗した（ログ: ${r.log}）`))
+  for (const r of numericRows(L).filter((x) => x.phase === 'after' && numericFailed(x))) out.push(block('impl', `数値の基準 ${r.criterion} を満たさない（${r.threshold === 'failed' ? '失敗とする値に当たる' : '基準側より悪化した'}）`))
+  if (now(L.e2e_run) && L.e2e_run.outcome === 'failed') out.push(block('impl', `通しの実行が失敗した: ${L.e2e_run.summary}`))
+  const M = L.mutants_run
+  if (now(M)) {
+    if (!M.readable) out.push(block('impl', `変異の結果を読めない: ${M.why}`))
+    for (const r of M.results.filter((x) => x.verdict === 'survived')) out.push(block('impl', `変異が生き残った: ${r.unit}（${r.why}）`, r.path))
+  }
+  return out
 }
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)

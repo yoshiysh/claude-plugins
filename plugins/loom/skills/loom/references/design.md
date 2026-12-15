@@ -13,16 +13,17 @@
 - [テストの検出力（#326）](#テストの検出力326)
 - [mode plan（S12 の 4）](#mode-plans12-の-4)
 - [報告の形（#334）](#報告の形334)
+- [段の流れ（P2）](#段の流れp2)
 
 ## 責務の境界
 
 - `loom` は minimal router であり、成果物・設計書・テスト・実装を自分で書かず、Workflow source（`.js`）も持たない。
 - 静的に決まる処理（mode ごとの並び、検査の段と枠・観点 `AUDIT_FRAMES`、受理の判定、起動数の合計、周の上限、差し戻し計画の生成、判断ログの記録）は `scripts/loom-core.mjs` と `scripts/loom-cli.mjs` に置く。
-- 子スキルの結果を読む経路は `ledger` の契約ファイル（`readContract` / `listContracts`）だけに限り、`loom` 自身が書く契約ファイルは `out/loom/status.json` のみとする（INV-4）。子スキルへの入力は呼び出し引数と `loom` の置き場に書いた入力ファイル（`lenses-*.json`・`baseline-findings.json`・`retro-units.json`・`rework-*.json`）の絶対パスで渡す。
+- 子スキルの結果を読む経路は `ledger` の契約ファイル（`readContract` / `listContracts`）だけに限り、`loom` 自身が書く契約ファイルは mode の流れでは `out/loom/status.json`、段の流れでは `out/loom/run-<n>.json`（`LOOM_RUN`）と `out/loom/todo-<n>.json`（`LOOM_TODO`）だけとする（INV-4。[段の流れ（P2）](#段の流れp2)）。子スキルへの入力は呼び出し引数と `loom` の置き場に書いた入力ファイル（`lenses-*.json`・`baseline-findings.json`・`retro-units.json`・`rework-*.json`）の絶対パスで渡す。
 
 ## 受理の判定（`classifyFindings`）
 
-`audit` の `findings.confirmed` の各指摘は、`claim_kind`・`evidence_level` と `verify` の `repro` 結果から次の 4 類に分ける。
+`audit` の `findings.confirmed` の各指摘は、`claim_kind`・`evidence_level` と `verify` の `repro` 結果から次の 4 類に分ける。関数の正本は ledger の pure の `classifyFindings`（P2 で loom から移した。mode の流れ・段の流れ・audit の `record` が同じ 1 つを使い、`loom-core.mjs` は import して同じ名前で出す）で、この表は分け方の意味の正本。
 
 | `claim_kind` | 条件 | 分類 |
 |---|---|---|
@@ -44,6 +45,7 @@
 
 - `init`: `--state`, `--mode (create|update|review|plan)`, `--repo`, `--request`, `--goal`（以上必須）、`--target*`（`update`/`review` は必須、`create`・`plan` は任意）、`--decisions`, `--spec`, `--criteria`, `--constraints`, `--input*`, `--check*`, `--test`（#326。JSON 配列の argv を 1 つ。渡すと `stateDir` が repo の中なら拒む）, `--audit-phases`, `--no-exec`, `--max-cycles`, `--max-agents-total`, `--max-unit-rounds`, `--audit-max-cycles`, `--audit-max-agents-total`, `--issue-repo`（`plan` だけ。必須。[mode plan](#mode-plans12-の-4)）。
 - 進行・設定・照会: `next`, `mark-reworked`, `mark-repro`, `answer`, `dismiss`, `config`（`stop: "limit"` 後に上限を引き上げて再開する口）, `status`。
+- 段の流れ（[段の流れ（P2）](#段の流れp2)）: `expand --state --playbook --repo [--spec <file> ...] [--skip <段>=<理由> ...] [--check <argv の JSON> ...] [--test <argv の JSON>] [--measure <file>]`、`step --state`。1 つの stateDir では mode の流れか段の流れのどちらかだけを使う（`init` は `LOOM_RUN` があれば拒み、`expand` は mode の台帳があれば拒む）。
 
 ## 差し戻しと周の上限
 
@@ -450,3 +452,20 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **形式検査を足さない理由。** 遷移も停止の条件も増やさない純粋な射影なので TLA+ の模型の対象が無い。代わりに `tests/loom-report.test.mjs` が、停止の種類ごとの性質（欄の全てが埋まる・並び・experiment と rework を含めない・`asked` の全項が状態の閉集合に入る）と、ソースを読んだ網羅（cause の全て・human の id の接頭辞の全てに表の項がある）を示す。`decide` に手を入れたら、この判断を見直す。
 
 **#379 でも形式検査を足さない。** 子の問いの欄（推奨の 4 欄）を足すだけで、状態・遷移・停止の条件・戻し先は増えない（`needs_input` で止まる条件は変えない）。TLA+ の模型の対象が無いので、欄の整合（`adviceProblems`）・役の提出の照合（`roleAdvice`）・欠いた問いの拒否・報告への写しを、ledger の advice.test.mjs・各スキルのテスト・tests/loom-question-advice.test.mjs・tests/loom-report.test.mjs が示す。
+
+## 段の流れ（P2）
+
+正本は [loom の P2 の詳細設計](../../../../../docs/design/loom-p2-stage-driver.md)（手の表・3 つの規則・周の後・終わる返しの理由・開示）。mode の流れ（`init`・`next`）は P7 まで並んで残る。ここには実装の置き場と、詳細設計が決めていない所の決め方だけを書く。
+
+| 置き場 | 責務 |
+|---|---|
+| `scripts/playbook-data.mjs` | `STAGES`（手の表の data。部分ごとの `start` は子の始めのコマンドと引数の語、`sigs` は手 2・4 の照らすものの指紋の名前、`inputs` は `expand` に要る入力）と `PLAYBOOKS`。入れ子まで凍結する |
+| `scripts/stage-driver.mjs` | 純関数 `dataProblems`・`todoProblems`・`missingInputs`・`stageStep`。段の名前で分けず、違いは data から引く |
+| `scripts/loom-cli.mjs` の `expand`・`step` | 黒板を読んで `snap`（todo・記録・`LOOM_RUN`・goal・子の status・照らすものの指紋・層ごとの表記）を作り、核を呼び、todo → `LOOM_RUN` の順に書く |
+
+- **`step` の返り値。** `{ action: 'call', id, stage, round, hand, part, skill, command, args }` の `args` は、子の CLI にそのまま渡す引数の配列（先頭は `--state <stateDir>`）。`command` が `next` のときは、子がその呼び出しを始めた後（status の `loom_call` が `id`）なので、子の手順のとおり `next` を止まるまで回す。それ以外は `command` で始めてから子の `next` を回す。子が止まったら `step` に戻る。
+- **始めのコマンド。** 部分の `start.init` は、子の台帳が無いとき（子の status が無く、この run で前にそのスキルを呼んでいない）に使う。`audit` は phase によらず 1 つの台帳なので、どれかの phase の status があれば在るとする。
+- **層ごとの表記（`--layer-target`）。** 手 2 は各層の設計の形（`test` は `contract:TEST_DESIGN`、`design` は `attached:DESIGN:<名前>`、`spec` は `refs` の path、`goal` は `contract:GOAL`）。手 4 は生成物の形（`test` は `TEST_DESIGN` の path、`impl` は `IMPLEMENT_STATUS` の path）で、生成物の形を持たない層と、今の段が作る層には設計の形も渡す。これで詳細設計の手の表の 4 つの LLM の行になる。
+- **記録の path の照合。** 記録の層が、その LLM の部分に渡した層のときだけ、path が渡した表記に入るかを照らす（`bad_record`）。渡していない層（下流の層の指摘）は照らさない。
+- **外した段の記録。** 外した段と理由は todo の契約が持ち、`step` の `disclosures` が毎回出す。判断ログには書かない（`decide` は loom の台帳＝mode の流れの印を作り、loom の CLI は出来事の対を持たない `log` を使わない）。
+

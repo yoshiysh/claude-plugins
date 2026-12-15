@@ -4,13 +4,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, classifyFindings, goalVerified, lineOf, norm, openLedger, packUnitsTo,
+  pendingWorker, quoteProblem, readAttached, readContract, readTodo, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensRulesProblems, lensesFor,
-  locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
+  layersAt, locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, rulesOf, severitiesOf, sha, splitAssets, stageRules, startPhase, staticFacts,
   planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
@@ -22,10 +23,12 @@ const NO_RESULT = '結果のファイルが無いか JSON でない'
 const WORKFLOW_STEPS = new Set(['plan', 'unit_verify', FULL_REVIEW, 'file'])
 const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 
-const REPEAT = new Set(['target', 'context'])
+const REPEAT = new Set(['target', 'context', 'layer-target'])
+const STAGE_FLAGS = ['stage', 'loom-call', 'layer-target']
 const FLAGS = {
-  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link'],
-  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link'],
+  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', ...STAGE_FLAGS],
+  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', ...STAGE_FLAGS],
+  record: ['state', 'phase', 'stage', 'loom-call'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   'import-probe': ['state', 'bundle'],
@@ -151,16 +154,80 @@ function resolveFiles(list, repo) {
   return out
 }
 
-// 対象と参照のファイルを読み、snap へ書いて単位の配列を返す。
-function currentAssets(H, L) {
+// ---------------- 段の流れの引数（docs/design/loom-p2-stage-driver.md「3 つの規則」の 3・「audit の record」） ----------------
+const CALL_RE = /^c[1-9]\d*$/
+const loomCallOf = (o) => {
+  if (!CALL_RE.test(need(o, 'loom-call'))) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
+  return o['loom-call']
+}
+const stageIdOf = (o) => {
+  if (!STAGE_IDS.includes(need(o, 'stage'))) throw fail(`--stage が段の id（${STAGE_IDS.join('・')}）でない: ${o.stage}`)
+  return o.stage
+}
+// --stage・--loom-call・--layer-target は一緒に受ける。--target・--context とは一緒に受けない（全ての表記を解いたファイルを検査の対象にし、
+// 照らす先の欠陥も層つきで確かめた指摘にするため）。表記は 1 つの層にだけ属する（record が表記から層を導く）。
+function stageArgsOf(o) {
+  if (!STAGE_FLAGS.some((k) => o[k] !== undefined)) return null
+  if (o.target !== undefined || o.context !== undefined) throw fail('--layer-target は --target・--context と一緒に受けない（全ての対象を --layer-target で渡す）')
+  if (!o['layer-target']) throw fail('--stage・--loom-call は --layer-target と一緒に渡す')
+  const layerTargets = []
+  for (const raw of o['layer-target']) {
+    const m = /^([a-z]+)=(.+)$/.exec(raw)
+    if (!m || !LAYER_IDS.includes(m[1])) throw fail(`--layer-target は <層>=<表記>（層は ${LAYER_IDS.join('・')}）: ${raw}`)
+    const other = layerTargets.find((t) => t.ref === m[2])
+    if (other && other.layer !== m[1]) throw fail(`表記 ${m[2]} が 2 つの層（${other.layer}・${m[1]}）にある`)
+    if (!other) layerTargets.push({ layer: m[1], ref: m[2] })
+  }
+  return { stage: stageIdOf(o), loomCall: loomCallOf(o), layerTargets }
+}
+// 段の流れの repo は今の run の LOOM_RUN.repo（表記の repo からの相対 path を解く空間。driver は --repo を渡さない）。
+function runRepo(stateArg, given) {
+  const todo = readTodo(stateArg)
+  const run = todo && readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+  if (!run) throw fail('段の流れ（--layer-target）は今の run の LOOM_RUN が要る（repo を LOOM_RUN.repo から取る）')
+  if (given !== undefined && path.resolve(given) !== path.resolve(run.repo)) throw fail(`--repo ${given} が LOOM_RUN.repo ${run.repo} と違う`)
+  return path.resolve(run.repo)
+}
+// 表記を解いた本文（同 3 の表）。repo からの相対 path は repo のファイル、attached:DESIGN:<名前> は設計の添付、contract:<種類> は契約のファイルそのもの。
+function targetText(stateArg, repo, ref) {
+  const m = /^(attached|contract):(.*)$/.exec(ref)
+  if (!m) {
+    const abs = path.resolve(repo, ref)
+    const rel = path.relative(repo, abs)
+    if (path.isAbsolute(ref) || !rel || rel.startsWith('..')) throw fail(`表記 ${ref} が repo の中の相対 path でない`)
+    if (!existsSync(abs)) throw fail(`表記 ${ref} のファイルが無い`)
+    return read(abs)
+  }
+  if (m[1] === 'attached') {
+    const a = /^DESIGN:(.+)$/.exec(m[2])
+    if (!a) throw fail(`表記 ${ref} は attached:DESIGN:<名前> の形でない`)
+    return readAttached(stateArg, KIND.DESIGN, a[1]).text
+  }
+  let data
+  switch (m[2]) {
+    case 'TEST_DESIGN': data = readContract(stateArg, KIND.TEST_DESIGN); break
+    case 'GOAL': data = readContract(stateArg, KIND.GOAL); break
+    default: throw fail(`表記 ${ref} の契約の種類は TEST_DESIGN・GOAL のどれか`)
+  }
+  if (!data) throw fail(`表記 ${ref} の契約が無い`)
+  return `${JSON.stringify(data, null, 2)}\n`
+}
+
+// 対象と参照のファイルを読み、snap へ書いて単位の配列を返す。段の流れでは、対象は表記で、単位の path は表記そのもの。
+function currentAssets(H, L, stateArg) {
   const max = lineOf(L.roles, READER_ROLES)
   const units = []
   const missing = []
   const loadSet = (paths, context) => {
     for (const abs of paths) {
-      if (!existsSync(abs)) { missing.push(abs); continue }
-      const text = read(abs)
-      const rel = path.relative(L.repo, abs) || path.basename(abs)
+      let text
+      if (L.layer_targets) {
+        try { text = targetText(stateArg, L.repo, abs) } catch (e) { if (!(e instanceof LedgerError)) throw e; missing.push(`${abs}（${e.message}）`); continue }
+      } else {
+        if (!existsSync(abs)) { missing.push(abs); continue }
+        text = read(abs)
+      }
+      const rel = L.layer_targets ? abs : path.relative(L.repo, abs) || path.basename(abs)
       const snapFile = H.writeSnap(text)
       for (const u of splitAssets(rel, text, max)) {
         units.push({ ...u, file: snapFile, bytes: Buffer.byteLength(u.text, 'utf8'), context })
@@ -176,24 +243,27 @@ function currentAssets(H, L) {
 function cmdInit(o) {
   const stateArg = need(o, 'state')
   const goalContract = loadGoalContract(stateArg)
-  const repo = path.resolve(o.repo ?? process.cwd())
+  const sa = stageArgsOf(o)
+  const repo = sa ? runRepo(stateArg, o.repo) : path.resolve(o.repo ?? process.cwd())
   if (!existsSync(repo)) throw fail(`--repo が存在しない: ${repo}`, { stop: 'blocked', cause: 'input', missing: [repo] })
-  if (!o.target || !o.target.length) throw fail('--target が 1 つ以上要る')
-  const targets = resolveFiles(o.target, repo)
-  const contexts = resolveFiles(o.context, repo)
+  if (!sa && (!o.target || !o.target.length)) throw fail('--target が 1 つ以上要る')
+  const targets = sa ? sa.layerTargets.map((t) => t.ref) : resolveFiles(o.target, repo)
+  const contexts = sa ? [] : resolveFiles(o.context, repo)
   const phase = checkPhaseLabel(o.phase)
   const link = checkLinkRe(o.link)
   const { lenses, rules } = lensesOf(o.lenses)
+  if (sa && rules) throw fail('段の流れ（--layer-target）は --lenses の rules を受けない（層と重さは段の語彙で返す）')
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
   const config = {
     max_cycles: o['max-cycles'] !== undefined ? posInt(o['max-cycles'], 'max-cycles') : DEFAULT_CONFIG.max_cycles,
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link })
+  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, ...(sa ? { layerTargets: sa.layerTargets, stage: sa.stage, loomCall: sa.loomCall } : {}) })
   const H = ledgerOf(o)
   H.withLock(() => {
-    const { units } = currentAssets(H, L)
+    const { units, missing } = currentAssets(H, L, stateArg)
+    if (missing.length) throw fail('対象の表記を解けない', { stop: 'blocked', cause: 'input', missing })
     refresh(L, units)
     L.static = staticFacts(L, (a) => snapText(H, a))
     syncFullReview(L)
@@ -211,30 +281,37 @@ function cmdReframe(o) {
   const goalContract = loadGoalContract(stateArg)
   const phase = checkPhaseLabel(need(o, 'phase'))
   const link = checkLinkRe(o.link)
-  if (!o.target || !o.target.length) throw fail('--target が 1 つ以上要る')
+  const sa = stageArgsOf(o)
+  if (!sa && (!o.target || !o.target.length)) throw fail('--target が 1 つ以上要る')
   const bundle = o.lenses !== undefined ? lensesOf(o.lenses) : undefined
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
-    const repo = path.resolve(o.repo ?? L.repo)
+    const repo = sa ? runRepo(stateArg, o.repo) : path.resolve(o.repo ?? L.repo)
     if (!existsSync(repo)) throw fail(`--repo が存在しない: ${repo}`, { stop: 'blocked', cause: 'input', missing: [repo] })
-    const targets = resolveFiles(o.target, repo)
-    const contexts = resolveFiles(o.context, repo)
+    const targets = sa ? sa.layerTargets.map((t) => t.ref) : resolveFiles(o.target, repo)
+    const contexts = sa ? [] : resolveFiles(o.context, repo)
     // --lenses を省けば観点も規則も保つ。
     const nextUserLenses = bundle ? bundle.lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
     const nextRules = bundle ? bundle.rules : L.lens_rules
-    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link })
-    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: nextRules, link })
+    if (sa && nextRules) throw fail('段の流れ（--layer-target）は --lenses の rules を受けない（層と重さは段の語彙で返す）')
+    const nextLayerTargets = sa ? sa.layerTargets : null
+    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: rulesOf(L), link: L.link })
+    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: stageRules(nextLayerTargets) || nextRules, link })
     const kept = L.phase === phase && prevSig === nextSig
     if (kept) {
       L.repo = repo
       L.targets = targets
       L.contexts = contexts
+      L.layer_targets = nextLayerTargets
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
     } else {
-      startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link })
+      startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link, layerTargets: nextLayerTargets })
     }
-    const { units } = currentAssets(H, L)
+    L.stage = sa ? sa.stage : null
+    L.loom_call = sa ? sa.loomCall : null
+    const { units, missing } = currentAssets(H, L, stateArg)
+    if (sa && missing.length) throw fail('対象の表記を解けない', { stop: 'blocked', cause: 'input', missing })
     refresh(L, units)
     L.static = staticFacts(L, (a) => snapText(H, a))
     syncFullReview(L)
@@ -304,7 +381,7 @@ function cmdNext(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (loadGoalContract(stateArg).version !== L.goal.version) throw fail('目標の版が監査の初期化時から変わった（先に reframe を実行する）')
-    const { units, missing } = currentAssets(H, L)
+    const { units, missing } = currentAssets(H, L, stateArg)
     if (missing.length) return stopWith(H, L, { stop: 'blocked', cause: 'input', reasons: ['対象または参照のファイルが読めない'], extra: { missing } })
     refresh(L, units)
     L.static = staticFacts(L, (a) => snapText(H, a))
@@ -636,7 +713,9 @@ function fullReviewProblems(L, rep, H) {
   C.arr(rep.findings).forEach((f, i) => {
     const w = `findings[${i}]`
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
-    p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true, layers: usableLayers(L) }))
+    const first = C.arr(f.locations)[0]
+    const at = first && L.assets[first.unit] ? layersAt(L, L.assets[first.unit].path) : null
+    p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true, layers: at || usableLayers(L), severities: severitiesOf(L) }))
     p.push(...locationProblems(f.locations, w, allowed, textOf))
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
@@ -688,7 +767,7 @@ function cmdSubmit(o) {
       if (P.step === 'file') {
         const a = L.assets[taskId]
         const text = snapText(H, a)
-        const ps = checkFileResult(result, { unitText: text, lenses: lensesFor(L), obligationIds: obligations(L).map((x) => x.id), layers: usableLayers(L) })
+        const ps = checkFileResult(result, { unitText: text, lenses: lensesFor(L), obligationIds: obligations(L).map((x) => x.id), layers: layersAt(L, a.path) || usableLayers(L), severities: severitiesOf(L) })
         if (ps.length) {
           return reject(ps, () => {
             a.attempts = (a.attempts || 0) + 1
@@ -901,8 +980,47 @@ function cmdStatus(o) {
   return statusOf(L)
 }
 
+// ---------------- record（docs/design/loom-p2-stage-driver.md「audit の record」） ----------------
+// 再現の結果は、記録の呼び出しと同じ（段・入り・周・手）の再現の呼び出しで流した verify の status だけから取る。
+// 再現の部分を持たない手では渡さないので、振る舞いの指摘は根拠の段 4 以上のときだけ required に入る。
+function reproStatusFor(stateArg, call) {
+  const todo = readTodo(stateArg)
+  const run = todo && readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+  const calls = run ? run.calls : []
+  const c = calls.find((x) => x.id === call)
+  if (!c) throw fail(`呼び出し ${call} が今の run の LOOM_RUN.calls に無い`)
+  const vs = readContract(stateArg, KIND.VERIFY_STATUS)
+  const r = vs && vs.loom_call ? calls.find((x) => x.id === vs.loom_call) : null
+  const same = r && r.part === 'repro' && ['stage', 'entry', 'round', 'hand'].every((k) => r[k] === c[k])
+  return same ? vs : null
+}
+// 層は指摘の path（表記）が属する層、重さは FINDING_SEVERITIES の綴り（小文字）にそろえる。
+function recordFinding(L, f) {
+  const p = C.arr(f.paths)[0]
+  const at = p ? layersAt(L, p) : []
+  if (at.length !== 1) throw fail(`指摘 ${f.id} の path ${p} が --layer-target の表記に無い`)
+  const severity = String(f.severity || '').toLowerCase()
+  if (!FINDING_SEVERITIES.includes(severity)) throw fail(`指摘 ${f.id} の重さ ${f.severity} が ${FINDING_SEVERITIES.join('・')} のどれでもない`)
+  return { layer: at[0], severity, claim: f.claim, path: p, quote: f.quote }
+}
+function cmdRecord(o) {
+  const stateArg = need(o, 'state')
+  const phase = checkPhaseLabel(need(o, 'phase'))
+  const stage = stageIdOf(o)
+  const call = loomCallOf(o)
+  const L = ledgerOf(o).load(validate)
+  if (!L.layer_targets) throw fail('段の流れの台帳でない（--layer-target で init・reframe してから record を流す）')
+  if (L.phase !== phase) throw fail(`台帳の phase が ${L.phase} で、--phase ${phase} の対象の表記を持たない`)
+  const st = readContract(stateArg, KIND.AUDIT_STATUS, { file: `status-${phase}.json` })
+  if (!st || !st.stopped || st.stopped.stop !== 'complete') throw fail(`out/audit/status-${phase}.json が無いか complete でない（検査を終えてから record を流す）`)
+  const findings = classifyFindings(st, reproStatusFor(stateArg, call)).required.map((f) => recordFinding(L, f))
+  openLedger(import.meta.url, stateArg, { stage }).writeFindings({ call, method: 'llm', findings })
+  return { ok: true, phase, stage, call, findings: findings.length }
+}
+
 const COMMANDS = {
   init: cmdInit,
+  record: cmdRecord,
   reframe: cmdReframe,
   next: cmdNext,
   ingest: cmdIngest,

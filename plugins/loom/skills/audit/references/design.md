@@ -14,6 +14,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [根拠の 5 段階と主張の種類](#根拠の-5-段階と主張の種類)
 - [回答・設定・ヒント](#回答設定ヒント)
 - [原則の索引と観点の種（#333）](#原則の索引と観点の種333)
+- [段の流れ（P2）](#段の流れp2)
 - [契約ファイルと ledger の変更](#契約ファイルと-ledger-の変更)
 - [移設元から除くもの](#移設元から除くもの)
 - [テストと完了の条件](#テストと完了の条件)
@@ -42,6 +43,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 `openLedger(import.meta.url, stateDir)` の手がかりで `<stateDir>/audit/ledger.json` を読み書きする。共通の枠（api.md「台帳の共通の枠」）に次の固有の欄を足し、`load(validate)` の `validate` が形を照らす。
 
 - `repo`・`targets`・`contexts`・`link`・`seeds`
+- `layer_targets`（`[{ layer, ref }] | null`）・`stage`・`loom_call`（段の流れだけ。[段の流れ（P2）](#段の流れp2)）
 - `phase`（`string | null`。`--phase` のラベル。値で分岐しない）・`phase_start`（`{ cycle, agents, events, reframes }`）・`phase_records`（`[{ phase, confirmed, unverifiable, groups, events }]`）・`round_start`
 - `goal`: `{ version, text, items, criteria, constraints, decisions }`（`out/goal/goal.json` から取り込んだ写し。`checked_by`・`checked`・`problems` は持たない）
 - `user_lenses`・`lenses`（標準観点 `S1` + 利用者の観点 + 計画の観点。振り返り観点 `R1〜R4` は持たない）
@@ -60,14 +62,15 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 | コマンド | 引数 | 責務 |
 |---|---|---|
-| `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
-| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
+| `init` | `--state`・`--target`（複数可・必須。段の流れでは代わりに `--layer-target`・`--stage`・`--loom-call`）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
+| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須。段の流れでは `init` と同じく代わりの 3 つ）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
 | `next` | `--state` | `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。開いた呼び出しがあれば同じ `args` を返す。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | `H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
 | `claim` | `--state`・`--call`・`--worker`・`--wave`・`--model`・`--effort`・`--stage` | `H.claim` で担当を渡す。担当が尽きたら次波（`next_wave`）または `halt`（`stop`/`time`/`limit`/`rows`）を返す |
 | `query` | `--state`・`--call`・`--worker`・`--task` | `H.query` で担当の入力を返す（`file` は拒否、`full_review` は目標と範囲と、あれば束の規則 `rules`、`plan`/`unit_verify` はそれぞれの入力） |
 | `principle` | `--state`・`--call`・`--worker`・`--name` | 計画の段の worker に、原則 `<name>` の本文を返し、読んだ記録を今の波の worker ごとに台帳へ残す。呼び出し・worker・段（`plan` だけ）・名前の型と実在を拒む（[原則の索引と観点の種（#333）](#原則の索引と観点の種333)） |
+| `record` | `--state`・`--phase`・`--stage`・`--loom-call`（全て必須） | 段の流れだけ。その phase の `complete` の status を ledger の `classifyFindings` で分け、`required` だけを指摘の記録に書く（[段の流れ（P2）](#段の流れp2)） |
 | `submit` | `--state`・`--call`・`--worker`・`--task`（`submit_cmd` の末尾に役が足す） | `H.submit` で担当の結果を照合して台帳へ取り込む（`plan`・`unit_verify`・`full_review`・`file`） |
 | `answer` | `--state`・`--id`・`--text` | 計画の質問・`P<n>`（計画欠陥 / `target_gaps`）・上の層の指摘/群・検証不能・`attempts:<key>` への回答を受け、判断ログに 1 行書く。目標自体の修正（`goal`/`criteria`/`constraints`/`decisions`/`spec`）は受けない（`loom:goal` の責務） |
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
@@ -206,6 +209,22 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - `changed` が本当に判断を変えたかは機械で確かめられない（形と非空だけ）。
 - 利用者の観点（`--lenses`）は `seeds` を持てない（計画役の観点だけ）。
 - 原則の本文の変更は `frame_sig` に入らず、読みの持ち越しを妨げない。
+
+## 段の流れ（P2）
+
+全体の決定は docs/design/loom-p2-stage-driver.md（「3 つの規則」の 3・「verify と audit の CLI に足す引数」・「audit の record」）。ここは audit の変更だけを書く。mode の流れ（`--target`・`--context`）は P7 まで残り、引数を渡さなければ今のまま動く。
+
+- **引数。** `init`・`reframe` は `--stage <段>`・`--loom-call <id>`・`--layer-target <層>=<表記>`（繰り返し）を一緒に受ける。`--target`・`--context` と、`--lenses` の `rules` とは一緒に受けない（拒む）。層は `LAYER_IDS`、1 つの表記は 1 つの層にだけ置ける（記録の層を表記から導くため）。台帳は phase によらず 1 つで、無ければ `init`、あれば `reframe` を呼ぶのは呼ぶ側（loom の driver）。
+- **表記と対象。** 全ての表記を解いた本文を検査の対象にし（参照の単位は無い）、単位の `path` は表記そのものにする。引用は今の ingest と同じ所で、表記を解いた本文の写しに `quoteProblem` で照らすので、確定の指摘の `paths` は受けた表記のまま返る。`next` のたびに解き直し、解けなければ `blocked`（`input`）、`init`・`reframe` では拒む。
+
+  | 表記 | 解き方 |
+  |---|---|
+  | repo からの相対 path | 今の run の `LOOM_RUN.repo` の中のファイル（外を指せば拒む。`--repo` は渡さなくてよく、渡すなら同じ値でなければ拒む） |
+  | `attached:DESIGN:<名前>` | `readAttached(stateDir, KIND.DESIGN, 名前)` の本文 |
+  | `contract:TEST_DESIGN`・`contract:GOAL` | `readContract` の値を `JSON.stringify(値, null, 2)` にした本文 |
+
+- **層と重さ。** 役には `rules`（`layers` は受けた層、`text` は層と表記の対応と重さの意味）と `severities`（`FINDING_SEVERITIES`）を渡し、`layer` と `severity` をこの閉集合で返させる。ファイルの段と全文レビューは、指摘の `layer` が引用を取った単位（全文レビューは最初の location）の表記の層でなければ拒む。status の旧い 5 層の `layer` は null にし、重さは今の欄 `severity` に持つ。
+- **`record`。** その phase の status が `complete` のときだけ書く。記録の項は確定の指摘 1 つにつき `{ layer: paths[0] の表記の層, severity: severity を小文字にした値（FINDING_SEVERITIES のどれか）, claim, path: paths[0], quote }`。再現の結果は、verify の status の `loom_call` が、記録の呼び出しと同じ（段・入り・周・手）の再現の呼び出し（`LOOM_RUN.calls` の `part: 'repro'`）のときだけ渡し、それ以外は渡さない（再現の部分を持たない手では、振る舞いの指摘は根拠の段 4 以上のときだけ `required` に入る）。記録は段に結んだ手がかりの `writeFindings({ call, method: 'llm', findings })` で書き、指摘が 0 件でも書く。
 
 ## 契約ファイルと ledger の変更
 

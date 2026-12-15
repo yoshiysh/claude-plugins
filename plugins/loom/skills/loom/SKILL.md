@@ -102,6 +102,16 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
    - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は「報告」の形で報告して終える。
    - `stop: "complete"` / `"blocked"`: 「報告」の形で報告して終える。`plan` の `complete` は返された `issues`（親と phase の Issue の番号）と `issue_repo` も報告する。`halted_skill` が issue の `blocked`（`gh_failed` など）なら、利用者が原因を直した後に issue の CLI の `next` を流して止まりを解き、`CLI next` に戻って続けられる。
 
+## 段の流れ（playbook。mode の流れと並ぶ移行の間）
+
+依頼で playbook（`create`・`fix`・`review`）が名指しされたときだけ使う。1 つの `stateDir` では mode の流れ（`init`・`next`）と混ぜない。形と規則は [references/design.md](references/design.md#段の流れp2)。
+
+1. goal を照合済みにした `stateDir` で、`CLI expand --state <stateDir> --playbook <id> --repo <repo> [--spec <file> ...] [--skip <段>=<理由> ...] [--check '<argv の JSON>' ...] [--test '<argv の JSON>'] [--measure <file>]` を流す。外す段と理由は goal に照らして司令塔が決める。終了コード 2 の `problems`（`T1`〜`T3`）は直してから流し直す。
+2. `CLI step --state <stateDir>` を流し、`stop` が返るまで繰り返す。
+   - `action: "call"`: 返された `skill` の本文を `body` で出し、その CLI に `command` と `args` をそのまま渡して始め、子の手順のとおり `next` を子が止まるまで回してから `step` に戻る。
+   - `stop: "needs_input"`: `halted_skill` の CLI へ利用者の回答（`answer` / `dismiss`）を流してから `step` に戻る（同じ呼び出しが続く）。
+   - `stop: "return"`・`"complete"`: `kind`・`reason`・`findings`・`disclosures` を報告して終える。続けるなら、同じ `stateDir` で `expand` を流し直して新しい run を始めるか、goal を直して新しい `stateDir` で始める。
+
 ## 報告
 
 `next` が停止を返すとき、出力と `out/loom/status.json` の `report`（`CLI status` も同じ）が報告の骨組みで、停止の種類（`complete`・`needs_input`・`blocked`・`limit`）によらず同じ形になる。利用者へは次の順で、`report` を書き換えずに伝える。形の正本は [references/design.md](references/design.md#報告の形334)。

@@ -4,7 +4,8 @@ export const meta = {
   whenToUse: 'test から呼ぶ。直接は起動しない',
   requirements: ['fresh-thread', 'workspace-write'],
   phases: [
-    { title: 'tests', detail: 'テストの担当が、文脈に収まる分の code の単位のテストを実装より先に書く' },
+    { title: 'plan', detail: 'テストの設計の担当が、仕様と受け入れ基準から、テストのファイルとケースを決める' },
+    { title: 'tests', detail: 'テストの担当が、文脈に収まる分の単位のテストを実装より先に書く' },
   ],
   limits: { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeoutMs: 3600000, maxOutputBytes: 4000000 },
 }
@@ -73,6 +74,36 @@ const WRITE_SCHEMA = {
   },
   required: ['unit_id', 'written', 'notes', 'unresolved'],
 }
+// テストの設計の担当の結果。files は TEST_DESIGN の files の形（CLI が version・spec・goal_version を足して契約にする）。
+const PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    files: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          path: { type: 'string' },
+          role: { enum: ['case', 'pin', 'repro'] },
+          criteria: { type: 'array', items: { type: 'string' } },
+          cases: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { id: { type: 'string' }, covers: { type: 'array', items: { type: 'string' } }, condition: { type: 'string' }, expect: { type: 'string' } },
+              required: ['id', 'covers', 'condition', 'expect'],
+            },
+          },
+        },
+        required: ['id', 'path', 'role', 'criteria', 'cases'],
+      },
+    },
+    notes: { type: 'string' },
+    unresolved: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['files', 'notes', 'unresolved'],
+}
 function shapeProblems(v, s, at = '結果') {
   if (!s) return []
   if (s.enum && !s.enum.includes(v)) return [`${at} が ${s.enum.join('・')} のどれでもない: ${JSON.stringify(v)}`]
@@ -105,8 +136,18 @@ const COMMON = `
 `
 
 const GUIDES = {
+  plan: `## あなたの役: テストの設計の担当（test_designer、1 人）
+query の inputs の spec（仕様のファイル）と criteria（goal の受け入れ基準）から、テストのファイルと、各ファイルに置くケースを決めて返す。テストのファイルは書かない（別の担当が後で書く）。期待は仕様と基準から決め、実装を見て合わせない。
+- 仕様の SP の ID（inputs.spec_ids）の全てを、どれかのケースの covers に入れる。covers には仕様に在る ID だけを書く。
+- ケースの condition と expect は、単位の公開の入口に与える具体的な入力と、利用者が観測できるもの（返り値・誤りの種類・読み返せる状態・外への効果）にする。内部の関数や呼び出しの順は確かめない。
+- ファイルの id は TF<数>、ケースの id は <ファイルの id>C<数> にし、どちらも重ねない。path は repo からの相対で、ファイルどうしで重ねず、テストでないファイルを指さない。
+- role は、ケースを置くファイルは case、振る舞い不変の基準（criteria の kind が invariant）を固定するファイルは pin、再現の基準（kind が repro）の症状を再現するファイルは repro にする。invariant と repro の基準ごとに、その基準の id を criteria に持つ、その role のファイルを置く。
+- criteria には、そのファイルが確かめる基準の id（inputs.criteria の id）を書く。
+- inputs.findings は前のテストの設計に出た指摘で、作り直しの原因。全てを読んで直す。inputs.previous は前のテストの設計で、指摘の無い所は保つ。
+- 決められないことは unresolved に返す。推測で埋めない。`,
   tests: `## あなたの役: テストの担当（test_writer、担当ごとに単位 1 つ）
-query の inputs の design（単位の設計の写し）のケースを全て、実装より先にテストとして書く。期待値は設計と基準から決め、実装を見て合わせない。他の単位のテストや補助ファイルに頼るときは inputs.unit.test_uses で参照する。
+query の inputs の unit.cases（テストの設計の流れ）か、design（単位の設計の写し）のケースを全て、実装より先にテストとして書く。期待値は設計と基準から決め、実装を見て合わせない。他の単位のテストや補助ファイルに頼るときは inputs.unit.test_uses で参照する。
+- inputs.unit.cases があれば、各テストの名前か本文に、そのケースの covers の SP の ID を書く。テストと仕様の対応を、検査が ID で照らすため。
 - 単位の公開の入口に具体的な入力を与え、利用者が観測できるもの（返り値・誤りの種類・読み返せる状態・外への効果）を確かめる。内部の関数や呼び出しの順・途中のデータは確かめない。振る舞いを壊す編集で落ち、内部だけを変える編集では通るテストにするため。
 - 固定のファイル（inputs.unit.pins）以外の書いたテストは、実装の前に落ち、実装の後に振る舞いを壊す変異で落ちることを、verify が固定した argv で確かめる。何も確かめないテストは差し戻される。
 - inputs.unit.pins のファイルには、inputs.invariants の基準の本文が言う範囲の、今の実装の振る舞いを固定するテストを書く。期待値は今の実装を読んで、今の実装が返すものにする（設計のケースから決めない）。単位の公開の入口に具体的な入力を与え、利用者が観測できるものを確かめる規則はそのまま当てる。
@@ -117,6 +158,8 @@ query の inputs の design（単位の設計の写し）のケースを全て�
 - 書いた path を written に、果たせなかったことを unresolved に返す。written にはその担当の inputs.paths だけを書く。`,
 }
 
+const SCHEMAS = { plan: PLAN_SCHEMA, tests: WRITE_SCHEMA }
+
 const promptFor = (w, waveId) => `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}、波 ${waveId}）
 ### 担当を取る命令（この行をそのまま Bash で流す。出力は JSON）
@@ -124,7 +167,7 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 ### 手順
 1. 取る命令を流す。出力が done: true なら手順を終えて返り値を返す。終了状態 3（lock 待ち切れ）なら同じ命令を流し直す。
 2. 出力の tasks の担当ごとに、query（claim と同じ --state・--call・--worker に --task <担当の id> を足す）で入力を引く。
-3. 受け持ちのテストファイルを書き、結果の JSON を task の result_path に Write ツールで書いて submit_cmd の末尾に --task <担当の id> を足して Bash で流す。
+3. 役の手引きの仕事をし（tests の段は受け持ちのテストファイルを書く）、結果の JSON を task の result_path に Write ツールで書いて submit_cmd の末尾に --task <担当の id> を足して Bash で流す。
 4. ok が false で dropped が false なら、problems を読んで直して出し直す。
 5. 1 に戻る。claim が done を返すまで繰り返す。
 ### 返り値
@@ -133,7 +176,7 @@ node ${sq(A.cli)} claim --state ${sq(A.state)} --call ${sq(A.callId)} --worker $
 - 出力の halt が true なら、halt に true を入れる。
 ${GUIDES[w.stage]}
 ### 結果の形（JSON Schema）
-${JSON.stringify(WRITE_SCHEMA)}`
+${JSON.stringify(SCHEMAS[w.stage])}`
 
 const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k]) && Object.hasOwn(GUIDES, w.stage)) && new Set(rows.map((w) => w.id)).size === rows.length
 

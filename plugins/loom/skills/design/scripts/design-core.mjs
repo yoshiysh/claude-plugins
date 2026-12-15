@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, specIds, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -53,7 +53,8 @@ export function designHash(u, L) {
   })).slice(0, 16)
 }
 
-export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, roles, config = {} }) {
+// spec は段の流れ（--spec）の仕様の repo からの相対 path。spec があれば covers は仕様の ID で、ケース・pins・repros はテストの設計が持つ。
+export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, spec = null, roles, config = {} }) {
   return {
     version: 1,
     rev: 0,
@@ -68,6 +69,7 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
     stopped: null,
     mode,
     repo,
+    spec,
     goal: {
       version: goal.version,
       text: goal.text,
@@ -197,10 +199,12 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
-export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [] }) {
+// testPaths はテストの設計の流れの TEST_DESIGN の path（mode の流れでは null）。
+export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [], testPaths = null }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
   if (sp.length) return sp
   const p = C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY] })
+  if (testPaths) p.push(...testDesignProblems(rep.units, testPaths))
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
@@ -274,13 +278,26 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   return []
 }
 
+// テストの設計の流れ: テストのファイルは TEST_DESIGN が決め、固定と再現のファイルは role が持つ。単位はその path を受け持つだけ。
+function testDesignProblems(units, testPaths) {
+  const p = []
+  const td = new Set(testPaths)
+  const code = units.filter((u) => u.kind === 'code')
+  for (const u of units) {
+    for (const k of ['pins', 'repros']) if (arr(u[k]).length) p.push(`${u.id}: ${k} を書かない（テストの設計の role が持つ）`)
+  }
+  for (const u of code) for (const f of arr(u.tests)) if (!td.has(f)) p.push(`${u.id}: tests の ${f} がテストの設計（TEST_DESIGN）の path に無い`)
+  for (const f of td) if (!code.some((u) => arr(u.tests).includes(f))) p.push(`テストの設計の ${f} をどの code の単位の tests も受け持たない`)
+  return p
+}
+
 export function submitSpec(L, unitId, rep, { readable, readText }) {
   const u = L.units[unitId]
   if (!u) return [`存在しない単位: ${unitId}`]
   if (!u.need_design) return [`単位 ${unitId} は設計済み`]
   const sp = C.shapeProblems(rep, C.SPEC_SCHEMA)
   if (sp.length) return sp
-  const p = C.checkSpec(rep, u, { rowIds: rowIdsOf(L, u.id), readable })
+  const p = C.checkSpec(rep, u, { rowIds: rowIdsOf(L, u.id), readable, cases: !L.spec })
   if (p.length) return p
   for (const pr of rep.premises) {
     const t = readText(pr.path)
@@ -450,7 +467,25 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen,
+    ...(L.loom_call ? { loom_call: L.loom_call } : {}),
   }
+}
+
+// ---------------- 機械検査 units（docs/design/loom-p2-stage-driver.md「機械検査の指摘」） ----------------
+// 指摘は層 design・重さ block（その検査を持つ生成物の層）。path は方式設計の添付の表記。
+export function unitsFindings(design, td, specText) {
+  const where = `attached:DESIGN:${design.arch_file}`
+  const f = (claim) => ({ layer: 'design', severity: 'block', claim, path: where, quote: '' })
+  const out = []
+  const units = arr(design.units)
+  const covered = new Set(units.flatMap((u) => arr(u.covers)))
+  for (const id of specIds(specText)) if (!covered.has(id)) out.push(f(`仕様の ${id} がどの単位の covers にも無い`))
+  const code = units.filter((u) => u.kind === 'code')
+  for (const p of [...new Set(arr(td && td.files).map((x) => x.path))]) {
+    const owners = code.filter((u) => arr(u.tests).includes(p)).map((u) => u.id)
+    if (owners.length !== 1) out.push(f(owners.length ? `テストの設計の ${p} を ${owners.join('・')} の tests が重ねて受け持つ` : `テストの設計の ${p} をどの code の単位の tests も受け持たない`))
+  }
+  return out
 }
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)

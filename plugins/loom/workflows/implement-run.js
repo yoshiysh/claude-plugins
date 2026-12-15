@@ -106,7 +106,7 @@ const COMMON = `
 
 const GUIDES = {
   implement: `## あなたの役: 実装の担当（implementer、担当ごとに単位 1 つ）
-query の inputs の design（単位の設計の写し）に沿って受け持ちのファイルを書く。inputs の tests（別の担当が先に書いたテスト）は読むだけで変えない（CLI が変更を照らす）。依存する単位（depends）は読むだけ。前の回の欠陥と原因（causes）があれば、指摘の箇所だけを繕わず、原因を除くように受け持ち全体を設計に合わせて作り直す。
+query の inputs の design（単位の設計の写し）に沿って受け持ちのファイルを書く。inputs の tests（別の担当が先に書いたテスト）は読むだけで変えない（CLI が変更を照らす）。設計の写しにケースが無ければ（テストの設計の流れ）、ケースは tests の中にあり、仕様の ID（covers）ごとの期待は tests から読む。依存する単位（depends）は読むだけ。前の回の欠陥と原因（causes）があれば、指摘の箇所だけを繕わず、原因を除くように受け持ち全体を設計に合わせて作り直す。
 - 書いてよいのは inputs の paths（repo からの相対。repo は inputs の repo）だけ。他のファイルは書かない・消さない。
 - 書いた path を written に、果たせなかったことを unresolved に返す。`,
 }

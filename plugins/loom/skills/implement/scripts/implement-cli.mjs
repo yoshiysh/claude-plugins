@@ -17,7 +17,8 @@ const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'loom-call', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  restart: ['state', 'loom-call'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -147,13 +148,17 @@ function cmdInit(o) {
   const design = readContract(stateArg, KIND.DESIGN)
   if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
   const testStatus = readContract(stateArg, KIND.TEST_STATUS)
+  const testDesign = readContract(stateArg, KIND.TEST_DESIGN)
+  const loomCall = loomCallOf(o)
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
     max_unit_rounds: o['max-unit-rounds'] !== undefined ? posInt(o['max-unit-rounds'], 'max-unit-rounds') : DEFAULT_CONFIG.max_unit_rounds,
   }
-  const L = newLedger({ design, testStatus, repo, roles, config })
-  const mt = missingTests(L)
+  const L = newLedger({ design, testStatus, testDesign, repo, roles, config })
+  if (loomCall) L.loom_call = loomCall
+  // 段の流れ（TEST_DESIGN がある）では揃っていないテストを init で拒まず、next の止まり（blocked）として loom に返す。
+  const mt = testDesign ? [] : missingTests(L)
   if (mt.length) throw fail(`テストが最新の設計指紋で揃っていない code 単位がある: ${mt.map((u) => u.id).join(', ')}`)
 
   const H = ledgerOf(o)
@@ -165,6 +170,22 @@ function cmdInit(o) {
   })
 }
 
+function loomCallOf(o) {
+  if (o['loom-call'] === undefined) return null
+  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  return o['loom-call']
+}
+
+// 環境の失敗で止まった呼び出しの数え分を戻す（next と restart が同じ戻し方を使う）。
+function unblock(L) {
+  L.fail_streak = 0
+  for (const [uid, n] of Object.entries(L.env_tries || {})) {
+    if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
+  }
+  L.env_tries = {}
+  L.stopped = null
+}
+
 // ---------------- next ----------------
 function cmdNext(o) {
   const stateArg = need(o, 'state')
@@ -173,17 +194,8 @@ function cmdNext(o) {
     const L = H.load(validate)
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     const design = readContract(stateArg, KIND.DESIGN)
-    const testStatus = readContract(stateArg, KIND.TEST_STATUS)
-    if (design) syncContracts(L, design, testStatus)
-
-    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
-      L.fail_streak = 0
-      for (const [uid, n] of Object.entries(L.env_tries || {})) {
-        if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
-      }
-      L.env_tries = {}
-      L.stopped = null
-    }
+    if (design) syncContracts(L, design, readContract(stateArg, KIND.TEST_STATUS), readContract(stateArg, KIND.TEST_DESIGN))
+    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') unblock(L)
 
     const d = decide(L, { tamperedTests: findTamperedTests(L) })
     if (d.stop) {
@@ -548,12 +560,45 @@ function cmdConfig(o) {
   })
 }
 
+// ---------------- restart（段の流れ。docs/design/loom-p2-stage-driver.md「子の入力の前提」） ----------------
+// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
+function dropPending(L) {
+  const P = L.pending
+  if (!P) return
+  closeWave(L)
+  const launched = P.launched || []
+  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
+  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
+  L.pending = null
+}
+
+// 子の止まりを外し、--loom-call を status に書き、黒板の契約から同期し直す。設計の指紋かテストの指紋が変わった単位は、同期で実装し直しの対象に戻る。
+// rework と違ってやり直しの回数を数えない（段の流れの上限は loom の段の 2 周）。
+function cmdRestart(o) {
+  const stateArg = need(o, 'state')
+  const loomCall = loomCallOf(o)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    const design = readContract(stateArg, KIND.DESIGN)
+    if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
+    dropPending(L)
+    unblock(L)
+    syncContracts(L, design, readContract(stateArg, KIND.TEST_STATUS), readContract(stateArg, KIND.TEST_DESIGN))
+    L.loom_call = loomCall
+    L.cycle += 1
+    addEvent(L, { stage: 'restart', kind: 'restarted', text: `restart${loomCall ? `（${loomCall}）` : ''}` })
+    persist(H, L)
+    return { ok: true, cycle: L.cycle, design_version: L.design_version }
+  })
+}
+
 function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')) } }
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 const COMMANDS = {
   init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
-  rework: cmdRework, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+  rework: cmdRework, restart: cmdRestart, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 
 export function main(argv) {

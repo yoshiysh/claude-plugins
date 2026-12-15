@@ -373,7 +373,10 @@ function checkSpec(rep, unit, ctx = {}) {
   if (!acc.length || acc.some((x) => !isStr(x))) p.push('acceptance が空か空の行を含む')
   for (const k of ['behaviors', 'partitions', 'premises', 'unverified', 'allowed_optional']) if (!Array.isArray(rep[k])) p.push(`${k} が配列でない`)
   const cases = arr(rep.cases)
-  if (unit.kind === 'code' && !cases.length) p.push('code の単位なのに cases が空（テストの担当が書くケース）')
+  // テストの設計の流れ（ctx.cases が false）では、ケースはテストの設計（TEST_DESIGN）が持ち、詳細設計は書かない。
+  const withCases = !(ctx && ctx.cases === false)
+  if (!withCases && cases.length) p.push('cases を書かない（ケースはテストの設計が持つ）')
+  if (withCases && unit.kind === 'code' && !cases.length) p.push('code の単位なのに cases が空（テストの担当が書くケース）')
   const badAccepts = (a) => !Array.isArray(a) || !a.length || a.some((n) => !Number.isInteger(n) || n < 1 || n > acc.length)
   const behaviors = arr(rep.behaviors)
   if (Array.isArray(rep.behaviors) && !behaviors.length) p.push('behaviors が空')
@@ -393,7 +396,7 @@ function checkSpec(rep, unit, ctx = {}) {
     if (badAccepts(c && c.accepts)) p.push(`${cid}: accepts が空か、受け入れの位置（1〜${acc.length}）に無い値を含む`)
     if (!Array.isArray(c && c.covers)) p.push(`${cid}: covers が配列でない`)
   })
-  if (unit.kind === 'code') acc.forEach((_, i) => { if (!cases.some((c) => arr(c && c.accepts).includes(i + 1))) p.push(`受け入れ ${unit.id}A${i + 1} がどのケースの accepts にも無い`) })
+  if (withCases && unit.kind === 'code') acc.forEach((_, i) => { if (!cases.some((c) => arr(c && c.accepts).includes(i + 1))) p.push(`受け入れ ${unit.id}A${i + 1} がどのケースの accepts にも無い`) })
   const parts = new Map()
   arr(rep.partitions).forEach((pt, i) => {
     const name = pt && pt.name
@@ -410,7 +413,7 @@ function checkSpec(rep, unit, ctx = {}) {
     if (name == null || !parts.has(name) || !parts.get(name).has(String(cv).slice(k + 1))) p.push(`ケースの covers が partitions に無い: ${cv}`)
     else covered.add(cv)
   }
-  for (const [name, vs] of parts) for (const v of vs) if (!covered.has(`${name}=${v}`)) p.push(`分け方の値 ${name}=${v} をどのケースも覆わない`)
+  if (withCases) for (const [name, vs] of parts) for (const v of vs) if (!covered.has(`${name}=${v}`)) p.push(`分け方の値 ${name}=${v} をどのケースも覆わない`)
   arr(rep.premises).forEach((x, i) => {
     if (!isStr(x && x.claim) || !isStr(x && x.path) || !isStr(x && x.quote)) p.push(`premises[${i}]: claim・path・quote のどれかが空`)
     else if (readable && !readable.includes(x.path)) p.push(`premises[${i}]: 読める path に無い: ${x.path}`)
@@ -498,7 +501,12 @@ const COMMON = `
 
 const GUIDES = {
   arch: `## あなたの役: 方式設計の役（architect）
-目標を、1 体が 1 回で設計・実装・検査できる大きさの単位に分ける。単位の数・例・型枠は与えない。query の inputs の目標・基準・制約と、input_paths の入力の中身から切る。前の方式設計（previous）があれば読み、戻ってきた原因（causes）を除くように切り直す。
+目標を、1 体が 1 回で設計・実装・検査できる大きさの単位に分ける。単位の数・例・型枠は与えない。query の inputs の目標・基準・制約と、input_paths の入力の中身から切る。前の方式設計（previous）があれば読み、戻ってきた原因（causes）と、inputs の findings（前の設計に出た指摘）を除くように切り直す。
+- inputs の test_design があれば（テストの設計の流れ）、次の 4 つを下の規則より先に当てる。テストのファイルとケースはテストの設計が先に決めたので、方式設計は決め直さない。
+  - covers には、inputs の cover_ids（仕様 spec の SP の ID）を選び、全ての ID に受け皿の単位を付ける。
+  - code の単位の tests には test_design の files の path を置き、各 path をちょうど 1 つの code の単位に持たせる。test_design に無いテストのファイルを tests に置かない。
+  - pins と repros は空にする（固定と再現のファイルは test_design の role が持つ）。
+  - tests の path は既に決まっているので、下の tests の置き場所と役割の規則は当てない。
 - 単位ごとに、持つファイル（paths。repo からの相対 path）、code の単位ならテストのファイル（tests。実装とは別の担当が先に書く）、依存（depends_on）、効く基準・制約の id（covers。inputs の cover_ids から選ぶ）を決める。1 つのファイルは 1 つの単位だけが持つ。
 - 単位をまたぐ値は、約束ごとに contracts に挙げる（id は X<数>）。作る単位（producer）と使う単位（consumers。producer に depends_on で依存する）を決め、作る側が返しうる全ての値（正常・失敗・空・上限に達したとき・呼び直しで前の呼び出しが残したもの）を 1 行ずつ rows にし、行ごとに使う単位ごとの扱い（handling）を書く。片側だけの約束は、使う側の扱いが単位ごとにぶれるため。
 - copies は、同じ規則・約束の文を 2 つ以上のファイルに置くときだけ挙げ、正本（canonical）・写し・一致を照らすテスト（check）を決める。参照で済むなら写しを置かない。一致を照らす手段の無い写しは食い違うため。
@@ -522,7 +530,8 @@ const GUIDES = {
   - kind: "experiment" は、動かして観測すれば選択肢の 1 つに決まる、方式の事実の問い（どちらが動くか・速いか・互換か）だけ。observation（何をどう動かして何を見るか）、why_by_run（動かして決まる理由）、outcomes（options の各項について、その選択肢が正しいときに観測されるもの。options と 1 対 1）を書く。価値判断・好み・方針を含む問いは experiment にしない（why_value_judgment を書くべき問いは value）。experiment の答えは verify が動かして選ぶので、outcomes の観測は互いに排他にする。
 ${READ_ONLY}`,
   spec: `## あなたの役: 詳細設計の役（unit_designer、担当ごとに単位 1 つ）
-query の inputs の unit（方式設計が決めた受け持ちの単位）と architecture（方式設計の写し）を読み、受け持ちの単位の振る舞い・入出力・境界の条件を spec に書く（${MAX_SPEC_LINES} 行まで）。前の詳細設計（previous）と戻ってきた原因（causes）があれば、原因を除くように設計し直す。受け入れの条件（acceptance）は外から確かめられる文で 1 行 1 件。code の単位なら、テストの担当が書くケース（cases: 条件と期待）を、条件ごとに漏れなく挙げる。ケースの期待値は実装から取らず、基準と spec から決める。受け持ちの外の単位は決め直さない。
+query の inputs の unit（方式設計が決めた受け持ちの単位）と architecture（方式設計の写し）を読み、受け持ちの単位の振る舞い・入出力・境界の条件を spec に書く（${MAX_SPEC_LINES} 行まで）。前の詳細設計（previous）と戻ってきた原因（causes）があれば、原因を除くように設計し直す。inputs の findings（前の設計に出た指摘）があれば、それも除く。
+- inputs の test_design があれば（テストの設計の流れ）、cases は空にする。ケースはテストの設計が持ち、テストの担当はそこから書くため。partitions は振る舞いの分け方を示すために書いてよい。受け入れの条件（acceptance）は外から確かめられる文で 1 行 1 件。code の単位なら、テストの担当が書くケース（cases: 条件と期待）を、条件ごとに漏れなく挙げる。ケースの期待値は実装から取らず、基準と spec から決める。受け持ちの外の単位は決め直さない。
 - behaviors: 振る舞いを 1 件ずつ挙げ、確かめる受け入れの位置（accepts。acceptance の 1 から数えた位置）と、受ける境界の行 id（rows。inputs の rows の X<n>-<行の位置>）を付ける。受け持ちの単位が作るか使う境界の行は、全てどれかの振る舞いで受ける。spec の文だけの振る舞いは受け入れから落ちるため。
 - partitions と cases: 件数の 0・1・上限ちょうど・上限 + 1、未設定、mode や引数の組を分け方（partitions）に挙げ、ケースの covers（<name>=<value>）で全ての値を覆う。ケースには確かめる受け入れの位置（accepts）を付ける。期待は、比べる対象を持つ観測できる文にする。
 - premises と unverified: 既存のファイルや外の部品の振る舞いを前提にするときは、入力の逐語の引用（premises: 主張・path・引用）で書く。確かめていない前提は、崩れたときの扱いと共に unverified に書く。「要らない」と判断した入力に頼る前提も同じ。

@@ -59,6 +59,8 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
      [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>]
    ```
 
+   loom の段の流れから呼ばれたとき（P2）は、`--target`・`--context` の代わりに層ごとの対象を `--layer-target <層>=<表記>`（繰り返し）で渡し、`--stage <段> --loom-call <id>` を足す（`init`・`reframe` のどちらも。`--target`・`--context` と一緒に渡すと拒む）。表記は repo（今の run の `LOOM_RUN.repo`）からの相対 path・`attached:DESIGN:<名前>`・`contract:TEST_DESIGN`・`contract:GOAL` のどれかで、単位の path は表記のまま返る。役は層を受けた層から、重さを `block`・`high`・`medium`・`low` から返す。status に `loom_call` を書く。検査が `complete` で止まった後、`CLI record --state <stateDir> --phase <段> --stage <段> --loom-call <id>` が、その phase の確定の指摘のうち ledger の `classifyFindings` の `required` だけを指摘の記録（`out/audit/stages/<段>/findings-*-llm.json`）に書く。細部は [references/design.md](references/design.md#段の流れp2)。
+
 2. `CLI next --state <stateDir>` を流す。
    - `stop` があれば「止まったとき」へ。
    - `step` が `plan`・`unit_verify`・`full_review`・`file` なら、下の「Workflow を呼ぶ」で `args` を 1 回流し、返り値を JSON ファイルに保存して `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流す。
@@ -104,7 +106,8 @@ args を書き換えない。役は `claim`・`query`・`submit` で台帳と直
 
 ## 出力
 
-- `out/audit/status-<label>.json`（`KIND.AUDIT_STATUS`。`<label>` は `--phase`、未指定なら `default`）
+- `out/audit/status-<label>.json`（`KIND.AUDIT_STATUS`。`<label>` は `--phase`、未指定なら `default`。段の流れでは `loom_call` を持つ）
+- `out/audit/stages/<段>/findings-<run>-<entry>-<round>-<hand>-llm.json`（段の流れの `record` だけ）
 - `out/audit/phase.json`（`KIND.AUDIT_PHASE`）
 - `out/audit/probe-query-<bundle_id>.json`（`KIND.PROBE_QUERY`）
 

@@ -37,7 +37,7 @@ export function assertRepoRelative(repo, rel) {
   return rel
 }
 
-export function newLedger({ design, testStatus = null, repo, roles, config = {} }) {
+export function newLedger({ design, testStatus = null, testDesign = null, repo, roles, config = {} }) {
   const L = {
     version: 1,
     rev: 0,
@@ -61,15 +61,31 @@ export function newLedger({ design, testStatus = null, repo, roles, config = {} 
     config: { ...DEFAULT_CONFIG, ...config },
     roles,
   }
-  syncContracts(L, design, testStatus)
+  syncContracts(L, design, testStatus, testDesign)
   return L
 }
 
-// DESIGN 契約と TEST_STATUS 契約を台帳へ同期する。
-export function syncContracts(L, design, testStatus = null) {
+// 単位のテストの指紋と、テストが揃ったか（tests_for）。
+// mode の流れ: TEST_STATUS の同じ id の単位の tests_for と tests_hash（設計の指紋に揃ったか）。
+// 段の流れ（TEST_DESIGN がある。docs/design/loom-p2-stage-driver.md「子の入力の前提」）: TEST_STATUS の単位はテストのファイルなので、
+// 単位の tests の全ての path が TEST_STATUS のどれかに指紋を持てば揃ったとし、tests_for に設計の指紋を置く。
+function testsOf(u, testStatus, testDesign) {
+  if (!testDesign) {
+    const ts = arr(testStatus && testStatus.units).find((t) => t.id === u.id)
+    return { tests_for: ts ? ts.tests_for : null, tests_hash: ts ? Object.fromEntries(arr(ts.tests_hash).map((x) => [x.path, x.hash])) : {} }
+  }
+  const hashes = new Map(arr(testStatus && testStatus.units).flatMap((t) => arr(t.tests_hash)).map((x) => [x.path, x.hash]))
+  const tests = arr(u.tests)
+  return {
+    tests_for: tests.every((f) => hashes.has(f)) ? u.design_hash : null,
+    tests_hash: Object.fromEntries(tests.filter((f) => hashes.has(f)).map((f) => [f, hashes.get(f)])),
+  }
+}
+
+// DESIGN 契約と TEST_STATUS 契約（段の流れでは TEST_DESIGN も）を台帳へ同期する。
+export function syncContracts(L, design, testStatus = null, testDesign = null) {
   L.design_version = design.version
   L.arch_file = design.arch_file
-  const testMap = new Map(arr(testStatus && testStatus.units).map((t) => [t.id, t]))
   const allOwned = new Set()
   const nextIds = new Set()
   for (const u of arr(design.units)) {
@@ -78,8 +94,7 @@ export function syncContracts(L, design, testStatus = null) {
       allOwned.add(assertRepoRelative(L.repo, p))
     }
     const prev = L.units[u.id]
-    const ts = testMap.get(u.id)
-    const testsHash = ts ? Object.fromEntries(arr(ts.tests_hash).map((x) => [x.path, x.hash])) : {}
+    const { tests_for: testsFor, tests_hash: testsHash } = testsOf(u, testStatus, testDesign)
     // code 単位でテストが書き直された（tests_hash が変わった）場合、同じ design_hash でも再実装対象に戻す。
     const testsChanged = !!(prev && u.kind === 'code' && prev.impl_for === u.design_hash && !testsHashEqual(prev.impl_tests || {}, testsHash))
     L.units[u.id] = {
@@ -95,7 +110,7 @@ export function syncContracts(L, design, testStatus = null) {
       uncertainty: u.uncertainty,
       file: u.file,
       design_hash: u.design_hash,
-      tests_for: ts ? ts.tests_for : null,
+      tests_for: testsFor,
       tests_hash: testsHash,
       impl_for: prev && !testsChanged ? prev.impl_for : null,
       impl_hash: prev && !testsChanged ? { ...prev.impl_hash } : {},
@@ -261,6 +276,7 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen,
+    ...(L.loom_call ? { loom_call: L.loom_call } : {}),
     design_version: L.design_version,
     units: us.map((u) => ({
       id: u.id,

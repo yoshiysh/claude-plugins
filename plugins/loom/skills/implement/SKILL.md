@@ -41,6 +41,11 @@ CLI は `node [SKILL_DIR]/scripts/implement-cli.mjs`（以下 `CLI`）。出力�
 3. **結果の取り込み**: Workflow の返り値をファイルに書き、`CLI ingest --state <stateDir> --call <call_id> --result <file>` を流してから手順 2 に戻る。
 4. **差し戻し（必要時）**: 実装の欠陥で差し戻されたら `CLI rework --state <stateDir> --unit <id> --cause <text>`（または `--file <json>`）を流し、手順 2 に戻る。
 
+loom の段の流れ（テストの設計 `out/test/test-design.json` がある）では、loom の driver が返す子のコマンドをそのまま流し、その後は手順 2・3 を止まるまで回す。詳細は [references/design.md の段の流れ](references/design.md#段の流れp2)。
+
+- `CLI init --state <stateDir> --repo <repo> --loom-call <id>`: テストが揃っていない単位があっても拒まず、`next` が止まりとして返す。
+- `CLI restart --state <stateDir> --loom-call <id>`: 開いた呼び出しを結果を取り込まずに閉じ、契約から同期し直す。
+
 ## Workflow を呼ぶ
 
 > **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら native を 1 回だけ使う。
@@ -73,7 +78,7 @@ Workflow({
 ## 出力
 
 - repo 上の各単位の受け持ちファイル（`u.paths`）
-- `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）: 各単位の `design_hash`・`impl_for`・`impl_hash`・`rounds`
+- `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）: 各単位の `design_hash`・`impl_for`・`impl_hash`・`rounds`。段の流れでは `loom_call` に呼び出しの id を持つ
 
 ## 役とモデル
 

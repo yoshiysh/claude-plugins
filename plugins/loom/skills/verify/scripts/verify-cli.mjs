@@ -2,16 +2,15 @@
 // 振る舞いの指摘の再現を行い out/verify/status.json を出力する。
 // 台帳・契約・ログ・証拠の読み書きは ledger の API だけを使う（INV-1・INV-2・INV-3）。
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, classifyFindings, hashFiles, listContracts, openLedger, outsideChanges, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addSymptomItems, afterFilesOf, arr, currentImplKey, decide, experimentResultsOf, ledgerProblems, machineFindings, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  pinsOf, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTestDesign, syncTests, testsHashOf, unitPins,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -25,18 +24,18 @@ const SCRIPT_STEPS = ['checks', 'before', 'after', 'mutants', 'measure']
 const WORK = 'work'
 
 const FLAGS = {
-  init: ['state', 'repo', 'mode', 'check', 'test', 'measure', 'phase', 'file', 'roles', 'max-agents-total'],
+  init: ['state', 'repo', 'mode', 'check', 'test', 'measure', 'phase', 'file', 'roles', 'max-agents-total', 'stage', 'loom-call'],
   'run-measure': ['state'],
   next: ['state'],
   'run-checks': ['state'],
   'run-tests': ['state'],
-  before: ['state'],
-  full: ['state'],
+  before: ['state', 'stage', 'loom-call'],
+  full: ['state', 'stage', 'loom-call'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
-  repro: ['state', 'phase', 'file'],
+  repro: ['state', 'phase', 'file', 'loom-call'],
   symptom: ['state'],
   experiment: ['state'],
   answer: ['state', 'id', 'text'],
@@ -101,20 +100,32 @@ function rolesOf(o) {
 const watchedAbs = (L) => arr(L.all_owned).map((rel) => path.resolve(L.repo, rel))
 const toRel = (repo, abs) => path.relative(repo, abs).split(path.sep).join('/')
 
-function implKeyOf(L) {
-  if (!arr(L.all_owned).length) return null
-  const abs = watchedAbs(L)
-  const hs = hashFiles(abs)
-  const relMap = Object.fromEntries(L.all_owned.map((rel, i) => [rel, hs[abs[i]]]))
-  return createHash('sha256').update(C.canon({ design_version: L.design_version, files: relMap })).digest('hex').slice(0, 16)
-}
-
+// 子の入力の前提（docs/design/loom-p2-stage-driver.md）: 分かれ目は TEST_DESIGN の在る無しだけ。
 function syncState(L, stateArg) {
-  const design = readContract(stateArg, KIND.DESIGN)
-  syncDesignInfo(L, design)
+  syncDesignInfo(L, readContract(stateArg, KIND.DESIGN))
+  syncTestDesign(L, readContract(stateArg, KIND.TEST_DESIGN))
   syncGoalInfo(L, readContract(stateArg, KIND.GOAL))
   syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
-  L.impl_key = implKeyOf(L)
+  L.impl_key = currentImplKey(L)
+}
+
+// 段の流れの引数（docs/design/loom-p2-stage-driver.md「verify と audit の CLI に足す引数」）。渡さなければ null で、今のまま記録を書かない。
+const CALL_RE = /^c[1-9]\d*$/
+function loomCallOf(o) {
+  if (o['loom-call'] === undefined) return null
+  if (!CALL_RE.test(o['loom-call'])) throw fail(`--loom-call が呼び出しの id（c<数>）でない: ${o['loom-call']}`)
+  return o['loom-call']
+}
+function stageOf(o) {
+  if (o.stage === undefined) return null
+  if (!STAGE_IDS.includes(o.stage)) throw fail(`--stage が段の id（${STAGE_IDS.join('・')}）でない: ${o.stage}`)
+  if (o['loom-call'] === undefined) throw fail('--stage は --loom-call と一緒に渡す（記録は loom の呼び出しに結ぶ）')
+  return o.stage
+}
+// before・full の結果を指摘の記録に書く。台帳と status は平らな置き場のまま、記録だけを段に結んだ手がかりで書く。
+function writeRecord(stateArg, L) {
+  if (!L.stage || !['before', 'full'].includes(L.mode)) return
+  openLedger(import.meta.url, stateArg, { stage: L.stage }).writeFindings({ call: L.loom_call, method: 'machine', findings: machineFindings(L) })
 }
 
 // 実装の前の実行は、test の契約が complete になってから頼める。
@@ -128,6 +139,17 @@ function testsDrift(L) {
   const want = testsHashOf(L)
   const hs = hashFiles(want.map((x) => path.resolve(L.repo, x.path)))
   return want.filter((x) => hs[path.resolve(L.repo, x.path)] !== x.hash).map((x) => x.path)
+}
+
+// 段の流れの再現: --phase の audit の status のうち、再現の結果が無く再現を待つ指摘（classifyFindings の needsRepro）だけ。
+// 再現の結果は今の台帳の status（今の実装の指紋の行だけ）で照らす。
+function reproNeeded(stateArg, o, L) {
+  if (o.file) throw fail('段の流れ（--loom-call）の再現は --file を受けない（指摘は --phase の audit の status から読む）')
+  if (!o.phase) return []
+  if (!/^[a-z0-9_-]+$/.test(o.phase)) throw fail(`--phase が不正な名前: ${o.phase}`)
+  const st = readContract(stateArg, KIND.AUDIT_STATUS, { file: `status-${o.phase}.json` })
+  if (!st) throw fail(`指定された audit 契約（out/audit/status-${o.phase}.json）が無い`)
+  return classifyFindings(st, statusOf(L)).needsRepro
 }
 
 function loadFindingsFromSource(stateArg, o) {
@@ -204,12 +226,16 @@ function cmdInit(o) {
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const findings = mode === 'repro' || o.phase || o.file ? loadFindingsFromSource(stateArg, o) : []
+  const loomCall = loomCallOf(o)
+  const stage = stageOf(o)
+  const findings = !loomCall && (mode === 'repro' || o.phase || o.file) ? loadFindingsFromSource(stateArg, o) : []
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = newLedger({ mode, repo, checks, test, roles, config, measure })
+    L.stage = stage
+    L.loom_call = loomCall
     syncState(L, stateArg)
-    const added = addReproFindings(L, findings)
+    const added = addReproFindings(L, loomCall ? reproNeeded(stateArg, o, L) : findings)
     if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
     if (mode === 'experiment') added.push(...addExperimentItems(L, experimentsOfDesign(stateArg)))
     H.init(L)
@@ -254,6 +280,7 @@ function cmdNext(o) {
     if (d.stop) {
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       persist(H, L)
+      if (d.stop === 'complete') writeRecord(stateArg, L)
       return {
         stop: d.stop,
         reasons: d.reasons,
@@ -300,7 +327,7 @@ function cmdRunChecks(o) {
   const plan = H.withLock(() => {
     const L = H.load(validate)
     if (!L.pending || L.pending.step !== 'checks') throw fail('流す check が無い（next が checks を返した後に流す）')
-    if (implKeyOf(L) !== L.pending.key) {
+    if (currentImplKey(L) !== L.pending.key) {
       L.pending = null
       persist(H, L)
       throw fail('next の後に実装のファイルが変わった（next からやり直す）')
@@ -327,7 +354,7 @@ function cmdRunChecks(o) {
     if (!L.pending || L.pending.step !== 'checks' || L.pending.key !== plan.key) {
       throw fail('check の実行中に台帳の pending が変わった（記録しない。next からやり直す）')
     }
-    if (implKeyOf(L) !== plan.key) {
+    if (currentImplKey(L) !== plan.key) {
       L.pending = null
       persist(H, L)
       throw fail('check の実行中に実装のファイルが変わった（記録しない。next からやり直す）')
@@ -548,7 +575,7 @@ function cmdRunTests(o) {
     L.test_seq += 1
     P.run = L.test_seq
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinsOf(L).pins, afters: afterFilesOf(L), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -615,7 +642,7 @@ function cmdRunTests(o) {
       L.mutants_run = { key: plan.key, readable, why, baseline, results }
       for (const r of results) {
         // T が全て固定のファイルの単位の生き残りは出来事を残さず、loom が利用者に問う（#327）。
-        if (r.verdict === 'survived' && !pinSets(L.units).pin_only.includes(r.unit)) addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
+        if (r.verdict === 'survived' && !pinsOf(L).pin_only.includes(r.unit)) addEvent(L, { stage: 'mutants', kind: 'test_failed', text: `変異が生き残った: ${r.unit}`, unit: r.unit })
       }
     }
     L.pending = null
@@ -805,7 +832,7 @@ function cmdQuery(o) {
             tests: {
               argv: L.test,
               before: reasonsTodo(L).map((r) => ({ path: r.path, unit: r.unit, code: r.code, log_path: H.ownPath(r.log) })),
-              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: unitInvariants(goal, u) })),
+              units: L.units.filter((u) => T.some((f) => f.unit === u.id)).map((u) => ({ id: u.id, paths: u.paths, tests: T.filter((f) => f.unit === u.id).map((f) => f.path), invariants: unitInvariants(goal, { ...u, pins: unitPins(L, u) }) })),
             },
             numeric: numericInputs(L, (rel) => H.ownPath(rel)),
             answers: arr(L.answers),
@@ -911,19 +938,25 @@ function cmdSubmit(o) {
 // ---------------- repro / answer / dismiss / config / hint / status ----------------
 function cmdRepro(o) {
   const stateArg = need(o, 'state')
-  const findings = loadFindingsFromSource(stateArg, o)
+  const loomCall = loomCallOf(o)
+  const findings = loomCall ? null : loadFindingsFromSource(stateArg, o)
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため repro を追加できない')
     syncState(L, stateArg)
-    const added = addReproFindings(L, findings)
+    // 再現は記録を書かない部分。前の before・full の段を外し、complete で記録を書き直さない。
+    if (loomCall) {
+      L.stage = null
+      L.loom_call = loomCall
+    }
+    const added = addReproFindings(L, loomCall ? reproNeeded(stateArg, o, L) : findings)
     if (added.length) {
       L.cycle += 1
       L.stopped = null
       addEvent(L, { stage: 'repro', kind: 'repro_queued', text: `再現対象の指摘を追加: [${added.join(',')}]` })
-      persist(H, L)
     }
+    if (added.length || loomCall) persist(H, L)
     return { ok: true, added, total: L.repro_queue.length }
   })
 }
@@ -931,17 +964,28 @@ function cmdRepro(o) {
 // 既にある台帳に実装の前の実行（before）か実装の後の検証（full）を頼む（#326）。
 function cmdSetMode(o, mode) {
   const stateArg = need(o, 'state')
+  const loomCall = loomCallOf(o)
+  const stage = stageOf(o)
   if (mode === 'before') requireTestsDone(stateArg)
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) {
-      // 中断の後の再開: mode が同じなら何も変えずに受け、続く next が開いている段を返す。
-      if (L.mode === mode) return { ok: true, mode, pending: L.pending.step }
+      // 中断の後の再開: mode が同じなら段と呼び出しの id だけを書き直して受け、続く next が開いている段を返す。
+      if (L.mode === mode) {
+        if (L.stage !== stage || L.loom_call !== loomCall) {
+          L.stage = stage
+          L.loom_call = loomCall
+          persist(H, L)
+        }
+        return { ok: true, mode, pending: L.pending.step }
+      }
       throw fail(`未回収の呼び出し（pending）が開いているため ${mode} を頼めない（mode が ${L.mode}）`)
     }
     syncState(L, stateArg)
     L.mode = mode
+    L.stage = stage
+    L.loom_call = loomCall
     L.stopped = null
     persist(H, L)
     return { ok: true, mode }

@@ -42,6 +42,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      CLI repro --state <stateDir> [--phase <auditPhase>] [--file <findings.json>]
      ```
    - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。
+   - loom の段の流れから呼ばれたとき（P2）は、`init`・`before`・`full` に `--stage <段> --loom-call <id>`、`init --mode repro`・`repro` に `--loom-call <id>` を足す（`repro` は `--phase` の audit の status の再現待ちの指摘だけを取り、`--file` を受けない）。`before`・`full` は `complete` のたびに機械検査の指摘の記録（`out/verify/stages/<段>/findings-*.json`）を書き、status に `loom_call` を書く。細部は [references/design.md](references/design.md#段の流れp2)。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。
    - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に固定のファイル（設計の `pins`）を流すために `1 + |pins|` 回（`pins` があるときだけ）と、変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
 2. `CLI next --state <stateDir>` を流す。
@@ -86,7 +87,8 @@ Workflow({
 - `stateDir/verify/checks/<id>.log`: 各 `check` の標準出力・標準エラーのログ
 - `stateDir/verify/evidence/*`: 通しの実行・指摘再現で残した証拠ファイル（後片付け後も実在し空でないことを CLI が照合）
 - `stateDir/verify/work/<run>/`・`stateDir/verify/tests/<step>-<run>-<name>.log`: テストの argv を流す repo の写し（`run-tests` ごとの番号。次の `run-tests` の始めに消える）と、その実行ごとのログ
-- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由。`before.pins` はそのときの固定のファイル）・`after`（実装の後の固定のファイルの結果）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
+- `out/verify/stages/<段>/findings-<run>-<entry>-<round>-<hand>-<before|full>.json`（段の流れだけ）: 機械検査の指摘の記録
+- `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`loom_call`（段の流れだけ）・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由。`before.pins` はそのときの固定のファイル）・`after`（実装の後の固定のファイルの結果）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
 
 ## 役とモデル
 

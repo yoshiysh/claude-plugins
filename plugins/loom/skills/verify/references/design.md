@@ -20,7 +20,7 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 
 ## 処理の流れ
 
-1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`after`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`after`・`mutants`・`repro` は自動で再実行対象になる（`after` は #327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
+1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`after`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN`（と `KIND.TEST_DESIGN`。「[段の流れ（P2）](#段の流れp2)」）を読み、全所有ファイルの現在ハッシュから `impl_key` を ledger の `implKey` で算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`after`・`mutants`・`repro` は自動で再実行対象になる（`after` は #327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
 2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を lock の外で `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` により **shell なし** で流す。実行前後に `impl_key` が変わった場合はログを上書きせず `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。再確認を通ったログだけを `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
 3. **通しの実行（`e2e`）と後片付け後の証拠照合・repo 改変拒否**:
    - `checks` が全通過（または `--check` 未指定）なら `step: 'e2e'` を返し、実行役（`runner`）が成果物を利用者と同じ経路で通し実行して `stateDir/verify/evidence/` に証拠を残し、作業用一時資源を後片付けして `submit` する。
@@ -374,3 +374,19 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 ## 問いの推奨（#379）
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:*` は `advice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。
+
+## 段の流れ（P2）
+
+全体の決定は docs/design/loom-p2-stage-driver.md（「子の入力の前提」「指摘の記録」「機械検査の指摘」）。ここは verify の変更だけを書く。mode の流れ（今の動き）は P7 まで残り、引数を渡さなければ今のまま動く。
+
+- **分かれ目。** `syncState` が `KIND.TEST_DESIGN` を読み、在る無しだけで分ける（段の名前と比べない）。
+  - `TEST_DESIGN` だけ: 単位は空、受け持つファイル（`all_owned`）は `TEST_DESIGN.files` の path、`impl_key` は `null`。
+  - `TEST_DESIGN` と `DESIGN`: 単位は `DESIGN`、受け持つファイルは `DESIGN` の `paths` と `TEST_DESIGN` の path、`impl_key` は ledger の `implKey({ design_version, files })`（loom の手 4 の照らすものの指紋と同じ集合と式）。
+  - どちらでも、固定・再現のファイルは `TEST_DESIGN.files[].role` を ledger の `pinSets`・`reproSets` に渡して取る（台帳の `test_files`）。
+  - `TEST_DESIGN` が無ければ今のまま。`impl_key` は設計の契約が無いか受け持つファイルが空なら `null` で、式は同じ `implKey`。
+- **引数。** `init`・`before`・`full` は `--stage <段>`・`--loom-call <id>`、`init`・`repro` は `--loom-call <id>` だけを受ける（`--stage` は `--loom-call` と一緒にだけ受ける）。台帳に `stage`・`loom_call` を置き、status に `loom_call` を書く（渡さなければ書かない）。台帳と status は平らな置き場のまま。
+- **記録。** mode が `before`・`full` で `stage` を持つ台帳は、`next` が `complete` を返すたびに、段に結んだ手がかり（`openLedger(…, { stage })`）の `writeFindings({ call: loom_call, method: 'machine', findings })` で記録を書く（同じ呼び出しなら書き直し）。指摘は `machineFindings`（`verify-core.mjs`）が台帳から導き、重さは全て `block`、`quote` は空。
+  - `before`（層 `test`）: `case`・`repro` のファイルが実装の前に通った、`pin` のファイルが実装の前に落ちた、実装の前の結果を読めない（実行が無い・比べる元が読めない・終了コードが無い）。
+  - `full`（層 `impl`）: 今の `impl_key` の check の失敗（テストの argv の `T1` を含む）、固定・再現のファイルの実装の後の失敗と読めない結果、数値の基準の未達・悪化、通しの実行の `failed`、変異の生き残りと読めない結果。
+  - 止まり（`needs_input`・`limit`・`blocked`）では書かない。driver が子の止まりとして扱う。
+- **再現。** `--loom-call` を受けた `init --mode repro`・`repro` は、`--phase` の audit の status を ledger の `classifyFindings` に、今の台帳の status（今の `impl_key` の再現の結果）と一緒に渡し、`needsRepro` だけを再現キューへ足す（`--file` は拒む）。再現は記録を書かない部分なので、`repro` は台帳の `stage` を外す。

@@ -4,16 +4,21 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
+import {
+  KIND, LedgerError, canon, contentHash, goalVerified, hashFiles, implKey, listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, specIds,
+} from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { buildReport } from './loom-report.mjs'
+import { PLAYBOOKS } from './playbook-data.mjs'
+import { missingInputs, stageStep, todoProblems } from './stage-driver.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 
-const MULTI = ['input', 'target', 'check']
+// 繰り返して渡せる引数。mode の init の --spec は 1 つ、段の流れの expand の --spec は複数。
+const MULTI = { expand: ['spec', 'skip', 'check'], default: ['input', 'target', 'check'] }
 const FLAGS = ['no-exec']
 const KNOWN = {
   init: [
@@ -28,10 +33,13 @@ const KNOWN = {
   dismiss: ['state', 'id', 'reason'],
   config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'audit-max-cycles', 'audit-max-agents-total'],
   status: ['state'],
+  expand: ['state', 'playbook', 'repo', 'spec', 'skip', 'check', 'test', 'measure'],
+  step: ['state'],
 }
 
 function parse(argv) {
   const o = { _: [] }
+  const multi = MULTI[argv[0]] || MULTI.default
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (!a.startsWith('--')) { o._.push(a); continue }
@@ -40,7 +48,7 @@ function parse(argv) {
     const v = argv[i + 1]
     if (v === undefined || v.startsWith('--')) throw new LedgerError(`--${k} に値が無い`)
     i++
-    if (MULTI.includes(k)) (o[k] = o[k] || []).push(v)
+    if (multi.includes(k)) (o[k] = o[k] || []).push(v)
     else o[k] = v
   }
   const known = KNOWN[o._[0]]
@@ -78,6 +86,16 @@ function parseArgv(raw, flag) {
   return parsed
 }
 const parseChecks = (raws) => (raws || []).map((raw) => parseArgv(raw, '--check'))
+
+// 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形だけを照らす。
+function readMeasure(file) {
+  const mf = resolveExistingFile(file, '--measure')
+  let measure
+  try { measure = JSON.parse(readFileSync(mf, 'utf8')) } catch (e) { throw new LedgerError(`--measure を JSON として読めない: ${e.message}`) }
+  const mp = numericMeasureProblems(measure)
+  if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
+  return measure
+}
 
 function resolveExistingFile(p, label) {
   const abs = path.resolve(p)
@@ -319,10 +337,7 @@ function cmdInit(o) {
   let measure = []
   if (o.measure !== undefined) {
     if (mode === 'plan') throw new LedgerError('mode plan は --measure を受けない（測定は phase ごとの create・update の run で行う）')
-    const mf = resolveExistingFile(o.measure, '--measure')
-    try { measure = JSON.parse(readFileSync(mf, 'utf8')) } catch (e) { throw new LedgerError(`--measure を JSON として読めない: ${e.message}`) }
-    const mp = numericMeasureProblems(measure)
-    if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
+    measure = readMeasure(o.measure)
   }
   // plan は計画だけを成果物にする（実装・検証をしない）ので、check・テストの argv と --no-exec を受けず、Issue を作る repo を要る。
   let issueRepo = null
@@ -336,6 +351,7 @@ function cmdInit(o) {
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
+    if (listContracts(stateDir, KIND.LOOM_RUN).length) throw new LedgerError('この stateDir は段の流れ（expand）で始めている。1 つの黒板では mode の流れと段の流れのどちらか一方だけを使う')
     const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
     H.init(L)
     H.decide(L, { kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
@@ -552,6 +568,155 @@ function cmdStatus(o) {
   return { ok: true, ...buildStatus(L, snap), config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, pending_rework: L.pending_rework.map((r) => r.skill) }
 }
 
+// ---------------- 段の流れ（docs/design/loom-p2-stage-driver.md） ----------------
+
+const runNo = (file) => Number(/^(?:run|todo)-([1-9]\d*)\.json$/.exec(file)[1])
+
+
+// 黒板に載せる既存の仕様。repo の中の通常のファイルで、SP- の ID を 1 つ以上持つ。
+function specRef(repo, p) {
+  const abs = resolveExistingFile(p, '--spec')
+  const rel = path.relative(repo, abs)
+  if (!rel || rel.split(path.sep)[0] === '..' || path.isAbsolute(rel)) throw new LedgerError(`--spec が repo の中のファイルでない: ${p}`)
+  const bytes = readFileSync(abs)
+  if (!specIds(bytes.toString('utf8')).length) throw new LedgerError(`--spec が SP- の ID を持たない: ${p}`)
+  return { layer: 'spec', path: rel.split(path.sep).join('/'), hash: contentHash(bytes) }
+}
+
+function parseSkips(raws, playbook) {
+  const skips = new Map()
+  for (const raw of raws || []) {
+    const i = raw.indexOf('=')
+    const stage = i < 0 ? raw : raw.slice(0, i)
+    const reason = i < 0 ? '' : raw.slice(i + 1).trim()
+    if (!playbook.stages.includes(stage)) throw new LedgerError(`--skip の段が playbook ${playbook.id} に無い: ${stage}`)
+    if (!reason || /[\t\n\r]/.test(reason)) throw new LedgerError(`--skip は <段>=<理由>（理由は空でない 1 行）: ${raw}`)
+    if (skips.has(stage)) throw new LedgerError(`--skip の段が重なる: ${stage}`)
+    skips.set(stage, reason)
+  }
+  return skips
+}
+
+function cmdExpand(o) {
+  const stateDir = need(o, 'state')
+  const playbook = PLAYBOOKS.find((p) => p.id === need(o, 'playbook'))
+  if (!playbook) throw new LedgerError(`--playbook は ${PLAYBOOKS.map((p) => p.id).join('・')} のどれか: ${o.playbook}`)
+  const repoRaw = need(o, 'repo')
+  const repoAbs = path.resolve(repoRaw)
+  if (!existsSync(repoAbs) || !statSync(repoAbs).isDirectory()) throw new LedgerError(`--repo が実在するディレクトリでない: ${repoRaw}`)
+  const repo = realpathSync(repoAbs)
+  const refs = (o.spec || []).map((p) => specRef(repo, p))
+  const skips = parseSkips(o.skip, playbook)
+  const checks = parseChecks(o.check)
+  const test = o.test === undefined ? null : parseArgv(o.test, '--test')
+  const measure = o.measure === undefined ? [] : readMeasure(o.measure)
+  const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
+  return H.withLock(() => {
+    if (H.ownExists('ledger.json')) throw new LedgerError('この stateDir は mode の流れ（init）で始めている。1 つの黒板では mode の流れと段の流れのどちらか一方だけを使う')
+    const goal = readContract(stateDir, KIND.GOAL)
+    if (!goalVerified(goal, readContract(stateDir, KIND.GOAL_STATUS))) throw new LedgerError('goal の契約が照合済みでない（goal を完了してから expand する）')
+    const runs = listContracts(stateDir, KIND.LOOM_RUN).map((x) => ({ n: runNo(x.file), data: x.data })).sort((a, b) => a.n - b.n)
+    const todos = new Set(listContracts(stateDir, KIND.LOOM_TODO).map((x) => runNo(x.file)))
+    const prev = runs.length ? runs[runs.length - 1] : null
+    // 前の expand が LOOM_RUN を書いて todo の前に落ちたときは、同じ番号で両方を書き直す。
+    let n = 1
+    if (prev && todos.has(prev.n)) {
+      if (!prev.data.end) throw new LedgerError(`run ${prev.n} が終わっていない（end が無い）。step で終わらせてから新しい run を始める`)
+      n = prev.n + 1
+    } else if (prev) n = prev.n
+    const todo = {
+      schema: 1, playbook: playbook.id, run: n, reorders: [],
+      items: playbook.stages.map((stage) => (skips.has(stage) ? { stage, state: 'skipped', reason: skips.get(stage) } : { stage, state: 'pending' })),
+    }
+    const problems = todoProblems(todo, playbook, goal, refs)
+    if (problems.length) throw new LedgerError(`todo の機械検査に落ちた: ${problems.map((p) => `${p.code} ${p.text}`).join(' / ')}`, { problems })
+    const miss = missingInputs(todo, goal, { test: !!test, measure: measure.length > 0 })
+    if (miss.length) throw new LedgerError(`外さない段に要る入力が無い: ${miss.map((f) => `--${f}`).join('・')}`)
+    const run = { schema: 1, run: n, repo, goal_version: goal.version, refs, checks, test, measure, calls: [], frames: {}, end: null }
+    H.writeContract(`run-${n}.json`, run)
+    H.writeContract(`todo-${n}.json`, todo)
+    // 外した段と理由は todo の契約が持ち、step の disclosures が毎回出す。判断ログには書かない:
+    // decide は loom の台帳（mode の流れの印）を作り、出来事の対を持たない H.log は loom の CLI では使わない。
+    return { ok: true, run: n, playbook: playbook.id, items: todo.items }
+  })
+}
+
+const relHashes = (repo, rels) => {
+  const hs = hashFiles(rels.map((rel) => path.resolve(repo, rel)))
+  return Object.fromEntries(rels.map((rel) => [rel, hs[path.resolve(repo, rel)]]))
+}
+
+// 黒板を読んで driver の snap を作る（同「部品」）。照らすものの指紋と層ごとの表記は、段に依らず黒板にあるものから全て作る。
+function stageSnap(H, stateDir, todo, run) {
+  const phased = { audit: {} }
+  for (const { file, data } of listContracts(stateDir, KIND.AUDIT_STATUS)) {
+    const m = /^status-([a-z0-9_-]+)\.json$/.exec(file)
+    if (m) phased.audit[m[1]] = data
+  }
+  const testDesign = readContract(stateDir, KIND.TEST_DESIGN)
+  const design = readContract(stateDir, KIND.DESIGN)
+  const implementStatus = readContract(stateDir, KIND.IMPLEMENT_STATUS)
+  const testPaths = testDesign ? [...new Set(testDesign.files.map((f) => f.path))] : []
+  const designPaths = design ? design.units.flatMap((u) => [...u.paths, ...u.tests, ...(u.test_uses || [])]) : []
+  const refLayers = {}
+  for (const r of run.refs) (refLayers[r.layer] = refLayers[r.layer] || []).push(r.path)
+  let measureFile = null
+  if (run.measure.length) {
+    H.writeOwn(`measure-${run.run}.json`, JSON.stringify(run.measure))
+    measureFile = H.ownPath(`measure-${run.run}.json`)
+  }
+  return {
+    state: stateDir,
+    todo,
+    run,
+    records: readFindings(stateDir),
+    goal: readContract(stateDir, KIND.GOAL),
+    statuses: {
+      test: readContract(stateDir, KIND.TEST_STATUS),
+      design: readContract(stateDir, KIND.DESIGN_STATUS),
+      implement: implementStatus,
+      verify: readContract(stateDir, KIND.VERIFY_STATUS),
+    },
+    phased,
+    refHashes: relHashes(run.repo, run.refs.map((r) => r.path)),
+    sigs: {
+      test_design: testDesign ? testDesign.version : null,
+      test_files: testDesign ? contentHash(canon(relHashes(run.repo, testPaths))) : null,
+      design: design ? design.version : null,
+      impl_key: design ? implKey({ design_version: design.version, files: relHashes(run.repo, [...new Set([...designPaths, ...testPaths])]) }) : null,
+    },
+    // 規則 3 の表記: design は設計の形（契約・添付・黒板に載せた既存の生成物）、made は生成物の形（repo のファイル）。
+    forms: {
+      design: {
+        ...refLayers,
+        goal: ['contract:GOAL'],
+        test: ['contract:TEST_DESIGN'],
+        design: design ? design.files.map((f) => `attached:DESIGN:${f.name}`) : [],
+      },
+      made: {
+        test: testPaths,
+        impl: implementStatus ? [...new Set(implementStatus.units.flatMap((u) => u.impl_hash.map((h) => h.path)))] : [],
+      },
+    },
+    measureFile,
+  }
+}
+
+function cmdStep(o) {
+  const stateDir = need(o, 'state')
+  const H = openLedger(import.meta.url, stateDir)
+  return H.withLock(() => {
+    const todo = readTodo(stateDir)
+    if (!todo) throw new LedgerError('todo が無い（expand から始める）')
+    const run = readContract(stateDir, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+    if (!run) throw new LedgerError(`run ${todo.run} の LOOM_RUN が無い（expand から始める）`)
+    const res = stageStep(stageSnap(H, stateDir, todo, run))
+    if (res.todo) H.writeContract(`todo-${todo.run}.json`, res.todo)
+    if (res.run) H.writeContract(`run-${run.run}.json`, res.run)
+    return res.output
+  })
+}
+
 export function main(argv) {
   try {
     const o = parse(argv)
@@ -565,8 +730,10 @@ export function main(argv) {
       dismiss: cmdDismiss,
       config: cmdConfig,
       status: cmdStatus,
+      expand: cmdExpand,
+      step: cmdStep,
     }[cmd]
-    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|next|mark-reworked|mark-repro|answer|dismiss|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
+    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|next|mark-reworked|mark-repro|answer|dismiss|config|status|expand|step> --state DIR ...（未知のコマンド: ${cmd}）`)
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof LedgerError) {

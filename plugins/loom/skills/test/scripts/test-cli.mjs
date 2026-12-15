@@ -4,19 +4,24 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd, unitInvariants, unitRepros,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, contentHash, hashFiles, lineOf, openFindings, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, readFindings, readTodo,
+  specIds, submitCmd, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testsTodo, unitList,
+  C, DEFAULT_CONFIG, PLAN_ATTEMPTS, applyRework, arr, assertRepoRelative, casesFindings, decide, idsFindings, ledgerProblems, newLedger, planContract, planOpen, statusOf, submitWrite,
+  syncDesign, syncTestDesign, testsTodo, unitList,
 } from './test-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
+const TEST_DESIGN_FILE = 'test-design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'spec', 'stage', 'loom-call', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  restart: ['state', 'step', 'stage', 'loom-call'],
+  check: ['state', 'stage', 'loom-call'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -103,9 +108,16 @@ function batchesOf(L, units) {
   return packUnitsTo(units, (u) => unitBytesOf(L, u), cap)
 }
 
-function buildWave(L, inCallRows = 0) {
+// テストの設計の担当の task の id（単位の id と別の名前）。
+const PLAN_TASK = 'plan'
+
+function buildWave(L, d, inCallRows = 0) {
   const left = Math.max(0, L.config.max_agents_total - (L.agents.length + inCallRows))
   if (left < 1) return { rows: [], plan: {} }
+  if (d.step === 'plan') {
+    const r = L.roles.test_designer
+    return { rows: [{ id: 'p1', role: 'test_designer', model: r.model, effort: r.effort, stage: 'plan' }], plan: { p1: [PLAN_TASK] } }
+  }
   const todo = testsTodo(L)
   const batches = batchesOf(L, todo)
   const n = Math.min(left, C.LIMITS.maxAgents - inCallRows, batches.length)
@@ -121,12 +133,42 @@ function buildWave(L, inCallRows = 0) {
 }
 
 // ---------------- init ----------------
+// 段の流れの引数（docs/design/loom-p2-stage-driver.md「子の入力の前提」）。--stage は ledger の段の照合に通して受け、値を比べずに導出へ渡す。
+function stageOf(o) {
+  if (o.stage === undefined) return null
+  openLedger(import.meta.url, need(o, 'state'), { stage: o.stage })
+  return o.stage
+}
+function loomCallOf(o) {
+  if (o['loom-call'] === undefined) return null
+  if (!/^c[1-9]\d*$/.test(o['loom-call'])) throw fail(`--loom-call は c<数>: ${o['loom-call']}`)
+  return o['loom-call']
+}
+function specOf(repo, spec) {
+  const abs = path.resolve(repo, spec)
+  if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--spec が読めない: ${abs}`)
+  const rel = assertRepoRelative(repo, toRel(repo, abs))
+  if (!specIds(read(abs)).length) throw fail(`--spec に仕様の ID（SP-<英大文字>-<数>）が無い: ${rel}`)
+  return rel
+}
+const specText = (L) => read(path.resolve(L.repo, L.spec))
+// 開いている指摘（ledger の openFindings）。台帳に写さず、読むたびに黒板から導く。
+function findingsOf(stateArg, L) {
+  const todo = L.stage ? readTodo(stateArg) : null
+  if (!todo) return []
+  return openFindings(todo, readFindings(stateArg), L.stage).map((f) => ({ key: f.key, layer: f.layer, severity: f.severity, claim: f.claim, path: f.path, quote: f.quote }))
+}
+
 function cmdInit(o) {
   const stateArg = need(o, 'state')
   const repo = path.resolve(need(o, 'repo'))
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
-  const design = readContract(stateArg, KIND.DESIGN)
-  if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
+  const stage = stageOf(o)
+  const loomCall = loomCallOf(o)
+  const spec = o.spec === undefined ? null : specOf(repo, o.spec)
+  const design = spec ? null : readContract(stateArg, KIND.DESIGN)
+  if (!spec && !design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
+  if (spec && !readContract(stateArg, KIND.GOAL)) throw fail('目標の契約（out/goal/goal.json）が無い（テストの設計は基準を読む）')
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -134,12 +176,37 @@ function cmdInit(o) {
   }
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ design, repo, roles, config })
+    const L = newLedger({ design, testDesign: spec ? readContract(stateArg, KIND.TEST_DESIGN) : null, spec, repo, roles, config })
+    if (stage) L.stage = stage
+    if (loomCall) L.loom_call = loomCall
     H.init(L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'test-cli.mjs')
-    return { ok: true, state: path.resolve(stateArg), design_version: design.version, code_units: unitList(L).length }
+    return { ok: true, state: path.resolve(stateArg), design_version: L.design_version, code_units: unitList(L).length }
   })
+}
+
+// 段の流れでは TEST_DESIGN から、mode の流れでは DESIGN から単位を作る。段の流れの plan の間は、まだ書いていない設計を待たない。
+function syncContracts(stateArg, L) {
+  if (!L.spec) {
+    const design = readContract(stateArg, KIND.DESIGN)
+    if (design) syncDesign(L, design)
+    return
+  }
+  const td = readContract(stateArg, KIND.TEST_DESIGN)
+  if (td) syncTestDesign(L, td)
+  else if (L.step !== 'plan') throw fail('テストの設計の契約（out/test/test-design.json）が無い（先に restart --step plan で書く）')
+}
+
+// 環境の失敗で止まった呼び出しの数え分を戻す（next と restart が同じ戻し方を使う）。
+function unblock(L) {
+  L.fail_streak = 0
+  for (const [uid, n] of Object.entries(L.env_tries || {})) {
+    if (uid === PLAN_TASK) L.plan_tries = Math.max(0, (L.plan_tries || 0) - n)
+    else if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
+  }
+  L.env_tries = {}
+  L.stopped = null
 }
 
 // ---------------- next ----------------
@@ -149,17 +216,8 @@ function cmdNext(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
-    const design = readContract(stateArg, KIND.DESIGN)
-    if (design) syncDesign(L, design)
-
-    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
-      L.fail_streak = 0
-      for (const [uid, n] of Object.entries(L.env_tries || {})) {
-        if (L.units[uid]) L.units[uid].tries = Math.max(0, (L.units[uid].tries || 0) - n)
-      }
-      L.env_tries = {}
-      L.stopped = null
-    }
+    syncContracts(stateArg, L)
+    if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') unblock(L)
 
     const d = decide(L)
     if (d.stop) {
@@ -173,7 +231,7 @@ function cmdNext(o) {
       }
     }
 
-    const { rows, plan } = buildWave(L)
+    const { rows, plan } = buildWave(L, d)
     if (!rows.length) {
       L.stopped = { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
       persist(H, L)
@@ -184,8 +242,8 @@ function cmdNext(o) {
     const cli = H.writeLauncher(CLI_PATH, 'test-cli.mjs')
     const args = { state: path.resolve(stateArg), callId, wave: { id: L.wave_seq, rows }, cli }
     L.pending = {
-      call_id: callId, step: 'tests', wave_id: L.wave_seq, workers: rows, plan,
-      launched: [{ id: L.wave_seq, step: 'tests', workers: rows }],
+      call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows, plan,
+      launched: [{ id: L.wave_seq, step: d.step, workers: rows }],
       next: null, taken: {}, done_tasks: {}, done_workers: [], submitted: {}, touched: {}, accepted_units: [],
       before: hashFiles(watchedAbs(L)),
       claims: 0, submits: 0, accepted: 0, prev_submits: 0, progressed: false,
@@ -193,7 +251,7 @@ function cmdNext(o) {
     }
     L.stopped = null
     persist(H, L)
-    return { step: 'tests', call_id: callId, args, estimate_agents: rows.length }
+    return { step: d.step, call_id: callId, args, estimate_agents: rows.length }
   })
 }
 
@@ -245,6 +303,13 @@ function closeWave(L, info = {}) {
     const touched = new Set((P.touched && P.touched[wid]) || [])
     for (const tid of taskIds) {
       if (done.has(tid) || sub.has(tid) || !touched.has(tid)) continue
+      if (P.step === 'plan') {
+        if (!planOpen(L)) continue
+        L.plan_tries = (L.plan_tries || 0) + 1
+        if (env) L.env_tries[PLAN_TASK] = (L.env_tries[PLAN_TASK] || 0) + 1
+        addEvent(L, { stage: 'plan', kind: 'missing_plan', text: 'テストの設計が取ったまま提出されなかった' })
+        continue
+      }
       const u = L.units[tid]
       if (u && u.tests_for !== u.design_hash) {
         u.tries = (u.tries || 0) + 1
@@ -302,12 +367,12 @@ function nextWaveOrHalt(L, P) {
   const d = decide(L)
   if (d.stop) return { halt: true, halt_kind: 'stop', reason: d.reasons[0] || d.stop }
   if (P.next) return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
-  const { rows, plan } = buildWave(L, P.rows_total || 0)
+  const { rows, plan } = buildWave(L, d, P.rows_total || 0)
   if (!rows.length) return { halt: true, halt_kind: 'limit', reason: '起動数の上限に達した' }
   if ((P.rows_total || 0) + rows.length > C.LIMITS.maxAgents) return { halt: true, halt_kind: 'rows', reason: '1 呼び出しの起動数上限に達した' }
   L.wave_seq += 1
   P.rows_total = (P.rows_total || 0) + rows.length
-  P.next = { wave_id: L.wave_seq, step: 'tests', workers: rows, plan }
+  P.next = { wave_id: L.wave_seq, step: d.step, workers: rows, plan }
   return { next_wave: { id: P.next.wave_id, rows: P.next.workers } }
 }
 
@@ -322,7 +387,8 @@ function cmdClaim(o) {
       if (d.stop) return { ok: true, done: true, ...nextWaveOrHalt(L, P) }
 
       const done = new Set(P.done_tasks[w.id] || [])
-      const assigned = arr((P.plan || {})[w.id]).filter((id) => !done.has(id) && L.units[id] && L.units[id].tests_for !== L.units[id].design_hash)
+      const open = (id) => (P.step === 'plan' ? id === PLAN_TASK && planOpen(L) : L.units[id] && L.units[id].tests_for !== L.units[id].design_hash)
+      const assigned = arr((P.plan || {})[w.id]).filter((id) => !done.has(id) && open(id))
       if (!assigned.length) {
         const dw = P.done_workers || (P.done_workers = [])
         if (!dw.includes(w.id)) dw.push(w.id)
@@ -335,7 +401,7 @@ function cmdClaim(o) {
       const sc = submitCmd(P.args.state, P.call_id, w, P.args.cli)
       return {
         ok: true,
-        tasks: assigned.map((id) => ({ id, kind: 'tests', result_path: H.resultPath(P.call_id, w.id, id) })),
+        tasks: assigned.map((id) => ({ id, kind: P.step, result_path: H.resultPath(P.call_id, w.id, id) })),
         submit_cmd: sc,
       }
     },
@@ -343,13 +409,35 @@ function cmdClaim(o) {
 }
 
 // ---------------- query ----------------
+function planInputs(H, stateArg, L, taskId) {
+  if (taskId !== PLAN_TASK) throw fail(`plan の段に知らない task: ${taskId}`)
+  const goal = readContract(stateArg, KIND.GOAL)
+  const text = specText(L)
+  return {
+    ok: true,
+    inputs: {
+      repo: L.repo,
+      spec: path.resolve(L.repo, L.spec),
+      spec_ids: specIds(text),
+      goal: goal ? goal.text : null,
+      criteria: arr(goal && goal.criteria).map((c) => ({ id: c.id, text: c.text, kind: c.kind, ...(c.symptom ? { symptom: c.symptom.text } : {}) })),
+      previous: readContract(stateArg, KIND.TEST_DESIGN),
+      findings: findingsOf(stateArg, L),
+      paths: [],
+      answers: arr(L.answers),
+      hints: H.hints(),
+    },
+  }
+}
+
 function cmdQuery(o) {
   const H = ledgerOf(o)
   const taskId = need(o, 'task')
   const workerId = need(o, 'worker')
   const res = H.query(o, {
     validate,
-    inputs: (L) => {
+    inputs: (L, P) => {
+      if (P.step === 'plan') return planInputs(H, need(o, 'state'), L, taskId)
       const u = L.units[taskId]
       if (!u) throw fail(`存在しない単位の task: ${taskId}`)
       // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無い（loom の外で単独で呼んだ）ときは null を渡し、空の配列になる。
@@ -363,21 +451,23 @@ function cmdQuery(o) {
         const row = vst && arr(vst.symptom).find((x) => x.criterion === r.id && x.goal_version === goal.version)
         return { ...r, shown: row ? { command: row.command, summary: row.summary } : null }
       })
+      const common = { repo: L.repo, invariants, symptoms, paths: u.tests, causes: arr(u.causes), answers: arr(L.answers), hints: H.hints() }
+      // 段の流れ（docs/design/loom-p2-stage-driver.md「子の入力の前提」）: unit は TEST_DESIGN のファイルの項、design は TEST_DESIGN。
+      if (L.spec) {
+        const td = readContract(need(o, 'state'), KIND.TEST_DESIGN)
+        const f = arr(td && td.files).find((x) => x.id === u.id)
+        if (!f) throw fail(`テストの設計の契約に無いファイルの task: ${taskId}`)
+        return { ok: true, inputs: { ...common, unit: { ...f, tests: u.tests, pins, repros, test_uses: [] }, design: td, spec: path.resolve(L.repo, L.spec) } }
+      }
       // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
       const doc = (name) => readAttached(need(o, 'state'), KIND.DESIGN, name).path
       return {
         ok: true,
         inputs: {
-          repo: L.repo,
+          ...common,
           unit: { id: u.id, title: u.title, responsibility: u.responsibility, paths: u.paths, tests: u.tests, pins, repros, test_uses: u.test_uses, depends_on: u.depends_on, covers: u.covers },
-          invariants,
-          symptoms,
-          paths: u.tests,
           design: doc(u.file),
           architecture: doc(L.arch_file),
-          causes: arr(u.causes),
-          answers: arr(L.answers),
-          hints: H.hints(),
         },
       }
     },
@@ -406,6 +496,7 @@ function cmdSubmit(o) {
       P.submits += 1
       const sub = (P.submitted || (P.submitted = {}))[w.id] || (P.submitted[w.id] = [])
       if (!sub.includes(taskId)) sub.push(taskId)
+      if (P.step === 'plan') return acceptPlan(H, need(o, 'state'), L, P, done, result)
 
       const u = L.units[taskId]
       const outAbs = outsideChanges(P.before || {}, waveAllowedSet(L, P))
@@ -428,6 +519,30 @@ function cmdSubmit(o) {
       return { ok: true, problems: [], dropped: false }
     },
   })
+}
+
+// テストの設計を契約に書く。役は repo を書かないので、波の前からの repo の変化は受け持ち外の変更として拒む。
+function acceptPlan(H, stateArg, L, P, done, result) {
+  const outside = outsideChanges(P.before || {}, new Set()).map((a) => toRel(L.repo, a))
+  const goal = readContract(stateArg, KIND.GOAL)
+  const spec = [{ path: L.spec, hash: contentHash(readFileSync(path.resolve(L.repo, L.spec))) }]
+  const r = result === null ? { problems: [NO_RESULT] } : planContract(result, { goal, spec })
+  const ps = [...(r.problems || []), ...(outside.length ? [`受け持ち外のファイルを変更した: ${outside.join(', ')}`] : [])]
+  if (ps.length) {
+    addEvent(L, { stage: 'plan', kind: 'rejected_output', text: ps.join(' / '), ref: PLAN_TASK })
+    L.plan_tries = (L.plan_tries || 0) + 1
+    const dropped = L.plan_tries >= MAX_ATTEMPTS
+    if (dropped) done.push(PLAN_TASK)
+    return { ok: false, problems: ps, dropped }
+  }
+  H.writeContract(TEST_DESIGN_FILE, r.testDesign)
+  syncTestDesign(L, r.testDesign)
+  L.planned = true
+  L.plan_tries = 0
+  for (const item of arr(result.unresolved)) if (C.isStr(item)) addEvent(L, { stage: 'plan', kind: 'unresolved', text: item })
+  done.push(PLAN_TASK)
+  P.accepted += 1
+  return { ok: true, problems: [], dropped: false }
 }
 
 // ---------------- rework / answer / dismiss / config / hint / status ----------------
@@ -461,7 +576,10 @@ function cmdRework(o) {
 function applyResolution(H, L, { id, kind, text }) {
   if (L.pending) throw fail(`未回収の呼び出し（pending）が開いているため ${kind} できない`)
   const answered = new Set(arr(L.answers).map((a) => a.target))
-  if (id.startsWith('attempts:')) {
+  if (id === PLAN_ATTEMPTS) {
+    L.plan_tries = 0
+    L.answers.push({ target: id, kind, text })
+  } else if (id.startsWith('attempts:')) {
     const uid = id.slice('attempts:'.length)
     if (!L.units[uid]) throw fail(`存在しない単位の id: ${id}`)
     L.units[uid].tries = 0
@@ -514,12 +632,80 @@ function cmdConfig(o) {
   })
 }
 
+// ---------------- restart / check（段の流れ。docs/design/loom-p2-stage-driver.md「子の入力の前提」「機械検査の指摘」） ----------------
+// 開いたままの呼び出しを、結果を取り込まずに閉じる。呼び出しの id を記録に残し、次の呼び出しに同じ id を振らない（遅れて届いた結果を ingest が拒む）。
+function dropPending(L) {
+  const P = L.pending
+  if (!P) return
+  closeWave(L)
+  const launched = P.launched || []
+  L.calls.push({ call_id: P.call_id, cycle: L.cycle, step: P.step, stages: launched.map((x) => x.step), waves: launched.length, agents: 0, failed: 0, submits: (P.prev_submits || 0) + (P.submits || 0), tokens: null, tokens_note: 'restart で結果を取り込まずに閉じた' })
+  addEvent(L, { stage: 'restart', kind: 'call_dropped', text: `restart で呼び出し ${P.call_id} を結果を取り込まずに閉じた`, ref: P.call_id })
+  L.pending = null
+}
+
+// 子の止まりを外し、--loom-call を status に書き、黒板の契約から同期し直す。--step plan はテストの設計を、write はテストの執筆を始める。
+function cmdRestart(o) {
+  const stateArg = need(o, 'state')
+  const step = need(o, 'step')
+  if (!['plan', 'write'].includes(step)) throw fail(`--step は plan か write: ${step}`)
+  const stage = stageOf(o)
+  const loomCall = loomCallOf(o)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (!L.spec) throw fail('restart は --spec で始めた台帳（段の流れ）だけが受ける（mode の流れは rework）')
+    dropPending(L)
+    unblock(L)
+    L.step = step
+    if (step === 'plan') {
+      L.planned = false
+      L.plan_tries = 0
+    }
+    syncContracts(stateArg, L)
+    L.stage = stage
+    L.loom_call = loomCall
+    L.cycle += 1
+    addEvent(L, { stage: 'restart', kind: 'restarted', text: `restart --step ${step}${loomCall ? `（${loomCall}）` : ''}` })
+    persist(H, L)
+    return { ok: true, step, cycle: L.cycle, design_version: L.design_version }
+  })
+}
+
+// 段に結んだ手がかりで、呼び出しの項の check（cases か ids）の記録を書く。呼び出しの項に無い id は ledger の前に拒む。
+function cmdCheck(o) {
+  const stateArg = need(o, 'state')
+  const call = loomCallOf({ 'loom-call': need(o, 'loom-call') })
+  const S = openLedger(import.meta.url, stateArg, { stage: need(o, 'stage') })
+  const todo = readTodo(stateArg)
+  if (!todo) throw fail('todo が無い（段の流れの外では check を流さない）')
+  const run = readContract(stateArg, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+  const item = run && run.calls.find((c) => c.id === call)
+  if (!item) throw fail(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
+  const L = ledgerOf(o).load(validate)
+  if (!L.spec) throw fail('check は --spec で始めた台帳（段の流れ）だけが受ける')
+  const td = readContract(stateArg, KIND.TEST_DESIGN)
+  if (!td) throw fail('テストの設計の契約（out/test/test-design.json）が無い')
+  const checks = {
+    cases: () => casesFindings(td, { specText: specText(L), goal: readContract(stateArg, KIND.GOAL) }),
+    ids: () => idsFindings(td, { testStatus: readContract(stateArg, KIND.TEST_STATUS), readText: (rel) => readRepo(L, rel) }),
+  }
+  if (!Object.hasOwn(checks, item.check)) throw fail(`呼び出し ${call} の check ${item.check} は test の検査でない（${Object.keys(checks).join('・')}）`)
+  const findings = checks[item.check]()
+  S.writeFindings({ call, method: 'machine', findings })
+  return { ok: true, call, check: item.check, findings: findings.length }
+}
+function readRepo(L, rel) {
+  const abs = path.resolve(L.repo, rel)
+  try { return existsSync(abs) && !statSync(abs).isDirectory() ? read(abs) : null } catch { return null }
+}
+
 function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')) } }
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 const COMMANDS = {
   init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
-  rework: cmdRework, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+  rework: cmdRework, restart: cmdRestart, check: cmdCheck, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 
 export function main(argv) {

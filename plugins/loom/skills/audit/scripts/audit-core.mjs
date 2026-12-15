@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
+  AUDIT_LAYERS, FINDING_SEVERITIES, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
@@ -219,10 +219,27 @@ export function lensRulesProblems(rules) {
   if (!C.isStr(rules.text)) p.push('rules.text が空')
   return p
 }
+// 段の流れ（docs/design/loom-p2-stage-driver.md「audit の record」）の層と重さ。層は --layer-target で受けた層（LAYER_IDS の部分集合）、
+// 重さは FINDING_SEVERITIES。表記は 1 つの層にだけ属するので、指摘の層は引用を取った単位の表記から 1 つに決まる。
+const SEVERITY_MEANINGS = 'block は照らす先に照らせない欠陥、high は照らす先の項目を満たさない、medium は満たすが抜けか誤読の恐れ、low は意味の変わらない表現の欠陥'
+export function stageRules(layerTargets) {
+  if (!layerTargets) return null
+  const layers = [...new Set(layerTargets.map((t) => t.layer))]
+  const refs = layers.map((l) => `${l}: ${layerTargets.filter((t) => t.layer === l).map((t) => t.ref).join('・')}`).join('、')
+  return { layers, text: `layer は欠陥のある生成物の層で、指摘の引用を取った単位の path が属する層を書く（層ごとの対象の path は ${refs}）。severity は ${FINDING_SEVERITIES.join('・')} から選ぶ（${SEVERITY_MEANINGS}）。` }
+}
+// 束の規則か段の流れの規則。段の流れでは --lenses の規則を受けない（CLI が拒む）。
+export const rulesOf = (L) => stageRules(L.layer_targets) || L.lens_rules
 // 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
-export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : AUDIT_LAYERS)
+export const usableLayers = (L) => (rulesOf(L) ? rulesOf(L).layers : AUDIT_LAYERS)
+export const severitiesOf = (L) => (L.layer_targets ? FINDING_SEVERITIES : C.SEVERITIES)
+// 表記（単位の path）が属する層。段の流れでなければ null（層を path で縛らない）。
+export const layersAt = (L, ref) => (L.layer_targets ? L.layer_targets.filter((t) => t.ref === ref).map((t) => t.layer) : null)
 // 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
-export const rulesFor = (L) => (L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {})
+export const rulesFor = (L) => {
+  const r = rulesOf(L)
+  return { ...(r ? { rules: { layers: r.layers, text: r.text } } : {}), ...(L.layer_targets ? { severities: [...FINDING_SEVERITIES] } : {}) }
+}
 const goalOf = (goalContract) => ({
   version: goalContract.version,
   text: goalContract.text,
@@ -232,7 +249,7 @@ const goalOf = (goalContract) => ({
   decisions: goalContract.decisions.map((x) => ({ ...x })),
 })
 
-export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null }) {
+export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null, layerTargets = null, stage = null, loomCall = null }) {
   const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
   return {
     version: 1,
@@ -254,6 +271,10 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     repo,
     targets: [...targets],
     contexts: [...contexts],
+    // 段の流れ（--layer-target・--stage・--loom-call）。渡さなければ null で、今のまま動く。
+    layer_targets: layerTargets,
+    stage,
+    loom_call: loomCall,
     link,
     seeds: [...seeds],
     goal: goalOf(goalContract),
@@ -294,7 +315,7 @@ function resetUnit(a, cycle) {
   a.cycle = cycle
 }
 
-export function startPhase(L, { goalContract, targets, contexts, repo, lenses, rules = null, phase, link }) {
+export function startPhase(L, { goalContract, targets, contexts, repo, lenses, rules = null, phase, link, layerTargets = null }) {
   const curLabel = L.phase || 'default'
   const prevEvents = phaseEvents(L)
   const b = board(L)
@@ -316,6 +337,7 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, r
   L.repo = repo
   L.targets = [...targets]
   L.contexts = [...contexts]
+  L.layer_targets = layerTargets
   L.link = link
   L.goal = goalOf(goalContract)
   if (lenses !== undefined) {
@@ -342,7 +364,7 @@ export const phaseEvents = (L) => L.events.slice(L.phase_start ? L.phase_start.e
 export const targetLenses = (L) => L.lenses
 export const isTarget = (a) => !!a && !a.context
 export const lensesFor = (L) => targetLenses(L)
-export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: L.lens_rules })).slice(0, 16)
+export const lensSetVersion = (L) => sha(canon({ lenses: targetLenses(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure })), rules: rulesOf(L) })).slice(0, 16)
 // 単位の読みの版。ファイルの段の担当は context を参照として読むので、観点・規則に加えて context の中身が変われば読み直す。
 export const readVersion = (L) => sha(canon([lensSetVersion(L), contextUnits(L).map((a) => [a.id, a.hash])])).slice(0, 16)
 export const obligations = (L) => [...L.goal.items, ...L.goal.criteria].map((x) => ({ id: x.id, text: x.text }))
@@ -424,13 +446,13 @@ export function principlesOfFinding(f, lens) {
   return C.arr(lens && lens.seeds).map((s) => ({ principle: s.principle, changed: s.changed }))
 }
 
-export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null, layers = AUDIT_LAYERS } = {}) {
+export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null, layers = AUDIT_LAYERS, severities = C.SEVERITIES } = {}) {
   const p = []
   p.push(...findingPrincipleProblems(f, where, principleSeeds))
   if (!C.isStr(f.claim)) p.push(`${where}: claim が空`)
   if (requireObligation && obligationIds && !obligationIds.includes(f.obligation)) p.push(`${where}: obligation が義務の id でない: ${f.obligation}`)
   if (!CONFIDENCES.includes(f.confidence)) p.push(`${where}: confidence が不正`)
-  if (!C.SEVERITIES.includes(f.severity)) p.push(`${where}: severity が不正`)
+  if (!severities.includes(f.severity)) p.push(`${where}: severity が ${severities.join('・')} のどれでもない: ${f.severity}`)
   if (layers && !layers.includes(f.layer)) p.push(`${where}: layer が使える層（${layers.join('・')}）の外: ${f.layer}`)
   p.push(...evidenceProblems(f, where))
   return p
@@ -449,7 +471,7 @@ export function locationProblems(locs, where, allowed, textOf) {
 }
 
 // ---------------- ファイルの段の結果照合 ----------------
-export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = AUDIT_LAYERS }) {
+export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = AUDIT_LAYERS, severities = C.SEVERITIES }) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const lIds = new Set(lenses.map((l) => l.id))
@@ -476,7 +498,7 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds, layers =
     else foundLenses.add(f.lens)
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
-    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds), layers }))
+    p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds), layers, severities }))
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
 
@@ -601,7 +623,7 @@ export function fullReviewScope(L) {
 }
 export function syncFullReview(L) {
   const scope = fullReviewScope(L)
-  const sig = sha(canon({ goal: L.goal.version, rules: L.lens_rules, read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
+  const sig = sha(canon({ goal: L.goal.version, rules: rulesOf(L), read: scope.read.map((id) => [id, L.assets[id] && L.assets[id].hash]), context: contextUnits(L).map((a) => [a.id, a.hash]) })).slice(0, 16)
   if (!scope.read.length) { L.full_review = null; return }
   if (!L.full_review || L.full_review.sig !== sig) {
     L.full_review = { state: 'open', sig, read: scope.read, unread: scope.unread, attempts: 0, read_id: null, reason: null, cause: null }
@@ -621,17 +643,16 @@ const intentId = (kind, parts) => `I-${kind[0]}-${sha(canon([kind, ...parts])).s
 const keyOf = (parts) => sha(canon(parts)).slice(0, 16)
 const subjectName = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, '')
 const closeNames = (a, b) => a !== b && a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))
-export const sampled = (f) => f.severity === 'HIGH' || parseInt(sha(f.id).slice(0, 2), 16) < 64
+export const sampled = (f) => ['HIGH', 'block', 'high'].includes(f.severity) || parseInt(sha(f.id).slice(0, 2), 16) < 64
 export const fileFacts = (L) => L.facts.filter((f) => f.origin === 'file' && (() => { const a = L.assets[f.unit]; return a && !a.context && a.read && a.read.id === f.read })())
 export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filter(([, a]) => isTarget(a)).map(([id, a]) => [id, a.read ? a.read.id : null]).sort())).slice(0, 16)
 
 // audit が所有する probe への判定手引きの文。層は台帳の束の規則（lens_rules）から組み、規則の文を束の共通の規則として足す。
-const SEV_LIST = C.SEVERITIES.join('・')
 const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
 export function probeGuides(L) {
   const layerList = usableLayers(L).join('・')
-  const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
-  const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}`
+  const rulesText = rulesOf(L) ? ` 束の共通の規則: ${rulesOf(L).text}` : ''
+  const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${severitiesOf(L).join('・')}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}`
   return {
     alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
     subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
@@ -1006,7 +1027,7 @@ export function applyProbeAnswer(L, answer, textOf) {
     const jid = factId('judgment', [phase, it.id, it.key, j.verdict, norm(j.quote)])
     const addedIds = []
     for (const af of j.added_findings || []) {
-      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false, layers: null })
+      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false, layers: null, severities: severitiesOf(L) })
       if (fp.length) { problems.push(...fp); continue }
       const locs = []
       for (const loc of af.locations || []) {
@@ -1207,7 +1228,8 @@ export function dedupeFindings(L, list, groups) {
     if (!map.has(key)) {
       map.set(key, {
         id: f.id, ids: [f.id], verdict: f.verdict, claim: f.claim, quote: f.quote,
-        layer: f.layer || null, obligation: f.obligation || null, severity: f.severity || null,
+        // 段の流れの層は表記から導く（record）ので、旧い 5 層の欄は null にする。
+        layer: L.layer_targets ? null : f.layer || null, obligation: f.obligation || null, severity: f.severity || null,
         confidence: f.confidence || null, origin: f.origin, provenance: provenance(L, f),
         paths: [...new Set(f.paths || [])], groups: gIds,
         claim_kind: f.claim_kind, evidence_level: f.evidence_level, principles: C.arr(f.principles),
@@ -1263,6 +1285,7 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen,
+    ...(L.loom_call ? { loom_call: L.loom_call } : {}),
     phase: L.phase,
     goal_version: L.goal.version,
     units,
@@ -1295,7 +1318,7 @@ export function phaseOf(L) {
   return {
     schema: 1,
     phase: L.phase,
-    frame_sig: frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link }),
+    frame_sig: frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: rulesOf(L), link: L.link }),
     phase_start: { ...L.phase_start },
   }
 }

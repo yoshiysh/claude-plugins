@@ -5,6 +5,7 @@ description: >
   単位ごとの詳細設計（spec: 仕様・受け入れ・振る舞い・分け方・ケース・前提・決めきらない語の照合）を独立した役で作り、
   設計書と契約ファイル（out/design/design.json）を返す設計専用のスキル。
   差し戻しの要求（方式設計または特定単位の詳細設計のやり直し）を rework で受け、該当単位と依存元の設計だけをやり直す。
+  loom の段の流れでは、仕様（--spec）の ID を covers にし、テストの設計（out/test/test-design.json）のファイルを単位に受け持たせ、ケースは書かない。
   「この目標から方式設計と詳細設計を作って」「この単位の設計を指摘の原因に沿ってやり直して」のような設計だけの依頼と、
   loom が設計の段を呼ぶときに使うこと
   （Use when creating or reworking architecture and per-unit specifications from a fixed goal contract with mechanical shape and premise checks）。
@@ -43,6 +44,12 @@ CLI は `node [SKILL_DIR]/scripts/design-cli.mjs`（以下 `CLI`）。出力は 
 4. **結果の取り込み**: Workflow の返り値をファイルに書き、`CLI ingest --state <stateDir> --call <call_id> --result <file>` を流してから手順 3 に戻る。
 5. **差し戻し（必要時）**: 設計レビュー等で差し戻されたら `CLI rework --state <stateDir> --layer arch` または `--layer unit --unit <id> --cause <text>`（あるいは `--file <json>`）を流し、手順 3 に戻る。
 
+loom の段の流れでは、loom の driver が返す子のコマンドをそのまま流し、その後は手順 3・4 を止まるまで回す。詳細は [references/design.md の段の流れ](references/design.md#段の流れp2)。
+
+- `CLI init --state <stateDir> --repo <repo> --spec <仕様> --stage <段> --loom-call <id>`: テストの設計（`out/test/test-design.json`）が要る。開いている指摘を役に渡す。
+- `CLI restart --state <stateDir> --stage <段> --loom-call <id>`: 方式設計から作り直す。開いた呼び出しは結果を取り込まずに閉じる。
+- `CLI check --state <stateDir> --stage <段> --loom-call <id>`: 呼び出しの項の検査（`units`）を流し、指摘の記録を書く。Workflow は呼ばない。
+
 ## Workflow を呼ぶ
 
 > **透過実行 route**: 現在の tool inventory に native `Workflow` があり、この call が未試行なら native を 1 回だけ使う。
@@ -76,7 +83,8 @@ Workflow({
 ## 出力
 
 - `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・設計書の写しの名前と指紋（`files`・`arch_file`・`units[].file`）・`link_pattern`
-- `out/design/status.json`（`KIND.DESIGN_STATUS`）
+- `out/design/status.json`（`KIND.DESIGN_STATUS`）。段の流れでは `loom_call` に呼び出しの id を持つ
+- 段の流れ: `check` の指摘の記録（`out/design/stages/<段>/findings-*-units.json`）
 - `out/design/docs/_architecture.md`・`out/design/docs/<U>.md`: 完了のときに出す設計書の写し。ほかのスキルは ledger の `readAttached` で指紋を照らして読む
 - `<stateDir>/design/docs/`: 描き直しのための design 自身の置き場（契約ではなく、ほかのスキルは読まない）
 

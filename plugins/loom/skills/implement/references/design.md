@@ -6,12 +6,12 @@ loom の S6（Issue #281）のうち、設計とテストに合わせて依存�
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
+| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`、段の流れの `restart`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `implementer` 1 役（`opus` / `medium` / `context_tokens: 1000000`） |
 | `implement-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'implement-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `implementer` の手引き |
 | `scripts/implement-core.mjs` | 台帳を読み書きしない処理（`syncContracts`・`implPending`・`depsDone`・`implTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
-| `scripts/implement-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
+| `scripts/implement-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`restart`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
@@ -27,6 +27,15 @@ loom の S6（Issue #281）のうち、設計とテストに合わせて依存�
    - さらに `submit` と `closeWave` で、`u.tests` の現在ハッシュを `KIND.TEST_STATUS` の `u.tests_hash` と照合し、1 ファイルでも異なれば拒否する（波をまたいだ改変も検知）。
 4. **契約の出力**: `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
 5. **差し戻し（`rework`）**: 指定された単位の `impl_for` を `null` に戻し（テストは維持）、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。
+
+
+## 段の流れ（P2）
+
+loom の playbook の `impl` の段の手 3（[P2 の詳細設計](../../../../../docs/design/loom-p2-stage-driver.md)が正本）。分かれ目はテストの設計の契約（`KIND.TEST_DESIGN`）の有る無しで、段の名前と比べない（INV-3(c)）。無ければ上の「処理の流れ」のまま（mode の流れ。P7 まで残す）。
+
+- **テストが揃ったか。** `TEST_STATUS` の単位はテストのファイルで、設計の単位と id が合わない。単位の `tests` の全ての path が `TEST_STATUS` のどれかの単位の `tests_hash` に指紋を持てば揃ったとし、`tests_for` に設計の指紋を置く。指紋は path ごとに `TEST_STATUS` から取り、実装時の `impl_tests` との比べ方は mode の流れと同じ。
+- **`init --loom-call <id>`。** 揃っていない単位があっても拒まない（`next` が `blocked`（`cause: 'test'`）で返し、loom が段の結果として扱う）。
+- **`restart [--loom-call <id>]`。** 開いた呼び出しを結果を取り込まずに閉じ（id は `calls` に残し、次の呼び出しに同じ id を振らない）、環境の失敗の止まりを戻し、契約から同期し直し、`--loom-call` を status に書く。設計の指紋かテストの指紋が変わった単位は同期で実装し直しに戻る。`rework` と違ってやり直しの回数を数えない（上限は loom の段の 2 周）。
 
 ## 問いの推奨（#379）
 
