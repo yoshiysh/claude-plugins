@@ -641,7 +641,7 @@ function cmdExpand(o) {
     // 理由の全文は todo の契約が持つ。行は 200 字までなので、長い理由は行では切る。
     for (const it of todo.items.filter((x) => x.state === 'skipped')) {
       const reason = [...it.reason].length > SKIP_LOG_REASON ? `${[...it.reason].slice(0, SKIP_LOG_REASON).join('')}…` : it.reason
-      H.log({ kind: 'mode', decision: `run ${n} で段 ${it.stage} を外した: ${reason}`, pointers: [`path:${repo}`] })
+      H.log({ kind: 'skip', decision: `run ${n} で段 ${it.stage} を外した: ${reason}`, pointers: [`path:${repo}`] })
     }
     return { ok: true, run: n, playbook: playbook.id, items: todo.items }
   })

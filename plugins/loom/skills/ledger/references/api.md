@@ -106,7 +106,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 - 照合は全て `compute` を呼ぶ前に済ませ、外れたら `compute` を呼ばず、何も書かずに `LedgerError`。照らすのは、`stage` が `STAGE_IDS` にあること、todo と今の run の `LOOM_RUN` が在ること、`call` がその `calls` の項であること、項の段が `stage` で項の部分が `machine` であること、持ち主がその `check` の書き手であること（`findingsFile` の名前を登録簿の持ち主の項に通す）。
 - `compute(項)` は `LOOM_RUN.calls` の項（`{ id, stage, entry, round, hand, part, check, sig }`）を受け、指摘の項（`{ layer, severity, claim, path, quote }`）の配列を返す。1 回だけ呼ぶ。投げた `LedgerError` はそのまま出る（記録を書かない）。
 - 返った配列を `writeFindings` と同じ口で記録に書く（指摘 0 件でも書く）。
-- 記録を書いた後に、持ち主の平らな status の契約が在れば、その `loom_call` を `call` にして書き直す（持ち主の台帳の lock の中で。status が無ければ書かない）。子の台帳（`ledger.json`）には写さないので、子が次に自分の status を書くとき、`loom_call` は子の台帳の値に戻る。driver は機械の部分の終わりを記録で決めるので、この欄は補助の写しで、記録より先に書かない（status を先に書いて落ちると、driver が同じ呼び出しを `check` でなく `next` で返し直すため）。
+- status の `loom_call` は書かない。driver は機械の部分の終わりを記録の `call` で決めるので、status に写すと子の台帳の値と食い違う写しが増えるだけになるため。
 - 返り値の `findings` は書いた指摘の数。
 
 **台帳の共通の枠。** `load` と `init` が照らすのは、呼び出しの枠が読み書きする欄だけ: `version`（整数）・`rev`（整数）・`cycle`（1 以上の整数）・`pending`（null か object で `call_id` を持つ）・`calls`・`agents`・`events`（配列）・`fail_streak`（整数）・`wave_seq`（整数）・`hints_read`（配列）・`stopped`（null か `{ stop, reasons }`）。ほかの欄はスキルの `validate` が照らす。今の `load`（`ledger-cli.mjs:56`）の形式の検査のうち、目標の項目・計画・観点・意図・全文レビューなどの欄の検査は audit の欄なので、S3 で audit の `validate` に移る。
@@ -122,7 +122,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `readFindings(stateDir) → [{ stage, file, data }]` | 全ての指摘の記録（下の「指摘の契約」） |
 | `readTodo(stateDir) → object \| null` | 今の run の todo（下の「todo の契約」） |
 
-読み出しは誰でも全ての契約ファイルを読める。書く口は無い。読み出しの引数の `kind` に渡してよいのは `KIND` の定数だけ（INV-3(b)。文字列の literal を渡すと検査が違反にする）。
+読み出しは誰でも全ての契約ファイルを読める。書く口は無い。読み出しの引数の `kind` に渡してよいのは `KIND` の定数だけ（INV-3(b)。文字列の literal を渡すと検査が違反にする）。`KIND` は読み出しの引数と `contractProblems` の第 1 引数の外で使わない。
 
 ### kinds: 契約の種類の定数
 
@@ -279,7 +279,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `calls` | `[{ call_id: 空でない文字列, agents: 0 以上の整数, failed: 0 以上の整数, tokens: 0 以上の整数 \| null }]` |
 | `agents_total` | 整数（loom が流れ全体の起動数を足す元） |
 | `unseen` | `[{ what, why }]`（見ていないもの） |
-| `loom_call` | 任意。loom の段の流れで呼ばれたときの呼び出しの id（`CALL_ID`。`--loom-call` で受けた値か、`runStagedCheck` が記録の後に書いた値）。loom は status が complete でこの欄が今の呼び出しの id のときに、子を動かす部分が終わったとする（P2） |
+| `loom_call` | 任意。loom の段の流れで呼ばれたときの呼び出しの id（`CALL_ID`。`--loom-call` で受けた値）。loom は status が complete でこの欄が今の呼び出しの id のときに、子を動かす部分が終わったとする（P2） |
 
 **問いの推奨（#379）。** `questions` の各項は `id`・`text` に加えて推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`）を全て持ち、欠くと status のスキーマが拒む（閉じた object。`schema` の `refine` として `adviceProblems` を載せ、欄の整合も同じ照合で落とす）。loom の報告（`actions` の `child` 項）が写す元で、loom が推奨を作らないための欄。
 - `has_recommendation: true`: `recommendation` は空でなく `推奨なし` で始まらない。`evidence` は空でない（現物への参照）。`risk` は空でなく `不明` でない（推奨を採るリスクを言えないなら推奨を持てない）。
@@ -355,7 +355,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `seq` | 1 からの通し番号（`log.lock` の中で最後の行 + 1） |
 | `at` | ISO 8601 の時刻（`opts.now` から） |
 | `skill` | 書いた手がかりの持ち主（引数ではない）。段に結んだ手がかりは `<owner>/<stage>`。`readLog` の行では `skill`（持ち主）と `stage`（段。無ければ null）に分ける |
-| `kind` | `mode`・`answer`・`limit`・`dismiss`・`retract` のどれか |
+| `kind` | `mode`・`answer`・`limit`・`dismiss`・`skip`・`retract` のどれか（`skip` は段の流れの `expand` が外した段。P2） |
 | `decision` | 判断の短い文。タブ・改行を含まず 200 字まで |
 | `pointers` | 空白で区切ったポインタ（1 つ以上。`entry.pointers` は文字列の配列で受け、各要素は空白・タブを含まない） |
 | `retracts` | `retract` の行だけ、打ち消す行の `seq`。ほかは空 |
@@ -364,7 +364,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 `skill` の列を置くのは、`id:` のポインタを書いた持ち主の台帳で解くため。契約ファイルではないので INV-3(a) の「欄を置かない」の外だが、これを読んで値を比べるコードは INV-3(c) の検査に当たる（読み出しの返す値が出どころになる）。
 
-**`log(entry)` の入力。** `entry` は `{ kind, decision, pointers, repo? }` の object で、ほかの鍵があれば拒む。`kind` は `mode`・`answer`・`limit`・`dismiss` のどれか（`retract` は拒む）。`decision` は上の列の条件の文字列。`pointers` は 1 つ以上の文字列の配列で、`log:` のポインタを含めば拒む。`repo` は絶対 path の文字列で、`commit:` のポインタがあるときだけ要り、無いときに渡せば拒む。打ち消しの行と `log:` のポインタを書けるのは `retract()` だけにする（`log()` から打ち消しを書けると、持ち主の照合を通らない打ち消しが作れるため）。
+**`log(entry)` の入力。** `entry` は `{ kind, decision, pointers, repo? }` の object で、ほかの鍵があれば拒む。`kind` は `mode`・`answer`・`limit`・`dismiss`・`skip` のどれか（`retract` は拒む）。`decision` は上の列の条件の文字列。`pointers` は 1 つ以上の文字列の配列で、`log:` のポインタを含めば拒む。`repo` は絶対 path の文字列で、`commit:` のポインタがあるときだけ要り、無いときに渡せば拒む。打ち消しの行と `log:` のポインタを書けるのは `retract()` だけにする（`log()` から打ち消しを書けると、持ち主の照合を通らない打ち消しが作れるため）。
 
 **ポインタ。** 書くときに全てを照らし、1 つでも解けなければ行を書かずに拒む。
 
@@ -377,13 +377,13 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **式文字の無害化（#332）。** 表計算で開かれると `= + - @` で始まるセルは式として実行される。書くとき、`decision`（`retract` の理由を含む）の先頭が `= + - @` のどれかなら `'` を前置して書く（200 字の数えは前置を除いた本文）。`readLog` は、`decision` の先頭が `= + - @` で前置の無い行を拒む（人が手で書き足した行も式として読まれないため）。`readLog` の返す `decision` は行のまま（前置を含む）。
 
-**`decide(L, entry)`（#332）。** 司令塔の判断を、台帳の出来事と判断ログの行の両方に載せる。`entry` は `{ kind, decision, ref?, pointers?, repo? }`（`kind` は `log` と同じ 4 つ）。先に渡されたポインタを全て照らし（`id:` は保存前の `L` の中の id も解ける）、行の持ち主の `log.lock` の中で `log.tsv` を読み直し、(1) `addEvent(L, { stage: 'decision', kind: 'decision_<kind>', text: decision, ref })` (2) `save(L)` (3) 行の追記（`pointers: ['id:<出来事の id>', ...pointers]`）の順に行う。ロックを取れない・`log.tsv` が読めない・ポインタが解けない失敗は (1) の前に出て、呼び出し元が `L` に加えた変更も保存されない。出来事が先に台帳に載ってから行を書くので、行があって出来事が無い状態は作らない（出来事があって行が無い状態は、(2) の後の追記の入出力の失敗だけで起き、その `L` の変更は保存済み）。返り値は `{ event, seq }`。status の契約へ写すのは呼ぶ側（`events: L.events`）。retro はこの出来事を status から読み、`log.tsv` は読まない（INV-4）。
+**`decide(L, entry)`（#332）。** 司令塔の判断を、台帳の出来事と判断ログの行の両方に載せる。`entry` は `{ kind, decision, ref?, pointers?, repo? }`（`kind` は `log` と同じ 5 つ）。先に渡されたポインタを全て照らし（`id:` は保存前の `L` の中の id も解ける）、行の持ち主の `log.lock` の中で `log.tsv` を読み直し、(1) `addEvent(L, { stage: 'decision', kind: 'decision_<kind>', text: decision, ref })` (2) `save(L)` (3) 行の追記（`pointers: ['id:<出来事の id>', ...pointers]`）の順に行う。ロックを取れない・`log.tsv` が読めない・ポインタが解けない失敗は (1) の前に出て、呼び出し元が `L` に加えた変更も保存されない。出来事が先に台帳に載ってから行を書くので、行があって出来事が無い状態は作らない（出来事があって行が無い状態は、(2) の後の追記の入出力の失敗だけで起き、その `L` の変更は保存済み）。返り値は `{ event, seq }`。status の契約へ写すのは呼ぶ側（`events: L.events`）。retro はこの出来事を status から読み、`log.tsv` は読まない（INV-4）。
 
 **打ち消し。** `retract(seq, reason)` は `kind: retract`、`retracts: seq`、`decision: reason`、`pointers: log:<seq>` の行を足す。打ち消せるのは、在って、`retract` の行でなく、まだ打ち消されていない、同じ持ち主かつ同じ段（平らどうしを含む）の手がかりが書いた行だけ。`readLog` は打ち消された行に `retracted_by` を付け、行は消さない。
 
 **`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、3 列目が `<持ち主>` か `<持ち主>/<STAGE_IDS のどれか>` の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ持ち主かつ同じ段で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
-書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss と、段の流れの `expand` が外した段）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
 
 ## 段・層・todo・指摘（P1）
 
@@ -718,7 +718,7 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 
 **(a) 欄。** loom のスキルについては上の「契約ファイル」のスキーマのテストで照らす。スキーマを持たない coverage-* に当てるときは、(c) の違反の出どころの根（CLI の欄の名前 `--<欄>`、台帳の欄の path）を (a) の違反として `key` に入れて返す（1 つの根は 1 件）。`file`・`line`・`end_line` は、その根を持つ最初の (c) の違反の位置。契約ファイルと `process.argv` の要素から来た値も (c) の出どころにするが、(a) の根にはしない。検査器はスキルを見分けず、loom のスキルにも同じ形で (a) を返す（(c) の違反と同時に出る）。
 
-**(b) 種類の定数。** `SURFACE.kinds` の値（ledger の api.mjs から import した `KIND`）とその欄の参照で、`SURFACE.read` の関数の呼び出しの第 2 引数の位置にないものは違反。比較・代入・object への格納・書き込みの操作の引数を含む。直し方「種類の定数は読み出しの引数にだけ渡す。書き込みは自分の契約ファイルの名前で行う」。
+**(b) 種類の定数。** `SURFACE.kinds` の値（ledger の api.mjs から import した `KIND`）とその欄の参照で、`SURFACE.read` の関数の呼び出しの第 2 引数の位置にないものは違反。比較・代入・object への格納・書き込みの操作の引数を含む。直し方「種類の定数は読み出しの引数にだけ渡す。書き込みは自分の契約ファイルの名前で行う」。例外として、pure の `contractProblems` の呼び出しの第 1 引数の `KIND.<名前>` は違反にしない（書く前に自分の契約の照合の問題を集めるための読み取りで、書き込みの口にならないため。P2）。
 
 ### INV-4 契約
 

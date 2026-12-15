@@ -8,7 +8,8 @@ import { STAGE_IDS } from './canon.mjs'
 import { LedgerError, OWNER_RE, appendNoFollow, realState, regularOrMissing } from './store.mjs'
 
 const LOG = 'log.tsv'
-const ENTRY_KINDS = ['mode', 'answer', 'limit', 'dismiss']
+// skip は段の流れの expand が外した段（P2）。
+const ENTRY_KINDS = ['mode', 'answer', 'limit', 'dismiss', 'skip']
 const ENTRY_KEYS = ['kind', 'decision', 'pointers', 'repo']
 const KINDS = [...ENTRY_KINDS, 'retract']
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/

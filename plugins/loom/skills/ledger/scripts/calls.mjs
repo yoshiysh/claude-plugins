@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findingsFile } from './board.mjs'
-import { KIND, PART_METHOD, entryFor, readContract, readTodo, statusEntryOf, writeContractIn } from './contracts.mjs'
+import { KIND, PART_METHOD, entryFor, readContract, readTodo, writeContractIn } from './contracts.mjs'
 import { LedgerError, contentHash, makeStore, needFn } from './store.mjs'
 
 export const MAX_ATTEMPTS = 2 // 同じ単位・担当・段の欠け（返らない・照合に落ちる）の上限
@@ -249,8 +249,8 @@ export function writeFindingsIn(S, { call, method, findings } = {}) {
   writeContractIn(S, findingsFile(data), data)
 }
 
-// 機械検査の部分の骨組み。照合を全て済ませてから compute(呼び出しの項) を 1 回呼び、返った指摘の配列を記録に書き、
-// 持ち主の status が在ればその loom_call を呼び出しの id にする。持ち主は metaUrl から導く（INV-2）。
+// 機械検査の部分の骨組み。照合を全て済ませてから compute(呼び出しの項) を 1 回呼び、返った指摘の配列を記録に書く。
+// status の loom_call は書かない（driver は機械の部分の終わりを記録の call で決める）。持ち主は metaUrl から導く（INV-2）。
 export function runStagedCheck(metaUrl, stateDir, { stage, call } = {}, compute) {
   needFn(compute, 'runStagedCheck の compute')
   const S = makeStore(metaUrl, stateDir, stage === undefined ? {} : { stage })
@@ -260,14 +260,5 @@ export function runStagedCheck(metaUrl, stateDir, { stage, call } = {}, compute)
   entryFor(S.owner, findingsFile({ run: todo.run, entry: c.entry, round: c.round, hand: c.hand, check: c.check }))
   const findings = compute(c)
   writeFindingsIn(S, { call, method: 'machine', findings })
-  // 記録の後に書く。driver は機械の部分の終わりを記録で決めるので、status を先に書いて落ちても、同じ呼び出しを check で返し直せる。
-  const e = statusEntryOf(S.owner)
-  if (e) {
-    const F = makeStore(metaUrl, stateDir)
-    F.withLock(() => {
-      const st = readContract(F.state, e.kind)
-      if (st) writeContractIn(F, e.file, { ...st, loom_call: call })
-    })
-  }
   return { call, check: c.check, findings: findings.length }
 }

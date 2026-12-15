@@ -37,7 +37,7 @@ loom の playbook の `impl` の段の手 1・2（[P2 の詳細設計](../../../
 |---|---|
 | `init --spec <仕様> [--stage <段>] [--loom-call <id>]` | `TEST_DESIGN` が無ければ拒む。仕様は repo の中の通常のファイルで、`SP-` の ID を 1 つ以上持ち、方式設計の入力（`input_paths`）にも入る |
 | `restart [--stage <段>] [--loom-call <id>]` | 開いた呼び出しを結果を取り込まずに閉じ（ledger の `dropCall`）、環境の失敗の止まりを戻し、`--loom-call` を status に書き、方式設計から作り直す（`need_arch`）。古い `out/design/design.json` は消す。`rework` と違ってやり直しの回数を数えない（上限は loom の段の 2 周） |
-| `check --stage <段> --loom-call <id>` | ledger の `runStagedCheck` に検査の関数を渡す。ledger が今の run の `LOOM_RUN.calls` からその id の項を引いて照らし、design は項の `check`（`units`）を流して指摘の配列を返し、ledger が記録を書く（指摘 0 件でも書く）。項に無い id と、design の検査でない `check` は記録を書かずに拒む。台帳は書かない。status が在れば、ledger がその `loom_call` を呼び出しの id にする |
+| `check --stage <段> --loom-call <id>` | ledger の `runStagedCheck` に検査の関数を渡す。ledger が今の run の `LOOM_RUN.calls` からその id の項を引いて照らし、design は項の `check`（`units`）を流して指摘の配列を返し、ledger が記録を書く（指摘 0 件でも書く）。項に無い id と、design の検査でない `check` は記録を書かずに拒む。台帳と status は書かない |
 
 - **covers。** 仕様の ID（ledger の `specIds`）で、`cover_ids` として役に渡す。全ての ID に受け皿の単位が要る（`checkArch` の今の規則を、仕様の ID に当てる）。
 - **テストのファイル。** code の単位の `tests` は `TEST_DESIGN.files` の path だけで、どの path もちょうど 1 つの code の単位が持つ。`pins`・`repros` は書かない（固定と再現のファイルは `TEST_DESIGN` の `role` が持つ）。どれも方式設計の提出で拒む。詳細設計は `cases` を書かない（`checkSpec` の `cases: false`。ケースの受け入れと分け方を覆う照合も当てない）。

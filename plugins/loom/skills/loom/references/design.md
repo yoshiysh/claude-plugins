@@ -470,7 +470,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 - **呼び出しの id。** 黒板の中で一意にし、番号は前の run の `LOOM_RUN.calls` の最大の続きから振る（`step` が前の run の最大を `snap` に載せる）。子の台帳は run をまたいで残るので、振り直すと前の run の子の status の `loom_call` を今の呼び出しの終わりと取り違える。
 - **再現。** 1 つの手に 1 回だけ、LLM の部分の直後に `needsRepro` が空でないときに返す。再現の後は必ず記録の部分へ進み、残った `needsRepro` は記録に入れず、`disclosures` の「記録に入れなかった LLM の指摘」に未実証として出す。
 - **部分の表と id の型。** 部分ごとの置ける手（`PART_HANDS`）・記録を書く部分の method（`PART_METHOD`）・id の型（`CALL_ID`）は ledger の pure から import し、写しを持たない。
-- **外した段の記録。** 外した段と理由は todo の契約が持ち、`step` の `disclosures` が毎回先頭に出す。`expand` は todo と `LOOM_RUN` を書いた後に、外した段ごとに判断ログへ ledger の `log` で 1 行（`kind: 'mode'`、ポインタは `path:<repo>`。理由が長ければ行では切り、全文は todo が持つ）を書く。`decide` は loom の台帳（mode の流れの印）を作るので使わない。拒んだ `expand` は書かない。
+- **外した段の記録。** 外した段と理由は todo の契約が持ち、`step` の `disclosures` が毎回先頭に出す。`expand` は todo と `LOOM_RUN` を書いた後に、外した段ごとに判断ログへ ledger の `log` で 1 行（`kind: 'skip'`、ポインタは `path:<repo>`。理由が長ければ行では切り、全文は todo が持つ）を書く。`decide` は loom の台帳（mode の流れの印）を作るので使わない。拒んだ `expand` は書かない。
 - **`disclosures` の順。** 外した段 → 記録に入れなかった LLM の指摘 → 開示して合格にした指摘 → goal の引用元を照らし直していないこと。
 - **audit の始め。** audit の `init`・`reframe` には `--repo` を渡さない。audit が repo の根を `LOOM_RUN.repo` から取る。
 

@@ -977,8 +977,6 @@ export const REGISTRY = Object.freeze([
   ].map(([kind, dir, checks]) => ({ kind, dir, file: findingsName(checks), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile, checks: Object.freeze(checks) })),
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
-// 持ち主の平らな status の項（無ければ null）。段の記録を書いた書き手の status へ、呼び出しの id を書くときに引く。
-export const statusEntryOf = (owner) => REGISTRY.find((e) => e.dir === owner && e.status && typeof e.file === 'string') || null
 
 // 問いの契約の種類の一覧（references/api.md「pure」の probeQueryKinds）: PROBE_QUERY_SCHEMA を持つ登録簿の項の種類。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引く。
 // 指摘の記録の書き手の種類ごとの check の名前（{ 種類: [check] }）。loom は写しを持たずにこれを読む。
