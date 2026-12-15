@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { addEvent } from './calls.mjs'
+import { STAGE_IDS } from './canon.mjs'
 import { LedgerError, OWNER_RE, appendNoFollow, realState, regularOrMissing } from './store.mjs'
 
 const LOG = 'log.tsv'
@@ -17,6 +18,10 @@ const POINTER = { id: /^id:\S+$/, path: /^path:\/\S*$/, commit: /^commit:[0-9a-f
 const FORMULA = /^[=+\-@]/
 const neutralize = (d) => (FORMULA.test(d) ? `'${d}` : d)
 const formOf = (p) => Object.keys(POINTER).find((k) => POINTER[k].test(p)) || null
+// 3 列目は書いた手がかりの持ち主と段（平らなら <owner>、段なら <owner>/<stage>）。段の行を区別し、打ち消しと id: のポインタの解き先を段ごとに決めるため。
+const WRITER = new RegExp(`^(${OWNER_RE.source.slice(1, -1)})(?:/(${STAGE_IDS.join('|')}))?$`)
+const writerOf = (S) => (S.stage === undefined ? S.owner : `${S.owner}/${S.stage}`)
+const sameWriter = (row, skill, stage) => row.skill === skill && row.stage === stage
 
 function decisionProblem(d) {
   if (typeof d !== 'string' || !d) return 'decision が空'
@@ -30,11 +35,14 @@ function parseRow(line, n, rows) {
   const fail = (why) => { throw new LedgerError(`判断ログの ${n} 行目: ${why}`) }
   const c = line.split('\t')
   if (c.length !== 7) fail(`列が 7 つでない（${c.length} 列）`)
-  const [seqText, at, skill, kind, decision, ptrText, retractsText] = c
+  const [seqText, at, writer, kind, decision, ptrText, retractsText] = c
   if (!/^[1-9]\d*$/.test(seqText) || Number(seqText) !== rows.length + 1) fail(`seq が 1 から欠けずに増えていない（${rows.length + 1} のはずが ${seqText}）`)
   const seq = Number(seqText)
   if (!ISO.test(at) || Number.isNaN(Date.parse(at))) fail(`at が ISO 8601 の時刻でない: ${at}`)
-  if (!OWNER_RE.test(skill)) fail(`skill が持ち主の名前の形でない: ${skill}`)
+  const w = WRITER.exec(writer)
+  if (!w) fail(`3 列目が <持ち主> か <持ち主>/<段> の形でない: ${writer}`)
+  const skill = w[1]
+  const stage = w[2] ?? null
   if (!KINDS.includes(kind)) fail(`kind が ${KINDS.join('・')} のどれでもない: ${kind}`)
   if (!decision) fail('decision が空')
   if (FORMULA.test(decision)) fail(`decision が表計算の式文字（= + - @）で始まり、引用符の前置が無い: ${decision.slice(0, 20)}`)
@@ -47,10 +55,10 @@ function parseRow(line, n, rows) {
     const target = retracts < seq ? rows[retracts - 1] : null
     if (!target) fail(`retracts が前の在る行を指さない: ${retractsText}`)
     if (target.kind === 'retract') fail(`retracts が打ち消しの行を指す: ${retracts}`)
-    if (target.skill !== skill) fail(`打ち消す行（${retracts}）の skill ${target.skill} が、この行の skill ${skill} と違う`)
+    if (!sameWriter(target, skill, stage)) fail(`打ち消す行（${retracts}）の書き手 ${target.skill}${target.stage ? `/${target.stage}` : ''} が、この行の書き手 ${writer} と違う`)
     if (target.retracted_by !== null) fail(`行 ${retracts} は既に ${target.retracted_by} で打ち消された`)
   } else if (retractsText !== '') fail('retract でない行に retracts がある')
-  const row = { seq, at, skill, kind, decision, pointers, retracts, retracted_by: null }
+  const row = { seq, at, skill, stage, kind, decision, pointers, retracts, retracted_by: null }
   if (retracts !== null) rows[retracts - 1].retracted_by = seq
   return row
 }
@@ -87,7 +95,7 @@ function hasId(v, id) {
 function appendRow(S, now, { kind, decision, pointers, retracts }) {
   const rows = readRows(S.state)
   const seq = rows.length + 1
-  appendNoFollow(path.join(S.state, LOG), `${[seq, new Date(now()).toISOString(), S.owner, kind, neutralize(decision), pointers.join(' '), retracts ?? ''].join('\t')}\n`)
+  appendNoFollow(path.join(S.state, LOG), `${[seq, new Date(now()).toISOString(), writerOf(S), kind, neutralize(decision), pointers.join(' '), retracts ?? ''].join('\t')}\n`)
   return seq
 }
 
@@ -120,7 +128,7 @@ export function writeLog(S, now, entry) {
   return S.logLock(() => appendRow(S, now, { kind, decision, pointers }))
 }
 
-// retract(seq, reason): 同じ持ち主が書いた、打ち消されていない、打ち消しでない行を打ち消す行を足す。
+// retract(seq, reason): 同じ持ち主かつ同じ段の手がかりが書いた、打ち消されていない、打ち消しでない行を打ち消す行を足す。
 export function retractLog(S, now, seq, reason) {
   const dp = decisionProblem(reason)
   if (dp) throw new LedgerError(`retract の理由の ${dp.replace('decision ', '')}`)
@@ -131,7 +139,7 @@ export function retractLog(S, now, seq, reason) {
     if (!target) throw new LedgerError(`打ち消す行が無い: ${seq}`)
     if (target.kind === 'retract') throw new LedgerError(`打ち消しの行は打ち消せない: ${seq}`)
     if (target.retracted_by !== null) throw new LedgerError(`行 ${seq} は既に ${target.retracted_by} で打ち消された`)
-    if (target.skill !== S.owner) throw new LedgerError(`行 ${seq} は他の持ち主が書いた`)
+    if (!sameWriter(target, S.owner, S.stage ?? null)) throw new LedgerError(`行 ${seq} は他の持ち主か他の段の手がかりが書いた`)
     return appendRow(S, now, { kind: 'retract', decision: reason, pointers: [`log:${seq}`], retracts: seq })
   })
 }

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { STAGE_IDS } from './canon.mjs'
 
 // extra.busy が true なら lock の待ち切れ（流し直せば通りうる）。
 export class LedgerError extends Error {
@@ -85,6 +86,30 @@ export function checkSegment(s, what) {
 }
 
 const inside = (root, p) => p === root || p.startsWith(root + path.sep)
+
+const STAGES = 'stages'
+export function checkStage(stage) {
+  if (stage === undefined) return undefined
+  if (typeof stage !== 'string' || !STAGE_IDS.includes(stage)) throw new LedgerError(`段は ${STAGE_IDS.join('・')} のどれか（渡さなければ平らな置き場）: ${JSON.stringify(stage)}`)
+  return stage
+}
+// 持ち主の台帳の置き場（A）と契約の置き場（O）の stateDir からの相対。書く口（makeStore）と読む口（contracts.mjs の placement）がこの 2 つで path を組む。
+export const ownAreaRel = (owner, stage) => (stage === undefined ? owner : path.join(owner, STAGES, stage))
+export const outAreaRel = (owner, stage) => path.join('out', ownAreaRel(owner, stage))
+// 置き場の中の名前の照合の正本（store の全ての置き場の操作・readLatestOwn・workspace が通す）。tops は最初の区切りの予約、files は名前そのものの予約（小文字で書く）。
+// FS は大文字と小文字や Unicode の変種（ſ・合字・全角）を同じ実体として扱うことがあり、綴りの変換ではその同一視を写せない。最初の区切り（予約は全て置き場の直下）の文字を
+// ASCII の英数字と ._- に閉じ、同一視が toLowerCase と一致する範囲で予約と比べる。末尾の . は、末尾の点を捨てる FS で別の綴りが同じ実体を指すので拒む。
+const FIRST_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
+export function areaRel(rel, tops = [], files = []) {
+  const n = checkRel(rel)
+  const first = n.split(path.sep)[0]
+  if (!FIRST_SEGMENT.test(first) || first.endsWith('.')) throw new LedgerError(`置き場の中の名前の最初の区切りは英数字と . _ - だけで、. で始まらず終わらない: ${rel}`)
+  const low = n.toLowerCase()
+  if (tops.includes(first.toLowerCase()) || files.includes(low)) throw new LedgerError(`置き場の中の名前が予約（最初の区切り ${tops.join('・')}${files.length ? `、名前 ${files.join('・')}` : ''}。大文字と小文字を区別しない）: ${rel}`)
+  return n
+}
+// 平らな置き場の中の名前で、最初の区切りが stages のものは段の置き場を指すので拒む（平らな手がかりが段の置き場を書き換え・消さないため）。
+export const flatRel = (rel) => areaRel(rel, [STAGES])
 // 添付の名前（references/api.md「添付」）: 置き場の中の相対で、/ を 1 つ以上含み（契約ファイルの層と重ならない）、正規の形のもの。
 // 末尾の / は path.normalize が残し path.join が捨てるので、'design.json/' が契約ファイルを、'docs/U1.md/' が同じ添付の別名を指す。これを拒む。
 export function attachedName(name) {
@@ -122,7 +147,7 @@ export function readVerified(root, rel, hash) {
   return r
 }
 // 契約の種類の置き場（<state>/out/<dir>）。symlink でないディレクトリのときだけ返し、無ければ null。
-export const outArea = (state, dir) => area(state, path.join('out', dir), false)
+export const outArea = (state, dir) => area(state, outAreaRel(dir), false)
 // 置き場（area = <state>/<rel>）を、symlink でないディレクトリとして用意し、その path を返す。create が false なら作らない（無ければ null）。
 function area(state, relArea, create) {
   const dir = path.join(state, relArea)
@@ -237,17 +262,25 @@ export function frameProblems(L) {
 }
 
 // 持ち主の台帳の置き場の操作。持ち主の名前と置き場の path は返す手がかりに出さない（api.mjs が必要な操作だけを選ぶ）。
-export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy = false, createState = false, outsideOf = null } = {}) {
+export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy = false, createState = false, outsideOf = null, stage: stageArg } = {}) {
   const owner = ownerOf(metaUrl)
+  const stage = checkStage(stageArg)
   const state = realState(stateDir, { createState, outsideOf })
-  const own = (create = true) => area(state, owner, create)
-  const out = (create = true) => area(state, path.join('out', owner), create)
-  const ledgerFile = () => within(own(), 'ledger.json')
+  const own = (create = true) => area(state, ownAreaRel(owner, stage), create)
+  const out = (create = true) => area(state, outAreaRel(owner, stage), create)
+  // 段に結んだ手がかりの置き場は stages の下にあり、その中の名前は他の段を指せないので、予約の照合は平らな手がかりだけに当てる。
+  const nameIn = stage === undefined ? flatRel : (rel) => areaRel(rel)
+  // 台帳の置き場の名前を受ける全ての操作が通る 1 つの口。照合は置き場を作る前に済ませる。
+  const ownRel = (rel, dir = null) => {
+    const n = nameIn(rel)
+    return within(dir ?? own(), n)
+  }
+  const ledgerFile = () => ownRel('ledger.json')
   const lockOpts = { waitMs: lockWaitMs, staleIsBusy }
 
   const withLock = (fn, { name = 'ledger.lock' } = {}) => {
     needFn(fn, 'withLock の fn')
-    return lockFile(within(own(), name), fn, lockOpts)
+    return lockFile(ownRel(name), fn, lockOpts)
   }
   const checkFrame = (L, where) => {
     const p = frameProblems(L)
@@ -286,36 +319,35 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   const writeSnap = (text) => {
     const name = sha16(text)
-    const file = within(own(), path.join('snap', `${name}.txt`))
+    const file = ownRel(path.join('snap', `${name}.txt`))
     if (!existsSync(file) || sha16(readFileSync(file, 'utf8')) !== name) writeAtomic(file, String(text))
     return file
   }
-  const ownPath = (rel) => within(own(), rel)
+  const ownPath = (rel) => ownRel(rel)
   const ownExists = (rel) => {
+    const n = nameIn(rel)
     const dir = own(false)
-    const n = checkRel(rel)
     if (!dir) return false
-    return existsSync(within(dir, n))
+    return existsSync(ownRel(n, dir))
   }
   const readOwn = (rel, { noFollow = false } = {}) => {
+    const n = nameIn(rel)
     const dir = own(false)
-    const n = checkRel(rel)
     if (!dir) throw new LedgerError(`置き場に無い: ${n}`)
-    const file = within(dir, n)
+    const file = ownRel(n, dir)
     if (noFollow) regularOrMissing(file)
     return readFileSync(file, 'utf8')
   }
   // 既にある通常のファイルを置き換えるときは、その mode（実行の bit を含む）を保つ（#326。変異を当てた実装のファイルが実行できるままにする）。
   const writeOwn = (rel, text) => {
-    const f = within(own(), rel)
+    const f = ownRel(rel)
     let mode = null
     try { const st = lstatSync(f); if (st.isFile()) mode = st.mode & 0o7777 } catch { /* 無ければ既定の mode */ }
     writeAtomic(f, Buffer.isBuffer(text) ? text : String(text), { mode })
   }
   const linkOwn = (srcRel, dstRel) => {
-    const dir = own()
-    const src = within(dir, srcRel)
-    const dst = within(dir, dstRel)
+    const src = ownRel(srcRel)
+    const dst = ownRel(dstRel)
     if (!regularOrMissing(src)) throw new LedgerError(`置き場に無い: ${srcRel}`)
     if (existsSync(dst)) return dst
     mkdirSync(path.dirname(dst), { recursive: true })
@@ -326,6 +358,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   // 先に全てを読み、木の中の実体に解けない symlink か読めない元があれば何も書かない。
   const copyIn = (srcAbs, dstRel, { exclude = [] } = {}) => {
     if (typeof srcAbs !== 'string' || !path.isAbsolute(srcAbs)) throw new LedgerError(`copyIn の srcAbs が絶対 path でない: ${srcAbs}`)
+    nameIn(dstRel)
     let top
     try { top = lstatSync(srcAbs) } catch { throw new LedgerError(`copyIn の元が無い: ${srcAbs}`) }
     // 1 つのファイルの symlink は、木の文脈が無く木の中に解けるかを決められない。
@@ -336,7 +369,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     try { root = realpathSync(srcAbs) } catch { throw new LedgerError(`copyIn の元が無い: ${srcAbs}`) }
     const dir = own()
     if (inside(root, dir)) throw new LedgerError(`copyIn: 置き場が写す元の中にある: ${srcAbs}（写しが自分を写す）`)
-    const dst = within(dir, dstRel)
+    const dst = ownRel(dstRel, dir)
     const skip = new Set(exclude.map((x) => checkRel(x)))
     const unreadable = (rel) => new LedgerError(`copyIn: 元を読めない: unreadable: ${rel || path.basename(srcAbs)}`, { unreadable: rel || path.basename(srcAbs) })
     const items = []
@@ -394,10 +427,10 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   // 置き場の中のファイルか木を消す（#326）。symlink を辿らず、消す前に木の中のディレクトリに所有者の書き込みと辿る権限を足す。
   const removeOwn = (rel) => {
-    const n = checkRel(rel)
+    const n = nameIn(rel)
     const dir = own(false)
     if (!dir) return
-    const target = within(dir, n)
+    const target = ownRel(n, dir)
     const grant = (p) => {
       let st
       try { st = lstatSync(p) } catch { return }
@@ -409,22 +442,22 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     rmSync(target, { recursive: true, force: true })
   }
   const appendOwn = (rel, line) => {
-    const f = within(own(), rel)
+    const f = ownRel(rel)
     mkdirSync(path.dirname(f), { recursive: true })
     appendNoFollow(f, `${String(line)}\n`)
   }
   const writeLauncher = (cliPath, name) => {
     if (typeof cliPath !== 'string' || !path.isAbsolute(cliPath)) throw new LedgerError(`writeLauncher の cliPath が絶対 path でない（必須）: ${cliPath}`)
     if (typeof name !== 'string' || !name) throw new LedgerError('writeLauncher の name が無い（必須）')
-    const f = within(own(), name)
+    const f = ownRel(name)
     writeAtomic(f, `// 生成物: 書き直される入口。本物の CLI を流すだけ。\nimport { runMain } from ${JSON.stringify(pathToFileURL(cliPath).href)}\nrunMain(process.argv.slice(2))\n`)
     return f
   }
   const resultPath = (call, worker, taskId) => {
     if (typeof taskId !== 'string' || !taskId) throw new LedgerError('resultPath の taskId が文字列でない')
-    return path.join(state, owner, 'results', checkSegment(call, 'call'), checkSegment(worker, 'worker'), `${sha16(taskId)}.json`)
+    return ownRel(path.join('results', checkSegment(call, 'call'), checkSegment(worker, 'worker'), `${sha16(taskId)}.json`))
   }
-  const hintsFile = () => within(own(), 'hints.jsonl')
+  const hintsFile = () => ownRel('hints.jsonl')
   const hints = () => {
     const f = hintsFile()
     return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
@@ -438,34 +471,42 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     return id
   })
   // file の照合と登録簿・スキーマの照合は呼ぶ側。
-  const writeOut = (file, text) => writeAtomic(within(out(), file), text)
+  const writeOut = (file, text) => writeAtomic(within(out(), nameIn(file)), text)
+  // 置き場 O の直下の名前（無ければ []）。番号つきの種類の書く時の照合が読む。
+  const outNames = () => {
+    const o = out(false)
+    return o ? readdirSafe(o) : []
+  }
   // 添付（references/api.md「添付」）: 書いて指紋を返す、指紋と照らす。どちらも symlink を通らない。
+  const attachName = (name) => nameIn(attachedName(name))
   const attachOut = (name, text) => {
-    const f = noLinkPath(out(), attachedName(name))
+    const n = attachName(name)
+    const f = noLinkPath(out(), n)
     writeAtomic(f, text)
     return contentHash(Buffer.from(text))
   }
   const checkAttached = (name, hash) => {
-    readVerified(out(), attachedName(name), hash)
+    const n = attachName(name)
+    readVerified(out(), n, hash)
   }
   const removeOut = (file) => {
     const dir = out(false)
-    if (dir) rmSync(within(dir, file), { force: true })
+    if (dir) rmSync(within(dir, nameIn(file)), { force: true })
   }
   // 判断ログの id: のポインタを解く元（自分の台帳と自分の契約ファイルの JSON）。
   const ownJson = () => {
     const docs = []
     const read = (f) => { try { docs.push(JSON.parse(readFileSync(f, 'utf8'))) } catch { /* 読めないものは解く元にしない */ } }
     const dir = own(false)
-    if (dir && existsSync(path.join(dir, 'ledger.json'))) read(within(dir, 'ledger.json'))
+    if (dir && existsSync(path.join(dir, 'ledger.json'))) read(ownRel('ledger.json', dir))
     const o = out(false)
     if (o) for (const f of readdirSafe(o)) if (f.endsWith('.json')) read(within(o, f))
     return docs
   }
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
-    owner, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
-    writeOut, removeOut, attachOut, checkAttached, ownJson, logLock,
+    owner, stage, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    writeOut, outNames, removeOut, attachOut, checkAttached, ownJson, logLock,
   }
 }
 function readdirSafe(dir) {
@@ -475,7 +516,7 @@ function readdirSafe(dir) {
 // 持ち越し用の親置き場（parentDir）の直下で、持ち主の置き場に relFile を持つ run のうち辞書順で最後の { state, file, text } を返す。
 export function readLatestOwn(metaUrl, parentDir, relFile, { outsideOf = null } = {}) {
   const owner = ownerOf(metaUrl)
-  const n = checkRel(relFile)
+  const n = flatRel(relFile)
   if (typeof parentDir !== 'string' || !parentDir) throw new LedgerError('parentDir が文字列でない')
   assertOutside(parentDir, outsideOf, 'parentDir')
   const base = path.resolve(parentDir)

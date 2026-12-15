@@ -2,14 +2,16 @@
 // 持ち主は openWorkspace の metaUrl から導かれ（INV-2）、操作はスキル名も呼び手も受けない（INV-3(a)）。置き場の外は書けず、読めない。兄弟のスキルは import しない（api.mjs から使う）。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, checkRel, checkSegment, contentHash, needFn, regularOrMissing } from './store.mjs'
+import { LedgerError, areaRel, checkSegment, contentHash, needFn, regularOrMissing } from './store.mjs'
 
 const TX_TOKEN = /^t(\d+)(?:r(\d+))?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PRE = '.pre'
 const ABSENT = '.absent'
-// 控え（tx/）・退避（tmp/）・台帳と lock は ledger の操作が持つ。workspace の put・del・backup・stash が書く名前にしない。
-const RESERVED_TOP = ['tx', 'tmp']
+// 控え（tx/）・退避（tmp/）・台帳と lock は ledger の操作が持つ。workspace の名前にしない（書く操作も読む sha・view も）。
+// stages は、平らな workspace では段の置き場を指すので拒む。段に結んだ workspace の stages/x は自分の段の中に収まるが、
+// workspace の名前の集合を段の結び方に依らず 1 つにするため同じく拒む（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。
+const RESERVED_TOP = ['tx', 'tmp', 'stages']
 const RESERVED_FILE = ['ledger.json', 'ledger.lock', 'ws.lock']
 const LOCK = { name: 'ws.lock' }
 
@@ -27,12 +29,9 @@ const labelOf = (label) => {
   if (!LABEL.test(label)) throw new LedgerError(`label は英数字と . _ - だけ: ${label}`)
   return label
 }
-// 書く・消す・控える・退避する名前の照合（読む側は checkRel だけ）。
+// workspace の全ての操作（読む sha・view を含む）の名前の照合。存在を確かめる前に済ませる。
 function workRel(rel) {
-  const n = checkRel(rel)
-  if (RESERVED_TOP.includes(n.split(path.sep)[0])) throw new LedgerError(`workspace の名前が控えか退避の置き場（${RESERVED_TOP.join('・')}）の中: ${rel}`)
-  if (RESERVED_FILE.includes(n)) throw new LedgerError(`workspace の名前が台帳か lock のファイル: ${rel}`)
-  return n.split(path.sep).join('/')
+  return areaRel(rel, RESERVED_TOP, RESERVED_FILE).split(path.sep).join('/')
 }
 const relList = (rels, what) => {
   if (!Array.isArray(rels) || !rels.length) throw new LedgerError(`${what} の名前の一覧が空か配列でない`)
@@ -175,14 +174,14 @@ export function makeWorkspace(S) {
 
   // 内容の指紋（バイト）。無ければ absent（既定は空）の指紋 — 空の台帳の正規形を absent に渡すと、あるものと無いものが同じ値になる。
   const sha = (rel, { absent = '' } = {}) => {
-    const n = checkRel(rel)
+    const n = workRel(rel)
     const b = bytes(n)
     return contentHash(b || Buffer.from(String(absent)))
   }
   // view: object の JSON を、配列の要素と欄を 1 行ずつに展開した txt にする（Read が 2000 字を超える行を切るから）。名前は rel を encodeURIComponent した 1 対 1 の名前で、
   // 並列の呼び出しは、同じ rel なら同じ中身を同じ名前に書き、違う rel は違う名前に書く。
   const view = (rel) => {
-    const n = checkRel(rel)
+    const n = workRel(rel)
     const b = bytes(n)
     if (!b) throw new LedgerError(`置き場に無い: ${n}`)
     let doc

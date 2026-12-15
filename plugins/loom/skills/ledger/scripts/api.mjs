@@ -6,11 +6,15 @@ import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
-import { advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, attachedEntry, checkContract, entryFor, listContracts, probeQueryKinds, readAttached, readContract } from './contracts.mjs'
+import {
+  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID,
+  attachedEntry, checkContract, checkName, checkSequence, entryFor, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+} from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
-import { AUDIT_LAYERS, LAYER_MAP, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
+import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
+import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reorderCount, stageEntry, stageRounds } from './board.mjs'
 
-// 持ち主（metaUrl から導く）の置き場に結んだ手がかり。持ち主の名前と置き場の path は出さない。
+// 持ち主（metaUrl から導く）の置き場に結んだ手がかり。持ち主の名前と置き場の path は出さない。opts.stage を渡すと、その段の置き場に結ぶ。
 export function openLedger(metaUrl, stateDir, opts = {}) {
   const S = makeStore(metaUrl, stateDir, opts)
   const now = opts.now === undefined ? Date.now : opts.now
@@ -18,6 +22,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
   const outFile = (file) => {
     const e = entryFor(S.owner, file)
     checkRel(file)
+    placement(e, S.stage)
     return e
   }
   return Object.freeze({
@@ -45,13 +50,17 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     submit: (argv, hooks) => submit(S, argv, hooks),
     // 添付（references/api.md「添付」）: 添付を先に書き、契約は添付の指紋を照らしてから書く。
     attach: (name, text) => {
-      if (!attachedEntry(S.owner)) throw new LedgerError(`添付を持たない持ち主: ${S.owner}`)
+      const e = attachedEntry(S.owner)
+      if (!e) throw new LedgerError(`添付を持たない持ち主: ${S.owner}`)
+      placement(e, S.stage)
       if (typeof text !== 'string') throw new LedgerError('添付の中身が文字列でない')
       return { name, hash: S.attachOut(name, text) }
     },
     writeContract: (file, data) => {
       const e = outFile(file)
       checkContract(e, data, `契約ファイル ${file}`)
+      checkName(e, file, data)
+      if (e.sequence) checkSequence(e, file, S.outNames())
       if (e.attached) {
         const names = data.files.map((f) => f.name)
         if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
@@ -59,7 +68,11 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
       }
       S.writeOut(file, JSON.stringify(data, null, 1))
     },
-    removeContract: (file) => { outFile(file); S.removeOut(file) },
+    removeContract: (file) => {
+      // 番号つきの種類を消すと番号の抜けを作る。
+      if (outFile(file).sequence) throw new LedgerError(`番号つきの契約ファイルは消せない: ${file}`)
+      S.removeOut(file)
+    },
     log: (entry) => writeLog(S, now, entry),
     decide: (L, entry) => decide(S, now, L, entry),
     retract: (seq, reason) => retractLog(S, now, seq, reason),
@@ -89,7 +102,9 @@ export function preventionProblems(prev) {
   return p
 }
 
-export { readContract, listContracts, readAttached, readLog, readLatestOwn, KIND, probeQueryKinds }
+export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
+// 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, stageEntry, stageRounds, openFindings, reorderCount, afterRound, findingsFile, findingKey, boardProblems }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
@@ -205,7 +220,7 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
@@ -214,5 +229,7 @@ export const SURFACE = Object.freeze({
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
+    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
+    'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
   ]),
 })

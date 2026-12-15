@@ -10,6 +10,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 - [置き場と、外へ書かないことの保証](#置き場と外へ書かないことの保証)
 - [契約ファイル](#契約ファイル)
 - [判断ログ](#判断ログ)
+- [段・層・todo・指摘（P1）](#段層todo指摘p1)
 - [人が読む CLI](#人が読む-cli)
 - [写しの正本と一致のテスト](#写しの正本と一致のテスト)
 - [不変条件の静的な検査](#不変条件の静的な検査)
@@ -29,6 +30,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、出来事、詰め合わせの線、書き込みの受け持ちの照合 | いけない |
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
+| `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
 | `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
 | `scripts/*.test.mjs` | ledger 単体のテスト | — |
@@ -44,11 +46,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 `openLedger(metaUrl, stateDir, opts = {}) → Ledger`
 
 - `metaUrl` から持ち主を導き（下の「置き場」）、`stateDir` を realpath にして、持ち主の置き場 `<stateDir>/<owner>/` と `<stateDir>/out/<owner>/` に結んだ手がかりを返す。スキル名の引数は無い（INV-2）。
-- `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock でも `busy: true` の拒否にする。古い lock の手で消す案内文はどちらでも出す。locate が写しで持っていた終了状態の差を引数にしたもの）・`createState`（既定 false。true のときだけ `stateDir` を自動作成する）・`outsideOf`（既定 null。指定されたディレクトリ配下へ symlink 経由を含めて入る `stateDir` を作成前に拒む）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）。
+- `opts`: `lockWaitMs`（既定 10000）・`staleIsBusy`（既定 false。true なら古い lock でも `busy: true` の拒否にする。古い lock の手で消す案内文はどちらでも出す。locate が写しで持っていた終了状態の差を引数にしたもの）・`createState`（既定 false。true のときだけ `stateDir` を自動作成する）・`outsideOf`（既定 null。指定されたディレクトリ配下へ symlink 経由を含めて入る `stateDir` を作成前に拒む）・`now`（既定 `Date.now`。テストで時刻を差し替える口。今の `COVERAGE_AUDIT_NOW_MS` のようなスキル名入りの環境変数を ledger は読まない。環境変数で差し替えたいスキルは、自分の名前の変数を読んでこの引数に渡す）・`stage`（既定は渡さない。`STAGE_IDS` のどれかを渡すと、手がかりの全ての置き場を段の置き場に結ぶ。それ以外の値は open で拒む。下の「段・層・todo・指摘（P1）」の「段の置き場」）。
 
 `openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。prd-spec-split の S1）
 
-- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を拒む（台帳は `Ledger` の操作が持つ）。読む操作（`sha`・`view`）は `checkRel` の照合だけで、`view` は自分の `tmp/` に展開した txt を書く。
+- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。名前は下の「置き場」の名前の照合を通る。
+- **workspace の予約。** workspace の名前は、最初の区切りが `tx`・`tmp`・`stages` のものと、名前そのものが `ledger.json`・`ledger.lock`・`ws.lock` のものを（大文字と小文字を区別せずに）拒む。名前の照合は控えを書く前に済ませる。読む操作（`sha`・`view`）も同じ照合を存在の確認より先に通し、`view` は自分の `tmp/` に展開した txt を書く（台帳は `Ledger` の操作が持つ。`stages` は段に結んだ workspace でも拒む。理由は下の「段・層・todo・指摘（P1）」の「予約の区切り `stages`」）。
 - 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。`put`・`del`・`backup`・`restore`・`stash`・`unstash` は `ws.lock` の中で流れる（`sha`・`view` は lock を取らない）。検証の拒否（`validate`・token・`rel`・後の token の控え・複数の `rel` のどれかが読めない）では、何も書かない（控えの作成は、全ての `rel` を照らした後に 1 度だけ行う）。`restore` は途中で落ちても流し直せば同じ結果になる。控えと `stash` はバイトのまま保つ。
 - 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの PR（prd-spec-split の S 番号）で足す）。
 
@@ -81,13 +84,13 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `ownPath(rel) → path`・`ownExists(rel) → bool`・`readOwn(rel, { noFollow = false } = {})`・`writeOwn(rel, text)`・`linkOwn(srcRel, dstRel) → path`・`appendOwn(rel, line)` | 自分の台帳の置き場の中の任意のファイル（設計の写しなど）。`rel` の照合は下の「置き場」。`ownPath` は置き場内の検証済み絶対 path を返す（prompt や args に載せる用途で、`node:fs` へは渡さない）。`writeOwn` は一時のファイルから置き換え、既にある通常のファイルを置き換えるときはその mode（実行の bit を含む）を保つ（無ければ既定の mode）。`linkOwn` は置き場内の通常ファイルから `dstRel` へ hardlink（失敗時のみ copy）する。`readOwn` に `noFollow: true` を渡すと leaf が symlink や通常ファイルでない場合も拒む |
 | `copyIn(srcAbs, dstRel, { exclude = [] } = {})`・`removeOwn(rel)` | 外のファイルか木を自分の置き場の `dstRel` へ写す・置き場の中のファイルか木を消す（#326。verify が repo の写しを作るため）。`dstRel`・`rel` の照合は `writeOwn` と同じ。`copyIn` はファイルの元の mode に所有者の読み書き（`0o600`）を、ディレクトリに所有者の読み書きと辿る権限（`0o700`）を足すだけにし（group・other と実行の bit は元のまま広げない。読み出し専用の元でも写しは所有者が書ける）、置き場に既にあるファイルは一時のファイルから置き換え、`exclude`（`srcAbs` からの相対 path）を写さず、realpath が `srcAbs` の木の中に解ける symlink だけを link として写す。写す link の中身は元の文字列でなく、link の置き場所（元の木の中の実体の親）から実体（realpath）への相対 path に置き換え、親そのものを指す link（`self -> .`）は空になるので `.` にする（空の target は symlink(2) が拒むため。元の文字列は、写しの中で字面どおりに解くと元の repo や写しの外を指しうるため。置き換えた path は写しの中の同じ位置の実体に解ける）。realpath が解けない symlink（壊れている・輪になっている・途中を辿れない）と木の外に解ける symlink が 1 つでもあれば何も写さずに `LedgerError`（`outside_link`）。1 つのファイルを写すときに `srcAbs` 自体が symlink なら `outside_link`。それ以外の元の読み出し（`lstat`・`readdir`・`readlink`・書く段での中身の読み出しを含む）の誤りは `LedgerError`（`unreadable: <srcAbs からの相対 path>`）に直す（元の形の誤りで、やり直しても変わらないため。途中まで写したものは残りうる）。置き場の側の書き込みの誤りは直さずに投げる。通常のファイル・ディレクトリ・symlink 以外（socket・FIFO など）は写さない。置き場が `srcAbs` の中にあれば拒む。どちらも path を返さない（置き場の中の path は `ownPath` から得る）。`removeOwn` は symlink を辿らず、消す前に木の中のディレクトリ（`lstat` でディレクトリのものだけ。link の先の権限は変えない）に所有者の書き込みと辿る権限を足し、無ければ何もしない |
 | `writeLauncher(cliPath, name) → path` | 役が最初の claim を流す入口を書き直す。`cliPath`（自分の CLI の絶対 path）と `name` は必須で、既定値を持たない（今の既定値は coverage-audit の CLI を指していた） |
-| `resultPath(call, worker, taskId) → path` | `results/<call>/<worker>/<sha256(taskId) の先頭 16>.json` |
+| `resultPath(call, worker, taskId) → path` | `results/<call>/<worker>/<sha256(taskId) の先頭 16>.json`。他の操作と同じく置き場の照合を通る（置き場が無ければ作り、置き場そのものと途中の symlink が外へ出れば拒む） |
 | `addHint(text) → id`・`hints()` | `hints.jsonl` に `H<n>` で足す・読む。台帳が `stopped.stop === 'complete'` なら足さずに拒む |
 | `ingest({ call, resultFile }, hooks)` | 呼び出しを閉じる枠（下の「呼び出しの枠」） |
 | `claim(argv, hooks)`・`query(argv, hooks)`・`submit(argv, hooks)` | 担当の口の枠（同） |
 | `attach(name, text) → { name, hash }` | 自分の `out/<owner>/<name>` に契約ファイルの添付を一時のファイルから置き換えて書き、中身の指紋（sha256 の先頭 16 桁）を返す。持ち主の種類が添付を持たない（登録簿の項に `attached: true` が無い）、`name` が `/` を含み `/` で終わらない正規の相対 path でない、途中のディレクトリか leaf が symlink（置き場の中を指すものも）なら書かずに拒む（下の「添付」） |
-| `writeContract(file, data)` | 自分の `out/<owner>/<file>` に契約ファイルを書く。登録簿に (持ち主, file) の項が無いか、スキーマに合わなければ書かずに拒む（下の「契約ファイル」）。添付を持つ種類は、`data.files` の全ての `{ name, hash }` が symlink を通らない通常のファイルで指紋が合うことを照らしてから書く（名前の重なりも拒む） |
-| `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う） |
+| `writeContract(file, data)` | 自分の `out/<owner>/<file>` に契約ファイルを書く。登録簿に (持ち主, file) の項が無いか、スキーマに合わなければ書かずに拒む（下の「契約ファイル」）。項の `place` と手がかりの段が合わない（`placement`）、`nameOf` を持つ種類で `file` が中身から導いた名前と違う、`sequence` を持つ種類で番号が同じ置き場の最大か次でない、のどれかでも書かずに拒む（下の「段・層・todo・指摘（P1）」）。添付を持つ種類は、`data.files` の全ての `{ name, hash }` が symlink を通らない通常のファイルで指紋が合うことを照らしてから書く（名前の重なりも拒む） |
+| `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う）。`place` が手がかりの段と合わない種類と、`sequence` を持つ種類（todo。番号の抜けを作るため）は拒む |
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
 | `decide(L, entry) → { event, seq }` | 司令塔の判断を出来事と判断ログの行に対で載せる（下の「判断ログ」の `decide`） |
@@ -102,10 +105,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 関数 | 意味 |
 |---|---|
-| `readContract(stateDir, kind, { file } = {}) → object \| null` | 登録簿の `kind` の置き場の契約ファイルを読み、スキーマで照らす。無ければ null、合わなければ `LedgerError`（INV-4）。種類が名前の型（audit の `status-<label>.json`）のときは `file` が要る |
-| `listContracts(stateDir, kind) → [{ file, data }]` | 種類の名前の型に合う全ての契約ファイルを、同じ照合で読む |
+| `readContract(stateDir, kind, { file, stage } = {}) → object \| null` | 登録簿の `kind` の置き場の契約ファイルを読み、スキーマ（と `nameOf` を持つ種類は名前と中身）で照らす。無ければ null、合わなければ `LedgerError`（INV-4）。種類が名前の型（audit の `status-<label>.json`）のときは `file` が要る。`stage` は段の置き場の種類だけに渡し、平らな種類に渡す・段の種類に渡さないと `LedgerError`（下の「段・層・todo・指摘（P1）」の `placement`） |
+| `listContracts(stateDir, kind, { stage } = {}) → [{ file, data }]` | 種類の名前の型に合う全ての契約ファイルを、同じ照合で読む |
 | `readAttached(stateDir, kind, name) → { path, text }` | `kind` の契約の `files` に挙がった添付を、symlink を通らない通常のファイルで中身の指紋が契約の `hash` と等しいときだけ返す。契約が無い、添付を持たない種類、挙がっていない名前、指紋の不一致は `LedgerError`（下の「添付」） |
-| `readLog(stateDir) → [row]` | 判断ログを読み、打ち消された行に `retracted_by` を付けて返す。人が読む写しで、ledger の外の scripts は参照しない（INV-4。下の「不変条件の静的な検査」） |
+| `readLog(stateDir) → [row]` | 判断ログを読み、打ち消された行に `retracted_by` を付けて返す。行の `stage` は書いた手がかりの段（平らなら null）。人が読む写しで、ledger の外の scripts は参照しない（INV-4。下の「不変条件の静的な検査」） |
+| `readFindings(stateDir) → [{ stage, file, data }]` | 全ての指摘の記録（下の「指摘の契約」） |
+| `readTodo(stateDir) → object \| null` | 今の run の todo（下の「todo の契約」） |
 
 読み出しは誰でも全ての契約ファイルを読める。書く口は無い。読み出しの引数の `kind` に渡してよいのは `KIND` の定数だけ（INV-3(b)。文字列の literal を渡すと検査が違反にする）。
 
@@ -148,6 +153,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
+| `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・段の順・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
+| `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
+| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -198,6 +206,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|
 | `<stateDir>/<owner>/` | 手がかりの台帳・写し・launcher・結果・ヒント・`readOwn` などの操作 |
 | `<stateDir>/out/<owner>/` | `writeContract`・`removeContract`・`attach`（添付を持つ種類の持ち主だけ） |
+| `<stateDir>/<owner>/stages/<stage>/`・`<stateDir>/out/<owner>/stages/<stage>/` | 段に結んだ手がかり（`opts.stage`）の、上の 2 行と同じ操作（下の「段・層・todo・指摘（P1）」の「段の置き場」） |
 | `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract`・`decide` だけ |
 
 **持ち主の導出。** `openLedger` は `metaUrl` を `fileURLToPath` と `realpathSync` で実体の path にし、末尾から辿って、親の親が `skills` である最初の `scripts` の 1 つ上のディレクトリ名を持ち主とする（`.agents/skills/<name>/scripts/`・`plugins/loom/skills/<name>/scripts/`・install 先の `.../loom/<版>/skills/<name>/scripts/` のどれでも同じ名前が取れ、symlink の `.agents/skills/<name>` も実体へ解ける）。次のどれかなら拒む。
@@ -208,7 +217,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 持ち主のディレクトリが ledger の兄弟か（realpath した親が同じか）は照らさない。照らすと、loom の 11 のスキルを一度に公開しない限り、公開した ledger から見て未公開の兄弟（`.agents/skills/` の実体）が全て拒まれる。一方で守れるものは INV-1 の静的な検査より多くない。loom のスキルが import してよいのは ledger の api.mjs だけで、持ち主は呼んだ file の位置からしか導かれず、別の plugin のスキルは同じ plugin の外なので相対 path の import が install 先で解けない。
 
-**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`）が symlink なら拒む。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`。段に結んだ手がかりはその `stages/<stage>`）が symlink なら拒む。段に結ばない手がかりは、置き場の中の名前で最初の区切りが `stages` のものを拒む（下の「予約の区切り `stages`」）。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+
+**名前の照合。** 台帳の置き場の中の名前（平らな手がかり・段に結んだ手がかり・workspace の全ての入口）は、`\0`・絶対 path・`..` を含まず、最初の区切りが `^[A-Za-z0-9_-][A-Za-z0-9._-]*$` に合い末尾が `.` でないものに限る。予約はこの集合の中で大文字と小文字を区別せずに比べる。FS は大文字と小文字や Unicode の変種（`ſ`・合字・全角）を同じ実体として扱うことがあり、綴りの変換ではその同一視を写せないので、比べる名前の文字を ASCII に閉じて、同一視が綴りの比較と一致する範囲にする。2 つ目以降の区切りは縛らない（予約は全て置き場の直下に在る）。
+
+**予約の区切り `stages`。** 段に結ばない手がかりは、最初の区切りが（大文字と小文字を区別せずに）`stages` の名前を拒む。段の置き場を平らな手がかりから書き換え・消さないため。
 
 **書き込みの経路。** 名前の照合の後の書き込みも、symlink を辿って外へ出さない。
 
@@ -253,7 +266,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 - 役が書く問い（design の arch の `value`・audit の計画の質問）は、役が `{ has_recommendation, recommendation, evidence, risk }` を提出し、`roleAdvice` が `options` と照らす: 推奨を持つなら `recommendation` は `options` のどれかと逐語で一致する（選択肢に無い推奨を作らせない）。options が空か無いなら推奨は持てない（選べる物が無い）。持たないなら `recommendation` は理由として読み、`推奨なし（理由）` に包む（既に `推奨なし（理由）` の形なら包み直さない。半角の `推奨なし(理由)` も中身を取り出して全角で包み直す。理由が空の `推奨なし（）` は拒む）。settle の問いは本文を裁定の役が書くが、裁定の出力（`SETTLE_RESOLUTION.question`）に推奨の欄が無いので、今は `pendingQuestions` が理由つきの `推奨なし` を組む（役に 4 欄を出させるのは S9 の仕事）。コードが組む問いのうち、試行上限は `attemptsAdvice`、差し戻し上限は `reworkLimitAdvice`（推奨なし。理由と evidence の形は共通）が組み、それ以外（照合の失敗など）は `advice` か `noAdvice` でスキルのコードが書く。
 - **欠いた問いは拒む。** 旧い台帳（4 欄を持たない問いを積んだもの）は status を書く時に `LedgerError` で止まり、移行は書かない（新しい stateDir でやり直す）。推奨なしに黙って落とすと、問いを出した役が書く約束が未達のまま見えなくなる。loom は子の status を `readContract` で読むので、欠いた status は読む時点で拒まれ、報告にも落とさない。
 
-**スキル固有の欄の登録。** 登録簿は `contracts.mjs` が `REGISTRY` の名前で export する配列で（api.mjs は export しない。S1a の ledger の `contracts.test.mjs` が `./contracts.mjs` から読み、INV-3(a) のスキーマのテストを流す）、項は `{ kind, dir, file, schema, status, attached? }`（`status` は status の種類か、`attached` は添付を持つか。下の「添付」）。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
+**スキル固有の欄の登録。** 登録簿は `contracts.mjs` が `REGISTRY` の名前で export する配列で（api.mjs は export しない。S1a の ledger の `contracts.test.mjs` が `./contracts.mjs` から読み、INV-3(a) のスキーマのテストを流す）、項は `{ kind, dir, file, schema, status, attached?, place?, nameOf?, sequence? }`（`status` は status の種類か、`attached` は添付を持つか。下の「添付」。`place`・`nameOf`・`sequence` は下の「段・層・todo・指摘（P1）」）。`file` は名前か名前の型（`status-<label>.json` のような正規表現）。status の項の `schema` は `statusSchema(固有の欄)` が共通の欄と固有の欄を 1 つの閉じた object にしたもの。固有の欄はそのスキルの段（S2〜S9）が登録簿に足す。`dir` を持つのは登録簿だけで、書く口は持ち主と `file` から項を引くので、スキルは種類の定数を書き込みに使わない。
 
 **登録する種類。**
 
@@ -277,14 +290,17 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `ISSUE` | `out/issue/issue.json` | `ISSUE_SCHEMA`（repo・目印・最後に complete まで同期した版・承認の指紋・鍵ごとの Issue の番号と本文の指紋（採った本文が描画と違えば null）と結び・並び・状態。S12 で登録。形は issue の [references/design.md](../../issue/references/design.md#契約ファイル) の「契約ファイル」） |
 | `ISSUE_DRAFT` | `out/issue/draft.json` | `ISSUE_DRAFT_SCHEMA`（承認を求める下書き。指紋・拠った版・鍵ごとの題・本文・操作と、親に結ぶか・並びで動かすか。S12 で登録） |
-| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く） |
+| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
-| `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
+| `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`（`id` は `UNIT_ID`）・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 | `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
 | `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`（draft・reflect・reframe・lint・done）。S4 で登録。S6b で `reflected`（回答を写し終えた問いの裁定の ID。任意）と phase の reflect・reframe を足した） |
 | `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`）・`resolutions_digest`。S6 で登録。settle が書く） |
 | `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数）・`reflect`・`integrity` など。S6 で登録） |
 | `SETTLE_QUERY` | `out/settle/probe-query-<束>.json` | `PROBE_QUERY_SCHEMA`（settle が probe にかける問いの束。S6 で登録。`probeQueryKinds()` が引く） |
+| `LOOM_TODO` | `out/loom/todo-<run>.json` | `LOOM_TODO_SCHEMA`（run ごとの todo。下の「todo の契約」） |
+| `AUDIT_FINDINGS` | `out/audit/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FINDINGS_SCHEMA`（下の「指摘の契約」） |
+| `VERIFY_FINDINGS` | `out/verify/stages/<stage>/findings-…-<check>.json`（`check` は `before`・`full`・`repro`） | `FINDINGS_SCHEMA` |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
 
 **goal の契約（`goal.json`）。**
@@ -301,7 +317,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 `unmet` が 0 件であることを init で照らすのは audit で、ledger は形だけを照らす（ledger が goal の意味を持たないため）。
 
-**INV-3(a) のスキーマのテスト。** 登録簿の loom を除く全てのスキーマ（loom の status は止まったスキルとスキルごとの status への path を載せる、呼ぶ側の側の契約なので外す）を辿り、(1) 全ての object が閉じていること、(2) 欄の名前が「誰が」を表す語（`/(^|_)(by|caller)(_|$)/`。今の `checked_by` の形）を含まないこと、を照らす。API の側は、`api.mjs` の全ての関数の引数の名前に同じ語と `skill` が無いことを照らす。欄の名前を広く禁じたり `enum` の値にスキル名を禁じたりはしない。今の audit の status は事実の `origin` の欄と意図の種類 `goal` を持ち、S3 がそれを登録すると普通の語で落ちるため。名前を変えたすり抜けは、INV-2（他の台帳を開く口が無い）と INV-3(c)（そうした欄の値を兄弟の名前と比べれば当たる）が残りの経路を断つ。
+**INV-3(a) のスキーマのテスト。** 登録簿の `LOOM_STATUS` を除く全てのスキーマ（loom の status は止まったスキルとスキルごとの status への path を載せる、呼ぶ側の側の契約なので外す。loom の todo はこれに当たらないので辿る）を辿り、(1) 全ての object が閉じていること、(2) 欄の名前が「誰が」を表す語（`/(^|_)(by|caller)(_|$)/`。今の `checked_by` の形）を含まないこと、を照らす。API の側は、`api.mjs` の全ての関数の引数の名前に同じ語と `skill` が無いことを照らす。欄の名前を広く禁じたり `enum` の値にスキル名を禁じたりはしない。今の audit の status は事実の `origin` の欄と意図の種類 `goal` を持ち、S3 がそれを登録すると普通の語で落ちるため。名前を変えたすり抜けは、INV-2（他の台帳を開く口が無い）と INV-3(c)（そうした欄の値を兄弟の名前と比べれば当たる）が残りの経路を断つ。
 
 **添付。** 契約ファイルに付けるファイル（設計の写しなど）を、契約と同じ `out/<owner>/` に置く。添付を持つ種類は登録簿の項の `attached: true` で決め、今は `DESIGN` だけ（[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。添付の名前は `/` を含み `/` で終わらない正規の相対 path で（契約ファイルの層と重ならず、同じファイルに 2 つの名前が付かない）、`attach` が書いて指紋を返し、その指紋を載せた契約を `writeContract` が書く前に、`readAttached` が読むときに、どちらも ledger が中身から計算し直して照らす。書く側の計算した指紋は信じない。添付を先、契約を後に書くので、途中で落ちても契約は合わない添付を指さない。契約に挙がらない古い添付は消さず、`readAttached` が拒むので読まれない。途中のディレクトリと leaf の symlink は、置き場の中を指すものも拒む（`within` の照合は在る最も深い祖先の実体しか見ないため、添付は全ての段を `lstat` で照らす）。照合が守るのは、照らした時点の中身だけ。読み手は解いた path だけを役に渡し、役が後で読むときには照らさない。`lstat` で照らしてから開くまでの間に leaf を symlink に替えられると辿る（書く側の `attach` も、照らしてから置き換えるまでの間は同じ。既にある `within` の照合と同じ型の窓）。stateDir は手元にあるので、どちらも閉じない。
 
@@ -313,7 +329,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 |---|---|
 | `seq` | 1 からの通し番号（`log.lock` の中で最後の行 + 1） |
 | `at` | ISO 8601 の時刻（`opts.now` から） |
-| `skill` | 書いたスキル（手がかりの持ち主。引数ではない） |
+| `skill` | 書いた手がかりの持ち主（引数ではない）。段に結んだ手がかりは `<owner>/<stage>`。`readLog` の行では `skill`（持ち主）と `stage`（段。無ければ null）に分ける |
 | `kind` | `mode`・`answer`・`limit`・`dismiss`・`retract` のどれか |
 | `decision` | 判断の短い文。タブ・改行を含まず 200 字まで |
 | `pointers` | 空白で区切ったポインタ（1 つ以上。`entry.pointers` は文字列の配列で受け、各要素は空白・タブを含まない） |
@@ -329,7 +345,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 | 形 | 解ける条件 |
 |---|---|
-| `id:<id>` | 書いた持ち主の `ledger.json` か `out/<owner>/` の契約ファイルの JSON のどこかに、`id` の欄の値が `<id>` の object がある（ledger は台帳の形を知らないので、`id` の欄を辿るだけにする。他のスキルの台帳は開かない） |
+| `id:<id>` | 書いた手がかりの台帳の置き場の `ledger.json` か、契約の置き場（`out/<owner>/`。段に結んだ手がかりは段の置き場）の直下の契約ファイルの JSON のどこかに、`id` の欄の値が `<id>` の object がある（ledger は台帳の形を知らないので、`id` の欄を辿るだけにする。他のスキルの台帳は開かない） |
 | `path:<絶対 path>` | その path が在る |
 | `commit:<40 桁の hex>` | `log(entry)` の `entry.repo`（commit のポインタがあるときは必須）で `git cat-file -e <sha>^{commit}` が 0 で終わる |
 | `log:<seq>` | 判断ログにその `seq` の行が在る（打ち消しの行だけが使う） |
@@ -338,11 +354,197 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 **`decide(L, entry)`（#332）。** 司令塔の判断を、台帳の出来事と判断ログの行の両方に載せる。`entry` は `{ kind, decision, ref?, pointers?, repo? }`（`kind` は `log` と同じ 4 つ）。先に渡されたポインタを全て照らし（`id:` は保存前の `L` の中の id も解ける）、行の持ち主の `log.lock` の中で `log.tsv` を読み直し、(1) `addEvent(L, { stage: 'decision', kind: 'decision_<kind>', text: decision, ref })` (2) `save(L)` (3) 行の追記（`pointers: ['id:<出来事の id>', ...pointers]`）の順に行う。ロックを取れない・`log.tsv` が読めない・ポインタが解けない失敗は (1) の前に出て、呼び出し元が `L` に加えた変更も保存されない。出来事が先に台帳に載ってから行を書くので、行があって出来事が無い状態は作らない（出来事があって行が無い状態は、(2) の後の追記の入出力の失敗だけで起き、その `L` の変更は保存済み）。返り値は `{ event, seq }`。status の契約へ写すのは呼ぶ側（`events: L.events`）。retro はこの出来事を status から読み、`log.tsv` は読まない（INV-4）。
 
-**打ち消し。** `retract(seq, reason)` は `kind: retract`、`retracts: seq`、`decision: reason`、`pointers: log:<seq>` の行を足す。打ち消せるのは、在って、`retract` の行でなく、まだ打ち消されていない、同じ持ち主が書いた行だけ。`readLog` は打ち消された行に `retracted_by` を付け、行は消さない。
+**打ち消し。** `retract(seq, reason)` は `kind: retract`、`retracts: seq`、`decision: reason`、`pointers: log:<seq>` の行を足す。打ち消せるのは、在って、`retract` の行でなく、まだ打ち消されていない、同じ持ち主かつ同じ段（平らどうしを含む）の手がかりが書いた行だけ。`readLog` は打ち消された行に `retracted_by` を付け、行は消さない。
 
-**`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、`skill` が持ち主の名前の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ `skill` で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
+**`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、3 列目が `<持ち主>` か `<持ち主>/<STAGE_IDS のどれか>` の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ持ち主かつ同じ段で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
 書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+
+## 段・層・todo・指摘（P1）
+
+loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にした置き場、指摘と todo の契約、黒板の導出を持つ。規則（周の上限・合格・並べ直しの上限と仕方・`check` の段の扱い）は持たない（それぞれの段を回す P が決める）。
+
+### 語彙
+
+`canon.mjs`（`<ledger-checks>` の区間の外）と `contracts.mjs` に置き、入れ子まで凍結する。
+
+| 名前 | 値 | 意味 |
+|---|---|---|
+| `STAGE_IDS` | `check`・`analyze`・`prd`・`spec`・`test`・`impl` | 段の id。`check` 以外の段の上流から下流への順は `STAGE_RANK` が決める |
+| `STAGE_RANK` | `analyze: 0`・`prd: 1`・`spec: 2`・`test: 3`・`impl: 4` | 段の上流から下流への順。段が持つ層の `LAYER_IDS` の位置の最小で並べたもの（`LAYER_STAGE` から導く）。`check` は層を持たないので鍵に無い |
+| `LAYER_IDS` | `goal`・`analysis`・`prd`・`spec`・`test`・`design`・`impl` | 層（生成物）の id |
+| `LAYER_STAGE` | `analysis→analyze`・`prd→prd`・`spec→spec`・`test→test`・`design→impl`・`impl→impl` | 層を作る段。`goal` はどの段も作らないので鍵に無い |
+| `STAGE_LAYERS` | `LAYER_STAGE` から導く（`check` は `[]`、`impl` は `['design', 'impl']`） | 段が持つ層 |
+| `FINDING_SEVERITIES` | `block`・`high`・`medium`・`low`（重い順） | 指摘の重さ。`block` は機械検査の失敗と照らす先に照らせない欠陥、`high` は照らす先の項目を満たさない、`medium` は満たすが抜けか誤読の恐れ、`low` は意味の変わらない表現の欠陥。どの重さで何をするかは段を回す P が決める |
+| `TODO_STATES`（`contracts.mjs`） | `pending`・`in_progress`・`passed`・`skipped` | todo の項目の状態 |
+| `UNIT_ID`（`contracts.mjs`） | `/^[A-Za-z0-9_-]+$/` | triage の単位の ID の型（上の「契約ファイル」の `TRIAGE`） |
+
+旧い層の語彙（`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP`）と旧い重さ（audit の `HIGH` など）は値も置き場も変えない。旧い 5 層から新しい層へは 1 つに決まらないので、写す表は作らない。
+
+### 段の置き場
+
+同じスキルを 2 つの段で使うため、`openLedger`・`openWorkspace` の `opts.stage` で手がかりを段に結ぶ。結んだ手がかりは、触れる全ての path を段の置き場に置く。`A` は台帳の置き場（平ら `<state>/<owner>`、段 `<state>/<owner>/stages/<stage>`）、`O` は契約の置き場（平ら `<state>/out/<owner>`、段 `<state>/out/<owner>/stages/<stage>`）。
+
+| 操作 | 触れる path |
+|---|---|
+| 台帳（`init`・`load`・`loadOrNull`・`save`）・`withLock`・`writeSnap`・`ownPath`・`ownExists`・`readOwn`・`writeOwn`・`linkOwn`・`copyIn` の行き先・`removeOwn`・`appendOwn`・`writeLauncher`・`hints`・`addHint` | `A` の中 |
+| `resultPath`（と、それを使う `claim`・`query`・`submit` と、役が書く結果） | `A/results/…` |
+| `writeContract`・`removeContract`・`attach`・`checkAttached` | `O` の中（種類の置き場は `placement` が決める） |
+| `ownJson`（判断ログの `id:` のポインタを解く元） | `A/ledger.json` と `O` の直下の `*.json` |
+| workspace の全ての操作 | `A` の中（控え `A/tx/`・退避 `A/tmp/`・lock `A/ws.lock`） |
+| `log`・`retract`・`decide` | `<state>/log.tsv`・`<state>/log.lock`（全ての段で共有。下の「判断ログの段」） |
+| `readLatestOwn` | 平らな置き場だけ（段を受けない） |
+
+- **段の値。** `STAGE_IDS` のどれかの文字列だけを受ける。それ以外（空・知らない id・`/` や `..` を含む・文字列でない・`null`）は open（読み出しでは呼び出し）で `LedgerError`。渡さなければ今のまま平らな置き場。持ち主は今のとおり `import.meta.url` からだけ導く（INV-2）。
+- **予約の区切り `stages`。** 段に結ばない手がかりは、`A` と `O` の中の名前（台帳の置き場の名前・`withLock` と `writeLauncher` の `name`・`linkOwn` の元と先・添付の名前・`readLatestOwn` の `relFile`）で最初の区切りが `stages` のものを拒む。`store.mjs` は台帳の置き場の名前を受ける全ての操作を 1 つの関数に通し、置き場を作る前に照らす。名前の照合（最初の区切りの文字の集合と、その中で大文字と小文字を区別しない予約の照合。上の「置き場」の「名前の照合」）は、この `stages` と workspace の予約で `store.mjs` の 1 つの関数を使う。workspace は段に結んでも `stages/` を名前にしない。平らな workspace では段の置き場を指すため、段に結んだ workspace では `stages/x` は自分の段の中に収まるが、名前の集合を段の結び方に依らず 1 つにするため（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。読む `sha`・`view` も同じ。平らな手がかりの `removeOwn` は `stages` の木を指せず、段に結んだ手がかりの `removeOwn` は自分の段の `A` の外を指せない。
+- **`copyIn` の元。** 段の `A` は平らな `A` の中にあるので、段に結んだ手がかりが平らな `A`（とその上）を元にすると「置き場が写す元の中にある」で拒む。
+- **結果のファイル。** `resultPath` は `A` の照合を通るので、段ごとの台帳と結果の置き場が対になり、別の段の同じ呼び出しの id（台帳ごとに `C1` から振る）の結果を `submit` が読まない。平らな手がかりの値は今と同じ path。ふるまいの差は 2 つで、どちらも他の台帳の操作とそろう: `A` が無ければ作る（今は path を計算するだけだった）。`A` そのものの symlink と、`A/results` などの途中の symlink が置き場の外へ出るのを拒む（今は外を指す `results` でも path を返していた）。同じ置き場で台帳を作り直したときに古い結果を読む恐れは段の分離と別の問題で、段を回す P が決める（locate は `init` を使わずに `A/results/` へ書くので、`init` で `results` を拒む形は今の経路を壊しうる）。
+- **段の入り直し。** 置き場は段で分け、同じ段の入り直し（並べ直しの後）では分けない。入りと周は指摘の契約の鍵が持つ。入り直した段のスキルが段の台帳をどう扱うかは、そのスキルを段に結ぶ P が決める。
+
+**判断ログの段。** 行の 3 列目は、平らなら `<owner>`、段に結んだ手がかりなら `<owner>/<stage>`（列の数は 7 のまま。今の行はそのまま読める）。`readLog` は 3 列目を `/^(<持ち主の名前の形>)(?:\/(<STAGE_IDS>))?$/` で照らし、行の `skill`（持ち主）と `stage`（無ければ null）にする。打ち消せるのは持ち主と段の両方が同じ行だけで、`retract` と `readLog` の行の照合の両方が照らす（別の段の行を打ち消させない）。`id:` のポインタは書いた手がかりの `ownJson`（段の `A` と `O`）で解く。
+
+**契約の置き場（`placement`）。** 登録簿の項の欄 `place` は、無し（平ら。今ある全ての種類）か `'staged'`（段の置き場だけ）。`contracts.mjs` の `placement(entry, stage)`（api.mjs は export しない）が置き場を決め、書く口（手がかりの段）と読む口（`readContract`・`listContracts`・`inspectKind` の `stage`）の全てが呼ぶ。
+
+| `place` | 段なし | 段つき |
+|---|---|---|
+| 無し | `out/<dir>/` | `LedgerError` |
+| `'staged'` | `LedgerError` | `out/<dir>/stages/<stage>/` |
+
+平らな列挙は `file` の名前の型で絞り、`ownJson` は `.json` だけを読むので、`stages` のディレクトリを拾わない。今ある種類を段の流れで書く形（`place` に値を足すか）は、そのスキルを段に結ぶ P が決める。段の置き場に status を置くなら、そのとき人が読む CLI の `status` に段の置き場の列挙を足す。
+
+**名前と中身・番号の照合。** 登録簿の項の欄 `nameOf`（`(data) => ファイル名`）を持つ種類は、`writeContract` がスキーマの後に `file === nameOf(data)` を照らし、違えば書かずに `LedgerError`。`readContract`・`listContracts`（とその上の `readFindings`・`readTodo`）も同じ照合で拒む（手で置かれたファイルのため）。1 つの書き手の誤りが黒板の全ての導出を止めないよう、誤りは書いた手がかりで止める。欄 `sequence`（ファイル名から番号を取る正規表現）を持つ種類は、`writeContract` が同じ置き場の番号の最大 `m`（無ければ 0）を読み、番号が `m`（今の run の書き直し）か `m + 1`（新しい run）のときだけ書く。`removeContract` は `sequence` を持つ種類を拒む（番号の抜けを作るため）。
+
+### 指摘の契約
+
+1 つの検査を 1 回流した結果を 1 ファイルにし、指摘が 0 件でも書く（周の数と開いている指摘を記録から導くため）。書き手は段に結んだ手がかりで書き（`place: 'staged'`）、段の鍵は置き場が持つ。
+
+```
+out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json
+```
+
+名前は `findingsFile(data)`。書き手の種類ごとに名前の型を `^findings-[1-9]\d*-[1-9]\d*-[1-9]\d*-[24]-(<その書き手の check の名前>)\.json$` にし、書き手どうしの `check` の名前を重ねない（`board.test.mjs` の F6）。同じ段に同じ名前を 2 つの書き手が置けないので、指摘の鍵が黒板の中で一意になる。
+
+**`FINDINGS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`（1 以上の整数。todo の run、段への入りの番号、入りの中の周）・`hand`（2 は設計レビュー、4 は検証）・`check`（`/^[a-z0-9][a-z0-9_]*$/`。スキル名でなく検査の名前）・`method`（`machine`・`llm`）・`findings`（空でよい）。項は閉じた `{ id: /^F[1-9]\d*$/, layer: LAYER_IDS, severity: FINDING_SEVERITIES, claim: 空でない, path: 空でない文字列か null, quote: 文字列 }`。各項の `id` は `F<添字+1>`、`method: 'llm'` の項は `path` が null でなく `quote` が空でない（LLM の指摘は欠陥の箇所を引用する。引用がファイルにあるかの照合はファイルを読む driver が持つ）。
+
+**書き手の登録。** 書き手は「検査を流した CLI」で、ledger を開くスキルでなければ契約を書けない。書き手の種類と `check` の名前は、その検査を書き始める P が検査の設計と一緒に登録する（登録の無い検査は記録を書けないので、その検査を使う段は登録するまで流せない）。今の登録:
+
+| 種類 | 書き手 | `check` |
+|---|---|---|
+| `AUDIT_FINDINGS` | audit（LLM の検査） | `llm` |
+| `VERIFY_FINDINGS` | verify（機械の検査） | `before`（実装の前に落ちること）・`full`（check・テスト・変異・測定）・`repro`（振る舞いの指摘の再現） |
+
+triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
+
+**`readFindings(stateDir) → [{ stage, file, data }]`。** `FINDINGS_SCHEMA` を持つ全ての種類の、`STAGE_IDS` の全ての段の置き場を `listContracts` と同じ照合で読む。並びは段（`STAGE_IDS` の順）、`run`・`entry`・`round`・`hand` の数の昇順、`check` の文字列の順（ファイル名の文字列の順だと 10 以上で崩れるため）。返り値に書き手を載せない（INV-3(a)）。
+
+**指摘の鍵。** `<stage>/<ファイル名から .json を除いたもの>#<id>`（`findingKey(stage, file, id)`。例 `spec/findings-1-1-2-4-llm#F3`）。
+
+`AUDIT_STATUS` の指摘は拡げない（書き手が複数で、INV-2 により 1 つの置き場には持ち主しか書けない。`findings.confirmed[].layer` は旧い 5 層で、今の読み手がその形で読む）。
+
+### todo の契約
+
+`out/loom/todo-<run>.json`（`LOOM_TODO`。loom だけが書く）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持ち、同じ黒板で続ける新しい run は `todo-<n+1>.json` を書いて playbook を選び直せる。
+
+**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`check` 以外の段が `STAGE_RANK` の昇順に並ぶ（下の「導出」の「段の並び」。`check` を含む `items` の形は P4 が決め、P1 は照らさない）、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
+
+**`readTodo(stateDir)`。** 全ての `todo-*.json` を `listContracts` と同じ照合（名前と中身を含む）で読み、番号が 1 から抜けなく続いていなければ `LedgerError`、番号（数として）が最大のものを返す（無ければ null）。前の run の todo は `listContracts` で読める。前の run の書き換えと番号の抜けは、書く時の `sequence` の照合が拒む。
+
+### 導出
+
+`board.mjs` の純関数。引数だけを読み、ファイルに触れない。入力は `todo = readTodo(stateDir)`（今の run）と `records = readFindings(stateDir)`（全ての run）で、`data.run === todo.run` の記録だけを見る。
+
+指摘は、その層を作る段（持ち主）が後で周を回すまで、持ち主の段の開いている指摘に在る。置き換えるのは持ち主の段の後の周だけ。段の合否は、周の直後のその段の開いている指摘（自分の層の指摘）だけで決まり、上流・下流の層の指摘を数えない。周が終わるたびに loom は `afterRound` の値を 1 回の書き込みで todo に書く: 外した段が持ち主の指摘があればその段を戻し、上流の持ち主の指摘があれば並べ直し、持ち主の無い指摘があれば返す。
+
+**用語。**
+
+- **周。** 今の run で（段・入り・周の番号）が同じ記録の集まり。手 2・手 4、機械・LLM の記録を全て含む。
+- **持ち主。** 指摘の持ち主は、その層を作る段 `LAYER_STAGE[layer]`。ただし今の todo の `items` に在るときに限る。在らなければ持ち主は無い（`goal`、`analyze` の無い playbook の `analysis`、playbook に無い段の層）。
+- **上流・下流。** 周の段 `s` に対し、持ち主の `items` の位置が `s` より前なら上流、後なら下流、`s` 自身なら自分の層。
+
+**段の並び。** `items` の位置（`idx`）に依る規則（上流と下流、`from` の選び方、`resets`）は、`items` が `STAGE_RANK` の順に並ぶことを todo のスキーマで縛り、`idx` の順が `STAGE_RANK` の順に一致するようにする。正本の上流と下流は生成物の層の順で、playbook（`create`・`fix`）の段は全てこの順に並ぶ。`items` の並びを自由にすると、同じ層の欠陥が todo によって上流にも下流にもなり、正本の規則と食い違う。
+
+**不変条件。** 根拠は playbook の規則（周・合格・回し直し・並べ直し・2 周・同じ層から 2 回）と、利用者の決定（D1: 段の周で下流の層の指摘が出たら、今の段の合否に数えず下流の段へ持ち越し、その段に入るとき開いている指摘にする。D2: 持ち越し先の段が外されていたら、外さない段に戻す。D3: 同じ黒板で続ける新しい run は playbook を選び直せ、todo は run ごとに置く）。
+
+| # | 不変条件 |
+|---|---|
+| I1 | 持ち主の在る指摘は、持ち主の段がその指摘の周より後に周を回すまで、持ち主の段の開いている指摘に在る。それより前には消えず、持ち主以外の段には開かない |
+| I2 | 指摘を置き換えるのは、持ち主の段の後の周だけ（鮮度） |
+| I3 | 段 `s` の周の直後、`s` の開いている指摘は、その周の指摘のうち自分の層のものに等しい。段の合否はこの値だけで決まり、上流・下流の層の指摘を数えない |
+| I4 | 上流の持ち主の指摘を含む周（止まった周）は、その（段・入り）の最後の周になる。その直後に並べ直しがちょうど 1 つ続くか、run がそこで終わる（同じ層の並べ直しの上限。P3 の規則）。止まった周と、それに続く並べ直しの間に、ほかの周は無い。並べ直しの `from` は、その周の上流の層のうち持ち主が最も上流のもの。`cause` は、その周の上流の層の指摘の鍵の全て |
+| I5 | 持ち主の無い指摘を含む周は、run の最後の周になる（返す） |
+| I6 | `skipped` の段は、開いている指摘を持たない |
+| I7 | 入りの番号は 1 に、その段を戻した並べ直しの数を足したもの。戻すのは、`from` の持ち主の段とその下流の全ての段。周の数は今の入りの周の番号の最大。同じ層からの並べ直しの回数は `from` がその層の並べ直しの数 |
+| I8 | 前の run の記録は、今の run の導出に効かない。新しい run は開いている指摘を持たずに始まる |
+| I9 | 書き込みを終えた黒板では `boardProblems` が空になる。導出は下の定義域の黒板で値を持ち、外では値を決めない（投げない）。`boardProblems` は全ての入力で値を持ち、I4〜I6 と記録の形の崩れを番号つきで返す |
+
+I5 のうち、下流の層の指摘でその層を作る段が playbook に無い場合は、正本にも D1〜D3 にも無い拡大である。指摘を落とす（I1 に反する）か、段を足す（playbook と todo の展開を利用者の決定なしに変える）か、返すかのうち、何も決めずに済み指摘も落とさないのは返すことなので、返す（`unplaceable`）。今の playbook（`create`・`fix`）では起きない。playbook を足す P が、この場合を起こす playbook を作るときに、改めて利用者に聞く。
+
+**鮮度。** 指摘を出した段がその後に周を回しても、持ち主が別の段の指摘は置き換えない（I2）。周が前の周の指摘を置き換えてよいのは、その周の検証が設計で直した生成物を照らし直すからで、生成物を変えられるのはその層を作る段だけである。D1 は持ち越した指摘を持ち主の段が入る前に消す規則を持たない。上流の層の指摘は、並べ直しで持ち主の段が先に周を回すので、指摘を出した段が後の周を回すより前に置き換わる。失うもの: 指摘を出した段の後の周が同じ欠陥を再び出すと、持ち主の段は同じ欠陥を 2 つの鍵で開いて受け取る。どちらも持ち主の段の次の周で置き換わる。
+
+**時刻。** 周の前後を記録と todo から導く。`idx(s)` は `todo.items` の中の段 `s` の位置。
+
+- `resets(s)`: `todo.reorders` のうち `idx(LAYER_STAGE[r.from]) <= idx(s)` を満たすもの。配列の位置 `k` を付け、起きた順に並べる。
+- `epoch(s, e)`: 段 `s` の入り `e` を作った並べ直しの位置。`e = 1` なら −1、`e ≥ 2` なら `resets(s)` の `e − 1` 番目の要素の `k`。
+- `time(周) = (epoch(段, 入り), idx(段), 周の番号)` の辞書順。
+
+この順は起きた順に等しい。並べ直し `k` の後の実行は `from` の持ち主の段から `items` の順に進み、その段とその下流の段の入りは `k` が作る。並べ直し `k + 1` を起こす周は `k` の後に起き、`k + 1` が戻す段より上流の段は `k + 1` の後には周を回さない。同じ `epoch` の中では `items` の順に段が回り、段の中では周の番号の順に回る。
+
+**関数。**
+
+| 関数 | 返り値 | 定義 |
+|---|---|---|
+| `stageEntry(todo, stage)` | int ≥ 1 か `null` | `items` に無ければ `null`。あれば `1 + resets(stage).length`（I7）。todo だけから決まる |
+| `stageRounds(todo, records, stage)` | int ≥ 0 | 今の run・`stage`・今の入りの記録の `round` の最大。無ければ 0 |
+| `reorderCount(todo, layer)` | int ≥ 0 | `from === layer` の並べ直しの数 |
+| `openFindings(todo, records, stage)` | 指摘の項の配列 | 下の規則 |
+| `afterRound(todo, records, stage)` | `{ kind: 'none', revive }`・`{ kind: 'reorder', from, cause, revive }`・`{ kind: 'unplaceable', layers, revive }` | 段の今の入りの最後の周の後に書くこと。下の規則 |
+| `findingsFile({ run, entry, round, hand, check })` | ファイル名 | `findings-${run}-${entry}-${round}-${hand}-${check}.json` |
+| `findingKey(stage, file, id)` | 指摘の鍵 | `${stage}/${file の .json を除く}#${id}` |
+| `boardProblems(todo, records)` | `[{ code, text, keys }]` | 問題の項の配列。`code` は `'B1'`〜`'B6'`、`text` は人が読む文、`keys` は関わる指摘の鍵（B6 では外した段が持ち主の指摘の鍵の全て。ほかは空でよい）。下の表 |
+
+**開いている指摘（`openFindings`）。** 段 `d` の開いている指摘は、今の run の指摘で、持ち主が `d` で、その指摘の周より `time` が大きい `d` の周が無いものの全て。並びは、出た周の `time`、`readFindings` の並び、ファイルの中の添字の順。項は `{ key, stage, run, entry, round, hand, check, method, id, layer, severity, claim, path, quote }`（`stage` は出た周の段）。この 1 つの規則から、周の直後の段の合否（I3）、並べ直しの原因と持ち越し（持ち主の段がまだ回っていないので開く）、外した段を戻した後（戻した段は周を回していないので持ち主の指摘が全て開く）が出る。経路ごとの場合分けは持たない。
+
+**周の後（`afterRound`）。** `F` は `stage` の今の入りの最後の周の指摘とする（`stageRounds` が 0 なら空）。
+
+1. `revive` を、`state` が `skipped` で今の run にその段が持ち主の指摘が 1 つでも在る段を、`items` の順に並べた列とする（I6）。上流・下流は問わない。並べ直しの欠陥の層の段も、持ち越す先の段（D2）も、この 1 つで戻す。
+2. `F` に持ち主の無い層があれば `{ kind: 'unplaceable', layers, revive }` を返す（I5）。`layers` はその層の重ならない列を `LAYER_IDS` の順に並べたもの。
+3. `F` に上流の持ち主の指摘があれば `{ kind: 'reorder', from, cause, revive }` を返す（I4）。`from` は上流の層のうち持ち主の `items` の位置が最小の層（同じ段の 2 層は `LAYER_IDS` の順で先のもの）。`cause` は `F` の中の上流の層の指摘の鍵を `F` の順に並べたもの。
+4. それ以外は `{ kind: 'none', revive }` を返す。合否は `openFindings(todo, records, stage)` が空かどうかで決まる（I3）。重さの規則は P2 が持つ。
+
+`from`・`cause` は記録と `items` の段の集合だけで決まり、`state` と `reorders` に依らないので、`boardProblems` が後から照らせる。`cause` は並べ直しの理由の記録で、開いている指摘は `cause` から導かない。
+
+**鍵の整合（`boardProblems`）。** `S` は、上流の持ち主の指摘を含み、持ち主の無い指摘を含まない今の run の周の列（`time` の順）。`X` は、持ち主の無い指摘を含む周。全ての問題を返す。前の run の記録は照らさない（I8）。
+
+| # | 問題にするもの | 不変条件 |
+|---|---|---|
+| B1 | 記録の段が `items` に無い。または記録の `entry` が `stageEntry` より大きい | I9（`epoch` が定まる） |
+| B2 | 同じ（段・入り）の周の番号が 1 から抜けなく続いていない | I9 |
+| B3 | `S` の周が、その（段・入り）の最後の周でない | I4 |
+| B4 | 次のどれかに当たる。(i) `reorders.length` が `S.length` でも `S.length − 1` でもない。(ii) `k < min(reorders.length, S.length)` について、`S[k]` が「今の run の周のうち `epoch < k` のもの」の中で `time` が最大の周でない。(iii) 同じ `k` について、`reorders[k]` の `from` か `cause` の集合が、`afterRound` の手順 3 で `S[k]` から決まる値と違う（`cause` の鍵が記録に解けないときを含む）。(iv) `reorders.length = S.length − 1` なのに、`S` の最後の周が今の run の最後の周（`time` が最大）でない | I4 |
+| B5 | `X` の周が、今の run の最後の周（`time` が最大）でない | I5 |
+| B6 | `skipped` の段が持ち主の、今の run の指摘が在る | I6 |
+
+**B4 と B5 の重なり。** B5 は「`X` の周が最後の周」だけを照らす。「`X` に周が 2 つ以上」は、2 つのうち 1 つが最後の周でないので B5 に当たる。「`X` が在るのに `reorders.length ≠ S.length`」は、`S.length` でも `S.length − 1` でもなければ B4 の (i)、`S.length − 1` なら B4 の (iv) が `S` の最後の周を run の最後の周と求めるが、`X` の周が最後の周（B5）で `X` は `S` に入らないので、両方は満たせず B4 か B5 に当たる。
+
+B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4 の (ii)・(iv)・B5 の「最後の周」の比べる相手から除く（定まらない値を比べず、1 つの崩れが余計な番号を出さないため）。B2・B3・B6 は `epoch` を使わないので、除かずに照らす。B4 の (ii) は I4 の「止まった周の直後に並べ直しが続く」と同じ: 並べ直し `k` の前に起きた周は `epoch < k` の周に等しく、`S[k]` がその最後の周であることが、間にほかの周が無いことになる。
+
+**定義域と呼ぶ順。** `stageEntry`・`reorderCount`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
+
+1. 周を始める前（手 1 の前）に `boardProblems` を呼ぶ。空でなければ止まる（どう返すかは P2）。
+2. 周の記録を全て書いた後に `boardProblems` を呼ぶ。周の後の黒板に当たらなければ止まる。当たれば `afterRound` を呼ぶ。
+3. 下の書く時点の手順で todo を書く。書いた後の黒板は 1 の条件を満たす（I9）。
+
+**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周が終わった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`check` の段には当てない（P4 が決める）。
+
+- まず、どの返り値でも `revive` の段を `pending` にし、`reason` を消す（返して終わる run でも I6 を保つ）。
+- `unplaceable` なら、ほかは変えずに返す。
+- `reorder` で、`reorderCount(todo, from)` が同じ層の並べ直しの上限（P3 の規則）に達しているなら、ほかは変えずに返す。
+- `reorder` でそれ以外なら、`{ from, cause }` を `reorders` に足し、`LAYER_STAGE[from]` とその下流の段のうち `skipped` でない段を `pending` にする。
+- `none` なら、`openFindings(s)` で合否と回し直しを決める（2 周と軽い指摘の規則は P2）。
+
+P2 の driver は `reorder` を受けたら返し、並べ直しを書くのは P3 から。`revive` は P2 から書く。`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
+
+段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書く。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
 
 ## 人が読む CLI
 
@@ -351,7 +553,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | コマンド | 出力（成功） |
 |---|---|
 | `status` | `{ ok: true, statuses: [{ kind, file, stopped, questions, pending, agents_total }], invalid: [{ kind, file, problems }] }`。登録簿の status の種類の全てを `listContracts`・`readContract` と同じ照合で読み、無い契約ファイルは載せない。`kind` は `KIND` の鍵の名前（`GOAL_STATUS` など） |
-| `log` | `{ ok: true, rows: [{ seq, at, skill, kind, decision, pointers, retracts, retracted_by }] }`。`readLog` の結果。`log.tsv` が無ければ `rows: []` |
+| `log` | `{ ok: true, rows: [{ seq, at, skill, stage, kind, decision, pointers, retracts, retracted_by }] }`。`readLog` の結果。`log.tsv` が無ければ `rows: []` |
 
 | 場合 | 終了状態と出力 |
 |---|---|
@@ -371,6 +573,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 - `// <wave-loop>` 〜 `// </wave-loop>`: 呼ばれない `async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {` の本体に字下げなしで置く（構文は import で確かめ、実行はしない）。`rowsOk` は区間に宣言せず、loom.md のとおり引数にする。
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。
+
+区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
 
 **写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。同じ plugin に同居する prd-spec などの Workflow source は含めない）。
 
@@ -438,7 +642,7 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
-**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（`readContract`・`listContracts`・`readAttached`・`readLog`）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
+**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（上の「read: 他のスキルの出力を読む」の表の全て）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
 
 ### INV-3 呼ぶ側の名前
 
@@ -478,6 +682,9 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 | 段 | テスト | 置き場 | 理由 |
 |---|---|---|---|
 | S1a | 持ち主の導出・置き場の保証・lock・契約ファイルの読み書きと拒否・スキーマのテスト（INV-3(a)・INV-4）・判断ログ（`log(entry)` の入力の拒否と `readLog` の行の照合を含む）・呼び出しの枠・pure の関数・`SURFACE` の網羅 | ledger の `scripts/*.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む。fixture の兄弟スキルはテストが一時ディレクトリに作り（ledger の scripts を写し、`../../ledger/scripts/api.mjs` を名前つきで import する file を書く）、子プロセスで流す |
+| P1 | 段・層・todo・指摘の語彙、指摘と todo の契約、今の run、導出（`board.mjs`） | ledger の `scripts/board.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む |
+| P1 | 導出の不変条件（I1〜I9）と鍵の整合（B1〜B6）の性質のテスト | ledger の `scripts/board.property.test.mjs` | ファイルに触れない（純関数を生成した黒板で照らす） |
+| P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
 | S1a | 写しの一致と、正本が今の文と同じこと | `tests/loom-copies.test.mjs` | 複数のスキルのファイルを読む |
 | S1a | ledger に移す Workflow script が無いこと（`inspect_workflow_scripts` が空）と、公開後の形（`plugins/loom/skills/{ledger,<fixture>}`）で兄弟の import が解けること | `tests/loom-publish-layout.test.mjs` | 公開の操作のファイルを読む |

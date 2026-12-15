@@ -1,6 +1,7 @@
 // triage の静的な検査（旧 prd-spec の doc_check plan（wsPlan）・unitsFault・stage1 の単位の検査・prd-spec.js の unitWaves の移し先）。
 // 台帳にも node:fs にも触れない純関数だけを持つ。入力は intake の結果（plan・decisions・open）と、観点のキーと既存文書の一覧。
 import { createHash } from 'node:crypto'
+import { UNIT_ID } from '../../ledger/scripts/api.mjs'
 
 // 前段の波の、波の外の検査落ちの上限（旧 prd-spec.js の MAX_CHECK_REWORK）。超えたら needs_input（check_rework）。
 export const MAX_CHECK_REWORK = 3
@@ -13,11 +14,12 @@ const arr = (v) => (Array.isArray(v) ? v : [])
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 
 // units の欠けや形の崩れを空の単位として読むと、仕様書を書く run が黙って要求文書だけの run になる。
+// id の型は契約のスキーマと同じ UNIT_ID で照らし、契約を書く時の LedgerError で止まらずに役へ書き直しを返す。
 export function unitsFault(plan) {
   const units = plan && plan.units
   const strs = (v) => Array.isArray(v) && v.every((k) => typeof k === 'string')
-  const ok = Array.isArray(units) && units.length > 0 && units.every((u) => u && typeof u === 'object' && typeof u.id === 'string' && strs(u.docs) && u.docs.length > 0 && strs(u.depends_on))
-  return ok ? null : 'plan の units が無いか、形（id・空でない docs・depends_on）を満たしません'
+  const ok = Array.isArray(units) && units.length > 0 && units.every((u) => u && typeof u === 'object' && typeof u.id === 'string' && UNIT_ID.test(u.id) && strs(u.docs) && u.docs.length > 0 && strs(u.depends_on))
+  return ok ? null : 'plan の units が無いか、形（英数字と _・- だけの id・空でない docs・depends_on）を満たしません'
 }
 
 // 循環と未知の依存は止める（黙って並列にすると、依存する文書を互いの記述を知らないまま書き、矛盾を作る）。

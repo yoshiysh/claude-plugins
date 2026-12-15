@@ -4,9 +4,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, LedgerError, listContracts, openLedger, readContract } from './api.mjs'
+import { KIND, LedgerError, UNIT_ID, listContracts, openLedger, readContract } from './api.mjs'
 import { REGISTRY } from './contracts.mjs'
-import { attachDesign, isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
+import { attachDesign, bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -423,10 +423,10 @@ function schemaProblems(schema, at, seen = { objects: 0 }) {
   return out
 }
 
-test('INV-3(a): 登録簿の loom を除く全てのスキーマは、全ての object が閉じていて、欄の名前に by・caller の語が無い', () => {
+test('INV-3(a): 登録簿の LOOM_STATUS を除く全てのスキーマは、全ての object が閉じていて、欄の名前に by・caller の語が無い', () => {
   assert.ok(Array.isArray(REGISTRY) && REGISTRY.length > 0)
-  const targets = REGISTRY.filter((e) => e.dir !== 'loom')
-  assert.deepEqual(targets.map((e) => e.kind).sort(), Object.keys(KIND).filter((k) => k !== 'LOOM_STATUS').sort(), 'loom を除く全ての種類を辿る')
+  const targets = REGISTRY.filter((e) => e.kind !== 'LOOM_STATUS')
+  assert.deepEqual(targets.map((e) => e.kind).sort(), Object.keys(KIND).filter((k) => k !== 'LOOM_STATUS').sort(), 'LOOM_STATUS を除く全ての種類を辿る')
   for (const e of targets) {
     const seen = { objects: 0 }
     assert.deepEqual(schemaProblems(e.schema, e.kind, seen), [], e.kind)
@@ -605,4 +605,59 @@ test('audit の status の指摘は任意の principles（{ principle, changed }
   for (const bad of [[{ principle: 'a-r' }], [{ principle: '', changed: 'x' }], [{ principle: 'a-r', changed: 'x', extra: 1 }], 'a-r']) {
     assert.throws(() => A.writeContract('status-c.json', status({ ...finding, principles: bad })), isLE)
   }
+})
+
+// ---------------- 単位の ID の型（P1 の設計「段の置き場」の「単位の ID の型」、UI1・UI2・UI4） ----------------
+
+const triageUnit = (id) => ({ id, docs: ['requirements/a'], depends_on: [] })
+const validTriage = (planId = 'U-1', id = 'U-1') => ({
+  schema: 1,
+  plan: { targets: ['requirements/a'], docs: [], units: [triageUnit(planId)], domain: [], required_categories: [], self_containment: { decision: '', inline: [], reference: [] } },
+  open: [], precedent: [], units: [triageUnit(id)], covers: [], plan_sha256: '0000',
+})
+const validTriageStatus = (id = 'U-1') => validStatus({ units: [triageUnit(id)], covers: [], plan_sha256: null, fixed_sha: [], entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0 })
+const UNIT_IDS_GOOD = ['U-1', 'U1', 'unit_2', 'A-b-9']
+const UNIT_IDS_BAD = [['日本語', '単位1'], ['空白', 'U 1'], ['点', 'U.1'], ['区切り', 'U/1'], ['空', ''], ['ſ（U+017F）', 'ſ1'], ['全角', 'Ｕ1']]
+// 単位の ID は 3 か所（TRIAGE の plan.units と units、TRIAGE_STATUS の units）が同じ型を使う。
+const UNIT_SITES = [
+  ['TRIAGE の plan.units', 'triage.json', 'TRIAGE', (id) => validTriage(id, 'U-1')],
+  ['TRIAGE の units', 'triage.json', 'TRIAGE', (id) => validTriage('U-1', id)],
+  ['TRIAGE_STATUS の units', 'status.json', 'TRIAGE_STATUS', (id) => validTriageStatus(id)],
+]
+
+for (const [site, file, kind, make] of UNIT_SITES) {
+  test(`UI1 単位の ID の型（正常・${site}）: id が ${UNIT_IDS_GOOD.join('・')} なら triage の手がかりで書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    for (const id of UNIT_IDS_GOOD) {
+      as('triage').writeContract(file, make(id))
+      assert.deepEqual(readContract(state, KIND[kind]), make(id), id)
+    }
+  })
+  for (const [what, id] of UNIT_IDS_BAD) {
+    test(`UI2 単位の ID の型（異常・${site}・${what}）: writeContract が LedgerError で、ファイルを作らない`, (t) => {
+      const { state, as } = setup(t)
+      const out = path.join(state, 'out')
+      const before = bytesOf(out)
+      assert.throws(() => as('triage').writeContract(file, make(id)), isLE)
+      assert.deepEqual(bytesOf(out), before)
+      assert.ok(!existsSync(path.join(out, 'triage', file)))
+    })
+  }
+}
+
+test('UI4 単位の ID の型（正常）: UNIT_ID は ^[A-Za-z0-9_-]+$ で、UI1 の id x の result-${x}.json は名前の最初の区切りの型に合い、台帳の置き場に書ける', (t) => {
+  assert.ok(UNIT_ID instanceof RegExp, 'UNIT_ID は正規表現')
+  assert.equal(UNIT_ID.source, '^[A-Za-z0-9_-]+$')
+  const { as } = setup(t)
+  const L = as('draft')
+  for (const x of UNIT_IDS_GOOD) {
+    assert.ok(UNIT_ID.test(x), x)
+    const name = `result-${x}.json`
+    // 設計「名前の文字の集合」の最初の区切りの型（末尾が . でない）。
+    assert.match(name, /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/)
+    assert.ok(!name.endsWith('.'))
+    L.writeOwn(name, '{}')
+    assert.equal(L.readOwn(name), '{}')
+  }
+  for (const [, id] of UNIT_IDS_BAD) assert.ok(!UNIT_ID.test(id), id)
 })

@@ -81,7 +81,7 @@ test('log: log.tsv が無ければ { ok: true, rows: [] } で終了状態 0', (t
   assert.deepEqual(out, { ok: true, rows: [] })
 })
 
-test('log: readLog の行を { seq, at, skill, kind, decision, pointers, retracts, retracted_by } で返し、打ち消された行に retracted_by が付く。何も書かない', (t) => {
+test('log: readLog の行を { seq, at, skill, stage, kind, decision, pointers, retracts, retracted_by } で返し、打ち消された行に retracted_by が付く。何も書かない', (t) => {
   const root = tmpRoot(t)
   const state = makeState(root)
   const G = openLedger(skillFile(root, 'goal'), state)
@@ -93,7 +93,8 @@ test('log: readLog の行を { seq, at, skill, kind, decision, pointers, retract
   assert.equal(code, 0)
   assert.equal(out.ok, true)
   assert.equal(out.rows.length, 3)
-  for (const r of out.rows) assert.deepEqual(Object.keys(r).sort(), ['at', 'decision', 'kind', 'pointers', 'retracted_by', 'retracts', 'seq', 'skill'])
+  for (const r of out.rows) assert.deepEqual(Object.keys(r).sort(), ['at', 'decision', 'kind', 'pointers', 'retracted_by', 'retracts', 'seq', 'skill', 'stage'])
+  for (const r of out.rows) assert.equal(r.stage, null, '段に結ばない手がかりの行の stage は null')
   assert.deepEqual(out.rows.map((r) => [r.seq, r.skill, r.kind, r.decision]), [[1, 'goal', 'mode', 'create を選んだ'], [2, 'goal', 'answer', 'Q1 に答えた'], [3, 'goal', 'retract', '選び直した']])
   assert.equal(out.rows[0].retracted_by, 3)
   assert.equal(out.rows[1].retracted_by, null)

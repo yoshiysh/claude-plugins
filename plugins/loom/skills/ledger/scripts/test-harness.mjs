@@ -2,7 +2,8 @@
 // ledger の scripts の写しと、その写しを名前つきで import する fixture を子プロセスで流す口（references/api.md「置き場」「テストの置き場」）。
 // INV-1 に従い、import するのは node の組込みだけ。fixture の file はテストが計算した path を import() で読まず、子プロセスで流す。
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -126,6 +127,42 @@ export function walkFiles(dir) {
   rec(dir)
   return out
 }
+
+// dir の下の全てのファイルを { dir からの相対 path: 中身の sha256 } で返す。symlink は辿らず、`link:<先>` の印にする。
+// 操作の前後で、他の置き場のバイトが等しいことを照らす（段の置き場の「巻き込まない」の検査）。dir が無ければ {}。
+export function bytesOf(dir) {
+  if (!existsSync(dir)) return {}
+  const out = {}
+  for (const rel of [...walkFiles(dir)].sort()) {
+    const p = path.join(dir, rel)
+    out[rel] = lstatSync(p).isSymbolicLink() ? `link:${readlinkSync(p)}` : createHash('sha256').update(readFileSync(p)).digest('hex')
+  }
+  return out
+}
+
+// run ごとの todo の契約（LOOM_TODO）の正しい見本。段は prd・spec・test・impl が未着手。
+export const validTodo = (extra = {}) => ({
+  schema: 1,
+  playbook: 'create',
+  run: 1,
+  items: ['prd', 'spec', 'test', 'impl'].map((stage) => ({ stage, state: 'pending' })),
+  reorders: [],
+  ...extra,
+})
+
+// 指摘の契約（AUDIT_FINDINGS などの FINDINGS_SCHEMA）の正しい見本。LLM の検証の周 1 の指摘 1 件。
+export const validFinding = (extra = {}) => ({ id: 'F1', layer: 'spec', severity: 'high', claim: '仕様が入力の上限を決めていない', path: 'docs/spec.md', quote: '入力の長さは呼び出し元が決める', ...extra })
+export const validFindings = (extra = {}) => ({
+  schema: 1,
+  run: 1,
+  entry: 1,
+  round: 1,
+  hand: 4,
+  check: 'llm',
+  method: 'llm',
+  findings: [validFinding()],
+  ...extra,
+})
 
 // ledger の scripts を <skillDir>/scripts へ写す（テストとこの道具は写さない）。
 export function copyLedger(skillDir) {
