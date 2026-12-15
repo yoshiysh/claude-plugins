@@ -18,7 +18,7 @@ function exportsOfApi() {
 // api.md の表のとおりの分類。
 const EXPECTED = {
   bind: ['openLedger', 'openWorkspace', 'readLatestOwn'],
-  read: ['readContract', 'listContracts', 'readLog', 'readAttached'],
+  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo'],
   kinds: ['KIND'],
   pure: [
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
@@ -41,9 +41,12 @@ const EXPECTED = {
     'PREVENT_LEVELS', 'preventionProblems',
     // 子スキルの問いの推奨の 4 欄（ledger の references/api.md「問いの推奨（#379）」）。
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
+    // 段・層・todo・指摘の語彙と導出（ledger の references/api.md「段・層・todo・指摘（P1）」）。
+    'STAGE_IDS', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES',
+    'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'reorderFor', 'findingsFile', 'findingKey', 'boardProblems',
   ],
 }
-const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS']
+const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'copyIn', 'removeOwn', 'appendOwn', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'decide', 'retract',

@@ -349,3 +349,75 @@ return out`
   assert.deepEqual(readLog(state).map((r) => r.seq), Array.from({ length: 30 }, (_, i) => i + 1))
   assert.deepEqual([...new Set(readLog(state).map((r) => r.skill))].sort(), ['design', 'goal'])
 })
+
+// ---------------- 段に結んだ手がかりの行（P1 の設計「段の置き場」の「判断ログ」。L1〜L6） ----------------
+
+// 持ち主 owner を段 stage に結んで開く（stage が undefined なら平ら）。
+const asStage = (root, state, owner, stage) => openLedger(skillFile(root, owner), state, stage === undefined ? { now: () => NOW } : { now: () => NOW, stage })
+const col3 = (state) => readText(state).split('\n').filter(Boolean).map((l) => l.split('\t')[2])
+const ISO_NOW = new Date(NOW).toISOString()
+
+test('L1 段の判断ログ（正常）: 平らな audit と prd の audit の行は skill が audit、stage が null と prd。ファイルの 3 列目は audit と audit/prd', (t) => {
+  const { root, state } = setup(t)
+  asStage(root, state, 'audit').log(entry({ pointers: [`path:${state}`] }))
+  asStage(root, state, 'audit', 'prd').log(entry({ pointers: [`path:${state}`] }))
+  const rows = readLog(state)
+  assert.deepEqual(rows.map((r) => ({ skill: r.skill, stage: r.stage })), [{ skill: 'audit', stage: null }, { skill: 'audit', stage: 'prd' }])
+  assert.deepEqual(col3(state), ['audit', 'audit/prd'])
+  for (const l of readText(state).split('\n').filter(Boolean)) assert.equal(l.split('\t').length, 7, '列の数は 7 のまま')
+})
+
+const RETRACT_ACROSS = [
+  ['prd の手がかりが平らな行を', undefined, 'prd'],
+  ['平らな手がかりが prd の行を', 'prd', undefined],
+  ['spec の手がかりが prd の行を', 'prd', 'spec'],
+]
+for (const [what, writer, retracter] of RETRACT_ACROSS) {
+  test(`L2 段の判断ログ（異常）: ${what} retract すると LedgerError で、行を足さない（同じ持ち主かつ同じ段だけが打ち消せる）`, (t) => {
+    const { root, state } = setup(t)
+    asStage(root, state, 'audit', writer).log(entry({ pointers: [`path:${state}`] }))
+    const before = readText(state)
+    assert.throws(() => asStage(root, state, 'audit', retracter).retract(1, '取り消す'), isLE)
+    assert.equal(readText(state), before)
+    // 対照: 同じ持ち主かつ同じ段の手がかりは打ち消せる。
+    assert.equal(asStage(root, state, 'audit', writer).retract(1, '取り消す'), 2)
+  })
+}
+
+test('L3 段の判断ログ（異常）: 3 列目が audit/prd の行を audit の名前で打ち消す行を手で足すと、readLog が LedgerError', (t) => {
+  const { root, state } = setup(t)
+  asStage(root, state, 'audit', 'prd').log(entry({ pointers: [`path:${state}`] }))
+  assert.deepEqual(col3(state), ['audit/prd'], '前提: 段の行の 3 列目は audit/prd')
+  assert.equal(readLog(state)[0].stage, 'prd')
+  writeFileSync(logFile(state), `${readText(state)}${['2', ISO_NOW, 'audit', 'retract', '取り消す', 'log:1', '1'].join('\t')}\n`)
+  assert.throws(() => readLog(state), isLE)
+})
+
+test('L4 段の判断ログ（異常）: 平らな手がかりの log に、prd の台帳にだけ在る出来事の id: を渡すと LedgerError（解けない）で行を書かない', (t) => {
+  const { root, state } = setup(t)
+  asStage(root, state, 'audit').init(frame())
+  const P = asStage(root, state, 'audit', 'prd')
+  P.init(frame({ items: [{ id: 'P9' }] }))
+  assert.throws(() => asStage(root, state, 'audit').log(entry({ pointers: ['id:P9'] })), isLE)
+  assert.equal(readText(state), null)
+  // 対照: 書いた手がかり（prd）の台帳では解ける。
+  assert.equal(P.log(entry({ pointers: ['id:P9'] })), 1)
+})
+
+test('L5 段の判断ログ（境界）: 今の形の行（3 列目に / が無い）は今と同じ値に stage: null が付いて読める', (t) => {
+  const { state } = setup(t)
+  writeFileSync(logFile(state), `${['1', ISO_NOW, 'goal', 'mode', 'create を選んだ', `path:${state}`, ''].join('\t')}\n`)
+  assert.deepEqual(readLog(state), [{ seq: 1, at: ISO_NOW, skill: 'goal', stage: null, kind: 'mode', decision: 'create を選んだ', pointers: [`path:${state}`], retracts: null, retracted_by: null }])
+})
+
+for (const bad of ['audit/code', 'audit/', 'audit/prd/x']) {
+  test(`L6 段の判断ログ（異常）: 3 列目が ${bad} の行は readLog が LedgerError`, (t) => {
+    const { state } = setup(t)
+    const row = (skill) => `${['1', ISO_NOW, skill, 'mode', 'd', `path:${state}`, ''].join('\t')}\n`
+    // 対照: 段の id の付いた正しい形は読める。
+    writeFileSync(logFile(state), row('audit/prd'))
+    assert.equal(readLog(state)[0].stage, 'prd')
+    writeFileSync(logFile(state), row(bad))
+    assert.throws(() => readLog(state), isLE)
+  })
+}

@@ -423,10 +423,10 @@ function schemaProblems(schema, at, seen = { objects: 0 }) {
   return out
 }
 
-test('INV-3(a): 登録簿の loom を除く全てのスキーマは、全ての object が閉じていて、欄の名前に by・caller の語が無い', () => {
+test('INV-3(a): 登録簿の LOOM_STATUS を除く全てのスキーマは、全ての object が閉じていて、欄の名前に by・caller の語が無い', () => {
   assert.ok(Array.isArray(REGISTRY) && REGISTRY.length > 0)
-  const targets = REGISTRY.filter((e) => e.dir !== 'loom')
-  assert.deepEqual(targets.map((e) => e.kind).sort(), Object.keys(KIND).filter((k) => k !== 'LOOM_STATUS').sort(), 'loom を除く全ての種類を辿る')
+  const targets = REGISTRY.filter((e) => e.kind !== 'LOOM_STATUS')
+  assert.deepEqual(targets.map((e) => e.kind).sort(), Object.keys(KIND).filter((k) => k !== 'LOOM_STATUS').sort(), 'LOOM_STATUS を除く全ての種類を辿る')
   for (const e of targets) {
     const seen = { objects: 0 }
     assert.deepEqual(schemaProblems(e.schema, e.kind, seen), [], e.kind)
