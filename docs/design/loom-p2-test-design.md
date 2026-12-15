@@ -2,8 +2,8 @@
 
 [P2 の詳細設計](loom-p2-stage-driver.md)（以下 SD）・[設計文書](loom-playbook.md)（以下 PB）の P2 の範囲・ledger の [api.md](../../plugins/loom/skills/ledger/references/api.md)（以下 API）の P2 の節から、P2 のテストのケースを導く。ケースは仕様の項目ごとに、入力の分割と境界から決め、今のテストの筋書きからは導かない。
 
-- 出典の行は commit `57154126` の行を指す（`SD:47` は SD の 47 行目）。
-- 正本の文はここに写さず、行で指す。期待が正本で決まらない所は、推定で埋めずに [正本で決まらない所](#正本で決まらない所) に挙げ、ケースの期待に「決まらない（U<n>）」と書く。
+- 出典の行は commit `ce28ff69` の行を指す（`SD:47` は SD の 47 行目）。
+- 正本の文はここに写さず、行で指す。期待が正本で決まらない所は、推定で埋めずに [正本で決まらない所](#正本で決まらない所) に挙げる。
 - 規約は [テスト](../guidelines/testing.md) に従う。外部のコマンド・ネットワーク・LLM には依らない（[外部を切る所](#外部を切る所)）。
 
 ## 目次
@@ -38,7 +38,7 @@
 | S | 静的な照合（`tests/loom-inv.test.mjs` など） | 静的であることそのものが目的のものだけ |
 
 - **負例** は「拒む照合」の欄に、どの照合が拒むか（関数・スキーマ・CLI の照合の名前）を書く。終了コードと、書かないファイルも期待に書く。
-- **期待値** は正本から決め、検査の対象の処理で作らない（testing.md）。同じ導出を ledger の関数で作り直して比べることはしない。指紋の値そのものが正本で決まらない所は、値ではなく「入力を変えると変わる・変えないと変わらない」で書く。
+- **期待値** は正本から決め、検査の対象の処理で作らない（testing.md）。同じ導出を ledger の関数で作り直して比べることはしない。指紋の値は、正本の式どおりに node の `crypto` から作るか、「入力を変えると変わる・変えないと変わらない」で書く。
 
 ## 外部を切る所
 
@@ -61,183 +61,190 @@
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
 | P2-R1-1 | SD:47-48 | id は黒板の中で一意の `c<連番>`。前の run の `calls` の最大の次から振る | — |
-| P2-R1-2 | SD:47、API:497 | `call` を返す前に `LOOM_RUN.calls` に `{ id, stage, entry, round, hand, part, check?, sig }` を足す | — |
+| P2-R1-2 | SD:47、API:499 | `call` を返す前に `LOOM_RUN.calls` に `{ id, stage, entry, round, hand, part, check?, sig }` を足す | — |
 | P2-R1-3 | SD:51-53 | 子は `--loom-call` の id を、記録の `call` か status の `loom_call` に残す | — |
 | P2-R1-4 | SD:54-56 | 終わりの判定: 記録を書く部分は記録の `call`、子を動かす部分は status の complete と `loom_call` | — |
 | P2-R1-5 | SD:57 | 前の id の complete は、まだ流していない呼び出し。同じ `call` を返す | 異: 拒む入力が無い（どの黒板でも値を返す） |
-| P2-R1-6 | SD:58 | 呼び直し: 手 2・4 の部分が全て終わった時、今の指紋がその手の最後の呼び出しの `sig` と違えば、その手を初めから新しい id で返す。周は進めない | — |
-| P2-R2-1 | SD:64 | 答えて続く問い: `end` を書かず run は続き、答えた後は同じ呼び出しが続く | — |
-| P2-R2-2 | SD:65 | 終わる返しは `end` を必ず書く | — |
-| P2-R2-3 | SD:67 | 全ての項目が `passed` か `skipped` なら `end`（`complete`）を書き `stop: 'complete'` | 異: 拒む入力が無い |
-| P2-R2-4 | SD:69-71 | 終わる返しの後、同じ黒板で新しい run を始められる（playbook を選び直せる） | — |
-| P2-R3-1 | SD:75、SD:109・114・123・127 | driver は LLM の部分ごとに、表の層ごとの表記を `--layer-target` で渡す | 準: 再試行・回復の経路が無い |
-| P2-R3-2 | SD:76、SD:80-84 | audit は表記を自分で解いて `quoteProblem` で照らし、記録の `path` は受けた表記のまま | — |
-| P2-R3-3 | SD:77 | driver は、LLM の記録の `path` がその層に渡した表記の集合に入るかだけを照らす。全ての層に当て、外れたら `bad_record` | — |
-| P2-R3-4 | SD:78 | `contract:` の引用は `contractText` の本文で照らす | 準: 再試行の経路が無い |
+| P2-R1-6 | SD:58-59 | 呼び直し: 手 2・4 の部分が全て終わった時、その手の部分の呼び出し（最後に初めから返し直した後のもの）の `sig` のどれかが今の指紋と違えば、その手を初めから新しい id で返す。周は進めない | — |
+| P2-R2-1 | SD:65 | 答えて続く問い: `end` を書かず run は続き、答えた後は同じ呼び出しが続く | — |
+| P2-R2-2 | SD:66 | 終わる返しは `end` を必ず書く | — |
+| P2-R2-3 | SD:68 | 全ての項目が `passed` か `skipped` なら `end`（`complete`）を書き `stop: 'complete'` | 異: 拒む入力が無い |
+| P2-R2-4 | SD:70-72 | 終わる返しの後、同じ黒板で新しい run を始められる（playbook を選び直せる） | — |
+| P2-R3-1 | SD:76、SD:110・115・124・128 | driver は LLM の部分ごとに、表の層ごとの表記を `--layer-target` で渡す | 準: 再試行・回復の経路が無い |
+| P2-R3-2 | SD:77、SD:81-85 | audit は表記を自分で解いて `quoteProblem` で照らし、記録の `path` は受けた表記のまま | — |
+| P2-R3-3 | SD:78 | driver は、LLM の記録の `path` がその層に渡した表記の集合に入るかだけを照らす。全ての層に当て、外れたら `bad_record` | — |
+| P2-R3-4 | SD:79 | `contract:` の引用は `contractText` の本文で照らす | 準: 再試行の経路が無い |
 
 ### H: 手の表
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-H-1 | SD:103-115 | `test` の段の部分の順と、始めのコマンド・引数 | 異: 表は入力を拒まない（拒むのは E・F の照合） |
-| P2-H-2 | SD:117-129 | `impl` の段の部分の順と、始めのコマンド・引数 | 異: 同上 |
-| P2-H-3 | SD:98-101 | 子の台帳の在る無しで `init` と `restart`・`before`・`full`・`reframe` を分ける | 異: 同上 |
-| P2-H-4 | SD:134 | 機械の部分は全て流す | 異: 同上 |
-| P2-H-5 | SD:135 | 機械の記録に指摘があれば、その手の LLM・再現・記録を返さずに周を終える | 異: 同上 |
-| P2-H-6 | SD:137-139 | `needsRepro` が空でないとき再現を返す | 異: 同上 |
-| P2-H-7 | SD:140 | 再現は 1 つの手に 1 回だけ。後に残る `needsRepro` は記録に入れず開示 | 異: 同上 |
-| P2-H-8 | SD:141 | 再現の部分は `impl` の手 4 だけ | 異: 同上 |
-| P2-H-9 | SD:143-145 | `audit record` が記録に入れるのは `required` だけ。再現を持たない手では振る舞いの指摘は根拠の段 4 以上だけ | — |
-| P2-H-10 | SD:147 | 手 2 に今の段の層の指摘が出た周では手 3 を返さない | 異: 同上 |
+| P2-H-1 | SD:104-116 | `test` の段の部分の順と、始めのコマンド・引数 | 異: 表は入力を拒まない（拒むのは E・F の照合） |
+| P2-H-2 | SD:118-130 | `impl` の段の部分の順と、始めのコマンド・引数 | 異: 同上 |
+| P2-H-3 | SD:99-102 | 子の台帳の在る無しで `init` と `restart`・`before`・`full`・`reframe` を分ける | 異: 同上 |
+| P2-H-4 | SD:135 | 機械の部分は全て流す | 異: 同上 |
+| P2-H-5 | SD:136 | 機械の記録に指摘があれば、その手の LLM・再現・記録を返さずに周を終える | 異: 同上 |
+| P2-H-6 | SD:138-140 | `needsRepro` が空でないとき再現を返す | 異: 同上 |
+| P2-H-7 | SD:141 | 再現は 1 つの手に 1 回だけ。後に残る `needsRepro` は記録に入れず開示 | 異: 同上 |
+| P2-H-8 | SD:142 | 再現の部分は `impl` の手 4 だけ | 異: 同上 |
+| P2-H-9 | SD:144-146 | `audit record` が記録に入れるのは `required` だけ。再現を持たない手では振る舞いの指摘は根拠の段 4 以上だけ | — |
+| P2-H-10 | SD:148 | 手 2 に今の段の層の指摘が出た周では手 3 を返さない | 異: 同上 |
 
 ### D: data
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-D-1 | SD:158-164 | `STAGES` の `targets`・`parts`・`requires` の値 | 準: 値の表で経路が無い |
-| P2-D-2 | SD:166 | `analyze`・`prd`・`spec`・`check` は `parts: null` | 準・異: 同上 |
-| P2-D-3 | SD:167、PB:153-157 | `PLAYBOOKS` は 3 つで、項は `{ id, stages, when }` | 準・異: 同上 |
-| P2-D-4 | SD:151 | 値は入れ子まで凍結 | 準・境: 凍結の有無の 2 値 |
-| P2-D-5 | SD:153-156 | 段・層・基準の種類・`check` の名前は ledger から読み、写さない | 準: 経路が無い |
-| P2-D-6 | SD:169-174 | `dataProblems` の 4 つの条件 | 準: 経路が無い |
-| P2-D-7 | SD:192 | `INPUT_FLAGS` は `expand` の入力の全て（`repo`・`spec`・`check`・`test`・`measure`）を持つ | 準・異: 値の表 |
+| P2-D-1 | SD:159-165 | `STAGES` の `targets`・`parts`・`requires` の値 | 準: 値の表で経路が無い |
+| P2-D-2 | SD:168 | `analyze`・`prd`・`spec`・`check` は `parts: null` | 準・異: 同上 |
+| P2-D-3 | SD:170、PB:153-157 | `PLAYBOOKS` は 3 つで、項は `{ id, stages, when }` | 準・異: 同上 |
+| P2-D-4 | SD:152 | 値は入れ子まで凍結 | 準・境: 凍結の有無の 2 値 |
+| P2-D-5 | SD:154-157 | 段・層・基準の種類・`check` の名前は ledger から読み、写さない | 準: 経路が無い |
+| P2-D-6 | SD:172-178 | `dataProblems` の条件 | 準: 経路が無い |
+| P2-D-7 | SD:201 | `INPUT_FLAGS` は `expand` の入力の全て（`repo`・`spec`・`check`・`test`・`measure`）を持つ | 準・異: 値の表 |
+| P2-D-8 | SD:166、SD:177 | 段の `inputs`（`[{ flag, when? }]`。`test` は `[{ flag: 'test' }]`、`impl` は `[{ flag: 'measure', when: 'numeric' }]`、ほかは `[]`）と、`dataProblems` の照合（`flag` は `INPUT_FLAGS`、`when` は `CRITERION_KINDS` の鍵） | 準: 経路が無い |
 
 ### E: run を始める
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-E-1 | SD:184-187 | 始めてよい黒板（goal の照合済み・mode の台帳が無い・前の run が無いか `end` を持つ） | — |
-| P2-E-2 | SD:188-194 | 前の run と入力（spec の path の集合・`repo`・`check`・`test`・`measure` の中身）を比べ、違えば何も書かずに拒み、違う欄を全て `problems` に挙げる | — |
-| P2-E-3 | SD:197 | 番号は前の run の次。`LOOM_RUN` があって同じ番号の todo が無ければ同じ番号で書き直す | — |
-| P2-E-4 | SD:198-200 | 書く順は判断ログ → `LOOM_RUN` → todo。書き直しで同じ行を重ねない | — |
-| P2-E-5 | SD:204-215 | `expand` が書く `LOOM_RUN` の欄 | — |
-| P2-E-6 | SD:217 | `--spec` は repo の中の通常のファイルで、`SP-` の ID を 1 つ以上持つ | — |
-| P2-E-7 | SD:218 | `--test` は `test` を外さないとき必須 | 準: 経路が無い |
-| P2-E-8 | SD:219-220 | `--measure` は `numeric` の基準があり `impl` を外さないとき必須。`measure-<n>.json` へ 1 回だけ写し、`step` は書かない | — |
-| P2-E-9 | SD:224 | todo の展開（`pending`・`skipped` と `reason`、playbook の順） | 異: E-10〜12 が持つ |
-| P2-E-10 | SD:230 | T1 | 準: 経路が無い |
-| P2-E-11 | SD:231 | T2 | 準: 同上 |
-| P2-E-12 | SD:232、PB:146-149 | T3 | 準: 同上 |
-| P2-E-13 | SD:226、API:358 | 拒むと何も書かず終了コード 2、問題の全てを返す。外した段は判断ログに `kind: skip` で段ごとに 1 行 | — |
+| P2-E-1 | SD:190-193 | 始めてよい黒板（goal の照合済み・mode の台帳が無い・前の run が無いか `end` を持つ） | — |
+| P2-E-2 | SD:194-203 | 前の run と入力（spec の path の集合・`repo`・`check`・`test`・`measure` の中身）を比べ、違えば何も書かずに拒み、違う欄を全て `problems` に挙げる | — |
+| P2-E-3 | SD:206 | 番号は前の run の次。`LOOM_RUN` があって同じ番号の todo が無ければ同じ番号で書き直す | — |
+| P2-E-4 | SD:207-209 | 書く順は判断ログ → `LOOM_RUN` → todo。書き直しで同じ行を重ねない | — |
+| P2-E-5 | SD:213-224 | `expand` が書く `LOOM_RUN` の欄 | — |
+| P2-E-6 | SD:226 | `--spec` は repo の中の通常のファイルで、`SP-` の ID を 1 つ以上持つ | — |
+| P2-E-7 | SD:227 | `--test` が要るかは外さない段の `inputs` から導く（`test` を外さないとき必須） | 準: 経路が無い |
+| P2-E-8 | SD:227-228 | `--measure` が要るかは外さない段の `inputs` から導く（`numeric` の基準があり `impl` を外さないとき必須）。`measure-<n>.json` へ 1 回だけ写し、`step` は書かない | — |
+| P2-E-9 | SD:232 | todo の展開（`pending`・`skipped` と `reason`、playbook の順） | 異: E-10〜12 が持つ |
+| P2-E-10 | SD:238 | T1 | 準: 経路が無い |
+| P2-E-11 | SD:239 | T2 | 準: 同上 |
+| P2-E-12 | SD:240、PB:146-149 | T3 | 準: 同上 |
+| P2-E-13 | SD:234、API:360 | 拒むと何も書かず終了コード 2、問題の全てを返す。外した段は判断ログに `kind: skip` で段ごとに 1 行 | — |
+| P2-E-14 | SD:188-189、SD:200 | 「前の run」は todo を持つ最後の run。todo の無い run は前の run にしない。todo を持つ run が無ければ比べない | 準: 経路が無い |
+| P2-E-15 | SD:198-199 | 比べるのは `LOOM_RUN` に書く値どうし。`repo` は realpath、spec の path はその `repo` からの相対にしてから比べる。集合で比べるのは spec の path だけで、`check` は argv の列として順も比べる | 準: 経路が無い |
 
 ### C: 子の入力
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-C-1 | SD:240-257 | `TEST_DESIGN` の欄（`version` は `files` と `spec` の canon の sha の 16 桁） | 準: 経路が無い |
-| P2-C-2 | SD:260 | テストの名前か本文に、ケースの `covers` の SP の ID を書く（手 4 の `ids` が照らす） | 準: 同上 |
-| P2-C-3 | SD:264 | 子の分かれ目は `TEST_DESIGN` の在る無しと引数だけで、段の名前と比べない（INV-3(c)） | 準・境: 静的な照合 |
-| P2-C-4 | SD:268 | test `init` の行 | 準: 経路が無い |
-| P2-C-5 | SD:269 | test の単位の行 | 異: 拒む入力が無い |
-| P2-C-6 | SD:270 | test `test_writer` の inputs の行 | 異: 同上 |
-| P2-C-7 | SD:271 | design `init` の行 | 準: 経路が無い |
-| P2-C-8 | SD:272 | implement の行（テストが揃ったか） | 準: 同上 |
-| P2-C-9 | SD:273 | verify `syncState` の行 | 異: 拒む入力が無い |
-| P2-C-10 | SD:274、SD:276 | `impl_key` の行 | 異: 同上 |
-| P2-C-11 | SD:277、API:137・142 | `pinSets`・`reproSets` が `TEST_DESIGN` の `role` を受ける | 準・異: pure で経路と拒みが無い |
-| P2-C-12 | SD:278-279、API:176 | `restart`: 止まりを外し、`loom_call` を書き、黒板から同期し直す。開いた呼び出しは `dropCall` で閉じる。test の `--step plan\|write` | — |
-| P2-C-13 | SD:280-281 | `--stage`: `openFindings(todo, records, 段)` を設計の役へ渡す。周 1 の `init` でも渡す | 異: 拒む入力が無い |
-| P2-C-14 | SD:282 | 段の流れは `rework` を呼ばない | 準・異・境: 返すコマンドの集合の性質 |
-| P2-C-15 | SD:288 | verify `init`・`before`・`full` の `--stage`・`--loom-call`: 記録を書き、status の `loom_call` を書く | — |
-| P2-C-16 | SD:289 | verify `repro` の `--loom-call`: status と再現の結果の各項に `loom_call`。指摘は `--phase` の audit の status から読む | — |
-| P2-C-17 | SD:290 | audit `init`・`reframe` の `--stage`・`--loom-call`・`--layer-target` | — |
-| P2-C-18 | SD:291、SD:375 | audit `record`: `classifyFindings` の `required` を書く | — |
-| P2-C-19 | SD:292 | test・design の `check` | — |
-| P2-C-20 | SD:284 | 足す引数を渡さなければ今のまま動く | 異: 拒む入力が無い |
-| P2-C-21 | SD:294-298 | 共通の部品: driver と子が両方要る導出は ledger の 1 つの関数だけが持つ | 準: [一致の性質](#一致の性質) で照らす |
-| P2-C-22 | SD:299-301 | `implFiles(design, testDesign)`: `DESIGN` の単位の `paths` と `TEST_DESIGN` の path を重ねずに並べる。`test_uses` を入れない | 準・異: pure |
-| P2-C-23 | SD:302-304 | `reproResults`: 鍵（段・入り・周・手）が一致する再現の結果。同じ鍵に複数あれば後の id | 異: pure |
-| P2-C-24 | SD:305 | `--layer-target` は `--target`・`--context` と一緒に受けない。表記を解いた全てのファイルを検査の対象にする | 準: 経路が無い |
-| P2-C-25 | SD:309-312、API:170 | `specIds`: 重ねずに出た順 | 準・異: pure |
+| P2-C-1 | SD:248-265 | `TEST_DESIGN` の欄（`version` は `files` と `spec` の canon の sha の 16 桁） | 準: 経路が無い |
+| P2-C-2 | SD:268 | テストの名前か本文に、ケースの `covers` の SP の ID を書く（手 4 の `ids` が照らす） | 準: 同上 |
+| P2-C-3 | SD:272 | 子の分かれ目は `TEST_DESIGN` の在る無しと引数だけで、段の名前と比べない（INV-3(c)） | 準・境: 静的な照合 |
+| P2-C-4 | SD:276 | test `init` の行 | 準: 経路が無い |
+| P2-C-5 | SD:277 | test の単位の行（`design_hash` はファイルの項の canon の sha の 16 桁） | 異: 拒む入力が無い |
+| P2-C-6 | SD:278 | test `test_writer` の inputs の行 | 異: 同上 |
+| P2-C-7 | SD:279 | design `init` の行 | 準: 経路が無い |
+| P2-C-8 | SD:280 | implement の行（テストが揃ったか） | 準: 同上 |
+| P2-C-9 | SD:281 | verify `syncState` の行 | 異: 拒む入力が無い |
+| P2-C-10 | SD:282、SD:284 | `impl_key` の行 | 異: 同上 |
+| P2-C-11 | SD:286、API:137・142 | `pinSets`・`reproSets` が `TEST_DESIGN` の `role` を受ける | 準・異: pure で経路と拒みが無い |
+| P2-C-12 | SD:287・289、API:178 | `restart`: 止まりを外し、`loom_call` を書き、黒板から同期し直す。開いた呼び出しは `dropCall` で閉じる。test の `--step plan\|write` | — |
+| P2-C-13 | SD:290-291 | `--stage`: `openFindings(todo, records, 段)` を設計の役へ渡す。周 1 の `init` でも渡す | 異: 拒む入力が無い |
+| P2-C-14 | SD:292 | 段の流れは `rework` を呼ばない | 準・異・境: 返すコマンドの集合の性質 |
+| P2-C-15 | SD:298 | verify `init`・`before`・`full` の `--stage`・`--loom-call`: 記録を書き、status の `loom_call` を書く | — |
+| P2-C-16 | SD:299 | verify `repro` の `--loom-call`: status と再現の結果の各項に `loom_call`。指摘は `--phase` の audit の status から読み、再現するのはその鍵の `needsRepro`。空なら役を起動せず、結果を足さずに status を complete で書く | — |
+| P2-C-17 | SD:300 | audit `init`・`reframe` の `--stage`・`--loom-call`・`--layer-target` | — |
+| P2-C-18 | SD:301、SD:388 | audit `record`: `classifyFindings` の `required` を書く | — |
+| P2-C-19 | SD:302 | test・design の `check` | — |
+| P2-C-20 | SD:294 | 足す引数を渡さなければ今のまま動く | 異: 拒む入力が無い |
+| P2-C-21 | SD:304-308 | 共通の部品: driver と子が両方要る導出は ledger の 1 つの関数だけが持つ | 準: [一致の性質](#一致の性質) で照らす |
+| P2-C-22 | SD:309-310、API:174 | `implFiles(design, testDesign)`: `DESIGN` の単位の `paths` と `TEST_DESIGN` の path の和を、重ねずに文字列の既定の順で返す。null の引数は空。`test_uses` を入れない | 準・異: pure |
+| P2-C-23 | SD:312、API:175 | `reproResults`: `loom_call` の項が `part: 'repro'` で鍵（段・入り・周・手）が一致する再現の結果。同じ指摘の id に複数あれば `calls` で後の id。`verifyStatus` が null なら空 | 異: pure |
+| P2-C-24 | SD:316 | `--layer-target` は `--target`・`--context` と一緒に受けない。表記を解いた全てのファイルを検査の対象にする | 準: 経路が無い |
+| P2-C-25 | SD:320-323、API:170 | `specIds`: 重ねずに出た順 | 準・異: pure |
+| P2-C-26 | SD:288 | 台帳の無い子の `restart` は拒む（終了コード 2、何も書かない） | 準: 経路が無い |
 
 ### F: 指摘の記録
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-F-1 | SD:322 | 段に結ばない手がかりの `writeFindings` は `LedgerError` | 準・境: 2 値 |
-| P2-F-2 | SD:324、API:462 | `call` の照合（`calls` に在る・段が同じ・記録を書く部分・`method` が部分の方法） | 準: 経路が無い |
-| P2-F-3 | SD:325-329 | 記録の欄の導き方 | 異: F-2 が持つ |
-| P2-F-4 | SD:330 | 同じ（run・entry・round・hand・check）の記録は書き直せる | 異: F-2 が持つ |
-| P2-F-5 | SD:331 | 引用と path は照らさない（形は `FINDINGS_SCHEMA` が照らす） | 準: 経路が無い |
-| P2-F-6 | SD:335-342、API:469-474 | 書き手と `check` の名前の表。P2 は verify の `repro` の記録を書かない | 準: 経路が無い |
-| P2-F-7 | SD:350 | `cases`: 仕様の ID がどのケースの `covers` にも無い | 準: 経路が無い（F-7〜F-18 で同じ） |
-| P2-F-8 | SD:351 | `cases`: `covers` の ID が仕様に無い | 同上 |
-| P2-F-9 | SD:352 | `cases`: goal の `repro`・`invariant` の基準で、その `role` のファイルが無い | 同上 |
-| P2-F-10 | SD:353 | `cases`: `path` が重なる | 同上 |
-| P2-F-11 | SD:354 | `before`: `case`・`repro` のファイルが実装の前に通った | 同上 |
-| P2-F-12 | SD:355 | `before`: `pin` のファイルが実装の前に落ちた | 同上 |
-| P2-F-13 | SD:356 | `before`: 実装の前の結果を読めない | 同上 |
-| P2-F-14 | SD:357 | `ids`: `TEST_DESIGN` のファイルが `TEST_STATUS` に指紋を持たない | 同上 |
-| P2-F-15 | SD:358 | `ids`: ファイルの中身にケースの SP の ID が無い | 同上 |
-| P2-F-16 | SD:359 | `units`: 仕様の ID がどの単位の `covers` にも無い | 同上 |
-| P2-F-17 | SD:360 | `units`: `TEST_DESIGN` の path が、ちょうど 1 つの code の単位の `tests` に無い | 同上 |
-| P2-F-18 | SD:361 | `full`: check・実装の後のテスト・変異・通しの実行・数値・固定と再現のファイルの失敗 | 同上 |
-| P2-F-19 | SD:363-367 | 指摘にしないもの（`before` の環境の失敗は verify の止まり、数値の判断不能は `needs_input`） | 境: 2 つの分岐だけ |
-| P2-F-20 | SD:373 | audit は `--stage` のとき層と重さを閉集合で返させる。旧い 5 層の `layer` は null | 準: 経路が無い |
-| P2-F-21 | SD:374 | 役の path はその層の表記のどれか。表記を解いたファイルで引用を照らし、通らない指摘を確かめた指摘にしない | 準: 同上 |
-| P2-F-22 | SD:375 | `record` は `required` を書く。旧い重さを小文字に直さない | 準: 同上 |
-| P2-F-23 | SD:376 | audit に `--repo` を渡さず、repo の根は `LOOM_RUN.repo` | 準・異: 同上 |
+| P2-F-1 | SD:333 | 段に結ばない手がかりの `writeFindings` は `LedgerError` | 準・境: 2 値 |
+| P2-F-2 | SD:335、API:464 | `call` の照合（`calls` に在る・段が同じ・記録を書く部分・`method` が部分の方法） | 準: 経路が無い |
+| P2-F-3 | SD:336-340 | 記録の欄の導き方 | 異: F-2 が持つ |
+| P2-F-4 | SD:341 | 同じ（run・entry・round・hand・check）の記録は書き直せる | 異: F-2 が持つ |
+| P2-F-5 | SD:342 | 引用と path は照らさない（形は `FINDINGS_SCHEMA` が照らす） | 準: 経路が無い |
+| P2-F-6 | SD:346-353、API:471-476 | 書き手と `check` の名前の表。P2 は verify の `repro` の記録を書かない | 準: 経路が無い |
+| P2-F-7 | SD:363、SD:359 | `cases`: 仕様の ID がどのケースの `covers` にも無い（1 件は欠けた ID） | 準: 経路が無い（F-7〜F-18 で同じ。1 件の単位は SD:359 と表の列） |
+| P2-F-8 | SD:364 | `cases`: `covers` の ID が仕様に無い | 同上 |
+| P2-F-9 | SD:365 | `cases`: goal の `repro`・`invariant` の基準で、その `role` のファイルが無い | 同上 |
+| P2-F-10 | SD:366 | `cases`: `path` が重なる | 同上 |
+| P2-F-11 | SD:367 | `before`: `case`・`repro` のファイルが実装の前に通った | 同上 |
+| P2-F-12 | SD:368 | `before`: `pin` のファイルが実装の前に落ちた | 同上 |
+| P2-F-13 | SD:369 | `before`: 実装の前の結果を読めない | 同上 |
+| P2-F-14 | SD:370 | `ids`: `TEST_DESIGN` のファイルが `TEST_STATUS` に指紋を持たない | 同上 |
+| P2-F-15 | SD:371 | `ids`: ファイルの中身にケースの SP の ID が無い。一部だけ在るときも指摘（1 件はファイル、欠けた ID を全て `claim` に挙げる） | 同上 |
+| P2-F-16 | SD:372 | `units`: 仕様の ID がどの単位の `covers` にも無い | 同上 |
+| P2-F-17 | SD:373 | `units`: `TEST_DESIGN` の path が、ちょうど 1 つの code の単位の `tests` に無い | 同上 |
+| P2-F-18 | SD:374 | `full`: check・実装の後のテスト・変異・通しの実行・数値・固定と再現のファイルの失敗 | 同上 |
+| P2-F-19 | SD:376-380 | 指摘にしないもの（`before` の環境の失敗は verify の止まり、数値の判断不能は `needs_input`） | 境: 2 つの分岐だけ |
+| P2-F-20 | SD:386 | audit は `--stage` のとき層と重さを閉集合で返させる。旧い 5 層の `layer` は null | 準: 経路が無い |
+| P2-F-21 | SD:387 | 役の path はその層の表記のどれか。表記を解いたファイルで引用を照らし、通らない指摘を確かめた指摘にしない | 準: 同上 |
+| P2-F-22 | SD:388 | `record` は `required` を書く。旧い重さを小文字に直さない | 準: 同上 |
+| P2-F-23 | SD:389 | audit に `--repo` を渡さず、repo の根は `LOOM_RUN.repo` | 準・異: 同上 |
 
 ### V: 段の driver
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-V-1 | SD:392-395 | `step` の返り値の 3 つの形 | 準: 経路が無い |
-| P2-V-2 | SD:397-405 | 照らすものの指紋の表（5 行） | 準・異: 値の表 |
-| P2-V-3 | SD:409 | 周の前の `boardProblems` が空でなければ `board` | 準: 経路が無い |
-| P2-V-4 | SD:411-414 | 子の止まり（`needs_input`・`limit`・`blocked`） | — |
-| P2-V-5 | SD:415 | `step --failed <id>` | — |
-| P2-V-6 | SD:416-420 | 手 2・4 の部分が全て終わった時の照らす順（呼び直し → path → `boardProblems` → `afterRound`） | 準: 順の性質 |
-| P2-V-7 | SD:421 | todo を書いてから `LOOM_RUN` を書く。値で書くので、落ちても次の `step` が同じ値を書き直す | — |
-| P2-V-8 | SD:423 | 段を `in_progress` にするのは入りの周 1 の手 1 を返す時 | 異: 拒む入力が無い |
-| P2-V-9 | SD:427 | 周の後、先に `revive` の段を `pending` にし `reason` を消す | 異: 同上 |
-| P2-V-10 | SD:431 | `unplaceable` で `layers` に `goal` → 終わる返し 1（`goal_layer`） | 準: 経路が無い（V-10〜V-16 で同じ） |
-| P2-V-11 | SD:432 | `unplaceable`、それ以外 → `unplaceable` | 同上 |
-| P2-V-12 | SD:433、PB:129 | `reorder` → `upstream`。`from`・`cause` を返り値に載せ、`reorders` を書かない | 同上 |
-| P2-V-13 | SD:434 | `none`・開いている指摘が無い → 手 2 なら手 3、手 4 なら `passed` と次の段、次が無ければ `complete` | 同上 |
-| P2-V-14 | SD:435 | `none`・在る・周 1 → 周 2 の手 1 | 同上 |
-| P2-V-15 | SD:436 | `none`・周 2・全て `medium`・`low` → 開示して合格 | 同上 |
-| P2-V-16 | SD:437 | `none`・周 2・`block`・`high` が在る → `round_limit` | 同上 |
-| P2-V-17 | SD:439 | 周の数は `stageRounds` から導く | 異: 拒む入力が無い |
-| P2-V-18 | SD:441-459 | 終わる返しの `end.kind` と `reason` の列挙 | 準: 経路が無い |
-| P2-V-19 | SD:463-468 | 枠を入りで `frames` に書き、同じ入りで変われば `frame_changed`、差し替えない | 準: 同上 |
-| P2-V-20 | SD:473-474 | goal の契約の `version` が `goal_version` と違えば `goal_changed` | 準: 同上 |
-| P2-V-21 | SD:472、SD:475 | run の中で goal の照合を呼ばない | 異: 拒む入力が無い |
-| P2-V-22 | SD:454、SD:561 | `refs` の指紋が違えば `ref_changed` | 準: 経路が無い |
-| P2-V-23 | SD:477-484 | `disclosures` の 4 つと順 | 異: 拒む入力が無い |
-| P2-V-24 | SD:461 | 終わる返しの `findings` は開いている指摘 | 異: 同上 |
+| P2-V-1 | SD:405-410 | `step` の返り値の 3 つの形。欄はこれで閉じる（`reason` は `complete` では持たず、`from`・`cause` は `upstream` だけ）。拒むときの出力は `{ ok: false, error, problems? }` | 準: 経路が無い |
+| P2-V-2 | SD:415-423 | 照らすものの指紋の表（5 行） | 準・異: 値の表 |
+| P2-V-3 | SD:427 | 周の前の `boardProblems` が空でなければ `board` | 準: 経路が無い |
+| P2-V-4 | SD:429-432 | 子の止まり（`needs_input`・`limit`・`blocked`） | — |
+| P2-V-5 | SD:433 | `step --failed <id>` | — |
+| P2-V-6 | SD:434-438 | 手 2・4 の部分が全て終わった時の照らす順（呼び直し → path → `boardProblems` → `afterRound`） | 準: 順の性質 |
+| P2-V-7 | SD:439 | todo を書いてから `LOOM_RUN` を書く。値で書くので、落ちても次の `step` が同じ値を書き直す | — |
+| P2-V-8 | SD:441 | 段を `in_progress` にするのは入りの周 1 の手 1 を返す時 | 異: 拒む入力が無い |
+| P2-V-9 | SD:445 | 周の後、先に `revive` の段を `pending` にし `reason` を消す | 異: 同上 |
+| P2-V-10 | SD:449 | `unplaceable` で `layers` に `goal` → 終わる返し 1（`goal_layer`） | 準: 経路が無い（V-10〜V-16 で同じ） |
+| P2-V-11 | SD:450 | `unplaceable`、それ以外 → `unplaceable` | 同上 |
+| P2-V-12 | SD:451、PB:129 | `reorder` → `upstream`。`from`・`cause` を返り値に載せ、`reorders` を書かない | 同上 |
+| P2-V-13 | SD:452 | `none`・開いている指摘が無い → 手 2 なら手 3、手 4 なら `passed` と次の段、次が無ければ `complete` | 同上 |
+| P2-V-14 | SD:453 | `none`・在る・周 1 → 周 2 の手 1 | 同上 |
+| P2-V-15 | SD:454 | `none`・周 2・全て `medium`・`low` → 開示して合格 | 同上 |
+| P2-V-16 | SD:455 | `none`・周 2・`block`・`high` が在る → `round_limit` | 同上 |
+| P2-V-17 | SD:457 | 周の数は `stageRounds` から導く | 異: 拒む入力が無い |
+| P2-V-18 | SD:459-477 | 終わる返しの `end.kind` と `reason` の列挙 | 準: 経路が無い |
+| P2-V-19 | SD:481-486 | 枠を入りで `frames` に書き、同じ入りで変われば `frame_changed`、差し替えない | 準: 同上 |
+| P2-V-20 | SD:491-492 | goal の契約の `version` が `goal_version` と違えば `goal_changed` | 準: 同上 |
+| P2-V-21 | SD:490、SD:493 | run の中で goal の照合を呼ばない | 異: 拒む入力が無い |
+| P2-V-22 | SD:472、SD:582 | `refs` の指紋が違えば `ref_changed` | 準: 経路が無い |
+| P2-V-23 | SD:495-502 | `disclosures` の 4 つと順 | 異: 拒む入力が無い |
+| P2-V-24 | SD:479 | 終わる返しの `findings` は開いている指摘 | 異: 同上 |
+| P2-V-25 | SD:412 | `end` の後の `step`: `--failed` の有無によらず何も書かず、`end` から同じ終わる返しを返す。`findings`・`disclosures`・`from`・`cause` は黒板から導き直す | — |
+| P2-V-26 | SD:413 | `--failed` の id: `end` が無く、渡した id が `calls` の最後の項でなければ、何も書かずに拒む（終了コード 2） | 準: 経路が無い |
 
 ### M: mode の流れとの両立
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-M-1 | SD:488 | mode の `init` は `LOOM_RUN` があれば拒み、`expand` は mode の台帳があれば拒む | 準: 経路が無い |
-| P2-M-2 | SD:505 | pin だけの単位の変異の生き残りは `full` の指摘（層 `impl`・`block`）で、2 周残れば `round_limit` | 準: 経路が無い |
-| P2-M-3 | SD:507-509 | 段の流れの上限は同じ段の 2 周だけ。`max_unit_rounds` に当たらない。audit の `max_cycles` は既定のまま渡し、止まれば `child_limit` | — |
-| P2-M-4 | SD:39、SD:284 | mode の流れは今のまま動く | 異・境: 既存のテストが持つ |
+| P2-M-1 | SD:506 | mode の `init` は `LOOM_RUN` があれば拒み、`expand` は mode の台帳があれば拒む | 準: 経路が無い |
+| P2-M-2 | SD:525 | pin だけの単位の変異の生き残りは `full` の指摘（層 `impl`・`block`）で、2 周残れば `round_limit` | 準: 経路が無い |
+| P2-M-3 | SD:527-529 | 段の流れの上限は同じ段の 2 周だけ。`max_unit_rounds` に当たらない。audit の `max_cycles` は既定のまま渡し、止まれば `child_limit` | — |
+| P2-M-4 | SD:39、SD:294 | mode の流れは今のまま動く | 異・境: 既存のテストが持つ |
+| P2-M-5 | SD:285、SD:314、API:179 | mode の流れ: verify の `impl_key` は `implFiles` を通さず今の `all_owned`（`paths`・`tests`・`test_uses`）で作る。`classifyFindings` は `run`・`key` を null で呼び、再現の結果を全て使う | 準: 経路が無い |
 
 ### L: ledger の P2
 
 | ID | 出典 | 項目 | 当てない観点 |
 |---|---|---|---|
-| P2-L-1 | API:452 | `FINDINGS_SCHEMA` の `call` | 準: 経路が無い |
-| P2-L-2 | API:450、API:469-474 | 書き手ごとの名前の型が自分の `check` だけを受け、重ならない。`FINDING_CHECKS` は登録簿から導く | 準: 同上 |
-| P2-L-3 | API:495-499 | `LOOM_RUN_SCHEMA` | 準: 同上 |
-| P2-L-4 | API:503-508 | `TEST_DESIGN_SCHEMA` | 準: 同上 |
-| P2-L-5 | API:282 | status の共通の欄 `loom_call`（任意） | 準: 同上 |
-| P2-L-6 | API:301 | `TEST_STATUS.design_version` は null を受ける | 準: 同上 |
+| P2-L-1 | API:454 | `FINDINGS_SCHEMA` の `call` | 準: 経路が無い |
+| P2-L-2 | API:452、API:471-476 | 書き手ごとの名前の型が自分の `check` だけを受け、重ならない。`FINDING_CHECKS` は登録簿から導く | 準: 同上 |
+| P2-L-3 | API:497-501 | `LOOM_RUN_SCHEMA` | 準: 同上 |
+| P2-L-4 | API:505-510 | `TEST_DESIGN_SCHEMA` | 準: 同上 |
+| P2-L-5 | API:284 | status の共通の欄 `loom_call`（任意） | 準: 同上 |
+| P2-L-6 | API:303 | `TEST_STATUS.design_version` は null を受ける | 準: 同上 |
 | P2-L-7 | API:172 | `CALL_ID` | 準: 同上 |
 | P2-L-8 | API:173 | `PART_HANDS`・`PART_METHOD` | 準: 同上 |
-| P2-L-9 | API:174 | `contractProblems` は投げずに問題の列を返し、`writeContract` と同じ照合 | 準: 同上 |
-| P2-L-10 | API:175 | `contractText` は `writeContract` が書くバイトと同じ | 準・異: 同上 |
-| P2-L-11 | API:176 | `dropCall` | — |
-| P2-L-12 | API:177、SD:137・303 | `classifyFindings`（分け方は loom の references/design.md の「受理の判定」の表） | 準: 経路が無い |
+| P2-L-9 | API:176 | `contractProblems` は投げずに問題の列を返し、`writeContract` と同じ照合 | 準: 同上 |
+| P2-L-10 | API:177 | `contractText` は `writeContract` が書くバイトと同じ | 準・異: 同上 |
+| P2-L-11 | API:178 | `dropCall` | — |
+| P2-L-12 | API:179、SD:138・313 | `classifyFindings(auditStatus, verifyStatus, run, key)`（分け方は loom の references/design.md の「受理の判定」の表）。`run`・`key` は両方 null か両方を渡し、片方だけなら `LedgerError` | 準: 経路が無い |
 | P2-L-13 | API:103-110 | `runStagedCheck`（照合を先に済ませ、外れたら `compute` を呼ばない。status の `loom_call` を書かない） | — |
 | P2-L-14 | API:171 | `implKey` | 準・異: pure |
-| P2-L-15 | API:358 | 判断ログの `kind` に `skip` | 準: 経路が無い |
+| P2-L-15 | API:360 | 判断ログの `kind` に `skip` | 準: 経路が無い |
 | P2-L-16 | API:42 | `SURFACE` の分類（`runStagedCheck` は bind、P2 の pure） | 準・異・境: 静的な照合 |
-| P2-L-17 | API:721 | INV-3(b) の例外: `contractProblems` の第 1 引数の `KIND` だけを許す | 準: 静的な照合 |
-| P2-L-18 | API:325-328、API:440 | 登録簿に `TEST_FINDINGS`・`DESIGN_FINDINGS`・`LOOM_RUN`・`TEST_DESIGN`。`LOOM_RUN` は `nameOf`・`sequence` を持つ | 準: 経路が無い |
+| P2-L-17 | API:723 | INV-3(b) の例外: `contractProblems` の第 1 引数の `KIND` だけを許す | 準: 静的な照合 |
+| P2-L-18 | API:327-330、API:442 | 登録簿に `TEST_FINDINGS`・`DESIGN_FINDINGS`・`LOOM_RUN`・`TEST_DESIGN`。`LOOM_RUN` は `nameOf`・`sequence` を持つ | 準: 経路が無い |
 
 ### K: PB の P2 の完了の確認
 
@@ -269,7 +276,7 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-R1-2.3 | 準 | 終わっていない呼び出しで `step` を 2 回 | 同じ `id` を返し、`calls` の項数は増えない | — | W |
 | P2-R1-3.1 | 正 | 記録を書く部分（test `check`、design `check`、verify `before`・`full`、audit `record`） | 記録の `call` が渡した id | — | C・FC |
 | P2-R1-3.2 | 正 | 子を動かす部分（test・design・implement の `init`・`restart`、audit の `init`・`reframe`、verify の `repro`） | 子の status の `loom_call` が渡した id | — | C・FC |
-| P2-R1-3.3 | 正 | verify `init --mode before`・`before`・`full` | 記録の `call` と status の `loom_call` の両方が渡した id（SD:288） | — | C・FC |
+| P2-R1-3.3 | 正 | verify `init --mode before`・`before`・`full` | 記録の `call` と status の `loom_call` の両方が渡した id（SD:298） | — | C・FC |
 | P2-R1-3.4 | 異 | `--loom-call` に `C1`・`c0`・`c01`・`1`・空 | 各子が終了コード 2、記録も status も書かない | 子の引数の照合（`CALL_ID.pattern`） | C |
 | P2-R1-4.1 | 正 | 機械の部分で、今の id の記録が在る | 次の部分を返す | — | W |
 | P2-R1-4.2 | 境 | 機械の部分で、記録が無く、子の status が complete・`loom_call` が今の id | 同じ `call` を返す（記録を書く部分は status で終わらない） | 規則 1 | W |
@@ -286,13 +293,14 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-R1-6.5 | 境 | `impl` の手 4 の後に、単位の `test_uses` だけにあるファイルを変える | 呼び直さず、周の後へ進む | — | W・A（A-1） |
 | P2-R1-6.6 | 境 | 手の部分が全て終わり、何も変えない | 呼び直さない | — | W |
 | P2-R1-6.7 | 準 | 6.1 の後、手 4 を流し終える | 同じ（run・entry・round・hand・check）の記録は 1 つで、`call` が新しい id | — | W |
-| P2-R1-6.8 | 境 | 手の途中（最初の部分の後、最後の部分を返す前）に照らすものを変える | 呼び直さない（比べるのは手の最後の呼び出しの `sig`。U15） | — | W |
+| P2-R1-6.8 | 境 | 手の途中（最初の部分の後、最後の部分を返す前）に照らすものを変える | 手の部分が全て終わった時に呼び直す（前の部分の `sig` が今の指紋と違う） | — | W |
+| P2-R1-6.9 | 境 | 6.8 で呼び直した後、照らすものを変えずに手を流し終える | 2 度目は呼び直さない（比べるのは返し直した後の呼び出しだけで、前の `sig` は比べない） | — | W |
+| P2-R1-6.10 | 境 | 手の途中で照らすものを変え、最後の部分の前に元に戻す | 呼び直さない（全ての部分の `sig` が今の指紋と等しい） | — | W |
 | P2-R2-1.1 | 正 | 子を動かす部分の status が `needs_input`・今の id | `stop: 'needs_input'`、`halted_skill` は子、`questions` は子の status の問い。`end` は null のまま | — | W・I（I-5） |
 | P2-R2-1.2 | 準 | 1.1 の後、子の CLI の `answer` で答える | 次の `step` は同じ id の `call` を返す | — | W・I |
 | P2-R2-1.3 | 準 | 1.1 の後、子の CLI の `dismiss` | 同上 | — | W |
 | P2-R2-1.4 | 異 | 1.1 の状態で `expand` | 拒む（前の run が `end` を持たない） | E-1 | W |
 | P2-R2-2.1 | 正 | V-18 の理由のそれぞれ | `end` が 1 回書かれ、返り値の `kind`・`reason` と等しい | — | W |
-| P2-R2-2.2 | 境 | 終わる返しの後にもう 1 回 `step` | 決まらない（U6） | — | — |
 | P2-R2-3.1 | 正 | `test`・`impl` が両方合格 | `stop: 'complete'`、`end: { kind: 'complete' }` | — | W・I（I-1） |
 | P2-R2-3.2 | 境 | goal が `none` だけで、`prd`・`spec`・`test`・`impl` を全て外す | 最初の `step` が `complete`。`calls` は空 | — | W |
 | P2-R2-4.1 | 正 | 終わる返しの後に同じ入力で `expand` | `run-2.json`・`todo-2.json` を書き、終了コード 0 | — | W・I（I-3） |
@@ -320,12 +328,12 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 
 | ケース | 観点 | 入力 | 期待 | 拒む照合 | 置き場 |
 |---|---|---|---|---|---|
-| P2-H-1.1 | 正 | 指摘 0 の `test` の段 | 部分の列が `設計・機械 cases・LLM・記録・生成・機械 before・機械 ids・LLM・記録`。各 `skill` と `command` が SD:107-115 の表のとおり | — | W |
+| P2-H-1.1 | 正 | 指摘 0 の `test` の段 | 部分の列が `設計・機械 cases・LLM・記録・生成・機械 before・機械 ids・LLM・記録`。各 `skill` と `command` が SD:108-116 の表のとおり | — | W |
 | P2-H-1.2 | 正 | 1.1 の各 `args` | `--state`・`--stage test`（`test restart --step write` を除く）・`--loom-call <id>` を持つ。手 1 は `--repo`・`--spec`、手 2・4 の LLM・記録は `--phase test-h2`・`test-h4` | — | W |
 | P2-H-1.3 | 正 | 1.1 の手 4 の `before` | `verify init` に `--mode before` と `LOOM_RUN` の `checks`・`test`・`measure` を渡す | — | W |
 | P2-H-1.4 | 正 | 1.1 の `command`・`args` を本物の子の CLI に渡す | どれも終了コード 0（引数の形が本物と合う） | — | I（I-1） |
 | P2-H-2.1 | 正 | 指摘 0 の `impl` の段（`needsRepro` が空） | `設計・機械 units・LLM・記録・生成・機械 full・LLM・記録`（再現は返らない） | — | W・I |
-| P2-H-2.2 | 正 | 2.1 の各 `args` | `design init` は `--repo`・`--spec`、`implement` は `--stage` を持たない（SD:125）、`verify full` は `--stage impl` | — | W |
+| P2-H-2.2 | 正 | 2.1 の各 `args` | `design init` は `--repo`・`--spec`、`implement` は `--stage` を持たない（SD:126）、`verify full` は `--stage impl` | — | W |
 | P2-H-3.1 | 正 | 周 1 の手 1、test の台帳が無い | `test init` | — | W |
 | P2-H-3.2 | 正 | 周 2 の手 1 | `test restart --step plan` | — | W |
 | P2-H-3.3 | 正 | 手 3 | `test restart --step write` | — | W |
@@ -369,6 +377,8 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-D-6.2 | 異 | 1 つずつ崩した data（段が欠ける・段が重なる・知らない層・知らない基準・登録に無い `check`・手 2 の機械と LLM の入れ替え・手 4 の再現と記録の入れ替え・playbook の知らない段・`STAGE_RANK` の逆順・playbook の id の重なり） | どれも空でない | `dataProblems` | U |
 | P2-D-6.3 | 境 | `check` の段を含む playbook（`review`） | `STAGE_RANK` の照合から `check` を除いて通る | — | U |
 | P2-D-7.1 | 正 | `INPUT_FLAGS` | 5 つの入力を全て持つ（今の実装は `test`・`measure` だけで食い違う） | — | U |
+| P2-D-8.1 | 正 | 実の `STAGES` の `inputs` | `test` が `[{ flag: 'test' }]`、`impl` が `[{ flag: 'measure', when: 'numeric' }]`、ほかが `[]` | — | U |
+| P2-D-8.2 | 異 | `flag` が `INPUT_FLAGS` に無い・`when` が `CRITERION_KINDS` の鍵に無い data | `dataProblems` が空でない | `dataProblems` | U |
 
 ### E のケース
 
@@ -389,11 +399,16 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-E-2.7 | 境 | `--spec` の順だけが違う | 書く（集合で比べる） | — | W |
 | P2-E-2.8 | 境 | `--measure` のファイルの path は違い、中身が同じ | 書く | — | W |
 | P2-E-2.9 | 境 | playbook と `--skip` だけが違う | 書く（比べない） | — | W |
-| P2-E-2.10 | 境 | `--check` を 2 つ渡し、順だけが違う | 決まらない（U7） | — | — |
+| P2-E-2.10 | 異・境 | `--check` を 2 つ渡し、順だけが違う | 終了コード 2、`problems` に `check`、何も書かない | 前の run の入力の照合 | W |
 | P2-E-2.11 | 準 | 同じ入力で run-2 を始め、最初の `step` | 子の台帳を作り直さない（`test restart` を返す。H-3.7） | — | W・I |
+| P2-E-2.12 | 境 | `--repo` を、前の run の repo への symlink と、末尾に `/` を付けた path で渡す | 書く（realpath で比べる） | — | W |
+| P2-E-2.13 | 境 | `--spec` を、前の run では repo からの相対、今は絶対 path で同じファイルに渡す | 書く（repo からの相対で比べる） | — | W |
+| P2-E-2.14 | 正 | 前の run の `LOOM_RUN.repo`・`refs[].path` | `repo` が realpath、`refs[].path` が repo からの相対 | — | W |
 | P2-E-3.1 | 正 | `run-1`・`todo-1` が在り `end` 済み | 番号 2 | — | W |
 | P2-E-3.2 | 準 | `run-2.json` が在り `todo-2.json` が無い | 番号 2 で両方を書き直す | — | W |
-| P2-E-3.3 | 境 | 3.2 で、`run-2.json` の入力が今の `expand` と違う | 決まらない（どの run と比べるか。U7） | — | — |
+| P2-E-3.3 | 境 | 3.2 で、`run-2.json` の入力が今の `expand` と違い、run-1 とは同じ | 書く（比べる相手は todo を持つ run-1。run-2 は書き直す） | — | W |
+| P2-E-3.4 | 異 | 3.2 で、今の入力が run-1 と違う（run-2.json とは同じ） | 終了コード 2、`problems` に違う欄、何も書かない | 前の run の入力の照合 | W |
+| P2-E-3.5 | 境 | `run-1.json` だけが在り（todo が無い）、今の入力がそれと違う | 比べず、番号 1 で書き直す（todo を持つ run が無い） | — | W |
 | P2-E-4.1 | 準 | 判断ログに run 2 の外した段の行だけが在り、`run-2`・`todo-2` が無い | 番号 2 で書き、判断ログの同じ行を重ねない | — | W |
 | P2-E-4.2 | 準 | 4.1 で `--skip` に段を 1 つ足す | 足した段の行だけを書く | — | W |
 | P2-E-4.3 | 境 | 4.2 の後で `--skip` から段を外して書き直す | 残った行は消さない。`disclosures` の 1 は todo の `skipped` から導き、外した行は出ない | — | W |
@@ -432,7 +447,7 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-C-4.2 | 正 | `DESIGN` が在り `--spec` を渡す | 終了コード 0（`DESIGN` を読まずに受ける） | — | C |
 | P2-C-4.3 | 異 | `--spec` も `DESIGN` も無い | 終了コード 2（今のまま） | test `init` の照合 | C |
 | P2-C-5.1 | 正 | `TEST_DESIGN` の 2 つのファイル | 単位の id が `TF1`・`TF2`、`design_version` が `TEST_DESIGN.version` | — | C |
-| P2-C-5.2 | 境 | 1 つのファイルの項だけを変える | その単位の `design_hash` だけが変わる | — | C |
+| P2-C-5.2 | 正・境 | ファイルの項 2 つ。1 つの項だけを変える | `design_hash` がその項の canon の sha256 の 16 桁（期待値は `createHash` で作る）。変えた単位の `design_hash` だけが変わる | — | C |
 | P2-C-6.1 | 正 | `test_writer` の query | `unit` がファイルの項、`design` が `TEST_DESIGN` | — | C |
 | P2-C-7.1 | 正 | `TEST_DESIGN` が在り `--spec` を渡す `design init` | 単位の `covers` が SP の ID、単位の `tests` が `TEST_DESIGN` の path、`cases`・`pins`・`repros` を書かない | — | C |
 | P2-C-7.2 | 異 | 仕様に SP の ID が無い | 終了コード 2 | `specIds` | C |
@@ -449,7 +464,7 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-C-12.2 | 準 | 開いた呼び出しが在る子に `restart` | 出来事 `call_dropped`、`pending` が null、閉じた id の遅れた結果は `ingest` が拒む | `ingest` | C |
 | P2-C-12.3 | 正 | `restart` の前に `TEST_DESIGN` を変える | 単位が新しい `TEST_DESIGN` から作り直される | — | C |
 | P2-C-12.4 | 正 | test `restart --step plan`・`--step write` | `next` が `test_designer`・`test_writer` を返す | — | C |
-| P2-C-12.5 | 異 | 台帳の無い子に `restart` | 決まらない（U10） | — | — |
+| P2-C-12.5 | 異 | test・design・implement の台帳の無い子に `restart`（test は `--step plan`・`write` の両方） | 終了コード 2、stateDir に何も書かない | `restart` の台帳の照合 | C |
 | P2-C-13.1 | 正 | 開いている指摘が在る段の `restart --stage` | 設計の役の query に、その指摘の鍵か claim が現れる | — | C・A（A-3） |
 | P2-C-13.2 | 境 | 開いている指摘が 0 件 | 指摘を渡さない | — | C |
 | P2-C-13.3 | 境 | 後の周で置き換わった指摘、別の段の指摘 | 渡さない | — | A（A-3） |
@@ -458,7 +473,8 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-C-15.1 | 正 | verify `init --mode before --stage test --loom-call` | 記録 `test/findings-…-before`（`call`・`method: machine`）と status の `loom_call` | — | C・FC |
 | P2-C-15.2 | 正 | verify `before`（台帳が在る周 2）、`full` | 同上（`full` は段 `impl`） | — | C・FC |
 | P2-C-16.1 | 正 | verify `repro --phase impl-h4 --loom-call c7` | status の `loom_call` が `c7`、再現の結果の各項の `loom_call` が `c7`、`--file` を渡さずに指摘を読む | — | C・FC |
-| P2-C-16.2 | 境 | 再現の対象が 0 件 | 決まらない（status を書くかと止まり方。U18） | — | — |
+| P2-C-16.2 | 境 | `--loom-call` の鍵の `needsRepro` が空（振る舞いの指摘が根拠の段 4 だけ、または再現済み） | 役を起動せず、再現の結果を足さず、status が complete で `loom_call` が渡した id | — | C・FC |
+| P2-C-16.3 | 境 | 同じ audit の phase に、別の周の鍵で再現済みの指摘と、今の鍵で未再現の指摘 | 今の鍵の未再現の指摘だけを再現する | — | C・A（A-2） |
 | P2-C-17.1 | 正 | audit `init --stage --loom-call --layer-target …` | phase の status の `loom_call` | — | C・FC |
 | P2-C-17.2 | 正 | 同じ台帳に `reframe` を新しい id で | status の `loom_call` が新しい id | — | C・FC |
 | P2-C-18.1 | 正 | audit `record --phase test-h2 --stage test --loom-call` | 記録 `test/findings-…-2-llm` に `required` だけ | — | C |
@@ -467,10 +483,13 @@ PB:263 の「完了の確認」の列。中身は SD の項目と同じ規則な
 | P2-C-20.1 | 正 | `--stage`・`--loom-call` を渡さない verify | 記録を書かない（今のまま） | — | C |
 | P2-C-22.1 | 正 | 単位 2 つ（`paths` が重なる）と `TEST_DESIGN` の path 2 つ（1 つは単位の `tests` と同じ） | `implFiles` は重ねずに全てを並べ、`test_uses` の path を含まない | — | U |
 | P2-C-22.2 | 境 | `DESIGN` が null | `TEST_DESIGN` の path だけ | — | U |
-| P2-C-22.3 | 境 | `TEST_DESIGN` が null | 決まらない（U5） | — | — |
+| P2-C-22.3 | 境 | `TEST_DESIGN` が null、両方 null | `DESIGN` の `paths` だけ、空 | — | U |
+| P2-C-22.4 | 境 | `paths` に `b`・`a`・`a` | `['a', 'b']`（重ねず文字列の既定の順） | — | U |
 | P2-C-23.1 | 正 | 同じ鍵の結果 1 つと、周・入り・段・手のどれか 1 つだけが違う鍵の結果 4 つ | 同じ鍵の 1 つだけを返す | — | U |
-| P2-C-23.2 | 境 | 同じ鍵に 2 つ（`loom_call` が `c3` と `c9`） | `c9` の方（`calls` で後の id） | — | U |
+| P2-C-23.2 | 境 | 同じ指摘の id に 2 つ（`loom_call` が `c3` と `c9`、どちらも鍵が同じ） | `c9` の方（`calls` で後の id） | — | U |
 | P2-C-23.3 | 境 | `loom_call` が `LOOM_RUN.calls` に無い結果 | 選ばない | — | U |
+| P2-C-23.4 | 境 | 鍵は一致するが `loom_call` の項が `part: 'repro'` でない結果 | 選ばない | — | U |
+| P2-C-23.5 | 境 | `verifyStatus` が null | 空 | — | U |
 | P2-C-24.1 | 異 | `--layer-target` と `--target` | 終了コード 2 | audit の引数の照合 | C |
 | P2-C-24.2 | 異 | `--layer-target` と `--context` | 終了コード 2 | 同上 | C |
 | P2-C-24.3 | 正 | 層 `spec` の表記のファイルにある欠陥 | 確かめた指摘になる（参照のみにしない） | — | C |
@@ -500,7 +519,7 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-F-6.2 | 境 | verify `repro` を流した後 | `findings-*-repro.json` が無い | — | C・FC |
 | P2-F-7.1 | 正 | `covers` に `SP-A-2` が無い | 記録 `cases` に層 `test`・`block` の指摘が 1 件以上 | — | C |
 | P2-F-7.2 | 境 | `--spec` が 2 つで、2 つ目の仕様の ID だけが欠ける | 同上 | — | C |
-| P2-F-7.3 | 境 | 欠ける ID が 2 つ | 指摘が 1 件以上。件数の単位は決まらない（U8） | — | C |
+| P2-F-7.3 | 境 | 欠ける ID が 2 つ | 指摘が 2 件（欠けた ID ごと） | — | C |
 | P2-F-8.1 | 正 | `covers` に `SP-A-9` | 同上の指摘 | — | C |
 | P2-F-9.1 | 正 | `repro` の基準で `role: 'repro'` が無い、`invariant` の基準で `role: 'pin'` が無い（2 つの入力） | どちらも指摘 | — | C |
 | P2-F-9.2 | 境 | `numeric`・`none` の基準だけ | 指摘 0 | — | C |
@@ -512,7 +531,8 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-F-13.1 | 正 | 実装の前の結果を読めない（偽の道具が結果を残さずに終わる） | 指摘 | — | C |
 | P2-F-14.1 | 正 | `TEST_STATUS` に指紋が無い | 記録 `ids` に指摘 | — | C |
 | P2-F-15.1 | 正 | テストのファイルに SP の ID が 1 つも無い | 指摘 | — | C |
-| P2-F-15.2 | 境 | ケースの ID の一部だけが在る | 決まらない（U8） | — | — |
+| P2-F-15.2 | 境 | ケースの `covers` の ID 2 つのうち 1 つだけがファイルに在る | 指摘 1 件で、`claim` に欠けた ID を挙げる | — | C |
+| P2-F-15.3 | 境 | 2 つのファイルでそれぞれ ID が欠ける | 指摘 2 件（ファイルごと） | — | C |
 | P2-F-16.1 | 正 | 単位の `covers` に `SP-A-2` が無い | 記録 `units` に層 `design`・`block` | — | C |
 | P2-F-17.1 | 境 | `TEST_DESIGN` の path が code の単位の `tests` に 0 個・1 個・2 個 | 0 個と 2 個が指摘、1 個は指摘にしない | — | C |
 | P2-F-17.2 | 境 | path が `kind: doc` の単位の `tests` にだけ在る | 指摘（code の単位に無い） | — | C |
@@ -530,22 +550,23 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 
 | ケース | 観点 | 入力 | 期待 | 拒む照合 | 置き場 |
 |---|---|---|---|---|---|
-| P2-V-1.1 | 正 | `call`・`needs_input`・`return`・`complete` の各返り値 | SD:393-395 の欄を全て持つ（ほかの欄を持ってよいかは決まらない。U17） | — | W |
+| P2-V-1.1 | 正 | `call`・`needs_input`・`return`・`complete` の各返り値 | 鍵の集合が SD:405-408 の欄とちょうど等しい。`complete` は `reason` を持たず、`from`・`cause` は `upstream` だけが持つ | — | W |
+| P2-V-1.2 | 異 | 拒む `expand`・`step` | 出力が `{ ok: false, error, problems? }` で、`action` を持たない | — | W |
 | P2-V-2.1 | 正 | 手 1・3 の項 | `sig` が null | — | W |
 | P2-V-2.2 | 正 | `test` の手 2 の項 | `sig` が `TEST_DESIGN.version` | — | W |
 | P2-V-2.3 | 正 | `impl` の手 2 の項 | `sig` が `DESIGN.version` | — | W |
-| P2-V-2.4 | 正・境 | `test` の手 4 の項。`TEST_DESIGN` の path のファイルを 1 つ変える／`TEST_DESIGN` に無いファイルを変える | 前者で `sig` が変わり、後者で変わらない（値そのものは U12） | — | W |
+| P2-V-2.4 | 正・境 | `test` の手 4 の項。`TEST_DESIGN` の path のファイルを 1 つ変える／`TEST_DESIGN` に無いファイルを変える／repo を別の path に写して同じ黒板で流す | 1 つ目で `sig` が変わり、2 つ目と 3 つ目で変わらない（鍵が repo からの相対。SD:421） | — | W |
 | P2-V-2.5 | 正 | `impl` の手 4 の項 | A-1 の一致 | — | A |
 | P2-V-3.1 | 異 | 周の前の黒板で `boardProblems` が空でない（todo に無い段の記録を置く） | `board` で `end` | `boardProblems` | W |
 | P2-V-4.1 | 正 | 子を動かす部分の 4 種のそれぞれで `needs_input` | 答えて続く問い | — | W |
 | P2-V-4.2 | 異 | 同じ 4 種で `limit` | `child_limit` で `end` | — | W |
 | P2-V-4.3 | 異 | 同じ 4 種で `blocked`、と verify `before` の `blocked` | `child_blocked` で `end` | — | W |
 | P2-V-4.4 | 境 | 子の止まりの `loom_call` が前の id | 止まりとして扱わず、同じ `call` を返す | — | W |
-| P2-V-5.1 | 異 | `step --failed <今の id>`、子の status に止まりが無い | `end` が `{ kind: 'limit', reason: 'child_failed' }`、返り値も同じ（今の API・実装は拒む。X1） | — | W・I（I-5） |
+| P2-V-5.1 | 異 | `step --failed <今の id>`、子の status に止まりが無い | `end` が `{ kind: 'limit', reason: 'child_failed' }`、返り値も同じ（API:501） | — | W・I（I-5） |
 | P2-V-5.2 | 準 | `--failed`、status にその id の `needs_input` | `end` を書かず答えて続く問い | — | W |
 | P2-V-5.3 | 異 | `--failed`、status にその id の `limit`・`blocked` | `child_limit`・`child_blocked` | — | W |
 | P2-V-5.4 | 境 | `--failed`、status の止まりが前の id | `child_failed` | — | W |
-| P2-V-5.5 | 境 | `--failed` に今の呼び出しでない id | 決まらない（U9） | — | — |
+| P2-V-5.5 | 異 | `end` が無く、`--failed` に前の id・知らない id | 終了コード 2、`LOOM_RUN` と todo のバイトが変わらない | `--failed` の id の照合 | W |
 | P2-V-6.1 | 境 | 手 4 の後、照らすものが変わり、かつ記録の `path` が渡した表記に無い | `bad_record` でなく呼び直し | — | W |
 | P2-V-6.2 | 境 | 記録の `path` が渡した表記に無く、かつ周の後の `boardProblems` が空でない | `bad_record` | — | W |
 | P2-V-6.3 | 異 | 周の後の `boardProblems` が空でない | `board` で `end` | `boardProblems` | W |
@@ -569,7 +590,7 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-V-18.1 | 正 | 13 の理由のそれぞれ（どのケースが起こすかは網羅の表） | `end` の `kind`・`reason` が表のとおり。`complete` は `reason` を持たない | — | W |
 | P2-V-18.2 | 異 | `prd` を外さない `create` | `no_stage` | — | W |
 | P2-V-19.1 | 正 | 段に入った後の `LOOM_RUN.frames` | `<段>#<入り>` の鍵に `checks`（その段の部分の `check` の列）と `sig` | — | W |
-| P2-V-19.2 | 異 | 同じ入りの周 2 の前に枠が変わる（U14 の作り方） | `frame_changed` で `end`、`frames` は変わらない | 枠の照合 | W |
+| P2-V-19.2 | 異 | 同じ入りの周 2 の前に枠が変わる（作り方は U2） | `frame_changed` で `end`、`frames` は変わらない | 枠の照合 | W |
 | P2-V-20.1 | 異 | run の途中で goal の契約の `version` が変わる | `goal_changed` | — | W |
 | P2-V-20.2 | 境 | goal の status だけが変わり、契約の `version` は同じ | 止めない | — | W |
 | P2-V-21.1 | 正 | run の途中で goal の status から `verified_goal_version` を消す | 止めずに次の呼び出しを返し、goal の子を呼ばない | — | W |
@@ -580,6 +601,9 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-V-23.3 | 境 | run-1 の LLM の `unverified` が在り、run-2 で同じ phase を流す前 | run-2 の `disclosures` に run-1 の指摘が出ない | — | W |
 | P2-V-23.4 | 正 | `refuted`（`not_reproduced`）と、再現の後も残る `needsRepro` | 開示の 2 に載り、記録に無い | — | W・I（I-4） |
 | P2-V-24.1 | 正 | `round_limit` の返り値 | `findings` が `openFindings` の鍵と同じ集合 | — | W |
+| P2-V-25.1 | 正 | `round_limit`・`upstream`・`complete` で終わった後に `step` | 何も書かず、`end` を書いた時と同じ返り値（`upstream` は `from`・`cause` も） | — | W |
+| P2-V-25.2 | 境 | 終わった後に `step --failed <最後の id>`・`--failed <知らない id>` | どちらも拒まず、25.1 と同じ返り値 | — | W |
+| P2-V-25.3 | 準 | `end` を書いた直後に落ちた黒板（返り値を受け取っていない）で `step` | 同じ終わる返し | — | W |
 
 ### M のケース
 
@@ -592,6 +616,8 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-M-3.1 | 正 | audit が `max_cycles` で `limit` | `child_limit` | — | W・FC |
 | P2-M-3.2 | 境 | 同じ段で設計を作り直す周 2 | test・implement の `max_unit_rounds` の止まりにならない（`rework` を呼ばない） | — | I |
 | P2-M-4.1 | 正 | [mode の流れの退行](#mode-の流れの退行) の既存のテストと各スキルの harness の `git diff main...HEAD` | 全て通り、差分が下の「許す差分」の表の行だけ | 差分の照合（レビュー） | 既存 |
+| P2-M-5.1 | 正 | mode の verify。単位に `test_uses` があり、そのファイルを変える | `impl_key` が変わる（`all_owned` が `test_uses` を含む） | — | C |
+| P2-M-5.2 | 異・正 | `classifyFindings` に `run` だけ・`key` だけを渡す／両方 null | 前者は `LedgerError`、後者は verify の status の全ての結果で分ける | `classifyFindings` の引数の照合 | U |
 
 ### L のケース
 
@@ -601,7 +627,7 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-L-2.1 | 正・異 | 4 つの種類の名前の型に、全ての `check` の名前 | 自分の名前だけを受け、互いに重ならない | 登録簿の名前の型 | U |
 | P2-L-3.1 | 正 | 正しい `LOOM_RUN` | 書いて同じ値で読める | — | U |
 | P2-L-3.2 | 異 | `calls` の id の重なり・`part` と手の食い違い・`check` を持つ `llm`・`check` の無い `machine`・`refs` の `..`・`hash` の桁・`end` の知らない理由（1 つずつ） | `writeContract` が `LedgerError`、置き場を変えない | `LOOM_RUN_SCHEMA` | U |
-| P2-L-3.3 | 正 | `end` の 4 つの形と、`limit` の 12 の理由（`child_failed` を含む） | 全て受ける（今の API・実装は `child_failed` を拒む。X1） | — | U |
+| P2-L-3.3 | 正 | `end` の 4 つの形と、`limit` の 12 の理由（`child_failed` を含む） | 全て受ける（API:501） | — | U |
 | P2-L-4.1 | 正・異 | 正しい `TEST_DESIGN` と、`role` の外の値・ケースの id の重なり・ファイルの id の重なり | 前者を受け、後者を拒む | `TEST_DESIGN_SCHEMA` | U |
 | P2-L-4.2 | 境 | `path` が重なる・`covers` が仕様に無い | 受ける（`cases` が指摘にする） | — | U |
 | P2-L-5.1 | 正・境 | `loom_call` を持つ status と持たない status | どちらも読める | — | U |
@@ -613,7 +639,7 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 | P2-L-11.1 | 正 | 開いた呼び出しが在る台帳 | 波を締め、`pending` が null、`calls` に `agents: 0` の行、出来事 `call_dropped`、閉じた id を返す | — | U |
 | P2-L-11.2 | 境 | 開いた呼び出しが無い | 何もせず null、`closeWave` を呼ばない | — | U |
 | P2-L-11.3 | 異 | `closeWave` が関数でない | 台帳を変えずに `LedgerError` | `dropCall` の照合 | U |
-| P2-L-12.1 | 正 | 受理の判定の表の全ての行（文書の食い違いの根拠の段 1・2、振る舞いの根拠の段 2・4、`unverified`、再現の結果 `reproduced`・`not_reproduced`・`not_applicable`） | `classifyFindings(audit, verify, run, 鍵)` で呼び、表のとおりに 4 つへ分かれる（今の API・実装は 2 引数。X2） | — | U |
+| P2-L-12.1 | 正 | 受理の判定の表の全ての行（文書の食い違いの根拠の段 1・2、振る舞いの根拠の段 2・4、`unverified`、再現の結果 `reproduced`・`not_reproduced`・`not_applicable`） | `classifyFindings(audit, verify, run, 鍵)` で呼び、表のとおりに 4 つへ分かれる（API:179） | — | U |
 | P2-L-12.2 | 境 | verify の status が無い | 振る舞いは根拠の段 4 以上だけが `required` | — | U |
 | P2-L-13.1 | 正 | 段に結んだ黒板と今の run の `call` | `compute` を 1 回呼び、記録を書き、`{ call, check, findings }` を返す | — | U |
 | P2-L-13.2 | 異 | `call` が無い・別の段・持ち主が書き手でない・todo が無い | `compute` を呼ばず書かずに `LedgerError` | `runStagedCheck` の照合 | U |
@@ -630,23 +656,23 @@ C-21 のケースは [一致の性質](#一致の性質) の A-1〜A-13。
 
 driver と子が同じ値を導く所ごとに、両方を**それぞれの実際の入口から**動かし、出た値を比べる。同じ関数を 2 回呼んで比べることはしない（値がでたらめでも通るため）。
 
-対象は SD:294-304 の共通の部品の 6 項と、SD:262-277 の子の入力の前提の表と固定・再現の判定から閉じて列挙した。A-11〜A-13 は子どうしが同じ値を導く所。
+対象は SD:304-315 の共通の部品の 6 項と、SD:270-286 の子の入力の前提の表と固定・再現の判定から閉じて列挙した。A-11〜A-13 は子どうしが同じ値を導く所。
 
 | ID | 導く値 | driver の側の入口 | 子の側の入口 | 出典 |
 |---|---|---|---|---|
-| A-1 | `impl` の手 4 の指紋（`implKey` と `implFiles`） | `step` が書く `LOOM_RUN.calls[]` の `impl` の手 4 の項の `sig` | verify `full` が書く status の `impl_key` | SD:274、SD:299-301、SD:404 |
-| A-2 | 再現の結果の選び方と受理の判定（`reproResults`・`classifyFindings`） | `step` の再現を返すか（H-6）と `disclosures` の 2 | audit `record` が書く記録の指摘 | SD:137、SD:302-304、SD:482 |
-| A-3 | 開いている指摘（`openFindings`） | 周の後の判定と、終わる返しの `findings` | test・design の `restart --stage` が役へ渡す指摘 | SD:280、SD:434-437 |
-| A-4 | `contract:` の本文（`contractText`） | — （ledger の `writeContract` が書くバイト） | audit の引用の照合 | SD:78 |
-| A-5 | 契約の照合（`contractProblems`） | — （ledger の `writeContract` の拒み） | test の `TEST_DESIGN` の組み立て | SD:295 |
-| A-6 | 呼び出しの id の形（`CALL_ID`） | `step` が振る id、`LOOM_RUN_SCHEMA` | 5 つの子の `--loom-call` の照合、`FINDINGS_SCHEMA`、status の `loom_call` | SD:49、SD:296 |
-| A-7 | 部分の表（`PART_HANDS`・`PART_METHOD`） | `dataProblems`、`LOOM_RUN_SCHEMA` | `writeFindings`（`runStagedCheck`・audit `record`・verify） | SD:49、SD:296 |
-| A-8 | `check` の名前（`FINDING_CHECKS`） | data の `parts[].check` と `dataProblems` | 各書き手が書く記録の名前 | SD:156、SD:335 |
-| A-9 | 仕様の ID（`specIds`） | `expand` の `--spec` の照合 | test `check cases`、design `check units`、test・design の `init --spec` | SD:217、SD:309-312 |
-| A-10 | 層ごとの表記の集合 | `step` が渡す `--layer-target` と、`bad_record` の照合 | audit の path の照合 | SD:75-77 |
-| A-11 | 子の台帳の開いた呼び出しを閉じる処理（`dropCall`） | — | test・design・implement の `restart` | SD:297 |
-| A-12 | `check` の骨組み（`runStagedCheck`） | — | test `check`・design `check` | SD:298 |
-| A-13 | 固定・再現のファイルの集合（`TEST_DESIGN` の `role`） | — | verify の `before`・`full`（`pinSets`・`reproSets`）と test `check cases`（基準の `role` のファイル） | SD:277、SD:352・355 |
+| A-1 | `impl` の手 4 の指紋（`implKey` と `implFiles`） | `step` が書く `LOOM_RUN.calls[]` の `impl` の手 4 の項の `sig` | verify `full` が書く status の `impl_key` | SD:282、SD:309-311、SD:422 |
+| A-2 | 再現の結果の選び方と受理の判定（`reproResults`・`classifyFindings`） | `step` の再現を返すか（H-6）と `disclosures` の 2 | audit `record` が書く記録の指摘 | SD:138、SD:312-315、SD:500 |
+| A-3 | 開いている指摘（`openFindings`） | 周の後の判定と、終わる返しの `findings` | test・design の `restart --stage` が役へ渡す指摘 | SD:290、SD:452-455 |
+| A-4 | `contract:` の本文（`contractText`） | — （ledger の `writeContract` が書くバイト） | audit の引用の照合 | SD:79 |
+| A-5 | 契約の照合（`contractProblems`） | — （ledger の `writeContract` の拒み） | test の `TEST_DESIGN` の組み立て | SD:305 |
+| A-6 | 呼び出しの id の形（`CALL_ID`） | `step` が振る id、`LOOM_RUN_SCHEMA` | 5 つの子の `--loom-call` の照合、`FINDINGS_SCHEMA`、status の `loom_call` | SD:49、SD:306 |
+| A-7 | 部分の表（`PART_HANDS`・`PART_METHOD`） | `dataProblems`、`LOOM_RUN_SCHEMA` | `writeFindings`（`runStagedCheck`・audit `record`・verify） | SD:49、SD:306 |
+| A-8 | `check` の名前（`FINDING_CHECKS`） | data の `parts[].check` と `dataProblems` | 各書き手が書く記録の名前 | SD:157、SD:346 |
+| A-9 | 仕様の ID（`specIds`） | `expand` の `--spec` の照合 | test `check cases`、design `check units`、test・design の `init --spec` | SD:226、SD:320-323 |
+| A-10 | 層ごとの表記の集合 | `step` が渡す `--layer-target` と、`bad_record` の照合 | audit の path の照合 | SD:76-78 |
+| A-11 | 子の台帳の開いた呼び出しを閉じる処理（`dropCall`） | — | test・design・implement の `restart` | SD:307 |
+| A-12 | `check` の骨組み（`runStagedCheck`） | — | test `check`・design `check` | SD:308 |
+| A-13 | 固定・再現のファイルの集合（`TEST_DESIGN` の `role`） | — | verify の `before`・`full`（`pinSets`・`reproSets`）と test `check cases`（基準の `role` のファイル） | SD:286、SD:365・368 |
 
 各 A の項は、小さな有限の入力の組を全て列挙して（`board.property.test.mjs` の流儀）、次の 3 つを確かめる。
 
@@ -716,7 +742,7 @@ driver と子が同じ値を導く所ごとに、両方を**それぞれの実�
 |---|---|
 | P2-FC-9 | 偽物のモジュールに、export した集合の外の結果を渡す | 投げる |
 | P2-FC-10 | 偽物と、子の harness の fixture の書き手（`putContract`・`putTestDesign`・`putRecord`）が書く契約のファイル | バイトが `contractText(data)` と同じ |
-| P2-FC-8 | 本物の子の CLI のうち、status に止まりを書いてから終了コード 0 以外で終わる経路が在るか（各子の今の拒みの経路を流して、status と終了コードを記録する）。在れば、その経路を V-5.2・V-5.3 の入力に使う。無ければ V-5.2・V-5.3 は偽物だけの入力になり、U11 に挙げたとおり本物の経路では確かめられない（そのとき偽物はこの結果を受ける集合に入れない）|
+| P2-FC-8 | 本物の子の CLI のうち、status に止まりを書いてから終了コード 0 以外で終わる経路が在るか（各子の今の拒みの経路を流して、status と終了コードを記録する）。在れば、その経路を V-5.2・V-5.3 の入力に使う。無ければ V-5.2・V-5.3 は偽物だけの入力になり、U1 に挙げたとおり本物の経路では確かめられない（そのとき偽物はこの結果を受ける集合に入れない）|
 
 ## 本物をつないだ流れ
 
@@ -740,16 +766,16 @@ mode の流れのテストは、全て通り、main からの差分が次の「�
 
 | ファイル | 許す差分 | 出典 |
 |---|---|---|
-| ledger の `board.test.mjs` | F6 の表に `TEST_FINDINGS`・`DESIGN_FINDINGS` の行を足す | SD:337-342、API:469-474 |
-| ledger の `surface.test.mjs` | `EXPECTED` と `KIND_KEYS`・`LEDGER_OPS` に P2 の export・種類・`writeFindings` を足す | API:42、API:325-328 |
-| ledger の `test-harness.mjs` | `validFindings` に `call` を足す | API:452 |
-| `tests/loom-retro-prevent.test.mjs` | `H.log` の照合を mode の流れのコードに絞る（段の流れの `expand`・`step` を外す） | SD:226 |
-| 各子の `test-harness.mjs`、`tests/helpers/loom-inv*.mjs` | P2 の道具（`p2Call`・`putBoard`・`testDesignP2` など）と、INV-3(b) の例外の fixture・検査を足す。今の道具の振る舞いは変えない | SD:284、API:721 |
+| ledger の `board.test.mjs` | F6 の表に `TEST_FINDINGS`・`DESIGN_FINDINGS` の行を足す | SD:348-353、API:471-476 |
+| ledger の `surface.test.mjs` | `EXPECTED` と `KIND_KEYS`・`LEDGER_OPS` に P2 の export・種類・`writeFindings` を足す | API:42、API:327-330 |
+| ledger の `test-harness.mjs` | `validFindings` に `call` を足す | API:454 |
+| `tests/loom-retro-prevent.test.mjs` | `H.log` の照合を mode の流れのコードに絞る（段の流れの `expand`・`step` を外す） | SD:234 |
+| 各子の `test-harness.mjs`、`tests/helpers/loom-inv*.mjs` | P2 の道具（`p2Call`・`putBoard`・`testDesignP2` など）と、INV-3(b) の例外の fixture・検査を足す。今の道具の振る舞いは変えない | SD:294、API:723 |
 
 | 既存のテスト | 保証すること |
 |---|---|
-| `tests/loom-router.test.mjs` | mode の `decide` の並び（create・update・review）、差し戻しと周の上限、受理の判定（mode の `classifyFindings` の呼び方。X2 で引数を変えるときの退行をここが拾う。mode の呼び方は U2）、起動数の上限、判断ログ |
-| `tests/loom-verify.test.mjs` | design → test → implement → verify の mode の実契約の連携。mode の `impl_key`（U5 の退行をここが拾う） |
+| `tests/loom-router.test.mjs` | mode の `decide` の並び（create・update・review）、差し戻しと周の上限、受理の判定（mode の `classifyFindings` は `run`・`key` を null で呼ぶ。引数を 4 つにしたときの退行をここが拾う。M-5）、起動数の上限、判断ログ |
+| `tests/loom-verify.test.mjs` | design → test → implement → verify の mode の実契約の連携。mode の `impl_key`（`implFiles` を通さない。M-5 の退行をここが拾う） |
 | `tests/loom-test-implement.test.mjs` | mode の test・implement の連携（`tests_for === design_hash`） |
 | `tests/loom-report.test.mjs` | mode の停止の報告の形 |
 | `tests/loom-retro-prevent.test.mjs` | mode の流れの判断が `decide` で出来事と行の対になること（段の流れの `expand`・`step` を照合の外にする） |
@@ -789,7 +815,7 @@ mode の流れのテストは、全て通り、main からの差分が次の「�
 | G3 | 残す | L-18.1 |
 | G4 | 残す | L-3.1 |
 | G5（崩した run） | 書き直す（L-3.2 の崩しの全てに広げる） | L-3.2 |
-| G6 | 書き直す（`child_failed` を足す。X1） | L-3.3 |
+| G6 | 書き直す（`child_failed` を足す。API:501） | L-3.3 |
 | G7 | 残す | L-4.1 |
 | G8（崩した設計） | 残す | L-4.1 |
 | G9 | 残す | L-5.1 |
@@ -928,7 +954,7 @@ mode の流れのテストは、全て通り、main からの差分が次の「�
 | O28e | 消す（A-12 と A-8 が代わる） | A-12.1、A-8.1 |
 | O28f | 消す（A-4・A-5 が代わる） | A-4.1、A-5.1 |
 
-O28 系を消すと、API:746-747 の「写しが無いことの静的な照合は `tests/loom-playbook.test.mjs` に置く」と食い違う。API の直しは設計役の仕事として [正本どうしの食い違い](#正本どうしの食い違い) の X4 に挙げる。
+O28 系を消すのは API:750 に合う（一致の性質を `tests/loom-p2-agreement.test.mjs` に置き、子に写しが無いことの静的な照合は置かない）。
 
 ### `tests/loom-inv.test.mjs` と `tests/loom-retro-prevent.test.mjs` の P2 の分
 
@@ -959,9 +985,9 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | R1-3 | R1-3.1〜3.4、FC-1〜10 | 正・異 |
 | R1-4 | R1-4.1〜4.5 | 正・境 |
 | R1-5 | R1-5.1〜5.3 | 準・境 |
-| R1-6 | R1-6.1〜6.8、A-1.1 | 正・準・境 |
+| R1-6 | R1-6.1〜6.10、A-1.1 | 正・準・境 |
 | R2-1 | R2-1.1〜1.4、I-5 | 正・準・異 |
-| R2-2 | R2-2.1（2.2 は U6） | 正 |
+| R2-2 | R2-2.1、V-25.1 | 正 |
 | R2-3 | R2-3.1、R2-3.2、I-1 | 正・境 |
 | R2-4 | R2-4.1、R2-4.2、I-3 | 正・準 |
 | R3-1 | R3-1.1〜1.6 | 正・境 |
@@ -985,9 +1011,10 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | D-5 | D-5.1、D-5.2、A-8.1 | 正・異 |
 | D-6 | D-6.1〜6.3 | 正・異・境 |
 | D-7 | D-7.1 | 正 |
+| D-8 | D-8.1、D-8.2、E-7.1、E-7.2、E-8.1、E-8.2 | 正・異・境 |
 | E-1 | E-1.1〜1.6 | 正・異・境 |
 | E-2 | E-2.1〜2.11、I-3 | 準・異・境 |
-| E-3 | E-3.1〜3.3 | 正・準・境 |
+| E-3 | E-3.1〜3.5 | 正・準・異・境 |
 | E-4 | E-4.1〜4.3 | 準・境 |
 | E-5 | E-5.1、E-5.2 | 正・境 |
 | E-6 | E-6.1〜6.5、A-9.1 | 異・境 |
@@ -998,6 +1025,8 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | E-11 | E-11.1〜11.3 | 異・境 |
 | E-12 | E-12.1、E-12.2 | 異・境 |
 | E-13 | E-13.1、E-13.2 | 正・異 |
+| E-14 | E-3.3〜3.5 | 異・境 |
+| E-15 | E-2.10、E-2.12〜2.14 | 正・異・境 |
 | C-1 | C-1.1、C-1.2 | 正・異 |
 | C-2 | C-2.1、F-15.1 | 正 |
 | C-3 | C-3.1 | 正 |
@@ -1009,20 +1038,21 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | C-9 | C-9.1、C-9.2 | 正 |
 | C-10 | C-10.1、C-10.2、A-1.1、A-1.2 | 正・境 |
 | C-11 | C-11.1、C-11.2、A-13.1 | 正・境 |
-| C-12 | C-12.1〜12.4（12.5 は U10）、A-11.1 | 正・準 |
+| C-12 | C-12.1〜12.5、A-11.1 | 正・準・異 |
 | C-13 | C-13.1〜13.4、A-3.1 | 正・境 |
 | C-14 | C-14.1 | 正 |
 | C-15 | C-15.1、C-15.2、FC-3 | 正 |
-| C-16 | C-16.1（16.2 は U18）、FC-7 | 正 |
+| C-16 | C-16.1〜16.3、FC-7 | 正・境 |
 | C-17 | C-17.1、C-17.2、FC-6 | 正 |
 | C-18 | C-18.1、H-9.1 | 正 |
 | C-19 | C-19.1、C-19.2、A-12.1 | 正・異 |
 | C-20 | C-20.1 | 正 |
 | C-21 | A-1〜A-13 | 正・異・境 |
-| C-22 | C-22.1、C-22.2（22.3 は U5）、A-1.1 | 正・境 |
-| C-23 | C-23.1〜23.3、A-2.1 | 正・境 |
+| C-22 | C-22.1〜22.4、A-1.1 | 正・境 |
+| C-23 | C-23.1〜23.5、A-2.1 | 正・境 |
 | C-24 | C-24.1〜24.3 | 正・異 |
 | C-25 | C-25.1、A-9.1 | 正・境 |
+| C-26 | C-12.5 | 異 |
 | F-1 | F-1.1 | 異 |
 | F-2 | F-2.1〜2.6 | 異 |
 | F-3 | F-3.1〜3.3 | 正・境 |
@@ -1037,7 +1067,7 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | F-12 | F-12.1、F-12.2、A-13.1 | 正・境 |
 | F-13 | F-13.1 | 正 |
 | F-14 | F-14.1 | 正 |
-| F-15 | F-15.1（15.2 は U8） | 正 |
+| F-15 | F-15.1〜15.3 | 正・境 |
 | F-16 | F-16.1 | 正 |
 | F-17 | F-17.1、F-17.2 | 境 |
 | F-18 | F-18.1、F-18.2 | 正・境 |
@@ -1046,11 +1076,11 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | F-21 | F-21.1、R3-2.2〜2.4 | 異 |
 | F-22 | F-22.1 | 異 |
 | F-23 | F-23.1 | 正 |
-| V-1 | V-1.1 | 正 |
+| V-1 | V-1.1、V-1.2 | 正・異 |
 | V-2 | V-2.1〜2.5、A-1.1 | 正・境 |
 | V-3 | V-3.1 | 異 |
 | V-4 | V-4.1〜4.4 | 正・異・境 |
-| V-5 | V-5.1〜5.4（5.5 は U9）、I-5、FC-8 | 準・異・境 |
+| V-5 | V-5.1〜5.4、I-5、FC-8 | 準・異・境 |
 | V-6 | V-6.1〜6.3 | 異・境 |
 | V-7 | V-7.1、V-7.2 | 準 |
 | V-8 | V-8.1、V-8.2 | 正・境 |
@@ -1070,10 +1100,13 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 | V-22 | V-22.1、V-22.2 | 異・境 |
 | V-23 | V-23.1〜23.4、I-4 | 正・境 |
 | V-24 | V-24.1 | 正 |
+| V-25 | V-25.1〜25.3 | 正・準・境 |
+| V-26 | V-5.5 | 異 |
 | M-1 | M-1.1、M-1.2 | 異 |
 | M-2 | M-2.1、M-2.2 | 正・境 |
 | M-3 | M-3.1、M-3.2 | 正・境 |
 | M-4 | M-4.1 | 正 |
+| M-5 | M-5.1、M-5.2、M-4.1 | 正・異 |
 | L-1 | L-1.1 | 正・異 |
 | L-2 | L-2.1 | 正・異 |
 | L-3 | L-3.1〜3.3 | 正・異 |
@@ -1117,33 +1150,15 @@ O28 系を消すと、API:746-747 の「写しが無いことの静的な照合�
 
 ## 正本どうしの食い違い
 
-API:493 は `LOOM_RUN` の欄の意味を SD の「入力の契約」に委ね、SD:517・537 は P2 の PR で api.md を SD に合わせて直すとする。そのため、SD が明示している所は期待が決まっている。ケースの期待は SD のとおりに置き、今の API と実装はそれに食い違う（テストが落ちるはずの欠陥の候補）。直す側は API（設計役）と実装（実装役）。
+無い。SD と API の食い違いは commit `ce28ff69` で API を SD に合わせて直した（`child_failed` は API:501、`classifyFindings` の 4 つの引数は API:179、`implFiles`・`reproResults` は API:174-175、O28 系の置き場は API:750）。
 
-| # | 所 | SD（期待） | 食い違う側 | 期待を置いたケース |
-|---|---|---|---|---|
-| X1 | `child_failed` | SD:459 は `limit` の理由に持つ | API:499 の `LOOM_RUN_SCHEMA` の理由の列と、実装の `contracts.mjs:666` に無い。`end` を書くとスキーマが拒む | V-5.1、I-5(a)、L-3.3、G6 |
-| X2 | `classifyFindings` の引数 | SD:137・303 は `(auditStatus, verifyStatus, run, key)` で、再現の結果を `reproResults` で選ぶ | API:177 と実装は `(auditStatus, verifyStatus)`。今の driver の `reproStatus` と audit の `reproStatusFor`（SD:304 が消すとするもの）が残る | L-12.1、L-12.2、A-2.1、H-6.5、H-7.2 |
-| X3 | `implFiles`・`reproResults` | SD:299・302 は ledger の pure に 1 つずつ置き、driver と子が import する | API:131-177 の pure の表に無く、実装にも無い（loom-cli は `designPaths` と `testPaths` を自分で重ね、verify は `all_owned` を自分で作る） | C-22.1、C-22.2、C-23.1〜23.3、A-1.1、A-2.1 |
-| X4 | O28 系の置き場 | この文書は O28 系を一致の性質（A）で代えて消す | API:746-747 は「子のスキルに写しが無いことの静的な照合は `tests/loom-playbook.test.mjs` に置く」とする | O28〜O28f |
+今の実装はまだ直っておらず、次のケースは今の実装では落ちるはず（実装の直しで通るもの）: V-5.1・I-5(a)・L-3.3・G6（`child_failed`）、L-12.1・M-5.2・A-2.1（`classifyFindings` の引数）、C-22・C-23・A-1.1（`implFiles`・`reproResults` の export）、D-8（`inputs`）、E-2.10・E-2.12〜2.14・E-3.3〜3.5（前の run と入力の比べ方）、V-25・V-5.5（`end` の後と `--failed` の拒み）、C-12.5（台帳の無い `restart`）、C-16.2（再現の対象が 0 件）。
 
 ## 正本で決まらない所
 
-SD が何も書いていない所。期待を推定で埋めず、決まるまでケースの期待を保留する（直すのは設計役）。
+SD が書いていない所ではなく、SD の規則をテストでどう起こすかが決まらない所だけが残る。期待は SD で決まっているので保留しない。
 
-| # | 所 | 食い違い・欠け | 保留するケース |
+| # | 所 | 決まらないこと | 扱い |
 |---|---|---|---|
-| U2 | mode の流れの `classifyFindings` の呼び方 | SD:303 の引数（`run` と鍵）を mode の流れは持たない。mode の流れの呼び方を SD が書かない | M-4.1（`tests/loom-router.test.mjs` の受理の判定） |
-| U4 | `INPUT_FLAGS` と段の `inputs` | SD:192 が指すが、SD:160-164 の data の欄の表に `inputs` が無く、段ごとの値も無い（実装の `INPUT_FLAGS` は `test`・`measure` だけ） | 段ごとの `inputs` の値（ケースを置かない。D-7.1 は SD:192 の 5 つの入力だけを照らす） |
-| U5 | mode の流れの `implFiles(design, null)` | SD:274 は mode の列も同じ関数とし、SD:273 は mode の `syncState` を「今のまま」（`all_owned` に `tests`・`test_uses` を含む）とする。SD:299 の定義は `DESIGN` が無いときだけを書き、`TEST_DESIGN` が無いときを書かない。mode の `impl_key` が変わるかが決まらない | C-22.3 |
-| U6 | `end` の後の `step` | run が終わった後に `step` を呼んだときの返り値が無い | R2-2.2 |
-| U7 | 前の run と入力の比べ方の細部 | `--check` を複数渡したときに順を比べるか、`repo` の path の正規化（symlink・末尾の `/`）、`expand` の書き直し（E-3.2）で比べる相手が前の run か途中の run か | E-2.10、E-3.3 |
-| U8 | 機械検査の指摘の数え方 | `cases`・`ids`・`units`・`full` の指摘を、欠けた ID ごとに 1 つにするか検査ごとに 1 つにするか。`ids` でケースの ID の一部だけが在るときに指摘にするか | F-7.3、F-15.2（今の TS4・TS5 は違反が 1 つの入力だけなので、どちらの数え方でも期待が変わらない） |
-| U9 | `step --failed` の id | 今の呼び出しでない id を渡したときの扱い | V-5.5 |
-| U10 | 台帳の無い子の `restart` | SD:99 は台帳が在るときに `restart` とするだけで、無いときの `restart` の扱いが無い | C-12.5 |
-| U11 | 止まりが在り終了コード 0 以外 | V-5.2・V-5.3 の入力を本物の子で起こせるか。FC-8 で確かめ、起こせなければ偽物だけの入力になる | V-5.2、V-5.3 |
-| U12 | `test` の手 4 の指紋の値 | SD:403 の `hashFiles` の鍵（絶対 path か repo からの相対か）が決まらない。値ではなく変わる・変わらないで照らす | V-2.4 |
-| U14 | 枠の作り直し | SD:466 の「LLM の部分に渡す枠の文と観点の指紋」を、run の中で変える正規の手段が無い。テストは `frames` か枠の元の値を fixture で置き換えて起こす（今の O5 と同じ） | V-19.2 |
-| U15 | 手の途中の変化 | SD:58 は手の最後の呼び出しの `sig` と比べるので、最後の部分を返す前の変化は呼び直さない。字面どおりに R1-6.8 の期待を置いた。意図と合うかを設計役に確かめる | R1-6.8 |
-| U16 | test の単位の `design_hash` | SD:269 の「ファイルの項の sha」の式（canon か、桁）が決まらない。値ではなく変わる・変わらないで照らす | C-5.2 |
-| U17 | `step` の返り値の欄 | SD:393-395 の欄のほかの欄を持ってよいかが決まらない。持つことだけを照らす | V-1.1 |
-| U18 | 再現の対象が 0 件の `verify repro` | driver は `needsRepro` が空のとき返さないが、子を直に呼んだときの止まり方が決まらない | C-16.2 |
+| U1 | 止まりが在り終了コード 0 以外 | V-5.2・V-5.3 の入力（子の status に今の id の止まりがあり、子は終了コード 0 以外）を本物の子で起こせるか | FC-8 で確かめる。起こせなければ V-5.2・V-5.3 は偽物だけの入力で、偽物はその結果を受ける集合に入れない |
+| U2 | 枠を run の中で変える手段 | SD:484 の枠（LLM の部分に渡す枠の文と観点の指紋）を、run の中で変える正規の手段が無い | V-19.2 は `frames` か枠の元の値を fixture で置き換えて起こす（今の O5 と同じ） |
