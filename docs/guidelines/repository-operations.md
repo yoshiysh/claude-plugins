@@ -106,6 +106,7 @@ loom/retro の再発を止める提案と判断の出来事の形式モデル（
 loom/audit の原則の索引と観点の種の読んだ記録の形式モデル（`tests/formal/loom-audit-principles/`）も同じく `make formal-loom-audit-principles`（`make check` に含む）と CI の `formal-loom-audit-principles` job が落とす。
 prd-spec の監査の台帳・続きの経路・組の裁定の形式モデル（`tests/formal/prd-spec-ledger/`）も同じく `make formal-prd-spec-ledger`（`make check` に含む）と CI の `formal-prd-spec-ledger` job が落とす。
 fm-run の検証器の割り当てと未実行の記録の形式モデル（`tests/formal/fm-tool-dispatch/`）も同じく `make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job が落とす。
+loom P2 の段の driver の状態遷移の形式モデル（`tests/formal/loom-stage-driver/`）も同じく `make formal-loom-stage-driver`（`make check` に含む）と CI の `formal-loom-stage-driver` job が落とす。
 
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
   手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
@@ -123,7 +124,7 @@ fm-run の検証器の割り当てと未実行の記録の形式モデル（`tes
 ```bash
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
-make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
+make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch・formal-loom-stage-driver（TLC。java と tla2tools.jar が要る）をまとめて
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。
