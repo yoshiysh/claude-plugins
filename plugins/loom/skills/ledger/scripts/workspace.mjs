@@ -2,14 +2,15 @@
 // 持ち主は openWorkspace の metaUrl から導かれ（INV-2）、操作はスキル名も呼び手も受けない（INV-3(a)）。置き場の外は書けず、読めない。兄弟のスキルは import しない（api.mjs から使う）。
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { LedgerError, checkRel, checkSegment, contentHash, flatRel, needFn, regularOrMissing } from './store.mjs'
+import { LedgerError, checkRel, checkSegment, contentHash, flatRel, needFn, regularOrMissing, reservedIn } from './store.mjs'
 
 const TX_TOKEN = /^t(\d+)(?:r(\d+))?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PRE = '.pre'
 const ABSENT = '.absent'
-// 控え（tx/）・退避（tmp/）・段の置き場（stages/）・台帳と lock は ledger の操作が持つ。workspace の put・del・backup・stash が書く名前にしない。
-// stages は段に結んだ workspace でも拒む（txCommit が控えを書いた後に writeOwn が拒む半端を作らないよう、名前の照合を最初に済ませる）。
+// 控え（tx/）・退避（tmp/）・台帳と lock は ledger の操作が持つ。workspace の put・del・backup・stash が書く名前にしない。
+// stages は、平らな workspace では段の置き場を指すので拒む。段に結んだ workspace の stages/x は自分の段の中に収まるが、
+// workspace の名前の集合を段の結び方に依らず 1 つにするため同じく拒む（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。
 const RESERVED_TOP = ['tx', 'tmp', 'stages']
 const RESERVED_FILE = ['ledger.json', 'ledger.lock', 'ws.lock']
 const LOCK = { name: 'ws.lock' }
@@ -28,11 +29,10 @@ const labelOf = (label) => {
   if (!LABEL.test(label)) throw new LedgerError(`label は英数字と . _ - だけ: ${label}`)
   return label
 }
-// 書く・消す・控える・退避する名前の照合（読む側の sha・view は flatRel だけ。段に結んだ workspace でも stages/ は名前にしない）。
+// 書く・消す・控える・退避する名前の照合（読む側の sha・view は flatRel だけ）。
 function workRel(rel) {
   const n = checkRel(rel)
-  if (RESERVED_TOP.includes(n.split(path.sep)[0])) throw new LedgerError(`workspace の名前が控えか退避の置き場（${RESERVED_TOP.join('・')}）の中: ${rel}`)
-  if (RESERVED_FILE.includes(n)) throw new LedgerError(`workspace の名前が台帳か lock のファイル: ${rel}`)
+  if (reservedIn(n, RESERVED_TOP, RESERVED_FILE)) throw new LedgerError(`workspace の名前が予約（置き場 ${RESERVED_TOP.join('・')} の中か、ファイル ${RESERVED_FILE.join('・')}。大文字と小文字を区別しない）: ${rel}`)
   return n.split(path.sep).join('/')
 }
 const relList = (rels, what) => {

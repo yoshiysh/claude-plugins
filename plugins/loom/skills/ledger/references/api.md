@@ -50,7 +50,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 `openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。prd-spec-split の S1）
 
-- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/`・`stages/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を拒む（台帳は `Ledger` の操作が持つ。`stages/` は段に結んだ workspace でも拒む）。読む操作（`sha`・`view`）は `checkRel` の照合と `stages/` の拒否だけで、`view` は自分の `tmp/` に展開した txt を書く。
+- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/`・`stages/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を、大文字と小文字を区別せずに拒む（台帳は `Ledger` の操作が持つ。`stages/` は段に結んだ workspace でも拒む。理由は下の「段・層・todo・指摘（P1）」の「予約の区切り `stages`」）。読む操作（`sha`・`view`）は `checkRel` の照合と `stages/` の拒否だけで、`view` は自分の `tmp/` に展開した txt を書く。
 - 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。`put`・`del`・`backup`・`restore`・`stash`・`unstash` は `ws.lock` の中で流れる（`sha`・`view` は lock を取らない）。検証の拒否（`validate`・token・`rel`・後の token の控え・複数の `rel` のどれかが読めない）では、何も書かない（控えの作成は、全ての `rel` を照らした後に 1 度だけ行う）。`restore` は途中で落ちても流し直せば同じ結果になる。控えと `stash` はバイトのまま保つ。
 - 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの PR（prd-spec-split の S 番号）で足す）。
 
@@ -88,8 +88,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `ingest({ call, resultFile }, hooks)` | 呼び出しを閉じる枠（下の「呼び出しの枠」） |
 | `claim(argv, hooks)`・`query(argv, hooks)`・`submit(argv, hooks)` | 担当の口の枠（同） |
 | `attach(name, text) → { name, hash }` | 自分の `out/<owner>/<name>` に契約ファイルの添付を一時のファイルから置き換えて書き、中身の指紋（sha256 の先頭 16 桁）を返す。持ち主の種類が添付を持たない（登録簿の項に `attached: true` が無い）、`name` が `/` を含み `/` で終わらない正規の相対 path でない、途中のディレクトリか leaf が symlink（置き場の中を指すものも）なら書かずに拒む（下の「添付」） |
-| `writeContract(file, data)` | 自分の `out/<owner>/<file>` に契約ファイルを書く。登録簿に (持ち主, file) の項が無いか、スキーマに合わなければ書かずに拒む（下の「契約ファイル」）。添付を持つ種類は、`data.files` の全ての `{ name, hash }` が symlink を通らない通常のファイルで指紋が合うことを照らしてから書く（名前の重なりも拒む） |
-| `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う） |
+| `writeContract(file, data)` | 自分の `out/<owner>/<file>` に契約ファイルを書く。登録簿に (持ち主, file) の項が無いか、スキーマに合わなければ書かずに拒む（下の「契約ファイル」）。項の `place` と手がかりの段が合わない（`placement`）、`nameOf` を持つ種類で `file` が中身から導いた名前と違う、`sequence` を持つ種類で番号が同じ置き場の最大か次でない、のどれかでも書かずに拒む（下の「段・層・todo・指摘（P1）」）。添付を持つ種類は、`data.files` の全ての `{ name, hash }` が symlink を通らない通常のファイルで指紋が合うことを照らしてから書く（名前の重なりも拒む） |
+| `removeContract(file)` | 自分の契約ファイルを消す（呼び出しを開くときに status を消す今の audit の扱いを、スキルが選んで使う）。`place` が手がかりの段と合わない種類と、`sequence` を持つ種類（todo。番号の抜けを作るため）は拒む |
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
 | `decide(L, entry) → { event, seq }` | 司令塔の判断を出来事と判断ログの行に対で載せる（下の「判断ログ」の `decide`） |
@@ -215,7 +215,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 持ち主のディレクトリが ledger の兄弟か（realpath した親が同じか）は照らさない。照らすと、loom の 11 のスキルを一度に公開しない限り、公開した ledger から見て未公開の兄弟（`.agents/skills/` の実体）が全て拒まれる。一方で守れるものは INV-1 の静的な検査より多くない。loom のスキルが import してよいのは ledger の api.mjs だけで、持ち主は呼んだ file の位置からしか導かれず、別の plugin のスキルは同じ plugin の外なので相対 path の import が install 先で解けない。
 
-**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`。段に結んだ手がかりはその `stages/<stage>`）が symlink なら拒む。段に結ばない手がかりは、置き場の中の名前で最初の区切りが `stages` のものを拒む（段の置き場の予約）。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`。段に結んだ手がかりはその `stages/<stage>`）が symlink なら拒む。段に結ばない手がかりは、置き場の中の名前で最初の区切りが `stages` のものを、大文字と小文字を区別せずに拒む（段の置き場の予約。FS は大文字と小文字を区別しないことがあり、`Stages` も同じ実体を指す）。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
 
 **書き込みの経路。** 名前の照合の後の書き込みも、symlink を辿って外へ出さない。
 
@@ -388,7 +388,7 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 | `readLatestOwn` | 平らな置き場だけ（段を受けない） |
 
 - **段の値。** `STAGE_IDS` のどれかの文字列だけを受ける。それ以外（空・知らない id・`/` や `..` を含む・文字列でない・`null`）は open（読み出しでは呼び出し）で `LedgerError`。渡さなければ今のまま平らな置き場。持ち主は今のとおり `import.meta.url` からだけ導く（INV-2）。
-- **予約の区切り `stages`。** 段に結ばない手がかりは、`A` と `O` の中の名前（台帳の置き場の名前・`withLock` と `writeLauncher` の `name`・`linkOwn` の元と先・添付の名前・`readLatestOwn` の `relFile`）で最初の区切りが `stages` のものを拒む。`store.mjs` は台帳の置き場の名前を受ける全ての操作を 1 つの関数に通し、置き場を作る前に照らす。workspace は段に結んでも `stages/` を名前にしない（書く操作は `txCommit` が控えを書く前に名前の照合を済ませるため、読む `sha`・`view` も同じ）。平らな手がかりの `removeOwn` は `stages` の木を指せず、段に結んだ手がかりの `removeOwn` は自分の段の `A` の外を指せない。
+- **予約の区切り `stages`。** 段に結ばない手がかりは、`A` と `O` の中の名前（台帳の置き場の名前・`withLock` と `writeLauncher` の `name`・`linkOwn` の元と先・添付の名前・`readLatestOwn` の `relFile`）で最初の区切りが `stages` のものを拒む。`store.mjs` は台帳の置き場の名前を受ける全ての操作を 1 つの関数に通し、置き場を作る前に照らす。予約の照合（この `stages` と workspace の予約）は `store.mjs` の 1 つの関数に寄せ、大文字と小文字を区別しない（FS は区別しないことがあり、`Stages`・`TX`・`LEDGER.JSON` も予約と同じ実体を指す）。workspace は段に結んでも `stages/` を名前にしない。平らな workspace では段の置き場を指すため、段に結んだ workspace では `stages/x` は自分の段の中に収まるが、名前の集合を段の結び方に依らず 1 つにするため（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。読む `sha`・`view` も同じ。平らな手がかりの `removeOwn` は `stages` の木を指せず、段に結んだ手がかりの `removeOwn` は自分の段の `A` の外を指せない。
 - **`copyIn` の元。** 段の `A` は平らな `A` の中にあるので、段に結んだ手がかりが平らな `A`（とその上）を元にすると「置き場が写す元の中にある」で拒む。
 - **結果のファイル。** `resultPath` は `A` の照合を通るので、段ごとの台帳と結果の置き場が対になり、別の段の同じ呼び出しの id（台帳ごとに `C1` から振る）の結果を `submit` が読まない。平らな手がかりの値は今と同じ path。ふるまいの差は 2 つで、どちらも他の台帳の操作とそろう: `A` が無ければ作る（今は path を計算するだけだった）。`A` そのものの symlink と、`A/results` などの途中の symlink が置き場の外へ出るのを拒む（今は外を指す `results` でも path を返していた）。同じ置き場で台帳を作り直したときに古い結果を読む恐れは段の分離と別の問題で、段を回す P が決める（locate は `init` を使わずに `A/results/` へ書くので、`init` で `results` を拒む形は今の経路を壊しうる）。
 - **段の入り直し。** 置き場は段で分け、同じ段の入り直し（並べ直しの後）では分けない。入りと周は指摘の契約の鍵が持つ。入り直した段のスキルが段の台帳をどう扱うかは、そのスキルを段に結ぶ P が決める。

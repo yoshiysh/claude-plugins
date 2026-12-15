@@ -87,7 +87,6 @@ export function checkSegment(s, what) {
 
 const inside = (root, p) => p === root || p.startsWith(root + path.sep)
 
-// 段の置き場（references/api.md「段・層・todo・指摘（P1）」）。段は STAGE_IDS の文字列だけを受け、undefined は平らな置き場。
 const STAGES = 'stages'
 export function checkStage(stage) {
   if (stage === undefined) return undefined
@@ -97,10 +96,16 @@ export function checkStage(stage) {
 // 持ち主の台帳の置き場（A）と契約の置き場（O）の stateDir からの相対。書く口（makeStore）と読む口（contracts.mjs の placement）がこの 2 つで path を組む。
 export const ownAreaRel = (owner, stage) => (stage === undefined ? owner : path.join(owner, STAGES, stage))
 export const outAreaRel = (owner, stage) => path.join('out', ownAreaRel(owner, stage))
+// 置き場の中の予約の名前の照合の正本（flatRel と workspace の名前の照合が使う）。n は checkRel を通した名前、tops は最初の区切りの予約、files は名前そのものの予約（小文字で書く）。
+// FS（macOS の既定の APFS など）は大文字と小文字を区別しないことがあり、Stages・TX・LEDGER.JSON も予約と同じ実体を指すので、綴りに依らず照らす。
+export function reservedIn(n, tops, files = []) {
+  const low = n.toLowerCase()
+  return tops.includes(low.split(path.sep)[0]) || files.includes(low)
+}
 // 平らな置き場の中の名前で、最初の区切りが stages のものは段の置き場を指すので拒む（平らな手がかりが段の置き場を書き換え・消さないため）。
 export function flatRel(rel) {
   const n = checkRel(rel)
-  if (n.split(path.sep)[0] === STAGES) throw new LedgerError(`置き場の中の名前の最初の区切りが段の置き場の予約（${STAGES}）: ${rel}`)
+  if (reservedIn(n, [STAGES])) throw new LedgerError(`置き場の中の名前の最初の区切りが段の置き場の予約（${STAGES}。大文字と小文字を区別しない）: ${rel}`)
   return n
 }
 // 添付の名前（references/api.md「添付」）: 置き場の中の相対で、/ を 1 つ以上含み（契約ファイルの層と重ならない）、正規の形のもの。
