@@ -50,7 +50,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 `openWorkspace(metaUrl, stateDir, opts = {}) → Workspace`（#354。prd-spec-split の S1）
 
-- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。書く・消す・控える・退避する名前は、`tx/`・`tmp/`・`stages/` の中と `ledger.json`・`ledger.lock`・`ws.lock` を、大文字と小文字を区別せずに拒む（台帳は `Ledger` の操作が持つ。`stages/` は段に結んだ workspace でも拒む。理由は下の「段・層・todo・指摘（P1）」の「予約の区切り `stages`」）。読む操作（`sha`・`view`）は `checkRel` の照合と `stages/` の拒否だけで、`view` は自分の `tmp/` に展開した txt を書く。
+- `openLedger` と同じ持ち主・同じ `stateDir`（`opts` も同じ）に結んだ、文書の書き込みの手がかり。持ち主は `metaUrl` から導き、スキル名も呼び手も受けない（INV-2・INV-3(a)）。置き場の外は書かず読まない。`rel` の照合は「置き場」と同じ（絶対 path・`..`・symlink を通る path を拒む）。名前は下の「置き場」の名前の照合を通る。
+- **workspace の予約。** workspace の名前は、最初の区切りが `tx`・`tmp`・`stages` のものと、名前そのものが `ledger.json`・`ledger.lock`・`ws.lock` のものを（大文字と小文字を区別せずに）拒む。名前の照合は控えを書く前に済ませる。読む操作（`sha`・`view`）も同じ照合を存在の確認より先に通し、`view` は自分の `tmp/` に展開した txt を書く（台帳は `Ledger` の操作が持つ。`stages` は段に結んだ workspace でも拒む。理由は下の「段・層・todo・指摘（P1）」の「予約の区切り `stages`」）。
 - 段の token は `t<数>` か `t<数>r<数>`（プロンプトの「トークン:」の値をそのまま渡す）。控えは `<owner>/tx/<token>/<rel>.pre`（元の内容）か `.absent`（元が無かった印）。`put`・`del`・`backup`・`restore`・`stash`・`unstash` は `ws.lock` の中で流れる（`sha`・`view` は lock を取らない）。検証の拒否（`validate`・token・`rel`・後の token の控え・複数の `rel` のどれかが読めない）では、何も書かない（控えの作成は、全ての `rel` を照らした後に 1 度だけ行う）。`restore` は途中で落ちても流し直せば同じ結果になる。控えと `stash` はバイトのまま保つ。
 - 判断を持たない。検証は呼ぶ側が `validate` で渡す（`load(validate)` と同じ型）。ID の文法の解析（`idsIn`・`ANY_ID_IN_TEXT` 相当）、台帳ごとのスキーマ、`reset`・`get`・`describe` は持たない（各スキルが持つか、使うスキルの PR（prd-spec-split の S 番号）で足す）。
 
@@ -152,7 +153,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
-| `STAGE_IDS`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
+| `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・段の順・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
+| `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
@@ -215,7 +217,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 持ち主のディレクトリが ledger の兄弟か（realpath した親が同じか）は照らさない。照らすと、loom の 11 のスキルを一度に公開しない限り、公開した ledger から見て未公開の兄弟（`.agents/skills/` の実体）が全て拒まれる。一方で守れるものは INV-1 の静的な検査より多くない。loom のスキルが import してよいのは ledger の api.mjs だけで、持ち主は呼んだ file の位置からしか導かれず、別の plugin のスキルは同じ plugin の外なので相対 path の import が install 先で解けない。
 
-**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`。段に結んだ手がかりはその `stages/<stage>`）が symlink なら拒む。段に結ばない手がかりは、置き場の中の名前で最初の区切りが `stages` のものを、大文字と小文字を区別せずに拒む（段の置き場の予約。FS は大文字と小文字を区別しないことがあり、`Stages` も同じ実体を指す）。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+**path の照合。** 置き場の中の名前（`rel`・契約ファイルの `file`）は、空でなく、絶対 path でなく、`\0` を含まず、`path.normalize` した結果に `..` の区切りを含まないものだけを受ける。書く前に、置き場の realpath と、書く先の存在する最も深い祖先の realpath を取り、後者が前者の中にあることを照らす（置き場の中の symlink から外へ出ない）。置き場そのもの（`<stateDir>/<owner>` と `<stateDir>/out/<owner>`。段に結んだ手がかりはその `stages/<stage>`）が symlink なら拒む。段に結ばない手がかりは、置き場の中の名前で最初の区切りが `stages` のものを拒む（下の「予約の区切り `stages`」）。`createState: true` を除き、`stateDir` が無ければ作らずに拒む（作るのは loom か利用者）。
+
+**名前の照合。** 台帳の置き場の中の名前（平らな手がかり・段に結んだ手がかり・workspace の全ての入口）は、`\0`・絶対 path・`..` を含まず、最初の区切りが `^[A-Za-z0-9_-][A-Za-z0-9._-]*$` に合い末尾が `.` でないものに限る。予約はこの集合の中で大文字と小文字を区別せずに比べる。FS は大文字と小文字や Unicode の変種（`ſ`・合字・全角）を同じ実体として扱うことがあり、綴りの変換ではその同一視を写せないので、比べる名前の文字を ASCII に閉じて、同一視が綴りの比較と一致する範囲にする。2 つ目以降の区切りは縛らない（予約は全て置き場の直下に在る）。
+
+**予約の区切り `stages`。** 段に結ばない手がかりは、最初の区切りが（大文字と小文字を区別せずに）`stages` の名前を拒む。段の置き場を平らな手がかりから書き換え・消さないため。
 
 **書き込みの経路。** 名前の照合の後の書き込みも、symlink を辿って外へ出さない。
 
@@ -284,9 +290,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `ISSUE` | `out/issue/issue.json` | `ISSUE_SCHEMA`（repo・目印・最後に complete まで同期した版・承認の指紋・鍵ごとの Issue の番号と本文の指紋（採った本文が描画と違えば null）と結び・並び・状態。S12 で登録。形は issue の [references/design.md](../../issue/references/design.md#契約ファイル) の「契約ファイル」） |
 | `ISSUE_DRAFT` | `out/issue/draft.json` | `ISSUE_DRAFT_SCHEMA`（承認を求める下書き。指紋・拠った版・鍵ごとの題・本文・操作と、親に結ぶか・並びで動かすか。S12 で登録） |
-| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く） |
+| `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
-| `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
+| `TRIAGE_STATUS` | `out/triage/status.json` | `TRIAGE_STATUS_SCHEMA`（共通の status に `units`（`id` は `UNIT_ID`）・`covers`・`plan_sha256`・`fixed_sha`・`entry_digest`・`open_tbd`・`new_tbd`・`check_rework`・`check_findings`。S3 で登録） |
 | `FLOW` | `out/flow/flow.json` | `FLOW_SCHEMA`（`kinds`・`closure`・`elements`・`open`（ID は `O-F<数字>`）。持てない欄は欄ごと消し、null は受けない。S4 で登録。flow が書く） |
 | `FLOW_STATUS` | `out/flow/status.json` | `FLOW_STATUS_SCHEMA`（共通の status に `flow_digest`・`decisions_digest`・`resolutions_digest`・`rewritten`（直前の書き込みで中身が変わった要素の ID）・`restored`・`notices`・`findings`・`routes`・`lint`・`check_rework`・`phase`（draft・reflect・reframe・lint・done）。S4 で登録。S6b で `reflected`（回答を写し終えた問いの裁定の ID。任意）と phase の reflect・reframe を足した） |
 | `SETTLE_RESOLUTIONS` | `out/settle/resolutions.json` | `SETTLE_RESOLUTIONS_SCHEMA`（`resolutions`（ID は `RS-<数字>`。ruling は `answered_by`・`precedent`・`internal`・`measured`・`method`・`question`・`hold`）・`resolutions_digest`。S6 で登録。settle が書く） |
@@ -364,12 +370,14 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 
 | 名前 | 値 | 意味 |
 |---|---|---|
-| `STAGE_IDS` | `check`・`analyze`・`prd`・`spec`・`test`・`impl` | 段の id。並びに意味は無い（下流は todo の項目の順で決まる） |
+| `STAGE_IDS` | `check`・`analyze`・`prd`・`spec`・`test`・`impl` | 段の id。`check` 以外の段の上流から下流への順は `STAGE_RANK` が決める |
+| `STAGE_RANK` | `analyze: 0`・`prd: 1`・`spec: 2`・`test: 3`・`impl: 4` | 段の上流から下流への順。段が持つ層の `LAYER_IDS` の位置の最小で並べたもの（`LAYER_STAGE` から導く）。`check` は層を持たないので鍵に無い |
 | `LAYER_IDS` | `goal`・`analysis`・`prd`・`spec`・`test`・`design`・`impl` | 層（生成物）の id |
 | `LAYER_STAGE` | `analysis→analyze`・`prd→prd`・`spec→spec`・`test→test`・`design→impl`・`impl→impl` | 層を作る段。`goal` はどの段も作らないので鍵に無い |
 | `STAGE_LAYERS` | `LAYER_STAGE` から導く（`check` は `[]`、`impl` は `['design', 'impl']`） | 段が持つ層 |
 | `FINDING_SEVERITIES` | `block`・`high`・`medium`・`low`（重い順） | 指摘の重さ。`block` は機械検査の失敗と照らす先に照らせない欠陥、`high` は照らす先の項目を満たさない、`medium` は満たすが抜けか誤読の恐れ、`low` は意味の変わらない表現の欠陥。どの重さで何をするかは段を回す P が決める |
 | `TODO_STATES`（`contracts.mjs`） | `pending`・`in_progress`・`passed`・`skipped` | todo の項目の状態 |
+| `UNIT_ID`（`contracts.mjs`） | `/^[A-Za-z0-9_-]+$/` | triage の単位の ID の型（上の「契約ファイル」の `TRIAGE`） |
 
 旧い層の語彙（`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP`）と旧い重さ（audit の `HIGH` など）は値も置き場も変えない。旧い 5 層から新しい層へは 1 つに決まらないので、写す表は作らない。
 
@@ -388,7 +396,7 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 | `readLatestOwn` | 平らな置き場だけ（段を受けない） |
 
 - **段の値。** `STAGE_IDS` のどれかの文字列だけを受ける。それ以外（空・知らない id・`/` や `..` を含む・文字列でない・`null`）は open（読み出しでは呼び出し）で `LedgerError`。渡さなければ今のまま平らな置き場。持ち主は今のとおり `import.meta.url` からだけ導く（INV-2）。
-- **予約の区切り `stages`。** 段に結ばない手がかりは、`A` と `O` の中の名前（台帳の置き場の名前・`withLock` と `writeLauncher` の `name`・`linkOwn` の元と先・添付の名前・`readLatestOwn` の `relFile`）で最初の区切りが `stages` のものを拒む。`store.mjs` は台帳の置き場の名前を受ける全ての操作を 1 つの関数に通し、置き場を作る前に照らす。予約の照合（この `stages` と workspace の予約）は `store.mjs` の 1 つの関数に寄せ、大文字と小文字を区別しない（FS は区別しないことがあり、`Stages`・`TX`・`LEDGER.JSON` も予約と同じ実体を指す）。workspace は段に結んでも `stages/` を名前にしない。平らな workspace では段の置き場を指すため、段に結んだ workspace では `stages/x` は自分の段の中に収まるが、名前の集合を段の結び方に依らず 1 つにするため（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。読む `sha`・`view` も同じ。平らな手がかりの `removeOwn` は `stages` の木を指せず、段に結んだ手がかりの `removeOwn` は自分の段の `A` の外を指せない。
+- **予約の区切り `stages`。** 段に結ばない手がかりは、`A` と `O` の中の名前（台帳の置き場の名前・`withLock` と `writeLauncher` の `name`・`linkOwn` の元と先・添付の名前・`readLatestOwn` の `relFile`）で最初の区切りが `stages` のものを拒む。`store.mjs` は台帳の置き場の名前を受ける全ての操作を 1 つの関数に通し、置き場を作る前に照らす。名前の照合（最初の区切りの文字の集合と、その中で大文字と小文字を区別しない予約の照合。上の「置き場」の「名前の照合」）は、この `stages` と workspace の予約で `store.mjs` の 1 つの関数を使う。workspace は段に結んでも `stages/` を名前にしない。平らな workspace では段の置き場を指すため、段に結んだ workspace では `stages/x` は自分の段の中に収まるが、名前の集合を段の結び方に依らず 1 つにするため（平らと段で同じ文書の名前がそのまま通り、平らに移しても段の置き場を指さない）。読む `sha`・`view` も同じ。平らな手がかりの `removeOwn` は `stages` の木を指せず、段に結んだ手がかりの `removeOwn` は自分の段の `A` の外を指せない。
 - **`copyIn` の元。** 段の `A` は平らな `A` の中にあるので、段に結んだ手がかりが平らな `A`（とその上）を元にすると「置き場が写す元の中にある」で拒む。
 - **結果のファイル。** `resultPath` は `A` の照合を通るので、段ごとの台帳と結果の置き場が対になり、別の段の同じ呼び出しの id（台帳ごとに `C1` から振る）の結果を `submit` が読まない。平らな手がかりの値は今と同じ path。ふるまいの差は 2 つで、どちらも他の台帳の操作とそろう: `A` が無ければ作る（今は path を計算するだけだった）。`A` そのものの symlink と、`A/results` などの途中の symlink が置き場の外へ出るのを拒む（今は外を指す `results` でも path を返していた）。同じ置き場で台帳を作り直したときに古い結果を読む恐れは段の分離と別の問題で、段を回す P が決める（locate は `init` を使わずに `A/results/` へ書くので、`init` で `results` を拒む形は今の経路を壊しうる）。
 - **段の入り直し。** 置き場は段で分け、同じ段の入り直し（並べ直しの後）では分けない。入りと周は指摘の契約の鍵が持つ。入り直した段のスキルが段の台帳をどう扱うかは、そのスキルを段に結ぶ P が決める。
@@ -437,7 +445,7 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 `out/loom/todo-<run>.json`（`LOOM_TODO`。loom だけが書く）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持ち、同じ黒板で続ける新しい run は `todo-<n+1>.json` を書いて playbook を選び直せる。
 
-**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
+**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`check` 以外の段が `STAGE_RANK` の昇順に並ぶ（下の「導出」の「段の並び」。`check` を含む `items` の形は P4 が決め、P1 は照らさない）、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
 
 **`readTodo(stateDir)`。** 全ての `todo-*.json` を `listContracts` と同じ照合（名前と中身を含む）で読み、番号が 1 から抜けなく続いていなければ `LedgerError`、番号（数として）が最大のものを返す（無ければ null）。前の run の todo は `listContracts` で読める。前の run の書き換えと番号の抜けは、書く時の `sequence` の照合が拒む。
 
@@ -452,6 +460,8 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 - **周。** 今の run で（段・入り・周の番号）が同じ記録の集まり。手 2・手 4、機械・LLM の記録を全て含む。
 - **持ち主。** 指摘の持ち主は、その層を作る段 `LAYER_STAGE[layer]`。ただし今の todo の `items` に在るときに限る。在らなければ持ち主は無い（`goal`、`analyze` の無い playbook の `analysis`、playbook に無い段の層）。
 - **上流・下流。** 周の段 `s` に対し、持ち主の `items` の位置が `s` より前なら上流、後なら下流、`s` 自身なら自分の層。
+
+**段の並び。** `items` の位置（`idx`）に依る規則（上流と下流、`from` の選び方、`resets`）は、`items` が `STAGE_RANK` の順に並ぶことを todo のスキーマで縛り、`idx` の順が `STAGE_RANK` の順に一致するようにする。正本の上流と下流は生成物の層の順で、playbook（`create`・`fix`）の段は全てこの順に並ぶ。`items` の並びを自由にすると、同じ層の欠陥が todo によって上流にも下流にもなり、正本の規則と食い違う。
 
 **不変条件。** 根拠は playbook の規則（周・合格・回し直し・並べ直し・2 周・同じ層から 2 回）と、利用者の決定（D1: 段の周で下流の層の指摘が出たら、今の段の合否に数えず下流の段へ持ち越し、その段に入るとき開いている指摘にする。D2: 持ち越し先の段が外されていたら、外さない段に戻す。D3: 同じ黒板で続ける新しい run は playbook を選び直せ、todo は run ごとに置く）。
 
@@ -511,8 +521,10 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 | B2 | 同じ（段・入り）の周の番号が 1 から抜けなく続いていない | I9 |
 | B3 | `S` の周が、その（段・入り）の最後の周でない | I4 |
 | B4 | 次のどれかに当たる。(i) `reorders.length` が `S.length` でも `S.length − 1` でもない。(ii) `k < min(reorders.length, S.length)` について、`S[k]` が「今の run の周のうち `epoch < k` のもの」の中で `time` が最大の周でない。(iii) 同じ `k` について、`reorders[k]` の `from` か `cause` の集合が、`afterRound` の手順 3 で `S[k]` から決まる値と違う（`cause` の鍵が記録に解けないときを含む）。(iv) `reorders.length = S.length − 1` なのに、`S` の最後の周が今の run の最後の周（`time` が最大）でない | I4 |
-| B5 | `X` に周が 2 つ以上ある。または `X` の周が今の run の最後の周でない。または `X` が在るのに `reorders.length ≠ S.length` | I5 |
+| B5 | `X` の周が、今の run の最後の周（`time` が最大）でない | I5 |
 | B6 | `skipped` の段が持ち主の、今の run の指摘が在る | I6 |
+
+**B4 と B5 の重なり。** B5 は「`X` の周が最後の周」だけを照らす。「`X` に周が 2 つ以上」は、2 つのうち 1 つが最後の周でないので B5 に当たる。「`X` が在るのに `reorders.length ≠ S.length`」は、`S.length` でも `S.length − 1` でもなければ B4 の (i)、`S.length − 1` なら B4 の (iv) が `S` の最後の周を run の最後の周と求めるが、`X` の周が最後の周（B5）で `X` は `S` に入らないので、両方は満たせず B4 か B5 に当たる。
 
 B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4 の (ii)・(iv)・B5 の「最後の周」の比べる相手から除く（定まらない値を比べず、1 つの崩れが余計な番号を出さないため）。B2・B3・B6 は `epoch` を使わないので、除かずに照らす。B4 の (ii) は I4 の「止まった周の直後に並べ直しが続く」と同じ: 並べ直し `k` の前に起きた周は `epoch < k` の周に等しく、`S[k]` がその最後の周であることが、間にほかの周が無いことになる。
 
@@ -562,7 +574,7 @@ P2 の driver は `reorder` を受けたら返し、並べ直しを書くのは 
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。
 
-区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
+区間の外にも値を置く。`PREVENT_LEVELS` と、段・層・重さの語彙（`STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`）は、使う Workflow source がまだ無いので区間に入れない（入れると 7 つの source に使わない写しを置くことになる）。Workflow が役の出力の層を照らすときに、同じファイルの中で区間へ移す。
 
 **写しを持つ source。** loom のスキル（loom.md の決定 3 の 11 の名前のうち `.agents/skills/` に在るもの。ledger を除く）の Workflow source（未公開は `scripts/*.js` の `export const meta` を持つもの、公開後は `plugins/loom/workflows/<名前>-run.js`。同じ plugin に同居する prd-spec などの Workflow source は含めない）。
 

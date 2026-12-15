@@ -112,6 +112,7 @@ flow の要素から作るので、ここでは論点だけを書く。
 
 - 決定の ID は `D-<数字>`、未決の ID は `O-T<数字>`（`O-T` は triage の接頭辞。flow の `O-F` と衝突させない）。ID は結果の中で重ならない。
 - `domain` は `domain-check.md` §2 の 10 観点を 1 つずつ（欠け・重複・未知のキーは検査で落ちる）。`該当`・`非該当` は `decision` に決定の ID を、`未評価` は `decision`・`open` を持たず `revisit_when` を持つ。
+- `units[].id` は英数字と `_`・`-` だけ（例 `U-1`）。置き場のファイル名に使うため。
 - `units[].docs` は `requirements/<topic>`・`specifications/<topic>` の形。固定の文書（`fixed: true`）は単位に入れない。既存文書は固定でなければどれかの単位に入れる。
 - `domain` の `irreversible` を `該当` にしたら、不変条件の決定（`kind: invariant`）か不変条件の未決（`open` の `kind: invariant`）を 1 つ以上起票する。
 - 返したあと CLI の `ingest` が落ちたら、`next` が前回の指摘つきで同じ指示を返す。3 回を超えると利用者に止まる。

@@ -128,9 +128,8 @@ export function boardProblems(todo, records) {
   }
   if (S.length && R.length === S.length - 1 && S[S.length - 1] !== last) add('B4', '並べ直しを待つ止まった周が run の最後の周でない')
 
-  if (X.length >= 2) add('B5', `持ち主の無い指摘を含む周が ${X.length} つ在る`)
-  if (X.length && X[0] !== last) add('B5', '持ち主の無い指摘を含む周が run の最後の周でない')
-  if (X.length && R.length !== S.length) add('B5', '持ち主の無い指摘を含む周が在るのに、並べ直しの数が止まった周の数と違う')
+  // X が 2 つ以上・X が在るのに並べ直しの数が S と違う、は B4 とこの照合から出る。
+  for (const x of X) if (x !== last) add('B5', `持ち主の無い指摘を含む周 ${x.stage}#${x.entry}#${x.round} が run の最後の周でない`)
 
   for (const i of todo.items) {
     if (i.state !== 'skipped') continue

@@ -96,18 +96,20 @@ export function checkStage(stage) {
 // 持ち主の台帳の置き場（A）と契約の置き場（O）の stateDir からの相対。書く口（makeStore）と読む口（contracts.mjs の placement）がこの 2 つで path を組む。
 export const ownAreaRel = (owner, stage) => (stage === undefined ? owner : path.join(owner, STAGES, stage))
 export const outAreaRel = (owner, stage) => path.join('out', ownAreaRel(owner, stage))
-// 置き場の中の予約の名前の照合の正本（flatRel と workspace の名前の照合が使う）。n は checkRel を通した名前、tops は最初の区切りの予約、files は名前そのものの予約（小文字で書く）。
-// FS（macOS の既定の APFS など）は大文字と小文字を区別しないことがあり、Stages・TX・LEDGER.JSON も予約と同じ実体を指すので、綴りに依らず照らす。
-export function reservedIn(n, tops, files = []) {
-  const low = n.toLowerCase()
-  return tops.includes(low.split(path.sep)[0]) || files.includes(low)
-}
-// 平らな置き場の中の名前で、最初の区切りが stages のものは段の置き場を指すので拒む（平らな手がかりが段の置き場を書き換え・消さないため）。
-export function flatRel(rel) {
+// 置き場の中の名前の照合の正本（store の全ての置き場の操作・readLatestOwn・workspace が通す）。tops は最初の区切りの予約、files は名前そのものの予約（小文字で書く）。
+// FS は大文字と小文字や Unicode の変種（ſ・合字・全角）を同じ実体として扱うことがあり、綴りの変換ではその同一視を写せない。最初の区切り（予約は全て置き場の直下）の文字を
+// ASCII の英数字と ._- に閉じ、同一視が toLowerCase と一致する範囲で予約と比べる。末尾の . は、末尾の点を捨てる FS で別の綴りが同じ実体を指すので拒む。
+const FIRST_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
+export function areaRel(rel, tops = [], files = []) {
   const n = checkRel(rel)
-  if (reservedIn(n, [STAGES])) throw new LedgerError(`置き場の中の名前の最初の区切りが段の置き場の予約（${STAGES}。大文字と小文字を区別しない）: ${rel}`)
+  const first = n.split(path.sep)[0]
+  if (!FIRST_SEGMENT.test(first) || first.endsWith('.')) throw new LedgerError(`置き場の中の名前の最初の区切りは英数字と . _ - だけで、. で始まらず終わらない: ${rel}`)
+  const low = n.toLowerCase()
+  if (tops.includes(first.toLowerCase()) || files.includes(low)) throw new LedgerError(`置き場の中の名前が予約（最初の区切り ${tops.join('・')}${files.length ? `、名前 ${files.join('・')}` : ''}。大文字と小文字を区別しない）: ${rel}`)
   return n
 }
+// 平らな置き場の中の名前で、最初の区切りが stages のものは段の置き場を指すので拒む（平らな手がかりが段の置き場を書き換え・消さないため）。
+export const flatRel = (rel) => areaRel(rel, [STAGES])
 // 添付の名前（references/api.md「添付」）: 置き場の中の相対で、/ を 1 つ以上含み（契約ファイルの層と重ならない）、正規の形のもの。
 // 末尾の / は path.normalize が残し path.join が捨てるので、'design.json/' が契約ファイルを、'docs/U1.md/' が同じ添付の別名を指す。これを拒む。
 export function attachedName(name) {
@@ -267,7 +269,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   const own = (create = true) => area(state, ownAreaRel(owner, stage), create)
   const out = (create = true) => area(state, outAreaRel(owner, stage), create)
   // 段に結んだ手がかりの置き場は stages の下にあり、その中の名前は他の段を指せないので、予約の照合は平らな手がかりだけに当てる。
-  const nameIn = stage === undefined ? flatRel : checkRel
+  const nameIn = stage === undefined ? flatRel : (rel) => areaRel(rel)
   // 台帳の置き場の名前を受ける全ての操作が通る 1 つの口。照合は置き場を作る前に済ませる。
   const ownRel = (rel, dir = null) => {
     const n = nameIn(rel)

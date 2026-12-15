@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
-import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS } from './canon.mjs'
+import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS, STAGE_RANK } from './canon.mjs'
 import { LedgerError, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
@@ -642,6 +642,9 @@ export const LOOM_TODO_SCHEMA = {
     const stages = d.items.map((i) => i.stage)
     if (!stages.length) p.push('items が空')
     if (new Set(stages).size !== stages.length) p.push(`items の stage が重なる: ${stages.join('・')}`)
+    // 導出の上流・下流（items の位置）を生成物の層の順に一致させる。check を含む items の形は P4 が決める。
+    const ranks = stages.filter((s) => s !== 'check').map((s) => STAGE_RANK[s])
+    if (ranks.some((r, n) => n > 0 && r <= ranks[n - 1])) p.push(`items の check 以外の段が STAGE_RANK の順に並ばない: ${stages.join('・')}`)
     d.items.forEach((i, n) => {
       if ((i.state === 'skipped') !== Object.hasOwn(i, 'reason')) p.push(`items[${n}] の reason は state が skipped のときだけ持ち、そのときは必ず持つ`)
     })
@@ -667,7 +670,9 @@ const TRIAGE_DECISION = obj({
   quote: str, ref: str, layer: { type: 'string', enum: ['要求', '手段'] }, targets: list(text), reversibility: str, kind: { type: 'string', enum: ['invariant'] },
 }, ['quote', 'ref', 'layer', 'targets', 'reversibility', 'kind'])
 const TRIAGE_OPEN = obj({ id: { type: 'string', pattern: /^O-T\d+$/ }, text, searched: str, targets: list(text), kind: { type: 'string', enum: ['invariant'] } }, ['targets', 'kind'])
-const TRIAGE_UNIT = obj({ id: text, docs: list(text), depends_on: list(text) })
+// 単位の ID は draft の置き場のファイル名（result-<id>.json）に入るので、置き場の名前の最初の区切りの文字の集合の部分集合に閉じる（. は末尾の . の規則と重ねない）。
+export const UNIT_ID = /^[A-Za-z0-9_-]+$/
+const TRIAGE_UNIT = obj({ id: { type: 'string', pattern: UNIT_ID }, docs: list(text), depends_on: list(text) })
 const TRIAGE_COVERS = list(obj({ key: text, covers: list(text) }))
 export const TRIAGE_DECISIONS_SCHEMA = obj({ schema: { type: 'int', enum: [1] }, decisions: list(TRIAGE_DECISION) })
 export const TRIAGE_SCHEMA = obj({
