@@ -13,7 +13,7 @@
 | 事柄 | 正本 |
 |---|---|
 | `LOOM_RUN`・`LOOM_TODO` の形と、名前・番号の照合 | `plugins/loom/skills/ledger/references/api.md`（以下 API）の「run の入力の契約」「todo の契約」 |
-| 段・層・基準の種類・`check` の名前の語彙 | API の「語彙」「書き手の登録」と pure の `STAGE_IDS`・`LAYER_IDS`・`LAYER_STAGE`・`CRITERION_KINDS`・`FINDING_CHECKS` |
+| 段・層・基準の種類・`check` の名前・指摘の種類の語彙 | API の「語彙」「書き手の登録」と pure の `STAGE_IDS`・`LAYER_IDS`・`LAYER_STAGE`・`CRITERION_KINDS`・`FINDING_CHECKS`・`CLAIM_KINDS` |
 | 判断ログの形 | API の「判断ログ」 |
 | playbook の段の並び | [設計文書](../design/loom-playbook.md) の「goal・todo・playbook」の playbook の表 |
 
@@ -40,12 +40,12 @@
 #### SP-LOOMP2RUN-001 段の data の値
 段の data は、`STAGE_IDS` の全ての段を 1 つずつ持たなければならない。`test` と `impl` の段の値は次のとおりとしなければならない。`analyze`・`prd`・`spec`・`check` の段は部分を持たない（`parts` が null）。
 
-| 段 | 照らす先の層 | 部分の並び | 外させない基準の種類 | 外さないときに要る入力 |
-|---|---|---|---|---|
-| `test` | `spec` | [SP-LOOMP2DRIVER-012](loom-p2-driver.md) の手の表のとおり | `repro`・`numeric`・`invariant` | `test` |
-| `impl` | `spec`・`test` | [SP-LOOMP2DRIVER-013](loom-p2-driver.md) の手の表のとおり | `repro`・`numeric`・`invariant` | `measure`（goal に `numeric` の基準があるときだけ） |
+| 段 | 照らす先の層 | 部分の並び | 外させない基準の種類 | 外さないときに要る入力 | LLM の指摘の種類 |
+|---|---|---|---|---|---|
+| `test` | `spec` | [SP-LOOMP2DRIVER-012](loom-p2-driver.md) の手の表のとおり | `repro`・`numeric`・`invariant` | `test` | `doc_mismatch` |
+| `impl` | `spec`・`test` | [SP-LOOMP2DRIVER-013](loom-p2-driver.md) の手の表のとおり | `repro`・`numeric`・`invariant` | `measure`（goal に `numeric` の基準があるときだけ） | `doc_mismatch`・`behavior` |
 
-ほかの段の「要る入力」は空とする。`repo` は常に要り、`spec` が要るかは SP-LOOMP2RUN-019 が照らすので、どの段の「要る入力」にも置かない。
+ほかの段の「要る入力」は空とし、「LLM の指摘の種類」は持たない。「LLM の指摘の種類」は、段の LLM の部分で audit が受け付ける `claim_kind` の集合とする（`test` の段には再現できる実装が無いので、振る舞いの指摘を返させない。2026-12-16 の利用者の決定）。`repo` は常に要り、`spec` が要るかは SP-LOOMP2RUN-019 が照らすので、どの段の「要る入力」にも置かない。
 
 #### SP-LOOMP2RUN-002 playbook の data
 playbook の data は、設計文書の playbook の表と同じ `create`・`fix`・`review` の 3 つを、それぞれ `id`・段の並び・`when` を持つ項として持たなければならない。
@@ -54,13 +54,14 @@ playbook の data は、設計文書の playbook の表と同じ `create`・`fix
 段と playbook の data は、入れ子の全てまで凍結しなければならない。
 
 #### SP-LOOMP2RUN-004 語彙を写さない
-段の data は、段・層・基準の種類・`check` の名前を ledger の語彙から読まなければならず、写しを持ってはならない。`check` の名前は、ledger の登録簿から導いた書き手ごとの名前（`FINDING_CHECKS`）から読まなければならない。
+段の data は、段・層・基準の種類・`check` の名前・指摘の種類を ledger の語彙から読まなければならず、写しを持ってはならない。`check` の名前は、ledger の登録簿から導いた書き手ごとの名前（`FINDING_CHECKS`）から読まなければならない。
 
 #### SP-LOOMP2RUN-005 data の形の検査
 data の形の検査は、次の全てを照らし、外れたものを全て問題として返さなければならない。実の data では問題が 0 件でなければならない。
 
 - 段の id が `STAGE_IDS` に在って重ならず、`STAGE_IDS` の全てがある。
 - 照らす先の層と部分の層が `LAYER_IDS` に、外させない基準の種類が `CRITERION_KINDS` の鍵に在る。
+- LLM の部分を持つ段が、`CLAIM_KINDS` の値の重ならない空でない列を「LLM の指摘の種類」に持ち、LLM の部分を持たない段は持たない。
 - 部分の `check` が `FINDING_CHECKS` のどれかの種類の名前に在る。
 - 手 2・4 の部分が、機械 → LLM → 再現 → 記録の順に並ぶ。
 - 要る入力の `flag` が SP-LOOMP2RUN-006 の集合に、`when` が `CRITERION_KINDS` の鍵に在る。
@@ -78,6 +79,7 @@ data の形の検査は、次の全てを照らし、外れたものを全て問
 - mode の流れの台帳が無い（SP-LOOMP2RUN-022）。
 - 前の run が無いか、前の run の `LOOM_RUN` が終わり（`end`）を持つ。
 - 前の run があれば、入力の 5 つが前の run と同じ（SP-LOOMP2RUN-009）。
+- 前の run があれば、goal の契約の `version` が前の run と同じ（SP-LOOMP2RUN-023）。
 
 #### SP-LOOMP2RUN-008 前の run
 `expand` は、todo を持たない run（`LOOM_RUN` だけがあるもの）を前の run にしてはならない。todo を持つ run が無ければ、入力を比べてはならない。
@@ -90,7 +92,7 @@ data の形の検査は、次の全てを照らし、外れたものを全て問
 - `measure` は定義の中身で比べ、渡したファイルの path は比べない。
 - playbook と `--skip` は比べない。
 
-同じなら、残っている子の台帳をそのまま続けて使わなければならない。違う入力を受けて子の台帳を作り直す方法は採らない（TBD-RLOOMP2-001。推奨で進めており、利用者の確認を待つ）。
+同じなら、残っている子の台帳をそのまま続けて使わなければならない。違う入力を受けて子の台帳を作り直す方法は採らない（2026-12-16 の利用者の決定）。
 
 #### SP-LOOMP2RUN-010 run の番号と書き直し
 新しい run の番号は、前の run の番号に 1 を足したものとしなければならない。ただし、番号 n の `LOOM_RUN` があって番号 n の todo が無い（前の `expand` が途中で落ちた）ときは、番号 n で `LOOM_RUN` と todo の両方を書き直さなければならない。
@@ -141,6 +143,11 @@ todo の検査は、goal の基準の種類が要る段（段の data の外さ�
 #### SP-LOOMP2RUN-022 1 つの黒板で混ぜない
 `expand` は mode の流れの台帳がある黒板で拒まなければならず、mode の流れの `init` は `LOOM_RUN` がある黒板で拒まなければならない。
 
+### goal の版
+
+#### SP-LOOMP2RUN-023 前の run と goal の版を比べる
+`expand` は、前の run があれば、goal の契約の `version` を前の run の `LOOM_RUN.goal_version` と比べ、違えば拒まなければならない。拒むときの `problems` には `goal_version` を挙げなければならない。goal の status だけの変化では拒んではならない。
+
 ## 検証方法
 
 検証の置き場の記号は [P2 の詳細設計](../design/loom-p2-stage-driver.md) の「テストの構造」に従う。ケースの正本は `traceability.config.json` の `scenarios` の各 SP の項で、ここには写さない。方法の正本は次の表の各 SP の 1 行とし、トレーサビリティ表はその行を参照する。
@@ -151,7 +158,7 @@ todo の検査は、goal の基準の種類が要る段（段の data の外さ�
 | SP-LOOMP2RUN-002 | 純関数の単体（U） | 正常: P2-D-3.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-002 の項。 |
 | SP-LOOMP2RUN-003 | 純関数の単体（U） | 正常: P2-D-4.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-003 の項。 |
 | SP-LOOMP2RUN-004 | 純関数の単体（U）・一致の性質（A） | 正常: P2-D-5.1・P2-A-8.1。回復: 当てない。異常: P2-D-5.2・P2-A-8.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-004 の項。 |
-| SP-LOOMP2RUN-005 | 純関数の単体（U） | 正常: P2-D-6.1。回復: 当てない。異常: P2-D-6.2・P2-D-8.2。境界: P2-D-6.3。入力と期待の値は scenarios の SP-LOOMP2RUN-005 の項。 |
+| SP-LOOMP2RUN-005 | 純関数の単体（U） | 正常: P2-D-6.1。回復: 当てない。異常: P2-D-6.2・P2-D-8.2・P2-D-8.3。境界: P2-D-6.3。入力と期待の値は scenarios の SP-LOOMP2RUN-005 の項。 |
 | SP-LOOMP2RUN-006 | 純関数の単体（U） | 正常: P2-D-7.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-006 の項。 |
 | SP-LOOMP2RUN-007 | driver の CLI の通し（W） | 正常: P2-E-1.1・P2-E-1.6。回復: P2-E-1.6。異常: P2-E-1.2・P2-E-1.4・P2-E-1.5。境界: P2-E-1.3。入力と期待の値は scenarios の SP-LOOMP2RUN-007 の項。 |
 | SP-LOOMP2RUN-008 | driver の CLI の通し（W） | 正常: 当てない。回復: P2-E-3.3・P2-E-3.5。異常: P2-E-3.4。境界: P2-E-3.3・P2-E-3.5。入力と期待の値は scenarios の SP-LOOMP2RUN-008 の項。 |
@@ -169,6 +176,7 @@ todo の検査は、goal の基準の種類が要る段（段の data の外さ�
 | SP-LOOMP2RUN-020 | 純関数の単体（U）・driver の CLI の通し（W） | 正常: P2-E-12.2。回復: 当てない。異常: P2-E-12.1。境界: P2-E-12.2。入力と期待の値は scenarios の SP-LOOMP2RUN-020 の項。 |
 | SP-LOOMP2RUN-021 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-E-13.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-021 の項。 |
 | SP-LOOMP2RUN-022 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-M-1.1・P2-M-1.2。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2RUN-022 の項。 |
+| SP-LOOMP2RUN-023 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-E-14.1。境界: P2-E-14.2。入力と期待の値は scenarios の SP-LOOMP2RUN-023 の項。 |
 
 ## トレーサビリティ表
 
@@ -178,6 +186,7 @@ todo の検査は、goal の基準の種類が要る段（段の data の外さ�
 |---|---|---|---|
 | PR-LOOMP2-001 | SP-LOOMP2RUN-001 | [検証方法](#検証方法) の SP-LOOMP2RUN-001 行 | 未着手 |
 | PR-LOOMP2-006 | SP-LOOMP2RUN-001 | [検証方法](#検証方法) の SP-LOOMP2RUN-001 行 | 未着手 |
+| PR-LOOMP2-016 | SP-LOOMP2RUN-001 | [検証方法](#検証方法) の SP-LOOMP2RUN-001 行 | 未着手 |
 | PR-LOOMP2-001 | SP-LOOMP2RUN-002 | [検証方法](#検証方法) の SP-LOOMP2RUN-002 行 | 未着手 |
 | PR-LOOMP2-001 | SP-LOOMP2RUN-003 | [検証方法](#検証方法) の SP-LOOMP2RUN-003 行 | 未着手 |
 | PR-LOOMP2-001 | SP-LOOMP2RUN-004 | [検証方法](#検証方法) の SP-LOOMP2RUN-004 行 | 未着手 |
@@ -203,6 +212,8 @@ todo の検査は、goal の基準の種類が要る段（段の data の外さ�
 | PR-LOOMP2-006 | SP-LOOMP2RUN-020 | [検証方法](#検証方法) の SP-LOOMP2RUN-020 行 | 未着手 |
 | PR-LOOMP2-006 | SP-LOOMP2RUN-021 | [検証方法](#検証方法) の SP-LOOMP2RUN-021 行 | 未着手 |
 | PR-LOOMP2-020 | SP-LOOMP2RUN-022 | [検証方法](#検証方法) の SP-LOOMP2RUN-022 行 | 未着手 |
+| PR-LOOMP2-009 | SP-LOOMP2RUN-023 | [検証方法](#検証方法) の SP-LOOMP2RUN-023 行 | 未着手 |
+| PR-LOOMP2-010 | SP-LOOMP2RUN-023 | [検証方法](#検証方法) の SP-LOOMP2RUN-023 行 | 未着手 |
 
 ## ID の扱い
 

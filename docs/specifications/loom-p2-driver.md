@@ -30,8 +30,7 @@
 | 用語 | 意味 |
 |---|---|
 | 呼び出しの項 | `LOOM_RUN.calls` の 1 項。呼び出しの id・段・入り・周・手・部分・`check`・照らすものの指紋（`sig`）を持つ |
-| 鍵 | 呼び出しの項の段・入り・周・手の 4 つの組 |
-| 手の返し | driver が手の最初の部分を返してから、その手の返した部分が全て終わるまで。呼び直し（SP-LOOMP2DRIVER-005）で同じ鍵の新しい返しが始まる |
+| 鍵 | 呼び出しの項の段・入り・周・手の 4 つの組。1 つの run で、driver は 1 つの鍵の手を 1 回だけ返す（呼び直しは周を進める: SP-LOOMP2DRIVER-005） |
 | 記録を書く部分 | `machine` と `record` |
 | 子を動かす部分 | `design`・`llm`・`repro`・`generate` |
 | 照らすもの | 手 2・4 が照らす生成物。指紋は SP-LOOMP2DRIVER-022 |
@@ -55,12 +54,12 @@ driver は、記録を書く部分は、`call` が今の呼び出しの id の�
 driver は、子の status の `loom_call` か記録の `call` が今の呼び出しでない（前の呼び出しや前の run の呼び出しの）とき、その部分をまだ流していないとみなし、同じ呼び出しを返さなければならない。生成物の版から終わったと推し量ってはならない。
 
 #### SP-LOOMP2DRIVER-005 呼び直し
-driver は、手 2・4 の手の返しで返した部分が全て終わった時（機械の指摘で手を早く終えた時を含む）、その返しの呼び出しの項の `sig` のどれかが今の照らすものの指紋と違えば、その手の最初の部分から新しい id で返し直さなければならない。周を進めてはならない。比べるのは最後の手の返しの項だけとし、前の返しの項の `sig` を比べてはならない。
+driver は、手 2・4 の鍵で返した部分が全て終わった時（機械の指摘で手を早く終えた時を含む）、その鍵の呼び出しの項の `sig` のどれかが今の照らすものの指紋と違えば、呼び直さなければならない。呼び直しは周を 1 つ使う。周 1 では、周の後の決め方（SP-LOOMP2DRIVER-030〜036）を通さずに周 2 の手 1 を返さなければならない。周 2 では、`round_limit` の終わる返しにしなければならない（`findings` と `disclosures` は SP-LOOMP2DRIVER-043・044 のとおり）。同じ鍵の手を返し直してはならず、周 3 の呼び出しを返してはならない。呼び直した周の記録と、周の後の黒板の整合（`boardProblems`）との関係は未確定とする（TBD-SLOOMP2DRIVER-002）。
 
 ### 止まり方
 
 #### SP-LOOMP2DRIVER-006 答えて続く問い
-子を動かす部分の子が、今の呼び出しの id で `needs_input` で止まったら、driver は `end` を書かずに答えて続く問いを返さなければならない。返り値の `halted_skill` は子のスキル、`questions` は子の status の問いとする。利用者が子の `answer`・`dismiss` で答えた後の `step` は、同じ id の呼び出しを返さなければならない。そのとき返すコマンドは未確定とする（TBD-SLOOMP2DRIVER-001）。
+子を動かす部分の子が、今の呼び出しの id で `needs_input` で止まったら、driver は `end` を書かずに答えて続く問いを返さなければならない。返り値の `halted_skill` は子のスキル、`questions` は子の status の問いとする。利用者が子の `answer`・`dismiss` で答えた後の `step` は、同じ id で子の `next` の呼び出しを返さなければならない（SP-LOOMP2DRIVER-014）。
 
 #### SP-LOOMP2DRIVER-007 終わる返しは `end` を書く
 driver は、終わる返しのたびに `end` を 1 回だけ書き、返り値の `kind`・`reason` を `end` と等しくしなければならない。
@@ -83,11 +82,11 @@ driver は、LLM の部分の呼び出しごとに、SP-LOOMP2DRIVER-012・013 �
 | `contract:<種類>` | 黒板の契約のファイルそのもの |
 
 #### SP-LOOMP2DRIVER-011 記録の path の照合
-driver は、LLM の指摘の記録の各指摘の `path` が、その指摘の層に今の手の返しで渡した表記の集合に入るかを照らし、入らなければ `bad_record` で終わる返しにしなければならない。全ての層に当て、例外を置いてはならない。機械の指摘の記録には当ててはならない。引用は照らしてはならない（書き手が照らす: [SP-LOOMP2CHILD-002](loom-p2-children.md)）。
+driver は、LLM の指摘の記録の各指摘の `path` が、その指摘の層にその鍵の LLM の部分へ渡した表記の集合に入るかを照らし、入らなければ `bad_record` で終わる返しにしなければならない。全ての層に当て、例外を置いてはならない。機械の指摘の記録には当ててはならない。引用は照らしてはならない（書き手が照らす: [SP-LOOMP2CHILD-002](loom-p2-children.md)）。
 
 ### 手の表
 
-記号: `S` は `--state <stateDir>`、`C` は `--loom-call <id>`、`G` は `--stage <段>`、`T` は SP-LOOMP2DRIVER-010 の対象。「始め」は子の台帳の在る無しで決まる（SP-LOOMP2DRIVER-014）。始めの後は、子の `next` を子が止まるまで子の手順のとおりに回す。
+記号: `S` は `--state <stateDir>`、`C` は `--loom-call <id>`、`G` は `--stage <段>`、`T` は SP-LOOMP2DRIVER-010 の対象、`K` は段の data の LLM の指摘の種類（[SP-LOOMP2RUN-001](loom-p2-run.md)）の種類ごとの `--claim-kind <種類>`。「始め」は子の台帳の在る無しで決まる（SP-LOOMP2DRIVER-014）。始めの後は、子の `next` を子が止まるまで子の手順のとおりに回す。
 
 #### SP-LOOMP2DRIVER-012 `test` の段の部分
 `test` の段では、driver は次の部分をこの順に返さなければならない。
@@ -96,12 +95,12 @@ driver は、LLM の指摘の記録の各指摘の `path` が、その指摘の�
 |---|---|---|---|
 | 1 | `design` | `test init S --repo <repo> --spec <仕様> G C` か `test restart S --step plan G C` | — |
 | 2 | `machine`（`cases`） | `test check S G C` | — |
-| 2 | `llm` | `audit init` か `audit reframe`、`S --phase test-h2 G C T` | `test=contract:TEST_DESIGN`、`spec=<仕様>`、`goal=contract:GOAL` |
+| 2 | `llm` | `audit init` か `audit reframe`、`S --phase test-h2 G C T K` | `test=contract:TEST_DESIGN`、`spec=<仕様>`、`goal=contract:GOAL` |
 | 2 | `record` | `audit record S --phase test-h2 G C` | — |
 | 3 | `generate` | `test restart S --step write C` | — |
 | 4 | `machine`（`before`） | `verify init S --repo <repo> --mode before <LOOM_RUN の check・test・measure> G C` か `verify before S G C` | — |
 | 4 | `machine`（`ids`） | `test check S G C` | — |
-| 4 | `llm` | `audit init` か `audit reframe`、`S --phase test-h4 G C T` | `test=<TEST_DESIGN の全ての path>`、`test=contract:TEST_DESIGN`、`spec=<仕様>`、`goal=contract:GOAL` |
+| 4 | `llm` | `audit init` か `audit reframe`、`S --phase test-h4 G C T K` | `test=<TEST_DESIGN の全ての path>`、`test=contract:TEST_DESIGN`、`spec=<仕様>`、`goal=contract:GOAL` |
 | 4 | `record` | `audit record S --phase test-h4 G C` | — |
 
 #### SP-LOOMP2DRIVER-013 `impl` の段の部分
@@ -111,16 +110,16 @@ driver は、LLM の指摘の記録の各指摘の `path` が、その指摘の�
 |---|---|---|---|
 | 1 | `design` | `design init S --repo <repo> --spec <仕様> G C` か `design restart S G C` | — |
 | 2 | `machine`（`units`） | `design check S G C` | — |
-| 2 | `llm` | `audit init` か `audit reframe`、`S --phase impl-h2 G C T` | `design=attached:DESIGN:<files の各名前>`、`spec=<仕様>`、`test=contract:TEST_DESIGN`、`goal=contract:GOAL` |
+| 2 | `llm` | `audit init` か `audit reframe`、`S --phase impl-h2 G C T K` | `design=attached:DESIGN:<files の各名前>`、`spec=<仕様>`、`test=contract:TEST_DESIGN`、`goal=contract:GOAL` |
 | 2 | `record` | `audit record S --phase impl-h2 G C` | — |
 | 3 | `generate` | `implement init S --repo <repo> C` か `implement restart S C` | — |
 | 4 | `machine`（`full`） | `verify full S G C` | — |
-| 4 | `llm` | `audit init` か `audit reframe`、`S --phase impl-h4 G C T` | `impl=<IMPLEMENT_STATUS の全ての path>`、`spec=<仕様>`、`test=<TEST_DESIGN の全ての path>`、`design=attached:DESIGN:<files の各名前>`、`goal=contract:GOAL` |
+| 4 | `llm` | `audit init` か `audit reframe`、`S --phase impl-h4 G C T K` | `impl=<IMPLEMENT_STATUS の全ての path>`、`spec=<仕様>`、`test=<TEST_DESIGN の全ての path>`、`design=attached:DESIGN:<files の各名前>`、`goal=contract:GOAL` |
 | 4 | `repro` | `verify repro S --phase impl-h4 C`（返す条件は SP-LOOMP2DRIVER-017） | — |
 | 4 | `record` | `audit record S --phase impl-h4 G C` | — |
 
 #### SP-LOOMP2DRIVER-014 子の台帳で始めを選ぶ
-driver は、子の台帳の在る無しで始めのコマンドを選ばなければならない。test・design・implement は台帳が無ければ `init`、あれば `restart`。verify は台帳が無ければ `init`、あれば手の表のコマンド（`before`・`full`・`repro`）。audit は（phase によらず 1 つの）台帳が無ければ `init`、あれば `reframe`。前の run から残る台帳も「在る」とする。
+driver は、子の台帳の在る無しで始めのコマンドを選ばなければならない。test・design・implement は台帳が無ければ `init`、あれば `restart`。verify は台帳が無ければ `init`、あれば手の表のコマンド（`before`・`full`・`repro`）。audit は（phase によらず 1 つの）台帳が無ければ `init`、あれば `reframe`。前の run から残る台帳も「在る」とする。ただし、子の status の `loom_call` が今の呼び出しの id で、status が complete でも止まりでもない（子がその呼び出しを始め、答えで止まりが外れた後か、止まる前の途中）なら、始めのコマンドを返さず、同じ id で子の `next`（`<子> next S`）を返さなければならない。
 
 #### SP-LOOMP2DRIVER-015 機械の部分は全て流す
 driver は、手の機械の部分を、前の機械の部分に指摘があっても全て返さなければならない。
@@ -129,10 +128,10 @@ driver は、手の機械の部分を、前の機械の部分に指摘があっ�
 driver は、手の機械の部分の記録に指摘が 1 つでもあれば、その手の LLM・再現・記録の部分を返さずに手を終えなければならない。
 
 #### SP-LOOMP2DRIVER-017 再現を返す条件
-driver は、`impl` の手 4 の LLM の部分が終わった後、その手の鍵の受理の判定の `needsRepro` が空でなく、かつ最後の手の返しで再現の部分をまだ返していないとき、再現の部分を返さなければならない。受理の判定に使う再現の結果は [SP-LOOMP2CHILD-025](loom-p2-children.md) で選ぶ。
+driver は、`impl` の手 4 の LLM の部分が終わった後、その手の鍵の受理の判定の `needsRepro` が空でなく、かつその鍵で再現の部分をまだ返していないとき、再現の部分を返さなければならない。受理の判定に使う再現の結果は [SP-LOOMP2CHILD-025](loom-p2-children.md) で選ぶ。
 
-#### SP-LOOMP2DRIVER-018 再現は手の返しに 1 回
-driver は、1 つの手の返しで再現の部分を 1 回だけ返さなければならない。その再現が終わった後に残る `needsRepro` の指摘は、記録に入れず開示しなければならない（SP-LOOMP2DRIVER-043 の 2）。呼び直しで始まった新しい手の返しでは、再現をもう 1 回返してよい。新しい上限を足してはならない。
+#### SP-LOOMP2DRIVER-018 再現は周に 1 回
+driver は、1 つの鍵（1 つの周の `impl` の手 4）で再現の部分を 1 回だけ返さなければならない。その再現が終わった後に残る `needsRepro` の指摘は、記録に入れず開示しなければならない（SP-LOOMP2DRIVER-043 の 2）。周 2 の手 4 では再現をもう 1 回返す。新しい上限を足してはならない。
 
 #### SP-LOOMP2DRIVER-019 再現は `impl` の手 4 だけ
 driver は、`impl` の手 4 のほかで再現の部分を返してはならない。
@@ -169,10 +168,10 @@ driver は、手 1 を返す前に黒板の導出の整合（`boardProblems`）�
 driver は、子の status が今の呼び出しの id で止まっていたら、`needs_input` は答えて続く問い、`limit` は `child_limit`、`blocked` は `child_blocked` の終わる返しにしなければならない。止まりの `loom_call` が今の id でなければ止まりとして扱わず、同じ呼び出しを返さなければならない。
 
 #### SP-LOOMP2DRIVER-025 子の失敗の知らせ
-呼ぶ側は、子の CLI が終了コード 0 以外で終わったら `step --failed <呼び出しの id>` で知らせる。driver は、`end` が無く渡した id が `LOOM_RUN.calls` の最後の項でなければ拒まなければならない。最後の項なら、子の status にその id の止まりがあれば SP-LOOMP2DRIVER-024 と同じに扱い、無ければ `child_failed` の終わる返しにしなければならない。
+呼ぶ側は、子の CLI が終了コード 0 以外で終わったら `step --failed <呼び出しの id>` で知らせる。driver は、`end` が無く渡した id が `LOOM_RUN.calls` の最後の項でなければ拒まなければならない。最後の項なら、その部分が SP-LOOMP2DRIVER-003 で終わっていれば `--failed` の無い `step` と同じに扱い、終わっていなければ、子の status にその id の止まりがあれば SP-LOOMP2DRIVER-024 と同じに扱い、無ければ `child_failed` の終わる返しにしなければならない。
 
 #### SP-LOOMP2DRIVER-026 手が終わった時の照らす順
-driver は、手 2・4 の手の返しで返した部分が全て終わった時、次の順に照らし、最初に当たったもので決めなければならない。
+driver は、手 2・4 の鍵で返した部分が全て終わった時（機械の指摘で手を早く終えた時を含む）、次の順に照らし、最初に当たったもので決めなければならない。
 
 1. 呼び直し（SP-LOOMP2DRIVER-005）
 2. 記録の path（SP-LOOMP2DRIVER-011）
@@ -222,7 +221,7 @@ driver は、周の数を黒板の記録から導き（`stageRounds`）、数を
 | `kind` | `reason` | 使うとき |
 |---|---|---|
 | `goal` | `goal_layer` | SP-LOOMP2DRIVER-030 |
-| `limit` | `round_limit` | SP-LOOMP2DRIVER-036 |
+| `limit` | `round_limit` | SP-LOOMP2DRIVER-036、周 2 の呼び直し（SP-LOOMP2DRIVER-005） |
 | `limit` | `upstream` | SP-LOOMP2DRIVER-032（P3 までの暫定） |
 | `limit` | `no_stage` | 部分を持たない段（`parts` が null）の項目に来た |
 | `limit` | `unplaceable` | SP-LOOMP2DRIVER-031 |
@@ -239,13 +238,13 @@ driver は、周の数を黒板の記録から導き（`stageRounds`）、数を
 driver は、段の入りの周 1 の手 1 を返す前に、その段の部分の `check` の列と LLM の部分に渡す枠の文と観点の指紋を `frames` の `<段>#<入り>` に書かなければならない。同じ（段・入り）の後の周で作った枠が書いた枠と違えば、`frames` を変えずに `frame_changed` の終わる返しにしなければならない。
 
 #### SP-LOOMP2DRIVER-040 goal の契約の版
-driver は、`step` のたびに goal の契約の `version` を `LOOM_RUN.goal_version` と比べ、違えば `goal_changed` の終わる返しにしなければならない。goal の status だけの変化では止めてはならない。
+driver は、`step` のたびに goal の契約の `version` を `LOOM_RUN.goal_version` と比べ（比べる時は SP-LOOMP2DRIVER-048）、違えば `goal_changed` の終わる返しにしなければならない。goal の status だけの変化では止めてはならない。
 
 #### SP-LOOMP2DRIVER-041 goal を照らし直さない
 driver は、run の中で goal の照合を呼んではならず、goal の子の呼び出しを返してはならない。goal の status の照合済みの版が消えても止めてはならない。
 
 #### SP-LOOMP2DRIVER-042 照らす先の仕様の変化
-driver は、`step` のたびに `LOOM_RUN.refs` の各ファイルの今の中身の指紋を `hash` と比べ、違えば `ref_changed` の終わる返しにしなければならない。同じ中身で書き直されただけでは止めてはならない。
+driver は、`step` のたびに `LOOM_RUN.refs` の各ファイルの今の中身の指紋を `hash` と比べ（比べる時は SP-LOOMP2DRIVER-048）、違えば `ref_changed` の終わる返しにしなければならない。同じ中身で書き直されただけでは止めてはならない。
 
 #### SP-LOOMP2DRIVER-043 開示
 driver は、`step` の全ての `stop` の返り値の `disclosures` を、毎回黒板から導き、次の 4 つをこの順に並べなければならない。
@@ -269,6 +268,17 @@ driver は、反復の上限を同じ段の 2 周（SP-LOOMP2DRIVER-036）だけ
 #### SP-LOOMP2DRIVER-047 `rework` を呼ばない
 driver は、子の `rework` を返してはならない。
 
+### `step` の照らす順
+
+#### SP-LOOMP2DRIVER-048 `step` の照らす順
+driver は、`step` のたびに次の順に照らし、最初に当たったもので決めなければならない。`end` がある黒板では、goal・`refs` が変わっていても、`--failed` を受けても、`end` と返り値を変えてはならない。
+
+1. `LOOM_RUN.end` がある（SP-LOOMP2DRIVER-045）
+2. goal の契約の版（SP-LOOMP2DRIVER-040）
+3. `refs` の中身の指紋（SP-LOOMP2DRIVER-042）
+4. `--failed` の知らせ（SP-LOOMP2DRIVER-025）
+5. 今の呼び出しの部分の終わりと止まり（SP-LOOMP2DRIVER-003・024）から次に返すもの
+
 ## 検証方法
 
 検証の置き場の記号は [P2 の詳細設計](../design/loom-p2-stage-driver.md) の「テストの構造」に従う。ケースの正本は `traceability.config.json` の `scenarios` の各 SP の項で、ここには写さない。方法の正本は次の表の各 SP の 1 行とし、トレーサビリティ表はその行を参照する。
@@ -279,7 +289,7 @@ driver は、子の `rework` を返してはならない。
 | SP-LOOMP2DRIVER-002 | driver の CLI の通し（W） | 正常: P2-R1-2.1。回復: P2-R1-2.3。異常: 当てない。境界: P2-R1-2.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-002 の項。 |
 | SP-LOOMP2DRIVER-003 | driver の CLI の通し（W） | 正常: P2-R1-4.1・P2-R1-4.3。回復: 当てない。異常: 当てない。境界: P2-R1-4.2・P2-R1-4.4・P2-R1-4.5。入力と期待の値は scenarios の SP-LOOMP2DRIVER-003 の項。 |
 | SP-LOOMP2DRIVER-004 | driver の CLI の通し（W） | 正常: 当てない。回復: P2-R1-5.1・P2-R1-5.2・P2-R1-5.3。異常: 当てない。境界: P2-R1-5.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-004 の項。 |
-| SP-LOOMP2DRIVER-005 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-R1-6.1・P2-R1-6.2・P2-R1-6.3・P2-R1-6.4。回復: P2-R1-6.7。異常: 当てない。境界: P2-R1-6.5・P2-R1-6.6・P2-R1-6.8・P2-R1-6.9・P2-R1-6.10・P2-R1-6.11。入力と期待の値は scenarios の SP-LOOMP2DRIVER-005 の項。 |
+| SP-LOOMP2DRIVER-005 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-R1-6.1・P2-R1-6.2・P2-R1-6.3・P2-R1-6.4。回復: P2-R1-6.7。異常: 当てない。境界: P2-R1-6.5・P2-R1-6.6・P2-R1-6.8・P2-R1-6.9・P2-R1-6.10・P2-R1-6.11・P2-R1-6.12。入力と期待の値は scenarios の SP-LOOMP2DRIVER-005 の項。 |
 | SP-LOOMP2DRIVER-006 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-R2-1.1。回復: P2-R2-1.2・P2-R2-1.3・P2-I-5b。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-006 の項。 |
 | SP-LOOMP2DRIVER-007 | driver の CLI の通し（W） | 正常: P2-R2-2.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-007 の項。 |
 | SP-LOOMP2DRIVER-008 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-R2-3.1・P2-I-1。回復: 当てない。異常: 当てない。境界: P2-R2-3.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-008 の項。 |
@@ -288,7 +298,7 @@ driver は、子の `rework` を返してはならない。
 | SP-LOOMP2DRIVER-011 | driver の CLI の通し（W） | 正常: P2-R3-3.1。回復: 当てない。異常: P2-R3-3.2・P2-R3-3.3・P2-R3-3.4。境界: P2-R3-3.5・P2-R3-3.6。入力と期待の値は scenarios の SP-LOOMP2DRIVER-011 の項。 |
 | SP-LOOMP2DRIVER-012 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-H-1.1・P2-H-1.2・P2-H-1.3・P2-H-1.4。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-012 の項。 |
 | SP-LOOMP2DRIVER-013 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-H-2.1・P2-H-2.2。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-013 の項。 |
-| SP-LOOMP2DRIVER-014 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-H-3.1・P2-H-3.2・P2-H-3.3・P2-H-3.4・P2-H-3.5・P2-H-3.6。回復: P2-H-3.7。異常: 当てない。境界: P2-H-3.4・P2-H-3.7。入力と期待の値は scenarios の SP-LOOMP2DRIVER-014 の項。 |
+| SP-LOOMP2DRIVER-014 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-H-3.1・P2-H-3.2・P2-H-3.3・P2-H-3.4・P2-H-3.5・P2-H-3.6。回復: P2-H-3.7・P2-H-3.8・P2-H-3.9。異常: 当てない。境界: P2-H-3.4・P2-H-3.7・P2-H-3.8。入力と期待の値は scenarios の SP-LOOMP2DRIVER-014 の項。 |
 | SP-LOOMP2DRIVER-015 | driver の CLI の通し（W） | 正常: P2-H-4.1。回復: 当てない。異常: 当てない。境界: P2-H-4.2・P2-H-4.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-015 の項。 |
 | SP-LOOMP2DRIVER-016 | driver の CLI の通し（W） | 正常: P2-H-5.1・P2-H-5.2。回復: 当てない。異常: 当てない。境界: P2-H-5.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-016 の項。 |
 | SP-LOOMP2DRIVER-017 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-H-6.1。回復: P2-H-6.6。異常: 当てない。境界: P2-H-6.2・P2-H-6.3・P2-H-6.4・P2-H-6.5。入力と期待の値は scenarios の SP-LOOMP2DRIVER-017 の項。 |
@@ -299,7 +309,7 @@ driver は、子の `rework` を返してはならない。
 | SP-LOOMP2DRIVER-022 | driver の CLI の通し（W）・一致の性質（A） | 正常: P2-V-2.1・P2-V-2.2・P2-V-2.3・P2-V-2.4・P2-V-2.5。回復: 当てない。異常: 当てない。境界: P2-V-2.4。入力と期待の値は scenarios の SP-LOOMP2DRIVER-022 の項。 |
 | SP-LOOMP2DRIVER-023 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-V-3.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-023 の項。 |
 | SP-LOOMP2DRIVER-024 | driver の CLI の通し（W） | 正常: P2-V-4.1。回復: P2-F-19.2。異常: P2-V-4.2・P2-V-4.3・P2-F-19.1。境界: P2-V-4.4。入力と期待の値は scenarios の SP-LOOMP2DRIVER-024 の項。 |
-| SP-LOOMP2DRIVER-025 | driver の CLI の通し（W）・本物の流れ（I） | 正常: 当てない。回復: P2-V-5.2。異常: P2-V-5.1・P2-V-5.3・P2-V-5.5・P2-I-5a。境界: P2-V-5.4。入力と期待の値は scenarios の SP-LOOMP2DRIVER-025 の項。 |
+| SP-LOOMP2DRIVER-025 | driver の CLI の通し（W）・本物の流れ（I） | 正常: 当てない。回復: P2-V-5.2・P2-V-5.6。異常: P2-V-5.1・P2-V-5.3・P2-V-5.5・P2-I-5a。境界: P2-V-5.4・P2-V-5.6。入力と期待の値は scenarios の SP-LOOMP2DRIVER-025 の項。 |
 | SP-LOOMP2DRIVER-026 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-V-6.3。境界: P2-V-6.1・P2-V-6.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-026 の項。 |
 | SP-LOOMP2DRIVER-027 | driver の CLI の通し（W） | 正常: 当てない。回復: P2-V-7.1・P2-V-7.2。異常: 当てない。境界: P2-V-7.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-027 の項。 |
 | SP-LOOMP2DRIVER-028 | driver の CLI の通し（W） | 正常: P2-V-8.1。回復: 当てない。異常: 当てない。境界: P2-V-8.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-028 の項。 |
@@ -310,18 +320,19 @@ driver は、子の `rework` を返してはならない。
 | SP-LOOMP2DRIVER-033 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-V-13.1・P2-V-13.2・P2-I-2b。回復: 当てない。異常: 当てない。境界: P2-V-13.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-033 の項。 |
 | SP-LOOMP2DRIVER-034 | driver の CLI の通し（W） | 正常: P2-V-14.1。回復: 当てない。異常: 当てない。境界: P2-V-14.1。入力と期待の値は scenarios の SP-LOOMP2DRIVER-034 の項。 |
 | SP-LOOMP2DRIVER-035 | driver の CLI の通し（W） | 正常: P2-V-15.1。回復: 当てない。異常: 当てない。境界: P2-V-15.1・P2-V-15.2・P2-H-10.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-035 の項。 |
-| SP-LOOMP2DRIVER-036 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-I-2a・P2-I-2c。回復: 当てない。異常: 当てない。境界: P2-V-16.1・P2-V-16.2・P2-M-2.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-036 の項。 |
+| SP-LOOMP2DRIVER-036 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-I-2a・P2-I-2c。回復: 当てない。異常: 当てない。境界: P2-V-16.1・P2-V-16.2・P2-R1-6.12・P2-M-2.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-036 の項。 |
 | SP-LOOMP2DRIVER-037 | driver の CLI の通し（W） | 正常: P2-V-17.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-037 の項。 |
 | SP-LOOMP2DRIVER-038 | driver の CLI の通し（W） | 正常: P2-V-18.1。回復: 当てない。異常: P2-V-18.2。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-038 の項。 |
 | SP-LOOMP2DRIVER-039 | driver の CLI の通し（W） | 正常: P2-V-19.1。回復: 当てない。異常: P2-V-19.2。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-039 の項。 |
 | SP-LOOMP2DRIVER-040 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-V-20.1。境界: P2-V-20.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-040 の項。 |
 | SP-LOOMP2DRIVER-041 | driver の CLI の通し（W） | 正常: P2-V-21.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-041 の項。 |
 | SP-LOOMP2DRIVER-042 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-V-22.1。境界: P2-V-22.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-042 の項。 |
-| SP-LOOMP2DRIVER-043 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-V-23.1・P2-V-23.2・P2-V-23.4。回復: 当てない。異常: 当てない。境界: P2-V-23.3・P2-H-8.1。入力と期待の値は scenarios の SP-LOOMP2DRIVER-043 の項。 |
+| SP-LOOMP2DRIVER-043 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-V-23.1・P2-V-23.2・P2-V-23.4。回復: 当てない。異常: 当てない。境界: P2-V-23.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-043 の項。 |
 | SP-LOOMP2DRIVER-044 | driver の CLI の通し（W） | 正常: P2-V-24.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-044 の項。 |
 | SP-LOOMP2DRIVER-045 | driver の CLI の通し（W） | 正常: P2-V-25.1。回復: P2-V-25.3。異常: 当てない。境界: P2-V-25.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-045 の項。 |
 | SP-LOOMP2DRIVER-046 | driver の CLI の通し（W）・本物の流れ（I） | 正常: 当てない。回復: 当てない。異常: P2-M-3.1。境界: P2-M-3.2・P2-M-2.2。入力と期待の値は scenarios の SP-LOOMP2DRIVER-046 の項。 |
 | SP-LOOMP2DRIVER-047 | driver の CLI の通し（W）・本物の流れ（I） | 正常: P2-C-14.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2DRIVER-047 の項。 |
+| SP-LOOMP2DRIVER-048 | driver の CLI の通し（W） | 正常: 当てない。回復: 当てない。異常: P2-V-26.3。境界: P2-V-26.1・P2-V-26.2・P2-V-26.3。入力と期待の値は scenarios の SP-LOOMP2DRIVER-048 の項。 |
 
 ## トレーサビリティ表
 
@@ -387,6 +398,9 @@ driver は、子の `rework` を返してはならない。
 | PR-LOOMP2-019 | SP-LOOMP2DRIVER-045 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-045 行 | 未着手 |
 | PR-LOOMP2-005 | SP-LOOMP2DRIVER-046 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-046 行 | 未着手 |
 | PR-LOOMP2-005 | SP-LOOMP2DRIVER-047 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-047 行 | 未着手 |
+| PR-LOOMP2-019 | SP-LOOMP2DRIVER-048 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-048 行 | 未着手 |
+| PR-LOOMP2-012 | SP-LOOMP2DRIVER-048 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-048 行 | 未着手 |
+| PR-LOOMP2-013 | SP-LOOMP2DRIVER-048 | [検証方法](#検証方法) の SP-LOOMP2DRIVER-048 行 | 未着手 |
 
 ## 未確定事項
 

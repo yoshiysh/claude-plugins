@@ -31,7 +31,7 @@ run() {
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }
 
-ALL="RoundsAtMost2 RoundLimitStops NoGenerateAfterOwnFindings StopsHaveEnd EndStable IdsUnique DoneOnlyRan FailedOnlyCurrent ChildInputMatches ReproOnce PassBounded NoUnprovenInRecord UnprovenDisclosed NoStaleConclusion FrameFixed MachineFirst AllMachinesRun"
+ALL="RoundsAtMost2 RoundLimitStops NoGenerateAfterOwnFindings StopsHaveEnd EndStable IdsUnique DoneOnlyRan FailedOnlyCurrent ChildInputMatches RunGoalSame FailedOnlyUndone ReproOnce OneReturnPerKey PassBounded NoUnprovenInRecord UnprovenDisclosed NoStaleConclusion FrameFixed MachineFirst AllMachinesRun"
 for scope in flow stops runs recall; do
   run "normal-$scope" none "$scope" $ALL
   if grep -q 'No error has been found' "$work/normal-$scope.log"; then ok "normal $scope"; else ng "normal $scope" "normal-$scope"; fi
@@ -43,8 +43,9 @@ for pair in \
   flow:W_GoalLayer flow:W_Unplaceable flow:W_BadRecord flow:W_Repro flow:W_ReproLeftDisclosed flow:W_MachineEnd \
   stops:W_NeedsInput stops:W_AnsweredComplete stops:W_AfterEnd stops:W_ChildFailed stops:W_ChildLimit \
   stops:W_ChildBlocked stops:W_GoalChanged stops:W_RefChanged \
-  runs:W_StaleStatus runs:W_Run2Call runs:W_InputRejected \
-  recall:W_Recall recall:W_RecallMid recall:W_FrameChanged; do
+  stops:W_FailedAfterDone \
+  runs:W_StaleStatus runs:W_Run2Call runs:W_InputRejected runs:W_GoalRejected \
+  recall:W_Recall recall:W_RecallMid recall:W_FrameChanged recall:W_RecallLimit; do
   scope=${pair%%:*}; w=${pair#*:}
   run "witness-$w" none "$scope" "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w ($scope)"; else ng "witness ${w}（届かない）" "witness-$w"; fi
@@ -55,9 +56,10 @@ for triple in \
   round3:RoundsAtMost2:flow noroundlimit:RoundLimitStops:flow generateanyway:NoGenerateAfterOwnFindings:flow \
   inputwritesend:StopsHaveEnd:stops returnnoend:StopsHaveEnd:flow stepafterend:EndStable:stops \
   resetids:IdsUnique:runs resetids:DoneOnlyRan:runs staleok:DoneOnlyRan:flow \
-  failedanyid:FailedOnlyCurrent:stops acceptinput:ChildInputMatches:runs \
+  failedanyid:FailedOnlyCurrent:stops failedafterdone:FailedOnlyUndone:stops \
+  acceptinput:ChildInputMatches:runs acceptgoal:RunGoalSame:runs \
   reproagain:ReproOnce:flow reprountil:PassBounded:flow recordleftover:NoUnprovenInRecord:flow nodisclose:UnprovenDisclosed:flow \
-  lastsigonly:NoStaleConclusion:recall replaceframe:FrameFixed:recall \
+  lastsigonly:NoStaleConclusion:recall replaceframe:FrameFixed:recall recallsameround:OneReturnPerKey:recall \
   llmafterfail:MachineFirst:flow stopfirstmachine:AllMachinesRun:flow; do
   mut=${triple%%:*}; rest=${triple#*:}; inv=${rest%%:*}; scope=${rest#*:}
   run "mutant-$mut-$inv" "$mut" "$scope" "$inv"

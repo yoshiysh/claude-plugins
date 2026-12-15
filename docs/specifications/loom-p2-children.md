@@ -30,7 +30,7 @@
 
 | 用語 | 意味 |
 |---|---|
-| 段の流れの引数 | 子の CLI に足す `--stage`・`--loom-call`・`--layer-target`・`--spec` |
+| 段の流れの引数 | 子の CLI に足す `--stage`・`--loom-call`・`--layer-target`・`--claim-kind`・`--spec` |
 | 段の流れの台帳 | `--spec` を受けた `init` で作った子の台帳 |
 | ファイルの項 | `TEST_DESIGN.files` の 1 項 |
 | 確かめた指摘 | audit が引用を照らして受け付けた指摘（status の確定の指摘） |
@@ -94,22 +94,22 @@ verify は、`impl_key` を、`TEST_DESIGN` だけなら null、`TEST_DESIGN` �
 `pinSets`・`reproSets` は、`TEST_DESIGN` を受けたら、`role: 'pin'`・`role: 'repro'` のファイルの path を、単位の `pins`・`repros` と重ねずに文字列の既定の順で和に入れなければならない。`role: 'case'` のファイルを入れてはならない。null の引数は空とする。test の `check cases` と verify の `before`・`full` は、同じ集合で固定と再現のファイルを決めなければならない。
 
 #### SP-LOOMP2CHILD-015 `restart`
-test・design・implement の `restart` は、子の止まりを外し、開いたままの呼び出しを結果を取り込まずに閉じ（`dropCall`）、`--loom-call` を status に書き、黒板の契約から同期し直さなければならない。台帳が無ければ、何も書かずに終了コード 2 で終わらなければならない。test の `--step plan` はテストの設計の役を、`--step write` はテストの執筆の役を次に返さなければならない。答えた後に `restart` が答えを保つかは未確定とする（TBD-SLOOMP2DRIVER-001）。
+test・design・implement の `restart` は、子の止まりを外し、開いたままの呼び出しを結果を取り込まずに閉じ（`dropCall`）、`--loom-call` を status に書き、黒板の契約から同期し直さなければならない。台帳が無ければ、何も書かずに終了コード 2 で終わらなければならない。test の `--step plan` はテストの設計の役を、`--step write` はテストの執筆の役を次に返さなければならない。答えた後の続きは `restart` でなく子の `next` で回る（[SP-LOOMP2DRIVER-014](loom-p2-driver.md)）。
 
 #### SP-LOOMP2CHILD-016 `--stage` で開いている指摘を渡す
 test・design の `init`・`restart` は、`--stage` を受けたら、その段の開いている指摘（`openFindings(todo, records, 段)`）を設計の役へ渡さなければならない。周 1 の `init` でも渡す。後の周で置き換わった指摘と別の段の指摘を渡してはならない。写したファイルを作ってはならない。`--stage` を受けて `--loom-call` を受けなければ、何も書かずに終了コード 2 で終わる。
 
 #### SP-LOOMP2CHILD-017 verify の段の流れの引数
-verify の `init`・`before`・`full` は、`--stage` と `--loom-call` を両方受けたときだけ、`before`・`full` の指摘の記録を書き（SP-LOOMP2CHILD-034・037）、status の `loom_call` を書かなければならない。片方だけを受けたら、何も書かずに終了コード 2 で終わらなければならない。
+verify の `init`・`before`・`full` は、`--stage` と `--loom-call` を両方受けたときだけ、`before`・`full` の指摘の記録を書き（SP-LOOMP2CHILD-034・037）、status の `loom_call` を書かなければならない。片方だけを受けたら、何も書かずに終了コード 2 で終わらなければならない。記録は、その呼び出しの status を complete で書くときだけ書き、同じ呼び出しで止まる（`blocked`・`needs_input`。SP-LOOMP2CHILD-038）ときは書いてはならない。答えた後の `next` でその呼び出しが complete になったときに書く。
 
 #### SP-LOOMP2CHILD-018 verify の `repro`
 verify の `repro` は、`--loom-call` を受けたら、指摘を `--phase` の audit の status から読み（`--file` を受けない）、その呼び出しの項の鍵の受理の判定の `needsRepro` だけを再現しなければならない。status と再現の結果の各項の `loom_call` に id を書く。`needsRepro` が空なら、役を起動せず、結果を足さずに status を complete で書かなければならない。
 
 #### SP-LOOMP2CHILD-019 audit の段の流れの引数
-audit の `init`・`reframe` は、`--stage`・`--loom-call`・`--layer-target` を全て受けたとき、全ての表記を解いたファイルを検査の対象にし、status の `loom_call` に id を書かなければならない。照らす先（仕様・goal）の表記のファイルにある欠陥も、層つきの確かめた指摘にする。3 つの一部だけを受けたとき、`--layer-target` と `--target`・`--context` を一緒に受けたときは、何も書かずに終了コード 2 で終わらなければならない。
+audit の `init`・`reframe` は、`--stage`・`--loom-call`・`--layer-target`・`--claim-kind` を全て受けたとき、全ての表記を解いたファイルを検査の対象にし、status の `loom_call` に id を書かなければならない。照らす先（仕様・goal）の表記のファイルにある欠陥も、層つきの確かめた指摘にする。4 つの一部だけを受けたとき、`--claim-kind` の値が ledger の `CLAIM_KINDS` に無いとき、`--layer-target` と `--target`・`--context` を一緒に受けたときは、何も書かずに終了コード 2 で終わらなければならない。
 
 #### SP-LOOMP2CHILD-020 audit の `record`
-audit の `record` は、`--phase` の status の確定の指摘を、`--loom-call` の呼び出しの項の鍵で受理の判定に通し、`required` だけを指摘の記録に書かなければならない。`unverified`・`refuted`・`needsRepro` を記録に入れてはならない。`required` が 0 件でも記録を書く。記録の重さは役が返した `FINDING_SEVERITIES` の値をそのまま使い、旧い重さを小文字に直して写してはならない。再現の部分を持たない手では、振る舞いの指摘は根拠の段 4 以上のときだけ `required` に入る。`test` の段の手 4 の振る舞いの指摘をこの規則のままにするかは未確定とする（TBD-SLOOMP2CHILD-001）。
+audit の `record` は、`--phase` の status の確定の指摘を、`--loom-call` の呼び出しの項の鍵で受理の判定に通し、`required` だけを指摘の記録に書かなければならない。`unverified`・`refuted`・`needsRepro` を記録に入れてはならない。`required` が 0 件でも記録を書く。記録の重さは役が返した `FINDING_SEVERITIES` の値をそのまま使い、旧い重さを小文字に直して写してはならない。再現の部分を持たない手では、振る舞いの指摘は根拠の段 4 以上のときだけ `required` に入る（`test` の段は SP-LOOMP2CHILD-039 で振る舞いの指摘を返させない）。
 
 #### SP-LOOMP2CHILD-021 test・design の `check`
 test・design の `check` は、`--stage` と `--loom-call` を受け、呼び出しの項の `check` の機械検査を流し、指摘の記録を書かなければならない（SP-LOOMP2CHILD-033・035・036）。呼び出しが `LOOM_RUN.calls` に無い、段が違う、書き手でない `check` の呼び出し、todo が無いときは、検査を流さず何も書かずに終了コード 2 で終わらなければならない。
@@ -126,7 +126,7 @@ test・design の `check` は、`--stage` と `--loom-call` を受け、呼び�
 `implFiles(design, testDesign)` は、`DESIGN` の単位の `paths` と `TEST_DESIGN.files[].path` の和を、重ねずに文字列の既定の順で返さなければならない。null の引数は空とする。単位の `test_uses` を入れてはならない。driver の `impl` の手 4 の `sig` と、段の流れの verify の `impl_key` は、同じ黒板から同じ値にならなければならない。
 
 #### SP-LOOMP2CHILD-025 `reproResults`
-`reproResults(verifyStatus, run, key)` は、verify の status の再現の結果のうち、`loom_call` の `run.calls` の項が `part: 'repro'` で鍵の 4 つの欄が一致し、かつその鍵の `llm` の部分の項のうち `calls` で最後のものより後に返した呼び出しのものだけを返さなければならない。同じ指摘の id に複数あれば `calls` で後の id のものを使う。`verifyStatus` が null なら空を返す。呼び直しの前の LLM の指摘に対する再現の結果を選んではならない（audit の指摘の id は役の出力の id で、`reframe` をまたいで重なりうるため）。
+`reproResults(verifyStatus, run, key)` は、verify の status の再現の結果のうち、`loom_call` の `run.calls` の項が `part: 'repro'` で鍵の 4 つの欄が一致するものだけを返さなければならない。同じ指摘の id に複数あれば `calls` で後の id のものを使う。`verifyStatus` が null なら空を返す。別の鍵（呼び直しの前の周を含む）の再現の結果を選んではならない（audit の指摘の id は役の出力の id で、`reframe` をまたいで重なりうるため）。
 
 #### SP-LOOMP2CHILD-026 仕様の ID
 `specIds(text)` は、文の中の `/\bSP-[A-Z][A-Z0-9]*-\d+\b/g` に合う仕様の ID を、重ねずに出た順に返さなければならない。`expand` の `--spec` の照合、test・design の `init --spec`、test の `check cases`、design の `check units` は、この関数で仕様の ID を取らなければならない。
@@ -208,13 +208,13 @@ verify は、`before` の実行の環境の失敗を指摘にせず `blocked` �
 ### audit の層と重さ
 
 #### SP-LOOMP2CHILD-039 層と重さの閉集合
-audit は、`--stage` を受けたとき、役に層を `LAYER_IDS`、重さを `FINDING_SEVERITIES` の閉集合で返させ、外れた値を受け付けてはならない。確定の指摘の旧い 5 層の `layer` は null にする。
+audit は、`--stage` を受けたとき、役に層を `LAYER_IDS`、重さを `FINDING_SEVERITIES`、`claim_kind` を受けた `--claim-kind` の値の閉集合で返させ、外れた値を受け付けてはならない（`test` の段は段の data のとおり `doc_mismatch` だけを受けるので、振る舞いの指摘を返させない）。確定の指摘の旧い 5 層の `layer` は null にする。
 
 #### SP-LOOMP2CHILD-040 audit の repo の根
 audit の `init`・`reframe` は段の流れで `--repo` を受けず、repo の相対 path の表記を `LOOM_RUN.repo` で解かなければならない。
 
 #### SP-LOOMP2CHILD-041 役への指示と照合が同じ欄を求める
-段の流れの分岐（`TEST_DESIGN` がある、または `--stage` を受けた）で、子の Workflow が役へ渡す指示（prompt）が求める欄と、CLI と Workflow の照合（design の方式設計・詳細設計の照合と取り込み、test の `test_designer` の取り込み、audit の層と重さの照合）が求める欄は、同じでなければならない。同じ指示の中で、同じ欄を空にすることと埋めることを両方求めてはならない。対象は design の方式設計と詳細設計の役（`cases`・`pins`・`repros` を書かない、`covers` は仕様の ID）、test の `test_designer`、audit の段の流れの役（層と重さの閉集合）とする。
+段の流れの分岐（`TEST_DESIGN` がある、または `--stage` を受けた）で、子の Workflow が役へ渡す指示（prompt）が求める欄と、CLI と Workflow の照合（design の方式設計・詳細設計の照合と取り込み、test の `test_designer` の取り込み、audit の層と重さの照合）が求める欄は、同じでなければならない。同じ指示の中で、同じ欄を空にすることと埋めることを両方求めてはならない。対象は design の方式設計と詳細設計の役（`cases`・`pins`・`repros` を書かない、`covers` は仕様の ID）、test の `test_designer`、audit の段の流れの役（層・重さ・`claim_kind` の閉集合）とする。
 
 ### ledger の P2 の形と部品
 
@@ -273,9 +273,9 @@ P2 で足した ledger の export は `SURFACE` のどれか 1 つの分類に�
 | SP-LOOMP2CHILD-014 | 純関数の単体（U）・一致の性質（A） | 正常: P2-C-11.1。回復: 当てない。異常: 当てない。境界: P2-C-11.2・P2-A-13.1。入力と期待の値は scenarios の SP-LOOMP2CHILD-014 の項。 |
 | SP-LOOMP2CHILD-015 | 子の CLI の通し（C）・一致の性質（A） | 正常: P2-C-12.1・P2-C-12.3・P2-C-12.4。回復: P2-C-12.2・P2-A-11.1。異常: P2-C-12.5。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-015 の項。 |
 | SP-LOOMP2CHILD-016 | 子の CLI の通し（C）・一致の性質（A） | 正常: P2-C-13.1。回復: 当てない。異常: P2-C-13.5。境界: P2-C-13.2・P2-C-13.3・P2-C-13.4・P2-A-3.1。入力と期待の値は scenarios の SP-LOOMP2CHILD-016 の項。 |
-| SP-LOOMP2CHILD-017 | 子の CLI の通し（C） | 正常: P2-C-15.1・P2-C-15.2。回復: 当てない。異常: P2-C-15.3。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-017 の項。 |
+| SP-LOOMP2CHILD-017 | 子の CLI の通し（C） | 正常: P2-C-15.1・P2-C-15.2。回復: P2-C-15.4。異常: P2-C-15.3。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-017 の項。 |
 | SP-LOOMP2CHILD-018 | 子の CLI の通し（C）・一致の性質（A） | 正常: P2-C-16.1。回復: 当てない。異常: 当てない。境界: P2-C-16.2・P2-C-16.3・P2-A-2.1。入力と期待の値は scenarios の SP-LOOMP2CHILD-018 の項。 |
-| SP-LOOMP2CHILD-019 | 子の CLI の通し（C） | 正常: P2-C-17.1・P2-C-17.2・P2-C-24.3。回復: 当てない。異常: P2-C-24.1・P2-C-24.2・P2-C-17.3。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-019 の項。 |
+| SP-LOOMP2CHILD-019 | 子の CLI の通し（C） | 正常: P2-C-17.1・P2-C-17.2・P2-C-24.3。回復: 当てない。異常: P2-C-24.1・P2-C-24.2・P2-C-17.3・P2-C-17.4。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-019 の項。 |
 | SP-LOOMP2CHILD-020 | 子の CLI の通し（C） | 正常: P2-C-18.1。回復: 当てない。異常: P2-F-22.1。境界: P2-C-18.2。入力と期待の値は scenarios の SP-LOOMP2CHILD-020 の項。 |
 | SP-LOOMP2CHILD-021 | 子の CLI の通し（C）・一致の性質（A） | 正常: P2-C-19.1。回復: 当てない。異常: P2-C-19.2・P2-A-12.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-021 の項。 |
 | SP-LOOMP2CHILD-022 | 子の CLI の通し（C）・既存のテスト | 正常: P2-C-20.1・P2-M-4.1。回復: 当てない。異常: 当てない。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-022 の項。 |
@@ -295,7 +295,7 @@ P2 で足した ledger の export は `SURFACE` のどれか 1 つの分類に�
 | SP-LOOMP2CHILD-036 | 子の CLI の通し（C） | 正常: P2-F-16.1。回復: 当てない。異常: 当てない。境界: P2-F-17.1・P2-F-17.2。入力と期待の値は scenarios の SP-LOOMP2CHILD-036 の項。 |
 | SP-LOOMP2CHILD-037 | 子の CLI の通し（C） | 正常: P2-F-18.1・P2-M-2.1。回復: 当てない。異常: 当てない。境界: P2-F-18.2。入力と期待の値は scenarios の SP-LOOMP2CHILD-037 の項。 |
 | SP-LOOMP2CHILD-038 | 子の CLI の通し（C）・driver の CLI の通し（W） | 正常: 当てない。回復: P2-F-19.2。異常: P2-F-19.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-038 の項。 |
-| SP-LOOMP2CHILD-039 | 子の CLI の通し（C） | 正常: P2-F-20.2。回復: 当てない。異常: P2-F-20.1。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-039 の項。 |
+| SP-LOOMP2CHILD-039 | 子の CLI の通し（C） | 正常: P2-F-20.2・P2-F-20.4。回復: 当てない。異常: P2-F-20.1・P2-F-20.3。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-039 の項。 |
 | SP-LOOMP2CHILD-040 | 子の CLI の通し（C） | 正常: P2-F-23.1。回復: 当てない。異常: P2-F-23.2。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-040 の項。 |
 | SP-LOOMP2CHILD-041 | 静的な検査（S）・子の CLI の通し（C） | 正常: P2-T1-H1.1・P2-T1-H1.3。回復: 当てない。異常: P2-T1-H1.2。境界: 当てない。入力と期待の値は scenarios の SP-LOOMP2CHILD-041 の項。 |
 | SP-LOOMP2CHILD-042 | 純関数の単体（U）・一致の性質（A） | 正常: P2-L-12.1・P2-M-5.2。回復: 当てない。異常: P2-M-5.2。境界: P2-L-12.2。入力と期待の値は scenarios の SP-LOOMP2CHILD-042 の項。 |
@@ -384,10 +384,6 @@ P2 で足した ledger の export は `SURFACE` のどれか 1 つの分類に�
 | PR-LOOMP2-006 | SP-LOOMP2CHILD-050 | [検証方法](#検証方法) の SP-LOOMP2CHILD-050 行 | 未着手 |
 | PR-LOOMP2-019 | SP-LOOMP2CHILD-051 | [検証方法](#検証方法) の SP-LOOMP2CHILD-051 行 | 未着手 |
 | PR-LOOMP2-009 | SP-LOOMP2CHILD-052 | [検証方法](#検証方法) の SP-LOOMP2CHILD-052 行 | 未着手 |
-
-## 未確定事項
-
-未確定事項は [loom-p2-children.tbd.json](loom-p2-children.tbd.json) が持つ。
 
 ## ID の扱い
 

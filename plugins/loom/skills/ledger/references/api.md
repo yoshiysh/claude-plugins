@@ -164,6 +164,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・段の順・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
+| `CLAIM_KINDS` | audit の指摘の種類（`claim_kind`）の閉集合（`doc_mismatch`・`behavior`）。契約のスキーマの `claim_kind`、段の data の LLM の指摘の種類、audit の `--claim-kind` の照合が同じ 1 つを使う（P2） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
 | `FINDING_CHECKS` | 登録簿から導いた、指摘の記録の書き手の種類ごとの `check` の名前 `{ 種類: [check] }`（入れ子まで凍結）。loom の段の data が写しを持たずに読む（同「指摘の契約」の「書き手の登録」） |
@@ -172,11 +173,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `CALL_ID` | loom の呼び出しの id の型（凍結した `{ type: 'string', pattern: /^c[1-9]\d*$/ }`）。`LOOM_RUN.calls`・指摘の記録の `call`・status の `loom_call` のスキーマと、子のスキルの `--loom-call` の照合（`CALL_ID.pattern.test(v)`）が同じ 1 つを使う（P2） |
 | `PART_HANDS`・`PART_METHOD` | 呼び出しの部分ごとの置ける手（`{ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] }`）と、記録を書く部分の記録の method（`{ machine: 'machine', record: 'llm' }`）。入れ子まで凍結。`LOOM_RUN_SCHEMA`・`writeFindings` と loom の段の data の照合が同じ表を使う（P2） |
 | `implFiles(design, testDesign) → [path]` | `impl_key` のファイルの集合。`DESIGN` の単位の `paths` と `TEST_DESIGN.files[].path` の和（重複を除き文字列の既定の順。null の引数は空）。段の流れの loom の手 4 の指紋と verify の `impl_key` が `implKey({ design_version, files })` の `files` をこれから作る。mode の流れの verify は呼ばない。意味の正本は `docs/design/loom-p2-stage-driver.md` の「共通の部品」（P2） |
-| `reproResults(verifyStatus, run, { stage, entry, round, hand }) → [結果]` | verify の status の再現の結果のうち、`loom_call` の `run.calls` の項が `part: 'repro'` で 4 つの欄が鍵と一致するもの。同じ指摘の id に複数あれば `calls` で後の id のもの。`verifyStatus` が null なら空。`classifyFindings` が使う。意味の正本は同じ節（P2） |
+| `reproResults(verifyStatus, run, { stage, entry, round, hand }) → [結果]` | verify の status の再現の結果を、`run`（`LOOM_RUN`）の呼び出しの鍵で選ぶ。選び方の正本は `docs/specifications/loom-p2-children.md` の SP-LOOMP2CHILD-025。`classifyFindings` が使う（P2） |
 | `contractProblems(kind, data) → string[]` | `kind` のスキーマの照合の問題（`<path>: <理由>`）の配列を返し、投げない。`writeContract` は同じ照合で拒む。書く前に問題を集めたい書き手（test の `TEST_DESIGN` の組み立て）が使う（P2） |
 | `contractText(data) → string` | 契約のファイルの本文（`writeContract` が書くバイトと同じ直列化）。契約を引用の照合の本文に使う読み手（audit の `contract:<種類>` の表記）が使う（P2） |
 | `dropCall(L, closeWave) → call_id \| null` | 段の流れの `restart` が、開いたままの呼び出しを結果を取り込まずに閉じる。`closeWave(L, {})` で波を締め、`L.calls` に `agents: 0` の行を、出来事 `call_dropped` を足して `pending` を外し、閉じた id を返す（開いていなければ何もせず null）。id は `calls` に残るので、次の呼び出しに同じ id を振らず、遅れて届いた結果は `ingest` が拒む（P2） |
-| `classifyFindings(auditStatus, verifyStatus = null, run = null, key = null) → { required, needsRepro, unverified, refuted }` | audit の status の確定の指摘を、`claim_kind`・`evidence_level` と再現の結果から分ける受理の判定（表は loom の [references/design.md](../../loom/references/design.md#受理の判定classifyfindings)）。再現の結果は `reproResults(verifyStatus, run, key)` で選ぶ。`run` と `key` は両方 null か両方を渡し、片方だけなら `LedgerError`。両方 null（mode の流れ）なら verify の status の `repro` の全て（P7 で消す）。loom の mode の流れと段の流れ、audit の `record`、verify の `repro` が同じ 1 つを使う（P2 で loom から移した。loom-core は import して同じ名前で出す。段の流れでの鍵の取り方は `docs/design/loom-p2-stage-driver.md` の「共通の部品」） |
+| `classifyFindings(auditStatus, verifyStatus = null, run = null, key = null) → { required, needsRepro, unverified, refuted }` | audit の status の確定の指摘を、`claim_kind`・`evidence_level` と再現の結果から分ける受理の判定（表は loom の [references/design.md](../../loom/references/design.md#受理の判定classifyfindings)）。再現の結果は `reproResults(verifyStatus, run, key)` で選ぶ。`run` と `key` は両方 null か両方を渡し、片方だけなら `LedgerError`。両方 null（mode の流れ）なら verify の status の `repro` の全て（P7 で消す）。loom の mode の流れと段の流れ、audit の `record`、verify の `repro` が同じ 1 つを使う（P2 で loom から移した。loom-core は import して同じ名前で出す。段の流れでの鍵の取り方は `docs/specifications/loom-p2-children.md` の SP-LOOMP2CHILD-042） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -455,7 +456,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 
 - **欄を書き手に渡させない。** `run`・`entry`・`round`・`hand`・`check` と項の `id` は、書き手が渡さず `writeFindings` が `call` から導く（下の「指摘の記録を書く口」）。名前は今の `findingsFile` のまま。
 - **導出は `call` を読まない。** `board.mjs` の導出は（段・入り・周）だけを鍵にし、`call` は loom が部分の終わりを決めるためだけに読む。
-- **引用と path は書き手が照らす。** 引用がファイルにあるかは、書き手（audit）が自分の path の空間で、受けた対象の表記を解いたファイルに `quoteProblem` で照らしてから書く。driver は記録の `path` が渡した表記の集合に入るかだけを照らす（`docs/design/loom-p2-stage-driver.md` の「3 つの規則」の 3）。記録を消せるのは持ち主だけ（INV-2）なので書いた後には拒めず、添付と repo のファイルを照らす側と書く側で別々に解くと食い違うため。
+- **引用と path は書き手が照らす。** 引用がファイルにあるかは、書き手（audit）が自分の path の空間で、受けた対象の表記を解いたファイルに `quoteProblem` で照らしてから書く。driver は記録の `path` が渡した表記の集合に入るかだけを照らす（規則は `docs/specifications/loom-p2-children.md` の SP-LOOMP2CHILD-002 と `loom-p2-driver.md` の SP-LOOMP2DRIVER-011、理由は `docs/design/loom-p2-stage-driver.md` の「3 つの規則」の 3）。
 
 **指摘の記録を書く口（`writeFindings`）。** 段に結んだ Ledger のメソッド `writeFindings({ call, method, findings })`。返り値は無い。本体は `calls.mjs` にあり、`runStagedCheck` も同じ本体で書く。
 
@@ -463,7 +464,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 2. `readTodo` の今の run の `run-<run>.json`（`LOOM_RUN`）を読む。todo か `LOOM_RUN` が無ければ `LedgerError`。
 3. `call` が `LOOM_RUN.calls` の項で、その項の `stage` が手がかりの段で、項の部分が記録を書く部分（`machine` か `record`）で、`method` がその部分の方法（`machine` は `machine`、`record` は `llm`）であることを照らす。外れたら書かずに `LedgerError`（driver が頼んでいない記録を書かせない）。
 4. 記録を `{ schema: 1, run: todo の run, entry・round・hand・check: 呼び出しの項, method, call, findings: 各項に id F<添字+1> を付けたもの }` にし、`writeContract(findingsFile(記録), 記録)` と同じ照合で書く（書き手の種類と `check` の組は登録簿の名前の型が照らす）。
-5. 同じ（run・entry・round・hand・check）の記録は書き直す（呼び直しの新しい id の記録に置き換えるため）。指摘が 0 件でも書く。
+5. 同じ（run・entry・round・hand・check）の記録は書き直す（同じ鍵の記録を 1 つに保つため）。指摘が 0 件でも書く。
 
 **書き手の登録。** 書き手は「検査を流した CLI」で、ledger を開くスキルでなければ契約を書けない。書き手の種類と `check` の名前は、その検査を書き始める P が検査の設計と一緒に登録する（登録の無い検査は記録を書けないので、その検査を使う段は登録するまで流せない）。今の登録:
 
@@ -492,17 +493,17 @@ triage・settle・flow・draft・probe・implement の検査と、流す CLI が
 
 ### run の入力の契約
 
-`out/loom/run-<run>.json`（`LOOM_RUN`。loom だけが書く。P2）。名前と番号の照合は todo と同じ（`nameOf`・`sequence`）。欄の意味と書く時点は `docs/design/loom-p2-stage-driver.md` の「入力の契約（LOOM_RUN）」が正本で、ledger は形を照らす。
+`out/loom/run-<run>.json`（`LOOM_RUN`。loom だけが書く。P2）。名前と番号の照合は todo と同じ（`nameOf`・`sequence`）。値と書く時点の正本は仕様（`docs/specifications/loom-p2-run.md` の SP-LOOMP2RUN-012、`loom-p2-driver.md` の SP-LOOMP2DRIVER-001・002・007・039）で、ledger は形を照らす。
 
 **`LOOM_RUN_SCHEMA`。** `schema`（1）・`run`（ファイル名の番号）・`repo`（絶対 path）・`goal_version`（空でない）・`refs`（`[{ layer: goal を除く層, path: repo からの相対 path（`..` を含まない）, hash: 16 桁の 16 進 }]`）・`checks`（空でない argv の配列）・`test`（空でない argv か null）・`measure`（`numericMeasureProblems` の形。空でよい）・`calls`・`frames`・`end`。
 
-- `calls` の項は閉じた `{ id: /^c[1-9]\d*$/, stage: STAGE_IDS, entry, round: 1 以上の整数, hand: 1〜4, part, check?, sig: 空でない文字列か null }`。id は重ならない。`part` と手は `design` が 1、`generate` が 3、`machine`・`llm`・`record` が 2 か 4、`repro` が 4。`check`（`FINDINGS_SCHEMA` の `check` の型）は記録を書く部分（`machine`・`record`）だけが持ち、そのときは必ず持つ。
+- `calls` の項は閉じた `{ id: /^c[1-9]\d*$/, stage: STAGE_IDS, entry, round: 1 以上の整数, hand: 1〜4, part, check?, sig: 空でない文字列か null }`。id は重ならない。`part` と `hand` の組は `PART_HANDS` の値に限る。`check`（`FINDINGS_SCHEMA` の `check` の型）は記録を書く部分（`machine`・`record`）だけが持ち、そのときは必ず持つ。
 - `frames` は鍵が `<段>#<入り>` の map で、値は閉じた `{ checks: [check の名前], sig: 空でない文字列 }`。
-- `end` は `null`・`{ kind: 'complete' }`・`{ kind: 'goal', reason: 'goal_layer' }`・`{ kind: 'limit', reason }` のどれか。`limit` の `reason` は `round_limit`・`upstream`・`no_stage`・`unplaceable`・`child_limit`・`goal_changed`・`ref_changed`・`frame_changed`・`board`・`bad_record`・`child_blocked`・`child_failed`（`docs/design/loom-p2-stage-driver.md` の「終わる返しの理由」の表の全て）。
+- `end` は `null`・`{ kind: 'complete' }`・`{ kind: 'goal', reason: 'goal_layer' }`・`{ kind: 'limit', reason }` のどれか。`limit` の `reason` は `round_limit`・`upstream`・`no_stage`・`unplaceable`・`child_limit`・`goal_changed`・`ref_changed`・`frame_changed`・`board`・`bad_record`・`child_blocked`・`child_failed`（各 `reason` を使うときは `docs/specifications/loom-p2-driver.md` の SP-LOOMP2DRIVER-038）。
 
 ### テストの設計の契約
 
-`out/test/test-design.json`（`TEST_DESIGN`。test が書く平らな置き場。P2）。欄の意味は `docs/design/loom-p2-stage-driver.md` の「テストの設計（TEST_DESIGN）」が正本。
+`out/test/test-design.json`（`TEST_DESIGN`。test が書く平らな置き場。P2）。値の規則は `docs/specifications/loom-p2-children.md` の SP-LOOMP2CHILD-004・005 が正本。
 
 **`TEST_DESIGN_SCHEMA`。** `schema`（1）・`version`（16 桁の 16 進）・`goal_version`（空でない）・`spec`（`[{ path, hash: 16 桁の 16 進 }]`）・`files`（`[{ id: /^TF\d+$/, path, role: 'case' | 'pin' | 'repro', criteria: [goal の項の id], cases: [{ id: <ファイルの id>C<数>, covers: [仕様の ID], condition, expect }] }]`）。ファイルの id とファイルの中のケースの id は重ならない。
 
@@ -602,7 +603,7 @@ B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4
 - `reorder` でそれ以外なら、`{ from, cause }` を `reorders` に足し、`LAYER_STAGE[from]` とその下流の段のうち `skipped` でない段を `pending` にする。
 - `none` なら、`openFindings(s)` で合否と回し直しを決める（2 周と軽い指摘の規則は P2）。
 
-P2 の driver は `reorder` を受けたら、終わる返し（`end` の `{ kind: 'limit', reason: 'upstream' }`）を書いて run を終え、`reorders` は書かない（並べ直しを書くのは P3 から。止まったまま閉じない run を残さないための暫定で、P3 で消す）。`revive` は P2 から書く。`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
+P2 の driver の `reorder` と `revive` の扱いは `docs/specifications/loom-p2-driver.md` の SP-LOOMP2DRIVER-029・032（`reorders` は P3 から書く）。`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
 
 段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書く（P2 からは `writeFindings` が呼び出しの項から導く）。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
 

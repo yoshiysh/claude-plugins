@@ -2,8 +2,8 @@
  "tbd": [
   {
    "blocking": true,
-   "id": "TBD-SLOOMP2DRIVER-001",
-   "text": "答えて続く問いに利用者が子の answer・dismiss で答えた後、step が同じ id で返すコマンド（SP-LOOMP2DRIVER-006・SP-LOOMP2CHILD-015）。手の表の規則（SP-LOOMP2DRIVER-014）のままでは台帳が在るので restart・reframe・before・full を返すが、test の restart --step plan は計画を作り直し（planned と plan_tries を戻し cycle を進める）、答えを保つかが決まっていない。選択肢: (a) 同じ id で子の next を続ける形の呼び出し（始めのコマンドを返さず、子の手順の続きだけを回す）を返す、(b) 手の表のコマンドを返し、restart・reframe・before・full が答えと dismiss を保つことを子に課す、(c) 新しい id で手 1 からやり直す。推奨は (a)（answer が止まりを外した子の台帳をそのまま続け、同期し直しで答えを失う経路を作らない）"
+   "id": "TBD-SLOOMP2DRIVER-002",
+   "text": "呼び直しが周を 1 つ使う（SP-LOOMP2DRIVER-005、2026-12-16 の利用者の決定）と、照らす前の対象で書いた周の記録は書き直されずに残る（同じ鍵の書き直し SP-LOOMP2CHILD-030 は周が違うと当たらない）。その周の記録に上流の層の指摘か持ち主の無い層の指摘、または外した段が持ち主の指摘があると、次の周の後か手 1 の前の boardProblems（P1。ledger の API の「導出」の B3・B4 の (iv)・B5・B6）が崩れと判定し、driver は board で終える（SP-LOOMP2DRIVER-023・026）。照らす前の対象への指摘で run が終わる。選択肢: (a) P1 の導出（boardProblems・afterRound の revive）で、呼び直しで終えた周の記録を照らす対象から除く（周を呼び直しで終えたことを導出が知る手段が要る。今の boardProblems は todo と記録だけを受け、LOOM_RUN を読まない）、(b) 呼び直しは同じ鍵の手を返し直して記録を書き直し（前の SP-LOOMP2DRIVER-005）、周の上限の数えに呼び直しの数を足す（周の数を記録だけから導く SP-LOOMP2DRIVER-037 を、LOOM_RUN.calls からも導く形に変える）、(c) 照らす前の対象で書いた記録を、呼び直しの前に持ち主が指摘 0 件で書き直す（記録を書く部分をもう一度流す手順が要る）。推奨は (a)（周の意味と記録の鍵を保ち、P1 の不変条件の側で呼び直しの周を扱う）"
   }
  ]
 }

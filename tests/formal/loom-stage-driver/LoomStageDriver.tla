@@ -1,6 +1,6 @@
 ---- MODULE LoomStageDriver ----
 \* loom P2 の段の driver（stageStep）の状態遷移の形式モデル。
-\* 設計は docs/design/loom-p2-stage-driver.md（README の対応表で節と行を結ぶ）。
+\* 規則は docs/specifications/loom-p2-*.md、理由は docs/design/loom-p2-stage-driver.md（README の対応表で仕様の ID と結ぶ）。
 \* driver の 1 回の step は Decide(fid) の純関数で、黒板（drv・ends・endSnap）と返り値（ret）を 1 度に書く。
 \* 子・利用者・対象の編集は環境の行動で、非決定に選ぶ。
 \* 定数 Mut は規則を 1 つ外す変異（none が正しいモデル）。
@@ -14,7 +14,7 @@ ASSUME Scope \in {"flow", "stops", "runs", "recall"}
 Stages == <<"test", "impl">>
 NS == Len(Stages)
 MaxRuns  == IF Scope = "runs" THEN 2 ELSE 1
-MaxEdits == IF Scope = "recall" THEN 1 ELSE 0   \* 照らす対象の指紋が変わる回数
+MaxEdits == IF Scope = "recall" THEN 2 ELSE 0   \* 照らす対象の指紋が変わる回数（2 回で周 2 の呼び直しに届く）
 MaxAsks  == IF Scope = "stops" THEN 1 ELSE 0    \* needs_input で止まる回数
 Inputs   == {"i1", "i2"}
 
@@ -27,6 +27,7 @@ LLMOut == CASE Scope = "flow" -> {"none", "light", "heavy", "goal", "up", "unpl"
 NrOK == Scope \in {"flow", "recall", "stops"} \* 再現の要る振る舞いの指摘
 StopsOK == Scope = "stops"         \* 子の止まり（needs_input・limit・blocked）と CLI の失敗
 PremiseOK == Scope = "stops"       \* goal・refs の版の変化
+GoalAfterEndOK == Scope = "runs"   \* end の後の goal の版の変化（違う goal の版の expand を拒むことを照らす）
 FrameOK == Scope = "recall"        \* 作り直した枠の変化
 
 \* 手の表（SD「手の表」）。sk は終わりの判定と止まりを読む子の status（none は status を読まない）。
@@ -62,14 +63,15 @@ NoSnap == [end |-> NoEnd, ret |-> NoRet, nid |-> 0]
 EmptyPass == [sigs |-> {}, machFail |-> FALSE, machIssued |-> 0, llm |-> {}, nr |-> FALSE, repro |-> 0,
               left |-> FALSE, conf |-> FALSE, count |-> 0, recorded |-> {}]
 InitDrv(nid) == [si |-> 1, round |-> 0, cur |-> NoCall, nextId |-> nid, firstId |-> nid,
-                 todo |-> [i \in 1..NS |-> "pending"], pass |-> EmptyPass, rH2 |-> {},
+                 todo |-> [i \in 1..NS |-> "pending"], pass |-> EmptyPass, rH2 |-> {}, hands |-> {},
                  frames |-> [i \in 1..NS |-> 9], fUsed |-> [i \in 1..NS |-> {}], nrLeft |-> FALSE]
 NoConcl == [r |-> 0, heavy |-> FALSE]
 InitGh == [dup |-> FALSE, maxIssued |-> 0, mis |-> FALSE, stale |-> FALSE, short |-> FALSE,
            failedId |-> 0, concl |-> NoConcl,
            staleSeen |-> FALSE, recalls |-> FALSE, recallMid |-> FALSE, machEnd |-> FALSE,
            r2pass |-> FALSE, genLight |-> FALSE, rejected |-> FALSE, afterEnd |-> FALSE,
-           repro |-> FALSE, run2 |-> FALSE]
+           repro |-> FALSE, run2 |-> FALSE, dupKey |-> FALSE, recallLimit |-> FALSE,
+           failedDone |-> FALSE, failedAfterDone |-> FALSE, goalRejected |-> FALSE]
 
 VARIABLES
   run, runInput, runGoal, runRef,   \* LOOM_RUN の入力と、expand の時の goal・refs の版
@@ -125,9 +127,11 @@ Issue(d, g, idx, fresh) ==
                        !.count = @ + 1,
                        !.machIssued = @ + (IF pt.part = "machine" THEN 1 ELSE 0),
                        !.repro = @ + (IF pt.part = "repro" THEN 1 ELSE 0)]
-      d2 == [d EXCEPT !.cur = c, !.nextId = id + 1, !.pass = p1, !.fUsed[d.si] = @ \cup {d.frames[d.si]}]
+      d2 == [d EXCEPT !.cur = c, !.nextId = id + 1, !.pass = p1, !.fUsed[d.si] = @ \cup {d.frames[d.si]},
+                      !.hands = IF fresh THEN @ \cup {pt.hand} ELSE @]
       staleSt == pt.sk \in Skills /\ st[pt.sk].st = "complete" /\ st[pt.sk].grun < run
       g2 == [g EXCEPT !.dup = g.dup \/ id <= g.maxIssued,
+                      !.dupKey = g.dupKey \/ (fresh /\ pt.hand \in d.hands),
                       !.maxIssued = IF id > g.maxIssued THEN id ELSE g.maxIssued,
                       !.staleSeen = g.staleSeen \/ staleSt,
                       !.repro = g.repro \/ pt.part = "repro",
@@ -139,7 +143,7 @@ Issue(d, g, idx, fresh) ==
 StartRound(d, g, i, r) ==
   IF r > 1 /\ frameNow # d.frames[i] /\ Mut # "replaceframe"
   THEN EndO(d, g, "limit", "frame_changed")
-  ELSE LET d1 == [d EXCEPT !.si = i, !.round = r, !.rH2 = {},
+  ELSE LET d1 == [d EXCEPT !.si = i, !.round = r, !.rH2 = {}, !.hands = {},
                            !.frames[i] = IF r = 1 \/ Mut = "replaceframe" THEN frameNow ELSE @,
                            !.todo[i] = "in_progress"]
        IN Issue(d1, g, FirstOf(Stages[i], 1), TRUE)
@@ -168,14 +172,18 @@ AfterRound(d, g, h, F) ==
           ELSE IF Mut = "round3" THEN StartRound(d, g1, d.si, 3)
           ELSE EndO(d, g1, "limit", "round_limit")
 
-\* 手 2・4 の部分が全て終わった（SD「手の進め方」4）: 呼び直し → bad_record → afterRound。
+\* 手 2・4 の部分が全て終わった（SP-LOOMP2DRIVER-026）: 呼び直し → bad_record → afterRound。
+\* 呼び直しは周を 1 つ使う（SP-LOOMP2DRIVER-005）: 周 1 なら周 2 の手 1、周 2 なら round_limit。
 HandDone(d, g) ==
   LET s == Stages[d.si]
       h == d.cur.hand
       anyStale == \E x \in d.pass.sigs : x # sigNow[h]
       recall == IF Mut = "lastsigonly" THEN d.cur.sig # sigNow[h] ELSE anyStale
   IN IF recall
-     THEN Issue(d, [g EXCEPT !.recalls = TRUE, !.recallMid = g.recallMid \/ d.cur.sig = sigNow[h]], FirstOf(s, h), TRUE)
+     THEN LET gr == [g EXCEPT !.recalls = TRUE, !.recallMid = g.recallMid \/ d.cur.sig = sigNow[h]]
+          IN IF Mut = "recallsameround" THEN Issue(d, gr, FirstOf(s, h), TRUE)
+             ELSE IF d.round = 2 THEN EndO(d, [gr EXCEPT !.recallLimit = TRUE], "limit", "round_limit")
+             ELSE StartRound(d, gr, d.si, 2)
      ELSE LET PF == (IF d.pass.machFail THEN {"heavy"} ELSE {}) \cup d.pass.recorded
               g1 == [g EXCEPT !.stale = g.stale \/ anyStale,
                               !.short = g.short \/ d.pass.machIssued < MachCount(s, h),
@@ -243,12 +251,19 @@ Progress(d, g) ==
           ELSE IF ss.call = c.id /\ ss.st \in Stops THEN StopHandle(d, g, ss.st)
           ELSE Repeat(d, g)
 
-\* step --failed fid（SD「手の進め方」3）。
+\* 今の呼び出しの部分が規則 1 で終わっている（その run で子が流した）。
+CurDone ==
+  LET c == drv.cur IN
+  IF c.part \in RecordParts THEN rec.id = c.id /\ rec.run = run
+  ELSE st[c.sk].call = c.id /\ st[c.sk].grun = run /\ st[c.sk].st = "complete"
+
+\* step --failed fid（SP-LOOMP2DRIVER-025）。部分が終わっていれば --failed の無い step と同じ。
 FailedO(fid) ==
   LET c == drv.cur
       ss == IF c.sk \in Skills THEN st[c.sk] ELSE NoStatus
-  IN IF ss.call = fid /\ ss.st \in Stops THEN StopHandle(drv, gh, ss.st)
-     ELSE EndO(drv, [gh EXCEPT !.failedId = fid], "limit", "child_failed")
+  IN IF CurDone /\ Mut # "failedafterdone" THEN Progress(drv, [gh EXCEPT !.failedAfterDone = TRUE])
+     ELSE IF ss.call = fid /\ ss.st \in Stops THEN StopHandle(drv, gh, ss.st)
+     ELSE EndO(drv, [gh EXCEPT !.failedId = fid, !.failedDone = CurDone], "limit", "child_failed")
 
 AfterEndO == Out(drv, endSnap[run].ret, ends[run], [gh EXCEPT !.afterEnd = TRUE])
 
@@ -273,14 +288,10 @@ Write(o) ==
 Step == Write(Decide(0))
 
 \* 呼ぶ側が子の CLI の失敗を知らせる。渡す id は今の呼び出しか、同じ run の 1 つ前の呼び出し。
-CurDone ==
-  LET c == drv.cur IN
-  IF c.part \in RecordParts THEN rec.id = c.id /\ rec.run = run
-  ELSE st[c.sk].call = c.id /\ st[c.sk].grun = run /\ st[c.sk].st = "complete"
+\* 子が部分を終えてから CLI が 0 以外で終わることもあるので、部分が終わった後の知らせも起こす。
 StepFailed ==
   /\ StopsOK
   /\ drv.cur # NoCall
-  /\ ~CurDone
   /\ \E fid \in {drv.cur.id, drv.cur.id - 1} :
        /\ fid >= drv.firstId
        /\ Write(Decide(fid))
@@ -361,7 +372,8 @@ ChangeFrame ==
 
 \* goal の契約は end の後にも変わりうる（end の後の step が何も書かないことを照らすため）。
 ChangeGoal ==
-  /\ PremiseOK /\ goalVer = 0 /\ drv.cur # NoCall
+  /\ PremiseOK \/ (GoalAfterEndOK /\ ends[run] # NoEnd)
+  /\ goalVer = 0 /\ drv.cur # NoCall
   /\ goalVer' = 1
   /\ UNCHANGED <<run, runInput, runGoal, runRef, refVer, frameNow, sigNow, edits, childVars, drvVars>>
 
@@ -370,12 +382,15 @@ ChangeRef ==
   /\ refVer' = 1
   /\ UNCHANGED <<run, runInput, runGoal, runRef, goalVer, frameNow, sigNow, edits, childVars, drvVars>>
 
-\* 同じ黒板で新しい run を始める（SD「run を始める」）。前の run と入力が違えば拒む。
+\* 同じ黒板で新しい run を始める（SP-LOOMP2RUN-007・009・023）。前の run と入力か goal の版が違えば拒む。
 Expand ==
   /\ ends[run] # NoEnd /\ run < MaxRuns
   /\ \E inp \in Inputs :
-       IF inp # runInput[run] /\ Mut # "acceptinput"
-       THEN /\ gh' = [gh EXCEPT !.rejected = TRUE]
+       LET badInput == inp # runInput[run] /\ Mut # "acceptinput"
+           badGoal == goalVer # runGoal[run] /\ Mut # "acceptgoal"
+       IN
+       IF badInput \/ badGoal
+       THEN /\ gh' = [gh EXCEPT !.rejected = TRUE, !.goalRejected = gh.goalRejected \/ badGoal]
             /\ UNCHANGED <<envVars, childVars, drv, ends, endSnap, ret>>
        ELSE /\ run' = run + 1
             /\ runInput' = [runInput EXCEPT ![run + 1] = inp]
@@ -417,9 +432,14 @@ DoneOnlyRan == ~gh.mis
 FailedOnlyCurrent == ends[run].reason = "child_failed" => gh.failedId = drv.cur.id
 \* 前の run と違う入力の拒み（子は init の時の入力を持ち続ける）
 ChildInputMatches == run \in ranRuns => runInput[run] = childInput
+\* 1 つの黒板の run は全て同じ goal の版で始まる（goal を直したら新しい黒板）
+RunGoalSame == \A r \in 1..run : runGoal[r] = runGoal[1]
+\* 部分が終わった後の --failed を child_failed にしない
+FailedOnlyUndone == ~gh.failedDone
 
-\* 性質 4: 再現
+\* 性質 4: 再現（pass は 1 つの鍵の手の返し。呼び直しは周を進めるので、鍵ごとに手の返しは 1 つ）
 ReproOnce == drv.pass.repro <= 1
+OneReturnPerKey == ~gh.dupKey
 PassBounded == drv.cur # NoCall => drv.pass.count <= PartsInHand(CurStage, drv.cur.hand)
 NoUnprovenInRecord == "nr" \notin rec.f
 UnprovenDisclosed == (ret.a = "stop" /\ drv.nrLeft) => ret.disc
@@ -459,4 +479,7 @@ W_InputRejected == ~gh.rejected
 W_Recall == ~gh.recalls
 W_RecallMid == ~gh.recallMid
 W_FrameChanged == ~EndIs("frame_changed")
+W_RecallLimit == ~gh.recallLimit
+W_FailedAfterDone == ~gh.failedAfterDone
+W_GoalRejected == ~gh.goalRejected
 ====
