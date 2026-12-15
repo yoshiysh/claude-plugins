@@ -1,5 +1,7 @@
 # loom: 計画を Issue にする（スキル issue と mode plan）
 
+この文書は [loom-playbook](loom-playbook.md) で廃止が決まった（Issue 化を loom から外す。[変わるもの](loom-playbook.md#変わるもの) の 14）。ファイルとスキル issue は [P7](loom-playbook.md#実装の順序) で消す。下の本文は、それまでの記録としてそのまま残す。
+
 作業を始めるときの計画を、親の GitHub Issue と、phase ごとの sub-issue に、作業に移れる細かさで書くための方式設計。loom の [決定 9](loom.md) を受け、スキル `issue` と router（`loom:router`。ディレクトリは `skills/loom/`）の mode `plan`、design に足す phase を決める。入口を router 1 つにして兄弟を隠し、兄弟の本文を ledger の `body` で出す形（loom の決定 8、[入口と playbook](loom.md#入口と-playbook341)）の上に足す。loom 全体の責務・不変条件・契約は [loom](loom.md) が正本で、この文書はそこへ足す分だけを書く。op の名前と入出力・契約ファイルのスキーマ・定数は決めない。
 
 ## 目次
@@ -13,7 +15,7 @@
 
 ## mode plan
 
-並びは goal → design → audit（設計）→ issue（[スキル loom](loom.md#スキル-loom) の並びの表）。
+並びは goal → design → audit（設計）→ issue（前の版の loom.md の「スキル loom」の並びの表。その表は loom-playbook.md で消した）。
 
 - 判断：plan は計画だけを成果物にする流れで、実装を始めない（決定 9）。設計の検査の後の振り返りは create と同じ位置で行い、設計の欠陥は issue より前に design へ戻す。check・テストの argv は受けない。Claude Code・Antigravity などの plan mode で書いた計画は、入力のファイル（`--input`）として渡し、goal と design の方式設計の役が読む。決定の記録は goal にしか届かないので、計画の本文は決定の記録に入れない。外の計画の有無で並びを変えない。plan を別のスキルにしないのは、並びを data として持つ所が router の mode の表で、別のスキルに並びを持たせると、差し戻しの制御が 2 か所になるため。router の索引の playbook（兄弟の SKILL.md）は 1 つのスキルの本文で、段の並びを持たないので、plan の置き場にならない。
 - 判断：issue はほかの兄弟と同じく呼び出し候補から隠す（`disable-model-invocation: true` と、Codex の `agents/openai.yaml` の `policy.allow_implicit_invocation: false`）。router の索引に issue の行を置き、Issue を作り直す・同期するだけの依頼（plan の `stateDir` での呼び直し）は playbook として辿る。plan の段でも単体でも、router は ledger の `body issue` で本文を出して従う。
