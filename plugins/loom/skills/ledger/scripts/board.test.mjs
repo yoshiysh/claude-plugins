@@ -1,5 +1,5 @@
-// 段・層・todo・指摘（P1 の設計「語彙」「指摘の契約」「todo の契約」「導出」「テスト」の V・F・W・R・T・U・E・S・C・RE・O・K・RF）:
-// 語彙の値、指摘と todo の契約の書き込みと読み出し、今の run の決め方、導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・並べ直しの原因・鍵の整合）。
+// 段・層・todo・指摘（P1 の設計「語彙」「指摘の契約」「todo の契約」「導出の例のテスト」の V・F・W・R・T・U・X1a〜X7）:
+// 語彙の値、指摘と todo の契約の書き込みと読み出し、今の run の決め方、性質のテスト（board.property.test.mjs）で覆えない導出の例。
 // 期待値は設計の規則から literal で書き、検査対象の関数で作らない（指摘の名前と鍵は設計の書式 findings-<run>-<entry>-<round>-<hand>-<check> の文字列）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_MAP, LAYER_STAGE, LedgerError, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, TODO_STATES,
-  boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reorderCount, reorderFor, stageEntry, stageRounds,
+  afterRound, boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reorderCount, stageEntry, stageRounds,
 } from './api.mjs'
 import { FINDINGS_SCHEMA, REGISTRY } from './contracts.mjs'
 import { bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validFinding, validFindings, validTodo } from './test-harness.mjs'
@@ -369,220 +369,97 @@ test('U7 今の run（正常・選び直し）: todo-1 が playbook fix、todo-2
   assert.deepEqual(listContracts(state, KIND.LOOM_TODO), [{ file: 'todo-1.json', data: one }, { file: 'todo-2.json', data: two }])
 })
 
-// ---------------- 導出 ----------------
+// ---------------- 導出の例（性質のテストで覆えないもの） ----------------
 
 // 記録 { stage, file, data }。layers の層ごとに F1… の指摘を持つ。machine の項は path: null・quote: ''。
-function rec(stage, { run = 1, entry = 1, round = 1, hand = 4, method = 'llm', check = method === 'llm' ? 'llm' : 'full', layers = [], claim = null } = {}) {
-  const findings = layers.map((layer, i) => validFinding({ id: `F${i + 1}`, layer, ...(claim ? { claim } : {}), ...(method === 'machine' ? { path: null, quote: '' } : {}) }))
+function rec(stage, { run = 1, entry = 1, round = 1, hand = 4, method = 'llm', check = method === 'llm' ? 'llm' : 'before', layers = [] } = {}) {
+  const findings = layers.map((layer, i) => validFinding({ id: `F${i + 1}`, layer, ...(method === 'machine' ? { path: null, quote: '' } : {}) }))
   const data = validFindings({ run, entry, round, hand, check, method, findings })
   return { stage, file: fname(data), data }
 }
 const keys = (fs) => fs.map((f) => f.key)
-const todo = (reorders = [], extra = {}) => validTodo({ reorders, ...extra })
-const R = (from, cause) => ({ from, cause })
 
-test('E1 入りの番号（正常）: 並べ直しが無ければ 4 つの段の stageEntry は 1', () => {
-  for (const s of ['prd', 'spec', 'test', 'impl']) assert.equal(stageEntry(todo(), s), 1, s)
+const codes = (ps) => ps.map((p) => p.code)
+const PST = validTodo({ items: ['prd', 'spec', 'test'].map((stage) => ({ stage, state: 'pending' })) })
+
+test('X1a 導出の例（境界）: spec の入り 1 に周 1〜10（各周に spec の層）、並べ直し無しなら stageRounds は 10、openFindings(spec) は周 10 の指摘、boardProblems は []', () => {
+  const records = Array.from({ length: 10 }, (_, i) => rec('spec', { round: i + 1, layers: ['spec'] }))
+  assert.equal(stageRounds(validTodo(), records, 'spec'), 10)
+  assert.deepEqual(keys(openFindings(validTodo(), records, 'spec')), ['spec/findings-1-1-10-4-llm#F1'])
+  assert.deepEqual(boardProblems(validTodo(), records), [])
 })
 
-test('E2 入りの番号（異常）: items に無い段は null', () => {
-  assert.equal(stageEntry(todo(), 'analyze'), null)
-  assert.equal(stageEntry(todo(), 'check'), null)
-})
-
-const ENTRY_CASES = [
-  ['E3', '正常', 'from: spec', [R('spec', [KEY])], { prd: 1, spec: 2, test: 2, impl: 2 }],
-  ['E4', '正常', 'from: spec の後に from: prd', [R('spec', [KEY]), R('prd', [KEY])], { prd: 2, spec: 3, test: 3, impl: 3 }],
-  ['E5', '境界', 'from: test', [R('test', [KEY])], { prd: 1, spec: 1, test: 2, impl: 2 }],
-]
-for (const [id, kind, what, reorders, want] of ENTRY_CASES) {
-  test(`${id} 入りの番号（${kind}・${what}）: 欠陥の層の段とその下流の入りが 1 つ増える`, () => {
-    for (const [s, n] of Object.entries(want)) assert.equal(stageEntry(todo(reorders), s), n, s)
-  })
-}
-
-test('S1 周の数（境界）: 記録無し・items に無い段・別の段の記録だけなら stageRounds は 0', () => {
-  assert.equal(stageRounds(todo(), [], 'spec'), 0)
-  assert.equal(stageRounds(todo(), [rec('analyze')], 'analyze'), 0)
-  assert.equal(stageRounds(todo(), [rec('prd')], 'spec'), 0)
-})
-
-test('S2 周の数（正常）: spec の入り 1 に周 1・2 なら 2', () => {
-  assert.equal(stageRounds(todo(), [rec('spec', { round: 1 }), rec('spec', { round: 2 })], 'spec'), 2)
-})
-
-test('S3 周の数（正常）: 入り直したら数え直す（S2 の後に from: spec で入り 2 は 0、入り 2 に周 1 を足すと 1）', () => {
-  const records = [rec('spec', { round: 1 }), rec('spec', { round: 2 })]
-  const td = todo([R('spec', [KEY])])
-  assert.equal(stageRounds(td, records, 'spec'), 0)
-  assert.equal(stageRounds(td, [...records, rec('spec', { entry: 2, round: 1 })], 'spec'), 1)
-})
-
-test('S4 周の数（境界）: 記録が run: 1、todo が run: 2 なら 0（新しい run から数える）', () => {
-  assert.equal(stageRounds(todo([], { run: 2 }), [rec('spec', { run: 1 })], 'spec'), 0)
-})
-
-test('導出 C1 並べ直しの回数（正常）: from: spec が 2 つ、from: prd が 1 つなら reorderCount は spec 2、prd 1、test 0', () => {
-  const td = todo([R('spec', [KEY]), R('prd', [KEY]), R('spec', [KEY])])
-  assert.equal(reorderCount(td, 'spec'), 2)
-  assert.equal(reorderCount(td, 'prd'), 1)
-  assert.equal(reorderCount(td, 'test'), 0)
-})
-
-// 周の終わり方。spec の入り 1 の周 n の記録（手 2・手 4、機械・LLM）。指摘の在る記録の鍵の literal を返す。
-const ROUND_ENDS = [
-  ['RE1', '手 2 の機械が落ちる（LLM の記録は無い）', (n) => [rec('spec', { round: n, hand: 2, method: 'machine', layers: ['spec'] })], (n) => [`spec/findings-1-1-${n}-2-full#F1`]],
-  ['RE2', '手 2 の LLM が落ちる', (n) => [rec('spec', { round: n, hand: 2, method: 'machine' }), rec('spec', { round: n, hand: 2, layers: ['spec'] })], (n) => [`spec/findings-1-1-${n}-2-llm#F1`]],
-  ['RE3', '手 4 の機械が落ちる', (n) => [rec('spec', { round: n, hand: 2, method: 'machine' }), rec('spec', { round: n, hand: 2 }), rec('spec', { round: n, hand: 4, method: 'machine', layers: ['spec'] })], (n) => [`spec/findings-1-1-${n}-4-full#F1`]],
-  ['RE4', '手 4 の LLM が落ちる', (n) => [rec('spec', { round: n, hand: 2, method: 'machine' }), rec('spec', { round: n, hand: 2 }), rec('spec', { round: n, hand: 4, method: 'machine' }), rec('spec', { round: n, hand: 4, layers: ['spec'] })], (n) => [`spec/findings-1-1-${n}-4-llm#F1`]],
-  ['RE5', '合格（4 つの記録が全て 0 件）', (n) => [rec('spec', { round: n, hand: 2, method: 'machine' }), rec('spec', { round: n, hand: 2 }), rec('spec', { round: n, hand: 4, method: 'machine' }), rec('spec', { round: n, hand: 4 })], () => []],
-]
-for (const [id, what, round, want] of ROUND_ENDS) {
-  test(`${id} 周の終わり方（${what}）: 周 1 で stageRounds 1・openFindings はその周の指摘、同じ形の周 2 を足すと 2・周 2 の指摘だけ`, () => {
-    const one = round(1)
-    assert.equal(stageRounds(todo(), one, 'spec'), 1)
-    assert.deepEqual(keys(openFindings(todo(), one, 'spec')), want(1))
-    const two = [...one, ...round(2)]
-    assert.equal(stageRounds(todo(), two, 'spec'), 2)
-    assert.deepEqual(keys(openFindings(todo(), two, 'spec')), want(2))
-  })
-}
-
-// 並べ直しを書いた後の黒板（K0 が鍵の整合を照らす）。
-const BOARDS = {
-  // test の周 1 に prd の層の P1（F1）と spec の層の S1（F2）。
-  O3: () => ({ todo: todo([R('prd', ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2'])]), records: [rec('test', { layers: ['prd', 'spec'] })] }),
-  // O3 の後、prd の入り 2 に周 1（0 件）。
-  O4: () => ({ todo: todo([R('prd', ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2'])]), records: [rec('prd', { entry: 2 }), rec('test', { layers: ['prd', 'spec'] })] }),
-  // 規則 3 の例（fix）: 入り 1 で全ての段が周 1 を回し、test の周 1 に P1・S1 → R1、prd の入り 2 の周 1 に A1 → R2。
-  O5: () => ({
-    todo: fixTodo({ items: [{ stage: 'analyze', state: 'pending' }, ...validTodo().items], reorders: [R('prd', ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2']), R('analysis', ['prd/findings-1-2-1-4-llm#F1'])] }),
-    records: [rec('analyze'), rec('prd'), rec('prd', { entry: 2, layers: ['analysis'] }), rec('spec'), rec('test', { layers: ['prd', 'spec'] })],
-  }),
-  // impl の周 1 に test の層の T1（F1）と design の層の D1（F2）。
-  O6: () => ({ todo: todo([R('test', ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2'])]), records: [rec('impl', { layers: ['test', 'design'] })] }),
-  RF3: () => ({ todo: todo([R('test', ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2'])]), records: [rec('impl', { layers: ['test', 'design'] })] }),
-  // test の周 1 に S1（F1）と P1（F2）。
-  RF4: () => ({ todo: todo([R('prd', ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2'])]), records: [rec('test', { layers: ['spec', 'prd'] })] }),
-  // spec の周 1 に P1（F1）と T1（F2）。
-  RF7: () => ({ todo: todo([R('prd', ['spec/findings-1-1-1-4-llm#F1', 'spec/findings-1-1-1-4-llm#F2'])]), records: [rec('spec', { layers: ['prd', 'test'] })] }),
-  // impl の周 1 に S1（F1）・D1（F2）・I1（F3）。
-  RF8: () => ({ todo: todo([R('spec', ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2', 'impl/findings-1-1-1-4-llm#F3'])]), records: [rec('impl', { layers: ['spec', 'design', 'impl'] })] }),
-}
-
-test('O1 開いている指摘（境界）: 入り 1・周無しなら []', () => {
-  assert.deepEqual(openFindings(todo(), [], 'spec'), [])
-})
-
-test('O2 開いている指摘（正常）: 周 1 に a、周 2 に b なら [b]。項は 14 の欄を全て持つ', () => {
-  const records = [rec('spec', { round: 1, layers: ['spec'], claim: 'a' }), rec('spec', { round: 2, layers: ['spec'], claim: 'b' })]
-  const f = validFinding()
-  assert.deepEqual(openFindings(todo(), records, 'spec'), [{
-    key: 'spec/findings-1-1-2-4-llm#F1', stage: 'spec', run: 1, entry: 1, round: 2, hand: 4, check: 'llm', method: 'llm',
-    id: 'F1', layer: 'spec', severity: 'high', claim: 'b', path: f.path, quote: f.quote,
-  }])
-})
-
-const OPEN_CASES = [
-  ['O3', '正常', 'test の周 1 の P1・S1 を { from: prd } で戻した', 'O3', { prd: ['test/findings-1-1-1-4-llm#F1'], spec: ['test/findings-1-1-1-4-llm#F2'], test: [], impl: [] }],
-  ['O4', '正常', 'O3 の後、prd の入り 2 に周 1（0 件）', 'O4', { prd: [], spec: ['test/findings-1-1-1-4-llm#F2'] }],
-  ['O5', '正常・2 回戻された段', '規則 3 の例（fix）', 'O5', { spec: ['test/findings-1-1-1-4-llm#F2'], prd: [], analyze: ['prd/findings-1-2-1-4-llm#F1'] }],
-  ['O6', '正常', 'impl の周 1 の T1・D1 を { from: test } で戻した', 'O6', { test: ['impl/findings-1-1-1-4-llm#F1'], impl: ['impl/findings-1-1-1-4-llm#F2'] }],
-]
-for (const [id, kind, what, name, want] of OPEN_CASES) {
-  test(`${id} 開いている指摘（${kind}・${what}）: 並べ直しの原因が自分の層の段に開く`, () => {
-    const b = BOARDS[name]()
-    for (const [s, ks] of Object.entries(want)) assert.deepEqual(keys(openFindings(b.todo, b.records, s)), ks, s)
-  })
-}
-
-test('O7 開いている指摘（境界）: 記録が run: 1、todo が run: 2（並べ直し無し）なら全ての段で []（受け入れた残りを開き直さない）', () => {
-  const records = [rec('spec', { layers: ['spec'] }), rec('impl', { layers: ['impl'] })]
-  for (const s of ['prd', 'spec', 'test', 'impl']) assert.deepEqual(openFindings(todo([], { run: 2 }), records, s), [], s)
-})
-
-test('O8 開いている指摘（正常）: 最後の周に goal の層と上流の層の指摘があれば、層で絞らずに全て返す', () => {
-  const records = [rec('spec', { layers: ['goal', 'prd'] })]
-  assert.deepEqual(keys(openFindings(todo(), records, 'spec')), ['spec/findings-1-1-1-4-llm#F1', 'spec/findings-1-1-1-4-llm#F2'])
-})
-
-test('O9 開いている指摘（正常）: 周 1〜10 のうち周 2 と周 10 に指摘があれば、周 10 の指摘', () => {
-  const records = Array.from({ length: 10 }, (_, i) => rec('spec', { round: i + 1, layers: i + 1 === 2 || i + 1 === 10 ? ['spec'] : [] }))
-  assert.equal(stageRounds(todo(), records, 'spec'), 10)
-  assert.deepEqual(keys(openFindings(todo(), records, 'spec')), ['spec/findings-1-1-10-4-llm#F1'])
-})
-
-test('O10 開いている指摘（境界）: cause に解けない鍵が混ざる黒板（K1）でも、stageRounds・openFindings・reorderFor は投げない', () => {
-  const b = BOARDS.O3()
-  b.todo.reorders[0].cause.push('test/findings-1-1-1-4-llm#F9')
-  for (const s of ['prd', 'spec', 'test', 'impl']) {
-    assert.doesNotThrow(() => stageRounds(b.todo, b.records, s), s)
-    assert.doesNotThrow(() => openFindings(b.todo, b.records, s), s)
-    assert.doesNotThrow(() => reorderFor(b.todo, b.records, s), s)
+test('X1b 導出の例（境界）: prd・spec を 9 回往復して spec の入りが 10 なら stageEntry は 10、stageRounds は 1、openFindings(spec) は入り 10 の指摘、reorderCount(prd) は 9、boardProblems は []', () => {
+  const records = []
+  const reorders = []
+  for (let k = 1; k <= 9; k++) {
+    records.push(rec('prd', { entry: k }), rec('spec', { entry: k, layers: ['prd'] }))
+    reorders.push({ from: 'prd', cause: [`spec/findings-1-${k}-1-4-llm#F1`] })
   }
+  records.push(rec('prd', { entry: 10 }), rec('spec', { entry: 10, layers: ['spec'] }))
+  const td = validTodo({ items: [{ stage: 'prd', state: 'pending' }, { stage: 'spec', state: 'pending' }], reorders })
+  const sorted = [...records].sort((a, b) => (a.stage === b.stage ? a.data.entry - b.data.entry : a.stage === 'prd' ? -1 : 1))
+  assert.equal(stageEntry(td, 'spec'), 10)
+  assert.equal(stageRounds(td, sorted, 'spec'), 1)
+  assert.deepEqual(keys(openFindings(td, sorted, 'spec')), ['spec/findings-1-10-1-4-llm#F1'])
+  assert.equal(reorderCount(td, 'prd'), 9)
+  assert.deepEqual(boardProblems(td, sorted), [])
 })
 
-for (const name of ['O3', 'O4', 'O5', 'O6', 'RF3', 'RF4', 'RF7', 'RF8']) {
-  test(`K0 鍵の整合（正常・${name} の並べ直しを書いた黒板）: boardProblems は []`, () => {
-    const b = BOARDS[name]()
-    assert.deepEqual(boardProblems(b.todo, b.records), [])
+test('X2 導出の例（正常）: 1 つの周に手 2・machine（0 件）、手 4・machine・full（F1）、手 4・llm（F1・F2）なら openFindings(spec) は full の F1、llm の F1、llm の F2', () => {
+  const records = [
+    rec('spec', { hand: 2, method: 'machine', check: 'before' }),
+    rec('spec', { hand: 4, method: 'machine', check: 'full', layers: ['spec'] }),
+    rec('spec', { hand: 4, layers: ['spec', 'spec'] }),
+  ]
+  assert.deepEqual(keys(openFindings(validTodo(), records, 'spec')), ['spec/findings-1-1-1-4-full#F1', 'spec/findings-1-1-1-4-llm#F1', 'spec/findings-1-1-1-4-llm#F2'])
+})
+
+const X3_CASES = [
+  ['cause に今の run の記録に解けない鍵', () => ({
+    todo: validTodo({ reorders: [{ from: 'prd', cause: ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F9'] }] }),
+    records: [rec('test', { layers: ['prd'] })],
+  })],
+  ['cause に前の run の鍵', () => ({
+    todo: validTodo({ run: 2, reorders: [{ from: 'prd', cause: ['test/findings-2-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F1'] }] }),
+    records: [rec('test', { run: 1, layers: ['prd'] }), rec('test', { run: 2, layers: ['prd'] })],
+  })],
+]
+for (const [what, make] of X3_CASES) {
+  test(`X3 導出の例（異常・${what}）: boardProblems が code B4 の項を含む`, () => {
+    const b = make()
+    // 対照: 解けない鍵を除いた並べ直しは整っている。
+    const ok = { ...b.todo, reorders: [{ ...b.todo.reorders[0], cause: b.todo.reorders[0].cause.slice(0, 1) }] }
+    assert.deepEqual(boardProblems(ok, b.records), [])
+    assert.ok(codes(boardProblems(b.todo, b.records)).includes('B4'))
   })
 }
 
-const PROBLEM_CASES = [
-  ['K1', '異常', 'cause の鍵が記録に無い', () => {
-    const b = BOARDS.O3()
-    b.todo.reorders[0].cause.push('test/findings-1-1-1-4-llm#F9')
-    return b
-  }, 1],
-  ['K1', '異常', 'cause の鍵が前の run の記録の指摘を指す', () => ({ todo: todo([R('prd', ['test/findings-1-1-1-4-llm#F1'])], { run: 2 }), records: [rec('test', { layers: ['prd'] })] }), 1],
-  ['K2', '異常', '今の run の記録の段が items に無い', () => ({ todo: todo(), records: [rec('analyze')] }), 1],
-  ['K2', '異常', '記録の entry が stageEntry より大きい', () => ({ todo: todo(), records: [rec('spec', { entry: 2 })] }), 1],
-  ['K3', '異常', '同じ（段・入り）の周が 1 と 3', () => ({ todo: todo(), records: [rec('spec', { round: 1 }), rec('spec', { round: 3 })] }), 1],
-  ['K4a', '異常・指摘を落とす', 'O6 の黒板で cause: [T1]（D1 を落とす）', () => ({ todo: todo([R('test', ['impl/findings-1-1-1-4-llm#F1'])]), records: BOARDS.O6().records }), 1],
-  ['K4b', '異常・最も上流でない', 'test の周 1 に P1・S1、{ from: spec, cause: [P1, S1] }', () => ({ todo: todo([R('spec', ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2'])]), records: BOARDS.O3().records }), 1],
-  ['K4c', '異常・上流が無い', 'impl の周 1 に D1 だけ、{ from: design, cause: [D1] }（回し直しを並べ直しに書いた）', () => ({ todo: todo([R('design', ['impl/findings-1-1-1-4-llm#F1'])]), records: [rec('impl', { layers: ['design'] })] }), 1],
-  ['K4d', '異常・行き先が無い', 'spec の周 1 に goal の層の G1 と P1、{ from: prd, cause: [G1, P1] }', () => ({ todo: todo([R('prd', ['spec/findings-1-1-1-4-llm#F1', 'spec/findings-1-1-1-4-llm#F2'])]), records: [rec('spec', { layers: ['goal', 'prd'] })] }), 1],
-  ['K4e', '異常・最後の周でない', 'spec の入り 1 に周 1（P1）・周 2（P2）、{ from: prd, cause: [P1] }', () => ({ todo: todo([R('prd', ['spec/findings-1-1-1-4-llm#F1'])]), records: [rec('spec', { round: 1, layers: ['prd'] }), rec('spec', { round: 2, layers: ['prd'] })] }), 1],
-  ['K4f', '異常・2 つの段にまたがる', 'cause が spec の周の P1 と test の周の P2', () => ({ todo: todo([R('prd', ['spec/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F1'])]), records: [rec('spec', { layers: ['prd'] }), rec('test', { layers: ['prd'] })] }), 1],
-  ['K5', '異常', 'K1 を 1 つの並べ直しで、K3 を並べ直しの無い段（prd）で同時に崩す', () => ({ todo: todo([R('spec', ['test/findings-1-1-1-4-llm#F9'])]), records: [rec('prd', { round: 1 }), rec('prd', { round: 3 })] }), 2],
-  ['K6', '境界', '前の run の記録の段が今の items に無い（playbook を選び直した）', () => ({ todo: todo([], { run: 2 }), records: [rec('analyze', { run: 1, layers: ['analysis'] })] }), 0],
-]
-for (const [id, kind, what, make, n] of PROBLEM_CASES) {
-  test(`${id} 鍵の整合（${kind}・${what}）: boardProblems が ${n} 件`, () => {
-    const b = make()
-    const got = boardProblems(b.todo, b.records)
-    assert.ok(Array.isArray(got) && got.every((p) => typeof p === 'string' && p.length > 0), '問題の文の配列')
-    assert.equal(got.length, n, JSON.stringify(got))
-  })
-}
+test('X5 導出の例（異常・止まった周と並べ直しの間に周）: spec の周 1 に prd の層、test が入り 1 で周を回してから並べ直し { from: prd } なら code B4 の項を含む', () => {
+  const td = validTodo({ ...PST, reorders: [{ from: 'prd', cause: ['spec/findings-1-1-1-4-llm#F1'] }] })
+  const records = [rec('prd'), rec('prd', { entry: 2 }), rec('spec', { layers: ['prd'] }), rec('spec', { entry: 2 }), rec('test', { layers: ['test'] })]
+  assert.ok(codes(boardProblems(td, records)).includes('B4'))
+})
 
-// 並べ直しの前の黒板と、reorderFor の期待。after があれば、返った値を書いた後の openFindings も照らす。
-const REORDER_CASES = [
-  ['RF1', '境界・周が無い', () => ({ todo: todo(), records: [] }), 'spec', { kind: 'none' }],
-  ['RF1', '境界・RE5（全て 0 件）', () => ({ todo: todo(), records: [rec('spec', { hand: 2, method: 'machine' }), rec('spec', { hand: 2 }), rec('spec', { hand: 4, method: 'machine' }), rec('spec', { hand: 4 })] }), 'spec', { kind: 'none' }],
-  ['RF2', '正常・段の中の回し直し', () => ({ todo: todo(), records: [rec('impl', { layers: ['design', 'impl'] })] }), 'impl', { kind: 'none' },
-    { impl: ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2'] }],
-  ['RF3', '正常', () => ({ todo: todo(), records: [rec('impl', { layers: ['test', 'design'] })] }), 'impl',
-    { kind: 'reorder', from: 'test', cause: ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2'] }],
-  ['RF4', '正常（並びは S1 が先）', () => ({ todo: todo(), records: [rec('test', { layers: ['spec', 'prd'] })] }), 'test',
-    { kind: 'reorder', from: 'prd', cause: ['test/findings-1-1-1-4-llm#F1', 'test/findings-1-1-1-4-llm#F2'] }],
-  ['RF5', '異常・行き先が無い（goal）', () => ({ todo: todo(), records: [rec('spec', { layers: ['goal', 'prd'] })] }), 'spec', { kind: 'unplaceable', layers: ['goal'] }],
-  ['RF6', '異常・行き先が無い（analyze の無い create）', () => ({ todo: todo(), records: [rec('spec', { layers: ['analysis'] })] }), 'spec', { kind: 'unplaceable', layers: ['analysis'] }],
-  ['RF7', '正常・下流の層', () => ({ todo: todo(), records: [rec('spec', { layers: ['prd', 'test'] })] }), 'spec',
-    { kind: 'reorder', from: 'prd', cause: ['spec/findings-1-1-1-4-llm#F1', 'spec/findings-1-1-1-4-llm#F2'] },
-    { prd: ['spec/findings-1-1-1-4-llm#F1'], spec: [], test: ['spec/findings-1-1-1-4-llm#F2'] }],
-  ['RF8', '正常・3 層', () => ({ todo: todo(), records: [rec('impl', { layers: ['spec', 'design', 'impl'] })] }), 'impl',
-    { kind: 'reorder', from: 'spec', cause: ['impl/findings-1-1-1-4-llm#F1', 'impl/findings-1-1-1-4-llm#F2', 'impl/findings-1-1-1-4-llm#F3'] },
-    { spec: ['impl/findings-1-1-1-4-llm#F1'], test: [], impl: ['impl/findings-1-1-1-4-llm#F2', 'impl/findings-1-1-1-4-llm#F3'] }],
-  ['RF9', '正常・前の周を見ない', () => ({ todo: todo(), records: [rec('spec', { round: 1, layers: ['prd'] }), rec('spec', { round: 2, layers: ['spec'] })] }), 'spec', { kind: 'none' }],
-]
-for (const [id, what, make, stage, want, after] of REORDER_CASES) {
-  test(`${id} 並べ直しの原因（${what}）: reorderFor(${stage}) が ${want.kind}${after ? '、返った値を書いた後の openFindings が自分の層の段に開く' : ''}`, () => {
-    const b = make()
-    assert.deepEqual(reorderFor(b.todo, b.records, stage), want)
-    if (!after) return
-    const td = want.kind === 'reorder' ? { ...b.todo, reorders: [...b.todo.reorders, { from: want.from, cause: want.cause }] } : b.todo
-    for (const [s, ks] of Object.entries(after)) assert.deepEqual(keys(openFindings(td, b.records, s)), ks, s)
-  })
-}
+test('X6 導出の例（異常・2 つの止まった周が epoch −1 に在る）: spec と test の入り 1 の周 1 に prd の層、並べ直し { from: prd } が 2 つなら code B4 の項を含む', () => {
+  const td = validTodo({ ...PST, reorders: [{ from: 'prd', cause: ['spec/findings-1-1-1-4-llm#F1'] }, { from: 'prd', cause: ['test/findings-1-1-1-4-llm#F1'] }] })
+  const records = [rec('prd'), rec('spec', { layers: ['prd'] }), rec('test', { layers: ['prd'] })]
+  assert.ok(codes(boardProblems(td, records)).includes('B4'))
+})
+
+test('X7 導出の例（境界・周の後の黒板）: test を外し、prd の周に test の層（書き込みの前）なら boardProblems は B6 の項 1 つで keys はその指摘、afterRound(prd) は { none, revive: [test] }', () => {
+  const td = validTodo({ items: [{ stage: 'prd', state: 'in_progress' }, { stage: 'spec', state: 'pending' }, { stage: 'test', state: 'skipped', reason: '外した' }] })
+  const records = [rec('prd', { layers: ['test'] })]
+  const got = boardProblems(td, records)
+  assert.deepEqual(codes(got), ['B6'])
+  assert.deepEqual(got[0].keys, ['prd/findings-1-1-1-4-llm#F1'])
+  assert.deepEqual(afterRound(td, records, 'prd'), { kind: 'none', revive: ['test'] })
+})
+
+test('X4 導出の例（境界）: items に無い段では openFindings は []、stageRounds は 0、afterRound は { kind: none, revive: [] }、stageEntry は null', () => {
+  const records = [rec('analyze', { layers: ['analysis'] })]
+  assert.deepEqual(openFindings(validTodo(), records, 'analyze'), [])
+  assert.equal(stageRounds(validTodo(), records, 'analyze'), 0)
+  assert.deepEqual(afterRound(validTodo(), records, 'analyze'), { kind: 'none', revive: [] })
+  assert.equal(stageEntry(validTodo(), 'analyze'), null)
+})
