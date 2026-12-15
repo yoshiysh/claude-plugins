@@ -1,0 +1,9 @@
+{
+ "tbd": [
+  {
+   "blocking": true,
+   "id": "TBD-SLOOMP2DRIVER-001",
+   "text": "答えて続く問いに利用者が子の answer・dismiss で答えた後、step が同じ id で返すコマンド（SP-LOOMP2DRIVER-006・SP-LOOMP2CHILD-015）。手の表の規則（SP-LOOMP2DRIVER-014）のままでは台帳が在るので restart・reframe・before・full を返すが、test の restart --step plan は計画を作り直し（planned と plan_tries を戻し cycle を進める）、答えを保つかが決まっていない。選択肢: (a) 同じ id で子の next を続ける形の呼び出し（始めのコマンドを返さず、子の手順の続きだけを回す）を返す、(b) 手の表のコマンドを返し、restart・reframe・before・full が答えと dismiss を保つことを子に課す、(c) 新しい id で手 1 からやり直す。推奨は (a)（answer が止まりを外した子の台帳をそのまま続け、同期し直しで答えを失う経路を作らない）"
+  }
+ ]
+}

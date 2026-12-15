@@ -747,7 +747,7 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 | P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
 | P2 | `writeFindings`（`call` の照合・欄の導き・書き直し）、記録の `call`、`FINDING_CHECKS` と登録簿の名前の重なり、`LOOM_RUN`・`TEST_DESIGN`、status の `loom_call`、`specIds`・`implKey`・`implFiles`・`reproResults`・`classifyFindings` | ledger の `scripts/findings-p2.test.mjs` | 同上（まだ無い export を静的に import すると `board.test.mjs` の既存のテストまで読み込みで落ちるので、別のファイルに置いた） |
 | P2 | 共通の部品（`CALL_ID`・`PART_HANDS`・`PART_METHOD`・`contractProblems`・`contractText`・`runStagedCheck`）と `TEST_STATUS.design_version` の null | ledger の `scripts/common-p2.test.mjs` | 同上 |
-| P2 | driver と子が共通の部品から同じ値を導くこと（一致の性質。driver と子をそれぞれの実際の入口から同じ黒板で動かし、出た値を比べる。子に写しが無いことの静的な照合は置かない） | `tests/loom-p2-agreement.test.mjs` | 兄弟のスキルの CLI を動かす。ケースは `docs/design/loom-p2-test-design.md` の「一致の性質」 |
+| P2 | driver と子が共通の部品から同じ値を導くこと（一致の性質。driver と子をそれぞれの実際の入口から同じ黒板で動かし、出た値を比べる。子に写しが無いことの静的な照合は置かない） | `tests/loom-p2-agreement.test.mjs` | 兄弟のスキルの CLI を動かす。ケースは `traceability.config.json` の `scenarios` の `P2-A-` の id（仕様は `docs/specifications/loom-p2-*.md`） |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
 | S1a | 写しの一致と、正本が今の文と同じこと | `tests/loom-copies.test.mjs` | 複数のスキルのファイルを読む |
 | S1a | ledger に移す Workflow script が無いこと（`inspect_workflow_scripts` が空）と、公開後の形（`plugins/loom/skills/{ledger,<fixture>}`）で兄弟の import が解けること | `tests/loom-publish-layout.test.mjs` | 公開の操作のファイルを読む |

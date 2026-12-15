@@ -1,12 +1,17 @@
 {
   "root": ".",
   "scopePrefixes": [
-    "SP-BP"
+    "SP-BP",
+    "SP-LOOMP2"
   ],
   "specDirectories": [
     {
       "path": "docs/specifications",
       "prefix": "bp-"
+    },
+    {
+      "path": "docs/specifications",
+      "prefix": "loom-p2-"
     }
   ],
   "testDirectories": [
@@ -18,12 +23,46 @@
       "path": "plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp"
     }
   ],
+  "testFiles": [
+    "tests/loom-playbook.test.mjs",
+    "plugins/loom/skills/audit/scripts/p2-stage.test.mjs",
+    "plugins/loom/skills/design/scripts/p2-stage.test.mjs",
+    "plugins/loom/skills/implement/scripts/p2-stage.test.mjs",
+    "plugins/loom/skills/test/scripts/p2-stage.test.mjs",
+    "plugins/loom/skills/verify/scripts/p2-stage.test.mjs",
+    "plugins/loom/skills/ledger/scripts/findings-p2.test.mjs",
+    "plugins/loom/skills/ledger/scripts/common-p2.test.mjs",
+    "plugins/loom/skills/ledger/scripts/board.test.mjs",
+    "plugins/loom/skills/ledger/scripts/surface.test.mjs",
+    "plugins/loom/skills/loom/scripts/stage-driver.test.mjs",
+    "tests/loom-inv.test.mjs"
+  ],
   "sourceDirectories": [
     "plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp",
     {
       "path": "plugins/skill-creator/skills/skill-creator-best-practices/scripts",
       "prefix": "bp"
     }
+  ],
+  "sourceFiles": [
+    "plugins/loom/skills/audit/scripts/audit-cli.mjs",
+    "plugins/loom/skills/audit/scripts/audit-core.mjs",
+    "plugins/loom/skills/design/scripts/design-cli.mjs",
+    "plugins/loom/skills/design/scripts/design-core.mjs",
+    "plugins/loom/skills/implement/scripts/implement-cli.mjs",
+    "plugins/loom/skills/implement/scripts/implement-core.mjs",
+    "plugins/loom/skills/ledger/scripts/api.mjs",
+    "plugins/loom/skills/ledger/scripts/calls.mjs",
+    "plugins/loom/skills/ledger/scripts/contracts.mjs",
+    "plugins/loom/skills/ledger/scripts/log.mjs",
+    "plugins/loom/skills/loom/scripts/loom-cli.mjs",
+    "plugins/loom/skills/loom/scripts/loom-core.mjs",
+    "plugins/loom/skills/loom/scripts/playbook-data.mjs",
+    "plugins/loom/skills/loom/scripts/stage-driver.mjs",
+    "plugins/loom/skills/test/scripts/test-cli.mjs",
+    "plugins/loom/skills/test/scripts/test-core.mjs",
+    "plugins/loom/skills/verify/scripts/verify-cli.mjs",
+    "plugins/loom/skills/verify/scripts/verify-core.mjs"
   ],
   "environmentSkip": {
     "module": "plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/fixtures/harness.mjs",
@@ -137,6 +176,3178 @@
           "expectation": "最小見出し一つは一資産となり台帳を作る。"
         }
       ]
+    },
+    "SP-LOOMP2RUN-001": {
+      "normal": [
+        {
+          "id": "P2-D-1.1",
+          "expectation": "入力: 段の data の test と impl。期待: 照らす先の層が test は [\"spec\"]、impl は [\"spec\",\"test\"]。外させない基準の種類がどちらも [\"repro\",\"numeric\",\"invariant\"]。部分の並びが SP-LOOMP2DRIVER-012・013 の表の行の順と同じ。"
+        },
+        {
+          "id": "P2-D-2.1",
+          "expectation": "入力: analyze・prd・spec・check の段。期待: 4 つとも parts が null。"
+        },
+        {
+          "id": "P2-D-8.1",
+          "expectation": "入力: 段の data の要る入力。期待: test が [{flag:\"test\"}]、impl が [{flag:\"measure\",when:\"numeric\"}]、ほかの段が []。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "data は定数の表で、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "値そのものを定める項で、拒む入力を持たない。崩した data の拒みは SP-LOOMP2RUN-005。"
+      },
+      "boundary": {
+        "notApplicable": "値の表で、空・最大などの境界を持つ入力が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-002": {
+      "normal": [
+        {
+          "id": "P2-D-3.1",
+          "expectation": "入力: playbook の data。期待: create が [\"prd\",\"spec\",\"test\",\"impl\"]、fix が [\"analyze\",\"prd\",\"spec\",\"test\",\"impl\"]、review が [\"check\"] の 3 項だけで、各項の鍵が id・stages・when の 3 つだけ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "定数の表で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "値を定める項で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "3 つの固定の項で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-003": {
+      "normal": [
+        {
+          "id": "P2-D-4.1",
+          "expectation": "入力: 段と playbook の data の全ての入れ子の object と配列。期待: どれも Object.isFrozen が true。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "凍結は読み込みの時に決まり、回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "凍結の有無を確かめる項で、拒む入力を持たない。"
+      },
+      "boundary": {
+        "notApplicable": "凍結しているかの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-004": {
+      "normal": [
+        {
+          "id": "P2-D-5.1",
+          "expectation": "入力: data の照らす先・部分の層・外させない基準の種類・check の全ての値。期待: 層は LAYER_IDS に、種類は CRITERION_KINDS の鍵に、check は FINDING_CHECKS のどれかの種類の名前に在る。"
+        },
+        {
+          "id": "P2-A-8.1",
+          "expectation": "入力: data の全ての check の呼び出しを本物の書き手（test・design の check、verify の before・full、audit の record）に流す。期待: 書いた記録のファイル名が、その書き手の種類の名前の型に合う。data の check を登録に無い名前に変えると、data の形の検査が問題を返し、書き手は終了コード 2 で記録を書かない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "語彙の読み方を定める項で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-D-5.2",
+          "expectation": "入力: FINDING_CHECKS の 1 つの名前（TEST_FINDINGS の cases）を別の名前に変えた写しを渡した data の形の検査。期待: 問題が 1 件以上で、その中に cases を挙げる文がある。"
+        },
+        {
+          "id": "P2-A-8.1",
+          "expectation": "入力: data の全ての check の呼び出しを本物の書き手（test・design の check、verify の before・full、audit の record）に流す。期待: 書いた記録のファイル名が、その書き手の種類の名前の型に合う。data の check を登録に無い名前に変えると、data の形の検査が問題を返し、書き手は終了コード 2 で記録を書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "名前の集合の一致を見る項で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-005": {
+      "normal": [
+        {
+          "id": "P2-D-6.1",
+          "expectation": "入力: 実の段と playbook の data。期待: 問題が 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数の検査で、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-D-6.2",
+          "expectation": "入力: 1 つずつ崩した data（段が欠ける・段が重なる・知らない層・知らない基準の種類・登録に無い check・手 2 の機械と LLM の入れ替え・手 4 の再現と記録の入れ替え・playbook の知らない段・STAGE_RANK の逆順の playbook・playbook の id の重なり）の 10 通り。期待: 10 通りのどれも問題が 1 件以上。"
+        },
+        {
+          "id": "P2-D-8.2",
+          "expectation": "入力: 要る入力の flag が \"foo\" の data と、when が \"bar\" の data。期待: どちらも問題が 1 件以上。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-D-6.3",
+          "expectation": "入力: check の段を含む review の playbook。期待: 問題が 0 件（check は STAGE_RANK の照合から除く）。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-006": {
+      "normal": [
+        {
+          "id": "P2-D-7.1",
+          "expectation": "入力: expand の入力の集合。期待: ちょうど [\"repo\",\"spec\",\"check\",\"test\",\"measure\"] の 5 つ（順は問わない）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "定数の集合で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "定数を定める項で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "5 つの固定の集合で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-007": {
+      "normal": [
+        {
+          "id": "P2-E-1.1",
+          "expectation": "入力: 照合済みの goal、mode の台帳が無い、run が無い黒板で既定の expand。期待: 終了コード 0、out/loom/run-1.json と todo-1.json を書く。"
+        },
+        {
+          "id": "P2-E-1.6",
+          "expectation": "入力: run-1 の end が { kind: \"limit\", reason: \"round_limit\" }。同じ入力の expand。期待: 終了コード 0、run-2.json と todo-2.json を書く。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-E-1.6",
+          "expectation": "入力: run-1 の end が { kind: \"limit\", reason: \"round_limit\" }。同じ入力の expand。期待: 終了コード 0、run-2.json と todo-2.json を書く。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-E-1.2",
+          "expectation": "入力: goal の status に照合済みの版が無い。期待: 終了コード 2、out/loom/ に何も無く、判断ログの行が 0 行。"
+        },
+        {
+          "id": "P2-E-1.4",
+          "expectation": "入力: mode の流れの台帳が在る。期待: 終了コード 2、out/loom/ に run-*・todo-* が無く、判断ログの行が 0 行。"
+        },
+        {
+          "id": "P2-E-1.5",
+          "expectation": "入力: run-1 の LOOM_RUN の end が null。期待: 終了コード 2、run-2.json・todo-2.json を書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-1.3",
+          "expectation": "入力: goal の status の照合済みの版が goal の契約の version と 1 字違う。期待: 終了コード 2、out/loom/ に何も無く、判断ログの行が 0 行。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-008": {
+      "normal": {
+        "notApplicable": "前の run の決め方が通常と違うのは todo の無い run が在る黒板だけ。通常の黒板は SP-LOOMP2RUN-009・010 のケースが持つ。"
+      },
+      "recovery": [
+        {
+          "id": "P2-E-3.3",
+          "expectation": "入力: run-1（todo あり、end あり）と、todo-2 の無い run-2.json。run-2.json の入力は今の expand と違い、run-1 とは同じ。期待: 終了コード 0、番号 2 で run-2.json と todo-2.json を書き直す（比べる相手は run-1）。"
+        },
+        {
+          "id": "P2-E-3.5",
+          "expectation": "入力: todo の無い run-1.json だけが在り、今の入力がそれと違う。期待: 比べず終了コード 0、番号 1 で run-1.json と todo-1.json を書く。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-E-3.4",
+          "expectation": "入力: E-3.3 の黒板で、今の入力が run-1 と repo だけ違う（run-2.json とは同じ）。期待: 終了コード 2、problems が [\"repo\"] を含み、run-2.json・todo-2.json を書き換えない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-3.3",
+          "expectation": "入力: run-1（todo あり、end あり）と、todo-2 の無い run-2.json。run-2.json の入力は今の expand と違い、run-1 とは同じ。期待: 終了コード 0、番号 2 で run-2.json と todo-2.json を書き直す（比べる相手は run-1）。"
+        },
+        {
+          "id": "P2-E-3.5",
+          "expectation": "入力: todo の無い run-1.json だけが在り、今の入力がそれと違う。期待: 比べず終了コード 0、番号 1 で run-1.json と todo-1.json を書く。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-009": {
+      "normal": [
+        {
+          "id": "P2-E-2.14",
+          "expectation": "入力: 既定の expand の後の LOOM_RUN。期待: repo が repo の realpath と等しく、refs[0].path が \"docs/spec.md\"。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-E-2.11",
+          "expectation": "入力: 同じ入力で run-2 を始め、最初の step。期待: 返り値の command が test の restart で args に --step plan を持つ（init でない）。"
+        },
+        {
+          "id": "P2-I-3",
+          "expectation": "入力: 本物の流れの I-2a（round_limit で終わった run-1）の後。期待: (1) 入力の 5 つを 1 つずつ変えた expand 5 回は全て終了コード 2 で、run-2.json・todo-2.json・measure-2.json・判断ログの行を書かない。(2) 同じ入力の expand は終了コード 0。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-E-2.1",
+          "expectation": "入力: 前の run と repo だけが違う。期待: 終了コード 2、problems の欄が [\"repo\"] だけ。run-2.json・todo-2.json・measure-2.json・判断ログの行のどれも書かない。"
+        },
+        {
+          "id": "P2-E-2.2",
+          "expectation": "入力: spec の path の集合だけが違う（1 つ足す・1 つ減らす・1 つ替える の 3 通り）。期待: 3 通りとも終了コード 2、problems の欄が [\"spec\"] だけ、何も書かない。"
+        },
+        {
+          "id": "P2-E-2.3",
+          "expectation": "入力: check だけが違う。期待: 終了コード 2、problems の欄が [\"check\"] だけ、何も書かない。"
+        },
+        {
+          "id": "P2-E-2.4",
+          "expectation": "入力: test だけが違う（argv を変える、前が null で今が argv の 2 通り）。期待: 2 通りとも終了コード 2、problems の欄が [\"test\"] だけ、何も書かない。"
+        },
+        {
+          "id": "P2-E-2.5",
+          "expectation": "入力: measure の定義の中身だけが違う。期待: 終了コード 2、problems の欄が [\"measure\"] だけ、何も書かない。"
+        },
+        {
+          "id": "P2-E-2.6",
+          "expectation": "入力: 5 つ全てが違う。期待: 終了コード 2、problems の欄が repo・spec・check・test・measure の 5 つ。"
+        },
+        {
+          "id": "P2-E-2.10",
+          "expectation": "入力: --check を 2 つ渡し、順だけが前の run と逆。期待: 終了コード 2、problems の欄が [\"check\"] だけ、何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-2.6",
+          "expectation": "入力: 5 つ全てが違う。期待: 終了コード 2、problems の欄が repo・spec・check・test・measure の 5 つ。"
+        },
+        {
+          "id": "P2-E-2.7",
+          "expectation": "入力: --spec を 2 つ渡し、順だけが前の run と逆。期待: 終了コード 0、run-2.json を書く。"
+        },
+        {
+          "id": "P2-E-2.8",
+          "expectation": "入力: --measure のファイルの path は違い、中身が同じ。期待: 終了コード 0、run-2.json を書く。"
+        },
+        {
+          "id": "P2-E-2.9",
+          "expectation": "入力: playbook と --skip だけが違う。期待: 終了コード 0、run-2.json を書く。"
+        },
+        {
+          "id": "P2-E-2.10",
+          "expectation": "入力: --check を 2 つ渡し、順だけが前の run と逆。期待: 終了コード 2、problems の欄が [\"check\"] だけ、何も書かない。"
+        },
+        {
+          "id": "P2-E-2.12",
+          "expectation": "入力: --repo を、前の run の repo への symlink と、末尾に / を付けた path の 2 通りで渡す。期待: 2 通りとも終了コード 0。"
+        },
+        {
+          "id": "P2-E-2.13",
+          "expectation": "入力: 前の run は --spec docs/spec.md、今は同じファイルの絶対 path。期待: 終了コード 0。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-010": {
+      "normal": [
+        {
+          "id": "P2-E-3.1",
+          "expectation": "入力: run-1.json と todo-1.json が在り end 済み。期待: 新しい run の番号が 2（run-2.json・todo-2.json）。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-E-3.2",
+          "expectation": "入力: run-1 が end 済み、run-2.json が在り todo-2.json が無い。期待: 番号 2 で run-2.json と todo-2.json を書き、run-3.json を書かない。"
+        }
+      ],
+      "error": {
+        "notApplicable": "番号の決め方は入力を拒まない。入力の違いの拒みは SP-LOOMP2RUN-009。"
+      },
+      "boundary": [
+        {
+          "id": "P2-E-3.2",
+          "expectation": "入力: run-1 が end 済み、run-2.json が在り todo-2.json が無い。期待: 番号 2 で run-2.json と todo-2.json を書き、run-3.json を書かない。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-011": {
+      "normal": [
+        {
+          "id": "P2-E-13.2",
+          "expectation": "入力: prd・spec を外す expand。期待: 判断ログに kind が skip の行が段ごとに 1 行（2 行）在り、readLog で読める。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-E-4.1",
+          "expectation": "入力: 判断ログに run 2 の prd・spec の skip の行だけが在り、run-2.json・todo-2.json が無い。期待: 番号 2 で書き、判断ログの run 2 の skip の行は 2 行のまま。"
+        },
+        {
+          "id": "P2-E-4.2",
+          "expectation": "入力: E-4.1 の黒板で --skip に test を足す（goal の基準は none）。期待: 判断ログに test の skip の行だけを 1 行足す（run 2 の skip の行が 3 行）。"
+        }
+      ],
+      "error": {
+        "notApplicable": "書く順の項で拒む入力が無い。拒むときに何も書かないことは SP-LOOMP2RUN-021。"
+      },
+      "boundary": [
+        {
+          "id": "P2-E-4.3",
+          "expectation": "入力: E-4.2 の後、--skip から test を外して書き直す。期待: 判断ログの test の行は消えない。step の disclosures の 1 は prd と spec の 2 行だけで test を含まない。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-012": {
+      "normal": [
+        {
+          "id": "P2-E-5.1",
+          "expectation": "入力: 既定の expand（--check [\"node\",\"-v\"]、--test を渡す）。期待: LOOM_RUN が schema 1・run 1・repo が realpath・goal_version が goal の version・refs が [{layer:\"spec\", path:\"docs/spec.md\", hash: 中身の sha256 の 16 進の先頭 16 字}]・checks が [[\"node\",\"-v\"]]・test が渡した argv・measure が []・calls が []・frames が {}・end が null。"
+        },
+        {
+          "id": "P2-E-8.3",
+          "expectation": "入力: goal に numeric の基準、--measure に定義 [{criterion, argv}] のファイル。期待: LOOM_RUN.measure が同じ定義の配列で、path の文字列でない。out/loom/measure-1.json の中身が同じ定義。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "書く値を定める項で回復の経路が無い。書き直しは SP-LOOMP2RUN-010。"
+      },
+      "error": {
+        "notApplicable": "形に合わない LOOM_RUN の拒みは SP-LOOMP2CHILD-043。入力の拒みは SP-LOOMP2RUN-013〜015。"
+      },
+      "boundary": [
+        {
+          "id": "P2-E-5.2",
+          "expectation": "入力: --spec を 2 つ、--check を 2 つ。期待: refs が 2 項、checks が 2 項で渡した順。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-013": {
+      "normal": [
+        {
+          "id": "P2-E-6.5",
+          "expectation": "入力: 仕様の ID がちょうど 1 つ（SP-A-1）の文。期待: 終了コード 0、refs が 1 項。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "始める前の入力の照合で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-6.1",
+          "expectation": "入力: --spec が repo の外のファイル。期待: 終了コード 2、out/loom/ に何も書かない。"
+        },
+        {
+          "id": "P2-E-6.2",
+          "expectation": "入力: --spec がディレクトリ。期待: 終了コード 2、何も書かない。"
+        },
+        {
+          "id": "P2-E-6.4",
+          "expectation": "入力: 仕様の ID が 0 件の文と、形の崩れた ID（SP-a-1・xSP-A-3）だけの文の 2 通り。期待: 2 通りとも終了コード 2、何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-6.3",
+          "expectation": "入力: --spec が repo の中の symlink（指す先は repo の中の通常のファイル）。期待: 終了コード 2、何も書かない。"
+        },
+        {
+          "id": "P2-E-6.5",
+          "expectation": "入力: 仕様の ID がちょうど 1 つ（SP-A-1）の文。期待: 終了コード 0、refs が 1 項。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-014": {
+      "normal": [
+        {
+          "id": "P2-E-7.3",
+          "expectation": "入力: test を外さず --test [\"node\",\"tool.mjs\"] を渡す。期待: 終了コード 0、LOOM_RUN.test が [\"node\",\"tool.mjs\"]。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "始める前の入力の照合で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-7.1",
+          "expectation": "入力: test を外さず --test が無い。期待: 終了コード 2、何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-7.2",
+          "expectation": "入力: goal の基準が none だけで test を外し（impl も外す）、--test が無い。期待: 終了コード 0、LOOM_RUN.test が null。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-015": {
+      "normal": [
+        {
+          "id": "P2-E-8.3",
+          "expectation": "入力: goal に numeric の基準、--measure に定義のファイル。期待: out/loom/measure-1.json の中身が渡したファイルの定義と同じ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "写しは 1 回だけ書き、回復の経路を持たない。書き直しの番号は SP-LOOMP2RUN-010。"
+      },
+      "error": [
+        {
+          "id": "P2-E-8.1",
+          "expectation": "入力: goal に numeric の基準、impl を外さない、--measure が無い。期待: 終了コード 2、何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-8.2",
+          "expectation": "入力: goal に numeric の基準、impl を外す（test も外す）、--measure が無い。期待: 終了コード 0。"
+        },
+        {
+          "id": "P2-E-8.4",
+          "expectation": "入力: E-8.3 の後に step を 3 回。期待: measure-1.json のバイトが変わらず、ほかの measure-*.json が無い。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-016": {
+      "normal": [
+        {
+          "id": "P2-E-9.1",
+          "expectation": "入力: create で --skip prd=<理由> --skip spec=<理由>。期待: todo の items が [prd: skipped と理由, spec: skipped と理由, test: pending, impl: pending] の順。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "展開は 1 回の書き込みで回復の経路が無い。書き直しは SP-LOOMP2RUN-010・011。"
+      },
+      "error": {
+        "notApplicable": "拒む展開は SP-LOOMP2RUN-017〜021。"
+      },
+      "boundary": [
+        {
+          "id": "P2-E-9.2",
+          "expectation": "入力: goal の基準が none だけで、prd・spec・test・impl の 4 つを全て外す。期待: items の 4 つとも skipped で、それぞれ渡した理由を持つ。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-017": {
+      "normal": [
+        {
+          "id": "P2-E-9.1",
+          "expectation": "入力: create で prd・spec を 1 度ずつ理由つきで外す。期待: 終了コード 0。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "始める前の入力の照合で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-17.1",
+          "expectation": "入力: create で --skip check=x（playbook に無い段）。期待: 終了コード 2、problems に check を挙げる文、何も書かない。"
+        },
+        {
+          "id": "P2-E-17.2",
+          "expectation": "入力: --skip prd=a --skip prd=b（同じ段を 2 度）。期待: 終了コード 2、problems に prd を挙げる文、何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-17.3",
+          "expectation": "入力: --skip prd=（理由が空）。期待: 終了コード 2、何も書かない。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-018": {
+      "normal": [
+        {
+          "id": "P2-E-10.2",
+          "expectation": "入力: 既定の展開の todo。期待: T1 の問題が 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数の検査で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-10.1",
+          "expectation": "入力: impl の項目が欠けた todo、test と impl の順が逆の todo、reason の無い skipped の項目を持つ todo の 3 つ。期待: 3 つとも T1 の問題が 1 件以上。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "並びと理由の有無の一致を見る項で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2RUN-019": {
+      "normal": [
+        {
+          "id": "P2-E-11.3",
+          "expectation": "入力: 外す段が無い create の todo と refs が空。期待: T2 の問題が 0 件（spec は prd が、test は spec が作る）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数の検査で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-11.1",
+          "expectation": "入力: prd・spec を外し、refs に層 spec が無い（--spec を渡さない）。期待: T2 の問題が 1 件以上。expand は終了コード 2 で何も書かない。"
+        },
+        {
+          "id": "P2-E-11.2",
+          "expectation": "入力: prd・spec を外し refs に spec が在り、test を外して impl を外さない。期待: T2 の問題が 1 件以上（impl の照らす先 test を作る段が無い）。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-11.3",
+          "expectation": "入力: 外す段が無い create の todo と refs が空。期待: T2 の問題が 0 件（spec は prd が、test は spec が作る）。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-020": {
+      "normal": [
+        {
+          "id": "P2-E-12.2",
+          "expectation": "入力: goal の基準が none だけで test・impl を外す。期待: T3 の問題が 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数の検査で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-12.1",
+          "expectation": "入力: 基準の種類 repro・numeric・invariant のそれぞれで、test を外す・impl を外す の 6 つの組。期待: 6 つとも T3 の問題が 1 件以上。expand は終了コード 2 で何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-E-12.2",
+          "expectation": "入力: goal の基準が none だけで test・impl を外す。期待: T3 の問題が 0 件。"
+        }
+      ]
+    },
+    "SP-LOOMP2RUN-021": {
+      "normal": {
+        "notApplicable": "拒むことを定める項。受けた展開の振る舞いは SP-LOOMP2RUN-016。"
+      },
+      "recovery": {
+        "notApplicable": "拒むと何も書かないので回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-E-13.1",
+          "expectation": "入力: T2 と T3 が両方外れる expand（基準 repro、prd・spec・test を外し --spec を渡さない）。期待: 終了コード 2、problems が T2 と T3 の両方を含む。run-*.json・todo-*.json・判断ログの行を書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "問題が 1 件以上かの 2 値で、境界は各検査（SP-LOOMP2RUN-018〜020）のケースが持つ。"
+      }
+    },
+    "SP-LOOMP2RUN-022": {
+      "normal": {
+        "notApplicable": "排他の拒みだけを定める項。片方だけの黒板の振る舞いは各流れのケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "拒みで回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-M-1.1",
+          "expectation": "入力: mode の流れの台帳が在る黒板で expand。期待: 終了コード 2、out/loom/ に run-*・todo-* を書かない。"
+        },
+        {
+          "id": "P2-M-1.2",
+          "expectation": "入力: LOOM_RUN が在る黒板で mode の流れの init。期待: 終了コード 2、mode の台帳を作らない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "台帳の在る無しの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-001": {
+      "normal": [
+        {
+          "id": "P2-R1-1.1",
+          "expectation": "入力: 前の run が無い黒板の最初の step。期待: id が \"c1\"。"
+        },
+        {
+          "id": "P2-R1-1.6",
+          "expectation": "入力: 本物の流れの全ての run。期待: 全ての run-*.json の calls[].id が /^c[1-9]\\d*$/ に合い、黒板の中で重ならない。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-R1-1.2",
+          "expectation": "入力: run-1 の calls が c1〜c3 で end 済み。run-2 の最初の step。期待: id が \"c4\"。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-R1-1.5",
+          "expectation": "入力: run-1 の calls が c1〜c3 で、test の status が loom_call \"c1\"・complete のまま残る。run-2 の最初の呼び出しも test の設計。期待: run-2 の id が \"c4\"。続く step が同じ \"c4\" の呼び出しを返す（run-1 の status で終わったとしない）。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-R1-1.1",
+          "expectation": "入力: 前の run が無い黒板の最初の step。期待: id が \"c1\"。"
+        },
+        {
+          "id": "P2-R1-1.2",
+          "expectation": "入力: run-1 の calls が c1〜c3 で end 済み。run-2 の最初の step。期待: id が \"c4\"。"
+        },
+        {
+          "id": "P2-R1-1.3",
+          "expectation": "入力: run-1 の calls が c1 と c3（c2 が無い）で end 済み。期待: run-2 の最初の id が \"c4\"（件数 + 1 の \"c3\" でない）。"
+        },
+        {
+          "id": "P2-R1-1.4",
+          "expectation": "入力: run-1 の最大が c5。run-2 は最初の step で goal_changed になり calls が 0 件。期待: run-3 の最初の id が \"c6\"。"
+        },
+        {
+          "id": "P2-R1-1.7",
+          "expectation": "入力: 前の run の calls の最大が c9。期待: 次の id が \"c10\"（文字列の最大で比べない）。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-002": {
+      "normal": [
+        {
+          "id": "P2-R1-2.1",
+          "expectation": "入力: 既定の黒板で test の段の各部分を返した直後の LOOM_RUN。期待: calls の最後の項の id・stage・round・hand・part が返り値と等しく、entry が 1。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-R1-2.3",
+          "expectation": "入力: 終わっていない呼び出しで step を 2 回。期待: 2 回とも同じ id を返し、calls の項の数が変わらない。"
+        }
+      ],
+      "error": {
+        "notApplicable": "項を足す規則で拒む入力が無い。項の形の拒みは SP-LOOMP2CHILD-043。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R1-2.2",
+          "expectation": "入力: 6 種の部分の呼び出しの項。期待: machine の項の check がその検査の名前（cases・ids・before・units・full）、record の項の check が \"llm\"。design・llm・repro・generate の項は check を持たない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-003": {
+      "normal": [
+        {
+          "id": "P2-R1-4.1",
+          "expectation": "入力: 機械の部分（test の cases）で、call が今の id の記録が在る。期待: 次の部分（LLM）の呼び出しを返す。"
+        },
+        {
+          "id": "P2-R1-4.3",
+          "expectation": "入力: 子を動かす部分（test の設計）で、test の status が complete・loom_call が今の id。期待: 次の部分の呼び出しを返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わりの判定で回復の経路が無い。前の id の扱いは SP-LOOMP2DRIVER-004。"
+      },
+      "error": {
+        "notApplicable": "終わりの判定は拒む入力を持たない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R1-4.2",
+          "expectation": "入力: 機械の部分で記録が無く、子の status が complete・loom_call が今の id。期待: 同じ id の呼び出しを返す。"
+        },
+        {
+          "id": "P2-R1-4.4",
+          "expectation": "入力: 子を動かす部分で、status が complete で loom_call が無い。期待: 同じ id の呼び出しを返す。"
+        },
+        {
+          "id": "P2-R1-4.5",
+          "expectation": "入力: 子を動かす部分で、今の id の記録だけが在り status の loom_call が前の id。期待: 同じ id の呼び出しを返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-004": {
+      "normal": {
+        "notApplicable": "今の id の記録・status が無い黒板だけの規則。今の id での終わりは SP-LOOMP2DRIVER-003。"
+      },
+      "recovery": [
+        {
+          "id": "P2-R1-5.1",
+          "expectation": "入力: 今の呼び出しが機械の部分で、前の id の記録だけが在る。期待: 同じ id の呼び出しを返す。"
+        },
+        {
+          "id": "P2-R1-5.2",
+          "expectation": "入力: 今の呼び出しが子を動かす部分で、前の id の status（complete）だけが在る。期待: 同じ id の呼び出しを返す。"
+        },
+        {
+          "id": "P2-R1-5.3",
+          "expectation": "入力: 前の run の id の status（complete）だけが在る。期待: 同じ id の呼び出しを返す。"
+        }
+      ],
+      "error": {
+        "notApplicable": "どの黒板でも同じ呼び出しを返し、拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R1-5.3",
+          "expectation": "入力: 前の run の id の status（complete）だけが在る。期待: 同じ id の呼び出しを返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-005": {
+      "normal": [
+        {
+          "id": "P2-R1-6.1",
+          "expectation": "入力: impl の手 4 の部分が全て終わった後に、DESIGN の単位の paths の 1 つのファイルを変える。期待: 手 4 の最初の部分（verify full）を新しい id で返し、round は同じ。"
+        },
+        {
+          "id": "P2-R1-6.2",
+          "expectation": "入力: test の手 4 の部分が全て終わった後に、TEST_DESIGN の path のファイルを変える。期待: 手 4 の最初の部分（verify before）を新しい id で返す。"
+        },
+        {
+          "id": "P2-R1-6.3",
+          "expectation": "入力: test の手 2 の部分が全て終わった後に TEST_DESIGN.version が変わる。期待: 手 2 の最初の部分（test check の cases）を新しい id で返す。"
+        },
+        {
+          "id": "P2-R1-6.4",
+          "expectation": "入力: impl の手 2 の部分が全て終わった後に DESIGN.version が変わる。期待: 手 2 の最初の部分（design check の units）を新しい id で返す。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-R1-6.7",
+          "expectation": "入力: R1-6.1 の後、手 4 を流し終える。期待: 同じ（run・entry・round・hand・check）の full の記録が 1 つだけで、その call が新しい id。"
+        }
+      ],
+      "error": {
+        "notApplicable": "呼び直しは黒板の値で決まり、拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R1-6.5",
+          "expectation": "入力: impl の手 4 の後に、単位の test_uses だけにあるファイルを変える。期待: 呼び直さず、周の後へ進む。"
+        },
+        {
+          "id": "P2-R1-6.6",
+          "expectation": "入力: 手の部分が全て終わり、何も変えない。期待: 呼び直さない。"
+        },
+        {
+          "id": "P2-R1-6.8",
+          "expectation": "入力: 手 4 の最初の部分の後、最後の部分を返す前に照らすものを変える。期待: 手の部分が全て終わった時に手 4 の最初から新しい id で返す。"
+        },
+        {
+          "id": "P2-R1-6.9",
+          "expectation": "入力: R1-6.8 で呼び直した後、照らすものを変えずに手を流し終える。期待: 2 度目は呼び直さない。"
+        },
+        {
+          "id": "P2-R1-6.10",
+          "expectation": "入力: 手の途中で照らすものを変え、最後の部分の前に元のバイトに戻す。期待: 呼び直さない。"
+        },
+        {
+          "id": "P2-R1-6.11",
+          "expectation": "入力: test の手 2 の cases に指摘があり手を早く終えた後、TEST_DESIGN.version が変わる。期待: 周 2 の手 1 を返さず、手 2 の cases を新しい id で返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-006": {
+      "normal": [
+        {
+          "id": "P2-R2-1.1",
+          "expectation": "入力: 子を動かす部分（design の設計）の status が needs_input・loom_call が今の id。期待: stop が \"needs_input\"、halted_skill が \"design\"、questions が子の status の問い。LOOM_RUN.end が null のまま。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-R2-1.2",
+          "expectation": "入力: R2-1.1 の後、子の CLI の answer で答える。期待: 次の step が同じ id の呼び出しを返す（command は TBD-SLOOMP2DRIVER-001 の決定に従う）。"
+        },
+        {
+          "id": "P2-R2-1.3",
+          "expectation": "入力: R2-1.1 の後、子の CLI の dismiss。期待: 次の step が同じ id の呼び出しを返す。"
+        },
+        {
+          "id": "P2-I-5b",
+          "expectation": "入力: 本物の流れで design の役が価値の問いを出す。期待: needs_input・halted_skill \"design\"・end が null。design の answer の後、step が同じ id を返し、complete まで回る。"
+        }
+      ],
+      "error": {
+        "notApplicable": "答えて続く問いは拒まない。答えて続く問いの間の expand の拒みは SP-LOOMP2DRIVER-009。"
+      },
+      "boundary": {
+        "notApplicable": "止まりかどうかの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-007": {
+      "normal": [
+        {
+          "id": "P2-R2-2.1",
+          "expectation": "入力: SP-LOOMP2DRIVER-038 の表の 13 の reason のそれぞれを起こす黒板（起こし方は各項のケース）。期待: end が 1 回だけ書かれ、返り値の kind・reason と等しい。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "end の後の step は SP-LOOMP2DRIVER-045。"
+      },
+      "error": {
+        "notApplicable": "end の書き方は拒む入力を持たない。"
+      },
+      "boundary": {
+        "notApplicable": "理由ごとの値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-008": {
+      "normal": [
+        {
+          "id": "P2-R2-3.1",
+          "expectation": "入力: test・impl が両方合格する黒板。期待: stop が \"complete\"、end が { kind: \"complete\" }。"
+        },
+        {
+          "id": "P2-I-1",
+          "expectation": "入力: 本物の流れ。test の設計の役は SP-A-1・SP-A-2 を 1 つのケースの covers に置き、執筆の役は src/app.mjs の add を確かめるテスト（実装の前に落ちる）を書き、実装の役は add を書き、audit の役は指摘 0。期待: 部分の列が H-1.1 と H-2.1 の列を続けたもの。どの子も終了コード 0。stop が \"complete\"、end が { kind: \"complete\" }、todo の test・impl が passed。impl の手 4 の項の sig が verify の status の impl_key と等しい。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "完了は終わりの規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "完了は拒む入力を持たない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R2-3.2",
+          "expectation": "入力: goal の基準が none だけで prd・spec・test・impl を全て外す。期待: 最初の step が stop \"complete\"、calls が空。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-009": {
+      "normal": [
+        {
+          "id": "P2-R2-4.1",
+          "expectation": "入力: round_limit で終わった後に同じ入力で expand。期待: 終了コード 0、run-2.json・todo-2.json を書く。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-R2-4.2",
+          "expectation": "入力: 終わる返しの後に、--skip だけを変えた expand（入力の 5 つは同じ）。期待: 終了コード 0、run-2.json を書く。"
+        },
+        {
+          "id": "P2-I-3",
+          "expectation": "入力: 本物の流れの I-2a の後、同じ入力で run-2 を始める。期待: run-2 の最初の id が run-1 の最大の次で、command が test の restart（--step plan）。run-1 の test の status（loom_call が run-1 の id）で終わったとしない。合格する役の出力で complete まで回る。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-R2-1.4",
+          "expectation": "入力: 答えて続く問いで止まっている（end が null）黒板で expand。期待: 終了コード 2、run-2.json を書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "前の run の end の在る無しの 2 値で、境界は SP-LOOMP2RUN-007 のケースが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-010": {
+      "normal": [
+        {
+          "id": "P2-R3-1.1",
+          "expectation": "入力: test の手 2 の LLM の呼び出し。期待: --layer-target がちょうど test=contract:TEST_DESIGN・spec=docs/spec.md・goal=contract:GOAL の 3 つ。"
+        },
+        {
+          "id": "P2-R3-1.2",
+          "expectation": "入力: test の手 4 の LLM。TEST_DESIGN.files が 1 つと 2 つの 2 通り。期待: test=<各 path>（ファイルの数だけ）・test=contract:TEST_DESIGN・spec=docs/spec.md・goal=contract:GOAL。"
+        },
+        {
+          "id": "P2-R3-1.3",
+          "expectation": "入力: impl の手 2 の LLM。DESIGN.files が 2 つ。期待: design=attached:DESIGN:<2 つの名前>・spec=docs/spec.md・test=contract:TEST_DESIGN・goal=contract:GOAL。"
+        },
+        {
+          "id": "P2-R3-1.4",
+          "expectation": "入力: impl の手 4 の LLM。期待: impl=<IMPLEMENT_STATUS の各 path>・spec=docs/spec.md・test=<TEST_DESIGN の各 path>・design=attached:DESIGN:<各名前>・goal=contract:GOAL。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "引数の組み立てで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "driver が組み立てる引数で、受けて拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-R3-1.2",
+          "expectation": "入力: test の手 4 の LLM。TEST_DESIGN.files が 1 つと 2 つの 2 通り。期待: test=<各 path>（ファイルの数だけ）・test=contract:TEST_DESIGN・spec=docs/spec.md・goal=contract:GOAL。"
+        },
+        {
+          "id": "P2-R3-1.5",
+          "expectation": "入力: --spec を 2 つ渡した run。期待: どの LLM の呼び出しも spec= を 2 つ持つ。"
+        },
+        {
+          "id": "P2-R3-1.6",
+          "expectation": "入力: test の段の LLM の呼び出し。期待: impl= と design= を持たない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-011": {
+      "normal": [
+        {
+          "id": "P2-R3-3.1",
+          "expectation": "入力: LLM の記録の各指摘の path が、その層に渡した表記のどれか。期待: bad_record にせず周の後へ進む。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "照合で終わる返しにするだけで、回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-R3-3.2",
+          "expectation": "入力: path が渡した表記のどれでもない（\"src/other.mjs\"）。期待: end が { kind: \"limit\", reason: \"bad_record\" }。"
+        },
+        {
+          "id": "P2-R3-3.3",
+          "expectation": "入力: 層 spec の指摘の path が別の層に渡した表記（contract:TEST_DESIGN）。期待: bad_record。"
+        },
+        {
+          "id": "P2-R3-3.4",
+          "expectation": "入力: test の段の LLM の記録に、対象を渡していない層 impl の指摘。期待: bad_record（持ち越さない）。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-R3-3.5",
+          "expectation": "入力: 層 goal の LLM の指摘で path が contract:GOAL。期待: bad_record にせず、goal_layer の終わる返し。"
+        },
+        {
+          "id": "P2-R3-3.6",
+          "expectation": "入力: 機械の記録の指摘の path が任意の文字列。期待: bad_record にしない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-012": {
+      "normal": [
+        {
+          "id": "P2-H-1.1",
+          "expectation": "入力: 指摘 0 の test の段。期待: 部分の列が design・machine(cases)・llm・record・generate・machine(before)・machine(ids)・llm・record。各 skill と command が SP-LOOMP2DRIVER-012 の表の行のとおり。"
+        },
+        {
+          "id": "P2-H-1.2",
+          "expectation": "入力: H-1.1 の各 args。期待: 全てが --state と --loom-call <id> を持ち、test の restart --step write 以外が --stage test を持つ。手 1 は --repo・--spec、手 2 の LLM・記録は --phase test-h2、手 4 は --phase test-h4。"
+        },
+        {
+          "id": "P2-H-1.3",
+          "expectation": "入力: H-1.1 の手 4 の before（周 1）。期待: verify init に --mode before と、LOOM_RUN の checks の各 --check・test の --test を渡す（measure があれば out/loom/measure-<run>.json の --measure）。"
+        },
+        {
+          "id": "P2-H-1.4",
+          "expectation": "入力: H-1.1 の command・args を本物の子の CLI に渡す。期待: どれも終了コード 0。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "部分の並びの表で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "手の表は入力を拒まない（拒むのは子の照合）。"
+      },
+      "boundary": {
+        "notApplicable": "部分の並びは固定で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-013": {
+      "normal": [
+        {
+          "id": "P2-H-2.1",
+          "expectation": "入力: 指摘 0 の impl の段（needsRepro が空）。期待: 部分の列が design・machine(units)・llm・record・generate・machine(full)・llm・record（repro を返さない）。"
+        },
+        {
+          "id": "P2-H-2.2",
+          "expectation": "入力: H-2.1 の各 args。期待: design init は --repo・--spec を持ち、implement は --stage を持たず、verify full は --stage impl を持つ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "部分の並びの表で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "手の表は入力を拒まない。"
+      },
+      "boundary": {
+        "notApplicable": "部分の並びは固定。再現を返す境界は SP-LOOMP2DRIVER-017。"
+      }
+    },
+    "SP-LOOMP2DRIVER-014": {
+      "normal": [
+        {
+          "id": "P2-H-3.1",
+          "expectation": "入力: 周 1 の手 1、test の台帳が無い。期待: command が test の init。"
+        },
+        {
+          "id": "P2-H-3.2",
+          "expectation": "入力: 周 2 の手 1。期待: test の restart、--step plan。"
+        },
+        {
+          "id": "P2-H-3.3",
+          "expectation": "入力: 手 3。期待: test の restart、--step write。"
+        },
+        {
+          "id": "P2-H-3.4",
+          "expectation": "入力: test の手 4 の before、verify の台帳が無い（周 1）と在る（周 2）。期待: verify init --mode before と verify before。"
+        },
+        {
+          "id": "P2-H-3.5",
+          "expectation": "入力: run の最初の LLM の部分と、2 つ目以降（phase が違っても）。期待: audit init と audit reframe。"
+        },
+        {
+          "id": "P2-H-3.6",
+          "expectation": "入力: impl の周 1・周 2 の手 1 と手 3。期待: design init・design restart、implement init・implement restart。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-H-3.7",
+          "expectation": "入力: run-2 の最初（run-1 の子の台帳が全て在る）。期待: test の restart --step plan（init でない）。"
+        }
+      ],
+      "error": {
+        "notApplicable": "台帳の在る無しで選ぶだけで拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-3.4",
+          "expectation": "入力: test の手 4 の before、verify の台帳が無い（周 1）と在る（周 2）。期待: verify init --mode before と verify before。"
+        },
+        {
+          "id": "P2-H-3.7",
+          "expectation": "入力: run-2 の最初（run-1 の子の台帳が全て在る）。期待: test の restart --step plan（init でない）。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-015": {
+      "normal": [
+        {
+          "id": "P2-H-4.1",
+          "expectation": "入力: test の手 4 の before に指摘 1 件、ids は未実行。期待: 次に test check（ids）を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "並びの規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "並びの規則は入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-4.2",
+          "expectation": "入力: before は指摘 0、ids に指摘 1 件。期待: ids を返した後に LLM を返さない。"
+        },
+        {
+          "id": "P2-H-4.3",
+          "expectation": "入力: before と ids の両方に指摘。期待: 両方を返し、LLM を返さない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-016": {
+      "normal": [
+        {
+          "id": "P2-H-5.1",
+          "expectation": "入力: test の手 2 の cases に指摘 1 件。期待: 手 2 の LLM・記録を返さず、周 2 の手 1（test restart --step plan）を返す。"
+        },
+        {
+          "id": "P2-H-5.2",
+          "expectation": "入力: impl の手 4 の full に指摘 1 件。期待: LLM・再現・記録を返さず、周 2 の手 1（design restart）を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "並びの規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "並びの規則は入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-5.3",
+          "expectation": "入力: 機械の記録の指摘が 0 件。期待: LLM の部分を返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-017": {
+      "normal": [
+        {
+          "id": "P2-H-6.1",
+          "expectation": "入力: impl の手 4 の audit の status に、振る舞いの指摘（根拠の段 2、再現の結果が無い）。期待: verify repro --phase impl-h4 --loom-call <新しい id> を返す。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-H-6.6",
+          "expectation": "入力: impl の手 4 で再現を返し終えた後に実装のファイルを変えて呼び直す。新しい LLM の audit の指摘の id が前の再現の結果の指摘の id（F1）と同じ。期待: 新しい手の返しの LLM の後に再現をもう 1 回返す（前の結果を選ばない）。"
+        }
+      ],
+      "error": {
+        "notApplicable": "返す条件の規則で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-6.2",
+          "expectation": "入力: 振る舞いの指摘の根拠の段が 3 と 4 の 2 通り。期待: 3 は再現を返し、4 は返さない。"
+        },
+        {
+          "id": "P2-H-6.3",
+          "expectation": "入力: 文書の食い違いの指摘（根拠の段 2）だけ。期待: 再現を返さない。"
+        },
+        {
+          "id": "P2-H-6.4",
+          "expectation": "入力: 同じ鍵で、最後の LLM の呼び出しの後の再現の結果が既に在る。期待: 再現を返さない。"
+        },
+        {
+          "id": "P2-H-6.5",
+          "expectation": "入力: 再現の結果は在るが、loom_call が前の周の再現の呼び出し。期待: 再現を返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-018": {
+      "normal": [
+        {
+          "id": "P2-H-7.1",
+          "expectation": "入力: H-6.1 の後、再現の結果が not_applicable で needsRepro が残る。期待: 再現を返し直さず記録（audit record）を返す。その指摘は記録に無く、disclosures の 2 に載る。"
+        },
+        {
+          "id": "P2-I-4",
+          "expectation": "入力: 本物の流れで impl の手 4 の audit の役が振る舞いの指摘（根拠の段 2、src/app.mjs）を返し、再現の役が not_applicable を返す。期待: verify repro を 1 回だけ返し、次は audit record。記録にその指摘が無く、disclosures の 2 に載る。変種: 再現の役が reproduced を返すと記録に入り（重さ high）、周 2 へ進み、周 2 の手 4 で再現をもう 1 回返す。周 2 も reproduced なら round_limit で end。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-H-6.6",
+          "expectation": "入力: 呼び直しで始まった新しい手の返し。期待: 再現をもう 1 回返す（手の返しごとに 1 回）。"
+        }
+      ],
+      "error": {
+        "notApplicable": "回数の規則で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-7.2",
+          "expectation": "入力: 周 2 の手 4 で同じ振る舞いの指摘。期待: 周 2 でも再現を 1 回返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-019": {
+      "normal": [
+        {
+          "id": "P2-H-1.1",
+          "expectation": "入力: 指摘 0 の test の段。期待: 部分の列に repro が無い。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "置き場の規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "置き場の規則は入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-8.1",
+          "expectation": "入力: test の手 4 の LLM に振る舞いの指摘（根拠の段 2）。期待: 再現を返さない。記録に入れず、disclosures の 2 に載る。"
+        },
+        {
+          "id": "P2-H-8.2",
+          "expectation": "入力: impl の手 2 の LLM に振る舞いの指摘（根拠の段 2）。期待: 再現を返さない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-020": {
+      "normal": [
+        {
+          "id": "P2-H-10.1",
+          "expectation": "入力: 周 1 の手 2 の記録に今の段の層の high が 1 件。期待: 手 3 を返さず、周 2 の手 1 を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "並びの規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "並びの規則は入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-H-10.2",
+          "expectation": "入力: 周 1 の手 2 に今の段の層の low だけ。期待: 手 3 を返さず、周 2 の手 1 を返す。"
+        },
+        {
+          "id": "P2-H-10.3",
+          "expectation": "入力: 周 2 の手 2 に今の段の層の medium だけ。期待: 手 3 を返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-021": {
+      "normal": [
+        {
+          "id": "P2-V-1.1",
+          "expectation": "入力: call・needs_input・return・complete の各返り値。期待: 鍵の集合が SP-LOOMP2DRIVER-021 の欄とちょうど等しい。complete は reason を持たず、from・cause は upstream の返り値だけが持つ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "返り値の形で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-1.2",
+          "expectation": "入力: 拒む expand と step。期待: 出力が { ok: false, error, problems? } の鍵だけで、action を持たない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "形の項で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-022": {
+      "normal": [
+        {
+          "id": "P2-V-2.1",
+          "expectation": "入力: 手 1・3 の呼び出しの項。期待: sig が null。"
+        },
+        {
+          "id": "P2-V-2.2",
+          "expectation": "入力: test の手 2 の項。期待: sig が TEST_DESIGN.version と等しい。"
+        },
+        {
+          "id": "P2-V-2.3",
+          "expectation": "入力: impl の手 2 の項。期待: sig が DESIGN.version と等しい。"
+        },
+        {
+          "id": "P2-V-2.4",
+          "expectation": "入力: test の手 4 の項。TEST_DESIGN の path のファイルを 1 つ変える／TEST_DESIGN に無いファイルを変える／repo を別の path に写して同じ黒板で流す の 3 通り。期待: 1 つ目で sig が変わり、2 つ目と 3 つ目で変わらない。"
+        },
+        {
+          "id": "P2-V-2.5",
+          "expectation": "入力: impl の手 4 の項。期待: sig が同じ黒板の verify の status の impl_key と等しい（P2-A-1.1）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "値の表で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "値の表で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-2.4",
+          "expectation": "入力: test の手 4 の項。TEST_DESIGN の path のファイルを 1 つ変える／TEST_DESIGN に無いファイルを変える／repo を別の path に写して同じ黒板で流す の 3 通り。期待: 1 つ目で sig が変わり、2 つ目と 3 つ目で変わらない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-023": {
+      "normal": {
+        "notApplicable": "整合した黒板の進みは SP-LOOMP2DRIVER-012・013 のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "崩れた黒板は終わる返しにするだけで回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-3.1",
+          "expectation": "入力: 周の前の黒板に、todo に無い段の記録を置く。期待: end が { kind: \"limit\", reason: \"board\" }。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "整合の有無の 2 値で、境界は ledger の導出のテストが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-024": {
+      "normal": [
+        {
+          "id": "P2-V-4.1",
+          "expectation": "入力: 子を動かす部分の 4 種（design・llm・repro・generate）のうち、本物の子で needs_input を起こせるもの。期待: どれも答えて続く問い（end が null）。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-F-19.2",
+          "expectation": "入力: verify の full で数値の判断不能。期待: verify が needs_input。driver は答えて続く問い。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-V-4.2",
+          "expectation": "入力: 4 種のうち本物の子で limit を起こせるもの。期待: end が { kind: \"limit\", reason: \"child_limit\" }。"
+        },
+        {
+          "id": "P2-V-4.3",
+          "expectation": "入力: 4 種のうち本物の子で blocked を起こせるものと、verify before の blocked。期待: end が { kind: \"limit\", reason: \"child_blocked\" }。"
+        },
+        {
+          "id": "P2-F-19.1",
+          "expectation": "入力: before の check の argv が在らない path（[\"/nonexistent/x\"]）。期待: 記録を書かず verify が blocked。driver は child_blocked で end。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-V-4.4",
+          "expectation": "入力: 子の status の止まりの loom_call が前の id。期待: 止まりとして扱わず、同じ id の呼び出しを返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-025": {
+      "normal": {
+        "notApplicable": "失敗の知らせだけを定める項で、失敗の無い進みは各項のケースが持つ。"
+      },
+      "recovery": [
+        {
+          "id": "P2-V-5.2",
+          "expectation": "入力: step --failed <今の id>、子の status にその id の needs_input。期待: end を書かず答えて続く問い。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-V-5.1",
+          "expectation": "入力: step --failed <今の id>、子の status に止まりが無い。期待: end と返り値が { kind: \"limit\", reason: \"child_failed\" }。"
+        },
+        {
+          "id": "P2-V-5.3",
+          "expectation": "入力: --failed、status にその id の limit と blocked の 2 通り。期待: child_limit と child_blocked。"
+        },
+        {
+          "id": "P2-V-5.5",
+          "expectation": "入力: end が無く、--failed に前の id と知らない id の 2 通り。期待: 終了コード 2、LOOM_RUN と todo のバイトが変わらない。"
+        },
+        {
+          "id": "P2-I-5a",
+          "expectation": "入力: 本物の流れで test check（手 2）を返された後、TEST_DESIGN を消してから本物の test check を流す（終了コード 2）。期待: step --failed <その id> が end { kind: \"limit\", reason: \"child_failed\" } を書く。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-V-5.4",
+          "expectation": "入力: --failed <今の id>、status の止まりの loom_call が前の id。期待: child_failed。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-026": {
+      "normal": {
+        "notApplicable": "順の項で、どれにも当たらない通常の手の終わりは SP-LOOMP2DRIVER-033 のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "照らす順の規則で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-6.3",
+          "expectation": "入力: 周の後の黒板の整合だけが崩れている。期待: end が { kind: \"limit\", reason: \"board\" }。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-V-6.1",
+          "expectation": "入力: 手 4 の後、照らすものが変わり、かつ記録の path が渡した表記に無い。期待: bad_record でなく呼び直し（手 4 の最初を新しい id で返す）。"
+        },
+        {
+          "id": "P2-V-6.2",
+          "expectation": "入力: 記録の path が渡した表記に無く、かつ周の後の黒板の整合が崩れている。期待: bad_record。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-027": {
+      "normal": {
+        "notApplicable": "書く順は落ちた黒板からの回復で観測する。書く値は各項のケースが持つ。"
+      },
+      "recovery": [
+        {
+          "id": "P2-V-7.1",
+          "expectation": "入力: 周の後、todo を書いて LOOM_RUN を書く前に落ちた黒板（todo だけ新しい）。期待: 次の step が同じ todo のバイトと、同じ次の呼び出しの項を書く。"
+        },
+        {
+          "id": "P2-V-7.2",
+          "expectation": "入力: 何も変えずに step を 2 回。期待: 2 回とも同じ返り値で、黒板の全てのファイルのバイトが変わらない。"
+        }
+      ],
+      "error": {
+        "notApplicable": "書く順の規則で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-7.2",
+          "expectation": "入力: 何も変えずに step を 2 回。期待: 2 回とも同じ返り値で、黒板の全てのファイルのバイトが変わらない。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-028": {
+      "normal": [
+        {
+          "id": "P2-V-8.1",
+          "expectation": "入力: expand の直後と、最初の step の後。期待: test が pending、次に in_progress。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "状態の書き換えで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "状態の書き換えは入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-8.2",
+          "expectation": "入力: test が passed になり impl の周 1 の手 1 を返した後。期待: impl が in_progress。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-029": {
+      "normal": [
+        {
+          "id": "P2-V-9.1",
+          "expectation": "入力: 外した spec の段が持ち主の層 spec の指摘が test の周に出る。期待: その周の後に spec が pending で reason を持たない（その周が終わる返しになっても）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "状態の書き換えで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "状態の書き換えは入力を拒まない。"
+      },
+      "boundary": {
+        "notApplicable": "戻すかどうかは afterRound の値で決まり、境界は ledger の導出のテストが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-030": {
+      "normal": [
+        {
+          "id": "P2-V-10.1",
+          "expectation": "入力: 周の記録に層 goal の LLM の指摘（path contract:GOAL）。期待: stop \"return\"・kind \"goal\"・reason \"goal_layer\"、end も同じ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "層に goal を含むかの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-031": {
+      "normal": [
+        {
+          "id": "P2-V-11.1",
+          "expectation": "入力: 周の記録に、層 analysis の機械の指摘（method machine、記録は fixture で置く。create の todo に analyze が無い）。期待: end が { kind: \"limit\", reason: \"unplaceable\" }。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-11.2",
+          "expectation": "入力: 周の記録に、層 analysis の LLM の指摘。期待: bad_record（unplaceable でない。analysis の対象を渡していないため）。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-032": {
+      "normal": [
+        {
+          "id": "P2-V-12.1",
+          "expectation": "入力: impl の周の記録に層 test の指摘 1 件。期待: reason \"upstream\"、返り値の from が \"test\"、cause がその指摘の鍵の配列。todo の reorders は空のまま。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "P3 までは終わる返しで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "reorder かどうかの値で境界は ledger の導出のテストが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-033": {
+      "normal": [
+        {
+          "id": "P2-V-13.1",
+          "expectation": "入力: 手 2 が指摘 0。期待: 手 3 を返す。"
+        },
+        {
+          "id": "P2-V-13.2",
+          "expectation": "入力: test の手 4 が指摘 0。期待: test が passed、impl の周 1 の手 1（design init）を返す。"
+        },
+        {
+          "id": "P2-I-2b",
+          "expectation": "入力: 本物の流れで、周 1 だけ何も確かめないテスト。期待: 周 2 で合格し、impl の周 1 の手 1（design init）を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "合格の規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-13.3",
+          "expectation": "入力: impl の手 4 が指摘 0（次の段が無い）。期待: stop \"complete\"。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-034": {
+      "normal": [
+        {
+          "id": "P2-V-14.1",
+          "expectation": "入力: 周 1 の今の段の指摘が block・high・medium・low のそれぞれ 1 件（4 通り）。期待: 4 通りとも周 2 の手 1 を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "回し直しの規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-14.1",
+          "expectation": "入力: 周 1 の今の段の指摘が block・high・medium・low のそれぞれ 1 件（4 通り）。期待: 4 通りとも周 2 の手 1 を返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-035": {
+      "normal": [
+        {
+          "id": "P2-V-15.1",
+          "expectation": "入力: 周 2 の手 4 が medium だけ・low だけ・medium と low の 3 通り。期待: 3 通りとも段が passed で、その指摘が disclosures の 3 に載る。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "合格の規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-15.1",
+          "expectation": "入力: 周 2 の手 4 が medium だけ・low だけ・medium と low の 3 通り。期待: 3 通りとも段が passed で、その指摘が disclosures の 3 に載る。"
+        },
+        {
+          "id": "P2-V-15.2",
+          "expectation": "入力: 周 2 の手 2 が medium だけ。期待: 手 3 を返す（passed にしない）。"
+        },
+        {
+          "id": "P2-H-10.3",
+          "expectation": "入力: 周 2 の手 2 に今の段の層の medium だけ。期待: 手 3 を返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-036": {
+      "normal": [
+        {
+          "id": "P2-I-2a",
+          "expectation": "入力: 本物の流れで、執筆の役が周 1・周 2 とも何も確かめないテストを書く。期待: 両方の周の before の記録に層 test・block の指摘。周 2 の手 1 は test restart --step plan --stage test で、設計の役の query に周 1 の before の指摘の鍵が現れる。end が round_limit。impl の呼び出しを返さない。"
+        },
+        {
+          "id": "P2-I-2c",
+          "expectation": "入力: 本物の流れで、test は合格し、実装の役が周 1・周 2 とも誤った add を書く。期待: 両方の周の full の記録に層 impl・block の指摘。周 2 の手 1 は design restart --stage impl、手 3 は implement restart、手 4 は verify full、手 2 の LLM は audit reframe。どれも終了コード 0。周 2 の後に round_limit で end。test は passed のまま。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "周の後の決め方で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-16.1",
+          "expectation": "入力: 周 2 の指摘が block だけ・high だけ・medium 2 件と high 1 件 の 3 通り。期待: 3 通りとも end が { kind: \"limit\", reason: \"round_limit\" }。"
+        },
+        {
+          "id": "P2-V-16.2",
+          "expectation": "入力: 周 2 で返した後の LOOM_RUN.calls。期待: round が 3 の項が無い。"
+        },
+        {
+          "id": "P2-M-2.2",
+          "expectation": "入力: 固定のファイルだけを持つ単位の変異の生き残りが周 2 でも残る。期待: round_limit。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-037": {
+      "normal": [
+        {
+          "id": "P2-V-17.1",
+          "expectation": "入力: 周 1 の手 2 の記録に指摘があった後の新しい周の手 1 の項。期待: round が 2。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "導出の規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "導出の規則で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "周の数の境界（周 2 の後）は SP-LOOMP2DRIVER-036 のケースが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-038": {
+      "normal": [
+        {
+          "id": "P2-V-18.1",
+          "expectation": "入力: 13 の reason のそれぞれを起こす黒板（goal_layer は V-10.1、round_limit は V-16.1、upstream は V-12.1、no_stage は V-18.2、unplaceable は V-11.1、child_limit は V-4.2、goal_changed は V-20.1、ref_changed は V-22.1、frame_changed は V-19.2、board は V-3.1、bad_record は R3-3.2、child_blocked は V-4.3、child_failed は V-5.1）。期待: end の kind・reason が SP-LOOMP2DRIVER-038 の表の行のとおり。complete の end は reason を持たない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-18.2",
+          "expectation": "入力: prd を外さない create（--spec あり）。期待: end が { kind: \"limit\", reason: \"no_stage\" }。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "理由ごとの値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-039": {
+      "normal": [
+        {
+          "id": "P2-V-19.1",
+          "expectation": "入力: test の段に入った後の LOOM_RUN.frames。期待: 鍵 \"test#1\" に、checks が [\"cases\",\"ids\",\"before\"] の並び（その段の部分の check の列）と、空でない sig。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "差し替えずに終わるので回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-19.2",
+          "expectation": "入力: 同じ入りの周 2 の前に、frames の枠の値を fixture で置き換える。期待: end が frame_changed、frames のバイトが変わらない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "枠の一致の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-040": {
+      "normal": {
+        "notApplicable": "版が変わらない通常の進みは各項のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-20.1",
+          "expectation": "入力: run の途中で goal の契約の version が変わる。期待: end が goal_changed。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-V-20.2",
+          "expectation": "入力: goal の status だけが変わり、契約の version は同じ。期待: 止めずに次の呼び出しを返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-041": {
+      "normal": [
+        {
+          "id": "P2-V-21.1",
+          "expectation": "入力: run の途中で goal の status から照合済みの版を消す。期待: 止めずに次の呼び出しを返し、返る skill に goal が 1 度も無い。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "照らし直さない規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "照らし直さない規則で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "照合を呼ぶかの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2DRIVER-042": {
+      "normal": {
+        "notApplicable": "仕様が変わらない通常の進みは各項のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "終わる返しで回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-V-22.1",
+          "expectation": "入力: run の途中で docs/spec.md の中身を変える。期待: end が ref_changed。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-V-22.2",
+          "expectation": "入力: docs/spec.md を同じ中身で書き直す。期待: 止めずに次の呼び出しを返す。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-043": {
+      "normal": [
+        {
+          "id": "P2-V-23.1",
+          "expectation": "入力: prd・spec を外し、周 2 の test の手 4 を medium だけで開示して合格した後の返り値。期待: disclosures が [prd の外した理由, spec の外した理由, その medium の指摘, goal の引用元を照らし直していない行] の順。"
+        },
+        {
+          "id": "P2-V-23.2",
+          "expectation": "入力: 子の止まりの終わる返し・答えて続く問い・complete の 3 つ。期待: 3 つとも disclosures を持ち、先頭が外した段、最後が goal の行。"
+        },
+        {
+          "id": "P2-V-23.4",
+          "expectation": "入力: refuted（not_reproduced）の指摘と、再現の後も残る needsRepro の指摘。期待: 2 つとも disclosures の 2 に載り、記録に無い。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "毎回導く値で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "開示は入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-23.3",
+          "expectation": "入力: run-1 の LLM の unverified が在り、run-2 で同じ phase を流す前。期待: run-2 の disclosures に run-1 の指摘が無い。"
+        },
+        {
+          "id": "P2-H-8.1",
+          "expectation": "入力: test の手 4 の LLM に振る舞いの指摘（根拠の段 2）。期待: disclosures の 2 に載る。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-044": {
+      "normal": [
+        {
+          "id": "P2-V-24.1",
+          "expectation": "入力: test の周 2 の手 4 の before の記録に指摘 1 件（F1）だけで round_limit。期待: findings が [\"test/findings-1-1-2-4-before#F1\"]。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "終わる返しの値で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "値を導くだけで拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "開いている指摘の境界は ledger の導出のテストが持つ。"
+      }
+    },
+    "SP-LOOMP2DRIVER-045": {
+      "normal": [
+        {
+          "id": "P2-V-25.1",
+          "expectation": "入力: round_limit・upstream・complete の 3 通りで終わった後に step。期待: 黒板のバイトが変わらず、end を書いた時と同じ返り値（upstream は from・cause も同じ）。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-V-25.3",
+          "expectation": "入力: end を書いた直後に落ちた黒板（返り値を受け取っていない）で step。期待: 同じ終わる返し。"
+        }
+      ],
+      "error": {
+        "notApplicable": "end の後は拒まずに同じ返り値を返す。end の前の --failed の拒みは SP-LOOMP2DRIVER-025。"
+      },
+      "boundary": [
+        {
+          "id": "P2-V-25.2",
+          "expectation": "入力: 終わった後に step --failed <最後の id> と --failed <知らない id>。期待: どちらも拒まず、V-25.1 と同じ返り値。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-046": {
+      "normal": {
+        "notApplicable": "上限の規則で、上限に当たらない進みは各項のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "上限で終わるので回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-M-3.1",
+          "expectation": "入力: audit が max_cycles で limit。期待: end が child_limit。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-M-3.2",
+          "expectation": "入力: 本物の流れで、同じ段で設計を作り直す周 2。期待: test・implement が max_unit_rounds の止まりにならない。"
+        },
+        {
+          "id": "P2-M-2.2",
+          "expectation": "入力: 固定のファイルだけを持つ単位の変異の生き残りが周 1・周 2 で残る。期待: 問いにせず、周 2 の後に round_limit。"
+        }
+      ]
+    },
+    "SP-LOOMP2DRIVER-047": {
+      "normal": [
+        {
+          "id": "P2-C-14.1",
+          "expectation": "入力: W と I の全ての筋書きで返った command。期待: rework が 1 度も無い。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "返すコマンドの集合の性質で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "返すコマンドの集合の性質で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "集合の性質で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-001": {
+      "normal": [
+        {
+          "id": "P2-R1-3.1",
+          "expectation": "入力: 記録を書くコマンド（test check、design check、verify before・full、audit record）に --loom-call c3。期待: 書いた記録の call が \"c3\"。"
+        },
+        {
+          "id": "P2-R1-3.2",
+          "expectation": "入力: 子を動かすコマンド（test・design・implement の init・restart、audit の init・reframe、verify の repro）に --loom-call c3。期待: 子の status の loom_call が \"c3\"。"
+        },
+        {
+          "id": "P2-R1-3.3",
+          "expectation": "入力: verify の init --mode before・before・full に --stage と --loom-call c3。期待: 記録の call と status の loom_call がどちらも \"c3\"。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-R1-3.4",
+          "expectation": "入力: 各子に --loom-call の値 \"C1\"・\"c0\"・\"c01\"・\"1\"・\"\"。期待: どの子もどの値も終了コード 2、記録も status も書かない。"
+        },
+        {
+          "id": "P2-A-6.1",
+          "expectation": "入力: 値 \"c1\"・\"c10\"・\"c0\"・\"c01\"・\"C1\"・\"1\"・\"\"・\"c1a\"。期待: \"c1\" と \"c10\" だけを、LOOM_RUN_SCHEMA・FINDINGS_SCHEMA・status の loom_call・5 つの子の --loom-call が受け、ほかの値はどれも拒む。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-R1-3.5",
+          "expectation": "入力: test・design の check に --loom-call c3。期待: 記録の call が \"c3\" で、status の loom_call は書かない（check の前の値のまま）。"
+        },
+        {
+          "id": "P2-A-6.1",
+          "expectation": "入力: 値 \"c1\"・\"c10\"・\"c0\"・\"c01\"・\"C1\"・\"1\"・\"\"・\"c1a\"。期待: \"c1\" と \"c10\" だけを、LOOM_RUN_SCHEMA・FINDINGS_SCHEMA・status の loom_call・5 つの子の --loom-call が受け、ほかの値はどれも拒む。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-002": {
+      "normal": [
+        {
+          "id": "P2-R3-2.1",
+          "expectation": "入力: 表記の 3 形（docs/spec.md・attached:DESIGN:<名前>・contract:TEST_DESIGN）それぞれで、引用がその本文に在る役の出力。期待: 確かめた指摘になり、記録の path が受けた表記の文字のまま（絶対 path でない）。"
+        },
+        {
+          "id": "P2-A-10.1",
+          "expectation": "入力: 表記の 3 形 × 層（渡した層・渡していない層・別の層の表記）。期待: audit が確かめた指摘にした path は driver の照合で bad_record にならず、audit が拒む path の集合と driver が bad_record にする path の集合が等しい。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "照合の規則で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-R3-2.2",
+          "expectation": "入力: 同じ 3 形で、引用が本文に無い。期待: 確かめた指摘にしない。"
+        },
+        {
+          "id": "P2-R3-2.3",
+          "expectation": "入力: 役の path がどの --layer-target にも無い（\"src/other.mjs\"）。期待: 確かめた指摘にしない。"
+        },
+        {
+          "id": "P2-R3-2.4",
+          "expectation": "入力: 層 spec の指摘の path が contract:TEST_DESIGN。期待: 確かめた指摘にしない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-A-10.1",
+          "expectation": "入力: 表記の 3 形 × 層（渡した層・渡していない層・別の層の表記）。期待: audit が確かめた指摘にした path は driver の照合で bad_record にならず、audit が拒む path の集合と driver が bad_record にする path の集合が等しい。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-003": {
+      "normal": [
+        {
+          "id": "P2-R3-4.1",
+          "expectation": "入力: contract:TEST_DESIGN の引用を、本物の書き手が書いた契約のファイルのバイトから切り出す。期待: 確かめた指摘になる。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "本文の照合で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-R3-4.2",
+          "expectation": "入力: 同じ契約を 2 字の字下げで直列化したときにだけ現れる、改行と字下げを跨ぐ引用。期待: 確かめた指摘にしない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-A-4.1",
+          "expectation": "入力: TEST_DESIGN と GOAL。契約の 1 つの欄を変えて書き直す／同じ値で書き直す。期待: 前者は前の本文だけに在った引用が確かめた指摘にならず、後者は結果が変わらない。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-004": {
+      "normal": [
+        {
+          "id": "P2-C-1.1",
+          "expectation": "入力: test の役が出したテストの設計（ファイル 1 つ、ケース 1 つ、spec \"docs/spec.md\"）。期待: TEST_DESIGN が書かれ、version が { files, spec } の canon の sha256 の 16 進の先頭 16 字（テストは固定の fixture の version を literal で持つ）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-1.2",
+          "expectation": "入力: ファイル TF2 のケースの id が \"TF1C1\"。期待: TEST_DESIGN を書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "版の値は canon で決まり、境界は SP-LOOMP2CHILD-043 のケースが持つ。"
+      }
+    },
+    "SP-LOOMP2CHILD-005": {
+      "normal": [
+        {
+          "id": "P2-C-2.1",
+          "expectation": "入力: テストのファイルの本文に、そのファイルのケースの covers の ID（SP-A-1）が在る。期待: ids の記録の指摘が 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "役への指示の規則で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "書かれていないときの指摘は SP-LOOMP2CHILD-035。"
+      },
+      "boundary": {
+        "notApplicable": "一部だけ書かれる境界は SP-LOOMP2CHILD-035 のケースが持つ。"
+      }
+    },
+    "SP-LOOMP2CHILD-006": {
+      "normal": [
+        {
+          "id": "P2-C-3.1",
+          "expectation": "入力: P2 で足した全ての子のコード。期待: INV-3(c) の違反 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-7.3",
+          "expectation": "入力: TEST_DESIGN が無い黒板で --spec を渡した design init。期待: 終了コード 2、stateDir に何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-C-6.2",
+          "expectation": "入力: 段の流れの台帳が在る test の restart と、mode の流れの台帳が在る test の restart。期待: 前者は TEST_DESIGN から単位を作り、後者は DESIGN から単位を作る。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-007": {
+      "normal": [
+        {
+          "id": "P2-C-4.1",
+          "expectation": "入力: TEST_DESIGN・DESIGN が無く --spec を渡す test init。期待: 終了コード 0。"
+        },
+        {
+          "id": "P2-C-4.2",
+          "expectation": "入力: DESIGN が在り --spec を渡す。期待: 終了コード 0（DESIGN を読まずに受ける）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-4.3",
+          "expectation": "入力: --spec も DESIGN も無い。期待: 終了コード 2。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "--spec の有無の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-008": {
+      "normal": [
+        {
+          "id": "P2-C-5.1",
+          "expectation": "入力: TEST_DESIGN のファイル TF1・TF2。期待: 単位の id が \"TF1\"・\"TF2\"、design_version が TEST_DESIGN.version。"
+        },
+        {
+          "id": "P2-C-5.2",
+          "expectation": "入力: ファイルの項 2 つ。1 つの項だけを変える。期待: 各単位の design_hash がその項の canon の sha256 の 16 進の先頭 16 字（固定の fixture の値を literal で持つ）。変えた単位の design_hash だけが変わる。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "単位の作り方は入力を拒まない。形の拒みは SP-LOOMP2CHILD-043。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-5.2",
+          "expectation": "入力: ファイルの項 2 つ。1 つの項だけを変える。期待: 各単位の design_hash がその項の canon の sha256 の 16 進の先頭 16 字（固定の fixture の値を literal で持つ）。変えた単位の design_hash だけが変わる。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-009": {
+      "normal": [
+        {
+          "id": "P2-C-6.1",
+          "expectation": "入力: 段の流れの test_writer の query。期待: unit がファイルの項、design が TEST_DESIGN。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "役の入力の組み立ては入力を拒まない。"
+      },
+      "boundary": {
+        "notApplicable": "入力の欄の固定の対応で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-010": {
+      "normal": [
+        {
+          "id": "P2-C-7.1",
+          "expectation": "入力: TEST_DESIGN が在り --spec を渡す design init。期待: 単位の covers が SP の ID、単位の tests が TEST_DESIGN の path、cases・pins・repros が無い。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-7.2",
+          "expectation": "入力: 仕様に SP の ID が無い。期待: 終了コード 2。"
+        },
+        {
+          "id": "P2-C-7.3",
+          "expectation": "入力: TEST_DESIGN が無く --spec を渡す。期待: 終了コード 2、stateDir に何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-A-9.1",
+          "expectation": "入力: 仕様の文（ID 0・1・2 つ、重なり、崩れた形、2 つの仕様のファイル）。期待: expand が受ける入力と test・design の init --spec が受ける入力が等しい。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-011": {
+      "normal": [
+        {
+          "id": "P2-C-8.1",
+          "expectation": "入力: 単位の tests の全ての path が TEST_STATUS に指紋を持つ。期待: 実装の波を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-8.2",
+          "expectation": "入力: 1 つの path の指紋が無い。期待: 実装の波を返さない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-C-8.3",
+          "expectation": "入力: tests が空の単位（kind doc）。期待: その単位は揃ったとする。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-012": {
+      "normal": [
+        {
+          "id": "P2-C-9.1",
+          "expectation": "入力: TEST_DESIGN だけ。期待: units が空、all_owned が TEST_DESIGN の path、固定・再現のファイルが role から。"
+        },
+        {
+          "id": "P2-C-9.2",
+          "expectation": "入力: TEST_DESIGN と DESIGN（DESIGN の単位が pins を持つ）。期待: units が DESIGN の単位、all_owned が DESIGN の paths と TEST_DESIGN の path の和、固定・再現は role からで DESIGN の pins を使わない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "受け持ちの決め方は入力を拒まない。"
+      },
+      "boundary": {
+        "notApplicable": "契約の在る無しの組で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-013": {
+      "normal": [
+        {
+          "id": "P2-C-10.1",
+          "expectation": "入力: TEST_DESIGN だけ。期待: impl_key が null。"
+        },
+        {
+          "id": "P2-A-1.1",
+          "expectation": "入力: 単位 1・2 つ × 単位の paths が重なる・重ならない × TEST_DESIGN の path が単位の tests と同じ・違う × test_uses が空・在る。期待: driver の sig と verify の impl_key が等しい。paths のファイル・TEST_DESIGN の path のファイル・DESIGN.version のどれか 1 つを変えると両方が変わる。test_uses だけにあるファイルと、どちらの契約にも無いファイルを変えても両方が変わらない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "値の導出で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-A-1.1",
+          "expectation": "入力: 単位 1・2 つ × 単位の paths が重なる・重ならない × TEST_DESIGN の path が単位の tests と同じ・違う × test_uses が空・在る。期待: driver の sig と verify の impl_key が等しい。paths のファイル・TEST_DESIGN の path のファイル・DESIGN.version のどれか 1 つを変えると両方が変わる。test_uses だけにあるファイルと、どちらの契約にも無いファイルを変えても両方が変わらない。"
+        },
+        {
+          "id": "P2-M-5.1",
+          "expectation": "入力: mode の流れの verify。単位に test_uses があり、そのファイルを変える。期待: impl_key が変わる。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-014": {
+      "normal": [
+        {
+          "id": "P2-C-11.1",
+          "expectation": "入力: role が pin（\"t/p.mjs\"）・repro（\"t/r.mjs\"）・case（\"t/c.mjs\"）の 3 つのファイルと、pins [\"t/a.mjs\"] を持つ単位。期待: pinSets が [\"t/a.mjs\",\"t/p.mjs\"]、reproSets が \"t/r.mjs\" を含み、どちらも \"t/c.mjs\" を含まない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "null を空として受け、拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-11.2",
+          "expectation": "入力: testDesign が null、units が null。期待: その側を空として和を返す。"
+        },
+        {
+          "id": "P2-A-13.1",
+          "expectation": "入力: role が case・pin・repro のファイル × goal の基準 invariant・repro の在る無し。期待: cases が基準を満たすとするファイルの集合と verify が固定（再現）として流すファイルの集合が等しい。role を pin から case に変えると cases が指摘を出し verify が固定として扱わない。criteria だけを変えてもどちらも変わらない。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-015": {
+      "normal": [
+        {
+          "id": "P2-C-12.1",
+          "expectation": "入力: blocked で止まっている子に restart --loom-call c5。期待: 止まりが外れ、status の loom_call が \"c5\"。"
+        },
+        {
+          "id": "P2-C-12.3",
+          "expectation": "入力: restart の前に TEST_DESIGN を変える。期待: 単位が新しい TEST_DESIGN から作り直される。"
+        },
+        {
+          "id": "P2-C-12.4",
+          "expectation": "入力: test restart --step plan と --step write。期待: 次の next がそれぞれ test_designer と test_writer を返す。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-C-12.2",
+          "expectation": "入力: 開いた呼び出しが在る子に restart。期待: 出来事 call_dropped、pending が null、閉じた id の遅れた結果を ingest が拒む。"
+        },
+        {
+          "id": "P2-A-11.1",
+          "expectation": "入力: test・design・implement × 開いた呼び出しが在る・無い。期待: 3 つの子の restart の後の台帳の pending・calls の最後の行・出来事が同じ形。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-C-12.5",
+          "expectation": "入力: 台帳の無い test（--step plan と write）・design・implement に restart。期待: 終了コード 2、stateDir に何も書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "止まりの有無と開いた呼び出しの有無の 2 値で、境界はケースの組が持つ。"
+      }
+    },
+    "SP-LOOMP2CHILD-016": {
+      "normal": [
+        {
+          "id": "P2-C-13.1",
+          "expectation": "入力: 開いている指摘が在る段の restart --stage。期待: 設計の役の query にその指摘の鍵が現れる。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-13.5",
+          "expectation": "入力: --stage test を渡し --loom-call を渡さない test の restart。期待: 終了コード 2、stateDir に何も書かない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-C-13.2",
+          "expectation": "入力: 開いている指摘が 0 件。期待: 指摘を渡さない。"
+        },
+        {
+          "id": "P2-C-13.3",
+          "expectation": "入力: 後の周で置き換わった指摘と、別の段の指摘。期待: 渡さない。"
+        },
+        {
+          "id": "P2-C-13.4",
+          "expectation": "入力: 周 1 の init --stage で、持ち越された指摘が開いている。期待: 渡す。"
+        },
+        {
+          "id": "P2-A-3.1",
+          "expectation": "入力: 記録の周 1・2 × 層（今の段・別の段）× 後の周で置き換わる・残る。期待: restart --stage が役へ渡す指摘の鍵の集合が、driver の終わる返しの findings の鍵と等しい。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-017": {
+      "normal": [
+        {
+          "id": "P2-C-15.1",
+          "expectation": "入力: verify init --mode before --stage test --loom-call c4。期待: 記録 test/findings-1-1-1-4-before（call \"c4\"、method machine）と status の loom_call \"c4\"。"
+        },
+        {
+          "id": "P2-C-15.2",
+          "expectation": "入力: 台帳が在る周 2 の verify before と、full（段 impl）。期待: 同じく記録と status の loom_call を書く。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-15.3",
+          "expectation": "入力: verify before に --stage だけ、--loom-call だけ（2 通り）。期待: 2 通りとも終了コード 2、記録も status も書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "両方・片方・無しの 3 通りで、無しは SP-LOOMP2CHILD-022。"
+      }
+    },
+    "SP-LOOMP2CHILD-018": {
+      "normal": [
+        {
+          "id": "P2-C-16.1",
+          "expectation": "入力: verify repro --phase impl-h4 --loom-call c7。期待: status の loom_call と再現の結果の各項の loom_call が \"c7\"。--file を渡さずに指摘を読む。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "--loom-call の型の拒みは SP-LOOMP2CHILD-001。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-16.2",
+          "expectation": "入力: --loom-call の鍵の needsRepro が空（振る舞いの指摘が根拠の段 4 だけ、または再現済み）。期待: 役を起動せず、再現の結果を足さず、status が complete で loom_call が渡した id。"
+        },
+        {
+          "id": "P2-C-16.3",
+          "expectation": "入力: 同じ phase に、別の周の鍵で再現済みの指摘と、今の鍵で未再現の指摘。期待: 今の鍵の未再現の指摘だけを再現する。"
+        },
+        {
+          "id": "P2-A-2.1",
+          "expectation": "入力: 指摘の種類 2 × 根拠の段 1〜4 × unverified の真偽 × 再現の結果（無い・reproduced・not_reproduced・not_applicable）× 結果の鍵（同じ・周違い・入り違い・段違い・手違い）× 同じ鍵の結果 1・2 つ。期待: 記録の指摘の id の集合が disclosures の 2 に出ない指摘の集合と等しい。driver が再現を返すのは同じ鍵の needsRepro が空でないときだけ。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-019": {
+      "normal": [
+        {
+          "id": "P2-C-17.1",
+          "expectation": "入力: audit init --stage --loom-call c3 --layer-target …。期待: phase の status の loom_call が \"c3\"。"
+        },
+        {
+          "id": "P2-C-17.2",
+          "expectation": "入力: 同じ台帳に reframe --loom-call c8。期待: status の loom_call が \"c8\"。"
+        },
+        {
+          "id": "P2-C-24.3",
+          "expectation": "入力: 層 spec の表記のファイルにある欠陥。期待: 層 spec の確かめた指摘になる。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-24.1",
+          "expectation": "入力: --layer-target と --target を一緒に。期待: 終了コード 2。"
+        },
+        {
+          "id": "P2-C-24.2",
+          "expectation": "入力: --layer-target と --context を一緒に。期待: 終了コード 2。"
+        },
+        {
+          "id": "P2-C-17.3",
+          "expectation": "入力: --stage・--loom-call・--layer-target のうち 1 つか 2 つだけ（6 通り）。期待: 6 通りとも終了コード 2、何も書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "引数の組の有無で、境界はケースの組が持つ。"
+      }
+    },
+    "SP-LOOMP2CHILD-020": {
+      "normal": [
+        {
+          "id": "P2-C-18.1",
+          "expectation": "入力: audit record --phase test-h2 --stage test --loom-call c3。status に required 1 件・unverified 1 件。期待: 記録 test/findings-1-1-1-2-llm に required の 1 件だけ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-F-22.1",
+          "expectation": "入力: 記録に写す重さが \"HIGH\"・\"MEDIUM\"・\"Low\"。期待: 記録を書かずに拒む（小文字に直さない）。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-C-18.2",
+          "expectation": "入力: required が 0 件。期待: findings が [] の記録を書く。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-021": {
+      "normal": [
+        {
+          "id": "P2-C-19.1",
+          "expectation": "入力: test check（手 2・手 4）と design check。期待: 記録 cases・ids・units を書き、status の loom_call は書かない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-C-19.2",
+          "expectation": "入力: LOOM_RUN.calls に無い id で check。期待: 終了コード 2、記録を書かない。"
+        },
+        {
+          "id": "P2-A-12.1",
+          "expectation": "入力: test・design の check × 照合の外れ方（calls に無い・別の段・書き手でない check・todo が無い）。期待: どの外れ方でも、両方が終了コード 2 で何も書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "照合の外れ方の組で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-022": {
+      "normal": [
+        {
+          "id": "P2-C-20.1",
+          "expectation": "入力: --stage・--loom-call を渡さない verify。期待: 記録を書かない。"
+        },
+        {
+          "id": "P2-M-4.1",
+          "expectation": "入力: mode の流れの既存のテストと各スキルの harness。期待: 全て通る。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "今の振る舞いのままであることの項で、新しい回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "今の拒みのままで、新しい拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "引数を 1 つも受けないかの 2 値で、片方だけの境界は SP-LOOMP2CHILD-016・017・019。"
+      }
+    },
+    "SP-LOOMP2CHILD-023": {
+      "normal": [
+        {
+          "id": "P2-C-21.1",
+          "expectation": "入力: driver と子のスキルと ledger の writeContract のコード。期待: SP-LOOMP2CHILD-023 に挙げた導出の写しと、同じ値を別の入力から導く関数が 0 件。"
+        },
+        {
+          "id": "P2-A-7.1",
+          "expectation": "入力: 部分 6 × 手 1〜4 × method 2。期待: LOOM_RUN_SCHEMA が受ける（部分・手）の組と data の形の検査が受ける組が等しく、writeFindings が受ける（部分・method）の組が PART_METHOD の組と等しい。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "構造の項で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "構造の項で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "構造の項で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-024": {
+      "normal": [
+        {
+          "id": "P2-C-22.1",
+          "expectation": "入力: 単位 2 つ（paths [\"a\",\"b\"] と [\"b\",\"c\"]、test_uses [\"u\"]）と TEST_DESIGN の path [\"t1\",\"t2\"]（t1 は単位の tests と同じ）。期待: [\"a\",\"b\",\"c\",\"t1\",\"t2\"]（\"u\" を含まない）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "null を空として受け、拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-22.2",
+          "expectation": "入力: DESIGN が null。期待: TEST_DESIGN の path だけ。"
+        },
+        {
+          "id": "P2-C-22.3",
+          "expectation": "入力: TEST_DESIGN が null、両方 null。期待: DESIGN の paths だけ、[]。"
+        },
+        {
+          "id": "P2-C-22.4",
+          "expectation": "入力: paths に \"b\"・\"a\"・\"a\"。期待: [\"a\",\"b\"]。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-025": {
+      "normal": [
+        {
+          "id": "P2-C-23.1",
+          "expectation": "入力: 同じ鍵の結果 1 つと、周・入り・段・手のどれか 1 つだけが違う鍵の結果 4 つ。期待: 同じ鍵の 1 つだけを返す。"
+        }
+      ],
+      "recovery": [
+        {
+          "id": "P2-C-23.6",
+          "expectation": "入力: 同じ鍵の calls が c1 llm・c2 repro・c3 llm の順で、c2 の再現の結果が指摘 F1 に在る（c3 の audit も指摘 F1 を返した）。期待: []（c3 より後の再現の結果が無い）。続けて c4 repro の結果が F1 に在れば、c4 の結果だけを返す。"
+        }
+      ],
+      "error": {
+        "notApplicable": "null を空として受け、拒む入力が無い。鍵の片方だけの拒みは SP-LOOMP2CHILD-042。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-23.2",
+          "expectation": "入力: 同じ指摘の id に 2 つ（loom_call が c3 と c9、どちらも鍵が同じ）。期待: c9 の方。"
+        },
+        {
+          "id": "P2-C-23.3",
+          "expectation": "入力: loom_call が LOOM_RUN.calls に無い結果。期待: 選ばない。"
+        },
+        {
+          "id": "P2-C-23.4",
+          "expectation": "入力: 鍵は一致するが loom_call の項が part repro でない結果。期待: 選ばない。"
+        },
+        {
+          "id": "P2-C-23.5",
+          "expectation": "入力: verifyStatus が null。期待: []。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-026": {
+      "normal": [
+        {
+          "id": "P2-C-25.1",
+          "expectation": "入力: \"SP-B-2 と SP-A-1、もう一度 SP-B-2。SP-AB12-10\"、空の文、\"xSP-A-3\"・\"SP-a-1\"・\"SP-A-\"・\"SP-1-1\"。期待: [\"SP-B-2\",\"SP-A-1\",\"SP-AB12-10\"]、空は []、崩れた形は返さない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "崩れた形は返さないだけで拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-C-25.1",
+          "expectation": "入力: \"SP-B-2 と SP-A-1、もう一度 SP-B-2。SP-AB12-10\"、空の文、\"xSP-A-3\"・\"SP-a-1\"・\"SP-A-\"・\"SP-1-1\"。期待: [\"SP-B-2\",\"SP-A-1\",\"SP-AB12-10\"]、空は []、崩れた形は返さない。"
+        },
+        {
+          "id": "P2-A-9.1",
+          "expectation": "入力: 仕様の文（ID 0・1・2 つ、重なり、崩れた形、2 つの仕様のファイル）。期待: cases と units が欠けているとする ID の集合が等しい（同じ covers を置く）。ID を 1 つ足すと両方の欠ける集合に現れ、崩れた形の ID を足しても変わらない。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-027": {
+      "normal": {
+        "notApplicable": "段に結んだ手がかりで書く通常は SP-LOOMP2CHILD-029 のケースが持つ。"
+      },
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-F-1.1",
+          "expectation": "入力: 段に結ばない手がかりで writeFindings。期待: LedgerError。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "段に結ぶかの 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-028": {
+      "normal": [
+        {
+          "id": "P2-F-3.1",
+          "expectation": "入力: 頼まれた記録（call が今の run の machine の項）に指摘 2 つ。期待: 書ける。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-F-2.1",
+          "expectation": "入力: call が calls に無い。期待: LedgerError、書かない。"
+        },
+        {
+          "id": "P2-F-2.2",
+          "expectation": "入力: call の項の段が別。期待: LedgerError、書かない。"
+        },
+        {
+          "id": "P2-F-2.3",
+          "expectation": "入力: call の部分が design・llm・repro・generate。期待: LedgerError、書かない。"
+        },
+        {
+          "id": "P2-F-2.4",
+          "expectation": "入力: machine の項に method \"llm\"、record の項に method \"machine\"。期待: LedgerError、書かない。"
+        },
+        {
+          "id": "P2-F-2.5",
+          "expectation": "入力: todo が無い、LOOM_RUN が無い。期待: LedgerError、書かない。"
+        },
+        {
+          "id": "P2-F-2.6",
+          "expectation": "入力: design の手がかりで check が cases。期待: LedgerError、書かない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "照合の外れ方の組で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-029": {
+      "normal": [
+        {
+          "id": "P2-F-3.1",
+          "expectation": "入力: run 1・entry 1・round 1・hand 2・check cases の項 c2 に指摘 2 つ。期待: 記録の run が 1、entry・round・hand・check が項の値、id が \"F1\"・\"F2\"、call が \"c2\"、ファイル名が test/findings-1-1-1-2-cases.json。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "拒む入力は SP-LOOMP2CHILD-027・028。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-3.2",
+          "expectation": "入力: todo-2 の黒板。期待: run が 2。"
+        },
+        {
+          "id": "P2-F-3.3",
+          "expectation": "入力: 指摘 0 件。期待: findings が [] の記録を書く。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-030": {
+      "normal": {
+        "notApplicable": "書き直しの項で、初めて書く通常は SP-LOOMP2CHILD-029。"
+      },
+      "recovery": [
+        {
+          "id": "P2-F-4.1",
+          "expectation": "入力: 同じ鍵の記録を新しい id c5 で書く。期待: 1 つのファイルが置き換わり、call が \"c5\"。"
+        }
+      ],
+      "error": {
+        "notApplicable": "書き直しは拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-4.2",
+          "expectation": "入力: 同じ手で check だけが違う（before と ids）。期待: 別のファイル。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-031": {
+      "normal": [
+        {
+          "id": "P2-F-5.1",
+          "expectation": "入力: LLM の項の引用がどのファイルにも無い。期待: 書ける。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-F-5.2",
+          "expectation": "入力: LLM の項の path が null、quote が空。期待: LedgerError（形の照合）。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "照らさない規則で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-032": {
+      "normal": [
+        {
+          "id": "P2-F-6.1",
+          "expectation": "入力: 登録簿。期待: FINDING_CHECKS が TEST_FINDINGS: [\"cases\",\"ids\"]、DESIGN_FINDINGS: [\"units\"]、VERIFY_FINDINGS: [\"before\",\"full\",\"repro\"]、AUDIT_FINDINGS: [\"llm\"]。"
+        },
+        {
+          "id": "P2-L-2.1",
+          "expectation": "入力: 4 つの種類の名前の型に、全ての check の名前。期待: 自分の名前だけを受け、互いに重ならない。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "登録の値で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-2.1",
+          "expectation": "入力: 4 つの種類の名前の型に、全ての check の名前。期待: 自分の名前だけを受け、互いに重ならない。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-F-6.2",
+          "expectation": "入力: 段の流れで verify repro を流した後。期待: findings-*-repro.json が無い。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-033": {
+      "normal": [
+        {
+          "id": "P2-F-7.1",
+          "expectation": "入力: 仕様に SP-A-1・SP-A-2、covers に SP-A-2 が無い。期待: 記録 cases に層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-8.1",
+          "expectation": "入力: covers に仕様に無い SP-A-9。期待: 層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-9.1",
+          "expectation": "入力: repro の基準で role repro のファイルが無い、invariant の基準で role pin のファイルが無い（2 つの入力）。期待: どちらも層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-10.1",
+          "expectation": "入力: 2 つのファイルの path が同じ。期待: 層 test・block の指摘 1 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "欠陥は指摘にし、入力を拒まない。呼び出しの照合の拒みは SP-LOOMP2CHILD-021。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-7.2",
+          "expectation": "入力: --spec が 2 つで、2 つ目の仕様の ID だけが欠ける。期待: 層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-7.3",
+          "expectation": "入力: 欠ける ID が 2 つ。期待: 指摘 2 件。"
+        },
+        {
+          "id": "P2-F-9.2",
+          "expectation": "入力: numeric と none の基準だけ。期待: 指摘 0 件。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-034": {
+      "normal": [
+        {
+          "id": "P2-F-11.1",
+          "expectation": "入力: case のファイルが実装の前に通る、repro のファイルが通る（2 つの入力）。期待: どちらも記録 before に層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-12.1",
+          "expectation": "入力: pin のファイルが落ちる。期待: 層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-13.1",
+          "expectation": "入力: 偽の道具が結果を残さずに終わり、実装の前の結果を読めない。期待: 層 test・block の指摘 1 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "環境の失敗の止まりは SP-LOOMP2CHILD-038。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-11.2",
+          "expectation": "入力: case のファイルが落ちる。期待: 指摘 0 件。"
+        },
+        {
+          "id": "P2-F-12.2",
+          "expectation": "入力: pin のファイルが通る。期待: 指摘 0 件。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-035": {
+      "normal": [
+        {
+          "id": "P2-F-14.1",
+          "expectation": "入力: TEST_DESIGN のファイルが TEST_STATUS に指紋を持たない。期待: 記録 ids に層 test・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-F-15.1",
+          "expectation": "入力: テストのファイルに SP の ID が 1 つも無い。期待: 層 test・block の指摘 1 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "欠陥は指摘にし、入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-15.2",
+          "expectation": "入力: ケースの covers の ID SP-A-1・SP-A-2 のうち SP-A-1 だけがファイルに在る。期待: 指摘 1 件で、claim が \"SP-A-2\" を含む。"
+        },
+        {
+          "id": "P2-F-15.3",
+          "expectation": "入力: 2 つのファイルでそれぞれ ID が欠ける。期待: 指摘 2 件。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-036": {
+      "normal": [
+        {
+          "id": "P2-F-16.1",
+          "expectation": "入力: 仕様に SP-A-1・SP-A-2、単位の covers に SP-A-2 が無い。期待: 記録 units に層 design・block の指摘 1 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "欠陥は指摘にし、入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-17.1",
+          "expectation": "入力: TEST_DESIGN の path が code の単位の tests に 0 個・1 個・2 個（3 通り）。期待: 0 個と 2 個は指摘 1 件、1 個は指摘 0 件。"
+        },
+        {
+          "id": "P2-F-17.2",
+          "expectation": "入力: path が kind doc の単位の tests にだけ在る。期待: 指摘 1 件。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-037": {
+      "normal": [
+        {
+          "id": "P2-F-18.1",
+          "expectation": "入力: check が落ちる・実装の後にテストが落ちる・変異が生き残る・通しの実行が落ちる・数値が未達・固定のファイルが実装の後に落ちる（6 つの入力）。期待: どれも記録 full に層 impl・block の指摘 1 件。"
+        },
+        {
+          "id": "P2-M-2.1",
+          "expectation": "入力: 固定のファイルだけを持つ単位で変異が生き残る。期待: 記録 full に層 impl・block の指摘 1 件。問いにしない（status が needs_input でない）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": {
+        "notApplicable": "欠陥は指摘にし、入力を拒まない。"
+      },
+      "boundary": [
+        {
+          "id": "P2-F-18.2",
+          "expectation": "入力: 全て通る。期待: 指摘 0 件の記録。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-038": {
+      "normal": {
+        "notApplicable": "指摘にしないものを定める項で、指摘にする通常は SP-LOOMP2CHILD-033〜037。"
+      },
+      "recovery": [
+        {
+          "id": "P2-F-19.2",
+          "expectation": "入力: 数値の判断不能。期待: 記録を書かず verify が needs_input。"
+        }
+      ],
+      "error": [
+        {
+          "id": "P2-F-19.1",
+          "expectation": "入力: before の check の argv が在らない path。期待: 記録を書かず verify が blocked。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "指摘にするかの区分で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-039": {
+      "normal": [
+        {
+          "id": "P2-F-20.2",
+          "expectation": "入力: --stage を受けた audit。期待: status の確定の指摘の旧い layer が null、層と重さは LAYER_IDS と FINDING_SEVERITIES の値。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-F-20.1",
+          "expectation": "入力: --stage のとき役が層 \"要求\"・重さ \"HIGH\" を返す。期待: 受け付けない。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "閉集合の内外の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-040": {
+      "normal": [
+        {
+          "id": "P2-F-23.1",
+          "expectation": "入力: --repo を渡さない audit init（段の流れ）。期待: docs/spec.md の表記を LOOM_RUN.repo で解き、引用を照らす。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "子の引数と台帳で決まる振る舞いで、再試行や回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-F-23.2",
+          "expectation": "入力: 段の流れの audit init に --repo を渡す。期待: 終了コード 2。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "--repo の有無の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-041": {
+      "normal": [
+        {
+          "id": "P2-T1-H1.1",
+          "expectation": "入力: design・test・audit の Workflow の段の流れの分岐の prompt と、CLI と Workflow の照合が求める欄。期待: 各役で、prompt が埋めるよう求める欄の集合と照合が求める欄の集合が等しく、空にするよう求める欄と埋めるよう求める欄が重ならない。"
+        },
+        {
+          "id": "P2-T1-H1.3",
+          "expectation": "入力: 段の流れの design の方式設計・詳細設計の役の出力（covers が SP の ID、cases・pins・repros が無い）。期待: design の照合と取り込みが受ける。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "指示と照合の一致の項で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-T1-H1.2",
+          "expectation": "入力: 段の流れの GUIDE に「cases を空にする」と「cases を挙げる」を並べた固定の fixture（commit 6fcb908d の design-run.js の 508・514-516・534・536 行の文を写したもの）。期待: 照合が違反 1 件以上を返す。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "欄の集合の一致で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-042": {
+      "normal": [
+        {
+          "id": "P2-L-12.1",
+          "expectation": "入力: 受理の判定の表の全ての行（文書の食い違いの根拠の段 1・2、振る舞いの根拠の段 2・4、unverified、再現の結果 reproduced・not_reproduced・not_applicable）。期待: 文書の食い違いの段 2 は required、段 1 は unverified。振る舞いは reproduced が required、not_reproduced が refuted、not_applicable が unverified。再現の無い振る舞いは段 4 かつ unverified でなければ required、段 2 は needsRepro。"
+        },
+        {
+          "id": "P2-M-5.2",
+          "expectation": "入力: run だけ・key だけ／両方 null。期待: 前者は LedgerError、後者は verify の status の全ての結果で分ける。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-M-5.2",
+          "expectation": "入力: run だけ・key だけ／両方 null。期待: 前者は LedgerError、後者は verify の status の全ての結果で分ける。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-L-12.2",
+          "expectation": "入力: verify の status が無い。期待: 振る舞いは根拠の段 4 以上だけが required。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-043": {
+      "normal": [
+        {
+          "id": "P2-L-1.1",
+          "expectation": "入力: 記録の call が \"c1\" と、\"C1\"・\"c0\"・\"c01\"・\"1\"・\"\"。期待: 前者を書け、後者は LedgerError。"
+        },
+        {
+          "id": "P2-L-3.1",
+          "expectation": "入力: 正しい LOOM_RUN。期待: 書いて同じ値で読める。"
+        },
+        {
+          "id": "P2-L-3.3",
+          "expectation": "入力: end の complete・goal・limit の形と、limit の 12 の理由。期待: 全て受ける。"
+        },
+        {
+          "id": "P2-L-4.1",
+          "expectation": "入力: 正しい TEST_DESIGN と、role の外の値・ケースの id の重なり・ファイルの id の重なり・covers に \"SP-a-1\"。期待: 前者を受け、後者を拒む。"
+        },
+        {
+          "id": "P2-L-5.1",
+          "expectation": "入力: loom_call を持つ status と持たない status。期待: どちらも読める。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "形の照合で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-1.1",
+          "expectation": "入力: 記録の call が \"c1\" と、\"C1\"・\"c0\"・\"c01\"・\"1\"・\"\"。期待: 前者を書け、後者は LedgerError。"
+        },
+        {
+          "id": "P2-L-3.2",
+          "expectation": "入力: calls の id の重なり・part と手の食い違い・check を持つ llm・check の無い machine・refs の \"..\"・hash の桁・end の知らない理由・frames の鍵が \"<段>#<入り>\" の形でない・frames の値に checks が無い（1 つずつ）。期待: writeContract が LedgerError、置き場を変えない。"
+        },
+        {
+          "id": "P2-L-4.1",
+          "expectation": "入力: 正しい TEST_DESIGN と、role の外の値・ケースの id の重なり・ファイルの id の重なり・covers に \"SP-a-1\"。期待: 前者を受け、後者を拒む。"
+        },
+        {
+          "id": "P2-L-6.1",
+          "expectation": "入力: TEST_STATUS の design_version が null・空文字・欠ける。期待: null だけを受ける。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-L-4.2",
+          "expectation": "入力: path が重なる、covers が仕様に無い。期待: 受ける。"
+        },
+        {
+          "id": "P2-L-5.1",
+          "expectation": "入力: loom_call を持つ status と持たない status。期待: どちらも読める。"
+        },
+        {
+          "id": "P2-L-6.1",
+          "expectation": "入力: TEST_STATUS の design_version が null・空文字・欠ける。期待: null だけを受ける。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-044": {
+      "normal": [
+        {
+          "id": "P2-L-7.1",
+          "expectation": "入力: \"c1\"・\"c9\"・\"c10\"・\"c123\" と \"c0\"・\"c01\"・\"C1\"・\"1\"・\"\"・\"c\"・\"c1a\"・\" c1\"。期待: 前の 4 つだけを受ける。"
+        },
+        {
+          "id": "P2-L-8.1",
+          "expectation": "入力: PART_HANDS・PART_METHOD。期待: PART_HANDS が design [1]・machine [2,4]・llm [2,4]・record [2,4]・generate [3]・repro [4]、PART_METHOD が machine \"machine\"・record \"llm\" で、どちらも凍結。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "定数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-7.1",
+          "expectation": "入力: \"c1\"・\"c9\"・\"c10\"・\"c123\" と \"c0\"・\"c01\"・\"C1\"・\"1\"・\"\"・\"c\"・\"c1a\"・\" c1\"。期待: 前の 4 つだけを受ける。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-L-7.1",
+          "expectation": "入力: \"c1\"・\"c9\"・\"c10\"・\"c123\" と \"c0\"・\"c01\"・\"C1\"・\"1\"・\"\"・\"c\"・\"c1a\"・\" c1\"。期待: 前の 4 つだけを受ける。"
+        },
+        {
+          "id": "P2-A-6.1",
+          "expectation": "入力: 本物の流れで driver が振った全ての id。期待: どれも CALL_ID に受かる。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-045": {
+      "normal": [
+        {
+          "id": "P2-L-9.1",
+          "expectation": "入力: 正しい LOOM_RUN と、2 つの欄が崩れた LOOM_RUN。期待: [] と、2 つ以上の文の配列（投げない）。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-9.1",
+          "expectation": "入力: 正しい LOOM_RUN と、2 つの欄が崩れた LOOM_RUN。期待: [] と、2 つ以上の文の配列（投げない）。"
+        },
+        {
+          "id": "P2-A-5.1",
+          "expectation": "入力: TEST_DESIGN を 1 か所ずつ崩した組（ケースの id・ファイルの id の重なり・role の外・version の桁）と、path の重なり・covers の外の ID。期待: test の組み立てが拒むのは writeContract が拒むときだけ。前者の組は両方が拒み、崩した欄を戻すと両方が受け、後者は両方が受ける。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-A-5.1",
+          "expectation": "入力: TEST_DESIGN を 1 か所ずつ崩した組（ケースの id・ファイルの id の重なり・role の外・version の桁）と、path の重なり・covers の外の ID。期待: test の組み立てが拒むのは writeContract が拒むときだけ。前者の組は両方が拒み、崩した欄を戻すと両方が受け、後者は両方が受ける。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-046": {
+      "normal": [
+        {
+          "id": "P2-L-10.1",
+          "expectation": "入力: LOOM_RUN と TEST_STATUS（入れ子と日本語を含む）。期待: contractText(data) が writeContract の書いたファイルのバイトと同じ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "直列化で拒む入力が無い。"
+      },
+      "boundary": {
+        "notApplicable": "同じバイトかの 2 値で、跨ぐ引用の境界は SP-LOOMP2CHILD-003。"
+      }
+    },
+    "SP-LOOMP2CHILD-047": {
+      "normal": [
+        {
+          "id": "P2-L-11.1",
+          "expectation": "入力: 開いた呼び出しが在る台帳。期待: 波を締め、pending が null、calls に agents 0 の行、出来事 call_dropped、閉じた id を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "閉じる処理そのものが回復の手段で、別の回復の経路を持たない。"
+      },
+      "error": [
+        {
+          "id": "P2-L-11.3",
+          "expectation": "入力: closeWave が関数でない。期待: 台帳を変えずに LedgerError。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-L-11.2",
+          "expectation": "入力: 開いた呼び出しが無い。期待: 何もせず null を返し、closeWave を呼ばない。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-048": {
+      "normal": [
+        {
+          "id": "P2-L-13.1",
+          "expectation": "入力: 段に結んだ黒板と今の run の call。期待: compute を 1 回呼び、記録を書き、{ call, check, findings } を返す。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-13.2",
+          "expectation": "入力: call が無い・別の段・持ち主が書き手でない・todo が無い。期待: compute を呼ばず書かずに LedgerError。"
+        }
+      ],
+      "boundary": [
+        {
+          "id": "P2-L-13.3",
+          "expectation": "入力: loom_call を持つ status と持たない status。期待: どちらの status も変えない。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-049": {
+      "normal": [
+        {
+          "id": "P2-L-14.1",
+          "expectation": "入力: { design_version: \"v1\", files: { \"a.mjs\": \"h1\" } } と欄の順を変えた同じ値。期待: 固定の 16 字の値（literal）で、2 つが等しい。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": {
+        "notApplicable": "値の導出で拒む入力が無い。"
+      },
+      "boundary": [
+        {
+          "id": "P2-L-14.2",
+          "expectation": "入力: files の 1 つの指紋、design_version を変える。期待: 値が変わる。"
+        }
+      ]
+    },
+    "SP-LOOMP2CHILD-050": {
+      "normal": [
+        {
+          "id": "P2-L-15.1",
+          "expectation": "入力: log に kind \"skip\" と \"retract\"。期待: 前者を書き、後者を拒む。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-15.1",
+          "expectation": "入力: log に kind \"skip\" と \"retract\"。期待: 前者を書き、後者を拒む。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "種類の内外の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-051": {
+      "normal": [
+        {
+          "id": "P2-L-16.1",
+          "expectation": "入力: api.mjs の export。期待: SURFACE のどれか 1 つに入り、runStagedCheck が bind。"
+        },
+        {
+          "id": "P2-L-17.1",
+          "expectation": "入力: contractProblems(KIND.X, d) と、第 2 引数の KIND・contractText(KIND.X)・別名の関数を通した KIND。期待: 前者だけを許す。"
+        },
+        {
+          "id": "P2-S-1.1",
+          "expectation": "入力: P2 で足した子のコード。期待: INV-1〜4 の違反 0 件。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "静的な検査で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-17.1",
+          "expectation": "入力: contractProblems(KIND.X, d) と、第 2 引数の KIND・contractText(KIND.X)・別名の関数を通した KIND。期待: 前者だけを許す。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "違反の有無の 2 値で境界の値が無い。"
+      }
+    },
+    "SP-LOOMP2CHILD-052": {
+      "normal": [
+        {
+          "id": "P2-L-18.1",
+          "expectation": "入力: KIND。期待: TEST_FINDINGS・DESIGN_FINDINGS・LOOM_RUN・TEST_DESIGN を持つ。"
+        }
+      ],
+      "recovery": {
+        "notApplicable": "純関数で回復の経路が無い。"
+      },
+      "error": [
+        {
+          "id": "P2-L-18.2",
+          "expectation": "入力: run-1.json の次に run-3.json を書く、中身の run とファイル名の番号が違う。期待: LedgerError。"
+        }
+      ],
+      "boundary": {
+        "notApplicable": "番号の抜けの有無で、境界はケースが持つ。"
+      }
     }
   }
 }
