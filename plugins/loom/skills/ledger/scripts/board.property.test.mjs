@@ -347,6 +347,20 @@ const RANGES = [
   { id: 'G6', runs: [{ starts: [[], ['prd'], ['spec']].map((sk) => itemsOf(['prd', 'spec'], sk)), cands: upTo(['goal', 'prd', 'spec'], 1), depth: 7 }] },
 ]
 
+// 範囲ごとに当たるはずの崩し方（設計の注記）。各範囲の test の中で、ここに挙げた崩し方を 1 回以上当てたことを照らす。
+// M7 は X（持ち主の無い指摘の周）がある範囲（層の候補に goal か段の無い層を持つ G1・G2・G4・G6）だけ。
+// M6 は 1 つの周に上流の鍵が 2 つ以上か、上流でない鍵がある状態に当たるので、1 周の層が 0〜1 個の G4・G6 では当たらない。
+// M9a・M9b・M10 は S の段より下流の段が在る G1・G2・G3・G5 だけ。
+const M_BASE = ['M1', 'M2', 'M3', 'M4', 'M5', 'M8']
+const M_EXPECTED = {
+  G1: [...M_BASE, 'M6', 'M7', 'M9a', 'M9b', 'M10'],
+  G2: [...M_BASE, 'M6', 'M7', 'M9a', 'M9b', 'M10'],
+  G3: [...M_BASE, 'M6', 'M9a', 'M9b', 'M10'],
+  G4: [...M_BASE, 'M7'],
+  G5: [...M_BASE, 'M6', 'M9a', 'M9b', 'M10'],
+  G6: [...M_BASE, 'M7'],
+}
+
 for (const g of RANGES) {
   test(`${g.id} 導出の性質: 範囲の全ての実行で H1〜H8 が模型と合い、崩した黒板（M1〜M10）を boardProblems が当たる番号で拒み、枝の表の枝が全て出る`, (t) => {
     const failures = new Map()
@@ -411,6 +425,8 @@ for (const g of RANGES) {
     })
     const missing = Object.entries(BRANCHES).filter(([b, rs]) => rs.includes(g.id) && !branchCount[b]).map(([b]) => b)
     if (missing.length) fail('枝', g.id, { missing })
+    const unhit = M_EXPECTED[g.id].filter((m) => !(mstat[m] && mstat[m].tried))
+    if (unhit.length) fail('崩し方', g.id, { unhit })
     t.diagnostic(`${g.id}: 状態 ${states}（重ならない ${seen.size}）、周の直後 ${rounds}、枝 ${JSON.stringify(branchCount)}、崩し ${JSON.stringify(mstat)}`)
     assert.deepEqual(Object.fromEntries(failures), {})
   })

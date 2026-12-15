@@ -42,7 +42,7 @@ const EXPECTED = {
     // 子スキルの問いの推奨の 4 欄（ledger の references/api.md「問いの推奨（#379）」）。
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     // 段・層・todo・指摘の語彙と導出（ledger の references/api.md「段・層・todo・指摘（P1）」）。
-    'STAGE_IDS', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES',
+    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
   ],
 }

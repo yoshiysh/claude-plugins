@@ -51,6 +51,16 @@ test('unitsFault: 形が正しければ null。空・id 欠け・docs 空・depe
   assert.match(unitsFault(null), /units/)
 })
 
+// UI3（loom P1 の設計「単位の ID の型」）: 役の出力の id が ledger の UNIT_ID（^[A-Za-z0-9_-]+$）に合わなければ、契約を書く時に止まらず PLAN_UNITS の不備として返す。
+for (const id of ['単位1', 'U.1']) {
+  test(`UI3 unitsFault（異常・id が ${id}）: 単位の ID の型に合わない id は不備の文を返す`, () => {
+    assert.equal(typeof unitsFault({ units: [{ id, docs: ['requirements/a'], depends_on: [] }] }), 'string')
+  })
+}
+test('UI3 unitsFault（正常・id が U-1）: 型に合う id は null', () => {
+  assert.equal(unitsFault({ units: [{ id: 'U-1', docs: ['requirements/a'], depends_on: [] }] }), null)
+})
+
 test('unitWaves: 依存の順に波を作る。循環・未知の依存・重複 ID は止める', () => {
   const u = (id, ...dep) => ({ id, docs: [`requirements/${id}`], depends_on: dep })
   assert.deepEqual(unitWaves([u('b', 'a'), u('a'), u('c', 'a')]), [['a'], ['b', 'c']])

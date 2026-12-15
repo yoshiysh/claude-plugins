@@ -148,40 +148,99 @@ const RESERVED_OPS = (s) => [
     [`workspace（${w}）の view`, (c) => c.W[w].view(`${s}/x.md`)],
   ]),
 ]
-// 既存の workspace の予約（控え tx・退避 tmp・台帳と lock のファイル）の大文字と小文字の変種。書く・消す・控える・退避する操作が拒む。
-const WS_RESERVED = ['Tx/t1/x.pre', 'TX/t1/x.pre', 'Tmp/x/y', 'TMP/x/y', 'Ledger.json', 'LEDGER.JSON', 'Ledger.lock', 'WS.LOCK']
-const WS_RESERVED_OPS = WS_RESERVED.flatMap((rel) => ['flat', 'prd'].flatMap((w) => [
-  [`${rel}・workspace（${w}）の put`, (c) => c.W[w].put(rel, 'x', { token: 't1' })],
-  [`${rel}・workspace（${w}）の del`, (c) => c.W[w].del(rel, { token: 't1' })],
-  [`${rel}・workspace（${w}）の backup`, (c) => c.W[w].backup('t1', [rel])],
-  [`${rel}・workspace（${w}）の stash`, (c) => c.W[w].stash('s1', [rel])],
-]))
-const P6_CASES = [
-  ...['stages', 'Stages', 'STAGES'].flatMap((seg) => RESERVED_OPS(seg).map(([what, op]) => [seg === 'stages' ? what : `${seg}・${what}`, op])),
-  ...WS_RESERVED_OPS,
-]
-for (const [what, op] of P6_CASES) {
-  test(`P6 予約の区切り stages（異常・${what}）: LedgerError で、何も書かない`, (t) => {
-    const { root, state, url, L, W } = openAll(t)
-    const F = L()
-    F.init(frame())
-    F.writeOwn('a.txt', 'a')
-    // 拒む理由が「無い」にならないよう、読む操作の名前（平らな A の stages/x.md・stages/prd/k.txt、段の A の stages/x.md）を手で在らせる。
-    for (const rel of ['stages/x.md', 'stages/prd/k.txt', 'stages/prd/stages/x.md']) {
-      mkdirSync(path.dirname(path.join(state, 'goal', rel)), { recursive: true })
-      writeFileSync(path.join(state, 'goal', rel), '{"a":1}')
+// 予約の変種（P6a）: 名前の文字の集合を閉じる前に予約をすり抜けた綴り。APFS は Unicode の case folding で名前を同一視する（ſ は s、合字は分解）。
+const P6A_SEGS = ['ſtages', 'ﬆages', 'ﬅages', 'Stages', 'STAGES', 'stages.']
+// workspace の予約（台帳・lock・控え tx・退避 tmp・stages）の変種。設計の P6a の名前と、前の版の P6 に在った大文字と小文字の変種。
+const P6A_WS_NAMES = ['ledger.jſon', 'LEDGER.JSON', 'ledger.json.', 'wſ.lock', 'WS.LOCK', 'ledger~1.jso', 'ſtages/x', 'ｔx/x', 'TMP', 'Tx/t1/x.pre', 'TX/t1/x.pre', 'Tmp/x/y', 'TMP/x/y', 'Ledger.json', 'Ledger.lock']
+const WS_OPS = (rel) => ['flat', 'prd'].flatMap((w) => [
+  [`${rel}・workspace（${w}）の put`, w, (c) => c.W[w].put(rel, 'x', { token: 't1' })],
+  [`${rel}・workspace（${w}）の del`, w, (c) => c.W[w].del(rel, { token: 't1' })],
+  [`${rel}・workspace（${w}）の backup`, w, (c) => c.W[w].backup('t1', [rel])],
+  [`${rel}・workspace（${w}）の stash`, w, (c) => c.W[w].stash('s1', [rel])],
+  [`${rel}・workspace（${w}）の sha`, w, (c) => c.W[w].sha(rel)],
+  // view は無い名前・JSON でない中身も LedgerError で拒む。ws.lock・tmp・控えに当たる綴りは手で在らせられないので、拒む理由がそれらでないことを文で照らす。
+  [`${rel}・workspace（${w}）の view`, w, (c) => {
+    try { c.W[w].view(rel) } catch (e) {
+      if (/置き場に無い|JSON として読めない|object でない/.test(e.message)) throw new Error(`名前の照合でなく中身で拒んだ: ${e.message}`)
+      throw e
     }
-    const src = path.join(root, 'src')
-    mkdirSync(src)
-    writeFileSync(path.join(src, 'f.txt'), 'f')
-    const parent = path.join(root, 'runs')
-    mkdirSync(path.join(parent, 'r1', 'goal', 'stages'), { recursive: true })
-    writeFileSync(path.join(parent, 'r1', 'goal', 'stages', 'x.txt'), 'x')
-    const c = { F, D: openLedger(skillFile(root, 'design'), state), W: { flat: W(), prd: W('prd') }, src, parent, url, cli: path.join(root, 'cli', 'x-cli.mjs') }
+  }],
+])
+// 拒む理由が「無い」にならないよう、読む操作が指す名前を手で在らせる（予約の綴りの区切りの下。FS が同一視する綴りは同じ実体に同じ中身を書く）。
+// ws.lock・tmp に当たる綴りは作らない（作ると lock が止まり、退避の置き場が塞がる）。
+const READ_FIXTURES = [...['stages', ...P6A_SEGS].flatMap((seg) => [`${seg}/x.md`, `${seg}/prd/k.txt`, `${seg}/prd/stages/x.md`]), 'ledger.json.', 'ledger~1.jso', 'ｔx/x']
+function reservedCtx(t) {
+  const { root, state, url, L, W } = openAll(t)
+  const F = L()
+  F.init(frame())
+  F.writeOwn('a.txt', 'a')
+  for (const rel of READ_FIXTURES) {
+    for (const base of [path.join(state, 'goal'), path.join(state, 'goal', 'stages', 'prd')]) {
+      mkdirSync(path.dirname(path.join(base, rel)), { recursive: true })
+      writeFileSync(path.join(base, rel), '{"a":1}')
+    }
+  }
+  const src = path.join(root, 'src')
+  mkdirSync(src)
+  writeFileSync(path.join(src, 'f.txt'), 'f')
+  const parent = path.join(root, 'runs')
+  for (const seg of ['stages', ...P6A_SEGS]) {
+    mkdirSync(path.join(parent, 'r1', 'goal', seg), { recursive: true })
+    writeFileSync(path.join(parent, 'r1', 'goal', seg, 'x.txt'), 'x')
+  }
+  const c = { F, D: openLedger(skillFile(root, 'design'), state), W: { flat: W(), prd: W('prd') }, src, parent, url, cli: path.join(root, 'cli', 'x-cli.mjs') }
+  return { root, c }
+}
+for (const [what, op] of RESERVED_OPS('stages')) {
+  test(`P6 予約の区切り stages（異常・${what}）: LedgerError で、何も書かない`, (t) => {
+    const { root, c } = reservedCtx(t)
     const before = bytesOf(root)
     assert.throws(() => op(c), isLE)
     assert.deepEqual(bytesOf(root), before)
   })
+}
+const P6A_CASES = [
+  ...P6A_SEGS.flatMap((seg) => RESERVED_OPS(seg).map(([what, op]) => [`${seg}・${what}`, /workspace（prd）/.test(what) ? 'prd' : 'flat', op])),
+  ...P6A_WS_NAMES.flatMap(WS_OPS),
+]
+for (const [what, w, op] of P6A_CASES) {
+  test(`P6a 予約の変種（異常・${what}）: LedgerError で、バイトが変わらず、続く put('a.txt') が通る`, (t) => {
+    const { root, c } = reservedCtx(t)
+    const before = bytesOf(root)
+    assert.throws(() => op(c), isLE)
+    assert.deepEqual(bytesOf(root), before)
+    c.W[w].put('a.txt', 'b', { token: 't1' })
+    assert.equal(readFileSync(path.join(root, 'state', 'goal', ...(w === 'prd' ? ['stages', 'prd'] : []), 'a.txt'), 'utf8'), 'b')
+  })
+}
+
+// 名前の最初の区切りの文字の集合（P6b・P6c）。入口は台帳の置き場の書き込み（平らと段）と workspace の put（平らと段）。
+const CHARSET_OPS = [
+  ['writeOwn（平ら）', (c, rel) => c.F.writeOwn(rel, 'x')],
+  ['writeOwn（prd）', (c, rel) => c.P.writeOwn(rel, 'x')],
+  ['workspace（flat）の put', (c, rel) => c.W.flat.put(rel, 'x', { token: 't1' })],
+  ['workspace（prd）の put', (c, rel) => c.W.prd.put(rel, 'x', { token: 't1' })],
+]
+const P6B_NAMES = [['非 ASCII', '設計.md'], ['非 ASCII（é）', 'é.txt'], ['先頭が空白', ' a'], ['空白を含む', 'a b'], ['末尾が .', 'a.'], ['空の区切り', '']]
+for (const [what, rel] of P6B_NAMES) {
+  for (const [op, run] of CHARSET_OPS) {
+    test(`P6b 名前の文字の集合（異常・${what}・${op}）: 最初の区切りが集合の外なら LedgerError で、何も書かない`, (t) => {
+      const { root, c } = reservedCtx(t)
+      c.P = openLedger(c.url, path.join(root, 'state'), { stage: 'prd' })
+      const before = bytesOf(root)
+      assert.throws(() => run(c, rel), isLE)
+      assert.deepEqual(bytesOf(root), before)
+    })
+  }
+}
+for (const rel of ['docs/設計.md', 'work/é/x']) {
+  for (const [op, run] of CHARSET_OPS) {
+    test(`P6c 名前の文字の集合（境界・${rel}・${op}）: 2 つ目以降の区切りの非 ASCII は通る`, (t) => {
+      const { root, c } = reservedCtx(t)
+      c.P = openLedger(c.url, path.join(root, 'state'), { stage: 'prd' })
+      run(c, rel)
+    })
+  }
 }
 
 test('P7 copyIn の元（異常）: 段に結んだ手がかりの copyIn で、元が平らな A（段の A を含む）なら LedgerError', (t) => {
