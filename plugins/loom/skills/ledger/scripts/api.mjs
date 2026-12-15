@@ -12,7 +12,7 @@ import {
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
-import { boardProblems, findingKey, findingsFile, openFindings, reorderCount, reorderFor, stageEntry, stageRounds } from './board.mjs'
+import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reorderCount, stageEntry, stageRounds } from './board.mjs'
 
 // 持ち主（metaUrl から導く）の置き場に結んだ手がかり。持ち主の名前と置き場の path は出さない。opts.stage を渡すと、その段の置き場に結ぶ。
 export function openLedger(metaUrl, stateDir, opts = {}) {
@@ -104,7 +104,7 @@ export function preventionProblems(prev) {
 
 export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, stageEntry, stageRounds, openFindings, reorderCount, reorderFor, findingsFile, findingKey, boardProblems }
+export { STAGE_IDS, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, stageEntry, stageRounds, openFindings, reorderCount, afterRound, findingsFile, findingKey, boardProblems }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
@@ -230,6 +230,6 @@ export const SURFACE = Object.freeze({
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES',
-    'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'reorderFor', 'findingsFile', 'findingKey', 'boardProblems',
+    'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
   ]),
 })

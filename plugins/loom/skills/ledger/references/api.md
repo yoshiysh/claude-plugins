@@ -30,7 +30,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、出来事、詰め合わせの線、書き込みの受け持ちの照合 | いけない |
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
-| `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数と原因・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
+| `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
 | `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
 | `scripts/*.test.mjs` | ledger 単体のテスト | — |
@@ -153,7 +153,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
-| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`reorderFor`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
+| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -437,49 +437,102 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 `out/loom/todo-<run>.json`（`LOOM_TODO`。loom だけが書く）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持ち、同じ黒板で続ける新しい run は `todo-<n+1>.json` を書いて playbook を選び直せる。
 
-**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の K4 が照らす。
+**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
 
 **`readTodo(stateDir)`。** 全ての `todo-*.json` を `listContracts` と同じ照合（名前と中身を含む）で読み、番号が 1 から抜けなく続いていなければ `LedgerError`、番号（数として）が最大のものを返す（無ければ null）。前の run の todo は `listContracts` で読める。前の run の書き換えと番号の抜けは、書く時の `sequence` の照合が拒む。
 
 ### 導出
 
-`board.mjs` の純関数。入力は `todo = readTodo(stateDir)`（今の run）と `records = readFindings(stateDir)`（全ての run）で、`data.run === todo.run` の記録だけを見る。`stageEntry`・`reorderCount` は todo だけから決まる。`boardProblems` が空でない入力では、`stageRounds`・`openFindings`・`reorderFor` の値を決めない（投げない）。
+`board.mjs` の純関数。引数だけを読み、ファイルに触れない。入力は `todo = readTodo(stateDir)`（今の run）と `records = readFindings(stateDir)`（全ての run）で、`data.run === todo.run` の記録だけを見る。
 
-`idx(s)` は `todo.items` の中の段 `s` の位置。並べ直し `r` が段 `s` を戻すのは `idx(LAYER_STAGE[r.from]) <= idx(s)` のとき（欠陥の層の段とその下流）。`resets(s)` はその並べ直しを起きた順に並べた列。
+指摘は、その層を作る段（持ち主）が後で周を回すまで、持ち主の段の開いている指摘に在る。置き換えるのは持ち主の段の後の周だけ。段の合否は、周の直後のその段の開いている指摘（自分の層の指摘）だけで決まり、上流・下流の層の指摘を数えない。周が終わるたびに loom は `afterRound` の値を 1 回の書き込みで todo に書く: 外した段が持ち主の指摘があればその段を戻し、上流の持ち主の指摘があれば並べ直し、持ち主の無い指摘があれば返す。
 
-| 関数 | 返り値 |
+**用語。**
+
+- **周。** 今の run で（段・入り・周の番号）が同じ記録の集まり。手 2・手 4、機械・LLM の記録を全て含む。
+- **持ち主。** 指摘の持ち主は、その層を作る段 `LAYER_STAGE[layer]`。ただし今の todo の `items` に在るときに限る。在らなければ持ち主は無い（`goal`、`analyze` の無い playbook の `analysis`、playbook に無い段の層）。
+- **上流・下流。** 周の段 `s` に対し、持ち主の `items` の位置が `s` より前なら上流、後なら下流、`s` 自身なら自分の層。
+
+**不変条件。** 根拠は playbook の規則（周・合格・回し直し・並べ直し・2 周・同じ層から 2 回）と、利用者の決定（D1: 段の周で下流の層の指摘が出たら、今の段の合否に数えず下流の段へ持ち越し、その段に入るとき開いている指摘にする。D2: 持ち越し先の段が外されていたら、外さない段に戻す。D3: 同じ黒板で続ける新しい run は playbook を選び直せ、todo は run ごとに置く）。
+
+| # | 不変条件 |
 |---|---|
-| `stageEntry(todo, stage)` | `stage` が `items` に無ければ null。あれば `1 + resets(stage).length` |
-| `stageRounds(todo, records, stage)` | 段が `stage`・今の run・`entry` が `stageEntry` の記録の `round` の最大（無ければ 0） |
-| `openFindings(todo, records, stage)` | 開いている指摘（下の規則）。項は `{ key, stage, run, entry, round, hand, check, method, id, layer, severity, claim, path, quote }` |
-| `reorderCount(todo, layer)` | `todo.reorders` のうち `from === layer` の数 |
-| `reorderFor(todo, records, stage)` | `{ kind: 'none' }`・`{ kind: 'reorder', from, cause }`・`{ kind: 'unplaceable', layers }`（下の規則） |
-| `findingsFile({ run, entry, round, hand, check })`・`findingKey(stage, file, id)` | 指摘の名前と鍵 |
-| `boardProblems(todo, records)` | 鍵の整合の問題の文の配列（下の表） |
+| I1 | 持ち主の在る指摘は、持ち主の段がその指摘の周より後に周を回すまで、持ち主の段の開いている指摘に在る。それより前には消えず、持ち主以外の段には開かない |
+| I2 | 指摘を置き換えるのは、持ち主の段の後の周だけ（鮮度） |
+| I3 | 段 `s` の周の直後、`s` の開いている指摘は、その周の指摘のうち自分の層のものに等しい。段の合否はこの値だけで決まり、上流・下流の層の指摘を数えない |
+| I4 | 上流の持ち主の指摘を含む周（止まった周）は、その（段・入り）の最後の周になる。その直後に並べ直しがちょうど 1 つ続くか、run がそこで終わる（同じ層の並べ直しの上限。P3 の規則）。止まった周と、それに続く並べ直しの間に、ほかの周は無い。並べ直しの `from` は、その周の上流の層のうち持ち主が最も上流のもの。`cause` は、その周の上流の層の指摘の鍵の全て |
+| I5 | 持ち主の無い指摘を含む周は、run の最後の周になる（返す） |
+| I6 | `skipped` の段は、開いている指摘を持たない |
+| I7 | 入りの番号は 1 に、その段を戻した並べ直しの数を足したもの。戻すのは、`from` の持ち主の段とその下流の全ての段。周の数は今の入りの周の番号の最大。同じ層からの並べ直しの回数は `from` がその層の並べ直しの数 |
+| I8 | 前の run の記録は、今の run の導出に効かない。新しい run は開いている指摘を持たずに始まる |
+| I9 | 書き込みを終えた黒板では `boardProblems` が空になる。導出は下の定義域の黒板で値を持ち、外では値を決めない（投げない）。`boardProblems` は全ての入力で値を持ち、I4〜I6 と記録の形の崩れを番号つきで返す |
 
-**開いている指摘。**
+I5 のうち、下流の層の指摘でその層を作る段が playbook に無い場合は、正本にも D1〜D3 にも無い拡大である。指摘を落とす（I1 に反する）か、段を足す（playbook と todo の展開を利用者の決定なしに変える）か、返すかのうち、何も決めずに済み指摘も落とさないのは返すことなので、返す（`unplaceable`）。今の playbook（`create`・`fix`）では起きない。playbook を足す P が、この場合を起こす playbook を作るときに、改めて利用者に聞く。
 
-1. 今の run の記録だけを見る（利用者が受け入れて続けた残りを、新しい run で開き直さない）。
-2. 今の入りに周があれば、最後の周の全ての記録（手 2・手 4、機械・LLM）の全ての指摘を層で絞らずに返す（各周の検証は全体を照らし直すので、後の周が前の周の指摘を置き換える）。並びは記録の並びとファイルの中の添字の順。最後の周の記録が揃ったときに意味を持つので、driver は手 1 を始めるときと、手 2・手 4 の検査が全て終わったときに呼ぶ。
-3. 今の入りに周が無ければ、並べ直しの原因から開く。`resets(stage)` を `R_1 … R_k`（`R_i` が入り `i+1` を作った）とし、`j` を「その段に周の記録がある入りのうち今の入りより前で最大のもの」（無ければ 0）とする。`R_max(j,1) … R_k` の `cause` の指摘のうち、層が `STAGE_LAYERS[stage]` に在るものを開く（周を回した最後の入りより後の原因はどれもまだ設計に渡っていないので、1 周も回さずに 2 回戻された段でも前の原因を落とさない）。並びは並べ直しの順と `cause` の順で、同じ鍵は 1 つにし、今の run の記録で解けない鍵は飛ばす。
+**鮮度。** 指摘を出した段がその後に周を回しても、持ち主が別の段の指摘は置き換えない（I2）。周が前の周の指摘を置き換えてよいのは、その周の検証が設計で直した生成物を照らし直すからで、生成物を変えられるのはその層を作る段だけである。D1 は持ち越した指摘を持ち主の段が入る前に消す規則を持たない。上流の層の指摘は、並べ直しで持ち主の段が先に周を回すので、指摘を出した段が後の周を回すより前に置き換わる。失うもの: 指摘を出した段の後の周が同じ欠陥を再び出すと、持ち主の段は同じ欠陥を 2 つの鍵で開いて受け取る。どちらも持ち主の段の次の周で置き換わる。
 
-**並べ直しの原因（`reorderFor`）。** 段が止まった周の指摘を、どれも落とさずに行き先の段へ渡す（playbook の「その周の全ての指摘を持って 1 へ戻る」と「欠陥の層の段は、その指摘を開いている指摘として持って 1 から入る」）。
+**時刻。** 周の前後を記録と todo から導く。`idx(s)` は `todo.items` の中の段 `s` の位置。
 
-1. 今の入りの最後の周の全ての指摘 `F`（規則 2 と同じ）。周が無いか `F` が空なら `none`。
-2. `F` の層のうち、作る段が無いか `items` に無いもの（`goal`、`analyze` の無い playbook の `analysis` など）があれば `unplaceable`（`layers` は `LAYER_IDS` の順）。
-3. `F` の層の作る段に `stage` より上流のものが無ければ `none`（段の中の回し直し）。
-4. あれば `reorder`。`from` は上流の層のうち作る段が最も上流の層（同じ段の 2 層は `LAYER_IDS` の順で先）、`cause` は `F` の全ての指摘の鍵。並べ直しの後、各指摘は規則 3 の層の絞り込みで自分の層の段に開く（上流の層は欠陥の層の段とその間の段に、止まった段の自分の層は入り直したその段に、下流の層は下流の段に）。
+- `resets(s)`: `todo.reorders` のうち `idx(LAYER_STAGE[r.from]) <= idx(s)` を満たすもの。配列の位置 `k` を付け、起きた順に並べる。
+- `epoch(s, e)`: 段 `s` の入り `e` を作った並べ直しの位置。`e = 1` なら −1、`e ≥ 2` なら `resets(s)` の `e − 1` 番目の要素の `k`。
+- `time(周) = (epoch(段, 入り), idx(段), 周の番号)` の辞書順。
 
-**鍵の整合（`boardProblems`）。** 全ての問題を返す。`check` の段の規則は照らさない。
+この順は起きた順に等しい。並べ直し `k` の後の実行は `from` の持ち主の段から `items` の順に進み、その段とその下流の段の入りは `k` が作る。並べ直し `k + 1` を起こす周は `k` の後に起き、`k + 1` が戻す段より上流の段は `k + 1` の後には周を回さない。同じ `epoch` の中では `items` の順に段が回り、段の中では周の番号の順に回る。
 
-| # | 問題にするもの |
-|---|---|
-| K1 | `cause` の鍵が、今の run の記録のどの指摘にも解けない |
-| K2 | 今の run の記録の段が `items` に無いか、記録の `entry` がその段の `stageEntry` より大きい |
-| K3 | 今の run の同じ（段・`entry`）の記録の `round` が 1 から抜けなく続いていない |
-| K4 | `cause` の鍵が全て解ける並べ直し `r_i` について、鍵が 1 つの段の記録にまとまらないか、`{ from, cause の集合 }` が `reorderFor(r_i より前の並べ直しだけを持つ todo, records, その段)` の `reorder` の値と違う（`none`・`unplaceable` を含む） |
+**関数。**
 
-段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書き、段が周を終えて止まったら `reorderFor` が返した `from`・`cause` をそのまま `reorders` に足す（選び直すと K4 が拒む）。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
+| 関数 | 返り値 | 定義 |
+|---|---|---|
+| `stageEntry(todo, stage)` | int ≥ 1 か `null` | `items` に無ければ `null`。あれば `1 + resets(stage).length`（I7）。todo だけから決まる |
+| `stageRounds(todo, records, stage)` | int ≥ 0 | 今の run・`stage`・今の入りの記録の `round` の最大。無ければ 0 |
+| `reorderCount(todo, layer)` | int ≥ 0 | `from === layer` の並べ直しの数 |
+| `openFindings(todo, records, stage)` | 指摘の項の配列 | 下の規則 |
+| `afterRound(todo, records, stage)` | `{ kind: 'none', revive }`・`{ kind: 'reorder', from, cause, revive }`・`{ kind: 'unplaceable', layers, revive }` | 段の今の入りの最後の周の後に書くこと。下の規則 |
+| `findingsFile({ run, entry, round, hand, check })` | ファイル名 | `findings-${run}-${entry}-${round}-${hand}-${check}.json` |
+| `findingKey(stage, file, id)` | 指摘の鍵 | `${stage}/${file の .json を除く}#${id}` |
+| `boardProblems(todo, records)` | `[{ code, text, keys }]` | 問題の項の配列。`code` は `'B1'`〜`'B6'`、`text` は人が読む文、`keys` は関わる指摘の鍵（B6 では外した段が持ち主の指摘の鍵の全て。ほかは空でよい）。下の表 |
+
+**開いている指摘（`openFindings`）。** 段 `d` の開いている指摘は、今の run の指摘で、持ち主が `d` で、その指摘の周より `time` が大きい `d` の周が無いものの全て。並びは、出た周の `time`、`readFindings` の並び、ファイルの中の添字の順。項は `{ key, stage, run, entry, round, hand, check, method, id, layer, severity, claim, path, quote }`（`stage` は出た周の段）。この 1 つの規則から、周の直後の段の合否（I3）、並べ直しの原因と持ち越し（持ち主の段がまだ回っていないので開く）、外した段を戻した後（戻した段は周を回していないので持ち主の指摘が全て開く）が出る。経路ごとの場合分けは持たない。
+
+**周の後（`afterRound`）。** `F` は `stage` の今の入りの最後の周の指摘とする（`stageRounds` が 0 なら空）。
+
+1. `revive` を、`state` が `skipped` で今の run にその段が持ち主の指摘が 1 つでも在る段を、`items` の順に並べた列とする（I6）。上流・下流は問わない。並べ直しの欠陥の層の段も、持ち越す先の段（D2）も、この 1 つで戻す。
+2. `F` に持ち主の無い層があれば `{ kind: 'unplaceable', layers, revive }` を返す（I5）。`layers` はその層の重ならない列を `LAYER_IDS` の順に並べたもの。
+3. `F` に上流の持ち主の指摘があれば `{ kind: 'reorder', from, cause, revive }` を返す（I4）。`from` は上流の層のうち持ち主の `items` の位置が最小の層（同じ段の 2 層は `LAYER_IDS` の順で先のもの）。`cause` は `F` の中の上流の層の指摘の鍵を `F` の順に並べたもの。
+4. それ以外は `{ kind: 'none', revive }` を返す。合否は `openFindings(todo, records, stage)` が空かどうかで決まる（I3）。重さの規則は P2 が持つ。
+
+`from`・`cause` は記録と `items` の段の集合だけで決まり、`state` と `reorders` に依らないので、`boardProblems` が後から照らせる。`cause` は並べ直しの理由の記録で、開いている指摘は `cause` から導かない。
+
+**鍵の整合（`boardProblems`）。** `S` は、上流の持ち主の指摘を含み、持ち主の無い指摘を含まない今の run の周の列（`time` の順）。`X` は、持ち主の無い指摘を含む周。全ての問題を返す。前の run の記録は照らさない（I8）。
+
+| # | 問題にするもの | 不変条件 |
+|---|---|---|
+| B1 | 記録の段が `items` に無い。または記録の `entry` が `stageEntry` より大きい | I9（`epoch` が定まる） |
+| B2 | 同じ（段・入り）の周の番号が 1 から抜けなく続いていない | I9 |
+| B3 | `S` の周が、その（段・入り）の最後の周でない | I4 |
+| B4 | 次のどれかに当たる。(i) `reorders.length` が `S.length` でも `S.length − 1` でもない。(ii) `k < min(reorders.length, S.length)` について、`S[k]` が「今の run の周のうち `epoch < k` のもの」の中で `time` が最大の周でない。(iii) 同じ `k` について、`reorders[k]` の `from` か `cause` の集合が、`afterRound` の手順 3 で `S[k]` から決まる値と違う（`cause` の鍵が記録に解けないときを含む）。(iv) `reorders.length = S.length − 1` なのに、`S` の最後の周が今の run の最後の周（`time` が最大）でない | I4 |
+| B5 | `X` に周が 2 つ以上ある。または `X` の周が今の run の最後の周でない。または `X` が在るのに `reorders.length ≠ S.length` | I5 |
+| B6 | `skipped` の段が持ち主の、今の run の指摘が在る | I6 |
+
+B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4 の (ii)・(iv)・B5 の「最後の周」の比べる相手から除く（定まらない値を比べず、1 つの崩れが余計な番号を出さないため）。B2・B3・B6 は `epoch` を使わないので、除かずに照らす。B4 の (ii) は I4 の「止まった周の直後に並べ直しが続く」と同じ: 並べ直し `k` の前に起きた周は `epoch < k` の周に等しく、`S[k]` がその最後の周であることが、間にほかの周が無いことになる。
+
+**定義域と呼ぶ順。** `stageEntry`・`reorderCount`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
+
+1. 周を始める前（手 1 の前）に `boardProblems` を呼ぶ。空でなければ止まる（どう返すかは P2）。
+2. 周の記録を全て書いた後に `boardProblems` を呼ぶ。周の後の黒板に当たらなければ止まる。当たれば `afterRound` を呼ぶ。
+3. 下の書く時点の手順で todo を書く。書いた後の黒板は 1 の条件を満たす（I9）。
+
+**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周が終わった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`check` の段には当てない（P4 が決める）。
+
+- まず、どの返り値でも `revive` の段を `pending` にし、`reason` を消す（返して終わる run でも I6 を保つ）。
+- `unplaceable` なら、ほかは変えずに返す。
+- `reorder` で、`reorderCount(todo, from)` が同じ層の並べ直しの上限（P3 の規則）に達しているなら、ほかは変えずに返す。
+- `reorder` でそれ以外なら、`{ from, cause }` を `reorders` に足し、`LAYER_STAGE[from]` とその下流の段のうち `skipped` でない段を `pending` にする。
+- `none` なら、`openFindings(s)` で合否と回し直しを決める（2 周と軽い指摘の規則は P2）。
+
+P2 の driver は `reorder` を受けたら返し、並べ直しを書くのは P3 から。`revive` は P2 から書く。`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
+
+段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書く。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
 
 ## 人が読む CLI
 
@@ -618,6 +671,7 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 |---|---|---|---|
 | S1a | 持ち主の導出・置き場の保証・lock・契約ファイルの読み書きと拒否・スキーマのテスト（INV-3(a)・INV-4）・判断ログ（`log(entry)` の入力の拒否と `readLog` の行の照合を含む）・呼び出しの枠・pure の関数・`SURFACE` の網羅 | ledger の `scripts/*.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む。fixture の兄弟スキルはテストが一時ディレクトリに作り（ledger の scripts を写し、`../../ledger/scripts/api.mjs` を名前つきで import する file を書く）、子プロセスで流す |
 | P1 | 段・層・todo・指摘の語彙、指摘と todo の契約、今の run、導出（`board.mjs`） | ledger の `scripts/board.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む |
+| P1 | 導出の不変条件（I1〜I9）と鍵の整合（B1〜B6）の性質のテスト | ledger の `scripts/board.property.test.mjs` | ファイルに触れない（純関数を生成した黒板で照らす） |
 | P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
 | S1a | 写しの一致と、正本が今の文と同じこと | `tests/loom-copies.test.mjs` | 複数のスキルのファイルを読む |
