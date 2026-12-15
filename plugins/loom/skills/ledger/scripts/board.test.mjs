@@ -124,7 +124,12 @@ test('F5 指摘の契約（異常）: audit が verify の check の名前（bef
 })
 
 // 書き手の種類ごとの check の名前（設計「指摘の契約」の書き手の表で P1 が登録する行）。種類を足す P はこの表に行を足す。
-const CHECKS = { AUDIT_FINDINGS: { dir: 'audit', checks: ['llm'] }, VERIFY_FINDINGS: { dir: 'verify', checks: ['before', 'full', 'repro'] } }
+const CHECKS = {
+  AUDIT_FINDINGS: { dir: 'audit', checks: ['llm'] },
+  VERIFY_FINDINGS: { dir: 'verify', checks: ['before', 'full', 'repro'] },
+  TEST_FINDINGS: { dir: 'test', checks: ['cases', 'ids'] },
+  DESIGN_FINDINGS: { dir: 'design', checks: ['units'] },
+}
 test('F6 指摘の契約（正常）: FINDINGS_SCHEMA を持つ全ての種類の check の名前は互いに重ならず、各種類の名前の型は自分の名前だけを受ける', () => {
   const kinds = REGISTRY.filter((e) => e.schema === FINDINGS_SCHEMA)
   assert.deepEqual(kinds.map((e) => e.kind).sort(), Object.keys(CHECKS).sort(), 'FINDINGS_SCHEMA を持つ種類が表と同じ')

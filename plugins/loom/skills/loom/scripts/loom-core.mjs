@@ -3,7 +3,7 @@
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
 import { humanQuestion } from './loom-advice.mjs'
-import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
+import { GH_REPO_RE, classifyFindings, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
@@ -143,39 +143,8 @@ export const cycleLimit = (L) => L.config.max_cycles + new Set(arr(L.answers).fi
 const answered = (L, id) => arr(L.answers).some((a) => a.id === id)
 export const openHuman = (L) => arr(L.human).filter((h) => (h.id.startsWith('cycles#') ? !!L.pending_redo && L.pending_redo.id === h.id : !answered(L, h.id)))
 
-// 受理の判定（docs/design/loom.md「スキル audit」「スキル loom」）。
-// - doc_mismatch: evidence_level >= 2 で必須の欠陥。
-// - behavior: verify.repro に該当 finding_id の結果があれば verdict に従う
-//   (reproduced → 必須、not_reproduced → 解消、not_applicable → 未実証)。
-//   再現結果が無い場合は evidence_level >= 4 なら必須、それ未満（または unverified）は再現待ち / 未実証。
-export function classifyFindings(auditStatus, verifyStatus = null) {
-  const confirmed = arr(auditStatus && auditStatus.findings && auditStatus.findings.confirmed)
-  const reproMap = new Map(arr(verifyStatus && verifyStatus.repro).map((r) => [r.finding_id, r]))
-  const required = []
-  const needsRepro = []
-  const unverified = []
-  const refuted = []
-  for (const f of confirmed) {
-    if (f.claim_kind === 'doc_mismatch') {
-      if (f.evidence_level >= 2) required.push(f)
-      else unverified.push(f)
-      continue
-    }
-    const r = reproMap.get(f.id)
-    if (r) {
-      if (r.verdict === 'reproduced') required.push({ ...f, evidence_level: r.evidence_level })
-      else if (r.verdict === 'not_reproduced') refuted.push(f)
-      else unverified.push({ ...f, evidence_level: r.evidence_level })
-      continue
-    }
-    if (f.evidence_level >= 4 && !f.unverified) required.push(f)
-    else {
-      needsRepro.push(f)
-      unverified.push(f)
-    }
-  }
-  return { required, needsRepro, unverified, refuted }
-}
+// 受理の判定の正本は ledger の pure（段の流れの audit の record と共有する）。mode の流れの呼び出し元のために名前で出す。
+export { classifyFindings }
 
 // 目標・方針の層（利用者に返す層）か。
 const GOAL_LAYERS = new Set(['目標', '方針', '目標・方針'])

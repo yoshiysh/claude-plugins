@@ -31,6 +31,10 @@ export function check(schema, v, at = '$') {
     case 'array':
       if (!Array.isArray(v)) return bad('配列でない')
       return v.flatMap((x, i) => check(schema.items, x, `${at}[${i}]`))
+    // 鍵が値から決まる object（LOOM_RUN の frames）。閉じた object では鍵を列挙できないので、鍵は型で、値はスキーマで照らす。
+    case 'map':
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('object でない')
+      return Object.entries(v).flatMap(([k, x]) => (schema.key.test(k) ? check(schema.values, x, `${at}.${k}`) : [{ path: `${at}.${k}`, why: `鍵が ${schema.key} に合わない` }]))
     case 'object': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('object でない')
       const opt = schema.optional || []
@@ -55,6 +59,8 @@ const obj = (fields, optional) => ({ type: 'object', fields, ...(optional ? { op
 const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
 export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit'])
+// loom の呼び出しの id（docs/design/loom-p2-stage-driver.md「3 つの規則」の 1）。LOOM_RUN.calls・指摘の記録の call・status の loom_call が同じ型を使う。
+const CALL_ID = { type: 'string', pattern: /^c[1-9]\d*$/ }
 
 // 子スキルの問いの推奨の 4 欄（references/api.md「問いの推奨（#379）」）。
 const NO_ADVICE_RE = /^推奨なし（.+）$/s
@@ -127,8 +133,10 @@ export function statusSchema(own = {}, optional = []) {
     calls: list(obj({ call_id: text, agents: int0, failed: int0, tokens: orNull(int0) })),
     agents_total: int0,
     unseen: list(obj({ what: str, why: str })),
+    // loom の段の流れで呼ばれたときの呼び出しの id。loom は complete とこの id の一致で部分の終わりを決める。
+    loom_call: CALL_ID,
     ...own,
-  }, optional)
+  }, ['loom_call', ...optional])
 }
 const QUOTES = list(obj({ source: { type: 'string', enum: ['request', 'decisions', 'spec'] }, quote: text }))
 const ITEM_ID = { type: 'string', pattern: /^[A-Z][A-Z0-9]*\d$/ }
@@ -611,14 +619,126 @@ export const FINDINGS_SCHEMA = {
     hand: { type: 'int', enum: HANDS },
     check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
     method: { type: 'string', enum: ['machine', 'llm'] },
+    call: CALL_ID,
     findings: list(FINDING),
   }),
   refine: (d) => {
     const p = []
     d.findings.forEach((f, i) => {
       if (f.id !== `F${i + 1}`) p.push(`findings[${i}].id が F${i + 1} でない: ${f.id}`)
-      // LLM の指摘は欠陥の箇所を引用する（引用がファイルにあるかはファイルを読む driver が照らす）。
+      // LLM の指摘は欠陥の箇所を引用する（引用がファイルにあるかは、書き手が自分の path の空間で書く前に照らす）。
       if (d.method === 'llm' && (f.path === null || !filled(f.quote))) p.push(`findings[${i}] は llm の指摘なのに path か quote が無い`)
+    })
+    return p
+  },
+}
+
+// --measure の goal に依らない形の検査（loom の init と verify の parseMeasure と LOOM_RUN の measure が共有する）。problems を返す。
+export const NUMERIC_MIN_RUNS = 5
+export const NUMERIC_MAX_RUNS = 30
+export function numericMeasureProblems(raw) {
+  if (!Array.isArray(raw) || !raw.length) return ['--measure は { criterion, argv, runs? } の空でない配列']
+  const p = []
+  raw.forEach((m, i) => {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) { p.push(`measure[${i}] が object でない`); return }
+    const extra = Object.keys(m).filter((k) => !['criterion', 'argv', 'runs'].includes(k))
+    if (extra.length) p.push(`measure[${i}] に知らない欄: ${extra.join(', ')}`)
+    if (typeof m.criterion !== 'string' || !m.criterion) p.push(`measure[${i}].criterion が文字列でない`)
+    if (!Array.isArray(m.argv) || !m.argv.length || !m.argv.every((s) => typeof s === 'string' && s.length)) p.push(`measure[${i}].argv が空でない文字列の配列でない`)
+    const runs = m.runs === undefined ? NUMERIC_MIN_RUNS : m.runs
+    if (!Number.isInteger(runs) || runs < NUMERIC_MIN_RUNS || runs > NUMERIC_MAX_RUNS) p.push(`measure[${i}].runs は ${NUMERIC_MIN_RUNS} 以上 ${NUMERIC_MAX_RUNS} 以下の整数: ${m.runs}`)
+  })
+  return p
+}
+// 仕様の ID（docs/design/loom-p2-stage-driver.md「仕様の ID」）。specIds の抽出と TEST_DESIGN の covers が同じ型を使う。
+const SPEC_ID = 'SP-[A-Z][A-Z0-9]*-\\d+'
+const SPEC_ID_IN_TEXT = new RegExp(`\\b${SPEC_ID}\\b`, 'g')
+export const specIds = (text) => [...new Set(String(text).match(SPEC_ID_IN_TEXT) || [])]
+
+// 呼び出しの部分（同「手の表」）ごとの、置ける手と、記録を書く部分の方法。記録を書く部分だけが check を持つ。
+const PART_HANDS = Object.freeze({ design: [1], machine: [2, 4], llm: [2, 4], repro: [4], record: [2, 4], generate: [3] })
+export const PART_METHOD = Object.freeze({ machine: 'machine', record: 'llm' })
+// 終わる返しの理由（同「終わる返しの理由」）。complete は理由を持たない。
+const END_REASONS = Object.freeze({
+  goal: ['goal_layer'],
+  limit: ['round_limit', 'upstream', 'no_stage', 'unplaceable', 'child_limit', 'goal_changed', 'ref_changed', 'frame_changed', 'board', 'bad_record', 'child_blocked'],
+})
+const HEX16 = { type: 'string', pattern: /^[0-9a-f]{16}$/ }
+const ARGV = list(text)
+// 生成物の層（goal はどの段も作らない）。並べ直しの from と run の refs が受ける。
+const MADE_LAYERS = LAYER_IDS.filter((l) => Object.hasOwn(LAYER_STAGE, l))
+const RUN_NAME = /^run-([1-9]\d*)\.json$/
+// run の入力の契約（同「入力の契約（LOOM_RUN）」）。expand が書き、driver が calls・frames に追記し、end を 1 回書く。
+export const LOOM_RUN_SCHEMA = {
+  ...obj({
+    schema: { type: 'int', enum: [1] },
+    run: INT1,
+    repo: text,
+    goal_version: text,
+    refs: list(obj({ layer: { type: 'string', enum: MADE_LAYERS }, path: text, hash: HEX16 })),
+    checks: list(ARGV),
+    test: orNull(ARGV),
+    measure: list(obj({ criterion: text, argv: ARGV, runs: { type: 'int' } }, ['runs'])),
+    calls: list(obj({
+      id: CALL_ID,
+      stage: { type: 'string', enum: [...STAGE_IDS] },
+      entry: INT1,
+      round: INT1,
+      hand: { type: 'int', enum: [1, 2, 3, 4] },
+      part: { type: 'string', enum: Object.keys(PART_HANDS) },
+      check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
+      sig: orNull(text),
+    }, ['check'])),
+    frames: { type: 'map', key: new RegExp(`^(${STAGE_IDS.join('|')})#[1-9]\\d*$`), values: obj({ checks: list({ type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) }), sig: text }) },
+    end: { anyOf: [
+      { type: 'null' },
+      obj({ kind: { type: 'string', enum: ['complete'] } }),
+      ...Object.entries(END_REASONS).map(([kind, reasons]) => obj({ kind: { type: 'string', enum: [kind] }, reason: { type: 'string', enum: reasons } })),
+    ] },
+  }),
+  refine: (d) => {
+    const p = []
+    if (!path.isAbsolute(d.repo)) p.push(`repo が絶対 path でない: ${d.repo}`)
+    d.refs.forEach((r, i) => {
+      if (path.isAbsolute(r.path) || path.normalize(r.path).split(path.sep).includes('..')) p.push(`refs[${i}].path が repo からの相対 path でない: ${r.path}`)
+    })
+    d.checks.forEach((a, i) => { if (!a.length) p.push(`checks[${i}] が空の argv`) })
+    if (d.test && !d.test.length) p.push('test が空の argv')
+    if (d.measure.length) p.push(...numericMeasureProblems(d.measure))
+    const ids = d.calls.map((c) => c.id)
+    if (new Set(ids).size !== ids.length) p.push(`calls の id が重なる: ${ids.join('・')}`)
+    d.calls.forEach((c, i) => {
+      if (!PART_HANDS[c.part].includes(c.hand)) p.push(`calls[${i}] の部分 ${c.part} は手 ${PART_HANDS[c.part].join('・')} に置く: 手 ${c.hand}`)
+      if (Object.hasOwn(PART_METHOD, c.part) !== Object.hasOwn(c, 'check')) p.push(`calls[${i}] の check は記録を書く部分（${Object.keys(PART_METHOD).join('・')}）だけが持ち、そのときは必ず持つ`)
+    })
+    return p
+  },
+}
+
+// テストの設計の契約（同「テストの設計（TEST_DESIGN）」）。test が書く。
+export const TEST_DESIGN_SCHEMA = {
+  ...obj({
+    schema: { type: 'int', enum: [1] },
+    version: HEX16,
+    goal_version: text,
+    spec: list(obj({ path: text, hash: HEX16 })),
+    files: list(obj({
+      id: { type: 'string', pattern: /^TF\d+$/ },
+      path: text,
+      role: { type: 'string', enum: ['case', 'pin', 'repro'] },
+      criteria: list(ITEM_ID),
+      cases: list(obj({ id: { type: 'string', pattern: /^TF\d+C\d+$/ }, covers: list({ type: 'string', pattern: new RegExp(`^${SPEC_ID}$`) }), condition: text, expect: text })),
+    })),
+  }),
+  // path の重なりと covers が仕様に在るかは、test の check（cases）が指摘にするので、ここでは拒まない。
+  refine: (d) => {
+    const p = []
+    const ids = d.files.map((f) => f.id)
+    if (new Set(ids).size !== ids.length) p.push(`files の id が重なる: ${ids.join('・')}`)
+    d.files.forEach((f, i) => {
+      const cs = f.cases.map((c) => c.id)
+      if (new Set(cs).size !== cs.length) p.push(`files[${i}].cases の id が重なる: ${cs.join('・')}`)
+      for (const c of cs) if (!new RegExp(`^${f.id}C\\d+$`).test(c)) p.push(`files[${i}].cases の id ${c} が ${f.id}C<n> の形でない`)
     })
     return p
   },
@@ -635,7 +755,7 @@ export const LOOM_TODO_SCHEMA = {
     playbook: text,
     run: INT1,
     items: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, state: { type: 'string', enum: [...TODO_STATES] }, reason: text }, ['reason'])),
-    reorders: list(obj({ from: { type: 'string', enum: LAYER_IDS.filter((l) => Object.hasOwn(LAYER_STAGE, l)) }, cause: list({ type: 'string', pattern: FINDING_KEY }) })),
+    reorders: list(obj({ from: { type: 'string', enum: MADE_LAYERS }, cause: list({ type: 'string', pattern: FINDING_KEY }) })),
   }),
   refine: (d) => {
     const p = []
@@ -658,7 +778,7 @@ export const LOOM_TODO_SCHEMA = {
   },
 }
 
-// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence? }。固有の欄と新しい種類は各段が足す。
+// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence?, checks? }。固有の欄と新しい種類は各段が足す。
 // place: 欄なしは平らな置き場（out/<dir>/）、'staged' は段の置き場（out/<dir>/stages/<stage>/）だけ（placement）。
 // nameOf: 中身から決まるファイル名（書く時と読む時に名前と照らす）。sequence: ファイル名から run の番号を取る正規表現（書く時に番号の飛びと前の run の書き換えを拒む）。
 const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
@@ -843,13 +963,22 @@ export const REGISTRY = Object.freeze([
   { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'DRAFT_STATUS', dir: 'draft', file: 'status.json', schema: DRAFT_STATUS_SCHEMA, status: true },
   { kind: 'LOOM_TODO', dir: 'loom', file: TODO_NAME, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: TODO_NAME },
+  { kind: 'LOOM_RUN', dir: 'loom', file: RUN_NAME, schema: LOOM_RUN_SCHEMA, status: false, nameOf: (d) => `run-${d.run}.json`, sequence: RUN_NAME },
+  { kind: 'TEST_DESIGN', dir: 'test', file: 'test-design.json', schema: TEST_DESIGN_SCHEMA, status: false },
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
-  { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
-  { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  // checks が名前の型と FINDING_CHECKS の正本。
+  ...[
+    ['AUDIT_FINDINGS', 'audit', ['llm']],
+    ['VERIFY_FINDINGS', 'verify', ['before', 'full', 'repro']],
+    ['TEST_FINDINGS', 'test', ['cases', 'ids']],
+    ['DESIGN_FINDINGS', 'design', ['units']],
+  ].map(([kind, dir, checks]) => ({ kind, dir, file: findingsName(checks), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile, checks: Object.freeze(checks) })),
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
 // 問いの契約の種類の一覧（references/api.md「pure」の probeQueryKinds）: PROBE_QUERY_SCHEMA を持つ登録簿の項の種類。probe が問いを読む口が、持ち主の名前を足さずにこの一覧を引く。
+// 指摘の記録の書き手の種類ごとの check の名前（{ 種類: [check] }）。loom は写しを持たずにこれを読む。
+export const FINDING_CHECKS = Object.freeze(Object.fromEntries(REGISTRY.filter((e) => e.schema === FINDINGS_SCHEMA).map((e) => [e.kind, e.checks])))
 const PROBE_QUERY_KINDS = Object.freeze(REGISTRY.filter((e) => e.schema === PROBE_QUERY_SCHEMA).map((e) => e.kind))
 export const probeQueryKinds = () => PROBE_QUERY_KINDS
 

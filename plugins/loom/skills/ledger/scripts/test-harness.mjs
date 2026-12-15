@@ -160,6 +160,7 @@ export const validFindings = (extra = {}) => ({
   hand: 4,
   check: 'llm',
   method: 'llm',
+  call: 'c1',
   findings: [validFinding()],
   ...extra,
 })

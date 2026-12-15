@@ -9,6 +9,7 @@ import {
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID,
   attachedEntry, checkContract, checkName, checkSequence, entryFor, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+  FINDING_CHECKS, NUMERIC_MAX_RUNS, NUMERIC_MIN_RUNS, PART_METHOD, numericMeasureProblems, specIds,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
@@ -24,6 +25,18 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     checkRel(file)
     placement(e, S.stage)
     return e
+  }
+  const writeContract = (file, data) => {
+    const e = outFile(file)
+    checkContract(e, data, `契約ファイル ${file}`)
+    checkName(e, file, data)
+    if (e.sequence) checkSequence(e, file, S.outNames())
+    if (e.attached) {
+      const names = data.files.map((f) => f.name)
+      if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
+      for (const f of data.files) S.checkAttached(f.name, f.hash)
+    }
+    S.writeOut(file, JSON.stringify(data, null, 1))
   }
   return Object.freeze({
     withLock: (fn, o) => S.withLock(fn, o),
@@ -56,17 +69,26 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
       if (typeof text !== 'string') throw new LedgerError('添付の中身が文字列でない')
       return { name, hash: S.attachOut(name, text) }
     },
-    writeContract: (file, data) => {
-      const e = outFile(file)
-      checkContract(e, data, `契約ファイル ${file}`)
-      checkName(e, file, data)
-      if (e.sequence) checkSequence(e, file, S.outNames())
-      if (e.attached) {
-        const names = data.files.map((f) => f.name)
-        if (new Set(names).size !== names.length) throw new LedgerError(`契約ファイル ${file} の files に同じ名前が重なる`)
-        for (const f of data.files) S.checkAttached(f.name, f.hash)
+    writeContract,
+    // 段の流れの指摘の記録（references/api.md「指摘の記録を書く口」）。欄は driver が振った呼び出しの項と今の todo から導き、書き手に渡させない。
+    writeFindings: ({ call, method, findings } = {}) => {
+      if (S.stage === undefined) throw new LedgerError('writeFindings は段に結んだ手がかりだけが呼べる')
+      const todo = readTodo(S.state)
+      if (!todo) throw new LedgerError('todo が無いので指摘の記録を書かない')
+      const run = readContract(S.state, KIND.LOOM_RUN, { file: `run-${todo.run}.json` })
+      if (!run) throw new LedgerError(`run ${todo.run} の LOOM_RUN が無いので指摘の記録を書かない`)
+      const c = run.calls.find((x) => x.id === call)
+      // driver が頼んでいない記録を書かせない。
+      if (!c) throw new LedgerError(`呼び出し ${call} が run ${todo.run} の LOOM_RUN.calls に無い`)
+      if (c.stage !== S.stage) throw new LedgerError(`呼び出し ${call} は段 ${c.stage} の項で、手がかりの段 ${S.stage} のものでない`)
+      if (!Object.hasOwn(PART_METHOD, c.part)) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} は記録を書く部分でない`)
+      if (method !== PART_METHOD[c.part]) throw new LedgerError(`呼び出し ${call} の部分 ${c.part} の記録の method は ${PART_METHOD[c.part]}: ${method}`)
+      if (!Array.isArray(findings)) throw new LedgerError('findings が配列でない')
+      const data = {
+        schema: 1, run: todo.run, entry: c.entry, round: c.round, hand: c.hand, check: c.check, method, call,
+        findings: findings.map((f, i) => ({ ...f, id: `F${i + 1}` })),
       }
-      S.writeOut(file, JSON.stringify(data, null, 1))
+      writeContract(findingsFile(data), data)
     },
     removeContract: (file) => {
       // 番号つきの種類を消すと番号の抜けを作る。
@@ -108,11 +130,13 @@ export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SE
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
-// 設計の契約の units から、固定のファイルの和（pins）と、T が空でなく全て pins にある単位の id（pin_only）。
-export function pinSets(units) {
+// TEST_DESIGN の files のうち role のファイルの path（段の流れでは固定・再現のファイルは TEST_DESIGN が持つ）。
+const rolePaths = (testDesign, role) => listOf(testDesign && testDesign.files).filter((f) => f && f.role === role).map((f) => f.path)
+// 設計の契約の units と TEST_DESIGN から、固定のファイルの和（pins）と、T が空でなく全て pins にある単位の id（pin_only）。
+export function pinSets(units, testDesign = null) {
   const us = listOf(units).filter((u) => u && typeof u === 'object')
   const uses = new Set(us.flatMap((u) => listOf(u.test_uses)))
-  const pins = [...new Set(us.flatMap((u) => listOf(u.pins)))].sort()
+  const pins = [...new Set([...us.flatMap((u) => listOf(u.pins)), ...rolePaths(testDesign, 'pin')])].sort()
   const pinSet = new Set(pins)
   const pin_only = us.filter((u) => {
     const T = listOf(u.tests).filter((f) => !uses.has(f))
@@ -149,8 +173,10 @@ export function symptomState(goal, verifyStatus) {
   }
   return out
 }
-// 設計の契約の units の、再現のファイル（repros）の和。
-export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
+// 設計の契約の units と TEST_DESIGN の、再現のファイル（repros）の和。
+export const reproSets = (units, testDesign = null) => ({
+  repros: [...new Set([...listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)), ...rolePaths(testDesign, 'repro')])].sort(),
+})
 // 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
 export function unitRepros(goal, unit) {
   if (!goal || !unit || !listOf(unit.repros).length) return []
@@ -162,23 +188,7 @@ const numericRows = (status) => listOf(status && status.numeric).filter((r) => r
 export const numericIds = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'numeric').map((c) => c.id)
 // 失敗: 閾値を満たさないか、基準側より悪化した。loom の関門・numericAfterState・verify の出来事が同じ式を使う。
 export const numericFailed = (row) => !!row && (row.threshold === 'failed' || row.verdict === 'regressed')
-// --measure の goal に依らない形の検査（loom の init と verify の parseMeasure が共有する）。problems を返す。
-export const NUMERIC_MIN_RUNS = 5
-export const NUMERIC_MAX_RUNS = 30
-export function numericMeasureProblems(raw) {
-  if (!Array.isArray(raw) || !raw.length) return ['--measure は { criterion, argv, runs? } の空でない配列']
-  const p = []
-  raw.forEach((m, i) => {
-    if (!m || typeof m !== 'object' || Array.isArray(m)) { p.push(`measure[${i}] が object でない`); return }
-    const extra = Object.keys(m).filter((k) => !['criterion', 'argv', 'runs'].includes(k))
-    if (extra.length) p.push(`measure[${i}] に知らない欄: ${extra.join(', ')}`)
-    if (typeof m.criterion !== 'string' || !m.criterion) p.push(`measure[${i}].criterion が文字列でない`)
-    if (!Array.isArray(m.argv) || !m.argv.length || !m.argv.every((s) => typeof s === 'string' && s.length)) p.push(`measure[${i}].argv が空でない文字列の配列でない`)
-    const runs = m.runs === undefined ? NUMERIC_MIN_RUNS : m.runs
-    if (!Number.isInteger(runs) || runs < NUMERIC_MIN_RUNS || runs > NUMERIC_MAX_RUNS) p.push(`measure[${i}].runs は ${NUMERIC_MIN_RUNS} 以上 ${NUMERIC_MAX_RUNS} 以下の整数: ${m.runs}`)
-  })
-  return p
-}
+export { NUMERIC_MIN_RUNS, NUMERIC_MAX_RUNS, numericMeasureProblems }
 // 合格: 吟味が sound、閾値が met、悪化でも判断不能でもない（verdict が null の create は閾値だけ）。
 export const numericPasses = (row) => !!row && !!row.review && row.review.verdict === 'sound' && row.threshold === 'met' && row.verdict !== 'regressed' && row.verdict !== 'inconclusive'
 // 設計の前の基準側: 今の goal の版の base の行が、判断不能でなければ sound、判断不能なら inconclusive、行が無ければ missing。
@@ -210,6 +220,41 @@ export function numericAfterState(goal, status) {
   }
   return out
 }
+// 実装の指紋（docs/design/loom-p2-stage-driver.md「子の入力の前提」）。verify の impl_key と loom の手 4 の照らすものの指紋が同じ式を使う。
+export const implKey = ({ design_version, files }) => contentHash(Buffer.from(canon({ design_version, files })))
+
+// 受理の判定（loom の references/design.md「受理の判定（classifyFindings）」）。audit の確定の指摘を、claim_kind・evidence_level と verify の再現の結果から
+// required（必須の欠陥）・needsRepro（再現待ち）・unverified（未実証）・refuted（解消）に分ける。loom の mode の流れと段の流れ、audit の record が同じ 1 つを使う。
+export function classifyFindings(auditStatus, verifyStatus = null) {
+  const confirmed = listOf(auditStatus && auditStatus.findings && auditStatus.findings.confirmed)
+  const reproMap = new Map(listOf(verifyStatus && verifyStatus.repro).map((r) => [r.finding_id, r]))
+  const required = []
+  const needsRepro = []
+  const unverified = []
+  const refuted = []
+  for (const f of confirmed) {
+    if (f.claim_kind === 'doc_mismatch') {
+      if (f.evidence_level >= 2) required.push(f)
+      else unverified.push(f)
+      continue
+    }
+    const r = reproMap.get(f.id)
+    if (r) {
+      if (r.verdict === 'reproduced') required.push({ ...f, evidence_level: r.evidence_level })
+      else if (r.verdict === 'not_reproduced') refuted.push(f)
+      else unverified.push({ ...f, evidence_level: r.evidence_level })
+      continue
+    }
+    if (f.evidence_level >= 4 && !f.unverified) required.push(f)
+    else {
+      needsRepro.push(f)
+      unverified.push(f)
+    }
+  }
+  return { required, needsRepro, unverified, refuted }
+}
+
+export { FINDING_CHECKS, specIds }
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, workflowSource, pendingWorker,
@@ -231,5 +276,6 @@ export const SURFACE = Object.freeze({
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
+    'FINDING_CHECKS', 'specIds', 'implKey', 'classifyFindings',
   ]),
 })
