@@ -125,7 +125,7 @@ function putWritten(s, td, { withHash = true } = {}) {
 const IDS = [
   ['指摘 0（指紋があり、中身にケースの SP の ID がある）', '// SP-A-1 SP-A-2\n', true, 0],
   ['ファイルが TEST_STATUS に指紋を持たない', '// SP-A-1 SP-A-2\n', false, 1],
-  ['ファイルの中身にケースの SP の ID が無い（確認中: 推奨）', '// ID を書かないテスト\n', true, 1],
+  ['ファイルの中身にケースの SP の ID が無い', '// ID を書かないテスト\n', true, 1],
 ]
 for (const [what, testFile, withHash, n] of IDS) {
   test(`TS5 check ids（${what}）: 記録 test/findings-1-1-1-4-ids に、層 test・重さ block の指摘を ${n} 件書く`, (t) => {

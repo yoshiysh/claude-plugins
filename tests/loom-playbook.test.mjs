@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { canon, openFindings, readFindings, readTodo, stageEntry, stageRounds } from '../.agents/skills/ledger/scripts/api.mjs'
+import { canon, openFindings, readFindings, readLog, readTodo, stageEntry, stageRounds } from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
 
@@ -75,10 +75,15 @@ function auditStatus(phase, goalVersion, confirmed, stopped, loomCall) {
 // audit の status の確定の指摘（今の形。claim_kind と evidence_level が classifyFindings の分け方を決める）。
 export function auditFinding({ id = 'F1', claim = '振る舞いの欠陥', claim_kind = 'behavior', evidence_level = 2, unverified = false } = {}) {
   return {
-    id, ids: [id], verdict: 'confirmed', claim, quote: '引用文', layer: '実装', obligation: 'AC1', severity: 'HIGH', confidence: 'high',
+    id, ids: [id], verdict: 'confirmed', claim, quote: '引用文', layer: '実装', obligation: 'AC1', severity: 'high', confidence: 'high',
     origin: 'file', provenance: null, paths: [IMPL_REL], groups: [], claim_kind, evidence_level, unverified, restored: false, dropped: false,
   }
 }
+
+// verify の status の再現の行（VERIFY_STATUS の repro の欄の形）。
+const reproRow = (finding_id, verdict, evidence_level = 4) => ({
+  finding_id, verdict, evidence_level, command: 'node --test src/app.test.mjs', summary: `${finding_id} を流した`, evidence: [{ path: TEST_REL, description: '再現のテスト' }],
+})
 
 function verifyStatus(stopped, loomCall, repro = []) {
   return status(stopped, {
@@ -371,17 +376,27 @@ test('K2a 指摘を設計へ戻す（正例）: 手 2 の LLM の記録に層 te
   assert.deepEqual(keys, ['test/findings-1-1-1-2-llm#F1'])
 })
 
-test('K2b 指摘を設計へ戻す（負例）: test の周に層 impl の指摘（下流）だけなら test は合格し、その指摘は impl の周 1 の design init --stage impl が読む開いている指摘になる', (t) => {
+test('K2b 指摘を設計へ戻す（負例）: 周 2 の手 2 の指摘が今の段の層の medium だけなら、設計へ戻さずに手 3（test generate）を返す', (t) => {
+  const w = started(t, { expand: { skips: [...DEFAULT_SKIPS, SKIP_IMPL] } })
+  const plan = findingsPlan({
+    'test#1#2#llm': [{ layer: 'test', severity: 'high', claim: '周 1 の重い指摘' }],
+    'test#2#2#llm': [{ layer: 'test', severity: 'medium', claim: '周 2 の軽い指摘' }],
+  })
+  const { out, seen } = w.drive(plan, atStage('test', 2, 3))
+  assert.deepEqual(shape(out), ['test', 2, 3, 'generate', 'test'])
+  assert.ok(hasPair(out.args, '--step', 'write'), JSON.stringify(out.args))
+  assert.ok(!seen.some((o) => o.round === 3), '周 3 を返さない')
+})
+
+test('K2c 指摘を設計へ戻す（負例・渡していない層）: test の段の LLM の記録に、対象を渡していない層 impl の指摘があれば、持ち越さずに終わる返し 2（bad_record）', (t) => {
   const w = started(t)
-  const plan = findingsPlan({ 'test#1#4#llm': [{ layer: 'impl', severity: 'high', claim: '実装が入力 0 を扱わない' }] })
-  const { out } = w.drive(plan, atStage('impl'))
-  assert.deepEqual(shape(out), ['impl', 1, 1, 'design', 'design'])
-  assert.equal(out.command, 'init')
-  assert.ok(hasPair(out.args, '--stage', 'impl'))
-  assert.equal(w.item('test').state, 'passed')
-  const keys = openFindings(readTodo(w.state), readFindings(w.state), 'impl').map((f) => f.key)
-  assert.deepEqual(keys, ['test/findings-1-1-1-4-llm#F1'])
-  assert.deepEqual(openFindings(readTodo(w.state), readFindings(w.state), 'test'), [])
+  const { out: llm } = w.drive({}, at((o) => o.stage === 'test' && o.part === 'llm'))
+  assert.deepEqual(argValues(llm.args, '--layer-target').filter((v) => v.startsWith('impl=')), [], 'test の段の LLM に impl の対象を渡さない')
+  const plan = findingsPlan({ 'test#1#2#llm': [{ layer: 'impl', severity: 'high', claim: '実装が入力 0 を扱わない', path: IMPL_REL }] })
+  w.complete(llm, plan)
+  const { out } = w.drive(plan)
+  assertReturn(out, 'limit', 'bad_record')
+  assertEnd(w, 'limit', 'bad_record')
 })
 
 test('K3a 2 周目で返す（正例）: 周 2 の手 4 に block があれば stop: return・reason: round_limit になり end が書かれる。次の expand が run-2 を書ける', (t) => {
@@ -417,17 +432,6 @@ test('K3c 2 周目で返す（負例・周 1）: 周 1 の指摘が low だけ�
   const { out } = w.drive(plan, atStage('test', 2, 1))
   assert.deepEqual(shape(out), ['test', 2, 1, 'design', 'test'])
   assert.notEqual(w.item('test').state, 'passed')
-})
-
-test('K3d 2 周目で返す（負例・手 2）: 周 2 の手 2 が medium だけなら開示して手 3 へ進む', (t) => {
-  const w = started(t, { expand: { skips: [...DEFAULT_SKIPS, SKIP_IMPL] } })
-  const plan = findingsPlan({
-    'test#1#2#llm': [{ layer: 'test', severity: 'high', claim: '周 1 の重い指摘' }],
-    'test#2#2#llm': [{ layer: 'test', severity: 'medium', claim: '周 2 の軽い指摘' }],
-  })
-  const { out } = w.drive(plan, atStage('test', 2, 3))
-  assert.deepEqual(shape(out), ['test', 2, 3, 'generate', 'test'])
-  assert.ok(hasPair(out.args, '--step', 'write'), JSON.stringify(out.args))
 })
 
 test('K4a 外す段（正例）: goal の基準が none だけなら、test・impl を外した todo も T3 を通り、expand が書く', (t) => {
@@ -553,7 +557,7 @@ test('O6 goal の版の変化: goal の契約の version が goal_version と違
   assertEnd(w, 'limit', 'goal_changed')
 })
 
-test('O7 仕様の指紋の変化（確認中: 推奨）: refs の仕様の中身が変わると、終わる返し 2（ref_changed）で end を書く', (t) => {
+test('O7 仕様の指紋の変化: refs の仕様の中身が変わると、終わる返し 2（ref_changed）で end を書く', (t) => {
   const w = started(t)
   const refs = w.runDoc().refs
   assert.deepEqual(refs, [{ layer: 'spec', path: SPEC_REL, hash: sha16(SPEC_TEXT) }], 'refs は repo からの相対 path と中身の sha の 16 桁')
@@ -604,18 +608,22 @@ test('O10 記録の path: LLM の記録の path が、その層に渡した表�
   assertEnd(w, 'limit', 'bad_record')
 })
 
-test('O10b 記録の path（正例）: LLM の記録の path が渡した表記のどれかなら bad_record にしない', (t) => {
-  const w = started(t)
+test('O10b 記録の path（正例）: LLM の記録の path が渡した表記のどれかなら bad_record にしない（周 2 の手 2 の層 test の medium を contract:TEST_DESIGN に置くと、手 3 へ進む）', (t) => {
+  const w = started(t, { expand: { skips: [...DEFAULT_SKIPS, SKIP_IMPL] } })
   const { out: llm } = w.drive({}, at((o) => o.part === 'llm'))
   const tg = argValues(llm.args, '--layer-target')
   assert.ok(tg.includes('test=contract:TEST_DESIGN'), JSON.stringify(llm.args))
   assert.ok(tg.includes(`spec=${SPEC_REL}`), JSON.stringify(llm.args))
   assert.ok(tg.includes('goal=contract:GOAL'), JSON.stringify(llm.args))
   assert.ok(hasPair(llm.args, '--phase', 'test-h2'))
-  const plan = findingsPlan({ 'test#1#2#llm': [{ layer: 'spec', severity: 'medium', path: SPEC_REL }] })
+  const plan = findingsPlan({
+    'test#1#2#llm': [{ layer: 'test', severity: 'high', claim: '周 1 の重い指摘', path: 'contract:TEST_DESIGN' }],
+    'test#2#2#llm': [{ layer: 'test', severity: 'medium', claim: '周 2 の軽い指摘', path: 'contract:TEST_DESIGN' }],
+  })
   w.complete(llm, plan)
-  const { out } = w.drive(plan, at((o) => o.hand === 3))
+  const { out } = w.drive(plan, atStage('test', 2, 3))
   assert.equal(out.action, 'call', JSON.stringify(out))
+  assert.deepEqual(shape(out), ['test', 2, 3, 'generate', 'test'])
 })
 
 // impl の手 4 の LLM まで進める（test の段は指摘 0 で合格させる）。
@@ -640,15 +648,23 @@ test('O11b 再現（needsRepro が空）: 振る舞いの指摘が根拠の段 4
   assert.deepEqual(shape(w.step().output), ['impl', 1, 4, 'record', 'audit'])
 })
 
-test('O11c 再現（流せなかった指摘）: 再現の部分の後も needsRepro が空でなければ、再現を新しい id で返し直す', (t) => {
+test('O11c 再現は 1 つの手に 1 回: 再現の部分が complete した後に needsRepro が残っても、再現を返し直さず記録の部分へ進み、残りは記録に入らず disclosures に載る', (t) => {
   const { w, llm } = toImplH4Llm(t)
-  const audit = () => [auditFinding({ id: 'F1', evidence_level: 2 }), auditFinding({ id: 'F2', evidence_level: 2 })]
+  const audit = () => [auditFinding({ id: 'F1', claim: '再現しなかった主張', evidence_level: 2 }), auditFinding({ id: 'F2', claim: '再現を流せなかった欠陥', evidence_level: 2 })]
   w.complete(llm, { audit })
   const r1 = w.step().output
-  w.complete(r1, { repro: () => [{ finding_id: 'F1', verdict: 'reproduced', evidence_level: 4 }] })
+  assert.equal(r1.part, 'repro')
+  // verify は F1 だけを流せた（F2 は needsRepro に残る）。
+  w.complete(r1, { repro: () => [reproRow('F1', 'not_reproduced')] })
   const r2 = w.step().output
-  assert.deepEqual(shape(r2), ['impl', 1, 4, 'repro', 'verify'])
-  assert.notEqual(r2.id, r1.id)
+  assert.deepEqual(shape(r2), ['impl', 1, 4, 'record', 'audit'], '再現を返し直さない')
+  // audit record が書く記録は required だけ（ここでは 0 件）。needsRepro に残った F2 は入れない。
+  w.complete(r2)
+  const { out } = w.drive({})
+  assert.equal(out.action, 'stop', JSON.stringify(out))
+  assert.equal(out.stop, 'complete')
+  assert.ok(out.disclosures.some((d) => String(d).includes('再現を流せなかった欠陥')), JSON.stringify(out.disclosures))
+  assert.equal(w.runDoc().calls.filter((c) => c.part === 'repro').length, 1, '再現の呼び出しは run の中で 1 つ')
 })
 
 test('O12 再現（not_reproduced）: 再現で解消した指摘は記録に入らず、disclosures に載る', (t) => {
@@ -656,7 +672,7 @@ test('O12 再現（not_reproduced）: 再現で解消した指摘は記録に入
   w.complete(llm, { audit: () => [auditFinding({ id: 'F1', claim: '入力 0 で落ちるという主張', evidence_level: 2 })] })
   const rep = w.step().output
   assert.equal(rep.part, 'repro')
-  w.complete(rep, { repro: () => [{ finding_id: 'F1', verdict: 'not_reproduced', evidence_level: 4 }] })
+  w.complete(rep, { repro: () => [reproRow('F1', 'not_reproduced')] })
   const { out } = w.drive({})
   assert.equal(out.action, 'stop', JSON.stringify(out))
   assert.equal(out.stop, 'complete')
@@ -673,15 +689,17 @@ test('O13 goal の層: 周の指摘に層 goal があれば、終わる返し 1�
   assertEnd(w, 'goal', 'goal_layer')
 })
 
-test('O14 revive: 外した段が持ち主の指摘が出ると、その周の後、その段が pending に戻り reason が消える', (t) => {
-  const w = started(t, { expand: { skips: [...DEFAULT_SKIPS, SKIP_IMPL] } })
-  assert.equal(w.item('impl').state, 'skipped')
-  const plan = findingsPlan({ 'test#1#4#llm': [{ layer: 'impl', severity: 'high', claim: '実装の欠陥' }] })
-  const { out } = w.drive(plan, atStage('impl'))
-  assert.deepEqual(shape(out), ['impl', 1, 1, 'design', 'design'])
-  const impl = w.todo().items.find((x) => x.stage === 'impl')
-  assert.notEqual(impl.state, 'skipped')
-  assert.ok(!Object.hasOwn(impl, 'reason'), 'reason を消す')
+// test の段の LLM には impl の対象を渡さないので（K2c）、外した段が持ち主の指摘は、渡した上流の層（spec）で出す。
+test('O14 revive: 外した段が持ち主の指摘が出ると、その周の後、その段が pending に戻り reason が消える（返して終わる周でも戻す）', (t) => {
+  const w = started(t)
+  assert.equal(w.item('spec').state, 'skipped')
+  const plan = findingsPlan({ 'test#1#2#llm': [{ layer: 'spec', severity: 'high', claim: '仕様の欠陥', path: SPEC_REL }] })
+  const { out } = w.drive(plan)
+  assertReturn(out, 'limit', 'upstream')
+  const spec = w.todo().items.find((x) => x.stage === 'spec')
+  assert.equal(spec.state, 'pending')
+  assert.ok(!Object.hasOwn(spec, 'reason'), 'reason を消す')
+  assert.equal(w.item('prd').state, 'skipped', '持ち主の指摘の無い外した段は戻さない')
 })
 
 test('O15 reorder（P3 までの暫定）: impl の周に層 test の指摘が出ると、upstream で end を書き、reorders を書かない', (t) => {
@@ -749,6 +767,49 @@ test('O20 開示（外した段）: disclosures に外した段と理由が載�
   assert.equal(out.stop, 'complete')
   for (const reason of ['既存の仕様を使う', 'テストは要らない', '実装は要らない']) assert.ok(out.disclosures.some((d) => String(d).includes(reason)), reason)
   assertEnd(w, 'complete')
+})
+
+const SKIP_REASONS = [['prd', '要求は書き起こし済み'], ['spec', '仕様は書き起こし済み'], ['impl', '実装はこの run で扱わない']]
+
+test('O20b 外した段の判断ログ: expand が外した段ごとに判断ログへ 1 行を書く（readLog で読める）', (t) => {
+  const w = started(t, { expand: { skips: SKIP_REASONS } })
+  const rows = readLog(w.state).filter((r) => r.skill === 'loom')
+  assert.equal(rows.length, SKIP_REASONS.length, JSON.stringify(rows))
+  for (const [stage, reason] of SKIP_REASONS) {
+    assert.equal(rows.filter((r) => r.decision.includes(stage) && r.decision.includes(reason)).length, 1, `${stage} の行`)
+  }
+})
+
+test('O20c 外した段の判断ログ（負例）: 拒んだ expand は判断ログに書かない', (t) => {
+  const w = world(t, { criteria: [CRITERIA.repro] })
+  assertRefused(w.expand({ skips: [...SKIP_REASONS, ['test', '要らない']], test: false }))
+  assert.deepEqual(readLog(w.state).filter((r) => r.skill === 'loom'), [])
+})
+
+test('O20d 開示の順: disclosures の先頭は外した段（todo の順）で、開示して合格にした指摘はその後', (t) => {
+  const w = started(t, { expand: { skips: SKIP_REASONS } })
+  const plan = findingsPlan({
+    'test#1#4#llm': [{ layer: 'test', severity: 'high', claim: '周 1 の重い指摘' }],
+    'test#2#4#llm': [{ layer: 'test', severity: 'medium', claim: '開示して合格にした軽い指摘' }],
+  })
+  const { out } = w.drive(plan)
+  assert.equal(out.action, 'stop', JSON.stringify(out))
+  assert.equal(out.stop, 'complete')
+  const d = out.disclosures.map(String)
+  SKIP_REASONS.forEach(([stage, reason], i) => {
+    assert.ok(d[i] && d[i].includes(stage) && d[i].includes(reason), `disclosures[${i}] は外した段 ${stage}: ${JSON.stringify(d)}`)
+  })
+  const medium = d.findIndex((x) => x.includes('開示して合格にした軽い指摘'))
+  assert.ok(medium >= SKIP_REASONS.length, JSON.stringify(d))
+})
+
+test('O20e 開示の順（止まりの返り）: 子の止まりで終わる返しでも disclosures の先頭は外した段', (t) => {
+  const w = started(t, { expand: { skips: SKIP_REASONS } })
+  const first = w.step().output
+  w.complete(first, { stopped: () => ({ stop: 'blocked', reasons: ['止める'] }) })
+  const out = w.step().output
+  assertReturn(out, 'limit', 'child_blocked')
+  SKIP_REASONS.forEach(([stage, reason], i) => assert.ok(String(out.disclosures[i]).includes(reason), `${stage}: ${JSON.stringify(out.disclosures)}`))
 })
 
 test('O21 手を持たない段: prd を外さない create では、prd の段に来て終わる返し 2（no_stage）で end を書く', (t) => {
@@ -839,6 +900,33 @@ test('O26 入力の契約: expand が書く LOOM_RUN は repo・goal_version・r
   assert.equal(w.callItem(seen[1].id).sig, w.testDesign().version)
 })
 
+test('O26b 呼び出しの id の一意: run-2 の呼び出しの番号は run-1 の calls の最大の続きから振り、前の run の子の status の loom_call と取り違えない', (t) => {
+  const w = started(t)
+  // run-1: c1（test の設計）を complete で終え、c2 を返した後に goal の版を変えて終える。test の status の loom_call は c1 で残る。
+  const c1 = w.step().output
+  assert.equal(c1.id, 'c1')
+  w.complete(c1)
+  assert.equal(w.step().output.id, 'c2')
+  w.putGoal('gv2')
+  assertReturn(w.step().output, 'limit', 'goal_changed')
+  const run1Max = Math.max(...w.runDoc(1).calls.map((c) => Number(c.id.slice(1))))
+  assert.equal(readJson(w.out('test', 'status.json')).loom_call, 'c1', '前の run の子の status が残っている')
+  // run-2: 最初の呼び出しも test の設計（run-1 の c1 と同じ位置）。
+  const e2 = w.expand()
+  assert.equal(e2.code, 0, JSON.stringify(e2.output))
+  w.run = 2
+  const first = w.step().output
+  assert.equal(first.action, 'call', JSON.stringify(first))
+  assert.deepEqual(shape(first), ['test', 1, 1, 'design', 'test'])
+  // 前の run の status（loom_call c1・complete）では、この呼び出しを終えたとしない。
+  const again = w.step().output
+  assert.equal(again.action, 'call', JSON.stringify(again))
+  assert.deepEqual(shape(again), ['test', 1, 1, 'design', 'test'], '前の run の status で手 2 へ進まない')
+  assert.equal(again.id, first.id, '同じ呼び出しを返す')
+  assert.ok(!w.runDoc(1).calls.some((c) => c.id === first.id), 'run-1 の id と重ならない')
+  assert.equal(first.id, `c${run1Max + 1}`, '前の run の最大の次')
+})
+
 test('O27 呼び出しの項: driver が LOOM_RUN.calls に書く entry は ledger の stageEntry、round は stageRounds に照らした周の番号', (t) => {
   const w = started(t, { expand: { skips: [...DEFAULT_SKIPS, SKIP_IMPL] } })
   const plan = findingsPlan({ 'test#1#4#llm': [{ layer: 'test', severity: 'high' }] })
@@ -857,4 +945,45 @@ test('O28 implKey の置き場: verify は implKeyOf を定義せず、verify �
   assert.doesNotMatch(text('verify'), /function\s+implKeyOf\b/)
   assert.ok(importsImplKey(text('verify')), 'verify が implKey を import する')
   assert.ok(importsImplKey(text('loom')), 'loom が implKey を import する')
+})
+
+// ledger の共通の部品（設計「子の入力の前提」の共通の部品）は ledger に 1 つずつ置き、子のスキルと driver は写しを持たずに import する。
+// 値の一致では写しの有無を示せないので、O28 と同じく静的に照らす。
+const SKILLS_DIR = path.resolve(import.meta.dirname, '..', 'plugins', 'loom', 'skills')
+const skillScripts = (skill) => readdirSync(path.join(SKILLS_DIR, skill, 'scripts')).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs') && f !== 'test-harness.mjs')
+const skillText = (skill) => skillScripts(skill).map((f) => readFileSync(path.join(SKILLS_DIR, skill, 'scripts', f), 'utf8')).join('\n')
+const importsFromApi = (src, name) => new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'\\.\\./\\.\\./ledger/scripts/api\\.mjs'`).test(src)
+const CHILDREN = ['test', 'design', 'implement', 'verify', 'audit']
+
+test('O28b 部分の表の置き場: loom は PART_HANDS・PART_METHOD を定義せず、ledger の api から import する', () => {
+  const loom = skillText('loom')
+  assert.doesNotMatch(loom, /\b(const|let|var)\s+(PART_HANDS|PART_METHOD)\s*=/)
+  assert.ok(importsFromApi(loom, 'PART_HANDS'), 'loom が PART_HANDS を import する')
+})
+
+test('O28c 呼び出しの id の判定の置き場: 子のスキルと loom は c<数> の形の正規表現を持たない', () => {
+  for (const skill of [...CHILDREN, 'loom']) assert.doesNotMatch(skillText(skill), /c\[1-9\]\\d\*/, skill)
+})
+
+test('O28d 開いた呼び出しを閉じる処理の置き場: test・design・implement は閉じる処理（call_dropped の出来事）の写しを持たない', () => {
+  for (const skill of ['test', 'design', 'implement']) {
+    const src = skillText(skill)
+    assert.doesNotMatch(src, /function\s+dropPending\b/, skill)
+    assert.doesNotMatch(src, /['"]call_dropped['"]/, skill)
+  }
+})
+
+test('O28e check の骨組みの置き場: test・design の check は ledger の runStagedCheck を import し、writeFindings を直に呼ばない', () => {
+  for (const skill of ['test', 'design']) {
+    const src = skillText(skill)
+    assert.ok(importsFromApi(src, 'runStagedCheck'), `${skill} が runStagedCheck を import する`)
+    assert.doesNotMatch(src, /\.writeFindings\(/, skill)
+  }
+})
+
+test('O28f 契約の照合と本文の置き場: test は contractProblems を、audit は contractText を ledger の api から import し、audit は契約を自分で直列化しない', () => {
+  assert.ok(importsFromApi(skillText('test'), 'contractProblems'), 'test が contractProblems を import する')
+  const audit = skillText('audit')
+  assert.ok(importsFromApi(audit, 'contractText'), 'audit が contractText を import する')
+  assert.doesNotMatch(audit, /JSON\.stringify\(data,\s*null,\s*\d\)/, 'contract: の本文を自分で作らない')
 })

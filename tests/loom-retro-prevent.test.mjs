@@ -87,8 +87,46 @@ test('受け入れ(a): 再発を止める提案が routes 契約の prevent に�
   assert.deepEqual(preventNotes(null), [])
 })
 
-test('loom の CLI は判断を H.log で直に書かず decide で出来事と行を対にして書く（出来事の源を取り零さない）', () => {
+// loom-cli の最上位の宣言（function と const）を名前ごとの本文に切る。
+function topLevelDecls(src) {
+  const decls = new Map()
+  let name = null
+  for (const line of src.split('\n')) {
+    const m = /^(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*([A-Za-z_$][\w$]*)|(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=)/.exec(line)
+    if (m) { name = m[1] || m[2]; decls.set(name, '') }
+    if (name) decls.set(name, `${decls.get(name)}${line}\n`)
+  }
+  return decls
+}
+
+// mode の流れのコード: main が段の流れ（expand・step）以外のコマンドに振る関数と、そこから辿れる最上位の宣言の全て。
+// 段の流れの expand は判断ログの口 log で外した段を書く（docs/design/loom-p2-stage-driver.md「todo の展開」）ので、照合の対象から外す。
+function modeFlowSource(src) {
+  const decls = topLevelDecls(src)
+  const table = /const f = \{([\s\S]*?)\}\[cmd\]/.exec(decls.get('main') || '')
+  assert.ok(table, 'main のコマンドの表を読めない')
+  const entries = [...table[1].matchAll(/['"]?([\w-]+)['"]?\s*:\s*([A-Za-z_$][\w$]*)/g)].map((m) => [m[1], m[2]])
+  assert.ok(entries.some(([c]) => c === 'init') && entries.some(([c]) => c === 'expand'), JSON.stringify(entries))
+  const isStage = ([c]) => c === 'expand' || c === 'step'
+  // 段の流れの入り口は辿る前に済みにして、そこから先（段の流れだけの helper）へ入らない。
+  const seen = new Set(entries.filter(isStage).map(([, fn]) => fn))
+  const stageOnly = new Set(seen)
+  const stack = entries.filter((e) => !isStage(e)).map(([, fn]) => fn)
+  while (stack.length) {
+    const n = stack.pop()
+    if (seen.has(n) || !decls.has(n)) continue
+    seen.add(n)
+    for (const id of new Set(decls.get(n).match(/[A-Za-z_$][\w$]*/g) || [])) if (!seen.has(id) && decls.has(id)) stack.push(id)
+  }
+  return [...seen].filter((n) => !stageOnly.has(n)).map((n) => decls.get(n)).join('\n')
+}
+
+test('loom の CLI の mode の流れは判断を H.log で直に書かず decide で出来事と行を対にして書く（出来事の源を取り零さない）', () => {
   const src = readFileSync(path.join(import.meta.dirname, '..', '.agents', 'skills', 'loom', 'scripts', 'loom-cli.mjs'), 'utf8')
-  assert.equal(/\bH\.log\(/.test(src), false)
-  assert.equal((src.match(/\bH\.decide\(/g) || []).length, 4)
+  const mode = modeFlowSource(src)
+  assert.match(mode, /function cmdInit\b/, 'mode の流れの init を対象に含む')
+  assert.doesNotMatch(mode, /function cmd(Expand|Step)\b/, '段の流れの expand・step は対象に含めない')
+  assert.equal(/\bH\.log\(/.test(mode), false)
+  assert.equal((mode.match(/\bH\.decide\(/g) || []).length, 4)
+  assert.equal((src.match(/\bH\.decide\(/g) || []).length, 4, '段の流れも decide を足さない（decide は mode の流れの台帳を作る）')
 })
