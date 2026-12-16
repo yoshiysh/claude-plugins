@@ -135,6 +135,7 @@ const RESERVED_OPS = (s) => [
   ['removeOwn（stages の木）', (c) => c.F.removeOwn(`${s}`)],
   ['removeOwn（段の中）', (c) => c.F.removeOwn(`${s}/prd/k.txt`)],
   ['appendOwn', (c) => c.F.appendOwn(`${s}/x.txt`, 'x')],
+  ['ownDir', (c) => c.F.ownDir(`${s}/x`)],
   ['withLock の name', (c) => c.F.withLock(() => 1, { name: `${s}/x.lock` })],
   ['writeLauncher の name', (c) => c.F.writeLauncher(c.cli, `${s}/entry.mjs`)],
   ['design の attach', (c) => c.D.attach(`${s}/x.md`, '# x\n')],

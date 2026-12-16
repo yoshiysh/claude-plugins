@@ -57,7 +57,8 @@ function posInt(o, k) {
 }
 
 const snapRel = (hash) => `snap/${hash}.txt`
-const proposeResultRel = (callId, worker) => `results/${callId}-${worker}.json`
+const PROPOSE_RESULTS = 'results'
+const proposeResultRel = (callId, worker) => `${PROPOSE_RESULTS}/${callId}-${worker}.json`
 const verifyWorkRel = (callId, worker) => `verify/${callId}-${worker}`
 const resultRelFor = (call, worker) => (call.stage === 'propose' ? proposeResultRel(call.id, worker) : `${verifyWorkRel(call.id, worker)}/result.json`)
 
@@ -260,6 +261,7 @@ function addAssignment(S, call, roleKey, extra) {
 function finishCall(S, call) {
   const cli = S.H.writeLauncher(CLI_PATH, LAUNCHER)
   const paths = {}
+  if (call.stage === 'propose') S.H.ownDir(PROPOSE_RESULTS)
   for (const w of call.rows) {
     paths[w.id] = call.stage === 'propose'
       ? { result: S.H.ownPath(proposeResultRel(call.id, w.id)) }

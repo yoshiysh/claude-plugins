@@ -107,7 +107,6 @@ function fakeAgent(log = []) {
     const m = writeLine && writeLine.match(/結果の JSON を (\S+) に Write で書き/)
     assert.ok(m, 'prompt に結果ファイルの置き場がある')
     const resultPath = m[1]
-    mkdirSync(path.dirname(resultPath), { recursive: true })
     writeFileSync(resultPath, JSON.stringify(result))
     const submitArgv = shellWords(prompt.split('\n').find((l) => l.includes(' submit --state ')))
     assert.ok(!submitArgv.includes('--result'), 'submit 命令は --result を渡さず持ち主の置き場から読む')

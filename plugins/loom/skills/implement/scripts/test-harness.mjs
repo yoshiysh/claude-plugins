@@ -35,7 +35,6 @@ export function putFile(dir, rel, text) {
 }
 
 export function writeResult(resultPath, data) {
-  mkdirSync(path.dirname(resultPath), { recursive: true })
   writeFileSync(resultPath, typeof data === 'string' ? data : JSON.stringify(data))
 }
 
@@ -167,7 +166,6 @@ export function fakeAgent(repo, handlers = {}, { log = [] } = {}) {
         }
         if (rep === '__ABORT__') { aborted = true; break }
         if (rep === null) continue
-        mkdirSync(path.dirname(task.result_path), { recursive: true })
         writeFileSync(task.result_path, typeof rep === 'string' ? rep : JSON.stringify(rep))
         const sw = words(c.submit_cmd)
         const s = cli(...sw.slice(sw.indexOf('submit')), '--task', task.id)

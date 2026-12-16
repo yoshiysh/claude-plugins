@@ -56,7 +56,6 @@ export function putFile(dir, rel, text) {
 }
 
 export function writeResult(resultPath, data) {
-  mkdirSync(path.dirname(resultPath), { recursive: true })
   writeFileSync(resultPath, typeof data === 'string' ? data : JSON.stringify(data))
 }
 

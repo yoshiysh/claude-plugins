@@ -40,6 +40,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     copyIn: (srcAbs, dstRel, o) => S.copyIn(srcAbs, dstRel, o),
     removeOwn: (rel) => S.removeOwn(rel),
     appendOwn: (rel, line) => S.appendOwn(rel, line),
+    ownDir: (rel) => S.ownDir(rel),
     writeLauncher: (cliPath, name) => S.writeLauncher(cliPath, name),
     resultPath: (call, worker, taskId) => S.resultPath(call, worker, taskId),
     addHint: (text) => S.addHint(text),

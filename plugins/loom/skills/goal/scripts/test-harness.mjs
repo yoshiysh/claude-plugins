@@ -154,7 +154,6 @@ export function fakeAgent(make = () => undefined, { log = [], resubmit = true } 
         let r = make(entry.inputs, { attempt, problems })
         if (r === undefined) r = defaultResult(entry.inputs)
         if (r === null) return { notes: ['提出しない'] }
-        mkdirSync(path.dirname(c.task.result_path), { recursive: true })
         writeFileSync(c.task.result_path, typeof r === 'string' ? r : JSON.stringify(r))
         const sw = words(c.task.submit_cmd)
         const sargv = sw.slice(sw.indexOf('submit'))
