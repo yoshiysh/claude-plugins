@@ -118,7 +118,8 @@ export function attachedName(name) {
   return n
 }
 // root の中の rel を、途中のディレクトリも leaf も symlink を通らない path として返す（置き場の中を指す symlink も拒む）。無い所は無いまま。
-export function noLinkPath(root, rel) {
+// what は拒む文で何を照らしたかを示す（添付と結果の置き場で、役が直す対象を取り違えないため）。
+export function noLinkPath(root, rel, what = '添付') {
   const parts = checkRel(rel).split(path.sep)
   let p = root
   for (let i = 0; i < parts.length; i++) {
@@ -126,8 +127,8 @@ export function noLinkPath(root, rel) {
     let st = null
     try { st = lstatSync(p) } catch (e) { if (e.code !== 'ENOENT') throw e }
     if (!st) break
-    if (st.isSymbolicLink()) throw new LedgerError(`添付の path が symlink を通る: ${p}`)
-    if (i < parts.length - 1 && !st.isDirectory()) throw new LedgerError(`添付の途中がディレクトリでない: ${p}`)
+    if (st.isSymbolicLink()) throw new LedgerError(`${what}の path が symlink を通る: ${p}`)
+    if (i < parts.length - 1 && !st.isDirectory()) throw new LedgerError(`${what}の途中がディレクトリでない: ${p}`)
   }
   return p === root ? root : path.join(root, ...parts)
 }
@@ -453,9 +454,18 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
     writeAtomic(f, `// 生成物: 書き直される入口。本物の CLI を流すだけ。\nimport { runMain } from ${JSON.stringify(pathToFileURL(cliPath).href)}\nrunMain(process.argv.slice(2))\n`)
     return f
   }
+  // 役は mkdir せずに（heredoc などで）渡された path へ書くので、渡す前に親を用意する（#406）。区切りの symlink は置き場の中を指すものも辿らない。
+  const ownDir = (rel, what = '置き場のフォルダ') => {
+    const n = nameIn(rel)
+    const dir = noLinkPath(own(), n, what)
+    try { mkdirSync(dir, { recursive: true }) } catch (e) { throw new LedgerError(`${what}を作れない: ${dir}（${e.message}）`) }
+  }
   const resultPath = (call, worker, taskId) => {
     if (typeof taskId !== 'string' || !taskId) throw new LedgerError('resultPath の taskId が文字列でない')
-    return ownRel(path.join('results', checkSegment(call, 'call'), checkSegment(worker, 'worker'), `${sha16(taskId)}.json`))
+    const dirRel = path.join('results', checkSegment(call, 'call'), checkSegment(worker, 'worker'))
+    const file = ownRel(path.join(dirRel, `${sha16(taskId)}.json`))
+    ownDir(dirRel, '結果の置き場')
+    return file
   }
   const hintsFile = () => ownRel('hints.jsonl')
   const hints = () => {
@@ -505,7 +515,7 @@ export function makeStore(metaUrl, stateDir, { lockWaitMs = 10000, staleIsBusy =
   }
   const logLock = (fn) => lockFile(path.join(state, 'log.lock'), fn, lockOpts)
   return {
-    owner, stage, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, writeLauncher, resultPath, addHint, hints,
+    owner, stage, state, withLock, init, load, loadOrNull, save, writeSnap, ownPath, ownExists, readOwn, writeOwn, linkOwn, copyIn, removeOwn, appendOwn, ownDir, writeLauncher, resultPath, addHint, hints,
     writeOut, outNames, removeOut, attachOut, checkAttached, ownJson, logLock,
   }
 }

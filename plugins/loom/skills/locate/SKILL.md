@@ -67,7 +67,7 @@ CLI は `node [SKILL_DIR]/scripts/locate-cli.mjs`（以下 `CLI`）。出力は 
 >
 > **Codex classification: workspace-write**（役が `stateDir` に結果のファイルを書くため。host は `workspace.mode: "workspace-write"` を設定する）。runner request の `requirements` と `limits` は source の
 > `meta.requirements`・`meta.limits` をそのまま使い、SKILL.md に値を写さない。
-> 提案役は `stateDir/locate/` の入口（`<stateDir>/locate/locate-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir/locate/results/` の下に書く。
+> 提案役は `stateDir/locate/` の入口（`<stateDir>/locate/locate-cli.mjs`。init と next のたびに CLI が書く）で `claim`・`submit` を Bash で流し、結果のファイルを `stateDir/locate/results/`（CLI の `next` が用意する）の下に書く。
 > 裏取り役は役用ディレクトリ（`<stateDir>/locate/verify/<callId>-<worker>/`。CLI の `next` が用意する）で動き、担当（`assignment.json`）と写しと `search` の入口だけを使い、結果のファイルだけを書く。提出は呼ぶ側が `ingest` で行う（裏取り役の作業集合に対応のパスを含めないため）。
 >
 > 名前で呼ぶ形の Codex 経路: native Workflow が現在の tool inventory に無い Codex では、この active callsite から `workflow:dynamic-workflow-runner` を内部利用する。native を試行して失敗した call は runner で実行し直さない。host はこの loom plugin の canonical root を `trustedPluginRoots` に明示し、runner の名前付き実行契約（workflow plugin の runner に同梱の `NAMED.md`）の request 形式と照合・上限に従う。ゲートの返却・回答・保存はこの caller が持つ。caller の gate は runner 内 gate に移さない。
