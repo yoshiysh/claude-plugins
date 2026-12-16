@@ -166,7 +166,6 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
         const h = handlers[task.kind]
         const rep = h ? h({ task, inputs, claim: c }) : (task.kind === 'plan' ? defaultPlan(inputs) : task.kind === 'unit_verify' ? defaultUnitVerify(inputs) : task.kind === 'full_review' ? defaultFullReview() : defaultFile(task))
         if (rep === null) continue
-        mkdirSync(path.dirname(task.result_path), { recursive: true })
         writeFileSync(task.result_path, typeof rep === 'string' ? rep : JSON.stringify(rep))
         const sw = words(c.submit_cmd)
         const s = cli(...sw.slice(sw.indexOf('submit')), '--task', task.id)
