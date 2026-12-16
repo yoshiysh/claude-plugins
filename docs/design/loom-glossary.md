@@ -41,7 +41,7 @@ loom の設計と議論で使う語を、利用者が読んで分かる普通の
 | revive | （外した段を）戻す | `afterRound` の `revive` | `skipped` の stage が owner の finding が今の run に在るとき、その stage を `pending` に戻すこと | 外した `spec` に層 `spec` の finding が出たら戻す |
 | pass | 合格 | `passed` | stage の round の直後に、自分の layer の open finding が無いこと。round 2 で `medium`・`low` だけのときも、開示して pass にする | `test` が pass して `impl` へ進む |
 | skip | 外す | `skipped`、`reason`、`expand --skip` | goal に照らして要らない stage を、todo の展開で理由つきで外すこと。goal の基準の種類が要る stage は外せない | `--skip prd=PRD は既にある` |
-| re-check | 呼び直し | （名前は無い。`sig` の比べで決まる） | step 2・4 の part が全て終わった時に、その step の call の fingerprint のどれかが今の値と違えば、その step を照らし直すこと。round を 1 つ使い、round 2 では `round_limit` で return する（SP-LOOMP2DRIVER-005） | step 4 の後にテストのファイルが書き換わり、round 2 の step 1 から流す |
+| re-check | 呼び直し | （名前は無い。`sig` の比べで決まる） | step 2・4 の part が全て終わった時に、照らした物の fingerprint が今の値と違えば、その step を照らし直すこと。round を使うか、どの call の fingerprint と比べるかは、仕様とコードで食い違う（[食い違い](#食い違い) の 2） | step 4 の後にテストのファイルが書き換わり、照らし直す |
 | fingerprint | 指紋 | `sig`（呼び出しの項・`frames`。普通の英語とずれる）、`hash`（`refs`・`TEST_DESIGN.spec`） | 照らす物の中身から作る短い値。照らした後に中身が変わったかを、値の違いで知る | `refs[0].hash` の 16 桁の 16 進 |
 | frame | 枠 | `frames`、`frame_changed` | (stage, entry) ごとに固定する check の名前の集合と、その fingerprint。同じ entry の round の間で変われば `frame_changed` で return する | `frames['impl#1'].checks` は `units`・`llm`・`full`・`llm` |
 | contract | 契約 | `writeContract`・`readContract`、各 `*_SCHEMA` | スキーマを持ち、owner skill だけが board に書く JSON のファイル。ほかのスキルは写さずに直に読む | `LOOM_RUN`、`TEST_DESIGN`、指摘の record |
@@ -49,7 +49,7 @@ loom の設計と議論で使う語を、利用者が読んで分かる普通の
 | end | 終わり | `end`（`LOOM_RUN` の欄） | run の終わりの記録。`complete`、`goal`、`limit` と reason のどれかで、書いた run はもう進まない | `{ kind: 'limit', reason: 'round_limit' }` |
 | return | 終わる返し | `stop: 'return'`、`end.kind` が `goal`・`limit` | end を書いて run を終え、利用者へ返すこと。利用者は、残りを受け入れて同じ board で新しい run を始めるか、goal を直して新しい board で始めるかを選ぶ | round 2 に `high` が残り `round_limit` で返す |
 | question | 答えて続く問い | `stop: 'needs_input'`、`questions`、子の `answer`・`dismiss` | end を書かずに止まり、利用者が答えると同じ run が同じ call の id で続く止まり方。goal で決まらない価値の問いだけがこれになる | design の `value` の問い |
-| complete | 完了 | `stop: 'complete'`、`end.kind: 'complete'` | todo の全ての項目が `passed` か `skipped` になり、end を書いて run を終えること | `test` と `impl` が `passed` |
+| complete | 完了 | `stop: 'complete'`、`end.kind: 'complete'` | end を書いて run を終える止まり方のうち、playbook を終えたもの。条件は文書の間で違う（[食い違い](#食い違い) の 3） | `test` と `impl` が `passed` |
 | disclosure | 開示 | `disclosures`（`REPORT_SCHEMA`） | 止めずに利用者へ知らせる事柄。報告の先頭に skip した stage を出す | round 2 で pass にした `low` の finding |
 | child skill | 子のスキル | `skill`（呼び出しの返り値） | driver が part を頼むスキル。P2 では test・design・implement・verify・audit | `impl` の step 3 は implement |
 | previous run | 前の run | （名前は無い） | board の run のうち、todo を持つ番号が最大の run。新しい run の入力と goal の版をこれと比べる | run 2 の `expand` は run 1 の `LOOM_RUN` と比べる |
@@ -63,7 +63,7 @@ loom の設計と議論で使う語を、利用者が読んで分かる普通の
 | entry（入り） | entry・visit・attempt | コードの `entry` と同じで、stage に入った回を指す。attempt は同じ物のやり直しに読める |
 | check against（照らす） | check against・evaluate・verify・review | 「何に対して」を目的語に取れる。verify と review はスキルと playbook の名前に重なる |
 | board（黒板） | board・blackboard・state directory | コードの `boardProblems` と同じ。blackboard は設計の型の専門語で、state directory は置き場の実体の名前 |
-| owner stage / owner skill（持ち主） | owner・producer・writer | 意味が 2 つあるので、語を分けて混同を防ぐ（[食い違い](#食い違い) の 3） |
+| owner stage / owner skill（持ち主） | owner・producer・writer | 意味が 2 つあるので、語を分けて混同を防ぐ（[食い違い](#食い違い) の 4） |
 | reorder（並べ直し） | reorder・rewind・restart from | コードの `reorders` と同じで、todo を書き換えることを指す。rewind は意味が近いが、名前を 2 つにする |
 | re-check（呼び直し） | re-check・rerun・retry | やり直すのは照らす step（2・4）だけ。retry は失敗のやり直しに読める |
 | fingerprint（指紋） | fingerprint・hash・signature | 変化を知るための値という使い道を言う。コードの `sig` は暗号の署名に読める |
@@ -84,9 +84,16 @@ loom の設計と議論で使う語を、利用者が読んで分かる普通の
    - `plugins/loom/skills/loom/scripts/stage-driver.mjs:406-407` は、コメントが「周は進めない」で、同じ round のまま step の最初の part を返す。
    - 比べる fingerprint も違う。仕様と `docs/design/loom-p2-stage-driver.md:65` は step の全ての call の `sig` と比べ、`stage-driver.mjs:407` は最後の call の `sig` だけと比べる。
    - コードの最後の変更（commit 7a745d08）は、仕様の変更（commit ff4cb253）より前にある。
-3. **owner（持ち主）の 2 つの意味。**
+3. **complete の条件。**
+   - `docs/specifications/loom-p2-driver.md` の SP-LOOMP2DRIVER-008 は、todo の全ての項目が `passed` か `skipped` になったら complete とする。
+   - `docs/design/loom-playbook.md:168` は、それに加えて、goal の全ての項目が、skip しない stage が作る最も下の layer までで満たされることを条件にする。
+   - `docs/design/loom-p2-stage-driver.md:49` は、この goal の照合を P3 に回している。
+
+次の 2 つは、文書の間の矛盾ではなく、同じ語が 2 つ以上の物を指す多義。
+
+4. **owner（持ち主）の 2 つの意味。**
    - `plugins/loom/skills/ledger/references/api.md:522` と `plugins/loom/skills/ledger/scripts/board.mjs:10` は、finding の持ち主を、その layer を作る stage とする。
    - `plugins/loom/skills/ledger/references/api.md:48` と `docs/design/loom-p2-stage-driver.md:84`（INV-2）は、台帳・契約の持ち主をスキルとする。
    - `docs/design/loom-playbook.md:113` の「持ち主だけが書き、ほかの段は契約を直に読む」は、スキルの意味の持ち主と stage を同じ文で並べている。
    - この用語集は、owner stage と owner skill の 2 語に分けた。
-4. **`check` の 4 つの意味。** 段の id の `check`（review。`docs/design/loom-playbook.md:174`）、record の欄の `check`（検査の名前。`plugins/loom/skills/ledger/references/api.md:455`）、`expand --check`（機械の検査の argv。`docs/specifications/loom-p2-run.md:33`）、動詞の「照らす」。この用語集は、動詞を check against、検査の名前を check とし、段の `check` には英語の語を当てない。
+5. **`check` の 4 つの意味。** 段の id の `check`（review。`docs/design/loom-playbook.md:174`）、record の欄の `check`（検査の名前。`plugins/loom/skills/ledger/references/api.md:455`）、`expand --check`（機械の検査の argv。`docs/specifications/loom-p2-run.md:33`）、動詞の「照らす」。この用語集は、動詞を check against、検査の名前を check とし、段の `check` には英語の語を当てない。
