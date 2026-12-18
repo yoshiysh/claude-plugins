@@ -448,7 +448,8 @@ async function dirtyRepo(t, extra = () => {}) {
   writeFileSync(path.join(src, 'a.txt'), 'committed\n');
   writeFileSync(path.join(src, '.gitignore'), 'ignored.txt\n');
   extra(src);
-  for (const args of [['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'c']]) execFileSync('git', args, { cwd: src });
+  // commit の後に git が裏で走らせる自動のメンテナンス（objects/maintenance.lock を作って消す）が、.git を前後で照らすテストに紛れ込まないよう、commit の前にこのリポジトリで止める。
+  for (const args of [['init', '-q'], ['config', 'maintenance.auto', 'false'], ['config', 'gc.auto', '0'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'c']]) execFileSync('git', args, { cwd: src });
   writeFileSync(path.join(src, 'a.txt'), 'dirty\n');
   writeFileSync(path.join(src, 'new.txt'), 'untracked\n');
   writeFileSync(path.join(src, 'ignored.txt'), 'ignored\n');
