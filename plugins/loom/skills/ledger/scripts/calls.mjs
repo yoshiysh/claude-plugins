@@ -143,8 +143,13 @@ const needArgv = (argv, keys) => {
   for (const k of keys) if (typeof argv[k] !== 'string' || !argv[k]) throw new LedgerError(`argv.${k} が無い`)
 }
 
+// 枠の行（references/api.md「run の記録」の呼び出しの枠の表）。record は api.mjs の境界の記録の口で、束縛・試行・policy を持ち、
+// 行を S.save の前に足す（止める失敗はここで投げ、台帳はその操作の前のまま）。record が無ければ記録しない。
+const frameStage = (S, v) => (typeof v === 'string' && v ? v : S.owner)
+const frameRecord = (record, P, rows, o) => { if (record) record(P.call_id, rows, o) }
+
 // 返り値から読むのは起動の記録（agents）と tokens だけ（役の出力は submit で台帳に入っている）。
-export function ingest(S, { call, resultFile }, hooks) {
+export function ingest(S, { call, resultFile }, hooks, record = null) {
   const { validate, progressOf, promote, closeWave, derive } = hooks || {}
   needFn(promote, 'ingest の promote')
   needFn(closeWave, 'ingest の closeWave')
@@ -165,11 +170,12 @@ export function ingest(S, { call, resultFile }, hooks) {
     recordCall(L, P, r, !P.progressed && waveFailed)
     L.hints_read.push(...(P.hints || []))
     closeCall(L, closeWave, { env: waveFailed, lost: cur.some((a) => !a.ok) })
+    frameRecord(record, P, [{ kind: 'settle', stage: frameStage(S, P.step), round: L.cycle, subject: 'call', state: 'closed', refs: [] }], { recover: true })
     S.save(L, { derive })
     return L
   })
 }
-export function claim(S, argv, hooks) {
+export function claim(S, argv, hooks, record = null) {
   const { validate, take } = hooks || {}
   needFn(take, 'claim の take')
   needArgv(argv, ['call', 'worker', 'wave', 'model', 'effort', 'stage'])
@@ -178,6 +184,11 @@ export function claim(S, argv, hooks) {
     const P = L.pending
     const row = claimRow(P, { call: argv.call, worker: argv.worker, wave: argv.wave, got: { model: argv.model, effort: argv.effort, stage: argv.stage } })
     const out = take(L, P, row)
+    // take は tasks の配列か、単数の task（goal）を返す。
+    const tasks = out && Array.isArray(out.tasks) ? out.tasks : out && out.task && typeof out.task === 'object' && !Array.isArray(out.task) ? [out.task] : []
+    frameRecord(record, P, tasks.filter((x) => x && typeof x.id === 'string' && x.id).map((x) => ({
+      kind: 'start', stage: frameStage(S, argv.stage), round: L.cycle, subject: `${argv.worker}:${x.id}`, state: 'claimed', refs: typeof x.result_path === 'string' ? [x.result_path] : [],
+    })))
     S.save(L)
     return out
   })
@@ -190,7 +201,7 @@ export function query(S, argv, hooks) {
   const row = pendingWorker(L.pending, argv)
   return inputs(L, L.pending, row, argv)
 }
-export function submit(S, argv, hooks) {
+export function submit(S, argv, hooks, record = null) {
   const { validate, accept } = hooks || {}
   needFn(accept, 'submit の accept')
   needArgv(argv, ['call', 'worker', 'task'])
@@ -202,6 +213,9 @@ export function submit(S, argv, hooks) {
     let result = null
     try { result = JSON.parse(readFileSync(f, 'utf8')) } catch { result = null }
     const out = accept(L, P, row, result)
+    // 結果の無い提出は確定でも拒みでもない（担当は未確定のまま残る）。
+    const ok = !!out && out.ok === true
+    frameRecord(record, P, result === null ? [] : [{ kind: ok ? 'settle' : 'reject', stage: frameStage(S, P.step), round: L.cycle, subject: `${argv.worker}:${argv.task}`, state: ok ? 'accepted' : 'rejected', refs: [f] }])
     S.save(L)
     return out
   })

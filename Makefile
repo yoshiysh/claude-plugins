@@ -85,7 +85,10 @@ test-static-and-python: runtime-deps references core-bin
 # CLAUDE_PLUGINS_SKIP_FSYNC=1 は、テストの段の中だけ本番コードの fsync を省く（既定は fsync する。macOS の fsync は
 # F_FULLFSYNC でマシン全体で 1 本ずつ進み、並列のテストの待ちの大半を占める。スイッチ自体は tests/fsync-switch.test.mjs で確かめる）。
 NODE_COMPILE_CACHE_DIR ?= $(or $(TMPDIR),/tmp)/claude-plugins-node-compile-cache
-TEST_ENV := CLAUDE_PLUGINS_SKIP_FSYNC=1 $(CORE_ENV)
+# LOOM_RUNS_ROOT は loom の run の記録の置き場の根（既定は ~/.claude/loom-runs）。テストの段の全てのテストが本物のホームに記録を書かないよう、
+# テストを起動するコマンドごとにシェルで mktemp した一時ディレクトリに向ける（make の解析時ではなく実行時に作るので、テストを流さない
+# target では作られず、並列の make やテストの段どうしが互いの記録を混ぜない）。
+TEST_ENV := CLAUDE_PLUGINS_SKIP_FSYNC=1 LOOM_RUNS_ROOT="$$(mktemp -d "$${TMPDIR:-/tmp}/claude-plugins-loom-runs.XXXXXX")" $(CORE_ENV)
 NODE_FOR_TESTS := $(TEST_ENV) NODE_COMPILE_CACHE='$(NODE_COMPILE_CACHE_DIR)' $(NODE)
 
 test-node-traceability: runtime-deps core-bin

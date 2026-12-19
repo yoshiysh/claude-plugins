@@ -13,7 +13,7 @@ import {
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 const FLAGS = {
-  init: ['state', 'repo'],
+  init: ['state', 'repo', 'run-repo'],
   next: ['state'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
@@ -95,13 +95,14 @@ function cmdInit(o) {
   const stateArg = need(o, 'state')
   const repo = need(o, 'repo')
   if (!REPO_RE.test(repo)) throw fail(`--repo は <owner>/<name> の形: ${repo}`)
+  const runRepo = o['run-repo'] !== undefined ? path.resolve(o['run-repo']) : null
   const pre = preconditions(readInputs(stateArg))
   if (pre.length) throw fail('前提が成り立たない', { cause: 'precondition', problems: pre })
   // since は目印を一覧で探す下限。手元の時計の進みで作った直後の Issue を見落とさないよう、1 日前にする。
   const L = newLedger({ repo, marker: randomBytes(6).toString('hex'), since: new Date(Date.now() - 24 * 3600 * 1000).toISOString() })
   const H = ledgerOf(o)
   H.withLock(() => {
-    H.init(L)
+    H.init(L, { repo: runRepo })
     H.writeContract('issue.json', issueContract(L))
     H.writeContract('status.json', statusOf(L))
   })
@@ -110,6 +111,7 @@ function cmdInit(o) {
 
 function stop(H, L, stopKind, { reasons = [], cause = null, questions = [] } = {}) {
   L.questions = questions
+  H.record({ kind: 'settle', stage: 'issue', subject: 'sync', state: stopKind, refs: L.draft ? ['out/issue/draft.json'] : [] })
   L.stopped = { stop: stopKind, reasons, ...(cause ? { cause } : {}) }
   persist(H, L)
   return {
@@ -124,6 +126,9 @@ function cmdNext(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(ledgerProblems)
+    H.record({ kind: 'start', stage: 'issue', subject: 'sync', state: 'started' })
+    // 同期の手が始まった後の途中の persist の status が、前の停止を書き直して停止の行を足さないよう、停止を外す。
+    L.stopped = null
     const inp = readInputs(stateArg)
     const pre = preconditions(inp)
     if (pre.length) return stop(H, L, 'blocked', { reasons: pre, cause: 'precondition' })
@@ -250,6 +255,8 @@ const dismissedNow = (L, key, h) => ['edited', 'closed'].some((kind) => L.dismis
 function ensureCreated(H, L, R, it) {
   const line = markerLine(L.marker, it.key)
   const phase = isPhaseKey(it.key)
+  const subject = `create:${it.key}`
+  H.record({ kind: 'start', stage: 'issue', subject, state: 'started' })
   let found = null
   if (phase) found = R.subs(L.issues[PARENT].number).find((x) => (x.body || '').includes(line)) || null
   if (!found) found = R.list(L.since).find((x) => (x.body || '').includes(line)) || null
@@ -265,6 +272,7 @@ function ensureCreated(H, L, R, it) {
     const x = R.create(it.title, body)
     L.issues[it.key] = { number: x.number, id: x.id, body_hash: hashText(body), linked: !phase, ordered: !phase, state: 'open' }
   }
+  H.record({ kind: 'settle', stage: 'issue', subject, state: found ? 'adopted' : 'created', refs: [`issue:#${L.issues[it.key].number}`] })
   persist(H, L)
 }
 

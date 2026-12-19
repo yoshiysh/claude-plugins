@@ -35,14 +35,19 @@ CLI は `node [SKILL_DIR]/scripts/retro-cli.mjs`（以下 `CLI`）。出力は J
 1. 台帳を作る（既にあれば 2 へ）。
 
    ```bash
-   CLI init --state <stateDir> [--units units.json] [--events events.json]
+   CLI init --state <stateDir> [--units units.json] [--events events.json] [--repo <repo>]
    ```
+
+   - `init` は retro 自身の run の記録の場所を開く（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。黒板に親の参照（`out/run/parent.json`。loom などの run）があればその記録の場所と同じ親の下に開き、無ければ `--repo` が要る。run を開く前の失敗（参照も `--repo` も無い `run_parent_unknown`・記録の場所を作れない `run_record_failed`・参照の先を読めない `run_ref_broken`）では何も残さない。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残る。どちらも `init` は終了状態 2 で終わる。
 
 2. `CLI next --state <stateDir>` を流す。
    - `stop: 'complete'` なら `out/retro/routes.json` に戻す先が書かれている。
    - `step: 'probe'` なら、`out/retro/<query_file>` を引数として probe の本文を出して（下の「呼ぶ」）従う。
 3. probe が `out/probe/<answer_file>` を書いたら、次の `CLI next --state <stateDir>` が自動で取り込む（明示的に取り込むなら `CLI import-probe --state <stateDir>`）。
 4. 2 に戻る。
+
+- 終わった retro の run の後に新しい出来事がある `next`（関門ごとの呼び直し）は、台帳を持ち越したまま新しい run を開いて続ける。新しい run を開けないと `next` は何も書かずに止まる。新しい出来事の無い `next` は run を開かない。
+- `next`・`import-probe` が `stop: blocked`（cause `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-retro.json` が無い）・`run_ref_broken`（束縛の先を読めない）・`ledger_load`（台帳を読めない））を返したら、記録できない間は probe の手へ進まない。原因（記録の場所か台帳）を直して同じ命令を流し直すと、同じ run で続く。
 
 ## 出力
 

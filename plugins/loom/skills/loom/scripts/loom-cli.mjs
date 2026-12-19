@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract, runRepoOf } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
@@ -296,10 +296,7 @@ function cmdInit(o) {
   const stateDir = need(o, 'state')
   const mode = need(o, 'mode')
   if (!MODES.includes(mode)) throw new LedgerError(`--mode は ${MODES.join('・')} のどれか: ${mode}`)
-  const repoRaw = need(o, 'repo')
-  const repoAbs = path.resolve(repoRaw)
-  if (!existsSync(repoAbs) || !statSync(repoAbs).isDirectory()) throw new LedgerError(`--repo が実在するディレクトリでない: ${repoRaw}`)
-  const repo = realpathSync(repoAbs)
+  const repo = runRepoOf(need(o, 'repo'), { flag: '--repo' })
   const request = resolveExistingFile(need(o, 'request'), '--request')
   const goal = resolveExistingFile(need(o, 'goal'), '--goal')
   const decisions = o.decisions ? resolveExistingFile(o.decisions, '--decisions') : null
@@ -337,113 +334,167 @@ function cmdInit(o) {
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
     const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
-    H.init(L)
-    H.decide(L, { kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] })
-    const snap = readSnapshot(stateDir, L)
-    H.writeContract('status.json', buildStatus(L, snap))
+    // 受付の行・束縛・参照は H.init が台帳より先に書き、after の後に status と初期化の手の行を書く（途中の失敗の片付けも H.init）。
+    H.init(L, {
+      repo,
+      after: () => { H.decide(L, { kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] }) },
+      status: { file: 'status.json', data: (x) => buildStatus(x, readSnapshot(stateDir, x)) },
+    })
     return { ok: true, mode, cycle: L.cycle, cycle_limit: cycleLimit(L), skipped_audits: skippedAudits(L) }
   })
+}
+
+// ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
+
+// 台帳の読み込み: 読めない・JSON でない台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
+// 中身の照合（validateLedger）の失敗は今のまま投げる。
+function loadLedger(H) {
+  const L = H.load(() => [])
+  const p = validateLedger(L)
+  if (p.length) throw new LedgerError(`台帳の形式が合わない: ${H.ownPath('ledger.json')}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
+  return L
+}
+const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : null)
+// 手の同一性: 同じ前半の手が未確定ならその subject、無ければ settle 済みの数 + 1 の番号。
+function callSubject(H, d) {
+  const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
+  const open = H.unsettled().find((u) => u.subject.startsWith(base))
+  if (open) return open.subject
+  const rows = H.runOf('loom').rows
+  const settled = new Set(rows.filter((r) => r.kind === 'settle').map((r) => `${r.attempt}\n${r.subject}`))
+  const n = rows.filter((r) => r.kind === 'start' && r.subject.startsWith(base) && settled.has(`${r.attempt}\n${r.subject}`)).length
+  return `${base}${n + 1}`
 }
 
 function cmdNext(o) {
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
+  // 記録できない間は次の手に進まない（台帳も参照も書かずに blocked を返す）。
+  return H.withLock(() => H.guard(() => {
+    const b = H.ownRun()
+    const L = loadLedger(H)
     const snap = readSnapshot(stateDir, L)
+    // 終わった run の後は判断し直す。終わりと同じ停止なら行を足さず、違えば最初の書き込みの前に同じ親の下へ新しい run を開く。
+    const ended = b.ended ? { state: b.end_state, run_id: b.run_id, opened: false } : null
+    if (!ended) H.settleOwn({ peerOf })
+    return nextHand(H, L, snap, stateDir, ended)
+  }))
+}
 
-    for (;;) {
-      const d = decide(L, snap)
-      if (d.action === 'mark_baseline_done') {
-        L.baseline_done = true
-        continue
+function openAfterEnd(H, ended) {
+  if (!ended || ended.opened) return
+  H.continueRun()
+  ended.opened = true
+}
+
+function nextHand(H, L, snap, stateDir, ended) {
+  const rec = (row) => { openAfterEnd(H, ended); return H.record(row) }
+  const save = (unverified) => { openAfterEnd(H, ended); persist(H, L, snap, unverified) }
+  for (;;) {
+    const d = decide(L, snap)
+    if (d.action === 'mark_baseline_done') {
+      L.baseline_done = true
+      continue
+    }
+    if (d.action === 'baseline_goal_halt') {
+      for (const f of d.findings) {
+        const id = `baseline:${f.id}`
+        if (!L.human.some((h) => h.id === id)) {
+          L.human.push({ id, reason: '現状の検査で目標・方針の層の指摘が出た', text: f.claim })
+        }
       }
-      if (d.action === 'baseline_goal_halt') {
-        for (const f of d.findings) {
-          const id = `baseline:${f.id}`
-          if (!L.human.some((h) => h.id === id)) {
-            L.human.push({ id, reason: '現状の検査で目標・方針の層の指摘が出た', text: f.claim })
+      continue
+    }
+    // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
+    if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt' || d.action === 'numeric_halt') {
+      for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
+      continue
+    }
+    if (d.action === 'apply_routes') {
+      const plan = planFromRoutes(d.routesDoc)
+      L.retro_done[d.gate] = d.key
+      L.applied_routes_sig = routesSig(d.routesDoc)
+      L.stale_sigs = { ...(L.stale_sigs || {}), retro_status: contractSig(snap.retroStatus) }
+      for (const n of plan.notes) if (!L.notes.includes(n)) L.notes.push(n)
+      for (const h of plan.human) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
+      // 実装の前の関門の差し戻しは周を使わない（差し戻されたスキルの max_unit_rounds で止まる）。
+      if (plan.hasRework && d.gate === 'verify:before') enqueueRework(H, L, plan, snap, { nextCycle: false })
+      else if (plan.hasRework) {
+        if (L.cycle >= cycleLimit(L)) {
+          const id = `cycles#${L.cycle}`
+          const summary = reworkSummary(plan)
+          // 上限で積んだやり直しは止めない出来事（停止の行は status の書き込みだけが書く）。
+          rec({ kind: 'redo', stage: 'loom', round: L.cycle, subject: id, state: 'queued', refs: [id] })
+          L.pending_redo = { id, plan, summary }
+          if (!L.human.some((x) => x.id === id)) {
+            L.human.push({ id, reason: `周の上限（${cycleLimit(L)}）に達した。続けるなら answer、打ち切るなら dismiss`, text: summary })
           }
-        }
-        continue
-      }
-      // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
-      if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt' || d.action === 'numeric_halt') {
-        for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-        continue
-      }
-      if (d.action === 'apply_routes') {
-        const plan = planFromRoutes(d.routesDoc)
-        L.retro_done[d.gate] = d.key
-        L.applied_routes_sig = routesSig(d.routesDoc)
-        L.stale_sigs = { ...(L.stale_sigs || {}), retro_status: contractSig(snap.retroStatus) }
-        for (const n of plan.notes) if (!L.notes.includes(n)) L.notes.push(n)
-        for (const h of plan.human) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-        // 実装の前の関門の差し戻しは周を使わない（差し戻されたスキルの max_unit_rounds で止まる）。
-        if (plan.hasRework && d.gate === 'verify:before') enqueueRework(H, L, plan, snap, { nextCycle: false })
-        else if (plan.hasRework) {
-          if (L.cycle >= cycleLimit(L)) {
-            const id = `cycles#${L.cycle}`
-            const summary = reworkSummary(plan)
-            L.pending_redo = { id, plan, summary }
-            if (!L.human.some((x) => x.id === id)) {
-              L.human.push({ id, reason: `周の上限（${cycleLimit(L)}）に達した。続けるなら answer、打ち切るなら dismiss`, text: summary })
-            }
-          } else {
-            enqueueRework(H, L, plan, snap)
-          }
-        }
-        continue
-      }
-      if (d.action === 'stop') {
-        L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-        L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap) })
-        persist(H, L, snap, d.unverified || [])
-        return {
-          ok: true,
-          stop: d.stop,
-          reasons: d.reasons,
-          ...(d.cause ? { cause: d.cause } : {}),
-          ...(d.halted_skill ? { halted_skill: d.halted_skill } : {}),
-          ...(d.questions ? { questions: d.questions } : {}),
-          ...(d.routes ? { routes: d.routes } : {}),
-          ...(d.human ? { human: d.human } : {}),
-          ...(d.notes ? { notes: d.notes } : {}),
-          ...(d.unverified ? { unverified: d.unverified } : {}),
-          ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
-          skipped_audits: skippedAudits(L),
-          agents_total: totalAgents(snap),
-          report: L.report,
+        } else {
+          enqueueRework(H, L, plan, snap)
         }
       }
-      if (d.action === 'rework') {
-        L.stopped = null
-        persist(H, L, snap)
-        return {
-          ok: true,
-          action: 'rework',
-          skill: d.skill,
-          file: d.file,
-          summary: d.summary,
-          cycle: L.cycle,
-        }
-      }
-      // action === 'call'
-      if (d.skill === 'goal' && d.recheck) L.goal_recheck = false
-      L.stopped = null
-      const hints = callHints(H, L, d, snap, stateDir)
-      persist(H, L, snap)
+      continue
+    }
+    if (d.action === 'stop') {
+      const before = JSON.stringify(L.stopped)
+      L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
+      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap) })
+      const same = !!ended && !ended.opened && d.stop === ended.state
+      // 終わった後の config・answer・dismiss が stopped を null にしたときだけ書き直す（終わった run に行は足されない）。
+      if (!same) save(d.unverified || [])
+      else if (before !== JSON.stringify(L.stopped)) persist(H, L, snap, d.unverified || [])
       return {
+        ...(same ? { ended: true, run_id: ended.run_id } : {}),
         ok: true,
-        action: 'call',
-        skill: d.skill,
-        ...(d.phase ? { phase: d.phase } : {}),
-        ...(d.mode ? { mode: d.mode } : {}),
-        cycle: L.cycle,
-        ...hints,
+        stop: d.stop,
+        reasons: d.reasons,
+        ...(d.cause ? { cause: d.cause } : {}),
+        ...(d.halted_skill ? { halted_skill: d.halted_skill } : {}),
+        ...(d.questions ? { questions: d.questions } : {}),
+        ...(d.routes ? { routes: d.routes } : {}),
+        ...(d.human ? { human: d.human } : {}),
+        ...(d.notes ? { notes: d.notes } : {}),
+        ...(d.unverified ? { unverified: d.unverified } : {}),
+        ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
+        skipped_audits: skippedAudits(L),
+        agents_total: totalAgents(snap),
+        report: L.report,
       }
     }
-  })
+    if (d.action === 'rework') {
+      rec({ kind: 'rework', stage: d.skill, round: L.cycle, subject: `${d.skill}:${d.file}`, state: 'queued' })
+      L.stopped = null
+      save()
+      return {
+        ok: true,
+        action: 'rework',
+        skill: d.skill,
+        file: d.file,
+        summary: d.summary,
+        cycle: L.cycle,
+      }
+    }
+    // action === 'call'
+    // 子を呼ぶ前に開始の行を足し、その試行を親の参照の今の試行にする（子はこの試行に結び付く）。
+    const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
+    // 終わった run の後は、手の番号を数える前に新しい run を開く（番号は run ごとに数える）。
+    openAfterEnd(H, ended)
+    const r = rec({ kind: 'start', stage: d.phase || d.skill, round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: [`skill:${d.skill}`] })
+    H.setAttempt(r.attempt)
+    if (d.skill === 'goal' && d.recheck) L.goal_recheck = false
+    L.stopped = null
+    const hints = callHints(H, L, d, snap, stateDir)
+    save()
+    return {
+      ok: true,
+      action: 'call',
+      skill: d.skill,
+      ...(d.phase ? { phase: d.phase } : {}),
+      ...(d.mode ? { mode: d.mode } : {}),
+      cycle: L.cycle,
+      ...hints,
+    }
+  }
 }
 
 function cmdMarkReworked(o) {
@@ -480,8 +531,9 @@ function cmdAnswer(o) {
   const id = need(o, 'id')
   const text = need(o, 'text')
   const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
+  return H.withLock(() => H.guard(() => {
+    H.ownRun()
+    const L = loadLedger(H)
     const opened = openHuman(L)
     if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
     L.answers.push({ id, text, dismiss: false })
@@ -497,7 +549,7 @@ function cmdAnswer(o) {
     H.decide(L, { kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
-  })
+  }))
 }
 
 function cmdDismiss(o) {
@@ -505,8 +557,9 @@ function cmdDismiss(o) {
   const id = need(o, 'id')
   const reason = need(o, 'reason')
   const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
+  return H.withLock(() => H.guard(() => {
+    H.ownRun()
+    const L = loadLedger(H)
     const opened = openHuman(L)
     if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
     L.answers.push({ id, reason, dismiss: true })
@@ -519,7 +572,7 @@ function cmdDismiss(o) {
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
-  })
+  }))
 }
 
 function cmdConfig(o) {
@@ -531,8 +584,9 @@ function cmdConfig(o) {
     throw new LedgerError('変更する設定を 1 つ以上渡す')
   }
   const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
+  return H.withLock(() => H.guard(() => {
+    H.ownRun()
+    const L = loadLedger(H)
     Object.assign(L.config, limits)
     Object.assign(L.audit_config, auditLimits)
     if (auditPhases) L.audit_phases = auditPhases
@@ -541,7 +595,7 @@ function cmdConfig(o) {
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, cycle_limit: cycleLimit(L) }
-  })
+  }))
 }
 
 function cmdStatus(o) {

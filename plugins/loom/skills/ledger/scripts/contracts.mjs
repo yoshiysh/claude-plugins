@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { findingsFile } from './board.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, STAGE_IDS, STAGE_RANK } from './canon.mjs'
-import { LedgerError, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
+import { LedgerError, OWNER_RE, attachedName, checkStage, outArea, outAreaRel, readVerified, realState } from './store.mjs'
 
 // スキーマの照合。問題 { path, why } の配列を返す。
 export function check(schema, v, at = '$') {
@@ -658,9 +658,10 @@ export const LOOM_TODO_SCHEMA = {
   },
 }
 
-// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence? }。固有の欄と新しい種類は各段が足す。
+// 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence?, runlog? }。固有の欄と新しい種類は各段が足す。
 // place: 欄なしは平らな置き場（out/<dir>/）、'staged' は段の置き場（out/<dir>/stages/<stage>/）だけ（placement）。
 // nameOf: 中身から決まるファイル名（書く時と読む時に名前と照らす）。sequence: ファイル名から run の番号を取る正規表現（書く時に番号の飛びと前の run の書き換えを拒む）。
+// runlog: runlog.mjs の writeRunContract だけが書く種類（entryFor が引かない）。
 const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
 // triage の契約（docs/design/prd-spec-split.md「スキルの一覧」の triage、「契約ファイルと照合の連鎖」）。
 // 旧 prd-spec の decisions 台帳・open 台帳（triage 分）・plan.json・checks/plan.json・precedent.json の移し先。
@@ -815,6 +816,23 @@ export const DRAFT_STATUS_SCHEMA = statusSchema({
   integrity: list(str),
 })
 
+// 黒板の run の契約（ledger の references/api.md「run の記録」）。dir の run は持ち主の名前でないので、スキルの writeContract では書けない。
+// 書くのは runlog.mjs の writeRunContract だけ（runlog: true）。どちらも 2 つの形の anyOf にし、欄の組（試行の有無・束縛の有無）を形ごとに閉じる。
+export const RUN_ID_RE = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/
+const runId = { type: 'string', pattern: RUN_ID_RE }
+const ownerName = { type: 'string', pattern: OWNER_RE }
+const nul = { type: 'null' }
+// 子が結び付く親の参照: 生きた run と今の試行（開いたばかりで子を呼ぶ手の無い間は null）。
+export const RUN_PARENT_SCHEMA = { anyOf: [
+  obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: runId, attempt_id: text, run_dir: text }),
+  obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: runId, attempt_id: nul, run_dir: text }),
+] }
+// 持ち主ごとの自分の run の束縛: run を持つ形と、記録の無い形（run_id と run_dir が共に null）。
+export const RUN_SELF_SCHEMA = { anyOf: [
+  obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: runId, run_dir: text, repo: orNull(text) }),
+  obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: nul, run_dir: nul, repo: orNull(text) }),
+] }
+
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -846,6 +864,8 @@ export const REGISTRY = Object.freeze([
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
+  { kind: 'RUN_SELF', dir: 'run', file: /^self-[a-z0-9][a-z0-9-]*\.json$/, schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 
@@ -856,7 +876,7 @@ export const probeQueryKinds = () => PROBE_QUERY_KINDS
 const fileOk = (e, file) => (typeof e.file === 'string' ? e.file === file : typeof file === 'string' && e.file.test(file))
 // 書く口の照合: (持ち主, file) の項を引き、無ければ拒む。
 export function entryFor(owner, file) {
-  const e = REGISTRY.find((x) => x.dir === owner && fileOk(x, file))
+  const e = REGISTRY.find((x) => !x.runlog && x.dir === owner && fileOk(x, file))
   if (!e) throw new LedgerError(`登録簿に (${owner}, ${file}) の契約ファイルが無い`)
   return e
 }
@@ -888,6 +908,12 @@ export function checkSequence(e, file, names) {
   const max = names.filter((f) => e.sequence.test(f)).reduce((m, f) => Math.max(m, num(f)), 0)
   const n = num(file)
   if (n !== max && n !== max + 1) throw new LedgerError(`${e.kind} の ${file} は書けない（書けるのは、今の番号の最大 ${max} の書き直しか、次の番号 ${max + 1} だけ）`)
+}
+// runlog.mjs の書く口が引く項（run の契約の種類だけ）。
+export function runEntry(kind) {
+  const e = REGISTRY.find((x) => x.kind === kind && x.runlog)
+  if (!e) throw new LedgerError(`run の契約の種類でない: ${kind}`)
+  return e
 }
 function entryOf(kind) {
   const e = REGISTRY.find((x) => x.kind === kind)

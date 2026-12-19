@@ -15,7 +15,7 @@ const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'bundle', 'query', 'roles', 'max-agents-total'],
+  init: ['state', 'bundle', 'query', 'roles', 'max-agents-total', 'run-repo'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -112,6 +112,7 @@ function readReadableFile(rf) {
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
+  const runRepo = o['run-repo'] !== undefined ? path.resolve(o['run-repo']) : null
   const query = loadQuery(o)
   const roles = rolesOf(o)
   const config = {
@@ -123,6 +124,7 @@ function cmdInit(o) {
     const prev = H.loadOrNull(validate)
     if (prev) {
       if (prev.pending) throw fail('未回収の呼び出し（pending）が残っているため新しい束で初期化できない')
+      H.bindRun({ repo: runRepo })
       L.calls = prev.calls
       L.agents = prev.agents
       L.events = prev.events
@@ -130,7 +132,7 @@ function cmdInit(o) {
       L.cycle = prev.cycle + 1
       H.save(L)
     } else {
-      H.init(L)
+      H.init(L, { repo: runRepo })
     }
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'probe-cli.mjs')

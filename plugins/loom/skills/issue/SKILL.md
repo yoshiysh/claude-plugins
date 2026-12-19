@@ -30,11 +30,18 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/issue-cli.mjs`（以下 `CLI`）。出力は JSON。`gh` が認証済みであること。
 
-1. 台帳を作る（既にあれば 2 へ）。`--repo` は Issue を作る repo。
+1. 台帳を作る（既にあれば 2 へ）。`--repo` は Issue を作る repo。`--run-repo` は run を記録する repo のディレクトリ（GitHub の repo とは別）。
 
    ```bash
-   CLI init --state <stateDir> --repo <owner>/<name>
+   CLI init --state <stateDir> --repo <owner>/<name> [--run-repo <dir>]
    ```
+
+   - `--run-repo` が実在するディレクトリでなければ init は終了状態 2 で終わる。
+   - 黒板の親の参照が生きた別の run を指せば、その run の子として親の記録に載り、記録の失敗では終了状態 2 で止まる。
+   - それ以外は自分の run に記録する。`--run-repo` が無くても、参照が終わった run か自分の run を指せばその run の置き場に開く。参照も `--run-repo` も無ければ記録されない。
+   - 自分の run の記録の失敗では止まらない。
+   - 規則の正本は [持ち主ごとの記録の規則](../ledger/references/api.md#持ち主ごとの記録の規則)。
+   - 終了状態が 0 でない（JSON の `ok` が false）ときは、出力を報告して止まる。
 
 2. `CLI next --state <stateDir>` を流し、`stop` で分ける。
    - `complete`: 全ての Issue があり、GitHub の今の sub-issue に位相順に並び、本文が今の設計と合う。ただし `dismiss` で受け流した `edited:`・`closed:` の Issue は、本文が古いまま（か人が直したまま）でも合うものとして数える。終わる。

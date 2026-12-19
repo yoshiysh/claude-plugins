@@ -197,7 +197,7 @@ function cmdInit(o) {
     refresh(L, units)
     L.static = staticFacts(L, (a) => snapText(H, a))
     syncFullReview(L)
-    H.init(L)
+    H.init(L, { repo })
     writePhase(H, L)
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'audit-cli.mjs')
@@ -218,6 +218,7 @@ function cmdReframe(o) {
     const L = H.load(validate)
     const repo = path.resolve(o.repo ?? L.repo)
     if (!existsSync(repo)) throw fail(`--repo が存在しない: ${repo}`, { stop: 'blocked', cause: 'input', missing: [repo] })
+    H.bindRun({ repo })
     const targets = resolveFiles(o.target, repo)
     const contexts = resolveFiles(o.context, repo)
     // --lenses を省けば観点も規則も保つ。

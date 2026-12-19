@@ -30,17 +30,25 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/probe-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. 問いの束を読み込んで台帳を作る（または新しい束へ切り替える）。
+1. 問いの束を読み込んで台帳を作る（または新しい束へ切り替える）。`--run-repo` は run を記録する repo のディレクトリ。
 
    ```bash
-   CLI init --state <stateDir> --bundle <bundle_id> [--roles roles.json] [--max-agents-total N]
+   CLI init --state <stateDir> --bundle <bundle_id> [--roles roles.json] [--max-agents-total N] [--run-repo <dir>]
    # 単独実行で stateDir の外の問いファイルを渡す場合:
-   CLI init --state <stateDir> --query <query.json> [--roles roles.json] [--max-agents-total N]
+   CLI init --state <stateDir> --query <query.json> [--roles roles.json] [--max-agents-total N] [--run-repo <dir>]
    ```
+
+   - `--run-repo` が実在するディレクトリでなければ init は終了状態 2 で終わる。
+   - 黒板の親の参照が生きた別の run を指せば、その run の子として親の記録に載り、記録の失敗では終了状態 2 で止まる。
+   - それ以外は自分の run に記録する。`--run-repo` が無くても、参照が終わった run か自分の run を指せばその run の置き場に開く。参照も `--run-repo` も無ければ記録されない。
+   - 自分の run の記録の失敗では止まらない。
+   - 規則の正本は [持ち主ごとの記録の規則](../ledger/references/api.md#持ち主ごとの記録の規則)。
+   - 終了状態が 0 でない（JSON の `ok` が false）ときは、出力を報告して止まる。
 
 2. `CLI next --state <stateDir>` を流す。
    - `stop` があれば終了（`complete` なら `out/probe/answer-<bundle_id>.json` が書かれている）。
    - `step` があれば下の「Workflow を呼ぶ」で `args` を流し、返り値を JSON ファイルに保存して `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流す。
+   - 終了状態が 0 でない（JSON の `stop` も `step` も無い）ときは、出力を報告して止まる。
 3. 2 に戻る。
 
 ## Workflow を呼ぶ

@@ -107,15 +107,20 @@ export function setup(t, { units = [{ id: 'U1', paths: ['src/app.mjs'], tests: [
     putContract(state, 'audit', `status-${st.phase}.json`, st)
   }
   if (loomEvents !== null) putContract(state, 'loom', 'status.json', loomStatusFixture({ events: loomEvents }))
+  // 参照の無い黒板の retro の init は共通の親を repo から導くので、一時の repo を渡す（U4）。
+  // 記録の置き場の根は本物のホームに書かないよう、テストの間だけ一時ディレクトリに向ける。
+  useEnv(t, 'LOOM_RUNS_ROOT', path.join(d, 'runs'))
+  const repo = path.join(d, 'repo')
+  mkdirSync(repo, { recursive: true })
   const unitsFile = putJson(d, 'units.json', units)
-  const argv = ['init', '--state', state, '--units', unitsFile]
+  const argv = ['init', '--state', state, '--units', unitsFile, '--repo', repo]
   if (events !== null) {
     const eventsFile = putJson(d, 'events.json', events)
     argv.push('--events', eventsFile)
   }
   const r = init ? cli(...argv) : null
   return {
-    d, state, unitsFile, r,
+    d, state, repo, unitsFile, r,
     putAuditStatus: (st) => putContract(state, 'audit', `status-${st.phase}.json`, st),
     putLoomStatus: (evs) => putContract(state, 'loom', 'status.json', loomStatusFixture({ events: evs })),
     putProbeAnswer: (file, ans) => putContract(state, 'probe', file, ans),
