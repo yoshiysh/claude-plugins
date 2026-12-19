@@ -1,11 +1,11 @@
 ---
 name: router
 description: >
-  loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査・振り返りと層への差し戻しまでを
-  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて戻す層を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
-  通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける。
+  loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査までを
+  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて指摘を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
+  通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける（振り返り retro は明示依頼時のみ単体で呼ぶ）。
   「この機能を設計からレビューまで通して作って」「このスキルや実装を目標に合わせて直して（文書とコードが混ざってよい）」
-  「この実装が目標を満たすか確かめて、直すならどの層からかを返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
+  「この実装が目標を満たすか確かめて、指摘を返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
   目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・用語からのファイルの特定・
   固定した設計からの Issue の作成と同期・loom の stateDir の status の読み出し・要求文書（PRD・要件定義）と仕様書の作成とレビュー・要求や状態遷移の形式検証（SMT）の依頼で使うこと
   （Use when building, updating, or reviewing documents or code end-to-end, planning work into phased GitHub issues without implementing it, or for one step of that flow: goal, design, tests, implementation, verification, audit, probe, retro, locating files, PRD and specification writing, or SMT-based formal verification）。
@@ -14,7 +14,7 @@ description: >
 
 # loom
 
-目標の固定から設計・テスト・実装・検証・網羅検査・振り返りと層への差し戻しまでを、単一責務のスキル群で通し実行する minimal router。
+目標の固定から設計・テスト・実装・検証・網羅検査までを、単一責務のスキル群で通し実行する minimal router（振り返り `retro` は自動起動せず、明示依頼時のみ単体で呼ぶ）。
 司令塔は依頼から mode か playbook を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
 
 CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SKILL_DIR]/scripts/loom-cli.mjs` の略）。詳細は [references/design.md](references/design.md)。
@@ -40,7 +40,6 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `implement` | 設計とテストに基づく依存順の実装とやり直し（`out/implement/status.json`） |
 | `verify` | 固定 check 実行・通し実行（e2e）・テストの検出力（`--test` のときの実装の前の実行と変異）・振る舞い指摘の再現（`out/verify/status.json`） |
 | `audit` | 固定した目標と観点に基づく段ごとの網羅検査（`out/audit/status-<phase>.json`） |
-| `retro` | 悪かった出来事の収集・原因探索・戻す先の層と単位の決定（`out/retro/routes.json`） |
 | `issue` | 承認した下書きのとおりの親 Issue と phase ごとの sub-issue の作成と同期（`out/issue/issue.json`） |
 
 ## playbook
@@ -69,20 +68,20 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 |---|---|
 | `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
 | `update` | `goal` → `audit(baseline)` → `verify(symptom)`（goal に再現か数値の基準があるときだけ。症状が起きなければ `needs_input` で問う） → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき）→ `retro` |
+| `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき） |
 | `plan` | `goal` → `design` → `audit(design)` → `issue`（実装しない。test・implement・verify を呼ばない） |
 
-- `create`・`update` では、`audit(design)`・`audit(impl)` の後と `verify(full)` の失敗後に悪かった出来事があれば `retro` を呼び、戻す先を当ててから並びを続ける。`verify(before)` が実装の前に通ったテストの新しい出来事を残せば、`implement` へ進まず `retro`（`gate: "verify:before"`）を呼ぶ（同じ中身のまま通り続けるテストは retro を呼び直さずに進み、報告に開示する）（この差し戻しは周を使わない。「落ちた」の読み分けは [references/design.md](references/design.md#verify-が落ちたの読み分け)）。
+- `retro` は自動起動しない（利用者が明示的に振り返りを依頼したときだけ「## playbook」から呼ぶ）。`create`・`update`・`plan` で `audit(design)`・`audit(impl)` に問題があるとき、または `verify(before)`・`verify(full)` が失敗したときは、`retro` を呼ばず `blocked` で停止して報告する。
 - 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
 - 再現（`kind: "repro"`）の基準は、`update` で実行できるとき設計の前に `verify(symptom)` で今の実装の症状を確かめる。症状が起きたら、設計の再現のファイル（`repros`）が実装の前に落ち（赤）、実装の後に通る（緑）記録が無ければ `blocked`（`cause: "repro_not_red"` / `"repro_not_green"`）。`--test` が無ければ `repro_without_test`。症状が起きなかった基準は `needs_input` で問い（`answer`・`dismiss` で受け入れる）、報告の `notes` に「未再現」と開示する。
-- `update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
-- `review` は直さず、`retro` の戻す先（`routes`）と未実証の指摘を報告して完了する。
-- `plan` は `audit(design)` の後の `retro` と差し戻しまでは `create` と同じで、issue が今の目標と設計の版で `complete` になれば完了する。phase ごとの実装は、Issue ごとに新しい `stateDir` で `create`・`update` の run を始める（[references/design.md](references/design.md#mode-plans12-の-4)）。
+- `update` の `audit(baseline)` は、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
+- `review` は直さず、`retro` も自動起動せず、`audit(review)` と `verify(repro)` の指摘・未実証を報告して完了する。
+- `plan` は `audit(design)` を通した後に `issue` が今の目標と設計の版で `complete` になれば完了する。phase ごとの実装は、Issue ごとに新しい `stateDir` で `create`・`update` の run を始める（[references/design.md](references/design.md#mode-plans12-の-4)）。
 
 ## 手順
 
 1. 依頼から `mode`（`create` / `update` / `review` / `plan`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create`・`plan` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
-   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`plan` は受けない。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `retro` へ、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
+   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`plan` は受けない。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
    - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
@@ -113,6 +112,6 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 1. `headline` を 1 文で。
 2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
-3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`blocking: false` の項（review の complete が返す retro の `human`（`kind: "retro"`）、retro の `prevent`）は止めていない提案として別に分ける。review の `human` は loom の `CLI answer` では答えられない。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
-4. `disclosures`: review の戻す先（`routes`。review の成果そのもの）・`notes`・未検証・外した検査の段の順。
-5. 自分でできる作業（実験で決まる問い・`rework` の保留・`action` の返り値）は報告に含めず、流してから報告する。
+3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
+4. `disclosures`: `notes`（review の指摘を含む）・未検証・外した検査の段の順。
+5. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。

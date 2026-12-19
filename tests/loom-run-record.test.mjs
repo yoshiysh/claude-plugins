@@ -307,32 +307,14 @@ test('U3C8 (U3A8): 子の行が無いまま黒板の他の契約だけが変わ�
   assert.ok(api.readRun(selfOf(e).run_dir).unsettled.some((u) => u.subject === 'call:goal:-:-#1'))
 })
 
-test('U3C9 (U3A9): retro を呼ぶ手の start の後に開いて終わった retro の run があると、その手に refs run:<retro の run_id> の settle の行が 1 行足される', (t) => {
+test('U3C9 (U3A9): audit(design) に欠陥があっても retro を自動起動せず blocked（audit_design_failed）になり、call:retro の start は足されない', (t) => {
   const e = env(t)
   okInit(e)
   retroDue(e)
-  assert.equal(okNext(e).skill, 'retro')
-  const s = lastStart(e, 'call:retro:')
-  sleep(5)
-  const retro = fakeRun(path.dirname(selfOf(e).run_dir), 'retro', { ended: true })
-  writeRunContract(e, 'self-retro.json', { schema: 1, owner: 'retro', run_id: retro.run_id, run_dir: retro.dir, repo: null })
-  okNext(e)
-  const st = settlesFor(loomRows(e), s.subject)
-  assert.equal(st.length, 1, JSON.stringify(loomRows(e)))
-  assert.ok(st[0].refs.includes(`run:${retro.run_id}`), JSON.stringify(st[0].refs))
-})
-
-test('U3C10 (U3A9): retro を呼ぶ手の start より前に開いて終わった retro の run だけがあると、その手を確定させない', (t) => {
-  const e = env(t)
-  okInit(e)
-  const retro = fakeRun(path.dirname(selfOf(e).run_dir), 'retro', { ended: true })
-  writeRunContract(e, 'self-retro.json', { schema: 1, owner: 'retro', run_id: retro.run_id, run_dir: retro.dir, repo: null })
-  sleep(5)
-  retroDue(e)
-  assert.equal(okNext(e).skill, 'retro')
-  const s = lastStart(e, 'call:retro:')
-  okNext(e)
-  assert.equal(settlesFor(loomRows(e), s.subject).length, 0, '手の開始より前の retro の run は根拠にしない')
+  const n = okNext(e)
+  assert.equal(n.stop, 'blocked')
+  assert.equal(n.cause, 'audit_design_failed')
+  assert.equal(loomRows(e).filter((r) => r.kind === 'start' && String(r.subject).startsWith('call:retro:')).length, 0)
 })
 
 test('U3C11 (U3A10): goal の手が settle 済みで、同じ周に goal を呼ぶ手がもう一度返ると、新しい start の subject が call:goal:-:-#2', (t) => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// loom router の CLI。mode の並び・差し戻しの当て方・受理の判定・起動数の合計・判断ログを担い、
+// loom router の CLI。mode の並び・受理の判定・起動数の合計・判断ログを担い、
 // 契約ファイル（out/loom/status.json）を書き出す。成果物や各段の実行は下のスキルに委ねる。
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract, runRepoOf } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
-  buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, planFromRoutes, reworkSummary, routesSig, sha16, skippedAudits, totalAgents, validateLedger,
+  buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, reworkSummary, sha16, skippedAudits, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { buildReport } from './loom-report.mjs'
 
@@ -105,8 +105,8 @@ function readSnapshot(stateDir, L) {
     verifyStatus: readContract(stateDir, KIND.VERIFY_STATUS),
     experimentResults: readContract(stateDir, KIND.EXPERIMENT_RESULTS),
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
-    retroStatus: readContract(stateDir, KIND.RETRO_STATUS),
-    retroRoutes: readContract(stateDir, KIND.RETRO_ROUTES),
+    retroStatus: null,
+    retroRoutes: null,
     issue: plan ? readContract(stateDir, KIND.ISSUE) : null,
     issueStatus: plan ? readContract(stateDir, KIND.ISSUE_STATUS) : null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
@@ -276,19 +276,6 @@ function callHints(H, L, d, snap, stateDir) {
       repo: L.issue_repo,
     }
   }
-  if (d.skill === 'retro') {
-    let unitsFile = null
-    if (snap.design) {
-      const rel = 'retro-units.json'
-      H.writeOwn(rel, JSON.stringify(snap.design.units, null, 1))
-      unitsFile = H.ownPath(rel)
-    }
-    return {
-      command: d.initialized ? 'next' : 'init',
-      gate: d.gate,
-      ...(unitsFile ? { units_file: unitsFile } : {}),
-    }
-  }
   return {}
 }
 
@@ -410,33 +397,11 @@ function nextHand(H, L, snap, stateDir, ended) {
       for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
       continue
     }
-    if (d.action === 'apply_routes') {
-      const plan = planFromRoutes(d.routesDoc)
-      L.retro_done[d.gate] = d.key
-      L.applied_routes_sig = routesSig(d.routesDoc)
-      L.stale_sigs = { ...(L.stale_sigs || {}), retro_status: contractSig(snap.retroStatus) }
-      for (const n of plan.notes) if (!L.notes.includes(n)) L.notes.push(n)
-      for (const h of plan.human) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-      // 実装の前の関門の差し戻しは周を使わない（差し戻されたスキルの max_unit_rounds で止まる）。
-      if (plan.hasRework && d.gate === 'verify:before') enqueueRework(H, L, plan, snap, { nextCycle: false })
-      else if (plan.hasRework) {
-        if (L.cycle >= cycleLimit(L)) {
-          const id = `cycles#${L.cycle}`
-          const summary = reworkSummary(plan)
-          // 上限で積んだやり直しは止めない出来事（停止の行は status の書き込みだけが書く）。
-          rec({ kind: 'redo', stage: 'loom', round: L.cycle, subject: id, state: 'queued', refs: [id] })
-          L.pending_redo = { id, plan, summary }
-          if (!L.human.some((x) => x.id === id)) {
-            L.human.push({ id, reason: `周の上限（${cycleLimit(L)}）に達した。続けるなら answer、打ち切るなら dismiss`, text: summary })
-          }
-        } else {
-          enqueueRework(H, L, plan, snap)
-        }
-      }
-      continue
-    }
     if (d.action === 'stop') {
       const before = JSON.stringify(L.stopped)
+      if (d.stale_basis) {
+        L.stale_sigs = { ...(L.stale_sigs || {}), [d.stale_basis.key]: { sig: d.stale_basis.sig, basis: d.stale_basis.basis } }
+      }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap) })
       const same = !!ended && !ended.opened && d.stop === ended.state

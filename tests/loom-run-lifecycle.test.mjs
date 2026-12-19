@@ -124,11 +124,12 @@ const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
   units: [{ id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['G1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0 }],
   contracts: [], copies: [], landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
 })
-const finding = () => ({
+const finding = (over = {}) => ({
   id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: '欠陥あり', quote: '引用文', layer: '設計', obligation: 'G1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,
-  paths: ['app.mjs'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false,
+  paths: ['app.mjs'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false, ...over,
 })
-const auditContract = (phase, { confirmed = [] } = {}) => baseStatus({
+const auditContract = (phase, { confirmed = [], stop = 'complete', questions = [] } = {}) => baseStatus({
+  stopped: stop ? { stop, reasons: [stop] } : null, questions,
   agents_total: 2, phase, goal_version: 'gv1', units: [], context: [], coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 }, skip: [],
   full_review: { read: [], unread: [], state: 'read', reason: null, cause: null }, findings: { verdict_counts: [], layer_counts: [], confirmed, unverifiable: [] },
   references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null, metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
@@ -160,14 +161,16 @@ function toComplete(e) {
   writeChild(e, 'audit', 'status-impl.json', auditContract('impl'))
 }
 
-// --max-cycles 1 で差し戻しが周の上限に当たる黒板（cycles#1 の needs_input）。
-function toCycleLimit(e) {
-  ok(init(e, ['--max-cycles', '1']))
+// update の baseline で上層指摘（baseline:FG1）が出て needs_input で止まる黒板。
+function toNeedsInput(e) {
+  ok(loom('init', '--state', e.state, '--mode', 'update', '--repo', e.repo, '--request', e.request, '--goal', e.goal, '--target', path.join(e.repo, 'app.mjs')))
   goalDone(e)
-  designDone(e)
-  writeChild(e, 'audit', 'status-design.json', auditContract('design', { confirmed: [finding()] }))
-  writeChild(e, 'retro', 'status.json', baseStatus())
-  writeChild(e, 'retro', 'routes.json', routesContract([{ event_id: 'E1', layer: '設計', target: 'arch', unit: null, cause: '方式の見直しが必要', basis: ['F1'], premise_refuted: false }]))
+  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: '目標', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  writeChild(e, 'audit', 'status-baseline.json', auditContract('baseline', {
+    confirmed: [fg],
+    stop: 'needs_input',
+    questions: [{ id: 'FG1', text: '上の層（目標）の指摘: 目標が矛盾している', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
+  }))
 }
 
 // 台帳・status.json・全ての rows.jsonl・置き場の根の下の run の数。
@@ -196,16 +199,14 @@ const VERIFY_ASKS_OUTPUT = {
 
 test('U3C17 (U3A15): needs_input の停止で wait の行が足され、answer と続く next が同じ run に書き、手を始めるときに resume の行が 1 行足される', (t) => {
   const e = env(t)
-  toCycleLimit(e)
+  toNeedsInput(e)
   const n = next(e)
   assert.equal(n.stop, 'needs_input')
   const runId = selfOf(e).run_id
   const wait = ofKind(loomRows(e), 'wait')
   assert.equal(wait.length, 1, JSON.stringify(kinds(loomRows(e))))
   assert.equal(wait[0].state, 'needs_input')
-  ok(loom('answer', '--state', e.state, '--id', 'cycles#1', '--text', 'もう 1 周回す'))
-  assert.equal(next(e).action, 'rework')
-  ok(loom('mark-reworked', '--state', e.state, '--skill', 'design'))
+  ok(loom('answer', '--state', e.state, '--id', 'baseline:FG1', '--text', '方針を確定した'))
   assert.equal(next(e).action, 'call')
   const rows = loomRows(e)
   assert.equal(selfOf(e).run_id, runId, 'self-loom.json の run_id が変わらない')
@@ -216,12 +217,12 @@ test('U3C17 (U3A15): needs_input の停止で wait の行が足され、answer �
 
 test('U3C18 (U3A15): needs_input の項目に dismiss を流して next を流すと、同じ run に続きの行が足され新しい run が開かない', (t) => {
   const e = env(t)
-  toCycleLimit(e)
+  toNeedsInput(e)
   assert.equal(next(e).stop, 'needs_input')
   const runId = selfOf(e).run_id
   const before = loomRows(e).length
-  ok(loom('dismiss', '--state', e.state, '--id', 'cycles#1', '--reason', '今回は打ち切る'))
-  assert.equal(next(e).skill, 'test')
+  ok(loom('dismiss', '--state', e.state, '--id', 'baseline:FG1', '--reason', '今回は進める'))
+  assert.equal(next(e).skill, 'design')
   const rows = loomRows(e)
   assert.equal(selfOf(e).run_id, runId)
   assert.ok(rows.length > before, '続きの行が同じ rows.jsonl に足される')
@@ -231,7 +232,7 @@ test('U3C18 (U3A15): needs_input の項目に dismiss を流して next を流�
 
 test('U3C19 (U3A16): needs_input で止まった後に答えずに next を流し直すと、rows.jsonl の行数が変わらない', (t) => {
   const e = env(t)
-  toCycleLimit(e)
+  toNeedsInput(e)
   assert.equal(next(e).stop, 'needs_input')
   const rows1 = loomRows(e)
   assert.equal(ofKind(rows1, 'wait').length, 1, '1 回目で wait の行がある')
@@ -488,42 +489,26 @@ test('U3C26 (U3A22): 台帳を壊した黒板の next は blocked・ledger_load 
 
 // ---------------- 止めない出来事（X1-20） ----------------
 
-test('U3C28 (U3A24): 差し戻しで rework の行（subject design:<file>・state queued）が足され、後の next の start の直前に resume の行が無い', (t) => {
+test('U3C28 (U3A24): audit(design) 欠陥で blocked（audit_design_failed）になり、design を更新して next すると同じ run に resume と audit 再実行の start が足される', (t) => {
   const e = env(t)
   ok(init(e))
   goalDone(e)
   designDone(e)
   writeChild(e, 'audit', 'status-design.json', auditContract('design', { confirmed: [finding()] }))
-  assert.equal(next(e).skill, 'retro')
-  writeChild(e, 'retro', 'status.json', baseStatus())
-  writeChild(e, 'retro', 'routes.json', routesContract([{ event_id: 'E1', layer: '設計', target: 'unit_design', unit: 'U1', cause: '境界仕様が不足', basis: ['F1'], premise_refuted: false }]))
-  const rw = next(e)
-  assert.equal(rw.action, 'rework')
-  const rework = ofKind(loomRows(e), 'rework')
-  assert.equal(rework.length, 1, JSON.stringify(kinds(loomRows(e))))
-  assert.equal(rework[0].subject, `design:${rw.file}`)
-  assert.equal(rework[0].state, 'queued')
-  ok(loom('mark-reworked', '--state', e.state, '--skill', 'design'))
-  assert.equal(next(e).action, 'call')
+  const st = next(e)
+  assert.equal(st.stop, 'blocked')
+  assert.equal(st.cause, 'audit_design_failed')
+  const block = ofKind(loomRows(e), 'block')
+  assert.equal(block.length, 1, JSON.stringify(kinds(loomRows(e))))
+  writeChild(e, 'design', 'design.json', designContract('gv1', 'dv2'))
+  const n = next(e)
+  assert.equal(n.action, 'call')
+  assert.equal(n.skill, 'audit')
+  assert.equal(n.phase, 'design')
   const rows = loomRows(e)
-  const starts = callStarts(rows).filter((r) => r.seq > rework[0].seq)
-  assert.ok(starts.length, 'rework の後に start の行がある')
-  const prev = rows[rows.findIndex((r) => r.seq === starts[0].seq) - 1]
-  assert.notEqual(prev.kind, 'resume')
-  assert.equal(ofKind(rows, 'resume').length, 0, '止めない出来事は再開を求めない')
-})
-
-test('U3C29 (U3A24): --max-cycles 1 で周の上限に当たり pending_redo を積むと subject cycles#1 の redo の行が足され、その出来事で limit の行は足されない', (t) => {
-  const e = env(t)
-  toCycleLimit(e)
-  assert.equal(next(e).stop, 'needs_input')
-  const rows = loomRows(e)
-  const redo = ofKind(rows, 'redo')
-  assert.equal(redo.length, 1, JSON.stringify(kinds(rows)))
-  assert.equal(redo[0].subject, 'cycles#1')
-  assert.equal(redo[0].state, 'queued')
-  assert.ok(redo[0].refs.includes('cycles#1'))
-  assert.equal(ofKind(rows, 'limit').length, 0)
+  assert.equal(ofKind(rows, 'resume').length, 1, JSON.stringify(kinds(rows)))
+  assert.ok(after(rows, block[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows)))
+  assert.equal(runDirs(e).length, 1)
 })
 
 // ---------------- 行の形（X2-11） ----------------

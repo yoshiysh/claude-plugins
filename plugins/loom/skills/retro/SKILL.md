@@ -4,7 +4,7 @@ description: >
   audit と目標〜検証の 5 スキル（goal・design・test・implement・verify）の status 契約と、loom の司令塔の判断の出来事（文脈の事実）からまだ振り返っていない悪かった出来事・指摘・群を集めて loom:probe にかけ、
   受理した原因から戻す先の層と単位を静的に決めて契約ファイル（out/retro/routes.json）を返す振り返り専用のスキル。
   同じ原因の鍵・同じ関門での差し戻しが 2 回落ちた場合は、3 回目の差し戻しを書かずに前提を確かめる問いを loom:probe にかける。
-  「この検査や実行の失敗を振り返って、どの層から直すべきか返して」のような依頼と、loom が各段の振り返りを呼ぶときに使うこと
+  「この検査や実行の失敗を振り返って、どの層から直すべきか返して」のような明示的な振り返りの依頼で使うこと（loom の通し実行からは自動起動しない）
   （Use when collecting unreviewed failure events, running root-cause exploration via probe, checking repeated-premise failures, and routing fixes to the responsible layer）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象の検査（loom:audit）、探索グラフの実行そのもの（loom:probe）、ファイルの修正。
 disable-model-invocation: true
