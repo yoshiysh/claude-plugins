@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, failureClass, openRun, readRun, runTransition } from './runlog.mjs'
+import { RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, failureClass, openRun, readRun, runTransition, unsettledOf } from './runlog.mjs'
 import { tmpRoot } from './test-harness.mjs'
 
 // env を渡さない口が既定（process.env）を読んでも本物のホームに書かないよう、この process（と子 process）の既定も一時ディレクトリに向ける。
@@ -56,6 +56,24 @@ test('語彙: 行の種類は 12 で 6 つの類に分かれ、終了の状態�
 // ---------------- 停止と再開・出来事の回 ----------------
 
 // U1C29〜U1C33 の一続きの手順（accept・start・block・block の再送・resume・resume の再送・block・start）。
+// 停止の前に確定した手を、再開の後に同じ attempt・subject でもう一度始めて落ちた場合（U1A15。#422 のレビュー）。
+// 再開で occurrence が変わり 2 回目の start は別の行として残る。1 回目の settle は 1 回目の start だけを確定させる。
+test('U1A15・U1A12: start・settle・wait → resume → 同じ attempt・subject の start で落ちると、2 回目の start が unsettled に 1 件挙がる', (t) => {
+  const { dir } = open(t)
+  const first = append(dir, { ...START })
+  append(dir, { ...START, kind: 'settle', state: 'accepted' })
+  append(dir, { kind: 'wait', subject: 'needs_input:h1', state: 'needs_input' })
+  append(dir, { ...RESUME })
+  const second = append(dir, { ...START })
+  assert.ok(second.seq > first.seq && second.duplicate !== true, '2 回目の start は別の行（前提）')
+  const starts = rowsOf(dir).filter((r) => r.kind === 'start')
+  assert.equal(starts.length, 2)
+  assert.notEqual(starts[0].occurrence, starts[1].occurrence, '再開で occurrence が変わる（前提）')
+  const want = [{ attempt: 'C1', subject: 'w1:t1', stage: 'design', round: 1, at: starts[1].at, seq: starts[1].seq }]
+  assert.deepEqual(readRun(dir).unsettled, want)
+  assert.deepEqual(unsettledOf(rowsOf(dir)), want)
+})
+
 function pauseScenario(t) {
   const { dir } = open(t)
   const steps = {}

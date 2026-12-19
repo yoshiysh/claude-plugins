@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, openLedger, probeQueryKinds, readContract, submitCmd } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, openLedger, probeQueryKinds, readContract, runRepoOf, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, answerOf, checkConfirmResult, checkExamResult, decide, fallbackTextsFor, groupTargetKeys, isAcceptedHypothesis,
   ledgerProblems, needsConfirm, newLedger, packExamBatch, pendingConfirmIntents, rangeText, settleRound, sha, statusOf, verdictsProblems,
@@ -112,7 +112,7 @@ function readReadableFile(rf) {
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
-  const runRepo = o['run-repo'] !== undefined ? path.resolve(o['run-repo']) : null
+  const runRepo = o['run-repo'] !== undefined ? runRepoOf(o['run-repo'], { flag: '--run-repo' }) : null
   const query = loadQuery(o)
   const roles = rolesOf(o)
   const config = {

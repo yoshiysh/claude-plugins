@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, openLedger, readAttached, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, openLedger, readAttached, readContract, runRepoOf } from '../../ledger/scripts/api.mjs'
 import {
   PARENT, REPO_RE, draftHash, fillBody, hashText, isPhaseKey, issueContract, judgeRecorded, ledgerProblems, markerLine, newLedger,
   ISSUE_NO, orderMoves, preconditionProblems, questionOut, removedQuestions, render, statusOf,
@@ -95,7 +95,7 @@ function cmdInit(o) {
   const stateArg = need(o, 'state')
   const repo = need(o, 'repo')
   if (!REPO_RE.test(repo)) throw fail(`--repo は <owner>/<name> の形: ${repo}`)
-  const runRepo = o['run-repo'] !== undefined ? path.resolve(o['run-repo']) : null
+  const runRepo = o['run-repo'] !== undefined ? runRepoOf(o['run-repo'], { flag: '--run-repo' }) : null
   const pre = preconditions(readInputs(stateArg))
   if (pre.length) throw fail('前提が成り立たない', { cause: 'precondition', problems: pre })
   // since は目印を一覧で探す下限。手元の時計の進みで作った直後の Issue を見落とさないよう、1 日前にする。

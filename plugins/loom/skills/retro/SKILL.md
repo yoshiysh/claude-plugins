@@ -47,7 +47,7 @@ CLI は `node [SKILL_DIR]/scripts/retro-cli.mjs`（以下 `CLI`）。出力は J
 4. 2 に戻る。
 
 - 終わった retro の run の後に新しい出来事がある `next`（関門ごとの呼び直し）は、台帳を持ち越したまま新しい run を開いて続ける。新しい run を開けないと `next` は何も書かずに止まる。新しい出来事の無い `next` は run を開かない。
-- `next`・`import-probe` が `stop: blocked`（cause `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-retro.json` が無い）・`run_ref_broken`（束縛の先を読めない）・`ledger_load`（台帳を読めない））を返したら、記録できない間は probe の手へ進まない。原因（記録の場所か台帳）を直して同じ命令を流し直すと、同じ run で続く。
+- `next`・`import-probe` が `stop: blocked`（cause `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-retro.json` が無い）・`run_ref_broken`（束縛の先を読めない）・`ledger_load`（台帳を読めない））を返したら、記録できない間は probe の手へ進まない。`ledger_load` 以外は、記録の場所と `out/run/` を直して（消えたものは書き戻して）同じ命令を流し直すと、同じ run で続く。`ledger_load` は、台帳を元の中身に書き戻せるなら、書き戻して流し直すと同じ run で続く。書き戻せなければ `reasons` の案内に従う（台帳が無ければ init を先に流す。壊れていれば新しい stateDir で init からやり直す）。
 
 ## 出力
 

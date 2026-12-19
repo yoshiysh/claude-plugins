@@ -865,7 +865,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
-  { kind: 'RUN_SELF', dir: 'run', file: /^self-[a-z0-9][a-z0-9-]*\.json$/, schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
+  { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))
 export const KIND = Object.freeze(Object.fromEntries(REGISTRY.map((e) => [e.kind, e.kind])))
 

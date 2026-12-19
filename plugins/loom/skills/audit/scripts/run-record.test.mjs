@@ -3,7 +3,7 @@
 // 自分のスキルだけでは作れない状態（生きた別の持ち主の親・終わった親・親の記録の障害）は、このテストで作らない（ledger のテストが照らす）。
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,19 +51,6 @@ function assertHandRows(rows) {
   assert.ok(ofKind(rows, 'start').length >= 1 && ofKind(rows, 'settle').length >= 1, `start と settle の行がある: ${JSON.stringify(rows)}`)
   for (const r of rows.filter((x) => x.kind === 'start' || x.kind === 'settle')) for (const k of ['attempt', 'stage', 'subject']) assert.ok(nonEmpty(r[k]), `${r.kind} の行の ${k}: ${JSON.stringify(r)}`)
 }
-// 読めない記録: rows.jsonl をディレクトリに置き換える。
-function breakRows(run) {
-  rmSync(path.join(run.dir, 'rows.jsonl'), { force: true })
-  mkdirSync(path.join(run.dir, 'rows.jsonl'))
-}
-// 書けない記録: run の dir を 0555 にして排他のファイルを作れなくする。返す関数で戻す（T を消す前に戻すため、確かめた直後に呼ぶ）。
-function lockDir(t, run) {
-  chmodSync(run.dir, 0o555)
-  const unlock = () => { try { chmodSync(run.dir, 0o755) } catch {} }
-  t.after(unlock)
-  return unlock
-}
-const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 // 2 つの黒板の出力を、一時ディレクトリの絶対 path を揃えてから比べる。
 const same = (a, from, to) => JSON.parse(JSON.stringify(a).split(from).join(to))
 

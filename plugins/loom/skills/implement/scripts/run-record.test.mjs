@@ -51,11 +51,6 @@ function assertHandRows(rows) {
   assert.ok(ofKind(rows, 'start').length >= 1 && ofKind(rows, 'settle').length >= 1, `start と settle の行がある: ${JSON.stringify(rows)}`)
   for (const r of rows.filter((x) => x.kind === 'start' || x.kind === 'settle')) for (const k of ['attempt', 'stage', 'subject']) assert.ok(nonEmpty(r[k]), `${r.kind} の行の ${k}: ${JSON.stringify(r)}`)
 }
-// 読めない記録: rows.jsonl をディレクトリに置き換える。
-function breakRows(run) {
-  rmSync(path.join(run.dir, 'rows.jsonl'), { force: true })
-  mkdirSync(path.join(run.dir, 'rows.jsonl'))
-}
 // 書けない記録: run の dir を 0555 にして排他のファイルを作れなくする。返す関数で戻す（T を消す前に戻すため、確かめた直後に呼ぶ）。
 function lockDir(t, run) {
   chmodSync(run.dir, 0o555)

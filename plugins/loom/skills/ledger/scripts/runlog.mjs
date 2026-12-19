@@ -6,7 +6,7 @@ import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, m
 import os from 'node:os'
 import path from 'node:path'
 import { KIND, RUN_ID_RE, checkContract, checkName, placement, readContract, runEntry } from './contracts.mjs'
-import { LedgerError, OWNER_RE, noLinkPath, realState, writeAtomic } from './store.mjs'
+import { LedgerError, OWNER_RE, causeError, causeOf, noLinkPath, realState, writeAtomic } from './store.mjs'
 
 export const RUN_ROW_CLASSES = Object.freeze({
   accept: Object.freeze(['accept']),
@@ -22,10 +22,9 @@ export const RUN_POLICIES = Object.freeze(['stop', 'try'])
 export const RUN_REQUESTS = Object.freeze(['accept', 'init', 'resume', 'continue', 'end'])
 const classOf = (kind) => Object.keys(RUN_ROW_CLASSES).find((c) => RUN_ROW_CLASSES[c].includes(kind))
 
-const fail = (cause, message, extra = {}) => new LedgerError(message, { ...extra, cause })
+const fail = causeError
 // 失敗の分類: 記録の場所や rows.jsonl が無い（ENOENT）のは参照の先が記録でない run_ref_broken、在るのに読み書きできないのは記録の障害 run_record_failed。
 const fsFail = (e, message) => fail(e && e.code === 'ENOENT' ? 'run_ref_broken' : 'run_record_failed', `${message}（${e.message}）`)
-const causeOf = (e) => (e instanceof LedgerError && e.extra ? e.extra.cause : undefined)
 const invalid = (message) => fail('run_row_invalid', message)
 const FS_IO = Object.freeze({ writeSync, fsyncSync })
 const ROWS = 'rows.jsonl'
@@ -288,7 +287,7 @@ export function openRun({ start = null, ref = null, env = process.env, owner, pl
   } catch (e) {
     if (made) rmSync(made, { recursive: true, force: true })
     if (policy === 'try') return null
-    if (e instanceof LedgerError && e.extra && ['run_parent_unknown', 'run_record_failed'].includes(e.extra.cause)) throw e
+    if (['run_parent_unknown', 'run_record_failed'].includes(causeOf(e))) throw e
     throw fail('run_record_failed', `run を開けない（${e.message}）`)
   }
 }
@@ -367,8 +366,10 @@ export function readRun(dir) {
 // 開始の行のうち、同じ attempt と subject の settle の行が無いもの（reject は確定に数えない）。成否は付けない。
 export function unsettledOf(rows) {
   const list = Array.isArray(rows) ? rows.filter(isObj) : []
-  const settled = new Set(list.filter((r) => r.kind === 'settle').map((r) => JSON.stringify([r.attempt, r.subject])))
-  return list.filter((r) => r.kind === 'start' && !settled.has(JSON.stringify([r.attempt, r.subject])))
+  // 確定はその start より後ろの、同じ attempt・subject・出来事の回の settle だけ（再開の後の同じ手は別の遷移なので、前の区間の settle で確定しない）。
+  const settles = list.filter((r) => r.kind === 'settle')
+  const settledBy = (s) => settles.some((r) => r.seq > s.seq && r.attempt === s.attempt && r.subject === s.subject && r.occurrence === s.occurrence)
+  return list.filter((r) => r.kind === 'start' && !settledBy(r))
     .sort((a, b) => a.seq - b.seq)
     .map(({ attempt, subject, stage, round, at, seq }) => ({ attempt, subject, stage, round, at, seq }))
 }
@@ -408,7 +409,7 @@ export function removeRunContract(stateDir, kind, { file } = {}) {
   const { f } = runContractFile(stateDir, kind, null, file)
   rmSync(f, { force: true })
 }
-const broken = (what, e) => (e instanceof LedgerError && e.extra && e.extra.cause === 'run_ref_broken' ? e : fail('run_ref_broken', `${what}（${e.message}）`))
+const broken = (what, e) => (causeOf(e) === 'run_ref_broken' ? e : fail('run_ref_broken', `${what}（${e.message}）`))
 // readRun の失敗の分類を保ったまま、どの参照の先かと extra を足す。
 const withCause = (e, what, extra) => fail(causeOf(e) === 'run_record_failed' ? 'run_record_failed' : 'run_ref_broken', `${what}（${e.message}）`, extra)
 // 親の参照を、無い・自分の run・生きた別の run・終わった run に読み分ける。先が読めなければ run_ref_broken。

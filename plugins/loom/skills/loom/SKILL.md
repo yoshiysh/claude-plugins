@@ -101,7 +101,9 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
      - issue の `approve` では `out/issue/draft.json` の題・本文・操作を利用者に見せ、利用者が承認したときだけ `answer --id approve --text <draft_hash>` を流す。司令塔が自分で承認しない。`<draft_hash>` は `out/issue/draft.json` の `hash`（issue の `approve` の問いの文にも載る）。答えて問いが残らなければ issue の止まりが外れ、`CLI next` が issue を続きから呼ぶ。
      - `loom` 自身の項目では、`baseline:*`・`route:*`（目標・方針の層）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
    - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は「報告」の形で報告して終える。
-   - `stop: "blocked"` で `cause` が `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）・`ledger_load`（台帳を読めない）のとき（`next`・`answer`・`dismiss`・`config` が返す）: 記録できない間は次の手に進まない。原因（記録の場所か台帳）を直してから同じ命令を流し直すと、同じ run の続きに記録して進む。この返り値は `report` を持たない。
+   - `stop: "blocked"` で `cause` が `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）・`ledger_load`（台帳を読めない）のとき（`next`・`answer`・`dismiss`・`config` が返す）: 記録できない間は次の手に進まない。この返り値は `report` を持たない。
+     - `run_record_failed`・`run_ref_missing`・`run_ref_broken`: 記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。
+     - `ledger_load`（台帳が無い・JSON として読めない・形式が合わない）: 台帳を元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。同じ stateDir の同じ run で続く。書き戻せなければ `reasons` の案内に従う（台帳が無ければ init を先に流す。壊れていれば新しい stateDir で init からやり直す）。
    - `ended: true`（終わった run の後の `next` が終わりと同じ停止を返した）: 何も記録せず、行も run も増えない。答えや入力を足してから `CLI next` を流すと loom が判断し直し、終わりと違う結果なら同じ黒板の新しい run で続く。
    - `stop: "complete"` / `"blocked"`: 「報告」の形で報告して終える。`plan` の `complete` は返された `issues`（親と phase の Issue の番号）と `issue_repo` も報告する。`halted_skill` が issue の `blocked`（`gh_failed` など）なら、利用者が原因を直した後に issue の CLI の `next` を流して止まりを解き、`CLI next` に戻って続けられる。
 

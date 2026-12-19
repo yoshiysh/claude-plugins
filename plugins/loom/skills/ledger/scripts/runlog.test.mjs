@@ -545,6 +545,22 @@ test('unsettledOf は pure で、渡した行の配列だけから導く（seq �
   ])
 })
 
+test('U1A15: unsettledOf は start より後ろの、同じ attempt・subject・occurrence の settle だけで確定させる（別の occurrence や start より前の settle では確定しない）', () => {
+  const hand = { attempt: 'A', subject: 's', stage: 'x', round: 1 }
+  const rows = [
+    { run: 'R', seq: 1, kind: 'accept', occurrence: 1 },
+    { run: 'R', seq: 2, kind: 'start', ...hand, occurrence: 1, at: 't2' },
+    { run: 'R', seq: 3, kind: 'settle', ...hand, occurrence: 1, at: 't3' },
+    { run: 'R', seq: 4, kind: 'start', ...hand, occurrence: 2, at: 't4' },
+    { run: 'R', seq: 5, kind: 'settle', ...hand, subject: 'u', occurrence: 3, at: 't5' },
+    { run: 'R', seq: 6, kind: 'start', ...hand, subject: 'u', occurrence: 3, at: 't6' },
+  ]
+  assert.deepEqual(unsettledOf(rows), [
+    { ...hand, at: 't4', seq: 4 },
+    { ...hand, subject: 'u', at: 't6', seq: 6 },
+  ])
+})
+
 // ---------------- readRun ----------------
 
 test('readRun は run_id・run_kind・started_at・rows・ended・end・last_settled を返し、壊れた記録の場所は run_ref_broken', (t) => {

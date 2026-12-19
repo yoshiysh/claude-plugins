@@ -4,14 +4,13 @@
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listRuns, readRun, runsParent } from '../../ledger/scripts/api.mjs'
 import { main } from './locate-cli.mjs'
 
-const OWNER = 'locate'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 // ---------------- 置き場の根と記録の読み方（U1 の置き場の約束） ----------------
@@ -36,16 +35,6 @@ function onlyRun(s, what = '') {
   assert.equal(rs.length, 1, `${what}listRuns(R) の長さが 1 でない: ${rs.length}`)
   return { run: rs[0], dir: rs[0].dir, rows: rowsOf(rs[0]) }
 }
-// 共通の親 P の位置に通常のファイルを置いて記録の場所を作れなくする（記録の無いときの基準の黒板）。
-const blockParent = (s) => writeFileSync(runsParent(s.repo), 'blocked\n')
-// 対象の repo の中に記録の場所が無く、全ての run が T の下にある。
-function assertOutsideRepo(s) {
-  assert.equal(existsSync(path.join(s.repo, '.git', 'loom-runs')), false, 'R/.git/loom-runs がある')
-  assert.equal(existsSync(path.join(s.repo, '.loom-runs')), false, 'R/.loom-runs がある')
-  const rs = runsOf(s)
-  assert.ok(rs.length >= 1, `run がある: ${rs.length}`)
-  for (const r of rs) assert.ok(r.dir.startsWith(T + path.sep), `${r.dir} が T の下`)
-}
 const ofKind = (rows, kind) => rows.filter((r) => r.kind === kind)
 const nonEmpty = (v) => typeof v === 'string' && v.length > 0
 function assertHandRows(rows) {
@@ -57,14 +46,6 @@ function breakRows(run) {
   rmSync(path.join(run.dir, 'rows.jsonl'), { force: true })
   mkdirSync(path.join(run.dir, 'rows.jsonl'))
 }
-// 書けない記録: run の dir を 0555 にして排他のファイルを作れなくする。返す関数で戻す（T を消す前に戻すため、確かめた直後に呼ぶ）。
-function lockDir(t, run) {
-  chmodSync(run.dir, 0o555)
-  const unlock = () => { try { chmodSync(run.dir, 0o755) } catch {} }
-  t.after(unlock)
-  return unlock
-}
-const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 // 2 つの黒板の出力を、一時ディレクトリの絶対 path を揃えてから比べる。
 const same = (a, from, to) => JSON.parse(JSON.stringify(a).split(from).join(to))
 
@@ -85,16 +66,6 @@ function assertOwnText(extra = []) {
     const names = m[1].replace(/^\{|\}$/g, '').split(',').map((x) => x.trim()).filter(Boolean)
     for (const n of names) assert.ok(API_NAMES.includes(n), `api.mjs から設計に無い名前を import する: ${n}`)
   }
-}
-// CLI の文: 渡す箇所が各 1 か所で返り値を受けず、束縛の判定・行の追記・記録の核の import が無く、LedgerError を 3 か 2 にする。
-function assertCliText(file, calls, { forbid = ['bindRun', 'runBinding', 'H.record'] } = {}) {
-  const src = readFileSync(path.join(HERE, file), 'utf8')
-  for (const c of calls) {
-    assert.equal(src.split(c).length - 1, 1, `${c} が 1 か所`)
-    assert.ok(new RegExp(`^\\s*${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(src), `${c} の返り値を受けない`)
-  }
-  for (const f of [...forbid, BANNED[0]]) assert.ok(!src.includes(f), `${file} に ${f} がある`)
-  assert.ok(/e\.extra && e\.extra\.busy \? 3 : 2/.test(src), 'LedgerError を busy なら 3、それ以外は 2 にする')
 }
 
 // ---------------- 黒板の作り方 ----------------

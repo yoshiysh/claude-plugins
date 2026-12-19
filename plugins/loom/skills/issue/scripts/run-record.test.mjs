@@ -5,7 +5,7 @@
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,16 +37,6 @@ function onlyRun(s, what = '') {
   assert.equal(rs.length, 1, `${what}listRuns(R) の長さが 1 でない: ${rs.length}`)
   return { run: rs[0], dir: rs[0].dir, rows: rowsOf(rs[0]) }
 }
-// 共通の親 P の位置に通常のファイルを置いて記録の場所を作れなくする（記録の無いときの基準の黒板）。
-const blockParent = (s) => writeFileSync(runsParent(s.repo), 'blocked\n')
-// 対象の repo の中に記録の場所が無く、全ての run が T の下にある。
-function assertOutsideRepo(s) {
-  assert.equal(existsSync(path.join(s.repo, '.git', 'loom-runs')), false, 'R/.git/loom-runs がある')
-  assert.equal(existsSync(path.join(s.repo, '.loom-runs')), false, 'R/.loom-runs がある')
-  const rs = runsOf(s)
-  assert.ok(rs.length >= 1, `run がある: ${rs.length}`)
-  for (const r of rs) assert.ok(r.dir.startsWith(T + path.sep), `${r.dir} が T の下`)
-}
 const ofKind = (rows, kind) => rows.filter((r) => r.kind === kind)
 const nonEmpty = (v) => typeof v === 'string' && v.length > 0
 function assertHandRows(rows) {
@@ -58,16 +48,6 @@ function breakRows(run) {
   rmSync(path.join(run.dir, 'rows.jsonl'), { force: true })
   mkdirSync(path.join(run.dir, 'rows.jsonl'))
 }
-// 書けない記録: run の dir を 0555 にして排他のファイルを作れなくする。返す関数で戻す（T を消す前に戻すため、確かめた直後に呼ぶ）。
-function lockDir(t, run) {
-  chmodSync(run.dir, 0o555)
-  const unlock = () => { try { chmodSync(run.dir, 0o755) } catch {} }
-  t.after(unlock)
-  return unlock
-}
-const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
-// 2 つの黒板の出力を、一時ディレクトリの絶対 path を揃えてから比べる。
-const same = (a, from, to) => JSON.parse(JSON.stringify(a).split(from).join(to))
 
 // ---------------- このファイルと CLI の文（静的） ----------------
 
@@ -86,16 +66,6 @@ function assertOwnText(extra = []) {
     const names = m[1].replace(/^\{|\}$/g, '').split(',').map((x) => x.trim()).filter(Boolean)
     for (const n of names) assert.ok(API_NAMES.includes(n), `api.mjs から設計に無い名前を import する: ${n}`)
   }
-}
-// CLI の文: 渡す箇所が各 1 か所で返り値を受けず、束縛の判定・行の追記・記録の核の import が無く、LedgerError を 3 か 2 にする。
-function assertCliText(file, calls, { forbid = ['bindRun', 'runBinding', 'H.record'] } = {}) {
-  const src = readFileSync(path.join(HERE, file), 'utf8')
-  for (const c of calls) {
-    assert.equal(src.split(c).length - 1, 1, `${c} が 1 か所`)
-    assert.ok(new RegExp(`^\\s*${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(src), `${c} の返り値を受けない`)
-  }
-  for (const f of [...forbid, BANNED[0]]) assert.ok(!src.includes(f), `${file} に ${f} がある`)
-  assert.ok(/e\.extra && e\.extra\.busy \? 3 : 2/.test(src), 'LedgerError を busy なら 3、それ以外は 2 にする')
 }
 
 // ---------------- 黒板の作り方 ----------------
@@ -164,13 +134,15 @@ test('U9C3 cwd を .git を持つ一時 repo C にして --run-repo を省いた
   onlyRun(g, '--run-repo を与えた側: ')
 })
 
-test('U9C4 --run-repo に通常のファイルと無い path を与えた issue の init: どちらも終了状態 2・ok false で、ISSUE_STATUS が null、T の直下が 0 件', (t) => {
-  for (const kind of ['file', 'missing']) {
+test('U9C4 --run-repo に通常のファイル・無い path・空の文字列を与えた issue の init: 全て終了状態 2・ok false・error が --run-repo を含み、ISSUE_STATUS が null、T の直下が 0 件', (t) => {
+  // 空の文字列はレビューの指摘で足した（path.resolve('') が cwd になって通る退行を捕まえる）。
+  for (const kind of ['file', 'missing', 'empty']) {
     const s = board(t, { init: false, runRepo: false })
-    const p = path.join(s.d, kind === 'file' ? 'not-a-dir' : 'no-such-dir')
+    const p = kind === 'empty' ? '' : path.join(s.d, kind === 'file' ? 'not-a-dir' : 'no-such-dir')
     if (kind === 'file') writeFileSync(p, 'x\n')
     const r = cli(...s.initArgv, '--run-repo', p)
     assert.deepEqual([r.code, r.ok], [2, false], `${kind}: ${JSON.stringify(r)}`)
+    assert.ok(typeof r.error === 'string' && r.error.includes('--run-repo'), `${kind}: error が --run-repo を含む: ${r.error}`)
     assert.equal(statusOf(s), null)
     assert.deepEqual(rootEntries(), [])
   }
@@ -273,11 +245,13 @@ test('U9C20 init を流していない空の stateDir で issue の next: 終了
 
 // ---------------- 文（静的） ----------------
 
-test('U9C22 issue-cli.mjs に記録の核の import が無く、node:fs の import に statSync が無い', () => {
+test('U9C22 issue-cli.mjs に記録の核の import が無く、node:fs の import に statSync が無く、api.mjs からの import に runRepoOf がある', () => {
   const src = readFileSync(path.join(HERE, 'issue-cli.mjs'), 'utf8')
   assert.ok(!src.includes(BANNED[0]), '記録の核の import が無い')
   const fsImport = src.split('\n').find((l) => /^import .* from 'node:fs'$/.test(l)) || ''
   assert.ok(!/\bstatSync\b/.test(fsImport), `node:fs の import: ${fsImport}`)
+  const apiImport = src.match(/^import \{([^}]*)\} from '[^']*ledger\/scripts\/api\.mjs'$/m)
+  assert.ok(apiImport && /\brunRepoOf\b/.test(apiImport[1]), `api.mjs からの import: ${apiImport && apiImport[0]}`)
 })
 
 test('U9C23 issue の SKILL.md の手順 1: init の命令に [--run-repo <dir>] があり、記録の 3 つの場合の文・持ち主ごとの記録の規則へのリンク・終了状態が 0 でないときに報告して止まる文がある', () => {

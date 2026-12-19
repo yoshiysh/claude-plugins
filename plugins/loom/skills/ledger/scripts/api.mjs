@@ -3,7 +3,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { makeWorkspace } from './workspace.mjs'
-import { LedgerError, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
+import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
 import {
   RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, checkRunRow, failureClass, listRuns, openRun, readParentRef, readRun, readSelfRun,
   removeRunContract, runTransition, runsParent, unsettledOf, writeRunContract,
@@ -39,9 +39,8 @@ const ruleOf = (owner, refState) => RECORD_RULES.find((r) => (r.owners ? r.owner
 const STOP_ROWS = Object.freeze({ needs_input: 'wait', blocked: 'block', limit: 'limit' })
 const RECORD_KINDS = Object.freeze([...RUN_ROW_CLASSES.hand, ...RUN_ROW_CLASSES.event])
 const RECORD_FIELDS = Object.freeze(['kind', 'stage', 'round', 'subject', 'state', 'versions', 'refs'])
-const rowInvalid = (message) => new LedgerError(message, { cause: 'run_row_invalid' })
+const rowInvalid = (message) => causeError('run_row_invalid', message)
 const isDir = (p) => { try { return statSync(p).isDirectory() } catch { return false } }
-const causeOf = (e) => (e instanceof LedgerError && e.extra ? e.extra.cause : undefined)
 // 記録のための repo の照合（loom・retro の --repo、issue・probe の --run-repo）。無ければ null、実在するディレクトリなら realpath。
 export function runRepoOf(raw, { flag = '--repo' } = {}) {
   if (raw === undefined || raw === null) return null
@@ -56,7 +55,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
   const own = OWN_OWNERS.includes(owner)
   const needOwn = (what) => { if (!own) throw new LedgerError(`${what} は自分の run を持つ持ち主の口: ${owner}`) }
   // own の記録の失敗は 1 つの形（run_record_failed の LedgerError）にする。行の不正と参照の崩れは cause のまま。
-  const ownFail = (e) => (causeOf(e) ? e : new LedgerError(`run の記録を書けない（${e.message}）`, { cause: 'run_record_failed' }))
+  const ownFail = (e) => (causeOf(e) ? e : causeError('run_record_failed', `run の記録を書けない（${e.message}）`))
   const state = S.state
   const appendOpts = (policy) => (lockWaitMs === undefined ? { policy, now } : { policy, now, lockWaitMs })
   // 束縛は呼ぶたびに同じ順で読み直す（親の今の試行が変わるため）: 自分の束縛の run_id → 親の参照 → 要るときだけ自分の run の行。
@@ -65,7 +64,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
   const unrecorded = (e) => !own && causeOf(e) === 'run_record_failed'
   const binding = () => {
     let me
-    try { me = readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`) } catch (e) { throw new LedgerError(`自分の run の束縛を読めない（${e.message}）`, { cause: 'run_ref_broken' }) }
+    try { me = readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`) } catch (e) { throw causeError('run_ref_broken', `自分の run の束縛を読めない（${e.message}）`) }
     let ref
     try { ref = readParentRef(state, { self: me ? me.run_id : null }) } catch (e) {
       if (unrecorded(e) && e.extra.self === true) return { rule: SELF_RULE, mode: 'self', policy: 'try', mine: null, ref: { state: 'self' }, target: null, unrecorded: true }
@@ -276,7 +275,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
         try { finish({ stop: 'failed', reasons: [e.message] }, 'try') } catch { /* 元の例外を投げる */ }
       }
       // CLI の終了状態を 2 にするため、LedgerError でない失敗は同じ message の LedgerError に包む。
-      throw e instanceof LedgerError ? e : new LedgerError(e && e.message !== undefined ? e.message : String(e), { cause: 'init_failed' })
+      throw e instanceof LedgerError ? e : causeError('init_failed', e && e.message !== undefined ? e.message : String(e))
     }
   }
   // 台帳の読み込みの失敗は持ち主を問わず復旧可能な停止（blocked）として記録を試み、元の失敗を投げる（run を終えない）。
@@ -284,7 +283,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
     try { return fn() } catch (e) {
       if (e instanceof LedgerError && !(e.extra && e.extra.busy)) {
         try { finish({ stop: failureClass({}), reasons: [e.message], cause: 'ledger_load' }, 'try') } catch { /* 元の失敗を投げる */ }
-        if (own) throw new LedgerError(e.message, { ...e.extra, cause: 'ledger_load' })
+        if (own) throw causeError('ledger_load', e.message, e.extra)
       }
       throw e
     }
@@ -293,7 +292,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
   function ownRun() {
     needOwn('ownRun')
     const me = readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`)
-    if (!me || me.run_id === null) throw new LedgerError(`自分の run の束縛が無い: ${owner}`, { cause: 'run_ref_missing' })
+    if (!me || me.run_id === null) throw causeError('run_ref_missing', `自分の run の束縛が無い: ${owner}`)
     const mine = readSelfRun(state, owner)
     const run = mine.run
     return { run_id: run.run_id, run_dir: mine.run_dir, ended: run.ended, stopped: run.stopped, end_state: run.end ? run.end.state : null }
