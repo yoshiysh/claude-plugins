@@ -14,6 +14,9 @@ export class LedgerError extends Error {
     this.extra = extra
   }
 }
+// 失敗の分類（extra.cause）の作り方と読み方の正本。run の記録の核（runlog.mjs）と境界（api.mjs）が同じ分類を使う。
+export const causeError = (cause, message, extra = {}) => new LedgerError(message, { ...extra, cause })
+export const causeOf = (e) => (e instanceof LedgerError && e.extra ? e.extra.cause : undefined)
 
 export const OWNER_RE = /^[a-z0-9][a-z0-9-]*$/
 const RESERVED = ['out', 'ledger']

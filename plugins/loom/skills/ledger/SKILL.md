@@ -2,7 +2,7 @@
 name: ledger
 description: >
   loom のスキル（goal・design・test・implement・verify・audit・probe・retro・locate・loom）の scripts が import する台帳の土台。
-  持ち主を呼んだ scripts の import.meta.url から導いて、自分の台帳と契約ファイルだけを書かせ、他のスキルの契約ファイルはスキーマで照らして読ませ、
+  持ち主を呼んだ scripts の import.meta.url から導いて、自分の台帳と契約ファイルと run の記録（黒板の out/run/ と stateDir の外の記録の置き場）だけを書かせ、他のスキルの契約ファイルはスキーマで照らして読ませ、
   司令塔の判断を 1 行ずつ判断ログに残す。人が使う入口は、loom の stateDir の status の一覧と判断ログ、兄弟のスキルの本文を読むだけの CLI に限る。
   loom のスキルの scripts を書く・直すときと、「この stateDir の各スキルの status と判断ログを見せて」のように loom の流れの状態を読むときに使うこと。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、作る・直す・確かめる作業そのもの（loom のほかのスキル）、台帳や契約ファイルの手での書き換え

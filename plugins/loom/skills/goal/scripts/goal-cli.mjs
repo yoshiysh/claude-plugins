@@ -184,7 +184,7 @@ function cmdInit(o) {
   applyFrame(L, t, g)
   const H = ledgerOf(o)
   H.withLock(() => {
-    H.init(L)
+    H.init(L, { repo })
     writeStatus(H, L)
   })
   return { ok: true, state: path.resolve(stateArg) }

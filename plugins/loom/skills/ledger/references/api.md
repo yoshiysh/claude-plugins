@@ -11,6 +11,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 - [契約ファイル](#契約ファイル)
 - [判断ログ](#判断ログ)
 - [段・層・todo・指摘（P1）](#段層todo指摘p1)
+- [run の記録（P2）](#run-の記録p2)
 - [人が読む CLI](#人が読む-cli)
 - [写しの正本と一致のテスト](#写しの正本と一致のテスト)
 - [不変条件の静的な検査](#不変条件の静的な検査)
@@ -30,6 +31,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/calls.mjs` | 呼び出しの会計と claim・query・submit・ingest の枠、出来事、詰め合わせの線、書き込みの受け持ちの照合 | いけない |
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
+| `scripts/runlog.mjs` | run の記録の核（共通の親・run ID・行・排他・未確定・生存期間・黒板の run の契約。下の「run の記録（P2）」） | いけない |
 | `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
 | `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
@@ -71,12 +73,12 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 
 - `metaUrl` から持ち主を導き、持ち越し用の親置き場（`parentDir`）の直下で、持ち主の置き場に `relFile` を持つ run のうち辞書順で最後の `{ state, file, text }` を返す（存在しなければ `null`）。`opts.outsideOf` を渡すと、`parentDir` がその配下（symlink 経由を含む）にある場合に読む前に拒む。
 
-`Ledger` の操作（どれも持ち主の置き場の中だけを読み書きする）:
+`Ledger` の操作（run の記録を除き、どれも持ち主の置き場の中だけを読み書きする。run の記録（`out/run/` の 2 つの契約と stateDir の外の共通の親の下）を書く操作は下の「置き場」の表の最後の 2 行で、書き方は「run の記録（P2）」）:
 
 | 操作 | 意味 |
 |---|---|
 | `withLock(fn, { name = 'ledger.lock' } = {})` | 自分の台帳の置き場の lock の中で `fn` を流す。取れなければ `lockWaitMs` で `LedgerError`（`busy: true`）。古い lock は奪わず、手で消す案内つきの拒否を返す（`staleIsBusy: true` のときは `busy: true` を付ける） |
-| `init(L)` | 台帳 `ledger.json` を作る。既にあれば拒む。共通の枠（下）を照らす |
+| `init(L, { repo = null, after = null, status = null })` | 台帳 `ledger.json` を作る。既にあれば拒む。共通の枠（下）を照らす。台帳を作る前に `bindRun` で run の記録に結び、`after`・`status` の順と失敗の後片付けは下の「run の記録（P2）」の「境界の口」 |
 | `load(validate)` | 台帳を読み、共通の枠と `validate(L)`（スキルが渡す。問題の文の配列を返す）で照らし、どちらかに問題があれば「新しい stateDir で init からやり直す」案内の `LedgerError` |
 | `loadOrNull(validate)` | 台帳ファイルが無いときだけ `null` を返し、存在する場合は `load(validate)` と同じ照合で読む（JSON 破損や形式違反はそのまま投げる） |
 | `save(L, { derive } = {})` | `derive(L)`（あれば。audit の `board` の写しをここで作る）→ `L.rev += 1` → atomic に書く |
@@ -95,6 +97,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `log(entry) → seq` | 判断ログに 1 行足す。`entry` は `{ kind, decision, pointers, repo? }` だけを受ける（下の「判断ログ」） |
 | `retract(seq, reason) → seq` | 自分が書いた行を打ち消す行を足す |
 | `decide(L, entry) → { event, seq }` | 司令塔の判断を出来事と判断ログの行に対で載せる（下の「判断ログ」の `decide`） |
+| `bindRun`・`record`・`finish`・`runBinding`・`setAttempt`・`unsettled`・`runOf`・`continueRun`・`ownRun`・`guard`・`settleOwn` | run の記録の束縛・手・終わりの口（下の「run の記録（P2）」の「境界の口」） |
 
 持ち主の導出と `stateDir` の在ることは `openLedger` で照らして拒み、置き場そのものの symlink は、その置き場に触れる最初の操作で拒む。必須の引数（`load` の `validate`、各枠の hook の関数、`writeLauncher` の `cliPath`・`name`、`lineOf` の `roleNames`、`submitCmd` の `cliPath`）が欠ければ `LedgerError`。`init`・`load`・`save` は lock を取らず（呼ぶ側が `withLock` で囲む）、`addHint` と `ingest`・`claim`・`submit` は自分で lock を取る。
 
@@ -112,6 +115,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `readLog(stateDir) → [row]` | 判断ログを読み、打ち消された行に `retracted_by` を付けて返す。行の `stage` は書いた手がかりの段（平らなら null）。人が読む写しで、ledger の外の scripts は参照しない（INV-4。下の「不変条件の静的な検査」） |
 | `readFindings(stateDir) → [{ stage, file, data }]` | 全ての指摘の記録（下の「指摘の契約」） |
 | `readTodo(stateDir) → object \| null` | 今の run の todo（下の「todo の契約」） |
+| `readRun(記録の場所)`・`listRuns(repo, { ref, env })`・`readParentRef(stateDir, { self })`・`readSelfRun(stateDir, owner)`・`runsParent(repo, { ref, env })`・`runRepoOf(raw, { flag })` | run の記録・run の一覧・親の参照・自分の束縛・共通の親・記録のための repo の照合（下の「run の記録（P2）」） |
 
 読み出しは誰でも全ての契約ファイルを読める。書く口は無い。読み出しの引数の `kind` に渡してよいのは `KIND` の定数だけ（INV-3(b)。文字列の literal を渡すと検査が違反にする）。
 
@@ -157,6 +161,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES` | 段・段の順・層・指摘の重さ・todo の状態の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
+| `unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -209,6 +214,10 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `<stateDir>/out/<owner>/` | `writeContract`・`removeContract`・`attach`（添付を持つ種類の持ち主だけ） |
 | `<stateDir>/<owner>/stages/<stage>/`・`<stateDir>/out/<owner>/stages/<stage>/` | 段に結んだ手がかり（`opts.stage`）の、上の 2 行と同じ操作（下の「段・層・todo・指摘（P1）」の「段の置き場」） |
 | `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract`・`decide` だけ |
+| `<stateDir>/out/run/parent.json`・`<stateDir>/out/run/self-<owner>.json` | 手がかりの run の記録の口（`init`・`bindRun`・`setAttempt`・`continueRun`）だけ |
+| `<根>/<名前>-<識別の元の sha256 の先頭 16 桁>/<run ID>/` の `rows.jsonl`・`run.lock`・`run.lock.<印の 16 進>`（根は `LOOM_RUNS_ROOT` か `<homedir>/.claude/loom-runs`） | 手がかりの run の記録の口と呼び出しの枠（`init`・`bindRun`・`record`・`finish`・`settleOwn`・`continueRun`・status の `writeContract`・`load`・`loadOrNull`・`ingest`・`claim`・`submit`）だけ |
+
+stateDir の外に書くのは、最後の行の共通の親の下（親のディレクトリの作成を含む。下の「run の記録（P2）」）だけで、対象の repo の中には書かない。
 
 **持ち主の導出。** `openLedger` は `metaUrl` を `fileURLToPath` と `realpathSync` で実体の path にし、末尾から辿って、親の親が `skills` である最初の `scripts` の 1 つ上のディレクトリ名を持ち主とする（`.agents/skills/<name>/scripts/`・`plugins/loom/skills/<name>/scripts/`・install 先の `.../loom/<版>/skills/<name>/scripts/` のどれでも同じ名前が取れ、symlink の `.agents/skills/<name>` も実体へ解ける）。次のどれかなら拒む。
 
@@ -233,6 +242,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 **lock。** 台帳は持ち主の置き場の lock（既定 `ledger.lock`）で、判断ログは全てのスキルが追記する共有のファイルなので `<stateDir>/log.lock` で直列にする（通し番号を重ねないため）。lock の実装は今の `withLock` と同じ（`openSync` の `wx`、token、自分の token のときだけ消す）。
 
 **持ち主の外へ書かないことを照らすテスト（INV-2 の実行の側）。** 一時ディレクトリに `skills/ledger/scripts/`（ledger の scripts の写し）と兄弟の fixture スキル 2 つを作り、各 fixture が全ての書き込みの操作を流した後に、`stateDir` の下で増えたファイルが `<stateDir>/<自分>/`・`<stateDir>/out/<自分>/`・`log.tsv`・`log.lock` の外に 1 つも無いことを照らす。`..`・絶対 path・置き場の中の外向きの symlink・予約の名前・スキルの外からの呼び出しを、それぞれ拒むことも照らす。fixture の file は、テストが計算した path を `import()` で読まず、`spawnSync(process.execPath, [fixture の path])` の子プロセスで流し、結果を標準出力の JSON で受ける（テストの file に計算した指定子の import を置かないため。INV-1 は式の指定子を違反にする）。持ち主の導出は、`.agents/skills/` の形・`plugins/loom/skills/` の形・symlink 越し・install 先の形の 4 つの fixture で同じ名前になることを照らす（loom.md「未確認の前提」の 1 行目の S1 の側）。
+
+このテストの fixture は `init` に `repo` を渡さず、黒板に親の参照も無いので、単独の持ち主は共通の親を導けずに記録無しで続き、run の記録を書かない。run の記録の口が書く `out/run/` の 2 つの契約と、stateDir の外の共通の親の下の記録（上の表の最後の 2 行）は、run の記録のテスト（`run-bind.test.mjs` など）が `LOOM_RUNS_ROOT` を一時ディレクトリに向けて照らす。
 
 ## 契約ファイル
 
@@ -303,6 +314,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `AUDIT_FINDINGS` | `out/audit/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FINDINGS_SCHEMA`（下の「指摘の契約」） |
 | `VERIFY_FINDINGS` | `out/verify/stages/<stage>/findings-…-<check>.json`（`check` は `before`・`full`・`repro`） | `FINDINGS_SCHEMA` |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
+| `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
+| `RUN_SELF` | `out/run/self-<owner>.json` | `RUN_SELF_SCHEMA`（持ち主ごとの自分の run の束縛。同） |
 
 **goal の契約（`goal.json`）。**
 
@@ -388,7 +401,7 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 
 | 操作 | 触れる path |
 |---|---|
-| 台帳（`init`・`load`・`loadOrNull`・`save`）・`withLock`・`writeSnap`・`ownPath`・`ownExists`・`readOwn`・`writeOwn`・`linkOwn`・`copyIn` の行き先・`removeOwn`・`appendOwn`・`ownDir`・`writeLauncher`・`hints`・`addHint` | `A` の中 |
+| 台帳（`init`・`load`・`loadOrNull`・`save`）・`withLock`・`writeSnap`・`ownPath`・`ownExists`・`readOwn`・`writeOwn`・`linkOwn`・`copyIn` の行き先・`removeOwn`・`appendOwn`・`ownDir`・`writeLauncher`・`hints`・`addHint` | `A` の中（`init`・`load`・`loadOrNull` が書く run の記録は段に依らず、上の「置き場」の表の最後の 2 行の置き場） |
 | `resultPath`（と、それを使う `claim`・`query`・`submit` と、役が書く結果） | `A/results/…` |
 | `writeContract`・`removeContract`・`attach`・`checkAttached` | `O` の中（種類の置き場は `placement` が決める） |
 | `ownJson`（判断ログの `id:` のポインタを解く元） | `A/ledger.json` と `O` の直下の `*.json` |
@@ -547,6 +560,224 @@ P2 の driver は `reorder` を受けたら返し、並べ直しを書くのは 
 
 段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書く。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
 
+## run の記録（P2）
+
+loom・retro・単体スキルの全ての実行を、run ごとの追記だけの記録に残す。核は `scripts/runlog.mjs`（共通の親・run ID・行・排他・未確定・生存期間・黒板の run の契約）で、持ち主ごとの規則と手がかりの口は `api.mjs`、呼び出しの枠の行は `calls.mjs` が持つ。runlog.mjs は外部コマンド（git など）を使わない。書く口（`openRun`・`appendRun`・`writeRunContract`・`removeRunContract`）は api.mjs から export せず、スキルは手がかりの口（下の「境界の口」）だけで書く。
+
+### 共通の親（不変条件）
+
+`runsParent(start, { ref = null, env = process.env })` は、次の順で親を決める。何も作らない。
+
+1. `ref`（`readParentRef` の返り値で `state` が `absent` でないもの）があれば `ref.parent`（参照の `run_dir` の親）。このときは置き場の根を照らさない。
+2. `start` が null か空なら `LedgerError`（`cause: run_parent_unknown`）。
+3. 置き場の根は、`env.LOOM_RUNS_ROOT` が空でない文字列ならその値（絶対 path でなければ `cause: run_record_failed`）、それ以外は `<os.homedir()>/.claude/loom-runs`。テストは `LOOM_RUNS_ROOT` を一時ディレクトリに向け、本物のホームに書かない。
+4. 識別の元 `c` は、`realpath(start)` から祖先へ辿った最初の `.git` から導く共通の git ディレクトリの realpath。`.git` がディレクトリならそれ、ファイルなら 1 行目の `gitdir: <p>` の先 `g` の `commondir`（無ければ `g`）。根まで `.git` が無ければ `realpath(start)`。
+5. 親は `<根>/<名前>-<sha256(c) の 16 進の先頭 16 桁>`。名前は `basename(c)`（それが `.git` ならその親の basename）の `[A-Za-z0-9._-]` 以外の字を `-` にしたもの（空なら `repo`）。
+
+`start`・`.git`・`commondir`・共通の git ディレクトリ・置き場の根が読めない、`.git` ファイルの 1 行目が `gitdir:` でないときは `cause: run_record_failed`。親は stateDir の場所に依らず、対象の repo の外（利用者のホームの下）に置く。根（在る最も近い祖先の realpath で、symlink も解く）が、`.git` を見つけた作業ツリー・共通の git ディレクトリ・（共通の git ディレクトリが `.git` なら）本体の作業ツリーのどれかの中にあれば、`cause: run_record_failed` で拒み、repo の中（作業ツリーにも `.git` の下にも）には書かない。記録が対象のファイルとして読まれず、repo の中身を変えないため。本体と worktree は同じ共通の git ディレクトリに解くので同じ親に並び、別の repo は名前が同じでも別の親になる。
+
+### 記録の場所と run ID
+
+記録は `<親>/<run ID>/rows.jsonl`。run ID は `<開始時刻の UTC の YYYYMMDDTHHMMSSmmm>Z-<乱数の 16 進 8 桁>`（`RUN_ID_RE`）。`openRun` は親を recursive で作り、`<親>/<run ID>` を recursive でない mkdir で作る。名前が既にあれば乱数を引き直し、3 回とも既にあれば失敗する。文字列の順が開始時刻の順になり、同時刻は run ID の順で並ぶ。
+
+`openRun` は記録の場所の作成と受付の行（`seq` 1・`kind: accept`・`state: accepted`・`occurrence` 1・`run_kind`・`playbook`）の `wx` での書き込みと fsync を 1 つの開始とし、途中で失敗したら作りかけの記録の場所を消す。開始済みの印を残さないため。
+
+### 行の欄
+
+`rows.jsonl` の 1 行が 1 つの JSON。
+
+| 欄 | 型 | 持つ行 |
+|---|---|---|
+| `run` | run ID | 全て |
+| `seq` | 1 からの通し番号 | 全て |
+| `at` | ISO 8601 の時刻 | 全て |
+| `kind` | `RUN_ROW_KINDS` のどれか | 全て |
+| `attempt`・`stage`・`subject` | 空でない文字列か null | 全て |
+| `round` | 1 以上の整数か null | 全て |
+| `occurrence` | 出来事の回（下の「同じ遷移と出来事の回」） | 全て |
+| `state` | 空でない文字列 | 全て（確定の行も） |
+| `versions` | `{ goal, basis, target, check }` | 全て（確定の行も） |
+| `refs` | 文字列の配列（指摘や証拠への参照。既定 `[]`） | 全て（確定の行も） |
+| `parent` | null か `{ run, attempt }`（`attempt` は文字列か null） | 全て |
+| `run_kind`・`playbook` | 持ち主の名前・空でない文字列か null | `accept` だけ |
+| `last_settled` | 最後の `settle` の行の `seq` か null | `end` だけ |
+
+`versions` の鍵は goal・照らす先（`basis`）・対象（`target`）・検査条件（`check`）の版の 4 つで、ちょうどこの 4 つを持ち、各値は文字列か null。渡さなければ全て null。`record` は `versions` を受けるが、今の呼び手は値を渡さず、呼び出しの枠の行も渡さないので、`basis`・`target`・`check` は常に null になる。口が値を禁じるのではなく、今の呼び手の使い方による。値は後の PR の driver が入れる。
+
+### 行の種類
+
+`RUN_ROW_KINDS` の 12 の値を `RUN_ROW_CLASSES` の 6 つの類に分ける。
+
+| 類 | 種類 |
+|---|---|
+| `accept`（受付） | `accept` |
+| `hand`（手） | `start`・`settle`・`reject` |
+| `stop`（停止） | `wait`（needs_input）・`block`（blocked）・`limit` |
+| `resume`（再開） | `resume` |
+| `event`（止めない出来事） | `rework`（差し戻し）・`redo`（上限に達してやり直しを積んだ）・`child`（子の受付・停止・終わり） |
+| `end`（終了） | `end` |
+
+停止は `wait`・`block`・`limit` だけ。止めない出来事を停止に数えず、再開の対象にしない（`readRun` の `stopped` は最後の停止か再開の類の行が停止のときだけ真）。`end` の行の `state` は `RUN_END_STATES`（`complete`・`cancelled`・`failed`）のどれか。
+
+### 同じ遷移と出来事の回
+
+同一性の欄は `run`・`attempt`・`kind`・`stage`・`round`・`subject`・`occurrence` の 7 つ。
+
+| 種類 | 必須の欄 |
+|---|---|
+| `start`・`settle`・`reject` | `attempt`・`stage`・`subject` |
+| `wait`・`block`・`limit`・`rework`・`redo`・`child` | `subject` |
+| `accept`・`resume`・`end` | なし |
+
+`appendRun(dir, row, { policy, now, io, lockWaitMs = 10000 })` は排他の中で次を行う。
+
+- 出来事の回は、全ての行の種類で、直前の `resume` の行の `seq`（無ければ 1）を runlog.mjs が入れる。呼び手は渡さない（`run`・`seq`・`at`・`occurrence`・`last_settled` を渡せば拒む）。再開の後に同じ手をもう一度行えば別の遷移になり、前の区間の `settle` ではその手を確定しない（`unsettledOf`）。
+- 同一性の欄が全て等しい行が既にあれば、行を足さず `{ ok: true, seq: 既にある seq, duplicate: true }` を返す。`state`・`versions`・`refs`・`parent`・`at` は比べない。
+- `resume` は、最後の停止か再開の類の行が停止のときだけ足す。停止していない run では足さず `{ ok: true, seq: 最後の resume の seq か null, duplicate: true }`。
+- 終わった run（`end` の行がある）には足さず `{ ok: true, seq: end の行の seq, duplicate: true, ended: true }`。
+- それ以外は最大の `seq` + 1 の行を `O_APPEND` で 1 回の write と fsync で足し、`{ ok: true, seq, duplicate: false }`。
+
+必須の欄の欠け・知らない欄や種類・型の違い・`accept` の追記は、`policy` によらず書かずに `cause: run_row_invalid` で拒む。
+
+### 排他
+
+- 追記の 1 回の間だけ `<dir>/run.lock` を `wx` で作って印 `<pid> <ms> <乱数の 16 進 16 桁>` を書き、`finally` で中身が自分の印のときだけ消す。
+- 既にある排他の持ち主の pid が死んでいる（`process.kill(pid, 0)` が `ESRCH`）ときだけ回収する。読んだ印 `m` で名前の決まる回収の排他 `<path>.<m の 16 進>` を同じ手順で取り、その中で読み直した印が `m` のときだけ消す。変わっていれば消さない。回収の排他も同じ手順でだけ消し、印を照らさずに消す補助の排他を置かない。形の読めない印は書きかけなので生きているとみなす。
+- mtime の年齢では回収しない。生きた持ち主が長く書いている排他を奪うと、2 者が同じ記録に追記するため。
+- 生きた持ち主の排他は 20 ms ごとに試し、`lockWaitMs`（既定 10000）で `cause: run_record_failed`（`busy: true`）の失敗にする。
+- 改行で終わらない末尾の行は、強制終了で残った書きかけとして切り詰めてから足す。書き込みの失敗でも半端な行を残さない。
+
+### 未確定と終わり
+
+`unsettledOf(rows)` は、`start` の行のうち、その行より後ろに同じ `attempt`・`subject`・出来事の回（`occurrence`）の `settle` の行が無いものを `seq` の順に `{ attempt, subject, stage, round, at, seq }` で返す。担当の粒度は `attempt`（呼び出し）と `subject`（`<worker>:<task>`）の組。`reject` は確定に数えない。成否の欄を付けない。
+
+`end` の行は `last_settled`（最後の `settle` の行の `seq` か null）を持つ。`readRun(dir) → { run_id, run_kind, started_at, rows, unsettled, stopped, ended, end, last_settled }`。読めないときの cause は下の「持ち主ごとの記録の規則」の決め方による。改行の無い末尾の行は読み飛ばす。
+
+### 一覧
+
+`listRuns(start, { ref, env }) → [{ run_id, dir, run_kind, started_at, last_seq, ended, unsettled }]` は、親の直下で `readRun` が通る記録の場所を、開始時刻の新しい順、同時刻は run ID の昇順で返す。通らないものは除く。親が読めなければ `[]` を返し、作らない。repo 単位の一覧や共有の索引は書かない。並行する run が同じファイルを書かず、索引の更新の競合と食い違いが起きないため。
+
+### 生存期間と失敗の分類
+
+`runTransition(run, request)` の `run` は `readRun` の返り値か null、`request` は `RUN_REQUESTS` のどれか。
+
+| request | null | 終わっていない | 終わった |
+|---|---|---|---|
+| `accept`（loom の入口の受付） | `open` | `append` | `ended` |
+| `init`（retro・単体スキルの init の受付） | `open` | `append` | `open` |
+| `resume`（再開・answer・再送） | `missing` | `append` | `ended` |
+| `continue`（loom の終わった run の後の判断が終わりと違う） | `missing` | `append` | `open` |
+| `end`（complete・取消・回復不能な失敗） | `missing` | `end` | `ended` |
+
+| 返り値 | 呼び手がすること |
+|---|---|
+| `open` | 同じ親の下に新しい run を開く（前の run の記録は変えない） |
+| `append` | 同じ run に追記する |
+| `end` | 終了の行を書く |
+| `ended` | 行を足さず、新しい run も開かず、終わったことを返す |
+| `missing` | 続ける run が無い |
+
+`failureClass({ unrecoverable = false })` は `unrecoverable` が true のときだけ `end`、それ以外（台帳や記録の読み書きの失敗を含む）は `blocked`。終えるのは呼び手が回復不能と明示したときだけで、読み書きの失敗は直した後に同じ run で続ける。
+
+### 黒板の契約の 2 つの種類
+
+| 種類 | 置き場 | 欄 |
+|---|---|---|
+| `KIND.RUN_PARENT` | `out/run/parent.json` | `{ schema: 1, owner, run_id, attempt_id: 空でない文字列か null, run_dir }`。子が結び付く親の参照。run を持つ全ての持ち主が書く 1 つの種類で、生きた run と今の試行を指す（開いたばかりで子を呼ぶ手の無い間は `attempt_id: null`） |
+| `KIND.RUN_SELF` | `out/run/self-<owner>.json` | `{ schema: 1, owner, run_id, run_dir, repo: 空でない文字列か null }`。持ち主ごとの自分の run の束縛。`run_id` と `run_dir` は共に値を持つか共に null。共に null の形を書く口は無く、`readSelfRun` はその形を `run: null` で返すので、`bindRun` は自分の run が無いときと同じく新しい run を開く。名前と `owner` を `nameOf` で照らす |
+
+`dir` の `run` は持ち主の名前でないので、スキルの `writeContract` では書けない（登録簿の項の `runlog: true` を `entryFor` が引かない）。書くのは runlog.mjs の `writeRunContract`・`removeRunContract` だけ。読むのは `readContract` でもよい。
+
+`readParentRef(stateDir, { self = null })` の返り方:
+
+| 返り値の `state` | 条件 |
+|---|---|
+| `absent` | 契約が無い（`{ state: 'absent' }` だけ） |
+| `ended` | 参照の先の run に `end` の行がある |
+| `self` | 終わっておらず、`run_id` が `self` と同じ |
+| `live` | 終わっておらず、`run_id` が `self` と違う |
+| （投げる） | 契約か参照の先の記録が読めない、`run_id` が記録の場所の run と違う（cause は下の「持ち主ごとの記録の規則」の決め方。`extra` に参照の `run_id` と、それが `self` と同じかの `self` を持つ） |
+
+`absent` 以外は `{ state, owner, run_id, attempt_id, run_dir, parent }`（`parent` は `run_dir` の親）。`readSelfRun(stateDir, owner)` は契約が無ければ null、あれば `{ ...契約の欄, run }`（`run` は `run_id` が null なら null、あれば `readRun` の返り値）。先が読めない・`run_id` が違うときも同じ決め方で投げる。
+
+### 持ち主ごとの記録の規則
+
+`RECORD_RULES`（api.mjs の凍結した表）。項は `{ owners, refs, mode, policy, request }`。自分の run を持つ持ち主（loom・retro）は表の `mode: own` の項の `owners` から導き、表の外に名前の一覧を置かない。`owners: null` はそれ以外の全ての持ち主。
+
+| 持ち主 | 親の参照の `state` | 束縛 `mode` | `policy` | 自分の run を開く求め |
+|---|---|---|---|---|
+| loom | `absent`・`self`・`live`・`ended` | `own` | `stop` | `accept` |
+| retro | `absent`・`self`・`live`・`ended` | `own` | `stop` | `init` |
+| それ以外 | `live` | `child`（親の run の子） | `stop` | — |
+| それ以外 | `absent`・`self`・`ended` | `self`（単独の自分の run） | `try` | `init` |
+| どれでも | 先が読めない | — | 投げる | — |
+
+表は親の参照の 1 つの種類（`KIND.RUN_PARENT`）の `state` だけを読み、親が loom・retro・単独の単体スキルのどれかを見分けない。束縛は口を呼ぶたびに、自分の束縛の契約 → 親の参照 → 要るときだけ自分の run の記録、の順に読み直す（親の今の試行が変わるため）。
+
+- 親の参照の先が読めないときは、どの持ち主でも投げて止める（別の run を作らない）。自分の束縛の契約が読めないときも `run_ref_broken` で投げる。
+- loom・retro 以外の持ち主で、自分の run の記録（親の参照が自分の run を指すときの参照の先を含む）が `run_record_failed` で読めないときは、`try` の単独（`self`）として記録無しで続け、投げない。`run_ref_broken` のときは投げる。
+
+`RUN_POLICIES` は `stop`（記録の失敗を投げる）と `try`（投げずに記録無しで続ける。開けなければ `openRun` は null、追記は `{ ok: false, error }`）。
+
+| cause | 意味 |
+|---|---|
+| `run_record_failed` | 在る記録の場所や `rows.jsonl` を読み書きできない（排他の待ち切れ、記録の場所を作れない、`.git` を読めないを含む） |
+| `run_ref_broken` | 参照の先が記録でない: 記録の場所か `rows.jsonl` が無い（`ENOENT`）、行が JSON でない、1 行目がその記録の場所の受付の行でない、参照の `run_id` が違う、黒板の契約が読めない |
+| `run_parent_unknown` | repo のディレクトリも親の参照も無く、共通の親を導けない |
+| `run_row_invalid` | 呼び手が渡した行や引数の誤り（`policy` によらず投げる） |
+| `run_ref_missing` | `own` の持ち主の自分の run の束縛が無い（`ownRun`） |
+
+読み出し（`readRun`・`readParentRef`・`readSelfRun`）と追記（`appendRun`）は同じ 1 つの決め方で cause を付ける。読めるが書けない親の記録への追記は `run_record_failed`、消えた記録の場所は読み出しでも追記でも `run_ref_broken` になる。
+
+### 境界の口
+
+`openLedger` の手がかりの口。
+
+- **`bindRun({ repo = null }) → { mode, run_id, attempt_id, run_dir, opened, ended }`。** 唯一の束縛の口。`init` が内で呼び、台帳を作らない CLI と前の台帳がある再初期化の分岐は直に呼ぶ。`repo` は null か、`runRepoOf` が受ける実在するディレクトリ（違えば何も書かずに `LedgerError`）。`runRepoOf(raw, { flag = '--repo' }) → realpath | null` は、記録のための repo の引数を照らす読む口（無ければ null、実在するディレクトリでなければ `flag` の名前つきの `LedgerError`）。
+  - `child`: 親の記録に `{ kind: child, attempt: <親の attempt_id か ->/<owner>, subject: <owner>:accept, state: accepted, parent: { run, attempt } }` を `stop` で足す。
+  - `own`・`self`: `runTransition(自分の run, 規則の求め)` が `append` なら何も書かない。`ended` なら何も書かずに `ended: true`（`accept` の求めの loom だけ。retro・単独の `init` は `open`）。`open` なら `openRun`（`start` は `repo` か束縛の `repo`、`ref` は親の参照）で開き、`RUN_SELF` と `RUN_PARENT`（`attempt_id: null`）を書く。書けなければ `end`（`state: failed`）を `try` で足し、2 つの契約を前の中身に戻す。`self` は、自分の run の記録が `run_record_failed` で読めない（記録無しの束縛）か `openRun` が null を返すとき、何も書かずに `run_id: null` を返す。自分の束縛と親の参照を書けないときも `run_id: null` を返すが、開いた記録の場所は受付の行と `end`（`state: failed`）の行を持って残る。
+- **`init(L, { repo = null, after = null, status = null })`。** `bindRun({ repo })` → 台帳の `init(L)` → `after(L)` → `status`（`{ file, data: (L) => 中身 }`）があればその status を `writeContract` で書き、初期化の手の `start`・`settle`（`stage` は持ち主、`subject: init`、`state` は `started`・`initialized`）を `record` で足す、の順。`bindRun` が投げれば台帳を作らない。台帳の `init` の後の失敗では台帳を消し、この呼び出しで新しく書いた status も消す（前から在った status は消さない）。どこかが投げたとき、この呼び出しで run を開いていれば `end`（`state: failed`・`refs: [error:<message>]`）を `try` で足して 2 つの契約を前の中身に戻し、`child` なら親へ子の終わりの行（`failed`）を `try` で足し、元の例外を投げる（`LedgerError` でない例外は同じ message の `LedgerError`（`cause: init_failed`）に包む）。返り値は台帳の `init` のまま。
+- **試行の導き方。** 呼び出しの枠は `call_id`、手を足す口は `<stage>:<round か ->:<subject>` を元にする。`own`・`self` はそのまま、`child` は `<親の attempt_id か ->/` を前に付け、`parent: { run: 親の run_id, attempt: 親の attempt_id }` を足す。呼び手は試行を渡さない。
+- **`record(row) → { ok, recorded, seq, duplicate, ended, attempt }`。** `row` は `{ kind, stage, round, subject, state, versions, refs }` で、`kind` は `start`・`settle`・`reject`・`rework`・`redo`・`child` だけ。`attempt` を渡す・知らない欄・`stage` か `subject` の欠けは、束縛を問わず `run_row_invalid`。`own`・`self` は `start` の前に、自分の run が停止していれば `{ kind: resume, state: resumed }` を同じ `policy` で足す。`child` は親の記録に足す。記録の無い束縛では `{ ok: true, recorded: false, seq: null, duplicate: false, ended: false, attempt }`、`stop`（`own`・`child`）の失敗は投げ、`try` の失敗は `{ ok: false, recorded: false, attempt }`、終わった run では `ended: true`・`recorded: false`。
+- **`runBinding() → { mode, run_id, attempt_id, run_dir, ended, stopped }`。** 書かずに束縛を判定する。`own`・`self` の `attempt_id` は、親の参照が自分の run を指すときのその試行（ほかは null）。
+- **`setAttempt(attempt)`。** `RUN_PARENT` を自分の run と `attempt` に書く（子を呼ぶ手ごと。他の持ち主が書き換えた後も自分の run に戻す）。`own` は親の参照を読まずに `ownRun()` の束縛から書き、書けなければ `run_record_failed` で投げる。`self` は自分の run があるときだけ書き、失敗を捨てる。`child` は何もしない。
+- **`unsettled()`。** 束縛の run の `unsettled`。`child` は `attempt` が `<親の attempt_id か ->/` で始まるものだけ。記録の無い束縛は `[]`。
+- **`runOf(owner)`。** `readSelfRun(stateDir, owner)` の `run` か null。
+- **`own` の持ち主（loom・retro）だけの口。** ほかの持ち主が呼ぶと `LedgerError`。
+  - `ownRun() → { run_id, run_dir, ended, stopped, end_state }`: 親の参照に頼らず自分の束縛から読む。束縛が無いか `run_id` が null なら `cause: run_ref_missing`、先が読めなければ読み出しの cause のまま投げる。
+  - `guard(fn)`: `fn` が `run_record_failed`・`run_ref_broken`・`run_ref_missing`・`ledger_load` のどれかの cause で投げたら、次の手に進まず `{ ok: true, stop: 'blocked', cause, reasons: [message] }` を返す。ほかの例外はそのまま投げる。
+  - `settleOwn({ peerOf })`: 再開のとき、自分の run の未確定の手ごとに確定を探して `settle` の行（`state` は見つけた行の `state`、`versions` は開始の行のもの）を `stop` で足す。`peerOf(u)` が持ち主の名前を返せば、その持ち主の run が手の開始より後に始まり終わっているか停止していれば、その最後の終わりか停止の行（`refs: [run:<run ID>]`）。null なら、自分の記録の手の後の子の終わりか停止の行（`attempt` が `<手の attempt>/` で始まり、`subject` が `:accept` で終わらないもの。`refs: [child:<seq>]`）。見つからない手は未確定のまま残す。追記の失敗は `run_record_failed` で投げる。
+  - `load`・`loadOrNull` の失敗は、下の「終わりの口」の記録を試みた後、`cause: ledger_load` の `LedgerError` にして投げる。
+- **`continueRun() → { opened, run_id? }`。** loom（規則の求めが `accept` の持ち主）だけ。loom が終わった後の `next` で、判断し直した結果が終わりと同じなら何も呼ばず何も書かず、違うときにこの口で新しい run を開く（明示の続行のコマンドは置かない）。`runTransition(自分の run, continue)` が `open` なら同じ親の下に新しい run を開いて 2 つの契約を移し `{ opened: true, run_id }`、`append` なら `{ opened: false }`、`missing` と loom 以外は `LedgerError`。
+
+### 呼び出しの枠の行
+
+`ingest`・`claim`・`submit` の枠は、hook の後、`save` の前に、`bindRun` と同じ束縛と `policy` で行を足す（`query` は足さない）。`attempt` は試行の導き方の枠の値、`stage` は `argv.stage`（claim）か `pending.step`（どちらも文字列でなければ持ち主の名前）、`round` は `L.cycle`。
+
+| 枠 | 足す条件 | kind | subject | state | refs |
+|---|---|---|---|---|---|
+| `claim` | `take` の返り値の `tasks`（配列）か単数の `task`（object）の、`id` が空でない文字列の各要素 | `start` | `<worker>:<task.id>` | `claimed` | `[task.result_path]`（文字列のときだけ） |
+| `submit` | 結果のファイルが読め、`accept` の返り値の `ok` が true | `settle` | `<worker>:<task>` | `accepted` | `[結果のファイルの path]` |
+| `submit` | 結果のファイルが読め、`ok` が true でない | `reject` | `<worker>:<task>` | `rejected` | 同じ |
+| `ingest` | `closeCall` の後 | `settle` | `call` | `closed` | `[]` |
+
+結果のファイルが無いか JSON でない `submit` は行を足さない（担当は未確定のまま残る）。`start` の前の再開は `record` と同じ。`ingest` は、run が終わっていなければ、その呼び出しの未確定の担当のうち、開始の行の後に同じ `attempt` と `subject` の `reject` の行が無く、開始の行の `refs` の最初の結果のファイルが通常のファイルで mtime が開始の行の `at` 以後のものを `{ kind: settle, state: recovered, refs: [その path] }` で確定し、ほかは未確定のまま残す。`stop` の追記の失敗は `save` の前に投げ、台帳はその操作の前のまま残る。`try` の失敗は捨て、`save` と返り値を変えない。
+
+### 終わりの口
+
+`finish({ stop, reasons = [], cause = null, refs = [], round = null }) → { ok, recorded, seq, duplicate, ended }`。`stop` は終える `complete`・`cancelled`・`failed` か、止める `needs_input`・`blocked`・`limit`。`h = sha16(JSON.stringify([stop, reasons, cause]))`。
+
+| 束縛 | 終える | 止める |
+|---|---|---|
+| `own`・`self` | `{ kind: end, state: stop, refs }` | `{ kind: wait・block・limit, stage: 手がかりの段か持ち主, round, subject: <stop>:<h>, state: stop, refs }` |
+| `child` | 親の記録に `{ kind: child, attempt: <親の attempt_id か ->/<owner>, subject: <owner>:<stop>:<h>, state: stop, refs }`（親を止めず終えない） | 同じ |
+
+- 停止の行を書くのはこの口だけ。同じ `stop` の書き直しは同じ遷移なので足されない。記録の無い束縛では `recorded: false` を返す。
+- REGISTRY の `status` が true の種類の `writeContract` は、保存の後に `data.stopped` があれば `finish({ stop, reasons, cause, refs: [status:<file>], round: 整数なら data.cycle })` を呼ぶ。status を書かない CLI は完了の口で `finish` を直に呼ぶ。保存の後の追記が失敗しても status は保存されたままで、同じ status の書き直しで書き直せる。
+- `load`・`loadOrNull` が `busy` でない `LedgerError` を投げたら、`finish({ stop: blocked, reasons: [message], cause: ledger_load })` を `try` で試み、元の例外を投げる。持ち主を問わず、run を終えない（`own` は投げる例外の cause を `ledger_load` にする）。直した後の手の開始で再開の行が書かれ、同じ run で続く。
+
+束縛の口を単体スキルの入口、終わりの口（と status の書き込み）を完了の口とする。各 CLI の `next` の停止の分岐はスキルごとに散らばるので、そこに手を入れず、全てのスキルが通る 2 つの口で単独の run の始まりと終わりを記録する。
+
 ## 人が読む CLI
 
 `scripts/ledger-cli.mjs`。何も書かない。`status`・`log` の引数は `<command> --state <stateDir>` だけで、ほかの引数・未知のコマンド・`--state` の欠けは拒む。出力は標準出力の 1 つの JSON（2 字下げ）。
@@ -643,7 +874,7 @@ INV-2・INV-3(b) は、api.mjs から名前つきで束縛した識別子（`as`
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数（モジュールの export のうち `typeof` が `function` のもの。`constants` などの値は外す）の、呼び出しの callee 以外の参照（`const w = writeFileSync`・引数に渡す） | 違反。理由「別名・引数を通すと、path の引数の規則が呼び出しを見つけられない」、直し方「node:fs の関数は import した名前のまま、その場で呼ぶ」 |
 | 名前つきで束縛した `node:fs`・`node:fs/promises` の関数の path の引数（`rename`・`copyFile`・`cp`・`symlink`・`link` は 2 つ目も） | 出どころが stateDir の値か、手がかりの操作の返す path なら違反。直し方「Ledger の操作か readContract を使う」 |
 
-**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（上の「read: 他のスキルの出力を読む」の表の全て）の第 1 引数に渡った式を stateDir とし、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。
+**stateDir の出どころ。** 旗の名前で決めない。`SURFACE.bind` の関数（`openLedger`・`openWorkspace`・`readLatestOwn`）の第 2 引数（`readLatestOwn` の `parentDir` を含む）と、`SURFACE.read` の関数（上の「read: 他のスキルの出力を読む」の表の全て）の第 1 引数に渡った式を stateDir とし（第 1 引数が stateDir でない `readRun` の記録の場所と、`listRuns`・`runsParent`・`runRepoOf` の repo のディレクトリも区別せずに含む）、(1) その式が識別子ならその束縛、(2) その式の出どころの CLI の印（下の追跡の `--<欄>`。旗の名前は問わない）を持つ全ての値、を stateDir の値とする。`node:path` の関数の返り値は引数の stateDir の値を受け継ぐ（`path.join(dir, 'x')`）。`+` の連結と式を含む template literal も、両辺・式の印を受け継ぐ（`dir + '/x'`）。今の検査器（`tests/helpers/loom-inv.mjs`）が `SURFACE.read` の全ての関数の第 1 引数を同じに扱うため。記録の場所は ledger の口だけで読むので守る範囲は変わらないが、repo のディレクトリを同じ値のまま `node:fs` に渡すと違反として拾われる。repo を stateDir と分けて扱うには、文書でなく検査器を変える。
 
 ### INV-3 呼ぶ側の名前
 
