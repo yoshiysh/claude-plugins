@@ -209,7 +209,6 @@ export function totalAgents(snap) {
     snap.implementStatus,
     snap.verifyStatus,
     snap.probeStatus,
-    snap.retroStatus,
     snap.issueStatus,
   ]
   // audit は台帳が 1 つで、status-<phase>.json の agents_total は累積なので最大値だけを数える。
@@ -225,7 +224,6 @@ const CHILD_LIST = [
   ['implement', (s) => s.implementStatus, 'out/implement/status.json'],
   ['verify', (s) => s.verifyStatus, 'out/verify/status.json'],
   ['probe', (s) => s.probeStatus, 'out/probe/status.json'],
-  ['retro', (s) => s.retroStatus, 'out/retro/status.json'],
   ['issue', (s) => s.issueStatus, 'out/issue/status.json'],
 ]
 
@@ -321,6 +319,24 @@ export function auditHasProblems(auditStatus, verifyStatus = null) {
   if (arr(auditStatus.unseen).length > 0) return true
   if (arr(auditStatus.undecided).length > 0) return true
   return false
+}
+
+function auditProblemReason(phase, auditStatus, verifyStatus = null) {
+  const c = classifyFindings(auditStatus, verifyStatus)
+  const parts = []
+  if (c.required.length > 0) parts.push(`必須の欠陥 ${c.required.length} 件`)
+  if (arr(auditStatus.unseen).length > 0) parts.push(`未見 ${arr(auditStatus.unseen).length} 件`)
+  if (arr(auditStatus.undecided).length > 0) parts.push(`未決 ${arr(auditStatus.undecided).length} 件`)
+  return `audit(${phase}) で問題が見つかった（${parts.join('・')}）。out/audit/status-${phase}.json を確認して修正するか、必要なら retro を明示的に実行して振り返る`
+}
+
+function reviewNotes(auditStatus, verifyStatus = null) {
+  const c = classifyFindings(auditStatus, verifyStatus)
+  const out = []
+  for (const f of c.required) out.push(`必須の指摘 [${f.id}]${f.layer ? `（${f.layer}）` : ''}: ${f.claim}`)
+  for (const u of arr(auditStatus.unseen)) out.push(`未見 [${u.id || u}]: ${u.reason || u.claim || String(u)}`)
+  for (const u of arr(auditStatus.undecided)) out.push(`未決 [${u.id || u}]: ${u.reason || u.claim || String(u)}`)
+  return out
 }
 
 // ---------------- テストの検出力（#326。references/design.md「テストの検出力」） ----------------
@@ -560,7 +576,7 @@ export function decide(L, snap0) {
 
   const goalVer = snap.goal.version
 
-  // 6. mode === 'review': goal → audit(review) → verify(repro) → retro → complete
+  // 6. mode === 'review': goal → audit(review) → verify(repro) → complete（retro は自動起動しない）
   if (L.mode === 'review') {
     const reviewAudit = snap.audits && snap.audits.review
     const rKey = auditKey(L.cycle, 'review', goalVer)
@@ -571,14 +587,11 @@ export function decide(L, snap0) {
     if (L.executable && c.needsRepro.length > 0 && L.repro_done.review !== rKey) {
       return { action: 'call', skill: 'verify', mode: 'repro', phase: 'review', initialized: !!snap.verifyStatus, repro_key: rKey }
     }
-    if (!snap.retroRoutes || !snap.retroStatus || !snap.retroStatus.stopped || snap.retroStatus.stopped.stop !== 'complete') {
-      return { action: 'call', skill: 'retro', gate: 'review', initialized: !!snap.retroStatus }
-    }
     const finalClass = classifyFindings(reviewAudit, snap.verifyStatus)
-    return stop('complete', ['対象を検査し、振り返りで戻す先の層を決めた（確かめるだけで直さない）'], {
-      routes: arr(snap.retroRoutes.routes),
-      human: arr(snap.retroRoutes.human),
-      notes: arr(snap.retroRoutes.notes),
+    return stop('complete', ['対象を検査した（確かめるだけで直さない。振り返りが必要な場合は retro を明示的に実行する）'], {
+      routes: [],
+      human: [],
+      notes: reviewNotes(reviewAudit, snap.verifyStatus),
       unverified: finalClass.unverified.map((f) => ({ id: f.id, phase: 'review', claim: f.claim, evidence_level: f.evidence_level })),
     })
   }
@@ -641,15 +654,8 @@ export function decide(L, snap0) {
   }
 
   const designVer = snap.design.version
-  const retroReady = () => {
-    if (!snap.retroRoutes || !snap.retroStatus || !snap.retroStatus.stopped || snap.retroStatus.stopped.stop !== 'complete') return false
-    const rSig = routesSig(snap.retroRoutes)
-    const sSig = contractSig(snap.retroStatus)
-    // routes.json か retroStatus のどちらかが前回消化時から更新されていれば取り込む（空振りループ防止）。
-    return rSig !== L.applied_routes_sig || sSig !== (L.stale_sigs && L.stale_sigs.retro_status)
-  }
 
-  // 9. audit (phase: 'design') + retro
+  // 9. audit (phase: 'design')（問題があれば retro を自動起動せず停止する）
   if (runsAuditPhase(L, 'design')) {
     const dAudit = snap.audits && snap.audits.design
     const dKey = auditKey(L.cycle, 'design', designVer)
@@ -659,13 +665,7 @@ export function decide(L, snap0) {
       return { action: 'call', skill: 'audit', phase: 'design', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: dKey }
     }
     if (auditHasProblems(dAudit, null)) {
-      const gateKey = `audit:design:${dKey}`
-      if (L.retro_done['audit:design'] !== gateKey) {
-        if (!retroReady()) {
-          return { action: 'call', skill: 'retro', gate: 'audit:design', initialized: !!snap.retroStatus }
-        }
-        return { action: 'apply_routes', gate: 'audit:design', key: gateKey, routesDoc: snap.retroRoutes }
-      }
+      return stop('blocked', [auditProblemReason('design', dAudit, null)], { cause: 'audit_design_failed' })
     }
   }
 
@@ -696,10 +696,8 @@ export function decide(L, snap0) {
     if (v.mode === 'before' && v.before === null) {
       return stop('blocked', ['verify の台帳にテストの argv が無い。新しい stateDir でやり直す'], { cause: 'verify_without_test' })
     }
-    const gateKey = beforeGateKey(snap)
-    if (stayedBefore(snap).length && beforeEventIds(snap).length && L.retro_done['verify:before'] !== gateKey) {
-      if (!retroReady()) return { action: 'call', skill: 'retro', gate: 'verify:before', initialized: !!snap.retroStatus }
-      return { action: 'apply_routes', gate: 'verify:before', key: gateKey, routesDoc: snap.retroRoutes }
+    if (!pinGaps(snap).length && !reproGaps(snap).length && stayedBefore(snap).length && beforeEventIds(snap).length) {
+      return stop('blocked', [`実装の前に通るテストがある（${stayedBefore(snap).join('・')}）。テストを書き直すか、必要なら retro を明示的に実行して振り返る`], { cause: 'verify_before_failed' })
     }
   }
 
@@ -722,22 +720,13 @@ export function decide(L, snap0) {
 
   const implKey = sha16(JSON.stringify({ designVer, units: arr(snap.implementStatus.units).map((u) => [u.id, u.impl_for, u.impl_hash]) }))
 
-  // 12. verify (mode: 'full') + retro（失敗時）
+  // 12. verify (mode: 'full')（失敗時は retro を自動起動せず停止する）
   const vSig = contractSig(snap.verifyStatus)
   const vFullDone = snap.verifyStatus && snap.verifyStatus.stopped && snap.verifyStatus.stopped.stop === 'complete'
     && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null) || (snap.verifyStatus.after && snap.verifyStatus.after.key !== null))
     && vSig !== (L.stale_sigs && L.stale_sigs.verify)
   if (!vFullDone) {
     return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
-  }
-  if (verifyHasFailure(snap.verifyStatus, snap.testStatus, snap.design)) {
-    const gateKey = `verify:${L.cycle}:${implKey}`
-    if (L.retro_done.verify !== gateKey) {
-      if (!retroReady()) {
-        return { action: 'call', skill: 'retro', gate: 'verify', initialized: !!snap.retroStatus }
-      }
-      return { action: 'apply_routes', gate: 'verify', key: gateKey, routesDoc: snap.retroRoutes }
-    }
   }
 
   // 12.5 T が全て固定のファイルの単位で変異が生き残った（#327）: 差し戻さず利用者に問う。
@@ -748,7 +737,6 @@ export function decide(L, snap0) {
   if (numIds.length) {
     const na = numericAfterState(snap.goal, snap.verifyStatus)
     if (na.missing.length) return stop('blocked', [`数値の基準（${na.missing.join('・')}）の実装の後の測定が verify に無い。新しい stateDir でやり直す`], { cause: 'numeric_missing' })
-    // 関門の retro を経ても（rework が無い・周の上限を受け流した）失敗のままの基準は complete にしない。
     if (na.failed.length) return stop('blocked', [`数値の基準（${na.failed.map((x) => x.id).join('・')}）が閾値を満たさない・悪化のまま。新しい stateDir でやり直す`], { cause: 'numeric_failed' })
     const aitems = numericHumanItems(snap, implKey, 'after').filter((h) => !answered(L, h.id))
     if (aitems.length) return { action: 'numeric_halt', items: aitems }
@@ -760,7 +748,12 @@ export function decide(L, snap0) {
     return stop('blocked', [...rgreen.map((g) => `再現のテストに実装の後の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'repro_not_green' })
   }
 
-  // 13. audit (phase: 'impl') + verify (mode: 'repro') + retro
+  // 12.7 その他の verify(full) 失敗（check・e2e・after テスト・変異生き残り）。
+  if (verifyHasFailure(snap.verifyStatus, snap.testStatus, snap.design)) {
+    return stop('blocked', ['verify(full) が失敗した。out/verify/status.json を確認して修正するか、必要なら retro を明示的に実行して振り返る'], { cause: 'verify_failed' })
+  }
+
+  // 13. audit (phase: 'impl') + verify (mode: 'repro')（問題があれば retro を自動起動せず停止する）
   let implUnverified = []
   if (runsAuditPhase(L, 'impl')) {
     const iAudit = snap.audits && snap.audits.impl
@@ -777,13 +770,7 @@ export function decide(L, snap0) {
     const finalIc = classifyFindings(iAudit, snap.verifyStatus)
     implUnverified = finalIc.unverified.map((f) => ({ id: f.id, phase: 'impl', claim: f.claim, evidence_level: f.evidence_level }))
     if (auditHasProblems(iAudit, snap.verifyStatus)) {
-      const gateKey = `audit:impl:${iKey}`
-      if (L.retro_done['audit:impl'] !== gateKey) {
-        if (!retroReady()) {
-          return { action: 'call', skill: 'retro', gate: 'audit:impl', initialized: !!snap.retroStatus }
-        }
-        return { action: 'apply_routes', gate: 'audit:impl', key: gateKey, routesDoc: snap.retroRoutes }
-      }
+      return stop('blocked', [auditProblemReason('impl', iAudit, snap.verifyStatus)], { cause: 'audit_impl_failed', unverified: implUnverified })
     }
   }
 

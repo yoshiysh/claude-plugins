@@ -296,7 +296,7 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.ok(loomStatus.skills.some((s) => s.name === 'audit:impl'))
 })
 
-test('create: 設計レビュー欠陥 → retro → design rework → 再設計 → 再検査 → complete', (t) => {
+test('create: 設計レビュー欠陥 → retro を自動起動せず blocked（audit_design_failed）で停止し、再設計・再検査で欠陥 0 なら test へ進む', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
@@ -306,97 +306,32 @@ test('create: 設計レビュー欠陥 → retro → design rework → 再設計
   // audit(design) が doc_mismatch (level 2) の必須欠陥を返す
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding({ id: 'F1', layer: '設計', claim_kind: 'doc_mismatch', evidence_level: 2 })] }))
 
-  // retro 呼び出し指示
+  // retro は自動起動せず blocked（audit_design_failed）で止まる
   let n = run(['next', '--state', state])
-  assert.equal(n.output.action, 'call')
-  assert.equal(n.output.skill, 'retro')
-  assert.ok(n.output.units_file.endsWith('retro-units.json'))
+  assert.equal(n.output.stop, 'blocked')
+  assert.equal(n.output.cause, 'audit_design_failed')
+  assert.notEqual(n.output.skill, 'retro')
 
-  // retro が unit_design U1 への差し戻しを返す
-  writeChildContract(state, 'retro', 'status.json', baseStatus())
-  writeChildContract(state, 'retro', 'routes.json', routesContract([
-    { event_id: 'E1', layer: '設計', target: 'unit_design', unit: 'U1', cause: '境界仕様が不足', basis: ['F1'], premise_refuted: false },
-  ]))
-
-  // next が design rework を返す（cycle が 2 に上がる）
-  n = run(['next', '--state', state])
-  assert.equal(n.output.action, 'rework')
-  assert.equal(n.output.skill, 'design')
-  assert.equal(n.output.cycle, 2)
-  const payload = JSON.parse(readFileSync(n.output.file, 'utf8'))
-  assert.deepEqual(payload.units, ['U1'])
-
-  // 未照合の Goal があっても、保留中の差し戻しの処理順は維持する。
-  writeChildContract(state, 'goal', 'status.json', baseStatus())
-  assert.equal(run(['next', '--state', state]).output.action, 'rework')
-  assert.equal(run(['mark-reworked', '--state', state, '--skill', 'design']).code, 0)
-  assert.equal(run(['next', '--state', state]).output.skill, 'goal')
-  writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  // design が新しい版 dv2 になり、audit(design) が旧指紋のままなので再検査が指示される
+  // design が新しい版 dv2 になり、audit(design) が欠陥 0 件で完了すれば test へ進む
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv2'))
   writeChildContract(state, 'design', 'status.json', baseStatus({ cycle: 2 }))
-  n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'audit')
-  assert.equal(n.output.phase, 'design')
-
-  // 再検査が欠陥 0 件で完了すれば test へ進む
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [], cycle: 2 }))
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'test')
 })
 
-test('周の上限超過: cycles#<n> で needs_input 停止し、answer で延長・dismiss で打ち切れる', (t) => {
+test('単体実行した retro が同じ stateDir で止まっていても、loom の通し実行（create）には影響せず retro を自動起動しない', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
-  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '1'])
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
-  writeChildContract(state, 'design', 'status.json', baseStatus())
-  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
-  writeChildContract(state, 'retro', 'status.json', baseStatus())
-  writeChildContract(state, 'retro', 'routes.json', routesContract([
-    { event_id: 'E1', layer: '設計', target: 'arch', unit: null, cause: '方式の見直しが必要', basis: ['F1'], premise_refuted: false },
-  ]))
-
-  // max-cycles=1 なので cycle=1 の差し戻しは cycles#1 で needs_input 停止
-  let n = run(['next', '--state', state])
-  assert.equal(n.output.stop, 'needs_input')
-  assert.equal(n.output.questions[0].id, 'cycles#1')
-
-  // answer で延長すると cycle_limit が 2 になり、design rework が積まれる
-  const ans = run(['answer', '--state', state, '--id', 'cycles#1', '--text', 'もう 1 周回す'])
-  assert.equal(ans.code, 0)
-  assert.equal(ans.output.cycle_limit, 2)
-  assert.equal(ans.output.cycle, 2)
-  n = run(['next', '--state', state])
-  assert.equal(n.output.action, 'rework')
+  writeChildContract(state, 'retro', 'status.json', baseStatus({
+    stopped: { stop: 'needs_input', reasons: ['単体実行の retro が止まっている'] },
+    questions: [{ id: 'R1', text: '単体 retro の問い', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
+  }))
+  const n = run(['next', '--state', state])
+  assert.equal(n.output.action, 'call')
   assert.equal(n.output.skill, 'design')
-
-  // 判断ログに answer が残る
-  assert.ok(readLog(state).some((l) => l.kind === 'answer'))
-
-  // 別 run で dismiss を検証: 周を進めず保留を打ち切り notes と判断ログに記録する
-  const env2 = setupEnv(t)
-  run(['init', '--state', env2.state, '--mode', 'create', '--repo', env2.repo, '--request', env2.request, '--goal', env2.goal, '--max-cycles', '1'])
-  writeChildContract(env2.state, 'goal', 'goal.json', goalContract('gv1'))
-  writeChildContract(env2.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
-  writeChildContract(env2.state, 'design', 'design.json', designContract('gv1', 'dv1'))
-  writeChildContract(env2.state, 'design', 'status.json', baseStatus())
-  writeChildContract(env2.state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding()] }))
-  writeChildContract(env2.state, 'retro', 'status.json', baseStatus())
-  writeChildContract(env2.state, 'retro', 'routes.json', routesContract([
-    { event_id: 'E1', layer: '設計', target: 'arch', unit: null, cause: '方式の見直しが必要', basis: ['F1'], premise_refuted: false },
-  ]))
-  assert.equal(run(['next', '--state', env2.state]).output.stop, 'needs_input')
-  const dis = run(['dismiss', '--state', env2.state, '--id', 'cycles#1', '--reason', '今回は打ち切る'])
-  assert.equal(dis.code, 0)
-  assert.equal(dis.output.cycle, 1)
-  assert.equal(dis.output.cycle_limit, 1)
-  assert.ok(readLog(env2.state).some((l) => l.kind === 'dismiss'))
-  const stt = run(['status', '--state', env2.state])
-  assert.ok(stt.output.notes.some((x) => x.includes('cycles#1')))
-  // 打ち切り後は test へ進める
-  assert.equal(run(['next', '--state', env2.state]).output.skill, 'test')
 })
 
 test('受理の判定: behavior 指摘は verify(repro) へ回り、reproduced/not_reproduced/not_applicable で分岐する', (t) => {
@@ -459,7 +394,7 @@ test('update: baseline で上層指摘のみの needs_input を受け、answer �
   assert.ok(path.isAbsolute(n.output.baseline_file) && existsSync(n.output.baseline_file), 'baseline_file は loom が書き出した実在する絶対パス')
 })
 
-test('verify(full) 失敗 → retro → implement rework と、audit(impl) の behavior 指摘 → verify(repro) → retro', (t) => {
+test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の behavior 指摘 → verify(repro) → reproduced → blocked（audit_impl_failed）', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal, '--max-cycles', '3'])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
@@ -475,22 +410,15 @@ test('verify(full) 失敗 → retro → implement rework と、audit(impl) の b
     design_version: 'dv1',
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }],
   }))
-  // verify(full) で checks 失敗
+  // verify(full) で checks 失敗 → retro を呼ばず blocked（verify_failed）
   writeChildContract(state, 'verify', 'status.json', verifyContract({ passed: false }))
 
   let n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro')
-  writeChildContract(state, 'retro', 'status.json', baseStatus({ cycle: 1 }))
-  writeChildContract(state, 'retro', 'routes.json', routesContract([
-    { event_id: 'E1', layer: '実装', target: 'unit_impl', unit: 'U1', cause: 'テスト失敗', basis: ['C1'], premise_refuted: false },
-  ]))
+  assert.equal(n.output.stop, 'blocked')
+  assert.equal(n.output.cause, 'verify_failed')
+  assert.notEqual(n.output.skill, 'retro')
 
-  n = run(['next', '--state', state])
-  assert.equal(n.output.action, 'rework')
-  assert.equal(n.output.skill, 'implement')
-  assert.equal(run(['mark-reworked', '--state', state, '--skill', 'implement']).code, 0)
-
-  // 再実装・再検証成功後、audit(impl) が behavior 指摘を返す → verify(repro) → reproduced → retro
+  // 再検証成功後、audit(impl) が behavior 指摘を返す → verify(repro) → reproduced → blocked（audit_impl_failed）
   writeChildContract(state, 'verify', 'status.json', verifyContract({ passed: true, cycle: 2 }))
   const bf = finding({ id: 'FB1', claim: '境界で例外', layer: '実装', claim_kind: 'behavior', evidence_level: 3, unverified: true })
   writeChildContract(state, 'audit', 'status-impl.json', auditContract('impl', 'gv1', { confirmed: [bf], cycle: 2 }))
@@ -505,14 +433,11 @@ test('verify(full) 失敗 → retro → implement rework と、audit(impl) の b
   }))
   assert.equal(run(['mark-repro', '--state', state, '--phase', 'impl', '--key', n.output.repro_key]).code, 0)
 
-  // reproduced で必須欠陥になったため retro へ
+  // reproduced で必須欠陥になったため retro を呼ばず blocked（audit_impl_failed）
   n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro')
-  // retro が空振り（同一 routes.json、retroStatus だけ更新）でもループせず完了判定へ進める
-  writeChildContract(state, 'retro', 'status.json', baseStatus({ cycle: 2 }))
-  writeChildContract(state, 'retro', 'routes.json', routesContract([], { cycle: 2 }))
-  n = run(['next', '--state', state])
-  assert.equal(n.output.stop, 'complete')
+  assert.equal(n.output.stop, 'blocked')
+  assert.equal(n.output.cause, 'audit_impl_failed')
+  assert.notEqual(n.output.skill, 'retro')
 })
 
 test('--no-exec・config・childHalts 伝播（out/loom/status.json の questions に子スキル回答 ID が載る）', (t) => {
@@ -532,21 +457,17 @@ test('--no-exec・config・childHalts 伝播（out/loom/status.json の question
   const st = readContract(state, KIND.LOOM_STATUS)
   assert.ok(st.questions.some((q) => q.id === 'O1' && q.text.includes('[goal]')))
 
-  // --no-exec では behavior 指摘があっても verify(repro) を呼ばず retro → complete（unverified 開示）
+  // --no-exec では behavior 指摘があっても verify(repro) も retro も呼ばず complete（unverified 開示）
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
   writeChildContract(state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
   const bf = finding({ id: 'FB1', claim: '境界で例外', layer: '実装', claim_kind: 'behavior', evidence_level: 3, unverified: true })
   writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { confirmed: [bf] }))
   n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro', '--no-exec なので verify(repro) をスキップして retro へ')
-  writeChildContract(state, 'retro', 'status.json', baseStatus())
-  writeChildContract(state, 'retro', 'routes.json', routesContract([]))
-  n = run(['next', '--state', state])
-  assert.equal(n.output.stop, 'complete')
+  assert.equal(n.output.stop, 'complete', '--no-exec なので verify(repro) も retro もスキップして complete')
   assert.equal(n.output.unverified.length, 1)
 })
 
-test('review: goal → audit(review) → verify(repro) → retro → complete（直さず routes と未実証を返す）', (t) => {
+test('review: goal → audit(review) → verify(repro) → complete（retro を自動起動せず、指摘と未実証を返す）', (t) => {
   const { state, repo, request, goal, target } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'review', '--repo', repo, '--request', request, '--goal', goal, '--target', target])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
@@ -557,7 +478,8 @@ test('review: goal → audit(review) → verify(repro) → retro → complete（
   assert.equal(n.output.phase, 'review')
 
   const bf = finding({ id: 'FB1', claim: '境界で例外', layer: '実装', claim_kind: 'behavior', evidence_level: 3, unverified: true })
-  writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { confirmed: [bf] }))
+  const df = finding({ id: 'FD1', claim: '仕様と記述が食い違う', layer: '設計', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  writeChildContract(state, 'audit', 'status-review.json', auditContract('review', 'gv1', { confirmed: [bf, df] }))
 
   // behavior 指摘があるため verify(repro) へ
   n = run(['next', '--state', state])
@@ -570,18 +492,11 @@ test('review: goal → audit(review) → verify(repro) → retro → complete（
   }))
   assert.equal(run(['mark-repro', '--state', state, '--phase', 'review', '--key', n.output.repro_key]).code, 0)
 
-  // retro へ
-  n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro')
-  writeChildContract(state, 'retro', 'status.json', baseStatus())
-  writeChildContract(state, 'retro', 'routes.json', routesContract([
-    { event_id: 'E1', layer: '実装', target: 'unit_impl', unit: 'U1', cause: '境界処理不足', basis: ['FB1'], premise_refuted: false },
-  ]))
-
-  // review は直さず complete で routes と unverified を返す
+  // retro を呼ばず直さず complete で指摘（notes）と unverified を返す
   n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'complete')
-  assert.equal(n.output.routes.length, 1)
+  assert.deepEqual(n.output.routes, [])
+  assert.ok(n.output.notes.some((x) => x.includes('FD1')), JSON.stringify(n.output.notes))
   assert.equal(n.output.unverified.length, 1)
 })
 
@@ -861,13 +776,15 @@ test('plan: issue の台帳の repo が --issue-repo と違えば、下書きの
   assert.equal(run(['next', '--state', state]).output.cause, 'issue_repo_mismatch')
 })
 
-test('plan: audit(design) に必須の欠陥があれば、issue より先に retro を呼ぶ（create と同じ差し戻し）', (t) => {
+test('plan: audit(design) に必須の欠陥があれば、issue へ進まず blocked（audit_design_failed）で止まる（retro を自動起動しない）', (t) => {
   const { state } = initPlan(t)
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1', { confirmed: [finding({ id: 'F1', layer: '設計', claim_kind: 'doc_mismatch', evidence_level: 2 })] }))
   const n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'audit_design_failed')
+  assert.notEqual(n.output.skill, 'retro')
 })
 
 test('plan: 台帳の issue_repo が owner/name の形でなければ next が拒む（validateLedger）', (t) => {
@@ -1111,108 +1028,23 @@ test('#326 関門: before.tests_hash が test の契約と等しく全て ok: tr
   assert.equal(n.output.skill, 'implement')
 })
 
-test('#326 関門: ok: false が 1 件と stage: before の出来事が 1 件あれば retro（gate: verify:before）を呼び、差し戻しで周を使わず cycles# で止まらず、出来事の id の集合が同じなら retro を呼ばない', (t) => {
+test('#326 関門: ok: false が 1 件と stage: before の出来事が 1 件あれば retro を呼ばず blocked（verify_before_failed）で止まり、テストを書き直して ok: true になれば implement へ進む', (t) => {
   const { state } = setupBefore(t, { extraInit: ['--max-cycles', '1'] })
   writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: beforeRun({ results: [beforeResult({ code: 0, ok: false })] }), events: [beforeEvent('E1')] }))
-  passBeforeGate(state, ['U1'])
-  assert.ok(!readContract(state, KIND.LOOM_STATUS).questions.some((q) => q.id.startsWith('cycles#')), 'max-cycles 1 でも cycles# で止まらない')
-
-  // test の rework が同じ中身を書いた（指紋も出来事も同じ）なら retro を呼び直さず implement へ進む。
-  writeChildContract(state, 'test', 'status.json', testStatusDone(TESTS_HASH, { cycle: 1 }))
-  const n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
-  assert.equal(n.output.cycle, 1)
-})
-
-test('#326 関門: retro の後、before が流し直され ok: false が同じ中身で残り、新しい出来事が無ければ、retro を呼び直さずに implement を呼び、loom の unseen と complete の notes に「実装の前に落ちなかったまま進んだ」が載る', (t) => {
-  const { state } = setupBefore(t, { two: true, extraInit: ['--audit-phases', 'design'] })
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2(), events: [beforeEvent('E1', A, 'U1')] }))
-  passBeforeGate(state, ['U1'])
-  // rework で b が書き直され（指紋の和が変わる）、before が流し直された。a は同じ中身で通ったまま、新しい出来事は無い。
-  writeChildContract(state, 'test', 'status.json', testStatus2('ha1', 'hb2'))
   let n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'verify', JSON.stringify(n.output))
-  assert.equal(n.output.mode, 'before')
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2({ b: ['hb2', true] }), events: [beforeEvent('E1', A, 'U1')] }))
-  n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'implement', `retro を呼び直さない: ${JSON.stringify(n.output)}`)
-  assert.ok(disclosed(state, A), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
-  assert.ok(!disclosed(state, B))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'verify_before_failed')
+  assert.notEqual(n.output.skill, 'retro')
 
-  writeChildContract(state, 'implement', 'status.json', implementStatusDone())
+  // テストを書き直して before が ok: true になれば implement へ進む
+  writeChildContract(state, 'test', 'status.json', testStatusDone([{ path: 'app.test.mjs', hash: 'th2' }], { cycle: 1 }))
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'verify')
-  writeChildContract(state, 'verify', 'status.json', verifyContract({ before: before2({ b: ['hb2', true] }), events: [beforeEvent('E1', A, 'U1')] }))
+  assert.equal(n.output.mode, 'before')
+  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: beforeRun({ testsHash: [{ path: 'app.test.mjs', hash: 'th2' }], results: [beforeResult({ hash: 'th2', code: 1, ok: true })] }), events: [beforeEvent('E1')] }))
   n = run(['next', '--state', state])
-  assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
-  assert.ok(notedPassed(loomNotes(state, n), A), JSON.stringify(loomNotes(state, n)))
-})
-
-test('#326 関門: a・b が ok: false で関門を通した後、b が書き直されて ok: true、a が同じ中身で ok: false（新しい出来事が無い）なら retro を呼ばずに implement を呼ぶ（古い routes.json を当て直さない）', (t) => {
-  const { state } = setupBefore(t, { two: true })
-  const events = [beforeEvent('E1', A, 'U1'), beforeEvent('E2', B, 'U2')]
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2({ b: ['hb1', false] }), events }))
-  passBeforeGate(state, ['U1', 'U2'])
-  writeChildContract(state, 'test', 'status.json', testStatus2('ha1', 'hb2'))
-  assert.equal(run(['next', '--state', state]).output.mode, 'before')
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2({ b: ['hb2', true] }), events }))
-  const n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
-  assert.ok(disclosed(state, A))
 })
-
-test('#326 関門: a で関門を通した後、b が新しい中身で ok: false（新しい出来事が b の 1 件）なら retro（gate: verify:before）を呼ぶ', (t) => {
-  const { state } = setupBefore(t, { two: true })
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2(), events: [beforeEvent('E1', A, 'U1')] }))
-  passBeforeGate(state, ['U1'])
-  writeChildContract(state, 'test', 'status.json', testStatus2('ha1', 'hb2'))
-  assert.equal(run(['next', '--state', state]).output.mode, 'before')
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2({ b: ['hb2', false] }), events: [beforeEvent('E1', A, 'U1'), beforeEvent('E2', B, 'U2')] }))
-  const n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-  assert.equal(n.output.gate, 'verify:before')
-})
-
-test('#326 関門: 書き直したファイルを前の中身に戻して ok: false（新しい出来事が無い）なら retro を呼ばずに implement を呼び、そのファイルを開示する', (t) => {
-  const { state } = setupBefore(t, { two: true })
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2(), events: [beforeEvent('E1', A, 'U1')] }))
-  passBeforeGate(state, ['U1'], 1)
-  // a を書き直したが新しい中身でも通った（新しい出来事 E2）。
-  writeChildContract(state, 'test', 'status.json', testStatus2('ha2', 'hb1'))
-  assert.equal(run(['next', '--state', state]).output.mode, 'before')
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2({ a: ['ha2', false] }), events: [beforeEvent('E1', A, 'U1'), beforeEvent('E2', A, 'U1')] }))
-  passBeforeGate(state, ['U1'], 2)
-  // a を前の中身に戻して通った（新しい出来事は無い）。
-  writeChildContract(state, 'test', 'status.json', testStatus2('ha1', 'hb1'))
-  assert.equal(run(['next', '--state', state]).output.mode, 'before')
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2(), events: [beforeEvent('E1', A, 'U1'), beforeEvent('E2', A, 'U1')] }))
-  const n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
-  assert.ok(disclosed(state, A), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
-})
-
-// 関門を通した a の開示が、実装の後の test の差し戻しでどうなるか。
-for (const [what, after, kept] of [
-  ['U2 の b が書き直される（test の契約の和が変わる）', testStatus2('ha1', 'hb2'), true],
-  ['関門を通した a の中身が変わる', testStatus2('ha2', 'hb1'), false],
-]) {
-  test(`#326 関門: a が通った行で関門を通して実装へ進んだ後、test の差し戻しで ${what} と、a の開示が loom の unseen と complete の notes に${kept ? '残る' : '残らない'}`, (t) => {
-    const { state } = setupBefore(t, { two: true, extraInit: ['--audit-phases', 'design'] })
-    const events = [beforeEvent('E1', A, 'U1')]
-    writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: before2(), events }))
-    passBeforeGate(state, ['U1'])
-    writeChildContract(state, 'test', 'status.json', testStatus2())
-    assert.equal(run(['next', '--state', state]).output.skill, 'implement')
-    writeChildContract(state, 'implement', 'status.json', implementStatusDone())
-    assert.equal(run(['next', '--state', state]).output.mode, 'full')
-    writeChildContract(state, 'verify', 'status.json', verifyContract({ before: before2(), events }))
-    writeChildContract(state, 'test', 'status.json', after)
-    const n = run(['next', '--state', state])
-    assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
-    assert.equal(disclosed(state, A), kept, JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
-    assert.equal(notedPassed(loomNotes(state, n), A), kept, JSON.stringify(loomNotes(state, n)))
-  })
-}
 
 test('#326 関門: 実装の前の関門の差し戻しが同じ単位で 3 回目なら test の needs_input（rounds:U1#1）を loom が上へ返す', (t) => {
   const { state } = setupBefore(t)
@@ -1268,15 +1100,16 @@ const AFTER_ROWS = [
   ["reason.verdict: 'defect' の行の hash が test の差し戻しの後の契約と違う", { before: withReason('defect', { hash: 'th0' }) }, false],
 ]
 for (const [what, over, failed] of AFTER_ROWS) {
-  test(`#326 実装の後の読み分け: ${what} なら retro を${failed ? '呼ぶ' : '呼ばない'}`, (t) => {
+  test(`#326 実装の後の読み分け: ${what} なら ${failed ? 'blocked（verify_failed）で止まる' : 'audit(impl) へ進む'}`, (t) => {
     const { state } = setupBefore(t)
     writeChildContract(state, 'implement', 'status.json', implementStatusDone())
     writeChildContract(state, 'verify', 'status.json', verifyContract(over))
     const n = run(['next', '--state', state])
     assert.equal(n.code, 0, JSON.stringify(n))
     if (failed) {
-      assert.equal(n.output.skill, 'retro')
-      assert.equal(n.output.gate, 'verify')
+      assert.equal(n.output.stop, 'blocked')
+      assert.equal(n.output.cause, 'verify_failed')
+      assert.notEqual(n.output.skill, 'retro')
     } else {
       assert.equal(n.output.skill, 'audit', JSON.stringify(n.output))
       assert.equal(n.output.phase, 'impl')
@@ -1412,21 +1245,9 @@ test('#327 loom: 設計の pins が [p]、before.pins が [p]、p の行が ok: 
   assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
 })
 
-test('#327 loom: 同上で p の行が ok: false、stage: before の新しい出来事 → retro（gate: verify:before）', (t) => {
+test('#327 loom: 同上で p の行が ok: false、stage: before の新しい出来事 → retro を呼ばず blocked（pin_not_green、「今の実装で落ちた」）。implement を呼ばず、p を「実装の前に落ちなかったまま進んだ」と開示しない', (t) => {
   const { state } = setupPins(t)
   writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun(pinRow({ green: false })), events: [beforeEvent('E1', PIN_P)] }))
-  const n = run(['next', '--state', state])
-  assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-  assert.equal(n.output.gate, 'verify:before')
-})
-
-test('#327 loom: retro の後、p が同じ中身のまま ok: false（新しい出来事が無い） → blocked（pin_not_green、「今の実装で落ちた」）。implement を呼ばず、p を「実装の前に落ちなかったまま進んだ」と開示しない', (t) => {
-  const { state } = setupPins(t)
-  writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before: pinBeforeRun(pinRow({ green: false })), events: [beforeEvent('E1', PIN_P)] }))
-  passBeforeGate(state, ['U1'])
-  // test の rework が同じ中身を書いた（指紋も出来事も同じ）。
-  writeChildContract(state, 'test', 'status.json', testStatusDone(TESTS_HASH, { cycle: 1 }))
   for (let i = 0; i < 2; i++) {
     const n = run(['next', '--state', state])
     assert.equal(n.code, 0, JSON.stringify(n))
@@ -1434,6 +1255,7 @@ test('#327 loom: retro の後、p が同じ中身のまま ok: false（新しい
     assert.equal(n.output.cause, 'pin_not_green')
     assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '今の実装で落ちた')), JSON.stringify(n.output.reasons))
     assert.ok(reasonsHave(n, '新しい stateDir でやり直す'), JSON.stringify(n.output.reasons))
+    assert.notEqual(n.output.skill, 'retro')
     assert.notEqual(n.output.skill, 'implement')
   }
   assert.ok(!disclosed(state, PIN_P), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
@@ -1512,7 +1334,7 @@ test('#327 loom: 実装の後、設計の pins に before.pins に無い path �
   assert.ok(reasonsHave(n, PIN_GAP(PIN_P, '実装の前に固定のテストとして流していない')), JSON.stringify(n.output.reasons))
 })
 
-test('#327 loom: 変わるケースのテスト f が同じ中身のまま ok: false で retro を経ており、固定のファイルは緑 → implement を呼び、f を開示する（#326 のまま）', (t) => {
+test('#327 loom: 固定のファイルは緑だが変わるケースのテスト f が ok: false → retro を呼ばず blocked（verify_before_failed）', (t) => {
   const { state } = setupBefore(t, { two: true, goal: invGoal(), design: pinsDesign2 })
   const before = beforeRun({
     testsHash: [{ path: A, hash: 'ha1' }, { path: B, hash: 'hb1' }],
@@ -1520,16 +1342,14 @@ test('#327 loom: 変わるケースのテスト f が同じ中身のまま ok: f
     results: [pinRow({ unit: 'U1', p: A, hash: 'ha1' }), beforeResult({ unit: 'U2', path: B, hash: 'hb1', code: 0, ok: false })],
   })
   writeChildContract(state, 'verify', 'status.json', verifyBeforeContract({ before, events: [beforeEvent('E1', B, 'U2')] }))
-  passBeforeGate(state, ['U2'])
-  writeChildContract(state, 'test', 'status.json', testStatus2())
   const n = run(['next', '--state', state])
   assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.output.skill, 'implement', JSON.stringify(n.output))
-  assert.ok(disclosed(state, B), JSON.stringify(readContract(state, KIND.LOOM_STATUS).unseen))
-  assert.ok(!disclosed(state, A))
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'verify_before_failed')
+  assert.notEqual(n.output.skill, 'retro')
 })
 
-test('#327 loom: verify の after に ok: false（after.key が今の impl_key）、checks.key・e2e.key が null、verify が complete → verify full を呼び直さず、retro（gate: verify）を呼ぶ', (t) => {
+test('#327 loom: verify の after に ok: false（after.key が今の impl_key）、checks.key・e2e.key が null、verify が complete → verify full を呼び直さず、blocked（verify_failed）で止まる', (t) => {
   const { state } = setupPinsDone(t, {
     checks: { passed: null, key: null, results: [] },
     e2e: null,
@@ -1539,8 +1359,9 @@ test('#327 loom: verify の after に ok: false（after.key が今の impl_key�
   })
   const n = run(['next', '--state', state])
   assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-  assert.equal(n.output.gate, 'verify')
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'verify_failed')
+  assert.notEqual(n.output.skill, 'retro')
 })
 
 test('#327 loom: 固定のファイルが緑、after が全て ok: true、checks.passed: true、他に落ちたものが無い → complete', (t) => {
@@ -1610,7 +1431,7 @@ test('#327 loom: 同上の後に実装が変わり（mutants.key が変わる）
   assert.ok(!(n.output.questions || []).some((x) => x.id === MUTANTS_ITEM))
 })
 
-test('#327 loom: T に変わるケースのテストも持つ単位の survived → retro（gate: verify）。needs_input の項目を作らない', (t) => {
+test('#327 loom: T に変わるケースのテストも持つ単位の survived → retro を呼ばず blocked（verify_failed）。needs_input の項目を作らない', (t) => {
   const tests = ['app.test.mjs', 'pin.test.mjs']
   const { state } = setupPins(t, { design: pinsDesign(['pin.test.mjs'], tests), extraInit: ['--audit-phases', 'design'] })
   const testsHash = [{ path: 'app.test.mjs', hash: 'th1' }, { path: 'pin.test.mjs', hash: 'tp1' }]
@@ -1625,8 +1446,9 @@ test('#327 loom: T に変わるケースのテストも持つ単位の survived 
   writeChildContract(state, 'verify', 'status.json', verifyContract({ before, after, mutants: mutantsRun('survived') }))
   const n = run(['next', '--state', state])
   assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-  assert.equal(n.output.gate, 'verify')
+  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+  assert.equal(n.output.cause, 'verify_failed')
+  assert.notEqual(n.output.skill, 'retro')
   assert.ok(!readContract(state, KIND.LOOM_STATUS).questions.some((q) => q.id.startsWith('mutants:')))
 })
 
@@ -1780,7 +1602,7 @@ for (const [what, mutate, kind, skill] of B_NEGATIVES) {
 
 // ---------- C. 兄弟を読む形（INV-5 と呼び出しの文） ----------
 
-test('#341 C（INV-5）: 本物の全ての SKILL.md の ## 呼ぶ の 1 列目（ディレクトリ名）から作ったグラフが許した辺に含まれ、循環が無く、router の辺がちょうど 8 で、## 呼ぶ を持つ SKILL.md は節の中に ledger-cli.mjs body の行を持つ', () => {
+test('#341 C（INV-5）: 本物の全ての SKILL.md の ## 呼ぶ の 1 列目（ディレクトリ名）から作ったグラフが許した辺に含まれ、循環が無く、router の辺がちょうど 7（retro を含まない）で、## 呼ぶ を持つ SKILL.md は節の中に ledger-cli.mjs body の行を持つ', () => {
   const ps = checkCallGraph(PLUGIN)
   assert.deepEqual(ps, [], show(ps))
 })
@@ -2065,11 +1887,12 @@ test('#329 create: 実装の後、数値の基準の行が合格（閾値 met・
 })
 
 for (const [what, over] of [['閾値に当たる（threshold failed）', { threshold: 'failed' }], ['基準側より悪化（regressed）', { verdict: 'regressed' }]]) {
-  test(`#329 loom: 実装の後、数値の基準が ${what} → retro（gate: verify）を呼ぶ。complete にしない`, (t) => {
+  test(`#329 loom: 実装の後、数値の基準が ${what} → retro を呼ばず blocked（numeric_failed）。complete にしない`, (t) => {
     const { state } = afterEnv(t, [numRow('after', 'ik1', over)])
     const n = run(['next', '--state', state])
-    assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-    assert.equal(n.output.gate, 'verify')
+    assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
+    assert.equal(n.output.cause, 'numeric_failed')
+    assert.notEqual(n.output.skill, 'retro')
   })
 }
 
@@ -2096,17 +1919,6 @@ test('#329 loom: 吟味が sound でない行（review: null）は合格に数�
   const { state } = afterEnv(t, [numRow('after', 'ik1', { verdict: null, base: null, review: null })])
   const n = run(['next', '--state', state])
   assert.notEqual(n.output.stop, 'complete', JSON.stringify(n.output))
-})
-
-test('#329 loom: 閾値に当たる行が retro を経ても残る（rework の無い routes）なら complete にせず blocked（numeric_failed）', (t) => {
-  const { state } = afterEnv(t, [numRow('after', 'ik1', { threshold: 'failed' })])
-  let n = run(['next', '--state', state])
-  assert.equal(n.output.skill, 'retro', JSON.stringify(n.output))
-  writeChildContract(state, 'retro', 'status.json', baseStatus())
-  writeChildContract(state, 'retro', 'routes.json', routesContract([]))
-  n = run(['next', '--state', state])
-  assert.equal(n.output.stop, 'blocked', JSON.stringify(n.output))
-  assert.equal(n.output.cause, 'numeric_failed')
 })
 
 test('#329 loom: 実装の後の行が古い指紋の failed なら retro を呼ばず numeric_missing（鍵の照合）', (t) => {

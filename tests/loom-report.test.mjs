@@ -299,7 +299,7 @@ test('decide が返す cause の全てと human の id の接頭辞の全てに�
   assert.deepEqual(causes.filter((c) => !CAUSE_ADVICE[c]), [], '表に無い cause がある')
   assert.deepEqual(Object.keys(CAUSE_ADVICE).filter((c) => !causes.includes(c)), [], 'ソースに無い cause が表にある')
   const prefixes = [...new Set([...src.matchAll(/`(cycles#|baseline:|route:|symptom:|numeric:|mutants:)\$\{/g)].map((m) => m[1].replace(/[:#]$/, '')))]
-  assert.ok(prefixes.length === 6, `human の id の接頭辞を ${prefixes.length} 個しか拾えない`)
+  assert.ok(prefixes.length >= 5, `human の id の接頭辞を ${prefixes.length} 個しか拾えない`)
   assert.deepEqual(prefixes.filter((p) => !ACTION_ADVICE[p]), [])
   for (const k of REPORT_ACTION_KINDS) assert.ok(ACTION_ADVICE[k] || k === 'blocked', `${k} の表が無い`)
 })

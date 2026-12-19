@@ -276,19 +276,6 @@ function callHints(H, L, d, snap, stateDir) {
       repo: L.issue_repo,
     }
   }
-  if (d.skill === 'retro') {
-    let unitsFile = null
-    if (snap.design) {
-      const rel = 'retro-units.json'
-      H.writeOwn(rel, JSON.stringify(snap.design.units, null, 1))
-      unitsFile = H.ownPath(rel)
-    }
-    return {
-      command: d.initialized ? 'next' : 'init',
-      gate: d.gate,
-      ...(unitsFile ? { units_file: unitsFile } : {}),
-    }
-  }
   return {}
 }
 
@@ -370,29 +357,6 @@ function cmdNext(o) {
       // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
       if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt' || d.action === 'numeric_halt') {
         for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-        continue
-      }
-      if (d.action === 'apply_routes') {
-        const plan = planFromRoutes(d.routesDoc)
-        L.retro_done[d.gate] = d.key
-        L.applied_routes_sig = routesSig(d.routesDoc)
-        L.stale_sigs = { ...(L.stale_sigs || {}), retro_status: contractSig(snap.retroStatus) }
-        for (const n of plan.notes) if (!L.notes.includes(n)) L.notes.push(n)
-        for (const h of plan.human) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-        // 実装の前の関門の差し戻しは周を使わない（差し戻されたスキルの max_unit_rounds で止まる）。
-        if (plan.hasRework && d.gate === 'verify:before') enqueueRework(H, L, plan, snap, { nextCycle: false })
-        else if (plan.hasRework) {
-          if (L.cycle >= cycleLimit(L)) {
-            const id = `cycles#${L.cycle}`
-            const summary = reworkSummary(plan)
-            L.pending_redo = { id, plan, summary }
-            if (!L.human.some((x) => x.id === id)) {
-              L.human.push({ id, reason: `周の上限（${cycleLimit(L)}）に達した。続けるなら answer、打ち切るなら dismiss`, text: summary })
-            }
-          } else {
-            enqueueRework(H, L, plan, snap)
-          }
-        }
         continue
       }
       if (d.action === 'stop') {

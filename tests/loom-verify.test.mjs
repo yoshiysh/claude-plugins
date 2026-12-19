@@ -166,7 +166,7 @@ async function untilVerifyBefore(s, testText) {
   return n
 }
 
-test('#326 通し 1: 実装の前に通るテストは implement へ進まず、retro が unit_test へ戻し、周を増やさずに書き直したテストで implement へ進む', async (t) => {
+test('#326 通し 1: 実装の前に通るテストは implement へ進まず、retro を呼ばず blocked（verify_before_failed）で止まり、テストを書き直すと implement へ進む', async (t) => {
   const s = setupPowerRun(t)
   let n = await untilVerifyBefore(s, TESTS.vacuous)
   await callVerify(s, n)
@@ -177,20 +177,14 @@ test('#326 通し 1: 実装の前に通るテストは implement へ進まず、
   assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.unit === 'U1' && e.ref === 'src/app.test.mjs'))
 
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', '実装の前に通ったテストのまま implement を呼ばない')
-  assert.equal(n.gate, 'verify:before')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+  assert.equal(n.stop, 'blocked', '実装の前に通ったテストのまま implement を呼ばない')
+  assert.equal(n.cause, 'verify_before_failed')
+  assert.notEqual(n.skill, 'retro')
 
-  n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework')
-  assert.equal(n.skill, 'test')
-  assert.equal(n.cycle, 1, '実装の前の関門の差し戻しは周を使わない')
-  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
-  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
-
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'test')
+  // 利用者が明示的にテストを書き直せば before を再実行して implement へ進める
+  const rwFile = path.join(s.d, 'rework-test.json')
+  writeFileSync(rwFile, JSON.stringify({ units: ['U1'], causes: { U1: ['実装の前に通るテストを書き直す'] } }))
+  assert.equal(testCli('rework', '--state', s.state, '--file', rwFile).code, 0)
   assert.equal((await driveTest(s.state, s.repo, writerOf(TESTS.add), { out: s.d })).stop.stop, 'complete')
 
   n = loom('next', '--state', s.state)
@@ -207,7 +201,7 @@ test('#326 通し 1: 実装の前に通るテストは implement へ進まず、
   assert.equal(n.cycle, 1)
 })
 
-test('#326 通し 2: 実装の後、変異で落ちないテストは survived と test_failed を残し、loom が retro（gate: verify）を呼んで unit_test へ戻す', async (t) => {
+test('#326 通し 2: 実装の後、変異で落ちないテストは survived と test_failed を残し、loom は retro を呼ばず blocked（verify_failed）で止まる', async (t) => {
   const s = setupPowerRun(t)
   let n = await untilVerifyBefore(s, WEAK_TEST)
   await callVerify(s, n)
@@ -242,24 +236,20 @@ test('#326 通し 2: 実装の後、変異で落ちないテストは survived �
   assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.unit === 'U1'))
 
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'verify_failed')
+  assert.notEqual(n.skill, 'retro')
 })
 
-// ---------------- 実装の前の関門の出来事と本物の retro（loom の references/design.md「本物の retro を通す行」） ----------------
+// ---------------- 明示的に呼んだ本物の retro（loom からは自動起動しない） ----------------
 
 const A_TEST = 'src/a.test.mjs'
 const B_TEST = 'src/b.test.mjs'
 const TWO_UNITS = [{ id: 'U1', paths: ['src/a.mjs'], tests: [A_TEST] }, { id: 'U2', paths: ['src/b.mjs'], tests: [B_TEST] }]
-// b の実装（src/b.mjs の add）を確かめるテスト。
-const B_ADD_TEST = "const m = await import('./b.mjs').catch(() => null)\nif (!m || m.add(1, 2) !== 3) throw new Error('add(1, 2) が 3 を返さない')\n"
-const roundsOf = (s, id) => readContract(s.state, KIND.TEST_STATUS).units.find((u) => u.id === id).rounds
 const unitTestRoutes = (routes, unit) => routes.routes.filter((r) => r.target === 'unit_test' && r.unit === unit)
 
-// a・b をどちらも何も確かめないテストで書いて実装の前の関門に掛け、retro が U1・U2 を unit_test へ戻し、test の rework を始めるところまで。
-async function gateBothVacuous(s) {
+test('#326 本物の retro（明示実行）: loom は blocked で止まり retro を自動起動しないが、明示的に retro を実行すれば出来事を取り込んで routes.json を返せる', async (t) => {
+  const s = setupPowerRun(t, { units: TWO_UNITS })
   let n = loom('next', '--state', s.state)
   assert.equal(n.skill, 'test', JSON.stringify(n))
   assert.equal(testCli('init', '--state', s.state, '--repo', s.repo).code, 0)
@@ -269,79 +259,17 @@ async function gateBothVacuous(s) {
   await callVerify(s, n)
   const vst = readContract(s.state, KIND.VERIFY_STATUS)
   assert.deepEqual(vst.events.filter((e) => e.stage === 'before').map((e) => e.ref).sort(), [A_TEST, B_TEST])
+
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify:before')
-  const routes = callRetro(s, n)
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'verify_before_failed')
+  assert.notEqual(n.skill, 'retro')
+
+  // 利用者が明示的に retro を実行した場合は U1・U2 の出来事を取り込める
+  const unitsFile = path.join(s.d, 'retro-units.json')
+  writeFileSync(unitsFile, JSON.stringify(s.units))
+  const routes = callRetro(s, { command: 'init', units_file: unitsFile })
   for (const u of ['U1', 'U2']) assert.ok(unitTestRoutes(routes, u).length > 0, JSON.stringify(routes))
-  n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework', JSON.stringify(n))
-  assert.equal(n.skill, 'test')
-  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
-  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'test', JSON.stringify(n))
-}
-
-test('#326 本物の retro: a で関門を通した後、b が新しい中身で通って retro（gate: verify:before）を呼ぶと、retro が取り込むのは b の出来事だけで、routes.json に a の単位が無く、a の単位の test の rounds は増えない', async (t) => {
-  const s = setupPowerRun(t, { units: TWO_UNITS })
-  await gateBothVacuous(s)
-  // rework: a は同じ中身、b は新しい中身（どちらも何も確かめない）。
-  assert.equal((await driveTest(s.state, s.repo, writerOf({ [A_TEST]: TESTS.vacuous, [B_TEST]: '// 書き直した。まだ何も確かめない\n' }), { out: s.d })).stop.stop, 'complete')
-  let n = loom('next', '--state', s.state)
-  assert.equal(n.mode, 'before', JSON.stringify(n))
-  await callVerify(s, n)
-  const vst = readContract(s.state, KIND.VERIFY_STATUS)
-  assert.deepEqual(vst.events.filter((e) => e.stage === 'before').map((e) => e.ref).sort(), [A_TEST, B_TEST, B_TEST], '新しい出来事は b の 1 件だけ')
-  const u1Rounds = roundsOf(s, 'U1')
-
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify:before')
-  const routes = callRetro(s, n)
-  assert.ok(!JSON.stringify(routes.facts).includes(A_TEST), `retro は a の出来事を取り込まない: ${JSON.stringify(routes.facts)}`)
-  assert.deepEqual(routes.routes.filter((r) => r.unit === 'U1'), [], JSON.stringify(routes))
-  assert.ok(unitTestRoutes(routes, 'U2').length > 0, JSON.stringify(routes))
-
-  n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework', JSON.stringify(n))
-  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
-  assert.equal(roundsOf(s, 'U1'), u1Rounds, 'a の単位の rounds は増えない')
-})
-
-test('#326 本物の retro: a が通った行のまま関門を経て実装へ進み、実装の後の verify が落ちて retro（gate: verify）を呼ぶと、retro は a の出来事を取り込み直さず、routes.json に a の単位の unit_test が無い', async (t) => {
-  const s = setupPowerRun(t, { units: TWO_UNITS })
-  await gateBothVacuous(s)
-  // rework: a は同じ中身（何も確かめない）、b は b の実装を確かめるテスト。
-  assert.equal((await driveTest(s.state, s.repo, writerOf({ [A_TEST]: TESTS.vacuous, [B_TEST]: B_ADD_TEST }), { out: s.d })).stop.stop, 'complete')
-  let n = loom('next', '--state', s.state)
-  assert.equal(n.mode, 'before', JSON.stringify(n))
-  await callVerify(s, n)
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'implement', `a が通った行のまま関門を経る: ${JSON.stringify(n)}`)
-
-  // implement の役の代わりに実装を置く。b の add は差を返す（実装の後のテストの argv の T1 が落ちる）。
-  const files = { 'src/a.mjs': 'export const a = 1\n', 'src/b.mjs': 'export const add = (a, b) => a - b\n' }
-  for (const [rel, text] of Object.entries(files)) writeFileSync(path.join(s.repo, rel), text)
-  putContract(s.state, 'implement', 'status.json', statusOf({
-    design_version: 'design-v1',
-    units: s.units.map((u) => {
-      const abs = path.join(s.repo, u.paths[0])
-      return { id: u.id, design_hash: u.design_hash, impl_for: u.design_hash, impl_hash: [{ path: u.paths[0], hash: hashFiles([abs])[abs] }], rounds: 0 }
-    }),
-  }))
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'verify', JSON.stringify(n))
-  assert.equal(n.mode, 'full')
-  await callVerify(s, n)
-  assert.equal(readContract(s.state, KIND.VERIFY_STATUS).checks.passed, false)
-
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify')
-  const routes = callRetro(s, n)
-  assert.ok(!JSON.stringify(routes.facts).includes(A_TEST), `retro は a の出来事を取り込み直さない: ${JSON.stringify(routes.facts)}`)
-  assert.deepEqual(unitTestRoutes(routes, 'U1'), [], JSON.stringify(routes))
 })
 
 // ---------------- 振る舞いの固定（#327）の通しのテスト（test の references/design.md「振る舞いの固定（#327）」の「通しのテスト」） ----------------
@@ -435,28 +363,23 @@ test('#327 通し 1(a): 特性テストが無いと implement に進めない �
   }
 })
 
-test('#327 通し 1(c): 今の実装で落ちる固定のファイルは retro（verify:before）で unit_test へ戻り、同じ中身のままなら blocked（pin_not_green）で implement を呼ばない', async (t) => {
+test('#327 通し 1(c): 今の実装で落ちる固定のファイルは retro を呼ばず即座に blocked（pin_not_green）で implement を呼ばない', async (t) => {
   const s = pinRun(t)
-  await redPinToRework(s)
-  // test_writer が同じ中身のままにする。
-  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_RED), { out: s.d })).stop.stop, 'complete')
+  const n0 = await untilVerifyBefore(s, PIN_RED)
+  await callVerify(s, n0)
   for (let i = 0; i < 2; i++) {
     const n = loom('next', '--state', s.state)
     assert.equal(n.stop, 'blocked', JSON.stringify(n))
     assert.equal(n.cause, 'pin_not_green')
     assert.ok(reasonsHave(n, `固定のテストに今の中身の緑の記録が無い: ${PIN}（今の実装で落ちた）`), JSON.stringify(n.reasons))
+    assert.notEqual(n.skill, 'retro')
     assert.notEqual(n.skill, 'implement')
   }
 })
 
-test('#327 通し 1(d)→2: 書き直した固定のファイルが今の実装で通ると implement へ進み、振る舞いを変えた実装は after で落ちて unit_impl へ差し戻され、戻した実装で complete', async (t) => {
+test('#327 通し 1(d)→2: 固定のファイルが今の実装で通ると implement へ進み、振る舞いを変えた実装は after で落ちて retro を呼ばず blocked（verify_failed）で止まり、戻した実装で complete', async (t) => {
   const s = pinRun(t)
-  await redPinToRework(s)
-  // 1(d): test_writer が今の実装で通る中身に書き直す。
-  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_TEST), { out: s.d })).stop.stop, 'complete')
-  let n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'verify', JSON.stringify(n))
-  assert.equal(n.mode, 'before')
+  let n = await untilVerifyBefore(s, PIN_TEST)
   await callVerify(s, n)
   let vst = readContract(s.state, KIND.VERIFY_STATUS)
   assert.equal(vst.before.results[0].path, PIN)
@@ -478,24 +401,13 @@ test('#327 通し 1(d)→2: 書き直した固定のファイルが今の実装�
   assert.equal(vst.checks.key, null, 'checks は流れない')
 
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_impl' && r.unit === 'U1'), JSON.stringify(routes))
-  assert.deepEqual(routes.human, [], JSON.stringify(routes))
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'verify_failed')
+  assert.notEqual(n.skill, 'retro')
 
-  n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework', JSON.stringify(n))
-  assert.equal(n.skill, 'implement')
-  assert.notEqual(n.stop, 'complete')
-  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'implement').code, 0)
-
-  // 振る舞いを戻した（作り直しだけの）実装。
+  // 振る舞いを戻した（作り直しだけの）実装にして verify(full) を再実行すると complete。
   putImplementation(s, REFACTOR)
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'verify', JSON.stringify(n))
-  assert.equal(n.mode, 'full')
-  await callVerify(s, n, e2eWith({ reasons: [], mutants: [addMutant] }))
+  await callVerify(s, { command: 'full' }, e2eWith({ reasons: [], mutants: [addMutant] }))
   vst = readContract(s.state, KIND.VERIFY_STATUS)
   assert.equal(vst.after.key, vst.impl_key)
   assert.ok(vst.after.results.every((r) => r.ok === true), JSON.stringify(vst.after))
@@ -558,18 +470,14 @@ test('#327 通し 4: 実装の後に固定のファイルを書き換えると�
   assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.stage === 'mutants' && e.unit === 'U1'), JSON.stringify(vst.events))
 
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
-  n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework', JSON.stringify(n))
-  assert.equal(n.skill, 'test')
-  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
-  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'test', JSON.stringify(n))
-  // test_writer が固定のファイルを書き換える。
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'verify_failed')
+  assert.notEqual(n.skill, 'retro')
+
+  // 利用者が明示的に test を書き直し、その中で固定のファイルを書き換える。
+  const rwFile = path.join(s.d, 'rework-pin.json')
+  writeFileSync(rwFile, JSON.stringify({ units: ['U1'], causes: { U1: ['変異に落ちないテストを書き直す'] } }))
+  assert.equal(testCli('rework', '--state', s.state, '--file', rwFile).code, 0)
   assert.equal((await driveTest(s.state, s.repo, writerOf({ ...texts, [PIN]: `${PIN_TEST}// 書き換えた\n` }), { out: s.d })).stop.stop, 'complete')
   for (let i = 0; i < 2; i++) {
     n = loom('next', '--state', s.state)
@@ -627,7 +535,7 @@ test('#328 通し 1: 症状が起きた再現のテストは、実装の前に�
   assert.equal(n.stop, 'complete', JSON.stringify(n))
 })
 
-test('#328 通し 2: 症状を直さない実装では再現のテストが after で落ち、retro（gate: verify）へ回って complete しない', async (t) => {
+test('#328 通し 2: 症状を直さない実装では再現のテストが after で落ち、retro を呼ばず blocked（repro_not_green）で complete しない', async (t) => {
   const s = reproRun(t)
   let n = await reproToBefore(s, TWICE_TEST)
   await callVerify(s, n)
@@ -639,25 +547,20 @@ test('#328 通し 2: 症状を直さない実装では再現のテストが afte
   const vst = readContract(s.state, KIND.VERIFY_STATUS)
   assert.equal(vst.after.results.find((r) => r.path === REPRO).ok, false)
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify')
+  assert.equal(n.stop, 'blocked', JSON.stringify(n))
+  assert.equal(n.cause, 'repro_not_green')
+  assert.notEqual(n.skill, 'retro')
 })
 
-test('#328 通し 3: 実装の前に通る再現のテストは retro（verify:before）で unit_test へ戻り、同じ中身のままなら blocked（repro_not_red）で implement を呼ばない', async (t) => {
+test('#328 通し 3: 実装の前に通る再現のテストは retro を呼ばず即座に blocked（repro_not_red）で implement を呼ばない', async (t) => {
   const s = reproRun(t)
   let n = await reproToBefore(s, PIN_TEST)
   await callVerify(s, n)
   assert.equal(readContract(s.state, KIND.VERIFY_STATUS).before.results.find((r) => r.path === REPRO).ok, false)
   n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify:before')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
-  reworkTest(s)
-  assert.equal((await driveTest(s.state, s.repo, writerOf(PIN_TEST), { out: s.d })).stop.stop, 'complete')
-  n = loom('next', '--state', s.state)
   assert.equal(n.stop, 'blocked', JSON.stringify(n))
   assert.equal(n.cause, 'repro_not_red')
+  assert.notEqual(n.skill, 'retro')
   assert.ok(reasonsHave(n, `再現のテストに今の中身の赤の記録が無い: ${REPRO}`), JSON.stringify(n.reasons))
 })
 

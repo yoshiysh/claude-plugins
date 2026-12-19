@@ -21,6 +21,10 @@ export const CAUSE_ADVICE = Object.freeze({
   repro_not_red: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに今の中身の赤の記録が無い' },
   numeric_failed: { recommendation: '新しい stateDir でやり直す', impact: '数値の基準が閾値を満たさないか悪化のまま' },
   repro_not_green: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに実装の後の緑の記録が無い' },
+  audit_design_failed: { recommendation: 'out/audit/status-design.json の指摘を確認して設計を修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '設計の検査で問題が見つかったため先へ進まない' },
+  verify_before_failed: { recommendation: '実装の前に通ったテストを書き直す（振り返りが必要な場合は retro を明示的に実行する）', impact: '実装の前に通るテストがあるため実装へ進まない' },
+  verify_failed: { recommendation: 'out/verify/status.json の失敗内容を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '検証が失敗したため完了しない' },
+  audit_impl_failed: { recommendation: 'out/audit/status-impl.json の指摘を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '実装の検査で問題が見つかったため完了しない' },
 })
 export const GENERIC_BLOCKED = Object.freeze({
   recommendation: '止まった子スキルの原因を直してから CLI next に戻る（直せないときは新しい stateDir でやり直す）',
