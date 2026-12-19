@@ -212,7 +212,7 @@ function cmdInit(o) {
     const added = addReproFindings(L, findings)
     if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
     if (mode === 'experiment') added.push(...addExperimentItems(L, experimentsOfDesign(stateArg)))
-    H.init(L)
+    H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
     return { ok: true, state: path.resolve(stateArg), mode, checks: checks.length, test: !!test, repro_queued: added.length }

@@ -1,7 +1,13 @@
 // ledger の公開 API（references/api.md「公開 API」）。兄弟のスキルが import してよいのはこの file だけで、名前つきの静的な import で読む。
 // export は SURFACE の 4 つの類（bind・read・kinds・pure）のどれか 1 つに入る。
+import { realpathSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { makeWorkspace } from './workspace.mjs'
-import { LedgerError, checkRel, contentHash, makeStore, readLatestOwn } from './store.mjs'
+import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
+import {
+  RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, checkRunRow, failureClass, listRuns, openRun, readParentRef, readRun, readSelfRun,
+  removeRunContract, runTransition, runsParent, unsettledOf, writeRunContract,
+} from './runlog.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
@@ -14,22 +20,354 @@ import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
 import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reorderCount, stageEntry, stageRounds } from './board.mjs'
 
+// ---------------- run の記録の境界（references/api.md「run の記録」） ----------------
+
+// 持ち主ごとの記録の規則。親の参照の 1 つの種類（KIND.RUN_PARENT）の state だけを読み、親が誰かは見分けない。
+// owners が null の行は、他の行に名前の無い全ての持ち主（単体スキル）。request は自分の run を開く遷移の求め。
+const ALL_REFS = Object.freeze(['absent', 'self', 'live', 'ended'])
+export const RECORD_RULES = Object.freeze([
+  Object.freeze({ owners: Object.freeze(['loom']), refs: ALL_REFS, mode: 'own', policy: 'stop', request: 'accept' }),
+  Object.freeze({ owners: Object.freeze(['retro']), refs: ALL_REFS, mode: 'own', policy: 'stop', request: 'init' }),
+  Object.freeze({ owners: null, refs: Object.freeze(['live']), mode: 'child', policy: 'stop', request: null }),
+  Object.freeze({ owners: null, refs: Object.freeze(['absent', 'self', 'ended']), mode: 'self', policy: 'try', request: 'init' }),
+])
+// own の持ち主と、記録の障害でも記録無しで続ける束縛は表から導く（持ち主の名前を表の外に置かない）。
+const OWN_OWNERS = Object.freeze(RECORD_RULES.filter((r) => r.mode === 'own').flatMap((r) => r.owners))
+const SELF_RULE = RECORD_RULES.find((r) => r.policy === 'try')
+const GUARD_CAUSES = Object.freeze(['run_record_failed', 'run_ref_broken', 'run_ref_missing', 'ledger_load'])
+const ruleOf = (owner, refState) => RECORD_RULES.find((r) => (r.owners ? r.owners.includes(owner) : !OWN_OWNERS.includes(owner)) && r.refs.includes(refState))
+const STOP_ROWS = Object.freeze({ needs_input: 'wait', blocked: 'block', limit: 'limit' })
+const RECORD_KINDS = Object.freeze([...RUN_ROW_CLASSES.hand, ...RUN_ROW_CLASSES.event])
+const RECORD_FIELDS = Object.freeze(['kind', 'stage', 'round', 'subject', 'state', 'versions', 'refs'])
+const rowInvalid = (message) => causeError('run_row_invalid', message)
+const isDir = (p) => { try { return statSync(p).isDirectory() } catch { return false } }
+// 記録のための repo の照合（loom・retro の --repo、issue・probe の --run-repo）。無ければ null、実在するディレクトリなら realpath。
+export function runRepoOf(raw, { flag = '--repo' } = {}) {
+  if (raw === undefined || raw === null) return null
+  const p = typeof raw === 'string' && raw ? path.resolve(raw) : null
+  if (!p || !isDir(p)) throw new LedgerError(`${flag} が実在するディレクトリでない: ${raw}`)
+  return realpathSync(p)
+}
+const textList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+
+function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
+  const owner = S.owner
+  const own = OWN_OWNERS.includes(owner)
+  const needOwn = (what) => { if (!own) throw new LedgerError(`${what} は自分の run を持つ持ち主の口: ${owner}`) }
+  // own の記録の失敗は 1 つの形（run_record_failed の LedgerError）にする。行の不正と参照の崩れは cause のまま。
+  const ownFail = (e) => (causeOf(e) ? e : causeError('run_record_failed', `run の記録を書けない（${e.message}）`))
+  const state = S.state
+  const appendOpts = (policy) => (lockWaitMs === undefined ? { policy, now } : { policy, now, lockWaitMs })
+  // 束縛は呼ぶたびに同じ順で読み直す（親の今の試行が変わるため）: 自分の束縛の run_id → 親の参照 → 要るときだけ自分の run の行。
+  // 先が記録でない参照（run_ref_broken）は束縛を問わず投げる。単体スキルの自分の run の記録の障害（run_record_failed）だけは、
+  // 記録無しの単独の束縛（target null）として呼び手を続けさせる。
+  const unrecorded = (e) => !own && causeOf(e) === 'run_record_failed'
+  const binding = () => {
+    let me
+    try { me = readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`) } catch (e) { throw causeError('run_ref_broken', `自分の run の束縛を読めない（${e.message}）`) }
+    let ref
+    try { ref = readParentRef(state, { self: me ? me.run_id : null }) } catch (e) {
+      if (unrecorded(e) && e.extra.self === true) return { rule: SELF_RULE, mode: 'self', policy: 'try', mine: null, ref: { state: 'self' }, target: null, unrecorded: true }
+      throw e
+    }
+    const rule = ruleOf(owner, ref.state)
+    let mine = null
+    if (rule.mode !== 'child') {
+      try { mine = readSelfRun(state, owner) } catch (e) {
+        if (unrecorded(e)) return { rule, mode: 'self', policy: 'try', mine: null, ref, target: null, unrecorded: true }
+        throw e
+      }
+    }
+    const target = rule.mode === 'child' ? ref.run_dir : mine && mine.run ? mine.run_dir : null
+    return { rule, mode: rule.mode, policy: rule.policy, mine, ref, target }
+  }
+  const childPrefix = (b) => `${b.ref.attempt_id === null ? '-' : b.ref.attempt_id}/`
+  const attemptOf = (b, base) => (b.mode === 'child' ? `${childPrefix(b)}${base}` : base)
+  const parentOf = (b) => (b.mode === 'child' ? { run: b.ref.run_id, attempt: b.ref.attempt_id } : null)
+  const put = (b, row, policy = b.policy) => appendRun(b.target, b.mode === 'child' ? { ...row, parent: parentOf(b) } : row, appendOpts(policy))
+
+  // 行を足す。手の開始の前にだけ、停止した自分の run に再開の行を足す。try の失敗は { ok: false }。
+  const putHand = (b, row, policy = b.policy) => {
+    if (b.mode !== 'child' && row.kind === 'start' && b.mine.run.stopped) {
+      const r = put(b, { kind: 'resume', state: 'resumed' }, policy)
+      if (!r.ok) return r
+    }
+    return put(b, row, policy)
+  }
+  const snapshot = () => ({
+    self: readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`),
+    parent: readContractSafe(state, KIND.RUN_PARENT),
+  })
+  const restore = (snap) => {
+    const back = (kind, data, file) => (data ? writeRunContract(state, kind, data, { file }) : removeRunContract(state, kind, { file }))
+    back(KIND.RUN_SELF, snap.self, `self-${owner}.json`)
+    back(KIND.RUN_PARENT, snap.parent, undefined)
+  }
+  // 開いた run を自分の束縛と親の参照に書く。書けなければ初期化の失敗を end の行で残し、束縛と参照を戻す。
+  const adopt = (opened, repo, policy) => {
+    const snap = snapshot()
+    try {
+      writeRunContract(state, KIND.RUN_SELF, { schema: 1, owner, run_id: opened.run_id, run_dir: opened.dir, repo })
+      writeRunContract(state, KIND.RUN_PARENT, { schema: 1, owner, run_id: opened.run_id, attempt_id: null, run_dir: opened.dir })
+      return true
+    } catch (e) {
+      appendRun(opened.dir, { kind: 'end', state: 'failed', refs: [`error:${e.message}`] }, appendOpts('try'))
+      try { restore(snap) } catch { /* 元の例外を返す */ }
+      if (policy === 'try') return false
+      throw e
+    }
+  }
+
+  const bindRun = ({ repo = null } = {}) => {
+    if (repo !== null) runRepoOf(repo, { flag: 'repo' })
+    const b = binding()
+    const none = { mode: b.mode, run_id: null, attempt_id: null, run_dir: null, opened: false, ended: false }
+    if (b.unrecorded) return none
+    if (b.mode === 'child') {
+      put(b, { kind: 'child', attempt: `${childPrefix(b)}${owner}`, subject: `${owner}:accept`, state: 'accepted' })
+      return { mode: 'child', run_id: b.ref.run_id, attempt_id: b.ref.attempt_id, run_dir: b.ref.run_dir, opened: false, ended: false }
+    }
+    const run = b.mine && b.mine.run
+    const t = runTransition(run, b.rule.request)
+    if (t === 'append') return { ...none, run_id: b.mine.run_id, run_dir: b.mine.run_dir }
+    if (t === 'ended') return { ...none, run_id: b.mine.run_id, run_dir: b.mine.run_dir, ended: true }
+    const start = repo !== null ? path.resolve(repo) : b.mine ? b.mine.repo : null
+    const opened = openRun({ start, ref: b.ref.state === 'absent' ? null : b.ref, owner, policy: b.policy, now })
+    if (!opened || !adopt(opened, start, b.policy)) return none
+    return { mode: b.mode, run_id: opened.run_id, attempt_id: null, run_dir: opened.dir, opened: true, ended: false }
+  }
+
+  // 終わりの口: 終えるなら end、止めるなら停止の行、子なら親の記録に子の終わりか停止の行。停止の行を書くのはここだけ。
+  const finish = ({ stop, reasons = [], cause = null, refs = [], round = null } = {}, policyOver = null) => {
+    if (!RUN_END_STATES.includes(stop) && !Object.hasOwn(STOP_ROWS, stop)) throw rowInvalid(`stop は ${[...RUN_END_STATES, ...Object.keys(STOP_ROWS)].join('・')} のどれか: ${stop}`)
+    if (!textList(reasons) || !textList(refs) || !(cause === null || typeof cause === 'string') || !(round === null || (Number.isInteger(round) && round >= 1))) throw rowInvalid('finish の reasons・refs は文字列の配列、cause は文字列か null、round は 1 以上の整数か null')
+    const b = binding()
+    const policy = policyOver || b.policy
+    if (!b.target) return { ok: true, recorded: false, seq: null, duplicate: false, ended: false }
+    const h = sha16(JSON.stringify([stop, reasons, cause]))
+    let row
+    if (b.mode === 'child') row = { kind: 'child', attempt: `${childPrefix(b)}${owner}`, subject: `${owner}:${stop}:${h}`, state: stop, refs }
+    else if (RUN_END_STATES.includes(stop)) row = { kind: 'end', state: stop, refs }
+    else row = { kind: STOP_ROWS[stop], stage: S.stage === undefined ? owner : S.stage, round, subject: `${stop}:${h}`, state: stop, refs }
+    const r = put(b, row, policy)
+    return r.ok ? { ok: true, recorded: !r.ended, seq: r.seq, duplicate: r.duplicate, ended: !!r.ended } : { ok: false, recorded: false }
+  }
+
+  // 手を足す口: 試行は手の同一性（段・周・対象）から導き、呼び手から受けない。
+  const record = (row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw rowInvalid('行が object でない')
+    if (Object.hasOwn(row, 'attempt')) throw rowInvalid('試行は境界が導くので、行に attempt を渡さない')
+    const extra = Object.keys(row).filter((k) => !RECORD_FIELDS.includes(k))
+    if (extra.length) throw rowInvalid(`手を足す口が受けない欄: ${extra.join(', ')}`)
+    if (!RECORD_KINDS.includes(row.kind)) throw rowInvalid(`手を足す口の kind は ${RECORD_KINDS.join('・')} のどれか: ${row.kind}`)
+    if (typeof row.stage !== 'string' || !row.stage || typeof row.subject !== 'string' || !row.subject) throw rowInvalid('手を足す口の行に stage か subject が無い')
+    const base = `${row.stage}:${row.round === null || row.round === undefined ? '-' : row.round}:${row.subject}`
+    checkRunRow({ ...row, attempt: base })
+    const b = binding()
+    const attempt = attemptOf(b, base)
+    if (!b.target) return { ok: true, recorded: false, seq: null, duplicate: false, ended: false, attempt }
+    const r = putHand(b, { ...row, attempt })
+    return r.ok ? { ok: true, recorded: !r.ended, seq: r.seq, duplicate: r.duplicate, ended: !!r.ended, attempt } : { ok: false, recorded: false, attempt }
+  }
+
+  // 呼び出しの枠の記録（calls.mjs が S.save の前に呼ぶ）。recover は、この呼び出しの未確定の担当のうち、
+  // 結果のファイルが開始の行の後に書かれたものだけを確定する。
+  const frame = (callId, rows, { recover = false } = {}) => {
+    const b = binding()
+    if (!b.target) return
+    const attempt = attemptOf(b, callId)
+    const go = () => {
+      const all = []
+      if (recover) {
+        const run = readRun(b.target)
+        if (!run.ended) {
+          const bySeq = new Map(run.rows.map((x) => [x.seq, x]))
+          const rejected = (u) => run.rows.some((x) => x.kind === 'reject' && x.seq > u.seq && x.attempt === u.attempt && x.subject === u.subject)
+          for (const u of run.unsettled.filter((x) => x.attempt === attempt && !rejected(x))) {
+            const f = (bySeq.get(u.seq).refs || [])[0]
+            let st = null
+            try { st = f ? statSync(f) : null } catch { st = null }
+            if (st && st.isFile() && st.mtimeMs >= Date.parse(u.at)) all.push({ kind: 'settle', attempt, stage: u.stage, round: u.round, subject: u.subject, state: 'recovered', refs: [f] })
+          }
+        }
+      }
+      all.push(...rows.map((x) => ({ ...x, attempt })))
+      for (const x of all) { const r = putHand(b, x); if (!r.ok) return }
+    }
+    if (b.policy === 'try') { try { go() } catch { /* 単独の記録の失敗で呼び手を止めない */ } } else go()
+  }
+
+  const runBinding = () => {
+    const b = binding()
+    if (b.mode === 'child') {
+      const run = readRun(b.ref.run_dir)
+      return { mode: 'child', run_id: b.ref.run_id, attempt_id: b.ref.attempt_id, run_dir: b.ref.run_dir, ended: run.ended, stopped: run.stopped }
+    }
+    const run = b.mine && b.mine.run
+    return {
+      mode: b.mode, run_id: run ? b.mine.run_id : null, attempt_id: run && b.ref.state === 'self' ? b.ref.attempt_id : null, run_dir: run ? b.mine.run_dir : null,
+      ended: !!run && run.ended, stopped: !!run && run.stopped,
+    }
+  }
+  // 子を呼ぶ手ごとに、親の参照を自分の run と今の試行に書く（他の持ち主が書き換えた後も自分の run に戻す）。
+  const setAttempt = (attempt) => {
+    if (typeof attempt !== 'string' || !attempt) throw rowInvalid('setAttempt の試行が空でない文字列でない')
+    // own は親の参照に頼らず自分の束縛から書き戻す（壊れた参照も自分の run に戻す）。
+    if (own) {
+      const r = ownRun()
+      try { writeRunContract(state, KIND.RUN_PARENT, { schema: 1, owner, run_id: r.run_id, attempt_id: attempt, run_dir: r.run_dir }) } catch (e) { throw ownFail(e) }
+      return
+    }
+    const b = binding()
+    if (b.mode === 'child' || !b.mine || !b.mine.run) return
+    try { writeRunContract(state, KIND.RUN_PARENT, { schema: 1, owner, run_id: b.mine.run_id, attempt_id: attempt, run_dir: b.mine.run_dir }) } catch { /* 単独の記録の失敗で呼び手を止めない */ }
+  }
+  const unsettled = () => {
+    const b = binding()
+    if (!b.target) return []
+    const list = readRun(b.target).unsettled
+    return b.mode === 'child' ? list.filter((u) => u.attempt.startsWith(childPrefix(b))) : list
+  }
+  const runOf = (name) => { const r = readSelfRun(state, name); return r ? r.run : null }
+  // 利用者が同じ黒板で続けると明示したときだけ、終わった run の後に同じ親の下へ新しい run を開く。
+  const continueRun = () => {
+    const b = binding()
+    if (b.rule.request !== 'accept') throw new LedgerError(`続行の口を持たない持ち主: ${owner}`)
+    const run = b.mine && b.mine.run
+    const t = runTransition(run, 'continue')
+    if (t === 'missing') throw new LedgerError('続ける run が無い（init で開く）')
+    if (t === 'append') return { opened: false }
+    const opened = openRun({ ref: { state: 'ended', parent: path.dirname(b.mine.run_dir) }, owner, policy: 'stop', now })
+    adopt(opened, b.mine.repo, 'stop')
+    return { opened: true, run_id: opened.run_id }
+  }
+  // 台帳を作る init: 束縛の口 → 台帳 → after → status と初期化の手の行。途中の失敗は、この呼び出しが作ったものを消して初期化の失敗を残す。
+  const init = (L, { repo = null, after = null, status = null } = {}) => {
+    if (after !== null && typeof after !== 'function') throw new LedgerError('init の after が関数か null でない')
+    if (status !== null && (!status || typeof status !== 'object' || typeof status.file !== 'string' || typeof status.data !== 'function')) throw new LedgerError('init の status が { file, data: (L) => 中身 } か null でない')
+    const snap = snapshot()
+    const b = bindRun({ repo })
+    let made = false
+    let wrote = null
+    try {
+      const ret = S.init(L)
+      made = true
+      if (after) after(L)
+      if (status) {
+        const data = status.data(L)
+        // 前から在った status は消さない。書き始めた後の失敗（保存の後の停止の行を含む）では、書いた status を消す。
+        if (!S.outNames().includes(status.file)) wrote = status.file
+        writeStatus(status.file, data)
+        const hand = { stage: owner, round: Number.isInteger(L.cycle) && L.cycle >= 1 ? L.cycle : null, subject: 'init' }
+        for (const row of [{ kind: 'start', ...hand, state: 'started' }, { kind: 'settle', ...hand, state: 'initialized' }]) {
+          const r = record(row)
+          if (!r.ok) break
+        }
+      }
+      return ret
+    } catch (e) {
+      if (wrote) { try { S.removeOut(wrote) } catch { /* 元の例外を投げる */ } }
+      if (made) S.removeOwn('ledger.json')
+      if (b.opened) {
+        appendRun(b.run_dir, { kind: 'end', state: 'failed', refs: [`error:${e.message}`] }, appendOpts('try'))
+        try { restore(snap) } catch { /* 元の例外を投げる */ }
+      } else if (b.mode === 'child') {
+        try { finish({ stop: 'failed', reasons: [e.message] }, 'try') } catch { /* 元の例外を投げる */ }
+      }
+      // CLI の終了状態を 2 にするため、LedgerError でない失敗は同じ message の LedgerError に包む。
+      throw e instanceof LedgerError ? e : causeError('init_failed', e && e.message !== undefined ? e.message : String(e))
+    }
+  }
+  // 台帳の読み込みの失敗は持ち主を問わず復旧可能な停止（blocked）として記録を試み、元の失敗を投げる（run を終えない）。
+  const loaded = (fn) => {
+    try { return fn() } catch (e) {
+      if (e instanceof LedgerError && !(e.extra && e.extra.busy)) {
+        try { finish({ stop: failureClass({}), reasons: [e.message], cause: 'ledger_load' }, 'try') } catch { /* 元の失敗を投げる */ }
+        if (own) throw causeError('ledger_load', e.message, e.extra)
+      }
+      throw e
+    }
+  }
+  // 自分の run の束縛（親の参照に頼らない）。束縛が無ければ run_ref_missing、先が読めなければ U1 の cause のまま。
+  function ownRun() {
+    needOwn('ownRun')
+    const me = readContractSafe(state, KIND.RUN_SELF, `self-${owner}.json`)
+    if (!me || me.run_id === null) throw causeError('run_ref_missing', `自分の run の束縛が無い: ${owner}`)
+    const mine = readSelfRun(state, owner)
+    const run = mine.run
+    return { run_id: run.run_id, run_dir: mine.run_dir, ended: run.ended, stopped: run.stopped, end_state: run.end ? run.end.state : null }
+  }
+  // 記録できない間は次の手に進まず、復旧可能な停止として返す。
+  const guard = (fn) => {
+    needOwn('guard')
+    if (typeof fn !== 'function') throw new LedgerError('guard の fn が関数でない')
+    try { return fn() } catch (e) {
+      const cause = causeOf(e)
+      if (GUARD_CAUSES.includes(cause)) return { ok: true, stop: 'blocked', cause, reasons: [e.message] }
+      throw e
+    }
+  }
+  // 再開の確定: 子の終わりか停止の行、または別の own の持ち主の run の終わりか停止で、未確定の手を確定する。
+  const settleOwn = ({ peerOf } = {}) => {
+    needOwn('settleOwn')
+    if (typeof peerOf !== 'function') throw new LedgerError('settleOwn の peerOf が関数でない')
+    const r = ownRun()
+    const run = readRun(r.run_dir)
+    const bySeq = new Map(run.rows.map((x) => [x.seq, x]))
+    for (const u of run.unsettled) {
+      const peer = peerOf(u)
+      let found = null
+      if (peer !== null && peer !== undefined) {
+        const pr = runOf(peer)
+        if (pr && pr.started_at >= u.at && (pr.ended || pr.stopped)) {
+          const last = pr.rows.filter((x) => x.kind === 'end' || RUN_ROW_CLASSES.stop.includes(x.kind)).at(-1)
+          if (last) found = { state: last.state, refs: [`run:${pr.run_id}`] }
+        }
+      } else {
+        const last = run.rows.filter((x) => x.kind === 'child' && x.seq > u.seq && typeof x.attempt === 'string' && x.attempt.startsWith(`${u.attempt}/`) && !x.subject.endsWith(':accept')).at(-1)
+        if (last) found = { state: last.state, refs: [`child:${last.seq}`] }
+      }
+      if (!found) continue
+      const start = bySeq.get(u.seq)
+      try { appendRun(r.run_dir, { kind: 'settle', attempt: u.attempt, stage: u.stage, round: u.round, subject: u.subject, state: found.state, versions: start.versions, refs: found.refs }, appendOpts('stop')) } catch (e) { throw ownFail(e) }
+    }
+  }
+  return { bindRun, init, finish, record, frame, runBinding, setAttempt, unsettled, runOf, continueRun, loaded, ownRun, guard, settleOwn }
+}
+function readContractSafe(stateDir, kind, file) {
+  return file === undefined ? readContract(stateDir, kind) : readContract(stateDir, kind, { file })
+}
+
 // 持ち主（metaUrl から導く）の置き場に結んだ手がかり。持ち主の名前と置き場の path は出さない。opts.stage を渡すと、その段の置き場に結ぶ。
 export function openLedger(metaUrl, stateDir, opts = {}) {
   const S = makeStore(metaUrl, stateDir, opts)
   const now = opts.now === undefined ? Date.now : opts.now
   if (typeof now !== 'function') throw new LedgerError('opts.now が関数でない')
+  let H = null
+  const R = makeRunBoundary(S, now, opts.lockWaitMs, (file, data) => H.writeContract(file, data))
   const outFile = (file) => {
     const e = entryFor(S.owner, file)
     checkRel(file)
     placement(e, S.stage)
     return e
   }
-  return Object.freeze({
+  H = Object.freeze({
     withLock: (fn, o) => S.withLock(fn, o),
-    init: (L) => S.init(L),
-    load: (validate) => S.load(validate),
-    loadOrNull: (validate) => S.loadOrNull(validate),
+    // run の記録の口（references/api.md「run の記録」）。init は束縛の口を内で呼ぶ。
+    init: (L, o) => R.init(L, o),
+    bindRun: (o) => R.bindRun(o),
+    record: (row) => R.record(row),
+    finish: (o) => R.finish(o),
+    runBinding: () => R.runBinding(),
+    setAttempt: (attempt) => R.setAttempt(attempt),
+    unsettled: () => R.unsettled(),
+    runOf: (name) => R.runOf(name),
+    continueRun: () => R.continueRun(),
+    ownRun: () => R.ownRun(),
+    guard: (fn) => R.guard(fn),
+    settleOwn: (o) => R.settleOwn(o),
+    load: (validate) => R.loaded(() => S.load(validate)),
+    loadOrNull: (validate) => R.loaded(() => S.loadOrNull(validate)),
     save: (L, o) => S.save(L, o),
     writeSnap: (text) => S.writeSnap(text),
     ownPath: (rel) => S.ownPath(rel),
@@ -45,10 +383,10 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     resultPath: (call, worker, taskId) => S.resultPath(call, worker, taskId),
     addHint: (text) => S.addHint(text),
     hints: () => S.hints(),
-    ingest: (args, hooks) => ingest(S, args || {}, hooks),
-    claim: (argv, hooks) => claim(S, argv, hooks),
+    ingest: (args, hooks) => ingest(S, args || {}, hooks, R.frame),
+    claim: (argv, hooks) => claim(S, argv, hooks, R.frame),
     query: (argv, hooks) => query(S, argv, hooks),
-    submit: (argv, hooks) => submit(S, argv, hooks),
+    submit: (argv, hooks) => submit(S, argv, hooks, R.frame),
     // 添付（references/api.md「添付」）: 添付を先に書き、契約は添付の指紋を照らしてから書く。
     attach: (name, text) => {
       const e = attachedEntry(S.owner)
@@ -68,6 +406,10 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
         for (const f of data.files) S.checkAttached(f.name, f.hash)
       }
       S.writeOut(file, JSON.stringify(data, null, 1))
+      // status の保存の後に終わりの口を通す（停止の行を書くのは終わりの口だけ）。追記の失敗でも status は保存されたまま。
+      if (e.status && data.stopped) {
+        R.finish({ stop: data.stopped.stop, reasons: data.stopped.reasons, cause: data.stopped.cause ?? null, refs: [`status:${file}`], round: Number.isInteger(data.cycle) && data.cycle >= 1 ? data.cycle : null })
+      }
     },
     removeContract: (file) => {
       // 番号つきの種類を消すと番号の抜けを作る。
@@ -78,6 +420,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     decide: (L, entry) => decide(S, now, L, entry),
     retract: (seq, reason) => retractLog(S, now, seq, reason),
   })
+  return H
 }
 
 // 持ち主（metaUrl から導く）の置き場の workspace（references/api.md「bind」の openWorkspace）。openLedger と同じ持ち主・同じ stateDir を開く。
@@ -104,6 +447,8 @@ export function preventionProblems(prev) {
 }
 
 export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
+// run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
+export { readRun, listRuns, readParentRef, readSelfRun, runsParent, unsettledOf, runTransition, failureClass, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, stageEntry, stageRounds, openFindings, reorderCount, afterRound, findingsFile, findingKey, boardProblems }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
@@ -221,7 +566,7 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
@@ -232,5 +577,6 @@ export const SURFACE = Object.freeze({
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
+    'unsettledOf', 'runTransition', 'failureClass', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

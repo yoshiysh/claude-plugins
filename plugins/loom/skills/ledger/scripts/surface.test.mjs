@@ -18,7 +18,7 @@ function exportsOfApi() {
 // api.md の表のとおりの分類。
 const EXPECTED = {
   bind: ['openLedger', 'openWorkspace', 'readLatestOwn'],
-  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo'],
+  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf'],
   kinds: ['KIND'],
   pure: [
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
@@ -44,9 +44,11 @@ const EXPECTED = {
     // 段・層・todo・指摘の語彙と導出（ledger の references/api.md「段・層・todo・指摘（P1）」）。
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
+    // run の記録の語彙と判定（ledger の references/api.md「run の記録」）。
+    'unsettledOf', 'runTransition', 'failureClass', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ],
 }
-const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS']
+const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'RUN_PARENT', 'RUN_SELF']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'copyIn', 'removeOwn', 'appendOwn', 'ownDir', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'decide', 'retract',

@@ -1,5 +1,5 @@
 // loom router の決定的な部分: mode の並び、検査の段と枠・観点、受理の判定（根拠の段と再現結果）、
-// 差し戻しの計画（retro の routes.json → 各スキルの rework 計画）、周の上限、起動数の合計、status の構築。
+// 起動数の合計、status の構築。retro は自動起動せず、明示実行時のみ単体で動かす。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
 import { humanQuestion } from './loom-advice.mjs'
@@ -311,33 +311,40 @@ export const auditKey = (cycle, phase, basis) => `${cycle}:${phase}:${basis}`
 export const contractSig = (doc) => (doc ? sha16(JSON.stringify(doc)) : null)
 export const routesSig = contractSig
 
+function auditProblems(auditStatus, verifyStatus = null) {
+  if (!auditStatus) return { required: [], unseen: [], undecided: [] }
+  const c = classifyFindings(auditStatus, verifyStatus)
+  const undecided = arr(auditStatus.undecided)
+  const undecidedIds = new Set(undecided.map((u) => u && u.id).filter(Boolean))
+  const unseen = arr(auditStatus.unseen).filter((u) => !undecidedIds.has(u && u.what))
+  return { required: c.required, unseen, undecided }
+}
+
 // 悪かった出来事があるか（audit 後 / verify 後）。
 export function auditHasProblems(auditStatus, verifyStatus = null) {
-  if (!auditStatus) return false
-  const c = classifyFindings(auditStatus, verifyStatus)
-  if (c.required.length > 0) return true
-  if (arr(auditStatus.unseen).length > 0) return true
-  if (arr(auditStatus.undecided).length > 0) return true
-  return false
+  const p = auditProblems(auditStatus, verifyStatus)
+  return p.required.length > 0 || p.unseen.length > 0 || p.undecided.length > 0
 }
 
 function auditProblemReason(phase, auditStatus, verifyStatus = null) {
-  const c = classifyFindings(auditStatus, verifyStatus)
+  const p = auditProblems(auditStatus, verifyStatus)
   const parts = []
-  if (c.required.length > 0) parts.push(`必須の欠陥 ${c.required.length} 件`)
-  if (arr(auditStatus.unseen).length > 0) parts.push(`未見 ${arr(auditStatus.unseen).length} 件`)
-  if (arr(auditStatus.undecided).length > 0) parts.push(`未決 ${arr(auditStatus.undecided).length} 件`)
+  if (p.required.length > 0) parts.push(`必須の欠陥 ${p.required.length} 件`)
+  if (p.unseen.length > 0) parts.push(`未見 ${p.unseen.length} 件`)
+  if (p.undecided.length > 0) parts.push(`未決 ${p.undecided.length} 件`)
   return `audit(${phase}) で問題が見つかった（${parts.join('・')}）。out/audit/status-${phase}.json を確認して修正するか、必要なら retro を明示的に実行して振り返る`
 }
 
 function reviewNotes(auditStatus, verifyStatus = null) {
-  const c = classifyFindings(auditStatus, verifyStatus)
+  const p = auditProblems(auditStatus, verifyStatus)
   const out = []
-  for (const f of c.required) out.push(`必須の指摘 [${f.id}]${f.layer ? `（${f.layer}）` : ''}: ${f.claim}`)
-  for (const u of arr(auditStatus.unseen)) out.push(`未見 [${u.id || u}]: ${u.reason || u.claim || String(u)}`)
-  for (const u of arr(auditStatus.undecided)) out.push(`未決 [${u.id || u}]: ${u.reason || u.claim || String(u)}`)
+  for (const f of p.required) out.push(`必須の指摘 [${f.id}]${f.layer ? `（${f.layer}）` : ''}: ${f.claim}`)
+  for (const u of p.unseen) out.push(`未見 [${u.what}]: ${u.why}`)
+  for (const u of p.undecided) out.push(`未決 [${u.id}]: ${u.reason}`)
   return out
 }
+
+const isStaleOn = (entry, sig, basis) => !!(entry && entry.sig === sig && entry.basis !== basis)
 
 // ---------------- テストの検出力（#326。references/design.md「テストの検出力」） ----------------
 // test の契約の全ての単位の tests_hash の和（path の順）。
@@ -501,8 +508,13 @@ export function verifyHasFailure(verifyStatus, testStatus, design = null) {
 }
 
 // issue の契約が今の goal・design・phase の版に結ばれ、issue が complete で止まっている。
-// issue は plan の流れの子。plan でない run は、同じ stateDir で issue を単体（playbook）で流した結果を見ない（止まりも数も拾わない）。
-export const scopeSnap = (L, snap) => (L && L.mode === 'plan' ? snap : { ...snap, issue: null, issueStatus: null })
+// issue は plan の流れの子。plan でない run は out/issue/ を読まない。retro は単体実行専用のため、どの mode でも読まない。
+export const scopeSnap = (L, snap) => ({
+  ...snap,
+  retroStatus: null,
+  retroRoutes: null,
+  ...(L && L.mode === 'plan' ? {} : { issue: null, issueStatus: null }),
+})
 
 export function issueFresh(snap, goalVer) {
   const I = snap.issue
@@ -513,10 +525,9 @@ export function issueFresh(snap, goalVer) {
 
 // 次の 1 手か停止を決める。
 // 返り値:
-// - { action: 'stop', stop, reasons, cause?, ... }
+// - { action: 'stop', stop, reasons, cause?, stale_basis?, ... }
 // - { action: 'rework', skill, file, summary, payload }
-// - { action: 'apply_routes', gate, key, routesDoc }
-// - { action: 'call', skill, phase?, mode?, gate?, ... }
+// - { action: 'call', skill, phase?, mode?, ... }
 export function decide(L, snap0) {
   const snap = scopeSnap(L, snap0)
   const stop = (kind, reasons, extra = {}) => ({ action: 'stop', stop: kind, reasons, ...extra })
@@ -527,10 +538,10 @@ export function decide(L, snap0) {
     return stop('limit', [`起動数が上限 ${L.config.max_agents_total} に達した（${used}）`], { agents_total: used })
   }
 
-  // 2. 未回答の人間判断（cycles# 保留・目標/方針の層・human）
+  // 2. 未回答の人間判断（目標/方針の層・症状未再現・変異受け入れ・数値判断不能など）
   const humans = openHuman(L)
   if (humans.length) {
-    return stop('needs_input', ['人間が決める項目がある（目標・方針の層、周の上限、または retro の human 項目）'], { questions: humans })
+    return stop('needs_input', ['人間が決める項目がある（目標・方針の層、または受け入れ判断）'], { questions: humans })
   }
 
   // 3. 保留中の rework（司令塔が対象スキルの rework CLI を流して mark-reworked するまで進めない）
@@ -660,12 +671,17 @@ export function decide(L, snap0) {
     const dAudit = snap.audits && snap.audits.design
     const dKey = auditKey(L.cycle, 'design', designVer)
     const dSig = contractSig(dAudit)
-    const dFresh = isAuditDone(dAudit) && dAudit.goal_version === goalVer && dSig !== (L.stale_sigs && L.stale_sigs.design_audit)
+    const dFresh = isAuditDone(dAudit) && dAudit.goal_version === goalVer
+      && dSig !== (L.stale_sigs && L.stale_sigs.design_audit)
+      && !isStaleOn(L.stale_sigs && L.stale_sigs.design_audit_basis, dSig, designVer)
     if (!dFresh) {
       return { action: 'call', skill: 'audit', phase: 'design', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: dKey }
     }
     if (auditHasProblems(dAudit, null)) {
-      return stop('blocked', [auditProblemReason('design', dAudit, null)], { cause: 'audit_design_failed' })
+      return stop('blocked', [auditProblemReason('design', dAudit, null)], {
+        cause: 'audit_design_failed',
+        stale_basis: { key: 'design_audit_basis', sig: dSig, basis: designVer },
+      })
     }
   }
 
@@ -725,32 +741,32 @@ export function decide(L, snap0) {
   const vFullDone = snap.verifyStatus && snap.verifyStatus.stopped && snap.verifyStatus.stopped.stop === 'complete'
     && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null) || (snap.verifyStatus.after && snap.verifyStatus.after.key !== null))
     && vSig !== (L.stale_sigs && L.stale_sigs.verify)
+    && !isStaleOn(L.stale_sigs && L.stale_sigs.verify_basis, vSig, implKey)
   if (!vFullDone) {
     return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
   }
 
-  // 12.5 T が全て固定のファイルの単位で変異が生き残った（#327）: 差し戻さず利用者に問う。
-  const pinItems = pinMutantItems(snap).filter((h) => !answered(L, h.id))
-  if (pinItems.length) return { action: 'pin_mutants_halt', items: pinItems }
-
-  // 12.55 数値の基準の実装の後（#329）: 行が無ければ止め、判断不能は差し戻さず利用者に問う（合格に数えない）。
+  // 12.5 blocked になる検査を needs_input（人に問う halt）より先にまとめる。
+  const verifyBasis = { key: 'verify_basis', sig: vSig, basis: implKey }
   if (numIds.length) {
     const na = numericAfterState(snap.goal, snap.verifyStatus)
     if (na.missing.length) return stop('blocked', [`数値の基準（${na.missing.join('・')}）の実装の後の測定が verify に無い。新しい stateDir でやり直す`], { cause: 'numeric_missing' })
-    if (na.failed.length) return stop('blocked', [`数値の基準（${na.failed.map((x) => x.id).join('・')}）が閾値を満たさない・悪化のまま。新しい stateDir でやり直す`], { cause: 'numeric_failed' })
-    const aitems = numericHumanItems(snap, implKey, 'after').filter((h) => !answered(L, h.id))
-    if (aitems.length) return { action: 'numeric_halt', items: aitems }
+    if (na.failed.length) return stop('blocked', [`数値の基準（${na.failed.map((x) => x.id).join('・')}）が閾値を満たさない・悪化のまま。新しい stateDir でやり直す`], { cause: 'numeric_failed', stale_basis: verifyBasis })
   }
-
-  // 12.6 再現のファイルの実装の後の緑の記録（#328）。
   const rgreen = reproGreenGaps(snap)
   if (rgreen.length) {
-    return stop('blocked', [...rgreen.map((g) => `再現のテストに実装の後の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'repro_not_green' })
+    return stop('blocked', [...rgreen.map((g) => `再現のテストに実装の後の緑の記録が無い: ${g.path}（${g.why}）`), '新しい stateDir でやり直す'], { cause: 'repro_not_green', stale_basis: verifyBasis })
+  }
+  if (verifyHasFailure(snap.verifyStatus, snap.testStatus, snap.design)) {
+    return stop('blocked', ['verify(full) が失敗した。out/verify/status.json を確認して修正するか、必要なら retro を明示的に実行して振り返る'], { cause: 'verify_failed', stale_basis: verifyBasis })
   }
 
-  // 12.7 その他の verify(full) 失敗（check・e2e・after テスト・変異生き残り）。
-  if (verifyHasFailure(snap.verifyStatus, snap.testStatus, snap.design)) {
-    return stop('blocked', ['verify(full) が失敗した。out/verify/status.json を確認して修正するか、必要なら retro を明示的に実行して振り返る'], { cause: 'verify_failed' })
+  // 12.6 人に問う halt（T が全て固定のファイルの単位の変異生き残り・数値の基準の判断不能）。
+  const pinItems = pinMutantItems(snap).filter((h) => !answered(L, h.id))
+  if (pinItems.length) return { action: 'pin_mutants_halt', items: pinItems }
+  if (numIds.length) {
+    const aitems = numericHumanItems(snap, implKey, 'after').filter((h) => !answered(L, h.id))
+    if (aitems.length) return { action: 'numeric_halt', items: aitems }
   }
 
   // 13. audit (phase: 'impl') + verify (mode: 'repro')（問題があれば retro を自動起動せず停止する）
@@ -759,7 +775,9 @@ export function decide(L, snap0) {
     const iAudit = snap.audits && snap.audits.impl
     const iKey = auditKey(L.cycle, 'impl', implKey)
     const iSig = contractSig(iAudit)
-    const iFresh = isAuditDone(iAudit) && iAudit.goal_version === goalVer && iSig !== (L.stale_sigs && L.stale_sigs.impl_audit)
+    const iFresh = isAuditDone(iAudit) && iAudit.goal_version === goalVer
+      && iSig !== (L.stale_sigs && L.stale_sigs.impl_audit)
+      && !isStaleOn(L.stale_sigs && L.stale_sigs.impl_audit_basis, iSig, implKey)
     if (!iFresh) {
       return { action: 'call', skill: 'audit', phase: 'impl', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: iKey }
     }
@@ -770,7 +788,11 @@ export function decide(L, snap0) {
     const finalIc = classifyFindings(iAudit, snap.verifyStatus)
     implUnverified = finalIc.unverified.map((f) => ({ id: f.id, phase: 'impl', claim: f.claim, evidence_level: f.evidence_level }))
     if (auditHasProblems(iAudit, snap.verifyStatus)) {
-      return stop('blocked', [auditProblemReason('impl', iAudit, snap.verifyStatus)], { cause: 'audit_impl_failed', unverified: implUnverified })
+      return stop('blocked', [auditProblemReason('impl', iAudit, snap.verifyStatus)], {
+        cause: 'audit_impl_failed',
+        unverified: implUnverified,
+        stale_basis: { key: 'impl_audit_basis', sig: iSig, basis: implKey },
+      })
     }
   }
 

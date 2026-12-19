@@ -324,33 +324,6 @@ function nextPastAudit(s) {
   }
   return loom('next', '--state', s.state)
 }
-// 実装の前の関門で retro が unit_test へ戻した後、test の rework を始めるところまで。
-function reworkTest(s) {
-  let n = loom('next', '--state', s.state)
-  assert.equal(n.action, 'rework', JSON.stringify(n))
-  assert.equal(n.skill, 'test')
-  assert.equal(testCli('rework', '--state', s.state, '--file', n.file).code, 0)
-  assert.equal(loom('mark-reworked', '--state', s.state, '--skill', 'test').code, 0)
-  n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'test', JSON.stringify(n))
-}
-// 1(c)・1(d) の共通の前半: 今の実装で落ちる固定のファイルを書き、verify(before) と retro（gate: verify:before）を経て test の rework を始める。
-async function redPinToRework(s) {
-  const n0 = await untilVerifyBefore(s, PIN_RED)
-  await callVerify(s, n0)
-  const vst = readContract(s.state, KIND.VERIFY_STATUS)
-  assert.deepEqual(vst.before.pins, [PIN])
-  assert.equal(vst.before.results.length, 1)
-  assert.equal(vst.before.results[0].path, PIN)
-  assert.equal(vst.before.results[0].ok, false)
-  assert.ok(vst.events.some((e) => e.kind === 'test_failed' && e.stage === 'before' && e.unit === 'U1' && e.ref === PIN), JSON.stringify(vst.events))
-  const n = loom('next', '--state', s.state)
-  assert.equal(n.skill, 'retro', JSON.stringify(n))
-  assert.equal(n.gate, 'verify:before')
-  const routes = callRetro(s, n)
-  assert.ok(routes.routes.some((r) => r.target === 'unit_test' && r.unit === 'U1'), JSON.stringify(routes))
-  reworkTest(s)
-}
 
 test('#327 通し 1(a): 特性テストが無いと implement に進めない — --test 無しの update は goal の後に blocked（invariant_without_test）で、design・implement を呼ばない', (t) => {
   const s = pinRun(t, { mode: 'update', test: false, design: false })
@@ -405,9 +378,12 @@ test('#327 通し 1(d)→2: 固定のファイルが今の実装で通ると imp
   assert.equal(n.cause, 'verify_failed')
   assert.notEqual(n.skill, 'retro')
 
-  // 振る舞いを戻した（作り直しだけの）実装にして verify(full) を再実行すると complete。
+  // 振る舞いを戻した（作り直しだけの）実装にすると、next が verify(full) を呼び直し、再実行後に complete する。
   putImplementation(s, REFACTOR)
-  await callVerify(s, { command: 'full' }, e2eWith({ reasons: [], mutants: [addMutant] }))
+  n = loom('next', '--state', s.state)
+  assert.equal(n.skill, 'verify', JSON.stringify(n))
+  assert.equal(n.mode, 'full')
+  await callVerify(s, n, e2eWith({ reasons: [], mutants: [addMutant] }))
   vst = readContract(s.state, KIND.VERIFY_STATUS)
   assert.equal(vst.after.key, vst.impl_key)
   assert.ok(vst.after.results.every((r) => r.ok === true), JSON.stringify(vst.after))

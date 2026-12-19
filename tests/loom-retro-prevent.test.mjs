@@ -13,6 +13,10 @@ import { main as retroMain } from '../.agents/skills/retro/scripts/retro-cli.mjs
 function env(t) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-retro-prevent-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  // loom と retro の run の記録の置き場の根を、本物のホームに書かないようテストの間だけ一時ディレクトリに向ける。
+  const had = Object.hasOwn(process.env, 'LOOM_RUNS_ROOT'); const old = process.env.LOOM_RUNS_ROOT
+  process.env.LOOM_RUNS_ROOT = path.join(root, 'runs')
+  t.after(() => { if (had) process.env.LOOM_RUNS_ROOT = old; else delete process.env.LOOM_RUNS_ROOT })
   const repo = path.join(root, 'repo'); const state = path.join(root, 'state'); const docs = path.join(root, 'docs')
   for (const d of [repo, state, docs]) mkdirSync(d, { recursive: true })
   const request = path.join(docs, 'request.md'); const goal = path.join(docs, 'goal.md')
@@ -55,7 +59,7 @@ test('受け入れ(b): loom の mode の選択が判断ログの行と台帳の�
   const row = (rows.rows || rows).find((r) => r.kind === 'mode')
   assert.ok(row.pointers.includes(`id:${ev.id}`), JSON.stringify(row))
 
-  const init = out(retroMain(['init', '--state', e.state, '--units', e.units, '--events', e.events]))
+  const init = out(retroMain(['init', '--state', e.state, '--units', e.units, '--events', e.events, '--repo', e.repo]))
   assert.equal(init.decisions, 1)
   assert.equal(init.collected, 1, '判断は悪かった出来事に数えない')
 
@@ -73,7 +77,7 @@ test('受け入れ(b): loom の mode の選択が判断ログの行と台帳の�
 
 test('受け入れ(a): 再発を止める提案が routes 契約の prevent に載り、loom は当てずに報告の notes へ出す', (t) => {
   const e = env(t)
-  out(retroMain(['init', '--state', e.state, '--units', e.units, '--events', e.events]))
+  out(retroMain(['init', '--state', e.state, '--units', e.units, '--events', e.events, '--repo', e.repo]))
   const n1 = out(retroMain(['next', '--state', e.state]))
   const prevention = { level: 'type', proposal: '終了状態を列挙型にする', evidence_event: 'F1', why_not_higher: '構造では所有者を 1 つにできない', deep_dig: false, cheap_signal: null }
   putAnswer(e.state, n1.answer_file, n1.bundle_id, [judgment({ layer: '実装', prevention })])

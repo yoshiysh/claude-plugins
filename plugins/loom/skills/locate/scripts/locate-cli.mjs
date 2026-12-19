@@ -216,6 +216,7 @@ function cmdInit(o) {
     if (H.ownExists(MAP_NAME)) {
       throw new Fail('init の入力が定まらない', { problems: [`stateDir に対応表が既にある: ${H.ownPath(MAP_NAME)}（--state の run は持ち越さない。持ち越すなら --store で新しい run を作る）`] })
     }
+    H.bindRun({ repo: repoReal })
     const found = enumerateTree(repoReal)
     for (const f of found) writeSnap(H, f.hash, readFileSync(path.join(repoReal, f.path)))
     const S = {
@@ -288,6 +289,7 @@ function writeVerifyWorkDir(S, a) {
   S.H.writeLauncher(CLI_PATH, `${base}/${LAUNCHER}`)
 }
 
+const callOpened = (call) => ({ kind: 'start', stage: call.stage, subject: `call:${call.id}`, state: 'opened' })
 function cmdNext(o) {
   const dir = path.resolve(need(o, 'state'))
   const H = ledgerOf(dir)
@@ -295,7 +297,7 @@ function cmdNext(o) {
     const S = load(H, dir)
     refreshFiles(S)
     const open = S.meta.calls.find((c) => !c.closed)
-    if (open) { save(S); return { ok: true, call: open.id, stage: open.stage, args_path: open.args_path, rows: open.rows.length } }
+    if (open) { H.record(callOpened(open)); save(S); return { ok: true, call: open.id, stage: open.stage, args_path: open.args_path, rows: open.rows.length } }
     const remaining = S.meta.max_agents_total - S.meta.agents_launched
     const assignedTerms = new Set(S.meta.assignments.filter((a) => a.stage === 'propose').flatMap((a) => a.terms))
     const carriedTerms = new Set(S.map.entries.filter((e) => e.carried_from).map((e) => e.normalized_term))
@@ -310,6 +312,7 @@ function cmdNext(o) {
         const call = openCall(S, 'propose')
         for (const b of bundles.slice(0, Math.min(MAX_AGENTS_PER_CALL, remaining))) addAssignment(S, call, 'proposer', { terms: b.map((t) => t.normalized_term) })
         finishCall(S, call)
+        H.record(callOpened(call))
         save(S)
         return { ok: true, call: call.id, stage: 'propose', args_path: call.args_path, rows: call.rows.length }
       }
@@ -324,7 +327,11 @@ function cmdNext(o) {
     const verifyAssigned = new Set(S.meta.assignments.filter((a) => a.stage === 'verify').flatMap((a) => a.entry_ids))
     const pending = S.map.entries.filter((e) => e.status === 'proposed' && !verifyAssigned.has(e.id))
     if (pending.length) {
-      if (remaining <= 0) { save(S); return { ok: true, stop: true, reason: 'budget_exhausted', stage: 'verify' } }
+      if (remaining <= 0) {
+        save(S)
+        H.finish({ stop: 'limit', reasons: ['budget_exhausted'] })
+        return { ok: true, stop: true, reason: 'budget_exhausted', stage: 'verify' }
+      }
       const byAssign = new Map()
       for (const e of pending) { if (!byAssign.has(e.assignment)) byAssign.set(e.assignment, []); byAssign.get(e.assignment).push(e) }
       const call = openCall(S, 'verify')
@@ -333,10 +340,12 @@ function cmdNext(o) {
         writeVerifyWorkDir(S, a)
       }
       finishCall(S, call)
+      H.record(callOpened(call))
       save(S)
       return { ok: true, call: call.id, stage: 'verify', args_path: call.args_path, rows: call.rows.length }
     }
     save(S)
+    H.finish({ stop: 'complete', reasons: [] })
     return { ok: true, stop: true }
   }, { name: LOCK_NAME })
 }
@@ -531,6 +540,9 @@ function cmdIngest(o) {
         }
       } else finalizedTerms++
     }
+    // 壊れた symlink の結果は上で読めない結果として扱ったので、確定の行の参照にも載せない。
+    const refs = call.rows.map((w) => resultRelFor(call, w.id)).filter((rel) => { try { return H.ownExists(rel) } catch { return false } }).map((rel) => H.ownPath(rel))
+    H.record({ kind: 'settle', stage: call.stage, subject: `call:${call.id}`, state: 'closed', refs })
     save(S)
     return { ok: true, call: callId, closed: true, submitted_results: submittedResults, ...(resultProblems.length ? { result_problems: resultProblems } : {}), finalized: { terms: finalizedTerms, entries: finalizedEntries } }
   }, { name: LOCK_NAME })
@@ -606,7 +618,7 @@ export function main(argv) {
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof Fail || e instanceof LedgerError) {
-      return { code: e.extra && e.extra.busy ? 3 : 2, output: { ok: false, problems: (e.extra && e.extra.problems) || [e.message] } }
+      return { code: e.extra && e.extra.busy ? 3 : 2, output: { ok: false, problems: (e.extra && e.extra.problems) || [e.message], ...(e.extra && typeof e.extra.cause === 'string' ? { cause: e.extra.cause } : {}) } }
     }
     return { code: 1, output: { ok: false, problems: [String(e && e.stack || e)] } }
   }

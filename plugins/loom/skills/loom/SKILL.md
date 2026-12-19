@@ -1,11 +1,11 @@
 ---
 name: router
 description: >
-  loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査・振り返りと層への差し戻しまでを
-  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて戻す層を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
-  通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける。
+  loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査までを
+  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて指摘を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
+  通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける（振り返り retro は明示依頼時のみ単体で呼ぶ）。
   「この機能を設計からレビューまで通して作って」「このスキルや実装を目標に合わせて直して（文書とコードが混ざってよい）」
-  「この実装が目標を満たすか確かめて、直すならどの層からかを返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
+  「この実装が目標を満たすか確かめて、指摘を返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
   目標の固定・設計だけ・テストだけ・実装だけ・検証と再現・網羅の検査・問いの検証・振り返り・用語からのファイルの特定・
   固定した設計からの Issue の作成と同期・loom の stateDir の status の読み出し・要求文書（PRD・要件定義）と仕様書の作成とレビュー・要求や状態遷移の形式検証（SMT）の依頼で使うこと
   （Use when building, updating, or reviewing documents or code end-to-end, planning work into phased GitHub issues without implementing it, or for one step of that flow: goal, design, tests, implementation, verification, audit, probe, retro, locating files, PRD and specification writing, or SMT-based formal verification）。
@@ -14,7 +14,7 @@ description: >
 
 # loom
 
-目標の固定から設計・テスト・実装・検証・網羅検査・振り返りと層への差し戻しまでを、単一責務のスキル群で通し実行する minimal router。
+目標の固定から設計・テスト・実装・検証・網羅検査までを、単一責務のスキル群で通し実行する minimal router（振り返り `retro` は自動起動せず、明示依頼時のみ単体で呼ぶ）。
 司令塔は依頼から mode か playbook を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
 
 CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SKILL_DIR]/scripts/loom-cli.mjs` の略）。詳細は [references/design.md](references/design.md)。
@@ -85,6 +85,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
    - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
+   - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
    - 主な任意オプション: `--audit-phases baseline,design,impl`（外した段は `skipped_audits` に開示される）、`--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
 3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
    - `action: "call"`:
@@ -99,6 +100,10 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
      - issue の `approve` では `out/issue/draft.json` の題・本文・操作を利用者に見せ、利用者が承認したときだけ `answer --id approve --text <draft_hash>` を流す。司令塔が自分で承認しない。`<draft_hash>` は `out/issue/draft.json` の `hash`（issue の `approve` の問いの文にも載る）。答えて問いが残らなければ issue の止まりが外れ、`CLI next` が issue を続きから呼ぶ。
      - `loom` 自身の項目では、`baseline:*`・`route:*`（目標・方針の層）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
    - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は「報告」の形で報告して終える。
+   - `stop: "blocked"` で `cause` が `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）・`ledger_load`（台帳を読めない）のとき（`next`・`answer`・`dismiss`・`config` が返す）: 記録できない間は次の手に進まない。この返り値は `report` を持たない。
+     - `run_record_failed`・`run_ref_missing`・`run_ref_broken`: 記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。
+     - `ledger_load`（台帳が無い・JSON として読めない・形式が合わない）: 台帳を元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。同じ stateDir の同じ run で続く。書き戻せなければ `reasons` の案内に従う（台帳が無ければ init を先に流す。壊れていれば新しい stateDir で init からやり直す）。
+   - `ended: true`（終わった run の後の `next` が終わりと同じ停止を返した）: 何も記録せず、行も run も増えない。答えや入力を足してから `CLI next` を流すと loom が判断し直し、終わりと違う結果なら同じ黒板の新しい run で続く。
    - `stop: "complete"` / `"blocked"`: 「報告」の形で報告して終える。`plan` の `complete` は返された `issues`（親と phase の Issue の番号）と `issue_repo` も報告する。`halted_skill` が issue の `blocked`（`gh_failed` など）なら、利用者が原因を直した後に issue の CLI の `next` を流して止まりを解き、`CLI next` に戻って続けられる。
 
 ## 報告
@@ -107,6 +112,6 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 1. `headline` を 1 文で。
 2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
-3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`blocking: false` の項（review の complete が返す retro の `human`（`kind: "retro"`）、retro の `prevent`）は止めていない提案として別に分ける。review の `human` は loom の `CLI answer` では答えられない。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
-4. `disclosures`: review の戻す先（`routes`。review の成果そのもの）・`notes`・未検証・外した検査の段の順。
-5. 自分でできる作業（実験で決まる問い・`rework` の保留・`action` の返り値）は報告に含めず、流してから報告する。
+3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
+4. `disclosures`: `notes`（review の指摘を含む）・未検証・外した検査の段の順。
+5. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。

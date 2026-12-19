@@ -21,10 +21,30 @@ export const CAUSE_ADVICE = Object.freeze({
   repro_not_red: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに今の中身の赤の記録が無い' },
   numeric_failed: { recommendation: '新しい stateDir でやり直す', impact: '数値の基準が閾値を満たさないか悪化のまま' },
   repro_not_green: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに実装の後の緑の記録が無い' },
-  audit_design_failed: { recommendation: 'out/audit/status-design.json の指摘を確認して設計を修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '設計の検査で問題が見つかったため先へ進まない' },
-  verify_before_failed: { recommendation: '実装の前に通ったテストを書き直す（振り返りが必要な場合は retro を明示的に実行する）', impact: '実装の前に通るテストがあるため実装へ進まない' },
-  verify_failed: { recommendation: 'out/verify/status.json の失敗内容を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '検証が失敗したため完了しない' },
-  audit_impl_failed: { recommendation: 'out/audit/status-impl.json の指摘を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）', impact: '実装の検査で問題が見つかったため完了しない' },
+  audit_design_failed: {
+    recommendation: 'out/audit/status-design.json の指摘を確認して設計を修正する（振り返りが必要な場合は retro を明示的に実行する）',
+    impact: '設計の検査で問題が見つかったため先へ進まない',
+    risk: '設計の指摘を解消しないまま進めると下流のテスト・実装で手戻りが広がる',
+    answer_with: 'design の CLI で設計を修正して更新した後に CLI next を流す（再検査される）',
+  },
+  verify_before_failed: {
+    recommendation: '実装の前に通ったテストを書き直す（振り返りが必要な場合は retro を明示的に実行する）',
+    impact: '実装の前に通るテストがあるため実装へ進まない',
+    risk: '検出力のないテストのまま実装へ進むと欠陥を検出できない',
+    answer_with: 'test の CLI でテストを書き直した後に CLI next を流す（verify(before) が再実行される）',
+  },
+  verify_failed: {
+    recommendation: 'out/verify/status.json の失敗内容を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）',
+    impact: '検証が失敗したため完了しない',
+    risk: '失敗を解消しないまま進めると受け入れ基準を満たさない実装が残る',
+    answer_with: 'implement の CLI（または test の CLI）で修正した後に CLI next を流す（verify(full) が再実行される）',
+  },
+  audit_impl_failed: {
+    recommendation: 'out/audit/status-impl.json の指摘を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）',
+    impact: '実装の検査で問題が見つかったため完了しない',
+    risk: '実装の指摘を解消しないまま終えると目標や設計との食い違いが残る',
+    answer_with: 'implement の CLI で実装を修正した後に CLI next を流す（audit(impl) が再検査される）',
+  },
 })
 export const GENERIC_BLOCKED = Object.freeze({
   recommendation: '止まった子スキルの原因を直してから CLI next に戻る（直せないときは新しい stateDir でやり直す）',
@@ -76,8 +96,8 @@ function blockedAction(d) {
     has_recommendation: true,
     impact: adv.impact,
     evidence: `${arr(d.reasons).join('。')}${d.halted_skill ? `（${d.halted_skill.status_path}）` : ''}`,
-    risk: BLOCKED_COMMON.risk,
-    answer_with: BLOCKED_COMMON.answer_with,
+    risk: adv.risk || BLOCKED_COMMON.risk,
+    answer_with: adv.answer_with || BLOCKED_COMMON.answer_with,
   }
 }
 
@@ -155,8 +175,7 @@ export function buildReport(L, snap, d) {
   } else if (stop === 'blocked') {
     actions = [blockedAction(d)]
   } else if (stop === 'complete') {
-    // review の complete が返す human（振り返りが返した、まだ開いていない項目）は止めない項目として並べる。
-    // review は直さず、loom の台帳に積まないので CLI answer では答えられない（利用者の判断として返すだけ）。
+    // review の complete が返す human があれば止めない項目として並べる（retro 自動起動の廃止により既定は空）。
     actions = arr(d.human).map((h) => humanAction(h, 'out/retro/routes.json', { blocking: false, impact: '判断は利用者に返すだけで、review は直さず loom の台帳にも積まない', answer_with: '利用者の判断として返す（loom の CLI では答えない。直すなら update の run を始める）' }))
     actions.push(...preventActions(snap))
   }

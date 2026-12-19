@@ -18,7 +18,7 @@
 
 - `loom` は minimal router であり、成果物・設計書・テスト・実装を自分で書かず、Workflow source（`.js`）も持たない。
 - 静的に決まる処理（mode ごとの並び、検査の段と枠・観点 `AUDIT_FRAMES`、受理の判定、起動数の合計、周の上限、差し戻し計画の生成、判断ログの記録）は `scripts/loom-core.mjs` と `scripts/loom-cli.mjs` に置く。
-- 子スキルの結果を読む経路は `ledger` の契約ファイル（`readContract` / `listContracts`）だけに限り、`loom` 自身が書く契約ファイルは `out/loom/status.json` のみとする（INV-4）。子スキルへの入力は呼び出し引数と `loom` の置き場に書いた入力ファイル（`lenses-*.json`・`baseline-findings.json`・`retro-units.json`・`rework-*.json`）の絶対パスで渡す。
+- 子スキルの結果を読む経路は `ledger` の契約ファイル（`readContract` / `listContracts`）だけに限り、`loom` 自身が書く契約ファイルは `out/loom/status.json` のみとする（INV-4）。子スキルへの入力は呼び出し引数と `loom` の置き場に書いた入力ファイル（`lenses-*.json`・`baseline-findings.json`・`rework-*.json`）の絶対パスで渡す。
 
 ## 受理の判定（`classifyFindings`）
 
@@ -37,8 +37,8 @@
 - `audit` の停止が `complete` または「全単位・全意図が完了し、残る `questions` が上の層の確定指摘・群・検証不能だけ」の `needs_input`（`isAuditDone`）であれば次へ進める。計画質問や試行上限などそれ以外の `needs_input`・`blocked`・`limit` はそのまま上へ返して止め、`out/loom/status.json` の `questions` にも子スキルの回答 ID を載せる。
 - 保留中の差し戻しと子スキルの停止を処理した後、Goal 契約版の Lean 照合記録が無ければ `goal next` を呼ぶ。照合済みの版がそろうと後続の工程に進む。
 - `audit`・`design`・`issue` を呼ぶ前には `pre_check` で `goal next` による引用元変更検知を指示する（`goal next` が `complete` 以外を返した場合は、返された `audit` / `design` / `issue` を実行せず `loom next` に戻って `goal` を先に完了させる）。`audit` には `repo`・`goal.version` を含む枠指紋と `phase.json` の一致による `next` 継続判定を、`update` の `design` には `loom` 置き場へ書き出した `baseline_file`（絶対パス）を渡す。`design` 完了後に目標の版が変わった場合は、`design` が既存台帳で目標の版を差し替えられないため `blocked`（`cause: 'goal_changed'`）で止める。
-- 必須の欠陥・`unseen`・`undecided` のいずれかが残る `audit(design)`・`audit(impl)`、または「落ちた」`verify(full)`、新しい実装の前の出来事（`stage: 'before'`）を残した `verify(before)` の後は `retro` を呼ぶ（「落ちた」の読み分けは「[テストの検出力（#326）](#テストの検出力326)」）。`update` の `audit(baseline)` は `retro` に通さず、目標・方針の層の指摘なら利用者へ返し、それ以外は `baseline_file` として `design` へ渡す。
-- 流れ全体の起動数上限（`max_agents_total`、既定 400）は全子スキルの合計（`audit` は 1 台帳の累積のため最大値）で数え、`design`・`test`・`implement`・`verify`・`audit` への呼び出し時に `childUsed + max(0, max_agents_total - totalAgents)` を `max_agents_total` として渡す（`goal`・`retro`・`issue` は `--max-agents-total` 引数を受けない）。
+- `retro` は自動起動しない（明示的な振り返り依頼のときだけ単体の playbook から呼ぶ）。必須の欠陥・`unseen`・`undecided` のいずれかが残る `audit(design)`・`audit(impl)`、または「落ちた」`verify(full)`、実装の前に通ったテストを残した `verify(before)` の後は、`retro` を呼ばず `blocked`（`audit_design_failed`・`audit_impl_failed`・`verify_failed`・`verify_before_failed`、または固定・再現・数値の専用 cause）で止める。設計や実装を修正した後に `next` を呼ぶと、止まった時点の版・指紋との差分を検知して `audit` / `verify` を再実行する。`update` の `audit(baseline)` は目標・方針の層の指摘なら利用者へ返し、それ以外は `baseline_file` として `design` へ渡す。
+- 流れ全体の起動数上限（`max_agents_total`、既定 400）は全子スキルの合計（`audit` は 1 台帳の累積のため最大値。単体実行の `retro` は数えない）で数え、`design`・`test`・`implement`・`verify`・`audit` への呼び出し時に `childUsed + max(0, max_agents_total - totalAgents)` を `max_agents_total` として渡す（`goal`・`issue` は `--max-agents-total` 引数を受けない）。
 
 ## CLI オプションとコマンド
 
@@ -77,7 +77,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
   - 続けて兄弟の SKILL.md の frontmatter を除いた本文。本文の中の `[SKILL_DIR]` は 1 行目の path に置き換えて出す。相対のリンク（`references/design.md` など）は 1 行目の path から解く（router の手順の頭に 1 文で書く）。
   - 出力は Bash の結果に全文が載る大きさに収める。Bash の結果に載るのは既定で約 30,000 字までで、超えた分はセッションのディレクトリのファイルに置かれ、モデルは Read で読み直す（[tools-reference](https://code.claude.com/docs/en/tools-reference) の Output limits）。そうなると作業ディレクトリの外の Read の経路に戻るので、`body` の出力の上限を 30,000 字とし、超える本文は出さずに終了コード 0 以外で返す（止まる）。今の最大は prd-spec の SKILL.md の 15,053 字（2026-12-09 に `wc -m` で測った）で、`[SKILL_DIR]` の置き換えで増える分を足しても半分ほど。上限はテスト F で照らし、超えたら本文を references に分ける（best-practices の段階的開示）。
   - 引数は `^[a-z0-9-]+$` に合い、ledger の隣（`../`）にそのディレクトリと `SKILL.md` があるときだけ受ける。それ以外は終了コード 0 以外で、理由を 1 行で返す。名前を固定の一覧と比べない（ディレクトリを読んで決める）。
-- 使う所：router の並びの 8 と playbook の 13、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
+- 使う所：router の並びの 7（goal・design・test・implement・verify・audit・issue）と playbook の 13、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
 - 名前つき Workflow の呼び出し（`Workflow({ name: "loom:<name>-run" })`）と、Workflow の役に渡す `skillDir` は変えない。Skill tool を通らないため。
 
 ### 許可
@@ -115,7 +115,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 |---|---|
 | frontmatter | `name: router`、description（下の条件）。`disable-model-invocation`・`user-invocable`・`allowed-tools` は置かない |
 | 手順の頭 | 依頼を mode か playbook に振り分ける段。mode なら今の手順、playbook なら `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
-| `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 8（goal・design・test・implement・verify・audit・retro・issue）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目の名前で、`body` に渡す |
+| `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 7（goal・design・test・implement・verify・audit・issue。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目の名前で、`body` に渡す |
 | `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・prd-spec・fm-run・issue の 13）。依頼が create・update・review・plan のどれにも当たらず、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う |
 
 description の条件：
@@ -176,7 +176,7 @@ description の条件：
 
 | 入力 | 期待 |
 |---|---|
-| 本物の全ての SKILL.md | `## 呼ぶ` の 1 列目の名前から作ったグラフが、今の許した辺（router → 8（S12 の 4 で issue を足した）、audit → goal・probe、retro → probe、design → goal）に含まれ、循環が無い。router の辺はちょうど 8。`## 呼ぶ` を持つ SKILL.md は節の中に `ledger-cli.mjs body` の行を持つ |
+| 本物の全ての SKILL.md | `## 呼ぶ` の 1 列目の名前から作ったグラフが、今の許した辺（router → 7（goal・design・test・implement・verify・audit・issue）、audit → goal・probe、retro → probe、design → goal）に含まれ、循環が無い。router の辺はちょうど 7。`## 呼ぶ` を持つ SKILL.md は節の中に `ledger-cli.mjs body` の行を持つ |
 | 本物の `scripts/loom-core.mjs` | `decide` が返しうる `skill` の値（ソースの `skill: '<名前>'` の literal の集合）が、全て router の `## 呼ぶ` の行にある |
 | 本物の走査の範囲（上） | 自分以外のスキルの公開名を指す `loom:<名前>` が無い。`loom:<名前>-run` のような Workflow の名前は数えない。scripts を含めるのは CLI の止まりの文も、workflows を含めるのは役の prompt も、読み手が従うため |
 | 本物の走査の範囲 | 兄弟の `SKILL.md` を Read で読ませる path（`../<名前>/SKILL.md`）が無い |
@@ -376,7 +376,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 
 - `init`：`--mode plan` は `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo。ledger の ISSUE の契約の `repo` と同じ形）を必須にし、台帳の `issue_repo` に固定する。`--check`・`--test`・`--no-exec` は拒む（実装と検証は phase ごとの run で行う）。plan でない mode の `--issue-repo` も拒む。`--target` は create と同じく任意で、goal の入力に渡す。
 - 範囲：plan でない run は、同じ `stateDir` で issue を単体で流した結果（`out/issue/`）を読まない（CLI の `readSnapshot`。core の `decide`・`buildStatus` も `scopeSnap` で同じ範囲に絞る）。issue の止まりや壊れたファイルが create・update の流れを止めない。
-- 並び：goal → design（create の型。`baseline_file` を渡さない）→ audit(design)（悪かった出来事があれば retro と差し戻し。create と同じ位置）→ issue。`MODE_AUDITS.plan` は `design` だけで、`--audit-phases` で外した分は `skipped_audits` に開示する。
+- 並び：goal → design（create の型。`baseline_file` を渡さない）→ audit(design)（問題があれば `blocked`（`audit_design_failed`）で止める。`retro` は自動起動しない）→ issue。`MODE_AUDITS.plan` は `design` だけで、`--audit-phases` で外した分は `skipped_audits` に開示する。
 - 振る舞い不変の基準の関門（`invariant_without_test`）は plan では通らない。plan はテストの argv を受けないので、通すと振る舞い不変の基準を持つ全ての plan が止まる。
 - issue の呼び出し：`decide` が `{ skill: 'issue' }` を返し、CLI は `command`（台帳が無ければ `init`、あれば `next`）・`pre_check`（goal の `next`）・`repo`（`issue_repo`）を付ける。issue は役を持たないので `max_agents_total` を渡さない。issue の `needs_input`（`approve` と `edited:`・`closed:`・`removed:`）・`blocked` は、ほかの子と同じく `halted_skill` で上へ返す。`approve` の `answer` は利用者が下書きを見て承認したときだけ、その `draft_hash` で流す（司令塔が自分で承認しない）。
 - 止まる条件：issue の status が `complete` で、issue の契約の `goal_version`・`design_version`・`landings_version` が今の goal と design の版・phase の指紋と同じなら `complete` で止まり、親と phase の Issue の番号を返す。どれかが違えば issue を `next` で呼び直して同期させる。test・implement・verify は呼ばない。issue の台帳の `repo` が台帳の `issue_repo` と違えば（同じ stateDir で issue を単体で別の repo へ流した後など）、子の止まりを返す前に `blocked`（`cause: issue_repo_mismatch`）で止まる。issue の `next` は repo を受けず自分の台帳の repo に作るため。新しい stateDir でやり直す。
@@ -390,8 +390,8 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 - **症状の段（7.5）。** `update`・実行できる・goal に `kind: 'repro'` の基準がある、のとき、baseline の後・design の前に `verify(symptom)` を呼ぶ。今の goal の版の行が `status.symptom` に無い間だけ呼ぶ。`verify` が `symptom` で `complete` したのに行が無ければ `blocked`（`cause: 'symptom_missing'`）。`review`・`plan`・`create` は流さない（`create` は報告の `notes` に書く）。
 - **症状が起きたのに `--test` が無い** → `blocked`（`cause: 'repro_without_test'`）。
 - **症状が起きなかった基準** → `symptom_halt`（`needs_input`。項目の id は `symptom:<基準>:<goal の版>`）。`pin_mutants_halt` と同じく、`answer`・`dismiss` のどちらも受け入れとして数え、設計へ進む。受け入れた基準は修正の再現を求めず、報告の `notes` に「未再現」と開示する（loom.md 決定 5 の「受け入れを開示する」）。
-- **赤の記録（10.7）。** 設計の `repros` の各ファイルに、実装の前の `before` で 0 以外（`ok: true`）かつ今の中身の hash の行が無ければ `blocked`（`cause: 'repro_not_red'`）。実装の前に通ったファイルは 10.5 の関門で retro が `unit_test` へ戻し、同じ中身のまま進めば赤の記録が無いので止まる。
-- **緑の記録（12.6）。** 今の `impl_key` の `after` に、`repros` の各ファイルの `ok: true` の行が無ければ `blocked`（`cause: 'repro_not_green'`）。`after` の落ち（`ok: false`）は `verifyHasFailure` が従来どおり retro（`gate: 'verify'`）へ回す。
+- **赤の記録（10.7）。** 設計の `repros` の各ファイルに、実装の前の `before` で 0 以外（`ok: true`）かつ今の中身の hash の行が無ければ `blocked`（`cause: 'repro_not_red'`）で止める（`retro` は自動起動しない）。
+- **緑の記録（12.6）。** 今の `impl_key` の `after` に、`repros` の各ファイルの `ok: true` の行が無ければ `blocked`（`cause: 'repro_not_green'`）で止める（`retro` は自動起動しない）。
 
 ## 数値の基準（#329）
 

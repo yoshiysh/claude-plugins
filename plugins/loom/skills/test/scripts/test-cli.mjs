@@ -135,7 +135,7 @@ function cmdInit(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = newLedger({ design, repo, roles, config })
-    H.init(L)
+    H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'test-cli.mjs')
     return { ok: true, state: path.resolve(stateArg), design_version: design.version, code_units: unitList(L).length }
