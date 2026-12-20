@@ -11,6 +11,7 @@ import { cli as implCli, drive as driveImpl } from '../.agents/skills/implement/
 import { IMPL, TESTS, TEST_ARGV, attachDesignDocs, auditStatusFixture, cli as verifyCli, drive as driveVerify, e2eReport, putContract, toolText } from '../.agents/skills/verify/scripts/test-harness.mjs'
 import { cli as retroCli } from '../.agents/skills/retro/scripts/test-harness.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 test('design → test → implement → verify（check + e2e + repro）結合: 実契約経由で完了し証拠が残る', async (t) => {
   const s = setupDesign(t)
@@ -84,7 +85,7 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
   }
   const goal = criteria ? validGoal({ criteria }) : validGoal()
   putContract(state, 'goal', 'goal.json', goal)
-  putContract(state, 'goal', 'status.json', statusOf({ verified_goal_version: goal.version }))
+  putContract(state, 'goal', 'status.json', statusOf(verifiedGoal(goal.version, { request: path.join(docs, 'request.md'), goal: path.join(docs, 'goal.md') })))
   const okAudit = (phase) => statusOf({
     phase, goal_version: goal.version, units: [], context: [],
     coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 },

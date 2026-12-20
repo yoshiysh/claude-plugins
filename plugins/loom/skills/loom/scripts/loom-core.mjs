@@ -6,6 +6,9 @@ import { humanQuestion } from './loom-advice.mjs'
 import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
+// goal を先へ進めてよいか: 確定していて（goalVerified）、受け止められていない成果（unmet）が残っていない。
+// mode の Step 1・playbook の run の goal の呼び出し・todo の展開が同じこの判定を使う。確定だけを見る箇所は goalVerified を使う。
+export const goalReady = (goal, status) => goalVerified(goal, status) && arr(goal.unmet).length === 0
 export const PHASES = ['baseline', 'design', 'impl', 'review']
 // Issue を作る GitHub の repo（owner/name）の形。正本は ledger の GH_REPO_RE（issue の契約の repo と issue の --repo も同じ）。
 export const ISSUE_REPO_RE = GH_REPO_RE
@@ -73,7 +76,6 @@ export function newLedger({
     playbook,
     repo,
     sources: { request, goal, decisions, spec, criteria, constraints },
-    goal_source_hashes: null,
     inputs: [...inputs],
     targets: [...targets],
     checks: checks.map((c) => [...c]),
@@ -575,7 +577,7 @@ export function decide(L, snap0) {
   }
 
   // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり）
-  if (!goalVerified(snap.goal, snap.goalStatus) || arr(snap.goal.unmet).length > 0) {
+  if (!goalReady(snap.goal, snap.goalStatus)) {
     return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus }
   }
 

@@ -7,16 +7,17 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LOOM_CHECKS, STAGE_IDS, findingsFile, readContract, readFindings, readLog, readRun, readSelfRun, readTodo,
+  KIND, LOOM_CHECKS, STAGE_IDS, findingsFile, layerQuoteProblem, readContract, readFindings, readLog, readRun, readSelfRun, readTodo,
 } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import {
   HEAVY_SEVERITIES, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS, validatePlaybooks, validateStageSpecs,
 } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import {
-  applyRoundEnd, checkLayerQuote, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding, versionsMatch,
+  applyRoundEnd, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding, versionsMatch,
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -76,7 +77,8 @@ function goalContract(version = 'gv1', criteria = []) {
   }
 }
 
-function goalStatusContract(version = 'gv1') {
+// goal が確定した時点の入力の指紋（本物の goal の status の verified_inputs と同じ形）。
+function goalStatusContract(version, files) {
   return {
     schema: 1,
     cycle: 1,
@@ -87,7 +89,7 @@ function goalStatusContract(version = 'gv1') {
     calls: [],
     agents_total: 1,
     unseen: [],
-    verified_goal_version: version,
+    ...verifiedGoal(version, files),
   }
 }
 
@@ -107,7 +109,7 @@ function initPlaybookWithGoal(t, { playbook = 'create', criteria = [], extraInit
   ])
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(s.state, 'goal', 'goal.json', goalContract('gv1', criteria))
-  writeChildContract(s.state, 'goal', 'status.json', goalStatusContract('gv1'))
+  writeChildContract(s.state, 'goal', 'status.json', goalStatusContract('gv1', { request: s.request, goal: s.goal }))
   return s
 }
 
@@ -279,28 +281,16 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   const layerFiles = { test: [s.testFile], impl: [s.implFile] }
 
   // 1. 機械検査(full)は元の layer 指定にかかわらず既定で 'impl'・severity 'block' に正規化される
-  const mRes = resolveTestFailureFinding(
-    { id: 'F1', layer: 'test', severity: 'medium', claim: 'テスト失敗', path: s.implFile, quote: '' },
-    { method: 'machine', layerFiles, readText },
-  )
+  const mRes = resolveTestFailureFinding({ id: 'F1', layer: 'test', severity: 'medium', claim: 'テスト失敗', path: s.implFile, quote: '' })
   assert.equal(mRes.ok, true)
   assert.equal(mRes.finding.layer, 'impl')
   assert.equal(mRes.finding.severity, 'block')
 
-  // 2. LLM が layer: 'test' を付けたとき、layer_files.test に無い引用は拒否される
-  const badQuote = resolveTestFailureFinding(
-    { id: 'F2', layer: 'test', severity: 'high', claim: 'テストが仕様と食い違う', path: s.testFile, quote: '存在しない引用文 1234567890' },
-    { method: 'llm', layerFiles, readText },
-  )
-  assert.equal(badQuote.ok, false)
-
-  // 3. layer_files.test の逐語引用があれば 'test' 層として受理される
-  const goodQuote = resolveTestFailureFinding(
-    { id: 'F3', layer: 'test', severity: 'high', claim: 'テスト期待値が仕様と食い違う', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' },
-    { method: 'llm', layerFiles, readText },
-  )
-  assert.equal(goodQuote.ok, true)
-  assert.equal(goodQuote.finding.layer, 'test')
+  // 2・3. LLM が layer: 'test' を付けた指摘を書くのは audit の write-findings で、その照合（ledger の layerQuoteProblem）が
+  // layer_files.test に無い引用を拒み、逐語の引用を受ける（audit の全ての入口が同じ照合を使うことは tests/loom-pr424-regressions.test.mjs の A1・N1）。
+  const testLayerFinding = { id: 'F3', layer: 'test', severity: 'high', claim: 'テスト期待値が仕様と食い違う', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }
+  assert.notEqual(layerQuoteProblem('test', '存在しない引用文 1234567890', s.testFile, layerFiles, readText), null)
+  assert.equal(layerQuoteProblem(testLayerFinding.layer, testLayerFinding.quote, testLayerFinding.path, layerFiles, readText), null)
 
   // 4. 結合確認: impl 段の手 4 LLM で test 層の引用指摘が出ると、前の段の欠陥（upstream_finding）で終わる返しになる
   const todo = {
@@ -323,11 +313,17 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     { seq: 6, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_tests#1', versions: v },
     { seq: 7, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:llm:audit#1', versions: v },
   ]
+  // 確定した検査の手は、指摘が無くても空の記録を持つ（記録の無い手は証拠不足で止まる）。
+  const empty = (hand, check, method) => ({ stage: 'impl', file: `findings-1-1-1-${hand}-${check}.json`, data: { schema: 1, run: 1, entry: 1, round: 1, hand, check, method, findings: [] } })
   const findings = [
+    empty(2, 'design_spec', 'machine'),
+    empty(2, 'llm', 'llm'),
+    empty(4, 'impl_ownership', 'machine'),
+    empty(4, 'impl_tests', 'machine'),
     {
       stage: 'impl',
       file: 'findings-1-1-1-4-llm.json',
-      data: { schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'llm', method: 'llm', findings: [goodQuote.finding] },
+      data: { schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'llm', method: 'llm', findings: [testLayerFinding] },
     },
   ]
   const d = decidePlaybook({ todo, findings, runRows: rows, currentVersions: v })

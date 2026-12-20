@@ -4,12 +4,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, goalVerified, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
-  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, layerFileQuoteProblem, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
+  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
@@ -94,11 +94,17 @@ function layerFilesOf(raw, repo) {
   if (missing.length) throw fail('--layer-files に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
   return out
 }
+// 層の生成物のファイルの今の本文。OS が読めないと返した（syscall を持つエラー: 無い・権限・ディレクトリなど）なら null、
+// 引数の誤りなどそれ以外の例外は呼び手の誤りとして投げる（ledger の layerQuoteProblem の readText）。
 function readLayerFile(L, relPath) {
-  const abs = path.resolve(L.repo, relPath)
-  if (!existsSync(abs)) return null
-  try { return read(abs) } catch { return null }
+  try { return read(path.resolve(L.repo, relPath)) } catch (e) {
+    if (e && typeof e.syscall === 'string') return null
+    throw e
+  }
 }
+// 指摘を受ける全ての入口（ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）が照らす 1 つの口。
+// 照らす組は書き出す組（引用元の path と引用）と同じで、全文レビューと probe では先頭の位置。
+const layerProblemOf = (L, layer, filePath, quote) => layerQuoteProblem(layer, quote, filePath, L.layer_files, (rel) => readLayerFile(L, rel))
 const statusFileOf = (L) => `status-${L.phase || 'default'}.json`
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
@@ -372,7 +378,7 @@ function cmdNext(o) {
     if (L.probe.pending_bundle) {
       const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: L.probe.pending_bundle.answer_file })
       if (ans) {
-        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (rel) => readLayerFile(L, rel))
+        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
         if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
       }
     }
@@ -432,7 +438,7 @@ function cmdImportProbe(o) {
     if (o.bundle && o.bundle !== pb.id) throw fail(`bundle が違う: 開いているのは ${pb.id}、受け取ったのは ${o.bundle}`)
     const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: pb.answer_file })
     if (!ans) throw fail(`probe の答えが見つからない: out/probe/${pb.answer_file}`)
-    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (rel) => readLayerFile(L, rel))
+    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
     if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
     persist(H, L)
     return { ok: true, bundle_id: pb.id, imported: L.probe.imported.length }
@@ -677,10 +683,11 @@ function fullReviewProblems(L, rep, H) {
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
     p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true, layers: usableLayers(L) }))
     p.push(...locationProblems(f.locations, w, allowed, textOf))
-    const validLocs = C.arr(f.locations).filter((l) => l && L.assets[l.unit])
-    if (L.layer_files && usableLayers(L).includes(f.layer) && validLocs.length) {
-      const probs = validLocs.map((l) => layerFileQuoteProblem(f.layer, l.quote, L.assets[l.unit].path, L.layer_files, (rel) => readLayerFile(L, rel)))
-      if (probs.every(Boolean)) p.push(`${w}: ${probs[0]}`)
+    // 事実の path・quote は先頭の位置から作る（cmdSubmit の全文レビューの取り込み）ので、照らすのも先頭の位置だけ。
+    const head = C.arr(f.locations)[0]
+    if (L.layer_files && usableLayers(L).includes(f.layer) && head && L.assets[head.unit]) {
+      const lq = layerProblemOf(L, f.layer, L.assets[head.unit].path, head.quote)
+      if (lq) p.push(`${w}: ${lq}`)
     }
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
@@ -737,9 +744,7 @@ function cmdSubmit(o) {
           lenses: lensesFor(L),
           obligationIds: obligations(L).map((x) => x.id),
           layers: usableLayers(L),
-          unitPath: a.path,
-          layerFiles: L.layer_files || null,
-          readLayerText: (rel) => readLayerFile(L, rel),
+          layerProblem: L.layer_files ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
         })
         if (ps.length) {
           return reject(ps, () => {
@@ -968,7 +973,7 @@ function cmdWriteFindings(o) {
       if (!sev) throw fail(`指摘 ${f.id} の severity が不正: ${f.severity}`)
       const p = (f.paths && f.paths[0]) || null
       if (L.layer_files) {
-        const lq = layerFileQuoteProblem(f.layer, f.quote || '', p, L.layer_files, (rel) => readLayerFile(L, rel))
+        const lq = layerProblemOf(L, f.layer, p, f.quote || '')
         if (lq) throw fail(`指摘 ${f.id}: ${lq}`)
       }
       return { id: `F${i + 1}`, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' }

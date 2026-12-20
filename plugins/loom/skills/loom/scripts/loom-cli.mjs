@@ -5,16 +5,16 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LOOM_CHECKS, LedgerError, canon, contentHash, findingsFile, hashFiles,
+  KIND, LAYER_IDS, LOOM_CHECKS, LedgerError, canon, findingsFile, goalSourceChanges, hashFiles,
   listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, runRepoOf, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
-  buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
+  buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import {
-  applyRoundEnd, checkLayerQuote, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding,
+  applyRoundEnd, currentRoundFor, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding, reworkSubject,
 } from './stage-driver.mjs'
 import { buildReport } from './loom-report.mjs'
 
@@ -111,26 +111,8 @@ function parseSkipArgs(raws) {
   })
 }
 
-function captureGoalSourceHashes(L) {
-  const hashes = {}
-  for (const [k, p] of Object.entries(L.sources || {})) {
-    if (!p || !existsSync(p)) continue
-    hashes[k] = contentHash(readFileSync(p))
-  }
-  return hashes
-}
-
-function detectGoalSourceChanges(L) {
-  if (!L.goal_source_hashes) return []
-  const changes = []
-  for (const [k, oldHash] of Object.entries(L.goal_source_hashes)) {
-    const p = L.sources && L.sources[k]
-    if (!p) continue
-    const newHash = existsSync(p) ? contentHash(readFileSync(p)) : 'missing'
-    if (newHash !== oldHash) changes.push({ name: k, path: p, old_hash: oldHash, new_hash: newHash })
-  }
-  return changes
-}
+// 報告で開示する goal の引用元の変化。基準は goal が確定した時点の指紋で、比べは ledger の goalSourceChanges だけが持つ（run の中では照らし直さない）。
+const sourceChangesOf = (snap) => goalSourceChanges(snap.goal, snap.goalStatus)
 
 // issue は plan の子。plan でない run は out/issue/ を読まない（壊れたファイルや単体の run の止まりで create・update を止めない）。
 function readSnapshot(stateDir, L) {
@@ -460,8 +442,8 @@ function cmdExpandTodo(o) {
     const L = loadLedger(H)
     if (!L.playbook) throw new LedgerError('expand-todo は --playbook で初期化した台帳だけで使える')
     const snap = readSnapshot(stateDir, L)
-    if (!snap.goal || !snap.goalStatus || snap.goalStatus.stopped?.stop !== 'complete' || snap.goalStatus.verified_goal_version !== snap.goal.version) {
-      throw new LedgerError('goal が確定していないため todo を展開できない')
+    if (!goalReady(snap.goal, snap.goalStatus)) {
+      throw new LedgerError('goal が確定していないか、受け止められていない成果（unmet）が残っているため todo を展開できない（loom next で goal を進める）')
     }
     const nextPlaybook = o.playbook || L.playbook
     if (!playbookById(nextPlaybook)) throw new LedgerError(`未知の --playbook: ${nextPlaybook}`)
@@ -489,7 +471,6 @@ function cmdExpandTodo(o) {
     if (b.ended) H.continueRun()
     const cur = H.ownRun()
     L.playbook = nextPlaybook
-    if (!L.goal_source_hashes) L.goal_source_hashes = captureGoalSourceHashes(L)
     if (!L.run_todos) L.run_todos = {}
     L.run_todos[cur.run_id] = nextTodoRun
     L.stopped = null
@@ -519,7 +500,7 @@ function cmdRecordHand(o) {
     if (o.cancel) {
       const reason = o.reason || '明示的な取消により run を終了した'
       L.stopped = { stop: 'cancelled', reasons: [reason] }
-      L.report = buildReport(L, { ...snap, todo }, { stop: 'cancelled', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) })
+      L.report = buildReport(L, { ...snap, todo }, { stop: 'cancelled', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) })
       persist(H, L, { ...snap, todo })
       return { ok: true, stop: 'cancelled', reasons: [reason], report: L.report }
     }
@@ -531,7 +512,7 @@ function cmdRecordHand(o) {
         throw new LedgerError('--question は { id, text, reason? } の object')
       }
       if (!L.human.some((h) => h.id === q.id)) L.human.push({ id: q.id, reason: q.reason || '価値の問い', text: q.text })
-      const d = { stop: 'needs_input', reasons: ['利用者の判断が要る問いがある'], questions: openHuman(L), agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+      const d = { stop: 'needs_input', reasons: ['利用者の判断が要る問いがある'], questions: openHuman(L), agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
       L.stopped = { stop: 'needs_input', reasons: d.reasons }
       L.report = buildReport(L, { ...snap, todo }, d)
       persist(H, L, { ...snap, todo })
@@ -541,7 +522,7 @@ function cmdRecordHand(o) {
     if (o['insufficient-evidence']) {
       // 証拠不足は findings を書かず、周にも数えない。未確定の手は unsettled のまま残る。
       const reason = o.reason || '必須検査の証拠が不足している'
-      const d = { stop: 'blocked', cause: 'insufficient_evidence', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+      const d = { stop: 'blocked', cause: 'insufficient_evidence', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
       L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons: d.reasons }
       L.report = buildReport(L, { ...snap, todo }, d)
       persist(H, L, { ...snap, todo })
@@ -555,11 +536,22 @@ function cmdRecordHand(o) {
     const subkind = need(o, 'subkind')
     const entry = o.entry !== undefined ? Number(o.entry) : stageEntry(todo, stage)
     if (!Number.isInteger(entry) || entry < 1) throw new LedgerError(`段 ${stage} の entry が定まらない`)
+    const reviewHand = hand === 2 || hand === 4
+    const checkName = (Array.isArray(o.check) ? o.check[0] : o.check) || (reviewHand ? (subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm') : null)
+    const method = reviewHand ? (o.method || (subkind.startsWith('machine:') ? 'machine' : 'llm')) : null
+    const loomWrites = reviewHand && LOOM_CHECKS.includes(checkName)
+    // loom が指摘を書くのは自分の機械検査（LOOM_CHECKS）の手 2・4 だけ。他の check の指摘を渡されたら、捨てて受理せずに拒む。
+    if (o['findings-file'] !== undefined && !loomWrites) {
+      throw new LedgerError(`--findings-file を受けるのは loom の機械検査（${LOOM_CHECKS.join('・')}）の手 2・4 だけ（手 ${hand}・check ${checkName ?? '無し'}。この check の指摘は audit write-findings か verify が書く）`)
+    }
+    if (loomWrites && method !== 'machine') throw new LedgerError(`loom の機械検査 ${checkName} の --method は machine: ${method}`)
+    // 指摘を渡さない loom の機械検査を指摘 0 件として確定させない（指摘が無いことは空の配列で明示する）。
+    if (loomWrites && o['findings-file'] === undefined) throw new LedgerError(`loom の機械検査 ${checkName} の手は --findings-file が要る（指摘が無ければ [] を渡す）`)
 
     const run = H.runOf('loom')
     const runRows = run ? run.rows : []
     const unsettled = H.unsettled()
-    const round = o.round !== undefined ? Number(o.round) : (1 + new Set(runRows.filter((r) => r.kind === 'rework' && r.stage === stage && typeof r.subject === 'string' && r.subject.startsWith(`e${entry}:${stage}:round-`)).map((r) => r.subject)).size)
+    const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
 
     const extraLayerFiles = parseLayerFiles(o['layer-files'])
     if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
@@ -569,46 +561,25 @@ function cmdRecordHand(o) {
       L.stage_artifacts[`${stage}:${hand <= 2 ? 'design' : 'generate'}`] = tf
     }
 
-    let checkName = Array.isArray(o.check) ? o.check[0] : (o.check || null)
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
-    if (hand === 2 || hand === 4) {
-      if (!checkName) checkName = subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm'
-      const method = o.method || (subkind.startsWith('machine:') ? 'machine' : 'llm')
-      let rawFindings = []
-      if (o['findings-file'] !== undefined) {
-        const fp = resolveExistingFile(o['findings-file'], '--findings-file')
-        try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
-        if (!Array.isArray(rawFindings)) throw new LedgerError('--findings-file は指摘の JSON 配列')
-      }
-      const normalized = []
-      for (const f of rawFindings) {
-        if (method === 'machine') {
-          if (stage === 'impl' && checkName === 'impl_tests') {
-            const r = resolveTestFailureFinding(f, { method: 'machine' })
-            if (r.problem) throw new LedgerError(r.problem)
-            normalized.push(r.finding)
-          } else {
-            normalized.push({ ...f, severity: 'block' })
-          }
-        } else {
-          if (L.layer_files && Object.keys(L.layer_files).length) {
-            const prob = checkLayerQuote(f, L.layer_files, (p) => readFileSync(p, 'utf8'))
-            if (prob) throw new LedgerError(`LLM 指摘の引用-層ファイル照合に失敗: ${prob}`)
-          }
-          normalized.push(f)
-        }
-      }
-
+    if (loomWrites) {
+      const fp = resolveExistingFile(o['findings-file'], '--findings-file')
+      let rawFindings
+      try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
+      if (!Array.isArray(rawFindings)) throw new LedgerError('--findings-file は指摘の JSON 配列')
       // impl_tests（verify の full）の指摘は層を impl に固定した上で書く。
-      const writeCheck = checkName
-      if (LOOM_CHECKS.includes(writeCheck)) {
-        const doc = { schema: 1, run: todo.run, entry, round, hand, check: writeCheck, method, findings: normalized }
-        const file = findingsFile(doc)
-        const HStage = openLedger(import.meta.url, stateDir, { stage })
-        HStage.writeContract(file, doc)
-        refs.push(`findings:${stage}/${file}`)
-      }
+      const normalized = rawFindings.map((f) => {
+        if (stage !== 'impl' || checkName !== 'impl_tests') return { ...f, severity: 'block' }
+        const r = resolveTestFailureFinding(f)
+        if (r.problem) throw new LedgerError(r.problem)
+        return r.finding
+      })
+      const doc = { schema: 1, run: todo.run, entry, round, hand, check: checkName, method, findings: normalized }
+      const file = findingsFile(doc)
+      const HStage = openLedger(import.meta.url, stateDir, { stage })
+      HStage.writeContract(file, doc)
+      refs.push(`findings:${stage}/${file}`)
     }
 
     const subject = handSubject(runRows, unsettled, { stage, entry, round, hand, subkind })
@@ -653,8 +624,8 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     }
   }
 
-  // goal が未確定なら goal を先に呼ぶ。
-  if (!snap.goal || !snap.goalStatus || snap.goalStatus.stopped?.stop !== 'complete' || snap.goalStatus.verified_goal_version !== snap.goal.version || (Array.isArray(snap.goal.unmet) && snap.goal.unmet.length > 0)) {
+  // goal が進めてよい状態でなければ goal を先に呼ぶ（mode の Step 1 と同じ判定）。
+  if (!goalReady(snap.goal, snap.goalStatus)) {
     const d = { action: 'call', skill: 'goal', initialized: !!snap.goalStatus }
     const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
     const r = H.record({ kind: 'start', stage: 'goal', round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: ['skill:goal'] })
@@ -665,8 +636,6 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     return { ok: true, action: 'call', skill: 'goal', run_id: b.run_id, ...hints }
   }
 
-  if (!L.goal_source_hashes) L.goal_source_hashes = captureGoalSourceHashes(L)
-
   const expectedTodoRun = L.run_todos && L.run_todos[b.run_id]
   if (expectedTodoRun === undefined) {
     return { ok: true, action: 'expand_todo', playbook: L.playbook, run_id: b.run_id }
@@ -675,7 +644,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
   let todo = readTodo(stateDir)
   if (!todo || todo.run !== expectedTodoRun) {
     const reason = `今の run（${b.run_id}）の todo-${expectedTodoRun}.json が黒板と一致しない（読めた todo: ${todo ? todo.run : '無し'}）`
-    const d = { stop: 'blocked', cause: 'board_inconsistent', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+    const d = { stop: 'blocked', cause: 'board_inconsistent', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
     L.stopped = { stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons }
     L.report = buildReport(L, { ...snap, todo }, d)
     persist(H, L, { ...snap, todo })
@@ -713,7 +682,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
           kind: 'rework',
           stage: d.stage,
           round: d.round,
-          subject: `e${d.entry}:${d.stage}:round-${d.round}`,
+          subject: reworkSubject({ entry: d.entry, stage: d.stage, round: d.round }),
           state: 'rework',
           refs: d.open_findings.map((f) => f.key),
         })
@@ -725,7 +694,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         reasons: d.reasons,
         cause: d.cause,
         agents_total: totalAgents(snap),
-        goal_source_changes: detectGoalSourceChanges(L),
+        goal_source_changes: sourceChangesOf(snap),
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       L.report = buildReport(L, { ...snap, todo }, stopDoc)
@@ -746,7 +715,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       const stopDoc = {
         ...d,
         agents_total: totalAgents(snap),
-        goal_source_changes: detectGoalSourceChanges(L),
+        goal_source_changes: sourceChangesOf(snap),
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       L.report = buildReport(L, { ...snap, todo }, stopDoc)
@@ -814,9 +783,6 @@ function openAfterEnd(H, ended) {
 function nextHand(H, L, snap, stateDir, ended) {
   const rec = (row) => { openAfterEnd(H, ended); return H.record(row) }
   const save = (unverified) => { openAfterEnd(H, ended); persist(H, L, snap, unverified) }
-  if (!L.goal_source_hashes && snap.goal && snap.goalStatus && snap.goalStatus.stopped?.stop === 'complete' && snap.goalStatus.verified_goal_version === snap.goal.version) {
-    L.goal_source_hashes = captureGoalSourceHashes(L)
-  }
   for (;;) {
     const d = decide(L, snap)
     if (d.action === 'mark_baseline_done') {
@@ -843,7 +809,7 @@ function nextHand(H, L, snap, stateDir, ended) {
         L.stale_sigs = { ...(L.stale_sigs || {}), [d.stale_basis.key]: { sig: d.stale_basis.sig, basis: d.stale_basis.basis } }
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) })
+      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) })
       const same = !!ended && !ended.opened && d.stop === ended.state
       // 終わった後の config・answer・dismiss が stopped を null にしたときだけ書き直す（終わった run に行は足されない）。
       if (!same) save(d.unverified || [])

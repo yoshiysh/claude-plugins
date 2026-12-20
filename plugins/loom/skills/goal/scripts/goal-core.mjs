@@ -150,7 +150,8 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen: [],
-    ...(L.verifiedGoalVersion ? { verified_goal_version: L.verifiedGoalVersion } : {}),
+    // 確定した版と、確定した時点の入力の指紋（確定の後に引用元が変わったかは、読み手が ledger の goalSourceChanges でこれと比べる）。
+    ...(L.verifiedGoalVersion ? { verified_goal_version: L.verifiedGoalVersion, verified_inputs: L.inputs } : {}),
   }
 }
 

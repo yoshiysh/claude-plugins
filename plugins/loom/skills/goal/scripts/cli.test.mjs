@@ -550,16 +550,14 @@ test('next: 複数行の引用元と既存の規則で正規化した日本語�
 })
 
 test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障害時は契約と検査済みの版を消す', async (t) => {
-  const s = setup(t)
-  const first = await s.drive(fakeAgent())
-  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
   const check = checkBinary()
   const cases = [
-    { binary: s.p('missing-checker'), cause: 'failure', reason: /検証器が無い/ },
-    { binary: executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'), cause: 'failure', reason: /異常終了/ },
-    { binary: executable(s, 'bad-result-checker', "console.log('not JSON')"), cause: 'failure', reason: /応答が不正/ },
+    { name: 'missing-checker', binary: (s) => s.p('missing-checker'), cause: 'failure', reason: /検証器が無い/ },
+    { name: 'failed-checker', binary: (s) => executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'), cause: 'failure', reason: /異常終了/ },
+    { name: 'bad-result-checker', binary: (s) => executable(s, 'bad-result-checker', "console.log('not JSON')"), cause: 'failure', reason: /応答が不正/ },
     {
-      binary: executable(s, 'wrong-source-version', `
+      name: 'wrong-source-version',
+      binary: (s) => executable(s, 'wrong-source-version', `
         const { spawnSync } = require('node:child_process')
         const { readFileSync } = require('node:fs')
         const input = JSON.parse(readFileSync(0, 'utf8'))
@@ -573,25 +571,45 @@ test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障�
       reason: /G1: source version mismatch/,
     },
   ]
-  for (const { binary, cause, reason } of cases) {
-    await t.test(path.basename(binary), async (child) => {
-      const s2 = setup(child)
-      await s2.drive(fakeAgent(), { maxSteps: 1 })
+  for (const { name, binary, cause, reason } of cases) {
+    await t.test(name, async (child) => {
+      const s = setup(child)
+      const first = await s.drive(fakeAgent())
+      assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+      assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, first.stop.version, '対照: 引用元の変わっていない確定済みの goal から始める')
+      const broken = binary(s)
       await child.test('broken checker', (grandchild) => {
-        overrideChecker(grandchild, binary)
-        const result = cli('next', '--state', s2.state)
+        overrideChecker(grandchild, broken)
+        const result = cli('next', '--state', s.state)
         assert.equal(result.stop, 'blocked', JSON.stringify(result))
         assert.equal(result.cause, cause)
         assert.match(result.reasons.join(' '), reason)
-        assert.equal(readContract(s2.state, KIND.GOAL), null)
-        assert.equal(readContract(s2.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+        assert.equal(readContract(s.state, KIND.GOAL), null)
+        assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
       })
       assert.equal(checkBinary(), check)
-      const retry = cli('next', '--state', s2.state)
+      const retry = cli('next', '--state', s.state)
       assert.equal(retry.stop, 'complete', JSON.stringify(retry))
       assert.equal(retry.version, first.stop.version)
+      assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, first.stop.version)
     })
   }
+})
+
+test('next: 確定後に引用元が変わったときは Lean で照らし直さず（壊れた検証器でも）、goal.json を保ったまま complete と source_changes を返す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const before = readContract(s.state, KIND.GOAL)
+  writeFileSync(s.p('request.md'), '確定後に依頼文を書き換えた（照合はやり直さない）')
+  overrideChecker(t, executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'))
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.stop, 'complete', `引用元が変わったときに Lean を流した: ${JSON.stringify(n)}`)
+  assert.equal(n.version, before.version)
+  assert.deepEqual(n.source_changes.map((c) => c.key), ['request'])
+  assert.deepEqual(readContract(s.state, KIND.GOAL), before, 'goal.json は消えず版も変わらない')
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, before.version)
 })
 
 test('next: Lean が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {

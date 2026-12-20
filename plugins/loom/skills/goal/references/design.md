@@ -93,6 +93,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 順 | 条件 | 結果 |
 |---|---|---|
 | 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
+| 1' | 確定済み（照合済み版があり `complete` で止まっている）で、`inputs` のどれかの sha が今のファイルと違う | 読めない入力・本文の不一致があれば 2・3 と同じに止める。無ければ照合に戻さず Lean も流さず、契約と照合済み版を保ったまま `complete` に `source_changes`（`{ key, path, old_sha, new_sha }`）を付けて返す（loom の run の中で goal を照らし直さないため。docs/design/loom-playbook.md の「版」）。変化が無ければ 2 以降へ進み、5・6 で Lean の検査をやり直す |
 | 2 | `inputs` の path のどれかが読めない | 契約を取り下げて `blocked`・`cause: 'input'` |
 | 3 | 現行入力の指紋が一致する一方で、台帳の本文と入力本文が一致しない | 契約を取り下げて `blocked`・`cause: 'input'`。新しい stateDir で `init` する |
 | 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles`・`framePathProblems`・`fieldProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
@@ -104,7 +105,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` に推奨の 4 欄（`advice`）を足した形 |
 | 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
 
-引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。audit と design が古い目標で進まないことは、契約を取り下げるときに照合済み版の記録も消すことと、下流が Goal の完了と照合済み版を確認することで保つ。
+引用元の変化を照らすのは goal の `next` だけで、audit と design は引用元を開かない（loom.md「スキル goal」）。読み直しと sha の比べは ledger の `readInputs` で、確定した goal の引用元の変化を報告で開示する loom も、status の `verified_inputs` を ledger の `goalSourceChanges` で同じ比べにかける（loom は照らし直さない）。audit と design が古い目標で進まないことは、契約を取り下げるときに照合済み版の記録も消すことと、下流が Goal の完了と照合済み版を確認することで保つ。
 
 ## 役と波
 
@@ -160,7 +161,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 受け止められていない成果が 0 件であることは audit の init が照らし（api.md）、goal は形だけを守る。0 件でない契約も書くのは、読む側の 0 件の照合を、契約が無いことでなく中身で照らすため。
 
-**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄は `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`・`criteria`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。契約の公開後は `verified_goal_version` に照合済みの契約版を記録する。契約を取り下げるときはこの欄を先に消す。
+**`out/goal/status.json`**（`KIND.GOAL_STATUS`）。`init`・`next`・`ingest`・`submit`・`answer` が台帳を保存するたびに書く（`ingest` と `submit` は ledger の枠が台帳を保存した後に書く）。`claim` は status に写る欄を変えないので書かない。共通の欄は `stopped`（`next` の停止）、`questions`（`O<n>`・`attempts:goal`・`criteria`）、`pending`（`{ call_id, step, wave: wave_id }`）、`events`、`calls`（`{ call_id, agents, failed, tokens }`）、`agents_total`（`agents` の数）、`unseen`（`[]`。入力は全文を読む）、`cycle`（1。goal は周を持たない）。契約の公開後は `verified_goal_version` に照合済みの契約版を、`verified_inputs` にその時点の `inputs`（入力ごとの `{ path, sha }` か null）を記録する。契約を取り下げるときはこの 2 つの欄を先に消す。
 
 ## 受け入れ基準の種類
 
@@ -342,7 +343,7 @@ ledger の契約スキーマを更新する。
 | `GOAL_SCHEMA.unmet` の項を `{ text, why }` から `{ id: /^O\d+$/, outcome: 空でない文字列, quotes: [{ source: 'request' \| 'decisions' \| 'spec', quote: 空でない文字列 }] }` にする | `ledger/scripts/contracts.mjs`、`references/api.md` の「goal の契約」の `unmet` の行、`scripts/contracts.test.mjs` の goal の契約の fixture | 照合の結果（`goalGaps` の `{ outcome, quotes }`）を、引用を文字列に潰さずに運ぶ。受け止められていない成果ごとの回答（`O<n>`）の id と、利用者に示す根拠の引用が契約から読めるようにする。欄の名前は INV-3(a) のスキーマのテストの語（`by`・`caller`）を含まない |
 | `CRITERION_KINDS`（種類の閉集合・種類ごとの欄・`fail` の op の閉集合だけ。意味の文は持たない）を足し、api.mjs が export する（`SURFACE.pure`）。`GOAL_SCHEMA.criteria` を、目標・制約・決定の記録と共有する `CITED` から分け、種類ごとの閉じた形の `anyOf` にする（`kind` は必須） | `ledger/scripts/contracts.mjs`・`api.mjs`、`references/api.md` の「goal の契約」の行と export の表、`scripts/contracts.test.mjs`・`surface.test.mjs`。基準を持つ契約の fixture：ledger の `scripts/test-harness.mjs` の `validGoal`、audit・design の `scripts/test-harness.mjs`。偽の照合役の結果（`kinds` が要る）：goal の `scripts/test-harness.mjs`・`cli.test.mjs`・`flow.test.mjs`（`goalmap.test.mjs` は `checkGoalMap` を直に呼ぶので壊れない）。goal の `scripts/cli.test.mjs` の、complete で書いた契約の `criteria` を deepEqual で照らすケース（`kind` が要る） | 種類の閉集合と欄の正本を、契約のスキーマを持つ ledger の 1 か所にする。goal の CLI・照合役の入力・後段（loom・test・verify）が同じ定数を読み、写しを作らない。意味の文は判断の手がかりで goal のものなので goal-core.mjs の `KIND_MEANINGS` に置き、api.md の「ledger が goal の意味を持たない」を保つ（「受け入れ基準の種類」） |
 
-`GOAL_STATUS` に任意の `verified_goal_version` を持つ（上の「契約ファイル」）。下流は Goal の完了、照合済み版の一致、`unmet` の件数を確認する。
+`GOAL_STATUS` に任意の `verified_goal_version` と `verified_inputs` を持つ（上の「契約ファイル」）。下流は Goal の完了、照合済み版の一致、`unmet` の件数を確認する。
 
 ## テストの置き場
 

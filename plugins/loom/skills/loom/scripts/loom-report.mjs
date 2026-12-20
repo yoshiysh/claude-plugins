@@ -254,7 +254,7 @@ export function buildReport(L, snap, d) {
     lightLines.push(`2 周目の軽い指摘（開示して合格） [${f.stage}/${f.id}] (${f.severity}): ${f.claim}`)
   }
   const sourceChangeLines = arr(d.goal_source_changes).map(
-    (c) => `goal の引用元が run の途中で変わった（照合はやり直していない）: ${c.name}（${c.old_hash} → ${c.new_hash}）`,
+    (c) => `goal の引用元が run の途中で変わった（照合はやり直していない）: ${c.key}（${c.path}${c.new_sha === null ? '。読めない' : ''}）`,
   )
   const disclosures = [
     ...skippedLines,

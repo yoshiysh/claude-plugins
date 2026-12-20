@@ -838,9 +838,17 @@ export const RUN_SELF_SCHEMA = { anyOf: [
 ] }
 
 export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests'])
+export const VERIFY_CHECKS = Object.freeze(['before', 'full', 'repro'])
+// goal が確定した時点の入力の指紋（goal の台帳の inputs。sha は本文のバイト列の sha256）。確定後の引用元の変化は api.mjs の goalSourceChanges がこれと比べる。
+// request は goal の init が必ず受け、答えでも置き換わらないので null を受けない（goal などは --text の答えで台帳の持ち物になると null）。
+const GOAL_INPUT = obj({ path: text, sha: { type: 'string', pattern: /^[0-9a-f]{64}$/ } })
+export const GOAL_INPUT_KEYS = Object.freeze(['goal', 'request', 'decisions', 'spec', 'criteria', 'constraints'])
+const GOAL_INPUTS = obj(Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'request' ? GOAL_INPUT : orNull(GOAL_INPUT)])))
+// 確定していない status は照合済み版も指紋も持たず、確定した status は両方を持つ（照合済み版だけの status を受けない）。
+const GOAL_STATUS_SCHEMA = { anyOf: [statusSchema({}), statusSchema({ verified_goal_version: text, verified_inputs: GOAL_INPUTS })] }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
-  { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
+  { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: GOAL_STATUS_SCHEMA, status: true },
   { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: kind === 'DESIGN_STATUS' ? DESIGN_STATUS_SCHEMA : statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },
@@ -868,7 +876,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'LOOM_TODO', dir: 'loom', file: TODO_NAME, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: TODO_NAME },
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
-  { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(VERIFY_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'LOOM_FINDINGS', dir: 'loom', file: findingsName(LOOM_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
   { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },

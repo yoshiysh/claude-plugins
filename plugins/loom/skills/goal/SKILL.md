@@ -85,7 +85,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
 3. Workflow の返り値をそのまま JSON でファイルに保存し、`CLI ingest --state <stateDir> --call <next の call_id> --result <file>` を流す。native Workflow が残す `.output` は、その path をそのまま渡してよい。
 4. 2 に戻る。
 
-`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す。契約を公開・再利用する前に、Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、指紋と契約の参照版が一致することを確かめる。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合する。loom は設計と検査を呼ぶ前に `next` を流す。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
+`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、照らし直してから照合をやり直す（確定した後に変わったときは照らし直さず、契約を保ったまま `complete` に `source_changes` を付けて返す）。契約を公開・再利用する前に、Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、指紋と契約の参照版が一致することを確かめる。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合する。loom は設計と検査を呼ぶ前に `next` を流す。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
 
 ## Workflow を呼ぶ
 
@@ -129,7 +129,7 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 
 ## 出力
 
-`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。回答で項目を直したとき、引用元が変わったとき、Lean の検査が失敗したときは、照合が済むまで契約を消す。照合役が付けた種類と書かれた欄が合わない（問い `criteria` の needs_input）間も、契約は無い。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
+`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。回答で項目を直したとき、確定の前に引用元が変わったとき、Lean の検査が失敗したときは、照合が済むまで契約を消す（確定の後に引用元が変わったときは消さない。上の `next` の段落）。照合役が付けた種類と書かれた欄が合わない（問い `criteria` の needs_input）間も、契約は無い。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
 
 ## 役とモデル
 

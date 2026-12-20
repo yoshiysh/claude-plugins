@@ -1,8 +1,8 @@
 // 共通の段 driver の純関数群（docs/design/loom-playbook.md「共通の段」「利用者へ返すとき」「todo の展開」「差し戻し」）。
 // ファイル I/O は持たない。段ごとの分岐を持たず、STAGE_SPECS[stage] の data 駆動で 4 手を回す。
 import {
-  FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS,
-  afterRound, boardProblems, findingKey, openFindings, quoteProblem, stageEntry,
+  FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS,
+  afterRound, boardProblems, findingKey, openFindings, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   HEAVY_SEVERITIES, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
@@ -115,53 +115,13 @@ export function versionsMatch(settledVersions, currentVersions) {
     && settledVersions.check === currentVersions.check
 }
 
-// ---------------- 引用-層ファイル照合 & 実装後テスト失敗の層規則 ----------------
+// ---------------- 実装後テスト失敗の層規則 ----------------
 
-export function checkLayerQuote(finding, layerFiles, readText) {
-  if (!layerFiles) return null
-  if (!finding || typeof finding !== 'object') return '指摘が object でない'
-  if (!LAYER_IDS.includes(finding.layer)) return `指摘の層が LAYER_IDS に無い: ${finding.layer}`
-  const files = layerFiles[finding.layer]
-  if (!Array.isArray(files) || !files.length) return `層 ${finding.layer} の生成物のファイルが登録されていない`
-  if (finding.path !== null && finding.path !== undefined) {
-    if (!files.includes(finding.path)) {
-      return `層 ${finding.layer} の指摘の引用元 ${finding.path} がその層の生成物のファイルに無い`
-    }
-    const text = readText(finding.path)
-    if (typeof text !== 'string' || quoteProblem(finding.quote, text) !== null) {
-      return `引用が層 ${finding.layer} の生成物のファイル ${finding.path} に逐語で無い`
-    }
-    return null
-  }
-  for (const f of files) {
-    const text = readText(f)
-    if (typeof text === 'string' && quoteProblem(finding.quote, text) === null) return null
-  }
-  return `引用が層 ${finding.layer} の生成物のファイルに逐語で無い`
-}
-
-// 実装後にテストが落ちたときの層規則（docs/design/loom-playbook.md「差し戻し」）。
-// 機械検査（full）は既定で 'impl'（severity: 'block'）。
-// LLM が 'test' 層を付けたときは、layer_files.test からの逐語引用を照合できたときのみ受理する。
-export function resolveTestFailureFinding(finding, { method = 'machine', layerFiles = null, readText = null } = {}) {
+// 実装後にテストが落ちたときの層規則（docs/design/loom-playbook.md「差し戻し」）。機械検査（impl_tests）の指摘は層を impl・重さを block に固める。
+// LLM が test の層を付けた指摘の引用の照合は、その指摘を書く audit の write-findings が ledger の layerQuoteProblem で持つ。
+export function resolveTestFailureFinding(finding) {
   if (!finding || typeof finding !== 'object') return { ok: false, problem: '指摘が object でない' }
-  if (method === 'machine') {
-    return {
-      ok: true,
-      finding: { ...finding, layer: 'impl', severity: 'block' },
-    }
-  }
-  if (finding.layer === 'test') {
-    if (!layerFiles || typeof readText !== 'function') {
-      return { ok: false, problem: '層 test の指摘には layer_files.test と本文照合が要る' }
-    }
-    const prob = checkLayerQuote(finding, layerFiles, readText)
-    if (prob) return { ok: false, problem: prob }
-  } else if (layerFiles && typeof readText === 'function') {
-    const prob = checkLayerQuote(finding, layerFiles, readText)
-    if (prob) return { ok: false, problem: prob }
-  }
-  return { ok: true, finding }
+  return { ok: true, finding: { ...finding, layer: 'impl', severity: 'block' } }
 }
 
 export function isLightOnly(findings) {
@@ -180,8 +140,13 @@ function blocksCurrentStage(todo, stage, finding) {
   return stageIdx(todo, o) <= stageIdx(todo, stage)
 }
 
-function currentRoundFor(runRows, stage, entry) {
-  const prefix = `e${entry}:${stage}:round-`
+// 段の差し戻しの行の subject。周の数え（currentRoundFor）と書く側（loom-cli の rework の記録）がこの形だけを使う。
+const reworkPrefix = ({ entry, stage }) => `e${entry}:${stage}:round-`
+export const reworkSubject = ({ entry, stage, round }) => `${reworkPrefix({ entry, stage })}${round}`
+
+// 今の周: この段の差し戻しの数 + 1。driver の手の周と、record-hand が --round を省いたときの周が同じこの数え方を使う。
+export function currentRoundFor(runRows, stage, entry) {
+  const prefix = reworkPrefix({ entry, stage })
   const reworks = new Set(
     arr(runRows)
       .filter((r) => r.kind === 'rework' && r.stage === stage && typeof r.subject === 'string' && r.subject.startsWith(prefix))
@@ -200,6 +165,18 @@ function findCheckRecord(findings, { run, stage, entry, round, hand, check }) {
       && r.data.hand === hand
       && r.data.check === check,
   ) || null
+}
+
+// 確定した検査の手の記録が黒板に無い: 指摘 0 件と読まず、証拠不足の一時停止にする（docs/design/loom-playbook.md「利用者へ返すとき」）。
+// 書き手が記録を書いた後の next は、同じ run の同じ手の確定から先へ進む。
+function missingRecord({ stage, entry, round, hand, check }) {
+  return {
+    action: 'stop',
+    stop: 'blocked',
+    cause: 'insufficient_evidence',
+    reasons: [`段 ${stage} の手 ${hand} の検査 ${check}（入り ${entry}・周 ${round}）は確定したが、その指摘の記録が黒板に無い（書き手の CLI が記録を書いてから next を流す）`],
+    stage, entry, round, hand, check,
+  }
 }
 
 function resolveVersions(currentVersions, { stage, hand, subkind, check = null }) {
@@ -469,7 +446,8 @@ export function decidePlaybook({
           }
         }
         const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 2, check: checkName })
-        if (rec && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
+        if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: checkName })
+        if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
           // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
           return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
         }
@@ -495,7 +473,8 @@ export function decidePlaybook({
           }
         }
         const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 2, check: 'llm' })
-        if (rec && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
+        if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: 'llm' })
+        if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
           // 設計に欠陥がある周は手 3（生成）を呼ばずに周を終了する。
           return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
         }
@@ -542,7 +521,8 @@ export function decidePlaybook({
         }
       }
       const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: checkName })
-      if (rec && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
+      if (!rec) return missingRecord({ stage, entry, round, hand: 4, check: checkName })
+      if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
         // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
         return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
       }
@@ -567,6 +547,7 @@ export function decidePlaybook({
           versions: v,
         }
       }
+      if (!findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: 'llm' })) return missingRecord({ stage, entry, round, hand: 4, check: 'llm' })
     }
   }
 

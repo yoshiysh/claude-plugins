@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -139,7 +140,7 @@ const verifyContract = () => baseStatus({
   e2e: { outcome: 'passed', key: 'ik1', summary: 'passed', evidence: [] }, repro: [], numeric: [], symptom: [], before: null, mutants: null, after: null,
 })
 const routesContract = (routes) => ({ schema: 1, cycle: 1, routes, human: [], notes: [] })
-const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' })) }
+const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) })) }
 const designDone = (e) => { writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1')); writeChild(e, 'design', 'status.json', baseStatus()) }
 
 // create の goal → design → audit(design) → test → implement → verify(full) → audit(impl) を子の契約で進め、complete を返す next の手前で止める。
@@ -265,7 +266,7 @@ test('U3C21 (U3A17): limit で止まった後に config で上限を上げて手
   const e = env(t)
   ok(init(e, ['--max-agents-total', '3']))
   writeChild(e, 'goal', 'goal.json', goalContract('gv1'))
-  writeChild(e, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 2 }))
+  writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e), agents_total: 2 }))
   writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChild(e, 'design', 'status.json', baseStatus({ agents_total: 2 }))
   assert.equal(next(e).stop, 'limit')

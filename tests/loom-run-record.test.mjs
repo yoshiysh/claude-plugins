@@ -13,6 +13,7 @@ import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { main as retroMain } from '../.agents/skills/retro/scripts/retro-cli.mjs'
 import { main as probeMain } from '../.agents/skills/probe/scripts/probe-cli.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 // ---------------- 道具 ----------------
 
@@ -137,7 +138,7 @@ const auditContract = (phase, { confirmed = [] } = {}) => baseStatus({
   full_review: { read: [], unread: [], state: 'read', reason: null, cause: null }, findings: { verdict_counts: [], layer_counts: [], confirmed, unverifiable: [] },
   references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null, metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
 })
-const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' })) }
+const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) })) }
 const designDone = (e) => { writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1')); writeChild(e, 'design', 'status.json', baseStatus()) }
 // audit(design) が必須の欠陥を返し、next が retro を呼ぶ手を返す黒板（loom-router.test.mjs の差し戻しの流れ）。
 const retroDue = (e) => { goalDone(e); designDone(e); writeChild(e, 'audit', 'status-design.json', auditContract('design', { confirmed: [finding()] })) }

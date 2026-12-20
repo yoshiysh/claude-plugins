@@ -1,5 +1,6 @@
 // 呼び出しの会計と担当の口の枠（ingest・claim・query・submit）、出来事、詰め合わせの線、書き込みの受け持ちの照合
 // （references/api.md「pure」「出来事の形」「呼び出しの枠」）。領域の判断（段の名前・担当の取り方・受理）は hook で受け、ここに持たない。
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,6 +105,30 @@ export function noProgress(P, agents, progressOf) {
   if (k === 'claims') return !P.claims && !P.accepted
   if (k === 'submits') return !P.submits
   return !P.accepted && agents.length > 0 && agents.every((a) => !a.ok)
+}
+
+// 入力のファイルの本文と指紋（本文のバイト列の sha256 の 16 進）を同じバイト列から得る。読めなければ投げる。
+export function snapshotFile(file) {
+  const bytes = readFileSync(file)
+  return { text: bytes.toString('utf8'), sha: createHash('sha256').update(bytes).digest('hex') }
+}
+// 受け付けた入力（{ [key]: { path, sha } | null }）を読み直し、本文（texts）・指紋の変わった入力（changes）・読めない入力（missing）に分ける。
+// goal の照合の読み直しと、確定した goal の引用元の変化の開示（loom）は、この比べだけを使う。
+export function readInputs(inputs) {
+  const texts = {}
+  const changes = []
+  const missing = []
+  for (const [key, tracked] of Object.entries(inputs || {})) {
+    if (!tracked) continue
+    let snap
+    try { snap = snapshotFile(tracked.path) } catch {
+      missing.push({ key, path: tracked.path })
+      continue
+    }
+    texts[key] = snap.text
+    if (snap.sha !== tracked.sha) changes.push({ key, path: tracked.path, old_sha: tracked.sha, new_sha: snap.sha })
+  }
+  return { texts, changes, missing }
 }
 
 // 書き込みの受け持ちの照合（repo のファイルだけを見る）。

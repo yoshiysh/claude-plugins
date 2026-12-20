@@ -2,14 +2,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AUDIT_LAYERS, KIND, LAYER_IDS, LAYER_MAP, ROUTE_LAYERS, readContract, readFindings,
+  AUDIT_LAYERS, KIND, LAYER_IDS, LAYER_MAP, ROUTE_LAYERS, layerQuoteProblem, readContract, readFindings,
 } from '../.agents/skills/ledger/scripts/api.mjs'
 import {
   C as PROBE_C, checkExamResult, groupTargetKeys, newLedger as newProbeLedger,
 } from '../.agents/skills/probe/scripts/probe-core.mjs'
-import {
-  C as AUDIT_C, layerFileQuoteProblem,
-} from '../.agents/skills/audit/scripts/audit-core.mjs'
+import { C as AUDIT_C } from '../.agents/skills/audit/scripts/audit-core.mjs'
 import { cli as auditCli, defaultFile, setup as auditSetup } from '../.agents/skills/audit/scripts/test-harness.mjs'
 
 const PROBE_ROLES = {
@@ -104,7 +102,7 @@ test('#11 probe retro 経路・canon.mjs 旧定数: ROUTE_LAYERS と AUDIT_LAYER
 
 // ---------------- 完了条件 #12: audit の層制約と引用-層ファイル照合 ----------------
 
-test('#12 audit: layerFileQuoteProblem は未登録層・別層ファイル・非逐語引用を拒否し、一致する引用のみ受理する', () => {
+test('#12 audit: layerQuoteProblem（ledger）は未登録層・別層ファイル・非逐語引用を拒否し、一致する引用のみ受理する', () => {
   const files = {
     'src/app.mjs': 'export function run() {\n  return 1 // エラー時に終了状態 1 を返す実装。\n}\n',
     'src/app.test.mjs': 'test("exit", () => { assert.equal(run(), 2) })\n',
@@ -112,17 +110,17 @@ test('#12 audit: layerFileQuoteProblem は未登録層・別層ファイル・�
   const layerFiles = { impl: ['src/app.mjs'], test: ['src/app.test.mjs'] }
   const readText = (p) => files[p] ?? null
 
-  assert.equal(layerFileQuoteProblem('impl', 'エラー時に終了状態 1 を返す実装。', 'src/app.mjs', layerFiles, readText), null)
-  assert.equal(layerFileQuoteProblem('test', 'assert.equal(run(), 2)', 'src/app.test.mjs', layerFiles, readText), null)
-  assert.equal(layerFileQuoteProblem('impl', '何でもよい', 'src/app.mjs', null, readText), null, 'layerFiles 未指定時はスキップ')
+  assert.equal(layerQuoteProblem('impl', 'エラー時に終了状態 1 を返す実装。', 'src/app.mjs', layerFiles, readText), null)
+  assert.equal(layerQuoteProblem('test', 'assert.equal(run(), 2)', 'src/app.test.mjs', layerFiles, readText), null)
+  assert.equal(layerQuoteProblem('impl', '何でもよい', 'src/app.mjs', null, readText), null, 'layerFiles 未指定時はスキップ')
 
-  const noReg = layerFileQuoteProblem('spec', 'エラー時に終了状態 1 を返す実装。', 'src/app.mjs', layerFiles, readText)
+  const noReg = layerQuoteProblem('spec', 'エラー時に終了状態 1 を返す実装。', 'src/app.mjs', layerFiles, readText)
   assert.ok(noReg && noReg.includes('登録されていない'), `未登録層を拒否しない: ${noReg}`)
 
-  const wrongFile = layerFileQuoteProblem('impl', 'assert.equal(run(), 2)', 'src/app.test.mjs', layerFiles, readText)
+  const wrongFile = layerQuoteProblem('impl', 'assert.equal(run(), 2)', 'src/app.test.mjs', layerFiles, readText)
   assert.ok(wrongFile && wrongFile.includes('その層の生成物のファイルに無い'), `別層ファイルを拒否しない: ${wrongFile}`)
 
-  const noQuote = layerFileQuoteProblem('impl', '存在しない引用の文字列です。', 'src/app.mjs', layerFiles, readText)
+  const noQuote = layerQuoteProblem('impl', '存在しない引用の文字列です。', 'src/app.mjs', layerFiles, readText)
   assert.ok(noQuote && noQuote.includes('逐語で無い'), `非逐語引用を拒否しない: ${noQuote}`)
 })
 

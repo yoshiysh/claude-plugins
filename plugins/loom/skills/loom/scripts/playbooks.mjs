@@ -1,11 +1,10 @@
 // playbook と段の data 正本、および形検査（docs/design/loom-playbook.md「共通の段」「goal・todo・playbook」「生成物と照らす先」）。
 // ファイル I/O は持たない。LOOM_CHECKS 等の語彙は ledger の api.mjs から import して参照する（二重定義しない）。
-import { CRITERION_KINDS, FINDING_SEVERITIES, LAYER_IDS, LOOM_CHECKS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, FINDING_SEVERITIES, LAYER_IDS, LOOM_CHECKS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, VERIFY_CHECKS } from '../../ledger/scripts/api.mjs'
 
 export const MAX_STAGE_ROUNDS = 2
 export const HEAVY_SEVERITIES = Object.freeze(['block', 'high'])
-const VERIFY_MACHINE_CHECKS = Object.freeze(['before', 'full', 'repro'])
-const KNOWN_MACHINE_CHECKS = new Set([...LOOM_CHECKS, ...VERIFY_MACHINE_CHECKS])
+const KNOWN_MACHINE_CHECKS = new Set([...LOOM_CHECKS, ...VERIFY_CHECKS])
 const CRITERION_KIND_KEYS = new Set(Object.keys(CRITERION_KINDS))
 
 // 段の表（data 正本）。段を進める driver はこの表だけを駆動し、段ごとの分岐を持たない。

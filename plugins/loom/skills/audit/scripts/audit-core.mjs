@@ -230,19 +230,6 @@ export function layerFilesProblems(layerFiles) {
   }
   return p
 }
-// 引用がその層の生成物のファイルに逐語で存在するかの照合（layerFiles 未指定時はスキップ）。
-export function layerFileQuoteProblem(layer, quote, unitPath, layerFiles, readText) {
-  if (!layerFiles) return null
-  const files = layerFiles[layer]
-  if (!Array.isArray(files) || !files.length) return `層 ${layer} の生成物のファイルが登録されていない`
-  if (unitPath != null && !files.includes(unitPath)) return `層 ${layer} の指摘の引用元 ${unitPath} がその層の生成物のファイルに無い`
-  const matched = files.some((p) => {
-    const text = readText(p)
-    return text != null && quoteProblem(quote, text) === null
-  })
-  if (!matched) return `引用が層 ${layer} の生成物のファイルに逐語で無い`
-  return null
-}
 // 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
 export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : LAYER_IDS)
 // 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
@@ -477,7 +464,8 @@ export function locationProblems(locs, where, allowed, textOf) {
 }
 
 // ---------------- ファイルの段の結果照合 ----------------
-export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = LAYER_IDS, unitPath = null, layerFiles = null, readLayerText = null }) {
+// layerProblem(layer, quote) は層の引用の照合（CLI が書き出す組と同じ組を ledger の layerQuoteProblem で照らす口を渡す）。層のファイルが無ければ null。
+export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = LAYER_IDS, layerProblem = null }) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const lIds = new Set(lenses.map((l) => l.id))
@@ -505,8 +493,8 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds, layers =
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
     p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds), layers }))
-    if (layerFiles && layers && layers.includes(f.layer)) {
-      const lq = layerFileQuoteProblem(f.layer, f.quote, unitPath, layerFiles, readLayerText || (() => unitText))
+    if (layerProblem && layers && layers.includes(f.layer)) {
+      const lq = layerProblem(f.layer, f.quote)
       if (lq) p.push(`${w}: ${lq}`)
     }
   })
@@ -996,7 +984,9 @@ export function buildProbeQuery(L) {
   }
 }
 
-export function applyProbeAnswer(L, answer, textOf, readLayerText = null) {
+// layerProblem(layer, path, quote) は層の引用の照合の口（CLI が write-findings と同じ組を照らす）。L.layer_files があれば要る。
+export function applyProbeAnswer(L, answer, textOf, layerProblem = null) {
+  if (L.layer_files && !layerProblem) throw new LedgerError('layer_files を持つ台帳の probe の答えの取り込みには層の引用の照合の口が要る')
   const b = board(L)
   const pending = L.probe.pending_bundle
   if (!pending) return { problems: ['取り込む問いの束が台帳に開いていない'] }
@@ -1047,12 +1037,9 @@ export function applyProbeAnswer(L, answer, textOf, readLayerText = null) {
         else locs.push(r)
       }
       if (!locs.length) { problems.push(`intent ${j.intent_id} の added_findings に有効な location が無い`); continue }
+      // 事実の path・quote（下）と同じ組（先頭の位置の path と af.quote）を照らす。
       if (L.layer_files) {
-        const reader = readLayerText || ((rel) => {
-          const matching = Object.values(L.assets).filter((a) => a.path === rel)
-          return matching.length ? matching.map((a) => textOf(a)).join('\n') : null
-        })
-        const lq = layerFileQuoteProblem(af.layer, af.quote, locs[0].path, L.layer_files, reader)
+        const lq = layerProblem(af.layer, locs[0].path, af.quote)
         if (lq) { problems.push(`intent ${j.intent_id} の added_findings: ${lq}`); continue }
       }
       const fid = factId('finding', ['probe', jid, norm(af.quote), norm(af.claim)])

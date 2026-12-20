@@ -13,6 +13,7 @@ import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { newLedger, preventNotes, reportNotes } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { ACTION_ADVICE, CAUSE_ADVICE, buildReport } from '../.agents/skills/loom/scripts/loom-report.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SCRIPTS = path.join(ROOT, '.agents', 'skills', 'loom', 'scripts')
@@ -311,7 +312,7 @@ test('limit: next の出力・status.json・CLI status が同じ報告を持つ'
   const s = setupEnv(t)
   assert.equal(initCreate(s, ['--max-agents-total', '3']).code, 0)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 5 }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s), agents_total: 5 }))
   const n = run(['next', '--state', s.state])
   assert.equal(n.output.stop, 'limit')
   assert.equal(n.output.report.stop, 'limit')
@@ -330,7 +331,7 @@ test('needs_input（子の問い）: 子の推奨が child 項に写る。子の
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [withAdvice({ id: 'Q1', text: 'どちらの方式にするか' }, REC), withAdvice({ id: 'Q2', text: '好み' }, NONE)] }))
   const n = run(['next', '--state', s.state])
@@ -354,7 +355,7 @@ test('旧い形（推奨の欄を持たない問い）の子の status は、loo
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [{ id: 'Q1', text: 'どちらの方式にするか' }] }))
   const n = run(['next', '--state', s.state])
@@ -367,7 +368,7 @@ test('blocked: loom の cause（invariant_without_test）の項が、推奨と a
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract('gv1', [{ id: 'C1', text: '既存の挙動を保つ', cites: quote, kind: 'invariant' }]))
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   const n = run(['next', '--state', s.state])
   assert.equal(n.output.stop, 'blocked')
   assert.equal(n.output.cause, 'invariant_without_test')
@@ -379,7 +380,7 @@ test('complete: 頼まれたことの一覧が next の出力と status.json に
   const s = setupEnv(t)
   assert.equal(initCreate(s).code, 0)
   writeChild(s.state, 'goal', 'goal.json', goalContract('gv1', [{ id: 'C1', text: '遅くならない', cites: quote, kind: 'none' }]))
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus())
   const okAudit = (phase) => baseStatus({

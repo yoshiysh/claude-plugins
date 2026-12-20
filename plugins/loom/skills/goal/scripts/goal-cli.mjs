@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CRITERION_KINDS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, sq, submitCmd } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, GOAL_INPUT_KEYS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, readInputs, snapshotFile, sq, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, allIds, attemptsQuestion, contractOf, criteriaQuestion, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems, ledgerProblems, sha, sourcesOf,
   statusOf, unmetQuestions,
@@ -21,7 +21,7 @@ const CHECK_EVIDENCE_BIN = path.resolve(HERE, '../../../lean/.lake/build/bin/che
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 // 入力の旗と台帳の texts・inputs の欄。前後の空白を除く本文（goal・request・decisions・spec）と、そのまま読む本文（criteria・constraints）。
-const INPUT_KEYS = ['goal', 'request', 'decisions', 'spec', 'criteria', 'constraints']
+const INPUT_KEYS = GOAL_INPUT_KEYS
 const TRIMMED = new Set(['goal', 'request', 'decisions', 'spec'])
 const CANONICAL_PREFIX = { criteria: 'AC', constraints: 'D' }
 const REPEAT = new Set(['target', 'context'])
@@ -55,10 +55,6 @@ const need = (o, k) => {
   return o[k]
 }
 const read = (f) => readFileSync(f, 'utf8')
-function snapshot(file) {
-  const bytes = readFileSync(file)
-  return { text: bytes.toString('utf8'), sha: sha(bytes) }
-}
 const inside = (root, p) => p === root || p.startsWith(root + path.sep)
 const realOr = (p) => { try { return realpathSync(p) } catch { return p } }
 const textOf = (k, raw) => (TRIMMED.has(k) ? raw.trim() : raw)
@@ -78,28 +74,21 @@ function sameStoredText(key, liveText, savedText) {
 // 読み取った本文と指紋は同じバイト列から得る。
 function currentTexts(L) {
   const t = checkTexts(L)
-  const changed = []
-  const missing = []
+  const { texts, changes, missing } = readInputs(L.inputs)
+  const changedKeys = new Set(changes.map((c) => c.key))
   const inconsistent = []
   for (const k of INPUT_KEYS) {
-    const tracked = L.inputs[k]
-    if (!tracked) continue
-    let input
-    try { input = snapshot(tracked.path) } catch {
-      missing.push(tracked.path)
-      continue
-    }
-    const text = textOf(k, input.text)
-    if (input.sha !== tracked.sha) changed.push([k, input.sha])
-    else if (!sameStoredText(k, text, t[k])) inconsistent.push(tracked.path)
+    if (!Object.hasOwn(texts, k)) continue
+    const text = textOf(k, texts[k])
+    if (!changedKeys.has(k) && !sameStoredText(k, text, t[k])) inconsistent.push(L.inputs[k].path)
     t[k] = text
   }
-  return { t, changed, missing, inconsistent }
+  return { t, changed: changes, missing: missing.map((m) => m.path), inconsistent }
 }
 // 照らして通った本文の、読み直した入力の sha を台帳に入れる（except は回答が自分で inputs を決める欄）。
 function takeChanged(L, changed, except = []) {
-  for (const [k, h] of changed) if (!except.includes(k)) L.inputs[k].sha = h
-  if (changed.length) addEvent(L, { stage: STEP, kind: 'sources_changed', text: `引用元のファイルが変わった: ${changed.map(([k]) => k).join('・')}（目標の照合からやり直す）` })
+  for (const c of changed) if (!except.includes(c.key)) L.inputs[c.key].sha = c.new_sha
+  if (changed.length) addEvent(L, { stage: STEP, kind: 'sources_changed', text: `引用元のファイルが変わった: ${changed.map((c) => c.key).join('・')}（目標の照合からやり直す）` })
 }
 // 本文を照らす。通れば項目、通らなければ problems つきで拒む。
 function checkFrame(t, L, message) {
@@ -164,7 +153,7 @@ function cmdInit(o) {
     const file = files[k]
     if (file) {
       let input
-      try { input = snapshot(file) } catch {
+      try { input = snapshotFile(file) } catch {
         throw fail('読めないファイルがある（台帳は作っていない）', { stop: 'blocked', cause: 'input', missing: [file] })
       }
       inputs[k] = { path: file, sha: input.sha }
@@ -219,7 +208,7 @@ function refreshFrame(H, L, { t, changed, missing, inconsistent } = currentTexts
   withdrawContract(H, L)
   let g
   try { g = checkFrame(t, L, '') } catch (e) {
-    return stop(H, L, 'blocked', [`引用元のファイルが変わり、引用か path の照合を通らない: ${changed.map(([k]) => L.inputs[k].path).join(', ')}（直すか元に戻して next を流す）`], { cause: 'input', extra: { problems: e.extra.problems } })
+    return stop(H, L, 'blocked', [`引用元のファイルが変わり、引用か path の照合を通らない: ${changed.map((c) => c.path).join(', ')}（直すか元に戻して next を流す）`], { cause: 'input', extra: { problems: e.extra.problems } })
   }
   applyFrame(L, t, g)
   takeChanged(L, changed)
@@ -256,9 +245,10 @@ function cmdNext(o) {
     const P = L.pending
     // 1. 開いた呼び出しがあれば同じ args を返す。
     if (P) return { step: P.step, call_id: P.call_id, args: P.args, estimate_agents: P.workers.length }
-    // 2・3. 受け付けた入力を読み直す。goal 確定済みなら引用元変更で再照合に戻さず source_changes を開示する。
+    // 2・3. 受け付けた入力を読み直す。確定済みの goal の引用元が変わったときは、照合に戻さず Lean も流さずに source_changes を開示する。
+    // 変わっていなければ 5・6 で Lean の検査をやり直す（検証器の障害や拒否は確定の後でも契約を取り下げる）。
     const inputs = currentTexts(L)
-    if (L.verifiedGoalVersion && L.stopped?.stop === 'complete') {
+    if (L.verifiedGoalVersion && L.stopped?.stop === 'complete' && inputs.changed.length) {
       if (inputs.missing.length) {
         withdrawContract(H, L)
         return stop(H, L, 'blocked', ['受け付けた入力ファイルが読めない（置き直して next を流す）'], { cause: 'input', extra: { missing: inputs.missing } })
@@ -267,14 +257,7 @@ function cmdNext(o) {
         withdrawContract(H, L)
         return stop(H, L, 'blocked', [INCONSISTENT_INPUT], { cause: 'input', extra: { inconsistent: inputs.inconsistent } })
       }
-      const source_changes = inputs.changed.map(([key, new_sha]) => ({ key, path: L.inputs[key].path, old_sha: L.inputs[key].sha, new_sha }))
-      return {
-        stop: 'complete',
-        reasons: L.stopped.reasons,
-        questions: [],
-        version: L.verifiedGoalVersion,
-        ...(source_changes.length ? { source_changes } : {}),
-      }
+      return { stop: 'complete', reasons: L.stopped.reasons, questions: [], version: L.verifiedGoalVersion, source_changes: inputs.changed }
     }
     const blocked = refreshFrame(H, L, inputs)
     if (blocked) return blocked
@@ -420,7 +403,7 @@ function answerFrame(L, id, o) {
     rejectInside(need(o, 'state'), [file])
   }
   let input
-  try { input = file ? snapshot(file) : { text: o.text } } catch {
+  try { input = file ? snapshotFile(file) : { text: o.text } } catch {
     throw fail('読めないファイル（台帳は変えていない）', { stop: 'blocked', cause: 'input', missing: [file] })
   }
   const { t, changed, inconsistent } = currentTexts(L)

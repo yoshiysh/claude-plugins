@@ -38,7 +38,7 @@ test('旧契約は Lean の照合結果があるまで init・next で使えな�
 })
 
 for (const [condition, statusChange] of [
-  ['Lean の照合済み版がない場合', { verified_goal_version: undefined }],
+  ['Lean の照合済み版がない場合', { verified_goal_version: undefined, verified_inputs: undefined }],
   ['Goal が未完了の場合', { stopped: null }],
 ]) {
   test(`reframe: ${condition}は枠を変えずに拒む`, (t) => {
