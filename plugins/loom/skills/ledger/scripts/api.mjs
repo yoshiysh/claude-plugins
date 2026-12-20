@@ -13,7 +13,7 @@ import {
   outsideChanges, packUnitsTo, query, recordCall, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
 import {
-  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID,
+  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, LOOM_CHECKS, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID,
   attachedEntry, checkContract, checkName, checkSequence, entryFor, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
@@ -450,7 +450,7 @@ export { readContract, listContracts, readAttached, readLog, readFindings, readT
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, readParentRef, readSelfRun, runsParent, unsettledOf, runTransition, failureClass, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, stageEntry, stageRounds, openFindings, reorderCount, afterRound, findingsFile, findingKey, boardProblems }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, stageEntry, stageRounds, openFindings, reorderCount, afterRound, findingsFile, findingKey, boardProblems }
 export const goalVerified = (goal, status) => !!goal && status?.stopped?.stop === 'complete' && status.verified_goal_version === goal.version
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
@@ -575,7 +575,7 @@ export const SURFACE = Object.freeze({
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
-    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID',
+    'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS',
     'stageEntry', 'stageRounds', 'openFindings', 'reorderCount', 'afterRound', 'findingsFile', 'findingKey', 'boardProblems',
     'unsettledOf', 'runTransition', 'failureClass', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),

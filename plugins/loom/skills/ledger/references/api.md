@@ -285,7 +285,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
-| `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode`・`cycle_limit`・`skills`・`skipped_audits`・`unverified`・`notes`。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
+| `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode` か `playbook` のちょうど一方・`cycle_limit`・`skills`・`skipped_stages`（playbook のときの外した段）・`unverified`・`notes`。`stopped.stop` は `failed`・`cancelled` も受ける。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
 | `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、Lean で照合済みの契約版 `verified_goal_version`（任意）を加える |
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |

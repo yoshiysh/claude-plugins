@@ -83,6 +83,14 @@ export const ACTION_ADVICE = Object.freeze({
     risk: UNKNOWN,
     answer_with: '利用者が別の変更として入れる（loom の CLI では答えない）',
   },
+  failed: {
+    kind: 'failed',
+    ask: '終わる返しで run が終了した。同じ黒板で続けるか、goal を直して新しい黒板でやり直すか',
+    recommendation: null, why_none: '残る指摘を受け入れて同じ黒板で続けるか、goal を直すかは利用者の判断',
+    impact: '同じ黒板で続けると新しい run（todo-<n+1>.json）が始まる。goal を直す場合は新しい stateDir でやり直す',
+    risk: '根本原因を残したまま続けると下流の段で同じ欠陥が再発する',
+    answer_with: '同じ黒板で続けるなら CLI expand-todo --state <stateDir> [--playbook <id>]、やり直すなら新しい stateDir で CLI init',
+  },
 })
 
 export const idKind = (id) => {

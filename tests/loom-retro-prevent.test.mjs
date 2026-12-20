@@ -94,5 +94,5 @@ test('受け入れ(a): 再発を止める提案が routes 契約の prevent に�
 test('loom の CLI は判断を H.log で直に書かず decide で出来事と行を対にして書く（出来事の源を取り零さない）', () => {
   const src = readFileSync(path.join(import.meta.dirname, '..', '.agents', 'skills', 'loom', 'scripts', 'loom-cli.mjs'), 'utf8')
   assert.equal(/\bH\.log\(/.test(src), false)
-  assert.equal((src.match(/\bH\.decide\(/g) || []).length, 4)
+  assert.equal((src.match(/\bH\.decide\(/g) || []).length, 5)
 })

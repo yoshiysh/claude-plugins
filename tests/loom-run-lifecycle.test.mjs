@@ -186,7 +186,7 @@ const verifyAsks = (e) => writeChild(e, 'verify', 'status.json', { ...verifyCont
 const VERIFY_ASKS_OUTPUT = {
   ok: true, stop: 'needs_input', reasons: ['スキル verify が needs_input で止まった', '確認が要る'],
   halted_skill: { skill: 'verify', status_path: 'out/verify/status.json', stop: 'needs_input', reasons: ['確認が要る'], cause: null, questions: [VERIFY_Q] },
-  questions: [VERIFY_Q], skipped_audits: [], agents_total: 7,
+  questions: [VERIFY_Q], agents_total: 7,
   report: {
     stop: 'needs_input', headline: '利用者の判断を待って止まっている（1 件）',
     asked: [{ id: 'G1', kind: 'goal', text: '機能 A が動く', state: 'pending', result: '停止のため、まだ確かめていない' }],
@@ -263,7 +263,7 @@ test('U3C20 (U3A17): blocked で止まった後に原因を直して手を返す
 
 test('U3C21 (U3A17): limit で止まった後に config で上限を上げて手を返す next を流すと、limit の行の後に resume の行が 1 行あり、続く start が同じ run に入る', (t) => {
   const e = env(t)
-  ok(init(e, ['--audit-phases', 'impl', '--max-agents-total', '3']))
+  ok(init(e, ['--max-agents-total', '3']))
   writeChild(e, 'goal', 'goal.json', goalContract('gv1'))
   writeChild(e, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 2 }))
   writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1'))

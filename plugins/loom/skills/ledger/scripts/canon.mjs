@@ -51,13 +51,14 @@ const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実�
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。
 const LAYER_MAP = { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' }
+// 生成物の ID の層（references/api.md「段・層・todo・指摘（P1）」）。
+const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 // </ledger-checks>
 // 再発を止める提案の層の順（上ほど強い）。この配列が正本（retro の references/design.md「再発を止める提案（#332）」はこの定数を指す）。
 const PREVENT_LEVELS = Object.freeze(['structure', 'type', 'lint', 'test', 'doc'])
-// 段・層・指摘の重さ（references/api.md「段・層・todo・指摘（P1）」）。区間の外に置くのは、使う Workflow source がまだ無く、7 つの source に使わない写しを置かないため。
+// 段・層・指摘の重さ（references/api.md「段・層・todo・指摘（P1）」）。
 // STAGE_IDS の並びに意味は無く、check 以外の段の上流から下流への順は STAGE_RANK が決める。goal は層だが、どの段も作らないので LAYER_STAGE の鍵に無い。
 const STAGE_IDS = Object.freeze(['check', 'analyze', 'prd', 'spec', 'test', 'impl'])
-const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 const LAYER_STAGE = Object.freeze({ analysis: 'analyze', prd: 'prd', spec: 'spec', test: 'test', design: 'impl', impl: 'impl' })
 const STAGE_LAYERS = Object.freeze(Object.fromEntries(STAGE_IDS.map((s) => [s, Object.freeze(LAYER_IDS.filter((l) => LAYER_STAGE[l] === s))])))
 // 段の上流から下流への順は、段が持つ層の LAYER_IDS の位置の最小で並べたもの（生成物の層の順）。層を持たない check は鍵に無い。

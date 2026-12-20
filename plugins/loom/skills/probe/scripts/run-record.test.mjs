@@ -104,7 +104,7 @@ const QUOTE = 'エラー時に終了状態 1 を返す実装になっている�
 const ANSWERS = {
   exam: () => ({ verdict: 'keep', summary: '終了状態 1 の実装が仕様 2 と食い違っている', quote: QUOTE, support: ['F1'], added_findings: [] }),
   confirm: () => ({ verdict: 'agree', quote: QUOTE, reason: '本文の記述と一致する' }),
-  group: () => ({ groups: [{ id: 'G1', layer: '実装', root_cause: '終了状態の不一致', keys: ['F1'] }], unassigned: [] }),
+  group: () => ({ groups: [{ id: 'G1', layer: 'impl', root_cause: '終了状態の不一致', keys: ['F1'] }], unassigned: [] }),
 }
 // 意図を 2 つ持つ束（1 つの claim で 2 担当を取る）。
 const twoIntents = (doc) => {

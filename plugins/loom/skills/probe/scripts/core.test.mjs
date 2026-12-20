@@ -50,7 +50,7 @@ test('needsConfirm: all は常に真、sample は drop または added_findings 
 test('groupTargetKeys: finding で keep+agree または drop+disagree の basis[0] だけを返し、参照のみや義務未指定を除外する', () => {
   const mkFact = (id, unit = 'U1', extra = {}) => ({
     id, type: 'finding', origin: 'file', unit, claim: 'c', quote: 'q',
-    subject: null, obligation: 'AC1', layer: '実装', severity: 'HIGH', confidence: 'high',
+    subject: null, obligation: 'AC1', layer: 'impl', severity: 'HIGH', confidence: 'high',
     claim_kind: 'doc_mismatch', evidence_level: 1, locations: [], ...extra,
   })
   const L = newLedger({

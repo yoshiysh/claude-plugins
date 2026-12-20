@@ -7,9 +7,6 @@ import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseS
 
 export const MODES = ['create', 'update', 'review', 'plan']
 export const PHASES = ['baseline', 'design', 'impl', 'review']
-// 検査を挟む段の選択（--audit-phases）で選べる段。既定は全て。review の検査は review の本体なので外せない。
-export const AUDIT_PHASES = ['baseline', 'design', 'impl']
-export const MODE_AUDITS = { create: ['design', 'impl'], update: ['baseline', 'design', 'impl'], review: [], plan: ['design'] }
 // Issue を作る GitHub の repo（owner/name）の形。正本は ledger の GH_REPO_RE（issue の契約の repo と issue の --repo も同じ）。
 export const ISSUE_REPO_RE = GH_REPO_RE
 export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 400, max_unit_rounds: 2 }
@@ -56,8 +53,9 @@ const arr = (x) => (Array.isArray(x) ? x : [])
 export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
 
 export function newLedger({
-  mode, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
-  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, auditPhases = null, executable = true, issueRepo = null, measure = [],
+  mode = null, playbook = null, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
+  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, executable = true, issueRepo = null, measure = [],
+  layerFiles = {},
 }) {
   return {
     version: 1,
@@ -72,8 +70,10 @@ export function newLedger({
     hints_read: [],
     stopped: null,
     mode,
+    playbook,
     repo,
     sources: { request, goal, decisions, spec, criteria, constraints },
+    goal_source_hashes: null,
     inputs: [...inputs],
     targets: [...targets],
     checks: checks.map((c) => [...c]),
@@ -83,13 +83,17 @@ export function newLedger({
     measure: measure.map((m) => ({ ...m })),
     config: { ...DEFAULT_CONFIG, ...config },
     audit_config: { ...auditConfig },
-    audit_phases: auditPhases ? [...auditPhases] : [...AUDIT_PHASES],
     executable: Boolean(executable),
     // plan だけが持つ、Issue を作る repo（owner/name）。run の始めに利用者が固定する。
     issue_repo: issueRepo,
+    // playbook 経路の黒板対応表（各 run_id → todo-<n>.json の run 番号）・開示する軽い指摘・層ごとの生成物ファイル。
+    run_todos: {},
+    disclosed_findings: [],
+    layer_files: { ...layerFiles },
+    stage_artifacts: {},
+    stage_rules: {},
     // 各段の消化印（直前の周の契約指紋を stale_sigs に記録し、子スキルの cycle 番号に依存せず再実行を判別する）。
     baseline_done: false,
-    goal_recheck: false,
     audit_frame_sigs: {}, // { [phase]: sig }
     stale_sigs: {}, // { design_audit?, impl_audit?, verify?, retro_status? }
     repro_done: {}, // { [phase]: key }
@@ -107,11 +111,13 @@ export function newLedger({
 
 export function validateLedger(L) {
   const p = []
-  if (!MODES.includes(L.mode)) p.push(`mode が ${MODES.join('・')} のどれでもない: ${L.mode}`)
+  const hasMode = typeof L.mode === 'string' && L.mode.length > 0
+  const hasPlaybook = typeof L.playbook === 'string' && L.playbook.length > 0
+  if (hasMode === hasPlaybook) p.push('mode と playbook のちょうど一方を持つこと')
+  else if (hasMode && !MODES.includes(L.mode)) p.push(`mode が ${MODES.join('・')} のどれでもない: ${L.mode}`)
   if (typeof L.repo !== 'string' || !L.repo) p.push('repo が文字列でない')
   if (!L.sources || typeof L.sources !== 'object' || typeof L.sources.request !== 'string' || typeof L.sources.goal !== 'string') p.push('sources が request と goal を持たない')
   if (!L.config || typeof L.config !== 'object') p.push('config が object でない')
-  if (!Array.isArray(L.audit_phases)) p.push('audit_phases が配列でない')
   if (!Array.isArray(L.pending_rework)) p.push('pending_rework が配列でない')
   if (!Array.isArray(L.human)) p.push('human が配列でない')
   if (!Array.isArray(L.answers)) p.push('answers が配列でない')
@@ -124,18 +130,6 @@ export function validateLedger(L) {
   }
   return p
 }
-
-// 外した段（mode が流す段のうち、--audit-phases に無いもの）と理由。
-export function skippedAudits(L) {
-  return MODE_AUDITS[L.mode]
-    .filter((p) => !arr(L.audit_phases).includes(p))
-    .map((phase) => ({
-      phase,
-      reason: `--audit-phases（${arr(L.audit_phases).join(',')}）で外したので、この段の検査（audit）を流していない。この段の指摘・見ていない単位の記録は無い`,
-    }))
-}
-
-export const runsAuditPhase = (L, phase) => phase === 'review' || arr(L.audit_phases).includes(phase)
 
 // 周の上限: max_cycles に、answer した cycles#<周> の件数（id ごとに 1 回）を足したもの。dismiss は周を進めないので数えない。
 export const cycleLimit = (L) => L.config.max_cycles + new Set(arr(L.answers).filter((a) => a.id.startsWith('cycles#') && !a.dismiss).map((a) => a.id)).size
@@ -178,7 +172,7 @@ export function classifyFindings(auditStatus, verifyStatus = null) {
 }
 
 // 目標・方針の層（利用者に返す層）か。
-const GOAL_LAYERS = new Set(['目標', '方針', '目標・方針'])
+const GOAL_LAYERS = new Set(['目標', '方針', '目標・方針', 'goal'])
 export const isGoalLayerFinding = (f) => GOAL_LAYERS.has(f && f.layer)
 
 // audit の停止が「完了」または「上の層の指摘・群・検証不能だけの needs_input」（docs/design/loom.md:305）か。
@@ -580,9 +574,9 @@ export function decide(L, snap0) {
     })
   }
 
-  // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり・回答後の再照合待ち）
-  if (L.goal_recheck || !goalVerified(snap.goal, snap.goalStatus) || arr(snap.goal.unmet).length > 0) {
-    return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus, recheck: !!L.goal_recheck }
+  // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり）
+  if (!goalVerified(snap.goal, snap.goalStatus) || arr(snap.goal.unmet).length > 0) {
+    return { action: 'call', skill: 'goal', initialized: !!snap.goalStatus }
   }
 
   const goalVer = snap.goal.version
@@ -623,7 +617,7 @@ export function decide(L, snap0) {
   }
 
   // 7. mode === 'update' の現状検査（baseline）
-  if (L.mode === 'update' && runsAuditPhase(L, 'baseline') && !L.baseline_done) {
+  if (L.mode === 'update' && !L.baseline_done) {
     const baseAudit = snap.audits && snap.audits.baseline
     if (!isAuditDone(baseAudit) || baseAudit.goal_version !== goalVer) {
       return { action: 'call', skill: 'audit', phase: 'baseline', initialized: Object.keys(snap.audits || {}).length > 0 }
@@ -661,13 +655,13 @@ export function decide(L, snap0) {
     return stop('blocked', [`目標の版が ${snap.design.goal_version} から ${goalVer} に変わったが、design は既存の台帳で目標の版を差し替えられない（新しい stateDir でやり直す）`], { cause: 'goal_changed' })
   }
   if (!snap.design || !snap.designStatus || !snap.designStatus.stopped || snap.designStatus.stopped.stop !== 'complete') {
-    return { action: 'call', skill: 'design', initialized: !!snap.designStatus, baseline: L.mode === 'update' && runsAuditPhase(L, 'baseline') && L.baseline_done }
+    return { action: 'call', skill: 'design', initialized: !!snap.designStatus, baseline: L.mode === 'update' && L.baseline_done }
   }
 
   const designVer = snap.design.version
 
   // 9. audit (phase: 'design')（問題があれば retro を自動起動せず停止する）
-  if (runsAuditPhase(L, 'design')) {
+  {
     const dAudit = snap.audits && snap.audits.design
     const dKey = auditKey(L.cycle, 'design', designVer)
     const dSig = contractSig(dAudit)
@@ -771,7 +765,7 @@ export function decide(L, snap0) {
 
   // 13. audit (phase: 'impl') + verify (mode: 'repro')（問題があれば retro を自動起動せず停止する）
   let implUnverified = []
-  if (runsAuditPhase(L, 'impl')) {
+  {
     const iAudit = snap.audits && snap.audits.impl
     const iKey = auditKey(L.cycle, 'impl', implKey)
     const iSig = contractSig(iAudit)
@@ -816,6 +810,9 @@ export function buildStatus(L, snap0, unverified = []) {
     ...q,
     text: `[${h.skill}${h.phase ? `:${h.phase}` : ''}] ${q.text}`,
   })))
+  const skippedStages = arr(snap.todo && snap.todo.items)
+    .filter((i) => i && i.state === 'skipped')
+    .map((i) => ({ stage: i.stage, reason: i.reason }))
   return {
     schema: 1,
     cycle: L.cycle,
@@ -829,10 +826,11 @@ export function buildStatus(L, snap0, unverified = []) {
     calls: L.calls,
     agents_total: totalAgents(snap),
     unseen: passedBefore(L, snap).map((p) => ({ what: p, why: PASSED_BEFORE })),
-    mode: L.mode,
+    ...(L.mode ? { mode: L.mode } : {}),
+    ...(L.playbook ? { playbook: L.playbook } : {}),
+    ...(L.playbook ? { skipped_stages: skippedStages } : {}),
     cycle_limit: cycleLimit(L),
     skills,
-    skipped_audits: skippedAudits(L),
     unverified,
     experiments: arr(snap.designStatus && snap.designStatus.experiment_answers),
     ...(L.stopped && L.report ? { report: L.report } : {}),

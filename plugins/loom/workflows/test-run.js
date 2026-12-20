@@ -61,6 +61,8 @@ const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実�
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。
 const LAYER_MAP = { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' }
+// 生成物の ID の層（references/api.md「段・層・todo・指摘（P1）」）。
+const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 // </ledger-checks>
 
 const WRITE_SCHEMA = {

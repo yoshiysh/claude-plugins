@@ -45,7 +45,7 @@ export function seededQuery(file, extra = {}) {
         id: 'F1', type: 'finding', origin: 'file', unit: 'U1',
         claim: 'エラー時の終了状態が 1 のままになっている',
         quote: 'エラー時に終了状態 1 を返す実装になっている。',
-        subject: 'exit_code', obligation: 'AC1', layer: '実装',
+        subject: 'exit_code', obligation: 'AC1', layer: 'impl',
         severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 1,
         locations: [{ unit: 'U1', file, start: 1, end: 10, quote: 'エラー時に終了状態 1 を返す実装になっている。' }],
       },

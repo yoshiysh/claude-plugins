@@ -414,7 +414,7 @@ test('U2C48・U2A35: loom の H.init と、子の design の H.init・claim・su
 
 // ---------------- 自分の run を持つ持ち主の口（H.ownRun・H.guard・H.settleOwn・runRepoOf・own の失敗の形） ----------------
 
-const loomStatus = (extra = {}) => validStatus({ stopped: null, questions: [], mode: 'create', cycle_limit: 2, skills: [], skipped_audits: [], unverified: [], notes: [], ...extra })
+const loomStatus = (extra = {}) => validStatus({ stopped: null, questions: [], mode: 'create', cycle_limit: 2, skills: [], unverified: [], notes: [], ...extra })
 const retroStatus = () => validStatus({ stopped: null, questions: [] })
 const outOf = (state, owner, f) => path.join(state, 'out', owner, f)
 // 根の下の全ての run の記録の場所（<根>/<親>/<run_id>）。

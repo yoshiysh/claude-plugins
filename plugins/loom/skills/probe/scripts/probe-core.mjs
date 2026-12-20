@@ -3,13 +3,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, MAX_ATTEMPTS, ROUTE_LAYERS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, preventionProblems, quoteProblem, workflowSource,
+  LAYER_IDS, MAX_ATTEMPTS, ROUTE_LAYERS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, preventionProblems, quoteProblem, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('probe-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, SEVERITIES, CONFIDENCES, CLAIM_KINDS, AUDIT_EVIDENCE_LEVELS, CONFIRM_VERDICTS, isStr, arr, canon, norm, quoteProblem, checkPlannedIntents, checkGroups }`)()
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_IDS, SEVERITIES, CONFIDENCES, CLAIM_KINDS, AUDIT_EVIDENCE_LEVELS, CONFIRM_VERDICTS, isStr, arr, canon, norm, quoteProblem, checkPlannedIntents, checkGroups }`)()
 
 export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf }
 
@@ -151,7 +151,7 @@ export function groupTargetKeys(L) {
     if (!ok) continue
     const obligation = f.obligation || it.exam.obligation || (c && c.obligation) || null
     const layer = f.layer || it.exam.layer || (c && c.layer) || null
-    if (!obligation || !AUDIT_LAYERS.includes(layer) || onlyContext(f)) continue
+    if (!obligation || !LAYER_IDS.includes(layer) || onlyContext(f)) continue
     if (!keys.includes(it.basis[0])) keys.push(it.basis[0])
   }
   return keys
@@ -256,7 +256,7 @@ export function checkExamResult(it, rep, readFileText, fallbackTexts = []) {
     if (!C.isStr(af.claim)) p.push('added_findings.claim が空')
     const afq = readableQuoteOk(af.quote, it.readable_files, readFileText, fallbackTexts)
     if (afq) p.push(`added_findings.quote: ${afq}`)
-    if (!C.AUDIT_LAYERS.includes(af.layer)) p.push(`added_findings.layer が不正: ${af.layer}`)
+    if (!C.LAYER_IDS.includes(af.layer)) p.push(`added_findings.layer が不正: ${af.layer}`)
     if (!C.SEVERITIES.includes(af.severity)) p.push(`added_findings.severity が不正: ${af.severity}`)
     if (!C.CONFIDENCES.includes(af.confidence)) p.push(`added_findings.confidence が不正: ${af.confidence}`)
     if (!C.CLAIM_KINDS.includes(af.claim_kind)) p.push(`added_findings.claim_kind が不正: ${af.claim_kind}`)

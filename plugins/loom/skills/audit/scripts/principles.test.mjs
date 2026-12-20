@@ -175,7 +175,7 @@ test('通し: 読んだ原則を観点の種にした指摘は status の findin
       seen.answer = 'found'
       base.findings.push({
         lens: 'L1', claim: '終了状態が仕様と違う', quote: 'エラー時に終了状態 1 を返す実装。', obligation: 'AC1',
-        confidence: 'high', severity: 'HIGH', layer: '実装', claim_kind: 'behavior', evidence_level: 2,
+        confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'behavior', evidence_level: 2,
       })
       return base
     },
@@ -192,7 +192,7 @@ test('通し: 読んだ原則を観点の種にした指摘は status の findin
         return { intent_id: it.id, key: it.key, verdict, summary: '照合した', quote: Q, support: it.related || [], added_findings: [], confirm: null }
       })
       const keys = q.intents.filter((it) => it.kind === 'finding').flatMap((it) => it.basis)
-      return { schema: 1, bundle_id: q.bundle_id, judgments, undecided: [], groups: q.group.enabled ? { groups: [{ id: '1', layer: '実装', root_cause: '終了状態コードの不一致', keys }], unassigned: [] } : null }
+      return { schema: 1, bundle_id: q.bundle_id, judgments, undecided: [], groups: q.group.enabled ? { groups: [{ id: '1', layer: 'impl', root_cause: '終了状態コードの不一致', keys }], unassigned: [] } : null }
     },
   })
   const st = cli('status', '--state', s.state)

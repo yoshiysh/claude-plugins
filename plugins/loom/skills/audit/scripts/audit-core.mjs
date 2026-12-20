@@ -3,13 +3,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  AUDIT_LAYERS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
+  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, UPPER, SEVERITIES, DEFECT_ACTIONS, EVIDENCE_LEVELS, AUDIT_EVIDENCE_LEVELS, CLAIM_KINDS, isStr, arr, canon, norm, fenceMask, quoteProblem, unitKey, unitText, checkGoals, checkPlan, UNIT_QUESTIONS, ANSWERS, goalIdOf, checkUnitVerdict, unitDefects, checkGroups }`)()
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, LAYER_IDS, UPPER, SEVERITIES, DEFECT_ACTIONS, EVIDENCE_LEVELS, AUDIT_EVIDENCE_LEVELS, CLAIM_KINDS, isStr, arr, canon, norm, fenceMask, quoteProblem, unitKey, unitText, checkGoals, checkPlan, UNIT_QUESTIONS, ANSWERS, goalIdOf, checkUnitVerdict, unitDefects, checkGroups }`)()
 
 export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo }
 
@@ -203,24 +203,48 @@ function jsGroups(lines, size, max) {
 export const goalIds = (L) => [...L.goal.items, ...L.goal.criteria, ...L.goal.constraints].map((x) => x.id)
 export const frameSigOf = ({ goalVersion, userLenses, rules, link }) => sha(canon({ goalVersion, userLenses: userLenses || [], rules: rules || null, link: link || null })).slice(0, 16)
 
-// --lenses の束の規則（{ layers, text }）。layers は AUDIT_LAYERS の空でない重複の無い部分集合、text は空でない文字列。
+// --lenses の束の規則（{ layers, text }）。layers は LAYER_IDS の空でない重複の無い部分集合、text は空でない文字列。
 export function lensRulesProblems(rules) {
   if (rules === null) return []
   if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return ['rules が { layers, text } の object でない']
   const p = []
   const extra = Object.keys(rules).filter((k) => !['layers', 'text'].includes(k))
   if (extra.length) p.push(`rules に知らない欄: ${extra.join('・')}`)
-  if (!Array.isArray(rules.layers) || !rules.layers.length) p.push(`rules.layers が空でない配列でない（層は ${AUDIT_LAYERS.join('・')} から選ぶ）`)
+  if (!Array.isArray(rules.layers) || !rules.layers.length) p.push(`rules.layers が空でない配列でない（層は ${LAYER_IDS.join('・')} から選ぶ）`)
   else {
-    const out = rules.layers.filter((l) => !AUDIT_LAYERS.includes(l))
-    if (out.length) p.push(`rules.layers に層の外の名前: ${out.join('・')}（層は ${AUDIT_LAYERS.join('・')}）`)
+    const out = rules.layers.filter((l) => !LAYER_IDS.includes(l))
+    if (out.length) p.push(`rules.layers に層の外の名前: ${out.join('・')}（層は ${LAYER_IDS.join('・')}）`)
     if (new Set(rules.layers).size !== rules.layers.length) p.push('rules.layers に重複がある')
   }
   if (!C.isStr(rules.text)) p.push('rules.text が空')
   return p
 }
+// 層ごとの生成物ファイル対応表（{ [layer]: [path, ...] }）の形検査。
+export function layerFilesProblems(layerFiles) {
+  if (layerFiles === null || layerFiles === undefined) return []
+  if (!layerFiles || typeof layerFiles !== 'object' || Array.isArray(layerFiles)) return ['layer_files が { [layer]: [path, ...] } の object でない']
+  const p = []
+  for (const [k, v] of Object.entries(layerFiles)) {
+    if (!LAYER_IDS.includes(k)) p.push(`layer_files に層の外の鍵: ${k}（層は ${LAYER_IDS.join('・')}）`)
+    if (!Array.isArray(v) || v.some((x) => !C.isStr(x))) p.push(`layer_files.${k} が空でない文字列の配列でない`)
+  }
+  return p
+}
+// 引用がその層の生成物のファイルに逐語で存在するかの照合（layerFiles 未指定時はスキップ）。
+export function layerFileQuoteProblem(layer, quote, unitPath, layerFiles, readText) {
+  if (!layerFiles) return null
+  const files = layerFiles[layer]
+  if (!Array.isArray(files) || !files.length) return `層 ${layer} の生成物のファイルが登録されていない`
+  if (unitPath != null && !files.includes(unitPath)) return `層 ${layer} の指摘の引用元 ${unitPath} がその層の生成物のファイルに無い`
+  const matched = files.some((p) => {
+    const text = readText(p)
+    return text != null && quoteProblem(quote, text) === null
+  })
+  if (!matched) return `引用が層 ${layer} の生成物のファイルに逐語で無い`
+  return null
+}
 // 指摘・群・判定に付けてよい層。束の規則が無ければ全ての層。
-export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : AUDIT_LAYERS)
+export const usableLayers = (L) => (L.lens_rules ? L.lens_rules.layers : LAYER_IDS)
 // 束の規則を読み手（ファイルの段・全文レビュー）へ渡す形。読み手ごとに形を変えないため 1 か所で組む。
 export const rulesFor = (L) => (L.lens_rules ? { rules: { layers: L.lens_rules.layers, text: L.lens_rules.text } } : {})
 const goalOf = (goalContract) => ({
@@ -232,7 +256,7 @@ const goalOf = (goalContract) => ({
   decisions: goalContract.decisions.map((x) => ({ ...x })),
 })
 
-export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null }) {
+export function newLedger({ goalContract, targets, contexts = [], repo, lenses = [], rules = null, roles, seeds = [], config = {}, phase = null, link = null, layerFiles = null, stage = null }) {
   const userLenses = (lenses || []).map((l) => ({ ...l, origin: 'user' }))
   return {
     version: 1,
@@ -240,6 +264,8 @@ export function newLedger({ goalContract, targets, contexts = [], repo, lenses =
     cycle: 1,
     round_start: 1,
     phase,
+    stage,
+    layer_files: layerFiles,
     phase_start: { cycle: 1, agents: 0, events: 0, reframes: 0 },
     phase_records: [],
     pending: null,
@@ -294,7 +320,7 @@ function resetUnit(a, cycle) {
   a.cycle = cycle
 }
 
-export function startPhase(L, { goalContract, targets, contexts, repo, lenses, rules = null, phase, link }) {
+export function startPhase(L, { goalContract, targets, contexts, repo, lenses, rules = null, phase, link, layerFiles, stage }) {
   const curLabel = L.phase || 'default'
   const prevEvents = phaseEvents(L)
   const b = board(L)
@@ -308,6 +334,8 @@ export function startPhase(L, { goalContract, targets, contexts, repo, lenses, r
   L.cycle += 1
   L.round_start = L.cycle
   L.phase = phase
+  if (stage !== undefined) L.stage = stage
+  if (layerFiles !== undefined) L.layer_files = layerFiles
   L.phase_start = { cycle: L.cycle, agents: L.agents.length, events: L.events.length, reframes: 0 }
   L.pending = null
   L.stopped = null
@@ -424,7 +452,7 @@ export function principlesOfFinding(f, lens) {
   return C.arr(lens && lens.seeds).map((s) => ({ principle: s.principle, changed: s.changed }))
 }
 
-export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null, layers = AUDIT_LAYERS } = {}) {
+export function findingFieldProblems(f, where, { obligationIds = null, requireObligation = true, principleSeeds = null, layers = LAYER_IDS } = {}) {
   const p = []
   p.push(...findingPrincipleProblems(f, where, principleSeeds))
   if (!C.isStr(f.claim)) p.push(`${where}: claim が空`)
@@ -449,7 +477,7 @@ export function locationProblems(locs, where, allowed, textOf) {
 }
 
 // ---------------- ファイルの段の結果照合 ----------------
-export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = AUDIT_LAYERS }) {
+export function checkFileResult(rep, { unitText, lenses, obligationIds, layers = LAYER_IDS, unitPath = null, layerFiles = null, readLayerText = null }) {
   if (!rep || typeof rep !== 'object') return ['返り値が無い']
   const p = []
   const lIds = new Set(lenses.map((l) => l.id))
@@ -477,6 +505,10 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds, layers =
     const e = quoteProblem(f.quote, unitText)
     if (e) p.push(`${w}: ${e}`)
     p.push(...findingFieldProblems(f, w, { obligationIds, requireObligation: true, principleSeeds: C.arr(lensById.get(f.lens)?.seeds), layers }))
+    if (layerFiles && layers && layers.includes(f.layer)) {
+      const lq = layerFileQuoteProblem(f.layer, f.quote, unitPath, layerFiles, readLayerText || (() => unitText))
+      if (lq) p.push(`${w}: ${lq}`)
+    }
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
 
@@ -964,7 +996,7 @@ export function buildProbeQuery(L) {
   }
 }
 
-export function applyProbeAnswer(L, answer, textOf) {
+export function applyProbeAnswer(L, answer, textOf, readLayerText = null) {
   const b = board(L)
   const pending = L.probe.pending_bundle
   if (!pending) return { problems: ['取り込む問いの束が台帳に開いていない'] }
@@ -1006,7 +1038,7 @@ export function applyProbeAnswer(L, answer, textOf) {
     const jid = factId('judgment', [phase, it.id, it.key, j.verdict, norm(j.quote)])
     const addedIds = []
     for (const af of j.added_findings || []) {
-      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false, layers: null })
+      const fp = findingFieldProblems(af, `intent ${j.intent_id} の added_findings`, { requireObligation: false, layers })
       if (fp.length) { problems.push(...fp); continue }
       const locs = []
       for (const loc of af.locations || []) {
@@ -1015,6 +1047,14 @@ export function applyProbeAnswer(L, answer, textOf) {
         else locs.push(r)
       }
       if (!locs.length) { problems.push(`intent ${j.intent_id} の added_findings に有効な location が無い`); continue }
+      if (L.layer_files) {
+        const reader = readLayerText || ((rel) => {
+          const matching = Object.values(L.assets).filter((a) => a.path === rel)
+          return matching.length ? matching.map((a) => textOf(a)).join('\n') : null
+        })
+        const lq = layerFileQuoteProblem(af.layer, af.quote, locs[0].path, L.layer_files, reader)
+        if (lq) { problems.push(`intent ${j.intent_id} の added_findings: ${lq}`); continue }
+      }
       const fid = factId('finding', ['probe', jid, norm(af.quote), norm(af.claim)])
       addedIds.push(fid)
       newFacts.push({
@@ -1316,5 +1356,6 @@ export function ledgerProblems(L) {
   if (!isObj(L.roles) || !['planner', 'unit_verifier', 'full_reviewer', 'file_reader'].every((r) => isObj(L.roles[r]))) p.push('roles に 4 役が揃っていない')
   if (L.lens_rules === undefined) p.push('lens_rules が無い')
   else p.push(...lensRulesProblems(L.lens_rules).map((x) => `lens_rules: ${x}`))
+  if (L.layer_files !== undefined && L.layer_files !== null) p.push(...layerFilesProblems(L.layer_files).map((x) => `layer_files: ${x}`))
   return p
 }

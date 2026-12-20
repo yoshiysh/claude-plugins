@@ -574,26 +574,32 @@ test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障�
     },
   ]
   for (const { binary, cause, reason } of cases) {
-    await t.test(path.basename(binary), (child) => {
-      overrideChecker(child, binary)
-      const result = cli('next', '--state', s.state)
-      assert.equal(result.stop, 'blocked', JSON.stringify(result))
-      assert.equal(result.cause, cause)
-      assert.match(result.reasons.join(' '), reason)
-      assert.equal(readContract(s.state, KIND.GOAL), null)
-      assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+    await t.test(path.basename(binary), async (child) => {
+      const s2 = setup(child)
+      await s2.drive(fakeAgent(), { maxSteps: 1 })
+      await child.test('broken checker', (grandchild) => {
+        overrideChecker(grandchild, binary)
+        const result = cli('next', '--state', s2.state)
+        assert.equal(result.stop, 'blocked', JSON.stringify(result))
+        assert.equal(result.cause, cause)
+        assert.match(result.reasons.join(' '), reason)
+        assert.equal(readContract(s2.state, KIND.GOAL), null)
+        assert.equal(readContract(s2.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+      })
+      assert.equal(checkBinary(), check)
+      const retry = cli('next', '--state', s2.state)
+      assert.equal(retry.stop, 'complete', JSON.stringify(retry))
+      assert.equal(retry.version, first.stop.version)
     })
-    assert.equal(checkBinary(), check)
-    const retry = cli('next', '--state', s.state)
-    assert.equal(retry.stop, 'complete', JSON.stringify(retry))
-    assert.equal(retry.version, first.stop.version)
   }
 })
 
 test('next: Lean が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {
   const s = setup(t)
-  const first = await s.drive(fakeAgent())
-  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const firstCall = cli('next', '--state', s.state)
+  assert.equal(firstCall.step, 'goal', JSON.stringify(firstCall))
+  await s.drive(fakeAgent(), { maxSteps: 1 })
+  // まだ Lean 検査前（match.done の直後、verifiedGoalVersion 未設定）の状態で Lean 検査中に入力が変わる場合を再現する
   const updatedRequest = `${REQUEST}
 
 新しい条件も決める`
@@ -614,7 +620,6 @@ test('next: Lean が検査した直後に引用元が変わった場合は契約
   })
   const retry = await s.drive(fakeAgent())
   assert.equal(retry.stop.stop, 'complete', JSON.stringify(retry.stop))
-  assert.notEqual(retry.stop.version, first.stop.version)
   assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, retry.stop.version)
 })
 
@@ -672,26 +677,21 @@ test('next: 受け付けた入力ファイルが読めなければ blocked（cau
   assert.equal(readContract(s.state, KIND.GOAL_STATUS).stopped.stop, 'blocked')
 })
 
-test('next: 引用元が変わり照合を通れば、goal.json を消し、出来事 sources_changed を足して照合の呼び出しを開き直す', async (t) => {
+test('next: 確定前に引用元が変わり照合を通れば、出来事 sources_changed を足して照合の呼び出しを開き直す', async (t) => {
   const s = setup(t)
-  const first = await s.drive(fakeAgent())
-  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  // 確定前（init 直後）に引用元を変更する
   writeFileSync(s.p('criteria.md'), '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 依存を足さない 〔decisions: 依存を足さない〕\n')
   const n = cli('next', '--state', s.state)
   assert.equal(n.code, 0, JSON.stringify(n))
   assert.equal(n.step, 'goal', JSON.stringify(n))
-  assert.equal(readContract(s.state, KIND.GOAL), null, '変化を見つけたら goal.json を消す')
   assert.ok(readContract(s.state, KIND.GOAL_STATUS).events.some((e) => e.kind === 'sources_changed'))
   const again = await s.drive(fakeAgent())
   assert.equal(again.stop.stop, 'complete', JSON.stringify(again.stop))
   assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.map((c) => c.id), ['AC1', 'AC2'], '本文と項目を差し替える')
 })
 
-test('next: 引用元が変わり照合を通らなければ、本文を変えずに goal.json を消して blocked（cause: input・problems）。元に戻せば前の照合で complete', async (t) => {
+test('next: 確定前に引用元が変わり照合を通らなければ blocked（cause: input・problems）。元に戻せば照合へ進める', async (t) => {
   const s = setup(t)
-  const first = await s.drive(fakeAgent())
-  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
-  const version = readContract(s.state, KIND.GOAL).version
   writeFileSync(s.p('request.md'), '依頼文を書き換えて、目標の引用が逐語で無くなる')
   const n = cli('next', '--state', s.state)
   assert.equal(n.stop, 'blocked', JSON.stringify(n))
@@ -699,9 +699,26 @@ test('next: 引用元が変わり照合を通らなければ、本文を変え�
   assert.match(JSON.stringify(n.problems), /G1: 引用が request に逐語で無い/)
   assert.equal(readContract(s.state, KIND.GOAL), null)
   writeFileSync(s.p('request.md'), REQUEST)
-  const back = cli('next', '--state', s.state)
-  assert.equal(back.stop, 'complete', `本文と照合の結果は残っている: ${JSON.stringify(back)}`)
-  assert.equal(readContract(s.state, KIND.GOAL).version, version)
+  const back = await s.drive(fakeAgent())
+  assert.equal(back.stop.stop, 'complete', `元に戻せば照合して complete: ${JSON.stringify(back.stop)}`)
+})
+
+test('next: goal 確定後に引用元ファイルが変わっても再照合に戻さず、goal.json を保ったまま complete と source_changes を返す', async (t) => {
+  const s = setup(t)
+  const first = await s.drive(fakeAgent())
+  assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
+  const before = readContract(s.state, KIND.GOAL)
+  writeFileSync(s.p('request.md'), '確定後に依頼文を書き換えた（照合はやり直さない）')
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, JSON.stringify(n))
+  assert.equal(n.stop, 'complete', JSON.stringify(n))
+  assert.equal(n.version, before.version)
+  assert.ok(Array.isArray(n.source_changes) && n.source_changes.length === 1, JSON.stringify(n))
+  assert.equal(n.source_changes[0].key, 'request')
+  assert.equal(n.source_changes[0].path, s.p('request.md'))
+  assert.notEqual(n.source_changes[0].old_sha, n.source_changes[0].new_sha)
+  assert.deepEqual(readContract(s.state, KIND.GOAL), before, 'goal.json は消えず版も変わらない')
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, before.version)
 })
 
 // ---------------- 複数の O<n> への回答・引用元の変化の後の回答 ----------------
@@ -736,11 +753,9 @@ test('answer --id O<n>: 2 件の問い O1・O2 に続けて答えられ、同じ
 const NEW_REQUEST = '値を計算する関数を作り、使い方の例も書いてほしい'
 const NEW_GOAL = `- G1: 値を計算する関数と、使い方の例の文書 〔request: ${NEW_REQUEST}〕\n`
 for (const owned of [false, true]) {
-  test(`answer --id goal --text: 引用元の request が変わって next が blocked になった後、新しい依頼文を引く目標の回答が通り、次の next は complete に進む${owned ? '（目標の本文が --text で台帳の持ち物になった後）' : ''}`, async (t) => {
+  test(`answer --id goal --text: 確定前に引用元の request が変わって next が blocked になった後、新しい依頼文を引く目標の回答が通り、次の next は complete に進む${owned ? '（目標の本文が --text で台帳の持ち物になった後）' : ''}`, async (t) => {
     const s = setup(t)
     if (owned) assert.equal(cli('answer', '--state', s.state, '--id', 'goal', '--text', DEFAULT_FILES['goal.md']).code, 0)
-    const first = await s.drive(fakeAgent())
-    assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
     writeFileSync(s.p('request.md'), NEW_REQUEST)
     const n = cli('next', '--state', s.state)
     assert.equal(n.stop, 'blocked', JSON.stringify(n))
@@ -921,11 +936,9 @@ for (const [what, criteria, word] of BAD_FIELDS) {
     assert.equal(ans.code, 2, `answer: ${JSON.stringify(ans)}`)
     assert.ok(Array.isArray(ans.problems) && ans.problems.length > 0 && mentions(ans), `answer の problems: ${JSON.stringify(ans)}`)
     assert.deepEqual(cli('status', '--state', b.state), before, 'answer は台帳を変えない')
-    // next の読み直し
+    // next の読み直し（確定前の入力変更）
     const c = kSetup(t, criteriaWith([]))
     assert.equal(c.r.code, 0, JSON.stringify(c.r))
-    const first = await c.drive(fakeAgent())
-    assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
     writeFileSync(c.p('criteria.md'), criteria)
     const n = cli('next', '--state', c.state)
     assert.equal(n.stop, 'blocked', `next: ${JSON.stringify(n)}`)
@@ -933,9 +946,8 @@ for (const [what, criteria, word] of BAD_FIELDS) {
     assert.ok(Array.isArray(n.problems) && n.problems.length > 0 && mentions(n), `next の problems: ${JSON.stringify(n)}`)
     assert.equal(readContract(c.state, KIND.GOAL), null)
     writeFileSync(c.p('criteria.md'), criteriaWith([]))
-    const back = cli('next', '--state', c.state)
-    assert.equal(back.stop, 'complete', `本文を変えていないので、元に戻せば前の照合で complete: ${JSON.stringify(back)}`)
-    assert.equal(back.version, first.stop.version)
+    const back = await c.drive(fakeAgent())
+    assert.equal(back.stop.stop, 'complete', `本文を変えていないので、元に戻せば照合して complete: ${JSON.stringify(back.stop)}`)
   })
 }
 
@@ -1041,16 +1053,16 @@ test('種類の付け直し: 受理の後の answer --id O<n> のあと、照合
   assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'none')
 })
 
-test('種類の付け直し: 引用元の変化の後に、照合役が別の種類を返すと、次の照合の種類が契約に出る', async (t) => {
+test('種類の付け直し: answer での更新の後に、照合役が別の種類を返すと、次の照合の種類が契約に出る', async (t) => {
   const s = kSetup(t, criteriaWith([]))
   assert.equal(s.r.code, 0, JSON.stringify(s.r))
   const first = await s.drive(kindAgent('invariant'))
   assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
   assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'invariant')
-  writeFileSync(s.p('request.md'), `${K_REQUEST}\n結果の型も揃えてほしい`)
+  assert.equal(cli('answer', '--state', s.state, '--id', 'decisions', '--text', `${DEFAULT_FILES['decisions.md']}\n- 結果の型も揃えてほしい`).code, 0)
   const second = await s.drive(kindAgent('none'))
   assert.equal(second.stop.stop, 'complete', JSON.stringify(second.stop))
-  assert.equal(second.steps.length, 1, '引用元の変化で照合をやり直す')
+  assert.equal(second.steps.length, 1, 'answer での更新で照合をやり直す')
   assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'none')
 })
 

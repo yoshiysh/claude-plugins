@@ -1,32 +1,44 @@
 #!/usr/bin/env node
-// loom router の CLI。mode の並び・受理の判定・起動数の合計・判断ログを担い、
-// 契約ファイル（out/loom/status.json）を書き出す。成果物や各段の実行は下のスキルに委ねる。
+// loom router の CLI。mode / playbook の並び・共通の段 driver・受理の判定・起動数の合計・判断ログを担い、
+// 契約ファイル（out/loom/status.json・out/loom/todo-<n>.json・out/loom/stages/<stage>/findings-*.json）を書き出す。
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, listContracts, numericMeasureProblems, openLedger, readAttached, readContract, runRepoOf } from '../../ledger/scripts/api.mjs'
 import {
-  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, AUDIT_PHASES, ISSUE_REPO_RE, MODES,
-  buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, reworkSummary, sha16, skippedAudits, totalAgents, validateLedger,
+  KIND, LAYER_IDS, LOOM_CHECKS, LedgerError, canon, contentHash, findingsFile, hashFiles,
+  listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, runRepoOf, stageEntry,
+} from '../../ledger/scripts/api.mjs'
+import {
+  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
+  buildStatus, contractSig, cycleLimit, decide, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
+import { STAGE_SPECS, playbookById } from './playbooks.mjs'
+import {
+  applyRoundEnd, checkLayerQuote, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding,
+} from './stage-driver.mjs'
 import { buildReport } from './loom-report.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 
-const MULTI = ['input', 'target', 'check']
-const FLAGS = ['no-exec']
+const MULTI = ['input', 'target', 'check', 'skip', 'artifact']
+const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel']
 const KNOWN = {
   init: [
-    'state', 'mode', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
-    'input', 'target', 'check', 'audit-phases', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure',
+    'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
+    'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files',
+  ],
+  'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files'],
+  'record-hand': [
+    'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
+    'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'cancel',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
   'mark-repro': ['state', 'phase', 'key'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
-  config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-phases', 'audit-max-cycles', 'audit-max-agents-total'],
+  config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-max-cycles', 'audit-max-agents-total'],
   status: ['state'],
 }
 
@@ -61,14 +73,6 @@ function parseLimits(o, keys) {
   return out
 }
 
-function auditPhasesOf(o) {
-  if (o['audit-phases'] === undefined) return null
-  const xs = String(o['audit-phases']).split(',').map((x) => x.trim()).filter(Boolean)
-  const bad = xs.filter((x) => !AUDIT_PHASES.includes(x))
-  if (!xs.length || bad.length) throw new LedgerError(`--audit-phases は ${AUDIT_PHASES.join('・')} をカンマで並べたもの（知らない段: ${bad.join(', ') || '空'}）`)
-  return AUDIT_PHASES.filter((p) => xs.includes(p))
-}
-
 function parseArgv(raw, flag) {
   let parsed
   try { parsed = JSON.parse(raw) } catch { throw new LedgerError(`${flag} は JSON 配列: ${raw}`) }
@@ -83,6 +87,49 @@ function resolveExistingFile(p, label) {
   const abs = path.resolve(p)
   if (!existsSync(abs) || !statSync(abs).isFile()) throw new LedgerError(`${label} が実在するファイルでない: ${p}`)
   return realpathSync(abs)
+}
+
+function parseLayerFiles(raw) {
+  if (raw === undefined) return null
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (e) { throw new LedgerError(`--layer-files を JSON として読めない: ${e.message}`) }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new LedgerError('--layer-files は { layer: [path, ...] } の object')
+  const out = {}
+  for (const [layer, files] of Object.entries(parsed)) {
+    if (!LAYER_IDS.includes(layer)) throw new LedgerError(`--layer-files に未知の層: ${layer}`)
+    if (!Array.isArray(files) || files.some((f) => typeof f !== 'string' || !f)) throw new LedgerError(`--layer-files.${layer} がファイル path の配列でない`)
+    out[layer] = files.map((f) => resolveExistingFile(f, `--layer-files.${layer}`))
+  }
+  return out
+}
+
+function parseSkipArgs(raws) {
+  return (raws || []).map((raw) => {
+    const i = raw.indexOf(':')
+    if (i <= 0) throw new LedgerError(`--skip は <stage>:<reason> の形: ${raw}`)
+    return { stage: raw.slice(0, i), reason: raw.slice(i + 1) }
+  })
+}
+
+function captureGoalSourceHashes(L) {
+  const hashes = {}
+  for (const [k, p] of Object.entries(L.sources || {})) {
+    if (!p || !existsSync(p)) continue
+    hashes[k] = contentHash(readFileSync(p))
+  }
+  return hashes
+}
+
+function detectGoalSourceChanges(L) {
+  if (!L.goal_source_hashes) return []
+  const changes = []
+  for (const [k, oldHash] of Object.entries(L.goal_source_hashes)) {
+    const p = L.sources && L.sources[k]
+    if (!p) continue
+    const newHash = existsSync(p) ? contentHash(readFileSync(p)) : 'missing'
+    if (newHash !== oldHash) changes.push({ name: k, path: p, old_hash: oldHash, new_hash: newHash })
+  }
+  return changes
 }
 
 // issue は plan の子。plan でない run は out/issue/ を読まない（壊れたファイルや単体の run の止まりで create・update を止めない）。
@@ -111,6 +158,7 @@ function readSnapshot(stateDir, L) {
     issueStatus: plan ? readContract(stateDir, KIND.ISSUE_STATUS) : null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
+    todo: L && L.playbook ? readTodo(stateDir) : null,
   }
 }
 
@@ -190,7 +238,6 @@ function callHints(H, L, d, snap, stateDir) {
     const auditExplicit = L.audit_config && Number.isInteger(L.audit_config['max-agents-total']) ? L.audit_config['max-agents-total'] : null
     return {
       command: samePhaseFrame ? 'next' : (d.initialized ? 'reframe' : 'init'),
-      pre_check: { skill: 'goal', command: 'next' },
       repo: L.repo,
       phase: d.phase,
       frame: frame.frame,
@@ -218,7 +265,6 @@ function callHints(H, L, d, snap, stateDir) {
     }
     return {
       command: d.initialized ? 'next' : 'init',
-      pre_check: { skill: 'goal', command: 'next' },
       mode: L.mode === 'update' ? 'update' : 'create',
       repo: L.repo,
       inputs: L.inputs,
@@ -269,20 +315,69 @@ function callHints(H, L, d, snap, stateDir) {
     }
   }
   if (d.skill === 'issue') {
-    // issue は役を持たないので起動数の上限を渡さない。goal の前置きは audit・design と同じ（引用元の鮮度）。
     return {
       command: d.initialized ? 'next' : 'init',
-      pre_check: { skill: 'goal', command: 'next' },
       repo: L.issue_repo,
     }
   }
   return {}
 }
 
+// ---------------- 版の指紋計算（playbook 経路） ----------------
+
+function hashLayerFiles(files) {
+  const existing = (files || []).filter((f) => existsSync(f))
+  if (!existing.length) return null
+  return hashFiles(existing)
+}
+
+function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
+  const spec = STAGE_SPECS[stage]
+  const goalVer = snap.goal ? snap.goal.version : null
+  const basisParts = {}
+  for (const layer of (spec && spec.basis) || []) {
+    if (layer === 'goal') basisParts.goal = goalVer
+    else {
+      const files = (L.layer_files && L.layer_files[layer]) || (layer === 'spec' && L.sources && L.sources.spec ? [L.sources.spec] : [])
+      basisParts[layer] = hashLayerFiles(files)
+    }
+  }
+  const basis = Object.keys(basisParts).length ? sha16(canon(basisParts)) : null
+
+  let target = null
+  if (hand === 2 || hand === 4) {
+    const key = hand === 2 ? `${stage}:design` : `${stage}:generate`
+    const explicit = L.stage_artifacts && L.stage_artifacts[key]
+    if (Array.isArray(explicit) && explicit.length) {
+      target = sha16(canon(hashLayerFiles(explicit)))
+    } else if (spec) {
+      const artifactFiles = (spec.artifact || []).flatMap((layer) => (L.layer_files && L.layer_files[layer]) || [])
+      if (artifactFiles.length) target = sha16(canon(hashLayerFiles(artifactFiles)))
+    }
+  }
+
+  let checkHash = null
+  if (hand === 2 || hand === 4) {
+    checkHash = sha16(canon({
+      stage,
+      hand,
+      checkName: check || subkind,
+      checks: L.checks || [],
+      test: L.test || null,
+      measure: L.measure || [],
+      rules: (L.stage_rules && L.stage_rules[stage]) || null,
+    }))
+  }
+  return { goal: goalVer, basis, target, check: checkHash }
+}
+
 function cmdInit(o) {
   const stateDir = need(o, 'state')
-  const mode = need(o, 'mode')
-  if (!MODES.includes(mode)) throw new LedgerError(`--mode は ${MODES.join('・')} のどれか: ${mode}`)
+  const mode = o.mode || null
+  const playbook = o.playbook || null
+  if (Boolean(mode) === Boolean(playbook)) throw new LedgerError('--mode と --playbook のちょうど一方を指定する')
+  if (mode && !MODES.includes(mode)) throw new LedgerError(`--mode は ${MODES.join('・')} のどれか: ${mode}`)
+  if (playbook && !playbookById(playbook)) throw new LedgerError(`未知の --playbook: ${playbook}`)
   const repo = runRepoOf(need(o, 'repo'), { flag: '--repo' })
   const request = resolveExistingFile(need(o, 'request'), '--request')
   const goal = resolveExistingFile(need(o, 'goal'), '--goal')
@@ -297,8 +392,9 @@ function cmdInit(o) {
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
   const config = parseLimits(o, LIMIT_KEYS)
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
-  const auditPhases = auditPhasesOf(o)
   const executable = !o['no-exec']
+  const layerFiles = parseLayerFiles(o['layer-files']) || {}
+  if (spec && !layerFiles.spec) layerFiles.spec = [spec]
   // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形と、goal の基準との過不足の検査（numeric_without_measure）だけ持つ。
   let measure = []
   if (o.measure !== undefined) {
@@ -315,19 +411,20 @@ function cmdInit(o) {
     if (bad.length) throw new LedgerError(`mode plan は ${bad.join('・')} を受けない（実装と検証は phase ごとの create・update の run で行う）`)
     issueRepo = need(o, 'issue-repo')
     if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
-  } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（mode ${mode}）`)
+  } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（${mode ? `mode ${mode}` : `playbook ${playbook}`}）`)
 
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, auditPhases, executable, issueRepo, measure })
+    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles })
     // 受付の行・束縛・参照は H.init が台帳より先に書き、after の後に status と初期化の手の行を書く（途中の失敗の片付けも H.init）。
+    const label = mode ? `mode=${mode}` : `playbook=${playbook}`
     H.init(L, {
       repo,
-      after: () => { H.decide(L, { kind: 'mode', decision: `mode=${mode} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] }) },
+      after: () => { H.decide(L, { kind: 'mode', decision: `${label} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] }) },
       status: { file: 'status.json', data: (x) => buildStatus(x, readSnapshot(stateDir, x)) },
     })
-    return { ok: true, mode, cycle: L.cycle, cycle_limit: cycleLimit(L), skipped_audits: skippedAudits(L) }
+    return { ok: true, ...(mode ? { mode } : { playbook }), cycle: L.cycle, cycle_limit: cycleLimit(L) }
   })
 }
 
@@ -353,6 +450,176 @@ function callSubject(H, d) {
   return `${base}${n + 1}`
 }
 
+function cmdExpandTodo(o) {
+  const stateDir = need(o, 'state')
+  const skips = parseSkipArgs(o.skip)
+  const extraLayerFiles = parseLayerFiles(o['layer-files'])
+  const H = openLedger(import.meta.url, stateDir)
+  return H.withLock(() => H.guard(() => {
+    const b = H.ownRun()
+    const L = loadLedger(H)
+    if (!L.playbook) throw new LedgerError('expand-todo は --playbook で初期化した台帳だけで使える')
+    const snap = readSnapshot(stateDir, L)
+    if (!snap.goal || !snap.goalStatus || snap.goalStatus.stopped?.stop !== 'complete' || snap.goalStatus.verified_goal_version !== snap.goal.version) {
+      throw new LedgerError('goal が確定していないため todo を展開できない')
+    }
+    const nextPlaybook = o.playbook || L.playbook
+    if (!playbookById(nextPlaybook)) throw new LedgerError(`未知の --playbook: ${nextPlaybook}`)
+    if (!b.ended && L.run_todos && L.run_todos[b.run_id] !== undefined) {
+      throw new LedgerError(`今の run（${b.run_id}）には既に todo-${L.run_todos[b.run_id]}.json が展開されている`)
+    }
+    if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
+    const existingArtifacts = new Set(o.artifact || [])
+    for (const [layer, files] of Object.entries(L.layer_files || {})) {
+      if (Array.isArray(files) && files.length) existingArtifacts.add(layer)
+    }
+    if (L.sources && L.sources.spec) existingArtifacts.add('spec')
+
+    const prevTodo = readTodo(stateDir)
+    const nextTodoRun = prevTodo ? prevTodo.run + 1 : 1
+    const res = expandTodo({
+      playbookId: nextPlaybook,
+      goal: snap.goal,
+      skips,
+      existingArtifacts: [...existingArtifacts],
+      run: nextTodoRun,
+    })
+    if (res.problems) throw new LedgerError(`todo の展開が機械検査に通らなかった: ${res.problems.join(' / ')}`, { problems: res.problems })
+
+    if (b.ended) H.continueRun()
+    const cur = H.ownRun()
+    L.playbook = nextPlaybook
+    if (!L.goal_source_hashes) L.goal_source_hashes = captureGoalSourceHashes(L)
+    if (!L.run_todos) L.run_todos = {}
+    L.run_todos[cur.run_id] = nextTodoRun
+    L.stopped = null
+    L.disclosed_findings = []
+
+    H.writeContract(`todo-${nextTodoRun}.json`, res.todo)
+    if (res.skipped.length) {
+      const summary = res.skipped.map((s) => `${s.stage}(${s.reason})`).join(' / ')
+      H.decide(L, { kind: 'mode', decision: `段を外した: ${summary}`, pointers: [`path:${L.sources.goal}`] })
+    }
+    persist(H, L, { ...snap, todo: res.todo })
+    return { ok: true, run_id: cur.run_id, todo_run: nextTodoRun, playbook: L.playbook, todo: res.todo, skipped: res.skipped }
+  }))
+}
+
+function cmdRecordHand(o) {
+  const stateDir = need(o, 'state')
+  const H = openLedger(import.meta.url, stateDir)
+  return H.withLock(() => H.guard(() => {
+    const b = H.ownRun()
+    const L = loadLedger(H)
+    if (!L.playbook) throw new LedgerError('record-hand は --playbook で初期化した台帳だけで使える')
+    if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）には手を記録できない（続けるには expand-todo を流す）`)
+    const snap = readSnapshot(stateDir, L)
+    const todo = snap.todo
+
+    if (o.cancel) {
+      const reason = o.reason || '明示的な取消により run を終了した'
+      L.stopped = { stop: 'cancelled', reasons: [reason] }
+      L.report = buildReport(L, { ...snap, todo }, { stop: 'cancelled', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) })
+      persist(H, L, { ...snap, todo })
+      return { ok: true, stop: 'cancelled', reasons: [reason], report: L.report }
+    }
+
+    if (o.question !== undefined) {
+      let q
+      try { q = JSON.parse(o.question) } catch (e) { throw new LedgerError(`--question を JSON として読めない: ${e.message}`) }
+      if (!q || typeof q !== 'object' || typeof q.id !== 'string' || !q.id || typeof q.text !== 'string' || !q.text) {
+        throw new LedgerError('--question は { id, text, reason? } の object')
+      }
+      if (!L.human.some((h) => h.id === q.id)) L.human.push({ id: q.id, reason: q.reason || '価値の問い', text: q.text })
+      const d = { stop: 'needs_input', reasons: ['利用者の判断が要る問いがある'], questions: openHuman(L), agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+      L.stopped = { stop: 'needs_input', reasons: d.reasons }
+      L.report = buildReport(L, { ...snap, todo }, d)
+      persist(H, L, { ...snap, todo })
+      return { ok: true, stop: 'needs_input', run_id: b.run_id, questions: d.questions, report: L.report }
+    }
+
+    if (o['insufficient-evidence']) {
+      // 証拠不足は findings を書かず、周にも数えない。未確定の手は unsettled のまま残る。
+      const reason = o.reason || '必須検査の証拠が不足している'
+      const d = { stop: 'blocked', cause: 'insufficient_evidence', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+      L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons: d.reasons }
+      L.report = buildReport(L, { ...snap, todo }, d)
+      persist(H, L, { ...snap, todo })
+      return { ok: true, stop: 'blocked', cause: 'insufficient_evidence', run_id: b.run_id, reasons: d.reasons, report: L.report }
+    }
+
+    if (!todo) throw new LedgerError('todo が展開されていない（先に expand-todo を流す）')
+    const stage = need(o, 'stage')
+    const hand = Number(need(o, 'hand'))
+    if (![1, 2, 3, 4].includes(hand)) throw new LedgerError(`--hand は 1・2・3・4 のどれか: ${o.hand}`)
+    const subkind = need(o, 'subkind')
+    const entry = o.entry !== undefined ? Number(o.entry) : stageEntry(todo, stage)
+    if (!Number.isInteger(entry) || entry < 1) throw new LedgerError(`段 ${stage} の entry が定まらない`)
+
+    const run = H.runOf('loom')
+    const runRows = run ? run.rows : []
+    const unsettled = H.unsettled()
+    const round = o.round !== undefined ? Number(o.round) : (1 + new Set(runRows.filter((r) => r.kind === 'rework' && r.stage === stage && typeof r.subject === 'string' && r.subject.startsWith(`e${entry}:${stage}:round-`)).map((r) => r.subject)).size)
+
+    const extraLayerFiles = parseLayerFiles(o['layer-files'])
+    if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
+    if (o['target-files'] !== undefined) {
+      const tf = parseArgv(o['target-files'], '--target-files').map((p) => resolveExistingFile(p, '--target-files'))
+      if (!L.stage_artifacts) L.stage_artifacts = {}
+      L.stage_artifacts[`${stage}:${hand <= 2 ? 'design' : 'generate'}`] = tf
+    }
+
+    let checkName = Array.isArray(o.check) ? o.check[0] : (o.check || null)
+    const refs = [`hand:${hand}`, `subkind:${subkind}`]
+
+    if (hand === 2 || hand === 4) {
+      if (!checkName) checkName = subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm'
+      const method = o.method || (subkind.startsWith('machine:') ? 'machine' : 'llm')
+      let rawFindings = []
+      if (o['findings-file'] !== undefined) {
+        const fp = resolveExistingFile(o['findings-file'], '--findings-file')
+        try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
+        if (!Array.isArray(rawFindings)) throw new LedgerError('--findings-file は指摘の JSON 配列')
+      }
+      const normalized = []
+      for (const f of rawFindings) {
+        if (method === 'machine') {
+          if (stage === 'impl' && checkName === 'impl_tests') {
+            const r = resolveTestFailureFinding(f, { method: 'machine' })
+            if (r.problem) throw new LedgerError(r.problem)
+            normalized.push(r.finding)
+          } else {
+            normalized.push({ ...f, severity: 'block' })
+          }
+        } else {
+          if (L.layer_files && Object.keys(L.layer_files).length) {
+            const prob = checkLayerQuote(f, L.layer_files, (p) => readFileSync(p, 'utf8'))
+            if (prob) throw new LedgerError(`LLM 指摘の引用-層ファイル照合に失敗: ${prob}`)
+          }
+          normalized.push(f)
+        }
+      }
+
+      // impl_tests（verify の full）の指摘は層を impl に固定した上で書く。
+      const writeCheck = checkName
+      if (LOOM_CHECKS.includes(writeCheck)) {
+        const doc = { schema: 1, run: todo.run, entry, round, hand, check: writeCheck, method, findings: normalized }
+        const file = findingsFile(doc)
+        const HStage = openLedger(import.meta.url, stateDir, { stage })
+        HStage.writeContract(file, doc)
+        refs.push(`findings:${stage}/${file}`)
+      }
+    }
+
+    const subject = handSubject(runRows, unsettled, { stage, entry, round, hand, subkind })
+    const versions = computeVersions(L, snap, { stage, hand, subkind, check: checkName })
+    H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
+    L.stopped = null
+    persist(H, L, { ...snap, todo })
+    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions }
+  }))
+}
+
 function cmdNext(o) {
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
@@ -361,11 +628,181 @@ function cmdNext(o) {
     const b = H.ownRun()
     const L = loadLedger(H)
     const snap = readSnapshot(stateDir, L)
+    if (L.playbook) {
+      if (!b.ended) H.settleOwn({ peerOf })
+      return nextPlaybookHand(H, L, snap, stateDir, b)
+    }
     // 終わった run の後は判断し直す。終わりと同じ停止なら行を足さず、違えば最初の書き込みの前に同じ親の下へ新しい run を開く。
     const ended = b.ended ? { state: b.end_state, run_id: b.run_id, opened: false } : null
     if (!ended) H.settleOwn({ peerOf })
     return nextHand(H, L, snap, stateDir, ended)
   }))
+}
+
+function nextPlaybookHand(H, L, snap, stateDir, b) {
+  if (b.ended) {
+    return {
+      ended: true,
+      run_id: b.run_id,
+      ok: true,
+      stop: b.end_state,
+      reasons: (L.stopped && L.stopped.reasons) || [],
+      ...(L.stopped && L.stopped.cause ? { cause: L.stopped.cause } : {}),
+      agents_total: totalAgents(snap),
+      ...(L.report ? { report: L.report } : {}),
+    }
+  }
+
+  // goal が未確定なら goal を先に呼ぶ。
+  if (!snap.goal || !snap.goalStatus || snap.goalStatus.stopped?.stop !== 'complete' || snap.goalStatus.verified_goal_version !== snap.goal.version || (Array.isArray(snap.goal.unmet) && snap.goal.unmet.length > 0)) {
+    const d = { action: 'call', skill: 'goal', initialized: !!snap.goalStatus }
+    const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
+    const r = H.record({ kind: 'start', stage: 'goal', round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: ['skill:goal'] })
+    H.setAttempt(r.attempt)
+    L.stopped = null
+    const hints = callHints(H, L, d, snap, stateDir)
+    persist(H, L, snap)
+    return { ok: true, action: 'call', skill: 'goal', run_id: b.run_id, ...hints }
+  }
+
+  if (!L.goal_source_hashes) L.goal_source_hashes = captureGoalSourceHashes(L)
+
+  const expectedTodoRun = L.run_todos && L.run_todos[b.run_id]
+  if (expectedTodoRun === undefined) {
+    return { ok: true, action: 'expand_todo', playbook: L.playbook, run_id: b.run_id }
+  }
+
+  let todo = readTodo(stateDir)
+  if (!todo || todo.run !== expectedTodoRun) {
+    const reason = `今の run（${b.run_id}）の todo-${expectedTodoRun}.json が黒板と一致しない（読めた todo: ${todo ? todo.run : '無し'}）`
+    const d = { stop: 'blocked', cause: 'board_inconsistent', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) }
+    L.stopped = { stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons }
+    L.report = buildReport(L, { ...snap, todo }, d)
+    persist(H, L, { ...snap, todo })
+    return { ok: true, stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons, report: L.report }
+  }
+
+  for (;;) {
+    const findings = readFindings(stateDir)
+    const run = H.runOf('loom')
+    const runRows = run ? run.rows : []
+    const unsettled = H.unsettled()
+    const d = decidePlaybook({
+      todo,
+      findings,
+      runRows,
+      unsettled,
+      currentVersions: (ctx) => computeVersions(L, snap, ctx),
+      openQuestions: openHuman(L),
+      agentsTotal: totalAgents(snap),
+      maxAgentsTotal: L.config.max_agents_total,
+    })
+
+    if (d.action === 'round_end') {
+      todo = applyRoundEnd(todo, d)
+      H.writeContract(`todo-${todo.run}.json`, todo)
+      if (d.outcome === 'pass') {
+        if (d.disclosed_findings && d.disclosed_findings.length) {
+          if (!Array.isArray(L.disclosed_findings)) L.disclosed_findings = []
+          L.disclosed_findings.push(...d.disclosed_findings)
+        }
+        continue
+      }
+      if (d.outcome === 'rework') {
+        H.record({
+          kind: 'rework',
+          stage: d.stage,
+          round: d.round,
+          subject: `e${d.entry}:${d.stage}:round-${d.round}`,
+          state: 'rework',
+          refs: d.open_findings.map((f) => f.key),
+        })
+        continue
+      }
+      // d.outcome === 'stop' (failed)
+      const stopDoc = {
+        stop: d.stop,
+        reasons: d.reasons,
+        cause: d.cause,
+        agents_total: totalAgents(snap),
+        goal_source_changes: detectGoalSourceChanges(L),
+      }
+      L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
+      L.report = buildReport(L, { ...snap, todo }, stopDoc)
+      persist(H, L, { ...snap, todo })
+      return {
+        ok: true,
+        run_id: b.run_id,
+        todo_run: todo.run,
+        stop: d.stop,
+        cause: d.cause,
+        reasons: d.reasons,
+        agents_total: totalAgents(snap),
+        report: L.report,
+      }
+    }
+
+    if (d.action === 'stop') {
+      const stopDoc = {
+        ...d,
+        agents_total: totalAgents(snap),
+        goal_source_changes: detectGoalSourceChanges(L),
+      }
+      L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
+      L.report = buildReport(L, { ...snap, todo }, stopDoc)
+      persist(H, L, { ...snap, todo })
+      return {
+        ok: true,
+        run_id: b.run_id,
+        todo_run: todo.run,
+        stop: d.stop,
+        reasons: d.reasons,
+        ...(d.cause ? { cause: d.cause } : {}),
+        ...(d.questions ? { questions: d.questions } : {}),
+        agents_total: totalAgents(snap),
+        report: L.report,
+      }
+    }
+
+    // d.action === 'hand'
+    const r = H.record({
+      kind: 'start',
+      stage: d.stage,
+      round: d.round,
+      subject: d.subject,
+      state: 'started',
+      versions: d.versions,
+      refs: [`hand:${d.hand}`, `subkind:${d.subkind}`],
+    })
+    H.setAttempt(r.attempt)
+    const curItem = todo.items.find((i) => i.stage === d.stage)
+    if (curItem && curItem.state === 'pending') {
+      todo = {
+        ...todo,
+        items: todo.items.map((i) => (i.stage === d.stage ? { stage: i.stage, state: 'in_progress' } : i)),
+      }
+      H.writeContract(`todo-${todo.run}.json`, todo)
+    }
+    L.stopped = null
+    persist(H, L, { ...snap, todo })
+    return {
+      ok: true,
+      action: 'hand',
+      run_id: b.run_id,
+      todo_run: todo.run,
+      stage: d.stage,
+      entry: d.entry,
+      round: d.round,
+      hand: d.hand,
+      subkind: d.subkind,
+      subject: d.subject,
+      ...(d.method ? { method: d.method } : {}),
+      ...(d.check ? { check: d.check } : {}),
+      ...(d.skill ? { skill: d.skill } : {}),
+      ...(d.open_findings ? { open_findings: d.open_findings } : {}),
+      versions: d.versions,
+    }
+  }
 }
 
 function openAfterEnd(H, ended) {
@@ -377,6 +814,9 @@ function openAfterEnd(H, ended) {
 function nextHand(H, L, snap, stateDir, ended) {
   const rec = (row) => { openAfterEnd(H, ended); return H.record(row) }
   const save = (unverified) => { openAfterEnd(H, ended); persist(H, L, snap, unverified) }
+  if (!L.goal_source_hashes && snap.goal && snap.goalStatus && snap.goalStatus.stopped?.stop === 'complete' && snap.goalStatus.verified_goal_version === snap.goal.version) {
+    L.goal_source_hashes = captureGoalSourceHashes(L)
+  }
   for (;;) {
     const d = decide(L, snap)
     if (d.action === 'mark_baseline_done') {
@@ -403,7 +843,7 @@ function nextHand(H, L, snap, stateDir, ended) {
         L.stale_sigs = { ...(L.stale_sigs || {}), [d.stale_basis.key]: { sig: d.stale_basis.sig, basis: d.stale_basis.basis } }
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap) })
+      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap), goal_source_changes: detectGoalSourceChanges(L) })
       const same = !!ended && !ended.opened && d.stop === ended.state
       // 終わった後の config・answer・dismiss が stopped を null にしたときだけ書き直す（終わった run に行は足されない）。
       if (!same) save(d.unverified || [])
@@ -421,7 +861,6 @@ function nextHand(H, L, snap, stateDir, ended) {
         ...(d.notes ? { notes: d.notes } : {}),
         ...(d.unverified ? { unverified: d.unverified } : {}),
         ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
-        skipped_audits: skippedAudits(L),
         agents_total: totalAgents(snap),
         report: L.report,
       }
@@ -446,7 +885,6 @@ function nextHand(H, L, snap, stateDir, ended) {
     openAfterEnd(H, ended)
     const r = rec({ kind: 'start', stage: d.phase || d.skill, round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: [`skill:${d.skill}`] })
     H.setAttempt(r.attempt)
-    if (d.skill === 'goal' && d.recheck) L.goal_recheck = false
     L.stopped = null
     const hints = callHints(H, L, d, snap, stateDir)
     save()
@@ -507,8 +945,6 @@ function cmdAnswer(o) {
       const plan = L.pending_redo.plan
       L.pending_redo = null
       enqueueRework(H, L, plan, snap)
-    } else if (id.startsWith('baseline:') || id.startsWith('route:')) {
-      L.goal_recheck = true
     }
     L.stopped = null
     H.decide(L, { kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
@@ -544,8 +980,7 @@ function cmdConfig(o) {
   const stateDir = need(o, 'state')
   const limits = parseLimits(o, LIMIT_KEYS)
   const auditLimits = parseLimits(o, AUDIT_LIMIT_KEYS)
-  const auditPhases = auditPhasesOf(o)
-  if (!Object.keys(limits).length && !Object.keys(auditLimits).length && !auditPhases) {
+  if (!Object.keys(limits).length && !Object.keys(auditLimits).length) {
     throw new LedgerError('変更する設定を 1 つ以上渡す')
   }
   const H = openLedger(import.meta.url, stateDir)
@@ -554,12 +989,11 @@ function cmdConfig(o) {
     const L = loadLedger(H)
     Object.assign(L.config, limits)
     Object.assign(L.audit_config, auditLimits)
-    if (auditPhases) L.audit_phases = auditPhases
     L.stopped = null
     H.decide(L, { kind: 'limit', decision: `config を更新した`, pointers: [`path:${L.sources.request}`] })
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
-    return { ok: true, config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, cycle_limit: cycleLimit(L) }
+    return { ok: true, config: L.config, audit_config: L.audit_config, cycle_limit: cycleLimit(L) }
   }))
 }
 
@@ -568,7 +1002,7 @@ function cmdStatus(o) {
   const H = openLedger(import.meta.url, stateDir)
   const L = H.load(validateLedger)
   const snap = readSnapshot(stateDir, L)
-  return { ok: true, ...buildStatus(L, snap), config: L.config, audit_config: L.audit_config, audit_phases: L.audit_phases, pending_rework: L.pending_rework.map((r) => r.skill) }
+  return { ok: true, ...buildStatus(L, snap), config: L.config, audit_config: L.audit_config, pending_rework: L.pending_rework.map((r) => r.skill) }
 }
 
 export function main(argv) {
@@ -577,6 +1011,8 @@ export function main(argv) {
     const cmd = o._[0]
     const f = {
       init: cmdInit,
+      'expand-todo': cmdExpandTodo,
+      'record-hand': cmdRecordHand,
       next: cmdNext,
       'mark-reworked': cmdMarkReworked,
       'mark-repro': cmdMarkRepro,
@@ -585,7 +1021,7 @@ export function main(argv) {
       config: cmdConfig,
       status: cmdStatus,
     }[cmd]
-    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|next|mark-reworked|mark-repro|answer|dismiss|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
+    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof LedgerError) {

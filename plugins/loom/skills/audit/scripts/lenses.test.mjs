@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AUDIT_LAYERS, KIND, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LAYER_IDS, readContract } from '../../ledger/scripts/api.mjs'
 import { STANDARD_LENSES } from './audit-core.mjs'
 import { cli, defaultFile, defaultFullReview, defaultPlan, defaultUnitVerify, putFile, setup } from './test-harness.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DOC_LENSES = path.join(HERE, '..', 'references', 'doc-lenses.json')
-const DOC_RULE_LAYERS = ['方針', '要求', '実装']
-const OUTSIDE = AUDIT_LAYERS.filter((l) => !DOC_RULE_LAYERS.includes(l))
+const DOC_RULE_LAYERS = ['goal', 'prd', 'spec']
+const OUTSIDE = LAYER_IDS.filter((l) => !DOC_RULE_LAYERS.includes(l))
 const QUOTE = 'エラー時に終了状態 2 を返す。'
 
 const readDocLenses = () => {
@@ -19,7 +19,7 @@ const readDocLenses = () => {
   return JSON.parse(readFileSync(DOC_LENSES, 'utf8'))
 }
 const lensesFile = (s, data, name = 'lenses.json') => putFile(s.d, name, JSON.stringify(data))
-const INLINE_RULES = { layers: ['要求', '実装'], text: '方式設計・詳細設計は使わない。機械で判定するものは指摘しない。' }
+const INLINE_RULES = { layers: ['goal', 'impl'], text: 'design・test は使わない。機械で判定するものは指摘しない。' }
 const INLINE = { lenses: [{ id: 'U1', name: '利用者の観点', procedure: '本文の記述を目標に照らす' }], rules: INLINE_RULES }
 
 // --lenses を渡した run の setup。init の失敗理由（旧い形を受けているか、ファイルが無いか）を書き分ける。
@@ -83,11 +83,11 @@ const SHAPES = [
   { name: 'rules を持たない', data: { lenses: INLINE.lenses }, ok: true },
   { name: 'rules を持つ', data: INLINE, ok: true },
   { name: 'lenses が空で rules だけを持つ', data: { lenses: [], rules: INLINE_RULES }, ok: true },
-  { name: 'rules.layers が層の外の名前を持つ', data: { ...INLINE, rules: { ...INLINE_RULES, layers: ['要求', '設計'] } }, ok: false },
+  { name: 'rules.layers が層の外の名前を持つ', data: { ...INLINE, rules: { ...INLINE_RULES, layers: ['goal', '要求'] } }, ok: false },
   { name: 'rules.layers が空', data: { ...INLINE, rules: { ...INLINE_RULES, layers: [] } }, ok: false },
-  { name: 'rules.layers が重複する', data: { ...INLINE, rules: { ...INLINE_RULES, layers: ['実装', '実装'] } }, ok: false },
+  { name: 'rules.layers が重複する', data: { ...INLINE, rules: { ...INLINE_RULES, layers: ['impl', 'impl'] } }, ok: false },
   { name: 'rules.text が空', data: { ...INLINE, rules: { ...INLINE_RULES, text: '  ' } }, ok: false },
-  { name: 'rules.text が無い', data: { ...INLINE, rules: { layers: ['実装'] } }, ok: false },
+  { name: 'rules.text が無い', data: { ...INLINE, rules: { layers: ['impl'] } }, ok: false },
   { name: 'lenses が配列でない', data: { lenses: INLINE.lenses[0], rules: INLINE_RULES }, ok: false },
   { name: '観点が seeds を持つ', data: { lenses: [{ ...INLINE.lenses[0], seeds: [{ principle: 'a-r', changed: 'x' }] }] }, ok: false },
 ]
@@ -112,7 +112,7 @@ test('rules が変われば reframe は読みを持ち越さず段を始め直�
 })
 
 // ---------------- 固定の文書の観点（完了の条件 (a)） ----------------
-test('doc-lenses.json: 新しい形で 3 観点、id は標準観点と重ならず、rules.layers は 方針・要求・実装', () => {
+test('doc-lenses.json: 新しい形で 3 観点、id は標準観点と重ならず、rules.layers は goal・prd・spec', () => {
   const d = readDocLenses()
   assert.deepEqual(Object.keys(d).sort(), ['lenses', 'rules'])
   assert.ok(Array.isArray(d.lenses))
@@ -156,24 +156,24 @@ test('doc-lenses.json: init の --lenses に通る', (t) => {
 })
 
 // ---------------- 前提 4: doc-lenses の run で layer ごとの停止 ----------------
-test('前提 4: doc-lenses の run で、layer 実装の確定指摘は止めずに complete、probe の手引きは使える layer だけを並べる', async (t) => {
+test('前提 4: doc-lenses の run で、layer spec の確定指摘は止めずに complete、probe の手引きは使える layer だけを並べる', async (t) => {
   const s = setupDoc(t, { phase: 'doc' })
   const rulesText = readDocLenses().rules.text
   const guides = []
   const bundles = []
-  const res = await s.drive({ file: ({ task }) => fileFinding(task, '実装') }, {
+  const res = await s.drive({ file: ({ task }) => fileFinding(task, 'spec') }, {
     maxSteps: 12,
     onProbe: (n) => {
       const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
       bundles.push(q.stage_label)
       guides.push(q.group.guide, ...q.intents.map((it) => it.guide))
-      return answerAll(q, '実装')
+      return answerAll(q, 'spec')
     },
   })
   assert.equal(res.stop.stop, 'complete', JSON.stringify(res.stop))
   const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-doc.json' })
   assert.equal(st.findings.confirmed.length, 1)
-  assert.equal(st.findings.confirmed[0].layer, '実装')
+  assert.equal(st.findings.confirmed[0].layer, 'spec')
 
   const layered = guides.filter((g) => g && g.includes('layer'))
   assert.ok(layered.length >= 2, '層を並べる手引き（goal の意図と group）が無い')
@@ -189,16 +189,16 @@ test('前提 4: doc-lenses の run で、layer 実装の確定指摘は止めず
   assert.deepEqual(st.metrics.role_agents.map((r) => [r.role, r.count]), [['file_reader', 1], ['full_reviewer', 1], ['planner', 1], ['unit_verifier', 1]])
 })
 
-test('前提 4: doc-lenses の run で、layer 要求の確定指摘は needs_input で止まる', async (t) => {
+test('前提 4: doc-lenses の run で、layer goal の確定指摘は needs_input で止まる', async (t) => {
   const s = setupDoc(t, { phase: 'doc' })
-  const res = await s.drive({ file: ({ task }) => fileFinding(task, '要求') }, {
+  const res = await s.drive({ file: ({ task }) => fileFinding(task, 'goal') }, {
     maxSteps: 12,
-    onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), '要求'),
+    onProbe: (n) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), 'goal'),
   })
   assert.equal(res.stop.stop, 'needs_input', JSON.stringify(res.stop))
   const st = readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-doc.json' })
-  assert.equal(st.findings.confirmed[0].layer, '要求')
-  assert.ok(res.stop.questions.some((q) => q.text.includes('要求')))
+  assert.equal(st.findings.confirmed[0].layer, 'goal')
+  assert.ok(res.stop.questions.some((q) => q.text.includes('goal')))
 })
 
 for (const layer of OUTSIDE) {
@@ -252,11 +252,11 @@ test('使える layer: 全文レビューの submit は rules.layers の外の�
   const s = setupWith(t, INLINE)
   const log = []
   await s.drive({
-    full_review: () => ({ findings: [{ claim: '方式の誤り', locations: [{ unit: 'doc.md', quote: QUOTE }], obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: '方式設計', claim_kind: 'doc_mismatch', evidence_level: 2 }], references: [] }),
+    full_review: () => ({ findings: [{ claim: '方式の誤り', locations: [{ unit: 'doc.md', quote: QUOTE }], obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'design', claim_kind: 'doc_mismatch', evidence_level: 2 }], references: [] }),
   }, { maxSteps: 4, log, onProbe: () => null })
   const subs = log.filter((e) => e.opts && e.opts.phase === 'full_review').flatMap((e) => e.submits)
   assert.ok(subs.length >= 1)
-  assert.equal(subs[0].ok, false, '方式設計の指摘が通った')
+  assert.equal(subs[0].ok, false, 'design の指摘が通った')
   assert.ok(subs[0].problems.some((p) => p.includes('layer')), JSON.stringify(subs[0].problems))
 })
 
@@ -290,16 +290,8 @@ async function staticProbe(t, data) {
 const statusOfDoc = (s) => readContract(s.state, KIND.AUDIT_STATUS, { file: 'status-doc.json' })
 
 const OUT_OF_LAYER = [
-  { name: '判定の layer', judge: { finding: { layer: '方式設計' } }, claim: '範囲参照' },
-  { name: 'confirm.layer', judge: { finding: { confirm: { verdict: 'agree', quote: 'U1〜U3', reason: '未定義', layer: '詳細設計' } } }, claim: '範囲参照' },
-  {
-    name: 'added_findings の layer',
-    judge: {
-      finding: { layer: '実装' },
-      goal: () => ({ verdict: 'gap', support: [], confirm: { verdict: 'agree', quote: QUOTE, reason: '抜けを確認' }, added_findings: [{ claim: '方式の抜けがある', quote: QUOTE, layer: '詳細設計', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }] }] }),
-    },
-    claim: '方式の抜け',
-  },
+  { name: '判定の layer', judge: { finding: { layer: 'design' } }, claim: '範囲参照' },
+  { name: 'confirm.layer', judge: { finding: { confirm: { verdict: 'agree', quote: 'U1〜U3', reason: '未定義', layer: 'test' } } }, claim: '範囲参照' },
 ]
 for (const c of OUT_OF_LAYER) {
   test(`使える layer: probe の答えの${c.name}が使える層の外でも取り込み、その指摘は確定にせず参照に「${OUTSIDE_REASON}」で出す`, async (t) => {
@@ -316,35 +308,28 @@ for (const c of OUT_OF_LAYER) {
   })
 }
 
-test(`使える layer: confirm が unverifiable でも、使える層の外の指摘は検証不能にせず参照に「${OUTSIDE_REASON}」で出す`, async (t) => {
-  const { s, importWith } = await staticProbe(t, INLINE)
+test('使える layer: probe の答えの added_findings の layer が使える層の外なら import-probe が拒否する', async (t) => {
+  const { importWith } = await staticProbe(t, INLINE)
   const imp = importWith({
-    finding: { layer: '実装' },
-    goal: () => ({ verdict: 'gap', support: [], confirm: { verdict: 'unverifiable', quote: QUOTE, reason: '確かめられない' }, added_findings: [{ claim: '方式の抜けがある', quote: QUOTE, obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }], layer: '方式設計' }] }),
+    finding: { layer: 'impl' },
+    goal: () => ({ verdict: 'gap', support: [], confirm: { verdict: 'agree', quote: QUOTE, reason: '抜けを確認' }, added_findings: [{ claim: '方式の抜けがある', quote: QUOTE, layer: 'design', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }] }] }),
   })
-  assert.equal(imp.code, 0, JSON.stringify(imp))
-  const n = cli('next', '--state', s.state)
-  assert.notEqual(n.code, 2, JSON.stringify(n))
-  const st = statusOfDoc(s)
-  assert.ok(!st.findings.unverifiable.some((f) => f.claim.includes('方式の抜け')), '使える層の外の指摘が検証不能に入った')
-  const ref = st.references.find((x) => x.claim.includes('方式の抜け'))
-  assert.ok(ref, `参照に出ない: ${JSON.stringify(st.references)}`)
-  assert.ok(String(ref.reason).includes(OUTSIDE_REASON), ref.reason)
+  assert.equal(imp.code, 2, `使える層の外の added_findings が通った: ${JSON.stringify(imp)}`)
 })
 
 test('使える layer: probe の群の layer が使える層の外なら、答えは取り込むが群は取り込まず出来事に残し、complete まで進む', async (t) => {
   const s = setupWith(t, INLINE, { phase: 'doc' })
-  const r = await s.drive({ file: ({ task }) => fileFinding(task, '実装') }, { maxSteps: 6, onProbe: () => null })
+  const r = await s.drive({ file: ({ task }) => fileFinding(task, 'impl') }, { maxSteps: 6, onProbe: () => null })
   assert.equal(r.probe && r.probe.step, 'probe')
   const q = readContract(s.state, KIND.PROBE_QUERY, { file: r.probe.query_file })
-  s.putAnswer(r.probe.answer_file, answerAll(q, '方式設計'))
+  s.putAnswer(r.probe.answer_file, answerAll(q, 'design'))
   const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, `群の layer を理由に答えを拒んだ: ${JSON.stringify(imp)}`)
   const st = statusOfDoc(s)
-  assert.equal(st.findings.confirmed.length, 1, '指摘そのものは確定する（層は指摘の 実装）')
+  assert.equal(st.findings.confirmed.length, 1, '指摘そのものは確定する（層は指摘の impl）')
   assert.deepEqual(st.groups, [], '使える層の外の群を取り込んだ')
-  assert.ok(st.events.some((e) => String(e.text).includes('方式設計')), `群を取り込まなかったことが出来事に無い: ${JSON.stringify(st.events.map((e) => e.text))}`)
-  const n = await s.drive({}, { maxSteps: 4, onProbe: (x) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: x.query_file }), '方式設計') })
+  assert.ok(st.events.some((e) => String(e.text).includes('design')), `群を取り込まなかったことが出来事に無い: ${JSON.stringify(st.events.map((e) => e.text))}`)
+  const n = await s.drive({}, { maxSteps: 4, onProbe: (x) => answerAll(readContract(s.state, KIND.PROBE_QUERY, { file: x.query_file }), 'design') })
   assert.equal(n.stop && n.stop.stop, 'complete', JSON.stringify(n.stop || n.probe))
 })
 
@@ -481,39 +466,26 @@ for (const c of DOC_KEYWORDS) {
 }
 
 // ---------------- 指摘が自分の層を持つなら、その層だけで決める ----------------
-test('doc-lenses の run: goal の判定の層が 要求 でも、足された指摘の層が 方式設計 なら確定せず参照に「使える層の外」で出し、上の層の needs_input にしない', async (t) => {
+test('doc-lenses の run: goal の判定の層が goal でも、足された指摘の層が使える層の外（design）なら import-probe が拒否する', async (t) => {
   const s = setupDoc(t, { phase: 'doc' })
-  const added = { claim: '方式の抜けがある', quote: QUOTE, layer: '方式設計', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }] }
-  let first = true
-  const res = await s.drive({}, {
-    maxSteps: 10,
-    onProbe: (n) => {
-      const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
-      const a = answerAll(q, '実装')
-      if (first) {
-        first = false
-        const goal = a.judgments.find((j) => q.intents.find((it) => it.id === j.intent_id).kind === 'goal')
-        Object.assign(goal, { verdict: 'gap', layer: '要求', support: [], confirm: { verdict: 'agree', quote: QUOTE, reason: '抜けを確認' }, added_findings: [added] })
-      }
-      return a
-    },
-  })
-  assert.ok(res.stop, `止まらなかった: ${JSON.stringify(res.probe)}`)
-  assert.notEqual(res.stop.code, 2, JSON.stringify(res.stop))
-  const st = statusOfDoc(s)
-  assert.ok(!st.findings.confirmed.some((f) => f.claim.includes('方式の抜け')), `親の判定の層で確定した: ${JSON.stringify(st.findings.confirmed.map((f) => [f.claim, f.layer]))}`)
-  const ref = st.references.find((x) => x.claim.includes('方式の抜け'))
-  assert.ok(ref, `参照に出ない: ${JSON.stringify(st.references)}`)
-  assert.ok(String(ref.reason).includes(OUTSIDE_REASON), `参照の理由が「${OUTSIDE_REASON}」でない: ${ref.reason}`)
-  assert.equal(res.stop.stop, 'complete', `上の層の needs_input になった: ${JSON.stringify(res.stop)}`)
+  const added = { claim: '方式の抜けがある', quote: QUOTE, layer: 'design', obligation: 'AC1', severity: 'MEDIUM', confidence: 'medium', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ unit: 'doc.md', quote: QUOTE }] }
+  const r = await s.drive({}, { maxSteps: 6, onProbe: () => null })
+  assert.equal(r.probe && r.probe.step, 'probe')
+  const q = readContract(s.state, KIND.PROBE_QUERY, { file: r.probe.query_file })
+  const a = answerAll(q, 'spec')
+  const goal = a.judgments.find((j) => q.intents.find((it) => it.id === j.intent_id).kind === 'goal')
+  Object.assign(goal, { verdict: 'gap', layer: 'goal', support: [], confirm: { verdict: 'agree', quote: QUOTE, reason: '抜けを確認' }, added_findings: [added] })
+  s.putAnswer(r.probe.answer_file, a)
+  const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
+  assert.equal(imp.code, 2, `使える層の外の added_findings が通った: ${JSON.stringify(imp)}`)
 })
 
 test('使える layer: 静的な指摘（層が null）は、rules のある run でも判定の層で確定する', async (t) => {
   const { s, importWith } = await staticProbe(t, INLINE)
-  const imp = importWith({ finding: { layer: '実装' } })
+  const imp = importWith({ finding: { layer: 'impl' } })
   assert.equal(imp.code, 0, JSON.stringify(imp))
   const st = statusOfDoc(s)
   const f = st.findings.confirmed.find((x) => x.origin === 'static')
   assert.ok(f, `静的な指摘が確定しない: ${JSON.stringify(st.references)}`)
-  assert.equal(f.layer, '実装')
+  assert.equal(f.layer, 'impl')
 })

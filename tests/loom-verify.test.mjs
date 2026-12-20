@@ -65,8 +65,8 @@ const WEAK_TEST = "const m = await import('./app.mjs').catch(() => null)\nif (!m
 
 // 隣り合う repo と stateDir を作り、goal・design の契約を置いて loom を --test つきで init する。
 // #327 の通しのテストのために、goal の基準（criteria）、repo に始めから置くファイル（files。今の実装）、mode、
-// --test を渡すか（test）、design の契約を置くか（design）、--audit-phases（auditPhases）を変えられる。単位の pins・covers も渡せる。
-function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'create', test = true, design = true, auditPhases = 'impl', measure = null } = {}) {
+// --test を渡すか（test）、design の契約を置くか（design）を変えられる。単位の pins・covers も渡せる。
+function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'create', test = true, design = true, measure = null } = {}) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-power-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const repo = path.join(d, 'repo')
@@ -85,6 +85,15 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
   const goal = criteria ? validGoal({ criteria }) : validGoal()
   putContract(state, 'goal', 'goal.json', goal)
   putContract(state, 'goal', 'status.json', statusOf({ verified_goal_version: goal.version }))
+  const okAudit = (phase) => statusOf({
+    phase, goal_version: goal.version, units: [], context: [],
+    coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 },
+    skip: [], full_review: { read: [], unread: [], state: 'read', reason: null, cause: null },
+    findings: { verdict_counts: [], layer_counts: [], confirmed: [], unverifiable: [] },
+    references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null,
+    metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
+  })
+  if (mode === 'update') putContract(state, 'audit', 'status-baseline.json', okAudit('baseline'))
   const unitOf = ({ id, paths, tests, pins = [], repros = [], covers = ['AC1'] }) => ({
     id, kind: 'code', title: `単位 ${id}`, responsibility: `${id} の責務`,
     paths, tests, pins, repros, test_uses: [], depends_on: [], covers,
@@ -101,10 +110,11 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
       landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: all.map((u) => u.id) }], landings_version: 'lv1',
     }))
     putContract(state, 'design', 'status.json', statusOf())
+    putContract(state, 'audit', 'status-design.json', okAudit('design'))
   }
   const targets = mode === 'create' ? [] : ['--target', path.join(docs, 'request.md')]
   const measureArgs = measure ? ['--measure', (writeFileSync(path.join(d, 'measure.json'), JSON.stringify(measure)), path.join(d, 'measure.json'))] : []
-  const r = loom('init', '--state', state, '--mode', mode, '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), '--audit-phases', auditPhases, ...targets, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []), ...measureArgs)
+  const r = loom('init', '--state', state, '--mode', mode, '--repo', repo, '--request', path.join(docs, 'request.md'), '--goal', path.join(docs, 'goal.md'), ...targets, ...(test ? ['--test', JSON.stringify(TEST_ARGV)] : []), ...measureArgs)
   assert.equal(r.code, 0, JSON.stringify(r))
   return { d, repo, state, unit, units: all }
 }

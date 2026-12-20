@@ -256,8 +256,26 @@ function cmdNext(o) {
     const P = L.pending
     // 1. 開いた呼び出しがあれば同じ args を返す。
     if (P) return { step: P.step, call_id: P.call_id, args: P.args, estimate_agents: P.workers.length }
-    // 2・3. 受け付けた入力を読み直し、変わっていれば照合に戻る。
+    // 2・3. 受け付けた入力を読み直す。goal 確定済みなら引用元変更で再照合に戻さず source_changes を開示する。
     const inputs = currentTexts(L)
+    if (L.verifiedGoalVersion && L.stopped?.stop === 'complete') {
+      if (inputs.missing.length) {
+        withdrawContract(H, L)
+        return stop(H, L, 'blocked', ['受け付けた入力ファイルが読めない（置き直して next を流す）'], { cause: 'input', extra: { missing: inputs.missing } })
+      }
+      if (inputs.inconsistent.length) {
+        withdrawContract(H, L)
+        return stop(H, L, 'blocked', [INCONSISTENT_INPUT], { cause: 'input', extra: { inconsistent: inputs.inconsistent } })
+      }
+      const source_changes = inputs.changed.map(([key, new_sha]) => ({ key, path: L.inputs[key].path, old_sha: L.inputs[key].sha, new_sha }))
+      return {
+        stop: 'complete',
+        reasons: L.stopped.reasons,
+        questions: [],
+        version: L.verifiedGoalVersion,
+        ...(source_changes.length ? { source_changes } : {}),
+      }
+    }
     const blocked = refreshFrame(H, L, inputs)
     if (blocked) return blocked
     // 4. 提出の無い呼び出しが続いた（環境の失敗）。止めるときに数を戻す。

@@ -54,7 +54,7 @@ const int0 = { type: 'int', min: 0 }
 const obj = (fields, optional) => ({ type: 'object', fields, ...(optional ? { optional } : {}) })
 const list = (items) => ({ type: 'array', items })
 const orNull = (s) => ({ anyOf: [s, { type: 'null' }] })
-export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit'])
+export const STOP_KINDS = Object.freeze(['complete', 'needs_input', 'blocked', 'limit', 'failed', 'cancelled'])
 
 // 子スキルの問いの推奨の 4 欄（references/api.md「問いの推奨（#379）」）。
 const NO_ADVICE_RE = /^推奨なし（.+）$/s
@@ -511,7 +511,7 @@ export const EXPERIMENT_RESULTS_SCHEMA = obj({
 })
 
 // loom の報告の形（loom の references/design.md「報告の形（#334）」）。項の種類・状態の閉集合と必須の欄をここに置く。
-export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent'])
+export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent', 'failed'])
 export const ASKED_STATES = Object.freeze(['met', 'unmet', 'unverified', 'pending'])
 export const REPORT_ASKED = obj({ id: text, kind: { type: 'string', enum: ['goal', ...Object.keys(CRITERION_KINDS)] }, text, state: { type: 'string', enum: [...ASKED_STATES] }, result: text })
 export const REPORT_ACTION = obj({
@@ -534,22 +534,26 @@ export const REPORT_SCHEMA = obj({
   disclosures: list(text),
 })
 
-export const LOOM_STATUS_SCHEMA = statusSchema({
-  mode: { type: 'string', enum: ['create', 'update', 'review', 'plan'] },
-  cycle_limit: { type: 'int', min: 1 },
-  skills: list(obj({
-    name: text,
-    status_path: text,
-    stop: orNull({ type: 'string', enum: [...STOP_KINDS] }),
-  })),
-  skipped_audits: list(obj({ phase: text, reason: str })),
-  unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
-  notes: list(str),
-  // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
-  experiments: list(EXPERIMENT_ANSWER),
-  // 停止しているときの報告（組み立ては loom の scripts。#334）。
-  report: REPORT_SCHEMA,
-}, ['experiments', 'report'])
+export const LOOM_STATUS_SCHEMA = {
+  ...statusSchema({
+    mode: orNull({ type: 'string', enum: ['create', 'update', 'review', 'plan'] }),
+    playbook: orNull(text),
+    cycle_limit: { type: 'int', min: 1 },
+    skills: list(obj({
+      name: text,
+      status_path: text,
+      stop: orNull({ type: 'string', enum: [...STOP_KINDS] }),
+    })),
+    skipped_stages: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, reason: text })),
+    unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
+    notes: list(str),
+    // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
+    experiments: list(EXPERIMENT_ANSWER),
+    // 停止しているときの報告（組み立ては loom の scripts。#334）。
+    report: REPORT_SCHEMA,
+  }, ['mode', 'playbook', 'skipped_stages', 'experiments', 'report']),
+  refine: (d) => ((typeof d.mode === 'string') === (typeof d.playbook === 'string') ? ['mode と playbook のちょうど一方を持つこと'] : []),
+}
 
 // GitHub の repo の <owner>/<name> の形。issue の契約の repo、issue の --repo、loom の plan の --issue-repo はこの 1 つで照らす（S12 の 4）。
 export const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -833,6 +837,7 @@ export const RUN_SELF_SCHEMA = { anyOf: [
   obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: nul, run_dir: nul, repo: orNull(text) }),
 ] }
 
+export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests'])
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: statusSchema({ verified_goal_version: text }, ['verified_goal_version']), status: true },
@@ -864,6 +869,7 @@ export const REGISTRY = Object.freeze([
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(['before', 'full', 'repro']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  { kind: 'LOOM_FINDINGS', dir: 'loom', file: findingsName(LOOM_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
   { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))
