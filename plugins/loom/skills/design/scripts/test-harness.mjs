@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { workflowSource } from '../../ledger/scripts/api.mjs'
+import { GOAL_INPUT_KEYS, workflowSource } from '../../ledger/scripts/api.mjs'
 import { main } from './design-cli.mjs'
 
 export const SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -34,6 +34,12 @@ export function putFile(dir, rel, text) {
 }
 
 const HEX = 'a'.repeat(64)
+// 確定した goal の status の 2 欄（照合済み版と確定した時点の指紋。GOAL_STATUS のスキーマは両方を揃えて求める）。
+// このスキルは goal の引用元の変化を比べない（goalSourceChanges を呼ばない）ので、指紋は形だけの値にする。
+const verifiedGoal = (version) => ({
+  verified_goal_version: version,
+  verified_inputs: Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'goal' || k === 'request' ? { path: `/fixture/${k}.md`, sha: HEX } : null])),
+})
 export function validGoal(extra = {}) {
   return {
     schema: 1,
@@ -61,7 +67,7 @@ function putGoal(state, goal, verified) {
     calls: [],
     agents_total: 0,
     unseen: [],
-    ...(verified ? { verified_goal_version: goal.version } : {}),
+    ...(verified ? verifiedGoal(goal.version) : {}),
   })
 }
 

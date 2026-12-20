@@ -27,7 +27,7 @@ test('通し: plan → unit_verify → full_review → file → probe（名寄�
           obligation: 'AC1',
           confidence: 'high',
           severity: 'HIGH',
-          layer: '実装',
+          layer: 'impl',
           claim_kind: 'behavior',
           evidence_level: 2,
         })
@@ -83,7 +83,7 @@ test('通し: plan → unit_verify → full_review → file → probe（名寄�
         bundle_id: q.bundle_id,
         judgments,
         undecided: [],
-        groups: { groups: [{ id: '1', layer: '実装', root_cause: '終了状態コードの不一致', keys: findingFactIds }], unassigned: [] },
+        groups: { groups: [{ id: '1', layer: 'impl', root_cause: '終了状態コードの不一致', keys: findingFactIds }], unassigned: [] },
       }
     },
   })
@@ -101,7 +101,7 @@ test('通し: plan → unit_verify → full_review → file → probe（名寄�
   assert.equal(st.groups[0].id, 'G1-1')
 })
 
-test('確認役の訂正・doc_mismatch の unverified: false・上の層（要求）の指摘による needs_input と answer', async (t) => {
+test('確認役の訂正・doc_mismatch の unverified: false・上の層（goal）の指摘による needs_input と answer', async (t) => {
   const s = setup(t, { phase: 'design' })
   const res1 = await s.drive({
     full_review: () => ({
@@ -111,7 +111,7 @@ test('確認役の訂正・doc_mismatch の unverified: false・上の層（要�
         obligation: 'AC1',
         confidence: 'high',
         severity: 'HIGH',
-        layer: '要求',
+        layer: 'goal',
         claim_kind: 'behavior',
         evidence_level: 2,
       }],
@@ -137,7 +137,7 @@ test('確認役の訂正・doc_mismatch の unverified: false・上の層（要�
           return { intent_id: it.id, key: it.key, verdict: 'supported', summary: '支えあり', quote: 'エラー時に終了状態 2 を返す。', support: it.related, added_findings: [], confirm: null }
         }),
         undecided: [],
-        groups: { groups: [{ id: '1', layer: '要求', root_cause: '要件の曖昧さ', keys: findingIds }], unassigned: [] },
+        groups: { groups: [{ id: '1', layer: 'goal', root_cause: '要件の曖昧さ', keys: findingIds }], unassigned: [] },
       }
     },
   })
@@ -255,13 +255,13 @@ test('M2/M4/#9: 破棄前の答えが残った状態で対象が変わっても�
           if (it.kind === 'finding') {
             return {
               intent_id: it.id, key: it.key, verdict: 'keep', summary: 'U2 が未定義',
-              quote: 'U1〜U3', support: [], obligation: 'AC1', layer: '詳細設計', added_findings: [], confirm: null,
+              quote: 'U1〜U3', support: [], obligation: 'AC1', layer: 'design', added_findings: [], confirm: null,
             }
           }
           return { intent_id: it.id, key: it.key, verdict: 'supported', summary: '支えあり', quote: '定義は U1 と U3。', support: it.related, added_findings: [], confirm: null }
         }),
         undecided: [],
-        groups: { groups: [{ id: '1', layer: '詳細設計', root_cause: '参照 ID の欠落', keys: staticIntents.flatMap((it) => it.basis) }], unassigned: [] },
+        groups: { groups: [{ id: '1', layer: 'design', root_cause: '参照 ID の欠落', keys: staticIntents.flatMap((it) => it.basis) }], unassigned: [] },
       }
     },
   })
@@ -271,7 +271,7 @@ test('M2/M4/#9: 破棄前の答えが残った状態で対象が変わっても�
   assert.equal(st.findings.confirmed.length, 1)
   assert.equal(st.findings.confirmed[0].origin, 'static')
   assert.equal(st.findings.confirmed[0].obligation, 'AC1')
-  assert.equal(st.findings.confirmed[0].layer, '詳細設計')
+  assert.equal(st.findings.confirmed[0].layer, 'design')
   assert.equal(st.findings.confirmed[0].unverified, false)
 })
 
@@ -282,8 +282,8 @@ test('#13/#8: import-probe・references・restored（drop→disagree）・unveri
       const base = defaultFile(task)
       base.seen[0].answer = 'found'
       base.findings.push(
-        { lens: base.seen[0].lens, claim: 'drop を確認が disagree で復活させる指摘', quote: 'エラー時に終了状態 2 を返す。', obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 },
-        { lens: base.seen[0].lens, claim: '確認が unverifiable になる指摘', quote: '実装は src/app.mjs にある。', obligation: 'G1', confidence: 'medium', severity: 'MEDIUM', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 },
+        { lens: base.seen[0].lens, claim: 'drop を確認が disagree で復活させる指摘', quote: 'エラー時に終了状態 2 を返す。', obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2 },
+        { lens: base.seen[0].lens, claim: '確認が unverifiable になる指摘', quote: '実装は src/app.mjs にある。', obligation: 'G1', confidence: 'medium', severity: 'MEDIUM', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2 },
       )
       base.references.push({ claim: '義務外の気づき', quote: '実装は src/app.mjs にある。' })
       return base
@@ -313,7 +313,7 @@ test('#13/#8: import-probe・references・restored（drop→disagree）・unveri
       { intent_id: goals[0].id, key: goals[0].key, verdict: 'supported', summary: '支えあり', quote: 'エラー時に終了状態 2 を返す。', support: goals[0].related, added_findings: [], confirm: null },
     ],
     undecided: [{ intent_id: goals[1].id, key: goals[1].key, reason: '試行上限で判定できなかった' }],
-    groups: { groups: [{ id: '1', layer: '実装', root_cause: '復活した欠陥', keys: restoredIt.basis }], unassigned: [] },
+    groups: { groups: [{ id: '1', layer: 'impl', root_cause: '復活した欠陥', keys: restoredIt.basis }], unassigned: [] },
   })
 
   const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
@@ -363,7 +363,7 @@ const s8Finding = (task) => {
   const base = defaultFile(task)
   base.seen[0].answer = 'found'
   base.seen[0].quote = S8_QUOTE
-  base.findings.push({ lens: base.seen[0].lens, claim: '終了状態の記述が目標と食い違う', quote: S8_QUOTE, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: '実装', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  base.findings.push({ lens: base.seen[0].lens, claim: '終了状態の記述が目標と食い違う', quote: S8_QUOTE, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2 })
   return base
 }
 // 指摘を verdict（keep・drop）と confirm で判じ、目標は supported、群は確定する指摘だけで 1 つ。
@@ -376,7 +376,7 @@ const s8Answer = (q, { verdict = 'keep', confirm = null, grouped = true } = {}) 
       ? { intent_id: it.id, key: it.key, verdict, summary: '判じた', quote: S8_QUOTE, support: [], added_findings: [], confirm }
       : { intent_id: it.id, key: it.key, verdict: 'supported', summary: '支えあり', quote: S8_QUOTE, support: it.related, added_findings: [], confirm: null })),
     undecided: [],
-    groups: q.group.enabled && grouped && fids.length ? { groups: [{ id: '1', layer: '実装', root_cause: '終了状態の記述', keys: fids }], unassigned: [] } : null,
+    groups: q.group.enabled && grouped && fids.length ? { groups: [{ id: '1', layer: 'impl', root_cause: '終了状態の記述', keys: fids }], unassigned: [] } : null,
   }
 }
 
@@ -405,7 +405,7 @@ test('完了の条件 (b)・前提 16・18: 検証不能の指摘に answer を�
   const v = st2.findings.unverifiable[0]
   assert.equal(v.id, u.id)
   assert.deepEqual(v.paths, ['doc.md'])
-  assert.equal(v.layer, '実装')
+  assert.equal(v.layer, 'impl')
   assert.equal(v.dropped, true)
 })
 

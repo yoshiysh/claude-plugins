@@ -86,10 +86,9 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
    - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
    - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
-   - 主な任意オプション: `--audit-phases baseline,design,impl`（外した段は `skipped_audits` に開示される）、`--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
+   - 主な任意オプション: `--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
 3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
    - `action: "call"`:
-     - `pre_check`（`audit`・`design`・`issue` の前）がある場合は先に goal の本文の CLI で `next` を 1 回流す。`goal next` が `complete` 以外（引用元変更による再照合・停止など）を返した場合は、返された `skill`（`audit` / `design` / `issue`）を実行せず `CLI next` に戻って `goal` を先に完了させる。
      - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro`・`issue` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
      - `design` の停止に、まだ答えも `undecided` も無い実験の問いがあり、他の子が止まっていないとき、`next` は利用者へ返さず `call` を返す（#330。価値の問いが混ざっていても先に実験を流し、済んだ後に残る価値の問いを `needs_input` で返す）。`skill: verify`・`mode: experiment` は verify の `command`（`init` か `experiment`）で始めて `next` を `complete` まで回し、`skill: design`・`mode: experiment` は design の CLI の `experiment --state <stateDir>` を流してから `CLI next` に戻る。goal の停止と、実験で決まらなかった問い・価値の問いは従来どおり `needs_input`。答えは loom の status の `experiments` と報告の `notes` に載る。
      - `issue` は返された `command` で始める。`init` なら `--state <stateDir> --repo <返された repo>` を渡し、issue の手順のとおり `next` を回す。
@@ -108,10 +107,10 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 ## 報告
 
-`next` が停止を返すとき、出力と `out/loom/status.json` の `report`（`CLI status` も同じ）が報告の骨組みで、停止の種類（`complete`・`needs_input`・`blocked`・`limit`）によらず同じ形になる。利用者へは次の順で、`report` を書き換えずに伝える。形の正本は [references/design.md](references/design.md#報告の形334)。
+`next` が停止を返すとき、出力と `out/loom/status.json` の `report`（`CLI status` も同じ）が報告の骨組みで、停止の種類（値は [ledger の references/api.md](../ledger/references/api.md#契約ファイル) の共通の欄の `stopped`）によらず同じ形になる。利用者へは次の順で、`report` を書き換えずに伝える。形の正本は [references/design.md](references/design.md#報告の形334)。
 
 1. `headline` を 1 文で。
 2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
 3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
-4. `disclosures`: `notes`（review の指摘を含む）・未検証・外した検査の段の順。
+4. `disclosures`: 返った並びのまま伝える（並びと各行の意味は [references/design.md](references/design.md#報告の形334) の「開示」）。
 5. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。

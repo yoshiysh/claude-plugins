@@ -2,7 +2,7 @@
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
 import { LedgerError, adviceOf, adviceProblems, numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
-import { acceptedUnreproduced, cycleLimit, preventNotes, skippedAudits } from './loom-core.mjs'
+import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
 
@@ -44,6 +44,48 @@ export const CAUSE_ADVICE = Object.freeze({
     impact: '実装の検査で問題が見つかったため完了しない',
     risk: '実装の指摘を解消しないまま終えると目標や設計との食い違いが残る',
     answer_with: 'implement の CLI で実装を修正した後に CLI next を流す（audit(impl) が再検査される）',
+  },
+  board_inconsistent: {
+    recommendation: '黒板の todo と指摘の記録の不整合を解消してから CLI next を流す',
+    impact: '黒板の整合が回復するまで次の手に進まない',
+    risk: '不整合なまま進めると差し戻し回数や開いている指摘の判定が壊れる',
+    answer_with: '不整合な記録を修正した後に CLI next を流す（修復不能なら新しい stateDir でやり直す）',
+  },
+  insufficient_evidence: {
+    recommendation: '必須検査を実行できる環境・証拠を整えてから同じ run で CLI next を流す',
+    impact: '必須検査の証拠が揃うまで一時停止する（周には数えない）',
+    risk: '証拠不足のまま合格扱いにすると未検証の欠陥が残る',
+    answer_with: '検査環境や証拠を復旧した後に CLI next を流す（同じ run ID で未確定の手から再検証される）',
+  },
+  unknown_stage: {
+    recommendation: 'todo の段が STAGE_SPECS に含まれるか確認し、新しい run でやり直す',
+    impact: '未知の段は実行できないため進まない',
+    risk: '定義されていない段を飛ばすと検証漏れが起きる',
+    answer_with: '正しい playbook で CLI expand-todo または新しい stateDir で CLI init を流す',
+  },
+  goal_layer_finding: {
+    recommendation: 'goal の内容を修正して新しい stateDir でやり直す',
+    impact: 'goal 自体に誤りが見つかったためこの run を終了した',
+    risk: '誤った goal のまま続けても意図と合わない成果物になる',
+    answer_with: 'goal を修正して新しい stateDir で CLI init からやり直す',
+  },
+  unplaceable_layer: {
+    recommendation: '指摘の層を扱える playbook を選び直して同じ黒板で続けるか、新しい stateDir でやり直す',
+    impact: '現在の playbook に持ち主の段が無い層の指摘が出たため run を終了した',
+    risk: '持ち主の無い指摘を放置すると欠陥が直らない',
+    answer_with: 'CLI expand-todo --state <stateDir> --playbook <id> で新しい run を開くか、新しい stateDir で CLI init',
+  },
+  upstream_finding: {
+    recommendation: '前の段の層の指摘を直すため、同じ黒板で新しい run を開くか該当段からやり直す',
+    impact: '前の段の層の欠陥が見つかったため run を終了した',
+    risk: '上流の欠陥を残したまま下流を進めても手戻りが広がる',
+    answer_with: 'CLI expand-todo --state <stateDir> で新しい run を開くか、新しい stateDir で CLI init',
+  },
+  stage_round_limit: {
+    recommendation: '残っている重い指摘を受け入れて同じ黒板で続けるか、goal を見直して新しい stateDir でやり直す',
+    impact: '同じ段で 2 周目が重い指摘（block・high）で終わったため run を終了した',
+    risk: '重い指摘を残したまま続けると受け入れ基準を満たせない',
+    answer_with: '同じ黒板で続けるなら CLI expand-todo --state <stateDir>、やり直すなら新しい stateDir で CLI init',
   },
 })
 export const GENERIC_BLOCKED = Object.freeze({
@@ -99,6 +141,17 @@ function blockedAction(d) {
     risk: adv.risk || BLOCKED_COMMON.risk,
     answer_with: adv.answer_with || BLOCKED_COMMON.answer_with,
   }
+}
+
+function failedAction(d) {
+  const cause = d.cause || 'unknown'
+  const adv = CAUSE_ADVICE[cause]
+  return filled('failed', {
+    id: `failed:${cause}`,
+    ask: `終わる返しで run が終了した（${cause}）。同じ黒板で続けるか、やり直すか`,
+    ...(adv ? { recommendation: adv.recommendation, impact: adv.impact, risk: adv.risk, answer_with: adv.answer_with } : {}),
+    evidence: arr(d.reasons).join('。') || `cause: ${cause}`,
+  })
 }
 
 function preventActions(snap) {
@@ -160,6 +213,8 @@ const HEADLINE = {
   needs_input: (n) => `利用者の判断を待って止まっている（${n} 件）`,
   blocked: () => '続けられず止まった。原因への対処を決める',
   limit: () => '上限に達して止まった。上げて続けるか打ち切るか決める',
+  failed: () => '終わる返しで run が終了した。原因を確認して続けるかやり直すか決める',
+  cancelled: () => '明示的な取消により run を終了した',
 }
 
 // d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
@@ -174,6 +229,8 @@ export function buildReport(L, snap, d) {
     actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]
   } else if (stop === 'blocked') {
     actions = [blockedAction(d)]
+  } else if (stop === 'failed') {
+    actions = [failedAction(d)]
   } else if (stop === 'complete') {
     // review の complete が返す human があれば止めない項目として並べる（retro 自動起動の廃止により既定は空）。
     actions = arr(d.human).map((h) => humanAction(h, 'out/retro/routes.json', { blocking: false, impact: '判断は利用者に返すだけで、review は直さず loom の台帳にも積まない', answer_with: '利用者の判断として返す（loom の CLI では答えない。直すなら update の run を始める）' }))
@@ -184,11 +241,28 @@ export function buildReport(L, snap, d) {
   // review の成果（振り返りが決めた戻す先）。asked を持たない review の報告の本体。
   // human・goal・notes への戻しは、行動項目か notes の行に同じ出来事が出るので重ねない。
   const routeLines = arr(d.routes).filter((r) => !['human', 'goal', 'notes'].includes(r.target)).map((r) => `戻す先 ${r.target}${r.unit ? `（単位 ${r.unit}）` : ''}: ${r.cause}（出来事 ${r.event_id}）`)
+  // playbook で外した段と理由は、他の開示より先に disclosures の先頭に出す（docs/design/loom-playbook.md）。
+  const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
+  const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
+  const disclosedLight = [...arr(L.disclosed_findings), ...arr(d.disclosed_findings)]
+  const seenLight = new Set()
+  const lightLines = []
+  for (const f of disclosedLight) {
+    const k = f.key || `${f.stage}/${f.id}`
+    if (seenLight.has(k)) continue
+    seenLight.add(k)
+    lightLines.push(`2 周目の軽い指摘（開示して合格） [${f.stage}/${f.id}] (${f.severity}): ${f.claim}`)
+  }
+  const sourceChangeLines = arr(d.goal_source_changes).map(
+    (c) => `goal の引用元が run の途中で変わった（照合はやり直していない）: ${c.key}（${c.path}${c.new_sha === null ? '。読めない' : ''}）`,
+  )
   const disclosures = [
+    ...skippedLines,
+    ...lightLines,
+    ...sourceChangeLines,
     ...routeLines,
     ...notes,
     ...arr(d.unverified).map((u) => `未検証 [${u.phase}] ${u.id}: ${u.claim}（根拠の段 ${u.evidence_level}）`),
-    ...skippedAudits(L).map((s) => `検査の段 ${s.phase} を外した: ${s.reason}`),
   ]
   return {
     stop,

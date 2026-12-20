@@ -64,9 +64,11 @@ const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実�
 const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
 // 原因の層を、戻す先の層に写す。
 const LAYER_MAP = { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' }
+// 生成物の ID の層（references/api.md「段・層・todo・指摘（P1）」）。
+const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 // </ledger-checks>
 
-const UPPER = ['方針', '要求']
+const UPPER = ['goal']
 const SEVERITIES = ['HIGH', 'MEDIUM', 'LOW']
 const DEFECT_ACTIONS = ['fixed', 'rejected', 'no_target']
 // 根拠の 5 段階（1: 言っただけ、2: 行を指した、3: 起きないことを手順で示した、4: 実行した、5: 動いている成果物で再現した）。audit は実行しないため 1..3 のみ受理。
@@ -220,7 +222,7 @@ function checkGroups(rep, keys) {
     if (!isStr(g.id) || gids.has(g.id)) p.push(`群の id が空か重複: ${g.id}`)
     gids.add(g.id)
     if (!isStr(g.root_cause)) p.push(`群 ${g.id} の root_cause が空`)
-    if (!AUDIT_LAYERS.includes(g.layer)) p.push(`群 ${g.id} の layer が不正`)
+    if (!LAYER_IDS.includes(g.layer)) p.push(`群 ${g.id} の layer が不正`)
     if (!arr(g.keys).length) p.push(`群 ${g.id} の keys が空`)
     for (const k of arr(g.keys)) count.set(k, (count.get(k) || 0) + 1)
   }
@@ -240,7 +242,7 @@ const spentStart = spentNow()
 const tokens = () => { const end = spentNow(); return spentStart === null || end === null ? null : end - spentStart }
 
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-const LAYER_LIST = AUDIT_LAYERS.join('・')
+const LAYER_LIST = LAYER_IDS.join('・')
 const SEV_LIST = SEVERITIES.join('・')
 const CLAIM_KIND_LIST = CLAIM_KINDS.join('・')
 const LAYER_RULE = (where) => `layer は原因の層。${where}に rules があれば、layer は rules.layers から選び、rules.text に従う。無ければ ${LAYER_LIST} から選ぶ。`

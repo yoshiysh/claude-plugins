@@ -49,7 +49,7 @@ test('evidenceProblems と checkFileResult: 根拠の段 1〜3 を受理し 4・
       obligation: 'AC1',
       confidence: 'high',
       severity: 'HIGH',
-      layer: '実装',
+      layer: 'impl',
       claim_kind: 'behavior',
       evidence_level: 2,
     }],
@@ -141,6 +141,6 @@ test('board: 名寄せ（alias）が開いている間は、その主語の subj
 })
 
 test('C.checkGroups: 全ての確定指摘 key がちょうど 1 回ずつ入ることを照らす', () => {
-  assert.deepEqual(C.checkGroups({ groups: [{ id: '1', root_cause: '設計漏れ', layer: '方式設計', keys: ['F1', 'F2'] }], unassigned: [] }, ['F1', 'F2']), [])
-  assert.ok(C.checkGroups({ groups: [{ id: '1', root_cause: '設計漏れ', layer: '方式設計', keys: ['F1'] }], unassigned: [] }, ['F1', 'F2']).length > 0)
+  assert.deepEqual(C.checkGroups({ groups: [{ id: '1', root_cause: '設計漏れ', layer: 'design', keys: ['F1', 'F2'] }], unassigned: [] }, ['F1', 'F2']), [])
+  assert.ok(C.checkGroups({ groups: [{ id: '1', root_cause: '設計漏れ', layer: 'design', keys: ['F1'] }], unassigned: [] }, ['F1', 'F2']).length > 0)
 })

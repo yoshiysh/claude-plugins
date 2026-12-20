@@ -13,6 +13,7 @@ import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { newLedger, preventNotes, reportNotes } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { ACTION_ADVICE, CAUSE_ADVICE, buildReport } from '../.agents/skills/loom/scripts/loom-report.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
+import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SCRIPTS = path.join(ROOT, '.agents', 'skills', 'loom', 'scripts')
@@ -105,7 +106,7 @@ test('欄を欠いた行動項目と、知らない種類・状態は、スキ�
     assert.notDeepEqual(check(REPORT_ACTION, rest), [], `${k} を欠いても通った`)
   }
   assert.notDeepEqual(check(REPORT_ACTION, { ...full, kind: 'experiment' }), [])
-  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['baseline', 'blocked', 'child', 'cycles', 'limit', 'mutants', 'numeric', 'prevent', 'retro', 'route', 'symptom'])
+  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['baseline', 'blocked', 'child', 'cycles', 'failed', 'limit', 'mutants', 'numeric', 'prevent', 'retro', 'route', 'symptom'])
   assert.deepEqual([...ASKED_STATES], ['met', 'unmet', 'unverified', 'pending'])
 })
 
@@ -271,14 +272,14 @@ test('limit の項は CLI が根拠から組み、推奨なしの理由を書く
   assert.match(generic.actions[0].evidence, /out\/issue\/status.json/)
 })
 
-test('開示: notes・未検証・外した検査の段が、この順で出る', () => {
-  const L = L0({ notes: ['n1'], audit_phases: ['impl'] })
-  const r = buildReport(L, snapWith(), { stop: 'complete', reasons: [], notes: ['n2'], unverified: [{ id: 'F1', phase: 'impl', claim: '主張', evidence_level: 1 }] })
-  assert.equal(r.disclosures[0], 'n1')
-  assert.equal(r.disclosures[1], 'n2')
-  assert.match(r.disclosures[2], /未検証 \[impl\] F1/)
-  assert.ok(r.disclosures.slice(3).every((x) => x.startsWith('検査の段 ')))
-  assert.ok(r.disclosures.some((x) => x.startsWith('検査の段 baseline')))
+test('開示: playbook で外した段が先頭に出て、続けて notes・未検証が出る', () => {
+  const L = L0({ notes: ['n1'] })
+  const todo = { schema: 1, playbook: 'create', run: 1, items: [{ stage: 'prd', state: 'skipped', reason: '既存の PRD を使う' }, { stage: 'spec', state: 'passed' }], reorders: [] }
+  const r = buildReport(L, snapWith({ todo }), { stop: 'complete', reasons: [], notes: ['n2'], unverified: [{ id: 'F1', phase: 'impl', claim: '主張', evidence_level: 1 }] })
+  assert.equal(r.disclosures[0], '段 prd を外した: 既存の PRD を使う')
+  assert.equal(r.disclosures[1], 'n1')
+  assert.equal(r.disclosures[2], 'n2')
+  assert.match(r.disclosures[3], /未検証 \[impl\] F1/)
 })
 
 test('受け入れた未再現の症状は notes に開示する（answer・dismiss のどちらでも）。受け入れていなければ出さない', () => {
@@ -293,7 +294,9 @@ test('受け入れた未再現の症状は notes に開示する（answer・dism
 
 // ---- (3) ソースの網羅 ----
 test('decide が返す cause の全てと human の id の接頭辞の全てに、表の項がある', () => {
-  const src = readFileSync(path.join(SCRIPTS, 'loom-core.mjs'), 'utf8') + readFileSync(path.join(SCRIPTS, 'loom-cli.mjs'), 'utf8')
+  const src = readFileSync(path.join(SCRIPTS, 'loom-core.mjs'), 'utf8')
+    + readFileSync(path.join(SCRIPTS, 'loom-cli.mjs'), 'utf8')
+    + readFileSync(path.join(SCRIPTS, 'stage-driver.mjs'), 'utf8')
   const causes = [...new Set([...src.matchAll(/cause: '([a-z_]+)'/g)].map((m) => m[1]))]
   assert.ok(causes.length >= 12, `cause を ${causes.length} 個しか拾えない（正規表現が古い）`)
   assert.deepEqual(causes.filter((c) => !CAUSE_ADVICE[c]), [], '表に無い cause がある')
@@ -309,7 +312,7 @@ test('limit: next の出力・status.json・CLI status が同じ報告を持つ'
   const s = setupEnv(t)
   assert.equal(initCreate(s, ['--max-agents-total', '3']).code, 0)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1', agents_total: 5 }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s), agents_total: 5 }))
   const n = run(['next', '--state', s.state])
   assert.equal(n.output.stop, 'limit')
   assert.equal(n.output.report.stop, 'limit')
@@ -328,7 +331,7 @@ test('needs_input（子の問い）: 子の推奨が child 項に写る。子の
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [withAdvice({ id: 'Q1', text: 'どちらの方式にするか' }, REC), withAdvice({ id: 'Q2', text: '好み' }, NONE)] }))
   const n = run(['next', '--state', s.state])
@@ -352,7 +355,7 @@ test('旧い形（推奨の欄を持たない問い）の子の status は、loo
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract())
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus({ stopped: { stop: 'needs_input', reasons: ['決める'] }, questions: [{ id: 'Q1', text: 'どちらの方式にするか' }] }))
   const n = run(['next', '--state', s.state])
@@ -365,7 +368,7 @@ test('blocked: loom の cause（invariant_without_test）の項が、推奨と a
   const s = setupEnv(t)
   initCreate(s)
   writeChild(s.state, 'goal', 'goal.json', goalContract('gv1', [{ id: 'C1', text: '既存の挙動を保つ', cites: quote, kind: 'invariant' }]))
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   const n = run(['next', '--state', s.state])
   assert.equal(n.output.stop, 'blocked')
   assert.equal(n.output.cause, 'invariant_without_test')
@@ -373,21 +376,30 @@ test('blocked: loom の cause（invariant_without_test）の項が、推奨と a
   assert.deepEqual(n.output.report.asked.map((x) => [x.id, x.state]), [['G1', 'pending'], ['C1', 'pending']])
 })
 
-test('complete: 頼まれたことの一覧・開示（外した検査の段）が next の出力と status.json に載る', (t) => {
+test('complete: 頼まれたことの一覧が next の出力と status.json に載る', (t) => {
   const s = setupEnv(t)
-  assert.equal(initCreate(s, ['--audit-phases', 'baseline']).code, 0)
+  assert.equal(initCreate(s).code, 0)
   writeChild(s.state, 'goal', 'goal.json', goalContract('gv1', [{ id: 'C1', text: '遅くならない', cites: quote, kind: 'none' }]))
-  writeChild(s.state, 'goal', 'status.json', baseStatus({ verified_goal_version: 'gv1' }))
+  writeChild(s.state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', s) }))
   writeChild(s.state, 'design', 'design.json', designContract())
   writeChild(s.state, 'design', 'status.json', baseStatus())
+  const okAudit = (phase) => baseStatus({
+    phase, goal_version: 'gv1', units: [], context: [],
+    coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 },
+    skip: [], full_review: { read: [], unread: [], state: 'read', reason: null, cause: null },
+    findings: { verdict_counts: [], layer_counts: [], confirmed: [], unverifiable: [] },
+    references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null,
+    metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
+  })
+  writeChild(s.state, 'audit', 'status-design.json', okAudit('design'))
   writeChild(s.state, 'test', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
   writeChild(s.state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   writeChild(s.state, 'verify', 'status.json', verifyContract())
+  writeChild(s.state, 'audit', 'status-impl.json', okAudit('impl'))
   const n = run(['next', '--state', s.state])
   assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
   const r = n.output.report
   assert.deepEqual(r.asked.map((x) => [x.id, x.state]), [['G1', 'met'], ['C1', 'unverified']])
   assert.deepEqual(r.actions, [])
-  assert.ok(r.disclosures.some((x) => x.startsWith('検査の段 design を外した')))
   assert.deepEqual(readContract(s.state, KIND.LOOM_STATUS).report, r)
 })

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { contentHash } from '../../ledger/scripts/api.mjs'
+import { GOAL_INPUT_KEYS, contentHash } from '../../ledger/scripts/api.mjs'
 import { main } from './issue-cli.mjs'
 
 const FAKE_GH = fileURLToPath(new URL('./fake-gh.cjs', import.meta.url))
@@ -24,6 +24,12 @@ function put(dir, rel, text) {
 }
 const putJson = (state, owner, file, data) => put(state, path.join('out', owner, file), JSON.stringify(data, null, 1))
 
+// 確定した goal の status の 2 欄（照合済み版と確定した時点の指紋。GOAL_STATUS のスキーマは両方を揃えて求める）。
+// このスキルは goal の引用元の変化を比べない（goalSourceChanges を呼ばない）ので、指紋は形だけの値にする。
+const verifiedGoal = (version) => ({
+  verified_goal_version: version,
+  verified_inputs: Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'goal' || k === 'request' ? { path: `/fixture/${k}.md`, sha: 'a'.repeat(64) } : null])),
+})
 const status = (extra = {}) => ({
   schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: [] }, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [], ...extra,
 })
@@ -82,7 +88,7 @@ export function designFixture({ phases = 2, version = 'd1', goalVersion = 'g1', 
 // goal と design の契約を置く。
 export function putInputs(state, { goal = goalFixture(), design = designFixture(), goalStatus = null, designStatus = null } = {}) {
   putJson(state, 'goal', 'goal.json', goal)
-  putJson(state, 'goal', 'status.json', goalStatus || status({ verified_goal_version: goal.version }))
+  putJson(state, 'goal', 'status.json', goalStatus || status(verifiedGoal(goal.version)))
   putJson(state, 'design', 'design.json', design.design)
   putJson(state, 'design', 'status.json', designStatus || status())
   for (const [name, text] of Object.entries(design.text)) put(state, path.join('out', 'design', name), text)

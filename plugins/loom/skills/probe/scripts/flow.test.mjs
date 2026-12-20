@@ -35,7 +35,7 @@ test('意図ありの束: plan を起動せず exam → confirm → group で an
     group: ({ inputs }) => {
       seenKinds.push('group')
       assert.deepEqual(inputs.keys, ['F1'])
-      return { groups: [{ id: 'G1', layer: '実装', root_cause: '終了状態の不一致', keys: ['F1'] }], unassigned: [] }
+      return { groups: [{ id: 'G1', layer: 'impl', root_cause: '終了状態の不一致', keys: ['F1'] }], unassigned: [] }
     },
   })
 

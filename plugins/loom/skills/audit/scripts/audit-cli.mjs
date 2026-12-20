@@ -4,12 +4,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUDIT_LAYERS, KIND, LedgerError, MAX_ATTEMPTS, addEvent, canon, goalVerified, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
-  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, ledgerProblems, lensRulesProblems, lensesFor,
+  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
@@ -24,11 +24,12 @@ const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 
 const REPEAT = new Set(['target', 'context'])
 const FLAGS = {
-  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link'],
-  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link'],
+  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage'],
+  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   'import-probe': ['state', 'bundle'],
+  'write-findings': ['state', 'stage', 'run', 'entry', 'round', 'hand'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
@@ -67,6 +68,43 @@ const checkLinkRe = (v) => {
   try { new RegExp(v, 'g') } catch (e) { throw fail(`--link の正規表現が不正: ${v}（${e.message}）`) }
   return v
 }
+const checkStageArg = (v) => {
+  if (v === undefined || v === null) return null
+  if (!STAGE_IDS.includes(v)) throw fail(`--stage が段の外: ${v}（段は ${STAGE_IDS.join('・')}）`)
+  return v
+}
+function layerFilesOf(raw, repo) {
+  if (raw === undefined) return null
+  let data
+  try { data = JSON.parse(raw) } catch (e) { throw fail(`--layer-files を JSON として読めない（${e.message}）`) }
+  const ps = layerFilesProblems(data)
+  if (ps.length) throw fail(`--layer-files が不正: ${ps.join(' / ')}`)
+  const out = {}
+  const missing = []
+  for (const [layer, list] of Object.entries(data)) {
+    const rels = []
+    for (const p of list) {
+      const abs = path.resolve(repo, p)
+      if (!existsSync(abs)) { missing.push(abs); continue }
+      const rel = path.relative(repo, abs) || path.basename(abs)
+      if (!rels.includes(rel)) rels.push(rel)
+    }
+    out[layer] = rels
+  }
+  if (missing.length) throw fail('--layer-files に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
+  return out
+}
+// 層の生成物のファイルの今の本文。OS が読めないと返した（syscall を持つエラー: 無い・権限・ディレクトリなど）なら null、
+// 引数の誤りなどそれ以外の例外は呼び手の誤りとして投げる（ledger の layerQuoteProblem の readText）。
+function readLayerFile(L, relPath) {
+  try { return read(path.resolve(L.repo, relPath)) } catch (e) {
+    if (e && typeof e.syscall === 'string') return null
+    throw e
+  }
+}
+// 指摘を受ける全ての入口（ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）が照らす 1 つの口。
+// 照らす組は書き出す組（引用元の path と引用）と同じで、全文レビューと probe では先頭の位置。
+const layerProblemOf = (L, layer, filePath, quote) => layerQuoteProblem(layer, quote, filePath, L.layer_files, (rel) => readLayerFile(L, rel))
 const statusFileOf = (L) => `status-${L.phase || 'default'}.json`
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
@@ -183,6 +221,8 @@ function cmdInit(o) {
   const contexts = resolveFiles(o.context, repo)
   const phase = checkPhaseLabel(o.phase)
   const link = checkLinkRe(o.link)
+  const stage = checkStageArg(o.stage)
+  const layerFiles = layerFilesOf(o['layer-files'], repo)
   const { lenses, rules } = lensesOf(o.lenses)
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
@@ -190,7 +230,7 @@ function cmdInit(o) {
     max_cycles: o['max-cycles'] !== undefined ? posInt(o['max-cycles'], 'max-cycles') : DEFAULT_CONFIG.max_cycles,
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link })
+  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, layerFiles, stage })
   const H = ledgerOf(o)
   H.withLock(() => {
     const { units } = currentAssets(H, L)
@@ -221,6 +261,8 @@ function cmdReframe(o) {
     H.bindRun({ repo })
     const targets = resolveFiles(o.target, repo)
     const contexts = resolveFiles(o.context, repo)
+    const nextStage = o.stage !== undefined ? checkStageArg(o.stage) : undefined
+    const nextLayerFiles = o['layer-files'] !== undefined ? layerFilesOf(o['layer-files'], repo) : undefined
     // --lenses を省けば観点も規則も保つ。
     const nextUserLenses = bundle ? bundle.lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
     const nextRules = bundle ? bundle.rules : L.lens_rules
@@ -231,9 +273,11 @@ function cmdReframe(o) {
       L.repo = repo
       L.targets = targets
       L.contexts = contexts
+      if (nextStage !== undefined) L.stage = nextStage
+      if (nextLayerFiles !== undefined) L.layer_files = nextLayerFiles
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
     } else {
-      startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link })
+      startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link, layerFiles: nextLayerFiles, stage: nextStage })
     }
     const { units } = currentAssets(H, L)
     refresh(L, units)
@@ -334,7 +378,7 @@ function cmdNext(o) {
     if (L.probe.pending_bundle) {
       const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: L.probe.pending_bundle.answer_file })
       if (ans) {
-        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a))
+        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
         if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
       }
     }
@@ -394,7 +438,7 @@ function cmdImportProbe(o) {
     if (o.bundle && o.bundle !== pb.id) throw fail(`bundle が違う: 開いているのは ${pb.id}、受け取ったのは ${o.bundle}`)
     const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: pb.answer_file })
     if (!ans) throw fail(`probe の答えが見つからない: out/probe/${pb.answer_file}`)
-    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a))
+    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
     if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
     persist(H, L)
     return { ok: true, bundle_id: pb.id, imported: L.probe.imported.length }
@@ -639,6 +683,12 @@ function fullReviewProblems(L, rep, H) {
     if (!f || typeof f !== 'object') { p.push(`${w} が object でない`); return }
     p.push(...findingFieldProblems(f, w, { obligationIds: obIds, requireObligation: true, layers: usableLayers(L) }))
     p.push(...locationProblems(f.locations, w, allowed, textOf))
+    // 事実の path・quote は先頭の位置から作る（cmdSubmit の全文レビューの取り込み）ので、照らすのも先頭の位置だけ。
+    const head = C.arr(f.locations)[0]
+    if (L.layer_files && usableLayers(L).includes(f.layer) && head && L.assets[head.unit]) {
+      const lq = layerProblemOf(L, f.layer, L.assets[head.unit].path, head.quote)
+      if (lq) p.push(`${w}: ${lq}`)
+    }
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
   C.arr(rep.references).forEach((r, i) => {
@@ -689,7 +739,13 @@ function cmdSubmit(o) {
       if (P.step === 'file') {
         const a = L.assets[taskId]
         const text = snapText(H, a)
-        const ps = checkFileResult(result, { unitText: text, lenses: lensesFor(L), obligationIds: obligations(L).map((x) => x.id), layers: usableLayers(L) })
+        const ps = checkFileResult(result, {
+          unitText: text,
+          lenses: lensesFor(L),
+          obligationIds: obligations(L).map((x) => x.id),
+          layers: usableLayers(L),
+          layerProblem: L.layer_files ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
+        })
         if (ps.length) {
           return reject(ps, () => {
             a.attempts = (a.attempts || 0) + 1
@@ -896,6 +952,40 @@ function cmdHint(o) {
   return { ok: true, id }
 }
 
+const SEVERITY_NORM = Object.freeze({ HIGH: 'high', MEDIUM: 'medium', LOW: 'low' })
+function cmdWriteFindings(o) {
+  const stateArg = need(o, 'state')
+  const run = posInt(need(o, 'run'), 'run')
+  const entry = posInt(need(o, 'entry'), 'entry')
+  const round = posInt(need(o, 'round'), 'round')
+  const hand = posInt(need(o, 'hand'), 'hand')
+  if (hand !== 2 && hand !== 4) throw fail(`--hand は 2 か 4: ${hand}`)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    const stage = checkStageArg(o.stage !== undefined ? o.stage : L.stage)
+    if (!stage) throw fail('--stage が要る（init/reframe か write-findings で指定する）')
+    const b = board(L)
+    const confirmed = b.findings.list.filter((f) => f.verdict === 'confirmed')
+    const findings = confirmed.map((f, i) => {
+      if (!LAYER_IDS.includes(f.layer)) throw fail(`指摘 ${f.id} の layer が LAYER_IDS の外: ${f.layer}`)
+      const sev = SEVERITY_NORM[f.severity] || (FINDING_SEVERITIES.includes(f.severity) ? f.severity : null)
+      if (!sev) throw fail(`指摘 ${f.id} の severity が不正: ${f.severity}`)
+      const p = (f.paths && f.paths[0]) || null
+      if (L.layer_files) {
+        const lq = layerProblemOf(L, f.layer, p, f.quote || '')
+        if (lq) throw fail(`指摘 ${f.id}: ${lq}`)
+      }
+      return { id: `F${i + 1}`, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' }
+    })
+    const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings }
+    const file = findingsFile(data)
+    const HStage = openLedger(import.meta.url, stateArg, { stage })
+    HStage.writeContract(file, data)
+    return { ok: true, stage, file, count: findings.length }
+  })
+}
+
 function cmdStatus(o) {
   const H = ledgerOf(o)
   const L = H.load(validate)
@@ -908,6 +998,7 @@ const COMMANDS = {
   next: cmdNext,
   ingest: cmdIngest,
   'import-probe': cmdImportProbe,
+  'write-findings': cmdWriteFindings,
   claim: cmdClaim,
   query: cmdQuery,
   submit: cmdSubmit,

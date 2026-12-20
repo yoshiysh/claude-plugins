@@ -36,7 +36,7 @@ function mutate(obj, keys, value) {
 // 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
 const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS', issue: 'ISSUE_STATUS' }
 const statusFor = (owner) => {
-  if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], skipped_audits: [], unverified: [], notes: [] })
+  if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
   if (owner === 'audit') return validAuditStatus()
   if (owner === 'test') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
   if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
@@ -220,6 +220,8 @@ const GOOD_STATUS = [
   ['stopped.stop が complete', ['stopped', 'stop'], 'complete'],
   ['stopped.stop が blocked', ['stopped', 'stop'], 'blocked'],
   ['stopped.stop が limit', ['stopped', 'stop'], 'limit'],
+  ['stopped.stop が failed', ['stopped', 'stop'], 'failed'],
+  ['stopped.stop が cancelled', ['stopped', 'stop'], 'cancelled'],
   ['問いが空', ['questions'], []],
   ['pending が null', ['pending'], null],
   ['calls が空', ['calls'], []],
@@ -246,6 +248,26 @@ for (const [what, keys, value] of GOOD_STATUS) {
     assert.deepEqual(readContract(state, KIND.GOAL_STATUS), good)
   })
 }
+
+test('LOOM_STATUS は mode と playbook のちょうど一方を受け、skipped_stages と failed/cancelled を受け、skipped_audits・両方あり・両方なしを拒む', (t) => {
+  const { state, as } = setup(t)
+  const L = as('loom')
+  const base = { cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] }
+  const pb = validStatus({ ...base, playbook: 'create', skipped_stages: [{ stage: 'prd', reason: '既存の PRD を使う' }], stopped: { stop: 'failed', reasons: ['2 周目上限'], cause: 'stage_round_limit' } })
+  L.writeContract('status.json', pb)
+  assert.deepEqual(readContract(state, KIND.LOOM_STATUS), pb)
+  const pbNullMode = validStatus({ ...base, mode: null, playbook: 'fix', stopped: { stop: 'cancelled', reasons: ['取消'] } })
+  L.writeContract('status.json', pbNullMode)
+  assert.deepEqual(readContract(state, KIND.LOOM_STATUS), pbNullMode)
+  for (const bad of [
+    validStatus({ ...base }),
+    validStatus({ ...base, mode: null, playbook: null }),
+    validStatus({ ...base, mode: 'create', playbook: 'create' }),
+    validStatus({ ...base, mode: 'create', skipped_audits: [] }),
+  ]) {
+    assert.throws(() => L.writeContract('status.json', bad), isLE)
+  }
+})
 
 test('JSON として読めない契約ファイルを readContract は LedgerError で拒む', (t) => {
   const { state } = setup(t)

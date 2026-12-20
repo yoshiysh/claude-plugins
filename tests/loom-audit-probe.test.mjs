@@ -37,7 +37,7 @@ test('audit + probe 結合: 確定した指摘と群が out/audit/status-<phase>
         lens: base.seen[0].lens,
         claim: 'エラー時の終了状態が 1 のままで仕様 2 と矛盾する',
         quote: 'エラー時に終了状態 1 を返す実装になっている。',
-        layer: '実装',
+        layer: 'impl',
         obligation: 'AC1',
         severity: 'HIGH',
         confidence: 'high',
@@ -63,7 +63,7 @@ test('audit + probe 結合: 確定した指摘と群が out/audit/status-<phase>
           reason: '本文の記述と一致する',
         }),
         group: ({ inputs }) => ({
-          groups: [{ id: 'G1', layer: '実装', root_cause: 'エラー時終了状態の仕様違反', keys: inputs.keys }],
+          groups: [{ id: 'G1', layer: 'impl', root_cause: 'エラー時終了状態の仕様違反', keys: inputs.keys }],
           unassigned: [],
         }),
       })
@@ -96,7 +96,7 @@ test('audit + probe 結合: probe で試行上限に達した意図が out/audit
         lens: base.seen[0].lens,
         claim: 'エラー時の終了状態が 1 のまま',
         quote: 'エラー時に終了状態 1 を返す実装になっている。',
-        layer: '実装',
+        layer: 'impl',
         obligation: 'AC1',
         severity: 'HIGH',
         confidence: 'high',
@@ -181,7 +181,7 @@ test('audit + probe 結合: goal 意図から added_findings が出たら全確�
         lens: base.seen[0].lens,
         claim: 'エラー時の終了状態が 1 のまま',
         quote: 'エラー時に終了状態 1 を返す実装になっている。',
-        layer: '実装',
+        layer: 'impl',
         obligation: 'AC1',
         severity: 'HIGH',
         confidence: 'high',
@@ -205,7 +205,7 @@ test('audit + probe 結合: goal 意図から added_findings が出たら全確�
               added_findings: [{
                 claim: '正常時の出力仕様の記述が不足している',
                 quote: '正常時は終了状態 0 を返す。',
-                layer: '実装',
+                layer: 'impl',
                 obligation: 'G1',
                 severity: 'MEDIUM',
                 confidence: 'high',
@@ -229,7 +229,7 @@ test('audit + probe 結合: goal 意図から added_findings が出たら全確�
           reason: '本文の記述と一致する',
         }),
         group: ({ inputs }) => ({
-          groups: [{ id: 'G1', layer: '実装', root_cause: '終了状態と正常時出力の仕様不足', keys: inputs.keys }],
+          groups: [{ id: 'G1', layer: 'impl', root_cause: '終了状態と正常時出力の仕様不足', keys: inputs.keys }],
           unassigned: [],
         }),
       })
