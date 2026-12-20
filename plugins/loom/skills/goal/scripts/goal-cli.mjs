@@ -245,20 +245,9 @@ function cmdNext(o) {
     const P = L.pending
     // 1. 開いた呼び出しがあれば同じ args を返す。
     if (P) return { step: P.step, call_id: P.call_id, args: P.args, estimate_agents: P.workers.length }
-    // 2・3. 受け付けた入力を読み直す。確定済みの goal の引用元が変わったときは、照合に戻さず Lean も流さずに source_changes を開示する。
-    // 変わっていなければ 5・6 で Lean の検査をやり直す（検証器の障害や拒否は確定の後でも契約を取り下げる）。
+    // 2・3. 受け付けた入力を読み直し、変わっていれば確定の後でも照合に戻る。
+    // run の中で照らし直さないのは、確定した goal を loom が呼ばないことで保つ（loom の references/design.md）。
     const inputs = currentTexts(L)
-    if (L.verifiedGoalVersion && L.stopped?.stop === 'complete' && inputs.changed.length) {
-      if (inputs.missing.length) {
-        withdrawContract(H, L)
-        return stop(H, L, 'blocked', ['受け付けた入力ファイルが読めない（置き直して next を流す）'], { cause: 'input', extra: { missing: inputs.missing } })
-      }
-      if (inputs.inconsistent.length) {
-        withdrawContract(H, L)
-        return stop(H, L, 'blocked', [INCONSISTENT_INPUT], { cause: 'input', extra: { inconsistent: inputs.inconsistent } })
-      }
-      return { stop: 'complete', reasons: L.stopped.reasons, questions: [], version: L.verifiedGoalVersion, source_changes: inputs.changed }
-    }
     const blocked = refreshFrame(H, L, inputs)
     if (blocked) return blocked
     // 4. 提出の無い呼び出しが続いた（環境の失敗）。止めるときに数を戻す。

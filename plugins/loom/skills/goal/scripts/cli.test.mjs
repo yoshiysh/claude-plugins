@@ -596,20 +596,26 @@ test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障�
   }
 })
 
-test('next: 確定後に引用元が変わったときは Lean で照らし直さず（壊れた検証器でも）、goal.json を保ったまま complete と source_changes を返す', async (t) => {
+// 確定後に引用元が変わったとき、照らし直さずに開示するのは loom の run の中だけ（loom が goal を呼ばない。docs/design/loom-playbook.md の「版」）。
+// goal を単独で使う next は、確定の後でも照合からやり直す。
+test('next: 確定後に引用元が変わり照合を通れば、complete を返さず、契約と照合済み版を消して sources_changed を足し、照合を開き直す', async (t) => {
   const s = setup(t)
   const first = await s.drive(fakeAgent())
   assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
-  const before = readContract(s.state, KIND.GOAL)
-  writeFileSync(s.p('request.md'), '確定後に依頼文を書き換えた（照合はやり直さない）')
-  overrideChecker(t, executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'))
+  writeFileSync(s.p('criteria.md'), '- AC1: 入力が 1 なら 2 を返す 〔decisions: 入力が 1 なら 2 を返す〕\n- AC2: 依存を足さない 〔decisions: 依存を足さない〕\n')
   const n = cli('next', '--state', s.state)
   assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.stop, 'complete', `引用元が変わったときに Lean を流した: ${JSON.stringify(n)}`)
-  assert.equal(n.version, before.version)
-  assert.deepEqual(n.source_changes.map((c) => c.key), ['request'])
-  assert.deepEqual(readContract(s.state, KIND.GOAL), before, 'goal.json は消えず版も変わらない')
-  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, before.version)
+  assert.equal(n.step, 'goal', `確定後でも照合を開き直す: ${JSON.stringify(n)}`)
+  assert.equal(n.source_changes, undefined, JSON.stringify(n))
+  assert.equal(readContract(s.state, KIND.GOAL), null, '変化を見つけたら goal.json を消す')
+  const st = readContract(s.state, KIND.GOAL_STATUS)
+  assert.equal(st.verified_goal_version, undefined)
+  assert.equal(st.verified_inputs, undefined)
+  assert.ok(st.events.some((e) => e.kind === 'sources_changed'))
+  const again = await s.drive(fakeAgent())
+  assert.equal(again.stop.stop, 'complete', JSON.stringify(again.stop))
+  assert.notEqual(again.stop.version, first.stop.version)
+  assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.map((c) => c.id), ['AC1', 'AC2'], '本文と項目を差し替える')
 })
 
 test('next: Lean が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {
@@ -721,22 +727,23 @@ test('next: 確定前に引用元が変わり照合を通らなければ blocked
   assert.equal(back.stop.stop, 'complete', `元に戻せば照合して complete: ${JSON.stringify(back.stop)}`)
 })
 
-test('next: goal 確定後に引用元ファイルが変わっても再照合に戻さず、goal.json を保ったまま complete と source_changes を返す', async (t) => {
+test('next: 確定後に引用元が変わり照合を通らなければ、goal.json と照合済み版を消して blocked（cause: input・problems）。元に戻せば前の照合で complete', async (t) => {
   const s = setup(t)
   const first = await s.drive(fakeAgent())
   assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
-  const before = readContract(s.state, KIND.GOAL)
-  writeFileSync(s.p('request.md'), '確定後に依頼文を書き換えた（照合はやり直さない）')
+  writeFileSync(s.p('request.md'), '確定後に依頼文を書き換えて、目標の引用が逐語で無くなる')
   const n = cli('next', '--state', s.state)
   assert.equal(n.code, 0, JSON.stringify(n))
-  assert.equal(n.stop, 'complete', JSON.stringify(n))
-  assert.equal(n.version, before.version)
-  assert.ok(Array.isArray(n.source_changes) && n.source_changes.length === 1, JSON.stringify(n))
-  assert.equal(n.source_changes[0].key, 'request')
-  assert.equal(n.source_changes[0].path, s.p('request.md'))
-  assert.notEqual(n.source_changes[0].old_sha, n.source_changes[0].new_sha)
-  assert.deepEqual(readContract(s.state, KIND.GOAL), before, 'goal.json は消えず版も変わらない')
-  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, before.version)
+  assert.equal(n.stop, 'blocked', `確定後でも照らし直す: ${JSON.stringify(n)}`)
+  assert.equal(n.cause, 'input')
+  assert.match(JSON.stringify(n.problems), /G1: 引用が request に逐語で無い/)
+  assert.equal(n.source_changes, undefined, JSON.stringify(n))
+  assert.equal(readContract(s.state, KIND.GOAL), null)
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
+  writeFileSync(s.p('request.md'), REQUEST)
+  const back = cli('next', '--state', s.state)
+  assert.equal(back.stop, 'complete', `本文と照合の結果は残っている: ${JSON.stringify(back)}`)
+  assert.equal(back.version, first.stop.version)
 })
 
 // ---------------- 複数の O<n> への回答・引用元の変化の後の回答 ----------------

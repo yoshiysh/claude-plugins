@@ -93,7 +93,6 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 順 | 条件 | 結果 |
 |---|---|---|
 | 1 | 開いた呼び出しがある | 同じ `call_id` の `args` を返す（Workflow が落ちたら `next` からやり直せば続きになる） |
-| 1' | 確定済み（照合済み版があり `complete` で止まっている）で、`inputs` のどれかの sha が今のファイルと違う | 読めない入力・本文の不一致があれば 2・3 と同じに止める。無ければ照合に戻さず Lean も流さず、契約と照合済み版を保ったまま `complete` に `source_changes`（`{ key, path, old_sha, new_sha }`）を付けて返す（loom の run の中で goal を照らし直さないため。docs/design/loom-playbook.md の「版」）。変化が無ければ 2 以降へ進み、5・6 で Lean の検査をやり直す |
 | 2 | `inputs` の path のどれかが読めない | 契約を取り下げて `blocked`・`cause: 'input'` |
 | 3 | 現行入力の指紋が一致する一方で、台帳の本文と入力本文が一致しない | 契約を取り下げて `blocked`・`cause: 'input'`。新しい stateDir で `init` する |
 | 3' | `inputs` のどれかの sha が今のファイルと違う | 変わったファイルを読み直し（台帳の本文を出発点に、sha が違う受け付けた入力だけを読み直した本文で上書きする。この読み直しは `answer` も使う）、`readGoalFiles`・`framePathProblems`・`fieldProblems` で照らす。通らなければ台帳の本文を変えず、`goal.json` を消して `blocked`・`cause: 'input'`（理由は `problems`）。通れば本文・項目・`inputs` を差し替え、`match`・`task`・`attempts` を戻し、`goal.json` を消し、出来事 `sources_changed` を足して 4 へ |
