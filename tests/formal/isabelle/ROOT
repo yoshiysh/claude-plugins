@@ -1,0 +1,3 @@
+session Loom_Smoke = HOL +
+  theories
+    Loom_Smoke
