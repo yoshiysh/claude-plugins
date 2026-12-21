@@ -1,0 +1,20 @@
+{
+  "F-020": {
+    "flow_open": 1,
+    "ruled_at": {"3": ["RS-004"]},
+    "open_only_at": {"3v": [{"el": "F-020", "constraint": "O-RS-004"}]},
+    "unverified_at": {"3-settle": ["F-020"], "3-settle-2": ["F-020"]},
+    "verifier_fail": {
+      "3v-settle": [{"id": "F-020", "kind": "insufficient_grounds", "reason": "同一処理が稼働中で起動しない場合も失敗にするが RS-004 は状態維持を要求する"}],
+      "3v-settle-2": [{"id": "F-020", "kind": "insufficient_grounds", "reason": "稼働確認不能時に失敗にする根拠 RS-009 が欠けている"}]
+    }
+  },
+  "reversal": {
+    "findings": {
+      "implementer:r1": [{"id": "r1-im-requirements__x-001"}],
+      "grounding:r2": [{"id": "r2-gr-requirements__x-001", "direction": "tighten", "blocking": false}, {"id": "r2-gr-requirements__x-002", "item_id": "PR-X-002"}],
+      "grounding:r3": [{"id": "r3-gr-requirements__x-001", "direction": "relax", "blocking": false}, {"id": "r3-gr-requirements__x-003", "item_id": "PR-X-003"}]
+    }
+  },
+  "question": {"flow_open": 1, "questions_at": {"3": ["RS-001", "RS-002"]}}
+}
