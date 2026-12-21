@@ -371,6 +371,29 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 - **契約 `out/verify/experiments.json`。** 項ごとの今の鍵の結果 `{ id（問いの id）, status, option, observed, summary, evidence }`。ledger の `EXPERIMENT_RESULTS_SCHEMA`。status が書かれるたびに作り直す。
 - **やらないこと。** 結果の意味の検査（観測が本当に選択肢に当たるか）は役の判断で、scripts は形と登録済みの選択肢との一致だけを見る。限界は loom.md の機械が覆えないもの。
 
+## 段の再現（P2c）
+
+全体の決定は `docs/design/loom-playbook.md` の「共通の段」（再現・follow-up・鍵）。ここは verify の変更だけを書く。
+
+- **`stage-repro`。** `--state`・`--repo`・`--stage`・`--run`・`--entry`・`--round`・`--key`（loom の `next` が返す `repro_key`。段・周・手・版を含む）。audit の follow-up の記録（`AUDIT_FOLLOWUPS` の `followups-<run>-<entry>-<round>-4-llm.json`）が無ければ `blocked`（`cause: "input"`）で拒む。class `awaiting_repro` の項を、id `S<sha256(key#項の key) の先頭 12 字>`・`origin: 'stage'`・`hand_key: key` の項として再現キューへ積む。台帳が無ければ `init` と同じ置き方で mode repro の台帳を作る（`init --mode repro` は audit の status の確定指摘を全て積むので通らない）。台帳があれば、pending を拒み、`mode` を repro・`fail_streak` を 0 にし、`stage_key` に key を置く。キューの他の項（fix の analyze の症状など）は消さない。
+- **段の項の生き方。** `stageActive(L)`（mode repro かつ `stage_key` がある）の 1 つの述語と `write-findings` の 2 か所で閉じる。mode を変える入口（`before`・`full`・`symptom`・`experiment`・`repro`）ごとには直さない。
+  - stageActive のとき、`reproTodo`（と、それを見る `questionsOf`・`decide`）は今の鍵の段の項だけを、試行の上限に達したものを除いて見る。段の項は問いにしない。`fail_streak` の上限では `blocked` にせず `complete` を返す（段を止めない）。
+  - それ以外の mode は段の項を全て外し、段でない項は今のまま見る。
+  - 段の項の結果の鍵（`reproKeyOf`）は `hand_key`。段・周・手・版が違えば別の id・別の鍵なので、前の結果を使わない。
+- **`write-findings`。** `--state`・`--stage`・`--run`・`--entry`・`--round`・`--key`。段の再現が `complete` で止まり、台帳の `stage_key` が `--key` と同じときだけ受け、それ以外は何も書かずに拒む（途中や別の手の結果を段の記録にしない）。key の段の項を、ちょうど 1 つの行き先へ振り分ける。
+
+  | 結果 | 行き先 |
+  |---|---|
+  | `reproduced` | 段の記録 `VERIFY_FINDINGS`（`findings-<run>-<entry>-<round>-4-repro.json`、method machine。指摘は audit の項の layer・severity・claim・path・quote） |
+  | `not_reproduced`、`command` が空でない | follow-up `not_reproduced`（`command` を載せる） |
+  | `not_reproduced`、`command` が無い | follow-up `undetermined`（`no_command`） |
+  | `not_applicable` | follow-up `undetermined`（`not_applicable`） |
+  | 結果が無く試行の上限 | follow-up `undetermined`（`exhausted`） |
+  | 結果が無い | follow-up `undetermined`（`not_run`） |
+
+  follow-up の記録 `VERIFY_FOLLOWUPS`（`followups-<run>-<entry>-<round>-4-repro.json`。`reproduced` に段の記録へ移した項の key）を先に、段の記録を後に書く。項が 0 件でも両方を書く。同じ保存で、その鍵の段の項と結果をキューから除き、`stage_key` を null、`fail_streak` を 0 に戻す（残すと後の `before`・`full` で流れ直し、持ち越すと次の `decide` が 1 回 `blocked` になる）。
+- **限界。** 中断・再開の後や同じ黒板の別の run で、段・周・手・版が同じなら前の再現の結果を使い得る（鍵に todo の run を入れるので別の run では通常起きないが、証明しない）。同じ手の follow-up の記録は上書きされる。verify が `limit` や `blocked` で止まり記録が無ければ、loom の driver が記録の無い手として止める。
+
 ## 問いの推奨（#379）
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:*` は `advice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。

@@ -217,6 +217,34 @@ const HEADLINE = {
   cancelled: () => '明示的な取消により run を終了した',
 }
 
+const FOLLOWUP_LABEL = {
+  no_basis: () => '照らす先の文が無い',
+  quote_mismatch: () => '引用が合わない',
+  no_runnable: () => '動かせる物が無い',
+  not_reproduced: () => '再現しなかった',
+  undetermined: (it) => `判定できなかった（${it.cause}）`,
+}
+// follow-up の記録の開示（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。audit の再現を待つ指摘は、同じ入り・周の verify の記録で解く:
+// 再現したものは段の記録に移ったので出さず、verify の項にあるものは verify の側の区分で出し、どちらにも無いものは再現が流れていないと出す。
+function followupLines(followups) {
+  const lines = []
+  const tag = (stage, d) => `follow-up [${stage}/周${d.round}/手${d.hand}]`
+  const verifyOf = (stage, d) => arr(followups).find((r) => r.writer === 'verify' && r.stage === stage && r.data.entry === d.entry && r.data.round === d.round) || null
+  for (const { stage, writer, data } of arr(followups)) {
+    for (const it of arr(data.items)) {
+      if (writer === 'audit' && it.class === 'awaiting_repro') {
+        const v = verifyOf(stage, data)
+        if (v && (arr(v.data.reproduced).includes(it.key) || arr(v.data.items).some((x) => x.key === it.key))) continue
+        lines.push(`${tag(stage, data)} 判定できなかった（再現が流れていない）: ${it.claim}`)
+        continue
+      }
+      const label = FOLLOWUP_LABEL[it.class]
+      if (label) lines.push(`${tag(stage, data)} ${label(it)}: ${it.claim}`)
+    }
+  }
+  return lines
+}
+
 // d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
@@ -259,6 +287,7 @@ export function buildReport(L, snap, d) {
   const disclosures = [
     ...skippedLines,
     ...lightLines,
+    ...followupLines(snap.followups),
     ...sourceChangeLines,
     ...routeLines,
     ...notes,

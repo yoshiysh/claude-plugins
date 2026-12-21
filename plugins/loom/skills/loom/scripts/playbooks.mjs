@@ -30,7 +30,7 @@ export const STAGE_SPECS = Object.freeze({
     generator: Object.freeze({ skills: Object.freeze(['verify']) }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit', repro: true }),
     }),
     requiredForCriteria: Object.freeze([]),
     verifyOnly: false,
@@ -69,7 +69,7 @@ export const STAGE_SPECS = Object.freeze({
     generator: Object.freeze({ skill: 'test', mode: 'generate' }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze(['test_design']), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze(['test_ownership', 'before']), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze(['test_ownership', 'before']), llm: 'audit', repro: true }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),
     verifyOnly: false,
@@ -82,7 +82,7 @@ export const STAGE_SPECS = Object.freeze({
     generator: Object.freeze({ skill: 'implement' }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze(['design_spec']), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit', repro: true }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),
     verifyOnly: false,
@@ -125,6 +125,11 @@ export function validateStageSpecs(specs) {
       for (const m of ch.machine) {
         if (!KNOWN_MACHINE_CHECKS.has(m)) p.push(`STAGE_SPECS.${id}.checks.${h}.machine に未知の検査: ${m}`)
       }
+      // 再現は生成物を動かす手 4 だけが持つ（手 2 の対象は段の設計で、動かせる物が無い）。
+      if (Object.hasOwn(ch, 'repro') && typeof ch.repro !== 'boolean') p.push(`STAGE_SPECS.${id}.checks.${h}.repro が真偽値でない`)
+      if (h === 'hand2' && ch.repro === true) p.push(`STAGE_SPECS.${id}.checks.hand2 は repro を持てない`)
+      // 再現は LLM の検査が書いた follow-up の記録を読むので、LLM の検査の無い手には置けない。
+      if (ch.repro === true && !ch.llm) p.push(`STAGE_SPECS.${id}.checks.${h} は llm の無い手に repro を持てない`)
     }
   }
   return p

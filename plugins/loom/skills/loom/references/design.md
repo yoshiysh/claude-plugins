@@ -44,7 +44,7 @@
 
 - `init`: `--state`, `--repo`, `--request`, `--goal`（以上必須）と、`--mode (create|update|review|plan)` か `--playbook <id>`（`scripts/playbooks.mjs` の `PLAYBOOKS` の id）のちょうど一方、`--layer-files <JSON>`（`{ <層>: [path, ...] }`。層は ledger の `LAYER_IDS`。`--layer-files` に `spec` の層が無いときだけ、`--spec` のファイルがその層になる）、`--target*`（`update`/`review` は必須、`create`・`plan` は任意）、`--decisions`, `--spec`, `--criteria`, `--constraints`, `--input*`, `--check*`, `--test`（#326。JSON 配列の argv を 1 つ。渡すと `stateDir` が repo の中なら拒む）, `--no-exec`, `--measure <file>`（#329。数値の基準の測り方。形と扱いは SKILL.md の init の手順と [数値の基準](#数値の基準329)）, `--max-cycles`, `--max-agents-total`, `--max-unit-rounds`, `--audit-max-cycles`, `--audit-max-agents-total`, `--issue-repo`（`plan` だけ。必須。[mode plan](#mode-plans12-の-4)）。
 - 進行・設定・照会: `next`, `mark-reworked`, `mark-repro`, `answer`, `dismiss`, `config`（`stop: "limit"` 後に上限を引き上げて再開する口）, `status`。
-- playbook の run だけ（`--playbook` で初期化した台帳）: `expand-todo --state <stateDir> [--playbook <id>] [--skip <stage>:<理由> ...] [--artifact <層> ...] [--layer-files <JSON>]`（goal が確定して `unmet` が空のとき、今の run の todo を展開する。終わった run の後なら同じ黒板に新しい run を開く）、`record-hand --state <stateDir> --stage <stage> --hand <1-4> --subkind <subkind> [--entry <n>] [--round <n>] [--check <name>] [--method machine|llm] [--findings-file <JSON>] [--target-files <JSON>] [--layer-files <JSON>]`（`next` が返した手を確定する。`--round` を省くと driver と同じ数え方で今の周を使う。`--findings-file` を受けるのは loom の機械検査（ledger の `LOOM_CHECKS`）の手 2・4 だけで、その手では要る（指摘が無ければ `[]`）。それ以外の check の指摘は audit の `write-findings` か verify が書くので拒む。確定した検査の手の記録が黒板に無ければ、次の `next` は指摘 0 件と読まずに `blocked`（`cause: "insufficient_evidence"`）で止まり、書き手が記録を書いた後の `next` が同じ run で先へ進む）、`record-hand --question <JSON>`・`--insufficient-evidence [--reason <文>]`・`--cancel [--reason <文>]`（利用者への問い・証拠不足・取消で run を止める）。
+- playbook の run だけ（`--playbook` で初期化した台帳）: `expand-todo --state <stateDir> [--playbook <id>] [--skip <stage>:<理由> ...] [--artifact <層> ...] [--layer-files <JSON>]`（goal が確定して `unmet` が空のとき、今の run の todo を展開する。終わった run の後なら同じ黒板に新しい run を開く）、`record-hand --state <stateDir> --stage <stage> --hand <1-4> --subkind <subkind> [--entry <n>] [--round <n>] [--check <name>] [--method machine|llm] [--findings-file <JSON>] [--target-files <JSON>] [--layer-files <JSON>]`（`next` が返した手を確定する。`--round` を省くと driver と同じ数え方で今の周を使う。`--findings-file` を受けるのは loom の機械検査（ledger の `LOOM_CHECKS`）の手 2・4 だけで、その手では要る（指摘が無ければ `[]`）。それ以外の check の指摘は audit の `write-findings` か verify が書くので拒む。確定した検査の手の記録が黒板に無ければ、次の `next` は指摘 0 件と読まずに `blocked`（`cause: "insufficient_evidence"`）で止まり、書き手が記録を書いた後の `next` が同じ run で先へ進む。手 2・4 の LLM の手の返り値は `audit: { phase, stage_hand }` を持ち、呼び手はそれを audit の `init`・`reframe` の `--phase`・`--stage-hand` に渡す。`phase` は `<stage>-h<hand>`、`stage_hand` は枠 `frame`（照らす先と検査条件の版）・動かせる物があるか `runnable`・goal の本文の名前 `goal_text_rel`・層ごとの照らす先 `basis` と対象 `targets`。段の data が再現を持つ手 4 では LLM の後に `check: "repro"` の手が来て、返り値の `repro_key`（`<run>:<stage>:<entry>:<round>:4:<basis>:<target>:<check>`）を verify の `stage-repro`・`write-findings` の `--key` に渡す。audit と verify の follow-up の記録は報告の開示に出る）、`record-hand --question <JSON>`・`--insufficient-evidence [--reason <文>]`・`--cancel [--reason <文>]`（利用者への問い・証拠不足・取消で run を止める）。
 
 ## 差し戻しと周の上限
 
@@ -449,10 +449,11 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **開示（`disclosures`）。** 並びの正本はこの段落で、各行の文言は `loom-report.mjs` の `buildReport` が正本（ここに写さない）。`buildReport` はこの順に組む。
 1. playbook で外した段と理由（playbook の run だけ）。
 2. 2 周目の軽い指摘（`medium`・`low` だけが残って開示して合格した段の指摘。playbook の run だけ）。
-3. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
-4. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
-5. `notes`（`prevent` の行を除く）。
-6. `unverified`。
+3. follow-up（audit と verify の follow-up の記録の項。段・周・手と区分ごとに 1 行。再現を待つ項は、同じ入り・周の verify の記録が扱っていれば出さず、扱っていなければ「判定できなかった（再現が流れていない）」と出す。playbook の run だけ）。
+4. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
+5. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
+6. `notes`（`prevent` の行を除く）。
+7. `unverified`。
 
 `reportNotes` に、受け入れた未再現の症状の行（`再現の基準 <id> は症状が起きないまま進めた（未再現）`。SKILL.md と上の「再現のテスト（#328）」が約束し、これまで書かれていなかった）を足す。`next` の停止の出力は、これまで complete だけが `notes` を載せたが、停止の種類によらず `report` を載せる。
 

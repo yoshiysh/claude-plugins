@@ -163,7 +163,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
-| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」） |
+| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
 | `unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
@@ -298,8 +298,8 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
 | `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録。確定・検証不能の各指摘は任意の `principles`（`{ principle, changed }` の列）を持つ。#333） |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
-| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
-| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
+| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録。facts の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。audit が段の手で付けたときだけ出す。P2c） |
+| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録。`added_findings` の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。probe は形だけを照らして写し、層の照らす先との照合は audit が取り込みで行う。P2c） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
@@ -317,6 +317,8 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `AUDIT_FINDINGS` | `out/audit/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FINDINGS_SCHEMA`（下の「指摘の契約」） |
 | `VERIFY_FINDINGS` | `out/verify/stages/<stage>/findings-…-<check>.json`（`check` は `VERIFY_CHECKS`） | `FINDINGS_SCHEMA` |
 | `LOOM_FINDINGS` | `out/loom/stages/<stage>/findings-…-<check>.json`（`check` は `LOOM_CHECKS`） | `FINDINGS_SCHEMA` |
+| `AUDIT_FOLLOWUPS` | `out/audit/stages/<stage>/followups-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FOLLOWUPS_SCHEMA`（下の「指摘の契約」の follow-up の記録。P2c で登録） |
+| `VERIFY_FOLLOWUPS` | `out/verify/stages/<stage>/followups-…-<check>.json`（`check` は `repro`） | `FOLLOWUPS_SCHEMA`（同） |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
 | `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
 | `RUN_SELF` | `out/run/self-<owner>.json` | `RUN_SELF_SCHEMA`（持ち主ごとの自分の run の束縛。同） |
@@ -455,6 +457,15 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 
+**follow-up の記録。** 合格を止める指摘（`docs/design/loom-playbook.md` の「共通の段」）にならない指摘は、段の記録に入れず、書き手の follow-up の記録に置く。段・周・手ごとに 1 ファイルで、項が 0 件でも書く。名前は `followups-<run>-<entry>-<round>-<hand>-<check>.json`（置き場は段の記録と同じ `place: 'staged'`）。スキーマは `FINDINGS_SCHEMA` でない `FOLLOWUPS_SCHEMA` なので、`readFindings`・段 driver・導出は読まない。読むのは loom の報告と、audit の記録の再現を待つ項を積む verify の `stage-repro`（`AUDIT_FOLLOWUPS`）。
+
+**`FOLLOWUPS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`・`hand`（2・4）・`check`・`items`・`reproduced`（再現して段の記録へ移した follow-up の鍵。verify だけが埋め、audit は空）。項は閉じた `{ key, class, claim, layer: LAYER_IDS か null, severity: FINDING_SEVERITIES か null, path: 空でない文字列か null, quote, basis: { path, quote } か null, cause: 下の原因か null, command: 文字列か null }`。`class` は `no_basis`（照らす先の文が無い）・`quote_mismatch`（対象か照らす先の引用が層のファイルと合わない）・`no_runnable`（動かせる物の無い手の振る舞いの指摘）・`awaiting_repro`（再現を待つ振る舞いの指摘）・`not_reproduced`（再現しなかった。`command` が実行した証拠）・`undetermined`（判定できなかった。`cause` が `not_applicable`・`no_command`・`exhausted`・`not_run`・`unverifiable`）。
+
+| 種類 | 書き手 | `check` |
+|---|---|---|
+| `AUDIT_FOLLOWUPS` | audit（`write-findings`。段の手の LLM の検査） | `llm` |
+| `VERIFY_FOLLOWUPS` | verify（`write-findings`。段の再現） | `repro` |
+
 **`readFindings(stateDir) → [{ stage, file, data }]`。** `FINDINGS_SCHEMA` を持つ全ての種類の、`STAGE_IDS` の全ての段の置き場を `listContracts` と同じ照合で読む。並びは段（`STAGE_IDS` の順）、`run`・`entry`・`round`・`hand` の数の昇順、`check` の文字列の順（ファイル名の文字列の順だと 10 以上で崩れるため）。返り値に書き手を載せない（INV-3(a)）。
 
 **指摘の鍵。** `<stage>/<ファイル名から .json を除いたもの>#<id>`（`findingKey(stage, file, id)`。例 `spec/findings-1-1-2-4-llm#F3`）。
@@ -519,6 +530,7 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 | `openFindings(todo, records, stage)` | 指摘の項の配列 | 下の規則 |
 | `afterRound(todo, records, stage)` | `{ kind: 'none', revive }`・`{ kind: 'reorder', from, cause, revive }`・`{ kind: 'unplaceable', layers, revive }` | 段の今の入りの最後の周の後に書くこと。下の規則 |
 | `findingsFile({ run, entry, round, hand, check })` | ファイル名 | `findings-${run}-${entry}-${round}-${hand}-${check}.json` |
+| `followupsFile({ run, entry, round, hand, check })` | ファイル名 | `followups-${run}-${entry}-${round}-${hand}-${check}.json`（`AUDIT_FOLLOWUPS`・`VERIFY_FOLLOWUPS` の `nameOf`） |
 | `findingKey(stage, file, id)` | 指摘の鍵 | `${stage}/${file の .json を除く}#${id}` |
 | `boardProblems(todo, records)` | `[{ code, text, keys }]` | 問題の項の配列。`code` は `'B1'`〜`'B6'`、`text` は人が読む文、`keys` は関わる指摘の鍵（B6 では外した段が持ち主の指摘の鍵の全て。ほかは空でよい）。下の表 |
 

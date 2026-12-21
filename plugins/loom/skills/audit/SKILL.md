@@ -59,6 +59,8 @@ CLI は `node [SKILL_DIR]/scripts/audit-cli.mjs`（以下 `CLI`）。出力は J
      [--context <file> ...] [--repo <dir>] [--lenses lenses.json] [--link <正規表現>]
    ```
 
+   loom の段の手（手 2・4 の LLM）から呼ぶときは、手の返り値の `audit.phase` を `--phase` に、`audit.stage_hand` を JSON で `--stage-hand` に渡す。`next` が `complete` で止まったら `CLI write-findings --state <stateDir> --stage <stage> --run <n> --entry <n> --round <n> --hand <2|4>` で、合格を止める指摘を段の記録に、残りを follow-up の記録に書く（`complete` の前は拒む。[段の手](references/design.md#段の手p2c)）。
+
 2. `CLI next --state <stateDir>` を流す。
    - `stop` があれば「止まったとき」へ。
    - `step` が `plan`・`unit_verify`・`full_review`・`file` なら、下の「Workflow を呼ぶ」で `args` を 1 回流し、返り値を JSON ファイルに保存して `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流す。

@@ -9,7 +9,7 @@ import * as api from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { REGISTRY } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { cli as auditCli, defaultFile, setup as auditSetup } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
+import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { cli as goalCli, drive as goalDrive, fakeAgent as goalAgent } from '../plugins/loom/skills/goal/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
@@ -146,12 +146,20 @@ const B_TEXT = `// ${Q}\nexport const b = 2\n`
 
 // audit の本物の流れで、全文レビューの指摘を取り込み、probe で確定させてから write-findings を流す。
 // src/a.mjs は対象だが層の生成物でなく、層 impl の生成物は src/b.mjs だけ。引用 Q は両方にある。
+// write-findings は段の手（--stage-hand）でだけ流れ、段の記録に入るのは照らす先の文（basis）を持つ文書の不一致だけ（P2c）。
+// 照らす先の文は層 impl の照らす先 docs/spec.md から引き、対象（targets）は --layer-files と同じ組にする。
+const SPEC_Q = '仕様: エラー時は終了状態 2 を返す。'
 async function fullReviewThenWrite(t, locationsOf) {
   const s = auditSetup(t, {
     files: { 'src/a.mjs': A_TEXT, 'src/b.mjs': B_TEXT },
     phase: 'impl',
+    init: false,
     args: ['--stage', 'impl', '--layer-files', JSON.stringify({ impl: ['src/b.mjs'] })],
   })
+  putAuditFile(s.repo, 'docs/spec.md', `# Spec\n\n${SPEC_Q}\n`)
+  const layers = (o) => Object.fromEntries(api.LAYER_IDS.map((l) => [l, (o[l] || []).map((p) => path.join(s.repo, p))]))
+  const stageHand = { frame: 'b1|c1', runnable: true, goal_text_rel: 'out/goal/goal.json', basis: layers({ impl: ['docs/spec.md'] }), targets: layers({ impl: ['src/b.mjs'] }) }
+  s.r = auditCli(...s.initArgv, '--stage-hand', JSON.stringify(stageHand))
   assert.equal(s.r.code, 0, JSON.stringify(s.r))
   const log = []
   let tries = 0
@@ -159,7 +167,7 @@ async function fullReviewThenWrite(t, locationsOf) {
     full_review: () => {
       tries += 1
       return {
-        findings: [{ claim: '終了状態が 1', locations: locationsOf(tries), obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'behavior', evidence_level: 2 }],
+        findings: [{ claim: '終了状態が 1', locations: locationsOf(tries), obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: SPEC_Q } }],
         references: [],
       }
     },
@@ -186,6 +194,9 @@ async function fullReviewThenWrite(t, locationsOf) {
   })
   const imp = auditCli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, JSON.stringify(imp))
+  // write-findings は next が complete を返した後でだけ受ける（P2c）
+  const done = auditCli('next', '--state', s.state)
+  assert.equal(done.stop, 'complete', JSON.stringify(done))
   const wf = auditCli('write-findings', '--state', s.state, '--stage', 'impl', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   const rec = wf.code === 0 ? readFindings(s.state).find((x) => x.stage === 'impl' && x.data.check === 'llm') : null
   return { submits, wf, rec }

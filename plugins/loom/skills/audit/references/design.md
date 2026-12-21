@@ -14,6 +14,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 - [根拠の 5 段階と主張の種類](#根拠の-5-段階と主張の種類)
 - [回答・設定・ヒント](#回答設定ヒント)
 - [原則の索引と観点の種（#333）](#原則の索引と観点の種333)
+- [段の手（P2c）](#段の手p2c)
 - [契約ファイルと ledger の変更](#契約ファイルと-ledger-の変更)
 - [移設元から除くもの](#移設元から除くもの)
 - [テストと完了の条件](#テストと完了の条件)
@@ -60,8 +61,8 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 | コマンド | 引数 | 責務 |
 |---|---|---|
-| `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link` | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
-| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link` | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す。`phase.json` を更新し、`status-<label>.json` を書き直す |
+| `init` | `--state`・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--roles`・`--seeds`・`--max-cycles`・`--max-agents-total`・`--phase`・`--link`・`--stage-hand`（[段の手](#段の手p2c)） | `readContract(stateDir, KIND.GOAL)` で `out/goal/goal.json` を読む。無い場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒む。対象・参照の実在を確認し、台帳・`out/audit/phase.json`・`out/audit/status-<label>.json` を書く |
+| `reframe` | `--state`・`--phase`（必須）・`--target`（複数可・必須）・`--context`（複数可）・`--repo`・`--lenses`・`--link`・`--stage-hand`（[段の手](#段の手p2c)） | `out/goal/goal.json` を再読込して `init` と同じ受理条件を確認し、枠を差し替える。同じ段で `frame_sig`（`goal.version` + 利用者の観点 + 束の規則 + `link`。`--stage-hand` があれば `stage_hand.frame` も足す）が同じなら `kept: true` で読みを持ち越し、異なれば今の段の記録を `phase_records` へ退避して段を始め直す（段の手では、前の段・手の枠を `frames[<phase>]` に保存し、新しい段・手の保存した枠の指紋が一致すれば戻す）。`phase.json` を更新し、`status-<label>.json` を書き直す |
 | `next` | `--state` | `init` と同じ条件で目標契約を照合し、現在の監査が使う目標の版との一致を確かめる。開いた呼び出しがあれば同じ `args` を返す。`probe.pending_bundle` があり、対応する `out/probe/answer-<id>.json` が存在すれば自動で取り込む。対象を読み直して持ち越しを同期し、`decide(L)` に従う: 停止なら `status-<label>.json` を書いて返す / Workflow の段（`plan`・`unit_verify`・`full_review`・`file`）なら呼び出しを開いて `args` を返す / 全体の段（`probe`）なら問いの束を `out/audit/probe-query-<id>.json` に書いて `{ step: 'probe', bundle_id, query_file, answer_file }` を返す |
 | `ingest` | `--state`・`--call`・`--result` | `H.ingest` で呼び出しを閉じ、未提出の試行を数え、`status-<label>.json` を更新する |
 | `import-probe` | `--state`・`--bundle`（任意。省けば `pending_bundle.id`） | `readContract(stateDir, KIND.PROBE_ANSWER, { file })` で probe の答えを読み、検証して `L.facts`・`L.probe` に取り込む |
@@ -73,6 +74,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
 | `hint` | `--state`・`--text` | `H.addHint` でヒントを足す |
 | `status` | `--state` | 今の段の status（`status-<label>.json` と同じ中身）を返す |
+| `write-findings` | `--state`・`--stage`・`--run`・`--entry`・`--round`・`--hand` | 段の手の台帳で、`next` が `complete` で止まった後でだけ流す（それ以外は何も書かずに拒む）。確認で残った指摘を、合格を止める指摘（段の記録 `AUDIT_FINDINGS`）と follow-up（`AUDIT_FOLLOWUPS`）に振り分けて書く（[段の手](#段の手p2c)） |
 
 - 終了状態: 成功 0、拒否（`LedgerError`・引数誤り）2、lock 待ち切れ（`busy`）3、その他例外 1。
 - 契約ファイル名: `status-<label>.json` の `<label>` は `L.phase || 'default'`（`^[a-z0-9_-]+$`。`--phase` が型に合わなければ init/reframe で拒む）。
@@ -206,6 +208,30 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - `changed` が本当に判断を変えたかは機械で確かめられない（形と非空だけ）。
 - 利用者の観点（`--lenses`）は `seeds` を持てない（計画役の観点だけ）。
 - 原則の本文の変更は `frame_sig` に入らず、読みの持ち越しを妨げない。
+
+## 段の手（P2c）
+
+全体の決定は `docs/design/loom-playbook.md` の「共通の段」。loom の段 driver が手 2・4 の LLM の手に載せる `audit: { phase, stage_hand }` を `--phase`・`--stage-hand` で受ける。`stage_hand` の値（層ごとの照らす先 `basis` と対象 `targets`、goal の本文の名前 `goal_text_rel`、枠 `frame`、`runnable`）は不透明な data として運び、段や層の名前で分岐しない。`--stage-hand` の無い台帳（mode の呼び出し）は下の全てを通らず、今の形のまま動く。
+
+- **入り。** `basis`・`targets` の path を repo からの相対にして `basis_rel`・`targets_rel` を作り、読めなければ `blocked`（`input`）。goal の本文は、照合済みの goal の契約の文字列値を深さ優先で改行でつないだもの（`goalText`）で、stateDir を fs で読まない。
+- **読む役。** 照らす先のファイルを context として読ませ（対象と重ねない）、goal の本文は `goal_text_rel` の名前の context の単位にする。`file`・`full_review` の prompt の末尾に「照らす先の文（段の手）」の節を足す。文書の不一致の指摘に `basis: { path, quote }` を付けてよく、`basis.quote` だけは context から引ける。path は指摘の層の照らす先に限る。
+- **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
+- **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。
+- **decide。** 上の層・検証不能の `needs_input` を出さない（follow-up にする。層 goal の合格を止める指摘は loom の driver が返す）。
+- **`write-findings` の振り分け。**
+
+  | 指摘 | 行き先（follow-up の class） |
+  |---|---|
+  | 検証不能（`unverifiable`） | `undetermined`（`unverifiable`） |
+  | 振る舞い、`runnable` | `awaiting_repro`（verify の段の再現が読む） |
+  | 振る舞い、`runnable` でない | `no_runnable` |
+  | 文書の不一致、basis が無いか層の照らす先が空 | `no_basis` |
+  | 文書の不一致、対象か照らす先の引用が合わない | `quote_mismatch` |
+  | 文書の不一致、両方が合う | 段の記録 |
+
+  書き出し全体を失敗させない。follow-up の記録を先に、段の記録を後に書く（段の記録の前に落ちれば、loom の driver が記録の無い手として止める）。
+- **枠。** 枠の指紋（`frame_sig`）に `stage_hand.frame`（照らす先と検査条件の版）を足す（無ければ鍵を置かず、mode の指紋は今と同じ）。`reframe` で段が変わるとき、前の段・手の計画（計画・観点・規則・欠陥・回答・goal の写し）を `frames[<phase>]` に写し、新しい段・手の写しの指紋が一致し計画が閉じていれば戻す。手 2 と手 4 を交互に流しても、版が同じ間は観点を計画し直さず、観点の検証も流し直さない。対象は毎回全体を読む。
+- **限界。** 層 analysis は照らす先が無いので、その文書の不一致は全て `no_basis` で合格を止めない。
 
 ## 契約ファイルと ledger の変更
 

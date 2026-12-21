@@ -324,6 +324,11 @@ query の inputs の lenses の観点ごとに、下の閉じた問いだけに 
   file: { query: false, text: FILE_GUIDE },
 }
 const QUOTED = ['unit_verify', 'full_review', 'file']
+// 段の手（loom の LLM の手）だけが args に basisRule を持つ。照らす先の文を付けるのは指摘を出す読む役だけ。
+const BASIS_STAGES = ['full_review', 'file']
+const basisSection = (stage) => (typeof A.basisRule === 'string' && A.basisRule && BASIS_STAGES.includes(stage) ? `
+### 照らす先の文（段の手）
+${A.basisRule}` : '')
 
 const promptOf = (w, waveId, g) => `${COMMON}
 ## あなたの役（${w.role}、worker ${w.id}、段 ${w.stage}、波 ${waveId}）
@@ -332,7 +337,7 @@ ${loop(w, waveId, g.query)}
 ### 結果の形（担当の kind ごと。result_path に書く JSON）
 ${typeof g.text === 'function' ? g.text(w) : g.text}${QUOTED.includes(w.stage) ? `
 ### 引用の規則（submit が照合する）
-${QUOTE_RULE}` : ''}`
+${QUOTE_RULE}` : ''}${basisSection(w.stage)}`
 
 const promptFor = (w, waveId) => promptOf(w, waveId, GUIDES[w.stage])
 const rowsOk = (rows) => Array.isArray(rows) && rows.length > 0 && rows.every((w) => w && typeof w === 'object' && ['id', 'role', 'model', 'effort', 'stage'].every((k) => typeof w[k] === 'string' && w[k]) && Object.hasOwn(GUIDES, w.stage)) && new Set(rows.map((w) => w.id)).size === rows.length

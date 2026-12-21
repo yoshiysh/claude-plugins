@@ -179,6 +179,10 @@ function missingRecord({ stage, entry, round, hand, check }) {
   }
 }
 
+// 再現の手の鍵。段・周・手・版が違えば別の鍵になり、verify は前の再現の結果を使わない（docs/design/loom-playbook.md「共通の段」の再現）。
+const dash = (v) => (v === null || v === undefined ? '-' : v)
+const reproKey = ({ run, stage, entry, round, versions }) => `${run}:${stage}:${entry}:${round}:4:${dash(versions && versions.basis)}:${dash(versions && versions.target)}:${dash(versions && versions.check)}`
+
 function resolveVersions(currentVersions, { stage, hand, subkind, check = null }) {
   if (typeof currentVersions === 'function') return currentVersions({ stage, hand, subkind, check })
   if (!currentVersions || typeof currentVersions !== 'object') return { goal: null, basis: null, target: null, check: null }
@@ -548,6 +552,31 @@ export function decidePlaybook({
         }
       }
       if (!findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: 'llm' })) return missingRecord({ stage, entry, round, hand: 4, check: 'llm' })
+    }
+
+    // 再現は LLM の指摘の有無にかかわらず流す（指摘が無くても記録を書く。docs/design/loom-playbook.md「変わるもの」20）。
+    if (spec.checks.hand4.repro === true) {
+      const checkName = 'repro'
+      const sub = `machine:${checkName}`
+      const s = latestSettledHand(runRows, { stage, entry, round, hand: 4, subkind: sub })
+      const v = resolveVersions(currentVersions, { stage, hand: 4, subkind: sub, check: checkName })
+      if (!s || !versionsMatch(s.versions, v)) {
+        return {
+          action: 'hand',
+          stage,
+          entry,
+          round,
+          hand: 4,
+          subkind: sub,
+          method: 'machine',
+          check: checkName,
+          skill: 'verify',
+          subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 4, subkind: sub }),
+          versions: v,
+          repro_key: reproKey({ run: todo.run, stage, entry, round, versions: v }),
+        }
+      }
+      if (!findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: checkName })) return missingRecord({ stage, entry, round, hand: 4, check: checkName })
     }
   }
 

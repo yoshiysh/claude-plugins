@@ -234,6 +234,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
     'test:h4:machine:test_ownership',
     'test:h4:machine:before',
     'test:h4:llm:audit',
+    'test:h4:machine:repro',
     'impl:h1:design',
     'impl:h2:machine:design_spec',
     'impl:h2:llm:audit',
@@ -241,6 +242,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
     'impl:h4:machine:impl_ownership',
     'impl:h4:machine:impl_tests',
     'impl:h4:llm:audit',
+    'impl:h4:machine:repro',
   ])
 })
 
@@ -312,6 +314,8 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     { seq: 5, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_ownership#1', versions: v },
     { seq: 6, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_tests#1', versions: v },
     { seq: 7, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:llm:audit#1', versions: v },
+    // 手 4 の LLM の後の再現の手（P2c）
+    { seq: 8, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:repro#1', versions: v },
   ]
   // 確定した検査の手は、指摘が無くても空の記録を持つ（記録の無い手は証拠不足で止まる）。
   const empty = (hand, check, method) => ({ stage: 'impl', file: `findings-1-1-1-${hand}-${check}.json`, data: { schema: 1, run: 1, entry: 1, round: 1, hand, check, method, findings: [] } })
@@ -320,6 +324,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     empty(2, 'llm', 'llm'),
     empty(4, 'impl_ownership', 'machine'),
     empty(4, 'impl_tests', 'machine'),
+    empty(4, 'repro', 'machine'),
     {
       stage: 'impl',
       file: 'findings-1-1-1-4-llm.json',
@@ -423,6 +428,10 @@ test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら dis
   completeHand(s, h4llm, {
     findings: [{ id: 'F1', layer: 'test', severity: 'low', claim: 'コメントが簡潔すぎる', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }],
   })
+  // 手 4 の LLM の後の再現の手（P2c。指摘 0 件の記録）
+  const h4repro = run(['next', '--state', s.state]).output
+  assert.equal(h4repro.subkind, 'machine:repro')
+  completeHand(s, h4repro)
 
   // 次の next で test が passed になり impl の手 1 に進む
   const nextImpl = run(['next', '--state', s.state]).output
@@ -431,7 +440,7 @@ test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら dis
   assert.equal(readTodo(s.state).items.find((i) => i.stage === 'test').state, 'passed')
 
   // impl を完走すると report.disclosures に 2 周目の軽い指摘が開示される
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 8; i++) {
     const h = i === 0 ? nextImpl : run(['next', '--state', s.state]).output
     completeHand(s, h)
   }
@@ -635,6 +644,10 @@ test('完了条件 #10: test 段の検証で impl 層の指摘が出ても test 
   completeHand(s, h4llm, {
     findings: [{ id: 'F1', layer: 'impl', severity: 'high', claim: '実装側で 0 除算対策が要る', path: s.implFile, quote: 'export const add = (a, b) => a + b' }],
   })
+  // 手 4 の LLM の後の再現の手（P2c。指摘 0 件の記録）
+  const h4repro = run(['next', '--state', s.state]).output
+  assert.equal(h4repro.subkind, 'machine:repro')
+  completeHand(s, h4repro)
 
   // test 段は impl 層の指摘を合否に数えず passed になり、impl 段の手 1 の open_findings に持ち越される
   const implH1 = run(['next', '--state', s.state]).output

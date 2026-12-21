@@ -4,14 +4,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
-  contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
+  basisList, basisOf, contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
-  planAdviceProblems, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
+  planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -24,8 +24,8 @@ const isWorkflowStep = (s) => WORKFLOW_STEPS.has(s)
 
 const REPEAT = new Set(['target', 'context'])
 const FLAGS = {
-  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage'],
-  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage'],
+  init: ['state', 'target', 'context', 'repo', 'lenses', 'roles', 'seeds', 'max-cycles', 'max-agents-total', 'phase', 'link', 'layer-files', 'stage', 'stage-hand'],
+  reframe: ['state', 'phase', 'target', 'context', 'repo', 'lenses', 'link', 'layer-files', 'stage', 'stage-hand'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   'import-probe': ['state', 'bundle'],
@@ -73,17 +73,14 @@ const checkStageArg = (v) => {
   if (!STAGE_IDS.includes(v)) throw fail(`--stage が段の外: ${v}（段は ${STAGE_IDS.join('・')}）`)
   return v
 }
-function layerFilesOf(raw, repo) {
-  if (raw === undefined) return null
-  let data
-  try { data = JSON.parse(raw) } catch (e) { throw fail(`--layer-files を JSON として読めない（${e.message}）`) }
-  const ps = layerFilesProblems(data)
-  if (ps.length) throw fail(`--layer-files が不正: ${ps.join(' / ')}`)
+// 層ごとの path の列を repo からの相対にする（--layer-files と --stage-hand の 1 つの規則）。読めない path は missing に足す。
+// keep と等しい値はファイルでなく名前（goal_text_rel）なので、解決せずに残す。
+function relLayerFiles(map, repo, missing, keep = null) {
   const out = {}
-  const missing = []
-  for (const [layer, list] of Object.entries(data)) {
+  for (const [layer, list] of Object.entries(map)) {
     const rels = []
     for (const p of list) {
+      if (keep !== null && p === keep) { if (!rels.includes(p)) rels.push(p); continue }
       const abs = path.resolve(repo, p)
       if (!existsSync(abs)) { missing.push(abs); continue }
       const rel = path.relative(repo, abs) || path.basename(abs)
@@ -91,12 +88,60 @@ function layerFilesOf(raw, repo) {
     }
     out[layer] = rels
   }
+  return out
+}
+function layerFilesOf(raw, repo) {
+  if (raw === undefined) return null
+  let data
+  try { data = JSON.parse(raw) } catch (e) { throw fail(`--layer-files を JSON として読めない（${e.message}）`) }
+  const ps = layerFilesProblems(data)
+  if (ps.length) throw fail(`--layer-files が不正: ${ps.join(' / ')}`)
+  const missing = []
+  const out = relLayerFiles(data, repo, missing)
   if (missing.length) throw fail('--layer-files に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
   return out
 }
+// --stage-hand（loom が段の LLM の手に載せる印）。層ごとの照らす先と対象を、--layer-files と同じ規則で repo からの相対にする。
+function stageHandOf(raw, repo, goalContract) {
+  if (raw === undefined) return null
+  let data
+  try { data = JSON.parse(raw) } catch (e) { throw fail(`--stage-hand を JSON として読めない（${e.message}）`) }
+  const SHAPE = '--stage-hand は { frame, runnable, goal_text_rel, basis: { 層: [path] }, targets: { 層: [path] } }'
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(SHAPE)
+  const extra = Object.keys(data).filter((k) => !['frame', 'runnable', 'goal_text_rel', 'basis', 'targets'].includes(k))
+  if (extra.length) throw fail(`${SHAPE}。知らない欄: ${extra.join('・')}`)
+  if (!C.isStr(data.frame)) throw fail(`${SHAPE}。frame が空`)
+  if (typeof data.runnable !== 'boolean') throw fail(`${SHAPE}。runnable が真偽値でない`)
+  if (!C.isStr(data.goal_text_rel)) throw fail(`${SHAPE}。goal_text_rel が空`)
+  const missing = []
+  const relOf = (key) => {
+    const m = data[key]
+    if (!m || typeof m !== 'object' || Array.isArray(m)) throw fail(`${SHAPE}。${key} が object でない`)
+    for (const [layer, list] of Object.entries(m)) {
+      if (!LAYER_IDS.includes(layer)) throw fail(`--stage-hand の ${key} に知らない層: ${layer}`)
+      if (!Array.isArray(list) || list.some((p) => !C.isStr(p))) throw fail(`--stage-hand の ${key}.${layer} が path の配列でない`)
+    }
+    return relLayerFiles(m, repo, missing, data.goal_text_rel)
+  }
+  const basisRel = relOf('basis')
+  const targetsRel = relOf('targets')
+  if (missing.length) throw fail('--stage-hand に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
+  return {
+    frame: data.frame, runnable: data.runnable, goal_text_rel: data.goal_text_rel,
+    basis_rel: basisRel, targets_rel: targetsRel, goal_text: goalText(goalContract),
+  }
+}
+// 段の手の読む役に渡す照らす先の規則（Workflow の args の basisRule）。「context は引用に使わない」の例外を basis.quote だけに置く。
+const BASIS_RULE = [
+  '文書の不一致（doc_mismatch）の指摘には basis: { path, quote } を付けてよい。path は指摘の layer の照らす先のファイル（下の一覧）に限り、quote はその照らす先の本文からの逐語の引用にする。',
+  '「context は引用に使わない」の例外として、basis.quote だけは context の単位から引く。指摘の quote（対象の文）は今のとおり担当の単位から引く。',
+  '付けた basis が合わなければ提出ごと拒まれる。basis を付けない指摘は受け付けるが、合格を止めない。',
+].join('\n')
+const basisRuleOf = (sh) => `${BASIS_RULE}\n${basisList(sh).trim()}`
 // 層の生成物のファイルの今の本文。OS が読めないと返した（syscall を持つエラー: 無い・権限・ディレクトリなど）なら null、
 // 引数の誤りなどそれ以外の例外は呼び手の誤りとして投げる（ledger の layerQuoteProblem の readText）。
 function readLayerFile(L, relPath) {
+  if (L.stage_hand && relPath === L.stage_hand.goal_text_rel) return L.stage_hand.goal_text
   try { return read(path.resolve(L.repo, relPath)) } catch (e) {
     if (e && typeof e.syscall === 'string') return null
     throw e
@@ -104,7 +149,20 @@ function readLayerFile(L, relPath) {
 }
 // 指摘を受ける全ての入口（ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）が照らす 1 つの口。
 // 照らす組は書き出す組（引用元の path と引用）と同じで、全文レビューと probe では先頭の位置。
-const layerProblemOf = (L, layer, filePath, quote) => layerQuoteProblem(layer, quote, filePath, L.layer_files, (rel) => readLayerFile(L, rel))
+// 段の手では対象の文を、その手の対象（targets_rel。手 2 は段の設計）で照らす。空の層は layerQuoteProblem に渡す前に問題にする。
+const layerProblemOf = (L, layer, filePath, quote) => {
+  if (!L.stage_hand) return layerQuoteProblem(layer, quote, filePath, L.layer_files, (rel) => readLayerFile(L, rel))
+  if (!C.arr(L.stage_hand.targets_rel[layer]).length) return `層 ${layer} の対象のファイルがこの手に無い`
+  return layerQuoteProblem(layer, quote, filePath, L.stage_hand.targets_rel, (rel) => readLayerFile(L, rel))
+}
+// 照らす先の文（basis）の照合。層ごとの照らす先（basis_rel[layer]）からの逐語だけを受ける（別の層の照らす先からは受けない）。
+const basisProblemOf = (L, layer, basis) => {
+  if (!basis || typeof basis !== 'object' || Array.isArray(basis) || !C.isStr(basis.path) || typeof basis.quote !== 'string') return 'basis は { path, quote } の object'
+  if (!C.arr(L.stage_hand.basis_rel[layer]).length) return `層 ${layer} には照らす先が無い`
+  const p = layerQuoteProblem(layer, basis.quote, basis.path, L.stage_hand.basis_rel, (rel) => readLayerFile(L, rel))
+  return p ? `照らす先の文: ${p}` : null
+}
+const basisProblemFor = (L) => (L.stage_hand ? (layer, basis) => basisProblemOf(L, layer, basis) : null)
 const statusFileOf = (L) => `status-${L.phase || 'default'}.json`
 const ledgerOf = (o) => openLedger(import.meta.url, need(o, 'state'))
 const validate = (L) => ledgerProblems(L)
@@ -207,6 +265,20 @@ function currentAssets(H, L) {
   }
   loadSet(L.targets, false)
   loadSet(L.contexts, true)
+  const sh = L.stage_hand
+  if (sh) {
+    // 段の手は照らす先のファイルを context として読ませる（対象・参照と重ねない）。goal の本文は名前 goal_text_rel の context にする。
+    const seen = new Set([...L.targets, ...L.contexts])
+    const lists = Object.values(sh.basis_rel)
+    const basisAbs = [...new Set(lists.flat().filter((r) => r !== sh.goal_text_rel).map((r) => path.resolve(L.repo, r)))].filter((abs) => !seen.has(abs))
+    loadSet(basisAbs, true)
+    if ([...lists, ...Object.values(sh.targets_rel)].some((l) => l.includes(sh.goal_text_rel))) {
+      const snapFile = H.writeSnap(sh.goal_text)
+      for (const u of splitAssets(sh.goal_text_rel, sh.goal_text, max)) {
+        units.push({ ...u, file: snapFile, bytes: Buffer.byteLength(u.text, 'utf8'), context: true })
+      }
+    }
+  }
   return { units, missing }
 }
 
@@ -223,6 +295,7 @@ function cmdInit(o) {
   const link = checkLinkRe(o.link)
   const stage = checkStageArg(o.stage)
   const layerFiles = layerFilesOf(o['layer-files'], repo)
+  const stageHand = stageHandOf(o['stage-hand'], repo, goalContract)
   const { lenses, rules } = lensesOf(o.lenses)
   const roles = rolesOf(o)
   const seeds = seedsOf(o.seeds)
@@ -230,7 +303,7 @@ function cmdInit(o) {
     max_cycles: o['max-cycles'] !== undefined ? posInt(o['max-cycles'], 'max-cycles') : DEFAULT_CONFIG.max_cycles,
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
-  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, layerFiles, stage })
+  const L = newLedger({ goalContract, targets, contexts, repo, lenses, rules, roles, seeds, config, phase, link, layerFiles, stage, stageHand })
   const H = ledgerOf(o)
   H.withLock(() => {
     const { units } = currentAssets(H, L)
@@ -263,11 +336,12 @@ function cmdReframe(o) {
     const contexts = resolveFiles(o.context, repo)
     const nextStage = o.stage !== undefined ? checkStageArg(o.stage) : undefined
     const nextLayerFiles = o['layer-files'] !== undefined ? layerFilesOf(o['layer-files'], repo) : undefined
+    const nextStageHand = stageHandOf(o['stage-hand'], repo, goalContract)
     // --lenses を省けば観点も規則も保つ。
     const nextUserLenses = bundle ? bundle.lenses.map((l) => ({ ...l, origin: 'user' })) : L.user_lenses
     const nextRules = bundle ? bundle.rules : L.lens_rules
-    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link })
-    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: nextRules, link })
+    const prevSig = frameSigOf({ goalVersion: L.goal.version, userLenses: L.user_lenses, rules: L.lens_rules, link: L.link, frame: L.stage_hand?.frame })
+    const nextSig = frameSigOf({ goalVersion: goalContract.version, userLenses: nextUserLenses, rules: nextRules, link, frame: nextStageHand?.frame })
     const kept = L.phase === phase && prevSig === nextSig
     if (kept) {
       L.repo = repo
@@ -275,9 +349,14 @@ function cmdReframe(o) {
       L.contexts = contexts
       if (nextStage !== undefined) L.stage = nextStage
       if (nextLayerFiles !== undefined) L.layer_files = nextLayerFiles
+      L.stage_hand = nextStageHand
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
     } else {
+      // 段の手の枠は phase ごとに写して保ち、同じ枠（sig）の phase に戻ったら計画し直さずに戻す。
+      if (L.stage_hand) saveFrame(L, prevSig)
       startPhase(L, { goalContract, targets, contexts, repo, lenses: bundle && bundle.lenses, rules: nextRules, phase, link, layerFiles: nextLayerFiles, stage: nextStage })
+      L.stage_hand = nextStageHand
+      if (nextStageHand) restoreFrame(L, nextSig)
     }
     const { units } = currentAssets(H, L)
     refresh(L, units)
@@ -378,7 +457,7 @@ function cmdNext(o) {
     if (L.probe.pending_bundle) {
       const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: L.probe.pending_bundle.answer_file })
       if (ans) {
-        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
+        const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote), basisProblemFor(L))
         if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
       }
     }
@@ -409,7 +488,7 @@ function cmdNext(o) {
     L.wave_seq += 1
     const callId = `C${L.calls.length + 1}`
     const cli = H.writeLauncher(CLI_PATH, 'audit-cli.mjs')
-    const args = { state: path.resolve(stateArg), callId, wave: { id: L.wave_seq, rows }, cli }
+    const args = { state: path.resolve(stateArg), callId, wave: { id: L.wave_seq, rows }, cli, ...(L.stage_hand ? { basisRule: basisRuleOf(L.stage_hand) } : {}) }
     const hints = H.hints().filter((h) => !L.hints_read.includes(h.id))
     L.pending = {
       call_id: callId, step: d.step, wave_id: L.wave_seq, workers: rows,
@@ -438,7 +517,7 @@ function cmdImportProbe(o) {
     if (o.bundle && o.bundle !== pb.id) throw fail(`bundle が違う: 開いているのは ${pb.id}、受け取ったのは ${o.bundle}`)
     const ans = readContract(stateArg, KIND.PROBE_ANSWER, { file: pb.answer_file })
     if (!ans) throw fail(`probe の答えが見つからない: out/probe/${pb.answer_file}`)
-    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote))
+    const r = applyProbeAnswer(L, ans, (a) => snapText(H, a), (layer, filePath, quote) => layerProblemOf(L, layer, filePath, quote), basisProblemFor(L))
     if (r.problems.length) throw fail('probe の答えが照合を通らない', { problems: r.problems })
     persist(H, L)
     return { ok: true, bundle_id: pb.id, imported: L.probe.imported.length }
@@ -685,9 +764,13 @@ function fullReviewProblems(L, rep, H) {
     p.push(...locationProblems(f.locations, w, allowed, textOf))
     // 事実の path・quote は先頭の位置から作る（cmdSubmit の全文レビューの取り込み）ので、照らすのも先頭の位置だけ。
     const head = C.arr(f.locations)[0]
-    if (L.layer_files && usableLayers(L).includes(f.layer) && head && L.assets[head.unit]) {
+    if ((L.layer_files || L.stage_hand) && usableLayers(L).includes(f.layer) && head && L.assets[head.unit]) {
       const lq = layerProblemOf(L, f.layer, L.assets[head.unit].path, head.quote)
       if (lq) p.push(`${w}: ${lq}`)
+    }
+    if (L.stage_hand && f.basis !== undefined && usableLayers(L).includes(f.layer)) {
+      const bq = basisProblemOf(L, f.layer, f.basis)
+      if (bq) p.push(`${w}: ${bq}`)
     }
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
@@ -744,7 +827,8 @@ function cmdSubmit(o) {
           lenses: lensesFor(L),
           obligationIds: obligations(L).map((x) => x.id),
           layers: usableLayers(L),
-          layerProblem: L.layer_files ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
+          layerProblem: L.layer_files || L.stage_hand ? (layer, quote) => layerProblemOf(L, layer, a.path, quote) : null,
+          basisProblem: basisProblemFor(L),
         })
         if (ps.length) {
           return reject(ps, () => {
@@ -757,7 +841,7 @@ function cmdSubmit(o) {
         const readId = `R-${L.cycle}-${sha(canon([a.id, a.hash, rver, L.rev])).slice(0, 8)}`
         a.state = 'seen'
         a.read = { id: readId, cycle: L.cycle, hash: a.hash, lens_version: rver, seen: result.seen }
-        for (const f of factsOf(a, readId, result, lensesFor(L))) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
+        for (const f of factsOf(a, readId, result, lensesFor(L), !!L.stage_hand)) if (!L.facts.some((x) => x.id === f.id)) L.facts.push(f)
         done.push(taskId)
         P.accepted += 1
         return { ok: true, problems: [], dropped: false }
@@ -787,6 +871,7 @@ function cmdSubmit(o) {
               confidence: f.confidence, severity: f.severity, layer: f.layer,
               claim_kind: f.claim_kind, evidence_level: f.evidence_level,
               locations: locs.map(({ unit, file, start, end, quote }) => ({ unit, file, start, end, quote })),
+              ...basisOf(!!L.stage_hand, f),
             })
           }
         }
@@ -953,6 +1038,9 @@ function cmdHint(o) {
 }
 
 const SEVERITY_NORM = Object.freeze({ HIGH: 'high', MEDIUM: 'medium', LOW: 'low' })
+const severityOf = (v) => SEVERITY_NORM[v] || (FINDING_SEVERITIES.includes(v) ? v : null)
+// 段の手の書き出し（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。両方の引用が合う文書の不一致だけを段の記録に書き、
+// 残りは区分つきで follow-up の記録に書く。書き出し全体を引用の不一致で失敗させない。
 function cmdWriteFindings(o) {
   const stateArg = need(o, 'state')
   const run = posInt(need(o, 'run'), 'run')
@@ -963,26 +1051,38 @@ function cmdWriteFindings(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    if (!L.stage_hand) throw fail('write-findings は段の手（init か reframe の --stage-hand）の台帳でだけ流す')
+    // 終えていない監査の途中の指摘を段の記録にしない。complete 以外で止まった手は記録が無いまま loom の driver が止める。
+    if (!L.stopped || L.stopped.stop !== 'complete') throw fail('write-findings は next が stop: "complete" を返した後でだけ流す')
     const stage = checkStageArg(o.stage !== undefined ? o.stage : L.stage)
     if (!stage) throw fail('--stage が要る（init/reframe か write-findings で指定する）')
     const b = board(L)
-    const confirmed = b.findings.list.filter((f) => f.verdict === 'confirmed')
-    const findings = confirmed.map((f, i) => {
+    const followups = []
+    const findings = []
+    const follow = (f, cls, extra = {}) => followups.push({
+      key: f.id, class: cls, claim: f.claim, layer: LAYER_IDS.includes(f.layer) ? f.layer : null, severity: severityOf(f.severity),
+      path: (f.paths && f.paths[0]) || null, quote: f.quote || '', basis: f.basis || null, cause: null, command: null, ...extra,
+    })
+    for (const f of b.findings.list.filter((x) => x.verdict === 'unverifiable')) follow(f, 'undetermined', { cause: 'unverifiable' })
+    for (const f of b.findings.list.filter((x) => x.verdict === 'confirmed')) {
       if (!LAYER_IDS.includes(f.layer)) throw fail(`指摘 ${f.id} の layer が LAYER_IDS の外: ${f.layer}`)
-      const sev = SEVERITY_NORM[f.severity] || (FINDING_SEVERITIES.includes(f.severity) ? f.severity : null)
+      const sev = severityOf(f.severity)
       if (!sev) throw fail(`指摘 ${f.id} の severity が不正: ${f.severity}`)
       const p = (f.paths && f.paths[0]) || null
-      if (L.layer_files) {
-        const lq = layerProblemOf(L, f.layer, p, f.quote || '')
-        if (lq) throw fail(`指摘 ${f.id}: ${lq}`)
-      }
-      return { id: `F${i + 1}`, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' }
-    })
+      if (f.claim_kind === 'behavior') { follow(f, L.stage_hand.runnable ? 'awaiting_repro' : 'no_runnable'); continue }
+      if (!f.basis || !C.arr(L.stage_hand.basis_rel[f.layer]).length) { follow(f, 'no_basis'); continue }
+      if (layerProblemOf(L, f.layer, p, f.quote || '') || basisProblemOf(L, f.layer, f.basis)) { follow(f, 'quote_mismatch'); continue }
+      findings.push({ id: `F${findings.length + 1}`, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' })
+    }
+    const HStage = openLedger(import.meta.url, stateArg, { stage })
+    // follow-up を先に書く。段の記録の前に落ちれば、記録の無い手として loom の driver が止める。
+    const fdoc = { schema: 1, run, entry, round, hand, check: 'llm', items: followups, reproduced: [] }
+    const followupsName = followupsFile(fdoc)
+    HStage.writeContract(followupsName, fdoc)
     const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings }
     const file = findingsFile(data)
-    const HStage = openLedger(import.meta.url, stateArg, { stage })
     HStage.writeContract(file, data)
-    return { ok: true, stage, file, count: findings.length }
+    return { ok: true, stage, file, count: findings.length, followups_file: followupsName, followups: followups.length }
   })
 }
 

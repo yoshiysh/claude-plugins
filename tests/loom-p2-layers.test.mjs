@@ -1,6 +1,7 @@
 // Issue #413 完了条件 #11・#12: audit と probe の生成物 ID 層（LAYER_IDS）移行と、引用-層ファイル照合の検証。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import {
   AUDIT_LAYERS, KIND, LAYER_IDS, LAYER_MAP, ROUTE_LAYERS, layerQuoteProblem, readContract, readFindings,
 } from '../.agents/skills/ledger/scripts/api.mjs'
@@ -8,7 +9,7 @@ import {
   C as PROBE_C, checkExamResult, groupTargetKeys, newLedger as newProbeLedger,
 } from '../.agents/skills/probe/scripts/probe-core.mjs'
 import { C as AUDIT_C } from '../.agents/skills/audit/scripts/audit-core.mjs'
-import { cli as auditCli, defaultFile, setup as auditSetup } from '../.agents/skills/audit/scripts/test-harness.mjs'
+import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../.agents/skills/audit/scripts/test-harness.mjs'
 
 const PROBE_ROLES = {
   probe_planner: { model: 'sonnet', effort: 'medium' },
@@ -205,11 +206,23 @@ test('#12 audit CLI: import-probe は added_findings の旧 5 層と別層ファ
     'src/app.test.mjs': `// ${testQuote}\nexport const expected = 2\n`,
   }
   const layerFilesJson = JSON.stringify({ impl: ['src/app.mjs'], test: ['src/app.test.mjs'] })
+  // write-findings は段の手（--stage-hand）でだけ流れ、段の記録に入るのは照らす先の文（basis）を持つ文書の不一致だけ（P2c）。
+  // 照らす先の文は層 impl の照らす先 docs/spec.md から引き、対象（targets）は --layer-files と同じ組にする。
+  const specQuote = '仕様: エラー時は終了状態 2 を返す。'
   const s = auditSetup(t, {
     files,
     phase: 'impl',
+    init: false,
     args: ['--stage', 'impl', '--layer-files', layerFilesJson],
   })
+  putAuditFile(s.repo, 'docs/spec.md', `# Spec\n\n${specQuote}\n`)
+  const layers = (o) => Object.fromEntries(LAYER_IDS.map((l) => [l, (o[l] || []).map((p) => path.join(s.repo, p))]))
+  const stageHand = {
+    frame: 'b1|c1', runnable: true, goal_text_rel: 'out/goal/goal.json',
+    basis: layers({ impl: ['docs/spec.md'] }),
+    targets: layers({ impl: ['src/app.mjs'], test: ['src/app.test.mjs'] }),
+  }
+  s.r = auditCli(...s.initArgv, '--stage-hand', JSON.stringify(stageHand))
   assert.equal(s.r.code, 0, JSON.stringify(s.r))
 
   const r = await s.drive({
@@ -218,7 +231,7 @@ test('#12 audit CLI: import-probe は added_findings の旧 5 層と別層ファ
       if (task.unit.path === 'src/app.mjs') {
         base.seen[0].answer = 'found'
         base.seen[0].quote = implQuote
-        base.findings.push({ lens: base.seen[0].lens, claim: '終了状態が 1', quote: implQuote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'behavior', evidence_level: 2 })
+        base.findings.push({ lens: base.seen[0].lens, claim: '終了状態が 1', quote: implQuote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: specQuote } })
       }
       return base
     },
@@ -265,6 +278,9 @@ test('#12 audit CLI: import-probe は added_findings の旧 5 層と別層ファ
   s.putAnswer(r.probe.answer_file, makeAns(null))
   const okImp = auditCli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(okImp.code, 0, JSON.stringify(okImp))
+  // write-findings は next が complete を返した後でだけ受ける（P2c）
+  const done = auditCli('next', '--state', s.state)
+  assert.equal(done.stop, 'complete', JSON.stringify(done))
 
   const wf = auditCli('write-findings', '--state', s.state, '--stage', 'impl', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   assert.equal(wf.code, 0, JSON.stringify(wf))

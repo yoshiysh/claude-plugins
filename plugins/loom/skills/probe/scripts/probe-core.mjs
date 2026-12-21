@@ -261,6 +261,7 @@ export function checkExamResult(it, rep, readFileText, fallbackTexts = []) {
     if (!C.CONFIDENCES.includes(af.confidence)) p.push(`added_findings.confidence が不正: ${af.confidence}`)
     if (!C.CLAIM_KINDS.includes(af.claim_kind)) p.push(`added_findings.claim_kind が不正: ${af.claim_kind}`)
     if (!C.AUDIT_EVIDENCE_LEVELS.includes(af.evidence_level)) p.push(`added_findings.evidence_level が 1〜3 でない: ${af.evidence_level}`)
+    if (af.basis != null && !(typeof af.basis === 'object' && C.isStr(af.basis.path) && typeof af.basis.quote === 'string')) p.push('added_findings.basis は { path, quote }')
     const locs = C.arr(af.locations)
     if (!locs.length) p.push('added_findings.locations が空')
     for (const loc of locs) {
@@ -308,6 +309,8 @@ export function answerOf(L) {
       claim_kind: af.claim_kind,
       evidence_level: af.evidence_level,
       locations: C.arr(af.locations).map((l) => (l.unit != null ? { unit: l.unit, quote: typeof l.quote === 'string' ? l.quote : '' } : { quote: typeof l.quote === 'string' ? l.quote : '' })),
+      // 照らす先の文（audit の段の手）。照合は層のファイルを知る audit が取り込みで行う。
+      ...(af.basis != null ? { basis: { path: af.basis.path, quote: af.basis.quote } } : {}),
     })),
     confirm: i.confirm ? {
       verdict: i.confirm.verdict,

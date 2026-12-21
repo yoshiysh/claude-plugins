@@ -247,7 +247,8 @@ export const PROBE_QUERY_SCHEMA = obj({
     claim_kind: orNull(str),
     evidence_level: orNull(EVIDENCE_LEVEL),
     locations: list(obj({ unit: text, file: text, start: int0, end: int0, quote: str })),
-  })),
+    basis: obj({ path: text, quote: str }),
+  }, ['basis'])),
   intents: list(obj({
     id: text,
     key: text,
@@ -300,7 +301,8 @@ export const PROBE_ANSWER_SCHEMA = obj({
       claim_kind: CLAIM_KIND,
       evidence_level: EVIDENCE_LEVEL,
       locations: list(obj({ unit: orNull(text), quote: str }, ['unit'])),
-    })),
+      basis: obj({ path: text, quote: str }),
+    }, ['basis'])),
     confirm: orNull(obj({
       verdict: { type: 'string', enum: ['agree', 'disagree', 'unverifiable'] },
       quote: str,
@@ -627,6 +629,33 @@ export const FINDINGS_SCHEMA = {
     return p
   },
 }
+// follow-up の記録（references/api.md「指摘の契約」の follow-up）。合格を止めない指摘を段・周・手ごとに残す。FINDINGS_SCHEMA でないので、
+// readFindings・driver・導出は読まない。
+const FOLLOWUP_CLASSES = Object.freeze(['no_basis', 'quote_mismatch', 'no_runnable', 'awaiting_repro', 'not_reproduced', 'undetermined'])
+const FOLLOWUP_CAUSES = Object.freeze(['not_applicable', 'no_command', 'exhausted', 'not_run', 'unverifiable'])
+const followupsName = (check) => new RegExp(`^followups-[1-9]\\d*-[1-9]\\d*-[1-9]\\d*-[${HANDS.join('')}]-(${check})\\.json$`)
+export const followupsFile = ({ run, entry, round, hand, check }) => `followups-${run}-${entry}-${round}-${hand}-${check}.json`
+export const FOLLOWUPS_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  run: INT1,
+  entry: INT1,
+  round: INT1,
+  hand: { type: 'int', enum: HANDS },
+  check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
+  items: list(obj({
+    key: text,
+    class: { type: 'string', enum: [...FOLLOWUP_CLASSES] },
+    claim: text,
+    layer: orNull({ type: 'string', enum: [...LAYER_IDS] }),
+    severity: orNull({ type: 'string', enum: [...FINDING_SEVERITIES] }),
+    path: orNull(text),
+    quote: str,
+    basis: orNull(obj({ path: text, quote: str })),
+    cause: orNull({ type: 'string', enum: [...FOLLOWUP_CAUSES] }),
+    command: orNull(str),
+  })),
+  reproduced: list(text),
+})
 
 // run ごとの todo の契約（同「todo の契約」）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持つ。
 export const TODO_STATES = Object.freeze(['pending', 'in_progress', 'passed', 'skipped'])
@@ -878,6 +907,8 @@ export const REGISTRY = Object.freeze([
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(VERIFY_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'LOOM_FINDINGS', dir: 'loom', file: findingsName(LOOM_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
+  { kind: 'AUDIT_FOLLOWUPS', dir: 'audit', file: followupsName('llm'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
+  { kind: 'VERIFY_FOLLOWUPS', dir: 'verify', file: followupsName('repro'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
   { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))
