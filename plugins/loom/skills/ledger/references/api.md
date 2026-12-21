@@ -32,6 +32,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/contracts.mjs` | スキーマの小さな照合器、共通の欄、登録簿（`KIND` と種類ごとの置き場・スキーマ） | いけない |
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
 | `scripts/runlog.mjs` | run の記録の核（共通の親・run ID・行・排他・未確定・生存期間・黒板の run の契約。下の「run の記録（P2）」） | いけない |
+| `scripts/items.mjs` | 未解決事項の行の中身の照合と、行から今の関係を導く純関数（下の「未解決事項の行」） | いけない |
 | `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
 | `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
@@ -613,10 +614,11 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `attempt`・`stage`・`subject` | 空でない文字列か null | 全て |
 | `round` | 1 以上の整数か null | 全て |
 | `occurrence` | 出来事の回（下の「同じ遷移と出来事の回」） | 全て |
-| `state` | 空でない文字列 | 全て（確定の行も） |
+| `state` | 空でない文字列（類 `item` は当てた後の状態） | 全て（確定の行も） |
 | `versions` | `{ goal, basis, target, check }` | 全て（確定の行も） |
 | `refs` | 文字列の配列（指摘や証拠への参照。既定 `[]`） | 全て（確定の行も） |
 | `parent` | null か `{ run, attempt }`（`attempt` は文字列か null） | 全て |
+| `item` | 種類ごとの object（下の「未解決事項の行」） | 類 `item` だけ |
 | `run_kind`・`playbook` | 持ち主の名前・空でない文字列か null | `accept` だけ |
 | `last_settled` | 最後の `settle` の行の `seq` か null | `end` だけ |
 
@@ -624,7 +626,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 ### 行の種類
 
-`RUN_ROW_KINDS` の 12 の値を `RUN_ROW_CLASSES` の 6 つの類に分ける。
+`RUN_ROW_KINDS` の 17 の値を `RUN_ROW_CLASSES` の 7 つの類に分ける。
 
 | 類 | 種類 |
 |---|---|
@@ -633,17 +635,18 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `stop`（停止） | `wait`（needs_input）・`block`（blocked）・`limit` |
 | `resume`（再開） | `resume` |
 | `event`（止めない出来事） | `rework`（差し戻し）・`redo`（上限に達してやり直しを積んだ）・`child`（子の受付・停止・終わり） |
+| `item`（未解決事項） | `item`・`premise`・`split`・`resolve`・`reopen` |
 | `end`（終了） | `end` |
 
-停止は `wait`・`block`・`limit` だけ。止めない出来事を停止に数えず、再開の対象にしない（`readRun` の `stopped` は最後の停止か再開の類の行が停止のときだけ真）。`end` の行の `state` は `RUN_END_STATES`（`complete`・`cancelled`・`failed`）のどれか。
+停止は `wait`・`block`・`limit` だけ。止めない出来事と未解決事項の行を停止に数えず、再開の対象にしない（`readRun` の `stopped` は最後の停止か再開の類の行が停止のときだけ真）。`end` の行の `state` は `RUN_END_STATES`（`complete`・`cancelled`・`failed`）のどれか。
 
 ### 同じ遷移と出来事の回
 
-同一性の欄は `run`・`attempt`・`kind`・`stage`・`round`・`subject`・`occurrence` の 7 つ。
+同一性の欄は `run`・`attempt`・`kind`・`stage`・`round`・`subject`・`occurrence` の 7 つ（類 `item` だけは下の「未解決事項の行」の再送の決まり）。
 
 | 種類 | 必須の欄 |
 |---|---|
-| `start`・`settle`・`reject` | `attempt`・`stage`・`subject` |
+| `start`・`settle`・`reject`・類 `item` | `attempt`・`stage`・`subject` |
 | `wait`・`block`・`limit`・`rework`・`redo`・`child` | `subject` |
 | `accept`・`resume`・`end` | なし |
 
@@ -669,7 +672,63 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 `unsettledOf(rows)` は、`start` の行のうち、その行より後ろに同じ `attempt`・`subject`・出来事の回（`occurrence`）の `settle` の行が無いものを `seq` の順に `{ attempt, subject, stage, round, at, seq }` で返す。担当の粒度は `attempt`（呼び出し）と `subject`（`<worker>:<task>`）の組。`reject` は確定に数えない。成否の欄を付けない。
 
-`end` の行は `last_settled`（最後の `settle` の行の `seq` か null）を持つ。`readRun(dir) → { run_id, run_kind, started_at, rows, unsettled, stopped, ended, end, last_settled }`。読めないときの cause は下の「持ち主ごとの記録の規則」の決め方による。改行の無い末尾の行は読み飛ばす。
+`end` の行は `last_settled`（最後の `settle` の行の `seq` か null）を持つ。`readRun(dir) → { run_id, run_kind, started_at, rows, unsettled, stopped, ended, end, last_settled, tracked }`（`tracked` は下の「未解決事項の行」）。読めないときの cause は下の「持ち主ごとの記録の規則」の決め方による。改行の無い末尾の行は読み飛ばす。
+
+### 未解決事項の行
+
+未解決事項（要求 → 事項 → 前提 → 証拠）の関係を、run の記録の類 `item` の行に残す。契約の正本は `docs/design/loom-playbook.md` の「未解決事項と完了」。別の台帳や契約の種類は置かず、書く口は `record`、読む口は `readRun` の `tracked` だけ。行の中身の照合と導出は `scripts/items.mjs` の純関数が持つ。
+
+`subject` が事項か前提の id（この 2 つで 1 つの名前の空間）。呼び手は `state` を渡さず、追記のときに当てた後の状態（前提は `source`）が入る。今の状態は後の行で変わるので、`state` でなく `tracked` から読む。
+
+| 種類 | `item` の欄 | 当てると | 遷移 |
+|---|---|---|---|
+| `item` | `{ requirement, quote, case?, needs? }` | 要求に結び付く事項を未解決で足す。`record` は、`requirement` が goal の契約の `goal`・`criteria` の id で、`quote` がその文に逐語であることを照らす | — |
+| `item` | `{ needs }` | 在る未解決の事項の、依る前提・事項の一覧を置き換える | T2 |
+| `premise` | `{ source, text, needs?, evidence?, reason? }` | 前提を足す。在る前提なら `reason` を要り、置き換えて依る先を失効させる。`refs` に出典 | T2・T9 |
+| `split` | `{ children: [{ id, quote, case? }] }` | 子を足して分解済みにする。子の一覧は置き換え。在る id は状態を保ったまま子になる | T1 |
+| `resolve` | `{ evidence }` | 解決にする。`versions` に照らす先・対象・検査条件の版 | T5・T6 |
+| `reopen` | `{ reason, evidence? }` | 解決か分解済みを未解決に戻し、依る先を失効させる | T9 |
+
+- `case` は、同じ文のうち受け持つ場合。無ければ文の全体。
+- `source` は `decision`（既存の決定）・`fact`（確かめた事実。`evidence` が要る）・`judgment`（自律判断）・`unverified`（未確認の事実）。証拠の足りない事実を `fact` に読み替えない。
+- `evidence` の項は `{ kind, at, text }`。`quote` は照らす先の path と逐語の文、`observation` は確かめた場合と観測。証拠を持つ行は、確かめたときの `basis`・`check` の版を `versions` に持つ。証拠の記録や指摘の id は `refs` に置く。
+- `reason` は `evidence`・`version`・`correction`（利用者の訂正。`refs` にその記録）。
+
+**今の記録との写像。**
+
+| 関係の表 | 記録 |
+|---|---|
+| 要求 | goal の契約（写さず `requirement` の id と引用で指す） |
+| 事項・前提 | 類 `item` の行の `subject` |
+| 証拠と版 | `resolve`・`reopen`・`premise` の行の `item.evidence`・`versions`・`refs` |
+| 試行と反例（T3・T4） | 今の `start`・`settle`・`reject`・`rework` の行のまま。事項の状態は動かさず、`settle` を解決の証拠に読み替えない |
+
+**拒む行。** `appendRun` が排他の中で今の行に当てて照らし、当てられない行は書かない。`policy` によらず投げる。
+
+| `rule` | 拒むもの |
+|---|---|
+| R1 | 親子と「依る」の辺を合わせた循環。祖先と同じ `quote`・`case` の子 |
+| R4 | `reason` に見合う変化の無い `reopen` と、在る前提の変更。`evidence` は、同じ `basis`・`check` の版でその id に照らしていない文か観測が 1 つ以上要る（前の引用の一部だけの引き直し、空白の違い、`refs` だけの違いは新しくない）。`version` は `basis`・`target`・`check` のどれかが前の値と違うこと。`correction` は、その id のどの種類の行の `refs` にもまだ無い `refs` が要る |
+| T | 今の状態から起きない遷移（未解決の `reopen`、解決の `split` など） |
+
+`cause` は `run_item_refused` で、`extra.rule` に上の値を持つ。形の誤りと記録に無い id は `run_row_invalid`。言い換えた同じ問いと、観測の文面だけを変えた同じ反例は機械では分からず、独立した検証が見る。
+
+**失効（T9）。** 失効は行を足さずに導く。変わったものに直接か間接に依る先だけを戻し、依らないものは証拠と版も変えない。
+
+- 依る前提か事項が変わった事項は、解決・分解済みから未解決に戻る。前の子は、分け直すまで残件に残る。
+- 子が変わっただけの親は、解決だけを外して分解済みに戻る。分解の根拠は変わっていないため。
+- 依る先が変わった前提は `stale` になる。確かめ直しは同じ中身でも受け、`reason` は要らない。
+
+**再送。** 類 `item` は 7 つの欄の同一性を使わない。対象の今の状態を決めた行と、`run`・`seq`・`at`・`occurrence`・`state`・`parent` のほかが全て同じ行だけを再送とする（要求からの登録は、同じ行が在ればいつでも）。7 つの欄だけで比べると、同じ段・周の 2 回目の開き直しや、失効の後の確かめ直しが黙って捨てられるため。
+
+**`tracked`。** `{ items, premises, remaining }`。
+
+- `items` の項: `{ id, state, requirement, parents, children, needs, evidence, versions, refs, reopened }`。`state` は `open`・`split`・`resolved`。`evidence`・`versions`・`refs` は解決のときだけ値を持つ。`reopened` は最後に戻った理由 `{ seq, reason, from }` で、失効なら `reason: dependency` と失効の元の id。
+- `premises` の項: `{ id, source, text, needs, evidence, versions, refs, stale }`。
+- `remaining`: 要求から子を辿って届く事項のうち、解決でないものの id。
+- 類 `item` の行の無い記録では null。事項を記録していないことを表し、残件が無いことではない。`complete` の `end` や `settle` から解決を補わない。
+
+ここは関係の保存と R1・R4・T9 までを持つ。依る前提と子の状態に照らした解決の拒否（R2・R5）と条件付きの判定は `tracked` の `source`・`stale`・`children` から #442 が、保留（T7・T8）は #438 が、同じ状態の再試行（R3）は #439 が足す。`tracked` の `remaining` が空でも run の完了とは限らない。
 
 ### 一覧
 
@@ -740,9 +799,10 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | cause | 意味 |
 |---|---|
 | `run_record_failed` | 在る記録の場所や `rows.jsonl` を読み書きできない（排他の待ち切れ、記録の場所を作れない、`.git` を読めないを含む） |
-| `run_ref_broken` | 参照の先が記録でない: 記録の場所か `rows.jsonl` が無い（`ENOENT`）、行が JSON でない、1 行目がその記録の場所の受付の行でない、参照の `run_id` が違う、黒板の契約が読めない |
+| `run_ref_broken` | 参照の先が記録でない: 記録の場所か `rows.jsonl` が無い（`ENOENT`）、行が JSON でない、1 行目がその記録の場所の受付の行でない、未解決事項の行が書くときの形（証拠・版・当てた後の `state` を含む）でないか順に当てられない、参照の `run_id` が違う、黒板の契約が読めない |
 | `run_parent_unknown` | repo のディレクトリも親の参照も無く、共通の親を導けない |
 | `run_row_invalid` | 呼び手が渡した行や引数の誤り（`policy` によらず投げる） |
+| `run_item_refused` | 未解決事項の行が、今の関係に当てられない（`extra.rule`。`policy` によらず投げる） |
 | `run_ref_missing` | `own` の持ち主の自分の run の束縛が無い（`ownRun`） |
 
 読み出し（`readRun`・`readParentRef`・`readSelfRun`）と追記（`appendRun`）は同じ 1 つの決め方で cause を付ける。読めるが書けない親の記録への追記は `run_record_failed`、消えた記録の場所は読み出しでも追記でも `run_ref_broken` になる。
@@ -756,7 +816,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
   - `own`・`self`: `runTransition(自分の run, 規則の求め)` が `append` なら何も書かない。`ended` なら何も書かずに `ended: true`（`accept` の求めの loom だけ。retro・単独の `init` は `open`）。`open` なら `openRun`（`start` は `repo` か束縛の `repo`、`ref` は親の参照）で開き、`RUN_SELF` と `RUN_PARENT`（`attempt_id: null`）を書く。書けなければ `end`（`state: failed`）を `try` で足し、2 つの契約を前の中身に戻す。`self` は、自分の run の記録が `run_record_failed` で読めない（記録無しの束縛）か `openRun` が null を返すとき、何も書かずに `run_id: null` を返す。自分の束縛と親の参照を書けないときも `run_id: null` を返すが、開いた記録の場所は受付の行と `end`（`state: failed`）の行を持って残る。
 - **`init(L, { repo = null, after = null, status = null })`。** `bindRun({ repo })` → 台帳の `init(L)` → `after(L)` → `status`（`{ file, data: (L) => 中身 }`）があればその status を `writeContract` で書き、初期化の手の `start`・`settle`（`stage` は持ち主、`subject: init`、`state` は `started`・`initialized`）を `record` で足す、の順。`bindRun` が投げれば台帳を作らない。台帳の `init` の後の失敗では台帳を消し、この呼び出しで新しく書いた status も消す（前から在った status は消さない）。どこかが投げたとき、この呼び出しで run を開いていれば `end`（`state: failed`・`refs: [error:<message>]`）を `try` で足して 2 つの契約を前の中身に戻し、`child` なら親へ子の終わりの行（`failed`）を `try` で足し、元の例外を投げる（`LedgerError` でない例外は同じ message の `LedgerError`（`cause: init_failed`）に包む）。返り値は台帳の `init` のまま。
 - **試行の導き方。** 呼び出しの枠は `call_id`、手を足す口は `<stage>:<round か ->:<subject>` を元にする。`own`・`self` はそのまま、`child` は `<親の attempt_id か ->/` を前に付け、`parent: { run: 親の run_id, attempt: 親の attempt_id }` を足す。呼び手は試行を渡さない。
-- **`record(row) → { ok, recorded, seq, duplicate, ended, attempt }`。** `row` は `{ kind, stage, round, subject, state, versions, refs }` で、`kind` は `start`・`settle`・`reject`・`rework`・`redo`・`child` だけ。`attempt` を渡す・知らない欄・`stage` か `subject` の欠けは、束縛を問わず `run_row_invalid`。`own`・`self` は `start` の前に、自分の run が停止していれば `{ kind: resume, state: resumed }` を同じ `policy` で足す。`child` は親の記録に足す。記録の無い束縛では `{ ok: true, recorded: false, seq: null, duplicate: false, ended: false, attempt }`、`stop`（`own`・`child`）の失敗は投げ、`try` の失敗は `{ ok: false, recorded: false, attempt }`、終わった run では `ended: true`・`recorded: false`。
+- **`record(row) → { ok, recorded, seq, duplicate, ended, attempt }`。** `row` は `{ kind, stage, round, subject, state, versions, refs, item }` で、`kind` は `start`・`settle`・`reject`・`rework`・`redo`・`child` と類 `item` だけ。`item` は類 `item` だけが持ち、`state` は類 `item` では渡さない。`attempt` を渡す・知らない欄・`stage` か `subject` の欠けは、束縛を問わず `run_row_invalid`。`own`・`self` は `start` の前に、自分の run が停止していれば `{ kind: resume, state: resumed }` を同じ `policy` で足す。`child` は親の記録に足す。記録の無い束縛では `{ ok: true, recorded: false, seq: null, duplicate: false, ended: false, attempt }`、`stop`（`own`・`child`）の失敗は投げ、`try` の失敗は `{ ok: false, recorded: false, attempt }`、終わった run では `ended: true`・`recorded: false`。
 - **`runBinding() → { mode, run_id, attempt_id, run_dir, ended, stopped }`。** 書かずに束縛を判定する。`own`・`self` の `attempt_id` は、親の参照が自分の run を指すときのその試行（ほかは null）。
 - **`setAttempt(attempt)`。** `RUN_PARENT` を自分の run と `attempt` に書く（子を呼ぶ手ごと。他の持ち主が書き換えた後も自分の run に戻す）。`own` は親の参照を読まずに `ownRun()` の束縛から書き、書けなければ `run_record_failed` で投げる。`self` は自分の run があるときだけ書き、失敗を捨てる。`child` は何もしない。
 - **`unsettled()`。** 束縛の run の `unsettled`。`child` は `attempt` が `<親の attempt_id か ->/` で始まるものだけ。記録の無い束縛は `[]`。
@@ -933,6 +993,7 @@ INV-4: 文字列を組み立てる形（`'design' + '/docs'`、配列の `join`�
 |---|---|---|---|
 | S1a | 持ち主の導出・置き場の保証・lock・契約ファイルの読み書きと拒否・スキーマのテスト（INV-3(a)・INV-4）・判断ログ（`log(entry)` の入力の拒否と `readLog` の行の照合を含む）・呼び出しの枠・pure の関数・`SURFACE` の網羅 | ledger の `scripts/*.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む。fixture の兄弟スキルはテストが一時ディレクトリに作り（ledger の scripts を写し、`../../ledger/scripts/api.mjs` を名前つきで import する file を書く）、子プロセスで流す |
 | P1 | 段・層・todo・指摘の語彙、指摘と todo の契約、今の run、導出（`board.mjs`） | ledger の `scripts/board.test.mjs` | ledger の自分のファイルと一時ディレクトリだけを読む |
+| #436 | 未解決事項の行の保存と再読込・拒否（R1・R4）・失効（T9）・旧い記録の読み方 | ledger の `scripts/items.test.mjs` | 一時ディレクトリの run の記録だけを読み書きする |
 | P1 | 導出の不変条件（I1〜I9）と鍵の整合（B1〜B6）の性質のテスト | ledger の `scripts/board.property.test.mjs` | ファイルに触れない（純関数を生成した黒板で照らす） |
 | P1 | 段の置き場の分離・予約・巻き込まないこと・契約の置き場の決定 | ledger の `scripts/stage.test.mjs` | 同上（INV-2 の実行の側は fixture を子プロセスで流す） |
 | S1a | 人が読む CLI（`status`・`log` の出力の形と、上の表の終了状態の全ての場合） | ledger の `scripts/cli.test.mjs` | 一時ディレクトリの stateDir に契約ファイルと `log.tsv` を置き、CLI を子プロセスで流す |
