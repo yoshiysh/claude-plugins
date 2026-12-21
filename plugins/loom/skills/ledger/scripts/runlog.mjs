@@ -319,7 +319,7 @@ export function appendRun(dir, row, { policy, now = Date.now, io, lockWaitMs = 1
     throw err
   }
 }
-// 保存した未解決事項の行の、run・seq と行の欄の照合（中身と当てた後の状態は replayItems）。
+// 保存した未解決事項の行の、run・seq と行の欄・item の形の照合（当てた後の状態は replayItems）。揃え直した写しは当てない（欠けた証拠や版を補って読むことになる）。
 function checkItemRows(rows) {
   let last = 0
   for (const x of rows) {

@@ -622,7 +622,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `run_kind`・`playbook` | 持ち主の名前・空でない文字列か null | `accept` だけ |
 | `last_settled` | 最後の `settle` の行の `seq` か null | `end` だけ |
 
-`versions` の鍵は goal・照らす先（`basis`）・対象（`target`）・検査条件（`check`）の版の 4 つで、ちょうどこの 4 つを持ち、各値は文字列か null。渡さなければ全て null。`record` は `versions` を受けるが、今の呼び手は値を渡さず、呼び出しの枠の行も渡さないので、`basis`・`target`・`check` は常に null になる。口が値を禁じるのではなく、今の呼び手の使い方による。値は後の PR の driver が入れる。
+`versions` の鍵は goal・照らす先（`basis`）・対象（`target`）・検査条件（`check`）の版の 4 つで、ちょうどこの 4 つを持ち、各値は文字列か null。渡さなければ全て null。`record` は渡された値をそのまま残す。loom の段の手の版は `loom-cli.mjs` の `computeVersions` が作り、類 `item` の行に要る版は下の「未解決事項の行」にある。
 
 ### 行の種類
 
@@ -687,11 +687,11 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `premise` | `{ source, text, needs?, evidence?, reason? }` | 前提を足す。在る前提なら `reason` を要り、置き換えて依る先を失効させる。`refs` に出典 | T2・T9 |
 | `split` | `{ children: [{ id, quote, case? }] }` | 子を足して分解済みにする。子の一覧は置き換え。在る id は状態を保ったまま子になる | T1 |
 | `resolve` | `{ evidence }` | 解決にする。`versions` に照らす先・対象・検査条件の版 | T5・T6 |
-| `reopen` | `{ reason, evidence? }` | 解決か分解済みを未解決に戻し、依る先を失効させる | T9 |
+| `reopen` | `{ reason, evidence? }` | 解決か分解済みを未解決に戻し、依る先を失効させる。`reason` が `evidence`・`version` なら、`versions` に `resolve` と同じ 3 つの版 | T9 |
 
 - `case` は、同じ文のうち受け持つ場合。無ければ文の全体。
 - `source` は `decision`（既存の決定）・`fact`（確かめた事実。`evidence` が要る）・`judgment`（自律判断）・`unverified`（未確認の事実）。証拠の足りない事実を `fact` に読み替えない。
-- `evidence` の項は `{ kind, at, text }`。`quote` は照らす先の path と逐語の文、`observation` は確かめた場合と観測。証拠を持つ行は、確かめたときの `basis`・`check` の版を `versions` に持つ。証拠の記録や指摘の id は `refs` に置く。
+- `evidence` の項は `{ kind, at, text }`。`quote` は照らす先の path と逐語の文、`observation` は確かめた場合と観測。証拠を持つ行は、確かめたときの `basis`・`check` の版を `versions` に持つ（`resolve` と、`reason` が `evidence`・`version` の `reopen` は `target` の版も要る）。証拠の記録や指摘の id は `refs` に置く。
 - `reason` は `evidence`・`version`・`correction`（利用者の訂正。`refs` にその記録）。
 
 **今の記録との写像。**
@@ -708,7 +708,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `rule` | 拒むもの |
 |---|---|
 | R1 | 親子と「依る」の辺を合わせた循環。祖先と同じ `quote`・`case` の子 |
-| R4 | `reason` に見合う変化の無い `reopen` と、在る前提の変更。`evidence` は、同じ `basis`・`check` の版でその id に照らしていない文か観測が 1 つ以上要る（前の引用の一部だけの引き直し、空白の違い、`refs` だけの違いは新しくない）。`version` は `basis`・`target`・`check` のどれかが前の値と違うこと。`correction` は、その id のどの種類の行の `refs` にもまだ無い `refs` が要る |
+| R4 | `reason` に見合う変化の無い `reopen` と、在る前提の変更。`evidence` は、同じ `basis`・`check` の版でその id に照らしていない文か観測が 1 つ以上要る（前の引用の一部だけの引き直し、空白の違い、`refs` だけの違いは新しくない）。`version` は `basis`・`target`・`check` のどれかが前の値と違うこと。どちらかの行で null の版は変化に数えないので、版を渡さずに残した `split`・`premise` は `version` では変えられない（後で版の変化を根拠にするなら、その行に `versions` を渡しておく）。`correction` は、その id のどの種類の行の `refs` にもまだ無い `refs` が要る |
 | T | 今の状態から起きない遷移（未解決の `reopen`、解決の `split` など） |
 
 `cause` は `run_item_refused` で、`extra.rule` に上の値を持つ。形の誤りと記録に無い id は `run_row_invalid`。言い換えた同じ問いと、観測の文面だけを変えた同じ反例は機械では分からず、独立した検証が見る。

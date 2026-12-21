@@ -1,7 +1,7 @@
 // 未解決事項の関係（references/api.md「未解決事項の行」）: run の記録の行（類 item）の中身の照合と、行を順に当てて今の関係を導く純関数。
 // ファイルに触れない。書くのは runlog.mjs の追記だけで、当てられない行（循環・根拠の無い開き直し）は排他の中で拒まれて残らない。
 import path from 'node:path'
-import { canon, norm } from './canon.mjs'
+import { canon, isStr, norm } from './canon.mjs'
 import { causeError } from './store.mjs'
 
 export const ITEM_KINDS = Object.freeze(['item', 'premise', 'split', 'resolve', 'reopen'])
@@ -15,12 +15,11 @@ const invalid = (message) => causeError('run_row_invalid', message)
 // 履歴に照らした拒否。rule は docs/design/loom-playbook.md の「拒む規則」か「遷移」の番号。
 const refuse = (rule, message) => causeError('run_item_refused', `${message}（${rule}）`, { rule })
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
-const filled = (v) => typeof v === 'string' && v.trim() !== ''
 
 // ---------------- 行の中身の形 ----------------
 
 function needText(v, what) {
-  if (!filled(v)) throw invalid(`${what} が空でない文字列でない`)
+  if (!isStr(v)) throw invalid(`${what} が空でない文字列でない`)
   return v
 }
 function fieldsOf(v, allowed, what) {
@@ -31,7 +30,7 @@ function fieldsOf(v, allowed, what) {
 }
 function idsOf(v, what) {
   if (v === undefined) return []
-  if (!Array.isArray(v) || !v.every(filled) || new Set(v).size !== v.length) throw invalid(`${what} が重ならない id の配列でない`)
+  if (!Array.isArray(v) || !v.every(isStr) || new Set(v).size !== v.length) throw invalid(`${what} が重ならない id の配列でない`)
   return [...v]
 }
 const caseOf = (v, what) => (v === undefined || v === null ? null : needText(v, what))
@@ -45,14 +44,14 @@ function evidenceOf(v, what) {
   })
 }
 function needVersions(row, keys) {
-  const lack = keys.filter((k) => !filled(row.versions[k]))
+  const lack = keys.filter((k) => !isStr(row.versions[k]))
   if (lack.length) throw invalid(`${row.kind} の行の versions に ${lack.join('・')} の版が無い（証拠は確かめたときの版と組で残す）`)
 }
 function reasonOf(v) {
   if (!REASONS.includes(v)) throw invalid(`reason は ${REASONS.join('・')} のどれか: ${v}`)
   return v
 }
-const needRefs = (row, what) => { if (!row.refs.some(filled)) throw invalid(`${row.kind} の行の refs に${what}が無い`) }
+const needRefs = (row, what) => { if (!row.refs.some(isStr)) throw invalid(`${row.kind} の行の refs に${what}が無い`) }
 
 const SHAPES = {
   item: (d) => {
@@ -167,10 +166,13 @@ function needGround(n, row) {
   if (reason === 'evidence' && !seenKeys(row).some((e) => !n.seen.some((old) => covers(old, e)))) {
     throw refuse('R4', `${n.id} の開き直しに、同じ版で照らしていない文も新しい観測も無い`)
   }
-  if (reason === 'version' && !RESULT_VERSIONS.some((k) => n.versions && filled(n.versions[k]) && filled(row.versions[k]) && n.versions[k] !== row.versions[k])) {
-    throw refuse('R4', `${n.id} の開き直しに、記録した版からの変化が無い`)
+  if (reason === 'version') {
+    // 版を持たない行からの変化は言えない。null との違いを変化に数えると、版を渡すだけで開き直せる。
+    const both = RESULT_VERSIONS.filter((k) => isStr(n.versions[k]) && isStr(row.versions[k]))
+    if (!both.length) throw refuse('R4', `${n.id} の開き直しに、前の行と比べられる版が無い（どちらかの行の versions が空）`)
+    if (both.every((k) => n.versions[k] === row.versions[k])) throw refuse('R4', `${n.id} の開き直しに、記録した版からの変化が無い`)
   }
-  if (reason === 'correction' && !row.refs.some((x) => filled(x) && !n.cited.includes(x))) {
+  if (reason === 'correction' && !row.refs.some((x) => isStr(x) && !n.cited.includes(x))) {
     throw refuse('R4', `${n.id} の開き直しに、まだ使っていない訂正の記録（refs）が無い`)
   }
 }
@@ -271,12 +273,11 @@ export function applyItem(board, row) {
   n.cited.push(...row.refs)
   return isPremise(n) ? n.source : n.state
 }
-// 保存した行にも書くときと同じ照合を掛ける。揃え直した写しは当てない（欠けた証拠や版を補って読むことになる）。
+// 保存した行を順に当て、当てた後の状態を照らす。行の欄と item の形は、呼ぶ前に runlog.mjs の checkItemRows が照らす。
 export function replayItems(rows) {
   const board = emptyBoard()
   for (const r of rows) {
     if (!ITEM_KINDS.includes(r.kind)) continue
-    if (canon(itemShape(r, r.item)) !== canon(r.item)) throw invalid(`${r.kind} の行の item が揃えた形でない（seq ${r.seq}）`)
     const state = applyItem(board, r)
     if (state !== r.state) throw invalid(`${r.kind} の行の state が当てた後の状態でない（seq ${r.seq}）: ${r.state}（当てると ${state}）`)
   }
