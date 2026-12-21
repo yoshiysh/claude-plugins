@@ -122,7 +122,7 @@ fn tokenize(text: &str) -> Option<Vec<Token>> {
                 .find(|(i, c)| {
                     let dotted =
                         *c == '.' && rest[i + 1..].starts_with(|n: char| n.is_ascii_alphanumeric());
-                    !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '-') || dotted)
+                    !(c.is_ascii_alphanumeric() || matches!(c, '_' | '\'') || dotted)
                 })
                 .map_or(rest.len(), |(i, _)| i);
             out.push(Token::Word(rest[..end].to_string()));
@@ -301,12 +301,14 @@ pub fn check(
         let name = path.strip_prefix(&dir).filter(|n| !n.contains(['/', '\\']));
         let stem = name
             .and_then(|n| n.strip_suffix(".thy"))
-            .filter(|n| !n.is_empty());
+            .filter(|n| is_single_id(n) && !n.contains('.'));
         if name != Some(ROOT) && stem.is_none() {
             bad(
                 "reference",
                 &format!("path:{path}"),
-                format!("{path} が session の場所（{dir} の直下の {ROOT} か .thy）の外を指す"),
+                format!(
+                    "{path} が session の場所（{dir} の直下の {ROOT} か、`.` の無い id の .thy）の外を指す"
+                ),
             );
             continue;
         }
@@ -401,7 +403,7 @@ pub fn check(
         }
         for import in imports {
             // `<session>.<theory>` は、対象の session なら files、他の session なら Isabelle が解決する
-            let local = match import.split_once('.') {
+            let local = match import.rsplit_once('.') {
                 Some((q, t)) if q == target.session => t,
                 Some(_) if !import.contains(['/', '\\', '$', '~']) && !import.contains("..") => {
                     continue;

@@ -209,6 +209,31 @@ fn paths_outside_the_session_directory_are_rejected() {
         let name = import.trim_matches('"');
         assert_only(&case, &[&format!("import:Loom_Reach:{name}")]);
     }
+    // 外を指す名前の .thy を files に置き、ROOT・見出し・import を揃えても通らない
+    // 点を含む名前の import は、他の session の修飾名と読む
+    for (stem, import_rejected) in [("$HOME", true), ("..", true), ("~", true), ("A.B", false)] {
+        let mut case = Case::with(|name, text| match name {
+            "ROOT" => format!("{text}    \"{stem}\"\n"),
+            MAIN => text.replace(
+                "imports Loom_Reach_Def",
+                &format!("imports Loom_Reach_Def \"{stem}\""),
+            ),
+            _ => text.to_string(),
+        });
+        let path = at(&format!("{stem}.thy"));
+        let text = format!("theory \"{stem}\"\n  imports Main\nbegin\n\nend\n");
+        case.property["isabelle"]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "ref": path, "digest": sha256_bytes(text.as_bytes()) }));
+        case.texts[&path] = json!(text);
+        let (path, import) = (format!("path:{path}"), format!("import:Loom_Reach:{stem}"));
+        let mut want = vec![path.as_str(), "theories"];
+        if import_rejected {
+            want.push(&import);
+        }
+        assert_only(&case, &want);
+    }
 }
 
 /// model_id と、refs・query_ref・本文の場所を全て `id` に揃える（食い違いでは落ちない入力）。
@@ -295,6 +320,25 @@ fn a_root_outside_the_accepted_form_is_rejected() {
         _ => t.to_string(),
     });
     assert_only(&case, &[]);
+}
+
+#[test]
+fn an_import_qualified_by_a_dotted_session_name_is_resolved_in_files() {
+    for (import, want) in [
+        ("Loom.Reach.Loom_Reach_Def", None),
+        (
+            "Loom.Reach.Extra",
+            Some("import:Loom_Reach:Loom.Reach.Extra"),
+        ),
+    ] {
+        let mut case = Case::with(|name, text| match name {
+            "ROOT" => text.replace("session Loom_Reach ", "session Loom.Reach "),
+            MAIN => text.replace("imports Loom_Reach_Def", &format!("imports {import}")),
+            _ => text.to_string(),
+        });
+        case.property["isabelle"]["session"] = json!("Loom.Reach");
+        assert_only(&case, want.as_slice());
+    }
 }
 
 #[test]
@@ -410,6 +454,18 @@ fn whitespace_outside_quotes_attributes_and_long_statements_are_accepted() {
 }
 
 #[test]
+fn a_proof_that_starts_without_a_space_ends_the_statement() {
+    let mut case = Case::replace(
+        MAIN,
+        "  by (induct rule: reach.induct) auto",
+        "proof-\n  assume \"n \\<in> reach\"\n  then show \"even n\" by (induct rule: reach.induct) auto\nqed",
+    );
+    assert_only(&case, &[]);
+    case.property["isabelle"]["statement"] = json!("\"n \\<in> reach \\<Longrightarrow> odd n\"");
+    assert_only(&case, &["statement"]);
+}
+
+#[test]
 fn contents_that_differ_from_the_recorded_version_are_rejected() {
     for (name, _) in FILES {
         let case = Case::edit(|_, t| {
@@ -520,6 +576,39 @@ fn facts_and_formalism_must_agree() {
         assert!(
             k.contains(&"formalism-mismatch:mp1".into()),
             "{other}: {k:?}"
+        );
+    }
+}
+
+#[test]
+fn a_duplicated_property_id_is_reported_once_in_every_formalism() {
+    for formalism in ["isabelle-hol", "lean4", "smt-lib", "tla+"] {
+        let mut case = Case::new();
+        // 手法との食い違いを混ぜない
+        case.property.as_object_mut().unwrap().remove("facts");
+        match formalism {
+            "smt-lib" => {
+                case.property["query_ref"] = json!("q/p.smt2");
+                case.texts["q/p.smt2"] = json!("(assert (! true :named a))\n(check-sat)\n");
+            }
+            "tla+" => {
+                case.property["query_ref"] = json!("q/Spec.tla");
+                case.property["config_ref"] = json!("q/Spec.cfg");
+                case.texts["q/Spec.tla"] = json!(
+                    "---- MODULE Spec ----\nVARIABLE x\nSpec == x = 0 /\\ [][x' = x]_x\nInv == x = 0\n====\n"
+                );
+                case.texts["q/Spec.cfg"] = json!("SPECIFICATION Spec\nINVARIANT Inv\n");
+            }
+            _ => {}
+        }
+        let mut input = case.model_input();
+        input["model"]["formalism"] = json!(formalism);
+        assert!(keys("check-model", &input).is_empty(), "{formalism}");
+        input["model"]["properties"] = json!([case.property, case.property]);
+        assert_eq!(
+            keys("check-model", &input),
+            ["model-prop-dup:mp1"],
+            "{formalism}"
         );
     }
 }

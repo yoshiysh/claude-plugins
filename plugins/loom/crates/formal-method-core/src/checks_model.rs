@@ -281,26 +281,19 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
         for p in props {
             let pid = p["id"].as_str().unwrap_or("");
             facts_formalism_defect(pid, p, formalism, &mut out);
+            if !prop_ids.insert(pid.to_string()) {
+                out.push(defect(
+                    "other",
+                    format!("model-prop-dup:{pid}"),
+                    format!("モデルの性質 id {pid} が重なる"),
+                ));
+            }
             if formalism == crate::methods::FORMALISM_TLA {
                 // tla+ のモデルに SMT の構文・節の照合は当てない
-                if !prop_ids.insert(pid.to_string()) {
-                    out.push(defect(
-                        "other",
-                        format!("model-prop-dup:{pid}"),
-                        format!("モデルの性質 id {pid} が重なる"),
-                    ));
-                }
                 crate::checks_tla::check_property(pid, p, &parsed.smt_files, &mut out);
                 continue;
             }
             if formalism == crate::methods::FORMALISM_ISABELLE {
-                if !prop_ids.insert(pid.to_string()) {
-                    out.push(defect(
-                        "other",
-                        format!("model-prop-dup:{pid}"),
-                        format!("モデルの性質 id {pid} が重なる"),
-                    ));
-                }
                 let subject = crate::checks_isabelle::Subject {
                     label: pid,
                     element: None,
@@ -314,13 +307,6 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             if formalism != crate::methods::FORMALISM_SMT {
                 // lean4 のモデルの照合は #384
                 continue;
-            }
-            if !prop_ids.insert(pid.to_string()) {
-                out.push(defect(
-                    "other",
-                    format!("model-prop-dup:{pid}"),
-                    format!("モデルの性質 id {pid} が重なる"),
-                ));
             }
             if let Some(qref) = p.get("query_ref").and_then(Value::as_str)
                 && let Some(text) = check_smt_query(
