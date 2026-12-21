@@ -70,7 +70,7 @@ plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに
 - 停止規則は周の定義に埋め込み、TLC で確かめる。旧が持つ停止（書き直した hold の再不合格、変換後の問いの不合格、反映の周の枯渇、`finalHold`、probe の未決）は、全部「止まる」か「不合格として数える」かのどちらかに決めた。上限に達して残ったものを「全部 hold にして続ける」ことはしない（[停止規則](#停止規則)、[検証](#検証)）。
 - 差し戻しは 1 本にする（loom-playbook.md で改めた: [差し戻し](loom-playbook.md#差し戻し)）。audit の結果は retro が層に写し、loom が retro の行き先から呼ぶスキルを引き（`pending_rework`）、層・単位・原因の記述だけを渡す（[差し戻し](#差し戻し)）。
 - 質問の導出と回答は `settle` が持つ。保存と INDEX は `draft` が持ち、implement と同じく repo の受け持ちファイルに直接書く。loom は成果物を書かない（`loom.md:144`）。検証不能だけが残った版は `loom.md:319` に合わせて進める（保存し、一覧を報告に出す）。
-- 周の上限は 2 つ（loom-playbook.md で改めた: 同じ段 2 周の規則に一本化する）。loom の `max_cycles` = 2（retro の差し戻し。`cycles#` で延長）と、`settle` の周の上限 = 2（loom の config から渡す）。`MAX_GATES` は置かない。利用者停止の数の上限は `settle` の周の上限から導かれる（`I4_GatesBounded`。[検証](#検証)）。
+- 周の上限は 2 つ（loom-playbook.md で改めた: 1 つの手段で 2 周の規則に一本化し、届いたら手段を変える）。loom の `max_cycles` = 2（retro の差し戻し。`cycles#` で延長）と、`settle` の周の上限 = 2（loom の config から渡す）。`MAX_GATES` は置かない。利用者停止の数の上限は `settle` の周の上限から導かれる（`I4_GatesBounded`。[検証](#検証)）。
 - 要求・仕様の監査は audit の固定の観点にし、裁定とその確認は probe の問いの束にする。目標の契約は `loom:goal` を通して固定する。
 - `doc_check.mjs`（4874 行）は無くす。workspace の読み書きは ledger の API に、静的な検査は各スキルの `scripts/` に移す。`formal-model` は `draft` の `scripts/` に置く。
 - `references/` の 14 ファイルは、10 の原則（1 ファイル 1 原則）と、行き先が別の 4 つに分ける。
@@ -135,7 +135,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 
 ## settle の周
 
-loom-playbook.md で改めた: settle の周の上限は、同じ段 2 周の規則に一本化する（[変わるもの](loom-playbook.md#変わるもの) の 15）。`hold_failed`・`converted_failed` は answer で再開できるようにする（P5）。問いと周の上限で利用者を待つことは、自律判断と手段の切り替えに替える（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。下は S6a で実装した形の記録。
+loom-playbook.md で改めた: settle の周の上限は、1 つの手段で 2 周の規則に一本化する（[変わるもの](loom-playbook.md#変わるもの) の 15）。`hold_failed`・`converted_failed` は answer で再開できるようにする（P5）。問いと周の上限で利用者を待つことは、自律判断と手段の切り替えに替える（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。下は S6a で実装した形の記録。
 
 周は 2 つの数える器に分かれる。**`settle` の周**は、`settle` の再試行・`flow` の直し・回答のあとの再開・裁定の答えが使う（再試行の辺は全て 1 周を使う）。数える持ち主は `settle`（`SETTLE_STATUS`）で、上限は 2。loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型）。**loom の周**は retro の差し戻しの周で、`L.cycle`（`loom-cli.mjs:134`）が数え、上限は `cycleLimit`（`loom-core.mjs:125-126`）の `max_cycles` = 2（`loom-core.mjs:12`）。上限に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まり、利用者が `answer` すれば延長される（延長はモデルの外）。初回の通しはどちらの周も使わない。初回の通しは、前段（`goal` → `triage` → 初稿の `flow`）と、続く `settle` → probe → `flow`（要るときだけ）→ `draft` → audit → retro。`settle` の周が上限に達してなお辺が要るときは `needs_input`（`cycle_limit`）で止まる（`loom.md:337`。残りを hold に変えて続けない。モデルはこの停止を再開できないものとして置く）。
 
@@ -197,7 +197,7 @@ loom-playbook.md で改めた: settle の周の上限は、同じ段 2 周の規
 
 ## 停止規則
 
-loom-playbook.md で改めた: loom の周・retro の行き先・`cycles#` にかかわる行は、同じ段 2 周の規則と [利用者へ返すとき](loom-playbook.md#利用者へ返すとき) に置き換わる。settle と flow の CLI の停止は S6a・S4 で実装した記録として残す。
+loom-playbook.md で改めた: loom の周・retro の行き先・`cycles#` にかかわる行は、1 つの手段で 2 周の規則と [利用者へ返すとき](loom-playbook.md#利用者へ返すとき) に置き換わる。settle と flow の CLI の停止は S6a・S4 で実装した記録として残す。
 
 旧の停止を、周に固有のものとして 1 つずつ決めた。「モデルの変異」は、その規則を外すと TLC が反例を出す変異（`tests/formal/prd-spec-split/Design.tla` の `Mut`）。
 
@@ -263,7 +263,7 @@ TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）は `Env.tla`（�
 
 ## 制御の持ち主
 
-loom-playbook.md で改めた: mode `author`・retro の行き先・loom の周を前提にした下の表は、共通の段の driver と同じ段 2 周の規則に置き換わる（[共通の段](loom-playbook.md#共通の段)、[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
+loom-playbook.md で改めた: mode `author`・retro の行き先・loom の周を前提にした下の表は、共通の段の driver と、1 つの手段で 2 周の規則に置き換わる（[共通の段](loom-playbook.md#共通の段)、[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 
 `loom.md:141-150`（スキル loom）と 311–340（差し戻しの流れ）の型にする。router は loom だけで、loom の `decide`（`loom-core.mjs:312-`）が契約から次を決める。mode `author` は並びの表（`modes/author.mjs`）を渡すだけで、状態を持たない。retro の差し戻しの周は loom が数え（`L.cycle`）、`settle` の周と単位ごとのやり直しは各スキルが数える。
 
@@ -756,7 +756,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 ## 起動数
 
-起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。この節は、1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで持つ。式の値は `Design.cfg` の `MaxRuns` に入り、TLC が `RunsBounded` を上から確かめる（起動を止める門は無い）。典型の値は S11 で測り、この節に書き戻す。loom-playbook.md で改めた: 式の `C`（loom の周）と `SC`（settle の周）は同じ段 2 周の規則に置き換わるので、式は P9（旧 S11）で測り直すときに組み直す。式で導けない場合は、上界でないと書いて[未確認の前提](#未確認の前提)に移す（C3 の判断）。
+起動数に固定の数値目標は置かない（依頼者の決定 6 の再固定）。この節は、1 回の run の最悪を、実際の呼び出し点から導いた式 1 つで持つ。式の値は `Design.cfg` の `MaxRuns` に入り、TLC が `RunsBounded` を上から確かめる（起動を止める門は無い）。典型の値は S11 で測り、この節に書き戻す。loom-playbook.md で改めた: 式の `C`（loom の周）と `SC`（settle の周）は 1 つの手段で 2 周の規則に置き換わる。周は事項と手段の組ごとに数え、手段を変えると段の周の総数は 2 を超え得るので、`C`・`SC` を 2 に固定した上界は使えない。全体を抑えるのは実行予算（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。式は P9（旧 S11）で測り直すときに組み直す。式で導けない場合は、上界でないと書いて[未確認の前提](#未確認の前提)に移す（C3 の判断）。
 
 数え方は `runs`（Workflow 1 回 = 1）。検査の CLI は 0 回、probe は exam と judge を含めて 1 回、役の波は 1 波 1 回（前段の波は検査落ちで起こし直すたびに 1 回）、audit の `next` が返す段 1 つは 1 回、retro の確定指摘の probe は束ねて 1 回、retro の前提確認の probe は retro ごとに高々 1 回。hold の文面を書く波は `settle` の波が兼ね、その検証は次の probe が兼ねるので、別の波として数えない。audit の段 1 つは、実物では波を `maxAgents` = 24 行まで連ねて流せる（`audit-run.js:15`）。モデルは段 1 つを 1 回と数える（下の `K` で束の数を別に持つ）。
 
@@ -826,7 +826,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 2. 落ちた項目の変換（問い・保持規則）は、同じ波の中でなく、連続失敗 2 回目の周で起きる。
 3. flow への反映は、裁定のたびでなく周に 1 回の波にまとまる。
 4. 項目の検証役の種類分け（要素・変換後の問い）は、probe の 1 つの束にまとまる。
-5. 差し戻しの上限は、`MAX_AUDIT_PASSES`（4 回の通し）と `MAX_SETTLE_ROUNDS`（3）から、2 つの上限に分ける。retro の差し戻しの周は loom の `max_cycles` = 2（`cycles#` で延長）、`settle` の周は `settle` の周の上限 = 2（初回の通しは数えない）。`MAX_GATES`（旧は 6）は無くす。loom-playbook.md で改めた: 2 つの上限は同じ段 2 周の規則に一本化する。
+5. 差し戻しの上限は、`MAX_AUDIT_PASSES`（4 回の通し）と `MAX_SETTLE_ROUNDS`（3）から、2 つの上限に分ける。retro の差し戻しの周は loom の `max_cycles` = 2（`cycles#` で延長）、`settle` の周は `settle` の周の上限 = 2（初回の通しは数えない）。`MAX_GATES`（旧は 6）は無くす。loom-playbook.md で改めた: 2 つの上限は 1 つの手段で 2 周の規則に一本化し、届いたら手段を変える。
 6. 上限に達して残った項目を hold に変えて続ける `finalHold` を無くす。上限で `needs_input` になり、残りは報告に出る。
 7. 利用者停止の上限に達したとき、質問を hold に変えて続ける `holdLeft` を無くす。`needs_input` になる。
 8. probe の未決と、答えのファイルが無い停止は不合格として数える。
