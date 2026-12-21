@@ -7,11 +7,11 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, findingsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -44,6 +44,8 @@ const FLAGS = {
   config: ['state', 'max-agents-total'],
   hint: ['state', 'text'],
   status: ['state'],
+  'stage-repro': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'key'],
+  'write-findings': ['state', 'stage', 'run', 'entry', 'round', 'key'],
 }
 const REPEAT = new Set(['check'])
 
@@ -180,6 +182,13 @@ function buildWave(L, step, inCallRows = 0) {
 }
 
 // ---------------- init ----------------
+// 新しい台帳を置く口（init と、台帳の無い黒板での stage-repro）。
+function initLedger(H, L, repo) {
+  H.init(L, { repo })
+  writeStatus(H, L)
+  H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
+}
+
 function cmdInit(o) {
   const stateArg = need(o, 'state')
   const repo = path.resolve(need(o, 'repo'))
@@ -212,9 +221,7 @@ function cmdInit(o) {
     const added = addReproFindings(L, findings)
     if (mode === 'symptom') added.push(...addSymptomItems(L, readContract(stateArg, KIND.GOAL)))
     if (mode === 'experiment') added.push(...addExperimentItems(L, experimentsOfDesign(stateArg)))
-    H.init(L, { repo })
-    writeStatus(H, L)
-    H.writeLauncher(CLI_PATH, 'verify-cli.mjs')
+    initLedger(H, L, repo)
     return { ok: true, state: path.resolve(stateArg), mode, checks: checks.length, test: !!test, repro_queued: added.length }
   })
 }
@@ -1039,10 +1046,84 @@ function cmdExperiment(o) {
   })
 }
 
+// ---------------- 段の再現（loom の手 4 の再現の手。references/design.md「段の再現」） ----------------
+const sha = (x) => createHash('sha256').update(x).digest('hex')
+function handOf(o) {
+  const stage = need(o, 'stage')
+  if (!STAGE_IDS.includes(stage)) throw fail(`--stage が段の外: ${stage}（段は ${STAGE_IDS.join('・')}）`)
+  return { stage, run: posInt(need(o, 'run'), 'run'), entry: posInt(need(o, 'entry'), 'entry'), round: posInt(need(o, 'round'), 'round'), key: need(o, 'key') }
+}
+
+// audit の follow-up の記録（手 4 の LLM）から再現を待つ振る舞いの指摘を積み、台帳を段の再現にする。台帳が無ければ init と同じ手順で作る
+// （init の mode repro は audit の status の confirmed を全て積むので使わない）。fix の analyze の症状などの項が同じ台帳にあるので、queue の項は消さない。
+function cmdStageRepro(o) {
+  const stateArg = need(o, 'state')
+  const hand = handOf(o)
+  const fu = readContract(stateArg, KIND.AUDIT_FOLLOWUPS, { stage: hand.stage, file: `followups-${hand.run}-${hand.entry}-${hand.round}-4-llm.json` })
+  if (!fu) throw fail(`audit の follow-up の記録（out/audit/stages/${hand.stage}/followups-${hand.run}-${hand.entry}-${hand.round}-4-llm.json）が無い`, { stop: 'blocked', cause: 'input' })
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const cur = H.loadOrNull(validate)
+    if (cur && cur.pending) throw fail('未回収の呼び出し（pending）が開いているため段の再現を頼めない')
+    const repo = cur ? cur.repo : path.resolve(need(o, 'repo'))
+    if (!cur && (!existsSync(repo) || !statSync(repo).isDirectory())) throw fail(`--repo がディレクトリでない: ${repo}`)
+    const L = cur || newLedger({ mode: 'repro', repo, roles: rolesOf(o), config: { max_agents_total: DEFAULT_CONFIG.max_agents_total } })
+    syncState(L, stateArg)
+    L.mode = 'repro'
+    L.fail_streak = 0
+    L.stage_key = hand.key
+    L.stopped = null
+    const added = addStageItems(L, hand.key, fu.items, sha)
+    if (cur) persist(H, L)
+    else initLedger(H, L, repo)
+    return { ok: true, mode: 'repro', key: hand.key, queued: added.length }
+  })
+}
+
+// 鍵 key の段の項を、結果ごとにちょうど 1 つの行き先（段の記録か follow-up の記録）へ書く。項が 0 件でも両方を書く。
+function cmdStageWriteFindings(o) {
+  const stateArg = need(o, 'state')
+  const hand = handOf(o)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    const items = arr(L.repro_queue).filter((f) => f.origin === 'stage' && f.hand_key === hand.key)
+    const findings = []
+    const followups = []
+    const reproduced = []
+    for (const f of items) {
+      const out = stageOutcome(L, f)
+      const src = f.src
+      if (out.stage) {
+        findings.push({ id: `F${findings.length + 1}`, layer: src.layer, severity: src.severity, claim: src.claim, path: src.path, quote: src.quote })
+        reproduced.push(src.key)
+        continue
+      }
+      followups.push({ ...src, class: out.class, cause: out.cause || null, command: out.command || null })
+    }
+    const HStage = openLedger(import.meta.url, stateArg, { stage: hand.stage })
+    // follow-up を先に書く。段の記録の前に落ちれば、記録の無い手として loom の driver が止める。
+    const followupsName = `followups-${hand.run}-${hand.entry}-${hand.round}-4-repro.json`
+    HStage.writeContract(followupsName, { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'repro', items: followups, reproduced })
+    const data = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'repro', method: 'machine', findings }
+    const file = findingsFile(data)
+    HStage.writeContract(file, data)
+    // 書いた鍵の段の項と結果を除き、段の再現を閉じる。残すと後の before・full で流れ直し、fail_streak を持ち越すと次の decide が 1 回 blocked になる。
+    const ids = new Set(items.map((f) => f.id))
+    L.repro_queue = L.repro_queue.filter((f) => !ids.has(f.id))
+    for (const id of ids) { delete L.repro_results[id]; delete L.repro_tries[id]; if (L.env_tries) delete L.env_tries[id] }
+    L.stage_key = null
+    L.fail_streak = 0
+    persist(H, L)
+    return { ok: true, stage: hand.stage, file, count: findings.length, followups_file: followupsName, followups: followups.length }
+  })
+}
+
 const COMMANDS = {
   init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom, experiment: cmdExperiment,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+  'stage-repro': cmdStageRepro, 'write-findings': cmdStageWriteFindings,
 }
 
 export function main(argv) {

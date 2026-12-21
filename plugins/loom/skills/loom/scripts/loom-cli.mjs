@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LOOM_CHECKS, LedgerError, canon, findingsFile, goalSourceChanges, hashFiles,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, findingsFile, goalSourceChanges, hashFiles,
   listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, runRepoOf, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
@@ -117,6 +117,7 @@ const sourceChangesOf = (snap) => goalSourceChanges(snap.goal, snap.goalStatus)
 // issue は plan の子。plan でない run は out/issue/ を読まない（壊れたファイルや単体の run の止まりで create・update を止めない）。
 function readSnapshot(stateDir, L) {
   const plan = !!(L && L.mode === 'plan')
+  const todo = L && L.playbook ? readTodo(stateDir) : null
   const auditList = listContracts(stateDir, KIND.AUDIT_STATUS)
   const audits = {}
   for (const { file, data } of auditList) {
@@ -140,8 +141,20 @@ function readSnapshot(stateDir, L) {
     issueStatus: plan ? readContract(stateDir, KIND.ISSUE_STATUS) : null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
-    todo: L && L.playbook ? readTodo(stateDir) : null,
+    todo,
+    followups: todo ? followupsOf(stateDir, todo.run) : [],
   }
+}
+
+// 今の run の follow-up の記録（audit の LLM の手と verify の再現の手）。報告が区分を分けて開示するためだけに読む。
+function followupsOf(stateDir, run) {
+  const out = []
+  for (const [kind, writer] of [[KIND.AUDIT_FOLLOWUPS, 'audit'], [KIND.VERIFY_FOLLOWUPS, 'verify']]) {
+    for (const stage of STAGE_IDS) {
+      for (const { data } of listContracts(stateDir, kind, { stage })) if (data.run === run) out.push({ stage, writer, data })
+    }
+  }
+  return out
 }
 
 function persist(H, L, snap, unverified = []) {
@@ -313,29 +326,58 @@ function hashLayerFiles(files) {
   return hashFiles(existing)
 }
 
+// 照らす先の層 b（goal 以外）のファイル。照らす先の版（computeVersions）と、audit に渡す照らす先の束（stageHandOf）が同じこの式を使う。
+const basisLayerFiles = (L, layer) => (L.layer_files && L.layer_files[layer]) || (layer === 'spec' && L.sources && L.sources.spec ? [L.sources.spec] : [])
+
+// 検査の手（2・4）の対象のファイル。手 2 は段の設計、手 4 は生成物で、record-hand が渡したものが無ければ段の層の生成物にする。
+function handTargetFiles(L, stage, hand) {
+  const spec = STAGE_SPECS[stage]
+  const explicit = L.stage_artifacts && L.stage_artifacts[hand === 2 ? `${stage}:design` : `${stage}:generate`]
+  if (Array.isArray(explicit) && explicit.length) return explicit
+  return spec ? (spec.artifact || []).flatMap((layer) => (L.layer_files && L.layer_files[layer]) || []) : []
+}
+
+// goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
+const GOAL_TEXT_REL = 'out/goal/goal.json'
+const uniq = (xs) => [...new Set(xs)]
+
+// LLM の手に載せる段の手の印（audit の --stage-hand）。層・段の literal を扱うのは loom だけで、audit はこの値を不透明な data として運ぶ。
+// 枠（frame）は照らす先と検査条件の版だけで、対象の版を入れない（対象が変わっても計画を保つ）。
+function stageHandOf(L, snap, d) {
+  const request = snap.goalStatus && snap.goalStatus.verified_inputs && snap.goalStatus.verified_inputs.request
+  const basisOfLayer = (layer) => {
+    if (layer === 'goal') return request ? [request.path] : []
+    const spec = STAGE_SPECS[LAYER_STAGE[layer]]
+    return uniq(((spec && spec.basis) || []).flatMap((b) => (b === 'goal' ? [GOAL_TEXT_REL] : basisLayerFiles(L, b))))
+  }
+  const own = STAGE_LAYERS[d.stage] || []
+  const targetOfLayer = (layer) => {
+    if (layer === 'goal') return [GOAL_TEXT_REL]
+    if (own.includes(layer)) return uniq(handTargetFiles(L, d.stage, d.hand))
+    return (L.layer_files && L.layer_files[layer]) || []
+  }
+  return {
+    frame: `${d.versions.basis}|${d.versions.check}`,
+    runnable: d.hand === 4 && STAGE_SPECS[d.stage]?.checks?.hand4?.repro === true,
+    goal_text_rel: GOAL_TEXT_REL,
+    basis: Object.fromEntries(LAYER_IDS.map((l) => [l, basisOfLayer(l)])),
+    targets: Object.fromEntries(LAYER_IDS.map((l) => [l, targetOfLayer(l)])),
+  }
+}
+
 function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
   const spec = STAGE_SPECS[stage]
   const goalVer = snap.goal ? snap.goal.version : null
   const basisParts = {}
   for (const layer of (spec && spec.basis) || []) {
-    if (layer === 'goal') basisParts.goal = goalVer
-    else {
-      const files = (L.layer_files && L.layer_files[layer]) || (layer === 'spec' && L.sources && L.sources.spec ? [L.sources.spec] : [])
-      basisParts[layer] = hashLayerFiles(files)
-    }
+    basisParts[layer] = layer === 'goal' ? goalVer : hashLayerFiles(basisLayerFiles(L, layer))
   }
   const basis = Object.keys(basisParts).length ? sha16(canon(basisParts)) : null
 
   let target = null
   if (hand === 2 || hand === 4) {
-    const key = hand === 2 ? `${stage}:design` : `${stage}:generate`
-    const explicit = L.stage_artifacts && L.stage_artifacts[key]
-    if (Array.isArray(explicit) && explicit.length) {
-      target = sha16(canon(hashLayerFiles(explicit)))
-    } else if (spec) {
-      const artifactFiles = (spec.artifact || []).flatMap((layer) => (L.layer_files && L.layer_files[layer]) || [])
-      if (artifactFiles.length) target = sha16(canon(hashLayerFiles(artifactFiles)))
-    }
+    const files = handTargetFiles(L, stage, hand)
+    if (files.length) target = sha16(canon(hashLayerFiles(files)))
   }
 
   let checkHash = null
@@ -722,11 +764,14 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       persist(H, L, { ...snap, todo })
       return {
         ok: true,
+        action: 'stop',
         run_id: b.run_id,
         todo_run: todo.run,
         stop: d.stop,
         reasons: d.reasons,
         ...(d.cause ? { cause: d.cause } : {}),
+        // 記録の無い手の位置（missingRecord）。書き手がどの記録を書けばよいかを呼び手に示す。
+        ...(d.check ? { stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, check: d.check } : {}),
         ...(d.questions ? { questions: d.questions } : {}),
         agents_total: totalAgents(snap),
         report: L.report,
@@ -770,6 +815,8 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.skill ? { skill: d.skill } : {}),
       ...(d.open_findings ? { open_findings: d.open_findings } : {}),
       versions: d.versions,
+      ...(d.method === 'llm' ? { audit: { phase: `${d.stage}-h${d.hand}`, stage_hand: stageHandOf(L, snap, d) } } : {}),
+      ...(d.repro_key ? { repro_key: d.repro_key } : {}),
     }
   }
 }

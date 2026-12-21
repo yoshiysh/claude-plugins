@@ -41,6 +41,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```bash
      CLI repro --state <stateDir> [--phase <auditPhase>] [--file <findings.json>]
      ```
+   - loom の段の再現（手 4 の再現の手。`next` の手の `repro_key` を `--key` に渡す）は `CLI stage-repro --state <stateDir> --repo <repoDir> --stage <stage> --run <n> --entry <n> --round <n> --key <repro_key>`。audit の follow-up の記録（`out/audit/stages/<stage>/followups-<run>-<entry>-<round>-4-llm.json`）の再現を待つ指摘を積み、台帳が無ければ作る。2 の `next` が `stop: "complete"` を返したときだけ、同じ引数（`--repo` を除く）で `CLI write-findings` を流して段の記録と follow-up の記録を書く（進みの無い呼び出しが続いても段の再現は `complete` で止まる）。それ以外の `stop`（`limit`・`blocked`）では書かず、loom の driver が記録の無い手として止める。細部は [references/design.md](references/design.md#段の再現p2c)。
    - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。
    - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に固定のファイル（設計の `pins`）を流すために `1 + |pins|` 回（`pins` があるときだけ）と、変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。

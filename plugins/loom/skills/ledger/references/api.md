@@ -298,7 +298,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
 | `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録。確定・検証不能の各指摘は任意の `principles`（`{ principle, changed }` の列）を持つ。#333） |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
-| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録） |
+| `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録。facts の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。audit が段の手で付けたときだけ出す。P2c） |
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
@@ -454,6 +454,15 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 | `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests` |
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
+
+**follow-up の記録。** 合格を止める指摘（`docs/design/loom-playbook.md` の「共通の段」）にならない指摘は、段の記録に入れず、書き手の follow-up の記録に置く。段・周・手ごとに 1 ファイルで、項が 0 件でも書く。名前は `followups-<run>-<entry>-<round>-<hand>-<check>.json`（置き場は段の記録と同じ `place: 'staged'`）。スキーマは `FINDINGS_SCHEMA` でない `FOLLOWUPS_SCHEMA` なので、`readFindings`・段 driver・導出は読まず、loom の報告だけが読む。
+
+**`FOLLOWUPS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`・`hand`（2・4）・`check`・`items`・`reproduced`（再現して段の記録へ移した follow-up の鍵。verify だけが埋め、audit は空）。項は閉じた `{ key, class, claim, layer: LAYER_IDS か null, severity: FINDING_SEVERITIES か null, path: 空でない文字列か null, quote, basis: { path, quote } か null, cause: 下の原因か null, command: 文字列か null }`。`class` は `no_basis`（照らす先の文が無い）・`quote_mismatch`（対象か照らす先の引用が層のファイルと合わない）・`no_runnable`（動かせる物の無い手の振る舞いの指摘）・`awaiting_repro`（再現を待つ振る舞いの指摘）・`not_reproduced`（再現しなかった。`command` が実行した証拠）・`undetermined`（判定できなかった。`cause` が `not_applicable`・`no_command`・`exhausted`・`not_run`・`unverifiable`）。
+
+| 種類 | 書き手 | `check` |
+|---|---|---|
+| `AUDIT_FOLLOWUPS` | audit（`write-findings`。段の手の LLM の検査） | `llm` |
+| `VERIFY_FOLLOWUPS` | verify（`write-findings`。段の再現） | `repro` |
 
 **`readFindings(stateDir) → [{ stage, file, data }]`。** `FINDINGS_SCHEMA` を持つ全ての種類の、`STAGE_IDS` の全ての段の置き場を `listContracts` と同じ照合で読む。並びは段（`STAGE_IDS` の順）、`run`・`entry`・`round`・`hand` の数の昇順、`check` の文字列の順（ファイル名の文字列の順だと 10 以上で崩れるため）。返り値に書き手を載せない（INV-3(a)）。
 

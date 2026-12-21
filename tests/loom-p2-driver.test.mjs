@@ -314,6 +314,8 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     { seq: 5, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_ownership#1', versions: v },
     { seq: 6, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_tests#1', versions: v },
     { seq: 7, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:llm:audit#1', versions: v },
+    // 手 4 の LLM の後の再現の手（P2c）
+    { seq: 8, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:repro#1', versions: v },
   ]
   // 確定した検査の手は、指摘が無くても空の記録を持つ（記録の無い手は証拠不足で止まる）。
   const empty = (hand, check, method) => ({ stage: 'impl', file: `findings-1-1-1-${hand}-${check}.json`, data: { schema: 1, run: 1, entry: 1, round: 1, hand, check, method, findings: [] } })
@@ -322,6 +324,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     empty(2, 'llm', 'llm'),
     empty(4, 'impl_ownership', 'machine'),
     empty(4, 'impl_tests', 'machine'),
+    empty(4, 'repro', 'machine'),
     {
       stage: 'impl',
       file: 'findings-1-1-1-4-llm.json',

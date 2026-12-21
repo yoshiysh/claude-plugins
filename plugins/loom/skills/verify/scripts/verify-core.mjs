@@ -129,6 +129,8 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     goal_version: null,
     numeric: { base: {}, after: {}, reviews: {} },
     repro_queue: [], // [{ id, claim, paths, evidence_level, claim_kind }]
+    // 段の再現（loom の手 4 の再現の手）の鍵。stage-repro が置き、write-findings が null に戻す。
+    stage_key: null,
     repro_results: {}, // finding_id -> { finding_id, verdict, evidence_level, command, summary, evidence }
     repro_tries: {}, // finding_id -> number
     env_tries: {}, // task_id -> number
@@ -247,15 +249,45 @@ const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
 // 実験の項目（#330）は問いの id（周を含む）で、実装の指紋にも goal の版にも結ばない。
-export const reproKeyOf = (L, f) => (f.origin === 'symptom' ? `s:${f.goal_version}` : f.origin === 'numeric' ? `n:${f.goal_version}` : f.origin === 'experiment' ? `e:${f.qid}` : L.impl_key)
+// 段の項（origin stage）は loom が組んだ手の鍵（段・周・手・版）で、段・周・手・版が違えば前の結果を使わない。
+export const reproKeyOf = (L, f) => (f.origin === 'stage' ? f.hand_key : f.origin === 'symptom' ? `s:${f.goal_version}` : f.origin === 'numeric' ? `n:${f.goal_version}` : f.origin === 'experiment' ? `e:${f.qid}` : L.impl_key)
 // 設計の前の項目（症状と、数値の基準値の吟味 #329）は mode が symptom のときだけ、実験の項目（#330）は mode が experiment のときだけ、
 // それ以外の指摘はそれ以外の mode のときだけ再現の対象になる。
 export const isPreItem = (f) => f.origin === 'symptom' || f.origin === 'numeric' || f.origin === 'experiment'
 const itemMode = (f) => (f.origin === 'experiment' ? 'experiment' : isPreItem(f) ? 'symptom' : 'main')
 const modeGroup = (L) => (L.mode === 'experiment' ? 'experiment' : L.mode === 'symptom' ? 'symptom' : 'main')
+// 段の再現の最中か。段の項の itemMode は main なので、mode だけでは段の項と指摘の項を分けられない。段の項の生き方はこの述語と
+// write-findings の 2 か所で閉じ、mode を変える入口（full・symptom・experiment・repro）ごとには直さない。
+export const stageActive = (L) => L.mode === 'repro' && !!L.stage_key
+// 段の再現では今の鍵の段の項だけを、試行の上限に達したものを除いて流す（上限は write-findings が「判定できなかった」にする）。
+// それ以外の mode は段の項を流さず、段でない項は今のまま見る。
 export const reproTodo = (L) => arr(L.repro_queue)
-  .filter((f) => itemMode(f) === modeGroup(L))
+  .filter((f) => (stageActive(L)
+    ? f.origin === 'stage' && f.hand_key === L.stage_key && (L.repro_tries[f.id] || 0) < MAX_ATTEMPTS
+    : f.origin !== 'stage' && itemMode(f) === modeGroup(L)))
   .filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== reproKeyOf(L, f))
+// audit の follow-up の記録の再現を待つ項（awaiting_repro）を、鍵 key の段の項として積む。id は鍵と指摘の鍵から決め、result path に使える文字だけにする。
+export function addStageItems(L, key, items, sha) {
+  const added = []
+  for (const it of arr(items)) {
+    if (!it || it.class !== 'awaiting_repro') continue
+    const id = `S${sha(`${key}#${it.key}`).slice(0, 12)}`
+    if (arr(L.repro_queue).some((f) => f.id === id)) continue
+    L.repro_queue.push({ id, claim: String(it.claim || ''), paths: it.path ? [it.path] : [], evidence_level: 1, claim_kind: 'behavior', origin: 'stage', hand_key: key, src: it })
+    added.push(id)
+  }
+  return added
+}
+// 段の項の結果をちょうど 1 つの行き先へ振り分ける（verify の references/design.md「段の再現」）。
+export function stageOutcome(L, f) {
+  const r = L.repro_results[f.id]
+  if (r && r.key === reproKeyOf(L, f)) {
+    if (r.verdict === 'reproduced') return { stage: true }
+    if (r.verdict === 'not_reproduced') return C.isStr(r.command) ? { class: 'not_reproduced', command: r.command } : { class: 'undetermined', cause: 'no_command' }
+    return { class: 'undetermined', cause: 'not_applicable' }
+  }
+  return { class: 'undetermined', cause: (L.repro_tries[f.id] || 0) >= MAX_ATTEMPTS ? 'exhausted' : 'not_run' }
+}
 // design の status の experiments（答えも undecided も無い experiment の問い。#330）を実験の項目として再現キューへ足す。
 export function addExperimentItems(L, experiments) {
   const added = []
@@ -595,7 +627,11 @@ export function questionsOf(L) {
 }
 
 export function decide(L) {
-  if (L.fail_streak >= MAX_FAIL_STREAK) return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた`] }
+  // 段の再現は段を止めない。進みが無ければ完了にし、残りは write-findings が「判定できなかった」にする。
+  if (L.fail_streak >= MAX_FAIL_STREAK) {
+    if (stageActive(L)) return { stop: 'complete', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いたので、段の再現を流せた所までで終える`] }
+    return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた`] }
+  }
   if (L.agents.length >= L.config.max_agents_total) return { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }
 
   const qs = questionsOf(L)
