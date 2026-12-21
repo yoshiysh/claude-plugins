@@ -189,3 +189,10 @@ formal-fm-tool-dispatch:
 # 引数なしの make が外部から道具を取りに行かないよう、ファイルの末尾に置く。
 setup-formal:
 	@sh scripts/setup_formal.sh
+
+.PHONY: setup-isabelle formal-isabelle
+setup-isabelle:
+	@bash tests/formal/isabelle/check.sh setup
+
+formal-isabelle:
+	@bash tests/formal/isabelle/check.sh check
