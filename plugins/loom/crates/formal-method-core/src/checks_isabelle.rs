@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ROOT: &str = "ROOT";
-/// session の親（HOL）が既に持ち、`files` に無くてよい theory。
+/// session の親（HOL）が既に持ち、修飾の無い import なら `files` に無くてよい theory。
 const HOL_THEORIES: [&str; 3] = ["Main", "Complex_Main", "Pure"];
 const THEOREM_COMMANDS: [&str; 4] = ["theorem", "lemma", "corollary", "proposition"];
 /// 命題の終わり（証明の始まり）になる語。
@@ -410,7 +410,7 @@ pub fn check(
                 }
                 _ => import,
             };
-            if !declared.contains(local) && !HOL_THEORIES.contains(&local) {
+            if !declared.contains(local) && !HOL_THEORIES.contains(&import) {
                 bad(
                     "reference",
                     &format!("import:{stem}:{import}"),

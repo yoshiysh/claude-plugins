@@ -323,20 +323,29 @@ fn a_root_outside_the_accepted_form_is_rejected() {
 }
 
 #[test]
-fn an_import_qualified_by_a_dotted_session_name_is_resolved_in_files() {
-    for (import, want) in [
-        ("Loom.Reach.Loom_Reach_Def", None),
-        (
-            "Loom.Reach.Extra",
-            Some("import:Loom_Reach:Loom.Reach.Extra"),
-        ),
+fn an_import_qualified_by_the_target_session_is_resolved_in_files() {
+    for (session, import, accepted) in [
+        ("Loom.Reach", "Loom.Reach.Loom_Reach_Def", true),
+        ("Loom.Reach", "Loom.Reach.Extra", false),
+        // HOL の theory を指すのは修飾の無い名前だけ
+        ("Loom_Reach", "Main", true),
+        ("Loom_Reach", "Complex_Main", true),
+        ("Loom_Reach", "Pure", true),
+        ("Loom_Reach", "Loom_Reach.Main", false),
+        ("Loom_Reach", "Loom_Reach.Complex_Main", false),
+        ("Loom_Reach", "Loom_Reach.Pure", false),
     ] {
         let mut case = Case::with(|name, text| match name {
-            "ROOT" => text.replace("session Loom_Reach ", "session Loom.Reach "),
-            MAIN => text.replace("imports Loom_Reach_Def", &format!("imports {import}")),
+            "ROOT" => text.replace("session Loom_Reach ", &format!("session {session} ")),
+            MAIN => text.replace(
+                "imports Loom_Reach_Def",
+                &format!("imports Loom_Reach_Def {import}"),
+            ),
             _ => text.to_string(),
         });
-        case.property["isabelle"]["session"] = json!("Loom.Reach");
+        case.property["isabelle"]["session"] = json!(session);
+        let rejected = format!("import:Loom_Reach:{import}");
+        let want = (!accepted).then_some(rejected.as_str());
         assert_only(&case, want.as_slice());
     }
 }
