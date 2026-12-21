@@ -162,27 +162,28 @@ flowchart TD
 
 | 決める物 | 置き場 | 理由 |
 |---|---|---|
-| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`lean4` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
-| 手法から adapter（`z3`・`tlc`・`lean`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
+| 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`lean4`・`isabelle-hol` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
+| 手法から adapter（`z3`・`tlc`・`lean`・`isabelle`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
 | 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材）の判断だけをする |
 | 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | 実行体の探し方と理由を静的に固定し、黙って別手法にしない |
 
-- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
+- **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
   1. パラメータに対する一般性は、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。
-  2. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
-  3. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
-  4. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）選べる。安全性で SMT で書けるなら `smt-lib`（`finite-smt`。有限の展開による範囲を限った検査）、書けない安全性と活性は `tla+`（`finite-tlc`）。無界なら選べない（`unbounded-needs-certificate`）。
+  2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、`smt-lib` に回すのは SMT で書けて素材もあるときだけ（次の 3）。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。既存の 4 種類の選択は変えない。
+  3. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
+  4. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
+  5. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）選べる。安全性で SMT で書けるなら `smt-lib`（`finite-smt`。有限の展開による範囲を限った検査）、書けない安全性と活性は `tla+`（`finite-tlc`）。無界なら選べない（`unbounded-needs-certificate`）。
   選ばなかった手法は、選定の出力の `not_chosen`（手法と理由コード）に残す。SMT で書ける安全性・数量の上界は `tla+` を `smt-expressible-prefers-smt` で選ばない。TLC が要らず、CI のように検証器が z3 だけの環境でも `未実行` にならないためで、`tla+` の方が向く性質（SMT で書けない）は `tla+` に振る。黙って別の手法に切り替えない（`not_chosen` は `selection[].chosen.reason` に写す）。
   選べない性質は SP-FORMALMETHOD-007 に従い、`excluded_property_ids`・`blocked` に入れて検査を作らず、集約で `no_suitable_tool` として `未実行` にする。理由コードは `selection` に残る（結果へは運ばない）。
 - **選定の記録**: `selection[]` は判断した事実（`facts`）を持つ。`check-plan` は事実から表で理由コードを引き直し、記録と違えば欠陥にする（役が表を上書きできない）。
 - **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。選定（fm-plan）はモデル化（fm-model）より後なので、手法が決まる前にモデルが `smt-lib` に固定されていた（#386 の後退。素材の無い安全性を一律 `tla+` に振りながら、モデルは `smt-lib` だけで、`check-plan` が `adapter-mismatch` で計画全体を止めた）。順序は 2 つの直しで解く。
-  - 表が `smt-lib` を選ぶ範囲を、fm-model が作れるモデルに合わせる（上の 3・4。SMT で書ける安全性・数量の上界）。
-  - `tla+` が要る性質（SMT で書けない安全性・活性・小さい数量の上界。上の 3・4 の表が正本）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
+  - 表が `smt-lib` を選ぶ範囲を、fm-model が作れるモデルに合わせる（上の 4・5。SMT で書ける安全性・数量の上界）。
+  - `tla+` が要る性質（SMT で書けない安全性・活性・小さい数量の上界。上の 4・5 の表が正本）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
   `lean4` のモデル作成・照合は後続（#384）。
-- **sanity・変異**: z3 の SMT だけで走る。`tlc`・`lean` の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
+- **sanity・変異**: z3 の SMT だけで走る。他の adapter の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
-- **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（実行 adapter は #384。`tlc` は #383 で入った）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。`isabelle` は `PATH`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean`・`isabelle` は `adapter_not_implemented` とする（実行 adapter は #384・#432。`tlc` は #383 で入った）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ### TLC の実行（#383）
@@ -197,6 +198,21 @@ flowchart TD
 - **sanity・節の切り取り**: 無い（SMT の `:named` 節の操作）。成功した `tlc` の性質は `static_checks.performed: false` と理由を記録する。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。
 - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
+
+### Isabelle/HOL のモデルと計画（#431）
+
+対象定理と入力の対応は、モデルの性質の `isabelle`（`$defs/IsabelleTarget`）に 1 度だけ持つ。`plan-skeleton` は `files` を検査の `input_refs` に写し、`check-plan` は同じ値で照合をやり直す。照合の規則は `checks_isabelle.rs` が正本。
+
+| 対応 | 照らすもの |
+|---|---|
+| 入力の場所 | `model_id` はパスの 1 要素の id（`.`・`..` は不可）。`files` は `out/models/<model_id>/` の直下の `ROOT` 1 つと `.thy` だけ。fm-model が書く場所なので、これより広い参照は要らない |
+| 入力版 | 本文の SHA-256 と `digest`。Isabelle 自体の版は [実行環境の検査](../../tests/formal/isabelle/check.sh) が持ち、契約に写さない |
+| session | `ROOT` の session 名と `theories`、`.thy` の theory 名と import |
+| 対象定理 | `query_ref` の `.thy` にある宣言がちょうど 1 つで、命題が `statement` と一致する（引用の外の空白の違いは無視し、引用の中は空白も含めて同じであること） |
+
+- **ROOT を `config_ref` に載せない**: `config_ref` は主の入力と同名であることを要求する（TLC の規則）ので、`ROOT` では必ず落ちる。
+- **読めない形は拒む**: `.thy` と `ROOT` は字句だけを読む。受け付けない書き方は、正しい Isabelle でも欠陥にする。
+- **照合の外**: 証明の成否、`sorry`・追加の公理、locale などの囲みが足す前提、親 session の信頼、symlink の先は見ない。実行する #432 が確かめる。それまで検査は `未実行` に留まる。
 
 ## 移行順序と並存戦略
 

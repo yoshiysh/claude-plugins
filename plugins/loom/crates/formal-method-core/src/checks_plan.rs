@@ -28,6 +28,9 @@ struct ModelPropSummary {
     /// モデルの性質の `config_ref`（tla+）。検査の `.cfg` はこれと一致する。
     #[serde(default)]
     config_ref: Option<String>,
+    /// モデルの性質の `isabelle`（isabelle-hol の対象定理と入力版）。
+    #[serde(default)]
+    isabelle: Option<Value>,
     #[serde(default)]
     clause_names: Vec<String>,
 }
@@ -561,7 +564,37 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 ));
             }
         }
-        // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Lean の入力は別の道具が読む）
+        // モデルの契約の後で入力が変わった計画を通さないよう、実行の前に対象定理と入力版を照らし直す
+        if adapter == methods::ADAPTER_ISABELLE {
+            let mp = mps.get(tid);
+            let subject = crate::checks_isabelle::Subject {
+                label: cid,
+                element: Some(cid),
+                model_id: mid,
+                query_ref: mp.map(|m| m.query_ref.as_str()),
+                target: mp.and_then(|m| m.isabelle.as_ref()),
+            };
+            if let Some(target) =
+                crate::checks_isabelle::check(&subject, &parsed.smt_files, &mut out)
+            {
+                let mut want: Vec<&str> = target.files.iter().map(|f| f.path.as_str()).collect();
+                let mut got: Vec<&str> = refs.iter().filter_map(Value::as_str).collect();
+                want.sort_unstable();
+                got.sort_unstable();
+                if want != got {
+                    out.push(defect(
+                        "reference",
+                        format!("isabelle-input:{cid}"),
+                        format!(
+                            "検査 {cid} の input_refs が性質 {tid} の isabelle.files と一致しない"
+                        ),
+                        Some(cid),
+                        None,
+                    ));
+                }
+            }
+        }
+        // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Lean・Isabelle の入力は別の道具が読む）
         if adapter == Z3_ID {
             check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
         }
@@ -578,7 +611,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
         ));
     }
 
-    // sanity と変異は z3 の SMT だけで実行する。tlc・lean の性質には置けない（TLC 向けの変異は #385、lean は #384）
+    // sanity と変異は z3 の SMT だけで実行する。他の adapter の性質には置けない（TLC 向けの変異は #385、lean は #384）
     let non_z3_targets: BTreeSet<&str> = checks
         .iter()
         .filter(|c| {

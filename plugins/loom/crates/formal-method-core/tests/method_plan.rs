@@ -161,10 +161,7 @@ fn a_check_must_run_on_the_adapter_its_selection_chose() {
     let out = call("check-plan", &plan_input(tlc_choice(), None, SMT_OK));
     assert!(has(&out, "adapter-mismatch:chk1"), "{:?}", keys(&out));
     // 閉集合の外の adapter
-    let out = call(
-        "check-plan",
-        &plan_input(tlc_choice(), Some("isabelle"), "x"),
-    );
+    let out = call("check-plan", &plan_input(tlc_choice(), Some("coq"), "x"));
     assert!(has(&out, "adapter:chk1"), "{:?}", keys(&out));
 }
 
@@ -227,7 +224,12 @@ fn plan_skeleton_assigns_each_check_the_adapter_of_its_models_formalism() {
         json!({ "models": [m], "targets": [{ "target_id": "M1.p1", "tool_time_limit_seconds": 30,
                 "assumptions": [], "scope": "s" }], "excluded_property_ids": [] })
     };
-    for (f, adapter) in [("tla+", "tlc"), ("smt-lib", "z3"), ("lean4", "lean")] {
+    for (f, adapter) in [
+        ("tla+", "tlc"),
+        ("smt-lib", "z3"),
+        ("lean4", "lean"),
+        ("isabelle-hol", "isabelle"),
+    ] {
         let out = call("plan-skeleton", &input(Some(f)));
         assert_conforms(&out, "PlanSkeletonOutput");
         assert_eq!(out["checks"][0]["adapter"], json!(adapter), "{f}");

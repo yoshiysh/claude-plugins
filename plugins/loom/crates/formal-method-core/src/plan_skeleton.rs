@@ -205,6 +205,12 @@ fn property_check(m: &SkeletonModel, p: &SkeletonProperty, t: &PlanTarget) -> Pl
         input_refs: std::iter::once(p.query_ref.clone())
             .chain(p.config_ref.iter().cloned())
             .chain(p.extra_refs.iter().cloned())
+            .chain(
+                p.isabelle
+                    .iter()
+                    .flat_map(|i| i.files.iter().map(|f| f.path.clone()))
+                    .filter(|r| *r != p.query_ref),
+            )
             .collect(),
         expected: EXPECTED.to_string(),
         assumptions: t.assumptions.clone(),

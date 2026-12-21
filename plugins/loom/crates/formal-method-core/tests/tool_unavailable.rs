@@ -1,5 +1,5 @@
 //! #340: 検証器が無い環境での `run-checks`。実行せずに「未実行」と理由を記録し、集約が停止にする（SP-FORMALMETHOD-007）。
-//! z3・TLC・Lean の実行体が無い環境（PATH・HOME を空にする）で、計画の検査ごとの記録と集約までを確かめる。
+//! z3・TLC・Lean・Isabelle の実行体が無い環境（PATH・HOME を空にする）で、計画の検査ごとの記録と集約までを確かめる。
 mod common;
 
 use common::{assert_conforms, call, run_env};
@@ -105,7 +105,8 @@ fn checks_of_unavailable_adapters_are_recorded_as_not_run_with_a_reason() {
         json!([
             check("c-z3", None, "q/a.smt2"),
             check("c-tlc", Some("tlc"), "q/m.tla"),
-            check("c-lean", Some("lean"), "q/m.tla")
+            check("c-lean", Some("lean"), "q/m.tla"),
+            check("c-isabelle", Some("isabelle"), "q/m.tla")
         ]),
     );
     let (out, _) = run_without_tools(&dir, json!({}));
@@ -114,11 +115,16 @@ fn checks_of_unavailable_adapters_are_recorded_as_not_run_with_a_reason() {
     assert_eq!(out["adapter"], json!("mixed"));
     assert!(out["prepare_error"].as_str().unwrap().contains("tlc"));
     let tools = out["adapters"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     assert!(tools.iter().all(|t| t["available"] == json!(false)));
     // どの検査も黙って落とさず、記録を残す。判定は未実行で、理由コードが付く
-    assert_eq!(out["executed"].as_array().unwrap().len(), 3);
-    for (id, adapter) in [("c-z3", "z3"), ("c-tlc", "tlc"), ("c-lean", "lean")] {
+    assert_eq!(out["executed"].as_array().unwrap().len(), 4);
+    for (id, adapter) in [
+        ("c-z3", "z3"),
+        ("c-tlc", "tlc"),
+        ("c-lean", "lean"),
+        ("c-isabelle", "isabelle"),
+    ] {
         let r = record(&dir, id);
         assert_eq!(r["payload"]["adapter"], json!(adapter), "{id}");
         assert_eq!(r["payload"]["verdict"], json!("未実行"), "{id}");
@@ -203,12 +209,12 @@ fn adapter_filter_and_unknown_adapters() {
     // 未知の adapter は入力の誤り
     let o = run_env(
         &["run-checks"],
-        &json!({ "state_dir": dir.to_string_lossy(), "adapter": "isabelle" }).to_string(),
+        &json!({ "state_dir": dir.to_string_lossy(), "adapter": "coq" }).to_string(),
         &[],
     );
     assert_eq!(o.code, Some(2));
     // 計画の検査の adapter が閉集合の外なら入力の誤り
-    write_plan(&dir, json!([check("c-x", Some("isabelle"), "q/m.tla")]));
+    write_plan(&dir, json!([check("c-x", Some("coq"), "q/m.tla")]));
     let o = run_env(
         &["run-checks"],
         &json!({ "state_dir": dir.to_string_lossy() }).to_string(),
@@ -219,43 +225,54 @@ fn adapter_filter_and_unknown_adapters() {
 
 #[cfg(unix)]
 #[test]
-fn a_found_lean_is_still_unavailable_until_its_adapter_exists() {
-    // lean が見つかっても、実行 adapter が無い間は adapter_not_implemented（成功を装わない。Lean の実行は #384）
-    let dir = temp_dir("notimpl");
-    write_plan(&dir, json!([check("c-lean", Some("lean"), "q/m.tla")]));
-    let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let lean = bin.join("lean");
-    fs::write(
-        &lean,
-        "#!/bin/sh\necho 'Lean (version 4.12.0, aarch64-apple-darwin, Release)'\n",
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut p = fs::metadata(&lean).unwrap().permissions();
-        p.set_mode(0o755);
-        fs::set_permissions(&lean, p).unwrap();
+fn a_found_tool_is_still_unavailable_until_its_adapter_exists() {
+    // 見つかっても、実行 adapter が無い間は adapter_not_implemented（成功を装わない。lean は #384、isabelle は #432）
+    for (adapter, version) in [
+        (
+            "lean",
+            "Lean (version 4.12.0, aarch64-apple-darwin, Release)",
+        ),
+        ("isabelle", "Isabelle2026"),
+    ] {
+        let dir = temp_dir(adapter);
+        write_plan(&dir, json!([check("c1", Some(adapter), "q/m.tla")]));
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        // z3 があっても流し直さないことを、呼ばれたら跡を残す偽の z3 で確かめる
+        let called = dir.join("z3-called");
+        for (name, body) in [
+            (adapter, format!("echo '{version}'")),
+            ("z3", format!("echo x > '{}'", called.display())),
+        ] {
+            use std::os::unix::fs::PermissionsExt;
+            let exe = bin.join(name);
+            fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let b = bin.to_string_lossy().to_string();
+        let o = run_env(
+            &["run-checks"],
+            &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" })
+                .to_string(),
+            &[
+                ("PATH", &b),
+                ("HOME", &b),
+                ("TLA2TOOLS", ""),
+                ("JAVA", ""),
+                ("ELAN_HOME", ""),
+            ],
+        );
+        assert_eq!(o.code, Some(0), "{}", o.stderr);
+        let r = record(&dir, "c1");
+        assert_eq!(r["payload"]["adapter"], json!(adapter));
+        assert_eq!(r["payload"]["verdict"], json!("未実行"), "{adapter}");
+        assert_eq!(
+            r["payload"]["unavailable_reason"]["code"],
+            json!("adapter_not_implemented"),
+            "{adapter}"
+        );
+        assert!(!called.exists(), "{adapter} の検査で z3 を起こした");
     }
-    let b = bin.to_string_lossy().to_string();
-    let o = run_env(
-        &["run-checks"],
-        &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" }).to_string(),
-        &[
-            ("PATH", &b),
-            ("HOME", &b),
-            ("TLA2TOOLS", ""),
-            ("JAVA", ""),
-            ("ELAN_HOME", ""),
-        ],
-    );
-    assert_eq!(o.code, Some(0), "{}", o.stderr);
-    let r = record(&dir, "c-lean");
-    assert_eq!(r["payload"]["verdict"], json!("未実行"));
-    assert_eq!(
-        r["payload"]["unavailable_reason"]["code"],
-        json!("adapter_not_implemented")
-    );
 }
 
 #[cfg(unix)]

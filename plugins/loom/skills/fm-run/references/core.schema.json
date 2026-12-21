@@ -262,6 +262,7 @@
                     "query_ref": { "$ref": "#/$defs/Ref" },
                     "config_ref": { "$ref": "#/$defs/Ref" },
                     "extra_refs": { "type": "array", "items": { "$ref": "#/$defs/Ref" } },
+                    "isabelle": { "$ref": "#/$defs/IsabelleTarget" },
                     "sanity": {
                       "type": "array",
                       "items": {
@@ -1242,7 +1243,7 @@
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg も入れる（check-model が MODULE 名・cfg の名前を照らす）", "type": "object" } },
+      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {
@@ -1404,12 +1405,40 @@
       "additionalProperties": false
     },
     "Formalism": {
-      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、lean4→lean）",
-      "enum": ["smt-lib", "tla+", "lean4"]
+      "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、lean4→lean、isabelle-hol→isabelle）",
+      "enum": ["smt-lib", "tla+", "lean4", "isabelle-hol"]
     },
-    "AdapterId": { "enum": ["z3", "tlc", "lean"] },
+    "IsabelleTarget": {
+      "description": "isabelle-hol のモデルの性質が持つ対象定理と入力版。主の .thy は性質の query_ref。files は session の全ての入力で、out/models/<model_id>/ の直下の ROOT 1 つと .thy だけ",
+      "type": "object",
+      "required": ["session", "theorem", "statement", "files"],
+      "properties": {
+        "session": { "$ref": "#/$defs/Id" },
+        "theorem": { "type": "string", "minLength": 1 },
+        "statement": {
+          "description": "主の .thy に書いた定理の命題（名前の後の : から証明の前まで。引用符を含む）。引用の外の空白の違いは無視し、引用の中は空白も含めて照らす",
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["ref", "digest"],
+            "properties": { "ref": { "$ref": "#/$defs/Ref" }, "digest": { "$ref": "#/$defs/Digest" } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AdapterId": { "enum": ["z3", "tlc", "lean", "isabelle"] },
     "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
-    "PropertyKind": { "enum": ["safety", "liveness", "quantity_bound", "parametric_generality"] },
+    "PropertyKind": {
+      "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質",
+      "enum": ["safety", "liveness", "quantity_bound", "parametric_generality", "inductive_property"]
+    },
     "StateSpaceSize": {
       "description": "有限化した状態空間の見積り。small は時間内に列挙できる、large は有限だが列挙が重い、unbounded は有限化できない",
       "enum": ["small", "large", "unbounded", "unknown"]
@@ -1424,6 +1453,7 @@
         "parametric-lean-induction",
         "certificate-smt",
         "certificate-lean",
+        "inductive-isabelle",
         "bound-small-tlc",
         "bound-small-smt",
         "finite-tlc",
@@ -1536,7 +1566,7 @@
                   "required": ["formalism", "reason_code"],
                   "properties": {
                     "formalism": { "$ref": "#/$defs/Formalism" },
-                    "reason_code": { "enum": ["smt-expressible-prefers-smt"] }
+                    "reason_code": { "enum": ["smt-expressible-prefers-smt", "inductive-prefers-isabelle"] }
                   },
                   "additionalProperties": false
                 }
@@ -1580,7 +1610,7 @@
         },
         "executable_override": {
           "type": ["string", "null"],
-          "description": "z3 の実行体の指定（z3 の検査だけに効く。tlc・lean は検証器の発見の順で探す）"
+          "description": "z3 の実行体の指定（z3 の検査だけに効く。他の adapter は検証器の発見の順で探す）"
         },
         "concurrency": { "type": "integer", "minimum": 1 },
         "budget_seconds": { "type": "integer", "minimum": 1 },
