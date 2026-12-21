@@ -1,0 +1,38 @@
+{
+  "F-020": {
+    "status": "blocked",
+    "resume_from": "3",
+    "reason": "段 3: 裁定の反映の後も直っていません（閉じた未決を引く要素: （なし） / 覆された決定を引く要素: （なし） / 不合格: F-020 / flow の指摘: （なし））",
+    "questions": [],
+    "passes": 0,
+    "calls": 9,
+    "settle_checks": [
+      "verifier:3v-settle",
+      "verifier:3v-settle-2"
+    ],
+    "reversal_to_decision": false
+  },
+  "reversal": {
+    "status": "done",
+    "resume_from": null,
+    "reason": null,
+    "questions": [],
+    "passes": 3,
+    "calls": 34,
+    "settle_checks": [],
+    "reversal_to_decision": true
+  },
+  "question": {
+    "status": "needs_answers",
+    "resume_from": "3a",
+    "reason": null,
+    "questions": [
+      "RS-001",
+      "RS-002"
+    ],
+    "passes": 0,
+    "calls": 5,
+    "settle_checks": [],
+    "reversal_to_decision": false
+  }
+}
