@@ -19,11 +19,15 @@ if [[ $1 == setup ]]; then
   mkdir -p "$root/downloads"
   tmp=$(mktemp -d "$root/tmp.XXXXXXXX")
   trap 'rm -rf "$tmp"' EXIT
+  verify() { (cd "$1" && printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -); }
   if [[ ! -f $archive ]]; then
     curl -fLSs --retry 2 "https://isabelle.in.tum.de/website-$version/dist/$file" -o "$tmp/$file"
+    if ! verify "$tmp"; then
+      echo "Downloaded $file does not match the pinned SHA-256; not stored." >&2
+      exit 1
+    fi
     mv "$tmp/$file" "$archive"
-  fi
-  if ! (cd "$root/downloads" && printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -); then
+  elif ! verify "$root/downloads"; then
     echo "Invalid archive. Remove $archive and retry make setup-isabelle." >&2
     exit 1
   fi

@@ -1,6 +1,13 @@
 name: Isabelle smoke test
 on:
   workflow_dispatch:
+  # PR のキャッシュは他の PR から復元できない。main で保存し、PR 間で再利用する。
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/isabelle.yml'
+      - 'tests/formal/isabelle/**'
+      - 'Makefile'
   pull_request:
     paths:
       - '.github/workflows/isabelle.yml'

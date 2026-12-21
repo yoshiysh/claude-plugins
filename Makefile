@@ -186,7 +186,7 @@ formal-fm-tool-dispatch:
 	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/fm-tool-dispatch/check.sh
 
 # 形式検証の道具（TLA+・Z3）を versions.mk の版で tools/formal/ に置く。合否ゲートには入れない（CI は job ごとに同じ版を取る）。
-# 引数なしの make が外部から道具を取りに行かないよう、ファイルの末尾に置く。
+# 引数なしの make が外部から道具を取りに行かないよう、既定のターゲット（最初のターゲット）にしない。
 setup-formal:
 	@sh scripts/setup_formal.sh
 
