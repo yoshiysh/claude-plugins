@@ -10,10 +10,10 @@ mode・並び・差し戻し・retro の役割・反復の上限・Issue 化は 
 1. 1 スキル 1 責務にする。統廃合してよい。
 2. 1 つの plugin にまとめる。プロジェクトコードと plugin 名は `loom`。スキル名に prefix を付けず、`loom:goal` のように呼ぶ。router のスキル名は `loom`。
 3. スキルは loom（router）・ledger・goal・design・test・implement・verify・audit・probe・retro・locate の 11 にする。探索グラフを独立したスキル probe にし、probe は誰が呼んだかを知らない。retro は悪かった出来事を probe にかけて層へ差し戻す（loom-playbook.md で改めた: retro は振り返りだけを行い、差し戻さない。[retro](loom-playbook.md#retro)）。locate は今の coverage-search（`search` は既にあるスキルと名前が重なるため）。
-4. pstack（`cursor/plugins` の `harness/pstack/claude-code/`）の知見を取り込む。取り込まないもの（停滞は止まる理由にならない、人を待たない）も理由つきで書く。
+4. pstack（`cursor/plugins` の `harness/pstack/claude-code/`）の知見を取り込む。取り込まないもの（停滞は止まる理由にならない、人を待たない）も理由つきで書く（loom-playbook.md で改めた: この 2 つも、有限の手段と実行予算の中で取り込む。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 5. 不具合の症状は、起こすための手を試し尽くしても起きなければ、未再現の証拠と試したことを添えて利用者に判断を返す（試し尽くして利用者へ返す）。complete にしない（loom-playbook.md で改めた: 層 goal の指摘として利用者へ返し、run を終える。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 6. update で、数値の基準値は、一次どおり設計の前に吟味してから design に渡す（設計の前に吟味する）。loom-playbook.md で改めた: update の前置き（現状の検査・症状・基準値）は `analyze` の段にする（[生成物と照らす先](loom-playbook.md#生成物と照らす先)）。
-7. 止まるときの問いは、方式設計の役が付けた種類で振り分ける。実験で決まる問い（種類 `experiment`）だけは利用者に聞かず、verify の実行役が動かして確かめ、答えを止まったスキルへ入れて呼び直す。目標・方針の層の問いと、動かしても決まらなかった問いは、今まで通り利用者に返す。答えは判断ログと報告に残し、利用者は止まったスキルの CLI に入れ直して直す（[実験で決まる問い（#330）](#実験で決まる問い330)）。
+7. 止まるときの問いは、方式設計の役が付けた種類で振り分ける。実験で決まる問い（種類 `experiment`）だけは利用者に聞かず、verify の実行役が動かして確かめ、答えを止まったスキルへ入れて呼び直す。目標・方針の層の問いと、動かしても決まらなかった問いは、今まで通り利用者に返す。答えは判断ログと報告に残し、利用者は止まったスキルの CLI に入れ直して直す（[実験で決まる問い（#330）](#実験で決まる問い330)）。loom-playbook.md で改めた: goal で決まらない問いと、動かしても決まらなかった問いも、回答を待たずに自律判断で決めて進む。返すのは goal 自体の誤りだけ（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 8. loom の入口は 1 つにし、名前は `loom:router` にする（#341。決定 2 の router のスキル名を置き換える）。ほかの loom のスキルは全てモデルの呼び出し候補から隠す。単体でも使いたい流れ（audit だけ、locate だけ、probe、prd-spec、形式検証など）は、router の中の playbook として登録し、router から辿れるようにする。範囲は loom だけで、圧縮の後に本文を戻すことは対象外（#342）。loom-playbook.md で改めた: router は依頼に合う段の並び（playbook の data）を 1 つ選ぶ。ここでの「playbook」（兄弟の本文を出す単体の依頼）は、単体の索引のまま残る（[goal・todo・playbook](loom-playbook.md#goaltodoplaybook)）。
 9. 固定した目標と設計から、親の Issue と、phase ごとの sub-issue を作るスキル issue を足す（決定 3 の 11 に足して 12 にする）。計画から Issue までを通す流れは、別のスキルにせず router の mode（`plan`）にする。issue はほかの兄弟と同じく呼び出し候補から隠し、router の索引から playbook としても辿れるようにする（決定 8）。入力の経路は goal と design の契約の 1 つだけにし、契約の無い経路も、sub-issue が使えないときの代替も置かない（2026-12-09）。loom-playbook.md で改めた: mode plan とスキル issue は消す（[変わるもの](loom-playbook.md#変わるもの) の 14。廃止の注記は [issue と plan](loom-issue.md)）。
 
@@ -238,7 +238,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 移設元：`build-core.mjs:107` `dueEvents`、`:115` `coveredBy`、`:132` `retroConcluded`、`:140` `layerOf`、`:149-183` `route`（戻す先を決める部分）、`:187-215` `redoSummary`・`applyRedo`（当てる部分は各スキルと loom へ分ける）、`:268` `dueGroups`、`LAYER_MAP`（ledger へ）。audit の振り返り（`ledger-core.mjs:53`・`:811`、`ledger-cli.mjs:612-618`・`:813`）は retro に一本化して消す。
 - 判断（loom-playbook.md で改めた）：retro は振り返りだけを行い、run と成果物に手を出さない。戻す先（層と単位）は決めず、`routes.json`、層と単位への写し、前提の検証は P8 で消す。下の判断のうち、出来事の集め方・司令塔の判断・再発を止める提案は残る（[retro](loom-playbook.md#retro)）。
 - 判断：retro は振り返る出来事を、各スキルの status の `events`（スキーマは ledger）から集め、まだ振り返っていない出来事を事実にして probe への問いを書き、`body probe` で probe の本文を出して従う。probe の答えの受理した原因から、層と単位を静的に写して `routes.json` を書く。retro の scripts は静的な処理だけで、判断は probe の役が持つ。それでもスキルとして置くのは、利用者が「振り返って」と単独で呼ぶ単位で、probe を呼ぶ流れを持つため（[責務の境界の基準](#責務の境界の基準)）。
-- 判断（loom-playbook.md で改めた: 消す。検証の回数の上限で止める。[変わるもの](loom-playbook.md#変わるもの) の 5）：同じ前提の差し戻しが 2 回落ちたら、3 回目の差し戻しを書かずに、前提を確かめる問いを probe にかける。「同じ前提」は、原因の鍵（層・単位・根本原因の群）が同じで、同じ関門（同じ段の検査か同じ check）で再び落ちたことで静的に判じる。問いは「全ての失敗した直しが仮定した 1 文」を立て、それが偽なら違って出る観察を確かめさせる。前提が退けられたら、retro はその原因の差し戻しを出さず、上の層か利用者に返す。agent-work の「同じ欠陥が再発するか新しい証拠が増えない反復では、原因と方法を見直す」（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）の具体化。
+- 判断（loom-playbook.md で改めた: retro からは消し、前提を確かめることは run の中の手段の切り替えに移す。[変わるもの](loom-playbook.md#変わるもの) の 5）：同じ前提の差し戻しが 2 回落ちたら、3 回目の差し戻しを書かずに、前提を確かめる問いを probe にかける。「同じ前提」は、原因の鍵（層・単位・根本原因の群）が同じで、同じ関門（同じ段の検査か同じ check）で再び落ちたことで静的に判じる。問いは「全ての失敗した直しが仮定した 1 文」を立て、それが偽なら違って出る観察を確かめさせる。前提が退けられたら、retro はその原因の差し戻しを出さず、上の層か利用者に返す。agent-work の「同じ欠陥が再発するか新しい証拠が増えない反復では、原因と方法を見直す」（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）の具体化。
 - 判断：司令塔の判断を出来事の源に加える（未決 2 の決定）。retro は loom の status の `decision_` の出来事に載った司令塔の判断（[スキル ledger](#スキル-ledger)）を、悪かった出来事の事実として probe への問いに添える。原因が司令塔の判断なら、層は「進め方」になる。判断は悪かった出来事の集まり（`collected`）に入れず、`L.decisions` に集めて、問いに `type: 'decision'` の事実として新しい順に 20 件まで添える。routes の項には根拠に含まれる判断の id を `decisions` に載せる。根拠に判断の id を含む「進め方」の原因が、出来事を覆う事実の全てであるとき（出来事自身の層が目標なら goal へ上がる）は `notes` に行き、差し戻しを増やさない（[retro の詳細設計](../../plugins/loom/skills/retro/references/design.md#判断の出来事332loommd-未決-2-の決定)）。
 - 判断：再発を止める仕組みの提案を routes の契約に載せる。中身は probe の役、層の順と載せ方は scripts で、loom は提案を当てずに報告に載せる（loom-playbook.md で改めた: retro が自分の報告に止めない提案として載せる。[retro](loom-playbook.md#retro)）。提案は `target` に足さず別の配列 `prevent` に載せる（`target` は直す層の閉集合のまま）。層の順は ledger の `PREVENT_LEVELS`（構造 > 型 > lint > テスト > 文書）、各提案は過去の実際の出来事（`evidence_event`）で落ちることを要り、深掘りが要った原因には安い常時信号（`cheap_signal`）を添える。correct の「2 回起きたら類」は外し、同じ原因の過去の回数を `recurrences` に添える。probe には既存の仮説の判定の結果に任意の `prevention` を許し、起動は増えない（[retro の詳細設計](../../plugins/loom/skills/retro/references/design.md#再発を止める提案332)）。形式モデルは `tests/formal/loom-retro/`（`make formal-loom-retro`。変異つき。`make check` と CI に入る）。pstack は v0.15.51（`aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb`）の `skills/correct`・`skills/principle-fix-root-causes`・`skills/show-me-your-work` を一次情報で確かめた。
 - pstack：前提を攻める（出典 `skills/principle-attack-the-premise/SKILL.md`）。
@@ -370,6 +370,8 @@ audit のどの停止を先へ進めるか（検証不能だけの停止を含�
 ## 実験で決まる問い（#330）
 
 止まったスキルの問いを、「動かして決まるもの」と「それ以外」に分ける。前者は利用者に聞かず、動かして確かめた答えで止まったスキルを呼び直す。人を待たず、戻せる判断は自分で決めて進み、後で見せる（決定 7。pstack の `principle-never-block-on-the-human` と `prototype` の playbook）。目標・方針の層の問いは、動かして決まるかに関わらず常に返す（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。
+
+loom-playbook.md で改めた: この節で利用者へ返すとした `value`・`undecided` の問いは、自律判断で決めて進む（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。実験で決める手順はそのまま使う。下は #330 で実装した形の記録で、#438 までこの形で動く。
 
 ### goal の事実の確認
 
@@ -576,8 +578,8 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 
 | 知見 | 取り込まない理由 | 出典 |
 |---|---|---|
-| 停滞は止まる理由にならない。方法を変えて押し続ける | 反復には有限の上限を置き、非進展では範囲を広げず未達を報告する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）とぶつかる。方法を変えることは前提の検証（retro）として取り込み、上限は越えない（loom-playbook.md で改めた: 前提の検証は消し、検証の回数の上限で止める） | `skills/poteto-mode/playbooks/autonomous-run.md`、`skills/poteto-mode/playbooks/hillclimb.md` |
-| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いは、利用者に聞かず動かして確かめて進み、答えを後で見せる（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
+| 停滞は止まる理由にならない。方法を変えて押し続ける | 反復には有限の上限を置き、非進展では範囲を広げず未達を報告する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）とぶつかる。方法を変えることは前提の検証（retro）として取り込み、上限は越えない（loom-playbook.md で改めた: 取り込む。検証の回数の上限に届いたら前提を確かめて手段を変え、有限の手段と実行予算を使い切ったら返す。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)） | `skills/poteto-mode/playbooks/autonomous-run.md`、`skills/poteto-mode/playbooks/hillclimb.md` |
+| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いは、利用者に聞かず動かして確かめて進み、答えを後で見せる（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。loom-playbook.md で改めた: 取り込む。価値判断も自分で選んで条件付きの結果にし、goal の誤りと外部操作の承認だけを人に残す（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
 | 作業の検証を別の提供元のモデルに必ずさせる。設計を複数のモデルで並走させ、別の提供元の審判で選ぶ | 今の実装はどの役も Anthropic のモデルで、盲点の相関を開示して扱っている（台帳の方式の [全体の段と確認](coverage-ledger-method.md#全体の段と確認) の条件の多様性）。Codex の runner は別の系統の手段として残す。必須や既定にするかは費用の判断。設計の対案は同じ役が 2 案を描く形（architect）で採る。S11 の評価の手順でも、別の提供元の審判は任意の手段で、既定にしない | `skills/show-me-your-work/SKILL.md` の Cross-model review、`skills/arena/SKILL.md`、`skills/poteto-mode/playbooks/eval.md`、`skills/no-prose/SKILL.md` の 3 節の項目 5 |
 
 ## 外の参照の更新
@@ -698,7 +700,7 @@ loom のスキルは `.agents/skills/<name>/` に新しく作り、coverage-buil
 - 1 つの Workflow に複数のスキルの役を並べない。
 - 目標の照合と振り返りを、goal と retro のほかに置かない。
 - 実行していない振る舞いの指摘を、必須の欠陥に数えない。
-- 停滞を理由に上限を越えて続けない。目標・方針の層の判断を利用者に返さずに進めない。
+- 停滞を理由に上限を越えて続けない。目標・方針の層の判断を利用者に返さずに進めない（後の文は loom-playbook.md で改めた: goal の原文と基準は変えず、goal で決まらない判断は自律判断として進める。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 - この文書で、op の入出力・契約ファイルのスキーマ・定数を決めない。marketplace への公開をしない。
 
 ## 利用者に聞くこと

@@ -135,7 +135,7 @@ loom.md が決めた方向と食い違う点は次のとおり。
 
 ## settle の周
 
-loom-playbook.md で改めた: settle の周の上限は、同じ段 2 周の規則に一本化する（[変わるもの](loom-playbook.md#変わるもの) の 15）。`hold_failed`・`converted_failed` は answer で再開できるようにする（P5）。下は S6a で実装した形の記録。
+loom-playbook.md で改めた: settle の周の上限は、同じ段 2 周の規則に一本化する（[変わるもの](loom-playbook.md#変わるもの) の 15）。`hold_failed`・`converted_failed` は answer で再開できるようにする（P5）。問いと周の上限で利用者を待つことは、自律判断と手段の切り替えに替える（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。下は S6a で実装した形の記録。
 
 周は 2 つの数える器に分かれる。**`settle` の周**は、`settle` の再試行・`flow` の直し・回答のあとの再開・裁定の答えが使う（再試行の辺は全て 1 周を使う）。数える持ち主は `settle`（`SETTLE_STATUS`）で、上限は 2。loom の config から渡す（audit の `AUDIT_LIMIT_KEYS`、`loom-core.mjs:14` と同じ型）。**loom の周**は retro の差し戻しの周で、`L.cycle`（`loom-cli.mjs:134`）が数え、上限は `cycleLimit`（`loom-core.mjs:125-126`）の `max_cycles` = 2（`loom-core.mjs:12`）。上限に達すると `cycles#` の人間判断（`loom-cli.mjs:325`）で止まり、利用者が `answer` すれば延長される（延長はモデルの外）。初回の通しはどちらの周も使わない。初回の通しは、前段（`goal` → `triage` → 初稿の `flow`）と、続く `settle` → probe → `flow`（要るときだけ）→ `draft` → audit → retro。`settle` の周が上限に達してなお辺が要るときは `needs_input`（`cycle_limit`）で止まる（`loom.md:337`。残りを hold に変えて続けない。モデルはこの停止を再開できないものとして置く）。
 
