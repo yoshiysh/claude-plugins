@@ -36,7 +36,8 @@ const reframe = (s, { phase, target, stage = 'test', hand }) => {
 }
 
 // probe の答えを意図の種類から組む。finding は keep・agree（confirmOf で上書き）、goal は supported。群は agree の指摘だけを 1 群に束ねる。
-function answerOf(q, { quote, confirmOf = () => null, layer = 'test' } = {}) {
+function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = [] } = {}) {
+  const firstGoal = q.intents.find((it) => it.kind === 'goal')
   const factOf = (it) => q.facts.find((f) => f.id === it.basis[0]) || {}
   const confirmed = []
   const judgments = q.intents.map((it) => {
@@ -47,7 +48,7 @@ function answerOf(q, { quote, confirmOf = () => null, layer = 'test' } = {}) {
       return { intent_id: it.id, key: it.key, verdict: c.verdict === 'agree' ? 'keep' : 'drop', summary: '確認', quote: fq, support: [], added_findings: [], confirm: { quote: fq, reason: '確認', ...c } }
     }
     const verdict = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }[it.kind]
-    return { intent_id: it.id, key: it.key, verdict, summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: [], confirm: null }
+    return { intent_id: it.id, key: it.key, verdict, summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: it === firstGoal ? added : [], confirm: null }
   })
   return {
     schema: 1,
@@ -174,24 +175,39 @@ const finding = (quote, claim, claimKind, basis) => ({
   claim, quote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'test', claim_kind: claimKind, evidence_level: 2, ...(basis ? { basis } : {}),
 })
 
-async function routeRun(t, { runnable, findings, confirmOf }) {
+async function routeRun(t, { runnable, findings, confirmOf, added = [] }) {
   const s = setupStage(t, { files: { 'app.test.mjs': ROUTE_TEST }, basisFiles: routeBasis, phase: 'test-h4', hand: routeHand(runnable) })
   const log = []
   const r = await s.drive({
     file: ({ task }) => {
       const base = defaultFile(task)
-      base.seen[0].answer = 'found'
-      base.findings.push(...findings(task).map((f) => ({ lens: base.seen[0].lens, ...f })))
+      const fs = findings(task)
+      if (fs.length) base.seen[0].answer = 'found'
+      base.findings.push(...fs.map((f) => ({ lens: base.seen[0].lens, ...f })))
       return base
     },
   }, { maxSteps: 8, log, onProbe: () => null })
   assert.equal(r.probe && r.probe.step, 'probe', JSON.stringify(r.stop))
   const q = readContract(s.state, KIND.PROBE_QUERY, { file: r.probe.query_file })
-  s.putAnswer(r.probe.answer_file, answerOf(q, { quote: Q.match, confirmOf }))
+  s.putAnswer(r.probe.answer_file, answerOf(q, { quote: Q.match, confirmOf, added }))
   const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, JSON.stringify(imp))
   return { s, q, log }
 }
+
+// next が complete を返すまで流す（probe が続けば同じ規則で答える）。write-findings は complete の後でだけ受けるため。
+function toComplete(s, { confirmOf } = {}) {
+  for (let i = 0; i < 6; i++) {
+    const n = cli('next', '--state', s.state)
+    if (n.stop) return n
+    assert.equal(n.step, 'probe', JSON.stringify(n))
+    const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
+    s.putAnswer(n.answer_file, answerOf(q, { quote: Q.match, confirmOf }))
+    assert.equal(cli('import-probe', '--state', s.state, '--bundle', q.bundle_id).code, 0)
+  }
+  throw new Error('complete に届かない')
+}
+const writeH4 = (s) => cli('write-findings', '--state', s.state, '--stage', 'test', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
 
 test('P2c writefindings-routing: 両方の引用が合う doc_mismatch だけが段の記録に入り、残りは区分つきで follow-up へ行き、書き出しは失敗しない', async (t) => {
   const { s, q } = await routeRun(t, {
@@ -210,6 +226,12 @@ test('P2c writefindings-routing: 両方の引用が合う doc_mismatch だけが
   assert.ok(matchFact && matchFact.basis, `probe の facts に basis が無い: ${JSON.stringify(matchFact)}`)
   assert.equal(matchFact.basis.quote, B.spec)
   assert.ok(!('basis' in q.facts.find((f) => f.claim === '空入力の扱いが無い')), 'basis の無い事実に basis の鍵を出した')
+
+  // complete の前（probe を取り込んだだけ）の write-findings は拒み、何も書かない
+  const early = writeH4(s)
+  assert.equal(early.code, 2, `complete の前に書いた: ${JSON.stringify(early)}`)
+  assert.equal(stageRecord(s.state, 'test'), null)
+  assert.throws(() => followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json'), '拒んだのに follow-up の記録を書いた')
 
   // 段の手では検証不能の指摘で止まらない（§4 G）
   const n = cli('next', '--state', s.state)
@@ -242,11 +264,34 @@ test('P2c writefindings-routing: 両方の引用が合う doc_mismatch だけが
 
 test('P2c writefindings-routing: 動かせる物の無い手（runnable でない）の振る舞いの指摘は no_runnable、段の記録は 0 件で書く', async (t) => {
   const { s } = await routeRun(t, { runnable: false, findings: () => [finding(Q.behavior, '例外を投げる', 'behavior')] })
+  assert.equal(toComplete(s).stop, 'complete')
   const wf = cli('write-findings', '--state', s.state, '--stage', 'test', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   assert.equal(wf.code, 0, JSON.stringify(wf))
   assert.deepEqual(stageRecord(s.state, 'test').data.findings, [])
   const fu = followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json')
   assert.deepEqual(fu.items.map((x) => [x.claim, x.class]), [['例外を投げる', 'no_runnable']])
+})
+
+// probe が足した指摘（added_findings）の照らす先の文も、ファイルの段の指摘と同じく受け付けて段の記録まで運ぶ（§4 D の applyProbeAnswer）。
+const addedFinding = (quote, claim, basis) => ({
+  claim, quote, layer: 'test', obligation: 'AC1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2,
+  locations: [{ unit: 'app.test.mjs', quote }], ...(basis ? { basis } : {}),
+})
+test('P2c writefindings-routing(probe の足した指摘): 両方の引用が合う basis 付きの doc_mismatch は段の記録に入り、basis の無いものは no_basis の follow-up に入る', async (t) => {
+  const { s } = await routeRun(t, {
+    runnable: true,
+    findings: () => [],
+    added: [
+      addedFinding(Q.match, 'probe が足した: 期待値が仕様と食い違う', { path: 'spec.md', quote: B.spec }),
+      addedFinding(Q.noBasis, 'probe が足した: 空入力の扱いが無い'),
+    ],
+  })
+  assert.equal(toComplete(s).stop, 'complete')
+  const wf = writeH4(s)
+  assert.equal(wf.code, 0, JSON.stringify(wf))
+  assert.deepEqual(stageRecord(s.state, 'test').data.findings.map((f) => [f.claim, f.quote]), [['probe が足した: 期待値が仕様と食い違う', Q.match]])
+  const fu = followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json')
+  assert.deepEqual(fu.items.map((x) => [x.claim, x.class]), [['probe が足した: 空入力の扱いが無い', 'no_basis']])
 })
 
 test('P2c basis-other-layer-rejected: 照らす先の文が指摘の層でなく別の層の照らす先のファイルからなら提出を拒み、層の照らす先からなら受ける', async (t) => {

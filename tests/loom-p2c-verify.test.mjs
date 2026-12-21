@@ -100,22 +100,31 @@ test('P2c repro-undetermined-not-stopping: 段の再現は判定不能でも com
   assert.equal(fu.items.length, ROUTES.length - 1, 'ちょうど 1 つの行き先でない項がある')
 })
 
-test('P2c repro-undetermined-not-stopping: 再現を流さずに書けば全て「判定できなかった（not_run）」で、0 件の段の記録も書く', (t) => {
+// 段の再現が complete で止まり、その鍵（stage_key）と --key が合うときだけ書く（途中や別の手の結果を段の記録にしない）。
+test('P2c write-findings(verify): 段の再現が complete の前と、鍵が段の再現の鍵と違うときは拒んで何も書かず、complete の後に正しい鍵なら書く', async (t) => {
   const s = setup(t, { init: false })
-  putAuditFollowups(s.state, { items: [fitem('k-1', 'awaiting_repro', '流れない指摘')] })
+  putAuditFollowups(s.state, { items: [fitem('k-1', 'awaiting_repro', '再現する指摘')] })
   assert.equal(stageRepro(s).code, 0)
-  const wf = writeStage(s)
-  assert.equal(wf.code, 0, JSON.stringify(wf))
-  assert.deepEqual(stageRecord(s.state).data.findings, [])
-  const fu = readVerifyFollowups(s.state)
-  assert.deepEqual(fu.items.map((x) => [x.key, x.class, x.cause]), [['k-1', 'undetermined', 'not_run']])
-  assert.deepEqual(fu.reproduced, [])
+  const early = writeStage(s)
+  assert.notEqual(early.code, 0, `complete の前に書いた: ${JSON.stringify(early)}`)
+  assert.equal(stageRecord(s.state), null, '拒んだのに段の記録を書いた')
+  assert.throws(() => readVerifyFollowups(s.state), '拒んだのに follow-up の記録を書いた')
+
+  assert.equal((await s.drive(reproHandlers({}))).stop.stop, 'complete')
+  const wrong = writeStage(s, {}, KEY({ target: 't-other' }))
+  assert.notEqual(wrong.code, 0, `鍵の違う write-findings を受けた: ${JSON.stringify(wrong)}`)
+  assert.equal(stageRecord(s.state), null, '鍵の違う呼び出しで段の記録を書いた')
+
+  const ok = writeStage(s)
+  assert.equal(ok.code, 0, JSON.stringify(ok))
+  assert.equal(stageRecord(s.state).data.findings.length, 1)
 })
 
 test('P2c repro-undetermined-not-stopping: 再現を待つ指摘が 0 件でも、段の記録と follow-up の記録を両方書く', (t) => {
   const s = setup(t, { init: false })
   putAuditFollowups(s.state, { items: [] })
   assert.equal(stageRepro(s).code, 0)
+  assert.equal(cli('next', '--state', s.state).stop, 'complete')
   assert.equal(writeStage(s).code, 0)
   assert.deepEqual(stageRecord(s.state).data.findings, [])
   assert.deepEqual(readVerifyFollowups(s.state).items, [])
@@ -129,7 +138,7 @@ test('P2c stage-repro: audit の follow-up の記録が無ければ blocked（in
   assert.equal(sr.cause, 'input')
 })
 
-test('P2c repro-undetermined-not-stopping: 進みの無い呼び出しが続いても段の再現は blocked にならず complete、その後の full も fail_streak を持ち越さない', async (t) => {
+test('P2c repro-undetermined-not-stopping: 進みの無い呼び出しが続いても段の再現は blocked にならず complete、結果の無い項は not_run になり、その後の full も fail_streak を持ち越さない', async (t) => {
   const s = setup(t, { init: false })
   putAuditFollowups(s.state, { items: [fitem('k-1', 'awaiting_repro', '役が何も返さない指摘')] })
   assert.equal(stageRepro(s).code, 0)
@@ -144,10 +153,12 @@ test('P2c repro-undetermined-not-stopping: 進みの無い呼び出しが続い�
     assert.equal(cli('ingest', '--state', s.state, '--call', n.call_id, '--result', f).code, 0)
   }
   assert.equal(n.stop, 'complete', JSON.stringify(n))
+  // 結果の無いまま fail_streak の上限で complete になった項は「判定できなかった（not_run）」で、段の記録は 0 件で書く
   assert.equal(writeStage(s).code, 0)
-  const [it] = readVerifyFollowups(s.state).items
-  assert.equal(it.class, 'undetermined')
-  assert.ok(['not_run', 'exhausted'].includes(it.cause), it.cause)
+  assert.deepEqual(stageRecord(s.state).data.findings, [])
+  const fu = readVerifyFollowups(s.state)
+  assert.deepEqual(fu.items.map((x) => [x.key, x.class, x.cause]), [['k-1', 'undetermined', 'not_run']])
+  assert.deepEqual(fu.reproduced, [])
 
   assert.equal(cli('full', '--state', s.state).code, 0)
   const after = cli('next', '--state', s.state)

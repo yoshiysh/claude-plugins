@@ -278,6 +278,9 @@ test('#12 audit CLI: import-probe は added_findings の旧 5 層と別層ファ
   s.putAnswer(r.probe.answer_file, makeAns(null))
   const okImp = auditCli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(okImp.code, 0, JSON.stringify(okImp))
+  // write-findings は next が complete を返した後でだけ受ける（P2c）
+  const done = auditCli('next', '--state', s.state)
+  assert.equal(done.stop, 'complete', JSON.stringify(done))
 
   const wf = auditCli('write-findings', '--state', s.state, '--stage', 'impl', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   assert.equal(wf.code, 0, JSON.stringify(wf))

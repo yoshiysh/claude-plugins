@@ -194,6 +194,9 @@ async function fullReviewThenWrite(t, locationsOf) {
   })
   const imp = auditCli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, JSON.stringify(imp))
+  // write-findings は next が complete を返した後でだけ受ける（P2c）
+  const done = auditCli('next', '--state', s.state)
+  assert.equal(done.stop, 'complete', JSON.stringify(done))
   const wf = auditCli('write-findings', '--state', s.state, '--stage', 'impl', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   const rec = wf.code === 0 ? readFindings(s.state).find((x) => x.stage === 'impl' && x.data.check === 'llm') : null
   return { submits, wf, rec }
