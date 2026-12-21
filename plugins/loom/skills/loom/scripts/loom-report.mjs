@@ -217,7 +217,6 @@ const HEADLINE = {
   cancelled: () => '明示的な取消により run を終了した',
 }
 
-// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
 const FOLLOWUP_LABEL = {
   no_basis: () => '照らす先の文が無い',
   quote_mismatch: () => '引用が合わない',
@@ -246,6 +245,7 @@ function followupLines(followups) {
   return lines
 }
 
+// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
   const statusPath = LOOM_STATUS_PATH

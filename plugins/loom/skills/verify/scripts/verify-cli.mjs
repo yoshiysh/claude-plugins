@@ -1087,6 +1087,9 @@ function cmdStageWriteFindings(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    // 途中の結果や別の手の結果を段の記録にしない。complete 以外で止まった手は記録が無いまま loom の driver が止める。
+    if (L.stage_key !== hand.key) throw fail(`--key が段の再現の鍵と違う（台帳の鍵: ${L.stage_key === null ? '無し' : L.stage_key}）`)
+    if (!L.stopped || L.stopped.stop !== 'complete') throw fail('write-findings は段の再現の next が stop: "complete" を返した後でだけ流す')
     const items = arr(L.repro_queue).filter((f) => f.origin === 'stage' && f.hand_key === hand.key)
     const findings = []
     const followups = []

@@ -686,7 +686,12 @@ export const readsSig = (L) => sha(JSON.stringify(Object.entries(L.assets).filte
 const SEV_LIST = C.SEVERITIES.join('・')
 const CLAIM_KIND_LIST = C.CLAIM_KINDS.join('・')
 // 段の手だけで足す文（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。2 つの文が食い違うかは probe が判じる。
-const basisJudge = (verdict) => `facts に basis（照らす先の文）がある指摘は、quote と basis.quote の 2 つの文が本当に食い違うかで判じ、食い違わなければ ${verdict} にする。`
+const BASIS_CONFLICT = 'facts に basis（照らす先の文）がある指摘は、quote と basis.quote の 2 つの文が本当に食い違うかで判じる。'
+// confirm は前の判定を確かめるので、disagree の向きが判定で逆になる（keep と足した指摘を覆すのは食い違わないとき、drop を覆すのは食い違うとき）。
+const BASIS_JUDGE = {
+  finding: `${BASIS_CONFLICT}食い違わなければ drop にする。`,
+  confirm: `${BASIS_CONFLICT}前の判定が keep か足した指摘（added_findings）なら、食い違わなければ disagree にする。前の判定が drop なら、食い違うときだけ disagree にする。`,
+}
 const BASIS_ADD = '文書の不一致の指摘には、任意で basis: { path, quote }（照らす先の文。path は指摘の layer の照らす先のファイル、quote はその本文からの逐語）を付けてよい。'
 export const basisList = (sh) => ` 層ごとの照らす先: ${LAYER_IDS.map((l) => `${l}=${C.arr(sh.basis_rel && sh.basis_rel[l]).join(',') || '無し'}`).join(' / ')}。`
 export function probeGuides(L) {
@@ -694,14 +699,14 @@ export function probeGuides(L) {
   const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
   const sh = L.stage_hand
   const add = `added_findings の要素は { claim, quote, layer（${layerList}）, obligation, severity（${SEV_LIST}）, confidence（high・medium・low）, claim_kind（${CLAIM_KIND_LIST}）, evidence_level（1〜3 の整数）, locations: [{ unit?, quote }] }。${rulesText}${sh ? ` ${BASIS_ADD}${basisList(sh)}` : ''}`
-  const judge = (verdict) => (sh ? ` ${basisJudge(verdict)}` : '')
+  const judge = (kind) => (sh ? ` ${BASIS_JUDGE[kind]}` : '')
   return {
     alias: `主語の組が同じものを指すか判定する。verdict は yes・no・unsure。根拠の事実の本文の呼び方と使われ方だけで判じ、決められなければ unsure にする。quote は判断の決め手の逐語の引用。${QUOTE_RULE}`,
     subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
-    finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}${judge('drop')}`,
+    finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}${judge('finding')}`,
     premise: `前提が他の単位の保証で満たされているか判定する。verdict は satisfied・unsatisfied。満たす保証があれば satisfied、無ければ unsatisfied にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
     goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${add} ${QUOTE_RULE}`,
-    confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}${judge('disagree')}`,
+    confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}${judge('confirm')}`,
     group: `確定した指摘の事実を根本原因で束ねる。全ての key をちょうど 1 つの群か unassigned に入れる。layer は ${layerList}。${rulesText}`,
   }
 }

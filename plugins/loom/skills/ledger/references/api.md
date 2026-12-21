@@ -299,7 +299,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録。確定・検証不能の各指摘は任意の `principles`（`{ principle, changed }` の列）を持つ。#333） |
 | `AUDIT_PHASE` | `out/audit/phase.json` | `AUDIT_PHASE_SCHEMA`（段・枠の指紋・開始記録。S3 で登録） |
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録。facts の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。audit が段の手で付けたときだけ出す。P2c） |
-| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録） |
+| `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録。`added_findings` の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。probe は形だけを照らして写し、層の照らす先との照合は audit が取り込みで行う。P2c） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
@@ -455,7 +455,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 
-**follow-up の記録。** 合格を止める指摘（`docs/design/loom-playbook.md` の「共通の段」）にならない指摘は、段の記録に入れず、書き手の follow-up の記録に置く。段・周・手ごとに 1 ファイルで、項が 0 件でも書く。名前は `followups-<run>-<entry>-<round>-<hand>-<check>.json`（置き場は段の記録と同じ `place: 'staged'`）。スキーマは `FINDINGS_SCHEMA` でない `FOLLOWUPS_SCHEMA` なので、`readFindings`・段 driver・導出は読まず、loom の報告だけが読む。
+**follow-up の記録。** 合格を止める指摘（`docs/design/loom-playbook.md` の「共通の段」）にならない指摘は、段の記録に入れず、書き手の follow-up の記録に置く。段・周・手ごとに 1 ファイルで、項が 0 件でも書く。名前は `followups-<run>-<entry>-<round>-<hand>-<check>.json`（置き場は段の記録と同じ `place: 'staged'`）。スキーマは `FINDINGS_SCHEMA` でない `FOLLOWUPS_SCHEMA` なので、`readFindings`・段 driver・導出は読まない。読むのは loom の報告と、audit の記録の再現を待つ項を積む verify の `stage-repro`（`AUDIT_FOLLOWUPS`）。
 
 **`FOLLOWUPS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`・`hand`（2・4）・`check`・`items`・`reproduced`（再現して段の記録へ移した follow-up の鍵。verify だけが埋め、audit は空）。項は閉じた `{ key, class, claim, layer: LAYER_IDS か null, severity: FINDING_SEVERITIES か null, path: 空でない文字列か null, quote, basis: { path, quote } か null, cause: 下の原因か null, command: 文字列か null }`。`class` は `no_basis`（照らす先の文が無い）・`quote_mismatch`（対象か照らす先の引用が層のファイルと合わない）・`no_runnable`（動かせる物の無い手の振る舞いの指摘）・`awaiting_repro`（再現を待つ振る舞いの指摘）・`not_reproduced`（再現しなかった。`command` が実行した証拠）・`undetermined`（判定できなかった。`cause` が `not_applicable`・`no_command`・`exhausted`・`not_run`・`unverifiable`）。
 

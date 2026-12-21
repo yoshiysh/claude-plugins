@@ -74,7 +74,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 | `config` | `--state`・`--max-cycles`・`--max-agents-total` | 上限を更新し、判断ログに 1 行書く |
 | `hint` | `--state`・`--text` | `H.addHint` でヒントを足す |
 | `status` | `--state` | 今の段の status（`status-<label>.json` と同じ中身）を返す |
-| `write-findings` | `--state`・`--stage`・`--run`・`--entry`・`--round`・`--hand` | 段の手の台帳でだけ流す。確認で残った指摘を、合格を止める指摘（段の記録 `AUDIT_FINDINGS`）と follow-up（`AUDIT_FOLLOWUPS`）に振り分けて書く（[段の手](#段の手p2c)） |
+| `write-findings` | `--state`・`--stage`・`--run`・`--entry`・`--round`・`--hand` | 段の手の台帳で、`next` が `complete` で止まった後でだけ流す（それ以外は何も書かずに拒む）。確認で残った指摘を、合格を止める指摘（段の記録 `AUDIT_FINDINGS`）と follow-up（`AUDIT_FOLLOWUPS`）に振り分けて書く（[段の手](#段の手p2c)） |
 
 - 終了状態: 成功 0、拒否（`LedgerError`・引数誤り）2、lock 待ち切れ（`busy`）3、その他例外 1。
 - 契約ファイル名: `status-<label>.json` の `<label>` は `L.phase || 'default'`（`^[a-z0-9_-]+$`。`--phase` が型に合わなければ init/reframe で拒む）。
@@ -216,7 +216,7 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - **入り。** `basis`・`targets` の path を repo からの相対にして `basis_rel`・`targets_rel` を作り、読めなければ `blocked`（`input`）。goal の本文は、照合済みの goal の契約の文字列値を深さ優先で改行でつないだもの（`goalText`）で、stateDir を fs で読まない。
 - **読む役。** 照らす先のファイルを context として読ませ（対象と重ねない）、goal の本文は `goal_text_rel` の名前の context の単位にする。`file`・`full_review` の prompt の末尾に「照らす先の文（段の手）」の節を足す。文書の不一致の指摘に `basis: { path, quote }` を付けてよく、`basis.quote` だけは context から引ける。path は指摘の層の照らす先に限る。
 - **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
-- **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じ、食い違わなければ `finding` は drop、`confirm` は disagree にさせる。足す指摘に任意の `basis` と照らす先の一覧を渡す。
+- **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。
 - **decide。** 上の層・検証不能の `needs_input` を出さない（follow-up にする。層 goal の合格を止める指摘は loom の driver が返す）。
 - **`write-findings` の振り分け。**
 

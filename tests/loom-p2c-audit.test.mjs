@@ -48,16 +48,20 @@ function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = []
       return { intent_id: it.id, key: it.key, verdict: c.verdict === 'agree' ? 'keep' : 'drop', summary: '確認', quote: fq, support: [], added_findings: [], confirm: { quote: fq, reason: '確認', ...c } }
     }
     const verdict = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }[it.kind]
-    return { intent_id: it.id, key: it.key, verdict, summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: it === firstGoal ? added : [], confirm: null }
+    return { intent_id: it.id, key: it.key, verdict, summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: it === firstGoal ? added : [],
+      // 足した指摘は confirm の agree が付いた判定でだけ確定する（実際の probe は足した指摘を持つ判定に confirm を流す。probe-core.mjs:102）
+      confirm: it === firstGoal && added.length ? { verdict: 'agree', quote, reason: '足した指摘を確かめた' } : null }
   })
   return {
     schema: 1,
     bundle_id: q.bundle_id,
     judgments,
     undecided: [],
-    groups: q.group.enabled ? { groups: confirmed.length ? [{ id: '1', layer, root_cause: '原因', keys: confirmed }] : [], unassigned: [] } : null,
+    // 足した指摘の事実の key は取り込みで決まるので、同じ答えでは束ねない（次の群の問いが key を挙げる）
+    groups: q.group.enabled && !added.length ? groupsOf(q.group.keys || confirmed, layer) : null,
   }
 }
+const groupsOf = (keys, layer) => ({ groups: keys.length ? [{ id: '1', layer, root_cause: '原因', keys }] : [], unassigned: [] })
 const autoProbe = (s, opts) => (n) => answerOf(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), opts)
 
 // plan・unit_verify・file の役が呼ばれた回数を数える handlers。

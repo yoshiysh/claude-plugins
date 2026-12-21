@@ -301,7 +301,8 @@ export const PROBE_ANSWER_SCHEMA = obj({
       claim_kind: CLAIM_KIND,
       evidence_level: EVIDENCE_LEVEL,
       locations: list(obj({ unit: orNull(text), quote: str }, ['unit'])),
-    })),
+      basis: obj({ path: text, quote: str }),
+    }, ['basis'])),
     confirm: orNull(obj({
       verdict: { type: 'string', enum: ['agree', 'disagree', 'unverifiable'] },
       quote: str,

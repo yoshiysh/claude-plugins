@@ -380,7 +380,7 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
   - stageActive のとき、`reproTodo`（と、それを見る `questionsOf`・`decide`）は今の鍵の段の項だけを、試行の上限に達したものを除いて見る。段の項は問いにしない。`fail_streak` の上限では `blocked` にせず `complete` を返す（段を止めない）。
   - それ以外の mode は段の項を全て外し、段でない項は今のまま見る。
   - 段の項の結果の鍵（`reproKeyOf`）は `hand_key`。段・周・手・版が違えば別の id・別の鍵なので、前の結果を使わない。
-- **`write-findings`。** `--state`・`--stage`・`--run`・`--entry`・`--round`・`--key`。key の段の項を、ちょうど 1 つの行き先へ振り分ける。
+- **`write-findings`。** `--state`・`--stage`・`--run`・`--entry`・`--round`・`--key`。段の再現が `complete` で止まり、台帳の `stage_key` が `--key` と同じときだけ受け、それ以外は何も書かずに拒む（途中や別の手の結果を段の記録にしない）。key の段の項を、ちょうど 1 つの行き先へ振り分ける。
 
   | 結果 | 行き先 |
   |---|---|

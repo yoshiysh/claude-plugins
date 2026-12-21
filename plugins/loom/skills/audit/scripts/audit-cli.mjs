@@ -1056,6 +1056,8 @@ function cmdWriteFindings(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (!L.stage_hand) throw fail('write-findings は段の手（init か reframe の --stage-hand）の台帳でだけ流す')
+    // 終えていない監査の途中の指摘を段の記録にしない。complete 以外で止まった手は記録が無いまま loom の driver が止める。
+    if (!L.stopped || L.stopped.stop !== 'complete') throw fail('write-findings は next が stop: "complete" を返した後でだけ流す')
     const stage = checkStageArg(o.stage !== undefined ? o.stage : L.stage)
     if (!stage) throw fail('--stage が要る（init/reframe か write-findings で指定する）')
     const b = board(L)
