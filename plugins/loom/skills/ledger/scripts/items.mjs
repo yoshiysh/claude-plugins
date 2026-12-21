@@ -169,7 +169,7 @@ function needGround(n, row) {
   if (reason === 'version') {
     // 版を持たない行からの変化は言えない。null との違いを変化に数えると、版を渡すだけで開き直せる。
     const both = RESULT_VERSIONS.filter((k) => isStr(n.versions[k]) && isStr(row.versions[k]))
-    if (!both.length) throw refuse('R4', `${n.id} の開き直しに、前の行と比べられる版が無い（どちらかの行の versions が空）`)
+    if (!both.length) throw refuse('R4', `${n.id} の開き直しに、前の行と比べられる版が無い（${RESULT_VERSIONS.join('・')} のどれも、両方の行には無い）`)
     if (both.every((k) => n.versions[k] === row.versions[k])) throw refuse('R4', `${n.id} の開き直しに、記録した版からの変化が無い`)
   }
   if (reason === 'correction' && !row.refs.some((x) => isStr(x) && !n.cited.includes(x))) {

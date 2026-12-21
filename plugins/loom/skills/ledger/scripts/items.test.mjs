@@ -261,26 +261,33 @@ test('R4: 既に在る前提を、根拠なしか照らした文だけで変え�
 
 // 版を渡さずに残した行は、後の行が版を持っていても、版の変化を根拠にできない。
 const VERSIONLESS = [
-  ['分解', (b, versions) => { b.root1(); b.put('split', 'I1', { children: [{ id: 'A', quote: 'A の受け持つ文' }] }, versions) }, (b, versions) => b.reopen('I1', { reason: 'version' }, versions)],
+  ['分解', (b, versions) => { b.root1(); b.put('split', 'I1', { children: [{ id: 'A', quote: 'A の受け持つ文' }] }, versions) }, (b, versions) => b.reopen('I1', { reason: 'version' }, versions), (b) => b.item('I1').state === 'open'],
   ['解決を開き直した後の分解', (b, versions) => {
     b.root1()
     b.resolve('I1')
     b.reopen('I1', { reason: 'correction' }, { refs: ['answer:1'] })
     b.put('split', 'I1', { children: [{ id: 'A', quote: 'A の受け持つ文' }] }, versions)
-  }, (b, versions) => b.reopen('I1', { reason: 'version' }, versions)],
-  ['前提', (b, versions) => b.premise('P1', {}, versions), (b, versions) => b.premise('P1', { text: '別の値', reason: 'version' }, versions)],
+  }, (b, versions) => b.reopen('I1', { reason: 'version' }, versions), (b) => b.item('I1').state === 'open'],
+  ['前提', (b, versions) => b.premise('P1', {}, versions), (b, versions) => b.premise('P1', { text: '別の値', reason: 'version' }, versions), (b) => b.tracked().premises[0].text === '別の値'],
 ]
-for (const [name, arrange, change] of VERSIONLESS) {
+const noVersions = (e) => refused('R4')(e) && /比べられる版が無い/.test(e.message)
+for (const [name, arrange, change, changed] of VERSIONLESS) {
   test(`R4: 版の無い${name}は版の変化で変えられず、版を残していれば変えられる`, (t) => {
     const next = { versions: { ...V, basis: 'b2' } }
     const without = board(t)
     arrange(without, {})
-    keeps(without, () => change(without, next), (e) => refused('R4')(e) && /比べられる版が無い/.test(e.message))
+    keeps(without, () => change(without, next), noVersions)
     const withV = board(t)
     arrange(withV, { versions: V })
-    assert.equal(change(withV, next).duplicate, false)
+    change(withV, next)
+    assert.ok(changed(withV))
   })
 }
+test('R4: 版を持つ前提も、版を渡さない行では版の変化で変えられない', (t) => {
+  const b = board(t)
+  b.premise('P1', {}, { versions: V })
+  keeps(b, () => b.premise('P1', { text: '別の値', reason: 'version' }), noVersions)
+})
 
 // ---------------- T9: 失効 ----------------
 
