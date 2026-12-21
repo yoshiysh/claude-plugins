@@ -183,7 +183,7 @@ flowchart TD
 - **sanity・変異**: z3 の SMT だけで走る。他の adapter の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
 - **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。`isabelle` は `PATH`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean`・`isabelle` は `adapter_not_implemented` とする（実行 adapter は #384・#432。`tlc` は #383 で入った）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（#384）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（入力が変わって古い結果は、未実行の記録に置き換える）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ### TLC の実行（#383）
@@ -212,7 +212,34 @@ flowchart TD
 
 - **ROOT を `config_ref` に載せない**: `config_ref` は主の入力と同名であることを要求する（TLC の規則）ので、`ROOT` では必ず落ちる。
 - **読めない形は拒む**: `.thy` と `ROOT` は字句だけを読む。受け付けない書き方は、正しい Isabelle でも欠陥にする。
-- **照合の外**: 証明の成否、`sorry`・追加の公理、locale などの囲みが足す前提、親 session の信頼、symlink の先は見ない。実行する #432 が確かめる。それまで検査は `未実行` に留まる。
+- **照合の外**: 証明の成否、`sorry`・追加の公理、locale などの囲みが足す前提、親 session の信頼は見ない。次の実行が確かめる。
+
+### Isabelle の実行（#432）
+
+`run-checks` は `isabelle` の検査を `IsabelleAdapter`（`adapter_isabelle.rs`）で流す。`.thy` は信頼しない。Isabelle の theory は `ML` などで任意のコードを実行でき、終了コード 0 は対象の定理を証明したことを示さないためである。
+
+1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を再利用するかを決めるより先に行う。`input_digests` に `out/models` は入らないので、記録の `proof.target_digest` が今の対象と違えば前回の記録を消す。
+2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
+3. **隔離する**: 実行ごとの作業ディレクトリ（`state_dir/work/isabelle/<検査 id>-<pid>`、実行後に消す）に、`HOL` を親にした `ROOT`、書き直した theory、検査用の theory を生成する。`HOME` も新しくし、利用者の設定と過去の build の記録を読ませない。環境変数は `PATH` と `HOME`・`USER_HOME` だけを渡す。一時ファイルは Isabelle の既定の `/tmp` を使い、ネットワークは遮断しない。
+4. **確かめる**: 検査用の theory が、対象定理の存在、命題と `statement` の一致、oracle、定義と typedef 以外に足された公理を調べ、実行ごとの番号と対象の指紋を付けて結果ファイルに書く。入力の文字列は文字コードの列で渡すので、ML の本文に入らない。
+
+終了コードが 0 で、結果ファイルの番号と指紋が今回のもので、`proved` のときだけ `成功` にする。結果の内訳は記録の `proof.result`（`$defs/ProofResult`）に残す。
+
+| 場合 | 判定 | `proof.result` |
+|---|---|---|
+| 対象の定理を証明した | 成功 | `proved` |
+| 実行の前に拒んだ（確定後に変わった入力・定理欠落・別命題・`sorry`・公理の追加・対象の不備・許していない書き方） | 未実行 | `stale_input`・`theorem_missing`・`statement_mismatch`・`proof_omitted`・`axiom_added`・`invalid_target`・`unsupported_syntax` |
+| 検査用の theory が拒んだ | 実行失敗 | `theorem_missing`・`statement_mismatch`・`proof_omitted`・`oracle_used`・`axiom_added` |
+| build が失敗した | 実行失敗 | `proof_failed` |
+| 終了コードは 0 だが、結果が無い・今回のものでない | 実行失敗 | `no_evidence`・`stale_result` |
+| 検査の時間の上限か依頼元の上限に達した | 時間切れ | `timeout` |
+| 他の理由で終わる前に止めた | 未実行 | `not_finished` |
+| Isabelle が無い | 未実行 | 無し（`unavailable_reason`） |
+
+- **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
+- **止め方**: Isabelle は証明のプロセスを別のプロセスグループで起こすので、時間の上限では子孫のグループも止める。
+- **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、外側の `\<And>`、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
+- **検査**: 判定は `tests/isabelle_run.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
 
 ## 移行順序と並存戦略
 

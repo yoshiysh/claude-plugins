@@ -190,9 +190,15 @@ formal-fm-tool-dispatch:
 setup-formal:
 	@sh scripts/setup_formal.sh
 
-.PHONY: setup-isabelle formal-isabelle
+.PHONY: setup-isabelle formal-isabelle test-isabelle
 setup-isabelle:
 	@bash tests/formal/isabelle/check.sh setup
 
 formal-isabelle:
 	@bash tests/formal/isabelle/check.sh check
+
+# 実物の Isabelle で run-checks の判定を確かめ、結果の表を出す。Isabelle が無ければ飛ばさずに失敗する。
+test-isabelle:
+	@bin=$$(bash tests/formal/isabelle/check.sh bin) && \
+		PATH="$$bin:$$PATH" LOOM_REQUIRE_ISABELLE=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
+		--test isabelle_run -- --nocapture --test-threads=1 real_

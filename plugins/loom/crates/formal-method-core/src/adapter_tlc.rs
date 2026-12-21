@@ -14,7 +14,7 @@
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, Witness, WitnessAssert,
+    ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness, WitnessAssert,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -142,7 +142,7 @@ impl SolverAdapter for TlcAdapter {
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {
-        let Some(job) = &spec.job else {
+        let Some(ToolJob::Tlc(job)) = &spec.job else {
             return Vec::new();
         };
         let wd = &job.work_dir;
@@ -395,12 +395,12 @@ mod tests {
             expected: "unsat".into(),
             tool_time_limit_seconds: 5,
             deadline: None,
-            job: Some(crate::solver::ToolJob {
+            job: Some(ToolJob::Tlc(crate::solver::TlcJob {
                 jar: "/j/tla2tools.jar".into(),
                 work_dir: "/w".into(),
                 spec_file: "Spec.tla".into(),
                 config_file: "Spec.cfg".into(),
-            }),
+            })),
         };
         let args = TlcAdapter.args_for(&spec);
         for want in [

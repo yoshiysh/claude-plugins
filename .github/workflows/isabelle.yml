@@ -1,4 +1,4 @@
-name: Isabelle smoke test
+name: Isabelle
 on:
   workflow_dispatch:
   # PR のキャッシュは他の PR から復元できない。main で保存し、PR 間で再利用する。
@@ -7,11 +7,15 @@ on:
     paths:
       - '.github/workflows/isabelle.yml'
       - 'tests/formal/isabelle/**'
+      - 'plugins/loom/crates/formal-method-core/**'
+      - 'plugins/loom/skills/fm-run/references/core.schema.json'
       - 'Makefile'
   pull_request:
     paths:
       - '.github/workflows/isabelle.yml'
       - 'tests/formal/isabelle/**'
+      - 'plugins/loom/crates/formal-method-core/**'
+      - 'plugins/loom/skills/fm-run/references/core.schema.json'
       - 'Makefile'
 permissions:
   contents: read
@@ -31,3 +35,11 @@ jobs:
         run: |
           time make setup-isabelle
           make formal-isabelle
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.99.0'
+      - name: Run run-checks with the real Isabelle
+        run: time make test-isabelle
+      - name: Check that the time limit left no prover behind
+        run: |
+          if pgrep -af Isabelle2026; then exit 1; fi

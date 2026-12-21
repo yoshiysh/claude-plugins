@@ -2,6 +2,7 @@
 //! サブコマンドは入力の JSON（`$defs/<Subcommand>Input`）を読み、1 行の JSON（`$defs/<Subcommand>Output`）を返す。
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
+pub mod adapter_isabelle;
 pub mod adapter_tlc;
 pub mod adapter_z3;
 pub mod checks_common;
@@ -16,6 +17,7 @@ pub mod contract;
 pub mod error;
 pub mod graph;
 pub mod intake;
+pub mod isabelle_source;
 pub mod ledger;
 pub mod methods;
 pub mod order;

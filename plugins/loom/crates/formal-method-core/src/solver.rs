@@ -3,6 +3,7 @@
 //! 新しいソルバ（cvc5 / TLA+ TLC / Lean 4 等）を追加する際は、このトレイトを実装して
 //! `AdapterRegistry::with_defaults()` に登録するだけで、スケジューラやプロセス制御本体の改修を不要にする。
 
+use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_z3::Z3Adapter;
 use crate::verdict::End;
 use serde::Serialize;
@@ -38,13 +39,29 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
-    /// 標準入力で query を渡さない adapter（TLC）が、コマンドラインに要る入力の場所。z3 は `None`。
+    /// 標準入力で query を渡さない adapter（TLC・Isabelle）の入力。z3 は `None`。
     pub job: Option<ToolJob>,
 }
 
-/// ファイルを作業ディレクトリに置いて実行する adapter（TLC）の 1 回分の入力（#383）。
+/// ファイルを作業ディレクトリに置いて実行する adapter の 1 回分の入力。
 #[derive(Debug, Clone)]
-pub struct ToolJob {
+pub enum ToolJob {
+    Tlc(TlcJob),
+    Isabelle(IsabelleJob),
+}
+
+impl ToolJob {
+    pub fn work_dir(&self) -> &Path {
+        match self {
+            Self::Tlc(j) => &j.work_dir,
+            Self::Isabelle(j) => &j.work_dir,
+        }
+    }
+}
+
+/// TLC の 1 回分の入力（#383）。
+#[derive(Debug, Clone)]
+pub struct TlcJob {
     /// tla2tools.jar の絶対パス。
     pub jar: PathBuf,
     /// 実行ごとの作業ディレクトリ（絶対パス）。入力を元のファイル名で写し、`tmp`・`states` を置く。
@@ -100,6 +117,8 @@ pub struct ExecutionOutcome {
     pub start_failure: Option<String>,
     pub not_started_reason: Option<&'static str>,
     pub stats: ProcessStats,
+    /// 定理を証明する adapter（Isabelle）の結果の内訳。
+    pub proof: Option<ProofReport>,
 }
 
 /// ソルバ adapter の抽象境界。
@@ -112,6 +131,14 @@ pub trait SolverAdapter: Send + Sync {
 
     /// 実行仕様からコマンドライン引数を組み立てる。
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String>;
+
+    /// 実行体に渡す環境変数。渡さないものは空のまま起動する。
+    fn envs_for(&self, _spec: &ExecutionSpec) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// 実行の後、作業ディレクトリに残った結果を読んで終わり方を確定する（Isabelle）。
+    fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
     fn answer_result(&self, answer: &str, expected: &str) -> (&'static str, Option<&'static str>);
@@ -170,13 +197,14 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（Z3・TLC）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC・Isabelle）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),
         };
         reg.register(Arc::new(Z3Adapter));
         reg.register(Arc::new(crate::adapter_tlc::TlcAdapter));
+        reg.register(Arc::new(IsabelleAdapter));
         reg
     }
 

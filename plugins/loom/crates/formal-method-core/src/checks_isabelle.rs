@@ -1,6 +1,6 @@
 //! `check-model`・`check-plan` の `isabelle-hol` 向けの静的な照合（#431）。Isabelle を走らせずに、
 //! 対象定理・ROOT・`.thy`・入力版が同じものを指すことだけを見る。証明が通るか、`sorry`・追加の公理・
-//! 定理を囲む locale の前提に頼っていないかは、実行する側（#432）が確かめる。
+//! 定理を囲む locale の前提に頼っていないかは、実行する側（`isabelle_source`・`adapter_isabelle`）が確かめる。
 //! 字句として読めない・知らない形は欠陥にし、通す側に倒さない。
 
 use crate::checks_common::defect;
@@ -11,10 +11,10 @@ use crate::types::IsabelleTarget;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const ROOT: &str = "ROOT";
+pub(crate) const ROOT: &str = "ROOT";
 /// session の親（HOL）が既に持ち、修飾の無い import なら `files` に無くてよい theory。
-const HOL_THEORIES: [&str; 3] = ["Main", "Complex_Main", "Pure"];
-const THEOREM_COMMANDS: [&str; 4] = ["theorem", "lemma", "corollary", "proposition"];
+pub(crate) const HOL_THEORIES: [&str; 3] = ["Main", "Complex_Main", "Pure"];
+pub(crate) const THEOREM_COMMANDS: [&str; 4] = ["theorem", "lemma", "corollary", "proposition"];
 /// 命題の終わり（証明の始まり）になる語。
 const PROOF_STARTS: [&str; 11] = [
     "by",
@@ -31,7 +31,7 @@ const PROOF_STARTS: [&str; 11] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
+pub(crate) enum Token {
     Word(String),
     /// `"…"` の中身。文字列定数（`''a  b''`）の空白は命題の一部で、`x''` のような名前もあり
     /// 字句だけでは定数の範囲が定まらないので、空白を書いたまま保つ。
@@ -42,7 +42,7 @@ enum Token {
 }
 
 impl Token {
-    fn is_word(&self, w: &str) -> bool {
+    pub(crate) fn is_word(&self, w: &str) -> bool {
         matches!(self, Token::Word(x) if x == w)
     }
 
@@ -98,7 +98,7 @@ fn quoted(text: &str) -> Option<(String, &str)> {
 }
 
 /// 外側の構文の字句。コメントは除く。閉じない引用・コメントがあれば `None`。
-fn tokenize(text: &str) -> Option<Vec<Token>> {
+pub(crate) fn tokenize(text: &str) -> Option<Vec<Token>> {
     const OPENS: [&str; 2] = ["‹", "\\<open>"];
     const CLOSES: [&str; 2] = ["›", "\\<close>"];
     let mut out = Vec::new();

@@ -1,6 +1,6 @@
 //! 子プロセスの起動・プロセスグループ停止・単調時計タイムアウト・出力上限・資源標本（FM-4 #295）。
 //!
-//! - 道具は絶対パス・空環境（`env_clear()`）・新しいプロセスグループ（`process_group(0)`）で起動する。
+//! - 道具は絶対パス・空環境（`env_clear()`。要る変数は adapter の `envs_for`）・新しいプロセスグループ（`process_group(0)`）で起動する。
 //! - タイムアウトは `std::time::Instant` の絶対期限で監視し、終了・停止時はプロセスグループごと停止する。
 //! - 終わり方の決定は `scheduler::ExecutionStateMachine` に一本化する。
 //! - 常駐メモリと CPU 時間は `ps -o rss=,time=` で標本を取る（記録のためだけで、標本では止めない）。
@@ -38,6 +38,52 @@ pub fn kill_group(pgid: u32) -> bool {
     {
         let _ = pgid;
         false
+    }
+}
+
+/// `root` の子孫の pid。`ps` を読めなければ空。
+fn descendants(root: u32) -> Vec<u32> {
+    let listing = find_executable("ps", None).and_then(|ps| {
+        Command::new(ps)
+            .args(["-A", "-o", "pid=,ppid="])
+            .env_clear()
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+    });
+    let text = listing.map_or_else(String::new, |o| {
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    });
+    let pairs: Vec<(u32, u32)> = text
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace().map(str::parse::<u32>);
+            Some((it.next()?.ok()?, it.next()?.ok()?))
+        })
+        .collect();
+    let mut found = vec![root];
+    let mut at = 0;
+    while at < found.len() {
+        let parent = found[at];
+        for (pid, ppid) in &pairs {
+            if *ppid == parent && !found.contains(pid) {
+                found.push(*pid);
+            }
+        }
+        at += 1;
+    }
+    found.split_off(1)
+}
+
+/// 実行中の道具を子孫ごと止める。Isabelle は証明のプロセスを別のグループで起こすので、
+/// 親を止める前に子孫を数え、それぞれのグループも止める。
+fn kill_tree(root: u32) {
+    let children = descendants(root);
+    kill_group(root);
+    for pid in children {
+        kill_group(pid);
     }
 }
 
@@ -101,6 +147,7 @@ pub fn run_process(
             start_failure,
             not_started_reason: reason,
             stats: ProcessStats::default(),
+            proof: None,
         };
 
     if abort_flag.load(Ordering::Acquire) {
@@ -118,6 +165,7 @@ pub fn run_process(
     let mut cmd = Command::new(executable);
     cmd.args(&args)
         .env_clear()
+        .envs(adapter.envs_for(spec))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -194,7 +242,7 @@ pub fn run_process(
                     guard.on_stdout(&chunk[..n])
                 };
                 if should_kill {
-                    kill_group(pgid);
+                    kill_tree(pgid);
                 }
             }
         });
@@ -210,7 +258,7 @@ pub fn run_process(
                         && started.elapsed() >= Duration::from_secs(spec.tool_time_limit_seconds)
                         && sm.lock().unwrap().on_tool_limit()
                     {
-                        kill_group(pgid);
+                        kill_tree(pgid);
                     }
                     let hit_abort = abort_flag.load(Ordering::Acquire);
                     let hit_deadline = spec.deadline.is_some_and(|d| Instant::now() >= d);
@@ -224,7 +272,7 @@ pub fn run_process(
                             }
                         };
                         if should_kill {
-                            kill_group(pgid);
+                            kill_tree(pgid);
                         }
                     }
                     thread::sleep(Duration::from_millis(5));
@@ -248,7 +296,9 @@ pub fn run_process(
 
     let mut sm_owned = sm.into_inner().unwrap();
     sm_owned.on_stderr(&stderr);
-    sm_owned.finish(exit_code, None, stats)
+    let mut outcome = sm_owned.finish(exit_code, None, stats);
+    adapter.settle(spec, &mut outcome);
+    outcome
 }
 
 #[cfg(test)]
