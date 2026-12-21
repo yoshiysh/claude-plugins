@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
@@ -1077,7 +1077,7 @@ function cmdWriteFindings(o) {
     const HStage = openLedger(import.meta.url, stateArg, { stage })
     // follow-up を先に書く。段の記録の前に落ちれば、記録の無い手として loom の driver が止める。
     const fdoc = { schema: 1, run, entry, round, hand, check: 'llm', items: followups, reproduced: [] }
-    const followupsName = `followups-${run}-${entry}-${round}-${hand}-llm.json`
+    const followupsName = followupsFile(fdoc)
     HStage.writeContract(followupsName, fdoc)
     const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings }
     const file = findingsFile(data)

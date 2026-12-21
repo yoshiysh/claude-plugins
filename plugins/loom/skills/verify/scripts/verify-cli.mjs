@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, findingsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
@@ -1058,8 +1058,9 @@ function handOf(o) {
 function cmdStageRepro(o) {
   const stateArg = need(o, 'state')
   const hand = handOf(o)
-  const fu = readContract(stateArg, KIND.AUDIT_FOLLOWUPS, { stage: hand.stage, file: `followups-${hand.run}-${hand.entry}-${hand.round}-4-llm.json` })
-  if (!fu) throw fail(`audit の follow-up の記録（out/audit/stages/${hand.stage}/followups-${hand.run}-${hand.entry}-${hand.round}-4-llm.json）が無い`, { stop: 'blocked', cause: 'input' })
+  const auditName = followupsFile({ run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'llm' })
+  const fu = readContract(stateArg, KIND.AUDIT_FOLLOWUPS, { stage: hand.stage, file: auditName })
+  if (!fu) throw fail(`audit の follow-up の記録（out/audit/stages/${hand.stage}/${auditName}）が無い`, { stop: 'blocked', cause: 'input' })
   const H = ledgerOf(o)
   return H.withLock(() => {
     const cur = H.loadOrNull(validate)
@@ -1105,8 +1106,9 @@ function cmdStageWriteFindings(o) {
     }
     const HStage = openLedger(import.meta.url, stateArg, { stage: hand.stage })
     // follow-up を先に書く。段の記録の前に落ちれば、記録の無い手として loom の driver が止める。
-    const followupsName = `followups-${hand.run}-${hand.entry}-${hand.round}-4-repro.json`
-    HStage.writeContract(followupsName, { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'repro', items: followups, reproduced })
+    const fdoc = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'repro', items: followups, reproduced }
+    const followupsName = followupsFile(fdoc)
+    HStage.writeContract(followupsName, fdoc)
     const data = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'repro', method: 'machine', findings }
     const file = findingsFile(data)
     HStage.writeContract(file, data)

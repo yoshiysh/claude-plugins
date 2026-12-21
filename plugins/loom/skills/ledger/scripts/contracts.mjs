@@ -634,7 +634,7 @@ export const FINDINGS_SCHEMA = {
 const FOLLOWUP_CLASSES = Object.freeze(['no_basis', 'quote_mismatch', 'no_runnable', 'awaiting_repro', 'not_reproduced', 'undetermined'])
 const FOLLOWUP_CAUSES = Object.freeze(['not_applicable', 'no_command', 'exhausted', 'not_run', 'unverifiable'])
 const followupsName = (check) => new RegExp(`^followups-[1-9]\\d*-[1-9]\\d*-[1-9]\\d*-[${HANDS.join('')}]-(${check})\\.json$`)
-const followupsFile = ({ run, entry, round, hand, check }) => `followups-${run}-${entry}-${round}-${hand}-${check}.json`
+export const followupsFile = ({ run, entry, round, hand, check }) => `followups-${run}-${entry}-${round}-${hand}-${check}.json`
 export const FOLLOWUPS_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   run: INT1,
