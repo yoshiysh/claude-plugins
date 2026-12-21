@@ -92,10 +92,11 @@ RunWith(c, o) ==
                  /\ UNCHANGED <<ranOn, outc>>
   /\ UNCHANGED <<found, plan, phase, status, prop>>
 
-\* 実行できると判定した後に入力を準備できなかった検査（TLC の .cfg が無いなど）は、記録を書かず skipped に入る。
+\* 入力を読めない・準備できない（TLC の .cfg が無い、isabelle の作業場所を作れないなど）、前回の記録を消せない検査は、記録を書かず skipped に入る。
+\* 検証器の有無を見る前に決まるものがあるので、検証器を使えることを前提にしない。
 \* 判定は付かない（未確認）ので、性質は検証済みにならず、状態は停止。変異 skipok は skipped に成功を付ける
 Skip(c) ==
-  /\ phase = "running" /\ st[c] = "pending" /\ UsableM(plan[c]) /\ plan[c] # "isabelle"
+  /\ phase = "running" /\ st[c] = "pending"
   /\ st' = [st EXCEPT ![c] = "skipped"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "skipok" THEN "ok" ELSE "none"]
   /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc>>
@@ -161,7 +162,7 @@ RejectIsUnrun == \A c \in Checks : st[c] = "rejected" => verdict[c] = "unrun"
 
 \* 成功でない性質があれば、状態は停止
 NotOkStops == phase = "done" => (prop # "verified" => status = "stopped")
-\* 入力を準備できずに飛ばした検査は判定を持たない
+\* 飛ばした検査は判定を持たない
 SkipNoVerdict == \A c \in Checks : st[c] = "skipped" => verdict[c] = "none"
 
 \* ---- 証人（破れる＝その状態に届く道がある） ----
@@ -175,6 +176,7 @@ W_Viol     == ~(\E c \in Checks : verdict[c] = "cex")
 W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
 W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
 W_Skip     == ~(\E c \in Checks : st[c] = "skipped")
+W_IsabelleSkip == ~(\E c \in Checks : st[c] = "skipped" /\ plan[c] = "isabelle")
 W_NotImplFound == ~(\E c \in Checks : st[c] = "recorded" /\ found[plan[c]] /\ plan[c] \notin Impl)
 W_IsabelleProved == ~(\E c \in Checks : ranOn[c] = "isabelle" /\ verdict[c] = "ok")
 W_NoProof  == ~(\E c \in Checks : outc[c] = "noproof")

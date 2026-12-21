@@ -135,9 +135,10 @@ impl Ran {
     }
 }
 
-/// `isabelle` のある `bin` を PATH の先頭に置いて `run-checks` を流し、検査の記録を読む。
+/// `isabelle` のある `bin` を PATH の先頭に置いて `run-checks` を流す。
 /// 呼ばれたら跡を残す偽の z3 を PATH に置き、別の検証器へ流れないことを毎回確かめる。
-fn run(dir: &Path, path: &str) -> Ran {
+/// `ISABELLE_LEAK` は、偽の isabelle が渡っていないことを確かめる変数。
+fn run_output(dir: &Path, path: &str) -> Value {
     let trap = dir.join("trap");
     let called = dir.join("z3-called");
     fs::create_dir_all(&trap).unwrap();
@@ -147,17 +148,24 @@ fn run(dir: &Path, path: &str) -> Ran {
     );
     let path = format!("{}:{path}", trap.display());
     let req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-22T00:00:01Z" });
-    let o = run_env(&["run-checks"], &req.to_string(), &[("PATH", &path)]);
+    let env = [("PATH", path.as_str()), ("ISABELLE_LEAK", "1")];
+    let o = run_env(&["run-checks"], &req.to_string(), &env);
     assert_eq!(o.code, Some(0), "stderr={}", o.stderr);
     let out: Value = serde_json::from_str(o.stdout.trim_end()).unwrap();
     assert_conforms(&out, "RunChecksOutput");
+    assert!(!called.exists(), "isabelle の検査で z3 を起こした");
+    let left = fs::read_dir(dir.join("work/isabelle")).map_or(0, |d| d.count());
+    assert_eq!(left, 0, "作業ディレクトリが残った");
+    out
+}
+
+/// `run-checks` を流し、検査の記録を読む。
+fn run(dir: &Path, path: &str) -> Ran {
+    let out = run_output(dir, path);
     let rec: Value =
         serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
     assert_conforms(&rec, "ContractChecks");
-    assert!(!called.exists(), "isabelle の検査で z3 を起こした");
     assert!(rec["payload"]["counterexample"].is_null());
-    let left = fs::read_dir(dir.join("work/isabelle")).map_or(0, |d| d.count());
-    assert_eq!(left, 0, "作業ディレクトリが残った");
     Ran {
         out,
         payload: rec["payload"].clone(),
@@ -326,6 +334,39 @@ fn rejected_cases() -> Vec<(&'static str, Case, &'static str)> {
             "unsupported_syntax",
         ),
         (
+            "root-sessions",
+            with(&|c| {
+                let root = c.files.get_mut("ROOT").unwrap();
+                *root = root.replace("theories", "sessions \"HOL-Library\"\n  theories");
+            }),
+            "unsupported_syntax",
+        ),
+        (
+            "root-options",
+            with(&|c| {
+                let root = c.files.get_mut("ROOT").unwrap();
+                *root = root.replace("theories", "options [quick_and_dirty]\n  theories");
+            }),
+            "unsupported_syntax",
+        ),
+        // ROOT の形の誤りは、定理の欠落と重なっても先に返る
+        (
+            "root-sessions-and-missing",
+            with(&|c| {
+                c.theorem = "absent".into();
+                let root = c.files.get_mut("ROOT").unwrap();
+                *root = root.replace("theories", "sessions \"HOL-Library\"\n  theories");
+            }),
+            "unsupported_syntax",
+        ),
+        (
+            "no-root",
+            with(&|c| {
+                c.files.remove("ROOT").unwrap();
+            }),
+            "invalid_target",
+        ),
+        (
             "session-name",
             with(&|c| {
                 c.session = "Loom-Reach".into();
@@ -357,6 +398,38 @@ fn replace(dir: &Path, rel: &str, from: &str, to: &str) {
     let text = fs::read_to_string(dir.join(rel)).unwrap();
     assert!(text.contains(from), "{from} が {rel} に無い");
     fs::write(dir.join(rel), text.replace(from, to)).unwrap();
+}
+
+#[test]
+fn a_state_dir_isabelle_cannot_read_leaves_no_record() {
+    let dir = temp_dir("日本語");
+    Case::reach().write(&dir);
+    let out = run_output(&dir, &fake(&dir, "receipt proved"));
+    assert!(!dir.join("out/checks/c1.json").exists());
+    let skipped = out["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{out}");
+    assert_eq!(skipped[0]["check_id"], json!("c1"));
+    let reason = skipped[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("state_dir"), "{reason}");
+    assert_eq!(out["executed"], json!([]));
+    assert_eq!(builds(&dir), 0);
+}
+
+#[test]
+fn a_check_that_never_started_has_a_record_without_a_proof() {
+    let dir = temp_dir("dependency");
+    Case::reach().write(&dir);
+    let (from, to) = ("\"depends_on\": []", "\"depends_on\": [\"c0\"]");
+    replace(&dir, "out/plan.json", from, to);
+    let r = run(&dir, &fake(&dir, "receipt proved"));
+    assert_eq!(r.verdict(), "未実行");
+    assert!(r.payload["proof"].is_null());
+    assert!(r.payload["unavailable_reason"].is_null());
+    assert_eq!(
+        r.out["executed"][0]["not_started_reason"],
+        json!("dependency")
+    );
+    assert_eq!(builds(&dir), 0);
 }
 
 #[test]

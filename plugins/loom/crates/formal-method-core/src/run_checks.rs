@@ -131,19 +131,23 @@ fn resolve_input_ref(state_dir: &Path, rel: &str) -> Result<PathBuf, InputError>
     Ok(state_dir.join(p))
 }
 
-/// `state_dir/out/models/*.json` を `ContractModel`（INV-V4）で検証して読み込み、`model_property_id -> clauses` を集める。
-fn load_model_clauses(state_dir: &Path) -> Result<BTreeMap<String, ModelPropClauses>, InputError> {
-    let mut map = BTreeMap::new();
-    let dir = state_dir.join("out").join("models");
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(map);
+/// `out/models/*.json` のパスを名前順に返す。無ければ空。
+fn model_paths(state_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(state_dir.join("out").join("models")) else {
+        return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
         .collect();
     paths.sort();
-    for path in paths {
+    paths
+}
+
+/// `state_dir/out/models/*.json` を `ContractModel`（INV-V4）で検証して読み込み、`model_property_id -> clauses` を集める。
+fn load_model_clauses(state_dir: &Path) -> Result<BTreeMap<String, ModelPropClauses>, InputError> {
+    let mut map = BTreeMap::new();
+    for path in model_paths(state_dir) {
         let label = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -428,15 +432,7 @@ fn file_stem(path: &str) -> &str {
 
 /// `out/models/*.json` を名前順に読む。読めないものは飛ばす。
 fn read_models(state_dir: &Path) -> Vec<Value> {
-    let Ok(entries) = fs::read_dir(state_dir.join("out").join("models")) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .collect();
-    paths.sort();
-    paths
+    model_paths(state_dir)
         .iter()
         .filter_map(|p| serde_json::from_slice(&fs::read(p).ok()?).ok())
         .collect()
@@ -1051,7 +1047,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             let verdict = match &read_err {
                 Some(e) => Err(Rejection::new(ProofResult::StaleInput, e.clone())),
                 None => isabelle_target(&isabelle_targets, &item)
-                    .and_then(|model| adapter_isabelle::admit(&item.id, Some(model), &texts)),
+                    .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts)),
             };
             match verdict {
                 Ok(a) => {

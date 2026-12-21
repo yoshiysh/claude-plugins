@@ -29,14 +29,17 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 | `NoProofNotOk` | 終了コード 0 でも、今回の実行・入力で対象の定理を証明した根拠が無い検査は成功にしない（#432） | `exitok` |
 | `RejectIsUnrun` | 入力を拒んだ isabelle の検査は `未実行`（#432） | `rejectok` |
 | `NotOkStops` | 成功でない性質（反例・実行失敗・時間切れ・飛ばした検査）があれば、状態は停止（SP-FORMALMETHOD-015） | `nofailstop` |
-| `SkipNoVerdict` | 入力を準備できずに飛ばした検査（記録なし）は判定を持たない | `skipok` |
+| `SkipNoVerdict` | 飛ばした検査（記録なし）は判定を持たない | `skipok` |
 | `LimitNotOk` | 検査ごとの時間の上限に達した検査は成功にしない（#383） | `limitok` |
 
-証人 `W_*` は、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、isabelle が証明する道・証明の根拠なしに正常終了する道・入力を拒む道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
+証人 `W_*` は、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、isabelle が証明する道・証明の根拠なしに正常終了する道・入力を拒む道・飛ばされる道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
 
 ## 探索の範囲とモデルの外
 
 - 検査は 3 つ、adapter は `z3`・`tlc`・`lean`・`isabelle`、各 adapter の見つかる・見つからないと検査ごとの計画 adapter の全ての組。実行 adapter があるのは `z3`・`tlc`・`isabelle`（`lean` は #384）。道具の終わり方は、正常・読めない出力・時間切れと、`isabelle` では証明の根拠の無い正常終了、他では違反を検査ごとに選ぶ。性質は 1 つで、3 つの検査の全てに依存する。
-- 飛ばした検査（`skipped`）は、実行できると判定した後に TLC の入力を準備・照合できなかった検査（`.cfg` が無い、入力がモデルの契約の `query_ref`・`config_ref` と違う、契約に性質が無いなど）で、`out/checks/<id>.json` を書かず `run-checks` の `skipped` に理由を残す。ただしモデルの契約との食い違い（契約に性質が無い場合を含む）は、前回の記録があれば先に消す（消せなければ理由にそれを書く）。このとき検証器が無い環境では `skipped` でなく `未実行` の記録を書く（`executed` に出る）。判定は付かない（`Skip`・`NotOkStops`）。記録の無い検査を性質の判定へどう入れるかは `aggregate` に渡す `check_verdicts` を作る呼び出し側の導出で、モデルの外（`has_unrunnable` と同じ扱い）。
+- 飛ばした検査（`skipped`）は、`out/checks/<id>.json` を書かず `run-checks` の `skipped` に理由を残す。判定は付かない（`Skip`・`NotOkStops`）。モデルは、どの adapter の検査も、検証器の有無によらず飛ばされうるとする。実装では次の順に決まる。
+  1. 検証器の有無を見る前: isabelle 以外（z3・tlc・lean）の入力を読めない。tlc の入力がモデルの契約と食い違う（契約に性質が無い場合を含む）か、isabelle の対象が前回の記録と違うか入力を拒むときは前回の記録を消し、消せなければ飛ばす。
+  2. 検証器があるとき: tlc の入力がモデルの契約と食い違う、tlc の入力（`.cfg` など）か isabelle の作業場所を準備できない。検証器が無ければ、ここでは飛ばさず `未実行` の記録を書く（`executed` に出る）。
+- 記録の無い検査を性質の判定へどう入れるかは `aggregate` に渡す `check_verdicts` を作る呼び出し側の導出で、モデルの外（`has_unrunnable` と同じ扱い）。
 - 拒んだ検査（`rejected`）は、isabelle の入力が対象と食い違う・許可していない書き方を含む検査で、`未実行` と `proof` の内訳を記録する。検証器が無い環境では `recorded` になる。どの入力を拒むか、根拠をどう確かめるかはモデルの外（`src/isabelle_source.rs`・`src/adapter_isabelle.rs`・`tests/isabelle_run.rs`）。
 - モデルの外（テストは `plugins/loom/crates/formal-method-core/` の `tests/` と `src/`）: 検証器の探し方（`PATH`・`TLA2TOOLS`・`ELAN_HOME` の順と理由コードの種類。`tool_probe.rs`）、未実行の記録が再利用されないことと、`force` が契約と合う本物の結果を消さないこと（`tool_unavailable.rs`。契約と食い違う記録は消える）、`has_unrunnable` を呼び出し側が `unavailable_reason` から立てること（fm-run の SKILL の手順。`tool_unavailable.rs` は `aggregate` に真を渡したときの `停止` だけを確かめ、導出は確かめない）、sanity と変異が z3 だけで走ること（`check-plan` が他の adapter の性質への配置を欠陥にする。`method_plan.rs`）、`max_checks`・`budget_seconds` による打ち切り、依存する検査の連鎖、判定の 6 値の優先順（`verdict.rs`）。

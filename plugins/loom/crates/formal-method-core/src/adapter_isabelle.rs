@@ -7,8 +7,8 @@
 //!
 //! 検査 theory の ML へ渡す文字列は、文字コードの列か 16 進だけで埋め込む。入力の字句は ML の本文に入らない。
 
-use crate::checks_isabelle::{self, HOL_THEORIES, ROOT, Subject};
-use crate::isabelle_source::{is_plain_name, rewrite, root_uses_only_hol, single_prop};
+use crate::checks_isabelle::{HOL_THEORIES, ROOT, Subject, check_references};
+use crate::isabelle_source::{rewrite_target, theory_name};
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
     WitnessAssert,
@@ -18,7 +18,7 @@ use crate::types::IsabelleTarget;
 use crate::verdict::End;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ISABELLE_ID: &str = "isabelle";
 /// 検査 theory の名前。入力の theory には使わせない。
-const CHECKER: &str = "Loom_Check_Target";
+pub(crate) const CHECKER: &str = "Loom_Check_Target";
 const RECEIPT_HEAD: &str = "loom-isabelle-receipt 1";
 /// `quick_and_dirty=false` の build が `sorry` を拒んだときの誤り。
 const SORRY_REFUSED: &str = "Cheating requires interactive or quick_and_dirty mode!";
@@ -141,16 +141,18 @@ impl IsabelleJob {
     }
 }
 
-/// 照合（`checks_isabelle`）の欠陥を理由へ写す。複数あれば、他の欠陥の原因になるものを先に返す。
+/// 参照の照合（`checks_isabelle`）の欠陥を理由へ写す。複数あれば、版の違い、ROOT の形、他の欠陥の順に先のものを返す。
 fn rejection_of(defects: &[Value]) -> Option<Rejection> {
     let result = |d: &Value| {
         let key = d["key"].as_str().unwrap_or("");
         let head = key.split(':').next().unwrap_or("");
         match head {
             "isabelle-digest" => (0, ProofResult::StaleInput),
-            "isabelle-theorem" => (2, ProofResult::TheoremMissing),
-            "isabelle-statement" => (3, ProofResult::StatementMismatch),
-            _ => (1, ProofResult::InvalidTarget),
+            // ROOT の欠落は kind が reference
+            "isabelle-root" if d["kind"] == "syntax" => (1, ProofResult::UnsupportedSyntax),
+            "isabelle-theorem" => (3, ProofResult::TheoremMissing),
+            "isabelle-statement" => (4, ProofResult::StatementMismatch),
+            _ => (2, ProofResult::InvalidTarget),
         }
     };
     let first = defects.iter().min_by_key(|d| result(d).0)?;
@@ -164,15 +166,10 @@ fn rejection_of(defects: &[Value]) -> Option<Rejection> {
 /// `files` は検査の `input_refs` を読んだ本文。照合は確定後の変更を見つけるため、実行のたびにやり直す。
 pub fn admit(
     label: &str,
-    model: Option<&ModelTarget>,
+    model: &ModelTarget,
     files: &BTreeMap<String, String>,
 ) -> Result<Admitted, Rejection> {
     let invalid = |detail: String| Rejection::new(ProofResult::InvalidTarget, detail);
-    let model = model.ok_or_else(|| {
-        invalid(format!(
-            "{label} の性質が out/models の isabelle-hol に無い"
-        ))
-    })?;
     let mut defects = Vec::new();
     let subject = Subject {
         label,
@@ -181,7 +178,7 @@ pub fn admit(
         query_ref: model.query_ref.as_deref(),
         target: Some(&model.target),
     };
-    let target = checks_isabelle::check(&subject, files, &mut defects);
+    let target = check_references(&subject, files, &mut defects);
     if let Some(r) = rejection_of(&defects) {
         return Err(r);
     }
@@ -192,44 +189,11 @@ pub fn admit(
             "{label} の input_refs がモデルの isabelle.files と一致しない"
         )));
     }
-
-    let file_name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
-    let stem = |p: &str| file_name(p).strip_suffix(".thy").map(String::from);
-    let stems: Vec<String> = files.keys().filter_map(|p| stem(p)).collect();
-    for name in stems.iter().chain([&target.session]) {
-        if !is_plain_name(name) || name == CHECKER || HOL_THEORIES.contains(&name.as_str()) {
-            return Err(invalid(format!(
-                "session・theory の名前 {name} を実行に使えない（英字で始まる英数字と _ だけ。HOL と検査用の名前は不可）"
-            )));
-        }
-    }
-    let statement = single_prop(&target.statement).ok_or_else(|| {
-        Rejection::new(
-            ProofResult::UnsupportedSyntax,
-            "statement が 1 つの命題でない（外側の \\<And>、assumes / shows、ASCII 以外は受けない）",
-        )
-    })?;
-    let local: BTreeSet<&str> = stems.iter().map(String::as_str).collect();
-    let mut theories = BTreeMap::new();
-    for (path, text) in files {
-        match stem(path) {
-            Some(s) => {
-                let body = rewrite(&s, text, &target.session, &local)?;
-                theories.insert(s, body);
-            }
-            None if file_name(path) == ROOT && !root_uses_only_hol(text) => {
-                return Err(Rejection::new(
-                    ProofResult::UnsupportedSyntax,
-                    "ROOT の親は HOL だけで、sessions は使えない",
-                ));
-            }
-            None => {}
-        }
-    }
+    let (statement, theories) = rewrite_target(&target, files)?;
     let theory = model
         .query_ref
         .as_deref()
-        .and_then(stem)
+        .and_then(theory_name)
         .ok_or_else(|| invalid(format!("{label} の query_ref が .thy でない")))?;
     Ok(Admitted {
         target_digest: sha256_bytes(
@@ -238,7 +202,7 @@ pub fn admit(
                 .as_bytes(),
         ),
         session: target.session,
-        theory,
+        theory: theory.to_string(),
         theorem: target.theorem,
         statement,
         theories,
@@ -258,7 +222,7 @@ fn ml_text(s: &str) -> String {
 /// - 登録された型の arity: 型宣言が作る「引数が HOL の基底の sort なら、その型も同じ sort」という命題そのもの。
 ///
 /// 型引数の sort の制約と、typedef の集合が空でない条件は前提として付くので、形は結論で見る。
-/// HOL の祖先は短い名前で引くが、入力の theory には HOL の名前を使わせない（`admit`）ので、取り違えない。
+/// HOL の祖先は短い名前で引くが、入力の theory には HOL の名前を使わせない（`rewrite_target`）ので、取り違えない。
 /// Main は ML の `Typedef` のためだけに import する。statement・定理・公理は対象の theory で読むので、
 /// Main を import しない theory でも読みは変わらない。
 fn checker_theory(job: &IsabelleJob) -> String {
@@ -458,6 +422,7 @@ fn failed_build(outcome: &ExecutionOutcome) -> (ProofResult, String) {
     )
 }
 
+/// 起動した実行の結果。始まらなかった実行は `settle` に来ない（`run_process`）。
 fn judge(
     outcome: &ExecutionOutcome,
     receipt: Option<&str>,
@@ -467,11 +432,10 @@ fn judge(
     if end.time_limit_hit.is_some() {
         return (ProofResult::Timeout, "時間の上限に達した".to_string());
     }
-    if !end.started || end.stopped_by.is_some() {
-        let why = outcome.start_failure.clone();
+    if end.stopped_by.is_some() {
         return (
             ProofResult::NotFinished,
-            why.unwrap_or_else(|| "build が終わる前に止めた".to_string()),
+            "build が終わる前に止めた".to_string(),
         );
     }
     if outcome.exit_code != Some(0) {
@@ -743,6 +707,14 @@ mod tests {
             let (got, _) = judge(&outcome(end, exit, ""), text.as_deref(), &job());
             assert_eq!(got, want, "{label}");
         }
+    }
+
+    #[test]
+    fn a_run_stopped_after_it_started_is_not_finished_even_with_a_good_receipt() {
+        let proved = receipt("a1", &"d".repeat(64), "proved");
+        let end = End::stopped("その他", None, false);
+        let (got, _) = judge(&outcome(end, None, ""), Some(&proved), &job());
+        assert_eq!(got, ProofResult::NotFinished);
     }
 
     #[test]

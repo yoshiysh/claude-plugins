@@ -201,7 +201,7 @@ flowchart TD
 
 ### Isabelle/HOL のモデルと計画（#431）
 
-対象定理と入力の対応は、モデルの性質の `isabelle`（`$defs/IsabelleTarget`）に 1 度だけ持つ。`plan-skeleton` は `files` を検査の `input_refs` に写し、`check-plan` は同じ値で照合をやり直す。照合の規則は `checks_isabelle.rs` が正本。
+対象定理と入力の対応は、モデルの性質の `isabelle`（`$defs/IsabelleTarget`）に 1 度だけ持つ。`plan-skeleton` は `files` を検査の `input_refs` に写し、`check-plan` は同じ値で照合をやり直す。照合の規則は `checks_isabelle.rs` が正本。下の対応に欠陥が無ければ、`check-model` と `check-plan` は `run-checks` と同じ文法（`isabelle_source.rs`）も見て、外れた書き方を欠陥 `isabelle-grammar` にする。実行側だけが拒むと、fm-model が直せる段を過ぎてから `未実行` になるためである。
 
 | 対応 | 照らすもの |
 |---|---|
@@ -212,14 +212,14 @@ flowchart TD
 
 - **ROOT を `config_ref` に載せない**: `config_ref` は主の入力と同名であることを要求する（TLC の規則）ので、`ROOT` では必ず落ちる。
 - **読めない形は拒む**: `.thy` と `ROOT` は字句だけを読む。受け付けない書き方は、正しい Isabelle でも欠陥にする。
-- **照合の外**: 証明の成否、`sorry`・追加の公理、locale などの囲みが足す前提、親 session の信頼は見ない。次の実行が確かめる。
+- **照合の外**: 証明の成否と oracle は見ない。次の実行が確かめる。`sorry`・`axiomatization`・`locale` などは文法が拒む。
 
 ### Isabelle の実行（#432）
 
 `run-checks` は `isabelle` の検査を `IsabelleAdapter`（`adapter_isabelle.rs`）で流す。`.thy` は信頼しない。Isabelle の theory は `ML` などで任意のコードを実行でき、終了コード 0 は対象の定理を証明したことを示さないためである。
 
 1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を再利用するかを決めるより先に行う。`input_digests` に `out/models` は入らないので、記録の `proof.target_digest` が今の対象と違えば前回の記録を消す。
-2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
+2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本。上の照合と共有する）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
 3. **隔離する**: 実行ごとの作業ディレクトリ（`state_dir/work/isabelle/<検査 id>-<pid>`、実行後に消す）に、`HOL` を親にした `ROOT`、書き直した theory、検査用の theory を生成する。`HOME` も新しくし、利用者の設定と過去の build の記録を読ませない。環境変数は `PATH` と `HOME`・`USER_HOME` だけを渡す。一時ファイルは Isabelle の既定の `/tmp` を使い、ネットワークは遮断しない。
 4. **確かめる**: 検査用の theory が、対象定理の存在、命題と `statement` の一致、oracle、定義と typedef 以外に足された公理を調べ、実行ごとの番号と対象の指紋を付けて結果ファイルに書く。入力の文字列は文字コードの列で渡すので、ML の本文に入らない。
 
@@ -233,12 +233,15 @@ flowchart TD
 | build が失敗した | 実行失敗 | `proof_failed` |
 | 終了コードは 0 だが、結果が無い・今回のものでない | 実行失敗 | `no_evidence`・`stale_result` |
 | 検査の時間の上限か依頼元の上限に達した | 時間切れ | `timeout` |
-| 他の理由で終わる前に止めた | 未実行 | `not_finished` |
+| 起動した後、他の理由で止めた | 未実行 | `not_finished` |
+| 起動の前に終わった（依存する検査が成功でない・依頼元の上限に達していた・中断・プロセスを起動できない） | 未実行 | 無し（`run-checks` の出力の `not_started_reason` か `start_failure`） |
 | Isabelle が無い | 未実行 | 無し（`unavailable_reason`） |
+| 作業場所を用意できない・`max_checks` に達した・前回の記録を消せない | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。前回の記録が `out/checks` に残ることがあるので、今回の結果として読まない |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
 - **止め方**: Isabelle は証明のプロセスを別のプロセスグループで起こすので、時間の上限では子孫のグループも止める。
-- **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、外側の `\<And>`、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
+- **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
+- **場所の限界**: `state_dir` の、symlink を解決した後の絶対パスに使えるのは ASCII の表示文字と空白で、`\ $ : " ' ~` は使えない（Isabelle がパスとして読めない）。`input_refs` は symlink をたどるので `state_dir` の外のファイルも読めるが、本文は契約の digest と照らし、実行するのは書き直した複製だけである。
 - **検査**: 判定は `tests/isabelle_run.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
 
 ## 移行順序と並存戦略
