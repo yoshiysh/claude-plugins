@@ -20,3 +20,7 @@ jobs:
           key: isabelle-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/formal/isabelle/check.sh') }}
       - run: time make setup-isabelle
       - run: make formal-isabelle
+      - name: Recheck the cached archive and rebuild both sessions
+        run: |
+          time make setup-isabelle
+          make formal-isabelle
