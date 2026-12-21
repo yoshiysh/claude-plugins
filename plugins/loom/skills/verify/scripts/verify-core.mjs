@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, contentHash, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
@@ -267,11 +267,11 @@ export const reproTodo = (L) => arr(L.repro_queue)
     : f.origin !== 'stage' && itemMode(f) === modeGroup(L)))
   .filter((f) => !L.repro_results[f.id] || L.repro_results[f.id].key !== reproKeyOf(L, f))
 // audit の follow-up の記録の再現を待つ項（awaiting_repro）を、鍵 key の段の項として積む。id は鍵と指摘の鍵から決め、result path に使える文字だけにする。
-export function addStageItems(L, key, items, sha) {
+export function addStageItems(L, key, items) {
   const added = []
   for (const it of arr(items)) {
     if (!it || it.class !== 'awaiting_repro') continue
-    const id = `S${sha(`${key}#${it.key}`).slice(0, 12)}`
+    const id = `S${contentHash(`${key}#${it.key}`).slice(0, 12)}`
     if (arr(L.repro_queue).some((f) => f.id === id)) continue
     L.repro_queue.push({ id, claim: String(it.claim || ''), paths: it.path ? [it.path] : [], evidence_level: 1, claim_kind: 'behavior', origin: 'stage', hand_key: key, src: it })
     added.push(id)

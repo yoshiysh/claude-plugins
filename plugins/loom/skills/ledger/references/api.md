@@ -317,6 +317,8 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `AUDIT_FINDINGS` | `out/audit/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FINDINGS_SCHEMA`（下の「指摘の契約」） |
 | `VERIFY_FINDINGS` | `out/verify/stages/<stage>/findings-…-<check>.json`（`check` は `VERIFY_CHECKS`） | `FINDINGS_SCHEMA` |
 | `LOOM_FINDINGS` | `out/loom/stages/<stage>/findings-…-<check>.json`（`check` は `LOOM_CHECKS`） | `FINDINGS_SCHEMA` |
+| `AUDIT_FOLLOWUPS` | `out/audit/stages/<stage>/followups-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FOLLOWUPS_SCHEMA`（下の「指摘の契約」の follow-up の記録。P2c で登録） |
+| `VERIFY_FOLLOWUPS` | `out/verify/stages/<stage>/followups-…-<check>.json`（`check` は `repro`） | `FOLLOWUPS_SCHEMA`（同） |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
 | `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
 | `RUN_SELF` | `out/run/self-<owner>.json` | `RUN_SELF_SCHEMA`（持ち主ごとの自分の run の束縛。同） |

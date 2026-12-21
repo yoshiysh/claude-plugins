@@ -128,6 +128,8 @@ export function validateStageSpecs(specs) {
       // 再現は生成物を動かす手 4 だけが持つ（手 2 の対象は段の設計で、動かせる物が無い）。
       if (Object.hasOwn(ch, 'repro') && typeof ch.repro !== 'boolean') p.push(`STAGE_SPECS.${id}.checks.${h}.repro が真偽値でない`)
       if (h === 'hand2' && ch.repro === true) p.push(`STAGE_SPECS.${id}.checks.hand2 は repro を持てない`)
+      // 再現は LLM の検査が書いた follow-up の記録を読むので、LLM の検査の無い手には置けない。
+      if (ch.repro === true && !ch.llm) p.push(`STAGE_SPECS.${id}.checks.${h} は llm の無い手に repro を持てない`)
     }
   }
   return p

@@ -153,6 +153,8 @@ const withHand = (stage, hand, extra) => ({
 for (const [label, specs] of [
   ['手 2 に repro: true', withHand('test', 'hand2', { repro: true })],
   ['手 4 の repro が真偽値でない', withHand('test', 'hand4', { repro: 'yes' })],
+  // 再現の手は手 4 の LLM が書く follow-up から指摘を積むので、llm の無い手 4 の repro は必ず blocked になる
+  ['llm の無い手 4 に repro: true', withHand('test', 'hand4', { llm: undefined })],
 ]) {
   test(`P2c driver-repro-position(data): validateStageSpecs は ${label} を拒む`, () => {
     assert.ok(validateStageSpecs(specs).length > 0, `${label} を受けた`)

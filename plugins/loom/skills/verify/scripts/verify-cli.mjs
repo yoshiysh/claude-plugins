@@ -1047,7 +1047,6 @@ function cmdExperiment(o) {
 }
 
 // ---------------- 段の再現（loom の手 4 の再現の手。references/design.md「段の再現」） ----------------
-const sha = (x) => createHash('sha256').update(x).digest('hex')
 function handOf(o) {
   const stage = need(o, 'stage')
   if (!STAGE_IDS.includes(stage)) throw fail(`--stage が段の外: ${stage}（段は ${STAGE_IDS.join('・')}）`)
@@ -1073,7 +1072,7 @@ function cmdStageRepro(o) {
     L.fail_streak = 0
     L.stage_key = hand.key
     L.stopped = null
-    const added = addStageItems(L, hand.key, fu.items, sha)
+    const added = addStageItems(L, hand.key, fu.items)
     if (cur) persist(H, L)
     else initLedger(H, L, repo)
     return { ok: true, mode: 'repro', key: hand.key, queued: added.length }

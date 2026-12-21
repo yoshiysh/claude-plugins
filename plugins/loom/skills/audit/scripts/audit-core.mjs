@@ -365,12 +365,14 @@ const FRAME_FIELDS = ['plan', 'plan_history', 'plan_round', 'plan_verdicts', 'pl
 export const saveFrame = (L, sig) => {
   L.frames[L.phase] = { sig, fields: structuredClone(Object.fromEntries(FRAME_FIELDS.map((k) => [k, L[k]]))) }
 }
-// 戻した枠が計画を終えた形のときだけ使う。そうでなければ startPhase の新しい形のまま計画し直す。
-const frameSettled = (L) => {
+// 回答の無い計画の欠陥（decide が計画の段へ戻す条件。戻した枠が閉じているかも同じ条件で見る）。
+export function openPlanDefects(L) {
   const answered = new Set((L.answers || []).map((a) => a.target))
-  return !planWanted(L) && !L.plan_defects.some((d) => !answered.has(d.id)) && !L.plan_replan && !unverifiedPlanLenses(L).length
-    && C.arr(L.plan && L.plan.lenses).every((pl) => L.lenses.some((l) => l.id === pl.id))
+  return L.plan_defects.filter((d) => !answered.has(d.id))
 }
+// 戻した枠が計画を終えた形のときだけ使う。そうでなければ startPhase の新しい形のまま計画し直す。
+const frameSettled = (L) => !planWanted(L) && !openPlanDefects(L).length && !L.plan_replan && !unverifiedPlanLenses(L).length
+  && C.arr(L.plan && L.plan.lenses).every((pl) => L.lenses.some((l) => l.id === pl.id))
 export function restoreFrame(L, sig) {
   const saved = L.frames[L.phase]
   if (!saved || saved.sig !== sig) return false
@@ -1213,9 +1215,9 @@ export function decide(L) {
     const open = L.target_gaps.filter((g) => !answered.has(g.id))
     if (open.length) return { stop: 'needs_input', reasons: ['対象に受け持てる単位が無い目標の部分がある'], questions: open.map((g) => ({ id: g.id, text: `${g.goal_id}: ${g.reason}`, ...noAdvice('対象に受け持てる単位が無い目標の部分を、対象を足すか目標から外すかは依頼の意図の判断', STATUS_REF) })) }
   }
-  const openPlanDefects = L.plan_defects.filter((d) => !answered.has(d.id))
-  if (openPlanDefects.length && L.plan_round > PLAN_ROUNDS) {
-    return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: openPlanDefects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）`, ...noAdvice('計画の欠陥が巡を重ねても消えなかった。計画を受け入れるか目標を直すかは利用者の判断', STATUS_REF) })) }
+  const defects = openPlanDefects(L)
+  if (defects.length && L.plan_round > PLAN_ROUNDS) {
+    return { stop: 'needs_input', reasons: [`計画の欠陥が ${PLAN_ROUNDS + 1} 巡で消えなかった`], questions: defects.map((d) => ({ id: d.id, text: `${d.claim}（引用: ${d.quote}）`, ...noAdvice('計画の欠陥が巡を重ねても消えなかった。計画を受け入れるか目標を直すかは利用者の判断', STATUS_REF) })) }
   }
   // 計画が既にある（再計画）ときは、呼ぶ側の観点があっても計画の落ちで止める。止めないと落ちた計画役が max_agents_total まで起こし直される。
   if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && (needPlan(L) || L.plan)) {
@@ -1224,7 +1226,7 @@ export function decide(L) {
   if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
     return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義', 'out/audit/ の status') }] }
   }
-  if (planWanted(L) || openPlanDefects.length || L.plan_replan) return { step: 'plan' }
+  if (planWanted(L) || defects.length || L.plan_replan) return { step: 'plan' }
   if (L.plan) {
     const openQ = (L.plan.questions || []).filter((q) => !answered.has(q.id))
     if (openQ.length) return { stop: 'needs_input', reasons: ['計画役が利用者への質問を出した'], questions: openQ.map((q) => ({ id: q.id, text: `${q.question}（理由: ${q.why_value_judgment}）`, ...planQuestionAdvice(q) })) }

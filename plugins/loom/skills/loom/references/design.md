@@ -449,10 +449,11 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **開示（`disclosures`）。** 並びの正本はこの段落で、各行の文言は `loom-report.mjs` の `buildReport` が正本（ここに写さない）。`buildReport` はこの順に組む。
 1. playbook で外した段と理由（playbook の run だけ）。
 2. 2 周目の軽い指摘（`medium`・`low` だけが残って開示して合格した段の指摘。playbook の run だけ）。
-3. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
-4. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
-5. `notes`（`prevent` の行を除く）。
-6. `unverified`。
+3. follow-up（audit と verify の follow-up の記録の項。段・周・手と区分ごとに 1 行。再現を待つ項は、同じ入り・周の verify の記録が扱っていれば出さず、扱っていなければ「判定できなかった（再現が流れていない）」と出す。playbook の run だけ）。
+4. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
+5. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
+6. `notes`（`prevent` の行を除く）。
+7. `unverified`。
 
 `reportNotes` に、受け入れた未再現の症状の行（`再現の基準 <id> は症状が起きないまま進めた（未再現）`。SKILL.md と上の「再現のテスト（#328）」が約束し、これまで書かれていなかった）を足す。`next` の停止の出力は、これまで complete だけが `notes` を載せたが、停止の種類によらず `report` を載せる。
 

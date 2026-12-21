@@ -73,17 +73,14 @@ const checkStageArg = (v) => {
   if (!STAGE_IDS.includes(v)) throw fail(`--stage が段の外: ${v}（段は ${STAGE_IDS.join('・')}）`)
   return v
 }
-function layerFilesOf(raw, repo) {
-  if (raw === undefined) return null
-  let data
-  try { data = JSON.parse(raw) } catch (e) { throw fail(`--layer-files を JSON として読めない（${e.message}）`) }
-  const ps = layerFilesProblems(data)
-  if (ps.length) throw fail(`--layer-files が不正: ${ps.join(' / ')}`)
+// 層ごとの path の列を repo からの相対にする（--layer-files と --stage-hand の 1 つの規則）。読めない path は missing に足す。
+// keep と等しい値はファイルでなく名前（goal_text_rel）なので、解決せずに残す。
+function relLayerFiles(map, repo, missing, keep = null) {
   const out = {}
-  const missing = []
-  for (const [layer, list] of Object.entries(data)) {
+  for (const [layer, list] of Object.entries(map)) {
     const rels = []
     for (const p of list) {
+      if (keep !== null && p === keep) { if (!rels.includes(p)) rels.push(p); continue }
       const abs = path.resolve(repo, p)
       if (!existsSync(abs)) { missing.push(abs); continue }
       const rel = path.relative(repo, abs) || path.basename(abs)
@@ -91,11 +88,20 @@ function layerFilesOf(raw, repo) {
     }
     out[layer] = rels
   }
+  return out
+}
+function layerFilesOf(raw, repo) {
+  if (raw === undefined) return null
+  let data
+  try { data = JSON.parse(raw) } catch (e) { throw fail(`--layer-files を JSON として読めない（${e.message}）`) }
+  const ps = layerFilesProblems(data)
+  if (ps.length) throw fail(`--layer-files が不正: ${ps.join(' / ')}`)
+  const missing = []
+  const out = relLayerFiles(data, repo, missing)
   if (missing.length) throw fail('--layer-files に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
   return out
 }
 // --stage-hand（loom が段の LLM の手に載せる印）。層ごとの照らす先と対象を、--layer-files と同じ規則で repo からの相対にする。
-// goal_text_rel と等しい値はファイルでなく goal の本文を指す名前なので、解決せずにそのまま残す。
 function stageHandOf(raw, repo, goalContract) {
   if (raw === undefined) return null
   let data
@@ -111,21 +117,11 @@ function stageHandOf(raw, repo, goalContract) {
   const relOf = (key) => {
     const m = data[key]
     if (!m || typeof m !== 'object' || Array.isArray(m)) throw fail(`${SHAPE}。${key} が object でない`)
-    const out = {}
     for (const [layer, list] of Object.entries(m)) {
       if (!LAYER_IDS.includes(layer)) throw fail(`--stage-hand の ${key} に知らない層: ${layer}`)
       if (!Array.isArray(list) || list.some((p) => !C.isStr(p))) throw fail(`--stage-hand の ${key}.${layer} が path の配列でない`)
-      const rels = []
-      for (const p of list) {
-        if (p === data.goal_text_rel) { if (!rels.includes(p)) rels.push(p); continue }
-        const abs = path.resolve(repo, p)
-        if (!existsSync(abs)) { missing.push(abs); continue }
-        const rel = path.relative(repo, abs) || path.basename(abs)
-        if (!rels.includes(rel)) rels.push(rel)
-      }
-      out[layer] = rels
     }
-    return out
+    return relLayerFiles(m, repo, missing, data.goal_text_rel)
   }
   const basisRel = relOf('basis')
   const targetsRel = relOf('targets')
