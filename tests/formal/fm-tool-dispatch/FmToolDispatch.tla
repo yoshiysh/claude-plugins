@@ -6,9 +6,9 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANT Mut
 
-Adapters == {"z3", "tlc", "lean"}
+Adapters == {"z3", "tlc", "lean", "isabelle"}
 Checks   == {"c1", "c2", "c3"}
-\* 実行 adapter があるのは z3 と tlc（lean は見つかっても adapter_not_implemented。#384）。tlc は java と jar の両方が見つかったときだけ found
+\* 実行 adapter があるのは z3 と tlc（lean・isabelle は見つかっても adapter_not_implemented。#384・#432）。tlc は java と jar の両方が見つかったときだけ found
 Impl     == {"z3", "tlc"}
 \* 道具が返す終わり方: 成功の message つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限
 Outs     == {"clean", "viol", "garbled", "limit"}
@@ -160,4 +160,5 @@ W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
 W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
 W_Skip     == ~(\E c \in Checks : st[c] = "skipped")
 W_NotImplFound == ~(\E c \in Checks : st[c] = "recorded" /\ found[plan[c]] /\ plan[c] \notin Impl)
+W_IsabelleFound == ~(\E c \in Checks : st[c] = "recorded" /\ found["isabelle"] /\ plan[c] = "isabelle")
 ====

@@ -1,9 +1,9 @@
-//! #340: 検証器の発見（`probe-tools`）。z3・TLC（tla2tools.jar と java）・Lean を、いまの環境にあるものだけで探す。
+//! #340: 検証器の発見（`probe-tools`）。z3・TLC（tla2tools.jar と java）・Lean・Isabelle を、いまの環境にあるものだけで探す。
 //! 導入はしない。見つからない・使えないときは閉集合の理由コードで返し、`run-checks` がその adapter の検査を未実行にする。
 
 use crate::adapter_z3::{Z3Adapter, find_executable, is_executable_file, run_probe};
 use crate::error::InputError;
-use crate::methods::{ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
+use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
 use crate::schema;
 use crate::solver::{PreparedTool, SolverAdapter};
 use crate::types;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const ALL: [&str; 3] = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_LEAN];
+pub const ALL: [&str; 4] = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_LEAN, ADAPTER_ISABELLE];
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -271,7 +271,43 @@ fn probe_lean(env: &ToolEnv, lean_dir: Option<&Path>) -> AdapterStatus {
     }
 }
 
-/// 指定の adapter（無指定は全て）を探す。順序は z3・tlc・lean に固定する。
+fn probe_isabelle(env: &ToolEnv) -> AdapterStatus {
+    let Some(exe) = find_executable("isabelle", env.path.as_deref().or(Some(""))) else {
+        return AdapterStatus::unavailable(
+            ADAPTER_ISABELLE,
+            "executable_not_found",
+            "PATH に isabelle の実行体が見つからない".to_string(),
+        );
+    };
+    let mut envs: Vec<(&str, String)> = Vec::new();
+    if let Some(p) = &env.path {
+        envs.push(("PATH", p.clone()));
+    }
+    if let Some(h) = &env.home {
+        envs.push(("HOME", h.display().to_string()));
+    }
+    let version = run_version(&exe, &["version"], &envs, None).and_then(|(out, _)| {
+        first_line(&out)
+            .filter(|l| l.starts_with("Isabelle"))
+            .ok_or_else(|| "isabelle version の出力が版でない".to_string())
+    });
+    match version {
+        Ok(version) => AdapterStatus {
+            adapter: ADAPTER_ISABELLE,
+            available: true,
+            executable: Some(exe.display().to_string()),
+            version: Some(version),
+            unavailable_reason: None,
+        },
+        Err(e) => AdapterStatus::unavailable(
+            ADAPTER_ISABELLE,
+            "version_unreadable",
+            format!("isabelle の版を読めない: {e}"),
+        ),
+    }
+}
+
+/// 指定の adapter（無指定は全て）を探す。順序は `ALL` に固定する。
 pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<AdapterStatus> {
     let env = ToolEnv::from_process();
     ALL.iter()
@@ -279,12 +315,13 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
         .map(|id| match *id {
             ADAPTER_Z3 => probe_z3(),
             ADAPTER_TLC => probe_tlc(&env),
+            ADAPTER_ISABELLE => probe_isabelle(&env),
             _ => probe_lean(&env, lean_dir),
         })
         .collect()
 }
 
-/// run-checks 用。Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。z3・TLC は実行 adapter がある。
+/// run-checks 用。Lean と Isabelle は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。z3・TLC は実行 adapter がある。
 pub fn probe_for_run(adapter: &str) -> AdapterStatus {
     let ids = [adapter.to_string()];
     let mut status = probe(Some(&ids), None)
@@ -297,7 +334,7 @@ pub fn probe_for_run(adapter: &str) -> AdapterStatus {
                 format!("未知の adapter: {adapter}"),
             )
         });
-    // TLC は adapter_tlc.rs が実行できる。実行がまだ無いのは Lean だけ（#384）
+    // TLC は adapter_tlc.rs が実行できる。実行がまだ無いのは Lean（#384）と Isabelle（#432）
     if status.available && adapter != ADAPTER_TLC {
         status.available = false;
         status.unavailable_reason = Some(UnavailableReason {

@@ -237,7 +237,28 @@ pub struct SkeletonProperty {
     /// tla+ の `.cfg`。モデルの性質の `config_ref` と同じ値（check-model が照らしたもの）。検査の `input_refs` に写す。
     #[serde(default)]
     pub config_ref: Option<String>,
+    /// isabelle-hol の対象定理と入力版。`files` を検査の `input_refs` に写す。
+    #[serde(default)]
+    pub isabelle: Option<IsabelleTarget>,
     pub sanity: Vec<SanityQuery>,
+}
+
+/// `$defs/IsabelleTarget`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsabelleTarget {
+    pub session: String,
+    pub theorem: String,
+    pub statement: String,
+    pub files: Vec<IsabelleFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsabelleFile {
+    #[serde(rename = "ref")]
+    pub path: String,
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

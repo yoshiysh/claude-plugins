@@ -6,11 +6,12 @@ use common::{assert_conforms, assert_deterministic, assert_input_error_value, ca
 use serde_json::{Value, json};
 
 const SUB: &str = "select-method";
-const KINDS: [&str; 4] = [
+const KINDS: [&str; 5] = [
     "safety",
     "liveness",
     "quantity_bound",
     "parametric_generality",
+    "inductive_property",
 ];
 const SIZES: [&str; 4] = ["small", "large", "unbounded", "unknown"];
 const CERTS: [&str; 5] = [
@@ -144,6 +145,30 @@ fn parametric_generality_is_a_proof_not_a_bounded_check() {
     assert_eq!(s["guarantee"], json!("無界の証明"));
 }
 
+/// #431: 帰納的に定義した集合・データの性質は Isabelle/HOL。z3 は帰納をしないので、素材があって SMT で書けるときだけ z3。
+#[test]
+fn inductive_properties_go_to_isabelle_unless_smt_has_a_certificate() {
+    for size in SIZES {
+        for cert in CERTS {
+            for smt in [false, true] {
+                let s = pick("inductive_property", size, cert, smt);
+                if smt && cert != "none" {
+                    assert_eq!(s["reason_code"], json!("certificate-smt"), "{cert} {size}");
+                    continue;
+                }
+                assert_eq!(s["formalism"], json!("isabelle-hol"), "{cert} {size} {smt}");
+                assert_eq!(s["adapter"], json!("isabelle"));
+                assert_eq!(s["guarantee"], json!("無界の証明"));
+                assert_eq!(s["reason_code"], json!("inductive-isabelle"));
+                assert_eq!(
+                    s["not_chosen"],
+                    json!([{ "formalism": "lean4", "reason_code": "inductive-prefers-isabelle" }])
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn unbounded_state_machine_without_certificate_has_no_suitable_method() {
     // 有限化できず素材も無い安全性・活性は、範囲を限った検査にも落とさない（黙って別手法にしない）
@@ -156,7 +181,7 @@ fn unbounded_state_machine_without_certificate_has_no_suitable_method() {
 
 #[test]
 fn every_combination_is_consistent_with_the_invariants() {
-    // 160 通りの全組合せ: 手法・adapter・保証・理由コードの対応と、選んではいけない組合せの不在
+    // 200 通りの全組合せ: 手法・adapter・保証・理由コードの対応と、選んではいけない組合せの不在
     let mut props = Vec::new();
     for k in KINDS {
         for sz in SIZES {
@@ -170,7 +195,7 @@ fn every_combination_is_consistent_with_the_invariants() {
     let out = call(SUB, &json!({ "properties": props }));
     assert_conforms(&out, "SelectMethodOutput");
     let sels = out["selections"].as_array().unwrap();
-    assert_eq!(sels.len(), 160);
+    assert_eq!(sels.len(), 200);
     for (p, s) in props_iter(sels) {
         let (kind, size, cert) = (p[0], p[1], p[2]);
         let adapter = s["adapter"].as_str();
@@ -179,11 +204,12 @@ fn every_combination_is_consistent_with_the_invariants() {
         // 手法・adapter・保証は 3 つとも null か、3 つとも値を持つ
         assert_eq!(adapter.is_some(), formalism.is_some(), "{p:?}");
         assert_eq!(adapter.is_some(), guarantee.is_some(), "{p:?}");
-        // 写像: smt-lib→z3、tla+→tlc、lean4→lean
+        // 写像: smt-lib→z3、tla+→tlc、lean4→lean、isabelle-hol→isabelle
         match (formalism, adapter) {
             (Some("smt-lib"), Some("z3"))
             | (Some("tla+"), Some("tlc"))
             | (Some("lean4"), Some("lean"))
+            | (Some("isabelle-hol"), Some("isabelle"))
             | (None, None) => {}
             other => panic!("写像に合わない {other:?} {p:?}"),
         }
@@ -213,6 +239,13 @@ fn every_combination_is_consistent_with_the_invariants() {
         if kind == "quantity_bound" && cert == "none" && size != "small" {
             assert_eq!(adapter, None, "{p:?}");
         }
+        // Isabelle は帰納的性質だけ（既存の種類の選択を変えない）。帰納的性質を列挙で済ませない
+        if adapter == Some("isabelle") {
+            assert_eq!(kind, "inductive_property", "{p:?}");
+        }
+        if kind == "inductive_property" {
+            assert!(matches!(adapter, Some("isabelle" | "z3")), "{p:?}");
+        }
         // パラメータに対する一般性を TLC に流さない
         if kind == "parametric_generality" {
             assert_ne!(adapter, Some("tlc"), "{p:?}");
@@ -238,7 +271,10 @@ fn every_combination_is_consistent_with_the_invariants() {
         }
         // 保証の強さの理由: 無界の証明は素材か一般性が根拠
         if guarantee == Some("無界の証明") && !bounded {
-            assert!(cert != "none" || kind == "parametric_generality", "{p:?}");
+            assert!(
+                cert != "none" || matches!(kind, "parametric_generality" | "inductive_property"),
+                "{p:?}"
+            );
         }
     }
 }

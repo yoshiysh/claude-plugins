@@ -49,9 +49,10 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 | 数量の上界（素材なし・小さい構成） | SMT で書けるなら `smt-lib`（z3）で有限に展開して上界と到達を見る。書けなければ `tla+` | 最大値の二分探索。全状態の列挙での最大値探し |
 | 数量の上界（大きい構成） | 証明の素材（ポテンシャル関数、区間の合成）を足して `smt-lib` か `lean4` で示す | 列挙。素材が無ければ選べず `未実行` |
 | パラメータに対する一般性 | `smt-lib` の補題、書けなければ `lean4` の帰納 | 定数の値だけを列挙すること |
+| 帰納的に定義した集合・データの全要素で成り立つ性質 | `isabelle-hol` の帰納。帰納的不変条件などの素材があり SMT で書けるなら `smt-lib` | 素材なしで `smt-lib` に渡すこと（z3 は帰納をしない） |
 
 - ポテンシャル関数は、各遷移でポテンシャルが規則どおりに動くことを 1 遷移ずつ検査し、合わせて上界にする。区間の合成は、部分の上界を合成して全体の上界にする。どちらも状態の列挙を要しない。
-- 選べなかった性質は検査を作らず `未実行` で、理由コード（`bound-needs-certificate`・`unbounded-needs-certificate`）は計画（`out/plan.json` の `selection`）に残る。道具が無いときの `未実行` は `unavailable_reason`（`executable_not_found`・`dependency_missing`・`version_unreadable`・`adapter_not_implemented`。後者は lean だけ）が残る。TLC の結果は、成功・反例・実行失敗・時間切れに分かれ、終了コードと message code の対応は `adapter_tlc.rs` の `classify` だけが正本（[設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383)の「TLC の実行」は要旨）。sanity と変異は無い。
+- 選べなかった性質は検査を作らず `未実行` で、理由コード（`bound-needs-certificate`・`unbounded-needs-certificate`）は計画（`out/plan.json` の `selection`）に残る。道具が無いときの `未実行` は `unavailable_reason`（`executable_not_found`・`dependency_missing`・`version_unreadable`・`adapter_not_implemented`。後者は lean と isabelle だけ）が残る。TLC の結果は、成功・反例・実行失敗・時間切れに分かれ、終了コードと message code の対応は `adapter_tlc.rs` の `classify` だけが正本（[設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383)の「TLC の実行」は要旨）。sanity と変異は無い。
 
 ## 判定と区分の字面
 

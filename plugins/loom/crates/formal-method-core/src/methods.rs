@@ -13,10 +13,12 @@ use std::collections::BTreeSet;
 pub const FORMALISM_SMT: &str = "smt-lib";
 pub const FORMALISM_TLA: &str = "tla+";
 pub const FORMALISM_LEAN: &str = "lean4";
+pub const FORMALISM_ISABELLE: &str = "isabelle-hol";
 
 pub const ADAPTER_Z3: &str = "z3";
 pub const ADAPTER_TLC: &str = "tlc";
 pub const ADAPTER_LEAN: &str = "lean";
+pub const ADAPTER_ISABELLE: &str = "isabelle";
 
 const GUARANTEE_BOUNDED: &str = "範囲を限った検査";
 const GUARANTEE_UNBOUNDED: &str = "無界の証明";
@@ -27,6 +29,7 @@ pub fn adapter_for_formalism(formalism: &str) -> Option<&'static str> {
         FORMALISM_SMT => Some(ADAPTER_Z3),
         FORMALISM_TLA => Some(ADAPTER_TLC),
         FORMALISM_LEAN => Some(ADAPTER_LEAN),
+        FORMALISM_ISABELLE => Some(ADAPTER_ISABELLE),
         _ => None,
     }
 }
@@ -77,6 +80,7 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
         "parametric-lean-induction" | "certificate-lean" => {
             Some((FORMALISM_LEAN, GUARANTEE_UNBOUNDED))
         }
+        "inductive-isabelle" => Some((FORMALISM_ISABELLE, GUARANTEE_UNBOUNDED)),
         "bound-small-tlc" | "finite-tlc" => Some((FORMALISM_TLA, GUARANTEE_BOUNDED)),
         "bound-small-smt" | "finite-smt" => Some((FORMALISM_SMT, GUARANTEE_BOUNDED)),
         _ => None,
@@ -92,6 +96,10 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
         } else {
             ("parametric-lean-induction", vec![])
         };
+    }
+    // SMT ソルバは帰納を自分で行わないので、SMT で書けても素材（帰納的不変条件など）が無ければ証明できない
+    if p.kind == "inductive_property" && !(p.smt_expressible && p.certificate != "none") {
+        return ("inductive-isabelle", vec![]);
     }
     if p.certificate != "none" {
         let advice = match p.certificate.as_str() {
@@ -136,12 +144,16 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     ("finite-tlc", advice)
 }
 
-/// 選ばなかった手法。SMT で書ける性質は、状態機械の網羅（`tla+`）も候補だが、検証器が z3 だけの環境で止まらないよう `smt-lib` を選ぶ。
+/// 選ばなかった手法。帰納的性質は `lean4` でも書ける。SMT で書ける性質は、状態機械の網羅（`tla+`）も候補だが、検証器が z3 だけの環境で止まらないよう `smt-lib` を選ぶ。
 fn not_chosen_for(code: &str) -> Vec<NotChosen> {
     match code {
         "finite-smt" | "bound-small-smt" => vec![NotChosen {
             formalism: FORMALISM_TLA,
             reason_code: "smt-expressible-prefers-smt",
+        }],
+        "inductive-isabelle" => vec![NotChosen {
+            formalism: FORMALISM_LEAN,
+            reason_code: "inductive-prefers-isabelle",
         }],
         _ => vec![],
     }

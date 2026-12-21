@@ -1,4 +1,4 @@
-//! #340: `probe-tools`。検証器（z3・TLC・Lean）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
+//! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
 //! 環境（PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
 mod common;
 
@@ -93,11 +93,11 @@ fn code(t: &Value) -> &str {
 #[cfg(unix)]
 #[test]
 fn nothing_installed_is_reported_as_unavailable_with_reasons() {
-    // 検証器が 1 つも無い環境: 3 つとも available:false。何も導入せず、理由コードで返す
+    // 検証器が 1 つも無い環境: 4 つとも available:false。何も導入せず、理由コードで返す
     let env = Env::empty("none");
     let out = env.probe(&json!({}));
-    assert_eq!(out["tools"].as_array().unwrap().len(), 3);
-    for id in ["z3", "tlc", "lean"] {
+    assert_eq!(out["tools"].as_array().unwrap().len(), 4);
+    for id in ["z3", "tlc", "lean", "isabelle"] {
         let t = tool(&out, id);
         assert_eq!(t["available"], json!(false), "{id}");
         assert_eq!(t["version"], Value::Null);
@@ -285,6 +285,31 @@ fn lean_is_probed_inside_the_given_lean_dir() {
     )
     .clone();
     assert_eq!(t["available"], json!(true), "{t}");
+}
+
+#[cfg(unix)]
+#[test]
+fn isabelle_is_found_on_path_and_its_version_must_be_readable() {
+    let probe = |name: &str, body: &str| {
+        let e = Env::empty(name);
+        script(&e.bin.join("isabelle"), body);
+        tool(&e.probe(&json!({ "adapters": ["isabelle"] })), "isabelle").clone()
+    };
+    let t = probe(
+        "isabelle-ok",
+        "[ \"$1\" = version ] && [ -n \"$HOME\" ] && echo Isabelle2026",
+    );
+    assert_eq!(t["available"], json!(true), "{t}");
+    assert_eq!(t["version"], json!("Isabelle2026"));
+    for (name, body) in [
+        ("isabelle-broken", "exit 1"),
+        ("isabelle-silent", "exit 0"),
+        ("isabelle-other", "echo 'Lean (version 4.12.0)'"),
+    ] {
+        let t = probe(name, body);
+        assert_eq!(t["available"], json!(false), "{name}");
+        assert_eq!(code(&t), "version_unreadable", "{name}");
+    }
 }
 
 #[cfg(unix)]

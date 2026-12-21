@@ -839,11 +839,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .filter(|p| only_set.as_ref().is_none_or(|o| o.contains(&p.id)))
         .collect();
     let mut used: Vec<&'static str> = Vec::new();
-    for id in [
-        crate::methods::ADAPTER_Z3,
-        crate::methods::ADAPTER_TLC,
-        crate::methods::ADAPTER_LEAN,
-    ] {
+    for id in tools::ALL {
         let wanted = parsed.adapter.as_deref().is_none_or(|a| a == id);
         let in_plan = planned.iter().any(|p| p.adapter == id);
         // 検査が 1 つも無い計画でも、指定が無ければ z3 の準備は確かめる（従来と同じ）
