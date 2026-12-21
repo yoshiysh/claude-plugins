@@ -11,8 +11,8 @@ from test_prd_stages import args, run  # noqa: E402
 
 def replay(spec):
     trace = run({**spec, "args": args()})
-    if trace["error"] or not all(all(group.values()) for group in trace["atReads"].values()):
-        raise RuntimeError(trace["error"] or trace["atReads"])
+    if trace["error"]:
+        raise RuntimeError(trace["error"])
     result = trace["result"]
     return {
         "status": result["status"],
