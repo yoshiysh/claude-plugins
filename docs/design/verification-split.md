@@ -108,7 +108,7 @@ flowchart TD
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
-| `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問いの原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
+| `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問い・証明の原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
 - ソルバ実行（状態空間 5）は判断を伴わないためスキルを作らず、Rust CLI の `run-checks` のみとする（決定 5）。
 - 各内部スキルが共通して守る義務（作成側の記録を読まない、対象を変更しない、範囲外を読まない）は、どの個別スキルにも属さない plugin 共通領域 `plugins/loom/references/common-obligations.md`（旧 `formal-method/references/agent-obligations.md` から移行。旧ファイルは FM-8 で撤去済み）に正本を置き、各スキルはそこを参照するだけで本文を複製しない（[文書規約](../guidelines/documentation.md)「値・列挙・契約は正本を参照する」および [#268](https://github.com/yoshiysh/claude-plugins/issues/268)）。`plugins/loom/skills/<other>/` を参照しないため INV-V1 と両立する。
@@ -239,10 +239,12 @@ flowchart TD
 | 作業場所を用意できない・`max_checks` に達した・前回の記録を消せない | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。前回の記録が `out/checks` に残ることがあるので、今回の結果として読まない |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
+- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: Isabelle は証明のプロセスを別のプロセスグループで起こすので、時間の上限では子孫のグループも止める。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
 - **場所の限界**: `state_dir` の、symlink を解決した後の絶対パスに使えるのは ASCII の表示文字と空白で、`\ $ : " ' ~` は使えない（Isabelle がパスとして読めない）。`input_refs` は symlink をたどるので `state_dir` の外のファイルも読めるが、本文は契約の digest と照らし、実行するのは書き直した複製だけである。
-- **検査**: 判定は `tests/isabelle_run.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
+- **検査**: 判定は `tests/isabelle_run.rs`、受付から報告までの通し（定員の例と、遷移条件の落とし・空虚な仮定・構文の誤り・`sorry`）は `tests/isabelle_pipeline.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
 
 ## 移行順序と並存戦略
 

@@ -731,3 +731,27 @@ fn check_plan_verifies_mutations_sanity_and_empty_smt_files() {
     assert!(keys.contains(&"mutation-names:mut-bad"));
     assert!(keys.contains(&"mutation-checksat:mut-bad"));
 }
+
+#[test]
+fn check_det_gives_a_stage_only_to_a_failed_fidelity_review() {
+    let reviews = json!([
+        { "aspect": "fidelity", "result": "成り立たない", "findings": [{ "ref": "mp1" }] },
+        { "aspect": "fidelity", "result": "確認できず" },
+        { "aspect": "extraction", "result": "成り立たない", "findings": [{ "ref": "e1" }] }
+    ]);
+    let out = call("check-det", &json!({ "reviews": reviews }));
+    assert_conforms(&out, "CheckDetOutput");
+    let m = out["meaning"].as_array().unwrap();
+    assert_eq!(m[0]["finding_refs"], json!(["mp1"]));
+    assert_eq!(
+        m[0]["return_to"],
+        json!({ "stage": "model",
+                "rerun": "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す" })
+    );
+    assert_eq!(m[1]["return_to"], Value::Null);
+    assert_eq!(m[2]["return_to"], Value::Null);
+    assert_input_error_value(
+        "check-det",
+        &json!({ "reviews": [{ "aspect": "fidelity", "result": "bogus" }] }),
+    );
+}

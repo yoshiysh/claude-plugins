@@ -1,6 +1,7 @@
 //! 決定的な確認・判定集約・報告生成（`checks/det.mjs`, `verdict.mjs`, `render.mjs` の Rust 移植）。
 //! サブコマンド: `check-det`, `aggregate`, `render`。
 
+use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::schema;
 use crate::types;
@@ -17,6 +18,16 @@ struct CheckEndItem {
     id: String,
     kind: String,
     end: End,
+    /// isabelle の検査の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
+    #[serde(default)]
+    proof: Option<ProofIn>,
+    #[serde(default)]
+    evidence_paths: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct ProofIn {
+    result: ProofResult,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +56,27 @@ struct JudgmentInput {
     model_property_id: String,
 }
 
+/// 段 6 の確認の契約（`out/reviews/<aspect>.json` の payload）から読む欄。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewInput {
+    aspect: String,
+    result: String,
+    #[serde(default)]
+    findings: Vec<Value>,
+}
+
+const FIX_FIDELITY: ReturnTo = ReturnTo {
+    stage: "model",
+    rerun: "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す",
+};
+
+/// 確認が `成り立たない` としたときに直す段。
+/// いまは fidelity（モデルと出典の対応）だけを置く。検査の成否とは別の経路で、成功した検査を失敗に変えない。
+fn review_return_to(aspect: &str) -> Option<ReturnTo> {
+    (aspect == "fidelity").then_some(FIX_FIDELITY)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckDetInput {
@@ -60,6 +92,8 @@ struct CheckDetInput {
     partitions_adopted: bool,
     #[serde(default)]
     judgments: Vec<JudgmentInput>,
+    #[serde(default)]
+    reviews: Vec<ReviewInput>,
 }
 
 /// `check-det` サブコマンド: 検査の `End` から判定・確認結果（`成り立つ`/`成り立たない`/`確認できず`）を導き、確認 unit を組み立てる。
@@ -88,11 +122,19 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         let n = kind_counts.entry(c.kind.clone()).or_insert(0);
         *n += 1;
         let conf_id = format!("confirm-{}-{n}", c.kind);
-        check_results.push(json!({
+        let mut item = json!({
             "id": c.id,
             "kind": c.kind,
             "verdict": verdict_val,
-        }));
+        });
+        if let Some(p) = &c.proof {
+            item["proof_result"] = json!(p.result);
+            item["return_to"] = json!(p.result.return_to(&c.end));
+        }
+        if let Some(paths) = &c.evidence_paths {
+            item["evidence_paths"] = json!(paths);
+        }
+        check_results.push(item);
         confirmations.push(json!({
             "id": conf_id,
             "check_id": c.id,
@@ -154,10 +196,32 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         }));
     }
 
+    let mut meaning = Vec::new();
+    for r in &parsed.reviews {
+        schema::check_enum("ConfirmationResult", &r.result)?;
+        let refs: Vec<&str> = r
+            .findings
+            .iter()
+            .filter_map(|f| f.get("ref").and_then(Value::as_str))
+            .collect();
+        let return_to = if r.result == fails {
+            review_return_to(&r.aspect)
+        } else {
+            None
+        };
+        meaning.push(json!({
+            "aspect": r.aspect,
+            "result": r.result,
+            "finding_refs": refs,
+            "return_to": return_to,
+        }));
+    }
+
     Ok(json!({
         "checks": check_results,
         "confirmations": confirmations,
         "review_units": review_units,
+        "meaning": meaning,
     }))
 }
 
@@ -226,6 +290,14 @@ struct RenderInput {
     result: Value,
 }
 
+/// 検査か確認の `return_to` を示す行。
+fn return_to_line(item: &Value) -> Option<String> {
+    let rt = item.get("return_to")?.as_object()?;
+    let stage = rt.get("stage").and_then(Value::as_str).unwrap_or("");
+    let rerun = rt.get("rerun").and_then(Value::as_str).unwrap_or("");
+    Some(format!("  - 直す段: {stage}。{rerun}"))
+}
+
 /// `render` サブコマンド（`scripts/lib/render.mjs` の Rust 移植、SP-FORMALMETHOD-003・AC-21）。
 pub fn run_render(input: Value) -> Result<Value, InputError> {
     let parsed: RenderInput = types::parse(input)?;
@@ -288,7 +360,76 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
         let cid = c["id"].as_str().unwrap_or("");
         let ckind = c["kind"].as_str().unwrap_or("");
         let cv = c["verdict"].as_str().unwrap_or("");
-        lines.push(format!("- {cid}（{ckind}）: {cv}"));
+        match c.get("proof_result").and_then(Value::as_str) {
+            Some(pr) => lines.push(format!("- {cid}（{ckind}）: {cv}（{pr}）")),
+            None => lines.push(format!("- {cid}（{ckind}）: {cv}")),
+        }
+        lines.extend(return_to_line(c));
+        if let Some(paths) = c.get("evidence_paths").and_then(Value::as_array) {
+            for path in paths.iter().filter_map(Value::as_str) {
+                lines.push(format!("  - ログ: {path}"));
+            }
+        }
+    }
+
+    // 確認の結果。成り立たない指摘は、検査の成否とは別に直す段を示す
+    let meaning: Vec<&Value> = r
+        .get("confirmations")
+        .and_then(|c| c.get("meaning"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|m| m.is_object()).collect())
+        .unwrap_or_default();
+    if !meaning.is_empty() {
+        lines.push(String::new());
+        lines.push("## 確認".into());
+        lines.push(String::new());
+        for m in meaning {
+            let aspect = m["aspect"].as_str().unwrap_or("");
+            let result = m["result"].as_str().unwrap_or("");
+            let refs: Vec<&str> = m["finding_refs"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if refs.is_empty() {
+                lines.push(format!("- {aspect}: {result}"));
+            } else {
+                lines.push(format!("- {aspect}: {result}（指摘: {}）", refs.join("・")));
+            }
+            lines.extend(return_to_line(m));
+        }
+    }
+
+    if let Some(unverified) = r.get("unverified").and_then(Value::as_array)
+        && !unverified.is_empty()
+    {
+        lines.push(String::new());
+        lines.push("## 未検証".into());
+        lines.push(String::new());
+        for u in unverified {
+            lines.push(format!(
+                "- {}",
+                u.as_str().map_or_else(|| u.to_string(), String::from)
+            ));
+        }
+    }
+
+    // 主題ごとの原因。直す段は原因と、検査の return_to から読む
+    if let Some(causes) = r.get("causes").and_then(Value::as_array)
+        && !causes.is_empty()
+    {
+        lines.push(String::new());
+        lines.push("## 原因".into());
+        lines.push(String::new());
+        for c in causes {
+            let subject = &c["subject"];
+            let kind = subject["kind"].as_str().unwrap_or("");
+            let of = subject["check_id"]
+                .as_str()
+                .or(subject["id"].as_str())
+                .unwrap_or("");
+            let cause = c["cause"].as_str().unwrap_or("");
+            lines.push(format!("- {kind} {of}: {cause}"));
+        }
     }
 
     if let Some(sr) = r.get("stop_report").and_then(Value::as_object) {

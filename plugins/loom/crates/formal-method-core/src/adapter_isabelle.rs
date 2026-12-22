@@ -16,7 +16,7 @@ use crate::solver::{
 use crate::storage::sha256_bytes;
 use crate::types::IsabelleTarget;
 use crate::verdict::End;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -33,7 +33,7 @@ const SORRY_REFUSED: &str = "Cheating requires interactive or quick_and_dirty mo
 const DETAIL_MAX_CHARS: usize = 300;
 
 /// `$defs/ProofResult`。検査の判定（6 値）では区別できない理由を分ける。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProofResult {
     Proved,
@@ -50,6 +50,48 @@ pub enum ProofResult {
     NoEvidence,
     Timeout,
     NotFinished,
+}
+
+/// 成功しなかった証明の検査や、成り立たない確認を直す段（`$defs/StateSpace`）と、流し直す手順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReturnTo {
+    pub stage: &'static str,
+    pub rerun: &'static str,
+}
+
+const RAISE_REQUEST_LIMIT: ReturnTo = ReturnTo {
+    stage: "request",
+    rerun: "依頼の time_limit_seconds を大きくして依頼し直す",
+};
+const FIX_MODEL: ReturnTo = ReturnTo {
+    stage: "model",
+    rerun: "fm-model で theory・対象定理・入力版を直して確定し、status で再開する段を確かめてから流し直す",
+};
+const FIX_PLAN: ReturnTo = ReturnTo {
+    stage: "plan",
+    rerun: "fm-plan で tool_time_limit_seconds を見直して計画を確定し、run-checks を流し直す",
+};
+const RERUN_CHECKS: ReturnTo = ReturnTo {
+    stage: "checks",
+    rerun: "Isabelle の導入と作業場所を確かめ、run-checks を force: true で流し直す",
+};
+
+impl ProofResult {
+    /// 直す段。証明の失敗は命題が偽であることを示さないので、どの理由も対象の欠陥（反例）へは送らない。
+    /// 対象の theory が原因になりうる理由はモデル、時間の上限は上限を決めた側（依頼元なら依頼、他は計画）、今回の実行の根拠が無いものは実行へ戻す。
+    pub fn return_to(self, end: &End) -> Option<ReturnTo> {
+        use ProofResult::*;
+        match self {
+            Proved => None,
+            TheoremMissing | StatementMismatch | ProofOmitted | OracleUsed | AxiomAdded
+            | StaleInput | InvalidTarget | UnsupportedSyntax | ProofFailed => Some(FIX_MODEL),
+            Timeout if end.time_limit_hit.as_deref() == Some("依頼元") => {
+                Some(RAISE_REQUEST_LIMIT)
+            }
+            Timeout => Some(FIX_PLAN),
+            StaleResult | NoEvidence | NotFinished => Some(RERUN_CHECKS),
+        }
+    }
 }
 
 /// Isabelle を起こす前に拒んだ理由。

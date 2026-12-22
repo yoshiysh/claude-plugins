@@ -207,4 +207,4 @@ formal-isabelle:
 test-isabelle:
 	@bin=$$(bash tests/formal/isabelle/check.sh bin) && \
 		PATH="$$bin:$$PATH" LOOM_REQUIRE_ISABELLE=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
-		--test isabelle_run -- --nocapture --test-threads=1 real_
+		--test isabelle_run --test isabelle_pipeline -- --nocapture --test-threads=1 real_

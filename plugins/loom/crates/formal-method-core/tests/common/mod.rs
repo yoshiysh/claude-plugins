@@ -2,6 +2,9 @@
 //! lib の API は仕様に無いので呼ばない。
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod isabelle;
+
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};

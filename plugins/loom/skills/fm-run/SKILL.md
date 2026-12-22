@@ -83,6 +83,9 @@ JSON
 - 検査の検証器が無いとき、`run-checks` はその検査を実行せず `未実行` の記録に `unavailable_reason` を付ける。段 8 の `check-det` に渡す検査の記録のうち `unavailable_reason` が null でないものが 1 件でもあれば、`aggregate` の `has_unrunnable` を `true` にする（状態は `停止`、未検証に「実行できない検査」が残る）。fm-plan が手法を選べないとした性質（`out/plan.json` の `selection[].chosen.tool` が `"none"`）は、検査が無く `no_suitable_tool: true` で `未実行` になる。`force: true` で流し直して検証器が無くても、確定済みの本物の結果は上書きしない（ただし tlc・isabelle の検査の入力や対象がモデルの契約と食い違うときは、前回の記録を消して `未実行` に置き換える。契約と食い違う結果は本物と数えない）。
 - 段 4 で `check-plan` が `adapter-mismatch` を返して計画を確定できなかったときは、段 4 の途中停止として扱い、結果の未検証に「選定された手法のモデルを作れない」と性質を挙げる。表が `smt-lib` のモデルで足りる性質（SMT で書ける安全性・小さい数量の上界）を `z3` に選ぶので、TLC の無い環境の素材の無い安全性では起きない。`tla+` を選んだのにモデルが `smt-lib` のままのときに起きる。
 - 別の手法・別の検証器へ黙って切り替えない。`tlc` の検査は java と tla2tools.jar が見つかれば走り、無ければ `未実行` と理由コードで `停止` する（z3 へ流し直さない）。TLC の終わり方は終了コードと message の両方で分類し、一致しない出力は `実行失敗`、検査ごとの時間の上限（`tool_time_limit_seconds`）に達すれば `時間切れ`。`isabelle` の検査は `PATH` の `isabelle` で走り、対象の定理を今回の実行で証明した根拠があるときだけ `成功` になる。それ以外の理由は記録の `proof.result`（`$defs/ProofResult`）に、`proof` か記録そのものが無い場合は [実行の判定の表](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#isabelle-の実行432) に示す場所に残る。`lean` の実行 adapter は未実装で、見つかっても `adapter_not_implemented` で止まる。
+- 段 8 の `check-det` には、isabelle の検査の記録の `proof` と `evidence_paths` も渡し、出力の `checks` を `result.checks` にそのまま載せる。`proof` を持つ `成功` でない検査には直す段と流し直す手順（`return_to`）が付き、`render` がログの場所と並べて示す。`timeout` の段は、依頼元の上限なら `request`、検査の上限なら `plan` になる。`proof` の無い検査には付かないので、理由は上の判定の表に示す場所から読む。証明の失敗は反例ではないので、`counterexamples` と `has_counterexample` に入れない。isabelle の検査は空虚な前提でも `成功` になるので、性質の `meaning_confirmed` はそのモデルの `fidelity` の `result` が `成り立つ` のときだけ真にする。
+- 段 8 の `check-det` の `reviews` には、確定した `out/reviews/*.json` ごとに payload の `aspect`・`result`・`findings` を渡し、出力の `meaning` を `result.confirmations.meaning` にそのまま載せる。`fidelity` が `成り立たない` なら直す段 `model` と流し直す手順（`return_to`）が付き、`render` が `## 確認` に示す。検査の判定と原因（`causes`）は変えない。
+- `out/partitions.json` の `adopted` を `check-det` の `partitions_adopted` と `aggregate` の `composition_applies` に、payload をそのまま `result.decomposition` に渡す。
 
 ### 再開と再利用（新 D4）
 
@@ -93,7 +96,7 @@ JSON
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
 
 - **別モデルの割り当て**: `/loom:fm-review` と `/loom:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。
-- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
+- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・theory（`out/models/<model_id>/` の `ROOT`・`.thy`）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
 - **束詰めと上限半減**: 1 束の上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数)（`UNIT_MAX_BYTES`）に従い、router が分割・期限監視・半減再分割を行う。
 
 ## 停止・保存不可時の扱い

@@ -26,6 +26,6 @@ CI は Linux x86_64 だけで、導入、Loom_Smoke の証明、偽の補題の�
 make test-isabelle
 ```
 
-成功・定理欠落・別命題・`sorry`・追加の公理・古い入力・時間切れ・未導入の判定と理由を、表で出す。入力の文法を通さずに検査用の theory へ直接渡す例も流し、文法が見逃しても成功にならないことを確かめる。Isabelle が無ければ失敗する。判定の規則は [設計](../../../docs/design/verification-split.md#isabelle-の実行432)、対象の例は [fixture](../../../plugins/loom/crates/formal-method-core/tests/fixtures/isabelle)。
+成功・定理欠落・別命題・`sorry`・追加の公理・古い入力・時間切れ・未導入の判定と理由を、表で出す。入力の文法を通さずに検査用の theory へ直接渡す例も流し、文法が見逃しても成功にならないことを確かめる。定員の例（[fixture](../../../plugins/loom/crates/formal-method-core/tests/fixtures/isabelle-capacity)）は受付から報告まで CLI で通し、正常・遷移条件の落とし・空虚な仮定・構文の誤り・`sorry` の判定と直す段を表で出す。Isabelle が無ければ失敗する。判定の規則は [設計](../../../docs/design/verification-split.md#isabelle-の実行432)、対象の例は [fixture](../../../plugins/loom/crates/formal-method-core/tests/fixtures/isabelle)。
 
 macOS で Gatekeeper の確認が表示された場合は、配布元と署名を確認してから OS の画面で判断する。拒否した場合は版確認が終了コード 137 で停止することがある。
