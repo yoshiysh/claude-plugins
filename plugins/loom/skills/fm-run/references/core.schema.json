@@ -974,7 +974,8 @@
             "evidence_paths": { "type": "array", "items": { "$ref": "#/$defs/FilePath" } },
             "counterexample": { "type": ["object", "null"] },
             "performance": { "type": "object" },
-            "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] }
+            "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] },
+            "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] }
           },
           "additionalProperties": false
         }
@@ -1472,6 +1473,30 @@
       "type": "object",
       "required": ["code", "detail"],
       "properties": { "code": { "$ref": "#/$defs/UnavailableCode" }, "detail": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    },
+    "ProofResult": {
+      "description": "isabelle の検査の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、no_evidence は終了コード 0 で証明の根拠が無いこと",
+      "enum": [
+        "proved", "theorem_missing", "statement_mismatch", "proof_omitted", "oracle_used", "axiom_added",
+        "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "no_evidence",
+        "timeout", "not_finished"
+      ]
+    },
+    "ProofReport": {
+      "description": "isabelle の検査が対象定理・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、Isabelle を起こす前に拒んだ検査では null",
+      "type": "object",
+      "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
+      "properties": {
+        "result": { "$ref": "#/$defs/ProofResult" },
+        "detail": { "type": "string" },
+        "session": { "type": ["string", "null"] },
+        "theorem": { "type": ["string", "null"] },
+        "statement": { "type": ["string", "null"] },
+        "target_digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Digest" }] },
+        "tool_version": { "type": ["string", "null"] },
+        "receipt": { "description": "検査用の theory が書いた結果の本文", "type": ["string", "null"] }
+      },
       "additionalProperties": false
     },
     "PlanSelection": {

@@ -1,6 +1,6 @@
 //! #431: `isabelle-hol` のモデルと計画の照合。帰納的に定義した到達集合の性質（`fixtures/isabelle/`）を例に、
 //! `select-method` → `check-model` → `plan-skeleton` → `check-plan` が同じ対象定理・ROOT・入力版を指すことを確かめる。
-//! Isabelle は走らせない（実行は #432）。
+//! Isabelle は走らせない（実行は `isabelle_run.rs`）。
 mod common;
 
 use common::{assert_conforms, assert_input_error_value, call};
@@ -140,6 +140,22 @@ fn assert_only(case: &Case, want: &[&str]) {
             .collect();
         want.sort();
         assert_eq!(keys(sub, &input), want, "{sub}");
+    }
+}
+
+/// 照合の両方で文法の欠陥だけが出て、その文が `mentions` を全て含む。
+fn assert_grammar(case: &Case, mentions: &[&str]) {
+    assert_only(case, &["grammar"]);
+    for (sub, input) in [
+        ("check-model", case.model_input()),
+        ("check-plan", case.plan_input()),
+    ] {
+        let defect = call(sub, &input)["defects"][0].clone();
+        assert_eq!(defect["kind"], json!("syntax"), "{sub}");
+        let text = defect["text"].as_str().unwrap();
+        for m in mentions {
+            assert!(text.contains(m), "{sub}: {m} が無い: {text}");
+        }
     }
 }
 
@@ -290,6 +306,8 @@ fn a_root_outside_the_accepted_form_is_rejected() {
         root.replace("= HOL", "= \"..\""),
         root.replace("= HOL", "= \"foo\\bar\""),
         root.replace("= HOL", "= \"$HOME\""),
+        root.replace("= HOL", "= \"HOL-Library\""),
+        root.replace("theories", "sessions \"HOL-Library\" (* 例 *)\n  theories"),
         root.replace("theories", "sessions \"../foo\"\n  theories"),
         root.replace(
             "theories",
@@ -310,23 +328,32 @@ fn a_root_outside_the_accepted_form_is_rejected() {
         });
         assert_only(&case, &["root"]);
     }
-    // コメントと他の session の import は受け付ける
     let case = Case::with(|name, t| match name {
-        "ROOT" => format!(
-            "(* 例 (* 入れ子 *) *)\n{}",
-            t.replace("theories", "sessions \"HOL-Library\"\n  theories")
-        ),
-        "Loom_Reach_Def.thy" => t.replace("imports Main", "imports Main \"HOL-Library.Multiset\""),
+        "ROOT" => format!("(* 例 (* 入れ子 *) *)\n{t}"),
         _ => t.to_string(),
     });
     assert_only(&case, &[]);
 }
 
+/// session の名前を変え、主の theory に import を足す。
+fn importing(session: &str, import: &str) -> Case {
+    let mut case = Case::with(|name, text| match name {
+        "ROOT" => text.replace("session Loom_Reach ", &format!("session {session} ")),
+        MAIN => text.replace(
+            "imports Loom_Reach_Def",
+            &format!("imports Loom_Reach_Def {import}"),
+        ),
+        _ => text.to_string(),
+    });
+    case.property["isabelle"]["session"] = json!(session);
+    case
+}
+
 #[test]
 fn an_import_qualified_by_the_target_session_is_resolved_in_files() {
     for (session, import, accepted) in [
-        ("Loom.Reach", "Loom.Reach.Loom_Reach_Def", true),
-        ("Loom.Reach", "Loom.Reach.Extra", false),
+        ("Loom_Reach", "Loom_Reach.Loom_Reach_Def", true),
+        ("Loom_Reach", "Loom_Reach.Extra", false),
         // HOL の theory を指すのは修飾の無い名前だけ
         ("Loom_Reach", "Main", true),
         ("Loom_Reach", "Complex_Main", true),
@@ -335,19 +362,16 @@ fn an_import_qualified_by_the_target_session_is_resolved_in_files() {
         ("Loom_Reach", "Loom_Reach.Complex_Main", false),
         ("Loom_Reach", "Loom_Reach.Pure", false),
     ] {
-        let mut case = Case::with(|name, text| match name {
-            "ROOT" => text.replace("session Loom_Reach ", &format!("session {session} ")),
-            MAIN => text.replace(
-                "imports Loom_Reach_Def",
-                &format!("imports Loom_Reach_Def {import}"),
-            ),
-            _ => text.to_string(),
-        });
-        case.property["isabelle"]["session"] = json!(session);
+        let case = importing(session, import);
         let rejected = format!("import:Loom_Reach:{import}");
         let want = (!accepted).then_some(rejected.as_str());
         assert_only(&case, want.as_slice());
     }
+    // `.` を含む session は参照としては揃っていても、実行に使えない
+    let dotted = importing("Loom.Reach", "Loom.Reach.Loom_Reach_Def");
+    assert_grammar(&dotted, &["Loom.Reach"]);
+    let missing = importing("Loom.Reach", "Loom.Reach.Extra");
+    assert_only(&missing, &["import:Loom_Reach:Loom.Reach.Extra"]);
 }
 
 #[test]
@@ -445,20 +469,12 @@ fn whitespace_inside_quotes_is_part_of_the_statement() {
 }
 
 #[test]
-fn whitespace_outside_quotes_attributes_and_long_statements_are_accepted() {
+fn whitespace_outside_quotes_and_attributes_are_accepted() {
     let case = Case::replace(
         MAIN,
         "theorem reach_even: \"n",
         "lemma reach_even [simp]:\n  \"n",
     );
-    assert_only(&case, &[]);
-    let mut case = Case::replace(
-        MAIN,
-        STATEMENT,
-        "fixes n assumes \"n \\<in> reach\" shows \"even n\" using assms",
-    );
-    case.property["isabelle"]["statement"] =
-        json!("fixes n\n  assumes \"n \\<in> reach\"\n  shows \"even n\"");
     assert_only(&case, &[]);
 }
 
@@ -469,9 +485,90 @@ fn a_proof_that_starts_without_a_space_ends_the_statement() {
         "  by (induct rule: reach.induct) auto",
         "proof-\n  assume \"n \\<in> reach\"\n  then show \"even n\" by (induct rule: reach.induct) auto\nqed",
     );
-    assert_only(&case, &[]);
+    assert_grammar(&case, &["`by`", "`apply"]);
     case.property["isabelle"]["statement"] = json!("\"n \\<in> reach \\<Longrightarrow> odd n\"");
     assert_only(&case, &["statement"]);
+}
+
+/// 対象定理の命題を、theory と契約の両方で同じものに変える。
+fn stating(statement: &str) -> Case {
+    let mut case = Case::replace(MAIN, STATEMENT, statement);
+    case.property["isabelle"]["statement"] = json!(statement);
+    case
+}
+
+#[test]
+fn a_form_that_run_checks_refuses_is_a_defect_before_the_run() {
+    const PROOF: &str = "by (induct rule: reach.induct) auto";
+    const DEF: &str = "Loom_Reach_Def.thy";
+    for (label, case, mentions) in [
+        ("sorry", Case::replace(MAIN, PROOF, "sorry"), vec!["sorry"]),
+        (
+            "method",
+            Case::replace(MAIN, PROOF, "by eval"),
+            vec!["`eval`", "auto"],
+        ),
+        (
+            "method argument",
+            Case::replace(MAIN, PROOF, "by (induct taking: n)"),
+            vec!["taking", "arbitrary"],
+        ),
+        (
+            "attribute",
+            Case::replace(MAIN, "reach_even:", "reach_even [code]:"),
+            vec!["code", "simp"],
+        ),
+        (
+            "command in another theory",
+            Case::replace(DEF, "begin", "begin\nML \\<open>()\\<close>\n"),
+            vec![DEF, "`ML`", "definition", "datatype", "lemma"],
+        ),
+        (
+            "symbol in another theory",
+            Case::replace(DEF, "0 \\<in> reach", "0 ∈ reach"),
+            vec![DEF, "ASCII", "\\<in>"],
+        ),
+        (
+            "import of another session",
+            Case::replace(DEF, "imports Main", "imports Main \"HOL-Library.Multiset\""),
+            vec!["HOL-Library.Multiset", "Complex_Main"],
+        ),
+        (
+            "long statement",
+            stating("fixes n assumes \"n \\<in> reach\" shows \"even n\""),
+            vec!["assumes / shows は使えない"],
+        ),
+        (
+            "quantifier inside",
+            stating(
+                "\"n \\<in> reach \\<Longrightarrow> (\\<And>m. m = m) \\<Longrightarrow> even n\"",
+            ),
+            vec!["\\<And>", "!!"],
+        ),
+        (
+            "ascii quantifier inside",
+            stating("\"n \\<in> reach \\<Longrightarrow> (!!m. m = m) \\<Longrightarrow> even n\""),
+            vec!["\\<And>", "!!"],
+        ),
+    ] {
+        println!("{label}");
+        assert_grammar(&case, &mentions);
+    }
+}
+
+#[test]
+fn the_grammar_is_read_only_for_the_files_of_a_target_whose_references_agree() {
+    // 確定後に変わった本文は、文法より先に版の違いとして返す
+    let case = Case::edit(|_, t| {
+        let text = t[at(MAIN)].as_str().unwrap().replace("by (", "sorry (");
+        t[at(MAIN)] = json!(text);
+    });
+    assert_only(&case, &[&format!("digest:{}", at(MAIN))]);
+    // 別のモデルの本文は、この対象の文法に入らない
+    let case = Case::edit(|_, t| {
+        t["out/models/m2/Other.thy"] = json!("theory Other imports Main begin ML \"()\" end");
+    });
+    assert_only(&case, &[]);
 }
 
 #[test]

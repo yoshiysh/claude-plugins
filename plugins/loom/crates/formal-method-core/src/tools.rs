@@ -321,7 +321,7 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
         .collect()
 }
 
-/// run-checks 用。Lean と Isabelle は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。z3・TLC は実行 adapter がある。
+/// run-checks 用。Lean は見つかっても、この版の run-checks に実行 adapter が無いので使えない（`adapter_not_implemented`）。
 pub fn probe_for_run(adapter: &str) -> AdapterStatus {
     let ids = [adapter.to_string()];
     let mut status = probe(Some(&ids), None)
@@ -334,8 +334,8 @@ pub fn probe_for_run(adapter: &str) -> AdapterStatus {
                 format!("未知の adapter: {adapter}"),
             )
         });
-    // TLC は adapter_tlc.rs が実行できる。実行がまだ無いのは Lean（#384）と Isabelle（#432）
-    if status.available && adapter != ADAPTER_TLC {
+    // 実行がまだ無いのは Lean（#384）
+    if status.available && adapter == ADAPTER_LEAN {
         status.available = false;
         status.unavailable_reason = Some(UnavailableReason {
             code: "adapter_not_implemented",

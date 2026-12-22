@@ -165,6 +165,7 @@ impl<'a> ExecutionStateMachine<'a> {
                 start_failure: Some(failure),
                 not_started_reason: None,
                 stats,
+                proof: None,
             };
         }
         let end = self.decided.unwrap_or_else(|| {
@@ -185,6 +186,7 @@ impl<'a> ExecutionStateMachine<'a> {
             start_failure: None,
             not_started_reason: None,
             stats,
+            proof: None,
         }
     }
 }
@@ -200,6 +202,7 @@ fn not_started_outcome(id: &str, why: &'static str) -> ExecutionOutcome {
         start_failure: None,
         not_started_reason: Some(why),
         stats: ProcessStats::default(),
+        proof: None,
     }
 }
 
@@ -493,6 +496,7 @@ mod tests {
                     start_failure: None,
                     not_started_reason: None,
                     stats: ProcessStats::default(),
+                    proof: None,
                 }
             },
         );

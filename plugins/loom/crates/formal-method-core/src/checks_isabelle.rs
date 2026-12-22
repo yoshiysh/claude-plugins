@@ -1,20 +1,21 @@
 //! `check-model`・`check-plan` の `isabelle-hol` 向けの静的な照合（#431）。Isabelle を走らせずに、
-//! 対象定理・ROOT・`.thy`・入力版が同じものを指すことだけを見る。証明が通るか、`sorry`・追加の公理・
-//! 定理を囲む locale の前提に頼っていないかは、実行する側（#432）が確かめる。
+//! 対象定理・ROOT・`.thy`・入力版が同じものを指すこと（参照の照合）と、`run-checks` が実行を受ける書き方で
+//! あること（文法。`isabelle_source`）を見る。証明が通るか、oracle に頼っていないかは実行（`adapter_isabelle`）が確かめる。
 //! 字句として読めない・知らない形は欠陥にし、通す側に倒さない。
 
 use crate::checks_common::defect;
 use crate::contract::{multi_file_dir, validate_against_def};
+use crate::isabelle_source::rewrite_target;
 use crate::request::is_valid_id;
 use crate::storage::sha256_bytes;
 use crate::types::IsabelleTarget;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const ROOT: &str = "ROOT";
+pub(crate) const ROOT: &str = "ROOT";
 /// session の親（HOL）が既に持ち、修飾の無い import なら `files` に無くてよい theory。
-const HOL_THEORIES: [&str; 3] = ["Main", "Complex_Main", "Pure"];
-const THEOREM_COMMANDS: [&str; 4] = ["theorem", "lemma", "corollary", "proposition"];
+pub(crate) const HOL_THEORIES: [&str; 3] = ["Main", "Complex_Main", "Pure"];
+pub(crate) const THEOREM_COMMANDS: [&str; 4] = ["theorem", "lemma", "corollary", "proposition"];
 /// 命題の終わり（証明の始まり）になる語。
 const PROOF_STARTS: [&str; 11] = [
     "by",
@@ -31,7 +32,7 @@ const PROOF_STARTS: [&str; 11] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
+pub(crate) enum Token {
     Word(String),
     /// `"…"` の中身。文字列定数（`''a  b''`）の空白は命題の一部で、`x''` のような名前もあり
     /// 字句だけでは定数の範囲が定まらないので、空白を書いたまま保つ。
@@ -42,7 +43,7 @@ enum Token {
 }
 
 impl Token {
-    fn is_word(&self, w: &str) -> bool {
+    pub(crate) fn is_word(&self, w: &str) -> bool {
         matches!(self, Token::Word(x) if x == w)
     }
 
@@ -98,7 +99,7 @@ fn quoted(text: &str) -> Option<(String, &str)> {
 }
 
 /// 外側の構文の字句。コメントは除く。閉じない引用・コメントがあれば `None`。
-fn tokenize(text: &str) -> Option<Vec<Token>> {
+pub(crate) fn tokenize(text: &str) -> Option<Vec<Token>> {
     const OPENS: [&str; 2] = ["‹", "\\<open>"];
     const CLOSES: [&str; 2] = ["›", "\\<close>"];
     let mut out = Vec::new();
@@ -140,37 +141,31 @@ struct Session {
     theories: BTreeSet<String>,
 }
 
-/// 受け付ける ROOT は `session <名前> = <親> + [sessions <名前>…] theories <名前>…` の 1 つだけ。
-/// `in`・`directories`・`options` などは、照らしていない場所の入力や証明の省略を持ち込めるので読まない。
-/// session の名前（自身・親・`sessions`）は id だけで、パスの形は読まない。
+/// 受け付ける ROOT の形。
+const ROOT_FORM: &str = "session <名前> = HOL + theories <名前>…";
+
+/// 受け付ける ROOT は `ROOT_FORM` の 1 つだけ。`in`・`directories`・`options`・`sessions` や他の親は、
+/// 照らしていない場所の入力や証明の省略を持ち込めるので読まない。session の名前は id だけで、パスの形は読まない。
 fn parse_root(text: &str) -> Option<Session> {
     let tokens = tokenize(text)?;
-    let [session, name, eq, parent, plus, rest @ ..] = tokens.as_slice() else {
+    let [session, name, eq, parent, plus, section, theories @ ..] = tokens.as_slice() else {
         return None;
     };
-    if !session.is_word("session") || *eq != Token::Symbol('=') || *plus != Token::Symbol('+') {
-        return None;
-    }
-    let session_name = |t: &Token| t.name().filter(|n| is_single_id(n)).map(String::from);
-    session_name(parent)?;
-    let at = rest.iter().position(|t| t.is_word("theories"))?;
-    match &rest[..at] {
-        [] => {}
-        [head, names @ ..] if head.is_word("sessions") && !names.is_empty() => {
-            names.iter().try_for_each(|t| session_name(t).map(|_| ()))?;
-        }
-        _ => return None,
-    }
-    let theories: Vec<&str> = rest[at + 1..]
-        .iter()
-        .map(Token::name)
-        .collect::<Option<_>>()?;
-    if theories.is_empty() {
+    if !session.is_word("session")
+        || *eq != Token::Symbol('=')
+        || !parent.is_word("HOL")
+        || *plus != Token::Symbol('+')
+        || !section.is_word("theories")
+        || theories.is_empty()
+    {
         return None;
     }
     Some(Session {
-        name: session_name(name)?,
-        theories: theories.into_iter().map(String::from).collect(),
+        name: name.name().filter(|n| is_single_id(n))?.to_string(),
+        theories: theories
+            .iter()
+            .map(|t| t.name().map(String::from))
+            .collect::<Option<_>>()?,
     })
 }
 
@@ -232,8 +227,31 @@ pub struct Subject<'a> {
     pub target: Option<&'a Value>,
 }
 
-/// 対象定理と入力版を照らす。照合を通った形の対象を返す（形が読めなければ `None`）。
+/// `check-model`・`check-plan` の入口。参照の照合と、それに欠陥が無いときだけ文法を見る
+/// （版や定理が食い違う本文の書き方は、直す対象でないことがある）。
 pub fn check(
+    s: &Subject<'_>,
+    files: &BTreeMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Option<IsabelleTarget> {
+    let before = out.len();
+    let target = check_references(s, files, out)?;
+    if out.len() == before
+        && let Err(r) = rewrite_target(&target, files)
+    {
+        out.push(defect(
+            "syntax",
+            format!("isabelle-grammar:{}", s.label),
+            r.detail,
+            s.element,
+            None,
+        ));
+    }
+    Some(target)
+}
+
+/// 対象定理と入力版を照らす。照合を通った形の対象を返す（形が読めなければ `None`）。
+pub(crate) fn check_references(
     s: &Subject<'_>,
     files: &BTreeMap<String, String>,
     out: &mut Vec<Value>,
@@ -345,7 +363,7 @@ pub fn check(
             "syntax",
             "root",
             format!(
-                "{dir}{ROOT} が `session <名前> = <親> + [sessions <名前>…] theories <名前>…` の 1 つだけでない"
+                "{dir}{ROOT} が `{ROOT_FORM}` の 1 つだけでない（options・in・directories・sessions と HOL 以外の親は使えない）"
             ),
         ),
         Some(Some(session)) => {
@@ -402,7 +420,7 @@ pub fn check(
             );
         }
         for import in imports {
-            // `<session>.<theory>` は、対象の session なら files、他の session なら Isabelle が解決する
+            // `<session>.<theory>` は、対象の session なら files から引く。他の session のものは文法が拒む
             let local = match import.rsplit_once('.') {
                 Some((q, t)) if q == target.session => t,
                 Some(_) if !import.contains(['/', '\\', '$', '~']) && !import.contains("..") => {
@@ -445,4 +463,23 @@ pub fn check(
         }
     }
     Some(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_is_one_session_on_hol_with_only_theories() {
+        for (root, ok) in [
+            ("session S = HOL + theories T", true),
+            ("session \"S-1\" = HOL + theories \"T\" U", true),
+            ("session S = \"HOL-Library\" + theories T", false),
+            ("session S = \"HOL\" + theories T", false),
+            ("session S = HOL + sessions X theories T", false),
+            ("session S = HOL + theories", false),
+        ] {
+            assert_eq!(parse_root(root).is_some(), ok, "{root}");
+        }
+    }
 }
