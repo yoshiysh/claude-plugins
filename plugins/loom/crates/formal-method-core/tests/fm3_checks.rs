@@ -743,7 +743,11 @@ fn check_det_gives_a_stage_only_to_a_failed_fidelity_review() {
     assert_conforms(&out, "CheckDetOutput");
     let m = out["meaning"].as_array().unwrap();
     assert_eq!(m[0]["finding_refs"], json!(["mp1"]));
-    assert_eq!(m[0]["return_to"]["stage"], json!("model"));
+    assert_eq!(
+        m[0]["return_to"],
+        json!({ "stage": "model",
+                "rerun": "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す" })
+    );
     assert_eq!(m[1]["return_to"], Value::Null);
     assert_eq!(m[2]["return_to"], Value::Null);
     assert_input_error_value(

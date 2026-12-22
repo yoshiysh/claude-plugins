@@ -401,7 +401,10 @@ fn validate_contract_enforces_schema_inv_v4_including_types_and_min_max_props() 
                     "responsible": ["c1"]
                 }],
                 "contracts": [],
-                "composition_conditions": []
+                "composition_conditions": [],
+                "criteria": {},
+                "correspondence": {},
+                "reason": "r"
             }
         })
     };
@@ -424,6 +427,43 @@ fn validate_contract_enforces_schema_inv_v4_including_types_and_min_max_props() 
         call("validate-contract", &json!({ "contract": too_many }))["ok"],
         json!(false)
     );
+
+    // 分割の結果の 3 欄。別の理由で拒んだのを通さないよう、problems の全体を照らす
+    let with = |key: &str, value: Option<Value>| {
+        let mut c = ok_basis.clone();
+        let payload = c["payload"].as_object_mut().unwrap();
+        match value {
+            Some(v) => payload.insert(key.into(), v),
+            None => payload.remove(key),
+        };
+        call("validate-contract", &json!({ "contract": c }))
+    };
+    for (key, value, problem) in [
+        ("criteria", None, ": 必須欄 criteria が無い"),
+        ("correspondence", None, ": 必須欄 correspondence が無い"),
+        ("reason", None, ": 必須欄 reason が無い"),
+        ("reason", Some(json!("")), ".reason: 長さが 1 未満"),
+        (
+            "criteria",
+            Some(json!([])),
+            ".criteria: 型が \"object\" に合わない",
+        ),
+        (
+            "correspondence",
+            Some(json!([])),
+            ".correspondence: 型が \"object\" に合わない",
+        ),
+        (
+            "reason",
+            Some(json!(null)),
+            ".reason: 型が \"string\" に合わない",
+        ),
+    ] {
+        assert_eq!(
+            with(key, value)["problems"],
+            json!([format!("ContractPartitions.payload{problem}")])
+        );
+    }
 }
 
 #[test]

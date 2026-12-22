@@ -501,6 +501,9 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
       graph: graphOut.graph,
       candidates: graphOut.candidates,
       ...partitionsPayload,
+      criteria: graphOut.criteria,
+      correspondence: composeCheck.correspondence,
+      reason: '単一モデルで検証可能',
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'partitions', contract: partitionsContract }).ok, true);
@@ -1098,13 +1101,14 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     boundaries: [],
   });
   const partPayload = { decisions: decs, adopted: asm.adopted, parts: asm.parts, boundaries: asm.boundaries, contracts: [], composition_conditions: [] };
-  assert.equal(callCore('check-compose', {
+  const compose = callCore('check-compose', {
     partitions: partPayload,
     candidates: gOut.candidates.map((c) => ({ id: c.id })),
     graph: gOut.graph,
     models: [{ id: modelId, property_ids: [mpId] }],
     smt_files: {},
-  }).ok, true);
+  });
+  assert.equal(compose.ok, true);
   const partContract = {
     meta: {
       schema_version: '1',
@@ -1116,7 +1120,14 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
       ],
       created_at: '2026-12-06T00:00:04Z',
     },
-    payload: { graph: gOut.graph, candidates: gOut.candidates, ...partPayload },
+    payload: {
+      graph: gOut.graph,
+      candidates: gOut.candidates,
+      ...partPayload,
+      criteria: gOut.criteria,
+      correspondence: compose.correspondence,
+      reason: '単一モデル',
+    },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'partitions', contract: partContract }).ok, true);
   writeFileSync(path.join(stateDir, 'out', 'partitions.json'), JSON.stringify(partContract));

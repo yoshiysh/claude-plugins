@@ -30,7 +30,7 @@
 | `fm-decompose` | 内部スキル | `disable-model-invocation: true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め `out/partitions.json` を確定する |
 | `fm-plan` | 内部スキル | `disable-model-invocation: true` | 道具選定・時間上限・変異を設計し、単体検証済みの `out/plan.json` を確定する |
 | `fm-review` | 内部スキル | `disable-model-invocation: true` | 作成側と分離した別モデルで観点別の独立確認を行い `out/reviews/*.json` を確定する |
-| `fm-diagnose` | 内部スキル | `disable-model-invocation: true` | 反例・未対応組合せ・問いの原因を 5 区分へ分類し `out/causes.json` を確定する |
+| `fm-diagnose` | 内部スキル | `disable-model-invocation: true` | 反例・未対応組合せ・問い・証明の原因を 5 区分へ分類し `out/causes.json` を確定する |
 
 Claude Code でモデルが読む description は router だけで、router 以外は利用者の `/` の一覧にだけ出る。Codex では router 以外を `agents/openai.yaml` で暗黙の呼び出しから外すが、description が文脈から外れるかは確かめていない（残りうる）。
 

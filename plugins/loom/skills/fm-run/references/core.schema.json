@@ -920,16 +920,19 @@
         "meta": { "$ref": "#/$defs/ContractMeta" },
         "payload": {
           "type": "object",
-          "required": ["graph", "candidates", "decisions", "adopted", "parts", "boundaries", "contracts", "composition_conditions"],
+          "required": ["graph", "candidates", "criteria", "decisions", "adopted", "reason", "parts", "boundaries", "contracts", "composition_conditions", "correspondence"],
           "properties": {
             "graph": { "type": "object" },
             "candidates": { "type": "array", "items": {} },
+            "criteria": { "description": "derive-graph の出力の criteria", "type": "object" },
             "decisions": { "type": "array", "items": { "$ref": "#/$defs/Decision" } },
             "adopted": { "type": "boolean" },
+            "reason": { "description": "分割全体を採る、または採らない理由", "type": "string", "minLength": 1 },
             "parts": { "type": "array", "items": { "$ref": "#/$defs/Part" } },
             "boundaries": { "type": "array", "items": { "$ref": "#/$defs/Boundary" } },
             "contracts": { "type": "array", "items": { "$ref": "#/$defs/PartitionContract" } },
-            "composition_conditions": { "type": "array", "items": { "$ref": "#/$defs/CompositionCondition" } }
+            "composition_conditions": { "type": "array", "items": { "$ref": "#/$defs/CompositionCondition" } },
+            "correspondence": { "description": "check-compose の出力の correspondence", "type": "object" }
           },
           "additionalProperties": false
         }
@@ -1006,7 +1009,7 @@
       "additionalProperties": false
     },
     "ContractCauses": {
-      "description": "状態空間 7: 反例・未対応組合せ・問いの原因分類契約（out/causes.json）",
+      "description": "状態空間 7: 反例・未対応組合せ・問い・証明の原因分類契約（out/causes.json）",
       "type": "object",
       "required": ["meta", "payload"],
       "properties": {
@@ -1335,7 +1338,7 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "description": "検査ごとに id・kind・end。isabelle の検査は記録の proof と evidence_paths も渡す。出力の検査に proof_result・return_to（直す段と流し直す手順。proved では null）・evidence_paths が付く", "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。isabelle の検査は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },

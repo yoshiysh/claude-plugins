@@ -17,6 +17,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const RUN: &str = "run-433";
 /// plan-skeleton が性質 mp1 に付ける検査の id。
 const CHECK: &str = "prop-mp1";
+/// 分割全体を採らない理由。候補が 0 件でも段 3 が書く。
+const UNSPLIT: &str = "分割の候補が 1 つ以下で分けない";
 const NOW: &str = "2026-12-22T00:00:00Z";
 const MAIN: &str = "Loom_Capacity.thy";
 const NAMES: [&str; 3] = ["ROOT", "Loom_Capacity_Def.thy", MAIN];
@@ -145,8 +147,6 @@ struct Flow {
     inventory: Value,
     check_model: Value,
     check_plan: Value,
-    /// 段 3 の derive-graph の criteria と check-compose の correspondence。結果の decomposition に載せる。
-    decomposition: (Value, Value),
 }
 
 impl Flow {
@@ -205,7 +205,6 @@ impl Flow {
             inventory,
             check_model: Value::Null,
             check_plan: Value::Null,
-            decomposition: (Value::Null, Value::Null),
         };
         flow.model(model);
         flow
@@ -292,7 +291,7 @@ impl Flow {
                          .map(|c| json!({ "id": c["id"], "nodes": c["nodes"] })).collect::<Vec<_>>(),
                      "graph_edges": graph_edges, "decisions": decisions, "boundaries": [] }),
         );
-        let partitions = json!({ "graph": derived["graph"], "candidates": candidates, "decisions": decisions,
+        let mut partitions = json!({ "graph": derived["graph"], "candidates": candidates, "decisions": decisions,
             "adopted": assembled["adopted"], "parts": assembled["parts"], "boundaries": assembled["boundaries"],
             "contracts": [], "composition_conditions": [] });
         let compose = call(
@@ -301,11 +300,10 @@ impl Flow {
                      "models": [{ "id": "m1", "property_ids": ["mp1"] }], "smt_files": texts }),
         );
         assert_eq!(compose["ok"], json!(true), "{compose}");
+        partitions["criteria"] = derived["criteria"].clone();
+        partitions["correspondence"] = compose["correspondence"].clone();
+        partitions["reason"] = json!(UNSPLIT);
         save(state, "out/partitions.json", "partitions", partitions);
-        let decomposition = (
-            derived["criteria"].clone(),
-            compose["correspondence"].clone(),
-        );
 
         // 段 4: fm-plan は select-method と plan-skeleton の出力を写し、check-plan で確かめる
         let mut selected = facts.clone();
@@ -342,13 +340,20 @@ impl Flow {
         save(state, "out/plan.json", "plan", plan);
         self.check_model = check_model;
         self.check_plan = check_plan;
-        self.decomposition = decomposition;
     }
 
     /// 段 5: run-checks。`path` の先頭に isabelle を置く。
     fn run_checks(&self, path: &str) -> Value {
-        let req =
+        self.run_checks_within(path, None)
+    }
+
+    /// `budget_seconds` は依頼元の時間の上限。
+    fn run_checks_within(&self, path: &str, budget_seconds: Option<u64>) -> Value {
+        let mut req =
             json!({ "state_dir": self.state.to_string_lossy(), "now": "2026-12-22T00:00:01Z" });
+        if let Some(b) = budget_seconds {
+            req["budget_seconds"] = json!(b);
+        }
         let o = run_env(&["run-checks"], &req.to_string(), &[("PATH", path)]);
         assert_eq!(o.code, Some(0), "stderr={}", o.stderr);
         let out: Value = serde_json::from_str(o.stdout.trim_end()).unwrap();
@@ -427,21 +432,12 @@ impl Flow {
         let mut props = agg["properties"].clone();
         props[0]["check_ids"] = json!([CHECK]);
         let causes = read(&self.state.join("out/causes.json"))["payload"]["causes"].clone();
-        // 分割の結果。不採用の理由は partitions.json に欄が無いので、ここに載せる（intake の停止の結果と同じ形）
-        let mut decomposition = partitions.clone();
-        decomposition["criteria"] = self.decomposition.0.clone();
-        decomposition["correspondence"] = self.decomposition.1.clone();
-        decomposition["reason"] = json!(if adopted {
-            "分割を採った"
-        } else {
-            "分割の候補が 1 つ以下で分けない"
-        });
         let result = save(
             &self.state,
             "out/result.json",
             "result",
             json!({ "status": agg["status"], "verified_scope": {}, "properties": props, "checks": det["checks"],
-                    "models": ["m1"], "decomposition": decomposition,
+                    "models": ["m1"], "decomposition": partitions,
                     "confirmations": { "deterministic": det["confirmations"], "meaning": det["meaning"],
                     "judgments": [] }, "unverified": agg["unmet"], "counterexamples": counterexamples,
                     "causes": causes, "questions": [], "records": {}, "stop_report": null, "performance": {} }),
@@ -591,10 +587,12 @@ fn the_proof_is_traced_from_the_clauses_to_the_result() {
         node["location"],
         json!({ "file": "out/models/m1.json", "pointer": "/properties/0" })
     );
+    // 段 8 は段 3 の payload に何も足さない
     let d = &r.result["decomposition"];
-    assert_eq!(d["adopted"], json!(false));
-    assert_eq!(d["graph"], parts["graph"]);
-    assert!(d["reason"].as_str().is_some_and(|s| !s.is_empty()), "{d}");
+    assert_eq!(d, parts);
+    assert_eq!(d["candidates"], json!([]));
+    assert_eq!(d["reason"], json!(UNSPLIT));
+    assert_eq!(d["criteria"]["algorithm"], json!("writer-merge-scc/1"));
     assert!(d["correspondence"]["matched"].is_array(), "{d}");
     assert_eq!(
         r.result["confirmations"]["meaning"][0]["return_to"],
@@ -714,30 +712,150 @@ fn an_outer_syntax_error_and_a_missing_proof_stop_before_isabelle_starts() {
 }
 
 #[test]
-fn every_proof_result_has_a_stage_to_return_to_except_proved() {
+fn a_caller_time_limit_is_sent_back_to_the_request() {
+    let flow = Flow::prepare("budget", &Model::capacity());
+    let rec = flow.run_checks_within(&fake(&flow.dir, "sleep 30"), Some(5));
+    assert_eq!(builds(&flow.dir), 1, "Isabelle を起こす前に終わった");
+    assert_eq!(rec["payload"]["end"]["time_limit_hit"], json!("依頼元"));
+    let r = flow.report(&rec, &OK, json!([]));
+    r.assert_sent_back("時間切れ", "timeout", "request");
+}
+
+// ---- 直す段（check-det・render） ----
+
+const RAISE_REQUEST_LIMIT: &str = "依頼の time_limit_seconds を大きくして依頼し直す";
+
+/// 上限に達した側ごとの終わり方。`null` は道具の異常終了。
+fn end(time_limit_hit: Value) -> Value {
+    let (tool_result, abnormal, stopped_by) = match time_limit_hit.as_str() {
+        Some("依頼元") => ("なし", false, json!("時間")),
+        Some("道具") => ("判定できない", false, Value::Null),
+        _ => ("なし", true, Value::Null),
+    };
+    json!({ "started": true, "tool_result": tool_result, "abnormal_exit": abnormal,
+            "unreadable_output": false, "stopped_by": stopped_by, "time_limit_hit": time_limit_hit })
+}
+
+fn check_det(result: &str, time_limit_hit: Value) -> Value {
+    let det = call(
+        "check-det",
+        &json!({ "checks": [{ "id": "c1", "kind": "property", "end": end(time_limit_hit),
+                              "proof": { "result": result } }] }),
+    );
+    let check = det["checks"][0].clone();
+    assert!(!check["verdict"].is_null(), "起こらない end: {check}");
+    check
+}
+
+#[test]
+fn a_timeout_at_the_caller_limit_returns_to_the_request() {
+    let check = check_det("timeout", json!("依頼元"));
+    assert_eq!(check["verdict"], json!("時間切れ"));
+    assert_eq!(
+        check["return_to"],
+        json!({ "stage": "request", "rerun": RAISE_REQUEST_LIMIT })
+    );
+}
+
+/// 上限に達した側で段が変わるのは timeout の依頼元だけ（上の test）。
+#[test]
+fn every_other_proof_result_keeps_its_stage_whoever_set_the_limit() {
+    let stages = [
+        ("proved", None),
+        ("theorem_missing", Some("model")),
+        ("statement_mismatch", Some("model")),
+        ("proof_omitted", Some("model")),
+        ("oracle_used", Some("model")),
+        ("axiom_added", Some("model")),
+        ("stale_input", Some("model")),
+        ("invalid_target", Some("model")),
+        ("unsupported_syntax", Some("model")),
+        ("proof_failed", Some("model")),
+        ("stale_result", Some("checks")),
+        ("no_evidence", Some("checks")),
+        ("not_finished", Some("checks")),
+        ("timeout", Some("plan")),
+    ];
     let schema = common::schema();
-    let stages = schema["$defs"]["StateSpace"]["enum"].clone();
-    for result in schema["$defs"]["ProofResult"]["enum"].as_array().unwrap() {
-        let det = call(
-            "check-det",
-            &json!({ "checks": [{ "id": "c1", "kind": "property", "end": { "started": true, "tool_result": "なし", "abnormal_exit": true,
-                                           "unreadable_output": false, "stopped_by": null, "time_limit_hit": null },
-                                  "proof": { "result": result } }] }),
-        );
-        let rt = &det["checks"][0]["return_to"];
-        if result == "proved" {
-            assert!(rt.is_null());
-            continue;
+    let mut all: Vec<&str> = schema["$defs"]["ProofResult"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let mut listed: Vec<&str> = stages.iter().map(|(r, _)| *r).collect();
+    all.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(listed, all, "表に無い理由がある");
+
+    for (result, stage) in stages {
+        for hit in [Value::Null, json!("道具"), json!("依頼元")] {
+            if result == "timeout" && hit == json!("依頼元") {
+                continue;
+            }
+            let check = check_det(result, hit.clone());
+            let rt = check.get("return_to").expect("proof があれば欄を持つ");
+            let Some(stage) = stage else {
+                assert!(rt.is_null(), "{result} × {hit}: {rt}");
+                continue;
+            };
+            assert_eq!(rt["stage"], json!(stage), "{result} × {hit}");
+            let rerun = rt["rerun"].as_str().unwrap();
+            assert!(!rerun.is_empty(), "{result} × {hit}");
+            assert_ne!(rerun, RAISE_REQUEST_LIMIT, "{result} × {hit}");
         }
-        assert!(
-            stages.as_array().unwrap().contains(&rt["stage"]),
-            "{result}: {rt}"
-        );
-        assert!(
-            rt["rerun"].as_str().is_some_and(|s| !s.is_empty()),
-            "{result}"
-        );
     }
+}
+
+#[test]
+fn a_check_without_a_proof_has_no_return_to() {
+    for hit in [Value::Null, json!("道具"), json!("依頼元")] {
+        // 記録の proof は、無い検査では null になる
+        for proof in [None, Some(Value::Null)] {
+            let mut item = json!({ "id": "c1", "kind": "property", "end": end(hit.clone()) });
+            if let Some(p) = proof {
+                item["proof"] = p;
+            }
+            let check = call("check-det", &json!({ "checks": [item] }))["checks"][0].clone();
+            assert!(check.get("return_to").is_none(), "{hit}: {check}");
+        }
+    }
+}
+
+#[test]
+fn render_writes_the_same_line_for_a_check_and_a_review() {
+    let rt = |stage: &str| json!({ "stage": stage, "rerun": format!("{stage} を直す") });
+    let markdown = call(
+        "render",
+        &json!({ "result": { "status": "停止", "properties": [],
+            "checks": [
+                { "id": "c1", "kind": "property", "verdict": "時間切れ", "proof_result": "timeout",
+                  "return_to": rt("request"), "evidence_paths": ["c1.txt"] },
+                { "id": "c2", "kind": "property", "verdict": "成功", "proof_result": "proved", "return_to": null },
+                { "id": "c3", "kind": "property", "verdict": "反例" }],
+            "confirmations": { "deterministic": [], "judgments": [], "meaning": [
+                { "aspect": "fidelity", "result": "成り立たない", "finding_refs": ["mp1"], "return_to": rt("model") },
+                { "aspect": "extraction", "result": "成り立つ", "finding_refs": [], "return_to": null }] } } }),
+    )["markdown"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let want = "\
+## 検査
+
+- c1（property）: 時間切れ（timeout）
+  - 直す段: request。request を直す
+  - ログ: c1.txt
+- c2（property）: 成功（proved）
+- c3（property）: 反例
+
+## 確認
+
+- fidelity: 成り立たない（指摘: mp1）
+  - 直す段: model。model を直す
+- extraction: 成り立つ
+";
+    assert!(markdown.contains(want), "{markdown}");
 }
 
 // ---- 実物の Isabelle ----

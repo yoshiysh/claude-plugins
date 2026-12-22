@@ -52,13 +52,17 @@ pub enum ProofResult {
     NotFinished,
 }
 
-/// 証明が成功しなかった検査を直す段（`$defs/StateSpace`）と、流し直す手順。
+/// 成功しなかった証明の検査や、成り立たない確認を直す段（`$defs/StateSpace`）と、流し直す手順。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ReturnTo {
     pub stage: &'static str,
     pub rerun: &'static str,
 }
 
+const RAISE_REQUEST_LIMIT: ReturnTo = ReturnTo {
+    stage: "request",
+    rerun: "依頼の time_limit_seconds を大きくして依頼し直す",
+};
 const FIX_MODEL: ReturnTo = ReturnTo {
     stage: "model",
     rerun: "fm-model で theory・対象定理・入力版を直して確定し、status で再開する段を確かめてから流し直す",
@@ -74,13 +78,16 @@ const RERUN_CHECKS: ReturnTo = ReturnTo {
 
 impl ProofResult {
     /// 直す段。証明の失敗は命題が偽であることを示さないので、どの理由も対象の欠陥（反例）へは送らない。
-    /// 対象の theory が原因になりうる理由はモデル、時間の上限は計画、今回の実行の根拠が無いものは実行へ戻す。
-    pub fn return_to(self) -> Option<ReturnTo> {
+    /// 対象の theory が原因になりうる理由はモデル、時間の上限は上限を決めた側（依頼元なら依頼、他は計画）、今回の実行の根拠が無いものは実行へ戻す。
+    pub fn return_to(self, end: &End) -> Option<ReturnTo> {
         use ProofResult::*;
         match self {
             Proved => None,
             TheoremMissing | StatementMismatch | ProofOmitted | OracleUsed | AxiomAdded
             | StaleInput | InvalidTarget | UnsupportedSyntax | ProofFailed => Some(FIX_MODEL),
+            Timeout if end.time_limit_hit.as_deref() == Some("依頼元") => {
+                Some(RAISE_REQUEST_LIMIT)
+            }
             Timeout => Some(FIX_PLAN),
             StaleResult | NoEvidence | NotFinished => Some(RERUN_CHECKS),
         }

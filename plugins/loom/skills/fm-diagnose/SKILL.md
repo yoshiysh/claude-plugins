@@ -2,15 +2,15 @@
 name: fm-diagnose
 description: >
   fm-run の原因分類段（状態空間 7: causes）を担う内部スキル。確定済みの契約ファイルと対象ファイルから、
-  反例・未対応組合せ・問いの各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
+  反例・未対応組合せ・問い・証明（成功でない isabelle の検査）の各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
   formal-method-core validate-contract で検証して out/causes.json を確定する。作成側の作業記録は読まず、修正提案や対象・成果物の修正は行わない。
-  対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, and questions into out/causes.json）.
+  対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, questions, and unsuccessful proofs into out/causes.json）.
 disable-model-invocation: true
 ---
 
 # fm-diagnose（原因分類）
 
-作成側とは分離した別モデル（呼び出し元の router が割り当てる）で、反例（`counterexample`）・未対応組合せ（`combination`）・問い（`question`）の各主題について、確定済みの契約ファイルと対象ファイルの一次資料を根拠に原因を 5 区分へ分類し、`out/causes.json`（`$defs/ContractCauses`）を確定する。
+作成側とは分離した別モデル（呼び出し元の router が割り当てる）で、反例（`counterexample`）・未対応組合せ（`combination`）・問い（`question`）・証明（`proof`）の各主題について、確定済みの契約ファイルと対象ファイルの一次資料を根拠に原因を 5 区分へ分類し、`out/causes.json`（`$defs/ContractCauses`）を確定する。
 
 共通の義務（読む範囲・書く場所・禁止事項・秘密値の扱い）は [共通義務](../../references/common-obligations.md) に従う。
 
@@ -49,9 +49,11 @@ disable-model-invocation: true
 ## 手順
 
 1. 許可された確定済み契約ファイル・参照 query・対象ファイルの依頼範囲を読む。
-2. 各主題について、退けた原因とその理由・選んだ原因・根拠（出所とモデルの箇所）を整理する。
+2. 各主題について、退けた原因とその理由・選んだ原因・根拠（出所とモデルの箇所）を整理し、`causes` の 1 要素に書く。
+   - `subject`: `{ "kind": <主題の種類>, "check_id": <検査 id> }`。検査でない主題は `check_id` の代わりに `id` を書く（`render` が読む欄）。
+   - `cause`: 選んだ原因。`evidence`: `{ "source": { "target_id", "file", "span" } }`（出所）と `{ "model": <モデルの箇所> }` の配列。`rejected`: `{ "cause", "reason" }` の配列。`missing_evidence`: 不足する根拠（無ければ `null`）。
 3. `cause` が `要求の不足` の主題に限り、不足する判断・影響する性質または遷移・2 つ以上の選択肢を持つ問いを `questions` に記録する（他の原因では問いを増やさない）。
-4. 根拠が足りない場合は決め打ちせず `原因未確認` とし、不足する根拠を明記する。
+4. 根拠が足りない場合は決め打ちせず `原因未確認` とし、不足する根拠を `missing_evidence` に書く。
 5. `meta.input_digests` に参照した契約ファイルの指紋を載せ、`formal-method-core validate-contract` で `$defs/ContractCauses` への適合を確認してから `out/causes.json` を確定する。
 
 ## 禁止

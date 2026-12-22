@@ -1,7 +1,7 @@
 //! 決定的な確認・判定集約・報告生成（`checks/det.mjs`, `verdict.mjs`, `render.mjs` の Rust 移植）。
 //! サブコマンド: `check-det`, `aggregate`, `render`。
 
-use crate::adapter_isabelle::ProofResult;
+use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
 use crate::schema;
 use crate::types;
@@ -66,13 +66,15 @@ struct ReviewInput {
     findings: Vec<Value>,
 }
 
-/// 確認が `成り立たない` としたときに直す段（`$defs/StateSpace`）と、流し直す手順。
+const FIX_FIDELITY: ReturnTo = ReturnTo {
+    stage: "model",
+    rerun: "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す",
+};
+
+/// 確認が `成り立たない` としたときに直す段。
 /// いまは fidelity（モデルと出典の対応）だけを置く。検査の成否とは別の経路で、成功した検査を失敗に変えない。
-fn review_return_to(aspect: &str) -> Option<Value> {
-    (aspect == "fidelity").then(|| {
-        json!({ "stage": "model",
-                "rerun": "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す" })
-    })
+fn review_return_to(aspect: &str) -> Option<ReturnTo> {
+    (aspect == "fidelity").then_some(FIX_FIDELITY)
 }
 
 #[derive(Deserialize)]
@@ -127,7 +129,7 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         });
         if let Some(p) = &c.proof {
             item["proof_result"] = json!(p.result);
-            item["return_to"] = json!(p.result.return_to());
+            item["return_to"] = json!(p.result.return_to(&c.end));
         }
         if let Some(paths) = &c.evidence_paths {
             item["evidence_paths"] = json!(paths);
@@ -194,7 +196,6 @@ pub fn run_check_det(input: Value) -> Result<Value, InputError> {
         }));
     }
 
-    let fails = schema::role("result_fails");
     let mut meaning = Vec::new();
     for r in &parsed.reviews {
         schema::check_enum("ConfirmationResult", &r.result)?;
@@ -289,6 +290,14 @@ struct RenderInput {
     result: Value,
 }
 
+/// 検査か確認の `return_to` を示す行。
+fn return_to_line(item: &Value) -> Option<String> {
+    let rt = item.get("return_to")?.as_object()?;
+    let stage = rt.get("stage").and_then(Value::as_str).unwrap_or("");
+    let rerun = rt.get("rerun").and_then(Value::as_str).unwrap_or("");
+    Some(format!("  - 直す段: {stage}。{rerun}"))
+}
+
 /// `render` サブコマンド（`scripts/lib/render.mjs` の Rust 移植、SP-FORMALMETHOD-003・AC-21）。
 pub fn run_render(input: Value) -> Result<Value, InputError> {
     let parsed: RenderInput = types::parse(input)?;
@@ -355,11 +364,7 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
             Some(pr) => lines.push(format!("- {cid}（{ckind}）: {cv}（{pr}）")),
             None => lines.push(format!("- {cid}（{ckind}）: {cv}")),
         }
-        if let Some(rt) = c.get("return_to").and_then(Value::as_object) {
-            let stage = rt.get("stage").and_then(Value::as_str).unwrap_or("");
-            let rerun = rt.get("rerun").and_then(Value::as_str).unwrap_or("");
-            lines.push(format!("  - 直す段: {stage}。{rerun}"));
-        }
+        lines.extend(return_to_line(c));
         if let Some(paths) = c.get("evidence_paths").and_then(Value::as_array) {
             for path in paths.iter().filter_map(Value::as_str) {
                 lines.push(format!("  - ログ: {path}"));
@@ -390,11 +395,7 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
             } else {
                 lines.push(format!("- {aspect}: {result}（指摘: {}）", refs.join("・")));
             }
-            if let Some(rt) = m.get("return_to").and_then(Value::as_object) {
-                let stage = rt.get("stage").and_then(Value::as_str).unwrap_or("");
-                let rerun = rt.get("rerun").and_then(Value::as_str).unwrap_or("");
-                lines.push(format!("  - 直す段: {stage}。{rerun}"));
-            }
+            lines.extend(return_to_line(m));
         }
     }
 
