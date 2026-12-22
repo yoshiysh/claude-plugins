@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, findingsFile, goalSourceChanges, hashFiles,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
   listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, runRepoOf, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
@@ -31,13 +31,15 @@ const KNOWN = {
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files'],
   'record-hand': [
     'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
-    'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'cancel',
+    'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
   'mark-repro': ['state', 'phase', 'key'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
+  correct: ['state', 'id', 'text'],
+  approve: ['state', 'id', 'hold'],
   config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-max-cycles', 'audit-max-agents-total'],
   status: ['state'],
 }
@@ -452,6 +454,166 @@ function cmdInit(o) {
   })
 }
 
+// ---------------- 自律判断と保留（docs/design/loom-playbook.md「利用者へ返すとき」。T2・T7・T8・T9） ----------------
+
+// 根拠を集めた段と、前提の行の source。既存の決定・調査・実験で決まれば確かめた前提、どれでも決まらず選んだものだけが自律判断。
+const JUDGMENT_STEPS = Object.freeze({ decision: 'decision', investigation: 'fact', experiment: 'fact', judgment: 'judgment' })
+const JUDGMENT_FIELDS = ['id', 'question', 'step', 'chosen', 'rejected', 'grounds', 'assumptions', 'impact', 'affects', 'evidence', 'versions']
+const HOLD_FIELDS = ['id', 'requirement', 'quote', 'case', 'waits', 'action', 'resume']
+const RELEASE_FIELDS = ['id', 'arrived', 'refs']
+const RESOLVE_FIELDS = ['id', 'evidence', 'versions', 'refs']
+// record-hand で事項を動かす口。1 回の呼び出しで 1 つだけ受ける。
+const ITEM_OPS = Object.freeze(['judgment', 'hold', 'release', 'resolve'])
+const ITEM_STAGE = 'loom'
+const isText = (v) => typeof v === 'string' && v.length > 0
+const textsOf = (v, what, { min = 0 } = {}) => {
+  if (v === undefined) v = []
+  if (!Array.isArray(v) || !v.every(isText)) throw new LedgerError(`${what} が空でない文字列の配列でない`)
+  if (v.length < min) throw new LedgerError(`${what} が ${min} 件以上要る`)
+  return v
+}
+function jsonArg(raw, flag, fields) {
+  let v
+  try { v = JSON.parse(raw) } catch (e) { throw new LedgerError(`--${flag} を JSON として読めない: ${e.message}`) }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new LedgerError(`--${flag} が object でない`)
+  const extra = Object.keys(v).filter((k) => !fields.includes(k))
+  if (extra.length) throw new LedgerError(`--${flag} に知らない欄: ${extra.join(', ')}`)
+  return v
+}
+function parseJudgment(raw) {
+  const j = jsonArg(raw, 'judgment', JUDGMENT_FIELDS)
+  for (const k of ['id', 'question', 'chosen']) if (!isText(j[k])) throw new LedgerError(`--judgment の ${k} が空でない文字列でない`)
+  const source = JUDGMENT_STEPS[j.step]
+  if (!source) throw new LedgerError(`--judgment の step は ${Object.keys(JUDGMENT_STEPS).join('・')} のどれか: ${j.step}`)
+  const judged = source === 'judgment'
+  // 自律判断は、退けた案・仮定・変わった場合の影響を持たない限り、後から訂正する手がかりにならない。
+  const out = {
+    id: j.id, question: j.question, step: j.step, source, chosen: j.chosen,
+    rejected: textsOf(j.rejected, '--judgment の rejected', { min: judged ? 1 : 0 }),
+    grounds: textsOf(j.grounds, '--judgment の grounds', { min: 1 }),
+    assumptions: textsOf(j.assumptions, '--judgment の assumptions', { min: judged ? 1 : 0 }),
+    affects: textsOf(j.affects, '--judgment の affects'),
+  }
+  if (judged && !isText(j.impact)) throw new LedgerError('--judgment の impact（仮定が外れたときの影響）が空でない文字列でない')
+  if (j.impact !== undefined) out.impact = textsOf([j.impact], '--judgment の impact')[0]
+  if (new Set(out.affects).size !== out.affects.length) throw new LedgerError('--judgment の affects に重なる id がある')
+  if (j.evidence !== undefined) out.evidence = j.evidence
+  if (j.versions !== undefined) {
+    if (!j.versions || typeof j.versions !== 'object' || Array.isArray(j.versions)) throw new LedgerError('--judgment の versions が { basis, check } の object でない')
+    out.versions = { goal: null, basis: j.versions.basis ?? null, target: null, check: j.versions.check ?? null }
+  }
+  return out
+}
+const trackedNow = (H) => {
+  const run = H.runOf('loom')
+  return (run && run.tracked) || { items: [], premises: [], remaining: [] }
+}
+const itemIn = (tracked, id) => tracked.items.find((n) => n.id === id) || null
+const clip = (t, n = 200) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+// 記録の失敗の扱いは境界（record）が持つ。ここでは写さない。
+const recordItem = (H, row) => H.record({ stage: ITEM_STAGE, round: null, ...row })
+
+// 判断を前提の行に記録し、影響する事項をその前提に依らせる。利用者の回答（answers）には書かない。
+function recordJudgment(H, L, j) {
+  const tracked = trackedNow(H)
+  const targets = j.affects.map((id) => {
+    const n = itemIn(tracked, id)
+    if (!n) throw new LedgerError(`--judgment の affects に記録に無い事項がある: ${id}`)
+    if (n.state !== 'open') throw new LedgerError(`--judgment の affects の事項 ${id} が未解決でない（${n.state}）。依る前提は未解決の間に足す`)
+    return n
+  })
+  const text = clip(`${j.question} → ${j.chosen}`, 2000)
+  recordItem(H, {
+    kind: 'premise', subject: j.id, refs: [`judgment:${j.id}`, ...j.grounds.map((g) => `ground:${clip(g, 120)}`)],
+    ...(j.versions ? { versions: j.versions } : {}),
+    item: { source: j.source, text, ...(j.evidence !== undefined ? { evidence: j.evidence } : {}) },
+  })
+  for (const n of targets) recordItem(H, { kind: 'item', subject: n.id, item: { needs: [...new Set([...n.needs, j.id])] } })
+  if (!Array.isArray(L.judgments)) L.judgments = []
+  L.judgments.push({ ...j, conditional: j.source === 'judgment', corrected: null })
+  H.decide(L, { kind: 'mode', decision: clip(`${j.source === 'judgment' ? '自律判断' : '根拠で決めた'} ${j.id}: ${j.chosen}`), pointers: [`path:${L.sources.goal}`] })
+}
+
+// T7: 明示の承認が要る外部操作や足りない証拠を、実行せずに事項の保留として残す。要求を渡せば、記録に無い事項をここで足す。
+function recordHold(H, raw) {
+  const h = jsonArg(raw, 'hold', HOLD_FIELDS)
+  for (const k of ['id', 'action', 'resume']) if (!isText(h[k])) throw new LedgerError(`--hold の ${k} が空でない文字列でない`)
+  const row = { kind: 'hold', subject: h.id, item: { waits: h.waits, action: h.action, resume: h.resume } }
+  // 形の合わない保留を、事項の行を足す前に拒む。attempt は照合に要るだけで、記録の行の試行は境界が導く。
+  checkRunRow({ ...row, stage: ITEM_STAGE, attempt: ITEM_STAGE })
+  const n = itemIn(trackedNow(H), h.id)
+  if (n) {
+    const recorded = { requirement: n.requirement?.id, quote: n.requirement?.quote, case: n.requirement?.case }
+    const differ = Object.keys(recorded).filter((k) => h[k] !== undefined && h[k] !== recorded[k])
+    if (differ.length) throw new LedgerError(`--hold の事項 ${h.id} は既に在り、渡した ${differ.join('・')} が記録と合わない${n.requirement ? '' : '（分解で足した子は要求を自分では持たない）'}`)
+  } else {
+    if (h.requirement === undefined) throw new LedgerError(`--hold の事項 ${h.id} が記録に無い（足すなら requirement と quote を渡す）`)
+    recordItem(H, { kind: 'item', subject: h.id, item: { requirement: h.requirement, quote: h.quote, ...(h.case !== undefined ? { case: h.case } : {}) } })
+  }
+  recordItem(H, row)
+  return { id: h.id, waits: h.waits }
+}
+
+const HOLD_EXITS = Object.freeze({
+  approval: (n) => `承認待ちの保留で、本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq} で解く（承認しないなら何も流さず、保留のまま残る）`,
+  evidence: () => '証拠待ちの保留で、証拠が揃ったら record-hand --release で解く',
+})
+const wrongExit = (n, by) => new LedgerError(`${n.id} は ${by} では解かない。${HOLD_EXITS[n.hold.waits](n)}`)
+
+const heldItem = (H, id, waits) => {
+  const n = itemIn(trackedNow(H), id)
+  if (!n || n.state !== 'held') throw new LedgerError(`保留の事項に ${id} が無い（${n ? n.state : '記録に無い'}）`)
+  if (n.hold.waits !== waits) throw wrongExit(n, waits === 'approval' ? '承認' : '証拠の記録')
+  return n
+}
+
+// T8（証拠待ち）: 足りなかった証拠が揃ったら、その記録を refs に持って未解決に戻す。承認待ちはここで解かない。
+function recordEvidenceRelease(H, raw) {
+  const r = jsonArg(raw, 'release', RELEASE_FIELDS)
+  for (const k of ['id', 'arrived']) if (!isText(r[k])) throw new LedgerError(`--release の ${k} が空でない文字列でない`)
+  const refs = textsOf(r.refs, '--release の refs（揃った証拠の記録）', { min: 1 })
+  heldItem(H, r.id, 'evidence')
+  recordItem(H, { kind: 'release', subject: r.id, refs, item: { arrived: r.arrived } })
+  return { id: r.id, state: 'open' }
+}
+
+// T5: 証拠が揃った事項を解決にする。証拠・版・照らした記録の形と状態の照合は ledger の resolve の規則がする（R2・R5 は #442）。
+function recordResolve(H, raw) {
+  const r = jsonArg(raw, 'resolve', RESOLVE_FIELDS)
+  if (!isText(r.id)) throw new LedgerError('--resolve の id が空でない文字列でない')
+  const refs = textsOf(r.refs, '--resolve の refs（照らした記録）', { min: 1 })
+  recordItem(H, { kind: 'resolve', subject: r.id, refs, ...(r.versions !== undefined ? { versions: r.versions } : {}), item: { evidence: r.evidence } })
+  return { id: r.id, state: 'resolved' }
+}
+
+// 完了の手前で、要求から届く事項が全て解決していなければ完了にしない（docs/design/loom-playbook.md「未解決事項と完了」の run の判定）。
+// 進められる事項（未解決、子が全て解決した分解済み）か証拠待ちが残れば blocked、残りが承認待ちと子待ちの親だけなら needs_input。
+// 分解済みの親は子が解決するまで子待ちで、それ自体は進められない。子が全て解決しても、親は証拠で解決するまで残る。#442 が完了の境目を書き直すまでの置き場。
+function itemsStop(H) {
+  const t = trackedNow(H)
+  if (!t.remaining || !t.remaining.length) return null
+  const left = t.remaining.map((id) => itemIn(t, id))
+  const openKids = (n) => n.children.map((c) => c.id).filter((id) => { const k = itemIn(t, id); return !k || k.state !== 'resolved' })
+  const approval = left.filter((n) => n.state === 'held' && n.hold.waits === 'approval')
+  const waiting = left.filter((n) => n.state === 'split' && openKids(n).length)
+  const rest = left.filter((n) => !approval.includes(n) && !waiting.includes(n))
+  const line = (n) => (approval.includes(n)
+    ? `${n.id} が承認待ちで保留`
+    : waiting.includes(n)
+      ? `${n.id} は分解済みで、子 ${openKids(n).join(', ')} の解決を待つ`
+      : n.state === 'held'
+        ? `${n.id} が証拠待ちで保留: ${n.hold.action}（再開の条件: ${n.hold.resume}。揃ったら record-hand --release）`
+        : n.state === 'split'
+          ? `${n.id} は分解済みで子が全て解決した。親の証拠を record-hand --resolve で記録する`
+          : `${n.id} が未解決${n.reopened ? `（${n.reopened.reason} で開き直した）` : ''}。証拠を record-hand --resolve で記録する`)
+  if (rest.length) return { action: 'stop', stop: 'blocked', cause: 'insufficient_evidence', reasons: [...rest, ...waiting, ...approval].map(line) }
+  return {
+    action: 'stop', stop: 'needs_input', reasons: ['進められる事項が無く、承認待ちの保留が残る', ...waiting.map(line)],
+    // 承認は本人だけが approve で返す。--hold の値は保留の行の seq で、見せた保留と違う保留への承認を拒む。
+    questions: approval.map((n) => ({ id: n.id, kind: 'approval', hold: n.hold.seq, reason: '承認待ち', text: `${n.hold.action}（再開の条件: ${n.hold.resume}。本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq}。承認しても操作は実行されない）` })),
+  }
+}
+
 // ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
 
 // 台帳の読み込み: 読めない・JSON でない台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
@@ -547,18 +709,29 @@ function cmdRecordHand(o) {
       return { ok: true, stop: 'cancelled', reasons: [reason], report: L.report }
     }
 
+    // 問いで止まらない（docs/design/loom-playbook.md「利用者へ返すとき」）。問いは根拠と選んだ案を --judgment で記録して進み、
+    // 明示の承認が要る外部操作は --hold で保留して独立な作業を続ける。
     if (o.question !== undefined) {
-      let q
-      try { q = JSON.parse(o.question) } catch (e) { throw new LedgerError(`--question を JSON として読めない: ${e.message}`) }
-      if (!q || typeof q !== 'object' || typeof q.id !== 'string' || !q.id || typeof q.text !== 'string' || !q.text) {
-        throw new LedgerError('--question は { id, text, reason? } の object')
+      throw new LedgerError('--question では止まらない。既存の決定・調査・実験の順に根拠を集めて --judgment で記録するか、明示の承認が要る外部操作なら --hold で保留する')
+    }
+    const itemOps = ITEM_OPS.filter((k) => o[k] !== undefined)
+    if (itemOps.length) {
+      if (itemOps.length > 1) throw new LedgerError(`${ITEM_OPS.map((k) => `--${k}`).join('・')} は別の呼び出しで渡す: ${itemOps.map((k) => `--${k}`).join(', ')}`)
+      let out
+      if (o.judgment !== undefined) {
+        const j = parseJudgment(o.judgment)
+        recordJudgment(H, L, j)
+        out = { judged: j.id, source: j.source, conditional: j.source === 'judgment', affects: j.affects }
+      } else if (o.hold !== undefined) {
+        out = { held: recordHold(H, o.hold) }
+      } else if (o.release !== undefined) {
+        out = { released: recordEvidenceRelease(H, o.release) }
+      } else {
+        out = { resolved: recordResolve(H, o.resolve) }
       }
-      if (!L.human.some((h) => h.id === q.id)) L.human.push({ id: q.id, reason: q.reason || '価値の問い', text: q.text })
-      const d = { stop: 'needs_input', reasons: ['利用者の判断が要る問いがある'], questions: openHuman(L), agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
-      L.stopped = { stop: 'needs_input', reasons: d.reasons }
-      L.report = buildReport(L, { ...snap, todo }, d)
+      L.stopped = null
       persist(H, L, { ...snap, todo })
-      return { ok: true, stop: 'needs_input', run_id: b.run_id, questions: d.questions, report: L.report }
+      return { ok: true, run_id: b.run_id, ...out }
     }
 
     if (o['insufficient-evidence']) {
@@ -751,6 +924,12 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         agents_total: totalAgents(snap),
         report: L.report,
       }
+    }
+
+    // 全ての段が終わっても、解決していない事項（訂正・解除で開き直したものと保留）が残れば完了にしない（T7・T8・T9）。
+    if (d.action === 'stop' && d.stop === 'complete') {
+      const left = itemsStop(H)
+      if (left) Object.assign(d, left)
     }
 
     if (d.action === 'stop') {
@@ -951,18 +1130,49 @@ function cmdAnswer(o) {
     H.ownRun()
     const L = loadLedger(H)
     const opened = openHuman(L)
-    if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
-    L.answers.push({ id, text, dismiss: false })
-    const snap = readSnapshot(stateDir, L)
-    if (id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
-      const plan = L.pending_redo.plan
-      L.pending_redo = null
-      enqueueRework(H, L, plan, snap)
+    if (!opened.some((h) => h.id === id)) {
+      // 保留は文の回答で解かない。承認しない旨の文も承認の文も同じに読めてしまうため、承認は approve の構造化した操作だけが返す。
+      const held = L.playbook ? itemIn(trackedNow(H), id) : null
+      if (held && held.state === 'held') throw wrongExit(held, 'answer')
+      throw new LedgerError(`開いている項目に ${id} が無い`)
     }
-    L.stopped = null
-    H.decide(L, { kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
-    persist(H, L, snap)
-    return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
+    return answered(H, L, readSnapshot(stateDir, L), id, text)
+  }))
+}
+
+// 回答を記録した後の共通の処理（answer・approve・correct）。
+// 判断の id は呼び手が付けるので cycles# で始まり得る。訂正は redo: false で、保留中のやり直しを動かさない。
+// 契約が読めないときに記録だけが残らないよう、snap は呼び手が最初の行を書く前に読んで渡す。
+function answered(H, L, snap, id, text, { decision = `answer ${id}: ${text}`, redo = true } = {}) {
+  L.answers.push({ id, text, dismiss: false })
+  if (redo && id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
+    const plan = L.pending_redo.plan
+    L.pending_redo = null
+    enqueueRework(H, L, plan, snap)
+  }
+  L.stopped = null
+  H.decide(L, { kind: 'answer', decision, pointers: [`path:${L.sources.request}`] })
+  persist(H, L, snap)
+  return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
+}
+
+// T8（承認待ち）: 本人の明示の承認で保留を未解決に戻す。--hold は見せた保留の行の seq で、別の保留や後から置き直した保留への承認を拒む。
+// 承認は外部操作を実行しない。呼び手が操作をした後、その観測を record-hand --resolve で記録するまで事項は解決しない。
+function cmdApprove(o) {
+  const stateDir = need(o, 'state')
+  const id = need(o, 'id')
+  const token = need(o, 'hold')
+  const H = openLedger(import.meta.url, stateDir)
+  return H.withLock(() => H.guard(() => {
+    const b = H.ownRun()
+    const L = loadLedger(H)
+    if (!L.playbook) throw new LedgerError('approve は --playbook で初期化した台帳だけで使える')
+    if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の保留は承認できない`)
+    const n = heldItem(H, id, 'approval')
+    if (String(n.hold.seq) !== token) throw new LedgerError(`${id} の保留は seq ${n.hold.seq} で、承認の --hold ${token} と合わない（今の保留を本人に見せ直す）`)
+    const snap = readSnapshot(stateDir, L)
+    recordItem(H, { kind: 'release', subject: id, refs: [`approval:${id}:${n.hold.seq}`], item: { arrived: `本人の承認: ${n.hold.action}` } })
+    return { ...answered(H, L, snap, id, `approve ${id} hold ${n.hold.seq}`), state: 'open', executed: false }
   }))
 }
 
@@ -986,6 +1196,34 @@ function cmdDismiss(o) {
     const snap = readSnapshot(stateDir, L)
     persist(H, L, snap)
     return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
+  }))
+}
+
+// 本人の訂正（T9）: 判断の前提を訂正の記録で置き換え、その前提に依る事項だけを未解決に戻す。依らない事項は証拠も版も変えない。
+function cmdCorrect(o) {
+  const stateDir = need(o, 'state')
+  const id = need(o, 'id')
+  const text = need(o, 'text')
+  const H = openLedger(import.meta.url, stateDir)
+  return H.withLock(() => H.guard(() => {
+    const b = H.ownRun()
+    const L = loadLedger(H)
+    if (!L.playbook) throw new LedgerError('correct は --playbook で初期化した台帳だけで使える')
+    if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の判断は訂正できない（既知の制約: 未解決事項の関係は run ごとに記録される）`)
+    const j = (L.judgments || []).find((x) => x.id === id)
+    const premise = trackedNow(H).premises.find((p) => p.id === id)
+    if (!j || !premise) throw new LedgerError(`訂正できる判断に ${id} が無い`)
+    const snap = readSnapshot(stateDir, L)
+    const before = new Map(trackedNow(H).items.map((n) => [n.id, n.state]))
+    const n = L.answers.length + 1
+    const r = recordItem(H, { kind: 'premise', subject: id, refs: [`correction:${id}:${n}`], item: { source: 'decision', text: clip(`${j.question} → ${text}`, 2000), reason: 'correction' } })
+    const reopened = trackedNow(H).items
+      .filter((x) => x.state !== before.get(x.id) && x.reopened && x.reopened.seq === r.seq)
+      .map((x) => x.id)
+    j.corrected = text
+    j.conditional = false
+    answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`), redo: false })
+    return { ok: true, id, run_id: b.run_id, reopened }
   }))
 }
 
@@ -1031,10 +1269,12 @@ export function main(argv) {
       'mark-repro': cmdMarkRepro,
       answer: cmdAnswer,
       dismiss: cmdDismiss,
+      correct: cmdCorrect,
+      approve: cmdApprove,
       config: cmdConfig,
       status: cmdStatus,
     }[cmd]
-    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
+    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|correct|approve|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof LedgerError) {

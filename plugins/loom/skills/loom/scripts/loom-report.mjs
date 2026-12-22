@@ -252,7 +252,7 @@ export function buildReport(L, snap, d) {
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
   let actions = []
   if (stop === 'needs_input') {
-    actions = arr(d.questions).filter((q) => !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
+    actions = arr(d.questions).filter((q) => q.kind === 'approval' || !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
   } else if (stop === 'limit') {
     actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]
   } else if (stop === 'blocked') {
@@ -269,7 +269,7 @@ export function buildReport(L, snap, d) {
   // review の成果（振り返りが決めた戻す先）。asked を持たない review の報告の本体。
   // human・goal・notes への戻しは、行動項目か notes の行に同じ出来事が出るので重ねない。
   const routeLines = arr(d.routes).filter((r) => !['human', 'goal', 'notes'].includes(r.target)).map((r) => `戻す先 ${r.target}${r.unit ? `（単位 ${r.unit}）` : ''}: ${r.cause}（出来事 ${r.event_id}）`)
-  // playbook で外した段と理由は、他の開示より先に disclosures の先頭に出す（docs/design/loom-playbook.md）。
+  // playbook で外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
   const disclosedLight = [...arr(L.disclosed_findings), ...arr(d.disclosed_findings)]
@@ -284,7 +284,22 @@ export function buildReport(L, snap, d) {
   const sourceChangeLines = arr(d.goal_source_changes).map(
     (c) => `goal の引用元が run の途中で変わった（照合はやり直していない）: ${c.key}（${c.path}${c.new_sha === null ? '。読めない' : ''}）`,
   )
+  // 回答を待たずに決めた判断。自律判断は条件付きとして、選んだ案・退けた案・根拠・仮定・外れたときの影響を先頭に出す（訂正の手がかり）。
+  const judgmentLines = arr(L.judgments).map((j) => {
+    if (j.corrected) return `判断 ${j.id} は本人が訂正した: ${j.question} → ${j.corrected}（依る事項だけを開き直した）`
+    const head = j.conditional ? `自律判断（条件付き） ${j.id}` : `根拠で決めた（${j.step}） ${j.id}`
+    const parts = [
+      `${j.question} → ${j.chosen}`,
+      ...(arr(j.rejected).length ? [`退けた案: ${j.rejected.join(' / ')}`] : []),
+      `根拠: ${arr(j.grounds).join(' / ')}`,
+      ...(arr(j.assumptions).length ? [`仮定: ${j.assumptions.join(' / ')}`] : []),
+      ...(j.impact ? [`外れたときの影響: ${j.impact}`] : []),
+      ...(arr(j.affects).length ? [`依る事項: ${j.affects.join('・')}`] : []),
+    ]
+    return `${head}: ${parts.join('。')}`
+  })
   const disclosures = [
+    ...judgmentLines,
     ...skippedLines,
     ...lightLines,
     ...followupLines(snap.followups),

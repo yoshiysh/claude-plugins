@@ -604,27 +604,36 @@ test('完了条件 #8: goal 確定後に引用元ファイルを変更しても 
   )
 })
 
-// ---------------- 完了条件 #9: needs_input に答えると同じ run が続き、goal が変わらない ----------------
+// ---------------- 完了条件 #9（#438 で改めた）: 価値の問いは回答を待たずに自律判断を記録して同じ run が続き、goal が変わらない ----------------
+// docs/design/loom-playbook.md「変わるもの」22: 開いた問いで needs_input に止まらず、自律判断で進む。
 
-test('完了条件 #9: 価値の問いで needs_input 停止後、answer で答えると黒板に回答が記録され同じ run ID で続行し goal.json が変わらない', (t) => {
+test('完了条件 #9: 価値の問いは needs_input で止まらず、自律判断を記録して同じ run ID で続行し、回答欄にも goal.json にも書かない', (t) => {
   const s = initPlaybookWithGoal(t)
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
   const goalBefore = readFileSync(path.join(s.state, 'out', 'goal', 'goal.json'), 'utf8')
   const h1 = run(['next', '--state', s.state]).output
   const runIdBefore = h1.run_id
 
+  // 根拠と選んだ案の無い問いでは止まらない（拒む）。
   const q = run(['record-hand', '--state', s.state, '--question', JSON.stringify({ id: 'val:Q1', reason: '価値の問い', text: 'エラー文言のトーンは？' })])
-  assert.equal(q.code, 0)
-  assert.equal(q.output.stop, 'needs_input')
+  assert.equal(q.code, 2)
+  assert.match(q.output.error, /--judgment/)
 
-  const ans = run(['answer', '--state', s.state, '--id', 'val:Q1', '--text', '簡潔な技術表現にする'])
-  assert.equal(ans.code, 0)
+  const j = run(['record-hand', '--state', s.state, '--judgment', JSON.stringify({
+    id: 'val:Q1', question: 'エラー文言のトーンは？', step: 'judgment', chosen: '簡潔な技術表現',
+    rejected: ['丁寧な説明調'], grounds: ['goal・既存の決定に指定が無い'], assumptions: ['利用者は開発者'], impact: '文言の書き直し',
+  })])
+  assert.equal(j.code, 0, JSON.stringify(j))
+  assert.equal(j.output.stop, undefined)
+  assert.equal(j.output.conditional, true)
 
   const resumed = run(['next', '--state', s.state]).output
   assert.equal(resumed.action, 'hand')
   assert.equal(resumed.run_id, runIdBefore, '同じ run ID で続行する')
   assert.equal(resumed.stage, 'test')
   assert.equal(readFileSync(path.join(s.state, 'out', 'goal', 'goal.json'), 'utf8'), goalBefore, 'goal.json は変わらない')
+  const L = JSON.parse(readFileSync(path.join(s.state, 'loom', 'ledger.json'), 'utf8'))
+  assert.deepEqual(L.answers, [], '利用者の回答欄に代筆しない')
 })
 
 // ---------------- 完了条件 #10: 後の段の層の指摘を持ち越す ----------------

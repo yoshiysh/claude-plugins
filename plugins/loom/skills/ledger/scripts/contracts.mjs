@@ -513,7 +513,7 @@ export const EXPERIMENT_RESULTS_SCHEMA = obj({
 })
 
 // loom の報告の形（loom の references/design.md「報告の形（#334）」）。項の種類・状態の閉集合と必須の欄をここに置く。
-export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent', 'failed'])
+export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent', 'failed', 'approval'])
 export const ASKED_STATES = Object.freeze(['met', 'unmet', 'unverified', 'pending'])
 export const REPORT_ASKED = obj({ id: text, kind: { type: 'string', enum: ['goal', ...Object.keys(CRITERION_KINDS)] }, text, state: { type: 'string', enum: [...ASKED_STATES] }, result: text })
 export const REPORT_ACTION = obj({

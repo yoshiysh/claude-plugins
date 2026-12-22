@@ -94,5 +94,12 @@ test('受け入れ(a): 再発を止める提案が routes 契約の prevent に�
 test('loom の CLI は判断を H.log で直に書かず decide で出来事と行を対にして書く（出来事の源を取り零さない）', () => {
   const src = readFileSync(path.join(import.meta.dirname, '..', '.agents', 'skills', 'loom', 'scripts', 'loom-cli.mjs'), 'utf8')
   assert.equal(/\bH\.log\(/.test(src), false)
-  assert.equal((src.match(/\bH\.decide\(/g) || []).length, 5)
+  // 用途ごとの内訳を数え、判断の源が増減したら気づけるようにする。
+  // mode: mode の選択・段を外す・自律判断と根拠での決定（recordJudgment, #438）
+  // answer: answered() の 1 か所。本人の回答・承認・後からの訂正（cmdAnswer・cmdApprove・cmdCorrect, #438）が通る
+  // dismiss: 問いの取り下げ、limit: config の更新
+  const kinds = [...src.matchAll(/\bH\.decide\(L,\s*\{\s*kind:\s*'([a-z_]+)'/g)].map((m) => m[1])
+  assert.equal(kinds.length, (src.match(/\bH\.decide\(/g) || []).length, 'kind を直に書かない decide 呼び出しがある')
+  const count = Object.fromEntries([...new Set(kinds)].sort().map((k) => [k, kinds.filter((x) => x === k).length]))
+  assert.deepEqual(count, { answer: 1, dismiss: 1, limit: 1, mode: 3 })
 })

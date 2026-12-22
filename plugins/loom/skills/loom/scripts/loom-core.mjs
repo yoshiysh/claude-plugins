@@ -2,7 +2,7 @@
 // 起動数の合計、status の構築。retro は自動起動せず、明示実行時のみ単体で動かす。
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
-import { humanQuestion } from './loom-advice.mjs'
+import { approvalQuestions, humanQuestion } from './loom-advice.mjs'
 import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
@@ -821,6 +821,7 @@ export function buildStatus(L, snap0, unverified = []) {
     stopped: L.stopped,
     questions: [
       ...openHuman(L).map(humanQuestion),
+      ...(L.stopped && L.report ? approvalQuestions(L.report) : []),
       ...childQuestions,
     ],
     pending: L.pending,

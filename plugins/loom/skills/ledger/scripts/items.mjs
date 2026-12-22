@@ -4,9 +4,11 @@ import path from 'node:path'
 import { canon, isStr, norm } from './canon.mjs'
 import { causeError } from './store.mjs'
 
-export const ITEM_KINDS = Object.freeze(['item', 'premise', 'split', 'resolve', 'reopen'])
+export const ITEM_KINDS = Object.freeze(['item', 'premise', 'split', 'resolve', 'reopen', 'hold', 'release'])
 const SOURCES = ['decision', 'fact', 'judgment', 'unverified']
 const REASONS = ['evidence', 'version', 'correction']
+// 保留が待つもの: 承認（明示の承認が要る外部操作）か証拠。
+const WAITS = ['approval', 'evidence']
 const EVIDENCE_KINDS = ['quote', 'observation']
 const EVIDENCE_VERSIONS = ['basis', 'check']
 const RESULT_VERSIONS = ['basis', 'target', 'check']
@@ -100,6 +102,16 @@ const SHAPES = {
     if (evidence.length) needVersions(row, EVIDENCE_VERSIONS)
     return { reason, evidence }
   },
+  hold: (d) => {
+    fieldsOf(d, ['waits', 'action', 'resume'], 'item')
+    if (!WAITS.includes(d.waits)) throw invalid(`hold の waits は ${WAITS.join('・')} のどれか: ${d.waits}`)
+    return { waits: d.waits, action: needText(d.action, 'item.action'), resume: needText(d.resume, 'item.resume') }
+  },
+  release: (d, row) => {
+    fieldsOf(d, ['arrived'], 'item')
+    needRefs(row, '揃ったものの記録')
+    return { arrived: needText(d.arrived, 'item.arrived') }
+  },
 }
 // 呼び手の行の item 欄を照らして揃える（履歴に依らない照合）。
 export const itemShape = (row, data) => SHAPES[row.kind](data, row)
@@ -116,7 +128,7 @@ function nodeOf(board, id, type) {
   if (type && n.type !== type) throw invalid(`${id} は${isPremise(n) ? '前提' : '事項'}で、この行の対象でない`)
   return n
 }
-const newItem = (id, seq) => ({ id, type: 'item', state: 'open', requirement: null, needs: [], children: [], evidence: [], versions: null, refs: [], reopened: null, seen: [], cited: [], seq })
+const newItem = (id, seq) => ({ id, type: 'item', state: 'open', requirement: null, needs: [], children: [], evidence: [], versions: null, refs: [], reopened: null, hold: null, seen: [], cited: [], seq })
 
 function reaches(board, from, to) {
   const seen = new Set()
@@ -264,6 +276,18 @@ const APPLY = {
     Object.assign(n, { state: 'open', reopened: { seq: row.seq, reason: row.item.reason, from: n.id }, seq: row.seq })
     invalidate(board, n.id, row.seq)
   },
+  // T7: 未解決の事項を、待つもの（承認か証拠）と再開の条件を持って保留にする。保留の間も依る先の失効は受けない（解決していないため）。
+  hold(board, row) {
+    const n = nodeOf(board, row.subject, 'item')
+    needState(n, ['open'], 'hold')
+    Object.assign(n, { state: 'held', hold: { ...row.item, seq: row.seq }, seq: row.seq })
+  },
+  // T8: 待っていたものが揃ったら未解決に戻す。
+  release(board, row) {
+    const n = nodeOf(board, row.subject, 'item')
+    needState(n, ['held'], 'release')
+    Object.assign(n, { state: 'open', hold: null, seq: row.seq })
+  },
 }
 // 行を 1 つ当て、対象の当てた後の状態（前提は出どころの種類）を返す。
 export function applyItem(board, row) {
@@ -309,10 +333,10 @@ export function trackedOf(rows) {
     stack.push(...board.nodes.get(id).children.map((c) => c.id))
   }
   return {
-    items: items.map(({ id, state, requirement, children, needs, evidence, versions, refs, reopened }) => ({
+    items: items.map(({ id, state, requirement, children, needs, evidence, versions, refs, reopened, hold }) => ({
       id, state, requirement, parents: items.filter((p) => p.children.some((c) => c.id === id)).map((p) => p.id), children, needs,
       // 失効した証拠を今の証拠に見せない（元の行は rows に残る）。
-      ...(state === 'resolved' ? { evidence, versions, refs } : { evidence: [], versions: null, refs: [] }), reopened,
+      ...(state === 'resolved' ? { evidence, versions, refs } : { evidence: [], versions: null, refs: [] }), reopened, hold,
     })),
     premises: all.filter(isPremise).map(({ id, source, text, needs, evidence, versions, refs, stale }) => ({ id, source, text, needs, evidence, versions, refs, stale })),
     remaining: items.filter((n) => attached.has(n.id) && n.state !== 'resolved').map((n) => n.id),
