@@ -223,7 +223,8 @@ const FOLLOWUP_LABEL = {
   no_runnable: () => '動かせる物が無い',
   not_reproduced: () => '再現しなかった',
   proposal: () => '追加の提案（合格を止めない）',
-  reopen_refused: ({ refused: r }) => `前の決定を新しい根拠なしに逆にする指摘（R4。run ${r.run_id} の事項 ${r.items.join('・')} で既に照らした文で、この手の版 ${['basis', 'target', 'check'].map((k) => `${k}=${r.versions[k]}`).join('・')} にも決定からの変化が無い）`,
+  // null の版は R4 が比べないので、変化が無いとは書かない。
+  reopen_refused: ({ refused: r }) => `前の決定を新しい根拠なしに逆にする指摘（R4。run ${r.run_id} の事項 ${r.items.join('・')} で既に照らした文で、この手の版 ${['basis', 'target', 'check'].filter((k) => r.versions[k] !== null).map((k) => `${k}=${r.versions[k]}`).join('・')} にも決定からの変化が無い）`,
   undetermined: (it) => `判定できなかった（${it.cause}）`,
 }
 // follow-up の記録の開示（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。audit の再現を待つ指摘は、同じ入り・周の verify の記録で解く:
