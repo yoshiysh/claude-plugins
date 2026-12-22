@@ -173,16 +173,18 @@ function checkScopes(board) {
 // R4: 比べるのは照らす先の文・場合・観測で、指摘の id（refs）は比べない。前の引用の一部だけを引き直しても新しい証拠にしない。
 const seenKeys = (row) => row.item.evidence.map((e) => ({ basis: row.versions.basis, check: row.versions.check, kind: e.kind, at: e.kind === 'quote' ? path.posix.normalize(e.at) : norm(e.at), text: norm(e.text) }))
 const covers = (old, e) => ['basis', 'check', 'kind', 'at'].every((k) => old[k] === e[k]) && (e.kind === 'quote' ? old.text.includes(e.text) : old.text === e.text)
+const hasNewEvidence = (n, row) => seenKeys(row).some((e) => !n.seen.some((old) => covers(old, e)))
+// 版を持たない行からの変化は言えない。null との違いを変化に数えると、版を渡すだけで開き直せる。
+const comparableVersions = (n, row) => RESULT_VERSIONS.filter((k) => isStr(n.versions[k]) && isStr(row.versions[k]))
+const versionChanged = (n, row) => comparableVersions(n, row).some((k) => n.versions[k] !== row.versions[k])
 function needGround(n, row) {
   const { reason } = row.item
-  if (reason === 'evidence' && !seenKeys(row).some((e) => !n.seen.some((old) => covers(old, e)))) {
+  if (reason === 'evidence' && !hasNewEvidence(n, row)) {
     throw refuse('R4', `${n.id} の開き直しに、同じ版で照らしていない文も新しい観測も無い`)
   }
   if (reason === 'version') {
-    // 版を持たない行からの変化は言えない。null との違いを変化に数えると、版を渡すだけで開き直せる。
-    const both = RESULT_VERSIONS.filter((k) => isStr(n.versions[k]) && isStr(row.versions[k]))
-    if (!both.length) throw refuse('R4', `${n.id} の開き直しに、前の行と比べられる版が無い（${RESULT_VERSIONS.join('・')} のどれも、両方の行には無い）`)
-    if (both.every((k) => n.versions[k] === row.versions[k])) throw refuse('R4', `${n.id} の開き直しに、記録した版からの変化が無い`)
+    if (!comparableVersions(n, row).length) throw refuse('R4', `${n.id} の開き直しに、前の行と比べられる版が無い（${RESULT_VERSIONS.join('・')} のどれも、両方の行には無い）`)
+    if (!versionChanged(n, row)) throw refuse('R4', `${n.id} の開き直しに、記録した版からの変化が無い`)
   }
   if (reason === 'correction' && !row.refs.some((x) => isStr(x) && !n.cited.includes(x))) {
     throw refuse('R4', `${n.id} の開き直しに、まだ使っていない訂正の記録（refs）が無い`)
@@ -210,6 +212,7 @@ function invalidate(board, origin, seq) {
   }
 }
 
+const REOPENABLE = ['resolved', 'split']
 const needState = (n, states, kind) => { if (!states.includes(n.state)) throw refuse('T', `${n.state} の事項 ${n.id} に ${kind} はできない（${states.join('・')} のときだけ）`) }
 const setNeeds = (board, n, needs) => {
   for (const id of needs) nodeOf(board, id)
@@ -270,7 +273,7 @@ const APPLY = {
   },
   reopen(board, row) {
     const n = nodeOf(board, row.subject, 'item')
-    needState(n, ['resolved', 'split'], 'reopen')
+    needState(n, REOPENABLE, 'reopen')
     needGround(n, row)
     remember(n, row)
     Object.assign(n, { state: 'open', reopened: { seq: row.seq, reason: row.item.reason, from: n.id }, seq: row.seq })
@@ -316,6 +319,19 @@ export function resentItem(board, row) {
   const registers = row.kind === 'item' && row.item.requirement !== undefined
   const same = registers ? [...board.rows.values()].find((r) => contentOf(r) === want) : board.rows.get(n.seq)
   return same && contentOf(same) === want ? same.seq : null
+}
+
+// 記録の行から、事項 id を証拠 evidence・版 versions で開き直す根拠を答える関数を作る。行は書かない。needGround と同じ判定を使い、
+// 新しい証拠があれば 'evidence'、無くても版の変化があれば 'version'、どちらも無ければ null。開き直せる状態でない事項は、reopen の行と同じく拒む。
+export function reopenGroundOf(rows) {
+  const board = replayItems(rows)
+  return (id, { evidence, versions }) => {
+    const n = nodeOf(board, id, 'item')
+    needState(n, REOPENABLE, 'reopen')
+    const row = { versions, item: { evidence } }
+    if (hasNewEvidence(n, row)) return 'evidence'
+    return versionChanged(n, row) ? 'version' : null
+  }
 }
 
 // 今の関係の見え方。item の行が 1 つも無い記録は null（残件が無いのでなく、記録していない）。

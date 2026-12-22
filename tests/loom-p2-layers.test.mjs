@@ -231,7 +231,7 @@ test('#12 audit CLI: import-probe は added_findings の旧 5 層と別層ファ
       if (task.unit.path === 'src/app.mjs') {
         base.seen[0].answer = 'found'
         base.seen[0].quote = implQuote
-        base.findings.push({ lens: base.seen[0].lens, claim: '終了状態が 1', quote: implQuote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: specQuote } })
+        base.findings.push({ lens: base.seen[0].lens, claim: '終了状態が 1', quote: implQuote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: specQuote }, need: 'counterexample' })
       }
       return base
     },

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LedgerError, UNIT_ID, listContracts, openLedger, readContract } from './api.mjs'
-import { REGISTRY } from './contracts.mjs'
+import { FOLLOWUPS_SCHEMA, REGISTRY, check } from './contracts.mjs'
 import { attachDesign, bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validAuditPhase, validAuditStatus, validGoal, validProbeAnswer, validProbeQuery, validStatus, validUnmet } from './test-harness.mjs'
 
 const isLE = isLedgerError(LedgerError)
@@ -682,4 +682,17 @@ test('UI4 単位の ID の型（正常）: UNIT_ID は ^[A-Za-z0-9_-]+$ で、UI
     assert.equal(L.readOwn(name), '{}')
   }
   for (const [, id] of UNIT_IDS_BAD) assert.ok(!UNIT_ID.test(id), id)
+})
+
+test('FOLLOWUPS_SCHEMA: R4 で退けた項（reopen_refused）だけが、空でない refused を必ず持つ', () => {
+  const refused = { run_id: 'R1', items: ['I1'], versions: { basis: 'b1', target: null, check: 'c1' } }
+  const problems = (cls, extra) => check(FOLLOWUPS_SCHEMA, {
+    schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'llm', reproduced: [],
+    items: [{ key: 'K', class: cls, claim: '主張', layer: null, severity: null, path: null, quote: '', basis: null, cause: null, command: null, ...extra }],
+  }).map((p) => p.path)
+  assert.deepEqual(problems('reopen_refused', { refused }), [])
+  assert.deepEqual(problems('proposal', {}), [])
+  for (const [cls, extra] of [['reopen_refused', {}], ['proposal', { refused }], ['reopen_refused', { refused: { ...refused, items: [] } }]]) {
+    assert.equal(problems(cls, extra).length, 1, `${cls} ${JSON.stringify(extra)}`)
+  }
 })

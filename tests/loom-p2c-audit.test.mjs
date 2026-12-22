@@ -3,12 +3,13 @@
 // mode の流れが今のまま動くこと（HEAD 13a0d69b で取った値との一致）を、audit の CLI と本物の audit-run.js（偽の役）で確かめる。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, LAYER_IDS, readContract, readFindings } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, LAYER_IDS, LedgerError, openLedger, readContract, readFindings, readParentRef, readRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { frame as ledgerFrame, skillFile } from '../plugins/loom/skills/ledger/scripts/test-harness.mjs'
 import * as contracts from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import {
-  cli, defaultFile, defaultPlan, defaultUnitVerify, fakeAgent, putFile, runWorkflow, setup,
+  cli, defaultFile, defaultPlan, defaultUnitVerify, fakeAgent, putFile, runWorkflow, setup, validGoalContract,
 } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 
 const GOAL_TEXT_REL = 'out/goal/goal.json'
@@ -21,9 +22,10 @@ function stageHand(repo, { frame = 'b1|c1', runnable = false, basis = {}, target
 }
 
 // 段の手の audit を用意する。照らす先のファイル（basisFiles）は init の前に repo へ置く（読めなければ blocked）。
-function setupStage(t, { files, basisFiles = {}, phase, stage = 'test', hand = {} }) {
-  const s = setup(t, { files, phase, init: false, args: ['--stage', stage] })
+function setupStage(t, { files, basisFiles = {}, phase, stage = 'test', hand = {}, goal, before = null }) {
+  const s = setup(t, { files, phase, init: false, args: ['--stage', stage], ...(goal ? { goal } : {}) })
   for (const [rel, text] of Object.entries(basisFiles)) putFile(s.repo, rel, text)
+  if (before) before(s)
   const r = cli(...s.initArgv, '--stage-hand', stageHand(s.repo, hand))
   assert.equal(r.code, 0, `--stage-hand つきの init が通らない: ${JSON.stringify(r)}`)
   return s
@@ -36,7 +38,8 @@ const reframe = (s, { phase, target, stage = 'test', hand }) => {
 }
 
 // probe の答えを意図の種類から組む。finding は keep・agree（confirmOf で上書き）、goal は supported。群は agree の指摘だけを 1 群に束ねる。
-function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = [] } = {}) {
+// grouping(q, keys) を渡せば群の答えをそれで組む（同じ引用の組の反例を別の群に分ける場合）。
+function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = [], grouping = null } = {}) {
   const firstGoal = q.intents.find((it) => it.kind === 'goal')
   const factOf = (it) => q.facts.find((f) => f.id === it.basis[0]) || {}
   const confirmed = []
@@ -58,7 +61,7 @@ function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = []
     judgments,
     undecided: [],
     // 足した指摘の事実の key は取り込みで決まるので、同じ答えでは束ねない（次の群の問いが key を挙げる）
-    groups: q.group.enabled && !added.length ? groupsOf(q.group.keys || confirmed, layer) : null,
+    groups: q.group.enabled && !added.length ? (grouping ? grouping(q, q.group.keys || confirmed) : groupsOf(q.group.keys || confirmed, layer)) : null,
   }
 }
 const groupsOf = (keys, layer) => ({ groups: keys.length ? [{ id: '1', layer, root_cause: '原因', keys }] : [], unassigned: [] })
@@ -175,12 +178,12 @@ const routeHand = (runnable) => ({
   basis: { test: ['spec.md', 'spec2.md'], impl: ['design.md'] },
   targets: { test: ['app.test.mjs'], goal: [GOAL_TEXT_REL] },
 })
-const finding = (quote, claim, claimKind, basis) => ({
-  claim, quote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'test', claim_kind: claimKind, evidence_level: 2, ...(basis ? { basis } : {}),
+const finding = (quote, claim, claimKind, basis, need = 'counterexample') => ({
+  claim, quote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'test', claim_kind: claimKind, evidence_level: 2, ...(basis ? { basis, need } : {}),
 })
 
-async function routeRun(t, { runnable, findings, confirmOf, added = [] }) {
-  const s = setupStage(t, { files: { 'app.test.mjs': ROUTE_TEST }, basisFiles: routeBasis, phase: 'test-h4', hand: routeHand(runnable) })
+async function routeRun(t, { runnable, findings, confirmOf, added = [], files = { 'app.test.mjs': ROUTE_TEST }, basisFiles = routeBasis, hand = routeHand(runnable), goal, before, quote = Q.match, grouping = null }) {
+  const s = setupStage(t, { files, basisFiles, phase: 'test-h4', hand, goal, before })
   const log = []
   const r = await s.drive({
     file: ({ task }) => {
@@ -193,20 +196,20 @@ async function routeRun(t, { runnable, findings, confirmOf, added = [] }) {
   }, { maxSteps: 8, log, onProbe: () => null })
   assert.equal(r.probe && r.probe.step, 'probe', JSON.stringify(r.stop))
   const q = readContract(s.state, KIND.PROBE_QUERY, { file: r.probe.query_file })
-  s.putAnswer(r.probe.answer_file, answerOf(q, { quote: Q.match, confirmOf, added }))
+  s.putAnswer(r.probe.answer_file, answerOf(q, { quote, confirmOf, added, grouping }))
   const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, JSON.stringify(imp))
   return { s, q, log }
 }
 
 // next が complete を返すまで流す（probe が続けば同じ規則で答える）。write-findings は complete の後でだけ受けるため。
-function toComplete(s, { confirmOf } = {}) {
+function toComplete(s, { confirmOf, quote = Q.match, grouping = null } = {}) {
   for (let i = 0; i < 6; i++) {
     const n = cli('next', '--state', s.state)
     if (n.stop) return n
     assert.equal(n.step, 'probe', JSON.stringify(n))
     const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
-    s.putAnswer(n.answer_file, answerOf(q, { quote: Q.match, confirmOf }))
+    s.putAnswer(n.answer_file, answerOf(q, { quote, confirmOf, grouping }))
     assert.equal(cli('import-probe', '--state', s.state, '--bundle', q.bundle_id).code, 0)
   }
   throw new Error('complete に届かない')
@@ -319,6 +322,318 @@ test('P2c write-findings: 段の手の印（--stage-hand）の無い台帳では
   assert.equal(s.r.code, 0)
   const wf = cli('write-findings', '--state', s.state, '--stage', 'impl', '--run', '1', '--entry', '1', '--round', '1', '--hand', '4')
   assert.equal(wf.code, 2, JSON.stringify(wf))
+})
+
+// ---------------- 必須の反例と追加の提案、根拠の無い開き直し（#437） ----------------
+// 返金の goal で、同じ入力から二重返金の反例は段の記録に、分析ダッシュボードの提案は follow-up に分かれること、言い換えた同じ反例が 1 つに束なること、
+// 親の run（loom）の未解決事項の記録に照らして、前の決定を同じ版・同じ文で逆にする指摘を退け、照らしていない文・版の変化のある指摘は通すことを確かめる。
+// R4 の判定は ledger の record（appendRun の R4）と同じ答えになることも、同じ記録に reopen を書いて照らす。
+
+const RF = {
+  ac1: '同じ注文を二重に返金しない',
+  g1: '管理者は返金の結果を確かめられる',
+  once: '返金は 1 つの注文につき 1 回だけ行う。',
+  view: '管理者は返金の結果を一覧で確かめられる。',
+  retry: '返金の要求が重なったときは最初の 1 件だけを受ける。',
+  twice: '返金の要求を受けるたびに返金を実行する。',
+  list: '返金の結果は一覧の画面に出す。',
+}
+const refundGoal = () => validGoalContract({
+  goal: [{ id: 'G1', text: RF.g1, cites: [{ source: 'request', quote: '返金の結果' }] }],
+  criteria: [{ id: 'AC1', text: RF.ac1, cites: [{ source: 'request', quote: '二重に返金' }], kind: 'none' }],
+})
+const REFUND_DESIGN = `# 返金の設計\n\n${RF.twice}\n${RF.list}\n`
+const REFUND_SPEC = `# 返金の仕様\n\n${RF.once}\n${RF.view}\n${RF.retry}\n`
+const V1 = { goal: 'g1', basis: 'b1', target: 't1', check: 'c1' }
+const refundHand = { frame: 'b1|c1', runnable: false, basis: { test: ['spec.md'] }, targets: { test: ['refund.md'], goal: [GOAL_TEXT_REL] } }
+const refundFinding = (quote, claim, obligation, basisQuote, need) => ({
+  claim, quote, obligation, confidence: 'high', severity: 'HIGH', layer: 'test', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'spec.md', quote: basisQuote }, need,
+})
+// 同じ入力: 二重返金の反例・その言い換え・分析ダッシュボードの提案。どれも obligation・逐語の quote・逐語の basis を持つ（引用の照合では分かれない）。
+const REFUND_FINDINGS = () => [
+  refundFinding(RF.twice, '同じ注文の再要求で二重に返金する', 'AC1', RF.once, 'counterexample'),
+  refundFinding(RF.twice, '再要求のたびに返金が重なる', 'AC1', RF.once, 'counterexample'),
+  refundFinding(RF.list, '返金の傾向を見る分析ダッシュボードを足すべき', 'G1', RF.view, 'proposal'),
+]
+
+// 親の run（loom）を同じ黒板に開き、事項 I1（AC1）とこの手の start の行を書く。history(put) は start の前に事項の行を足す。
+function refundParent(t, { history = () => {}, start = V1 } = {}) { // start: null は start の行を書かない
+  const runs = { prev: process.env.LOOM_RUNS_ROOT }
+  t.after(() => { if (runs.prev === undefined) delete process.env.LOOM_RUNS_ROOT; else process.env.LOOM_RUNS_ROOT = runs.prev })
+  return (s) => {
+    process.env.LOOM_RUNS_ROOT = path.join(s.d, 'runs')
+    mkdirSync(path.join(s.repo, '.git'), { recursive: true })
+    const loom = () => openLedger(skillFile(s.d, 'loom'), s.state)
+    loom().init(ledgerFrame(), { repo: s.repo })
+    const put = (kind, subject, item, o = {}) => loom().record({ kind, stage: 'test', round: 1, subject, item, ...o })
+    put('item', 'I1', { requirement: 'AC1', quote: RF.ac1 })
+    history(put)
+    if (start) loom().record({ kind: 'start', stage: 'test', round: 1, subject: 'test-1-h4', state: 'started', versions: start, refs: ['hand:4', 'subkind:llm'] })
+    s.loom = loom
+    s.put = put
+  }
+}
+const specQuote = (text) => ({ kind: 'quote', at: 'spec.md', text })
+async function refundRun(t, parent, { beforeWrite = null, findings = REFUND_FINDINGS, grouping = null } = {}) {
+  const { s, q } = await routeRun(t, {
+    runnable: false, files: { 'refund.md': REFUND_DESIGN }, basisFiles: { 'spec.md': REFUND_SPEC }, hand: refundHand, goal: refundGoal(),
+    before: parent, quote: RF.twice, findings: (task) => (task.unit.path === 'refund.md' ? findings() : []), grouping,
+  })
+  assert.equal(toComplete(s, { quote: RF.twice, grouping }).stop, 'complete')
+  if (beforeWrite) beforeWrite(s)
+  const wf = writeH4(s)
+  assert.equal(wf.code, 0, JSON.stringify(wf))
+  const fu = followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json')
+  assert.deepEqual(contracts.check(contracts.FOLLOWUPS_SCHEMA, fu), [])
+  return { s, q, wf, rec: stageRecord(s.state, 'test'), items: fu.items, fu: fu.items.map((x) => [x.claim, x.class]) }
+}
+const DOUBLE = '同じ注文の再要求で二重に返金する'
+const DASH = '返金の傾向を見る分析ダッシュボードを足すべき'
+// ledger 自身の R4 の答え: 同じ反例で I1 を開き直す行を、理由 evidence と version の両方で書いてみる（書けたら true）。
+const ledgerReopens = (s) => ['evidence', 'version'].some((reason) => {
+  try {
+    s.put('reopen', 'I1', { reason, evidence: [specQuote(RF.once)] }, { versions: V1 })
+    return true
+  } catch (e) {
+    assert.ok(e instanceof LedgerError && e.extra.cause === 'run_item_refused' && e.extra.rule === 'R4', `R4 以外で拒んだ: ${e && e.message}`)
+    return false
+  }
+})
+
+test('#437 必要性: 同じ入力で、二重返金の反例は段の記録に入り、分析ダッシュボードの提案は proposal の follow-up になり、言い換えた同じ反例は 1 つに束なる', async (t) => {
+  const { s, q, wf, rec, fu } = await refundRun(t, refundParent(t))
+  // probe は反例だけを 2 つの文の食い違いで判じる（提案の事実に照らす先の文を渡さない。渡せば食い違わない提案は drop される）
+  const factOf = (claim) => q.facts.find((f) => f.claim === claim)
+  assert.ok(factOf(DOUBLE) && factOf(DOUBLE).basis, JSON.stringify(factOf(DOUBLE)))
+  assert.ok(factOf(DASH) && !('basis' in factOf(DASH)), JSON.stringify(factOf(DASH)))
+  assert.deepEqual(rec.data.findings.map((f) => [f.claim, f.quote, f.severity]), [[DOUBLE, RF.twice, 'high']])
+  assert.deepEqual(fu, [[DASH, 'proposal']])
+  // loom が読む段の記録（readFindings）にも提案は無い
+  assert.ok(!readFindings(s.state).some((x) => x.data.findings.some((f) => f.claim === DASH)), '提案が段の記録に入った')
+  // 原要求・反例・影響する事項への写像と、束ねた鍵
+  assert.equal(wf.mapped.length, 1)
+  const m = wf.mapped[0]
+  assert.deepEqual([m.id, m.requirement, m.items, m.refused, m.merged.length], ['F1', 'AC1', ['I1'], [], 2])
+  assert.deepEqual(m.counterexample, { path: 'refund.md', quote: RF.twice, basis: { path: 'spec.md', quote: RF.once } })
+  assert.deepEqual(wf.reopen, { state: 'checked', run_id: readParentRef(s.state).run_id, versions: { basis: 'b1', target: 't1', check: 'c1' } })
+})
+
+test('#437 R4: 前の決定と同じ版・同じ照らす先の文の反例は段の記録に書かず reopen_refused で開示する（ledger の reopen も R4 で拒む）', async (t) => {
+  const { s, wf, rec, fu, items } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }))
+  assert.deepEqual(rec.data.findings, [])
+  assert.deepEqual(fu.sort(), [[DOUBLE, 'reopen_refused'], [DASH, 'proposal']].sort())
+  assert.deepEqual([wf.mapped[0].requirement, wf.mapped[0].items, wf.mapped[0].refused, 'id' in wf.mapped[0]], ['AC1', ['I1'], ['I1'], false])
+  // 退けた理由は、返り値だけでなく loom の報告が読む follow-up の記録に残る（playbook の R4）
+  assert.deepEqual(items.find((x) => x.class === 'reopen_refused').refused, { run_id: readParentRef(s.state).run_id, items: ['I1'], versions: { basis: 'b1', target: 't1', check: 'c1' } })
+  assert.ok(!('refused' in items.find((x) => x.class === 'proposal')))
+  assert.equal(ledgerReopens(s), false, 'ledger は同じ反例の開き直しを受けた')
+})
+
+// 束の代表（先に読む指摘）は指摘の id の順で決まるので、重さを入れ替えた両方の入力で照らす。どちらかは代表が MEDIUM になる。
+for (const severities of [['MEDIUM', 'HIGH'], ['HIGH', 'MEDIUM']]) {
+  test(`#437 R4: 退けた束の重さは、束ねた中の最も重いもの（${severities.join('・')}）`, async (t) => {
+    const { wf, items } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }), {
+      findings: () => REFUND_FINDINGS().slice(0, 2).map((f, i) => ({ ...f, severity: severities[i] })),
+    })
+    assert.equal(wf.mapped[0].merged.length, 2, JSON.stringify(wf.mapped))
+    assert.deepEqual(items.map((x) => [x.class, x.severity]), [['reopen_refused', 'high']])
+  })
+}
+
+test('#437 R4(A → B → A): 開き直して別の文で決め直した後に最初の文へ戻す反例も退ける（今の証拠でなく照らした全ての文と比べる）', async (t) => {
+  const { s, rec, fu } = await refundRun(t, refundParent(t, {
+    history: (put) => {
+      put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+      put('reopen', 'I1', { reason: 'evidence', evidence: [specQuote(RF.retry)] }, { versions: V1 })
+      put('resolve', 'I1', { evidence: [specQuote(RF.retry)] }, { versions: V1 })
+    },
+  }))
+  assert.deepEqual(readRun(readParentRef(s.state).run_dir).tracked.items[0].evidence, [specQuote(RF.retry)], '今の証拠に最初の文が残っている（この場合の前提が崩れた）')
+  assert.deepEqual(rec.data.findings, [])
+  assert.ok(fu.some(([c, k]) => c === DOUBLE && k === 'reopen_refused'), JSON.stringify(fu))
+  assert.equal(ledgerReopens(s), false)
+})
+
+test('#437 R4: 前の決定で照らしていない文の反例は新しい証拠として段の記録に入る（ledger の reopen も受ける）', async (t) => {
+  const { s, wf, rec } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.retry)] }, { versions: V1 }) }))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([wf.mapped[0].items, wf.mapped[0].refused], [['I1'], []])
+  assert.equal(ledgerReopens(s), true)
+})
+
+test('#437 R4: 原要求の事項に新しい文の反例は、その事項に依る事項が同じ文で解決していても退けず、依る事項を影響する事項に挙げる', async (t) => {
+  const { s, wf, rec } = await refundRun(t, refundParent(t, {
+    history: (put) => {
+      put('item', 'I2', { requirement: 'G1', quote: RF.g1, needs: ['I1'] })
+      put('resolve', 'I1', { evidence: [specQuote(RF.retry)] }, { versions: V1 })
+      put('resolve', 'I2', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+    },
+  }))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([wf.mapped[0].items, wf.mapped[0].refused], [['I1', 'I2'], []])
+  assert.equal(ledgerReopens(s), true)
+})
+
+test('#437 R4: 同じ文でも、決めたときから対象の版が変わった反例は段の記録に入る（ledger の reopen も version で受ける）', async (t) => {
+  const { s, rec } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: { ...V1, target: 't0' } }) }))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.equal(ledgerReopens(s), true)
+})
+
+// 分解した事項: I1 を I1a・I1b に分け、どちらも AC1 の原要求の下にある（決定の単位は葉と解決した事項）。
+const splitI1 = (put) => put('split', 'I1', { children: [{ id: 'I1a', quote: '同じ注文' }, { id: 'I1b', quote: '二重に返金しない' }] })
+
+test('#437 R4(決定の単位): 子 A が同じ文で解決していても、未解決の子 B がある反例は段の記録に入り、退けた単位は A だけを挙げる', async (t) => {
+  const { wf, rec, fu } = await refundRun(t, refundParent(t, {
+    history: (put) => { splitI1(put); put('resolve', 'I1a', { evidence: [specQuote(RF.once)] }, { versions: V1 }) },
+  }))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.ok(!fu.some(([, k]) => k === 'reopen_refused'), JSON.stringify(fu))
+  assert.deepEqual([wf.mapped[0].id, wf.mapped[0].items, wf.mapped[0].refused], ['F1', ['I1', 'I1a', 'I1b'], ['I1a']])
+})
+
+test('#437 R4(決定の単位): 子 B が別の文で解決していれば、子 A が同じ文で解決していても反例は B への新しい証拠として段の記録に入る', async (t) => {
+  const { wf, rec } = await refundRun(t, refundParent(t, {
+    history: (put) => {
+      splitI1(put)
+      put('resolve', 'I1a', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+      put('resolve', 'I1b', { evidence: [specQuote(RF.retry)] }, { versions: V1 })
+    },
+  }))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual(wf.mapped[0].refused, ['I1a'])
+})
+
+test('#437 R4(決定の単位): 全ての子が同じ文で解決していれば、分解だけの親を根拠に数えず退ける', async (t) => {
+  const { wf, rec, fu } = await refundRun(t, refundParent(t, {
+    history: (put) => {
+      splitI1(put)
+      put('resolve', 'I1a', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+      put('resolve', 'I1b', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+    },
+  }))
+  assert.deepEqual(rec.data.findings, [])
+  assert.ok(fu.some(([c, k]) => c === DOUBLE && k === 'reopen_refused'), JSON.stringify(fu))
+  assert.deepEqual([wf.mapped[0].refused, 'id' in wf.mapped[0]], [['I1a', 'I1b'], false])
+})
+
+// 同じ対象の文・照らす先の文を引く、二重返金とは別の違反。
+const AMOUNT = '返金額が元の支払いを超えうる'
+const OTHER_FINDINGS = () => [
+  refundFinding(RF.twice, DOUBLE, 'AC1', RF.once, 'counterexample'),
+  refundFinding(RF.twice, '再要求のたびに返金が重なる', 'AC1', RF.once, 'counterexample'),
+  refundFinding(RF.twice, AMOUNT, 'AC1', RF.once, 'counterexample'),
+]
+// probe の群: 二重返金とその言い換えを 1 群、別の違反を別の群にする。
+const byCause = (q, keys) => {
+  const claimOf = (k) => (q.facts.find((f) => f.id === k) || {}).claim
+  const amount = keys.filter((k) => claimOf(k) === AMOUNT)
+  const rest = keys.filter((k) => claimOf(k) !== AMOUNT)
+  return { groups: [{ id: '1', layer: 'test', root_cause: '重複の検出が無い', keys: rest }, ...(amount.length ? [{ id: '2', layer: 'test', root_cause: '金額の上限が無い', keys: amount }] : [])], unassigned: [] }
+}
+
+test('#437 束ね方: 同じ引用の組でも、probe が別の原因と判じた反例は別に残し、同じ群の言い換えだけを 1 つに束ねる', async (t) => {
+  const { wf, rec } = await refundRun(t, refundParent(t), { findings: OTHER_FINDINGS, grouping: byCause })
+  assert.deepEqual(rec.data.findings.map((f) => f.claim).sort(), [DOUBLE, AMOUNT].sort())
+  assert.deepEqual(wf.mapped.map((m) => [m.id, m.merged.length]).sort(), [['F1', 2], ['F2', 1]])
+})
+
+test('#437 束ね方: 群に入らない反例は、引用の組が同じでも主張が違えば束ねない', async (t) => {
+  const { rec } = await refundRun(t, refundParent(t), { findings: OTHER_FINDINGS, grouping: (q, keys) => ({ groups: [], unassigned: keys }) })
+  assert.equal(rec.data.findings.length, 3, JSON.stringify(rec.data.findings))
+})
+
+// 観測した箇所（locations）も束ねる鍵に入る: probe の足した指摘は複数の箇所を持てる。同じ群・同じ先頭の引用・同じ照らす先でも、
+// 2 つ目以降の箇所が違えば別の反例として残し、箇所まで同じ言い換えだけを 1 つに束ねる（実際の import-probe の経路で事実に入れる）。
+for (const [label, second, n] of [['2 つ目の箇所が違えば束ねない', Q.noBasis, 2], ['箇所まで同じなら束ねる', Q.mismatch, 1]]) {
+  test(`#437 束ね方(locations): ${label}`, async (t) => {
+    const at = (quote) => ({ unit: 'app.test.mjs', quote })
+    const basis = { path: 'spec.md', quote: B.spec }
+    const { s } = await routeRun(t, {
+      runnable: true,
+      findings: () => [],
+      added: [
+        { ...addedFinding(Q.match, '期待値が仕様と食い違う', basis), locations: [at(Q.match), at(Q.mismatch)] },
+        { ...addedFinding(Q.match, '期待する値が仕様と違う', basis), locations: [at(Q.match), at(second)] },
+      ],
+    })
+    assert.equal(toComplete(s).stop, 'complete')
+    const wf = writeH4(s)
+    assert.equal(wf.code, 0, JSON.stringify(wf))
+    assert.equal(stageRecord(s.state, 'test').data.findings.length, n, JSON.stringify(stageRecord(s.state, 'test').data.findings))
+    assert.deepEqual(wf.mapped.map((m) => m.merged.length).sort(), n === 2 ? [1, 1] : [2])
+  })
+}
+
+test('#437 必要性: 振る舞いの提案は動かせる手でも proposal にし、再現を待たせない（verify の段の再現に昇格しない）', async (t) => {
+  const { s } = await routeRun(t, {
+    runnable: true,
+    findings: () => [finding(Q.behavior, '失敗時に再試行する仕組みを足すべき', 'behavior', { path: 'spec.md', quote: B.spec }, 'proposal')],
+  })
+  assert.equal(toComplete(s).stop, 'complete')
+  const wf = writeH4(s)
+  assert.equal(wf.code, 0, JSON.stringify(wf))
+  const fu = followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json').items
+  assert.deepEqual(fu.map((x) => [x.claim, x.class]), [['失敗時に再試行する仕組みを足すべき', 'proposal']])
+  assert.ok(!fu.some((x) => x.class === 'awaiting_repro'))
+  assert.deepEqual(stageRecord(s.state, 'test').data.findings, [])
+})
+
+test('#437 R4 を当てない場合: 手の版が無い・手の版が frame と合わない・親の参照が壊れているか無い記録では退けず、段の記録に書いて理由を返す', async (t) => {
+  const resolved = (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 })
+  const mismatch = await refundRun(t, refundParent(t, { history: resolved, start: { ...V1, basis: 'b2' } }))
+  assert.equal(mismatch.wf.reopen.state, 'frame_mismatch')
+  assert.deepEqual(mismatch.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  // 影響する事項は版に依らないので、R4 を当てない場合も返す
+  assert.deepEqual([mismatch.wf.mapped[0].items, mismatch.wf.mapped[0].refused], [['I1'], []])
+  const unversioned = await refundRun(t, refundParent(t, { history: resolved, start: null }))
+  assert.equal(unversioned.wf.reopen.state, 'no_versions')
+  assert.deepEqual(unversioned.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([unversioned.wf.mapped[0].items, unversioned.wf.mapped[0].refused], [['I1'], []])
+  // 親の参照の先を消すと readParentRef が LedgerError で読めない。書き出しは止めず、R4 を当てない
+  const broken = await refundRun(t, refundParent(t, { history: resolved }), {
+    beforeWrite: (s) => writeFileSync(path.join(readParentRef(s.state).run_dir, 'rows.jsonl'), 'broken\n'),
+  })
+  assert.equal(broken.wf.reopen.state, 'unreadable', JSON.stringify(broken.wf.reopen))
+  assert.deepEqual(broken.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([broken.wf.mapped[0].items, broken.wf.mapped[0].refused], [[], []])
+  const absent = await refundRun(t, refundParent(t, { history: resolved }), {
+    beforeWrite: (s) => rmSync(path.join(s.state, 'out', 'run', 'parent.json')),
+  })
+  assert.equal(absent.wf.reopen.state, 'absent', JSON.stringify(absent.wf.reopen))
+  assert.deepEqual(absent.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([absent.wf.mapped[0].items, absent.wf.mapped[0].refused], [[], []])
+})
+
+test('#437 R4 を当てない場合: 事項を記録していない run（tracked が null）では今までどおり段の記録に書く', async (t) => {
+  const runs = process.env.LOOM_RUNS_ROOT
+  t.after(() => { if (runs === undefined) delete process.env.LOOM_RUNS_ROOT; else process.env.LOOM_RUNS_ROOT = runs })
+  const { wf, rec, fu } = await refundRun(t, (s) => { process.env.LOOM_RUNS_ROOT = path.join(s.d, 'runs'); mkdirSync(path.join(s.repo, '.git'), { recursive: true }) })
+  assert.equal(wf.reopen.state, 'untracked', JSON.stringify(wf.reopen))
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual(fu, [[DASH, 'proposal']])
+  assert.deepEqual(wf.mapped[0].items, [])
+})
+
+test('#437 R4 を当てない場合: 原要求に結び付く事項が無い反例は、別の要求の事項が同じ文で解決していても段の記録に書く', async (t) => {
+  const { wf, rec } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }), {
+    findings: () => [refundFinding(RF.twice, DOUBLE, 'G1', RF.once, 'counterexample')],
+  })
+  assert.equal(wf.reopen.state, 'checked')
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([wf.mapped[0].items, wf.mapped[0].refused], [[], []])
+})
+
+test('#437 必要性: 段の手で basis を付けた指摘に need が無ければ提出を拒む', async (t) => {
+  let tries = 0
+  const { log } = await routeRun(t, {
+    runnable: true,
+    findings: () => { tries += 1; return [finding(Q.match, '期待値が仕様と食い違う', 'doc_mismatch', { path: 'spec.md', quote: B.spec }, tries === 1 ? null : 'counterexample')] },
+  })
+  const submits = log.filter((e) => e.opts && e.opts.phase === 'file').flatMap((e) => e.submits)
+  assert.equal(submits[0].ok, false, JSON.stringify(submits[0]))
+  assert.match(JSON.stringify(submits[0]), /need/)
+  assert.equal(submits.at(-1).ok, true, JSON.stringify(submits.at(-1)))
 })
 
 // ---------------- mode-unchanged（§10）: mode の流れの prompt・probe の guide・frame_sig が HEAD と同じ ----------------

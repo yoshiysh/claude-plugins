@@ -167,7 +167,7 @@ async function fullReviewThenWrite(t, locationsOf) {
     full_review: () => {
       tries += 1
       return {
-        findings: [{ claim: '終了状態が 1', locations: locationsOf(tries), obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: SPEC_Q } }],
+        findings: [{ claim: '終了状態が 1', locations: locationsOf(tries), obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'impl', claim_kind: 'doc_mismatch', evidence_level: 2, basis: { path: 'docs/spec.md', quote: SPEC_Q }, need: 'counterexample' }],
         references: [],
       }
     },

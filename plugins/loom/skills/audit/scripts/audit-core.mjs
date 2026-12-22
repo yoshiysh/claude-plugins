@@ -531,6 +531,8 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds, layers =
     if (basisProblem && f.basis !== undefined && layers && layers.includes(f.layer)) {
       const bq = basisProblem(f.layer, f.basis)
       if (bq) p.push(`${w}: ${bq}`)
+      const nq = needProblem(f, w)
+      if (nq) p.push(nq)
     }
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
@@ -588,8 +590,32 @@ export function factsOf(asset, readId, rep, lenses = [], keepBasis = false) {
   return out
 }
 
-// 照らす先の文は段の手の事実にだけ写す（mode の事実は段の手の無い形のまま）。
-export const basisOf = (keep, f) => (keep && f && f.basis && typeof f.basis === 'object' ? { basis: { path: f.basis.path, quote: f.basis.quote } } : {})
+// 照らす先の文と必要性（need）は段の手の事実にだけ写す（mode の事実は段の手の無い形のまま）。need は読む役の basis 付きの指摘だけが持つ。
+export const basisOf = (keep, f) => (keep && f && f.basis && typeof f.basis === 'object'
+  ? { basis: { path: f.basis.path, quote: f.basis.quote }, ...(NEEDS.includes(f.need) ? { need: f.need } : {}) }
+  : {})
+
+// ---------------- 段の手の指摘と未解決事項（#437） ----------------
+// 必要性。counterexample は対象の文が照らす先の文に反する場合を示す指摘、proposal は照らす先の文が求めていないことを足す・改める提案。
+// 読む役の印は格下げにだけ使い、proposal を合格を止める指摘にしない（counterexample でも引用と照らす先の照合は今のまま要る）。
+export const NEEDS = Object.freeze(['counterexample', 'proposal'])
+export const needProblem = (f, w) => (NEEDS.includes(f.need) ? null : `${w}: basis を付けた指摘には need（${NEEDS.join('・')}）が要る: ${JSON.stringify(f.need)}`)
+// 原要求（obligation）に結び付く事項と、その子孫、それらに依る事項（推移的）。影響する事項として id の昇順で返す。
+// dependents: false なら依る事項を辿らない（R4 で開き直す決定は原要求の事項と子孫のもので、依る事項は開き直せば T9 で失効する）。
+export function affectedItems(tracked, obligation, { dependents = true } = {}) {
+  const items = C.arr(tracked && tracked.items)
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const out = new Set()
+  const stack = items.filter((i) => i.requirement && i.requirement.id === obligation).map((i) => i.id)
+  while (stack.length) {
+    const id = stack.pop()
+    if (out.has(id) || !byId.has(id)) continue
+    out.add(id)
+    stack.push(...C.arr(byId.get(id).children).map((c) => c.id))
+    if (dependents) stack.push(...items.filter((i) => C.arr(i.needs).includes(id)).map((i) => i.id))
+  }
+  return [...out].sort()
+}
 
 // ---------------- 静的検査（--link） ----------------
 export function staticFacts(L, textOf) {
@@ -862,6 +888,7 @@ function deriveFindings(L, facts, intents) {
       restored: !!extra.restored, dropped: !!extra.dropped,
       units: involved(f),
       ...(f.basis ? { basis: f.basis } : {}),
+      ...(f.need ? { need: f.need } : {}),
     }
   }
   const ref = (f, reason = null) => ({ id: f.id, claim: f.claim, quote: f.quote, origin: f.origin, paths: f.paths || [f.path], reason })
@@ -940,7 +967,8 @@ export function buildProbeQuery(L) {
       obligation: f.obligation ?? null, layer: f.layer ?? null, severity: f.severity ?? null,
       confidence: f.confidence ?? null, claim_kind: f.claim_kind ?? null, evidence_level: f.evidence_level ?? null,
       locations: (f.locations || []).map((l) => ({ unit: l.unit, file: l.file, start: l.start, end: l.end, quote: l.quote })),
-      ...(f.basis ? { basis: f.basis } : {}),
+      // 提案（need: proposal）は照らす先の文に反しないので、2 つの文の食い違いで判じさせない（照らす先の文は事実に残り、write-findings が読む）。
+      ...(f.basis && f.need !== 'proposal' ? { basis: f.basis } : {}),
     }))
     return {
       bundle_id: bundleId,
@@ -1016,7 +1044,8 @@ export function buildProbeQuery(L) {
     obligation: f.obligation ?? null, layer: f.layer ?? null, severity: f.severity ?? null,
     confidence: f.confidence ?? null, claim_kind: f.claim_kind ?? null, evidence_level: f.evidence_level ?? null,
     locations: (f.locations || []).map((l) => ({ unit: l.unit, file: l.file, start: l.start, end: l.end, quote: l.quote })),
-    ...(f.basis ? { basis: f.basis } : {}),
+    // 提案（need: proposal）は照らす先の文に反しないので、2 つの文の食い違いで判じさせない（照らす先の文は事実に残り、write-findings が読む）。
+    ...(f.basis && f.need !== 'proposal' ? { basis: f.basis } : {}),
   }))
 
   return {

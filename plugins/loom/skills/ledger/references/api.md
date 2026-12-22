@@ -165,6 +165,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
+| `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
@@ -460,7 +461,7 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 **follow-up の記録。** 合格を止める指摘（`docs/design/loom-playbook.md` の「共通の段」）にならない指摘は、段の記録に入れず、書き手の follow-up の記録に置く。段・周・手ごとに 1 ファイルで、項が 0 件でも書く。名前は `followups-<run>-<entry>-<round>-<hand>-<check>.json`（置き場は段の記録と同じ `place: 'staged'`）。スキーマは `FINDINGS_SCHEMA` でない `FOLLOWUPS_SCHEMA` なので、`readFindings`・段 driver・導出は読まない。読むのは loom の報告と、audit の記録の再現を待つ項を積む verify の `stage-repro`（`AUDIT_FOLLOWUPS`）。
 
-**`FOLLOWUPS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`・`hand`（2・4）・`check`・`items`・`reproduced`（再現して段の記録へ移した follow-up の鍵。verify だけが埋め、audit は空）。項は閉じた `{ key, class, claim, layer: LAYER_IDS か null, severity: FINDING_SEVERITIES か null, path: 空でない文字列か null, quote, basis: { path, quote } か null, cause: 下の原因か null, command: 文字列か null }`。`class` は `no_basis`（照らす先の文が無い）・`quote_mismatch`（対象か照らす先の引用が層のファイルと合わない）・`no_runnable`（動かせる物の無い手の振る舞いの指摘）・`awaiting_repro`（再現を待つ振る舞いの指摘）・`not_reproduced`（再現しなかった。`command` が実行した証拠）・`undetermined`（判定できなかった。`cause` が `not_applicable`・`no_command`・`exhausted`・`not_run`・`unverifiable`）。
+**`FOLLOWUPS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`・`hand`（2・4）・`check`・`items`・`reproduced`（再現して段の記録へ移した follow-up の鍵。verify だけが埋め、audit は空）。項は閉じた `{ key, class, claim, layer: LAYER_IDS か null, severity: FINDING_SEVERITIES か null, path: 空でない文字列か null, quote, basis: { path, quote } か null, cause: 下の原因か null, command: 文字列か null, refused: { run_id, items: 事項の id の空でない配列, versions: { basis, target, check } } }`。`refused` は R4 で退けた理由（指摘が逆にしようとした決定の事項、照らした run、照らした手の版。版は null を持てる）で、`class` が `reopen_refused` の項だけが必ず持つ。`class` は `no_basis`（照らす先の文が無い）・`quote_mismatch`（対象か照らす先の引用が層のファイルと合わない）・`no_runnable`（動かせる物の無い手の振る舞いの指摘）・`awaiting_repro`（再現を待つ振る舞いの指摘）・`not_reproduced`（再現しなかった。`command` が実行した証拠）・`undetermined`（判定できなかった。`cause` が `not_applicable`・`no_command`・`exhausted`・`not_run`・`unverifiable`）・`proposal`（照らす先の文が求めていない追加の提案。振る舞いの提案も含み、再現を待たせない）・`reopen_refused`（原要求の全ての決定の単位の決定を同じ版・同じ照らす先の文で逆にする指摘。R4 で段の記録に書かない）。
 
 | 種類 | 書き手 | `check` |
 |---|---|---|
@@ -676,7 +677,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 ### 未解決事項の行
 
-未解決事項（要求 → 事項 → 前提 → 証拠）の関係を、run の記録の類 `item` の行に残す。契約の正本は `docs/design/loom-playbook.md` の「未解決事項と完了」。別の台帳や契約の種類は置かず、書く口は `record`、読む口は `readRun` の `tracked` だけ。行の中身の照合と導出は `scripts/items.mjs` の純関数が持つ。
+未解決事項（要求 → 事項 → 前提 → 証拠）の関係を、run の記録の類 `item` の行に残す。契約の正本は `docs/design/loom-playbook.md` の「未解決事項と完了」。別の台帳や契約の種類は置かず、書く口は `record`、読む口は `readRun` の `tracked` と、R4 の根拠を書かずに照らす `reopenGroundOf`（下の「拒む行」）だけ。行の中身の照合と導出は `scripts/items.mjs` の純関数が持つ。
 
 `subject` が事項か前提の id（この 2 つで 1 つの名前の空間）。呼び手は `state` を渡さず、追記のときに当てた後の状態（前提は `source`）が入る。今の状態は後の行で変わるので、`state` でなく `tracked` から読む。
 
@@ -712,6 +713,8 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | R1 | 親子と「依る」の辺を合わせた循環。祖先と同じ `quote`・`case` の子 |
 | R4 | `reason` に見合う変化の無い `reopen` と、在る前提の変更。`evidence` は、同じ `basis`・`check` の版でその id に照らしていない文か観測が 1 つ以上要る（前の引用の一部だけの引き直し、空白の違い、`refs` だけの違いは新しくない）。`version` は `basis`・`target`・`check` のどれかが前の値と違うこと。どちらかの行で null の版は変化に数えないので、版を渡さずに残した `split`・`premise` は `version` では変えられない（後で版の変化を根拠にするなら、その行に `versions` を渡しておく）。`correction` は、その id のどの種類の行の `refs` にもまだ無い `refs` が要る |
 | T | 今の状態から起きない遷移（未解決の `reopen`、解決の `split` など） |
+
+`reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' | 'version' | null` は、行を書かずに R4 と同じ判定で、その証拠と版で事項を開き直す根拠を返す（両方あれば `evidence`、どちらも無ければ null。`correction` は答えない）。`rows` は `readRun` の `rows`、`evidence` は `reopen` の行の `item.evidence`、`versions` はその行の `versions` と同じ形。記録に無い id と、解決・分解済みでない事項は `reopen` の行と同じく拒む。audit の `write-findings` が使う。
 
 `cause` は `run_item_refused` で、`extra.rule` に上の値を持つ。形の誤りと記録に無い id は `run_row_invalid`。言い換えた同じ問いと、観測の文面だけを変えた同じ反例は機械では分からず、独立した検証が見る。
 

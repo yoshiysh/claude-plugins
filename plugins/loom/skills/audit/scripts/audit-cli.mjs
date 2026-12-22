@@ -4,13 +4,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, sq, submitCmd,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, canon, findingsFile, followupsFile, goalVerified, layerQuoteProblem, lineOf, norm, openLedger, packUnitsTo, pendingWorker, quoteProblem, readContract, readParentRef, readRun, reopenGroundOf, sq, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
-  C, DEFAULT_CONFIG, FULL_REVIEW, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
+  C, DEFAULT_CONFIG, FULL_REVIEW, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
   basisList, basisOf, contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
-  locationProblems, needPlan, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
+  locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
 } from './audit-core.mjs'
 
@@ -136,6 +136,7 @@ const BASIS_RULE = [
   '文書の不一致（doc_mismatch）の指摘には basis: { path, quote } を付けてよい。path は指摘の layer の照らす先のファイル（下の一覧）に限り、quote はその照らす先の本文からの逐語の引用にする。',
   '「context は引用に使わない」の例外として、basis.quote だけは context の単位から引く。指摘の quote（対象の文）は今のとおり担当の単位から引く。',
   '付けた basis が合わなければ提出ごと拒まれる。basis を付けない指摘は受け付けるが、合格を止めない。',
+  `basis を付けた指摘には need（${NEEDS.join('・')}）を付ける。counterexample は対象の文が照らす先の文に反する場合を示す指摘、proposal は照らす先の文が求めていないことを足す・改める提案。proposal は合格を止めず、follow-up の記録で開示する。`,
 ].join('\n')
 const basisRuleOf = (sh) => `${BASIS_RULE}\n${basisList(sh).trim()}`
 // 層の生成物のファイルの今の本文。OS が読めないと返した（syscall を持つエラー: 無い・権限・ディレクトリなど）なら null、
@@ -771,6 +772,8 @@ function fullReviewProblems(L, rep, H) {
     if (L.stage_hand && f.basis !== undefined && usableLayers(L).includes(f.layer)) {
       const bq = basisProblemOf(L, f.layer, f.basis)
       if (bq) p.push(`${w}: ${bq}`)
+      const nq = needProblem(f, w)
+      if (nq) p.push(nq)
     }
   })
   if (rep.references !== undefined && !Array.isArray(rep.references)) p.push('references が配列でない')
@@ -1039,8 +1042,30 @@ function cmdHint(o) {
 
 const SEVERITY_NORM = Object.freeze({ HIGH: 'high', MEDIUM: 'medium', LOW: 'low' })
 const severityOf = (v) => SEVERITY_NORM[v] || (FINDING_SEVERITIES.includes(v) ? v : null)
-// 段の手の書き出し（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。両方の引用が合う文書の不一致だけを段の記録に書き、
-// 残りは区分つきで follow-up の記録に書く。書き出し全体を引用の不一致で失敗させない。
+const SEVERITY_RANK = Object.freeze({ low: 0, medium: 1, high: 2 })
+
+// 開き直しの規則 R4（docs/design/loom-playbook.md「拒む規則」）に使う、親の run の記録。この手の版は、loom が手を始めたときの start の行
+// （同じ段・周・手で最後のもの）の versions から取る。frame（basis|check）と合わない・記録が無い・事項を記録していない・読めないときは
+// R4 を当てない（今までどおり段の記録に書く。影響する事項は版に依らないので、記録が読めれば返す）。退けるのは、記録で前の決定と同じ版・同じ文だと確かめられたときだけ。
+function reopenContextOf(stateArg, L, { stage, round, hand }) {
+  let ref
+  try { ref = readParentRef(stateArg) } catch (e) {
+    if (e instanceof LedgerError) return { state: 'unreadable', reason: e.message }
+    throw e
+  }
+  if (ref.state === 'absent') return { state: 'absent' }
+  const run = readRun(ref.run_dir)
+  if (!run.tracked) return { state: 'untracked', run_id: ref.run_id }
+  const start = [...run.rows].reverse().find((r) => r.kind === 'start' && r.stage === stage && r.round === round && C.arr(r.refs).includes(`hand:${hand}`))
+  const known = { run_id: ref.run_id, tracked: run.tracked }
+  if (!start) return { state: 'no_versions', ...known }
+  const v = start.versions
+  if (`${v.basis}|${v.check}` !== L.stage_hand.frame) return { state: 'frame_mismatch', ...known }
+  return { state: 'checked', ...known, versions: { basis: v.basis, target: v.target, check: v.check }, groundOf: reopenGroundOf(run.rows) }
+}
+
+// 段の手の書き出し（docs/design/loom-playbook.md「共通の段」の合格を止める指摘、「拒む規則」の R4）。両方の引用が合う文書の不一致の反例だけを段の記録に書き、
+// 残り（提案・照合の外れ・振る舞い・判定不能・根拠の無い開き直し）は区分つきで follow-up の記録に書く。書き出し全体を引用の不一致で失敗させない。
 function cmdWriteFindings(o) {
   const stateArg = need(o, 'state')
   const run = posInt(need(o, 'run'), 'run')
@@ -1058,21 +1083,57 @@ function cmdWriteFindings(o) {
     if (!stage) throw fail('--stage が要る（init/reframe か write-findings で指定する）')
     const b = board(L)
     const followups = []
-    const findings = []
     const follow = (f, cls, extra = {}) => followups.push({
       key: f.id, class: cls, claim: f.claim, layer: LAYER_IDS.includes(f.layer) ? f.layer : null, severity: severityOf(f.severity),
       path: (f.paths && f.paths[0]) || null, quote: f.quote || '', basis: f.basis || null, cause: null, command: null, ...extra,
     })
     for (const f of b.findings.list.filter((x) => x.verdict === 'unverifiable')) follow(f, 'undetermined', { cause: 'unverifiable' })
+    // 反例は、原要求（obligation）・層・対象の文・観測した箇所（locations）・照らす先の文の組に、probe の群（同じ原因と判じた鍵の集まり）を足した鍵で 1 つに束ねる。
+    // 言い換えた同じ反例は同じ群に入るので 1 つになり、同じ文の組でも別の群か群の外の反例は別に残す（群の外は主張の文が同じときだけ束ねる）。重さは束ねた中の最も重いもの。
+    const groupsOf = (id) => b.groups.filter((g) => C.arr(g.keys).includes(id)).map((g) => g.id).sort()
+    // 観測した箇所は指摘の元の事実から取る（board の指摘の形は locations を持たない。非段の経路の形を変えないため、ここで事実を引く）。
+    const spots = (f) => C.arr((b.facts.get(f.id) || {}).locations).map((l) => canon([l.unit || null, norm(l.quote || '')])).sort()
+    const merged = new Map()
     for (const f of b.findings.list.filter((x) => x.verdict === 'confirmed')) {
       if (!LAYER_IDS.includes(f.layer)) throw fail(`指摘 ${f.id} の layer が LAYER_IDS の外: ${f.layer}`)
       const sev = severityOf(f.severity)
       if (!sev) throw fail(`指摘 ${f.id} の severity が不正: ${f.severity}`)
       const p = (f.paths && f.paths[0]) || null
+      // 提案は実証の対象（再現・段の記録）と混ぜない。振る舞いの提案も再現を待たせず、verify の段の再現に昇格させない。
+      if (f.basis && f.need === 'proposal') { follow(f, 'proposal'); continue }
       if (f.claim_kind === 'behavior') { follow(f, L.stage_hand.runnable ? 'awaiting_repro' : 'no_runnable'); continue }
       if (!f.basis || !C.arr(L.stage_hand.basis_rel[f.layer]).length) { follow(f, 'no_basis'); continue }
       if (layerProblemOf(L, f.layer, p, f.quote || '') || basisProblemOf(L, f.layer, f.basis)) { follow(f, 'quote_mismatch'); continue }
-      findings.push({ id: `F${findings.length + 1}`, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' })
+      const gids = groupsOf(f.id)
+      const key = canon([f.obligation, f.layer, p, norm(f.quote || ''), spots(f), f.basis.path, norm(f.basis.quote), gids.length ? { groups: gids } : { claim: norm(f.claim || '') }])
+      const m = merged.get(key)
+      if (!m) merged.set(key, { f, sev, p, ids: [f.id] })
+      else {
+        m.ids.push(f.id)
+        if (SEVERITY_RANK[sev] > SEVERITY_RANK[m.sev]) m.sev = sev
+      }
+    }
+    const ctx = reopenContextOf(stateArg, L, { stage, round, hand })
+    const findings = []
+    const mapped = []
+    for (const { f, sev, p, ids } of merged.values()) {
+      const items = affectedItems(ctx.tracked, f.obligation)
+      // R4 は決定の単位で当てる。単位は原要求の事項とその子孫のうち、解決した事項と子の無い事項（分解しただけの親は子から決まるので数えない。
+      // 証拠を持たない分解の行を単位にすると、どの文でも新しい証拠に見えて R4 が素通りになる）。この反例で開き直す根拠の無い解決を refused に挙げ、
+      // 全ての単位がそうであるときだけ退ける。未解決の単位か根拠のある単位が 1 つでもあれば段の記録に書く（その単位への新しい反例を捨てない）。
+      // 依る事項は比べない（原要求の事項を開き直せば T9 で失効するので、依る事項の証拠で新しい反例を退けない）。
+      const own = ctx.state === 'checked' ? affectedItems(ctx.tracked, f.obligation, { dependents: false }) : []
+      const units = ctx.state === 'checked' ? ctx.tracked.items.filter((i) => own.includes(i.id) && (i.state === 'resolved' || !C.arr(i.children).length)) : []
+      const groundless = units.filter((i) => i.state === 'resolved' && !ctx.groundOf(i.id, { evidence: [{ kind: 'quote', at: f.basis.path, text: f.basis.quote }], versions: ctx.versions })).map((i) => i.id)
+      const counterexample = { path: p, quote: f.quote || '', basis: f.basis }
+      if (units.length && groundless.length === units.length) {
+        follow(f, 'reopen_refused', { severity: sev, refused: { run_id: ctx.run_id, items: groundless, versions: ctx.versions } })
+        mapped.push({ key: f.id, merged: ids, requirement: f.obligation, counterexample, items, refused: groundless })
+        continue
+      }
+      const id = `F${findings.length + 1}`
+      findings.push({ id, layer: f.layer, severity: sev, claim: f.claim, path: p, quote: f.quote || '' })
+      mapped.push({ id, key: f.id, merged: ids, requirement: f.obligation, counterexample, items, refused: groundless })
     }
     const HStage = openLedger(import.meta.url, stateArg, { stage })
     // follow-up を先に書く。段の記録の前に落ちれば、記録の無い手として loom の driver が止める。
@@ -1082,7 +1143,8 @@ function cmdWriteFindings(o) {
     const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings }
     const file = findingsFile(data)
     HStage.writeContract(file, data)
-    return { ok: true, stage, file, count: findings.length, followups_file: followupsName, followups: followups.length }
+    const reopen = { state: ctx.state, ...(ctx.run_id ? { run_id: ctx.run_id } : {}), ...(ctx.reason ? { reason: ctx.reason } : {}), ...(ctx.versions ? { versions: ctx.versions } : {}) }
+    return { ok: true, stage, file, count: findings.length, followups_file: followupsName, followups: followups.length, mapped, reopen }
   })
 }
 
