@@ -82,7 +82,26 @@ export function expandTodo({
 
 // ---------------- runlog からの subject 採番・版照合 ----------------
 
-const subjectBase = ({ entry, hand, subkind }) => `e${entry}:hand${hand}:${subkind}#`
+const handPrefix = ({ entry, hand }) => `e${entry}:hand${hand}:`
+const subjectBase = ({ entry, hand, subkind }) => `${handPrefix({ entry, hand })}${subkind}#`
+
+// 手 2・4 の subkind から検査の名前。機械の検査は machine:<check>、他は llm。
+export const checkNameOf = (subkind) => (subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm')
+
+// その周に確定した手 2・4 の行を、手の番号と subkind を添えて返す。
+export function settledReviewHands(rows, { stage, entry, round }) {
+  return arr(rows)
+    .filter((r) => r.kind === 'settle' && r.stage === stage && r.round === round && typeof r.subject === 'string')
+    .flatMap((row) => [2, 4]
+      .filter((hand) => row.subject.startsWith(handPrefix({ entry, hand })))
+      .map((hand) => ({ hand, subkind: refVal(row.refs, 'subkind:') ?? 'llm', row })))
+}
+
+// その手の最初の開始の行の seq。開始の行が無ければ fallback。
+export function firstStartSeq(rows, { stage, subject }, fallback) {
+  const seqs = arr(rows).filter((r) => r.kind === 'start' && r.stage === stage && r.subject === subject && Number.isInteger(r.seq)).map((r) => r.seq)
+  return seqs.length ? Math.min(...seqs) : fallback
+}
 
 export function handSubject(rows, unsettled, { stage, entry, round, hand, subkind }) {
   const base = subjectBase({ entry, hand, subkind })
@@ -181,10 +200,8 @@ export function trialState({ stage, entry, means, premise = null, ver = null, ch
 
 // 周の検査条件の版: その周で確定した手 2・手 4 の行の versions.check（照らした検査ごと。整列して重複を除く）。
 export function roundCheckVersions(runRows, { stage, entry, round }) {
-  const bases = [`e${entry}:hand2:`, `e${entry}:hand4:`]
-  return [...new Set(arr(runRows)
-    .filter((r) => r.kind === 'settle' && r.stage === stage && r.round === round && typeof r.subject === 'string' && bases.some((b) => r.subject.startsWith(b)))
-    .map((r) => (r.versions && r.versions.check) || null)
+  return [...new Set(settledReviewHands(runRows, { stage, entry, round })
+    .map(({ row }) => (row.versions && row.versions.check) || null)
     .filter((v) => typeof v === 'string' && v))].sort()
 }
 
@@ -400,7 +417,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
   const chk = roundCheckVersions(runRows, { stage, entry, round })
   const cx = [...new Set(heavy.map(counterexampleKey))].sort()
   // R3: この周の状態（事項・手段・前提・照らす先と検査条件の版・反例の集合）が、失敗した周のどれかと全て同じなら、次の周は同じ状態の試行になる。
-  // 指摘の id や文面だけが変わっても同じ。手段・前提・版のどれかが違うか、反例の集合が違えば（{A}・{B} の後の {A,B} を含む）別の状態。
+  // 指摘は counterexampleKey で比べる（id の違いは数えない）。手段・前提・版のどれかが違うか、反例の集合が違えば（{A}・{B} の後の {A,B} を含む）別の状態。
   const state = trialState({ stage, entry, means: trail.current, premise: trail.premise, ver, chk, cx })
   const sameState = heavy.length > 0 && trail.trials.some((t) => t.rounds.some((r) => r.state === state))
   // 周は事項（段のこの入り）と手段の組ごとに数える。上限も予算も引き上げない。

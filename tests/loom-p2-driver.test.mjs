@@ -950,25 +950,31 @@ test('#439 record-hand --hand probe: 未実行・役を起動しない・古い�
   rejects('probe を流していない（前の probe の complete の流用）', [], /probe が流れていない/)
   runProbeChild(s, p, { status: 'limit' })
   rejects('probe が上限で止まった', [], /complete で終わっていない（limit）/)
-  runProbeChild(s, p, { agents: 0 })
-  rejects('役を起動していない（予算を使わない）', [], /役を起動していない/)
   runProbeChild(s, p, { cycle: 0 })
   rejects('束を出した後に probe が流れていない', [], /probe が流れていない/)
   runProbeChild(s, p, { bundle: 'loom-test-e1-r1-000000000000' })
   rejects('別の束の答え', [], /答え .* が無い/)
-  runProbeChild(s, p, { confirm: 'disagree' })
-  rejects('別モデルの確認が同意しない', [], /同意していない（disagree）/)
-  runProbeChild(s, p, { confirm: null })
-  rejects('確認が無い', [], /確認なし/)
-  runProbeChild(s, p, { undecided: true })
-  rejects('判定不能', [], /undecided/)
-  runProbeChild(s, p, { quote: '対象のどこにも無い文 9876543210' })
-  rejects('対象に固有の観測でない', [], /逐語で無い/)
-  runProbeChild(s, p, { quote: '' })
-  rejects('観測の引用が無い', [], /引用（quote）が無い/)
-  runProbeChild(s, p, { verdict: 'maybe' })
-  rejects('閉集合の外の判定', [], /refuted か held/)
+  // record-hand が拒む答えは、next も同じ理由で retry にする（complete と案内すると、拒まれる record-hand へ戻り続ける）
+  const unusable = [
+    ['役を起動していない（予算を使わない）', { agents: 0 }, /役を起動していない/],
+    ['別モデルの確認が同意しない', { confirm: 'disagree' }, /同意していない（disagree）/],
+    ['確認が無い', { confirm: null }, /確認なし/],
+    ['判定不能', { undecided: true }, /undecided/],
+    ['対象に固有の観測でない', { quote: '対象のどこにも無い文 9876543210' }, /逐語で無い/],
+    ['観測の引用が無い', { quote: '' }, /引用（quote）が無い/],
+    ['前提が無い', { summary: '' }, /前提（summary）が無い/],
+    ['閉集合の外の判定', { verdict: 'maybe' }, /refuted か held/],
+  ]
+  const mismatched = []
+  for (const [why, child, re] of unusable) {
+    runProbeChild(s, p, child)
+    rejects(why, [], re)
+    const { phase, steps } = nextOut(s).probe
+    if (phase !== 'retry' || !re.test(steps.join('\n'))) mismatched.push(`${why}: phase=${phase} 理由が steps に${re.test(steps.join('\n')) ? '在る' : '無い'}`)
+  }
+  assert.deepEqual(mismatched, [])
   runProbeChild(s, p, { verdict: 'held' })
+  assert.equal(nextOut(s).probe.phase, 'complete')
   rejects('呼び手の申告が答えと違う', ['--probe-result', 'refuted'], /答え（held）と違う/)
   rejects('使った手段は飛ばせない', ['--skip-means', 'initial:使った'], /--skip-means の手段は/)
   rejects('理由の無い飛ばし', ['--skip-means', 'simplify'], /理由を残す/)
@@ -989,6 +995,13 @@ test('#439 record-hand --hand probe: 未実行・役を起動しない・古い�
   assert.ok(row.refs.some((r) => r.startsWith(`evidence:out/probe/answer-${p.probe.bundle_id}.json#`)))
   assert.ok(row.refs.includes('confirm:agree'))
   rejects('確定した probe の再記録（再利用）', [], /probe の手が無い/)
+})
+
+test('#439 record-hand --hand probe: 整数でない --entry は、手 1〜4 と同じく entry が定まらない理由で拒む', (t) => {
+  const s = playbookReady(t)
+  const r = run(['record-hand', '--state', s.state, '--stage', 'test', '--entry', 'abc', '--round', '1', '--hand', 'probe'])
+  assert.notEqual(r.code, 0)
+  assert.match(String(r.output.error), /段 test の entry が定まらない/)
 })
 
 test('#439 別の周の probe の答えを流用できない（束は段・入り・周・開始の行・版に結ぶ）', (t) => {

@@ -8,16 +8,16 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, LOOM_CHECKS, readContract, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
+import { cli as probeCli, drive, words } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const run = (argv) => loomMain(argv)
 const TEST_LINE = 'assert.equal(add(1, 2), 3)'
 
-function setup(t) {
+function setup(t, { stateName = 'state' } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-probe-handoff-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const state = path.join(dir, 'state')
+  const state = path.join(dir, stateName)
   const repo = path.join(dir, 'repo')
   const docs = path.join(dir, 'docs')
   for (const d of [state, repo, docs]) mkdirSync(d, { recursive: true })
@@ -73,16 +73,29 @@ function failRound(s, claim) {
 }
 
 // 判定役と確認役の応答だけを固定する。引用は loom が readable_files に入れた対象（テストファイル）の逐語の行。
-const agents = (verdict, premise) => ({
+const agents = (verdict, premise, quote = TEST_LINE) => ({
   exam: ({ inputs }) => {
     assert.equal(inputs.intent.kind, 'premise')
-    return { verdict, summary: premise, quote: TEST_LINE, support: inputs.intent.basis, added_findings: [] }
+    return { verdict, summary: premise, quote, support: inputs.intent.basis, added_findings: [] }
   },
   confirm: () => ({ verdict: 'agree', quote: TEST_LINE, reason: '引用はテストファイルに逐語であり、前提と観察から判定が導ける' }),
 })
 
+// steps の文から、CLI（ファイル名）の sub の命令の引数を、シェルと同じ引用の解釈で取り出す。命令の後ろに続く説明の文は落とす。
+function stepArgv(steps, cliName, sub) {
+  for (const step of steps) {
+    const w = words(step)
+    const i = w.findIndex((x, k) => path.basename(x) === cliName && w[k + 1] === sub)
+    if (i < 0) continue
+    const argv = w.slice(i + 1)
+    const end = argv.findIndex((x) => /^[をで]/.test(x))
+    return end < 0 ? argv : argv.slice(0, end)
+  }
+  return assert.fail(`steps に ${cliName} ${sub} が無い: ${JSON.stringify(steps)}`)
+}
+
 async function runRealProbe(s, p) {
-  const init = probeCli(...p.probe.steps[0].split(' ').slice(2))
+  const init = probeCli(...stepArgv(p.probe.steps, 'probe-cli.mjs', 'init'))
   assert.equal(init.code, 0, JSON.stringify(init))
   assert.equal(init.bundle_id, p.probe.bundle_id)
   return init
@@ -172,7 +185,7 @@ test('#439 通し: 途中の結果がある probe の手を受け取り直すと
   assert.equal(again.probe.phase, 'running')
   assert.ok(!hasInit(again), JSON.stringify(again.probe.steps))
   // 前の手順の init を流すと、本物の probe-cli は未回収の呼び出しを理由に拒む
-  assert.notEqual(probeCli(...p.probe.steps[0].split(' ').slice(2)).code, 0)
+  assert.notEqual(probeCli(...stepArgv(p.probe.steps, 'probe-cli.mjs', 'init')).code, 0)
   const r = await drive(s.state, agents('refuted', '前提 P'), { out: s.dir })
   assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
   // complete の後に受け取り直すと record-hand だけを指示する
@@ -254,11 +267,56 @@ test('#439 通し: 確認役が同意せず complete した probe は、record-h
   assert.equal(again.probe.bundle_id, p.probe.bundle_id)
   assert.equal(again.probe.phase, 'retry')
   assert.ok(hasInit(again), JSON.stringify(again.probe.steps))
-  const initStep = again.probe.steps.find((x) => x.includes(' init --state'))
-  assert.equal(probeCli(...initStep.split(' ').slice(2)).code, 0)
+  assert.equal(probeCli(...stepArgv(again.probe.steps, 'probe-cli.mjs', 'init')).code, 0)
   const r2 = await drive(s.state, agents('held', '前提 P'), { out: s.dir })
   assert.equal(r2.stop && r2.stop.stop, 'complete', JSON.stringify(r2.stop))
   const rec = run(recordArgv(s, p))
   assert.equal(rec.code, 0, JSON.stringify(rec))
   assert.equal(rec.output.probe, 'held')
+})
+
+for (const [name, quote] of [
+  ['1 行の行番号つき', `     2\t${TEST_LINE}`],
+  ['複数行の各行に行番号つき', `     1\timport assert from "node:assert/strict"\n     2\t${TEST_LINE}`],
+]) {
+  test(`#439 通し: probe が受理した引用（${name}）は、next が complete と案内し、record-hand も受けて次の手段へ進む`, async (t) => {
+    const s = setup(t)
+    failRound(s, 'A')
+    failRound(s, 'B')
+    const p = run(['next', '--state', s.state]).output
+    await runRealProbe(s, p)
+    const r = await drive(s.state, agents('refuted', '前提 P', quote), { out: s.dir })
+    assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
+    assert.equal(run(['next', '--state', s.state]).output.probe.phase, 'complete')
+    const rec = run(recordArgv(s, p))
+    assert.equal(rec.code, 0, JSON.stringify(rec))
+    assert.equal(run(['next', '--state', s.state]).output.means.current, 'simplify')
+  })
+}
+
+test('#439 通し: 空白と引用符を含む stateDir でも、steps の命令をシェルの引用の解釈で分解してそのまま流せる', async (t) => {
+  const s = setup(t, { stateName: "state dir's" })
+  failRound(s, 'A')
+  failRound(s, 'B')
+  const p = run(['next', '--state', s.state]).output
+  await runRealProbe(s, p)
+  assert.deepEqual(stepArgv(p.probe.steps, 'probe-cli.mjs', 'next'), ['next', '--state', s.state])
+  assert.deepEqual(stepArgv(p.probe.steps, 'probe-cli.mjs', 'ingest'), ['ingest', '--state', s.state, '--call', '<call_id>', '--result', '<file>'])
+  // 上限で止まったときの config と、確認が同意しないときの証拠不足の停止も同じ引用で出る
+  assert.equal(probeCli('config', '--state', s.state, '--max-agents-total', '1').code, 0)
+  assert.equal((await drive(s.state, agents('refuted', '前提 P'), { out: s.dir })).stop.stop, 'limit')
+  const lim = run(['next', '--state', s.state]).output
+  assert.equal(lim.probe.phase, 'limit')
+  assert.equal(probeCli(...stepArgv(lim.probe.steps, 'probe-cli.mjs', 'config')).code, 0)
+  const disagree = { ...agents('refuted', '前提 P'), confirm: () => ({ verdict: 'disagree', quote: TEST_LINE, reason: '導けない' }) }
+  assert.equal((await drive(s.state, disagree, { out: s.dir })).stop.stop, 'complete')
+  const retry = run(['next', '--state', s.state]).output
+  assert.equal(retry.probe.phase, 'retry')
+  assert.deepEqual(stepArgv(retry.probe.steps, 'loom-cli.mjs', 'record-hand'), ['record-hand', '--state', s.state, '--insufficient-evidence'])
+  await runRealProbe(s, retry)
+  assert.equal((await drive(s.state, agents('refuted', '前提 P'), { out: s.dir })).stop.stop, 'complete')
+  const done = run(['next', '--state', s.state]).output
+  assert.equal(done.probe.phase, 'complete')
+  const rec = run(stepArgv(done.probe.steps, 'loom-cli.mjs', 'record-hand'))
+  assert.equal(rec.code, 0, JSON.stringify(rec))
 })
