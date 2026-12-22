@@ -46,6 +46,69 @@
 - 進行・設定・照会: `next`, `mark-reworked`, `mark-repro`, `answer`, `dismiss`, `config`（`stop: "limit"` 後に上限を引き上げて再開する口）, `status`。
 - playbook の run だけ（`--playbook` で初期化した台帳）: `expand-todo --state <stateDir> [--playbook <id>] [--skip <stage>:<理由> ...] [--artifact <層> ...] [--layer-files <JSON>]`（goal が確定して `unmet` が空のとき、今の run の todo を展開する。終わった run の後なら同じ黒板に新しい run を開く）、`record-hand --state <stateDir> --stage <stage> --hand <1-4> --subkind <subkind> [--entry <n>] [--round <n>] [--check <name>] [--method machine|llm] [--findings-file <JSON>] [--target-files <JSON>] [--layer-files <JSON>]`（`next` が返した手を確定する。`--round` を省くと driver と同じ数え方で今の周を使う。`--findings-file` を受けるのは loom の機械検査（ledger の `LOOM_CHECKS`）の手 2・4 だけで、その手では要る（指摘が無ければ `[]`）。それ以外の check の指摘は audit の `write-findings` か verify が書くので拒む。確定した検査の手の記録が黒板に無ければ、次の `next` は指摘 0 件と読まずに `blocked`（`cause: "insufficient_evidence"`）で止まり、書き手が記録を書いた後の `next` が同じ run で先へ進む。手 2・4 の LLM の手の返り値は `audit: { phase, stage_hand }` を持ち、呼び手はそれを audit の `init`・`reframe` の `--phase`・`--stage-hand` に渡す。`phase` は `<stage>-h<hand>`、`stage_hand` は枠 `frame`（照らす先と検査条件の版）・動かせる物があるか `runnable`・goal の本文の名前 `goal_text_rel`・層ごとの照らす先 `basis` と対象 `targets`。段の data が再現を持つ手 4 では LLM の後に `check: "repro"` の手が来て、返り値の `repro_key`（`<run>:<stage>:<entry>:<round>:4:<basis>:<target>:<check>`）を verify の `stage-repro`・`write-findings` の `--key` に渡す。audit と verify の follow-up の記録は報告の開示に出る）、`record-hand --judgment <JSON>`（問いで止まらずに進む。`{ id, question, step, chosen, grounds, rejected?, assumptions?, impact?, affects?, evidence?, versions? }`。`step` は根拠を集めた段で、既存の決定 `decision`・調査 `investigation`・実験 `experiment`・どれでも決まらず選んだ `judgment` の順に試す。`decision` は前提の `source: decision`、調査と実験は `fact`（ledger の規則で `evidence` と `versions` の `basis`・`check` が要る）、`judgment` は `judgment` で記録し、`judgment` は退けた案・仮定・外れたときの影響 `impact` を 1 つ以上要る。`affects` の未解決の事項をその前提に依らせる。判断は台帳の `judgments` に置き、利用者の回答 `answers` には書かず、報告の `disclosures` の先頭に出す）、`record-hand --hold <JSON>`（明示の承認が要る外部操作（merge・公開・削除・外部への送信）か足りない証拠を、実行せずに事項の保留にする。`{ id, waits: approval|evidence, action, resume, requirement?, quote?, case? }`。記録に無い事項は `requirement`・`quote` を渡すとここで足す。既に在る事項に `requirement`・`quote`・`case` のどれかを渡すと、渡した欄だけを記録と照らし、違えば拒む。分解で足した子は照らす要求の記録を持たないので、どれかを渡せば拒む。どれも渡さなければ照らさない。保留しても run は止まらず、`next` は独立な手を返し続ける。全ての段が終わっても `tracked` の `remaining` が空でなければ complete にしない。残りが承認待ちの保留と、未解決の子を待つ分解済みの親だけなら `needs_input`（`questions` に保留の事項と承認の token）、未解決・証拠待ちの保留・子が全て解決した分解済みの親が 1 つでも残れば `blocked`（`cause: "insufficient_evidence"`、`reasons` に事項ごとの次の手）で返す）、`approve --state <stateDir> --id <事項> --hold <seq>`（本人の明示の承認だけを記録する。`<seq>` は `questions` の文に載る保留の行の seq で、今の保留と違えば拒む。保留を未解決に戻すだけで外部操作は実行しない（返り値 `executed: false`）。`answer` は保留の事項を拒み、否認も承認の文も保留を解かない。承認しないときは何も流さず保留のまま）、`record-hand --release <JSON>`（証拠待ちの保留だけを解く。`{ id, arrived, refs }`。`refs` は揃った証拠の記録で 1 件以上要る。承認待ちには使えない）、`record-hand --resolve <JSON>`（未解決か分解済みの事項を今の版を確かめた証拠で解決する。`{ id, evidence, versions, refs }`。`versions` の鍵は `goal`・`basis`・`target`・`check` のちょうど 4 つで、`basis`・`target`・`check` は空でない文字列、`goal` は null でもよい。ledger の T5 の検査をそのまま通し、R2・R5 の拒否は #442 が足す。外部操作の後の観測もこれで記録する）、`record-hand --question` は受けない（根拠と選んだ案の無い問いでは止まらない）、`correct --state <stateDir> --id <判断の id> --text <訂正>`（本人の訂正。判断の前提を `reason: correction` で置き換え、その前提に依る事項だけを未解決に戻して返り値の `reopened` に並べる。同じ run の間だけで、終わった run の判断は訂正できない）、`record-hand --insufficient-evidence [--reason <文>]`・`--cancel [--reason <文>]`（証拠不足・取消で run を止める）。
 
+### playbook の run の回し方
+
+`next` を流し、返った `action` に従ってまた `next` を流す。`next` か `record-hand` が `stop` を返したら止まる。判定は `action` でなく `stop` の有無で行う（周の終わりの `failed`・todo の不一致の `blocked`・終わった run の `ended: true` は `action` を持たない）。
+
+| `action` | 呼び手がすること |
+|---|---|
+| `call` | goal が確定するまで返る。`skill`（`goal`）の本文を `body` で出し、`command`（`init` か `next`）を `args` の値で流して、その手順に従う |
+| `expand_todo` | `expand-todo` を流す（`next` は展開しない）。欄は `playbook` と `run_id` |
+| `hand` | 下の「手ごとにすること」を行い、`record-hand` で確定する |
+| `stop` | `stop`・`cause`・`reasons` を読み、`report` を利用者へ返す |
+
+**段を外すとき。** goal に照らして要らない段を、`expand-todo` の `--skip` で外す（上の層が既に黒板に在りそのまま使う、goal が PRD だけを求めるので `spec` 以降は要らない、など）。残す段の照らす先が無くなるか、goal の基準の種類が要る段を外すと拒まれ、`problems` に理由が出る。たとえば仕様だけが在るときに `prd` だけを外すと、`spec` の照らす先が無くて拒まれる。`prd` と `spec` の両方を外す。
+
+**`hand` の欄。** 段ごとの担当と検査の一覧は `scripts/playbooks.mjs` の `STAGE_SPECS` が正本。
+
+| 欄 | 出るとき | 使い方 |
+|---|---|---|
+| `stage`・`entry`・`round`・`hand`・`subkind` | 常に | `record-hand` に返ったまま渡す |
+| `check`・`method` | 手 2・4 | 同上 |
+| `todo_run` | 常に | audit・verify の `--run` に渡す。`run_id` は渡さない |
+| `run_id`・`subject`・`versions` | 常に | 記録用。渡さない |
+| `skill` | 手 1・3、LLM の手、再現の手 | 手 1・3 は `{ skill, mode? }` か `{ skills: [...] }`、LLM と再現の手は名前の文字列。`mode` はその手で作るもの（設計か生成か）の区別で、CLI の引数ではない |
+| `open_findings` | 手 1 | この段の開いている指摘。無ければ `[]` |
+| `audit` | LLM の手 | audit の `--phase`・`--stage-hand` に渡す |
+| `repro_key` | 再現の手 | verify の `--key` に渡す |
+
+**手ごとにすること。** 照らす先は、`STAGE_SPECS` の `basis` が挙げる層のファイル（`goal` は `out/goal/goal.json`）。背景は [共通の段](../../../../../docs/design/loom-playbook.md#共通の段)。
+
+- **手 1（設計）・手 3（生成）。** `skill` の本文を `body` で出して従う（`skills` は並びの順）。手 1 には照らす先、更新の対象になる既存の生成物と既存の分析（在れば）、`open_findings` の全てを渡す。手 3 には手 1 の設計と照らす先を渡す。できたファイルを `record-hand` の `--target-files` に渡す。これが次の手 2・4 の検査の対象になる。
+  手 3 では、その層の全てのファイルを `--layer-files '{"<層>":[...]}'` にも渡す（層ごとに丸ごと置き換わる）。`--target-files` は後の段の照らす先に入らないので、渡さないと、たとえば `impl` の照らす先からテストが抜ける。`init` で同じ一覧を渡してあれば要らない。
+- **loom の機械検査（手 2・4 で `check` が次の 5 つのもの）。** 設計・生成の担当とは別の担当が、手 2 は設計、手 4 は生成物を照らす先と照合する。`impl_tests` のほかは、流す script が loom に無い。
+  - `test_design`: 仕様の全ての ID にテストのケースがある
+  - `test_ownership`: テストのファイルが設計の受け持ちどおりで、仕様の ID に対応する
+  - `design_spec`: 設計の形と前提が正しく、仕様の全ての ID を単位が受け持ち、単位の間の境界が合う
+  - `impl_ownership`: 実装のファイルが設計の受け持ちどおり
+  - `impl_tests`: verify の `full`（check・テスト・変異・測定）を流し、落ちたものを指摘にする
+
+  `test_design` と `design_spec` では、仕様に状態遷移・入力制約の組み合わせ・不変条件の ID があれば fm-run も流す。結果を JSON 配列のファイルにして `--findings-file` に渡す。要素は `{ id, layer, severity, claim, path, quote }` で、`id` は `F1` からの連番、`path` は無ければ `null`（[指摘の契約](../../ledger/references/api.md#指摘の契約)）。`severity` は `block` に、`impl_tests` では `layer` も `impl` に置き換わる。`[]` を渡すのは、検査を流して指摘が 0 件だったときだけ。
+- **LLM の手（`method: "llm"`）。** 手 2 は設計、手 4 は生成物を、照らす先に照らす。audit の本文に従い、台帳が無ければ `init`、在れば `reframe` を流す。`--repo` には対象の repo（`init` で省くと cwd になる）、`--target` には `audit.stage_hand.targets` のうち今の段の層のファイルを渡す。`--lenses` は任意で、省いても audit が観点を計画する。`reframe` で省くと、前に渡した観点は保つが、計画は段か手が変われば立て直す（同じ段・手と枠に戻れば前の計画を使う）。audit の `next` が `complete` で止まったら、audit の `write-findings`、`record-hand` の順に流す。
+- **再現の手（`check: "repro"`）。** 直前の LLM の手が残した振る舞いの指摘を、生成物を動かして確かめる。verify の `stage-repro` を流し、verify の `next` が `complete` で止まったら、verify の `write-findings`、`record-hand` の順に流す。
+
+検査を始めてから `record-hand` を流すまで、対象を変えない。版は `record-hand` の時に計算するので、変えると検査していない版が検査済みになる。確定した後の変更で検証の手が返し直されるのは、今進めている段の中だけで、合格した段の検証は返らない。
+
+手が返ったら、担当を `complete` まで終え、要る記録も書き、`record-hand` で確定するまで loom の `next` を流さない。`next` は、手の開始より後に子の CLI が残した停止や失敗を、成否を見ずにその手の確定にするため。終えられない手は、手 1〜4 のどれでも `record-hand --insufficient-evidence --reason <文>` で止めて報告する。再開は、止まった担当を続きから `complete` まで終え、`record-hand`、`next` の順に流す。記録のファイルを手で書かない。
+
+**指摘が出た後。** 差し戻しの `action` は無く、次の `next` の返り値に表れる（再現の手を持つ段の手 4 では、LLM の指摘が出ても先に再現の手が返り、それを確定した後に次の表のとおりになる）。
+
+| 指摘の層 | 次の `next` |
+|---|---|
+| 今の段の層 | 1 周目は、`round` が 1 つ増えた手 1 を `open_findings` つきで返す。機械検査の指摘なら LLM の手を飛ばす。2 周目は、`block`・`high` が残れば `failed`、軽い指摘だけなら開示して合格 |
+| 後の段の層 | 今の段を続け、その層を作る段の手 1 の `open_findings` に載せる |
+| 前の段の層、`goal`、持ち主の段が playbook に無い層 | `failed` |
+
+### playbook の run の今の限界
+
+移行の途中で、`create` は今は `complete` に届かない。次の所に来たら上の `--insufficient-evidence` で止めて報告する。かっこの P は [実装の順序](../../../../../docs/design/loom-playbook.md#実装の順序) の表で、その段を作る行を指す。P の無い項は、表に名指しの行が無い。
+
+- `prd`・`spec` の手 1・3（P5）: 担当の `triage`・`settle`・`flow`・`draft` がまだ loom の plugin に入っておらず、`body` が終了コード 2 で返る。
+- `test` の手 1・3: test の `init` は `out/design/design.json` が無いと拒む。`create` では `test` が `impl` の設計より前に並ぶので、まだ無い。
+- `test` の手 4 の `before`: 指摘の記録を書く CLI が無い（verify の `write-findings` は再現だけを書き、loom は `--findings-file` を拒む）。`test` の段を持つ run はここを越えられない。
+- `impl` の手 3: implement の `init` は `out/design/design.json` と、コードの単位ごとに揃ったテストが無いと拒む。
+- `review` の `check`（P4）と `fix` の `analyze`（P6）: 段の中身が未完成。`check` は層を持たないので、`stage_hand.targets` から audit の対象が決まらない。
+
 ## 差し戻しと周の上限
 
 - `retro` が書き出した `out/retro/routes.json` を `planFromRoutes` で次の先へ振り分ける。
