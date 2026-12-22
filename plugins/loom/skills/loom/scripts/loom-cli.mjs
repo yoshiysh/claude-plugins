@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, findingsFile, goalSourceChanges, hashFiles,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
   listContracts, numericMeasureProblems, openLedger, readAttached, readContract, readFindings, readTodo, runRepoOf, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
@@ -542,13 +542,16 @@ function recordJudgment(H, L, j) {
 function recordHold(H, raw) {
   const h = jsonArg(raw, 'hold', HOLD_FIELDS)
   for (const k of ['id', 'action', 'resume']) if (!isText(h[k])) throw new LedgerError(`--hold の ${k} が空でない文字列でない`)
+  const row = { kind: 'hold', subject: h.id, item: { waits: h.waits, action: h.action, resume: h.resume } }
+  // 形の合わない保留を、事項の行を足す前に拒む。attempt は照合に要るだけで、記録の行の試行は境界が導く。
+  checkRunRow({ ...row, stage: ITEM_STAGE, attempt: ITEM_STAGE })
   let n = itemIn(trackedNow(H), h.id)
   if (!n) {
     if (h.requirement === undefined) throw new LedgerError(`--hold の事項 ${h.id} が記録に無い（足すなら requirement と quote を渡す）`)
     recordItem(H, { kind: 'item', subject: h.id, item: { requirement: h.requirement, quote: h.quote, ...(h.case !== undefined ? { case: h.case } : {}) } })
     n = itemIn(trackedNow(H), h.id)
   }
-  recordItem(H, { kind: 'hold', subject: h.id, item: { waits: h.waits, action: h.action, resume: h.resume } })
+  recordItem(H, row)
   return { id: h.id, waits: h.waits }
 }
 
@@ -606,7 +609,7 @@ function itemsStop(H) {
   return {
     action: 'stop', stop: 'needs_input', reasons: ['進められる事項が無く、承認待ちの保留が残る', ...waiting.map(line)],
     // 承認は本人だけが approve で返す。--hold の値は保留の行の seq で、見せた保留と違う保留への承認を拒む。
-    questions: approval.map((n) => ({ id: n.id, reason: '承認待ち', text: `${n.hold.action}（再開の条件: ${n.hold.resume}。本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq}。承認しても操作は実行されない）` })),
+    questions: approval.map((n) => ({ id: n.id, kind: 'approval', hold: n.hold.seq, reason: '承認待ち', text: `${n.hold.action}（再開の条件: ${n.hold.resume}。本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq}。承認しても操作は実行されない）` })),
   }
 }
 

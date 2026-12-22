@@ -115,11 +115,11 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
    - `step: "judgment"`：それでも決まらない、方針や価値の指定が無い問い。1 つ選び、`rejected`（退けた案）・`assumptions`（置いた仮定）・`impact`（仮定が外れたときに変わる事項）を 1 つ以上書く。`affects` に、その判断に依る事項の id を並べる。
 2. 判断は利用者の回答として記録せず、goal も変えない。`CLI answer` に判断を書かない。判断は報告の `disclosures` の先頭に出る。`record-hand --question` は拒まれる。
 3. 利用者が判断を直したときだけ、その言葉で `CLI correct --state <stateDir> --id <判断の id> --text '<本人の訂正>'` を流す。司令塔が訂正を作らない。依る事項だけが未解決に戻り（返り値の `reopened`）、同じ run で続く。
-4. 承認が要る外部操作（merge・公開・削除・外への送信）は実行しない。`CLI record-hand --state <stateDir> --hold '{"id":…,"waits":"approval","action":…,"resume":…}'` で保留にし、`CLI next` で独立な手を続ける。自分では得られない証拠は `waits: "evidence"` で保留にする。
+4. 承認が要る外部操作（merge・公開・削除・外への送信）は実行しない。`CLI record-hand --state <stateDir> --hold '{"id":…,"requirement":"<goal の項か受け入れ基準の id>","quote":"<その文の逐語>","waits":"approval","action":…,"resume":…}'` で保留にし（`requirement`・`quote` は、記録に無い事項では必須）、`CLI next` で独立な手を続ける。自分では得られない証拠は `waits: "evidence"` で保留にする。
 5. 未解決が残ったまま段が尽きると止まる。complete にはならない。
-   - `needs_input`：承認待ちだけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
+   - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
    - 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
-   - `blocked`（`cause: "insufficient_evidence"`）：未解決・証拠待ちの事項が残る。`reasons` の手を流す。証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻す。確かめた事項は `--resolve` で解決する。その後 `CLI next` を流すと同じ run が続き、全て解決すれば complete になる。
+   - `blocked`（`cause: "insufficient_evidence"`）：未解決・証拠待ち・子が全て解決した分解済みの親が 1 つでも残る。`reasons` の手を流す。証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻す。確かめた事項は `--resolve` で解決する。その後 `CLI next` を流すと同じ run が続き、全て解決すれば complete になる。
 6. mode（`--mode`）の run では、価値の問いは今も `needs_input` で返る（mode を外すまで）。
 
 ## 報告

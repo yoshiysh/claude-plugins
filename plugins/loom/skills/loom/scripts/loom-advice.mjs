@@ -68,6 +68,14 @@ export const ACTION_ADVICE = Object.freeze({
     risk: '放置すると同じ欠陥が残ったまま完了を報告する',
     answer_with: 'CLI answer --id <id> --text <判断> / CLI dismiss --id <id> --reason <理由>',
   },
+  approval: {
+    kind: 'approval',
+    ask: '保留した外部操作を承認するか',
+    recommendation: null, why_none: '外部操作をしてよいかは利用者にしか決められない',
+    impact: '承認しても操作は実行されず、事項が未解決に戻るだけ。承認しないなら何も流さず、保留のまま残る',
+    risk: '承認の後に行う外部操作は、取り消せないことがある',
+    answer_with: 'CLI approve --state <stateDir> --id <id> --hold <seq>',
+  },
   // 子スキルの問い。推奨・根拠・リスクは問いを出した役かスキルが書き（ledger の「問いの推奨」）、ここは持たない（ask・impact・answer_with だけ）。
   child: {
     kind: 'child',
@@ -122,12 +130,22 @@ export const filled = (kind, p) => {
 export const LOOM_STATUS_PATH = 'out/loom/status.json'
 // loom 自身の項目（L.human の { id, reason, text }）から報告の項を作る。報告（loom-report）と status の questions（humanQuestion）が同じ組み立てを使う。
 export function humanAction(h, statusPath, extra = {}) {
+  // 事項の id は任意の文字列なので、承認待ちは問いが持つ kind だけで決める。
+  if (h.kind === 'approval') {
+    const a = ACTION_ADVICE.approval
+    return filled('approval', {
+      id: h.id, ask: `${a.ask}: ${h.text}`, evidence: `run の記録の保留の行（事項 ${h.id}、seq ${h.hold}）`,
+      answer_with: a.answer_with.replace('<seq>', () => h.hold).replace('<id>', () => h.id), ...extra,
+    })
+  }
   // 接頭辞の無い id は retro の human（集めた出来事の id。形は一定でない）。子の問いは halted_skill のある所で別に作る。
   const kind = idKind(h.id) || 'retro'
   return filled(kind, { id: h.id, evidence: `${statusPath}: ${h.reason ? `${h.reason}: ` : ''}${h.text}`, ...extra })
 }
 // loom 自身の status の questions の 1 項。報告の項（humanAction）から推奨の 4 欄を取り出す。
 export function humanQuestion(h) {
-  const f = humanAction(h, LOOM_STATUS_PATH)
-  return { id: h.id, text: h.reason ? `${h.reason}: ${h.text}` : h.text, recommendation: f.recommendation, has_recommendation: f.has_recommendation, evidence: f.evidence, risk: f.risk }
+  return questionOf(humanAction(h, LOOM_STATUS_PATH), h.reason ? `${h.reason}: ${h.text}` : h.text)
 }
+const questionOf = (f, text) => ({ id: f.id, text, recommendation: f.recommendation, has_recommendation: f.has_recommendation, evidence: f.evidence, risk: f.risk })
+// 承認待ちの問いは L.human に無いので、停止の報告の項から作る。
+export const approvalQuestions = (report) => report.actions.filter((a) => a.kind === 'approval').map((a) => questionOf(a, a.ask))

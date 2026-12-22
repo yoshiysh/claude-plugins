@@ -106,7 +106,7 @@ test('欄を欠いた行動項目と、知らない種類・状態は、スキ�
     assert.notDeepEqual(check(REPORT_ACTION, rest), [], `${k} を欠いても通った`)
   }
   assert.notDeepEqual(check(REPORT_ACTION, { ...full, kind: 'experiment' }), [])
-  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['baseline', 'blocked', 'child', 'cycles', 'failed', 'limit', 'mutants', 'numeric', 'prevent', 'retro', 'route', 'symptom'])
+  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['approval', 'baseline', 'blocked', 'child', 'cycles', 'failed', 'limit', 'mutants', 'numeric', 'prevent', 'retro', 'route', 'symptom'])
   assert.deepEqual([...ASKED_STATES], ['met', 'unmet', 'unverified', 'pending'])
 })
 

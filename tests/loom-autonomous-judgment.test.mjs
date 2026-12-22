@@ -343,3 +343,74 @@ test('#438-3b: 証拠待ちの保留だけが残れば blocked で返し、needs
   assert.equal(end.stop, 'complete', JSON.stringify(end))
   assert.equal(end.run_id, first.run_id)
 })
+
+// ---- PR 453 のレビュー: 承認待ちの問いはどの出口でも承認待ちとして出る（I1）、拒まれた --hold は記録に何も足さない（I2） ----
+const holdRaw = (s, h) => run(['record-hand', '--state', s.state, '--hold', JSON.stringify({ requirement: 'G1', quote: '機能 A が動く', ...h })])
+const APPROVALS = { 'I:merge': 'PR を main に merge する', 'route:x': '版を公開する' } // route: は loom 自身の問いの接頭辞と同じ形の、任意の事項の id
+function stopOnApprovals(t) {
+  const s = setup(t)
+  const first = run(['next', '--state', s.state]).output
+  for (const [id, action] of Object.entries(APPROVALS)) {
+    const h = holdRaw(s, { id, case: action, waits: 'approval', action, resume: '利用者が承認する' })
+    assert.equal(h.code, 0, JSON.stringify(h))
+  }
+  completeHand(s, first)
+  const stop = driveToStop(s)
+  assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
+  assert.deepEqual(stop.questions.map((q) => q.id), Object.keys(APPROVALS))
+  return { s, stop }
+}
+
+test('#453-I1a: 報告の承認待ちの項は、事項の id の形によらず kind approval で、answer_with の id と seq のまま approve が通る', (t) => {
+  const { s, stop } = stopOnApprovals(t)
+  const actions = stop.report.actions
+  assert.deepEqual(actions.map((a) => [a.id, a.kind]), Object.keys(APPROVALS).map((id) => [id, 'approval']))
+  assert.deepEqual(check(REPORT_SCHEMA, stop.report), [])
+  for (const a of actions) {
+    const m = /CLI approve --state <stateDir> --id (\S+) --hold (\d+)/.exec(a.answer_with)
+    assert.ok(m, a.answer_with)
+    assert.doesNotMatch(a.answer_with, /CLI (answer|dismiss)/)
+    assert.match(a.impact, /実行(されない|されず|しない|せず)/)
+    assert.match(a.impact, /未解決/)
+    assert.match(Object.values(a).join('\n'), /保留のまま/, '承認しない場合を伝える')
+    const ok = run(['approve', '--state', s.state, '--id', m[1], '--hold', m[2]])
+    assert.equal(ok.code, 0, JSON.stringify(ok))
+    assert.equal(stateOf(s, a.id), 'open')
+  }
+})
+
+test('#453-I1b: status.json と CLI status の questions に承認待ちの問いが出て、承認の後に消える', (t) => {
+  const { s, stop } = stopOnApprovals(t)
+  const exits = () => ({
+    file: readContract(s.state, KIND.LOOM_STATUS).questions,
+    cli: run(['status', '--state', s.state]).output.questions,
+  })
+  const ids = (e) => Object.fromEntries(Object.entries(e).map(([k, qs]) => [k, qs.map((q) => q.id)]))
+  const shown = exits()
+  assert.deepEqual(ids(shown), { file: Object.keys(APPROVALS), cli: Object.keys(APPROVALS) })
+  for (const q of [...shown.file, ...shown.cli]) {
+    assert.ok(q.text.includes(APPROVALS[q.id]) && q.text.includes('承認'), q.text)
+    const a = stop.report.actions.find((x) => x.id === q.id)
+    for (const k of ['recommendation', 'has_recommendation', 'evidence', 'risk']) assert.equal(q[k], a[k], `${q.id}.${k}`)
+  }
+  assert.deepEqual(check(LOOM_STATUS_SCHEMA, readContract(s.state, KIND.LOOM_STATUS)), [])
+
+  for (const q of stop.questions) assert.equal(run(['approve', '--state', s.state, '--id', q.id, '--hold', tokenOf(q)]).code, 0)
+  assert.deepEqual(ids(exits()), { file: [], cli: [] })
+})
+
+for (const [name, bad] of [
+  ['waits が語彙に無い', { waits: 'later' }],
+  ['waits が無い', { waits: undefined }],
+  ['resume が空白だけ', { resume: ' ' }],
+]) {
+  test(`#453-I2: 拒まれた --hold は記録の行も事項も足さない（${name}）`, (t) => {
+    const s = setup(t)
+    assert.equal(run(['next', '--state', s.state]).output.action, 'hand')
+    const rows = () => readSelfRun(s.state, 'loom').run.rows.length
+    const before = rows()
+    const r = holdRaw(s, { id: 'I:bad', case: '反映', waits: 'approval', action: 'merge する', resume: '承認される', ...bad })
+    // 事項の行が 1 つも無い記録では tracked は null。
+    assert.deepEqual({ code: r.code, added: rows() - before, items: (trackedOf(s)?.items ?? []).map((n) => n.id) }, { code: 2, added: 0, items: [] }, JSON.stringify(r))
+  })
+}

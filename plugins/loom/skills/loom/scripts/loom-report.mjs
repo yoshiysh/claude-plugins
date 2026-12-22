@@ -252,7 +252,7 @@ export function buildReport(L, snap, d) {
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
   let actions = []
   if (stop === 'needs_input') {
-    actions = arr(d.questions).filter((q) => !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
+    actions = arr(d.questions).filter((q) => q.kind === 'approval' || !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
   } else if (stop === 'limit') {
     actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]
   } else if (stop === 'blocked') {
