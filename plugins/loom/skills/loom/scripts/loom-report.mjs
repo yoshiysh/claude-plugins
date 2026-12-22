@@ -81,10 +81,10 @@ export const CAUSE_ADVICE = Object.freeze({
     risk: '上流の欠陥を残したまま下流を進めても手戻りが広がる',
     answer_with: 'CLI expand-todo --state <stateDir> で新しい run を開くか、新しい stateDir で CLI init',
   },
-  stage_round_limit: {
-    recommendation: '残っている重い指摘を受け入れて同じ黒板で続けるか、goal を見直して新しい stateDir でやり直す',
-    impact: '同じ段で 2 周目が重い指摘（block・high）で終わったため run を終了した',
-    risk: '重い指摘を残したまま続けると受け入れ基準を満たせない',
+  means_exhausted: {
+    recommendation: '使った手段と probe で確かめた前提を読み、goal か前提を見直して同じ黒板で新しい run を開くか、新しい stateDir でやり直す',
+    impact: '同じ段で重い指摘（block・high）が残ったまま、単純化・代替案・再分解の手段を使い切ったため未達で run を終了した',
+    risk: '前提を見直さずに同じ手段を繰り返しても同じ反例で落ちる',
     answer_with: '同じ黒板で続けるなら CLI expand-todo --state <stateDir>、やり直すなら新しい stateDir で CLI init',
   },
 })

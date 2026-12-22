@@ -14,7 +14,7 @@ import {
   HEAVY_SEVERITIES, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS, validatePlaybooks, validateStageSpecs,
 } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import {
-  applyRoundEnd, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding, versionsMatch,
+  MEANS, applyRoundEnd, counterexampleKey, decidePlaybook, trialState, expandTodo, handSubject, resolveTestFailureFinding, versionsMatch,
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
@@ -144,6 +144,42 @@ function completeHand(s, h, { findings = [], targetFiles = null } = {}) {
     ...(h.method ? ['--method', h.method] : []),
     ...ff, ...tf,
   ])
+  assert.equal(rec.code, 0, JSON.stringify(rec))
+  return rec
+}
+
+// probe の子を模す（#439）: 同じ stateDir の probe が束を流し終えた状態を書く。周と起動数を進めた complete の status と、束の答え。
+// 引用の既定は loom が書いた問いの反例の主張（この対象に固有の観測）。
+// 周と起動数は、その手を最初に模したときの status からの増分（同じ手を何度模しても、増分は束を出した時点から数える）。
+const probeBase = new Map()
+function runProbeChild(s, h, { verdict = 'held', confirm = 'agree', summary = '前の試行は同じ設計の前提に依る', quote = null, agents = 2, cycle = 1, undecided = false, status = 'complete', bundle = null } = {}) {
+  const key = `${s.state}:${h.probe.bundle_id}`
+  if (!probeBase.has(key)) probeBase.set(key, readContract(s.state, KIND.PROBE_STATUS))
+  const prev = probeBase.get(key)
+  const q = JSON.parse(readFileSync(h.probe.query_file, 'utf8'))
+  const id = bundle ?? h.probe.bundle_id
+  rmSync(path.join(s.state, 'out', 'probe', `answer-${h.probe.bundle_id}.json`), { force: true })
+  writeChildContract(s.state, 'probe', 'status.json', {
+    schema: 1, cycle: (prev ? prev.cycle : 0) + cycle, stopped: status ? { stop: status, reasons: ['r'] } : null, questions: [], pending: null, events: [], calls: [],
+    agents_total: (prev ? prev.agents_total : 0) + agents, unseen: [],
+  })
+  writeChildContract(s.state, 'probe', `answer-${id}.json`, {
+    schema: 1,
+    bundle_id: id,
+    judgments: undecided ? [] : [{
+      intent_id: 'I1', key: q.intents[0].key, verdict, summary, quote: quote ?? q.facts[0].claim, support: [], basis: q.intents[0].basis, added_findings: [],
+      confirm: confirm ? { verdict: confirm, quote: '', reason: '確かめた' } : null,
+    }],
+    undecided: undecided ? [{ intent_id: 'I1', key: q.intents[0].key, reason: '試行上限' }] : [],
+    groups: null,
+  })
+}
+const recordProbeArgv = (s, h, extra = []) => ['record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', 'probe', ...extra]
+// probe の手を流して結果を取り込む helper（#439）。
+function recordProbe(s, h, { skip = [], ...child } = {}) {
+  assert.equal(h.hand, 'probe', JSON.stringify(h))
+  runProbeChild(s, h, child)
+  const rec = run(recordProbeArgv(s, h, skip.flatMap((x) => ['--skip-means', x])))
   assert.equal(rec.code, 0, JSON.stringify(rec))
   return rec
 }
@@ -372,7 +408,7 @@ test('完了条件 #2(c) CLI: record-hand が impl の full の指摘を旧層�
 
 // ---------------- 完了条件 #3: 2 周目で返す（heavy なら failed、軽い指摘だけなら開示して合格） ----------------
 
-test('完了条件 #3(a): 2 周目が block/high 指摘で終わると stop: failed（stage_round_limit）で終わる返しになりスキーマを通る', (t) => {
+test('完了条件 #3(a)（#439 で置き換え）: 同じ手段の 2 周目が block/high 指摘で終わると、終わる返しでなく手段を打ち切って probe の手を返す', (t) => {
   const s = initPlaybookWithGoal(t)
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
 
@@ -382,7 +418,7 @@ test('完了条件 #3(a): 2 周目が block/high 指摘で終わると stop: fai
     findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥 1', path: null, quote: '' }],
   })
 
-  // Round 2: 手 1 → 手 2 機械で再び block 指摘 → 2 周目上限で failed
+  // Round 2: 手 1 → 手 2 機械で別の block 指摘 → 周の上限で今の手段を打ち切る
   const r2h1 = run(['next', '--state', s.state]).output
   assert.equal(r2h1.round, 2)
   completeHand(s, r2h1)
@@ -392,15 +428,33 @@ test('完了条件 #3(a): 2 周目が block/high 指摘で終わると stop: fai
     findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥 2', path: null, quote: '' }],
   })
 
-  const end = run(['next', '--state', s.state])
-  assert.equal(end.code, 0, JSON.stringify(end))
-  assert.equal(end.output.stop, 'failed')
-  assert.equal(end.output.cause, 'stage_round_limit')
-  assert.equal(end.output.report.stop, 'failed')
-  assert.equal(end.output.report.actions[0].kind, 'failed')
-  const st = readContract(s.state, KIND.LOOM_STATUS)
-  assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
-  assert.deepEqual(check(REPORT_SCHEMA, end.output.report), [])
+  const probe = run(['next', '--state', s.state])
+  assert.equal(probe.code, 0, JSON.stringify(probe))
+  assert.equal(probe.output.action, 'hand')
+  assert.equal(probe.output.hand, 'probe')
+  assert.equal(probe.output.skill, 'probe')
+  assert.equal(probe.output.cut, 'round_limit')
+  assert.equal(probe.output.trial.means, 'initial')
+  assert.deepEqual(probe.output.trial.rounds, [1, 2])
+  // 打ち切る手段の失敗した各周（周 1 の A と周 2 の B）の反例が両方、probe の問いまで渡る（共通の前提を調べられる）
+  assert.deepEqual(probe.output.trial.counterexamples.map((c) => c.claim), ['欠陥 1', '欠陥 2'])
+  const q = JSON.parse(readFileSync(probe.output.probe.query_file, 'utf8'))
+  assert.deepEqual(JSON.stringify(q).match(/欠陥 [12]/g).filter((v, i, a) => a.indexOf(v) === i).sort(), ['欠陥 1', '欠陥 2'])
+  assert.equal(readContract(s.state, KIND.LOOM_STATUS).stopped, null, '打ち切りは終わる返しでない')
+})
+
+test('#439 回帰: 同じ反例が周 1 と周 2 に出て同じ状態で打ち切ると、probe の反例は重複を除いた 1 件になる', (t) => {
+  const s = initPlaybookWithGoal(t)
+  assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+  const A = { layer: 'test', severity: 'block', claim: '欠陥 A', path: null, quote: '' }
+  completeHand(s, run(['next', '--state', s.state]).output)
+  completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', ...A }] })
+  completeHand(s, run(['next', '--state', s.state]).output)
+  completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', ...A }] })
+  const probe = run(['next', '--state', s.state])
+  assert.equal(probe.code, 0, JSON.stringify(probe))
+  assert.equal(probe.output.hand, 'probe')
+  assert.deepEqual(probe.output.trial.counterexamples.map((c) => c.claim), ['欠陥 A'])
 })
 
 test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら disclosures に開示して段が passed になる', (t) => {
@@ -686,12 +740,16 @@ test('完了条件 #13: 終わる返し後に expand-todo で続けると新 run
   assert.equal(afterPause.run_id, run1Id)
   assert.equal(afterPause.todo_run, 1)
 
-  // 2. 2 周目 heavy 指摘で終わる返し（failed）にする
+  // 2. 2 周目 heavy 指摘で手段を打ち切り、probe で残りの手段を全て飛ばして終わる返し（failed）にする
   completeHand(s, afterPause, { findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: 'r1 欠陥', path: null, quote: '' }] })
   completeHand(s, run(['next', '--state', s.state]).output)
   completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: 'r2 欠陥', path: null, quote: '' }] })
+  const probe = run(['next', '--state', s.state]).output
+  assert.equal(probe.hand, 'probe')
+  recordProbe(s, probe, { skip: ['simplify:単純化できる範囲が無い', 'alternative:代わりの手が無い', 'redecompose:分け直せない'] })
   const failed = run(['next', '--state', s.state]).output
   assert.equal(failed.stop, 'failed')
+  assert.equal(failed.cause, 'means_exhausted')
 
   // 終わる返し後の next は新しい run を開かず ended: true を返す
   const idle = run(['next', '--state', s.state]).output
@@ -714,4 +772,298 @@ test('完了条件 #13: 終わる返し後に expand-todo で続けると新 run
   // self-loom.json が新 run を指し、旧 run の rows.jsonl は ended のまま保たれる
   const self = readSelfRun(s.state, 'loom')
   assert.equal(self.run_id, exp2.output.run_id)
+})
+
+
+// ---------------- #439: 停滞を検出し probe と代替手段へ切り替える ----------------
+// docs/design/loom-playbook.md「手段を変える」と tests/formal/loom-unresolved の遷移列（Start→Fail→Cut、Exhaust→Refill）・変異（retry・reuse・forget・stalepass）を実装で再生する。
+
+const machineFinding = (claim, id = null) => ({ ...(id ? { id } : {}), layer: 'test', severity: 'block', claim, path: null, quote: '' })
+// 周を 1 つ、手 1 → 手 2 の機械検査の指摘で終える（手 3 は呼ばれない）。id を渡さない指摘は並びの順に F1… を振る。手 1 の出力を返す。
+function failRound(s, findings) {
+  const h1 = run(['next', '--state', s.state]).output
+  assert.equal(h1.hand, 1, JSON.stringify(h1))
+  completeHand(s, h1)
+  const h2 = run(['next', '--state', s.state]).output
+  assert.equal(h2.hand, 2, JSON.stringify(h2))
+  completeHand(s, h2, { findings: findings.map((f, i) => ({ id: `F${i + 1}`, ...f })) })
+  return h1
+}
+function playbookReady(t) {
+  const s = initPlaybookWithGoal(t)
+  assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+  return s
+}
+const nextOut = (s) => run(['next', '--state', s.state]).output
+
+test('#439 A→B→A と ID だけの変化: 手段が変われば同じ反例でも別の状態、同じ手段・前提・版で反例の集合が同じなら ID が変わっても同じ状態として打ち切る', (t) => {
+  const s = playbookReady(t)
+  // initial: Start→Fail(A)→Start→Fail(B)→Cut（周の上限）
+  assert.equal(failRound(s, [machineFinding('A: 境界ケースが欠落')]).means.current, 'initial')
+  failRound(s, [machineFinding('B: 例外の型が違う')])
+  const p1 = nextOut(s)
+  assert.equal(p1.hand, 'probe')
+  assert.equal(p1.cut, 'round_limit')
+  assert.deepEqual(p1.trial.rounds, [1, 2])
+  recordProbe(s, p1, { verdict: 'refuted', summary: '境界は呼び出し側で検査済みという前提' })
+
+  // simplify の周 3 は A に戻り、B も残る。手段・前提が違い、反例の集合 {A,B} も周 1 の {A}・周 2 の {B} と違うので、同じ手段の 2 周目を回す
+  const r3 = nextOut(s)
+  assert.equal(r3.round, 3)
+  assert.equal(r3.means.current, 'simplify')
+  assert.equal(r3.means.premise, '境界は呼び出し側で検査済みという前提')
+  assert.equal(r3.means.probe, 'refuted')
+  completeHand(s, r3)
+  completeHand(s, nextOut(s), { findings: [machineFinding('A: 境界ケースが欠落', 'F1'), machineFinding('B: 例外の型が違う', 'F2')] })
+  const r4 = nextOut(s)
+  assert.equal(r4.hand, 1, '手段が変わっただけの同じ反例も、{A}・{B} の後の {A,B} も同じ状態に数えない')
+  assert.equal(r4.round, 4)
+  assert.equal(r4.means.current, 'simplify')
+
+  // 周 4 は同じ A・B を ID を入れ替えて返す（A が F2、B が F1）。同じ手段・前提・版・反例の集合なので、ID だけが変わった同じ状態として打ち切る（同じ修正へ戻らない）
+  completeHand(s, r4)
+  completeHand(s, nextOut(s), { findings: [machineFinding('B: 例外の型が違う', 'F1'), machineFinding('A: 境界ケースが欠落', 'F2')] })
+  const p2 = nextOut(s)
+  assert.equal(p2.hand, 'probe')
+  assert.equal(p2.cut, 'same_state')
+  assert.equal(p2.trial.means, 'simplify')
+  assert.deepEqual(p2.trial.rounds, [3, 4])
+  recordProbe(s, p2)
+  const r5 = nextOut(s)
+  assert.equal(r5.round, 5)
+  assert.equal(r5.means.current, 'alternative', '使った手段へ戻らない（変異 reuse）')
+  assert.deepEqual(r5.means.left, ['redecompose'])
+})
+
+// 純関数の再生: 同じ手段で 3 周以上を許す上限のもとで、試行の状態の組を 1 つずつ変えたときに打ち切るか（TLC の Sig・Spent と変異 retry）。
+function rerun({ prior, current, maxRounds = 4, basis = 'b1', check = 'c1' }) {
+  const todo = { schema: 1, playbook: 'create', run: 1, items: [{ stage: 'prd', state: 'skipped', reason: 'r' }, { stage: 'spec', state: 'skipped', reason: 'r' }, { stage: 'test', state: 'in_progress' }, { stage: 'impl', state: 'pending' }], reorders: [] }
+  const rows = []
+  let seq = 0
+  const round = prior.length + 1
+  for (let r = 1; r <= round; r++) {
+    const p = prior[r - 1]
+    const v = { goal: 'g', basis: p ? (p.basis ?? basis) : basis, target: `t${r}`, check: p ? (p.check ?? check) : check }
+    rows.push({ seq: ++seq, kind: 'settle', stage: 'test', round: r, subject: 'e1:hand1:design#1', versions: v })
+    rows.push({ seq: ++seq, kind: 'settle', stage: 'test', round: r, subject: 'e1:hand2:machine:test_design#1', versions: v })
+    if (p) {
+      const cx = p.cx.map((c) => counterexampleKey(machineFinding(c)))
+      rows.push({ seq: ++seq, kind: 'rework', stage: 'test', round: r, subject: `e1:test:round-${r}`, refs: [...cx.map((k) => `cx:${k}`), `ver:${v.basis}`, `chk:${v.check}`, ...(p.to ? [`means:${p.to}`] : [])] })
+      if (p.to) rows.push({ seq: ++seq, kind: 'settle', stage: 'test', round: r, subject: `e1:test:probe:round-${r}`, refs: ['probe:held', `premise:${p.premise ?? 'P'}`] })
+    }
+  }
+  const findings = [...prior.map((p) => p.cx), current].map((cxs, k) => ({
+    stage: 'test', file: `findings-1-1-${k + 1}-2-test_design.json`,
+    data: { schema: 1, run: 1, entry: 1, round: k + 1, hand: 2, check: 'test_design', method: 'machine', findings: cxs.map((c, i) => ({ id: `F${i + 1}`, ...machineFinding(c) })) },
+  }))
+  return decidePlaybook({ todo, findings, runRows: rows, currentVersions: { goal: 'g', basis, target: `t${round}`, check }, maxRounds })
+}
+
+test('#439 R3 の組（TLC の Sig）: 同じ手段・前提・版で {A}→{B}→{A} は 3 周目で同じ状態として打ち切り、組のどれかが違えば打ち切らない', () => {
+  const cut = rerun({ prior: [{ cx: ['A'] }, { cx: ['B'] }], current: ['A'] })
+  assert.equal(cut.hand, 'probe', JSON.stringify(cut))
+  assert.equal(cut.cut, 'same_state')
+  assert.deepEqual(cut.trial.rounds, [1, 2, 3])
+
+  // 変異 retry の反例に当たらない組: どれも同じ状態でないので、上限 4 の 3 周目は次の周へ進む
+  const cases = {
+    '{A}・{B} の後の {A,B}': rerun({ prior: [{ cx: ['A'] }, { cx: ['B'] }], current: ['A', 'B'] }),
+    '照らす先の版だけが違う': rerun({ prior: [{ cx: ['A'], basis: 'b0' }, { cx: ['B'] }], current: ['A'] }),
+    '検査条件の版だけが違う': rerun({ prior: [{ cx: ['A'], check: 'c0' }, { cx: ['B'] }], current: ['A'] }),
+    '手段だけが違う（initial の {A} の後の simplify の {A}）': rerun({ prior: [{ cx: ['A'], to: 'simplify' }, { cx: ['B'] }], current: ['A'] }),
+  }
+  for (const [name, d] of Object.entries(cases)) {
+    assert.equal(d.action, 'round_end', `${name}: ${JSON.stringify(d)}`)
+    assert.equal(d.outcome, 'rework', name)
+  }
+  // 前提だけが違う: 同じ simplify でも、移る根拠にした probe の前提が違えば別の状態
+  const a = trialState({ stage: 'test', entry: 1, means: 'simplify', premise: 'P', ver: 'b1', chk: ['c1'], cx: ['k'] })
+  assert.notEqual(a, trialState({ stage: 'test', entry: 1, means: 'simplify', premise: 'Q', ver: 'b1', chk: ['c1'], cx: ['k'] }))
+  assert.equal(a, trialState({ stage: 'test', entry: 1, means: 'simplify', premise: 'P', ver: 'b1', chk: ['c1', 'c1'], cx: ['k', 'k'] }), '集合として比べる')
+})
+
+test('#439 手段を使い切ると未達（failed・means_exhausted）で終わり、retro を呼ばず、status と報告がスキーマを通る', (t) => {
+  const s = playbookReady(t)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  recordProbe(s, nextOut(s), { skip: ['alternative:代わりの実装経路が無い'] })
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  const p2 = nextOut(s)
+  assert.equal(p2.hand, 'probe')
+  assert.deepEqual(p2.means.left, ['redecompose'], '飛ばした手段は残りに入らない')
+  recordProbe(s, p2)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  recordProbe(s, nextOut(s))
+
+  const end = run(['next', '--state', s.state])
+  assert.equal(end.code, 0, JSON.stringify(end))
+  assert.equal(end.output.stop, 'failed')
+  assert.equal(end.output.cause, 'means_exhausted')
+  assert.ok(end.output.reasons.some((r) => r.includes('initial・simplify・redecompose') && r.includes('alternative（代わりの実装経路が無い）')), JSON.stringify(end.output.reasons))
+  assert.equal(end.output.report.actions[0].kind, 'failed')
+  assert.ok(!end.output.report.actions.some((a) => a.kind === 'retro'))
+  assert.ok(!readSelfRun(s.state, 'loom').run.rows.some((r) => typeof r.subject === 'string' && r.subject.startsWith('call:retro:')))
+  assert.deepEqual(check(LOOM_STATUS_SCHEMA, readContract(s.state, KIND.LOOM_STATUS)), [])
+  assert.deepEqual(check(REPORT_SCHEMA, end.output.report), [])
+})
+
+test('#439 probe の手: loom が書いた問いを probe の CLI が受理し、手順・束・予算の上限を返す', async (t) => {
+  const s = playbookReady(t)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  const p = nextOut(s)
+  assert.equal(p.hand, 'probe')
+  assert.match(p.probe.bundle_id, /^[a-z0-9_-]+$/)
+  assert.equal(p.probe.answer_file, `out/probe/answer-${p.probe.bundle_id}.json`)
+  assert.ok(p.probe.steps[0].includes('init') && p.probe.steps[0].includes(p.probe.query_file))
+  assert.ok(p.probe.max_agents_total >= 1)
+  // 同じ手を続けて受け取り直しても束は変わらない（結果の出ていない試行の再開は再試行に数えない）
+  assert.equal(nextOut(s).probe.bundle_id, p.probe.bundle_id)
+  const { main: probeMain } = await import('../plugins/loom/skills/probe/scripts/probe-cli.mjs')
+  const init = probeMain(['init', '--state', s.state, '--query', p.probe.query_file, '--max-agents-total', String(p.probe.max_agents_total)])
+  assert.equal(init.code, 0, JSON.stringify(init))
+  assert.equal(init.output.bundle_id, p.probe.bundle_id)
+  const step = probeMain(['next', '--state', s.state])
+  assert.equal(step.code, 0, JSON.stringify(step))
+  assert.equal(step.output.step, 'exam', '問いは意図を持つので計画役を呼ばず判定から始まる')
+})
+
+test('#439 record-hand --hand probe: 未実行・役を起動しない・古い版・別の束・独立した確認の無い・判定不能・観測の無い・誤った結果の probe と、再利用を拒む', (t) => {
+  const s = playbookReady(t)
+  const bare = run(['record-hand', '--state', s.state, '--stage', 'test', '--hand', 'probe'])
+  assert.notEqual(bare.code, 0, 'next が返していない probe は記録できない')
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  // 束を出す前に、同じ stateDir で別の probe が complete で終わっている（その結果を流用させない）
+  writeChildContract(s.state, 'probe', 'status.json', { schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['r'] }, questions: [], pending: null, events: [], calls: [], agents_total: 2, unseen: [] })
+  const p = nextOut(s)
+  const rec = (extra = []) => run(recordProbeArgv(s, p, extra))
+  const rejects = (why, extra = [], re = null) => {
+    const r = rec(extra)
+    assert.notEqual(r.code, 0, `${why}: ${JSON.stringify(r)}`)
+    if (re) assert.match(String(r.output.error), re, `${why}: ${r.output.error}`)
+    return r
+  }
+
+  rejects('probe を流していない（前の probe の complete の流用）', [], /probe が流れていない/)
+  runProbeChild(s, p, { status: 'limit' })
+  rejects('probe が上限で止まった', [], /complete で終わっていない（limit）/)
+  runProbeChild(s, p, { agents: 0 })
+  rejects('役を起動していない（予算を使わない）', [], /役を起動していない/)
+  runProbeChild(s, p, { cycle: 0 })
+  rejects('束を出した後に probe が流れていない', [], /probe が流れていない/)
+  runProbeChild(s, p, { bundle: 'loom-test-e1-r1-000000000000' })
+  rejects('別の束の答え', [], /答え .* が無い/)
+  runProbeChild(s, p, { confirm: 'disagree' })
+  rejects('別モデルの確認が同意しない', [], /同意していない（disagree）/)
+  runProbeChild(s, p, { confirm: null })
+  rejects('確認が無い', [], /確認なし/)
+  runProbeChild(s, p, { undecided: true })
+  rejects('判定不能', [], /undecided/)
+  runProbeChild(s, p, { quote: '対象のどこにも無い文 9876543210' })
+  rejects('対象に固有の観測でない', [], /逐語で無い/)
+  runProbeChild(s, p, { quote: '' })
+  rejects('観測の引用が無い', [], /引用（quote）が無い/)
+  runProbeChild(s, p, { verdict: 'maybe' })
+  rejects('閉集合の外の判定', [], /refuted か held/)
+  runProbeChild(s, p, { verdict: 'held' })
+  rejects('呼び手の申告が答えと違う', ['--probe-result', 'refuted'], /答え（held）と違う/)
+  rejects('使った手段は飛ばせない', ['--skip-means', 'initial:使った'], /--skip-means の手段は/)
+  rejects('理由の無い飛ばし', ['--skip-means', 'simplify'], /理由を残す/)
+  rejects('未知の手段', ['--skip-means', 'unknown:x'], /--skip-means の手段は/)
+
+  // 古い版: probe を流した後に照らす先（spec）を書き換えると、その答えは今の版の束でない
+  const specBefore = readFileSync(s.spec, 'utf8')
+  writeFileSync(s.spec, `${specBefore}\n追記した仕様\n`)
+  rejects('probe を始めた後に照らす先の版が変わった', [], /版が変わった/)
+  writeFileSync(s.spec, specBefore)
+
+  const ok = rec(['--probe-result', 'held'])
+  assert.equal(ok.code, 0, JSON.stringify(ok))
+  assert.equal(ok.output.probe, 'held')
+  assert.equal(ok.output.premise, '前の試行は同じ設計の前提に依る')
+  const row = readSelfRun(s.state, 'loom').run.rows.filter((r) => r.kind === 'settle' && r.subject === p.subject).at(-1)
+  assert.ok(row.refs.includes(`bundle:${p.probe.bundle_id}`))
+  assert.ok(row.refs.some((r) => r.startsWith(`evidence:out/probe/answer-${p.probe.bundle_id}.json#`)))
+  assert.ok(row.refs.includes('confirm:agree'))
+  rejects('確定した probe の再記録（再利用）', [], /probe の手が無い/)
+})
+
+test('#439 別の周の probe の答えを流用できない（束は段・入り・周・開始の行・版に結ぶ）', (t) => {
+  const s = playbookReady(t)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  const p1 = nextOut(s)
+  recordProbe(s, p1)
+  failRound(s, [machineFinding('C')])
+  failRound(s, [machineFinding('D')])
+  const p2 = nextOut(s)
+  assert.equal(p2.hand, 'probe')
+  assert.notEqual(p2.probe.bundle_id, p1.probe.bundle_id)
+  // 前の周の束の答えだけがあり、probe も新しく流れていない
+  assert.notEqual(run(recordProbeArgv(s, p2)).code, 0)
+  // probe を流し直しても、前の周の束の答えを書いただけでは受けない
+  runProbeChild(s, p2, { bundle: p1.probe.bundle_id })
+  assert.notEqual(run(recordProbeArgv(s, p2)).code, 0)
+})
+
+test('#439 予算（W_Refilled・変異 forget）: probe の手で予算が切れると再開点つきの limit で止まり、probe の起動数を合計に数え、上限を足すと同じ probe の手・束・試行履歴から続く', (t) => {
+  const s = playbookReady(t)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  const p = nextOut(s)
+  assert.equal(p.hand, 'probe')
+  const before = p.agents_total ?? run(['status', '--state', s.state]).output.agents_total
+
+  // probe の子が起動した役は loom の起動数に入る（手段の切り替えも同じ予算を使う）
+  runProbeChild(s, p, { agents: 3, status: 'limit' })
+  const status = run(['status', '--state', s.state]).output
+  assert.equal(status.agents_total, (before ?? 0) + 3, JSON.stringify(status))
+
+  // Exhaust: 上限を今の起動数にすると、probe の手を再開点にして止まる（未完了。手段の履歴と周を戻さない）
+  assert.equal(run(['config', '--state', s.state, '--max-agents-total', String(status.agents_total)]).code, 0)
+  const lim = run(['next', '--state', s.state])
+  assert.equal(lim.code, 0, JSON.stringify(lim))
+  assert.equal(lim.output.stop, 'limit')
+  assert.deepEqual({ hand: lim.output.resume.hand, subject: lim.output.resume.subject, round: lim.output.resume.round }, { hand: 'probe', subject: p.subject, round: p.round })
+  assert.deepEqual(lim.output.resume.means, p.means)
+  assert.deepEqual(check(LOOM_STATUS_SCHEMA, readContract(s.state, KIND.LOOM_STATUS)), [])
+  // 上限で止まった probe の答えは記録しない
+  assert.notEqual(run(recordProbeArgv(s, p)).code, 0)
+
+  // Refill: 上限を足すと、同じ probe の手・束から続く
+  assert.equal(run(['config', '--state', s.state, '--max-agents-total', '100']).code, 0)
+  const again = nextOut(s)
+  assert.equal(again.hand, 'probe')
+  assert.equal(again.subject, p.subject)
+  assert.equal(again.probe.bundle_id, p.probe.bundle_id)
+  assert.deepEqual(again.trial, p.trial)
+  recordProbe(s, again)
+  const after = nextOut(s)
+  assert.equal(after.means.current, 'simplify')
+  assert.deepEqual(after.means.used, ['initial', 'simplify'])
+})
+
+test('#439 中断（blocked）からの再開: 手段と試行の履歴が戻らず、同じ手から続く', (t) => {
+  const s = playbookReady(t)
+  failRound(s, [machineFinding('A')])
+  failRound(s, [machineFinding('B')])
+  recordProbe(s, nextOut(s), { verdict: 'refuted', summary: '前提 P' })
+  const before = nextOut(s)
+  assert.equal(before.means.current, 'simplify')
+  assert.equal(run(['record-hand', '--state', s.state, '--insufficient-evidence', '--reason', '一時障害']).output.stop, 'blocked')
+  const resumed = nextOut(s)
+  assert.equal(resumed.subject, before.subject)
+  assert.equal(resumed.round, before.round)
+  assert.deepEqual(resumed.means, before.means)
+})
+
+test('#439 counterexampleKey: 引用のある指摘は id と文面の言い換えで変わらず、照らす先の引用で変わる', () => {
+  const a = { id: 'F1', layer: 'test', severity: 'high', claim: '境界が欠落', path: '/x.mjs', quote: 'assert(1)' }
+  assert.equal(counterexampleKey(a), counterexampleKey({ ...a, id: 'F7', claim: '境界ケースが抜けている' }))
+  assert.notEqual(counterexampleKey(a), counterexampleKey({ ...a, quote: 'assert(2)' }))
+  assert.notEqual(counterexampleKey(a), counterexampleKey({ ...a, layer: 'impl' }))
+  assert.deepEqual(MEANS, ['initial', 'simplify', 'alternative', 'redecompose'])
 })

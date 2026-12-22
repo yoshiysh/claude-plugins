@@ -14,13 +14,15 @@ import {
 } from './loom-core.mjs'
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import {
-  applyRoundEnd, currentRoundFor, decidePlaybook, expandTodo, handSubject, resolveTestFailureFinding, reworkSubject,
+  MEANS, applyRoundEnd, currentRoundFor, decidePlaybook, expandTodo, handSubject, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
 } from './stage-driver.mjs'
 import { buildReport } from './loom-report.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
+// probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
+const PROBE_CLI = path.resolve(path.dirname(CLI_PATH), '../../probe/scripts/probe-cli.mjs')
 
-const MULTI = ['input', 'target', 'check', 'skip', 'artifact']
+const MULTI = ['input', 'target', 'check', 'skip', 'artifact', 'skip-means']
 const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel']
 const KNOWN = {
   init: [
@@ -32,6 +34,7 @@ const KNOWN = {
   'record-hand': [
     'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
     'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel',
+    'probe-result', 'skip-means',
   ],
   next: ['state'],
   'mark-reworked': ['state', 'skill'],
@@ -624,7 +627,9 @@ function loadLedger(H) {
   if (p.length) throw new LedgerError(`台帳の形式が合わない: ${H.ownPath('ledger.json')}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
   return L
 }
-const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : null)
+// probe の手（e<n>:<stage>:probe:round-<n>）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
+// （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
+const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : /^e\d+:[^:]+:probe:round-\d+$/.test(u.subject) ? 'probe' : null)
 // 手の同一性: 同じ前半の手が未確定ならその subject、無ければ settle 済みの数 + 1 の番号。
 function callSubject(H, d) {
   const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
@@ -746,6 +751,7 @@ function cmdRecordHand(o) {
 
     if (!todo) throw new LedgerError('todo が展開されていない（先に expand-todo を流す）')
     const stage = need(o, 'stage')
+    if (o.hand === 'probe') return recordProbe(H, L, snap, b, o, stage, stateDir)
     const hand = Number(need(o, 'hand'))
     if (![1, 2, 3, 4].includes(hand)) throw new LedgerError(`--hand は 1・2・3・4 のどれか: ${o.hand}`)
     const subkind = need(o, 'subkind')
@@ -804,6 +810,238 @@ function cmdRecordHand(o) {
     persist(H, L, { ...snap, todo })
     return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions }
   }))
+}
+
+// ---------------- probe の手（docs/design/loom-playbook.md「手段を変える」） ----------------
+// 打ち切った試行が共に依る前提を、子のスキル probe で反証する。loom は問いの束を自分の置き場に書き（probe の init --query が読む）、
+// 同じ stateDir で probe を流させる。probe の status の agents_total は起動数の合計（totalAgents）にそのまま入り、手段の切り替えも同じ実行予算を使う。
+// 記録は呼び手の申告でなく、黒板の probe の答えと status から取り込む: 束（段・入り・周・開始の行・照らす先と検査条件の版）・実行・独立した確認・観測の引用を照らす。
+
+const PROBE_INTENT = 'I1'
+const squash = (t) => String(t ?? '').replace(/\s+/g, ' ').trim()
+const lineCount = (f) => { try { return Math.max(1, readFileSync(f, 'utf8').split('\n').length) } catch { return 1 } }
+
+// probe の手の照らす先（段の照らす先の層のファイル）と対象（段の設計・生成物のファイル）。
+function probeFiles(L, stage) {
+  const spec = STAGE_SPECS[stage] || {}
+  const basis = uniq((spec.basis || []).filter((l) => l !== 'goal').flatMap((l) => basisLayerFiles(L, l))).filter((f) => existsSync(f))
+  const target = uniq([...handTargetFiles(L, stage, 2), ...handTargetFiles(L, stage, 4)]).filter((f) => existsSync(f) && !basis.includes(f))
+  return { basis, target }
+}
+
+// 問いの束（PROBE_QUERY_SCHEMA）。意図は 1 つで、閉集合 refuted・held、確認は別モデルが全て行う（verify.mode = all）。
+function probeQueryOf(L, d, bundle) {
+  const { basis, target } = probeFiles(L, d.stage)
+  const readable = [...basis, ...target].map((file, i) => ({ id: `U${i + 1}`, file, start: 1, end: lineCount(file) }))
+  const facts = d.trial.counterexamples.map((c, i) => ({
+    id: `X${i + 1}`,
+    type: 'counterexample',
+    origin: `loom:${d.stage}:round-${d.round}`,
+    unit: null,
+    claim: c.claim || null,
+    quote: c.quote || null,
+    subject: null,
+    obligation: null,
+    layer: c.layer || null,
+    severity: c.severity || null,
+    confidence: null,
+    claim_kind: null,
+    evidence_level: null,
+    locations: [],
+    ...(c.path && c.quote ? { basis: { path: c.path, quote: c.quote } } : {}),
+  }))
+  const ids = facts.map((f) => f.id)
+  return {
+    schema: 1,
+    bundle_id: bundle,
+    stage_label: `loom-${d.stage}-probe`,
+    plan_guide: null,
+    prevention_guide: null,
+    group: { enabled: false, guide: '', schema_hint: '{}' },
+    units: readable.map((r) => ({ id: r.id, path: path.relative(L.repo, r.file) || r.file, file: r.file, start: r.start, end: r.end, context: basis.includes(r.file) })),
+    facts,
+    intents: [{
+      id: PROBE_INTENT,
+      key: `premise:${bundle}`,
+      kind: 'premise',
+      guide: `段 ${d.stage} の手段 ${d.trial.means} は周 ${d.trial.rounds.join('・')} で失敗し、反例 ${ids.join('・')} を残した。`
+        + '失敗した試行が共に依る前提を summary に 1 文で書く。その前提が偽なら違って出るはずの観察を readable_files か反例から逐語で quote に引き、'
+        + '観察が前提と食い違えば refuted、前提どおりなら held と判定する。',
+      verdicts: ['refuted', 'held'],
+      verify: { mode: 'all', confirm_guide: '判定した役と別に、quote が readable_files か反例に逐語であり、summary の前提とその観察から verdict が導けるかを確かめる。' },
+      basis: ids,
+      related: [],
+      omitted: 0,
+      omitted_ids: [],
+      omitted_more: 0,
+      same_location: [],
+      obligation: null,
+      readable_files: readable,
+    }],
+  }
+}
+
+// 周の検査条件の今の版。その周に確定した手 2・4 の行ごとに、行に残った版でなく computeVersions で今の版を計算し直す
+// （check 名は driver と同じく subkind の machine:<check> から、他は llm）。発行後に検査条件が変われば束が変わり、古い束の結果を拒める。
+function currentRoundChecks(L, snap, runRows, { stage, entry, round }) {
+  const out = []
+  for (const r of runRows) {
+    if (r.kind !== 'settle' || r.stage !== stage || r.round !== round || typeof r.subject !== 'string') continue
+    const m = r.subject.match(new RegExp(`^e${entry}:hand([24]):`))
+    if (!m) continue
+    const sub = (r.refs || []).find((x) => typeof x === 'string' && x.startsWith('subkind:'))
+    const subkind = sub ? sub.slice('subkind:'.length) : 'llm'
+    const check = subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm'
+    const v = computeVersions(L, snap, { stage, hand: Number(m[1]), subkind, check }).check
+    if (v) out.push(v)
+  }
+  return uniq(out).sort()
+}
+
+// probe の束。発行（next）と取り込み（record-hand）が同じこの式で計算する: 段・入り・周・最初の開始の行・照らす先の今の版・検査条件の今の版に、
+// run_id を結ぶ（probeBundleId は stage-driver の式なので、run_id は検査条件の版の並びに run:<run_id> として混ぜる）。
+function probeBundleOf(L, snap, runRows, runId, { stage, entry, round, startSeq }) {
+  const basis = computeVersions(L, snap, { stage, hand: 1, subkind: 'design' }).basis
+  const chk = [...currentRoundChecks(L, snap, runRows, { stage, entry, round }), `run:${runId}`]
+  return probeBundleId({ stage, entry, round, startSeq, basis, chk })
+}
+
+// probe の子が今どこにいるか（この束を init した後か）。probe の status は束の id を持たないので、束を出した時点の probe の周を基準にし、
+// それより周が進んでいれば、loom が出した手順でこの束を init した後とみなす（loom は今の束の手順しか出さない）。
+function probePhase(snap, issued, bundle, stateDir) {
+  const st = snap.probeStatus
+  const inited = !!(st && Number.isInteger(st.cycle) && st.cycle > issued.cycle)
+  if (!inited) return st && st.pending ? 'other_pending' : 'fresh'
+  if (st.pending) return 'running'
+  const stop = st.stopped && st.stopped.stop
+  if (stop === 'complete') {
+    const ans = readContract(stateDir, KIND.PROBE_ANSWER, { file: `answer-${bundle}.json` })
+    if (!ans || ans.bundle_id !== bundle) return 'fresh'
+    // record-hand が拒む答え（判定できない・判定が閉集合の外・確認が同意しない）は、record-hand を案内せず流し直させる。
+    const j = ans.judgments.find((x) => x.intent_id === PROBE_INTENT)
+    const usable = !ans.undecided.some((u) => u.intent_id === PROBE_INTENT) && j && ['refuted', 'held'].includes(j.verdict) && j.confirm && j.confirm.verdict === 'agree'
+    return usable ? 'complete' : 'retry'
+  }
+  if (stop === 'limit') return 'limit'
+  if (stop) return 'stopped'
+  return 'running'
+}
+
+// probe の手を出す。束は最初の開始の行と今の版と run に結ぶ（再開しても同じ束、版が変われば別の束）。出した時点の probe の起動数と周を、実行の照合の基準に残す。
+// 手順は probe の子の状態から出す: 未 init は init から、この束の途中（pending・波の間）は init せず next から、上限で止まったら config で上限を足して next から、
+// complete なら record-hand だけ、record-hand が受けない答えの complete は init から流し直す。別の束の未回収の呼び出しが残れば、probe の init は拒むので報告して止まる。
+function issueProbe(H, L, snap, stateDir, d, runRows, startSeq, runId) {
+  const bundle = probeBundleOf(L, snap, runRows, runId, { stage: d.stage, entry: d.entry, round: d.round, startSeq })
+  const queryRel = `probe-query-${bundle}.json`
+  H.writeOwn(queryRel, JSON.stringify(probeQueryOf(L, d, bundle), null, 1))
+  const queryFile = H.ownPath(queryRel)
+  if (!L.probe_issued) L.probe_issued = {}
+  if (!L.probe_issued[bundle]) {
+    const ps = snap.probeStatus
+    L.probe_issued[bundle] = {
+      stage: d.stage, entry: d.entry, round: d.round, subject: d.subject, start_seq: startSeq,
+      agents: ps && Number.isInteger(ps.agents_total) ? ps.agents_total : 0,
+      cycle: ps && Number.isInteger(ps.cycle) ? ps.cycle : 0,
+      at: new Date().toISOString(),
+    }
+  }
+  const probeUsed = snap.probeStatus && Number.isInteger(snap.probeStatus.agents_total) ? snap.probeStatus.agents_total : 0
+  const cap = probeUsed + Math.max(0, L.config.max_agents_total - totalAgents(snap))
+  const state = path.resolve(stateDir)
+  const phase = probePhase(snap, L.probe_issued[bundle], bundle, stateDir)
+  const init = `node ${PROBE_CLI} init --state ${state} --query ${queryFile} --max-agents-total ${cap}`
+  const loop = `node ${PROBE_CLI} next --state ${state} を stop が出るまで流す。step が出るたびに probe の SKILL.md「Workflow を呼ぶ」で args を流し、node ${PROBE_CLI} ingest --state ${state} --call <call_id> --result <file> を流す`
+  const record = `stop が complete なら node ${CLI_PATH} record-hand --state ${state} --stage ${d.stage} --entry ${d.entry} --round ${d.round} --hand probe を流す（当てはまらない手段は --skip-means <手段>:<理由>）`
+  const fail = 'init が失敗したか complete 以外で止まったら、probe の出力を報告して止まる（record-hand は答えの無い probe を拒む）'
+  const noInit = `この束は init 済み。init し直さない（probe は途中の呼び出しがあれば init を拒み、無ければ途中の結果を消す）`
+  const steps = {
+    fresh: [init, loop, record, fail],
+    running: [noInit, loop, record, fail],
+    limit: [noInit, `node ${PROBE_CLI} config --state ${state} --max-agents-total ${cap} で probe の上限を今の残りの予算まで足す`, loop, record, fail],
+    retry: [`probe はこの束で complete だが、答えを record-hand が受けない（判定できない・確認が同意しない）。未回収の呼び出しも使える途中の結果も無いので、init から流し直す（probe は pending が無ければ init を受ける）。流し直さないなら node ${CLI_PATH} record-hand --state ${state} --insufficient-evidence で止まる`, init, loop, record, fail],
+    complete: [noInit, `probe はこの束で complete。node ${CLI_PATH} record-hand --state ${state} --stage ${d.stage} --entry ${d.entry} --round ${d.round} --hand probe を流す（当てはまらない手段は --skip-means <手段>:<理由>）`],
+    stopped: [noInit, `probe はこの束で ${snap.probeStatus && snap.probeStatus.stopped ? snap.probeStatus.stopped.stop : ''} で止まっている。probe の出力を報告して止まる`],
+    other_pending: [`probe に別の束（古い版か別の周）の未回収の呼び出し ${snap.probeStatus && snap.probeStatus.pending ? snap.probeStatus.pending.call_id : ''} が残り、init は拒まれる。その結果は使わない。probe の出力を報告して止まる`],
+  }[phase]
+  return {
+    bundle_id: bundle,
+    query_file: queryFile,
+    answer_file: `out/probe/answer-${bundle}.json`,
+    max_agents_total: cap,
+    phase,
+    steps,
+  }
+}
+
+// probe の結果を取り込む。次の next は単純化 → 代替案 → 再分解のうち、まだ使っておらず飛ばしてもいない手段の手 1 へ入り直す。
+function recordProbe(H, L, snap, b, o, stage, stateDir) {
+  const todo = snap.todo
+  const entry = o.entry !== undefined ? Number(o.entry) : stageEntry(todo, stage)
+  const run = H.runOf('loom')
+  const runRows = run ? run.rows : []
+  const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
+  const subject = probeSubject({ entry, stage, round })
+  if (!H.unsettled().some((u) => u.stage === stage && u.subject === subject)) {
+    throw new LedgerError(`段 ${stage} の周 ${round} に始めた probe の手が無い（next が返した probe の手だけを記録する。確定した probe は記録し直さない）`)
+  }
+  const starts = runRows.filter((r) => r.kind === 'start' && r.stage === stage && r.subject === subject && Number.isInteger(r.seq))
+  const startSeq = starts.length ? Math.min(...starts.map((r) => r.seq)) : null
+  const versions = computeVersions(L, snap, { stage, hand: 1, subkind: 'design' })
+  const bundle = probeBundleOf(L, snap, runRows, b.run_id, { stage, entry, round, startSeq })
+  const issued = L.probe_issued && L.probe_issued[bundle]
+  if (!issued) {
+    const old = Object.keys(L.probe_issued || {}).filter((k) => L.probe_issued[k].stage === stage && L.probe_issued[k].subject === subject)
+    throw new LedgerError(old.length
+      ? `probe を始めた後に照らす先か検査条件の版が変わった（古い版の束 ${old.join('・')} の結果は使わない）。next から今の版の probe の手を受け取り直す`
+      : `束 ${bundle} の probe の手を next が返していない`)
+  }
+  const st = snap.probeStatus
+  if (!st || !st.stopped || st.stopped.stop !== 'complete') {
+    throw new LedgerError(`probe が complete で終わっていない（${st && st.stopped ? st.stopped.stop : '未実行'}）。未実行・途中・上限で止まった probe の結果は記録しない`)
+  }
+  if (!(Number.isInteger(st.cycle) && st.cycle > issued.cycle)) throw new LedgerError('束を出した後に probe が流れていない（前の probe の結果は使わない）')
+  if (!(Number.isInteger(st.agents_total) && st.agents_total > issued.agents)) throw new LedgerError('probe が役を起動していない（予算を使わない probe の結果は記録しない）')
+  const file = `answer-${bundle}.json`
+  const ans = readContract(stateDir, KIND.PROBE_ANSWER, { file })
+  if (!ans || ans.bundle_id !== bundle) throw new LedgerError(`probe の答え out/probe/${file} が無い（別の束・別の周・古い版の答えは使わない）`)
+  if (ans.undecided.some((u) => u.intent_id === PROBE_INTENT)) throw new LedgerError('probe が前提を判定できなかった（undecided）。next から probe を流し直すか、--insufficient-evidence で止める')
+  const j = ans.judgments.find((x) => x.intent_id === PROBE_INTENT)
+  if (!j) throw new LedgerError(`probe の答えに意図 ${PROBE_INTENT} の判定が無い`)
+  if (!['refuted', 'held'].includes(j.verdict)) throw new LedgerError(`probe の判定は refuted か held: ${j.verdict}`)
+  if (!j.confirm || j.confirm.verdict !== 'agree') throw new LedgerError(`別モデルの確認が判定に同意していない（${j.confirm ? j.confirm.verdict : '確認なし'}）。独立した結果の無い probe は記録しない`)
+  const premise = squash(j.summary)
+  if (!premise) throw new LedgerError('probe の判定に前提（summary）が無い')
+  const quote = squash(j.quote)
+  if (!quote) throw new LedgerError('probe の判定に観測の引用（quote）が無い')
+  let query = null
+  try { query = JSON.parse(H.readOwn(`probe-query-${bundle}.json`)) } catch { /* 下で拒む */ }
+  if (!query || query.bundle_id !== bundle) throw new LedgerError(`束 ${bundle} の問いが loom の置き場に無い`)
+  const texts = [
+    ...query.facts.flatMap((f) => [f.quote, f.claim]),
+    ...query.intents.flatMap((it) => it.readable_files).map((rf) => { try { return readFileSync(rf.file, 'utf8') } catch { return null } }),
+  ].filter((t) => typeof t === 'string').map(squash)
+  if (!texts.some((t) => t.includes(quote))) throw new LedgerError('probe の観測の引用が、今の版の照らす先・対象・反例のどれにも逐語で無い（この対象に固有の観測でない）')
+  if (o['probe-result'] !== undefined && o['probe-result'] !== j.verdict) throw new LedgerError(`--probe-result（${o['probe-result']}）が probe の答え（${j.verdict}）と違う`)
+
+  const trail = meansTrail(runRows, stage, entry)
+  const skips = (o['skip-means'] || []).map((raw) => {
+    const i = raw.indexOf(':')
+    const means = i < 0 ? raw : raw.slice(0, i)
+    const reason = i < 0 ? '' : raw.slice(i + 1).trim()
+    if (!MEANS.includes(means) || means === 'initial') throw new LedgerError(`--skip-means の手段は ${MEANS.filter((m) => m !== 'initial').join('・')} のどれか: ${means}`)
+    if (!reason) throw new LedgerError(`--skip-means は <手段>:<理由> の形（当てはまらない理由を残す）: ${raw}`)
+    if (trail.used.includes(means)) throw new LedgerError(`使った手段は飛ばせない: ${means}`)
+    return `skip:${means}:${reason}`
+  })
+  const refs = [
+    'hand:probe', 'subkind:probe', `probe:${j.verdict}`, `premise:${premise}`, `bundle:${bundle}`,
+    `evidence:out/probe/${file}#${sha16(canon(ans))}`, `confirm:${j.confirm.verdict}`, ...skips,
+  ]
+  H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
+  L.probe_issued[bundle] = { ...issued, recorded: true }
+  L.stopped = null
+  persist(H, L, snap)
+  return { ok: true, run_id: b.run_id, stage, entry, round, hand: 'probe', subject, probe: j.verdict, premise, bundle_id: bundle }
 }
 
 function cmdNext(o) {
@@ -899,7 +1137,14 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
           round: d.round,
           subject: reworkSubject({ entry: d.entry, stage: d.stage, round: d.round }),
           state: 'rework',
-          refs: d.open_findings.map((f) => f.key),
+          // 試行の履歴（反例・版・移った手段）はこの行に載せ、runlog から復元する（stage-driver の meansTrail）。
+          refs: [
+            ...d.open_findings.map((f) => f.key),
+            ...(d.cx || []).map((k) => `cx:${k}`),
+            ...(d.ver ? [`ver:${d.ver}`] : []),
+            ...(d.chk || []).map((v) => `chk:${v}`),
+            ...(d.switch ? [`means:${d.switch.to}`] : []),
+          ],
         })
         continue
       }
@@ -952,6 +1197,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         // 記録の無い手の位置（missingRecord）。書き手がどの記録を書けばよいかを呼び手に示す。
         ...(d.check ? { stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, check: d.check } : {}),
         ...(d.questions ? { questions: d.questions } : {}),
+        ...(d.resume ? { resume: d.resume } : {}),
         agents_total: totalAgents(snap),
         report: L.report,
       }
@@ -968,6 +1214,11 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       refs: [`hand:${d.hand}`, `subkind:${d.subkind}`],
     })
     H.setAttempt(r.attempt)
+    let probe = null
+    if (d.hand === 'probe') {
+      const starts = runRows.filter((x) => x.kind === 'start' && x.stage === d.stage && x.subject === d.subject && Number.isInteger(x.seq)).map((x) => x.seq)
+      probe = issueProbe(H, L, snap, stateDir, d, runRows, starts.length ? Math.min(...starts) : r.seq, b.run_id)
+    }
     const curItem = todo.items.find((i) => i.stage === d.stage)
     if (curItem && curItem.state === 'pending') {
       todo = {
@@ -996,6 +1247,14 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       versions: d.versions,
       ...(d.method === 'llm' ? { audit: { phase: `${d.stage}-h${d.hand}`, stage_hand: stageHandOf(L, snap, d) } } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
+      ...(d.means ? { means: d.means } : {}),
+      // probe の手: 打ち切った試行、起動する probe の問いと手順（docs/design/loom-playbook.md「手段を変える」）。
+      ...(d.hand === 'probe' ? {
+        cut: d.cut,
+        trial: d.trial,
+        probe,
+        ask: `段 ${d.stage} の手段 ${d.trial.means} を打ち切った（周 ${d.trial.rounds.join('・')}）。probe.steps のとおり probe を流し、失敗した試行が共に依る前提の反証を試みる。結果は probe の答えから record-hand --hand probe が取り込む`,
+      } : {}),
     }
   }
 }
