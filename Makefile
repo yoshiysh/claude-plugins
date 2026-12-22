@@ -31,7 +31,7 @@ REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 
 NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES) $(wildcard $(LEAN_DIR)/*.test.mjs)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-prd-spec-ledger formal-fm-tool-dispatch runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-loom-unresolved formal-prd-spec-ledger formal-fm-tool-dispatch runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -172,6 +172,12 @@ formal-loom-audit-principles:
 	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-audit-principles: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
 	@command -v java >/dev/null || { echo 'formal-loom-audit-principles: java が無い（TLC に要る）' >&2; exit 1; }
 	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-audit-principles/check.sh
+
+# loom の未解決事項の遷移と停滞の形式モデル（同上）。#434 の範囲は個別の入口までなので、check にも CI にも載せない。
+formal-loom-unresolved:
+	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-unresolved: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
+	@command -v java >/dev/null || { echo 'formal-loom-unresolved: java が無い（TLC に要る）' >&2; exit 1; }
+	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-unresolved/check.sh
 
 # prd-spec の監査の台帳・blocked からの続き・回答の組の裁定の形式モデル（同上）。
 formal-prd-spec-ledger:
