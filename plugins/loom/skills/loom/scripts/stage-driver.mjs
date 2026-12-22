@@ -1,5 +1,6 @@
 // 共通の段 driver の純関数群（docs/design/loom-playbook.md「共通の段」「利用者へ返すとき」「todo の展開」「差し戻し」）。
 // ファイル I/O は持たない。段ごとの分岐を持たず、STAGE_SPECS[stage] の data 駆動で 4 手を回す。
+import { createHash } from 'node:crypto'
 import {
   FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS,
   afterRound, boardProblems, findingKey, openFindings, stageEntry,
@@ -81,7 +82,26 @@ export function expandTodo({
 
 // ---------------- runlog からの subject 採番・版照合 ----------------
 
-const subjectBase = ({ entry, hand, subkind }) => `e${entry}:hand${hand}:${subkind}#`
+const handPrefix = ({ entry, hand }) => `e${entry}:hand${hand}:`
+const subjectBase = ({ entry, hand, subkind }) => `${handPrefix({ entry, hand })}${subkind}#`
+
+// 手 2・4 の subkind から検査の名前。機械の検査は machine:<check>、他は llm。
+export const checkNameOf = (subkind) => (subkind.startsWith('machine:') ? subkind.slice('machine:'.length) : 'llm')
+
+// その周に確定した手 2・4 の行を、手の番号と subkind を添えて返す。
+export function settledReviewHands(rows, { stage, entry, round }) {
+  return arr(rows)
+    .filter((r) => r.kind === 'settle' && r.stage === stage && r.round === round && typeof r.subject === 'string')
+    .flatMap((row) => [2, 4]
+      .filter((hand) => row.subject.startsWith(handPrefix({ entry, hand })))
+      .map((hand) => ({ hand, subkind: refVal(row.refs, 'subkind:') ?? 'llm', row })))
+}
+
+// その手の最初の開始の行の seq。開始の行が無ければ fallback。
+export function firstStartSeq(rows, { stage, subject }, fallback) {
+  const seqs = arr(rows).filter((r) => r.kind === 'start' && r.stage === stage && r.subject === subject && Number.isInteger(r.seq)).map((r) => r.seq)
+  return seqs.length ? Math.min(...seqs) : fallback
+}
 
 export function handSubject(rows, unsettled, { stage, entry, round, hand, subkind }) {
   const base = subjectBase({ entry, hand, subkind })
@@ -155,6 +175,101 @@ export function currentRoundFor(runRows, stage, entry) {
   return 1 + reworks.size
 }
 
+// ---------------- 手段を変える（docs/design/loom-playbook.md「手段を変える」） ----------------
+
+// 手段の有限の列（F2）。最初の手段の後は単純化 → 代替案 → 再分解の順に、まだ使っていない手段へ移る。
+export const MEANS = Object.freeze(['initial', 'simplify', 'alternative', 'redecompose'])
+// 打ち切った試行の共通の前提を probe で反証する手の subject。手の subject（e<n>:hand…）とも差し戻しの subject とも重ならない。
+export const probeSubject = ({ entry, stage, round }) => `e${entry}:${stage}:probe:round-${round}`
+const refVal = (refs, p) => { const x = arr(refs).find((r) => typeof r === 'string' && r.startsWith(p)); return x === undefined ? null : x.slice(p.length) }
+const refVals = (refs, p) => arr(refs).filter((r) => typeof r === 'string' && r.startsWith(p)).map((r) => r.slice(p.length))
+
+// 反例の鍵（R3）。指摘の id や文面でなく、照らす先の層・場所・引用（引用が無い機械の指摘は観測した主張）で比べる。
+export function counterexampleKey(f) {
+  const quote = typeof f.quote === 'string' ? f.quote.trim() : ''
+  return createHash('sha256').update(JSON.stringify([f.layer, f.path ?? null, quote || String(f.claim ?? '')])).digest('hex').slice(0, 16)
+}
+
+// 失敗した試行の状態（R3）。事項（段・入り）・手段・前提・照らす先の版・検査条件の版・反例の鍵の集合の組で、どれか 1 つでも違えば別の状態。
+// 反例は集合として比べる（{A}・{B} の後の {A,B} は別の状態）。生成物の版（target）は入れない（生成物の版だけの変化は違う状態に数えない）。
+export function trialState({ stage, entry, means, premise = null, ver = null, chk = [], cx = [] }) {
+  return createHash('sha256')
+    .update(JSON.stringify([stage, entry, means, premise ?? null, ver ?? null, [...new Set(arr(chk))].sort(), [...new Set(arr(cx))].sort()]))
+    .digest('hex').slice(0, 16)
+}
+
+// 周の検査条件の版: その周で確定した手 2・手 4 の行の versions.check（照らした検査ごと。整列して重複を除く）。
+export function roundCheckVersions(runRows, { stage, entry, round }) {
+  return [...new Set(settledReviewHands(runRows, { stage, entry, round })
+    .map(({ row }) => (row.versions && row.versions.check) || null)
+    .filter((v) => typeof v === 'string' && v))].sort()
+}
+
+// probe の手が問いの束を作る id（answer-<id>.json の名前の型 [a-z0-9_-] に合う）。段・入り・周・最初の開始の行・照らす先と検査条件の版に結ぶので、
+// 版が変われば別の束になり、古い版の答えも別の周の答えも同じ id にならない。
+export function probeBundleId({ stage, entry, round, startSeq, basis = null, chk = [] }) {
+  const h = createHash('sha256').update(JSON.stringify([stage, entry, round, startSeq, basis ?? null, [...arr(chk)].sort()])).digest('hex').slice(0, 12)
+  return `loom-${stage}-e${entry}-r${round}-${h}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-')
+}
+
+// 段のこの入りの手段の履歴を runlog から復元する（中断・予算切れの後もこの導出だけで戻る。手段の履歴と周は戻さない）。
+// 差し戻しの行の refs: 開いた指摘の鍵、cx:<反例の鍵>、ver:<照らす先の版>、chk:<検査条件の版>、手段を移したときだけ means:<次の手段>。
+// probe の確定の行の refs: probe:<refuted|held>、premise:<1 文>、evidence:<答えの契約と指紋>、bundle:<束>、skip:<手段>:<理由>。
+// 試行の前提は、その手段へ移る根拠にした probe の前提（最初の手段は null）。
+export function meansTrail(runRows, stage, entry) {
+  const rows = arr(runRows).filter((r) => r.stage === stage && typeof r.subject === 'string')
+  const rp = reworkPrefix({ entry, stage })
+  const reworks = rows.filter((r) => r.kind === 'rework' && r.subject.startsWith(rp)).sort((a, b) => a.round - b.round)
+  const probes = rows
+    .filter((r) => r.kind === 'settle' && r.subject.startsWith(`e${entry}:${stage}:probe:round-`))
+    .map((r) => ({
+      round: r.round,
+      result: refVal(r.refs, 'probe:'),
+      premise: refVal(r.refs, 'premise:'),
+      evidence: refVals(r.refs, 'evidence:'),
+      bundle: refVal(r.refs, 'bundle:'),
+      skipped: refVals(r.refs, 'skip:').map((s) => { const i = s.indexOf(':'); return i < 0 ? { means: s, reason: '' } : { means: s.slice(0, i), reason: s.slice(i + 1) } }),
+    }))
+  const trials = [{ means: 'initial', start: 1, premise: null, rounds: [] }]
+  for (const r of reworks) {
+    const cur = trials.at(-1)
+    const cx = refVals(r.refs, 'cx:')
+    const ver = refVal(r.refs, 'ver:')
+    const chk = refVals(r.refs, 'chk:')
+    cur.rounds.push({ round: r.round, cx, ver, chk, state: trialState({ stage, entry, means: cur.means, premise: cur.premise, ver, chk, cx }) })
+    const to = refVal(r.refs, 'means:')
+    if (to) {
+      const p = probes.find((x) => x.round === r.round)
+      trials.push({ means: to, start: r.round + 1, premise: p ? p.premise : null, rounds: [] })
+    }
+  }
+  const skipped = probes.flatMap((p) => p.skipped)
+  const used = trials.map((t) => t.means)
+  const cur = trials.at(-1)
+  return {
+    current: cur.means,
+    start: cur.start,
+    premise: cur.premise,
+    trials,
+    probes,
+    used,
+    skipped,
+    left: MEANS.filter((m) => !used.includes(m) && !skipped.some((s) => s.means === m)),
+  }
+}
+
+// 呼び手（設計の手・probe）へ渡す手段の見え方。前提と反証の結果は直前の probe のもの。
+export function meansView(trail) {
+  const last = trail.probes.at(-1) || null
+  return {
+    current: trail.current,
+    used: trail.used,
+    skipped: trail.skipped,
+    left: trail.left,
+    ...(last ? { premise: last.premise, probe: last.result } : {}),
+  }
+}
+
 function findCheckRecord(findings, { run, stage, entry, round, hand, check }) {
   return arr(findings).find(
     (r) => r.stage === stage
@@ -196,7 +311,23 @@ function resolveVersions(currentVersions, { stage, hand, subkind, check = null }
   return { goal: currentVersions.goal ?? null, basis: currentVersions.basis ?? null, target: currentVersions.target ?? null, check: currentVersions.check ?? null }
 }
 
-function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds }) {
+// 打ち切る手段の失敗した各周の反例（probe が共通の前提を探す材料）。前の周は差し戻しの行の cx: に載った反例の鍵を、その周の指摘の記録から復元し、
+// 今の周の重い指摘を後に足す。同じ反例の鍵は周の古い順で最初の 1 件だけ残す。
+function trialCounterexamples({ todo, findings, stage, entry, rounds, heavy }) {
+  const cxOf = new Map(rounds.map((r) => [r.round, new Set(r.cx)]))
+  const past = arr(findings)
+    .filter((r) => r.stage === stage && r.data && r.data.run === todo.run && r.data.entry === entry && cxOf.has(r.data.round))
+    .sort((a, b) => a.data.round - b.data.round)
+    .flatMap((r) => arr(r.data.findings)
+      .map((f) => ({ key: findingKey(r.stage, r.file, f.id), layer: f.layer, severity: f.severity, claim: f.claim, path: f.path, quote: f.quote }))
+      .filter((f) => HEAVY_SEVERITIES.includes(f.severity) && cxOf.get(r.data.round).has(counterexampleKey(f))))
+  const seen = new Set()
+  return [...past, ...heavy]
+    .filter((f) => { const k = counterexampleKey(f); if (seen.has(k)) return false; seen.add(k); return true })
+    .map((f) => ({ key: f.key, layer: f.layer, severity: f.severity, claim: f.claim, path: f.path ?? null, quote: f.quote ?? '' }))
+}
+
+function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows = [], currentVersions = null }) {
   const probs = boardProblems(todo, findings)
   if (probs.length) {
     // 許容される例外: 問題が B6 のみで、その keys が全て今の周の指摘であるとき（revive で I6 を回復する直前）。
@@ -280,38 +411,63 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds }) {
     }
   }
 
-  if (round < maxRounds) {
-    return {
-      action: 'round_end',
-      outcome: 'rework',
-      stage,
-      entry,
-      round,
-      revive,
-      open_findings: ownOpen,
-      after_round: ar,
-    }
-  }
-
-  // round >= maxRounds（2 周目）
+  const trail = meansTrail(runRows, stage, entry)
   const heavy = ownOpen.filter((f) => HEAVY_SEVERITIES.includes(f.severity))
+  const ver = resolveVersions(currentVersions, { stage, hand: 1, subkind: 'design' }).basis ?? null
+  const chk = roundCheckVersions(runRows, { stage, entry, round })
+  const cx = [...new Set(heavy.map(counterexampleKey))].sort()
+  // R3: この周の状態（事項・手段・前提・照らす先と検査条件の版・反例の集合）が、失敗した周のどれかと全て同じなら、次の周は同じ状態の試行になる。
+  // 指摘は counterexampleKey で比べる（id の違いは数えない）。手段・前提・版のどれかが違うか、反例の集合が違えば（{A}・{B} の後の {A,B} を含む）別の状態。
+  const state = trialState({ stage, entry, means: trail.current, premise: trail.premise, ver, chk, cx })
+  const sameState = heavy.length > 0 && trail.trials.some((t) => t.rounds.some((r) => r.state === state))
+  // 周は事項（段のこの入り）と手段の組ごとに数える。上限も予算も引き上げない。
+  const roundsInMeans = trail.trials.at(-1).rounds.length + 1
+  const base = { action: 'round_end', stage, entry, round, revive, open_findings: ownOpen, after_round: ar, cx, ver, chk, means: trail.current }
+
+  if (roundsInMeans < maxRounds && !sameState) return { ...base, outcome: 'rework' }
+
   if (heavy.length) {
-    return {
-      action: 'round_end',
-      outcome: 'stop',
-      stop: 'failed',
-      cause: 'stage_round_limit',
-      reasons: [`段 ${stage} が ${maxRounds} 周目で重い指摘（${heavy.map((f) => `${f.id}:${f.severity}`).join('・')}）を残して終わった`],
-      stage,
-      entry,
-      round,
-      revive,
-      open_findings: ownOpen,
-      after_round: ar,
+    // 今の手段を打ち切る（T4）。失敗した試行が共に依る前提を probe で反証してから、まだ使っていない手段へ移る。
+    const probe = trail.probes.find((p) => p.round === round)
+    if (!probe) {
+      return {
+        action: 'hand',
+        stage,
+        entry,
+        round,
+        hand: 'probe',
+        subkind: 'probe',
+        skill: 'probe',
+        subject: probeSubject({ entry, stage, round }),
+        versions: resolveVersions(currentVersions, { stage, hand: 1, subkind: 'design' }),
+        chk,
+        cut: sameState ? 'same_state' : 'round_limit',
+        trial: {
+          means: trail.current,
+          premise: trail.premise,
+          rounds: [...trail.trials.at(-1).rounds.map((r) => r.round), round],
+          counterexamples: trialCounterexamples({ todo, findings, stage, entry, rounds: trail.trials.at(-1).rounds, heavy }),
+        },
+        means: meansView(trail),
+      }
     }
+    if (!trail.left.length) {
+      return {
+        ...base,
+        outcome: 'stop',
+        stop: 'failed',
+        cause: 'means_exhausted',
+        reasons: [
+          `段 ${stage} が重い指摘（${heavy.map((f) => `${f.id}:${f.severity}`).join('・')}）を残したまま、使える手段を使い切った`,
+          `使った手段: ${trail.used.join('・')}${trail.skipped.length ? `。飛ばした手段: ${trail.skipped.map((s) => `${s.means}（${s.reason}）`).join('・')}` : ''}`,
+          ...trail.probes.map((p) => `周 ${p.round} の probe: 前提「${p.premise}」は ${p.result === 'refuted' ? '反証された' : '反証されなかった'}`),
+        ],
+      }
+    }
+    return { ...base, outcome: 'rework', switch: { from: trail.current, to: trail.left[0], premise: probe.premise, probe: probe.result } }
   }
 
-  // 2 周目が軽い指摘（medium・low）のみ → 開示して合格
+  // 手段の上限の周が軽い指摘（medium・low）のみ → 開示して合格
   return {
     action: 'round_end',
     outcome: 'pass',
@@ -352,11 +508,20 @@ export function decidePlaybook({
   maxAgentsTotal = Infinity,
 }) {
   if (agentsTotal >= maxAgentsTotal) {
+    // 予算切れは未完了。止まった位置（再開点）を返し、手段の履歴と周は戻さない（上限を足した後の next が同じ手から続ける）。
+    const at = decidePlaybook({ todo, findings, runRows, unsettled, currentVersions, stageSpecs, maxRounds, openQuestions: [] })
     return {
       action: 'stop',
       stop: 'limit',
       reasons: [`起動数が上限 ${maxAgentsTotal} に達した（${agentsTotal}）`],
       agents_total: agentsTotal,
+      ...(at.stage && Number.isInteger(at.entry) ? {
+        resume: {
+          stage: at.stage, entry: at.entry, round: at.round,
+          ...(at.action === 'hand' ? { hand: at.hand, subkind: at.subkind, subject: at.subject } : { hand: null, round_end: at.outcome ?? at.stop ?? null }),
+          means: meansView(meansTrail(runRows, at.stage, at.entry)),
+        },
+      } : {}),
     }
   }
 
@@ -426,6 +591,7 @@ export function decidePlaybook({
         skill: spec.designer,
         open_findings: ownOpen,
         versions: v1,
+        means: meansView(meansTrail(runRows, stage, entry)),
       }
     }
 
@@ -453,7 +619,7 @@ export function decidePlaybook({
         if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: checkName })
         if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
           // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
-          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
+          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
         }
       }
 
@@ -480,7 +646,7 @@ export function decidePlaybook({
         if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: 'llm' })
         if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
           // 設計に欠陥がある周は手 3（生成）を呼ばずに周を終了する。
-          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
+          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
         }
       }
     }
@@ -528,7 +694,7 @@ export function decidePlaybook({
       if (!rec) return missingRecord({ stage, entry, round, hand: 4, check: checkName })
       if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
         // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
-        return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
+        return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
       }
     }
 
@@ -580,5 +746,5 @@ export function decidePlaybook({
     }
   }
 
-  return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds })
+  return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
 }
