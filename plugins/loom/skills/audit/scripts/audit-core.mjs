@@ -2,7 +2,6 @@
 // 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import {
   LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_RULE, UNIT_MAX_BYTES, addEvent, attemptsAdvice, canon, fenceMask, lineOf, noAdvice, norm, packUnitsTo, quoteProblem, roleAdvice, workflowSource,
 } from '../../ledger/scripts/api.mjs'
@@ -532,7 +531,8 @@ export function checkFileResult(rep, { unitText, lenses, obligationIds, layers =
     if (basisProblem && f.basis !== undefined && layers && layers.includes(f.layer)) {
       const bq = basisProblem(f.layer, f.basis)
       if (bq) p.push(`${w}: ${bq}`)
-      if (!NEEDS.includes(f.need)) p.push(`${w}: basis を付けた指摘には need（${NEEDS.join('・')}）が要る: ${JSON.stringify(f.need)}`)
+      const nq = needProblem(f, w)
+      if (nq) p.push(nq)
     }
   })
   for (const [id, s] of seenMap) if (s.answer === 'found' && !foundLenses.has(id)) p.push(`seen(${id}) が found だが findings にその観点の指摘が無い`)
@@ -599,36 +599,7 @@ export const basisOf = (keep, f) => (keep && f && f.basis && typeof f.basis === 
 // 必要性。counterexample は対象の文が照らす先の文に反する場合を示す指摘、proposal は照らす先の文が求めていないことを足す・改める提案。
 // 読む役の印は格下げにだけ使い、proposal を合格を止める指摘にしない（counterexample でも引用と照らす先の照合は今のまま要る）。
 export const NEEDS = Object.freeze(['counterexample', 'proposal'])
-const RESULT_VERSIONS = Object.freeze(['basis', 'target', 'check'])
-// 記録の行（readRun の rows）から、事項ごとに照らしたものと開き直しで比べる版を導く。照らしたものは ledger の items.mjs の
-// seenKeys・remember と同じ鍵（resolve・reopen の行の evidence を、その行の basis・check の版と組にする）、版は最後の resolve・split の行の versions。
-export function itemHistory(rows) {
-  const seen = new Map()
-  const versions = new Map()
-  for (const r of C.arr(rows)) {
-    if (!r || !r.item || typeof r.subject !== 'string') continue
-    if (r.kind === 'resolve' || r.kind === 'reopen') {
-      const keys = C.arr(r.item.evidence).map((e) => ({
-        basis: (r.versions && r.versions.basis) ?? null, check: (r.versions && r.versions.check) ?? null,
-        kind: e.kind, at: e.kind === 'quote' ? path.posix.normalize(e.at) : norm(e.at), text: norm(e.text),
-      }))
-      seen.set(r.subject, [...(seen.get(r.subject) || []), ...keys])
-    }
-    if (r.kind === 'resolve' || r.kind === 'split') versions.set(r.subject, r.versions || null)
-  }
-  return { seen, versions }
-}
-// 照らす先の文 quote（at は repo からの相対の path）を証拠に、この手の版 cur で事項 id を開き直したときの根拠。ledger の R4（needGround）と同じ比べ方で、
-// 同じ basis・check の版で照らしていない文なら 'evidence'、記録した版から basis・target・check のどれかが変わっていれば 'version'、どちらでもなければ null。
-export function reopenGround(history, id, cur, quote) {
-  const key = { basis: cur.basis ?? null, check: cur.check ?? null, kind: 'quote', at: path.posix.normalize(quote.at), text: norm(quote.text) }
-  const covered = (history.seen.get(id) || []).some((old) => ['basis', 'check', 'kind', 'at'].every((k) => old[k] === key[k]) && old.text.includes(key.text))
-  if (!covered) return 'evidence'
-  const prev = history.versions.get(id) || null
-  const both = RESULT_VERSIONS.filter((k) => C.isStr(prev && prev[k]) && C.isStr(cur[k]))
-  if (both.length && both.some((k) => prev[k] !== cur[k])) return 'version'
-  return null
-}
+export const needProblem = (f, w) => (NEEDS.includes(f.need) ? null : `${w}: basis を付けた指摘には need（${NEEDS.join('・')}）が要る: ${JSON.stringify(f.need)}`)
 // 原要求（obligation）に結び付く事項と、その子孫、それらに依る事項（推移的）。影響する事項として id の昇順で返す。
 // dependents: false なら依る事項を辿らない（R4 で開き直す決定は原要求の事項と子孫のもので、依る事項は開き直せば T9 で失効する）。
 export function affectedItems(tracked, obligation, { dependents = true } = {}) {

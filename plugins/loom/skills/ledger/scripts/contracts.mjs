@@ -635,6 +635,10 @@ const FOLLOWUP_CLASSES = Object.freeze(['no_basis', 'quote_mismatch', 'no_runnab
 const FOLLOWUP_CAUSES = Object.freeze(['not_applicable', 'no_command', 'exhausted', 'not_run', 'unverifiable'])
 const followupsName = (check) => new RegExp(`^followups-[1-9]\\d*-[1-9]\\d*-[1-9]\\d*-[${HANDS.join('')}]-(${check})\\.json$`)
 export const followupsFile = ({ run, entry, round, hand, check }) => `followups-${run}-${entry}-${round}-${hand}-${check}.json`
+const refusedProblems = (it) => {
+  if ((it.class === 'reopen_refused') !== Object.hasOwn(it, 'refused')) return ['refused は class が reopen_refused の項だけが、必ず持つ']
+  return it.refused && !it.refused.items.length ? ['refused.items が空'] : []
+}
 export const FOLLOWUPS_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   run: INT1,
@@ -642,7 +646,7 @@ export const FOLLOWUPS_SCHEMA = obj({
   round: INT1,
   hand: { type: 'int', enum: HANDS },
   check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
-  items: list(obj({
+  items: list({ ...obj({
     key: text,
     class: { type: 'string', enum: [...FOLLOWUP_CLASSES] },
     claim: text,
@@ -653,7 +657,9 @@ export const FOLLOWUPS_SCHEMA = obj({
     basis: orNull(obj({ path: text, quote: str })),
     cause: orNull({ type: 'string', enum: [...FOLLOWUP_CAUSES] }),
     command: orNull(str),
-  })),
+    // R4 で退けた理由。退けた決定の事項（id）と、照らした run と版。
+    refused: obj({ run_id: text, items: list(text), versions: obj({ basis: orNull(text), target: orNull(text), check: orNull(text) }) }),
+  }, ['refused']), refine: refusedProblems }),
   reproduced: list(text),
 })
 

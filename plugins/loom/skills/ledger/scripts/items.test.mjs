@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { LedgerError, openLedger, readRun } from './api.mjs'
+import { LedgerError, openLedger, readRun, reopenGroundOf } from './api.mjs'
 import { appendRun } from './runlog.mjs'
 import { frame, makeState, skillFile, tmpRoot, validGoal } from './test-harness.mjs'
 
@@ -229,6 +229,43 @@ test('R4: A → B → A の逆向きの指摘は、B を決めたときに照ら
   for (const s of ['会員は入力を省略できる', 'ゲストは入力が必須']) {
     keeps(b, () => b.reopen('I1', { reason: 'evidence', evidence: [quote(s)] }, { versions: { ...V, target: 't2' }, refs: ['finding:緩和'] }), refused('R4'))
   }
+})
+
+// reopenGroundOf は行を書かずに R4 と同じ答えを返す。答えの期待値と、同じ証拠・版の reopen の行を R4 が受けるかの両方で照らす。
+const GROUNDS = [
+  ['同じ文・同じ版', [quote(S1)], V, null],
+  ['前の引用の一部', [quote(S1.slice(0, -2))], V, null],
+  ['path の書き方だけの違い', [quote(S1, './docs/../docs/prd.md')], V, null],
+  ['別の path', [quote(S1, 'docs/spec.md')], V, 'evidence'],
+  ['照らしていない文', [quote('別の文')], V, 'evidence'],
+  ['basis の版の違い', [quote(S1)], { ...V, basis: 'b2' }, 'evidence'],
+  ['check の版の違い', [quote(S1)], { ...V, check: 'c2' }, 'evidence'],
+  ['target の版だけの違い', [quote(S1)], { ...V, target: 't2' }, 'version'],
+  ['比べない goal の版だけの違い', [quote(S1)], { ...V, goal: 'g2' }, null],
+  ['照らした観測', [seen('拒まれた')], V, null],
+  ['照らした引用と新しい観測の混在', [quote(S1), seen('通った')], V, 'evidence'],
+]
+for (const [name, evidence, versions, want] of GROUNDS) {
+  test(`R4: reopenGroundOf は ${name} に ${want} を返し、reopen の行の可否と一致する`, (t) => {
+    const b = board(t)
+    b.root1()
+    b.resolve('I1', [quote(S1), seen('拒まれた')])
+    const before = b.text()
+    assert.equal(reopenGroundOf(readRun(b.dir).rows)('I1', { evidence, versions }), want)
+    assert.equal(b.text(), before)
+    if (want === null) for (const reason of ['evidence', 'version']) keeps(b, () => b.reopen('I1', { reason, evidence }, { versions }), refused('R4'))
+    else {
+      b.reopen('I1', { reason: want, evidence }, { versions })
+      assert.equal(b.item('I1').state, 'open')
+    }
+  })
+}
+test('reopenGroundOf は、開き直せる状態でない事項と記録に無い id を reopen の行と同じく拒む', (t) => {
+  const b = board(t)
+  b.root1()
+  const groundOf = reopenGroundOf(readRun(b.dir).rows)
+  assert.throws(() => groundOf('I1', { evidence: [quote(S1)], versions: V }), refused('T'))
+  assert.throws(() => groundOf('I9', { evidence: [quote(S1)], versions: V }), invalid(/記録に無い id/))
 })
 
 const CITED = [

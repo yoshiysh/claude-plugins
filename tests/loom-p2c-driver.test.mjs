@@ -308,7 +308,7 @@ const item = (key, cls, claim, extra = {}) => ({
   key, class: cls, claim, layer: 'test', severity: 'medium', path: 'app.test.mjs', quote: 'assert.equal(add(1, 2), 3)', basis: null, cause: null, command: null, ...extra,
 })
 
-test('P2c report-followups: 報告に follow-up が 5 区分で出て、unverifiable は「判定できなかった」、awaiting_repro は verify の結果で解かれて出る', (t) => {
+test('P2c report-followups: 報告に follow-up が区分ごとに出て、unverifiable は「判定できなかった」、awaiting_repro は verify の結果で解かれて出る', (t) => {
   const s = initPlaybook(t)
   const h4 = driveUntil(s, (n) => isLlm(n) && n.hand === 4 && n.stage === 'test')
   const hdr = { schema: 1, run: h4.todo_run, entry: h4.entry, round: h4.round }
@@ -319,6 +319,8 @@ test('P2c report-followups: 報告に follow-up が 5 区分で出て、unverifi
       item('k-qm', 'quote_mismatch', '引用の合わない指摘', { basis: { path: 'spec.md', quote: 'SPEC-1' } }),
       item('k-nr', 'no_runnable', '動かせる物の無い指摘'),
       item('k-uv', 'undetermined', '確認できなかった指摘', { cause: 'unverifiable' }),
+      item('k-pp', 'proposal', '追加の提案の指摘'),
+      item('k-rr', 'reopen_refused', '前の決定を逆にする指摘', { refused: { run_id: 'R1', items: ['I1', 'I2'], versions: { basis: 'b1', target: null, check: 'c1' } } }),
       item('k-rp', 'awaiting_repro', '再現した振る舞いの指摘'),
       item('k-np', 'awaiting_repro', '再現しなかった振る舞いの指摘'),
       item('k-na', 'awaiting_repro', '当てはまらない振る舞いの指摘'),
@@ -346,6 +348,8 @@ test('P2c report-followups: 報告に follow-up が 5 区分で出て、unverifi
     `${tag} 照らす先の文が無い: 照らす先の無い指摘`,
     `${tag} 引用が合わない: 引用の合わない指摘`,
     `${tag} 動かせる物が無い: 動かせる物の無い指摘`,
+    `${tag} 追加の提案（合格を止めない）: 追加の提案の指摘`,
+    `${tag} 前の決定を新しい根拠なしに逆にする指摘（R4。事項 I1・I2 を run R1 で同じ文・同じ版 basis=b1・target=null・check=c1 で決めている）: 前の決定を逆にする指摘`,
     `${tag} 再現しなかった: 再現しなかった振る舞いの指摘`,
     `${tag} 判定できなかった（再現が流れていない）: 再現が流れなかった振る舞いの指摘`,
   ]) assert.ok(lines.includes(want), `${want} が無い: ${JSON.stringify(lines)}`)
@@ -356,5 +360,5 @@ test('P2c report-followups: 報告に follow-up が 5 区分で出て、unverifi
   }
   // 再現した指摘は follow-up に出ず、待ちのままの区分も出ない
   assert.ok(!lines.some((x) => x.includes('再現した振る舞いの指摘')), JSON.stringify(lines))
-  assert.equal(lines.length, 7, JSON.stringify(lines))
+  assert.equal(lines.length, 9, JSON.stringify(lines))
 })

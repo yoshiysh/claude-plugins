@@ -357,7 +357,7 @@ const REFUND_FINDINGS = () => [
 ]
 
 // 親の run（loom）を同じ黒板に開き、事項 I1（AC1）とこの手の start の行を書く。history(put) は start の前に事項の行を足す。
-function refundParent(t, { history = () => {}, start = V1 } = {}) {
+function refundParent(t, { history = () => {}, start = V1 } = {}) { // start: null は start の行を書かない
   const runs = { prev: process.env.LOOM_RUNS_ROOT }
   t.after(() => { if (runs.prev === undefined) delete process.env.LOOM_RUNS_ROOT; else process.env.LOOM_RUNS_ROOT = runs.prev })
   return (s) => {
@@ -368,7 +368,7 @@ function refundParent(t, { history = () => {}, start = V1 } = {}) {
     const put = (kind, subject, item, o = {}) => loom().record({ kind, stage: 'test', round: 1, subject, item, ...o })
     put('item', 'I1', { requirement: 'AC1', quote: RF.ac1 })
     history(put)
-    loom().record({ kind: 'start', stage: 'test', round: 1, subject: 'test-1-h4', state: 'started', versions: start, refs: ['hand:4', 'subkind:llm'] })
+    if (start) loom().record({ kind: 'start', stage: 'test', round: 1, subject: 'test-1-h4', state: 'started', versions: start, refs: ['hand:4', 'subkind:llm'] })
     s.loom = loom
     s.put = put
   }
@@ -385,7 +385,7 @@ async function refundRun(t, parent, { beforeWrite = null, findings = REFUND_FIND
   assert.equal(wf.code, 0, JSON.stringify(wf))
   const fu = followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json')
   assert.deepEqual(contracts.check(contracts.FOLLOWUPS_SCHEMA, fu), [])
-  return { s, q, wf, rec: stageRecord(s.state, 'test'), fu: fu.items.map((x) => [x.claim, x.class]) }
+  return { s, q, wf, rec: stageRecord(s.state, 'test'), items: fu.items, fu: fu.items.map((x) => [x.claim, x.class]) }
 }
 const DOUBLE = '同じ注文の再要求で二重に返金する'
 const DASH = '返金の傾向を見る分析ダッシュボードを足すべき'
@@ -419,12 +419,26 @@ test('#437 必要性: 同じ入力で、二重返金の反例は段の記録に�
 })
 
 test('#437 R4: 前の決定と同じ版・同じ照らす先の文の反例は段の記録に書かず reopen_refused で開示する（ledger の reopen も R4 で拒む）', async (t) => {
-  const { s, wf, rec, fu } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }))
+  const { s, wf, rec, fu, items } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }))
   assert.deepEqual(rec.data.findings, [])
   assert.deepEqual(fu.sort(), [[DOUBLE, 'reopen_refused'], [DASH, 'proposal']].sort())
   assert.deepEqual([wf.mapped[0].requirement, wf.mapped[0].items, wf.mapped[0].refused, 'id' in wf.mapped[0]], ['AC1', ['I1'], ['I1'], false])
+  // 退けた理由は、返り値だけでなく loom の報告が読む follow-up の記録に残る（playbook の R4）
+  assert.deepEqual(items.find((x) => x.class === 'reopen_refused').refused, { run_id: readParentRef(s.state).run_id, items: ['I1'], versions: { basis: 'b1', target: 't1', check: 'c1' } })
+  assert.ok(!('refused' in items.find((x) => x.class === 'proposal')))
   assert.equal(ledgerReopens(s), false, 'ledger は同じ反例の開き直しを受けた')
 })
+
+// 束の代表（先に読む指摘）は指摘の id の順で決まるので、重さを入れ替えた両方の入力で照らす。どちらかは代表が MEDIUM になる。
+for (const severities of [['MEDIUM', 'HIGH'], ['HIGH', 'MEDIUM']]) {
+  test(`#437 R4: 退けた束の重さは、束ねた中の最も重いもの（${severities.join('・')}）`, async (t) => {
+    const { wf, items } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }), {
+      findings: () => REFUND_FINDINGS().slice(0, 2).map((f, i) => ({ ...f, severity: severities[i] })),
+    })
+    assert.equal(wf.mapped[0].merged.length, 2, JSON.stringify(wf.mapped))
+    assert.deepEqual(items.map((x) => [x.class, x.severity]), [['reopen_refused', 'high']])
+  })
+}
 
 test('#437 R4(A → B → A): 開き直して別の文で決め直した後に最初の文へ戻す反例も退ける（今の証拠でなく照らした全ての文と比べる）', async (t) => {
   const { s, rec, fu } = await refundRun(t, refundParent(t, {
@@ -565,11 +579,17 @@ test('#437 必要性: 振る舞いの提案は動かせる手でも proposal に
   assert.deepEqual(stageRecord(s.state, 'test').data.findings, [])
 })
 
-test('#437 R4 を当てない場合: 手の版が frame と合わない・親の参照が壊れている記録では退けず、段の記録に書いて理由を返す', async (t) => {
+test('#437 R4 を当てない場合: 手の版が無い・手の版が frame と合わない・親の参照が壊れている記録では退けず、段の記録に書いて理由を返す', async (t) => {
   const resolved = (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 })
   const mismatch = await refundRun(t, refundParent(t, { history: resolved, start: { ...V1, basis: 'b2' } }))
   assert.equal(mismatch.wf.reopen.state, 'frame_mismatch')
   assert.deepEqual(mismatch.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  // 影響する事項は版に依らないので、R4 を当てない場合も返す
+  assert.deepEqual([mismatch.wf.mapped[0].items, mismatch.wf.mapped[0].refused], [['I1'], []])
+  const unversioned = await refundRun(t, refundParent(t, { history: resolved, start: null }))
+  assert.equal(unversioned.wf.reopen.state, 'no_versions')
+  assert.deepEqual(unversioned.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([unversioned.wf.mapped[0].items, unversioned.wf.mapped[0].refused], [['I1'], []])
   // 親の参照の先を消すと readParentRef が LedgerError で読めない。書き出しは止めず、R4 を当てない
   const broken = await refundRun(t, refundParent(t, { history: resolved }), {
     beforeWrite: (s) => writeFileSync(path.join(readParentRef(s.state).run_dir, 'rows.jsonl'), 'broken\n'),
@@ -582,10 +602,19 @@ test('#437 R4 を当てない場合: 事項を記録していない run（tracke
   const runs = process.env.LOOM_RUNS_ROOT
   t.after(() => { if (runs === undefined) delete process.env.LOOM_RUNS_ROOT; else process.env.LOOM_RUNS_ROOT = runs })
   const { wf, rec, fu } = await refundRun(t, (s) => { process.env.LOOM_RUNS_ROOT = path.join(s.d, 'runs'); mkdirSync(path.join(s.repo, '.git'), { recursive: true }) })
-  assert.ok(['untracked', 'absent'].includes(wf.reopen.state), JSON.stringify(wf.reopen))
+  assert.equal(wf.reopen.state, 'untracked', JSON.stringify(wf.reopen))
   assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
   assert.deepEqual(fu, [[DASH, 'proposal']])
   assert.deepEqual(wf.mapped[0].items, [])
+})
+
+test('#437 R4 を当てない場合: 原要求に結び付く事項が無い反例は、別の要求の事項が同じ文で解決していても段の記録に書く', async (t) => {
+  const { wf, rec } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }), {
+    findings: () => [refundFinding(RF.twice, DOUBLE, 'G1', RF.once, 'counterexample')],
+  })
+  assert.equal(wf.reopen.state, 'checked')
+  assert.deepEqual(rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([wf.mapped[0].items, wf.mapped[0].refused], [[], []])
 })
 
 test('#437 必要性: 段の手で basis を付けた指摘に need が無ければ提出を拒む', async (t) => {
