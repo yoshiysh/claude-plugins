@@ -222,6 +222,8 @@ const FOLLOWUP_LABEL = {
   quote_mismatch: () => '引用が合わない',
   no_runnable: () => '動かせる物が無い',
   not_reproduced: () => '再現しなかった',
+  proposal: () => '追加の提案（合格を止めない）',
+  reopen_refused: () => '前の決定を新しい根拠なしに逆にする指摘（R4）',
   undetermined: (it) => `判定できなかった（${it.cause}）`,
 }
 // follow-up の記録の開示（docs/design/loom-playbook.md「共通の段」の合格を止める指摘）。audit の再現を待つ指摘は、同じ入り・周の verify の記録で解く:

@@ -631,7 +631,7 @@ export const FINDINGS_SCHEMA = {
 }
 // follow-up の記録（references/api.md「指摘の契約」の follow-up）。合格を止めない指摘を段・周・手ごとに残す。FINDINGS_SCHEMA でないので、
 // readFindings・driver・導出は読まない。
-const FOLLOWUP_CLASSES = Object.freeze(['no_basis', 'quote_mismatch', 'no_runnable', 'awaiting_repro', 'not_reproduced', 'undetermined'])
+const FOLLOWUP_CLASSES = Object.freeze(['no_basis', 'quote_mismatch', 'no_runnable', 'awaiting_repro', 'not_reproduced', 'undetermined', 'proposal', 'reopen_refused'])
 const FOLLOWUP_CAUSES = Object.freeze(['not_applicable', 'no_command', 'exhausted', 'not_run', 'unverifiable'])
 const followupsName = (check) => new RegExp(`^followups-[1-9]\\d*-[1-9]\\d*-[1-9]\\d*-[${HANDS.join('')}]-(${check})\\.json$`)
 export const followupsFile = ({ run, entry, round, hand, check }) => `followups-${run}-${entry}-${round}-${hand}-${check}.json`

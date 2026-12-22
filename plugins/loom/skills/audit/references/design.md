@@ -216,22 +216,27 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 - **入り。** `basis`・`targets` の path を repo からの相対にして `basis_rel`・`targets_rel` を作り、読めなければ `blocked`（`input`）。goal の本文は、照合済みの goal の契約の文字列値を深さ優先で改行でつないだもの（`goalText`）で、stateDir を fs で読まない。
 - **読む役。** 照らす先のファイルを context として読ませ（対象と重ねない）、goal の本文は `goal_text_rel` の名前の context の単位にする。`file`・`full_review` の prompt の末尾に「照らす先の文（段の手）」の節を足す。文書の不一致の指摘に `basis: { path, quote }` を付けてよく、`basis.quote` だけは context から引ける。path は指摘の層の照らす先に限る。
 - **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
-- **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。
+- **必要性（`need`）。** 読む役（`file`・`full_review`）は basis を付けた指摘に `need` を付け、無ければ提出ごと拒む。`counterexample` は対象の文が照らす先の文に反する場合を示す指摘、`proposal` は照らす先の文が求めていないことを足す・改める提案。どちらも引用は同じく照らすので、2 つを分けるのはこの印だけで、印は格下げにだけ使う（`counterexample` でも照合の外れは段の記録に入らない）。`need` は事実にだけ写し、probe の問いと答えの契約（閉じた形）には写さない。probe の足した指摘は `need` を持たず、`counterexample` と同じに扱う（probe は 2 つの文が食い違うものだけを足す）。
+- **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。`need` が `proposal` の事実は問いの facts に basis を写さない（照らす先の文に反しない提案を、食い違わないとして drop させない）。
 - **decide。** 上の層・検証不能の `needs_input` を出さない（follow-up にする。層 goal の合格を止める指摘は loom の driver が返す）。
 - **`write-findings` の振り分け。**
 
   | 指摘 | 行き先（follow-up の class） |
   |---|---|
   | 検証不能（`unverifiable`） | `undetermined`（`unverifiable`） |
+  | basis があり `need` が `proposal`（振る舞いでも、引用の照合より先に分ける） | `proposal` |
   | 振る舞い、`runnable` | `awaiting_repro`（verify の段の再現が読む） |
   | 振る舞い、`runnable` でない | `no_runnable` |
   | 文書の不一致、basis が無いか層の照らす先が空 | `no_basis` |
   | 文書の不一致、対象か照らす先の引用が合わない | `quote_mismatch` |
-  | 文書の不一致、両方が合う | 段の記録 |
+  | 文書の不一致、両方が合う反例で、全ての決定の単位の決定を同じ版・同じ文で逆にする（R4） | `reopen_refused` |
+  | 文書の不一致、両方が合う反例、上のどれでもない | 段の記録 |
 
-  書き出し全体を失敗させない。follow-up の記録を先に、段の記録を後に書く（段の記録の前に落ちれば、loom の driver が記録の無い手として止める）。
+  提案は実証の対象（再現を待つ項と段の記録）と混ぜない。振る舞いの提案を `awaiting_repro` にすると、verify の段の再現が積んで段の記録に昇格させうるため。書き出し全体を失敗させない。follow-up の記録を先に、段の記録を後に書く（段の記録の前に落ちれば、loom の driver が記録の無い手として止める）。
+- **反例の写像（#437）。** 両方が合う反例は、原要求（`obligation`）・層・対象の path と文・観測した箇所（`locations` の単位と文）・照らす先の path と文の組に、probe の群（`groups`。同じ原因と判じた鍵の集まり）の id を足した鍵で 1 つに束ねる（言い回しだけ違う同じ反例を重ねない。重さは束ねた中で最も重いもの）。同じ文の組でも別の群の反例は別に残し、群に入らない反例は主張の文（`norm`）が同じときだけ束ねる。返り値の `mapped` に原要求・反例（対象の path と文、照らす先の文）・影響する事項・束ねた鍵を返す。影響する事項は、親の run（`readParentRef` の先の `readRun`）の `tracked` で、要求の id が原要求の事項と、その子孫・それらに依る事項（推移的）。段の記録（`AUDIT_FINDINGS`）の形は変えない。
+- **開き直しの規則 R4。** 全体の決定は `docs/design/loom-playbook.md` の「拒む規則」の R4。audit は記録を読むだけで、`reopen` の行を書かない（事項の状態を動かすのは loom）。この手の版は、親の run の、同じ段・周で `refs` に `hand:<手>` を持つ最後の `start` の行の `versions`（`basis`・`target`・`check`）で、その `basis|check` が `stage_hand.frame` と同じときだけ使う。決定の単位は原要求の事項とその子孫のうち、解決した事項と子の無い事項（分解しただけの親は子から決まるので数えない。証拠を持たない分解の行を単位にすると、どの文でも新しい証拠に見えて R4 が素通りになる）。依る事項は比べない（原要求の事項を開き直せば T9 で失効するので、依る事項の証拠で新しい反例を退けない）。解決した単位について、照らす先の文を証拠の `quote`（`at` は `basis.path`）にした開き直しを ledger の R4 と同じ比べ方で照らす。照らしたものは事項の `resolve`・`reopen` の行の全ての `evidence` を、その行の `basis`・`check` の版と組にしたもの（`tracked` の今の証拠だけでなく、A → B → A の最初の文も含む）。その版で照らしていない文なら新しい証拠、最後の `resolve`・`split` の行の版から `basis`・`target`・`check` のどれかが変わっていれば版の変化で、どちらも無い単位を `mapped[].refused` に挙げる。全ての単位がそうであるときだけ `reopen_refused` にし、未解決の単位か根拠のある単位が 1 つでもあれば段の記録に書く（子 A を同じ文で決めていても、未解決の子 B や別の文で決めた子 B への新しい反例は捨てない）。親の参照が無い・読めない（`LedgerError`）、事項を記録していない（`tracked` が null）、この手の `start` の行が無いか `frame` と合わないときは R4 を当てず、今までどおり段の記録に書き、返り値の `reopen.state`（`absent`・`unreadable`・`untracked`・`no_versions`・`frame_mismatch`、当てたら `checked`）で開示する。
 - **枠。** 枠の指紋（`frame_sig`）に `stage_hand.frame`（照らす先と検査条件の版）を足す（無ければ鍵を置かず、mode の指紋は今と同じ）。`reframe` で段が変わるとき、前の段・手の計画（計画・観点・規則・欠陥・回答・goal の写し）を `frames[<phase>]` に写し、新しい段・手の写しの指紋が一致し計画が閉じていれば戻す。手 2 と手 4 を交互に流しても、版が同じ間は観点を計画し直さず、観点の検証も流し直さない。対象は毎回全体を読む。
-- **限界。** 層 analysis は照らす先が無いので、その文書の不一致は全て `no_basis` で合格を止めない。
+- **限界。** 層 analysis は照らす先が無いので、その文書の不一致は全て `no_basis` で合格を止めない。反例か提案かは読む役の `need` の判断で、機械では確かめない（引用の照合では分かれない）。印を誤って `counterexample` にした提案は段の記録に入る。R4 の比べ方は、事項の証拠の `at` が repo からの相対の path（`path.posix.normalize` した形）で、`basis.path` と同じ形であることを前提にする。言い換えか別の反例かは probe の群の判断に依り、機械では確かめない。同じ文の組で同じ原因の群に入った別の違反は 1 つに束なり、群に入らない言い換えは主張の文が違えば別に残る。R4 で言い換えた同じ問い・観測の文面だけを変えた同じ反例は機械では分からない（ledger の R4 と同じ）。follow-up の記録の項は閉じた形で理由の文を持てないので、退けた理由は class と `write-findings` の返り値（`mapped[].refused`）で開示する。
 
 ## 契約ファイルと ledger の変更
 
