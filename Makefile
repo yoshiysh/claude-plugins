@@ -173,7 +173,7 @@ formal-loom-audit-principles:
 	@command -v java >/dev/null || { echo 'formal-loom-audit-principles: java が無い（TLC に要る）' >&2; exit 1; }
 	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-audit-principles/check.sh
 
-# loom の未解決事項の遷移と停滞の形式モデル（同上）。check には含めない個別の入口。
+# loom の未解決事項の遷移と停滞の形式モデル（同上）。#434 の範囲は個別の入口までなので、check にも CI にも載せない。
 formal-loom-unresolved:
 	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-unresolved: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
 	@command -v java >/dev/null || { echo 'formal-loom-unresolved: java が無い（TLC に要る）' >&2; exit 1; }

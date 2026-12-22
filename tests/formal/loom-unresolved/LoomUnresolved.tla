@@ -190,8 +190,8 @@ Reopen(S) ==
   /\ st' = [i \in Items |-> IF i \in S /\ st[i] \in Done \cup {"split"} THEN "open" ELSE st[i]]
   /\ evid' = [i \in Items |-> IF i \in S THEN {} ELSE evid[i]]
   /\ bySplit' = (bySplit /\ "P" \notin S)
-\* 子が開いたとき、分解済みの P は子を待ち続け、解決した P は開く。
-Upward(S) == S \cup (IF S \cap Kids # {} /\ bySplit /\ st["P"] \in Done THEN {"P"} ELSE {})
+\* 子が開いたとき、子に依る P は分解済みでも解決でも開く。変異 m は、その経路で分解済みの P を開かない。
+Upward(S, m) == S \cup (IF S \cap Kids # {} /\ bySplit /\ (Mut # m \/ st["P"] \in Done) THEN {"P"} ELSE {})
 
 \* 前提の版の変化と、利用者による判断の訂正（j）。
 Change(p) ==
@@ -200,7 +200,7 @@ Change(p) ==
   /\ judge' = IF p = "j" THEN "user" ELSE judge
   /\ Reopen(CASE Mut = "stale" -> {}
               [] Mut = "wipe" -> Items
-              [] OTHER -> Upward({i \in Items : Prem[i] = p}))
+              [] OTHER -> Upward({i \in Items : Prem[i] = p}, "keepsplit"))
   /\ means' = [i \in Items |-> IF means[i] # "none" THEN means[i]
                                ELSE CHOOSE m \in Pick(i, used[i], ver') : TRUE]
   /\ chg' = chg + 1
@@ -212,7 +212,7 @@ Refute(i) ==
   /\ Idle /\ chg < MaxChg /\ Live(i) /\ st[i] \in Done /\ cex[i] < MaxCex
   /\ failed' = [failed EXCEPT ![i] = @ \cup {Sig(i)}]
   /\ cex' = [cex EXCEPT ![i] = @ + 1]
-  /\ Reopen(Upward({i}))
+  /\ Reopen(Upward({i}, "keeprefute"))
   /\ chg' = chg + 1
   /\ UNCHANGED <<means, used, judge, ver, got, running, run, pauses>>
 
@@ -286,6 +286,12 @@ ReopenOK == [][\A i \in Items : (st[i] \in Done \cup {"split"} /\ st'[i] = "open
 \* T9: 変わった前提に依らない事項は変えない。
 LocalOK == [][\A p \in Premises : ver'[p] # ver[p]
                  => \A i \in Items : p \notin Basis(i) => st'[i] = st[i]]_vars
+\* T9: 依る前提の版が変わった事項と、開いた子に依る P は、解決・条件付き・分解済みから未解決になる。
+DependOK == [][\A i \in Items :
+                 /\ st[i] \in Done \cup {"split"}
+                 /\ \/ \E p \in Basis(i) : ver'[p] # ver[p]
+                    \/ i = "P" /\ bySplit /\ \E k \in Kids : st[k] \in Done /\ st'[k] = "open"
+                 => st'[i] = "open"]_vars
 \* 再開しても手段の履歴と周を戻さない。
 HistoryOK == [][\A i \in Items : used[i] \subseteq used'[i] /\ failed[i] \subseteq failed'[i]]_vars
 

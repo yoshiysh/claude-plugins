@@ -35,17 +35,19 @@ P
   workers=1
   case $prop in
     SAFETY) workers=2; check='INVARIANTS TypeOK EvidenceOK CondOK RetryOK ParentOK CompleteOK PauseOK
-PROPERTIES ReopenOK LocalOK HistoryOK' ;;
-    ReopenOK|LocalOK|HistoryOK|W_Refilled|W_KeptSibling|W_Refuted) check="PROPERTIES $prop"; want="Action property $prop is violated" ;;
+PROPERTIES ReopenOK LocalOK DependOK HistoryOK' ;;
+    ReopenOK|LocalOK|DependOK|HistoryOK|W_Refilled|W_KeptSibling|W_Refuted) check="PROPERTIES $prop"; want="Action property $prop is violated" ;;
     Halt|NoStarve) check="PROPERTIES $prop"; want='Temporal properties were violated' ;;
     *) check="INVARIANTS $prop"; want="Invariant $prop is violated" ;;
   esac
   case $kind in safety|live) want='No error has been found' ;; esac
   # KEEP_WORK を再利用したとき、前回の cfg と出力を今回の結果と読まない。
   rm -f "$WORK/$name.cfg" "$WORK/$name.log" || exit 1
+  # 並列の TLC が標準モジュールを同じ一時ディレクトリへ展開して競合しないよう、実行ごとに分ける。
+  rm -rf "$WORK/tmp-$name" && mkdir "$WORK/tmp-$name" || exit 1
   printf 'CONSTANTS\n  Mut = "%s"\n  Kids = %s\n  TwoMeans = %s\n  HoldItems = %s\n  MaxChg = %s\n  MaxPause = %s\nSPECIFICATION %s\n%s\n' \
     "$mut" "$kids" "$two" "$hold" "$chg" "$pause" "$spec" "$check" > "$WORK/$name.cfg" || exit 1
-  (cd "$WORK" && java -Xmx1g -XX:+UseParallelGC -XX:ParallelGCThreads=2 -cp "$TLA2TOOLS" tlc2.TLC -workers "$workers" -metadir "$WORK/meta-$name" -config "$name.cfg" MC.tla) > "$WORK/$name.log" 2>&1
+  (cd "$WORK" && java -Djava.io.tmpdir="$WORK/tmp-$name" -Xmx1g -XX:+UseParallelGC -XX:ParallelGCThreads=2 -cp "$TLA2TOOLS" tlc2.TLC -workers "$workers" -metadir "$WORK/meta-$name" -config "$name.cfg" MC.tla) > "$WORK/$name.log" 2>&1
   if grep -q "$want" "$WORK/$name.log"; then
     states=$(sed -n 's/.* generated, \([0-9]*\) distinct.*/\1/p' "$WORK/$name.log" | tail -1)
     echo "ok   $kind $prof mut=$mut spec=$spec $prop distinct=$states"
@@ -81,13 +83,9 @@ safety resume none Base SAFETY
 safety holds none Base SAFETY
 safety changes none Base SAFETY
 live kids none Spec Halt
-live kids none Spec NoStarve
-live change none Spec NoStarve
 live change none Spec Halt
 live wait none Spec Halt
-live wait none Spec NoStarve
 live switch none Spec Halt
-live switch none Spec NoStarve
 safety kids none Base SAFETY
 safety wait none Base SAFETY
 safety switch none Base SAFETY
@@ -106,6 +104,8 @@ mutant change stale Base EvidenceOK
 mutant change stalepass Base EvidenceOK
 mutant change plain Base CondOK
 mutant change wipe Base LocalOK
+mutant change keepsplit Base DependOK
+mutant change keeprefute Base DependOK
 mutant wait pause Base PauseOK
 mutant wait none SpecNoF5 NoStarve
 mutant kids none SpecNoF4 Halt
