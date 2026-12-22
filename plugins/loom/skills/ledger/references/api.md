@@ -626,7 +626,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 ### 行の種類
 
-`RUN_ROW_KINDS` の 17 の値を `RUN_ROW_CLASSES` の 7 つの類に分ける。
+`RUN_ROW_KINDS` の値を `RUN_ROW_CLASSES` の類に分ける。
 
 | 類 | 種類 |
 |---|---|

@@ -96,10 +96,10 @@ test('loom の CLI は判断を H.log で直に書かず decide で出来事と�
   assert.equal(/\bH\.log\(/.test(src), false)
   // 用途ごとの内訳を数え、判断の源が増減したら気づけるようにする。
   // mode: mode の選択・段を外す・自律判断と根拠での決定（recordJudgment, #438）
-  // answer: 本人の回答（cmdAnswer）と後からの訂正（cmdCorrect, #438）
+  // answer: answered() の 1 か所。本人の回答・承認・後からの訂正（cmdAnswer・cmdApprove・cmdCorrect, #438）が通る
   // dismiss: 問いの取り下げ、limit: config の更新
   const kinds = [...src.matchAll(/\bH\.decide\(L,\s*\{\s*kind:\s*'([a-z_]+)'/g)].map((m) => m[1])
   assert.equal(kinds.length, (src.match(/\bH\.decide\(/g) || []).length, 'kind を直に書かない decide 呼び出しがある')
   const count = Object.fromEntries([...new Set(kinds)].sort().map((k) => [k, kinds.filter((x) => x === k).length]))
-  assert.deepEqual(count, { answer: 2, dismiss: 1, limit: 1, mode: 3 })
+  assert.deepEqual(count, { answer: 1, dismiss: 1, limit: 1, mode: 3 })
 })

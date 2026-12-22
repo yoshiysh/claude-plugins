@@ -28,7 +28,7 @@ const START = Object.freeze({ kind: 'start', attempt: 'C1', stage: 'design', rou
 const BLOCK = Object.freeze({ kind: 'block', subject: 'blocked:h1', state: 'blocked' })
 const RESUME = Object.freeze({ kind: 'resume', state: 'resumed' })
 
-test('語彙: 行の種類は 17 で 7 つの類に分かれ、終了の状態・policy・遷移の求めは仕様の閉集合', () => {
+test('語彙: 行の種類は類に分かれ、行の種類・終了の状態・policy・遷移の求めは仕様の閉集合', () => {
   assert.deepEqual([...RUN_ROW_KINDS].sort(), ['accept', 'block', 'child', 'end', 'hold', 'item', 'limit', 'premise', 'redo', 'reject', 'release', 'reopen', 'resolve', 'resume', 'rework', 'settle', 'split', 'start', 'wait'].sort())
   // 仕様は RUN_ROW_CLASSES の向き（類 → kind の配列か、kind → 類の名前か）を決めていないので、どちらも類 → kind の配列に揃えて照らす。
   const entries = Object.entries(RUN_ROW_CLASSES)

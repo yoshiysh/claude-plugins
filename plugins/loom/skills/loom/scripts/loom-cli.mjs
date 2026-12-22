@@ -454,10 +454,6 @@ function cmdInit(o) {
   })
 }
 
-// ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
-
-// 台帳の読み込み: 読めない・JSON でない台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
-// 中身の照合（validateLedger）の失敗は今のまま投げる。
 // ---------------- 自律判断と保留（docs/design/loom-playbook.md「利用者へ返すとき」。T2・T7・T8・T9） ----------------
 
 // 根拠を集めた段と、前提の行の source。既存の決定・調査・実験で決まれば確かめた前提、どれでも決まらず選んだものだけが自律判断。
@@ -545,24 +541,29 @@ function recordHold(H, raw) {
   const row = { kind: 'hold', subject: h.id, item: { waits: h.waits, action: h.action, resume: h.resume } }
   // 形の合わない保留を、事項の行を足す前に拒む。attempt は照合に要るだけで、記録の行の試行は境界が導く。
   checkRunRow({ ...row, stage: ITEM_STAGE, attempt: ITEM_STAGE })
-  let n = itemIn(trackedNow(H), h.id)
-  if (!n) {
+  const n = itemIn(trackedNow(H), h.id)
+  if (n) {
+    const recorded = { requirement: n.requirement?.id, quote: n.requirement?.quote, case: n.requirement?.case }
+    const differ = Object.keys(recorded).filter((k) => h[k] !== undefined && h[k] !== recorded[k])
+    if (differ.length) throw new LedgerError(`--hold の事項 ${h.id} は既に在り、渡した ${differ.join('・')} が記録と合わない${n.requirement ? '' : '（分解で足した子は要求を自分では持たない）'}`)
+  } else {
     if (h.requirement === undefined) throw new LedgerError(`--hold の事項 ${h.id} が記録に無い（足すなら requirement と quote を渡す）`)
     recordItem(H, { kind: 'item', subject: h.id, item: { requirement: h.requirement, quote: h.quote, ...(h.case !== undefined ? { case: h.case } : {}) } })
-    n = itemIn(trackedNow(H), h.id)
   }
   recordItem(H, row)
   return { id: h.id, waits: h.waits }
 }
 
+const HOLD_EXITS = Object.freeze({
+  approval: (n) => `承認待ちの保留で、本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq} で解く（承認しないなら何も流さず、保留のまま残る）`,
+  evidence: () => '証拠待ちの保留で、証拠が揃ったら record-hand --release で解く',
+})
+const wrongExit = (n, by) => new LedgerError(`${n.id} は ${by} では解かない。${HOLD_EXITS[n.hold.waits](n)}`)
+
 const heldItem = (H, id, waits) => {
   const n = itemIn(trackedNow(H), id)
   if (!n || n.state !== 'held') throw new LedgerError(`保留の事項に ${id} が無い（${n ? n.state : '記録に無い'}）`)
-  if (n.hold.waits !== waits) {
-    throw new LedgerError(waits === 'approval'
-      ? `${id} は証拠待ちの保留で、承認では解かない。証拠が揃ったら record-hand --release で解く`
-      : `${id} は承認待ちの保留で、証拠の記録では解かない。本人の明示の承認だけが approve で解く`)
-  }
+  if (n.hold.waits !== waits) throw wrongExit(n, waits === 'approval' ? '承認' : '証拠の記録')
   return n
 }
 
@@ -613,6 +614,10 @@ function itemsStop(H) {
   }
 }
 
+// ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
+
+// 台帳の読み込み: 読めない・JSON でない台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
+// 中身の照合（validateLedger）の失敗は今のまま投げる。
 function loadLedger(H) {
   const L = H.load(() => [])
   const p = validateLedger(L)
@@ -1128,30 +1133,27 @@ function cmdAnswer(o) {
     if (!opened.some((h) => h.id === id)) {
       // 保留は文の回答で解かない。承認しない旨の文も承認の文も同じに読めてしまうため、承認は approve の構造化した操作だけが返す。
       const held = L.playbook ? itemIn(trackedNow(H), id) : null
-      if (held && held.state === 'held') {
-        throw new LedgerError(held.hold.waits === 'approval'
-          ? `${id} は承認待ちの保留で、answer では解かない。本人が承認したときだけ approve --id ${id} --hold ${held.hold.seq} を流す（承認しないなら何も流さず、保留のまま残る）`
-          : `${id} は証拠待ちの保留で、answer では解かない。証拠が揃ったら record-hand --release で解く`)
-      }
+      if (held && held.state === 'held') throw wrongExit(held, 'answer')
       throw new LedgerError(`開いている項目に ${id} が無い`)
     }
-    return answered(H, L, stateDir, id, text)
+    return answered(H, L, readSnapshot(stateDir, L), id, text)
   }))
 }
 
-// 回答を記録した後の共通の処理（answer と approve）。
-function answered(H, L, stateDir, id, text, extra = {}) {
+// 回答を記録した後の共通の処理（answer・approve・correct）。
+// 判断の id は呼び手が付けるので cycles# で始まり得る。訂正は redo: false で、保留中のやり直しを動かさない。
+// 契約が読めないときに記録だけが残らないよう、snap は呼び手が最初の行を書く前に読んで渡す。
+function answered(H, L, snap, id, text, { decision = `answer ${id}: ${text}`, redo = true } = {}) {
   L.answers.push({ id, text, dismiss: false })
-  const snap = readSnapshot(stateDir, L)
-  if (id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
+  if (redo && id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
     const plan = L.pending_redo.plan
     L.pending_redo = null
     enqueueRework(H, L, plan, snap)
   }
   L.stopped = null
-  H.decide(L, { kind: 'answer', decision: `answer ${id}: ${text}`, pointers: [`path:${L.sources.request}`] })
+  H.decide(L, { kind: 'answer', decision, pointers: [`path:${L.sources.request}`] })
   persist(H, L, snap)
-  return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L), ...extra }
+  return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
 }
 
 // T8（承認待ち）: 本人の明示の承認で保留を未解決に戻す。--hold は見せた保留の行の seq で、別の保留や後から置き直した保留への承認を拒む。
@@ -1168,8 +1170,9 @@ function cmdApprove(o) {
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の保留は承認できない`)
     const n = heldItem(H, id, 'approval')
     if (String(n.hold.seq) !== token) throw new LedgerError(`${id} の保留は seq ${n.hold.seq} で、承認の --hold ${token} と合わない（今の保留を本人に見せ直す）`)
+    const snap = readSnapshot(stateDir, L)
     recordItem(H, { kind: 'release', subject: id, refs: [`approval:${id}:${n.hold.seq}`], item: { arrived: `本人の承認: ${n.hold.action}` } })
-    return answered(H, L, stateDir, id, `approve ${id} hold ${n.hold.seq}`, { state: 'open', executed: false })
+    return { ...answered(H, L, snap, id, `approve ${id} hold ${n.hold.seq}`), state: 'open', executed: false }
   }))
 }
 
@@ -1210,18 +1213,16 @@ function cmdCorrect(o) {
     const j = (L.judgments || []).find((x) => x.id === id)
     const premise = trackedNow(H).premises.find((p) => p.id === id)
     if (!j || !premise) throw new LedgerError(`訂正できる判断に ${id} が無い`)
+    const snap = readSnapshot(stateDir, L)
     const before = new Map(trackedNow(H).items.map((n) => [n.id, n.state]))
     const n = L.answers.length + 1
     const r = recordItem(H, { kind: 'premise', subject: id, refs: [`correction:${id}:${n}`], item: { source: 'decision', text: clip(`${j.question} → ${text}`, 2000), reason: 'correction' } })
     const reopened = trackedNow(H).items
       .filter((x) => x.state !== before.get(x.id) && x.reopened && x.reopened.seq === r.seq)
       .map((x) => x.id)
-    L.answers.push({ id, text, dismiss: false })
     j.corrected = text
     j.conditional = false
-    L.stopped = null
-    H.decide(L, { kind: 'answer', decision: clip(`correct ${id}: ${text}`), pointers: [`path:${L.sources.request}`] })
-    persist(H, L, readSnapshot(stateDir, L))
+    answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`), redo: false })
     return { ok: true, id, run_id: b.run_id, reopened }
   }))
 }

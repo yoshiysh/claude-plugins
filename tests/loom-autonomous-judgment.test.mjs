@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { KIND, LOOM_CHECKS, findingsFile, readContract, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, LOOM_CHECKS, findingsFile, readContract, readLog, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { openLedger } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
@@ -412,5 +412,99 @@ for (const [name, bad] of [
     const r = holdRaw(s, { id: 'I:bad', case: '反映', waits: 'approval', action: 'merge する', resume: '承認される', ...bad })
     // 事項の行が 1 つも無い記録では tracked は null。
     assert.deepEqual({ code: r.code, added: rows() - before, items: (trackedOf(s)?.items ?? []).map((n) => n.id) }, { code: 2, added: 0, items: [] }, JSON.stringify(r))
+  })
+}
+
+// ---- 既に在る事項への --hold に渡した要求の欄は、記録と違えば拒む（J1） ----
+const REG = { requirement: 'G1', quote: '機能 A が動く', case: '反映' }
+// 事項の行だけが在る状態（--hold が事項の行の後で中断したときと同じ）から --hold を流し、結果・増えた行・事項の状態を返す。
+function holdExisting(t, { registered = REG, id = 'I:merge', fields }) {
+  const s = setup(t)
+  assert.equal(run(['next', '--state', s.state]).output.action, 'hand')
+  const H = openLedger(LOOM_CLI_URL, s.state)
+  const rec = (row) => { const r = H.record({ stage: 'loom', round: null, ...row }); assert.equal(r.ok, true, JSON.stringify(r)) }
+  rec({ kind: 'item', subject: 'I:merge', item: registered })
+  if (id !== 'I:merge') rec({ kind: 'split', subject: 'I:merge', item: { children: [{ id, quote: REG.quote, case: '子の場合' }] } })
+  const rows = () => readSelfRun(s.state, 'loom').run.rows.length
+  const before = rows()
+  const r = run(['record-hand', '--state', s.state, '--hold', JSON.stringify({ id, ...fields, waits: 'approval', action: 'merge する', resume: '承認される' })])
+  return { r, seen: { code: r.code, added: rows() - before, state: stateOf(s, id) } }
+}
+
+const NO_CASE = { requirement: REG.requirement, quote: REG.quote }
+for (const [name, field, opts] of [
+  ['requirement が違う', 'requirement', { fields: { ...REG, requirement: 'G2' } }],
+  ['quote が違う', 'quote', { fields: { ...REG, quote: '機能 B が動く' } }],
+  ['case が違う', 'case', { fields: { ...REG, case: '公開' } }],
+  ['case の無い記録に case を渡す', 'case', { registered: NO_CASE, fields: REG }],
+  ['分解で足した子に requirement を渡す', 'requirement', { id: 'C:merge', fields: { requirement: 'G1' } }],
+  ['分解で足した子に quote を渡す', 'quote', { id: 'C:merge', fields: { quote: REG.quote } }],
+  ['分解で足した子に case を渡す', 'case', { id: 'C:merge', fields: { case: '子の場合' } }],
+]) {
+  test(`#453-J1: 既に在る事項への --hold は、記録と合わない要求の欄を拒み、行も状態も変えない（${name}）`, (t) => {
+    const { r, seen } = holdExisting(t, opts)
+    assert.deepEqual(seen, { code: 2, added: 0, state: 'open' }, JSON.stringify(r))
+    for (const w of [opts.id ?? 'I:merge', field]) assert.ok(r.output.error.includes(w), `${w}: ${r.output.error}`)
+  })
+}
+
+for (const [name, fields] of [['記録と同じ値', REG], ['欄なし', {}]]) {
+  test(`#453-J1: 既に在る事項への --hold は、${name}なら通る`, (t) => {
+    const { r, seen } = holdExisting(t, { fields })
+    assert.deepEqual(seen, { code: 0, added: 1, state: 'held' }, JSON.stringify(r))
+  })
+}
+
+test('#453-J2: 訂正の返り値は ok・id・run_id・reopened だけで、回答は全文、決定の記録は 200 字までに縮めて 1 行残る', (t) => {
+  const s = setup(t)
+  const { run_id } = run(['next', '--state', s.state]).output
+  const j = judgment(s, {
+    id: 'J:error', question: 'エラー時の方針', step: 'judgment', chosen: '例外を投げる', rejected: ['null を返す'],
+    grounds: ['指定が無い'], assumptions: ['既定で足りる'], impact: 'やり直す',
+  })
+  assert.equal(j.code, 0, JSON.stringify(j))
+  const logged = readLog(s.state).length
+  const text = 'あ'.repeat(300)
+  const c = run(['correct', '--state', s.state, '--id', 'J:error', '--text', text])
+  assert.deepEqual(c, { code: 0, output: { ok: true, id: 'J:error', run_id, reopened: [] } })
+  const L = ledgerOf(s)
+  assert.deepEqual(L.answers, [{ id: 'J:error', text, dismiss: false }])
+  assert.deepEqual(L.judgments.map((x) => [x.corrected, x.conditional]), [[text, false]])
+  const head = 'correct J:error: '
+  assert.deepEqual(readLog(s.state).slice(logged).map((l) => [l.kind, l.decision]), [['answer', `${head}${'あ'.repeat(199 - head.length)}…`]])
+})
+
+for (const [name, first, retry] of [
+  ['correct', () => ['--id', 'J:error', '--text', 'null を返す'], () => ['--id', 'J:error', '--text', '既定値を返す']],
+  ['approve', (hold) => ['--id', 'I:merge', '--hold', hold], (hold) => ['--id', 'I:merge', '--hold', hold]],
+]) {
+  test(`#453-J2b: 契約が読めないときの ${name} は記録を何も残さずに失敗し、契約を戻せば通る`, (t) => {
+    const s = setup(t)
+    assert.equal(run(['next', '--state', s.state]).output.action, 'hand')
+    const j = judgment(s, {
+      id: 'J:error', question: 'エラー時の方針', step: 'judgment', chosen: '例外を投げる', rejected: ['null を返す'],
+      grounds: ['指定が無い'], assumptions: ['既定で足りる'], impact: 'やり直す',
+    })
+    assert.equal(j.code, 0, JSON.stringify(j))
+    const h = holdRaw(s, { id: 'I:merge', case: '反映', waits: 'approval', action: 'merge する', resume: '承認される' })
+    assert.equal(h.code, 0, JSON.stringify(h))
+    const hold = String(trackedOf(s).items.find((n) => n.id === 'I:merge').hold.seq)
+    const recorded = () => {
+      const { answers, judgments } = ledgerOf(s)
+      return { rows: readSelfRun(s.state, 'loom').run.rows.length, item: stateOf(s, 'I:merge'), log: readLog(s.state).length, answers, judgments }
+    }
+    const before = recorded()
+    const contract = path.join(s.state, 'out', 'goal', 'status.json')
+    const saved = readFileSync(contract, 'utf8')
+
+    writeFileSync(contract, '{')
+    const bad = run([name, '--state', s.state, ...first(hold)])
+    assert.equal(bad.code, 2, JSON.stringify(bad))
+    assert.deepEqual(recorded(), before, JSON.stringify(bad))
+
+    writeFileSync(contract, saved)
+    const ok = run([name, '--state', s.state, ...retry(hold)])
+    assert.equal(ok.code, 0, JSON.stringify(ok))
+    assert.equal(ledgerOf(s).answers.length, before.answers.length + 1)
   })
 }

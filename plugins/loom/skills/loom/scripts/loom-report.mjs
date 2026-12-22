@@ -269,7 +269,7 @@ export function buildReport(L, snap, d) {
   // review の成果（振り返りが決めた戻す先）。asked を持たない review の報告の本体。
   // human・goal・notes への戻しは、行動項目か notes の行に同じ出来事が出るので重ねない。
   const routeLines = arr(d.routes).filter((r) => !['human', 'goal', 'notes'].includes(r.target)).map((r) => `戻す先 ${r.target}${r.unit ? `（単位 ${r.unit}）` : ''}: ${r.cause}（出来事 ${r.event_id}）`)
-  // playbook で外した段と理由は、他の開示より先に disclosures の先頭に出す（docs/design/loom-playbook.md）。
+  // playbook で外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
   const disclosedLight = [...arr(L.disclosed_findings), ...arr(d.disclosed_findings)]
