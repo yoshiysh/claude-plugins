@@ -109,6 +109,8 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 `CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。
 
+run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
+
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
    - `step: "decision"`：決定の記録・goal の原文に答えがある。
    - `step: "investigation"`・`"experiment"`：調べるか試して分かる技術の問い。`evidence` と `versions`（`basis`・`check`）が要る。
