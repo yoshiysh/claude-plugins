@@ -657,7 +657,7 @@ export const FOLLOWUPS_SCHEMA = obj({
     basis: orNull(obj({ path: text, quote: str })),
     cause: orNull({ type: 'string', enum: [...FOLLOWUP_CAUSES] }),
     command: orNull(str),
-    // R4 で退けた理由。退けた決定の事項（id）と、照らした run と版。
+    // R4 で退けた理由。指摘が逆にしようとした決定の事項（id）、照らした run、照らした手の版。
     refused: obj({ run_id: text, items: list(text), versions: obj({ basis: orNull(text), target: orNull(text), check: orNull(text) }) }),
   }, ['refused']), refine: refusedProblems }),
   reproduced: list(text),

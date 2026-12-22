@@ -3,7 +3,7 @@
 // mode の流れが今のまま動くこと（HEAD 13a0d69b で取った値との一致）を、audit の CLI と本物の audit-run.js（偽の役）で確かめる。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, LAYER_IDS, LedgerError, openLedger, readContract, readFindings, readParentRef, readRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { frame as ledgerFrame, skillFile } from '../plugins/loom/skills/ledger/scripts/test-harness.mjs'
@@ -579,7 +579,7 @@ test('#437 必要性: 振る舞いの提案は動かせる手でも proposal に
   assert.deepEqual(stageRecord(s.state, 'test').data.findings, [])
 })
 
-test('#437 R4 を当てない場合: 手の版が無い・手の版が frame と合わない・親の参照が壊れている記録では退けず、段の記録に書いて理由を返す', async (t) => {
+test('#437 R4 を当てない場合: 手の版が無い・手の版が frame と合わない・親の参照が壊れているか無い記録では退けず、段の記録に書いて理由を返す', async (t) => {
   const resolved = (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 })
   const mismatch = await refundRun(t, refundParent(t, { history: resolved, start: { ...V1, basis: 'b2' } }))
   assert.equal(mismatch.wf.reopen.state, 'frame_mismatch')
@@ -596,6 +596,13 @@ test('#437 R4 を当てない場合: 手の版が無い・手の版が frame と
   })
   assert.equal(broken.wf.reopen.state, 'unreadable', JSON.stringify(broken.wf.reopen))
   assert.deepEqual(broken.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([broken.wf.mapped[0].items, broken.wf.mapped[0].refused], [[], []])
+  const absent = await refundRun(t, refundParent(t, { history: resolved }), {
+    beforeWrite: (s) => rmSync(path.join(s.state, 'out', 'run', 'parent.json')),
+  })
+  assert.equal(absent.wf.reopen.state, 'absent', JSON.stringify(absent.wf.reopen))
+  assert.deepEqual(absent.rec.data.findings.map((f) => f.claim), [DOUBLE])
+  assert.deepEqual([absent.wf.mapped[0].items, absent.wf.mapped[0].refused], [[], []])
 })
 
 test('#437 R4 を当てない場合: 事項を記録していない run（tracked が null）では今までどおり段の記録に書く', async (t) => {

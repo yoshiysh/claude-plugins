@@ -320,7 +320,7 @@ test('P2c report-followups: 報告に follow-up が区分ごとに出て、unver
       item('k-nr', 'no_runnable', '動かせる物の無い指摘'),
       item('k-uv', 'undetermined', '確認できなかった指摘', { cause: 'unverifiable' }),
       item('k-pp', 'proposal', '追加の提案の指摘'),
-      item('k-rr', 'reopen_refused', '前の決定を逆にする指摘', { refused: { run_id: 'R1', items: ['I1', 'I2'], versions: { basis: 'b1', target: null, check: 'c1' } } }),
+      item('k-rr', 'reopen_refused', '前の決定を逆にする指摘', { refused: { run_id: 'R1', items: ['I1', 'I2'], versions: { basis: 'b1', target: 't1', check: 'c1' } } }),
       item('k-rp', 'awaiting_repro', '再現した振る舞いの指摘'),
       item('k-np', 'awaiting_repro', '再現しなかった振る舞いの指摘'),
       item('k-na', 'awaiting_repro', '当てはまらない振る舞いの指摘'),
@@ -349,7 +349,7 @@ test('P2c report-followups: 報告に follow-up が区分ごとに出て、unver
     `${tag} 引用が合わない: 引用の合わない指摘`,
     `${tag} 動かせる物が無い: 動かせる物の無い指摘`,
     `${tag} 追加の提案（合格を止めない）: 追加の提案の指摘`,
-    `${tag} 前の決定を新しい根拠なしに逆にする指摘（R4。事項 I1・I2 を run R1 で同じ文・同じ版 basis=b1・target=null・check=c1 で決めている）: 前の決定を逆にする指摘`,
+    `${tag} 前の決定を新しい根拠なしに逆にする指摘（R4。run R1 の事項 I1・I2 で既に照らした文で、この手の版 basis=b1・target=t1・check=c1 にも決定からの変化が無い）: 前の決定を逆にする指摘`,
     `${tag} 再現しなかった: 再現しなかった振る舞いの指摘`,
     `${tag} 判定できなかった（再現が流れていない）: 再現が流れなかった振る舞いの指摘`,
   ]) assert.ok(lines.includes(want), `${want} が無い: ${JSON.stringify(lines)}`)
