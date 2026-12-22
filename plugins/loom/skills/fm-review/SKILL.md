@@ -20,7 +20,7 @@ disable-model-invocation: true
 | 区分 | パス（`stateDir` 相対） | 説明 |
 |---|---|---|
 | 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/mapping.json`, `out/partitions.json`, `out/plan.json`, `out/checks/*.json` | 観点ごとに必要な確定済み契約ファイルのみ |
-| 入力（許可） | `out/models/*.smt2`, `out/partitions/*.smt2` | 上記契約の `query_ref` 等が参照する検証 query ファイル（`fidelity` / `composition` 観点） |
+| 入力（許可） | `out/models/*.smt2`, `out/partitions/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | 上記契約の `query_ref`・`isabelle.files` 等が参照する検証 query・theory（`fidelity` / `composition` 観点） |
 | 入力（許可） | 対象ファイル（指定範囲 `spans` のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 
@@ -39,7 +39,7 @@ disable-model-invocation: true
 | `aspect` | 主な入力契約 | 確認する点 |
 |---|---|---|
 | `extraction` | `manifest`, `inventory`, 対象ファイル | 要求・目標・状態・制約の洗い出し漏れ（`omission`）・過剰追加（`addition`）・行範囲不一致・`formalizable: false` の妥当性・書かれている遷移や条件を問いに変えた箇所 |
-| `fidelity` | `manifest`, `inventory`, `models`, `mapping`, `checks`, query（`.smt2`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`） |
+| `fidelity` | `manifest`, `inventory`, `models`, `mapping`, `checks`, query（`.smt2`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。isabelle-hol の性質では、定理の `statement` の前提と結論が出典の条項に対応し、出典に無い前提・両立しない前提（空虚な仮定）が無いこと（isabelle の検査には sanity が無く、空虚な前提でも `成功` になるため） |
 | `composition` | `request`, `models`, `partitions`, `checks`, query（`.smt2`） | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
 | `nonformal` | `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
 
@@ -52,7 +52,7 @@ disable-model-invocation: true
 
 1. 確認対象の `aspect` に応じた確定済み契約ファイル・参照 query・対象ファイルの指定範囲だけを受け取り、受け取った契約ファイルの指紋を `passed_inputs` に記録する。
 2. `fidelity` 観点では `formal-method-core omission-candidates` を実行し、モデルの漏れ候補を得る。
-3. 観点ごとの項目を評価し、各項目に `{ ref, result }`（`成り立つ`・`成り立たない`・`確認できず`）を `items` に、確定した指摘と根拠を `findings` に、静的確認の判断項目への回答を `judgments` に記録する。根拠が不足するか範囲外文脈が要る項目は推測せず `確認できず` とする。
+3. 観点ごとの項目を評価し、各項目に `{ ref, result }`（`成り立つ`・`成り立たない`・`確認できず`）を `items` に、確定した指摘と根拠を `findings` に（各指摘は対象の項目の `ref` を持つ）、静的確認の判断項目への回答を `judgments` に記録する。根拠が不足するか範囲外文脈が要る項目は推測せず `確認できず` とする。
 4. `formal-method-core review-tally` で `items` と `findings` から観点の `result` を決定的に算出する。
 5. `meta.input_digests` と `payload`（`aspect`, `reviewer_model`, `passed_inputs`, `items`, `findings`, `judgments`, `result`）を組み立て、`formal-method-core validate-contract` で `$defs/ContractReviews` への適合を確認してから `out/reviews/<aspect>.json` を確定する。
 

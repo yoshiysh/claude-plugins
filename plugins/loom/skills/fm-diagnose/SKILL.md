@@ -19,7 +19,7 @@ disable-model-invocation: true
 | 区分 | パス（`stateDir` 相対） | 説明 |
 |---|---|---|
 | 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・`combinations`・`questions` を含む） |
-| 入力（許可） | `out/models/*.smt2` | モデルの `query_ref` が参照する検証 query ファイル |
+| 入力（許可） | `out/models/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | モデルの `query_ref`・`isabelle.files` が参照する検証 query・theory |
 | 入力（許可） | 対象ファイル（依頼の範囲の `spans` のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
 
@@ -31,7 +31,7 @@ disable-model-invocation: true
 
 ## 5 つの原因区分
 
-主題の種類（`counterexample` / `combination` / `question`）と原因は別の軸として扱う。
+主題の種類（`counterexample` / `combination` / `question` / `proof`）と原因は別の軸として扱う。`proof` は isabelle の検査が `成功` でないもの（記録の `proof.result`）で、根拠に出典の条項とモデルの箇所を挙げる。`成功` した検査は主題にしない（空虚な前提など、定理と出典の対応の誤りは `fidelity` の指摘として報告に出る）。証明の失敗は命題が偽であることを示さないので、`proof` を `対象が性質を満たさない` にしない。出典に照らしてモデルの欠落（遷移条件の落とし・出典に無い前提など）を示せれば `形式モデルの欠陥`、証明の不足か命題の偽かを決められなければ `原因未確認` にする。
 
 | 原因 | 選ぶ根拠 |
 |---|---|

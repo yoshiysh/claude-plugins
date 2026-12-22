@@ -239,10 +239,12 @@ flowchart TD
 | 作業場所を用意できない・`max_checks` に達した・前回の記録を消せない | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。前回の記録が `out/checks` に残ることがあるので、今回の結果として読まない |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
+- **直す段**: `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は計画、今回の実行の根拠が無い理由は実行へ戻す。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: Isabelle は証明のプロセスを別のプロセスグループで起こすので、時間の上限では子孫のグループも止める。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
 - **場所の限界**: `state_dir` の、symlink を解決した後の絶対パスに使えるのは ASCII の表示文字と空白で、`\ $ : " ' ~` は使えない（Isabelle がパスとして読めない）。`input_refs` は symlink をたどるので `state_dir` の外のファイルも読めるが、本文は契約の digest と照らし、実行するのは書き直した複製だけである。
-- **検査**: 判定は `tests/isabelle_run.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
+- **検査**: 判定は `tests/isabelle_run.rs`、受付から報告までの通し（定員の例と、遷移条件の落とし・空虚な仮定・構文の誤り・`sorry`）は `tests/isabelle_pipeline.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
 
 ## 移行順序と並存戦略
 

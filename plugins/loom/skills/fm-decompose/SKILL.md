@@ -35,7 +35,7 @@ disable-model-invocation: true
 
 1. `out/request.json`・`out/models/*.json`・`out/mapping.json` を読む（前段の作業記録は読まない）。
 2. `formal-method-core derive-graph` を実行し、依存グラフと分割候補 `candidates` を得る。
-3. 候補が 1 つ以下または分割を採らない場合は、`adopted: false` として全候補の採否理由を記録し、`boundaries`・`contracts`・`composition_conditions` を空配列にする。
+3. 候補が 1 つ以下または分割を採らない場合は、`adopted: false` として全候補の採否理由を記録し、`boundaries`・`contracts`・`composition_conditions` を空配列にする。候補が 0 件（状態機械の無いモデルなど）なら `decisions` も空配列にし、候補を作らない。分けない理由は段 8 が `result.decomposition.reason` に載せる。
 4. 分割を採る場合は、以下を設計する。
    - **採否（`decisions`）**: 全候補 ID ごとに `adopted` と理由を書く。候補の ID やノード集合を書き換えない。
    - **境界（`boundaries`）**: 採った 2 候補を跨ぐ全ての辺ごとに、`assumption`・`guarantee`・`assumption_basis`・`responsible`（保証側部分の契約 ID）を書く。`assumption_basis` は `他の部分の保証`・`依頼の既知の要求・制約`・`確認できない前提` のいずれかにし、循環を作らない。

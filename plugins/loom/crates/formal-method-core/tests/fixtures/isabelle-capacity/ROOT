@@ -1,0 +1,4 @@
+session Loom_Capacity = HOL +
+  theories
+    Loom_Capacity_Def
+    Loom_Capacity

@@ -1335,23 +1335,25 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。isabelle の検査は記録の proof と evidence_paths も渡す。出力の検査に proof_result・return_to（直す段と流し直す手順。proved では null）・evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },
         "partitions_adopted": { "type": "boolean" },
-        "judgments": { "type": "array", "items": {} }
+        "judgments": { "type": "array", "items": {} },
+        "reviews": { "description": "段 6 の確認の契約ごとに payload の aspect・result・findings", "type": "array", "items": { "type": "object", "required": ["aspect", "result"], "properties": { "aspect": { "type": "string" }, "result": { "$ref": "#/$defs/ConfirmationResult" }, "findings": { "type": "array", "items": {} } }, "additionalProperties": false } }
       },
       "additionalProperties": false
     },
     "CheckDetOutput": {
       "description": "check-det サブコマンドの出力",
       "type": "object",
-      "required": ["checks", "confirmations", "review_units"],
+      "required": ["checks", "confirmations", "review_units", "meaning"],
       "properties": {
         "checks": { "type": "array", "items": {} },
         "confirmations": { "type": "array", "items": {} },
-        "review_units": { "type": "array", "items": {} }
+        "review_units": { "type": "array", "items": {} },
+        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（fidelity が成り立たないときの直す段 model と流し直す手順。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} }
       },
       "additionalProperties": false
     },
