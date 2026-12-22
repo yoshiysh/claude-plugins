@@ -28,8 +28,8 @@ const START = Object.freeze({ kind: 'start', attempt: 'C1', stage: 'design', rou
 const BLOCK = Object.freeze({ kind: 'block', subject: 'blocked:h1', state: 'blocked' })
 const RESUME = Object.freeze({ kind: 'resume', state: 'resumed' })
 
-test('語彙: 行の種類は 12 で 6 つの類に分かれ、終了の状態・policy・遷移の求めは仕様の閉集合', () => {
-  assert.deepEqual([...RUN_ROW_KINDS].sort(), ['accept', 'block', 'child', 'end', 'limit', 'redo', 'reject', 'resume', 'rework', 'settle', 'start', 'wait'].sort())
+test('語彙: 行の種類は 17 で 7 つの類に分かれ、終了の状態・policy・遷移の求めは仕様の閉集合', () => {
+  assert.deepEqual([...RUN_ROW_KINDS].sort(), ['accept', 'block', 'child', 'end', 'item', 'limit', 'premise', 'redo', 'reject', 'reopen', 'resolve', 'resume', 'rework', 'settle', 'split', 'start', 'wait'].sort())
   // 仕様は RUN_ROW_CLASSES の向き（類 → kind の配列か、kind → 類の名前か）を決めていないので、どちらも類 → kind の配列に揃えて照らす。
   const entries = Object.entries(RUN_ROW_CLASSES)
   const byClass = entries.every(([, v]) => typeof v === 'string')
@@ -37,7 +37,7 @@ test('語彙: 行の種類は 12 で 6 つの類に分かれ、終了の状態�
     : Object.fromEntries(entries)
   const classes = Object.fromEntries(Object.entries(byClass).map(([k, v]) => [k, [...v].sort()]))
   const flat = Object.values(classes).flat()
-  assert.equal(Object.keys(classes).length, 6)
+  assert.equal(Object.keys(classes).length, 7)
   assert.deepEqual([...flat].sort(), [...RUN_ROW_KINDS].sort(), '各 kind はちょうど 1 つの類に入る')
   assert.equal(new Set(flat).size, flat.length)
   const classOf = (k) => Object.keys(classes).find((c) => classes[c].includes(k))
@@ -48,6 +48,8 @@ test('語彙: 行の種類は 12 で 6 つの類に分かれ、終了の状態�
   assert.equal(classOf('rework'), classOf('child'))
   assert.notEqual(classOf('rework'), classOf('block'))
   assert.notEqual(classOf('resume'), classOf('block'))
+  // 未解決事項の行は手でも停止でもない（未確定と停止の導出を動かさない）。
+  assert.deepEqual(classes.item, ['item', 'premise', 'reopen', 'resolve', 'split'])
   assert.deepEqual([...RUN_END_STATES].sort(), ['cancelled', 'complete', 'failed'])
   assert.deepEqual([...RUN_POLICIES].sort(), ['stop', 'try'])
   assert.deepEqual([...RUN_REQUESTS].sort(), ['accept', 'continue', 'end', 'init', 'resume'])

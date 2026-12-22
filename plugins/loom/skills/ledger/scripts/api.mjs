@@ -37,8 +37,8 @@ const SELF_RULE = RECORD_RULES.find((r) => r.policy === 'try')
 const GUARD_CAUSES = Object.freeze(['run_record_failed', 'run_ref_broken', 'run_ref_missing', 'ledger_load'])
 const ruleOf = (owner, refState) => RECORD_RULES.find((r) => (r.owners ? r.owners.includes(owner) : !OWN_OWNERS.includes(owner)) && r.refs.includes(refState))
 const STOP_ROWS = Object.freeze({ needs_input: 'wait', blocked: 'block', limit: 'limit' })
-const RECORD_KINDS = Object.freeze([...RUN_ROW_CLASSES.hand, ...RUN_ROW_CLASSES.event])
-const RECORD_FIELDS = Object.freeze(['kind', 'stage', 'round', 'subject', 'state', 'versions', 'refs'])
+const RECORD_KINDS = Object.freeze([...RUN_ROW_CLASSES.hand, ...RUN_ROW_CLASSES.event, ...RUN_ROW_CLASSES.item])
+const RECORD_FIELDS = Object.freeze(['kind', 'stage', 'round', 'subject', 'state', 'versions', 'refs', 'item'])
 const rowInvalid = (message) => causeError('run_row_invalid', message)
 const isDir = (p) => { try { return statSync(p).isDirectory() } catch { return false } }
 // 記録のための repo の照合（loom・retro の --repo、issue・probe の --run-repo）。無ければ null、実在するディレクトリなら realpath。
@@ -47,6 +47,15 @@ export function runRepoOf(raw, { flag = '--repo' } = {}) {
   const p = typeof raw === 'string' && raw ? path.resolve(raw) : null
   if (!p || !isDir(p)) throw new LedgerError(`${flag} が実在するディレクトリでない: ${raw}`)
   return realpathSync(p)
+}
+// 事項の要求が、黒板の goal の項目か受け入れ基準で、引用がその文に逐語であること。
+function checkRequirement(state, { requirement, quote }) {
+  const goal = readContract(state, KIND.GOAL)
+  if (!goal) throw rowInvalid('goal の契約が無いので、事項を要求に結び付けられない')
+  const found = [...goal.goal, ...goal.criteria].find((x) => x.id === requirement)
+  if (!found) throw rowInvalid(`goal の項目にも受け入れ基準にも無い要求: ${requirement}`)
+  const problem = quoteProblem(quote, found.text)
+  if (problem !== null) throw rowInvalid(`要求 ${requirement} の引用が合わない: ${problem}`)
 }
 const textList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
@@ -162,7 +171,8 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
     if (!RECORD_KINDS.includes(row.kind)) throw rowInvalid(`手を足す口の kind は ${RECORD_KINDS.join('・')} のどれか: ${row.kind}`)
     if (typeof row.stage !== 'string' || !row.stage || typeof row.subject !== 'string' || !row.subject) throw rowInvalid('手を足す口の行に stage か subject が無い')
     const base = `${row.stage}:${row.round === null || row.round === undefined ? '-' : row.round}:${row.subject}`
-    checkRunRow({ ...row, attempt: base })
+    const checked = checkRunRow({ ...row, attempt: base })
+    if (checked.item && checked.item.requirement !== undefined) checkRequirement(state, checked.item)
     const b = binding()
     const attempt = attemptOf(b, base)
     if (!b.target) return { ok: true, recorded: false, seq: null, duplicate: false, ended: false, attempt }

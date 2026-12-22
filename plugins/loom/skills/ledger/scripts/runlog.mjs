@@ -6,6 +6,8 @@ import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, m
 import os from 'node:os'
 import path from 'node:path'
 import { KIND, RUN_ID_RE, checkContract, checkName, placement, readContract, runEntry } from './contracts.mjs'
+import { canon } from './canon.mjs'
+import { ITEM_KINDS, applyItem, itemShape, replayItems, resentItem, trackedOf } from './items.mjs'
 import { LedgerError, OWNER_RE, causeError, causeOf, noLinkPath, realState, writeAtomic } from './store.mjs'
 
 export const RUN_ROW_CLASSES = Object.freeze({
@@ -14,6 +16,7 @@ export const RUN_ROW_CLASSES = Object.freeze({
   stop: Object.freeze(['wait', 'block', 'limit']),
   resume: Object.freeze(['resume']),
   event: Object.freeze(['rework', 'redo', 'child']),
+  item: ITEM_KINDS,
   end: Object.freeze(['end']),
 })
 export const RUN_ROW_KINDS = Object.freeze(Object.values(RUN_ROW_CLASSES).flat())
@@ -114,9 +117,9 @@ export function runsParent(start, { ref = null, env = process.env } = {}) {
 
 // ---------------- 行 ----------------
 
-const CALLER_FIELDS = ['kind', 'attempt', 'stage', 'round', 'subject', 'state', 'versions', 'refs', 'parent']
+const CALLER_FIELDS = ['kind', 'attempt', 'stage', 'round', 'subject', 'state', 'versions', 'refs', 'parent', 'item']
 const VERSION_KEYS = ['goal', 'basis', 'target', 'check']
-const NEED = { start: ['attempt', 'stage', 'subject'], settle: ['attempt', 'stage', 'subject'], reject: ['attempt', 'stage', 'subject'] }
+const NEED = Object.fromEntries([...RUN_ROW_CLASSES.hand, ...RUN_ROW_CLASSES.item].map((k) => [k, ['attempt', 'stage', 'subject']]))
 for (const k of [...RUN_ROW_CLASSES.stop, ...RUN_ROW_CLASSES.event]) NEED[k] = ['subject']
 const optText = (v) => v === null || (typeof v === 'string' && v.length > 0)
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -140,7 +143,12 @@ function callerRow(row) {
     if (!(given.round === null || (Number.isInteger(given.round) && given.round >= 1))) throw invalid('行の round が 1 以上の整数か null でない')
     r.round = given.round
   }
-  if (typeof r.state !== 'string' || !r.state) throw invalid('行の state が空でない文字列でない')
+  const isItem = classOf(kind) === 'item'
+  // 未解決事項の行の state は、当てた後の状態を追記のときに入れる（呼び手の申告を状態にしない）。
+  if (isItem && Object.hasOwn(given, 'state')) throw invalid(`${kind} の行に state は渡せない`)
+  if (!isItem && Object.hasOwn(given, 'item')) throw invalid(`${kind} の行に item は渡せない`)
+  if (isItem) r.state = null
+  else if (typeof r.state !== 'string' || !r.state) throw invalid('行の state が空でない文字列でない')
   if (kind === 'end' && !RUN_END_STATES.includes(r.state)) throw invalid(`end の行の state は ${RUN_END_STATES.join('・')} のどれか: ${r.state}`)
   if (Object.hasOwn(given, 'versions')) {
     const v = given.versions
@@ -161,6 +169,7 @@ function callerRow(row) {
     r.parent = { run: p.run, attempt: p.attempt }
   }
   for (const k of NEED[kind] || []) if (r[k] === null) throw invalid(`${kind} の行に ${k} が無い`)
+  if (isItem) r.item = itemShape(r, given.item)
   return r
 }
 // 境界（api.mjs）が記録の無い束縛でも呼び手の誤りを投げるための、行の形の照合（書かない）。
@@ -304,10 +313,26 @@ export function appendRun(dir, row, { policy, now = Date.now, io, lockWaitMs = 1
     if (typeof dir !== 'string' || !dir) throw fail('run_record_failed', '記録の場所が渡されていない')
     return withRunLock(dir, out, lockWaitMs, () => appendLocked(dir, r, now, out))
   } catch (e) {
+    if (['run_row_invalid', 'run_item_refused'].includes(causeOf(e))) throw e
     const err = ['run_record_failed', 'run_ref_broken'].includes(causeOf(e)) ? e : fsFail(e, `run の記録に追記できない: ${dir}`)
     if (policy === 'try') return { ok: false, error: err }
     throw err
   }
+}
+// 保存した未解決事項の行の、run・seq と行の欄・item の形の照合（当てた後の状態は replayItems）。揃え直した写しは当てない（欠けた証拠や版を補って読むことになる）。
+function checkItemRows(rows) {
+  let last = 0
+  for (const x of rows) {
+    if (classOf(x.kind) !== 'item') continue
+    const { run, seq, at, occurrence, state, ...given } = x
+    if (run !== rows[0].run || !Number.isInteger(seq) || seq <= last) throw invalid(`${x.kind} の行の run か seq が、この記録の続きでない（seq ${seq}）`)
+    last = seq
+    if (canon({ ...callerRow(given), state: null }) !== canon({ ...given, state: null })) throw invalid(`${x.kind} の行の欄が揃えた形でない（seq ${seq}）`)
+  }
+}
+// 記録に在る行が形に合わないか当てられないのは、書いた後に壊れた記録。
+function boardOf(rows, dir, derive = replayItems) {
+  try { checkItemRows(rows); return derive(rows) } catch (e) { throw fail('run_ref_broken', `未解決事項の行を当てられない: ${path.join(dir, ROWS)}（${e.message}）`) }
 }
 function appendLocked(dir, r, now, io) {
   const file = path.join(dir, ROWS)
@@ -328,9 +353,18 @@ function appendLocked(dir, r, now, io) {
     if (!p || classOf(p.kind) !== 'stop') return { ok: true, seq: lastResume ? lastResume.seq : null, duplicate: true }
   }
   const full = { run: accept.run, seq: 0, at: '', ...r, occurrence: lastResume ? lastResume.seq : 1 }
-  const same = rows.find((x) => sameTransition(x, full))
-  if (same) return { ok: true, seq: same.seq, duplicate: true }
-  full.seq = rows.reduce((m, x) => Math.max(m, Number.isInteger(x.seq) ? x.seq : 0), 0) + 1
+  const nextSeq = rows.reduce((m, x) => Math.max(m, Number.isInteger(x.seq) ? x.seq : 0), 0) + 1
+  if (classOf(r.kind) === 'item') {
+    const board = boardOf(rows, dir)
+    const seq = resentItem(board, full)
+    if (seq !== null) return { ok: true, seq, duplicate: true }
+    full.seq = nextSeq
+    full.state = applyItem(board, full)
+  } else {
+    const same = rows.find((x) => sameTransition(x, full))
+    if (same) return { ok: true, seq: same.seq, duplicate: true }
+    full.seq = nextSeq
+  }
   full.at = new Date(now()).toISOString()
   if (r.kind === 'end') full.last_settled = lastSettledOf(rows)
   const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW)
@@ -361,6 +395,7 @@ export function readRun(dir) {
   return {
     run_id: accept.run, run_kind: accept.run_kind, started_at: accept.at, rows, unsettled: unsettledOf(rows),
     stopped: !!p && classOf(p.kind) === 'stop', ended: !!end, end, last_settled: lastSettledOf(rows),
+    tracked: boardOf(rows, dir, trackedOf),
   }
 }
 // 開始の行のうち、同じ attempt と subject の settle の行が無いもの（reject は確定に数えない）。成否は付けない。
