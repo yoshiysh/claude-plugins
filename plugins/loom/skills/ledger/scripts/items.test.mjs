@@ -85,14 +85,14 @@ test('要求・親子・前提の出典・証拠の版・再開の理由を行�
   assert.deepEqual(got.remaining, ['I1', 'I1b'])
   assert.deepEqual(got.items[0], {
     id: 'I1', state: 'split', requirement: { id: 'G1', quote: G, case: null }, parents: [],
-    children: [{ id: 'I1a', quote: G, case: '稼働中' }, { id: 'I1b', quote: G, case: '確認不能' }], needs: [], evidence: [], versions: null, refs: [], reopened: null,
+    children: [{ id: 'I1a', quote: G, case: '稼働中' }, { id: 'I1b', quote: G, case: '確認不能' }], needs: [], evidence: [], versions: null, refs: [], reopened: null, hold: null,
   })
   assert.deepEqual(got.items[1], {
     id: 'I1a', state: 'resolved', requirement: null, parents: ['I1'], children: [], needs: [],
-    evidence: [quote('稼働中なら状態を維持する', 'docs/prd.md#RS-004')], versions: V, refs: ['check:I1a'], reopened: null,
+    evidence: [quote('稼働中なら状態を維持する', 'docs/prd.md#RS-004')], versions: V, refs: ['check:I1a'], reopened: null, hold: null,
   })
   const { reopened, ...i1b } = got.items[2]
-  assert.deepEqual(i1b, { id: 'I1b', state: 'open', requirement: null, parents: ['I1'], children: [], needs: ['P1'], evidence: [], versions: null, refs: [] })
+  assert.deepEqual(i1b, { id: 'I1b', state: 'open', requirement: null, parents: ['I1'], children: [], needs: ['P1'], evidence: [], versions: null, refs: [], hold: null })
   assert.equal(reopened.reason, 'evidence')
   const row = readRun(b.dir).rows.find((r) => r.seq === reopened.seq)
   assert.deepEqual([row.kind, row.subject, row.state, row.refs], ['reopen', 'I1b', 'open', ['finding:F-020']])
@@ -481,3 +481,22 @@ for (const [name, damage, re] of DAMAGED) {
     assert.equal(b.text(), before)
   })
 }
+
+test('保留（T7・T8）: 未解決の事項だけを保留にでき、待つものと再開の条件を持ち、揃ったものの記録で未解決に戻る。保留は残件に数える', (t) => {
+  const b = board(t)
+  b.root1('I1')
+  b.root1('I2')
+  b.resolve('I2')
+  const h = { waits: 'approval', action: 'main に merge する', resume: '利用者が承認する' }
+  assert.throws(() => b.put('hold', 'I2', h), refused('T'), '解決した事項は保留にしない')
+  assert.throws(() => b.put('hold', 'I1', { ...h, waits: 'later' }), invalid(/waits/))
+  assert.throws(() => b.put('release', 'I1', { arrived: '承認' }, { refs: ['answer:1'] }), refused('T'), '保留でない事項は解かない')
+  b.put('hold', 'I1', h)
+  assert.equal(b.item('I1').state, 'held')
+  assert.deepEqual({ ...b.item('I1').hold, seq: undefined }, { ...h, seq: undefined })
+  assert.deepEqual(b.tracked().remaining, ['I1'])
+  assert.throws(() => b.put('release', 'I1', { arrived: '承認' }), invalid(/揃ったものの記録/))
+  b.put('release', 'I1', { arrived: '承認' }, { refs: ['answer:1'] })
+  assert.equal(b.item('I1').state, 'open')
+  assert.equal(b.item('I1').hold, null)
+})

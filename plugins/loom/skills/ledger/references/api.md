@@ -635,7 +635,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `stop`（停止） | `wait`（needs_input）・`block`（blocked）・`limit` |
 | `resume`（再開） | `resume` |
 | `event`（止めない出来事） | `rework`（差し戻し）・`redo`（上限に達してやり直しを積んだ）・`child`（子の受付・停止・終わり） |
-| `item`（未解決事項） | `item`・`premise`・`split`・`resolve`・`reopen` |
+| `item`（未解決事項） | `item`・`premise`・`split`・`resolve`・`reopen`・`hold`・`release` |
 | `end`（終了） | `end` |
 
 停止は `wait`・`block`・`limit` だけ。止めない出来事と未解決事項の行を停止に数えず、再開の対象にしない（`readRun` の `stopped` は最後の停止か再開の類の行が停止のときだけ真）。`end` の行の `state` は `RUN_END_STATES`（`complete`・`cancelled`・`failed`）のどれか。
@@ -688,6 +688,8 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `split` | `{ children: [{ id, quote, case? }] }` | 子を足して分解済みにする。子の一覧は置き換え。在る id は状態を保ったまま子になる | T1 |
 | `resolve` | `{ evidence }` | 解決にする。`versions` に照らす先・対象・検査条件の版 | T5・T6 |
 | `reopen` | `{ reason, evidence? }` | 解決か分解済みを未解決に戻し、依る先を失効させる。`reason` が `evidence`・`version` なら、`versions` に `resolve` と同じ 3 つの版 | T9 |
+| `hold` | `{ waits, action, resume }` | 未解決の事項を保留にする。`waits` は待つもの（`approval`: 明示の承認が要る外部操作、`evidence`: 足りない証拠）、`action` は実行しなかった操作か足りない証拠、`resume` は再開の条件 | T7 |
+| `release` | `{ arrived }` | 保留を未解決に戻す。`refs` に揃ったもの（承認の回答など）の記録 | T8 |
 
 - `case` は、同じ文のうち受け持つ場合。無ければ文の全体。
 - `source` は `decision`（既存の決定）・`fact`（確かめた事実。`evidence` が要る）・`judgment`（自律判断）・`unverified`（未確認の事実）。証拠の足りない事実を `fact` に読み替えない。
@@ -723,12 +725,12 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 **`tracked`。** `{ items, premises, remaining }`。
 
-- `items` の項: `{ id, state, requirement, parents, children, needs, evidence, versions, refs, reopened }`。`state` は `open`・`split`・`resolved`。`evidence`・`versions`・`refs` は解決のときだけ値を持つ。`reopened` は最後に戻った理由 `{ seq, reason, from }` で、失効なら `reason: dependency` と失効の元の id。
+- `items` の項: `{ id, state, requirement, parents, children, needs, evidence, versions, refs, reopened, hold }`。`state` は `open`・`split`・`resolved`・`held`。`evidence`・`versions`・`refs` は解決のときだけ値を持つ。`reopened` は最後に戻った理由 `{ seq, reason, from }` で、失効なら `reason: dependency` と失効の元の id。`hold` は保留の間だけ `{ waits, action, resume, seq }`、ほかは null。保留は解決していないので `remaining` に残り、依る先の失効でも保留のまま。
 - `premises` の項: `{ id, source, text, needs, evidence, versions, refs, stale }`。
 - `remaining`: 要求から子を辿って届く事項のうち、解決でないものの id。
 - 類 `item` の行の無い記録では null。事項を記録していないことを表し、残件が無いことではない。`complete` の `end` や `settle` から解決を補わない。
 
-ここは関係の保存と R1・R4・T9 までを持つ。依る前提と子の状態に照らした解決の拒否（R2・R5）と条件付きの判定は `tracked` の `source`・`stale`・`children` から #442 が、保留（T7・T8）は #438 が、同じ状態の再試行（R3）は #439 が足す。`tracked` の `remaining` が空でも run の完了とは限らない。
+ここは関係の保存と R1・R4・T7・T8・T9 までを持つ。依る前提と子の状態に照らした解決の拒否（R2・R5）と条件付きの判定は `tracked` の `source`・`stale`・`children` から #442 が、同じ状態の再試行（R3）は #439 が足す。`remaining` が空でない間（未解決・分解済み・保留が残る間）は完了にしない読み替えは、今は loom の CLI が持つ（#442 が完了の境目に移す）。`tracked` の `remaining` が空でも run の完了とは限らない。
 
 ### 一覧
 

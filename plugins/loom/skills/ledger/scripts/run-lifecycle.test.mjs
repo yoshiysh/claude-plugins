@@ -29,7 +29,7 @@ const BLOCK = Object.freeze({ kind: 'block', subject: 'blocked:h1', state: 'bloc
 const RESUME = Object.freeze({ kind: 'resume', state: 'resumed' })
 
 test('語彙: 行の種類は 17 で 7 つの類に分かれ、終了の状態・policy・遷移の求めは仕様の閉集合', () => {
-  assert.deepEqual([...RUN_ROW_KINDS].sort(), ['accept', 'block', 'child', 'end', 'item', 'limit', 'premise', 'redo', 'reject', 'reopen', 'resolve', 'resume', 'rework', 'settle', 'split', 'start', 'wait'].sort())
+  assert.deepEqual([...RUN_ROW_KINDS].sort(), ['accept', 'block', 'child', 'end', 'hold', 'item', 'limit', 'premise', 'redo', 'reject', 'release', 'reopen', 'resolve', 'resume', 'rework', 'settle', 'split', 'start', 'wait'].sort())
   // 仕様は RUN_ROW_CLASSES の向き（類 → kind の配列か、kind → 類の名前か）を決めていないので、どちらも類 → kind の配列に揃えて照らす。
   const entries = Object.entries(RUN_ROW_CLASSES)
   const byClass = entries.every(([, v]) => typeof v === 'string')
@@ -49,7 +49,7 @@ test('語彙: 行の種類は 17 で 7 つの類に分かれ、終了の状態�
   assert.notEqual(classOf('rework'), classOf('block'))
   assert.notEqual(classOf('resume'), classOf('block'))
   // 未解決事項の行は手でも停止でもない（未確定と停止の導出を動かさない）。
-  assert.deepEqual(classes.item, ['item', 'premise', 'reopen', 'resolve', 'split'])
+  assert.deepEqual(classes.item, ['hold', 'item', 'premise', 'release', 'reopen', 'resolve', 'split'])
   assert.deepEqual([...RUN_END_STATES].sort(), ['cancelled', 'complete', 'failed'])
   assert.deepEqual([...RUN_POLICIES].sort(), ['stop', 'try'])
   assert.deepEqual([...RUN_REQUESTS].sort(), ['accept', 'continue', 'end', 'init', 'resume'])

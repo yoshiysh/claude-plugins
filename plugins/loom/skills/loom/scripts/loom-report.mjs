@@ -284,7 +284,22 @@ export function buildReport(L, snap, d) {
   const sourceChangeLines = arr(d.goal_source_changes).map(
     (c) => `goal の引用元が run の途中で変わった（照合はやり直していない）: ${c.key}（${c.path}${c.new_sha === null ? '。読めない' : ''}）`,
   )
+  // 回答を待たずに決めた判断。自律判断は条件付きとして、選んだ案・退けた案・根拠・仮定・外れたときの影響を先頭に出す（訂正の手がかり）。
+  const judgmentLines = arr(L.judgments).map((j) => {
+    if (j.corrected) return `判断 ${j.id} は本人が訂正した: ${j.question} → ${j.corrected}（依る事項だけを開き直した）`
+    const head = j.conditional ? `自律判断（条件付き） ${j.id}` : `根拠で決めた（${j.step}） ${j.id}`
+    const parts = [
+      `${j.question} → ${j.chosen}`,
+      ...(arr(j.rejected).length ? [`退けた案: ${j.rejected.join(' / ')}`] : []),
+      `根拠: ${arr(j.grounds).join(' / ')}`,
+      ...(arr(j.assumptions).length ? [`仮定: ${j.assumptions.join(' / ')}`] : []),
+      ...(j.impact ? [`外れたときの影響: ${j.impact}`] : []),
+      ...(arr(j.affects).length ? [`依る事項: ${j.affects.join('・')}`] : []),
+    ]
+    return `${head}: ${parts.join('。')}`
+  })
   const disclosures = [
+    ...judgmentLines,
     ...skippedLines,
     ...lightLines,
     ...followupLines(snap.followups),
