@@ -42,8 +42,8 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skills: Object.freeze(['triage', 'settle']) }),
     generator: Object.freeze({ skill: 'draft' }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
+      hand2: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
     }),
     requiredForCriteria: Object.freeze([]),
     verifyOnly: false,
@@ -55,8 +55,8 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skills: Object.freeze(['triage', 'flow', 'settle']) }),
     generator: Object.freeze({ skill: 'draft' }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
+      hand2: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
     }),
     requiredForCriteria: Object.freeze([]),
     verifyOnly: false,

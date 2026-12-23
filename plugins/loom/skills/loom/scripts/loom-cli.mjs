@@ -29,7 +29,7 @@ const KNOWN = {
   init: [
     'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases',
   ],
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files'],
   'record-hand': [
@@ -343,6 +343,154 @@ function handTargetFiles(L, stage, hand) {
   return spec ? (spec.artifact || []).flatMap((layer) => (L.layer_files && L.layer_files[layer]) || []) : []
 }
 
+// ---------------- 場合の照合（case_coverage。#440） ----------------
+// 要求の原文から固定した場合（--cases の manifest）を、段の設計・生成物の行と照らす。1 つの場合の欠けで止めず、全ての場合の欠け・矛盾・根拠の欠けを一度に返す。
+// manifest は依頼文の全ての節を、場合（cases）か理由付きの対象外（excluded）の出典（source。依頼文の逐語）で覆う。部分集合で必須の分岐を黙って落とせない。
+// 場合の行は id・条件（when）・結果（then）・全ての根拠（grounds。完全な ID）を同じ行に持ち、別の場合の条件か別の結果を持たないことを求める。
+const CASE_ID_RE = /^[A-Za-z0-9][\w./-]*$/
+const isCaseId = (v) => typeof v === 'string' && CASE_ID_RE.test(v)
+const squashText = (t) => String(t ?? '').replace(/\s+/g, '')
+const isNonBlank = (v) => typeof v === 'string' && v.trim() !== ''
+
+// 依頼文の節（。・！・？と改行で切った、空白を潰して空でない文）。raw は原文、text は空白を潰した照合用。
+// 出典は依頼文のちょうど 1 節で書く（複数の節をまたぐ・依頼全体を 1 つにまとめた出典では、別の節の条件・結果・根拠が混ざり、必須の節を落とせる）。
+const requestSections = (text) => String(text).split(/(?<=[。！？])|\n/).map((raw) => ({ raw, text: squashText(raw) })).filter((s) => s.text)
+
+export function parseCaseManifest(raw, requestText) {
+  const p = []
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new LedgerError('--cases は { cases, excluded } の object（依頼文の全ての節を場合か理由付きの対象外で覆う manifest）')
+  const extraTop = Object.keys(raw).filter((k) => !['cases', 'excluded'].includes(k))
+  if (extraTop.length) p.push(`未知の鍵 ${extraTop.join('・')}`)
+  const items = raw.cases
+  const excluded = raw.excluded === undefined ? [] : raw.excluded
+  if (!Array.isArray(items) || !items.length) p.push('cases は場合の配列（1 件以上）')
+  if (!Array.isArray(excluded)) p.push('excluded は配列')
+  const request = squashText(requestText)
+  const requested = requestSections(requestText)
+  const sections = new Map()
+  for (const s of requested) sections.set(s.text, [...(sections.get(s.text) || []), s.raw])
+  const notOneSection = (at, raw) => `${at}: source が依頼文のちょうど 1 節でない（複数の節をまたぐ・節の一部の出典は受けない）: ${raw}`
+  const caseSources = new Set()
+  const sources = []
+  const seen = new Set()
+  for (const [i, c] of (Array.isArray(items) ? items : []).entries()) {
+    const at = c && typeof c.id === 'string' ? c.id : `cases[${i}]`
+    if (!c || typeof c !== 'object' || Array.isArray(c)) { p.push(`${at}: object でない`); continue }
+    const extra = Object.keys(c).filter((k) => !['id', 'item', 'when', 'then', 'grounds', 'source'].includes(k))
+    if (extra.length) p.push(`${at}: 未知の鍵 ${extra.join('・')}`)
+    if (!isCaseId(c.id)) p.push(`${at}: id の形が誤り`)
+    else if (seen.has(c.id)) p.push(`${at}: id が重複`)
+    else seen.add(c.id)
+    for (const k of ['item', 'when', 'then', 'source']) if (!isNonBlank(c[k])) p.push(`${at}: ${k} が空でない文字列でない`)
+    if (!Array.isArray(c.grounds) || !c.grounds.every(isCaseId)) p.push(`${at}: grounds が ID の配列でない`)
+    if (!isNonBlank(c.source)) continue
+    const src = squashText(c.source)
+    if (!request.includes(src)) { p.push(`${at}: source が依頼文に逐語で無い: ${c.source}`); continue }
+    if (!sections.has(src)) { p.push(notOneSection(at, c.source)); continue }
+    sources.push(src)
+    caseSources.add(src)
+    // 条件・結果・根拠は、その場合の出典の節に要る（別の節の条件と結果を組み合わせた場合を拒む）。
+    for (const k of ['when', 'then']) if (isNonBlank(c[k]) && !src.includes(squashText(c[k]))) p.push(`${at}: ${k} が出典の節に逐語で無い: ${c[k]}`)
+    // 根拠 ID は依頼文の原文で照らす。空白を潰すと ID の境界が変わり、source は作者の写しで空白を詰められる。
+    for (const g of Array.isArray(c.grounds) ? c.grounds.filter(isCaseId) : []) if (!sections.get(src).some((raw) => hasCaseId(raw, g))) p.push(`${at}: 根拠 ${g} が出典の節に無い`)
+  }
+  for (const [i, x] of (Array.isArray(excluded) ? excluded : []).entries()) {
+    const at = `excluded[${i}]`
+    if (!x || typeof x !== 'object' || Array.isArray(x)) { p.push(`${at}: object でない`); continue }
+    const extra = Object.keys(x).filter((k) => !['source', 'reason'].includes(k))
+    if (extra.length) p.push(`${at}: 未知の鍵 ${extra.join('・')}`)
+    if (!isNonBlank(x.reason)) p.push(`${at}: reason が空でない文字列でない（対象外には理由が要る）`)
+    if (!isNonBlank(x.source)) { p.push(`${at}: source が空でない文字列でない`); continue }
+    const src = squashText(x.source)
+    if (!request.includes(src)) { p.push(`${at}: source が依頼文に逐語で無い: ${x.source}`); continue }
+    if (!sections.has(src)) { p.push(notOneSection(at, x.source)); continue }
+    if (caseSources.has(src)) { p.push(`${at}: 同じ節が場合と対象外の両方にある: ${x.source}`); continue }
+    sources.push(src)
+  }
+  // 依頼文の全ての節が、どれかの出典の節と完全に一致する（漏れなく覆う。部分文字列の一致では覆わない）。
+  const covered = new Set(sources)
+  for (const s of requested) if (!covered.has(s.text)) p.push(`依頼文の節が場合にも対象外にも無い: ${s.text}`)
+  if (p.length) throw new LedgerError(`--cases が誤り: ${p.join(' / ')}`)
+  return {
+    items: items.map((c) => ({ id: c.id, item: c.item, when: c.when, then: c.then, grounds: [...c.grounds], source: c.source })),
+    excluded: excluded.map((x) => ({ source: x.source, reason: x.reason })),
+  }
+}
+
+function parseCases(file, requestPath) {
+  let raw
+  try { raw = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { throw new LedgerError(`--cases を JSON として読めない: ${e.message}`) }
+  return parseCaseManifest(raw, readFileSync(requestPath, 'utf8'))
+}
+
+function hasCaseId(line, id) {
+  let i = line.indexOf(id)
+  while (i >= 0) {
+    const before = i === 0 ? '' : line[i - 1]
+    // 右側の . は、その連なりの後に ID の文字が続かなければ文の区切り。
+    if (!/[\w./-]/.test(before) && !/^\.*[\w/-]/.test(line.slice(i + id.length))) return true
+    i = line.indexOf(id, i + 1)
+  }
+  return false
+}
+
+// 1 つの場合の問題の列。各問題は種別の鍵（missing・when・then・conflict:<id>・ground:<id>）を持ち、層の帰属はこの鍵で照らす。
+export function caseProblems(c, cases, files) {
+  const rows = []
+  for (const f of files) {
+    if (!existsSync(f)) continue
+    for (const line of readFileSync(f, 'utf8').split('\n')) if (hasCaseId(line, c.id)) rows.push({ path: f, quote: line.trim() })
+  }
+  if (!rows.length) return [{ key: 'missing', claim: `場合 ${c.id}（${c.when} → ${c.then}）の行が無い`, path: files.find((f) => existsSync(f)) ?? files[0] ?? null, quote: '' }]
+  const out = []
+  const has = (line, t) => squashText(line).includes(squashText(t))
+  const push = (key, claim, r) => { if (!out.some((o) => o.key === key)) out.push({ key, claim, ...r }) }
+  for (const r of rows) {
+    if (!has(r.quote, c.when)) push('when', `場合 ${c.id} の行の条件が要求の「${c.when}」でない`, r)
+    if (!has(r.quote, c.then)) push('then', `場合 ${c.id} の結果が要求の「${c.then}」でない`, r)
+    for (const o of cases) {
+      if (o.id === c.id) continue
+      // 別の場合の結果（同じ結果は許す）か、別の場合の条件（自分の条件に含まれるものは除く）を含む行は矛盾。
+      const otherThen = !has(o.then, c.then) && !has(c.then, o.then) && has(r.quote, o.then)
+      const otherWhen = !has(c.when, o.when) && has(r.quote, o.when)
+      if (otherThen) push(`conflict:${o.id}`, `場合 ${c.id} の行が別の場合の結果「${o.then}」（${o.id}）を含む（矛盾）`, r)
+      else if (otherWhen) push(`conflict:${o.id}`, `場合 ${c.id} の行が別の場合の条件「${o.when}」（${o.id}）を含む（矛盾）`, r)
+    }
+  }
+  // 根拠はその場合の条件を持つ行に、完全な ID で要る（RS-0040 で RS-004 を満たさない。別の行の根拠で補えない）。
+  const own = rows.filter((r) => has(r.quote, c.when))
+  // 条件を持つ行が無ければ、条件の指摘だけを返す（根拠の欠けを重ねない）。
+  for (const g of own.length ? c.grounds : []) {
+    if (!own.some((r) => hasCaseId(r.quote, g))) push(`ground:${g}`, `場合 ${c.id} の根拠 ${g} が示されていない`, own[0] || rows[0])
+  }
+  return out
+}
+
+// case_coverage の指摘。問題の鍵ごとに層を決める: 照らす先（PRD 等の上流の層）にある問題はその層（path・quote も上流のもの）、
+// 対象の段だけの問題は段の層。上流と同じ鍵の段の問題は上流の指摘で表す（原因は上流）。段が正しくても上流の欠けは上流の指摘にする。
+export function caseCoverageFor(cases, ownFiles, ownLayer, upstream) {
+  const findings = []
+  for (const c of cases) {
+    const own = caseProblems(c, cases, ownFiles)
+    const up = []
+    for (const { layer, files } of upstream) {
+      if (!files.length) continue
+      for (const f of caseProblems(c, cases, files)) if (!up.some((u) => u.key === f.key)) up.push({ ...f, layer })
+    }
+    for (const f of up) findings.push(f)
+    for (const f of own) if (!up.some((u) => u.key === f.key)) findings.push({ ...f, layer: ownLayer })
+  }
+  return findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: f.path, quote: f.quote }))
+}
+
+function caseCoverageFindings(L, stage, hand) {
+  const cases = (L.cases && L.cases.items) || []
+  if (!cases.length) return []
+  const ownLayer = (STAGE_SPECS[stage].artifact || [])[0] || stage
+  const upstream = (STAGE_SPECS[stage].basis || []).filter((l) => l !== 'goal').map((l) => ({ layer: l, files: basisLayerFiles(L, l) }))
+  return caseCoverageFor(cases, handTargetFiles(L, stage, hand), ownLayer, upstream)
+}
+
 // goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
 const GOAL_TEXT_REL = 'out/goal/goal.json'
 const uniq = (xs) => [...new Set(xs)]
@@ -396,6 +544,8 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
       test: L.test || null,
       measure: L.measure || [],
       rules: (L.stage_rules && L.stage_rules[stage]) || null,
+      // 場合の照合だけが場合の固定を条件に持つ（他の検査の指紋は変えない）。
+      ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
     }))
   }
   return { goal: goalVer, basis, target, check: checkHash }
@@ -424,6 +574,12 @@ function cmdInit(o) {
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
   const executable = !o['no-exec']
   const layerFiles = parseLayerFiles(o['layer-files']) || {}
+  let cases = null
+  if (o.cases !== undefined) {
+    if (!playbook) throw new LedgerError('--cases は playbook の run だけが受ける')
+    const cf = resolveExistingFile(o.cases, '--cases')
+    cases = { path: cf, ...parseCases(cf, request) }
+  }
   if (spec && !layerFiles.spec) layerFiles.spec = [spec]
   // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形と、goal の基準との過不足の検査（numeric_without_measure）だけ持つ。
   let measure = []
@@ -447,6 +603,11 @@ function cmdInit(o) {
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
     const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles })
+    if (cases) {
+      L.cases = cases
+      // 対象外の節は loom が意味を判じない。理由とともに開示し、独立のレビューが確かめる。
+      for (const x of cases.excluded) L.notes.push(`場合の照合の対象外の節（意味は独立のレビューで確かめる）: 「${x.source}」 理由: ${x.reason}`)
+    }
     // 受付の行・束縛・参照は H.init が台帳より先に書き、after の後に status と初期化の手の行を書く（途中の失敗の片付けも H.init）。
     const label = mode ? `mode=${mode}` : `playbook=${playbook}`
     H.init(L, {
@@ -774,7 +935,10 @@ function cmdRecordHand(o) {
     }
     if (loomWrites && method !== 'machine') throw new LedgerError(`loom の機械検査 ${checkName} の --method は machine: ${method}`)
     // 指摘を渡さない loom の機械検査を指摘 0 件として確定させない（指摘が無いことは空の配列で明示する）。
-    if (loomWrites && o['findings-file'] === undefined) throw new LedgerError(`loom の機械検査 ${checkName} の手は --findings-file が要る（指摘が無ければ [] を渡す）`)
+    // 場合の照合は loom が自分で計算する（呼び手の指摘を受けない）。
+    const computed = loomWrites && checkName === 'case_coverage'
+    if (computed && o['findings-file'] !== undefined) throw new LedgerError('case_coverage の指摘は loom が場合と生成物から計算する（--findings-file を受けない）')
+    if (loomWrites && !computed && o['findings-file'] === undefined) throw new LedgerError(`loom の機械検査 ${checkName} の手は --findings-file が要る（指摘が無ければ [] を渡す）`)
 
     const run = H.runOf('loom')
     const runRows = run ? run.rows : []
@@ -791,11 +955,22 @@ function cmdRecordHand(o) {
 
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
+    let caseCount = null
     if (loomWrites) {
-      const fp = resolveExistingFile(o['findings-file'], '--findings-file')
       let rawFindings
-      try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
-      if (!Array.isArray(rawFindings)) throw new LedgerError('--findings-file は指摘の JSON 配列')
+      if (computed) {
+        rawFindings = caseCoverageFindings(L, stage, hand)
+        caseCount = rawFindings.length
+        // --cases の無い run では場合を照らしていない。指摘 0 件を場合の検査済みとして扱わず、報告に未検査と開示する。
+        if (!(L.cases && L.cases.items && L.cases.items.length)) {
+          const note = "場合の照合（case_coverage）は未検査: init に --cases（依頼文を覆う場合の manifest）が無い。指摘 0 件は分岐の網羅を意味しない"
+          if (!L.notes.includes(note)) L.notes.push(note)
+        }
+      } else {
+        const fp = resolveExistingFile(o['findings-file'], '--findings-file')
+        try { rawFindings = JSON.parse(readFileSync(fp, 'utf8')) } catch (e) { throw new LedgerError(`--findings-file を JSON として読めない: ${e.message}`) }
+        if (!Array.isArray(rawFindings)) throw new LedgerError('--findings-file は指摘の JSON 配列')
+      }
       // impl_tests（verify の full）の指摘は層を impl に固定した上で書く。
       const normalized = rawFindings.map((f) => {
         if (stage !== 'impl' || checkName !== 'impl_tests') return { ...f, severity: 'block' }
@@ -815,7 +990,7 @@ function cmdRecordHand(o) {
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
     persist(H, L, { ...snap, todo })
-    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions }
+    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }) }
   }))
 }
 
