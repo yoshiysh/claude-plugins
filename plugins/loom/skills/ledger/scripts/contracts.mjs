@@ -872,7 +872,7 @@ export const RUN_SELF_SCHEMA = { anyOf: [
   obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: nul, run_dir: nul, repo: orNull(text) }),
 ] }
 
-export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests'])
+export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests', 'case_coverage'])
 export const VERIFY_CHECKS = Object.freeze(['before', 'full', 'repro'])
 // goal が確定した時点の入力の指紋（goal の台帳の inputs。sha は本文のバイト列の sha256）。確定後の引用元の変化は api.mjs の goalSourceChanges がこれと比べる。
 // request は goal の init が必ず受け、答えでも置き換わらないので null を受けない（goal などは --text の答えで台帳の持ち物になると null）。
