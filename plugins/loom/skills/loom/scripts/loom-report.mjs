@@ -2,6 +2,7 @@
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
 import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, symptomState } from '../../ledger/scripts/api.mjs'
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
+import { reproHandled } from './completion.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
@@ -52,10 +53,10 @@ export const CAUSE_ADVICE = Object.freeze({
     answer_with: '不整合な記録を修正した後に CLI next を流す（修復不能なら新しい stateDir でやり直す）',
   },
   insufficient_evidence: {
-    recommendation: '必須検査を実行できる環境・証拠を整えてから同じ run で CLI next を流す',
-    impact: '必須検査の証拠が揃うまで一時停止する（周には数えない）',
+    recommendation: 'reasons が示す不足（検査の環境・検査の記録・事項の証拠）を埋めてから、同じ run で CLI next を流す',
+    impact: '必要な証拠が揃うまで一時停止する（周には数えない）',
     risk: '証拠不足のまま合格扱いにすると未検証の欠陥が残る',
-    answer_with: '検査環境や証拠を復旧した後に CLI next を流す（同じ run ID で未確定の手から再検証される）',
+    answer_with: 'reasons の手（検査環境の復旧、記録や証拠の追加）を流してから CLI next を流す。何もせずに next を流しても同じ停止になる。reasons がこの run では直せないと言うものは、そのまま報告して終える',
   },
   unknown_stage: {
     recommendation: 'todo の段が STAGE_SPECS に含まれるか確認し、新しい run でやり直す',
@@ -81,6 +82,13 @@ export const CAUSE_ADVICE = Object.freeze({
     risk: '前提を見直さずに同じ手段を繰り返しても同じ反例で落ちる',
     answer_with: '同じ黒板で続けるなら CLI expand-todo --state <stateDir>、やり直すなら新しい stateDir で CLI init',
   },
+})
+// 合格した段の版ずれ・手の欠けの停止（cause は insufficient_evidence のまま）。段は合格のままなので、同じ run の next では動かない。
+export const STALE_AUDIT_ADVICE = Object.freeze({
+  recommendation: 'run を取り消し、同じ黒板の新しい run で検査を流し直す',
+  impact: '合格した段の検査が今の成果物を確かめていないので complete にしない。新しい run は未解決の事項・判断・保留を引き継ぎ、合格済みの段も流し直す',
+  risk: '古い検査のまま完了にすると、変わった成果物の欠陥が残る',
+  answer_with: 'CLI record-hand --state <stateDir> --cancel で run を終え、取り消す前と同じ --skip・--artifact を付けた CLI expand-todo --state <stateDir> で新しい run を開く（承認待ちの保留は、新しい questions の値で承認する）',
 })
 export const GENERIC_BLOCKED = Object.freeze({
   recommendation: '止まった子スキルの原因を直してから CLI next に戻る（直せないときは新しい stateDir でやり直す）',
@@ -122,7 +130,7 @@ function limitAction(d, L, snap) {
 
 function blockedAction(d) {
   const cause = d.cause || 'unknown'
-  const adv = CAUSE_ADVICE[cause] || GENERIC_BLOCKED
+  const adv = d.stale_audit ? STALE_AUDIT_ADVICE : CAUSE_ADVICE[cause] || GENERIC_BLOCKED
   return {
     id: `blocked:${cause}`,
     kind: 'blocked',
@@ -226,12 +234,11 @@ const FOLLOWUP_LABEL = {
 function followupLines(followups) {
   const lines = []
   const tag = (stage, d) => `follow-up [${stage}/周${d.round}/手${d.hand}]`
-  const verifyOf = (stage, d) => arr(followups).find((r) => r.writer === 'verify' && r.stage === stage && r.data.entry === d.entry && r.data.round === d.round) || null
-  for (const { stage, writer, data } of arr(followups)) {
+  for (const rec of followups) {
+    const { stage, writer, data } = rec
     for (const it of arr(data.items)) {
       if (writer === 'audit' && it.class === 'awaiting_repro') {
-        const v = verifyOf(stage, data)
-        if (v && (arr(v.data.reproduced).includes(it.key) || arr(v.data.items).some((x) => x.key === it.key))) continue
+        if (reproHandled(followups, rec, it)) continue
         lines.push(`${tag(stage, data)} 判定できなかった（再現が流れていない）: ${it.claim}`)
         continue
       }
@@ -297,7 +304,11 @@ export function buildReport(L, snap, d) {
     ]
     return `${head}: ${parts.join('。')}`
   })
+  // 条件付きの完了: 自律判断に依る事項を、依る判断と組で先頭に出す（全てが無条件に満たされたとは書かない）。
+  const conditional = stop === 'complete' ? arr(d.conditional) : []
+  const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
   const disclosures = [
+    ...conditionalLines,
     ...judgmentLines,
     ...skippedLines,
     ...lightLines,
@@ -309,7 +320,9 @@ export function buildReport(L, snap, d) {
   ]
   return {
     stop,
-    headline: HEADLINE[stop](actions.length),
+    headline: conditional.length
+      ? `条件付きで完了した。事項 ${conditional.map((c) => c.id).join('・')} は自律判断に依り、判断が外れれば満たさない（開示の先頭を確かめる）`
+      : HEADLINE[stop](actions.length),
     asked: askedItems(L, snap, d),
     actions,
     disclosures,
