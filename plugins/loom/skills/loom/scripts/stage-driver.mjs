@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import {
   FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS,
-  afterRound, boardProblems, findingKey, openFindings, reorderCount, stageEntry, stageResets,
+  afterRound, boardProblems, findingKey, openFindings, reordersSince, stageEntry, stageResets,
 } from '../../ledger/scripts/api.mjs'
 import {
   HEAVY_SEVERITIES, MAX_REORDERS_PER_MEANS, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
@@ -365,7 +365,8 @@ function evaluateReorder({ todo, findings, stage, entry, round, runRows, current
   const owner = LAYER_STAGE[from]
   const trail = meansTrail({ todo, runRows, stage: owner })
   const after = trail.since === 1 ? -1 : stageResets(todo, owner)[trail.since - 2]
-  if (reorderCount(todo, from, after) < MAX_REORDERS_PER_MEANS) return reorder
+  const counted = reordersSince(todo, from, after)
+  if (counted.length < MAX_REORDERS_PER_MEANS) return reorder
 
   const at = { stage: owner, entry: stageEntry(todo, owner) }
   at.round = currentRoundFor(runRows, owner, at.entry)
@@ -375,7 +376,7 @@ function evaluateReorder({ todo, findings, stage, entry, round, runRows, current
       const key = findingKey(r.stage, r.file, f.id)
       return [key, { ...f, key, at: { stage: r.stage, entry: r.data.entry, round: r.data.round } }]
     })))
-    const stops = [...todo.reorders.filter((r, k) => k > after && r.from === from).map((r) => r.cause), cause]
+    const stops = [...counted.map((r) => r.cause), cause]
       .map((keys) => keys.map((k) => byKey.get(k)))
     return {
       action: 'hand',

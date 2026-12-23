@@ -42,7 +42,7 @@ export function stageRounds(todo, records, stage) {
   return current(todo, records).filter((r) => r.stage === stage && r.data.entry === e).reduce((m, r) => Math.max(m, r.data.round), 0)
 }
 
-export const reorderCount = (todo, layer, after = -1) => todo.reorders.filter((r, k) => k > after && r.from === layer).length
+export const reordersSince = (todo, layer, after = -1) => todo.reorders.filter((r, k) => k > after && r.from === layer)
 
 // I1・I2: 持ち主が stage の今の run の指摘のうち、その周より後に stage が周を回していないもの。
 export function openFindings(todo, records, stage) {

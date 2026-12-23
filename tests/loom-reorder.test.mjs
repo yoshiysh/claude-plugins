@@ -8,7 +8,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
-  KIND, LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readContract, readFindings, readSelfRun, readTodo, reorderCount, stageResets,
+  KIND, LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readContract, readFindings, readSelfRun, readTodo, reordersSince, stageResets,
 } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { MAX_REORDERS_PER_MEANS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
@@ -147,16 +147,18 @@ function reorderAndPass(s, h, finding) {
   return pass(s, d)
 }
 
-// probe の子を模す: 束を出した時点から周と起動数を進めた complete の status と、束の答え。
-function probeAnswer(s, p, { summary = '前提 P', verdict = 'held' } = {}) {
-  const q = JSON.parse(readFileSync(p.probe.query_file, 'utf8'))
+// probe の子を模す: 束を出した時点から周と起動数を進めた complete の status（probeStatus）と、束の答え（probeAnswer）。
+function probeStatus(s) {
   const prev = readContract(s.state, KIND.PROBE_STATUS)
-  const out = path.join(s.state, 'out', 'probe')
-  putJson(out, 'status.json', {
+  putJson(path.join(s.state, 'out', 'probe'), 'status.json', {
     schema: 1, cycle: (prev ? prev.cycle : 0) + 1, stopped: { stop: 'complete', reasons: ['r'] }, questions: [], pending: null, events: [], calls: [],
     agents_total: (prev ? prev.agents_total : 0) + 2, unseen: [],
   })
-  putJson(out, `answer-${p.probe.bundle_id}.json`, {
+}
+function probeAnswer(s, p, { summary = '前提 P', verdict = 'held' } = {}) {
+  const q = JSON.parse(readFileSync(p.probe.query_file, 'utf8'))
+  probeStatus(s)
+  putJson(path.join(s.state, 'out', 'probe'), `answer-${p.probe.bundle_id}.json`, {
     schema: 1, bundle_id: p.probe.bundle_id, undecided: [], groups: null,
     judgments: [{
       intent_id: 'I1', key: q.intents[0].key, verdict, summary, quote: q.facts[0].claim, support: [], basis: q.intents[0].basis, added_findings: [],
@@ -528,13 +530,14 @@ for (const [name, froms, rows, want] of TRAIL_CASES) {
   })
 }
 
-test('#415 黒板の導出: stageResets は段を戻した並べ直しの位置を起きた順に返し、reorderCount は after より後だけを数える', () => {
+test('#415 黒板の導出: stageResets は段を戻した並べ直しの位置を起きた順に返し、reordersSince は after より後だけを起きた順に返す', () => {
   const todo = {
     schema: 1, playbook: 'p', run: 1, items: ['prd', 'spec', 'test'].map((stage) => ({ stage, state: 'pending' })),
     reorders: ['spec', 'prd', 'spec', 'test', 'spec'].map((from, i) => ({ from, cause: [`test/findings-1-${i + 1}-1-2-llm#F1`] })),
   }
   assert.deepEqual(['prd', 'spec', 'test', 'impl'].map((x) => stageResets(todo, x)), [[1], [0, 1, 2, 4], [0, 1, 2, 3, 4], []])
-  assert.deepEqual([undefined, -1, 0, 2, 4].map((after) => reorderCount(todo, 'spec', after)), [3, 3, 2, 1, 0])
+  const spec = todo.reorders.filter((r) => r.from === 'spec')
+  assert.deepEqual([undefined, -1, 0, 2, 4].map((after) => reordersSince(todo, 'spec', after)), [spec, spec, spec.slice(1), spec.slice(2), []])
 })
 
 // ---------------- 並べ直しの probe ----------------
@@ -555,7 +558,11 @@ test('#415 probe の取り違え: 周の途中で対象の版が変わって同�
   const p = endRound(s, test3, [F('spec', '欠陥 3')])
   assert.deepEqual([p.hand, p.cut, p.stage, p.subject, p.trial.means], ['probe', 'reorder_limit', 'spec', 'e3:spec:probe:reorder:round-2', 'initial'])
   assert.notEqual(p.probe.bundle_id, inStage.probe.bundle_id)
-  assert.notEqual(recordProbe(s, p).code, 0, '段の中の probe の答えを流用できない')
+  // probe が流れて complete でも、在るのが段の中の束の答えだけなら、自分の束の答えが無いことで拒む。
+  probeStatus(s)
+  const reuse = recordProbe(s, p)
+  assert.notEqual(reuse.code, 0, '段の中の probe の答えを流用できない')
+  assert.match(reuse.output.error, /probe の答え.*が無い/)
   const rec = confirmProbe(s, p, { summary: '並べ直しの前提' })
   assert.equal(rec.subject, p.subject)
   const d = next(s)

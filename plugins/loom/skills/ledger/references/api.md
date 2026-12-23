@@ -164,7 +164,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
-| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
+| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
@@ -529,7 +529,7 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 | `stageEntry(todo, stage)` | int ≥ 1 か `null` | `items` に無ければ `null`。あれば `1 + resets(stage).length`（I7）。todo だけから決まる |
 | `stageRounds(todo, records, stage)` | int ≥ 0 | 今の run・`stage`・今の入りの記録の `round` の最大。無ければ 0 |
 | `stageResets(todo, stage)` | 位置の配列 | `resets(stage)` の各要素の位置 `k`。起きた順。`items` に無ければ空。入り `e ≥ 2` を作った並べ直しの位置は `stageResets(todo, stage)[e − 2]`（`epoch`） |
-| `reorderCount(todo, layer, after = −1)` | int ≥ 0 | `from === layer` で位置が `after` より大きい並べ直しの数。`after` を省けば全て |
+| `reordersSince(todo, layer, after = −1)` | 並べ直しの列 | `from === layer` で位置が `after` より大きい並べ直しを起きた順に。`after` を省けば全て |
 | `openFindings(todo, records, stage)` | 指摘の項の配列 | 下の規則 |
 | `afterRound(todo, records, stage)` | `{ kind: 'none', revive }`・`{ kind: 'reorder', from, cause, revive }`・`{ kind: 'unplaceable', layers, revive }` | 段の今の入りの最後の周の後に書くこと。下の規則 |
 | `findingsFile({ run, entry, round, hand, check })` | ファイル名 | `findings-${run}-${entry}-${round}-${hand}-${check}.json` |
@@ -563,7 +563,7 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 
 B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4 の (ii)・(iv)・B5 の「最後の周」の比べる相手から除く（定まらない値を比べず、1 つの崩れが余計な番号を出さないため）。B2・B3・B6 は `epoch` を使わないので、除かずに照らす。B4 の (ii) は I4 の「止まった周の直後に並べ直しが続く」と同じ: 並べ直し `k` の前に起きた周は `epoch < k` の周に等しく、`S[k]` がその最後の周であることが、間にほかの周が無いことになる。
 
-**定義域と呼ぶ順。** `stageEntry`・`stageResets`・`reorderCount`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
+**定義域と呼ぶ順。** `stageEntry`・`stageResets`・`reordersSince`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
 
 1. 周を始める前（手 1 の前）に `boardProblems` を呼ぶ。空でなければ止まる（どう返すかは P2）。
 2. 周の記録を全て書いた後に `boardProblems` を呼ぶ。周の後の黒板に当たらなければ止まる。当たれば `afterRound` を呼ぶ。

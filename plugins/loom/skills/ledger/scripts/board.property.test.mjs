@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { LAYER_IDS, LAYER_STAGE, STAGE_IDS, afterRound, boardProblems, openFindings, reorderCount, stageEntry, stageResets, stageRounds } from './api.mjs'
+import { LAYER_IDS, LAYER_STAGE, STAGE_IDS, afterRound, boardProblems, openFindings, reordersSince, stageEntry, stageResets, stageRounds } from './api.mjs'
 import { validFinding, validFindings, validTodo } from './test-harness.mjs'
 
 // 同じ層の並べ直しの上限と手段の数（loom の規則の写し。正本は 1 つの手段で 2 回まで、手段は 4 つ）。
@@ -213,13 +213,13 @@ function checkState(st, fail) {
   }
   for (const [k, o] of st.truth) if (o === null && allOpen.has(k)) fail('H2', where, { key: k })
   for (const l of LAYER_IDS) {
-    const c = reorderCount(td, l)
+    const c = reordersSince(td, l).length
     if (c !== (st.count[l] || 0)) fail('H5', where, { layer: l, got: c, want: st.count[l] || 0 })
   }
   const probs = boardProblems(td, recs)
   if (probs.length) fail('H6', where, { problems: probs })
 }
-// 手段の数え方が使う導出: 段を戻した並べ直しの位置（stageResets）と、位置 after より後の並べ直しの数（reorderCount の第 3 引数）。
+// 手段の数え方が使う導出: 段を戻した並べ直しの位置（stageResets）と、位置 after より後の並べ直しの列（reordersSince の第 3 引数）。
 function checkResets(st, fail) {
   const td = todoOf(st)
   const where = st.trail.join(' > ') || '(周無し)'
@@ -231,8 +231,8 @@ function checkResets(st, fail) {
   for (const l of LAYER_IDS) {
     const after = st.after[l] ?? -1
     const want = (st.count[l] || 0) - st.reorders.slice(0, after + 1).filter((r) => r.from === l).length
-    const got = reorderCount(td, l, after)
-    if (got !== want || got > REORDER_LIMIT) fail('reorderCount', where, { layer: l, after, got, want })
+    const got = reordersSince(td, l, after).length
+    if (got !== want || got > REORDER_LIMIT) fail('reordersSince', where, { layer: l, after, got, want })
   }
 }
 function checkPre(pre, where, fail, hit) {

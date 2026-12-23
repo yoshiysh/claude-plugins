@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_MAP, LAYER_STAGE, LedgerError, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
-  afterRound, boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reorderCount, stageEntry, stageRounds,
+  afterRound, boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reordersSince, stageEntry, stageRounds,
 } from './api.mjs'
 import { FINDINGS_SCHEMA, REGISTRY } from './contracts.mjs'
 import { bytesOf, isLedgerError, makeState, skillFile, tmpRoot, validFinding, validFindings, validTodo } from './test-harness.mjs'
@@ -396,7 +396,7 @@ test('X1a 導出の例（境界）: spec の入り 1 に周 1〜10（各周に s
   assert.deepEqual(boardProblems(validTodo(), records), [])
 })
 
-test('X1b 導出の例（境界）: prd・spec を 9 回往復して spec の入りが 10 なら stageEntry は 10、stageRounds は 1、openFindings(spec) は入り 10 の指摘、reorderCount(prd) は 9、boardProblems は []', () => {
+test('X1b 導出の例（境界）: prd・spec を 9 回往復して spec の入りが 10 なら stageEntry は 10、stageRounds は 1、openFindings(spec) は入り 10 の指摘、reordersSince(prd) は 9 件、boardProblems は []', () => {
   const records = []
   const reorders = []
   for (let k = 1; k <= 9; k++) {
@@ -409,7 +409,7 @@ test('X1b 導出の例（境界）: prd・spec を 9 回往復して spec の入
   assert.equal(stageEntry(td, 'spec'), 10)
   assert.equal(stageRounds(td, sorted, 'spec'), 1)
   assert.deepEqual(keys(openFindings(td, sorted, 'spec')), ['spec/findings-1-10-1-4-llm#F1'])
-  assert.equal(reorderCount(td, 'prd'), 9)
+  assert.equal(reordersSince(td, 'prd').length, 9)
   assert.deepEqual(boardProblems(td, sorted), [])
 })
 
