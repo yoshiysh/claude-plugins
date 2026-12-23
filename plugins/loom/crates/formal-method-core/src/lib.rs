@@ -37,6 +37,7 @@ pub mod verdict;
 mod complete_return;
 mod extract_skeleton;
 mod mapping_rows;
+mod missing_checks;
 mod omission_candidates;
 mod partition_assemble;
 mod partition_models;

@@ -5,6 +5,7 @@ use crate::contract::{
     validate_against_def,
 };
 use crate::error::InputError;
+use crate::missing_checks::missing_checks;
 use crate::schema;
 use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
 use crate::types;
@@ -110,19 +111,6 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
 
     for space in spaces {
         let files = collect_contract_files(&state_dir, space);
-        if files.is_empty() {
-            if next_space.is_none() {
-                next_space = Some(space.clone());
-            }
-            space_statuses.push(json!({
-                "space": space,
-                "state": "missing",
-                "files": [],
-                "problems": [],
-            }));
-            continue;
-        }
-
         let def_name = contract_def_name(space);
         let mut invalid_problems = Vec::new();
         let mut stale_reasons = Vec::new();
@@ -188,13 +176,31 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
             file_records.push(json!({ "path": rel, "digest": digest }));
         }
 
-        let (state, problems) = if !invalid_problems.is_empty() {
+        let mut missing_records = Vec::new();
+        if space == "checks" {
+            match missing_checks(&state_dir) {
+                Ok(missing) => missing_records.extend(
+                    missing
+                        .iter()
+                        .flatten()
+                        .map(|m| format!("計画の検査 {} の有効な記録が無い", m.id)),
+                ),
+                Err(e) => {
+                    invalid_problems.push(format!("計画から検査を取り出せない: {}", e.line()));
+                }
+            }
+        }
+
+        let (state, mut problems) = if !invalid_problems.is_empty() {
             ("invalid", invalid_problems)
         } else if !stale_reasons.is_empty() {
             ("stale", stale_reasons)
+        } else if files.is_empty() || !missing_records.is_empty() {
+            ("missing", Vec::new())
         } else {
             ("fresh", Vec::new())
         };
+        problems.append(&mut missing_records);
 
         if state != "fresh" && next_space.is_none() {
             next_space = Some(space.clone());

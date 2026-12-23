@@ -61,17 +61,17 @@ struct RunChecksInput {
 /// 検査が使う adapter の既定（計画の検査に `adapter` が無いとき・sanity・mutation）。
 const DEFAULT_ADAPTER: &str = "z3";
 
-struct PlannedCheck {
-    id: String,
+pub(crate) struct PlannedCheck {
+    pub(crate) id: String,
     adapter: String,
-    kind: String,
+    pub(crate) kind: String,
     /// `target_id` の性質を持つモデル。モデルが違えば、同じ id の性質も別のもの。
     model_id: Option<String>,
-    target_id: Option<String>,
+    pub(crate) target_id: Option<String>,
     expected: String,
     with_model: bool,
     tool_time_limit_seconds: u64,
-    depends_on: Vec<String>,
+    pub(crate) depends_on: Vec<String>,
     input_refs: Vec<String>,
 }
 
@@ -113,7 +113,7 @@ fn not_applicable_metric(reason: &str) -> Value {
     json!({ "status": "該当なし", "reason": reason })
 }
 
-fn read_json_file(path: &Path, label: &str) -> Result<(Value, String), InputError> {
+pub(crate) fn read_json_file(path: &Path, label: &str) -> Result<(Value, String), InputError> {
     let bytes = fs::read(path)
         .map_err(|e| InputError::new(format!("{label} を読めない（{}）: {e}", path.display())))?;
     let digest = sha256_bytes(&bytes);
@@ -218,7 +218,7 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
 }
 
 /// `out/plan.json` の `payload` から実行対象の検査一覧（`checks` + `sanity` + `mutations`）を組み立てる。
-fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputError> {
+pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputError> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut checks_by_id: BTreeMap<String, (u64, Vec<String>)> = BTreeMap::new();
@@ -535,7 +535,7 @@ impl EvaluatedCheck {
     }
 }
 
-fn parse_record(bytes: &[u8]) -> Option<Value> {
+pub(crate) fn parse_record(bytes: &[u8]) -> Option<Value> {
     let record: Value = serde_json::from_slice(bytes).ok()?;
     validate_against_def("ContractChecks", &record)
         .is_empty()

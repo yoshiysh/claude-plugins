@@ -77,6 +77,7 @@ fn write_plan(dir: &Path, refs: &[&str], limit: u64) {
             }],
             "checks": [{
                 "id": "c-tlc", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                "inventory_property_ids": ["p1"],
                 "adapter": "tlc", "input_refs": refs, "expected": "unsat",
                 "tool_time_limit_seconds": limit, "depends_on": []
             }],
@@ -449,6 +450,7 @@ fn check_plan_rejects_a_tlc_check_without_its_cfg_or_extra_inputs() {
                         "chosen": { "tool": "tlc", "formalism": "tla+", "guarantee": "範囲を限った検査",
                                     "reason_code": "finite-tlc", "reason": "x" } }],
                     "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                        "inventory_property_ids": ["p1"],
                         "adapter": "tlc", "input_refs": refs, "expected": "unsat",
                         "tool_time_limit_seconds": 30, "depends_on": [] }],
                     "sanity": [], "mutations": [] },
@@ -509,6 +511,7 @@ fn check_plan_rejects_a_config_whose_name_differs_from_the_query() {
                     "chosen": { "tool": "tlc", "formalism": "tla+", "guarantee": "範囲を限った検査",
                                 "reason_code": "finite-tlc", "reason": "x" } }],
                 "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                    "inventory_property_ids": ["p1"],
                     "adapter": "tlc", "input_refs": ["q/Ref.tla", "q/Env.cfg"], "expected": "unsat",
                     "tool_time_limit_seconds": 30, "depends_on": [] }],
                 "sanity": [], "mutations": [] },
@@ -607,6 +610,7 @@ fn check_plan_rejects_a_tlc_check_whose_model_has_no_config_ref() {
                     "chosen": { "tool": "tlc", "formalism": "tla+", "guarantee": "範囲を限った検査",
                                 "reason_code": "finite-tlc", "reason": "x" } }],
                 "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                    "inventory_property_ids": ["p1"],
                     "adapter": "tlc", "input_refs": ["q/Ref.tla", "q/Ref.cfg"], "expected": "unsat",
                     "tool_time_limit_seconds": 30, "depends_on": [] }],
                 "sanity": [], "mutations": [] },
@@ -1148,7 +1152,7 @@ fn a_success_that_contradicts_the_contract_is_dropped_even_with_the_current_dige
 #[test]
 fn status_follows_the_model_and_the_inputs_of_a_tlc_record() {
     let s = Stage::new("status");
-    s.succeed(&["c-tlc"]);
+    s.succeed(&["c-tlc", "c-other"]);
     let (state, problems) = s.status();
     assert_eq!(state, "fresh", "{problems}");
 
