@@ -1,13 +1,15 @@
 //! 契約台帳（`ledger.json`）、状態空間の鮮度判定（`status`）、判断ログ（`decisions.tsv`）。
 
-use crate::contract::{contract_def_name, contract_rel_path, multi_file_dir, validate_against_def};
+use crate::contract::{
+    contract_def_name, contract_rel_path, multi_file_dir, resolve_in_state_dir,
+    validate_against_def,
+};
 use crate::error::InputError;
 use crate::schema;
 use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
 use crate::types;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -103,24 +105,11 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
     let spaces = schema::enum_values("StateSpace")
         .ok_or_else(|| InputError::new("StateSpace 列挙が無い"))?;
 
-    // まず実ファイルの現在指紋マップを作る
-    let mut current_digests: BTreeMap<String, String> = BTreeMap::new();
-    let mut space_files: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for space in spaces {
-        let files = collect_contract_files(&state_dir, space);
-        for rel in &files {
-            if let Ok(d) = hash_file(&state_dir.join(rel)) {
-                current_digests.insert(rel.clone(), d);
-            }
-        }
-        space_files.insert(space.clone(), files);
-    }
-
     let mut space_statuses = Vec::new();
     let mut next_space: Option<String> = None;
 
     for space in spaces {
-        let files = &space_files[space];
+        let files = collect_contract_files(&state_dir, space);
         if files.is_empty() {
             if next_space.is_none() {
                 next_space = Some(space.clone());
@@ -139,7 +128,7 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
         let mut stale_reasons = Vec::new();
         let mut file_records = Vec::new();
 
-        for rel in files {
+        for rel in &files {
             let full = state_dir.join(rel);
             let bytes = match fs::read(&full) {
                 Ok(b) => b,
@@ -182,12 +171,17 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
                 for dep in digests {
                     let dep_path = dep.get("path").and_then(Value::as_str).unwrap_or("");
                     let dep_digest = dep.get("digest").and_then(Value::as_str).unwrap_or("");
-                    match current_digests.get(dep_path) {
-                        None => stale_reasons.push(format!("{rel}: 前段 {dep_path} が存在しない")),
-                        Some(actual) if actual != dep_digest => stale_reasons.push(format!(
+                    let actual = resolve_in_state_dir(&state_dir, dep_path)
+                        .map_err(|e| e.line().to_string())
+                        .and_then(|p| fs::read(p).map_err(|e| e.to_string()))
+                        .map(|bytes| sha256_bytes(&bytes));
+                    match actual {
+                        Err(e) => stale_reasons
+                            .push(format!("{rel}: 前段 {dep_path} を読めない（{e}）")),
+                        Ok(actual) if actual != dep_digest => stale_reasons.push(format!(
                             "{rel}: 前段 {dep_path} の指紋が変わった（記録={dep_digest}, 現在={actual}）"
                         )),
-                        _ => {}
+                        Ok(_) => {}
                     }
                 }
             }

@@ -2,6 +2,7 @@
 \* fm-run の検査ごとの検証器の割り当てと、検証器が無いときの未実行の記録（#340）。
 \* run-checks は、検査の adapter の検証器を準備し、準備できなければ実行せず `未実行` と理由を記録する。
 \* 別の adapter に黙って流さず、記録を落とさず、性質を `検証済み` にせず、状態を `停止` にする。
+\* 流す前に、計画の全検査（絞り込みの対象外も）の古い記録を消し、消せなければ何も流さずに止まる（#391）。
 EXTENDS Naturals, FiniteSets
 
 CONSTANT Mut
@@ -16,35 +17,58 @@ Outs     == {"clean", "viol", "garbled", "limit", "noproof"}
 \* isabelle の証明の失敗は反例でない
 OutsOf(a) == IF a = "isabelle" THEN Outs \ {"viol"} ELSE Outs \ {"noproof"}
 
-VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc
+\* prev: 残してはいけない成功の記録（いまの入力と違うか、契約と食い違う）が out/checks にある。sweepFailed: 掃除に失敗したことの履歴
+VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed
 
-vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc>>
+vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed>>
 
 Usable(a) == a \in Impl /\ found[a]
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
   /\ plan \in [Checks -> Adapters]
-  /\ st \in [Checks -> {"pending", "ran", "recorded", "dropped", "skipped", "rejected"}]
+  /\ st \in [Checks -> {"pending", "ran", "recorded", "dropped", "skipped", "rejected", "excluded"}]
   /\ ranOn \in [Checks -> Adapters \cup {"none"}]
   /\ verdict \in [Checks -> {"none", "ok", "unrun", "failed", "cex", "timeout"}]
   /\ outc \in [Checks -> Outs \cup {"none"}]
   /\ reason \in [Checks -> BOOLEAN]
-  /\ phase \in {"running", "done"}
+  /\ phase \in {"sweep", "running", "done", "halted"}
   /\ status \in {"none", "complete", "stopped"}
   /\ prop \in {"none", "verified", "unconfirmed"}
+  /\ prev \in [Checks -> BOOLEAN]
+  /\ sweepFailed \in BOOLEAN
 
 Init ==
   /\ found \in [Adapters -> BOOLEAN]
   /\ plan \in [Checks -> Adapters]
-  /\ st = [c \in Checks |-> "pending"]
+  \* excluded は絞り込み（only_check_ids・adapter）の対象外。1 つは対象に入る
+  /\ st \in [Checks -> {"pending", "excluded"}]
+  /\ \E c \in Checks : st[c] = "pending"
+  /\ prev \in [Checks -> BOOLEAN]
+  /\ sweepFailed = FALSE
   /\ ranOn = [c \in Checks |-> "none"]
   /\ verdict = [c \in Checks |-> "none"]
   /\ outc = [c \in Checks |-> "none"]
   /\ reason = [c \in Checks |-> FALSE]
-  /\ phase = "running"
+  /\ phase = "sweep"
   /\ status = "none"
   /\ prop = "none"
+
+\* 流す前の掃除。変異 sweeptarget は絞り込みの対象の検査だけを掃除する
+Sweep ==
+  /\ phase = "sweep"
+  /\ prev' = [c \in Checks |-> Mut = "sweeptarget" /\ prev[c] /\ st[c] = "excluded"]
+  /\ phase' = "running"
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, status, prop, outc, sweepFailed>>
+
+\* 消せない・ロックを取れない。何も流さずに止まる。変異 sweepcontinue は記録を残したまま流す
+SweepFail ==
+  /\ phase = "sweep" /\ \E c \in Checks : prev[c]
+  /\ sweepFailed' = TRUE
+  /\ IF Mut = "sweepcontinue"
+       THEN phase' = "running" /\ UNCHANGED <<status, prop>>
+       ELSE phase' = "halted" /\ status' = "stopped" /\ prop' = "unconfirmed"
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev>>
 
 \* 変異 runnotimpl: 実行 adapter の有無を見ず、見つかっただけで走らせる
 UsableM(a) == IF Mut = "runnotimpl" THEN found[a] ELSE Usable(a)
@@ -90,33 +114,36 @@ RunWith(c, o) ==
                  /\ verdict' = [verdict EXCEPT ![c] = "unrun"]
                  /\ reason' = [reason EXCEPT ![c] = TRUE]
                  /\ UNCHANGED <<ranOn, outc>>
-  /\ UNCHANGED <<found, plan, phase, status, prop>>
+  /\ UNCHANGED <<found, plan, phase, status, prop, prev, sweepFailed>>
 
-\* 入力を読めない・準備できない（TLC の .cfg が無い、isabelle の作業場所を作れないなど）、前回の記録を消せない検査は、記録を書かず skipped に入る。
+\* 入力を読めない・準備できない（TLC の .cfg が無い、isabelle の作業場所を作れないなど）検査は、記録を書かず skipped に入る。
 \* 検証器の有無を見る前に決まるものがあるので、検証器を使えることを前提にしない。
 \* 判定は付かない（未確認）ので、性質は検証済みにならず、状態は停止。変異 skipok は skipped に成功を付ける
 Skip(c) ==
   /\ phase = "running" /\ st[c] = "pending"
   /\ st' = [st EXCEPT ![c] = "skipped"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "skipok" THEN "ok" ELSE "none"]
-  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc>>
+  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed>>
 
 \* isabelle の入力を拒んだ検査（対象との食い違い・許可していない書き方）は、走らせずに未実行と結果の内訳を記録する。変異 rejectok は成功にする
 Reject(c) ==
   /\ phase = "running" /\ st[c] = "pending" /\ UsableM(plan[c]) /\ plan[c] = "isabelle"
   /\ st' = [st EXCEPT ![c] = "rejected"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "rejectok" THEN "ok" ELSE "unrun"]
-  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc>>
+  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed>>
 
 RunCheck(c) == (\E o \in Outs : RunWith(c, o)) \/ Skip(c) \/ Reject(c)
 
 Unrunnable == \E c \in Checks : st[c] = "recorded" /\ reason[c]
 
+\* 集約が読む判定。この run で判定が付かない検査は、out/checks に残る記録を読む
+Eff(c) == IF verdict[c] = "none" /\ prev[c] THEN "ok" ELSE verdict[c]
+
 \* 性質は、全ての検査が成功のときだけ検証済み（変異 unrunverified は未実行を無視する）
 AllOk ==
   IF Mut = "unrunverified"
-    THEN \A c \in Checks : verdict[c] \in {"ok", "unrun"}
-    ELSE \A c \in Checks : verdict[c] = "ok"
+    THEN \A c \in Checks : Eff(c) \in {"ok", "unrun"}
+    ELSE \A c \in Checks : Eff(c) = "ok"
 
 Aggregate ==
   /\ phase = "running"
@@ -127,11 +154,11 @@ Aggregate ==
                ELSE IF Mut = "nofailstop" THEN (IF Unrunnable THEN "stopped" ELSE "complete")
                ELSE IF Unrunnable \/ ~AllOk THEN "stopped" ELSE "complete"
   /\ prop' = IF AllOk THEN "verified" ELSE "unconfirmed"
-  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc>>
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev, sweepFailed>>
 
-Done == phase = "done" /\ UNCHANGED vars
+Done == phase \in {"done", "halted"} /\ UNCHANGED vars
 
-Next == (\E c \in Checks : RunCheck(c)) \/ Aggregate \/ Done
+Next == Sweep \/ SweepFail \/ (\E c \in Checks : RunCheck(c)) \/ Aggregate \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -140,8 +167,8 @@ Spec == Init /\ [][Next]_vars
 NoCrossAdapter == \A c \in Checks : ranOn[c] \in {"none", plan[c]}
 \* 実行 adapter の無い検証器では走らない
 RanOnlyImplemented == \A c \in Checks : ranOn[c] = "none" \/ ranOn[c] \in Impl
-\* 終わったとき、全ての検査に記録がある
-AllRecorded == phase = "done" => \A c \in Checks : st[c] \in {"ran", "recorded", "skipped", "rejected"}
+\* 終わったとき、対象の全ての検査に記録か飛ばした理由がある
+AllRecorded == phase = "done" => \A c \in Checks : st[c] \in {"ran", "recorded", "skipped", "rejected", "excluded"}
 \* 準備できなかった検査は未実行
 UnavailIsUnrun == \A c \in Checks : st[c] = "recorded" => verdict[c] = "unrun"
 \* 準備できなかった検査は理由コードを持つ
@@ -164,11 +191,17 @@ RejectIsUnrun == \A c \in Checks : st[c] = "rejected" => verdict[c] = "unrun"
 NotOkStops == phase = "done" => (prop # "verified" => status = "stopped")
 \* 飛ばした検査は判定を持たない
 SkipNoVerdict == \A c \in Checks : st[c] = "skipped" => verdict[c] = "none"
+\* 検証済みは、この run で得た成功だけから出す（残った古い成功を数えない）
+StaleNotVerified == prop = "verified" => \A c \in Checks : verdict[c] = "ok"
+\* 掃除に失敗したら、検査を 1 つも処理せずに停止し、性質は未確認
+SweepFailHalts ==
+  sweepFailed => /\ phase = "halted" /\ status = "stopped" /\ prop = "unconfirmed"
+                 /\ \A c \in Checks : st[c] \in {"pending", "excluded"}
 
 \* ---- 証人（破れる＝その状態に届く道がある） ----
 W_Unavail  == ~(\E c \in Checks : st[c] = "recorded")
 W_Ran      == ~(\E c \in Checks : st[c] = "ran")
-W_Stop     == status # "stopped"
+W_Stop     == ~(phase = "done" /\ status = "stopped")
 W_Complete == status # "complete"
 W_Verified == prop # "verified"
 W_TlcRan   == ~(\E c \in Checks : st[c] = "ran" /\ ranOn[c] = "tlc")
@@ -181,4 +214,6 @@ W_NotImplFound == ~(\E c \in Checks : st[c] = "recorded" /\ found[plan[c]] /\ pl
 W_IsabelleProved == ~(\E c \in Checks : ranOn[c] = "isabelle" /\ verdict[c] = "ok")
 W_NoProof  == ~(\E c \in Checks : outc[c] = "noproof")
 W_Reject   == ~(\E c \in Checks : st[c] = "rejected")
+W_Halted   == phase # "halted"
+W_ExcludedDone == ~(phase = "done" /\ \E c \in Checks : st[c] = "excluded")
 ====
