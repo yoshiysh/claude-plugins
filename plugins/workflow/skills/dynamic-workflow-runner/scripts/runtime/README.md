@@ -98,10 +98,55 @@ Default limits are two agent calls, two concurrent workers and 60 seconds. The
 Codex SDK backend creates a fresh thread for each call, read-only, network disabled,
 web search disabled, approvals never. It does not inherit this Desktop conversation.
 The SDK uses its pinned CLI unless codexPathOverride is explicitly supplied.
-Normal local Codex authentication/configuration applies; no credential is copied into
+Normal local Codex authentication/configuration applies unless an
+[explicit endpoint](#explicit-inference-endpoint) is set; no credential is copied into
 the source worker. Installed MCP tools and host policies need separate verification:
 read-only filesystem settings are NOT an external-service write prohibition.
 Do not use this adapter for workflows requiring tool allowlists or approval forwarding.
+
+### Explicit inference endpoint
+
+The host (adapter or CLI request) can send inference to a server that implements the
+Responses API. `modelMap`/`model` choose the name sent to it:
+
+```json
+{
+  "backend": "codex",
+  "endpoint": { "baseUrl": "http://127.0.0.1:8080/v1", "apiKeyEnv": "LOCAL_LLM_KEY" },
+  "modelMap": { "sonnet": "served-model-name" }
+}
+```
+
+- `backend` accepts only `codex`, which is also the default.
+- `baseUrl` is an absolute http(s) URL without userinfo, query or fragment; requests go
+  to `<baseUrl>/responses`.
+- `apiKeyEnv` is the **name** of the environment variable holding the key, never the key.
+  Omit it to send no Authorization header. The value must be printable ASCII
+  without spaces; otherwise the run is refused before `runDir` is created.
+- Every agent must resolve to an explicit model; otherwise the run stops before that
+  agent is dispatched.
+- The runner does not retry a failed request or try another endpoint. Stored Codex logins
+  are not used. Sandbox, approval and network settings are the same as without `endpoint`.
+
+`request.json` records `backendPolicy.inference`: the base URL and variable name, or
+`{"backend":"codex","provider":"openai"}` without `endpoint`. Checkpoint continuation
+rejects a different value. The key variable is blanked in worker shells. With `apiKeyEnv`,
+a failed agent records a fixed message plus, when known, the HTTP status, because server
+text may echo the key. To find the server's reason, compare the `thread_id` of the
+`thread.started` event in `events.jsonl` with the `thread-id` request header.
+
+Known limits:
+
+- If the server answers with a 3xx to another host, the CLI resends the request body
+  there. Use only endpoints you trust.
+- A shell startup file such as `~/.zshenv` that exports the key makes it visible to
+  worker shells again.
+- The CLI still attempts non-inference connections (for example `github.com` and
+  `chatgpt.com`). Setting `apps` and `plugins` to `off` in [context](CONTEXT.md) reduces them.
+- If a server echoes the key in an error, the CLI itself keeps that text in its session
+  files under `CODEX_HOME`, outside `runDir`.
+- While the endpoint is unreachable, the CLI waits for it, so the agent ends as
+  `agent.timeout`. For HTTP 400 and 500 the CLI does not report the status.
 
 ### Explicit writable and isolated checkouts
 

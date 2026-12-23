@@ -8,7 +8,7 @@ export function exactObject(value, keys, name) {
 
 export const agentOptionKeys = ['model', 'effort', 'label', 'phase', 'schema', 'isolation'];
 export const requestKeys = ['scriptPath', 'name', 'args'];
-export const backendKeys = ['cwd', 'modelMap', 'codexPathOverride', 'model', 'modelReasoningEffort', 'CodexClass', 'workspace', 'environment', 'context', 'updateContract'];
+export const backendKeys = ['cwd', 'modelMap', 'codexPathOverride', 'model', 'modelReasoningEffort', 'CodexClass', 'workspace', 'environment', 'context', 'endpoint', 'updateContract'];
 export const limitKeys = ['maxAgents', 'concurrency', 'timeoutMs', 'agentTimeoutMs', 'maxOutputBytes'];
 
 export function validateRequirements(requirements = [], capabilities = ['read-only', 'fresh-thread']) {
