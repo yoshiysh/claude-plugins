@@ -40,7 +40,7 @@ export function refundSanity({ idempotent, vacuous = false }) {
 }
 
 // workspace の spec（仕様の文書）と unitDocs（設計単位の文書）を対象に fm-run の契約を stateDir に書く。結果の要点を返す。
-export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote, idempotent, vacuous = false, runId = 'run-refund' }) {
+export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote, idempotent, vacuous = false, runId = 'run-refund', expected = null }) {
   for (const d of ['out/models', 'out/mutations', 'out/reviews', 'q']) mkdirSync(path.join(stateDir, d), { recursive: true });
   const targets = [specRel, ...unitRels].map((rel, i) => ({ id: `t${i + 1}`, kind: 'requirements', location: rel }));
   const intake = callCore('intake', {
@@ -105,6 +105,8 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '無界の証明', reason_code: 'certificate-smt', reason: '再試行 1 回の返金回数の上界' },
     facts: { kind: 'quantity_bound', state_space: 'large', certificate: 'potential', smt_expressible: true } }];
   ok('check-plan', { plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity }, models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }], eligible: ['p1'], property_ids: ['p1'], smt_files: { [`q/${mpId}.smt2`]: propQuery, 'q/san1.smt2': sanQuery } });
+  // expected を渡すと、check-plan を通さずに性質の検査の期待を書き換えた計画で run-checks を流す（計画の検査を飛ばした run）。
+  if (expected) for (const c of pSkel.checks) c.expected = expected;
   const planContract = { meta: meta('plan', [{ contract: 'model', path: `out/models/${modelId}.json`, digest: modelDigest }], 5), payload: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity, mutations: [], unavailable: [] } };
   ok('validate-contract', { expected_space: 'plan', contract: planContract });
   writeFileSync(path.join(stateDir, 'out', 'plan.json'), JSON.stringify(planContract));

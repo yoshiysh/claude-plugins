@@ -6,14 +6,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { cli as designCli, defaultArch, defaultSpec, setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
-import { TRACE_SCHEMA, designTraceFor, traceRequiredIds } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import * as loomCli from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { CORE_BIN } from './helpers/verification-core.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 
+const { TRACE_SCHEMA, designTraceFor, traceRequiredIds } = loomCli
 const RF1 = '同じ返金要求に対して外部の返金は高々 1 回'
 const SPEC = [
   '# 返金の仕様',
@@ -236,3 +238,55 @@ test('#441 未証明・すり替えで合格させない: 証拠の欠け・行�
   res = designTraceFor({ required, traceFiles: [writeTrace(ws, [ok])], stateDir: r.state })
   assert.ok(res.findings.length > 0 && res.findings.every((x) => /run の設計.*が無い/.test(x.claim)), JSON.stringify(res.findings))
 })
+
+// ---------------- 仕様の ID と印の形 ----------------
+function specFile(t, text) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-mark-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  const f = path.join(d, 'spec.md')
+  writeFileSync(f, text)
+  return f
+}
+
+const ACCEPTED = [
+  ['RF-1 [不変条件] 返金', 'RF-1', '不変条件'],
+  ['  RF-1 [不変条件] 返金', 'RF-1', '不変条件'],
+  ['- RF-1 [状態遷移] 返金', 'RF-1', '状態遷移'],
+  ['* RF-1[組み合わせ] 返金', 'RF-1', '組み合わせ'],
+  ['# SP-PAY-001 [不変条件] 返金', 'SP-PAY-001', '不変条件'],
+  ['###### SP-PAY-001 [不変条件] 返金', 'SP-PAY-001', '不変条件'],
+  ['- SP-A-B-1 [不変条件] 返金', 'SP-A-B-1', '不変条件'],
+  ['- RF-1 [不変条件] RF-2 [状態遷移] に依る', 'RF-1', '不変条件'],
+]
+// 2 つ目の値は、印を含むので読めない印として開示する行か（意図は推さず、印の無い行だけを除く）。
+const REJECTED = [
+  ['| SP-PAY-001 | [不変条件] |', true],
+  ['**SP-PAY-001** [不変条件]', true],
+  ['#### SP-PAY-001 返金 [不変条件]', true],
+  ['####### SP-PAY-001 [不変条件]', true],
+  ['#### SP-PAY-001 SHA-256 の照合 [不変条件]', true],
+  ['__SP-PAY-001__ [不変条件]', true],
+  ['1. SP-PAY-005 [不変条件]', true],
+  ['2) SP-PAY-006 [状態遷移]', true],
+  ['1. **SP-PAY-001** [不変条件]', true],
+  ['- RF-3 は RF-1 [不変条件] に依る', true],
+  ['1. RF-3 は RF-1 [不変条件] に依る', true],
+  ['精緻化の要る行には [不変条件] の印を付ける', true],
+  ['- RF-2 返金の受付は 1 件だけ記録する', false],
+  ['- RF-2 [任意] 返金の受付', false],
+  ['- RF [不変条件] 連番が無い', true],
+]
+for (const [line, id, kind] of ACCEPTED) {
+  test(`#460 印の形: 受ける「${line}」`, (t) => {
+    const f = specFile(t, `前置き\n${line}\n`)
+    assert.deepEqual(traceRequiredIds([f]).map((x) => [x.id, x.kind, x.line]), [[id, kind, 2]])
+    assert.deepEqual(loomCli.traceUnreadableMarks([f]), [])
+  })
+}
+for (const [line, unreadable] of REJECTED) {
+  test(`#460 印の形: 受けない「${line}」（読めない印: ${unreadable ? '開示する' : '含めない'}）`, (t) => {
+    const f = specFile(t, `前置き\n${line}\n`)
+    assert.deepEqual(traceRequiredIds([f]), [])
+    assert.deepEqual(loomCli.traceUnreadableMarks([f]), unreadable ? [{ path: f, line: 2, quote: line }] : [])
+  })
+}

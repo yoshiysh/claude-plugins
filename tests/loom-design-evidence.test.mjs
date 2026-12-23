@@ -2,9 +2,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { checkDesignEvidence, sanityRequired, stdoutConsistent } from '../plugins/loom/skills/loom/scripts/design-evidence.mjs'
 import { CORE_BIN } from './helpers/verification-core.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
@@ -18,12 +19,12 @@ const tools = () => {
   return null
 }
 
-function make(t, opts = {}) {
+function make(t, { spec = SPEC, ...opts } = {}) {
   const d = mkdtempSync(path.join(tmpdir(), 'loom-ev-'))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const ws = path.join(d, 'ws'); const st = path.join(d, 'st')
   mkdirSync(ws)
-  writeFileSync(path.join(ws, 'spec.md'), SPEC)
+  writeFileSync(path.join(ws, 'spec.md'), spec)
   writeFileSync(path.join(ws, 'U2.md'), '# U2\n外部の返金を冪等キーで呼ぶ\n')
   writeFileSync(path.join(ws, 'U1.md'), '# U1\n受付の記録\n')
   const r = runRefundFm({ workspace: ws, stateDir: st, specRel: 'spec.md', unitRels: ['U2.md'], quote: RF1, idempotent: true, ...opts })
@@ -191,3 +192,180 @@ test('#441 RF-1 を参照するだけの別行（RF-2 の宣言行）の証明�
   assert.ok(has(checkDesignEvidence({ ...args, specLine: undefined }), /宣言行（specLine）が指定されていない/))
   assert.deepEqual(checkDesignEvidence({ ...args, specId: 'RF-2', specLine: 4 }).problems, [])
 })
+
+// ---------------- formal-method-core の実行体の解決 ----------------
+// 配布物と同じ配置（<plugin>/skills/loom/scripts と <plugin>/crates）を一時 dir に作り、照合をそこから読む。
+// 作業ツリーの target/release と利用者の PATH に左右されずに、どの候補が呼ばれたかを印で見分ける。
+async function coreSandbox(t) {
+  const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-core-')))
+  t.after(() => rmSync(d, { recursive: true, force: true }))
+  const scripts = path.join(d, 'loom', 'skills', 'loom', 'scripts')
+  mkdirSync(scripts, { recursive: true })
+  const copy = path.join(scripts, 'design-evidence.mjs')
+  copyFileSync(new URL('../plugins/loom/skills/loom/scripts/design-evidence.mjs', import.meta.url), copy)
+  const saved = { FORMAL_METHOD_CORE_BIN: process.env.FORMAL_METHOD_CORE_BIN, PATH: process.env.PATH }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  delete process.env.FORMAL_METHOD_CORE_BIN
+  const empty = path.join(d, 'empty')
+  mkdirSync(empty)
+  process.env.PATH = empty
+  const marks = path.join(d, 'marks')
+  const fake = (dir, label, { mode = 0o755, exit = 0 } = {}) => {
+    mkdirSync(dir, { recursive: true })
+    const f = path.join(dir, 'formal-method-core')
+    writeFileSync(f, `#!/bin/sh\n/bin/cat >/dev/null\necho ${label} >> '${marks}'\necho '{"spaces":[]}'\nexit ${exit}\n`)
+    chmodSync(f, mode)
+    return f
+  }
+  const evidence = path.join(d, 'evidence')
+  mkdirSync(evidence)
+  const mod = await import(pathToFileURL(copy).href)
+  return {
+    d, fake,
+    crate: path.join(d, 'loom', 'crates', 'formal-method-core'),
+    check: () => mod.checkDesignEvidence({ dir: evidence, property: 'p1', specId: 'RF-1', specLine: 1 }),
+    called: () => (existsSync(marks) ? [...new Set(readFileSync(marks, 'utf8').trim().split('\n'))] : []),
+  }
+}
+
+test('#460 core の解決: 環境変数が無ければ PATH の実行できる formal-method-core を crate の target/release より先に使う', async (t) => {
+  const c = await coreSandbox(t)
+  c.fake(path.join(c.crate, 'target', 'release'), 'crate')
+  c.check()
+  assert.deepEqual(c.called(), ['crate'], 'PATH に無ければ crate を使う')
+  c.fake(path.join(c.d, 'noexec'), 'noexec', { mode: 0o644 })
+  c.fake(path.join(c.d, 'bin'), 'path')
+  // 読み込みの後に変えた PATH が効く（呼び出し時に解決する）。先頭の実行できない同名ファイルは選ばない。
+  process.env.PATH = [path.join(c.d, 'noexec'), path.join(c.d, 'bin')].join(path.delimiter)
+  c.check()
+  assert.deepEqual(c.called(), ['crate', 'path'])
+  process.env.FORMAL_METHOD_CORE_BIN = c.fake(path.join(c.d, 'env'), 'env')
+  c.check()
+  assert.deepEqual(c.called(), ['crate', 'path', 'env'], '環境変数が PATH より先')
+})
+
+test('#460 core の解決: 環境変数の指す実体が無ければ、PATH にも crate にも落ちず問題にする', async (t) => {
+  const c = await coreSandbox(t)
+  c.fake(path.join(c.crate, 'target', 'release'), 'crate')
+  c.fake(path.join(c.d, 'bin'), 'path')
+  process.env.PATH = path.join(c.d, 'bin')
+  process.env.FORMAL_METHOD_CORE_BIN = path.join(c.d, 'gone', 'core')
+  const res = c.check()
+  assert.deepEqual(c.called(), [])
+  assert.ok(has(res, /formal-method-core/), res.problems.join('\n'))
+})
+
+test('#460 core の解決: どこにも無ければ、探した場所と cargo install の案内を持つ問題にする', async (t) => {
+  const c = await coreSandbox(t)
+  const res = c.check()
+  const p = res.problems.find((x) => x.includes('formal-method-core が無い'))
+  assert.ok(p, res.problems.join('\n'))
+  assert.ok(p.includes(`cargo install --locked --path ${c.crate}`), p)
+  assert.ok(p.includes('PATH'), p)
+  assert.ok(p.includes(path.join(c.crate, 'target', 'release')), p)
+})
+
+test('#460 core の解決: 呼び出しが失敗したら、使った実行体のパスを問題に載せる', async (t) => {
+  const c = await coreSandbox(t)
+  c.fake(path.join(c.crate, 'target', 'release'), 'crate')
+  const used = c.fake(path.join(c.d, 'bin'), 'path', { exit: 3 })
+  process.env.PATH = path.dirname(used)
+  const res = c.check()
+  assert.deepEqual(c.called(), ['path'])
+  assert.ok(res.problems.some((p) => p.includes(used)), res.problems.join('\n'))
+})
+
+// ---------------- 計画の規則（core の check-plan の selection-count・adapter-mismatch・missing-sanity） ----------------
+const NO_SANITY = /前提の充足（sanity）の検査が無い/
+const TAKEOVER = /adapter.*取り違え/
+const count = (n) => (p) => /selection/.test(p) && new RegExp(`(?<![\\w.])${n}(?![\\w.])`).test(p)
+const PLAN_CASES = [
+  { name: 'selection も sanity も無く、検査に adapter の欄が無い（既定の z3）', edit: (P) => { P.selection = []; P.sanity = []; for (const c of P.checks) delete c.adapter }, selection: count(0), sanity: true },
+  { name: '選んだ道具が検査の z3 と違い、sanity が無い', edit: (P) => { P.selection[0].chosen.tool = 'tlc'; P.sanity = [] }, selection: (p) => /selection/.test(p) && /tlc/.test(p) && /z3/.test(p), sanity: true },
+  { name: '選んだ道具が違い、検査と sanity に adapter の欄が無い（既定の z3）', edit: (P) => { P.selection[0].chosen.tool = 'tlc'; for (const c of [...P.checks, ...P.sanity]) delete c.adapter }, selection: (p) => /selection/.test(p) && /tlc/.test(p) && /z3/.test(p), sanity: false },
+  { name: '同じ性質の selection が 2 件', edit: (P) => { P.selection.push(structuredClone(P.selection[0])) }, selection: count(2), sanity: false },
+]
+for (const c of PLAN_CASES) {
+  test(`#460 計画の規則: ${c.name}`, (t) => {
+    const skip = tools(); if (skip) return t.skip(skip)
+    const e = make(t)
+    editJson(path.join(e.st, 'out', 'plan.json'), (j) => c.edit(j.payload))
+    const res = e.check()
+    // 契約の鮮度の問題（core の status の写し）は、この規則の証拠に数えない。
+    const own = res.problems.filter((p) => !p.startsWith('契約 '))
+    assert.ok(own.some(c.selection), res.problems.join('\n'))
+    assert.equal(own.some((p) => NO_SANITY.test(p)), c.sanity, res.problems.join('\n'))
+    // 検査の実効 adapter は z3 のままで記録と一致する（選んだ道具から推さない）。
+    assert.ok(!own.some((p) => TAKEOVER.test(p)), res.problems.join('\n'))
+  })
+}
+
+test('#460 計画の規則: 検査が z3 以外で selection と一致すれば、sanity が無くても sanity と selection の問題を出さない', (t) => {
+  const skip = tools(); if (skip) return t.skip(skip)
+  const e = make(t)
+  editJson(path.join(e.st, 'out', 'plan.json'), ({ payload: P }) => { P.selection[0].chosen.tool = 'tlc'; for (const c of P.checks) c.adapter = 'tlc'; P.sanity = [] })
+  const own = e.check().problems.filter((p) => !p.startsWith('契約 '))
+  // 記録は z3 のままなので取り違えは出る（計画の adapter の書き換えが照合に届いている）。
+  assert.ok(own.some((p) => TAKEOVER.test(p)), own.join('\n'))
+  assert.ok(!own.some((p) => NO_SANITY.test(p) || /selection/.test(p)), own.join('\n'))
+})
+
+test("#460 計画の規則: expected を 'sat' にして反例を成功と記録させた証拠と、expected の省略を拒む", (t) => {
+  const skip = tools(); if (skip) return t.skip(skip)
+  const e = make(t, { idempotent: false, expected: 'sat' })
+  // 二重返金の反例（sat）が、run-checks・result まで成功として揃っている。
+  assert.match(e.r.rawOutput, /^sat\b/m)
+  assert.equal(e.r.propExec.verdict, '成功')
+  assert.equal(e.r.aggregate.status, '完了')
+  const bad = (p) => /expected/.test(p) && p.includes(e.r.propExec.check_id)
+  const { problems } = e.check()
+  assert.equal(problems.length, 1, problems.join('\n'))
+  assert.ok(bad(problems[0]), problems[0])
+  editJson(path.join(e.st, 'out', 'plan.json'), (j) => { for (const c of j.payload.checks) delete c.expected })
+  const omitted = e.check().problems.filter((p) => !p.startsWith('契約 '))
+  assert.ok(omitted.some(bad), omitted.join('\n'))
+})
+
+// ---------------- 出典の範囲（見出しの項目は本文、箇条書きは宣言行だけ） ----------------
+const B1 = '同じ要求の外部の返金は 1 回まで'
+const B2 = '受付は要求ごとに 1 件だけ記録する'
+const HEADED_LF = ['# 返金の仕様', '', '### SP-PAY-001 [不変条件] 返金の回数', '', B1, '', '### SP-PAY-002 [不変条件] 受付', '', B2, ''].join('\n')
+const lineOf = (spec, text) => spec.split('\n').findIndex((l) => l.includes(text)) + 1
+const cite = (id) => new RegExp(`出典が仕様 ${id} の行でない`)
+
+for (const [name, HEADED] of [['LF', HEADED_LF], ['CRLF', HEADED_LF.replaceAll('\n', '\r\n')]]) test(`#460 出典: 見出しの項目は本文だけを出典にした証拠で通り、隣の項目の本文では通らない（${name}）`, (t) => {
+  const skip = tools(); if (skip) return t.skip(skip)
+  const e = make(t, { spec: HEADED, quote: B1 })
+  const first = { specId: 'SP-PAY-001', specLine: lineOf(HEADED, 'SP-PAY-001') }
+  const second = { specId: 'SP-PAY-002', specLine: lineOf(HEADED, 'SP-PAY-002') }
+  assert.deepEqual(e.check(first).problems, [])
+  assert.ok(has(e.check(second), cite('SP-PAY-002')))
+  const e2 = make(t, { spec: HEADED, quote: B2 })
+  assert.deepEqual(e2.check(second).problems, [])
+  assert.ok(has(e2.check(first), cite('SP-PAY-001')))
+  // 本文から次の見出しへはみ出す span は、項目の範囲に丸ごと収まらない。
+  editJson(path.join(e.st, 'out', 'inventory.json'), (j) => { j.payload.elements[0].source.span = `L${lineOf(HEADED, B1)}-L${second.specLine}` })
+  assert.ok(has(e.check(first), cite('SP-PAY-001')))
+})
+
+const OUTSIDE = [
+  { name: '見出しの項目の後の印付きの箇条書き', spec: `### RF-1 [不変条件] 返金\n\n本文\n- RF-2 [不変条件] ${B2}\n`, quote: B2 },
+  { name: '見出しの項目の後の印の無い下位の見出しの本文', spec: `### RF-1 [不変条件] 返金\n\n本文\n\n#### 補足\n\n${B2}\n`, quote: B2 },
+  { name: 'コードフェンスの中の # の行の後ろの本文', spec: `### RF-1 [不変条件] 返金\n\n\`\`\`sh\n# 例\n\`\`\`\n${B1}\n`, quote: B1 },
+  { name: '箇条書きの中のコードフェンスの後の、印の無い見出しの本文', spec: `### RF-1 [不変条件] 返金\n\n- \`\`\`sh\n  refund\n  \`\`\`\n\n### 補足\n\n${B2}\n`, quote: B2 },
+  { name: 'CRLF の空の見出しの後', spec: `### RF-1 [不変条件] 返金\r\n\r\n本文\r\n####\r\n${B2}\r\n`, quote: B2 },
+  { name: '箇条書きの宣言の次の行', spec: `- RF-1 [不変条件] 返金\n  ${B1}\n`, quote: B1 },
+  { name: '行頭の宣言の次の行', spec: `RF-1 [不変条件] 返金\n${B1}\n`, quote: B1 },
+]
+for (const c of OUTSIDE) {
+  test(`#460 出典: 項目の範囲の外を拒む（${c.name}）`, (t) => {
+    const skip = tools(); if (skip) return t.skip(skip)
+    const res = make(t, { spec: c.spec, quote: c.quote }).check({ specLine: 1 })
+    assert.deepEqual(res.problems, ['性質 p1 の出典が仕様 RF-1 の行でない'])
+  })
+}

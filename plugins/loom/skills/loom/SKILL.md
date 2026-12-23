@@ -59,7 +59,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `locate` | 依頼の用語（設計書・仕様書の語）が指す実装のファイルを、対応表を根拠に特定するとき |
 | `ledger` | loom の stateDir の各スキルの status と判断ログを読むとき、loom のスキルの scripts を書く・直すとき |
 | `prd-spec` | 要求文書（PRD・要件定義）や仕様書を作る、またはレビューするとき |
-| `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき。`impl` の手 2（`design_trace`）の証拠を作る手順は [設計と証拠の対応](references/design.md#設計と証拠の対応design_trace) |
+| `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき |
 | `issue` | 照合済みの目標と完了した設計から phase ごとの Issue だけを作る、または GitHub の側の変更を含めて Issue を設計に同期し直すとき |
 
 ## mode と並び
@@ -112,6 +112,8 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
 
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
+
+`impl` の手 2 の `design_trace` の証拠を作る手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
 
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
    - `step: "decision"`：決定の記録・goal の原文に答えがある。

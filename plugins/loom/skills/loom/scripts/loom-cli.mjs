@@ -13,7 +13,7 @@ import {
   buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
-import { checkDesignEvidence } from './design-evidence.mjs'
+import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands,
@@ -495,8 +495,6 @@ function caseCoverageFindings(L, stage, hand) {
 
 // ---------------- 仕様 → 設計単位 → 性質 → 証拠の照合（design_trace。#441） ----------------
 // 精緻化の要る仕様の ID は、仕様の行に種類の印を付けて示す（例「- RF-1 [不変条件] …」）。印の付け方の判定は書き手が担い、loom は印のある ID だけを照らす。
-const TRACE_KINDS = ['状態遷移', '組み合わせ', '不変条件']
-const TRACE_ID_RE = new RegExp(`^\\s*(?:[-*]\\s+)?([A-Z][A-Z0-9]*-\\d+)\\s*\\[(${TRACE_KINDS.join('|')})\\]`)
 export const TRACE_SCHEMA = 'loom.design_trace/1'
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
 
@@ -507,8 +505,21 @@ export function traceRequiredIds(specFiles) {
     if (!existsSync(f)) continue
     const lines = readFileSync(f, 'utf8').split('\n')
     lines.forEach((line, i) => {
-      const m = line.match(TRACE_ID_RE)
-      if (m && !out.some((x) => x.id === m[1])) out.push({ id: m[1], kind: m[2], path: f, line: i + 1, quote: line.trim() })
+      const d = specDeclaration(line)
+      if (d && !out.some((x) => x.id === d.id)) out.push({ id: d.id, kind: d.kind, path: f, line: i + 1, quote: line.trim() })
+    })
+  }
+  return out
+}
+
+// 印を含むのに宣言行として読めない行。書き手の意図は推さず、印の説明の散文も含めて全て集める（合否を変えない開示なので多めに出す）。
+const TRACE_MARKS = TRACE_KINDS.map((k) => `[${k}]`)
+export function traceUnreadableMarks(specFiles) {
+  const out = []
+  for (const f of specFiles) {
+    if (!existsSync(f)) continue
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      if (TRACE_MARKS.some((m) => line.includes(m)) && !specDeclaration(line)) out.push({ path: f, line: i + 1, quote: line.trim() })
     })
   }
   return out
@@ -1052,8 +1063,14 @@ function cmdRecordHand(o) {
         const t = designTraceFindings(L, stateDir, stage, hand)
         rawFindings = t.findings
         traceInfo = { findings: t.findings.length, required: t.required.map((r) => r.id), rework: t.rework }
+        // 読めない印は照合していない。指摘 0 件を検査済みとして扱わず、報告に未検査と開示する。
+        const unreadable = traceUnreadableMarks(basisLayerFiles(L, 'spec'))
+        if (unreadable.length) {
+          const note = `仕様→設計→性質→証拠の照合（design_trace）は次の行の印を読めず未検査: ${unreadable.map((u) => `${u.path}:${u.line}`).join('、')}。受ける形は、行頭か箇条書き（-・*）か見出し（#〜######）の記号の直後の ID（例 SP-PAY-001）と、その直後の [${TRACE_KINDS.join('|')}]`
+          if (!L.notes.includes(note)) L.notes.push(note)
+        }
         // 精緻化の要る仕様の ID（状態遷移・組み合わせ・不変条件の印）が無ければ形式検証を流さない。理由を記録し、止めない。
-        if (!t.required.length) {
+        if (!t.required.length && !unreadable.length) {
           const note = '仕様→設計→性質→証拠の照合（design_trace）は対象無し: 仕様の層に状態遷移・組み合わせ・不変条件の印の付いた ID が無いので fm-run を流していない'
           if (!L.notes.includes(note)) L.notes.push(note)
         }

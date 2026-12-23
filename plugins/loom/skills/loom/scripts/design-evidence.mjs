@@ -6,20 +6,56 @@
 // モデルが仕様を正しく表すかは意味の確認の範囲で、ここでは見ない。
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 
-const CHECKER_VERSION = 'design-evidence/1'
-const CORE_BIN = process.env.FORMAL_METHOD_CORE_BIN
-  || path.resolve(import.meta.dirname, '..', '..', '..', 'crates', 'formal-method-core', 'target', 'release', 'formal-method-core')
+const CHECKER_VERSION = 'design-evidence/2'
+const CORE_NAME = 'formal-method-core'
+const CORE_CRATE = path.resolve(import.meta.dirname, '..', '..', '..', 'crates', CORE_NAME)
+// core の check-plan（checks_plan.rs）と同じ、adapter を省いた検査の既定。
+const DEFAULT_ADAPTER = 'z3'
 const CHAIN_FRESH = ['request', 'manifest', 'inventory', 'model', 'mapping', 'partitions', 'plan']
 
 const sha256 = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`
 
+// 仕様の宣言行の形。行頭（箇条書き・見出しの記号）と ID の定義はここだけに置く。
+export const TRACE_KINDS = ['状態遷移', '組み合わせ', '不変条件']
+const SPEC_ID = '[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\\d+'
+const DECLARATION_RE = new RegExp(`^\\s*(?:([-*]|#{1,6})\\s+)?(${SPEC_ID})\\s*\\[(${TRACE_KINDS.join('|')})\\]`)
+
+// 印付きの宣言行なら { id, kind, heading }、そうでなければ null。
+export function specDeclaration(line) {
+  const m = line.match(DECLARATION_RE)
+  return m && { id: m[2], kind: m[3], heading: (m[1] || '').startsWith('#') }
+}
+
+// 宣言の見出し（1 始まりの行 line）の項目の最後の行。次の見出しの形の行か宣言行の直前まで。コードフェンスは解析せず、中の「# …」でも終える（狭い側に倒す）。
+function headingItemEnd(lines, line) {
+  const next = lines.findIndex((l, i) => i >= line && (/^\s*#{1,6}(?:\s|$)/.test(l) || specDeclaration(l)))
+  return next < 0 ? lines.length : next
+}
+
+const executable = (p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile() } catch { return false } }
+
+// fm-run と同じ順（環境変数 → PATH）で探し、最後に checkout の crate の build を使う。
+function resolveCoreBin() {
+  const install = `cargo install --locked --path ${CORE_CRATE}`
+  const env = process.env.FORMAL_METHOD_CORE_BIN
+  if (env) {
+    if (executable(env)) return env
+    throw new Error(`${CORE_NAME} が無い: FORMAL_METHOD_CORE_BIN の ${env} が実行できるファイルでない。値を直すか外す（導入は ${install}）`)
+  }
+  const built = path.join(CORE_CRATE, 'target', 'release', CORE_NAME)
+  const onPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, CORE_NAME))
+  const found = [...onPath, built].find(executable)
+  if (!found) throw new Error(`${CORE_NAME} が無い: FORMAL_METHOD_CORE_BIN（未設定）・PATH・${built} を探した。${install} で導入する`)
+  return found
+}
+
 function callCore(sub, input) {
-  if (!existsSync(CORE_BIN)) throw new Error(`formal-method-core が無い: ${CORE_BIN}`)
-  const r = spawnSync(CORE_BIN, [sub], { input: JSON.stringify(input), encoding: 'utf8', timeout: 15_000 })
-  if (r.status !== 0) throw new Error(`formal-method-core ${sub} が失敗した: ${(r.stderr || r.error || '').toString().trim()}`)
+  const bin = resolveCoreBin()
+  const r = spawnSync(bin, [sub], { input: JSON.stringify(input), encoding: 'utf8', timeout: 15_000 })
+  if (r.status !== 0) throw new Error(`formal-method-core ${sub} が失敗した（実行体 ${bin}）: ${(r.stderr || r.error || '').toString().trim()}`)
   return JSON.parse(r.stdout)
 }
 
@@ -100,13 +136,16 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
     if (!prop) { problems.push(`性質 ${property} が証拠の inventory に無い`); return }
     const line = Number(specLine)
     if (!Number.isInteger(line) || line < 1) { problems.push(`仕様 ${specId} の宣言行（specLine）が指定されていない`); return }
-    const idRe = new RegExp(`^\\s*(?:[-*]\\s+)?${String(specId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`)
-    const declared = idRe.test(readFileSync(absSpec, 'utf8').split('\n')[line - 1] || '')
-    const cites = declared && (inv.elements || []).filter((e) => (prop.source_ids || []).includes(e.id)).some((e) => {
+    const specLines = readFileSync(absSpec, 'utf8').split('\n')
+    const decl = specDeclaration(specLines[line - 1] || '')
+    // 見出しの項目は規範文が下の本文にあるので、項目の範囲に丸ごと収まる出典も認める。
+    const itemEnd = decl && decl.heading ? headingItemEnd(specLines, line) : line
+    const cites = decl && decl.id === specId && (inv.elements || []).filter((e) => (prop.source_ids || []).includes(e.id)).some((e) => {
       const f = files.find((x) => x.path === e.source?.file || x.workspace_path === e.source?.file)
       const m = String(e.source?.span || '').match(/^L(\d+)-L(\d+)$/)
       if (!f || !m || path.resolve(f.abs_path || '') !== absSpec) return false
-      return Number(m[1]) <= line && line <= Number(m[2])
+      const [from, to] = [Number(m[1]), Number(m[2])]
+      return (from <= line && line <= to) || (line < from && from <= to && to <= itemEnd)
     })
     if (!cites) problems.push(`性質 ${property} の出典が仕様 ${specId} の行でない`)
 
@@ -116,7 +155,9 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
     const runId = (manifest.meta || {}).run_id
     for (const [k, c] of Object.entries(contracts)) if (c && (c.meta || {}).run_id !== runId) problems.push(`契約 ${k} の run_id ${(c.meta || {}).run_id} が manifest の ${runId} と違う（別 run の混入）`)
     const P = plan.payload || {}
-    const tool = ((P.selection || []).find((s) => s.property_id === property) || {}).chosen?.tool
+    // 計画の規則は core の check-plan の selection-count・adapter-mismatch・expected・missing-sanity と同じ。
+    const selection = (P.selection || []).filter((s) => s.property_id === property)
+    if (selection.length !== 1) problems.push(`性質 ${property} の plan の selection が ${selection.length} 件（ちょうど 1 件が要る）`)
     const R = result.payload || {}
     const rp = (R.properties || []).find((p) => p.id === property)
     for (const row of rows) {
@@ -137,12 +178,16 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
       if ((model.meta || {}).run_id !== runId) problems.push(`モデル ${modelId} の run_id が manifest と違う（別 run の混入）`)
       for (const c of props) {
         if (!(c.input_refs || []).includes(mprop.query_ref)) problems.push(`検査 ${c.id} の入力がモデルの query ${mprop.query_ref} でない`)
-        checkRun(c, c.expected, runId, R, c.adapter || tool)
+        const adapter = c.adapter || DEFAULT_ADAPTER
+        const chosen = selection.length === 1 ? (selection[0].chosen || {}).tool : adapter
+        if (chosen !== adapter) problems.push(`検査 ${c.id} の adapter ${adapter} が性質 ${property} の selection で選んだ ${chosen ?? '（無し）'} と違う`)
+        if (c.expected !== 'unsat') problems.push(`検査 ${c.id} の expected が unsat でない（${c.expected ?? '無し'}）`)
+        checkRun(c, c.expected, runId, R, adapter)
       }
       const sans = (P.sanity || []).filter((s) => s.model_property_id === mp)
-      if (!sans.length && sanityRequired(tool)) problems.push(`性質 ${mp} に前提の充足（sanity）の検査が無い（空虚な成功を除けない）`)
+      if (!sans.length && props.some((c) => sanityRequired(c.adapter || DEFAULT_ADAPTER))) problems.push(`性質 ${mp} に前提の充足（sanity）の検査が無い（空虚な成功を除けない）`)
       for (const s of sans) {
-        const v = checkRun({ ...s, kind: 'sanity' }, 'sat', runId, null, s.adapter || tool)
+        const v = checkRun({ ...s, kind: 'sanity' }, 'sat', runId, null, s.adapter || DEFAULT_ADAPTER)
         if (v && v !== '成功') problems.push(`前提の充足（sanity）${s.id} が成功でない（${v}）`)
       }
     }

@@ -1088,6 +1088,15 @@ test('#439 counterexampleKey: 引用のある指摘は id と文面の言い換�
   assert.deepEqual(MEANS, ['initial', 'simplify', 'alternative', 'redecompose'])
 })
 
+function driveToDesignTrace(s, implTargets) {
+  for (let i = 0; i < 40; i++) {
+    const h = run(['next', '--state', s.state]).output
+    if (h.stage === 'impl' && h.check === 'design_trace') return h
+    completeHand(s, h, { targetFiles: h.hand === 1 ? (h.stage === 'impl' ? implTargets : [s.designFile]) : (h.hand === 3 ? [s.testFile] : null) })
+  }
+  throw new Error('impl の design_trace に到達しない')
+}
+
 // ---------------- #441: impl の手 2 の design_trace は loom が仕様と trace と証拠から計算する ----------------
 test('#441 CLI: 印のある仕様 ID に証拠が無ければ design_trace が design 層の block 指摘で手 1 に戻し、差し戻しの単位を rework に出し、--findings-file を拒む', async (t) => {
   const s = initPlaybookWithGoal(t)
@@ -1099,12 +1108,7 @@ test('#441 CLI: 印のある仕様 ID に証拠が無ければ design_trace が 
   writeFileSync(s.spec, '# Spec\n- SPEC-1 [不変条件] add(1, 2) === 3\n')
   const trace = writeJsonFile(s.dir, 'trace.json', { schema: 'loom.design_trace/1', rows: [{ spec_id: 'SPEC-1', unit: 'U1', property: 'p1', evidence: 'fm-none', design_hash: u1.design_hash }] })
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
-  let h
-  for (;;) {
-    h = run(['next', '--state', s.state]).output
-    if (h.stage === 'impl' && h.check === 'design_trace') break
-    completeHand(s, h, { targetFiles: h.hand === 1 ? (h.stage === 'impl' ? [s.designFile, trace] : [s.designFile]) : (h.hand === 3 ? [s.testFile] : null) })
-  }
+  const h = driveToDesignTrace(s, [s.designFile, trace])
   const rej = run(['record-hand', '--state', s.state, '--stage', 'impl', '--entry', String(h.entry), '--round', String(h.round), '--hand', '2', '--subkind', h.subkind, '--check', 'design_trace', '--method', 'machine', '--findings-file', writeJsonFile(s.dir, 'empty.json', [])])
   assert.notEqual(rej.code, 0)
   assert.match(rej.output.error, /design_trace の指摘は loom が対象と証拠から計算する/)
@@ -1119,3 +1123,33 @@ test('#441 CLI: 印のある仕様 ID に証拠が無ければ design_trace が 
   assert.equal(back.round, 2)
   assert.ok(JSON.stringify(back.open_findings).includes('state dir が無い'), JSON.stringify(back.open_findings))
 })
+
+// ---------------- #460: 読めない印の開示（印のある行を宣言として読めないまま「対象無し」にしない） ----------------
+const NONE_NOTE = /design_trace）は対象無し/
+const MARK_CASES = [
+  { name: '読めない印だけ', lines: ['| SP-PAY-001 | [不変条件] |'], required: [], unread: 2, none: false },
+  { name: '読めた印と混在', lines: ['- SPEC-1 [不変条件] add(1, 2) === 3', '**SP-PAY-001** [不変条件]'], required: ['SPEC-1'], unread: 3, none: false },
+  { name: '印が 0 件', lines: ['- SPEC-1 add(1, 2) === 3'], required: [], unread: null, none: true },
+]
+for (const c of MARK_CASES) {
+  test(`#460 record-hand の notes: ${c.name}`, (t) => {
+    const s = initPlaybookWithGoal(t)
+    writeFileSync(s.spec, `# Spec\n${c.lines.join('\n')}\n`)
+    assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+    const h = driveToDesignTrace(s, [s.designFile])
+    const rec = completeHand(s, h)
+    assert.deepEqual(rec.output.design_trace.required, c.required)
+    // 読めない印は合否を変えない（指摘は読めた ID の分だけ）。
+    assert.equal(rec.output.design_trace.findings, c.required.length)
+    const notes = readContract(s.state, KIND.LOOM_STATUS).notes
+    const unread = notes.filter((n) => n.includes(s.spec))
+    assert.equal(unread.length, c.unread === null ? 0 : 1, JSON.stringify(notes))
+    if (c.unread !== null) {
+      assert.match(unread[0], /未検査/)
+      // 受ける形の案内（仕様の行の引用には無い印の種類まで載る）。
+      for (const k of ['状態遷移', '組み合わせ', '不変条件']) assert.ok(unread[0].includes(k), unread[0])
+      assert.match(unread[0].replaceAll(s.spec, ''), new RegExp(`(?<![\\d-])${c.unread}(?!\\d)`))
+    }
+    assert.equal(notes.some((n) => NONE_NOTE.test(n)), c.none, JSON.stringify(notes))
+  })
+}
