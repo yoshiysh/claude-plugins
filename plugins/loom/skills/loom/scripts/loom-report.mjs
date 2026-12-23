@@ -301,7 +301,11 @@ export function buildReport(L, snap, d) {
     ]
     return `${head}: ${parts.join('。')}`
   })
+  // 条件付きの完了: 自律判断に依る事項を、依る判断と組で先頭に出す（全てが無条件に満たされたとは書かない）。
+  const conditional = stop === 'complete' ? arr(d.conditional) : []
+  const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
   const disclosures = [
+    ...conditionalLines,
     ...judgmentLines,
     ...skippedLines,
     ...lightLines,
@@ -313,7 +317,9 @@ export function buildReport(L, snap, d) {
   ]
   return {
     stop,
-    headline: HEADLINE[stop](actions.length),
+    headline: conditional.length
+      ? `条件付きで完了した。事項 ${conditional.map((c) => c.id).join('・')} は自律判断に依り、判断が外れれば満たさない（開示の先頭を確かめる）`
+      : HEADLINE[stop](actions.length),
     asked: askedItems(L, snap, d),
     actions,
     disclosures,

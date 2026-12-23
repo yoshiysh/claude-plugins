@@ -15,10 +15,11 @@ import {
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
-  settledReviewHands,
+  MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
+  settledReviewHands, versionsMatch,
 } from './stage-driver.mjs'
 import { buildReport } from './loom-report.mjs'
+import { judgeCompletion } from './completion.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -842,7 +843,7 @@ function recordEvidenceRelease(H, raw) {
   return { id: r.id, state: 'open' }
 }
 
-// T5: 証拠が揃った事項を解決にする。証拠・版・照らした記録の形と状態の照合は ledger の resolve の規則がする（R2・R5 は #442）。
+// T5: 証拠が揃った事項を解決にする。証拠・版・照らした記録の形と状態の照合は ledger の resolve の規則がする（R2・R5 は完了の手前の completionStop が照らす）。
 function recordResolve(H, raw) {
   const r = jsonArg(raw, 'resolve', RESOLVE_FIELDS)
   if (!isText(r.id)) throw new LedgerError('--resolve の id が空でない文字列でない')
@@ -851,32 +852,84 @@ function recordResolve(H, raw) {
   return { id: r.id, state: 'resolved' }
 }
 
-// 完了の手前で、要求から届く事項が全て解決していなければ完了にしない（docs/design/loom-playbook.md「未解決事項と完了」の run の判定）。
-// 進められる事項（未解決、子が全て解決した分解済み）か証拠待ちが残れば blocked、残りが承認待ちと子待ちの親だけなら needs_input。
-// 分解済みの親は子が解決するまで子待ちで、それ自体は進められない。子が全て解決しても、親は証拠で解決するまで残る。#442 が完了の境目を書き直すまでの置き場。
-function itemsStop(H) {
-  const t = trackedNow(H)
-  if (!t.remaining || !t.remaining.length) return null
-  const left = t.remaining.map((id) => itemIn(t, id))
-  const openKids = (n) => n.children.map((c) => c.id).filter((id) => { const k = itemIn(t, id); return !k || k.state !== 'resolved' })
-  const approval = left.filter((n) => n.state === 'held' && n.hold.waits === 'approval')
-  const waiting = left.filter((n) => n.state === 'split' && openKids(n).length)
-  const rest = left.filter((n) => !approval.includes(n) && !waiting.includes(n))
-  const line = (n) => (approval.includes(n)
-    ? `${n.id} が承認待ちで保留`
-    : waiting.includes(n)
-      ? `${n.id} は分解済みで、子 ${openKids(n).join(', ')} の解決を待つ`
-      : n.state === 'held'
-        ? `${n.id} が証拠待ちで保留: ${n.hold.action}（再開の条件: ${n.hold.resume}。揃ったら record-hand --release）`
-        : n.state === 'split'
-          ? `${n.id} は分解済みで子が全て解決した。親の証拠を record-hand --resolve で記録する`
-          : `${n.id} が未解決${n.reopened ? `（${n.reopened.reason} で開き直した）` : ''}。証拠を record-hand --resolve で記録する`)
-  if (rest.length) return { action: 'stop', stop: 'blocked', cause: 'insufficient_evidence', reasons: [...rest, ...waiting, ...approval].map(line) }
-  return {
-    action: 'stop', stop: 'needs_input', reasons: ['進められる事項が無く、承認待ちの保留が残る', ...waiting.map(line)],
-    // 承認は本人だけが approve で返す。--hold の値は保留の行の seq で、見せた保留と違う保留への承認を拒む。
-    questions: approval.map((n) => ({ id: n.id, kind: 'approval', hold: n.hold.seq, reason: '承認待ち', text: `${n.hold.action}（再開の条件: ${n.hold.resume}。本人が承認したときだけ approve --id ${n.id} --hold ${n.hold.seq}。承認しても操作は実行されない）` })),
+// 完了の手前で、要求から届く事項を照らし直す（docs/design/loom-playbook.md「未解決事項と完了」）。判定は completion.mjs の純関数。
+// 未解決・保留・子待ちが残るか R2・R5 に当たれば blocked か needs_input、自律判断に依る事項があれば条件付きの complete。
+function completionStop(H, snap) {
+  const run = H.runOf('loom')
+  return judgeCompletion(trackedNow(H), { goalVersion: snap.goal ? snap.goal.version : null, followups: snap.followups || [], rows: run ? run.rows : [] })
+}
+
+// 合格した段の検査（手 2・手 4）を、段の今の入りの最後の周で確定した手について今の版（basis・target・check）と照らし直す。
+// decidePlaybook は合格した段を見直さないので、合格の後に照らした成果物や依る層が変われば、古い検査のまま complete になってしまう。
+// 周が機械検査の指摘で早く閉じた段は、確定していない手から後を流していない（その周の終わりの判定が合格を出した）ので見ない。
+// stage-driver の blocksCurrentStage と同じ判定（持ち主無し・今の段の層・前の段の層の指摘は今の段を止める）。
+function blocksStage(todo, stage, finding) {
+  const idx = (s) => todo.items.findIndex((i) => i.stage === s)
+  const owner = Object.hasOwn(LAYER_STAGE, finding.layer) && idx(LAYER_STAGE[finding.layer]) >= 0 ? LAYER_STAGE[finding.layer] : null
+  return owner === null || idx(owner) <= idx(stage)
+}
+
+function staleAuditStop(L, snap, todo, runRows, findings = []) {
+  const reasons = []
+  let resume = null
+  for (const item of todo.items) {
+    if (item.state !== 'passed') continue
+    const spec = STAGE_SPECS[item.stage]
+    if (!spec || !spec.checks) continue
+    const stage = item.stage
+    const entry = stageEntry(todo, stage)
+    const round = currentRoundFor(runRows, stage, entry)
+    const hands = [
+      ...(!spec.verifyOnly && spec.checks.hand2 ? [
+        ...(spec.checks.hand2.machine || []).map((c) => ({ hand: 2, subkind: `machine:${c}`, check: c })),
+        ...(spec.checks.hand2.llm ? [{ hand: 2, subkind: `llm:${spec.checks.hand2.llm}`, check: 'llm' }] : []),
+      ] : []),
+      ...(spec.checks.hand4 ? [
+        ...(spec.checks.hand4.machine || []).map((c) => ({ hand: 4, subkind: `machine:${c}`, check: c })),
+        ...(spec.checks.hand4.llm ? [{ hand: 4, subkind: `llm:${spec.checks.hand4.llm}`, check: 'llm' }] : []),
+        ...(spec.checks.hand4.repro === true ? [{ hand: 4, subkind: 'machine:repro', check: 'repro' }] : []),
+      ] : []),
+    ]
+    if (!hands.length) continue
+    let seen = 0
+    for (const h of hands) {
+      const s = latestSettledHand(runRows, { stage, entry, round, hand: h.hand, subkind: h.subkind })
+      if (!s) {
+        if (seen) {
+          reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）は合格したが、手 ${h.hand} ${h.subkind} が確定していない。段 ${stage} から検査をやり直す`)
+          if (!resume) resume = { stage, entry, round, hand: h.hand, subkind: h.subkind }
+        }
+        break
+      }
+      seen++
+      const v = computeVersions(L, snap, { stage, hand: h.hand, subkind: h.subkind, check: h.check })
+      if (!versionsMatch(s.versions, v)) {
+        const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
+        reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）の手 ${h.hand} ${h.subkind} は合格の後に ${what.join('・')} の版が変わった。段 ${stage} から検査をやり直す`)
+        if (!resume) resume = { stage, entry, round, hand: h.hand, subkind: h.subkind }
+        break
+      }
+      // stage-driver と同じく、手 2 の検査と手 4 の機械検査が今の段を止める指摘を出した周はそこで閉じ、後の手を流さない。
+      if (h.hand === 2 || h.check !== 'llm') {
+        const rec = findings.find((r) => r.stage === stage && r.data && r.data.run === todo.run && r.data.entry === entry && r.data.round === round && r.data.hand === h.hand && r.data.check === h.check)
+        if (rec && (Array.isArray(rec.data.findings) ? rec.data.findings : []).some((f) => blocksStage(todo, stage, f))) break
+      }
+    }
+    if (!seen) {
+      reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）は合格したが、確定した検査の手が無い。段 ${stage} から検査をやり直す`)
+      if (!resume) resume = { stage, entry, round, hand: null, subkind: null }
+    }
   }
+  return reasons.length ? { stop: 'blocked', cause: 'insufficient_evidence', reasons, resume } : null
+}
+
+// テスト用: stateDir の今の記録に対し、run の行を keep で絞って staleAuditStop を照らす（追記専用の ledger では手の欠けを作れないため）。
+export function staleAuditFor(stateDir, keep = () => true) {
+  const H = openLedger(import.meta.url, stateDir)
+  const L = loadLedger(H)
+  const snap = readSnapshot(stateDir, L)
+  const run = H.runOf('loom')
+  return staleAuditStop(L, snap, snap.todo, (run ? run.rows : []).filter(keep), readFindings(stateDir))
 }
 
 // ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
@@ -1474,8 +1527,10 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
 
     // 全ての段が終わっても、解決していない事項（訂正・解除で開き直したものと保留）が残れば完了にしない（T7・T8・T9）。
     if (d.action === 'stop' && d.stop === 'complete') {
-      const left = itemsStop(H)
-      if (left) Object.assign(d, left)
+      const stale = staleAuditStop(L, snap, todo, runRows, findings)
+      const j = stale || completionStop(H, snap)
+      if (j.stop === 'complete') d.conditional = j.conditional
+      else Object.assign(d, j)
     }
 
     if (d.action === 'stop') {
