@@ -9,7 +9,16 @@ const UNCHECKED_SOURCES = new Set(['judgment', 'unverified'])
 // 照らした記録が指す follow-up が、検査が流れていないか判定できなかったことを言う区分（R2）。
 const NOT_JUDGED = new Set(['undetermined', 'awaiting_repro'])
 
-const itemIn = (t, id) => t.items.find((n) => n.id === id) || null
+const arr = (x) => (Array.isArray(x) ? x : [])
+export const itemIn = (t, id) => t.items.find((n) => n.id === id) || null
+const openChildren = (t, n) => n.children.map((c) => c.id).filter((id) => itemIn(t, id)?.state !== 'resolved')
+
+// audit の再現を待つ指摘を、同じ run・段・入り・周の verify の記録が扱ったか。扱った項の結果は verify の側の区分が言う。
+export function reproHandled(followups, { stage, writer, data }, item) {
+  if (writer !== 'audit' || item.class !== 'awaiting_repro') return false
+  const v = followups.find((r) => r.writer === 'verify' && r.stage === stage && ['run', 'entry', 'round'].every((k) => r.data[k] === data[k]))
+  return !!v && (arr(v.data.reproduced).includes(item.key) || arr(v.data.items).some((x) => x.key === item.key))
+}
 
 // 事項・前提から needs を辿って届く前提（推移）。循環は ledger が拒むが、念のため訪れた id で止める。
 function premisesOf(t, start) {
@@ -29,17 +38,16 @@ function premisesOf(t, start) {
   return out
 }
 
-// 未解決が残るときの分類（#438 の itemsStop と同じ: 進められる事項か証拠待ちが残れば blocked、承認待ちと子待ちの親だけなら needs_input）。
+// 未解決が残るときの分類。進められる事項か証拠待ちが残れば blocked、承認待ちと子待ちの親だけなら needs_input。
 function remainingStop(t) {
   const left = t.remaining.map((id) => itemIn(t, id))
-  const openKids = (n) => n.children.map((c) => c.id).filter((id) => { const k = itemIn(t, id); return !k || k.state !== 'resolved' })
   const approval = left.filter((n) => n.state === 'held' && n.hold.waits === 'approval')
-  const waiting = left.filter((n) => n.state === 'split' && openKids(n).length)
+  const waiting = left.filter((n) => n.state === 'split' && openChildren(t, n).length)
   const rest = left.filter((n) => !approval.includes(n) && !waiting.includes(n))
   const line = (n) => (approval.includes(n)
     ? `${n.id} が承認待ちで保留`
     : waiting.includes(n)
-      ? `${n.id} は分解済みで、子 ${openKids(n).join(', ')} の解決を待つ`
+      ? `${n.id} は分解済みで、子 ${openChildren(t, n).join(', ')} の解決を待つ`
       : n.state === 'held'
         ? `${n.id} が証拠待ちで保留: ${n.hold.action}（再開の条件: ${n.hold.resume}。揃ったら record-hand --release）`
         : n.state === 'split'
@@ -48,7 +56,7 @@ function remainingStop(t) {
   return { rest, waiting, approval, line }
 }
 
-// 解決した事項 1 つの拒否の理由（無ければ空）。goalVersion は今の goal の版、notJudged は判定できなかった follow-up の鍵、
+// 解決した事項 1 つの拒否の理由と、最後に出口の 1 行（拒否が無ければ空）。goalVersion は今の goal の版、notJudged は判定できなかった follow-up の鍵、
 // resolvedAt は事項ごとの最後の resolve の行の seq（R5 の前後）。
 function resolvedProblems(t, n, { goalVersion, notJudged, resolvedAt }) {
   const p = []
@@ -61,14 +69,24 @@ function resolvedProblems(t, n, { goalVersion, notJudged, resolvedAt }) {
   if (goalVersion && n.versions && n.versions.goal && n.versions.goal !== goalVersion) {
     p.push(`${n.id} の証拠は goal の版 ${n.versions.goal} で確かめ、今の版 ${goalVersion} と違う（R2。古い版の証拠）`)
   }
-  for (const pr of premisesOf(t, n)) {
-    if (pr.source === 'unverified') p.push(`${n.id} が未確認の前提 ${pr.id}（${pr.text}）に依る（R2）`)
-    else if (pr.stale) p.push(`${n.id} が失効した前提 ${pr.id} に依る（R2。前提を記録し直す）`)
-  }
-  const kids = n.children.map((c) => c.id).filter((id) => { const k = itemIn(t, id); return !k || k.state !== 'resolved' })
+  const premises = premisesOf(t, n)
+  const unverified = premises.filter((pr) => pr.source === 'unverified')
+  const stale = premises.filter((pr) => pr.source !== 'unverified' && pr.stale)
+  for (const pr of unverified) p.push(`${n.id} が未確認の前提 ${pr.id}（${pr.text}）に依る（R2）`)
+  for (const pr of stale) p.push(`${n.id} が失効した前提 ${pr.id} に依る（R2）`)
+  const kids = openChildren(t, n)
   // 子が今は全て解決していても、親の解決が子の解決より前なら、親を早く解決にした（R5）。親を子の後に解決し直す。
   const early = n.children.map((c) => c.id).filter((id) => !kids.includes(id) && resolvedAt.has(id) && resolvedAt.has(n.id) && resolvedAt.get(id) > resolvedAt.get(n.id))
   if (kids.length || early.length) p.push(`${n.id} は子 ${[...kids, ...early].join(', ')} が解決する前に解決した（R5）`)
+  if (!p.length) return p
+  // 記録に在る未確認の前提は、新しい根拠なしに置き換えられない（R4）。
+  p.push(unverified.length
+    ? `${n.id} の解決は、この run の記録では直せない（未確認の前提を確かめた事実に置き換える口が無い）`
+    : `${n.id} は${[
+      ...(kids.length ? [`子 ${kids.join(', ')} を解決した後に`] : []),
+      ...(stale.length ? [`前提 ${stale.map((pr) => pr.id).join(', ')} を同じ id の record-hand --judgment で確かめ直してから`] : []),
+      '新しい証拠（前の解決で照らしていない観測か文）を今の版で record-hand --resolve に渡して解決し直す',
+    ].join('、')}`)
   return p
 }
 
@@ -77,21 +95,12 @@ function resolvedProblems(t, n, { goalVersion, notJudged, resolvedAt }) {
 // - { stop: 'blocked' | 'needs_input', ... }（decide の stop の形。reasons に事項ごとの理由と次の手）
 export function judgeCompletion(t, { goalVersion = null, followups = [], rows = [] } = {}) {
   if (!t) return { stop: 'complete', conditional: [] }
-  const notJudged = new Set()
-  for (const { data } of followups) for (const it of data.items || []) if (NOT_JUDGED.has(it.class) || it.cause === 'not_run') notJudged.add(it.key)
-  // 要求から届く事項（remaining と同じ範囲）: 要求を持つ事項とその子孫。
-  const attached = new Set()
-  const stack = t.items.filter((n) => n.requirement).map((n) => n.id)
-  while (stack.length) {
-    const id = stack.pop()
-    if (attached.has(id)) continue
-    attached.add(id)
-    const n = itemIn(t, id)
-    if (n) stack.push(...n.children.map((c) => c.id))
-  }
+  const notJudged = new Set(followups.flatMap((rec) => arr(rec.data.items)
+    .filter((it) => (NOT_JUDGED.has(it.class) || it.cause === 'not_run') && !reproHandled(followups, rec, it))
+    .map((it) => it.key)))
   const resolvedAt = new Map()
   for (const r of rows) if (r.kind === 'resolve') resolvedAt.set(r.subject, r.seq)
-  const resolved = t.items.filter((n) => attached.has(n.id) && n.state === 'resolved')
+  const resolved = t.items.filter((n) => n.attached && n.state === 'resolved')
   const refused = resolved.flatMap((n) => resolvedProblems(t, n, { goalVersion, notJudged, resolvedAt }))
 
   if (t.remaining.length || refused.length) {

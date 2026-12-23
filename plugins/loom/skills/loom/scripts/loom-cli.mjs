@@ -5,8 +5,8 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, numericMeasureProblems, openLedger, quoteProblem, readAttached, readContract, readFindings, readTodo, runRepoOf, sq, stageEntry,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
+  listContracts, numericMeasureProblems, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
@@ -15,11 +15,11 @@ import {
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  MEANS, applyRoundEnd, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, versionsMatch,
 } from './stage-driver.mjs'
-import { buildReport } from './loom-report.mjs'
-import { judgeCompletion } from './completion.mjs'
+import { STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
+import { itemIn, judgeCompletion } from './completion.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -774,7 +774,6 @@ const trackedNow = (H) => {
   const run = H.runOf('loom')
   return (run && run.tracked) || { items: [], premises: [], remaining: [] }
 }
-const itemIn = (tracked, id) => tracked.items.find((n) => n.id === id) || null
 const clip = (t, n = 200) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
 // 記録の失敗の扱いは境界（record）が持つ。ここでは写さない。
 const recordItem = (H, row) => H.record({ stage: ITEM_STAGE, round: null, ...row })
@@ -843,84 +842,77 @@ function recordEvidenceRelease(H, raw) {
   return { id: r.id, state: 'open' }
 }
 
+const itemStates = (H) => new Map(trackedNow(H).items.map((n) => [n.id, n.state]))
+// 行 seq の失効で、before の状態から変わった事項。
+const reopenedBy = (H, before, seq) => trackedNow(H).items.filter((x) => x.state !== before.get(x.id) && x.reopened && x.reopened.seq === seq).map((x) => x.id)
+
 // T5: 証拠が揃った事項を解決にする。証拠・版・照らした記録の形と状態の照合は ledger の resolve の規則がする（R2・R5 は完了の手前の completionStop が照らす）。
+// 解決済みの事項は、ledger が開き直す根拠（T9・R4）を認めたときだけ開き直してから解決する。
 function recordResolve(H, raw) {
   const r = jsonArg(raw, 'resolve', RESOLVE_FIELDS)
   if (!isText(r.id)) throw new LedgerError('--resolve の id が空でない文字列でない')
   const refs = textsOf(r.refs, '--resolve の refs（照らした記録）', { min: 1 })
-  recordItem(H, { kind: 'resolve', subject: r.id, refs, ...(r.versions !== undefined ? { versions: r.versions } : {}), item: { evidence: r.evidence } })
-  return { id: r.id, state: 'resolved' }
+  const row = { kind: 'resolve', subject: r.id, refs, ...(r.versions !== undefined ? { versions: r.versions } : {}), item: { evidence: r.evidence } }
+  const before = itemStates(H)
+  let opened = null
+  if (before.get(r.id) === 'resolved') {
+    // reopen の行は空の evidence も受けるので、resolve の行の形を先に照らす。後で拒まれると、開き直しだけが残る。
+    const { versions, item: { evidence } } = checkRunRow({ ...row, stage: ITEM_STAGE, attempt: ITEM_STAGE })
+    const reason = reopenGroundOf(H.runOf('loom').rows)(r.id, { evidence, versions })
+    if (reason) opened = recordItem(H, { kind: 'reopen', subject: r.id, refs, versions, item: { reason, evidence } })
+  }
+  recordItem(H, row)
+  return { id: r.id, state: 'resolved', reopened: opened ? reopenedBy(H, before, opened.seq) : [] }
 }
 
 // 完了の手前で、要求から届く事項を照らし直す（docs/design/loom-playbook.md「未解決事項と完了」）。判定は completion.mjs の純関数。
 // 未解決・保留・子待ちが残るか R2・R5 に当たれば blocked か needs_input、自律判断に依る事項があれば条件付きの complete。
-function completionStop(H, snap) {
+function completionStop(H, L, snap) {
   const run = H.runOf('loom')
-  return judgeCompletion(trackedNow(H), { goalVersion: snap.goal ? snap.goal.version : null, followups: snap.followups || [], rows: run ? run.rows : [] })
+  // 引き継いだ解決は、取り消した run の検査を照らしている。
+  const carried = cancelledBefore(H, L).flatMap((r) => followupsOf(snap.stateDir, r.todo_run))
+  return judgeCompletion(trackedNow(H), { goalVersion: snap.goal ? snap.goal.version : null, followups: [...snap.followups, ...carried], rows: run ? run.rows : [] })
 }
 
 // 合格した段の検査（手 2・手 4）を、段の今の入りの最後の周で確定した手について今の版（basis・target・check）と照らし直す。
 // decidePlaybook は合格した段を見直さないので、合格の後に照らした成果物や依る層が変われば、古い検査のまま complete になってしまう。
-// 周が機械検査の指摘で早く閉じた段は、確定していない手から後を流していない（その周の終わりの判定が合格を出した）ので見ない。
-// stage-driver の blocksCurrentStage と同じ判定（持ち主無し・今の段の層・前の段の層の指摘は今の段を止める）。
-function blocksStage(todo, stage, finding) {
-  const idx = (s) => todo.items.findIndex((i) => i.stage === s)
-  const owner = Object.hasOwn(LAYER_STAGE, finding.layer) && idx(LAYER_STAGE[finding.layer]) >= 0 ? LAYER_STAGE[finding.layer] : null
-  return owner === null || idx(owner) <= idx(stage)
-}
-
+// 周を閉じた手から後は流していない（その周の終わりの判定が合格を出した）ので見ない。
+// 段は戻さない: 戻した段の周は下流の段より後に起き、board の導出が使う「入り・段・周の順 = 起きた順」を崩す。
 function staleAuditStop(L, snap, todo, runRows, findings = []) {
   const reasons = []
   let resume = null
-  for (const item of todo.items) {
-    if (item.state !== 'passed') continue
-    const spec = STAGE_SPECS[item.stage]
-    if (!spec || !spec.checks) continue
-    const stage = item.stage
+  const stale = (at, why) => {
+    reasons.push(`段 ${at.stage}（入り ${at.entry}・周 ${at.round}）${why}`)
+    if (!resume) resume = at
+  }
+  for (const { stage, state } of todo.items) {
+    if (state !== 'passed') continue
+    const hands = checkHandsOf(STAGE_SPECS[stage])
+    if (!hands.length) continue
     const entry = stageEntry(todo, stage)
     const round = currentRoundFor(runRows, stage, entry)
-    const hands = [
-      ...(!spec.verifyOnly && spec.checks.hand2 ? [
-        ...(spec.checks.hand2.machine || []).map((c) => ({ hand: 2, subkind: `machine:${c}`, check: c })),
-        ...(spec.checks.hand2.llm ? [{ hand: 2, subkind: `llm:${spec.checks.hand2.llm}`, check: 'llm' }] : []),
-      ] : []),
-      ...(spec.checks.hand4 ? [
-        ...(spec.checks.hand4.machine || []).map((c) => ({ hand: 4, subkind: `machine:${c}`, check: c })),
-        ...(spec.checks.hand4.llm ? [{ hand: 4, subkind: `llm:${spec.checks.hand4.llm}`, check: 'llm' }] : []),
-        ...(spec.checks.hand4.repro === true ? [{ hand: 4, subkind: 'machine:repro', check: 'repro' }] : []),
-      ] : []),
-    ]
-    if (!hands.length) continue
     let seen = 0
-    for (const h of hands) {
-      const s = latestSettledHand(runRows, { stage, entry, round, hand: h.hand, subkind: h.subkind })
+    for (const { hand, subkind, check, closesRound } of hands) {
+      const at = { stage, entry, round, hand, subkind }
+      const s = latestSettledHand(runRows, at)
       if (!s) {
-        if (seen) {
-          reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）は合格したが、手 ${h.hand} ${h.subkind} が確定していない。段 ${stage} から検査をやり直す`)
-          if (!resume) resume = { stage, entry, round, hand: h.hand, subkind: h.subkind }
-        }
+        if (seen) stale(at, `は合格したが、手 ${hand} ${subkind} が確定していない`)
         break
       }
       seen++
-      const v = computeVersions(L, snap, { stage, hand: h.hand, subkind: h.subkind, check: h.check })
+      const v = computeVersions(L, snap, { stage, hand, subkind, check })
       if (!versionsMatch(s.versions, v)) {
         const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
-        reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）の手 ${h.hand} ${h.subkind} は合格の後に ${what.join('・')} の版が変わった。段 ${stage} から検査をやり直す`)
-        if (!resume) resume = { stage, entry, round, hand: h.hand, subkind: h.subkind }
+        stale(at, `の手 ${hand} ${subkind} は合格の後に ${what.join('・')} の版が変わった`)
         break
       }
-      // stage-driver と同じく、手 2 の検査と手 4 の機械検査が今の段を止める指摘を出した周はそこで閉じ、後の手を流さない。
-      if (h.hand === 2 || h.check !== 'llm') {
-        const rec = findings.find((r) => r.stage === stage && r.data && r.data.run === todo.run && r.data.entry === entry && r.data.round === round && r.data.hand === h.hand && r.data.check === h.check)
-        if (rec && (Array.isArray(rec.data.findings) ? rec.data.findings : []).some((f) => blocksStage(todo, stage, f))) break
-      }
+      const rec = closesRound ? findCheckRecord(findings, { run: todo.run, stage, entry, round, hand, check }) : null
+      if (rec && rec.data.findings.some((f) => blocksCurrentStage(todo, stage, f))) break
     }
-    if (!seen) {
-      reasons.push(`段 ${stage}（入り ${entry}・周 ${round}）は合格したが、確定した検査の手が無い。段 ${stage} から検査をやり直す`)
-      if (!resume) resume = { stage, entry, round, hand: null, subkind: null }
-    }
+    if (!seen) stale({ stage, entry, round, hand: null, subkind: null }, 'は合格したが、確定した検査の手が無い')
   }
-  return reasons.length ? { stop: 'blocked', cause: 'insufficient_evidence', reasons, resume } : null
+  if (!reasons.length) return null
+  return { stop: 'blocked', cause: 'insufficient_evidence', stale_audit: true, reasons: [...reasons, STALE_AUDIT_ADVICE.answer_with], resume }
 }
 
 // テスト用: stateDir の今の記録に対し、run の行を keep で絞って staleAuditStop を照らす（追記専用の ledger では手の欠けを作れないため）。
@@ -954,6 +946,34 @@ function callSubject(H, d) {
   const settled = new Set(rows.filter((r) => r.kind === 'settle').map((r) => `${r.attempt}\n${r.subject}`))
   const n = rows.filter((r) => r.kind === 'start' && r.subject.startsWith(base) && settled.has(`${r.attempt}\n${r.subject}`)).length
   return `${base}${n + 1}`
+}
+
+// 今の run の前に todo を展開した run のうち、直前から続く取り消した run（新しい順）。
+function cancelledBefore(H, L) {
+  const { run_id: now, run_dir: dir } = H.ownRun()
+  const out = []
+  const past = Object.entries(L.run_todos || {}).filter(([id]) => id !== now).sort((a, b) => b[1] - a[1])
+  for (const [id, todoRun] of past) {
+    const run = readRun(path.join(path.dirname(dir), id))
+    if (!run.end || run.end.state !== 'cancelled') break
+    out.push({ todo_run: todoRun, rows: run.rows })
+  }
+  return out
+}
+
+// 直前の run が取り消しで終わっていれば、その事項の行を起きた順に同じ中身で今の run へ写す。
+// 途中で終わった写しの続きは、在る行が写し元の先頭と同じことを照らして残りだけを足す。ledger の再送の判定は対象の最後の行しか見ないので、先頭から送り直せない。
+function carryItems(H, L) {
+  const [prev] = cancelledBefore(H, L)
+  if (!prev) return
+  const itemRows = (rows) => rows.filter((r) => RUN_ROW_CLASSES.item.includes(r.kind))
+    .map(({ kind, stage, round, subject, versions, refs, item }) => ({ kind, stage, round, subject, versions, refs, item }))
+  const want = itemRows(prev.rows)
+  const have = itemRows(H.runOf('loom').rows)
+  if (canon(have) !== canon(want.slice(0, have.length))) {
+    throw new LedgerError('今の run に、取り消した run から引き継ぐ途中でない事項の行がある（record-hand --cancel で今の run を終え、expand-todo を流し直す）')
+  }
+  for (const row of want.slice(have.length)) H.record(row)
 }
 
 function cmdExpandTodo(o) {
@@ -993,6 +1013,8 @@ function cmdExpandTodo(o) {
     if (res.problems) throw new LedgerError(`todo の展開が機械検査に通らなかった: ${res.problems.join(' / ')}`, { problems: res.problems })
 
     if (b.ended) H.continueRun()
+    // 引き継ぎは todo の展開より前に終える。展開の後では、途中で終わった引き継ぎを expand-todo で続けられない。
+    carryItems(H, L)
     const cur = H.ownRun()
     L.playbook = nextPlaybook
     if (!L.run_todos) L.run_todos = {}
@@ -1547,7 +1569,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     // 全ての段が終わっても、解決していない事項（訂正・解除で開き直したものと保留）が残れば完了にしない（T7・T8・T9）。
     if (d.action === 'stop' && d.stop === 'complete') {
       const stale = staleAuditStop(L, snap, todo, runRows, findings)
-      const j = stale || completionStop(H, snap)
+      const j = stale || completionStop(H, L, snap)
       if (j.stop === 'complete') d.conditional = j.conditional
       else Object.assign(d, j)
     }
@@ -1847,12 +1869,10 @@ function cmdCorrect(o) {
     const premise = trackedNow(H).premises.find((p) => p.id === id)
     if (!j || !premise) throw new LedgerError(`訂正できる判断に ${id} が無い`)
     const snap = readSnapshot(stateDir, L)
-    const before = new Map(trackedNow(H).items.map((n) => [n.id, n.state]))
+    const before = itemStates(H)
     const n = L.answers.length + 1
     const r = recordItem(H, { kind: 'premise', subject: id, refs: [`correction:${id}:${n}`], item: { source: 'decision', text: clip(`${j.question} → ${text}`, 2000), reason: 'correction' } })
-    const reopened = trackedNow(H).items
-      .filter((x) => x.state !== before.get(x.id) && x.reopened && x.reopened.seq === r.seq)
-      .map((x) => x.id)
+    const reopened = reopenedBy(H, before, r.seq)
     j.corrected = text
     j.conditional = false
     answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`), redo: false })

@@ -10,101 +10,28 @@
 // - 条件付きの完了: 自律判断に依る事項は complete だが、見出しと開示の先頭で条件付きと言う（C2）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { LOOM_CHECKS, findingsFile, openLedger, readFindings } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { RUN_ROW_CLASSES, followupsFile, openLedger, readFindings, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
-import { main as loomMain, staleAuditFor } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { staleAuditFor } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import { LOOM_CLI_URL, OBS, V, driveToStop, expandTodo, run, setup as setupRun } from './helpers/loom-run.mjs'
 
-const run = (argv) => loomMain(argv)
-const LOOM_CLI_URL = new URL('../plugins/loom/skills/loom/scripts/loom-cli.mjs', import.meta.url).href
-const V = { goal: 'gv1', basis: 'spec@1', target: 'impl@1', check: 'test@1' }
-const OBS = (at) => [{ kind: 'observation', at, text: '確かめた' }]
-
-// tests/loom-autonomous-judgment.test.mjs の setup と同じ run（create の playbook、prd・spec を外す）。
 function setup(t) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-442-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const state = path.join(dir, 'state')
-  const repo = path.join(dir, 'repo')
-  const docs = path.join(dir, 'docs')
-  for (const d of [state, repo, docs]) mkdirSync(d, { recursive: true })
-  const s = {
-    dir, state, request: path.join(docs, 'request.md'), goal: path.join(docs, 'goal.md'), spec: path.join(docs, 'spec.md'),
-    testFile: path.join(repo, 'app.test.mjs'), implFile: path.join(repo, 'app.mjs'), designFile: path.join(docs, 'design.md'),
-  }
-  writeFileSync(s.request, '機能 A を実装する。\n')
-  writeFileSync(s.goal, 'G1: 機能 A が仕様どおりに動く。\n')
-  writeFileSync(s.spec, '# Spec\nSPEC-1: add(1, 2) === 3\n')
-  writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(add(1, 2), 3)\n')
-  writeFileSync(s.implFile, 'export const add = (a, b) => a + b\n')
-  writeFileSync(s.designFile, '# Design\nU1 implements SPEC-1\n')
-  const init = run([
-    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec,
-    '--layer-files', JSON.stringify({ spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
-  ])
-  assert.equal(init.code, 0, JSON.stringify(init))
-  const goal = {
-    schema: 1, text: '機能 A を実装する', version: 'gv1',
-    goal: [{ id: 'G1', text: '機能 A が動く', cites: [{ source: 'request', quote: '機能 A を実装' }] }],
-    criteria: [], constraints: [], decisions: [], unmet: [], sources: { request: '/req.md', decisions: null, spec: null },
-  }
-  const goalStatus = {
-    schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [],
-    agents_total: 1, unseen: [], ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
-  }
-  mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
-  writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify(goal, null, 1))
-  writeFileSync(path.join(state, 'out', 'goal', 'status.json'), JSON.stringify(goalStatus, null, 1))
-  assert.equal(run(['expand-todo', '--state', state, '--skip', 'prd:既存の仕様を使う', '--skip', 'spec:既存の仕様を使う']).code, 0)
-  const first = run(['next', '--state', state]).output
-  assert.equal(first.action, 'hand')
-  const H = openLedger(LOOM_CLI_URL, state)
+  const s = setupRun(t)
+  assert.equal(run(['next', '--state', s.state]).output.action, 'hand')
+  const H = openLedger(LOOM_CLI_URL, s.state)
   s.rec = (row) => { const r = H.record({ stage: 'loom', round: null, ...row }); assert.equal(r.ok, true, JSON.stringify(r)); return r }
   s.item = (id, extra = {}) => s.rec({ kind: 'item', subject: id, item: { requirement: 'G1', quote: '機能 A が動く', case: id, ...extra } })
   s.resolve = (id, r = {}) => s.rec({ kind: 'resolve', subject: id, versions: V, refs: [`test:${id}`], item: { evidence: OBS(id) }, ...r })
-  s.first = first
   return s
 }
 
-function completeHand(s, h) {
-  const viaLoom = LOOM_CHECKS.includes(h.check) || (h.stage === 'impl' && h.check === 'impl_tests')
-  const review = h.hand === 2 || h.hand === 4
-  if (review && !viaLoom) {
-    const d = path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage)
-    mkdirSync(d, { recursive: true })
-    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [] }
-    writeFileSync(path.join(d, findingsFile(doc)), JSON.stringify(doc, null, 1))
-  }
-  const ff = review && viaLoom && !['case_coverage', 'design_trace'].includes(h.check) ? ['--findings-file', (() => {
-    const p = path.join(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`)
-    writeFileSync(p, '[]')
-    return p
-  })()] : []
-  const tf = h.hand === 1 ? [s.designFile] : h.hand === 3 ? [h.stage === 'test' ? s.testFile : s.implFile] : null
-  const rec = run([
-    'record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round),
-    '--hand', String(h.hand), '--subkind', h.subkind, ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []),
-    ...ff, ...(tf ? ['--target-files', JSON.stringify(tf)] : []),
-  ])
-  assert.equal(rec.code, 0, JSON.stringify(rec))
-}
-
-// 全ての段を終えて、最終確認の結果を返す。
-function finish(s) {
-  completeHand(s, s.first)
-  for (let i = 0; i < 40; i++) {
-    const n = run(['next', '--state', s.state])
-    assert.equal(n.code, 0, JSON.stringify(n))
-    if (n.output.stop) {
-      assert.deepEqual(check(REPORT_SCHEMA, n.output.report), [])
-      return n.output
-    }
-    completeHand(s, n.output)
-  }
-  assert.fail('40 手で停止しなかった')
+// 全ての段を終えて、最終確認の結果を返す。before は driveToStop と同じ。
+function finish(s, before) {
+  const end = driveToStop(s, before)
+  assert.deepEqual(check(REPORT_SCHEMA, end.report), [])
+  return end
 }
 
 const policy = (s, id, affects) => {
@@ -218,7 +145,7 @@ test('#442-M-budget: 予算を使い切れば、未解決が残っても完了�
 
 // 合格した段の検査が古い版のままなら complete にしない（evsafe: 監査した成果物の版が今の版）。
 // 段 test が合格した後、段 impl の最初の手の前に test の成果物を書き換える。最終確認は test の検査を今の版と照らし直して止まる。
-test('#442-M-stale-audit: 合格した段の検査の後にその成果物が変われば complete にせず、やり直す段を示す', (t) => {
+test('#442-M-stale-audit: 合格した段の検査の後にその成果物が変われば complete にせず、古くなった段を示す', (t) => {
   const s = setup(t)
   s.item('I:a')
   s.resolve('I:a')
@@ -229,22 +156,12 @@ test('#442-M-stale-audit: 合格した段の検査の後にその成果物が変
       mutated = true
     }
   }
-  hook(s.first)
-  completeHand(s, s.first)
-  let end = null
-  for (let i = 0; i < 40 && !end; i++) {
-    const n = run(['next', '--state', s.state])
-    assert.equal(n.code, 0, JSON.stringify(n))
-    if (n.output.stop) end = n.output
-    else { hook(n.output); completeHand(s, n.output) }
-  }
+  const end = finish(s, hook)
   assert.ok(mutated, '段 impl に届かなかった')
-  assert.ok(end, '40 手で停止しなかった')
-  assert.deepEqual(check(REPORT_SCHEMA, end.report), [])
   assert.equal(end.stop, 'blocked', JSON.stringify(end))
   assert.equal(end.cause, 'insufficient_evidence')
   assert.equal(end.resume.stage, 'test', JSON.stringify(end.resume))
-  assert.ok(end.reasons.some((r) => /^段 test（.*）の手 4 .*合格の後に .*target.* の版が変わった。段 test から検査をやり直す$/.test(r)), JSON.stringify(end.reasons))
+  assert.ok(end.reasons.some((r) => /^段 test（.*）の手 4 .*合格の後に .*target.* の版が変わった$/.test(r)), JSON.stringify(end.reasons))
 })
 
 // 正の対照: 段の設計（手 1）と生成（手 3）が自分の段の成果物を書き換える普通の流れは、前に合格した段の検査を古くしないので complete のまま。
@@ -260,23 +177,14 @@ test('#442-C1-rewrite: 各段が手 1 で自分の設計を、impl が手 3 で�
     }
     if (h.hand === 3 && h.stage === 'impl') writeFileSync(s.implFile, 'export const add = (a, b) => b + a\n')
   }
-  hook(s.first)
-  completeHand(s, s.first)
-  let end = null
-  for (let i = 0; i < 40 && !end; i++) {
-    const n = run(['next', '--state', s.state])
-    assert.equal(n.code, 0, JSON.stringify(n))
-    if (n.output.stop) end = n.output
-    else { hook(n.output); completeHand(s, n.output) }
-  }
-  assert.ok(end, '40 手で停止しなかった')
+  const end = finish(s, hook)
   assert.equal(end.stop, 'complete', JSON.stringify(end))
 })
 
 // 合格した段の後の手が確定していなければ、前の手が確定していても complete にしない（seen > 0 の欠け）。
 // 追記専用の ledger では欠けを作れないので、正常に終えた記録から段 test の手 4 llm:audit の行だけを外して照らす。
 const dropTestAudit4 = (r) => !(r.stage === 'test' && typeof r.subject === 'string' && /^e\d+:hand4:llm:audit#/.test(r.subject))
-test('#442-M-missing-hand: 合格した段の必須の手が後ろで欠ければ complete にせず、欠けた手からやり直す', (t) => {
+test('#442-M-missing-hand: 合格した段の必須の手が後ろで欠ければ complete にせず、欠けた手を示す', (t) => {
   const s = setup(t)
   s.item('I:a')
   s.resolve('I:a')
@@ -287,7 +195,7 @@ test('#442-M-missing-hand: 合格した段の必須の手が後ろで欠けれ�
   assert.equal(end.stop, 'blocked')
   assert.equal(end.cause, 'insufficient_evidence')
   assert.deepEqual([end.resume.stage, end.resume.hand, end.resume.subkind], ['test', 4, 'llm:audit'], JSON.stringify(end.resume))
-  assert.ok(end.reasons.some((r) => /^段 test（.*）は合格したが、手 4 llm:audit が確定していない。段 test から検査をやり直す$/.test(r)), JSON.stringify(end.reasons))
+  assert.ok(end.reasons.some((r) => /^段 test（.*）は合格したが、手 4 llm:audit が確定していない$/.test(r)), JSON.stringify(end.reasons))
 })
 
 // 正の対照: 前の手（手 4 の機械検査 before）が今の段を止める指摘を出した周は stage-driver がそこで閉じ、後の手を流さないので、欠けを咎めない。
@@ -304,4 +212,325 @@ test('#442-C-early-close: 機械検査が段を止める指摘で周を閉じた
   doc.findings = [{ id: 'F1', layer: 'test', severity: 'high', claim: '前の版で落ちない', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }]
   writeFileSync(p, JSON.stringify(doc))
   assert.equal(staleAuditFor(s.state, (r) => dropTestAudit4(r) && !(r.stage === 'test' && typeof r.subject === 'string' && /^e\d+:hand4:machine:repro#/.test(r.subject))), null)
+})
+
+// ---------------- 止まった後の出口 ----------------
+
+const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r.output }
+const next = (s) => ok(run(['next', '--state', s.state]))
+const itemOp = (s, flag, v) => run(['record-hand', '--state', s.state, `--${flag}`, JSON.stringify(v)])
+const resolveBy = (s, id, at, extra = {}) => itemOp(s, 'resolve', { id, refs: [`test:${at}`], versions: V, evidence: OBS(at), ...extra })
+const runNow = (s) => readSelfRun(s.state, 'loom').run
+const stateOf = (s, id) => runNow(s).tracked.items.find((n) => n.id === id).state
+const itemRows = (s) => runNow(s).rows.filter((r) => RUN_ROW_CLASSES.item.includes(r.kind))
+  .map(({ kind, stage, round, subject, versions, refs, item }) => ({ kind, stage, round, subject, versions, refs, item }))
+// seq を除いた事項と前提の関係。
+const relations = (s) => JSON.parse(JSON.stringify(runNow(s).tracked, (k, v) => (k === 'seq' ? undefined : v)))
+// 要求に結び付く未解決の事項を CLI の口だけで足す。
+function openItem(s, id) {
+  ok(itemOp(s, 'hold', { id, requirement: 'G1', quote: '機能 A が動く', case: id, waits: 'evidence', action: '測る', resume: '環境が揃う' }))
+  ok(itemOp(s, 'release', { id, arrived: '環境', refs: [`env:${id}`] }))
+}
+// 段 test が合格した後、段 impl の最初の手の前に test の成果物を書き換えて止める。
+function driftStop(s) {
+  let mutated = false
+  const end = finish(s, (h) => {
+    if (mutated || h.stage !== 'impl') return
+    writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(add(2, 2), 4)\n')
+    mutated = true
+  })
+  assert.equal(end.stop, 'blocked', JSON.stringify(end))
+  assert.equal(end.resume.stage, 'test')
+  return end
+}
+function restart(s) {
+  const old = runNow(s).run_id
+  assert.equal(ok(run(['record-hand', '--state', s.state, '--cancel'])).stop, 'cancelled')
+  const e = ok(expandTodo(s))
+  assert.notEqual(e.run_id, old)
+  return e
+}
+
+test('版ずれの停止は next を流し直しても同じで、reasons と報告が cancel と expand-todo の出口を示す', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a'))
+  const end = driftStop(s)
+  for (const n of [end, next(s)]) {
+    assert.deepEqual([n.stop, n.cause, n.reasons], ['blocked', 'insufficient_evidence', end.reasons])
+    const [action] = n.report.actions
+    for (const text of [n.reasons.join('\n'), action.answer_with]) {
+      for (const w of ['--cancel', 'expand-todo', '--skip', '--artifact']) assert.ok(text.includes(w), `${w}: ${text}`)
+      assert.doesNotMatch(text, /検査をやり直す/)
+    }
+    assert.doesNotMatch(Object.values(action).join('\n'), /同じ run/)
+  }
+})
+
+const JUDGED = (s) => { openItem(s, 'I:a'); policy(s, 'J:x', 'I:a'); ok(resolveBy(s, 'I:a', 'a')) }
+const followupItem = (over) => ({ key: 'impl/fu#1', class: 'awaiting_repro', claim: 'c', layer: 'impl', severity: null, path: null, quote: '', basis: null, cause: null, command: null, ...over })
+const undeterminedFollowup = (s) => {
+  const dir = path.join(s.state, 'out', 'audit', 'stages', 'impl')
+  mkdirSync(dir, { recursive: true })
+  const doc = { schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'llm', items: [followupItem({ class: 'undetermined', cause: 'unverifiable' })], reproduced: [] }
+  writeFileSync(path.join(dir, followupsFile(doc)), JSON.stringify(doc))
+}
+for (const [name, record, verify] of [
+  ['全て解決なら complete', (s) => { openItem(s, 'I:a'); ok(resolveBy(s, 'I:a', 'a')) }, (end) => {
+    assert.equal(end.stop, 'complete', JSON.stringify(end))
+    assert.equal(end.report.headline, '完了した。利用者の判断が要る項目は無い')
+  }],
+  ['未解決が残れば blocked', (s) => openItem(s, 'I:a'), (end) => blockedBy(end, /^I:a が未解決/)],
+  ['承認待ちが残れば needs_input で、新しい token で承認できる', (s) => {
+    ok(itemOp(s, 'hold', { id: 'I:a', requirement: 'G1', quote: '機能 A が動く', waits: 'approval', action: '公開', resume: '承認' }))
+  }, (end, s) => {
+    assert.equal(end.stop, 'needs_input', JSON.stringify(end))
+    assert.deepEqual(end.questions.map((q) => q.id), ['I:a'])
+    ok(run(['approve', '--state', s.state, '--id', 'I:a', '--hold', String(end.questions[0].hold)]))
+    ok(resolveBy(s, 'I:a', 'a'))
+    assert.equal(next(s).stop, 'complete')
+  }],
+  ['自律判断に依る解決は条件付きの complete', JUDGED, (end) => {
+    assert.equal(end.stop, 'complete', JSON.stringify(end))
+    assert.match(end.report.headline, /^条件付きで完了した。事項 I:a/)
+  }],
+  ['判定できなかった検査を照らした解決は R2 の blocked のまま', (s) => {
+    openItem(s, 'I:a')
+    undeterminedFollowup(s)
+    ok(resolveBy(s, 'I:a', 'a', { refs: ['impl/fu#1'] }))
+  }, (end) => blockedBy(end, /^I:a の解決が照らした検査 impl\/fu#1 .*（R2）/)],
+]) {
+  test(`版ずれの後に取り消して開いた run は最後まで進み、事項の関係を引き継ぐ: ${name}`, (t) => {
+    const s = setup(t)
+    record(s)
+    driftStop(s)
+    const before = relations(s)
+    restart(s)
+    assert.deepEqual(relations(s), before)
+    verify(finish(s), s)
+  })
+}
+
+test('引き継いだ判断の correct は、依る事項を新しい run で未解決に戻す', (t) => {
+  const s = setup(t)
+  JUDGED(s)
+  driftStop(s)
+  restart(s)
+  assert.deepEqual(ok(run(['correct', '--state', s.state, '--id', 'J:x', '--text', 'null を返す'])).reopened, ['I:a'])
+  blockedBy(finish(s), /^I:a が未解決/)
+})
+
+const REOPENED = (s) => {
+  s.item('I:a')
+  s.resolve('I:a')
+  s.rec({ kind: 'reopen', subject: 'I:a', versions: V, refs: ['f'], item: { reason: 'evidence', evidence: OBS('反例') } })
+  s.resolve('I:a')
+}
+// 新しい run を開いて、引き継ぐ行の先頭 k 行だけを書いた所で終わった expand-todo と同じ記録にする。
+function interruptedCarry(s, rows, k) {
+  ok(run(['record-hand', '--state', s.state, '--cancel']))
+  const H = openLedger(LOOM_CLI_URL, s.state)
+  H.withLock(() => {
+    H.continueRun()
+    for (const r of rows.slice(0, k)) H.record(r)
+  })
+  return H
+}
+for (const [name, record, n] of [['自律判断に依る解決', JUDGED, 6], ['解決 → 開き直し → 同じ中身の解決', REOPENED, 4]]) {
+  for (let k = 0; k <= n; k++) {
+    test(`引き継ぎが ${k}/${n} 行で中断しても、expand-todo が残りだけを足す: ${name}`, (t) => {
+      const s = setup(t)
+      record(s)
+      const rows = itemRows(s)
+      const before = relations(s)
+      assert.equal(rows.length, n)
+      interruptedCarry(s, rows, k)
+      const e = ok(expandTodo(s))
+      assert.equal(e.run_id, runNow(s).run_id)
+      assert.deepEqual(itemRows(s), rows)
+      assert.deepEqual(relations(s), before)
+    })
+  }
+}
+
+test('引き継ぎの途中の run の行が写し元の先頭と違えば expand-todo は何も書かずに拒み、取り消せば引き継ぎ直せる', (t) => {
+  const s = setup(t)
+  JUDGED(s)
+  const rows = itemRows(s)
+  interruptedCarry(s, rows, 1)
+  s.item('I:other')
+  const before = itemRows(s)
+  const r = expandTodo(s)
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.match(r.output.error, /--cancel/)
+  assert.deepEqual(itemRows(s), before)
+  assert.equal(next(s).action, 'expand_todo')
+  restart(s)
+  assert.deepEqual(itemRows(s), rows)
+})
+
+test('complete した run の後の新しい run は事項を引き継がない', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a'))
+  assert.equal(finish(s).stop, 'complete')
+  ok(expandTodo(s))
+  assert.deepEqual(itemRows(s), [])
+})
+
+const EXIT = /record-hand --resolve/
+test('判断だけを照らした解決は、新しい観測の --resolve で条件付きの complete になる', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  policy(s, 'J:x', 'I:a')
+  ok(resolveBy(s, 'I:a', 'a', { refs: ['J:x'] }))
+  const end = finish(s)
+  blockedBy(end, /（R2）/)
+  blockedBy(end, EXIT)
+  ok(resolveBy(s, 'I:a', '新しい観測'))
+  const done = next(s)
+  assert.equal(done.stop, 'complete', JSON.stringify(done))
+  assert.match(done.report.headline, /^条件付きで完了した。事項 I:a/)
+})
+
+test('未確認の前提に依る解決の停止は、直せない出口を案内しない', (t) => {
+  const s = setup(t)
+  s.rec({ kind: 'premise', subject: 'P:u', refs: ['note:ops'], item: { source: 'unverified', text: '本番の DB は 1 台' } })
+  s.item('I:a', { needs: ['P:u'] })
+  s.resolve('I:a')
+  const end = finish(s)
+  blockedBy(end, /この run の記録では直せない/)
+  assert.doesNotMatch(end.reasons.join('\n'), /cancel|expand-todo|--resolve/)
+})
+
+test('失効した前提に依る解決は、同じ id の --judgment と --resolve で直る', (t) => {
+  const s = setup(t)
+  const premise = (id, item, refs = [`note:${id}`]) => s.rec({ kind: 'premise', subject: id, refs, item: { source: 'decision', text: id, ...item } })
+  premise('P:base', {})
+  premise('P:x', { needs: ['P:base'] })
+  s.item('I:a', { needs: ['P:x'] })
+  premise('P:base', { text: '直した', reason: 'correction' }, ['correction:1'])
+  s.resolve('I:a')
+  const end = finish(s)
+  blockedBy(end, /失効した前提 P:x に依る（R2/)
+  blockedBy(end, /record-hand --judgment.*record-hand --resolve/)
+  ok(itemOp(s, 'judgment', { id: 'P:x', question: 'x', step: 'decision', chosen: 'y', grounds: ['g'] }))
+  ok(resolveBy(s, 'I:a', '確かめ直し'))
+  assert.equal(next(s).stop, 'complete')
+})
+
+test('goal の版が違う解決は、新しい観測と今の版の --resolve で complete になる', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a', { versions: { ...V, goal: 'gv0' } }))
+  const end = finish(s)
+  blockedBy(end, /goal の版 gv0/)
+  blockedBy(end, EXIT)
+  ok(resolveBy(s, 'I:a', '新しい観測'))
+  assert.equal(next(s).stop, 'complete')
+})
+
+test('子より先に解決した親は、新しい観測の --resolve で complete になる', (t) => {
+  const s = setup(t)
+  s.item('I:p')
+  s.rec({ kind: 'split', subject: 'I:p', item: { children: [{ id: 'C:a', quote: '機能 A が動く', case: 'a' }] } })
+  ok(resolveBy(s, 'I:p', 'p'))
+  ok(resolveBy(s, 'C:a', 'a'))
+  const end = finish(s)
+  blockedBy(end, /（R5）/)
+  blockedBy(end, EXIT)
+  ok(resolveBy(s, 'I:p', '新しい観測'))
+  assert.equal(next(s).stop, 'complete')
+})
+
+for (const [name, extra, code] of [
+  ['根拠の無い（refs だけ違う）--resolve は拒む', { refs: ['other'] }, 2],
+  ['同じ中身の再送は通す', {}, 0],
+  ['版だけ違って evidence が空の --resolve は拒む', { versions: { ...V, target: 'impl@2' }, evidence: [] }, 2],
+  ['evidence の無い --resolve は拒む', { versions: { ...V, target: 'impl@2' }, evidence: undefined }, 2],
+  ['versions の無い --resolve は拒む', { evidence: OBS('新しい観測'), versions: undefined }, 2],
+]) {
+  test(`解決済みの事項への --resolve: ${name}。行も、依る事項の状態も変えない`, (t) => {
+    const s = setup(t)
+    openItem(s, 'I:a')
+    ok(resolveBy(s, 'I:a', 'a'))
+    s.item('I:dep', { needs: ['I:a'] })
+    ok(resolveBy(s, 'I:dep', 'dep'))
+    const rows = runNow(s).rows
+    const r = resolveBy(s, 'I:a', 'a', extra)
+    assert.equal(r.code, code, JSON.stringify(r))
+    assert.deepEqual(runNow(s).rows, rows)
+    assert.deepEqual([stateOf(s, 'I:a'), stateOf(s, 'I:dep')], ['resolved', 'resolved'])
+  })
+}
+
+test('新しい証拠の --resolve は依る事項を失効させ、返り値に並べ、次の next がその未解決で止まる', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a'))
+  s.item('I:dep', { needs: ['I:a'] })
+  ok(resolveBy(s, 'I:dep', 'dep'))
+  const r = ok(resolveBy(s, 'I:a', '新しい観測'))
+  assert.deepEqual(r.resolved, { id: 'I:a', state: 'resolved', reopened: ['I:dep'] })
+  assert.deepEqual([stateOf(s, 'I:a'), stateOf(s, 'I:dep')], ['resolved', 'open'])
+  const end = finish(s)
+  assert.equal(end.reasons.length, 1, JSON.stringify(end.reasons))
+  blockedBy(end, /^I:dep が未解決/)
+})
+
+for (const [name, verify, stop] of [
+  ['再現した', { reproduced: ['impl/fu#1'] }, 'complete'],
+  ['再現しなかった', { items: [followupItem({ class: 'not_reproduced', command: 'node x' })] }, 'complete'],
+  ['verify の記録が無い', null, 'blocked'],
+  ['verify も判定できなかった', { items: [followupItem({ class: 'undetermined', cause: 'exhausted' })] }, 'blocked'],
+  ['verify で流れていない', { items: [followupItem({ class: 'undetermined', cause: 'not_run' })] }, 'blocked'],
+  ['別の周の verify の記録だけ', { round: 2, reproduced: ['impl/fu#1'] }, 'blocked'],
+]) {
+  test(`再現待ちの follow-up を照らした解決: ${name}なら ${stop}`, (t) => {
+    const s = setup(t)
+    openItem(s, 'I:a')
+    const write = (owner, over) => {
+      const doc = { schema: 1, run: 1, entry: 1, round: 1, hand: 4, check: 'llm', items: [], reproduced: [], ...over }
+      const dir = path.join(s.state, 'out', owner, 'stages', 'impl')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path.join(dir, followupsFile(doc)), JSON.stringify(doc))
+    }
+    write('audit', { items: [followupItem({})] })
+    if (verify) write('verify', { check: 'repro', ...verify })
+    ok(resolveBy(s, 'I:a', 'a', { refs: ['impl/fu#1'] }))
+    const end = finish(s)
+    if (stop === 'complete') assert.equal(end.stop, 'complete', JSON.stringify(end))
+    else blockedBy(end, /^I:a の解決が照らした検査 impl\/fu#1 .*（R2）/)
+  })
+}
+
+// impl の入り 1 の設計レビューで test の層の欠陥を出して並べ直し、test の入り 2 で成果物を直す。
+function reorderByTest(s, onImpl2 = () => {}) {
+  let entry1 = false
+  return finish(s, (h) => {
+    if (h.stage === 'test' && h.entry === 2 && h.hand === 3) writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(add(2, 3), 5)\n')
+    if (h.stage === 'impl' && h.entry === 2) onImpl2()
+    if (h.stage !== 'impl' || h.entry !== 1 || h.hand !== 2 || h.method !== 'llm') return []
+    entry1 = true
+    return [{ id: 'F1', layer: 'test', severity: 'block', claim: '場合が足りない', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }]
+  })
+}
+test('並べ直しで成果物を直した run は、前の入りの検査の版に依らず、解決済みの事項を持って complete になる', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a'))
+  const runId = runNow(s).run_id
+  const end = reorderByTest(s)
+  assert.equal(end.stop, 'complete', JSON.stringify(end))
+  assert.equal(end.run_id, runId)
+  assert.equal(runNow(s).rows.filter((r) => r.kind === 'rework' && r.state === 'reorder').length, 1)
+})
+test('並べ直しの後の版ずれは、今の入りの検査だけを照らして止める', (t) => {
+  const s = setup(t)
+  openItem(s, 'I:a')
+  ok(resolveBy(s, 'I:a', 'a'))
+  const end = reorderByTest(s, () => writeFileSync(s.testFile, '// 後から変えた\n'))
+  assert.equal(end.stop, 'blocked', JSON.stringify(end))
+  assert.deepEqual([end.resume.stage, end.resume.entry], ['test', 2])
+  assert.ok(!end.reasons.some((r) => r.includes('入り 1')), JSON.stringify(end.reasons))
 })

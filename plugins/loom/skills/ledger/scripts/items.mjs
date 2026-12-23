@@ -350,7 +350,7 @@ export function trackedOf(rows) {
   }
   return {
     items: items.map(({ id, state, requirement, children, needs, evidence, versions, refs, reopened, hold }) => ({
-      id, state, requirement, parents: items.filter((p) => p.children.some((c) => c.id === id)).map((p) => p.id), children, needs,
+      id, state, requirement, attached: attached.has(id), parents: items.filter((p) => p.children.some((c) => c.id === id)).map((p) => p.id), children, needs,
       // 失効した証拠を今の証拠に見せない（元の行は rows に残る）。
       ...(state === 'resolved' ? { evidence, versions, refs } : { evidence: [], versions: null, refs: [] }), reopened, hold,
     })),

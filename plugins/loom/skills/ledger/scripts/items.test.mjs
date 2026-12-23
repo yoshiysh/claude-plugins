@@ -84,15 +84,15 @@ test('要求・親子・前提の出典・証拠の版・再開の理由を行�
   const got = b.tracked()
   assert.deepEqual(got.remaining, ['I1', 'I1b'])
   assert.deepEqual(got.items[0], {
-    id: 'I1', state: 'split', requirement: { id: 'G1', quote: G, case: null }, parents: [],
+    id: 'I1', state: 'split', requirement: { id: 'G1', quote: G, case: null }, attached: true, parents: [],
     children: [{ id: 'I1a', quote: G, case: '稼働中' }, { id: 'I1b', quote: G, case: '確認不能' }], needs: [], evidence: [], versions: null, refs: [], reopened: null, hold: null,
   })
   assert.deepEqual(got.items[1], {
-    id: 'I1a', state: 'resolved', requirement: null, parents: ['I1'], children: [], needs: [],
+    id: 'I1a', state: 'resolved', requirement: null, attached: true, parents: ['I1'], children: [], needs: [],
     evidence: [quote('稼働中なら状態を維持する', 'docs/prd.md#RS-004')], versions: V, refs: ['check:I1a'], reopened: null, hold: null,
   })
   const { reopened, ...i1b } = got.items[2]
-  assert.deepEqual(i1b, { id: 'I1b', state: 'open', requirement: null, parents: ['I1'], children: [], needs: ['P1'], evidence: [], versions: null, refs: [], hold: null })
+  assert.deepEqual(i1b, { id: 'I1b', state: 'open', requirement: null, attached: true, parents: ['I1'], children: [], needs: ['P1'], evidence: [], versions: null, refs: [], hold: null })
   assert.equal(reopened.reason, 'evidence')
   const row = readRun(b.dir).rows.find((r) => r.seq === reopened.seq)
   assert.deepEqual([row.kind, row.subject, row.state, row.refs], ['reopen', 'I1b', 'open', ['finding:F-020']])
