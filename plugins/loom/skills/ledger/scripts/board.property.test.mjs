@@ -3,9 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { LAYER_IDS, LAYER_STAGE, STAGE_IDS, afterRound, boardProblems, openFindings, reorderCount, stageEntry, stageRounds } from './api.mjs'
-// stageResets は、無くても G7 だけが落ちるよう欄として読む（api.mjs の namespace import は INV-1 が拒む）。
-import * as board from './board.mjs'
+import { LAYER_IDS, LAYER_STAGE, STAGE_IDS, afterRound, boardProblems, openFindings, reorderCount, stageEntry, stageResets, stageRounds } from './api.mjs'
 import { validFinding, validFindings, validTodo } from './test-harness.mjs'
 
 // 同じ層の並べ直しの上限と手段の数（loom の規則の写し。正本は 1 つの手段で 2 回まで、手段は 4 つ）。
@@ -226,7 +224,7 @@ function checkResets(st, fail) {
   const td = todoOf(st)
   const where = st.trail.join(' > ') || '(周無し)'
   for (const x of st.items) {
-    const got = board.stageResets?.(td, x.stage)
+    const got = stageResets(td, x.stage)
     const want = st.reorders.flatMap((r, k) => (idxOf(st, LAYER_STAGE[r.from]) <= idxOf(st, x.stage) ? [k] : []))
     if (JSON.stringify(got) !== JSON.stringify(want)) fail('stageResets', where, { stage: x.stage, got, want })
   }

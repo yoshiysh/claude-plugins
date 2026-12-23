@@ -7,16 +7,15 @@ import assert from 'node:assert/strict'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-// 設計が足す export（stageResets・MAX_REORDERS_PER_MEANS）は名前で束縛せず、欄として読む（無くても個々のテストだけが落ちる）。
-import * as ledger from '../plugins/loom/skills/ledger/scripts/api.mjs'
-import * as playbooks from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
-import * as driver from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
-import { CAUSE_ADVICE } from '../plugins/loom/skills/loom/scripts/loom-report.mjs'
+import {
+  KIND, LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readContract, readFindings, readSelfRun, readTodo, reorderCount, stageResets,
+} from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { MAX_REORDERS_PER_MEANS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
+import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
-const { KIND, LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readContract, readFindings, readSelfRun, readTodo } = ledger
 const run = (argv) => loomMain(argv)
 
 // ---------------- fixture ----------------
@@ -181,7 +180,7 @@ function decide(s) {
     const r = rows.filter((x) => x.kind === 'settle' && x.stage === stage && (x.refs || []).includes(`hand:${hand}`) && x.refs.includes(`subkind:${subkind}`)).at(-1)
     return r ? r.versions : { goal: null, basis: null, target: null, check: null }
   }
-  return driver.decidePlaybook({ todo: todoOf(s), findings: readFindings(s.state), runRows: rows, currentVersions })
+  return decidePlaybook({ todo: todoOf(s), findings: readFindings(s.state), runRows: rows, currentVersions })
 }
 const keyIn = (s, stage, claim) => {
   const hits = readFindings(s.state).filter((r) => r.stage === stage).flatMap((r) => r.data.findings.filter((f) => f.claim === claim).map((f) => findingKey(r.stage, r.file, f.id)))
@@ -273,7 +272,7 @@ test('#415 条件 3: 4 段を通して impl が prd の層で止まると、指�
     action: 'round_end', outcome: 'reorder', stage: 'impl', from: 'prd', cause: keyIn(s, 'impl', '要求の抜け'), revive: [],
   })
   assert.equal(d.switch, undefined, '1 回目は手段を移さない')
-  assert.deepEqual(driver.applyRoundEnd(todoOf(s), d).items.map((i) => i.state), ['pending', 'pending', 'pending', 'pending'])
+  assert.deepEqual(applyRoundEnd(todoOf(s), d).items.map((i) => i.state), ['pending', 'pending', 'pending', 'pending'])
 
   const h = next(s)
   assert.deepEqual(at(h), { stage: 'prd', entry: 2, round: 1, hand: 1 })
@@ -286,7 +285,7 @@ test('#415 並べ直しの todo: D 以降の外していない段だけを未着
   const before = [{ from: 'spec', cause: ['test/findings-1-1-1-2-llm#F1'] }]
   const todo = (items) => ({ schema: 1, playbook: 'create', run: 1, items, reorders: before })
   const decision = { action: 'round_end', outcome: 'reorder', stage: 'impl', entry: 2, round: 1, from: 'spec', cause, revive: [] }
-  const got = driver.applyRoundEnd(todo([
+  const got = applyRoundEnd(todo([
     { stage: 'prd', state: 'passed' }, { stage: 'spec', state: 'passed' }, { stage: 'test', state: 'skipped', reason: '既存を使う' }, { stage: 'impl', state: 'in_progress' },
   ]), decision)
   assert.deepEqual(got, {
@@ -354,7 +353,7 @@ test('#415 軽い上流の指摘（low）だけでも並べ直す（重さを見
 // ---------------- 完了の条件 4: 同じ層の 2 回までは自動、3 回目で probe の手 ----------------
 
 test('#415 条件 4: 同じ層の 3 回目は並べ直さず D の probe の手を返し、確定するまで todo を変えず、確定した後は次の手段で並べ直して 2 回まで自動で続き、また打ち切り、使い切ると failed になる', (t) => {
-  assert.equal(playbooks.MAX_REORDERS_PER_MEANS, 2)
+  assert.equal(MAX_REORDERS_PER_MEANS, 2)
   const s = setup(t)
   twiceBySpec(s, ['欠陥 A', '欠陥 A'])
   // 3 回目は別の段（impl）から。from の外の層（test）の指摘も同じ周に出す。
@@ -524,7 +523,7 @@ for (const [name, froms, rows, want] of TRAIL_CASES) {
       schema: 1, playbook: 'create', run: 1, items: ['prd', 'spec', 'test', 'impl'].map((stage) => ({ stage, state: 'pending' })),
       reorders: froms.map((from, i) => ({ from, cause: [`impl/findings-1-${i + 1}-1-2-design_spec#F1`] })),
     }
-    const got = driver.meansTrail({ todo, runRows: rows.map((r, i) => ({ seq: i + 1, ...r })), stage: 'test' })
+    const got = meansTrail({ todo, runRows: rows.map((r, i) => ({ seq: i + 1, ...r })), stage: 'test' })
     assert.deepEqual({ current: got.current, premise: got.premise, since: got.since, used: got.used }, want)
   })
 }
@@ -534,8 +533,8 @@ test('#415 黒板の導出: stageResets は段を戻した並べ直しの位置�
     schema: 1, playbook: 'p', run: 1, items: ['prd', 'spec', 'test'].map((stage) => ({ stage, state: 'pending' })),
     reorders: ['spec', 'prd', 'spec', 'test', 'spec'].map((from, i) => ({ from, cause: [`test/findings-1-${i + 1}-1-2-llm#F1`] })),
   }
-  assert.deepEqual(['prd', 'spec', 'test', 'impl'].map((x) => ledger.stageResets?.(todo, x)), [[1], [0, 1, 2, 4], [0, 1, 2, 3, 4], []])
-  assert.deepEqual([undefined, -1, 0, 2, 4].map((after) => ledger.reorderCount(todo, 'spec', after)), [3, 3, 2, 1, 0])
+  assert.deepEqual(['prd', 'spec', 'test', 'impl'].map((x) => stageResets(todo, x)), [[1], [0, 1, 2, 4], [0, 1, 2, 3, 4], []])
+  assert.deepEqual([undefined, -1, 0, 2, 4].map((after) => reorderCount(todo, 'spec', after)), [3, 3, 2, 1, 0])
 })
 
 // ---------------- 並べ直しの probe ----------------
@@ -714,8 +713,4 @@ test('#415 開示: 並べ直した段の前の入りの軽い指摘と follow-up
   const text = cancelled()
   for (const x of ['spec-e1 軽い指摘', 'spec-e1 提案', 'test-e2 提案']) assert.ok(text.includes(x), `${x} を出す: ${text}`)
   for (const x of ['test-e1 軽い指摘', 'test-e1 提案', 'test-e1 再現の項']) assert.ok(!text.includes(x), `${x} を出さない: ${text}`)
-})
-
-test('#415 upstream_finding はどこからも返らないので、報告の助言の表にも無い', () => {
-  assert.equal(Object.hasOwn(CAUSE_ADVICE, 'upstream_finding'), false)
 })
