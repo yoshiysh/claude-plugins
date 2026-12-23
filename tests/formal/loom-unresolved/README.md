@@ -122,7 +122,7 @@ make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物�
 | `a` | 開き直す事項の件数の残り（累計の上限。TLC の `chg` 1 回で複数件が開き得るので `MaxChg` そのものではなく、例えば `MaxChg × \|Items\|`。他に開き直す経路があればその分も含める） |
 | `b` | 分解の残り回数（F1） |
 | `c` | 手段の切り替えの残り回数（F2。使い終えた手段に戻らない） |
-| `z` | `Running`・`Done`（完了）・`Halted`（未達・要承認・保留・予算切れで止まる） |
+| `z` | `Running`・`Done`（完了）・`Halted`（未達・要承認・保留・予算切れで止まる。HOL では終端） |
 | `w` | 1 回の分解で増える子の数の上限 |
 
 | HOL の手 | TLC の手 | 件数の変化 |
@@ -132,9 +132,9 @@ make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物�
 | `reopen` | `Change`・`Refute`（T9） | `a` を 1 使い、`d` から `u` へ 1 件戻る。TLC の 1 回で k 件開くときは `reopen` k 回に当て、`a` を k 使う |
 | `switch` | `Cut`（T4）と次の手段 | `c` を 1 使う |
 | `complete` | 完了の `Reconcile` | `u = 0` のときだけ `Done` |
-| `halt` | `Stop`・`Exhaust` | いつでも `Halted` |
+| `halt` | 未達の `Reconcile`・`Stop`・`Exhaust` | いつでも `Halted` |
 
-不合格の `Finish`・`Start`・`Decide`・`Hold`・`Supply`・`Refill`・`Poll` は件数を変えないので、HOL の手に置かない。理由は次の節。
+`Start`・`Decide`・`Hold`・`Supply`・`Poll` と不合格の `Finish` は件数を変えないので、HOL の手に置かない。ただし、分解済みの P の確認が落ちる `Finish` は件数を変える。この例外と、再開（`Refill` など）を手に置かない理由は[証明の範囲](#証明の範囲)に書く。
 
 ### 証拠の版のモデル
 
@@ -146,7 +146,7 @@ make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物�
 | `ev_resolve` | 合格の `Finish` | `R` の `i` を `S` に入れ、`e i` を今の `c i` にする |
 | `ev_change` | `Change`（T9） | 変わった集合 `A` の版を 1 進め、`A` を `S` から外す |
 | `ev_complete` | 完了の `Reconcile` | `R ⊆ S` のときだけ `Done` |
-| `ev_halt` | `Stop`・`Exhaust` | いつでも `Halted` |
+| `ev_halt` | 未達の `Reconcile`・`Stop`・`Exhaust` | いつでも `Halted` |
 
 不変条件 `einv`（解決した事項は `e i = c i`、`Done` なら `R ⊆ S`）を帰納で示し、`evsafe` を導く。
 
@@ -167,12 +167,14 @@ make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物�
 
 - 件数のモデルと証拠の版のモデルは別の抽象で、互いの精緻化は証明していない。命題 1〜5 は件数のモデル、命題 6 は証拠の版のモデルについての主張。
 - 証拠の版のモデルでも、証拠の質（証拠が基準を直接確かめるか）は見ず、版の一致だけを見る。版の変化で開く集合 `A` は `ev_change` の引数として与え、どの事項がどの前提に依るかからの導出はしない（仮定）。依存の導出は TLC の `DependOK` が有限の構成で見る。
-- 停止性は、上の枠の下での遷移の停止性で、実装全体の停止性ではない。driver の選び方、予算の数え方、外部の手は含まない。
+- 停止性は、上の枠の下での遷移の停止性で、実装全体の停止性ではない。driver の選び方、予算の数え方、再開は含まない。
+- 再開を手に置かないのは、HOL の `Halted` が終端で、出る遷移が無いため。命題 2 が言うのは 1 回の `Running` の区間が有限なことまでで、再開をまたぐ続きは対象外。TLC では、予算切れの run を `Refill` が、要承認・保留の run を `Supply`・`Change` が戻す（`Wake`）。再開の回数が有限なことは HOL の主張でなく、TLC の構成に置いた上限による。`Exhaust` は `MaxPause` 回まで、保留は事項ごとに 1 回（`got`）、`Change` は `Refute` と合わせて `MaxChg` 回まで。
 - 件数のモデルと TLC の遷移全体の対応（精緻化）は証明していない。上の対応表は手の当てはめで、次の点は件数の抽象から外れる。
   - `Change`・`Refute`（`LoomUnresolved.tla` の `Change`・`Refute`・`Upward`・`Reopen`）は `chg` を 1 だけ使い、子が開くと分解に依る P も同時に開く。1 回で複数件が戻るので、件数のコストは開いた件数にする。
   - `Refute` は版を変えずに開く。`ev_change` は版を進める手なので、`Refute` は証拠の版のモデルの手に対応しない。
-  - P が開くと `bySplit` が外れ、子は `Live` でなくなり `Required` から抜ける。必須の総数 `n` が縮むこの動きは、`n` が分解で増えることはあっても減らない件数のモデルにも、`R` を足すだけの `ev_divide` にも無い。
-- 件数を変えない手（不合格の `Finish`、`Poll`、`Hold` と保留からの再開など）は、繰り返しても `mu` を減らさない。これらが無限に続かないことは、TLC の F4（`WF_vars(Finish)`）・F5（事項ごとの `SF_vars(Step(i))`）と、同じ状態を試さない R3 に任せ、HOL では仮定として外に置く。保留が無進展のまま続く道は `halt` で止める扱いになる。
+  - P が開くと `bySplit` が外れ、子は `Live` でなくなり `Required` から抜ける。`Change`・`Refute` のほか、分解済みの P の確認が落ちたとき（`Fail` の split の分岐）にも起きる。後者では P は未解決のまま、解決済みの子の数だけ `n` と `d` が減り、`used`・`means` も更新して分け方を打ち切る。必須の総数 `n` が縮むこの動きは、`n` が分解で増えることはあっても減らない件数のモデルにも、`R` を足すだけの `ev_divide` にも無い。
+  - `Split` は `bySplit` を立て直すので、解決の残る子は、分け直すと解決のまま `n` と `d` に戻る。`divide` と `ev_divide` は未解決の事項しか足さない。
+- 件数を変えない手（[状態と遷移の対応](#状態と遷移の対応)に挙げたもの）は、繰り返しても `mu` を減らさない。これらが無限に続かないことは、TLC の F4（`WF_vars(Finish)`）・F5（事項ごとの `SF_vars(Step(i))`）と、同じ状態を試さない R3、上に挙げた保留の上限に任せ、HOL では仮定として外に置く。保留が無進展のまま続く道は `halt` で止める扱いになる。
 - `Halted` は成功と区別する。命題 1 は `Done` だけに安全性を求め、命題 4 は `Halted` が未解決を残し得ることを言う。
 
 ## モデルの外
@@ -180,4 +182,4 @@ make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物�
 - 役の判断: 子の全体が親を覆うか、言い換えた同じ問いか、証拠が基準を直接確かめるか、手段が本当に異なるか。
 - 祖先をたどる深い分解と、事項の間の一般の「依る」の辺。分解は 1 段で、`cycle` は循環の代表 1 つ。
 - 複数の手の同時実行、予算の数え方、上の層への差し戻し。
-- 上の構成より大きい場合。有限の探索であり、任意の事項数・版数での証明ではない。
+- TLC では、上の構成より大きい場合。有限の探索であり、任意の事項数・版数での証明ではない。HOL が示す範囲は[証明の範囲](#証明の範囲)。

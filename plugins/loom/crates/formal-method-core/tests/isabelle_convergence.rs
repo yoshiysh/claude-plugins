@@ -3,14 +3,12 @@
 #![cfg(unix)]
 mod common;
 
-use common::isabelle::real_isabelle;
+use common::isabelle::{Case, real_isabelle};
 use common::{MANIFEST_DIR, assert_conforms, run_env};
-use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const DIR: &str = "out/models/m1";
 const NAME: &str = "Loom_Convergence";
 const THEOREM: &str = "convergence";
 const FILES: [&str; 2] = ["ROOT", "Loom_Convergence.thy"];
@@ -69,38 +67,6 @@ fn statement(thy: &str) -> String {
     rest[a..=b].to_string()
 }
 
-fn write_case(dir: &Path, files: &[(String, String)], stmt: &str) {
-    fs::create_dir_all(dir.join(DIR)).unwrap();
-    for (n, t) in files {
-        fs::write(dir.join(DIR).join(n), t).unwrap();
-    }
-    let refs: Vec<String> = files.iter().map(|(n, _)| format!("{DIR}/{n}")).collect();
-    let digests: Vec<Value> = files
-        .iter()
-        .map(|(n, t)| json!({ "ref": format!("{DIR}/{n}"), "digest": sha256_bytes(t.as_bytes()) }))
-        .collect();
-    let meta = |kind: &str| {
-        json!({ "schema_version": "1", "contract_kind": kind, "run_id": "run-435",
-                "input_digests": [], "created_at": "2026-12-23T00:00:00Z" })
-    };
-    let model = json!({ "meta": meta("model"), "payload": { "model_id": "m1", "formalism": "isabelle-hol",
-        "states": [], "events": [], "transitions": [], "queries": [],
-        "properties": [{ "id": "mp1", "query_ref": format!("{DIR}/{NAME}.thy"),
-            "isabelle": { "session": NAME, "theorem": THEOREM, "statement": stmt, "files": digests } }] } });
-    let plan = json!({ "meta": meta("plan"), "payload": {
-        "selection": [{ "property_id": "p1",
-            "candidates": [{ "role": "検証器", "name": "isabelle" }],
-            "chosen": { "tool": "isabelle", "formalism": "isabelle-hol", "guarantee": "無界の証明",
-                        "reason_code": "inductive-isabelle", "reason": "完了の安全性と条件付き停止性" } }],
-        "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
-            "adapter": "isabelle", "input_refs": refs, "expected": "unsat",
-            "tool_time_limit_seconds": 600, "depends_on": [] }],
-        "sanity": [], "mutations": [] } });
-    for (rel, doc) in [("out/models/m1.json", model), ("out/plan.json", plan)] {
-        fs::write(dir.join(rel), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
-    }
-}
-
 #[test]
 fn statement_is_taken_from_the_single_theorem_line() {
     let thy = "theory X imports Main begin\n  theorem convergence: \"P \\<Longrightarrow> Q\"\n  by simp\nend\n";
@@ -117,14 +83,21 @@ fn real_convergence_theory_is_proved_through_run_checks() {
     let Some((_, path)) = real_isabelle() else {
         return;
     };
-    let files: Vec<(String, String)> = FILES
-        .iter()
-        .map(|n| (n.to_string(), read_fixture(n)))
-        .collect();
-    let stmt = fixed_statement();
-    assert_eq!(statement(&files[1].1), stmt, "theory の命題が固定値と違う");
+    let case = Case {
+        session: NAME.into(),
+        main: NAME.into(),
+        theorem: THEOREM.into(),
+        statement: fixed_statement(),
+        files: FILES.map(|n| (n.to_string(), read_fixture(n))).into(),
+        limit: 600,
+    };
+    assert_eq!(
+        statement(&case.files[FILES[1]]),
+        case.statement,
+        "theory の命題が固定値と違う"
+    );
     let dir = fresh_dir();
-    write_case(&dir, &files, &stmt);
+    case.write(&dir);
     let req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-23T00:00:01Z" });
     let o = run_env(
         &["run-checks"],
