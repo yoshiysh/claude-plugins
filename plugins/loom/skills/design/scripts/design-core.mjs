@@ -362,6 +362,16 @@ export function questionsOf(L) {
   return qs
 }
 
+// 完了の条件: 割り当てが今のテストの契約と合う。提出の後にテストの設計が変わることがあるので、完了の時にも照らす。
+// blocked で止めず、方式設計のやり直しにする（やり直しの上限の問いもここを通る）。
+export function redoStaleAssignment(L, testDesign) {
+  const { problems } = assignTests(unitList(L), testDesign)
+  if (!problems.length) return false
+  applyRework(L, { arch: true, causes: { arch: problems } })
+  addEvent(L, { stage: 'rework', kind: 'rework_requested', text: `今のテストの契約と割り当てが合わない: ${problems.join(' / ')}` })
+  return true
+}
+
 export function decide(L) {
   if (L.fail_streak >= MAX_FAIL_STREAK) return { stop: 'blocked', cause: 'failure', reasons: [`進みの無い呼び出しが ${L.fail_streak} 回続いた`] }
   if (L.agents.length >= L.config.max_agents_total) return { stop: 'limit', reasons: [`起動数の上限（${L.config.max_agents_total}）に達した`] }

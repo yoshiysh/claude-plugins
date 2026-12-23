@@ -532,7 +532,7 @@ export function symptomState(goal, verifyStatus) {
 // 設計の契約の units の、再現のファイル（repros）の和。
 export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
 // テストの設計から始めた run の共有の判定（test の references/design.md「テストの設計の契約」）。
-// 段と出どころの名前の比較はここに閉じ、呼ぶスキルは真偽だけを受ける。
+// 段と出どころの名前を比べるのはここだけで、呼ぶスキルは真偽だけを受ける（自分の名前と比べる test 自身を除く）。
 export const testDesigned = (testStatus) => !!testStatus && testStatus.design_from === 'test'
 export const stageReadsTestDesign = (stage) => stage === 'test'
 // テストの設計を、実装の設計と同じ形（code の単位で、成果物と依存と方式設計の文書を持たない）で読む。

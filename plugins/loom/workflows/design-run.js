@@ -70,7 +70,7 @@ const MAX_UNIT_PATHS = 3 // 1 単位が持つファイル（成果物・テス�
 const ARCH_INVARIANTS = [
   'kind は doc か code',
   `paths は 1〜${MAX_UNIT_PATHS} 件`,
-  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストの設計の契約が先にある run では 0 件でもよく、割り当てはその契約と一致する）`,
+  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストの設計の契約が先にある run では件数を問わず、割り当てはその契約と一致する）`,
   'doc の単位は tests と test_uses を持たない',
   '1 つのファイルは 1 つの単位だけが持つ',
   'paths と tests の path は、どれも別の path の祖先（a と a/...）でない',
@@ -168,7 +168,7 @@ function checkArch(a, ctx) {
     const ps = arr(u.paths)
     const ts = arr(u.tests)
     if (!ps.length || ps.length > MAX_UNIT_PATHS) p.push(`${u.id}: paths は 1〜${MAX_UNIT_PATHS} 件`)
-    if (u.kind === 'code' && ((!ts.length && !ctx.testsGiven) || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
+    if (u.kind === 'code' && !ctx.testsGiven && (!ts.length || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
     if (u.kind === 'doc' && ts.length) p.push(`${u.id}: doc の単位は tests を持たない`)
     for (const f of [...ps, ...ts]) {
       if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)

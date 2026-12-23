@@ -189,7 +189,10 @@ function cmdNext(o) {
       L.stopped = null
     }
 
-    const d = problems.length
+    // 設計が作り直しの途中なら契約が無い。照らせない古い台帳の単位で完了と判じない。
+    const d = !design
+      ? { stop: 'blocked', cause: 'input', reasons: ['設計の契約（out/design/design.json）が無い（設計を完了してから再開する）'] }
+      : problems.length
       ? { stop: 'blocked', cause: 'test', reasons: [`テストの割り当てが設計と合わない: ${problems.join(' / ')}（design か test で直してから再開する）`] }
       : decide(L, { tamperedTests: findTamperedTests(L) })
     if (d.stop) {

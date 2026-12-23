@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
-  ARCH_KEY, attachedDoc, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
+  ARCH_KEY, attachedDoc, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -232,7 +232,11 @@ function cmdNext(o) {
       L.stopped = null
     }
     syncRenderedDocs(H, L)
-    const d = decide(L)
+    let d = decide(L)
+    if (d.stop === 'complete' && redoStaleAssignment(L, readContract(stateArg, KIND.TEST_DESIGN))) {
+      H.removeContract(DESIGN_FILE)
+      d = decide(L)
+    }
     if (d.stop) {
       let designFile = null
       if (d.stop === 'complete') {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
-  BODY, CRITERIA, HAND, IMPLS, beforeRecordPath, initDesign, initImplement, inRepo, leaveImplementation, passBefore, passRepro, put, putAudit, readJson, recordBefore, refused, runDesign, runImplement, runVerify, seeded, showSymptom,
+  BODY, CRITERIA, HAND, IMPLS, beforeRecordPath, designCli, initDesign, initImplement, inRepo, leaveImplementation, passBefore, passRepro, put, putAudit, readJson, recordBefore, refused, runDesign, runImplement, runVerify, seeded, showSymptom,
   stageBefore, submitTestDesign, testCli, testDesignPath, testStatus, testUnit, testsReady, toolRuns, verifyCli,
 } from './helpers/loom-test-stage.mjs'
 import { TESTS } from '../plugins/loom/skills/verify/scripts/test-harness.mjs'
@@ -104,6 +104,33 @@ test('どの単位も持たない test_uses は、実装が直した repo の版
   assert.deepEqual((await passBefore(s, { ...HAND, entry: 2 })).findings, [])
 })
 
+test('確かめられなかった before の後でも、実装が始まっていれば写しを取り直さず、実装前の写しのまま流し直す', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  await passBefore(s)
+  leaveImplementation(s)
+  await rewrite(s, TESTS.killed)
+  const again = { ...HAND, entry: 2 }
+  ok(stageBefore(s, again))
+  await runVerify(s)
+  refused(recordBefore(s, again))
+  await rewrite(s, BODY.addAgain)
+  assert.deepEqual((await passBefore(s, again)).findings, [])
+})
+
+test('実装前の写しに無い test_uses は、補助の欠けで落ちたテストを期待した失敗に数えず、記録を書かない', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  await passBefore(s)
+  leaveImplementation(s)
+  await ready(s, BODY.addAgain, [testUnit({ test_uses: ['src/app.mjs'] })])
+  const again = { ...HAND, entry: 2 }
+  ok(stageBefore(s, again))
+  await runVerify(s)
+  refused(recordBefore(s, again))
+  assert.equal(existsSync(beforeRecordPath(s, again)), false)
+})
+
 test('写しの有無は入りの番号で決めない: before を流していない test の入りが 2 でも、実装が始まっていなければ止まらない', async (t) => {
   const s = seeded(t)
   await ready(s)
@@ -168,6 +195,16 @@ test('stage-before は、先に再現が作った台帳（fix の analyze）で�
   assert.deepEqual((await passBefore(s)).findings, [])
 })
 
+test('stage-before は、テストの設計が test の契約より新しい間は拒み、test を回し直せば受ける', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  const units = [testUnit({ doc: '# U9\n\nケース 1: add(2, 2) は 4 を返す\n' })]
+  ok(submitTestDesign(s, units))
+  refused(stageBefore(s), /テストの設計が test の契約より新しい/)
+  await ready(s, BODY.addAgain, units)
+  ok(stageBefore(s))
+})
+
 test('stage-before は固定済みの argv と同じ argv を受け、別の argv を拒む', async (t) => {
   const s = seeded(t)
   await ready(s)
@@ -176,11 +213,11 @@ test('stage-before は固定済みの argv と同じ argv を受け、別の arg
   assert.deepEqual((await passBefore(s)).findings, [])
 })
 
-for (const [name, argv] of [['台帳を before の後に full にする', ['full']], ['full で init する', ['init', '--mode', 'full']]]) {
+for (const [name, argv] of [['台帳を before の後に full にする', ['full']], ['full で init する', ['init', '--mode', 'full']], ['素の before を流す', ['before']], ['before で init する', ['init', '--mode', 'before']]]) {
   test(`テストの設計から始めた黒板では、${name}のを理由を付けて拒む`, async (t) => {
     const s = seeded(t)
     await ready(s)
-    const existing = argv[0] === 'full'
+    const existing = argv[0] !== 'init'
     if (existing) await passBefore(s)
     refused(verifyCli(...argv, '--state', s.state, ...(existing ? [] : ['--repo', s.repo])), /テストの設計/)
     const st = verifyCli('status', '--state', s.state)
@@ -231,13 +268,15 @@ const BAD_DESIGNS = {
   'tests に無い pins': [[fullUnit({ pins: [PIN, 'src/x.test.mjs'] })], /src\/x\.test\.mjs/],
   'tests に無い repros': [[fullUnit({ repros: [NEG, 'src/x.test.mjs'] })], /src\/x\.test\.mjs/],
   'どの単位の tests にも無い test_uses': [[fullUnit({ test_uses: ['src/x.mjs'] })], /src\/x\.mjs/],
+  '既にあるディレクトリを tests に持つ': [[fullUnit({ tests: ['lib', PIN, NEG] })], /ディレクトリ.*lib/],
+  'tests の path が別の path の祖先になる': [[fullUnit(), testUnit({ id: 'U8', tests: [`${TEST_FILE}/x.test.mjs`] })], /祖先/],
   '振る舞い不変の基準に pins が無い': [[fullUnit({ pins: [] })], /AC2/],
   '再現の基準に repros が無い': [[fullUnit({ repros: [] })], /AC3/],
   '2 つの単位が同じファイルを持つ': [[fullUnit(), testUnit({ id: 'U8' })], /src\/app\.test\.mjs/],
 }
 for (const [name, [units, pattern]] of Object.entries(BAD_DESIGNS)) {
   test(`test-cli design は${name}設計を拒み、契約を書かない`, async (t) => {
-    const s = seeded(t, FULL)
+    const s = seeded(t, { ...FULL, repoFiles: { 'lib/a.mjs': '' } })
     await showSymptom(s)
     refused(submitTestDesign(s, units), pattern)
     assert.equal(existsSync(testDesignPath(s)), false)
@@ -266,6 +305,25 @@ test('テストの設計が無い黒板では、tests が空の code の単位�
   assert.equal(d.submits[0].ok, false, JSON.stringify(d.submits[0]))
   assert.ok(d.submits[0].problems.some((p) => p.includes('U2')), JSON.stringify(d.submits[0].problems))
   assert.equal(d.submits[1].ok, true, JSON.stringify(d.submits[1]))
+  assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d.stop))
+})
+
+const FOUR = [1, 2, 3, 4].map((n) => `src/t${n}.test.mjs`)
+test('テストの設計が無い黒板では、4 件のテストを持つ code の単位を今までどおり拒む', async (t) => {
+  const s = seeded(t)
+  initDesign(s)
+  const d = await runDesign(s, [{ U1: { tests: FOUR }, U2: { tests: ['src/label.test.mjs'] } }, OWN_TESTS])
+  assert.equal(d.submits[0].ok, false, JSON.stringify(d.submits[0]))
+  assert.ok(d.submits[0].problems.some((p) => p.startsWith('U1:')), JSON.stringify(d.submits[0].problems))
+  assert.equal(d.submits[1].ok, true, JSON.stringify(d.submits[1]))
+})
+
+test('テストの設計が在れば、契約の 4 件のテストを 1 つの code の単位が持てる', async (t) => {
+  const s = seeded(t)
+  await testsReady(s, [testUnit({ tests: FOUR })], Object.fromEntries(FOUR.map((f) => [f, BODY.add])))
+  initDesign(s)
+  const d = await runDesign(s, [{ U1: { tests: FOUR } }])
+  assert.equal(d.submits[0].ok, true, JSON.stringify(d.submits[0]))
   assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d.stop))
 })
 
@@ -325,4 +383,45 @@ test('implement は、実装の設計の後にテストの契約が増えて割�
   assert.notEqual(stop && stop.stop, 'complete')
   assert.ok(JSON.stringify(stop).includes(extra), JSON.stringify(stop))
   for (const f of Object.keys(IMPLS)) assert.equal(existsSync(inRepo(s, f)), false, `${f} を書いていない`)
+})
+
+test('implement は、テストの設計が新しくなり test が回し直していない間、古い test の契約を完了と読まずに拒む', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  initDesign(s)
+  assert.equal((await runDesign(s, [{}])).stop.stop, 'complete')
+  // ファイルの割り当ては変わらず、ケースの文書だけが変わる。
+  const units = [testUnit({ doc: '# U9\n\nケース 1: add(2, 2) は 4 を返す\n' })]
+  ok(submitTestDesign(s, units))
+  refused(initImplement(s))
+  await ready(s, BODY.addAgain, units)
+  ok(initImplement(s))
+})
+
+test('完了した design は、テストの設計が変わるたびに方式設計をやり直し、上限を超えれば問いを 1 つ出し、問いを閉じても古い割り当てで完了にしない', async (t) => {
+  const s = seeded(t)
+  const files = [TEST_FILE, 'src/b.test.mjs', 'src/c.test.mjs']
+  const design = path.join(s.state, 'out/design/design.json')
+  const grow = (n) => ok(submitTestDesign(s, [testUnit({ tests: files.slice(0, n) })]))
+  const run = (n) => runDesign(s, [{ U1: { tests: files.slice(0, n) } }])
+  await ready(s)
+  initDesign(s)
+  ok(designCli('config', '--state', s.state, '--max-unit-rounds', '1'))
+  assert.equal((await run(1)).stop.stop, 'complete')
+  // テストの設計が同じなら、もう 1 度流してもやり直さない。
+  assert.equal(designCli('next', '--state', s.state).stop, 'complete')
+  grow(2)
+  assert.equal((await run(2)).stop.stop, 'complete')
+  grow(3)
+  for (let i = 0; i < 2; i++) {
+    const stop = ok(designCli('next', '--state', s.state))
+    assert.equal(stop.stop, 'needs_input', JSON.stringify(stop))
+    assert.deepEqual(stop.questions.map((q) => /^rounds:arch#/.test(q.id) && q.text.includes(files[2])), [true])
+    assert.equal(existsSync(design), false)
+    if (i === 1) ok(designCli('dismiss', '--state', s.state, '--id', stop.questions[0].id, '--reason', '続ける'))
+  }
+  const d = await run(3)
+  assert.equal(d.inputs.length, 1)
+  assert.equal(d.stop.stop, 'complete')
+  assert.deepEqual(readJson(design).units[0].tests, files)
 })

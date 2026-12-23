@@ -53,7 +53,7 @@ const ROLES = [
   { key: 'repros', kind: '再現', what: '症状を再現するテストのファイル' },
 ]
 // 提出されたテストの設計の問題の列。pins・repros・test_uses の規則は方式設計の照合（design-run.js の checkArch）と同じ。
-export function testDesignProblems(input, { coverIds, invariants, repros, inRepo }) {
+export function testDesignProblems(input, { coverIds, invariants, repros, inRepo, isDir }) {
   const sp = C.shapeProblems(input, TEST_DESIGN_INPUT, 'テストの設計')
   if (sp.length) return sp
   const units = input.units
@@ -71,12 +71,14 @@ export function testDesignProblems(input, { coverIds, invariants, repros, inRepo
     for (const f of u.tests) {
       if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${u.id} の 2 つが持つ`)
       else owned.set(f, u.id)
+      if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
     }
     if (!u.covers.length) p.push(`${u.id}: covers が空（どの基準・制約に効くかが無い）`)
     for (const c of u.covers) if (!coverIds.includes(c)) p.push(`${u.id}: 実在しない基準・制約: ${c}`)
     for (const f of u.repros) if (u.pins.includes(f)) p.push(`${u.id}: repros と pins の両方に挙がっている: ${f}`)
   }
   for (const u of units) for (const f of u.test_uses) if (isRel(f) && !owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
+  for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
   const criteria = { pins: invariants, repros }
   for (const { key, kind, what } of ROLES) {
     for (const u of units) {

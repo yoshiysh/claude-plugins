@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import {
-  BODY, IMPLS, TEST_ARGV, board, implCli, initDesign, initImplement, inRepo, loomCli, passBefore, passRepro, put, putAudit, runDesign, runImplement, submitTestDesign, testCli, testDesignPath, testUnit, writeTests,
+  BODY, IMPLS, TEST_ARGV, board, implCli, initDesign, initImplement, inRepo, loomCli, passBefore, passRepro, put, putAudit, readJson, runDesign, runImplement, submitTestDesign, testCli, testDesignPath, testUnit, writeTests,
 } from './helpers/loom-test-stage.mjs'
 
 const TEST_FILE = 'src/app.test.mjs'
@@ -110,4 +110,48 @@ test('実装の前に通るテストは層 test・重さ block の指摘にな�
   assert.deepEqual(at, [1, 2])
   assert.deepEqual(befores.map((r) => r.findings.map((f) => [f.layer, f.severity])), [[['test', 'block']], []])
   assert.ok(JSON.stringify(befores[0].findings[0]).includes(TEST_FILE), JSON.stringify(befores[0]))
+})
+
+test('並べ直し: impl の手 4 の層 test の指摘で test に入り直してテストのファイルが増えると、impl の入り 2 で方式設計がやり直しになり、実装が流れてから complete になる', async (t) => {
+  const s = start(t)
+  const EXTRA = 'src/extra.test.mjs'
+  const finding = { id: 'F1', layer: 'test', severity: 'block', path: inRepo(s, TEST_FILE), quote: 'add と label が揃っていない', claim: 'ケースが足りない' }
+  const hands = []
+  const redesign = []
+  const rebuilt = []
+  let h = next(s)
+  while (h.action === 'hand') {
+    hands.push(`${h.stage}:${h.entry}:${h.round}:${h.hand}:${h.check ?? '-'}`)
+    assert.ok(hands.length < 40, hands.join(' '))
+    const again = h.entry === 2 ? `${h.stage}:${h.hand}` : null
+    if (again === 'test:1') {
+      ok(submitTestDesign(s, [testUnit({ tests: [TEST_FILE, EXTRA] })]))
+      record(s, h, targets([testDesignPath(s)]))
+    } else if (again === 'test:3') {
+      await writeTests(s, { [TEST_FILE]: BODY.both, [EXTRA]: BODY.add })
+      const files = [TEST_FILE, EXTRA].map((f) => inRepo(s, f))
+      record(s, h, [...targets(files), '--layer-files', JSON.stringify({ test: files })])
+    } else if (again === 'impl:1') {
+      const d = await runDesign(s, [{ U1: { tests: [TEST_FILE, EXTRA] } }])
+      assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d.stop))
+      redesign.push(...d.inputs)
+      record(s, h, targets([path.join(s.state, 'out/design/design.json')]))
+    } else if (again === 'impl:3') {
+      const r = await runImplement(s, rebuilt)
+      assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
+      record(s, h, targets(Object.keys(IMPLS).map((f) => inRepo(s, f))))
+    } else if (h.stage === 'impl' && h.entry === 1 && h.hand === 4 && h.method === 'llm') {
+      putAudit(s, 'impl', { ...numbers(h), hand: h.hand }, [], [finding])
+      record(s, h)
+    } else if (h.stage === 'test') await testHand(s, h, { body: BODY.both, befores: [] })
+    else await implHand(s, h, { architect: [] })
+    h = next(s)
+  }
+  assert.equal(h.stop, 'complete', JSON.stringify(h))
+  for (const x of ['test:2:1:4:before', 'impl:2:1:3:-']) assert.ok(hands.includes(x), `${x}: ${hands.join(' ')}`)
+  // 前の割り当てのまま完了にせず、増えたテストを理由に方式設計の役をもう 1 度だけ呼ぶ。
+  assert.equal(redesign.length, 1)
+  assert.ok(redesign[0].causes.some((c) => c.includes(EXTRA)), JSON.stringify(redesign[0].causes))
+  assert.ok(rebuilt.includes('U1'), JSON.stringify(rebuilt))
+  assert.deepEqual(readJson(path.join(s.state, 'out/design/design.json')).units.map((u) => u.tests), [[TEST_FILE, EXTRA], []])
 })

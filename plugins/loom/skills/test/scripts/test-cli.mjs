@@ -146,13 +146,15 @@ function cmdDesign(o) {
   if (!goal || !goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約（out/goal/goal.json）が無いか照合されていない（先に goal を完了する）')
   // 効く先の id は方式設計（design の coverIdsOf）と同じ: 基準と制約、どちらも無ければ目標の項。
   const targets = [...goal.criteria, ...goal.constraints]
+  const statIn = (f) => (existsSync(path.join(repo, f)) ? statSync(path.join(repo, f)) : null)
   const H = ledgerOf(o)
   return H.withLock(() => {
     const problems = testDesignProblems(input, {
       coverIds: (targets.length ? targets : goal.goal).map((c) => c.id),
       invariants: invariantIds(goal),
       repros: reproIds(goal, readContract(stateArg, KIND.VERIFY_STATUS) || { symptom: [] }),
-      inRepo: (f) => existsSync(path.join(repo, f)) && statSync(path.join(repo, f)).isFile(),
+      inRepo: (f) => !!statIn(f)?.isFile(),
+      isDir: (f) => !!statIn(f)?.isDirectory(),
     })
     if (problems.length) throw fail(`テストの設計を受けない: ${problems.join(' / ')}`, { problems })
     const prev = readContract(stateArg, KIND.TEST_DESIGN)

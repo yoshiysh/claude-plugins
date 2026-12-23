@@ -125,11 +125,11 @@ export async function passBefore(s, h = HAND) {
   return readJson(beforeRecordPath(s, h))
 }
 
-// audit の合格の記録と follow-up の記録（役の代わり）。awaiting は再現を待つ振る舞いの指摘。
-export function putAudit(s, stage, { hand = 4, ...h }, awaiting = []) {
+// audit の記録と follow-up の記録（役の代わり）。awaiting は再現を待つ振る舞いの指摘、findings は確定した指摘（既定は合格）。
+export function putAudit(s, stage, { hand = 4, ...h }, awaiting = [], findings = []) {
   const d = path.join(s.state, 'out/audit/stages', stage)
   const base = { schema: 1, run: h.run, entry: h.entry, round: h.round, hand, check: 'llm' }
-  const rec = { ...base, method: 'llm', findings: [] }
+  const rec = { ...base, method: 'llm', findings }
   put(path.join(d, findingsFile(rec)), rec)
   put(path.join(d, followupsFile(base)), {
     ...base, reproduced: [],
@@ -199,8 +199,10 @@ export function leaveImplementation(s) {
     design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh1', impl_for: 'dh1', impl_hash: [], rounds: 0 }],
   })
 }
-export const runImplement = (s) => driveImpl(s.state, s.repo, {
+// seen に、実装の役が受けた単位の id を積む。
+export const runImplement = (s, seen = []) => driveImpl(s.state, s.repo, {
   implement: ({ task, inputs, writeRepo }) => {
+    seen.push(task.id)
     for (const rel of inputs.paths) writeRepo(rel, IMPLS[rel])
     return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
   },

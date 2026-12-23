@@ -33,10 +33,11 @@ loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）�
   - `pins`・`repros`・`test_uses` の規則は方式設計の照合（`checkArch`）と同じ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
   - `repros` を求める再現の基準は、design と同じ `reproIds`（症状が起きたと確かめたもの）。確かめていない再現の基準は、`covers` に挙げられるが `repros` は持てない。
   - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
+  - `tests` の path は、repo に既にあるディレクトリと、別の `tests` の path の祖先（`a` と `a/x`）を拒む（方式設計の照合と同じ）。
   - 全ての基準に受け皿の単位があるかは照らさない。
 - **版。** `design_hash` は単位の欄と文書の指紋、`version` は goal の版と全ての単位の `design_hash` から決まる。`past_tests` は、これまでの版の `tests` に出た全ての path で、verify が実装の前の写しから除く。
 - **出どころは固定。** `init --design-from test|design`（既定 `design`）で決め、台帳の `design_from` に持ち、status に出す。もう一方の契約だけが在っても切り替えない。途中で切り替えると、段 `impl` の後に段 `test` へ入り直したとき、テストの単位が台帳から消えるため。
-- **実装の設計への接続。** 2 つの設計の単位の id は別のものを指すので、ledger の `assignTests` がテストのファイルの path で結ぶ。どの実装の単位にも割り当てられていないテスト、契約に無いテスト、`pins`・`repros`・`test_uses` の食い違いは問題として返す。design は提出の検査で、implement は `init` と `next` で同じ関数を通す。
+- **実装の設計への接続。** 2 つの設計の単位の id は別のものを指すので、ledger の `assignTests` がテストのファイルの path で結ぶ。どの実装の単位にも割り当てられていないテスト、契約に無いテスト、`pins`・`repros`・`test_uses` の食い違いは問題として返す。design は提出の検査と完了の判定で、implement は `init` と `next` で同じ関数を通す。
 
 ## テストの検出力（#326）
 
