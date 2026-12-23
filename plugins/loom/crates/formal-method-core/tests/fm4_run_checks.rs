@@ -387,3 +387,90 @@ exit 0
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// z3 の検査 1 つ（性質 mp1）と sanity 1 つの記録。モデルの契約が変わると、モデルを読む検査だけが古くなる。
+/// 別のモデルの同じ id の性質の節（clauses）は、静的確認に使わない。
+#[cfg(unix)]
+#[test]
+fn a_z3_record_is_fresh_until_its_model_changes() {
+    let dir = temp_dir("status");
+    fs::create_dir_all(dir.join("out/models")).unwrap();
+    let z3 = dir.join("fake-z3.sh");
+    write_executable_script(
+        &z3,
+        "#!/bin/sh\n[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\necho unsat\n",
+    );
+    fs::write(
+        dir.join("a.smt2"),
+        "(assert (! false :named g))\n(check-sat)\n",
+    )
+    .unwrap();
+    let write = |rel: &str, kind: &str, payload: Value| {
+        let doc = json!({ "meta": { "schema_version": "1", "contract_kind": kind, "run_id": "r",
+            "input_digests": [], "created_at": "2026-12-06T00:00:00Z" }, "payload": payload });
+        fs::write(dir.join(rel), doc.to_string()).unwrap();
+    };
+    let model = |id: &str, property: Value| {
+        write(
+            &format!("out/models/{id}.json"),
+            "model",
+            json!({ "model_id": id, "formalism": "smt-lib", "states": [], "events": [],
+                "transitions": [], "queries": [], "properties": [property] }),
+        );
+    };
+    model("m1", json!({ "id": "mp1", "query_ref": "a.smt2" }));
+    model(
+        "m2",
+        json!({ "id": "mp1", "query_ref": "a.smt2", "clauses": [{ "name": "g", "role": "goal" }] }),
+    );
+    write(
+        "out/plan.json",
+        "plan",
+        json!({
+            "selection": [{ "property_id": "p1", "chosen": { "tool": "z3" },
+                "candidates": [{ "role": "検証器", "name": "z3" }] }],
+            "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                "input_refs": ["a.smt2"], "expected": "unsat", "tool_time_limit_seconds": 10,
+                "depends_on": [] }],
+            "sanity": [{ "id": "s1", "model_property_id": "mp1", "input_refs": ["a.smt2"],
+                "expected": "unsat", "tool_time_limit_seconds": 10 }],
+            "mutations": []
+        }),
+    );
+    let run = || {
+        call(
+            "run-checks",
+            &json!({ "state_dir": dir, "executable_override": z3 }),
+        )
+    };
+    let checks = || {
+        let v = call("status", &json!({ "state_dir": dir }));
+        let spaces = v["spaces"].as_array().unwrap();
+        spaces
+            .iter()
+            .find(|s| s["space"] == "checks")
+            .unwrap()
+            .clone()
+    };
+    let out = run();
+    assert_eq!(out["executed"].as_array().unwrap().len(), 2, "{out}");
+    let c1: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
+    assert_eq!(c1["payload"]["verdict"], json!("成功"));
+    assert_eq!(checks()["state"], json!("fresh"), "{}", checks());
+    let ablation = &c1["payload"]["performance"]["static_checks"];
+    assert_eq!(ablation["performed"], json!(false), "{ablation}");
+
+    model(
+        "m1",
+        json!({ "id": "mp1", "query_ref": "a.smt2", "scope": "s" }),
+    );
+    let stale = checks();
+    assert_eq!(stale["state"], json!("stale"), "{stale}");
+    let problems = stale["problems"].to_string();
+    assert!(problems.contains("out/models/m1.json"), "{problems}");
+    assert!(!problems.contains("s1.json"), "{problems}");
+    let out = run();
+    assert_eq!(out["reused"], json!(["s1"]), "{out}");
+    assert_eq!(out["executed"][0]["check_id"], json!("c1"), "{out}");
+}

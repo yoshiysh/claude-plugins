@@ -109,3 +109,20 @@ approval forwarding, full PDCA execution, unchanged-caller live E2E and resume l
 remain unverified.
 The SKILL entry and runtime documentation were aligned with this bounded capability;
 the formal skill-creator evaluation Workflow was not executed.
+
+## Explicit inference endpoint — local fake server, 2026-12-23
+
+`endpoint.test.mjs` runs the CLI bundled with SDK 0.177.4 against a local fake Responses
+server, with a synthetic `HOME`/`CODEX_HOME` and a proxy that refuses outbound connections.
+On macOS it covers:
+
+- the URL, model name and Authorization header that arrive, with a fake ChatGPT login and
+  OpenAI keys present, and no connection attempt to `api.openai.com` or `auth.openai.com`;
+- one request per failed (401, 500) or silent call, with server text kept out of the run
+  directory when a key is used, including truncated or re-encoded copies of the key;
+- checkpoint continuation with the same endpoint, and refusal with a changed one;
+- a blank key variable and a refused write in a read-only worker shell;
+- rejection of invalid settings before `runDir` creation, and an unchanged SDK config
+  without `endpoint`.
+
+No real inference server, OpenCode setup or existing caller was run through `endpoint`.

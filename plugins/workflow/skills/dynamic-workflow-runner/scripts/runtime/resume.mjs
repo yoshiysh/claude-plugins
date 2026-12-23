@@ -48,7 +48,7 @@ async function filesSnapshot(paths) {
 async function implementationHash() {
   // Bind runtime/worker, backend policy implementation and pinned dependencies.
   const names = ['runtime.mjs', 'resume.mjs', 'agent-run.mjs', 'worker.mjs', 'source.mjs', 'inputs.mjs',
-    'codex.mjs', 'models.mjs', 'contexts.mjs', 'environment.mjs', 'workspaces.mjs', 'run-workspace.mjs',
+    'codex.mjs', 'models.mjs', 'contexts.mjs', 'environment.mjs', 'endpoint.mjs', 'workspaces.mjs', 'run-workspace.mjs',
     'named.mjs', 'named-file.mjs', 'adapter.mjs', 'package-lock.json'];
   return hash(json(await Promise.all(names.map(async name =>
     [name, hash(await readFile(new URL(name, import.meta.url)))]))));

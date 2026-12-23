@@ -164,7 +164,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
-| `stageEntry`・`stageRounds`・`openFindings`・`reorderCount`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
+| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
@@ -455,7 +455,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 |---|---|---|
 | `AUDIT_FINDINGS` | audit（LLM の検査） | `llm` |
 | `VERIFY_FINDINGS` | verify（機械の検査） | `VERIFY_CHECKS`: `before`（実装の前に落ちること）・`full`（check・テスト・変異・測定）・`repro`（振る舞いの指摘の再現） |
-| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する） |
+| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する） |
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 
@@ -486,7 +486,7 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 `board.mjs` の純関数。引数だけを読み、ファイルに触れない。入力は `todo = readTodo(stateDir)`（今の run）と `records = readFindings(stateDir)`（全ての run）で、`data.run === todo.run` の記録だけを見る。
 
-指摘は、その層を作る段（持ち主）が後で周を回すまで、持ち主の段の開いている指摘に在る。置き換えるのは持ち主の段の後の周だけ。段の合否は、周の直後のその段の開いている指摘（自分の層の指摘）だけで決まり、上流・下流の層の指摘を数えない。周が終わるたびに loom は `afterRound` の値を 1 回の書き込みで todo に書く: 外した段が持ち主の指摘があればその段を戻し、上流の持ち主の指摘があれば並べ直し、持ち主の無い指摘があれば返す。
+指摘は、その層を作る段（持ち主）が後で周を回すまで、持ち主の段の開いている指摘に在る。置き換えるのは持ち主の段の後の周だけ。段の合否は、周の直後のその段の開いている指摘（自分の層の指摘）だけで決まり、上流・下流の層の指摘を数えない。周が終わると loom は `afterRound` の値を 1 回の書き込みで todo に書く（時点は下の「書く時点」）: 外した段が持ち主の指摘があればその段を戻し、上流の持ち主の指摘があれば並べ直し、持ち主の無い指摘があれば返す。
 
 **用語。**
 
@@ -503,10 +503,10 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 | I1 | 持ち主の在る指摘は、持ち主の段がその指摘の周より後に周を回すまで、持ち主の段の開いている指摘に在る。それより前には消えず、持ち主以外の段には開かない |
 | I2 | 指摘を置き換えるのは、持ち主の段の後の周だけ（鮮度） |
 | I3 | 段 `s` の周の直後、`s` の開いている指摘は、その周の指摘のうち自分の層のものに等しい。段の合否はこの値だけで決まり、上流・下流の層の指摘を数えない |
-| I4 | 上流の持ち主の指摘を含む周（止まった周）は、その（段・入り）の最後の周になる。その直後に並べ直しがちょうど 1 つ続くか、run がそこで終わる（同じ層の並べ直しの上限。P3 の規則）。止まった周と、それに続く並べ直しの間に、ほかの周は無い。並べ直しの `from` は、その周の上流の層のうち持ち主が最も上流のもの。`cause` は、その周の上流の層の指摘の鍵の全て |
+| I4 | 上流の持ち主の指摘を含む周（止まった周）は、その（段・入り）の最後の周になる。その直後に並べ直しがちょうど 1 つ続くか、run がそこで終わる（loom が手段を使い切ったとき、取り消したとき）。並べ直しを書くまでの間（probe を待つ間と一時停止）は、止まった周が最後の周のまま残る。止まった周と、それに続く並べ直しの間に、ほかの周は無い。並べ直しの `from` は、その周の上流の層のうち持ち主が最も上流のもの。`cause` は、その周の上流の層の指摘の鍵の全て |
 | I5 | 持ち主の無い指摘を含む周は、run の最後の周になる（返す） |
 | I6 | `skipped` の段は、開いている指摘を持たない |
-| I7 | 入りの番号は 1 に、その段を戻した並べ直しの数を足したもの。戻すのは、`from` の持ち主の段とその下流の全ての段。周の数は今の入りの周の番号の最大。同じ層からの並べ直しの回数は `from` がその層の並べ直しの数 |
+| I7 | 入りの番号は 1 に、その段を戻した並べ直しの数を足したもの。戻すのは、`from` の持ち主の段とその下流の全ての段。周の数は今の入りの周の番号の最大。同じ層からの並べ直しの回数は、指定した位置より後の、`from` がその層の並べ直しの数 |
 | I8 | 前の run の記録は、今の run の導出に効かない。新しい run は開いている指摘を持たずに始まる |
 | I9 | 書き込みを終えた黒板では `boardProblems` が空になる。導出は下の定義域の黒板で値を持ち、外では値を決めない（投げない）。`boardProblems` は全ての入力で値を持ち、I4〜I6 と記録の形の崩れを番号つきで返す |
 
@@ -528,7 +528,8 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 |---|---|---|
 | `stageEntry(todo, stage)` | int ≥ 1 か `null` | `items` に無ければ `null`。あれば `1 + resets(stage).length`（I7）。todo だけから決まる |
 | `stageRounds(todo, records, stage)` | int ≥ 0 | 今の run・`stage`・今の入りの記録の `round` の最大。無ければ 0 |
-| `reorderCount(todo, layer)` | int ≥ 0 | `from === layer` の並べ直しの数 |
+| `stageResets(todo, stage)` | 位置の配列 | `resets(stage)` の各要素の位置 `k`。起きた順。`items` に無ければ空。入り `e ≥ 2` を作った並べ直しの位置は `stageResets(todo, stage)[e − 2]`（`epoch`） |
+| `reordersSince(todo, layer, after = −1)` | 並べ直しの列 | `from === layer` で位置が `after` より大きい並べ直しを起きた順に。`after` を省けば全て |
 | `openFindings(todo, records, stage)` | 指摘の項の配列 | 下の規則 |
 | `afterRound(todo, records, stage)` | `{ kind: 'none', revive }`・`{ kind: 'reorder', from, cause, revive }`・`{ kind: 'unplaceable', layers, revive }` | 段の今の入りの最後の周の後に書くこと。下の規則 |
 | `findingsFile({ run, entry, round, hand, check })` | ファイル名 | `findings-${run}-${entry}-${round}-${hand}-${check}.json` |
@@ -562,21 +563,21 @@ I5 のうち、下流の層の指摘でその層を作る段が playbook に無�
 
 B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4 の (ii)・(iv)・B5 の「最後の周」の比べる相手から除く（定まらない値を比べず、1 つの崩れが余計な番号を出さないため）。B2・B3・B6 は `epoch` を使わないので、除かずに照らす。B4 の (ii) は I4 の「止まった周の直後に並べ直しが続く」と同じ: 並べ直し `k` の前に起きた周は `epoch < k` の周に等しく、`S[k]` がその最後の周であることが、間にほかの周が無いことになる。
 
-**定義域と呼ぶ順。** `stageEntry`・`reorderCount`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
+**定義域と呼ぶ順。** `stageEntry`・`stageResets`・`reordersSince`・`findingsFile`・`findingKey`・`boardProblems` は、スキーマに合う全ての入力で値を持つ。`openFindings`・`stageRounds`・`afterRound` の定義域は、`boardProblems` が空の黒板（書き込みを終えた黒板）か、周の後の黒板（段 `s` の周の記録を書いた直後で、問題が B6 だけ、その B6 の `keys` が全てその周の指摘）。定義域の外では値を決めないが、スキーマに合う入力では投げない。loom の driver は次の順に呼ぶ。
 
 1. 周を始める前（手 1 の前）に `boardProblems` を呼ぶ。空でなければ止まる（どう返すかは P2）。
 2. 周の記録を全て書いた後に `boardProblems` を呼ぶ。周の後の黒板に当たらなければ止まる。当たれば `afterRound` を呼ぶ。
 3. 下の書く時点の手順で todo を書く。書いた後の黒板は 1 の条件を満たす（I9）。
 
-**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周が終わった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`check` の段には当てない（P4 が決める）。
+**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周の後に進む先が決まった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`revive` だけを先に書かない。戻した段が止まった段より前に在ると、並べ直しの前にその段が進み、I4 が崩れるため。`check` の段には当てない（P4 が決める）。
 
-- まず、どの返り値でも `revive` の段を `pending` にし、`reason` を消す（返して終わる run でも I6 を保つ）。
+- どの返り値でも `revive` の段を `pending` にし、`reason` を消す（返して終わる run でも I6 を保つ）。
 - `unplaceable` なら、ほかは変えずに返す。
-- `reorder` で、`reorderCount(todo, from)` が同じ層の並べ直しの上限（P3 の規則）に達しているなら、ほかは変えずに返す。
-- `reorder` でそれ以外なら、`{ from, cause }` を `reorders` に足し、`LAYER_STAGE[from]` とその下流の段のうち `skipped` でない段を `pending` にする。
+- `reorder` なら、`{ from, cause }` を `reorders` に足し、`LAYER_STAGE[from]` とその下流の段のうち `skipped` でない段を `pending` にする。指摘の無い `skipped` の段は変えない。
+- `reorder` で、同じ層からの並べ直しが上限に達しているとき（数え方と上限は loom の [段の並べ直し](../../loom/references/design.md#段の並べ直し)）は、probe が確定するまで todo を書かない。この間は、2 の「周の後の黒板」に当たる。確定した後は、次の手段があれば上の `reorder` を書き、無ければ `revive` だけを書いて返す。
 - `none` なら、`openFindings(s)` で合否と回し直しを決める（2 周と軽い指摘の規則は P2）。
 
-P2 の driver は `reorder` を受けたら返し、並べ直しを書くのは P3 から。`revive` は P2 から書く。`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
+`boardProblems` が照らすのは `reorders` の列（B3〜B5）と、持ち主の指摘が在る段の `skipped`（B6）だけで、`in_progress`・`passed` の付け方と todo を展開するときの `skipped` は照らさない（P2 の todo の機械検査が持つ）。
 
 段を回す P は、記録の `run` に `readTodo` の `run`、`entry` に `stageEntry(todo, stage)` を書く。段と層の値は兄弟のスキル名と同じ綴りを含むので（段の `test`、層の `goal`・`test`・`design`）、loom と ledger を除くスキルは literal と比べず、`opts.stage` と導出の引数へ渡すだけにする（INV-3(c)）。
 
