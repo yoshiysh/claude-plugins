@@ -313,7 +313,7 @@ test('完了条件 #2(a)(b): 機械検査失敗時は LLM を呼ばずに手 1 �
   assert.equal(r2h1.open_findings[0].claim, 'SPEC-1 の境界ケースが欠落')
 })
 
-test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 — 機械検査(full)は既定 impl、LLM は layer_files.test の逐語引用があるときのみ test 層として upstream_finding', (t) => {
+test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 — 機械検査(full)は既定 impl、LLM は layer_files.test の逐語引用があるときのみ test 層として並べ直しになる', (t) => {
   const s = initPlaybookWithGoal(t)
   const readText = (p) => readFileSync(p, 'utf8')
   const layerFiles = { test: [s.testFile], impl: [s.implFile] }
@@ -330,7 +330,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   assert.notEqual(layerQuoteProblem('test', '存在しない引用文 1234567890', s.testFile, layerFiles, readText), null)
   assert.equal(layerQuoteProblem(testLayerFinding.layer, testLayerFinding.quote, testLayerFinding.path, layerFiles, readText), null)
 
-  // 4. 結合確認: impl 段の手 4 LLM で test 層の引用指摘が出ると、前の段の欠陥（upstream_finding）で終わる返しになる
+  // 4. 結合確認: impl 段の手 4 LLM で test 層の引用指摘が出ると、前の段の欠陥として test からの並べ直しになる（#415）
   const todo = {
     schema: 1, playbook: 'create', run: 1,
     items: [
@@ -369,10 +369,9 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   ]
   const d = decidePlaybook({ todo, findings, runRows: rows, currentVersions: v })
   assert.equal(d.action, 'round_end')
-  assert.equal(d.outcome, 'stop')
-  assert.equal(d.stop, 'failed')
-  assert.equal(d.cause, 'upstream_finding')
-  assert.equal(d.after_round.from, 'test')
+  assert.equal(d.outcome, 'reorder')
+  assert.equal(d.from, 'test')
+  assert.deepEqual(d.cause, ['impl/findings-1-1-1-4-llm#F3'])
 })
 
 // ---------------- 完了条件 #2(c) CLI 経路: impl の full 失敗は層 impl に固定される ----------------
