@@ -353,21 +353,82 @@ for (const [name, record, n] of [['自律判断に依る解決', JUDGED, 6], ['�
   }
 }
 
-test('引き継ぎの途中の run の行が写し元の先頭と違えば expand-todo は何も書かずに拒み、取り消せば引き継ぎ直せる', (t) => {
+test('引き継ぎの途中の run の行が写し元の先頭と違えば、expand-todo は何も書かずに拒む', (t) => {
   const s = setup(t)
   JUDGED(s)
-  const rows = itemRows(s)
-  interruptedCarry(s, rows, 1)
+  interruptedCarry(s, itemRows(s), 1)
   s.item('I:other')
   const before = itemRows(s)
   const r = expandTodo(s)
   assert.equal(r.code, 2, JSON.stringify(r))
-  assert.match(r.output.error, /--cancel/)
   assert.deepEqual(itemRows(s), before)
   assert.equal(next(s).action, 'expand_todo')
-  restart(s)
-  assert.deepEqual(itemRows(s), rows)
 })
+
+// 事項の関係を動かす口。id は PENDING が作る事項と判断。
+const PENDING = (s) => {
+  openItem(s, 'I:a')
+  policy(s, 'J:x', 'I:a')
+  for (const [id, waits] of [['I:ap', 'approval'], ['I:ev', 'evidence']]) {
+    ok(itemOp(s, 'hold', { id, requirement: 'G1', quote: '機能 A が動く', case: id, waits, action: '操作', resume: '揃う' }))
+  }
+}
+const holdSeq = (s) => runNow(s).tracked?.items.find((n) => n.id === 'I:ap')?.hold.seq ?? 1
+const JUDGMENT = { id: 'J:new', question: 'q', step: 'decision', chosen: 'c', grounds: ['g'] }
+const RELATION_OPS = [
+  ['record-hand --judgment', (s) => itemOp(s, 'judgment', JUDGMENT)],
+  ['record-hand --hold', (s) => itemOp(s, 'hold', { id: 'I:new', requirement: 'G1', quote: '機能 A が動く', case: 'new', waits: 'approval', action: '公開', resume: '承認' })],
+  ['record-hand --release', (s) => itemOp(s, 'release', { id: 'I:ev', arrived: '環境', refs: ['env:1'] })],
+  ['record-hand --resolve', (s) => resolveBy(s, 'I:a', 'a')],
+  ['correct', (s) => run(['correct', '--state', s.state, '--id', 'J:x', '--text', 'null を返す'])],
+  ['approve', (s) => run(['approve', '--state', s.state, '--id', 'I:ap', '--hold', String(holdSeq(s))])],
+]
+const ledgerBytes = (s) => readFileSync(path.join(s.state, 'loom', 'ledger.json'), 'utf8')
+function refusedBeforeExpand(s, op) {
+  const before = [runNow(s)?.rows ?? [], ledgerBytes(s)]
+  const r = op(s)
+  assert.equal(r.code, 2, JSON.stringify(r))
+  assert.match(r.output.error, /expand-todo/)
+  assert.deepEqual([runNow(s)?.rows ?? [], ledgerBytes(s)], before)
+}
+for (const [name, op] of RELATION_OPS) {
+  test(`todo の展開前の ${name} は、何も書かずに拒む: 1 回目の run`, (t) => {
+    const s = setupRun(t, { expand: false })
+    refusedBeforeExpand(s, op)
+    ok(expandTodo(s))
+    PENDING(s)
+    ok(op(s))
+  })
+  test(`todo の展開前の ${name} は、何も書かずに拒む: 引き継ぎが途中で中断した run`, (t) => {
+    const s = setup(t)
+    PENDING(s)
+    const rows = itemRows(s)
+    interruptedCarry(s, rows, rows.length)
+    refusedBeforeExpand(s, op)
+    ok(expandTodo(s))
+    ok(op(s))
+  })
+}
+
+test('todo の展開前でも、取り消しと証拠不足は記録できる', (t) => {
+  const s = setupRun(t, { expand: false })
+  assert.equal(ok(run(['record-hand', '--state', s.state, '--insufficient-evidence'])).stop, 'blocked')
+  assert.equal(ok(run(['record-hand', '--state', s.state, '--cancel'])).stop, 'cancelled')
+})
+
+for (const k of [0, 1, 3]) {
+  test(`引き継ぎが ${k} 行で中断した run を取り消しても、次の expand-todo で元の run の事項が全て揃う`, (t) => {
+    const s = setup(t)
+    PENDING(s)
+    const rows = itemRows(s)
+    const before = relations(s)
+    interruptedCarry(s, rows, k)
+    restart(s)
+    assert.deepEqual(itemRows(s), rows)
+    assert.deepEqual(relations(s).items.map(({ id, state }) => [id, state]), before.items.map(({ id, state }) => [id, state]))
+    assert.equal(finish(s).stop, 'blocked')
+  })
+}
 
 test('complete した run の後の新しい run は事項を引き継がない', (t) => {
   const s = setup(t)
@@ -533,4 +594,57 @@ test('並べ直しの後の版ずれは、今の入りの検査だけを照ら�
   assert.equal(end.stop, 'blocked', JSON.stringify(end))
   assert.deepEqual([end.resume.stage, end.resume.entry], ['test', 2])
   assert.ok(!end.reasons.some((r) => r.includes('入り 1')), JSON.stringify(end.reasons))
+})
+
+const unverifiedPremise = (s) => {
+  s.rec({ kind: 'premise', subject: 'P:u', refs: ['note:ops'], item: { source: 'unverified', text: '本番の DB は 1 台' } })
+  s.item('I:a', { needs: ['P:u'] })
+  s.resolve('I:a')
+}
+const refsOnlyJudgment = (s) => {
+  openItem(s, 'I:a')
+  policy(s, 'J:x', 'I:a')
+  ok(resolveBy(s, 'I:a', 'a', { refs: ['J:x'] }))
+}
+const parentFirst = (s) => {
+  s.item('I:p')
+  s.rec({ kind: 'split', subject: 'I:p', item: { children: [{ id: 'C:a', quote: '機能 A が動く', case: 'a' }] } })
+  s.resolve('I:p')
+}
+for (const [name, record] of [
+  ['R2', refsOnlyJudgment],
+  ['R5', parentFirst],
+  ['直せない前提', unverifiedPremise],
+]) {
+  test(`証拠不足の停止の報告は、next だけを流せと言わず、reasons の手を先に示す: ${name}`, (t) => {
+    const s = setup(t)
+    record(s)
+    const end = finish(s)
+    assert.equal(end.stop, 'blocked', JSON.stringify(end))
+    const [action] = end.report.actions
+    assert.doesNotMatch(Object.values(action).join('\n'), /再検証される/)
+    assert.match(action.answer_with, /reasons.*CLI next/)
+    assert.match(action.answer_with, /直せない/)
+  })
+}
+
+test('要求に結び付かなくなった解決済みの事項は attached が false で、R2・R5 に当たっても complete を止めない', (t) => {
+  const s = setup(t)
+  const split = (id, child) => s.rec({ kind: 'split', subject: id, versions: V, item: { children: [{ id: child, quote: '機能 A が動く', case: child }] } })
+  s.rec({ kind: 'premise', subject: 'P:u', refs: ['note:ops'], item: { source: 'unverified', text: '本番の DB は 1 台' } })
+  s.item('I:a')
+  split('I:a', 'C:old')
+  s.rec({ kind: 'item', subject: 'C:old', item: { needs: ['P:u'] } })
+  split('C:old', 'C:kid')
+  s.resolve('C:old')
+  // 分解し直して、C:old を要求から外す。
+  s.rec({ kind: 'reopen', subject: 'I:a', versions: V, refs: ['f'], item: { reason: 'evidence', evidence: OBS('分け方が違う') } })
+  split('I:a', 'C:new')
+  s.resolve('C:new')
+  s.resolve('I:a')
+  assert.deepEqual(runNow(s).tracked.items.map((n) => [n.id, n.state, n.attached]).sort(), [
+    ['C:kid', 'open', false], ['C:new', 'resolved', true], ['C:old', 'resolved', false], ['I:a', 'resolved', true],
+  ])
+  const end = finish(s)
+  assert.equal(end.stop, 'complete', JSON.stringify(end))
 })

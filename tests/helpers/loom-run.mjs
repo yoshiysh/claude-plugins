@@ -14,7 +14,8 @@ export const OBS = (at, text = '確かめた') => [{ kind: 'observation', at, te
 
 export const expandTodo = (s) => run(['expand-todo', '--state', s.state, '--skip', 'prd:既存の仕様を使う', '--skip', 'spec:既存の仕様を使う'])
 
-export function setup(t) {
+// expand: false なら todo を展開する前（goal は確定済み）で返す。
+export function setup(t, { expand = true } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-run-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = path.join(dir, 'state')
@@ -49,8 +50,10 @@ export function setup(t) {
   mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
   writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify(goal, null, 1))
   writeFileSync(path.join(state, 'out', 'goal', 'status.json'), JSON.stringify(goalStatus, null, 1))
-  const exp = expandTodo(s)
-  assert.equal(exp.code, 0, JSON.stringify(exp))
+  if (expand) {
+    const exp = expandTodo(s)
+    assert.equal(exp.code, 0, JSON.stringify(exp))
+  }
   return s
 }
 

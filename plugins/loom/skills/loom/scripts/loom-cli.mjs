@@ -842,6 +842,13 @@ function recordEvidenceRelease(H, raw) {
   return { id: r.id, state: 'open' }
 }
 
+// 事項の関係を動かせるのは todo を展開した run だけ。取り消しの後の引き継ぎは todo を展開した直前の run から写すので、展開前の run に足した事項は写し元から漏れて消える。
+function needExpanded(L, runId) {
+  if (!L.run_todos || L.run_todos[runId] === undefined) {
+    throw new LedgerError(`今の run（${runId}）は todo を展開していないので、事項と判断を記録できない（先に expand-todo を流す）`)
+  }
+}
+
 const itemStates = (H) => new Map(trackedNow(H).items.map((n) => [n.id, n.state]))
 // 行 seq の失効で、before の状態から変わった事項。
 const reopenedBy = (H, before, seq) => trackedNow(H).items.filter((x) => x.state !== before.get(x.id) && x.reopened && x.reopened.seq === seq).map((x) => x.id)
@@ -1065,6 +1072,7 @@ function cmdRecordHand(o) {
     }
     const itemOps = ITEM_OPS.filter((k) => o[k] !== undefined)
     if (itemOps.length) {
+      needExpanded(L, b.run_id)
       if (itemOps.length > 1) throw new LedgerError(`${ITEM_OPS.map((k) => `--${k}`).join('・')} は別の呼び出しで渡す: ${itemOps.map((k) => `--${k}`).join(', ')}`)
       let out
       if (o.judgment !== undefined) {
@@ -1823,6 +1831,7 @@ function cmdApprove(o) {
     const L = loadLedger(H)
     if (!L.playbook) throw new LedgerError('approve は --playbook で初期化した台帳だけで使える')
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の保留は承認できない`)
+    needExpanded(L, b.run_id)
     const n = heldItem(H, id, 'approval')
     if (String(n.hold.seq) !== token) throw new LedgerError(`${id} の保留は seq ${n.hold.seq} で、承認の --hold ${token} と合わない（今の保留を本人に見せ直す）`)
     const snap = readSnapshot(stateDir, L)
@@ -1865,6 +1874,7 @@ function cmdCorrect(o) {
     const L = loadLedger(H)
     if (!L.playbook) throw new LedgerError('correct は --playbook で初期化した台帳だけで使える')
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の判断は訂正できない（既知の制約: 未解決事項の関係は run ごとに記録される）`)
+    needExpanded(L, b.run_id)
     const j = (L.judgments || []).find((x) => x.id === id)
     const premise = trackedNow(H).premises.find((p) => p.id === id)
     if (!j || !premise) throw new LedgerError(`訂正できる判断に ${id} が無い`)

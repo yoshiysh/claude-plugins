@@ -53,10 +53,10 @@ export const CAUSE_ADVICE = Object.freeze({
     answer_with: '不整合な記録を修正した後に CLI next を流す（修復不能なら新しい stateDir でやり直す）',
   },
   insufficient_evidence: {
-    recommendation: '必須検査を実行できる環境・証拠を整えてから同じ run で CLI next を流す',
-    impact: '必須検査の証拠が揃うまで一時停止する（周には数えない）',
+    recommendation: 'reasons が示す不足（検査の環境・検査の記録・事項の証拠）を埋めてから、同じ run で CLI next を流す',
+    impact: '必要な証拠が揃うまで一時停止する（周には数えない）',
     risk: '証拠不足のまま合格扱いにすると未検証の欠陥が残る',
-    answer_with: '検査環境や証拠を復旧した後に CLI next を流す（同じ run ID で未確定の手から再検証される）',
+    answer_with: 'reasons の手（検査環境の復旧、記録や証拠の追加）を流してから CLI next を流す。何もせずに next を流しても同じ停止になる。reasons がこの run では直せないと言うものは、そのまま報告して終える',
   },
   unknown_stage: {
     recommendation: 'todo の段が STAGE_SPECS に含まれるか確認し、新しい run でやり直す',
