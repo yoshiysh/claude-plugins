@@ -1,6 +1,6 @@
 // loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
-import { LedgerError, adviceOf, adviceProblems, numericAfterState, symptomState } from '../../ledger/scripts/api.mjs'
+import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, symptomState } from '../../ledger/scripts/api.mjs'
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
 
@@ -75,15 +75,9 @@ export const CAUSE_ADVICE = Object.freeze({
     risk: '持ち主の無い指摘を放置すると欠陥が直らない',
     answer_with: 'CLI expand-todo --state <stateDir> --playbook <id> で新しい run を開くか、新しい stateDir で CLI init',
   },
-  upstream_finding: {
-    recommendation: '前の段の層の指摘を直すため、同じ黒板で新しい run を開くか該当段からやり直す',
-    impact: '前の段の層の欠陥が見つかったため run を終了した',
-    risk: '上流の欠陥を残したまま下流を進めても手戻りが広がる',
-    answer_with: 'CLI expand-todo --state <stateDir> で新しい run を開くか、新しい stateDir で CLI init',
-  },
   means_exhausted: {
     recommendation: '使った手段と probe で確かめた前提を読み、goal か前提を見直して同じ黒板で新しい run を開くか、新しい stateDir でやり直す',
-    impact: '同じ段で重い指摘（block・high）が残ったまま、単純化・代替案・再分解の手段を使い切ったため未達で run を終了した',
+    impact: '同じ段の生成物の欠陥が残ったまま、使える手段（単純化・代替案・再分解）を使い切ったため未達で run を終了した',
     risk: '前提を見直さずに同じ手段を繰り返しても同じ反例で落ちる',
     answer_with: '同じ黒板で続けるなら CLI expand-todo --state <stateDir>、やり直すなら新しい stateDir で CLI init',
   },
@@ -275,7 +269,9 @@ export function buildReport(L, snap, d) {
   // playbook で外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
-  const disclosedLight = [...arr(L.disclosed_findings), ...arr(d.disclosed_findings)]
+  // 並べ直した段の前の入りの結果は、もう今の結果でないので開示しない。
+  const inCurrentEntry = (stage, entry) => !!snap.todo && stageEntry(snap.todo, stage) === entry
+  const disclosedLight = [...arr(L.disclosed_findings), ...arr(d.disclosed_findings)].filter((f) => inCurrentEntry(f.stage, f.entry))
   const seenLight = new Set()
   const lightLines = []
   for (const f of disclosedLight) {
@@ -305,7 +301,7 @@ export function buildReport(L, snap, d) {
     ...judgmentLines,
     ...skippedLines,
     ...lightLines,
-    ...followupLines(snap.followups),
+    ...followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry))),
     ...sourceChangeLines,
     ...routeLines,
     ...notes,

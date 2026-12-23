@@ -3,10 +3,10 @@
 import { createHash } from 'node:crypto'
 import {
   FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS,
-  afterRound, boardProblems, findingKey, openFindings, stageEntry,
+  afterRound, boardProblems, findingKey, openFindings, reorderCount, stageEntry, stageResets,
 } from '../../ledger/scripts/api.mjs'
 import {
-  HEAVY_SEVERITIES, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
+  HEAVY_SEVERITIES, MAX_REORDERS_PER_MEANS, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
   playbookById, requiredStagesForGoal, validatePlaybooks,
 } from './playbooks.mjs'
 
@@ -163,6 +163,8 @@ function blocksCurrentStage(todo, stage, finding) {
 // 段の差し戻しの行の subject。周の数え（currentRoundFor）と書く側（loom-cli の rework の記録）がこの形だけを使う。
 const reworkPrefix = ({ entry, stage }) => `e${entry}:${stage}:round-`
 export const reworkSubject = ({ entry, stage, round }) => `${reworkPrefix({ entry, stage })}${round}`
+// 並べ直しの行の subject。周の数えに入らないよう reworkPrefix で始めない。
+export const reorderSubject = ({ entry, stage, round }) => `e${entry}:${stage}:reorder:round-${round}`
 
 // 今の周: この段の差し戻しの数 + 1。driver の手の周と、record-hand が --round を省いたときの周が同じこの数え方を使う。
 export function currentRoundFor(runRows, stage, entry) {
@@ -180,7 +182,9 @@ export function currentRoundFor(runRows, stage, entry) {
 // 手段の有限の列（F2）。最初の手段の後は単純化 → 代替案 → 再分解の順に、まだ使っていない手段へ移る。
 export const MEANS = Object.freeze(['initial', 'simplify', 'alternative', 'redecompose'])
 // 打ち切った試行の共通の前提を probe で反証する手の subject。手の subject（e<n>:hand…）とも差し戻しの subject とも重ならない。
-export const probeSubject = ({ entry, stage, round }) => `e${entry}:${stage}:probe:round-${round}`
+// 段の中の打ち切りと並べ直しの打ち切り（reorder）は、同じ入りと周でも別の subject になる。
+export const probeSubject = ({ entry, stage, round, reorder = false }) => `e${entry}:${stage}:probe:${reorder ? 'reorder:' : ''}round-${round}`
+export const isProbeSubject = (subject) => /^e\d+:[^:]+:probe:(?:reorder:)?round-\d+$/.test(subject)
 const refVal = (refs, p) => { const x = arr(refs).find((r) => typeof r === 'string' && r.startsWith(p)); return x === undefined ? null : x.slice(p.length) }
 const refVals = (refs, p) => arr(refs).filter((r) => typeof r === 'string' && r.startsWith(p)).map((r) => r.slice(p.length))
 
@@ -212,50 +216,63 @@ export function probeBundleId({ stage, entry, round, startSeq, basis = null, chk
   return `loom-${stage}-e${entry}-r${round}-${h}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-')
 }
 
-// 段のこの入りの手段の履歴を runlog から復元する（中断・予算切れの後もこの導出だけで戻る。手段の履歴と周は戻さない）。
-// 差し戻しの行の refs: 開いた指摘の鍵、cx:<反例の鍵>、ver:<照らす先の版>、chk:<検査条件の版>、手段を移したときだけ means:<次の手段>。
+// 段の手段の履歴を todo と runlog から復元する（中断・予算切れの後もこの導出だけで戻る）。履歴は入りをまたいで続き、周は入りごとに数え直す。
+// 差し戻しの行の refs: 開いた指摘の鍵、cx:<反例の鍵>、ver:<照らす先の版>、chk:<検査条件の版>、段の中で手段を移したときだけ means:<次の手段>。
 // probe の確定の行の refs: probe:<refuted|held>、premise:<1 文>、evidence:<答えの契約と指紋>、bundle:<束>、skip:<手段>:<理由>。
-// 試行の前提は、その手段へ移る根拠にした probe の前提（最初の手段は null）。
-export function meansTrail(runRows, stage, entry) {
+// 試行の前提は、その手段へ移る根拠にした probe の前提（最初の手段は null）。since は今の手段が始まった入り。
+export function meansTrail({ todo, runRows, stage }) {
   const rows = arr(runRows).filter((r) => r.stage === stage && typeof r.subject === 'string')
-  const rp = reworkPrefix({ entry, stage })
-  const reworks = rows.filter((r) => r.kind === 'rework' && r.subject.startsWith(rp)).sort((a, b) => a.round - b.round)
-  const probes = rows
-    .filter((r) => r.kind === 'settle' && r.subject.startsWith(`e${entry}:${stage}:probe:round-`))
+  const probesOf = (entry, reorder) => rows
+    .filter((r) => r.kind === 'settle' && r.subject === probeSubject({ entry, stage, round: r.round, reorder }))
     .map((r) => ({
+      entry,
       round: r.round,
+      reorder,
       result: refVal(r.refs, 'probe:'),
       premise: refVal(r.refs, 'premise:'),
       evidence: refVals(r.refs, 'evidence:'),
       bundle: refVal(r.refs, 'bundle:'),
       skipped: refVals(r.refs, 'skip:').map((s) => { const i = s.indexOf(':'); return i < 0 ? { means: s, reason: '' } : { means: s.slice(0, i), reason: s.slice(i + 1) } }),
     }))
-  const trials = [{ means: 'initial', start: 1, premise: null, rounds: [] }]
-  for (const r of reworks) {
-    const cur = trials.at(-1)
-    const cx = refVals(r.refs, 'cx:')
-    const ver = refVal(r.refs, 'ver:')
-    const chk = refVals(r.refs, 'chk:')
-    cur.rounds.push({ round: r.round, cx, ver, chk, state: trialState({ stage, entry, means: cur.means, premise: cur.premise, ver, chk, cx }) })
-    const to = refVal(r.refs, 'means:')
-    if (to) {
-      const p = probes.find((x) => x.round === r.round)
-      trials.push({ means: to, start: r.round + 1, premise: p ? p.premise : null, rounds: [] })
+  const trials = []
+  const probes = []
+  const used = () => [...new Set(trials.map((t) => t.means))]
+  const skipped = () => probes.flatMap((p) => p.skipped)
+  const left = () => MEANS.filter((m) => !used().includes(m) && !skipped().some((s) => s.means === m))
+  const resets = stageResets(todo, stage)
+  let next = { means: 'initial', premise: null }
+  let since = 1
+  for (let entry = 1; entry <= stageEntry(todo, stage); entry++) {
+    trials.push({ ...next, rounds: [] })
+    const inStage = probesOf(entry, false)
+    const atReorder = probesOf(entry, true)
+    // 同じ入りでは、段が合格した後にだけ並べ直しの probe が始まる。
+    probes.push(...inStage, ...atReorder)
+    const rp = reworkPrefix({ entry, stage })
+    const reworks = rows.filter((r) => r.kind === 'rework' && r.subject.startsWith(rp)).sort((a, b) => a.round - b.round)
+    for (const r of reworks) {
+      const cur = trials.at(-1)
+      const cx = refVals(r.refs, 'cx:')
+      const ver = refVal(r.refs, 'ver:')
+      const chk = refVals(r.refs, 'chk:')
+      cur.rounds.push({ round: r.round, cx, ver, chk, state: trialState({ stage, entry, means: cur.means, premise: cur.premise, ver, chk, cx }) })
+      const to = refVal(r.refs, 'means:')
+      if (to) {
+        const p = inStage.find((x) => x.round === r.round)
+        trials.push({ means: to, premise: p ? p.premise : null, rounds: [] })
+        since = entry
+      }
+    }
+    next = { means: trials.at(-1).means, premise: trials.at(-1).premise }
+    const made = todo.reorders[resets[entry - 1]]
+    const probe = made && LAYER_STAGE[made.from] === stage && atReorder.find((x) => x.round === currentRoundFor(runRows, stage, entry))
+    if (probe) {
+      next = { means: left()[0], premise: probe.premise }
+      since = entry + 1
     }
   }
-  const skipped = probes.flatMap((p) => p.skipped)
-  const used = trials.map((t) => t.means)
   const cur = trials.at(-1)
-  return {
-    current: cur.means,
-    start: cur.start,
-    premise: cur.premise,
-    trials,
-    probes,
-    used,
-    skipped,
-    left: MEANS.filter((m) => !used.includes(m) && !skipped.some((s) => s.means === m)),
-  }
+  return { current: cur.means, since, premise: cur.premise, trials, probes, used: used(), skipped: skipped(), left: left() }
 }
 
 // 呼び手（設計の手・probe）へ渡す手段の見え方。前提と反証の結果は直前の probe のもの。
@@ -321,10 +338,74 @@ function trialCounterexamples({ todo, findings, stage, entry, rounds, heavy }) {
     .flatMap((r) => arr(r.data.findings)
       .map((f) => ({ key: findingKey(r.stage, r.file, f.id), layer: f.layer, severity: f.severity, claim: f.claim, path: f.path, quote: f.quote }))
       .filter((f) => HEAVY_SEVERITIES.includes(f.severity) && cxOf.get(r.data.round).has(counterexampleKey(f))))
+  return distinctCounterexamples([...past, ...heavy])
+}
+
+// 同じ反例の鍵は先に在る 1 件だけを残し、probe へ渡す形にする。
+function distinctCounterexamples(findings) {
   const seen = new Set()
-  return [...past, ...heavy]
+  return findings
     .filter((f) => { const k = counterexampleKey(f); if (seen.has(k)) return false; seen.add(k); return true })
     .map((f) => ({ key: f.key, layer: f.layer, severity: f.severity, claim: f.claim, path: f.path ?? null, quote: f.quote ?? '' }))
+}
+
+// 手段を使い切った run の理由。段の中の打ち切りと並べ直しの打ち切りが同じ形で書く。
+const exhaustedReasons = (head, trail) => [
+  `${head}、使える手段を使い切った`,
+  `使った手段: ${trail.used.join('・')}${trail.skipped.length ? `。飛ばした手段: ${trail.skipped.map((s) => `${s.means}（${s.reason}）`).join('・')}` : ''}`,
+  ...trail.probes.map((p) => `入り ${p.entry}・周 ${p.round} の probe: 前提「${p.premise}」は ${p.result === 'refuted' ? '反証された' : '反証されなかった'}`),
+]
+
+// 上の層の指摘で止まった周の後（references/design.md「段の並べ直し」）。欠陥の層を作る段の今の手段で上限まで並べ直していたら、
+// 並べ直す前にその段の手段を打ち切る。
+function evaluateReorder({ todo, findings, stage, entry, round, runRows, currentVersions, ar, revive }) {
+  const { from, cause } = ar
+  const base = { action: 'round_end', stage, entry, round, revive, after_round: ar }
+  const reorder = { ...base, outcome: 'reorder', from, cause }
+  const owner = LAYER_STAGE[from]
+  const trail = meansTrail({ todo, runRows, stage: owner })
+  const after = trail.since === 1 ? -1 : stageResets(todo, owner)[trail.since - 2]
+  if (reorderCount(todo, from, after) < MAX_REORDERS_PER_MEANS) return reorder
+
+  const at = { stage: owner, entry: stageEntry(todo, owner) }
+  at.round = currentRoundFor(runRows, owner, at.entry)
+  const probe = trail.probes.find((p) => p.reorder && p.entry === at.entry && p.round === at.round)
+  if (!probe) {
+    const byKey = new Map(arr(findings).flatMap((r) => r.data.findings.map((f) => {
+      const key = findingKey(r.stage, r.file, f.id)
+      return [key, { ...f, key, at: { stage: r.stage, entry: r.data.entry, round: r.data.round } }]
+    })))
+    const stops = [...todo.reorders.filter((r, k) => k > after && r.from === from).map((r) => r.cause), cause]
+      .map((keys) => keys.map((k) => byKey.get(k)))
+    return {
+      action: 'hand',
+      ...at,
+      hand: 'probe',
+      subkind: 'probe',
+      skill: 'probe',
+      subject: probeSubject({ ...at, reorder: true }),
+      versions: resolveVersions(currentVersions, { stage: owner, hand: 1, subkind: 'design' }),
+      chk: roundCheckVersions(runRows, at),
+      cut: 'reorder_limit',
+      trial: {
+        means: trail.current,
+        premise: trail.premise,
+        stopped: stops.map((fs) => fs[0].at),
+        counterexamples: distinctCounterexamples(stops.flat().filter((f) => f.layer === from)),
+      },
+      means: meansView(trail),
+    }
+  }
+  if (!trail.left.length) {
+    return {
+      ...base,
+      outcome: 'stop',
+      stop: 'failed',
+      cause: 'means_exhausted',
+      reasons: exhaustedReasons(`段 ${owner} が作る層 ${from} の指摘で段 ${stage} がまた止まり`, trail),
+    }
+  }
+  return { ...reorder, switch: { from: trail.current, to: trail.left[0], premise: probe.premise, probe: probe.result } }
 }
 
 function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows = [], currentVersions = null }) {
@@ -380,21 +461,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
     }
   }
 
-  if (ar.kind === 'reorder') {
-    // P2 では並べ直しを書かず終わる返し（P3 で並べ直しへ移行）。
-    return {
-      action: 'round_end',
-      outcome: 'stop',
-      stop: 'failed',
-      cause: 'upstream_finding',
-      reasons: [`前の段の層（${ar.from}）の指摘が出たため run を終える`],
-      stage,
-      entry,
-      round,
-      revive,
-      after_round: ar,
-    }
-  }
+  if (ar.kind === 'reorder') return evaluateReorder({ todo, findings, stage, entry, round, runRows, currentVersions, ar, revive })
 
   // ar.kind === 'none'
   const ownOpen = openFindings(todo, findings, stage)
@@ -411,7 +478,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
     }
   }
 
-  const trail = meansTrail(runRows, stage, entry)
+  const trail = meansTrail({ todo, runRows, stage })
   const heavy = ownOpen.filter((f) => HEAVY_SEVERITIES.includes(f.severity))
   const ver = resolveVersions(currentVersions, { stage, hand: 1, subkind: 'design' }).basis ?? null
   const chk = roundCheckVersions(runRows, { stage, entry, round })
@@ -420,7 +487,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
   // 指摘は counterexampleKey で比べる（id の違いは数えない）。手段・前提・版のどれかが違うか、反例の集合が違えば（{A}・{B} の後の {A,B} を含む）別の状態。
   const state = trialState({ stage, entry, means: trail.current, premise: trail.premise, ver, chk, cx })
   const sameState = heavy.length > 0 && trail.trials.some((t) => t.rounds.some((r) => r.state === state))
-  // 周は事項（段のこの入り）と手段の組ごとに数える。上限も予算も引き上げない。
+  // 周は段の入りと手段の組ごとに数える。上限も予算も引き上げない。
   const roundsInMeans = trail.trials.at(-1).rounds.length + 1
   const base = { action: 'round_end', stage, entry, round, revive, open_findings: ownOpen, after_round: ar, cx, ver, chk, means: trail.current }
 
@@ -428,7 +495,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
 
   if (heavy.length) {
     // 今の手段を打ち切る（T4）。失敗した試行が共に依る前提を probe で反証してから、まだ使っていない手段へ移る。
-    const probe = trail.probes.find((p) => p.round === round)
+    const probe = trail.probes.find((p) => !p.reorder && p.entry === entry && p.round === round)
     if (!probe) {
       return {
         action: 'hand',
@@ -457,11 +524,7 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
         outcome: 'stop',
         stop: 'failed',
         cause: 'means_exhausted',
-        reasons: [
-          `段 ${stage} が重い指摘（${heavy.map((f) => `${f.id}:${f.severity}`).join('・')}）を残したまま、使える手段を使い切った`,
-          `使った手段: ${trail.used.join('・')}${trail.skipped.length ? `。飛ばした手段: ${trail.skipped.map((s) => `${s.means}（${s.reason}）`).join('・')}` : ''}`,
-          ...trail.probes.map((p) => `周 ${p.round} の probe: 前提「${p.premise}」は ${p.result === 'refuted' ? '反証された' : '反証されなかった'}`),
-        ],
+        reasons: exhaustedReasons(`段 ${stage} が重い指摘（${heavy.map((f) => `${f.id}:${f.severity}`).join('・')}）を残したまま`, trail),
       }
     }
     return { ...base, outcome: 'rework', switch: { from: trail.current, to: trail.left[0], premise: probe.premise, probe: probe.result } }
@@ -481,9 +544,10 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
 }
 
 export function applyRoundEnd(todo, decision) {
-  const reviveSet = new Set(arr(decision && decision.revive))
-  const items = todo.items.map((item) => {
-    if (reviveSet.has(item.stage)) {
+  const reordered = decision.outcome === 'reorder'
+  const resetFrom = reordered ? stageIdx(todo, LAYER_STAGE[decision.from]) : Infinity
+  const items = todo.items.map((item, i) => {
+    if (arr(decision.revive).includes(item.stage) || (i >= resetFrom && item.state !== 'skipped')) {
       return { stage: item.stage, state: 'pending' }
     }
     if (item.stage === decision.stage) {
@@ -492,7 +556,7 @@ export function applyRoundEnd(todo, decision) {
     }
     return item.state === 'skipped' ? { stage: item.stage, state: 'skipped', reason: item.reason } : { stage: item.stage, state: item.state }
   })
-  return { ...todo, items }
+  return { ...todo, items, ...(reordered ? { reorders: [...todo.reorders, { from: decision.from, cause: decision.cause }] } : {}) }
 }
 
 export function decidePlaybook({
@@ -519,7 +583,7 @@ export function decidePlaybook({
         resume: {
           stage: at.stage, entry: at.entry, round: at.round,
           ...(at.action === 'hand' ? { hand: at.hand, subkind: at.subkind, subject: at.subject } : { hand: null, round_end: at.outcome ?? at.stop ?? null }),
-          means: meansView(meansTrail(runRows, at.stage, at.entry)),
+          means: meansView(meansTrail({ todo, runRows, stage: at.stage })),
         },
       } : {}),
     }
@@ -591,7 +655,7 @@ export function decidePlaybook({
         skill: spec.designer,
         open_findings: ownOpen,
         versions: v1,
-        means: meansView(meansTrail(runRows, stage, entry)),
+        means: meansView(meansTrail({ todo, runRows, stage })),
       }
     }
 

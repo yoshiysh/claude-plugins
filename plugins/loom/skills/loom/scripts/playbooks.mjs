@@ -3,6 +3,8 @@
 import { CRITERION_KINDS, FINDING_SEVERITIES, LAYER_IDS, LOOM_CHECKS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, VERIFY_CHECKS } from '../../ledger/scripts/api.mjs'
 
 export const MAX_STAGE_ROUNDS = 2
+// 欠陥の層を作る段の 1 つの手段で、同じ層から続けてよい並べ直しの数。
+export const MAX_REORDERS_PER_MEANS = 2
 export const HEAVY_SEVERITIES = Object.freeze(['block', 'high'])
 const KNOWN_MACHINE_CHECKS = new Set([...LOOM_CHECKS, ...VERIFY_CHECKS])
 const CRITERION_KIND_KEYS = new Set(Object.keys(CRITERION_KINDS))

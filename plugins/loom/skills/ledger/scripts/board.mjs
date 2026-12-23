@@ -15,8 +15,8 @@ const itemsOf = (r) => r.data.findings.map((f) => ({
   id: f.id, layer: f.layer, severity: f.severity, claim: f.claim, path: f.path, quote: f.quote,
 }))
 
-// 段 stage を戻した並べ直し（from の持ち主の段が stage か、その上流）の、reorders の位置。
-function resets(todo, stage) {
+// 段 stage を戻した並べ直し（from の持ち主の段が stage か、その上流）の、reorders の位置。起きた順。
+export function stageResets(todo, stage) {
   const at = idx(todo, stage)
   if (at < 0) return []
   return todo.reorders.flatMap((r, k) => {
@@ -27,13 +27,13 @@ function resets(todo, stage) {
 // 周の時刻 (epoch, 段の位置, 周の番号) の辞書順が起きた順に等しい。entry が今の入りを越える周（B1）は epoch が定まらず null。
 function timeOf(todo, stage, entry, round) {
   if (idx(todo, stage) < 0) return null
-  const epoch = entry === 1 ? -1 : resets(todo, stage)[entry - 2]
+  const epoch = entry === 1 ? -1 : stageResets(todo, stage)[entry - 2]
   return epoch === undefined ? null : [epoch, idx(todo, stage), round]
 }
 const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
 export function stageEntry(todo, stage) {
-  return idx(todo, stage) < 0 ? null : 1 + resets(todo, stage).length
+  return idx(todo, stage) < 0 ? null : 1 + stageResets(todo, stage).length
 }
 
 export function stageRounds(todo, records, stage) {
@@ -42,7 +42,7 @@ export function stageRounds(todo, records, stage) {
   return current(todo, records).filter((r) => r.stage === stage && r.data.entry === e).reduce((m, r) => Math.max(m, r.data.round), 0)
 }
 
-export const reorderCount = (todo, layer) => todo.reorders.filter((r) => r.from === layer).length
+export const reorderCount = (todo, layer, after = -1) => todo.reorders.filter((r, k) => k > after && r.from === layer).length
 
 // I1・I2: 持ち主が stage の今の run の指摘のうち、その周より後に stage が周を回していないもの。
 export function openFindings(todo, records, stage) {
