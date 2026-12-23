@@ -1,6 +1,6 @@
 # fm-tool-dispatch の形式モデル
 
-fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当て、準備できない検証器の検査を `未実行` と理由で記録して止まる流れの形式モデル（#340）。#383 で tlc の実行（道具の終わり方の分類と検査ごとの時間の上限）、#432 で isabelle の実行（証明の根拠の無い正常終了と、拒んだ入力）を足した。設計は [検証の分割の設計「手法の選定と検証器の発見（#340）」](../../../docs/design/verification-split.md)。
+fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当て、準備できない検証器の検査を `未実行` と理由で記録して止まる流れの形式モデル（#340）。#383 で tlc の実行（道具の終わり方の分類と検査ごとの時間の上限）、#432 で isabelle の実行（証明の根拠の無い正常終了と、拒んだ入力）、#391 で流す前の古い記録の掃除と、掃除の失敗での停止を足した。設計は [検証の分割の設計「手法の選定と検証器の発見（#340）」](../../../docs/design/verification-split.md)。
 
 | ファイル | 中身 |
 |---|---|
@@ -20,7 +20,7 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 |---|---|---|
 | `NoCrossAdapter` | 検査は計画した adapter でしか走らない | `fallback`（準備できないとき z3 へ黙って流す） |
 | `RanOnlyImplemented` | 実行 adapter の無い検証器では走らない（lean は見つかっても未実装） | `runnotimpl` |
-| `AllRecorded` | 終わったとき、全ての検査に記録がある | `droprecord` |
+| `AllRecorded` | 終わったとき、絞り込みの対象の全ての検査に、記録か飛ばした理由がある | `droprecord` |
 | `UnavailIsUnrun` | 準備できなかった検査は `未実行` | `asfailure`（実行失敗として数える） |
 | `UnavailHasReason` | 準備できなかった検査は理由コードを持つ | `noreason` |
 | `UnavailStops` | 準備できなかった検査があれば状態は `停止` | `nounrunnable` |
@@ -31,15 +31,18 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 | `NotOkStops` | 成功でない性質（反例・実行失敗・時間切れ・飛ばした検査）があれば、状態は停止（SP-FORMALMETHOD-015） | `nofailstop` |
 | `SkipNoVerdict` | 飛ばした検査（記録なし）は判定を持たない | `skipok` |
 | `LimitNotOk` | 検査ごとの時間の上限に達した検査は成功にしない（#383） | `limitok` |
+| `StaleNotVerified` | 性質が `検証済み` なのは、全ての検査がこの run で成功したときだけ。残った古い成功を数えない（#391） | `sweeptarget`（絞り込みの対象の検査だけ掃除する） |
+| `SweepFailHalts` | 掃除に失敗したら、検査を 1 つも処理せずに `停止` し、性質は `未確認`（#391） | `sweepcontinue`（記録を残したまま流す） |
 
-証人 `W_*` は、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、isabelle が証明する道・証明の根拠なしに正常終了する道・入力を拒む道・飛ばされる道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
+証人 `W_*` は、掃除に失敗して止まる道、絞り込みの対象外の検査を残して終わる道、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、isabelle が証明する道・証明の根拠なしに正常終了する道・入力を拒む道・飛ばされる道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
 
 ## 探索の範囲とモデルの外
 
-- 検査は 3 つ、adapter は `z3`・`tlc`・`lean`・`isabelle`、各 adapter の見つかる・見つからないと検査ごとの計画 adapter の全ての組。実行 adapter があるのは `z3`・`tlc`・`isabelle`（`lean` は #384）。道具の終わり方は、正常・読めない出力・時間切れと、`isabelle` では証明の根拠の無い正常終了、他では違反を検査ごとに選ぶ。性質は 1 つで、3 つの検査の全てに依存する。
+- 検査は 3 つ、adapter は `z3`・`tlc`・`lean`・`isabelle`、各 adapter の見つかる・見つからないと検査ごとの計画 adapter の全ての組。実行 adapter があるのは `z3`・`tlc`・`isabelle`（`lean` は #384）。道具の終わり方は、正常・読めない出力・時間切れと、`isabelle` では証明の根拠の無い正常終了、他では違反を検査ごとに選ぶ。性質は 1 つで、3 つの検査の全てに依存する。古い成功の記録の有無と、絞り込みの対象か（1 つ以上は対象）も検査ごとに選ぶ。
+- 掃除（`Sweep`・`SweepFail`）は 1 手で、古い記録が 1 つでもあれば失敗しうる。掃除に失敗した後に性質を `未確認` にするのは、`run-checks` が exit 0 で終わらなければ、呼び出し側が検査の記録を集約に渡さないこと（fm-run の SKILL の「時間上限・途中停止」）をモデルに置いた前提で、証明したことではない。
 - 飛ばした検査（`skipped`）は、`out/checks/<id>.json` を書かず `run-checks` の `skipped` に理由を残す。判定は付かない（`Skip`・`NotOkStops`）。モデルは、どの adapter の検査も、検証器の有無によらず飛ばされうるとする。実装では次の順に決まる。
-  1. 検証器の有無を見る前: isabelle 以外（z3・tlc・lean）の入力を読めない。tlc の入力がモデルの契約と食い違う（契約に性質が無い場合を含む）か、isabelle の対象が前回の記録と違うか入力を拒むときは前回の記録を消し、消せなければ飛ばす。
-  2. 検証器があるとき: tlc の入力がモデルの契約と食い違う、tlc の入力（`.cfg` など）か isabelle の作業場所を準備できない。検証器が無ければ、ここでは飛ばさず `未実行` の記録を書く（`executed` に出る）。
-- 記録の無い検査を性質の判定へどう入れるかは `aggregate` に渡す `check_verdicts` を作る呼び出し側の導出で、モデルの外（`has_unrunnable` と同じ扱い）。
+  1. 検証器の有無を見る前: isabelle 以外（z3・tlc・lean）の入力を読めない。
+  2. 検証器があるとき: tlc の入力がモデルの契約と食い違う（契約に性質が無い場合を含む）、tlc の入力（`.cfg` など）か isabelle の作業場所を準備できない。検証器が無ければ、ここでは飛ばさず `未実行` の記録を書く（`executed` に出る）。
+- 集約は、この run で判定の付かない検査に `out/checks` の記録が残っていれば、その成功を読む（`Eff`）。`aggregate` に渡す `check_verdicts` を作る呼び出し側の写しで、実際の導出はモデルの外（`has_unrunnable` と同じ扱い）。
 - 拒んだ検査（`rejected`）は、isabelle の入力が対象と食い違う・許可していない書き方を含む検査で、`未実行` と `proof` の内訳を記録する。検証器が無い環境では `recorded` になる。どの入力を拒むか、根拠をどう確かめるかはモデルの外（`src/isabelle_source.rs`・`src/adapter_isabelle.rs`・`tests/isabelle_run.rs`）。
-- モデルの外（テストは `plugins/loom/crates/formal-method-core/` の `tests/` と `src/`）: 検証器の探し方（`PATH`・`TLA2TOOLS`・`ELAN_HOME` の順と理由コードの種類。`tool_probe.rs`）、未実行の記録が再利用されないことと、`force` が契約と合う本物の結果を消さないこと（`tool_unavailable.rs`。契約と食い違う記録は消える）、`has_unrunnable` を呼び出し側が `unavailable_reason` から立てること（fm-run の SKILL の手順。`tool_unavailable.rs` は `aggregate` に真を渡したときの `停止` だけを確かめ、導出は確かめない）、sanity と変異が z3 だけで走ること（`check-plan` が他の adapter の性質への配置を欠陥にする。`method_plan.rs`）、`max_checks`・`budget_seconds` による打ち切り、依存する検査の連鎖、判定の 6 値の優先順（`verdict.rs`）。
+- モデルの外（テストは `plugins/loom/crates/formal-method-core/` の `tests/` と `src/`）: 有効な記録の再利用、記録が古いかを決める指紋の計算、掃除のロックの排他（いずれも `tlc_run.rs`）、検証器の探し方（`PATH`・`TLA2TOOLS`・`ELAN_HOME` の順と理由コードの種類。`tool_probe.rs`）、未実行の記録が再利用されないことと、`force` が契約と合う本物の結果を消さないこと（`tool_unavailable.rs`。契約と食い違う記録は消える）、`has_unrunnable` を呼び出し側が `unavailable_reason` から立てること（fm-run の SKILL の手順。`tool_unavailable.rs` は `aggregate` に真を渡したときの `停止` だけを確かめ、導出は確かめない）、sanity と変異が z3 だけで走ること（`check-plan` が他の adapter の性質への配置を欠陥にする。`method_plan.rs`）、`max_checks`・`budget_seconds` による打ち切り、依存する検査の連鎖、判定の 6 値の優先順（`verdict.rs`）。

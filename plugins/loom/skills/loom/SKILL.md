@@ -126,13 +126,14 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
    - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
    - 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
    - `blocked`（`cause: "insufficient_evidence"`）：未解決・証拠待ち・子が全て解決した分解済みの親が 1 つでも残るか、解決が R2・R5 に当たる（`reasons` に規則の番号）。`reasons` の手を流す。証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻す。確かめた事項は `--resolve` で解決する。その後 `CLI next` を流すと同じ run が続き、全て解決すれば complete になる。
-6. 段が停滞すると、`next` は終わる返しでなく `hand: "probe"` の手を返す。同じ手段の 2 周目（同じ段の同じ入りで、版が変わっても手段ごとに数える）も重い指摘が残ったとき（`cut: "round_limit"`）か、事項・手段・前提・照らす先と検査条件の版・重い指摘の反例の集合が、前に失敗した周と全て同じ周で落ちたとき（`cut: "same_state"`。指摘の id の違い、引用のある指摘の文面の違い、生成物の版だけの違いは同じ状態。引用の無い指摘は主張の文面で比べる）。
+6. 段が停滞すると、`next` は終わる返しでなく `hand: "probe"` の手を返す。停滞は次のどれか。同じ手段の 2 周目（段の入りごとに、版が変わっても手段ごとに数える）も重い指摘が残ったとき（`cut: "round_limit"`）、事項・手段・前提・照らす先と検査条件の版・重い指摘の反例の集合が、前に失敗した周と全て同じ周で落ちたとき（`cut: "same_state"`。指摘の id の違い、引用のある指摘の文面の違い、生成物の版だけの違いは同じ状態。引用の無い指摘は主張の文面で比べる）、同じ上の層の欠陥で、その層を作る段の今の手段のまま 3 回目の並べ直しが要るとき（`cut: "reorder_limit"`）。
+   - 段が上の層の指摘で止まると、loom はその層を作る段から後を未着手に戻し、同じ `next` でその段の手 1 を返す（2 回目までは probe を挟まない）。`reorder_limit` の probe の `stage` は止まった段でなく、欠陥の層を作る段になる。規則は [design.md の「段の並べ直し」](references/design.md#段の並べ直し)。
    - 手の `probe` は、loom が書いた問いの束（`bundle_id`・`query_file`）、答えの置き場（`answer_file`）、残りの実行予算（`max_agents_total`）、probe の子の状態（`phase`）、手順（`steps`）を持つ。`steps` のとおり、同じ stateDir で probe の CLI を流す。probe の起動数は run の合計に入る。
    - loom の予算切れ（`limit`）の後は、loom の `config` で予算を足してから `next` で同じ束の手を受け取り直す。
-   - probe が complete で止まったら、`CLI record-hand --state <stateDir> --stage <stage> --entry <entry> --round <round> --hand probe [--skip-means <手段>:<理由> ...]` を流し、`CLI next` に戻る。前提・判定・観測の引用は呼び手が書かず、record-hand が probe の答えから取り込む。`--probe-result` は省いてよく、渡すと答えの判定と違えば拒む。当てはまらない手段は理由つきで飛ばす。
+   - probe が complete で止まったら、`CLI record-hand --state <stateDir> --stage <stage> --entry <entry> --round <round> --hand probe [--skip-means <手段>:<理由> ...]` を流し（`stage`・`entry`・`round` は probe の手の値をそのまま渡す）、`CLI next` に戻る。前提・判定・観測の引用は呼び手が書かず、record-hand が probe の答えから取り込む。`--probe-result` は省いてよく、渡すと答えの判定と違えば拒む。当てはまらない手段は理由つきで飛ばす。
    - record-hand が拒んだら理由を報告し、`CLI next` が返す `steps` に従う。`phase` の意味と拒む条件の全体は [design.md](references/design.md#cli-オプションとコマンド)。
    - 次の `next` は、単純化（`simplify`）→ 代替案（`alternative`）→ 再分解（`redecompose`）のうち、まだ使っておらず飛ばしてもいない手段の手 1 を返す。手 1 の `means` に今の手段と直前の probe の前提・結果が載るので、その手段で設計し直す。
-   - 手段を使い切ると `failed`（`cause: "means_exhausted"`）で終わる。retro は呼ばない。予算切れの `limit` は `resume`（再開点の段・入り・周・手と手段の履歴）を返し、上限を足した後の `next` が同じ手から続ける。周の数と手段の履歴は戻さない。
+   - 手段を使い切ると `failed`（`cause: "means_exhausted"`）で終わる。retro は呼ばない。予算切れの `limit` は `resume`（再開点の段・入り・周・手と手段の履歴）を返し、上限を足した後の `next` が同じ手から続ける。予算切れでは周の数と手段の履歴を戻さない。並べ直しで入り直した段は、周を 1 から数え直し、手段の履歴は続く。
 7. mode（`--mode`）の run では、価値の問いは今も `needs_input` で返る（mode を外すまで）。
 
 ## 報告

@@ -13,7 +13,8 @@ export function workflowContext() {
     assignments: {}, defaultProfile: 'workflow' };
 }
 
-const hostKeys = [...new Set([...backendKeys.filter(key => key !== 'updateContract'), 'trustedSource', 'requirements', 'updatePolicy', 'checkpoint', 'resume', ...namedHostKeys, ...limitKeys])];
+const hostKeys = [...new Set([...backendKeys.filter(key => key !== 'updateContract'), 'backend', 'trustedSource', 'requirements', 'updatePolicy', 'checkpoint', 'resume', ...namedHostKeys, ...limitKeys])];
+const backends = ['codex'];
 const updatePolicyKeys = ['targetRoot', 'stagingRoot'];
 const inside = (root, path) => {
   const rel = relative(root, path);
@@ -35,7 +36,8 @@ function snapshot(host, directoryKey) {
   if (host.trustedSource !== true) throw Error('trustedSource acknowledgement required');
   if (typeof host[directoryKey] !== 'string' || !isAbsolute(host[directoryKey]))
     throw Error(`absolute ${directoryKey} required`);
-  const { CodexClass, ...data } = host;
+  const { CodexClass, backend = 'codex', ...data } = host;
+  if (!backends.includes(backend)) throw Error(`unsupported backend; supported: ${backends.join(', ')}`);
   const owned = structuredClone(data);
   if (Object.hasOwn(owned, 'updatePolicy')) owned.updatePolicy = validateUpdatePolicy(owned.updatePolicy);
   return { ...owned, ...(CodexClass === undefined ? {} : { CodexClass }) };

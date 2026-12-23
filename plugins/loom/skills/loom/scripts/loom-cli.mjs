@@ -15,7 +15,7 @@ import {
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
+  MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, versionsMatch,
 } from './stage-driver.mjs'
 import { buildReport } from './loom-report.mjs'
@@ -942,9 +942,9 @@ function loadLedger(H) {
   if (p.length) throw new LedgerError(`台帳の形式が合わない: ${H.ownPath('ledger.json')}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
   return L
 }
-// probe の手（e<n>:<stage>:probe:round-<n>）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
+// probe の手（段の中の打ち切りと並べ直しの打ち切り）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
 // （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
-const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : /^e\d+:[^:]+:probe:round-\d+$/.test(u.subject) ? 'probe' : null)
+const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : isProbeSubject(u.subject) ? 'probe' : null)
 // 手の同一性: 同じ前半の手が未確定ならその subject、無ければ settle 済みの数 + 1 の番号。
 function callSubject(H, d) {
   const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
@@ -1180,6 +1180,11 @@ function probeFiles(L, stage) {
   return { basis, target }
 }
 
+// 打ち切った試行がどこで失敗したか。問いの文面と next の案内が同じ文を使う。
+const trialFailure = (d) => (d.cut === 'reorder_limit'
+  ? `段 ${d.stage} の生成物の欠陥が、手段 ${d.trial.means} の間に ${d.trial.stopped.map((x) => `段 ${x.stage}（入り ${x.entry}・周 ${x.round}）`).join('・')} で見つかった`
+  : `段 ${d.stage} の手段 ${d.trial.means} は周 ${d.trial.rounds.join('・')} で失敗した`)
+
 // 問いの束（PROBE_QUERY_SCHEMA）。意図は 1 つで、閉集合 refuted・held、確認は別モデルが全て行う（verify.mode = all）。
 function probeQueryOf(L, d, bundle) {
   const { basis, target } = probeFiles(L, d.stage)
@@ -1215,7 +1220,7 @@ function probeQueryOf(L, d, bundle) {
       id: PROBE_INTENT,
       key: `premise:${bundle}`,
       kind: 'premise',
-      guide: `段 ${d.stage} の手段 ${d.trial.means} は周 ${d.trial.rounds.join('・')} で失敗し、反例 ${ids.join('・')} を残した。`
+      guide: `${trialFailure(d)}。反例は ${ids.join('・')}。`
         + '失敗した試行が共に依る前提を summary に 1 文で書く。その前提が偽なら違って出るはずの観察を readable_files か反例から逐語で quote に引き、'
         + '観察が前提と食い違えば refuted、前提どおりなら held と判定する。',
       verdicts: ['refuted', 'held'],
@@ -1346,7 +1351,9 @@ function recordProbe(H, L, snap, b, o, stage, stateDir) {
   const run = H.runOf('loom')
   const runRows = run ? run.rows : []
   const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
-  const subject = probeSubject({ entry, stage, round })
+  // 段の中の打ち切りは段が in_progress の間、並べ直しの打ち切りは段が passed の間だけ probe を待つ。
+  const reorder = todo.items.some((i) => i.stage === stage && i.state === 'passed')
+  const subject = probeSubject({ entry, stage, round, reorder })
   if (!H.unsettled().some((u) => u.stage === stage && u.subject === subject)) {
     throw new LedgerError(`段 ${stage} の周 ${round} に始めた probe の手が無い（next が返した probe の手だけを記録する。確定した probe は記録し直さない）`)
   }
@@ -1377,7 +1384,7 @@ function recordProbe(H, L, snap, b, o, stage, stateDir) {
   const premise = squash(j.summary)
   if (o['probe-result'] !== undefined && o['probe-result'] !== j.verdict) throw new LedgerError(`--probe-result（${o['probe-result']}）が probe の答え（${j.verdict}）と違う`)
 
-  const trail = meansTrail(runRows, stage, entry)
+  const trail = meansTrail({ todo, runRows, stage })
   const skips = (o['skip-means'] || []).map((raw) => {
     const i = raw.indexOf(':')
     const means = i < 0 ? raw : raw.slice(0, i)
@@ -1475,8 +1482,20 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     })
 
     if (d.action === 'round_end') {
+      // 並べ直しの出来事の行は todo より先に書く。todo の後では止まった周を判断し直さず、途中で終わると行を足せない。
+      if (d.outcome === 'reorder') {
+        H.record({
+          kind: 'rework',
+          stage: d.stage,
+          round: d.round,
+          subject: reorderSubject({ entry: d.entry, stage: d.stage, round: d.round }),
+          state: 'reorder',
+          refs: [`from:${d.from}`, ...d.cause],
+        })
+      }
       todo = applyRoundEnd(todo, d)
       H.writeContract(`todo-${todo.run}.json`, todo)
+      if (d.outcome === 'reorder') continue
       if (d.outcome === 'pass') {
         if (d.disclosed_findings && d.disclosed_findings.length) {
           if (!Array.isArray(L.disclosed_findings)) L.disclosed_findings = []
@@ -1608,7 +1627,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         cut: d.cut,
         trial: d.trial,
         probe,
-        ask: `段 ${d.stage} の手段 ${d.trial.means} を打ち切った（周 ${d.trial.rounds.join('・')}）。probe.steps のとおり probe を流し、失敗した試行が共に依る前提の反証を試みる。結果は probe の答えから record-hand --hand probe が取り込む`,
+        ask: `${trialFailure(d)}ので、段 ${d.stage} の手段 ${d.trial.means} を打ち切った。probe.steps のとおり probe を流し、失敗した試行が共に依る前提の反証を試みる。結果は probe の答えから record-hand --hand probe が取り込む`,
       } : {}),
     }
   }
