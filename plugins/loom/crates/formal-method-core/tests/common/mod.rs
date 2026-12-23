@@ -1,5 +1,5 @@
 //! テストの補助。実行体を黒箱として起動し、出力を schema の `$defs` と照らす（DD-10）。
-//! lib の API は仕様に無いので呼ばない。
+//! lib の API は仕様に無いので、入力の digest の計算（`isabelle.rs`）のほかは呼ばない。
 #![allow(dead_code)]
 
 #[cfg(unix)]

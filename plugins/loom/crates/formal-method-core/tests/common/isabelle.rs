@@ -1,6 +1,64 @@
-//! Isabelle の検査の補助: 結果ファイルを書く偽の isabelle と、PATH の実物の isabelle。
+//! Isabelle の検査の補助: 計画とモデルの契約、結果ファイルを書く偽の isabelle、PATH の実物の isabelle。
+use formal_method_core::storage::sha256_bytes;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// モデルの入力を置く、state_dir からの相対パス。
+pub const DIR: &str = "out/models/m1";
+
+/// 計画とモデルの契約を持つ 1 検査の state_dir。
+pub struct Case {
+    pub session: String,
+    pub main: String,
+    pub theorem: String,
+    pub statement: String,
+    pub files: BTreeMap<String, String>,
+    pub limit: u64,
+}
+
+impl Case {
+    pub fn write(&self, dir: &Path) {
+        fs::create_dir_all(dir.join(DIR)).unwrap();
+        for (name, text) in &self.files {
+            fs::write(dir.join(DIR).join(name), text).unwrap();
+        }
+        let refs: Vec<String> = self.files.keys().map(|n| format!("{DIR}/{n}")).collect();
+        let files: Vec<Value> = self
+            .files
+            .iter()
+            .map(|(n, t)| json!({ "ref": format!("{DIR}/{n}"), "digest": sha256_bytes(t.as_bytes()) }))
+            .collect();
+        let meta = |kind: &str| {
+            json!({ "schema_version": "1", "contract_kind": kind, "run_id": "run-432",
+                    "input_digests": [], "created_at": "2026-12-22T00:00:00Z" })
+        };
+        let model = json!({
+            "meta": meta("model"),
+            "payload": { "model_id": "m1", "formalism": "isabelle-hol", "states": [], "events": [],
+                "transitions": [], "queries": [],
+                "properties": [{ "id": "mp1", "query_ref": format!("{DIR}/{}.thy", self.main),
+                    "isabelle": { "session": self.session, "theorem": self.theorem,
+                                  "statement": self.statement, "files": files } }] }
+        });
+        let plan = json!({
+            "meta": meta("plan"),
+            "payload": {
+                "selection": [{ "property_id": "p1",
+                    "candidates": [{ "role": "検証器", "name": "z3" }, { "role": "検証器", "name": "isabelle" }],
+                    "chosen": { "tool": "isabelle", "formalism": "isabelle-hol", "guarantee": "無界の証明",
+                                "reason_code": "inductive-isabelle", "reason": "帰納的な集合" } }],
+                "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+                    "adapter": "isabelle", "input_refs": refs, "expected": "unsat",
+                    "tool_time_limit_seconds": self.limit, "depends_on": [] }],
+                "sanity": [], "mutations": [] }
+        });
+        for (rel, doc) in [("out/models/m1.json", model), ("out/plan.json", plan)] {
+            fs::write(dir.join(rel), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        }
+    }
+}
 
 pub fn script(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;

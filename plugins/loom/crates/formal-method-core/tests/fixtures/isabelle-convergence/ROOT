@@ -1,0 +1,3 @@
+session Loom_Convergence = HOL +
+  theories
+    Loom_Convergence

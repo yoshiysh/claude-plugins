@@ -4,7 +4,7 @@
 #![cfg(unix)]
 mod common;
 
-use common::isabelle::{builds, fake, real_isabelle, script};
+use common::isabelle::{Case, DIR, builds, fake, real_isabelle, script};
 use common::{MANIFEST_DIR, assert_conforms, run_env};
 use formal_method_core::adapter_isabelle::{Admitted, IsabelleAdapter, ProofResult, stage};
 use formal_method_core::process::run_process;
@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DIR: &str = "out/models/m1";
 const STATEMENT: &str = r#""n \<in> reach \<Longrightarrow> even n""#;
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -41,16 +40,7 @@ fn fixture(name: &str) -> String {
     .unwrap()
 }
 
-/// 計画とモデルの契約を持つ 1 検査の state_dir。既定は #431 の例（帰納的に定義した集合）。
-struct Case {
-    session: String,
-    main: String,
-    theorem: String,
-    statement: String,
-    files: BTreeMap<String, String>,
-    limit: u64,
-}
-
+/// 既定は #431 の例（帰納的に定義した集合）。
 impl Case {
     fn reach() -> Self {
         Self {
@@ -75,45 +65,6 @@ impl Case {
         let text = self.files.get_mut("Loom_Reach.thy").unwrap();
         assert!(text.contains(from), "{from} が fixture に無い");
         *text = text.replace(from, to);
-    }
-
-    fn write(&self, dir: &Path) {
-        for (name, text) in &self.files {
-            fs::write(dir.join(DIR).join(name), text).unwrap();
-        }
-        let refs: Vec<String> = self.files.keys().map(|n| format!("{DIR}/{n}")).collect();
-        let files: Vec<Value> = self
-            .files
-            .iter()
-            .map(|(n, t)| json!({ "ref": format!("{DIR}/{n}"), "digest": sha256_bytes(t.as_bytes()) }))
-            .collect();
-        let meta = |kind: &str| {
-            json!({ "schema_version": "1", "contract_kind": kind, "run_id": "run-432",
-                    "input_digests": [], "created_at": "2026-12-22T00:00:00Z" })
-        };
-        let model = json!({
-            "meta": meta("model"),
-            "payload": { "model_id": "m1", "formalism": "isabelle-hol", "states": [], "events": [],
-                "transitions": [], "queries": [],
-                "properties": [{ "id": "mp1", "query_ref": format!("{DIR}/{}.thy", self.main),
-                    "isabelle": { "session": self.session, "theorem": self.theorem,
-                                  "statement": self.statement, "files": files } }] }
-        });
-        let plan = json!({
-            "meta": meta("plan"),
-            "payload": {
-                "selection": [{ "property_id": "p1",
-                    "candidates": [{ "role": "検証器", "name": "z3" }, { "role": "検証器", "name": "isabelle" }],
-                    "chosen": { "tool": "isabelle", "formalism": "isabelle-hol", "guarantee": "無界の証明",
-                                "reason_code": "inductive-isabelle", "reason": "帰納的な集合" } }],
-                "checks": [{ "id": "c1", "kind": "property", "target_id": "mp1", "model_id": "m1",
-                    "adapter": "isabelle", "input_refs": refs, "expected": "unsat",
-                    "tool_time_limit_seconds": self.limit, "depends_on": [] }],
-                "sanity": [], "mutations": [] }
-        });
-        for (rel, doc) in [("out/models/m1.json", model), ("out/plan.json", plan)] {
-            fs::write(dir.join(rel), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
-        }
     }
 }
 
