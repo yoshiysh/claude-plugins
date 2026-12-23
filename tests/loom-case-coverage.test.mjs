@@ -289,10 +289,10 @@ test('#440-3: 問題の種別ごとに層を決め、PRD の欠けは PRD の pa
     ['prd', a.s.prd, BAD_PRD_UNKNOWN, 'F-020/unknown'],
     ['spec', a.s.specDesign, '', 'F-020/stopped'],
   ], JSON.stringify(a.rec.findings))
-  // PRD へ戻す並べ直しは P3（#415）。それまでは上流の層の指摘で run を終える（既知の制約）。
-  const end = next(a.s)
-  assert.equal(end.stop, 'failed', JSON.stringify(end))
-  assert.equal(end.cause, 'upstream_finding')
+  // 層 prd の指摘で PRD の段から並べ直し、外していた PRD の段が原因の指摘を持って手 1 から入る（#415）。
+  const back = next(a.s)
+  assert.deepEqual([back.stage, back.entry, back.round, back.hand], ['prd', 2, 1, 1], JSON.stringify(back))
+  assert.deepEqual(back.open_findings.map((f) => [f.layer, f.quote]), [['prd', BAD_PRD_UNKNOWN]])
 
   // 同じ case で仕様が固有の結果の誤りを持つ: 結果の誤りは層 spec のまま（PRD に帰さない）、根拠の欠けだけ層 prd。
   const wrong = '- F-020/unknown: 稼働を確認できなければ再起動する'

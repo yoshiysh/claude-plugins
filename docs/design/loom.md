@@ -369,7 +369,7 @@ audit のどの停止を先へ進めるか（検証不能だけの停止を含�
 
 ## 実験で決まる問い（#330）
 
-止まったスキルの問いを、「動かして決まるもの」と「それ以外」に分ける。前者は利用者に聞かず、動かして確かめた答えで止まったスキルを呼び直す。人を待たず、戻せる判断は自分で決めて進み、後で見せる（決定 7。pstack の `principle-never-block-on-the-human` と `prototype` の playbook）。目標・方針の層の問いは、動かして決まるかに関わらず常に返す（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。
+止まったスキルの問いを、「動かして決まるもの」と「それ以外」に分ける。前者は利用者に聞かず、動かして確かめた答えで止まったスキルを呼び直す。人を待たず、戻せる判断は自分で決めて進み、後で見せる（決定 7。pstack の `principle-never-block-on-the-human` と `prototype` の playbook）。目標・方針の層の問いは、動かして決まるかに関わらず常に返す。
 
 loom-playbook.md で改めた: この節で利用者へ返すとした `value`・`undecided` の問いは、自律判断で決めて進む（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。実験で決める手順はそのまま使う。下は #330 で実装した形の記録で、#438 までこの形で動く。
 
@@ -579,7 +579,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 知見 | 取り込まない理由 | 出典 |
 |---|---|---|
 | 停滞は止まる理由にならない。方法を変えて押し続ける | 反復には有限の上限を置き、非進展では範囲を広げず未達を報告する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)、[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)）とぶつかる。方法を変えることは前提の検証（retro）として取り込み、上限は越えない（loom-playbook.md で改めた: 取り込む。検証の回数の上限に届いたら前提を確かめて手段を変え、有限の手段と実行予算を使い切ったら返す。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)） | `skills/poteto-mode/playbooks/autonomous-run.md`、`skills/poteto-mode/playbooks/hillclimb.md` |
-| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める（台帳の方式の [層と差し戻し](coverage-ledger-method.md#層と差し戻し)）。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いは、利用者に聞かず動かして確かめて進み、答えを後で見せる（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。loom-playbook.md で改めた: 取り込む。価値判断も自分で選んで条件付きの結果にし、goal の誤りと外部操作の承認だけを人に残す（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
+| 人を待たない。戻せる判断は自分で決めて進み、後で見せる | 目標・方針の層の欠陥と、要求が複数の解釈を許す欠陥は、価値判断なので利用者へ返して止める。マージと公開の人のゲートも保つ（agent-work）。戻せる作業を問いにしないことは、今の needs_input の範囲が既にそうなっている。実験で決まる問いは、利用者に聞かず動かして確かめて進み、答えを後で見せる（決定 7。[実験で決まる問い（#330）](#実験で決まる問い330)）。loom-playbook.md で改めた: 取り込む。価値判断も自分で選んで条件付きの結果にし、goal の誤りと外部操作の承認だけを人に残す（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)） | `skills/principle-never-block-on-the-human/SKILL.md`、`skills/poteto-mode/worker.md`、`skills/poteto-mode/SKILL.md` の Non-negotiables、`skills/poteto-mode/playbooks/prototype.md`、`skills/sharpen/SKILL.md` |
 | 作業の検証を別の提供元のモデルに必ずさせる。設計を複数のモデルで並走させ、別の提供元の審判で選ぶ | 今の実装はどの役も Anthropic のモデルで、盲点の相関を開示して扱っている（台帳の方式の [全体の段と確認](coverage-ledger-method.md#全体の段と確認) の条件の多様性）。Codex の runner は別の系統の手段として残す。必須や既定にするかは費用の判断。設計の対案は同じ役が 2 案を描く形（architect）で採る。S11 の評価の手順でも、別の提供元の審判は任意の手段で、既定にしない | `skills/show-me-your-work/SKILL.md` の Cross-model review、`skills/arena/SKILL.md`、`skills/poteto-mode/playbooks/eval.md`、`skills/no-prose/SKILL.md` の 3 節の項目 5 |
 
 ## 外の参照の更新
