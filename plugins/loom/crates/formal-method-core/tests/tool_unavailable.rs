@@ -274,7 +274,12 @@ fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
     let dir = temp_dir("reuse");
     write_plan(&dir, json!([check("c-tlc", Some("tlc"), "q/m.tla")]));
     // 本物の結果を再利用できるのは、入力がモデルの契約と合う検査だけ。cfg とモデルの契約を足す
-    fs::write(dir.join("q/m.cfg"), "SPECIFICATION Spec\n").unwrap();
+    fs::write(
+        dir.join("q/m.tla"),
+        "---- MODULE m ----\nInv == TRUE\n====\n",
+    )
+    .unwrap();
+    fs::write(dir.join("q/m.cfg"), "SPECIFICATION Spec\nINVARIANT Inv\n").unwrap();
     let mut plan: Value =
         serde_json::from_slice(&fs::read(dir.join("out/plan.json")).unwrap()).unwrap();
     plan["payload"]["checks"][0]["input_refs"] = json!(["q/m.tla", "q/m.cfg"]);
@@ -287,7 +292,8 @@ fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
         "meta": plan["meta"].clone(),
         "payload": { "model_id": "m1", "formalism": "tla+", "states": [], "events": [],
             "transitions": [], "queries": [],
-            "properties": [{ "id": "mp1", "query_ref": "q/m.tla", "config_ref": "q/m.cfg" }] }
+            "properties": [{ "id": "mp1", "query_ref": "q/m.tla", "config_ref": "q/m.cfg",
+                "tla_property": "Inv" }] }
     });
     fs::create_dir_all(dir.join("out/models")).unwrap();
     fs::write(

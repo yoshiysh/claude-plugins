@@ -149,8 +149,8 @@ struct Models {
     /// `model_id` ごとの、契約ファイルの指紋（名前順）。
     digests: BTreeMap<String, Vec<Value>>,
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
-    /// tla+ の性質の (`query_ref`, `config_ref`)。TLC が読む入力を、`check-model` が照らした値と突き合わせる正本。
-    tla_inputs: BTreeMap<PropertyKey, (String, String)>,
+    /// tla+ の性質。TLC が読む入力を、`check-model` と同じ規則で照らし直す正本。
+    tla_properties: BTreeMap<PropertyKey, Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
 }
@@ -197,14 +197,7 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
             }
             match payload["formalism"].as_str() {
                 Some("tla+") => {
-                    if let (Some(q), Some(c)) = (
-                        prop["query_ref"].as_str().filter(|q| q.ends_with(".tla")),
-                        prop["config_ref"].as_str().filter(|c| c.ends_with(".cfg")),
-                    ) {
-                        models
-                            .tla_inputs
-                            .insert(key, (q.to_string(), c.to_string()));
-                    }
+                    models.tla_properties.insert(key, prop.clone());
                 }
                 Some("isabelle-hol") => {
                     models
@@ -483,7 +476,7 @@ impl EvaluatedCheck {
                 .map(Some)
                 .map_err(Refusal::Isabelle),
             None if item.adapter == crate::methods::ADAPTER_TLC => {
-                match tlc_inputs_defect(models, &item) {
+                match tlc_inputs_defect(models, &item, &texts) {
                     Some(reason) => Err(Refusal::TlcContract(reason)),
                     None => Ok(None),
                 }
@@ -642,24 +635,34 @@ fn isabelle_target<'a>(
     }
 }
 
-/// TLC の検査の `input_refs` が、モデルの契約の `query_ref`・`config_ref` を含み、同名であること。違えば理由を返す。
-fn tlc_inputs_defect(models: &Models, item: &PlannedCheck) -> Option<String> {
+/// TLC の検査の `input_refs` が、モデルの契約の `query_ref`・`config_ref` を含み、今の本文が `check-model` の照合を通ること。
+/// 違えば理由を返す。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるため、実行の前にやり直す。
+fn tlc_inputs_defect(
+    models: &Models,
+    item: &PlannedCheck,
+    texts: &BTreeMap<String, String>,
+) -> Option<String> {
     let key = item.property_key();
-    let Some((q, c)) = models.tla_inputs.get(&key) else {
-        let (model_id, target_id) = &key;
+    let (model_id, target_id) = &key;
+    let Some(prop) = models.tla_properties.get(&key) else {
         return Some(format!(
-            "モデル {model_id} の性質 {target_id} が out/models の tla+ モデルに無い、または config_ref が無い（TLC の入力を照らせない）"
+            "モデル {model_id} の性質 {target_id} が out/models の tla+ モデルに無い（TLC の入力を照らせない）"
         ));
     };
-    for x in [q, c] {
-        if !item.input_refs.contains(x) {
+    for x in ["query_ref", "config_ref"]
+        .iter()
+        .filter_map(|k| prop[*k].as_str())
+    {
+        if !texts.contains_key(x) {
             return Some(format!(
                 "input_refs にモデルの契約の {x} が無い（check-model が照らしたファイルと違う入力は流さない）"
             ));
         }
     }
-    (file_stem(q) != file_stem(c))
-        .then(|| format!("{c} は {q} と同じ名前でない（TLC は cfg と同名の .tla を主に走らせる）"))
+    let mut defects = Vec::new();
+    crate::checks_tla::check_property(target_id, prop, texts, &mut defects);
+    let reasons: Vec<&str> = defects.iter().filter_map(|d| d["text"].as_str()).collect();
+    (!reasons.is_empty()).then(|| reasons.join("、"))
 }
 
 /// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。

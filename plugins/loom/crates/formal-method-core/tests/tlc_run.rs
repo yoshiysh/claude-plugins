@@ -27,6 +27,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 /// 計画の入力から、モデルの契約（out/models）の tla+ の性質を書く。cfg は最初の .cfg、query はそれと同名の .tla。
+/// 性質の名前は、実物の仕様（Reference.tla）なら RunsBounded、`stage_inputs` の仕様なら Inv。
 fn write_model(dir: &Path, refs: &[&str]) {
     let stem = |s: &str| {
         s.rsplit('/')
@@ -52,7 +53,8 @@ fn write_model(dir: &Path, refs: &[&str]) {
                   "input_digests": [], "created_at": "2026-12-11T00:00:00Z" },
         "payload": { "model_id": "m1", "formalism": "tla+", "states": [], "events": [],
             "transitions": [], "queries": [],
-            "properties": [{ "id": "mp1", "query_ref": query, "config_ref": cfg }] }
+            "properties": [{ "id": "mp1", "query_ref": query, "config_ref": cfg,
+                "tla_property": if stem(cfg) == "Reference" { "RunsBounded" } else { "Inv" } }] }
     });
     fs::write(
         dir.join("out/models/m1.json"),
@@ -124,7 +126,11 @@ fn fake_java(dir: &Path) -> PathBuf {
 }
 
 fn stage_inputs(dir: &Path, mode: &str) {
-    fs::write(dir.join("q/Spec.tla"), "---- MODULE Spec ----\n====\n").unwrap();
+    fs::write(
+        dir.join("q/Spec.tla"),
+        "---- MODULE Spec ----\nInv == TRUE\n====\n",
+    )
+    .unwrap();
     fs::write(
         dir.join("q/Spec.cfg"),
         "SPECIFICATION Spec\nINVARIANT Inv\n",
@@ -762,7 +768,8 @@ impl Stage {
         edit(&path, |m| {
             m["payload"]["model_id"] = json!(model_id);
             m["payload"]["properties"] = json!([{ "id": prop,
-                "query_ref": format!("{stem}.tla"), "config_ref": format!("{stem}.cfg") }]);
+                "query_ref": format!("{stem}.tla"), "config_ref": format!("{stem}.cfg"),
+                "tla_property": "Inv" }]);
         });
     }
 
@@ -1002,6 +1009,69 @@ fn a_success_is_deleted_when_its_old_cfg_is_gone_too() {
     let out = s.run(json!({ "only_check_ids": ["c-tlc"] }));
     assert!(!s.record_path("c-tlc").exists(), "{out}");
     assert!(skip_reason(&out, "c-tlc").is_some(), "{out}");
+}
+
+/// `check-model` の後で cfg・仕様・性質の名前が変わり、性質を検査しなくなった入力は流さず、前の成功も残さない（#390）。
+#[cfg(unix)]
+#[test]
+fn an_input_that_stopped_checking_the_property_after_check_model_is_never_run() {
+    let cfg = "q/Spec.cfg";
+    for (label, rel, text, reason) in [
+        (
+            "renamed",
+            cfg,
+            "SPECIFICATION Spec\nINVARIANT Other\n",
+            "Inv が無い",
+        ),
+        (
+            "extra",
+            cfg,
+            "SPECIFICATION Spec\nINVARIANT Inv Other\n",
+            "Other も検査する",
+        ),
+        (
+            "replaced",
+            cfg,
+            "SPECIFICATION Spec\nCONSTANT Inv = TRUE\nINVARIANT Inv\n",
+            "置き換え",
+        ),
+        (
+            "unread",
+            cfg,
+            "SPECIFICATION Spec\n;\nINVARIANT Inv\n",
+            "受けない",
+        ),
+        (
+            "undefined",
+            "q/Spec.tla",
+            "---- MODULE Spec ----\n====\n",
+            "定義されていない",
+        ),
+    ] {
+        let s = Stage::new(&format!("changed-{label}"));
+        s.succeed(&["c-tlc"]);
+        let runs = s.java_runs();
+        fs::write(s.dir.join(rel), text).unwrap();
+        // 照合の無い版が残した誤った成功と同じく、指紋は今の入力に合わせる（消す理由を照合だけにする）
+        s.stamp_current_digests();
+        let out = s.run(json!({ "only_check_ids": ["c-tlc"] }));
+        assert_eq!(out["executed"], json!([]), "{label}: {out}");
+        let skipped = skip_reason(&out, "c-tlc").unwrap_or_default();
+        assert!(skipped.contains(reason), "{label}: {out}");
+        assert_eq!(s.java_runs(), runs, "{label}");
+        assert!(!s.record_path("c-tlc").exists(), "{label}: {out}");
+    }
+
+    let s = Stage::new("changed-name");
+    edit(&s.dir.join("out/models/m1.json"), |m| {
+        m["payload"]["properties"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tla_property");
+    });
+    let out = s.run(json!({ "only_check_ids": ["c-tlc"] }));
+    let skipped = skip_reason(&out, "c-tlc").unwrap_or_default();
+    assert!(skipped.contains("tla_property"), "{out}");
 }
 
 /// 別のモデルが同じ id の性質を持っても、計画の `model_id` の性質で判断する。
