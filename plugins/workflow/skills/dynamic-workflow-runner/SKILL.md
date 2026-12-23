@@ -76,6 +76,8 @@ caller の専用改修を加えない。CLI も同じ `executeWorkflow` に合�
 source が明示的 checkpoint を持つ場合は共通 checkpoint protocol を使える。native `resumeFromRunId` は未対応であり、返り値の `resumable` を能力の証明にしない。
 request JSON に `scriptPath` または `name`、`args`、新規 `runDir`、worker `cwd` と必要なモデル設定・上限を記録する。
 モデル指定のある source には明示的な `modelMap` が必要。対応表の品質同等性は推測しない。
+推論先を Codex の既定から変えるのは host が `endpoint` を明示したときだけ。設定と制約は
+[推論先の指定](scripts/runtime/README.md#explicit-inference-endpoint) を読む。失敗しても別の接続先へ切り替えない。
 書込許可は host が決め、source の要求だけでは昇格しない。worktree は host が指定した
 完全 commit hash から作り、元 checkout の未コミット変更は含めない。成果物の引継ぎは source が設計する。
 worktree は独立 checkout であり厳密な読取隔離ではない。作成物は失敗時も残し、自動 merge・削除しない。
