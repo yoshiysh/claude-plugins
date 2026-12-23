@@ -154,7 +154,7 @@ const stageIdx = (todo, stage) => todo.items.findIndex((i) => i.stage === stage)
 const ownerOf = (todo, layer) => (Object.hasOwn(LAYER_STAGE, layer) && stageIdx(todo, LAYER_STAGE[layer]) >= 0 ? LAYER_STAGE[layer] : null)
 
 // 今の段を止める指摘か（持ち主無し・今の段の層・前の段の層）。後の段の層の指摘は今の段の合否に数えず持ち越す。
-function blocksCurrentStage(todo, stage, finding) {
+export function blocksCurrentStage(todo, stage, finding) {
   const o = ownerOf(todo, finding.layer)
   if (o === null) return true
   return stageIdx(todo, o) <= stageIdx(todo, stage)
@@ -287,7 +287,7 @@ export function meansView(trail) {
   }
 }
 
-function findCheckRecord(findings, { run, stage, entry, round, hand, check }) {
+export function findCheckRecord(findings, { run, stage, entry, round, hand, check }) {
   return arr(findings).find(
     (r) => r.stage === stage
       && r.data
@@ -297,6 +297,18 @@ function findCheckRecord(findings, { run, stage, entry, round, hand, check }) {
       && r.data.hand === hand
       && r.data.check === check,
   ) || null
+}
+
+// 段の検査の手（手 2・手 4）を流す順に返す。closesRound の手は、今の段を止める指摘が在ればそこで周を閉じ、後の手を流さない。
+export function checkHandsOf(spec) {
+  const of = (hand, c) => (c ? [
+    ...arr(c.machine).map((check) => ({ hand, subkind: `machine:${check}`, method: 'machine', check, closesRound: true })),
+    ...(c.llm ? [{ hand, subkind: `llm:${c.llm}`, method: 'llm', check: 'llm', skill: c.llm, closesRound: hand === 2 }] : []),
+    // 再現は LLM の指摘の有無にかかわらず流す（指摘が無くても記録を書く。docs/design/loom-playbook.md「変わるもの」20）。
+    ...(hand === 4 && c.repro === true ? [{ hand, subkind: 'machine:repro', method: 'machine', check: 'repro', skill: 'verify', closesRound: false }] : []),
+  ] : [])
+  const checks = (spec && spec.checks) || {}
+  return [...(spec && spec.verifyOnly ? [] : of(2, checks.hand2)), ...of(4, checks.hand4)]
 }
 
 // 確定した検査の手の記録が黒板に無い: 指摘 0 件と読まず、証拠不足の一時停止にする（docs/design/loom-playbook.md「利用者へ返すとき」）。
@@ -639,6 +651,34 @@ export function decidePlaybook({
     }
   }
 
+  const at = { stage, entry, round }
+  const endRound = () => evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
+  // 検査の手 hand の残り: 次に流す手か、周の終わりか、記録の欠け。全て済んでいれば null。
+  const nextCheck = (hand) => {
+    for (const h of checkHandsOf(spec).filter((x) => x.hand === hand)) {
+      const s = latestSettledHand(runRows, { ...at, hand, subkind: h.subkind })
+      const v = resolveVersions(currentVersions, { stage, hand, subkind: h.subkind, check: h.check })
+      if (!s || !versionsMatch(s.versions, v)) {
+        return {
+          action: 'hand',
+          ...at,
+          hand,
+          subkind: h.subkind,
+          method: h.method,
+          check: h.check,
+          ...(h.skill ? { skill: h.skill } : {}),
+          subject: handSubject(runRows, unsettled, { ...at, hand, subkind: h.subkind }),
+          versions: v,
+          ...(h.check === 'repro' ? { repro_key: reproKey({ run: todo.run, ...at, versions: v }) } : {}),
+        }
+      }
+      const rec = findCheckRecord(findings, { run: todo.run, ...at, hand, check: h.check })
+      if (!rec) return missingRecord({ ...at, hand, check: h.check })
+      if (h.closesRound && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) return endRound()
+    }
+    return null
+  }
+
   // 手 1: 設計（verifyOnly でない段）
   if (!spec.verifyOnly) {
     const subkind = 'design'
@@ -660,61 +700,9 @@ export function decidePlaybook({
       }
     }
 
-    // 手 2: 設計レビュー（機械先・LLM 後）
-    if (spec.checks && spec.checks.hand2) {
-      for (const checkName of arr(spec.checks.hand2.machine)) {
-        const sub = `machine:${checkName}`
-        const s = latestSettledHand(runRows, { stage, entry, round, hand: 2, subkind: sub })
-        const v = resolveVersions(currentVersions, { stage, hand: 2, subkind: sub, check: checkName })
-        if (!s || !versionsMatch(s.versions, v)) {
-          return {
-            action: 'hand',
-            stage,
-            entry,
-            round,
-            hand: 2,
-            subkind: sub,
-            method: 'machine',
-            check: checkName,
-            subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 2, subkind: sub }),
-            versions: v,
-          }
-        }
-        const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 2, check: checkName })
-        if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: checkName })
-        if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
-          // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
-          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
-        }
-      }
-
-      if (spec.checks.hand2.llm) {
-        const sub = `llm:${spec.checks.hand2.llm}`
-        const s = latestSettledHand(runRows, { stage, entry, round, hand: 2, subkind: sub })
-        const v = resolveVersions(currentVersions, { stage, hand: 2, subkind: sub, check: 'llm' })
-        if (!s || !versionsMatch(s.versions, v)) {
-          return {
-            action: 'hand',
-            stage,
-            entry,
-            round,
-            hand: 2,
-            subkind: sub,
-            method: 'llm',
-            check: 'llm',
-            skill: spec.checks.hand2.llm,
-            subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 2, subkind: sub }),
-            versions: v,
-          }
-        }
-        const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 2, check: 'llm' })
-        if (!rec) return missingRecord({ stage, entry, round, hand: 2, check: 'llm' })
-        if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
-          // 設計に欠陥がある周は手 3（生成）を呼ばずに周を終了する。
-          return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
-        }
-      }
-    }
+    // 手 2: 設計レビュー（機械先・LLM 後）。設計に欠陥がある周は手 3（生成）を呼ばずに閉じる。
+    const review = nextCheck(2)
+    if (review) return review
 
     // 手 3: 生成
     const sub3 = 'generate'
@@ -736,80 +724,5 @@ export function decidePlaybook({
   }
 
   // 手 4: 検証（機械先・LLM 後）
-  if (spec.checks && spec.checks.hand4) {
-    for (const checkName of arr(spec.checks.hand4.machine)) {
-      const sub = `machine:${checkName}`
-      const s = latestSettledHand(runRows, { stage, entry, round, hand: 4, subkind: sub })
-      const v = resolveVersions(currentVersions, { stage, hand: 4, subkind: sub, check: checkName })
-      if (!s || !versionsMatch(s.versions, v)) {
-        return {
-          action: 'hand',
-          stage,
-          entry,
-          round,
-          hand: 4,
-          subkind: sub,
-          method: 'machine',
-          check: checkName,
-          subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 4, subkind: sub }),
-          versions: v,
-        }
-      }
-      const rec = findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: checkName })
-      if (!rec) return missingRecord({ stage, entry, round, hand: 4, check: checkName })
-      if (arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
-        // 機械検査が落ちた周は LLM を呼ばずに周を終了する。
-        return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
-      }
-    }
-
-    if (spec.checks.hand4.llm) {
-      const sub = `llm:${spec.checks.hand4.llm}`
-      const s = latestSettledHand(runRows, { stage, entry, round, hand: 4, subkind: sub })
-      const v = resolveVersions(currentVersions, { stage, hand: 4, subkind: sub, check: 'llm' })
-      if (!s || !versionsMatch(s.versions, v)) {
-        return {
-          action: 'hand',
-          stage,
-          entry,
-          round,
-          hand: 4,
-          subkind: sub,
-          method: 'llm',
-          check: 'llm',
-          skill: spec.checks.hand4.llm,
-          subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 4, subkind: sub }),
-          versions: v,
-        }
-      }
-      if (!findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: 'llm' })) return missingRecord({ stage, entry, round, hand: 4, check: 'llm' })
-    }
-
-    // 再現は LLM の指摘の有無にかかわらず流す（指摘が無くても記録を書く。docs/design/loom-playbook.md「変わるもの」20）。
-    if (spec.checks.hand4.repro === true) {
-      const checkName = 'repro'
-      const sub = `machine:${checkName}`
-      const s = latestSettledHand(runRows, { stage, entry, round, hand: 4, subkind: sub })
-      const v = resolveVersions(currentVersions, { stage, hand: 4, subkind: sub, check: checkName })
-      if (!s || !versionsMatch(s.versions, v)) {
-        return {
-          action: 'hand',
-          stage,
-          entry,
-          round,
-          hand: 4,
-          subkind: sub,
-          method: 'machine',
-          check: checkName,
-          skill: 'verify',
-          subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 4, subkind: sub }),
-          versions: v,
-          repro_key: reproKey({ run: todo.run, stage, entry, round, versions: v }),
-        }
-      }
-      if (!findCheckRecord(findings, { run: todo.run, stage, entry, round, hand: 4, check: checkName })) return missingRecord({ stage, entry, round, hand: 4, check: checkName })
-    }
-  }
-
-  return evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
+  return nextCheck(4) ?? endRound()
 }
