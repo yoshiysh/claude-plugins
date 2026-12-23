@@ -387,3 +387,24 @@ test('#440-6: --cases の無い run は場合の照合を検査済みとせず�
   assert.equal(end.stop, 'complete', JSON.stringify(end))
   assert.ok(end.report.disclosures.some((d) => d.startsWith('場合の照合（case_coverage）は未検査')), JSON.stringify(end.report.disclosures))
 })
+
+// ID の直後の . は、その連なりの後に ID の文字が続くときだけ ID の続き。GOOD の i 行目を line に置き換えて照らす。
+const NO_GROUND = ['場合 F-020/running の根拠 RS-004 が示されていない']
+for (const [name, i, line, expected] of [
+  ['行末の根拠 RS-009.', 1, '- F-020/unknown: 稼働を確認できなければ失敗状態にする。根拠 RS-009.', []],
+  ['根拠 RS-009. の後に次の文', 1, '- F-020/unknown: 稼働を確認できなければ失敗状態にする。根拠 RS-009. Next step.', []],
+  ['行末の根拠 RS-009...', 1, '- F-020/unknown: 稼働を確認できなければ失敗状態にする。根拠 RS-009...', []],
+  ['行末の場合 ID F-020/running.', 0, '- 同一処理が稼働中なら再起動せず状態を維持する（根拠 RS-004） F-020/running.', []],
+  ['RS-004.1 は RS-004 でない', 0, GOOD[0].replace('RS-004', 'RS-004.1'), NO_GROUND],
+  ['RS-004..1 は RS-004 でない', 0, GOOD[0].replace('RS-004', 'RS-004..1'), NO_GROUND],
+  ['RS-004-x は RS-004 でない', 0, GOOD[0].replace('RS-004', 'RS-004-x'), NO_GROUND],
+  ['F-020/running.1 は F-020/running でない', 0, GOOD[0].replace('F-020/running', 'F-020/running.1'), ['場合 F-020/running（同一処理が稼働中なら → 状態を維持する）の行が無い']],
+]) {
+  test(`#440-7: 生成物の ID の右の境界: ${name}`, (t) => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-440-')))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = path.join(dir, 'spec.md')
+    writeFileSync(file, doc('仕様', GOOD.map((l, k) => (k === i ? line : l))))
+    assert.deepEqual(caseCoverageFor(CASE_ITEMS, [file], 'spec', []).map((f) => f.claim), expected)
+  })
+}

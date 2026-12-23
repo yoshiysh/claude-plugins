@@ -2,6 +2,7 @@
 // 別の節の条件・結果・根拠を混ぜる、必須の節を落とすことを拒み、同じ節を場合と対象外に二重に分類することも拒む。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 
 const REQUEST = '処理の再起動判定を定める。RS-004 は同一処理が稼働中なら再起動せず状態を維持する。RS-009 は同一処理の稼働を確認できなければ失敗状態にする。停止を確認できた場合は再起動する。各分岐に根拠を示す。\n'
@@ -51,4 +52,60 @@ test('同じ文字列を含む別の節は部分一致で覆わない（未停�
   const req = '未停止なら待つ。停止なら待つ。\n'
   const c = { id: 'W-001/running', item: 'W-001', when: '未停止なら', then: '待つ', grounds: [], source: '未停止なら待つ。' }
   assert.throws(() => parseCaseManifest({ cases: [c], excluded: [] }, req), /依頼文の節が場合にも対象外にも無い: 停止なら待つ。/)
+})
+
+// 根拠 ID は空白を潰す前の依頼文の節に完全な ID として在るときだけ受ける（source は空白を除いて節と一致すればよい）。
+// ID の直後の . は、その連なりの後に ID の文字（英数字・_・/・-）が続くときだけ ID の続き。
+const parseOne = (request, source, ground) => parseCaseManifest({ cases: [{ id: 'W/a', item: 'W', when: '稼働中なら', then: '状態を維持する', grounds: [ground], source }], excluded: [] }, request)
+
+for (const [name, request, ground = 'RS-004', source = request] of [
+  ['ID の後に空白と ASCII の語が続く', 'RS-004 keeps 稼働中なら状態を維持する。'],
+  ['ID の後に空白と ASCII の略語が続く', 'RS-004 API が稼働中なら状態を維持する。'],
+  ['ID の前に ASCII の語と空白がある', 'See RS-004 稼働中なら状態を維持する。'],
+  ['source だけが空白を詰めている', 'RS-004 keeps 稼働中なら状態を維持する。', 'RS-004', 'RS-004keeps稼働中なら状態を維持する。'],
+  ['source だけが ID の中に空白を持つ', 'RS-004 は稼働中なら状態を維持する。', 'RS-004', 'RS-00 4 は稼働中なら状態を維持する。'],
+  ['ID が文末の . の前にある', '稼働中なら状態を維持する根拠は RS-009.', 'RS-009'],
+  ['ID の . の後に日本語の次の文がある', '根拠は RS-009. 稼働中なら状態を維持する。', 'RS-009'],
+  ['ID の . の後に ASCII の次の文がある', '根拠は RS-009. Then 稼働中なら状態を維持する。', 'RS-009'],
+  ['ID の後に ... がある', '稼働中なら状態を維持する根拠は RS-009...', 'RS-009'],
+]) {
+  test(`根拠 ID を受ける: ${name}`, () => {
+    assert.deepEqual(parseOne(request, source, ground).items[0].grounds, [ground])
+  })
+}
+
+for (const [name, request, source = request] of [
+  ['依頼文の ID が空白で切れ、source も同じ', 'RS-00 4 は稼働中なら状態を維持する。'],
+  ['依頼文の ID が空白で切れ、source は詰めて写した', 'RS-00 4 は稼働中なら状態を維持する。', 'RS-004 は稼働中なら状態を維持する。'],
+  ['RS-004.1', 'RS-004.1 は稼働中なら状態を維持する。'],
+  ['RS-004..1', 'RS-004..1 は稼働中なら状態を維持する。'],
+  ['RS-0040', 'RS-0040 は稼働中なら状態を維持する。'],
+  ['RS-004-x', 'RS-004-x は稼働中なら状態を維持する。'],
+  ['左に英字が続く XRS-004', 'XRS-004 は稼働中なら状態を維持する。'],
+  ['左に / が続く x/RS-004', 'x/RS-004 は稼働中なら状態を維持する。'],
+]) {
+  test(`根拠 ID を拒む: ${name}`, () => {
+    assert.throws(() => parseOne(request, source, 'RS-004'), { message: '--cases が誤り: W/a: 根拠 RS-004 が出典の節に無い' })
+  })
+}
+
+for (const [name, request] of [
+  ['ID が完全な節が先', 'RS-004 は稼働中なら状態を維持する。RS-00 4 は稼働中なら状態を維持する。'],
+  ['ID が完全な節が後', 'RS-00 4 は稼働中なら状態を維持する。RS-004 は稼働中なら状態を維持する。'],
+]) {
+  test(`空白を潰すと同じになる節が 2 つあれば、順序によらず根拠 ID を受ける: ${name}`, () => {
+    assert.deepEqual(parseOne(request, 'RS-004 は稼働中なら状態を維持する。', 'RS-004').items[0].grounds, ['RS-004'])
+  })
+}
+
+// 戻らない同期ループは test の timeout で止められないので、子プロセスの timeout で落とす。
+test('空文字列の根拠は形の誤りとして拒み、必ず戻る', () => {
+  const section = 'RS-004 keeps running.'
+  const manifest = { cases: [{ id: 'W/a', item: 'W', when: 'keeps', then: 'running', grounds: [''], source: section }], excluded: [] }
+  const script = `import { parseCaseManifest } from ${JSON.stringify(new URL('../plugins/loom/skills/loom/scripts/loom-cli.mjs', import.meta.url).href)}
+try { parseCaseManifest(${JSON.stringify(manifest)}, ${JSON.stringify(section)}) } catch (e) { process.stdout.write(e.message) }`
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10000 })
+  assert.equal(r.error?.code, undefined, '10 秒以内に戻らない')
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /W\/a: grounds が ID の配列でない/)
 })

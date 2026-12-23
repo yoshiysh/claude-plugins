@@ -348,12 +348,13 @@ function handTargetFiles(L, stage, hand) {
 // manifest は依頼文の全ての節を、場合（cases）か理由付きの対象外（excluded）の出典（source。依頼文の逐語）で覆う。部分集合で必須の分岐を黙って落とせない。
 // 場合の行は id・条件（when）・結果（then）・全ての根拠（grounds。完全な ID）を同じ行に持ち、別の場合の条件か別の結果を持たないことを求める。
 const CASE_ID_RE = /^[A-Za-z0-9][\w./-]*$/
+const isCaseId = (v) => typeof v === 'string' && CASE_ID_RE.test(v)
 const squashText = (t) => String(t ?? '').replace(/\s+/g, '')
 const isNonBlank = (v) => typeof v === 'string' && v.trim() !== ''
 
-// 依頼文の節（。・！・？と改行で切った、空白を潰して空でない文）。
+// 依頼文の節（。・！・？と改行で切った、空白を潰して空でない文）。raw は原文、text は空白を潰した照合用。
 // 出典は依頼文のちょうど 1 節で書く（複数の節をまたぐ・依頼全体を 1 つにまとめた出典では、別の節の条件・結果・根拠が混ざり、必須の節を落とせる）。
-const requestSections = (text) => String(text).split(/(?<=[。！？])|\n/).map(squashText).filter(Boolean)
+const requestSections = (text) => String(text).split(/(?<=[。！？])|\n/).map((raw) => ({ raw, text: squashText(raw) })).filter((s) => s.text)
 
 export function parseCaseManifest(raw, requestText) {
   const p = []
@@ -365,7 +366,9 @@ export function parseCaseManifest(raw, requestText) {
   if (!Array.isArray(items) || !items.length) p.push('cases は場合の配列（1 件以上）')
   if (!Array.isArray(excluded)) p.push('excluded は配列')
   const request = squashText(requestText)
-  const sections = new Set(requestSections(requestText))
+  const requested = requestSections(requestText)
+  const sections = new Map()
+  for (const s of requested) sections.set(s.text, [...(sections.get(s.text) || []), s.raw])
   const notOneSection = (at, raw) => `${at}: source が依頼文のちょうど 1 節でない（複数の節をまたぐ・節の一部の出典は受けない）: ${raw}`
   const caseSources = new Set()
   const sources = []
@@ -375,20 +378,21 @@ export function parseCaseManifest(raw, requestText) {
     if (!c || typeof c !== 'object' || Array.isArray(c)) { p.push(`${at}: object でない`); continue }
     const extra = Object.keys(c).filter((k) => !['id', 'item', 'when', 'then', 'grounds', 'source'].includes(k))
     if (extra.length) p.push(`${at}: 未知の鍵 ${extra.join('・')}`)
-    if (typeof c.id !== 'string' || !CASE_ID_RE.test(c.id)) p.push(`${at}: id の形が誤り`)
+    if (!isCaseId(c.id)) p.push(`${at}: id の形が誤り`)
     else if (seen.has(c.id)) p.push(`${at}: id が重複`)
     else seen.add(c.id)
     for (const k of ['item', 'when', 'then', 'source']) if (!isNonBlank(c[k])) p.push(`${at}: ${k} が空でない文字列でない`)
-    if (!Array.isArray(c.grounds) || c.grounds.some((g) => typeof g !== 'string' || !CASE_ID_RE.test(g))) p.push(`${at}: grounds が ID の配列でない`)
+    if (!Array.isArray(c.grounds) || !c.grounds.every(isCaseId)) p.push(`${at}: grounds が ID の配列でない`)
     if (!isNonBlank(c.source)) continue
     const src = squashText(c.source)
     if (!request.includes(src)) { p.push(`${at}: source が依頼文に逐語で無い: ${c.source}`); continue }
     if (!sections.has(src)) { p.push(notOneSection(at, c.source)); continue }
     sources.push(src)
     caseSources.add(src)
-    // 条件・結果・根拠は、その場合の出典の節に逐語で要る（別の節の条件と結果を組み合わせた場合を拒む）。
+    // 条件・結果・根拠は、その場合の出典の節に要る（別の節の条件と結果を組み合わせた場合を拒む）。
     for (const k of ['when', 'then']) if (isNonBlank(c[k]) && !src.includes(squashText(c[k]))) p.push(`${at}: ${k} が出典の節に逐語で無い: ${c[k]}`)
-    for (const g of Array.isArray(c.grounds) ? c.grounds : []) if (typeof g === 'string' && !hasCaseId(src, g)) p.push(`${at}: 根拠 ${g} が出典の節に無い`)
+    // 根拠 ID は依頼文の原文で照らす。空白を潰すと ID の境界が変わり、source は作者の写しで空白を詰められる。
+    for (const g of Array.isArray(c.grounds) ? c.grounds.filter(isCaseId) : []) if (!sections.get(src).some((raw) => hasCaseId(raw, g))) p.push(`${at}: 根拠 ${g} が出典の節に無い`)
   }
   for (const [i, x] of (Array.isArray(excluded) ? excluded : []).entries()) {
     const at = `excluded[${i}]`
@@ -405,7 +409,7 @@ export function parseCaseManifest(raw, requestText) {
   }
   // 依頼文の全ての節が、どれかの出典の節と完全に一致する（漏れなく覆う。部分文字列の一致では覆わない）。
   const covered = new Set(sources)
-  for (const s of requestSections(requestText)) if (!covered.has(s)) p.push(`依頼文の節が場合にも対象外にも無い: ${s}`)
+  for (const s of requested) if (!covered.has(s.text)) p.push(`依頼文の節が場合にも対象外にも無い: ${s.text}`)
   if (p.length) throw new LedgerError(`--cases が誤り: ${p.join(' / ')}`)
   return {
     items: items.map((c) => ({ id: c.id, item: c.item, when: c.when, then: c.then, grounds: [...c.grounds], source: c.source })),
@@ -423,8 +427,8 @@ function hasCaseId(line, id) {
   let i = line.indexOf(id)
   while (i >= 0) {
     const before = i === 0 ? '' : line[i - 1]
-    const after = line[i + id.length] ?? ''
-    if (!/[\w./-]/.test(before) && !/[\w./-]/.test(after)) return true
+    // 右側の . は、その連なりの後に ID の文字が続かなければ文の区切り。
+    if (!/[\w./-]/.test(before) && !/^\.*[\w/-]/.test(line.slice(i + id.length))) return true
     i = line.indexOf(id, i + 1)
   }
   return false

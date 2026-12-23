@@ -111,7 +111,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
 
-依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest は `{ cases: [{ id, item, when, then, grounds, source }], excluded: [{ source, reason }] }` で、依頼文の全ての節（。！？と改行で切り、空白を除く）を、分岐（`cases`）か理由付きの対象外（`excluded`）の出典 `source` で覆う。`source` は空白を除いて依頼文のちょうど 1 節と一致し（節をまたぐ・節の一部は拒む）、同じ節を分岐と対象外の両方に置けない。分岐の `when`・`then`・`grounds`（完全な ID）はその分岐の出典の節に逐語で要り、覆いの漏れ・別の節との組み合わせは `init` が拒む。`prd`・`spec` の手 2・4 の `case_coverage` は loom が照らすので `--findings-file` を渡さない。`--cases` が無い run の `case_coverage` は指摘 0 件でも未検査（返り値の `case_coverage.checked: false`、報告に未検査と開示）で、分岐を確かめた扱いにしない。対象外の節は理由とともに報告に出し、その意味は loom が判じないので独立のレビューで確かめる。
+依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
 
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
    - `step: "decision"`：決定の記録・goal の原文に答えがある。
