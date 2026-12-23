@@ -25,7 +25,7 @@ disable-model-invocation: true
 
 ## 位置づけ
 
-- `out/design/design.json`（`KIND.DESIGN`）の `code` 単位だけを対象にし、実装より先に実装と別の担当・別モデル（`test_writer`）でテストを書く。
+- `out/design/design.json`（`KIND.DESIGN`）の `code` 単位か、`design` で書いたテストの設計 `out/test/design.json`（`KIND.TEST_DESIGN`）の単位を対象にし、実装より先に実装と別の担当・別モデル（`test_writer`）でテストを書く。
 - 受け持ちの `tests` ファイル以外の変更は `ledger` の `outsideChanges` で検知し、`write_outside` として拒否する。
 - 設計の指紋（`design_hash`）が変わると `tests_for !== design_hash` となり自動で再テスト対象になる。
 - 書いたテストの検出力（実装の前に落ち、実装の後に振る舞いを壊す変異で落ちること）は、このスキルでなく verify が固定したテストの argv で流して確かめる。このスキルは何も実行しない。
@@ -35,7 +35,8 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/test-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合は拒否する。
+0. **テストの設計（実装の設計より先にテストを書くとき。loom の playbook の段 `test`）**: 設計の JSON を書き、`CLI design --state <stateDir> --repo <repo> --file <json>` を流す。形は `{ "units": [{ "id": "U1", "title", "responsibility", "tests": [], "test_uses": [], "pins": [], "repros": [], "covers": [], "doc" }] }`（`covers` は goal の基準か制約の id、`doc` はケースを書いた単位の文書の本文）。goal と合わない設計は、理由を返して何も書かずに拒む。直すときも同じコマンドで全体を出し直し、手順 2 へ進む（変えた単位だけが書き直しになる）。
+1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す。0 で書いた設計から始めるときは `--design-from test` を付ける（既定は `design`。台帳に固定し、もう一方へは切り替わらない）。必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>` を付ける。選んだ出どころの契約が無い場合は拒否する。
 2. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'tests'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。
@@ -74,7 +75,8 @@ Workflow({
 ## 出力
 
 - repo 上の各 `code` 単位のテストファイル（`u.tests`）
-- `out/test/status.json`（`KIND.TEST_STATUS`）: 各 `code` 単位の `design_hash`・`tests_for`・`tests_hash`・`rounds`
+- `out/test/design.json`（`KIND.TEST_DESIGN`。`design` を流したとき）: テストの設計の契約。単位の文書は `out/test/docs/<id>.md`
+- `out/test/status.json`（`KIND.TEST_STATUS`）: 設計の出どころ `design_from` と、各 `code` 単位の `design_hash`・`tests_for`・`tests_hash`・`rounds`
 
 ## 役とモデル
 

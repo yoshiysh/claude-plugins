@@ -394,6 +394,20 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
   follow-up の記録 `VERIFY_FOLLOWUPS`（`followups-<run>-<entry>-<round>-4-repro.json`。`reproduced` に段の記録へ移した項の key）を先に、段の記録を後に書く。項が 0 件でも両方を書く。同じ保存で、その鍵の段の項と結果をキューから除き、`stage_key` を null、`fail_streak` を 0 に戻す（残すと後の `before`・`full` で流れ直し、持ち越すと次の `decide` が 1 回 `blocked` になる）。
 - **限界。** 中断・再開の後や同じ黒板の別の run で、段・周・手・版が同じなら前の再現の結果を使い得る（鍵に todo の run を入れるので別の run では通常起きないが、証明しない）。同じ手の follow-up の記録は上書きされる。verify が `limit` や `blocked` で止まり記録が無ければ、loom の driver が記録の無い手として止める。
 
+## 段の実装の前の実行
+
+loom の段 `test` の手 4 の `before`。流し方と判定は「[実装の前の実行（`before`）](#実装の前の実行before)」のままで、読む設計・写しの元・記録だけが違う（Issue #414）。
+
+- **読む設計。** 台帳の `reads_test_design` が、契約の同期（`syncState`）と役への入力（`query`）の両方が読む設計を決める。`stage-before` と `stage-repro --stage test` はテストの設計（[test の詳細設計](../../test/references/design.md#テストの設計の契約)）、それ以外の入口は全て実装の設計にする。実装の設計を読むときは、テストの設計から始めた test の status を ledger の `assignTests` で実装の単位に結び直す（単位の id が重なっても別の単位なので）。
+- **実装前の写し。** `stateDir/verify/pre-impl/` に黒板で 1 つ。並べ直しや同じ黒板の続きの run では、前の実装が repo に残っているため、repo をそのまま写さない。
+  - 最初の `run-tests` が lock の中で repo を写し（`.git` を除く）、終わったときだけ台帳の `pre_impl` に識別子を置く。識別子の無い写しは作りかけとみなして作り直す。
+  - 写しが無く `out/implement/status.json` が在れば、実装が始まっていて実装前を作れないので `blocked`（`cause: "input"`）。入りの番号では決めない（実装が始まらないまま並べ直しで入り直すことがあるため）。
+  - 流すたびに、写しから作業用の写しを作り、これまでの版のテスト（`past_tests`）を除き、今の版の `tests`（補助を含む）を repo から重ねる。どの版も `tests` に持たない `test_uses` は、実装が直していることがあるので写しの版のまま使い、写しに無ければ確かめられないとする。補助が欠けて落ちたテストを、期待した失敗と取り違えないため。
+- **使い回し。** `before` の結果は、写しの識別子・テストの設計の版・テストのファイルの指紋が同じ間だけ使う。確かめられなかった結果（比べる元が読めない、終了コードが無い）は、次の `stage-before` が捨てて流し直す。実装が始まっていなければ写しも取り直すので、repo を直せば記録できる。
+- **記録（`write-findings --check before`）。** `stage-before` と同じ手で、`next` が `complete` で止まり、比べる元が読め、テストの指紋が今と同じで、切り替える全てのファイルに終了コードのある結果が在るときだけ、`findings-<run>-<entry>-<round>-4-before.json` を書く。期待と違うファイルごとに、層 `test`・重さ `block` の指摘 1 件。それ以外は何も書かずに拒む。
+- **拒む入口。** テストの設計から始めた黒板では、実装の設計を読む `before`・`full`（`init` の `--mode` も）を拒む。前者は実装前の写しを使わず、後者は playbook の手に無く、単位の変異と理由の判定がテストの設計に対応していないため。
+- **限界。** 写しは repo 全体の容量を使う。終了コードで判じるので、起動の失敗と期待した失敗、一部のケースだけが落ちるファイルを見分けない。完了の後に同じ黒板で目標を足した run では、写しが前の実装より古いので、新しいテストが前の実装の欠けで落ちても期待した失敗に数える。
+
 ## 問いの推奨（#379）
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:*` は `advice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。

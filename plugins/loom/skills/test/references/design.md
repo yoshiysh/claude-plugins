@@ -6,24 +6,37 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
+| `SKILL.md` | 入口。手順（`design`・`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `test_writer` 1 役（`sonnet` / `high` / `context_tokens: 1000000`） |
 | `test-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'test-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `test_writer` の手引き |
-| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
-| `scripts/test-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
+| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
+| `scripts/test-cli.mjs` | CLI（`design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
-- 台帳と契約は `openLedger(import.meta.url, stateDir)` と `readContract(stateDir, KIND.DESIGN)` のみを使う（INV-2・INV-3）。
+- 台帳と契約は `openLedger(import.meta.url, stateDir)` と `readContract` のみを使う（INV-2・INV-3）。
 
 ## 処理の流れ
 
-1. **設計契約の同期**: `init` と `next` の冒頭で `readContract(stateDir, KIND.DESIGN)` を読み、`code` 単位の一覧と各 `design_hash` を台帳に同期する。`design_hash` が変わった単位は `tests_for !== design_hash` となり自動で再テスト対象になる。
+1. **設計契約の同期**: `init` と `next` の冒頭で、台帳に固定した出どころ（`design_from`）の設計の契約（`KIND.DESIGN` か `KIND.TEST_DESIGN`）を読み、`code` 単位の一覧と各 `design_hash` を台帳に同期する。`design_hash` が変わった単位は `tests_for !== design_hash` となり自動で再テスト対象になる。
 2. **波の開始と変更照合**: `next` で波を開くとき、全単位の所有ファイル（`paths`・`tests`・`test_uses`）の現在ハッシュを `ledger` の `hashFiles` で `P.before` に記録する。`submit` と `closeWave` では `ledger` の `outsideChanges(P.before, allowed)` で波内の担当 `tests` ファイル以外の変更を検知し、1 件でもあれば `write_outside` イベントを残して拒否（または波内の受理を無効化）する（`test_uses` は許可集合に入らないため波内で変更すると拒否される）。
 3. **共有 fixture と指紋の確定**: `submit` で受理された単位の `tests_for = u.design_hash` と `tests_hash` を記録し、`closeWave` で波終了時の最新 `tests_hash` を取り直す（同波内の別担当が共有 fixture を更新しても次段の実装で誤検知しないため）。
 4. **契約の出力**: `out/test/status.json`（`KIND.TEST_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
 5. **差し戻し（`rework`）**: 指定された単位の `tests_for` を `null` に戻し、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。
+
+## テストの設計の契約
+
+loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）より先に流す。テストの設計を、実装の設計を待たずに固定するための契約（Issue #414）。
+
+- **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。
+  - `pins`・`repros`・`test_uses` の規則は方式設計の照合（`checkArch`）と同じ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
+  - `repros` を求める再現の基準は、design と同じ `reproIds`（症状が起きたと確かめたもの）。確かめていない再現の基準は、`covers` に挙げられるが `repros` は持てない。
+  - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
+  - 全ての基準に受け皿の単位があるかは照らさない。
+- **版。** `design_hash` は単位の欄と文書の指紋、`version` は goal の版と全ての単位の `design_hash` から決まる。`past_tests` は、これまでの版の `tests` に出た全ての path で、verify が実装の前の写しから除く。
+- **出どころは固定。** `init --design-from test|design`（既定 `design`）で決め、台帳の `design_from` に持ち、status に出す。もう一方の契約だけが在っても切り替えない。途中で切り替えると、段 `impl` の後に段 `test` へ入り直したとき、テストの単位が台帳から消えるため。
+- **実装の設計への接続。** 2 つの設計の単位の id は別のものを指すので、ledger の `assignTests` がテストのファイルの path で結ぶ。どの実装の単位にも割り当てられていないテスト、契約に無いテスト、`pins`・`repros`・`test_uses` の食い違いは問題として返す。design は提出の検査で、implement は `init` と `next` で同じ関数を通す。
 
 ## テストの検出力（#326）
 

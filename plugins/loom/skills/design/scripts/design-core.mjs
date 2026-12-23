@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -197,10 +197,13 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
-export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [] }) {
+export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [], testDesign = null }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
   if (sp.length) return sp
-  const p = C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY] })
+  const p = [
+    ...C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
+    ...assignTests(rep.units, testDesign).problems,
+  ]
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)

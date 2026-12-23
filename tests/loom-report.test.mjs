@@ -392,7 +392,7 @@ test('complete: 頼まれたことの一覧が next の出力と status.json に
     metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
   })
   writeChild(s.state, 'audit', 'status-design.json', okAudit('design'))
-  writeChild(s.state, 'test', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
+  writeChild(s.state, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
   writeChild(s.state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   writeChild(s.state, 'verify', 'status.json', verifyContract())
   writeChild(s.state, 'audit', 'status-impl.json', okAudit('impl'))

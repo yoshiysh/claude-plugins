@@ -126,7 +126,7 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 **既知の制約。**
 
 - 戻した `prd`・`spec` の手を実行するスキル（triage・flow・settle・draft）は P5 まで無い。`next` は手 1 を返すだけなので、呼び手は `record-hand --insufficient-evidence` で `blocked` にして報告するか、`--cancel` で終える。
-- `test` の段の手 4 の `before` は、段の指摘の記録を書く口が verify にまだ無く（`write-findings` が書くのは `repro` だけ）、並べ直しの有無によらず `blocked`（`insufficient_evidence`）で止まる。並べ直しで `test` に入り直すときは、前の実装が repo に残っているので、変える振る舞いのテストも「実装の前に落ちる」を満たさない。入り直しでの `before` の扱いは、この口を足すときに決める。
+- `test` の段の手 4 の `before` は、黒板に 1 つの実装前の写しで流す。並べ直しで入り直しても写しは変わらない。写しが無いまま実装が始まった黒板では `blocked` で止まる。残る限界は verify の [段の実装の前の実行](../../verify/references/design.md#段の実装の前の実行) が持つ。
 - 外した段を戻すとき、その段の照らす先が黒板にあるかは照らさない。照らす先の無い段では、文書の不一致の指摘が全て follow-up になり、合格を止めない。
 - 指摘の無い外した段は、上流を並べ直しても外したまま残る。直した上流に照らされないまま `complete` になり得る。外した段と理由は報告に出る。
 - 手段を使い切ったときか `unplaceable` のとき、`revive` を todo に書いた後、停止の記録の前に途中で終わると、次の `next` は止まらずに戻した段を進める。

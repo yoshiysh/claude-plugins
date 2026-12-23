@@ -357,7 +357,7 @@ export function testStatusFixture(repo, units, { stop = 'complete', over = {} } 
     calls: [],
     agents_total: 1,
     unseen: [],
-    design_version: 'design-v1',
+    design_from: 'design', design_version: 'design-v1',
     units: units.filter((u) => u.kind === 'code').map((u) => {
       const abs = u.tests.map((rel) => path.join(repo, rel))
       const hs = hashFiles(abs)

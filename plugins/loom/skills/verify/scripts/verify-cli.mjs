@@ -7,11 +7,11 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, submitCmd, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -23,6 +23,8 @@ const NO_RESULT = '結果のファイルが無いか JSON でない'
 const SCRIPT_STEPS = ['checks', 'before', 'after', 'mutants', 'measure']
 // テストの argv を流す写しの置き場（自分の置き場からの相対）。
 const WORK = 'work'
+// 実装前の repo の写しの置き場。黒板に 1 つだけで、run や入りをまたいで使う（references/design.md「段の実装の前の実行」）。
+const PRE_IMPL = 'pre-impl'
 
 const FLAGS = {
   init: ['state', 'repo', 'mode', 'check', 'test', 'measure', 'phase', 'file', 'roles', 'max-agents-total'],
@@ -45,7 +47,8 @@ const FLAGS = {
   hint: ['state', 'text'],
   status: ['state'],
   'stage-repro': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'key'],
-  'write-findings': ['state', 'stage', 'run', 'entry', 'round', 'key'],
+  'stage-before': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'test'],
+  'write-findings': ['state', 'check', 'stage', 'run', 'entry', 'round', 'key'],
 }
 const REPEAT = new Set(['check'])
 
@@ -111,11 +114,20 @@ function implKeyOf(L) {
   return createHash('sha256').update(C.canon({ design_version: L.design_version, files: relMap })).digest('hex').slice(0, 16)
 }
 
-function syncState(L, stateArg) {
+// 台帳の選んだ設計と、その単位の id に結んだ test の status。単位の id は 2 つの設計で別のものを指すので、実装の設計には path で結び直す。
+function readDesigns(L, stateArg) {
+  const testDesign = readContract(stateArg, KIND.TEST_DESIGN)
+  const tests = readContract(stateArg, KIND.TEST_STATUS)
+  if (L.reads_test_design) return { design: testDesignAsDesign(testDesign), tests }
   const design = readContract(stateArg, KIND.DESIGN)
+  return { design, tests: assignTests(design ? design.units : [], testDesign, tests).status }
+}
+
+function syncState(L, stateArg) {
+  const { design, tests } = readDesigns(L, stateArg)
   syncDesignInfo(L, design)
   syncGoalInfo(L, readContract(stateArg, KIND.GOAL))
-  syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
+  syncTests(L, tests)
   L.impl_key = implKeyOf(L)
 }
 
@@ -123,6 +135,31 @@ function syncState(L, stateArg) {
 function requireTestsDone(stateArg) {
   const st = readContract(stateArg, KIND.TEST_STATUS)
   if (!st || !st.stopped || st.stopped.stop !== 'complete') throw fail('test の契約（out/test/status.json）が無いか complete でない（test を終えてから流す）')
+}
+
+// 段の before は、テストの設計から書き終えた test の契約が、今のテストの設計の版であるときだけ流して記録する。
+function requireStageTests(stateArg) {
+  requireTestsDone(stateArg)
+  const st = readContract(stateArg, KIND.TEST_STATUS)
+  const design = readContract(stateArg, KIND.TEST_DESIGN)
+  if (!testDesigned(st) || !design) throw fail('テストの設計（out/test/design.json）から始めた test の契約が無い（test を --design-from test で始める）')
+  if (st.design_version !== design.version) throw fail('テストの設計が test の契約より新しい（test の next を complete まで回してから流す）')
+}
+
+// テストの設計から始めた黒板では、実装の設計を読む before・full を拒む。before は実装前の写しで流す stage-before だけが受け、full は段の手に無い。
+function refuseTestDesigned(stateArg, mode) {
+  if (!testDesigned(readContract(stateArg, KIND.TEST_STATUS))) return
+  throw fail(`テストの設計（out/test/design.json）から始めた黒板では ${mode} を流せない（実装の前の実行は stage-before。実装の後の検出力の確認は対応していない）`)
+}
+
+// 印はあるのに消された写しを、在るものとして扱わない。
+function syncPreImpl(H, L) {
+  if (L.pre_impl !== null && !H.ownExists(PRE_IMPL)) L.pre_impl = null
+}
+// 実装前の写しが無く、もう作れない（この黒板で実装が始まっている）ときの理由。
+function preImplProblem(L, stateArg) {
+  if (!L.reads_test_design || L.pre_impl !== null || !readContract(stateArg, KIND.IMPLEMENT_STATUS)) return null
+  return '実装前の写し（verify/pre-impl）が無く、この黒板で実装が始まっている（out/implement/status.json がある）ので、実装の前の実行を確かめられない'
 }
 
 // repo のテストのファイル（test の契約の tests_hash の和）のうち、hash が契約と違う path。
@@ -195,6 +232,7 @@ function cmdInit(o) {
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
   const mode = o.mode || 'full'
   if (!['before', 'full', 'repro', 'symptom', 'experiment'].includes(mode)) throw fail(`--mode は before・full・repro・symptom・experiment のどれか: ${mode}`)
+  if (mode === 'before' || mode === 'full') refuseTestDesigned(stateArg, mode)
   if (mode === 'before') requireTestsDone(stateArg)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
   // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
@@ -257,7 +295,10 @@ function cmdNext(o) {
       L.stopped = null
     }
 
-    const d = decide(L)
+    syncPreImpl(H, L)
+    const next = decide(L)
+    const noSnapshot = next.step === 'before' ? preImplProblem(L, stateArg) : null
+    const d = noSnapshot ? { stop: 'blocked', cause: 'input', reasons: [noSnapshot] } : next
     if (d.stop) {
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       persist(H, L)
@@ -530,6 +571,36 @@ function runMutants(H, plan, exec) {
   return { why: null, results }
 }
 
+// 段の before が、写しから除くファイル（これまでの版のテスト）、repo から重ねるファイル（そのうち今の版が使うもの）、写しの版を使うファイル
+// （どの版もテストとして持たない test_uses。repo の版は実装が直していることがある）。それ以外の手では null。
+function stageFilesOf(L, stateArg) {
+  if (!L.reads_test_design) return null
+  const past = readContract(stateArg, KIND.TEST_DESIGN).past_tests
+  return { past, now: L.all_owned.filter((f) => past.includes(f)), kept: L.all_owned.filter((f) => !past.includes(f)) }
+}
+// 実装前の写しが無ければ作る。lock の中で写し、同時に始めた run-tests と同じ置き場へ書き合わない。
+function takePreImpl(H, L, stateArg) {
+  syncPreImpl(H, L)
+  if (L.pre_impl !== null) return
+  let why = preImplProblem(L, stateArg)
+  if (!why) {
+    try {
+      H.removeOwn(PRE_IMPL)
+      H.copyIn(L.repo, PRE_IMPL, { exclude: ['.git'] })
+    } catch (e) {
+      if (!(e instanceof LedgerError)) throw e
+      why = `実装前の写しを作れない: ${e.message}`
+    }
+  }
+  if (why) {
+    L.pending = null
+    L.stopped = { stop: 'blocked', cause: 'input', reasons: [why] }
+    persist(H, L)
+    throw fail(why)
+  }
+  L.pre_impl = L.test_seq
+}
+
 function cmdRunTests(o) {
   const stateArg = need(o, 'state')
   const H = ledgerOf(o)
@@ -554,8 +625,9 @@ function cmdRunTests(o) {
     }
     L.test_seq += 1
     P.run = L.test_seq
+    if (L.reads_test_design) takePreImpl(H, L, stateArg)
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, source: beforeSource(L), stage: stageFilesOf(L, stateArg), argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -572,7 +644,13 @@ function cmdRunTests(o) {
   }
   let out
   try {
-    H.copyIn(plan.repo, plan.work, { exclude: ['.git'] })
+    H.copyIn(plan.stage ? H.ownPath(PRE_IMPL) : plan.repo, plan.work, { exclude: ['.git'] })
+    if (plan.stage) {
+      for (const f of plan.stage.past) H.removeOwn(`${plan.work}/${f}`)
+      for (const f of plan.stage.now) restore(H, plan, f)
+      const lost = plan.stage.kept.filter((f) => !H.ownExists(`${plan.work}/${f}`))
+      if (lost.length) throw new LedgerError(`実装前の写しに test_uses のファイルが無い: ${lost.join(', ')}`)
+    }
     out = ({ before: runBefore, after: runAfter, mutants: runMutants })[plan.step](H, plan, exec)
   } catch (e) {
     if (!(e instanceof LedgerError)) throw e
@@ -601,7 +679,7 @@ function cmdRunTests(o) {
     const why = readable ? null : `${out.why}（ログ: ${baseline.log}）`
     if (plan.step === 'before') {
       const results = out.results.map((r) => ({ ...r, log: logOf(r.log) }))
-      L.before_run = { tests_hash: plan.tests_hash, pins: plan.pins, readable, why, baseline, results }
+      L.before_run = { source: plan.source, tests_hash: plan.tests_hash, pins: plan.pins, readable, why, baseline, results }
       // 出来事はファイルの中身（path, hash）ごとに 1 回（references/design.md「出来事はファイルの中身ごとに 1 回」）。
       const reported = new Set(L.before_reported.map((x) => `${x.path}\0${x.hash}`))
       for (const r of results) {
@@ -783,10 +861,12 @@ function cmdClaim(o) {
 // ---------------- query ----------------
 function cmdQuery(o) {
   const stateArg = need(o, 'state')
-  // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
-  const doc = (name) => readAttached(stateArg, KIND.DESIGN, name).path
+  // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに、台帳の選んだ設計の添付を指紋と照らして path に解く。
   // 設計の契約の無い run（loom の review mode の repro など）は arch_file が null で units が空なので、解かずにそのまま渡す。
-  const designInputs = (L) => ({ version: L.design_version, arch_file: L.arch_file === null ? null : doc(L.arch_file), units: L.units.map((u) => ({ ...u, file: doc(u.file) })) })
+  const designInputs = (L) => {
+    const doc = (name) => (L.reads_test_design ? readAttached(stateArg, KIND.TEST_DESIGN, name) : readAttached(stateArg, KIND.DESIGN, name)).path
+    return { version: L.design_version, arch_file: L.arch_file === null ? null : doc(L.arch_file), units: L.units.map((u) => ({ ...u, file: doc(u.file) })) }
+  }
   const H = ledgerOf(o)
   const taskId = need(o, 'task')
   const workerId = need(o, 'worker')
@@ -797,7 +877,7 @@ function cmdQuery(o) {
       const P = L.pending
       if (P && P.step === 'e2e') {
         if (taskId !== 'e2e') throw fail(`e2e 段の task は e2e のみ: ${taskId}`)
-        syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
+        syncTests(L, readDesigns(L, stateArg).tests)
         const T = switchedTests(L)
         // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無ければ null を渡し、空の配列になる。
         const goal = readContract(stateArg, KIND.GOAL)
@@ -885,7 +965,7 @@ function cmdSubmit(o) {
       } else if (outside.length) {
         ps = [`検証中に repo のファイルを変更した: ${outside.join(', ')}`]
       } else if (P.step === 'e2e') {
-        syncTests(L, readContract(stateArg, KIND.TEST_STATUS))
+        syncTests(L, readDesigns(L, stateArg).tests)
         ps = submitE2e(L, result, { evidenceDir, checkEvidence, readLog: (rel) => H.readOwn(rel), readRepo: (rel) => readRepoText(L.repo, rel) })
       } else if (P.step === 'repro') {
         ps = submitRepro(L, taskId, result, { evidenceDir, checkEvidence })
@@ -923,6 +1003,7 @@ function cmdRepro(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため repro を追加できない')
+    readFrom(L)
     syncState(L, stateArg)
     const added = addReproFindings(L, findings)
     if (added.length) {
@@ -938,6 +1019,7 @@ function cmdRepro(o) {
 // 既にある台帳に実装の前の実行（before）か実装の後の検証（full）を頼む（#326）。
 function cmdSetMode(o, mode) {
   const stateArg = need(o, 'state')
+  refuseTestDesigned(stateArg, mode)
   if (mode === 'before') requireTestsDone(stateArg)
   const H = ledgerOf(o)
   return H.withLock(() => {
@@ -947,6 +1029,7 @@ function cmdSetMode(o, mode) {
       if (L.mode === mode) return { ok: true, mode, pending: L.pending.step }
       throw fail(`未回収の呼び出し（pending）が開いているため ${mode} を頼めない（mode が ${L.mode}）`)
     }
+    readFrom(L)
     syncState(L, stateArg)
     L.mode = mode
     L.stopped = null
@@ -1018,6 +1101,7 @@ function cmdSymptom(o) {
       if (L.mode === 'symptom') return { ok: true, mode: 'symptom', pending: L.pending.step }
       throw fail(`未回収の呼び出し（pending）が開いているため symptom を頼めない（mode が ${L.mode}）`)
     }
+    readFrom(L)
     syncState(L, stateArg)
     const added = addSymptomItems(L, readContract(stateArg, KIND.GOAL))
     L.mode = 'symptom'
@@ -1037,6 +1121,7 @@ function cmdExperiment(o) {
       if (L.mode === 'experiment') return { ok: true, mode: 'experiment', pending: L.pending.step }
       throw fail(`未回収の呼び出し（pending）が開いているため experiment を頼めない（mode が ${L.mode}）`)
     }
+    readFrom(L)
     syncState(L, stateArg)
     const added = addExperimentItems(L, experimentsOfDesign(stateArg))
     L.mode = 'experiment'
@@ -1050,40 +1135,93 @@ function cmdExperiment(o) {
 function handOf(o) {
   const stage = need(o, 'stage')
   if (!STAGE_IDS.includes(stage)) throw fail(`--stage が段の外: ${stage}（段は ${STAGE_IDS.join('・')}）`)
-  return { stage, run: posInt(need(o, 'run'), 'run'), entry: posInt(need(o, 'entry'), 'entry'), round: posInt(need(o, 'round'), 'round'), key: need(o, 'key') }
+  return { stage, run: posInt(need(o, 'run'), 'run'), entry: posInt(need(o, 'entry'), 'entry'), round: posInt(need(o, 'round'), 'round') }
+}
+
+// 段の手の入口が台帳を開く: 在れば使い、無ければ mode の台帳を作る。put は変えた後に 1 回だけ呼ぶ。
+function openStageLedger(H, o, mode) {
+  const cur = H.loadOrNull(validate)
+  if (cur && cur.pending) throw fail('未回収の呼び出し（pending）が開いているため段の手を頼めない（next で続ける）')
+  const repo = cur ? cur.repo : path.resolve(need(o, 'repo'))
+  if (!cur && (!existsSync(repo) || !statSync(repo).isDirectory())) throw fail(`--repo がディレクトリでない: ${repo}`)
+  const L = cur || newLedger({ mode, repo, roles: rolesOf(o), config: { max_agents_total: DEFAULT_CONFIG.max_agents_total } })
+  L.mode = mode
+  L.fail_streak = 0
+  L.stopped = null
+  return { L, put: () => (cur ? persist(H, L) : initLedger(H, L, repo)) }
+}
+
+// 段の実装の前の実行（loom の手 4 の before の手。references/design.md「段の実装の前の実行」）を頼む。続きは next・run-tests。
+function cmdStageBefore(o) {
+  const stateArg = need(o, 'state')
+  const hand = handOf(o)
+  if (!stageReadsTestDesign(hand.stage)) throw fail(`stage-before を流せない段: ${hand.stage}（テストの設計を作る段だけ）`)
+  const test = parseArgv(need(o, 'test'), '--test')
+  requireStageTests(stateArg)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const { L, put } = openStageLedger(H, o, 'before')
+    if (L.test && C.canon(L.test) !== C.canon(test)) throw fail(`--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）`)
+    L.test = test
+    // 確かめられなかった結果を使い回すと、原因を直しても記録できないままになる。実装の前なら写しも直した repo で取り直す。
+    if (beforeUnconfirmed(L)) {
+      L.before_run = null
+      if (!readContract(stateArg, KIND.IMPLEMENT_STATUS)) L.pre_impl = null
+    }
+    readFrom(L, { testDesign: true, hand })
+    syncState(L, stateArg)
+    put()
+    return { ok: true, mode: 'before', ...hand }
+  })
+}
+
+// 段の before の結果を段の記録に書く。確かめられない所が 1 つでもあれば、何も書かずに拒む。
+function writeBeforeFindings(o) {
+  const stateArg = need(o, 'state')
+  const hand = handOf(o)
+  requireStageTests(stateArg)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = H.load(validate)
+    if (L.mode !== 'before' || C.canon(L.before_hand) !== C.canon(hand)) throw fail(`段の手が stage-before の手と違う（台帳の手: ${L.before_hand === null ? '無し' : JSON.stringify(L.before_hand)}）`)
+    if (!L.stopped || L.stopped.stop !== 'complete') throw fail('write-findings は stage-before の後の next が stop: "complete" を返した後でだけ流す')
+    syncState(L, stateArg)
+    syncPreImpl(H, L)
+    const drift = testsDrift(L)
+    if (drift.length) throw fail(`テストのファイルが test の契約の指紋と違う: ${drift.join(', ')}`)
+    const { problems, findings } = beforeFindings(L)
+    if (problems.length) throw fail(`実装の前の実行を確かめられないので記録しない: ${problems.join(' / ')}`)
+    const data = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'before', method: 'machine', findings }
+    const file = findingsFile(data)
+    openLedger(import.meta.url, stateArg, { stage: hand.stage }).writeContract(file, data)
+    return { ok: true, stage: hand.stage, file, count: findings.length }
+  })
 }
 
 // audit の follow-up の記録（手 4 の LLM）から再現を待つ振る舞いの指摘を積み、台帳を段の再現にする。台帳が無ければ init と同じ手順で作る
 // （init の mode repro は audit の status の confirmed を全て積むので使わない）。fix の analyze の症状などの項が同じ台帳にあるので、queue の項は消さない。
 function cmdStageRepro(o) {
   const stateArg = need(o, 'state')
-  const hand = handOf(o)
+  const hand = { ...handOf(o), key: need(o, 'key') }
   const auditName = followupsFile({ run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'llm' })
   const fu = readContract(stateArg, KIND.AUDIT_FOLLOWUPS, { stage: hand.stage, file: auditName })
   if (!fu) throw fail(`audit の follow-up の記録（out/audit/stages/${hand.stage}/${auditName}）が無い`, { stop: 'blocked', cause: 'input' })
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const cur = H.loadOrNull(validate)
-    if (cur && cur.pending) throw fail('未回収の呼び出し（pending）が開いているため段の再現を頼めない')
-    const repo = cur ? cur.repo : path.resolve(need(o, 'repo'))
-    if (!cur && (!existsSync(repo) || !statSync(repo).isDirectory())) throw fail(`--repo がディレクトリでない: ${repo}`)
-    const L = cur || newLedger({ mode: 'repro', repo, roles: rolesOf(o), config: { max_agents_total: DEFAULT_CONFIG.max_agents_total } })
+    const { L, put } = openStageLedger(H, o, 'repro')
+    readFrom(L, { testDesign: stageReadsTestDesign(hand.stage) })
     syncState(L, stateArg)
-    L.mode = 'repro'
-    L.fail_streak = 0
     L.stage_key = hand.key
-    L.stopped = null
     const added = addStageItems(L, hand.key, fu.items)
-    if (cur) persist(H, L)
-    else initLedger(H, L, repo)
+    put()
     return { ok: true, mode: 'repro', key: hand.key, queued: added.length }
   })
 }
 
 // 鍵 key の段の項を、結果ごとにちょうど 1 つの行き先（段の記録か follow-up の記録）へ書く。項が 0 件でも両方を書く。
-function cmdStageWriteFindings(o) {
+function writeReproFindings(o) {
   const stateArg = need(o, 'state')
-  const hand = handOf(o)
+  const hand = { ...handOf(o), key: need(o, 'key') }
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
@@ -1123,11 +1261,18 @@ function cmdStageWriteFindings(o) {
   })
 }
 
+const FINDINGS_WRITERS = { repro: writeReproFindings, before: writeBeforeFindings }
+function cmdWriteFindings(o) {
+  const check = o.check === undefined ? 'repro' : o.check
+  if (!Object.hasOwn(FINDINGS_WRITERS, check)) throw fail(`--check は ${Object.keys(FINDINGS_WRITERS).join(' か ')}: ${check}`)
+  return FINDINGS_WRITERS[check](o)
+}
+
 const COMMANDS = {
   init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom, experiment: cmdExperiment,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
-  'stage-repro': cmdStageRepro, 'write-findings': cmdStageWriteFindings,
+  'stage-repro': cmdStageRepro, 'stage-before': cmdStageBefore, 'write-findings': cmdWriteFindings,
 }
 
 export function main(argv) {

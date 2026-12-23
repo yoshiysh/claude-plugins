@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, assignTests, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
@@ -139,6 +139,9 @@ function buildWave(L, inCallRows = 0) {
   return { rows, plan }
 }
 
+// test の status を実装の設計の単位に結ぶ（テストの設計から始めた run。ledger の assignTests）。
+const readTests = (stateArg, design) => assignTests(design.units, readContract(stateArg, KIND.TEST_DESIGN), readContract(stateArg, KIND.TEST_STATUS))
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
@@ -146,7 +149,8 @@ function cmdInit(o) {
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
   const design = readContract(stateArg, KIND.DESIGN)
   if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
-  const testStatus = readContract(stateArg, KIND.TEST_STATUS)
+  const { status: testStatus, problems } = readTests(stateArg, design)
+  if (problems.length) throw fail(`テストの割り当てが設計と合わない: ${problems.join(' / ')}`)
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -173,7 +177,7 @@ function cmdNext(o) {
     const L = H.load(validate)
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
     const design = readContract(stateArg, KIND.DESIGN)
-    const testStatus = readContract(stateArg, KIND.TEST_STATUS)
+    const { status: testStatus, problems } = design ? readTests(stateArg, design) : { status: null, problems: [] }
     if (design) syncContracts(L, design, testStatus)
 
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
@@ -185,7 +189,9 @@ function cmdNext(o) {
       L.stopped = null
     }
 
-    const d = decide(L, { tamperedTests: findTamperedTests(L) })
+    const d = problems.length
+      ? { stop: 'blocked', cause: 'test', reasons: [`テストの割り当てが設計と合わない: ${problems.join(' / ')}（design か test で直してから再開する）`] }
+      : decide(L, { tamperedTests: findTamperedTests(L) })
     if (d.stop) {
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       persist(H, L)

@@ -26,7 +26,7 @@ disable-model-invocation: true
 
 ## 位置づけ
 
-- `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
+- `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須。テストの設計から始めた run では、`out/test/design.json` とともにテストのファイルの path で実装の単位に結ぶ）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
 - 受け持ち外のファイル変更は `ledger` の `outsideChanges` で拒否し、テストファイルの変更は `outsideChanges` と `out/test/status.json` の `tests_hash` の二重で拒否する。
 - 設計の指紋（`design_hash`）が変わると `impl_for !== design_hash` となり自動で再実装対象になる。
 
@@ -34,7 +34,7 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/implement-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合は拒否する。
+1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合、テストの割り当てが設計と合わない場合は拒否する。
 2. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'implement'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。

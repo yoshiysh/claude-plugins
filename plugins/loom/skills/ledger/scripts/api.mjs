@@ -13,7 +13,7 @@ import {
   outsideChanges, packUnitsTo, query, readInputs, recordCall, snapshotFile, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
 import {
-  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
+  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
   attachedEntry, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
@@ -531,6 +531,49 @@ export function symptomState(goal, verifyStatus) {
 }
 // 設計の契約の units の、再現のファイル（repros）の和。
 export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
+// テストの設計から始めた run の共有の判定（test の references/design.md「テストの設計の契約」）。
+// 段と出どころの名前の比較はここに閉じ、呼ぶスキルは真偽だけを受ける。
+export const testDesigned = (testStatus) => !!testStatus && testStatus.design_from === 'test'
+export const stageReadsTestDesign = (stage) => stage === 'test'
+// テストの設計を、実装の設計と同じ形（code の単位で、成果物と依存と方式設計の文書を持たない）で読む。
+export const testDesignAsDesign = (testDesign) => (testDesign
+  ? { ...testDesign, arch_file: null, units: testDesign.units.map((u) => ({ ...u, kind: 'code', paths: [], depends_on: [] })) }
+  : null)
+// テストの設計と test の status を、実装の設計の units に path で結ぶ。割り当ての食い違いは problems に返し、黙って外さない。
+// 出どころが実装の設計の status は、id と design_hash で既に結ばれているのでそのまま返す。testStatus が null なら割り当てだけを照らす。
+export function assignTests(units, testDesign, testStatus = null) {
+  if (testStatus && !testDesigned(testStatus)) return { status: testStatus, problems: [] }
+  if (!testDesign) return { status: null, problems: testStatus ? ['テストの設計の契約（out/test/design.json）が無い'] : [] }
+  const us = listOf(units)
+  const all = (xs, k) => new Set(listOf(xs).flatMap((u) => listOf(u[k])))
+  const want = all(testDesign.units, 'tests')
+  const have = all(us, 'tests')
+  const problems = []
+  for (const f of want) if (!have.has(f)) problems.push(`テストの契約のファイルがどの単位の tests にも無い: ${f}`)
+  for (const f of have) if (!want.has(f)) problems.push(`テストの契約に無いファイルが tests にある: ${f}`)
+  for (const k of ['pins', 'repros', 'test_uses']) {
+    // test_uses は、切り替えるファイルの集合が決まる「テストの契約の tests にあるもの」だけを比べる。
+    const pick = (xs) => new Set([...all(xs, k)].filter((f) => k !== 'test_uses' || want.has(f)))
+    const a = pick(testDesign.units)
+    const b = pick(us)
+    for (const f of a) if (!b.has(f)) problems.push(`テストの契約の ${k} が設計の ${k} に無い: ${f}`)
+    for (const f of b) if (!a.has(f)) problems.push(`設計の ${k} がテストの契約の ${k} に無い: ${f}`)
+  }
+  if (!testStatus) return { status: null, problems }
+  const current = !!testStatus.stopped && testStatus.stopped.stop === 'complete' && testStatus.design_version === testDesign.version
+  const hashes = new Map(testStatus.units.flatMap((u) => u.tests_hash).map((x) => [x.path, x]))
+  const done = new Set(current ? testStatus.units.filter((u) => u.tests_for === u.design_hash).flatMap((u) => u.tests_hash.map((x) => x.path)) : [])
+  return {
+    status: {
+      ...testStatus,
+      units: us.map((u) => {
+        const tests = listOf(u.tests)
+        return { id: u.id, design_hash: u.design_hash, tests_for: current && tests.every((f) => done.has(f)) ? u.design_hash : null, tests_hash: tests.filter((f) => hashes.has(f)).map((f) => hashes.get(f)), rounds: 0 }
+      }),
+    },
+    problems,
+  }
+}
 // 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
 export function unitRepros(goal, unit) {
   if (!goal || !unit || !listOf(unit.repros).length) return []
@@ -593,7 +636,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, UNCERTAINTY,
+  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
 }
 
@@ -603,7 +646,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',

@@ -70,7 +70,7 @@ const MAX_UNIT_PATHS = 3 // 1 単位が持つファイル（成果物・テス�
 const ARCH_INVARIANTS = [
   'kind は doc か code',
   `paths は 1〜${MAX_UNIT_PATHS} 件`,
-  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件`,
+  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストの設計の契約が先にある run では 0 件でもよく、割り当てはその契約と一致する）`,
   'doc の単位は tests と test_uses を持たない',
   '1 つのファイルは 1 つの単位だけが持つ',
   'paths と tests の path は、どれも別の path の祖先（a と a/...）でない',
@@ -168,7 +168,7 @@ function checkArch(a, ctx) {
     const ps = arr(u.paths)
     const ts = arr(u.tests)
     if (!ps.length || ps.length > MAX_UNIT_PATHS) p.push(`${u.id}: paths は 1〜${MAX_UNIT_PATHS} 件`)
-    if (u.kind === 'code' && (!ts.length || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
+    if (u.kind === 'code' && ((!ts.length && !ctx.testsGiven) || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
     if (u.kind === 'doc' && ts.length) p.push(`${u.id}: doc の単位は tests を持たない`)
     for (const f of [...ps, ...ts]) {
       if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
@@ -504,6 +504,7 @@ const GUIDES = {
 - 単位ごとに、持つファイル（paths。repo からの相対 path）、code の単位ならテストのファイル（tests。実装とは別の担当が先に書く）、依存（depends_on）、効く基準・制約の id（covers。inputs の cover_ids から選ぶ）を決める。1 つのファイルは 1 つの単位だけが持つ。
 - 単位をまたぐ値は、約束ごとに contracts に挙げる（id は X<数>）。作る単位（producer）と使う単位（consumers。producer に depends_on で依存する）を決め、作る側が返しうる全ての値（正常・失敗・空・上限に達したとき・呼び直しで前の呼び出しが残したもの）を 1 行ずつ rows にし、行ごとに使う単位ごとの扱い（handling）を書く。片側だけの約束は、使う側の扱いが単位ごとにぶれるため。
 - copies は、同じ規則・約束の文を 2 つ以上のファイルに置くときだけ挙げ、正本（canonical）・写し・一致を照らすテスト（check）を決める。参照で済むなら写しを置かない。一致を照らす手段の無い写しは食い違うため。
+- inputs の test_design が null でなければ、テストは既に書かれている。tests・pins・repros・test_uses の割り当てはこの契約（units と、file の文書）から取り、新しいテストを足さない。契約の tests の全てのファイルをちょうど 1 つの code の単位の tests に置き、pins・repros と、契約の tests のうち test_uses にあるファイルは契約と同じにする。1 つのテストのファイルを複数の単位が揃って満たすときは、そのうち 1 つの単位に置き、残りの単位の tests は空でよい。下のテストのファイルを決める規則は、test_design が null のときに使う。
 - 単位ごとに、そのテストが前提にする自分の paths・tests の外のファイルを test_uses に挙げる。
 - tests のうちどの単位の test_uses にも無いファイルに置くのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変（kind: 'invariant'）の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く。固定のファイルは pins にも挙げる。verify はそのファイルごとに、実装の前に、固定のファイルは通り、それ以外は落ちることを求めるため。
 - 振る舞い不変の基準を covers に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、tests と pins に置く。期待の変わらない既存のテスト（下の test_uses の規則）は固定のファイルの代わりにならない。既存のテストは実装と別の担当が今回書いたものでなく、固定の範囲を基準から選んでいないため。

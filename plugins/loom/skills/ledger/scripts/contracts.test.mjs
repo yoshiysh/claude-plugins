@@ -38,7 +38,7 @@ const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIG
 const statusFor = (owner) => {
   if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
   if (owner === 'audit') return validAuditStatus()
-  if (owner === 'test') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
+  if (owner === 'test') return validStatus({ design_from: 'design', design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
   if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
   if (owner === 'verify') return validVerifyStatus()
   return validStatus()

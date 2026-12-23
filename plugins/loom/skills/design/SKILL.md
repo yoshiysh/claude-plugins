@@ -29,6 +29,7 @@ disable-model-invocation: true
 
 - 固定した目標の契約（`out/goal/goal.json`、受け止められていない成果が 0 件）を前提に、方式設計（`architect`）と詳細設計（`unit_designer`）の 2 段を流す。
 - 現状の検査の指摘は `--baseline <file>` として入力で受け、`audit` の status は直接読まない。
+- 先に書かれたテストの設計（`out/test/design.json`）が在れば、方式設計の役の入力に加える。テストの割り当てはその契約から取り、合わない提出を拒む。
 - 差し戻しの要求は `rework` で受け、自分の台帳の単位にやり直しの印を付ける。下流（`test`・`implement`）は設計の指紋（`design_hash`）が変わったことで古いと分かるため、`design` は下流を知らない。
 
 ## 手順

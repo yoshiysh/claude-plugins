@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, lineOf, reworkLimitAdvice, packUnitsTo, workflowSource,
+  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, contentHash, lineOf, reworkLimitAdvice, packUnitsTo, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -30,7 +30,84 @@ export function assertRepoRelative(repo, rel) {
   return rel
 }
 
-export function newLedger({ design, repo, roles, config = {} }) {
+// ---------------- テストの設計の契約（references/design.md「テストの設計の契約」） ----------------
+const str = { type: 'string' }
+const strs = { type: 'array', items: str }
+const TEST_DESIGN_INPUT = {
+  type: 'object',
+  properties: {
+    units: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: str, title: str, responsibility: str, tests: strs, test_uses: strs, pins: strs, repros: strs, covers: strs, doc: str },
+        required: ['id', 'title', 'responsibility', 'tests', 'test_uses', 'pins', 'repros', 'covers', 'doc'],
+      },
+    },
+  },
+  required: ['units'],
+}
+const isRel = (f) => C.isStr(f) && !f.includes('\\') && !f.split('/').some((s) => s === '' || s === '.' || s === '..')
+const ROLES = [
+  { key: 'pins', kind: '振る舞い不変', what: '固定するテストのファイル' },
+  { key: 'repros', kind: '再現', what: '症状を再現するテストのファイル' },
+]
+// 提出されたテストの設計の問題の列。pins・repros・test_uses の規則は方式設計の照合（design-run.js の checkArch）と同じ。
+export function testDesignProblems(input, { coverIds, invariants, repros, inRepo }) {
+  const sp = C.shapeProblems(input, TEST_DESIGN_INPUT, 'テストの設計')
+  if (sp.length) return sp
+  const units = input.units
+  const p = units.length ? [] : ['単位が 0 件']
+  const ids = new Set()
+  const owned = new Map()
+  const uses = new Set(units.flatMap((u) => u.test_uses))
+  for (const u of units) {
+    if (!/^U[1-9]\d*$/.test(u.id)) p.push(`単位の id が U<数> でない: ${u.id}`)
+    if (ids.has(u.id)) p.push(`単位の id の重複: ${u.id}`)
+    ids.add(u.id)
+    for (const k of ['title', 'responsibility', 'doc']) if (!C.isStr(u[k])) p.push(`${u.id}: ${k} が空`)
+    if (!u.tests.length) p.push(`${u.id}: tests が空`)
+    for (const f of [...u.tests, ...u.test_uses]) if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
+    for (const f of u.tests) {
+      if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${u.id} の 2 つが持つ`)
+      else owned.set(f, u.id)
+    }
+    if (!u.covers.length) p.push(`${u.id}: covers が空（どの基準・制約に効くかが無い）`)
+    for (const c of u.covers) if (!coverIds.includes(c)) p.push(`${u.id}: 実在しない基準・制約: ${c}`)
+    for (const f of u.repros) if (u.pins.includes(f)) p.push(`${u.id}: repros と pins の両方に挙がっている: ${f}`)
+  }
+  for (const u of units) for (const f of u.test_uses) if (isRel(f) && !owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
+  const criteria = { pins: invariants, repros }
+  for (const { key, kind, what } of ROLES) {
+    for (const u of units) {
+      for (const f of u[key]) {
+        if (!u.tests.includes(f)) p.push(`${u.id}: ${key} が tests に無い: ${f}`)
+        if (uses.has(f)) p.push(`${u.id}: ${key} の ${f} が test_uses にある（単独で流すため test_uses に置かない）`)
+      }
+      if (u[key].length && !u.covers.some((c) => criteria[key].includes(c))) p.push(`${u.id}: ${key} を持つが、${kind}の基準を covers に持たない`)
+    }
+    for (const c of criteria[key]) if (!units.some((u) => u.covers.includes(c) && u[key].length)) p.push(`${kind}の基準 ${c} の${what}（${key}）を持つ単位が無い`)
+  }
+  return p
+}
+const hashOf = (v) => contentHash(Buffer.from(C.canon(v)))
+// 照合を通った設計から契約を組む。files は単位の文書の添付（{ name, hash }）で units と同じ順。prev は前の版の契約か null。
+export function testDesignContract(input, { goalVersion, files, prev }) {
+  const units = input.units.map((u, i) => {
+    const fields = { id: u.id, title: u.title, responsibility: u.responsibility, tests: u.tests, pins: u.pins, repros: u.repros, test_uses: u.test_uses, covers: u.covers }
+    return { ...fields, design_hash: hashOf({ ...fields, doc: files[i].hash }), file: files[i].name }
+  })
+  return {
+    schema: 1,
+    goal_version: goalVersion,
+    version: hashOf({ goal_version: goalVersion, units: units.map((u) => [u.id, u.design_hash]) }),
+    files,
+    past_tests: [...new Set([...(prev ? prev.past_tests : []), ...units.flatMap((u) => u.tests)])].sort(),
+    units,
+  }
+}
+
+export function newLedger({ design, designFrom, repo, roles, config = {} }) {
   const L = {
     version: 1,
     rev: 0,
@@ -44,6 +121,8 @@ export function newLedger({ design, repo, roles, config = {} }) {
     hints_read: [],
     stopped: null,
     repo,
+    // 読む設計の出どころ。init で固定し、途中で切り替えない（切り替えると単位が入れ替わり、書いたテストが台帳から消える）。
+    design_from: designFrom,
     design_version: design.version,
     arch_file: design.arch_file,
     units: {},
@@ -187,6 +266,7 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen,
+    design_from: L.design_from,
     design_version: L.design_version,
     units: us.map((u) => ({
       id: u.id,
@@ -202,6 +282,7 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
   if (!C.isStr(L.repo)) p.push('repo が空')
+  if (!TEST_DESIGN_SOURCES.includes(L.design_from)) p.push(`design_from が ${TEST_DESIGN_SOURCES.join('・')} のどれでもない: ${L.design_from}`)
   if (!C.isStr(L.design_version)) p.push('design_version が空')
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['all_owned', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
