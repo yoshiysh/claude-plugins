@@ -59,7 +59,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `locate` | 依頼の用語（設計書・仕様書の語）が指す実装のファイルを、対応表を根拠に特定するとき |
 | `ledger` | loom の stateDir の各スキルの status と判断ログを読むとき、loom のスキルの scripts を書く・直すとき |
 | `prd-spec` | 要求文書（PRD・要件定義）や仕様書を作る、またはレビューするとき |
-| `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき |
+| `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき。`impl` の手 2（`design_trace`）の証拠を作る手順は [設計と証拠の対応](references/design.md#設計と証拠の対応design_trace) |
 | `issue` | 照合済みの目標と完了した設計から phase ごとの Issue だけを作る、または GitHub の側の変更を含めて Issue を設計に同期し直すとき |
 
 ## mode と並び

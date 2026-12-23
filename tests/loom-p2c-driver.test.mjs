@@ -100,7 +100,7 @@ function completeHand(s, h, { findings = [], noRecord = false } = {}) {
     const data = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings }
     writeStaged(s.state, h.method === 'llm' ? 'audit' : 'verify', h.stage, findingsFile(data), data)
   }
-  const ff = checkHand && viaLoom(h) ? ['--findings-file', writeJson(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)] : []
+  const ff = checkHand && viaLoom(h) && !['case_coverage', 'design_trace'].includes(h.check) ? ['--findings-file', writeJson(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)] : []
   const tf = h.hand === 1 ? [s.designFile] : h.hand === 3 ? [h.stage === 'test' ? s.testFile : s.implFile] : null
   const rec = run([
     'record-hand', '--state', s.state,

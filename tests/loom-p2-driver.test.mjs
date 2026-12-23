@@ -2,7 +2,7 @@
 // 完了条件 #1〜#10, #13、実装後テスト失敗の層規則（#2c）、および正本 create playbook の縦通し fixture を検証する。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +18,7 @@ import {
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -132,7 +133,8 @@ function completeHand(s, h, { findings = [], targetFiles = null } = {}) {
       })
     }
   }
-  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h)
+  // case_coverage・design_trace は loom が自分で指摘を計算する（--findings-file を受けない）。
+  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h) && !['case_coverage', 'design_trace'].includes(h.check)
     ? ['--findings-file', writeJsonFile(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)]
     : []
   const tf = targetFiles ? ['--target-files', JSON.stringify(targetFiles)] : []
@@ -248,6 +250,8 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
       const st = readContract(s.state, KIND.LOOM_STATUS)
       assert.deepEqual(check(LOOM_STATUS_SCHEMA, st), [])
       assert.deepEqual(check(REPORT_SCHEMA, n.output.report), [])
+      // 仕様に精緻化の要る ID の印が無いので fm-run を流さず、止めずに理由を開示する（#441）。
+      assert.ok(JSON.stringify(n.output.report).includes('design_trace）は対象無し'), JSON.stringify(n.output.report))
       break
     }
     assert.equal(n.output.action, 'hand')
@@ -273,6 +277,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
     'test:h4:machine:repro',
     'impl:h1:design',
     'impl:h2:machine:design_spec',
+    'impl:h2:machine:design_trace',
     'impl:h2:llm:audit',
     'impl:h3:generate',
     'impl:h4:machine:impl_ownership',
@@ -345,6 +350,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   const rows = [
     { seq: 1, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand1:design#1', versions: v },
     { seq: 2, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand2:machine:design_spec#1', versions: v },
+    { seq: 2.5, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand2:machine:design_trace#1', versions: v },
     { seq: 3, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand2:llm:audit#1', versions: v },
     { seq: 4, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand3:generate#1', versions: v },
     { seq: 5, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_ownership#1', versions: v },
@@ -357,6 +363,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   const empty = (hand, check, method) => ({ stage: 'impl', file: `findings-1-1-1-${hand}-${check}.json`, data: { schema: 1, run: 1, entry: 1, round: 1, hand, check, method, findings: [] } })
   const findings = [
     empty(2, 'design_spec', 'machine'),
+    empty(2, 'design_trace', 'machine'),
     empty(2, 'llm', 'llm'),
     empty(4, 'impl_ownership', 'machine'),
     empty(4, 'impl_tests', 'machine'),
@@ -494,7 +501,7 @@ test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら dis
   assert.equal(readTodo(s.state).items.find((i) => i.stage === 'test').state, 'passed')
 
   // impl を完走すると report.disclosures に 2 周目の軽い指摘が開示される
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     const h = i === 0 ? nextImpl : run(['next', '--state', s.state]).output
     completeHand(s, h)
   }
@@ -1079,4 +1086,36 @@ test('#439 counterexampleKey: 引用のある指摘は id と文面の言い換�
   assert.notEqual(counterexampleKey(a), counterexampleKey({ ...a, quote: 'assert(2)' }))
   assert.notEqual(counterexampleKey(a), counterexampleKey({ ...a, layer: 'impl' }))
   assert.deepEqual(MEANS, ['initial', 'simplify', 'alternative', 'redecompose'])
+})
+
+// ---------------- #441: impl の手 2 の design_trace は loom が仕様と trace と証拠から計算する ----------------
+test('#441 CLI: 印のある仕様 ID に証拠が無ければ design_trace が design 層の block 指摘で手 1 に戻し、差し戻しの単位を rework に出し、--findings-file を拒む', async (t) => {
+  const s = initPlaybookWithGoal(t)
+  // run の設計は design skill の実物が書いた out/design/（design.json と添付）を run の黒板に置く。
+  const ds = setupDesign(t)
+  assert.equal((await ds.drive({})).stop.stop, 'complete')
+  cpSync(path.join(ds.state, 'out', 'design'), path.join(s.state, 'out', 'design'), { recursive: true })
+  const u1 = JSON.parse(readFileSync(path.join(s.state, 'out', 'design', 'design.json'), 'utf8')).units.find((u) => u.id === 'U1')
+  writeFileSync(s.spec, '# Spec\n- SPEC-1 [不変条件] add(1, 2) === 3\n')
+  const trace = writeJsonFile(s.dir, 'trace.json', { schema: 'loom.design_trace/1', rows: [{ spec_id: 'SPEC-1', unit: 'U1', property: 'p1', evidence: 'fm-none', design_hash: u1.design_hash }] })
+  assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+  let h
+  for (;;) {
+    h = run(['next', '--state', s.state]).output
+    if (h.stage === 'impl' && h.check === 'design_trace') break
+    completeHand(s, h, { targetFiles: h.hand === 1 ? (h.stage === 'impl' ? [s.designFile, trace] : [s.designFile]) : (h.hand === 3 ? [s.testFile] : null) })
+  }
+  const rej = run(['record-hand', '--state', s.state, '--stage', 'impl', '--entry', String(h.entry), '--round', String(h.round), '--hand', '2', '--subkind', h.subkind, '--check', 'design_trace', '--method', 'machine', '--findings-file', writeJsonFile(s.dir, 'empty.json', [])])
+  assert.notEqual(rej.code, 0)
+  assert.match(rej.output.error, /design_trace の指摘は loom が対象と証拠から計算する/)
+  const rec = completeHand(s, h)
+  assert.deepEqual(rec.output.design_trace.required, ['SPEC-1'])
+  assert.ok(rec.output.design_trace.findings >= 1)
+  assert.deepEqual(rec.output.design_trace.rework.units, ['U1'])
+  assert.equal(rec.output.design_trace.rework.arch, false)
+  const back = run(['next', '--state', s.state]).output
+  assert.equal(back.stage, 'impl')
+  assert.equal(back.hand, 1)
+  assert.equal(back.round, 2)
+  assert.ok(JSON.stringify(back.open_findings).includes('state dir が無い'), JSON.stringify(back.open_findings))
 })
