@@ -114,7 +114,7 @@ function settle(s, h, { findings = [], followups = null } = {}) {
     const owner = h.method === 'llm' ? 'audit' : 'verify'
     putJson(path.join(s.state, 'out', owner, 'stages', h.stage), findingsFile(doc), doc)
     if (followups) writeFollowups(s, owner, h.stage, followupDoc(h, {}, followups))
-  } else if (viaLoom && h.check !== 'case_coverage') {
+  } else if (viaLoom && !['case_coverage', 'design_trace'].includes(h.check)) {
     args.push('--findings-file', putJson(s.dir, 'findings.json', items))
   }
   const rec = run(args)
@@ -122,11 +122,11 @@ function settle(s, h, { findings = [], followups = null } = {}) {
   return rec.output
 }
 
-// 手 1 から始め、指摘を受ける手 2 の検査（既定は最初の検査。case_coverage は loom が計算するので除く）で指摘を出して周を終え、次の next を返す。
+// 手 1 から始め、指摘を受ける手 2 の検査（既定は最初の検査。loom が計算する case_coverage・design_trace は指摘を受けない）で指摘を出して周を終え、次の next を返す。
 function endRound(s, h, findings, { check = null, followups = null } = {}) {
   assert.equal(h.hand, 1, JSON.stringify(h))
   let x = h
-  while (!(x.hand === 2 && x.check !== 'case_coverage' && (check === null || x.check === check))) { settle(s, x); x = next(s) }
+  while (!(x.hand === 2 && !['case_coverage', 'design_trace'].includes(x.check) && (check === null || x.check === check))) { settle(s, x); x = next(s) }
   settle(s, x, { findings, followups })
   return next(s)
 }
@@ -230,7 +230,7 @@ test('#415 条件 1: impl の spec の層の指摘で、外した spec が戻っ
   assert.deepEqual(seen, [
     ...['h1:design', 'h2:machine:case_coverage', 'h2:llm:audit', 'h3:generate', 'h4:machine:case_coverage', 'h4:llm:audit'].map((k) => `spec:e2:r1:${k}`),
     ...['h1:design', 'h2:machine:test_design', 'h2:llm:audit', 'h3:generate', 'h4:machine:test_ownership', 'h4:machine:before', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `test:e2:r1:${k}`),
-    ...['h1:design', 'h2:machine:design_spec', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `impl:e2:r1:${k}`),
+    ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `impl:e2:r1:${k}`),
   ])
   assert.deepEqual(statesOf(s), { prd: 'skipped', spec: 'passed', test: 'passed', impl: 'passed' })
 })
