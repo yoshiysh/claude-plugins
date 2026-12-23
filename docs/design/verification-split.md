@@ -218,7 +218,7 @@ flowchart TD
 
 `run-checks` は `isabelle` の検査を `IsabelleAdapter`（`adapter_isabelle.rs`）で流す。`.thy` は信頼しない。Isabelle の theory は `ML` などで任意のコードを実行でき、終了コード 0 は対象の定理を証明したことを示さないためである。
 
-1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録は、`proof.target_digest` が今の対象と同じときだけ再利用する。
+1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、読めないかスキーマに合わないものと、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録は、`proof.target_digest` が今の対象と同じときだけ再利用する。
 2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本。上の照合と共有する）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
 3. **隔離する**: 実行ごとの作業ディレクトリ（`state_dir/work/isabelle/<検査 id>-<pid>`、実行後に消す）に、`HOL` を親にした `ROOT`、書き直した theory、検査用の theory を生成する。`HOME` も新しくし、利用者の設定と過去の build の記録を読ませない。環境変数は `PATH` と `HOME`・`USER_HOME` だけを渡す。一時ファイルは Isabelle の既定の `/tmp` を使い、ネットワークは遮断しない。
 4. **確かめる**: 検査用の theory が、対象定理の存在、命題と `statement` の一致、oracle、定義と typedef 以外に足された公理を調べ、実行ごとの番号と対象の指紋を付けて結果ファイルに書く。入力の文字列は文字コードの列で渡すので、ML の本文に入らない。
