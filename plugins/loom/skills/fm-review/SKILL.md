@@ -51,7 +51,7 @@ disable-model-invocation: true
   - `tla_property` の定義（EXTENDS 先を含む）が、出典の性質を写している。
   - 状態だけの条件は `INVARIANT` に、時間にわたる条件は `PROPERTY` に置いている（状態だけの条件をそのまま `PROPERTY` に置くと、初期状態しか検査されない）。
   - `Init`・`Next`・公平性が出典と合う。
-  - cfg の定数の値・置換・`CONSTRAINT`・`VIEW`・`SYMMETRY` が、出典に無い形で検査の範囲を狭めていない。
+  - cfg の定数の値・置換・`CONSTRAINT`・`ACTION_CONSTRAINT`・`VIEW`・`SYMMETRY` が、出典に無い形で検査の範囲を狭めていない。
   - 到達できる状態が無い、条件の前提が一度も成り立たないなどで、中身を検査しないまま `成功` になっていない。
 
 ## 束詰めと上限半減
