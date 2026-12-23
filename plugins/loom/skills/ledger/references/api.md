@@ -715,7 +715,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | R4 | `reason` に見合う変化の無い `reopen` と、在る前提の変更。`evidence` は、同じ `basis`・`check` の版でその id に照らしていない文か観測が 1 つ以上要る（前の引用の一部だけの引き直し、空白の違い、`refs` だけの違いは新しくない）。`version` は `basis`・`target`・`check` のどれかが前の値と違うこと。どちらかの行で null の版は変化に数えないので、版を渡さずに残した `split`・`premise` は `version` では変えられない（後で版の変化を根拠にするなら、その行に `versions` を渡しておく）。`correction` は、その id のどの種類の行の `refs` にもまだ無い `refs` が要る |
 | T | 今の状態から起きない遷移（未解決の `reopen`、解決の `split` など） |
 
-`reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' | 'version' | null` は、行を書かずに R4 と同じ判定で、その証拠と版で事項を開き直す根拠を返す（両方あれば `evidence`、どちらも無ければ null。`correction` は答えない）。`rows` は `readRun` の `rows`、`evidence` は `reopen` の行の `item.evidence`、`versions` はその行の `versions` と同じ形。記録に無い id と、解決・分解済みでない事項は `reopen` の行と同じく拒む。audit の `write-findings` が使う。
+`reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' | 'version' | null` は、行を書かずに R4 と同じ判定で、その証拠と版で事項を開き直す根拠を返す（両方あれば `evidence`、どちらも無ければ null。`correction` は答えない）。`rows` は `readRun` の `rows`、`evidence` は `reopen` の行の `item.evidence`、`versions` はその行の `versions` と同じ形。記録に無い id と、解決・分解済みでない事項は `reopen` の行と同じく拒む。audit の `write-findings` と loom の `record-hand --resolve` が使う。
 
 `cause` は `run_item_refused` で、`extra.rule` に上の値を持つ。形の誤りと記録に無い id は `run_row_invalid`。言い換えた同じ問いと、観測の文面だけを変えた同じ反例は機械では分からず、独立した検証が見る。
 
@@ -729,12 +729,12 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 **`tracked`。** `{ items, premises, remaining }`。
 
-- `items` の項: `{ id, state, requirement, parents, children, needs, evidence, versions, refs, reopened, hold }`。`state` は `open`・`split`・`resolved`・`held`。`evidence`・`versions`・`refs` は解決のときだけ値を持つ。`reopened` は最後に戻った理由 `{ seq, reason, from }` で、失効なら `reason: dependency` と失効の元の id。`hold` は保留の間だけ `{ waits, action, resume, seq }`、ほかは null。保留は解決していないので `remaining` に残り、依る先の失効でも保留のまま。
+- `items` の項: `{ id, state, requirement, attached, parents, children, needs, evidence, versions, refs, reopened, hold }`。`attached` は、要求から子を辿って届くか。`state` は `open`・`split`・`resolved`・`held`。`evidence`・`versions`・`refs` は解決のときだけ値を持つ。`reopened` は最後に戻った理由 `{ seq, reason, from }` で、失効なら `reason: dependency` と失効の元の id。`hold` は保留の間だけ `{ waits, action, resume, seq }`、ほかは null。保留は解決していないので `remaining` に残り、依る先の失効でも保留のまま。
 - `premises` の項: `{ id, source, text, needs, evidence, versions, refs, stale }`。
-- `remaining`: 要求から子を辿って届く事項のうち、解決でないものの id。
+- `remaining`: `attached` の事項のうち、解決でないものの id。
 - 類 `item` の行の無い記録では null。事項を記録していないことを表し、残件が無いことではない。`complete` の `end` や `settle` から解決を補わない。
 
-ここは関係の保存と R1・R4・T7・T8・T9 までを持つ。依る前提と子の状態に照らした解決の拒否（R2・R5）と条件付きの判定は `tracked` の `source`・`stale`・`children` から #442 が、同じ状態の再試行（R3）は #439 が段の driver で判定する（`tracked` は持たない）。材料は loom の run の記録だけで、差し戻しの行の反例の鍵（`cx:`）・照らす先の版（`ver:`）・検査条件の版（`chk:`）・移った手段（`means:`）と、probe の手の確定の行の前提（`premise:`）。この前提は類 `premise` の行に書かないので、R4・T9 の失効の対象にならない。`remaining` が空でない間（未解決・分解済み・保留が残る間）は完了にしない読み替えは、今は loom の CLI が持つ（#442 が完了の境目に移す）。`tracked` の `remaining` が空でも run の完了とは限らない。
+ここは関係の保存と R1・R4・T7・T8・T9 までを持つ。依る前提と子の状態に照らした解決の拒否（R2・R5）と条件付きの判定は `tracked` の `source`・`stale`・`children` と resolve の行の順から loom の最終確認（`completion.mjs`）が、同じ状態の再試行（R3）は #439 が段の driver で判定する（`tracked` は持たない）。材料は loom の run の記録だけで、差し戻しの行の反例の鍵（`cx:`）・照らす先の版（`ver:`）・検査条件の版（`chk:`）・移った手段（`means:`）と、probe の手の確定の行の前提（`premise:`）。この前提は類 `premise` の行に書かないので、R4・T9 の失効の対象にならない。`remaining` が空でない間（未解決・分解済み・保留が残る間）は完了にしない読み替えも、loom の最終確認が持つ。`tracked` の `remaining` が空でも run の完了とは限らない。
 
 ### 一覧
 
