@@ -47,7 +47,9 @@ sandbox. Worker permissions are independent of the JavaScript process.
 ## Install and verify without inference
 
 In this directory run `npm ci --ignore-scripts`, then `npm test`.
-Dependencies are pinned in package-lock.json. Tests use mock backends and real JS.
+Dependencies are pinned in package-lock.json. Tests use mock backends and real JS, except
+`endpoint.test.mjs`, which runs the CLI bundled with the SDK against a local fake Responses
+server. No test runs model inference.
 
 ## Explicit live execution
 
