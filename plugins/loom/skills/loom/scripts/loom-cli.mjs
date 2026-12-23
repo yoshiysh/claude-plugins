@@ -13,6 +13,7 @@ import {
   buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
+import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, firstStartSeq, handSubject, meansTrail, probeBundleId, probeSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands,
@@ -131,6 +132,7 @@ function readSnapshot(stateDir, L) {
     if (m) audits[m[1]] = data
   }
   return {
+    stateDir,
     goal: readContract(stateDir, KIND.GOAL),
     goalStatus: readContract(stateDir, KIND.GOAL_STATUS),
     triageStatus: readContract(stateDir, KIND.TRIAGE_STATUS),
@@ -491,6 +493,102 @@ function caseCoverageFindings(L, stage, hand) {
   return caseCoverageFor(cases, handTargetFiles(L, stage, hand), ownLayer, upstream)
 }
 
+// ---------------- 仕様 → 設計単位 → 性質 → 証拠の照合（design_trace。#441） ----------------
+// 精緻化の要る仕様の ID は、仕様の行に種類の印を付けて示す（例「- RF-1 [不変条件] …」）。印の付け方の判定は書き手が担い、loom は印のある ID だけを照らす。
+export const TRACE_SCHEMA = 'loom.design_trace/1'
+const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
+
+// 仕様の層の印のある ID。
+export function traceRequiredIds(specFiles) {
+  const out = []
+  for (const f of specFiles) {
+    if (!existsSync(f)) continue
+    const lines = readFileSync(f, 'utf8').split('\n')
+    lines.forEach((line, i) => {
+      const d = specDeclaration(line)
+      if (d && !out.some((x) => x.id === d.id)) out.push({ id: d.id, kind: d.kind, path: f, line: i + 1, quote: line.trim() })
+    })
+  }
+  return out
+}
+
+// 印を含むのに宣言行として読めない行。書き手の意図は推さず、印の説明の散文も含めて全て集める（合否を変えない開示なので多めに出す）。
+const TRACE_MARKS = TRACE_KINDS.map((k) => `[${k}]`)
+export function traceUnreadableMarks(specFiles) {
+  const out = []
+  for (const f of specFiles) {
+    if (!existsSync(f)) continue
+    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+      if (TRACE_MARKS.some((m) => line.includes(m)) && !specDeclaration(line)) out.push({ path: f, line: i + 1, quote: line.trim() })
+    })
+  }
+  return out
+}
+
+// 対象（手 1 の対象）の中の trace（schema が TRACE_SCHEMA の JSON）を、run の設計（out/design/design.json。readContract が形を照らす）と仕様の層に照らす。
+// 設計は trace が名指す物でなく run の黒板の design.json だけを使い（無関係な設計へのすり替えを受けない）、方式の文書（arch_file）と単位の文書（units[].file）は
+// readAttached で files の hash と今の中身を照らしてから使う。各行の証拠は checkDesignEvidence が照らす。
+// 返り値の rework は design の rework --file にそのまま渡せる形。単位に帰せる問題はその単位、帰せない問題（trace・行・単位・設計の欠け）は方式（arch）に帰す。
+export function designTraceFor({ required, traceFiles, stateDir }) {
+  const findings = []
+  const rework = { arch: false, units: [], causes: {} }
+  const versions = {}
+  const blame = (unitId, claim) => {
+    const k = unitId || 'arch'
+    if (unitId) { if (!rework.units.includes(unitId)) rework.units.push(unitId) } else rework.arch = true
+    ;(rework.causes[k] = rework.causes[k] || []).push(claim)
+  }
+  const push = (claim, p, quote, unitId = null) => { findings.push({ id: `F${findings.length + 1}`, layer: 'design', severity: 'block', claim, path: p, quote }); blame(unitId, claim) }
+  const done = () => ({ findings, required, rework, version: sha16(canon(versions)) })
+  if (!required.length) return done()
+  let design = null
+  let archDoc = null
+  try {
+    design = stateDir ? readContract(stateDir, KIND.DESIGN) : null
+    if (design) archDoc = readAttached(stateDir, KIND.DESIGN, design.arch_file).path
+  } catch (e) { design = null; versions.design = `error:${e.message}`; for (const r of required) push(`run の設計（out/design/design.json）と方式の文書を照らせない: ${e.message}`, r.path, r.quote); return done() }
+  if (!design) { for (const r of required) push('run の設計（out/design/design.json）が無い', r.path, r.quote); return done() }
+  versions.design = design.version
+  versions.files = design.files
+  const traces = traceFiles.map((f) => ({ f, j: readJson(f) })).filter((x) => x.j && x.j.schema === TRACE_SCHEMA)
+  if (!traces.length) {
+    for (const r of required) push(`仕様 ${r.id}（${r.kind}）の性質と証拠の対応（${TRACE_SCHEMA}）が設計に無い`, archDoc, r.quote)
+    return done()
+  }
+  for (const { f, j } of traces) {
+    // 壊れた rows（配列でない・null や object でない要素）は例外で落とさず block にする。
+    if (!Array.isArray(j.rows)) { push(`trace の rows が配列でない`, f, null); continue }
+    const bad = j.rows.filter((x) => !x || typeof x !== 'object' || Array.isArray(x))
+    if (bad.length) push(`trace の rows に行として読めない要素が ${bad.length} 件ある`, f, null)
+    const seenKeys = new Set()
+    for (const r of required) {
+      const rows = j.rows.filter((x) => x && typeof x === 'object' && x.spec_id === r.id)
+      if (!rows.length) { push(`仕様 ${r.id}（${r.kind}）を受け持つ単位・性質・証拠の行が無い`, f, r.quote); continue }
+      for (const row of rows) {
+        // 同じ spec_id:unit:property の行が複数あると、どちらの証拠の版かが曖昧になり先の証拠の変化を見落とす。重複は拒む。
+        const key = `${f}\u0000${r.id}:${row.unit}:${row.property}`
+        if (seenKeys.has(key)) { push(`仕様 ${r.id} → 単位 ${row.unit} → 性質 ${row.property} の行が trace に重複している`, f, r.quote); continue }
+        seenKeys.add(key)
+        const unit = (design.units || []).find((u) => u.id === row.unit)
+        if (!unit) { push(`仕様 ${r.id} の行の単位 ${row.unit} が run の設計に無い`, f, r.quote); continue }
+        let unitDoc
+        try { unitDoc = readAttached(stateDir, KIND.DESIGN, unit.file).path } catch (e) { push(`仕様 ${r.id} → 単位 ${unit.id}: 単位の文書を照らせない: ${e.message}`, f, r.quote, unit.id); continue }
+        const ev = checkDesignEvidence({ dir: path.resolve(path.dirname(f), String(row.evidence || '')), property: row.property, unitFile: unitDoc, specFile: r.path, specId: r.id, specLine: r.line })
+        versions[`${f}:${r.id}:${unit.id}:${row.property}`] = ev.version
+        const probs = [...ev.problems]
+        if (row.design_hash !== unit.design_hash) probs.push(`証拠が古い: 単位 ${unit.id} の設計（design_hash ${unit.design_hash}）が証拠の版（${row.design_hash ?? '無し'}）と違う`)
+        for (const p of probs) push(`仕様 ${r.id} → 単位 ${unit.id} → 性質 ${row.property}: ${p}`, unitDoc, r.quote, unit.id)
+      }
+    }
+  }
+  return done()
+}
+
+function designTraceFindings(L, stateDir, stage, hand) {
+  const required = traceRequiredIds(basisLayerFiles(L, 'spec'))
+  return designTraceFor({ required, traceFiles: handTargetFiles(L, stage, hand).filter((f) => f.endsWith('.json')), stateDir })
+}
+
 // goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
 const GOAL_TEXT_REL = 'out/goal/goal.json'
 const uniq = (xs) => [...new Set(xs)]
@@ -546,6 +644,8 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
       rules: (L.stage_rules && L.stage_rules[stage]) || null,
       // 場合の照合だけが場合の固定を条件に持つ（他の検査の指紋は変えない）。
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
+      // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
+      ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, stage, hand).version } : {}),
     }))
   }
   return { goal: goalVer, basis, target, check: checkHash }
@@ -936,8 +1036,8 @@ function cmdRecordHand(o) {
     if (loomWrites && method !== 'machine') throw new LedgerError(`loom の機械検査 ${checkName} の --method は machine: ${method}`)
     // 指摘を渡さない loom の機械検査を指摘 0 件として確定させない（指摘が無いことは空の配列で明示する）。
     // 場合の照合は loom が自分で計算する（呼び手の指摘を受けない）。
-    const computed = loomWrites && checkName === 'case_coverage'
-    if (computed && o['findings-file'] !== undefined) throw new LedgerError('case_coverage の指摘は loom が場合と生成物から計算する（--findings-file を受けない）')
+    const computed = loomWrites && (checkName === 'case_coverage' || checkName === 'design_trace')
+    if (computed && o['findings-file'] !== undefined) throw new LedgerError(`${checkName} の指摘は loom が対象と証拠から計算する（--findings-file を受けない）`)
     if (loomWrites && !computed && o['findings-file'] === undefined) throw new LedgerError(`loom の機械検査 ${checkName} の手は --findings-file が要る（指摘が無ければ [] を渡す）`)
 
     const run = H.runOf('loom')
@@ -956,9 +1056,25 @@ function cmdRecordHand(o) {
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
     let caseCount = null
+    let traceInfo = null
     if (loomWrites) {
       let rawFindings
-      if (computed) {
+      if (computed && checkName === 'design_trace') {
+        const t = designTraceFindings(L, stateDir, stage, hand)
+        rawFindings = t.findings
+        traceInfo = { findings: t.findings.length, required: t.required.map((r) => r.id), rework: t.rework }
+        // 読めない印は照合していない。指摘 0 件を検査済みとして扱わず、報告に未検査と開示する。
+        const unreadable = traceUnreadableMarks(basisLayerFiles(L, 'spec'))
+        if (unreadable.length) {
+          const note = `仕様→設計→性質→証拠の照合（design_trace）は次の行の印を読めず未検査: ${unreadable.map((u) => `${u.path}:${u.line}`).join('、')}。受ける形は、行頭か箇条書き（-・*）か見出し（#〜######）の記号の直後の ID（例 SP-PAY-001）と、その直後の [${TRACE_KINDS.join('|')}]`
+          if (!L.notes.includes(note)) L.notes.push(note)
+        }
+        // 精緻化の要る仕様の ID（状態遷移・組み合わせ・不変条件の印）が無ければ形式検証を流さない。理由を記録し、止めない。
+        if (!t.required.length && !unreadable.length) {
+          const note = '仕様→設計→性質→証拠の照合（design_trace）は対象無し: 仕様の層に状態遷移・組み合わせ・不変条件の印の付いた ID が無いので fm-run を流していない'
+          if (!L.notes.includes(note)) L.notes.push(note)
+        }
+      } else if (computed) {
         rawFindings = caseCoverageFindings(L, stage, hand)
         caseCount = rawFindings.length
         // --cases の無い run では場合を照らしていない。指摘 0 件を場合の検査済みとして扱わず、報告に未検査と開示する。
@@ -990,7 +1106,7 @@ function cmdRecordHand(o) {
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
     persist(H, L, { ...snap, todo })
-    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }) }
+    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }), ...(traceInfo ? { design_trace: traceInfo } : {}) }
   }))
 }
 

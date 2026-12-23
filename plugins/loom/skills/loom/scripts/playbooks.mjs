@@ -81,7 +81,7 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skill: 'design' }),
     generator: Object.freeze({ skill: 'implement' }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze(['design_spec']), llm: 'audit' }),
+      hand2: Object.freeze({ machine: Object.freeze(['design_spec', 'design_trace']), llm: 'audit' }),
       hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit', repro: true }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),

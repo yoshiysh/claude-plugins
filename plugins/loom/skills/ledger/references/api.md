@@ -455,7 +455,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 |---|---|---|
 | `AUDIT_FINDINGS` | audit（LLM の検査） | `llm` |
 | `VERIFY_FINDINGS` | verify（機械の検査） | `VERIFY_CHECKS`: `before`（実装の前に落ちること）・`full`（check・テスト・変異・測定）・`repro`（振る舞いの指摘の再現） |
-| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する） |
+| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する） |
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 

@@ -73,7 +73,7 @@ function completeHand(s, h) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [] }
     writeFileSync(path.join(d, findingsFile(doc)), JSON.stringify(doc, null, 1))
   }
-  const ff = review && viaLoom ? ['--findings-file', (() => {
+  const ff = review && viaLoom && !['case_coverage', 'design_trace'].includes(h.check) ? ['--findings-file', (() => {
     const p = path.join(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`)
     writeFileSync(p, '[]')
     return p
