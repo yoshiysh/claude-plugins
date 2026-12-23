@@ -8,7 +8,7 @@ use crate::types;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// 複数ファイルを持つ状態空間のディレクトリ（正本。`contract_rel_path` と `ledger.rs` の両方がここを使う）。
 pub fn multi_file_dir(space: &str) -> Option<&'static str> {
@@ -42,6 +42,17 @@ pub fn contract_rel_path(space: &str, item_id: Option<&str>) -> Result<String, I
         .filter(|s| is_valid_id(s))
         .ok_or_else(|| InputError::new(format!("{space} には有効な item_id が要る")))?;
     Ok(format!("{dir}/{id}.json"))
+}
+
+/// 契約に書かれた `state_dir` 相対の path を解決する（`..` と絶対パスを拒む）。
+pub(crate) fn resolve_in_state_dir(state_dir: &Path, rel: &str) -> Result<PathBuf, InputError> {
+    let p = Path::new(rel);
+    if p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(InputError::new(format!(
+            "path が state_dir の外を指している: {rel}"
+        )));
+    }
+    Ok(state_dir.join(p))
 }
 
 pub fn pascal_case(s: &str) -> String {

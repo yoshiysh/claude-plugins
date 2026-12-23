@@ -194,8 +194,8 @@ fn the_record_ties_the_theorem_inputs_and_log_together() {
     );
     let rec: Value =
         serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
-    // 計画と、session の全ての入力
-    assert_eq!(rec["meta"]["input_digests"].as_array().unwrap().len(), 4);
+    // 計画、モデルの契約、session の全ての入力
+    assert_eq!(rec["meta"]["input_digests"].as_array().unwrap().len(), 5);
 }
 
 /// Isabelle を起こす前に拒む入力。偽の isabelle は、呼ばれれば成功を返す。
@@ -471,6 +471,52 @@ fn without_isabelle_the_check_is_unavailable_and_a_changed_target_loses_its_proo
     case.statement = r#""n \<in> reach \<Longrightarrow> odd n""#.into();
     case.write(&dir);
     assert_eq!(run(&dir, "/usr/bin:/bin").pair(), ("未実行", "-"));
+}
+
+/// 入力を拒んだ `未実行` の記録は再利用しない。検証器が無くなれば、その理由の記録に替わる。
+#[test]
+fn a_refused_record_is_not_reused_when_isabelle_is_gone() {
+    let dir = temp_dir("refused-then-absent");
+    let mut case = Case::reach();
+    case.theorem = "absent".into();
+    case.write(&dir);
+    let refused = run(&dir, &fake(&dir, "receipt proved"));
+    assert_eq!(refused.pair(), ("未実行", "theorem_missing"));
+    let out = run_output(&dir, "/usr/bin:/bin");
+    assert_eq!(out["reused"], json!([]), "{out}");
+    let rec: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
+    assert_eq!(
+        rec["payload"]["unavailable_reason"]["code"],
+        json!("executable_not_found"),
+        "{rec}"
+    );
+}
+
+/// 対象外の `未実行` は、証明の記録（proof）が無くても、入力を拒んだものでも、今の入力の記録なら残す。
+#[test]
+fn a_narrowed_run_keeps_the_not_run_record_of_an_isabelle_check() {
+    let mut refused = Case::reach();
+    refused.theorem = "absent".into();
+    for (label, case, want) in [
+        ("unavailable", Case::reach(), ("未実行", "-")),
+        ("refused", refused, ("未実行", "theorem_missing")),
+    ] {
+        let dir = temp_dir(&format!("narrow-{label}"));
+        case.write(&dir);
+        let path = match label {
+            "refused" => fake(&dir, "receipt proved"),
+            _ => "/usr/bin:/bin".to_string(),
+        };
+        assert_eq!(run(&dir, &path).pair(), want, "{label}");
+        let rec = dir.join("out/checks/c1.json");
+        let before = fs::read(&rec).unwrap();
+        let req = json!({ "state_dir": dir, "adapter": "z3" });
+        let env = [("PATH", "/usr/bin:/bin")];
+        let o = run_env(&["run-checks"], &req.to_string(), &env);
+        assert_eq!(o.code, Some(0), "{label}: {}", o.stderr);
+        assert_eq!(fs::read(&rec).unwrap(), before, "{label}");
+    }
 }
 
 fn alive(pid: &str) -> bool {

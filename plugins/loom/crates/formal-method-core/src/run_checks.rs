@@ -6,7 +6,7 @@
 //! atomic write で確定する（INV-V2・INV-V4）。
 
 use crate::adapter_isabelle::{self, Admitted, ModelTarget, ProofReport, ProofResult, Rejection};
-use crate::contract::{contract_rel_path, validate_against_def};
+use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::process::run_process;
 use crate::request::is_valid_id;
@@ -75,8 +75,13 @@ struct PlannedCheck {
     input_refs: Vec<String>,
 }
 
-struct ModelPropClauses {
-    clauses: Vec<ClauseSpec>,
+impl PlannedCheck {
+    fn property_key(&self) -> PropertyKey {
+        (
+            self.model_id.clone().unwrap_or_default(),
+            self.target_id.clone().unwrap_or_default(),
+        )
+    }
 }
 
 /// 検査に使える時間予算（ミリ秒、`clock.mjs` の `reserveMs` と同規則）。
@@ -117,77 +122,106 @@ fn read_json_file(path: &Path, label: &str) -> Result<(Value, String), InputErro
     Ok((val, digest))
 }
 
-/// `state_dir` 相対の入力参照を安全に解決して読み込む（`..` や絶対パスを拒否）。
-fn resolve_input_ref(state_dir: &Path, rel: &str) -> Result<PathBuf, InputError> {
-    let p = Path::new(rel);
-    if p.is_absolute()
-        || p.components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(InputError::new(format!(
-            "input_ref が state_dir の外を指している: {rel}"
-        )));
-    }
-    Ok(state_dir.join(p))
-}
-
 /// `out/models/*.json` のパスを名前順に返す。無ければ空。
-fn model_paths(state_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(state_dir.join("out").join("models")) else {
-        return Vec::new();
+fn model_paths(state_dir: &Path) -> Result<Vec<PathBuf>, InputError> {
+    let unreadable = |e: std::io::Error| InputError::new(format!("out/models を列挙できない: {e}"));
+    let entries = match fs::read_dir(state_dir.join("out").join("models")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other.map_err(unreadable)?,
     };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .collect();
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(unreadable)?.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("json") {
+            paths.push(path);
+        }
+    }
     paths.sort();
-    paths
+    Ok(paths)
 }
 
-/// `state_dir/out/models/*.json` を `ContractModel`（INV-V4）で検証して読み込み、`model_property_id -> clauses` を集める。
-fn load_model_clauses(state_dir: &Path) -> Result<BTreeMap<String, ModelPropClauses>, InputError> {
-    let mut map = BTreeMap::new();
-    for path in model_paths(state_dir) {
-        let label = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("model.json");
-        let (val, _) = read_json_file(&path, &format!("out/models/{label}"))?;
+/// (`model_id`, 性質の id)。性質の id だけでは、検査の指紋に入らない別のモデルの性質と取り違える。
+type PropertyKey = (String, String);
+
+/// `out/models/*.json` から検査が使うもの。指紋と同じ bytes から作る。
+#[derive(Default)]
+struct Models {
+    /// `model_id` ごとの、契約ファイルの指紋（名前順）。
+    digests: BTreeMap<String, Vec<Value>>,
+    clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
+    /// tla+ の性質の (`query_ref`, `config_ref`)。TLC が読む入力を、`check-model` が照らした値と突き合わせる正本。
+    tla_inputs: BTreeMap<PropertyKey, (String, String)>,
+    /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
+    isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
+}
+
+/// `out/models/*.json` を `ContractModel`（INV-V4）で検証して読み込む。
+fn load_models(state_dir: &Path) -> Result<Models, InputError> {
+    let mut models = Models::default();
+    for path in model_paths(state_dir)? {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let rel = format!("out/models/{name}");
+        let (val, digest) = read_json_file(&path, &rel)?;
         let problems = validate_against_def("ContractModel", &val);
         if !problems.is_empty() {
             return Err(InputError::new(format!(
-                "out/models/{label} が ContractModel に合わない: {}",
+                "{rel} が ContractModel に合わない: {}",
                 problems.join("; ")
             )));
         }
-        let Some(props) = val["payload"].get("properties").and_then(Value::as_array) else {
-            continue;
-        };
-        for prop in props {
-            let Some(pid) = prop.get("id").and_then(Value::as_str) else {
+        let payload = &val["payload"];
+        let model_id = payload["model_id"].as_str().unwrap_or_default();
+        models
+            .digests
+            .entry(model_id.to_string())
+            .or_default()
+            .push(json!({ "contract": "model", "path": rel, "digest": digest }));
+        for prop in payload["properties"].as_array().into_iter().flatten() {
+            let Some(id) = prop["id"].as_str() else {
                 continue;
             };
-            let Some(clauses_arr) = prop.get("clauses").and_then(Value::as_array) else {
-                continue;
-            };
-            let clauses: Vec<ClauseSpec> = clauses_arr
-                .iter()
+            let key = (model_id.to_string(), id.to_string());
+            let clauses: Vec<ClauseSpec> = prop["clauses"]
+                .as_array()
+                .into_iter()
+                .flatten()
                 .filter_map(|c| {
-                    let name = c.get("name").and_then(Value::as_str)?.to_string();
-                    let role = c
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .unwrap_or("rule")
-                        .to_string();
-                    Some(ClauseSpec { name, role })
+                    Some(ClauseSpec {
+                        name: c["name"].as_str()?.to_string(),
+                        role: c["role"].as_str().unwrap_or("rule").to_string(),
+                    })
                 })
                 .collect();
             if !clauses.is_empty() {
-                map.insert(pid.to_string(), ModelPropClauses { clauses });
+                models.clauses.insert(key.clone(), clauses);
+            }
+            match payload["formalism"].as_str() {
+                Some("tla+") => {
+                    if let (Some(q), Some(c)) = (
+                        prop["query_ref"].as_str().filter(|q| q.ends_with(".tla")),
+                        prop["config_ref"].as_str().filter(|c| c.ends_with(".cfg")),
+                    ) {
+                        models
+                            .tla_inputs
+                            .insert(key, (q.to_string(), c.to_string()));
+                    }
+                }
+                Some("isabelle-hol") => {
+                    models
+                        .isabelle_targets
+                        .entry(key)
+                        .or_default()
+                        .push(ModelTarget {
+                            model_id: model_id.to_string(),
+                            query_ref: prop["query_ref"].as_str().map(String::from),
+                            target: prop["isabelle"].clone(),
+                        });
+                }
+                _ => {}
             }
         }
     }
-    Ok(map)
+    Ok(models)
 }
 
 /// `out/plan.json` の `payload` から実行対象の検査一覧（`checks` + `sanity` + `mutations`）を組み立てる。
@@ -377,10 +411,190 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
     Ok(out)
 }
 
+/// 検査を流せない理由。検証器の有無によらず、今の入力だけで決まる。
+enum Refusal {
+    /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
+    Unreadable(String),
+    /// TLC の入力がモデルの契約と食い違う。
+    TlcContract(String),
+    Isabelle(Rejection),
+}
+
+impl Refusal {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Unreadable(reason) | Self::TlcContract(reason) => reason,
+            Self::Isabelle(r) => &r.detail,
+        }
+    }
+}
+
+/// 計画の 1 検査を、今の入力に照らした結果。
+struct EvaluatedCheck {
+    item: PlannedCheck,
+    query: String,
+    digests: Vec<Value>,
+    /// 流せるか。`Admitted` は Isabelle の検査だけが持つ。
+    admission: Result<Option<Admitted>, Refusal>,
+}
+
+impl EvaluatedCheck {
+    fn new(state_dir: &Path, item: PlannedCheck, plan_digest: &Value, models: &Models) -> Self {
+        let mut digests = vec![plan_digest.clone()];
+        if let Some(own) = item.model_id.as_ref().and_then(|m| models.digests.get(m)) {
+            digests.extend_from_slice(own);
+        }
+        let mut query = String::new();
+        let mut texts: BTreeMap<String, String> = BTreeMap::new();
+        let mut read_err: Option<String> = None;
+        for r in &item.input_refs {
+            let read = resolve_in_state_dir(state_dir, r)
+                .map_err(|e| e.line().to_string())
+                .and_then(|p| fs::read(p).map_err(|e| format!("入力 {r} を読めない: {e}")));
+            match read {
+                Ok(bytes) => {
+                    digests.push(json!({
+                        "contract": "model",
+                        "path": r,
+                        "digest": sha256_bytes(&bytes),
+                    }));
+                    if !query.is_empty() && !query.ends_with('\n') {
+                        query.push('\n');
+                    }
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    query.push_str(&text);
+                    texts.insert(r.clone(), text);
+                }
+                Err(e) => {
+                    read_err = Some(e);
+                    break;
+                }
+            }
+        }
+        let is_isabelle = item.adapter == crate::methods::ADAPTER_ISABELLE;
+        let admission = match read_err {
+            Some(e) if is_isabelle => Err(Refusal::Isabelle(Rejection::new(
+                ProofResult::StaleInput,
+                e,
+            ))),
+            Some(e) => Err(Refusal::Unreadable(e)),
+            None if is_isabelle => isabelle_target(models, &item)
+                .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
+                .map(Some)
+                .map_err(Refusal::Isabelle),
+            None if item.adapter == crate::methods::ADAPTER_TLC => {
+                match tlc_inputs_defect(models, &item) {
+                    Some(reason) => Err(Refusal::TlcContract(reason)),
+                    None => Ok(None),
+                }
+            }
+            None => Ok(None),
+        };
+        Self {
+            item,
+            query,
+            digests,
+            admission,
+        }
+    }
+
+    /// 残してはならない記録があれば、その理由を返す。
+    fn stale_record_reason(&self, state_dir: &Path) -> Result<Option<String>, InputError> {
+        let path = state_dir.join(contract_rel_path("checks", Some(&self.item.id))?);
+        let bytes = match fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            other => other.ok(),
+        };
+        let Some(record) = bytes.as_deref().and_then(parse_record) else {
+            return Ok(Some("前回の記録が壊れている".to_string()));
+        };
+        if record["meta"]["input_digests"].as_array() != Some(&self.digests) {
+            return Ok(Some("前回の記録の指紋が今の入力と違う".to_string()));
+        }
+        // 指紋は CLI の照合の規則の版を含まないので、指紋が同じでも、今の規則が拒む入力の結果がありうる
+        Ok(match &self.admission {
+            Err(refusal) if record["payload"]["verdict"] != "未実行" => {
+                Some(refusal.reason().to_string())
+            }
+            _ => None,
+        })
+    }
+
+    /// 既存の `out/checks/<id>.json` が今の入力の結果なら、その判定を返す（新 D4 再利用）。
+    fn reusable_verdict(&self, state_dir: &Path) -> Option<String> {
+        let admitted = self.admission.as_ref().ok()?;
+        let rel = contract_rel_path("checks", Some(&self.item.id)).ok()?;
+        let record = parse_record(&fs::read(state_dir.join(rel)).ok()?)?;
+        if record["meta"]["input_digests"].as_array() != Some(&self.digests) {
+            return None;
+        }
+        let payload = &record["payload"];
+        // 検証器が無くて書いた記録は結果でない。環境が整ったら流し直す
+        if !payload["unavailable_reason"].is_null() {
+            return None;
+        }
+        if let Some(a) = admitted
+            && payload["proof"]["target_digest"].as_str() != Some(a.target_digest.as_str())
+        {
+            return None;
+        }
+        payload["verdict"].as_str().map(String::from)
+    }
+}
+
+fn parse_record(bytes: &[u8]) -> Option<Value> {
+    let record: Value = serde_json::from_slice(bytes).ok()?;
+    validate_against_def("ContractChecks", &record)
+        .is_empty()
+        .then_some(record)
+}
+
+/// 今の入力のものでない記録を消し、消した検査の id と理由を返す。1 つでも消せなければ `Err`。
+fn remove_stale_records(
+    state_dir: &Path,
+    checks: &[EvaluatedCheck],
+) -> Result<BTreeMap<String, String>, InputError> {
+    let mut candidates = Vec::new();
+    for check in checks {
+        if check.stale_record_reason(state_dir)?.is_some() {
+            let rel = contract_rel_path("checks", Some(&check.item.id))?;
+            candidates.push((check, rel));
+        }
+    }
+    let mut removed = BTreeMap::new();
+    if candidates.is_empty() {
+        return Ok(removed);
+    }
+    let _lock = StateLock::acquire(state_dir).map_err(|e| {
+        let targets: Vec<String> = candidates
+            .iter()
+            .map(|(c, rel)| format!("検査 {}（{rel}）", c.item.id))
+            .collect();
+        InputError::new(format!(
+            "{} の前回の記録を消せない: {}",
+            targets.join("、"),
+            e.message()
+        ))
+    })?;
+    for (check, rel) in candidates {
+        // ロックを待つ間に、別の実行が記録を書き直していることがある
+        let Some(reason) = check.stale_record_reason(state_dir)? else {
+            continue;
+        };
+        let id = &check.item.id;
+        fs::remove_file(state_dir.join(&rel)).map_err(|e| {
+            InputError::new(format!(
+                "検査 {id}（{rel}）の前回の記録を消せない: {e}（消す理由: {reason}）"
+            ))
+        })?;
+        removed.insert(id.clone(), reason);
+    }
+    Ok(removed)
+}
+
 /// 実行しなかった検査と、その理由。
 struct NotRun {
-    item: PlannedCheck,
-    digests: Vec<Value>,
+    check: EvaluatedCheck,
     why: NotRunWhy,
 }
 
@@ -391,115 +605,26 @@ enum NotRunWhy {
     Rejected(Rejection),
 }
 
-/// 既存の `out/checks/<id>.json` が有効かつ `input_digests` が一致していれば、その判定を返す（新 D4 再利用）。
-fn try_reuse_existing(
-    state_dir: &Path,
-    check_id: &str,
-    expected_digests: &[Value],
-) -> Option<String> {
-    let rel = contract_rel_path("checks", Some(check_id)).ok()?;
-    let path = state_dir.join(&rel);
-    let bytes = fs::read(&path).ok()?;
-    let val: Value = serde_json::from_slice(&bytes).ok()?;
-    if !validate_against_def("ContractChecks", &val).is_empty() {
-        return None;
-    }
-    let cur_digests = val
-        .get("meta")
-        .and_then(|m| m.get("input_digests"))
-        .and_then(Value::as_array)?;
-    if cur_digests.as_slice() != expected_digests {
-        return None;
-    }
-    // 検証器が無くて書いた記録は結果でない。環境が整ったら流し直す
-    if val["payload"]
-        .get("unavailable_reason")
-        .is_some_and(|r| !r.is_null())
-    {
-        return None;
-    }
-    val.get("payload")
-        .and_then(|p| p.get("verdict"))
-        .and_then(Value::as_str)
-        .map(String::from)
-}
-
 /// パスの最後の要素から最後の拡張子を除いた名前。cfg と主の .tla の同名の判定に使う。
 fn file_stem(path: &str) -> &str {
     let f = path.rsplit('/').next().unwrap_or(path);
     f.rsplit_once('.').map_or(f, |(s, _)| s)
 }
 
-/// `out/models/*.json` を名前順に読む。読めないものは飛ばす。
-fn read_models(state_dir: &Path) -> Vec<Value> {
-    model_paths(state_dir)
-        .iter()
-        .filter_map(|p| serde_json::from_slice(&fs::read(p).ok()?).ok())
-        .collect()
-}
-
-/// `out/models/*.json` の tla+ モデルの性質 `id -> (query_ref, config_ref)`。TLC が読む入力を、`check-model` が照らした値と突き合わせる正本。
-fn load_tla_inputs(state_dir: &Path) -> BTreeMap<String, (String, String)> {
-    let mut map = BTreeMap::new();
-    for val in read_models(state_dir) {
-        let payload = &val["payload"];
-        if payload["formalism"].as_str() != Some("tla+") {
-            continue;
-        }
-        for prop in payload["properties"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(q), Some(c)) = (
-                prop["id"].as_str(),
-                prop["query_ref"].as_str().filter(|q| q.ends_with(".tla")),
-                prop["config_ref"].as_str().filter(|c| c.ends_with(".cfg")),
-            ) {
-                map.insert(id.to_string(), (q.to_string(), c.to_string()));
-            }
-        }
-    }
-    map
-}
-
-/// (`model_id`, 性質の id) ごとの対象。
-type IsabelleTargets = BTreeMap<(String, String), Vec<ModelTarget>>;
-
-/// `out/models/*.json` の isabelle-hol モデルの性質。計画でなくモデルの確定版を正本にする。
-/// 同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
-fn load_isabelle_targets(state_dir: &Path) -> IsabelleTargets {
-    let mut map = IsabelleTargets::new();
-    for val in read_models(state_dir) {
-        let payload = &val["payload"];
-        if payload["formalism"].as_str() != Some("isabelle-hol") {
-            continue;
-        }
-        for prop in payload["properties"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(model_id)) = (prop["id"].as_str(), payload["model_id"].as_str())
-            {
-                map.entry((model_id.to_string(), id.to_string()))
-                    .or_default()
-                    .push(ModelTarget {
-                        model_id: model_id.to_string(),
-                        query_ref: prop["query_ref"].as_str().map(String::from),
-                        target: prop["isabelle"].clone(),
-                    });
-            }
-        }
-    }
-    map
-}
-
 /// 計画の検査が指す対象。`model_id` と `target_id` の組がちょうど 1 つの性質を指すときだけ返す。
 fn isabelle_target<'a>(
-    targets: &'a IsabelleTargets,
+    models: &'a Models,
     item: &PlannedCheck,
 ) -> Result<&'a ModelTarget, Rejection> {
-    let model_id = item.model_id.clone().unwrap_or_default();
-    let target_id = item.target_id.clone().unwrap_or_default();
+    let key = item.property_key();
+    let (model_id, target_id) = &key;
     let label = format!(
         "検査 {} の model_id {model_id:?}・target_id {target_id:?} の性質",
         item.id
     );
-    match targets
-        .get(&(model_id, target_id))
+    match models
+        .isabelle_targets
+        .get(&key)
         .map_or(&[][..], Vec::as_slice)
     {
         [one] => Ok(one),
@@ -517,28 +642,17 @@ fn isabelle_target<'a>(
     }
 }
 
-/// 確定済みの記録が今の対象のものか。`input_digests` に `out/models` は入らないので、記録の対象の指紋と比べる。
-fn proof_record_is_current(state_dir: &Path, check_id: &str, target_digest: &str) -> bool {
-    contract_rel_path("checks", Some(check_id))
-        .ok()
-        .and_then(|rel| fs::read(state_dir.join(rel)).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .is_some_and(|v| v["payload"]["proof"]["target_digest"].as_str() == Some(target_digest))
-}
-
 /// TLC の検査の `input_refs` が、モデルの契約の `query_ref`・`config_ref` を含み、同名であること。違えば理由を返す。
-fn tlc_inputs_defect(
-    tla: &BTreeMap<String, (String, String)>,
-    target_id: &str,
-    refs: &[String],
-) -> Option<String> {
-    let Some((q, c)) = tla.get(target_id) else {
+fn tlc_inputs_defect(models: &Models, item: &PlannedCheck) -> Option<String> {
+    let key = item.property_key();
+    let Some((q, c)) = models.tla_inputs.get(&key) else {
+        let (model_id, target_id) = &key;
         return Some(format!(
-            "性質 {target_id} が out/models の tla+ モデルに無い、または config_ref が無い（TLC の入力を照らせない）"
+            "モデル {model_id} の性質 {target_id} が out/models の tla+ モデルに無い、または config_ref が無い（TLC の入力を照らせない）"
         ));
     };
     for x in [q, c] {
-        if !refs.contains(x) {
+        if !item.input_refs.contains(x) {
             return Some(format!(
                 "input_refs にモデルの契約の {x} が無い（check-model が照らしたファイルと違う入力は流さない）"
             ));
@@ -549,7 +663,7 @@ fn tlc_inputs_defect(
 }
 
 /// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
-/// 入力は計画の `input_refs`（`resolve_input_ref` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
+/// 入力は計画の `input_refs`（`resolve_in_state_dir` が state_dir の外を拒む）だけ。主の `.tla` は cfg と同じ名前のもの（無ければ Err。照合済みの入力では query_ref がそれ）。
 fn prepare_tlc_job(
     state_dir: &Path,
     check_id: &str,
@@ -591,7 +705,7 @@ fn prepare_tlc_job_inner(
     let mut tlas: Vec<String> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for r in input_refs {
-        let src = resolve_input_ref(state_dir, r).map_err(|e| e.line().to_string())?;
+        let src = resolve_in_state_dir(state_dir, r).map_err(|e| e.line().to_string())?;
         let name = src
             .file_name()
             .and_then(|n| n.to_str())
@@ -910,21 +1024,43 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .clone()
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
 
-    // 3. 計画の検査を adapter で絞り、使う adapter ごとに道具を準備する
+    // 3. 計画の全検査を今の入力に照らし、絞り込みの対象外も含めて古い記録を消す
+    let models = load_models(&state_dir)?;
+    let plan_input = json!({ "contract": "plan", "path": plan_rel, "digest": plan_digest });
+    let evaluated: Vec<EvaluatedCheck> = extract_planned_checks(&plan_doc["payload"])?
+        .into_iter()
+        .map(|item| EvaluatedCheck::new(&state_dir, item, &plan_input, &models))
+        .collect();
+    let removed = remove_stale_records(&state_dir, &evaluated)?;
+
+    // 4. 検査を adapter で絞り、使う adapter ごとに道具を準備する
     // 流す検査は adapter と only_check_ids の両方で絞る（使わない adapter の準備を問わない）
     let only_set: Option<BTreeSet<String>> = parsed
         .only_check_ids
         .as_ref()
         .map(|ids| ids.iter().cloned().collect());
-    let planned: Vec<PlannedCheck> = extract_planned_checks(&plan_doc["payload"])?
-        .into_iter()
-        .filter(|p| parsed.adapter.as_deref().is_none_or(|a| a == p.adapter))
-        .filter(|p| only_set.as_ref().is_none_or(|o| o.contains(&p.id)))
+    let (planned, untargeted): (Vec<EvaluatedCheck>, Vec<EvaluatedCheck>) =
+        evaluated.into_iter().partition(|c| {
+            parsed
+                .adapter
+                .as_deref()
+                .is_none_or(|a| a == c.item.adapter)
+                && only_set.as_ref().is_none_or(|o| o.contains(&c.item.id))
+        });
+    let mut skipped: Vec<Value> = untargeted
+        .iter()
+        .filter_map(|c| {
+            let reason = removed.get(&c.item.id)?;
+            Some(json!({
+                "check_id": c.item.id,
+                "reason": format!("流す対象の外だが、前回の記録を消した: {reason}"),
+            }))
+        })
         .collect();
     let mut used: Vec<&'static str> = Vec::new();
     for id in tools::ALL {
         let wanted = parsed.adapter.as_deref().is_none_or(|a| a == id);
-        let in_plan = planned.iter().any(|p| p.adapter == id);
+        let in_plan = planned.iter().any(|c| c.item.adapter == id);
         // 検査が 1 つも無い計画でも、指定が無ければ z3 の準備は確かめる（従来と同じ）
         let default_probe = planned.is_empty() && id == DEFAULT_ADAPTER;
         if wanted && (in_plan || default_probe) {
@@ -984,17 +1120,13 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     };
     let preparation_ms = prepared.as_ref().map_or(0, |p| p.elapsed_ms);
 
-    // 4. 計画とモデル節の読み込み（全実行で共有する単調時計の絶対期限を 1 つ作る）
-    let model_clauses = load_model_clauses(&state_dir)?;
-    let tla_inputs = load_tla_inputs(&state_dir);
-    let isabelle_targets = load_isabelle_targets(&state_dir);
+    // 5. 流す検査を決める（全実行で共有する単調時計の絶対期限を 1 つ作る）
     let deadline = parsed
         .budget_seconds
         .map(|s| run_started + Duration::from_millis(usable_budget_ms(s)));
 
     let mut reused = Vec::new();
     let mut precomputed_verdicts: BTreeMap<String, String> = BTreeMap::new();
-    let mut skipped = Vec::new();
     let mut not_run: Vec<NotRun> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
     let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, PathBuf)> = BTreeMap::new();
@@ -1005,126 +1137,48 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .unwrap_or_default();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
-    for item in planned {
-        let mut query = String::new();
-        let mut digests = vec![json!({
-            "contract": "plan",
-            "path": plan_rel,
-            "digest": plan_digest,
-        })];
-        let mut read_err: Option<String> = None;
-        let mut texts: BTreeMap<String, String> = BTreeMap::new();
-        for r in &item.input_refs {
-            match resolve_input_ref(&state_dir, r).and_then(|p| {
-                fs::read(&p)
-                    .map(|b| (r.clone(), b))
-                    .map_err(|e| InputError::new(format!("入力 {r} を読めない: {e}")))
-            }) {
-                Ok((rel_path, bytes)) => {
-                    digests.push(json!({
-                        "contract": "model",
-                        "path": rel_path,
-                        "digest": sha256_bytes(&bytes),
-                    }));
-                    if !query.is_empty() && !query.ends_with('\n') {
-                        query.push('\n');
-                    }
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    query.push_str(&text);
-                    texts.insert(r.clone(), text);
-                }
-                Err(e) => {
-                    read_err = Some(e.line().to_string());
-                    break;
-                }
-            }
-        }
-        // Isabelle の対象は、記録の再利用より先に毎回照らす。今の対象のものでない記録は、下で消す
-        let mut admitted: Option<Admitted> = None;
-        let mut rejected: Option<Rejection> = None;
-        let mut stale: Option<String> = None;
-        if item.adapter == crate::methods::ADAPTER_ISABELLE {
-            let verdict = match &read_err {
-                Some(e) => Err(Rejection::new(ProofResult::StaleInput, e.clone())),
-                None => isabelle_target(&isabelle_targets, &item)
-                    .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts)),
-            };
-            match verdict {
-                Ok(a) => {
-                    if !proof_record_is_current(&state_dir, &item.id, &a.target_digest) {
-                        stale = Some("対象が前回の記録と違う".to_string());
-                    }
-                    admitted = Some(a);
-                }
-                Err(r) => {
-                    stale = Some(r.detail.clone());
-                    rejected = Some(r);
-                }
-            }
-        } else if let Some(err) = read_err {
-            skipped.push(json!({
-                "check_id": item.id,
-                "reason": err,
-            }));
-            continue;
-        }
-
-        // TLC の入力がモデルの契約と違う（契約に性質が無い場合も含む）検査は、記録の再利用より先に止める。
-        // 指紋に out/models は入らないので、前回の記録は常に消す（古い成功が status・集約に残らないように）。
-        // 検証器があれば skipped、無ければ未実行の経路が新しい記録を書く。
-        if item.adapter == crate::methods::ADAPTER_TLC {
-            stale = tlc_inputs_defect(
-                &tla_inputs,
-                item.target_id.as_deref().unwrap_or(""),
-                &item.input_refs,
-            );
-        }
-        let stale_record = stale.is_some();
-        if let Some(reason) = stale {
-            if let Ok(rel) = contract_rel_path("checks", Some(&item.id))
-                && let Err(e) = fs::remove_file(state_dir.join(rel))
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                skipped.push(json!({
-                    "check_id": item.id,
-                    "reason": format!("{reason}（前回の記録を消せない: {e}）"),
-                }));
-                continue;
-            }
-            let available = !unavailable.contains_key(&item.adapter);
-            if let Some(r) = rejected.filter(|_| available) {
+    for check in planned {
+        let unavailable_reason = unavailable.get(&check.item.adapter);
+        match &check.admission {
+            Err(Refusal::Isabelle(r)) if unavailable_reason.is_none() => {
                 not_run.push(NotRun {
-                    why: NotRunWhy::Rejected(r),
-                    item,
-                    digests,
+                    why: NotRunWhy::Rejected(r.clone()),
+                    check,
                 });
                 continue;
             }
-            if admitted.is_none() && available {
-                skipped.push(json!({ "check_id": item.id, "reason": reason }));
+            Err(refusal)
+                if unavailable_reason.is_none() || matches!(refusal, Refusal::Unreadable(_)) =>
+            {
+                skipped.push(json!({ "check_id": check.item.id, "reason": refusal.reason() }));
                 continue;
             }
+            _ => {}
         }
 
-        // 新 D4: 指紋一致かつ !force なら再利用
+        // 新 D4: 今の入力の結果があり、かつ !force なら再利用
         if !parsed.force
-            && !stale_record
-            && let Some(prev_verdict) = try_reuse_existing(&state_dir, &item.id, &digests)
+            && let Some(prev_verdict) = check.reusable_verdict(&state_dir)
         {
-            precomputed_verdicts.insert(item.id.clone(), prev_verdict);
-            reused.push(item.id);
+            precomputed_verdicts.insert(check.item.id.clone(), prev_verdict);
+            reused.push(check.item.id);
             continue;
         }
 
         // 検証器が無い・使えない adapter の検査は、実行せず「未実行」と理由を記録する（SP-FORMALMETHOD-007）
-        if let Some(reason) = unavailable.get(&item.adapter) {
+        if let Some(reason) = unavailable_reason {
             not_run.push(NotRun {
                 why: NotRunWhy::Unavailable(reason.clone()),
-                item,
-                digests,
+                check,
             });
             continue;
         }
+        let EvaluatedCheck {
+            item,
+            query,
+            digests,
+            admission,
+        } = check;
 
         // max_checks 制限
         if let Some(max_n) = parsed.max_checks
@@ -1156,7 +1210,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                     continue;
                 }
             }
-        } else if let Some(a) = admitted {
+        } else if let Ok(Some(a)) = admission {
             let Some((exe, version)) = isabelle_tool.as_ref() else {
                 skipped.push(json!({
                     "check_id": item.id,
@@ -1203,7 +1257,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         });
     }
 
-    // 5. 並列スケジューラでソルバ実行
+    // 6. 並列スケジューラでソルバ実行
     let checks_started = Instant::now();
     let abort_flag = Arc::new(AtomicBool::new(false));
     let dispatch = Arc::new(dispatch);
@@ -1223,7 +1277,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     }
     let checks_elapsed_ms = checks_started.elapsed().as_millis() as u64;
 
-    // 6. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
+    // 7. 反例再実行・静的確認はすべてロック無しで完了させる（StateLock の長時間占有を防ぐ）
     let exec_path_ref = prepared
         .as_ref()
         .map(|p| p.executable.clone())
@@ -1281,16 +1335,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 _ => None,
             }
         } else if planned_item.kind == "property" && verdict == "成功" {
-            match planned_item
-                .target_id
-                .as_deref()
-                .and_then(|tid| model_clauses.get(tid))
-            {
-                Some(mc) => Some(run_static_ablation(
+            match models.clauses.get(&planned_item.property_key()) {
+                Some(clauses) => Some(run_static_ablation(
                     &exec_ctx,
                     id,
                     query,
-                    &mc.clauses,
+                    clauses,
                     planned_item.tool_time_limit_seconds,
                 )),
                 None => Some(json!({
@@ -1396,12 +1446,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "schema_version": schema_version,
                 "contract_kind": "checks",
                 "run_id": run_id,
-                "input_digests": n.digests,
+                "input_digests": n.check.digests,
                 "created_at": created_at,
             },
             "payload": {
-                "check_id": n.item.id,
-                "adapter": n.item.adapter,
+                "check_id": n.check.item.id,
+                "adapter": n.check.item.adapter,
                 "verdict": verdict,
                 "end": end,
                 "evidence_paths": [],
@@ -1421,7 +1471,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         if !problems.is_empty() {
             return Err(InputError::new(format!(
                 "ContractChecks ({}) の契約スキーマ検証に失敗: {}",
-                n.item.id,
+                n.check.item.id,
                 problems.join("; ")
             )));
         }
@@ -1430,7 +1480,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         not_run_writes.push((n, contract_doc, bytes));
     }
 
-    // 7. atomic write の区間だけ StateLock を取得して書き込み、即解放する
+    // 8. atomic write の区間だけ StateLock を取得して書き込み、即解放する
     let mut executed = Vec::new();
     if !pending_writes.is_empty() || !not_run_writes.is_empty() {
         let _lock = StateLock::acquire(&state_dir)
@@ -1462,12 +1512,13 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             }));
         }
         for (n, doc, bytes) in not_run_writes {
-            let id = &n.item.id;
+            let id = &n.check.item.id;
             let rel = contract_rel_path("checks", Some(id))?;
-            // force で流し直しても、入力が同じで確定済みの本物の結果は、検証器が無いことで消さない（書かず、報告にも載せない）。
-            // 入力が変わって古くなった結果は残さない
+            // force で流し直しても、入力が同じで確定済みの本物の結果は、検証器が無いことで消さない（書かず、報告にも載せない）
             if matches!(n.why, NotRunWhy::Unavailable(_))
-                && try_reuse_existing(&state_dir, id, &n.digests).is_some_and(|v| v != "未実行")
+                && n.check
+                    .reusable_verdict(&state_dir)
+                    .is_some_and(|v| v != "未実行")
             {
                 continue;
             }
@@ -1475,7 +1526,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 .map_err(|e| InputError::new(format!("{rel} に書けない: {e:?}")))?;
             executed.push(json!({
                 "check_id": id,
-                "kind": n.item.kind,
+                "kind": n.check.item.kind,
                 "verdict": "未実行",
                 "end": doc["payload"]["end"],
                 "path": rel,
