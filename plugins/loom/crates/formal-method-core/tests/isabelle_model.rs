@@ -700,6 +700,7 @@ fn a_duplicated_property_id_is_reported_once_in_every_formalism() {
             "tla+" => {
                 case.property["query_ref"] = json!("q/Spec.tla");
                 case.property["config_ref"] = json!("q/Spec.cfg");
+                case.property["tla_property"] = json!("Inv");
                 case.texts["q/Spec.tla"] = json!(
                     "---- MODULE Spec ----\nVARIABLE x\nSpec == x = 0 /\\ [][x' = x]_x\nInv == x = 0\n====\n"
                 );

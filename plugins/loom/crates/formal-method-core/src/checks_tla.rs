@@ -1,12 +1,13 @@
 //! `check-model` の `tla+` 向けの静的な照合（#383）。TLC を走らせずに、実行の前に分かる食い違いだけを見る:
-//! モジュール名とファイル名・終端・cfg の `SPECIFICATION`/`INIT`+`NEXT`・cfg が挙げる `INVARIANT`/`PROPERTY` の定義。
+//! モジュール名とファイル名・終端・cfg の `SPECIFICATION`/`INIT`+`NEXT`・cfg が挙げる `INVARIANT`/`PROPERTY` の定義・
+//! その名前と性質の `tla_property` の一致（#390。別の名前の違反が、この性質の反例として扱われるのを防ぐ）。
 //! 構文の正しさそのものは TLC の parse（実行時の `判定以外のエラー`）に任せる。
 
 use crate::checks_common::defect;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// cfg の節の見出し（これが行頭に出たら、直前の節の名前の並びは終わる）。
+/// cfg の節の見出し（行のどこに出ても、直前の節はそこで終わる）。
 const CFG_KEYWORDS: &[&str] = &[
     "SPECIFICATION",
     "INIT",
@@ -79,39 +80,46 @@ fn defined_names(files: &BTreeMap<String, String>) -> BTreeSet<&str> {
     out
 }
 
+#[derive(Default)]
 struct Cfg {
     specification: bool,
     init: bool,
     next: bool,
-    named: Vec<String>,
+    /// `INVARIANT`・`PROPERTY` が挙げる名前。
+    named: BTreeSet<String>,
+    /// `CONSTANT` の `<-`・`=` の左辺。
+    assigned: BTreeSet<String>,
+    /// 最初の受けない文字と、その行番号。
+    unread: Option<(char, usize)>,
 }
 
 fn parse_cfg(text: &str) -> Cfg {
+    let (words, unread) = cfg_words(text);
     let mut cfg = Cfg {
-        specification: false,
-        init: false,
-        next: false,
-        named: Vec::new(),
+        unread,
+        ..Cfg::default()
     };
-    let mut collecting = false;
-    let text = strip_block_comments(text);
-    for raw in text.lines() {
-        let line = raw.split("\\*").next().unwrap_or("").trim();
-        let mut words = line.split_whitespace().peekable();
-        let Some(&first) = words.peek() else { continue };
-        if CFG_KEYWORDS.contains(&first) {
-            words.next();
-            collecting = false;
-            match first {
+    let mut section = "";
+    let mut words = words.into_iter().peekable();
+    while let Some(word) = words.next() {
+        if CFG_KEYWORDS.contains(&word) {
+            section = word;
+            match section {
                 "SPECIFICATION" => cfg.specification = true,
                 "INIT" => cfg.init = true,
                 "NEXT" => cfg.next = true,
-                "INVARIANT" | "INVARIANTS" | "PROPERTY" | "PROPERTIES" => collecting = true,
                 _ => {}
             }
+            continue;
         }
-        if collecting {
-            cfg.named.extend(words.map(str::to_string));
+        match section {
+            "INVARIANT" | "INVARIANTS" | "PROPERTY" | "PROPERTIES" => {
+                cfg.named.insert(word.to_string());
+            }
+            "CONSTANT" | "CONSTANTS" if matches!(words.peek(), Some(&("<-" | "="))) => {
+                cfg.assigned.insert(word.to_string());
+            }
+            _ => {}
         }
     }
     cfg
@@ -127,6 +135,17 @@ pub fn check_property(
     let mut bad = |kind: &str, key: &str, text: String| {
         out.push(defect(kind, format!("{key}:{pid}"), text, None, None));
     };
+    let declared = p
+        .get("tla_property")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty());
+    if declared.is_none() {
+        bad(
+            "reference",
+            "tla-property-name",
+            format!("性質 {pid} に tla_property（cfg の INVARIANT か PROPERTY に書く名前）が無い"),
+        );
+    }
     let qref = p.get("query_ref").and_then(Value::as_str);
     let Some(qref) = qref.filter(|q| q.ends_with(".tla")) else {
         bad(
@@ -189,6 +208,15 @@ pub fn check_property(
         return;
     };
     let cfg = parse_cfg(cfg_text);
+    if let Some((ch, line)) = cfg.unread {
+        bad(
+            "syntax",
+            "tla-cfg-text",
+            format!(
+                "{cref} の {line} 行目の {ch:?} は、cfg の値や記号として受けない（TLC はそこで黙って読むのをやめ、後ろの性質を検査しないことがある）。説明はコメントに書き、文字列は 1 行で閉じ、\\ と ` を除く ASCII の印字文字と空白だけにする"
+            ),
+        );
+    }
     if !(cfg.specification || (cfg.init && cfg.next)) {
         bad(
             "syntax",
@@ -203,8 +231,31 @@ pub fn check_property(
             format!("{cref} に INVARIANT も PROPERTY も無く、検査する性質が無い"),
         );
     }
+    if let Some(declared) = declared {
+        if !cfg.named.is_empty() && !cfg.named.contains(declared) {
+            bad(
+                "reference",
+                "tla-property-missing",
+                format!("{cref} の INVARIANT・PROPERTY に、性質 {pid} の {declared} が無い"),
+            );
+        }
+        for name in cfg.named.iter().filter(|n| *n != declared) {
+            bad(
+                "reference",
+                &format!("tla-property-extra:{name}"),
+                format!("{cref} が、性質 {pid} の {declared} でない {name} も検査する"),
+            );
+        }
+        if cfg.assigned.contains(declared) {
+            bad(
+                "reference",
+                "tla-property-replaced",
+                format!("{cref} の CONSTANT が {declared} を置き換え、.tla の定義が検査されない"),
+            );
+        }
+    }
     let defined = defined_names(files);
-    for name in cfg.named {
+    for name in &cfg.named {
         if !defined.contains(name.as_str()) {
             bad(
                 "reference",
@@ -215,21 +266,58 @@ pub fn check_property(
     }
 }
 
-/// `(* … *)` のブロックコメントを除く（改行は残し、行の並びを変えない）。入れ子は TLC の cfg に無い。
-fn strip_block_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut depth = false;
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if !depth && ch == '(' && chars.peek() == Some(&'*') {
-            chars.next();
-            depth = true;
-        } else if depth && ch == '*' && chars.peek() == Some(&')') {
-            chars.next();
-            depth = false;
-        } else if !depth || ch == '\n' {
-            out.push(ch);
+/// cfg を語の列にする。TLC の字句の読み方を全ては写さず、同じに読めると確かめた書き方だけを受け、
+/// 外れた最初の文字と行番号を返す。TLC は読めない文字で黙って読むのをやめ、性質を検査せず成功するため。
+/// ブロックコメントは入れ子になり、閉じなければ残り全部がコメント。その中の `\*` は行コメントを始めない。
+fn cfg_words(text: &str) -> (Vec<&str>, Option<(char, usize)>) {
+    let mut words = Vec::new();
+    let mut unread = None;
+    let mut depth = 0usize;
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let mut len = ch.len_utf8();
+        if rest.starts_with("(*") {
+            depth += 1;
+            len = 2;
+        } else if depth > 0 {
+            if rest.starts_with("*)") {
+                depth -= 1;
+                len = 2;
+            }
+        } else if rest.starts_with("\\*") {
+            len = rest.find(['\n', '\r']).unwrap_or(rest.len());
+        } else if let Some(word) = leading_word(rest) {
+            words.push(word);
+            len = word.len();
+        } else if !matches!(ch, ' ' | '\t' | '\n' | '\r') && unread.is_none() {
+            let read = &text[..text.len() - rest.len()];
+            unread = Some((ch, read.matches('\n').count() + 1));
         }
+        rest = &rest[len..];
     }
-    out
+    (words, unread)
+}
+
+/// 先頭の名前・数・記号・1 行で閉じる文字列。
+fn leading_word(text: &str) -> Option<&str> {
+    let name = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    let len = if name > 0 {
+        name
+    } else if text.starts_with("<-") {
+        2
+    } else if text.starts_with(['=', '[', ']', '{', '}', ',']) {
+        1
+    } else {
+        let body = text.strip_prefix('"')?;
+        // TLC は `\"` を閉じと読まず、文字列の中の漢字の一部も読めない
+        let end = body
+            .find(|c: char| matches!(c, '"' | '\\' | '`') || !(c.is_ascii_graphic() || c == ' '))?;
+        if !body[end..].starts_with('"') {
+            return None;
+        }
+        end + 2
+    };
+    Some(&text[..len])
 }
