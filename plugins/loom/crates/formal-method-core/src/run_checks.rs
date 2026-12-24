@@ -21,6 +21,7 @@ use crate::solver::{
     AdapterRegistry, ExecutionOutcome, ExecutionSpec, MemoryLimitHit, PreparedTool, ProcessStats,
     SolverAdapter, TlcJob, ToolJob,
 };
+use crate::state_estimate::{self, AdvisedProperty};
 use crate::storage::{StateLock, sha256_bytes, write_checked};
 use crate::tools::{self, AdapterStatus, UnavailableReason};
 use crate::types;
@@ -1111,6 +1112,26 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
             "reason": "改善の採用は run の外の判断",
         }));
     }
+    let mismatched: Vec<&str> = executed
+        .iter()
+        .filter(|x| {
+            let properties = x["state_estimate"]["properties"].as_array();
+            properties.is_some_and(|ps| ps.iter().any(|p| p["agrees"] == false))
+        })
+        .filter_map(|x| x["check_id"].as_str())
+        .collect();
+    if !mismatched.is_empty() {
+        out.push(json!({
+            "id": "finding-state-space-mismatch",
+            "problem": "計画が large とした状態空間を、時間の上限の中で列挙できた検査がある",
+            "evidence": format!("実行: {}", mismatched.join(", ")),
+            "candidates": [
+                { "change": "次の計画で facts.state_space を直す", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
+            ],
+            "decision": "この run では採用しない",
+            "reason": "run の中で計画を変えない",
+        }));
+    }
     let memory: Vec<&str> = executed
         .iter()
         .filter(|x| !x["memory_limit_hit"].is_null())
@@ -1132,6 +1153,13 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
     out
 }
 
+/// 値があるときだけ `state_estimate` の欄を足す（対象でない検査は欄を持たない）。
+fn add_state_estimate(record: &mut Value, estimate: Option<&Value>) {
+    if let Some(e) = estimate {
+        record["state_estimate"] = e.clone();
+    }
+}
+
 /// 書き込み直前まで計算を終えた 1 検査の確定データ（ロック外で構築し、書き込み時だけ `StateLock` を取る）。
 struct PendingWrite {
     id: String,
@@ -1140,6 +1168,7 @@ struct PendingWrite {
     end: Value,
     model_cut: &'static str,
     proof: Option<ProofReport>,
+    state_estimate: Option<Value>,
     not_started_reason: Option<&'static str>,
     start_failure: Option<String>,
     memory_limit_hit: Option<MemoryLimitHit>,
@@ -1200,6 +1229,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .map(|item| EvaluatedCheck::new(&state_dir, item, &plan_input, &models))
         .collect();
     let removed = remove_stale_records(&state_dir, &evaluated)?;
+    let advised_by_check = state_estimate::advised_by_check(&plan_doc["payload"]);
+    let advised = |item: &PlannedCheck| -> Option<&Vec<AdvisedProperty>> {
+        advised_by_check
+            .get(&item.id)
+            .filter(|_| item.kind == "property")
+    };
     // 絞り込みの対象外の変異も、性質の検査の検出能力を決める
     let mut mutations_by_detector: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for item in evaluated.iter().map(|c| &c.item) {
@@ -1594,7 +1629,15 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             max_rss_bytes = Some(max_rss_bytes.map_or(rss, |cur| cur.max(rss)));
         }
 
-        let contract_doc = json!({
+        let state_estimate = advised(planned_item).map(|properties| {
+            json!(state_estimate::from_outcome(
+                properties,
+                check_adapter.id(),
+                outcome,
+                verdict
+            ))
+        });
+        let mut contract_doc = json!({
             "meta": {
                 "schema_version": schema_version,
                 "contract_kind": "checks",
@@ -1613,6 +1656,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "proof": outcome.proof,
             }
         });
+        add_state_estimate(&mut contract_doc["payload"], state_estimate.as_ref());
         let problems = validate_against_def("ContractChecks", &contract_doc);
         if !problems.is_empty() {
             return Err(InputError::new(format!(
@@ -1632,6 +1676,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             end: end_val,
             model_cut: outcome.model_cut,
             proof: outcome.proof.clone(),
+            state_estimate,
             not_started_reason: outcome.not_started_reason,
             start_failure: outcome.start_failure.clone(),
             memory_limit_hit: outcome.stats.memory_limit_hit.clone(),
@@ -1647,19 +1692,28 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     for n in &not_run {
         let end = End::not_started();
         let verdict = classify_check(&end).unwrap_or("未実行");
-        let (why, unavailable_reason, proof) = match &n.why {
+        let (why, unavailable, unavailable_reason, proof) = match &n.why {
             NotRunWhy::Unavailable(r) => (
                 "検証器を使えないので実行していない",
+                Some(r),
                 json!({ "code": r.code, "detail": r.detail }),
                 Value::Null,
             ),
             NotRunWhy::Rejected(r) => (
                 "入力を拒んだので実行していない",
+                None,
                 Value::Null,
                 json!(ProofReport::rejected(r)),
             ),
         };
-        let contract_doc = json!({
+        let state_estimate = advised(&n.check.item).map(|properties| {
+            json!(state_estimate::from_not_run(
+                properties,
+                &n.check.item.adapter,
+                unavailable
+            ))
+        });
+        let mut contract_doc = json!({
             "meta": {
                 "schema_version": schema_version,
                 "contract_kind": "checks",
@@ -1685,6 +1739,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "proof": proof,
             }
         });
+        add_state_estimate(&mut contract_doc["payload"], state_estimate.as_ref());
         let problems = validate_against_def("ContractChecks", &contract_doc);
         if !problems.is_empty() {
             return Err(InputError::new(format!(
@@ -1716,7 +1771,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             }
             let digest = write_checked(&state_dir.join(&pw.contract_rel), &pw.contract_bytes)
                 .map_err(|e| InputError::new(format!("{} に書けない: {e:?}", pw.contract_rel)))?;
-            executed.push(json!({
+            let mut row = json!({
                 "check_id": pw.id,
                 "kind": pw.kind,
                 "verdict": pw.verdict,
@@ -1728,7 +1783,9 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "not_started_reason": pw.not_started_reason,
                 "start_failure": pw.start_failure,
                 "memory_limit_hit": pw.memory_limit_hit,
-            }));
+            });
+            add_state_estimate(&mut row, pw.state_estimate.as_ref());
+            executed.push(row);
         }
         for (n, doc, bytes) in not_run_writes {
             let id = &n.check.item.id;
@@ -1743,7 +1800,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             }
             let digest = write_checked(&state_dir.join(&rel), &bytes)
                 .map_err(|e| InputError::new(format!("{rel} に書けない: {e:?}")))?;
-            executed.push(json!({
+            let mut row = json!({
                 "check_id": id,
                 "kind": n.check.item.kind,
                 "verdict": "未実行",
@@ -1758,7 +1815,9 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "start_failure": Value::Null,
                 "unavailable_reason": doc["payload"]["unavailable_reason"],
                 "proof": doc["payload"]["proof"],
-            }));
+            });
+            add_state_estimate(&mut row, doc["payload"].get("state_estimate"));
+            executed.push(row);
         }
     }
 

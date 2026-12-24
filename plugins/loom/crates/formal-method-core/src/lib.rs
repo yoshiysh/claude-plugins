@@ -45,6 +45,7 @@ mod partition_assemble;
 mod partition_models;
 mod plan_skeleton;
 mod review_tally;
+mod state_estimate;
 
 use error::InputError;
 use serde_json::Value;
