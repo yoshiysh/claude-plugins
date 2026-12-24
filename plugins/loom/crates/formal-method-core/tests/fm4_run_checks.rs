@@ -474,3 +474,276 @@ fn a_z3_record_is_fresh_until_its_model_changes() {
     assert_eq!(out["reused"], json!(["s1"]), "{out}");
     assert_eq!(out["executed"][0]["check_id"], json!("c1"), "{out}");
 }
+
+/// 検査（id・種別・偽 z3 の答え・依存先）を並べた計画を作り、`run-checks` を呼ぶ関数を返す。
+/// 答えは `unsat`（成功）・`sat`（反例）・`slow`（遅れて成功）・`flood`（答えずに 1 MiB を超えて出す）。
+/// 出力は `executed` を `[id, 判定, 始めなかった理由]`、`skipped` を `[id, 理由]` に縮め、id 順に並べる。
+#[cfg(unix)]
+fn z3_plan(
+    prefix: &str,
+    checks: &[(&str, &str, &str, &[&str])],
+) -> (PathBuf, impl Fn(Value) -> Value) {
+    let dir = temp_dir(prefix);
+    fs::create_dir_all(dir.join("out")).unwrap();
+    let z3 = dir.join("fake-z3.sh");
+    write_executable_script(
+        &z3,
+        r#"#!/bin/sh
+[ "$1" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }
+case "$(/bin/cat)" in
+  *"answer: slow"*) /bin/sleep 2; echo unsat ;;
+  *"answer: flood"*) /usr/bin/head -c 2097152 /dev/zero | /usr/bin/tr '\0' x ;;
+  *"answer: sat"*) echo sat ;;
+  *) echo unsat ;;
+esac
+"#,
+    );
+    let planned: Vec<Value> = checks
+        .iter()
+        .map(|(id, kind, answer, depends_on)| {
+            let query = format!("{id}.smt2");
+            fs::write(
+                dir.join(&query),
+                format!("; answer: {answer}\n(check-sat)\n"),
+            )
+            .unwrap();
+            json!({ "id": id, "kind": kind, "target_id": id, "model_id": "m1",
+                "input_refs": [query], "expected": "unsat", "tool_time_limit_seconds": 10,
+                "depends_on": depends_on })
+        })
+        .collect();
+    let plan = json!({
+        "meta": { "schema_version": "1", "contract_kind": "plan", "run_id": "r",
+            "input_digests": [], "created_at": "2026-12-06T00:00:00Z" },
+        "payload": {
+            "selection": [{ "property_id": "p1", "chosen": { "tool": "z3" },
+                "candidates": [{ "role": "検証器", "name": "z3" }] }],
+            "checks": planned, "sanity": [], "mutations": []
+        }
+    });
+    fs::write(dir.join("out/plan.json"), plan.to_string()).unwrap();
+
+    let state_dir = dir.clone();
+    let run = move |options: Value| {
+        let mut input = json!({ "state_dir": state_dir, "executable_override": z3 });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        let out = call("run-checks", &input);
+        assert_conforms(&out, "RunChecksOutput");
+        let rows = |list: &str, keys: &[&str]| {
+            let mut rows: Vec<Vec<Value>> = out[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| keys.iter().map(|k| e[*k].clone()).collect())
+                .collect();
+            rows.sort_by_key(|r| r[0].to_string());
+            rows
+        };
+        json!({
+            "executed": rows("executed", &["check_id", "verdict", "not_started_reason"]),
+            "reused": out["reused"],
+            "skipped": rows("skipped", &["check_id", "reason"]),
+        })
+    };
+    (dir, run)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_not_started_for_its_dependency_runs_once_the_dependency_succeeds() {
+    let (dir, run) = z3_plan(
+        "dependency",
+        &[
+            ("k1", "contract", "unsat", &[]),
+            ("comp", "composition", "unsat", &["k1"]),
+        ],
+    );
+    let only_comp = run(json!({ "only_check_ids": ["comp"] }));
+    assert_eq!(
+        only_comp["executed"],
+        json!([["comp", "未実行", "dependency"]]),
+        "{only_comp}"
+    );
+
+    let all = run(json!({}));
+    assert_eq!(
+        all["executed"],
+        json!([["comp", "成功", null], ["k1", "成功", null]]),
+        "{all}"
+    );
+
+    let again = run(json!({}));
+    assert_eq!(again["executed"], json!([]), "{again}");
+    let mut reused: Vec<&str> = again["reused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    reused.sort_unstable();
+    assert_eq!(reused, ["comp", "k1"], "{again}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_not_started_for_the_budget_runs_without_the_budget() {
+    let (dir, run) = z3_plan(
+        "budget",
+        &[
+            ("a-slow", "contract", "slow", &[]),
+            ("b-late", "contract", "unsat", &[]),
+        ],
+    );
+    let short = run(json!({ "budget_seconds": 1, "concurrency": 1 }));
+    assert_eq!(
+        short["executed"][1],
+        json!(["b-late", "未実行", "deadline"]),
+        "{short}"
+    );
+
+    let unlimited = run(json!({}));
+    assert!(
+        unlimited["executed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["b-late", "成功", null])),
+        "1 回目: {short}\n2 回目: {unlimited}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_stays_not_run_while_its_dependency_has_a_counterexample() {
+    let (dir, run) = z3_plan(
+        "counterexample",
+        &[
+            ("k1", "contract", "sat", &[]),
+            ("comp", "composition", "unsat", &["k1"]),
+        ],
+    );
+    let first = run(json!({}));
+    assert_eq!(
+        first["executed"],
+        json!([["comp", "未実行", "dependency"], ["k1", "反例", null]]),
+        "{first}"
+    );
+
+    let again = run(json!({}));
+    assert!(
+        again["reused"].as_array().unwrap().contains(&json!("k1")),
+        "{again}"
+    );
+    let comp: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/checks/comp.json")).unwrap()).unwrap();
+    assert_eq!(comp["payload"]["verdict"], json!("未実行"), "{again}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 始められないと決まっている検査が、`max_checks` の枠を毎回取って後の検査を止めない。
+#[cfg(unix)]
+#[test]
+fn a_check_that_cannot_start_does_not_hold_the_max_checks_slot() {
+    let (dir, run) = z3_plan(
+        "slot",
+        &[
+            ("k1", "contract", "sat", &[]),
+            ("comp", "composition", "unsat", &["k1"]),
+            ("c3", "contract", "unsat", &[]),
+        ],
+    );
+    let runs: Vec<Value> = (0..3).map(|_| run(json!({ "max_checks": 1 }))).collect();
+    let executed: Vec<&Value> = runs
+        .iter()
+        .flat_map(|r| r["executed"].as_array().unwrap())
+        .collect();
+    assert!(
+        executed.contains(&&json!(["c3", "成功", null])),
+        "{runs:#?}"
+    );
+    assert!(
+        executed.contains(&&json!(["comp", "未実行", "dependency"])),
+        "{runs:#?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn max_checks_picks_a_dependency_before_the_check_that_needs_it() {
+    let (dir, run) = z3_plan(
+        "order",
+        &[
+            ("comp", "composition", "unsat", &["k1"]),
+            ("k1", "contract", "unsat", &[]),
+        ],
+    );
+    let runs: Vec<Value> = (0..3).map(|_| run(json!({ "max_checks": 1 }))).collect();
+    assert!(
+        runs.iter().any(|r| r["executed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["comp", "成功", null]))),
+        "{runs:#?}"
+    );
+    assert_eq!(runs[0]["executed"], json!([["k1", "成功", null]]));
+    assert_eq!(runs[0]["skipped"], json!([["comp", "max_checks"]]));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 起動した後に止めた 未実行 は、入力が同じならまた起きる。流し直すと `max_checks` の枠を毎回取る。
+#[cfg(unix)]
+#[test]
+fn a_started_check_stopped_for_its_output_size_is_reused() {
+    let (dir, run) = z3_plan(
+        "flood",
+        &[
+            ("a-flood", "contract", "flood", &[]),
+            ("b-next", "contract", "unsat", &[]),
+        ],
+    );
+    let first = run(json!({ "max_checks": 1 }));
+    assert_eq!(
+        first["executed"],
+        json!([["a-flood", "未実行", null]]),
+        "{first}"
+    );
+    let flood: Value =
+        serde_json::from_slice(&fs::read(dir.join("out/checks/a-flood.json")).unwrap()).unwrap();
+    assert_eq!(flood["payload"]["end"]["started"], json!(true), "{flood}");
+
+    let second = run(json!({ "max_checks": 1 }));
+    assert_eq!(second["reused"], json!(["a-flood"]), "{second}");
+    assert_eq!(
+        second["executed"],
+        json!([["b-next", "成功", null]]),
+        "{second}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 依存先が `max_checks` で飛ばされた検査は、始められない検査ではなく、同じ理由で飛ばした検査として報告する。
+#[cfg(unix)]
+#[test]
+fn a_check_whose_dependency_is_over_max_checks_is_skipped_for_the_same_reason() {
+    let (dir, run) = z3_plan(
+        "over-limit",
+        &[
+            ("k1", "contract", "unsat", &[]),
+            ("k2", "contract", "unsat", &[]),
+            ("comp", "composition", "unsat", &["k2"]),
+        ],
+    );
+    let out = run(json!({ "max_checks": 1 }));
+    assert_eq!(out["executed"], json!([["k1", "成功", null]]), "{out}");
+    assert_eq!(
+        out["skipped"],
+        json!([["comp", "max_checks"], ["k2", "max_checks"]]),
+        "{out}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

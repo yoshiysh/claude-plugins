@@ -59,9 +59,9 @@ disable-model-invocation: true
 確定した `out/plan.json` は独立した状態空間であり、上流をやり直さずにそのまま `formal-method-core run-checks` へ渡して実行・再実行できる。
 
 - **初回実行**: `state_dir` を指定して `formal-method-core run-checks` を呼ぶと、`out/plan.json`・`out/models/` および計画が参照する query / 変異ファイル（`input_refs`・`mutation_ref`）から全検査・`sanity`・変異を実行し、`out/checks/*.json` を確定する。
-- **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、指紋が変わった検査や未実行分だけを進められる（`max_checks` / `budget_seconds` 指定可）。
+- **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、指紋が変わった検査、記録が無い検査、始められずに `未実行` になった検査だけを進められる（`max_checks` / `budget_seconds` 指定可）。起動した後に止めた `未実行` は再利用される。
 - **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（実行 adapter が登録済みなのは `z3`・`tlc`・`isabelle`。`lean` の検査は、道具が見つかっても `adapter_not_implemented` で `未実行` になる。`tlc` の検査は、java と tla2tools.jar（`TLA2TOOLS` か `~/.local/share/tla/tla2tools.jar`）の両方が見つかったときだけ走る）。
-- **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。この記録は再利用されず、道具を用意して再度 `run-checks` を呼べばその検査だけが走る。
+- **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。道具を用意して再度 `run-checks` を呼べば走る。
 
 ## 禁止
 
