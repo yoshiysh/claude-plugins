@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const TIME_LIMIT_MAX_S: u64 = 60;
-/// z3 が自分の上限（`-T:`）で止まるのを待つ余裕。版の確認の時間もここに入る。
+/// z3 が自分の上限（`-T:`）で止まるのを待つ余裕。
 const STOP_MARGIN: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
@@ -74,7 +74,6 @@ fn search(
     limit: u64,
     executable: Option<&Path>,
 ) -> Result<Value, NotFound> {
-    let deadline = Instant::now() + Duration::from_secs(limit) + STOP_MARGIN;
     let machine = supported_machine(model, bound)?;
     let query = search_query(&machine, bound).ok_or_else(|| {
         not_found(
@@ -92,7 +91,7 @@ fn search(
         with_model: true,
         expected: "sat".to_string(),
         tool_time_limit_seconds: limit,
-        deadline: Some(deadline),
+        deadline: Some(Instant::now() + Duration::from_secs(limit) + STOP_MARGIN),
         job: None,
     };
     let abort = Arc::new(AtomicBool::new(false));
