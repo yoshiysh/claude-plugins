@@ -127,18 +127,7 @@ impl SolverAdapter for TlcAdapter {
 
     /// 実行体は java（`JAVA` か PATH）。jar は `tools::tlc_jar_path` が返す。見つからなければ理由を返す。
     fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        let status = crate::tools::probe_for_run(TLC_ID);
-        match (status.available, status.executable, status.version) {
-            (true, Some(exe), Some(version)) => Ok(PreparedTool {
-                adapter_id: TLC_ID.to_string(),
-                executable: exe.into(),
-                version,
-                elapsed_ms: 0,
-            }),
-            _ => Err(status
-                .unavailable_reason
-                .map_or_else(|| "TLC を使えない".to_string(), |r| r.detail)),
-        }
+        crate::tools::prepare(TLC_ID)
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {

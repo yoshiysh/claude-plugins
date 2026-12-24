@@ -92,7 +92,6 @@ pub(crate) fn run_probe(
     executable: &Path,
     args: &[&str],
     envs: &[(&str, String)],
-    cwd: Option<&Path>,
     timeout: Duration,
     name: &str,
 ) -> Result<ProbeOutput, String> {
@@ -104,9 +103,6 @@ pub(crate) fn run_probe(
         .stderr(Stdio::piped());
     for (k, v) in envs {
         cmd.env(k, v);
-    }
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
     }
     #[cfg(unix)]
     {
@@ -145,7 +141,7 @@ pub(crate) fn run_probe(
 
 /// `-version` を空環境・タイムアウト付きで実行して標準出力を返す。
 fn run_version_probe(executable: &Path, timeout: Duration) -> Result<String, String> {
-    let out = run_probe(executable, &["-version"], &[], None, timeout, "z3 ")?;
+    let out = run_probe(executable, &["-version"], &[], timeout, "z3 ")?;
     if !out.success {
         return Err("z3 の版を読めない".to_string());
     }
