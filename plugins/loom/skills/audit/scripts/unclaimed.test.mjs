@@ -93,6 +93,21 @@ test('file: 一部の役だけが担当を取らずに返ったとき、その�
   assert.deepEqual(st.units.map((u) => [u.id, u.state]).sort(), [['a.md', 'disclosed'], ['b.md', 'seen'], ['c.md', 'seen'], ['d.md', 'disclosed']])
 })
 
+test('file: 他の役が提出した波で返らなかった役の単位は、取っていなければ試行に数えず読み直す', async (t) => {
+  const roles = putFile(setup(t, { init: false }).d, 'roles.json', JSON.stringify({ file_reader: { context_tokens: 400 } }))
+  const files = Object.fromEntries(['a', 'b', 'c', 'd'].map((x) => [`${x}.md`, `# ${x}\n\n${x.repeat(145)}\n`]))
+  const s = start(t, { files, args: ['--roles', roles] })
+  // 残りが 2 体以上の間は W2 だけが返り、最後の 1 体（W1）は返る。a.md は 3 波続けて返らない。
+  let w1 = 0
+  const res = await run(s, { launch: ({ phase, label }) => {
+    if (phase !== 'file' || label === 'file_reader-W2') return null
+    if (label === 'file_reader-W1' && (w1 += 1) > 3) return null
+    throw new Error('返らない')
+  } })
+  assert.equal(res.probe && res.probe.step, 'probe', JSON.stringify(res.stop))
+  assert.deepEqual(statusOf(s).units.map((u) => u.state), ['seen', 'seen', 'seen', 'seen'])
+})
+
 test('plan: 役が返らない失敗は環境の失敗（blocked）だけに数え、next で再開すると計画の段へ戻る', async (t) => {
   const s = start(t)
   const res = await run(s, { launch: () => { throw new Error('返らない') } })

@@ -537,7 +537,8 @@ function failFullReview(L, reason, cause) {
 }
 
 // 試行は、担当を取った起動だけでなく、取らずに返った起動も数える。数えないと同じ段が max_agents_total まで起動し直される。
-// 波の全体に進みが無い失敗（env）で取られなかった担当だけは、fail_streak が数えるので試行に足さない。
+// 環境の失敗（波の全体に進みが無い env と、返らなかった役）で取られなかった担当は試行に足さない。env は fail_streak が数え、
+// 他の役が提出した波は、その提出で残りの単位が減るので止まる。
 function closeWave(L, { env = false, lost = false } = {}) {
   const P = L.pending
   if (!P) return
@@ -552,8 +553,10 @@ function closeWave(L, { env = false, lost = false } = {}) {
       }
     }
   } else if (P.step === 'file') {
+    const lostLabels = new Set(L.agents.filter((a) => a.call_id === P.call_id && String(a.wave) === String(P.wave_id) && !a.ok).map((a) => a.label))
+    const roleOf = Object.fromEntries(P.workers.map((w) => [w.id, w.role]))
     for (const [wid, bundle] of Object.entries(P.bundles || {})) {
-      const taskIds = (P.taken || {})[wid] || (env ? [] : bundle)
+      const taskIds = (P.taken || {})[wid] || (env || lostLabels.has(`${roleOf[wid]}-${wid}`) ? [] : bundle)
       const done = new Set(P.done_tasks[wid] || [])
       for (const id of taskIds) {
         if (done.has(id)) continue
