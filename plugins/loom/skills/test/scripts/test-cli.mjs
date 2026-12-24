@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, submitCmd,
   testDesignAsDesign, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
@@ -144,13 +144,11 @@ function cmdDesign(o) {
   }
   const goal = readContract(stateArg, KIND.GOAL)
   if (!goal || !goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約（out/goal/goal.json）が無いか照合されていない（先に goal を完了する）')
-  // 効く先の id は方式設計（design の coverIdsOf）と同じ: 基準と制約、どちらも無ければ目標の項。
-  const targets = [...goal.criteria, ...goal.constraints]
   const statIn = (f) => (existsSync(path.join(repo, f)) ? statSync(path.join(repo, f)) : null)
   const H = ledgerOf(o)
   return H.withLock(() => {
     const problems = testDesignProblems(input, {
-      coverIds: (targets.length ? targets : goal.goal).map((c) => c.id),
+      coverIds: coverIds(goal),
       invariants: invariantIds(goal),
       repros: reproIds(goal, readContract(stateArg, KIND.VERIFY_STATUS) || { symptom: [] }),
       inRepo: (f) => !!statIn(f)?.isFile(),

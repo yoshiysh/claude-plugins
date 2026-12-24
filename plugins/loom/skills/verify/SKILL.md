@@ -87,7 +87,7 @@ Workflow({
 
 - `stateDir/verify/checks/<id>.log`: 各 `check` の標準出力・標準エラーのログ
 - `stateDir/verify/evidence/*`: 通しの実行・指摘再現で残した証拠ファイル（後片付け後も実在し空でないことを CLI が照合）
-- `stateDir/verify/pre-impl/`: `stage-before` が使う、実装前の repo の写し（`.git` を除く。黒板に 1 つで、消さない）
+- `stateDir/verify/pre-impl/`: 段の実装前の確認（`stage-before`）で、最初の `run-tests` が作る実装前の repo の写し（`.git` を除く。黒板に 1 つ）。確かめられなかった結果が残り、`out/implement/status.json` がまだ無ければ、次の `stage-before` の後の `run-tests` が取り直す。実装が始まった後は作り直せず、消すと `blocked` になるので消さない
 - `stateDir/verify/work/<run>/`・`stateDir/verify/tests/<step>-<run>-<name>.log`: テストの argv を流す repo の写し（`run-tests` ごとの番号。次の `run-tests` の始めに消える）と、その実行ごとのログ
 - `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由。`before.pins` はそのときの固定のファイル）・`after`（実装の後の固定のファイルの結果）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
 

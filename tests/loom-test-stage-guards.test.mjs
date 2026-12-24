@@ -49,6 +49,16 @@ for (const [name, c] of Object.entries(KEEP)) {
   })
 }
 
+test('write-findings は 2 つ目の --check を拒み、記録を書かない', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  ok(stageBefore(s))
+  await runVerify(s)
+  refused(verifyCli('write-findings', '--check', 'before', '--check', 'repro', '--state', s.state, '--stage', 'test', '--run', '1', '--entry', '1', '--round', '1'), /--check が 2 つある/)
+  assert.equal(existsSync(beforeRecordPath(s)), false)
+  ok(recordBefore(s))
+})
+
 // ---------------- 実装前の写し ----------------
 
 test('補助（test_uses）は写しに重ねる: 後の版で足した補助だけに頼る空のテストを、補助の欠けで落ちたと読まず「実装の前に通った」指摘にする', async (t) => {
@@ -272,6 +282,7 @@ const BAD_DESIGNS = {
   'tests の path が別の path の祖先になる': [[fullUnit(), testUnit({ id: 'U8', tests: [`${TEST_FILE}/x.test.mjs`] })], /祖先/],
   '振る舞い不変の基準に pins が無い': [[fullUnit({ pins: [] })], /AC2/],
   '再現の基準に repros が無い': [[fullUnit({ repros: [] })], /AC3/],
+  '絶対 path の test_uses': [[fullUnit({ test_uses: ['/tmp/x.mjs'] })], /相対 path でない: \/tmp\/x\.mjs/],
   '2 つの単位が同じファイルを持つ': [[fullUnit(), testUnit({ id: 'U8' })], /src\/app\.test\.mjs/],
 }
 for (const [name, [units, pattern]] of Object.entries(BAD_DESIGNS)) {

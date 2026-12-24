@@ -6,6 +6,8 @@
 const QUOTE_MIN = 12
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 const arr = (a) => (Array.isArray(a) ? a : [])
+// repo からの相対 path で、空・.・.. の区切りを含まない。
+const isRel = (f) => isStr(f) && !f.includes('\\') && !f.split('/').some((s) => s === '' || s === '.' || s === '..')
 // 値を key の順に並べた JSON の文にする（同一性の hash の元）。
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v))
 // 行番号は外して照らす（「N| 」の形と、Read の「   N\t」の形）。
@@ -68,7 +70,7 @@ const STAGE_RANK = Object.freeze(Object.fromEntries(STAGE_IDS.filter((s) => STAG
 const FINDING_SEVERITIES = Object.freeze(['block', 'high', 'medium', 'low'])
 
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES }
-export { PREVENT_LEVELS, isStr, arr, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP }
+export { PREVENT_LEVELS, isStr, arr, isRel, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP }
 
 // 波のループの正本。呼ばない関数の本体に置き、構文だけを import で確かめる（実行しない）。rowsOk は引数で受ける（各 source が自分の段の名前で宣言する）。
 async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {

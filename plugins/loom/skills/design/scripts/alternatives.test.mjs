@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { C, designContractOf, designHash, newLedger, renderDesign, submitArch, uncertaintyLevels } from './design-core.mjs'
+import { C, archProblems, designContractOf, designHash, newLedger, renderDesign, submitArch, uncertaintyLevels } from './design-core.mjs'
 import { UNCERTAINTY } from '../../ledger/scripts/api.mjs'
 import { defaultArch, setup } from './test-harness.mjs'
 
@@ -9,7 +9,7 @@ const ROLES = { architect: { model: 'opus', effort: 'medium' }, unit_designer: {
 const LEVELS = [...UNCERTAINTY]
 const ctx = { coverIds: ['AC1', 'D1'], inputs: [], uncertainty: LEVELS }
 const arch = () => structuredClone(defaultArch({ input_paths: [] }))
-const problems = (a, c = ctx) => C.checkArch(a, c)
+const problems = (a, c = ctx) => archProblems(a, c)
 const has = (a, s) => problems(a).some((x) => x.includes(s))
 const alt = (a) => a.alternatives
 

@@ -3,9 +3,9 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
+  C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, decide, designContractOf, ledgerProblems, newLedger,
   ARCH_KEY, attachedDoc, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
@@ -432,7 +432,7 @@ function cmdQuery(o) {
           inputs: {
             ...base,
             input_paths: archInputsOf(L),
-            cover_ids: coverIdsOf(L),
+            cover_ids: coverIds(L.goal),
             uncertainty_levels: uncertaintyLevels(),
             repro_ids: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
             test_design: testDesignInput(stateArg),
@@ -503,7 +503,7 @@ function cmdSubmit(o) {
       if (P.step === 'arch') {
         const ps = result === null
           ? [NO_RESULT]
-          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
+          : submitArch(L, result, { coverIds: coverIds(L.goal), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
         if (ps.length) {
           return reject(ps, () => {
             L.arch_tries = (L.arch_tries || 0) + 1

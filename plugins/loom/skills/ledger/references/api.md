@@ -143,6 +143,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `testDesigned(testStatus) → boolean`・`stageReadsTestDesign(stage) → boolean`・`TEST_DESIGN_SOURCES` | test の status がテストの設計から始めたものか、段の手が読む設計がテストの設計か、出どころの閉集合（`test`・`design`）。値がスキル名と同じ綴りなので、他のスキルは自分で比べずにこの判定を使う（INV-3(c)）。test だけは自分の名前なので、`--design-from` と台帳の `design_from` の値を自分で比べる |
 | `testDesignAsDesign(testDesign) → object \| null` | テストの設計の契約を実装の設計の契約の形（`kind: 'code'`、`paths`・`depends_on` が空、`arch_file: null`）で返す |
 | `assignTests(units, testDesign, testStatus = null) → { status, problems }` | テストの設計と test の status を、実装の設計の `units` に path で結ぶ。`status` は実装の単位の id の test の status（`tests` が全て完了した単位だけ `tests_for` が `design_hash`）、`problems` は割り当ての食い違い。出どころが実装の設計の status はそのまま返す。`testStatus` が null なら割り当てだけを照らす。意味の正本は test の [references/design.md](../../test/references/design.md#テストの設計の契約) |
+| `coverIds(goal) → id[]` | 単位の `covers` に挙げられる id。基準と制約、どちらも無ければ目標の項。design の `cover_ids` と提出の照合、test の `design` の照合が使う |
+| `unitFileProblems(units, { coverIds, invariants, repros }) → string[]` | 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則。単位の `id`（`U<数>`）の形と重複、`paths`・`tests` が `isRel`・1 つのファイルに 1 つの単位・互いの祖先でないこと、`covers` が空でなく実在すること、`pins`・`repros` が自分の `tests` にあり、どの `test_uses` にも無く、両方に重ならず、持つ単位が該当の基準を `covers` に持つこと、`invariants`・`repros` の基準ごとに `pins`・`repros` を持つ単位（`doc` でない）があること。問題の文の配列を返し、壊れた形でも投げない。design の `archProblems` と test の `testDesignProblems` がこの 1 つを呼び、どちらか一方だけの規則は各スキルが持つ |
 | `numericFailed(row) → boolean`・`numericMeasureProblems(raw) → string[]`・`NUMERIC_MIN_RUNS`・`NUMERIC_MAX_RUNS` | `numericFailed` は行が失敗か（`threshold` が `failed` か `verdict` が `regressed`。loom の関門・`numericAfterState`・verify の出来事が同じ式を使う）。`numericMeasureProblems` は `--measure` の goal に依らない形の検査（空でない配列、各要素が `criterion`（文字列）・`argv`（空でない文字列の配列）・`runs`（5〜30 の整数、省略は 5）だけを持つ）で、loom の init と verify の `--measure` の読みが共有する（#329） |
 | `numericIds(goal) → id[]`・`numericPasses(row) → boolean` | goal の `kind === 'numeric'` の基準の `id`。`numericPasses` は verify の status の `numeric` の行が合格か（吟味が `sound`・`threshold` が `met`・`verdict` が `regressed` でも `inconclusive` でもない。`verdict` が null の create は閾値だけ）。loom と verify が同じ式を使う（#329） |
 | `numericBaseState(goal, verifyStatus) → { sound, inconclusive: [{ id, reasons, review }], missing }` | 数値の基準を、`phase: 'base'` で `key` が goal の版の行が判断不能でない・判断不能・行が無いに分ける（#329） |
@@ -161,7 +163,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `waveProgress(P, progressOf)`・`noProgress(P, agents, progressOf)` | 段の名前を ledger が持たないよう、`progressOf(step)` が `'always'`・`'claims'`・`'submits'`・`'accepted'` のどれを進みとするかを返す（今の `FULL_REVIEW`・`'global'`・`READ_STEPS` の分岐を audit が渡す） |
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
-| `canon`・`norm`・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE`・`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` | `canon.mjs` の `<ledger-checks>` の値の再 export |
+| `canon`・`norm`・`isRel`（repo からの相対 path の形）・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE`・`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` | `canon.mjs` の `<ledger-checks>` の値の再 export |
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
@@ -889,7 +891,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 **正本の置き場。** `scripts/canon.mjs` に 2 つの区間を置く。
 
-- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`・`AUDIT_LAYERS`（原因の 5 つの層）・`ROUTE_LAYERS`（戻す先の 4 つの層）・`LAYER_MAP`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。
+- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`isRel`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`・`AUDIT_LAYERS`（原因の 5 つの層）・`ROUTE_LAYERS`（戻す先の 4 つの層）・`LAYER_MAP`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。
 - `// <wave-loop>` 〜 `// </wave-loop>`: 呼ばれない `async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {` の本体に字下げなしで置く（構文は import で確かめ、実行はしない）。`rowsOk` は区間に宣言せず、loom.md のとおり引数にする。
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。

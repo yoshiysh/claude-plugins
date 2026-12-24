@@ -50,7 +50,8 @@ const FLAGS = {
   'stage-before': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'test'],
   'write-findings': ['state', 'check', 'stage', 'run', 'entry', 'round', 'key'],
 }
-const REPEAT = new Set(['check'])
+// 繰り返せる引数。write-findings の --check は 1 つだけ受ける。
+const REPEAT = { init: ['check'] }
 
 const fail = (message, extra) => new LedgerError(message, extra)
 function parse(command, argv) {
@@ -60,7 +61,7 @@ function parse(command, argv) {
     const m = /^--([a-z-]+)$/.exec(argv[i])
     if (!m || !allowed.includes(m[1])) throw fail(`${command} が受けない引数: ${argv[i]}`)
     if (i + 1 >= argv.length) throw fail(`--${m[1]} に値が無い`)
-    if (REPEAT.has(m[1])) (o[m[1]] || (o[m[1]] = [])).push(argv[i + 1])
+    if (arr(REPEAT[command]).includes(m[1])) (o[m[1]] || (o[m[1]] = [])).push(argv[i + 1])
     else {
       if (Object.hasOwn(o, m[1])) throw fail(`--${m[1]} が 2 つある`)
       o[m[1]] = argv[i + 1]

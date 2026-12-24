@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { C, applyRework, dependents, designContractOf, designHash, newLedger, renderDesign, submitArch } from './design-core.mjs'
+import { C, applyRework, archProblems, dependents, designContractOf, designHash, newLedger, renderDesign, submitArch } from './design-core.mjs'
 
 const ROLES = {
   architect: { model: 'opus', effort: 'medium' },
@@ -59,35 +59,53 @@ const baseSpec = (id = 'U1') => ({
   allowed_optional: [],
 })
 
-test('checkArch: 正常な方式設計を通し、逆向き依存・祖先衝突・contracts/copies 違反を拒否する', () => {
+test('archProblems: 正常な方式設計を通し、逆向き依存・祖先衝突・contracts/copies 違反を拒否する', () => {
   const ctx = { coverIds: ['AC1'], inputs: [], uncertainty: LEVELS }
-  assert.deepEqual(C.checkArch(baseArch(), ctx), [])
+  assert.deepEqual(archProblems(baseArch(), ctx), [])
 
   // 逆向き test_uses
   const badUses = baseArch()
   badUses.units[0].test_uses = ['src/b.mjs']
-  assert.ok(C.checkArch(badUses, ctx).some((x) => x.includes('逆向きの依存')))
+  assert.ok(archProblems(badUses, ctx).some((x) => x.includes('逆向きの依存')))
 
   // 祖先と子の衝突
   const badAnc = baseArch()
   badAnc.units[1].paths = ['src/a.mjs/sub.mjs']
-  assert.ok(C.checkArch(badAnc, ctx).some((x) => x.includes('祖先')))
+  assert.ok(archProblems(badAnc, ctx).some((x) => x.includes('祖先')))
 
   // contracts: consumer に依存が無い
   const badCon = baseArch()
   badCon.units[1].depends_on = []
-  assert.ok(C.checkArch(badCon, ctx).some((x) => x.includes('依存の閉包に producer')))
+  assert.ok(archProblems(badCon, ctx).some((x) => x.includes('依存の閉包に producer')))
 
   // copies: check がどの単位の tests にも test_uses にも無い
   const badCopy = baseArch()
   badCopy.copies[0].check = 'src/unknown.test.mjs'
-  assert.ok(C.checkArch(badCopy, ctx).some((x) => x.includes('一致を照らすテスト')))
+  assert.ok(archProblems(badCopy, ctx).some((x) => x.includes('一致を照らすテスト')))
 })
 
-test('checkArch: phase（landings）の束ね方を照らす', () => {
+test('archProblems: ledger の共通の規則の拒否を返し、そのとき循環の報告を重ねない。形の悪い単位でも投げない', () => {
   const ctx = { coverIds: ['AC1'], inputs: [], uncertainty: LEVELS }
-  const has = (a, s) => C.checkArch(syncAlt(a), ctx).some((x) => x.includes(s))
-  const ok = (a) => assert.deepEqual(C.checkArch(syncAlt(a), ctx), [])
+  const cyclic = baseArch()
+  cyclic.units[0].depends_on = ['U2']
+  const cycle = 'depends_on に循環か実在しない単位がある'
+  assert.ok(archProblems(cyclic, ctx).includes(cycle))
+  cyclic.units[1].covers = ['AC9']
+  const ps = archProblems(cyclic, ctx)
+  assert.ok(ps.includes('U2: 実在しない基準・制約: AC9'), JSON.stringify(ps))
+  assert.ok(!ps.includes(cycle), JSON.stringify(ps))
+  for (const bad of [null, {}, { id: 'X' }, { id: 1 }, { ...baseArch().units[0] }]) {
+    const a = baseArch()
+    a.units.push(bad)
+    assert.ok(archProblems(a, ctx).some((x) => x.startsWith('単位の id')), JSON.stringify(bad))
+  }
+  for (const rep of [null, {}, { units: 'x' }]) assert.ok(archProblems(rep, ctx).length)
+})
+
+test('archProblems: phase（landings）の束ね方を照らす', () => {
+  const ctx = { coverIds: ['AC1'], inputs: [], uncertainty: LEVELS }
+  const has = (a, s) => archProblems(syncAlt(a), ctx).some((x) => x.includes(s))
+  const ok = (a) => assert.deepEqual(archProblems(syncAlt(a), ctx), [])
 
   // 1 つの phase に全部、依存のある 2 つの phase は通る
   const one = baseArch()

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, contentHash, lineOf, reworkLimitAdvice, packUnitsTo, workflowSource,
+  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, contentHash, isRel, lineOf, reworkLimitAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -47,48 +47,21 @@ const TEST_DESIGN_INPUT = {
   },
   required: ['units'],
 }
-const isRel = (f) => C.isStr(f) && !f.includes('\\') && !f.split('/').some((s) => s === '' || s === '.' || s === '..')
-const ROLES = [
-  { key: 'pins', kind: '振る舞い不変', what: '固定するテストのファイル' },
-  { key: 'repros', kind: '再現', what: '症状を再現するテストのファイル' },
-]
-// 提出されたテストの設計の問題の列。pins・repros・test_uses の規則は方式設計の照合（design-run.js の checkArch）と同じ。
+// 提出されたテストの設計の問題の列。実装の設計と共通の規則は ledger の unitFileProblems が持ち、ここはテストの設計だけの規則。
 export function testDesignProblems(input, { coverIds, invariants, repros, inRepo, isDir }) {
   const sp = C.shapeProblems(input, TEST_DESIGN_INPUT, 'テストの設計')
   if (sp.length) return sp
   const units = input.units
-  const p = units.length ? [] : ['単位が 0 件']
-  const ids = new Set()
-  const owned = new Map()
-  const uses = new Set(units.flatMap((u) => u.test_uses))
+  const p = [...(units.length ? [] : ['単位が 0 件']), ...unitFileProblems(units, { coverIds, invariants, repros })]
+  const owned = new Set(units.flatMap((u) => u.tests))
   for (const u of units) {
-    if (!/^U[1-9]\d*$/.test(u.id)) p.push(`単位の id が U<数> でない: ${u.id}`)
-    if (ids.has(u.id)) p.push(`単位の id の重複: ${u.id}`)
-    ids.add(u.id)
     for (const k of ['title', 'responsibility', 'doc']) if (!C.isStr(u[k])) p.push(`${u.id}: ${k} が空`)
     if (!u.tests.length) p.push(`${u.id}: tests が空`)
-    for (const f of [...u.tests, ...u.test_uses]) if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
-    for (const f of u.tests) {
-      if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${u.id} の 2 つが持つ`)
-      else owned.set(f, u.id)
-      if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
+    for (const f of u.tests) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
+    for (const f of u.test_uses) {
+      if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
+      else if (!owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
     }
-    if (!u.covers.length) p.push(`${u.id}: covers が空（どの基準・制約に効くかが無い）`)
-    for (const c of u.covers) if (!coverIds.includes(c)) p.push(`${u.id}: 実在しない基準・制約: ${c}`)
-    for (const f of u.repros) if (u.pins.includes(f)) p.push(`${u.id}: repros と pins の両方に挙がっている: ${f}`)
-  }
-  for (const u of units) for (const f of u.test_uses) if (isRel(f) && !owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
-  for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
-  const criteria = { pins: invariants, repros }
-  for (const { key, kind, what } of ROLES) {
-    for (const u of units) {
-      for (const f of u[key]) {
-        if (!u.tests.includes(f)) p.push(`${u.id}: ${key} が tests に無い: ${f}`)
-        if (uses.has(f)) p.push(`${u.id}: ${key} の ${f} が test_uses にある（単独で流すため test_uses に置かない）`)
-      }
-      if (u[key].length && !u.covers.some((c) => criteria[key].includes(c))) p.push(`${u.id}: ${key} を持つが、${kind}の基準を covers に持たない`)
-    }
-    for (const c of criteria[key]) if (!units.some((u) => u.covers.includes(c) && u[key].length)) p.push(`${kind}の基準 ${c} の${what}（${key}）を持つ単位が無い`)
   }
   return p
 }

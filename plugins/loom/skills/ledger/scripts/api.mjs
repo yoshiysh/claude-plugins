@@ -17,7 +17,7 @@ import {
   attachedEntry, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
-import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
+import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
 import { reopenGroundOf } from './items.mjs'
 import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reordersSince, stageEntry, stageResets, stageRounds } from './board.mjs'
 
@@ -574,6 +574,53 @@ export function assignTests(units, testDesign, testStatus = null) {
     problems,
   }
 }
+// 単位の covers に挙げられる id: 基準と制約、どちらも無ければ目標の項。
+export function coverIds(goal) {
+  const cs = [...listOf(goal && goal.criteria), ...listOf(goal && goal.constraints)]
+  return (cs.length ? cs : listOf(goal && goal.goal)).map((x) => x.id)
+}
+// 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則（references/api.md「pure」）。引数だけを読み、壊れた形でも投げない。
+// invariants・repros は pins・repros を求める基準の id。id の壊れた単位は、id だけを拒んで中身を見ない。
+const DESIGN_UNIT_ID = /^U[1-9]\d*$/
+const PROOF_FILES = [
+  { key: 'pins', kind: '振る舞い不変', alone: '固定のファイル', missing: (c) => `振る舞い不変の基準 ${c} を固定するテストのファイル（pins）を持つ単位が無い` },
+  { key: 'repros', kind: '再現', alone: '再現のファイル', missing: (c) => `再現の基準 ${c} の症状を再現するテストのファイル（repros）を持つ単位が無い` },
+]
+export function unitFileProblems(units, { coverIds: known, invariants, repros } = {}) {
+  const p = []
+  const us = []
+  const ids = new Set()
+  const owned = new Map()
+  for (const u of listOf(units)) {
+    const id = u && u.id
+    if (typeof id !== 'string' || !DESIGN_UNIT_ID.test(id)) { p.push(`単位の id が U<数> でない: ${typeof id === 'string' ? id : JSON.stringify(id)}`); continue }
+    if (ids.has(id)) p.push(`単位の id の重複: ${id}`)
+    ids.add(id)
+    us.push(u)
+    for (const f of [...listOf(u.paths), ...listOf(u.tests)]) {
+      if (!isRel(f)) p.push(`${id}: repo からの相対 path でない: ${f}`)
+      else if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${id} の 2 つが持つ`)
+      else owned.set(f, id)
+    }
+    if (!listOf(u.covers).length) p.push(`${id}: covers が空（どの基準・制約に効くかが無い）`)
+    for (const c of listOf(u.covers)) if (!listOf(known).includes(c)) p.push(`${id}: 実在しない基準・制約: ${c}`)
+    for (const f of listOf(u.repros)) if (listOf(u.pins).includes(f)) p.push(`${id}: repros と pins の両方に挙がっている: ${f}`)
+  }
+  for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
+  const criteria = { pins: listOf(invariants), repros: listOf(repros) }
+  for (const { key, kind, alone, missing } of PROOF_FILES) {
+    for (const u of us) {
+      const files = listOf(u[key])
+      for (const f of files) {
+        if (!listOf(u.tests).includes(f)) p.push(`${u.id}: ${key} が tests に無い: ${f}`)
+        for (const v of us) if (listOf(v.test_uses).includes(f)) p.push(`${u.id}: ${key} の ${f} が ${v.id} の test_uses にある（${alone}は単独で流すため test_uses に置かない）`)
+      }
+      if (files.length && !listOf(u.covers).some((c) => criteria[key].includes(c))) p.push(`${u.id}: ${key} を持つが、${kind}の基準を covers に持たない`)
+    }
+    for (const c of criteria[key]) if (!us.some((u) => u.kind !== 'doc' && listOf(u.covers).includes(c) && listOf(u[key]).length)) p.push(missing(c))
+  }
+  return p
+}
 // 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
 export function unitRepros(goal, unit) {
   if (!goal || !unit || !listOf(unit.repros).length) return []
@@ -636,7 +683,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
+  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
 }
 
@@ -646,10 +693,10 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'unitFileProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',

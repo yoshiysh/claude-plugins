@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -33,10 +33,6 @@ export const unitFields = (u) => ({
 })
 export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c) => c.producer === id || arr(c.consumers).includes(id))
 export const rowIdsOf = (L, id) => contractsOf(L, id).flatMap((c) => arr(c.rows).map((_, i) => `${c.id}-${i + 1}`))
-export const coverIdsOf = (L) => {
-  const cs = [...arr(L.goal && L.goal.criteria), ...arr(L.goal && L.goal.constraints)].map((x) => x.id)
-  return cs.length ? cs : arr(L.goal && L.goal.goal).map((x) => x.id)
-}
 
 export function designHash(u, L) {
   return sha(canon({
@@ -197,11 +193,14 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
+// 方式設計の照合の入口: 単位とファイルの割り当ての共通の規則と、方式設計だけの規則を合わせる。
+export const archProblems = (rep, ctx) => C.checkArch(rep, ctx, unitFileProblems(rep && rep.units, { coverIds: ctx.coverIds, invariants: ctx.invariantIds, repros: ctx.reproIds }))
+
 export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [], testDesign = null }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
   if (sp.length) return sp
   const p = [
-    ...C.checkArch(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
+    ...archProblems(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
     ...assignTests(rep.units, testDesign).problems,
   ]
   if (p.length) return p

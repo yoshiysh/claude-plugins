@@ -30,10 +30,10 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）より先に流す。テストの設計を、実装の設計を待たずに固定するための契約（Issue #414）。
 
 - **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。
-  - `pins`・`repros`・`test_uses` の規則は方式設計の照合（`checkArch`）と同じ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
+  - 単位とファイルの割り当て（`id`・`tests`・`covers`・`pins`・`repros`）の規則は ledger の `unitFileProblems` にあり、方式設計の照合も同じものを呼ぶ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
   - `repros` を求める再現の基準は、design と同じ `reproIds`（症状が起きたと確かめたもの）。確かめていない再現の基準は、`covers` に挙げられるが `repros` は持てない。
   - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
-  - `tests` の path は、repo に既にあるディレクトリと、別の `tests` の path の祖先（`a` と `a/x`）を拒む（方式設計の照合と同じ）。
+  - `tests` の path は、repo に既にあるディレクトリと、別の `tests` の path の祖先（`a` と `a/x`）を拒む。
   - 全ての基準に受け皿の単位があるかは照らさない。
 - **版。** `design_hash` は単位の欄と文書の指紋、`version` は goal の版と全ての単位の `design_hash` から決まる。`past_tests` は、これまでの版の `tests` に出た全ての path で、verify が実装の前の写しから除く。
 - **出どころは固定。** `init --design-from test|design`（既定 `design`）で決め、台帳の `design_from` に持ち、status に出す。もう一方の契約だけが在っても切り替えない。途中で切り替えると、段 `impl` の後に段 `test` へ入り直したとき、テストの単位が台帳から消えるため。
@@ -85,7 +85,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | 何を | 誰が | どこで |
 |---|---|---|
 | どのファイルを固定のファイルにするか（path と役割） | 方式設計の役 | 設計の契約の単位の `pins`（`tests` の部分集合） |
-| 振る舞い不変の基準ごとに固定のファイルがあるか | design の scripts | `checkArch`。無ければ方式設計の提出を拒む |
+| 振る舞い不変の基準ごとに固定のファイルがあるか | ledger の pure | `unitFileProblems`。無ければ方式設計とテストの設計の提出を拒む |
 | 何を固定するか（基準の本文が言う範囲の、利用者が観測できる今の振る舞い） | test の役 | `GUIDES.tests` と、`query` が渡す `pins`・`invariants` |
 | 固定のファイルが今の実装で緑か（実装の前） | verify の scripts | `before` の表の 2 の行。固定のファイルは終了コード 0 で `ok: true` |
 | 固定のファイルが実装の後も緑か | verify の scripts | `full` に足す段 `after`。固定のファイルを 1 つずつ流す |
@@ -107,13 +107,13 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 | 同 | `after` | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null }] }`。`key` は流したときの `impl_key` |
 | test の契約（`out/test/status.json`） | — | 変えない |
 
-- **役割の持ち主は設計の契約の 1 か所。** 固定のファイルの path は、test の役が書ける `inputs.paths` を決める方式設計の役が、#326 の「1 つのファイルに 1 つの役割」の規則で先に割り当てる。役割も同じ所で決めれば、振る舞い不変の基準に固定のファイルがあるかを方式設計の提出のときに静的に照らせる。verify と loom は設計の契約を読む（どちらも今 `KIND.DESIGN` を読んでいる）。
+- **役割の持ち主は設計の契約の 1 か所。** 固定のファイルの path は、test の役が書ける `inputs.paths` を決める方式設計の役が、#326 の「1 つのファイルに 1 つの役割」の規則で先に割り当てる。役割も同じ所で決めれば、振る舞い不変の基準に固定のファイルがあるかを方式設計の提出のときに静的に照らせる。verify と loom は設計の契約（`KIND.DESIGN`）を読む。`--design-from test` で始めた run では、持ち主はテストの設計の契約（`KIND.TEST_DESIGN`）になる。verify の段の手はそれを読み、実装の設計は割り当てをそれに合わせる（合わない提出は拒まれる）ので、`KIND.DESIGN` を読む loom も同じ役割を見る（[テストの設計の契約](#テストの設計の契約)）。
 - **`before.results` の `ok` の意味。** verify が持つ期待で決める欄のまま、期待を 2 つにする。固定のファイル（`before.pins` にある path）は `code === 0` で `ok: true`、それ以外は #326 のまま `code !== 0` で `ok: true`。どちらも `code: null` なら `ok: null`。loom の `stayedBefore`（`ok === false` を読む）は変えない。
 - `before.pins` を行ごとの役割の欄にしない。`before` の新しさ（下の verify の CLI）にも同じ集合が要り、1 つの欄で両方に使えるため。設計の差し戻しで同じ中身のファイルの役割が変わっても、`before.pins` が今の設計の `pins` と違えば `before` は古く、loom が流し直しを呼ぶ。
 
 ### design の変更
 
-**`checkArch` に足す拒否。** `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。`submitArch` は `invariantIds` を呼ぶ側の引数（`coverIds` と同じ形の 4 つ目の名前つき引数）で受けて `checkArch` に渡し、自分では `L.goal` を読まない。呼ぶ側の design の CLI は、ledger の `invariantIds(L.goal)`（下の「共有の判定」）で台帳から導いて渡す。引数が無ければ空の配列として扱う。
+**方式設計の照合に足す拒否。** 規則は ledger の `unitFileProblems` に置く。design の `archProblems` の `ctx` に `invariantIds`（台帳の `L.goal.criteria` のうち `kind === 'invariant'` の id。design の台帳は goal の契約の基準を種類つきで持つ）を足す。`submitArch` は `invariantIds` を呼ぶ側の引数（`coverIds` と同じ形の 4 つ目の名前つき引数）で受けて `archProblems` に渡し、自分では `L.goal` を読まない。呼ぶ側の design の CLI は、ledger の `invariantIds(L.goal)`（下の「共有の判定」）で台帳から導いて渡す。引数が無ければ空の配列として扱う。
 
 | 条件 | 問題の文 |
 |---|---|
@@ -130,7 +130,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 - `T` に入るのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変（`kind: 'invariant'`）の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く。固定のファイルは `pins` にも挙げる。
 - 振る舞い不変の基準を `covers` に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、`tests` と `pins` に置く。期待の変わらない既存のテスト（今の `test_uses` の規則）は固定のファイルの代わりにならない。既存のテストは実装と別の担当が今回書いたものでなく、固定の範囲を基準から選んでいないため。
 
-`checkArch` の照合で手引きの文を写さない（agent-work「役割と正本を構造で守る」）。
+`unitFileProblems` の照合で手引きの文を写さない（agent-work「役割と正本を構造で守る」）。
 
 ### test の変更
 
@@ -230,7 +230,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 
 | どこで | 条件 | 結果 |
 |---|---|---|
-| design の `submit`（方式設計） | `checkArch` の上の 5 つ | 提出を拒み `attempts` を増やす |
+| design の `submit`（方式設計） | `unitFileProblems` の上の拒否 | 提出を拒み `attempts` を増やす |
 | test の `submit` | 固定のファイルを書かない | 今の「受け持ちのテストファイルが存在しない」で拒む |
 | verify の `submit`（e2e の `reasons`） | 固定のファイルの行への判定 | 提出を拒む |
 | verify の `submit`（e2e の `mutants`） | `T` に固定のファイルを持つ単位の変異が 0 件 | 提出を拒む |
@@ -366,7 +366,7 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
 |---|---|---|
 | ledger | `scripts/contracts.mjs`、`references/api.md`（「登録する種類」の `DESIGN`・`VERIFY_STATUS`） | `DESIGN_SCHEMA` の `units[].pins`、`VERIFY_STATUS_SCHEMA` の `before.pins`・`after` |
 | ledger | `scripts/api.mjs`、`references/api.md`（pure の表） | pure の `pinSets`・`invariantIds`・`unitInvariants` と `SURFACE.pure` の名前（上の「共有の判定」） |
-| design | `workflows/design-run.js` | `ARCH_SCHEMA` の `pins`、`checkArch` の 5 つの拒否、`GUIDES.arch` |
+| design | `workflows/design-run.js` | `ARCH_SCHEMA` の `pins`、`GUIDES.arch`（拒否は ledger の `unitFileProblems`） |
 | design | `scripts/design-core.mjs`・`design-cli.mjs` | `unitFields` の `pins`、`submitArch` の `ctx.invariantIds`（design-cli は ledger の `invariantIds(L.goal)` で導く。`invariantIdsOf` は持たない） |
 | test | `workflows/test-run.js` | `GUIDES.tests` の 3 つの文 |
 | test | `scripts/test-core.mjs` | `syncDesign` で設計の契約の単位の `pins` を台帳に写す（`query` は test の台帳を読むので、写さないと `pins` も `invariants` も空になる） |
@@ -432,7 +432,7 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 | 症状が今の実装で起きるか（修正前の失敗の証拠） | verify の実行役（1 体） | 設計の前の verify の段 `symptom`。基準ごとに 1 件、`reproduced`・`not_reproduced`・`not_applicable` と、再現のコマンド・証拠のファイル |
 | 証拠が後片付けの後も残るか | verify の scripts | `symptom` の提出の照合。#326 以前の `repro` の段と同じ `validateEvidenceList`（`reproduced` は証拠が 1 件以上で、`evidence_dir` の中に実在） |
 | どのファイルを再現のファイルにするか（path と役割） | 方式設計の役 | 設計の契約の単位の `repros`（`tests` の部分集合。`pins` と重ならない） |
-| 症状が起きた再現の基準ごとに再現のファイルがあるか | design の scripts | `checkArch`。起きなかった基準（未再現）は要らない |
+| 症状が起きた再現の基準ごとに再現のファイルがあるか | ledger の pure | `unitFileProblems`。起きなかった基準（未再現）は要らない |
 | 何を書くか（症状で落ち、基準の本文の振る舞いで通る） | test の役 | `GUIDES.tests` と、`query` が渡す `repros`・`symptoms` |
 | 再現のファイルが修正の前に落ちるか（症状を示すか） | verify の scripts | #326 の `before`（`T` のファイルとして `code !== 0` が期待）。変更なし |
 | 修正の前に落ちたという記録が今の中身のものか | loom の scripts | `reproGaps`。実装を呼ぶ前に照らし、無ければ止まる |
@@ -460,7 +460,7 @@ loom.md「スキル test」「スキル verify」「スキル loom」の、不�
 
 ### design の変更
 
-`checkArch` の `ctx` に `reproIds`（症状が起きた再現の基準の id。ledger の `reproIds(goal, verifyStatus)` が決める）を足す。`submitArch` は `invariantIds` と同じ形の名前つき引数で受け、`L.goal` も verify の契約も自分では読まない。
+規則は ledger の `unitFileProblems` に置く。design の `archProblems` の `ctx` に `reproIds`（症状が起きた再現の基準の id。ledger の `reproIds(goal, verifyStatus)` が決める）を足す。`submitArch` は `invariantIds` と同じ形の名前つき引数で受け、`L.goal` も verify の契約も自分では読まない。
 
 | 条件 | 問題の文 |
 |---|---|
@@ -539,7 +539,7 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 ### 変えるファイル
 
 - ledger：`api.mjs`（pure）、`contracts.mjs`（スキーマ）、`references/api.md`、`surface.test.mjs`、`contracts.test.mjs`。
-- design：`design-core.mjs`（`unitFields`）、`design-cli.mjs`（`reproIds` の導出）、`workflows/design-run.js`（`checkArch`・`ARCH_SCHEMA`・`GUIDES.arch`）。
+- design：`design-core.mjs`（`unitFields`）、`design-cli.mjs`（`reproIds` の導出）、`workflows/design-run.js`（`ARCH_SCHEMA`・`GUIDES.arch`）。拒否は ledger の `unitFileProblems`。
 - test：`test-cli.mjs`（`query`）、`workflows/test-run.js`（`GUIDES.tests`）、`test-core.mjs`（単位の写し）。
 - verify：`verify-core.mjs`、`verify-cli.mjs`、`workflows/verify-run.js`（`GUIDES.repro`）。
 - loom：`loom-core.mjs`（`decide`・`reproGaps`・`reportNotes`）、`loom-cli.mjs`（呼び出しの引数・`symptom_halt`）。

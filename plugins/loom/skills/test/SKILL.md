@@ -1,13 +1,13 @@
 ---
 name: test
 description: >
-  設計の契約（out/design/design.json）にある code 単位の詳細設計とケースから、実装より先に実装と別の担当（test_writer）がテストファイルだけを書き、
+  実装の設計（out/design/design.json）の code 単位か、design コマンドで先に固定するテストの設計（out/test/design.json）の詳細設計とケースから、実装より先に実装と別の担当（test_writer）がテストファイルだけを書き、
   受け持ち外の変更を ledger の照合で拒んで各単位のテスト指紋を契約ファイル（out/test/status.json）に返すテスト執筆専用のスキル。
   設計の指紋（design_hash）が変わった単位や rework で差し戻された単位だけを書き直す。
   「この設計から実装より先にテストを書いて」「この単位のテストを設計に合わせて書き直して」のようなテスト執筆だけの依頼と、
   loom がテストの段を呼ぶときに使うこと
   （Use when writing unit tests ahead of implementation from a design contract with strict owned-file verification）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、設計書の作成（loom:design）、実装の執筆（loom:implement）、check や通しの実行（loom:verify）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、実装の設計書の作成（loom:design）、実装の執筆（loom:implement）、check や通しの実行（loom:verify）。
 disable-model-invocation: true
 ---
 
