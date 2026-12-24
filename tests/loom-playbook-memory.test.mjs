@@ -83,7 +83,11 @@ for (const name of SKILLS.filter((s) => s !== 'loom')) {
     const parts = await restored(data, 's1')
     assert.ok(parts.length >= 1 && parts.length <= 2)
     assert.ok(has(joined(parts), name), `${name} の本文の全体がある`)
-    parts.forEach((p, i) => assert.ok(p.split('\n')[0].includes(`${i + 1}/${parts.length}`), '何本目かが分かる'))
+    parts.forEach((p, i) => {
+      const head = p.split('\n')[0]
+      assert.ok(head.includes(`${i + 1}/${parts.length}（${name}）`), '何本目かと組の名前が分かる')
+      assert.equal(head.includes('ledger-cli.mjs body <名前>'), parts.length > 1, '分けたときは、そろわない場合の出し直し方がどの本にもある')
+    })
   })
 }
 
@@ -127,7 +131,7 @@ test('subagent の読み出し・本文を出さなかったコマンド・route
   assert.deepEqual(await runHook('SessionStart', compact('s1', { source: 'startup' }), data), ['', ''], '圧縮の後だけ')
 })
 
-test('壊れた入力・置き場が無い・書けない・session_id が path になる場合も、出力なしで終了状態 0', async (t) => {
+test('壊れた入力・置き場が無い・session_id が path になる場合も、出力なしで終了状態 0', async (t) => {
   const data = tmp(t)
   for (const bad of ['', '{', 'null', '[]', '{"session_id":1}']) {
     assert.deepEqual(await runHook('PostToolUse', bad, data), [''])
@@ -137,9 +141,15 @@ test('壊れた入力・置き場が無い・書けない・session_id が path 
   assert.deepEqual(await runHook('SessionStart', compact('s1'), undefined), ['', ''])
   assert.deepEqual(await runHook('PostToolUse', bash('../x', 'goal'), path.join(data, 'd')), [''])
   assert.deepEqual(readdirSync(data), [])
+})
+
+test('書けない置き場では、何も作らず、出力なしで終了状態 0', { skip: process.getuid?.() === 0 }, async (t) => {
+  const data = tmp(t)
   chmodSync(data, 0o500)
-  assert.deepEqual(await runHook('PostToolUse', bash('s1', 'goal'), data), [''])
-  chmodSync(data, 0o700)
+  try {
+    assert.deepEqual(await runHook('PostToolUse', bash('s1', 'goal'), data), [''])
+    assert.deepEqual(readdirSync(data), [])
+  } finally { chmodSync(data, 0o700) }
 })
 
 test('本文を出せなくなった名前は、本文を作らずにコマンドを挙げる', async (t) => {

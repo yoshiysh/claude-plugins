@@ -13,6 +13,8 @@ const PART_LIMIT = 9900
 const TRIES = 8
 const ROUTER = 'loom'
 const SKILLS = path.resolve(import.meta.dirname, '..', 'skills')
+// README の allow rule に当たる形で書く。
+const CLI = `node ${SKILLS}/${ROUTER}/../ledger/scripts/ledger-cli.mjs body`
 
 function recordFile(input) {
   const data = process.env.CLAUDE_PLUGIN_DATA
@@ -41,25 +43,26 @@ function bodyOf(name) {
 }
 
 function render(bodies, left) {
-  const cli = `node ${SKILLS}/${ROUTER}/../ledger/scripts/ledger-cli.mjs body`
   return [
     '会話の圧縮の前に、この会話で loom の playbook の本文を読んでいる。その作業が続いているなら、下の本文の規則に、読み直さずにそのまま従う。終わった作業を始め直さない。本文の `[SKILL_DIR]` は、その本文の頭の `SKILL_DIR=` の path に読み替える。',
-    `router（loom:router）で進めていたのに、その本文が最後の「報告」の節まで文脈に無ければ、次の手の前に \`${cli} ${ROUTER}\` で出す。`,
-    ...(left.length ? [`戻していない本文（上限に入らないか、出せなかった）: ${left.map((n) => `\`${n}\``).join('・')}。使うときは \`${cli} <名前>\` で出す。`] : []),
+    `router（loom:router）で進めていたのに、その本文が最後の「報告」の節まで文脈に無ければ、次の手の前に \`${CLI} ${ROUTER}\` で出す。`,
+    ...(left.length ? [`戻していない本文（上限に入らないか、出せなかった）: ${left.map((n) => `\`${n}\``).join('・')}。使うときは \`${CLI} <名前>\` で出す。`] : []),
     ...bodies.map((b) => `\n---\n${b.trimEnd()}`),
   ].join('\n') + '\n'
 }
 
-// 行の境で分ける。見出しの行は、hook の出力が並ぶ順が決まっていないので何本目かを示す。
-function split(text) {
-  const room = PART_LIMIT - 60
+// 行の境で分ける。各本は別のプロセスが出すので、並ぶ順は決まらず、片方だけが欠けたり違う組になったりしうる。
+// どの本だけが届いても気づけるよう、見出しに何本目か・組の名前・そろわないときの出し直し方を書く。
+function split(text, names) {
+  const head = (i, n) => `[loom の playbook の引き継ぎ ${i}/${n}（${names.join('・')}）]${n > 1 ? ` ${n} 本がそろい、括弧の名前が同じときだけ本文に従う。違えば \`${CLI} <名前>\` で出し直す。` : ''}\n`
+  const room = PART_LIMIT - head(PARTS, PARTS).length
   const parts = ['']
   for (const line of text.split(/(?<=\n)/)) {
     if (line.length > room) return null
     if (parts.at(-1).length + line.length > room) parts.push('')
     parts[parts.length - 1] += line
   }
-  return parts.length > PARTS ? null : parts.map((p, i) => `[loom の playbook の引き継ぎ ${i + 1}/${parts.length}]\n${p}`)
+  return parts.length > PARTS ? null : parts.map((p, i) => head(i + 1, parts.length) + p)
 }
 
 function restore(input, n) {
@@ -67,7 +70,7 @@ function restore(input, n) {
   if (!file || input.source !== 'compact' || !existsSync(file)) return
   const names = [...new Set(readFileSync(file, 'utf8').split('\n').filter(Boolean).reverse())]
   const kept = []
-  const pack = (bodies) => split(render(bodies.map((b) => b.body), names.filter((x) => !bodies.some((b) => b.name === x))))
+  const pack = (bodies) => split(render(bodies.map((b) => b.body), names.filter((x) => !bodies.some((b) => b.name === x))), bodies.map((b) => b.name))
   // 新しい順に、丸ごと入る本文だけを入れる。本文を途中で切らない。
   for (const name of names.slice(0, TRIES)) {
     const body = bodyOf(name)
