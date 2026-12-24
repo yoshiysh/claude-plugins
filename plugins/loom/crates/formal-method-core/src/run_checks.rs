@@ -1669,23 +1669,21 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     for n in &not_run {
         let end = End::not_started();
         let verdict = classify_check(&end).unwrap_or("未実行");
-        let (why, unavailable_reason, proof) = match &n.why {
+        let (why, unavailable, unavailable_reason, proof) = match &n.why {
             NotRunWhy::Unavailable(r) => (
                 "検証器を使えないので実行していない",
+                Some(r),
                 json!({ "code": r.code, "detail": r.detail }),
                 Value::Null,
             ),
             NotRunWhy::Rejected(r) => (
                 "入力を拒んだので実行していない",
+                None,
                 Value::Null,
                 json!(ProofReport::rejected(r)),
             ),
         };
         let state_estimate = advised(&n.check.item).map(|properties| {
-            let unavailable = match &n.why {
-                NotRunWhy::Unavailable(r) => Some(r),
-                NotRunWhy::Rejected(_) => None,
-            };
             json!(state_estimate::from_not_run(
                 properties,
                 &n.check.item.adapter,
