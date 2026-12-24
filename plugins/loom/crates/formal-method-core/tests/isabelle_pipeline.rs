@@ -413,6 +413,7 @@ impl Flow {
         let agg = call(
             "aggregate",
             &json!({
+                "state_dir": &self.state,
                 "properties": [{ "id": "p1", "facts": {
                     "check_verdicts": [check["verdict"]], "formalizable": true, "depends_on_question": false,
                     "correspondence": true, "meaning_confirmed": fidelity["result"] == json!("成り立つ"),

@@ -31,7 +31,7 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 | `NotOkStops` | 成功でない性質（反例・実行失敗・時間切れ・飛ばした検査）があれば、状態は停止（SP-FORMALMETHOD-015） | `nofailstop` |
 | `SkipNoVerdict` | 飛ばした検査（記録なし）は判定を持たない | `skipok` |
 | `LimitNotOk` | 検査ごとの時間の上限に達した検査は成功にしない（#383） | `limitok` |
-| `StaleNotVerified` | 性質が `検証済み` なのは、全ての検査がこの run で成功したときだけ。残った古い成功を数えない（#391） | `sweeptarget`（絞り込みの対象の検査だけ掃除する） |
+| `StaleNotVerified` | 性質が `検証済み` なのは、全ての検査がこの run で成功したときだけ。残った古い成功を数えない（#391） | `sweeptarget`（絞り込みの対象の検査だけ掃除する）、`norecordverified`（記録の無い検査を数えずに集約する） |
 | `SweepFailHalts` | 掃除に失敗したら、検査を 1 つも処理せずに `停止` し、性質は `未確認`（#391） | `sweepcontinue`（記録を残したまま流す） |
 
 証人 `W_*` は、掃除に失敗して止まる道、絞り込みの対象外の検査を残して終わる道、準備できず記録された検査・走った検査・`停止`・`完了`・`検証済み` の各状態に届く道があること、見つかっても未実装の検証器（lean）が未実行になる道、tlc が走る道、isabelle が証明する道・証明の根拠なしに正常終了する道・入力を拒む道・飛ばされる道、道具が違反・読めない出力・時間切れを返して `cex`・`failed`・`timeout` になる道があることを示す。
@@ -43,6 +43,6 @@ TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.
 - 飛ばした検査（`skipped`）は、`out/checks/<id>.json` を書かず `run-checks` の `skipped` に理由を残す。判定は付かない（`Skip`・`NotOkStops`）。モデルは、どの adapter の検査も、検証器の有無によらず飛ばされうるとする。実装では次の順に決まる。
   1. 検証器の有無を見る前: isabelle 以外（z3・tlc・lean）の入力を読めない。
   2. 検証器があるとき: tlc の入力がモデルの契約と食い違う（契約に性質が無い場合を含む）、tlc の入力（`.cfg` など）か isabelle の作業場所を準備できない。検証器が無ければ、ここでは飛ばさず `未実行` の記録を書く（`executed` に出る）。
-- 集約は、この run で判定の付かない検査に `out/checks` の記録が残っていれば、その成功を読む（`Eff`）。`aggregate` に渡す `check_verdicts` を作る呼び出し側の写しで、実際の導出はモデルの外（`has_unrunnable` と同じ扱い）。
+- 集約は、この run で判定の付かない検査に `out/checks` の記録が残っていれば、その成功を読む（`Eff`）。`aggregate` に渡す `check_verdicts` を作る呼び出し側の写しで、実際の導出はモデルの外（`has_unrunnable` と同じ扱い）。記録も無い検査は、`aggregate` が計画と `out/checks` を照らして `未実行` に数える。どの性質に当たるかの対応はモデルの外（`missing_records.rs`）。
 - 拒んだ検査（`rejected`）は、isabelle の入力が対象と食い違う・許可していない書き方を含む検査で、`未実行` と `proof` の内訳を記録する。検証器が無い環境では `recorded` になる。どの入力を拒むか、根拠をどう確かめるかはモデルの外（`src/isabelle_source.rs`・`src/adapter_isabelle.rs`・`tests/isabelle_run.rs`）。
 - モデルの外（テストは `plugins/loom/crates/formal-method-core/` の `tests/` と `src/`）: 有効な記録の再利用、記録が古いかを決める指紋の計算、掃除のロックの排他（いずれも `tlc_run.rs`）、検証器の探し方（`PATH`・`TLA2TOOLS`・`ELAN_HOME` の順と理由コードの種類。`tool_probe.rs`）、未実行の記録が再利用されないことと、`force` が契約と合う本物の結果を消さないこと（`tool_unavailable.rs`。契約と食い違う記録は消える）、`has_unrunnable` を呼び出し側が `unavailable_reason` から立てること（fm-run の SKILL の手順。`tool_unavailable.rs` は `aggregate` に真を渡したときの `停止` だけを確かめ、導出は確かめない）、sanity と変異が z3 だけで走ること（`check-plan` が他の adapter の性質への配置を欠陥にする。`method_plan.rs`）、`max_checks`・`budget_seconds` による打ち切り、依存する検査の連鎖、判定の 6 値の優先順（`verdict.rs`）。

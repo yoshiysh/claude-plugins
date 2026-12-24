@@ -164,6 +164,25 @@ fn contract_and_composition_checks_depend_in_the_boundary_direction() {
 }
 
 #[test]
+fn every_check_carries_the_inventory_properties_it_verifies() {
+    // property は値をそのまま写し、contract と composition は derived_from の親の値を id の順に並べる
+    let mut inp = input(partitions(), &[], all_targets());
+    inp["models"][0]["properties"][1]["inventory_property_ids"] = json!(["P3", "P2"]);
+    let out = call(SUB, &inp);
+    assert_conforms(&out, "PlanSkeletonOutput");
+    for (id, expected) in [
+        ("prop-M1.p1", json!(["P1"])),
+        ("prop-M1.p2", json!(["P3", "P2"])),
+        ("contract-K1", json!(["P1"])),
+        ("contract-K2", json!(["P2", "P3"])),
+        ("comp-C1", json!(["P2", "P3"])),
+    ] {
+        let check = find(&out["checks"], id);
+        assert_eq!(check["inventory_property_ids"], expected, "{id}");
+    }
+}
+
+#[test]
 fn checks_not_emitted_are_not_depended_on() {
     // K1 は除く性質から導いたので出さない。出していない検査を待つと計画が閉じない
     let out = call(SUB, &input(partitions(), &["P1"], all_targets()));

@@ -132,6 +132,7 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const verdict = det.checks[0].verdict;
   const counterexample = propExec.verdict === '反例';
   const agg = callCore('aggregate', {
+    state_dir: stateDir,
     properties: [{ id: 'p1', facts: { check_verdicts: [verdict], formalizable: true, depends_on_question: false, correspondence: true, meaning_confirmed: tally.result === '成り立つ', deterministic_confirmed: det.confirmations[0].result === '成り立つ', composition_applies: partPayload.adopted, composition_confirmed: false, detection_performed: true, detection_confirmed: true, alternative_confirmed: false, no_suitable_tool: false } }],
     confirmations_unresolved: tally.result !== '成り立つ', uncovered_combinations: 0, pending_questions: 0, all_records_saved: true, detection_unconfirmed: 0, has_counterexample: counterexample, has_unrunnable: false,
   });

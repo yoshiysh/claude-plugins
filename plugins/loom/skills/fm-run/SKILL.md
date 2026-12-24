@@ -86,12 +86,15 @@ JSON
 - 段 8 の `check-det` には、isabelle の検査の記録の `proof` と `evidence_paths` も渡し、出力の `checks` を `result.checks` にそのまま載せる。`proof` を持つ `成功` でない検査には直す段と流し直す手順（`return_to`）が付き、`render` がログの場所と並べて示す。`timeout` の段は、依頼元の上限なら `request`、検査の上限なら `plan` になる。`proof` の無い検査には付かないので、理由は上の判定の表に示す場所から読む。証明の失敗は反例ではないので、`counterexamples` と `has_counterexample` に入れない。
 - 段 8 の `check-det` の `reviews` には、確定した `out/reviews/*.json` ごとに payload の `aspect`・`result`・`findings` を渡し、出力の `meaning` を `result.confirmations.meaning` にそのまま載せる。`fidelity` が `成り立たない` なら直す段 `model` と流し直す手順（`return_to`）が付き、`render` が `## 確認` に示す。検査の判定と原因（`causes`）は変えない。性質の `meaning_confirmed` は、手法によらず、そのモデルの `fidelity` の `result` が `成り立つ` のときだけ真にする（検査の `成功` は、モデルが出典の性質を写すことを示さないため）。
 - `out/partitions.json` の `adopted` を `check-det` の `partitions_adopted` と `aggregate` の `composition_applies` に、payload をそのまま `result.decomposition` に渡す。
+- 段 8 の `aggregate` には `state_dir` を渡し、出力の `missing_checks`（計画にあるのに有効な記録の無い検査）を `result.unverified` に載せる。`aggregate` は、欠けた検査が当たる性質に `未実行` を足して判定する。載せないと、依頼元には `未実行` になった理由の検査が分からない。`null` は計画を照らせなかったことなので、そのことを載せる。
 
 ### 再開と再利用（新 D4）
 
 - 実行前または途中再開時は `formal-method-core status` を呼び、各状態空間の契約ファイルが存在し `input_digests` が前段の現在指紋と一致するかを判定する。
 - 指紋が一致して確定済みの状態空間は再利用してスキップし、未完了または指紋が変化した最初の状態空間から実行を再開する。
 - 確定済み `out/plan.json` がある場合は、上流をやり直さずに `formal-method-core run-checks` のみを単独実行・再実行できる（同一 `run-checks` 内の自動リトライは行わない）。
+- `status` の checks が `missing` なら、`problems` に挙がった検査の記録が無いので、段 5 を流し直す。`max_checks` で `skipped` になった検査は、流し直すたびに進む。それ以外の理由で `skipped` になる検査だけが同じ理由で残るなら、段 5 を繰り返さず、段 8 で `停止` の結果を組み立てる（モデルの契約との食い違いなどは流し直しても直らず、同じ段を回り続ける）。
+- `status` の checks が `invalid` で、計画から検査を取り出せないと `problems` にあれば、段 4 へ戻って計画を直す。直せなければ、`check_verdicts` を空にして `aggregate` を呼び、`停止` の結果を組み立てる（計画と照らせない判定は、欠けた検査を見落とすので拒まれる）。
 
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
 

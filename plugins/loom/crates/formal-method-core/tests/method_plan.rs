@@ -23,6 +23,7 @@ fn facts_for(chosen: &Value) -> Value {
 fn plan_input(chosen: Value, adapter: Option<&str>, smt: &str) -> Value {
     let mut check = json!({
         "id": "chk1", "kind": "property", "target_id": "mp1", "model_id": "m1",
+        "inventory_property_ids": ["p1"],
         "input_refs": ["q/mp1.smt2"], "expected": "unsat", "tool_time_limit_seconds": 30, "depends_on": []
     });
     if let Some(a) = adapter {
@@ -285,4 +286,121 @@ fn sanity_and_mutations_are_z3_only() {
     let out = call("check-plan", &input);
     assert!(has(&out, "sanity-adapter:s1"), "{:?}", keys(&out));
     assert!(has(&out, "mutation-adapter:mut-p1"), "{:?}", keys(&out));
+}
+
+/// m1 の性質 mp1 は p1・p3、mp3 は p1、mp4 は p3、別のモデル m2 の性質 mp2 は p2 に対応する。
+/// 親は、契約 K1 が mp3、K2 が mp1、合成 C1 が mp4。
+fn partitioned_input() -> Value {
+    let mut input = plan_input(z3_choice(), None, SMT_OK);
+    input["models"][0]["inventory_property_ids"] = json!(["p1", "p3"]);
+    for (id, model, value) in [
+        ("mp2", "m2", "p2"),
+        ("mp3", "m1", "p1"),
+        ("mp4", "m1", "p3"),
+    ] {
+        let mp = json!({ "id": id, "model_id": model, "inventory_property_ids": [value],
+            "query_ref": format!("q/{id}.smt2") });
+        input["models"].as_array_mut().unwrap().push(mp);
+    }
+    // mp2〜mp4 の検査を計画に求めさせない
+    input["blocked"] = json!(["p1", "p2", "p3"]);
+    let contract = |id: &str, parent: &str| {
+        json!({ "id": id, "model_id": "m1", "derived_from": parent, "part_id": "A",
+            "statement": "s", "query_ref": "q/k.smt2" })
+    };
+    input["partitions"] = json!({ "parts": [], "boundaries": [],
+        "contracts": [contract("K1", "mp3"), contract("K2", "mp1")],
+        "composition_conditions": [{ "id": "C1", "model_id": "m1", "derived_from": "mp4",
+            "statement": "s", "query_ref": "q/c.smt2", "depends_on": [] }] });
+    input["plan"]["sanity"] = json!([{ "id": "s1", "model_property_id": "mp1",
+        "input_refs": ["q/mp1.smt2"], "expected": "sat", "tool_time_limit_seconds": 30 }]);
+    let base = input["plan"]["checks"][0].clone();
+    let checks = [
+        ("chk1", "property", "mp1", json!(["p1", "p3"])),
+        ("contract-K1", "contract", "K1", json!(["p1"])),
+        ("contract-K2", "contract", "K2", json!(["p1", "p3"])),
+        ("comp-C1", "composition", "C1", json!(["p3"])),
+    ]
+    .map(|(id, kind, target, values)| {
+        let mut check = base.clone();
+        check["id"] = json!(id);
+        check["kind"] = json!(kind);
+        check["target_id"] = json!(target);
+        check["inventory_property_ids"] = values;
+        check
+    });
+    input["plan"]["checks"] = json!(checks);
+    input
+}
+
+#[test]
+fn a_check_whose_inventory_properties_differ_from_its_model_is_a_defect() {
+    let with_values = |id: &str, value: Option<Value>| {
+        let mut input = partitioned_input();
+        let checks = input["plan"]["checks"].as_array_mut().unwrap();
+        let check = checks.iter_mut().find(|c| c["id"] == id).unwrap();
+        let check = check.as_object_mut().unwrap();
+        check.remove("inventory_property_ids");
+        if let Some(v) = value {
+            check.insert("inventory_property_ids".into(), v);
+        }
+        call("check-plan", &input)
+    };
+    for (id, value) in [
+        ("chk1", json!(["p1", "p3"])),
+        ("chk1", json!(["p3", "p1"])),
+        ("contract-K1", json!(["p1"])),
+        ("contract-K2", json!(["p3", "p1"])),
+        ("comp-C1", json!(["p3"])),
+    ] {
+        let out = with_values(id, Some(value.clone()));
+        assert_eq!(out["ok"], json!(true), "{id} {value}: {:?}", keys(&out));
+    }
+    for (id, value) in [
+        ("chk1", None),
+        ("chk1", Some(json!([]))),
+        ("chk1", Some(json!(["p1"]))),
+        ("chk1", Some(json!(["p1", "p2", "p3"]))),
+        ("contract-K1", None),
+        ("contract-K1", Some(json!([]))),
+        ("contract-K1", Some(json!(["p1", "p2"]))),
+        // 同じモデルの別の親の値と、親の値の一部
+        ("contract-K1", Some(json!(["p3"]))),
+        ("contract-K2", Some(json!(["p1"]))),
+        ("comp-C1", Some(json!(["p1"]))),
+        ("comp-C1", None),
+        ("comp-C1", Some(json!([]))),
+        ("comp-C1", Some(json!(["p2"]))),
+    ] {
+        let out = with_values(id, value.clone());
+        assert_conforms(&out, "CheckPlanOutput");
+        assert_eq!(out["ok"], json!(false), "{id} {value:?}");
+        let defects = out["defects"].as_array().unwrap();
+        assert!(defects.iter().all(|d| d["element"] == id), "{defects:?}");
+    }
+}
+
+#[test]
+fn a_contract_or_composition_check_needs_its_partition() {
+    let without = |edit: fn(&mut Value)| {
+        let mut input = partitioned_input();
+        edit(&mut input);
+        let out = call("check-plan", &input);
+        assert_conforms(&out, "CheckPlanOutput");
+        let defects = out["defects"].as_array().unwrap().iter();
+        defects
+            .map(|d| d["element"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let all = ["contract-K1", "contract-K2", "comp-C1"];
+    let absent = without(|i| drop(i.as_object_mut().unwrap().remove("partitions")));
+    assert_eq!(absent, all);
+    assert_eq!(without(|i| i["partitions"] = Value::Null), all);
+    // 対象の id が無い、親がモデルの性質に無い
+    let no_target = without(|i| i["partitions"]["contracts"][0]["id"] = json!("K9"));
+    assert_eq!(no_target, ["contract-K1"]);
+    let no_parent = without(|i| {
+        i["partitions"]["composition_conditions"][0]["derived_from"] = json!("mp9");
+    });
+    assert_eq!(no_parent, ["comp-C1"]);
 }
