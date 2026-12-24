@@ -1251,10 +1251,10 @@ export function decide(L) {
   }
   // 計画が既にある（再計画）ときは、呼ぶ側の観点があっても計画の落ちで止める。止めないと落ちた計画役が max_agents_total まで起こし直される。
   if ((L.plan_attempts.plan || 0) >= MAX_ATTEMPTS && (needPlan(L) || L.plan)) {
-    return { stop: 'needs_input', reasons: ['計画役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:plan', text: '計画役の提出が落ち続けた。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）', 'out/audit/ の status') }] }
+    return { stop: 'needs_input', reasons: ['計画役の結果を試行の上限まで受け付けられなかった（照合に落ちたか、提出が無い）'], questions: [{ id: 'attempts:plan', text: '計画役の結果を受け付けられなかった。answer --id attempts:plan --text で試行を戻す', ...attemptsAdvice('計画の入力（目標・対象）', 'out/audit/ の status') }] }
   }
   if ((L.plan_attempts.unit_verify || 0) >= MAX_ATTEMPTS) {
-    return { stop: 'needs_input', reasons: ['観点の検証役の提出が試行の上限まで照合に落ちた'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の提出が落ち続けた。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義', 'out/audit/ の status') }] }
+    return { stop: 'needs_input', reasons: ['観点の検証役の結果を試行の上限まで受け付けられなかった（照合に落ちたか、提出が無い）'], questions: [{ id: 'attempts:unit_verify', text: '観点の検証役の結果を受け付けられなかった。answer --id attempts:unit_verify --text で試行を戻す', ...attemptsAdvice('観点の定義', 'out/audit/ の status') }] }
   }
   if (planWanted(L) || defects.length || L.plan_replan) return { step: 'plan' }
   if (L.plan) {
