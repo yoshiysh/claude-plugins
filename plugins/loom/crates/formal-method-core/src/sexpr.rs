@@ -380,9 +380,14 @@ fn is_numeric_literal(s: &str) -> bool {
     }
 }
 
+/// SMT-LIB の予約語か、組み込みの演算子・sort の名前か。
+pub fn is_reserved(name: &str) -> bool {
+    RESERVED.contains(&name)
+}
+
 fn not_symbol(a: &str) -> bool {
     a.is_empty()
-        || RESERVED.contains(&a)
+        || is_reserved(a)
         || a.starts_with(':')
         || a.starts_with('#')
         || a.starts_with('"')

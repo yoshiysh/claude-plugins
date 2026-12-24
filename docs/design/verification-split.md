@@ -25,6 +25,7 @@
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
   - [TLC の実行（#383）](#tlc-の実行383)
+  - [ポテンシャルの義務（#477）](#ポテンシャルの義務477)
   - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
@@ -177,9 +178,9 @@ flowchart TD
 | 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | 実行体の探し方と理由を静的に固定し、黙って別手法にしない |
 
 - **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
-  1. パラメータに対する一般性は、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。
-  2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、`smt-lib` に回すのは SMT で書けて素材もあるときだけ（次の 3）。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。既存の 4 種類の選択は変えない。
-  3. 証明の素材があるなら、SMT で書けるものは `smt-lib`（遷移ごとの検査や区間の合成。無界の証明）、書けないものは `lean4`。
+  1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
+  2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、素材や SMT で書けるかによらず `smt-lib` に回さない。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。
+  3. 証明の素材があるなら、数量の上界で素材が `potential`、かつ「[ポテンシャルの義務（#477）](#ポテンシャルの義務477)」の形で書ける（`smt_expressible` が `true`）ときだけ `smt-lib`（`certificate-smt`）、それ以外は `lean4`（`certificate-lean`）。どちらも無界の証明。
   4. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
   5. 素材が無く、安全性と活性は、状態空間が無界でなければ（`small`・`large`・`unknown`）選べる。安全性で SMT で書けるなら `smt-lib`（`finite-smt`。有限の展開による範囲を限った検査）、書けない安全性と活性は `tla+`（`finite-tlc`）。無界なら選べない（`unbounded-needs-certificate`）。
   選ばなかった手法は、選定の出力の `not_chosen`（手法と理由コード）に残す。SMT で書ける安全性・数量の上界は `tla+` を `smt-expressible-prefers-smt` で選ばない。TLC が要らず、CI のように検証器が z3 だけの環境でも `未実行` にならないためで、`tla+` の方が向く性質（SMT で書けない）は `tla+` に振る。黙って別の手法に切り替えない（`not_chosen` は `selection[].chosen.reason` に写す）。
@@ -223,6 +224,12 @@ flowchart TD
   - 性質の `status` は、対象の検査のうち悪い方（`検出せず`、`検出能力未確認`、`検出を確認` の順に悪い）。対象の検査が無ければ `検出能力未確認`。
   - 集約への効かせ方: 変異が 1 つ以上ある性質では、入力の `detection_performed`・`detection_confirmed` を使わず、確認を行ったものとし、変異を持つ検査が全て `検出を確認` のときだけ確認できたとする。変異の無い検査はこれを偽にしないが、残れば `status` は `検出を確認` にならない。`aggregate` は、変異があって `status` が `検出能力未確認` の性質の数を、入力の `detection_unconfirmed` に足し、`完了` にしない。変異の無い性質は入力の値のまま使う。
 - **変異の残る制約**: 確かめられるのは、流した変異の違反を検査が見つけることだけで、他の誤りも見つけるとは言えない。「1 か所だけ変えた」「性質の定義を変えていない」は機械で照らさない。性質の定義を `Inv == FALSE` に変えた変異は、必ず検出になる。fm-plan には規則の側を変えるよう指示するが、守られたかを確かめる段は無い（fm-review は変異のファイルを受け取らない）。SP-FORMALMETHOD-012 の、変異が出所の規則の制約を変えるかも、tlc では機械で照らさない。
+- **状態数の見積り**（#473）: 助言 `check-state-count-first` の付いた性質を確かめる `kind: property` の検査の記録に、`state_estimate`（`$defs/StateEstimate`）を残す。
+  - 読み方: 見積りのための実行は足さず、流した TLC の検査の出力から、最後の要約（`2199`）か途中経過（`2200`）の状態数を読む。列挙を終えたとするのは、時相の検査が `complete state space` に対して始まった（`2192`）か、判定が `成功` で未探索が 0 のときだけ。`2199` は違反で止まっても出るので根拠にしない。
+  - 計画との照合: 列挙を終えれば `small`、検査の時間の上限で未探索が残れば `not_small`（無界と区別できないので `large` としない）とし、計画の `large` と比べる。食い違えば、`facts.state_space` を直す候補を `run-checks` の `performance.findings` に出し、router が依頼元に示す。fm-plan は後段の記録を読まない。その run の判定・計画・手法は変えない。計画を直すと指紋が変わり、記録も残らないためである。再利用した検査は `findings` に出ないので、正本は記録。
+  - 見積もれないとき: `reason` に理由コード（`$defs/StateEstimateCode`）を残し、`facts` の判断のまま進む。z3 など状態を列挙しない検査は、検証器の有無によらず `not_tlc_check`。
+  - 採らない案: 本番の前に短い上限で別に流す案は、run の中で計画を変えないので結果の使い先が無く、完走する仕様では同じ探索を 2 回する。計画段で流す案は、計画に書き戻すと指紋が変わって全ての記録が無効になる。TLC の `tlc2.TLC.stopAfter` は、未探索が残っても終了コード 0 と `2193` を返し、`成功` に分類されてしまう。
+  - 制約: `skipped` の検査は記録が無いので見積りも無い。`state_estimate` を持たない前の版の記録も再利用されるので、要るなら `force: true` で流し直す。打ち切った検査の下限は最後の途中経過の値で、最大 60 秒ぶん古い。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。性質の変異の判定の向きは不変条件 `VerdictPolarity`（変異の成功は違反が出たときだけ、変異でない検査は違反が出たら成功にしない）で確かめ、向きを入れ替えないモデルの変異 `mutclean` が落ちることも見る。検出能力の導出はモデルの外で、テストで照らす。
 - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
@@ -230,7 +237,7 @@ flowchart TD
 
 記号的なモデル検査器 Apalache の adapter は足さない（2026-12-24 に利用者が確定）。
 
-- **選べない性質は減らない**: Apalache の通常の検査は、長さを限った検査（既定 10 手）で、保証は `範囲を限った検査` になる。任意の長さを言うには帰納的不変条件を利用者が渡す必要があり、その素材があれば、表は今でも `smt-lib` か `lean4` を選ぶ。素材の無い `unbounded-needs-certificate` は残る。帰納的不変条件による検査の保証は仕様に規定が無く、足すなら `範囲を限った検査` に当てるのが安全と見る（調査での判断）。
+- **選べない性質は減らない**: Apalache の通常の検査は、長さを限った検査（既定 10 手）で、保証は `範囲を限った検査` になる。任意の長さを言うには帰納的不変条件を利用者が渡す必要があり、その素材があれば、表は `lean4` を選ぶ。素材の無い `unbounded-needs-certificate` は残る。帰納的不変条件による検査の保証は仕様に規定が無く、足すなら `範囲を限った検査` に当てるのが安全と見る（調査での判断）。
 - **今の道具で扱えない実例が見つからない**: 一部の構成を検査していなかった 2 つのモデルを、fm-run を通さず TLC だけで扱えるかの点で調べた。
   - [loom-unresolved](../../tests/formal/loom-unresolved/README.md) の、子 2 つで保留と版の変化が重なる安全性（版の変化・反例の合計 1、予算切れ 1）は、写しを個別に流して完走した。子 2 つで版の変化が起きる進行（同 1、予算切れ 0、保留なし）も完走した。どちらも `check.sh` の構成には入れていない。保留も起きる進行は確かめていないが、公平性（`WF`・`SF`）を使うので Apalache でもそのままでは検査できない。
   - [prd-spec-split](../../tests/formal/prd-spec-split/README.md) の、全項を同時に動かす起動数の上界は流していない。同じモデルの約 1,150 万状態の構成が数分で終わるので、TLC で足りると見込む。fm-run の表が大きい数量の上界を `bound-needs-certificate` にするのは選定の方針で、検査器を足しても変わらない。
@@ -336,6 +343,50 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 命題が出典の性質を写しているかは見ない。fm-review の `fidelity` が見る。
   - sanity・変異は無く、検出能力は未確認になる。
 
+### ポテンシャルの義務（#477）
+
+数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は役が書く。候補や係数の探索はしない。
+
+状態ごとの不変条件は、候補 `(<= L R)` にその状態の `offset` を足した `L + offset <= R` と、`non_negative` の変数が 0 以上であることの連言である。義務は次の 3 種類で、1 つの query にまとめて流し、`unsat` なら全て成り立つ。義務ごとに検査を分けると、計画から 1 つ抜けても残りの成功だけで `検証済み` になりうるためである。
+
+| 義務 | 前提 | 結論 |
+|---|---|---|
+| `init` | `initial_condition` | 初期状態の不変条件 |
+| `tr:<遷移 id>` | 遷移元の不変条件と `guard` | 更新した後の、遷移先の不変条件 |
+| `bound:<状態>` | その状態の不変条件 | `bound` |
+
+**受ける形**: 変数と入力は `Int`。項は整数・変数・`+`・`-`・`*`（定数でない因子は 1 つまで）。条件は `true` か、2 引数の `<=`・`<`・`>=`・`>`・`=` と、その `and`。`bound` は `=` を除く比較 1 つ、候補は `(<= L R)` 1 つ。入力を使えるのは `guard` と `updates[].term` だけ。外れれば `check-model` が理由つきの欠陥 `obligation-form:<性質 id>` で返す。黙って読み飛ばすと、義務が欠けたまま証明になるためである。同じ理由で、`state_machine` と `transitions[]` に決められた欄以外（`effects`・`havoc` など）があるときも拒む。`potential` を書けるのは `smt-lib` のモデルだけである。
+
+| 対象外 | 理由と行き先 |
+|---|---|
+| 変数どうしの積（値の決まらない定数を係数にする場合を含む）、`div`・`mod`、`or`・`not`・`ite`・`let`、配列・集合 | 義務を整数の線形の比較に限るため。`smt_expressible` を `false` にして `lean4` で示す |
+| 2 本以上の不等式が要る候補（`non_negative` で足りるものを除く） | 候補は 1 本だけ受ける。同じく `lean4` で示す |
+| `interval_composition`・`inductive_invariant`・`ranking` | 義務を機械で作れず、query が証明になっているかを照らせない。`lean4` で示し、証明は Lean が検査する |
+
+**実行と結果**: `run-checks` は流す前に、いまのモデルから query を作り直して照らす。`unsat` なら続けて、義務ごとに前提が成り立ちうることを確かめる。前提が矛盾する義務は、何も示さずに通るためである。検査の `tool_time_limit_seconds` は、この確かめも含めた合計に使うので、要る時間は義務の数に比例する（値の決め方は fm-plan が持つ）。
+
+| 場合 | 判定 | `proof.result` |
+|---|---|---|
+| 全ての義務が成り立ち、どの前提も成り立ちうる | 成功 | `proved` |
+| 成り立たない義務がある（名前は `proof.detail`） | 実行失敗 | `proof_failed` |
+| 前提が決して成り立たない義務がある（矛盾した初期条件、不変条件が矛盾する状態、`guard` が遷移元の不変条件と両立しない遷移。名前は `proof.detail`） | 実行失敗 | `vacuous_premise` |
+| z3 を起動した後、時間の上限に達した | 時間切れ | `timeout` |
+| z3 が答えを出さない・異常終了など | それぞれの判定 | `no_evidence` |
+| z3 を起動しなかった（z3 が無い・依頼元の期限・依存する検査が成功でない） | 未実行 | 無し。理由の場所は「Isabelle の実行（#432）」の表と同じ |
+| モデル・計画・query が食い違う | 流さず、`run-checks` の `skipped` に理由が残る（z3 が無ければ `未実行`） | 無し |
+
+- **反例にしない**: 候補が落ちたことは、上界が偽という意味ではない。候補が遷移で保たれないだけのこともあるので、`counterexample` は `null` にする。直すのは、まず候補（係数・`offset`・`non_negative`）と、出典と照らしたモデルの遷移である。
+- **`vacuous_premise` の直し方**: 起きない遷移をモデルから外すか、候補か初期条件を直す。出典にある遷移を外したら、対応表に `範囲外` と理由で残す（fm-review の `fidelity` が見る）。見つけるのは前提の矛盾だけで、初期状態から届かないだけの状態や遷移は見つけない。
+- **集約**: 証明の素材を主張する性質（モデルの性質が `potential` を持つか `facts.certificate` が `none` 以外、または計画の `selection` が素材による証明を選んだもの）は、`check_verdicts` が `成功` でも、今の入力で証明した検査の記録が無ければ `検証済み` にしない。同じ性質を主張するモデルの性質が複数あれば、その全てに証明を求める。揃わない性質は `aggregate` の出力の `unproved_certificates` に載る。これは証明が揃わないことだけを表し、z3 が無い場合や上限に達した場合も載る。
+- **止まる計画と直し方**: `interval_composition`・`inductive_invariant`・`ranking` を `smt-lib` で流す計画、`potential` の欄か機械が作った query を持たない `potential` の計画、`quantity_bound` 以外の `potential` と、素材つきの `parametric_generality`・`inductive_property` を `smt-lib` で流す計画は、証明に数えない。
+  - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が素材を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
+  - 直し方: 計画だけを書き換えても直らないので、fm-model からやり直し、モデルの性質に `facts` を書く。数量の上界なら候補を上の形で書く。形の外とほかの素材は `lean4`、`inductive_property` は `isabelle-hol` のモデルに作り直す。
+- **残る制約**:
+  - モデルが出典の遷移を全て写しているか、`bound` が性質の意味と合うかは機械で決まらない。fm-review の `fidelity` が見る。
+  - パラメータに対する一般性の補題（`parametric-smt-lemma`）は、query の中身を照らさない。
+  - payload の最上位の `transitions` は id だけを照らす。
+  - 契約の JSON の 1 つのオブジェクトに同じキーを 2 回書くと、後の値だけが残る（全ての契約に共通）。
+
 ### 実行のメモリの上限と隔離（#475）
 
 防ぐのは、自分たちが作ったモデルの状態爆発などで、検証器が機械のメモリを使い切ること。OS の権限からの隔離が要るような、第三者のモデルの実行は対象にしない。検証器の入力は、利用者の権限で動く agent か利用者が作るためである。Isabelle の節の「`.thy` は信頼しない」は、証明していないものを成功にしないための話で、これとは別である。
@@ -362,7 +413,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
 - TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
-**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
 
 **限界**
 

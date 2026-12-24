@@ -47,6 +47,7 @@ disable-model-invocation: true
 
 `fidelity` で手法ごとに足す点:
 
+- **smt-lib のポテンシャルの候補**（性質が `potential` を持つもの）: `state_machine` に出典の遷移の漏れが無く（外した遷移は、対応表の `範囲外` の理由が妥当か）、`initial_condition` と `potential.bound` が出典の初期状態と上界に合うこと（義務はモデルから機械が作るので、モデルに無い遷移や違う上界は検査に現れないため）。
 - **isabelle-hol**: 定理の `statement` の前提と結論が出典の条項に対応し、出典に無い前提・両立しない前提（空虚な仮定）が無いこと（isabelle の検査には sanity が無く、空虚な前提でも `成功` になるため）。
 - **lean4**: 対象定理の命題（Lean が読んだ形は検査の記録の `proof.statement`）と、命題が使う `.lean` の定義が出典の条項に対応し、出典に無い前提・両立しない前提が無いこと（lean の検査にも sanity が無いため）。
 - **tla+**: 次の点を見る。どれが外れても、TLC は出典と違うものを検査して `成功` になりうる。`tla_property` と cfg の名前の対応は `check-model` が照らすので、ここでは見ない。

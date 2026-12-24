@@ -3,6 +3,7 @@
 //! 手法・adapter・保証・理由コードは静的な表で決める。表の正本はこのファイル。docs/design/verification-split.md の「手法の選定」節は読み方の説明。
 
 use crate::error::InputError;
+use crate::obligations::claims_certificate;
 use crate::request::is_valid_id;
 use crate::schema;
 use crate::types;
@@ -19,6 +20,8 @@ pub const ADAPTER_Z3: &str = "z3";
 pub const ADAPTER_TLC: &str = "tlc";
 pub const ADAPTER_LEAN: &str = "lean";
 pub const ADAPTER_ISABELLE: &str = "isabelle";
+
+const ADVICE_STATE_COUNT: &str = "check-state-count-first";
 
 const GUARANTEE_BOUNDED: &str = "範囲を限った検査";
 const GUARANTEE_UNBOUNDED: &str = "無界の証明";
@@ -89,16 +92,8 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
 
 /// 性質の事実から理由コードと助言を決める。
 fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
-    if p.kind == "parametric_generality" {
-        // 任意のパラメータで成り立つ: 定数の値だけを見る列挙では示せない
-        return if p.smt_expressible {
-            ("parametric-smt-lemma", vec![])
-        } else {
-            ("parametric-lean-induction", vec![])
-        };
-    }
-    // SMT ソルバは帰納を自分で行わないので、SMT で書けても素材（帰納的不変条件など）が無ければ証明できない
-    if p.kind == "inductive_property" && !(p.smt_expressible && p.certificate != "none") {
+    // SMT ソルバは帰納を自分で行わない
+    if p.kind == "inductive_property" {
         return ("inductive-isabelle", vec![]);
     }
     if p.certificate != "none" {
@@ -107,12 +102,23 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
             "interval_composition" => vec!["compose-interval-bounds"],
             _ => vec![],
         };
-        let code = if p.smt_expressible {
+        // z3 の query が素材による証明になっているかは、義務を機械で作れるポテンシャルの上界でしか照らせない
+        let has_obligations =
+            p.kind == "quantity_bound" && p.certificate == "potential" && p.smt_expressible;
+        let code = if has_obligations {
             "certificate-smt"
         } else {
             "certificate-lean"
         };
         return (code, advice);
+    }
+    if p.kind == "parametric_generality" {
+        // 任意のパラメータで成り立つ: 定数の値だけを見る列挙では示せない
+        return if p.smt_expressible {
+            ("parametric-smt-lemma", vec![])
+        } else {
+            ("parametric-lean-induction", vec![])
+        };
     }
     if p.kind == "quantity_bound" {
         // 素材なしの数量の上界: 小さい構成の検査だけ。最大値の探索は列挙でも二分探索でも行わない
@@ -134,7 +140,7 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     let advice = if p.state_space == "small" {
         vec![]
     } else {
-        vec!["check-state-count-first"]
+        vec![ADVICE_STATE_COUNT]
     };
     // SMT で書ける安全性は z3（有限の展開）で範囲を限って検査する。TLC が無い環境でも止まらず、fm-model が作れるモデルと一致する。
     // 活性と、SMT で書けない安全性だけが TLC に行く。
@@ -159,13 +165,12 @@ fn not_chosen_for(code: &str) -> Vec<NotChosen> {
     }
 }
 
-/// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
-pub fn reason_for(
+fn decide_facts(
     kind: &str,
     state_space: &str,
     certificate: &str,
     smt_expressible: bool,
-) -> &'static str {
+) -> (&'static str, Vec<&'static str>) {
     decide(&PropertyFacts {
         id: String::new(),
         kind: kind.to_string(),
@@ -173,7 +178,40 @@ pub fn reason_for(
         certificate: certificate.to_string(),
         smt_expressible,
     })
-    .0
+}
+
+/// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
+pub fn reason_for(
+    kind: &str,
+    state_space: &str,
+    certificate: &str,
+    smt_expressible: bool,
+) -> &'static str {
+    decide_facts(kind, state_space, certificate, smt_expressible).0
+}
+
+/// 性質の事実に、先に状態数を確かめる助言が付くか。
+pub(crate) fn advises_state_count(
+    kind: &str,
+    state_space: &str,
+    certificate: &str,
+    smt_expressible: bool,
+) -> bool {
+    decide_facts(kind, state_space, certificate, smt_expressible)
+        .1
+        .contains(&ADVICE_STATE_COUNT)
+}
+
+/// 計画の `selection` の 1 件が、証明の素材による証明を主張するか。
+/// どれか 1 つの欄だけを書き換えても主張が消えないよう、素材・理由コード・保証のどれからも読む。
+pub fn selection_claims_certificate(selection: &Value) -> bool {
+    let chosen = &selection["chosen"];
+    let reason_code = chosen["reason_code"].as_str();
+    claims_certificate(selection)
+        || matches!(reason_code, Some("certificate-smt" | "certificate-lean"))
+        || (chosen["tool"] == ADAPTER_Z3
+            && chosen["guarantee"] == GUARANTEE_UNBOUNDED
+            && reason_code != Some("parametric-smt-lemma"))
 }
 
 pub fn run_select_method(input: Value) -> Result<Value, InputError> {

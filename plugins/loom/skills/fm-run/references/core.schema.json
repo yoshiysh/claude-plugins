@@ -976,7 +976,8 @@
             "counterexample": { "type": ["object", "null"] },
             "performance": { "type": "object" },
             "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] },
-            "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] }
+            "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] },
+            "state_estimate": { "$ref": "#/$defs/StateEstimate" }
           },
           "additionalProperties": false
         }
@@ -1251,12 +1252,27 @@
     "CheckModelOutput": {
       "description": "check-model サブコマンドの出力",
       "type": "object",
-      "required": ["ok", "defects", "combinations", "smt_bad"],
+      "required": ["ok", "defects", "combinations", "smt_bad", "obligations"],
       "properties": {
         "ok": { "type": "boolean" },
         "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
         "combinations": { "type": "object" },
-        "smt_bad": { "type": "object" }
+        "smt_bad": { "type": "object" },
+        "obligations": {
+          "description": "証明の素材を主張する smt-lib の性質ごとに、モデルから作った義務。query を query_ref のファイルへそのまま書く。names は query にまとめた義務の名前（init・tr:<遷移 id>・bound:<状態>）。作れなかった性質は載らず、defects の obligation-form（素材の申告を読めなければ certificate-unreadable）に理由が出る。query_ref の無い性質も載らず、obligation-query に理由が出る",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["property_id", "query_ref", "query", "names"],
+            "properties": {
+              "property_id": { "type": "string" },
+              "query_ref": { "type": "string" },
+              "query": { "type": "string", "minLength": 1 },
+              "names": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     },
@@ -1337,7 +1353,7 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "description": "検査ごとに id・kind・end。定理を証明する検査（isabelle・lean）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。証明する検査（isabelle・lean、ポテンシャルの候補の z3）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },
@@ -1389,12 +1405,13 @@
     "AggregateOutput": {
       "description": "aggregate サブコマンドの出力。properties[].detection は、変異で確かめた検出能力 {status, mutation_ids}（status は 検出を確認・検出せず・検出能力未確認、mutation_ids は計画の順）。入力の check_verdicts が空の性質は、記録によらず 検出能力未確認。計画が無いか照らせなければ null",
       "type": "object",
-      "required": ["status", "unmet", "properties", "missing_checks"],
+      "required": ["status", "unmet", "properties", "missing_checks", "unproved_certificates"],
       "properties": {
         "status": { "type": "string", "enum": ["完了", "停止"] },
         "unmet": { "type": "array", "items": { "type": "string" } },
         "properties": { "type": "array", "items": {} },
-        "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] }
+        "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
+        "unproved_certificates": { "description": "証明の素材を主張するのに、今の入力で証明した検査が揃わず、渡された判定によらず検証の成功にしなかった性質の id（入力の順）。検証器が無い・上限に達して流せなかったときも載る。run-checks を流し直しても残るなら、計画かモデルの直しが要る。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] }
       },
       "additionalProperties": false
     },
@@ -1415,6 +1432,27 @@
     "Formalism": {
       "description": "形式モデルの手法の閉集合。手法から adapter への写像は formal-method-core の methods.rs が持つ（smt-lib→z3、tla+→tlc、lean4→lean、isabelle-hol→isabelle）",
       "enum": ["smt-lib", "tla+", "lean4", "isabelle-hol"]
+    },
+    "PotentialProof": {
+      "description": "smt-lib のモデルの性質が持つ、数量の上界のポテンシャルの候補。状態ごとの不変条件は「inequality の左辺 + offset <= 右辺」と non_negative の変数が 0 以上であることの連言。式は SMT-LIB の文字列で、受ける形は docs/design/verification-split.md の「ポテンシャルの義務」",
+      "type": "object",
+      "required": ["bound", "inequality", "offsets", "non_negative"],
+      "properties": {
+        "bound": { "description": "示したい上界。線形の比較（<=・<・>=・>）1 つ", "type": "string", "minLength": 1 },
+        "inequality": { "description": "候補。(<= L R) 1 つ", "type": "string", "minLength": 1 },
+        "offsets": {
+          "description": "states の全てにちょうど 1 つずつ",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["state", "offset"],
+            "properties": { "state": { "type": "string" }, "offset": { "type": "integer" } },
+            "additionalProperties": false
+          }
+        },
+        "non_negative": { "description": "0 以上と主張する変数の id。全ての状態の不変条件に加わり、遷移と上界の義務の前提に使われ、初期状態と各遷移の後で成り立つことも確かめる", "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
     },
     "IsabelleTarget": {
       "description": "isabelle-hol のモデルの性質が持つ対象定理と入力版。主の .thy は性質の query_ref。files は session の全ての入力で、out/models/<model_id>/ の直下の ROOT 1 つと .thy だけ",
@@ -1482,16 +1520,78 @@
       "properties": { "code": { "$ref": "#/$defs/UnavailableCode" }, "detail": { "type": "string", "minLength": 1 } },
       "additionalProperties": false
     },
+    "StateEstimateCode": {
+      "description": "状態数を見積もれなかった理由。検証器が無ければ UnavailableCode の値。not_tlc_check は状態を列挙しない検査、not_started は始まらなかった検査、count_not_found は出力に状態数が無い検査",
+      "anyOf": [
+        { "$ref": "#/$defs/UnavailableCode" },
+        { "enum": ["not_tlc_check", "not_started", "count_not_found"] }
+      ]
+    },
+    "StateEstimate": {
+      "description": "助言 check-state-count-first の付いた性質の検査（kind: property）に残す状態数の見積り。TLC の検査の出力から読み、判定には使わない",
+      "type": "object",
+      "required": ["count", "size", "reason", "properties"],
+      "properties": {
+        "count": {
+          "description": "TLC が最後に出した状態数。exhausted が false なら下限",
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["states_generated", "distinct_states", "states_left", "exhausted"],
+              "properties": {
+                "states_generated": { "type": "integer", "minimum": 0 },
+                "distinct_states": { "type": "integer", "minimum": 0 },
+                "states_left": { "type": "integer", "minimum": 0 },
+                "exhausted": { "type": "boolean", "description": "状態の列挙を終えた。検査の判定とは別の事実" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "size": {
+          "description": "small は列挙を終えた、not_small は検査の時間の上限の中で列挙が終わらなかった（無界とは区別できない）、null はどちらとも言えない",
+          "enum": ["small", "not_small", null]
+        },
+        "reason": {
+          "description": "count が null のときだけ、その理由",
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["code", "detail"],
+              "properties": { "code": { "$ref": "#/$defs/StateEstimateCode" }, "detail": { "type": "string", "minLength": 1 } },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "properties": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["property_id", "state_space", "agrees"],
+            "properties": {
+              "property_id": { "$ref": "#/$defs/Id" },
+              "state_space": { "$ref": "#/$defs/StateSpaceSize", "description": "計画の facts.state_space" },
+              "agrees": { "type": ["boolean", "null"], "description": "計画の判断と size が合うか。比べられなければ null" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "ProofResult": {
-      "description": "定理を証明する検査（isabelle・lean）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、no_evidence は証明の根拠が無いか読めないこと",
+      "description": "証明する検査（isabelle・lean、ポテンシャルの候補の z3）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、vacuous_premise は前提が決して成り立たず何も示していない義務があること（ポテンシャルの候補だけ）、no_evidence は証明の根拠が無いか読めないこと",
       "enum": [
         "proved", "theorem_missing", "statement_mismatch", "proof_omitted", "oracle_used", "axiom_added",
-        "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "no_evidence",
-        "timeout", "not_finished"
+        "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "vacuous_premise",
+        "no_evidence", "timeout", "not_finished"
       ]
     },
     "ProofReport": {
-      "description": "定理を証明する検査（isabelle・lean）が対象定理・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。session は isabelle だけが持つ",
+      "description": "証明する検査（isabelle・lean、ポテンシャルの候補の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。ポテンシャルの候補の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem・statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
       "type": "object",
       "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
       "properties": {
