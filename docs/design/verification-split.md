@@ -5,7 +5,7 @@
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する（例外は #475 で、メモリの上限を超えた検査の扱いを SP-FORMALMETHOD-011 に足した）。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -25,6 +25,7 @@
 - [D4 の改定と run-daemon の廃止](#d4-の改定と-run-daemon-の廃止)
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
   - [TLC の実行（#383）](#tlc-の実行383)
+  - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -199,7 +200,7 @@ flowchart TD
 `run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
 
 - **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
-- **コマンド**: `java -XX:+UseParallelGC -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間だけで、状態数は `performance.tlc` に残す。
+- **コマンド**: `java -XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
 - **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする。契約に性質が無い場合も食い違いに数え、前回の記録の扱いは「Isabelle の実行（#432）」の手順 1 の、流す前の掃除に従う。検証器があれば `skipped`、無ければ `未実行` の記録を書く。
 - **性質との対応**: 性質は cfg に書く名前を `tla_property` に 1 つ持つ。`check-model` は、cfg の `INVARIANT`・`PROPERTY` の名前がそれとちょうど一致し、cfg の `CONSTANT` で置き換えられていないことを照らす（正本は `checks_tla.rs`）。名前が落ちたり置き換わったりすると性質を検査しないまま `成功` になり、余分な名前があるとその違反がこの性質の反例になるためである。cfg は確実に読める書き方だけを受け、外れれば欠陥（`tla-cfg-text`）にする。TLC は読めない文字があると黙って読むのをやめ、後ろの性質を検査せずに成功するためである。式の意味が出典と合うかは機械で決まらないので、fm-review の `fidelity` が、補助を含む `.tla` と `.cfg`（検査の `input_refs`）を読んで見る。`not_chosen` の `chosen.reason` への写しは照合しない（理由コードは facts から引き直して照らし済みで、モデルの忠実さと関係しない）。
 - **実行前のやり直し**: `run-checks` は、`check-model` と同じ照合（`checks_tla.rs`）を今の `.tla`・`.cfg` の本文でやり直し、欠陥があれば上の「入力の一致」の食い違いと同じに扱う。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるためである。
@@ -328,12 +329,62 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - 証明の失敗を反例にしないことと、直す段（`return_to`）は Isabelle と同じに扱う。
 - **限界**:
   - 1 ファイルで、使えるのは Lean 本体の `Init`・`Std` だけ（Mathlib や補助ファイルは使えない）。
-  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離の要否は #475 で決める。
+  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離しない理由は「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」にある。
   - `module` で始まるファイルは、証明が正しくても `invalid_target` になる。
   - 本文が `pp.all`・`pp.universes` を開いたままにすると、標準の公理も宇宙の引数つきで表示され、正しい証明が `axiom_added` になる。標準の公理と同じ短い名前の宣言（`My.propext` など）を持つ名前空間を開いたまま終わる本文でも、`_root_.propext` のように表示され、同じことが起きる。
   - 本文に `#exit` があると、足した行が読まれず `no_evidence` になる。直す段は実行（`checks`）と出るが、流し直しでは直らないので本文から除く。
   - 命題が出典の性質を写しているかは見ない。fm-review の `fidelity` が見る。
   - sanity・変異は無く、検出能力は未確認になる。
+
+### 実行のメモリの上限と隔離（#475）
+
+防ぐのは、自分たちが作ったモデルの状態爆発などで、検証器が機械のメモリを使い切ること。OS の権限からの隔離が要るような、第三者のモデルの実行は対象にしない。検証器の入力は、利用者の権限で動く agent か利用者が作るためである。Isabelle の節の「`.thy` は信頼しない」は、証明していないものを成功にしないための話で、これとは別である。
+
+**上限**
+
+- **値**: 1 実行ごとに 4 GiB で固定する（正本は `solver.rs` の `MEMORY_LIMIT_BYTES`）。標準出力の上限と同じく定数にし、入力の口は足さない。
+- **測り方**: 100 ms ごとに `ps` を 1 回呼び、起動した道具と全ての子孫の常駐メモリを足す。Isabelle は証明を別のプロセスで動かすので、起動した道具だけでは足りない。上限を超えたら子孫ごと止める。CPU 時間は起動した道具だけを測る。
+- **TLC の heap**: `-Xmx` を上限の 3/4（3 GiB）にする。指定しなければ JVM の既定は物理メモリの 1/4 で、機械によって変わる。残りの 1/4 は heap の外の分に空ける。heap の外は、heap 256 MiB の実測で約 110 MiB だった。3 GiB では測っていない。
+
+**超えたときの分類**
+
+| 場合 | 判定 | `detected_by` |
+|---|---|---|
+| `run-checks` が超過を観測した | 答えが無かったときと同じ（下の規則） | `実行側` |
+| TLC が heap を使い切って自分で終わった | 実行失敗 | `道具` |
+
+- 超過を観測したら、`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても答えを捨て、答えが無かったときと同じ終わり方にする。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
+  - 先に別の理由で止めていれば、その理由の終わり方にする。依頼元の期限と道具の時間の上限なら `時間切れ`、中断と出力の上限なら `未実行`。
+  - まだ止めていなければ `未実行`（`stopped_by: その他`）にする。
+  - `memory_limit_hit` はどちらでも残す。
+- `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
+- TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
+
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
+
+**限界**
+
+- 標本の間に急に増えると、一時的に上限を超える。
+- `ps` を読めなければ上限は効かない。このとき `peak_rss_bytes` は `取得できず` になる。
+- プロセス間で共有するページは重ねて数えるので、実際より多く見積もる。
+- 上限は 1 実行ごとなので、合計は最大で「上限 × 並列数」になる。24 GB の機械で 8 並列なら物理メモリを超えうる。下げるには既存の `concurrency` を使う。
+- Isabelle が 4 GiB に収まるかは手元で確かめておらず、CI の実物のテストで見る。
+- Lean・Isabelle の超過は `not_finished` になり、`return_to` は流し直しを案内する。上限は固定なので同じ入力では直りにくく、モデルか計画の検査を分ける。
+
+OS の硬い上限は使わない。macOS では `setrlimit` で `RLIMIT_AS` を 512 MiB に下げられず（macOS 27.3 で実測）、cgroup v2 の [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は Linux にしか無い。標本なら両方で同じに動く。
+
+**sandbox は入れない**
+
+道具がファイルを書いたりコードを動かしたりする経路は実際にある。z3 は query の `(set-option :regular-output-channel "<ファイル>")` でファイルを書け（実測）、Lean は `#eval` からファイルを書ける（実測）。それでも、入力を作る側が既に同じ権限を持つので、隔離で防げるものは少ない。一方、両方の OS で使える手段は、どれも費用が大きい。
+
+| 手段 | OS | 費用と制約 |
+|---|---|---|
+| `sandbox-exec` | macOS | 追加の導入は要らないが、man に DEPRECATED とある |
+| [bubblewrap](https://github.com/containers/bubblewrap) | Linux | 導入が要る。完成した方針は無く、守りは渡す引数で決まる。[Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/) は非特権の user namespace を制限する |
+| [Landlock](https://docs.kernel.org/userspace-api/landlock.html) | Linux | 使える制限が kernel の ABI で変わる（TCP は ABI 4 から、UDP は ABI 10 から） |
+| コンテナ | 両方 | 実行環境と、検証器を入れた image が要る。[Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-permission-requirements/) は macOS では Linux の VM の中で動かす |
+
+macOS と Linux で別の方針を保守するか、全ての利用者にコンテナを求めることになる。第三者の作ったモデルを受けるようになったら、この判断を見直す。
 
 ## 移行順序と並存戦略
 
