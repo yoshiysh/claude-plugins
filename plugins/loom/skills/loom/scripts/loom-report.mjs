@@ -4,6 +4,7 @@ import path from 'node:path'
 import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, symptomState } from '../../ledger/scripts/api.mjs'
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
 import { reproHandled } from './completion.mjs'
+import { auditPhaseOf } from './stage-driver.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
@@ -358,7 +359,7 @@ export function buildReport(L, snap, d) {
   const conditional = stop === 'complete' ? arr(d.conditional) : []
   const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
   const followups = followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry)))
-  const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups, unfinishedLines(snap.audits['check-h4'], d.review_queries)) : null
+  const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups, unfinishedLines(snap.audits[auditPhaseOf({ stage: 'check', hand: 4 })], d.review_queries)) : null
   const disclosures = [
     ...conditionalLines,
     ...judgmentLines,
