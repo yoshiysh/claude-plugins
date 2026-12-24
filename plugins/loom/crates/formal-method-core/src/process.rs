@@ -148,6 +148,7 @@ pub fn run_process(
             not_started_reason: reason,
             stats: ProcessStats::default(),
             proof: None,
+            static_checks: None,
         };
 
     if abort_flag.load(Ordering::Acquire) {

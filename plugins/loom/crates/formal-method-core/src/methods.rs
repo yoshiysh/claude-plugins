@@ -89,16 +89,8 @@ pub fn method_of(reason_code: &str) -> Option<(&'static str, &'static str)> {
 
 /// 性質の事実から理由コードと助言を決める。
 fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
-    if p.kind == "parametric_generality" {
-        // 任意のパラメータで成り立つ: 定数の値だけを見る列挙では示せない
-        return if p.smt_expressible {
-            ("parametric-smt-lemma", vec![])
-        } else {
-            ("parametric-lean-induction", vec![])
-        };
-    }
-    // SMT ソルバは帰納を自分で行わないので、SMT で書けても素材（帰納的不変条件など）が無ければ証明できない
-    if p.kind == "inductive_property" && !(p.smt_expressible && p.certificate != "none") {
+    // SMT ソルバは帰納を自分で行わない
+    if p.kind == "inductive_property" {
         return ("inductive-isabelle", vec![]);
     }
     if p.certificate != "none" {
@@ -107,12 +99,23 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
             "interval_composition" => vec!["compose-interval-bounds"],
             _ => vec![],
         };
-        let code = if p.smt_expressible {
+        // z3 の query が素材による証明になっているかは、義務を機械で作れるポテンシャルの上界でしか照らせない
+        let has_obligations =
+            p.kind == "quantity_bound" && p.certificate == "potential" && p.smt_expressible;
+        let code = if has_obligations {
             "certificate-smt"
         } else {
             "certificate-lean"
         };
         return (code, advice);
+    }
+    if p.kind == "parametric_generality" {
+        // 任意のパラメータで成り立つ: 定数の値だけを見る列挙では示せない
+        return if p.smt_expressible {
+            ("parametric-smt-lemma", vec![])
+        } else {
+            ("parametric-lean-induction", vec![])
+        };
     }
     if p.kind == "quantity_bound" {
         // 素材なしの数量の上界: 小さい構成の検査だけ。最大値の探索は列挙でも二分探索でも行わない
@@ -174,6 +177,20 @@ pub fn reason_for(
         smt_expressible,
     })
     .0
+}
+
+/// 計画の `selection` の 1 件が、証明の素材による証明を主張するか。
+/// どれか 1 つの欄だけを書き換えても主張が消えないよう、素材・理由コード・保証のどれからも読む。
+pub fn selection_claims_certificate(selection: &Value) -> bool {
+    let chosen = &selection["chosen"];
+    let reason_code = chosen["reason_code"].as_str();
+    selection
+        .get("facts")
+        .is_some_and(|f| f["certificate"] != "none")
+        || matches!(reason_code, Some("certificate-smt" | "certificate-lean"))
+        || (chosen["tool"] == ADAPTER_Z3
+            && chosen["guarantee"] == GUARANTEE_UNBOUNDED
+            && reason_code != Some("parametric-smt-lemma"))
 }
 
 pub fn run_select_method(input: Value) -> Result<Value, InputError> {

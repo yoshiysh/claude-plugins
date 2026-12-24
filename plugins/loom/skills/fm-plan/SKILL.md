@@ -39,19 +39,21 @@ disable-model-invocation: true
 1. `out/inventory.json`・`out/models/*.json`・`out/mapping.json`・`out/partitions.json` を読む（前段の作業記録は読まない）。
 2. 形式化できる必要な性質（問い依存を除く）ごとに `selection` を設計する。
    - 性質の事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）を判断し、`select-method` に渡して手法・`adapter`・理由コードを得る。表を役が上書きしない。`selection[]` には判断した事実を `facts` に、結果を `chosen`（`tool` は `adapter`、`formalism`・`guarantee`・`reason_code`・`reason`＝なぜその手法・検証器か。助言は `reason` に含める）に写す。`check-plan` が `facts` から表で引き直した理由コードと `reason_code` が違えば欠陥にする。
+   - 数量の上界の素材が `potential` のとき、`smt_expressible` は「[ポテンシャルの義務](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) の対象の形で書けるか」と読む。モデルの性質が `potential` を持てば `true` になる。
    - モデルの `formalism` は fm-model が `facts` から決めたもので、検査の adapter はその手法の adapter になる（`smt-lib` は `z3`、`tla+` は `tlc`、`isabelle-hol` は `isabelle`、`lean4` は `lean`）。fm-plan は手法を決めない。表が選んだ手法のモデルが無いと `adapter-mismatch` になり、fm-plan の中では直せない。計画を確定せず停止として報告し、未検証に残す。SMT で書ける安全性・小さい数量の上界は表が `z3` を選ぶので、TLC の無い環境でも止まらない（選ばなかった `tla+` は `select-method` の `not_chosen` に残るので、その理由コードを `chosen.reason` に写して「黙って切り替えない」記録にする。写しの照合は `check-plan` では行わない）。tla+ の検査の `.cfg` は、モデルの性質の `config_ref`（`check-model` が照らしたもの）を `plan-skeleton` の性質の `config_ref` に、補助 `.tla` は `extra_refs` に、そのまま渡して検査の `input_refs` に写す。`check-plan` の `models[]` にも同じ値を渡し、`config_ref` が `input_refs` に無い、または `query_ref` と同名でない（TLC は cfg と同名の `.tla` を主に走らせる）計画、`models[].config_ref` が無い tla+ の検査を欠陥にする。`run-checks` も `out/models` の値と照らし、違えば走らせない。
    - `isabelle-hol` の性質の `isabelle`（対象定理と入力版）は、`plan-skeleton` の性質と `check-plan` の `models[]` にそのまま渡し、`check-plan` の `smt_files` に全ての入力の本文を入れる。`check-plan` は `check-model` と同じ照合（書き方の文法を含む）を計画の時点の本文でやり直し（モデルの確定後に入力が変われば `isabelle-digest` で落ちる）、検査の `input_refs` が `isabelle.files` と過不足なく一致することも照らす。
    - `lean4` の性質は、`query_ref` と同じディレクトリの `lean-toolchain` を `extra_refs` に入れて `plan-skeleton` と `check-plan` の `models[]` に渡す。`check-plan` は、検査の `input_refs` が `.lean` と `lean-toolchain` の 2 つちょうどであることを照らす。
    - 選べない性質（`adapter: null`・`chosen.tool: "none"`）は、`plan-skeleton` の入力 `excluded_property_ids` に入れて検査と sanity を作らせず、`check-plan` の入力 `blocked` にもその性質 id を入れる。結果の集約では、その性質に `no_suitable_tool: true` を渡す（`未実行`。理由コードは `out/plan.json` の `selection` に残る）。
    - 検証器が実行環境にあるかは計画段で調べない（検証ツールを実行しない）。無い検証器の検査も計画には残し、`run-checks` が実行時に `未実行` と理由コードで止まる。導入を試みず、別の手法へ黙って切り替えない。
-   - sanity は `z3` の検査の性質だけ、変異は `z3` と `tlc` の検査の性質だけに置く。それ以外に置いた計画は `check-plan` が欠陥にする。
+   - sanity は `z3` の検査の性質だけ、変異は `z3` と `tlc` の検査の性質だけに置く。それ以外に置いた計画は `check-plan` が欠陥にする。ポテンシャルの候補の性質では、モデルの性質の `sanity` をそのまま `plan-skeleton` に渡し、その query の本文を `check-plan` の `smt_files` に入れる（無いと `missing-sanity`・`input-missing` になる）。
    - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`・`isabelle`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
    - 性能比較を主張する場合だけ `performance_claim` と比較条件 `comparison_basis` を明記する。
-3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。
+3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。ポテンシャルの候補の検査は義務ごとにも z3 を起こすので、上限に義務の数（1 ＋ 遷移の数 ＋ 状態の数）に比例した分（1 義務あたり約 0.1 秒）を足す。
 4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。`isabelle`・`lean` の検査の性質は変異を作れないので、`unavailable` に「変異は z3 と tlc の検査でしか実行できない」旨と、検出能力が未確認になることを書く。
    - 1 つの性質を複数の検査（`kind: property`）で確かめるなら、検査ごとにそれを検出器（`detector_check_id`）とする変異を置く。変異の無い検査が残ると、その性質の検出能力は未確認になる。
    - 変異の `expected_violation` は、z3 でも tlc でも `sat`（違反が出る）にする。
    - z3 の変異 query は元の性質 query と同じ `:named` 節名集合を保ち、`role: "rule"` の節の項だけを変更する。構文を壊す変異は作らない。
+   - ポテンシャルの候補の性質は、上の `role: "rule"` の例外になる。節は `obligations`（`role: "goal"`）1 つなので、機械が作った query を写し、その中の遷移 1 つの前提か更新を変える。上界は変えない（規則を見る力と関係なく違反が出るため）。
    - z3 の変異は、末尾に `(check-sat)` を 1 つだけ置き、禁止コマンドと並列設定を書かない。
    - tlc の変異は、検出器の検査の `input_refs` にある `.tla` か `.cfg` を 1 つ写し、規則の側（遷移・初期状態・定数など）を 1 か所だけ変える。性質の定義と cfg の性質名は変えない。定義を変えると、検査の力と関係なく違反が出て検出に数えられうるが、これを機械で見つける段は無い。
    - tlc の変異は `out/mutations/<変異 id>/<元のファイル名>` に置いて `mutation_ref` に書く（ファイル名で置き換え先が決まる）。`check-plan` の `smt_files` に `mutation_ref` の path をキーにして本文を入れる。流し方・判定の向き・残る制約は [設計の「TLC の実行」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383) の「性質の変異」以下にある。

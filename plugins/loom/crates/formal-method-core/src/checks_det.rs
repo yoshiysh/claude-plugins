@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// 始めていない検査の判定（SP-FORMALMETHOD-011）。
-const UNRUN: &str = "未実行";
+pub(crate) const UNRUN: &str = "未実行";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,7 +23,7 @@ struct CheckEndItem {
     id: String,
     kind: String,
     end: End,
-    /// 定理を証明する検査（isabelle・lean）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
+    /// 証明する検査（isabelle・lean、ポテンシャルの候補の z3）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
     #[serde(default)]
     proof: Option<ProofIn>,
     #[serde(default)]
@@ -278,6 +278,7 @@ fn compare_with_plan(
 
 /// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
 /// 記録の無い検査は、始めていない検査として、当たる性質の判定に `未実行` を足す。
+/// 証明の素材を主張する性質は、証明した検査が無ければ、渡された判定によらず成功にしない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
@@ -285,11 +286,14 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
     let gaps = missing.as_deref().unwrap_or_default();
     // どの性質の検査か分からない欠けは、検査で得たどの成功も裏づけられない
-    let unresolved = gaps
-        .iter()
-        .any(|m| m.has_unknown_properties || m.own_properties.is_disjoint(&known));
+    let unnamed_claim = records.as_ref().is_some_and(|r| r.has_unnamed_claim());
+    let unresolved = unnamed_claim
+        || gaps
+            .iter()
+            .any(|m| m.has_unknown_properties || m.own_properties.is_disjoint(&known));
     let mut prop_outputs = Vec::new();
     let mut required_verdicts = Vec::new();
+    let mut unproved_certificates = Vec::new();
 
     for p in &mut parsed.properties {
         let mut detection = records.as_ref().map(|r| r.detection(&p.id));
@@ -307,11 +311,24 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
                 parsed.detection_unconfirmed += 1;
             }
         }
+        let mut unproved = Vec::new();
+        if let Some(r) = records
+            .as_ref()
+            .filter(|_| !p.facts.check_verdicts.is_empty())
+        {
+            unproved = r.unproved(&p.id);
+        }
+        let mut is_unproved = !unproved.is_empty();
+        p.facts.check_verdicts.extend(unproved);
         let mut vs = property_verdicts(&p.facts)?;
         let affected = gaps.iter().any(|m| m.affected_properties.contains(&p.id));
         if affected || (unresolved && !p.facts.check_verdicts.is_empty() && is_success(&vs)) {
+            is_unproved |= unnamed_claim;
             p.facts.check_verdicts.push(UNRUN.to_string());
             vs = property_verdicts(&p.facts)?;
+        }
+        if is_unproved {
+            unproved_certificates.push(p.id.clone());
         }
         let success = is_success(&vs);
         required_verdicts.push(vs.clone());
@@ -345,6 +362,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "missing_checks": missing
             .as_ref()
             .map(|ms| ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
+        "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
     }))
 }
 

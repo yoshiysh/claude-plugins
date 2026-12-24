@@ -120,8 +120,10 @@ pub struct ExecutionOutcome {
     pub start_failure: Option<String>,
     pub not_started_reason: Option<&'static str>,
     pub stats: ProcessStats,
-    /// 定理を証明する adapter（Lean・Isabelle）の結果の内訳。
+    /// 証明する検査（Lean・Isabelle、ポテンシャルの義務の z3）の結果の内訳。
     pub proof: Option<ProofReport>,
+    /// 実行の中で済ませた静的確認（ポテンシャルの義務の前提の確かめ）。
+    pub static_checks: Option<Value>,
 }
 
 /// ソルバ adapter の抽象境界。

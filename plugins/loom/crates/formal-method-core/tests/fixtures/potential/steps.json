@@ -1,0 +1,253 @@
+{
+  "model_id": "steps",
+  "formalism": "smt-lib",
+  "states": [],
+  "events": [],
+  "transitions": [],
+  "queries": [
+    "q/steps.smt2"
+  ],
+  "state_machine": {
+    "states": [
+      "Running",
+      "Done",
+      "Halted"
+    ],
+    "events": [
+      "resolve",
+      "divide",
+      "reopen",
+      "switch",
+      "complete",
+      "halt"
+    ],
+    "initial": "Running",
+    "variables": [
+      {
+        "id": "u",
+        "sort": "Int"
+      },
+      {
+        "id": "d",
+        "sort": "Int"
+      },
+      {
+        "id": "n",
+        "sort": "Int"
+      },
+      {
+        "id": "a",
+        "sort": "Int"
+      },
+      {
+        "id": "b",
+        "sort": "Int"
+      },
+      {
+        "id": "c",
+        "sort": "Int"
+      },
+      {
+        "id": "k",
+        "sort": "Int"
+      },
+      {
+        "id": "U0",
+        "sort": "Int"
+      },
+      {
+        "id": "A",
+        "sort": "Int"
+      },
+      {
+        "id": "B",
+        "sort": "Int"
+      },
+      {
+        "id": "C",
+        "sort": "Int"
+      }
+    ],
+    "transitions": [
+      {
+        "id": "resolve",
+        "from": "Running",
+        "to": "Running",
+        "event": "resolve",
+        "guard": "(>= u 1)",
+        "updates": [
+          {
+            "var": "u",
+            "term": "(- u 1)"
+          },
+          {
+            "var": "d",
+            "term": "(+ d 1)"
+          },
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      },
+      {
+        "id": "divide",
+        "from": "Running",
+        "to": "Running",
+        "event": "divide",
+        "guard": "(and (>= u 1) (>= b 1) (>= e 0) (<= e 2))",
+        "updates": [
+          {
+            "var": "u",
+            "term": "(+ u e)"
+          },
+          {
+            "var": "n",
+            "term": "(+ n e)"
+          },
+          {
+            "var": "b",
+            "term": "(- b 1)"
+          },
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      },
+      {
+        "id": "reopen",
+        "from": "Running",
+        "to": "Running",
+        "event": "reopen",
+        "guard": "(and (>= d 1) (>= a 1))",
+        "updates": [
+          {
+            "var": "u",
+            "term": "(+ u 1)"
+          },
+          {
+            "var": "d",
+            "term": "(- d 1)"
+          },
+          {
+            "var": "a",
+            "term": "(- a 1)"
+          },
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      },
+      {
+        "id": "switch",
+        "from": "Running",
+        "to": "Running",
+        "event": "switch",
+        "guard": "(>= c 1)",
+        "updates": [
+          {
+            "var": "c",
+            "term": "(- c 1)"
+          },
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      },
+      {
+        "id": "complete",
+        "from": "Running",
+        "to": "Done",
+        "event": "complete",
+        "guard": "(= u 0)",
+        "updates": [
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      },
+      {
+        "id": "halt",
+        "from": "Running",
+        "to": "Halted",
+        "event": "halt",
+        "guard": "true",
+        "updates": [
+          {
+            "var": "k",
+            "term": "(+ k 1)"
+          }
+        ]
+      }
+    ],
+    "forbidden": [],
+    "inputs": [
+      {
+        "id": "e",
+        "sort": "Int"
+      }
+    ],
+    "initial_condition": "(and (= u U0) (= d 0) (= n U0) (= a A) (= b B) (= c C) (= k 0) (>= U0 0) (>= A 0) (>= B 0) (>= C 0))"
+  },
+  "properties": [
+    {
+      "id": "steps.p",
+      "inventory_property_ids": [
+        "p1"
+      ],
+      "query_ref": "q/steps.smt2",
+      "facts": {
+        "kind": "quantity_bound",
+        "state_space": "unbounded",
+        "certificate": "potential",
+        "smt_expressible": true
+      },
+      "potential": {
+        "bound": "(<= k (+ U0 (* 3 B) (* 2 A) C 1))",
+        "inequality": "(<= (+ k u (* 3 b) (* 2 a) c) (+ U0 (* 3 B) (* 2 A) C 1))",
+        "offsets": [
+          {
+            "state": "Running",
+            "offset": 1
+          },
+          {
+            "state": "Done",
+            "offset": 0
+          },
+          {
+            "state": "Halted",
+            "offset": 0
+          }
+        ],
+        "non_negative": [
+          "u",
+          "d",
+          "n",
+          "a",
+          "b",
+          "c",
+          "k",
+          "U0",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "clauses": [
+        {
+          "name": "obligations",
+          "role": "goal"
+        }
+      ],
+      "sanity": [
+        {
+          "query_ref": "q/steps-initial.smt2"
+        }
+      ]
+    }
+  ]
+}

@@ -28,7 +28,7 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 
 | 語 | 意味 | 読み違えやすい点 |
 |---|---|---|
-| 充足可能（sat） | 道具が、query の条件を全て満たす値の組が在ると答えた | 性質の検査は「前提 ∧ ¬性質」を問うので、sat は性質に反する例が在ること（反例）を表す |
+| 充足可能（sat） | 道具が、query の条件を全て満たす値の組が在ると答えた | 性質の検査は「前提 ∧ ¬性質」を問うので、sat は性質に反する例が在ること（反例）を表す。ポテンシャルの候補の検査だけは、候補が義務を満たさないことを表し、反例ではない |
 | 充足不能（unsat） | 道具が、条件を全て満たす値の組は無いと答えた | 性質の検査では性質を満たすことを表す。前提の整合の確認（sanity）では、前提が矛盾していることを表す。種類ごとの読み方の正本は `formal-method-core run-checks` と [契約スキーマ](core.schema.json) |
 | 反例 | 性質に反する、入力と経過の具体例 | 反例が在ることは、対象が性質を満たさないか、モデルが出所を正しく表していないかのどちらかを示す。どちらかは原因の分類が決める（SP-FORMALMETHOD-011） |
 | unknown | 道具が判定できないと答えた | 「証明できなかった」は「成り立つ」ではない。成功に数えない |
@@ -47,12 +47,13 @@ formal-method の担当と、結果を読む依頼元のための語の意味。
 |---|---|---|
 | 状態機械の安全性・活性（有限化できる） | SMT で書ける安全性は `smt-lib`（z3、有限の展開）。書けない安全性と素材の無い活性は `tla+`（TLC）の網羅。どちらも範囲を限った検査 | 無界の命題を有限の成功で `無界の証明` とすること |
 | 数量の上界（素材なし・小さい構成） | SMT で書けるなら `smt-lib`（z3）で有限に展開して上界と到達を見る。書けなければ `tla+` | 最大値の二分探索。全状態の列挙での最大値探し |
-| 数量の上界（大きい構成） | 証明の素材（ポテンシャル関数、区間の合成）を足して `smt-lib` か `lean4` で示す | 列挙。素材が無ければ選べず `未実行` |
-| パラメータに対する一般性 | `smt-lib` の補題、書けなければ `lean4` の帰納 | 定数の値だけを列挙すること |
-| 帰納的に定義した集合・データの全要素で成り立つ性質 | `isabelle-hol` の帰納。帰納的不変条件などの素材があり SMT で書けるなら `smt-lib` | 素材なしで `smt-lib` に渡すこと（z3 は帰納をしない） |
+| 数量の上界（大きい構成） | 証明の素材を足して示す。ポテンシャルの候補が線形の対象の形で書ければ `smt-lib`、書けない候補と区間の合成などほかの素材は `lean4` | 列挙。素材が無ければ選べず `未実行` |
+| パラメータに対する一般性 | 素材なしなら `smt-lib` の補題、書けなければ `lean4` の帰納。素材があれば `lean4` | 定数の値だけを列挙すること |
+| 帰納的に定義した集合・データの全要素で成り立つ性質 | `isabelle-hol` の帰納（素材の有無によらない） | `smt-lib` に渡すこと（z3 は帰納をしない） |
 
-- ポテンシャル関数は、各遷移でポテンシャルが規則どおりに動くことを 1 遷移ずつ検査し、合わせて上界にする。区間の合成は、部分の上界を合成して全体の上界にする。どちらも状態の列挙を要しない。
-- 選べなかった性質は検査を作らず `未実行` で、理由コード（`bound-needs-certificate`・`unbounded-needs-certificate`）は計画（`out/plan.json` の `selection`）に残る。道具が無いときの `未実行` は `unavailable_reason`（`executable_not_found`・`dependency_missing`・`version_unreadable`）が残る。TLC の結果は、成功・反例・実行失敗・時間切れに分かれ、終了コードと message code の対応は `adapter_tlc.rs` の `classify` だけが正本（[設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383)の「TLC の実行」は要旨。変異の流し方と判定の向きも同じ節）。sanity は無い。Isabelle の結果の理由は記録の `proof.result` に残り（`proof` や記録が無い例外は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#isabelle-の実行432) の表）、証明の失敗は反例にしない。Lean も同じで、`proof.result` の意味は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#lean-の実行384) の表にある。
+- ポテンシャル関数は、初期状態で成り立ち、どの遷移でも保たれ、上界を含意する式を 1 つ置いて上界を示す。`smt-lib` では、この 3 つの義務をモデルから機械が作り、z3 が確かめる。候補の式は役が書き、自動では探さない。候補が落ちたことは、上界が偽という意味ではない。受ける形と結果の読み方は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) にある。
+- 区間の合成は、部分の上界を合成して全体の上界にする。ポテンシャルと同じく、状態の列挙を要しない。
+- 選べなかった性質は検査を作らず `未実行` で、理由コード（`bound-needs-certificate`・`unbounded-needs-certificate`）は計画（`out/plan.json` の `selection`）に残る。道具が無いときの `未実行` は `unavailable_reason`（`executable_not_found`・`dependency_missing`・`version_unreadable`）が残る。TLC の結果は、成功・反例・実行失敗・時間切れに分かれ、終了コードと message code の対応は `adapter_tlc.rs` の `classify` だけが正本（[設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383)の「TLC の実行」は要旨。変異の流し方と判定の向きも同じ節）。sanity は無い。Isabelle の結果の理由は記録の `proof.result` に残り（`proof` や記録が無い例外は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#isabelle-の実行432) の表）、証明の失敗は反例にしない。ポテンシャルの候補の検査（z3）も `proof.result` を持ち、sanity は要る。Lean も証明の失敗を反例にせず、`proof.result` の意味は [設計](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#lean-の実行384) の表にある。
 
 ## 判定と区分の字面
 

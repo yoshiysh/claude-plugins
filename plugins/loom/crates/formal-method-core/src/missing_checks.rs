@@ -1,8 +1,12 @@
-//! 計画と検査の記録を照らし、記録の無い検査（`aggregate`・`status`）と性質ごとの検出能力（`aggregate`）を求める。
+//! 計画と検査の記録を照らし、記録の無い検査（`aggregate`・`status`）と、性質ごとの検出能力・裏づけの無い証明の主張（`aggregate`）を求める。
 
+use crate::checks_det::UNRUN;
 use crate::contract::{contract_rel_path, validate_against_def};
 use crate::error::InputError;
-use crate::run_checks::{PlannedCheck, extract_planned_checks, parse_record, read_json_file};
+use crate::methods::selection_claims_certificate;
+use crate::run_checks::{
+    EvaluatedCheck, Models, PlannedCheck, evaluate_plan, parse_record, read_json_file,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -31,6 +35,14 @@ const DETECTED: &str = "検出を確認";
 const UNDETECTED: &str = "検出せず";
 pub(crate) const DETECTION_UNCONFIRMED: &str = "検出能力未確認";
 
+/// 証明の素材を主張するモデルの性質。
+struct Claim {
+    /// どの inventory の性質の主張か。モデルに書かれていなければ `None`。
+    properties: Option<BTreeSet<String>>,
+    /// 証明した検査が無いときに足す判定。あれば空。
+    gap: Vec<String>,
+}
+
 /// 計画の検査と、`out/checks/` の有効な記録の判定。
 pub(crate) struct PlanRecords {
     planned: Vec<PlannedCheck>,
@@ -38,6 +50,11 @@ pub(crate) struct PlanRecords {
     properties: BTreeMap<String, BTreeSet<String>>,
     /// 有効な記録のある検査の判定。
     verdicts: BTreeMap<String, String>,
+    claims: Vec<Claim>,
+    /// 計画の `selection` が、証明の素材による証明を選んだ性質。
+    selected: BTreeSet<String>,
+    /// 証明した検査が確かめた性質。
+    proved: BTreeSet<String>,
 }
 
 impl PlanRecords {
@@ -48,7 +65,7 @@ impl PlanRecords {
         if matches!(plan_path.try_exists(), Ok(false)) {
             return Ok(None);
         }
-        let (plan, _) = read_json_file(&plan_path, &plan_rel)?;
+        let (plan, digest) = read_json_file(&plan_path, &plan_rel)?;
         let problems = validate_against_def("ContractPlan", &plan);
         if !problems.is_empty() {
             return Err(InputError::new(format!(
@@ -56,18 +73,41 @@ impl PlanRecords {
                 problems.join("; ")
             )));
         }
-        let planned = extract_planned_checks(&plan["payload"])?;
-        let properties = properties_by_check(&plan["payload"], &planned);
+        let (evaluated, models) = evaluate_plan(state_dir, &plan["payload"], &digest)?;
         let mut verdicts = BTreeMap::new();
-        for check in &planned {
-            if let Some(verdict) = recorded_verdict(state_dir, &check.id)? {
-                verdicts.insert(check.id.clone(), verdict);
+        for check in &evaluated {
+            if let Some(verdict) = recorded_verdict(state_dir, check, &models)? {
+                verdicts.insert(check.item.id.clone(), verdict);
             }
         }
+        let proving: Vec<&PlannedCheck> = evaluated
+            .iter()
+            .filter(|c| c.has_proved(state_dir, &models))
+            .map(|c| &c.item)
+            .collect();
+        let claims = claims_of(&models, &evaluated, &proving, &verdicts);
+        let proved = proving
+            .iter()
+            .filter_map(|c| c.inventory_property_ids.as_ref())
+            .flatten()
+            .cloned()
+            .collect();
+        let selected = plan["payload"]["selection"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| selection_claims_certificate(s))
+            .filter_map(|s| s["property_id"].as_str().map(String::from))
+            .collect();
+        let planned: Vec<PlannedCheck> = evaluated.into_iter().map(|c| c.item).collect();
+        let properties = properties_by_check(&plan["payload"], &planned);
         Ok(Some(Self {
             planned,
             properties,
             verdicts,
+            claims,
+            selected,
+            proved,
         }))
     }
 
@@ -88,6 +128,30 @@ impl PlanRecords {
                 }
             })
             .collect()
+    }
+
+    /// `property_id` の証明の主張のうち、証明した検査が無いものについて足す判定。全て裏づけられていれば空。
+    pub(crate) fn unproved(&self, property_id: &str) -> Vec<String> {
+        let mut claims = self
+            .claims
+            .iter()
+            .filter(|c| {
+                let ids = c.properties.as_ref();
+                ids.is_some_and(|ids| ids.contains(property_id))
+            })
+            .peekable();
+        if claims.peek().is_some() {
+            return claims.flat_map(|c| c.gap.clone()).collect();
+        }
+        if self.selected.contains(property_id) && !self.proved.contains(property_id) {
+            return vec![UNRUN.to_string()];
+        }
+        Vec::new()
+    }
+
+    /// どの性質の証明か分からない主張があるか。
+    pub(crate) fn has_unnamed_claim(&self) -> bool {
+        self.claims.iter().any(|c| c.properties.is_none())
     }
 
     /// 規則の正本は docs/design/verification-split.md の「検出能力の導出」。
@@ -146,13 +210,57 @@ impl PlanRecords {
     }
 }
 
-/// `id` の有効な記録の判定。
-fn recorded_verdict(state_dir: &Path, id: &str) -> Result<Option<String>, InputError> {
+/// 主張するモデルの性質ごとに、証明した検査が無ければ足す判定を求める。
+fn claims_of(
+    models: &Models,
+    evaluated: &[EvaluatedCheck],
+    proving: &[&PlannedCheck],
+    verdicts: &BTreeMap<String, String>,
+) -> Vec<Claim> {
+    let mut claims = Vec::new();
+    for (key, properties) in &models.properties {
+        let gap = if proving.iter().any(|c| c.property_key() == *key) {
+            Vec::new()
+        } else {
+            let failed: Vec<String> = evaluated
+                .iter()
+                .map(|c| &c.item)
+                .filter(|c| c.kind == "property" && c.property_key() == *key)
+                .filter_map(|c| verdicts.get(&c.id).filter(|v| *v != "成功").cloned())
+                .collect();
+            if failed.is_empty() {
+                vec![UNRUN.to_string()]
+            } else {
+                failed
+            }
+        };
+        for p in properties.iter().filter(|p| p.claims_certificate) {
+            claims.push(Claim {
+                properties: p.inventory_property_ids.clone(),
+                gap: gap.clone(),
+            });
+        }
+    }
+    claims
+}
+
+/// 検査の有効な記録の判定。
+/// 証明の素材を主張する性質の検査は、今の入力のものだけを有効とする。始められなかった記録は、証明に数えないのでそのまま読む。
+fn recorded_verdict(
+    state_dir: &Path,
+    check: &EvaluatedCheck,
+    models: &Models,
+) -> Result<Option<String>, InputError> {
+    let id = &check.item.id;
     let path = state_dir.join(contract_rel_path("checks", Some(id))?);
     let record = fs::read(path).ok().and_then(|bytes| parse_record(&bytes));
-    Ok(record
-        .filter(|r| r["payload"]["check_id"] == id)
-        .and_then(|r| r["payload"]["verdict"].as_str().map(String::from)))
+    let Some(record) = record.filter(|r| r["payload"]["check_id"] == **id) else {
+        return Ok(None);
+    };
+    if models.checks_claim(&check.item) && record["payload"]["end"]["started"] != false {
+        return Ok(check.reusable_verdict(state_dir));
+    }
+    Ok(record["payload"]["verdict"].as_str().map(String::from))
 }
 
 /// 検査の id から、その検査が確かめる性質を引く。

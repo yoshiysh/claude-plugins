@@ -3,6 +3,7 @@
 
 use crate::checks_common::{check_smt_query, defect as make_defect};
 use crate::error::InputError;
+use crate::obligations::{self, Obligations, claims_certificate, unreadable_certificate};
 use crate::sexpr::{parse_forms, top_assert_names};
 use crate::types;
 use serde::Deserialize;
@@ -56,12 +57,53 @@ fn facts_formalism_defect(pid: &str, p: &Value, formalism: &str, out: &mut Vec<V
     }
 }
 
+/// 素材を主張する smt-lib の性質の義務を作り、`query_ref` の本文が生成した query と同じことを確かめる。
+/// 作れたら `obligations` の 1 件を返す。
+fn check_obligations(
+    model: &Value,
+    pid: &str,
+    p: &Value,
+    files: &BTreeMap<String, String>,
+    out: &mut Vec<Value>,
+) -> Option<Value> {
+    let made: Obligations = match obligations::build(model, p) {
+        Ok(made) => made,
+        Err(problems) => {
+            out.push(defect(
+                "other",
+                format!("obligation-form:{pid}"),
+                format!("性質 {pid} の義務を作れない: {}", problems.join("、")),
+            ));
+            return None;
+        }
+    };
+    let query_ref = p.get("query_ref").and_then(Value::as_str);
+    let problem = match query_ref.map(|r| (r, files.get(r))) {
+        None => Some(format!("性質 {pid} の query_ref が無い")),
+        Some((r, Some(text))) if *text != made.query => Some(format!(
+            "性質 {pid} の query {r} が、モデルから作った query（出力の obligations）と 1 文字でも違う"
+        )),
+        // ファイルが無いことは query-missing が示す
+        Some(_) => None,
+    };
+    if let Some(text) = problem {
+        out.push(defect("reference", format!("obligation-query:{pid}"), text));
+    }
+    Some(json!({
+        "property_id": pid,
+        "query_ref": query_ref?,
+        "query": made.query,
+        "names": made.names(),
+    }))
+}
+
 /// `check-model` サブコマンド。
 pub fn run_check_model(input: Value) -> Result<Value, InputError> {
     let parsed: CheckModelInput = types::parse(input)?;
     let model = &parsed.model;
     let mut out: Vec<Value> = Vec::new();
     let mut smt_bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut made_obligations: Vec<Value> = Vec::new();
 
     let combinations = if let Some(sm) = model.get("state_machine").and_then(Value::as_object) {
         let states: Vec<String> = sm
@@ -280,12 +322,37 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             .unwrap_or(crate::methods::FORMALISM_SMT);
         for p in props {
             let pid = p["id"].as_str().unwrap_or("");
-            facts_formalism_defect(pid, p, formalism, &mut out);
+            let unreadable = unreadable_certificate(p);
+            if let Some(problem) = unreadable {
+                out.push(defect(
+                    "other",
+                    format!("certificate-unreadable:{pid}"),
+                    format!("性質 {pid} の {problem}"),
+                ));
+            } else {
+                facts_formalism_defect(pid, p, formalism, &mut out);
+            }
             if !prop_ids.insert(pid.to_string()) {
                 out.push(defect(
                     "other",
                     format!("model-prop-dup:{pid}"),
                     format!("モデルの性質 id {pid} が重なる"),
+                ));
+            }
+            if formalism != crate::methods::FORMALISM_SMT && p.get("potential").is_some() {
+                out.push(defect(
+                    "other",
+                    format!("obligation-form:{pid}"),
+                    format!("性質 {pid} の potential は smt-lib のモデルの欄で、{formalism} のモデルでは義務を作らない"),
+                ));
+            }
+            // 申告を読めない性質は、素材を使うかが決まってから照らす
+            let claims = unreadable.is_none() && claims_certificate(p);
+            if claims && obligations::inventory_property_ids(p).is_none() {
+                out.push(defect(
+                    "reference",
+                    format!("obligation-property:{pid}"),
+                    format!("証明の素材を使う性質 {pid} に、どの性質の証明かを示す inventory_property_ids が無い"),
                 ));
             }
             if formalism == crate::methods::FORMALISM_TLA {
@@ -310,6 +377,15 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             }
             if formalism != crate::methods::FORMALISM_SMT {
                 continue;
+            }
+            if claims {
+                made_obligations.extend(check_obligations(
+                    model,
+                    pid,
+                    p,
+                    &parsed.smt_files,
+                    &mut out,
+                ));
             }
             if let Some(qref) = p.get("query_ref").and_then(Value::as_str)
                 && let Some(text) = check_smt_query(
@@ -359,5 +435,6 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
         "defects": out,
         "combinations": combinations,
         "smt_bad": smt_bad,
+        "obligations": made_obligations,
     }))
 }
