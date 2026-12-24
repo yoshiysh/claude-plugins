@@ -2,7 +2,7 @@
 //!
 //! - 依存先が一覧に無い / 依存先の判定が `"成功"` でない / 循環依存 / 中断時は、始めずに `NOT_STARTED_END` とする（D1）。
 //! - 同一実行内での自動リトライは行わない（新 D4）。
-//! - `ExecutionStateMachine` はイベント順序（`stdout` / `deadline` / `abort` / `close`）の決定的な単体検証にも使える。
+//! - `ExecutionStateMachine` はイベント順序（`stdout` / `deadline` / `abort` / メモリの上限 / `close`）の決定的な単体検証にも使える。
 
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, ProcessStats, SolverAdapter, TOOL_OUTPUT_MAX_BYTES,
@@ -28,6 +28,8 @@ pub struct ExecutionStateMachine<'a> {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     decided: Option<End>,
+    /// 止めた理由だけで決まる終わり方（読んだ答えを採らないときのもの）。`decided` と同時に決まる。
+    end_without_answer: Option<End>,
     answer: Option<String>,
     first_line_seen: bool,
     model_cut: &'static str,
@@ -42,6 +44,7 @@ impl<'a> ExecutionStateMachine<'a> {
             stdout: Vec::new(),
             stderr: Vec::new(),
             decided: None,
+            end_without_answer: None,
             answer: None,
             first_line_seen: false,
             model_cut: "none",
@@ -51,6 +54,13 @@ impl<'a> ExecutionStateMachine<'a> {
 
     pub fn kill_requested(&self) -> bool {
         self.kill_requested
+    }
+
+    /// 実行を止めると決める。`answered` は、読んだ答えを採るときの終わり方。
+    fn stop(&mut self, without_answer: End, answered: Option<End>) {
+        self.decided = Some(answered.unwrap_or_else(|| without_answer.clone()));
+        self.end_without_answer = Some(without_answer);
+        self.kill_requested = true;
     }
 
     /// 標準出力チャンクを受理する。上限超過で停止を要する場合 `true` を返す。
@@ -79,8 +89,7 @@ impl<'a> ExecutionStateMachine<'a> {
             if self.spec.with_model && self.answer.is_some() {
                 self.model_cut = "truncated";
             } else {
-                self.decided = Some(End::stopped("その他", None, true));
-                self.kill_requested = true;
+                self.stop(End::stopped("その他", None, true), None);
                 return true;
             }
         }
@@ -102,16 +111,29 @@ impl<'a> ExecutionStateMachine<'a> {
         if self.decided.is_some() {
             return false;
         }
-        self.decided = Some(End {
+        let end = End {
             started: true,
             tool_result: "判定できない".to_string(),
             abnormal_exit: false,
             unreadable_output: false,
             stopped_by: None,
             time_limit_hit: Some("道具".to_string()),
-        });
-        self.kill_requested = true;
+        };
+        self.stop(end, None);
         true
+    }
+
+    /// 常駐メモリが上限を超えたと観測したイベント。読んだ答えを捨て、答えが無かったときの終わり方で確定する。
+    /// 停止を要する場合 `true` を返す（他の理由で既に止めていれば `false`）。
+    pub fn on_memory_limit(&mut self) -> bool {
+        let must_kill = !self.kill_requested;
+        let end = self
+            .end_without_answer
+            .take()
+            .unwrap_or_else(|| End::stopped("その他", None, false));
+        self.model_cut = "none";
+        self.stop(end, None);
+        must_kill
     }
 
     /// 外部中断イベント（`abort`）。停止を要する場合 `true` を返す。
@@ -123,6 +145,12 @@ impl<'a> ExecutionStateMachine<'a> {
         if self.decided.is_some() {
             return false;
         }
+        let without_answer = if is_deadline {
+            End::stopped("時間", Some("依頼元"), false)
+        } else {
+            End::stopped("その他", None, false)
+        };
+        let mut answered = None;
         if self.spec.with_model
             && let Some(ans) = self.answer.clone()
         {
@@ -130,7 +158,7 @@ impl<'a> ExecutionStateMachine<'a> {
                 self.model_cut = "stopped_after_answer";
             }
             let (tr, tlh) = self.adapter.answer_result(&ans, &self.spec.expected);
-            self.decided = Some(End {
+            answered = Some(End {
                 started: true,
                 tool_result: tr.to_string(),
                 abnormal_exit: false,
@@ -138,12 +166,8 @@ impl<'a> ExecutionStateMachine<'a> {
                 stopped_by: None,
                 time_limit_hit: tlh.map(String::from),
             });
-        } else if is_deadline {
-            self.decided = Some(End::stopped("時間", Some("依頼元"), false));
-        } else {
-            self.decided = Some(End::stopped("その他", None, false));
         }
-        self.kill_requested = true;
+        self.stop(without_answer, answered);
         true
     }
 
@@ -427,6 +451,116 @@ mod tests {
         assert!(!out.end.started);
         assert_eq!(out.start_failure.as_deref(), Some("ENOENT"));
         assert_eq!(classify_check(&out.end).unwrap(), "未実行");
+    }
+
+    /// 上限を超えた実行は、答えを読んだ後でも、答えが無かったときと同じ終わり方になる。
+    #[test]
+    fn a_run_over_the_memory_limit_ends_as_if_it_had_no_answer() {
+        const SAT: &[u8] = b"sat\n(define-fun x () Int ";
+        const UNSAT: &[u8] = b"unsat\n";
+        type Before = fn(&mut ExecutionStateMachine);
+        let not_run = End::stopped("その他", None, false);
+        let timeout = End::stopped("時間", Some("依頼元"), false);
+        let tool_timeout = End {
+            started: true,
+            tool_result: "判定できない".into(),
+            abnormal_exit: false,
+            unreadable_output: false,
+            stopped_by: None,
+            time_limit_hit: Some("道具".into()),
+        };
+        let overflow = End::stopped("その他", None, true);
+        // (超過の前に起きたこと, with_model, その操作, 終わり方, 判定)
+        let cases: [(&str, bool, Before, &End, &str); 10] = [
+            ("何も読んでいない", true, |_| {}, &not_run, "未実行"),
+            (
+                "sat を読んだ",
+                true,
+                |sm| assert!(!sm.on_stdout(SAT)),
+                &not_run,
+                "未実行",
+            ),
+            (
+                "unsat を読んだ",
+                true,
+                |sm| assert!(!sm.on_stdout(UNSAT)),
+                &not_run,
+                "未実行",
+            ),
+            (
+                "モデルを求めない実行で unsat を読んだ",
+                false,
+                |sm| assert!(!sm.on_stdout(UNSAT)),
+                &not_run,
+                "未実行",
+            ),
+            (
+                "期限で反するを採った",
+                true,
+                |sm| {
+                    sm.on_stdout(SAT);
+                    assert!(sm.on_deadline());
+                },
+                &timeout,
+                "時間切れ",
+            ),
+            (
+                "期限で満たすを採った",
+                true,
+                |sm| {
+                    sm.on_stdout(UNSAT);
+                    assert!(sm.on_deadline());
+                },
+                &timeout,
+                "時間切れ",
+            ),
+            (
+                "中断で反するを採った",
+                true,
+                |sm| {
+                    sm.on_stdout(SAT);
+                    assert!(sm.on_abort());
+                },
+                &not_run,
+                "未実行",
+            ),
+            (
+                "答えの無いまま期限で止めた",
+                true,
+                |sm| assert!(sm.on_deadline()),
+                &timeout,
+                "時間切れ",
+            ),
+            (
+                "道具の時間の上限で止めた",
+                false,
+                |sm| assert!(sm.on_tool_limit()),
+                &tool_timeout,
+                "時間切れ",
+            ),
+            (
+                "出力の上限で止めた",
+                false,
+                |sm| assert!(sm.on_stdout(&vec![b'x'; TOOL_OUTPUT_MAX_BYTES + 1])),
+                &overflow,
+                "未実行",
+            ),
+        ];
+        let z3 = Z3Adapter;
+        for (name, with_model, before, end, verdict) in cases {
+            let spec = make_spec("mem", with_model, "unsat");
+            let mut sm = ExecutionStateMachine::new(&spec, &z3);
+            before(&mut sm);
+            let already_stopped = sm.kill_requested();
+            let must_stop = sm.on_memory_limit();
+            assert!(must_stop || already_stopped, "{name}: 止めていない");
+            // 超過の後に届いた答え・期限と、道具が同時に正常終了していたことは、終わり方を変えない
+            sm.on_stdout(UNSAT);
+            sm.on_deadline();
+            let out = sm.finish(Some(0), None, ProcessStats::default());
+            assert_eq!(&out.end, end, "{name}");
+            assert_eq!(classify_check(&out.end).unwrap(), verdict, "{name}");
+        }
     }
 
     #[test]

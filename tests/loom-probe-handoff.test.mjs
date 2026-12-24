@@ -6,10 +6,11 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { KIND, LOOM_CHECKS, readContract, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, findingsFile, readContract, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive, words } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
 const TEST_LINE = 'assert.equal(add(1, 2), 3)'
@@ -53,23 +54,27 @@ function setup(t, { stateName = 'state' } = {}) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putTestDesign(state)
   assert.equal(run(['expand-todo', '--state', state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
   s.put = put
   return s
 }
 
-// 周を 1 つ、手 1 → 手 2 の機械検査の重い指摘で終える。
+// 周を 1 つ、手 1 → 手 2 の機械検査（loom が計算して 0 件）→ 手 2 の LLM の重い指摘で終える。
 function failRound(s, claim) {
   const h1 = run(['next', '--state', s.state]).output
   assert.equal(h1.hand, 1, JSON.stringify(h1))
   assert.equal(run(['record-hand', '--state', s.state, '--stage', h1.stage, '--entry', String(h1.entry), '--round', String(h1.round), '--hand', '1', '--subkind', h1.subkind]).code, 0)
-  const h2 = run(['next', '--state', s.state]).output
-  assert.equal(h2.hand, 2, JSON.stringify(h2))
-  assert.ok(LOOM_CHECKS.includes(h2.check), `この fixture の手 2 は loom 自身の機械検査: ${h2.check}`)
-  const ff = path.join(s.dir, `f-${h2.round}.json`)
-  writeFileSync(ff, JSON.stringify([{ id: 'F1', layer: 'test', severity: 'block', claim, path: null, quote: '' }]))
-  const rec = run(['record-hand', '--state', s.state, '--stage', h2.stage, '--entry', String(h2.entry), '--round', String(h2.round), '--hand', '2', '--subkind', h2.subkind, '--check', h2.check, '--method', h2.method, '--findings-file', ff])
-  assert.equal(rec.code, 0, JSON.stringify(rec))
+  const settle = (h) => {
+    const rec = run(['record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', '2', '--subkind', h.subkind, '--check', h.check, '--method', h.method])
+    assert.equal(rec.code, 0, JSON.stringify(rec))
+  }
+  const h2 = throughComputed(() => run(['next', '--state', s.state]).output, settle)
+  assert.equal(`${h2.hand}:${h2.method}`, '2:llm', JSON.stringify(h2))
+  // 反例の鍵は引用なので、主張ごとに引用を変える。
+  const doc = { schema: 1, run: h2.todo_run, entry: h2.entry, round: h2.round, hand: 2, check: h2.check, method: 'llm', findings: [{ id: 'F1', layer: 'test', severity: 'block', claim, path: s.testFile, quote: claim }] }
+  s.put(path.join('audit', 'stages', h2.stage), findingsFile(doc), doc)
+  settle(h2)
 }
 
 // 判定役と確認役の応答だけを固定する。引用は loom が readable_files に入れた対象（テストファイル）の逐語の行。

@@ -14,7 +14,7 @@ import {
 } from './calls.mjs'
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
-  attachedEntry, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+  attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
@@ -463,7 +463,7 @@ export { readContract, listContracts, readAttached, readLog, readFindings, readT
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, findingKey, boardProblems }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
 // （ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）がこの 1 つを使う。layerFiles が無ければ照らさない。
 // readText は文字列か null（読めない）を返す。読めない引用元は通さない。それ以外の値と例外は呼び手の誤りなので、握らずに投げる。
@@ -490,14 +490,19 @@ export function goalSourceChanges(goal, status) {
 }
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
+// 単位から T（実装の前に流すファイル。tests から全単位の test_uses の和を除いたもの）を返す関数を作る。
+const switchedFilesOf = (units) => {
+  const uses = new Set(units.flatMap((u) => listOf(u.test_uses)))
+  return (u) => listOf(u.tests).filter((f) => !uses.has(f))
+}
 // 設計の契約の units から、固定のファイルの和（pins）と、T が空でなく全て pins にある単位の id（pin_only）。
 export function pinSets(units) {
   const us = listOf(units).filter((u) => u && typeof u === 'object')
-  const uses = new Set(us.flatMap((u) => listOf(u.test_uses)))
+  const switchedOf = switchedFilesOf(us)
   const pins = [...new Set(us.flatMap((u) => listOf(u.pins)))].sort()
   const pinSet = new Set(pins)
   const pin_only = us.filter((u) => {
-    const T = listOf(u.tests).filter((f) => !uses.has(f))
+    const T = switchedOf(u)
     return T.length > 0 && T.every((f) => pinSet.has(f))
   }).map((u) => u.id).sort()
   return { pins, pin_only }
@@ -648,6 +653,150 @@ export function unitFileProblems(units, { coverIds: known, invariants, repros } 
   }
   return p
 }
+// ---------------- テストの設計のケースと分け方（test の references/design.md「テストの設計の契約」） ----------------
+const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
+const blank = (v) => typeof v !== 'string' || !v.trim()
+const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+// 数値として読める値の数。読めなければ null。
+const numberOf = (v) => { const n = blank(v) ? NaN : Number(v); return Number.isFinite(n) ? n : null }
+
+// 番号だけの ID に、ケースの意味（確かめる ID・条件・期待・性質）の hash を付ける。
+export function caseId(c) {
+  const p = c.property
+  const of = {
+    spec_ids: [...new Set(c.spec_ids.map(squash))].sort(),
+    condition: squash(c.condition),
+    expect: squash(c.expect),
+    property: p ? { statement: squash(p.statement), range: squash(p.range), runs: p.runs, seed: squash(p.seed) } : null,
+  }
+  return `${c.id}-${contentHash(Buffer.from(canon(of))).slice(0, 6)}`
+}
+
+const RANGE_TYPES = ['integer', 'count', 'number']
+function rangeProblems(r) {
+  if (!plainObject(r)) return ['range が null でも object でもない']
+  const p = []
+  const known = RANGE_TYPES.includes(r.type)
+  if (!known) p.push(`range の type が ${RANGE_TYPES.join('・')} のどれでもない: ${JSON.stringify(r.type)}`)
+  const ends = [['min', r.min], ['max', r.max]].filter(([, v]) => v !== null)
+  if (!ends.length) p.push('range の min・max が両方 null')
+  const bad = ends.filter(([, v]) => typeof v !== 'number' || !Number.isFinite(v))
+  for (const [k, v] of bad) p.push(`range の ${k} が数値でない: ${JSON.stringify(v)}`)
+  if (!bad.length) {
+    if (ends.length === 2 && r.min > r.max) p.push(`range の min が max より大きい: ${r.min} > ${r.max}`)
+    if (known && r.type !== 'number') for (const [k, v] of ends) if (!Number.isInteger(v)) p.push(`range の ${k} が整数でない（type は ${r.type}）: ${v}`)
+    if (r.type === 'count') for (const [k, v] of ends) if (v < 0) p.push(`range の ${k} が負（type は count）: ${v}`)
+  }
+  // 照合と同じ正規化で空になる quote は、どの出典にも一致してしまう。
+  if (blank(r.quote) || !norm(r.quote)) p.push('range の quote が空')
+  return p
+}
+function propertyProblems(x) {
+  if (x === null) return []
+  if (!plainObject(x)) return ['property が null でも object でもない']
+  return [
+    ...['statement', 'range', 'seed'].filter((k) => blank(x[k])).map((k) => `property の ${k} が空`),
+    ...(Number.isInteger(x.runs) && x.runs >= 1 ? [] : [`property の runs が 1 以上の整数でない: ${JSON.stringify(x.runs)}`]),
+  ]
+}
+// covers の 1 項を、最初の = で分け方の名前と値に分ける（値は = を含んでよい）。
+const splitCover = (cv) => { const i = String(cv).indexOf('='); return i < 0 ? [String(cv), null] : [cv.slice(0, i), cv.slice(i + 1)] }
+
+// 提出されたテストの設計（番号だけの ID）の分け方とケースの、形と、手 4 で実現できない組み合わせの問題。
+export function caseFormProblems(units) {
+  const p = []
+  const us = listOf(units)
+  const numbers = new Set()
+  const switchedOf = switchedFilesOf(us)
+  for (const u of us) {
+    const covers = listOf(u.covers)
+    const parts = new Map()
+    listOf(u.partitions).forEach((pt, i) => {
+      const at = `${u.id} の分け方 ${blank(pt.name) ? `partitions[${i}]` : pt.name}`
+      if (blank(pt.name)) p.push(`${at}: name が空`)
+      else if (parts.has(pt.name)) p.push(`${at}: name が単位の中で重複`)
+      else parts.set(pt.name, pt)
+      if (String(pt.name).includes('=')) p.push(`${at}: name が = を含む`)
+      if (!covers.includes(pt.spec_id)) p.push(`${at}: spec_id が単位の covers に無い: ${pt.spec_id}`)
+      const values = listOf(pt.values)
+      const filled = values.filter((v) => !blank(v))
+      if (values.length < 2) p.push(`${at}: values が 2 件未満`)
+      if (filled.length < values.length) p.push(`${at}: values に空の値`)
+      const same = filled.map((v) => (plainObject(pt.range) ? numberOf(v) ?? v : v))
+      if (new Set(same).size < same.length) p.push(`${at}: values の重複: ${filled.filter((_, k) => same.indexOf(same[k]) !== k).join('、')}`)
+      if (pt.range !== null) p.push(...rangeProblems(pt.range).map((x) => `${at}: ${x}`))
+    })
+    for (const c of listOf(u.cases)) {
+      const at = `${u.id} のケース ${c.id}`
+      if (/^TC-[1-9]\d*-[0-9a-f]{6}$/.test(c.id)) p.push(`${at}: 番号だけを書く。hash は \`design\` が付ける`)
+      else if (!/^TC-[1-9]\d*$/.test(c.id)) p.push(`${at}: id が TC-<1 以上の整数> でない`)
+      else if (numbers.has(c.id)) p.push(`${at}: 番号が重複（全ての単位を通して一意にする）`)
+      numbers.add(c.id)
+      for (const k of ['condition', 'expect']) if (blank(c[k])) p.push(`${at}: ${k} が空`)
+      if (!['fail', 'pass'].includes(c.before)) p.push(`${at}: before が fail・pass のどちらでもない: ${c.before}`)
+      const ids = listOf(c.spec_ids)
+      if (!ids.length) p.push(`${at}: spec_ids が空`)
+      for (const s of ids) if (!covers.includes(s)) p.push(`${at}: spec_ids が単位の covers に無い: ${s}`)
+      for (const cv of listOf(c.covers)) {
+        const [name, value] = splitCover(cv)
+        const pt = parts.get(name)
+        if (!pt || !listOf(pt.values).includes(value)) p.push(`${at}: covers が単位の分け方に無い: ${cv}`)
+        else if (!ids.includes(pt.spec_id)) p.push(`${at}: covers の ${cv} の分け方の spec_id ${pt.spec_id} が spec_ids に無い`)
+      }
+      p.push(...propertyProblems(c.property).map((x) => `${at}: ${x}`))
+    }
+    // 正しいテストを書いても before を通れない組み合わせ（流すファイルは tests から test_uses を除いたもの）。
+    const files = switchedOf(u)
+    const cases = listOf(u.cases)
+    const pinned = files.filter((f) => listOf(u.pins).includes(f))
+    const has = (before) => cases.some((c) => c.before === before)
+    if (!files.length) {
+      if (cases.length || listOf(u.partitions).length) p.push(`${u.id}: 流すテストのファイルが無い単位（tests が全て test_uses にある）は cases・partitions を持てない`)
+    } else if (!cases.length) p.push(`${u.id}: cases が空（流すテストのファイル ${files.join('、')} にケースが要る）`)
+    else {
+      if (pinned.length < files.length && !has('fail')) p.push(`${u.id}: 固定でないテストのファイルがあるのに before: fail のケースが無い`)
+      if (pinned.length && !has('pass')) p.push(`${u.id}: 固定のファイル（pins）があるのに before: pass のケースが無い`)
+      if (pinned.length === files.length && has('fail')) p.push(`${u.id}: 流すファイルが全て固定（pins）なのに before: fail のケースがある`)
+    }
+  }
+  if (us.length && us.every((u) => !switchedOf(u).length)) p.push('実装の前に流すテストのファイルが無い（全ての tests がどれかの単位の test_uses にある）')
+  return p
+}
+
+// 範囲から要る値のうち、values に無いもの。
+function lackingValues({ type, min, max }, values) {
+  const has = new Set(values.map(numberOf).filter((n) => n !== null))
+  const exact = type === 'number' ? [min, max] : [min === null || (type === 'count' && min < 1) ? null : min - 1, min, max, max === null ? null : max + 1]
+  const out = [...new Set(exact.filter((n) => n !== null))].filter((n) => !has.has(n)).map(String)
+  if (type === 'integer' && ![...has].some((n) => !Number.isInteger(n))) out.push('整数でない値')
+  if (type === 'number' && min !== null && ![...has].some((n) => n < min)) out.push(`${min} より小さい値`)
+  if (type === 'number' && max !== null && ![...has].some((n) => n > max)) out.push(`${max} より大きい値`)
+  return out
+}
+// 形の正しい設計を仕様に照らした網羅の欠け（loom の references/design.md の test_design）。specIds は specIdsOf の行、specTexts は path → 本文、goalTexts は id → text の Map。
+export function caseCoverageProblems(units, { specIds, specTexts, goalTexts, designPath }) {
+  const p = []
+  const at = (claim) => p.push({ claim, path: designPath, quote: '' })
+  const specs = new Set(specIds.map((s) => s.id))
+  const tested = new Set(units.flatMap((u) => u.cases.flatMap((c) => c.spec_ids)))
+  for (const s of specIds) if (!tested.has(s.id)) p.push({ claim: `仕様の ID ${s.id} にケースが無い`, path: s.path, quote: s.quote })
+  for (const u of units) {
+    // 仕様から ID が消えた後に design を流し直していない設計を止める。
+    for (const id of new Set(u.covers)) if (!specs.has(id) && !goalTexts.has(id)) at(`${u.id}: covers の ${id} が今の仕様と goal に無い`)
+    const covered = new Set(u.cases.flatMap((c) => c.covers))
+    for (const pt of u.partitions) {
+      const name = `${u.id} の分け方 ${pt.name}`
+      if (pt.range) {
+        const sources = specs.has(pt.spec_id) ? [...specTexts.values()] : goalTexts.has(pt.spec_id) ? [goalTexts.get(pt.spec_id)] : []
+        if (!sources.some((t) => norm(t).includes(norm(pt.range.quote)))) at(`${name}: range の quote が ${pt.spec_id} の出典に無い`)
+        const lacking = lackingValues(pt.range, pt.values)
+        if (lacking.length) at(`${name}: 範囲から要る値が無い: ${lacking.join('、')}`)
+      } else if (pt.values.filter((v) => numberOf(v) !== null).length >= 2) at(`${name}: 数値の分け方に range が無い`)
+      for (const v of pt.values) if (!covered.has(`${pt.name}=${v}`)) at(`${u.id} の分け方の値 ${pt.name}=${v} をどのケースも覆わない`)
+    }
+  }
+  return p
+}
 // 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
 export function unitRepros(goal, unit) {
   if (!goal || !unit || !listOf(unit.repros).length) return []
@@ -720,14 +869,14 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
-    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'findingKey', 'boardProblems',
+    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'findingKey', 'boardProblems',
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

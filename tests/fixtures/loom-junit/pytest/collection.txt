@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.063" timestamp="2026-12-24T20:11:51.040454+09:00" hostname="host"><testcase classname="" name="coll.test_coll" time="0.000"><error message="collection failure">ImportError while importing test module '/w/coll/test_coll.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/py/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+coll/test_coll.py:1: in &lt;module&gt;
+    from src_not_there import add
+E   ModuleNotFoundError: No module named 'src_not_there'</error></testcase></testsuite></testsuites>============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-8.4.1, pluggy-1.6.0
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+rootdir: /w
+plugins: html-4.1.1, asyncio-1.1.0, xdist-3.8.0, httpx-0.35.0, timeout-2.4.0, metadata-3.1.1, anyio-4.10.0, cov-6.2.1, mock-3.14.1, benchmark-5.1.0, hypothesis-6.138.14
+asyncio: mode=Mode.STRICT, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+______________________ ERROR collecting coll/test_coll.py ______________________
+ImportError while importing test module '/w/coll/test_coll.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/py/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+coll/test_coll.py:1: in <module>
+    from src_not_there import add
+E   ModuleNotFoundError: No module named 'src_not_there'
+----------------------- generated xml file: /dev/stdout ------------------------
+=========================== short test summary info ============================
+ERROR coll/test_coll.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.11s ===============================

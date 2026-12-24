@@ -164,6 +164,57 @@ for (const [what, file, extra] of W1_CASES) {
   })
 }
 
+// ---------------- 実装の前に落ちたケースの行（VERIFY_BEFORE。#414。verify の references/design.md の型の表） ----------------
+
+const beforeRow = (extra = {}) => ({ unit: 'U1', id: 'TC-3-9f2c1a', path: 'src/n.test.mjs', name: 'TC-3-9f2c1a 件数 0 を拒む', state: 'fail', message: 'boom', ...extra })
+const beforeDoc = (extra = {}) => ({ schema: 1, run: 1, entry: 2, round: 3, rows: [beforeRow()], ...extra })
+for (const [what, data] of [
+  ['fail と error の行', beforeDoc({ rows: [beforeRow(), beforeRow({ state: 'error' })] })],
+  ['行が空', beforeDoc({ rows: [] })],
+  ['message が空', beforeDoc({ rows: [beforeRow({ message: '' })] })],
+]) {
+  test(`B1 VERIFY_BEFORE（正常・${what}）: verify が段の置き場に before-<run>-<入り>-<周>.json で書け、同じ中身が読める`, (t) => {
+    const { as, O, state } = board(t)
+    as('verify', 'test').writeContract('before-1-2-3.json', data)
+    assert.ok(existsSync(path.join(O('verify', 'test'), 'before-1-2-3.json')))
+    assert.deepEqual(readContract(state, KIND.VERIFY_BEFORE, { stage: 'test', file: 'before-1-2-3.json' }), data)
+  })
+}
+const without = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k))
+const BAD_BEFORE = {
+  'state が pass': beforeDoc({ rows: [beforeRow({ state: 'pass' })] }),
+  'state が skip': beforeDoc({ rows: [beforeRow({ state: 'skip' })] }),
+  'hash の無い id': beforeDoc({ rows: [beforeRow({ id: 'TC-3' })] }),
+  '番号が 0 の id': beforeDoc({ rows: [beforeRow({ id: 'TC-0-9f2c1a' })] }),
+  'hash が 7 桁の id': beforeDoc({ rows: [beforeRow({ id: 'TC-3-9f2c1a0' })] }),
+  '行の unit が空': beforeDoc({ rows: [beforeRow({ unit: '' })] }),
+  '行の path が空': beforeDoc({ rows: [beforeRow({ path: '' })] }),
+  '行の name が空': beforeDoc({ rows: [beforeRow({ name: '' })] }),
+  '行に message が無い': beforeDoc({ rows: [without(beforeRow(), 'message')] }),
+  '行に知らない欄': beforeDoc({ rows: [beforeRow({ line: 1 })] }),
+  'rows が無い': without(beforeDoc(), 'rows'),
+  '知らない欄': beforeDoc({ code: 1 }),
+  'schema が 2': beforeDoc({ schema: 2 }),
+}
+test('B2 VERIFY_BEFORE（異常）: 型の表に合わない中身は、名前が合っていても LedgerError で書かない', (t) => {
+  const { as, O } = board(t)
+  const V = as('verify', 'test')
+  // 対照: 崩す前の形は書ける（種類が無いことを理由に拒まれたのではない）。
+  V.writeContract('before-1-2-3.json', beforeDoc())
+  const before = bytesOf(O('verify', 'test'))
+  for (const [what, data] of Object.entries(BAD_BEFORE)) {
+    assert.throws(() => V.writeContract('before-1-2-3.json', data), isLE, what)
+    assert.deepEqual(bytesOf(O('verify', 'test')), before, what)
+  }
+})
+test('B3 VERIFY_BEFORE（異常）: run・entry・round と違うファイル名、0 の番号、別のスキルの書き込みを LedgerError で拒む', (t) => {
+  const { as } = board(t)
+  as('verify', 'test').writeContract('before-1-2-3.json', beforeDoc())
+  for (const file of ['before-2-2-3.json', 'before-1-1-3.json', 'before-1-2-1.json']) assert.throws(() => as('verify', 'test').writeContract(file, beforeDoc()), isLE, file)
+  assert.throws(() => as('verify', 'test').writeContract('before-0-2-3.json', beforeDoc({ run: 0 })), isLE)
+  assert.throws(() => as('audit', 'test').writeContract('before-1-2-3.json', beforeDoc()), isLE)
+})
+
 test('F7 指摘の名前と鍵（正常）: findingsFile と findingKey は設計の書式の文字列', () => {
   assert.equal(findingsFile({ run: 1, entry: 2, round: 3, hand: 4, check: 'llm' }), 'findings-1-2-3-4-llm.json')
   assert.equal(findingKey('prd', 'findings-1-2-3-4-llm.json', 'F2'), 'prd/findings-1-2-3-4-llm#F2')

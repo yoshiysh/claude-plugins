@@ -5,33 +5,17 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import {
-  BODY, IMPLS, TEST_ARGV, board, implCli, initDesign, initImplement, inRepo, loomCli, passBefore, passRepro, put, putAudit, readJson, runDesign, runImplement, submitTestDesign, testCli, testDesignPath, testUnit, writeTests,
+  ADD, BODY, CASE, CASE_ID, IMPLS, TEST_ARGV, implCli, initDesign, initImplement, inRepo, next, numbers, ok, passBefore, passRepro, putAudit, readJson, record, runDesign, runImplement,
+  start, submitTestDesign, targets, testBody, testCli, testDesignPath, testUnit, writeTests,
 } from './helpers/loom-test-stage.mjs'
+import { caseOf, contractCaseId } from './helpers/test-design.mjs'
 
 const TEST_FILE = 'src/app.test.mjs'
-const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r }
-const next = (s) => ok(loomCli('next', '--state', s.state))
-const numbers = (h) => ({ run: h.todo_run, entry: h.entry, round: h.round })
-const targets = (xs) => ['--target-files', JSON.stringify(xs)]
-
-function start(t) {
-  const s = board(t)
-  ok(loomCli('init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, '--test', JSON.stringify(TEST_ARGV), '--layer-files', JSON.stringify({ spec: [s.spec] })))
-  s.putGoal()
-  assert.equal(next(s).action, 'expand_todo')
-  ok(loomCli('expand-todo', '--state', s.state, '--skip', 'prd:既存の仕様を使う', '--skip', 'spec:既存の仕様を使う'))
-  s.none = put(path.join(s.docs, 'none.json'), [])
-  return s
-}
-function record(s, h, extra = []) {
-  ok(loomCli('record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand), '--subkind', h.subkind,
-    ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []), ...extra))
-}
 // 検査の手のうち、どちらの段でも同じもの（audit の記録・再現・loom が指摘を受ける機械検査）。
 async function reviewHand(s, h, { awaiting = [], repro = [] }) {
   if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand }, h.hand === 4 ? awaiting : [])
   if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, repro)
-  const loomChecks = ['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests']
+  const loomChecks = ['test_ownership', 'design_spec', 'impl_ownership', 'impl_tests']
   record(s, h, loomChecks.includes(h.check) ? ['--findings-file', s.none] : [])
 }
 // `test` の段の 1 つの手。before の記録は befores に積む。
@@ -65,7 +49,13 @@ async function implHand(s, h, { architect, ...rest }) {
     return record(s, h, targets(Object.keys(IMPLS).map((f) => inRepo(s, f))))
   }
   // 指摘 0 件を渡す前に、固定した argv が実装の後の repo で本当に通ることを確かめる。
-  if (h.check === 'impl_tests') assert.equal(spawnSync(TEST_ARGV[0], TEST_ARGV.slice(1), { cwd: s.repo }).status, 0)
+  // 入れ子の node --test は、外の node --test の NODE_TEST_CONTEXT を継ぐと何も流さず 0 で終わる。
+  if (h.check === 'impl_tests') {
+    const { NODE_TEST_CONTEXT: _c, ...env } = process.env
+    const r = spawnSync(TEST_ARGV[0], TEST_ARGV.slice(1), { cwd: s.repo, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stdout)
+    assert.ok(r.stdout.includes(CASE_ID), r.stdout)
+  }
   return reviewHand(s, h, rest)
 }
 
@@ -73,17 +63,27 @@ test('通し: テスト 1 ファイル・実装 2 単位が test の手 1 から
   const s = start(t)
   const seen = { befores: [], writer: [], architect: [], testRepro: [], implRepro: [] }
   const hands = []
+  const bundles = {}
   let h = next(s)
   while (h.action === 'hand') {
     hands.push(`${h.stage}:${h.round}:${h.hand}:${h.check ?? '-'}`)
     assert.ok(hands.length < 30, hands.join(' '))
+    // audit へ渡す観点の束は、返した時点のファイルを読む。
+    if (h.method === 'llm') bundles[`${h.stage}:${h.hand}`] = readJson(h.audit.lenses_file).lenses.map((x) => x.id)
     if (h.stage === 'test') await testHand(s, h, { body: BODY.both, befores: seen.befores, writer: seen.writer, awaiting: ['add が落ちる'], repro: seen.testRepro })
     else await implHand(s, h, { architect: seen.architect, awaiting: ['label が欠ける'], repro: seen.implRepro })
     h = next(s)
   }
   assert.equal(h.stop, 'complete', JSON.stringify(h))
   assert.ok(hands.every((x) => x.split(':')[1] === '1'), `差し戻しなしで進む: ${hands.join(' ')}`)
-  for (const x of ['test:1:4:before', 'test:1:4:repro', 'impl:1:4:impl_tests', 'impl:1:4:repro']) assert.ok(hands.includes(x), `${x}: ${hands.join(' ')}`)
+  // 検査の手の列は今の main に test の design_trace だけが増え、LLM の手は各段の手 2・手 4 に 1 つずつ。P2b の観点は全てその 1 回に載る。
+  assert.deepEqual(hands, [
+    'test:1:1:-', 'test:1:2:test_design', 'test:1:2:design_trace', 'test:1:2:llm', 'test:1:3:-', 'test:1:4:test_ownership', 'test:1:4:before', 'test:1:4:llm', 'test:1:4:repro',
+    'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:impl_tests', 'impl:1:4:llm', 'impl:1:4:repro',
+  ])
+  assert.deepEqual(Object.fromEntries(Object.entries(bundles).map(([k, v]) => [k, [...v].sort()])), {
+    'test:2': ['case-derivation', 'model-fit'], 'test:4': ['test-oracle'], 'impl:2': ['model-fit'], 'impl:4': [],
+  })
 
   assert.deepEqual(seen.befores.map((r) => r.findings), [[]])
   // テストの担当は、test-cli design に渡した単位の文書を読む。
@@ -108,13 +108,16 @@ test('実装の前に通るテストは層 test・重さ block の指摘にな�
     h = next(s)
   }
   assert.deepEqual(at, [1, 2])
-  assert.deepEqual(befores.map((r) => r.findings.map((f) => [f.layer, f.severity])), [[['test', 'block']], []])
-  assert.ok(JSON.stringify(befores[0].findings[0]).includes(TEST_FILE), JSON.stringify(befores[0]))
+  // ファイルの指摘は残り、ケースの指摘（未収集）が足される。
+  assert.deepEqual(befores.map((r) => r.findings.map((f) => [f.layer, f.severity, f.path])), [[['test', 'block', TEST_FILE], ['test', 'block', TEST_FILE]], []])
+  assert.match(befores[0].findings[0].claim, /^実装の前に通った: src\/app\.test\.mjs/)
+  assert.equal(befores[0].findings[1].claim, `ケース ${CASE_ID} が実行されていない（未収集）: 単位 U9`)
 })
 
 test('並べ直し: impl の手 4 の層 test の指摘で test に入り直してテストのファイルが増えると、impl の入り 2 で方式設計がやり直しになり、実装が流れてから complete になる', async (t) => {
   const s = start(t)
   const EXTRA = 'src/extra.test.mjs'
+  const MORE = caseOf(2, { condition: 'add(2, 2)', expect: '4 を返す' })
   const finding = { id: 'F1', layer: 'test', severity: 'block', path: inRepo(s, TEST_FILE), quote: 'add と label が揃っていない', claim: 'ケースが足りない' }
   const hands = []
   const redesign = []
@@ -125,10 +128,10 @@ test('並べ直し: impl の手 4 の層 test の指摘で test に入り直し�
     assert.ok(hands.length < 40, hands.join(' '))
     const again = h.entry === 2 ? `${h.stage}:${h.hand}` : null
     if (again === 'test:1') {
-      ok(submitTestDesign(s, [testUnit({ tests: [TEST_FILE, EXTRA] })]))
+      ok(submitTestDesign(s, [testUnit({ tests: [TEST_FILE, EXTRA], cases: [CASE, MORE] })]))
       record(s, h, targets([testDesignPath(s)]))
     } else if (again === 'test:3') {
-      await writeTests(s, { [TEST_FILE]: BODY.both, [EXTRA]: BODY.add })
+      await writeTests(s, { [TEST_FILE]: BODY.both, [EXTRA]: testBody([`${contractCaseId(MORE)} add`, ADD(2, 2, 4)]) })
       const files = [TEST_FILE, EXTRA].map((f) => inRepo(s, f))
       record(s, h, [...targets(files), '--layer-files', JSON.stringify({ test: files })])
     } else if (again === 'impl:1') {

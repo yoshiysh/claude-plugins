@@ -178,6 +178,7 @@ export function syncDesignInfo(L, design) {
       repros: [...arr(u.repros)],
       test_uses: [...arr(u.test_uses)],
       covers: [...arr(u.covers)],
+      cases: arr(u.cases),
       file: u.file,
     }
   })
@@ -194,23 +195,134 @@ export function syncTests(L, testStatus) {
 }
 // 流したが、確かめられなかった結果（比べる元が読めない・終了コードの無いファイルがある）。
 export const beforeUnconfirmed = (L) => !!L.before_run && (!L.before_run.readable || L.before_run.results.some((r) => r.ok === null))
+// ---------------- 段の before のケースの突き合わせ（references/design.md「段の実装の前の実行」） ----------------
+export const NO_JUNIT = 'JUnit XML を読めない'
+const ENTITIES = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
+const unescapeXml = (s) => s.replace(/&(?:(lt|gt|quot|apos|amp)|#(\d+)|#x([0-9a-fA-F]+));/g, (all, name, dec, hex) => {
+  if (name) return ENTITIES[name]
+  const n = dec ? parseInt(dec, 10) : parseInt(hex, 16)
+  return n <= 0x10ffff ? String.fromCodePoint(n) : all
+})
+const ATTRS = '(?:\\s+[\\w:.-]+\\s*=\\s*(?:"[^"]*"|\'[^\']*\'))*'
+// コメント・CDATA・タグ・タグでない文。どれにも合わない < は壊れた XML。属性の値の中の > でタグを切らない。
+const XML_TOKEN = new RegExp(`<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<(/?)([A-Za-z_][\\w:.-]*)(${ATTRS})\\s*(/?)>|[^<]+`, 'y')
+const attrsOf = (raw) => Object.fromEntries([...raw.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((m) => [m[1], unescapeXml(m[2] ?? m[3])]))
+const MODULE_FAILURE = /^(?:Cannot find module |Cannot find package |ModuleNotFoundError|ImportError)/
+const squash = (s) => s.replace(/\s+/g, ' ').trim()
+function junitState({ skipped, error, failure }, raw) {
+  if (skipped.length) return 'skip'
+  if (error.length) return 'error'
+  if (!failure.length) return 'pass'
+  // モジュールを読めずに落ちたテストを、期待した失敗に数えない。assertion の印があれば、包んだ import の失敗なので失敗のまま。
+  return failure.every((m) => MODULE_FAILURE.test(m)) && !/AssertionError|ERR_ASSERTION/.test(raw) ? 'error' : 'fail'
+}
+// テストの stdout の JUnit XML を [{ name, state, message }] に読む。前後の余計な行は許し、読めなければ null（0 件の [] と分ける）。
+export function junitCases(stdout) {
+  const from = String(stdout).search(/<testsuites?(?=[\s/>])/)
+  if (from < 0) return null
+  const src = String(stdout)
+  const out = []
+  const open = []
+  let cur = null
+  const close = (end) => {
+    const { name, at, ...found } = cur
+    out.push({ name, state: junitState(found, src.slice(at, end)), message: [...squash([...found.error, ...found.failure][0] ?? '')].slice(0, 300).join('') })
+    cur = null
+  }
+  XML_TOKEN.lastIndex = from
+  for (;;) {
+    const at = XML_TOKEN.lastIndex
+    const m = XML_TOKEN.exec(src)
+    if (!m) return null
+    const [, closing, tag, raw, self] = m
+    if (!tag) continue
+    if (closing) {
+      if (open.pop() !== tag) return null
+      if (tag === 'testcase' && cur) close(XML_TOKEN.lastIndex)
+    } else {
+      const attrs = attrsOf(raw)
+      if (tag === 'testcase') {
+        if (attrs.name === undefined || cur) return null
+        cur = { name: attrs.name, at, skipped: [], error: [], failure: [] }
+        if (self) close(XML_TOKEN.lastIndex)
+      } else if (cur && ['skipped', 'error', 'failure'].includes(tag)) cur[tag].push(attrs.message ?? '')
+      if (!self) open.push(tag)
+    }
+    if (!open.length) return out
+  }
+}
+// 関数名には - を書けないので _ の区切りも読む。
+const CASE_IN_NAME = /(?<![A-Za-z0-9])TC[-_]([1-9]\d*)[-_]([0-9a-f]{6})(?![A-Za-z0-9])/g
+// 比べる元（T を全て除いた写し）の行を name と state の組で 1 対 1 に差し引いた残りの、名前にケースの ID を持つ行。
+// 差し引くのは、T の外に残った同じケースのテストを、T のファイルの実行と取り違えないため。
+export function caseRows(rows, baseRows) {
+  const keyOf = (r) => `${r.name}\0${r.state}`
+  const left = new Map()
+  for (const r of baseRows) left.set(keyOf(r), (left.get(keyOf(r)) || 0) + 1)
+  return rows.flatMap((r) => {
+    const n = left.get(keyOf(r)) || 0
+    if (n) { left.set(keyOf(r), n - 1); return [] }
+    const ids = new Set([...r.name.matchAll(CASE_IN_NAME)].map((m) => `TC-${m[1]}-${m[2]}`))
+    return [...ids].map((id) => ({ id, name: r.name, state: r.state, message: r.message }))
+  })
+}
+// 流すファイルを持つ単位のケース（単位、ケースの番号の順）と、その単位のファイルごとの、そのケースの行。
+function casesRun(L) {
+  const T = switchedTests(L)
+  const rowsOf = new Map(L.before_run.results.map((r) => [r.path, arr(r.rows)]))
+  const numeric = (a, b) => a.localeCompare(b, undefined, { numeric: true })
+  return [...arr(L.units)].sort((a, b) => numeric(a.id, b.id)).flatMap((u) => {
+    const paths = T.filter((f) => f.unit === u.id).map((f) => f.path)
+    if (!paths.length) return []
+    return [...arr(u.cases)].sort((a, b) => Number(a.id.split('-')[1]) - Number(b.id.split('-')[1]))
+      .map((c) => ({ unit: u.id, id: c.id, before: c.before, files: paths.map((p) => ({ path: p, rows: rowsOf.get(p).filter((r) => r.id === c.id) })) }))
+  })
+}
+// 今のケースの、落ちた行（VERIFY_BEFORE の rows）。落ちた理由は機械で決めず、手 4 の LLM が読む。
+export const failedCaseRows = (L) => casesRun(L).flatMap(({ unit, id, files }) => files.flatMap((f) => f.rows
+  .filter((r) => r.state === 'fail' || r.state === 'error')
+  .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  .map((r) => ({ unit, id, path: f.path, name: r.name, state: r.state, message: r.message }))))
+const CASE_FAULTS = [
+  { when: (c, r) => r.state === 'skip', text: (id) => `ケース ${id} が飛ばされた（skip・todo）` },
+  { when: (c, r) => r.state === 'error', text: (id) => `ケース ${id} がテスト自体のエラーで落ちた（読み込み・準備・後始末）` },
+  { when: (c, r) => c.before === 'fail' && r.state === 'pass', text: (id) => `ケース ${id} が実装の前に通った` },
+  { when: (c, r) => c.before === 'pass' && r.state === 'fail', text: (id) => `ケース ${id} が今の実装で落ちた` },
+]
+function caseFindings(cases) {
+  return cases.flatMap((c) => {
+    if (!c.files.some((f) => f.rows.length)) return [{ path: c.files[0].path, claim: `ケース ${c.id} が実行されていない（未収集）: 単位 ${c.unit}` }]
+    return CASE_FAULTS.flatMap(({ when, text }) => c.files.flatMap((f) => {
+      const names = f.rows.filter((r) => when(c, r)).map((r) => r.name)
+      return names.length ? [{ path: f.path, claim: `${text(c.id)}: ${names.join('、')}` }] : []
+    }))
+  })
+}
+const withJunitRule = (why) => (why.includes(NO_JUNIT) ? `${why}。--test は JUnit XML を stdout に出す` : why)
+// 結果の無い理由。終了コードがあれば、終わり方の文だけにする。
+const endText = (r) => (r.code === null ? `終了コードが無い: ${r.end}` : r.end)
+
 // 段の before の記録の指摘。確かめられない所があれば problems に返し、指摘 0 件として扱わせない。
 export function beforeFindings(L) {
   const R = L.before_run
   if (!L.test) return { problems: ['テストの argv が無い'] }
   if (!R || beforePending(L)) return { problems: ['今のテストと実装前の写しで流した結果が無い（next から続ける）'] }
-  if (!R.readable) return { problems: [R.why] }
+  if (!R.readable) return { problems: [withJunitRule(R.why)] }
   const T = switchedTests(L)
   if (!T.length) return { problems: ['実装の前に流すテストのファイルが無い'] }
   const rows = T.map((f) => ({ f, r: R.results.find((x) => x.path === f.path && x.hash === f.hash) }))
   const missing = rows.filter(({ r }) => !r || r.ok === null)
-  if (missing.length) return { problems: missing.map(({ f, r }) => `${f.path} の結果が無い${r ? `（終了コードが無い: ${r.end}）` : ''}`) }
+  if (missing.length) return { problems: missing.map(({ f, r }) => `${f.path} の結果が無い${r ? `（${withJunitRule(endText(r))}）` : ''}`) }
   const pins = new Set(R.pins)
-  const findings = rows.filter(({ r }) => r.ok === false).map(({ f, r }, i) => ({
-    id: `F${i + 1}`, layer: 'test', severity: 'block', path: f.path, quote: '',
-    claim: pins.has(f.path) ? `固定のテストが今の実装で落ちた: ${f.path}（ログ: ${r.log}）` : `実装の前に通った: ${f.path}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`,
-  }))
-  return { problems: [], findings }
+  // ケースを持つのは、テストの設計を読む段の before だけ。
+  const cases = L.reads_test_design ? casesRun(L) : []
+  const bound = new Set(cases.flatMap((c) => c.files.filter((x) => x.rows.length).map((x) => x.path)))
+  const fileClaim = ({ f, r }) => {
+    if (r.ok === false) return pins.has(f.path) ? `固定のテストが今の実装で落ちた: ${f.path}（ログ: ${r.log}）` : `実装の前に通った: ${f.path}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`
+    return L.reads_test_design && !bound.has(f.path) ? `ケースに結び付かないテストのファイル: ${f.path}` : null
+  }
+  const found = [...rows.map((x) => ({ path: x.f.path, claim: fileClaim(x) })).filter((x) => x.claim), ...caseFindings(cases)]
+  return { problems: [], findings: found.map(({ path: p, claim }, i) => ({ id: `F${i + 1}`, layer: 'test', severity: 'block', path: p, quote: '', claim })) }
 }
 // test の契約の全ての単位の tests_hash の和（path の順）。
 export const testsHashOf = (L) => (L.tests_now ? L.tests_now.units.flatMap((u) => u.tests_hash).sort(byPath) : [])
@@ -698,7 +810,7 @@ function powerUnseen(L) {
   if (B && B.readable) {
     const cur = new Map(testsHashOf(L).map((x) => [x.path, x.hash]))
     for (const r of B.results) {
-      if (r.ok === null) u.push({ what: r.path, why: `終了コードが無い（${r.end}）: ${r.path}` })
+      if (r.ok === null) u.push({ what: r.path, why: `${r.code === null ? `終了コードが無い（${r.end}）` : r.end}: ${r.path}` })
       else if (r.reason && r.reason.verdict === 'environment') u.push({ what: r.path, why: `実装の前にテストの外の環境で落ちた: ${r.reason.quote}` })
       else if (cur.has(r.path) && cur.get(r.path) !== r.hash) u.push({ what: r.path, why: '実装の後に書き直したテストで、実装の前の結果を持たない（変異だけで確かめる）' })
     }
@@ -767,7 +879,7 @@ export function statusOf(L) {
       .filter(({ f, r }) => r && r.key === reproKeyOf(L, f))
       .map(({ f, r }) => ({ criterion: f.id.slice('symptom:'.length), goal_version: f.goal_version, verdict: r.verdict, evidence_level: r.evidence_level, command: r.command, summary: r.summary, evidence: r.evidence })),
     before: L.before_run
-      ? { tests_hash: L.before_run.tests_hash, pins: arr(L.before_run.pins), readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, ...r }) => r) }
+      ? { tests_hash: L.before_run.tests_hash, pins: arr(L.before_run.pins), readable: L.before_run.readable, baseline: L.before_run.baseline, results: L.before_run.results.map(({ end, rows, ...r }) => r) }
       : null,
     mutants: L.mutants_run
       ? { key: L.mutants_run.key, readable: L.mutants_run.readable, baseline: L.mutants_run.baseline, results: L.mutants_run.results.map(({ end, ...r }) => r) }

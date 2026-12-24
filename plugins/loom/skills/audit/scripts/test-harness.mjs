@@ -156,6 +156,9 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
     const argv = claimArgv(prompt)
     const entry = { opts, claims: [], submits: [] }
     log.push(entry)
+    // handlers.launch が真の値を返した役は、担当を取らずにその値を返り値にする（投げれば返らない役）。
+    const early = handlers.launch && handlers.launch(opts)
+    if (early) return early
     if (!argv) throw new Error(`claim の命令が無い: ${opts && opts.label}`)
     let lastDone = null
     for (let guard = 0; guard < 20; guard++) {
