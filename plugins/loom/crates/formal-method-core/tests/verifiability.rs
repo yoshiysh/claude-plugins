@@ -694,19 +694,25 @@ fn aggregate_never_counts_a_blocked_property_as_a_success() {
     }
 }
 
+/// 形式化の可否は inventory が正本。入力で形式化しないことにしても、別手段の確認では成功にならない。
 #[test]
-fn aggregate_completes_when_every_gap_is_handled() {
+fn aggregate_completes_when_every_gap_is_handled_and_formalized_properties_are_checked() {
     let split = json!([gap("shared_state", "design", "split")]);
     let dir = state();
     diagnose(&dir, &[("p1", split.as_array().unwrap().clone())]);
     let out = aggregate(&dir, &[property("p1", &["成功"])]);
     assert_verdicts("分割", &out, &[("p1", "検証済み")], &[]);
     assert_diagnosis(&out["verifiability"], "p1", "handled", split, Value::Null);
+    let given_up = [("p1", "未確認")];
+    let out = aggregate(&dir, &[alternative("p1")]);
+    assert_verdicts("分割を別手段", &out, &given_up, &[UNMET_PROPERTY]);
 
     diagnose(&dir, &[("p1", vec![])]);
     let out = aggregate(&dir, &[property("p1", &["成功"])]);
     assert_verdicts("妨げが無い", &out, &[("p1", "検証済み")], &[]);
     assert_eq!(out["verifiability"], json!([]));
+    let out = aggregate(&dir, &[alternative("p1")]);
+    assert_verdicts("妨げが無いのに別手段", &out, &given_up, &[UNMET_PROPERTY]);
 }
 
 /// 渡されなかった性質 p2。対応表の行が全て `範囲外` で、止めてもおらず、前の run で形式化していなかったときだけ除く。

@@ -307,7 +307,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut unproved_certificates = Vec::new();
 
     for p in &mut parsed.properties {
-        verifiability::withhold_success(diagnosed.as_deref(), &p.id, &mut p.facts);
+        verifiability::withhold_success(diagnosed.as_ref(), &p.id, &mut p.facts);
         let mut detection = records.as_ref().map(|r| r.detection(&p.id));
         // 判定を渡さない性質の記録は前の入力のものでありうるので、検出の根拠にしない
         if let Some(d) = detection.as_mut()
@@ -353,7 +353,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }));
     }
 
-    for id in verifiability::absent_from(diagnosed.as_deref(), &known) {
+    for id in verifiability::absent_from(diagnosed.as_ref(), &known) {
         let vs = vec!["未確認".to_string()];
         required_verdicts.push(vs.clone());
         prop_outputs.push(json!({
@@ -390,7 +390,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             .as_ref()
             .map(|ms| ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
         "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
-        "verifiability": diagnosed,
+        "verifiability": diagnosed.map(|d| d.listed),
     }))
 }
 

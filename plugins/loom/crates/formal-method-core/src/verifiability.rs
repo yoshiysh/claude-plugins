@@ -368,11 +368,17 @@ pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<
     Err(InputError::new(reasons.join("。")))
 }
 
+/// `aggregate` が使う診断と、inventory が形式化できるとした性質。
+pub(crate) struct AggregateDiagnosis {
+    pub(crate) listed: Vec<PropertyDiagnosis>,
+    formalizable: BTreeSet<String>,
+}
+
 /// `aggregate` に渡された性質 `given` を診断と照らす。inventory か manifest を照らせなければ `None`。
 pub(crate) fn diagnose_for_aggregate(
     state_dir: &Path,
     given: &BTreeSet<String>,
-) -> Option<Vec<PropertyDiagnosis>> {
+) -> Option<AggregateDiagnosis> {
     let inventory = Inventory::load(state_dir).ok()?;
     let previous = previous_properties(&load_contract(state_dir, "manifest").ok()?).ok()?;
     let mapping = load_contract(state_dir, "mapping").ok();
@@ -384,7 +390,12 @@ pub(crate) fn diagnose_for_aggregate(
         .filter(|id| !given.contains(*id))
         .filter(|id| formalized_before(id) || !excluded(id))
         .collect();
-    Some(diagnose(&inventory, &previous, &omitted))
+    let listed = diagnose(&inventory, &previous, &omitted);
+    let formalizable = inventory.properties.into_iter().filter(|p| p.formalizable);
+    Some(AggregateDiagnosis {
+        listed,
+        formalizable: formalizable.map(|p| p.id).collect(),
+    })
 }
 
 /// 対応表が、性質の全ての行を範囲の外としたか。
@@ -398,14 +409,26 @@ fn is_excluded(mapping: &Value, id: &str) -> bool {
         && relations.all(|r| schema::check_enum("ExcludedMappingRelation", r).is_ok())
 }
 
-/// 直すまで検証しない性質と抜けた性質の事実を、成功にならない値へ変える。成功でない検査の判定は残る。
+/// 直すまで検証しない性質と、抜けた性質と、inventory では形式化できるのに入力が形式化しないとした性質の事実を、
+/// 成功にならない値へ変える。成功でない検査の判定は残る。
 pub(crate) fn withhold_success(
-    diagnosed: Option<&[PropertyDiagnosis]>,
+    diagnosed: Option<&AggregateDiagnosis>,
     id: &str,
     facts: &mut PropertyFacts,
 ) {
-    let mut listed = diagnosed.into_iter().flatten();
-    if listed.any(|d| d.property_id == id && d.status != HANDLED) {
+    let Some(AggregateDiagnosis {
+        listed,
+        formalizable,
+    }) = diagnosed
+    else {
+        return;
+    };
+    let given_up = !facts.formalizable && formalizable.contains(id);
+    if given_up
+        || listed
+            .iter()
+            .any(|d| d.property_id == id && d.status != HANDLED)
+    {
         facts.meaning_confirmed = false;
         facts.alternative_confirmed = false;
     }
@@ -413,10 +436,10 @@ pub(crate) fn withhold_success(
 
 /// 成功に数えない性質のうち、`aggregate` に渡されなかったもの。
 pub(crate) fn absent_from<'a>(
-    diagnosed: Option<&'a [PropertyDiagnosis]>,
+    diagnosed: Option<&'a AggregateDiagnosis>,
     given: &'a BTreeSet<String>,
 ) -> impl Iterator<Item = &'a str> {
-    let listed = diagnosed.into_iter().flatten();
+    let listed = diagnosed.into_iter().flat_map(|d| &d.listed);
     listed
         .filter(|d| d.status != HANDLED && !given.contains(&d.property_id))
         .map(|d| d.property_id.as_str())
