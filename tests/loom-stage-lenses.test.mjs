@@ -29,10 +29,13 @@ const problems = (specs) => validateStageSpecs(specs)
 test('validateStageSpecs は、設計と証拠を照らす手の trace と、観点の lenses の正しい形を受ける', () => {
   assert.deepEqual(problems(withHand('test', 'hand2', { machine: ['test_design', 'design_trace'], trace: TRACE, lenses: [LENS, { ...LENS, id: 'y' }] })), [])
   assert.deepEqual(problems(withHand('impl', 'hand4', { lenses: [] })), [])
+  // 検証だけの段（check）は、対象の層から導いた design_trace を trace 無しで持つ。
+  assert.deepEqual(problems(withHand('check', 'hand4', { machine: ['design_trace'], lenses: [LENS] })), [])
 })
 const BAD_SPECS = {
   'design_trace を持つ手に trace が無い': ['test', 'hand2', { machine: ['test_design', 'design_trace'], trace: undefined }],
   'design_trace を持たない手に trace がある': ['test', 'hand4', { trace: TRACE }],
+  '検証だけの段の design_trace に trace がある': ['check', 'hand4', { machine: ['design_trace'], trace: { contract: 'DESIGN', layer: 'design' } }],
   'trace.contract が知らない契約': ['test', 'hand2', { machine: ['design_trace'], trace: { ...TRACE, contract: 'GOAL' } }],
   'trace.layer がその段の層でない': ['test', 'hand2', { machine: ['design_trace'], trace: { ...TRACE, layer: 'design' } }],
   'lenses が配列でない': ['test', 'hand4', { lenses: LENS }],
