@@ -3,6 +3,7 @@
 // 契約ファイル（out/loom/status.json・out/loom/todo-<n>.json・out/loom/stages/<stage>/findings-*.json）を書き出す。
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -495,6 +496,196 @@ function caseCoverageFindings(L, stage, hand) {
   return caseCoverageFor(cases, handTargetFiles(L, stage, hand), ownLayer, upstream)
 }
 
+// ---------------- 分析の設計と既存の分析の照合（analysis_design・analysis_evidence。#417） ----------------
+// 分析の設計（out/analyze/design.json）: { schema: 1, targets: [repo からの相対 path], viewpoints: [観点], refs: [repo からの相対 path] }。
+// 既存の分析（out/analyze/analysis.json）: { schema: 1, behavior: [文], structure: [文], symptoms: [{ criterion, verdict }],
+//   runs: [{ command, evidence: [{ base: 'run', path: 黒板からの相対 path, sha256 }] }] }。
+//   repo の現物は下流の段が正当に変えるので証拠にせず、分析の設計の refs で参照する。
+// 症状の判定は分析の申告でなく verify の status の symptom の行（今の goal の版）から読み、分析の symptoms がそれと一致することだけを照らす。
+const ANALYSIS_DIR = ['out', 'analyze']
+const analysisDefaults = (stateDir) => ({
+  design: path.resolve(stateDir, ...ANALYSIS_DIR, 'design.json'),
+  analysis: path.resolve(stateDir, ...ANALYSIS_DIR, 'analysis.json'),
+})
+const relPathProblem = (p) => {
+  if (!isNonBlank(p)) return 'path が空'
+  if (path.isAbsolute(p)) return `絶対 path は受けない: ${p}`
+  if (p.split(/[\\/]/).includes('..')) return `.. を含む path は受けない: ${p}`
+  return null
+}
+const listOf = (v) => (Array.isArray(v) ? v : [])
+const sha256Of = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
+const asFinding = (layer, path_) => (claim, i) => ({ id: `F${i + 1}`, layer, severity: 'block', claim, path: path_, quote: '' })
+const VERDICTS = Object.freeze(['reproduced', 'not_reproduced', 'not_applicable'])
+// base からの相対 path rel を、base の中の通常のファイルとして解く。symlink は実体で base の中か確かめ、ディレクトリは読まずに拒む。
+function containedFile(base, rel) {
+  const f = path.resolve(base, rel)
+  if (!existsSync(f)) return { problem: 'が無い' }
+  let real
+  let realBase
+  try { real = realpathSync(f); realBase = realpathSync(base) } catch { return { problem: 'が解けない' } }
+  if (!isInside(realBase, real)) return { problem: 'の実体が起点の外にある' }
+  if (!statSync(real).isFile()) return { problem: 'が通常のファイルでない' }
+  return { file: real }
+}
+// verify の症状の行の証拠 path を、黒板（run）からの相対 path にそろえる。verify は `evidence/<rel>`（/ 区切り、stateDir/verify が起点）に
+// 正規化して書くので、その形だけを受ける。それ以外は null。
+function verifyEvidenceRel(raw) {
+  if (!isNonBlank(raw) || raw.includes('\0')) return null
+  const parts = raw.split('/')
+  if (parts.length < 2 || parts[0] !== 'evidence' || parts.some((x) => x === '' || x === '.' || x === '..')) return null
+  return path.join('verify', ...parts)
+}
+const strList = (v) => Array.isArray(v) && v.length > 0 && v.every(isNonBlank)
+
+export function analysisDesignFor({ repo, file }) {
+  const doc = file && existsSync(file) ? readJson(file) : null
+  if (!doc || typeof doc !== 'object') return [`分析の設計（${file}）が無いか JSON として読めない`].map(asFinding('analysis', file || null))
+  const p = []
+  const targets = Array.isArray(doc.targets) ? doc.targets : []
+  if (!targets.length) p.push('分析の設計に調べる対象（targets）が無い')
+  if (!(Array.isArray(doc.viewpoints) && doc.viewpoints.some(isNonBlank))) p.push('分析の設計に観点（viewpoints）が無い')
+  const refs = Array.isArray(doc.refs) ? doc.refs : []
+  if (!refs.length) p.push('分析の設計に現物の参照（refs）が無い')
+  for (const [what, list] of [['対象', targets], ['現物の参照', refs]]) {
+    for (const r of list) {
+      const bad = relPathProblem(r)
+      if (bad) p.push(`${what}の ${bad}`)
+      else if (!existsSync(path.resolve(repo, r))) p.push(`${what} ${r} が repo に無い`)
+      // 現物の参照は照らす先として読むので、repo の中の通常のファイルに限る（symlink の実体が外・ディレクトリは拒む）。
+      else if (what === '現物の参照') { const got = containedFile(repo, r); if (got.problem) p.push(`${what} ${r} ${got.problem}`) }
+    }
+  }
+  return p.map(asFinding('analysis', file))
+}
+
+// 分析の設計の現物の参照のうち、repo の中の通常のファイルとして解けるもの（{ rel, file }）。analyze の手 2・4 の照らす先（層 analysis）と
+// その版が使う。不正な参照は analysisDesignFor が欠けとして返すので、ここでは読まずに落とす。
+function analysisRefsOf(L) {
+  const file = (L.stage_artifacts && L.stage_artifacts['analyze:design'] || []).find((f) => f.endsWith('.json'))
+  const doc = file && existsSync(file) ? readJson(file) : null
+  const refs = doc && typeof doc === 'object' && Array.isArray(doc.refs) ? doc.refs : []
+  const out = []
+  for (const r of refs) {
+    if (relPathProblem(r)) continue
+    const got = containedFile(L.repo, r)
+    if (got.problem) continue
+    const rel = path.relative(realpathSync(L.repo), got.file)
+    if (!out.some((x) => x.rel === rel)) out.push({ rel, file: got.file })
+  }
+  return out
+}
+
+// 既存の分析の照合。findings は層 analysis の欠け（形・動かした記録・証拠・verify の症状の行との対応）か、欠けが無いときだけ層 goal の未再現。
+export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
+  const doc = file && existsSync(file) ? readJson(file) : null
+  const p = []
+  const hashes = []
+  const reproIdsOf = listOf(goal && goal.criteria).filter((c) => c && c.kind === 'repro').map((c) => c.id)
+  const rows = listOf(verifyStatus && verifyStatus.symptom).filter((r) => r && goal && r.goal_version === goal.version)
+  const reproRows = reproIdsOf.map((id) => rows.find((r) => r.criterion === id))
+  // verify の契約が command と証拠を必須にするのは reproduced だけ。分析の担当は行を直せないので、ほかの判定の行の欠けは指摘にしない。
+  const mayLack = (r) => ['not_reproduced', 'not_applicable'].includes(r.verdict)
+  const runsOptional = reproRows.length > 0 && reproRows.every((r) => r && mayLack(r) && !isNonBlank(r.command))
+  const evidenceOptional = (command) => reproRows.some((r) => r && mayLack(r) && isNonBlank(r.command) && r.command === command && !listOf(r.evidence).length)
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) p.push(`既存の分析（${file}）が無いか JSON として読めない`)
+  else {
+    if (doc.schema !== 1) p.push(`既存の分析の schema が 1 でない: ${doc.schema}`)
+    if (!strList(doc.behavior)) p.push('既存の分析に振る舞い（behavior）の文が無い')
+    if (!strList(doc.structure)) p.push('既存の分析に構造（structure）の文が無い')
+    if (!Array.isArray(doc.symptoms)) p.push('既存の分析に症状（symptoms）の配列が無い')
+    for (const [i, x] of listOf(doc.symptoms).entries()) {
+      if (!x || !isNonBlank(x.criterion) || !VERDICTS.includes(x.verdict)) p.push(`症状 ${i + 1} に基準か判定（${VERDICTS.join('・')}）が無い`)
+    }
+    const runs = Array.isArray(doc.runs) ? doc.runs : []
+    if (!runs.length && !(runsOptional && Array.isArray(doc.runs))) p.push('既存の分析に動かした記録（runs）が無い')
+    // 指紋を照らせた証拠（run 起点の path）を実行ごとに持ち、verify の行との対応に使う。
+    const fingerprinted = runs.map(() => new Set())
+    for (const [i, r] of runs.entries()) {
+      if (!r || !isNonBlank(r.command)) p.push(`動かした記録 ${i + 1} にコマンドが無い`)
+      const ev = r && Array.isArray(r.evidence) ? r.evidence : []
+      if (!ev.length && !(r && Array.isArray(r.evidence) && evidenceOptional(r.command))) p.push(`動かした記録 ${i + 1} に証拠のファイルが無い`)
+      for (const e of ev) {
+        const bad = e && e.base === 'run' ? relPathProblem(e.path) : `base は run だけ: ${e && e.base}`
+        if (bad) { p.push(`動かした記録 ${i + 1} の証拠の ${bad}`); continue }
+        const got = containedFile(stateDir, e.path)
+        if (got.problem) { p.push(`動かした記録 ${i + 1} の証拠 ${e.base}:${e.path} ${got.problem}`); continue }
+        const sha = sha256Of(got.file)
+        hashes.push([`${e.base}:${e.path}`, sha])
+        if (sha !== e.sha256) p.push(`動かした記録 ${i + 1} の証拠 ${e.base}:${e.path} の指紋が記録と違う`)
+        else fingerprinted[i].add(path.normalize(e.path))
+      }
+    }
+    const said = new Map(listOf(doc.symptoms).filter((x) => x && isNonBlank(x.criterion)).map((x) => [x.criterion, x.verdict]))
+    for (const [n, id] of reproIdsOf.entries()) {
+      const row = reproRows[n]
+      if (!row) { p.push(`再現の基準 ${id} の症状の記録が verify に無い（今の goal の版）`); continue }
+      if (!VERDICTS.includes(row.verdict)) p.push(`再現の基準 ${id} の verify の判定が読めない: ${row.verdict}`)
+      const rels = listOf(row.evidence).map((e) => verifyEvidenceRel(e && e.path))
+      if (!mayLack(row) && (!isNonBlank(row.command) || !rels.length)) { p.push(`再現の基準 ${id} の verify の記録にコマンドか証拠が無い`); continue }
+      if (rels.some((r) => !r)) { p.push(`再現の基準 ${id} の verify の証拠の path が evidence/ の下の相対 path でない`); continue }
+      const missing = rels.filter((r) => containedFile(stateDir, r).problem)
+      if (missing.length) p.push(`再現の基準 ${id} の verify の証拠 ${missing.join('、')} が黒板に通常のファイルとして無い`)
+      // 分析の主張が verify の同じ実行に依ることを、同じコマンドと、その行の証拠を全て指紋付きで持つ動かした記録で確かめる（コマンドの無い行は対応を求めない）。
+      const matched = !isNonBlank(row.command) || runs.some((r, i) => r && r.command === row.command && rels.every((x) => fingerprinted[i].has(path.normalize(x))))
+      if (!matched) p.push(`再現の基準 ${id} の verify の実行（${row.command}）${rels.length ? `と証拠 ${rels.join('、')} を指紋付きで持つ` : 'と同じコマンドの'}動かした記録が分析に無い`)
+      if (said.get(id) !== row.verdict) p.push(`再現の基準 ${id} の分析の症状（${said.get(id) ?? '無し'}）が verify の記録（${row.verdict}）と違う`)
+    }
+  }
+  const version = sha16(canon({ rows: rows.map((r) => [r.criterion, r.verdict, r.command, listOf(r.evidence).map((e) => e && e.path)]), hashes }))
+  if (p.length) return { findings: p.map(asFinding('analysis', file)), notes: [], version }
+  // 欠けが無いときだけ、再現の基準の症状が確かに起きなかった（command のある not_reproduced）ことを goal の誤りとして返す。判定できない行は返さない。
+  const goalClaims = reproRows.filter((r) => r.verdict === 'not_reproduced' && isNonBlank(r.command))
+    .map((r) => `goal の再現の基準 ${r.criterion} の症状が既存の対象で起きなかった（verify: ${r.command}）。goal を直して新しい黒板でやり直す`)
+  const notes = reproRows.filter((r) => r.verdict === 'not_applicable' || (r.verdict === 'not_reproduced' && !isNonBlank(r.command)))
+    .map((r) => `再現の基準 ${r.criterion} の症状は verify で判定できなかった（${r.verdict === 'not_applicable' ? 'not_applicable' : 'not_reproduced だが実行したコマンドの記録が無い'}）。goal の誤りとして返していない`)
+  return { findings: goalClaims.map(asFinding('goal', GOAL_TEXT_REL)), notes, version }
+}
+
+// loom が対象と証拠から自分で計算する機械検査（呼び手の指摘を受けない）。
+const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence'])
+
+function analysisFindings(L, snap, stage, hand, frozen = null) {
+  const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
+  if (hand === 2) return { findings: analysisDesignFor({ repo: L.repo, file }), notes: [], version: sha16(canon(hashLayerFiles(file ? [file] : []))) }
+  const verifyStatus = frozen ? { symptom: frozen.symptom } : snap.verifyStatus
+  return analysisEvidenceFor({ stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus })
+}
+
+// analyze の手 2・4 を確定した時の照らす先（現物の参照の path と指紋）と verify の症状の行。合格の後の照らし直し（staleAuditStop）は、
+// 下流の段が正当に変える現物の参照と verify の status をこの控えで読み、分析の設計・既存の分析と runs に載せた証拠のファイルは今の版で照らす。
+const analyzeFrozenOf = (L, hand) => (L.analyze_frozen && L.analyze_frozen[hand]) || null
+function freezeAnalyze(L, snap, hand) {
+  L.analyze_frozen = {
+    ...(L.analyze_frozen || {}),
+    [hand]: { refs: analysisRefsOf(L).map((x) => [x.rel, sha256Of(x.file)]), symptom: listOf(snap.verifyStatus && snap.verifyStatus.symptom) },
+  }
+}
+// analyze を持つ playbook に渡す --layer-files の analysis（path の配列）が既定の path と違えば拒む。
+function assertAnalysisLayerFiles(stateDir, playbook, files) {
+  const pb = playbook && playbookById(playbook)
+  if (!pb || !pb.stages.includes('analyze') || !files) return
+  const problem = analyzePathProblem(stateDir, 'analysis', files)
+  if (problem) throw new LedgerError(`--layer-files.analysis: ${problem}`)
+}
+// analyze を持つ playbook に入る時（init・expand-todo の --playbook）に、分析の設計と既存の分析の path を out/analyze/ の既定に定め、違う path を拒む。
+function applyAnalyzeDefaults(stateDir, L, playbook, given) {
+  if (!playbook || !playbookById(playbook) || !playbookById(playbook).stages.includes('analyze')) return
+  assertAnalysisLayerFiles(stateDir, playbook, given)
+  const a = analysisDefaults(stateDir)
+  if (!L.stage_artifacts) L.stage_artifacts = {}
+  if (!L.stage_artifacts['analyze:design']) L.stage_artifacts['analyze:design'] = [a.design]
+  L.layer_files = { ...(L.layer_files || {}), analysis: [a.analysis] }
+}
+
+// analyze の段の生成物は out/analyze/ の決まった path だけ（照らした版と下流の段に渡す版を 1 つにする）。
+function analyzePathProblem(stateDir, key, files) {
+  const a = analysisDefaults(stateDir)
+  const want = key === 'design' ? [a.design] : [a.analysis]
+  const real = (f) => (existsSync(f) ? realpathSync(f) : path.resolve(f))
+  return files.length === want.length && files.every((f, i) => real(f) === real(want[i])) ? null : `analyze の ${key === 'design' ? '分析の設計' : '既存の分析'} は ${want[0]} だけ（違う path は受けない）`
+}
+
 // ---------------- 仕様 → 設計単位 → 性質 → 証拠の照合（design_trace。#441） ----------------
 // 精緻化の要る仕様の ID は、仕様の行に種類の印を付けて示す（例「- RF-1 [不変条件] …」）。印の付け方の判定は書き手が担い、loom は印のある ID だけを照らす。
 export const TRACE_SCHEMA = 'loom.design_trace/1'
@@ -601,6 +792,8 @@ function stageHandOf(L, snap, d) {
   const request = snap.goalStatus && snap.goalStatus.verified_inputs && snap.goalStatus.verified_inputs.request
   const basisOfLayer = (layer) => {
     if (layer === 'goal') return request ? [request.path] : []
+    // analyze の段の手は分析の設計の現物の参照（repo の中のファイル）に照らす。
+    if (layer === 'analysis' && d.stage === 'analyze' && (d.hand === 2 || d.hand === 4)) return analysisRefsOf(L).map((x) => x.rel)
     const spec = STAGE_SPECS[LAYER_STAGE[layer]]
     return uniq(((spec && spec.basis) || []).flatMap((b) => (b === 'goal' ? [GOAL_TEXT_REL] : basisLayerFiles(L, b))))
   }
@@ -619,12 +812,18 @@ function stageHandOf(L, snap, d) {
   }
 }
 
-function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
+function computeVersions(L, snap, { stage, hand, subkind, check = null, historical = false }) {
   const spec = STAGE_SPECS[stage]
   const goalVer = snap.goal ? snap.goal.version : null
   const basisParts = {}
   for (const layer of (spec && spec.basis) || []) {
     basisParts[layer] = layer === 'goal' ? goalVer : hashLayerFiles(basisLayerFiles(L, layer))
+  }
+  // analyze の手 2・4 の照らす先（現物の参照）の版。参照の path と本文の指紋を束ねる（stageHandOf の照らす先と同じ式）。
+  const frozen = historical && stage === 'analyze' ? analyzeFrozenOf(L, hand) : null
+  if (stage === 'analyze' && (hand === 2 || hand === 4)) {
+    const refs = frozen ? frozen.refs : analysisRefsOf(L).map((x) => [x.rel, sha256Of(x.file)])
+    if (refs.length) basisParts.analysis_refs = refs
   }
   const basis = Object.keys(basisParts).length ? sha16(canon(basisParts)) : null
 
@@ -648,6 +847,8 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null }) {
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
       // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
       ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, stage, hand).version } : {}),
+      // 既存の分析の照合は verify の症状の行と証拠のファイルの版を条件に持つ。
+      ...((check || subkind) === 'analysis_evidence' || (check || subkind) === 'machine:analysis_evidence' ? { analysis_evidence: analysisFindings(L, snap, stage, hand, frozen).version } : {}),
     }))
   }
   return { goal: goalVer, basis, target, check: checkHash }
@@ -705,6 +906,8 @@ function cmdInit(o) {
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
     const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles })
+    // analyze の段の生成物は out/analyze/ に置く（docs/design/loom-playbook.md「黒板と run」）。手 2 は分析の設計、手 4 は既存の分析を照らす。
+    applyAnalyzeDefaults(stateDir, L, playbook, L.layer_files && L.layer_files.analysis)
     if (cases) {
       L.cases = cases
       // 対象外の節は loom が意味を判じない。理由とともに開示し、独立のレビューが確かめる。
@@ -908,7 +1111,7 @@ function staleAuditStop(L, snap, todo, runRows, findings = []) {
         break
       }
       seen++
-      const v = computeVersions(L, snap, { stage, hand, subkind, check })
+      const v = computeVersions(L, snap, { stage, hand, subkind, check, historical: true })
       if (!versionsMatch(s.versions, v)) {
         const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
         stale(at, `の手 ${hand} ${subkind} は合格の後に ${what.join('・')} の版が変わった`)
@@ -999,13 +1202,17 @@ function cmdExpandTodo(o) {
     }
     const nextPlaybook = o.playbook || L.playbook
     if (!playbookById(nextPlaybook)) throw new LedgerError(`未知の --playbook: ${nextPlaybook}`)
+    assertAnalysisLayerFiles(stateDir, nextPlaybook, extraLayerFiles && extraLayerFiles.analysis)
     if (!b.ended && L.run_todos && L.run_todos[b.run_id] !== undefined) {
       throw new LedgerError(`今の run（${b.run_id}）には既に todo-${L.run_todos[b.run_id]}.json が展開されている`)
     }
     if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
+    applyAnalyzeDefaults(stateDir, L, nextPlaybook, null)
     const existingArtifacts = new Set(o.artifact || [])
     for (const [layer, files] of Object.entries(L.layer_files || {})) {
-      if (Array.isArray(files) && files.length) existingArtifacts.add(layer)
+      // 既存の分析は既定の path を置くだけなので、ファイルが在る時だけ黒板に在る層として数える。
+      const present = layer === 'analysis' ? (files || []).filter((f) => existsSync(f)) : files
+      if (Array.isArray(present) && present.length) existingArtifacts.add(layer)
     }
     if (L.sources && L.sources.spec) existingArtifacts.add('spec')
 
@@ -1120,7 +1327,7 @@ function cmdRecordHand(o) {
     if (loomWrites && method !== 'machine') throw new LedgerError(`loom の機械検査 ${checkName} の --method は machine: ${method}`)
     // 指摘を渡さない loom の機械検査を指摘 0 件として確定させない（指摘が無いことは空の配列で明示する）。
     // 場合の照合は loom が自分で計算する（呼び手の指摘を受けない）。
-    const computed = loomWrites && (checkName === 'case_coverage' || checkName === 'design_trace')
+    const computed = loomWrites && COMPUTED_CHECKS.includes(checkName)
     if (computed && o['findings-file'] !== undefined) throw new LedgerError(`${checkName} の指摘は loom が対象と証拠から計算する（--findings-file を受けない）`)
     if (loomWrites && !computed && o['findings-file'] === undefined) throw new LedgerError(`loom の機械検査 ${checkName} の手は --findings-file が要る（指摘が無ければ [] を渡す）`)
 
@@ -1129,9 +1336,14 @@ function cmdRecordHand(o) {
     const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
 
     const extraLayerFiles = parseLayerFiles(o['layer-files'])
+    assertAnalysisLayerFiles(stateDir, L.playbook, extraLayerFiles && extraLayerFiles.analysis)
     if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
     if (o['target-files'] !== undefined) {
       const tf = parseArgv(o['target-files'], '--target-files').map((p) => resolveExistingFile(p, '--target-files'))
+      if (stage === 'analyze') {
+        const problem = analyzePathProblem(stateDir, hand <= 2 ? 'design' : 'analysis', tf)
+        if (problem) throw new LedgerError(`--target-files: ${problem}`)
+      }
       if (!L.stage_artifacts) L.stage_artifacts = {}
       L.stage_artifacts[`${stage}:${hand <= 2 ? 'design' : 'generate'}`] = tf
     }
@@ -1164,6 +1376,10 @@ function cmdRecordHand(o) {
           const note = '仕様→設計→性質→証拠の照合（design_trace）は対象無し: 仕様の層に状態遷移・組み合わせ・不変条件の印の付いた ID が無いので fm-run を流していない'
           if (!L.notes.includes(note)) L.notes.push(note)
         }
+      } else if (computed && (checkName === 'analysis_design' || checkName === 'analysis_evidence')) {
+        const a = analysisFindings(L, snap, stage, hand)
+        rawFindings = a.findings
+        for (const note of a.notes) if (!L.notes.includes(note)) L.notes.push(note)
       } else if (computed) {
         rawFindings = caseCoverageFindings(L, stage, hand)
         caseCount = rawFindings.length
@@ -1193,6 +1409,7 @@ function cmdRecordHand(o) {
 
     const subject = handSubject(runRows, openHandsOf(runRows), { stage, entry, round, hand, subkind })
     const versions = computeVersions(L, snap, { stage, hand, subkind, check: checkName })
+    if (stage === 'analyze' && (hand === 2 || hand === 4)) freezeAnalyze(L, snap, hand)
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
     persist(H, L, { ...snap, todo })
@@ -1667,6 +1884,8 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.method === 'llm' ? { audit: { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d) } } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
       ...(d.means ? { means: d.means } : {}),
+      // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。
+      ...(d.hand === 1 ? { inputs: hand1Inputs(L, d.stage) } : {}),
       // probe の手: 打ち切った試行、起動する probe の問いと手順（docs/design/loom-playbook.md「手段を変える」）。
       ...(d.hand === 'probe' ? {
         cut: d.cut,
@@ -1675,6 +1894,15 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         ask: `${trialFailure(d)}ので、段 ${d.stage} の手段 ${d.trial.means} を打ち切った。probe.steps のとおり probe を流し、失敗した試行が共に依る前提の反証を試みる。結果は probe の答えから record-hand --hand probe が取り込む`,
       } : {}),
     }
+  }
+}
+
+const fileRefs = (files) => listOf(files).filter((f) => existsSync(f)).map((f) => ({ path: f, sha256: sha256Of(f) }))
+function hand1Inputs(L, stage) {
+  const lf = L.layer_files || {}
+  return {
+    analysis: stage === 'analyze' ? [] : fileRefs(lf.analysis),
+    update_targets: fileRefs((STAGE_LAYERS[stage] || []).flatMap((layer) => lf[layer] || [])),
   }
 }
 
