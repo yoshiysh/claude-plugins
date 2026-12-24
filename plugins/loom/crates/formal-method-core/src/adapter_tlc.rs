@@ -124,6 +124,41 @@ fn number_after(text: &str, marker: &str) -> Option<u64> {
     rest[..end].replace(',', "").parse().ok()
 }
 
+/// `marker` の直前の語の数を読む。途中経過の桁区切りは JVM のロケールに従う（`,`・`.`・U+202F など）ので、数字だけを拾う。
+fn number_before(text: &str, marker: &str) -> Option<u64> {
+    let head = &text[..text.find(marker)?];
+    let word = head.rsplit(|c: char| c.is_ascii_whitespace()).next()?;
+    let digits: String = word.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// TLC が最後に出した状態数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StateCounts {
+    pub(crate) generated: u64,
+    pub(crate) distinct: u64,
+    pub(crate) left: u64,
+    /// 状態の列挙を終えてからの時相の検査（2192）を始めた。
+    pub(crate) complete: bool,
+    /// 途中経過（2200）でなく、終わりの要約（2199）の値。
+    pub(crate) summarized: bool,
+}
+
+/// 最後の要約（2199）か途中経過（2200）の状態数。
+pub(crate) fn state_counts(stdout: &[u8]) -> Option<StateCounts> {
+    let msgs = parse_messages(stdout);
+    let last = msgs.iter().rfind(|m| matches!(m.code, 2199 | 2200))?;
+    Some(StateCounts {
+        generated: number_before(&last.body, " states generated")?,
+        distinct: number_before(&last.body, " distinct states found")?,
+        left: number_before(&last.body, " states left on queue")?,
+        complete: msgs
+            .iter()
+            .any(|m| m.code == 2192 && m.body.contains("complete state space")),
+        summarized: last.code == 2199,
+    })
+}
+
 impl SolverAdapter for TlcAdapter {
     fn id(&self) -> &'static str {
         TLC_ID
@@ -288,15 +323,14 @@ impl SolverAdapter for TlcAdapter {
 
     /// 状態数と深さ（2199・2194 の message）。
     fn extra_performance(&self, stdout: &[u8]) -> Option<Value> {
-        let msgs = parse_messages(stdout);
-        let summary = msgs.iter().find(|m| m.code == 2199)?;
-        let depth = msgs
+        let counts = state_counts(stdout).filter(|c| c.summarized)?;
+        let depth = parse_messages(stdout)
             .iter()
             .find(|m| m.code == 2194)
             .and_then(|m| number_after(&m.body, "is "));
         Some(json!({
-            "states_generated": number_after(&summary.body, ""),
-            "distinct_states": number_after(&summary.body, "generated, "),
+            "states_generated": counts.generated,
+            "distinct_states": counts.distinct,
             "depth": depth,
         }))
     }
@@ -413,6 +447,45 @@ mod tests {
         let p = TlcAdapter.extra_performance(fixture("prd_ok")).unwrap();
         assert_eq!(p["distinct_states"], 318514);
         assert!(TlcAdapter.extra_performance(b"").is_none());
+    }
+
+    #[test]
+    fn state_counts_are_read_from_the_last_progress_or_summary() {
+        let progress = "@!@!@STARTMSG 2200:0 @!@!@\nProgress(152) at 2026-12-24 23:03:32: 1,751,271 states generated (1,751,271 s/min), 595,374 distinct states found (595,374 ds/min), 11,617 states left on queue.\n@!@!@ENDMSG 2200 @!@!@\n";
+        // 書きかけの message は読まない
+        let cut = format!("{progress}@!@!@STARTMSG 2200:0 @!@!@\nProgress(153) at");
+        let want = StateCounts {
+            generated: 1_751_271,
+            distinct: 595_374,
+            left: 11_617,
+            complete: false,
+            summarized: false,
+        };
+        assert_eq!(state_counts(cut.as_bytes()), Some(want));
+        assert!(TlcAdapter.extra_performance(cut.as_bytes()).is_none());
+        let live = state_counts(fixture("live")).unwrap();
+        assert_eq!((live.generated, live.distinct, live.left), (4, 4, 0));
+        assert!(live.complete && live.summarized);
+        assert_eq!(state_counts(fixture("syn")), None);
+    }
+
+    #[test]
+    fn progress_counts_are_read_with_the_digit_separators_of_any_locale() {
+        let bodies = [
+            "Progress(138) at 2026-12-24 23:28:20: 1,311,583 states generated (20,397,869 s/min), 446,780 distinct states found (6,948,367 ds/min), 9,586 states left on queue.",
+            "Progress(138) at 2026-12-24 23:28:20: 1.311.583 states generated (20.397.869 s/min), 446.780 distinct states found (6.948.367 ds/min), 9.586 states left on queue.",
+            "Progress(138) at 2026-12-24 23:28:20: 1\u{202f}311\u{202f}583 states generated (20\u{202f}397\u{202f}869 s/min), 446\u{202f}780 distinct states found (6\u{202f}948\u{202f}367 ds/min), 9\u{202f}586 states left on queue.",
+        ];
+        for body in bodies {
+            let out = format!("@!@!@STARTMSG 2200:0 @!@!@\n{body}\n@!@!@ENDMSG 2200 @!@!@\n");
+            let c = state_counts(out.as_bytes()).unwrap();
+            let got = (c.generated, c.distinct, c.left);
+            assert_eq!(got, (1_311_583, 446_780, 9_586), "{body}");
+        }
+        assert_eq!(
+            number_before("no states generated", " states generated"),
+            None
+        );
     }
 
     #[test]
