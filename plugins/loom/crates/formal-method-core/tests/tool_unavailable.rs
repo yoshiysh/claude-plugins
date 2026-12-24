@@ -156,6 +156,7 @@ fn not_run_checks_stop_the_run_instead_of_verifying_the_property() {
     let agg = call(
         "aggregate",
         &json!({
+            "state_dir": &dir,
             "properties": [{ "id": "p1", "facts": {
                 "check_verdicts": [verdict], "formalizable": true, "depends_on_question": false,
                 "correspondence": true, "meaning_confirmed": true, "deterministic_confirmed": true,

@@ -25,6 +25,16 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    fn parent_values(&self, derived_from: &str) -> Vec<String> {
+        let value_of = |id: &str| {
+            self.properties
+                .get(id)
+                .map(|p| &p.inventory_property_ids[..])
+        };
+        let values = parent_properties(derived_from, value_of);
+        values.into_iter().map(String::from).collect()
+    }
+
     /// 除く性質: `inventory_property_ids` の全てが除かれるモデルの性質（今の `checkGaps` と同じ）。
     /// `excluded` は問いに依存するか道具が無い性質で、`checks/plan.mjs` の契約・合成の条件の `missing-check` も同じ式で除く。
     fn is_excluded(&self, mp_id: &str) -> bool {
@@ -34,6 +44,16 @@ impl Ctx<'_> {
         let ids = &p.inventory_property_ids;
         !ids.is_empty() && ids.iter().all(|pid| self.excluded.contains(pid.as_str()))
     }
+}
+
+/// 契約・合成の条件の検査が確かめる性質: 導いた親のモデルの性質が持つ `inventory_property_ids`（id の順）。
+/// 親が無ければ空。`check-plan` も計画の値をこれで照らす。
+pub(crate) fn parent_properties<'a>(
+    derived_from: &str,
+    value_of: impl Fn(&str) -> Option<&'a [String]>,
+) -> BTreeSet<&'a str> {
+    let values = value_of(derived_from).unwrap_or_default();
+    values.iter().map(String::as_str).collect()
 }
 
 pub fn run(input: Value) -> Result<Value, InputError> {
@@ -88,7 +108,8 @@ pub fn run(input: Value) -> Result<Value, InputError> {
             };
             let deps = contract_dependencies(k, partitions, &emitted);
             let id = contract_check_id(&k.id);
-            checks.push(target_check(KIND_CONTRACT, id, k, t, deps));
+            let parents = ctx.parent_values(&k.derived_from);
+            checks.push(target_check(KIND_CONTRACT, id, k, t, parents, deps));
         }
         for c in &partitions.composition_conditions {
             if c.model_id != m.model_id || ctx.is_excluded(&c.derived_from) {
@@ -100,7 +121,8 @@ pub fn run(input: Value) -> Result<Value, InputError> {
             };
             let deps = emitted_contract_ids(c.depends_on.iter(), &emitted);
             let id = format!("comp-{}", c.id);
-            checks.push(target_check(KIND_COMPOSITION, id, c, t, deps));
+            let parents = ctx.parent_values(&c.derived_from);
+            checks.push(target_check(KIND_COMPOSITION, id, c, t, parents, deps));
         }
     }
     check_unique_ids(&checks, &sanity)?;
@@ -202,6 +224,7 @@ fn property_check(m: &SkeletonModel, p: &SkeletonProperty, t: &PlanTarget) -> Pl
         kind: KIND_PROPERTY.to_string(),
         target_id: p.id.clone(),
         model_id: m.model_id.clone(),
+        inventory_property_ids: p.inventory_property_ids.clone(),
         input_refs: std::iter::once(p.query_ref.clone())
             .chain(p.config_ref.iter().cloned())
             .chain(p.extra_refs.iter().cloned())
@@ -270,6 +293,7 @@ fn target_check(
     id: String,
     x: &impl Target,
     t: &PlanTarget,
+    inventory_property_ids: Vec<String>,
     depends_on: Vec<String>,
 ) -> PlanCheck {
     PlanCheck {
@@ -278,6 +302,7 @@ fn target_check(
         kind: kind.to_string(),
         target_id: x.id().to_string(),
         model_id: x.model_id().to_string(),
+        inventory_property_ids,
         input_refs: vec![x.query_ref().to_string()],
         expected: EXPECTED.to_string(),
         assumptions: t.assumptions.clone(),

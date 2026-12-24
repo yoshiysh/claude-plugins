@@ -3,9 +3,10 @@
 use crate::checks_common::{cycle_nodes, defect};
 use crate::error::InputError;
 use crate::methods;
+use crate::plan_skeleton::parent_properties;
 use crate::schema;
 use crate::sexpr::{has_check_sat, smt_violations, top_assert_names};
-use crate::types;
+use crate::types::{self, SkeletonPartitions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,9 @@ struct CheckPlanInput {
     #[serde(default)]
     mutations: Option<Value>,
     models: Vec<ModelPropSummary>,
+    /// `plan-skeleton` に渡したものと同じ分割。契約・合成の検査があるときに要る。
+    #[serde(default)]
+    partitions: Option<SkeletonPartitions>,
     #[serde(default)]
     eligible: Vec<String>,
     #[serde(default)]
@@ -209,6 +213,52 @@ fn selection_facts_defects(pid: &str, s: &Value, chosen: &Value, out: &mut Vec<V
             format!("性質 {pid} の事実からは reason_code が {code} になるが、記録と違う"),
         ));
     }
+}
+
+/// 検査の `inventory_property_ids` の照合。違うと、記録の無い検査が当たらない性質に数えられ、当たる性質が `検証済み` になる。
+fn inventory_properties_defect(
+    check: &Value,
+    models: &BTreeMap<&str, &ModelPropSummary>,
+    partitions: Option<&SkeletonPartitions>,
+) -> Option<Value> {
+    let cid = check["id"].as_str().unwrap_or("");
+    let target = check["target_id"].as_str().unwrap_or("");
+    let value_of = |id: &str| models.get(id).map(|mp| &mp.inventory_property_ids[..]);
+    let expected: Option<BTreeSet<&str>> = match check["kind"].as_str() {
+        // target_id がモデルの性質でないことは、別の欠陥（target）で示す
+        Some("property") => Some(value_of(target)?.iter().map(String::as_str).collect()),
+        Some(kind @ ("contract" | "composition")) => partitions
+            .and_then(|p| derived_from(p, kind, target))
+            .map(|parent| parent_properties(parent, value_of))
+            .filter(|values| !values.is_empty()),
+        _ => return None,
+    };
+    let values: Option<BTreeSet<&str>> = check["inventory_property_ids"]
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect());
+    let text = match expected {
+        Some(e) if values.as_ref() == Some(&e) => return None,
+        Some(e) => format!(
+            "検査 {cid} の inventory_property_ids が、モデルの性質から引いた値 {e:?} と違う（plan-skeleton の値をそのまま写す）"
+        ),
+        None => format!(
+            "検査 {cid} の対象 {target} の親の性質を partitions と models から引けず、inventory_property_ids を照らせない"
+        ),
+    };
+    let key = format!("inventory-properties:{cid}");
+    Some(defect("reference", key, text, Some(cid), None))
+}
+
+/// 契約・合成の条件を導いた親のモデルの性質の id。
+fn derived_from<'a>(partitions: &'a SkeletonPartitions, kind: &str, id: &str) -> Option<&'a str> {
+    if kind == "contract" {
+        let found = partitions.contracts.iter().find(|k| k.id == id);
+        return found.map(|k| k.derived_from.as_str());
+    }
+    let mut conditions = partitions.composition_conditions.iter();
+    conditions
+        .find(|c| c.id == id)
+        .map(|c| c.derived_from.as_str())
 }
 
 /// `check-plan` サブコマンド。
@@ -463,6 +513,11 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 }
             }
         }
+        out.extend(inventory_properties_defect(
+            c,
+            &mps,
+            parsed.partitions.as_ref(),
+        ));
         if c.get("expected").and_then(Value::as_str) != Some("unsat") {
             out.push(defect(
                 "other",

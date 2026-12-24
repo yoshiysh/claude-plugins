@@ -293,6 +293,8 @@ pub struct PlanCheck {
     pub kind: String,
     pub target_id: String,
     pub model_id: String,
+    /// この検査が確かめる inventory の性質。記録の無い検査がどの性質に当たるかを `aggregate` がここから引く。
+    pub inventory_property_ids: Vec<String>,
     pub input_refs: Vec<String>,
     pub expected: String,
     pub assumptions: Vec<String>,

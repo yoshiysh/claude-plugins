@@ -1,9 +1,10 @@
 // 判定の 3 関数（classifyCheck・aggregateProperty・decideStatus）を、オラクル tests/formal/formal-method-spec/ と照らす。
 // 期待値は同ディレクトリの spec-verdict.mjs が仕様から独立に導く。実装は Rust formal-method-core を黒箱で呼ぶ。
 // 照合 1: enum_table.txt（72 行）と End の全 360 通り。照合 2: questions.py の Q と summary.txt。
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callCore } from '../../helpers/verification-core.mjs';
@@ -14,6 +15,15 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
+
+// 判定の関数だけを照らすので、aggregate には検査が 0 件の計画（記録の欠けが無い）を渡す。
+const stateDir = mkdtempSync(join(tmpdir(), 'fm-verdict-oracle-'));
+after(() => rmSync(stateDir, { recursive: true, force: true }));
+mkdirSync(join(stateDir, 'out'));
+writeFileSync(join(stateDir, 'out', 'plan.json'), JSON.stringify({
+  meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' },
+  payload: { selection: [], checks: [], sanity: [], mutations: [] },
+}));
 
 // Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
 const loadVerdict = async () => ({
@@ -30,6 +40,7 @@ const loadVerdict = async () => ({
   },
   aggregateProperty(facts) {
     const out = callCore('aggregate', {
+      state_dir: stateDir,
       properties: [{ id: 'p1', facts }],
       confirmations_unresolved: false,
       uncovered_combinations: 0,
@@ -43,6 +54,7 @@ const loadVerdict = async () => ({
   },
   decideStatus(global) {
     const out = callCore('aggregate', {
+      state_dir: stateDir,
       properties: global.required_verdicts.map((vs, i) => ({
         id: `p${i}`,
         facts: {
