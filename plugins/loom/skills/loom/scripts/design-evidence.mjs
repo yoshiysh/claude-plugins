@@ -15,6 +15,8 @@ const CORE_NAME = 'formal-method-core'
 const CORE_CRATE = path.resolve(import.meta.dirname, '..', '..', '..', 'crates', CORE_NAME)
 // core の check-plan（checks_plan.rs）と同じ、adapter を省いた検査の既定。
 const DEFAULT_ADAPTER = 'z3'
+// 定理を証明する道具。記録の proof.result を core の check-det は判定に使わないため、proved であることをここで照らす。
+const PROOF_ADAPTERS = ['isabelle', 'lean']
 const CHAIN_FRESH = ['request', 'manifest', 'inventory', 'model', 'mapping', 'partitions', 'plan']
 
 const sha256 = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`
@@ -218,7 +220,7 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
     if (adapter && pl.adapter !== adapter) problems.push(`検査 ${item.id} の記録の adapter ${pl.adapter} が plan の ${adapter} と違う（取り違え）`)
     // 未実行は成功にしない。
     if (!(pl.end || {}).started || pl.unavailable_reason) problems.push(`検査 ${item.id} が実行されていない（${pl.unavailable_reason || '未開始'}）`)
-    if (pl.adapter === 'isabelle' && item.kind === 'property' && (pl.proof || {}).result !== 'proved') problems.push(`検査 ${item.id} の証明が proved でない（${(pl.proof || {}).result || '証明無し'}）`)
+    if (PROOF_ADAPTERS.includes(pl.adapter) && item.kind === 'property' && (pl.proof || {}).result !== 'proved') problems.push(`検査 ${item.id} の証明が proved でない（${(pl.proof || {}).result || '証明無し'}）`)
     if (m.run_id !== runId) problems.push(`検査 ${item.id} の run_id ${m.run_id} が manifest の ${runId} と違う（別 run の混入）`)
     for (const d of m.input_digests || []) {
       const b = read(d.path)

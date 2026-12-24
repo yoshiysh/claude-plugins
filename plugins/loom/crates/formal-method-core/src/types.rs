@@ -243,6 +243,23 @@ pub struct SkeletonProperty {
     pub sanity: Vec<SanityQuery>,
 }
 
+/// `$defs/PotentialProof`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PotentialProof {
+    pub bound: String,
+    pub inequality: String,
+    pub offsets: Vec<StateOffset>,
+    pub non_negative: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateOffset {
+    pub state: String,
+    pub offset: i64,
+}
+
 /// `$defs/IsabelleTarget`。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

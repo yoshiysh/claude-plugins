@@ -327,13 +327,17 @@ fn aggregate_rejects_a_state_dir_it_cannot_compare_with() {
     assert_input_error_value("aggregate", &aggregate_input(&dir, verified()));
 }
 
-/// 検査を取り出せない計画: JSON でない、契約に合わない、検査の id が重なる。
-fn broken_plans() -> [String; 3] {
+/// 検査を取り出せない計画: JSON でない、契約に合わない、検査の id が重なる、検査の性質の一部が読めない。
+fn broken_plans() -> [String; 4] {
     let dir = state_dir();
     let c1 = property_check("c1", "mp1", &["p1"]);
     write_plan(&dir, json!([c1, c1]), json!([]), json!([]));
     let duplicated = fs::read_to_string(dir.join("out/plan.json")).unwrap();
-    ["{".into(), "{}".into(), duplicated]
+    let mut unreadable = c1;
+    unreadable["inventory_property_ids"] = json!(["p1", 1]);
+    write_plan(&dir, json!([unreadable]), json!([]), json!([]));
+    let unreadable = fs::read_to_string(dir.join("out/plan.json")).unwrap();
+    ["{".into(), "{}".into(), duplicated, unreadable]
 }
 
 /// T6。値の分かる性質は `未実行` になり、残りは検査の判定で成功になる性質だけが `未実行` になる。

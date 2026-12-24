@@ -110,26 +110,78 @@ fn quantity_bound_without_certificate_never_searches_the_maximum_by_enumeration(
     }
 }
 
+/// #477: 義務を機械で作れるのはポテンシャルの上界だけ。それ以外の素材は、SMT で書けても Lean の定理にする。
 #[test]
-fn potential_and_interval_certificates_avoid_enumeration() {
-    // ポテンシャル関数・区間ごとの上界の合成: 算術で済むので SMT。状態数に依らず無界の証明
-    for (cert, advice) in [
-        ("potential", "check-each-transition"),
-        ("interval_composition", "compose-interval-bounds"),
+fn only_a_potential_bound_is_proved_by_z3_and_other_certificates_go_to_lean() {
+    for (kind, cert, smt, code, advice) in [
+        (
+            "quantity_bound",
+            "potential",
+            true,
+            "certificate-smt",
+            Some("check-each-transition"),
+        ),
+        (
+            "quantity_bound",
+            "potential",
+            false,
+            "certificate-lean",
+            Some("check-each-transition"),
+        ),
+        (
+            "quantity_bound",
+            "interval_composition",
+            true,
+            "certificate-lean",
+            Some("compose-interval-bounds"),
+        ),
+        (
+            "quantity_bound",
+            "interval_composition",
+            false,
+            "certificate-lean",
+            Some("compose-interval-bounds"),
+        ),
+        (
+            "quantity_bound",
+            "inductive_invariant",
+            true,
+            "certificate-lean",
+            None,
+        ),
+        // 上界でない性質のポテンシャル
+        (
+            "safety",
+            "potential",
+            true,
+            "certificate-lean",
+            Some("check-each-transition"),
+        ),
+        (
+            "safety",
+            "inductive_invariant",
+            true,
+            "certificate-lean",
+            None,
+        ),
+        ("liveness", "ranking", true, "certificate-lean", None),
+        ("liveness", "ranking", false, "certificate-lean", None),
     ] {
+        let (formalism, adapter) = if code == "certificate-smt" {
+            ("smt-lib", "z3")
+        } else {
+            ("lean4", "lean")
+        };
         for size in SIZES {
-            let s = pick("quantity_bound", size, cert, true);
-            assert_eq!(s["formalism"], json!("smt-lib"), "{cert} {size}");
-            assert_eq!(s["adapter"], json!("z3"));
-            assert_eq!(s["guarantee"], json!("無界の証明"));
-            assert_eq!(s["reason_code"], json!("certificate-smt"));
-            assert!(s["advice"].as_array().unwrap().contains(&json!(advice)));
+            let s = pick(kind, size, cert, smt);
+            let label = format!("{kind} {cert} {size} {smt}");
+            assert_eq!(s["reason_code"], json!(code), "{label}");
+            assert_eq!(s["formalism"], json!(formalism), "{label}");
+            assert_eq!(s["adapter"], json!(adapter), "{label}");
+            assert_eq!(s["guarantee"], json!("無界の証明"), "{label}");
+            assert_eq!(s["advice"], json!(Vec::from_iter(advice)), "{label}");
         }
     }
-    // SMT で書けない素材は Lean
-    let s = pick("liveness", "unbounded", "ranking", false);
-    assert_eq!(s["adapter"], json!("lean"));
-    assert_eq!(s["reason_code"], json!("certificate-lean"));
 }
 
 #[test]
@@ -145,17 +197,26 @@ fn parametric_generality_is_a_proof_not_a_bounded_check() {
     assert_eq!(s["guarantee"], json!("無界の証明"));
 }
 
-/// #431: 帰納的に定義した集合・データの性質は Isabelle/HOL。z3 は帰納をしないので、素材があって SMT で書けるときだけ z3。
+/// #477: 種類を変えるだけで、素材の申告が中身を照らさない補題（parametric-smt-lemma）に届かない。
 #[test]
-fn inductive_properties_go_to_isabelle_unless_smt_has_a_certificate() {
+fn parametric_generality_with_a_certificate_goes_to_lean() {
+    for cert in &CERTS[1..] {
+        for smt in [false, true] {
+            let s = pick("parametric_generality", "unbounded", cert, smt);
+            assert_eq!(s["reason_code"], json!("certificate-lean"), "{cert} {smt}");
+            assert_eq!(s["adapter"], json!("lean"), "{cert} {smt}");
+        }
+    }
+}
+
+/// #431: 帰納的に定義した集合・データの性質は Isabelle/HOL。z3 は帰納をしない。
+/// #477: 帰納的不変条件などの義務は機械で作れないので、素材があって SMT で書けても z3 に流さない。
+#[test]
+fn inductive_properties_always_go_to_isabelle() {
     for size in SIZES {
         for cert in CERTS {
             for smt in [false, true] {
                 let s = pick("inductive_property", size, cert, smt);
-                if smt && cert != "none" {
-                    assert_eq!(s["reason_code"], json!("certificate-smt"), "{cert} {size}");
-                    continue;
-                }
                 assert_eq!(s["formalism"], json!("isabelle-hol"), "{cert} {size} {smt}");
                 assert_eq!(s["adapter"], json!("isabelle"));
                 assert_eq!(s["guarantee"], json!("無界の証明"));
@@ -244,7 +305,11 @@ fn every_combination_is_consistent_with_the_invariants() {
             assert_eq!(kind, "inductive_property", "{p:?}");
         }
         if kind == "inductive_property" {
-            assert!(matches!(adapter, Some("isabelle" | "z3")), "{p:?}");
+            assert_eq!(adapter, Some("isabelle"), "{p:?}");
+        }
+        // 素材を z3 の証明にするのは、義務を機械で作れるポテンシャルの上界だけ
+        if adapter == Some("z3") && cert != "none" {
+            assert_eq!((kind, cert), ("quantity_bound", "potential"), "{p:?}");
         }
         // パラメータに対する一般性を TLC に流さない
         if kind == "parametric_generality" {

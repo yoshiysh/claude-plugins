@@ -103,8 +103,8 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
 
   // 段 4: 計画。
   const pSkel = callCore('plan-skeleton', { models: [{ model_id: modelId, properties: [{ id: mpId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, sanity: [{ query_ref: 'q/san1.smt2' }] }] }], partitions: null, excluded_property_ids: [], targets: [{ target_id: mpId, tool_time_limit_seconds: 10, assumptions: [], scope: 'all' }] });
-  const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '無界の証明', reason_code: 'certificate-smt', reason: '再試行 1 回の返金回数の上界' },
-    facts: { kind: 'quantity_bound', state_space: 'large', certificate: 'potential', smt_expressible: true } }];
+  const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '範囲を限った検査', reason_code: 'bound-small-smt', reason: '再試行 1 回の返金回数の上界' },
+    facts: { kind: 'quantity_bound', state_space: 'small', certificate: 'none', smt_expressible: true } }];
   ok('check-plan', { plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity }, models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }], eligible: ['p1'], property_ids: ['p1'], smt_files: { [`q/${mpId}.smt2`]: propQuery, 'q/san1.smt2': sanQuery } });
   // expected を渡すと、check-plan を通さずに性質の検査の期待を書き換えた計画で run-checks を流す（計画の検査を飛ばした run）。
   if (expected) for (const c of pSkel.checks) c.expected = expected;
