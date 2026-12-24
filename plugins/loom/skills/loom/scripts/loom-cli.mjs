@@ -499,7 +499,8 @@ function caseCoverageFindings(L, stage, hand) {
 // ---------------- 分析の設計と既存の分析の照合（analysis_design・analysis_evidence。#417） ----------------
 // 分析の設計（out/analyze/design.json）: { schema: 1, targets: [repo からの相対 path], viewpoints: [観点], refs: [repo からの相対 path] }。
 // 既存の分析（out/analyze/analysis.json）: { schema: 1, behavior: [文], structure: [文], symptoms: [{ criterion, verdict }],
-//   runs: [{ command, evidence: [{ base: 'repo'|'run', path: 相対 path, sha256 }] }] }。
+//   runs: [{ command, evidence: [{ base: 'run', path: 黒板からの相対 path, sha256 }] }] }。
+//   repo の現物は下流の段が正当に変えるので証拠にせず、分析の設計の refs で参照する。
 // 症状の判定は分析の申告でなく verify の status の symptom の行（今の goal の版）から読み、分析の symptoms がそれと一致することだけを照らす。
 const ANALYSIS_DIR = ['out', 'analyze']
 const analysisDefaults = (stateDir) => ({
@@ -516,7 +517,6 @@ const listOf = (v) => (Array.isArray(v) ? v : [])
 const sha256Of = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const asFinding = (layer, path_) => (claim, i) => ({ id: `F${i + 1}`, layer, severity: 'block', claim, path: path_, quote: '' })
 const VERDICTS = Object.freeze(['reproduced', 'not_reproduced', 'not_applicable'])
-const isWithin = (base, f) => { const r = path.relative(base, f); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r) }
 // base からの相対 path rel を、base の中の通常のファイルとして解く。symlink は実体で base の中か確かめ、ディレクトリは読まずに拒む。
 function containedFile(base, rel) {
   const f = path.resolve(base, rel)
@@ -524,25 +524,17 @@ function containedFile(base, rel) {
   let real
   let realBase
   try { real = realpathSync(f); realBase = realpathSync(base) } catch { return { problem: 'が解けない' } }
-  if (!isWithin(realBase, real)) return { problem: 'の実体が起点の外にある' }
+  if (!isInside(realBase, real)) return { problem: 'の実体が起点の外にある' }
   if (!statSync(real).isFile()) return { problem: 'が通常のファイルでない' }
   return { file: real }
 }
-// verify の症状の行の証拠 path を、黒板（run）からの相対 path にそろえる。verify は stateDir/verify を起点に `evidence/…` へ正規化し、
-// 絶対 path は黒板の中にある時だけ受ける。黒板の外・.. を含む path は null。
-function verifyEvidenceRel(stateDir, raw) {
+// verify の症状の行の証拠 path を、黒板（run）からの相対 path にそろえる。verify は `evidence/<rel>`（/ 区切り、stateDir/verify が起点）に
+// 正規化して書くので、その形だけを受ける。それ以外は null。
+function verifyEvidenceRel(raw) {
   if (!isNonBlank(raw) || raw.includes('\0')) return null
-  const t = raw.trim()
-  if (path.isAbsolute(t)) {
-    let base = path.resolve(stateDir)
-    try { base = realpathSync(base) } catch { /* 無い黒板はそのまま */ }
-    let abs = path.resolve(t)
-    try { abs = realpathSync(abs) } catch { /* 無いファイルは後で欠けとして返す */ }
-    return isWithin(base, abs) ? path.relative(base, abs) : null
-  }
-  const norm = path.normalize(t)
-  if (norm.split(/[\\/]/).includes('..') || norm === '.') return null
-  return norm.split(/[\\/]/)[0] === 'evidence' ? path.join('verify', norm) : norm
+  const parts = raw.split('/')
+  if (parts.length < 2 || parts[0] !== 'evidence' || parts.some((x) => x === '' || x === '.' || x === '..')) return null
+  return path.join('verify', ...parts)
 }
 const strList = (v) => Array.isArray(v) && v.length > 0 && v.every(isNonBlank)
 
@@ -585,7 +577,7 @@ function analysisRefsOf(L) {
 }
 
 // 既存の分析の照合。findings は層 analysis の欠け（形・動かした記録・証拠・verify の症状の行との対応）か、欠けが無いときだけ層 goal の未再現。
-export function analysisEvidenceFor({ repo, stateDir, file, goal, verifyStatus }) {
+export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
   const doc = file && existsSync(file) ? readJson(file) : null
   const p = []
   const hashes = []
@@ -609,14 +601,14 @@ export function analysisEvidenceFor({ repo, stateDir, file, goal, verifyStatus }
       const ev = r && Array.isArray(r.evidence) ? r.evidence : []
       if (!ev.length) p.push(`動かした記録 ${i + 1} に証拠のファイルが無い`)
       for (const e of ev) {
-        const bad = e && ['repo', 'run'].includes(e.base) ? relPathProblem(e.path) : `証拠の base は repo か run: ${e && e.base}`
+        const bad = e && e.base === 'run' ? relPathProblem(e.path) : `base は run だけ: ${e && e.base}`
         if (bad) { p.push(`動かした記録 ${i + 1} の証拠の ${bad}`); continue }
-        const got = containedFile(e.base === 'repo' ? repo : stateDir, e.path)
+        const got = containedFile(stateDir, e.path)
         if (got.problem) { p.push(`動かした記録 ${i + 1} の証拠 ${e.base}:${e.path} ${got.problem}`); continue }
         const sha = sha256Of(got.file)
         hashes.push([`${e.base}:${e.path}`, sha])
         if (sha !== e.sha256) p.push(`動かした記録 ${i + 1} の証拠 ${e.base}:${e.path} の指紋が記録と違う`)
-        else if (e.base === 'run') fingerprinted[i].add(path.normalize(e.path))
+        else fingerprinted[i].add(path.normalize(e.path))
       }
     }
     const said = new Map(listOf(doc.symptoms).filter((x) => x && isNonBlank(x.criterion)).map((x) => [x.criterion, x.verdict]))
@@ -624,9 +616,9 @@ export function analysisEvidenceFor({ repo, stateDir, file, goal, verifyStatus }
       const row = rows.find((r) => r.criterion === id)
       if (!row) { p.push(`再現の基準 ${id} の症状の記録が verify に無い（今の goal の版）`); continue }
       if (!VERDICTS.includes(row.verdict)) p.push(`再現の基準 ${id} の verify の判定が読めない: ${row.verdict}`)
-      const rels = listOf(row.evidence).map((e) => verifyEvidenceRel(stateDir, e && e.path))
+      const rels = listOf(row.evidence).map((e) => verifyEvidenceRel(e && e.path))
       if (!isNonBlank(row.command) || !rels.length) { p.push(`再現の基準 ${id} の verify の記録にコマンドか証拠が無い`); continue }
-      if (rels.some((r) => !r)) { p.push(`再現の基準 ${id} の verify の証拠の path が黒板の中にない`); continue }
+      if (rels.some((r) => !r)) { p.push(`再現の基準 ${id} の verify の証拠の path が evidence/ の下の相対 path でない`); continue }
       const missing = rels.filter((r) => containedFile(stateDir, r).problem)
       if (missing.length) p.push(`再現の基準 ${id} の verify の証拠 ${missing.join('、')} が黒板に通常のファイルとして無い`)
       // 分析の主張が verify の同じ実行に依ることを、同じコマンドと、その行の証拠を全て指紋付きで持つ動かした記録で確かめる。
@@ -652,7 +644,7 @@ function analysisFindings(L, snap, stage, hand, frozen = null) {
   const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
   if (hand === 2) return { findings: analysisDesignFor({ repo: L.repo, file }), notes: [], version: sha16(canon(hashLayerFiles(file ? [file] : []))) }
   const verifyStatus = frozen ? { symptom: frozen.symptom } : snap.verifyStatus
-  return analysisEvidenceFor({ repo: L.repo, stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus })
+  return analysisEvidenceFor({ stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus })
 }
 
 // analyze の手 2・4 を確定した時の照らす先（現物の参照の path と指紋）と verify の症状の行。合格の後の照らし直し（staleAuditStop）は、
@@ -664,11 +656,17 @@ function freezeAnalyze(L, snap, hand) {
     [hand]: { refs: analysisRefsOf(L).map((x) => [x.rel, sha256Of(x.file)]), symptom: listOf(snap.verifyStatus && snap.verifyStatus.symptom) },
   }
 }
+// analyze を持つ playbook に渡す --layer-files の analysis（path の配列）が既定の path と違えば拒む。
+function assertAnalysisLayerFiles(stateDir, playbook, files) {
+  const pb = playbook && playbookById(playbook)
+  if (!pb || !pb.stages.includes('analyze') || !files) return
+  const problem = analyzePathProblem(stateDir, 'analysis', files)
+  if (problem) throw new LedgerError(`--layer-files.analysis: ${problem}`)
+}
 // analyze を持つ playbook に入る時（init・expand-todo の --playbook）に、分析の設計と既存の分析の path を out/analyze/ の既定に定め、違う path を拒む。
 function applyAnalyzeDefaults(stateDir, L, playbook, given) {
   if (!playbook || !playbookById(playbook) || !playbookById(playbook).stages.includes('analyze')) return
-  const problem = given && analyzePathProblem(stateDir, 'analysis', given)
-  if (problem) throw new LedgerError(`--layer-files.analysis: ${problem}`)
+  assertAnalysisLayerFiles(stateDir, playbook, given)
   const a = analysisDefaults(stateDir)
   if (!L.stage_artifacts) L.stage_artifacts = {}
   if (!L.stage_artifacts['analyze:design']) L.stage_artifacts['analyze:design'] = [a.design]
@@ -1199,10 +1197,7 @@ function cmdExpandTodo(o) {
     }
     const nextPlaybook = o.playbook || L.playbook
     if (!playbookById(nextPlaybook)) throw new LedgerError(`未知の --playbook: ${nextPlaybook}`)
-    if (playbookById(nextPlaybook).stages.includes('analyze') && extraLayerFiles && extraLayerFiles.analysis) {
-      const problem = analyzePathProblem(stateDir, 'analysis', extraLayerFiles.analysis)
-      if (problem) throw new LedgerError(`--layer-files.analysis: ${problem}`)
-    }
+    assertAnalysisLayerFiles(stateDir, nextPlaybook, extraLayerFiles && extraLayerFiles.analysis)
     if (!b.ended && L.run_todos && L.run_todos[b.run_id] !== undefined) {
       throw new LedgerError(`今の run（${b.run_id}）には既に todo-${L.run_todos[b.run_id]}.json が展開されている`)
     }
@@ -1336,11 +1331,7 @@ function cmdRecordHand(o) {
     const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
 
     const extraLayerFiles = parseLayerFiles(o['layer-files'])
-    const hasAnalyze = L.playbook && playbookById(L.playbook).stages.includes('analyze')
-    if (hasAnalyze && extraLayerFiles && extraLayerFiles.analysis) {
-      const problem = analyzePathProblem(stateDir, 'analysis', extraLayerFiles.analysis)
-      if (problem) throw new LedgerError(`--layer-files.analysis: ${problem}`)
-    }
+    assertAnalysisLayerFiles(stateDir, L.playbook, extraLayerFiles && extraLayerFiles.analysis)
     if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
     if (o['target-files'] !== undefined) {
       const tf = parseArgv(o['target-files'], '--target-files').map((p) => resolveExistingFile(p, '--target-files'))

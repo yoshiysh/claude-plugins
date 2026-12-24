@@ -101,15 +101,15 @@ function settle(s, h) {
 function writeAnalyze(s, hand) {
   if (hand === 2) putJson(path.join(s.state, 'out', 'analyze'), 'design.json', { schema: 1, targets: ['app.mjs'], viewpoints: ['twice の戻り値'], refs: ['app.mjs', `docs/${DOC_KEYS.spec}.md`] })
   if (hand !== 3) return
-  const log = putJson(path.join(s.state, 'out', 'verify', 'evidence'), 'twice.json', { stdout: '5' })
+  const log = putJson(path.join(s.state, 'verify', 'evidence'), 'twice.json', { stdout: '5' })
   putJson(path.join(s.state, 'out', 'verify'), 'status.json', {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     mode: 'symptom', impl_key: null, checks: { passed: true, key: null, results: [] }, e2e: null, repro: [], numeric: [], before: null, mutants: null, after: null,
-    symptom: [{ criterion: 'AC1', goal_version: 'gv1', verdict: 'reproduced', evidence_level: 3, command: 'node -e "twice(2)"', summary: 'twice(2) を動かした', evidence: [{ path: log, description: '標準出力' }] }],
+    symptom: [{ criterion: 'AC1', goal_version: 'gv1', verdict: 'reproduced', evidence_level: 3, command: 'node -e "twice(2)"', summary: 'twice(2) を動かした', evidence: [{ path: 'evidence/twice.json', description: '標準出力' }] }],
   })
   putJson(path.join(s.state, 'out', 'analyze'), 'analysis.json', {
     schema: 1, behavior: ['twice(2) は 5 を返す'], structure: ['app.mjs が twice を export する'], symptoms: [{ criterion: 'AC1', verdict: 'reproduced' }],
-    runs: [{ command: 'node -e "twice(2)"', evidence: [{ base: 'run', path: 'out/verify/evidence/twice.json', sha256: sha256(log) }] }],
+    runs: [{ command: 'node -e "twice(2)"', evidence: [{ base: 'run', path: 'verify/evidence/twice.json', sha256: sha256(log) }] }],
   })
 }
 
@@ -218,7 +218,7 @@ test('P6 結合: fix の run が分析を prd・spec の手 1 の入力に渡し
   writeFileSync(s.analysis, before)
   assert.deepEqual(analyzeStale(), [])
   // 証拠のファイルの書き換えも古くなる。
-  writeFileSync(path.join(s.state, 'out', 'verify', 'evidence', 'twice.json'), '{"stdout":"4"}')
+  writeFileSync(path.join(s.state, 'verify', 'evidence', 'twice.json'), '{"stdout":"4"}')
   assert.ok(analyzeStale().length > 0, '証拠のファイルの書き換えで analyze が古くなる')
 })
 
@@ -235,5 +235,10 @@ test('P6 結合: analyze の生成物は out/analyze/ の決まった path だ�
   const base = ['record-hand', '--state', s.state, '--stage', 'analyze', '--entry', '1', '--round', '1', '--subkind', h.subkind]
   assert.match(err([...base, '--hand', '1', '--target-files', JSON.stringify([other])]), /out\/analyze/)
   assert.match(err([...base, '--hand', '1', '--layer-files', JSON.stringify({ analysis: [other] })]), /out\/analyze/)
+  mkdirSync(path.join(s.dir, 'state2'))
+  assert.match(err([
+    'init', '--state', path.join(s.dir, 'state2'), '--playbook', 'fix', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    '--layer-files', JSON.stringify({ analysis: [other] }),
+  ]), /--layer-files\.analysis: .*out\/analyze/)
   assert.match(err(['expand-todo', '--state', s.state, '--layer-files', JSON.stringify({ analysis: [other] })]), /out\/analyze/)
 })

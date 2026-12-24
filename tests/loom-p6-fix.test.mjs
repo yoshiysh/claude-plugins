@@ -92,24 +92,24 @@ function settle(s, h) {
   return rec.output
 }
 
-// 分析の担当（locate）が書く分析の設計。
+// 分析の担当が書く分析の設計。
 const writeDesign = (s, over = {}) => putJson(path.dirname(s.analyze.design), 'design.json', {
   schema: 1, targets: ['app.mjs'], viewpoints: ['twice の戻り値', '呼び出し側'], refs: ['app.mjs', 'docs/spec.md'], ...over,
 })
 // verify が症状を動かして記録した行（verify の status）。verdict が null なら行を置かない。
 const VCMD = 'node -e "import(\'./app.mjs\').then(m=>console.log(m.twice(2)))"'
-function writeVerify(s, verdict = 'reproduced', { command = VCMD, evidencePath } = {}) {
-  const log = putJson(path.join(s.state, 'out', 'verify', 'evidence'), 'twice.json', { stdout: verdict === 'reproduced' ? '5' : '4' })
+function writeVerify(s, verdict = 'reproduced', { command = VCMD, evidencePath = 'evidence/twice.json' } = {}) {
+  const log = putJson(path.join(s.state, 'verify', 'evidence'), 'twice.json', { stdout: verdict === 'reproduced' ? '5' : '4' })
   putJson(path.join(s.state, 'out', 'verify'), 'status.json', {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     mode: 'symptom', impl_key: null, checks: { passed: true, key: null, results: [] }, e2e: null, repro: [], numeric: [], before: null, mutants: null, after: null,
-    symptom: verdict ? [{ criterion: 'AC1', goal_version: 'gv1', verdict, evidence_level: 3, command, summary: 'twice(2) を動かした', evidence: [{ path: evidencePath ?? log, description: '標準出力' }] }] : [],
+    symptom: verdict ? [{ criterion: 'AC1', goal_version: 'gv1', verdict, evidence_level: 3, command, summary: 'twice(2) を動かした', evidence: [{ path: evidencePath, description: '標準出力' }] }] : [],
   })
   return log
 }
 // 分析の担当が書く既存の分析。runs の証拠は黒板（run）からの相対 path と指紋で持つ。
 function writeAnalysis(s, { symptoms = [{ criterion: 'AC1', verdict: 'reproduced' }], runs } = {}) {
-  const rel = path.join('out', 'verify', 'evidence', 'twice.json')
+  const rel = path.join('verify', 'evidence', 'twice.json')
   return putJson(path.dirname(s.analyze.analysis), 'analysis.json', {
     schema: 1, behavior: ['twice(2) は 5 を返す'], structure: ['app.mjs が twice を export する'], symptoms,
     runs: runs ?? [{ command: VCMD, evidence: [{ base: 'run', path: rel, sha256: sha256(path.join(s.state, rel)) }] }],
@@ -197,26 +197,28 @@ test('P6 analyze の手 4: 動かした記録の無い分析を機械検査が�
   assert.deepEqual(at(h), { stage: 'analyze', entry: 1, round: 2, hand: 1 }, '層 goal の停止でなく analyze の 2 周目')
 })
 
-test('P6 analyze の手 4: 証拠のファイルの欠け・改ざん・絶対 path・.. を含む path をそれぞれ拒む', (t) => {
+test('P6 analyze の手 4: 証拠のファイルの欠け・改ざん・絶対 path・.. を含む path・repo 起点をそれぞれ拒む', (t) => {
   const s = setup(t)
   const h4 = toEvidenceHand(s)
   const log = writeVerify(s, 'reproduced')
   writeAnalysis(s, {
     runs: [
-      { command: 'a', evidence: [{ base: 'run', path: 'out/verify/evidence/missing.json', sha256: '0'.repeat(64) }] },
-      { command: 'b', evidence: [{ base: 'run', path: 'out/verify/evidence/twice.json', sha256: '1'.repeat(64) }] },
+      { command: 'a', evidence: [{ base: 'run', path: 'verify/evidence/missing.json', sha256: '0'.repeat(64) }] },
+      { command: 'b', evidence: [{ base: 'run', path: 'verify/evidence/twice.json', sha256: '1'.repeat(64) }] },
       { command: 'c', evidence: [{ base: 'run', path: log, sha256: sha256(log) }] },
-      { command: 'd', evidence: [{ base: 'repo', path: '../state/out/verify/evidence/twice.json', sha256: sha256(log) }] },
+      { command: 'd', evidence: [{ base: 'run', path: '../state/verify/evidence/twice.json', sha256: sha256(log) }] },
+      { command: 'e', evidence: [{ base: 'repo', path: 'app.mjs', sha256: sha256(s.files.impl) }] },
     ],
   })
   const all = recordEvidence(s, h4).map((x) => `${x.layer}:${x.claim}`)
   const claims = all.filter((c) => /動かした記録 \d/.test(c))
-  assert.equal(claims.length, 4, all.join('\n'))
+  assert.equal(claims.length, 5, all.join('\n'))
   assert.ok(all.some((c) => /^analysis:.*指紋付きで持つ動かした記録が分析に無い/.test(c)), '関係の無い実行では verify の行に対応しない')
   assert.match(claims[0], /^analysis:.*missing\.json が無い/)
   assert.match(claims[1], /^analysis:.*指紋が記録と違う/)
   assert.match(claims[2], /^analysis:.*絶対 path は受けない/)
   assert.match(claims[3], /^analysis:.*\.\. を含む path は受けない/)
+  assert.match(claims[4], /^analysis:.*base は run だけ: repo/, '下流の段が変える repo のファイルは証拠にしない')
 })
 
 test('P6 analyze の手 4: verify に症状の記録が無い・分析の症状が verify と違うときは層 analysis で、goal の返しにならない', (t) => {
@@ -320,10 +322,9 @@ test('P6 未再現でも、分析の動かした記録が verify の実行（コ
   const s = setup(t)
   const h4 = toEvidenceHand(s)
   writeVerify(s, 'not_reproduced')
-  writeFileSync(path.join(s.repo, 'other.txt'), 'x\n')
   const sym = [{ criterion: 'AC1', verdict: 'not_reproduced' }]
   // 別のコマンドで同じ証拠
-  const rel = path.join('out', 'verify', 'evidence', 'twice.json')
+  const rel = path.join('verify', 'evidence', 'twice.json')
   writeAnalysis(s, { symptoms: sym, runs: [{ command: 'echo unrelated', evidence: [{ base: 'run', path: rel, sha256: sha256(path.join(s.state, rel)) }] }] })
   let f = recordEvidence(s, h4)
   goalLess(f)
@@ -334,32 +335,32 @@ test('P6 未再現でも、分析の動かした記録が verify の実行（コ
   const s2 = setup(t)
   const g4 = toEvidenceHand(s2)
   writeVerify(s2, 'not_reproduced')
-  writeFileSync(path.join(s2.repo, 'other.txt'), 'x\n')
-  writeAnalysis(s2, { symptoms: sym, runs: [{ command: VCMD, evidence: [{ base: 'repo', path: 'other.txt', sha256: sha256(path.join(s2.repo, 'other.txt')) }] }] })
+  writeFileSync(path.join(s2.state, 'other.txt'), 'x\n')
+  writeAnalysis(s2, { symptoms: sym, runs: [{ command: VCMD, evidence: [{ base: 'run', path: 'other.txt', sha256: sha256(path.join(s2.state, 'other.txt')) }] }] })
   f = recordEvidence(s2, g4)
   goalLess(f)
   assert.match(f[0].claim, /指紋付きで持つ動かした記録が分析に無い/)
 })
 
-test('P6 verify が正規化した相対 path（evidence/…）は黒板の verify/evidence/… と対応し、黒板の外の絶対 path は拒む', (t) => {
+test('P6 verify の行の証拠は evidence/… の形だけを黒板の verify/evidence/… と対応させ、verify の書かない形は拒む', (t) => {
   const s = setup(t)
   const h4 = toEvidenceHand(s)
-  const real = putJson(path.join(s.state, 'verify', 'evidence'), 'twice.json', { stdout: '4' })
-  writeVerify(s, 'not_reproduced', { evidencePath: 'evidence/twice.json' })
-  writeAnalysis(s, {
-    symptoms: [{ criterion: 'AC1', verdict: 'not_reproduced' }],
-    runs: [{ command: VCMD, evidence: [{ base: 'run', path: 'verify/evidence/twice.json', sha256: sha256(real) }] }],
-  })
+  writeVerify(s, 'not_reproduced')
+  const sym = [{ criterion: 'AC1', verdict: 'not_reproduced' }]
+  writeAnalysis(s, { symptoms: sym })
   assert.deepEqual(recordEvidence(s, h4).map((x) => x.layer), ['goal'])
 
-  const s2 = setup(t)
-  const g4 = toEvidenceHand(s2)
-  const outside = putJson(s2.dir, 'outside.json', { stdout: '4' })
-  writeVerify(s2, 'not_reproduced', { evidencePath: outside })
-  writeAnalysis(s2, { symptoms: [{ criterion: 'AC1', verdict: 'not_reproduced' }] })
-  const f = recordEvidence(s2, g4)
-  goalLess(f)
-  assert.ok(f.some((x) => /verify の証拠の path が黒板の中にない/.test(x.claim)), JSON.stringify(f))
+  // 黒板の外・中の絶対 path、evidence/ で始まらない相対 path、.. で抜ける path
+  for (const bad of [(x) => putJson(x.dir, 'outside.json', {}), (x) => path.join(x.state, 'verify', 'evidence', 'twice.json'), () => 'out/analyze/analysis.json', () => 'evidence/../ledger.json']) {
+    const s2 = setup(t)
+    const g4 = toEvidenceHand(s2)
+    const evidencePath = bad(s2)
+    writeVerify(s2, 'not_reproduced', { evidencePath })
+    writeAnalysis(s2, { symptoms: sym })
+    const f = recordEvidence(s2, g4)
+    goalLess(f)
+    assert.ok(f.some((x) => /verify の証拠の path が evidence\/ の下の相対 path でない/.test(x.claim)), `${evidencePath}: ${JSON.stringify(f)}`)
+  }
 })
 
 test('P6 証拠がディレクトリ・黒板の外への symlink なら例外（EISDIR）でなく層 analysis の指摘にする', async (t) => {
@@ -367,14 +368,14 @@ test('P6 証拠がディレクトリ・黒板の外への symlink なら例外�
   const s = setup(t)
   const h4 = toEvidenceHand(s)
   writeVerify(s, 'not_reproduced')
-  mkdirSync(path.join(s.state, 'out', 'verify', 'evidence', 'dir'), { recursive: true })
+  mkdirSync(path.join(s.state, 'verify', 'evidence', 'dir'), { recursive: true })
   const secret = putJson(s.dir, 'secret.json', { x: 1 })
-  symlinkSync(secret, path.join(s.state, 'out', 'verify', 'evidence', 'link.json'))
+  symlinkSync(secret, path.join(s.state, 'verify', 'evidence', 'link.json'))
   writeAnalysis(s, {
     symptoms: [{ criterion: 'AC1', verdict: 'not_reproduced' }],
     runs: [
-      { command: VCMD, evidence: [{ base: 'run', path: 'out/verify/evidence/dir', sha256: '0'.repeat(64) }] },
-      { command: VCMD, evidence: [{ base: 'run', path: 'out/verify/evidence/link.json', sha256: sha256(secret) }] },
+      { command: VCMD, evidence: [{ base: 'run', path: 'verify/evidence/dir', sha256: '0'.repeat(64) }] },
+      { command: VCMD, evidence: [{ base: 'run', path: 'verify/evidence/link.json', sha256: sha256(secret) }] },
     ],
   })
   const f = recordEvidence(s, h4)
@@ -387,7 +388,7 @@ test('P6 既存の分析の形（schema・behavior・structure・symptoms）が�
   const s = setup(t)
   const h4 = toEvidenceHand(s)
   writeVerify(s, 'not_reproduced')
-  const rel = path.join('out', 'verify', 'evidence', 'twice.json')
+  const rel = path.join('verify', 'evidence', 'twice.json')
   putJson(path.dirname(s.analyze.analysis), 'analysis.json', {
     schema: 2, behavior: [], structure: [''], symptoms: [{ criterion: 'AC1', verdict: 'maybe' }],
     runs: [{ command: VCMD, evidence: [{ base: 'run', path: rel, sha256: sha256(path.join(s.state, rel)) }] }],

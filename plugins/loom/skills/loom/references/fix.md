@@ -4,8 +4,10 @@
 
 ## 通し
 
+分析の設計と既存の分析は「分析の担当」が書く。分析の担当は、司令塔が手 1 と手 3 で 1 体ずつ起動する子 agent で、渡すのは S と R の path・goal・この文書と、手 1 では locate の結果、手 3 では verify の status、2 周目からは手 1 の `open_findings`（手 1・手 3 の両方に渡す）。司令塔は自分で書かない。
+
 1. `CLI init --state S --repo R --request Q --goal <goal> --playbook fix [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
-2. 手 1（`skill: { skills: ["locate"] }`）: 調べる対象と観点を下の「分析の設計」の形で `S/out/analyze/design.json` に書き、`record-hand --hand 1` で確定する。
+2. 手 1（`skill: { skills: ["locate"] }`）: locate が特定した path と根拠を受けて、分析の担当が調べる対象と観点を下の「分析の設計」の形で `S/out/analyze/design.json` に書く。`record-hand --hand 1` で確定する。
 3. 手 2: `analysis_design` は loom が計算する（`--findings-file` を渡さない）。続く LLM の `audit` が現物に照らして調査範囲を確かめる。
 4. 手 3（`skill: { skills: ["verify"] }`）: goal の再現の基準の症状を verify で動かす。verify の `--state` には loom と同じ S を渡す（verify の台帳は `S/verify/`、証拠は `S/verify/evidence/`、status は `S/out/verify/status.json`）。
    - 台帳が無い: `VCLI init --state S --repo R --mode symptom` → `VCLI next --state S` を `complete` まで流す（VCLI は verify の `scripts/verify-cli.mjs`）。
@@ -17,11 +19,11 @@
 
 ## 契約
 
-- 分析の設計: `{ schema: 1, targets: [R からの相対 path], viewpoints: [観点], refs: [R からの相対 path] }`。対象・観点・現物の参照のどれかが空か、path が絶対か `..` を含むか、R に無ければ層 `analysis` の指摘にする。
-- 既存の分析: `{ schema: 1, behavior: [文], structure: [文], symptoms: [{ criterion, verdict }], runs: [{ command, evidence: [{ base: "repo"|"run", path, sha256 }] }] }`。`base` は R か S からの相対 path の起点。次のどれかで層 `analysis` の指摘にする。
+- 分析の設計: `{ schema: 1, targets: [R からの相対 path], viewpoints: [観点], refs: [R からの相対 path] }`。対象・観点・現物の参照のどれかが空か、path が絶対か `..` を含むか、R に無ければ層 `analysis` の指摘にする。`refs` は、通常のファイルでない（ディレクトリ）か、symlink の実体が R の外にあるときも指摘にする。`schema` は照らさない。
+- 既存の分析: `{ schema: 1, behavior: [文], structure: [文], symptoms: [{ criterion, verdict }], runs: [{ command, evidence: [{ base: "run", path, sha256 }] }] }`。`path` は S からの相対 path で、`base` は `run` だけを受ける（R の現物は後の段が正当に変えるので証拠にせず、分析の設計の `refs` で参照する）。次のどれかで層 `analysis` の指摘にする。
   - `schema` が 1 でない、`behavior`・`structure` に空でない文が無い、`symptoms` が配列でないか要素に `criterion` か `verdict`（`reproduced`・`not_reproduced`・`not_applicable`）が無い。
-  - `runs` が空、コマンドか証拠が無い、証拠の path が絶対か `..` を含む、ファイルが無いか通常のファイルでない（ディレクトリ）、symlink の実体が起点（R か S）の外にある、`sha256` がファイルと違う。
-  - goal の再現の基準について、verify の status の `symptom` に今の goal の版の行が無いか、行にコマンドか証拠が無い、証拠が S の中の通常のファイルでない（絶対 path は S の中だけ受ける）。
+  - `runs` が空、コマンドか証拠が無い、証拠の `base` が `run` でない、path が絶対か `..` を含む、ファイルが無いか通常のファイルでない（ディレクトリ）、symlink の実体が S の外にある、`sha256` がファイルと違う。
+  - goal の再現の基準について、verify の status の `symptom` に今の goal の版の行が無いか、行にコマンドか証拠が無い、証拠の path が `evidence/…` の形でないか `S/verify/` の下に通常のファイルとして無い。
   - 行と同じ `command` で、行の証拠を全て run 起点の path と合う指紋で持つ `runs` の要素が無い。関係の無い実行や証拠で goal の返しに進まないための照合。
   - `symptoms` の `verdict` が verify の行と違う。症状の判定は verify の行が正本で、分析の申告は照らすだけ。
 
@@ -32,7 +34,8 @@
 ## 既知の制約
 
 - 分析が goal に合わせて PRD・仕様をどう更新するかは、`prd`・`spec` の段の担当（LLM）の仕事で、loom は入力として渡すことと、全ての手を通すことだけを確かめる。
+- 分析の担当に当たる専用のスキルは無い。loom は子 agent の起動を確かめず、書かれた 2 つのファイルだけを照らす。
 - 証拠の指紋は分析の担当が書く。loom は verify の行とコマンドの文字列と証拠の path・指紋で対応を照らすが、ファイルが verify の実行の後に書き換えられていないかは、verify の記録に指紋が無いので照らさない。
 - 分析の設計と既存の分析は `S/out/analyze/design.json`・`S/out/analyze/analysis.json` だけを受ける。`--target-files`・`--layer-files.analysis` で別の path を渡すと拒む。
-- 合格した `analyze` の照らし直しは、現物の参照の指紋と verify の `symptom` の行を手 2・4 の確定の時の控えで読む（後の段が仕様・実装・verify の status を正当に変えるため）。分析の設計・既存の分析・証拠のファイルは今の版で照らす。
-- mode update の現状の検査と症状（`audit(baseline)`・`verify(symptom)`）は P7 まで残る。`fix` の run はそれらを流さない。
+- 合格した `analyze` の照らし直しは、現物の参照の指紋と verify の `symptom` の行を手 2・4 の確定の時の控えで読む（後の段が仕様・実装・verify の status を正当に変えるため）。分析の設計・既存の分析・証拠のファイルは今の版で照らす。手 4 の後に証拠のファイルが書き換わると（verify の後の実行が同じ名前で上書きする、`out/verify/status.json` のように後の段が書き直すファイルを証拠に挙げる）、`analyze` が古いとされ run は完了しない。
+- mode update の現状の検査と症状（`audit(baseline)`・`verify(symptom)`）は mode update に残る。`fix` の run はそれらを mode update の並びの段としては流さない（手 3 の verify の症状は `analyze` の手として流す）。
