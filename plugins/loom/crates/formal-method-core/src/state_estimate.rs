@@ -99,11 +99,13 @@ pub(crate) fn from_outcome(
         return without_count(properties, not_tlc_check(adapter));
     }
     if !outcome.end.started {
-        let why = outcome
-            .start_failure
-            .as_deref()
-            .or(outcome.not_started_reason);
-        return without_count(properties, not_started(why));
+        let why = outcome.start_failure.as_deref();
+        let why = why.or(outcome.not_started_reason).unwrap_or_default();
+        let reason = Reason {
+            code: "not_started",
+            detail: format!("検査が始まらなかった: {why}"),
+        };
+        return without_count(properties, reason);
     }
     let Some(counts) = state_counts(&outcome.stdout) else {
         let reason = Reason {
@@ -128,19 +130,18 @@ pub(crate) fn from_outcome(
     }
 }
 
-/// スケジューラに渡さなかった検査の見積り。`unavailable` は検証器を使えない理由。
+/// スケジューラに渡さなかった検査の見積り。`unavailable` は検証器を使えない理由で、入力を拒んだ検査（Isabelle だけ）では無い。
 pub(crate) fn from_not_run(
     properties: &[AdvisedProperty],
     adapter: &str,
     unavailable: Option<&UnavailableReason>,
 ) -> StateEstimate {
     let reason = match unavailable {
-        _ if adapter != ADAPTER_TLC => not_tlc_check(adapter),
-        Some(r) => Reason {
+        Some(r) if adapter == ADAPTER_TLC => Reason {
             code: r.code,
             detail: r.detail.clone(),
         },
-        None => not_started(None),
+        _ => not_tlc_check(adapter),
     };
     without_count(properties, reason)
 }
@@ -149,16 +150,6 @@ fn not_tlc_check(adapter: &str) -> Reason {
     Reason {
         code: "not_tlc_check",
         detail: format!("{adapter} の検査は状態を列挙しない"),
-    }
-}
-
-fn not_started(why: Option<&str>) -> Reason {
-    Reason {
-        code: "not_started",
-        detail: match why {
-            Some(why) => format!("検査が始まらなかった: {why}"),
-            None => "検査が始まらなかった".to_string(),
-        },
     }
 }
 

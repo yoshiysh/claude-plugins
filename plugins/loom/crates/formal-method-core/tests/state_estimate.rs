@@ -319,54 +319,73 @@ fn a_timed_out_check_is_estimated_from_its_progress_and_never_verified() {
     let live = fixture("live.out");
     // 検査ごとに性質を分け、ほかの検査の時間切れで検証済みにならないことを除く
     let property = |id: &str| format!("p-{id}");
-    let large = |id: &str, agrees: Value| json!([planned(&property(id), "large", agrees)]);
+    let of = |id: &str, state_space: &str, agrees: Value| {
+        json!([planned(&property(id), state_space, agrees)])
+    };
     let cases = [
         (
             "c-left",
+            "large",
             unfinished(),
             Some(counted(
                 (1_751_271, 595_374, 11_617),
                 false,
                 json!("not_small"),
-                large("c-left", json!(true)),
+                of("c-left", "large", json!(true)),
+            )),
+        ),
+        (
+            "c-unknown",
+            "unknown",
+            unfinished(),
+            Some(counted(
+                (1_751_271, 595_374, 11_617),
+                false,
+                json!("not_small"),
+                of("c-unknown", "unknown", Value::Null),
             )),
         ),
         (
             "c-complete",
+            "large",
             cut_after(&live, 2192, 1),
             Some(counted(
                 (4, 4, 0),
                 true,
                 json!("small"),
-                large("c-complete", json!(false)),
+                of("c-complete", "large", json!(false)),
             )),
         ),
         (
             "c-empty-queue",
+            "large",
             cut_after(&live, 2200, 1),
             Some(counted(
                 (4, 4, 0),
                 false,
                 Value::Null,
-                large("c-empty-queue", Value::Null),
+                of("c-empty-queue", "large", Value::Null),
             )),
         ),
-        ("c-no-progress", cut_after(&live, 2190, 1), None),
+        ("c-no-progress", "large", cut_after(&live, 2190, 1), None),
     ];
     let dir = state("timeout");
     let mut checks = vec![tlc_check("c-finished", &[&property("c-finished")], 30)];
     let mut selections = vec![selection(&property("c-finished"), "large", "none")];
     tlc_returns(&dir, "c-finished", &fixture("ok.out"), 0, 0);
-    for (id, output, _) in &cases {
+    for (id, state_space, output, _) in &cases {
         // 上限の前に出力を読ませるため、1 秒でなく 2 秒にする（検査は並べて流れる）
         checks.push(tlc_check(id, &[&property(id)], 2));
-        selections.push(selection(&property(id), "large", "none"));
+        selections.push(selection(&property(id), state_space, "none"));
         tlc_returns(&dir, id, output, 0, HANG);
     }
     write_plan(&dir, &selections, &checks);
-    run_fake(&dir, json!({}));
+    let out = run_fake(&dir, json!({}));
+    let found = mismatches(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["evidence"], json!("実行: c-complete, c-finished"));
 
-    for (id, _, expected) in &cases {
+    for (id, _, _, expected) in &cases {
         let p = payload(&dir, id);
         assert_eq!(p["verdict"], json!("時間切れ"), "{id}");
         assert_eq!(p["end"]["time_limit_hit"], json!("道具"), "{id}");
