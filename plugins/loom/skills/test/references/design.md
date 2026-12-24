@@ -6,12 +6,12 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。手順（`design`・`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
+| `SKILL.md` | 入口。手順（`design`・`check-design`・`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `test_writer` 1 役（`sonnet` / `high` / `context_tokens: 1000000`） |
 | `test-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'test-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `test_writer` の手引き |
-| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
-| `scripts/test-cli.mjs` | CLI（`design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
+| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`caseDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
+| `scripts/test-cli.mjs` | CLI（`design`・`check-design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
@@ -23,13 +23,13 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 2. **波の開始と変更照合**: `next` で波を開くとき、全単位の所有ファイル（`paths`・`tests`・`test_uses`）の現在ハッシュを `ledger` の `hashFiles` で `P.before` に記録する。`submit` と `closeWave` では `ledger` の `outsideChanges(P.before, allowed)` で波内の担当 `tests` ファイル以外の変更を検知し、1 件でもあれば `write_outside` イベントを残して拒否（または波内の受理を無効化）する（`test_uses` は許可集合に入らないため波内で変更すると拒否される）。
 3. **共有 fixture と指紋の確定**: `submit` で受理された単位の `tests_for = u.design_hash` と `tests_hash` を記録し、`closeWave` で波終了時の最新 `tests_hash` を取り直す（同波内の別担当が共有 fixture を更新しても次段の実装で誤検知しないため）。
 4. **契約の出力**: `out/test/status.json`（`KIND.TEST_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
-5. **差し戻し（`rework`）**: 指定された単位の `tests_for` を `null` に戻し、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。
+5. **差し戻し（`rework`）**: 指定された単位の `tests_for` を `null` に戻し、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。`--test-design <file>`（`check-design` を通した改訂）を渡すと台帳のケースを置き換え、指定していない単位のケースが変わるなら拒む。
 
 ## テストの設計の契約
 
 loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）より先に流す。テストの設計を、実装の設計を待たずに固定するための契約（Issue #414）。
 
-- **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。
+- **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。`--spec`（繰り返し可）を渡すと、`covers` に挙げられる id に仕様の ID（ledger の `specIdsOf`）を足す。goal の基準も残すので、振る舞い不変・再現の基準と旧い呼び出しはそのまま通る。
   - 単位とファイルの割り当て（`id`・`tests`・`covers`・`pins`・`repros`）の規則は ledger の `unitFileProblems` にあり、方式設計の照合も同じものを呼ぶ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
   - `repros` を求める再現の基準は、design と同じ `reproIds`（症状が起きたと確かめたもの）。確かめていない再現の基準は、`covers` に挙げられるが `repros` は持てない。
   - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
@@ -565,3 +565,19 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 ## 問いの推奨（#379）
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:<unit>` は `advice`、差し戻し上限の `rounds:*` は `noAdvice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。
+
+## テストの設計（loom-playbook の変わるもの 17）
+
+仕様の ID を受け持つ run では、ケースは design の詳細設計でなくテストの設計が持つ。テストの設計は JSON で、形は次のとおり（正本は `test-core.mjs` の `caseDesignProblems`）。
+
+```json
+{
+  "schema": "loom.test_design/1",
+  "partitions": [{ "spec_id": "SP-N-1", "name": "count", "values": ["0", "1", "100", "101", "non_integer"] }],
+  "cases": [{ "id": "TC-1", "spec_ids": ["SP-N-1", "SP-N-2"], "covers": ["count=0"], "condition": "件数 0", "expect": "終了状態 2" }]
+}
+```
+
+- 仕様の ID は、ledger の `specIdsOf` が読む宣言行の ID（形の正本は ledger の [api.md](../../ledger/references/api.md) の `specIdsOf`）。design の照合も同じ関数を使う。
+- `check-design` は形・仕様との対応・分け方の網羅を照らす。設計者が宣言した分け方だけを覆っても、宣言から落ちた境界（例 101）は照らせない。その抜けは独立の audit が仕様から必要なケースを導いて比べる（限界）。
+- `init --test-design` は設計を台帳に写し、`query` が単位の `covers` と `spec_ids` の交わるケースを `inputs.cases` で渡す。渡さない旧 mode の `query` は `cases` を持たない。

@@ -42,6 +42,16 @@ test('CLI: init は triage が complete でなければ拒む。complete なら 
   assert.equal(st.check_rework, 0)
 })
 
+test('CLI: init は spec の段の triage（仕様書の単位）の後だけ。要求文書の単位を持つ triage（prd の段）の後は拒む', async (t) => {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  await seedTriage(state, { docs: ['requirements/a'] })
+  const r = run('init', '--state', state)
+  assert.equal(r.code, 2)
+  assert.match(r.err, /spec の段だけ/)
+  assert.equal(readContract(state, KIND.FLOW_STATUS), null)
+})
+
 test('CLI: 初稿 → check で閉じれば FLOW を書いて complete。FLOW は 1 つの契約として読める', async (t) => {
   const d = tmp(t)
   const state = path.join(d, 'state')
@@ -376,4 +386,39 @@ test('CLI reflect → lint: 波の後の lint の直しが閉じた未決の出�
   const c2 = run('check', '--state', state, '--result', put(d, 'l.json', resultOf(back)))
   assert.equal(c2.json.restored, true, JSON.stringify(c2.json))
   assert.deepEqual(el(readContract(state, KIND.FLOW), 'S1').source, [{ decision: 'RS-1' }], '波の版が残る')
+})
+
+// 新しい仕様の flow は、init の時点に残っていた settle（前の PRD の段・前の仕様の run）の裁定を出典にも再計数にも使わない。
+test('CLI: init の前から残る SETTLE_* は読まない。init の後に始まった settle（別の run）だけを再計数する', async (t) => {
+  const { openLedger } = await import('../.agents/skills/ledger/scripts/api.mjs')
+  const SETTLE = new URL('../.agents/skills/settle/scripts/settle-cli.mjs', import.meta.url).href
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  await seedTriage(state)
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-old' })
+  assert.equal(run('init', '--state', state).code, 0)
+  const b = run('begin', '--state', state)
+  assert.equal(b.json.purpose, 'draft')
+  assert.deepEqual(b.json.resolutions, [])
+  // 古い RS-1 を出典にした初稿は出典の不明として落ちる（閉じた未決にも数えない）。
+  const cited = clone(draftWithOpen())
+  cited.open = []
+  el(cited, 'S1').source = [{ decision: 'RS-1' }]
+  const c = run('check', '--state', state, '--result', put(d, 'bad.json', resultOf(cited)))
+  assert.notEqual(c.json.stop, 'complete', JSON.stringify(c.json))
+  // 未決を残した初稿で閉じる。古い settle は残ったままでも再計数しない。
+  const { state: s2, d: d2 } = { state, d }
+  run('init', '--state', s2)
+  run('begin', '--state', s2)
+  assert.equal(run('check', '--state', s2, '--result', put(d2, 'ok.json', resultOf(draftWithOpen()))).json.stop, 'complete')
+  const again = run('begin', '--state', s2)
+  assert.equal(again.json.step, null)
+  assert.equal(again.json.recount, undefined)
+  assert.equal(readContract(s2, KIND.FLOW_STATUS).resolutions_digest, null)
+  // init の後の settle（run が違う）が同じ ID の RS-1 を書けば、それは今の裁定として reflect の波になる。
+  seedSettleContracts(s2, { resolutions: [rs('RS-1', { open: 'O-F1' })], items: [rsItem('RS-1')], digest: 'rd-new' })
+  const S = openLedger(SETTLE, s2)
+  S.writeContract('status.json', { ...readContract(s2, KIND.SETTLE_STATUS), run: 'fresh' })
+  const fresh = run('begin', '--state', s2)
+  assert.equal(fresh.json.purpose, 'reflect', JSON.stringify(fresh.json))
 })

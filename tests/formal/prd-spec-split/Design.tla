@@ -14,12 +14,12 @@
 \*   2. 未回答の人間判断 -> stop needs_input    = phase = needs_input で、hp が none（再開できない停止）。UserRoutes（retro の goal・human）、cycles#（Env の rework の上限）
 \*   3. 保留中の rework                         = Env の RetroNext の rework 辺（差し戻しの再 draft）
 \*   4. 子スキルの停止 -> stop + halted_skill   = needs_input / limit。止まった子の answer・config の後に Continue / RulingAnswer で同じ run に戻る
-\*   5. goal の段と mode の並び（設計は goal → triage。モデルは Triage → GoalRun のままで、S9 で直す。起動数の上界は順序に依らない）（静的） = Triage 以下の遷移の phase の連鎖
+\*   5. goal の段と mode の並び（goal → triage。決定 15）（静的） = GoalRun 以下の遷移の phase の連鎖
 \* 停止中（phase = needs_input）は、並びの遷移が全て無効（phase の条件）。戻れるのは Continue・RulingAnswer だけで、数えた値は持ち越す。
 \*
 \* 設計の遷移と、設計文書の呼び出し点との対応:
-\*   Triage     = 前段の triage の波。検査落ちの再起動は MAX_CHECK_REWORK まで（周を使わない）。超えたら needs_input（再開できない）
-\*   GoalRun    = 前段の goal（loom:goal）の 1 回
+\*   GoalRun    = 前段の goal（loom:goal）の 1 回。最初に起動する段（D_GoalFirst）
+\*   Triage     = 前段の triage の波（goal の後）。検査落ちの再起動は MAX_CHECK_REWORK まで（周を使わない）。超えたら needs_input（再開できない）
 \*   Flow0      = flow の初稿の波。検査落ちの再起動は MAX_CHECK_REWORK まで。超えたら needs_input（再開できない）
 \*   Settle     = settle の波（resolver 1 体。未決・不合格の項目をまとめて書き直す）。Workflow 1 回
 \*   Probe      = probe 1 回（exam と judge は 1 Workflow の 2 波）。undecided・答えが無い停止は不合格
@@ -56,7 +56,7 @@ ivars == <<fails, form, und, chk, up, rc, sc, rep, hp, rs>>
 dvars == <<vars, ivars>>
 
 \* loom の decide が起動数の上限（decide の 1）で止められる、Workflow を起こす段。
-LaunchPhases == {"triage", "goalrun", "flow0", "settle", "probe", "flow", "recount", "next", "retro"}
+LaunchPhases == {"goalrun", "triage", "flow0", "settle", "probe", "flow", "recount", "next", "retro"}
 ASSUME HaltPhases \subseteq LaunchPhases
 HaltPoints == LaunchPhases \cup {"none", "ruling", "audit"}
 
@@ -67,7 +67,7 @@ SRetry == sc < MaxSettleCycles \/ M("no_settle_limit")
 CanAsk == SRetry \/ M("ask_at_cap")
 
 Init ==
-  /\ phase = "triage" /\ cycles = 0 /\ gates = 0 /\ runs = 0
+  /\ phase = (IF M("triage_first") THEN "triage" ELSE "goalrun") /\ cycles = 0 /\ gates = 0 /\ runs = 0
   /\ verdict = [x \in Items |-> "none"]
   /\ inDraft = {} /\ asked = {} /\ answered = {} /\ held = {} /\ rewritten = {}
   /\ flowDirty = FALSE /\ drafted = FALSE
@@ -85,17 +85,17 @@ Rest == <<cycles, gates, verdict, inDraft, asked, answered, held, rewritten, flo
           treeDigest, audited, savedDigest, auditOut, auditSteps, collected, probed, seen, routeOf, hist, premised>>
 
 \* 前段の波。検査（CLI）が落ちたら同じ波を起こし直す（MAX_CHECK_REWORK まで。波の中では検査しない）。
+GoalRun ==
+  /\ phase = "goalrun"
+  /\ runs' = runs + 1 /\ phase' = (IF M("triage_first") THEN "flow0" ELSE "triage") /\ chk' = 0
+  /\ UNCHANGED Rest /\ UNCHANGED <<fails, form, und, up, rc, sc, rep, hp, rs>>
+
 Triage ==
   /\ phase = "triage"
   /\ runs' = runs + 1
-  /\ \/ /\ phase' = "goalrun" /\ chk' = 0
+  /\ \/ /\ phase' = (IF M("triage_first") THEN "goalrun" ELSE "flow0") /\ chk' = 0
      \/ /\ chk < MaxCheckRework /\ phase' = "triage" /\ chk' = chk + 1
      \/ /\ chk >= MaxCheckRework /\ phase' = "needs_input" /\ UNCHANGED chk
-  /\ UNCHANGED Rest /\ UNCHANGED <<fails, form, und, up, rc, sc, rep, hp, rs>>
-
-GoalRun ==
-  /\ phase = "goalrun"
-  /\ runs' = runs + 1 /\ phase' = "flow0" /\ chk' = 0
   /\ UNCHANGED Rest /\ UNCHANGED <<fails, form, und, up, rc, sc, rep, hp, rs>>
 
 Flow0 ==
@@ -348,7 +348,7 @@ EnvRetro == RetroNext /\ UNCHANGED ivars
 
 Terminal == phase \in {"done", "needs_input"} /\ UNCHANGED dvars
 
-Next == Triage \/ GoalRun \/ Flow0 \/ Settle \/ Probe \/ AfterProbe \/ Pose \/ Answer \/ SilentHold \/ Resume
+Next == GoalRun \/ Triage \/ Flow0 \/ Settle \/ Probe \/ AfterProbe \/ Pose \/ Answer \/ SilentHold \/ Resume
         \/ Flow \/ Recount \/ Draft \/ Gate \/ BudgetLimit \/ Continue \/ RulingAnswer \/ EnvAudit \/ EnvRetro \/ Save \/ Terminal
 
 Spec == Init /\ [][Next]_dvars /\ WF_dvars(Next)
@@ -363,6 +363,9 @@ D_UndecidedNotPass == \A x \in und : verdict[x] # "pass"
 \* settle の周の上限（loom の周の上限 I5_CyclesBounded とは別の数）。
 D_SettleCyclesBounded == sc <= MaxSettleCycles
 \* 再開できる停止は、停止中（needs_input）にだけ戻り先を持つ。
+\* 前段の順（goal → triage。決定 15）。goal は最初の起動で、triage の波は goal の 1 回と自分の検査落ちの再起動の後にだけある。
+D_GoalFirst == /\ (phase = "goalrun" => runs = 0)
+               /\ (phase = "triage" => runs = 1 + chk)
 D_HaltOnlyWhenStopped == hp # "none" => phase = "needs_input"
 \* 上の層（方針・要求）の確定指摘は、retro が goal・human へ写して止まる。done に載らない（loom の openHuman の型）。
 D_UpperNotDone == phase = "done" => \A e \in collected : e[1] \notin UpperFs

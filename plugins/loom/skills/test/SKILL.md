@@ -4,6 +4,7 @@ description: >
   実装の設計（out/design/design.json）の code 単位か、design コマンドで先に固定するテストの設計（out/test/design.json）の詳細設計とケースから、実装より先に実装と別の担当（test_writer）がテストファイルだけを書き、
   受け持ち外の変更を ledger の照合で拒んで各単位のテスト指紋を契約ファイル（out/test/status.json）に返すテスト執筆専用のスキル。
   設計の指紋（design_hash）が変わった単位や rework で差し戻された単位だけを書き直す。
+  テストの設計（仕様の ID → 分け方 → ケース）を仕様に照らす機械検査 check-design も持つ。
   「この設計から実装より先にテストを書いて」「この単位のテストを設計に合わせて書き直して」のようなテスト執筆だけの依頼と、
   loom がテストの段を呼ぶときに使うこと
   （Use when writing unit tests ahead of implementation from a design contract with strict owned-file verification）。
@@ -35,13 +36,15 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/test-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-0. **テストの設計（実装の設計より先にテストを書くとき。loom の playbook の段 `test`）**: 設計の JSON を書き、`CLI design --state <stateDir> --repo <repo> --file <json>` を流す。形は `{ "units": [{ "id": "U1", "title", "responsibility", "tests": [], "test_uses": [], "pins": [], "repros": [], "covers": [], "doc" }] }`（`covers` は goal の基準か制約の id、`doc` はケースを書いた単位の文書の本文）。goal と合わない設計は、理由を返して何も書かずに拒む。直すときも同じコマンドで全体を出し直し、手順 2 へ進む（変えた単位だけが書き直しになる）。
-1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す。0 で書いた設計から始めるときは `--design-from test` を付ける（既定は `design`。台帳に固定し、もう一方へは切り替わらない）。必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>` を付ける。選んだ出どころの契約が無い場合は拒否する。
+0. **テストの設計（実装の設計より先にテストを書くとき。loom の playbook の段 `test`）**: 設計の JSON を書き、`CLI design --state <stateDir> --repo <repo> --file <json> [--spec <仕様>...]` を流す。形は `{ "units": [{ "id": "U1", "title", "responsibility", "tests": [], "test_uses": [], "pins": [], "repros": [], "covers": [], "doc" }] }`（`covers` は goal の基準か制約の id。`--spec` を渡すと仕様の ID も挙げられ、`init --test-design` のケースがその単位へ渡る。渡さないと仕様の ID は拒む。`doc` はケースを書いた単位の文書の本文）。goal と合わない設計は、理由を返して何も書かずに拒む。直すときも同じコマンドで全体を出し直し、手順 2 へ進む（変えた単位だけが書き直しになる）。
+0b. **テストの設計の検査（機械検査 `test_design`。必要時）**: `CLI check-design --spec <仕様> --design <テストの設計の JSON> --out <file>` を流す。台帳も設計の契約も要らない。`<file>` には指摘の配列（層 `test`）が書かれ、loom の `--findings-file` にそのまま渡せる。仕様の全ての ID にケースがあること、ケースの `covers` が分け方に実在し、分け方の全ての値を覆うこと、分け方の仕様の ID をケースが確かめることを、1 つの欠けで止めずに全て返す。形は [references/design.md](references/design.md) の「テストの設計」。
+
+1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す。0 で書いた設計から始めるときは `--design-from test` を付ける（既定は `design`。台帳に固定し、もう一方へは切り替わらない）。必要に応じて `--test-design <file>`（`check-design` を通したテストの設計。テストの担当は単位の `covers` の仕様の ID を確かめるケースを `inputs.cases` で受ける）・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>` を付ける。選んだ出どころの契約が無い場合は拒否する。
 2. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'tests'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。
 3. **結果の取り込み**: Workflow の返り値をファイルに書き、`CLI ingest --state <stateDir> --call <call_id> --result <file>` を流してから手順 2 に戻る。
-4. **差し戻し（必要時）**: テストの欠陥で差し戻されたら `CLI rework --state <stateDir> --unit <id> --cause <text>`（または `--file <json>`）を流し、手順 2 に戻る。
+4. **差し戻し（必要時）**: テストの欠陥で差し戻されたら `CLI rework --state <stateDir> --unit <id> --cause <text>`（または `--file <json>`）を流し、手順 2 に戻る。ケースは init の `--test-design` で台帳に固定されるため、テストの設計を改めたら `check-design` を通した改訂を `--test-design <file>` で明示して渡す（付けなければ前のケースのまま）。ケースが変わる単位を全て `--unit` に含めないと拒む。
 
 ## Workflow を呼ぶ
 

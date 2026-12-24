@@ -1,14 +1,14 @@
 // test の CLI（references/design.md）。設計契約の code 単位のテストを実装より先に書き、out/test/status.json を出力する。
 // 台帳・契約・受け持ち変更照合は ledger の API だけを使う（INV-1・INV-2・INV-3）。
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd,
   testDesignAsDesign, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testDesignContract, testDesignProblems, testsTodo, unitList,
+  C, DEFAULT_CONFIG, applyRework, arr, casesForUnit, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testDesignContract, testDesignFindings, testDesignProblems, testsTodo, unitList,
 } from './test-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -18,21 +18,22 @@ const DESIGN_FILE = 'design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  design: ['state', 'repo', 'file'],
-  init: ['state', 'repo', 'design-from', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  design: ['state', 'repo', 'file', 'spec'],
+  init: ['state', 'repo', 'design-from', 'test-design', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  'check-design': ['spec', 'design', 'out'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
-  rework: ['state', 'unit', 'cause', 'file'],
+  rework: ['state', 'unit', 'cause', 'file', 'test-design'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
   config: ['state', 'max-unit-rounds', 'max-agents-total'],
   hint: ['state', 'text'],
   status: ['state'],
 }
-const REPEAT = new Set(['unit', 'cause'])
+const REPEAT = new Set(['spec', 'unit', 'cause'])
 
 const fail = (message, extra) => new LedgerError(message, extra)
 function parse(command, argv) {
@@ -145,10 +146,12 @@ function cmdDesign(o) {
   const goal = readContract(stateArg, KIND.GOAL)
   if (!goal || !goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約（out/goal/goal.json）が無いか照合されていない（先に goal を完了する）')
   const statIn = (f) => (existsSync(path.join(repo, f)) ? statSync(path.join(repo, f)) : null)
+  // --spec（仕様の段の生成物）を渡すと、単位の covers に仕様の ID も挙げられる（init --test-design のケースが単位へ渡る）。渡さなければ goal の基準だけ。
+  const specIds = arr(o.spec).length ? specIdsIn(arr(o.spec)) : []
   const H = ledgerOf(o)
   return H.withLock(() => {
     const problems = testDesignProblems(input, {
-      coverIds: coverIds(goal),
+      coverIds: [...coverIds(goal), ...specIds.map((x) => x.id)],
       invariants: invariantIds(goal),
       repros: reproIds(goal, readContract(stateArg, KIND.VERIFY_STATUS) || { symptom: [] }),
       inRepo: (f) => !!statIn(f)?.isFile(),
@@ -160,6 +163,36 @@ function cmdDesign(o) {
     H.writeContract(DESIGN_FILE, contract)
     return { ok: true, version: contract.version, units: contract.units.map((u) => ({ id: u.id, design_hash: u.design_hash })) }
   })
+}
+
+function readJsonFile(p, flag) {
+  const abs = path.resolve(p)
+  if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`${flag} が読めない: ${abs}`)
+  try { return JSON.parse(readFileSync(abs, 'utf8')) } catch (e) { throw fail(`${flag} を JSON として読めない: ${e.message}`) }
+}
+
+// --spec のファイルの仕様の ID。読めないか宣言行が無ければ拒む。
+function specIdsIn(files) {
+  const specs = files.map((p) => {
+    const abs = path.resolve(p)
+    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--spec が読めない: ${abs}`)
+    return abs
+  })
+  const specIds = specIdsOf(specs)
+  if (!specIds.length) throw fail(`--spec に仕様の ID の宣言行が無い: ${specs.join(', ')}`)
+  return specIds
+}
+
+// ---------------- check-design（機械検査 test_design） ----------------
+// テストの設計（--design）を仕様（--spec）に照らす。台帳を読まない（テストの設計は実装の設計より前の段で作る）。
+// --out には loom の --findings-file に渡す指摘の配列を書く。
+function cmdCheckDesign(o) {
+  if (!arr(o.spec).length) throw fail('--spec が要る')
+  const specIds = specIdsIn(arr(o.spec))
+  const designPath = path.resolve(need(o, 'design'))
+  const findings = testDesignFindings(readJsonFile(designPath, '--design'), specIds, designPath)
+  if (o.out !== undefined) writeFileSync(path.resolve(o.out), `${JSON.stringify(findings, null, 2)}\n`)
+  return { ok: true, check: 'test_design', spec_ids: specIds.map((x) => x.id), findings }
 }
 
 // ---------------- init ----------------
@@ -175,9 +208,12 @@ function cmdInit(o) {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
     max_unit_rounds: o['max-unit-rounds'] !== undefined ? posInt(o['max-unit-rounds'], 'max-unit-rounds') : DEFAULT_CONFIG.max_unit_rounds,
   }
+  // テストの設計（check-design を通したもの）。渡すと、テストの担当は単位の covers の仕様の ID を確かめるケースをここから受ける。
+  const testDesign = o['test-design'] !== undefined ? readJsonFile(o['test-design'], '--test-design') : null
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = newLedger({ design, designFrom: from, repo, roles, config })
+    if (testDesign) L.test_design = testDesign
     H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'test-cli.mjs')
@@ -419,6 +455,7 @@ function cmdQuery(o) {
           design: doc(u.file),
           architecture: L.arch_file === null ? null : doc(L.arch_file),
           causes: arr(u.causes),
+          ...(L.test_design ? { cases: casesForUnit(L.test_design, u) } : {}),
           answers: arr(L.answers),
           hints: H.hints(),
         },
@@ -489,11 +526,20 @@ function cmdRework(o) {
     req = { units, causes: Object.fromEntries(units.map((u) => [u, arr(o.cause)])) }
   }
   if (!req.units.length) throw fail('差し戻しの対象単位が 1 つも無い')
+  // 改めたテストの設計（check-design を通したもの）。台帳のケースは init で固定されるため、改訂は明示して渡す。
+  const testDesign = o['test-design'] !== undefined ? readJsonFile(o['test-design'], '--test-design') : null
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) throw fail('未回収の呼び出し（pending）が開いているため rework できない')
     for (const id of req.units) if (!L.units[id]) throw fail(`存在しない code 単位: ${id}`)
+    if (testDesign) {
+      // 対象外の単位のケースが変わると、通った単位が古いケースのまま残るため拒む。
+      const same = (u) => JSON.stringify(casesForUnit(L.test_design, u)) === JSON.stringify(casesForUnit(testDesign, u))
+      const stale = Object.entries(L.units).filter(([id, u]) => !req.units.includes(id) && !same(u)).map(([id]) => id)
+      if (stale.length) throw fail(`--test-design で対象外の単位のケースが変わる（--unit に含める）: ${stale.join(',')}`)
+      L.test_design = testDesign
+    }
     const r = applyRework(L, req)
     addEvent(L, { stage: 'rework', kind: 'rework_requested', text: `テスト差し戻し: units=[${r.touched.join(',')}]` })
     persist(H, L)
@@ -561,7 +607,7 @@ function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 const COMMANDS = {
-  design: cmdDesign, init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
+  design: cmdDesign, init: cmdInit, 'check-design': cmdCheckDesign, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   rework: cmdRework, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 

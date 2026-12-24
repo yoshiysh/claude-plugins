@@ -677,3 +677,89 @@ fn secrets_scanner_blocks_secret_in_intake_request() {
     assert_eq!(out["ac13_fallback"], json!(true));
     assert!(!state.path().join("out/request.json").exists());
 }
+
+/// 変わるもの 16: loom の黒板（`<stateDir>/out/fm-run/<run_id>`）に置いた状態は、黒板が対象のディレクトリの中にあっても walk に入れない。
+/// 前の run の状態（同じ `fm-run` の置き場）も、旧来の `.formal-method` も同じく外す。初回は state_dir がまだ無い。
+#[test]
+fn intake_excludes_blackboard_fm_run_store_from_directory_target() {
+    let ws = TempDir::new("fm2-bb-ws");
+    fs::write(ws.path().join("spec.md"), "# Spec\n").unwrap();
+    let store = ws.path().join("board/out/fm-run");
+    fs::create_dir_all(store.join("run-old/out")).unwrap();
+    fs::write(store.join("run-old/out/result.json"), "{}").unwrap();
+    fs::create_dir_all(ws.path().join(".formal-method/runs/r0")).unwrap();
+    fs::write(ws.path().join(".formal-method/runs/r0/x.json"), "{}").unwrap();
+    fs::write(ws.path().join("board/keep.md"), "keep\n").unwrap();
+    let state = store.join("run-new");
+
+    let out = call(
+        "intake",
+        &json!({
+            "state_dir": state.to_str().unwrap(),
+            "run_id": "run-new",
+            "workspace": ws.path().to_str().unwrap(),
+            "request": sample_request("."),
+            "created_at": TS
+        }),
+    );
+    assert_eq!(out["ok"], json!(true), "{out}");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(state.join("out/manifest.json")).unwrap())
+            .unwrap();
+    let t = &manifest["payload"]["targets"][0];
+    let mut paths: Vec<String> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_string())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, ["board/keep.md", "spec.md"], "{t}");
+    let excluded: Vec<&str> = t["excluded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(excluded.contains(&"board/out/fm-run/"), "{excluded:?}");
+    assert!(excluded.contains(&".formal-method/"), "{excluded:?}");
+}
+
+/// 変わるもの 16: `out/` の下でない `fm-run` という名の普通のディレクトリは外さない（この run の state_dir だけ外す）。
+#[test]
+fn intake_keeps_plain_fm_run_dir_outside_blackboard() {
+    let ws = TempDir::new("fm2-plain-ws");
+    let proj = ws.path().join("src/fm-run");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("lib.md"), "x\n").unwrap();
+    let state = proj.join("run-new");
+    let out = call(
+        "intake",
+        &json!({
+            "state_dir": state.to_str().unwrap(),
+            "run_id": "run-new",
+            "workspace": ws.path().to_str().unwrap(),
+            "request": sample_request("."),
+            "created_at": TS
+        }),
+    );
+    assert_eq!(out["ok"], json!(true), "{out}");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(state.join("out/manifest.json")).unwrap())
+            .unwrap();
+    let t = &manifest["payload"]["targets"][0];
+    let paths: Vec<&str> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"src/fm-run/lib.md"), "{t}");
+    let excluded: Vec<&str> = t["excluded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(!excluded.contains(&"src/fm-run/"), "{excluded:?}");
+}

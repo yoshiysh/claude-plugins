@@ -336,7 +336,7 @@ fn fetch_revision(
 fn walk_dir(
     dir: &Path,
     rel: &str,
-    real_ws_store: Option<&Path>,
+    stores: &[PathBuf],
     files: &mut Vec<FetchedFile>,
     unread: &mut Vec<Value>,
     excluded: &mut Vec<String>,
@@ -366,13 +366,13 @@ fn walk_dir(
             continue;
         }
         if st.is_dir() {
-            if let Some(store) = real_ws_store
-                && fs::canonicalize(&p).ok().as_deref() == Some(store)
+            if let Ok(real) = fs::canonicalize(&p)
+                && stores.contains(&real)
             {
                 excluded.push(format!("{r}/"));
                 continue;
             }
-            walk_dir(&p, &r, real_ws_store, files, unread, excluded);
+            walk_dir(&p, &r, stores, files, unread, excluded);
             continue;
         }
         if !st.is_file() {
@@ -384,7 +384,68 @@ fn walk_dir(
     }
 }
 
+/// 対象の walk から外す fm-run の状態の置き場（canonical）。旧来の `<workspace>/.formal-method` と、
+/// この run の state_dir、黒板の置き場（state_dir の親が `out/fm-run` のとき、その親。前の run の状態も入る）。
+/// state_dir は初回の intake ではまだ無いので、存在する最も近い祖先で canonical にしてから残りを足す。
+fn state_stores(workspace: &Path, state_dir: &Path) -> Vec<PathBuf> {
+    let mut stores = Vec::new();
+    if let Ok(p) = fs::canonicalize(workspace.join(".formal-method")) {
+        stores.push(p);
+    }
+    if let Some(sd) = canonical_lenient(state_dir) {
+        if let Some(parent) = sd.parent()
+            && parent.file_name().is_some_and(|n| n == "fm-run")
+            && parent
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == "out")
+        {
+            stores.push(parent.to_path_buf());
+        }
+        stores.push(sd);
+    }
+    stores
+}
+
+fn canonical_lenient(p: &Path) -> Option<PathBuf> {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(p)
+    };
+    let mut rest = Vec::new();
+    let mut cur = abs.as_path();
+    loop {
+        if let Ok(real) = fs::canonicalize(cur) {
+            let mut out = real;
+            for c in rest.iter().rev() {
+                out.push(c);
+            }
+            return Some(out);
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name.to_os_string());
+                cur = parent;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// 旧来の公開の口。外す置き場は `<workspace>/.formal-method` だけ。
 pub fn fetch_target(t: &Value, workspace: &Path) -> Result<FetchedTarget, (&'static str, String)> {
+    let stores: Vec<PathBuf> = fs::canonicalize(workspace.join(".formal-method"))
+        .into_iter()
+        .collect();
+    fetch_target_excluding(t, workspace, &stores)
+}
+
+pub fn fetch_target_excluding(
+    t: &Value,
+    workspace: &Path,
+    stores: &[PathBuf],
+) -> Result<FetchedTarget, (&'static str, String)> {
     let loc = t["location"].as_str().unwrap_or("");
     let mut path = if loc.starts_with("file://") || loc.starts_with("FILE://") {
         decode_file_uri(loc).ok_or((
@@ -426,7 +487,6 @@ pub fn fetch_target(t: &Value, workspace: &Path) -> Result<FetchedTarget, (&'sta
         return fetch_revision(t, &path, resolved_location);
     }
 
-    let real_ws_store = fs::canonicalize(workspace.join(".formal-method")).ok();
     let mut files = Vec::new();
     let mut unread = Vec::new();
     let mut excluded = Vec::new();
@@ -442,14 +502,7 @@ pub fn fetch_target(t: &Value, workspace: &Path) -> Result<FetchedTarget, (&'sta
         if fs::read_dir(&path).is_err() {
             return Err(("target_unavailable", "根のディレクトリを読めない".into()));
         }
-        walk_dir(
-            &path,
-            "",
-            real_ws_store.as_deref(),
-            &mut files,
-            &mut unread,
-            &mut excluded,
-        );
+        walk_dir(&path, "", stores, &mut files, &mut unread, &mut excluded);
     } else {
         return Err((
             "target_unavailable",
@@ -699,9 +752,10 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
     if problems.is_empty()
         && let Some(tarr) = req.get("targets").and_then(Value::as_array)
     {
+        let stores = state_stores(&workspace, Path::new(state_dir_str));
         for (i, t) in tarr.iter().enumerate() {
             let tid = t["id"].as_str().unwrap_or("").to_string();
-            match fetch_target(t, &workspace) {
+            match fetch_target_excluding(t, &workspace, &stores) {
                 Ok(ft) => {
                     let mut idx_files = BTreeMap::new();
                     for f in &ft.files {

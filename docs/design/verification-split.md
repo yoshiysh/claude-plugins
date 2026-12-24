@@ -50,7 +50,7 @@
 
 ## 状態空間の境界と契約ファイル
 
-1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
+1 つの検証作業の状態は `stateDir` に置く。置き場は loom の run から呼ばれたか単独かで変わり、規則の正本は [fm-run の「状態の置き場」](../../plugins/loom/skills/fm-run/SKILL.md#状態の置き場) とする。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
 
 ```mermaid
 flowchart TD

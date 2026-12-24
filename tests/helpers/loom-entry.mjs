@@ -89,10 +89,15 @@ export function routerDir(pluginDir) {
 }
 
 // fm-run の SKILL.md が内部スキルとして挙げる名前（`loom:fm-*`）。
+// 内部スキル: fm-run が呼ぶ fm-*（fm-run の本文の loom:fm-<名前>）と、description が自分を「内部スキル」と書くもの
+// （create の prd・spec の段の triage・flow・settle・draft）。fm-run 自身は司令塔で、索引に載る。
 export function internalSkills(pluginDir) {
+  const out = new Set()
   const f = path.join(pluginDir, 'skills', 'fm-run', 'SKILL.md')
-  if (!existsSync(f)) return []
-  return [...new Set([...readFileSync(f, 'utf8').matchAll(/loom:(fm-[a-z0-9-]+)/g)].map((m) => m[1]))].filter((n) => n !== 'fm-run').sort()
+  if (existsSync(f)) for (const m of readFileSync(f, 'utf8').matchAll(/loom:(fm-[a-z0-9-]+)/g)) out.add(m[1])
+  for (const d of skillDirs(pluginDir)) if ((readSkill(pluginDir, d).fields.description ?? '').includes('内部スキル')) out.add(d)
+  out.delete('fm-run')
+  return [...out].sort()
 }
 
 // agents/openai.yaml の最上位の区画 policy の直下の allow_implicit_invocation の値（無ければ null）。
@@ -173,7 +178,7 @@ export function checkIndex(pluginDir) {
     if (seen.has(name)) out.push(problem('duplicate', name))
     seen.add(name)
     if (!(c[1] ?? '').trim()) out.push(problem('empty-when', name))
-    if (internal.has(name)) out.push(problem('internal', name, 'fm-run の内部スキル'))
+    if (internal.has(name)) out.push(problem('internal', name, '内部スキル'))
     else if (!want.has(name)) out.push(problem('extra', name))
   }
   for (const n of want) if (!seen.has(n)) out.push(problem('missing', n))

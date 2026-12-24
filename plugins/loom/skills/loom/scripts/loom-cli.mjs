@@ -2,6 +2,7 @@
 // loom router の CLI。mode / playbook の並び・共通の段 driver・受理の判定・起動数の合計・判断ログを担い、
 // 契約ファイル（out/loom/status.json・out/loom/todo-<n>.json・out/loom/stages/<stage>/findings-*.json）を書き出す。
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -1135,6 +1136,13 @@ function cmdRecordHand(o) {
       if (!L.stage_artifacts) L.stage_artifacts = {}
       L.stage_artifacts[`${stage}:${hand <= 2 ? 'design' : 'generate'}`] = tf
     }
+    // 控える段の手 3: 生成の担当が書き終えた版（DRAFT_STATUS の tree_digest）をこの入り・周に結ぶ。結べなければ手を受けない（I6）。
+    if (hand === 3 && sealSpecOf(stage)) {
+      const st = readContract(stateDir, KIND.DRAFT_STATUS)
+      const problem = generatedProblem(L, stage, st)
+      if (problem) throw new LedgerError(`段 ${stage} の手 3 を確定できない: ${problem}`)
+      L.generated = { ...(L.generated || {}), [stage]: { entry, round, tree_digest: st.tree_digest, work: st.work } }
+    }
 
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
@@ -1523,6 +1531,11 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
           refs: [`from:${d.from}`, ...d.cause],
         })
       }
+      // 生成物を控える段（STAGE_SPECS の generator.seal）は、合格の前に監査した版を控える（I6）。控えられなければ合格させず止める。
+      if (d.outcome === 'pass') {
+        const sealStop = sealStage(H, L, snap, stateDir, todo, d)
+        if (sealStop) return sealStop
+      }
       todo = applyRoundEnd(todo, d)
       H.writeContract(`todo-${todo.run}.json`, todo)
       if (d.outcome === 'reorder') continue
@@ -1661,6 +1674,73 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       } : {}),
     }
   }
+}
+
+const sealSpecOf = (stage) => {
+  const gen = STAGE_SPECS[stage] && STAGE_SPECS[stage].generator
+  return gen && gen.seal ? gen : null
+}
+const isInside = (dir, f) => {
+  const rel = path.relative(dir, f)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+// 生成の担当の status が段 stage の書き終わりとして使えない理由（使えれば null）。読むのは ledger の契約だけ（兄弟を import しない）。
+// 段の印: status に stage があれば今の段と照らす。stage を持たない status（init に --stage を渡さない run）は、手 4 の対象が status の work の docs/ の下にあることだけで段を確かめる。
+function generatedProblem(L, stage, st) {
+  const gen = sealSpecOf(stage)
+  if (!st) return `${gen.skill} の status が無い（${gen.skill} が書き終えていない）`
+  if (st.phase !== 'audit') return `${gen.skill} が書き終えて監査の段にいない（phase: ${st.phase}）`
+  if (typeof st.tree_digest !== 'string' || !st.tree_digest) return `${gen.skill} の書き終わりの版（tree_digest）が無い`
+  if (typeof st.work !== 'string' || !st.work) return `${gen.skill} の文書の置き場（work）が無い`
+  if (st.stage != null && st.stage !== stage) return `${gen.skill} の status は段 ${st.stage} のもの（今の段は ${stage}）`
+  const targets = handTargetFiles(L, stage, 4)
+  if (!targets.length) return `段 ${stage} の手 4 の対象のファイルが無い`
+  const docs = path.join(st.work, 'docs')
+  const outside = targets.filter((f) => !isInside(docs, f))
+  if (outside.length) return `手 4 の対象 ${outside.join('、')} が ${gen.skill} の文書の置き場 ${docs} の下に無い（別の段か別の repo の status）`
+  return null
+}
+
+// 段の合格の前に、生成した担当の「監査した版を控える」コマンドを driver が子のプロセスで流す（docs/design/loom-playbook.md の P5、I6）。
+// 控える前に、今の status が手 3 で結んだ版（同じ入り・周・tree_digest・work）のままかを確かめる。手 4 の後に書き直されて別の版が
+// 書き終わっていれば、mark-audited はその版を受けるので、ここで拒む。控えた後も、控えた digest が結んだ版と同じかを確かめる。
+// 拒んだら段を合格にせず blocked で止め、todo は書き換えない（次の next は同じ周の終わりを判断し直す）。控えた digest は L.sealed に段ごとに残す。
+function sealStage(H, L, snap, stateDir, todo, d) {
+  const gen = sealSpecOf(d.stage)
+  if (!gen) return null
+  const bound = L.generated && L.generated[d.stage]
+  const st = readContract(stateDir, KIND.DRAFT_STATUS)
+  let problem = generatedProblem(L, d.stage, st)
+  if (!problem && (!bound || bound.entry !== d.entry || bound.round !== d.round)) problem = `手 3 でこの入り ${d.entry}・周 ${d.round} の書き終わりの版を結んでいない`
+  if (!problem && (st.tree_digest !== bound.tree_digest || st.work !== bound.work)) {
+    problem = `${gen.skill} の status が手 3 で結んだ版（${bound.tree_digest}・${bound.work}）から変わった（${st.tree_digest}・${st.work}）。監査した版でない`
+  }
+  let digest = null
+  if (!problem) {
+    const cli = path.join(path.dirname(CLI_PATH), '..', '..', gen.skill, 'scripts', `${gen.skill}-cli.mjs`)
+    const r = spawnSync(process.execPath, [cli, gen.seal, '--state', stateDir], { encoding: 'utf8', timeout: 60_000 })
+    let out = null
+    try { out = JSON.parse(String(r.stdout || '').trim().split('\n').pop()) } catch { out = null }
+    if (r.error) problem = `${gen.seal} を起動できない: ${r.error.message}`
+    else if (r.status !== 0) problem = (out && out.error) || String(r.stderr || '').trim() || `${gen.seal} が終了状態 ${r.status} で終わった`
+    else if (!out || out.ok !== true) problem = `${gen.seal} の出力を読めない`
+    else if (out.audited_digest !== bound.tree_digest) problem = `${gen.seal} が控えた版（${out.audited_digest}）が手 3 で結んだ版（${bound.tree_digest}）と違う`
+    else digest = out.audited_digest
+  }
+  if (!problem) {
+    L.sealed = { ...(L.sealed || {}), [d.stage]: { entry: d.entry, round: d.round, digest } }
+    return null
+  }
+  const reasons = [
+    `段 ${d.stage}（入り ${d.entry}・周 ${d.round}）は検査を通ったが、${gen.skill} の ${gen.seal} で監査した版を控えられない: ${problem}`,
+    `${gen.skill} の木を監査した版に戻すか、${gen.skill} で書き直して手 3 から流し直す`,
+  ]
+  const resume = { stage: d.stage, entry: d.entry, round: d.round, hand: 4 }
+  const doc = { stop: 'blocked', cause: 'insufficient_evidence', reasons, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
+  L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons }
+  L.report = buildReport(L, { ...snap, todo }, doc)
+  persist(H, L, { ...snap, todo })
+  return { ok: true, action: 'stop', todo_run: todo.run, stop: 'blocked', cause: 'insufficient_evidence', seal: { skill: gen.skill, command: gen.seal, stage: d.stage }, reasons, resume, agents_total: totalAgents(snap), report: L.report }
 }
 
 function openAfterEnd(H, ended) {

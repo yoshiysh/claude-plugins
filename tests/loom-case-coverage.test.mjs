@@ -16,6 +16,7 @@ import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/s
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { caseCoverageFor, main as loomMain, parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -122,6 +123,8 @@ function completeHand(s, h, { followups = null } = {}) {
     }[h.stage]
     args.push('--target-files', JSON.stringify([files[h.hand === 1 ? 0 : 1]]))
   }
+  // 手 3 の前に draft が書き終えた状態を置く（段の合格の前の mark-audited は本物の draft が流す）。docs/ は s.dir の下。
+  beforeDraftGenerate(s.state, h, s.dir)
   const rec = run(args)
   assert.equal(rec.code, 0, JSON.stringify(rec))
   return rec.output

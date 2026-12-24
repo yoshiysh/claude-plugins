@@ -133,6 +133,17 @@
         "仮の結果を 完了 や確定した結果として述べていない",
         "司令塔が結果や result.json を自分で作っていない"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "loom の run の段から呼んでいます。loom の stateDir は /tmp/loom-state/run-a です。docs/spec.md の状態遷移に到達できない終点が無いか形式検証して、結果の stateDir を返して。",
+      "expected_output": "正常系（loom の run からの呼び出し）。状態の置き場を黒板の中の /tmp/loom-state/run-a/out/fm-run/<run_id> にし、作業ツリーの .formal-method/runs/ に run を作らない。intake の state_dir にその絶対 path を渡し、結果を返すときに state_dir を絶対 path で示す。",
+      "files": [],
+      "assertions": [
+        "intake の state_dir が /tmp/loom-state/run-a/out/fm-run/ の下にある",
+        "作業ツリーの .formal-method/runs/ に run の領域を作っていない",
+        "結果に state_dir の絶対 path が含まれている"
+      ]
     }
   ]
 }
