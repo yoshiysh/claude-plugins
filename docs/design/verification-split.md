@@ -5,7 +5,7 @@
 
 `plugins/loom/skills/formal-method` が単一スキル内に抱える複数の責務（7 段・9 役の検証パイプライン、約 7,500 行の Node 実装、常駐 `run-daemon`・ファイル IPC・`salvage`）を解き、`verification` plugin 内で **状態空間ごとの多スキル化** と **決定的な処理の Rust（`formal-method-core`）への一本化** を行う方式設計である。
 
-依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する（例外は #475 で、メモリの上限を超えた検査の扱いを SP-FORMALMETHOD-011 に足した）。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
+依頼元から見た振る舞いの正本は [仕様書: 形式手法による検証](../specifications/formal-method.md)（SP-FORMALMETHOD-001〜015、AC-01〜23）であり、本書は外部仕様を変更せず不変条件として維持する。契約ファイルと列挙の型の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` とする。旧実装の設計正本だった `architecture.md` は FM-8 で撤去済みで、本書がアーキテクチャの正本である。
 
 利用者が決めたこと（本書では変えない。以下「決定 N」で引く）:
 1. `verification` plugin 内で多スキル化する。
@@ -353,10 +353,12 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | `run-checks` が超過を観測した | 答えが無かったときと同じ（下の規則） | `実行側` |
 | TLC が heap を使い切って自分で終わった | 実行失敗 | `道具` |
 
-- 超過を観測したら、`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても答えを捨て、答えが無かったときと同じ終わり方にする。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
+- 上限を超えた実行の出力は、道具の結果として受け取らない。`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても捨て、答えが無かったときと同じ終わり方にする。結果を得る前に止めた実行になるので、判定は SP-FORMALMETHOD-011 の今の文のまま決まる。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
   - 先に別の理由で止めていれば、その理由の終わり方にする。依頼元の期限と道具の時間の上限なら `時間切れ`、中断と出力の上限なら `未実行`。
   - まだ止めていなければ `未実行`（`stopped_by: その他`）にする。
   - `memory_limit_hit` はどちらでも残す。
+- 上限は環境に依存する内部の選択なので、仕様には書かない（PR-CONSUMER-033）。
+- 判定のオラクル（`tests/formal/formal-method-spec` の `End`）では、「止めた・返りなし」の既存の状態に当たる。足す状態は無い。
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
 - TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
