@@ -140,7 +140,7 @@ pub trait SolverAdapter: Send + Sync {
         Vec::new()
     }
 
-    /// 実行の後、証明の根拠を読んで終わり方を確定する（Lean・Isabelle）。
+    /// 実行の後、終わり方を確定する（Lean・Isabelle は証明の根拠を読み、TLC は変異の判定の向きを入れ替える）。
     fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
@@ -184,7 +184,8 @@ pub trait SolverAdapter: Send + Sync {
     }
 
     /// 成功した性質に節の切り取り（静的確認）を当てられない理由。当てられる adapter は `None`。
-    fn no_static_check_reason(&self) -> Option<&'static str> {
+    /// `mutation_ids` は、計画でその検査を検出器とする変異。
+    fn no_static_check_reason(&self, _mutation_ids: &[&str]) -> Option<String> {
         None
     }
 

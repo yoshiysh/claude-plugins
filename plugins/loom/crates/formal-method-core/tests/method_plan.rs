@@ -264,28 +264,146 @@ fn a_reason_code_the_recorded_facts_do_not_give_is_a_defect() {
     assert!(has(&call("check-plan", &input), "selection-facts:p1"));
 }
 
+/// tlc の性質 mp1（q/mp1.tla・q/mp1.cfg）を chk1 が確かめる、sanity も変異も無い計画。
+/// chk1 の入力には、最後に補助の Aux.tla（同名が 2 つ）と、.tla・.cfg でない notes.txt も置く。
+fn tlc_plan() -> Value {
+    let refs = [
+        "q/mp1.tla",
+        "q/mp1.cfg",
+        "q/a/Aux.tla",
+        "q/b/Aux.tla",
+        "q/notes.txt",
+    ];
+    let mut input = plan_input(tlc_choice(), Some("tlc"), "x");
+    input["plan"]["checks"][0]["input_refs"] = json!(refs);
+    input["models"][0]["query_ref"] = json!("q/mp1.tla");
+    input["models"][0]["config_ref"] = json!("q/mp1.cfg");
+    input["smt_files"] = refs.iter().map(|r| (r.to_string(), json!("x"))).collect();
+    input
+}
+
+fn mutation(mutation_ref: &str) -> Value {
+    json!({ "id": "mut-p1", "property_id": "mp1", "detector_check_id": "chk1",
+        "mutation_ref": mutation_ref, "expected_violation": "sat" })
+}
+
+fn sanity() -> Value {
+    json!({ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/mp1.tla"],
+        "expected": "sat", "tool_time_limit_seconds": 30 })
+}
+
+/// 変異は z3 と tlc だけ、sanity は z3 だけに置ける。
 #[test]
-fn sanity_and_mutations_are_z3_only() {
-    // tlc の性質: sanity は要らない（missing-sanity を出さない）。tlc の計画が ok になる
-    let tlc_plan = || {
-        let mut i = plan_input(tlc_choice(), Some("tlc"), "x");
-        i["plan"]["checks"][0]["input_refs"] = json!(["q/mp1.smt2", "q/mp1.cfg"]);
-        i["models"][0]["config_ref"] = json!("q/mp1.cfg");
-        i
-    };
+fn mutations_are_for_z3_and_tlc_and_sanity_is_for_z3_only() {
+    // tlc の性質は sanity も変異も無くてよい（missing-sanity を出さない）
     let out = call("check-plan", &tlc_plan());
     assert_eq!(out["ok"], json!(true), "{:?}", keys(&out));
     assert!(out["missing_sanity"].as_array().unwrap().is_empty());
-    // tlc の性質に sanity・変異を置くと欠陥（z3 の SMT として走ってしまう）
+
+    // tlc の sanity は z3 の SMT として走ってしまう
     let mut input = tlc_plan();
-    input["plan"]["sanity"] = json!([{ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/mp1.smt2"],
-        "expected": "sat", "tool_time_limit_seconds": 30 }]);
-    input["plan"]["mutations"] = json!([{ "id": "mut-p1", "property_id": "mp1", "detector_check_id": "chk1",
-        "mutation_ref": "q/m.smt2", "expected_violation": "sat" }]);
-    input["smt_files"]["q/m.smt2"] = json!(SMT_OK);
-    let out = call("check-plan", &input);
-    assert!(has(&out, "sanity-adapter:s1"), "{:?}", keys(&out));
-    assert!(has(&out, "mutation-adapter:mut-p1"), "{:?}", keys(&out));
+    input["plan"]["sanity"] = json!([sanity()]);
+    assert!(has(&call("check-plan", &input), "sanity-adapter:s1"));
+
+    for adapter in ["lean", "isabelle"] {
+        let mut input = tlc_plan();
+        input["plan"]["checks"][0]["adapter"] = json!(adapter);
+        input["plan"]["sanity"] = json!([sanity()]);
+        input["plan"]["mutations"] = json!([mutation("out/mutations/mut-p1/mp1.tla")]);
+        input["smt_files"]["out/mutations/mut-p1/mp1.tla"] = json!("x");
+        let out = call("check-plan", &input);
+        for key in ["mutation-adapter:mut-p1", "sanity-adapter:s1"] {
+            assert!(has(&out, key), "{adapter}: {key}: {:?}", keys(&out));
+        }
+    }
+}
+
+/// tlc の変異に当てる照合の全部。欠陥はちょうどその 1 件で、SMT 用の検査（mutation-smt など）は混ざらない。
+#[test]
+fn a_tlc_mutation_replaces_exactly_one_input_of_its_detector() {
+    let with = |file: &str| mutation(&format!("out/mutations/mut-p1/{file}"));
+    let changed = |field: &str, value: &str| {
+        let mut m = with("mp1.tla");
+        m[field] = json!(value);
+        m
+    };
+    let cases = [
+        (".tla の変異", with("mp1.tla"), None),
+        (".cfg の変異", with("mp1.cfg"), None),
+        (
+            "本文が無い",
+            changed("mutation_ref", "out/mutations/absent/mp1.tla"),
+            Some("mutation-missing:mut-p1"),
+        ),
+        (
+            "違反を期待しない",
+            changed("expected_violation", "unsat"),
+            Some("mutation-expected:mut-p1"),
+        ),
+        (
+            "同じ名前の入力が無い",
+            with("Other.tla"),
+            Some("mutation-input:mut-p1"),
+        ),
+        (
+            "同じ名前の入力が 2 つ",
+            with("Aux.tla"),
+            Some("mutation-input:mut-p1"),
+        ),
+        (
+            ".tla でも .cfg でもない",
+            with("notes.txt"),
+            Some("mutation-input:mut-p1"),
+        ),
+        (
+            "検出器が計画に無い",
+            changed("detector_check_id", "absent"),
+            Some("mutation-detector:mut-p1"),
+        ),
+    ];
+    for (label, m, defect) in cases {
+        let mut input = tlc_plan();
+        for file in ["mp1.tla", "mp1.cfg", "Other.tla", "Aux.tla", "notes.txt"] {
+            input["smt_files"][format!("out/mutations/mut-p1/{file}")] = json!("y");
+        }
+        input["plan"]["mutations"] = json!([m]);
+        let out = call("check-plan", &input);
+        assert_eq!(keys(&out), Vec::from_iter(defect), "{label}");
+        assert_eq!(out["ok"], json!(defect.is_none()), "{label}");
+    }
+}
+
+/// z3 の変異も、違反（sat）を期待するものだけ。ほかの SMT の照合は続ける。
+#[test]
+fn a_z3_mutation_must_expect_a_violation() {
+    let unnamed = "(assert true)\n(check-sat)\n";
+    let cases: [(&str, &str, &[&str]); 3] = [
+        ("sat", SMT_OK, &[]),
+        ("unsat", SMT_OK, &["mutation-expected:mut-p1"]),
+        (
+            "unsat",
+            unnamed,
+            &[
+                "mutation-expected:mut-p1",
+                "mutation-names:mut-p1",
+                "mutation-unnamed:mut-p1",
+            ],
+        ),
+    ];
+    for (expected, text, defects) in cases {
+        let mut input = plan_input(z3_choice(), None, SMT_OK);
+        input["models"][0]["clause_names"] = json!(["c1"]);
+        let mut s = sanity();
+        s["input_refs"] = json!(["q/mp1.smt2"]);
+        input["plan"]["sanity"] = json!([s]);
+        let mut m = mutation("q/mut.smt2");
+        m["expected_violation"] = json!(expected);
+        input["plan"]["mutations"] = json!([m]);
+        input["smt_files"]["q/mut.smt2"] = json!(text);
+        let mut got = keys(&call("check-plan", &input));
+        got.sort();
+        assert_eq!(got, defects, "{expected}: {text}");
+    }
 }
 
 /// m1 の性質 mp1 は p1・p3、mp3 は p1、mp4 は p3、別のモデル m2 の性質 mp2 は p2 に対応する。

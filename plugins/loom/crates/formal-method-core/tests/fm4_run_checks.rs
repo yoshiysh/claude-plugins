@@ -75,14 +75,14 @@ case "$INPUT" in
       echo ")"
     fi
     ;;
-  *"mut_unsat_marker"*)
-    # prefix の共通宣言が引き継がれていれば unsat を返す
+  *"mut_shared_marker"*)
+    # 検出器の前段（shared.smt2）の宣言が引き継がれていれば sat を返す
     case "$INPUT" in
-      *"shared_decl"*)
-        echo "unsat"
+      *"declare-const shared_decl"*)
+        echo "sat"
         ;;
       *)
-        echo "sat"
+        echo "unsat"
         ;;
     esac
     ;;
@@ -141,8 +141,8 @@ exit 0
     )
     .unwrap();
     fs::write(
-        dir.join("q/mut-unsat.smt2"),
-        "(assert (! (< shared_decl 0) :named mut_unsat_marker))\n(check-sat)\n",
+        dir.join("q/mut-shared.smt2"),
+        "(assert (! (< shared_decl 0) :named mut_shared_marker))\n(check-sat)\n",
     )
     .unwrap();
 
@@ -252,11 +252,11 @@ exit 0
                     "expected_violation": "sat"
                 },
                 {
-                    "id": "mut-unsat",
+                    "id": "mut-shared",
                     "property_id": "mp-ok",
                     "detector_check_id": "chk-ok",
-                    "mutation_ref": "q/mut-unsat.smt2",
-                    "expected_violation": "unsat"
+                    "mutation_ref": "q/mut-shared.smt2",
+                    "expected_violation": "sat"
                 }
             ]
         }
@@ -331,8 +331,8 @@ exit 0
         );
     }
 
-    // 1d. mutations: expected_violation=sat と expected_violation=unsat（検出器の前段 shared.smt2 引き継ぎ）の両方が成功
-    for id in ["mut-sat", "mut-unsat"] {
+    // 1d. mutations: 前段の要らない変異と、検出器の前段 shared.smt2 を引き継ぐ変異の両方が成功
+    for id in ["mut-sat", "mut-shared"] {
         let m: Value =
             serde_json::from_slice(&fs::read(dir.join(format!("out/checks/{id}.json"))).unwrap())
                 .unwrap();

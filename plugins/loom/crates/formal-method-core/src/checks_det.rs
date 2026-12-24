@@ -3,7 +3,7 @@
 
 use crate::adapter_isabelle::{ProofResult, ReturnTo};
 use crate::error::InputError;
-use crate::missing_checks::{MissingCheck, missing_checks};
+use crate::missing_checks::{DETECTION_UNCONFIRMED, MissingCheck, PlanRecords};
 use crate::schema;
 use crate::types;
 use crate::verdict::{
@@ -251,20 +251,22 @@ struct AggregateInput {
     has_unrunnable: bool,
 }
 
-/// 計画の検査のうち記録の無いもの。計画を照らせなければ `None`。
+/// 計画の検査のうち記録の無いもの（計画を照らせなければ `None`）と、照らした計画と記録（計画が無くても `None`）。
 /// 照らせないまま検査の判定を受け取ると欠けを見落とすので、判定があれば拒む。
-fn missing_checks_of(input: &AggregateInput) -> Result<Option<Vec<MissingCheck>>, InputError> {
+fn compare_with_plan(
+    input: &AggregateInput,
+) -> Result<(Option<Vec<MissingCheck>>, Option<PlanRecords>), InputError> {
     let state_dir = Path::new(&input.state_dir);
     let compared = if state_dir.is_dir() {
-        missing_checks(state_dir)
+        PlanRecords::load(state_dir)
     } else {
         Err(InputError::new("state_dir がディレクトリでない"))
     };
     let judged = |p: &AggregatePropertyItem| !p.facts.check_verdicts.is_empty();
     let reason = match compared {
-        Ok(Some(missing)) => return Ok(Some(missing)),
-        Ok(None) if !input.properties.iter().any(judged) => return Ok(Some(Vec::new())),
-        Err(_) if !input.properties.iter().any(judged) => return Ok(None),
+        Ok(Some(records)) => return Ok((Some(records.missing()), Some(records))),
+        Ok(None) if !input.properties.iter().any(judged) => return Ok((Some(Vec::new()), None)),
+        Err(_) if !input.properties.iter().any(judged) => return Ok((None, None)),
         Ok(None) => "計画が無い".to_string(),
         Err(e) => e.line(),
     };
@@ -276,9 +278,10 @@ fn missing_checks_of(input: &AggregateInput) -> Result<Option<Vec<MissingCheck>>
 
 /// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
 /// 記録の無い検査は、始めていない検査として、当たる性質の判定に `未実行` を足す。
+/// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
-    let missing = missing_checks_of(&parsed)?;
+    let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
     let gaps = missing.as_deref().unwrap_or_default();
     // どの性質の検査か分からない欠けは、検査で得たどの成功も裏づけられない
@@ -289,6 +292,21 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut required_verdicts = Vec::new();
 
     for p in &mut parsed.properties {
+        let mut detection = records.as_ref().map(|r| r.detection(&p.id));
+        // 判定を渡さない性質の記録は前の入力のものでありうるので、検出の根拠にしない
+        if let Some(d) = detection.as_mut()
+            && p.facts.check_verdicts.is_empty()
+        {
+            d.status = DETECTION_UNCONFIRMED;
+            d.confirmed = false;
+        }
+        if let Some(d) = detection.as_ref().filter(|d| !d.mutation_ids.is_empty()) {
+            p.facts.detection_performed = true;
+            p.facts.detection_confirmed = d.confirmed;
+            if d.status == DETECTION_UNCONFIRMED {
+                parsed.detection_unconfirmed += 1;
+            }
+        }
         let mut vs = property_verdicts(&p.facts)?;
         let affected = gaps.iter().any(|m| m.affected_properties.contains(&p.id));
         if affected || (unresolved && !p.facts.check_verdicts.is_empty() && is_success(&vs)) {
@@ -301,6 +319,8 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             "id": p.id,
             "verdict": vs,
             "is_success": success,
+            "detection": detection
+                .map(|d| json!({ "status": d.status, "mutation_ids": d.mutation_ids })),
         }));
     }
 

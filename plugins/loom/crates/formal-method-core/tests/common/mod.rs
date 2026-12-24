@@ -6,6 +6,7 @@
 pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;
+pub mod tlc;
 
 use serde_json::Value;
 use std::io::Write;

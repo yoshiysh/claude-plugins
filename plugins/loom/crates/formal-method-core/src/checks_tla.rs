@@ -125,6 +125,25 @@ fn parse_cfg(text: &str) -> Cfg {
     cfg
 }
 
+/// TLC の変異が置き換える、検出器の `input_refs` の位置。ファイル名が同じ `.tla` か `.cfg` がちょうど 1 つのときだけ決まる。
+/// MODULE 名と cfg の同名の制約で、変異もファイル名を変えられないので、名前で決める。
+pub(crate) fn mutated_input<'a>(
+    mutation_ref: &str,
+    detector_refs: impl IntoIterator<Item = &'a str>,
+) -> Option<usize> {
+    let file_name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let name = file_name(mutation_ref);
+    if !(name.ends_with(".tla") || name.ends_with(".cfg")) {
+        return None;
+    }
+    let mut same = detector_refs
+        .into_iter()
+        .enumerate()
+        .filter(|(_, r)| file_name(r) == name);
+    let (at, _) = same.next()?;
+    same.next().is_none().then_some(at)
+}
+
 /// 1 つの性質の tla+ モデルを照らす。`query_ref` が `.tla`、`config_ref` が `.cfg`。
 pub fn check_property(
     pid: &str,

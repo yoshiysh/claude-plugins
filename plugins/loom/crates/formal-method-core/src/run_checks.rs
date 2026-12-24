@@ -8,6 +8,7 @@
 use crate::adapter_isabelle::{self, ModelTarget, ProofReport, ProofResult, Rejection};
 use crate::adapter_lean;
 use crate::checks_lean;
+use crate::checks_tla::{self, mutated_input};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC};
@@ -61,7 +62,7 @@ struct RunChecksInput {
     now: Option<String>,
 }
 
-/// 検査が使う adapter の既定（計画の検査に `adapter` が無いとき・sanity・mutation）。
+/// 検査が使う adapter の既定（計画の検査に `adapter` が無いとき・sanity・tlc 以外の検出器の変異）。
 const DEFAULT_ADAPTER: &str = "z3";
 
 pub(crate) struct PlannedCheck {
@@ -76,6 +77,10 @@ pub(crate) struct PlannedCheck {
     tool_time_limit_seconds: u64,
     pub(crate) depends_on: Vec<String>,
     input_refs: Vec<String>,
+    /// 変異のときだけ、違反を見つけるべき検査。
+    pub(crate) detector_check_id: Option<String>,
+    /// TLC の変異の（置き換えた検出器の入力, 変異の入力）。置き換え先が決まらなければ `None` で、流す前に拒む。
+    replaced_input: Option<(String, String)>,
 }
 
 impl PlannedCheck {
@@ -84,6 +89,11 @@ impl PlannedCheck {
             self.model_id.clone().unwrap_or_default(),
             self.target_id.clone().unwrap_or_default(),
         )
+    }
+
+    /// 違反（`sat`）を期待しない変異。答えが期待と合っても検出を示さない。
+    pub(crate) fn is_mutation_without_violation(&self) -> bool {
+        self.kind == "mutation" && self.expected != "sat"
     }
 }
 
@@ -229,7 +239,6 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
 pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputError> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut checks_by_id: BTreeMap<String, (u64, Vec<String>)> = BTreeMap::new();
 
     if let Some(checks) = payload.get("checks").and_then(Value::as_array) {
         for c in checks {
@@ -286,7 +295,6 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
                         .collect()
                 })
                 .unwrap_or_default();
-            checks_by_id.insert(id.clone(), (tool_time_limit_seconds, input_refs.clone()));
             out.push(PlannedCheck {
                 id,
                 adapter,
@@ -298,9 +306,13 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
                 tool_time_limit_seconds,
                 depends_on,
                 input_refs,
+                detector_check_id: None,
+                replaced_input: None,
             });
         }
     }
+
+    let check_count = out.len();
 
     if let Some(sanity) = payload.get("sanity").and_then(Value::as_array) {
         for s in sanity {
@@ -347,6 +359,8 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
                 tool_time_limit_seconds,
                 depends_on: Vec::new(),
                 input_refs,
+                detector_check_id: None,
+                replaced_input: None,
             });
         }
     }
@@ -378,8 +392,10 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
                 .get("detector_check_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| InputError::new(format!("変異 {id} の detector_check_id が無い")))?;
-            let (tool_time_limit_seconds, det_refs) =
-                checks_by_id.get(det_id).ok_or_else(|| {
+            let detector = out[..check_count]
+                .iter()
+                .find(|c| c.id == det_id)
+                .ok_or_else(|| {
                     InputError::new(format!(
                         "変異 {id} の detector_check_id {det_id} が plan.checks に無い"
                     ))
@@ -388,23 +404,36 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
                 .get("mutation_ref")
                 .and_then(Value::as_str)
                 .ok_or_else(|| InputError::new(format!("変異 {id} の mutation_ref が無い")))?;
-            let mut input_refs: Vec<String> = det_refs
-                .iter()
-                .take(det_refs.len().saturating_sub(1))
-                .cloned()
-                .collect();
-            input_refs.push(mref.to_string());
+            let mut input_refs = detector.input_refs.clone();
+            let mut replaced_input = None;
+            let (adapter, model_id) = if detector.adapter == ADAPTER_TLC {
+                match mutated_input(mref, input_refs.iter().map(String::as_str)) {
+                    Some(at) => {
+                        let original = std::mem::replace(&mut input_refs[at], mref.to_string());
+                        replaced_input = Some((original, mref.to_string()));
+                    }
+                    None => input_refs.push(mref.to_string()),
+                }
+                (ADAPTER_TLC, detector.model_id.clone())
+            } else {
+                input_refs.pop();
+                input_refs.push(mref.to_string());
+                (DEFAULT_ADAPTER, None)
+            };
+            let tool_time_limit_seconds = detector.tool_time_limit_seconds;
             out.push(PlannedCheck {
                 id,
-                adapter: DEFAULT_ADAPTER.to_string(),
+                adapter: adapter.to_string(),
                 kind: "mutation".to_string(),
-                model_id: None,
+                model_id,
                 target_id,
                 expected,
                 with_model: false,
-                tool_time_limit_seconds: *tool_time_limit_seconds,
+                tool_time_limit_seconds,
                 depends_on: Vec::new(),
                 input_refs,
+                detector_check_id: Some(det_id.to_string()),
+                replaced_input,
             });
         }
     }
@@ -416,7 +445,7 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Lean）。
+    /// 入力がモデルの契約と食い違う（TLC・Lean）か、変異が違反を期待しない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -496,11 +525,14 @@ impl EvaluatedCheck {
                 e,
             ))),
             Some(e) => Err(Refusal::Unreadable(e)),
+            None if item.is_mutation_without_violation() => Err(Refusal::ModelContract(
+                "変異の expected_violation が sat でない".to_string(),
+            )),
             None if is_isabelle => isabelle_target(models, &item)
                 .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
                 .map(Admission::Isabelle)
                 .map_err(Refusal::Isabelle),
-            None if item.adapter == ADAPTER_TLC => match tlc_inputs_defect(models, &item, &texts) {
+            None if item.adapter == ADAPTER_TLC => match tlc_inputs_defect(models, &item, texts) {
                 Some(reason) => Err(Refusal::ModelContract(reason)),
                 None => Ok(Admission::Inputs),
             },
@@ -685,12 +717,23 @@ fn isabelle_target<'a>(
 }
 
 /// TLC の検査の `input_refs` が、モデルの契約の `query_ref`・`config_ref` を含み、今の本文が `check-model` の照合を通ること。
-/// 違えば理由を返す。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるため、実行の前にやり直す。
+/// 変異の本文は、置き換えた元のファイルの本文とみなして照らす。違えば理由を返す。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるため、実行の前にやり直す。
 fn tlc_inputs_defect(
     models: &Models,
     item: &PlannedCheck,
-    texts: &BTreeMap<String, String>,
+    mut texts: BTreeMap<String, String>,
 ) -> Option<String> {
+    if item.kind == "mutation" {
+        let Some((original, mutated)) = &item.replaced_input else {
+            return Some(
+                "mutation_ref と同じファイル名の .tla か .cfg が、検出器の input_refs にちょうど 1 つでない"
+                    .to_string(),
+            );
+        };
+        if let Some(text) = texts.remove(mutated) {
+            texts.insert(original.clone(), text);
+        }
+    }
     let key = item.property_key();
     let (model_id, target_id) = &key;
     let Some(prop) = models.tla_properties.get(&key) else {
@@ -709,7 +752,7 @@ fn tlc_inputs_defect(
         }
     }
     let mut defects = Vec::new();
-    crate::checks_tla::check_property(target_id, prop, texts, &mut defects);
+    checks_tla::check_property(target_id, prop, &texts, &mut defects);
     (!defects.is_empty()).then(|| defect_texts(&defects))
 }
 
@@ -1135,6 +1178,14 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .map(|item| EvaluatedCheck::new(&state_dir, item, &plan_input, &models))
         .collect();
     let removed = remove_stale_records(&state_dir, &evaluated)?;
+    // 絞り込みの対象外の変異も、性質の検査の検出能力を決める
+    let mut mutations_by_detector: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for item in evaluated.iter().map(|c| &c.item) {
+        if let Some(detector) = &item.detector_check_id {
+            let ids = mutations_by_detector.entry(detector.clone()).or_default();
+            ids.push(item.id.clone());
+        }
+    }
 
     // 4. 検査を adapter で絞り、使う adapter ごとに道具を準備する
     // 流す検査は adapter と only_check_ids の両方で絞る（使わない adapter の準備を問わない）
@@ -1462,7 +1513,13 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
         // 静的確認（property が成功のときは必ず実施または理由付きで記録）
         let static_checks = if !is_z3 {
-            match check_adapter.no_static_check_reason() {
+            let mutation_ids: Vec<&str> = mutations_by_detector
+                .get(id)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            match check_adapter.no_static_check_reason(&mutation_ids) {
                 Some(reason) if planned_item.kind == "property" && verdict == "成功" => {
                     Some(json!({
                         "performed": false,
