@@ -104,6 +104,8 @@ const BAD = {
   'count の端が整数でない': [withPartition({ range: { ...RANGE, max: 99.5 } }), /size.*整数/],
   'count の端が負': [withPartition({ range: { ...RANGE, min: -1 } }), /size/],
   'range の quote が空': [withPartition({ range: { ...RANGE, quote: ' ' } }), /size.*quote/],
+  // 照合は行番号の前置きを除いて比べるので、除くと空になる quote はどの出典にも一致してしまう。
+  'range の quote が行番号の前置きだけ': [withPartition({ range: { ...RANGE, quote: '12| ' } }), /size.*quote/],
   'covers の分け方が単位に無い': [withCase({ covers: ['none=1'] }), /TC-1.*none=1/],
   'covers の値が分け方に無い': [withCase({ covers: ['size=50'] }), /TC-1.*size=50/],
   'covers の分け方の spec_id がケースの spec_ids に無い': [withCase({ spec_ids: ['AC1'], covers: ['size=0'] }), /TC-1.*SP-N-1/],
@@ -167,7 +169,8 @@ const CONTRACT = '/b/state/out/test/design.json'
 const LINE = '- SP-N-1 件数は 1〜100 を受ける'
 const SPEC_TEXT = `# 仕様\n${LINE}\n全角の空白:　件数　は 1〜100\n`
 const specId = (id, quote) => ({ id, path: SPEC_FILE, line: 2, quote })
-const coverage = (partitions, { cases = null, specIds = [specId('SP-N-1', LINE)], goalTexts = new Map() } = {}) => caseCoverageProblems([unit({
+const GOAL_TEXTS = new Map([['AC1', '件数を受ける'], ['G1', '名前を受ける']])
+const coverage = (partitions, { cases = null, specIds = [specId('SP-N-1', LINE)], goalTexts = GOAL_TEXTS } = {}) => caseCoverageProblems([unit({
   covers: ['SP-N-1', 'AC1', 'G1'], partitions,
   // 特記が無ければ、全ての値を 1 つのケースが覆う。
   cases: cases || [caseAt(1, { spec_ids: ['SP-N-1', 'AC1', 'G1'], covers: partitions.flatMap((p) => p.values.map((v) => `${p.name}=${v}`)) })],
@@ -215,7 +218,7 @@ const QUOTES = {
 for (const [name, [quote, want]] of Object.entries(QUOTES)) test(`caseCoverageProblems: range の quote の違い: ${name}`, () => assert.deepEqual(claimsOf(coverage([quoted(quote)])), want))
 for (const [name, id] of [['goal の基準', 'AC1'], ['基準も制約も無い goal の項', 'G1']]) {
   test(`caseCoverageProblems: 分け方の spec_id が${name}なら、quote をその文と照らす`, () => {
-    const goalTexts = new Map([[id, '名前は 1〜100 文字']])
+    const goalTexts = new Map([...GOAL_TEXTS, [id, '名前は 1〜100 文字']])
     assert.deepEqual(claimsOf(coverage([quoted('1〜100 文字', id)], { goalTexts })), [])
     // 仕様のファイルにだけ在る文は出典にならない。
     assert.deepEqual(claimsOf(coverage([quoted('件数は 1〜100', id)], { goalTexts })), NO_QUOTE(id))
@@ -232,8 +235,21 @@ test('caseCoverageProblems: 覆わない値・ケースの無い仕様の ID・�
     { claim: 'U1 の分け方の値 size=100 をどのケースも覆わない', path: CONTRACT, quote: '' },
   ]))
 })
+const UNKNOWN = (id, u = 'U1') => ({ claim: `${u}: covers の ${id} が今の仕様と goal に無い`, path: CONTRACT, quote: '' })
+const COVERS = {
+  '仕様の ID と goal の基準・項だけ': [[['SP-N-1', 'AC1', 'G1']], {}, []],
+  '仕様から消えた ID は、単位と id の組ごとに 1 件': [[['SP-N-1', 'SP-X-9', 'SP-X-9', 'AC9'], ['SP-X-9']], {}, [UNKNOWN('SP-X-9'), UNKNOWN('AC9'), UNKNOWN('SP-X-9', 'U2')]],
+  '仕様の ID が 0 件': [[['SP-N-1', 'AC1']], { specIds: [] }, [UNKNOWN('SP-N-1')]],
+}
+for (const [name, [covers, { specIds = [specId('SP-N-1', LINE)] }, want]] of Object.entries(COVERS)) {
+  test(`caseCoverageProblems: 単位の covers を今の仕様と goal に照らす: ${name}`, () => {
+    const units = covers.map((xs, i) => unit({ id: `U${i + 1}`, covers: xs, partitions: [], cases: [caseAt(i + 1, { spec_ids: [xs[0]] })] }))
+    const byClaim = (xs) => [...xs].sort((a, b) => (a.claim < b.claim ? -1 : 1))
+    assert.deepEqual(byClaim(caseCoverageProblems(units, { specIds, specTexts: new Map([[SPEC_FILE, SPEC_TEXT]]), goalTexts: GOAL_TEXTS, designPath: CONTRACT })), byClaim(want))
+  })
+}
 test('caseCoverageProblems: 別の単位の同じ名前の分け方を覆うケースでは、値を覆ったと数えない', () => {
   const p = { name: 'k', spec_id: 'SP-N-1', values: ['a', 'b'], range: null }
   const units = [unit({ partitions: [p], cases: [caseAt(1, { covers: ['k=a'] })] }), unit({ id: 'U2', partitions: [p], cases: [caseAt(2, { covers: ['k=a', 'k=b'] })] })]
-  assert.deepEqual(claimsOf(caseCoverageProblems(units, { specIds: [], specTexts: new Map(), goalTexts: new Map(), designPath: CONTRACT })), ['U1 の分け方の値 k=b をどのケースも覆わない'])
+  assert.deepEqual(claimsOf(caseCoverageProblems(units, { specIds: [specId('SP-N-1', LINE)], specTexts: new Map(), goalTexts: GOAL_TEXTS, designPath: CONTRACT })), ['U1 の分け方の値 k=b をどのケースも覆わない'])
 })

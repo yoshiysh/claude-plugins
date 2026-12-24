@@ -265,6 +265,21 @@ test('before のケース: JUnit XML を出さない argv では、--test の出
   for (const f of [beforeRecordPath(s), beforeRowsPath(s)]) assert.equal(existsSync(f), false, f)
 })
 
+test('before のケース: 比べる元の JUnit XML は読めても、T のファイルの XML が途中で切れていれば記録を拒み、どのファイルも書かない', async (t) => {
+  const s = seeded(t)
+  put(inRepo(s, 'cut.mjs'), `import { existsSync } from 'node:fs'
+if (existsSync('${TEST_FILE}')) { process.stdout.write('<testsuites><testcase name="${NAME}">'); process.exit(1) }
+process.stdout.write('<testsuites></testsuites>')
+`)
+  await ready(s)
+  ok(stageBefore(s, HAND, ['node', 'cut.mjs']))
+  await runVerify(s)
+  const r = recordBefore(s)
+  refused(r, /JUnit XML を stdout に出す/)
+  assert.ok(r.error.includes(TEST_FILE), r.error)
+  for (const f of [beforeRecordPath(s), beforeRowsPath(s)]) assert.equal(existsSync(f), false, f)
+})
+
 test('before のケース: NODE_TEST_CONTEXT を持つ env の下でも、入れ子の node --test がケースを収集する', async (t) => {
   const prev = process.env.NODE_TEST_CONTEXT
   t.after(() => { if (prev === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = prev })

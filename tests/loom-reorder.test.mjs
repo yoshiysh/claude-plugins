@@ -16,7 +16,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
-import { isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
+import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -242,6 +242,33 @@ test('#415 条件 1: impl の spec の層の指摘で、外した spec が戻っ
     ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `impl:e2:r1:${k}`),
   ])
   assert.deepEqual(statesOf(s), { prd: 'skipped', spec: 'passed', test: 'passed', impl: 'passed' })
+})
+
+test('#414 条件 2: 並べ直しで仕様から消えた ID を挙げたままの契約は、design を流し直さずに手 1 を確定しても、test_design の指摘で周 2 の手 1 へ戻る', (t) => {
+  const s = setup(t)
+  writeFileSync(s.files.spec, '# Spec\n- SP-ADD-001 足し算\n- SP-ADD-002 引き算\n')
+  const ids = ['SP-ADD-001', 'SP-ADD-002']
+  const { file } = putTestDesign(s.state, { units: [{ covers: ids, cases: ids.map((id, i) => caseOf(i + 1, { spec_ids: [id] })) }] })
+  // 入り 1 の test_design は指摘 0 件で、LLM の手が仕様の欠陥を返す。
+  let h = endRound(s, next(s), [F('spec', '引き算は要らない')])
+  assert.deepEqual(at(h), { stage: 'spec', entry: 2, round: 1, hand: 1 })
+  while (h.stage === 'spec') {
+    if (h.hand === 3) writeFileSync(s.files.spec, '# Spec\n- SP-ADD-001 足し算\n')
+    settle(s, h)
+    h = next(s)
+  }
+  assert.deepEqual(at(h), { stage: 'test', entry: 2, round: 1, hand: 1 })
+  settle(s, h)
+  const check = next(s)
+  assert.equal(check.check, 'test_design')
+  settle(s, check)
+  const { findings } = readFindings(s.state).find((r) => r.stage === 'test' && r.data.entry === 2 && r.data.check === 'test_design').data
+  assert.deepEqual(findings.map(({ layer, severity, claim, path: p, quote }) => ({ layer, severity, claim, path: p, quote })), [
+    { layer: 'test', severity: 'block', claim: 'U1: covers の SP-ADD-002 が今の仕様と goal に無い', path: file, quote: '' },
+  ])
+  const r2 = next(s)
+  assert.deepEqual(at(r2), { stage: 'test', entry: 2, round: 2, hand: 1 })
+  assert.deepEqual(claims(r2.open_findings), ['U1: covers の SP-ADD-002 が今の仕様と goal に無い'])
 })
 
 test('#415 条件 2: 後の段の層の指摘を持ち越す先の段を外していたら、その段が外さない段に戻り、指摘を開いている指摘として持って手 1 から入る', (t) => {

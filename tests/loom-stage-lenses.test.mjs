@@ -126,6 +126,20 @@ test('test の手 4 の参照は、段の設計（契約と単位の文書）と
   assert.deepEqual(now.audit.context_files.filter((f) => targetsOf(now).includes(f)), [])
 })
 
+test('test の手 4 の参照は、別の run の記録と、同じ run の前の入りの（周の大きい）記録を選ばない', (t) => {
+  const { s, design, doc } = withDesign(t)
+  // impl の層 test の指摘で test に入り直す。
+  completeHand(s, toLlm(s, 'impl', 2, [design, doc]), { findings: [{ id: 'F1', layer: 'test', severity: 'high', claim: '期待値の誤り', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }] })
+  const h = toLlm(s, 'test', 4, [design, doc])
+  assert.deepEqual([h.entry, h.round], [2, 1])
+  const { run: n } = numbers(h)
+  putBefore(s, { run: n + 1, entry: 9, round: 9 })
+  assert.deepEqual(next(s).audit.context_files, [design, doc].sort(), '今の run の記録が無ければ、別の run の記録で代えない')
+  putBefore(s, { run: n, entry: 1, round: 9 })
+  const now = putBefore(s, numbers(h))
+  assert.deepEqual(next(s).audit.context_files, [design, doc, now].sort())
+})
+
 test('段の設計の文書が手 4 の対象でもあれば、参照から外して対象として読ませる', (t) => {
   const { s, design, doc } = withDesign(t)
   const h = toLlm(s, 'test', 4, [design, doc], [s.testFile, doc])
