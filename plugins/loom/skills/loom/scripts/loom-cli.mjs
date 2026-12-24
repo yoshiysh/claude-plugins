@@ -583,6 +583,11 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
   const hashes = []
   const reproIdsOf = listOf(goal && goal.criteria).filter((c) => c && c.kind === 'repro').map((c) => c.id)
   const rows = listOf(verifyStatus && verifyStatus.symptom).filter((r) => r && goal && r.goal_version === goal.version)
+  const reproRows = reproIdsOf.map((id) => rows.find((r) => r.criterion === id))
+  // verify の契約が command と証拠を必須にするのは reproduced だけ。分析の担当は行を直せないので、ほかの判定の行の欠けは指摘にしない。
+  const mayLack = (r) => ['not_reproduced', 'not_applicable'].includes(r.verdict)
+  const runsOptional = reproRows.length > 0 && reproRows.every((r) => r && mayLack(r) && !isNonBlank(r.command))
+  const evidenceOptional = (command) => reproRows.some((r) => r && mayLack(r) && isNonBlank(r.command) && r.command === command && !listOf(r.evidence).length)
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) p.push(`既存の分析（${file}）が無いか JSON として読めない`)
   else {
     if (doc.schema !== 1) p.push(`既存の分析の schema が 1 でない: ${doc.schema}`)
@@ -593,13 +598,13 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
       if (!x || !isNonBlank(x.criterion) || !VERDICTS.includes(x.verdict)) p.push(`症状 ${i + 1} に基準か判定（${VERDICTS.join('・')}）が無い`)
     }
     const runs = Array.isArray(doc.runs) ? doc.runs : []
-    if (!runs.length) p.push('既存の分析に動かした記録（runs）が無い')
+    if (!runs.length && !(runsOptional && Array.isArray(doc.runs))) p.push('既存の分析に動かした記録（runs）が無い')
     // 指紋を照らせた証拠（run 起点の path）を実行ごとに持ち、verify の行との対応に使う。
     const fingerprinted = runs.map(() => new Set())
     for (const [i, r] of runs.entries()) {
       if (!r || !isNonBlank(r.command)) p.push(`動かした記録 ${i + 1} にコマンドが無い`)
       const ev = r && Array.isArray(r.evidence) ? r.evidence : []
-      if (!ev.length) p.push(`動かした記録 ${i + 1} に証拠のファイルが無い`)
+      if (!ev.length && !(r && Array.isArray(r.evidence) && evidenceOptional(r.command))) p.push(`動かした記録 ${i + 1} に証拠のファイルが無い`)
       for (const e of ev) {
         const bad = e && e.base === 'run' ? relPathProblem(e.path) : `base は run だけ: ${e && e.base}`
         if (bad) { p.push(`動かした記録 ${i + 1} の証拠の ${bad}`); continue }
@@ -612,28 +617,28 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
       }
     }
     const said = new Map(listOf(doc.symptoms).filter((x) => x && isNonBlank(x.criterion)).map((x) => [x.criterion, x.verdict]))
-    for (const id of reproIdsOf) {
-      const row = rows.find((r) => r.criterion === id)
+    for (const [n, id] of reproIdsOf.entries()) {
+      const row = reproRows[n]
       if (!row) { p.push(`再現の基準 ${id} の症状の記録が verify に無い（今の goal の版）`); continue }
       if (!VERDICTS.includes(row.verdict)) p.push(`再現の基準 ${id} の verify の判定が読めない: ${row.verdict}`)
       const rels = listOf(row.evidence).map((e) => verifyEvidenceRel(e && e.path))
-      if (!isNonBlank(row.command) || !rels.length) { p.push(`再現の基準 ${id} の verify の記録にコマンドか証拠が無い`); continue }
+      if (!mayLack(row) && (!isNonBlank(row.command) || !rels.length)) { p.push(`再現の基準 ${id} の verify の記録にコマンドか証拠が無い`); continue }
       if (rels.some((r) => !r)) { p.push(`再現の基準 ${id} の verify の証拠の path が evidence/ の下の相対 path でない`); continue }
       const missing = rels.filter((r) => containedFile(stateDir, r).problem)
       if (missing.length) p.push(`再現の基準 ${id} の verify の証拠 ${missing.join('、')} が黒板に通常のファイルとして無い`)
-      // 分析の主張が verify の同じ実行に依ることを、同じコマンドと、その行の証拠を全て指紋付きで持つ動かした記録で確かめる。
-      const matched = runs.some((r, i) => r && r.command === row.command && rels.every((x) => fingerprinted[i].has(path.normalize(x))))
-      if (!matched) p.push(`再現の基準 ${id} の verify の実行（${row.command}）と証拠 ${rels.join('、')} を指紋付きで持つ動かした記録が分析に無い`)
+      // 分析の主張が verify の同じ実行に依ることを、同じコマンドと、その行の証拠を全て指紋付きで持つ動かした記録で確かめる（コマンドの無い行は対応を求めない）。
+      const matched = !isNonBlank(row.command) || runs.some((r, i) => r && r.command === row.command && rels.every((x) => fingerprinted[i].has(path.normalize(x))))
+      if (!matched) p.push(`再現の基準 ${id} の verify の実行（${row.command}）${rels.length ? `と証拠 ${rels.join('、')} を指紋付きで持つ` : 'と同じコマンドの'}動かした記録が分析に無い`)
       if (said.get(id) !== row.verdict) p.push(`再現の基準 ${id} の分析の症状（${said.get(id) ?? '無し'}）が verify の記録（${row.verdict}）と違う`)
     }
   }
   const version = sha16(canon({ rows: rows.map((r) => [r.criterion, r.verdict, r.command, listOf(r.evidence).map((e) => e && e.path)]), hashes }))
   if (p.length) return { findings: p.map(asFinding('analysis', file)), notes: [], version }
-  // 欠けが無いときだけ、再現の基準の症状が確かに起きなかった（not_reproduced）ことを goal の誤りとして返す。判定できない行は返さない。
-  const goalClaims = reproIdsOf.map((id) => rows.find((r) => r.criterion === id)).filter((r) => r.verdict === 'not_reproduced')
+  // 欠けが無いときだけ、再現の基準の症状が確かに起きなかった（command のある not_reproduced）ことを goal の誤りとして返す。判定できない行は返さない。
+  const goalClaims = reproRows.filter((r) => r.verdict === 'not_reproduced' && isNonBlank(r.command))
     .map((r) => `goal の再現の基準 ${r.criterion} の症状が既存の対象で起きなかった（verify: ${r.command}）。goal を直して新しい黒板でやり直す`)
-  const notes = reproIdsOf.map((id) => rows.find((r) => r.criterion === id)).filter((r) => r.verdict === 'not_applicable')
-    .map((r) => `再現の基準 ${r.criterion} の症状は verify で判定できなかった（not_applicable）。goal の誤りとして返していない`)
+  const notes = reproRows.filter((r) => r.verdict === 'not_applicable' || (r.verdict === 'not_reproduced' && !isNonBlank(r.command)))
+    .map((r) => `再現の基準 ${r.criterion} の症状は verify で判定できなかった（${r.verdict === 'not_applicable' ? 'not_applicable' : 'not_reproduced だが実行したコマンドの記録が無い'}）。goal の誤りとして返していない`)
   return { findings: goalClaims.map(asFinding('goal', GOAL_TEXT_REL)), notes, version }
 }
 
@@ -648,7 +653,7 @@ function analysisFindings(L, snap, stage, hand, frozen = null) {
 }
 
 // analyze の手 2・4 を確定した時の照らす先（現物の参照の path と指紋）と verify の症状の行。合格の後の照らし直し（staleAuditStop）は、
-// 下流の段が正当に変える現物の参照と verify の status をこの控えで読み、分析の設計・既存の分析と証拠のファイルは今の版で照らす。
+// 下流の段が正当に変える現物の参照と verify の status をこの控えで読み、分析の設計・既存の分析と runs に載せた証拠のファイルは今の版で照らす。
 const analyzeFrozenOf = (L, hand) => (L.analyze_frozen && L.analyze_frozen[hand]) || null
 function freezeAnalyze(L, snap, hand) {
   L.analyze_frozen = {

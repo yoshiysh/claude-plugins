@@ -22,6 +22,7 @@ const putJson = (dir, name, data) => {
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const cite = [{ source: 'request', quote: 'twice を直す' }]
 const REPRO = { id: 'AC1', text: 'twice(2) が 4 を返す', cites: cite, kind: 'repro', symptom: { text: 'twice(2) が 5 を返す', cites: cite } }
+const REPRO3 = { ...REPRO, id: 'AC3', text: 'twice(3) が 6 を返す' }
 const INVARIANT = { id: 'AC2', text: 'twice は副作用を持たない', cites: cite, kind: 'invariant' }
 
 // 既存の対象（twice が誤った値を返す）と、症状と食い違う既存の PRD・仕様を持つ fix の黒板。再現の基準があるので test・impl は外さない（この試験では届かない）。
@@ -96,14 +97,14 @@ function settle(s, h) {
 const writeDesign = (s, over = {}) => putJson(path.dirname(s.analyze.design), 'design.json', {
   schema: 1, targets: ['app.mjs'], viewpoints: ['twice の戻り値', '呼び出し側'], refs: ['app.mjs', 'docs/spec.md'], ...over,
 })
-// verify が症状を動かして記録した行（verify の status）。verdict が null なら行を置かない。
+// verify が症状を動かして記録した行（verify の status）。verdict が null なら行を置かない。rows は基準ごとの行を直接置く（証拠なしは evidence: []、command なしは ''。verify の書く形）。
 const VCMD = 'node -e "import(\'./app.mjs\').then(m=>console.log(m.twice(2)))"'
-function writeVerify(s, verdict = 'reproduced', { command = VCMD, evidencePath = 'evidence/twice.json' } = {}) {
+function writeVerify(s, verdict = 'reproduced', { command = VCMD, evidencePath = 'evidence/twice.json', rows } = {}) {
   const log = putJson(path.join(s.state, 'verify', 'evidence'), 'twice.json', { stdout: verdict === 'reproduced' ? '5' : '4' })
   putJson(path.join(s.state, 'out', 'verify'), 'status.json', {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     mode: 'symptom', impl_key: null, checks: { passed: true, key: null, results: [] }, e2e: null, repro: [], numeric: [], before: null, mutants: null, after: null,
-    symptom: verdict ? [{ criterion: 'AC1', goal_version: 'gv1', verdict, evidence_level: 3, command, summary: 'twice(2) を動かした', evidence: [{ path: evidencePath, description: '標準出力' }] }] : [],
+    symptom: rows ? rows.map((r) => ({ goal_version: 'gv1', evidence_level: 3, summary: 'twice を動かした', ...r })) : verdict ? [{ criterion: 'AC1', goal_version: 'gv1', verdict, evidence_level: 3, command, summary: 'twice(2) を動かした', evidence: [{ path: evidencePath, description: '標準出力' }] }] : [],
   })
   return log
 }
@@ -414,4 +415,101 @@ test('P6 create で初期化した台帳を expand-todo --playbook fix で fix �
   assert.equal(statesOf(s).analyze, 'pending')
   const h = passAnalyze(s)
   assert.equal(h.stage, 'prd', JSON.stringify(h))
+})
+
+// verify の契約が command と証拠を必須にするのは reproduced だけ。それ以外の行の欠けを理由に差し戻さず、判定できた未再現だけを goal へ返す。
+// rows は verify の行（command なしは ''、証拠なしは省略）、runs は分析の [command, 証拠]。said を省くと分析の症状は verify の行と同じ。
+const EV = 'evidence/twice.json'
+const nr = (id, command, evidence) => ({ id, verdict: 'not_reproduced', command, evidence })
+const na = (id, command, evidence) => ({ id, verdict: 'not_applicable', command, evidence })
+const rp = (id, command, evidence) => ({ id, verdict: 'reproduced', command, evidence })
+const UNMATCHED = (id) => new RegExp(`${id} .*動かした記録が分析に無い`)
+const NO_RUNS = /動かした記録（runs）が無い/
+// 空として許すのは配列 [] だけ。欄の欠落と配列でない値は、空でよい行でも形の欠け。
+const NOT_ARRAYS = [['欠落', undefined], ['null', null], ['文字列', ''], ['オブジェクト', {}]]
+const EVIDENCE_CASES = [
+  // 判定できた未再現（command あり）で証拠なし: 同じ command の runs があれば goal
+  { name: '未再現・command あり・証拠なし、同じ command の runs（証拠なし）', rows: [nr('AC1', VCMD)], runs: [[VCMD]], goal: ['AC1'] },
+  { name: '未再現・command あり・証拠なし、同じ command の runs（証拠あり）', rows: [nr('AC1', VCMD)], runs: [[VCMD, EV]], goal: ['AC1'] },
+  { name: '未再現・command あり・証拠なし、別の command の runs だけ', rows: [nr('AC1', VCMD)], runs: [['echo other', EV]], analysis: [/AC1/] },
+  { name: '未再現・command あり・証拠なし、runs が空', rows: [nr('AC1', VCMD)], runs: [], analysis: [NO_RUNS] },
+  { name: '未再現・command あり・証拠なし、証拠の無い無関係の runs が混ざる', rows: [nr('AC1', VCMD)], runs: [[VCMD], ['echo other']], analysis: [/動かした記録 2 に証拠のファイルが無い/] },
+  { name: '未再現・command と証拠あり、同じ command の runs に証拠なし', rows: [nr('AC1', VCMD, EV)], runs: [[VCMD]], analysis: [UNMATCHED('AC1'), /動かした記録 1 に証拠のファイルが無い/] },
+  // 判定不能（command なし）と not_applicable: goal へ返さず notes に開示
+  { name: '未再現・command なし・証拠なし、runs が空', rows: [nr('AC1', '')], runs: [], notes: ['AC1'] },
+  { name: '未再現・command なし・証拠あり、runs が空', rows: [nr('AC1', '', EV)], runs: [], notes: ['AC1'] },
+  { name: 'not_applicable・command なし・証拠なし、runs が空', rows: [na('AC1', '')], runs: [], notes: ['AC1'] },
+  { name: 'not_applicable・command あり・証拠なし、同じ command の runs（証拠なし）', rows: [na('AC1', VCMD)], runs: [[VCMD]], notes: ['AC1'] },
+  { name: 'not_applicable・command あり・証拠なし、別の command の runs だけ', rows: [na('AC1', VCMD)], runs: [['echo other', EV]], analysis: [/AC1/] },
+  { name: 'not_applicable・command と証拠あり、同じ command の runs に証拠なし', rows: [na('AC1', VCMD, EV)], runs: [[VCMD]], analysis: [UNMATCHED('AC1'), /動かした記録 1 に証拠のファイルが無い/] },
+  // command が無い行でも、証拠の path・実在と分析の verdict は照らす
+  { name: 'command なしの行の証拠の path が evidence/ の外', rows: [nr('AC1', '', 'out/x.json')], runs: [], analysis: [/evidence\/ の下の相対 path でない/] },
+  { name: 'command なしの行の証拠が黒板に無い', rows: [nr('AC1', '', 'evidence/gone.json')], runs: [], analysis: [/gone\.json が黒板に通常のファイルとして無い/] },
+  { name: 'command なしの行と分析の verdict が違う', rows: [nr('AC1', '')], said: { AC1: 'not_applicable' }, runs: [], analysis: [/AC1 の分析の症状（not_applicable）が verify の記録（not_reproduced）と違う/] },
+  // reproduced は今までどおり両方が必須
+  { name: 'reproduced の command の欠け', rows: [rp('AC1', '', EV)], runs: [[VCMD, EV]], analysis: [/AC1/] },
+  { name: 'reproduced の証拠の欠け', rows: [rp('AC1', VCMD)], runs: [[VCMD, EV]], analysis: [/AC1/] },
+  { name: 'reproduced の証拠の欠け、同じ command の runs にも証拠なし', rows: [rp('AC1', VCMD)], runs: [[VCMD]], analysis: [/AC1/, /動かした記録 1 に証拠のファイルが無い/] },
+  // 2 行の組: 一方の行の緩めが、他方の証拠や runs の欠けを隠さない
+  { name: '同じ command の reproduced（証拠あり）と未再現（証拠なし）、runs に証拠あり', rows: [rp('AC1', VCMD, EV), nr('AC3', VCMD)], runs: [[VCMD, EV]], goal: ['AC3'] },
+  { name: '同じ command の reproduced（証拠あり）と未再現（証拠なし）、runs に証拠なし', rows: [rp('AC1', VCMD, EV), nr('AC3', VCMD)], runs: [[VCMD]], analysis: [UNMATCHED('AC1')] },
+  { name: 'command のある未再現と無い未再現、runs が空', rows: [nr('AC1', VCMD), nr('AC3', '')], runs: [], analysis: [NO_RUNS] },
+  { name: 'command のある未再現と無い未再現、同じ command の runs', rows: [nr('AC1', VCMD), nr('AC3', '')], runs: [[VCMD]], goal: ['AC1'] },
+  { name: 'reproduced と command の無い未再現、runs が空', rows: [rp('AC1', VCMD, EV), nr('AC3', '')], runs: [], analysis: [NO_RUNS] },
+  { name: 'reproduced と command の無い未再現、reproduced の runs', rows: [rp('AC1', VCMD, EV), nr('AC3', '')], runs: [[VCMD, EV]], notes: ['AC3'] },
+  // runs が空でよいのは、再現の基準が在り、その全ての行が在るときだけ
+  { name: '再現の基準の無い goal で runs が空', criteria: [INVARIANT], rows: [], runs: [], analysis: [NO_RUNS] },
+  { name: '2 つの再現の基準の片方の行が無く runs が空', criteria: [REPRO, REPRO3], rows: [nr('AC1', '')], runs: [], analysis: [/AC3 の症状の記録が verify に無い/, NO_RUNS] },
+  ...NOT_ARRAYS.flatMap(([form, value]) => [
+    { name: `runs が空でよい行で runs が配列でない（${form}）`, rows: [nr('AC1', '')], rawRuns: () => value, analysis: [/runs/] },
+    { name: `証拠が空でよい行で同じ command の runs の evidence が配列でない（${form}）`, rows: [nr('AC1', VCMD)], rawRuns: () => [{ command: VCMD, evidence: value }], analysis: [/動かした記録 1 /] },
+  ]),
+]
+// 利用者が報告で見る notes（out/loom/status.json）のうち、基準 id に触れる行。
+const notesOf = (s, id) => JSON.parse(readFileSync(path.join(s.state, 'out', 'loom', 'status.json'), 'utf8')).notes.filter((n) => n.includes(id))
+
+function recordCase(t, { criteria, rows, said = {}, runs = [], rawRuns }) {
+  const s = setup(t, { criteria: criteria ?? (rows.length > 1 ? [REPRO, REPRO3] : [REPRO]) })
+  const h4 = toEvidenceHand(s)
+  const log = writeVerify(s, null, { rows: rows.map((r) => ({ criterion: r.id, verdict: r.verdict, command: r.command, evidence: r.evidence ? [{ path: r.evidence, description: '標準出力' }] : [] })) })
+  writeAnalysis(s, {
+    symptoms: rows.map((r) => ({ criterion: r.id, verdict: said[r.id] ?? r.verdict })),
+    runs: runs.map(([command, ev]) => ({ command, evidence: ev ? [{ base: 'run', path: path.join('verify', ev), sha256: sha256(log) }] : [] })),
+  })
+  // rawRuns は分析の runs の欄をその値のまま置き換える（undefined なら欄が無い）。
+  if (rawRuns) putJson(path.dirname(s.analyze.analysis), 'analysis.json', { ...JSON.parse(readFileSync(s.analyze.analysis, 'utf8')), runs: rawRuns() })
+  return { s, findings: recordEvidence(s, h4) }
+}
+
+for (const c of EVIDENCE_CASES) {
+  test(`P6 verify の行の欠けの扱い: ${c.name} → ${c.goal ? '層 goal' : c.analysis ? '層 analysis' : '指摘 0 件'}`, (t) => {
+    const { s, findings } = recordCase(t, c)
+    if (c.analysis) {
+      goalLess(findings)
+      for (const re of c.analysis) assert.ok(findings.some((x) => re.test(x.claim)), `${re}\n${JSON.stringify(findings)}`)
+      assert.deepEqual(at(next(s)), { stage: 'analyze', entry: 1, round: 2, hand: 1 })
+    } else if (c.goal) {
+      assert.deepEqual(findings.map((x) => x.layer), c.goal.map(() => 'goal'), JSON.stringify(findings))
+      c.goal.forEach((id, i) => assert.ok(findings[i].claim.includes(id), findings[i].claim))
+      const n = next(s)
+      assert.deepEqual({ stop: n.stop, cause: n.cause }, { stop: 'failed', cause: 'goal_layer_finding' })
+    } else {
+      assert.deepEqual(findings, [])
+      for (const id of c.notes) assert.equal(notesOf(s, id).length, 1, `${id} を報告の notes に開示する`)
+      assert.equal(next(s).method, 'llm', '止まらず手 4 の LLM の手へ進む')
+    }
+  })
+}
+
+test('P6 報告の notes は、command の記録が無い未再現と not_applicable を別の文で開示する', (t) => {
+  const { s, findings } = recordCase(t, { rows: [nr('AC1', ''), na('AC3', '')], runs: [] })
+  assert.deepEqual(findings, [])
+  const [undetermined, notApplicable] = ['AC1', 'AC3'].map((id) => {
+    const notes = notesOf(s, id)
+    assert.equal(notes.length, 1, JSON.stringify(notes))
+    return notes[0].replaceAll(id, '')
+  })
+  assert.notEqual(undetermined, notApplicable)
+  assert.match(undetermined, /command|コマンド/, '判定できなかった理由（command の記録が無い）を示す')
+  assert.match(notApplicable, /not_applicable/)
 })
