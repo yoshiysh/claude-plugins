@@ -20,6 +20,8 @@ pub const ADAPTER_TLC: &str = "tlc";
 pub const ADAPTER_LEAN: &str = "lean";
 pub const ADAPTER_ISABELLE: &str = "isabelle";
 
+const ADVICE_STATE_COUNT: &str = "check-state-count-first";
+
 const GUARANTEE_BOUNDED: &str = "範囲を限った検査";
 const GUARANTEE_UNBOUNDED: &str = "無界の証明";
 
@@ -134,7 +136,7 @@ fn decide(p: &PropertyFacts) -> (&'static str, Vec<&'static str>) {
     let advice = if p.state_space == "small" {
         vec![]
     } else {
-        vec!["check-state-count-first"]
+        vec![ADVICE_STATE_COUNT]
     };
     // SMT で書ける安全性は z3（有限の展開）で範囲を限って検査する。TLC が無い環境でも止まらず、fm-model が作れるモデルと一致する。
     // 活性と、SMT で書けない安全性だけが TLC に行く。
@@ -159,13 +161,12 @@ fn not_chosen_for(code: &str) -> Vec<NotChosen> {
     }
 }
 
-/// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
-pub fn reason_for(
+fn decide_facts(
     kind: &str,
     state_space: &str,
     certificate: &str,
     smt_expressible: bool,
-) -> &'static str {
+) -> (&'static str, Vec<&'static str>) {
     decide(&PropertyFacts {
         id: String::new(),
         kind: kind.to_string(),
@@ -173,7 +174,28 @@ pub fn reason_for(
         certificate: certificate.to_string(),
         smt_expressible,
     })
-    .0
+}
+
+/// 性質の事実から理由コードを返す（`check-plan` が計画に残した事実と選定を照らすのにも使う）。
+pub fn reason_for(
+    kind: &str,
+    state_space: &str,
+    certificate: &str,
+    smt_expressible: bool,
+) -> &'static str {
+    decide_facts(kind, state_space, certificate, smt_expressible).0
+}
+
+/// 性質の事実に、先に状態数を確かめる助言が付くか。
+pub(crate) fn advises_state_count(
+    kind: &str,
+    state_space: &str,
+    certificate: &str,
+    smt_expressible: bool,
+) -> bool {
+    decide_facts(kind, state_space, certificate, smt_expressible)
+        .1
+        .contains(&ADVICE_STATE_COUNT)
 }
 
 pub fn run_select_method(input: Value) -> Result<Value, InputError> {

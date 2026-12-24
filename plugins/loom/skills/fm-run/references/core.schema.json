@@ -976,7 +976,8 @@
             "counterexample": { "type": ["object", "null"] },
             "performance": { "type": "object" },
             "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] },
-            "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] }
+            "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] },
+            "state_estimate": { "$ref": "#/$defs/StateEstimate" }
           },
           "additionalProperties": false
         }
@@ -1480,6 +1481,68 @@
       "type": "object",
       "required": ["code", "detail"],
       "properties": { "code": { "$ref": "#/$defs/UnavailableCode" }, "detail": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    },
+    "StateEstimateCode": {
+      "description": "状態数を見積もれなかった理由。検証器が無ければ UnavailableCode の値。not_tlc_check は状態を列挙しない検査、not_started は始まらなかった検査、count_not_found は出力に状態数が無い検査",
+      "anyOf": [
+        { "$ref": "#/$defs/UnavailableCode" },
+        { "enum": ["not_tlc_check", "not_started", "count_not_found"] }
+      ]
+    },
+    "StateEstimate": {
+      "description": "助言 check-state-count-first の付いた性質の検査（kind: property）に残す状態数の見積り。TLC の検査の出力から読み、判定には使わない",
+      "type": "object",
+      "required": ["count", "size", "reason", "properties"],
+      "properties": {
+        "count": {
+          "description": "TLC が最後に出した状態数。exhausted が false なら下限",
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["states_generated", "distinct_states", "states_left", "exhausted"],
+              "properties": {
+                "states_generated": { "type": "integer", "minimum": 0 },
+                "distinct_states": { "type": "integer", "minimum": 0 },
+                "states_left": { "type": "integer", "minimum": 0 },
+                "exhausted": { "type": "boolean", "description": "状態の列挙を終えた。検査の判定とは別の事実" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "size": {
+          "description": "small は列挙を終えた、not_small は検査の時間の上限の中で列挙が終わらなかった（無界とは区別できない）、null はどちらとも言えない",
+          "enum": ["small", "not_small", null]
+        },
+        "reason": {
+          "description": "count が null のときだけ、その理由",
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["code", "detail"],
+              "properties": { "code": { "$ref": "#/$defs/StateEstimateCode" }, "detail": { "type": "string", "minLength": 1 } },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "properties": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["property_id", "state_space", "agrees"],
+            "properties": {
+              "property_id": { "$ref": "#/$defs/Id" },
+              "state_space": { "$ref": "#/$defs/StateSpaceSize", "description": "計画の facts.state_space" },
+              "agrees": { "type": ["boolean", "null"], "description": "計画の判断と size が合うか。比べられなければ null" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
       "additionalProperties": false
     },
     "ProofResult": {
