@@ -446,7 +446,7 @@ test('U2C51・U2A37: loom の H.ownRun は束縛の run を返し、self-loom.js
   const design = H('design')
   assert.throws(() => design.ownRun(), (e) => e instanceof LedgerError)
   assert.throws(() => design.guard(() => 1), (e) => e instanceof LedgerError)
-  assert.throws(() => design.settleOwn({ peerOf: () => null }), (e) => e instanceof LedgerError)
+  assert.throws(() => design.settleOwn({ peerOf: () => null, childOf: allRows }), (e) => e instanceof LedgerError)
   rmSync(runFile(state, 'self-loom.json'))
   assert.throws(() => loom.ownRun(), causeIs('run_ref_missing'))
   const other = loomBoard(t)
@@ -544,16 +544,18 @@ const childStops = (b, attempt) => {
   goal.bindRun({})
   goal.finish({ stop: 'complete' })
 }
+// 確定に使う行を選ばず、ledger が絞った子の行を全て返す childOf。
+const allRows = ({ rows }) => rows
 const settlesOf = (dir) => rowsOf(dir).filter((r) => r.kind === 'settle' && r.subject === HAND.subject)
 
-test('U2C58・U2A41: 手の start の後に子の終わりの行があれば、loom の H.settleOwn はその state・refs [child:<seq>]・start と同じ versions の settle を 1 行足し、unsettled から消す', (t) => {
+test('U2C58・U2A41: 手の start の後の子の終わりの行を childOf が返せば、loom の H.settleOwn はその state・refs [child:<seq>]・start と同じ versions の settle を 1 行足し、unsettled から消す', (t) => {
   const b = loomBoard(t)
   const r = b.loom.record(HAND)
   assert.equal(r.attempt, HAND_ATTEMPT)
   childStops(b, r.attempt)
   const stop = rowsOf(b.loomDir).filter((x) => x.kind === 'child' && x.attempt === `${r.attempt}/goal` && !x.subject.endsWith(':accept')).at(-1)
   assert.ok(stop, '子の終わりの行がある')
-  b.loom.settleOwn({ peerOf: () => null })
+  b.loom.settleOwn({ peerOf: () => null, childOf: allRows })
   const start = rowsOf(b.loomDir).find((x) => x.kind === 'start' && x.subject === HAND.subject)
   const got = settlesOf(b.loomDir)
   assert.equal(got.length, 1)
@@ -573,17 +575,59 @@ for (const [what, arrange] of [
   test(`U2C59・U2A41（${what}）: loom の H.settleOwn は settle を足さず、その手が unsettled に残る`, (t) => {
     const b = loomBoard(t)
     arrange(b)
-    b.loom.settleOwn({ peerOf: () => null })
+    b.loom.settleOwn({ peerOf: () => null, childOf: allRows })
     assert.deepEqual(settlesOf(b.loomDir), [])
     assert.ok(b.loom.unsettled().some((u) => u.subject === HAND.subject))
   })
 }
+
+// 今の試行の下に、owner の終わりか停止の行を足す。
+const childEnds = (b, owner, stop) => { const H = b.H(owner); H.bindRun({}); H.finish({ stop }) }
+
+test('H.settleOwn の childOf が空の配列を返せば、子の complete の行があっても settle を足さず、その手が unsettled に残る', (t) => {
+  const b = loomBoard(t)
+  childStops(b, b.loom.record(HAND).attempt)
+  b.loom.settleOwn({ peerOf: () => null, childOf: () => [] })
+  assert.deepEqual(settlesOf(b.loomDir), [])
+  assert.ok(b.loom.unsettled().some((u) => u.subject === HAND.subject))
+})
+
+test('H.settleOwn の childOf は、開いている手ごとに hand・最後の start の行・手の最初の start より後のその試行の子の行（accept を除く）を受け、返した行の全てを refs に、最後の start の versions を settle に持つ', (t) => {
+  const b = loomBoard(t)
+  childStops(b, HAND_ATTEMPT)
+  const V = (goal) => ({ goal, basis: null, target: null, check: null })
+  const { attempt } = b.loom.record({ ...HAND, versions: V('v1') })
+  b.loom.setAttempt(attempt)
+  childEnds(b, 'goal', 'needs_input')
+  b.loom.finish({ stop: 'needs_input' })
+  b.loom.record({ ...HAND, versions: V('v2') })
+  childEnds(b, 'goal', 'complete')
+  childEnds(b, 'design', 'complete')
+  b.loom.setAttempt('other')
+  childEnds(b, 'goal', 'complete')
+  const starts = rowsOf(b.loomDir).filter((r) => r.kind === 'start' && r.subject === HAND.subject)
+  assert.equal(starts.length, 2, '前提: 再開の前後の start の行')
+  const got = []
+  b.loom.settleOwn({ peerOf: () => null, childOf: (x) => { got.push(x); return x.rows.filter((r) => r.state === 'complete') } })
+  assert.equal(got.length, 1, '開いている手は 1 つ')
+  const [{ hand, start, rows }] = got
+  assert.deepEqual(hand, { attempt, subject: HAND.subject, stage: 'goal', round: 1, at: starts[1].at, seq: starts[1].seq, from: starts[0].seq })
+  assert.deepEqual(start, starts[1])
+  assert.deepEqual(rows.map((r) => [r.attempt, r.state]), [[`${attempt}/goal`, 'needs_input'], [`${attempt}/goal`, 'complete'], [`${attempt}/design`, 'complete']])
+  const settles = settlesOf(b.loomDir)
+  assert.equal(settles.length, 1)
+  assert.deepEqual([settles[0].state, settles[0].refs, settles[0].versions], ['complete', rows.slice(1).map((r) => `child:${r.seq}`), V('v2')])
+  b.loom.settleOwn({ peerOf: () => null, childOf: () => assert.fail('前の start だけが未確定の手は閉じているので childOf を呼ばない') })
+  assert.equal(settlesOf(b.loomDir).length, 1)
+})
 
 const PEER_HAND = { kind: 'start', stage: 'retro', round: 1, subject: 'call:retro:-:-#1', state: 'started' }
 for (const [what, order, settles] of [
   ['start の後に開いて終えた retro', ['start', 'retro', 'end'], true],
   ['start の前に開いて終えた retro', ['retro', 'end', 'start'], false],
   ['start の後に開いて終えていない retro', ['start', 'retro'], false],
+  ['start の後に開いて needs_input で止まった retro', ['start', 'retro', 'ask'], false],
+  ['start の後に開いて needs_input で止まった後に終えた retro', ['start', 'retro', 'ask', 'end'], true],
 ]) {
   test(`U2C60・U2A41（${what}）: peerOf が retro を返す手の H.settleOwn は${settles ? ' state complete・refs [run:<retro の run_id>] の settle を足す' : ' settle を足さない'}`, (t) => {
     const b = loomBoard(t)
@@ -592,9 +636,10 @@ for (const [what, order, settles] of [
       pause()
       if (step === 'start') b.loom.record(PEER_HAND)
       if (step === 'retro') retro.init(frame())
+      if (step === 'ask') retro.finish({ stop: 'needs_input' })
       if (step === 'end') retro.finish({ stop: 'complete' })
     }
-    b.loom.settleOwn({ peerOf: (u) => (u.subject === PEER_HAND.subject ? 'retro' : null) })
+    b.loom.settleOwn({ peerOf: (u) => (u.subject === PEER_HAND.subject ? 'retro' : null), childOf: () => [] })
     const got = rowsOf(b.loomDir).filter((r) => r.kind === 'settle' && r.subject === PEER_HAND.subject)
     if (!settles) return assert.deepEqual(got, [])
     assert.equal(got.length, 1)

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, numericMeasureProblems, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, sq, stageEntry,
+  listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
@@ -15,8 +15,8 @@ import {
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
-  settledReviewHands, versionsMatch,
+  MEANS, applyRoundEnd, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  settledReviewHands, settlingRows, versionsMatch,
 } from './stage-driver.mjs'
 import { STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
 import { itemIn, judgeCompletion } from './completion.mjs'
@@ -944,15 +944,15 @@ function loadLedger(H) {
 // probe の手（段の中の打ち切りと並べ直しの打ち切り）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
 // （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
 const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : isProbeSubject(u.subject) ? 'probe' : null)
-// 手の同一性: 同じ前半の手が未確定ならその subject、無ければ settle 済みの数 + 1 の番号。
+const childOf = (snap) => ({ start, rows }) => settlingRows({ start, rows, snap })
+// 手の同一性: 同じ前半の手が開いていればその subject、無ければ確定した subject の種類の数 + 1 の番号。
 function callSubject(H, d) {
   const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
-  const open = H.unsettled().find((u) => u.subject.startsWith(base))
+  const { rows } = H.runOf('loom')
+  const open = openHandsOf(rows).find((h) => h.subject.startsWith(base))
   if (open) return open.subject
-  const rows = H.runOf('loom').rows
-  const settled = new Set(rows.filter((r) => r.kind === 'settle').map((r) => `${r.attempt}\n${r.subject}`))
-  const n = rows.filter((r) => r.kind === 'start' && r.subject.startsWith(base) && settled.has(`${r.attempt}\n${r.subject}`)).length
-  return `${base}${n + 1}`
+  const settled = new Set(rows.filter((r) => r.kind === 'settle' && r.subject.startsWith(base)).map((r) => r.subject))
+  return `${base}${settled.size + 1}`
 }
 
 // 今の run の前に todo を展開した run のうち、直前から続く取り消した run（新しい順）。
@@ -1125,7 +1125,6 @@ function cmdRecordHand(o) {
 
     const run = H.runOf('loom')
     const runRows = run ? run.rows : []
-    const unsettled = H.unsettled()
     const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
 
     const extraLayerFiles = parseLayerFiles(o['layer-files'])
@@ -1184,7 +1183,7 @@ function cmdRecordHand(o) {
       refs.push(`findings:${stage}/${file}`)
     }
 
-    const subject = handSubject(runRows, unsettled, { stage, entry, round, hand, subkind })
+    const subject = handSubject(runRows, openHandsOf(runRows), { stage, entry, round, hand, subkind })
     const versions = computeVersions(L, snap, { stage, hand, subkind, check: checkName })
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
@@ -1384,7 +1383,7 @@ function recordProbe(H, L, snap, b, o, stage, stateDir) {
   // 段の中の打ち切りは段が in_progress の間、並べ直しの打ち切りは段が passed の間だけ probe を待つ。
   const reorder = todo.items.some((i) => i.stage === stage && i.state === 'passed')
   const subject = probeSubject({ entry, stage, round, reorder })
-  if (!H.unsettled().some((u) => u.stage === stage && u.subject === subject)) {
+  if (!openHandsOf(runRows).some((u) => u.stage === stage && u.subject === subject)) {
     throw new LedgerError(`段 ${stage} の周 ${round} に始めた probe の手が無い（next が返した probe の手だけを記録する。確定した probe は記録し直さない）`)
   }
   const startSeq = firstStartSeq(runRows, { stage, subject }, null)
@@ -1444,12 +1443,12 @@ function cmdNext(o) {
     const L = loadLedger(H)
     const snap = readSnapshot(stateDir, L)
     if (L.playbook) {
-      if (!b.ended) H.settleOwn({ peerOf })
+      if (!b.ended) H.settleOwn({ peerOf, childOf: childOf(snap) })
       return nextPlaybookHand(H, L, snap, stateDir, b)
     }
     // 終わった run の後は判断し直す。終わりと同じ停止なら行を足さず、違えば最初の書き込みの前に同じ親の下へ新しい run を開く。
     const ended = b.ended ? { state: b.end_state, run_id: b.run_id, opened: false } : null
-    if (!ended) H.settleOwn({ peerOf })
+    if (!ended) H.settleOwn({ peerOf, childOf: childOf(snap) })
     return nextHand(H, L, snap, stateDir, ended)
   }))
 }
@@ -1499,17 +1498,18 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     const findings = readFindings(stateDir)
     const run = H.runOf('loom')
     const runRows = run ? run.rows : []
-    const unsettled = H.unsettled()
-    const d = decidePlaybook({
+    const openHands = openHandsOf(runRows)
+    const decided = decidePlaybook({
       todo,
       findings,
       runRows,
-      unsettled,
+      openHands,
       currentVersions: (ctx) => computeVersions(L, snap, ctx),
       openQuestions: openHuman(L),
       agentsTotal: totalAgents(snap),
       maxAgentsTotal: L.config.max_agents_total,
     })
+    const d = haltedHand(decided, { openHands, runRows, snap }) || decided
 
     if (d.action === 'round_end') {
       // 並べ直しの出来事の行は todo より先に書く。todo の後では止まった周を判断し直さず、途中で終わると行を足せない。
@@ -1599,8 +1599,10 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         stop: d.stop,
         reasons: d.reasons,
         ...(d.cause ? { cause: d.cause } : {}),
-        // 記録の無い手の位置（missingRecord）。書き手がどの記録を書けばよいかを呼び手に示す。
-        ...(d.check ? { stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, check: d.check } : {}),
+        // 止まった手の位置: 記録の無い手（missingRecord。書き手がどの記録を書けばよいかを示す）と、子が止まった手（haltedHand）。
+        ...(d.hand ? { stage: d.stage, entry: d.entry, round: d.round, hand: d.hand } : {}),
+        ...(d.check ? { check: d.check } : {}),
+        ...(d.halted_skill ? { subject: d.subject, halted_skill: d.halted_skill } : {}),
         ...(d.questions ? { questions: d.questions } : {}),
         ...(d.resume ? { resume: d.resume } : {}),
         agents_total: totalAgents(snap),

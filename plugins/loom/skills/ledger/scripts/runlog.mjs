@@ -408,6 +408,13 @@ export function unsettledOf(rows) {
     .sort((a, b) => a.seq - b.seq)
     .map(({ attempt, subject, stage, round, at, seq }) => ({ attempt, subject, stage, round, at, seq }))
 }
+// 開いている手: 同じ attempt・subject の最後の start が未確定のもの。再開の後は前の区間の start が未確定のまま残るので、
+// unsettledOf の行をそのまま手とみなすと、確定した手がいつまでも閉じない。
+export function openHandsOf(rows) {
+  const starts = (Array.isArray(rows) ? rows.filter(isObj) : []).filter((r) => r.kind === 'start')
+  const same = (a) => starts.filter((b) => b.attempt === a.attempt && b.subject === a.subject).map((b) => b.seq)
+  return unsettledOf(rows).filter((u) => u.seq === Math.max(...same(u))).map((u) => ({ ...u, from: Math.min(...same(u)) }))
+}
 // 親の下の記録の場所の列挙（一覧・索引のファイルは書かない）。開始時刻の新しい順、同時刻は run_id の昇順。
 export function listRuns(start, { ref = null, env = process.env } = {}) {
   const parent = runsParent(start, { ref, env })

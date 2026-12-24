@@ -166,7 +166,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
 | `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
-| `checkRunRow(row)`・`unsettledOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
+| `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
 **出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
 
@@ -674,6 +674,8 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 `unsettledOf(rows)` は、`start` の行のうち、その行より後ろに同じ `attempt`・`subject`・出来事の回（`occurrence`）の `settle` の行が無いものを `seq` の順に `{ attempt, subject, stage, round, at, seq }` で返す。担当の粒度は `attempt`（呼び出し）と `subject`（`<worker>:<task>`）の組。`reject` は確定に数えない。成否の欄を付けない。
 
+`openHandsOf(rows)` は、同じ `attempt`・`subject` の最後の `start` の行が未確定の手を、その `seq` の順に `{ attempt, subject, stage, round, at, seq, from }` で返す（`seq`・`at` は最後の `start`、`from` は最初の `start` の `seq`）。再開の後に始め直した手では前の区間の `start` が `unsettledOf` に残り続けるので、手が閉じたかはこちらで見る。
+
 `end` の行は `last_settled`（最後の `settle` の行の `seq` か null）を持つ。`readRun(dir) → { run_id, run_kind, started_at, rows, unsettled, stopped, ended, end, last_settled, tracked }`（`tracked` は下の「未解決事項の行」）。読めないときの cause は下の「持ち主ごとの記録の規則」の決め方による。改行の無い末尾の行は読み飛ばす。
 
 ### 未解決事項の行
@@ -830,7 +832,10 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 - **`own` の持ち主（loom・retro）だけの口。** ほかの持ち主が呼ぶと `LedgerError`。
   - `ownRun() → { run_id, run_dir, ended, stopped, end_state }`: 親の参照に頼らず自分の束縛から読む。束縛が無いか `run_id` が null なら `cause: run_ref_missing`、先が読めなければ読み出しの cause のまま投げる。
   - `guard(fn)`: `fn` が `run_record_failed`・`run_ref_broken`・`run_ref_missing`・`ledger_load` のどれかの cause で投げたら、次の手に進まず `{ ok: true, stop: 'blocked', cause, reasons: [message] }` を返す。ほかの例外はそのまま投げる。
-  - `settleOwn({ peerOf })`: 再開のとき、自分の run の未確定の手ごとに確定を探して `settle` の行（`state` は見つけた行の `state`、`versions` は開始の行のもの）を `stop` で足す。`peerOf(u)` が持ち主の名前を返せば、その持ち主の run が手の開始より後に始まり終わっているか停止していれば、その最後の終わりか停止の行（`refs: [run:<run ID>]`）。null なら、自分の記録の手の後の子の終わりか停止の行（`attempt` が `<手の attempt>/` で始まり、`subject` が `:accept` で終わらないもの。`refs: [child:<seq>]`）。見つからない手は未確定のまま残す。追記の失敗は `run_record_failed` で投げる。
+  - `settleOwn({ peerOf, childOf })`: 自分の run の開いている手（`openHandsOf`）ごとに確定を探して `settle` の行（`versions` は最後の開始の行のもの）を `stop` で足す。どちらの引数も関数でなければ `LedgerError`。
+    - `peerOf(hand)` が持ち主の名前を返せば、その持ち主の run が手の最初の開始より後に始まり、最後の終わりか停止の行の `state` が `complete` のときだけ、その行で確定する（`refs: [run:<run ID>]`）。
+    - null なら `childOf({ hand, start, rows })` が返した行の全てで確定する（`refs` は行ごとの `child:<seq>`、`state` は `seq` が最後の行のもの）。`start` は最後の開始の行、`rows` は手の最初の開始より後の子の終わりか停止の行（`attempt` が `<手の attempt>/` で始まり、`subject` が `:accept` で終わらないもの）。どのスキルのどの行で終えたとみなすかは呼び手が決め、ledger はスキルの名前を持たない。
+    - 見つからない手（`childOf` が `[]` を返した手を含む）は未確定のまま残す。追記の失敗は `run_record_failed` で投げる。
   - `load`・`loadOrNull` の失敗は、下の「終わりの口」の記録を試みた後、`cause: ledger_load` の `LedgerError` にして投げる。
 - **`continueRun() → { opened, run_id? }`。** loom（規則の求めが `accept` の持ち主）だけ。loom が終わった後の `next` で、判断し直した結果が終わりと同じなら何も呼ばず何も書かず、違うときにこの口で新しい run を開く（明示の続行のコマンドは置かない）。`runTransition(自分の run, continue)` が `open` なら同じ親の下に新しい run を開いて 2 つの契約を移し `{ opened: true, run_id }`、`append` なら `{ opened: false }`、`missing` と loom 以外は `LedgerError`。
 

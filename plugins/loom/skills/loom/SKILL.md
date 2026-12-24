@@ -90,7 +90,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
    - `action: "call"`:
      - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro`・`issue` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
-     - `design` の停止に、まだ答えも `undecided` も無い実験の問いがあり、他の子が止まっていないとき、`next` は利用者へ返さず `call` を返す（#330。価値の問いが混ざっていても先に実験を流し、済んだ後に残る価値の問いを `needs_input` で返す）。`skill: verify`・`mode: experiment` は verify の `command`（`init` か `experiment`）で始めて `next` を `complete` まで回し、`skill: design`・`mode: experiment` は design の CLI の `experiment --state <stateDir>` を流してから `CLI next` に戻る。goal の停止と、実験で決まらなかった問い・価値の問いは従来どおり `needs_input`。答えは loom の status の `experiments` と報告の `notes` に載る。
+     - `design` の停止に、まだ答えも `undecided` も無い実験の問いがあり、他の子が止まっていないとき、mode の run の `next` は利用者へ返さず `call` を返す（#330。playbook の run では返さない。出口は「playbook の run で決まらないこと」の 5。価値の問いが混ざっていても先に実験を流し、済んだ後に残る価値の問いを `needs_input` で返す）。`skill: verify`・`mode: experiment` は verify の `command`（`init` か `experiment`）で始めて `next` を `complete` まで回し、`skill: design`・`mode: experiment` は design の CLI の `experiment --state <stateDir>` を流してから `CLI next` に戻る。goal の停止と、実験で決まらなかった問い・価値の問いは従来どおり `needs_input`。答えは loom の status の `experiments` と報告の `notes` に載る。
      - `issue` は返された `command` で始める。`init` なら `--state <stateDir> --repo <返された repo>` を渡し、issue の手順のとおり `next` を回す。
      - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し・`measure` があれば（返り値の `measure` はファイルの path）`--measure` を渡し、`before`・`full`・`symptom` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
@@ -107,7 +107,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 ## playbook の run で決まらないこと
 
-`CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
+`CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない（例外は手を担う子のスキルが止まって返した問いで、下の 5 に従う）。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
 
 run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
 
@@ -122,7 +122,9 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
 2. 判断は利用者の回答として記録せず、goal も変えない。`CLI answer` に判断を書かない。判断は報告の `disclosures` の先頭（条件付きの complete では、条件付きの事項の行の次）に出る。`record-hand --question` は拒まれる。
 3. 利用者が判断を直したときだけ、その言葉で `CLI correct --state <stateDir> --id <判断の id> --text '<本人の訂正>'` を流す。司令塔が訂正を作らない。依る事項だけが未解決に戻り（返り値の `reopened`）、同じ run で続く。
 4. 承認が要る外部操作（merge・公開・削除・外への送信）は実行しない。`CLI record-hand --state <stateDir> --hold '{"id":…,"requirement":"<goal の項か受け入れ基準の id>","quote":"<その文の逐語>","waits":"approval","action":…,"resume":…}'` で保留にし（`requirement`・`quote` は、記録に無い事項では必須）、`CLI next` で独立な手を続ける。自分では得られない証拠は `waits: "evidence"` で保留にする。
-5. 未解決が残ったまま段が尽きると止まる。complete にはならない。
+5. 手を担う子のスキルが止まるか、未解決が残ったまま段が尽きると止まる。complete にはならない。
+   - `halted_skill` がある停止：手を担う子のスキルが止まったので、その手は確定していない。`needs_input` と `limit` は「手順」3 の `halted_skill` の扱いに従う。`blocked` は報告して終えず、`reasons` の原因を直し、そのスキルの本文の手順で止まりを解いてから `CLI next` に戻る。利用者の判断が要る原因なら報告して待つ。
+     - `design` の `needs_input` で `out/design/status.json` の `experiments` に問いがあれば、その問いは利用者に聞かずに動かして決める。verify を `init --mode experiment`（台帳があれば `experiment`）で始めて `complete` まで回し、design の CLI の `experiment --state <stateDir>` で答えを取り込み、design の `next` を `complete` まで回してから `CLI next` に戻る。取り込んだ後に価値の問いか決まらなかった問い（`undecided`）が残れば、通常の `needs_input` として扱う。
    - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
    - 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
    - `blocked`（`cause: "insufficient_evidence"`）：`reasons` が原因と出口を示す。
