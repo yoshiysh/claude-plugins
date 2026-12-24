@@ -31,7 +31,8 @@ disable-model-invocation: true
 1. `partition-models`: `inventory` の `source_ids` の連結成分から、モデル分割（`model_id` と担当する `property_ids`）を決定的に導く。
 2. `mapping-rows`: モデルと `inventory` から対応表の骨組み行（`row_id` と出所 `location`）を決定的に導く。
 3. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
-4. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
+4. `probe-tools`: `lean4` のモデルの `lean-toolchain` に書く、環境にある Lean の版を得る。
+5. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
 
 ## 手法別（`formalism`）の拡張口
 
@@ -55,7 +56,7 @@ disable-model-invocation: true
     - 対象定理は `theorem <名前>: <命題>` の形で 1 度だけ宣言し、`statement` に命題を引用符ごと、引用の中の空白・改行も変えずに写す。
     - 証明が通るか、oracle に頼っていないかは `check-model` では分からない。`run-checks` が確かめる。
   - `lean4` のモデルは、性質ごとに `query_ref`（対象定理のある `.lean` 1 つ）と `lean_theorem`（対象定理の名前。namespace を含む完全な名前）を持ち、`.lean` と同じディレクトリに `lean-toolchain` を置く。受ける書き方の正本は `formal-method-core` の `checks_lean.rs` で、外れれば `check-model` が欠陥で返す。
-    - `lean-toolchain` は `leanprover/lean4:v<版>` の 1 行にし、版は `formal-method-core probe-tools` が返す `lean` の版にする。環境に無い版を書くと、`run-checks` は導入せず `未実行` にする。
+    - `lean-toolchain` は `leanprover/lean4:v<版>`（`<版>` は `X.Y.Z`）の 1 行にし、版は `formal-method-core probe-tools` が返す `lean` の版にする。環境に無い版を書くと、`run-checks` は導入せず `未実行` にする。`probe-tools` が版を返さない環境では、どの版でも `未実行` になるので、この形の版を何か 1 つ書いてモデルを確定する。Lean を導入したら、`probe-tools` が返す版に書き換えて流し直す。
     - `.lean` は 1 ファイルで完結させ、import は `Init`・`Std` だけにする（Mathlib や補助ファイルは使えない）。
     - 1 つの性質は 1 つの定理にする。条件が複数あるときは、結論を連言でまとめる。
     - `sorry`・独自の公理・`native_decide` は使わない。対象の定理がどれかに依存すると、`run-checks` は `成功` にしない（[結果の内訳](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#lean-の実行384)）。証明が通るかは `check-model` では分からない。
