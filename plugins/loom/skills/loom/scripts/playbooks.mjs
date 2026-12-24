@@ -9,6 +9,23 @@ export const HEAVY_SEVERITIES = Object.freeze(['block', 'high'])
 const KNOWN_MACHINE_CHECKS = new Set([...LOOM_CHECKS, ...VERIFY_CHECKS])
 const CRITERION_KIND_KEYS = new Set(Object.keys(CRITERION_KINDS))
 
+// 手の audit に渡す観点（--lenses の束。references/design.md「audit の観点と参照」）。充足は audit の計画役の観点が見るので、機械検査が見ない所だけを置く。
+const lens = (id, name, procedure) => Object.freeze({ id, name, procedure })
+const CASE_DERIVATION = lens('case-derivation', 'テストのケースの導出',
+  '設計のケースを見る前に、仕様から必要な分割・境界・組み合わせ・ケースを自分で導き、設計と比べて欠けを探す。次も見る。'
+  + '分け方（partitions）の宣言が無い範囲。range の値・type・片端の null と仕様の食い違い。「1 件」のように数値でない値にして range を外した分け方。範囲を裏付けない quote。'
+  + '根拠の無い before。condition が含まない値を挙げた covers。補助（test_uses）に回したテスト。性質や表が向くのに 1 例だけのケース。')
+const MODEL_FIT = lens('model-fit', '形式検証のモデルと仕様の一致',
+  '参照に fm-run の証拠（inventory・mapping・モデル）があれば、形式化しない理由の妥当性、モデルと仕様のずれ、モデルに入っていない要求を調べる。'
+  + '無ければ、印（[状態遷移]・[組み合わせ]・[不変条件]）の無い仕様の ID に、状態遷移・組み合わせ・不変条件が残っていないかを見る。')
+const TEST_ORACLE = lens('test-oracle', 'テストが欠陥を見逃さないか',
+  '参照に before の記録（実装の前に流した結果の、落ちたケースの行）があれば、その行ごとに、落ちた理由（message）がそのケースの意図したものかを確かめる。'
+  + '変える振る舞いがまだ無いことを理由に落ちたのでなく、起動・読み込み・準備・テストの誤り・無関係な例外で落ちたケースは指摘にする（機械はこれを見ていない）。'
+  + '記録の有無によらず、仕様と、参照にあれば設計のケースを、テストコードと直接比べ、期待値・観測点・assertion・mock が欠陥を見逃さないかを見る。'
+  + 'ID だけを名前に付けて別のことを確かめるテスト、設計の範囲・実行数・seed を使わない性質ベースのテスト、落ちたとき seed と反例を出さないものも見る。'
+  + '参照にテストの設計があれば、次も見る。今の設計（単位の文書、partitions の範囲と quote、cases）と期待が食い違うテストが、ケースに同じ条件が無いものも含めて、固定でないファイルに残っていないか（設計が触れていない振る舞いのテストは数えない）。'
+  + 'ケースの covers の値ごとにテストの行が足りているか（covers だけを変えても ID は変わらず、前のテストが数えられる）。')
+
 // 段の表（data 正本）。段を進める driver はこの表だけを駆動し、段ごとの分岐を持たない。
 export const STAGE_SPECS = Object.freeze({
   check: Object.freeze({
@@ -19,7 +36,8 @@ export const STAGE_SPECS = Object.freeze({
     generator: null,
     checks: Object.freeze({
       hand2: null,
-      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
+      // lenses は対象の層を作る手から deriveCheckSpec が導く。対象に無ければ、空の束で前の review の観点を消す。
+      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit', lenses: Object.freeze([]) }),
     }),
     requiredForCriteria: Object.freeze([]),
     verifyOnly: true,
@@ -73,8 +91,9 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skill: 'test', mode: 'design' }),
     generator: Object.freeze({ skill: 'test', mode: 'generate' }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze(['test_design']), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze(['test_ownership', 'before']), llm: 'audit', repro: true }),
+      // trace: design_trace が照らす設計の契約と、指摘の層。
+      hand2: Object.freeze({ machine: Object.freeze(['test_design', 'design_trace']), llm: 'audit', trace: Object.freeze({ contract: 'TEST_DESIGN', layer: 'test' }), lenses: Object.freeze([CASE_DERIVATION, MODEL_FIT]) }),
+      hand4: Object.freeze({ machine: Object.freeze(['test_ownership', 'before']), llm: 'audit', repro: true, lenses: Object.freeze([TEST_ORACLE]) }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),
     verifyOnly: false,
@@ -86,8 +105,9 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skill: 'design' }),
     generator: Object.freeze({ skill: 'implement' }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze(['design_spec', 'design_trace']), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit', repro: true }),
+      hand2: Object.freeze({ machine: Object.freeze(['design_spec', 'design_trace']), llm: 'audit', trace: Object.freeze({ contract: 'DESIGN', layer: 'design' }), lenses: Object.freeze([MODEL_FIT]) }),
+      // 空の束を明示する（audit の reframe は --lenses を省くと手 2 の観点を保つ）。
+      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit', repro: true, lenses: Object.freeze([]) }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),
     verifyOnly: false,
@@ -115,6 +135,27 @@ export const PLAYBOOKS = Object.freeze([
   Object.freeze({ id: 'fix', stages: Object.freeze(['analyze', 'prd', 'spec', 'test', 'impl']), when: '既存の対象を直す' }),
   Object.freeze({ id: 'review', stages: Object.freeze(['check']), when: '確かめるだけ' }),
 ])
+
+const TRACE_CONTRACTS = ['DESIGN', 'TEST_DESIGN']
+const nonBlank = (v) => typeof v === 'string' && v.trim() !== ''
+function traceProblems(ch, spec) {
+  // 検証だけの段は、照らす設計を由来の手の trace から読む。
+  const needs = ch.machine.includes('design_trace') && !spec.verifyOnly
+  if (ch.trace === undefined) return needs ? ['に trace が無い（design_trace を持つ手は照らす設計と層を持つ）'] : []
+  if (!needs) return ['は trace を持てない（design_trace の無い手か、検証だけの段）']
+  const { contract, layer } = ch.trace || {}
+  return [
+    ...(TRACE_CONTRACTS.includes(contract) ? [] : [`.trace.contract が ${TRACE_CONTRACTS.join('・')} のどれでもない: ${contract}`]),
+    ...((spec.artifact || []).includes(layer) ? [] : [`.trace.layer が段の層でない: ${layer}`]),
+  ]
+}
+function lensProblems(ch) {
+  if (ch.lenses === undefined) return []
+  if (!ch.llm) return ['は llm の無い手に lenses を持てない']
+  if (!Array.isArray(ch.lenses)) return ['.lenses が配列でない']
+  if (!ch.lenses.every((l) => l && ['id', 'name', 'procedure'].every((k) => nonBlank(l[k])))) return ['.lenses に id・name・procedure のどれかが空の観点がある']
+  return new Set(ch.lenses.map((l) => l.id)).size === ch.lenses.length ? [] : ['.lenses の id が重複している']
+}
 
 export function validateStageSpecs(specs) {
   const p = []
@@ -150,6 +191,7 @@ export function validateStageSpecs(specs) {
       if (h === 'hand2' && ch.repro === true) p.push(`STAGE_SPECS.${id}.checks.hand2 は repro を持てない`)
       // 再現は LLM の検査が書いた follow-up の記録を読むので、LLM の検査の無い手には置けない。
       if (ch.repro === true && !ch.llm) p.push(`STAGE_SPECS.${id}.checks.${h} は llm の無い手に repro を持てない`)
+      p.push(...[...traceProblems(ch, s), ...lensProblems(ch)].map((x) => `STAGE_SPECS.${id}.checks.${h}${x}`))
     }
   }
   return p

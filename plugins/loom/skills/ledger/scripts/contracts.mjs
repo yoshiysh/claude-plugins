@@ -389,6 +389,8 @@ export const DESIGN_SCHEMA = obj({
   landings: list(obj({ id: text, purpose: text, depends_on: list(text), units: list(text) })),
   landings_version: text,
 })
+// テストのケースの契約の ID（番号と、ケースの意味の hash。api.mjs の caseId が作る）。
+const CASE_ID = { type: 'string', pattern: /^TC-[1-9]\d*-[0-9a-f]{6}$/ }
 // テストの設計（test の `design` が書く。test の references/design.md「テストの設計の契約」）。
 export const TEST_DESIGN_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
@@ -406,6 +408,21 @@ export const TEST_DESIGN_SCHEMA = obj({
     repros: list(text),
     test_uses: list(text),
     covers: list(text),
+    partitions: list(obj({
+      name: text,
+      spec_id: text,
+      values: list(text),
+      range: orNull(obj({ type: { type: 'string', enum: ['integer', 'count', 'number'] }, min: orNull({ type: 'number' }), max: orNull({ type: 'number' }), quote: text })),
+    })),
+    cases: list(obj({
+      id: CASE_ID,
+      spec_ids: list(text),
+      covers: list(text),
+      condition: text,
+      expect: text,
+      before: { type: 'string', enum: ['fail', 'pass'] },
+      property: orNull(obj({ statement: text, range: text, runs: { type: 'int', min: 1 }, seed: text })),
+    })),
     design_hash: text,
     file: text,
   })),
@@ -706,6 +723,16 @@ export const FOLLOWUPS_SCHEMA = obj({
   reproduced: list(text),
 })
 
+// 段の before で落ちたケースの行（verify の references/design.md「段の実装の前の実行」）。
+const beforeFile = ({ run, entry, round }) => `before-${run}-${entry}-${round}.json`
+export const VERIFY_BEFORE_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  run: INT1,
+  entry: INT1,
+  round: INT1,
+  rows: list(obj({ unit: text, id: CASE_ID, path: text, name: text, state: { type: 'string', enum: ['fail', 'error'] }, message: str })),
+})
+
 // run ごとの todo の契約（同「todo の契約」）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持つ。
 export const TODO_STATES = Object.freeze(['pending', 'in_progress', 'passed', 'skipped'])
 const FINDING_KEY = new RegExp(`^(${STAGE_IDS.join('|')})/${FINDINGS_STEM}${CHECK_NAME}#F[1-9]\\d*$`)
@@ -979,6 +1006,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'LOOM_FINDINGS', dir: 'loom', file: findingsName(LOOM_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'AUDIT_FOLLOWUPS', dir: 'audit', file: followupsName('llm'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
   { kind: 'VERIFY_FOLLOWUPS', dir: 'verify', file: followupsName('repro'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
+  { kind: 'VERIFY_BEFORE', dir: 'verify', file: /^before-[1-9]\d*-[1-9]\d*-[1-9]\d*\.json$/, schema: VERIFY_BEFORE_SCHEMA, status: false, place: 'staged', nameOf: beforeFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
   { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))
