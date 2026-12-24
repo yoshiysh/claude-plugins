@@ -77,10 +77,18 @@ const FIX_FIDELITY: ReturnTo = ReturnTo {
     rerun: "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す",
 };
 
-/// 確認が `成り立たない` としたときに直す段。
-/// いまは fidelity（モデルと出典の対応）だけを置く。検査の成否とは別の経路で、成功した検査を失敗に変えない。
+const FIX_EXTRACTION: ReturnTo = ReturnTo {
+    stage: "inventory",
+    rerun: "fm-extract で性質か診断（verifiability）を対象に合わせて直して確定し、status で再開する段を確かめてから流し直す",
+};
+
+/// 確認が `成り立たない` としたときに直す段。検査の成否とは別の経路で、成功した検査を失敗に変えない。
 fn review_return_to(aspect: &str) -> Option<ReturnTo> {
-    (aspect == "fidelity").then_some(FIX_FIDELITY)
+    match aspect {
+        "extraction" => Some(FIX_EXTRACTION),
+        "fidelity" => Some(FIX_FIDELITY),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,10 +294,6 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
     let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
-    let judged = parsed
-        .properties
-        .iter()
-        .any(|p| !p.facts.check_verdicts.is_empty());
     let diagnosed = verifiability::diagnose_for_aggregate(Path::new(&parsed.state_dir), &known);
     let gaps = missing.as_deref().unwrap_or_default();
     // どの性質の検査か分からない欠けは、検査で得たどの成功も裏づけられない
@@ -368,7 +372,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         confirmations_unresolved: parsed.confirmations_unresolved
             || missing.is_none()
             || unresolved
-            || (diagnosed.is_none() && judged),
+            || diagnosed.is_none(),
         uncovered_combinations: parsed.uncovered_combinations,
         pending_questions: parsed.pending_questions,
         all_records_saved: parsed.all_records_saved,

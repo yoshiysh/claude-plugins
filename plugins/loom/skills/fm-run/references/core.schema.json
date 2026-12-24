@@ -1506,7 +1506,7 @@
         "checks": { "type": "array", "items": {} },
         "confirmations": { "type": "array", "items": {} },
         "review_units": { "type": "array", "items": {} },
-        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（fidelity が成り立たないときの直す段 model と流し直す手順。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} }
+        "meaning": { "description": "入力の reviews ごとの aspect・result・finding_refs（指摘の ref）・return_to（成り立たないときの直す段と流し直す手順。段は extraction なら inventory、fidelity なら model。他は null）。result.confirmations.meaning にそのまま載せる", "type": "array", "items": {} }
       },
       "additionalProperties": false
     },

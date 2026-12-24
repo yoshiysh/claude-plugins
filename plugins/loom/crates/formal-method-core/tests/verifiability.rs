@@ -663,10 +663,13 @@ mod gate {
 fn aggregate_never_counts_a_blocked_property_as_a_success() {
     let mut no_tool = property("p1", &[]);
     no_tool["facts"]["no_suitable_tool"] = json!(true);
+    let mut no_tool_success = no_tool.clone();
+    no_tool_success["facts"]["check_verdicts"] = json!(["成功"]);
     for (label, given, verdict) in [
         ("成功", property("p1", &["成功"]), "未確認"),
         ("判定が無い", property("p1", &[]), "未確認"),
-        ("手法が無い", no_tool, "未確認"),
+        ("手法が無い", no_tool, "未実行"),
+        ("手法が無いのに成功", no_tool_success, "未確認"),
         ("別手段", alternative("p1"), "未確認"),
         (
             "時間切れ",
@@ -706,23 +709,57 @@ fn aggregate_completes_when_every_gap_is_handled() {
     assert_eq!(out["verifiability"], json!([]));
 }
 
-/// 渡されなかった性質 p2。対応表の行が全て `範囲外` で、止めてもいないときだけ除く。
+/// 渡されなかった性質 p2。対応表の行が全て `範囲外` で、止めてもおらず、前の run で形式化していなかったときだけ除く。
 #[test]
 fn aggregate_adds_a_property_that_was_left_out() {
     let outside = "範囲外";
-    let cases: [(&str, Option<&[&str]>, bool, bool); 7] = [
-        ("対応表が無い", None, false, true),
-        ("行が無い", Some(&[]), false, true),
-        ("範囲外だけ", Some(&[outside, outside]), false, false),
-        ("範囲外と形式化", Some(&[outside, "形式化"]), false, true),
-        ("対応なし", Some(&["対応なし"]), false, true),
-        ("blocked", None, true, true),
-        ("blocked かつ範囲外", Some(&[outside]), true, true),
+    // 列は（p2 の対応表の relation、blocked か、前の run の formalizable、足すか）
+    type Case<'a> = (&'a str, Option<&'a [&'a str]>, bool, Option<bool>, bool);
+    let cases: [Case; 9] = [
+        ("対応表が無い", None, false, None, true),
+        ("行が無い", Some(&[]), false, None, true),
+        ("範囲外だけ", Some(&[outside, outside]), false, None, false),
+        (
+            "範囲外と形式化",
+            Some(&[outside, "形式化"]),
+            false,
+            None,
+            true,
+        ),
+        ("対応なし", Some(&["対応なし"]), false, None, true),
+        ("blocked", None, true, None, true),
+        ("blocked かつ範囲外", Some(&[outside]), true, None, true),
+        (
+            "前は形式化した範囲外",
+            Some(&[outside]),
+            false,
+            Some(true),
+            true,
+        ),
+        (
+            "前も形式化しない範囲外",
+            Some(&[outside]),
+            false,
+            Some(false),
+            false,
+        ),
     ];
-    for (label, relations, is_blocked, added) in cases {
-        let dir = state();
+    let ws = workspace();
+    for (label, relations, is_blocked, formalized, added) in cases {
+        let first = formalized.map(|formalizable| {
+            let dir = begin(&ws, "run-0", None);
+            let entries = json!([entry("p2", vec![])]);
+            write_inventory(&dir, &[("p2", formalizable)], entries);
+            dir
+        });
+        let previous = formalized.map_or(Value::Null, |f| before(f, false));
+        let dir = begin(&ws, "run-1", first.as_deref());
         let gaps = if is_blocked { blocked() } else { vec![] };
-        diagnose(&dir, &[("p1", vec![]), ("p2", gaps.clone())]);
+        write_inventory(
+            &dir,
+            &[("p1", true), ("p2", formalized.unwrap_or(true))],
+            json!([entry("p1", vec![]), entry("p2", gaps.clone())]),
+        );
         if let Some(relations) = relations {
             let mut rows = vec![json!({ "row_id": "r0", "property_id": "p1",
                 "relation": "形式化", "model_element": "mp1" })];
@@ -748,20 +785,20 @@ fn aggregate_adds_a_property_that_was_left_out() {
                 let expected = [("p1", "検証済み"), ("p2", "未確認")];
                 assert_verdicts(&body, &out, &expected, &[UNMET_PROPERTY]);
                 let listed = &out["verifiability"];
-                assert_diagnosis(listed, "p2", "omitted", json!([]), Value::Null);
+                assert_diagnosis(listed, "p2", "omitted", json!([]), previous.clone());
             }
             continue;
         }
         let expected = [("p1", "検証済み"), ("p2", "未確認")];
         assert_verdicts(label, &out, &expected, &[UNMET_PROPERTY]);
         let status = if is_blocked { "blocked" } else { "omitted" };
-        assert_diagnosis(listed, "p2", status, json!(gaps), Value::Null);
+        assert_diagnosis(listed, "p2", status, json!(gaps), previous);
     }
 }
 
-/// 診断と照らせないまま検査の判定を受け取ったら完了にしない。判定が無ければ妨げない。
+/// 診断と照らせなければ、抜けた性質を見落とすので、検査の判定の有無によらず完了にしない。
 #[test]
-fn aggregate_stops_when_judged_properties_have_no_readable_inventory_or_manifest() {
+fn aggregate_stops_without_a_readable_inventory_or_manifest() {
     let [not_json, not_contract, old] = broken_inventories().map(Some);
     for (rel, body) in [
         ("out/inventory.json", None),
@@ -784,7 +821,7 @@ fn aggregate_stops_when_judged_properties_have_no_readable_inventory_or_manifest
         let expected = [("p1", "検証済み"), ("p2", "別手段で確認済み")];
         assert_verdicts(&label, &judged, &expected, &[UNMET_CONFIRMATION]);
         let unjudged = aggregate(&dir, &[alternative("p2")]);
-        assert_verdicts(&label, &unjudged, &expected[1..], &[]);
+        assert_verdicts(&label, &unjudged, &expected[1..], &[UNMET_CONFIRMATION]);
         for out in [judged, unjudged] {
             assert_eq!(out.get("verifiability"), Some(&Value::Null), "{label}");
         }

@@ -376,10 +376,13 @@ pub(crate) fn diagnose_for_aggregate(
     let inventory = Inventory::load(state_dir).ok()?;
     let previous = previous_properties(&load_contract(state_dir, "manifest").ok()?).ok()?;
     let mapping = load_contract(state_dir, "mapping").ok();
+    // 前の run で形式化した性質まで範囲の外として除くと、直す代わりに外した性質が完了に見える
+    let formalized_before = |id: &str| previous.iter().any(|q| q.id == id && q.state.formalizable);
+    let excluded = |id: &str| mapping.as_ref().is_some_and(|m| is_excluded(m, id));
     let ids = inventory.properties.iter().map(|p| p.id.as_str());
     let omitted = ids
         .filter(|id| !given.contains(*id))
-        .filter(|id| !mapping.as_ref().is_some_and(|m| is_excluded(m, id)))
+        .filter(|id| formalized_before(id) || !excluded(id))
         .collect();
     Some(diagnose(&inventory, &previous, &omitted))
 }
@@ -405,7 +408,6 @@ pub(crate) fn withhold_success(
     if listed.any(|d| d.property_id == id && d.status != HANDLED) {
         facts.meaning_confirmed = false;
         facts.alternative_confirmed = false;
-        facts.no_suitable_tool = false;
     }
 }
 
