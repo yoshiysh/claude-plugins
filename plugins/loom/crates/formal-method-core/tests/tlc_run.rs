@@ -2,11 +2,11 @@
 //! 作業ディレクトリ・分類・反例・時間の上限を決定的に確かめ、実物の TLC があれば同じ経路を実物でも流す。
 mod common;
 
+use common::tlc::{real_tlc_or_skip, select_java};
 use common::{MANIFEST_DIR, Output, assert_conforms, call, run_env};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -306,66 +306,8 @@ fn without_the_jar_the_check_is_not_run_and_no_other_verifier_takes_its_place() 
     );
 }
 
-/// 実物の TLC に使う java を選ぶ。候補は `java`（JAVA）、次に `path` の各ディレクトリの java。使えるかは
-/// `probe-tools` に聞く（macOS の /usr/bin/java は Java 本体が無くても実在する）。`jar` が None なら TLA2TOOLS は継承。
-fn select_java(java: &str, path: &str, jar: Option<&Path>) -> Result<PathBuf, String> {
-    let jar = jar.map(|j| j.to_string_lossy().into_owned());
-    let probe = |candidate: &str| -> Value {
-        let mut envs = vec![("JAVA", candidate), ("PATH", path)];
-        if let Some(j) = &jar {
-            envs.push(("TLA2TOOLS", j));
-        }
-        let out = run_env(&["probe-tools"], r#"{"adapters":["tlc"]}"#, &envs);
-        assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-        serde_json::from_str::<Value>(out.stdout.trim_end()).unwrap()["tools"][0].clone()
-    };
-    let detail = |tool: &Value| {
-        tool["unavailable_reason"]["detail"]
-            .as_str()
-            .unwrap()
-            .to_string()
-    };
-    let on_path = std::env::split_paths(path)
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join("java"))
-        .filter(|p| p.is_file());
-    let mut reasons = Vec::new();
-    for candidate in (!java.is_empty())
-        .then(|| PathBuf::from(java))
-        .into_iter()
-        .chain(on_path)
-    {
-        let tool = probe(&candidate.to_string_lossy());
-        if tool["available"] == json!(true) {
-            return Ok(candidate);
-        }
-        // jar が無いのはどの候補でも同じ
-        if tool["unavailable_reason"]["code"] == json!("executable_not_found") {
-            return Err(detail(&tool));
-        }
-        reasons.push(format!("{}: {}", candidate.display(), detail(&tool)));
-    }
-    if reasons.is_empty() {
-        return Err(detail(&probe("")));
-    }
-    Err(reasons.join(" / "))
-}
-
-/// 実物の TLC。jar と、`probe-tools` が使えると言う java がある環境だけで流す（CI に TLC が無くても通す）。
-fn real_tlc() -> Result<PathBuf, String> {
-    let var = |name| std::env::var(name).unwrap_or_default();
-    select_java(&var("JAVA"), &var("PATH"), None)
-}
-
 fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
-    let java = match real_tlc() {
-        Ok(java) => java,
-        Err(reason) => {
-            // 成功したテストの eprintln! は libtest が捕まえて `cargo test -q` に出ないので、直接書く
-            let _ = writeln!(std::io::stderr(), "SKIP {prefix}: {reason}");
-            return None;
-        }
-    };
+    let java = real_tlc_or_skip(prefix)?;
     let dir = temp_dir(prefix);
     let spec = Path::new(MANIFEST_DIR).join("../../../../tests/formal/prd-spec-split");
     for f in ["Reference.tla", "Env.tla", "Acceptance.tla"] {

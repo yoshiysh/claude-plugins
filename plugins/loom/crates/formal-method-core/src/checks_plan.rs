@@ -1,6 +1,7 @@
 //! 計画の単体照合（`scripts/lib/checks/plan.mjs` の Rust 移植、`check-plan` サブコマンド）。
 
 use crate::checks_common::{cycle_nodes, defect};
+use crate::checks_tla::mutated_input;
 use crate::error::InputError;
 use crate::methods;
 use crate::plan_skeleton::parent_properties;
@@ -84,6 +85,10 @@ pub fn dependency_cycle_members(checks: &[Value]) -> Vec<String> {
         .into_iter()
         .filter(|id| members.contains(id))
         .collect()
+}
+
+fn adapter_of(check: &Value) -> &str {
+    check["adapter"].as_str().unwrap_or(Z3_ID)
 }
 
 fn check_input_refs(
@@ -557,7 +562,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let adapter = c.get("adapter").and_then(Value::as_str).unwrap_or(Z3_ID);
+        let adapter = adapter_of(c);
         if schema::check_enum("AdapterId", adapter).is_err() {
             out.push(defect(
                 "other",
@@ -683,15 +688,16 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
         ));
     }
 
-    // sanity と変異は z3 の SMT だけで実行する。他の adapter の性質には置けない（TLC 向けの変異は #385）
-    let non_z3_targets: BTreeSet<&str> = checks
-        .iter()
-        .filter(|c| {
-            c["kind"] == "property"
-                && c.get("adapter").and_then(Value::as_str).unwrap_or(Z3_ID) != Z3_ID
-        })
-        .filter_map(|c| c["target_id"].as_str())
-        .collect();
+    // sanity は z3、変異は z3 と tlc だけで実行する。それ以外の adapter の性質には置けない
+    let targets_outside = |runnable: &[&str]| -> BTreeSet<&str> {
+        checks
+            .iter()
+            .filter(|c| c["kind"] == "property" && !runnable.contains(&adapter_of(c)))
+            .filter_map(|c| c["target_id"].as_str())
+            .collect()
+    };
+    let non_sanity_targets = targets_outside(&[Z3_ID]);
+    let non_mutation_targets = targets_outside(&[Z3_ID, methods::ADAPTER_TLC]);
     for s in &sanity {
         let sid = s["id"].as_str().unwrap_or("");
         let mpid = s["model_property_id"].as_str().unwrap_or("");
@@ -721,7 +727,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        if non_z3_targets.contains(mpid) {
+        if non_sanity_targets.contains(mpid) {
             out.push(defect(
                 "other",
                 format!("sanity-adapter:{sid}"),
@@ -746,11 +752,11 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 None,
             ));
         }
-        if non_z3_targets.contains(pid) {
+        if non_mutation_targets.contains(pid) {
             out.push(defect(
                 "other",
                 format!("mutation-adapter:{mid}"),
-                format!("変異 {mid} の性質 {pid} は z3 以外の検査で、変異は z3 の SMT でしか実行できない"),
+                format!("変異 {mid} の性質 {pid} は z3・tlc 以外の検査で、変異を実行できない"),
                 Some(mid),
                 None,
             ));
@@ -780,6 +786,30 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             ));
             continue;
         };
+        if adapter_of(det) == methods::ADAPTER_TLC {
+            if m["expected_violation"] != "sat" {
+                out.push(defect(
+                    "other",
+                    format!("mutation-expected:{mid}"),
+                    format!("TLC の変異 {mid} の expected_violation が sat でない"),
+                    Some(mid),
+                    None,
+                ));
+            }
+            let det_refs = det["input_refs"].as_array().into_iter().flatten();
+            if mutated_input(mref, det_refs.filter_map(Value::as_str)).is_none() {
+                out.push(defect(
+                    "reference",
+                    format!("mutation-input:{mid}"),
+                    format!(
+                        "変異 {mid} の {mref} と同じファイル名の .tla か .cfg が、検査 {det_id} の input_refs にちょうど 1 つでない"
+                    ),
+                    Some(mid),
+                    None,
+                ));
+            }
+            continue;
+        }
         for v in smt_violations(text) {
             out.push(defect(
                 "syntax",
@@ -861,7 +891,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 None,
             ));
         }
-        if !non_z3_targets.contains(mp.id.as_str())
+        if !non_sanity_targets.contains(mp.id.as_str())
             && !sanity.iter().any(|s| s["model_property_id"] == mp.id)
         {
             missing_sanity.push(mp.id.clone());

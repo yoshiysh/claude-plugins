@@ -658,7 +658,7 @@ fn the_check_must_name_the_selected_adapter_and_every_input() {
             "{field}: {k:?}"
         );
     }
-    // sanity・変異は z3 の SMT だけ
+    // sanity は z3 の SMT だけ
     let k = with(&|i| {
         i["plan"]["sanity"] = json!([{ "id": "s1", "model_property_id": "mp1", "input_refs": [at(MAIN)],
             "expected": "sat", "tool_time_limit_seconds": 30 }]);

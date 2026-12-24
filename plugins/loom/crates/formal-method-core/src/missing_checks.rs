@@ -1,4 +1,4 @@
-//! 計画にあるのに記録の無い検査を求める（`aggregate` と `status` が共に使う）。
+//! 計画と検査の記録を照らし、記録の無い検査（`aggregate`・`status`）と性質ごとの検出能力（`aggregate`）を求める。
 
 use crate::contract::{contract_rel_path, validate_against_def};
 use crate::error::InputError;
@@ -18,52 +18,142 @@ pub(crate) struct MissingCheck {
     pub(crate) has_unknown_properties: bool,
 }
 
-/// 記録の無い検査を計画の順に返す。計画が無ければ `None`。
-pub(crate) fn missing_checks(state_dir: &Path) -> Result<Option<Vec<MissingCheck>>, InputError> {
-    let plan_rel = contract_rel_path("plan", None)?;
-    let plan_path = state_dir.join(&plan_rel);
-    if matches!(plan_path.try_exists(), Ok(false)) {
-        return Ok(None);
-    }
-    let (plan, _) = read_json_file(&plan_path, &plan_rel)?;
-    let problems = validate_against_def("ContractPlan", &plan);
-    if !problems.is_empty() {
-        return Err(InputError::new(format!(
-            "{plan_rel} が契約スキーマに合わない: {}",
-            problems.join("; ")
-        )));
-    }
-    let planned = extract_planned_checks(&plan["payload"])?;
-    let properties = properties_by_check(&plan["payload"], &planned);
-    let mut missing = Vec::new();
-    for check in &planned {
-        if has_record(state_dir, &check.id)? {
-            continue;
-        }
-        let reached = with_dependents(&planned, &check.id);
-        let values = || reached.iter().map(|id| &properties[id]);
-        missing.push(MissingCheck {
-            id: check.id.clone(),
-            own_properties: properties[check.id.as_str()].clone(),
-            affected_properties: values().flatten().cloned().collect(),
-            has_unknown_properties: values().any(BTreeSet::is_empty),
-        });
-    }
-    Ok(Some(missing))
+/// 性質の検査が違反を見つけられるかの、変異による確かめ。
+pub(crate) struct Detection {
+    pub(crate) status: &'static str,
+    /// 性質の検査を検出器とする変異（計画の順）。
+    pub(crate) mutation_ids: Vec<String>,
+    /// 変異を持つ検査が全て `検出を確認`。変異の無い検査は偽にしない。
+    pub(crate) confirmed: bool,
 }
 
-fn has_record(state_dir: &Path, id: &str) -> Result<bool, InputError> {
+const DETECTED: &str = "検出を確認";
+const UNDETECTED: &str = "検出せず";
+pub(crate) const DETECTION_UNCONFIRMED: &str = "検出能力未確認";
+
+/// 計画の検査と、`out/checks/` の有効な記録の判定。
+pub(crate) struct PlanRecords {
+    planned: Vec<PlannedCheck>,
+    /// 検査の id から、その検査が確かめる性質。
+    properties: BTreeMap<String, BTreeSet<String>>,
+    /// 有効な記録のある検査の判定。
+    verdicts: BTreeMap<String, String>,
+}
+
+impl PlanRecords {
+    /// 計画が無ければ `None`。
+    pub(crate) fn load(state_dir: &Path) -> Result<Option<Self>, InputError> {
+        let plan_rel = contract_rel_path("plan", None)?;
+        let plan_path = state_dir.join(&plan_rel);
+        if matches!(plan_path.try_exists(), Ok(false)) {
+            return Ok(None);
+        }
+        let (plan, _) = read_json_file(&plan_path, &plan_rel)?;
+        let problems = validate_against_def("ContractPlan", &plan);
+        if !problems.is_empty() {
+            return Err(InputError::new(format!(
+                "{plan_rel} が契約スキーマに合わない: {}",
+                problems.join("; ")
+            )));
+        }
+        let planned = extract_planned_checks(&plan["payload"])?;
+        let properties = properties_by_check(&plan["payload"], &planned);
+        let mut verdicts = BTreeMap::new();
+        for check in &planned {
+            if let Some(verdict) = recorded_verdict(state_dir, &check.id)? {
+                verdicts.insert(check.id.clone(), verdict);
+            }
+        }
+        Ok(Some(Self {
+            planned,
+            properties,
+            verdicts,
+        }))
+    }
+
+    /// 記録の無い検査（計画の順）。
+    pub(crate) fn missing(&self) -> Vec<MissingCheck> {
+        let without_record = |c: &&PlannedCheck| !self.verdicts.contains_key(&c.id);
+        self.planned
+            .iter()
+            .filter(without_record)
+            .map(|check| {
+                let reached = with_dependents(&self.planned, &check.id);
+                let values = || reached.iter().map(|id| &self.properties[*id]);
+                MissingCheck {
+                    id: check.id.clone(),
+                    own_properties: self.properties[&check.id].clone(),
+                    affected_properties: values().flatten().cloned().collect(),
+                    has_unknown_properties: values().any(BTreeSet::is_empty),
+                }
+            })
+            .collect()
+    }
+
+    /// 規則の正本は docs/design/verification-split.md の「検出能力の導出」。
+    pub(crate) fn detection(&self, property_id: &str) -> Detection {
+        let targets: Vec<&PlannedCheck> = self
+            .planned
+            .iter()
+            .filter(|c| c.kind == "property" && self.properties[&c.id].contains(property_id))
+            .collect();
+        let mutations: Vec<(&str, &str)> = self
+            .planned
+            .iter()
+            .filter_map(|m| Some((m.detector_check_id.as_deref()?, m.id.as_str())))
+            .filter(|(detector, _)| targets.iter().any(|c| c.id == *detector))
+            .collect();
+        let mut statuses = Vec::new();
+        let mut confirmed = true;
+        for check in &targets {
+            let verdicts: Vec<Option<&str>> = mutations
+                .iter()
+                .filter(|(detector, _)| *detector == check.id)
+                .map(|(_, id)| self.verdict(id))
+                .collect();
+            let status = if verdicts.is_empty() || self.verdict(&check.id) != Some("成功") {
+                DETECTION_UNCONFIRMED
+            } else if verdicts.contains(&Some("反例")) {
+                UNDETECTED
+            } else if verdicts.iter().all(|v| *v == Some("成功")) {
+                DETECTED
+            } else {
+                DETECTION_UNCONFIRMED
+            };
+            confirmed &= verdicts.is_empty() || status == DETECTED;
+            statuses.push(status);
+        }
+        let status = [UNDETECTED, DETECTION_UNCONFIRMED, DETECTED]
+            .into_iter()
+            .find(|s| statuses.contains(s))
+            .unwrap_or(DETECTION_UNCONFIRMED);
+        Detection {
+            status,
+            mutation_ids: mutations.iter().map(|(_, id)| id.to_string()).collect(),
+            confirmed,
+        }
+    }
+
+    fn verdict(&self, id: &str) -> Option<&str> {
+        self.verdicts.get(id).map(String::as_str)
+    }
+}
+
+/// `id` の有効な記録の判定。
+fn recorded_verdict(state_dir: &Path, id: &str) -> Result<Option<String>, InputError> {
     let path = state_dir.join(contract_rel_path("checks", Some(id))?);
     let record = fs::read(path).ok().and_then(|bytes| parse_record(&bytes));
-    Ok(record.is_some_and(|r| r["payload"]["check_id"] == id))
+    Ok(record
+        .filter(|r| r["payload"]["check_id"] == id)
+        .and_then(|r| r["payload"]["verdict"].as_str().map(String::from)))
 }
 
 /// 検査の id から、その検査が確かめる性質を引く。
 /// sanity と変異は値を持たないので、同じモデルの性質を確かめる `property` の検査の値を使う。
-fn properties_by_check<'a>(
+fn properties_by_check(
     payload: &Value,
-    planned: &'a [PlannedCheck],
-) -> BTreeMap<&'a str, BTreeSet<String>> {
+    planned: &[PlannedCheck],
+) -> BTreeMap<String, BTreeSet<String>> {
     let mut declared: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for c in payload["checks"].as_array().into_iter().flatten() {
         let values = c["inventory_property_ids"].as_array().into_iter().flatten();
@@ -81,7 +171,7 @@ fn properties_by_check<'a>(
             .cloned()
             .collect(),
     };
-    planned.iter().map(|c| (c.id.as_str(), of(c))).collect()
+    planned.iter().map(|c| (c.id.clone(), of(c))).collect()
 }
 
 /// `id` と、`depends_on` を逆に（間接も）辿って届く検査の id。

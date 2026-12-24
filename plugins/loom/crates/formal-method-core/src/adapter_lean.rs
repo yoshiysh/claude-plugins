@@ -295,7 +295,7 @@ impl SolverAdapter for LeanAdapter {
         true
     }
 
-    fn no_static_check_reason(&self) -> Option<&'static str> {
-        Some("Lean の検査には節の切り取り（sanity・変異）が無い。検出能力は未確認")
+    fn no_static_check_reason(&self, _mutation_ids: &[&str]) -> Option<String> {
+        Some("Lean の検査には節の切り取り（sanity・変異）が無い。検出能力は未確認".to_string())
     }
 }

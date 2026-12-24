@@ -99,6 +99,10 @@ JSON
 - 段 8 の `check-det` の `reviews` には、確定した `out/reviews/*.json` ごとに payload の `aspect`・`result`・`findings` を渡し、出力の `meaning` を `result.confirmations.meaning` にそのまま載せる。`fidelity` が `成り立たない` なら直す段 `model` と流し直す手順（`return_to`）が付き、`render` が `## 確認` に示す。検査の判定と原因（`causes`）は変えない。性質の `meaning_confirmed` は、手法によらず、そのモデルの `fidelity` の `result` が `成り立つ` のときだけ真にする（検査の `成功` は、モデルが出典の性質を写すことを示さないため）。
 - `out/partitions.json` の `adopted` を `check-det` の `partitions_adopted` と `aggregate` の `composition_applies` に、payload をそのまま `result.decomposition` に渡す。
 - 段 8 の `aggregate` には `state_dir` を渡し、出力の `missing_checks`（計画にあるのに有効な記録の無い検査）を `result.unverified` に載せる。`aggregate` は、欠けた検査が当たる性質に `未実行` を足して判定する。載せないと、依頼元には `未実行` になった理由の検査が分からない。`null` は計画を照らせなかったことなので、そのことを載せる。
+- 段 8 の `aggregate` は、変異による検出能力を計画と記録から導く（規則は [設計の「TLC の実行」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383) の「検出能力の導出」）。
+  - 出力の `properties[].detection` を `result.properties[].detection` に写す。変異の無い性質を別の方法で確認したときだけ、`status` を `別の方法で確認` に置き換えてよい。
+  - 入力の `detection_unconfirmed` には、変異の無い性質のうち、別の方法でも確認できなかったものだけを数える。変異のある性質は `aggregate` が足すので、数えると二重になる。
+  - 変異の判定は、性質の `check_verdicts` にも `has_counterexample` にも入れない。変異の `反例` は「検査が違反を見つけられなかった」ことで、性質に反する例ではない。
 
 ### 再開と再利用（新 D4）
 

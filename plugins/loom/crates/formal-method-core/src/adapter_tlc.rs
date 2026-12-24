@@ -14,7 +14,8 @@
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness, WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
+    WitnessAssert,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
@@ -152,6 +153,20 @@ impl SolverAdapter for TlcAdapter {
         ]
     }
 
+    /// 変異は違反が出れば検出（`満たす`）、出なければ未検出（`反する`）。
+    /// 性質の検査は `expected` を照らさないので、`expected` では入れ替えない（計画の誤りで違反が成功になる）。
+    fn settle(&self, spec: &ExecutionSpec, outcome: &mut ExecutionOutcome) {
+        if spec.kind != "mutation" {
+            return;
+        }
+        let swapped = match outcome.end.tool_result.as_str() {
+            "反する" => "満たす",
+            "満たす" => "反する",
+            _ => return,
+        };
+        outcome.end.tool_result = swapped.to_string();
+    }
+
     fn answer_result(
         &self,
         _answer: &str,
@@ -190,8 +205,13 @@ impl SolverAdapter for TlcAdapter {
         true
     }
 
-    fn no_static_check_reason(&self) -> Option<&'static str> {
-        Some("TLC の検査には節の切り取り（sanity・変異）が無い。検出能力は未確認")
+    fn no_static_check_reason(&self, mutation_ids: &[&str]) -> Option<String> {
+        let detection = if mutation_ids.is_empty() {
+            "検出能力は未確認".to_string()
+        } else {
+            format!("検出能力は変異 {} の記録で決まる", mutation_ids.join("・"))
+        };
+        Some(format!("TLC の検査には節の切り取りが無い。{detection}"))
     }
 
     /// 違反した性質と、状態のトレース（番号・ラベル・状態の文）。TLC が反例を状態遷移として直接出すので、再実行での確認は無い。

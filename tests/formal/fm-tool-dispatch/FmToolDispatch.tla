@@ -2,6 +2,7 @@
 \* fm-run の検査ごとの検証器の割り当てと、検証器が無いときの未実行の記録（#340）。
 \* run-checks は、検査の adapter の検証器を準備し、準備できなければ実行せず `未実行` と理由を記録する。
 \* 別の adapter に黙って流さず、記録を落とさず、性質を `検証済み` にせず、状態を `停止` にする。
+\* 入力を 1 か所変えた変異の検査は、違反が出れば成功、出なければ反例と判定の向きを入れ替える（#474）。
 \* 流す前に、計画の全検査（絞り込みの対象外も）の古い記録を消し、消せなければ何も流さずに止まる（#391）。
 EXTENDS Naturals, FiniteSets
 
@@ -16,11 +17,16 @@ Outs     == {"clean", "viol", "garbled", "limit", "noproof"}
 \* 証明器の証明の失敗は反例でない
 Provers == {"isabelle", "lean"}
 OutsOf(a) == IF a \in Provers THEN Outs \ {"viol"} ELSE Outs \ {"noproof"}
+\* 変異の検査になりうるのは c3 だけ（状態数を抑える）。変異を流せる adapter は z3 と tlc
+MutationAdapters == {"z3", "tlc"}
 
 \* prev: 残してはいけない成功の記録（いまの入力と違うか、契約と食い違う）が out/checks にある。sweepFailed: 掃除に失敗したことの履歴
-VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed
+\* c3Mutation: c3 が、入力を 1 か所変えた変異の検査（計画の mutations[]）であること。規則外しの定数 Mut とは別
+VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation
 
-vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed>>
+vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation>>
+
+IsMutation(c) == c = "c3" /\ c3Mutation
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
@@ -35,6 +41,8 @@ TypeOK ==
   /\ prop \in {"none", "verified", "unconfirmed"}
   /\ prev \in [Checks -> BOOLEAN]
   /\ sweepFailed \in BOOLEAN
+  /\ c3Mutation \in BOOLEAN
+  /\ c3Mutation => plan["c3"] \in MutationAdapters
 
 Init ==
   /\ found \in [Adapters -> BOOLEAN]
@@ -44,6 +52,8 @@ Init ==
   /\ \E c \in Checks : st[c] = "pending"
   /\ prev \in [Checks -> BOOLEAN]
   /\ sweepFailed = FALSE
+  /\ c3Mutation \in BOOLEAN
+  /\ c3Mutation => plan["c3"] \in MutationAdapters
   /\ ranOn = [c \in Checks |-> "none"]
   /\ verdict = [c \in Checks |-> "none"]
   /\ outc = [c \in Checks |-> "none"]
@@ -57,7 +67,7 @@ Sweep ==
   /\ phase = "sweep"
   /\ prev' = [c \in Checks |-> Mut = "sweeptarget" /\ prev[c] /\ st[c] = "excluded"]
   /\ phase' = "running"
-  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, status, prop, outc, sweepFailed>>
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, status, prop, outc, sweepFailed, c3Mutation>>
 
 \* 消せない・ロックを取れない。何も流さずに止まる。変異 sweepcontinue は記録を残したまま流す
 SweepFail ==
@@ -66,12 +76,17 @@ SweepFail ==
   /\ IF Mut = "sweepcontinue"
        THEN phase' = "running" /\ UNCHANGED <<status, prop>>
        ELSE phase' = "halted" /\ status' = "stopped" /\ prop' = "unconfirmed"
-  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev>>
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev, c3Mutation>>
+
+\* 正常と違反の判定の向きを入れ替えるのは変異の検査だけ。変異 mutclean は入れ替えず、flipall は変異でない検査まで入れ替える
+Flipped(c) == IF Mut = "mutclean" THEN FALSE
+              ELSE IF Mut = "flipall" THEN TRUE
+              ELSE IsMutation(c)
 
 \* 道具の終わり方から検査の判定を決める。変異 garbledok・limitok・exitok は、読めない出力・時間切れ・終了コードだけの正常終了を成功にする
-Judge(o) ==
-  IF o = "clean" THEN "ok"
-  ELSE IF o = "viol" THEN "cex"
+Judge(c, o) ==
+  IF o = "clean" THEN (IF Flipped(c) THEN "cex" ELSE "ok")
+  ELSE IF o = "viol" THEN (IF Flipped(c) THEN "ok" ELSE "cex")
   ELSE IF o = "garbled" THEN (IF Mut = "garbledok" THEN "ok" ELSE "failed")
   ELSE IF o = "noproof" THEN (IF Mut = "exitok" THEN "ok" ELSE "failed")
   ELSE (IF Mut = "limitok" THEN "ok" ELSE "timeout")
@@ -83,7 +98,7 @@ RunWith(c, o) ==
        THEN /\ st' = [st EXCEPT ![c] = "ran"]
             /\ ranOn' = [ranOn EXCEPT ![c] = plan[c]]
             /\ outc' = [outc EXCEPT ![c] = o]
-            /\ verdict' = [verdict EXCEPT ![c] = Judge(o)]
+            /\ verdict' = [verdict EXCEPT ![c] = Judge(c, o)]
             /\ reason' = reason
        ELSE IF Mut = "fallback"
               \* 別の adapter（z3）へ黙って流す
@@ -109,7 +124,7 @@ RunWith(c, o) ==
                  /\ verdict' = [verdict EXCEPT ![c] = "unrun"]
                  /\ reason' = [reason EXCEPT ![c] = TRUE]
                  /\ UNCHANGED <<ranOn, outc>>
-  /\ UNCHANGED <<found, plan, phase, status, prop, prev, sweepFailed>>
+  /\ UNCHANGED <<found, plan, phase, status, prop, prev, sweepFailed, c3Mutation>>
 
 \* 入力を読めない・準備できない（TLC の .cfg が無い、lean の入力が契約と食い違う、isabelle の作業場所を作れないなど）検査は、記録を書かず skipped に入る。
 \* 検証器の有無を見る前に決まるものがあるので、検証器を使えることを前提にしない。
@@ -118,14 +133,14 @@ Skip(c) ==
   /\ phase = "running" /\ st[c] = "pending"
   /\ st' = [st EXCEPT ![c] = "skipped"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "skipok" THEN "ok" ELSE "none"]
-  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed>>
+  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation>>
 
 \* isabelle の入力を拒んだ検査（対象との食い違い・許可していない書き方）は、走らせずに未実行と結果の内訳を記録する。変異 rejectok は成功にする
 Reject(c) ==
   /\ phase = "running" /\ st[c] = "pending" /\ found[plan[c]] /\ plan[c] = "isabelle"
   /\ st' = [st EXCEPT ![c] = "rejected"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "rejectok" THEN "ok" ELSE "unrun"]
-  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed>>
+  /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation>>
 
 RunCheck(c) == (\E o \in Outs : RunWith(c, o)) \/ Skip(c) \/ Reject(c)
 
@@ -151,7 +166,7 @@ Aggregate ==
                ELSE IF Mut = "nofailstop" THEN (IF Unrunnable THEN "stopped" ELSE "complete")
                ELSE IF Unrunnable \/ ~AllOk THEN "stopped" ELSE "complete"
   /\ prop' = IF AllOk THEN "verified" ELSE "unconfirmed"
-  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev, sweepFailed>>
+  /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev, sweepFailed, c3Mutation>>
 
 Done == phase \in {"done", "halted"} /\ UNCHANGED vars
 
@@ -179,6 +194,8 @@ GarbledNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "garbled"
 LimitNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "limit"
 \* 終了コード 0 でも、今回の証明の根拠が無い検査は成功にしない
 NoProofNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "noproof"
+\* 判定の向き（両向き）。成功になるのは、変異の検査では違反が出たときだけ、変異でない検査では違反が出ていないときだけ
+VerdictPolarity == \A c \in Checks : verdict[c] = "ok" => (IsMutation(c) <=> outc[c] = "viol")
 \* 入力を拒んだ検査は未実行
 RejectIsUnrun == \A c \in Checks : st[c] = "rejected" => verdict[c] = "unrun"
 
@@ -200,7 +217,10 @@ W_Stop     == ~(phase = "done" /\ status = "stopped")
 W_Complete == status # "complete"
 W_Verified == prop # "verified"
 W_TlcRan   == ~(\E c \in Checks : st[c] = "ran" /\ ranOn[c] = "tlc")
-W_Viol     == ~(\E c \in Checks : verdict[c] = "cex")
+W_Viol     == ~(\E c \in Checks : outc[c] = "viol" /\ verdict[c] = "cex")
+\* tlc の変異を検出して検証済みになる道と、検出できずに反例になって終わる道
+W_MutationDetected == ~(c3Mutation /\ ranOn["c3"] = "tlc" /\ outc["c3"] = "viol" /\ verdict["c3"] = "ok" /\ prop = "verified")
+W_MutationMissed   == ~(c3Mutation /\ ranOn["c3"] = "tlc" /\ outc["c3"] = "clean" /\ verdict["c3"] = "cex" /\ phase = "done")
 W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
 W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
 W_Skip     == ~(\E c \in Checks : st[c] = "skipped")
