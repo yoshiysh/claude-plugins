@@ -274,7 +274,7 @@ description の条件：
 
 - `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
-- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。扱いは #342 で決める。
+- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。playbook の本文は hook で戻す（[圧縮の後の規則](#圧縮の後の規則342)）。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
 
 ### テストで示す振る舞い
@@ -418,8 +418,8 @@ description の条件：
 | 記録 | `PostToolUse`（Bash）で、`body` が実際に出した本文の `SKILL_DIR=` の行から名前を取り、`${CLAUDE_PLUGIN_DATA}/playbooks/<session_id>` に 1 行足す。subagent（`agent_id` がある）は除く | 拒まれた・失敗した `body` を数えない。会話の transcript は形式が内部のもので版ごとに変わると文書にあるので読まない。ledger の CLI は何も書かないまま保つ |
 | 戻す時 | `SessionStart` の `compact` | 圧縮の後の文脈に足せる。`PreCompact` の出力は要約への指示になり、本文は残らない |
 | 戻すもの | 新しく読んだ順に、丸ごと入る本文。入らない名前は `body` のコマンドだけを挙げる。本文は途中で切らない | 索引と path だけでは、読み直すまで規則が効かない |
-| 上限 | 1 つの hook の出力を 9,900 字、2 本まで（計 19,800 字）。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。2 本で最長の prd-spec まで入る。path を展開しないのは、量を install 先に依らせないため |
-| router | 戻さない。文脈に無ければ `body loom` で出すよう 1 行で伝える | Claude Code 2.1.357 は 19,628 字の router の本文を全て付け直した。文書は各スキルの先頭の 5,000 tokens までとするので、版や本文の長さで欠けうる |
+| 上限 | 1 つの hook の出力の字数と本数を `playbook-memory.mjs` の `PART_LIMIT` と `PARTS` で決める。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。今の本数で最長の prd-spec まで入る。path を展開しないのは、量を install 先に依らせないため |
+| router | 戻さない。最後の節まで文脈に無ければ `body loom` で出すよう 1 行で伝える | Claude Code 2.1.357 は 19,628 字の router の本文を全て付け直した。文書は各スキルの先頭の 5,000 tokens までとするので、版や本文の長さで欠けうる |
 | 失敗 | 終了状態 0 で何も出さない。記録の無いセッションにも出さない | 利用者の作業を止めない |
 
 router だけを使い `body` を流していない会話には何も出さない。fork した会話は `session_id` が変わるので、fork の前の記録は引き継がない。loom の作業が終わった会話でも、圧縮のたびに戻す（終わりを hook からは決められないので、頭の文で続きの作業に限ると伝える）。

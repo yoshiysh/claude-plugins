@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(node *ledger-cli.mjs body *)",
+            "if": "Bash(node *ledger-cli.mjs* body *)",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/playbook-memory.mjs\" record",
             "timeout": 5
           }

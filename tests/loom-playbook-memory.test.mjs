@@ -69,6 +69,12 @@ async function restored(data, sid, opts) {
 // 分けた出力の見出しの行を除いてつなぐ。
 const joined = (parts) => parts.map((p) => p.slice(p.indexOf('\n') + 1)).join('')
 
+test('配線: 記録は body を流した Bash の後、復元は圧縮の後だけに、時間の上限つきで流れる', () => {
+  assert.deepEqual(HOOKS.PostToolUse.map((g) => [g.matcher, g.hooks.map((h) => h.if)]), [['Bash', ['Bash(node *ledger-cli.mjs* body *)']]])
+  assert.deepEqual(HOOKS.SessionStart.map((g) => [g.matcher, g.hooks.length]), [['compact', 2]])
+  assert.ok(Object.values(HOOKS).flat().flatMap((g) => g.hooks).every((h) => h.timeout > 0))
+})
+
 describe('圧縮の後に戻す', PAR, () => {
 for (const name of SKILLS.filter((s) => s !== 'loom')) {
   test(`${name}: 直前に読んだ本文が欠けずに戻り、出力ごとの上限を超えない`, async (t) => {

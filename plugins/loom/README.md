@@ -61,9 +61,9 @@ Bash(node <plugin の skills の絶対 path>/retro/../ledger/scripts/ledger-cli.
 
 ### 会話の圧縮の後
 
-`body` で出した playbook の本文は、会話の圧縮で消える。Claude Code では plugin の hook が、圧縮の後に新しく読んだものから最大 19,800 字まで戻す（router の本文は Claude Code が付け直す）。loom の playbook を読んでいない会話には何も戻さない。記録は playbook の名前だけで、plugin のデータの置き場に会話ごとに持つ。仕組みは [router の詳細設計](skills/loom/references/design.md#圧縮の後の規則342) にある。
+`body` で出した playbook の本文は、会話の圧縮で消える。Claude Code では plugin の hook が、圧縮の後に新しく読んだものから上限の字数まで戻す（router の本文は Claude Code が付け直す）。loom の playbook を読んでいない会話には何も戻さない。記録は playbook の名前だけで、plugin のデータの置き場に会話ごとに持つ。仕組みは [router の詳細設計](skills/loom/references/design.md#圧縮の後の規則342) にある。
 
-Codex も plugin の `hooks/hooks.json` を読み、hook は信頼を承認するまで流れない。loom の hook が Codex で働くかは確かめていない。hook の無い環境、承認していない環境、本文が戻らなかったときは、圧縮の後に router を呼び直し、続きの playbook の本文を `body` で出し直す。
+Codex も plugin の `hooks/hooks.json` を読み、hook は信頼を承認するまで流れない。Codex は文脈に載せる量の上限が Claude Code より小さく、長い本文は途中が欠けうる。loom の hook が Codex で働くかは確かめていない。hook の無い環境、承認していない環境、本文が戻らないか途中で欠けたときは、圧縮の後に router を呼び直し、続きの playbook の本文を `body` で出し直す。
 
 fm-run の実行には `z3` と Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
 

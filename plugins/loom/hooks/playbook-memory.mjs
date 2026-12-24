@@ -9,7 +9,7 @@ import path from 'node:path'
 const PARTS = 2
 // Claude Code は 1 つの hook の出力が 10,000 字を超えると、本文をファイルに置いて先頭だけを文脈に載せる。
 const PART_LIMIT = 9900
-// 本文を試す数。1 つに 1 回 CLI を起動するので、hook の時間の上限に届かないよう抑える。
+// 本文を試す数。1 つに 1 回 CLI を起動するので、TRIES × bodyOf の timeout が hooks.json の timeout を超えないようにする。
 const TRIES = 8
 const ROUTER = 'loom'
 const SKILLS = path.resolve(import.meta.dirname, '..', 'skills')
@@ -32,7 +32,7 @@ function record(input) {
 }
 
 function bodyOf(name) {
-  const r = spawnSync(process.execPath, [path.join(SKILLS, 'ledger', 'scripts', 'ledger-cli.mjs'), 'body', name], { encoding: 'utf8', timeout: 2000 })
+  const r = spawnSync(process.execPath, [path.join(SKILLS, 'ledger', 'scripts', 'ledger-cli.mjs'), 'body', name], { encoding: 'utf8', timeout: 1000 })
   if (r.status !== 0) return null
   // 量が install 先の path の長さで変わらないよう、2 行目からの path を元の記法に戻す。
   const i = r.stdout.indexOf('\n')
@@ -44,8 +44,8 @@ function render(bodies, left) {
   const cli = `node ${SKILLS}/${ROUTER}/../ledger/scripts/ledger-cli.mjs body`
   return [
     '会話の圧縮の前に、この会話で loom の playbook の本文を読んでいる。その作業が続いているなら、下の本文の規則に、読み直さずにそのまま従う。終わった作業を始め直さない。本文の `[SKILL_DIR]` は、その本文の頭の `SKILL_DIR=` の path に読み替える。',
-    `router（loom:router）で進めていたのにその本文が文脈に無ければ、次の手の前に \`${cli} ${ROUTER}\` で出す。`,
-    ...(left.length ? [`上限に入らず戻していない本文: ${left.map((n) => `\`${n}\``).join('・')}。使うときは \`${cli} <名前>\` で出す。`] : []),
+    `router（loom:router）で進めていたのに、その本文が最後の「報告」の節まで文脈に無ければ、次の手の前に \`${cli} ${ROUTER}\` で出す。`,
+    ...(left.length ? [`戻していない本文（上限に入らないか、出せなかった）: ${left.map((n) => `\`${n}\``).join('・')}。使うときは \`${cli} <名前>\` で出す。`] : []),
     ...bodies.map((b) => `\n---\n${b.trimEnd()}`),
   ].join('\n') + '\n'
 }
