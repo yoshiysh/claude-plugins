@@ -155,7 +155,7 @@ test('分類せずに固定した goal は request.json を書かず、playbook 
   denied(loom('expand-todo', '--state', s.state), /stateDir/)
 })
 
-test('--parts 無しの goal は out/goal/request.json を作らない（今のコードでも通る）', async (t) => {
+test('--parts 無しの goal は out/goal/request.json を作らない', async (t) => {
   const s = board(t)
   ok(goalInit(s, { repo: s.repo, request: s.request, goal: s.goal }))
   const { stop } = await goalDrive(s.state, fakeAgent((q) => ({ outcomes: OUTCOMES, kinds: kindsAll(q) })), { out: s.dir })

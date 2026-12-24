@@ -282,7 +282,10 @@ export function unmetQuestions(unmet, locate) {
     const text = excluded.length
       ? `${excluded.map((p) => `${p.id}（${PART_ROLES[p.role].name}）`).join('・')}に分類したまとまりだけを根拠にする成果: ${grounds}。${excludedAdvice(u.id)}`
       : `目標・基準・制約のどの項目も受け止めていない成果: ${grounds}。項目を直すか、answer --id ${u.id} --text で答える`
-    return { id: u.id, text, ...noAdvice('成果を項目で受け止めるか成果を外すかは依頼の意図の判断', `out/goal/goal.json の unmet ${u.id}（成果と引用）`) }
+    const why = excluded.length
+      ? '成果に加えるかは、答える側が依頼文と分類を照らして決め、加えないなら根拠を --judgment に残す'
+      : '成果を項目で受け止めるか成果を外すかは依頼の意図の判断'
+    return { id: u.id, text, ...noAdvice(why, `out/goal/goal.json の unmet ${u.id}（成果と引用）`) }
   })
 }
 export const excludedAdvice = (id) => `成果に加えるなら、parts と目標・基準・制約のファイルを直して next を流す（answer で台帳のものになった本文は answer で直す）。加えないなら、理由（利用者が要らないと言ったなら、その言葉）を grounds にして answer --id ${id} --judgment で答える`

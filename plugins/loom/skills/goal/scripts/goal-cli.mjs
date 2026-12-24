@@ -286,7 +286,13 @@ function cmdNext(o) {
           const reason = '目標・基準・制約が、依頼文・決定の記録・仕様の求める成果を全て受け止めている'
           return stop(H, L, 'complete', [judged.length ? `${reason}（照合役が背景・実行指示から挙げた ${judged.length} 件は、判断で成果に加えなかった。judged）` : reason], { extra: { version: contract.version, ...(judged.length ? { judged } : {}) } })
         }
-        return stop(H, L, 'needs_input', ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { questions: unmetQuestions(L.match.unmet, locatorOf(L)), extra: { version: contract.version } })
+        const locate = locatorOf(L)
+        const isExcluded = (u) => excludedParts(u, locate).length > 0
+        const reasons = [
+          ...(L.match.unmet.every(isExcluded) ? [] : ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある']),
+          ...(L.match.unmet.some(isExcluded) ? ['照合役が、背景・実行指示に分類したまとまりだけを根拠に挙げた成果があり、成果に加えるかが決まっていない'] : []),
+        ]
+        return stop(H, L, 'needs_input', reasons, { questions: unmetQuestions(L.match.unmet, locate), extra: { version: contract.version } })
       }
     }
     // 7. 照合役の提出が試行の上限まで照合に落ちた。

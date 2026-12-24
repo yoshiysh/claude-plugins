@@ -1,5 +1,5 @@
 // goal の --parts（依頼原文の分類）のテスト。Issue #415 の条件 6・7、照合役の指摘、判断の回答、契約 request.json。
-// 期待値は設計から決める。拒む理由の文言は決まっていないので、該当の id・引用・抜けた文字列を含むことだけを見る。
+// 期待値は設計から決める。拒む理由は文言の全体で縛らず、該当の id・引用・抜けた文字列を含むことを見る。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -363,7 +363,7 @@ test('--judgment: 除外からの成果 1 件だけに効き、照合をやり�
   assert.equal(readContract(s.state, KIND.GOAL_STATUS).calls.length, 1, '照合をやり直した')
 })
 
-test('--judgment: 5 つの欄は全て必須で、形が違えば拒み、問いを残す', async (t) => {
+test('--judgment: 5 つの欄は全て必須で、形が違うか知らない欄があれば拒み、問いを残す', async (t) => {
   const { s, stop } = await asked(t, [FROM_BG])
   const id = idOf(stop, FROM_BG)
   const without = (k) => Object.fromEntries(Object.entries(J).filter(([x]) => x !== k))
@@ -371,7 +371,7 @@ test('--judgment: 5 つの欄は全て必須で、形が違えば拒み、問い
     ...Object.keys(J).map((k) => [without(k), k]),
     [{ ...J, chosen: '' }, 'chosen'], [{ ...J, chosen: ['x'] }, 'chosen'], [{ ...J, impact: '' }, 'impact'], [{ ...J, impact: ['x'] }, 'impact'],
     ...['rejected', 'grounds', 'assumptions'].flatMap((k) => [[], [''], 'x'].map((v) => [{ ...J, [k]: v }, k])),
-    ['{', /JSON/], ['[]', /object|judgment/],
+    [{ ...J, step: 'judgment' }, 'step'], ['{', /JSON/], ['[]', /object|judgment/],
   ]) {
     denied(answer(s, id, '--judgment', raw), [mention])
     assert.deepEqual(open(next(s)), [id], JSON.stringify(raw))
@@ -379,6 +379,27 @@ test('--judgment: 5 つの欄は全て必須で、形が違えば拒み、問い
   }
   accepted(answer(s, id, '--judgment', J))
   assert.equal(next(s).stop, 'complete')
+})
+
+test('--judgment: O<n> 以外の id と、--text・--file との同時指定を拒み、台帳を変えない', async (t) => {
+  const { s, stop } = await asked(t, [FROM_BG])
+  const id = idOf(stop, FROM_BG)
+  const before = requestOf(s)
+  const judging = (target, ...rest) => cli('answer', '--state', s.state, '--id', target, '--judgment', JSON.stringify(J), ...rest)
+  for (const [target, rest, mentions] of [
+    ['goal', [], ['--judgment', 'goal']],
+    ['attempts:goal', [], ['--judgment', 'attempts:goal']],
+    [id, ['--text', '手の集計は残す'], ['--judgment', '--text']],
+    [id, ['--file', put(s.dir, 'answer.md', '手の集計は残す')], ['--judgment', '--file']],
+  ]) {
+    denied(judging(target, ...rest), mentions)
+    // 受けた回答は契約を取り下げるので、next の前にも契約が残っていることを見る。
+    assert.deepEqual(requestOf(s), before)
+    assert.deepEqual(open(next(s)), [id])
+    assert.deepEqual(requestOf(s), before)
+  }
+  // 拒んだ理由は組み合わせだけにある。
+  accepted(judging(id))
 })
 
 test('除外からの成果の --text を直し方つきで拒み、受け止める項目の無いほかの O<n> の --judgment を拒む', async (t) => {
@@ -454,6 +475,26 @@ test('照らし直し: 確定の後に parts が検査を通らなくなれば n
   assert.equal(requestOf(s).parts.length, 4)
 })
 
+test('照らし直し: 確定の後に request と parts を直した next は、位置と request.json の text を新しい原文から作る', async (t) => {
+  const s = env(t)
+  accepted(s.r)
+  assert.equal((await s.drive(checker())).stop.stop, 'complete')
+  const background = '今は担当者が毎週の売上を表計算の画面に手で書き写している。'
+  const request = `\n\n  ${[background, OUT, CON, INS].join('\r\n')}\r\n\n`
+  const parts = [part('background', background), ...PARTS.slice(1)]
+  rewrite(s, { request, parts })
+  const { stop, steps } = await s.drive(checker())
+  assert.equal(steps.length, 1)
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const r = requestOf(s)
+  assert.equal(r.text, request)
+  assert.equal(r.sha, sha(request))
+  assert.deepEqual(r.parts, parts.map((p, i) => {
+    const start = request.indexOf(p.quote)
+    return { id: `P${i + 1}`, role: p.role, start, end: start + p.quote.length, quote: p.quote }
+  }))
+})
+
 test('照らし直し: 実行指示を引く目標への回答を拒んで契約を残し、受けた回答では request.json も取り下げる', async (t) => {
   const s = env(t)
   accepted(s.r)
@@ -477,7 +518,7 @@ test('goal.json は --parts の有無で変わらない', async (t) => {
   assert.deepEqual(goals[0], goals[1])
 })
 
-// ---------------- --parts を渡さない run（今のコードでも通る） ----------------
+// ---------------- --parts を渡さない run ----------------
 
 test('--parts 無し: query の入力・goal.json・status の欄が今と同じで、背景と実行指示を引く項目も受ける', async (t) => {
   const s = env(t, { parts: null, goal: G2(cites(BG), cites(INS)) })
