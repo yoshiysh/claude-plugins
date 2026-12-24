@@ -725,3 +725,25 @@ fn a_started_check_stopped_for_its_output_size_is_reused() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// 依存先が `max_checks` で飛ばされた検査は、始められない検査ではなく、同じ理由で飛ばした検査として報告する。
+#[cfg(unix)]
+#[test]
+fn a_check_whose_dependency_is_over_max_checks_is_skipped_for_the_same_reason() {
+    let (dir, run) = z3_plan(
+        "over-limit",
+        &[
+            ("k1", "contract", "unsat", &[]),
+            ("k2", "contract", "unsat", &[]),
+            ("comp", "composition", "unsat", &["k2"]),
+        ],
+    );
+    let out = run(json!({ "max_checks": 1 }));
+    assert_eq!(out["executed"], json!([["k1", "成功", null]]), "{out}");
+    assert_eq!(
+        out["skipped"],
+        json!([["comp", "max_checks"], ["k2", "max_checks"]]),
+        "{out}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
