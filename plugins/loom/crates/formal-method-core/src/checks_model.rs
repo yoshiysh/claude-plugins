@@ -304,8 +304,11 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                 crate::checks_isabelle::check(&subject, &parsed.smt_files, &mut out);
                 continue;
             }
+            if formalism == crate::methods::FORMALISM_LEAN {
+                crate::checks_lean::check_property(pid, p, &parsed.smt_files, &mut out);
+                continue;
+            }
             if formalism != crate::methods::FORMALISM_SMT {
-                // lean4 のモデルの照合は #384
                 continue;
             }
             if let Some(qref) = p.get("query_ref").and_then(Value::as_str)

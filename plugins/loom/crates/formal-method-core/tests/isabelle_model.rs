@@ -706,6 +706,12 @@ fn a_duplicated_property_id_is_reported_once_in_every_formalism() {
                 );
                 case.texts["q/Spec.cfg"] = json!("SPECIFICATION Spec\nINVARIANT Inv\n");
             }
+            "lean4" => {
+                case.property["query_ref"] = json!("q/Goal.lean");
+                case.property["lean_theorem"] = json!("goal");
+                case.texts["q/Goal.lean"] = json!("theorem goal : 1 = 1 := rfl\n");
+                case.texts["q/lean-toolchain"] = json!("leanprover/lean4:v4.36.0\n");
+            }
             _ => {}
         }
         let mut input = case.model_input();

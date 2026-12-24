@@ -30,16 +30,16 @@ run() {
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }
 
-ALL="TypeOK NoCrossAdapter RanOnlyImplemented AllRecorded UnavailIsUnrun UnavailHasReason UnavailStops UnavailNotVerified GarbledNotOk LimitNotOk NoProofNotOk NotOkStops SkipNoVerdict RejectIsUnrun StaleNotVerified SweepFailHalts"
+ALL="TypeOK NoCrossAdapter AllRecorded UnavailIsUnrun UnavailHasReason UnavailStops UnavailNotVerified GarbledNotOk LimitNotOk NoProofNotOk NotOkStops SkipNoVerdict RejectIsUnrun StaleNotVerified SweepFailHalts"
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
-for w in W_Unavail W_Ran W_Stop W_Complete W_Verified W_NotImplFound W_IsabelleProved W_TlcRan W_Viol W_Garbled W_NoProof W_Limit W_Skip W_IsabelleSkip W_Reject W_Halted W_ExcludedDone; do
+for w in W_Unavail W_Ran W_Stop W_Complete W_Verified W_IsabelleProved W_LeanProved W_TlcRan W_Viol W_Garbled W_NoProof W_Limit W_Skip W_IsabelleSkip W_Reject W_Halted W_ExcludedDone; do
   run "witness-$w" none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
 
-for pair in fallback:NoCrossAdapter runnotimpl:RanOnlyImplemented droprecord:AllRecorded asfailure:UnavailIsUnrun noreason:UnavailHasReason nounrunnable:UnavailStops unrunverified:UnavailNotVerified garbledok:GarbledNotOk limitok:LimitNotOk nofailstop:NotOkStops skipok:SkipNoVerdict exitok:NoProofNotOk rejectok:RejectIsUnrun sweeptarget:StaleNotVerified norecordverified:StaleNotVerified sweepcontinue:SweepFailHalts; do
+for pair in fallback:NoCrossAdapter droprecord:AllRecorded asfailure:UnavailIsUnrun noreason:UnavailHasReason nounrunnable:UnavailStops unrunverified:UnavailNotVerified garbledok:GarbledNotOk limitok:LimitNotOk nofailstop:NotOkStops skipok:SkipNoVerdict exitok:NoProofNotOk rejectok:RejectIsUnrun sweeptarget:StaleNotVerified norecordverified:StaleNotVerified sweepcontinue:SweepFailHalts; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant ${mut}（${inv} で落ちない）" "mutant-$mut"; fi

@@ -4,6 +4,8 @@
 
 #[cfg(unix)]
 pub mod isabelle;
+#[cfg(unix)]
+pub mod lean;
 
 use serde_json::Value;
 use std::io::Write;

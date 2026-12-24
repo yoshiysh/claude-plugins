@@ -1245,7 +1245,7 @@
       "description": "check-model サブコマンドの入力",
       "type": "object",
       "required": ["model"],
-      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
+      "properties": { "model": { "type": "object" }, "smt_files": { "description": "検査するファイルの本文（ref → 本文）。smt-lib の query に加え、tla+ の .tla と .cfg、lean4 の .lean と同じディレクトリの lean-toolchain、isabelle-hol の .thy と ROOT も入れる", "type": "object" } },
       "additionalProperties": false
     },
     "CheckModelOutput": {
@@ -1337,7 +1337,7 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "description": "検査ごとに id・kind・end。isabelle の検査は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。定理を証明する検査（isabelle・lean）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },
@@ -1474,7 +1474,7 @@
       "enum": ["no-bisection", "no-full-enumeration-max", "check-state-count-first", "check-each-transition", "compose-interval-bounds"]
     },
     "UnavailableCode": {
-      "enum": ["executable_not_found", "dependency_missing", "version_unreadable", "adapter_not_implemented"]
+      "enum": ["executable_not_found", "dependency_missing", "version_unreadable"]
     },
     "UnavailableReason": {
       "type": "object",
@@ -1483,7 +1483,7 @@
       "additionalProperties": false
     },
     "ProofResult": {
-      "description": "isabelle の検査の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、no_evidence は終了コード 0 で証明の根拠が無いこと",
+      "description": "定理を証明する検査（isabelle・lean）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、no_evidence は証明の根拠が無いか読めないこと",
       "enum": [
         "proved", "theorem_missing", "statement_mismatch", "proof_omitted", "oracle_used", "axiom_added",
         "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "no_evidence",
@@ -1491,7 +1491,7 @@
       ]
     },
     "ProofReport": {
-      "description": "isabelle の検査が対象定理・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、Isabelle を起こす前に拒んだ検査では null",
+      "description": "定理を証明する検査（isabelle・lean）が対象定理・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。session は isabelle だけが持つ",
       "type": "object",
       "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
       "properties": {
@@ -1502,7 +1502,7 @@
         "statement": { "type": ["string", "null"] },
         "target_digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Digest" }] },
         "tool_version": { "type": ["string", "null"] },
-        "receipt": { "description": "検査用の theory が書いた結果の本文", "type": ["string", "null"] }
+        "receipt": { "description": "検証器が返した根拠の文。isabelle は検査用の theory が書いた結果、lean は対象が使う公理の文", "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1618,7 +1618,7 @@
         "lean_dir": {
           "type": "string",
           "minLength": 1,
-          "description": "lean-toolchain のあるディレクトリ。elan の shim はそこの toolchain で版を読む"
+          "description": "lean-toolchain のあるディレクトリ。その版の lean だけを使えるとする。lean-toolchain が無ければ版を問わず、elan では入っている最新の正式版を返す"
         }
       },
       "additionalProperties": false
