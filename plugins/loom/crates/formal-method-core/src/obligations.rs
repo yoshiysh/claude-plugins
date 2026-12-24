@@ -78,40 +78,40 @@ const OTHER_MACHINE_FIELDS: [&str; 3] = ["events", "forbidden", "uncovered"];
 const OTHER_TRANSITION_FIELDS: [&str; 1] = ["event"];
 
 #[derive(Deserialize)]
-struct StateMachine {
-    states: Vec<String>,
-    initial: String,
-    variables: Vec<Symbol>,
-    inputs: Vec<Symbol>,
-    initial_condition: String,
-    transitions: Vec<Transition>,
+pub(crate) struct StateMachine {
+    pub(crate) states: Vec<String>,
+    pub(crate) initial: String,
+    pub(crate) variables: Vec<Symbol>,
+    pub(crate) inputs: Vec<Symbol>,
+    pub(crate) initial_condition: String,
+    pub(crate) transitions: Vec<Transition>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Symbol {
-    id: String,
+pub(crate) struct Symbol {
+    pub(crate) id: String,
     sort: String,
 }
 
 #[derive(Deserialize)]
-struct Transition {
+pub(crate) struct Transition {
     id: String,
-    from: String,
-    to: String,
-    guard: String,
-    updates: Vec<Update>,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) guard: String,
+    pub(crate) updates: Vec<Update>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Update {
-    var: String,
-    term: String,
+pub(crate) struct Update {
+    pub(crate) var: String,
+    pub(crate) term: String,
 }
 
 fn atom(text: impl Into<String>) -> SExpr {
@@ -145,7 +145,7 @@ fn substitute(node: &SExpr, updates: &BTreeMap<&str, SExpr>) -> SExpr {
     }
 }
 
-fn parse_one(text: &str) -> Result<SExpr, String> {
+pub(crate) fn parse_one(text: &str) -> Result<SExpr, String> {
     // `|5|` は記号だが、解析した木では整数の 5 と区別できない
     if strip_comments(text).contains('|') {
         return Err("|…| の名前は使えない".to_string());
@@ -158,7 +158,7 @@ fn parse_one(text: &str) -> Result<SExpr, String> {
 }
 
 /// 演算子と引数。
-fn application(node: &SExpr) -> Option<(&str, &[SExpr])> {
+pub(crate) fn application(node: &SExpr) -> Option<(&str, &[SExpr])> {
     match node {
         SExpr::List(items) => match items.split_first()? {
             (SExpr::Atom(op), args) => Some((op, args)),

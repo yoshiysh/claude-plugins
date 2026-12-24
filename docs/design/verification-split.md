@@ -114,7 +114,7 @@ flowchart TD
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
@@ -345,7 +345,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### ポテンシャルの義務（#477）
 
-数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は役が書く。候補や係数の探索はしない。
+数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は、`find-potential` で探すか、役が書く。どちらの候補も同じ義務で確かめる。
 
 状態ごとの不変条件は、候補 `(<= L R)` にその状態の `offset` を足した `L + offset <= R` と、`non_negative` の変数が 0 以上であることの連言である。義務は次の 3 種類で、1 つの query にまとめて流し、`unsat` なら全て成り立つ。義務ごとに検査を分けると、計画から 1 つ抜けても残りの成功だけで `検証済み` になりうるためである。
 
@@ -362,6 +362,40 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 変数どうしの積（値の決まらない定数を係数にする場合を含む）、`div`・`mod`、`or`・`not`・`ite`・`let`、配列・集合 | 義務を整数の線形の比較に限るため。`smt_expressible` を `false` にして `lean4` で示す |
 | 2 本以上の不等式が要る候補（`non_negative` で足りるものを除く） | 候補は 1 本だけ受ける。同じく `lean4` で示す |
 | `interval_composition`・`inductive_invariant`・`ranking` | 義務を機械で作れず、query が証明になっているかを照らせない。`lean4` で示し、証明は Lean が検査する |
+
+**候補の探索（`find-potential`）**: `select-method` が `bound-needs-certificate` を返した性質について、fm-model がモデルと上界を渡して呼ぶ。入力も結果の書き先も fm-model のモデルであり、後の段で呼ぶと確定した契約を書き換えることになるためである。返すのは候補か、候補が無い理由だけで、合否は決めない。候補が誤っていても、`run-checks` が `proof_failed` にする。
+
+係数・状態ごとの `offset`・0 以上と主張する変数を未知数にし、3 種類の義務が成り立つ条件を実数の線形の式で書いて、z3 に 1 回で解かせる。答えの分数は、分母を払って整数にする。義務の前提に置く不変条件の不等式は、使わないか、そのまま 1 回使うかに限る。何倍して使うかも未知数にすると、係数との積になり線形でなくなるためである。
+
+受ける形は上と同じ（候補の欄は要らない）。次のものは、受ける形でも見つからない。候補を役が書けば、確かめることはできる。
+
+| 見つからないもの | 理由 |
+|---|---|
+| 不変条件の不等式を、1 倍でない正の倍率で使うもの（値を倍にする更新など） | 上の限定のため |
+| 整数だから成り立つもの（端数の切り捨てが要る） | 実数で解くため |
+| 不等式を使わないと 0 以上と示せない変数 | 0 以上であることは、`non_negative` と `guard` だけから示すため |
+
+候補が無ければ `reason` に理由が入る。
+
+| `reason` | 意味 | 次の手 |
+|---|---|---|
+| `unsupported-form` | 受ける形の外。z3 は起動していない | `detail` を読む。欄の漏れや名前の誤りなら、モデルを直して呼び直す。対象外の形なら、候補なしとして扱う |
+| `no-candidate` | この探し方では見つからない。上界が偽という意味ではない | 候補なしとして扱う |
+| `time-limit` | 時間の上限に達した | 同上 |
+| `no-answer` | z3 が答えを出さない、メモリの上限を超えた、答えを候補に直せない | 同上 |
+| `tool-unavailable` | z3 を使えない | 同上 |
+
+候補なしの性質は `facts` を変えず、`bound-needs-certificate` のまま `未実行` にする。反例にはしない。検査しない query を作らせないため、モデルの性質に `potential`・`query_ref`・`clauses`・`sanity`・`formalism` を書かない。
+
+時間の上限は 1〜60 秒で、省くと 60 秒。z3 が上限を守らなければ、2 秒の余裕の後に止める。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
+
+| 変数／遷移 | 探索の時間 |
+|---|---|
+| 7／5 | 0.2 秒 |
+| 12／10 | 0.2 秒 |
+| 22／20 | 0.2 秒 |
+| 22／100 | 0.3 秒 |
+| 44／200 | 0.8 秒。上界の係数を 1 小さくすると、60 秒で時間切れ |
 
 **実行と結果**: `run-checks` は流す前に、いまのモデルから query を作り直して照らす。`unsat` なら続けて、義務ごとに前提が成り立ちうることを確かめる。前提が矛盾する義務は、何も示さずに通るためである。検査の `tool_time_limit_seconds` は、この確かめも含めた合計に使うので、要る時間は義務の数に比例する（値の決め方は fm-plan が持つ）。
 
