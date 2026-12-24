@@ -5,14 +5,22 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
-  BODY, CRITERIA, HAND, IMPLS, beforeRecordPath, designCli, initDesign, initImplement, inRepo, leaveImplementation, passBefore, passRepro, put, putAudit, readJson, recordBefore, refused, runDesign, runImplement, runVerify, seeded, showSymptom,
-  stageBefore, submitTestDesign, testCli, testDesignPath, testStatus, testUnit, testsReady, toolRuns, verifyCli,
+  ADD, BODY, CASE, CASE_ID, CRITERIA, HAND, HOLDS, IMPLS, beforeRecordPath, beforeRowsPath, designCli, initDesign, initImplement, inRepo, leaveImplementation, passBefore, passRepro, put, putAudit, readJson, recordBefore, refused, runDesign, runImplement, runVerify, seeded, showSymptom,
+  stageBefore, submitTestDesign, testBody, testCli, testDesignPath, testStatus, testUnit, testsReady, toolRuns, verifyCli,
 } from './helpers/loom-test-stage.mjs'
-import { TESTS } from '../plugins/loom/skills/verify/scripts/test-harness.mjs'
+import { toolText } from '../plugins/loom/skills/verify/scripts/test-harness.mjs'
+import { caseOf, contractCaseId } from './helpers/test-design.mjs'
 
 const TEST_FILE = 'src/app.test.mjs'
 const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r }
 const ready = (s, body = BODY.add, units = [testUnit()]) => testsReady(s, units, { [TEST_FILE]: body })
+// 固定のファイルが確かめる、今も成り立つ振る舞いのケース（AC2）と、その本文。
+const PIN_CASE = caseOf(2, { spec_ids: ['AC2'], condition: '丸め', expect: '今と同じ', before: 'pass' })
+const pinBody = (c = PIN_CASE) => testBody([`${contractCaseId(c)} 丸め`, HOLDS])
+const claimsOf = (r) => r.findings.map((f) => f.claim)
+const PASSED = (f) => `実装の前に通った: ${f}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`
+const UNBOUND = (f) => `ケースに結び付かないテストのファイル: ${f}`
+const UNCOLLECTED = (id) => `ケース ${id} が実行されていない（未収集）: 単位 U9`
 // 同じ設計のまま、テストの本文だけを書き直す。
 async function rewrite(s, body, units) {
   ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '書き直す'))
@@ -27,7 +35,7 @@ const KEEP = {
   '別の入り（並べ直しの後）': { hand: { ...HAND, entry: 2 }, repair: () => {} },
   '別の run': { hand: { ...HAND, run: 2 }, repair: () => {} },
   '流した後にテストの指紋が変わった': { after: (s) => put(inRepo(s, TEST_FILE), BODY.addAgain), repair: (s) => put(inRepo(s, TEST_FILE), BODY.add) },
-  '終了コードの無い結果（ok: null）': { body: TESTS.killed },
+  '終了コードの無い結果（ok: null）': { body: BODY.killed },
   '比べる元が落ちて写しを読めない': { repoFiles: { 'src/old.test.mjs': "throw new Error('前から落ちる')\n" } },
   'テストの argv が無い': { argv: null },
 }
@@ -69,13 +77,14 @@ test('補助（test_uses）は写しに重ねる: 後の版で足した補助だ
   await testsReady(s, [withHelper], { [TEST_FILE]: "import './support.mjs'\n", 'src/support.mjs': 'export const one = 1\n' })
   const r = await passBefore(s, { ...HAND, round: 2 })
   // 補助を切り替える集合に入れる誤りは、補助の側の指摘 1 件になるので、どのファイルの指摘かまで見る。
-  assert.deepEqual(r.findings.map((f) => [f.layer, f.severity, JSON.stringify(f).includes(TEST_FILE)]), [['test', 'block', true]])
+  assert.deepEqual(r.findings.map((f) => [f.layer, f.severity, f.path]), [['test', 'block', TEST_FILE], ['test', 'block', TEST_FILE]])
+  assert.deepEqual(claimsOf(r), [PASSED(TEST_FILE), UNCOLLECTED(CASE_ID)])
 })
 
 test('固定のテスト（pins）は test の設計から読み、実装の前に通っても指摘にしない', async (t) => {
   const s = seeded(t, { criteria: [CRITERIA.none, CRITERIA.invariant] })
   const pin = 'src/pin.test.mjs'
-  await testsReady(s, [testUnit({ tests: [TEST_FILE, pin], pins: [pin], covers: ['AC1', 'AC2'] })], { [TEST_FILE]: BODY.add, [pin]: BODY.vacuous })
+  await testsReady(s, [testUnit({ tests: [TEST_FILE, pin], pins: [pin], covers: ['AC1', 'AC2'], cases: [CASE, PIN_CASE] })], { [TEST_FILE]: BODY.add, [pin]: pinBody() })
   assert.deepEqual((await passBefore(s)).findings, [])
 })
 
@@ -119,7 +128,7 @@ test('確かめられなかった before の後でも、実装が始まってい
   await ready(s)
   await passBefore(s)
   leaveImplementation(s)
-  await rewrite(s, TESTS.killed)
+  await rewrite(s, BODY.killed)
   const again = { ...HAND, entry: 2 }
   ok(stageBefore(s, again))
   await runVerify(s)
@@ -193,6 +202,162 @@ test('比べる元が落ちて記録できなかった before は、repo を直�
   refused(recordBefore(s))
   put(inRepo(s, old), BODY.vacuous)
   assert.deepEqual((await passBefore(s)).findings, [])
+})
+
+// ---------------- ケースと実行の突き合わせ（#414 の完了の条件 3。本物の node --test の JUnit XML） ----------------
+
+const rowsOf = (s, h) => readJson(beforeRowsPath(s, h)).rows
+const failing = ['ID の無いテスト', "  assert.fail('落ちる')"]
+const [NAME, IMPORT_NAME] = [`${CASE_ID} add`, `${CASE_ID} 包まない import`]
+const SHAPES = {
+  '期待どおり落ちる': [BODY.add, [], [[NAME, 'fail', 'add が無い']]],
+  '名前に ID が無い（未収集）': [testBody(failing), [UNBOUND(TEST_FILE), UNCOLLECTED(CASE_ID)], []],
+  skip: [testBody([NAME, ADD(1, 2, 3), { skip: '後で' }], failing), [`ケース ${CASE_ID} が飛ばされた（skip・todo）: ${NAME}`], []],
+  '落ちる todo': [testBody([NAME, ADD(1, 2, 3), { todo: true }], failing), [`ケース ${CASE_ID} が飛ばされた（skip・todo）: ${NAME}`], []],
+  '静的 import の失敗（ケースが収集されない）': [`import { add } from './app.mjs'\n${testBody([NAME, '  assert.equal(add(1, 2), 3)'])}`, [UNBOUND(TEST_FILE), UNCOLLECTED(CASE_ID)], []],
+  'ケースの中の包まない import の失敗': [
+    testBody([IMPORT_NAME, "  const m = await import('./app.mjs')\n  assert.equal(m.add(1, 2), 3)"]),
+    [`ケース ${CASE_ID} がテスト自体のエラーで落ちた（読み込み・準備・後始末）: ${IMPORT_NAME}`], [[IMPORT_NAME, 'error', 'Cannot find module ']],
+  ],
+  // 機械は準備の失敗と意図した失敗を分けない。行を test-oracle の観点へ渡す。
+  'beforeEach の失敗（fail と数え、行を残す）': [`${testBody([NAME, HOLDS])}import { beforeEach } from 'node:test'\nbeforeEach(() => { throw new Error('準備で落ちる') })\n`, [], [[NAME, 'fail', 'beforeEach']]],
+  '表の 3 行のうち 1 行だけ通る': [
+    testBody(...[3, 4].map((n) => [`${CASE_ID} ${n}`, ADD(1, n - 1, n)]), [`${CASE_ID} 5`, HOLDS]),
+    [`ケース ${CASE_ID} が実装の前に通った: ${CASE_ID} 5`], [[`${CASE_ID} 3`, 'fail', 'add が無い'], [`${CASE_ID} 4`, 'fail', 'add が無い']],
+  ],
+}
+for (const [name, [body, claims, rows]] of Object.entries(SHAPES)) {
+  test(`before のケース: ${name}`, async (t) => {
+    const s = seeded(t)
+    await ready(s, body)
+    const r = await passBefore(s)
+    assert.deepEqual(claimsOf(r), claims)
+    assert.ok(r.findings.every((f) => f.layer === 'test' && f.severity === 'block' && f.path === TEST_FILE && f.quote === ''), JSON.stringify(r.findings))
+    const got = rowsOf(s)
+    assert.deepEqual(got.map((x) => [x.unit, x.id, x.path, x.name, x.state]), rows.map(([n, state]) => ['U9', CASE_ID, TEST_FILE, n, state]))
+    rows.forEach(([, , part], i) => assert.ok(got[i].message.includes(part), JSON.stringify(got[i])))
+  })
+}
+
+// 今の実装が例外を投げる不具合の再現テスト。
+const THROWS = "export const add = (a, b) => { if (a < 0) throw new Error('負の数で落ちる'); return a + b }\n"
+for (const [name, call] of [['素の例外のまま', '  assert.equal(m.add(-1, 2), 1)'], ['doesNotThrow で包む', '  assert.doesNotThrow(() => m.add(-1, 2))']]) {
+  test(`before のケース: 今の実装が投げる例外で落ちる再現テストは、${name}でも期待した失敗と数え、落ちた行と message を VERIFY_BEFORE に載せる`, async (t) => {
+    const s = seeded(t, { repoFiles: { 'src/app.mjs': THROWS } })
+    await ready(s, testBody([NAME, `  const m = await import('./app.mjs')\n${call}`]))
+    assert.deepEqual((await passBefore(s)).findings, [])
+    const doc = readJson(beforeRowsPath(s))
+    assert.deepEqual({ ...doc, rows: doc.rows.length }, { schema: 1, ...HAND, rows: 1 })
+    assert.deepEqual([doc.rows[0].name, doc.rows[0].state, doc.rows[0].message.includes('負の数で落ちる')], [NAME, 'fail', true])
+  })
+}
+
+test('before のケース: JUnit XML を出さない argv では、--test の出し方を言って記録を拒み、どのファイルも書かない', async (t) => {
+  // 今のファイル単位の判定なら通る道具（全てを import し、1 つでも投げれば 1）。
+  const s = seeded(t)
+  put(inRepo(s, 'plain.mjs'), toolText(s.runsFile))
+  await ready(s, "throw new Error('落ちる')\n")
+  ok(stageBefore(s, HAND, ['node', 'plain.mjs']))
+  await runVerify(s)
+  const r = recordBefore(s)
+  refused(r, /JUnit XML を stdout に出す/)
+  assert.doesNotMatch(String(r.error), /終了コードが無い/)
+  for (const f of [beforeRecordPath(s), beforeRowsPath(s)]) assert.equal(existsSync(f), false, f)
+})
+
+test('before のケース: NODE_TEST_CONTEXT を持つ env の下でも、入れ子の node --test がケースを収集する', async (t) => {
+  const prev = process.env.NODE_TEST_CONTEXT
+  t.after(() => { if (prev === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = prev })
+  process.env.NODE_TEST_CONTEXT = 'child-v8'
+  const s = seeded(t)
+  await ready(s)
+  assert.deepEqual((await passBefore(s)).findings, [])
+  assert.deepEqual(rowsOf(s).map((x) => x.id), [CASE_ID])
+})
+
+// ---------------- 残ったテストと取り違えない ----------------
+
+const ROUND2 = { ...HAND, round: 2 }
+// 同じ番号で期待だけが違うケース。
+const OLD = { ...CASE, expect: '4 を返す' }
+const OLD_ID = contractCaseId(OLD)
+
+test('before のケース: T のファイルに同じ番号で別の hash のテストが残っていても、今のケースを書き忘れれば未収集、書けば指摘 0 件', async (t) => {
+  assert.notEqual(OLD_ID, CASE_ID)
+  const s = seeded(t)
+  const left = [`${OLD_ID} 前のケース`, HOLDS]
+  await ready(s, testBody(left))
+  assert.deepEqual(claimsOf(await passBefore(s)), [PASSED(TEST_FILE), UNCOLLECTED(CASE_ID)])
+  await rewrite(s, testBody(left, [NAME, ADD(1, 2, 3)]))
+  assert.deepEqual((await passBefore(s, ROUND2)).findings, [])
+  assert.deepEqual(rowsOf(s, ROUND2).map((x) => x.name), [NAME])
+})
+
+test('before のケース: 同じ番号で expect を変えた周 2 に周 1 のテストだけが残ると、未収集になる', async (t) => {
+  const s = seeded(t)
+  await ready(s)
+  assert.deepEqual((await passBefore(s)).findings, [])
+  const changed = { ...CASE, expect: '3 を返し、引数を変えない' }
+  await ready(s, BODY.add, [testUnit({ cases: [changed] })])
+  assert.deepEqual(claimsOf(await passBefore(s, ROUND2)), [UNBOUND(TEST_FILE), UNCOLLECTED(contractCaseId(changed))])
+})
+
+test('before のケース: 中身が同じケースのテストは、T のファイルに残れば今のケースの行として数え、T の外にだけあれば未収集になる', async (t) => {
+  const inside = seeded(t, { repoFiles: { [TEST_FILE]: BODY.add } })
+  // 担当がファイルを変えずに残した。
+  await ready(inside)
+  assert.deepEqual((await passBefore(inside)).findings, [])
+  const outside = seeded(t, { repoFiles: { 'src/other.test.mjs': testBody([NAME, HOLDS]) } })
+  await ready(outside, testBody(failing))
+  assert.deepEqual(claimsOf(await passBefore(outside)), [UNBOUND(TEST_FILE), UNCOLLECTED(CASE_ID)])
+})
+
+const PIN_FILE = 'src/pin.test.mjs'
+const PIN_CHANGED = { ...PIN_CASE, expect: '今の丸め方と同じ' }
+const PIN_ROUND2 = {
+  '名前の ID だけを付け替える': [pinBody(PIN_CHANGED), []],
+  '前のテストを残して今のケースのテストを足す': [testBody([`${contractCaseId(PIN_CASE)} 丸め`, HOLDS], [`${contractCaseId(PIN_CHANGED)} 丸め`, HOLDS]), []],
+  'どちらもしない': [pinBody(), [UNBOUND(PIN_FILE), UNCOLLECTED(contractCaseId(PIN_CHANGED))]],
+}
+for (const [name, [body, claims]] of Object.entries(PIN_ROUND2)) {
+  test(`before のケース: 固定のファイルのケースの expect を変えた周 2 に、${name}と${claims.length ? '未収集になる' : '指摘 0 件'}`, async (t) => {
+    const s = seeded(t, { criteria: [CRITERIA.none, CRITERIA.invariant] })
+    const unit = (pinCase) => testUnit({ tests: [TEST_FILE, PIN_FILE], pins: [PIN_FILE], covers: ['AC1', 'AC2'], cases: [CASE, pinCase] })
+    await testsReady(s, [unit(PIN_CASE)], { [TEST_FILE]: BODY.add, [PIN_FILE]: pinBody() })
+    assert.deepEqual((await passBefore(s)).findings, [])
+    await testsReady(s, [unit(PIN_CHANGED)], { [TEST_FILE]: BODY.add, [PIN_FILE]: body })
+    assert.deepEqual(claimsOf(await passBefore(s, ROUND2)), claims)
+  })
+}
+
+test('before のケース: ケースの before だけを変えて design を流し直すと、テストの本文が同じでも前の結果を使い回さない', async (t) => {
+  const s = seeded(t)
+  const second = caseOf(2, { condition: '1 + 1' })
+  const id = contractCaseId(second)
+  const body = testBody([NAME, ADD(1, 2, 3)], [`${id} 和`, HOLDS])
+  await ready(s, body, [testUnit({ cases: [CASE, second] })])
+  assert.deepEqual(claimsOf(await passBefore(s)), [`ケース ${id} が実装の前に通った: ${id} 和`])
+  const from = toolRuns(s).length
+  await ready(s, body, [testUnit({ cases: [CASE, { ...second, before: 'pass' }] })])
+  assert.deepEqual((await passBefore(s, ROUND2)).findings, [])
+  assert.deepEqual(toolRuns(s).slice(from).map((r) => r.files), [[], [TEST_FILE]])
+})
+
+test('手 1 を通った設計は手引きどおりに書けば手 4 を通る: 固定・再現・普通のファイルと、補助だけの単位を 1 つの設計に持つ', async (t) => {
+  const s = seeded(t, { criteria: [CRITERIA.none, CRITERIA.invariant, CRITERIA.repro] })
+  await showSymptom(s)
+  const [neg, sup] = ['src/neg.test.mjs', 'src/support.mjs']
+  const negCase = caseOf(3, { spec_ids: ['AC3'], condition: 'add(-1, 2)', expect: '1 を返す' })
+  const units = [
+    testUnit({ tests: [TEST_FILE, PIN_FILE, neg], pins: [PIN_FILE], repros: [neg], test_uses: [sup], covers: ['AC1', 'AC2', 'AC3'], cases: [CASE, PIN_CASE, negCase] }),
+    testUnit({ id: 'U8', tests: [sup], covers: ['AC1'], cases: [], doc: '# U8\n\n補助\n' }),
+  ]
+  await testsReady(s, units, {
+    [TEST_FILE]: `import { one } from './support.mjs'\n${testBody([NAME, ADD('one', 2, 3)])}`,
+    [PIN_FILE]: pinBody(), [neg]: testBody([`${contractCaseId(negCase)} 負の数`, ADD(-1, 2, 1)]), [sup]: 'export const one = 1\n',
+  })
+  assert.deepEqual((await passBefore(s)).findings, [])
+  assert.deepEqual(rowsOf(s).map((x) => [x.unit, x.id, x.path, x.state]), [['U9', CASE_ID, TEST_FILE, 'fail'], ['U9', contractCaseId(negCase), neg, 'fail']])
 })
 
 // ---------------- stage-before の台帳 ----------------
@@ -269,7 +434,9 @@ test('台帳に固定した出どころは、実装の設計が後から現れ�
 const FULL = { criteria: [CRITERIA.none, CRITERIA.invariant, CRITERIA.repro] }
 const PIN = 'src/pin.test.mjs'
 const NEG = 'src/neg.test.mjs'
-const fullUnit = (o = {}) => testUnit({ tests: [TEST_FILE, PIN, NEG], pins: [PIN], repros: [NEG], covers: ['AC1', 'AC2', 'AC3'], ...o })
+const NEG_CASE = caseOf(3, { spec_ids: ['AC3'], condition: 'add(-1, 2)', expect: '1 を返す' })
+const fullUnit = (o = {}) => testUnit({ tests: [TEST_FILE, PIN, NEG], pins: [PIN], repros: [NEG], covers: ['AC1', 'AC2', 'AC3'], cases: [CASE, PIN_CASE, NEG_CASE], ...o })
+const secondUnit = (o = {}) => testUnit({ id: 'U8', cases: [caseOf(8)], ...o })
 const BAD_DESIGNS = {
   'tests が配列でない': [[fullUnit({ tests: TEST_FILE })], /tests/],
   '絶対 path のテスト': [[fullUnit({ tests: ['/tmp/x.test.mjs', PIN, NEG] })], /\/tmp\/x\.test\.mjs/],
@@ -279,11 +446,11 @@ const BAD_DESIGNS = {
   'tests に無い repros': [[fullUnit({ repros: [NEG, 'src/x.test.mjs'] })], /src\/x\.test\.mjs/],
   'どの単位の tests にも無い test_uses': [[fullUnit({ test_uses: ['src/x.mjs'] })], /src\/x\.mjs/],
   '既にあるディレクトリを tests に持つ': [[fullUnit({ tests: ['lib', PIN, NEG] })], /ディレクトリ.*lib/],
-  'tests の path が別の path の祖先になる': [[fullUnit(), testUnit({ id: 'U8', tests: [`${TEST_FILE}/x.test.mjs`] })], /祖先/],
+  'tests の path が別の path の祖先になる': [[fullUnit(), secondUnit({ tests: [`${TEST_FILE}/x.test.mjs`] })], /祖先/],
   '振る舞い不変の基準に pins が無い': [[fullUnit({ pins: [] })], /AC2/],
   '再現の基準に repros が無い': [[fullUnit({ repros: [] })], /AC3/],
   '絶対 path の test_uses': [[fullUnit({ test_uses: ['/tmp/x.mjs'] })], /相対 path でない: \/tmp\/x\.mjs/],
-  '2 つの単位が同じファイルを持つ': [[fullUnit(), testUnit({ id: 'U8' })], /src\/app\.test\.mjs/],
+  '2 つの単位が同じファイルを持つ': [[fullUnit(), secondUnit()], /src\/app\.test\.mjs/],
 }
 for (const [name, [units, pattern]] of Object.entries(BAD_DESIGNS)) {
   test(`test-cli design は${name}設計を拒み、契約を書かない`, async (t) => {
@@ -297,7 +464,7 @@ for (const [name, [units, pattern]] of Object.entries(BAD_DESIGNS)) {
 
 test('test-cli design を流し直すと新しい版になり、変えた単位の design_hash だけが変わる', (t) => {
   const s = seeded(t)
-  const other = testUnit({ id: 'U8', tests: ['src/label.test.mjs'], doc: '# U8\n\nケース 1: label は app\n' })
+  const other = secondUnit({ tests: ['src/label.test.mjs'], doc: '# U8\n\nケース 1: label は app\n' })
   const submit = (doc) => { ok(submitTestDesign(s, [testUnit({ doc }), other])); return readJson(testDesignPath(s)) }
   const a = submit('# U9\n\nケース 1: add(1, 2) は 3 を返す\n')
   const b = submit('# U9\n\nケース 1: add(2, 2) は 4 を返す\n')
@@ -354,8 +521,8 @@ for (const [name, [bad, file]] of Object.entries(MISMATCH)) {
     const s = seeded(t, FULL)
     await showSymptom(s)
     const units = [
-      testUnit({ id: 'U8', tests: U1.tests, pins: U1.pins, covers: U1.covers }),
-      testUnit({ id: 'U9', tests: U2.tests, repros: U2.repros, test_uses: U2.test_uses, covers: U2.covers }),
+      testUnit({ id: 'U8', tests: U1.tests, pins: U1.pins, covers: U1.covers, cases: [CASE, PIN_CASE] }),
+      testUnit({ id: 'U9', tests: U2.tests, repros: U2.repros, test_uses: U2.test_uses, covers: U2.covers, cases: [NEG_CASE] }),
     ]
     await testsReady(s, units, Object.fromEntries([...U1.tests, ...U2.tests].map((f) => [f, BODY.vacuous])))
     initDesign(s)

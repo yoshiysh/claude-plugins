@@ -12,6 +12,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { cli as goalCli, drive as goalDrive, fakeAgent as goalAgent } from '../plugins/loom/skills/goal/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const { KIND, LOOM_CHECKS, findingsFile, readContract, readFindings, readTodo } = api
 const run = (argv) => loomMain(argv)
@@ -97,6 +98,7 @@ function initLoomWithFakeGoal(t, goalOpts) {
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(s.state, 'goal', 'goal.json', fakeGoal(goalOpts))
   writeChildContract(s.state, 'goal', 'status.json', { ...fakeGoalStatusBare(), ...verifiedGoal('gv1', s) })
+  putTestDesign(s.state)
   return s
 }
 
@@ -111,7 +113,8 @@ function completeHand(s, h, { findings = [], withRound = true } = {}) {
       schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings,
     })
   }
-  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h)
+  if (isComputed(h.check)) noFindingsFor(h.check, findings)
+  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h) && !isComputed(h.check)
     ? ['--findings-file', writeJsonFile(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)]
     : []
   const rec = run([
@@ -254,14 +257,16 @@ test('A3: rework を挟んだ 2 周目でも、--round を省略した record-ha
   const s = initLoomWithFakeGoal(t)
   assert.equal(expand(s).code, 0)
 
-  // 1 周目: 手 1 → 手 2 機械（block 指摘）で rework。いずれも --round を渡さない。
+  // 1 周目: 手 1 → 手 2 機械（0 件）→ 手 2 LLM（block 指摘）で rework。いずれも --round を渡さない。
   const h1 = next(s)
   assert.equal(h1.round, 1)
   assert.equal(completeHand(s, h1, { withRound: false }).round, 1)
   const h2 = next(s)
   assert.equal(h2.hand, 2)
   assert.notEqual(h2.subject, h1.subject, '1 周目の手 1 が確定して手 2 へ進む')
-  assert.equal(completeHand(s, h2, { withRound: false, findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥', path: null, quote: '' }] }).round, 1)
+  const h2llm = throughComputed(() => next(s), (x) => assert.equal(completeHand(s, x, { withRound: false }).round, 1))
+  assert.equal(h2llm.method, 'llm', JSON.stringify(h2llm))
+  assert.equal(completeHand(s, h2llm, { withRound: false, findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }] }).round, 1)
 
   // 2 周目: 手 1 → 手 2 機械（--round 無し）。毎回、record-hand の周が next の周と同じで、次の next が同じ手を返さない。
   const r2h1 = next(s)
@@ -279,7 +284,7 @@ test('A3: rework を挟んだ 2 周目でも、--round を省略した record-ha
   const rounds = readFindings(s.state).filter((x) => x.stage === 'test' && x.data.check === r2h2.check).map((x) => x.data.round).sort()
   assert.deepEqual(rounds, [1, 2])
 
-  const r2h2llm = next(s)
+  const r2h2llm = throughComputed(() => next(s), (x) => assert.equal(completeHand(s, x, { withRound: false }).round, 2))
   assert.equal(r2h2llm.round, 2)
   assert.equal(r2h2llm.hand, 2)
   assert.equal(r2h2llm.method, 'llm', JSON.stringify(r2h2llm))
@@ -467,10 +472,10 @@ for (const c of N2_CASES) {
   })
 }
 
-test('N2: loom の機械検査（LOOM_CHECKS）の手は --findings-file が要り、省いた record-hand を拒んで記録も settle の行も書かない', (t) => {
+test('N2: 指摘を受ける loom の機械検査（test_ownership）の手は --findings-file が要り、省いた record-hand を拒んで記録も settle の行も書かない', (t) => {
   const s = initLoomWithFakeGoal(t)
   assert.equal(expand(s).code, 0)
-  const h = reachHand(s, (x) => x.stage === 'test' && x.hand === 2 && viaLoom(x))
+  const h = reachHand(s, (x) => x.stage === 'test' && x.hand === 4 && x.check === 'test_ownership')
   const before = readFindings(s.state).length
   const rec = settleBare(s, h)
   assert.equal(rec.code, 2, `指摘を渡さない loom の機械検査を指摘 0 件として確定させた: ${JSON.stringify(rec.output)}`)

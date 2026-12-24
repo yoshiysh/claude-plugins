@@ -6,6 +6,7 @@ import path from 'node:path'
 import { LOOM_CHECKS, findingsFile } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main } from '../../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './goal-inputs.mjs'
+import { isComputed, noFindingsFor, putTestDesign } from './test-design.mjs'
 
 export const run = (argv) => main(argv)
 export const LOOM_CLI_URL = new URL('../../plugins/loom/skills/loom/scripts/loom-cli.mjs', import.meta.url).href
@@ -50,6 +51,7 @@ export function setup(t, { expand = true } = {}) {
   mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
   writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify(goal, null, 1))
   writeFileSync(path.join(state, 'out', 'goal', 'status.json'), JSON.stringify(goalStatus, null, 1))
+  putTestDesign(state)
   if (expand) {
     const exp = expandTodo(s)
     assert.equal(exp.code, 0, JSON.stringify(exp))
@@ -66,7 +68,8 @@ export function completeHand(s, h, { findings = [] } = {}) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings }
     writeFileSync(path.join(d, findingsFile(doc)), JSON.stringify(doc, null, 1))
   }
-  const ff = review && viaLoom && !['case_coverage', 'design_trace'].includes(h.check) ? ['--findings-file', (() => {
+  if (isComputed(h.check)) noFindingsFor(h.check, findings)
+  const ff = review && viaLoom && !isComputed(h.check) ? ['--findings-file', (() => {
     const p = path.join(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`)
     writeFileSync(p, JSON.stringify(findings))
     return p

@@ -18,6 +18,7 @@ import {
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 import { setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -111,6 +112,7 @@ function initPlaybookWithGoal(t, { playbook = 'create', criteria = [], extraInit
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(s.state, 'goal', 'goal.json', goalContract('gv1', criteria))
   writeChildContract(s.state, 'goal', 'status.json', goalStatusContract('gv1', { request: s.request, goal: s.goal }))
+  putTestDesign(s.state)
   return s
 }
 
@@ -133,8 +135,9 @@ function completeHand(s, h, { findings = [], targetFiles = null } = {}) {
       })
     }
   }
-  // case_coverage・design_trace は loom が自分で指摘を計算する（--findings-file を受けない）。
-  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h) && !['case_coverage', 'design_trace'].includes(h.check)
+  // loom が自分で指摘を計算する検査は --findings-file を受けない。
+  if (isComputed(h.check)) noFindingsFor(h.check, findings)
+  const ff = (h.hand === 2 || h.hand === 4) && viaLoom(h) && !isComputed(h.check)
     ? ['--findings-file', writeJsonFile(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)]
     : []
   const tf = targetFiles ? ['--target-files', JSON.stringify(targetFiles)] : []
@@ -269,6 +272,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
   assert.deepEqual(seen, [
     'test:h1:design',
     'test:h2:machine:test_design',
+    'test:h2:machine:design_trace',
     'test:h2:llm:audit',
     'test:h3:generate',
     'test:h4:machine:test_ownership',
@@ -293,7 +297,9 @@ test('完了条件 #2(a)(b): 機械検査失敗時は LLM を呼ばずに手 1 �
   const s = initPlaybookWithGoal(t)
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
 
-  // Round 1: 手 1（設計）→ 手 2 機械検査（test_design）で指摘 1 件
+  // Round 1: 手 1（設計）→ 手 2 機械検査（test_design）が、どのケースも覆わない値を持つ契約から指摘を計算する
+  const kind = { name: 'kind', spec_id: 'G1', values: ['新規', '更新'], range: null }
+  putTestDesign(s.state, { units: [{ partitions: [kind], cases: [caseOf(1, { spec_ids: ['G1'], covers: ['kind=新規'] })] }] })
   const h1 = run(['next', '--state', s.state]).output
   assert.equal(h1.stage, 'test')
   assert.equal(h1.hand, 1)
@@ -304,9 +310,7 @@ test('完了条件 #2(a)(b): 機械検査失敗時は LLM を呼ばずに手 1 �
   assert.equal(h2m.hand, 2)
   assert.equal(h2m.method, 'machine')
   assert.equal(h2m.check, 'test_design')
-  completeHand(s, h2m, {
-    findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: 'SPEC-1 の境界ケースが欠落', path: null, quote: '' }],
-  })
+  completeHand(s, h2m)
 
   // 機械検査が落ちたため、手 2 LLM（audit）も手 3（generate）も呼ばれず、round 2 の手 1 に戻る
   const r2h1 = run(['next', '--state', s.state]).output
@@ -315,7 +319,7 @@ test('完了条件 #2(a)(b): 機械検査失敗時は LLM を呼ばずに手 1 �
   assert.equal(r2h1.round, 2)
   assert.equal(r2h1.hand, 1)
   assert.equal(r2h1.open_findings.length, 1)
-  assert.equal(r2h1.open_findings[0].claim, 'SPEC-1 の境界ケースが欠落')
+  assert.equal(r2h1.open_findings[0].claim, 'U1 の分け方の値 kind=更新 をどのケースも覆わない')
 })
 
 test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 — 機械検査(full)は既定 impl、LLM は layer_files.test の逐語引用があるときのみ test 層として並べ直しになる', (t) => {
@@ -418,21 +422,17 @@ test('完了条件 #3(a)（#439 で置き換え）: 同じ手段の 2 周目が 
   const s = initPlaybookWithGoal(t)
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
 
-  // Round 1: 手 1 → 手 2 機械で block 指摘 → Round 2 へ
+  // Round 1: 手 1 → 手 2 LLM で block 指摘 → Round 2 へ
   completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output, {
-    findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥 1', path: null, quote: '' }],
-  })
+  completeHand(s, toLlm(s), { findings: [{ id: 'F1', ...llmFinding('欠陥 1') }] })
 
-  // Round 2: 手 1 → 手 2 機械で別の block 指摘 → 周の上限で今の手段を打ち切る
+  // Round 2: 手 1 → 手 2 LLM で別の block 指摘 → 周の上限で今の手段を打ち切る
   const r2h1 = run(['next', '--state', s.state]).output
   assert.equal(r2h1.round, 2)
   completeHand(s, r2h1)
-  const r2h2 = run(['next', '--state', s.state]).output
+  const r2h2 = toLlm(s)
   assert.equal(r2h2.round, 2)
-  completeHand(s, r2h2, {
-    findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: '欠陥 2', path: null, quote: '' }],
-  })
+  completeHand(s, r2h2, { findings: [{ id: 'F1', ...llmFinding('欠陥 2') }] })
 
   const probe = run(['next', '--state', s.state])
   assert.equal(probe.code, 0, JSON.stringify(probe))
@@ -452,11 +452,11 @@ test('完了条件 #3(a)（#439 で置き換え）: 同じ手段の 2 周目が 
 test('#439 回帰: 同じ反例が周 1 と周 2 に出て同じ状態で打ち切ると、probe の反例は重複を除いた 1 件になる', (t) => {
   const s = initPlaybookWithGoal(t)
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
-  const A = { layer: 'test', severity: 'block', claim: '欠陥 A', path: null, quote: '' }
+  const A = llmFinding('欠陥 A')
   completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', ...A }] })
+  completeHand(s, toLlm(s), { findings: [{ id: 'F1', ...A }] })
   completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', ...A }] })
+  completeHand(s, toLlm(s), { findings: [{ id: 'F1', ...A }] })
   const probe = run(['next', '--state', s.state])
   assert.equal(probe.code, 0, JSON.stringify(probe))
   assert.equal(probe.output.hand, 'probe')
@@ -469,13 +469,12 @@ test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら dis
 
   // Round 1: 手 1 → 手 2 機械（0 件）→ 手 2 LLM（medium 指摘）→ 1 周目は重さにかかわらず回し直し
   completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output, {
+  completeHand(s, toLlm(s), {
     findings: [{ id: 'F1', layer: 'test', severity: 'medium', claim: '命名がやや分かりにくい', path: s.testFile, quote: 'assert.equal(add(1, 2), 3)' }],
   })
 
-  // Round 2: 手 1 → 手 2 機械(0) → 手 2 LLM(0) → 手 3 → 手 4 機械(0, 0) → 手 4 LLM（low のみ）→ 開示して合格
-  for (let i = 0; i < 6; i++) {
+  // Round 2: 手 1 → 手 2 機械(0, 0) → 手 2 LLM(0) → 手 3 → 手 4 機械(0, 0) → 手 4 LLM（low のみ）→ 開示して合格
+  for (let i = 0; i < 7; i++) {
     const h = run(['next', '--state', s.state]).output
     assert.equal(h.stage, 'test')
     assert.equal(h.round, 2)
@@ -607,8 +606,8 @@ test('完了条件 #6: 手 2 確定後に target・basis・check の版が変わ
   assert.notEqual(h2m2.versions.target, h2m1.versions.target)
   completeHand(s, h2m2)
 
-  // 新 versions で settle した後は手 2 LLM へ進む（無限ループせず収束）
-  const h2llm = run(['next', '--state', s.state]).output
+  // 新 versions で settle した後は design_trace を経て手 2 LLM へ進む（無限ループせず収束）
+  const h2llm = toLlm(s)
   assert.equal(h2llm.hand, 2)
   assert.equal(h2llm.method, 'llm')
 
@@ -703,7 +702,7 @@ test('完了条件 #10: test 段の検証で impl 層の指摘が出ても test 
   assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
 
   // test 段の手 1〜手 4 機械まで 0 件で通過
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     completeHand(s, run(['next', '--state', s.state]).output)
   }
   // test 段の手 4 LLM で impl 層の指摘（後の段の層）を 1 件出す
@@ -747,9 +746,10 @@ test('完了条件 #13: 終わる返し後に expand-todo で続けると新 run
   assert.equal(afterPause.todo_run, 1)
 
   // 2. 2 周目 heavy 指摘で手段を打ち切り、probe で残りの手段を全て飛ばして終わる返し（failed）にする
-  completeHand(s, afterPause, { findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: 'r1 欠陥', path: null, quote: '' }] })
+  assert.equal(afterPause.subject, h2.subject)
+  completeHand(s, toLlm(s), { findings: [{ id: 'F1', ...llmFinding('r1 欠陥') }] })
   completeHand(s, run(['next', '--state', s.state]).output)
-  completeHand(s, run(['next', '--state', s.state]).output, { findings: [{ id: 'F1', layer: 'test', severity: 'block', claim: 'r2 欠陥', path: null, quote: '' }] })
+  completeHand(s, toLlm(s), { findings: [{ id: 'F1', ...llmFinding('r2 欠陥') }] })
   const probe = run(['next', '--state', s.state]).output
   assert.equal(probe.hand, 'probe')
   recordProbe(s, probe, { skip: ['simplify:単純化できる範囲が無い', 'alternative:代わりの手が無い', 'redecompose:分け直せない'] })
@@ -785,14 +785,22 @@ test('完了条件 #13: 終わる返し後に expand-todo で続けると新 run
 // docs/design/loom-playbook.md「手段を変える」と tests/formal/loom-unresolved の遷移列（Start→Fail→Cut、Exhaust→Refill）・変異（retry・reuse・forget・stalepass）を実装で再生する。
 
 const machineFinding = (claim, id = null) => ({ ...(id ? { id } : {}), layer: 'test', severity: 'block', claim, path: null, quote: '' })
-// 周を 1 つ、手 1 → 手 2 の機械検査の指摘で終える（手 3 は呼ばれない）。id を渡さない指摘は並びの順に F1… を振る。手 1 の出力を返す。
+// 手 2 の LLM の指摘。反例の鍵は引用なので、主張ごとに引用を変える（同じ引用だと別の主張も同じ反例に数えられる）。
+function llmFinding(claim, id = null) {
+  return { ...(id ? { id } : {}), layer: 'test', severity: 'block', claim, path: '/docs/design.md', quote: claim }
+}
+// 手 2 の計算する機械検査を 0 件で確定させ、LLM の手を返す。
+function toLlm(s) {
+  const h = throughComputed(() => nextOut(s), (x) => completeHand(s, x))
+  assert.equal(`${h.hand}:${h.method}`, '2:llm', JSON.stringify(h))
+  return h
+}
+// 周を 1 つ、手 1 → 手 2 の LLM の指摘で終える（手 3 は呼ばれない）。id を渡さない指摘は並びの順に F1… を振る。手 1 の出力を返す。
 function failRound(s, findings) {
   const h1 = run(['next', '--state', s.state]).output
   assert.equal(h1.hand, 1, JSON.stringify(h1))
   completeHand(s, h1)
-  const h2 = run(['next', '--state', s.state]).output
-  assert.equal(h2.hand, 2, JSON.stringify(h2))
-  completeHand(s, h2, { findings: findings.map((f, i) => ({ id: `F${i + 1}`, ...f })) })
+  completeHand(s, toLlm(s), { findings: findings.map((f, i) => ({ id: `F${i + 1}`, ...f })) })
   return h1
 }
 function playbookReady(t) {
@@ -805,8 +813,8 @@ const nextOut = (s) => run(['next', '--state', s.state]).output
 test('#439 A→B→A と ID だけの変化: 手段が変われば同じ反例でも別の状態、同じ手段・前提・版で反例の集合が同じなら ID が変わっても同じ状態として打ち切る', (t) => {
   const s = playbookReady(t)
   // initial: Start→Fail(A)→Start→Fail(B)→Cut（周の上限）
-  assert.equal(failRound(s, [machineFinding('A: 境界ケースが欠落')]).means.current, 'initial')
-  failRound(s, [machineFinding('B: 例外の型が違う')])
+  assert.equal(failRound(s, [llmFinding('A: 境界ケースが欠落')]).means.current, 'initial')
+  failRound(s, [llmFinding('B: 例外の型が違う')])
   const p1 = nextOut(s)
   assert.equal(p1.hand, 'probe')
   assert.equal(p1.cut, 'round_limit')
@@ -820,7 +828,7 @@ test('#439 A→B→A と ID だけの変化: 手段が変われば同じ反例�
   assert.equal(r3.means.premise, '境界は呼び出し側で検査済みという前提')
   assert.equal(r3.means.probe, 'refuted')
   completeHand(s, r3)
-  completeHand(s, nextOut(s), { findings: [machineFinding('A: 境界ケースが欠落', 'F1'), machineFinding('B: 例外の型が違う', 'F2')] })
+  completeHand(s, toLlm(s), { findings: [llmFinding('A: 境界ケースが欠落', 'F1'), llmFinding('B: 例外の型が違う', 'F2')] })
   const r4 = nextOut(s)
   assert.equal(r4.hand, 1, '手段が変わっただけの同じ反例も、{A}・{B} の後の {A,B} も同じ状態に数えない')
   assert.equal(r4.round, 4)
@@ -828,7 +836,7 @@ test('#439 A→B→A と ID だけの変化: 手段が変われば同じ反例�
 
   // 周 4 は同じ A・B を ID を入れ替えて返す（A が F2、B が F1）。同じ手段・前提・版・反例の集合なので、ID だけが変わった同じ状態として打ち切る（同じ修正へ戻らない）
   completeHand(s, r4)
-  completeHand(s, nextOut(s), { findings: [machineFinding('B: 例外の型が違う', 'F1'), machineFinding('A: 境界ケースが欠落', 'F2')] })
+  completeHand(s, toLlm(s), { findings: [llmFinding('B: 例外の型が違う', 'F1'), llmFinding('A: 境界ケースが欠落', 'F2')] })
   const p2 = nextOut(s)
   assert.equal(p2.hand, 'probe')
   assert.equal(p2.cut, 'same_state')
@@ -890,17 +898,17 @@ test('#439 R3 の組（TLC の Sig）: 同じ手段・前提・版で {A}→{B}�
 
 test('#439 手段を使い切ると未達（failed・means_exhausted）で終わり、retro を呼ばず、status と報告がスキーマを通る', (t) => {
   const s = playbookReady(t)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   recordProbe(s, nextOut(s), { skip: ['alternative:代わりの実装経路が無い'] })
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   const p2 = nextOut(s)
   assert.equal(p2.hand, 'probe')
   assert.deepEqual(p2.means.left, ['redecompose'], '飛ばした手段は残りに入らない')
   recordProbe(s, p2)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   recordProbe(s, nextOut(s))
 
   const end = run(['next', '--state', s.state])
@@ -917,8 +925,8 @@ test('#439 手段を使い切ると未達（failed・means_exhausted）で終わ
 
 test('#439 probe の手: loom が書いた問いを probe の CLI が受理し、手順・束・予算の上限を返す', async (t) => {
   const s = playbookReady(t)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   const p = nextOut(s)
   assert.equal(p.hand, 'probe')
   assert.match(p.probe.bundle_id, /^[a-z0-9_-]+$/)
@@ -940,8 +948,8 @@ test('#439 record-hand --hand probe: 未実行・役を起動しない・古い�
   const s = playbookReady(t)
   const bare = run(['record-hand', '--state', s.state, '--stage', 'test', '--hand', 'probe'])
   assert.notEqual(bare.code, 0, 'next が返していない probe は記録できない')
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   // 束を出す前に、同じ stateDir で別の probe が complete で終わっている（その結果を流用させない）
   writeChildContract(s.state, 'probe', 'status.json', { schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['r'] }, questions: [], pending: null, events: [], calls: [], agents_total: 2, unseen: [] })
   const p = nextOut(s)
@@ -1012,12 +1020,12 @@ test('#439 record-hand --hand probe: 整数でない --entry は、手 1〜4 と
 
 test('#439 別の周の probe の答えを流用できない（束は段・入り・周・開始の行・版に結ぶ）', (t) => {
   const s = playbookReady(t)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   const p1 = nextOut(s)
   recordProbe(s, p1)
-  failRound(s, [machineFinding('C')])
-  failRound(s, [machineFinding('D')])
+  failRound(s, [llmFinding('C')])
+  failRound(s, [llmFinding('D')])
   const p2 = nextOut(s)
   assert.equal(p2.hand, 'probe')
   assert.notEqual(p2.probe.bundle_id, p1.probe.bundle_id)
@@ -1030,8 +1038,8 @@ test('#439 別の周の probe の答えを流用できない（束は段・入�
 
 test('#439 予算（W_Refilled・変異 forget）: probe の手で予算が切れると再開点つきの limit で止まり、probe の起動数を合計に数え、上限を足すと同じ probe の手・束・試行履歴から続く', (t) => {
   const s = playbookReady(t)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   const p = nextOut(s)
   assert.equal(p.hand, 'probe')
   const before = p.agents_total ?? run(['status', '--state', s.state]).output.agents_total
@@ -1067,8 +1075,8 @@ test('#439 予算（W_Refilled・変異 forget）: probe の手で予算が切�
 
 test('#439 中断（blocked）からの再開: 手段と試行の履歴が戻らず、同じ手から続く', (t) => {
   const s = playbookReady(t)
-  failRound(s, [machineFinding('A')])
-  failRound(s, [machineFinding('B')])
+  failRound(s, [llmFinding('A')])
+  failRound(s, [llmFinding('B')])
   recordProbe(s, nextOut(s), { verdict: 'refuted', summary: '前提 P' })
   const before = nextOut(s)
   assert.equal(before.means.current, 'simplify')
@@ -1087,6 +1095,11 @@ test('#439 counterexampleKey: 引用のある指摘は id と文面の言い換�
   assert.deepEqual(MEANS, ['initial', 'simplify', 'alternative', 'redecompose'])
 })
 
+// 印のある仕様は test の手 2 の design_trace も止めるので、impl の検査だけを見るテストは test の段も外す（test の側は loom-test-stage-trace.test.mjs が見る）。
+function expandImplOnly(s) {
+  const r = run(['expand-todo', '--state', s.state, ...['prd', 'spec', 'test'].flatMap((x) => ['--skip', `${x}:既存`])])
+  assert.equal(r.code, 0, JSON.stringify(r))
+}
 function driveToDesignTrace(s, implTargets) {
   for (let i = 0; i < 40; i++) {
     const h = run(['next', '--state', s.state]).output
@@ -1106,7 +1119,7 @@ test('#441 CLI: 印のある仕様 ID に証拠が無ければ design_trace が 
   const u1 = JSON.parse(readFileSync(path.join(s.state, 'out', 'design', 'design.json'), 'utf8')).units.find((u) => u.id === 'U1')
   writeFileSync(s.spec, '# Spec\n- SPEC-1 [不変条件] add(1, 2) === 3\n')
   const trace = writeJsonFile(s.dir, 'trace.json', { schema: 'loom.design_trace/1', rows: [{ spec_id: 'SPEC-1', unit: 'U1', property: 'p1', evidence: 'fm-none', design_hash: u1.design_hash }] })
-  assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+  expandImplOnly(s)
   const h = driveToDesignTrace(s, [s.designFile, trace])
   const rej = run(['record-hand', '--state', s.state, '--stage', 'impl', '--entry', String(h.entry), '--round', String(h.round), '--hand', '2', '--subkind', h.subkind, '--check', 'design_trace', '--method', 'machine', '--findings-file', writeJsonFile(s.dir, 'empty.json', [])])
   assert.notEqual(rej.code, 0)
@@ -1134,7 +1147,7 @@ for (const c of MARK_CASES) {
   test(`#460 record-hand の notes: ${c.name}`, (t) => {
     const s = initPlaybookWithGoal(t)
     writeFileSync(s.spec, `# Spec\n${c.lines.join('\n')}\n`)
-    assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
+    expandImplOnly(s)
     const h = driveToDesignTrace(s, [s.designFile])
     const rec = completeHand(s, h)
     assert.deepEqual(rec.output.design_trace.required, c.required)

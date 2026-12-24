@@ -16,6 +16,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
+import { isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -63,6 +64,7 @@ function setup(t, { skips = ['prd', 'spec'] } = {}) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putTestDesign(s.state)
   const exp = run(['expand-todo', '--state', s.state, ...skips.flatMap((x) => ['--skip', `${x}:既存を使う`])])
   assert.equal(exp.code, 0, JSON.stringify(exp))
   return s
@@ -117,7 +119,9 @@ function settle(s, h, { findings = [], followups = null } = {}) {
     const owner = h.method === 'llm' ? 'audit' : 'verify'
     putJson(path.join(s.state, 'out', owner, 'stages', h.stage), findingsFile(doc), doc)
     if (followups) writeFollowups(s, owner, h.stage, followupDoc(h, {}, followups))
-  } else if (viaLoom && !['case_coverage', 'design_trace'].includes(h.check)) {
+  } else if (isComputed(h.check)) {
+    noFindingsFor(h.check, findings)
+  } else if (viaLoom) {
     args.push('--findings-file', putJson(s.dir, 'findings.json', items))
   }
   const rec = run(args)
@@ -125,11 +129,11 @@ function settle(s, h, { findings = [], followups = null } = {}) {
   return rec.output
 }
 
-// 手 1 から始め、指摘を受ける手 2 の検査（既定は最初の検査。loom が計算する case_coverage・design_trace は指摘を受けない）で指摘を出して周を終え、次の next を返す。
+// 手 1 から始め、指摘を受ける手 2 の検査（既定は最初の検査。loom が計算する検査は指摘を受けない）で指摘を出して周を終え、次の next を返す。
 function endRound(s, h, findings, { check = null, followups = null } = {}) {
   assert.equal(h.hand, 1, JSON.stringify(h))
   let x = h
-  while (!(x.hand === 2 && !['case_coverage', 'design_trace'].includes(x.check) && (check === null || x.check === check))) { settle(s, x); x = next(s) }
+  while (!(x.hand === 2 && !isComputed(x.check) && (check === null || x.check === check))) { settle(s, x); x = next(s) }
   settle(s, x, { findings, followups })
   return next(s)
 }
@@ -234,7 +238,7 @@ test('#415 条件 1: impl の spec の層の指摘で、外した spec が戻っ
   assert.equal(x.stop, 'complete', JSON.stringify(x))
   assert.deepEqual(seen, [
     ...['h1:design', 'h2:machine:case_coverage', 'h2:llm:audit', 'h3:generate', 'h4:machine:case_coverage', 'h4:llm:audit'].map((k) => `spec:e2:r1:${k}`),
-    ...['h1:design', 'h2:machine:test_design', 'h2:llm:audit', 'h3:generate', 'h4:machine:test_ownership', 'h4:machine:before', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `test:e2:r1:${k}`),
+    ...['h1:design', 'h2:machine:test_design', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:test_ownership', 'h4:machine:before', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `test:e2:r1:${k}`),
     ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `impl:e2:r1:${k}`),
   ])
   assert.deepEqual(statesOf(s), { prd: 'skipped', spec: 'passed', test: 'passed', impl: 'passed' })
@@ -604,7 +608,8 @@ test('#415 既知の制約: probe の確定の後に s の対象の版が変わ�
   writeFileSync(s.files.test, 'import assert from "node:assert/strict"\nassert.equal(add(2, 2), 4)\n')
   const redo = next(s)
   assert.deepEqual([redo.stage, redo.entry, redo.round, redo.hand], ['test', 3, 1, 2])
-  settle(s, redo, { findings: [F('spec', '欠陥 3 の言い換え')] })
+  settle(s, redo)
+  settle(s, throughComputed(() => next(s), (x) => settle(s, x)), { findings: [F('spec', '欠陥 3 の言い換え')] })
   const d = next(s)
   assert.deepEqual([d.stage, d.entry, d.hand, d.means.current, d.means.premise], ['spec', 4, 1, 'simplify', '前提 P'])
 })
@@ -635,7 +640,7 @@ test('#415 中断（行の後・todo の前）: 1 回目の並べ直しと、pro
     assert.equal(reorderRows(s).length, reorders)
     return d
   }
-  const stopAt = (h, claim) => { settle(s, h); settle(s, next(s), { findings: [F('spec', claim)] }) }
+  const stopAt = (h, claim) => { settle(s, h); settle(s, throughComputed(() => next(s), (x) => settle(s, x)), { findings: [F('spec', claim)] }) }
   let h = next(s)
   stopAt(h, '欠陥 1')
   h = pass(s, interrupted(h, 'e1:test:reorder:round-1', 1))
@@ -650,7 +655,7 @@ test('#415 中断（todo の後・D の手 1 の開始の前）: 次の next は
   const s = setup(t)
   const h = next(s)
   settle(s, h)
-  settle(s, next(s), { findings: [F('spec', '欠陥 1')] })
+  settle(s, throughComputed(() => next(s), (x) => settle(s, x)), { findings: [F('spec', '欠陥 1')] })
   const runDir = readSelfRun(s.state, 'loom').run_dir
   const kept = path.join(s.dir, 'kept')
   cpSync(s.state, path.join(kept, 'state'), { recursive: true })
