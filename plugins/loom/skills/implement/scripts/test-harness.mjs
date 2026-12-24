@@ -91,7 +91,7 @@ export function testStatusFixture(hashes = { 'src/a.test.mjs': sha16('// test U1
     calls: [],
     agents_total: 1,
     unseen: [],
-    design_version: 'design-v1',
+    design_from: 'design', design_version: 'design-v1',
     units: [
       { id: 'U1', design_hash: 'h-u1-v1', tests_for: 'h-u1-v1', tests_hash: [{ path: 'src/a.test.mjs', hash: hashes['src/a.test.mjs'] }], rounds: 0 },
       { id: 'U2', design_hash: 'h-u2-v1', tests_for: 'h-u2-v1', tests_hash: [{ path: 'src/b.test.mjs', hash: hashes['src/b.test.mjs'] }], rounds: 0 },

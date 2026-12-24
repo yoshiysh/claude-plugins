@@ -259,7 +259,7 @@ test('create: goal → design → audit(design) → test → implement → verif
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'test')
   writeChildContract(state, 'test', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_from: 'design', design_version: 'dv1',
     units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }],
   }))
 
@@ -350,7 +350,7 @@ test('単体実行した retro が同じ stateDir で止まっていても、rou
   writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
-  writeChildContract(state, 'test', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
+  writeChildContract(state, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
   writeChildContract(state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   writeChildContract(state, 'verify', 'status.json', verifyContract())
   writeChildContract(state, 'audit', 'status-impl.json', auditContract('impl', 'gv1'))
@@ -426,7 +426,7 @@ test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の be
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'test', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_from: 'design', design_version: 'dv1',
     units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }],
   }))
   writeChildContract(state, 'implement', 'status.json', baseStatus({
@@ -912,7 +912,7 @@ const TESTS_HASH = [{ path: 'app.test.mjs', hash: 'th1' }]
 
 function testStatusDone(testsHash = TESTS_HASH, extra = {}) {
   return baseStatus({
-    design_version: 'dv1',
+    design_from: 'design', design_version: 'dv1',
     units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: testsHash, rounds: 0 }],
     ...extra,
   })
@@ -963,7 +963,7 @@ const A = 'a.test.mjs'
 const B = 'b.test.mjs'
 function testStatus2(ha = 'ha1', hb = 'hb1') {
   return baseStatus({
-    design_version: 'dv1',
+    design_from: 'design', design_version: 'dv1',
     units: [
       { id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: A, hash: ha }], rounds: 0 },
       { id: 'U2', design_hash: 'dh2-dv1', tests_for: 'dh2-dv1', tests_hash: [{ path: B, hash: hb }], rounds: 0 },

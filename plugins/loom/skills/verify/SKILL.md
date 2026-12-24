@@ -42,7 +42,8 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      CLI repro --state <stateDir> [--phase <auditPhase>] [--file <findings.json>]
      ```
    - loom の段の再現（手 4 の再現の手。`next` の手の `repro_key` を `--key` に渡す）は `CLI stage-repro --state <stateDir> --repo <repoDir> --stage <stage> --run <n> --entry <n> --round <n> --key <repro_key>`。audit の follow-up の記録（`out/audit/stages/<stage>/followups-<run>-<entry>-<round>-4-llm.json`）の再現を待つ指摘を積み、台帳が無ければ作る。2 の `next` が `complete` で止まったら、同じ引数（`--repo` を除く）で `CLI write-findings` を流して段の記録と follow-up の記録を書く（`complete` の前と、`--key` が段の再現の鍵と違うときは拒む）。細部は [references/design.md](references/design.md#段の再現p2c)。
-   - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。
+   - loom の段 `test` の実装の前の実行（手 4 の `before` の手）は `CLI stage-before --state <stateDir> --repo <repoDir> --stage test --run <n> --entry <n> --round <n> --test '["npm","test"]'`。テストの設計（`out/test/design.json`）から始めた test の契約が `complete` のときだけ受ける。台帳が無ければ作り、在れば `--test` の argv を固定する（別の argv が固定済みなら拒む）。2 の `next` が `complete` で止まったら、同じ手の引数で `CLI write-findings --check before --state <stateDir> --stage test --run <n> --entry <n> --round <n>` を流して段の記録を書く。結果に確かめられない所があれば、理由を返して何も書かない。細部は [references/design.md](references/design.md#段の実装の前の実行)。
+   - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。テストの設計から始めた黒板では、この 2 つと `init` の `--mode before`・`full` を拒む。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。
    - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に固定のファイル（設計の `pins`）を流すために `1 + |pins|` 回（`pins` があるときだけ）と、変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
 2. `CLI next --state <stateDir>` を流す。
@@ -78,7 +79,7 @@ Workflow({
 | `complete` | `out/verify/status.json`（`checks`・`e2e`・`before`・`mutants`・`repro` の結果と証拠の参照） | 実装が変わったか `CLI repro`・`CLI before`・`CLI full` を頼んだ後で `next`（「落ちた」の読み分けは loom の [references/design.md](../loom/references/design.md#verify-が落ちたの読み分け)。出来事 `test_failed` は `retro` へ渡す） |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<task>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`、またはテストのファイルが test の契約の指紋と違う `input`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
+| `blocked` | `cause`（`failure`、またはテストのファイルが test の契約の指紋と違うか、実装前の写しを用意できない `input`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 
@@ -86,6 +87,7 @@ Workflow({
 
 - `stateDir/verify/checks/<id>.log`: 各 `check` の標準出力・標準エラーのログ
 - `stateDir/verify/evidence/*`: 通しの実行・指摘再現で残した証拠ファイル（後片付け後も実在し空でないことを CLI が照合）
+- `stateDir/verify/pre-impl/`: 段の実装前の確認（`stage-before`）で、最初の `run-tests` が作る実装前の repo の写し（`.git` を除く。黒板に 1 つ）。確かめられなかった結果が残り、`out/implement/status.json` がまだ無ければ、次の `stage-before` の後の `run-tests` が取り直す。実装が始まった後は作り直せず、消すと `blocked` になるので消さない
 - `stateDir/verify/work/<run>/`・`stateDir/verify/tests/<step>-<run>-<name>.log`: テストの argv を流す repo の写し（`run-tests` ごとの番号。次の `run-tests` の始めに消える）と、その実行ごとのログ
 - `out/verify/status.json`（`KIND.VERIFY_STATUS`）: `mode`・`impl_key`・`checks`・`e2e`・`repro`・`before`（実装の前の実行の結果と落ちた理由。`before.pins` はそのときの固定のファイル）・`after`（実装の後の固定のファイルの結果）・`mutants`（変異ごとの `killed`・`survived`・`unattributed`）
 

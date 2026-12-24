@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, lineOf, reworkLimitAdvice, packUnitsTo, workflowSource,
+  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, contentHash, isRel, lineOf, reworkLimitAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -30,7 +30,59 @@ export function assertRepoRelative(repo, rel) {
   return rel
 }
 
-export function newLedger({ design, repo, roles, config = {} }) {
+// ---------------- テストの設計の契約（references/design.md「テストの設計の契約」） ----------------
+const str = { type: 'string' }
+const strs = { type: 'array', items: str }
+const TEST_DESIGN_INPUT = {
+  type: 'object',
+  properties: {
+    units: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: str, title: str, responsibility: str, tests: strs, test_uses: strs, pins: strs, repros: strs, covers: strs, doc: str },
+        required: ['id', 'title', 'responsibility', 'tests', 'test_uses', 'pins', 'repros', 'covers', 'doc'],
+      },
+    },
+  },
+  required: ['units'],
+}
+// 提出されたテストの設計の問題の列。実装の設計と共通の規則は ledger の unitFileProblems が持ち、ここはテストの設計だけの規則。
+export function testDesignProblems(input, { coverIds, invariants, repros, inRepo, isDir }) {
+  const sp = C.shapeProblems(input, TEST_DESIGN_INPUT, 'テストの設計')
+  if (sp.length) return sp
+  const units = input.units
+  const p = [...(units.length ? [] : ['単位が 0 件']), ...unitFileProblems(units, { coverIds, invariants, repros })]
+  const owned = new Set(units.flatMap((u) => u.tests))
+  for (const u of units) {
+    for (const k of ['title', 'responsibility', 'doc']) if (!C.isStr(u[k])) p.push(`${u.id}: ${k} が空`)
+    if (!u.tests.length) p.push(`${u.id}: tests が空`)
+    for (const f of u.tests) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
+    for (const f of u.test_uses) {
+      if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
+      else if (!owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
+    }
+  }
+  return p
+}
+const hashOf = (v) => contentHash(Buffer.from(C.canon(v)))
+// 照合を通った設計から契約を組む。files は単位の文書の添付（{ name, hash }）で units と同じ順。prev は前の版の契約か null。
+export function testDesignContract(input, { goalVersion, files, prev }) {
+  const units = input.units.map((u, i) => {
+    const fields = { id: u.id, title: u.title, responsibility: u.responsibility, tests: u.tests, pins: u.pins, repros: u.repros, test_uses: u.test_uses, covers: u.covers }
+    return { ...fields, design_hash: hashOf({ ...fields, doc: files[i].hash }), file: files[i].name }
+  })
+  return {
+    schema: 1,
+    goal_version: goalVersion,
+    version: hashOf({ goal_version: goalVersion, units: units.map((u) => [u.id, u.design_hash]) }),
+    files,
+    past_tests: [...new Set([...(prev ? prev.past_tests : []), ...units.flatMap((u) => u.tests)])].sort(),
+    units,
+  }
+}
+
+export function newLedger({ design, designFrom, repo, roles, config = {} }) {
   const L = {
     version: 1,
     rev: 0,
@@ -44,6 +96,8 @@ export function newLedger({ design, repo, roles, config = {} }) {
     hints_read: [],
     stopped: null,
     repo,
+    // 読む設計の出どころ。init で固定し、途中で切り替えない（切り替えると単位が入れ替わり、書いたテストが台帳から消える）。
+    design_from: designFrom,
     design_version: design.version,
     arch_file: design.arch_file,
     units: {},
@@ -187,6 +241,7 @@ export function statusOf(L) {
     calls: L.calls.map((c) => ({ call_id: c.call_id, agents: c.agents, failed: c.failed, tokens: c.tokens })),
     agents_total: L.agents.length,
     unseen,
+    design_from: L.design_from,
     design_version: L.design_version,
     units: us.map((u) => ({
       id: u.id,
@@ -202,6 +257,7 @@ const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 export function ledgerProblems(L) {
   const p = []
   if (!C.isStr(L.repo)) p.push('repo が空')
+  if (!TEST_DESIGN_SOURCES.includes(L.design_from)) p.push(`design_from が ${TEST_DESIGN_SOURCES.join('・')} のどれでもない: ${L.design_from}`)
   if (!C.isStr(L.design_version)) p.push('design_version が空')
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['all_owned', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)

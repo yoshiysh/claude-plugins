@@ -26,7 +26,7 @@ disable-model-invocation: true
 
 ## 位置づけ
 
-- `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
+- `out/design/design.json`（`KIND.DESIGN`）と `out/test/status.json`（`KIND.TEST_STATUS`、`code` 単位があるとき必須。テストの設計から始めた run では、`out/test/design.json` とともにテストのファイルの path で実装の単位に結ぶ）を読み、依存の順（`depends_on`）に受け持ちのファイル（`u.paths`）だけを実装する。
 - 受け持ち外のファイル変更は `ledger` の `outsideChanges` で拒否し、テストファイルの変更は `outsideChanges` と `out/test/status.json` の `tests_hash` の二重で拒否する。
 - 設計の指紋（`design_hash`）が変わると `impl_for !== design_hash` となり自動で再実装対象になる。
 
@@ -34,7 +34,7 @@ disable-model-invocation: true
 
 CLI は `node [SKILL_DIR]/scripts/implement-cli.mjs`（以下 `CLI`）。出力は JSON。
 
-1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合は拒否する。
+1. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。`out/design/design.json` が無い場合、または `code` 単位のテストが最新の `design_hash` で完了していない場合、テストの割り当てが設計と合わない場合は拒否する。
 2. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'implement'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。
@@ -66,7 +66,7 @@ Workflow({
 | `complete` | `out/implement/status.json`（全単位の `impl_for`・`impl_hash`） | 設計が変わったか `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:<unit>#<cycle>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`・`test`）と理由 | テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。環境失敗なら原因を直して `next` |
+| `blocked` | `cause`（`failure`・`test`・`input`）と理由 | 設計の契約（`out/design/design.json`）が無い（`input`）なら先に design を完了させて `next`。テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。割り当ての食い違い（`reasons` に出る）なら、design で出し直すか test の設計を直してから `next`。環境失敗なら原因を直して `next` |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 

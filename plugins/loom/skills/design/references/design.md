@@ -9,21 +9,22 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 | `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`・`answer`・`dismiss`）・Workflow 呼び出し・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `architect`・`unit_designer` の 2 役 |
-| `design-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'design-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、方式設計・詳細設計の照合（`checkArch`・`checkSpec`・`ARCH_INVARIANTS`・`LINK_PATTERN`・`VAGUE_WORDS`・`ARCH_SCHEMA`・`SPEC_SCHEMA`・`shapeProblems`）と 2 役の手引き |
+| `design-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'design-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、方式設計だけの規則と詳細設計の照合（`checkArch`・`checkSpec`・`ARCH_INVARIANTS`・`LINK_PATTERN`・`VAGUE_WORDS`・`ARCH_SCHEMA`・`SPEC_SCHEMA`・`shapeProblems`）と 2 役の手引き |
 | `scripts/design-core.mjs` | 台帳を読み書きしない処理（単位と契約の導出・`designHash`・`renderDesign`・`dependents`・`applyRework`・`submitArch`・`submitSpec`・`decide`・`designContractOf`・`statusOf`・`ledgerProblems`） |
 | `scripts/design-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger(import.meta.url, stateDir)` と `readContract` だけで読み書きする |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通し・照合テスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
 - 台帳と契約ファイル・描画ファイルは `openLedger` の口（`writeOwn`・`writeContract` 等）と `readContract` のみを使う（INV-2）。
-- 現状検査の指摘は `--baseline <file>` で入力として受け、`audit` の status は読まない。下流（`test`・`implement`）を知らず、設計の指紋（`design_hash`）だけを公開する（INV-3）。
+- 現状検査の指摘は `--baseline <file>` で入力として受け、`audit` の status は読まない。先に固定されたテストの設計の契約を除き、下流（`test`・`implement`）を知らず、設計の指紋（`design_hash`）だけを公開する（INV-3）。
 
 ## 処理の流れ
 
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
-2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `checkArch(rep, ctx)` → repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。
+2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `archProblems(rep, ctx)`（テストの設計と共通の割り当ての規則 `unitFileProblems`（ledger）と、方式設計だけの規則 `checkArch`）→ repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。テストの設計の契約（`out/test/design.json`）が在れば、役の入力の `test_design` に渡し、ledger の `assignTests` で割り当ての食い違いを拒む。このときだけ `code` の単位の `tests` の件数を問わない（1 つのテストのファイルを複数の単位が揃って満たすことも、1 つの単位が多くのテストを満たすこともあり、分け方はテストの設計が先に決めているため。[test の詳細設計](../../test/references/design.md#テストの設計の契約)）。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable })` → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
+   - 完了の条件には、割り当てが今のテストの設計の契約と合うことも入る。提出の後に loom の並べ直しでテストの設計が変わることがあるので、`next` は `complete` を返す前に手順 2 と同じ `assignTests` で照らす。合わなければ、食い違いを理由（`arch_causes`）にして手順 5 の `--layer arch` と同じ差し戻しをし、続けて `arch` の波を返す（上限を超えれば `needs_input`）。`blocked` にしないのは、設計だけで直せるため。
 5. **差し戻し（`rework`）と `max_unit_rounds`**:
    - `--layer arch`（または `--file` で `arch: true`）: `L.need_arch = true`、`L.arch_rounds += 1`、`L.arch_causes` を記録。`arch_rounds > max_unit_rounds` なら `human`（`rounds:arch#<cycle>`）を積んで `needs_input` で止める。
    - `--layer unit --unit <id>`（または `--file` で `units: [...]`）: 該当単位と推移的依存元（`dependents(L, id)`）に `need_design = true`、`rounds += 1`、`causes` を記録。`rounds > max_unit_rounds` なら `human`（`rounds:<id>#<cycle>`）を積んで `needs_input` で止める。
@@ -37,9 +38,9 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 
 | 規則 | 理由 |
 |---|---|
-| `T`（`tests` のうち、どの単位の `test_uses` にも無いもの）に入るのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、#327 の固定のファイル（`pins`）と、#328 の再現のファイル（`repros`）だけで、1 つのファイルに 1 つの役割のテストだけを置く | verify は `T` のファイルごとに、固定のファイルでなければ「実装の前に落ちる」を、固定のファイルなら「実装の前に通る」を求める。期待の変わらない既存のテストが入ると実装の前に通り、差し戻しが空回りする。#327 の固定のテストと #328 の再現のテストは別のファイルにする。固定のファイルの規則（`pins` と `checkArch` の拒否）は [test の詳細設計](../../test/references/design.md#振る舞いの固定327) |
+| `T`（`tests` のうち、どの単位の `test_uses` にも無いもの）に入るのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、#327 の固定のファイル（`pins`）と、#328 の再現のファイル（`repros`）だけで、1 つのファイルに 1 つの役割のテストだけを置く | verify は `T` のファイルごとに、固定のファイルでなければ「実装の前に落ちる」を、固定のファイルなら「実装の前に通る」を求める。期待の変わらない既存のテストが入ると実装の前に通り、差し戻しが空回りする。#327 の固定のテストと #328 の再現のテストは別のファイルにする。固定のファイルの規則（`pins` と ledger の `unitFileProblems` の拒否）は [test の詳細設計](../../test/references/design.md#振る舞いの固定327) |
 | 今回の変更で期待が変わらない既存のテストは、`tests` に置かず、落ちうる単位（持ち主）の `test_uses` に置く | `test_uses` のファイルは verify が常に写しに置き、個別に読まない。持ち主を決める今の理由（持ち主の無いテストは誰も直さない）はそのまま |
-| ケースのテストでない補助（fixture・共有の関数）は、持ち主の単位の `tests` に置き、使う全ての単位（持ち主を含む）の `test_uses` にも挙げる | 補助を他のファイルと独立に除くと、ケースのテストが補助の欠けで落ち、落ちた理由を読み違える。`test_uses` にあれば常に置かれる（今の `checkArch` は自分の `tests` を `test_uses` に挙げることを拒まない） |
+| ケースのテストでない補助（fixture・共有の関数）は、持ち主の単位の `tests` に置き、使う全ての単位（持ち主を含む）の `test_uses` にも挙げる | 補助を他のファイルと独立に除くと、ケースのテストが補助の欠けで落ち、落ちた理由を読み違える。`test_uses` にあれば常に置かれる（今の照合は自分の `tests` を `test_uses` に挙げることを拒まない） |
 | `tests` のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く | verify は argv を変えず、写しに置くファイルを変えて結果を読む。拾われないファイルは実装の前に通り、空振りとして見つかる |
 
 - #326 では照合（`checkArch`）は変えない。どのテストの期待が変わるかは判断で、静的に照らせないため（#327 の固定のファイルの拒否は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
