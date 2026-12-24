@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { completeHand, run, setup } from './helpers/loom-run.mjs'
 import { caseOf, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 import { KIND, readContract, readFindings, specIdsOf } from '../plugins/loom/skills/ledger/scripts/api.mjs'
@@ -91,6 +91,18 @@ test('test_design: 基準も制約も無い goal の項を出典にした分け�
     cases: [caseOf(1, { spec_ids: ['G1'], covers: ['n=0', 'n=1'] })],
   }] })
   assert.equal(record(ok, toCheck(ok)).output.test_design?.findings, 0)
+})
+
+test('test_design: 単位の covers が goal の制約だけを挙げる設計は、仕様の ID が無くても指摘 0 件で手 2 の LLM まで進む', (t) => {
+  const s = setup(t)
+  const goal = path.join(s.state, 'out/goal/goal.json')
+  const g = JSON.parse(readFileSync(goal, 'utf8'))
+  writeFileSync(goal, JSON.stringify({ ...g, constraints: [{ id: 'D1', text: '外部の通信をしない', cites: g.goal[0].cites }] }))
+  putTestDesign(s.state, { units: [{ covers: ['D1'], cases: [caseOf(1, { spec_ids: ['D1'] })] }] })
+  const h = toCheck(s)
+  assert.deepEqual(record(s, h).output.test_design, { findings: 0, spec_ids: [] })
+  const llm = throughComputed(() => next(s), (x) => completeHand(s, x))
+  assert.deepEqual([llm.stage, llm.round, llm.hand, llm.method], ['test', 1, 2, 'llm'])
 })
 
 test('test_design: 呼び手の --findings-file を拒み、手を確定させない', (t) => {
