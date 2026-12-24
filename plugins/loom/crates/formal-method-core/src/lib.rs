@@ -21,6 +21,7 @@ pub mod graph;
 pub mod intake;
 pub mod isabelle_source;
 pub mod ledger;
+pub mod lemma;
 pub mod methods;
 pub mod obligation_run;
 pub mod obligations;

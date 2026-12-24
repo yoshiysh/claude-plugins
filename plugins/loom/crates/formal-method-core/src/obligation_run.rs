@@ -1,7 +1,9 @@
-//! ポテンシャルの義務（#477）を z3 で流し、証明になったかを決める。
-//! 候補が落ちても上界が偽とは限らないので `反例` にしない。前提が決して成り立たない義務は、何も示さずに通るので成功にしない。
+//! ポテンシャルの義務（#477）と補題を z3 で流し、証明になったかを決める。
+//! 候補が落ちても上界が偽とは限らないので `反例` にしない。補題に反する値は `反例` のまま返す。
+//! 前提が決して成り立たない義務・補題は、何も示さずに通るので成功にしない。
 
 use crate::adapter_isabelle::{ProofReport, ProofResult, ended};
+use crate::lemma::Lemma;
 use crate::obligations::Obligations;
 use crate::process::run_process;
 use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter};
@@ -12,21 +14,18 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-fn report(
-    result: ProofResult,
-    detail: impl Into<String>,
-    obligations: &Obligations,
-    tool_version: &str,
-) -> ProofReport {
-    ProofReport {
-        result,
-        detail: detail.into(),
-        session: None,
-        theorem: None,
-        statement: None,
-        target_digest: Some(obligations.target_digest()),
-        tool_version: Some(tool_version.to_string()),
-        receipt: None,
+/// z3 の答えを証明に数えるために、流す前に照らした対象。
+pub enum ProofTarget {
+    Obligations(Obligations),
+    Lemma(Lemma),
+}
+
+impl ProofTarget {
+    pub fn target_digest(&self) -> String {
+        match self {
+            Self::Obligations(o) => o.target_digest(),
+            Self::Lemma(l) => l.target_digest(),
+        }
     }
 }
 
@@ -46,7 +45,7 @@ fn tool_time_limit() -> End {
     }
 }
 
-/// 1 つの検査の中で続けて流す、義務ごとの確かめ。時間の上限は本体と合わせて使う。
+/// 1 つの検査の中で本体に続けて流す確かめ。時間の上限は本体と合わせて使う。
 struct FollowUp<'a> {
     executable: &'a Path,
     spec: &'a ExecutionSpec,
@@ -90,14 +89,14 @@ impl FollowUp<'_> {
     }
 }
 
-/// 本体の query を流し、答えに応じて義務ごとに確かめる。
+/// 本体の query を流し、答えに応じて続きの確かめを流す。
 /// `proof` は「検証器が動いた」しるしとして読まれるので、本体を起動しなかったときは付けない。
 pub(crate) fn run(
     executable: &Path,
     spec: &ExecutionSpec,
     adapter: &dyn SolverAdapter,
     abort_flag: &Arc<AtomicBool>,
-    obligations: &Obligations,
+    target: &ProofTarget,
     tool_version: &str,
 ) -> ExecutionOutcome {
     let follow_up = FollowUp {
@@ -111,22 +110,87 @@ pub(crate) fn run(
     if !outcome.end.started {
         return outcome;
     }
-    let (result, detail) = match outcome.end.tool_result.as_str() {
-        "満たす" => check_premises(&follow_up, obligations, &mut outcome),
+    let (result, detail) = match target {
+        ProofTarget::Obligations(o) => settle_obligations(&follow_up, o, &mut outcome),
+        ProofTarget::Lemma(l) => settle_lemma(&follow_up, l, &mut outcome),
+    };
+    // 上限と同じく、本体と続きの確かめの合計で測る
+    outcome.stats.elapsed_ms = Some(follow_up.started.elapsed().as_millis() as u64);
+    outcome.proof = Some(ProofReport {
+        result,
+        detail,
+        session: None,
+        theorem: None,
+        statement: None,
+        target_digest: Some(target.target_digest()),
+        tool_version: Some(tool_version.to_string()),
+        receipt: None,
+    });
+    outcome
+}
+
+fn settle_obligations(
+    follow_up: &FollowUp<'_>,
+    obligations: &Obligations,
+    outcome: &mut ExecutionOutcome,
+) -> (ProofResult, String) {
+    match outcome.end.tool_result.as_str() {
+        "満たす" => check_premises(follow_up, obligations, outcome),
         "反する" => {
             outcome.end = ended("判定以外のエラー");
-            let detail = broken_obligations(&follow_up, obligations);
+            let detail = broken_obligations(follow_up, obligations);
             (ProofResult::ProofFailed, detail)
         }
         _ => (
             unanswered(&outcome.end),
             "義務をまとめた query に答えが出なかった".to_string(),
         ),
-    };
-    // 上限と同じく、本体と義務ごとの確かめの合計で測る
-    outcome.stats.elapsed_ms = Some(follow_up.started.elapsed().as_millis() as u64);
-    outcome.proof = Some(report(result, detail, obligations, tool_version));
-    outcome
+    }
+}
+
+/// 答えの出なかった補題の直し方。
+const LEMMA_UNANSWERED: &str = "異常終了でなければ、∀ の規則を補題に要る項へ具体化するか、smt_expressible を false にして lean4 で示す";
+
+/// 本体が `unsat` なら、goal を除いた query が成り立ちうることを確かめ、検査の終わり方を確定する。
+fn settle_lemma(
+    follow_up: &FollowUp<'_>,
+    lemma: &Lemma,
+    outcome: &mut ExecutionOutcome,
+) -> (ProofResult, String) {
+    match outcome.end.tool_result.as_str() {
+        "満たす" => {}
+        "反する" => {
+            return (
+                ProofResult::ProofFailed,
+                "規則・前提を満たし、結論に反する値がある".to_string(),
+            );
+        }
+        _ => {
+            return (
+                unanswered(&outcome.end),
+                format!("補題の query に答えが出なかった（{LEMMA_UNANSWERED}）"),
+            );
+        }
+    }
+    let (end, _) = follow_up.ask("without-goal", &lemma.without_goal, "sat");
+    match end.tool_result.as_str() {
+        "満たす" => (
+            ProofResult::Proved,
+            "規則・前提から結論が出て、規則・前提は成り立ちうる".to_string(),
+        ),
+        "反する" => {
+            outcome.end = ended("判定以外のエラー");
+            let detail = "規則・前提が矛盾しており、何も示していない";
+            (ProofResult::VacuousPremise, detail.to_string())
+        }
+        _ => {
+            let result = unanswered(&end);
+            outcome.end = end;
+            let detail =
+                format!("規則・前提が成り立ちうるかを確かめられなかった（{LEMMA_UNANSWERED}）");
+            (result, detail)
+        }
+    }
 }
 
 /// 全ての義務が成り立ったとき、それぞれの前提が成り立ちうることを確かめ、検査の終わり方を確定する。

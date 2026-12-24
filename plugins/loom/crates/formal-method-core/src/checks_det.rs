@@ -23,7 +23,7 @@ struct CheckEndItem {
     id: String,
     kind: String,
     end: End,
-    /// 証明する検査（isabelle・lean、ポテンシャルの候補の z3）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
+    /// 証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
     #[serde(default)]
     proof: Option<ProofIn>,
     #[serde(default)]
@@ -278,7 +278,8 @@ fn compare_with_plan(
 
 /// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
 /// 記録の無い検査は、始めていない検査として、当たる性質の判定に `未実行` を足す。
-/// 証明の素材を主張する性質は、証明した検査が無ければ、渡された判定によらず成功にしない。
+/// 無界の証明を主張する性質は、証明した検査が無ければ、渡された判定によらず成功にしない。
+/// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
@@ -294,6 +295,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut prop_outputs = Vec::new();
     let mut required_verdicts = Vec::new();
     let mut unproved_certificates = Vec::new();
+    let mut unchecked_properties = Vec::new();
 
     for p in &mut parsed.properties {
         let mut detection = records.as_ref().map(|r| r.detection(&p.id));
@@ -320,6 +322,14 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }
         let mut is_unproved = !unproved.is_empty();
         p.facts.check_verdicts.extend(unproved);
+        // 証明の主張の照合は渡された判定のある性質だけを見るので、その後に除く
+        if records.as_ref().is_some_and(|r| !r.has_check_of(&p.id)) {
+            let given = p.facts.check_verdicts.len();
+            p.facts.check_verdicts.retain(|v| v != "成功");
+            if p.facts.check_verdicts.len() < given {
+                unchecked_properties.push(p.id.clone());
+            }
+        }
         let mut vs = property_verdicts(&p.facts)?;
         let affected = gaps.iter().any(|m| m.affected_properties.contains(&p.id));
         if affected || (unresolved && !p.facts.check_verdicts.is_empty() && is_success(&vs)) {
@@ -363,6 +373,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             .as_ref()
             .map(|ms| ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
         "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
+        "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
     }))
 }
 

@@ -4,6 +4,7 @@
 //! 読めない欄や対象の外の形を黙って飛ばすと、義務が欠けたまま証明になるので、全て理由つきで拒む。
 //! 出力は解析した木から組み立てる。元の文字列を埋めると、注釈や 2 つ目の式で義務の意味が変わる。
 
+use crate::methods::is_unbounded_kind;
 use crate::sexpr::{SExpr, is_reserved, parse_forms, strip_comments};
 use crate::storage::sha256_bytes;
 use crate::types::PotentialProof;
@@ -45,9 +46,14 @@ impl Obligations {
     }
 }
 
-/// モデルの性質が、証明の素材による証明を主張するか。
-/// `facts` の `certificate` が読めないときも主張とみなす（素材の申告を消して照合を逃れさせない）。
-pub fn claims_certificate(property: &Value) -> bool {
+/// モデルの性質が、無界の証明を主張するか。
+pub fn claims_proof(property: &Value) -> bool {
+    uses_certificate(property) || is_unbounded_kind(&property["facts"])
+}
+
+/// モデルの性質が、証明の素材を使うか。
+/// `facts` の `certificate` が読めないときも使うとみなす（素材の申告を消して照合を逃れさせない）。
+pub fn uses_certificate(property: &Value) -> bool {
     property.get("potential").is_some()
         || property
             .get("facts")

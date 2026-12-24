@@ -153,6 +153,73 @@ pub fn state_with_empty_plan() -> std::path::PathBuf {
     dir
 }
 
+fn write_contract(dir: &std::path::Path, rel: &str, kind: &str, payload: Value) {
+    let doc = serde_json::json!({
+        "meta": { "schema_version": "1", "contract_kind": kind, "run_id": "r",
+            "input_digests": [], "created_at": "2026-12-24T00:00:00Z" },
+        "payload": payload
+    });
+    let path = dir.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, doc.to_string()).unwrap();
+}
+
+/// `out/plan.json` の `property` の検査の対象を持つモデルを置く。
+/// 計画だけを書くテストで、検査をモデルの性質に当てる。ほかの種別の検査の対象は足さない。
+pub fn put_models_of_plan(dir: &std::path::Path, formalism: &str) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let bytes = std::fs::read(dir.join("out/plan.json")).expect("計画を読める");
+    let plan: Value = serde_json::from_slice(&bytes).expect("計画は JSON");
+    // model_id → 性質の id → 確かめる inventory の性質（計画に欄が無ければ None）
+    let mut models: BTreeMap<&str, BTreeMap<&str, Option<BTreeSet<String>>>> = BTreeMap::new();
+    for c in plan["payload"]["checks"].as_array().unwrap() {
+        if c["kind"] != "property" {
+            continue;
+        }
+        let properties = models.entry(c["model_id"].as_str().unwrap()).or_default();
+        let ids = properties
+            .entry(c["target_id"].as_str().unwrap())
+            .or_default();
+        if let Some(own) = c.get("inventory_property_ids") {
+            ids.get_or_insert_default().extend(strs(own));
+        }
+    }
+    for (model_id, properties) in models {
+        let properties: Vec<Value> = properties
+            .into_iter()
+            .map(|(id, ids)| match ids {
+                Some(ids) => serde_json::json!({ "id": id, "inventory_property_ids": ids }),
+                None => serde_json::json!({ "id": id }),
+            })
+            .collect();
+        let payload = serde_json::json!({ "model_id": model_id, "formalism": formalism,
+            "states": [], "events": [], "transitions": [], "queries": [],
+            "properties": properties });
+        write_contract(
+            dir,
+            &format!("out/models/{model_id}.json"),
+            "model",
+            payload,
+        );
+    }
+}
+
+/// 性質 p1 を確かめる検査と、そのモデル・`成功` の記録を持つ状態空間。`aggregate` に `成功` を渡すテストが使う。
+pub fn state_with_checked_p1() -> std::path::PathBuf {
+    let dir = temp_path("checked");
+    let check = serde_json::json!({ "id": "c1", "kind": "property", "target_id": "mp1",
+        "model_id": "m1", "inventory_property_ids": ["p1"], "input_refs": ["c1.smt2"],
+        "expected": "unsat", "tool_time_limit_seconds": 10, "depends_on": [] });
+    let plan = serde_json::json!({ "selection": [], "checks": [check], "sanity": [],
+        "mutations": [] });
+    write_contract(&dir, "out/plan.json", "plan", plan);
+    put_models_of_plan(&dir, "smt-lib");
+    let record = serde_json::json!({ "check_id": "c1", "adapter": "z3", "verdict": "成功",
+        "end": {}, "evidence_paths": [], "performance": {} });
+    write_contract(&dir, "out/checks/c1.json", "checks", record);
+    dir
+}
+
 /// 値が `$defs/<def_name>` に合うこと（required が全てあり、properties に無い欄が無い）。
 pub fn assert_conforms(value: &Value, def_name: &str) {
     let s = schema();

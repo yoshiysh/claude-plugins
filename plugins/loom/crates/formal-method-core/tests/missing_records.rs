@@ -1,7 +1,9 @@
 //! 計画にあるのに記録の無い検査は、性質を `検証済み` にせず、`status` の checks を `fresh` にしない。
 mod common;
 
-use common::{assert_conforms, assert_input_error_value, call, strs, temp_path};
+use common::{
+    assert_conforms, assert_input_error_value, call, put_models_of_plan, strs, temp_path,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,7 @@ fn write_two_checks(dir: &Path) {
         property_check("c2", "mp2", &["p2"])
     ]);
     write_plan(dir, checks, json!([]), json!([]));
+    put_models_of_plan(dir, "smt-lib");
 }
 
 fn record_path(id: &str) -> String {
@@ -239,6 +242,7 @@ fn write_linked_plan(dir: &Path) {
     let mutations = json!([{ "id": MUTATION, "property_id": "mp-s",
         "detector_check_id": "prop-s", "mutation_ref": "m.smt2", "expected_violation": "sat" }]);
     write_plan(dir, checks, sanity, mutations);
+    put_models_of_plan(dir, "smt-lib");
 }
 
 /// 行は（欠けた検査、`未実行` になる性質）。ほかの性質は `検証済み` のまま。
@@ -363,6 +367,7 @@ fn a_missing_check_without_a_known_property_stops_every_success() {
         let c1 = property_check("c1", "mp1", &["p1"]);
         let checks = [vec![c1], rest].concat();
         write_plan(&dir, json!(checks), json!([]), json!([]));
+        put_models_of_plan(&dir, "smt-lib");
         record(&dir, "c1");
         record(&dir, "c3");
         let properties = || {

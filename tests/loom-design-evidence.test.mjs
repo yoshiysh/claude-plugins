@@ -319,7 +319,7 @@ test('#460 計画の規則: 検査が z3 以外で selection と一致すれば�
 test("#460 計画の規則: expected を 'sat' にして反例を成功と記録させた証拠と、expected の省略を拒む", (t) => {
   const skip = tools(); if (skip) return t.skip(skip)
   const e = make(t, { idempotent: false, expected: 'sat' })
-  // 二重返金の反例（sat）が、run-checks・result まで成功として揃っている。
+  // 二重返金の反例（sat）が、検査の記録・result まで成功として揃っている。
   assert.match(e.r.rawOutput, /^sat\b/m)
   assert.equal(e.r.propExec.verdict, '成功')
   assert.equal(e.r.aggregate.status, '完了')

@@ -105,8 +105,6 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '範囲を限った検査', reason_code: 'bound-small-smt', reason: '再試行 1 回の返金回数の上界' },
     facts: { kind: 'quantity_bound', state_space: 'small', certificate: 'none', smt_expressible: true } }];
   ok('check-plan', { plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity }, models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }], eligible: ['p1'], property_ids: ['p1'], smt_files: { [`q/${mpId}.smt2`]: propQuery, 'q/san1.smt2': sanQuery } });
-  // expected を渡すと、check-plan を通さずに性質の検査の期待を書き換えた計画で run-checks を流す（計画の検査を飛ばした run）。
-  if (expected) for (const c of pSkel.checks) c.expected = expected;
   const planContract = { meta: meta('plan', [{ contract: 'model', path: `out/models/${modelId}.json`, digest: modelDigest }], 5), payload: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity, mutations: [], unavailable: [] } };
   ok('validate-contract', { expected_space: 'plan', contract: planContract });
   writeFileSync(path.join(stateDir, 'out', 'plan.json'), JSON.stringify(planContract));
@@ -116,6 +114,26 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   if (!runOut.ok) throw new Error(`run-checks: ${JSON.stringify(runOut)}`);
   const propExec = runOut.executed.find((e) => e.kind === 'property');
   const sanExec = runOut.executed.find((e) => e.kind === 'sanity');
+  // expected を渡すと、性質の検査の期待を書き換えた計画を流していた版の run-checks が残した証拠を作る（今の run-checks はその計画を流さない）。
+  // 反例の記録を成功に直し、どの記録の計画の digest も、最後に置く書き換えた計画のものにする。
+  let expectedPlan = null;
+  if (expected) {
+    const checks = pSkel.checks.map((c) => ({ ...c, expected }));
+    expectedPlan = JSON.stringify({ ...planContract, payload: { ...planContract.payload, checks } });
+    for (const e of [propExec, sanExec]) {
+      const file = path.join(stateDir, e.path);
+      const record = JSON.parse(readFileSync(file, 'utf8'));
+      record.meta.input_digests.find((d) => d.path === 'out/plan.json').digest = sha256(expectedPlan);
+      if (e === propExec) {
+        e.verdict = '成功';
+        e.end = { ...e.end, tool_result: '満たす' };
+        Object.assign(record.payload, { verdict: e.verdict, end: e.end, counterexample: null });
+      }
+      const text = JSON.stringify(record);
+      writeFileSync(file, text);
+      e.sha256 = sha256(text);
+    }
+  }
   const propCheck = JSON.parse(readFileSync(path.join(stateDir, propExec.path), 'utf8')).payload;
   const rawOutput = (propCheck.evidence_paths || []).map((p) => readFileSync(path.join(stateDir, p), 'utf8')).join('\n');
 
@@ -136,6 +154,7 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
     properties: [{ id: 'p1', facts: { check_verdicts: [verdict], formalizable: true, depends_on_question: false, correspondence: true, meaning_confirmed: tally.result === '成り立つ', deterministic_confirmed: det.confirmations[0].result === '成り立つ', composition_applies: partPayload.adopted, composition_confirmed: false, detection_performed: true, detection_confirmed: true, alternative_confirmed: false, no_suitable_tool: false } }],
     confirmations_unresolved: tally.result !== '成り立つ', uncovered_combinations: 0, pending_questions: 0, all_records_saved: true, detection_unconfirmed: 0, has_counterexample: counterexample, has_unrunnable: false,
   });
+  if (expectedPlan) writeFileSync(path.join(stateDir, 'out', 'plan.json'), expectedPlan);
   const resultContract = { meta: meta('result', [{ contract: 'reviews', path: 'out/reviews/fidelity.json', digest: revDigest }], 9),
     payload: {
       status: agg.status, verified_scope: { files: [specRel, ...unitRels], property_ids: ['p1'] }, properties: agg.properties, checks: det.checks, models: [modelContract.payload],

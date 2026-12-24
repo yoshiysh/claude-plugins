@@ -379,7 +379,7 @@ fn check_det_aggregate_and_render_work_end_to_end() {
 
     // 2. aggregate
     let agg_in = json!({
-        "state_dir": common::state_with_empty_plan(),
+        "state_dir": common::state_with_checked_p1(),
         "properties": [{
             "id": "p1",
             "facts": {

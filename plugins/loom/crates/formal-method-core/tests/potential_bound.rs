@@ -1423,21 +1423,15 @@ fn run_checks_blames_the_unreadable_certificate() {
     }
 }
 
-/// 素材を主張しない性質と、素材の無い一般性の補題は、今までどおり検証済みになる。
+/// 証明を主張しない性質は、今までどおり検証済みになる。補題は unverified_success.rs が見る。
 #[test]
 fn a_property_without_a_claim_is_verified_as_before() {
-    let lemma = edited(no_claim("p1"), |s| {
-        s["facts"]["kind"] = json!("parametric_generality");
-        s["chosen"]["guarantee"] = json!("無界の証明");
-        s["chosen"]["reason_code"] = json!("parametric-smt-lemma");
+    let selection = no_claim("p1");
+    let model = edited(silent_model(), |m| {
+        property(m)["facts"] = selection["facts"].clone();
     });
-    for (label, selection) in [("範囲を限った検査", no_claim("p1")), ("補題", lemma)] {
-        let model = edited(silent_model(), |m| {
-            property(m)["facts"] = selection["facts"].clone();
-        });
-        let (s, _) = unchecked("potential-plain", &model, UNRELATED, selection);
-        s.assert_verified(label, &["p1"]);
-    }
+    let (s, _) = unchecked("potential-plain", &model, UNRELATED, selection);
+    s.assert_verified("範囲を限った検査", &["p1"]);
 }
 
 /// 種類を `parametric_generality` に変えるだけで、素材の申告が補題の `無界の証明` に届かない。

@@ -3,7 +3,8 @@
 
 use crate::checks_common::{check_smt_query, defect as make_defect};
 use crate::error::InputError;
-use crate::obligations::{self, Obligations, claims_certificate, unreadable_certificate};
+use crate::lemma::{Lemma, is_lemma};
+use crate::obligations::{self, Obligations, unreadable_certificate, uses_certificate};
 use crate::sexpr::{parse_forms, top_assert_names};
 use crate::types;
 use serde::Deserialize;
@@ -40,12 +41,9 @@ fn facts_formalism_defect(pid: &str, p: &Value, formalism: &str, out: &mut Vec<V
     let Some(f) = p.get("facts").filter(|f| f.is_object()) else {
         return;
     };
-    let get = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("");
-    let Some(smt) = f.get("smt_expressible").and_then(Value::as_bool) else {
+    let Some(code) = crate::methods::reason_of_facts(f) else {
         return;
     };
-    let (kind, space, cert) = (get("kind"), get("state_space"), get("certificate"));
-    let code = crate::methods::reason_for(kind, space, cert, smt);
     if let Some((want, _)) = crate::methods::method_of(code)
         && want != formalism
     {
@@ -95,6 +93,22 @@ fn check_obligations(
         "query": made.query,
         "names": made.names(),
     }))
+}
+
+/// 補題の `query_ref` の本文が、書かれた規則・前提から結論を問う形であることを確かめる。
+fn check_lemma(pid: &str, p: &Value, files: &BTreeMap<String, String>, out: &mut Vec<Value>) {
+    let problem = match p["query_ref"].as_str() {
+        None => Some("query_ref が無い".to_string()),
+        // ファイルが無いことは query-missing が示す
+        Some(r) => files.get(r).and_then(|text| Lemma::read(p, text).err()),
+    };
+    if let Some(problem) = problem {
+        out.push(defect(
+            "other",
+            format!("lemma-form:{pid}"),
+            format!("性質 {pid} の補題の query を証明に使えない: {problem}"),
+        ));
+    }
 }
 
 /// `check-model` サブコマンド。
@@ -347,12 +361,16 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                 ));
             }
             // 申告を読めない性質は、素材を使うかが決まってから照らす
-            let claims = unreadable.is_none() && claims_certificate(p);
-            if claims && obligations::inventory_property_ids(p).is_none() {
+            let uses_certificate = unreadable.is_none() && uses_certificate(p);
+            let is_lemma = unreadable.is_none()
+                && !uses_certificate
+                && formalism == crate::methods::FORMALISM_SMT
+                && is_lemma(p);
+            if (uses_certificate || is_lemma) && obligations::inventory_property_ids(p).is_none() {
                 out.push(defect(
                     "reference",
                     format!("obligation-property:{pid}"),
-                    format!("証明の素材を使う性質 {pid} に、どの性質の証明かを示す inventory_property_ids が無い"),
+                    format!("証明の素材か補題で示す性質 {pid} に、どの性質の証明かを示す inventory_property_ids が無い"),
                 ));
             }
             if formalism == crate::methods::FORMALISM_TLA {
@@ -378,7 +396,7 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             if formalism != crate::methods::FORMALISM_SMT {
                 continue;
             }
-            if claims {
+            if uses_certificate {
                 made_obligations.extend(check_obligations(
                     model,
                     pid,
@@ -386,6 +404,8 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                     &parsed.smt_files,
                     &mut out,
                 ));
+            } else if is_lemma {
+                check_lemma(pid, p, &parsed.smt_files, &mut out);
             }
             if let Some(qref) = p.get("query_ref").and_then(Value::as_str)
                 && let Some(text) = check_smt_query(
