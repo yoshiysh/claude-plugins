@@ -1141,8 +1141,8 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     excluded_property_ids: [],
     targets: [{ target_id: mpId, tool_time_limit_seconds: 10, assumptions: [], scope: 'all' }],
   });
-  const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '無界の証明', reason_code: 'certificate-smt', reason: '遷移ごとの不等式で足りる' },
-    facts: { kind: 'quantity_bound', state_space: 'large', certificate: 'potential', smt_expressible: true } }];
+  const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '無界の証明', reason_code: 'parametric-smt-lemma', reason: '全ての整数について 1 つの不等式で足りる' },
+    facts: { kind: 'parametric_generality', state_space: 'unbounded', certificate: 'none', smt_expressible: true } }];
   assert.equal(callCore('check-plan', {
     plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity },
     models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }],

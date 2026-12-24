@@ -173,6 +173,7 @@ fn run_process_with_limit(
             not_started_reason: reason,
             stats: ProcessStats::default(),
             proof: None,
+            static_checks: None,
         };
 
     if abort_flag.load(Ordering::Acquire) {
