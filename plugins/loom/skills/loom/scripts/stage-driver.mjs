@@ -2,9 +2,10 @@
 // ファイル I/O は持たない。段ごとの分岐を持たず、STAGE_SPECS[stage] の data 駆動で 4 手を回す。
 import { createHash } from 'node:crypto'
 import {
-  FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS,
+  FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS, VERIFY_CHECKS,
   afterRound, boardProblems, findingKey, openFindings, reordersSince, stageEntry, stageResets,
 } from '../../ledger/scripts/api.mjs'
+import { childHalt, childStatus, haltStop, isAuditDone } from './loom-core.mjs'
 import {
   HEAVY_SEVERITIES, MAX_REORDERS_PER_MEANS, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
   playbookById, requiredStagesForGoal, validatePlaybooks,
@@ -103,9 +104,9 @@ export function firstStartSeq(rows, { stage, subject }, fallback) {
   return seqs.length ? Math.min(...seqs) : fallback
 }
 
-export function handSubject(rows, unsettled, { stage, entry, round, hand, subkind }) {
+export function handSubject(rows, openHands, { stage, entry, round, hand, subkind }) {
   const base = subjectBase({ entry, hand, subkind })
-  const open = arr(unsettled).find((u) => u.stage === stage && u.round === round && typeof u.subject === 'string' && u.subject.startsWith(base))
+  const open = arr(openHands).find((u) => u.stage === stage && u.round === round && typeof u.subject === 'string' && u.subject.startsWith(base))
   if (open) return open.subject
   const settledSubjects = new Set(
     arr(rows)
@@ -323,6 +324,54 @@ function missingRecord({ stage, entry, round, hand, check }) {
     reasons: [`段 ${stage} の手 ${hand} の検査 ${check}（入り ${entry}・周 ${round}）は確定したが、その指摘の記録が黒板に無い（書き手の CLI が記録を書いてから next を流す）`],
     stage, entry, round, hand, check,
   }
+}
+
+// ---------------- 手の確定と、子の停止 ----------------
+
+// playbook の LLM の検査の手が audit に渡す phase。
+export const auditPhaseOf = ({ stage, hand }) => `${stage}-h${hand}`
+
+// 手を担うスキルと、その audit の phase。mode と goal の手は開始の行の skill:、playbook の手は段の data から導く。
+// skills が空の手（loom の機械検査・probe）は record-hand だけが確定する。
+function handOwners(start, stageSpecs) {
+  const called = refVals(start.refs, 'skill:')
+  if (called.length) return { skills: called, phase: start.stage, mode: true }
+  const spec = stageSpecs[start.stage] || {}
+  const hand = Number(refVal(start.refs, 'hand:'))
+  const phase = auditPhaseOf({ stage: start.stage, hand })
+  const maker = { 1: spec.designer, 3: spec.generator }[hand]
+  if (maker) return { skills: maker.skills || [maker.skill], phase, mode: false }
+  const c = checkHandsOf(spec).find((x) => x.hand === hand && x.subkind === refVal(start.refs, 'subkind:'))
+  const skill = c && (VERIFY_CHECKS.includes(c.check) ? 'verify' : c.skill)
+  return { skills: skill ? [skill] : [], phase, mode: false }
+}
+
+// 手の確定に使う子の行（ledger の settleOwn の childOf）。担う全てのスキルが終えていなければ空。
+// 台帳は同じ遷移を再送として捨てる（complete → needs_input → complete の 2 回目の行は足されない）ので、終えたかは status で決める。
+// loom が status を読まないスキルは最後の行で決める。audit は phase の status が無ければ、その手の検査を終えていない。
+export function settlingRows({ start, rows, snap, stageSpecs = STAGE_SPECS }) {
+  const { skills, phase, mode } = handOwners(start, stageSpecs)
+  const used = skills.map((skill) => {
+    const own = rows.filter((r) => r.attempt === `${start.attempt}/${skill}`)
+    const st = childStatus(snap, skill, phase)
+    if (!st) return skill === 'audit' ? undefined : own.slice(-1).find((r) => r.state === 'complete')
+    const stop = st.stopped && st.stopped.stop
+    const done = stop === 'complete' || (mode && skill === 'audit' && isAuditDone(st))
+    return done ? own.filter((r) => r.state === stop).at(-1) : undefined
+  })
+  return used.every(Boolean) ? used : []
+}
+
+// decidePlaybook が返した手が既に開いていて、その手の間に担うスキルが止まったままなら、手の代わりに返す停止。無ければ null。
+export function haltedHand(d, { openHands, runRows, snap, stageSpecs = STAGE_SPECS }) {
+  if (d.action !== 'hand') return null
+  const open = openHands.find((h) => h.stage === d.stage && h.round === d.round && h.subject === d.subject)
+  if (!open) return null
+  const { skills, phase } = handOwners(runRows.find((r) => r.seq === open.seq), stageSpecs)
+  const stoppedHere = (skill) => runRows.some((r) => r.kind === 'child' && r.seq > open.from
+    && r.attempt === `${open.attempt}/${skill}` && !['accepted', 'complete'].includes(r.state))
+  const halt = skills.filter(stoppedHere).map((skill) => childHalt(snap, skill, phase)).find(Boolean)
+  return halt ? { ...haltStop(halt), stage: d.stage, entry: d.entry, round: d.round, hand: d.hand, subject: d.subject } : null
 }
 
 // 再現の手の鍵。段・周・手・版が違えば別の鍵になり、verify は前の再現の結果を使わない（docs/design/loom-playbook.md「共通の段」の再現）。
@@ -578,7 +627,7 @@ export function decidePlaybook({
   todo,
   findings = [],
   runRows = [],
-  unsettled = [],
+  openHands = [],
   currentVersions = null,
   stageSpecs = STAGE_SPECS,
   maxRounds = MAX_STAGE_ROUNDS,
@@ -588,7 +637,7 @@ export function decidePlaybook({
 }) {
   if (agentsTotal >= maxAgentsTotal) {
     // 予算切れは未完了。止まった位置（再開点）を返し、手段の履歴と周は戻さない（上限を足した後の next が同じ手から続ける）。
-    const at = decidePlaybook({ todo, findings, runRows, unsettled, currentVersions, stageSpecs, maxRounds, openQuestions: [] })
+    const at = decidePlaybook({ todo, findings, runRows, openHands, currentVersions, stageSpecs, maxRounds, openQuestions: [] })
     return {
       action: 'stop',
       stop: 'limit',
@@ -669,7 +718,7 @@ export function decidePlaybook({
           method: h.method,
           check: h.check,
           ...(h.skill ? { skill: h.skill } : {}),
-          subject: handSubject(runRows, unsettled, { ...at, hand, subkind: h.subkind }),
+          subject: handSubject(runRows, openHands, { ...at, hand, subkind: h.subkind }),
           versions: v,
           ...(h.check === 'repro' ? { repro_key: reproKey({ run: todo.run, ...at, versions: v }) } : {}),
         }
@@ -699,7 +748,7 @@ export function decidePlaybook({
         round,
         hand: 1,
         subkind,
-        subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 1, subkind }),
+        subject: handSubject(runRows, openHands, { stage, entry, round, hand: 1, subkind }),
         skill: spec.designer,
         open_findings: ownOpen,
         versions: v1,
@@ -723,7 +772,7 @@ export function decidePlaybook({
         round,
         hand: 3,
         subkind: sub3,
-        subject: handSubject(runRows, unsettled, { stage, entry, round, hand: 3, subkind: sub3 }),
+        subject: handSubject(runRows, openHands, { stage, entry, round, hand: 3, subkind: sub3 }),
         skill: spec.generator,
         versions: v3,
       }

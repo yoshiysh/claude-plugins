@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import os from 'node:os'
 import path from 'node:path'
 import { KIND, LedgerError, openLedger, readContract } from './api.mjs'
-import { appendRun, listRuns, openRun, readParentRef, readRun, readSelfRun, removeRunContract, runsParent, unsettledOf, writeRunContract } from './runlog.mjs'
+import { appendRun, listRuns, openHandsOf, openRun, readParentRef, readRun, readSelfRun, removeRunContract, runsParent, unsettledOf, writeRunContract } from './runlog.mjs'
 import { bytesOf, makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
 // env を渡し忘れた口が既定（process.env）を読んでも本物のホームに書かないよう、この process の既定も一時ディレクトリに向ける。
@@ -559,6 +559,36 @@ test('U1A15: unsettledOf は start より後ろの、同じ attempt・subject・
     { ...hand, at: 't4', seq: 4 },
     { ...hand, subject: 'u', at: 't6', seq: 6 },
   ])
+})
+
+// ---------------- 開いている手（openHandsOf） ----------------
+
+// 行は [kind, subject, occurrence] の列で書き、seq は 2 から順に振る。期待値は開いている手の [subject, seq, from]。
+for (const [what, list, want] of [
+  ['行が無ければ空', [], []],
+  ['確定していない手は開いていて、seq と from が同じ start を指す', [['start', 'a', 1]], [['a', 2, 2]]],
+  ['確定した手は閉じている', [['start', 'a', 1], ['settle', 'a', 1]], []],
+  ['reject は確定に数えない', [['start', 'a', 1], ['reject', 'a', 1]], [['a', 2, 2]]],
+  ['再開の後に始め直した手は 1 つで、seq は最後の start、from は最初の start', [['start', 'a', 1], ['resume', null, 1], ['start', 'a', 3]], [['a', 4, 2]]],
+  ['前の start だけが未確定に残っても、最後の start が確定していれば閉じている', [['start', 'a', 1], ['resume', null, 1], ['start', 'a', 3], ['settle', 'a', 3]], []],
+  ['複数の手は最後の start の seq の順に並ぶ', [['start', 'a', 1], ['start', 'b', 1], ['resume', null, 1], ['start', 'a', 4]], [['b', 3, 3], ['a', 5, 2]]],
+]) {
+  test(`openHandsOf は pure で、${what}`, () => {
+    const rows = [{ run: 'R', seq: 1, kind: 'accept', occurrence: 1 },
+      ...list.map(([kind, subject, occurrence], i) => ({ run: 'R', seq: i + 2, kind, attempt: subject && 'A', subject, stage: 'x', round: 1, occurrence, at: `t${i + 2}` }))]
+    assert.deepEqual(openHandsOf(rows), want.map(([subject, seq, from]) => ({ attempt: 'A', subject, stage: 'x', round: 1, at: `t${seq}`, seq, from })))
+  })
+}
+
+test('openHandsOf は attempt と subject の組で手を分ける（同じ subject の別の試行の確定では閉じない）', () => {
+  const hand = { subject: 's', stage: 'x', round: 1, occurrence: 1 }
+  const rows = [
+    { run: 'R', seq: 1, kind: 'accept', occurrence: 1 },
+    { run: 'R', seq: 2, kind: 'start', attempt: 'A', ...hand, at: 't2' },
+    { run: 'R', seq: 3, kind: 'start', attempt: 'B', ...hand, at: 't3' },
+    { run: 'R', seq: 4, kind: 'settle', attempt: 'B', ...hand, at: 't4' },
+  ]
+  assert.deepEqual(openHandsOf(rows).map((h) => [h.attempt, h.seq, h.from]), [['A', 2, 2]])
 })
 
 // ---------------- readRun ----------------

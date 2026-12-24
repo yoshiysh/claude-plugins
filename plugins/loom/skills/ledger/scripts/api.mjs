@@ -6,7 +6,7 @@ import { makeWorkspace } from './workspace.mjs'
 import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
 import {
   RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, checkRunRow, failureClass, listRuns, openRun, readParentRef, readRun, readSelfRun,
-  removeRunContract, runTransition, runsParent, unsettledOf, writeRunContract,
+  removeRunContract, runTransition, runsParent, openHandsOf, unsettledOf, writeRunContract,
 } from './runlog.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
@@ -318,29 +318,31 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
       throw e
     }
   }
-  // 再開の確定: 子の終わりか停止の行、または別の own の持ち主の run の終わりか停止で、未確定の手を確定する。
-  const settleOwn = ({ peerOf } = {}) => {
+  // 開いている手の確定: 呼び手の childOf が選んだ子の行か、別の own の持ち主の run の complete で確定する。
+  const settleOwn = ({ peerOf, childOf } = {}) => {
     needOwn('settleOwn')
     if (typeof peerOf !== 'function') throw new LedgerError('settleOwn の peerOf が関数でない')
+    if (typeof childOf !== 'function') throw new LedgerError('settleOwn の childOf が関数でない')
     const r = ownRun()
     const run = readRun(r.run_dir)
     const bySeq = new Map(run.rows.map((x) => [x.seq, x]))
-    for (const u of run.unsettled) {
-      const peer = peerOf(u)
+    for (const hand of openHandsOf(run.rows)) {
+      const start = bySeq.get(hand.seq)
+      const peer = peerOf(hand)
       let found = null
       if (peer !== null && peer !== undefined) {
         const pr = runOf(peer)
-        if (pr && pr.started_at >= u.at && (pr.ended || pr.stopped)) {
+        if (pr && pr.started_at >= bySeq.get(hand.from).at && (pr.ended || pr.stopped)) {
           const last = pr.rows.filter((x) => x.kind === 'end' || RUN_ROW_CLASSES.stop.includes(x.kind)).at(-1)
-          if (last) found = { state: last.state, refs: [`run:${pr.run_id}`] }
+          if (last && last.state === 'complete') found = { state: last.state, refs: [`run:${pr.run_id}`] }
         }
       } else {
-        const last = run.rows.filter((x) => x.kind === 'child' && x.seq > u.seq && typeof x.attempt === 'string' && x.attempt.startsWith(`${u.attempt}/`) && !x.subject.endsWith(':accept')).at(-1)
-        if (last) found = { state: last.state, refs: [`child:${last.seq}`] }
+        const rows = run.rows.filter((x) => x.kind === 'child' && x.seq > hand.from && typeof x.attempt === 'string' && x.attempt.startsWith(`${hand.attempt}/`) && !x.subject.endsWith(':accept'))
+        const used = [...childOf({ hand, start, rows })].sort((a, b) => a.seq - b.seq)
+        if (used.length) found = { state: used.at(-1).state, refs: used.map((x) => `child:${x.seq}`) }
       }
       if (!found) continue
-      const start = bySeq.get(u.seq)
-      try { appendRun(r.run_dir, { kind: 'settle', attempt: u.attempt, stage: u.stage, round: u.round, subject: u.subject, state: found.state, versions: start.versions, refs: found.refs }, appendOpts('stop')) } catch (e) { throw ownFail(e) }
+      try { appendRun(r.run_dir, { kind: 'settle', attempt: hand.attempt, stage: hand.stage, round: hand.round, subject: hand.subject, state: found.state, versions: start.versions, refs: found.refs }, appendOpts('stop')) } catch (e) { throw ownFail(e) }
     }
   }
   return { bindRun, init, finish, record, frame, runBinding, setAttempt, unsettled, runOf, continueRun, loaded, ownRun, guard, settleOwn }
@@ -459,7 +461,7 @@ export function preventionProblems(prev) {
 
 export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
-export { readRun, listRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
+export { readRun, listRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
@@ -726,6 +728,6 @@ export const SURFACE = Object.freeze({
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
     'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'findingKey', 'boardProblems',
-    'checkRunRow', 'unsettledOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
+    'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

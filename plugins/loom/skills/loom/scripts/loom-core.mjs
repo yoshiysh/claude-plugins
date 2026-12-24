@@ -212,7 +212,6 @@ export function totalAgents(snap) {
 }
 
 // 子スキルの停止状態（complete 以外で止まっているスキル）を列挙する。
-// triage は起動数だけを合計に数え、停止は伝えない（triage を呼ぶ mode がまだ無い）。
 const CHILD_LIST = [
   ['goal', (s) => s.goalStatus, 'out/goal/status.json'],
   ['design', (s) => s.designStatus, 'out/design/status.json'],
@@ -223,20 +222,47 @@ const CHILD_LIST = [
   ['issue', (s) => s.issueStatus, 'out/issue/status.json'],
 ]
 
-export function childHalts(snap) {
-  const halts = []
-  for (const [name, get, statusPath] of CHILD_LIST) {
-    const st = get(snap)
-    if (st && st.stopped && st.stopped.stop !== 'complete') {
-      halts.push({ skill: name, status_path: statusPath, stop: st.stopped.stop, reasons: arr(st.stopped.reasons), cause: st.stopped.cause || null, questions: arr(st.questions) })
-    }
+// triage を呼ぶのは playbook の run だけ。
+const PLAYBOOK_CHILD_LIST = [...CHILD_LIST, ['triage', (s) => s.triageStatus, 'out/triage/status.json']]
+
+const isComplete = (st) => !!(st && st.stopped && st.stopped.stop === 'complete')
+
+// 子のスキルの今の status（audit は phase のもの）。loom が status を読まないスキルと、まだ書かれていない status は null。
+export function childStatus(snap, skill, phase) {
+  if (skill === 'audit') return (snap.audits || {})[phase] || null
+  const child = PLAYBOOK_CHILD_LIST.find(([name]) => name === skill)
+  return (child && child[1](snap)) || null
+}
+
+// 子のスキルの停止（complete 以外）。止まっていなければ null。
+export function childHalt(snap, skill, phase) {
+  const st = childStatus(snap, skill, phase)
+  if (!st || !st.stopped || isComplete(st)) return null
+  const where = skill === 'audit'
+    ? { phase, status_path: `out/audit/status-${phase}.json` }
+    : { status_path: PLAYBOOK_CHILD_LIST.find(([name]) => name === skill)[2] }
+  return { skill, ...where, stop: st.stopped.stop, reasons: arr(st.stopped.reasons), cause: st.stopped.cause || null, questions: arr(st.questions) }
+}
+
+// 止まっている子の列挙。playbook の run は、上の層の指摘だけを問う audit の needs_input も停止に数える（write-findings が complete を要る）。
+export function childHalts(snap, { playbook = false } = {}) {
+  return [
+    ...(playbook ? PLAYBOOK_CHILD_LIST : CHILD_LIST).map(([name]) => childHalt(snap, name)),
+    ...Object.entries(snap.audits || {}).map(([phase, st]) => (!playbook && isAuditDone(st) ? null : childHalt(snap, 'audit', phase))),
+  ].filter(Boolean)
+}
+
+// 子の停止を loom の停止にする。mode の decide と playbook の手の停止が同じこの式を使う。
+export function haltStop(h) {
+  const stop = h.stop === 'needs_input' || h.stop === 'limit' ? h.stop : 'blocked'
+  return {
+    action: 'stop',
+    stop,
+    reasons: [`スキル ${h.skill}${h.phase ? `（段 ${h.phase}）` : ''} が ${h.stop} で止まった`, ...h.reasons],
+    ...(stop === 'blocked' ? { cause: h.cause || h.skill } : {}),
+    halted_skill: h,
+    questions: h.questions,
   }
-  for (const [phase, st] of Object.entries(snap.audits || {})) {
-    if (st && st.stopped && !isAuditDone(st)) {
-      halts.push({ skill: 'audit', phase, status_path: `out/audit/status-${phase}.json`, stop: st.stopped.stop, reasons: arr(st.stopped.reasons), cause: st.stopped.cause || null, questions: arr(st.questions) })
-    }
-  }
-  return halts
 }
 
 // 利用者に聞かず動かして決める問い（design の status の experiments。#330）。design が needs_input で止まっているときだけ。
@@ -566,15 +592,7 @@ export function decide(L, snap0) {
     }
     halts = [...others, ...halts.filter((x) => x.skill === 'design')]
   }
-  if (halts.length) {
-    const h = halts[0]
-    const kind = h.stop === 'needs_input' || h.stop === 'limit' ? h.stop : 'blocked'
-    return stop(kind, [`スキル ${h.skill}${h.phase ? `（段 ${h.phase}）` : ''} が ${h.stop} で止まった`, ...h.reasons], {
-      ...(kind === 'blocked' ? { cause: h.cause || h.skill } : {}),
-      halted_skill: h,
-      questions: h.questions,
-    })
-  }
+  if (halts.length) return haltStop(halts[0])
 
   // 5. Step 1: goal（全 mode 共通。契約が無い・未完了・unmet あり）
   if (!goalReady(snap.goal, snap.goalStatus)) {
@@ -808,7 +826,7 @@ export function buildStatus(L, snap0, unverified = []) {
   for (const [phase, st] of Object.entries(snap.audits || {})) {
     if (st) skills.push({ name: `audit:${phase}`, status_path: `out/audit/status-${phase}.json`, stop: st.stopped ? st.stopped.stop : null })
   }
-  const childQuestions = childHalts(snap).flatMap((h) => arr(h.questions).map((q) => ({
+  const childQuestions = childHalts(snap, { playbook: !!L.playbook }).flatMap((h) => arr(h.questions).map((q) => ({
     ...q,
     text: `[${h.skill}${h.phase ? `:${h.phase}` : ''}] ${q.text}`,
   })))
