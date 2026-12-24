@@ -1212,6 +1212,7 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     checks: [{ id: propExec.check_id, kind: 'property', end: propExec.end }],
   });
   const aggOut = callCore('aggregate', {
+    state_dir: stateDir,
     properties: [{
       id: 'p1',
       facts: {

@@ -30,6 +30,33 @@ test('通し: 依存順（U1 → U2）で同じ波のまま順次実装し out/i
   assert.equal(st.units.find((u) => u.id === 'U2').impl_for, 'h-u2-v1')
 })
 
+test('next: 全単位が実装済みでも設計の契約が無ければ blocked で止まり、契約が戻れば続けられる。開いている呼び出しは契約が無くても同じものを返す', async (t) => {
+  const s = setup(t)
+  assert.equal((await s.drive()).stop.stop, 'complete')
+  const file = path.join(s.state, 'out/design/design.json')
+  const next = () => cli('next', '--state', s.state)
+
+  rmSync(file)
+  const b = next()
+  assert.deepEqual([b.stop, b.cause], ['blocked', 'input'], JSON.stringify(b))
+  assert.match(b.reasons[0], /out\/design\/design\.json/)
+  assert.equal(readContract(s.state, KIND.IMPLEMENT_STATUS).stopped.stop, 'blocked')
+
+  s.putDesign(s.design)
+  assert.equal(next().stop, 'complete')
+
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U2', '--cause', '欠陥').code, 0)
+  rmSync(file)
+  assert.equal(next().stop, 'blocked')
+  s.putDesign(s.design)
+  const open = next()
+  assert.equal(open.step, 'implement', JSON.stringify(open))
+  rmSync(file)
+  assert.equal(next().call_id, open.call_id)
+  s.putDesign(s.design)
+  assert.equal((await s.drive()).stop.stop, 'complete')
+})
+
 test('テストファイルの変更を拒否する（outsideChanges と tests_hash の二重防御）', async (t) => {
   const s = setup(t)
   assert.equal(s.r.code, 0)

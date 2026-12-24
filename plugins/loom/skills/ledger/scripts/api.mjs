@@ -13,11 +13,11 @@ import {
   outsideChanges, packUnitsTo, query, readInputs, recordCall, snapshotFile, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
 import {
-  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
+  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
   attachedEntry, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
-import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, norm, quoteProblem } from './canon.mjs'
+import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
 import { reopenGroundOf } from './items.mjs'
 import { afterRound, boardProblems, findingKey, findingsFile, openFindings, reordersSince, stageEntry, stageResets, stageRounds } from './board.mjs'
 
@@ -533,6 +533,96 @@ export function symptomState(goal, verifyStatus) {
 }
 // 設計の契約の units の、再現のファイル（repros）の和。
 export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
+// テストの設計から始めた run の共有の判定（test の references/design.md「テストの設計の契約」）。
+// 段と出どころの名前を比べるのはここだけで、呼ぶスキルは真偽だけを受ける（自分の名前と比べる test 自身を除く）。
+export const testDesigned = (testStatus) => !!testStatus && testStatus.design_from === 'test'
+export const stageReadsTestDesign = (stage) => stage === 'test'
+// テストの設計を、実装の設計と同じ形（code の単位で、成果物と依存と方式設計の文書を持たない）で読む。
+export const testDesignAsDesign = (testDesign) => (testDesign
+  ? { ...testDesign, arch_file: null, units: testDesign.units.map((u) => ({ ...u, kind: 'code', paths: [], depends_on: [] })) }
+  : null)
+// テストの設計と test の status を、実装の設計の units に path で結ぶ。割り当ての食い違いは problems に返し、黙って外さない。
+// 出どころが実装の設計の status は、id と design_hash で既に結ばれているのでそのまま返す。testStatus が null なら割り当てだけを照らす。
+export function assignTests(units, testDesign, testStatus = null) {
+  if (testStatus && !testDesigned(testStatus)) return { status: testStatus, problems: [] }
+  if (!testDesign) return { status: null, problems: testStatus ? ['テストの設計の契約（out/test/design.json）が無い'] : [] }
+  const us = listOf(units)
+  const all = (xs, k) => new Set(listOf(xs).flatMap((u) => listOf(u[k])))
+  const want = all(testDesign.units, 'tests')
+  const have = all(us, 'tests')
+  const problems = []
+  for (const f of want) if (!have.has(f)) problems.push(`テストの契約のファイルがどの単位の tests にも無い: ${f}`)
+  for (const f of have) if (!want.has(f)) problems.push(`テストの契約に無いファイルが tests にある: ${f}`)
+  for (const k of ['pins', 'repros', 'test_uses']) {
+    // test_uses は、切り替えるファイルの集合が決まる「テストの契約の tests にあるもの」だけを比べる。
+    const pick = (xs) => new Set([...all(xs, k)].filter((f) => k !== 'test_uses' || want.has(f)))
+    const a = pick(testDesign.units)
+    const b = pick(us)
+    for (const f of a) if (!b.has(f)) problems.push(`テストの契約の ${k} が設計の ${k} に無い: ${f}`)
+    for (const f of b) if (!a.has(f)) problems.push(`設計の ${k} がテストの契約の ${k} に無い: ${f}`)
+  }
+  if (!testStatus) return { status: null, problems }
+  const current = !!testStatus.stopped && testStatus.stopped.stop === 'complete' && testStatus.design_version === testDesign.version
+  const hashes = new Map(testStatus.units.flatMap((u) => u.tests_hash).map((x) => [x.path, x]))
+  const done = new Set(current ? testStatus.units.filter((u) => u.tests_for === u.design_hash).flatMap((u) => u.tests_hash.map((x) => x.path)) : [])
+  return {
+    status: {
+      ...testStatus,
+      units: us.map((u) => {
+        const tests = listOf(u.tests)
+        return { id: u.id, design_hash: u.design_hash, tests_for: current && tests.every((f) => done.has(f)) ? u.design_hash : null, tests_hash: tests.filter((f) => hashes.has(f)).map((f) => hashes.get(f)), rounds: 0 }
+      }),
+    },
+    problems,
+  }
+}
+// 単位の covers に挙げられる id: 基準と制約、どちらも無ければ目標の項。
+export function coverIds(goal) {
+  const cs = [...listOf(goal && goal.criteria), ...listOf(goal && goal.constraints)]
+  return (cs.length ? cs : listOf(goal && goal.goal)).map((x) => x.id)
+}
+// 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則（references/api.md「pure」）。引数だけを読み、壊れた形でも投げない。
+// invariants・repros は pins・repros を求める基準の id。id の壊れた単位は、id だけを拒んで中身を見ない。
+const DESIGN_UNIT_ID = /^U[1-9]\d*$/
+const PROOF_FILES = [
+  { key: 'pins', kind: '振る舞い不変', alone: '固定のファイル', missing: (c) => `振る舞い不変の基準 ${c} を固定するテストのファイル（pins）を持つ単位が無い` },
+  { key: 'repros', kind: '再現', alone: '再現のファイル', missing: (c) => `再現の基準 ${c} の症状を再現するテストのファイル（repros）を持つ単位が無い` },
+]
+export function unitFileProblems(units, { coverIds: known, invariants, repros } = {}) {
+  const p = []
+  const us = []
+  const ids = new Set()
+  const owned = new Map()
+  for (const u of listOf(units)) {
+    const id = u && u.id
+    if (typeof id !== 'string' || !DESIGN_UNIT_ID.test(id)) { p.push(`単位の id が U<数> でない: ${typeof id === 'string' ? id : JSON.stringify(id)}`); continue }
+    if (ids.has(id)) p.push(`単位の id の重複: ${id}`)
+    ids.add(id)
+    us.push(u)
+    for (const f of [...listOf(u.paths), ...listOf(u.tests)]) {
+      if (!isRel(f)) p.push(`${id}: repo からの相対 path でない: ${f}`)
+      else if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${id} の 2 つが持つ`)
+      else owned.set(f, id)
+    }
+    if (!listOf(u.covers).length) p.push(`${id}: covers が空（どの基準・制約に効くかが無い）`)
+    for (const c of listOf(u.covers)) if (!listOf(known).includes(c)) p.push(`${id}: 実在しない基準・制約: ${c}`)
+    for (const f of listOf(u.repros)) if (listOf(u.pins).includes(f)) p.push(`${id}: repros と pins の両方に挙がっている: ${f}`)
+  }
+  for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
+  const criteria = { pins: listOf(invariants), repros: listOf(repros) }
+  for (const { key, kind, alone, missing } of PROOF_FILES) {
+    for (const u of us) {
+      const files = listOf(u[key])
+      for (const f of files) {
+        if (!listOf(u.tests).includes(f)) p.push(`${u.id}: ${key} が tests に無い: ${f}`)
+        for (const v of us) if (listOf(v.test_uses).includes(f)) p.push(`${u.id}: ${key} の ${f} が ${v.id} の test_uses にある（${alone}は単独で流すため test_uses に置かない）`)
+      }
+      if (files.length && !listOf(u.covers).some((c) => criteria[key].includes(c))) p.push(`${u.id}: ${key} を持つが、${kind}の基準を covers に持たない`)
+    }
+    for (const c of criteria[key]) if (!us.some((u) => u.kind !== 'doc' && listOf(u.covers).includes(c) && listOf(u[key]).length)) p.push(missing(c))
+  }
+  return p
+}
 // 再現のファイルを持つ単位の、covers にある再現の基準の { id, text, symptom }。
 export function unitRepros(goal, unit) {
   if (!goal || !unit || !listOf(unit.repros).length) return []
@@ -595,7 +685,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, UNCERTAINTY,
+  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
 }
 
@@ -605,10 +695,10 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'unitFileProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',

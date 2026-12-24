@@ -116,6 +116,12 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     // 振る舞いの固定（#327）: 実装の後に固定のファイルを 1 つずつ流した結果。
     after_run: null,
     test_seq: 0,
+    // 契約の同期と役への入力が読む設計: テストの設計（段 test の手）か、実装の設計。手の入口（readFrom）だけが置く。
+    reads_test_design: false,
+    // stage-before の手（{ stage, run, entry, round }）。write-findings --check before が同じ手だけを受ける。
+    before_hand: null,
+    // 実装前の写し（pre-impl）の識別子。写し終えたときだけ置くので、null なら写しは無いか作りかけ。
+    pre_impl: null,
     impl_key: null,
     design_version: null,
     arch_file: null,
@@ -138,6 +144,12 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     config: { ...DEFAULT_CONFIG, ...config },
     roles,
   }
+}
+
+// 読む設計を選ぶ。stage-before の手はその入口だけが渡し、他の入口は消す（別の設計で流した結果を段の記録にしないため）。
+export function readFrom(L, { testDesign = false, hand = null } = {}) {
+  L.reads_test_design = testDesign
+  L.before_hand = hand
 }
 
 export function syncDesignInfo(L, design) {
@@ -179,6 +191,26 @@ export function syncTests(L, testStatus) {
   L.tests_now = testStatus
     ? { done: !!testStatus.stopped && testStatus.stopped.stop === 'complete', units: arr(testStatus.units).map((u) => ({ id: u.id, tests_hash: arr(u.tests_hash) })) }
     : null
+}
+// 流したが、確かめられなかった結果（比べる元が読めない・終了コードの無いファイルがある）。
+export const beforeUnconfirmed = (L) => !!L.before_run && (!L.before_run.readable || L.before_run.results.some((r) => r.ok === null))
+// 段の before の記録の指摘。確かめられない所があれば problems に返し、指摘 0 件として扱わせない。
+export function beforeFindings(L) {
+  const R = L.before_run
+  if (!L.test) return { problems: ['テストの argv が無い'] }
+  if (!R || beforePending(L)) return { problems: ['今のテストと実装前の写しで流した結果が無い（next から続ける）'] }
+  if (!R.readable) return { problems: [R.why] }
+  const T = switchedTests(L)
+  if (!T.length) return { problems: ['実装の前に流すテストのファイルが無い'] }
+  const rows = T.map((f) => ({ f, r: R.results.find((x) => x.path === f.path && x.hash === f.hash) }))
+  const missing = rows.filter(({ r }) => !r || r.ok === null)
+  if (missing.length) return { problems: missing.map(({ f, r }) => `${f.path} の結果が無い${r ? `（終了コードが無い: ${r.end}）` : ''}`) }
+  const pins = new Set(R.pins)
+  const findings = rows.filter(({ r }) => r.ok === false).map(({ f, r }, i) => ({
+    id: `F${i + 1}`, layer: 'test', severity: 'block', path: f.path, quote: '',
+    claim: pins.has(f.path) ? `固定のテストが今の実装で落ちた: ${f.path}（ログ: ${r.log}）` : `実装の前に通った: ${f.path}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`,
+  }))
+  return { problems: [], findings }
 }
 // test の契約の全ての単位の tests_hash の和（path の順）。
 export const testsHashOf = (L) => (L.tests_now ? L.tests_now.units.flatMap((u) => u.tests_hash).sort(byPath) : [])
@@ -230,8 +262,10 @@ export function addReproFindings(L, findings) {
   return added
 }
 
-const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
-  && (!L.before_run || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinSets(L.units).pins))
+// 段の before が読んだ、テストのファイル以外のもの: 実装前の写しとテストの設計の版。今の実装の内容は入れない。
+export const beforeSource = (L) => (L.reads_test_design ? `${L.pre_impl}:${L.design_version}` : null)
+export const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests_now && L.tests_now.done
+  && (!L.before_run || L.before_run.source !== beforeSource(L) || C.canon(L.before_run.tests_hash) !== C.canon(testsHashOf(L)) || C.canon(arr(L.before_run.pins)) !== C.canon(pinSets(L.units).pins))
 // 実装の後に固定のファイルを流す段（#327）。
 // 実装の後に流す、通ることが期待のファイル: 固定のファイル（#327）と再現のファイル（#328）。
 export const afterFilesOf = (units) => [...new Set([...pinSets(units).pins, ...reproSets(units).repros])].sort()
@@ -749,6 +783,9 @@ export function ledgerProblems(L) {
   const p = []
   if (!['before', 'full', 'repro', 'symptom', 'experiment'].includes(L.mode)) p.push(`mode が before・full・repro・symptom・experiment でない: ${L.mode}`)
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
+  if (typeof L.reads_test_design !== 'boolean') p.push('reads_test_design が真偽値でない')
+  if (!(L.before_hand === null || isObj(L.before_hand))) p.push('before_hand が null か object でない')
+  if (!(L.pre_impl === null || Number.isInteger(L.pre_impl))) p.push('pre_impl が null か整数でない')
   if (!C.isStr(L.repo)) p.push('repo が空')
   for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
   if (!isObj(L.repro_results)) p.push('repro_results が object でない')

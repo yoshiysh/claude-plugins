@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { KIND, LedgerError, SURFACE, goalVerified, openLedger, openWorkspace } from './api.mjs'
+import { KIND, LedgerError, SURFACE, coverIds, goalVerified, openLedger, openWorkspace, unitFileProblems } from './api.mjs'
 import { makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
 // api.mjs の export の全て（名前・型・関数の文）。namespace import を置かないため（INV-1 の api.mjs の読み方）、子プロセスで読んで JSON で受ける。
@@ -24,7 +24,7 @@ const EXPECTED = {
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP',
     // 層の引用の照合（audit と loom の段 driver が共有する。ledger の references/api.md「段・層・todo・指摘（P1）」）。
     'layerQuoteProblem',
     // goal の入力の指紋と、確定した goal の引用元の変化（goal の照合と loom の報告が共有する）。
@@ -35,6 +35,9 @@ const EXPECTED = {
     'pinSets', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
     'reproIds', 'symptomState', 'reproSets', 'unitRepros',
+    'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests',
+    // 実装の設計とテストの設計に共通の、効く先の id と、単位とファイルの割り当ての規則。
+    'coverIds', 'unitFileProblems',
     // 数値の基準の共有の判定（verify の references/design.md「数値の判定（#329）」）。
     'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState',
     // GitHub の repo の形（loom の references/design.md「mode plan」）。
@@ -52,7 +55,7 @@ const EXPECTED = {
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ],
 }
-const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'LOOM_FINDINGS', 'AUDIT_FOLLOWUPS', 'VERIFY_FOLLOWUPS', 'RUN_PARENT', 'RUN_SELF']
+const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'TEST_DESIGN', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'LOOM_FINDINGS', 'AUDIT_FOLLOWUPS', 'VERIFY_FOLLOWUPS', 'RUN_PARENT', 'RUN_SELF']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'copyIn', 'removeOwn', 'appendOwn', 'ownDir', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'decide', 'retract',
@@ -352,4 +355,59 @@ test('#328 ledger unitRepros: repros を持つ単位の covers にある repro �
   assert.deepEqual(callPure('unitRepros', [[goal, u], [goal, { id: 'U2', covers: ['AC1'] }], [null, u]]), [
     [{ id: 'AC1', text: 'AC1 の本文', symptom: 'AC1 の症状' }, { id: 'AC3', text: 'AC3 の本文', symptom: 'AC3 の症状' }], [], [],
   ])
+})
+
+// ---------------- 単位とファイルの割り当ての共通の規則（references/api.md「pure」の coverIds・unitFileProblems） ----------------
+test('coverIds: 基準と制約の id。どちらも無ければ目標の項の id。goal が無ければ空', () => {
+  const goal = { goal: [{ id: 'G1' }], criteria: [{ id: 'AC1' }], constraints: [{ id: 'D1' }] }
+  assert.deepEqual(coverIds(goal), ['AC1', 'D1'])
+  assert.deepEqual(coverIds({ ...goal, criteria: [] }), ['D1'])
+  assert.deepEqual(coverIds({ ...goal, criteria: [], constraints: [] }), ['G1'])
+  assert.deepEqual(coverIds(null), [])
+})
+
+const FILE_CTX = { coverIds: ['AC1', 'AC2', 'AC3'], invariants: ['AC2'], repros: ['AC3'] }
+const PIN = 'src/pin.test.mjs'
+const NEG = 'src/neg.test.mjs'
+const u1 = (o = {}) => ({ id: 'U1', paths: ['src/a.mjs'], tests: ['src/a.test.mjs', PIN, NEG], pins: [PIN], repros: [NEG], test_uses: [], covers: ['AC1', 'AC2', 'AC3'], ...o })
+const u2 = (o = {}) => ({ id: 'U2', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], covers: ['AC1'], ...o })
+
+test('unitFileProblems: 規則に合う単位を通す。paths の無い単位（テストの設計）と、自分の tests を test_uses に挙げる単位も通す', () => {
+  assert.deepEqual(unitFileProblems([u1(), u2()], FILE_CTX), [])
+  assert.deepEqual(unitFileProblems([u1({ paths: undefined }), u2({ paths: undefined, test_uses: ['src/b.test.mjs'] })], FILE_CTX), [])
+})
+
+// 期待は返る問題の全て。1 つの規則だけに当たる入力にする。
+const BAD_UNIT_FILES = {
+  'id の形': [[u1(), u2({ id: 'U0' })], ['単位の id が U<数> でない: U0']],
+  'id の重複': [[u1(), u2({ id: 'U1' })], ['単位の id の重複: U1']],
+  'paths の絶対 path': [[u1({ paths: ['/a.mjs'] })], ['U1: repo からの相対 path でない: /a.mjs']],
+  'tests の repo の外へ出る path': [[u1(), u2({ tests: ['../b.test.mjs'] })], ['U2: repo からの相対 path でない: ../b.test.mjs']],
+  '. の区切りを持つ path': [[u1({ paths: ['./src/a.mjs'] })], ['U1: repo からの相対 path でない: ./src/a.mjs']],
+  '\\ を含む path': [[u1({ paths: ['src\\a.mjs'] })], ['U1: repo からの相対 path でない: src\\a.mjs']],
+  'paths と tests をまたぐ 2 つの持ち主': [[u1(), u2({ tests: ['src/a.mjs'] })], ['src/a.mjs を U1 と U2 の 2 つが持つ']],
+  'path の祖先': [[u1(), u2({ tests: ['src/a.mjs/x.mjs'] })], ['U1 の src/a.mjs は U2 の src/a.mjs/x.mjs の祖先（ファイルの下に path を置けない）']],
+  'covers が空': [[u1(), u2({ covers: [] })], ['U2: covers が空（どの基準・制約に効くかが無い）']],
+  '実在しない covers': [[u1(), u2({ covers: ['AC9'] })], ['U2: 実在しない基準・制約: AC9']],
+  'tests に無い pins': [[u1({ pins: [PIN, 'x.mjs'] })], ['U1: pins が tests に無い: x.mjs']],
+  'tests に無い repros': [[u1({ repros: [NEG, 'x.mjs'] })], ['U1: repros が tests に無い: x.mjs']],
+  'test_uses にある pins': [[u1(), u2({ test_uses: [PIN] })], [`U1: pins の ${PIN} が U2 の test_uses にある（固定のファイルは単独で流すため test_uses に置かない）`]],
+  'test_uses にある repros': [[u1(), u2({ test_uses: [NEG] })], [`U1: repros の ${NEG} が U2 の test_uses にある（再現のファイルは単独で流すため test_uses に置かない）`]],
+  'pins と repros の重なり': [[u1({ repros: [NEG, PIN] })], [`U1: repros と pins の両方に挙がっている: ${PIN}`]],
+  '基準を covers に持たない pins': [[u1(), u2({ pins: ['src/b.test.mjs'] })], ['U2: pins を持つが、振る舞い不変の基準を covers に持たない']],
+  '基準を covers に持たない repros': [[u1(), u2({ repros: ['src/b.test.mjs'] })], ['U2: repros を持つが、再現の基準を covers に持たない']],
+  'pins の無い振る舞い不変の基準': [[u1({ pins: [] })], ['振る舞い不変の基準 AC2 を固定するテストのファイル（pins）を持つ単位が無い']],
+  'repros の無い再現の基準': [[u1({ repros: [] })], ['再現の基準 AC3 の症状を再現するテストのファイル（repros）を持つ単位が無い']],
+  'doc の単位だけが持つ pins と repros': [[u1({ kind: 'doc' })], ['振る舞い不変の基準 AC2 を固定するテストのファイル（pins）を持つ単位が無い', '再現の基準 AC3 の症状を再現するテストのファイル（repros）を持つ単位が無い']],
+}
+for (const [name, [units, want]] of Object.entries(BAD_UNIT_FILES)) {
+  test(`unitFileProblems の拒否: ${name}`, () => assert.deepEqual(unitFileProblems(units, FILE_CTX), want))
+}
+
+test('unitFileProblems: 壊れた形でも投げずに拒む。units が配列でなければ、基準を受ける単位が無いことだけを返す', () => {
+  for (const bad of [null, 1, 'U1', {}, { id: null }, { id: ['U1'] }, { id: 'U1' }, { id: 'U1', paths: 'a', tests: [null, 1], pins: 1, repros: {}, test_uses: 'x', covers: [null] }]) {
+    assert.ok(unitFileProblems([bad], { coverIds: ['AC1'] }).length, JSON.stringify(bad))
+  }
+  assert.deepEqual(unitFileProblems(null), [])
+  assert.equal(unitFileProblems(null, FILE_CTX).length, 2)
 })

@@ -290,6 +290,7 @@ fn check_plan_detects_dependency_cycle_and_missing_sanity() {
                     "kind": "property",
                     "target_id": "mp1",
                     "model_id": "m1",
+                    "inventory_property_ids": ["p1"],
                     "input_refs": ["q/mp1.smt2"],
                     "expected": "unsat",
                     "tool_time_limit_seconds": 30,
@@ -300,6 +301,7 @@ fn check_plan_detects_dependency_cycle_and_missing_sanity() {
                     "kind": "property",
                     "target_id": "mp1",
                     "model_id": "m1",
+                    "inventory_property_ids": ["p1"],
                     "input_refs": ["q/mp1.smt2"],
                     "expected": "unsat",
                     "tool_time_limit_seconds": 30,
@@ -377,6 +379,7 @@ fn check_det_aggregate_and_render_work_end_to_end() {
 
     // 2. aggregate
     let agg_in = json!({
+        "state_dir": common::state_with_empty_plan(),
         "properties": [{
             "id": "p1",
             "facts": {
@@ -443,6 +446,7 @@ fn fm3_subcommands_deny_unknown_fields() {
 #[test]
 fn aggregate_rejects_unknown_check_verdict_fail_closed() {
     let agg_in = json!({
+        "state_dir": common::state_with_empty_plan(),
         "properties": [{
             "id": "p1",
             "facts": {
@@ -626,6 +630,7 @@ fn check_plan_verifies_mutations_sanity_and_empty_smt_files() {
                 "kind": "property",
                 "target_id": "mp1",
                 "model_id": "m1",
+                "inventory_property_ids": ["p1"],
                 "input_refs": ["q/mp1.smt2"],
                 "expected": "unsat",
                 "tool_time_limit_seconds": 30,
@@ -671,6 +676,7 @@ fn check_plan_verifies_mutations_sanity_and_empty_smt_files() {
                 "kind": "property",
                 "target_id": "mp1",
                 "model_id": "m1",
+                "inventory_property_ids": ["p1"],
                 "input_refs": ["q/prefix-checksat.smt2", "q/mp1.smt2"],
                 "expected": "unsat",
                 "tool_time_limit_seconds": 30,

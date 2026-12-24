@@ -113,6 +113,11 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
 
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
 
+`test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
+
+- 手 1: test の `design`。手 3: test の `init --design-from test`（初回だけ）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。
+- 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。拒まれたら記録を手で書かず、理由を直して流し直す。
+
 `impl` の手 2 の `design_trace` の証拠を作る手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
 
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
