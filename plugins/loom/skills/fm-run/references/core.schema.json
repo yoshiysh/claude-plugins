@@ -1646,7 +1646,11 @@
         },
         "concurrency": { "type": "integer", "minimum": 1 },
         "budget_seconds": { "type": "integer", "minimum": 1 },
-        "max_checks": { "type": "integer", "minimum": 1 },
+        "max_checks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "今回始める検査の数の上限。依存先を先に数え、依存先が成功しておらず今回も始めない検査は数えずに未実行と記録する。上限で飛ばした検査と、それに依存する検査は skipped に載せる"
+        },
         "only_check_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
         "force": { "type": "boolean" },
         "now": { "type": "string", "minLength": 1 }

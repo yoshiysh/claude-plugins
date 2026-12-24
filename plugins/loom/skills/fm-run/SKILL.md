@@ -47,17 +47,29 @@ cargo install --locked --path [SKILL_DIR]/../../crates/formal-method-core
 
 すべてのサブコマンドは標準入力に 1 つの JSON を渡し、標準出力の 1 行の JSON を受け取る（入力誤りは標準エラーに 1 行出して exit 2）。各サブコマンドの厳密な入出力型は [core.schema.json](references/core.schema.json) の `$defs/<PascalCase>Input` / `$defs/<PascalCase>Output` に従う。
 
-`intake` 呼び出し時は、一意な `run_id`（例: `run-<UTC日時>-<乱数>`）を採番し、`state_dir`（既定 `.formal-method/runs/<run_id>`）・`workspace`（作業ツリー根）・`request`（依頼 JSON）・`created_at`（ISO 8601 時刻）を包んで渡す。
+`intake` 呼び出し時は、一意な `run_id`（例: `run-<UTC日時>-<乱数>`）を採番し、`state_dir`（下の置き場）・`workspace`（作業ツリー根）・`request`（依頼 JSON）・`created_at`（ISO 8601 時刻）を包んで渡す。
 
 ```bash
 formal-method-core intake <<'JSON'
-{"state_dir":".formal-method/runs/<run_id>","run_id":"<run_id>","workspace":"<workspace>","request":{...},"created_at":"<ISO8601>"}
+{"state_dir":"<state_dir>","run_id":"<run_id>","workspace":"<workspace>","request":{...},"created_at":"<ISO8601>"}
 JSON
 ```
 
+### 状態の置き場
+
+| 呼ばれ方 | `state_dir` |
+|---|---|
+| loom の run から（呼び手が loom の stateDir を渡す） | `<loom の stateDir>/out/fm-run/<run_id>`（黒板の中。絶対 path で渡す） |
+| 単独で（黒板が無い） | `.formal-method/runs/<run_id>`（作業ツリー根から） |
+
+- loom の段から呼ばれたのに loom の stateDir が分からなければ、作業ツリーに置かずに呼び手へ尋ねる。結果を返すときは `state_dir` を絶対 path で示す（loom の `design_trace` の `evidence` に写すため）。
+- 置き場には run ごとのディレクトリだけを置き、一覧のファイルは作らない（run は置き場を列挙して導く）。
+- 前からある `.formal-method/runs/<run_id>` の run は、その path のまま `status` で読み、再開する。黒板へ移したり消したりしない。
+- `intake` は、ディレクトリの対象を読むとき、`.formal-method`・この run の `state_dir`・黒板の `fm-run` の置き場を外す（`manifest` の `excluded` に載る）。
+
 ## 状態空間 0〜8 の実行手順
 
-1 つの検証作業は `stateDir`（既定: `.formal-method/runs/<run_id>/`）で管理する。各段の開始前・再開判定・停止判断は `formal-method-core decision-log`（`action: "append"`）で `decisions.tsv` に記録する。
+1 つの検証作業は `stateDir`（[状態の置き場](#状態の置き場)）で管理する。各段の開始前・再開判定・停止判断は `formal-method-core decision-log`（`action: "append"`）で `decisions.tsv` に記録する。
 
 | # | 状態空間 | 契約ファイル（`stateDir` 相対） | 実行主体（router が呼ぶもの） |
 |---|---|---|---|

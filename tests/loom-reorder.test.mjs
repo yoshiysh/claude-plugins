@@ -15,6 +15,7 @@ import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skill
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 
 const run = (argv) => loomMain(argv)
 
@@ -108,6 +109,8 @@ function settle(s, h, { findings = [], followups = null } = {}) {
     'record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand), '--subkind', h.subkind,
     ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []),
   ]
+  // 手 3 の前に draft が書き終えた状態を置く（段の合格の前の mark-audited は本物の draft が流す）。docs/ は s.dir の下。
+  beforeDraftGenerate(s.state, h, s.dir)
   const items = shaped(s, h.method, findings)
   if (review && !viaLoom) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items }
@@ -702,8 +705,16 @@ test('#415 開示: 並べ直した段の前の入りの軽い指摘と follow-up
   const lightPass = (h, name) => {
     const r2 = endRound(s, h, [F(h.stage, `${name} 直す指摘`)], { check: 'llm' })
     assert.equal(r2.round, 2)
-    return endRound(s, r2, [F(h.stage, `${name} 軽い指摘`, 'low')], { check: 'llm', followups: [`${name} 提案`] })
+    const r = endRound(s, r2, [F(h.stage, `${name} 軽い指摘`, 'low')], { check: 'llm', followups: [`${name} 提案`] })
+    if (r.stage !== h.stage) return r
+    // 生成物を控える段（spec）は手 2 が軽い指摘のみでも手 3（生成）・手 4（検証）を通ってから合格する。
+    assert.deepEqual([r.entry, r.round, r.hand], [h.entry, 2, 3], JSON.stringify(r))
+    const seen = []
+    const after = pass(s, r, { seen })
+    assert.ok(seen.some((x) => x.includes(':h3:')) && seen.some((x) => x.includes(':h4:')), `手 3・4 を通る: ${seen}`)
+    return after
   }
+  // spec は手 2 の軽い指摘の後に手 3・4 を通って合格し、合格の前に mark-audited が流れる。
   const test1 = lightPass(next(s), 'spec-e1')
   assert.deepEqual([test1.stage, test1.hand], ['test', 1])
   const impl = lightPass(test1, 'test-e1')

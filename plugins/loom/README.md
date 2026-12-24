@@ -24,6 +24,10 @@
 | `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
 | `issue` | `/loom:issue` | playbook（`disable-model-invocation: true`） | 固定した目標と設計から親の Issue と phase ごとの sub-issue を承認の後に作り、設計の変更を同期する |
 | `prd-spec` | `/loom:prd-spec` | playbook（`disable-model-invocation: true`） | 要求文書・仕様書を日本語で作成・レビューする |
+| `triage` | 内部スキル | `disable-model-invocation: true` | create の `prd`・`spec` の段で、goal の契約と依頼文から段の論点を仕分け、文書の分割と writer の単位を決める |
+| `flow` | 内部スキル | `disable-model-invocation: true` | `spec` の段で、対象システムの工程の流れを描き、出典と判定表の網羅を検査する |
+| `settle` | 内部スキル | `disable-model-invocation: true` | 段の未決と検証前の決定を裁定で閉じ、probe で独立に検証する |
+| `draft` | 内部スキル | `disable-model-invocation: true` | triage・flow・settle の契約を根拠に要求文書・仕様書を単位ごとに書き、文書を検査する |
 | `fm-run` | `/loom:fm-run` | playbook（`disable-model-invocation: true`。内部スキル fm-* の司令塔） | 依頼を受け、状態空間 0〜8 の契約と内部スキル・Rust コアを順に実行して結果を返す |
 | `fm-extract` | 内部スキル | `disable-model-invocation: true` | 対象から出所付きの要素・性質・外部依存を抽出し `out/inventory.json` を確定する |
 | `fm-model` | 内部スキル | `disable-model-invocation: true` | 性質を形式モデルと対応表へ写し `out/models/*.json`・`out/mapping.json` を確定する |
@@ -61,7 +65,7 @@ fm-run の実行には `z3` と Rust 実行体 `formal-method-core` が必要で
 cargo install --locked --path crates/formal-method-core
 ```
 
-prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
+prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph`（draft の run では `skills/draft/scripts/prd-graph`）が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
 
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router、prd-spec）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 

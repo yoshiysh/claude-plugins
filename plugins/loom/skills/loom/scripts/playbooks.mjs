@@ -42,7 +42,8 @@ export const STAGE_SPECS = Object.freeze({
     artifact: STAGE_LAYERS.prd,
     basis: Object.freeze(['goal']),
     designer: Object.freeze({ skills: Object.freeze(['triage', 'settle']) }),
-    generator: Object.freeze({ skill: 'draft' }),
+    // seal: 段の合格の前に driver が draft の mark-audited を流し、監査した木だけを控える（I6）。木が書き終わりから変われば合格させない。
+    generator: Object.freeze({ skill: 'draft', seal: 'mark-audited' }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
       hand4: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
@@ -55,7 +56,8 @@ export const STAGE_SPECS = Object.freeze({
     artifact: STAGE_LAYERS.spec,
     basis: Object.freeze(['prd']),
     designer: Object.freeze({ skills: Object.freeze(['triage', 'flow', 'settle']) }),
-    generator: Object.freeze({ skill: 'draft' }),
+    // seal: 段の合格の前に driver が draft の mark-audited を流し、監査した木だけを控える（I6）。木が書き終わりから変われば合格させない。
+    generator: Object.freeze({ skill: 'draft', seal: 'mark-audited' }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),
       hand4: Object.freeze({ machine: Object.freeze(['case_coverage']), llm: 'audit' }),

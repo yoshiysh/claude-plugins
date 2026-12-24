@@ -113,12 +113,14 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
 
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
 
+`prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。
+
 `test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
 
-- 手 1: test の `design`。手 3: test の `init --design-from test`（初回だけ）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。
+- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。ケースの設計は test の `check-design --spec <仕様> --design <file> --out <file>` で照らす。手 3: test の `init --design-from test`（初回だけ。ケースの設計があれば `--test-design <file>` を付ける。無いとテストの担当にケースが渡らない）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。ケースを改めたら `rework` に `--test-design <check-design を通した改訂>` を付け、ケースが変わる単位を全て `--unit` に含める。
 - 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。拒まれたら記録を手で書かず、理由を直して流し直す。
 
-`impl` の手 2 の `design_trace` の証拠を作る手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
+`impl` の手 2 の `design_trace` の証拠を作るときは、fm-run に loom の stateDir を絶対 path で渡し、証拠を黒板の `out/fm-run/<run_id>` に置かせる。手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
 
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
    - `step: "decision"`：決定の記録・goal の原文に答えがある。
@@ -136,6 +138,7 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
      - 渡した判断を利用者が後で直したら、渡した先で分ける。
        - `design`：3 の `correct` を流し、その言葉を design の `answer --replace true` で入れ直して `complete` まで回す。同じ run で直せるのは、続く検査の手（`impl` なら手 2）を始める前まで。それより後は、続けて `CLI record-hand --state <stateDir> --cancel` → `CLI expand-todo` で新しい run を始める。`complete`・`failed` で終わった run では `correct` は拒まれるので、入れ直した後に `CLI expand-todo` で始める（loom の前の判断は引き継がれない）。
        - `audit`：新しい stateDir で始め、出し直された質問に利用者の言葉で答える。同じ stateDir では、新しい run でも audit が前の答えを使い続ける。
+     - `settle` の問い：止まっても `CLI next` は停止を返さず同じ手を返す。自律判断での答え方と、利用者へ返す周の上限の止まりは [references/create.md](references/create.md) の「手 1」に従う。
      - 上限の問い（`rounds:*`・`attempts:*`）、`audit` の計画の欠陥と、受け持てる単位が無い目標の部分、ほかの子の問い：利用者へ返し、「手順」3 の `halted_skill` の扱いに従う。
      - goal の誤り：`CLI record-hand --state <stateDir> --cancel --reason '<誤り>'` で run を終えて利用者へ返す。利用者が goal を直したら、新しい stateDir で始める。
    - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。

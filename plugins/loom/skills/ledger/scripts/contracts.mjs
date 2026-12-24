@@ -857,7 +857,7 @@ export const SETTLE_STATUS_SCHEMA = statusSchema({
 // draft の契約（docs/design/prd-spec-split.md「スキルの一覧」の draft、「照合の連鎖」）。旧 prd-spec の checks/doc.json・checks/entry.json・
 // diff-audited・stray・tree-digest と、writer の申告の取り込み（absorbWriter）の移し先。保存・INDEX の欄は S9 で足す。
 export const DRAFT_STATUS_SCHEMA = statusSchema({
-  work: text, // 作業ディレクトリ（repo の外。文書は <work>/docs/）
+  work: text, // 文書を書く repo（文書は <work>/docs/<kind>/<topic>.md）
   phase: { type: 'string', enum: ['write', 'audit'] },
   runs: int0, // writer の波を書き終えた回数（設計の Draft の runs）
   waves: list(list(text)), // 依存の順の単位の波（TRIAGE の units から）
@@ -872,12 +872,14 @@ export const DRAFT_STATUS_SCHEMA = statusSchema({
   revised: list(text),
   checks: obj({ findings: int0, blocking: int0, degraded: int0, fixed_findings: int0, preexisting: int0, not_checked: int0, lint: int0 }),
   undeclared: list(obj({ doc: text, items: list(text) })),
-  stray: list(text),
+  stray: list(text), // draft は plan の文書だけを読むので常に空
   tree_digest: orNull(text),
   audited_digest: orNull(text),
   resolutions_digest: orNull(text),
   integrity: list(str),
-})
+  // 段の run（init --stage）の段。loom が別の段の status を拒むのに読む。段を持たない run は欄を持たない（null も受ける）。
+  stage: orNull({ type: 'string', enum: ['prd', 'spec'] }),
+}, ['stage'])
 
 // 黒板の run の契約（ledger の references/api.md「run の記録」）。dir の run は持ち主の名前でないので、スキルの writeContract では書けない。
 // 書くのは runlog.mjs の writeRunContract だけ（runlog: true）。どちらも 2 つの形の anyOf にし、欄の組（試行の有無・束縛の有無）を形ごとに閉じる。

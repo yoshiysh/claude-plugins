@@ -145,6 +145,8 @@ export function resolveTestFailureFinding(finding) {
   return { ok: true, finding: { ...finding, layer: 'impl', severity: 'block' } }
 }
 
+const sealsGenerated = (spec) => Boolean(spec && spec.generator && typeof spec.generator === 'object' && spec.generator.seal)
+
 export function isLightOnly(findings) {
   return arr(findings).length > 0 && arr(findings).every((f) => FINDING_SEVERITIES.includes(f.severity) && !HEAVY_SEVERITIES.includes(f.severity))
 }
@@ -723,7 +725,12 @@ export function decidePlaybook({
       }
       const rec = findCheckRecord(findings, { run: todo.run, ...at, hand, check: h.check })
       if (!rec) return missingRecord({ ...at, hand, check: h.check })
-      if (h.closesRound && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) return endRound()
+      if (h.closesRound && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
+        const end = endRound()
+        // 生成物を控える段（generator.seal）は、上限の周で手 2 が軽い指摘のみでも合格させず手 3・4 へ進む。手 2 の指摘は手 4 の後の周の終わりで開示する。
+        if (hand === 2 && sealsGenerated(spec) && end.action === 'round_end' && end.outcome === 'pass') continue
+        return end
+      }
     }
     return null
   }

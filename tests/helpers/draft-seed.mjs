@@ -12,16 +12,17 @@ const base = { schema: 1, cycle: 1, questions: [], pending: null, events: [], ca
 const done = { stop: 'complete', reasons: ['ok'] }
 
 // docs: [{ key, fixed?, file? }]。fixed の文書は file のバイト列の sha256 を TRIAGE_STATUS.fixed_sha に置く。
+// fixedSha: TRIAGE_STATUS.fixed_sha を docs から作らずに置く（plan.docs と食い違う控えを作るとき）。
 // units: [{ id, docs, depends_on }]（省略時は文書ごとに 1 単位、依存なし）。
-export function seedDraftInputs(state, { docs = [{ key: 'requirements/a' }], units, decisions, resolutions = [], items = [], digest = null, flowDigest, complete = {} } = {}) {
+export function seedDraftInputs(state, { docs = [{ key: 'requirements/a' }], units, decisions, resolutions = [], items = [], digest = null, flowDigest, fixedSha, complete = {} } = {}) {
   mkdirSync(state, { recursive: true })
   const T = openLedger(cli('triage'), state)
   const us = units || docs.map((d, i) => ({ id: `U-${i + 1}`, docs: [d.key], depends_on: [] }))
   const plan = { targets: ['requirements'], docs: docs.map((d) => ({ key: d.key, concern: 'c', covers: [], ...(d.fixed ? { fixed: true } : {}) })), units: us, domain: [], required_categories: [], self_containment: { inline: ['本文'], reference: [] } }
-  const fixedSha = docs.filter((d) => d.fixed).map((d) => ({ key: d.key, sha256: createHash('sha256').update(readFileSync(d.file)).digest('hex') }))
+  const shas = fixedSha || docs.filter((d) => d.fixed).map((d) => ({ key: d.key, sha256: createHash('sha256').update(readFileSync(d.file)).digest('hex') }))
   T.writeContract('triage.json', { schema: 1, plan, open: [], precedent: [], units: us, covers: [], plan_sha256: 'x' })
   T.writeContract('decisions.json', { schema: 1, decisions: decisions || [{ id: 'D-1', topic: 't', value: 'v', why: 'w', source: 'input', quote: 'q' }] })
-  T.writeContract('status.json', { ...base, stopped: complete.triage === false ? null : done, units: us, covers: [], plan_sha256: 'x', fixed_sha: fixedSha, entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0 })
+  T.writeContract('status.json', { ...base, stopped: complete.triage === false ? null : done, units: us, covers: [], plan_sha256: 'x', fixed_sha: shas, entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0 })
   const F = openLedger(cli('flow'), state)
   F.writeContract('flow.json', { ...baseFlow(), open: [] })
   F.writeContract('status.json', {

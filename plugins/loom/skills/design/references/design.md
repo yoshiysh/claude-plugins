@@ -6,12 +6,12 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`rework`・`answer`・`dismiss`）・Workflow 呼び出し・出力・役とモデル |
+| `SKILL.md` | 入口。手順（`init`・`next`・`ingest`・`check-spec`・`rework`・`answer`・`dismiss`）・Workflow 呼び出し・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `architect`・`unit_designer` の 2 役 |
 | `design-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'design-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、方式設計だけの規則と詳細設計の照合（`checkArch`・`checkSpec`・`ARCH_INVARIANTS`・`LINK_PATTERN`・`VAGUE_WORDS`・`ARCH_SCHEMA`・`SPEC_SCHEMA`・`shapeProblems`）と 2 役の手引き |
 | `scripts/design-core.mjs` | 台帳を読み書きしない処理（単位と契約の導出・`designHash`・`renderDesign`・`dependents`・`applyRework`・`submitArch`・`submitSpec`・`decide`・`designContractOf`・`statusOf`・`ledgerProblems`） |
-| `scripts/design-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger(import.meta.url, stateDir)` と `readContract` だけで読み書きする |
+| `scripts/design-cli.mjs` | CLI（`init`・`next`・`ingest`・`claim`・`query`・`submit`・`check-spec`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger(import.meta.url, stateDir)` と `readContract` だけで読み書きする |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通し・照合テスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
@@ -22,7 +22,7 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
 2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `archProblems(rep, ctx)`（テストの設計と共通の割り当ての規則 `unitFileProblems`（ledger）と、方式設計だけの規則 `checkArch`）→ repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。テストの設計の契約（`out/test/design.json`）が在れば、役の入力の `test_design` に渡し、ledger の `assignTests` で割り当ての食い違いを拒む。このときだけ `code` の単位の `tests` の件数を問わない（1 つのテストのファイルを複数の単位が揃って満たすことも、1 つの単位が多くのテストを満たすこともあり、分け方はテストの設計が先に決めているため。[test の詳細設計](../../test/references/design.md#テストの設計の契約)）。
-3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable })` → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
+3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable, casesInTest })`（`casesInTest` は `--spec` を渡した run で真。ケースはテストの設計が持つので、`cases`・`partitions` が空でなければ拒む） → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
    - 完了の条件には、割り当てが今のテストの設計の契約と合うことも入る。提出の後に loom の並べ直しでテストの設計が変わることがあるので、`next` は `complete` を返す前に手順 2 と同じ `assignTests` で照らす。合わなければ、食い違いを理由（`arch_causes`）にして手順 5 の `--layer arch` と同じ差し戻しをし、続けて `arch` の波を返す（上限を超えれば `needs_input`）。`blocked` にしないのは、設計だけで直せるため。
 5. **差し戻し（`rework`）と `max_unit_rounds`**:
@@ -229,3 +229,9 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - **置き場。** `submitArch` は `L.arch.alternatives` に入れ、`renderDesign` が `_architecture.md` の「方式の対案」の表に描く。`ledgerProblems` は台帳の形を確かめる。契約（`design.json`）には載せず、`design_hash` と `version` にも入れない。
 - **不確かさ。** arch の各単位は `uncertainty`（ledger の `UNCERTAINTY`: `high`・`medium`・`low`）を必ず持ち、`high`・`medium` は `uncertain_about`（何が分からないか）が空でない。`low` は空でよい。`unitFields`・`design_hash`・契約の `version` に入れない（付け替えでテストと実装を古いと判じさせない）。契約の単位の欄としては持つ（`DESIGN_SCHEMA`）。閉集合は design の core（`submitArch`）が `checkArch` の ctx に渡し、役へは CLI が query の入力 `uncertainty_levels` で渡す（役の指示に写さない）。
 - **起動数。** 増やさない。arch の波は architect の 1 行のまま（`alternatives.test.mjs`）。
+
+## 仕様の ID を受け持つ（loom-playbook の変わるもの 17）
+
+- `init --spec <file>` で仕様の ID（ledger の `specIdsOf`）を台帳の `spec_ids` に写す。`coverIdsOf` は仕様の ID と、goal の基準のうち `kind` が `invariant`・`repro` のもの（`pins`・`repros` の規則が読む）を返す。`--spec` が無ければ今の goal の基準・制約（無ければ goal の項目）を返す（旧 mode）。
+- 仕様の run では、方式設計の query が `spec_ids`、詳細設計の query が `cases_in_test: true` を持ち、`checkSpec` は `cases`・`partitions` が空でない詳細設計を拒み、code の単位にケースを求めない。ケースは test のテストの設計が持つ。
+- 機械検査 `design_spec` は `check-spec` が出す: 受け持ちの無い仕様の ID と、ID の形をしているが仕様に無い `covers` を指摘（層 `design`）にする。

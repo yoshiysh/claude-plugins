@@ -1,6 +1,6 @@
 // ledger の公開 API（references/api.md「公開 API」）。兄弟のスキルが import してよいのはこの file だけで、名前つきの静的な import で読む。
 // export は SURFACE の 4 つの類（bind・read・kinds・pure）のどれか 1 つに入る。
-import { realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { makeWorkspace } from './workspace.mjs'
 import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
@@ -581,6 +581,31 @@ export function coverIds(goal) {
   const cs = [...listOf(goal && goal.criteria), ...listOf(goal && goal.constraints)]
   return (cs.length ? cs : listOf(goal && goal.goal)).map((x) => x.id)
 }
+// 仕様の ID の形（正規表現の断片）。宣言行の規則は読む側が組む（下の specIdsOf と、loom の design-evidence.mjs の印が必須の宣言行）。
+export const SPEC_ID = '[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\\d+'
+// 仕様の ID の宣言行（行頭か箇条書き・見出しの記号の直後の ID。例「- SP-PAY-001 [不変条件] …」「## RF-2 …」）。
+// 記号の無い行頭は、印（[状態遷移] 等）が続くときだけ宣言とする（本文の行頭の「PR-AUTH-001 を実現する」を宣言と読まない）。コードフェンスの中は読まない。
+const SPEC_ID_RE = new RegExp(`^\\s*(?:(?:[-*]|#{1,6})\\s+(${SPEC_ID})(?=[\\s:：\\[]|$)|(${SPEC_ID})\\s*\\[)`)
+export function specIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
+  const out = []
+  for (const f of files) {
+    let fence = false
+    read(f).split('\n').forEach((line, i) => {
+      if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return }
+      const m = fence ? null : SPEC_ID_RE.exec(line)
+      const id = m && (m[1] || m[2])
+      if (id && !out.some((x) => x.id === id)) out.push({ id, path: f, line: i + 1, quote: line.trim() })
+    })
+  }
+  return out
+}
+// PRD の段の plan: 文書が要求文書（requirements/）だけ。triage の stageProblems が、段 prd の plan だけをこの形に限る。
+// この段は flow を通らないので、読む側は FLOW・FLOW_STATUS を読まず、要素の無い flow（NO_FLOW）として扱う。
+export const isPrdPlan = (plan) => {
+  const docs = listOf(plan && plan.docs)
+  return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith('requirements/'))
+}
+export const NO_FLOW = Object.freeze({ elements: Object.freeze([]), open: Object.freeze([]) })
 // 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則（references/api.md「pure」）。引数だけを読み、壊れた形でも投げない。
 // invariants・repros は pins・repros を求める基準の id。id の壊れた単位は、id だけを拒んで中身を見ない。
 const DESIGN_UNIT_ID = /^U[1-9]\d*$/
@@ -695,7 +720,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'unitFileProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',

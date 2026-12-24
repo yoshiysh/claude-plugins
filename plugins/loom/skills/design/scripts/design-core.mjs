@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
+  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, coverIds, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -33,6 +33,16 @@ export const unitFields = (u) => ({
 })
 export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c) => c.producer === id || arr(c.consumers).includes(id))
 export const rowIdsOf = (L, id) => contractsOf(L, id).flatMap((c) => arr(c.rows).map((_, i) => `${c.id}-${i + 1}`))
+// 仕様の ID を受け持つ run（init --spec）か。そうなら単位の covers は仕様の ID で、ケースはテストの設計が持つ（loom-playbook の変わるもの 17）。
+export const specMode = (L) => arr(L.spec_ids).length > 0
+// covers に選べる id。仕様の run では仕様の ID と、pins・repros の規則が読む goal の不変・再現の基準。旧 mode は goal の基準・制約（無ければ goal の項目）。
+export const coverIdsOf = (L) => {
+  if (specMode(L)) {
+    const kept = arr(L.goal && L.goal.criteria).filter((c) => c && (c.kind === 'invariant' || c.kind === 'repro')).map((c) => c.id)
+    return [...arr(L.spec_ids).map((x) => x.id), ...kept.filter((id) => !arr(L.spec_ids).some((x) => x.id === id))]
+  }
+  return coverIds(L.goal)
+}
 
 export function designHash(u, L) {
   return sha(canon({
@@ -49,7 +59,7 @@ export function designHash(u, L) {
   })).slice(0, 16)
 }
 
-export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, roles, config = {} }) {
+export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, roles, config = {}, specIds = [] }) {
   return {
     version: 1,
     rev: 0,
@@ -74,6 +84,7 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
     },
     inputs: [...inputs],
     targets: [...targets],
+    spec_ids: specIds.map((x) => ({ ...x })),
     baseline, // 現状検査の要約・ファイル path（任意）
     arch: null,
     need_arch: true,
@@ -282,7 +293,7 @@ export function submitSpec(L, unitId, rep, { readable, readText }) {
   if (!u.need_design) return [`単位 ${unitId} は設計済み`]
   const sp = C.shapeProblems(rep, C.SPEC_SCHEMA)
   if (sp.length) return sp
-  const p = C.checkSpec(rep, u, { rowIds: rowIdsOf(L, u.id), readable })
+  const p = C.checkSpec(rep, u, { rowIds: rowIdsOf(L, u.id), readable, casesInTest: specMode(L) })
   if (p.length) return p
   for (const pr of rep.premises) {
     const t = readText(pr.path)
@@ -482,6 +493,21 @@ export function ledgerProblems(L) {
   if (L.arch_tries === undefined || !Number.isInteger(L.arch_tries)) p.push('arch_tries が整数でない')
   if (!isObj(L.units)) p.push('units が object でない')
   for (const k of ['inputs', 'targets', 'human', 'answers']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)
+  if (L.spec_ids !== undefined && !Array.isArray(L.spec_ids)) p.push('spec_ids が配列でない')
   if (!isObj(L.roles) || !['architect', 'unit_designer'].every((r) => isObj(L.roles[r]))) p.push('roles に architect・unit_designer が揃っていない')
   return p
+}
+
+// 機械検査 design_spec（loom-playbook「実装の設計」: 仕様の全ての ID を単位が受け持つこと）の指摘。設計の契約の units だけを読む。
+// 返り値は loom の --findings-file にそのまま渡せる形（id は F<n>、層は design）。
+export function designSpecFindings(design, specIds) {
+  const units = arr(design && design.units)
+  const known = new Set(specIds.map((x) => x.id))
+  const out = []
+  const push = (claim, at) => out.push({ id: `F${out.length + 1}`, layer: 'design', severity: 'block', claim, path: at ? at.path : null, quote: at ? at.quote : '' })
+  for (const s of specIds) if (!units.some((u) => arr(u.covers).includes(s.id))) push(`仕様の ID ${s.id} を受け持つ単位が無い`, s)
+  for (const u of units) for (const c of arr(u.covers)) {
+    if (!known.has(c) && /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+$/.test(c)) push(`${u.id} の covers の ${c} が仕様に無い`, null)
+  }
+  return out
 }

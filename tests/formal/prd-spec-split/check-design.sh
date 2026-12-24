@@ -187,6 +187,7 @@ for pair in \
   no_settle_limit:D_SettleCyclesBounded \
   ask_at_cap:D_SettleCyclesBounded \
   halt_keep:D_HaltOnlyWhenStopped \
+  triage_first:D_GoalFirst \
   unverified_silent:D_UnverifiedReported \
   resume_free:StopReturnKeeps \
   ruling_free:StopReturnKeeps \

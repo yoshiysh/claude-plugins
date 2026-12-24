@@ -50,7 +50,7 @@
 
 ## 状態空間の境界と契約ファイル
 
-1 つの検証作業の状態は `stateDir`（既定: `.formal-method/runs/<run_id>/`）に置く。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
+1 つの検証作業の状態は `stateDir` に置く。置き場は loom の run から呼ばれたか単独かで変わり、規則の正本は [fm-run の「状態の置き場」](../../plugins/loom/skills/fm-run/SKILL.md#状態の置き場) とする。各状態空間は 1 種類の契約ファイルに対応し、全契約ファイルは共通ヘッダ（`$defs/ContractMeta`）と固有の `payload` を持つ。欄の正本は [core.schema.json](../../plugins/loom/skills/fm-run/references/core.schema.json) の `$defs` であり、本書には欄を書き写さない。
 
 ```mermaid
 flowchart TD
@@ -190,7 +190,7 @@ flowchart TD
 - **sanity・変異**: z3 の SMT だけで走る。他の adapter の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
 - **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。`isabelle` は `PATH`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（#384）。再利用は `unavailable_reason` の無い記録だけにする。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（#384）。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ### TLC の実行（#383）
@@ -227,7 +227,7 @@ flowchart TD
 
 `run-checks` は `isabelle` の検査を `IsabelleAdapter`（`adapter_isabelle.rs`）で流す。`.thy` は信頼しない。Isabelle の theory は `ML` などで任意のコードを実行でき、終了コード 0 は対象の定理を証明したことを示さないためである。
 
-1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、読めないかスキーマに合わないものと、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録は、`proof.target_digest` が今の対象と同じときだけ再利用する。
+1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、読めないかスキーマに合わないものと、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録の再利用には、[無いときの扱い](#手法の選定と検証器の発見340) の条件に加えて、`proof.target_digest` が今の対象と同じことを求める。
 2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本。上の照合と共有する）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
 3. **隔離する**: 実行ごとの作業ディレクトリ（`state_dir/work/isabelle/<検査 id>-<pid>`、実行後に消す）に、`HOL` を親にした `ROOT`、書き直した theory、検査用の theory を生成する。`HOME` も新しくし、利用者の設定と過去の build の記録を読ませない。環境変数は `PATH` と `HOME`・`USER_HOME` だけを渡す。一時ファイルは Isabelle の既定の `/tmp` を使い、ネットワークは遮断しない。
 4. **確かめる**: 検査用の theory が、対象定理の存在、命題と `statement` の一致、oracle、定義と typedef 以外に足された公理を調べ、実行ごとの番号と対象の指紋を付けて結果ファイルに書く。入力の文字列は文字コードの列で渡すので、ML の本文に入らない。
@@ -245,7 +245,7 @@ flowchart TD
 | 起動した後、他の理由で止めた | 未実行 | `not_finished` |
 | 起動の前に終わった（依存する検査が成功でない・依頼元の上限に達していた・中断・プロセスを起動できない） | 未実行 | 無し（`run-checks` の出力の `not_started_reason` か `start_failure`） |
 | Isabelle が無い | 未実行 | 無し（`unavailable_reason`） |
-| 作業場所を用意できない・`max_checks` に達した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
+| 作業場所を用意できない・`max_checks` で飛ばした | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
 - **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
