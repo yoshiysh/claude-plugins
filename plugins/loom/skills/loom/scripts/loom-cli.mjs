@@ -889,10 +889,12 @@ function reviewContractOf(L, stateDir, { source, given, run }) {
     if (sha === null) throw new LedgerError(`review の参照が読めない: ${f.path}。expand-todo --layer-files '{"${f.layer}":["<path>"]}' でその層を渡し直す（照らす先にしないなら空の配列を渡す）`)
     return { ...f, sha }
   }
+  // 前提の確認は参照の本文を読むので、読めない参照をその前に拒む。
+  const stamped = { targets: targets.map(stamp), refs: refs.map(stamp) }
   const at = { L, stateDir, design, testDesign, targets: targets.map((t) => ({ ...t, abs: absIn(L, t) })), specs: [...targets, ...refs].filter((f) => f.layer === 'spec').map((f) => absIn(L, f)) }
   const lacking = (check) => (CHECK_NEEDS[check] || []).map((n) => REVIEW_NEEDS[n](at)).filter(Boolean).join('。') || null
   const { checks, not_run } = deriveCheckSpec({ layers: targets.map((t) => t.layer), stageSpecs: STAGE_SPECS, lacking })
-  return { schema: 1, run, source: found.source, targets: targets.map(stamp), refs: refs.map(stamp), undetermined: names, removed: found.removed, checks, not_run }
+  return { schema: 1, run, source: found.source, ...stamped, undetermined: names, removed: found.removed, checks, not_run }
 }
 
 // review の間、検査の計算に渡す台帳の読み取り用の写し。層のファイルを契約の対象と参照だけにし、前の run の生成物を混ぜない。

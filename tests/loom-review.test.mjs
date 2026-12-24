@@ -32,6 +32,11 @@ const L = {
 }
 // 仕様は PRD に、実装は仕様に反する。
 const DOCS = { [PRD]: `# PRD\n\n${L.prd}\n`, [SPEC]: `# 仕様\n\n${L.spec1}\n${L.spec2}\n`, [APP]: `${L.app}\n${L.appCall}\n` }
+const TRACE = 'design/trace.json'
+const EVERY = {
+  ...DOCS, [SPEC]: `# 仕様\n\n- RF-1 [不変条件] 返金の合計は支払いの額を超えない\n${L.spec2}\n`,
+  'src/refund.test.mjs': '// 返金のテスト\n', [TRACE]: JSON.stringify({ schema: 'loom.design_trace/1', rows: [] }), 'notes.txt': 'メモ\n',
+}
 
 const loom = (s, cmd, ...args) => { const r = loomMain([cmd, '--state', s.state, ...args]); return { code: r.code, ...r.output } }
 const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r }
@@ -342,9 +347,10 @@ test('条件 5: create の後に別の仕様とテストを渡して review を�
   assert.deepEqual(now(), before)
 })
 
-test('条件 5: review の参照を改名した後の expand-todo は、--layer-files の渡し直しを案内して拒み、その層を渡し直すと始まる', (t) => {
-  const s = board(t)
-  started(s, ...targetArgs(s, APP), ...layerArgs(s, { prd: [PRD], spec: [SPEC] }), '--no-exec')
+// design の層の対象は、仕様の本文を前提の確認で読む検査（design_spec）を導く。
+for (const [label, targets, layers] of [['実装', [APP], {}], ['設計を含む対象', [APP, TRACE], { design: [TRACE] }]]) test(`条件 5: ${label}の review の参照を改名した後の expand-todo は、--layer-files の渡し直しを案内して拒み、その層を渡し直すと始まる`, (t) => {
+  const s = board(t, { ...DOCS, [TRACE]: EVERY[TRACE] })
+  started(s, ...targetArgs(s, ...targets), ...layerArgs(s, { prd: [PRD], spec: [SPEC], ...layers }), '--no-exec')
   cancel(s)
   const moved = 'docs/specifications/moved.md'
   git(s.repo, ['mv', SPEC, moved])
@@ -406,11 +412,6 @@ for (const [label, argsOf, pattern, sub = ''] of [
 
 // ---------------- 条件 6: 決められなかったファイルと流せなかった検査 ----------------
 
-const TRACE = 'design/trace.json'
-const EVERY = {
-  ...DOCS, [SPEC]: `# 仕様\n\n- RF-1 [不変条件] 返金の合計は支払いの額を超えない\n${L.spec2}\n`,
-  'src/refund.test.mjs': '// 返金のテスト\n', [TRACE]: JSON.stringify({ schema: 'loom.design_trace/1', rows: [] }), 'notes.txt': 'メモ\n',
-}
 const EVERY_CHECK = ['case_coverage', 'design_spec', 'design_trace', 'impl_ownership', 'impl_tests', 'repro', 'test_ownership']
 // repo の全体を対象にする。種類を決められないのは notes.txt と symlink。
 function everyLayer(t) {
