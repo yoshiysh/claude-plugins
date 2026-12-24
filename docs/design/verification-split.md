@@ -358,7 +358,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - まだ止めていなければ `未実行`（`stopped_by: その他`）にする。
   - `memory_limit_hit` はどちらでも残す。
 - 上限は環境に依存する内部の選択なので、仕様には書かない（PR-CONSUMER-033）。
-- 判定のオラクル（`tests/formal/formal-method-spec` の `End`）では、「止めた・返りなし」の既存の状態に当たる。足す状態は無い。
+- 上限を超えた検査の終わり方は、どれも判定のオラクル（`tests/formal/formal-method-spec/enum_table.txt`）に既にある状態で、判定も一致するので、足す状態は無い。
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
 - TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
