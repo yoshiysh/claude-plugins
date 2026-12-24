@@ -472,6 +472,28 @@ test('条件 6: 前提がそろえば、同じ対象で流せなかった検査�
   assert.deepEqual([review.not_run, names(review.checks)], [[], EVERY_CHECK])
 })
 
+test('条件 6: 既存の分析の検査は、対象が黒板の分析の契約のときだけ流し、欠けを analysis の層で返す', async (t) => {
+  const ANALYSIS = 'board/out/analyze/analysis.json'
+  const other = board(t, { ...DOCS, 'docs/analysis.json': '{}' })
+  started(other, ...targetArgs(other, 'docs/analysis.json'), ...layerArgs(other, { analysis: ['docs/analysis.json'] }), '--no-exec')
+  assert.deepEqual(names(other.expanded.review.checks), [])
+  assert.match(other.expanded.review.not_run.find((c) => c.check === 'analysis_evidence').reason, /analysis\.json/)
+
+  const s = board(t)
+  s.state = path.join(s.repo, 'board')
+  put(s.repo, ANALYSIS, { schema: 1, behavior: [], structure: ['refund を export する'], symptoms: [], runs: [] })
+  started(s, ...targetArgs(s, ANALYSIS), ...layerArgs(s, { analysis: [ANALYSIS] }), '--no-exec')
+  assert.deepEqual(names(s.expanded.review.checks), ['analysis_evidence'])
+  const { hands, stop } = await drive(s, (h) => h.check === 'analysis_evidence'
+    ? ok(loom(s, 'record-hand', '--stage', h.stage, '--hand', String(h.hand), '--subkind', h.subkind, '--check', h.check, '--method', 'machine'))
+    : completeHand(s, h))
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.deepEqual(hands.map((h) => h.check), ['analysis_evidence', 'llm'])
+  const found = stop.report.review.findings
+  assert.ok(found.length && found.every((f) => f.check === 'analysis_evidence' && f.layer === 'analysis' && f.path === ANALYSIS), JSON.stringify(found))
+  assert.ok(found.some((f) => f.claim.includes('behavior')), JSON.stringify(found))
+})
+
 test('条件 6: 種類の決まった対象が 1 つも無ければ、expand-todo は決められなかったファイルと --layer-files での指定を返して拒む', (t) => {
   const s = board(t, { 'notes.txt': 'メモ\n' })
   goalFixed(s, ...targetArgs(s, 'notes.txt'))

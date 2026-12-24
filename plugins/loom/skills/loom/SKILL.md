@@ -115,7 +115,7 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
 
-`prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。
+`prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。`fix` の `analyze` の段（分析の設計と既存の分析の契約、未再現の症状の返し）は [references/fix.md](references/fix.md) を読む。
 
 `test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
 

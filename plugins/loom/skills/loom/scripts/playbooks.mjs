@@ -31,8 +31,9 @@ export const STAGE_SPECS = Object.freeze({
     designer: Object.freeze({ skills: Object.freeze(['locate']) }),
     generator: Object.freeze({ skills: Object.freeze(['verify']) }),
     checks: Object.freeze({
-      hand2: Object.freeze({ machine: Object.freeze([]), llm: 'audit' }),
-      hand4: Object.freeze({ machine: Object.freeze([]), llm: 'audit', repro: true }),
+      // 手 2 は分析の設計（対象・観点・現物参照）、手 4 は既存の分析（動かした記録と証拠のファイル）を loom が計算して照らす。
+      hand2: Object.freeze({ machine: Object.freeze(['analysis_design']), llm: 'audit' }),
+      hand4: Object.freeze({ machine: Object.freeze(['analysis_evidence']), llm: 'audit', repro: true }),
     }),
     requiredForCriteria: Object.freeze([]),
     verifyOnly: false,
@@ -103,6 +104,7 @@ export const CHECK_NEEDS = Object.freeze({
   impl_ownership: Object.freeze(['design']),
   design_spec: Object.freeze(['design', 'spec_ids']),
   design_trace: Object.freeze(['design', 'trace']),
+  analysis_evidence: Object.freeze(['analysis']),
   impl_tests: Object.freeze(['exec', 'argv']),
   repro: Object.freeze(['exec']),
 })
