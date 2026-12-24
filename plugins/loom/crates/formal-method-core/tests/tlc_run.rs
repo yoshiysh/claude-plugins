@@ -194,6 +194,10 @@ fn a_clean_tlc_run_is_a_success_without_the_clause_cutting_checks() {
         r["payload"]["performance"]["tlc"]["distinct_states"],
         json!(4)
     );
+    // メモリの上限に当たらなかったことも記録する
+    let performance = r["payload"]["performance"].as_object().unwrap();
+    assert_eq!(performance.get("memory_limit_hit"), Some(&Value::Null));
+    assert!(memory_finding(&out).is_none(), "{out}");
     // 作業ディレクトリは残さない
     assert!(
         !dir.join("work/tlc")
@@ -253,6 +257,41 @@ fn the_per_check_tool_time_limit_stops_tlc_and_is_recorded_as_a_timeout() {
     assert_eq!(r["payload"]["end"]["tool_result"], json!("判定できない"));
     let findings = out["performance"]["findings"].to_string();
     assert!(findings.contains("finding-tool-time-limit"), "{findings}");
+}
+
+fn memory_finding(out: &Value) -> Option<&Value> {
+    let findings = out["performance"]["findings"].as_array().unwrap();
+    findings
+        .iter()
+        .find(|f| f["id"] == json!("finding-memory-limit"))
+}
+
+/// heap の枯渇は実行失敗になり、理由が検査の記録と findings に残る。終了コード 3 だけでは枯渇と記録しない。
+#[cfg(unix)]
+#[test]
+fn a_tlc_run_that_exhausts_its_heap_fails_and_records_the_memory_limit() {
+    // limit_bytes は heap の値（4 GiB の 3/4）
+    let hit = json!({ "detected_by": "道具", "limit_bytes": 3_221_225_472_u64 });
+    for (tag, mode, expected) in [
+        ("oom", "oom.out\n3\n", hit),
+        ("exit3", "ok.out\n3\n", Value::Null),
+    ] {
+        let (dir, out) = fake_run(tag, mode, 30);
+        let r = record(&dir);
+        assert_eq!(r["payload"]["verdict"], json!("実行失敗"), "{tag}");
+        assert!(r["payload"]["counterexample"].is_null(), "{tag}");
+        let performance = r["payload"]["performance"].as_object().unwrap();
+        assert_eq!(
+            performance.get("memory_limit_hit"),
+            Some(&expected),
+            "{tag}"
+        );
+        let finding = memory_finding(&out);
+        assert_eq!(finding.is_some(), !expected.is_null(), "{tag}: {out}");
+        if let Some(f) = finding {
+            assert!(f["evidence"].as_str().unwrap().contains("c-tlc"), "{f}");
+        }
+    }
 }
 
 #[cfg(unix)]

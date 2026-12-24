@@ -8,20 +8,23 @@
 //! - 終了コード 12 かつ `2110`・`2107`（不変条件の違反）、13 かつ `2116`（時相の違反）・`2112`（action property の違反）: `反する`
 //! - 上の終了コードでも対応する message が無い、終了コード 0 でも `2193` が無い: `読めない出力`
 //! - 他の非 0 で error（class 1）の message がある（前提の偽 2104・行き止まり 2114・仕様の誤り 3002・設定の誤り 2229・例外 1000 ほか）: `判定以外のエラー`
-//! - 他の非 0 で error の message が無い: `異常終了`
+//! - 他の非 0 で error の message が無い: `異常終了`（heap を使い切った終了コード 3 を含む。`own_memory_limit_hit` が記録する）
 //!
 //! 行き止まり（`2114`）は宣言した性質の反例でないので違反として扱わない。cfg に `CHECK_DEADLOCK FALSE` を書く。
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
-    WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, PreparedTool,
+    SolverAdapter, ToolJob, Witness, WitnessAssert,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
 use std::path::Path;
 
 pub const TLC_ID: &str = "tlc";
+
+/// JVM の heap の上限。残りの 1/4 は heap の外の分に空ける。
+const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
 
 pub struct TlcAdapter;
 
@@ -138,6 +141,8 @@ impl SolverAdapter for TlcAdapter {
         let wd = &job.work_dir;
         vec![
             "-XX:+UseParallelGC".to_string(),
+            format!("-Xmx{HEAP_LIMIT_BYTES}"),
+            "-XX:+ExitOnOutOfMemoryError".to_string(),
             format!("-Djava.io.tmpdir={}", wd.join("tmp").display()),
             "-cp".to_string(),
             job.jar.display().to_string(),
@@ -203,6 +208,22 @@ impl SolverAdapter for TlcAdapter {
 
     fn enforces_tool_limit(&self) -> bool {
         true
+    }
+
+    /// `-XX:+ExitOnOutOfMemoryError` の JVM は、終了コード 3 とこの行で終わる。
+    fn own_memory_limit_hit(
+        &self,
+        stdout: &[u8],
+        exit_code: Option<i32>,
+    ) -> Option<MemoryLimitHit> {
+        let exhausted = exit_code == Some(3)
+            && String::from_utf8_lossy(stdout)
+                .lines()
+                .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
+        exhausted.then_some(MemoryLimitHit {
+            detected_by: "道具",
+            limit_bytes: HEAP_LIMIT_BYTES,
+        })
     }
 
     fn no_static_check_reason(&self, mutation_ids: &[&str]) -> Option<String> {
@@ -424,6 +445,15 @@ mod tests {
         }
         let at = args.iter().position(|a| a == "-workers").unwrap();
         assert_eq!(args[at + 1], "1");
+        // JVM の引数はクラス名より前に置く。heap は上限 4 GiB の 3/4（単位の書き方は問わない）
+        let class = args.iter().position(|a| a == "tlc2.TLC").unwrap();
+        let jvm = &args[..class];
+        let heap = jvm.iter().find_map(|a| a.strip_prefix("-Xmx")).unwrap();
+        assert!(
+            ["3221225472", "3145728k", "3072m", "3g"].contains(&heap),
+            "{heap}"
+        );
+        assert!(jvm.iter().any(|a| a == "-XX:+ExitOnOutOfMemoryError"));
         // 最初の違反で止める（違反を全部出すと標準出力の上限に当たる）。行き止まりを違反にしない
         assert!(!args.iter().any(|a| a == "-continue"));
         assert!(!args.iter().any(|a| a == "-deadlock"));
