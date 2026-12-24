@@ -6,6 +6,7 @@ use common::{MANIFEST_DIR, Output, assert_conforms, call, run_env};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -304,31 +305,65 @@ fn without_the_jar_the_check_is_not_run_and_no_other_verifier_takes_its_place() 
     );
 }
 
-/// 実物の TLC。jar と java が見つかる環境だけで流す（CI に TLC が無くても通す。無いときは理由を出して飛ばす）。
-fn real_tlc() -> Option<(PathBuf, PathBuf)> {
-    let jar = std::env::var_os("TLA2TOOLS")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share/tla/tla2tools.jar"))
-        })?;
-    if !jar.is_file() {
-        return None;
+/// 実物の TLC に使う java を選ぶ。候補は `java`（JAVA）、次に `path` の各ディレクトリの java。使えるかは
+/// `probe-tools` に聞く（macOS の /usr/bin/java は Java 本体が無くても実在する）。`jar` が None なら TLA2TOOLS は継承。
+fn select_java(java: &str, path: &str, jar: Option<&Path>) -> Result<PathBuf, String> {
+    let jar = jar.map(|j| j.to_string_lossy().into_owned());
+    let probe = |candidate: &str| -> Value {
+        let mut envs = vec![("JAVA", candidate), ("PATH", path)];
+        if let Some(j) = &jar {
+            envs.push(("TLA2TOOLS", j));
+        }
+        let out = run_env(&["probe-tools"], r#"{"adapters":["tlc"]}"#, &envs);
+        assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
+        serde_json::from_str::<Value>(out.stdout.trim_end()).unwrap()["tools"][0].clone()
+    };
+    let detail = |tool: &Value| {
+        tool["unavailable_reason"]["detail"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let on_path = std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("java"))
+        .filter(|p| p.is_file());
+    let mut reasons = Vec::new();
+    for candidate in (!java.is_empty())
+        .then(|| PathBuf::from(java))
+        .into_iter()
+        .chain(on_path)
+    {
+        let tool = probe(&candidate.to_string_lossy());
+        if tool["available"] == json!(true) {
+            return Ok(candidate);
+        }
+        // jar が無いのはどの候補でも同じ
+        if tool["unavailable_reason"]["code"] == json!("executable_not_found") {
+            return Err(detail(&tool));
+        }
+        reasons.push(format!("{}: {}", candidate.display(), detail(&tool)));
     }
-    let java = [
-        "/usr/bin/java",
-        "/opt/homebrew/bin/java",
-        "/usr/local/bin/java",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .find(|p| p.is_file())?;
-    Some((java, jar))
+    if reasons.is_empty() {
+        return Err(detail(&probe("")));
+    }
+    Err(reasons.join(" / "))
+}
+
+/// 実物の TLC。jar と、`probe-tools` が使えると言う java がある環境だけで流す（CI に TLC が無くても通す）。
+fn real_tlc() -> Result<PathBuf, String> {
+    let var = |name| std::env::var(name).unwrap_or_default();
+    select_java(&var("JAVA"), &var("PATH"), None)
 }
 
 fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
-    let Some((java, jar)) = real_tlc() else {
-        eprintln!("SKIP {prefix}: TLC（java と tla2tools.jar）がこの環境に無い");
-        return None;
+    let java = match real_tlc() {
+        Ok(java) => java,
+        Err(reason) => {
+            // 成功したテストの eprintln! は libtest が捕まえて `cargo test -q` に出ないので、直接書く
+            let _ = writeln!(std::io::stderr(), "SKIP {prefix}: {reason}");
+            return None;
+        }
     };
     let dir = temp_dir(prefix);
     let spec = Path::new(MANIFEST_DIR).join("../../../../tests/formal/prd-spec-split");
@@ -349,16 +384,102 @@ fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
     let out = run_env(
         &["run-checks"],
         &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" }).to_string(),
-        &[
-            ("PATH", &java.parent().unwrap().to_string_lossy()),
-            ("TLA2TOOLS", &jar.to_string_lossy()),
-            ("JAVA", &java.to_string_lossy()),
-        ],
+        &[("JAVA", &java.to_string_lossy())],
     );
     assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
     let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
     assert_conforms(&v, "RunChecksOutput");
     Some((dir, v))
+}
+
+/// Java 本体の無い macOS の /usr/bin/java のように、実在するが動かない偽の java。
+#[cfg(unix)]
+fn broken_java(dir: &Path) -> PathBuf {
+    let java = fake_java(dir);
+    fs::write(
+        &java,
+        "#!/bin/sh\necho 'Unable to locate a Java Runtime' >&2\nexit 1\n",
+    )
+    .unwrap();
+    java
+}
+
+#[cfg(unix)]
+fn path_of(javas: &[&Path]) -> String {
+    std::env::join_paths(javas.iter().map(|j| j.parent().unwrap()))
+        .unwrap()
+        .into_string()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_java_for_real_tlc_is_the_first_one_the_probe_accepts() {
+    let dir = temp_dir("select");
+    let jar = dir.join("dummy.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let good = fake_java(&dir.join("good"));
+    let other = fake_java(&dir.join("other"));
+    let broken = broken_java(&dir.join("broken"));
+    for (case, java, on_path, expected) in [
+        ("PATH の壊れた java を飛ばす", None, [&broken, &good], &good),
+        (
+            "JAVA が PATH より先",
+            Some(&other),
+            [&good, &broken],
+            &other,
+        ),
+        (
+            "壊れた JAVA なら PATH",
+            Some(&broken),
+            [&good, &other],
+            &good,
+        ),
+    ] {
+        let java = java.map_or("", |j| j.to_str().unwrap());
+        let path = path_of(&on_path.map(PathBuf::as_path));
+        assert_eq!(
+            select_java(java, &path, Some(&jar)).as_ref(),
+            Ok(expected),
+            "{case}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_usable_java_or_jar_the_reason_for_skipping_real_tlc_is_returned() {
+    let dir = temp_dir("noselect");
+    let jar = dir.join("dummy.jar");
+    fs::write(&jar, b"PK").unwrap();
+    let good = fake_java(&dir.join("good"));
+    let broken = broken_java(&dir.join("broken"));
+    let broken_too = broken_java(&dir.join("broken-too"));
+
+    let all_broken = select_java(
+        broken.to_str().unwrap(),
+        &path_of(&[&broken_too]),
+        Some(&jar),
+    )
+    .unwrap_err();
+    for part in [
+        broken.to_str().unwrap(),
+        broken_too.to_str().unwrap(),
+        "Unable to locate a Java Runtime",
+    ] {
+        assert!(all_broken.contains(part), "{all_broken}");
+    }
+
+    let none = select_java("", dir.to_str().unwrap(), Some(&jar)).unwrap_err();
+    assert!(none.contains("java が見つからない"), "{none}");
+
+    let no_jar = select_java(
+        good.to_str().unwrap(),
+        &path_of(&[&broken, &good]),
+        Some(&dir.join("absent.jar")),
+    )
+    .unwrap_err();
+    assert_eq!(no_jar.matches("tla2tools.jar").count(), 1, "{no_jar}");
 }
 
 #[cfg(unix)]
