@@ -682,7 +682,7 @@
               "id": { "$ref": "#/$defs/Id" },
               "property_id": { "$ref": "#/$defs/Id" },
               "mutation_ref": { "$ref": "#/$defs/Ref" },
-              "expected_violation": { "enum": ["sat", "unsat"] }
+              "expected_violation": { "const": "sat" }
             },
             "additionalProperties": false
           }
@@ -1360,7 +1360,7 @@
       "additionalProperties": false
     },
     "AggregateInput": {
-      "description": "aggregate サブコマンドの入力",
+      "description": "aggregate サブコマンドの入力。計画に変異のある性質では、properties[].facts の detection_performed・detection_confirmed を使わず、計画と検査の記録から決める",
       "type": "object",
       "required": [
         "state_dir",
@@ -1380,14 +1380,14 @@
         "uncovered_combinations": { "type": "integer", "minimum": 0 },
         "pending_questions": { "type": "integer", "minimum": 0 },
         "all_records_saved": { "type": "boolean" },
-        "detection_unconfirmed": { "type": "integer", "minimum": 0 },
+        "detection_unconfirmed": { "description": "変異の無い性質のうち、別の方法でも検出能力を確認できなかった数。変異のある性質は aggregate が足す", "type": "integer", "minimum": 0 },
         "has_counterexample": { "type": "boolean" },
         "has_unrunnable": { "type": "boolean" }
       },
       "additionalProperties": false
     },
     "AggregateOutput": {
-      "description": "aggregate サブコマンドの出力",
+      "description": "aggregate サブコマンドの出力。properties[].detection は、変異で確かめた検出能力 {status, mutation_ids}（status は 検出を確認・検出せず・検出能力未確認、mutation_ids は計画の順）。入力の check_verdicts が空の性質は、記録によらず 検出能力未確認。計画が無いか照らせなければ null",
       "type": "object",
       "required": ["status", "unmet", "properties", "missing_checks"],
       "properties": {

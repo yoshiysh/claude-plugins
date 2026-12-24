@@ -4,6 +4,7 @@
 mod common;
 
 use common::isabelle::script;
+use common::tlc::fake_tlc_env;
 use common::{MANIFEST_DIR, assert_conforms, call, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
@@ -62,17 +63,10 @@ fn tlc_end() -> Value {
              /bin/cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'"
         ),
     );
-    let bin = dir.join("bin").display().to_string();
     let out = run_env(
         &["run-checks"],
         &json!({ "state_dir": dir, "now": NOW }).to_string(),
-        &[
-            ("PATH", &bin),
-            ("HOME", &bin),
-            ("TLA2TOOLS", &dir.join("tla2tools.jar").to_string_lossy()),
-            ("JAVA", ""),
-            ("ELAN_HOME", ""),
-        ],
+        &fake_tlc_env(&dir.join("bin/java"), &dir.join("tla2tools.jar")),
     );
     assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
     let record: Value =

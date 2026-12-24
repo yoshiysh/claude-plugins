@@ -5,7 +5,7 @@ use crate::contract::{
     validate_against_def,
 };
 use crate::error::InputError;
-use crate::missing_checks::missing_checks;
+use crate::missing_checks::PlanRecords;
 use crate::schema;
 use crate::storage::{StateLock, StorageError, hash_file, sha256_bytes, write_checked};
 use crate::types;
@@ -178,11 +178,11 @@ pub fn run_status(input: Value) -> Result<Value, InputError> {
 
         let mut missing_records = Vec::new();
         if space == "checks" {
-            match missing_checks(&state_dir) {
-                Ok(missing) => missing_records.extend(
-                    missing
+            match PlanRecords::load(&state_dir) {
+                Ok(records) => missing_records.extend(
+                    records
                         .iter()
-                        .flatten()
+                        .flat_map(PlanRecords::missing)
                         .map(|m| format!("計画の検査 {} の有効な記録が無い", m.id)),
                 ),
                 Err(e) => {
