@@ -62,7 +62,8 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const elements = [{ id: 'e1', source: { target_id: 't1', file: specRel, span: `L${lineNo}-L${lineNo}`, quote_hash: sha256(quote) } }];
   const properties = [{ id: 'p1', source_ids: ['e1'], formalizable: true, nonformal_reason: null }];
   const invContract = { meta: meta('inventory', [{ contract: 'request', path: 'out/request.json', digest: reqDigest }, { contract: 'manifest', path: 'out/manifest.json', digest: manDigest }], 2),
-    payload: { elements, properties, external_dependencies: skel.external_dependencies, scanned: skel.scanned } };
+    payload: { elements, properties, external_dependencies: skel.external_dependencies, scanned: skel.scanned,
+      verifiability: properties.map((p) => ({ property_id: p.id, gaps: [] })) } };
   ok('validate-contract', { expected_space: 'inventory', contract: invContract });
   writeFileSync(path.join(stateDir, 'out', 'inventory.json'), JSON.stringify(invContract));
   const invDigest = sha256(JSON.stringify(invContract));

@@ -352,6 +352,7 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
       properties: invDraft.properties,
       external_dependencies: invDraft.external_dependencies,
       scanned: invDraft.scanned,
+      verifiability: [{ property_id: 'p1', gaps: [] }],
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'inventory', contract: invContract }).ok, true);
@@ -1015,6 +1016,7 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
       properties: invDraft.properties,
       external_dependencies: invDraft.external_dependencies,
       scanned: invDraft.scanned,
+      verifiability: [{ property_id: 'p1', gaps: [] }],
     },
   };
   assert.equal(callCore('validate-contract', { expected_space: 'inventory', contract: invContract }).ok, true);

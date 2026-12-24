@@ -46,12 +46,13 @@ mod partition_models;
 mod plan_skeleton;
 mod review_tally;
 mod state_estimate;
+mod verifiability;
 
 use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 24] = [
+pub const SUBCOMMANDS: [&str; 25] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -66,6 +67,7 @@ pub const SUBCOMMANDS: [&str; 24] = [
     "ledger",
     "decision-log",
     "check-inventory",
+    "check-verifiability",
     "check-model",
     "derive-graph",
     "check-compose",
@@ -106,6 +108,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "ledger" => ledger::run_ledger,
         "decision-log" => ledger::run_decision_log,
         "check-inventory" => checks_inventory::run_check_inventory,
+        "check-verifiability" => verifiability::run_check_verifiability,
         "check-model" => checks_model::run_check_model,
         "derive-graph" => graph::run_derive_graph,
         "check-compose" => checks_compose::run_check_compose,

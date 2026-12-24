@@ -281,6 +281,50 @@ test('#460 core の解決: 呼び出しが失敗したら、使った実行体�
   assert.ok(res.problems.some((p) => p.includes(used)), res.problems.join('\n'))
 })
 
+// ---------------- 検証を妨げる構造（#409） ----------------
+const gapOf = (handling, over = {}) => ({
+  code: 'effects_mixed', layer: 'impl', source: { target_id: 't2', file: 'U2.md', span: 'L2-L2' },
+  detail: '返金の判断と外部の呼び出しが混ざる', improvement: '判断を純粋な関数に分ける', handling: { kind: handling, reason: '扱いの理由' }, ...over,
+})
+const SPEC_GAP = gapOf('blocked', { code: 'invariant_missing', layer: 'spec', source: { target_id: 't1', file: 'spec.md', span: 'L3-L3' }, improvement: '返金の上限を不変条件に書く' })
+const names = (g) => (p) => [g.layer, g.source.file, g.source.span, g.improvement].every((x) => p.includes(x))
+const mentions = (res, g) => res.problems.some((p) => p.includes(g.improvement))
+
+test('#409 止まった run の証拠（計画も結果も無い）でも、対象の性質の blocked の gap ごとに層・箇所・改善案が出る', async (t) => {
+  const c = await coreSandbox(t)
+  process.env.FORMAL_METHOD_CORE_BIN = c.fake(path.join(c.d, 'env'), 'env')
+  const out = path.join(c.d, 'evidence', 'out')
+  mkdirSync(out)
+  const put = (kind, payload) => writeFileSync(path.join(out, `${kind}.json`), JSON.stringify({ meta: { schema_version: '1', contract_kind: kind, run_id: 'run-1', input_digests: [], created_at: '2026-12-25T00:00:00Z' }, payload }))
+  put('manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` })
+  const diagnose = (p1, p2) => put('inventory', {
+    elements: [], external_dependencies: [], scanned: [],
+    properties: ['p1', 'p2'].map((id) => ({ id, source_ids: [], formalizable: true, nonformal_reason: null })),
+    verifiability: [{ property_id: 'p2', gaps: p2 }, { property_id: 'p1', gaps: p1 }],
+  })
+  const blocked = gapOf('blocked')
+  diagnose([blocked, SPEC_GAP], [])
+  const res = c.check()
+  assert.ok(res.problems.some((p) => p.includes('証拠の連鎖が揃わない')), res.problems.join('\n'))
+  for (const g of [blocked, SPEC_GAP]) assert.ok(res.problems.some(names(g)), res.problems.join('\n'))
+  // 扱える gap と、別の性質の gap は、この性質の証拠の問題にしない。
+  for (const [p1, p2] of [[[gapOf('split')], []], [[gapOf('method')], []], [[], [blocked]]]) {
+    diagnose(p1, p2)
+    const quiet = c.check()
+    assert.ok(!mentions(quiet, blocked), quiet.problems.join('\n'))
+  }
+})
+
+test('#409 最後まで揃った証拠でも、対象の性質が blocked なら層・箇所・改善案が出る', (t) => {
+  const skip = tools(); if (skip) return t.skip(skip)
+  const e = make(t)
+  assert.deepEqual(e.check().problems, [])
+  const blocked = gapOf('blocked')
+  editJson(path.join(e.st, 'out', 'inventory.json'), (j) => { j.payload.verifiability = [{ property_id: 'p1', gaps: [blocked] }] })
+  const res = e.check()
+  assert.ok(res.problems.some(names(blocked)), res.problems.join('\n'))
+})
+
 // ---------------- 計画の規則（core の check-plan の selection-count・adapter-mismatch・missing-sanity） ----------------
 const NO_SANITY = /前提の充足（sanity）の検査が無い/
 const TAKEOVER = /adapter.*取り違え/

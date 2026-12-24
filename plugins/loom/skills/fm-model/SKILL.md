@@ -33,6 +33,7 @@ disable-model-invocation: true
 3. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
 4. `probe-tools`: `lean4` のモデルの `lean-toolchain` に書く、環境にある Lean の版を得る。
 5. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
+6. `check-verifiability`: 直すまで検証しない性質（`blocked`）を得る。
 
 ## 手法別（`formalism`）の拡張口
 
@@ -63,8 +64,8 @@ disable-model-invocation: true
 
 ## 手順
 
-1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
-2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる）。
+1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。`formal-method-core check-verifiability` の出力の `blocked` にある性質はモデルにせず、対応表に `対応なし` の行で残す（検証を妨げる構造が残るモデルの成功は、元の性質を確かめたことにならない）。
+2. 残りの形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる）。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
 4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。

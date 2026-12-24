@@ -79,6 +79,7 @@ fn assert_aggregate(
     properties: Vec<Value>,
     (status, missing, verdicts): (&str, &[&str], &[&str]),
 ) {
+    common::write_inventory(dir, &properties);
     let out = call("aggregate", &aggregate_input(dir, properties));
     assert_conforms(&out, "AggregateOutput");
     let got: Vec<String> = out["properties"]

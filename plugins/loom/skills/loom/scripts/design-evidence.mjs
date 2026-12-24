@@ -10,7 +10,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:
 import path from 'node:path'
 import { SPEC_ID } from '../../ledger/scripts/api.mjs'
 
-const CHECKER_VERSION = 'design-evidence/2'
+const CHECKER_VERSION = 'design-evidence/3'
 const CORE_NAME = 'formal-method-core'
 const CORE_CRATE = path.resolve(import.meta.dirname, '..', '..', '..', 'crates', CORE_NAME)
 // core の check-plan（checks_plan.rs）と同じ、adapter を省いた検査の既定。
@@ -117,6 +117,8 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
     const contracts = {}
     for (const [k, rel] of [['request', 'out/request.json'], ['manifest', 'out/manifest.json'], ['inventory', 'out/inventory.json'], ['mapping', 'out/mapping.json'], ['plan', 'out/plan.json'], ['result', 'out/result.json']]) contracts[k] = json(rel, k)
     const { manifest, inventory, mapping, plan, result } = contracts
+    // 診断で止まった run には計画も結果も無いので、連鎖の欠けで返る前に、直す場所を出す。
+    for (const g of blockedGaps(inventory)) problems.push(`性質 ${property} の検証を妨げる構造 ${g.code}（層 ${g.layer}、${g.source.file}:${g.source.span}）: ${g.detail}。改善案: ${g.improvement}`)
     if (!manifest || !inventory || !mapping || !plan || !result) { problems.push('証拠の連鎖が揃わない（未証明）'); return }
 
     // 仕様と当該単位が検証の対象で、今の内容と同じこと。
@@ -197,6 +199,11 @@ export function checkDesignEvidence({ dir, property, unitFile, specFile, specId,
     const ce = (R.counterexamples || []).filter((c) => !c.property_id || c.property_id === property)
     if (ce.length) problems.push(`性質 ${property} に反例がある: ${JSON.stringify(ce[0].witness ?? ce[0])}`)
     if (R.status !== '完了') problems.push(`証拠の fm-run が完了していない（${R.status || '状態無し'}）`)
+  }
+
+  function blockedGaps(inventory) {
+    const entries = ((inventory && inventory.payload) || {}).verifiability || []
+    return entries.filter((v) => v.property_id === property).flatMap((v) => v.gaps).filter((g) => g.handling.kind === 'blocked')
   }
 
   // 1 つの検査の記録を照らし、終わり方から出し直した判定を返す。result が渡れば result の記録とも比べる。

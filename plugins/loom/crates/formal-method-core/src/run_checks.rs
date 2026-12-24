@@ -26,6 +26,7 @@ use crate::storage::{StateLock, sha256_bytes, write_checked};
 use crate::tools::{self, AdapterStatus, UnavailableReason};
 use crate::types;
 use crate::verdict::{End, classify_check};
+use crate::verifiability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1208,6 +1209,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
+    verifiability::reject_blocked_plan(&state_dir, &plan_doc["payload"])?;
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")

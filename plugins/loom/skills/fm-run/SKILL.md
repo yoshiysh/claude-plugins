@@ -83,6 +83,16 @@ JSON
 | 7 | `causes` | `out/causes.json` | `/loom:fm-diagnose` |
 | 8 | `result` | `out/result.json`, `report.md` | `formal-method-core check-det` → `aggregate` → `render` → `validate-contract(result)` で確定保存 |
 
+### 検証を妨げる構造の診断（段 1 の後）
+
+段 1 の後と再開時に `formal-method-core check-verifiability` へ `state_dir` を渡し、段 2 以降へ進める性質を決める。
+
+- `ok: false` なら段 1 へ戻して直す。
+- 段 2〜5 で検証するのは `proceed` の性質だけにする。`blocked` の性質が計画に残ると、`run-checks` が何も流さずに拒む。形式化しない性質（`formalizable: false`）は、これまでどおり段 6 で確かめる。
+- `proceed` が 0 件で、形式化しない性質も無ければ、段 2〜7 を飛ばし、段 8 で `停止` の結果を組み立てる。形式化しない性質があれば、その対応表と確認に要る段だけを流す。
+- 段 8 では、`blocked` の性質も `aggregate` の `properties` に渡す。`aggregate` は `blocked` の性質と、前の run から抜けた性質と、渡されなかった性質を成功に数えない。出力の `verifiability` は `result.verifiability` にそのまま写す（`render` が箇所・原因の層・改善案を出す）。写さないと、依頼元はどこを直せばよいか分からない。`null` は診断と照らせなかったことなので、`result.unverified` に載せる。
+- 依頼元が対象を直した後の再検証は、新しい `run_id` と `state_dir` で始め、`intake` の `previous_state_dir` に前の run の `state_dir` を渡す。渡さないと、直す代わりに消した性質に気づけない。
+
 ### 内部スキル（`disable-model-invocation: true`）の起動方法
 
 1. 実行環境がスキル明示呼び出しをサポートする場合は、上表の内部スキルを明示呼び出しし、`stateDir` のパスのみを渡す。Claude Code では、利用者の発言にその内部スキルの `/name` が別の語として無い限り、`disable-model-invocation: true` のスキルをモデルが呼ぶと止められる。
@@ -116,7 +126,7 @@ JSON
 ### 独立確認（段 6）と原因分類（段 7）の router 責務
 
 - **別モデルの割り当て**: `/loom:fm-review` と `/loom:fm-diagnose` は、上流（段 1〜4）の作成側とは分離した別モデルで起動し、実モデル名を `reviewer_model` に記録させる。
-- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・theory（`out/models/<model_id>/` の `ROOT`・`.thy`）・lean4 の `.lean`・`lean-toolchain`・tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
+- **資料分離（INV-V5）**: `/loom:fm-review` と `/loom:fm-diagnose` には、確定済み契約ファイル（`out/*.json`）・参照 query（`.smt2`）・theory（`out/models/<model_id>/` の `ROOT`・`.thy`）・`out/manifest.json` の `previous.state_dir` にある前の run の `out/inventory.json`（あれば。`/loom:fm-review` だけ）・lean4 の `.lean`・`lean-toolchain`・tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの）・対象ファイルの指定範囲のみを渡す。作成側の作業記録・会話履歴・`decisions.tsv` は渡さない。
 - **束詰めと上限半減**: 1 束の上限・半減規則・終了条件は [共通義務の束詰めと上限半減の定数](../../references/common-obligations.md#束詰めと上限半減の定数)（`UNIT_MAX_BYTES`）に従い、router が分割・期限監視・半減再分割を行う。
 
 ## 停止・保存不可時の扱い

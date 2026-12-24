@@ -9,6 +9,7 @@ use crate::types;
 use crate::verdict::{
     End, GlobalFacts, PropertyFacts, aggregate_property, classify_check, decide_status, is_success,
 };
+use crate::verifiability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -279,10 +280,16 @@ fn compare_with_plan(
 /// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
 /// 記録の無い検査は、始めていない検査として、当たる性質の判定に `未実行` を足す。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
+/// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
     let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
+    let judged = parsed
+        .properties
+        .iter()
+        .any(|p| !p.facts.check_verdicts.is_empty());
+    let diagnosed = verifiability::diagnose_for_aggregate(Path::new(&parsed.state_dir), &known);
     let gaps = missing.as_deref().unwrap_or_default();
     // どの性質の検査か分からない欠けは、検査で得たどの成功も裏づけられない
     let unresolved = gaps
@@ -292,6 +299,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut required_verdicts = Vec::new();
 
     for p in &mut parsed.properties {
+        verifiability::withhold_success(diagnosed.as_deref(), &p.id, &mut p.facts);
         let mut detection = records.as_ref().map(|r| r.detection(&p.id));
         // 判定を渡さない性質の記録は前の入力のものでありうるので、検出の根拠にしない
         if let Some(d) = detection.as_mut()
@@ -324,11 +332,26 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }));
     }
 
+    for id in verifiability::absent_from(diagnosed.as_deref(), &known) {
+        let vs = vec!["未確認".to_string()];
+        required_verdicts.push(vs.clone());
+        prop_outputs.push(json!({
+            "id": id,
+            "verdict": vs,
+            "is_success": false,
+            "detection": records.as_ref().map(|r| json!({
+                "status": DETECTION_UNCONFIRMED,
+                "mutation_ids": r.detection(id).mutation_ids,
+            })),
+        }));
+    }
+
     let global = GlobalFacts {
         required_verdicts,
         confirmations_unresolved: parsed.confirmations_unresolved
             || missing.is_none()
-            || unresolved,
+            || unresolved
+            || (diagnosed.is_none() && judged),
         uncovered_combinations: parsed.uncovered_combinations,
         pending_questions: parsed.pending_questions,
         all_records_saved: parsed.all_records_saved,
@@ -345,6 +368,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         "missing_checks": missing
             .as_ref()
             .map(|ms| ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
+        "verifiability": diagnosed,
     }))
 }
 
@@ -421,6 +445,8 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
             "- {pid}: {verdict}（検査 {ccount} 件、検出能力 {det}）"
         ));
     }
+
+    lines.extend(verifiability::render_section(r)?);
 
     lines.push(String::new());
     lines.push("## 検査".into());

@@ -33,6 +33,11 @@
       "type": "string",
       "enum": ["形式化", "形式検証でない確認", "範囲外", "対応なし"]
     },
+    "ExcludedMappingRelation": {
+      "description": "MappingRelation のうち、必要な性質から除く値。全ての行がこの値の性質だけ、aggregate は渡されなくても数えない",
+      "type": "string",
+      "enum": ["範囲外"]
+    },
     "SourceRef": {
       "type": "object",
       "required": ["target_id", "file", "span"],
@@ -839,7 +844,8 @@
           "required": ["targets", "document_rules_digest"],
           "properties": {
             "targets": { "type": "array", "items": {} },
-            "document_rules_digest": { "$ref": "#/$defs/Digest" }
+            "document_rules_digest": { "$ref": "#/$defs/Digest" },
+            "previous": { "$ref": "#/$defs/PreviousRun" }
           },
           "additionalProperties": false
         }
@@ -854,13 +860,14 @@
         "meta": { "$ref": "#/$defs/ContractMeta" },
         "payload": {
           "type": "object",
-          "required": ["elements", "properties", "external_dependencies", "scanned"],
+          "required": ["elements", "properties", "external_dependencies", "scanned", "verifiability"],
           "properties": {
             "elements": { "type": "array", "items": {} },
             "properties": { "type": "array", "items": {} },
             "external_dependencies": { "type": "array", "items": {} },
             "scanned": { "type": "array", "items": {} },
-            "questions": { "type": "array", "items": {} }
+            "questions": { "type": "array", "items": {} },
+            "verifiability": { "type": "array", "items": { "$ref": "#/$defs/Verifiability" } }
           },
           "additionalProperties": false
         }
@@ -1067,7 +1074,8 @@
             "questions": { "type": "array", "items": {} },
             "records": { "type": "object" },
             "stop_report": { "type": ["object", "null"] },
-            "performance": { "type": "object" }
+            "performance": { "type": "object" },
+            "verifiability": { "description": "aggregate の出力の verifiability", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] }
           },
           "additionalProperties": false
         }
@@ -1084,6 +1092,7 @@
         "workspace": { "$ref": "#/$defs/FilePath" },
         "request": { "type": "object" },
         "document_rules_path": { "$ref": "#/$defs/FilePath" },
+        "previous_state_dir": { "description": "直す前の run の state_dir。性質を manifest の previous に固定し、抜けた性質を見つける", "$ref": "#/$defs/FilePath" },
         "created_at": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
@@ -1242,6 +1251,132 @@
       "properties": { "ok": { "type": "boolean" }, "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } } },
       "additionalProperties": false
     },
+    "VerifiabilityGapCode": {
+      "description": "検証を妨げる構造。invariant_missing は不変条件が書かれていない、contract_missing は部品の前提・保証が書かれていない、state_space_bound_missing は状態空間の大きさを限る根拠が無い、effects_mixed は判断と外部への作用が混ざる、nondeterminism_unseparated は時刻・乱数・並行などの非決定性が分かれていない、shared_state は状態の持ち主が 1 つに決まらない、cyclic_dependency は依存が循環する",
+      "enum": [
+        "invariant_missing",
+        "contract_missing",
+        "state_space_bound_missing",
+        "effects_mixed",
+        "nondeterminism_unseparated",
+        "shared_state",
+        "cyclic_dependency"
+      ]
+    },
+    "VerifiabilityGap": {
+      "type": "object",
+      "required": ["code", "layer", "source", "detail", "improvement", "handling"],
+      "properties": {
+        "code": { "$ref": "#/$defs/VerifiabilityGapCode" },
+        "layer": { "description": "原因のある層で、直す場所", "enum": ["spec", "design", "impl"] },
+        "source": { "$ref": "#/$defs/SourceRef" },
+        "detail": { "type": "string", "minLength": 1 },
+        "improvement": { "type": "string", "minLength": 1 },
+        "handling": {
+          "type": "object",
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": {
+              "description": "blocked は直すまで検証しない、split は分割した検査で性質の全体を確かめられる、method は手法の選び方で扱える（範囲を限った検査を含む）",
+              "enum": ["blocked", "split", "method"]
+            },
+            "reason": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "facts": {
+          "description": "手法の表に当てる性質の事実。state_space_bound_missing では必ず書き、ほかの code では書かない（check-verifiability が照らす）。certificate は作る見込みの素材で、見込みが無いときだけ none",
+          "type": "object",
+          "required": ["kind", "state_space", "certificate", "smt_expressible"],
+          "properties": {
+            "kind": { "$ref": "#/$defs/PropertyKind" },
+            "state_space": { "$ref": "#/$defs/StateSpaceSize" },
+            "certificate": { "$ref": "#/$defs/Certificate" },
+            "smt_expressible": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Verifiability": {
+      "description": "性質ごとの、検証を妨げる構造の診断。gaps が空なら、見たうえで妨げが無い",
+      "type": "object",
+      "required": ["property_id", "gaps"],
+      "properties": {
+        "property_id": { "$ref": "#/$defs/Id" },
+        "gaps": { "type": "array", "items": { "$ref": "#/$defs/VerifiabilityGap" } }
+      },
+      "additionalProperties": false
+    },
+    "PreviousRun": {
+      "description": "intake が固定した、直す前の run の性質。前の run が持っていた previous の性質も引き継ぐ",
+      "type": "object",
+      "required": ["state_dir", "run_id", "properties"],
+      "properties": {
+        "state_dir": { "$ref": "#/$defs/FilePath" },
+        "run_id": { "$ref": "#/$defs/Id" },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "formalizable", "blocked"],
+            "properties": {
+              "id": { "$ref": "#/$defs/Id" },
+              "formalizable": { "type": "boolean" },
+              "blocked": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PropertyDiagnosis": {
+      "description": "診断と前の run から導いた性質の扱い。gap も前の run との差も無い性質は載らない",
+      "type": "object",
+      "required": ["property_id", "status", "gaps", "previous"],
+      "properties": {
+        "property_id": { "$ref": "#/$defs/Id" },
+        "status": {
+          "description": "dropped は前の run の性質が無いか形式化しなくなった、blocked は直すまで検証しない、omitted は集約に渡されなかった、handled はどれでもない。複数に当たれば先に書いたものになる",
+          "enum": ["dropped", "blocked", "omitted", "handled"]
+        },
+        "gaps": { "type": "array", "items": { "$ref": "#/$defs/VerifiabilityGap" } },
+        "previous": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["formalizable", "blocked"],
+              "properties": { "formalizable": { "type": "boolean" }, "blocked": { "type": "boolean" } },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CheckVerifiabilityInput": {
+      "description": "check-verifiability サブコマンドの入力",
+      "type": "object",
+      "required": ["state_dir"],
+      "properties": { "state_dir": { "description": "out/manifest.json と out/inventory.json を持つディレクトリ", "$ref": "#/$defs/FilePath" } },
+      "additionalProperties": false
+    },
+    "CheckVerifiabilityOutput": {
+      "description": "check-verifiability サブコマンドの出力。proceed は形式化できて blocked でない性質、blocked は直すまで検証しない性質（どちらも inventory の順）",
+      "type": "object",
+      "required": ["ok", "defects", "proceed", "blocked", "properties"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/Defect" } },
+        "proceed": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "blocked": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
+        "properties": { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }
+      },
+      "additionalProperties": false
+    },
     "CheckModelInput": {
       "description": "check-model サブコマンドの入力",
       "type": "object",
@@ -1375,7 +1510,7 @@
         "has_unrunnable"
       ],
       "properties": {
-        "state_dir": { "description": "計画（out/plan.json）と検査の記録（out/checks/）を持つディレクトリ", "$ref": "#/$defs/FilePath" },
+        "state_dir": { "description": "計画（out/plan.json）と検査の記録（out/checks/）、診断（out/inventory.json・out/manifest.json）、対応表（out/mapping.json）を持つディレクトリ", "$ref": "#/$defs/FilePath" },
         "properties": { "type": "array", "items": {} },
         "confirmations_unresolved": { "type": "boolean" },
         "uncovered_combinations": { "type": "integer", "minimum": 0 },
@@ -1390,12 +1525,13 @@
     "AggregateOutput": {
       "description": "aggregate サブコマンドの出力。properties[].detection は、変異で確かめた検出能力 {status, mutation_ids}（status は 検出を確認・検出せず・検出能力未確認、mutation_ids は計画の順）。入力の check_verdicts が空の性質は、記録によらず 検出能力未確認。計画が無いか照らせなければ null",
       "type": "object",
-      "required": ["status", "unmet", "properties", "missing_checks"],
+      "required": ["status", "unmet", "properties", "missing_checks", "verifiability"],
       "properties": {
         "status": { "type": "string", "enum": ["完了", "停止"] },
         "unmet": { "type": "array", "items": { "type": "string" } },
         "properties": { "type": "array", "items": {} },
-        "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] }
+        "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
+        "verifiability": { "description": "検証を妨げる構造と、抜けた性質。null は out/inventory.json か out/manifest.json を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] }
       },
       "additionalProperties": false
     },
