@@ -23,7 +23,7 @@ struct CheckEndItem {
     id: String,
     kind: String,
     end: End,
-    /// isabelle の検査の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
+    /// 定理を証明する検査（isabelle・lean）の記録の `proof`（`$defs/ProofReport`）。`result` だけを読む。
     #[serde(default)]
     proof: Option<ProofIn>,
     #[serde(default)]

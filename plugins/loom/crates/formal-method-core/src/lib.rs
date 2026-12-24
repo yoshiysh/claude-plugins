@@ -3,6 +3,7 @@
 //! 型は `core.schema.json` が正本で、同じ入力からはバイト列として同じ出力を返す（SP-264-005）。
 
 pub mod adapter_isabelle;
+pub mod adapter_lean;
 pub mod adapter_tlc;
 pub mod adapter_z3;
 pub mod checks_common;
@@ -10,6 +11,7 @@ pub mod checks_compose;
 pub mod checks_det;
 pub mod checks_inventory;
 pub mod checks_isabelle;
+pub mod checks_lean;
 pub mod checks_model;
 pub mod checks_plan;
 pub mod checks_tla;

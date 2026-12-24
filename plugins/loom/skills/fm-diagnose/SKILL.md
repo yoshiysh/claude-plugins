@@ -2,7 +2,7 @@
 name: fm-diagnose
 description: >
   fm-run の原因分類段（状態空間 7: causes）を担う内部スキル。確定済みの契約ファイルと対象ファイルから、
-  反例・未対応組合せ・問い・証明（成功でない isabelle の検査）の各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
+  反例・未対応組合せ・問い・証明（成功でない isabelle・lean の検査）の各主題を 5 つの原因区分（要求の不足・形式モデルの欠陥・分類処理の欠陥・対象が性質を満たさない・原因未確認）へ根拠付きで分類し、
   formal-method-core validate-contract で検証して out/causes.json を確定する。作成側の作業記録は読まず、修正提案や対象・成果物の修正は行わない。
   対象外: 抽出・モデル化・分割・計画・ソルバ実行・独立確認・修正実施（Use internally when classifying counterexamples, uncovered combinations, questions, and unsuccessful proofs into out/causes.json）.
 disable-model-invocation: true
@@ -21,6 +21,7 @@ disable-model-invocation: true
 | 入力（許可） | `out/request.json`, `out/manifest.json`, `out/inventory.json`, `out/models/*.json`, `out/plan.json`, `out/checks/*.json`, `out/reviews/*.json` | 確定済みの契約ファイル（反例・再実行結果・`combinations`・`questions` を含む） |
 | 入力（許可） | `out/models/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | モデルの `query_ref`・`isabelle.files` が参照する検証 query・theory |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定 |
+| 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版 |
 | 入力（許可） | 対象ファイル（依頼の範囲の `spans` のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
 
@@ -32,7 +33,7 @@ disable-model-invocation: true
 
 ## 5 つの原因区分
 
-主題の種類（`counterexample` / `combination` / `question` / `proof`）と原因は別の軸として扱う。`proof` は isabelle の検査が `成功` でないもの（記録の `proof.result`）で、根拠に出典の条項とモデルの箇所を挙げる。`成功` した検査は主題にしない（空虚な前提など、定理と出典の対応の誤りは `fidelity` の指摘として報告に出る）。証明の失敗は命題が偽であることを示さないので、`proof` を `対象が性質を満たさない` にしない。出典に照らしてモデルの欠落（遷移条件の落とし・出典に無い前提など）を示せれば `形式モデルの欠陥`、証明の不足か命題の偽かを決められなければ `原因未確認` にする。
+主題の種類（`counterexample` / `combination` / `question` / `proof`）と原因は別の軸として扱う。`proof` は isabelle・lean の検査が `成功` でないもの（記録の `proof.result`）で、根拠に出典の条項とモデルの箇所を挙げる。`成功` した検査は主題にしない（空虚な前提など、定理と出典の対応の誤りは `fidelity` の指摘として報告に出る）。証明の失敗は命題が偽であることを示さないので、`proof` を `対象が性質を満たさない` にしない。出典に照らしてモデルの欠落（遷移条件の落とし・出典に無い前提など）を示せれば `形式モデルの欠陥`、証明の不足か命題の偽かを決められなければ `原因未確認` にする。
 
 | 原因 | 選ぶ根拠 |
 |---|---|

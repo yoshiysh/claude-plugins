@@ -23,7 +23,7 @@ struct ModelPropSummary {
     model_id: String,
     inventory_property_ids: Vec<String>,
     query_ref: String,
-    /// query のほかに検査が要る補助の `.tla`。
+    /// query のほかに検査が要る入力（補助の `.tla`、lean4 の `lean-toolchain`）。
     #[serde(default)]
     extra_refs: Vec<String>,
     /// モデルの性質の `config_ref`（tla+）。検査の `.cfg` はこれと一致する。
@@ -649,6 +649,23 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 }
             }
         }
+        if adapter == methods::ADAPTER_LEAN {
+            let given = refs.iter().filter_map(Value::as_str);
+            if !mps
+                .get(tid)
+                .is_some_and(|mp| crate::checks_lean::inputs_match(&mp.query_ref, given))
+            {
+                out.push(defect(
+                    "reference",
+                    format!("lean-input:{cid}"),
+                    format!(
+                        "検査 {cid} の input_refs が、性質 {tid} の query_ref と同じディレクトリの lean-toolchain の 2 つちょうどでない"
+                    ),
+                    Some(cid),
+                    None,
+                ));
+            }
+        }
         // SMT の構文・(check-sat) の検査は z3 の入力だけに当てる（TLA+・Lean・Isabelle の入力は別の道具が読む）
         if adapter == Z3_ID {
             check_input_refs(refs, cid, "検査", &parsed.smt_files, &mut out);
@@ -666,7 +683,7 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
         ));
     }
 
-    // sanity と変異は z3 の SMT だけで実行する。他の adapter の性質には置けない（TLC 向けの変異は #385、lean は #384）
+    // sanity と変異は z3 の SMT だけで実行する。他の adapter の性質には置けない（TLC 向けの変異は #385）
     let non_z3_targets: BTreeSet<&str> = checks
         .iter()
         .filter(|c| {

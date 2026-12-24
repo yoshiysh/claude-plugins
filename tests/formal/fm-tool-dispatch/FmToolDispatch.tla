@@ -9,20 +9,18 @@ CONSTANT Mut
 
 Adapters == {"z3", "tlc", "lean", "isabelle"}
 Checks   == {"c1", "c2", "c3"}
-\* 実行 adapter があるのは z3・tlc・isabelle（lean は見つかっても adapter_not_implemented。#384）。tlc は java と jar の両方が見つかったときだけ found
-Impl     == {"z3", "tlc", "isabelle"}
+\* found は、その検査を流せる検証器があること。tlc は java と jar の両方、lean は lean-toolchain の版の実行体が見つかったときだけ
 \* 道具が返す終わり方: 成功の根拠つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限・
-\* 終了コード 0 で今回の証明の根拠が無い（isabelle。結果が無い・古い・対象の定理を証明していない）
+\* 終了コード 0 で今回の証明の根拠が無い（isabelle・lean。結果が無い・古い・対象の定理を証明していない）
 Outs     == {"clean", "viol", "garbled", "limit", "noproof"}
-\* isabelle の証明の失敗は反例でない
-OutsOf(a) == IF a = "isabelle" THEN Outs \ {"viol"} ELSE Outs \ {"noproof"}
+\* 証明器の証明の失敗は反例でない
+Provers == {"isabelle", "lean"}
+OutsOf(a) == IF a \in Provers THEN Outs \ {"viol"} ELSE Outs \ {"noproof"}
 
 \* prev: 残してはいけない成功の記録（いまの入力と違うか、契約と食い違う）が out/checks にある。sweepFailed: 掃除に失敗したことの履歴
 VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed
 
 vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed>>
-
-Usable(a) == a \in Impl /\ found[a]
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
@@ -70,9 +68,6 @@ SweepFail ==
        ELSE phase' = "halted" /\ status' = "stopped" /\ prop' = "unconfirmed"
   /\ UNCHANGED <<found, plan, st, ranOn, verdict, reason, outc, prev>>
 
-\* 変異 runnotimpl: 実行 adapter の有無を見ず、見つかっただけで走らせる
-UsableM(a) == IF Mut = "runnotimpl" THEN found[a] ELSE Usable(a)
-
 \* 道具の終わり方から検査の判定を決める。変異 garbledok・limitok・exitok は、読めない出力・時間切れ・終了コードだけの正常終了を成功にする
 Judge(o) ==
   IF o = "clean" THEN "ok"
@@ -84,7 +79,7 @@ Judge(o) ==
 RunWith(c, o) ==
   /\ phase = "running" /\ st[c] = "pending"
   /\ o \in OutsOf(plan[c])
-  /\ IF UsableM(plan[c])
+  /\ IF found[plan[c]]
        THEN /\ st' = [st EXCEPT ![c] = "ran"]
             /\ ranOn' = [ranOn EXCEPT ![c] = plan[c]]
             /\ outc' = [outc EXCEPT ![c] = o]
@@ -116,7 +111,7 @@ RunWith(c, o) ==
                  /\ UNCHANGED <<ranOn, outc>>
   /\ UNCHANGED <<found, plan, phase, status, prop, prev, sweepFailed>>
 
-\* 入力を読めない・準備できない（TLC の .cfg が無い、isabelle の作業場所を作れないなど）検査は、記録を書かず skipped に入る。
+\* 入力を読めない・準備できない（TLC の .cfg が無い、lean の入力が契約と食い違う、isabelle の作業場所を作れないなど）検査は、記録を書かず skipped に入る。
 \* 検証器の有無を見る前に決まるものがあるので、検証器を使えることを前提にしない。
 \* 判定は付かない（未確認）ので、性質は検証済みにならず、状態は停止。変異 skipok は skipped に成功を付ける
 Skip(c) ==
@@ -127,7 +122,7 @@ Skip(c) ==
 
 \* isabelle の入力を拒んだ検査（対象との食い違い・許可していない書き方）は、走らせずに未実行と結果の内訳を記録する。変異 rejectok は成功にする
 Reject(c) ==
-  /\ phase = "running" /\ st[c] = "pending" /\ UsableM(plan[c]) /\ plan[c] = "isabelle"
+  /\ phase = "running" /\ st[c] = "pending" /\ found[plan[c]] /\ plan[c] = "isabelle"
   /\ st' = [st EXCEPT ![c] = "rejected"]
   /\ verdict' = [verdict EXCEPT ![c] = IF Mut = "rejectok" THEN "ok" ELSE "unrun"]
   /\ UNCHANGED <<found, plan, ranOn, reason, phase, status, prop, outc, prev, sweepFailed>>
@@ -167,8 +162,6 @@ Spec == Init /\ [][Next]_vars
 \* ---- 不変条件 ----
 \* 検査は計画した adapter でしか走らない
 NoCrossAdapter == \A c \in Checks : ranOn[c] \in {"none", plan[c]}
-\* 実行 adapter の無い検証器では走らない
-RanOnlyImplemented == \A c \in Checks : ranOn[c] = "none" \/ ranOn[c] \in Impl
 \* 終わったとき、対象の全ての検査に記録か飛ばした理由がある
 AllRecorded == phase = "done" => \A c \in Checks : st[c] \in {"ran", "recorded", "skipped", "rejected", "excluded"}
 \* 準備できなかった検査は未実行
@@ -212,8 +205,8 @@ W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
 W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
 W_Skip     == ~(\E c \in Checks : st[c] = "skipped")
 W_IsabelleSkip == ~(\E c \in Checks : st[c] = "skipped" /\ plan[c] = "isabelle")
-W_NotImplFound == ~(\E c \in Checks : st[c] = "recorded" /\ found[plan[c]] /\ plan[c] \notin Impl)
 W_IsabelleProved == ~(\E c \in Checks : ranOn[c] = "isabelle" /\ verdict[c] = "ok")
+W_LeanProved == ~(\E c \in Checks : ranOn[c] = "lean" /\ verdict[c] = "ok")
 W_NoProof  == ~(\E c \in Checks : outc[c] = "noproof")
 W_Reject   == ~(\E c \in Checks : st[c] = "rejected")
 W_Halted   == phase # "halted"

@@ -3,7 +3,7 @@ name: fm-model
 description: >
   fm-run の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
   formal-method-core（partition-models / mapping-rows / check-model / validate-contract）を使って形式モデル out/models/*.json、
-  query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib・tla+・isabelle-hol）は性質ごとに select-method で引き、差し替え可能な拡張境界を持つ。
+  query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib・tla+・isabelle-hol・lean4）は性質ごとに select-method で引き、差し替え可能な拡張境界を持つ。
   対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.
 disable-model-invocation: true
 ---
@@ -42,8 +42,8 @@ disable-model-invocation: true
   - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
-- **拡張手法（`tla+` / `isabelle-hol` / `lean4`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、帰納的に定義した集合・データの性質は `isabelle-hol`（SMT で書けて素材があれば `smt-lib`）になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。`lean4` のモデルの作成・照合は未対応（#384）。
-  - `tla+` のモデルは、性質ごとに `query_ref`（主の `.tla`。MODULE 名はファイル名と同じ）と `config_ref`（`.cfg`。`SPECIFICATION`（または `INIT`・`NEXT`）と、検査する `INVARIANT` か `PROPERTY`）と `tla_property`（cfg の `INVARIANT` か `PROPERTY` に書く名前 1 つ）を持ち、主の `.tla` と `.cfg` は同じファイル名（拡張子だけ違う）にする（TLC は cfg と同名の `.tla` を主に走らせる）。補助の `.tla` は `extra_refs` として fm-plan が `plan-skeleton` に渡す。`config_ref` は fm-plan がそのまま `plan-skeleton` と `check-plan` に渡し、`check-plan` が検査の `input_refs` との一致を照らす。`check-model` が MODULE 名・終端行・cfg の必須項目・cfg の名前が定義済みか・cfg が検査する名前と `tla_property` の一致を静的に照合する（TLC は走らせない。正本は `formal-method-core` の `checks_tla.rs`）。デッドロックを違反にしないなら cfg に `CHECK_DEADLOCK FALSE` を書く。`lean4` を足すときは（#384）、`formalism` に手法名を設定し、その手法の仕様ファイル・検査式を `queries` に格納する。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
+- **拡張手法（`tla+` / `isabelle-hol` / `lean4`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、帰納的に定義した集合・データの性質は `isabelle-hol`（SMT で書けて素材があれば `smt-lib`）、SMT で書けないパラメータに対する一般性と、証明の素材があって SMT で書けない性質は `lean4` になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。
+  - `tla+` のモデルは、性質ごとに `query_ref`（主の `.tla`。MODULE 名はファイル名と同じ）と `config_ref`（`.cfg`。`SPECIFICATION`（または `INIT`・`NEXT`）と、検査する `INVARIANT` か `PROPERTY`）と `tla_property`（cfg の `INVARIANT` か `PROPERTY` に書く名前 1 つ）を持ち、主の `.tla` と `.cfg` は同じファイル名（拡張子だけ違う）にする（TLC は cfg と同名の `.tla` を主に走らせる）。補助の `.tla` は `extra_refs` として fm-plan が `plan-skeleton` に渡す。`config_ref` は fm-plan がそのまま `plan-skeleton` と `check-plan` に渡し、`check-plan` が検査の `input_refs` との一致を照らす。`check-model` が MODULE 名・終端行・cfg の必須項目・cfg の名前が定義済みか・cfg が検査する名前と `tla_property` の一致を静的に照合する（TLC は走らせない。正本は `formal-method-core` の `checks_tla.rs`）。デッドロックを違反にしないなら cfg に `CHECK_DEADLOCK FALSE` を書く。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
     - cfg が検査する名前は `tla_property` の 1 つだけにし、cfg の `CONSTANT` でその名前を置き換えない。ほかの名前を並べるとその違反がこの性質の反例になり、置き換えると別の式を検査して `成功` になる。
     - cfg では日本語をコメントの中だけに書く。TLC が読めない文字の後ろの性質は検査されないまま `成功` になるので、`check-model` が `tla-cfg-text` で止める。出たら、示された行の文字をコメントに移すか、受ける書き方に直す（受ける文字の正本は `checks_tla.rs`）。
     - `.tla` と `.cfg` の組は性質ごとに分け、共通部分は `EXTENDS` する補助の `.tla` に置く。
@@ -54,18 +54,23 @@ disable-model-invocation: true
     - 証明は `by` か `apply … done` で書く。
     - 対象定理は `theorem <名前>: <命題>` の形で 1 度だけ宣言し、`statement` に命題を引用符ごと、引用の中の空白・改行も変えずに写す。
     - 証明が通るか、oracle に頼っていないかは `check-model` では分からない。`run-checks` が確かめる。
+  - `lean4` のモデルは、性質ごとに `query_ref`（対象定理のある `.lean` 1 つ）と `lean_theorem`（対象定理の名前。namespace を含む完全な名前）を持ち、`.lean` と同じディレクトリに `lean-toolchain` を置く。受ける書き方の正本は `formal-method-core` の `checks_lean.rs` で、外れれば `check-model` が欠陥で返す。
+    - `lean-toolchain` は `leanprover/lean4:v<版>` の 1 行にし、版は `formal-method-core probe-tools` が返す `lean` の版にする。環境に無い版を書くと、`run-checks` は導入せず `未実行` にする。
+    - `.lean` は 1 ファイルで完結させ、import は `Init`・`Std` だけにする（Mathlib や補助ファイルは使えない）。
+    - 1 つの性質は 1 つの定理にする。条件が複数あるときは、結論を連言でまとめる。
+    - `sorry`・独自の公理・`native_decide` は使わない。対象の定理がどれかに依存すると、`run-checks` は `成功` にしない（[結果の内訳](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#lean-の実行384)）。証明が通るかは `check-model` では分からない。
 
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
 2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる）。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
-4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
+4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
 
 ## 禁止
 
 - 組合せを自力で「許される・禁止された・対応できていない」に分類しない（`check-model` が決定的に分類する）。
-- 検証ツールを実行しない。自分のモデルを確認済みと書かない。
+- 検証ツールで検査を実行しない（`probe-tools` で版を見るのはよい）。自分のモデルを確認済みと書かない。
 - 出所の量化・否定・順序が 2 通りに読める箇所を独断で決めず、問いにする。
