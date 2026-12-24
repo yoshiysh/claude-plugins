@@ -106,9 +106,9 @@ function stageHandOf(raw, repo, goalContract) {
   if (raw === undefined) return null
   let data
   try { data = JSON.parse(raw) } catch (e) { throw fail(`--stage-hand を JSON として読めない（${e.message}）`) }
-  const SHAPE = '--stage-hand は { frame, runnable, goal_text_rel, basis: { 層: [path] }, targets: { 層: [path] } }'
+  const SHAPE = '--stage-hand は { frame, runnable, goal_text_rel, basis: { 層: [path] }, targets: { 層: [path] }, shared?: [path] }'
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(SHAPE)
-  const extra = Object.keys(data).filter((k) => !['frame', 'runnable', 'goal_text_rel', 'basis', 'targets'].includes(k))
+  const extra = Object.keys(data).filter((k) => !['frame', 'runnable', 'goal_text_rel', 'basis', 'targets', 'shared'].includes(k))
   if (extra.length) throw fail(`${SHAPE}。知らない欄: ${extra.join('・')}`)
   if (!C.isStr(data.frame)) throw fail(`${SHAPE}。frame が空`)
   if (typeof data.runnable !== 'boolean') throw fail(`${SHAPE}。runnable が真偽値でない`)
@@ -125,10 +125,12 @@ function stageHandOf(raw, repo, goalContract) {
   }
   const basisRel = relOf('basis')
   const targetsRel = relOf('targets')
+  if (data.shared !== undefined && (!Array.isArray(data.shared) || data.shared.some((p) => !C.isStr(p)))) throw fail(`${SHAPE}。shared が path の配列でない`)
+  const { shared } = relLayerFiles({ shared: data.shared || [] }, repo, missing, data.goal_text_rel)
   if (missing.length) throw fail('--stage-hand に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
   return {
     frame: data.frame, runnable: data.runnable, goal_text_rel: data.goal_text_rel,
-    basis_rel: basisRel, targets_rel: targetsRel, goal_text: goalText(goalContract),
+    basis_rel: basisRel, targets_rel: targetsRel, ...(data.shared ? { shared_rel: shared } : {}), goal_text: goalText(goalContract),
   }
 }
 // 段の手の読む役に渡す照らす先の規則（Workflow の args の basisRule）。「context は引用に使わない」の例外を basis.quote だけに置く。
@@ -655,7 +657,7 @@ function cmdClaim(o) {
           return {
             id, kind: 'file', unit: { id: a.id, path: a.path, file: a.file, start: a.start, end: a.end },
             lenses: lensesFor(L).map((l) => ({ id: l.id, name: l.name, procedure: l.procedure, ...(C.arr(l.seeds).length ? { principles: C.arr(l.seeds).map((x) => x.principle) } : {}) })),
-            obligations: obligations(L), hints: activeHints, context,
+            obligations: obligations(L), hints: activeHints, context: context.filter((c) => c.id !== id),
             ...rulesFor(L),
             result_path: H.resultPath(P.call_id, w.id, id),
           }
@@ -685,8 +687,9 @@ function cmdQuery(o) {
       if (P.step === 'file') throw fail('ファイルの段は他の役の書き込みを読まないため query を拒む')
       if (P.step === FULL_REVIEW) {
         const scope = fullReviewScope(L)
-        const units = [...scope.read.map((id) => L.assets[id]), ...contextUnits(L)].filter(Boolean).map((a) => ({
-          id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !!a.context,
+        const read = new Set(scope.read)
+        const units = [...scope.read.map((id) => L.assets[id]), ...contextUnits(L).filter((a) => !read.has(a.id))].filter(Boolean).map((a) => ({
+          id: a.id, path: a.path, file: a.file, start: a.start, end: a.end, context: !read.has(a.id),
         }))
         return {
           ok: true,

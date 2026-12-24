@@ -8,19 +8,20 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, sq, stageEntry,
+  listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
-import { STAGE_SPECS, playbookById } from './playbooks.mjs'
+import { CHECK_NEEDS, STAGE_SPECS, playbookById } from './playbooks.mjs'
+import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, settlingRows, versionsMatch,
 } from './stage-driver.mjs'
-import { STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
+import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
 import { itemIn, judgeCompletion } from './completion.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -33,9 +34,9 @@ const KNOWN = {
   init: [
     'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases', 'pr', 'diff',
   ],
-  'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files'],
+  'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files', 'pr', 'diff', 'target'],
   'record-hand': [
     'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
     'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel',
@@ -153,6 +154,7 @@ function readSnapshot(stateDir, L) {
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
     todo,
+    review: todo ? readContract(stateDir, KIND.LOOM_REVIEW, { file: `review-${todo.run}.json` }) : null,
     followups: todo ? followupsOf(stateDir, todo.run) : [],
   }
 }
@@ -488,7 +490,13 @@ export function caseCoverageFor(cases, ownFiles, ownLayer, upstream) {
   return findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: f.path, quote: f.quote }))
 }
 
-function caseCoverageFindings(L, stage, hand) {
+// 同じ指摘は由来の段が違っても 1 つにする（PRD の欠けは、prd の対象としても spec の照らす先としても見つかる）。
+function caseCoverageFindings(L, origins) {
+  const all = origins.flatMap((at) => stageCaseFindings(L, at.stage, at.hand))
+  const seen = new Map(all.map(({ id, ...f }) => [canon(f), f]))
+  return [...seen.values()].map((f, i) => ({ id: `F${i + 1}`, ...f }))
+}
+function stageCaseFindings(L, stage, hand) {
   const cases = (L.cases && L.cases.items) || []
   if (!cases.length) return []
   const ownLayer = (STAGE_SPECS[stage].artifact || [])[0] || stage
@@ -645,7 +653,7 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
 // loom が対象と証拠から自分で計算する機械検査（呼び手の指摘を受けない）。
 const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence'])
 
-function analysisFindings(L, snap, stage, hand, frozen = null) {
+function analysisFindings(L, snap, { stage, hand }, frozen = null) {
   const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
   if (hand === 2) return { findings: analysisDesignFor({ repo: L.repo, file }), notes: [], version: sha16(canon(hashLayerFiles(file ? [file] : []))) }
   const verifyStatus = frozen ? { symptom: frozen.symptom } : snap.verifyStatus
@@ -777,9 +785,9 @@ export function designTraceFor({ required, traceFiles, stateDir }) {
   return done()
 }
 
-function designTraceFindings(L, stateDir, stage, hand) {
+function designTraceFindings(L, stateDir, origins) {
   const required = traceRequiredIds(basisLayerFiles(L, 'spec'))
-  return designTraceFor({ required, traceFiles: handTargetFiles(L, stage, hand).filter((f) => f.endsWith('.json')), stateDir })
+  return designTraceFor({ required, traceFiles: origins.flatMap((at) => handTargetFiles(L, at.stage, at.hand)).filter((f) => f.endsWith('.json')), stateDir })
 }
 
 // goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
@@ -794,8 +802,12 @@ function stageHandOf(L, snap, d) {
     if (layer === 'goal') return request ? [request.path] : []
     // analyze の段の手は分析の設計の現物の参照（repo の中のファイル）に照らす。
     if (layer === 'analysis' && d.stage === 'analyze' && (d.hand === 2 || d.hand === 4)) return analysisRefsOf(L).map((x) => x.rel)
-    const spec = STAGE_SPECS[LAYER_STAGE[layer]]
-    return uniq(((spec && spec.basis) || []).flatMap((b) => (b === 'goal' ? [GOAL_TEXT_REL] : basisLayerFiles(L, b))))
+    return uniq(STAGE_SPECS[LAYER_STAGE[layer]].basis.flatMap((b) => {
+      if (b === 'goal') return [GOAL_TEXT_REL]
+      const files = basisLayerFiles(L, b)
+      // review は渡された層しか持たないので、ファイルの無い層は、その層自身の照らす先に置き換える。
+      return L.review && !files.length ? basisOfLayer(b) : files
+    }))
   }
   const own = STAGE_LAYERS[d.stage] || []
   const targetOfLayer = (layer) => {
@@ -803,14 +815,121 @@ function stageHandOf(L, snap, d) {
     if (own.includes(layer)) return uniq(handTargetFiles(L, d.stage, d.hand))
     return (L.layer_files && L.layer_files[layer]) || []
   }
+  const basis = Object.fromEntries(LAYER_IDS.map((l) => [l, basisOfLayer(l)]))
   return {
     frame: `${d.versions.basis}|${d.versions.check}`,
-    runnable: d.hand === 4 && STAGE_SPECS[d.stage]?.checks?.hand4?.repro === true,
+    runnable: d.hand === 4 && (L.stage_specs || STAGE_SPECS)[d.stage]?.checks?.hand4?.repro === true,
     goal_text_rel: GOAL_TEXT_REL,
-    basis: Object.fromEntries(LAYER_IDS.map((l) => [l, basisOfLayer(l)])),
+    basis,
     targets: Object.fromEntries(LAYER_IDS.map((l) => [l, targetOfLayer(l)])),
+    ...(L.review ? { shared: sharedFiles(L, basis) } : {}),
   }
 }
+// 対象であり、対象を持つ別の層の照らす先でもあるファイル。audit は path の重なりから推さず、この印だけで参照としても渡す。
+function sharedFiles(L, basis) {
+  const used = new Set(LAYER_IDS.filter((l) => L.layer_files[l].length).flatMap((l) => basis[l]))
+  return L.stage_artifacts['check:generate'].filter((f) => used.has(f))
+}
+// LLM の手が audit に渡すもの。review の対象は loom が決めるので、ファイルの一覧も返す（goal の本文は audit が名前で読む）。
+function auditOf(L, snap, d) {
+  const hand = { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d) }
+  if (!L.review) return hand
+  const target = L.stage_artifacts['check:generate']
+  return { ...hand, target, context: uniq(Object.values(hand.stage_hand.basis).flat()).filter((f) => f !== GOAL_TEXT_REL && !target.includes(f)) }
+}
+
+// ---------------- review の対象の契約（LOOM_REVIEW） ----------------
+
+const isReview = (playbook) => playbookById(playbook).stages.includes('check')
+const absIn = (L, f) => path.resolve(L.repo, f.path)
+const hashOf = (f) => hashFiles([f])[f]
+
+// CHECK_NEEDS の前提ごとの、欠けている理由（そろっていれば null）。
+const REVIEW_NEEDS = {
+  cases: ({ L }) => (L.cases ? null : '--cases（依頼文を覆う場合の manifest）が無い'),
+  design: ({ design }) => (design ? null : '設計の契約（out/design/design.json）が無い'),
+  test_design: ({ testDesign }) => (testDesign ? null : 'テストの設計の契約（out/test/design.json）が無い'),
+  spec_ids: ({ specs }) => (specIdsOf(specs).length ? null : 'ID の宣言行を持つ仕様が無い'),
+  trace: ({ targets }) => (targets.some((t) => t.layer === 'design' && (readJson(t.abs) || {}).schema === TRACE_SCHEMA) ? null : `対象の design の層に ${TRACE_SCHEMA} の JSON が無い`),
+  analysis: ({ stateDir, targets }) => analyzePathProblem(stateDir, 'analysis', targets.filter((t) => t.layer === 'analysis').map((t) => t.abs)),
+  argv: ({ L }) => (L.checks.length || L.test ? null : '--check も --test も無い'),
+  exec: ({ L }) => (L.executable ? null : '--no-exec で始めた'),
+}
+
+function reviewSourceOf(o) {
+  return parseReviewSource({ pr: o.pr, diff: o.diff, target: o.target && o.target.map((p) => path.resolve(p)) })
+}
+
+// 今回渡された --layer-files のうち、対象に無いものは照らす先の prd・spec だけを受ける。
+function resolveReview(repo, source, given) {
+  const found = resolveReviewTarget({ repo, source })
+  for (const [layer, files] of Object.entries(given || {})) {
+    if (layer === 'goal' && files.length) throw new LedgerError('review は --layer-files の goal を受けない（goal の文書は --request に渡す）')
+    const outside = ['prd', 'spec'].includes(layer) ? [] : files.filter((f) => !found.files.includes(path.relative(repo, f)))
+    if (outside.length) throw new LedgerError(`--layer-files.${layer} のファイルが review の対象に無い（対象の外から参照にできるのは prd・spec だけ）: ${outside.join('、')}`)
+  }
+  return found
+}
+
+function reviewContractOf(L, stateDir, { source, given, run }) {
+  const found = resolveReview(L.repo, source, given)
+  const design = readContract(stateDir, KIND.DESIGN)
+  const testDesign = readContract(stateDir, KIND.TEST_DESIGN)
+  // 台帳から使うのは prd・spec だけ（前の run のほかの層は、今の対象の種類を決めない）。review に渡した層と、そこに挙げた path は渡した側が勝つ。
+  const claimed = new Set(Object.values(L.review_layer_files || {}).flat())
+  const fromBoard = (files) => uniq(files).filter((f) => !claimed.has(f))
+  const board = L.layer_files || {}
+  const known = { prd: fromBoard(board.prd || []), spec: fromBoard([...(board.spec || []), ...(L.sources.spec ? [L.sources.spec] : [])]), ...L.review_layer_files, goal: [] }
+  const layerFiles = Object.fromEntries(Object.entries(known).map(([l, fs]) => [l, fs.map((f) => path.relative(L.repo, f))]))
+  const { targets, undetermined } = classifyFiles({ files: found.files, layerFiles, design, testDesign })
+  const names = [...undetermined, ...found.special].sort()
+  if (!targets.length) {
+    throw new LedgerError(`種類の決まった対象が 1 つも無い（種類を決められなかったファイル: ${names.join('、') || '無し'}。削除されたファイル: ${found.removed.join('、') || '無し'}）。--layer-files '{"<層>":["<path>"]}' で種類を指定する`)
+  }
+  const isTarget = new Set(targets.map((t) => t.path))
+  const refs = ['prd', 'spec'].flatMap((layer) => (layerFiles[layer] || []).filter((p) => !isTarget.has(p)).map((p) => ({ path: p, layer })))
+  const stamp = (f) => {
+    const sha = hashOf(absIn(L, f))
+    if (sha === null) throw new LedgerError(`review の参照が読めない: ${f.path}。expand-todo --layer-files '{"${f.layer}":["<path>"]}' でその層を渡し直す（照らす先にしないなら空の配列を渡す）`)
+    return { ...f, sha }
+  }
+  // 前提の確認は参照の本文を読むので、読めない参照をその前に拒む。
+  const stamped = { targets: targets.map(stamp), refs: refs.map(stamp) }
+  const at = { L, stateDir, design, testDesign, targets: targets.map((t) => ({ ...t, abs: absIn(L, t) })), specs: [...targets, ...refs].filter((f) => f.layer === 'spec').map((f) => absIn(L, f)) }
+  const lacking = (check) => (CHECK_NEEDS[check] || []).map((n) => REVIEW_NEEDS[n](at)).filter(Boolean).join('。') || null
+  const { checks, not_run } = deriveCheckSpec({ layers: targets.map((t) => t.layer), stageSpecs: STAGE_SPECS, lacking })
+  return { schema: 1, run, source: found.source, ...stamped, undetermined: names, removed: found.removed, checks, not_run }
+}
+
+// review の間、検査の計算に渡す台帳の読み取り用の写し。層のファイルを契約の対象と参照だけにし、前の run の生成物を混ぜない。
+// 保存するのは元の台帳だけ。review でない run では台帳をそのまま返す。
+function reviewView(L, snap) {
+  if (!snap.todo || !snap.todo.items.some((i) => i.stage === 'check')) return L
+  const review = snap.review
+  if (!review) throw new LedgerError(`review の対象の契約（out/loom/review-${snap.todo.run}.json）が無い（record-hand --cancel で run を取り消し、expand-todo からやり直す）`)
+  const files = [...review.targets, ...review.refs]
+  const reasons = new Map(review.not_run.map((x) => [x.check, x.reason]))
+  const { spec } = deriveCheckSpec({ layers: review.targets.map((t) => t.layer), stageSpecs: STAGE_SPECS, lacking: (check) => reasons.get(check) ?? null })
+  return {
+    ...L,
+    review,
+    layer_files: Object.fromEntries(LAYER_IDS.map((l) => [l, files.filter((f) => f.layer === l).map((f) => absIn(L, f))])),
+    stage_artifacts: { 'check:generate': uniq(files.map((f) => absIn(L, f))) },
+    stage_specs: { ...STAGE_SPECS, check: spec },
+  }
+}
+
+// 検査を計算する段と手。review は契約の由来を使い、契約に無い検査の手を受けない。
+function originsOf(L, stage, hand, check) {
+  if (!L.review) return [{ stage, hand }]
+  const found = L.review.checks.find((c) => c.check === check)
+  if (!found) throw new LedgerError(`この review で流す検査でない: ${check}`)
+  return found.origins
+}
+
+// 契約の後に変わった対象と参照。途中で変わった物の結果を、前の結果と混ぜない。
+const changedReviewFiles = (L) => (L.review ? [...L.review.targets, ...L.review.refs].filter((f) => hashOf(absIn(L, f)) !== f.sha).map((f) => f.path) : [])
+const changedReviewStop = (H, L, snap, b, files) => evidenceStop(H, L, snap, b, [`review の対象か参照が、expand-todo の後に変わった: ${files.join('、')}`, CHANGED_REVIEW_ADVICE.answer_with], { changed_review: true })
 
 function computeVersions(L, snap, { stage, hand, subkind, check = null, historical = false }) {
   const spec = STAGE_SPECS[stage]
@@ -846,9 +965,11 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
       // 場合の照合だけが場合の固定を条件に持つ（他の検査の指紋は変えない）。
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
       // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
-      ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, stage, hand).version } : {}),
+      ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, originsOf(L, stage, hand, 'design_trace')).version } : {}),
+      // 同じ黒板の次の review が、前の対象の計画と検査を使い回さない。
+      ...(L.review ? { review: L.review } : {}),
       // 既存の分析の照合は verify の症状の行と証拠のファイルの版を条件に持つ。
-      ...((check || subkind) === 'analysis_evidence' || (check || subkind) === 'machine:analysis_evidence' ? { analysis_evidence: analysisFindings(L, snap, stage, hand, frozen).version } : {}),
+      ...((check || subkind) === 'analysis_evidence' || (check || subkind) === 'machine:analysis_evidence' ? { analysis_evidence: analysisFindings(L, snap, originsOf(L, stage, hand, 'analysis_evidence')[0], frozen).version } : {}),
     }))
   }
   return { goal: goalVer, basis, target, check: checkHash }
@@ -869,7 +990,11 @@ function cmdInit(o) {
   const criteria = o.criteria ? resolveExistingFile(o.criteria, '--criteria') : null
   const constraints = o.constraints ? resolveExistingFile(o.constraints, '--constraints') : null
   const inputs = (o.input || []).map((p) => resolveExistingFile(p, '--input'))
-  const targets = (o.target || []).map((p) => resolveExistingFile(p, '--target'))
+  const review = playbook !== null && isReview(playbook)
+  if (!review && (o.pr !== undefined || o.diff !== undefined)) throw new LedgerError('--pr・--diff は playbook review だけが受ける')
+  if (review && spec) throw new LedgerError('playbook review は --spec を受けない（照らす先の仕様は --layer-files の spec に渡す。--spec は goal が全項目を受け止める材料になる）')
+  const reviewSource = review ? reviewSourceOf(o) : null
+  const targets = review ? [] : (o.target || []).map((p) => resolveExistingFile(p, '--target'))
   if ((mode === 'update' || mode === 'review') && !targets.length) throw new LedgerError(`mode ${mode} には --target が 1 件以上要る`)
   const checks = parseChecks(o.check)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
@@ -877,6 +1002,8 @@ function cmdInit(o) {
   const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
   const executable = !o['no-exec']
   const layerFiles = parseLayerFiles(o['layer-files']) || {}
+  // 契約は goal を固定した後の expand-todo が書く。ここでは解けない対象を、黒板を作る前に拒む。
+  if (review) resolveReview(repo, reviewSource, layerFiles)
   let cases = null
   if (o.cases !== undefined) {
     if (!playbook) throw new LedgerError('--cases は playbook の run だけが受ける')
@@ -905,7 +1032,8 @@ function cmdInit(o) {
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles })
+    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles: review ? {} : layerFiles })
+    if (review) Object.assign(L, { review_source: reviewSource, review_layer_files: layerFiles })
     // analyze の段の生成物は out/analyze/ に置く（docs/design/loom-playbook.md「黒板と run」）。手 2 は分析の設計、手 4 は既存の分析を照らす。
     applyAnalyzeDefaults(stateDir, L, playbook, L.layer_files && L.layer_files.analysis)
     if (cases) {
@@ -1148,7 +1276,7 @@ function loadLedger(H) {
 // probe の手（段の中の打ち切りと並べ直しの打ち切り）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
 // （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
 const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : isProbeSubject(u.subject) ? 'probe' : null)
-const childOf = (snap) => ({ start, rows }) => settlingRows({ start, rows, snap })
+const childOf = (snap, stageSpecs) => ({ start, rows }) => settlingRows({ start, rows, snap, stageSpecs })
 // 手の同一性: 同じ前半の手が開いていればその subject、無ければ確定した subject の種類の数 + 1 の番号。
 function callSubject(H, d) {
   const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
@@ -1187,6 +1315,12 @@ function carryItems(H, L) {
   for (const row of want.slice(have.length)) H.record(row)
 }
 
+// 展開し直すと今の run へ引き継がれる事項の行があるか。
+function heldItems(H, L, b) {
+  const rows = b.ended ? (b.end_state === 'cancelled' ? H.runOf('loom').rows : []) : cancelledBefore(H, L).slice(0, 1).flatMap((r) => r.rows)
+  return rows.some((r) => RUN_ROW_CLASSES.item.includes(r.kind))
+}
+
 function cmdExpandTodo(o) {
   const stateDir = need(o, 'state')
   const skips = parseSkipArgs(o.skip)
@@ -1206,7 +1340,16 @@ function cmdExpandTodo(o) {
     if (!b.ended && L.run_todos && L.run_todos[b.run_id] !== undefined) {
       throw new LedgerError(`今の run（${b.run_id}）には既に todo-${L.run_todos[b.run_id]}.json が展開されている`)
     }
-    if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
+    const review = isReview(nextPlaybook)
+    const givenSource = ['pr', 'diff', 'target'].some((k) => o[k] !== undefined)
+    if (!review && givenSource) throw new LedgerError('--pr・--diff・--target は playbook review の展開だけが受ける')
+    if (review && !isReview(L.playbook) && heldItems(H, L, b)) {
+      throw new LedgerError('取り消した run から引き継ぐ事項があるので、playbook review に切り替えられない（引き継ぎは直前から続く取り消しだけを見るので、間に review を挟むと失われる）。元の playbook で続けるか、新しい stateDir で始める')
+    }
+    // review に渡した層のファイルは、照らす先を共有する他の playbook の run に混ぜない。
+    const layerField = review ? 'review_layer_files' : 'layer_files'
+    if (extraLayerFiles) L[layerField] = { ...(L[layerField] || {}), ...extraLayerFiles }
+    if (review && (givenSource || !L.review_source)) L.review_source = reviewSourceOf(o)
     applyAnalyzeDefaults(stateDir, L, nextPlaybook, null)
     const existingArtifacts = new Set(o.artifact || [])
     for (const [layer, files] of Object.entries(L.layer_files || {})) {
@@ -1226,6 +1369,7 @@ function cmdExpandTodo(o) {
       run: nextTodoRun,
     })
     if (res.problems) throw new LedgerError(`todo の展開が機械検査に通らなかった: ${res.problems.join(' / ')}`, { problems: res.problems })
+    const contract = review ? reviewContractOf(L, stateDir, { source: L.review_source, given: extraLayerFiles, run: nextTodoRun }) : null
 
     if (b.ended) H.continueRun()
     // 引き継ぎは todo の展開より前に終える。展開の後では、途中で終わった引き継ぎを expand-todo で続けられない。
@@ -1237,13 +1381,15 @@ function cmdExpandTodo(o) {
     L.stopped = null
     L.disclosed_findings = []
 
+    // 対象の契約の無い review の todo を残さないよう、契約を先に書く。
+    if (contract) H.writeContract(`review-${nextTodoRun}.json`, contract)
     H.writeContract(`todo-${nextTodoRun}.json`, res.todo)
     if (res.skipped.length) {
       const summary = res.skipped.map((s) => `${s.stage}(${s.reason})`).join(' / ')
       H.decide(L, { kind: 'mode', decision: `段を外した: ${summary}`, pointers: [`path:${L.sources.goal}`] })
     }
     persist(H, L, { ...snap, todo: res.todo })
-    return { ok: true, run_id: cur.run_id, todo_run: nextTodoRun, playbook: L.playbook, todo: res.todo, skipped: res.skipped }
+    return { ok: true, run_id: cur.run_id, todo_run: nextTodoRun, playbook: L.playbook, todo: res.todo, skipped: res.skipped, ...(contract ? { review: contract } : {}) }
   }))
 }
 
@@ -1252,6 +1398,15 @@ function entryOf(o, todo, stage) {
   const entry = o.entry !== undefined ? Number(o.entry) : stageEntry(todo, stage)
   if (!Number.isInteger(entry) || entry < 1) throw new LedgerError(`段 ${stage} の entry が定まらない`)
   return entry
+}
+
+// 証拠不足の一時停止。未確定の手は確定させず、run も終えない。
+function evidenceStop(H, L, snap, b, reasons, extra = {}) {
+  const d = { stop: 'blocked', cause: 'insufficient_evidence', ...extra, reasons, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
+  L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons: d.reasons }
+  L.report = buildReport(L, snap, d)
+  persist(H, L, snap)
+  return { ok: true, stop: 'blocked', cause: 'insufficient_evidence', run_id: b.run_id, reasons: d.reasons, report: L.report }
 }
 
 function cmdRecordHand(o) {
@@ -1301,17 +1456,16 @@ function cmdRecordHand(o) {
 
     if (o['insufficient-evidence']) {
       // 証拠不足は findings を書かず、周にも数えない。未確定の手は unsettled のまま残る。
-      const reason = o.reason || '必須検査の証拠が不足している'
-      const d = { stop: 'blocked', cause: 'insufficient_evidence', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
-      L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons: d.reasons }
-      L.report = buildReport(L, { ...snap, todo }, d)
-      persist(H, L, { ...snap, todo })
-      return { ok: true, stop: 'blocked', cause: 'insufficient_evidence', run_id: b.run_id, reasons: d.reasons, report: L.report }
+      return evidenceStop(H, L, snap, b, [o.reason || '必須検査の証拠が不足している'])
     }
 
     if (!todo) throw new LedgerError('todo が展開されていない（先に expand-todo を流す）')
     const stage = need(o, 'stage')
     if (o.hand === 'probe') return recordProbe(H, L, snap, b, o, stage, stateDir)
+    const V = reviewView(L, snap)
+    const changed = changedReviewFiles(V)
+    if (changed.length) return changedReviewStop(H, L, snap, b, changed)
+    if (V.review && (o['layer-files'] !== undefined || o['target-files'] !== undefined)) throw new LedgerError('review の対象と参照は expand-todo で決まる（record-hand は --layer-files・--target-files を受けない）')
     const hand = Number(need(o, 'hand'))
     if (![1, 2, 3, 4].includes(hand)) throw new LedgerError(`--hand は 1・2・3・4 のどれか: ${o.hand}`)
     const subkind = need(o, 'subkind')
@@ -1361,12 +1515,13 @@ function cmdRecordHand(o) {
     let traceInfo = null
     if (loomWrites) {
       let rawFindings
+      const origins = originsOf(V, stage, hand, checkName)
       if (computed && checkName === 'design_trace') {
-        const t = designTraceFindings(L, stateDir, stage, hand)
+        const t = designTraceFindings(V, stateDir, origins)
         rawFindings = t.findings
         traceInfo = { findings: t.findings.length, required: t.required.map((r) => r.id), rework: t.rework }
         // 読めない印は照合していない。指摘 0 件を検査済みとして扱わず、報告に未検査と開示する。
-        const unreadable = traceUnreadableMarks(basisLayerFiles(L, 'spec'))
+        const unreadable = traceUnreadableMarks(basisLayerFiles(V, 'spec'))
         if (unreadable.length) {
           const note = `仕様→設計→性質→証拠の照合（design_trace）は次の行の印を読めず未検査: ${unreadable.map((u) => `${u.path}:${u.line}`).join('、')}。受ける形は、行頭か箇条書き（-・*）か見出し（#〜######）の記号の直後の ID（例 SP-PAY-001）と、その直後の [${TRACE_KINDS.join('|')}]`
           if (!L.notes.includes(note)) L.notes.push(note)
@@ -1377,11 +1532,11 @@ function cmdRecordHand(o) {
           if (!L.notes.includes(note)) L.notes.push(note)
         }
       } else if (computed && (checkName === 'analysis_design' || checkName === 'analysis_evidence')) {
-        const a = analysisFindings(L, snap, stage, hand)
+        const a = analysisFindings(V, snap, origins[0])
         rawFindings = a.findings
         for (const note of a.notes) if (!L.notes.includes(note)) L.notes.push(note)
       } else if (computed) {
-        rawFindings = caseCoverageFindings(L, stage, hand)
+        rawFindings = caseCoverageFindings(V, origins)
         caseCount = rawFindings.length
         // --cases の無い run では場合を照らしていない。指摘 0 件を場合の検査済みとして扱わず、報告に未検査と開示する。
         if (!(L.cases && L.cases.items && L.cases.items.length)) {
@@ -1395,7 +1550,7 @@ function cmdRecordHand(o) {
       }
       // impl_tests（verify の full）の指摘は層を impl に固定した上で書く。
       const normalized = rawFindings.map((f) => {
-        if (stage !== 'impl' || checkName !== 'impl_tests') return { ...f, severity: 'block' }
+        if (checkName !== 'impl_tests') return { ...f, severity: 'block' }
         const r = resolveTestFailureFinding(f)
         if (r.problem) throw new LedgerError(r.problem)
         return r.finding
@@ -1408,7 +1563,7 @@ function cmdRecordHand(o) {
     }
 
     const subject = handSubject(runRows, openHandsOf(runRows), { stage, entry, round, hand, subkind })
-    const versions = computeVersions(L, snap, { stage, hand, subkind, check: checkName })
+    const versions = computeVersions(V, snap, { stage, hand, subkind, check: checkName })
     if (stage === 'analyze' && (hand === 2 || hand === 4)) freezeAnalyze(L, snap, hand)
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
@@ -1668,7 +1823,13 @@ function cmdNext(o) {
     const L = loadLedger(H)
     const snap = readSnapshot(stateDir, L)
     if (L.playbook) {
-      if (!b.ended) H.settleOwn({ peerOf, childOf: childOf(snap) })
+      if (!b.ended) {
+        // 今の run の todo が黒板に在るときだけ照らす（前の review の対象は、終わった後に直されていてよい）。
+        const V = snap.todo && L.run_todos && L.run_todos[b.run_id] === snap.todo.run ? reviewView(L, snap) : L
+        const changed = changedReviewFiles(V)
+        if (changed.length) return changedReviewStop(H, L, snap, b, changed)
+        H.settleOwn({ peerOf, childOf: childOf(snap, V.stage_specs) })
+      }
       return nextPlaybookHand(H, L, snap, stateDir, b)
     }
     // 終わった run の後は判断し直す。終わりと同じ停止なら行を足さず、違えば最初の書き込みの前に同じ親の下へ新しい run を開く。
@@ -1719,6 +1880,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     return { ok: true, stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons, report: L.report }
   }
 
+  const V = reviewView(L, snap)
   for (;;) {
     const findings = readFindings(stateDir)
     const run = H.runOf('loom')
@@ -1729,12 +1891,13 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       findings,
       runRows,
       openHands,
-      currentVersions: (ctx) => computeVersions(L, snap, ctx),
+      currentVersions: (ctx) => computeVersions(V, snap, ctx),
+      stageSpecs: V.stage_specs,
       openQuestions: openHuman(L),
       agentsTotal: totalAgents(snap),
       maxAgentsTotal: L.config.max_agents_total,
     })
-    const d = haltedHand(decided, { openHands, runRows, snap }) || decided
+    const d = haltedHand(decided, { openHands, runRows, snap, stageSpecs: V.stage_specs }) || decided
 
     if (d.action === 'round_end') {
       // 並べ直しの出来事の行は todo より先に書く。todo の後では止まった周を判断し直さず、途中で終わると行を足せない。
@@ -1805,7 +1968,11 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     }
 
     // 全ての段が終わっても、解決していない事項（訂正・解除で開き直したものと保留）が残れば完了にしない（T7・T8・T9）。
-    if (d.action === 'stop' && d.stop === 'complete') {
+    // review は合否を決めないので照らさず、指摘を報告に載せる。
+    if (d.action === 'stop' && d.stop === 'complete' && V.review) {
+      d.review_records = findings.filter((r) => r.data.run === todo.run)
+      d.review_queries = listContracts(stateDir, KIND.PROBE_QUERY).map((q) => q.data)
+    } else if (d.action === 'stop' && d.stop === 'complete') {
       const stale = staleAuditStop(L, snap, todo, runRows, findings)
       const j = stale || completionStop(H, L, snap)
       if (j.stop === 'complete') d.conditional = j.conditional
@@ -1881,7 +2048,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.skill ? { skill: d.skill } : {}),
       ...(d.open_findings ? { open_findings: d.open_findings } : {}),
       versions: d.versions,
-      ...(d.method === 'llm' ? { audit: { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d) } } : {}),
+      ...(d.method === 'llm' ? { audit: auditOf(V, snap, d) } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
       ...(d.means ? { means: d.means } : {}),
       // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。
