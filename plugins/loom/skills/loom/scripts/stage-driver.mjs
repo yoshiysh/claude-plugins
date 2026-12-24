@@ -326,6 +326,9 @@ function missingRecord({ stage, entry, round, hand, check }) {
 
 // ---------------- 手の確定と、子の停止 ----------------
 
+// playbook の LLM の検査の手が audit に渡す phase。
+export const auditPhaseOf = ({ stage, hand }) => `${stage}-h${hand}`
+
 // 手を担うスキルと、その audit の phase。mode と goal の手は開始の行の skill:、playbook の手は段の data から導く。
 // skills が空の手（loom の機械検査・probe）は record-hand だけが確定する。
 function handOwners(start, stageSpecs) {
@@ -333,7 +336,7 @@ function handOwners(start, stageSpecs) {
   if (called.length) return { skills: called, phase: start.stage, mode: true }
   const spec = stageSpecs[start.stage] || {}
   const hand = Number(refVal(start.refs, 'hand:'))
-  const phase = `${start.stage}-h${hand}`
+  const phase = auditPhaseOf({ stage: start.stage, hand })
   const maker = { 1: spec.designer, 3: spec.generator }[hand]
   if (maker) return { skills: maker.skills || [maker.skill], phase, mode: false }
   const c = checkHandsOf(spec).find((x) => x.hand === hand && x.subkind === refVal(start.refs, 'subkind:'))

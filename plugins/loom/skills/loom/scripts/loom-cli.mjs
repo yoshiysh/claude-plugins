@@ -15,7 +15,7 @@ import {
 import { STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, settlingRows, versionsMatch,
 } from './stage-driver.mjs'
 import { STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
@@ -1651,7 +1651,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.skill ? { skill: d.skill } : {}),
       ...(d.open_findings ? { open_findings: d.open_findings } : {}),
       versions: d.versions,
-      ...(d.method === 'llm' ? { audit: { phase: `${d.stage}-h${d.hand}`, stage_hand: stageHandOf(L, snap, d) } } : {}),
+      ...(d.method === 'llm' ? { audit: { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d) } } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
       ...(d.means ? { means: d.means } : {}),
       // probe の手: 打ち切った試行、起動する probe の問いと手順（docs/design/loom-playbook.md「手段を変える」）。

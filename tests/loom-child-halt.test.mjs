@@ -6,9 +6,10 @@ import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { LOOM_CHECKS, findingsFile, openLedger } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, LOOM_CHECKS, findingsFile, openLedger, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { skillFile } from '../plugins/loom/skills/ledger/scripts/test-harness.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import * as A from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import * as D from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as I from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
@@ -293,6 +294,77 @@ test('needs_input（実験で決まる問いだけ）: design は needs_input �
   await designTo(s, 'complete')
   expectHand(next(s), HAND2_FIRST)
   expectSettled(s, HAND1, childRows(s, HAND1, 'design').filter((r) => r.state === 'complete'))
+})
+
+const VALUE = { id: 'Q1', kind: 'value', question: '終了コードの拡張を許すか', why_value_judgment: '好みの判断', options: ['はい', 'いいえ'], has_recommendation: true, recommendation: 'いいえ', evidence: 'goal の C1', risk: '後の追加で破壊的変更になる' }
+// 自律判断を loom に記録し、子の answer に渡す文面を返す。
+function judge(s, id, question, [chosen, rejected]) {
+  loom(s, 'record-hand', '--judgment', JSON.stringify({ id, question, step: 'judgment', chosen, rejected: [rejected], grounds: ['goal の C1'], assumptions: ['互換を優先する'], impact: '後の段の成果物が変わる' }))
+  return `自律判断（利用者の回答ではない。loom の判断 ${id}）: ${chosen}`
+}
+test('needs_input（価値の問いと、実験で決まらなかった問い）: 自律判断を loom に記録しただけでは手 1 は閉じず、design の answer に渡すと文面が詳細設計の役の answers に逐語で届き、design の complete で手 1 が確定して手 2 へ進む', async (t) => {
+  const s = atHand1(t)
+  designInit(s)
+  const { stop } = await D.drive(s.state, { arch: ({ inputs }) => ({ ...D.defaultArch(inputs), questions: [VALUE, EXPERIMENT] }) }, { out: s.dir })
+  assert.equal(stop && stop.stop, 'needs_input')
+  const experiments = () => readJson(path.join(s.state, 'out/design/status.json')).experiments.map((e) => e.id)
+  const [tried, ...others] = experiments()
+  assert.deepEqual(others, [])
+  D.putExperimentResults(s.state, [{ id: tried, status: 'undecided', option: null, observed: '', summary: '動かしても決まらない', evidence: [] }])
+  design(s, 'experiment')
+  assert.equal(design(s, 'next').stop, 'needs_input')
+  assert.deepEqual(experiments(), [], '決まらなかった問いは experiments から外れる')
+  const halted = () => {
+    const n = next(s)
+    expectHalt(s, n, { stop: 'needs_input', skill: 'design', hand: 1, subject: HAND1 })
+    return n.questions.map((q) => q.id)
+  }
+  const ids = halted()
+  assert.equal(ids.length, 2)
+  assert.ok(ids.includes(tried))
+  const value = ids.find((x) => x !== tried)
+  const texts = { [value]: judge(s, 'J1', VALUE.question, ['いいえ', 'はい']), [tried]: judge(s, 'J2', EXPERIMENT.question, ['使えない', '使える']) }
+  assert.deepEqual(halted(), ids)
+  for (const id of ids) design(s, 'answer', '--id', id, '--text', texts[id])
+  const seen = []
+  const done = await D.drive(s.state, { spec: ({ inputs }) => { seen.push(Object.fromEntries(inputs.answers.map((x) => [x.target, x.text]))); return D.defaultSpec(inputs) } }, { out: s.dir })
+  assert.equal(done.stop && done.stop.stop, 'complete')
+  assert.ok(seen.length > 0)
+  for (const x of seen) assert.deepEqual(x, texts)
+  expectHand(next(s), HAND2_FIRST)
+  expectSettled(s, HAND1, childRows(s, HAND1, 'design').filter((r) => r.state === 'complete'))
+})
+
+// 指摘の無い audit の全体の段の問いに、全て通る判定を返す probe の答え。
+function auditProbe(q, file) {
+  const quote = readFileSync(file, 'utf8').split('\n').find((l) => l.trim() && !l.startsWith('#'))
+  const verdicts = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }
+  return {
+    schema: 1, bundle_id: q.bundle_id, undecided: [], groups: q.group.enabled ? { groups: [], unassigned: [] } : null,
+    judgments: q.intents.map((it) => ({ intent_id: it.id, key: it.key, verdict: verdicts[it.kind], summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: [], confirm: null })),
+  }
+}
+test('needs_input（audit の計画役の質問）: 本物の audit が LLM の手の途中で質問を出すと手は未確定で、自律判断を audit の answer に渡して complete にすると手が確定する', async (t) => {
+  const s = atHand1(t)
+  await designDone(s)
+  const { audit: { phase, stage_hand: stageHand }, stage } = recordTo(s, LLM2)
+  const target = path.join(s.state, 'out/design/docs/_architecture.md')
+  ok(A.cli('init', '--state', s.state, '--repo', s.repo, '--target', target, '--phase', phase, '--stage', stage, '--stage-hand', JSON.stringify(stageHand)), 'audit init')
+  const asked = await A.drive(s.state, { plan: ({ inputs }) => ({ ...A.defaultPlan(inputs), questions: [VALUE] }) }, { out: s.dir })
+  assert.deepEqual([asked.stop && asked.stop.stop, asked.stop && asked.stop.reasons], ['needs_input', ['計画役が利用者への質問を出した']])
+  const n = next(s)
+  expectHalt(s, n, { stop: 'needs_input', skill: 'audit', hand: 2, subject: LLM2 })
+  assert.deepEqual(n.questions.map((q) => q.id), [VALUE.id])
+  const text = judge(s, 'J1', VALUE.question, ['いいえ', 'はい'])
+  ok(A.cli('answer', '--state', s.state, '--id', VALUE.id, '--text', text), 'audit answer')
+  expectHand(next(s), LLM2)
+  expectOpen(s, LLM2)
+  const given = []
+  const done = await A.drive(s.state, { full_review: ({ inputs }) => { given.push(inputs.constraints.map((c) => c.text).join(' ')); return A.defaultFullReview() } }, { out: s.dir, onProbe: (n) => auditProbe(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), target) })
+  assert.equal(done.stop && done.stop.stop, 'complete', JSON.stringify(done.stop || done.probe))
+  assert.ok(given.length && given.every((x) => x.includes(text)), `全文レビューの役の制約に答えの文面が届く: ${given[0]}`)
+  next(s)
+  expectSettled(s, LLM2, childRows(s, LLM2, 'audit').filter((r) => r.state === 'complete'))
 })
 
 // ---------------- 3. 別のスキル ----------------

@@ -838,7 +838,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 - **`own` の持ち主（loom・retro）だけの口。** ほかの持ち主が呼ぶと `LedgerError`。
   - `ownRun() → { run_id, run_dir, ended, stopped, end_state }`: 親の参照に頼らず自分の束縛から読む。束縛が無いか `run_id` が null なら `cause: run_ref_missing`、先が読めなければ読み出しの cause のまま投げる。
   - `guard(fn)`: `fn` が `run_record_failed`・`run_ref_broken`・`run_ref_missing`・`ledger_load` のどれかの cause で投げたら、次の手に進まず `{ ok: true, stop: 'blocked', cause, reasons: [message] }` を返す。ほかの例外はそのまま投げる。
-  - `settleOwn({ peerOf, childOf })`: 自分の run の開いている手（`openHandsOf`）ごとに確定を探して `settle` の行（`versions` は最後の開始の行のもの）を `stop` で足す。どちらの引数も関数でなければ `LedgerError`。
+  - `settleOwn({ peerOf, childOf })`: 自分の run の開いている手（`openHandsOf`）ごとに確定を探して `settle` の行（`versions` は最後の開始の行のもの）を `stop` で足す。`peerOf`・`childOf` の一方でも関数でなければ `LedgerError`。
     - `peerOf(hand)` が持ち主の名前を返せば、その持ち主の run が手の最初の開始より後に始まり、最後の終わりか停止の行の `state` が `complete` のときだけ、その行で確定する（`refs: [run:<run ID>]`）。
     - null なら `childOf({ hand, start, rows })` が返した行の全てで確定する（`refs` は行ごとの `child:<seq>`、`state` は `seq` が最後の行のもの）。`start` は最後の開始の行、`rows` は手の最初の開始より後の子の終わりか停止の行（`attempt` が `<手の attempt>/` で始まり、`subject` が `:accept` で終わらないもの）。どのスキルのどの行で終えたとみなすかは呼び手が決め、ledger はスキルの名前を持たない。
     - 見つからない手（`childOf` が `[]` を返した手を含む）は未確定のまま残す。追記の失敗は `run_record_failed` で投げる。
