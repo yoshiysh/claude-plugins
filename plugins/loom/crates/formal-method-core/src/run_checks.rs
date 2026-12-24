@@ -522,8 +522,8 @@ impl EvaluatedCheck {
             return None;
         }
         let payload = &record["payload"];
-        // 検証器が無くて書いた記録は結果でない。環境が整ったら流し直す
-        if !payload["unavailable_reason"].is_null() {
+        // 始められなかった理由（検証器・依存先・依頼元の上限など）は指紋に入らず、次の実行で消えていることがある
+        if payload["verdict"] == "未実行" && payload["end"]["started"] == false {
             return None;
         }
         if let Some(a) = admitted
@@ -533,6 +533,22 @@ impl EvaluatedCheck {
         }
         payload["verdict"].as_str().map(String::from)
     }
+}
+
+/// 依存先が先になるように並べる。それ以外は計画順を保ち、循環とその後段は計画順で最後に置く。
+fn dependencies_first(mut checks: Vec<EvaluatedCheck>) -> Vec<EvaluatedCheck> {
+    let mut waiting: BTreeSet<String> = checks.iter().map(|c| c.item.id.clone()).collect();
+    let mut ordered = Vec::with_capacity(checks.len());
+    while let Some(i) = checks
+        .iter()
+        .position(|c| c.item.depends_on.iter().all(|d| !waiting.contains(d)))
+    {
+        let check = checks.remove(i);
+        waiting.remove(&check.item.id);
+        ordered.push(check);
+    }
+    ordered.extend(checks);
+    ordered
 }
 
 fn parse_record(bytes: &[u8]) -> Option<Value> {
@@ -1131,6 +1147,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut reused = Vec::new();
     let mut precomputed_verdicts: BTreeMap<String, String> = BTreeMap::new();
     let mut not_run: Vec<NotRun> = Vec::new();
+    let mut candidates: Vec<EvaluatedCheck> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
     let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, PathBuf)> = BTreeMap::new();
     let mut work_dirs: Vec<PathBuf> = Vec::new();
@@ -1176,17 +1193,25 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             });
             continue;
         }
+        candidates.push(check);
+    }
+
+    // 始められない検査を max_checks に数えると、その検査が毎回枠を取り、後の検査が流れなくなる
+    let mut starting: BTreeSet<String> = BTreeSet::new();
+    let mut over_limit: BTreeSet<String> = BTreeSet::new();
+    for check in dependencies_first(candidates) {
         let EvaluatedCheck {
             item,
             query,
             digests,
             admission,
         } = check;
-
-        // max_checks 制限
-        if let Some(max_n) = parsed.max_checks
-            && to_run.len() >= max_n
-        {
+        let can_start = item.depends_on.iter().all(|d| {
+            starting.contains(d) || precomputed_verdicts.get(d).is_some_and(|v| v == "成功")
+        });
+        let limit_reached = parsed.max_checks.is_some_and(|n| starting.len() >= n);
+        if (can_start && limit_reached) || item.depends_on.iter().any(|d| over_limit.contains(d)) {
+            over_limit.insert(item.id.clone());
             skipped.push(json!({
                 "check_id": item.id,
                 "reason": "max_checks",
@@ -1252,6 +1277,9 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             InputError::new(format!("{} の adapter が登録されていない", item.adapter))
         })?;
         dispatch.insert(item.id.clone(), (check_adapter, tool_path));
+        if can_start {
+            starting.insert(item.id.clone());
+        }
         let deps = item.depends_on.clone();
         check_meta_map.insert(item.id.clone(), (item, query, digests));
         to_run.push(ScheduledExecution {
