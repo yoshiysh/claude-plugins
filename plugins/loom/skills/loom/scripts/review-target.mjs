@@ -44,7 +44,7 @@ const mergeBase = (repo, a, b) => git(repo, ['merge-base', a, b], `${a} と ${b}
 const SPECIAL_MODES = ['120000', '160000']
 function changedFiles(repo, base, head) {
   const out = { files: [], removed: [], special: [] }
-  const raw = fields(git(repo, ['diff-tree', '-r', '--raw', '-z', '--no-renames', '--relative', base, head], `${base} から ${head} までの差分を取れない`))
+  const raw = fields(git(repo, ['diff-tree', '-r', '--raw', '-z', '--no-renames', base, head], `${base} から ${head} までの差分を取れない`))
   for (let i = 0; i < raw.length; i += 2) {
     const [, mode, , , status] = raw[i].split(' ')
     out[status === 'D' ? 'removed' : SPECIAL_MODES.includes(mode) ? 'special' : 'files'].push(raw[i + 1])
@@ -52,9 +52,16 @@ function changedFiles(repo, base, head) {
   return out
 }
 
+// 下位のディレクトリだけを見ると、その外の変更が開示なしに落ちる。
+function requireTopLevel(repo) {
+  if (git(repo, ['rev-parse', '--show-prefix'], `--repo を git の作業ツリーとして読めない: ${repo}`).trim()) {
+    throw new LedgerError(`--pr・--diff の --repo は git のトップのディレクトリに限る（下位だけを見ると、範囲の外の変更が落ちる）: ${repo}`)
+  }
+}
+
 // audit と verify は作業ツリーを読むので、head と違う作業ツリーでは別の物を確かめてしまう。
 function requireWorktreeAt(repo, head) {
-  const args = ['diff', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative', '--ignore-submodules=all', head, '--']
+  const args = ['diff', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=all', head, '--']
   if (git(repo, args, `作業ツリーを ${head} と比べられない`)) {
     throw new LedgerError(`追跡するファイルの作業ツリーが対象の版 ${head} と違う。その版を checkout した worktree を --repo に渡す（loom は checkout しない）`)
   }
@@ -124,6 +131,7 @@ export function resolveReviewTarget({ repo: given, source }) {
     ends = { base: commitOf(repo, 'HEAD'), head: null }
     found = resolvePaths(repo, source.value)
   } else {
+    requireTopLevel(repo)
     ends = source.kind === 'pr' ? resolvePr(repo, source.value) : resolveDiff(repo, source.value)
     requireWorktreeAt(repo, ends.head)
     found = changedFiles(repo, ends.base, ends.head)

@@ -114,11 +114,12 @@ function basisFrom(task, { path: rel, mark }) {
   return line === undefined ? {} : { basis: { path: rel, quote: line }, need: 'counterexample' }
 }
 
-// 問いの束に、全ての指摘を残す答えを返す。確定した指摘は 1 件ずつ別の群（層は指摘の層）に入れる。
-function agreeAll(q, line) {
+// 問いの束に、undecided（{ claim, reason }）の指摘は判定できないと答え、ほかの全ての指摘を残す答えを返す。確定した指摘は 1 件ずつ別の群（層は指摘の層）に入れる。
+function agreeAll(q, line, undecided) {
   const factOf = (id) => q.facts.find((f) => f.id === id) || {}
   const keys = []
-  const judgments = q.intents.map((it) => {
+  const reasonOf = (it) => (it.kind === 'finding' ? undecided.find((u) => u.claim === factOf(it.basis[0]).claim)?.reason : undefined)
+  const judgments = q.intents.filter((it) => reasonOf(it) === undefined).map((it) => {
     const base = { intent_id: it.id, key: it.key, summary: '確認', support: [], added_findings: [], confirm: null }
     if (it.kind !== 'finding') {
       const verdict = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }[it.kind]
@@ -129,12 +130,14 @@ function agreeAll(q, line) {
     return { ...base, verdict: 'keep', quote, confirm: { verdict: 'agree', quote, reason: '本文と一致' } }
   })
   const groups = (q.group.keys || keys).map((k, i) => ({ id: String(i + 1), layer: factOf(k).layer, root_cause: `原因 ${i + 1}`, keys: [k] }))
-  return { schema: 1, bundle_id: q.bundle_id, judgments, undecided: [], groups: q.group.enabled ? { groups, unassigned: [] } : null }
+  const open = q.intents.filter((it) => reasonOf(it) !== undefined).map((it) => ({ intent_id: it.id, key: it.key, reason: reasonOf(it) }))
+  return { schema: 1, bundle_id: q.bundle_id, judgments, undecided: open, groups: q.group.enabled ? { groups, unassigned: [] } : null }
 }
 
 // audit を init から complete まで流す。defects は { path, quote, claim, layer, kind, basis: { path, mark } } で、担当がその path の単位を読んだときに提出する。
+// unread の path の単位の担当は、契約に合わない返答を続ける。undecided の指摘は probe が判定できない。
 // 役が受け取ったファイルの段の task と、全文レビューの units を返す。
-export async function runAudit(s, { phase, stage, stageHand, targets, contexts = [], defects = [], line, args = [] }) {
+export async function runAudit(s, { phase, stage, stageHand, targets, contexts = [], defects = [], unread = [], undecided = [], line, args = [] }) {
   const seen = { tasks: [], units: [] }
   const init = auditCli('init', '--state', s.state, '--repo', s.repo, '--phase', phase, '--stage', stage, '--stage-hand', JSON.stringify(stageHand),
     ...targets.flatMap((f) => ['--target', f]), ...contexts.flatMap((f) => ['--context', f]), ...args)
@@ -144,6 +147,7 @@ export async function runAudit(s, { phase, stage, stageHand, targets, contexts =
     full_review: ({ inputs }) => { seen.units.push(inputs.units); return defaultFullReview() },
     file: ({ task }) => {
       seen.tasks.push(task)
+      if (unread.includes(task.unit.path)) return '{}'
       const out = defaultFile(task)
       const lens = out.seen[0].lens
       out.findings = defects.filter((d) => d.path === task.unit.path).map((d) => ({
@@ -153,7 +157,7 @@ export async function runAudit(s, { phase, stage, stageHand, targets, contexts =
       if (out.findings.length) out.seen[0].answer = 'found'
       return out
     },
-  }, { out: s.dir, maxSteps: 15, log, onProbe: (n) => agreeAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), line) })
+  }, { out: s.dir, maxSteps: 15, log, onProbe: (n) => agreeAll(readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }), line, undecided) })
   assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify({ stop: r.stop, rejected: log.flatMap((e) => e.submits).filter((x) => !x.ok) }))
   return seen
 }

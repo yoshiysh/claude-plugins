@@ -167,4 +167,10 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
 3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
 4. `disclosures`: 返った並びのまま伝える（並びと各行の意味は [references/design.md](references/design.md#報告の形334) の「開示」）。
-5. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。
+5. `review`（playbook `review` の `complete`）: 次を落とさず 1 件ずつ伝え、件数だけで済ませない。どれも直していないことを添える。
+   - `findings`: 層・重さ・主張・ファイル。
+   - `followups`: 未実証の指摘。実証された指摘と分ける。
+   - `unfinished`: 確かめ切れなかったもの。
+   - `undetermined`・`removed`: 種類の決まらないファイルと、削除されたファイル。
+   - `not_run`: 流せなかった検査と理由。
+6. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。

@@ -506,7 +506,7 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 | `checks` | 流す機械検査と再現 `[{ check, origins: [{ stage, hand }] }]`。`origins` は検査を持つ段と手 |
 | `not_run` | 前提が欠けて流さない検査。`checks` の項に `reason` を足した形 |
 
-`REPORT_SCHEMA` の任意の欄 `review`（`REPORT_REVIEW`）は、`source`・`undetermined`・`removed`・`not_run` をこの契約から写す。
+`REPORT_SCHEMA` の任意の欄 `review`（`REPORT_REVIEW`）は、`source`・`undetermined`・`removed`・`not_run` をこの契約から写す。`unfinished` は文の配列で、audit の `AUDIT_STATUS`（`check` の手 4）の `unseen`・`undecided`・`full_review` から作り、未決の問いの主張と場所は `PROBE_QUERY` の同じ `id`・`key` の意図から引く。
 
 ### 導出
 

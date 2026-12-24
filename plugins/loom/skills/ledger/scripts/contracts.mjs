@@ -568,6 +568,7 @@ export const REPORT_REVIEW = obj({
   undetermined: list(text),
   removed: list(text),
   not_run: list(REVIEW_NOT_RUN),
+  unfinished: list(text),
 })
 export const REPORT_SCHEMA = obj({
   stop: { type: 'string', enum: [...STOP_KINDS] },

@@ -73,9 +73,9 @@
     | `--diff A...B` | A と B の merge-base | 基点から B までの差分 |
     | `--target <path>` | HEAD | ファイルはそのまま。ディレクトリは追跡するファイルと、無視されない未追跡のファイル |
 
-  - audit と verify は作業ツリーを読むので、差分と PR では、追跡するファイルの作業ツリーが B・head と違えば拒む。その版を checkout した worktree を `--repo` に渡す。loom は checkout せず、手元に無い commit を fetch するだけ。改名は削除と追加に数え、削除したファイルは `removed` に出す。
+  - audit と verify は作業ツリーを読むので、差分と PR では、追跡するファイルの作業ツリーが B・head と違えば拒む。その版を checkout した worktree を `--repo` に渡す。`--repo` は git のトップに限る（下位だけを見ると、範囲の外の変更が開示なしに落ちる）。loom は checkout せず、手元に無い commit を fetch するだけ。改名は削除と追加に数え、削除したファイルは `removed` に出す。
   - 種類は、`--layer-files` の指定、黒板の設計とテストの設計の契約、path の規則（`docs/requirements/**/*.md` は `prd`、`docs/specifications/**/*.md` は `spec`、コードの拡張子はテストの名前かディレクトリなら `test`、他は `impl`）の順に、先に当たったもので決める。どれにも当たらないファイルと、symlink・submodule は検査せず `undetermined` に出す。
-  - 上の層の参照は `--layer-files` の `prd`・`spec` で渡す。対象に無いファイルを渡せるのはこの 2 つの層だけ。既にある黒板では、台帳の `prd`・`spec` と `sources.spec` も参照に入る。`--spec` は goal が全項目を受け止める材料になるので拒む。層を持たない参照は `--input` で渡すと、goal の固定の材料になる（照らす先にはならない）。
+  - 上の層の参照は `--layer-files` の `prd`・`spec` で渡す。対象に無いファイルを渡せるのはこの 2 つの層だけ。review に渡した `--layer-files` は台帳の `review_layer_files` に持ち、他の playbook の run と共有する `layer_files` に書かない。同じ黒板の次の review は引き継ぎ、渡し直した層だけを置き換える。渡していない層は、台帳の `layer_files` の `prd`・`spec` と `sources.spec` を参照にする。参照が読めなければ拒むので、その層を渡し直す（空の配列なら参照から外す）。`--spec` は goal が全項目を受け止める材料になるので拒む。層を持たない参照は `--input` で渡すと、goal の固定の材料になる（照らす先にはならない）。
   - goal は create と同じく goal のスキルで固定する。`--request` には、goal の文書があればそれを、無ければ依頼文を渡し、`--goal` にはそこからの引用つきの項目を書く。
   - 段は `check` 1 つで、検証の手 4 だけを 1 周流す。検査は、対象の層を作る段の `checks`（層 `design` は手 2、他は手 4）から導き、同じ名前は 1 つの手にまとめる。前提（`playbooks.mjs` の `CHECK_NEEDS`）が始める前から欠けている検査は流さず、理由つきで `not_run` に出す。`next` が返した手は次のとおり流す。
 
@@ -87,13 +87,15 @@
     | `llm` | audit の `init`・`reframe` に `audit.phase`・`audit.stage_hand` を渡し、`audit.target` の各 path を `--target`、`audit.context` の各 path を `--context` にする。`complete` の後に `write-findings` |
     | `repro` | 他の段と同じ（`stage-repro` から `write-findings --check repro` まで） |
 
-  - 参照も audit の対象に入れる（audit は担当の単位からしか対象の文を引けないため）。層の照らす先は段の表の `basis` で、そこにファイルが無ければさらに上の層へ遡り、最後は goal の本文。対象でも照らす先でもあるファイルは `stage_hand.shared` に載せる。
+  - 参照も audit の対象に入れる（audit は担当の単位からしか対象の文を引けないため）。層の照らす先は段の表の `basis` で、ファイルの無い層だけをその層自身の照らす先に置き換え、最後は goal の本文に着く（仕様が無くテストだけ在る PR でも、実装を PRD か goal に照らす）。対象でも照らす先でもあるファイルは `stage_hand.shared` に載せる。
   - 指摘の数・層・重さによらず、全ての手を流せば `complete` で終わる。周の上限・差し戻し・並べ直し・手段の切り替え・完了の最終確認（未解決の事項と、合格した段の照らし直し）は通らない。結果は報告の `review`（[報告の形](#報告の形334)）を読む。
   - 対象か参照が `expand-todo` の後に変わると、`next` と `record-hand` は `blocked`（`cause: "insufficient_evidence"`）を返す。元に戻せば続き、変わった版を確かめるなら `record-hand --cancel` の後に `expand-todo` を流す。run の途中で対象を差し替える口は無い（`record-hand` は `--layer-files`・`--target-files` を拒む）。記録の欠け・子の停止・`--insufficient-evidence` も他の段と同じく止まり、どれも報告に指摘を載せない。
   - 別の playbook の run を取り消し、引き継ぐ事項が残っているときは、`review` に切り替えられない（引き継ぎは直前から続く取り消しだけを見るので、間に挟むと事項を失う）。
   - 限界:
     - 再現の有無は手に 1 つなので、`impl`・`test` の対象があると、`prd`・`spec` の層の振る舞いの指摘も再現を待つ区分に入る。
     - 変化を見るのは契約に載ったファイルだけ。`expand-todo` の後にディレクトリへ足したファイルは対象に入らず、止まりもしない。
+    - git の `assume-unchanged` を付けたファイルの変更は、作業ツリーと対象の版の照合が検知しない。
+    - `stateDir` を `--target` のディレクトリの中に置くと、黒板のファイルが `undetermined` に混ざる。
 
 
 ## 設計と証拠の対応（design_trace）
@@ -544,7 +546,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `disclosures` | 判断を求めないが利用者が知るべき事実。中身と並びは下の「開示」 |
 | `review` | playbook `review` の `complete` だけ。下の「確かめた結果」 |
 
-**確かめた結果（`review`）。** 見出しは指摘の件数と、直していないことを言う。
+**確かめた結果（`review`）。** 見出しは指摘の件数と、直していないこと、確かめ切れなかった件数を言う。
 
 | 欄 | 中身 |
 |---|---|
@@ -553,6 +555,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `followups` | 未実証の指摘の文。`disclosures` の follow-up の行と同じ形で、`review` では `disclosures` に重ねない |
 | `undetermined`・`removed` | 種類を決められず確かめていないファイルと、削除されて読めないファイル |
 | `not_run` | 流せなかった検査と、由来の段・手、理由。指摘が 0 件でも、ここに在る検査は確かめていない |
+| `unfinished` | 始めた LLM の検査が確かめ切れなかったものの文。読み終えなかった単位（ファイルと行、または全文レビュー）と、判定を決められなかった問い（主張とファイル）に、理由を付ける |
 
 **頼まれたこと（`asked`）。** 単位は goal の項（`goal`）と受け入れ基準（`criteria`）。`state` は閉集合 `met`・`unmet`・`unverified`・`pending`。
 - `met`: 完了のときだけ。基準の種類に応じた確かめを通した。`repro` は症状が起きて実装の後の緑の記録がある（`symptomState`）。`numeric` は `numericAfterState` の `passed`。`invariant` は complete まで進んだ（固定のテストの緑の記録は complete の前提）。

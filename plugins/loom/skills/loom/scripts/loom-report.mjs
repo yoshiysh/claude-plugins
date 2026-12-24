@@ -258,7 +258,7 @@ function followupLines(followups) {
 }
 
 // 直さずに確かめた結果（playbook review の complete だけ。references/design.md「報告の形」）。層の付いた指摘と未実証の指摘は欄を分ける。
-function reviewResult(repo, contract, records, followups) {
+function reviewResult(repo, contract, records, followups, unfinished) {
   const rel = (p) => (p !== null && path.isAbsolute(p) ? path.relative(repo, p) : p)
   return {
     source: contract.source,
@@ -267,12 +267,39 @@ function reviewResult(repo, contract, records, followups) {
     undetermined: contract.undetermined,
     removed: contract.removed,
     not_run: contract.not_run,
+    unfinished,
   }
 }
+// LLM の検査が読み終えなかった単位と、判定を決められなかった問い。audit の status の undecided は主張を持たないので、問いの束の同じ意図から引く。
+function unfinishedLines(status, queries) {
+  if (!status) return ['読み終えたかを確かめられない: audit の status が無い']
+  const units = new Map(status.units.map((u) => [u.id, u]))
+  const place = (id) => { const u = units.get(id.replace(/^full_review:/, '')); return u ? `${u.path}（${u.start + 1}〜${u.end} 行）` : id }
+  const question = ({ id, key }) => {
+    for (const q of queries) {
+      const it = q.intents.find((i) => i.id === id && i.key === key)
+      if (!it) continue
+      const facts = q.facts.filter((f) => it.basis.includes(f.id))
+      const claims = facts.map((f) => f.claim).filter(Boolean)
+      const paths = [...new Set(facts.flatMap((f) => [f.unit, ...f.locations.map((l) => l.unit)]).filter((u) => units.has(u)).map((u) => units.get(u).path))]
+      return `${it.obligation ? `目標の項目 ${it.obligation}` : claims.map((c) => `「${c}」`).join('・') || id}${paths.length ? `（${paths.join('・')}）` : ''}`
+    }
+    return id
+  }
+  const undecided = new Set(status.undecided.map((u) => u.id))
+  const full = status.full_review
+  return [
+    // 全文レビューの失敗は unseen に入らない。
+    ...(full.state === 'failed' ? [`読み終えなかった: 全文レビュー: ${full.reason || '理由の記録が無い'}`] : []),
+    ...status.unseen.filter((u) => !undecided.has(u.what)).map((u) => `読み終えなかった: ${place(u.what)}: ${u.why}`),
+    ...status.undecided.map((u) => `判定を決められなかった: ${question(u)}: ${u.reason || '理由の記録が無い'}`),
+  ]
+}
 const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r.findings.length} 件、未実証の指摘は ${r.followups.length} 件で、どちらも直していない`
+  + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
   + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
 
-// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total?, review_records? }）。
+// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
   const statusPath = LOOM_STATUS_PATH
@@ -331,7 +358,7 @@ export function buildReport(L, snap, d) {
   const conditional = stop === 'complete' ? arr(d.conditional) : []
   const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
   const followups = followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry)))
-  const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups) : null
+  const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups, unfinishedLines(snap.audits['check-h4'], d.review_queries)) : null
   const disclosures = [
     ...conditionalLines,
     ...judgmentLines,

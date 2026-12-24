@@ -100,6 +100,12 @@ const DEFECTS = [
   { path: APP, quote: L.app, claim: '実装が仕様の拒否する返金を受け付ける', layer: 'impl', kind: 'doc_mismatch', basis: { path: SPEC, mark: 'SPEC-2' } },
   { path: APP, quote: L.appCall, claim: '支払いの無い注文で落ちる', layer: 'impl', kind: 'behavior' },
 ]
+// LLM の手を本物の audit で流す。手は、記録を書いた後の audit の complete で確定する。
+async function auditHand(s, h, opts = {}) {
+  const seen = await runAudit(s, { phase: h.audit.phase, stage: h.stage, stageHand: h.audit.stage_hand, targets: h.audit.target, contexts: h.audit.context, defects: DEFECTS, line: L.app, ...opts })
+  ok(auditCli('write-findings', '--state', s.state, '--stage', h.stage, '--run', String(h.todo_run), '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand)))
+  return seen
+}
 for (const [label, targets, refs] of [
   ['仕様と実装が対象', [SPEC, APP], { prd: [PRD] }],
   ['仕様は参照', [APP], { prd: [PRD], spec: [SPEC] }],
@@ -112,9 +118,8 @@ for (const [label, targets, refs] of [
     const { hands, stop } = await drive(s, async (h) => {
       if (h.method === 'llm') {
         asked.push(h.audit)
-        s.seen = await runAudit(s, { phase: h.audit.phase, stage: h.stage, stageHand: h.audit.stage_hand, targets: h.audit.target, contexts: h.audit.context, defects: DEFECTS, line: L.app })
-        // 手は、記録を書いた後の audit の complete で確定する。
-        return ok(auditCli('write-findings', '--state', s.state, '--stage', h.stage, '--run', String(h.todo_run), '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand)))
+        s.seen = await auditHand(s, h)
+        return
       }
       if (h.check === 'repro') await passRepro(s, h.stage, { run: h.todo_run, entry: h.entry, round: h.round }, h.repro_key)
       // 呼び手が付けた層と重さは、落ちたテストの指摘では impl・block に固定される。
@@ -130,6 +135,8 @@ for (const [label, targets, refs] of [
     // 再現しなかった振る舞いの指摘は、層つきの指摘と分けて返る。
     assert.ok(JSON.stringify(stop.report.review.followups).includes(DEFECTS[2].claim), JSON.stringify(stop.report.review.followups))
 
+    assert.deepEqual(stop.report.review.unfinished, [], '全て読み終え、全て判定した')
+
     // 参照も検査の対象として読む。担当に渡す参照から担当の単位を除き、全文レビューの単位は重ねない。
     assert.equal(asked.length, 1)
     assert.deepEqual([...asked[0].target].sort(), abs(s, PRD, SPEC, APP).sort())
@@ -143,6 +150,16 @@ for (const [label, targets, refs] of [
     assert.deepEqual(before, { playbook: 'review', stages: ['check'], reorders: [] })
   })
 }
+
+test('条件 1: 仕様の参照が無ければ、実装は対象のテストだけでなく、さらに上の PRD（それも無ければ goal の本文）にも照らす', (t) => {
+  const TEST = 'src/refund.test.mjs'
+  for (const [refs, above] of [[{ prd: [PRD] }, (s) => path.join(s.repo, PRD)], [{}, () => GOAL_REL]]) {
+    const s = board(t, { ...DOCS, [TEST]: '// 返金のテスト\n' })
+    started(s, ...targetArgs(s, APP, TEST), ...layerArgs(s, refs), '--no-exec')
+    const h = ok(loom(s, 'next'))
+    assert.deepEqual([...h.audit.stage_hand.basis.impl].sort(), [above(s), path.join(s.repo, TEST)].sort(), JSON.stringify(refs))
+  }
+})
 
 // 段の手の印（stage_hand）を手で組み、実装と仕様を対象に audit を流す。仕様は実装の照らす先でもある。全文レビューは単位を path の順に読むので、実装を先に並ぶ path に置く。
 const EARLY = 'app/refund.mjs'
@@ -283,9 +300,10 @@ function created(t) {
   ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', path.join(s.repo, SOURCE_SPEC),
     ...layerArgs(s, Object.fromEntries(Object.entries(OLD).map(([k, v]) => [k, [v]])))))
   fixGoal(s)
-  ok(loom(s, 'expand-todo', '--skip', 'prd:既存を使う', '--skip', 'spec:既存を使う'))
+  ok(loom(s, 'expand-todo', ...CREATE_SKIPS))
   return s
 }
+const CREATE_SKIPS = ['--skip', 'prd:既存を使う', '--skip', 'spec:既存を使う']
 const toReview = (s) => ['--playbook', 'review', ...targetArgs(s, ...Object.values(NEW)), ...layerArgs(s, { design: [NEW.design] })]
 const cancel = (s) => assert.equal(ok(loom(s, 'record-hand', '--cancel')).stop, 'cancelled')
 const holdItem = (s) => ok(loom(s, 'record-hand', '--hold', JSON.stringify({ id: 'I:refund', requirement: 'G1', quote: '注文の返金が仕様どおりに動く', waits: 'evidence', action: '返金の記録を待つ', resume: '記録と照らす' })))
@@ -309,6 +327,34 @@ test('条件 5: 既にある黒板では、台帳の prd・spec と sources.spec
   const trace = JSON.parse(readFileSync(path.join(s.state, 'out/loom/stages/check/findings-2-1-1-4-design_trace.json'), 'utf8'))
   assert.deepEqual(trace.findings.map((f) => path.relative(s.repo, path.resolve(s.repo, f.path))), [NEW.design])
   for (const old of [OLD.test, OLD.impl]) assert.ok(!JSON.stringify(audit).includes(old), `${old} が audit に渡る: ${JSON.stringify(audit)}`)
+})
+
+test('条件 5: create の後に別の仕様とテストを渡して review を流しても、create に戻ったときの台帳の層のファイルと照らす先の版は変わらない', (t) => {
+  const s = created(t)
+  const now = () => [JSON.parse(readFileSync(path.join(s.state, 'loom/ledger.json'), 'utf8')).layer_files, ok(loom(s, 'next')).versions.basis]
+  const before = now()
+  assert.ok(before[1], '前段: create の手に照らす先の版が無い')
+  cancel(s)
+  const { review } = expand(s, '--playbook', 'review', ...targetArgs(s, NEW.test, NEW.impl), ...layerArgs(s, { spec: [PRD], test: [NEW.test] }))
+  assert.ok(review.refs.some((x) => x.path === PRD && x.layer === 'spec'), JSON.stringify(review.refs))
+  cancel(s)
+  ok(loom(s, 'expand-todo', '--playbook', 'create', ...CREATE_SKIPS))
+  assert.deepEqual(now(), before)
+})
+
+test('条件 5: review の参照を改名した後の expand-todo は、--layer-files の渡し直しを案内して拒み、その層を渡し直すと始まる', (t) => {
+  const s = board(t)
+  started(s, ...targetArgs(s, APP), ...layerArgs(s, { prd: [PRD], spec: [SPEC] }), '--no-exec')
+  cancel(s)
+  const moved = 'docs/specifications/moved.md'
+  git(s.repo, ['mv', SPEC, moved])
+  const r = loom(s, 'expand-todo')
+  assert.notEqual(r.code, 0, `受けた: ${JSON.stringify(r)}`)
+  assert.ok(r.error.includes(SPEC), r.error)
+  assert.match(r.error, /--layer-files/)
+  // 渡し直した層だけを置き換え、ほかの層は引き継ぐ。
+  const { review } = expand(s, ...layerArgs(s, { spec: [moved] }))
+  assert.deepEqual(review.refs.map((x) => [x.path, x.layer]), [[PRD, 'prd'], [moved, 'spec']])
 })
 
 test('条件 5: 引き継ぐ事項を持つ create の run を取り消した後は review へ切り替えられず、review を取り消した後の review は始められる', (t) => {
@@ -339,15 +385,18 @@ test('条件 5: todo の契約は、check をほかの段と混ぜた items と�
 })
 
 // `--spec` は goal のスキルにも渡り、参照とは意味が違うので受けない。
-for (const [label, argsOf, pattern] of [
+for (const [label, argsOf, pattern, sub = ''] of [
   ['対象の指定が無い', () => [], /./],
   ['対象の指定が 2 種類ある', (s) => ['--pr', '7', ...targetArgs(s, APP)], /./],
   ['解けない差分', () => ['--diff', 'no-such-rev..HEAD'], /no-such-rev/],
   ['--spec がある', (s) => [...targetArgs(s, APP), '--spec', path.join(s.repo, SPEC)], /--spec/],
+  // 下位だけを見ると、範囲の外の変更が開示なしに落ちる。
+  ['--pr で --repo が git の下位のディレクトリ', () => ['--pr', '7'], /--repo/, 'src'],
+  ['--diff で --repo が git の下位のディレクトリ', (s) => ['--diff', `${s.first}..${s.second}`], /--repo/, 'src'],
 ]) {
   test(`条件 5: ${label}なら、init が黒板を作る前に拒む`, (t) => {
     const s = changed(t)
-    const r = init(s, ...argsOf(s))
+    const r = init({ ...s, repo: path.join(s.repo, sub) }, ...argsOf(s))
     assert.notEqual(r.code, 0, `受けた: ${JSON.stringify(r)}`)
     assert.doesNotMatch(r.error, /受け付けない引数/, '口が無いことによる拒否')
     assert.match(r.error, pattern)
@@ -391,6 +440,23 @@ test('条件 6: 種類を決められなかったファイルと前提の欠け�
   assert.deepEqual(review.findings, [])
   assert.deepEqual(review.followups, [`follow-up [check/周1/手4] 照らす先の文が無い: ${claim}`])
   assert.ok(!disclosures.some((d) => d.includes(claim)), JSON.stringify(disclosures))
+})
+
+test('条件 6: audit が読み終えなかったファイルと判定できなかった指摘が、理由つきで unfinished と見出しに出る', async (t) => {
+  const s = board(t)
+  started(s, ...targetArgs(s, SPEC, APP), ...layerArgs(s, { prd: [PRD] }), '--no-exec')
+  const [{ claim }] = DEFECTS
+  const reason = '返金の回数の数え方が文書から決まらない'
+  const { stop } = await drive(s, (h) => auditHand(s, h, { unread: [APP], undecided: [{ claim, reason }], line: L.spec1 }))
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const { skip, undecided } = JSON.parse(readFileSync(path.join(s.state, 'out/audit/status-check-h4.json'), 'utf8'))
+  assert.deepEqual([skip.map((x) => x.path), undecided.map((x) => x.reason)], [[APP], [reason]], '前段: audit が未読と判定できない問いを残していない')
+
+  const { unfinished } = stop.report.review
+  assert.ok(Array.isArray(unfinished), `review.unfinished が無い: ${JSON.stringify(stop.report.review)}`)
+  assert.equal(unfinished.length, 2, JSON.stringify(unfinished))
+  for (const parts of [[APP, skip[0].reason], [claim, reason]]) assert.ok(unfinished.some((x) => parts.every((p) => x.includes(p))), `${parts.join('・')}: ${JSON.stringify(unfinished)}`)
+  assert.ok(stop.report.headline.split(/[。、]/).some((x) => x.includes('確かめ切れ') && x.includes('2 件')), stop.report.headline)
 })
 
 test('条件 6: 前提がそろえば、同じ対象で流せなかった検査が無くなる', (t) => {

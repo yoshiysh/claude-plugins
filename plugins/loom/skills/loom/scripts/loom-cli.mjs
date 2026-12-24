@@ -609,10 +609,12 @@ function stageHandOf(L, snap, d) {
   const request = snap.goalStatus && snap.goalStatus.verified_inputs && snap.goalStatus.verified_inputs.request
   const basisOfLayer = (layer) => {
     if (layer === 'goal') return request ? [request.path] : []
-    const above = STAGE_SPECS[LAYER_STAGE[layer]].basis
-    const files = uniq(above.flatMap((b) => (b === 'goal' ? [GOAL_TEXT_REL] : basisLayerFiles(L, b))))
-    // review は渡された層しか持たないので、照らす先の層にファイルが無ければさらに上の層に照らす。
-    return L.review && !files.length ? uniq(above.flatMap(basisOfLayer)) : files
+    return uniq(STAGE_SPECS[LAYER_STAGE[layer]].basis.flatMap((b) => {
+      if (b === 'goal') return [GOAL_TEXT_REL]
+      const files = basisLayerFiles(L, b)
+      // review は渡された層しか持たないので、ファイルの無い層は、その層自身の照らす先に置き換える。
+      return L.review && !files.length ? basisOfLayer(b) : files
+    }))
   }
   const own = STAGE_LAYERS[d.stage] || []
   const targetOfLayer = (layer) => {
@@ -679,7 +681,7 @@ function reviewContractOf(L, stateDir, { source, given, run }) {
   const found = resolveReview(L.repo, source, given)
   const design = readContract(stateDir, KIND.DESIGN)
   const testDesign = readContract(stateDir, KIND.TEST_DESIGN)
-  const known = { ...L.layer_files, goal: [], spec: uniq([...((L.layer_files && L.layer_files.spec) || []), ...(L.sources.spec ? [L.sources.spec] : [])]) }
+  const known = { ...L.layer_files, spec: uniq([...((L.layer_files && L.layer_files.spec) || []), ...(L.sources.spec ? [L.sources.spec] : [])]), ...L.review_layer_files, goal: [] }
   const layerFiles = Object.fromEntries(Object.entries(known).map(([l, fs]) => [l, fs.map((f) => path.relative(L.repo, f))]))
   const { targets, undetermined } = classifyFiles({ files: found.files, layerFiles, design, testDesign })
   const names = [...undetermined, ...found.special].sort()
@@ -690,7 +692,7 @@ function reviewContractOf(L, stateDir, { source, given, run }) {
   const refs = ['prd', 'spec'].flatMap((layer) => (layerFiles[layer] || []).filter((p) => !isTarget.has(p)).map((p) => ({ path: p, layer })))
   const stamp = (f) => {
     const sha = hashOf(absIn(L, f))
-    if (sha === null) throw new LedgerError(`review の参照が読めない: ${f.path}`)
+    if (sha === null) throw new LedgerError(`review の参照が読めない: ${f.path}。expand-todo --layer-files '{"${f.layer}":["<path>"]}' でその層を渡し直す（照らす先にしないなら空の配列を渡す）`)
     return { ...f, sha }
   }
   const at = { L, design, testDesign, targets: targets.map((t) => ({ ...t, abs: absIn(L, t) })), specs: [...targets, ...refs].filter((f) => f.layer === 'spec').map((f) => absIn(L, f)) }
@@ -822,8 +824,8 @@ function cmdInit(o) {
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles })
-    if (review) L.review_source = reviewSource
+    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles: review ? {} : layerFiles })
+    if (review) Object.assign(L, { review_source: reviewSource, review_layer_files: layerFiles })
     if (cases) {
       L.cases = cases
       // 対象外の節は loom が意味を判じない。理由とともに開示し、独立のレビューが確かめる。
@@ -1133,7 +1135,9 @@ function cmdExpandTodo(o) {
     if (review && !isReview(L.playbook) && heldItems(H, L, b)) {
       throw new LedgerError('取り消した run から引き継ぐ事項があるので、playbook review に切り替えられない（引き継ぎは直前から続く取り消しだけを見るので、間に review を挟むと失われる）。元の playbook で続けるか、新しい stateDir で始める')
     }
-    if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
+    // review に渡した層のファイルは、照らす先を共有する他の playbook の run に混ぜない。
+    const layerField = review ? 'review_layer_files' : 'layer_files'
+    if (extraLayerFiles) L[layerField] = { ...(L[layerField] || {}), ...extraLayerFiles }
     if (review && (givenSource || !L.review_source)) L.review_source = reviewSourceOf(o)
     const existingArtifacts = new Set(o.artifact || [])
     for (const [layer, files] of Object.entries(L.layer_files || {})) {
@@ -1741,8 +1745,10 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
 
     // 全ての段が終わっても、解決していない事項（訂正・解除で開き直したものと保留）が残れば完了にしない（T7・T8・T9）。
     // review は合否を決めないので照らさず、指摘を報告に載せる。
-    if (d.action === 'stop' && d.stop === 'complete' && V.review) d.review_records = findings.filter((r) => r.data.run === todo.run)
-    else if (d.action === 'stop' && d.stop === 'complete') {
+    if (d.action === 'stop' && d.stop === 'complete' && V.review) {
+      d.review_records = findings.filter((r) => r.data.run === todo.run)
+      d.review_queries = listContracts(stateDir, KIND.PROBE_QUERY).map((q) => q.data)
+    } else if (d.action === 'stop' && d.stop === 'complete') {
       const stale = staleAuditStop(L, snap, todo, runRows, findings)
       const j = stale || completionStop(H, L, snap)
       if (j.stop === 'complete') d.conditional = j.conditional
