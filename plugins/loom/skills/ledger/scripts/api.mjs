@@ -682,7 +682,8 @@ function rangeProblems(r) {
     if (known && r.type !== 'number') for (const [k, v] of ends) if (!Number.isInteger(v)) p.push(`range の ${k} が整数でない（type は ${r.type}）: ${v}`)
     if (r.type === 'count') for (const [k, v] of ends) if (v < 0) p.push(`range の ${k} が負（type は count）: ${v}`)
   }
-  if (blank(r.quote)) p.push('range の quote が空')
+  // 照合と同じ正規化で空になる quote は、どの出典にも一致してしまう。
+  if (blank(r.quote) || !norm(r.quote)) p.push('range の quote が空')
   return p
 }
 function propertyProblems(x) {
@@ -776,6 +777,8 @@ export function caseCoverageProblems(units, { specIds, specTexts, goalTexts, des
   const tested = new Set(units.flatMap((u) => u.cases.flatMap((c) => c.spec_ids)))
   for (const s of specIds) if (!tested.has(s.id)) p.push({ claim: `仕様の ID ${s.id} にケースが無い`, path: s.path, quote: s.quote })
   for (const u of units) {
+    // 仕様から ID が消えた後に design を流し直していない設計を止める。
+    for (const id of new Set(u.covers)) if (!specs.has(id) && !goalTexts.has(id)) at(`${u.id}: covers の ${id} が今の仕様と goal に無い`)
     const covered = new Set(u.cases.flatMap((c) => c.covers))
     for (const pt of u.partitions) {
       const name = `${u.id} の分け方 ${pt.name}`

@@ -611,4 +611,4 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 
 **担当への入力。** `query` は、`design_from` が `test` のときだけ `inputs.cases`・`inputs.partitions` に単位の分を渡す。担当はケースの ID をテストの名前に入れ、verify の `before` がそれを実行結果と突き合わせる（[verify の詳細設計](../../verify/references/design.md#段の実装の前の実行)）。
 
-**限界。** 機械は、宣言した分け方と範囲だけを照らす。宣言から落ちた範囲、仕様と違う範囲の値や `type`、`"1 件"` のように数値でない値にして `range` を外した分け方、goal の ID にケースが無いことは見つけない。loom の段 `test` の手 2 の audit（観点 `case-derivation`）が仕様から必要なケースを導いて比べる。`covers` だけを変えたケースは ID が変わらず前のテストが数えられるので、手 4 の audit（観点 `test-oracle`）が見る。
+**限界。** 機械は、宣言した分け方と範囲だけを照らす。宣言から落ちた範囲、仕様と違う範囲の値や `type`、`"1 件"` のように数値でない値にして `range` を外した分け方、goal の ID にケースが無いことは見つけない。loom の段 `test` の手 2 の audit（観点 `case-derivation`）が仕様から必要なケースを導いて比べる。`covers` だけを変えたケースは ID が変わらず前のテストが数えられるので、手 4 の audit（観点 `test-oracle`）が見る。値は `Number()` で読むので、2^53 を超える整数の範囲は隣の境界値を区別できず、正しい設計を重複として拒むか、`max+1` の欠けを見逃す。
