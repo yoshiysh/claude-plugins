@@ -211,10 +211,11 @@ loom.md「スキル audit」の pstack 知見の取り込み:
 
 ## 段の手（P2c）
 
-全体の決定は `docs/design/loom-playbook.md` の「共通の段」。loom の段 driver が手 2・4 の LLM の手に載せる `audit: { phase, stage_hand }` を `--phase`・`--stage-hand` で受ける。`stage_hand` の値（層ごとの照らす先 `basis` と対象 `targets`、goal の本文の名前 `goal_text_rel`、枠 `frame`、`runnable`）は不透明な data として運び、段や層の名前で分岐しない。`--stage-hand` の無い台帳（mode の呼び出し）は下の全てを通らず、今の形のまま動く。
+全体の決定は `docs/design/loom-playbook.md` の「共通の段」。loom の段 driver が手 2・4 の LLM の手に載せる `audit: { phase, stage_hand }` を `--phase`・`--stage-hand` で受ける。`stage_hand` の値（層ごとの照らす先 `basis` と対象 `targets`、goal の本文の名前 `goal_text_rel`、枠 `frame`、`runnable`、任意の `shared`）は不透明な data として運び、段や層の名前で分岐しない。`--stage-hand` の無い台帳（mode の呼び出し）は下の全てを通らず、今の形のまま動く。
 
 - **入り。** `basis`・`targets` の path を repo からの相対にして `basis_rel`・`targets_rel` を作り、読めなければ `blocked`（`input`）。goal の本文は、照合済みの goal の契約の文字列値を深さ優先で改行でつないだもの（`goalText`）で、stateDir を fs で読まない。
 - **読む役。** 照らす先のファイルを context として読ませ（対象と重ねない）、goal の本文は `goal_text_rel` の名前の context の単位にする。`file`・`full_review` の prompt の末尾に「照らす先の文（段の手）」の節を足す。文書の不一致の指摘に `basis: { path, quote }` を付けてよく、`basis.quote` だけは context から引ける。path は指摘の層の照らす先に限る。
+- **対象でも照らす先でもあるファイル（`shared`）。** 呼び手が path の配列で示したときだけ、その対象の単位を context としても渡す。path の重なりからは推さないので、`shared` の無い手の動きは変わらない。ファイルの段では、担当が受け持つ単位をその担当の context から除く。全文レビューでは、読む範囲に入った単位を重ねず、入らなかった単位だけを context として渡す。
 - **受け付け。** 対象の文は `targets_rel`（`--layer-files` の代わり）で、照らす先の文は `basis_rel` で、どちらも `layerQuoteProblem` の 1 つで照らす（ファイルの段・全文レビュー・probe の足した指摘）。層の照らす先・対象が空なら照合を呼ばずに問題とする。付けた basis が合わなければ提出ごと拒み、付けない指摘は受け付ける。basis は事実と probe の問いの facts に写し、AUDIT_STATUS には写さない。
 - **必要性（`need`）。** 読む役（`file`・`full_review`）は basis を付けた指摘に `need` を付け、無ければ提出ごと拒む。`counterexample` は対象の文が照らす先の文に反する場合を示す指摘、`proposal` は照らす先の文が求めていないことを足す・改める提案。どちらも引用は同じく照らすので、2 つを分けるのはこの印だけで、印は格下げにだけ使う（`counterexample` でも照合の外れは段の記録に入らない）。`need` は事実にだけ写し、probe の問いと答えの契約（閉じた形）には写さない。probe の足した指摘は `need` を持たず、`counterexample` と同じに扱う（probe は 2 つの文が食い違うものだけを足す）。
 - **probe。** facts に basis がある指摘は、2 つの文が本当に食い違うかで判じさせる。`finding` は食い違わなければ drop にする。`confirm` は前の判定に合わせ、keep と足した指摘への confirm は食い違わなければ disagree、drop への confirm は食い違うときだけ disagree にする。足す指摘に任意の `basis` と照らす先の一覧を渡す。`need` が `proposal` の事実は問いの facts に basis を写さない（照らす先の文に反しない提案を、食い違わないとして drop させない）。

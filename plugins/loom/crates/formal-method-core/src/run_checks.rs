@@ -5,9 +5,12 @@
 //! 各検査の契約ファイル `state_dir/out/checks/<check_id>.json`（`$defs/ContractChecks`）を
 //! atomic write で確定する（INV-V2・INV-V4）。
 
-use crate::adapter_isabelle::{self, Admitted, ModelTarget, ProofReport, ProofResult, Rejection};
+use crate::adapter_isabelle::{self, ModelTarget, ProofReport, ProofResult, Rejection};
+use crate::adapter_lean;
+use crate::checks_lean;
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
+use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC};
 use crate::process::run_process;
 use crate::request::is_valid_id;
 use crate::scheduler::{ScheduledExecution, run_executions};
@@ -151,6 +154,8 @@ struct Models {
     clauses: BTreeMap<PropertyKey, Vec<ClauseSpec>>,
     /// tla+ の性質。TLC が読む入力を、`check-model` と同じ規則で照らし直す正本。
     tla_properties: BTreeMap<PropertyKey, Value>,
+    /// lean4 の性質。流す入力を、`check-model` と同じ規則で照らし直す正本。
+    lean_properties: BTreeMap<PropertyKey, Value>,
     /// isabelle-hol の性質。同じ組が 2 つあれば両方を残し、`isabelle_target` が拒む。
     isabelle_targets: BTreeMap<PropertyKey, Vec<ModelTarget>>,
 }
@@ -198,6 +203,9 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
             match payload["formalism"].as_str() {
                 Some("tla+") => {
                     models.tla_properties.insert(key, prop.clone());
+                }
+                Some("lean4") => {
+                    models.lean_properties.insert(key, prop.clone());
                 }
                 Some("isabelle-hol") => {
                     models
@@ -408,16 +416,34 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// TLC の入力がモデルの契約と食い違う。
-    TlcContract(String),
+    /// 入力がモデルの契約と食い違う（TLC・Lean）。
+    ModelContract(String),
     Isabelle(Rejection),
 }
 
 impl Refusal {
     fn reason(&self) -> &str {
         match self {
-            Self::Unreadable(reason) | Self::TlcContract(reason) => reason,
+            Self::Unreadable(reason) | Self::ModelContract(reason) => reason,
             Self::Isabelle(r) => &r.detail,
+        }
+    }
+}
+
+/// 流してよいと確かめた検査の、実行に使うもの。
+enum Admission {
+    /// `input_refs` をそのまま使う（z3・TLC）。
+    Inputs,
+    Lean(adapter_lean::Admitted),
+    Isabelle(adapter_isabelle::Admitted),
+}
+
+impl Admission {
+    fn target_digest(&self) -> Option<&str> {
+        match self {
+            Self::Inputs => None,
+            Self::Lean(a) => Some(&a.target_digest),
+            Self::Isabelle(a) => Some(&a.target_digest),
         }
     }
 }
@@ -427,8 +453,7 @@ struct EvaluatedCheck {
     item: PlannedCheck,
     query: String,
     digests: Vec<Value>,
-    /// 流せるか。`Admitted` は Isabelle の検査だけが持つ。
-    admission: Result<Option<Admitted>, Refusal>,
+    admission: Result<Admission, Refusal>,
 }
 
 impl EvaluatedCheck {
@@ -464,7 +489,7 @@ impl EvaluatedCheck {
                 }
             }
         }
-        let is_isabelle = item.adapter == crate::methods::ADAPTER_ISABELLE;
+        let is_isabelle = item.adapter == ADAPTER_ISABELLE;
         let admission = match read_err {
             Some(e) if is_isabelle => Err(Refusal::Isabelle(Rejection::new(
                 ProofResult::StaleInput,
@@ -473,21 +498,30 @@ impl EvaluatedCheck {
             Some(e) => Err(Refusal::Unreadable(e)),
             None if is_isabelle => isabelle_target(models, &item)
                 .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
-                .map(Some)
+                .map(Admission::Isabelle)
                 .map_err(Refusal::Isabelle),
-            None if item.adapter == crate::methods::ADAPTER_TLC => {
-                match tlc_inputs_defect(models, &item, &texts) {
-                    Some(reason) => Err(Refusal::TlcContract(reason)),
-                    None => Ok(None),
-                }
-            }
-            None => Ok(None),
+            None if item.adapter == ADAPTER_TLC => match tlc_inputs_defect(models, &item, &texts) {
+                Some(reason) => Err(Refusal::ModelContract(reason)),
+                None => Ok(Admission::Inputs),
+            },
+            None if item.adapter == ADAPTER_LEAN => lean_target(models, &item, &texts)
+                .map(Admission::Lean)
+                .map_err(Refusal::ModelContract),
+            None => Ok(Admission::Inputs),
         };
         Self {
             item,
             query,
             digests,
             admission,
+        }
+    }
+
+    /// 流してよい lean の検査が要る版。
+    fn lean_version(&self) -> Option<&str> {
+        match &self.admission {
+            Ok(Admission::Lean(a)) => Some(&a.version),
+            _ => None,
         }
     }
 
@@ -526,9 +560,8 @@ impl EvaluatedCheck {
         if payload["verdict"] == "未実行" && payload["end"]["started"] == false {
             return None;
         }
-        if let Some(a) = admitted
-            && payload["proof"]["target_digest"].as_str() != Some(a.target_digest.as_str())
-        {
+        let digest = admitted.target_digest();
+        if digest.is_some() && payload["proof"]["target_digest"].as_str() != digest {
             return None;
         }
         payload["verdict"].as_str().map(String::from)
@@ -677,8 +710,59 @@ fn tlc_inputs_defect(
     }
     let mut defects = Vec::new();
     crate::checks_tla::check_property(target_id, prop, texts, &mut defects);
-    let reasons: Vec<&str> = defects.iter().filter_map(|d| d["text"].as_str()).collect();
-    (!reasons.is_empty()).then(|| reasons.join("、"))
+    (!defects.is_empty()).then(|| defect_texts(&defects))
+}
+
+fn defect_texts(defects: &[Value]) -> String {
+    let texts: Vec<&str> = defects.iter().filter_map(|d| d["text"].as_str()).collect();
+    texts.join("、")
+}
+
+/// Lean の検査の `input_refs` がモデルの契約の 2 つちょうどで、今の本文が `check-model` の照合を通るときだけ、対象を返す。
+fn lean_target(
+    models: &Models,
+    item: &PlannedCheck,
+    texts: &BTreeMap<String, String>,
+) -> Result<adapter_lean::Admitted, String> {
+    let key = item.property_key();
+    let (model_id, target_id) = &key;
+    let prop = models.lean_properties.get(&key).ok_or_else(|| {
+        format!(
+            "モデル {model_id} の性質 {target_id} が out/models の lean4 モデルに無い（Lean の入力を照らせない）"
+        )
+    })?;
+    let query_ref = prop["query_ref"].as_str().unwrap_or_default();
+    if !checks_lean::inputs_match(query_ref, item.input_refs.iter().map(String::as_str)) {
+        return Err(format!(
+            "input_refs が、モデルの契約の query_ref {query_ref:?} と同じディレクトリの lean-toolchain の 2 つちょうどでない"
+        ));
+    }
+    let mut defects = Vec::new();
+    checks_lean::check_property(target_id, prop, texts, &mut defects)
+        .map(|target| adapter_lean::Admitted::new(model_id, prop, &target))
+        .ok_or_else(|| defect_texts(&defects))
+}
+
+/// 流してよい lean の検査が要る版ごとの準備の結果と、`adapters` に出す 1 件。
+/// 出すのは使えない版があれば最初のもの、無ければ最初に解決した版。
+fn resolve_leans(planned: &[EvaluatedCheck]) -> (BTreeMap<String, AdapterStatus>, AdapterStatus) {
+    let mut by_version: BTreeMap<String, AdapterStatus> = BTreeMap::new();
+    let mut reported: Option<AdapterStatus> = None;
+    for version in planned.iter().filter_map(EvaluatedCheck::lean_version) {
+        if by_version.contains_key(version) {
+            continue;
+        }
+        let status = tools::probe_lean_version(version);
+        if reported
+            .as_ref()
+            .is_none_or(|r| r.available && !status.available)
+        {
+            reported = Some(status.clone());
+        }
+        by_version.insert(version.to_string(), status);
+    }
+    let reported = reported.unwrap_or_else(|| tools::probe_for_run(ADAPTER_LEAN));
+    (by_version, reported)
 }
 
 /// TLC の 1 検査ぶんの作業ディレクトリを `state_dir/work/tlc/<検査 id>-<pid>` に作り、入力（`.cfg` と `.tla`）を元のファイル名で写す。
@@ -698,7 +782,7 @@ fn prepare_tlc_job(
 }
 
 fn tlc_work_dir(state_dir: &Path, check_id: &str) -> PathBuf {
-    job_work_dir(state_dir, crate::methods::ADAPTER_TLC, check_id)
+    job_work_dir(state_dir, ADAPTER_TLC, check_id)
 }
 
 fn job_work_dir(state_dir: &Path, adapter: &str, check_id: &str) -> PathBuf {
@@ -1092,6 +1176,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut prepared: Option<PreparedTool> = None;
     let mut tlc_tool: Option<(PathBuf, PathBuf)> = None;
     let mut isabelle_tool: Option<(PathBuf, String)> = None;
+    let mut leans: BTreeMap<String, AdapterStatus> = BTreeMap::new();
     for id in &used {
         let status = if *id == DEFAULT_ADAPTER {
             match adapter.prepare(override_path) {
@@ -1102,27 +1187,35 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 }
                 Err(reason) => AdapterStatus::z3_failure(reason),
             }
+        } else if *id == ADAPTER_LEAN {
+            let (by_version, reported) = resolve_leans(&planned);
+            leans = by_version;
+            reported
         } else {
             tools::probe_for_run(id)
         };
-        if *id == crate::methods::ADAPTER_TLC
+        if *id == ADAPTER_TLC
             && status.available
             && let (Some(java), Ok(jar)) = (&status.executable, tools::tlc_jar_path())
         {
             tlc_tool = Some((PathBuf::from(java), jar));
         }
-        if *id == crate::methods::ADAPTER_ISABELLE
+        if *id == ADAPTER_ISABELLE
             && status.available
             && let (Some(exe), Some(version)) = (&status.executable, &status.version)
         {
             isabelle_tool = Some((PathBuf::from(exe), version.clone()));
         }
-        if let Some(r) = &status.unavailable_reason {
+        // lean は検査ごとに要る版が違うので、実行体そのものが無いときだけ全ての検査に当てる
+        if let Some(r) = &status.unavailable_reason
+            && (*id != ADAPTER_LEAN || r.code == "executable_not_found")
+        {
             unavailable.insert(id.to_string(), r.clone());
         }
         statuses.push(status);
     }
-    let prepare_error: Option<String> = if unavailable.is_empty() {
+    let all_available = statuses.iter().all(|st| st.available);
+    let prepare_error: Option<String> = if all_available {
         None
     } else {
         Some(
@@ -1158,7 +1251,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for check in planned {
-        let unavailable_reason = unavailable.get(&check.item.adapter);
+        let unavailable_reason = unavailable.get(&check.item.adapter).or_else(|| {
+            let status = leans.get(check.lean_version()?)?;
+            status.unavailable_reason.as_ref()
+        });
         match &check.admission {
             Err(Refusal::Isabelle(r)) if unavailable_reason.is_none() => {
                 not_run.push(NotRun {
@@ -1219,8 +1315,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             continue;
         }
 
-        // TLC と Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
-        let (job, tool_path) = if item.adapter == crate::methods::ADAPTER_TLC {
+        // TLC・Lean・Isabelle は query を標準入力で渡さず、作業ディレクトリに置いた入力を引数で指す
+        let (job, tool_path) = if item.adapter == ADAPTER_TLC {
             let Some((java, jar)) = tlc_tool.as_ref() else {
                 skipped.push(json!({
                     "check_id": item.id,
@@ -1238,25 +1334,36 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                     continue;
                 }
             }
-        } else if let Ok(Some(a)) = admission {
-            let Some((exe, version)) = isabelle_tool.as_ref() else {
-                skipped.push(json!({
-                    "check_id": item.id,
-                    "reason": "isabelle の実行体を解決できない",
-                }));
-                continue;
-            };
+        } else {
             let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
-            work_dirs.push(dir.clone());
-            match adapter_isabelle::stage(&dir, a, version) {
-                Ok(j) => (Some(ToolJob::Isabelle(j)), exe.clone()),
+            let prepared_job = match admission {
+                Ok(Admission::Inputs) => Ok((None, exec_path_z3.clone())),
+                Ok(Admission::Lean(a)) => leans
+                    .get(&a.version)
+                    .and_then(|st| st.executable.clone())
+                    .ok_or_else(|| "lean の実行体を解決できない".to_string())
+                    .and_then(|exe| {
+                        work_dirs.push(dir.clone());
+                        let job = adapter_lean::stage(&dir, a)?;
+                        Ok((Some(ToolJob::Lean(job)), exe.into()))
+                    }),
+                Ok(Admission::Isabelle(a)) => isabelle_tool
+                    .as_ref()
+                    .ok_or_else(|| "isabelle の実行体を解決できない".to_string())
+                    .and_then(|(exe, version)| {
+                        work_dirs.push(dir.clone());
+                        let job = adapter_isabelle::stage(&dir, a, version)?;
+                        Ok((Some(ToolJob::Isabelle(job)), exe.clone()))
+                    }),
+                Err(refusal) => Err(refusal.reason().to_string()),
+            };
+            match prepared_job {
+                Ok(p) => p,
                 Err(reason) => {
                     skipped.push(json!({ "check_id": item.id, "reason": reason }));
                     continue;
                 }
             }
-        } else {
-            (None, exec_path_z3.clone())
         };
         let from_files = job.is_some();
         let spec = ExecutionSpec {
@@ -1586,7 +1693,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         _ => "mixed".to_string(),
     };
     Ok(json!({
-        "ok": unavailable.is_empty(),
+        "ok": all_available,
         "adapter": adapter_label,
         "adapters": statuses,
         "tool_version": prepared.as_ref().map(|p| p.version.clone()).or_else(|| {

@@ -1,9 +1,10 @@
 //! ソルバ実行の adapter 境界（`SolverAdapter` トレイトとレジストリ、FM-4 #295）。
 //!
-//! 新しいソルバ（cvc5 / TLA+ TLC / Lean 4 等）を追加する際は、このトレイトを実装して
-//! `AdapterRegistry::with_defaults()` に登録するだけで、スケジューラやプロセス制御本体の改修を不要にする。
+//! 新しい検証器は、このトレイトを実装して `AdapterRegistry::with_defaults()` に登録すると、スケジューラと
+//! プロセス制御を変えずに流せる。検証器の発見は `tools.rs`、入力の照合と実行の準備は `run_checks.rs` に足す。
 
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
+use crate::adapter_lean::{LeanAdapter, LeanJob};
 use crate::adapter_z3::Z3Adapter;
 use crate::verdict::End;
 use serde::Serialize;
@@ -39,7 +40,7 @@ pub struct ExecutionSpec {
     pub tool_time_limit_seconds: u64,
     /// 単調時計による絶対期限（全実行で共有する）。`None` は依頼元上限なし。
     pub deadline: Option<Instant>,
-    /// 標準入力で query を渡さない adapter（TLC・Isabelle）の入力。z3 は `None`。
+    /// 標準入力で query を渡さない adapter（TLC・Lean・Isabelle）の入力。z3 は `None`。
     pub job: Option<ToolJob>,
 }
 
@@ -47,6 +48,7 @@ pub struct ExecutionSpec {
 #[derive(Debug, Clone)]
 pub enum ToolJob {
     Tlc(TlcJob),
+    Lean(LeanJob),
     Isabelle(IsabelleJob),
 }
 
@@ -54,6 +56,7 @@ impl ToolJob {
     pub fn work_dir(&self) -> &Path {
         match self {
             Self::Tlc(j) => &j.work_dir,
+            Self::Lean(j) => &j.work_dir,
             Self::Isabelle(j) => &j.work_dir,
         }
     }
@@ -117,7 +120,7 @@ pub struct ExecutionOutcome {
     pub start_failure: Option<String>,
     pub not_started_reason: Option<&'static str>,
     pub stats: ProcessStats,
-    /// 定理を証明する adapter（Isabelle）の結果の内訳。
+    /// 定理を証明する adapter（Lean・Isabelle）の結果の内訳。
     pub proof: Option<ProofReport>,
 }
 
@@ -137,7 +140,7 @@ pub trait SolverAdapter: Send + Sync {
         Vec::new()
     }
 
-    /// 実行の後、作業ディレクトリに残った結果を読んで終わり方を確定する（Isabelle）。
+    /// 実行の後、証明の根拠を読んで終わり方を確定する（Lean・Isabelle）。
     fn settle(&self, _spec: &ExecutionSpec, _outcome: &mut ExecutionOutcome) {}
 
     /// 答え文字列と期待値から `(tool_result, time_limit_hit)` を導く。
@@ -197,18 +200,19 @@ pub struct AdapterRegistry {
 }
 
 impl AdapterRegistry {
-    /// 既定の adapter 群（Z3・TLC・Isabelle）を登録したレジストリを作る。
+    /// 既定の adapter 群（Z3・TLC・Lean・Isabelle）を登録したレジストリを作る。
     pub fn with_defaults() -> Self {
         let mut reg = Self {
             adapters: BTreeMap::new(),
         };
         reg.register(Arc::new(Z3Adapter));
         reg.register(Arc::new(crate::adapter_tlc::TlcAdapter));
+        reg.register(Arc::new(LeanAdapter));
         reg.register(Arc::new(IsabelleAdapter));
         reg
     }
 
-    /// 新しい adapter を登録する（テスト用のモックや将来の cvc5 / TLC 等）。
+    /// 新しい adapter を登録する。
     pub fn register(&mut self, adapter: Arc<dyn SolverAdapter>) {
         self.adapters.insert(adapter.id(), adapter);
     }

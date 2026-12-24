@@ -30,7 +30,7 @@ pub(crate) const CHECKER: &str = "Loom_Check_Target";
 const RECEIPT_HEAD: &str = "loom-isabelle-receipt 1";
 /// `quick_and_dirty=false` の build が `sorry` を拒んだときの誤り。
 const SORRY_REFUSED: &str = "Cheating requires interactive or quick_and_dirty mode!";
-const DETAIL_MAX_CHARS: usize = 300;
+pub(crate) const DETAIL_MAX_CHARS: usize = 300;
 
 /// `$defs/ProofResult`。検査の判定（6 値）では区別できない理由を分ける。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +65,7 @@ const RAISE_REQUEST_LIMIT: ReturnTo = ReturnTo {
 };
 const FIX_MODEL: ReturnTo = ReturnTo {
     stage: "model",
-    rerun: "fm-model で theory・対象定理・入力版を直して確定し、status で再開する段を確かめてから流し直す",
+    rerun: "fm-model で証明の本文・対象定理・入力版を直して確定し、status で再開する段を確かめてから流し直す",
 };
 const FIX_PLAN: ReturnTo = ReturnTo {
     stage: "plan",
@@ -73,12 +73,12 @@ const FIX_PLAN: ReturnTo = ReturnTo {
 };
 const RERUN_CHECKS: ReturnTo = ReturnTo {
     stage: "checks",
-    rerun: "Isabelle の導入と作業場所を確かめ、run-checks を force: true で流し直す",
+    rerun: "検証器（Isabelle・Lean）の導入と作業場所を確かめ、run-checks を force: true で流し直す",
 };
 
 impl ProofResult {
     /// 直す段。証明の失敗は命題が偽であることを示さないので、どの理由も対象の欠陥（反例）へは送らない。
-    /// 対象の theory が原因になりうる理由はモデル、時間の上限は上限を決めた側（依頼元なら依頼、他は計画）、今回の実行の根拠が無いものは実行へ戻す。
+    /// 対象の本文が原因になりうる理由はモデル、時間の上限は上限を決めた側（依頼元なら依頼、他は計画）、今回の実行の根拠が無いものは実行へ戻す。
     pub fn return_to(self, end: &End) -> Option<ReturnTo> {
         use ProofResult::*;
         match self {
@@ -110,7 +110,7 @@ impl Rejection {
     }
 }
 
-/// `$defs/ProofReport`。検査の記録に残す、対象と結果の対応。
+/// `$defs/ProofReport`。定理を証明する検査（Isabelle・Lean）の記録に残す、対象と結果の対応。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProofReport {
     pub result: ProofResult,
@@ -118,10 +118,10 @@ pub struct ProofReport {
     pub session: Option<String>,
     pub theorem: Option<String>,
     pub statement: Option<String>,
-    /// 対象と全ての入力の digest の指紋。Isabelle を起こしていなければ無い。
+    /// 対象と全ての入力の指紋。検証器を起こしていなければ無い。
     pub target_digest: Option<String>,
     pub tool_version: Option<String>,
-    /// 検査 theory が書いた結果ファイルの本文。
+    /// 検証器が返した根拠の文（Isabelle は検査 theory の結果ファイル、Lean は公理の文）。
     pub receipt: Option<String>,
 }
 
@@ -464,21 +464,26 @@ fn failed_build(outcome: &ExecutionOutcome) -> (ProofResult, String) {
     )
 }
 
+/// 終わる前に止まった実行の結果。
+pub(crate) fn unfinished(end: &End) -> Option<(ProofResult, String)> {
+    if end.time_limit_hit.is_some() {
+        return Some((ProofResult::Timeout, "時間の上限に達した".to_string()));
+    }
+    end.stopped_by.as_ref()?;
+    Some((
+        ProofResult::NotFinished,
+        "検証器が終わる前に止めた".to_string(),
+    ))
+}
+
 /// 起動した実行の結果。始まらなかった実行は `settle` に来ない（`run_process`）。
 fn judge(
     outcome: &ExecutionOutcome,
     receipt: Option<&str>,
     job: &IsabelleJob,
 ) -> (ProofResult, String) {
-    let end = &outcome.end;
-    if end.time_limit_hit.is_some() {
-        return (ProofResult::Timeout, "時間の上限に達した".to_string());
-    }
-    if end.stopped_by.is_some() {
-        return (
-            ProofResult::NotFinished,
-            "build が終わる前に止めた".to_string(),
-        );
+    if let Some(r) = unfinished(&outcome.end) {
+        return r;
     }
     if outcome.exit_code != Some(0) {
         return failed_build(outcome);
@@ -492,7 +497,7 @@ fn judge(
     }
 }
 
-fn ended(tool_result: &str) -> End {
+pub(crate) fn ended(tool_result: &str) -> End {
     End {
         started: true,
         tool_result: tool_result.to_string(),
@@ -503,6 +508,17 @@ fn ended(tool_result: &str) -> End {
     }
 }
 
+/// 終了コードだけの読み。成功は `settle` が根拠を確かめて決める。
+pub(crate) fn unproved_end(exit_code: Option<i32>) -> End {
+    let mut end = ended("なし");
+    match exit_code {
+        Some(0) => end.unreadable_output = true,
+        Some(_) => end = ended("判定以外のエラー"),
+        None => end.abnormal_exit = true,
+    }
+    end
+}
+
 pub struct IsabelleAdapter;
 
 impl SolverAdapter for IsabelleAdapter {
@@ -511,18 +527,7 @@ impl SolverAdapter for IsabelleAdapter {
     }
 
     fn prepare(&self, _executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        let status = crate::tools::probe_for_run(ISABELLE_ID);
-        match (status.available, status.executable, status.version) {
-            (true, Some(exe), Some(version)) => Ok(PreparedTool {
-                adapter_id: ISABELLE_ID.to_string(),
-                executable: exe.into(),
-                version,
-                elapsed_ms: 0,
-            }),
-            _ => Err(status
-                .unavailable_reason
-                .map_or_else(|| "isabelle を使えない".to_string(), |r| r.detail)),
-        }
+        crate::tools::prepare(ISABELLE_ID)
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {
@@ -569,7 +574,6 @@ impl SolverAdapter for IsabelleAdapter {
         None
     }
 
-    /// 終了コードだけの読み。成功は `settle` が結果ファイルを確かめて決める。
     fn decode_end(
         &self,
         _stdout: &[u8],
@@ -577,13 +581,7 @@ impl SolverAdapter for IsabelleAdapter {
         _with_model: bool,
         _expected: &str,
     ) -> End {
-        let mut end = ended("なし");
-        match exit_code {
-            Some(0) => end.unreadable_output = true,
-            Some(_) => end = ended("判定以外のエラー"),
-            None => end.abnormal_exit = true,
-        }
-        end
+        unproved_end(exit_code)
     }
 
     fn settle(&self, spec: &ExecutionSpec, outcome: &mut ExecutionOutcome) {

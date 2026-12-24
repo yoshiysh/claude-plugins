@@ -111,7 +111,7 @@ flowchart TD
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
@@ -186,11 +186,11 @@ flowchart TD
 - **手法の単位**: 手法を選ぶのは性質、adapter を割り当てるのはモデルなので、1 モデル 1 手法とする。選定（fm-plan）はモデル化（fm-model）より後なので、手法が決まる前にモデルが `smt-lib` に固定されていた（#386 の後退。素材の無い安全性を一律 `tla+` に振りながら、モデルは `smt-lib` だけで、`check-plan` が `adapter-mismatch` で計画全体を止めた）。順序は 2 つの直しで解く。
   - 表が `smt-lib` を選ぶ範囲を、fm-model が作れるモデルに合わせる（上の 4・5。SMT で書ける安全性・数量の上界）。
   - `tla+` が要る性質（SMT で書けない安全性・活性・小さい数量の上界。上の 4・5 の表が正本）は、fm-model が `select-method` を使って手法を先に決め、`tla+` のモデルを作る。`partition-models` は性質の `formalism` でもモデルを分け（1 モデル 1 手法）、`check-model` は `formalism` を見て `tla+` に SMT の検査を当てず、TLA+ 用の静的な照合（モジュール名・cfg の `SPECIFICATION`・`INVARIANT`/`PROPERTY` の名前の定義と `tla_property` との一致）と、性質の `facts` から引いた手法とモデルの `formalism` の一致を照らす。それでも食い違えば `adapter-mismatch` で計画を止める（最後の防壁）。
-  `lean4` のモデル作成・照合は後続（#384）。
+  `lean4` のモデルの作成・照合は「Lean の実行（#384）」の「入力」に従う。
 - **sanity・変異**: z3 の SMT だけで走る。他の adapter の性質には置けず（`check-plan` が欠陥にする）、検出能力は未確認になる。TLC の性質の変異は、cfg・仕様を 1 つ変えた検査の流し方が要るので #385 に残す。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
-- **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin`。`isabelle` は `PATH`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。道具が見つかっても実行 adapter が無い `lean` は `adapter_not_implemented` とする（#384）。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **検証器の発見**: `z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin` で、使う版は「Lean の実行（#384）」に従う。`isabelle` は `PATH`。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。検証器が無いときも、入力の指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ### TLC の実行（#383）
@@ -207,6 +207,35 @@ flowchart TD
 - **sanity・節の切り取り**: 無い（SMT の `:named` 節の操作）。成功した `tlc` の性質は `static_checks.performed: false` と理由を記録する。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。
 - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
+
+### Apalache を足さない（#478）
+
+記号的なモデル検査器 Apalache の adapter は足さない（2026-12-24 に利用者が確定）。
+
+- **選べない性質は減らない**: Apalache の通常の検査は、長さを限った検査（既定 10 手）で、保証は `範囲を限った検査` になる。任意の長さを言うには帰納的不変条件を利用者が渡す必要があり、その素材があれば、表は今でも `smt-lib` か `lean4` を選ぶ。素材の無い `unbounded-needs-certificate` は残る。帰納的不変条件による検査の保証は仕様に規定が無く、足すなら `範囲を限った検査` に当てるのが安全と見る（調査での判断）。
+- **今の道具で扱えない実例が見つからない**: 一部の構成を検査していなかった 2 つのモデルを、fm-run を通さず TLC だけで扱えるかの点で調べた。
+  - [loom-unresolved](../../tests/formal/loom-unresolved/README.md) の、子 2 つで保留と版の変化が重なる安全性（版の変化・反例の合計 1、予算切れ 1）は、写しを個別に流して完走した。子 2 つで版の変化が起きる進行（同 1、予算切れ 0、保留なし）も完走した。どちらも `check.sh` の構成には入れていない。保留も起きる進行は確かめていないが、公平性（`WF`・`SF`）を使うので Apalache でもそのままでは検査できない。
+  - [prd-spec-split](../../tests/formal/prd-spec-split/README.md) の、全項を同時に動かす起動数の上界は流していない。同じモデルの約 1,150 万状態の構成が数分で終わるので、TLC で足りると見込む。fm-run の表が大きい数量の上界を `bound-needs-certificate` にするのは選定の方針で、検査器を足しても変わらない。
+- **足す費用が大きい**: 既存の TLA+ モデルはそのままでは流せない。定数・変数と一部の演算子に型注釈が要り、型が合わない値はモデルの側を書き換える。公平性（`WF`・`SF`）と `ENABLED` は手で書き下す必要があり、再帰演算子は 0.23.1 以降は使えない（[公式の対応表](https://apalache-mc.org/docs/apalache/features.html)、2026-12-24 に確認。試したのは `WF` だけ）。Java は 21 以上が要るが、CI は 11 である。
+
+試した例は、上の loom-unresolved の安全性の構成（TLC で約 212 万状態）に型注釈を足し、record と組の形をそろえ、公平性などを外した写しである。TLC では元のモデルと状態数・深さが一致した。`WF` の行だけは、変数 1 つの別の小さなモデルで試した。Apalache は v0.63.0 を既定の設定で使った。
+
+| 検査 | 結果 | 時間 |
+|---|---|---|
+| TLC（4 workers）、全状態（深さ 43） | 違反なし | 約 3 分 |
+| Apalache、誤りを入れたモデル、5 手 | 反例 | 約 3 秒 |
+| Apalache、正しいモデル、5 手 | 違反なし | 34 秒 |
+| Apalache、正しいモデル、7 手 | 違反なし | 約 6 分 |
+| Apalache、正しいモデル、10 手 | 9 分半で打ち切り、結果なし | — |
+| Apalache、別の小さなモデル、`WF` を含む時相の性質 | 未対応のエラーで終了 | — |
+
+TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並列に流したので、時間は目安である。fm-run の TLC は 1 worker なので、表より遅くなる。帰納的不変条件の検査と、設定の調整は試していない。
+
+次を全て満たす性質が実際に出たら、採否を見直す。
+
+- 安全性で、有限の範囲か限った長さの検査で足りる。
+- TLC が時間の上限に当たり、z3 の有限の展開でも扱えない。
+- 公平性・`ENABLED`・再帰演算子を使わない。
 
 ### Isabelle/HOL のモデルと計画（#431）
 
@@ -254,6 +283,40 @@ flowchart TD
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
 - **場所の限界**: `state_dir` の、symlink を解決した後の絶対パスに使えるのは ASCII の表示文字と空白で、`\ $ : " ' ~` は使えない（Isabelle がパスとして読めない）。`input_refs` は symlink をたどるので `state_dir` の外のファイルも読めるが、本文は契約の digest と照らし、実行するのは書き直した複製だけである。
 - **検査**: 判定は `tests/isabelle_run.rs`、受付から報告までの通し（定員の例と、遷移条件の落とし・空虚な仮定・構文の誤り・`sorry`）は `tests/isabelle_pipeline.rs`、実物の Isabelle では [make test-isabelle](../../tests/formal/isabelle/README.md#run-checks-の検査)（CI は Linux x86_64）で確かめる。
+
+### Lean の実行（#384）
+
+`run-checks` は `lean` の検査を `LeanAdapter`（`adapter_lean.rs`）で流す。終了コード 0 は、対象の定理を公理の追加や `sorry` なしに証明したことを示さないので、Lean に対象の命題と公理を出させて確かめる。
+
+- **入力**（正本は `checks_lean.rs`）: 性質は `query_ref`（`.lean` 1 つ）と `lean_theorem`（対象定理の完全修飾名）を持ち、`query_ref` と同じディレクトリの `lean-toolchain` が Lean の版を固定する。検査の `input_refs` はこの 2 つちょうどで、`check-plan` が照らす。`check-model` と、流す前の `run-checks` は、いまの本文で契約を照らし、食い違えば流さず `skipped` にする（TLC の「入力の一致」と同じ扱い）。構文・定理の有無・証明の成否は静的に見ず、Lean が決める。
+- **発見**（正本は `tools.rs`）: 検査ごとに `lean-toolchain` の版の実行体を使う。elan の shim は版の表示だけでも通信・導入をしうるので実行せず、導入済みの toolchain の実行体を直接使う。その版が無いか、版が違えば `version_unreadable`、`lean` 自体が無ければ `executable_not_found` で `未実行` にする。`probe-tools` は、`lean_dir` に `lean-toolchain` があればその版を、無くて shim なら導入済みの正式版のうち最新を返す。
+- **コマンド**: `lean --json <作業>/<ファイル>`。`lake` は依存を取りに行くので使わない。環境変数は渡さない。作業ディレクトリは `state_dir/work/lean/<検査 id>-<pid>`。
+- **確かめる**: `.lean` の本文の末尾に検査用の行を足し、対象が証明された命題であること、Lean が読んだ命題、依存する公理を出させる。許す公理は `propext`・`Classical.choice`・`Quot.sound` だけ。
+
+結果の内訳は記録の `proof.result`（`$defs/ProofResult`）に、Lean が読んだ命題は `proof.statement` に残す。条件の優先順は `adapter_lean.rs` が正本。
+
+| 場合 | 判定 | `proof.result` |
+|---|---|---|
+| 対象の定理を、許す公理だけで証明した | 成功 | `proved` |
+| 本文に error がある | 実行失敗 | `proof_failed` |
+| 対象の定理が無い | 実行失敗 | `theorem_missing` |
+| 対象が証明された命題でない（`def`・`unsafe` など） | 実行失敗 | `invalid_target` |
+| 対象が `sorry` に依存する（公理 `sorryAx`）か、Lean が `sorry` の message（`hasSorry`）を出した。対象が使わない宣言の `sorry` は、本文が `warn.sorry` を切ると拾わない | 実行失敗 | `proof_omitted` |
+| 許す公理の外に依存する（`native_decide` を含む） | 実行失敗 | `axiom_added` |
+| 出力を読めない・証拠が揃わない・終了コードが合わない | 実行失敗 | `no_evidence` |
+| 時間の上限に達した | 時間切れ | `timeout` |
+| 起動した後、他の理由で止めた | 未実行 | `not_finished` |
+
+- **`proof` が無い場合**: 入力が契約と食い違えば記録を書かず、`run-checks` の `skipped` に理由が残る（要る版が無いだけなら、こちらが先に決まる）。`lean` の実行体か要る版が無ければ `未実行` の記録の `unavailable_reason` に残る。起動の前に終わった場合と作業場所を用意できない場合は、Isabelle の表と同じ。
+- 証明の失敗を反例にしないことと、直す段（`return_to`）は Isabelle と同じに扱う。
+- **限界**:
+  - 1 ファイルで、使えるのは Lean 本体の `Init`・`Std` だけ（Mathlib や補助ファイルは使えない）。
+  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離の要否は #475 で決める。
+  - `module` で始まるファイルは、証明が正しくても `invalid_target` になる。
+  - 本文が `pp.all`・`pp.universes` を開いたままにすると、標準の公理も宇宙の引数つきで表示され、正しい証明が `axiom_added` になる。標準の公理と同じ短い名前の宣言（`My.propext` など）を持つ名前空間を開いたまま終わる本文でも、`_root_.propext` のように表示され、同じことが起きる。
+  - 本文に `#exit` があると、足した行が読まれず `no_evidence` になる。直す段は実行（`checks`）と出るが、流し直しでは直らないので本文から除く。
+  - 命題が出典の性質を写しているかは見ない。fm-review の `fidelity` が見る。
+  - sanity・変異は無く、検出能力は未確認になる。
 
 ## 移行順序と並存戦略
 

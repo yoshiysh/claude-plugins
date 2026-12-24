@@ -226,51 +226,6 @@ fn adapter_filter_and_unknown_adapters() {
 
 #[cfg(unix)]
 #[test]
-fn a_found_tool_is_still_unavailable_until_its_adapter_exists() {
-    // 見つかっても、実行 adapter が無い間は adapter_not_implemented（成功を装わない。lean は #384）
-    let adapter = "lean";
-    let version = "Lean (version 4.12.0, aarch64-apple-darwin, Release)";
-    let dir = temp_dir(adapter);
-    write_plan(&dir, json!([check("c1", Some(adapter), "q/m.tla")]));
-    let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    // z3 があっても流し直さないことを、呼ばれたら跡を残す偽の z3 で確かめる
-    let called = dir.join("z3-called");
-    for (name, body) in [
-        (adapter, format!("echo '{version}'")),
-        ("z3", format!("echo x > '{}'", called.display())),
-    ] {
-        use std::os::unix::fs::PermissionsExt;
-        let exe = bin.join(name);
-        fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let b = bin.to_string_lossy().to_string();
-    let o = run_env(
-        &["run-checks"],
-        &json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-11T00:00:01Z" }).to_string(),
-        &[
-            ("PATH", &b),
-            ("HOME", &b),
-            ("TLA2TOOLS", ""),
-            ("JAVA", ""),
-            ("ELAN_HOME", ""),
-        ],
-    );
-    assert_eq!(o.code, Some(0), "{}", o.stderr);
-    let r = record(&dir, "c1");
-    assert_eq!(r["payload"]["adapter"], json!(adapter));
-    assert_eq!(r["payload"]["verdict"], json!("未実行"), "{adapter}");
-    assert_eq!(
-        r["payload"]["unavailable_reason"]["code"],
-        json!("adapter_not_implemented"),
-        "{adapter}"
-    );
-    assert!(!called.exists(), "{adapter} の検査で z3 を起こした");
-}
-
-#[cfg(unix)]
-#[test]
 fn an_unavailable_record_is_never_reused_and_a_real_one_is_kept() {
     let dir = temp_dir("reuse");
     write_plan(&dir, json!([check("c-tlc", Some("tlc"), "q/m.tla")]));

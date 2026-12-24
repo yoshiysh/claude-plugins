@@ -1,8 +1,10 @@
 // loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
+import path from 'node:path'
 import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, symptomState } from '../../ledger/scripts/api.mjs'
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
 import { reproHandled } from './completion.mjs'
+import { auditPhaseOf } from './stage-driver.mjs'
 import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
@@ -90,6 +92,13 @@ export const STALE_AUDIT_ADVICE = Object.freeze({
   risk: '古い検査のまま完了にすると、変わった成果物の欠陥が残る',
   answer_with: 'CLI record-hand --state <stateDir> --cancel で run を終え、取り消す前と同じ --skip・--artifact を付けた CLI expand-todo --state <stateDir> で新しい run を開く（承認待ちの保留は、新しい questions の値で承認する）',
 })
+// review の対象か参照が展開の後に変わった停止（cause は insufficient_evidence のまま）。
+export const CHANGED_REVIEW_ADVICE = Object.freeze({
+  recommendation: 'run を取り消し、同じ黒板の新しい run で今の版を確かめ直す（変更が誤りなら、ファイルを元に戻して CLI next に戻る）',
+  impact: '途中で変わった対象の検査の結果を混ぜないので、確かめ直すまで結果を返さない',
+  risk: '取り消した run の指摘は、新しい run の報告に載らない',
+  answer_with: 'CLI record-hand --state <stateDir> --cancel で run を終え、CLI expand-todo --state <stateDir> で新しい run を開く',
+})
 export const GENERIC_BLOCKED = Object.freeze({
   recommendation: '止まった子スキルの原因を直してから CLI next に戻る（直せないときは新しい stateDir でやり直す）',
   impact: '子スキルの止まりが解けるまで進まない',
@@ -130,7 +139,7 @@ function limitAction(d, L, snap) {
 
 function blockedAction(d) {
   const cause = d.cause || 'unknown'
-  const adv = d.stale_audit ? STALE_AUDIT_ADVICE : CAUSE_ADVICE[cause] || GENERIC_BLOCKED
+  const adv = d.stale_audit ? STALE_AUDIT_ADVICE : d.changed_review ? CHANGED_REVIEW_ADVICE : CAUSE_ADVICE[cause] || GENERIC_BLOCKED
   return {
     id: `blocked:${cause}`,
     kind: 'blocked',
@@ -249,7 +258,49 @@ function followupLines(followups) {
   return lines
 }
 
-// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total? }）。
+// 直さずに確かめた結果（playbook review の complete だけ。references/design.md「報告の形」）。層の付いた指摘と未実証の指摘は欄を分ける。
+function reviewResult(repo, contract, records, followups, unfinished) {
+  const rel = (p) => (p !== null && path.isAbsolute(p) ? path.relative(repo, p) : p)
+  return {
+    source: contract.source,
+    findings: records.flatMap(({ data }) => data.findings.map((f) => ({ check: data.check, id: f.id, layer: f.layer, severity: f.severity, claim: f.claim, path: rel(f.path), quote: f.quote }))),
+    followups,
+    undetermined: contract.undetermined,
+    removed: contract.removed,
+    not_run: contract.not_run,
+    unfinished,
+  }
+}
+// LLM の検査が読み終えなかった単位と、判定を決められなかった問い。audit の status の undecided は主張を持たないので、問いの束の同じ意図から引く。
+function unfinishedLines(status, queries) {
+  if (!status) return ['読み終えたかを確かめられない: audit の status が無い']
+  const units = new Map(status.units.map((u) => [u.id, u]))
+  const place = (id) => { const u = units.get(id.replace(/^full_review:/, '')); return u ? `${u.path}（${u.start}〜${u.end} 行）` : id }
+  const question = ({ id, key }) => {
+    for (const q of queries) {
+      const it = q.intents.find((i) => i.id === id && i.key === key)
+      if (!it) continue
+      const facts = q.facts.filter((f) => it.basis.includes(f.id))
+      const claims = facts.map((f) => f.claim).filter(Boolean)
+      const paths = [...new Set(facts.flatMap((f) => [f.unit, ...f.locations.map((l) => l.unit)]).filter((u) => units.has(u)).map((u) => units.get(u).path))]
+      return `${it.obligation ? `目標の項目 ${it.obligation}` : claims.map((c) => `「${c}」`).join('・') || id}${paths.length ? `（${paths.join('・')}）` : ''}`
+    }
+    return id
+  }
+  const undecided = new Set(status.undecided.map((u) => u.id))
+  const full = status.full_review
+  return [
+    // 全文レビューの失敗は unseen に入らない。
+    ...(full.state === 'failed' ? [`読み終えなかった: 全文レビュー: ${full.reason || '理由の記録が無い'}`] : []),
+    ...status.unseen.filter((u) => !undecided.has(u.what)).map((u) => `読み終えなかった: ${place(u.what)}: ${u.why}`),
+    ...status.undecided.map((u) => `判定を決められなかった: ${question(u)}: ${u.reason || '理由の記録が無い'}`),
+  ]
+}
+const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r.findings.length} 件、未実証の指摘は ${r.followups.length} 件で、どちらも直していない`
+  + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
+  + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
+
+// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
   const statusPath = LOOM_STATUS_PATH
@@ -307,12 +358,14 @@ export function buildReport(L, snap, d) {
   // 条件付きの完了: 自律判断に依る事項を、依る判断と組で先頭に出す（全てが無条件に満たされたとは書かない）。
   const conditional = stop === 'complete' ? arr(d.conditional) : []
   const conditionalLines = conditional.map((c) => `条件付きで完了した事項 ${c.id}: 自律判断 ${c.premises.join('・')} が外れれば満たさない`)
+  const followups = followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry)))
+  const review = d.review_records ? reviewResult(L.repo, snap.review, d.review_records, followups, unfinishedLines(snap.audits[auditPhaseOf({ stage: 'check', hand: 4 })], d.review_queries)) : null
   const disclosures = [
     ...conditionalLines,
     ...judgmentLines,
     ...skippedLines,
     ...lightLines,
-    ...followupLines(arr(snap.followups).filter((r) => inCurrentEntry(r.stage, r.data.entry))),
+    ...(review ? [] : followups),
     ...sourceChangeLines,
     ...routeLines,
     ...notes,
@@ -322,9 +375,10 @@ export function buildReport(L, snap, d) {
     stop,
     headline: conditional.length
       ? `条件付きで完了した。事項 ${conditional.map((c) => c.id).join('・')} は自律判断に依り、判断が外れれば満たさない（開示の先頭を確かめる）`
-      : HEADLINE[stop](actions.length),
+      : review ? reviewHeadline(review) : HEADLINE[stop](actions.length),
     asked: askedItems(L, snap, d),
     actions,
     disclosures,
+    ...(review ? { review } : {}),
   }
 }

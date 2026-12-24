@@ -552,13 +552,32 @@ export const REPORT_ACTION = obj({
   risk: text,
   answer_with: text,
 })
+const GIT_COMMIT = { type: 'string', pattern: /^[0-9a-f]{40,64}$/ }
+// review の対象の出どころ。path は作業ツリーのファイルを確かめるので head を持たない。
+const REVIEW_SOURCE = {
+  ...obj({ kind: { type: 'string', enum: ['pr', 'diff', 'path'] }, value: { anyOf: [text, list(text)] }, base: GIT_COMMIT, head: orNull(GIT_COMMIT) }),
+  refine: (d) => ((d.kind === 'path') === Array.isArray(d.value) && (d.kind === 'path') === (d.head === null) ? [] : ['value の配列と null の head は kind が path のときだけ、必ず持つ']),
+}
+const REVIEW_CHECK = { check: text, origins: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, hand: { type: 'int', enum: [2, 4] } })) }
+const REVIEW_NOT_RUN = obj({ ...REVIEW_CHECK, reason: text })
+// 直さずに確かめた結果。path は repo からの相対。
+export const REPORT_REVIEW = obj({
+  source: REVIEW_SOURCE,
+  findings: list(obj({ check: text, id: text, layer: { type: 'string', enum: [...LAYER_IDS] }, severity: { type: 'string', enum: [...FINDING_SEVERITIES] }, claim: text, path: orNull(text), quote: str })),
+  followups: list(text),
+  undetermined: list(text),
+  removed: list(text),
+  not_run: list(REVIEW_NOT_RUN),
+  unfinished: list(text),
+})
 export const REPORT_SCHEMA = obj({
   stop: { type: 'string', enum: [...STOP_KINDS] },
   headline: text,
   asked: list(REPORT_ASKED),
   actions: list(REPORT_ACTION),
   disclosures: list(text),
-})
+  review: REPORT_REVIEW,
+}, ['review'])
 
 export const LOOM_STATUS_SCHEMA = {
   ...statusSchema({
@@ -705,7 +724,9 @@ export const LOOM_TODO_SCHEMA = {
     const stages = d.items.map((i) => i.stage)
     if (!stages.length) p.push('items が空')
     if (new Set(stages).size !== stages.length) p.push(`items の stage が重なる: ${stages.join('・')}`)
-    // 導出の上流・下流（items の位置）を生成物の層の順に一致させる。check を含む items の形は P4 が決める。
+    // check は他の段と周・差し戻しを共有しない単独の段で、飛ばせば確かめるものが残らない。
+    if (stages.includes('check') && (stages.length > 1 || d.items[0].state === 'skipped')) p.push('check を含む items は、skipped でない check 1 つだけ')
+    // 導出の上流・下流（items の位置）を生成物の層の順に一致させる。
     const ranks = stages.filter((s) => s !== 'check').map((s) => STAGE_RANK[s])
     if (ranks.some((r, n) => n > 0 && r <= ranks[n - 1])) p.push(`items の check 以外の段が STAGE_RANK の順に並ばない: ${stages.join('・')}`)
     d.items.forEach((i, n) => {
@@ -720,6 +741,21 @@ export const LOOM_TODO_SCHEMA = {
     return p
   },
 }
+
+// run ごとの review の対象の契約（references/api.md「review の対象の契約」）。run は todo と同じ番号で、review でない run の番号は飛ぶ。
+const REVIEW_NAME = /^review-[1-9]\d*\.json$/
+const REVIEW_LAYER = { type: 'string', enum: LAYER_IDS.filter((l) => Object.hasOwn(LAYER_STAGE, l)) }
+export const LOOM_REVIEW_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  run: INT1,
+  source: REVIEW_SOURCE,
+  targets: list(obj({ path: text, sha: HASH16, layer: REVIEW_LAYER, rule: { type: 'string', enum: ['explicit', 'contract', 'path'] } })),
+  refs: list(obj({ path: text, sha: HASH16, layer: { type: 'string', enum: ['prd', 'spec'] } })),
+  undetermined: list(text),
+  removed: list(text),
+  checks: list(obj(REVIEW_CHECK)),
+  not_run: list(REVIEW_NOT_RUN),
+})
 
 // 登録簿。項は { kind, dir（持ち主）, file（名前か名前の型の正規表現）, schema, status, attached?, place?, nameOf?, sequence?, runlog? }。固有の欄と新しい種類は各段が足す。
 // place: 欄なしは平らな置き場（out/<dir>/）、'staged' は段の置き場（out/<dir>/stages/<stage>/）だけ（placement）。
@@ -898,7 +934,7 @@ export const RUN_SELF_SCHEMA = { anyOf: [
   obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: nul, run_dir: nul, repo: orNull(text) }),
 ] }
 
-export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests', 'case_coverage', 'design_trace'])
+export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests', 'case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence'])
 export const VERIFY_CHECKS = Object.freeze(['before', 'full', 'repro'])
 // goal が確定した時点の入力の指紋（goal の台帳の inputs。sha は本文のバイト列の sha256）。確定後の引用元の変化は api.mjs の goalSourceChanges がこれと比べる。
 // request は goal の init が必ず受け、答えでも置き換わらないので null を受けない（goal などは --text の答えで台帳の持ち物になると null）。
@@ -936,6 +972,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'SETTLE_QUERY', dir: 'settle', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'DRAFT_STATUS', dir: 'draft', file: 'status.json', schema: DRAFT_STATUS_SCHEMA, status: true },
   { kind: 'LOOM_TODO', dir: 'loom', file: TODO_NAME, schema: LOOM_TODO_SCHEMA, status: false, nameOf: (d) => `todo-${d.run}.json`, sequence: TODO_NAME },
+  { kind: 'LOOM_REVIEW', dir: 'loom', file: REVIEW_NAME, schema: LOOM_REVIEW_SCHEMA, status: false, nameOf: (d) => `review-${d.run}.json` },
   // 書き手の種類と check の名前は、その検査を書き始める段が検査の設計と一緒に足す（足す名前が既存の check と重ならないことを board.test.mjs の F6 が照らす）。
   { kind: 'AUDIT_FINDINGS', dir: 'audit', file: findingsName(['llm']), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },
   { kind: 'VERIFY_FINDINGS', dir: 'verify', file: findingsName(VERIFY_CHECKS), schema: FINDINGS_SCHEMA, status: false, place: 'staged', nameOf: findingsFile },

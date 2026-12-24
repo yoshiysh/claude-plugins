@@ -208,3 +208,9 @@ test-isabelle:
 	@bin=$$(bash tests/formal/isabelle/check.sh bin) && \
 		PATH="$$bin:$$PATH" LOOM_REQUIRE_ISABELLE=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
 		--test isabelle_run --test isabelle_pipeline --test isabelle_convergence -- --nocapture --test-threads=1 real_
+
+# 実物の Lean で run-checks の判定を確かめ、結果の表を出す。plugins/loom/lean/lean-toolchain の版が elan に無ければ、導入も飛ばしもせずに失敗する。
+.PHONY: test-lean
+test-lean:
+	@LOOM_REQUIRE_LEAN=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
+		--test lean_run -- --nocapture --test-threads=1 real_

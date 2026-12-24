@@ -41,6 +41,7 @@ export function expandTodo({
     if (!s || typeof s !== 'object') { problems.push('skips の要素が object でない'); continue }
     if (!pb.stages.includes(s.stage)) problems.push(`playbook ${playbookId} に無い段を外そうとした: ${s.stage}`)
     if (skipMap.has(s.stage)) problems.push(`外す段の指定が重複している: ${s.stage}`)
+    if (stageSpecs[s.stage]?.verifyOnly) problems.push(`確かめるだけの段は外せない: ${s.stage}`)
     if (typeof s.reason !== 'string' || !s.reason.trim()) problems.push(`外す段 ${s.stage} の理由（reason）が空`)
     else skipMap.set(s.stage, s.reason.trim())
   }
@@ -303,9 +304,10 @@ export function findCheckRecord(findings, { run, stage, entry, round, hand, chec
 }
 
 // 段の検査の手（手 2・手 4）を流す順に返す。closesRound の手は、今の段を止める指摘が在ればそこで周を閉じ、後の手を流さない。
+// 直す手の無い段（verifyOnly）は、指摘が在っても残りの検査を流す。
 export function checkHandsOf(spec) {
   const of = (hand, c) => (c ? [
-    ...arr(c.machine).map((check) => ({ hand, subkind: `machine:${check}`, method: 'machine', check, closesRound: true })),
+    ...arr(c.machine).map((check) => ({ hand, subkind: `machine:${check}`, method: 'machine', check, closesRound: !spec.verifyOnly })),
     ...(c.llm ? [{ hand, subkind: `llm:${c.llm}`, method: 'llm', check: 'llm', skill: c.llm, closesRound: hand === 2 }] : []),
     // 再現は LLM の指摘の有無にかかわらず流す（指摘が無くても記録を書く。docs/design/loom-playbook.md「変わるもの」20）。
     ...(hand === 4 && c.repro === true ? [{ hand, subkind: 'machine:repro', method: 'machine', check: 'repro', skill: 'verify', closesRound: false }] : []),
@@ -472,7 +474,7 @@ function evaluateReorder({ todo, findings, stage, entry, round, runRows, current
   return { ...reorder, switch: { from: trail.current, to: trail.left[0], premise: probe.premise, probe: probe.result } }
 }
 
-function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows = [], currentVersions = null }) {
+function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows = [], currentVersions = null, verifyOnly = false }) {
   const probs = boardProblems(todo, findings)
   if (probs.length) {
     // 許容される例外: 問題が B6 のみで、その keys が全て今の周の指摘であるとき（revive で I6 を回復する直前）。
@@ -492,6 +494,9 @@ function evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runR
       }
     }
   }
+
+  // 確かめるだけの段は、指摘の数・層・重さによらず 1 周で終える。指摘は合否でなく報告の中身になる。
+  if (verifyOnly) return { action: 'round_end', outcome: 'pass', stage, entry, round, revive: [], disclosed_findings: [] }
 
   const ar = afterRound(todo, findings, stage)
   const revive = arr(ar.revive)
@@ -703,7 +708,7 @@ export function decidePlaybook({
   }
 
   const at = { stage, entry, round }
-  const endRound = () => evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions })
+  const endRound = () => evaluateRoundEnd({ todo, findings, stage, entry, round, maxRounds, runRows, currentVersions, verifyOnly: spec.verifyOnly })
   // 検査の手 hand の残り: 次に流す手か、周の終わりか、記録の欠け。全て済んでいれば null。
   const nextCheck = (hand) => {
     for (const h of checkHandsOf(spec).filter((x) => x.hand === hand)) {
