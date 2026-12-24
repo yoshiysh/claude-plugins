@@ -1258,7 +1258,7 @@
         "combinations": { "type": "object" },
         "smt_bad": { "type": "object" },
         "obligations": {
-          "description": "証明の素材を主張する smt-lib の性質ごとに、モデルから作った義務。query を query_ref のファイルへそのまま書く。names は query にまとめた義務の名前（init・tr:<遷移 id>・bound:<状態>）。作れなかった性質は載らず、defects の obligation-form（素材の申告を読めなければ certificate-unreadable）に理由が出る",
+          "description": "証明の素材を主張する smt-lib の性質ごとに、モデルから作った義務。query を query_ref のファイルへそのまま書く。names は query にまとめた義務の名前（init・tr:<遷移 id>・bound:<状態>）。作れなかった性質は載らず、defects の obligation-form（素材の申告を読めなければ certificate-unreadable）に理由が出る。query_ref の無い性質も載らず、obligation-query に理由が出る",
           "type": "array",
           "items": {
             "type": "object",
@@ -1449,7 +1449,7 @@
             "additionalProperties": false
           }
         },
-        "non_negative": { "description": "0 以上と主張する変数の id。前提にはせず、同じ義務で確かめる", "type": "array", "items": { "type": "string" } }
+        "non_negative": { "description": "0 以上と主張する変数の id。全ての状態の不変条件に加わり、遷移と上界の義務の前提に使われ、初期状態と各遷移の後で成り立つことも確かめる", "type": "array", "items": { "type": "string" } }
       },
       "additionalProperties": false
     },

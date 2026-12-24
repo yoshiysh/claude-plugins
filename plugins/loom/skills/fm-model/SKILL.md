@@ -50,16 +50,16 @@ disable-model-invocation: true
     - `inputs[]`: `{id, sort: "Int"}`。遷移ごとに任意の値を取る入力。`guard` と `updates[].term` だけで使える。
     - `initial_condition`: 初期状態での変数の条件。
   - 性質に `potential` を書く。
-    - `bound`: 示したい上界。線形の比較 1 つ。
+    - `bound`: 示したい上界。線形の比較（`<=`・`<`・`>=`・`>`）1 つ。
     - `inequality`: 候補。`(<= L R)` 1 つ。
     - `offsets[]`: `{state, offset}`（整数）。`states` の全てに 1 つずつ書く。状態ごとの不変条件は `L + offset <= R` になる。
-    - `non_negative[]`: 0 以上と主張する変数の id。前提にはならず、同じ義務で確かめられる。
+    - `non_negative[]`: 0 以上と主張する変数の id。全ての状態の不変条件に加わるので、各遷移と上界の義務の前提に使われ、初期状態と各遷移の後で成り立つことも確かめられる。
   - payload の最上位の `states`・`transitions` は、空にするか、`state_machine` と同じ id の集合にする。
   - `clauses` は `[{"name": "obligations", "role": "goal"}]` にする。
   - query は手で書かない。`check-model` の出力から `jq -j '.obligations[] | select(.property_id == "<性質 id>") | .query'` で取り出し、`query_ref` のファイルへ直接書き出し、`smt_files` に本文を入れて流し直す。1 文字でも違うと `obligation-query:<性質 id>` になる。`jq -r` は末尾に改行を足し、シェルの `$(...)` は末尾の改行を落とすので、読み戻しには `jq --rawfile` を使う。
   - `obligation-form:<性質 id>` が出たら、示された理由に従ってモデルか候補を直すか、手法を引き直す。
   - 性質の `sanity` に `[{"query_ref": …}]` を書き、`initial_condition` だけを assert した query をそのファイルに置く（`check-model` は見ない。fm-plan が計画に写す）。
-- **拡張手法（`tla+` / `isabelle-hol` / `lean4`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、帰納的に定義した集合・データの性質は `isabelle-hol`、ポテンシャルの候補があって対象の形で書ける数量の上界は `smt-lib`（下の「ポテンシャルの候補」）、それ以外の証明の素材がある性質と、SMT で書けないパラメータに対する一般性は `lean4` になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。
+- **拡張手法（`tla+` / `isabelle-hol` / `lean4`）**: `formalism` の閉集合は `$defs/Formalism` が正本。手法から検証器 adapter への写像は `methods.rs` が持ち、`plan-skeleton` がモデルの `formalism` から検査の `adapter` を決める。1 つのモデルは 1 つの `formalism` だけを持つので、`partition-models` は性質の `formalism`（入力の `properties[].formalism`、無ければ `smt-lib`）が違う性質を同じモデルにしない。モデルを作る前に、性質ごとに `select-method` へ事実を渡して手法を引き、性質の `facts` に残す。SMT で書ける安全性・小さい数量の上界は `smt-lib`（z3）、素材の無い活性・SMT で書けない安全性・SMT で書けない小さい数量の上界は `tla+`（TLC）、帰納的に定義した集合・データの性質は `isabelle-hol`、ポテンシャルの候補があって対象の形で書ける数量の上界は `smt-lib`（上の「ポテンシャルの候補」）、それ以外の証明の素材がある性質と、SMT で書けないパラメータに対する一般性は `lean4` になる。`check-model` は、性質の `facts` から表で引いた手法がモデルの `formalism` と違えば `formalism-mismatch` を返す。
   - `tla+` のモデルは、性質ごとに `query_ref`（主の `.tla`。MODULE 名はファイル名と同じ）と `config_ref`（`.cfg`。`SPECIFICATION`（または `INIT`・`NEXT`）と、検査する `INVARIANT` か `PROPERTY`）と `tla_property`（cfg の `INVARIANT` か `PROPERTY` に書く名前 1 つ）を持ち、主の `.tla` と `.cfg` は同じファイル名（拡張子だけ違う）にする（TLC は cfg と同名の `.tla` を主に走らせる）。補助の `.tla` は `extra_refs` として fm-plan が `plan-skeleton` に渡す。`config_ref` は fm-plan がそのまま `plan-skeleton` と `check-plan` に渡し、`check-plan` が検査の `input_refs` との一致を照らす。`check-model` が MODULE 名・終端行・cfg の必須項目・cfg の名前が定義済みか・cfg が検査する名前と `tla_property` の一致を静的に照合する（TLC は走らせない。正本は `formal-method-core` の `checks_tla.rs`）。デッドロックを違反にしないなら cfg に `CHECK_DEADLOCK FALSE` を書く。対応表（`out/mapping.json`）および契約ヘッダ（`ContractMeta`）の形式は手法に依存せず共通に保つ。
     - cfg が検査する名前は `tla_property` の 1 つだけにし、cfg の `CONSTANT` でその名前を置き換えない。ほかの名前を並べるとその違反がこの性質の反例になり、置き換えると別の式を検査して `成功` になる。
     - cfg では日本語をコメントの中だけに書く。TLC が読めない文字の後ろの性質は検査されないまま `成功` になるので、`check-model` が `tla-cfg-text` で止める。出たら、示された行の文字をコメントに移すか、受ける書き方に直す（受ける文字の正本は `checks_tla.rs`）。

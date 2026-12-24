@@ -3,6 +3,7 @@
 //! 手法・adapter・保証・理由コードは静的な表で決める。表の正本はこのファイル。docs/design/verification-split.md の「手法の選定」節は読み方の説明。
 
 use crate::error::InputError;
+use crate::obligations::claims_certificate;
 use crate::request::is_valid_id;
 use crate::schema;
 use crate::types;
@@ -184,9 +185,7 @@ pub fn reason_for(
 pub fn selection_claims_certificate(selection: &Value) -> bool {
     let chosen = &selection["chosen"];
     let reason_code = chosen["reason_code"].as_str();
-    selection
-        .get("facts")
-        .is_some_and(|f| f["certificate"] != "none")
+    claims_certificate(selection)
         || matches!(reason_code, Some("certificate-smt" | "certificate-lean"))
         || (chosen["tool"] == ADAPTER_Z3
             && chosen["guarantee"] == GUARANTEE_UNBOUNDED

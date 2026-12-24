@@ -319,6 +319,17 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .and_then(Value::as_str)
                 .unwrap_or("property")
                 .to_string();
+            // 一部だけ読むと、検査がどの性質に当たるかが読む所によって変わる
+            let ids = &c["inventory_property_ids"];
+            if !ids.is_null()
+                && !ids
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string))
+            {
+                return Err(InputError::new(format!(
+                    "検査 {id} の inventory_property_ids が文字列の配列でない"
+                )));
+            }
             let model_id = c.get("model_id").and_then(Value::as_str).map(String::from);
             let target_id = c.get("target_id").and_then(Value::as_str).map(String::from);
             let expected = c
