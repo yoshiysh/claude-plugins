@@ -1,4 +1,4 @@
-// draft の P5 の経路（repo の path に直接書く run・段・put・INDEX・.tbd.json・形式モデル・no_progress・report）のテスト。前段の契約を置くので
+// draft の保存と段（repo の path・段・put・INDEX・.tbd.json・形式モデル・no_progress・report）のテスト。前段の契約を置くので
 // tests/ に置く（INV-1）。check.sh の変異との対応: save_unaudited（I6）→「put は mark-audited の前に拒む」、save_stale（I6）→「put は監査の後に
 // 木が変われば拒む」。
 import test from 'node:test'
@@ -24,7 +24,7 @@ const run = (...args) => {
 function setup(t, seed = {}) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'draft-put-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
-  const ctx = { d, state: path.join(d, 'state'), repo: path.join(d, 'repo'), work: path.join(d, 'work'), request: path.join(d, 'request.md') }
+  const ctx = { d, state: path.join(d, 'state'), repo: path.join(d, 'repo'), request: path.join(d, 'request.md') }
   mkdirSync(ctx.repo, { recursive: true })
   writeFileSync(ctx.request, 'ログインと通知を作る')
   seedDraftInputs(ctx.state, { docs: [{ key: 'requirements/auth' }], ...seed })
@@ -74,13 +74,11 @@ test('repo の run: writer の文書の path は repo の docs/<kind>/<topic>.md
   assert.ok(doc.meta.startsWith(path.resolve(ctx.state)), doc.meta)
 })
 
-test('init は --work と --repo の片方だけを受け、--repo では --existing を拒む', (t) => {
+test('init は知らない段を拒む', (t) => {
   const ctx = setup(t)
-  assert.equal(run('init', '--state', ctx.state, '--request', ctx.request).code, 2)
-  assert.equal(run('init', '--state', ctx.state, '--work', ctx.work, '--repo', ctx.repo, '--request', ctx.request).code, 2)
-  writeFileSync(path.join(ctx.d, 'old.md'), REQ)
-  assert.equal(run('init', '--state', ctx.state, '--repo', ctx.repo, '--request', ctx.request, '--existing', `requirements/auth=${path.join(ctx.d, 'old.md')}`).code, 2)
-  assert.equal(run('init', '--state', ctx.state, '--repo', ctx.repo, '--request', ctx.request, '--stage', 'x').code, 2)
+  const r = run('init', '--state', ctx.state, '--repo', ctx.repo, '--request', ctx.request, '--stage', 'x')
+  assert.equal(r.code, 2)
+  assert.match(r.err, /--stage は/)
 })
 
 test('put は mark-audited の前に何も書かずに拒む（save_unaudited）', (t) => {
@@ -103,7 +101,7 @@ test('put は監査の後に木が変われば何も書かずに拒む（save_st
 
 test('put は監査した版の INDEX を書き、自分の出力で木を変えない（2 回目の put も通る）', (t) => {
   const ctx = drafted(t)
-  // repo の他の topic のファイルは木に入らず stray にならない。
+  // repo の他の topic のファイルは木に入らない。
   writeFileSync(repoFile(ctx, 'docs/requirements/other.md'), '# 他\n')
   assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
   const p = run('put', '--state', ctx.state)
@@ -118,6 +116,7 @@ test('put は監査した版の INDEX を書き、自分の出力で木を変え
   const again = run('put', '--state', ctx.state)
   assert.equal(again.code, 0, again.err)
   assert.equal(again.json.saved_digest, p.json.saved_digest)
+  assert.equal(p.json.repo, ctx.repo)
 })
 
 test('開いている TBD は put が文書の隣の .tbd.json に書き、次の run の init が meta に写す', (t) => {
@@ -152,20 +151,6 @@ test('仕様書の状態遷移図から put が tests/formal/<topic>/ に形式�
   const r = spawnSync(process.execPath, ['--test', path.join(dir, 'check.test.mjs')], { encoding: 'utf8' })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.ok(existsSync(repoFile(ctx, 'docs/specifications/INDEX.md')))
-})
-
-test('作業ディレクトリの run（互換）: put は --repo を要り、固定でない文書を repo の path へ写す', (t) => {
-  const ctx = setup(t)
-  assert.equal(run('init', '--state', ctx.state, '--work', ctx.work, '--request', ctx.request).code, 0)
-  const b = run('begin', '--state', ctx.state)
-  writeUnit(b.json.units[0], { 'requirements/auth': { md: REQ, meta: META } })
-  assert.equal(ingest(ctx).code, 0)
-  assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
-  assert.equal(run('put', '--state', ctx.state).code, 2)
-  const p = run('put', '--state', ctx.state, '--repo', ctx.repo)
-  assert.equal(p.code, 0, p.err)
-  assert.equal(readFileSync(repoFile(ctx, 'docs/requirements/auth.md'), 'utf8'), REQ)
-  assert.ok(existsSync(repoFile(ctx, 'docs/requirements/INDEX.md')))
 })
 
 test('段の run（--stage prd）は要求文書を持つ単位だけを書き、仕様書は読むだけの入力にする', (t) => {
@@ -221,20 +206,6 @@ test('put は meta だけが監査の後に変わっても拒む（meta も監�
   assert.ok(existsSync(m), m)
   writeFileSync(m, JSON.stringify({ ...META, tbd: [{ id: 'TBD-AUTH-009', text: '後から', blocking: false, candidates: [] }] }))
   assert.equal(run('put', '--state', ctx.state).code, 2)
-})
-
-test('作業ディレクトリの run で stray があれば put は拒む', (t) => {
-  const ctx = setup(t)
-  assert.equal(run('init', '--state', ctx.state, '--work', ctx.work, '--request', ctx.request).code, 0)
-  const b = run('begin', '--state', ctx.state)
-  writeUnit(b.json.units[0], { 'requirements/auth': { md: REQ, meta: META } })
-  writeFileSync(path.join(ctx.work, 'docs', 'notes.md'), 'メモ')
-  assert.equal(ingest(ctx).code, 0)
-  assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
-  const p = run('put', '--state', ctx.state, '--repo', ctx.repo)
-  assert.equal(p.code, 2)
-  assert.deepEqual(p.json.stray, ['notes.md'])
-  assert.equal(existsSync(repoFile(ctx, 'docs/requirements/INDEX.md')), false)
 })
 
 // repo の run の固定の文書: init の後に書き換え・削除されたら、ingest・mark-audited・put が何も書かずに拒む（fixed_sha は init だけでなく後の段でも照らす）。

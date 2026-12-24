@@ -400,11 +400,3 @@ export function openTopics({ triageOpen, flowOpen, resolutions }) {
   const ruled = new Set(arr(resolutions).map((r) => r && r.about && r.about.open).filter(Boolean))
   return [...arr(triageOpen), ...arr(flowOpen)].map((o) => ({ id: o.id, text: o.text, searched: o.searched ?? '', kind: o.kind ?? null })).filter((o) => !ruled.has(o.id))
 }
-
-// PRD の段の plan: 書く文書が要求文書（requirements/）だけ。triage の stageProblems が段 prd の plan をこの形に限る。
-// この段は flow を通らないので、settle と draft は FLOW を読まず、要素の無い flow として扱う。
-export const isPrdPlan = (plan) => {
-  const docs = Array.isArray(plan && plan.docs) ? plan.docs : []
-  return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith('requirements/'))
-}
-export const NO_FLOW = Object.freeze({ elements: Object.freeze([]), open: Object.freeze([]) })

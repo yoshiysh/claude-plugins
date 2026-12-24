@@ -117,7 +117,7 @@ run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した
 
 `test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
 
-- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。ケースの設計は test の `check-design --spec <仕様> --design <file> --out <file>` で照らす。手 3: test の `init --design-from test`（初回だけ。ケースの設計があれば `--test-design <file>` を付ける。無いとテストの担当にケースが渡らない）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。
+- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。ケースの設計は test の `check-design --spec <仕様> --design <file> --out <file>` で照らす。手 3: test の `init --design-from test`（初回だけ。ケースの設計があれば `--test-design <file>` を付ける。無いとテストの担当にケースが渡らない）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。ケースを改めたら `rework` に `--test-design <check-design を通した改訂>` を付け、ケースが変わる単位を全て `--unit` に含める。
 - 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。拒まれたら記録を手で書かず、理由を直して流し直す。
 
 `impl` の手 2 の `design_trace` の証拠を作るときは、fm-run に loom の stateDir を絶対 path で渡し、証拠を黒板の `out/fm-run/<run_id>` に置かせる。手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。

@@ -1,10 +1,10 @@
-// draft の純関数のテスト（Issue #360 の完了の条件: writer の波・tree_digest・stray・undeclared と、S7 に回った入口の基準・引き継ぐ TBD・
+// draft の純関数のテスト（Issue #360 の完了の条件: writer の波・tree_digest・undeclared と、S7 に回った入口の基準・引き継ぐ TBD・
 // ST-FLOW-UNKNOWN-REF・ST-FLOW-UNATTACHED・前提 8）。prd-graph は graphRun を差し替える（CLI の通しは tests/draft-cli.test.mjs）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   carriedTbd, checkDocs, diffItems, docFileOf, entryOf, idPatterns, keyOfDocFile, loadDocs, metaFileOf, metaProblems, openIdLint, settledOf,
-  fixedMismatch, ledgersOf, standingOf, strayOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
+  fixedMismatch, ledgersOf, standingOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
 import { snapshotOf } from './doc-checks.mjs'
 
@@ -48,7 +48,7 @@ test('loadDocs: meta が無ければ null、JSON でなければ undefined（met
   assert.deepEqual(metaProblems(bad.meta), ['meta が JSON として読めない'])
 })
 
-// ---------------- tree_digest・stray・undeclared ----------------
+// ---------------- tree_digest・undeclared ----------------
 
 test('treeDigest は本文の 1 文字の違いで変わり、同じ木なら同じ値', () => {
   const a = treeDigest(loadDocs(files()))
@@ -56,10 +56,6 @@ test('treeDigest は本文の 1 文字の違いで変わり、同じ木なら同
   assert.notEqual(a, treeDigest(loadDocs(files(REQ.replace('記録しなければ', '記録しなけれぱ')))))
   // meta の trace の変更も木の digest に入る（trace を変えただけの改稿を、監査していない版として保存させない）。
   assert.notEqual(a, treeDigest(loadDocs(files(REQ, { ...META, trace: META.trace.slice(0, 1) }))))
-})
-test('strayOf は plan のキーから導いた名前の外を返す（版名の写し・作業ファイル）', () => {
-  const names = ['requirements-auth.md', 'requirements-auth.meta.json', 'requirements-auth.tbd.json', 'requirements-auth-v2.md', 'notes.txt']
-  assert.deepEqual(strayOf(names, ['requirements/auth']), ['notes.txt', 'requirements-auth-v2.md'])
 })
 test('undeclaredOf は監査した木からの差のうち申告に無い項目だけを、文書ごとに返す', () => {
   const before = snapshotOf(loadDocs(files()))

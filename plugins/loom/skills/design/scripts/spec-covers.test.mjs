@@ -6,7 +6,8 @@ import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
 import { cli, defaultArch, defaultSpec, putFile, setup, tmp } from './test-harness.mjs'
-import { designSpecFindings, specIdsOf } from './design-core.mjs'
+import { specIdsOf } from '../../ledger/scripts/api.mjs'
+import { designSpecFindings } from './design-core.mjs'
 
 const SPEC = [
   '# 認証の仕様',

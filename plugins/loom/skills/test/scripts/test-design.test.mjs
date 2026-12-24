@@ -4,9 +4,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
-import { GOAL_INPUT_KEYS } from '../../ledger/scripts/api.mjs'
+import { GOAL_INPUT_KEYS, specIdsOf } from '../../ledger/scripts/api.mjs'
 import { cli, putFile, setup, tmp, designFixture } from './test-harness.mjs'
-import { TEST_DESIGN_SCHEMA, specIdsOf, testDesignFindings, caseDesignProblems } from './test-core.mjs'
+import { TEST_DESIGN_SCHEMA, testDesignFindings, caseDesignProblems } from './test-core.mjs'
 
 const SPEC = '# 仕様\n- SP-N-1 [組み合わせ] 件数は 1〜100 の整数を受ける\n- SP-N-2 範囲外は終了状態 2\n'
 // 整数 1〜100 の境界（0・1・100・101・非整数）を分け方にし、全ての値をケースが覆う。

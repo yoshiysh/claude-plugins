@@ -25,7 +25,7 @@ disable-model-invocation: true
 - 静的に決まること（形・出典の実在・到達と行き先・判定表の網羅と一意・失敗の行き先・経緯の印・差し戻しの回数・符号の行き先・書き換えた要素の検出）は CLI が決める。
 - 判断（何を工程と判断に分けるか・値の閉じ方・出典の選び方）は flowFramer 1 体が行う。
 - 司令塔（このスキルを読む session）は CLI と flowFramer を流し、出力に手を加えない。
-- **loom の `next` はこの CLI を呼ばない。** `next` は段（`flow`）を返し、この SKILL.md を読む司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
+- **loom の `next` はこの CLI を呼ばない。** `next` は `spec` の段の手 1 を返し、この SKILL.md を読む司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
 - flow は他のスキルを呼ばない。前段の契約（`TRIAGE`・`TRIAGE_DECISIONS`）と settle の契約（`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`。まだ無ければ無いものとして扱う）は ledger の `readContract` で読む。settle の契約は読むだけで書かない。
 
 ## 手順

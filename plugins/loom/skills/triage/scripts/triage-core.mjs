@@ -58,14 +58,21 @@ export function docsProblems(units, existing) {
   return out
 }
 
-// 段（loom の create の prd・spec）ごとに書く文書の種類。prd の段は要求文書だけ、spec の段は仕様書だけを writer の単位に入れる。
-// 照らす先の文書（spec の段の PRD）は --fixed で渡り、単位に入らないのでここでは見ない。
+// 段（loom の create の prd・spec）ごとに書く文書の種類。writer の単位はその段の種類の文書だけを持つ。plan.docs も同じで、
+// spec の段だけは照らす先の固定の要求文書を持てる。settle と draft は plan.docs だけで段を判定する（ledger の isPrdPlan。要求文書だけなら
+// flow を求めない）ので、どちらの段も自分の種類の文書を 1 つ以上持つ。
 export const STAGES = Object.freeze({ prd: 'requirements/', spec: 'specifications/' })
-export function stageProblems(units, stage) {
+export function stageProblems(plan, stage) {
   const prefix = STAGES[stage]
   if (!prefix) return [`知らない段: ${stage}`]
-  const bad = [...new Set(arr(units).flatMap((u) => arr(u && u.docs)).filter((k) => typeof k === 'string' && !k.startsWith(prefix)))]
-  return bad.length ? [`段 ${stage} の writer の単位は ${prefix} の文書だけを持つ（ほかの段の文書が入っている）: ${bad.join(', ')}`] : []
+  const out = []
+  const docs = arr(plan && plan.docs).filter((d) => d && typeof d.key === 'string')
+  const basis = (d) => stage === 'spec' && d.fixed === true && d.key.startsWith(STAGES.prd)
+  const keys = [...arr(plan && plan.units).flatMap((u) => arr(u && u.docs)), ...docs.filter((d) => !basis(d)).map((d) => d.key)]
+  const bad = [...new Set(keys.filter((k) => typeof k === 'string' && !k.startsWith(prefix)))]
+  if (bad.length) out.push(`段 ${stage} の plan の docs と writer の単位は ${prefix} の文書だけを持つ（ほかの段の文書が入っている）: ${bad.join(', ')}`)
+  if (!docs.some((d) => d.key.startsWith(prefix))) out.push(`段 ${stage} の plan の docs に ${prefix} の文書が無い`)
+  return out
 }
 
 // 観点のキーは観点の文書の「## 2.」の節から毎回読み、写しを持たない（intake が読む一覧と検査がずれない）。

@@ -3,7 +3,7 @@ name: settle
 description: >
   triage の未決・flow の未決と、検証を通っていない決定・要素の出典を、裁定の種類のどれかで閉じ、probe で独立に検証して、
   通ったものだけを loom の stateDir に settle の契約（out/settle/resolutions.json・status.json）として残す内部スキル。
-  loom の playbook の designer の段が flow の後で呼ぶ。利用者が直接呼ばない。
+  loom の create の playbook の prd・spec の段が呼ぶ（spec は flow の後。prd は triage の後で、flow を通らない）。利用者が直接呼ばない。
   対象外: 依頼の仕分け（triage）、流れの描画（flow）、文書の執筆（draft）、独立した検証そのもの（probe）、通しの依頼（loom）。
 disable-model-invocation: true
 ---
@@ -24,8 +24,8 @@ disable-model-invocation: true
 
 - 静的に決まること（裁定の形・同じ論点の重複・指定の無い hold・evidence の実在・項目の状態と連続失敗の回数・停止規則・probe の答えの取り込み）は CLI が決める。
 - 判断（どの種類で閉じるか・値・問いの候補）は resolver、検証の判定は probe が行う。司令塔（この SKILL.md を読む session）は CLI と役を流し、出力に手を加えない。
-- **loom の `next` はこの CLI を呼ばない。** `next` は段（`settle`）を返し、司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
-- settle は他のスキルを呼ばない。前段（`TRIAGE`・`TRIAGE_DECISIONS`・`FLOW`）は `readContract` で読み、検証は問いの束（`SETTLE_QUERY`）を書いて、司令塔が probe を流す。probe の答え（`PROBE_ANSWER`）は `readContract` で読む。
+- **loom の `next` はこの CLI を呼ばない。** `next` は `prd`・`spec` の段の手 1 を返し、司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
+- settle は他のスキルを呼ばない。前段（`TRIAGE`・`TRIAGE_DECISIONS` と、仕様の段だけ `FLOW`）は `readContract` で読み、検証は問いの束（`SETTLE_QUERY`）を書いて、司令塔が probe を流す。probe の答え（`PROBE_ANSWER`）は `readContract` で読む。
 
 ## 手順
 

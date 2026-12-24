@@ -592,13 +592,68 @@ test('CLI init --existing: 改稿する既存文書は fixed: false で控え、
   assert.notEqual(run('init', '--state', state, '--request', request, '--existing', `requirements/old=${f}`, '--fixed', `requirements/old=${f}`).code, 0)
 })
 
-test('stageProblems: prd の段は requirements/、spec の段は specifications/ の文書だけを単位に持つ', () => {
-  const units = [{ id: 'U-1', docs: ['requirements/a'], depends_on: [] }, { id: 'U-2', docs: ['specifications/a'], depends_on: [] }]
-  assert.match(stageProblems(units, 'prd').join(), /specifications\/a/)
-  assert.match(stageProblems(units, 'spec').join(), /requirements\/a/)
-  assert.deepEqual(stageProblems([units[0]], 'prd'), [])
-  assert.deepEqual(stageProblems([units[1]], 'spec'), [])
-  assert.match(stageProblems(units, 'x').join(), /知らない段/)
+test('stageProblems: writer の単位と plan.docs は段の種類の文書だけ。spec の段だけが固定の要求文書を plan.docs に持てる', () => {
+  const doc = (key, fixed = false) => ({ key, concern: 'c', covers: [], fixed })
+  const plan = (docs, units) => ({ docs, units: [{ id: 'U-1', docs: units, depends_on: [] }] })
+  const REQ = 'requirements/a'
+  const SPEC = 'specifications/a'
+  for (const [name, p, stage, want] of [
+    ['prd: 要求文書だけ', plan([doc(REQ)], [REQ]), 'prd', null],
+    ['prd: 固定の要求文書', plan([doc(REQ), doc('requirements/b', true)], [REQ]), 'prd', null],
+    ['prd: 単位に仕様書', plan([doc(REQ), doc(SPEC)], [REQ, SPEC]), 'prd', /specifications\/a/],
+    ['prd: 固定の仕様書が docs だけに入る', plan([doc(REQ), doc(SPEC, true)], [REQ]), 'prd', /specifications\/a/],
+    ['prd: docs が空（PRD の段と判定されない形）', plan([], [REQ]), 'prd', /requirements\/ の文書が無い/],
+    ['spec: 仕様書と固定の要求文書', plan([doc(REQ, true), doc(SPEC)], [SPEC]), 'spec', null],
+    ['spec: 固定でない要求文書', plan([doc(REQ), doc(SPEC)], [SPEC]), 'spec', /requirements\/a/],
+    ['spec: 単位に要求文書', plan([doc(REQ, true), doc(SPEC)], [SPEC, REQ]), 'spec', /requirements\/a/],
+    ['spec: docs に仕様書が無い（PRD の段と判定される形）', plan([doc(REQ, true)], [SPEC]), 'spec', /specifications\/ の文書が無い/],
+    ['知らない段', plan([doc(REQ)], [REQ]), 'x', /知らない段/],
+  ]) {
+    const got = stageProblems(p, stage)
+    if (want === null) assert.deepEqual(got, [], name)
+    else {
+      assert.equal(got.length, 1, `${name}: ${got.join(' / ')}`)
+      assert.match(got[0], want, name)
+    }
+  }
+})
+
+test('CLI init: prd の段は要求文書でない --fixed・--existing を、前の run の契約を残したまま拒む。spec の段の固定の要求文書は通る', (t) => {
+  const { root, state, request } = setup(t)
+  const f = path.join(root, 'x.md')
+  writeFileSync(f, 'x')
+  assert.equal(run('init', '--state', state, '--request', request, '--stage', 'prd').code, 0)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan())).json.stop, 'complete')
+  const contracts = () => [readContract(state, KIND.TRIAGE), readContract(state, KIND.TRIAGE_DECISIONS), readContract(state, KIND.TRIAGE_STATUS)]
+  const before = contracts()
+  assert.ok(before.every(Boolean))
+  for (const flag of ['--fixed', '--existing']) {
+    const r = run('init', '--state', state, '--request', request, '--stage', 'prd', flag, `specifications/x=${f}`)
+    assert.equal(r.code, 2, flag)
+    assert.match(r.err, /specifications\/x/)
+    assert.deepEqual(contracts(), before, `${flag}: 前の run の契約は消えない`)
+  }
+  assert.equal(run('init', '--state', state, '--request', request, '--stage', 'prd', '--fixed', `requirements/x=${f}`).code, 0)
+  assert.equal(run('init', '--state', state, '--request', request, '--stage', 'spec', '--fixed', `requirements/x=${f}`).code, 0)
+})
+
+test('CLI init: spec の段は要求文書の --existing を、前の run の契約を残したまま拒み、--fixed を案内する。仕様書の --existing は通る', (t) => {
+  const { root, state, request } = setup(t)
+  const f = path.join(root, 'x.md')
+  writeFileSync(f, 'x')
+  assert.equal(run('init', '--state', state, '--request', request, '--stage', 'prd').code, 0)
+  assert.equal(run('ingest', '--state', state, '--result', resultFile(root, goodPlan())).json.stop, 'complete')
+  const contracts = () => [readContract(state, KIND.TRIAGE), readContract(state, KIND.TRIAGE_DECISIONS), readContract(state, KIND.TRIAGE_STATUS)]
+  const before = contracts()
+  assert.ok(before.every(Boolean))
+  const spec = (...args) => run('init', '--state', state, '--request', request, '--stage', 'spec', ...args)
+  for (const fixed of [[], ['--fixed', `requirements/y=${f}`]]) {
+    const r = spec(...fixed, '--existing', `requirements/x=${f}`)
+    assert.equal(r.code, 2)
+    assert.match(r.err, /--existing .*requirements\/x.*--fixed/)
+    assert.deepEqual(contracts(), before, '前の run の契約は消えない')
+  }
+  assert.equal(spec('--fixed', `requirements/y=${f}`, '--existing', `specifications/x=${f}`).code, 0)
 })
 
 test('CLI init: --stage が要り、同じ stateDir の goal の契約（未達なし）を読む。spec の段は照らす先の要求文書を --fixed で要る', (t) => {

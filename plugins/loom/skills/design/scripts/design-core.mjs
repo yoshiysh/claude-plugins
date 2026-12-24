@@ -33,23 +33,6 @@ export const unitFields = (u) => ({
 })
 export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c) => c.producer === id || arr(c.consumers).includes(id))
 export const rowIdsOf = (L, id) => contractsOf(L, id).flatMap((c) => arr(c.rows).map((_, i) => `${c.id}-${i + 1}`))
-// 仕様の ID の宣言行（行頭か箇条書き・見出しの記号の直後の ID。例「- SP-PAY-001 [不変条件] …」「## RF-2 …」）。
-// 形は loom の design-evidence.mjs の SPEC_ID と同じ。兄弟のコードは api.mjs しか読めない（INV-1）ので写しを置く。api.mjs が出したらそちらへ寄せる。
-// 記号の無い行頭は、印（[状態遷移] 等）が続くときだけ宣言とする（本文の行頭の「PR-AUTH-001 を実現する」を宣言と読まない）。コードフェンスの中は読まない。
-const SPEC_ID_RE = /^\s*(?:(?:[-*]|#{1,6})\s+([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+)(?=[\s:：\[]|$)|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+)\s*\[)/
-export function specIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
-  const out = []
-  for (const f of files) {
-    let fence = false
-    read(f).split('\n').forEach((line, i) => {
-      if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return }
-      const m = fence ? null : SPEC_ID_RE.exec(line)
-      const id = m && (m[1] || m[2])
-      if (id && !out.some((x) => x.id === id)) out.push({ id, path: f, line: i + 1, quote: line.trim() })
-    })
-  }
-  return out
-}
 // 仕様の ID を受け持つ run（init --spec）か。そうなら単位の covers は仕様の ID で、ケースはテストの設計が持つ（loom-playbook の変わるもの 17）。
 export const specMode = (L) => arr(L.spec_ids).length > 0
 // covers に選べる id。仕様の run では仕様の ID と、pins・repros の規則が読む goal の不変・再現の基準。旧 mode は goal の基準・制約（無ければ goal の項目）。

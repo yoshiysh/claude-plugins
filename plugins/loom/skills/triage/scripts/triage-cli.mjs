@@ -101,8 +101,14 @@ function cmdInit(o) {
   const past = o.past || []
   const stage = need(o, 'stage')
   if (!Object.hasOwn(STAGES, stage)) throw fail(`--stage は ${Object.keys(STAGES).join('・')} のどれか: ${stage}`)
+  // spec の段の writer の単位は仕様書だけなので（stageProblems）、改稿する要求文書を入れられる plan が無い。
+  const reviseReq = stage === 'spec' ? revise.filter((f) => f.key.startsWith(STAGES.prd)).map((f) => f.key) : []
+  if (reviseReq.length) throw fail(`--stage spec の --existing は ${STAGES.prd} の文書を受けない: ${reviseReq.join(', ')}（照らす先の要求文書は --fixed で渡す。改稿は --stage prd の run で行う。何も書いていない）`)
   // spec の段は PRD に照らすので、改稿しない要求文書（照らす先）を 1 つ以上要る。
   if (stage === 'spec' && !fixed.some((f) => f.key.startsWith(STAGES.prd))) throw fail('--stage spec は照らす先の要求文書を --fixed requirements/<topic>=<ファイル> で 1 つ以上要る')
+  // prd の段は要求文書だけを扱う（ほかの段の文書は plan.docs にも入れない。stageProblems）。
+  const outside = stage === 'prd' ? [...fixed, ...revise].filter((f) => !f.key.startsWith(STAGES.prd)).map((f) => f.key) : []
+  if (outside.length) throw fail(`--stage prd の --fixed・--existing は ${STAGES.prd} の文書だけを受ける: ${outside.join(', ')}（外して init をやり直す。仕様書は --stage spec の run に渡す。何も書いていない）`)
   const goal = goalOf(stateArg)
   rejectInside(stateArg, [request, ...fixed.map((f) => f.file), ...revise.map((f) => f.file), ...past])
   if (!existsSync(request)) throw fail(`--request のファイルが無い: ${request}`)
@@ -205,7 +211,7 @@ function cmdIngest(o) {
     const checked = planCheck({ plan: r.plan, decisions: r.decisions, open: r.open, aspects: aspectsOf() })
     const findings = [...checked.findings]
     if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of docsProblems(checked.units, input.existing)) findings.push({ c: 'PLAN_DOCS', d: 'plan', a: [m] })
-    if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of stageProblems(checked.units, input.stage)) findings.push({ c: 'PLAN_STAGE', d: 'plan', a: [m] })
+    if (!findings.some((f) => f.c === 'PLAN_UNITS')) for (const m of stageProblems(r.plan, input.stage)) findings.push({ c: 'PLAN_STAGE', d: 'plan', a: [m] })
     const planSha = sha256(JSON.stringify(r.plan))
     const tri = { schema: 1, plan: r.plan, open: r.open, precedent: input.precedent, units: checked.units, covers: checked.covers, plan_sha256: planSha }
     // 契約のスキーマに合わない結果（欠けた欄・enum 違い・余分な欄）も検査落ちとして差し戻す。intake が直せる誤りで、回数と上限が効く。

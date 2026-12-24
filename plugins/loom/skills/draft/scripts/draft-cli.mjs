@@ -1,21 +1,20 @@
 // draft の CLI（docs/design/prd-spec-split.md「スキルの一覧」の draft、「照合の連鎖」）。台帳は ledger の openLedger の手がかりだけで読み書きし、
-// stateDir の値を node:fs に渡さない（INV-2）。node:fs が読み書きするのは stateDir の外の repo（--repo）か作業ディレクトリ（--work）と入力ファイルだけ。
+// stateDir の値を node:fs に渡さない（INV-2）。node:fs が読み書きするのは stateDir の外の repo（--repo）と入力ファイルだけ。
 // コマンドは名前から関数への表で振り分ける（INV-3(c)）。
-// コマンド: init（既存の文書を作業ディレクトリに置き、入口の基準と引き継ぐ TBD を決める）・begin（次の writer の波の入力を返す）・
+// コマンド: init（repo の既存の文書から、入口の基準と引き継ぐ TBD を決める）・begin（次の writer の波の入力を返す）・
 // ingest（writer の申告と meta を検査して取り込む。波が全て済めば検査と木の digest を DRAFT_STATUS に書く）・check（文書の検査。読むだけ）・
 // tree-digest（読むだけ）・mark-audited（監査した木を控える）・rework（差し戻しの単位と原因を受ける）・put（監査した版だけを保存し、INDEX・
 // .tbd.json・形式モデルを書く）・report（事後報告）・formal-model（形式モデルの導出。読むだけ）。
-// 文書の置き場は 2 通り（init が決め、自分の台帳の run.json に控える）: --repo は文書を repo の path（docs/<kind>/<topic>.md）に直接書き、
-// meta は自分の台帳に置く。--work は旧来の作業ディレクトリで、put --repo が repo へ写す（互換）。
+// 文書は repo の path（docs/<kind>/<topic>.md）に直接書き、meta は自分の台帳に置く。repo は init の --repo が決め、自分の台帳の run.json に控える。
 // main(argv) は同期で { code, output } を返し、直接起動されたとき runMain が出力と終了状態にする。
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, NO_FLOW, isPrdPlan, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
   CARRY_SUFFIX, DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
-  fixedMismatch, isPrdPlan, NO_FLOW, keyOfDocFile, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, strayOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
+  fixedMismatch, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
 import { deriveDocs, snapshotOf } from './doc-checks.mjs'
 import { formalModelOf } from './formal-model.mjs'
@@ -27,12 +26,12 @@ const CLI_PATH = fileURLToPath(import.meta.url)
 const GRAPH_BIN = path.join(HERE, 'prd-graph')
 const FILES = { status: 'status.json' }
 // 自分の台帳（stateDir/draft/ の下）: 依頼文の写し・入口の基準・監査した木・改稿の基準・申告。
-// run: 文書の置き場（mode・repo）と段（stage）。saved: put が書いたもの。progress: 前の周の指摘の件数（no_progress）。report: 事後報告。
+// run: 文書を書く repo と段（stage）。saved: put が書いたもの。progress: 前の周の指摘の件数（no_progress）。report: 事後報告。
 const OWN = {
   request: 'request.md', entry: 'entry.json', audited: 'audited.json', base: 'base.json', declared: 'declared.json',
   run: 'run.json', saved: 'saved.json', progress: 'progress.json', report: 'report.md',
 }
-// repo の run で meta と引き継いだ TBD を置く自分の台帳の下の名前（writer は begin が返す path に meta を書く）。
+// meta と引き継いだ TBD を置く自分の台帳の下の名前（writer は begin が返す path に meta を書く）。
 const ownMetaOf = (key) => `meta/${metaFileOf(key)}`
 const ownCarryOf = (key) => `meta/${carryFileOf(key)}`
 // 段（loom の prd・spec）。段の run は、その種類の文書を持つ単位だけを書き、他の種類の文書は読むだけの入力にする。
@@ -47,16 +46,16 @@ function principlesDir() {
   return d
 }
 // 繰り返してよい引数（コマンドごと）。他は 2 つあれば拒む。
-const REPEAT = { init: ['existing', 'fixed'], check: ['doc'], rework: ['unit', 'cause'] }
+const REPEAT = { check: ['doc'], rework: ['unit', 'cause'] }
 const FLAGS = {
-  init: ['state', 'work', 'repo', 'stage', 'request', 'existing', 'fixed'],
+  init: ['state', 'repo', 'stage', 'request'],
   begin: ['state'],
   ingest: ['state', 'unit', 'result'],
   check: ['state', 'doc'],
   'tree-digest': ['state'],
   'mark-audited': ['state'],
   rework: ['state', 'unit', 'cause', 'file'],
-  put: ['state', 'repo'],
+  put: ['state'],
   report: ['state'],
   'formal-model': ['state'],
 }
@@ -90,11 +89,11 @@ const realOr = (p) => {
     return p
   }
 }
-// 入力ファイルと作業ディレクトリが stateDir の中にあれば（path か realpath で）拒む。stateDir は path.resolve だけで比べる（node:fs に渡さない）。
+// 入力ファイルと repo が stateDir の中にあれば（path か realpath で）拒む。stateDir は path.resolve だけで比べる（node:fs に渡さない）。
 function rejectInside(stateArg, files) {
   const root = path.resolve(stateArg)
   const bad = files.filter((f) => inside(root, path.resolve(f)) || inside(root, realOr(path.resolve(f))))
-  if (bad.length) throw fail('入力ファイルか作業ディレクトリが stateDir の中にある（stateDir の外に置く。何も書いていない）', { inside: bad })
+  if (bad.length) throw fail('入力ファイルか repo が stateDir の中にある（stateDir の外に置く。何も書いていない）', { inside: bad })
 }
 const readJson = (f, what) => {
   try {
@@ -130,17 +129,8 @@ function upstream(state) {
   }
 }
 
-// ---------------- 作業ディレクトリ（stateDir の外） ----------------
+// ---------------- 木（repo の文書と自分の台帳の meta） ----------------
 
-const docsDir = (work) => path.join(work, 'docs')
-function readTree(work) {
-  const dir = docsDir(work)
-  if (!existsSync(dir)) throw fail(`作業ディレクトリに docs/ が無い（init が先）: ${dir}`)
-  const names = readdirSync(dir).sort()
-  const files = {}
-  for (const n of names) if (statSync(path.join(dir, n)).isFile() && /\.(md|json)$/.test(n)) files[n] = readFileSync(path.join(dir, n), 'utf8')
-  return { names, files, wsDocs: loadDocs(files) }
-}
 const graphRun = (cmd, facts) => {
   const r = spawnSync(GRAPH_BIN, [cmd], { input: JSON.stringify(facts), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (r.error || r.status !== 0) throw Object.assign(new Error(`prd-graph ${cmd} が失敗した（exit ${r.status}）: ${(r.error && r.error.message) || String(r.stderr || '').trim()}`), { graph: true })
@@ -148,7 +138,10 @@ const graphRun = (cmd, facts) => {
 }
 const planKeys = (up) => arr(up.tri.plan.docs).map((d) => d.key)
 const unitsOf = (up) => arr(up.tri.units)
-const runOf = (H) => ownJson(H, OWN.run, { mode: 'work', repo: null, stage: null })
+const runOf = (H) => {
+  if (!H.ownExists(OWN.run)) throw fail('init が先（文書を書く repo の控え run.json が無い）')
+  return JSON.parse(H.readOwn(OWN.run))
+}
 // stageUnitsOf: 段の run で書く単位。単位の文書をその段の種類に絞り（他の種類は inputs に移す）、文書が残らない単位と、外した単位への依存を落とす。
 function stageUnitsOf(up, run) {
   const all = unitsOf(up)
@@ -159,58 +152,49 @@ function stageUnitsOf(up, run) {
   const ids = new Set(kept.map((u) => u.id))
   return kept.map((u) => ({ ...u, depends_on: arr(u.depends_on).filter((d) => ids.has(d)) }))
 }
-// locOf: writer が書く文書と meta の path。repo の run は文書が repo の path、meta が自分の台帳の下。
-const locOf = (H, st, run) => run.mode === 'repo'
-  ? { doc: (key) => path.join(run.repo, repoDocOf(key)), meta: (key) => H.ownPath(ownMetaOf(key)) }
-  : { doc: (key) => path.join(docsDir(st.work), docFileOf(key)), meta: (key) => path.join(docsDir(st.work), metaFileOf(key)) }
-// treeOf: 木を読む。repo の run は plan.docs の文書だけを読む（repo の他のファイルと put が書く INDEX・.tbd.json・形式モデルは木に入れない。
-// 入れると他の topic のファイルが stray になり、put の出力が監査した版の digest を変える）。
-function treeOf(H, st, up) {
+// locOf: writer が書く文書（repo の path）と meta（自分の台帳の下）の path。
+const locOf = (H) => {
+  const { repo } = runOf(H)
+  return { doc: (key) => path.join(repo, repoDocOf(key)), meta: (key) => H.ownPath(ownMetaOf(key)) }
+}
+// treeOf: 木を読む。plan.docs の文書だけを読む（repo の他のファイルと put が書く INDEX・.tbd.json・形式モデルは木に入れない。
+// 入れると put の出力が監査した版の digest を変える）。
+function treeOf(H, up) {
   const run = runOf(H)
-  if (run.mode !== 'repo') return readTree(st.work)
   const files = {}
   for (const key of planKeys(up)) {
     const p = path.join(run.repo, repoDocOf(key))
     if (existsSync(p)) files[docFileOf(key)] = readFileSync(p, 'utf8')
     for (const rel of [ownMetaOf(key), ownCarryOf(key)]) if (H.ownExists(rel)) files[path.basename(rel)] = H.readOwn(rel)
   }
-  return { names: Object.keys(files).sort(), files, wsDocs: loadDocs(files) }
+  return { files, wsDocs: loadDocs(files) }
 }
 
 // fixedDrift: 固定の文書が triage の控え（fixed_sha）と今も合うか。init の後に書き換え・削除された固定の文書を、取り込み・監査の控え・保存の前に拒む。
-function fixedDrift(H, st, state) {
+function fixedDrift(H, state) {
   const tst = readContract(state, KIND.TRIAGE_STATUS)
-  const loc = locOf(H, st, runOf(H))
+  const loc = locOf(H)
   return arr(tst && tst.fixed_sha).filter((x) => {
     const p = loc.doc(x.key)
     return !existsSync(p) || sha256(readFileSync(p)) !== x.sha256
   }).map((x) => x.key)
 }
-function rejectFixedDrift(H, st, state) {
-  const bad = fixedDrift(H, st, state)
+function rejectFixedDrift(H, state) {
+  const bad = fixedDrift(H, state)
   if (bad.length) throw fail(`固定の文書が triage の控え（fixed_sha）と合わない（init の後に変わった。何も書いていない）: ${bad.join(', ')}`, { fixed_drift: bad })
 }
 
 // ---------------- init ----------------
 
-// init: 既存の文書（--existing は書き直す、--fixed は書き換えない）を作業ディレクトリの docs/ に逐語で置き、隣の `.tbd.json` があれば一緒に置いて
-// meta の tbd に写す（旧 place と reset）。入口の基準（旧 checks/entry.json）は自分の台帳に置き、entry_digest を DRAFT_STATUS に書く。
+// init: plan.docs の文書のうち repo にあるもの（固定でなければ書き直す）を入口とし、隣の `.tbd.json` があれば自分の台帳に写して
+// meta の tbd に入れる。文書は repo の path にあるまま動かさない。入口の基準（旧 checks/entry.json）は自分の台帳に置き、entry_digest を DRAFT_STATUS に書く。
 function cmdInit(o) {
   const stateArg = need(o, 'state')
-  if (Boolean(o.work) === Boolean(o.repo)) throw fail('--work か --repo のどちらか 1 つが要る')
+  const repo = path.resolve(need(o, 'repo'))
   const stage = o.stage ?? null
   if (stage !== null && !Object.hasOwn(STAGES, stage)) throw fail(`--stage は ${Object.keys(STAGES).join(' か ')}: ${stage}`)
-  const repo = o.repo ? path.resolve(o.repo) : null
-  const work = o.work ? path.resolve(o.work) : null
-  if (repo && (o.existing || o.fixed)) throw fail('--repo の run は既存の文書を repo の path から読む（--existing・--fixed は受けない）')
   const request = need(o, 'request')
-  const keyed = (flag) => arr(o[flag]).map((s) => {
-    const i = s.indexOf('=')
-    if (i < 1) throw fail(`--${flag} は <文書のキー>=<ファイル> の形: ${s}`)
-    return { key: s.slice(0, i), file: path.resolve(s.slice(i + 1)), fixed: flag === 'fixed' }
-  })
-  let given = [...keyed('fixed'), ...keyed('existing')]
-  rejectInside(stateArg, [work || repo, request, ...given.map((f) => f.file)])
+  rejectInside(stateArg, [repo, request])
   if (!existsSync(request)) throw fail(`--request のファイルが無い: ${request}`)
   const tst = readContract(stateArg, KIND.TRIAGE_STATUS)
   const sst = readContract(stateArg, KIND.SETTLE_STATUS)
@@ -224,21 +208,15 @@ function cmdInit(o) {
   // 照合の連鎖: flow が数えた裁定の台帳の版と、今の台帳が違えば、flow の再計数が先（設計「照合の連鎖」）。PRD の段は flow を通らないので照らさない。
   if (!up.prd && fst.resolutions_digest !== up.resolutionsDigest) throw fail(`flow が数えた SETTLE_RESOLUTIONS の版（${fst.resolutions_digest}）が今の台帳（${up.resolutionsDigest}）と違う（flow の再計数が先。何も書いていない）`)
   const plan = new Map(arr(up.tri.plan.docs).map((d) => [d.key, d]))
-  if (repo) given = [...plan.values()].map((d) => ({ key: d.key, file: path.join(repo, repoDocOf(d.key)), fixed: Boolean(d.fixed) })).filter((f) => existsSync(f.file))
-  for (const f of given) {
-    if (!DOC_KEY.test(f.key)) throw fail(`文書のキー（${DOC_KEY.source}）でない: ${f.key}`)
-    if (!plan.has(f.key)) throw fail(`TRIAGE の plan.docs に無い文書: ${f.key}`)
-    if (Boolean(plan.get(f.key).fixed) !== f.fixed) throw fail(`plan.docs の fixed（${Boolean(plan.get(f.key).fixed)}）と渡し方（--${f.fixed ? 'fixed' : 'existing'}）が違う: ${f.key}`)
-    if (!existsSync(f.file)) throw fail(`既存の文書のファイルが無い: ${f.file}`)
-  }
-  const dup = given.map((f) => f.key).filter((k, i, a) => a.indexOf(k) !== i)
-  if (dup.length) throw fail(`既存の文書のキーが重なる: ${uniq(dup).join(', ')}`)
+  const given = [...plan.values()].map((d) => ({ key: d.key, file: path.join(repo, repoDocOf(d.key)), fixed: Boolean(d.fixed) })).filter((f) => existsSync(f.file))
+  for (const f of given) if (!DOC_KEY.test(f.key)) throw fail(`文書のキー（${DOC_KEY.source}）でない: ${f.key}`)
   const fixedSha = new Map(arr(tst.fixed_sha).map((x) => [x.key, x.sha256]))
   const fixedGiven = given.filter((f) => f.fixed)
   const shaBad = fixedGiven.filter((f) => fixedSha.get(f.key) !== sha256(readFileSync(f.file)))
+  const missingReason = (k) => (!plan.has(k) ? 'triage の plan.docs に無い' : !plan.get(k).fixed ? 'triage の plan.docs で fixed でない' : 'repo に無い')
   const shaMissing = [...fixedSha.keys()].filter((k) => !fixedGiven.some((f) => f.key === k))
-  if (shaBad.length || shaMissing.length) throw fail(`固定の文書が triage の控え（fixed_sha）と合わない（何も書いていない）: ${[...shaBad.map((f) => f.key), ...shaMissing.map((k) => `${k}（渡されていない）`)].join(', ')}`)
-  // 何かを消す前に全部読む（読めない入力で止まったとき、前の run の作業ディレクトリと status を半端に残さない）。
+  if (shaBad.length || shaMissing.length) throw fail(`固定の文書が triage の控え（fixed_sha）と合わない（何も書いていない）: ${[...shaBad.map((f) => `${f.key}（${fixedSha.has(f.key) ? '中身が控えと違う' : '控えに無い'}）`), ...shaMissing.map((k) => `${k}（${missingReason(k)}）`)].join(', ')}`)
+  // 何かを消す前に全部読む（読めない入力で止まったとき、前の run の台帳と status を半端に残さない）。
   const carries = given.map((f) => {
     const src = f.file.replace(/\.md$/, CARRY_SUFFIX)
     if (!existsSync(src)) return { ...f, carry: null }
@@ -248,30 +226,18 @@ function cmdInit(o) {
   })
   const requestText = readFileSync(request, 'utf8')
   const H = ledgerOf(o)
-  const run = { mode: repo ? 'repo' : 'work', repo, stage }
+  const run = { repo, stage }
   const metaText = (c) => `${JSON.stringify({ tbd: c.carry ? c.carry.tbd : [], trace: [], ...(c.fixed ? { fixed: true } : {}) }, null, 1)}\n`
   return H.withLock(() => {
     for (const rel of Object.values(OWN)) if (H.ownExists(rel)) H.removeOwn(rel)
     for (const key of plan.keys()) for (const rel of [ownMetaOf(key), ownCarryOf(key)]) if (H.ownExists(rel)) H.removeOwn(rel)
     H.writeOwn(OWN.run, JSON.stringify(run))
-    if (repo) {
-      // 文書は repo の path にあるまま。引き継ぐ TBD の写しと meta だけを自分の台帳に置く（init の時点の .tbd.json。put が書き直しても木は変わらない）。
-      for (const c of carries) {
-        if (c.carry) H.writeOwn(ownCarryOf(c.key), `${JSON.stringify(c.carry, null, 1)}\n`)
-        if (c.fixed || c.carry) H.writeOwn(ownMetaOf(c.key), metaText(c))
-      }
-    } else {
-      const dir = docsDir(work)
-      mkdirSync(dir, { recursive: true })
-      // 前の run が置いた文書・meta・写しだけを消す（他のファイルは stray として残して見せる）。
-      for (const n of readdirSync(dir)) if (keyOfDocFile(n) || /\.(meta|tbd)\.json$/.test(n)) rmSync(path.join(dir, n), { force: true })
-      for (const c of carries) {
-        copyFileSync(c.file, path.join(dir, docFileOf(c.key)))
-        if (c.carry) writeFileSync(path.join(dir, carryFileOf(c.key)), `${JSON.stringify(c.carry, null, 1)}\n`)
-        if (c.fixed || c.carry) writeFileSync(path.join(dir, metaFileOf(c.key)), metaText(c))
-      }
+    // 引き継ぐ TBD は init の時点の写しを置く（put が .tbd.json を書き直しても木は変わらない）。
+    for (const c of carries) {
+      if (c.carry) H.writeOwn(ownCarryOf(c.key), `${JSON.stringify(c.carry, null, 1)}\n`)
+      if (c.fixed || c.carry) H.writeOwn(ownMetaOf(c.key), metaText(c))
     }
-    const tree = treeOf(H, { work }, up)
+    const tree = treeOf(H, up)
     const revise = given.filter((f) => !f.fixed).map((f) => f.key)
     const entry = entryOf(tree.wsDocs, revise)
     const keys = Object.keys(entry)
@@ -286,10 +252,9 @@ function cmdInit(o) {
       throw fail(`TRIAGE の units から波を作れない: ${e.message}`)
     }
     H.writeContract(FILES.status, {
-      ...statusBase(), work: repo || work, waves, entry_digest: keys.length ? digestOf(entry) : null, ...tbd, resolutions_digest: up.resolutionsDigest,
-      stray: strayOf(tree.names, planKeys(up)), ...(stage ? { stage } : {}),
+      ...statusBase(), work: repo, waves, entry_digest: keys.length ? digestOf(entry) : null, ...tbd, resolutions_digest: up.resolutionsDigest, ...(stage ? { stage } : {}),
     })
-    return { ok: true, work: repo || work, mode: run.mode, stage, docs: carries.map((c) => c.key).sort(), entry: keys.sort(), waves: waves.length, ...tbd }
+    return { ok: true, work: repo, stage, docs: carries.map((c) => c.key).sort(), entry: keys.sort(), waves: waves.length, ...tbd }
   })
 }
 
@@ -299,7 +264,7 @@ const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 function writerInput(H, st, up, unit, tree, state) {
   const cmd = (...args) => [sq(process.execPath), sq(CLI_PATH), ...args.map(sq)].join(' ')
   const docOf = new Map(arr(up.tri.plan.docs).map((d) => [d.key, d]))
-  const loc = locOf(H, st, runOf(H))
+  const loc = locOf(H)
   const docEntry = (key) => ({ key, path: loc.doc(key), meta: loc.meta(key), fixed: Boolean(docOf.get(key) && docOf.get(key).fixed), concern: (docOf.get(key) || {}).concern ?? '', base_digest: (arr(st.docs).find((d) => d.key === key) || {}).digest ?? null })
   // 依存は段で絞る前の単位から引く（段の run で外した単位の文書と、同じ単位の他の種類の文書は読むだけの入力）。
   const dependsOn = arr((unitsOf(up).find((u) => u.id === unit.id) || unit).depends_on)
@@ -337,7 +302,7 @@ function cmdBegin(o) {
     if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
     if (st.phase !== 'write') return { step: null, phase: st.phase, tree_digest: st.tree_digest }
     const up = upstream(state)
-    const tree = treeOf(H, st, up)
+    const tree = treeOf(H, up)
     // 周の最初の begin で、改稿の基準（書き始める前の木）を控える。申告漏れはこの木からの差でなく、監査した木からの差で数える（ingest）。
     if (st.wave === 0 && st.done.length === 0 && !H.ownExists(OWN.base)) H.writeOwn(OWN.base, JSON.stringify(snapshotOf(tree.wsDocs)))
     H.writeOwn(CTX.plan, JSON.stringify(up.tri.plan, null, 1))
@@ -377,8 +342,8 @@ function cmdIngest(o) {
     if (st.done.includes(unitId)) throw fail(`単位 ${unitId} は取り込み済み`)
     const up = upstream(state)
     const unit = stageUnitsOf(up, runOf(H)).find((u) => u.id === unitId)
-    rejectFixedDrift(H, st, state)
-    const tree = treeOf(H, st, up)
+    rejectFixedDrift(H, state)
+    const tree = treeOf(H, up)
     const problems = resultProblems(r, unitId)
     const fixedKeys = fixedKeysOf(up)
     const answers = answerTextsOf(up.resolutions)
@@ -386,10 +351,10 @@ function cmdIngest(o) {
     for (const key of arr(unit.docs).filter((k) => !fixedKeys.has(k))) {
       const d = tree.wsDocs.find((x) => x.key === key)
       if (!d) {
-        problems.push(`${key}: 文書が無い（${docFileOf(key)}）`)
+        problems.push(`${key}: 文書が無い（${locOf(H).doc(key)}）`)
         continue
       }
-      if (d.meta === null) problems.push(`${key}: meta が無い（${locOf(H, st, runOf(H)).meta(key)}）`)
+      if (d.meta === null) problems.push(`${key}: meta が無い（${locOf(H).meta(key)}）`)
       else problems.push(...metaProblems(d.meta, { request, answers }).map((p) => `${key}: ${p}`))
     }
     for (const key of fixedMismatch(tree.wsDocs, up.tri.plan)) problems.push(`${key}: meta の fixed が plan.docs と違う（固定かどうかは plan.docs が決める。writer は fixed を書かない）`)
@@ -436,18 +401,17 @@ function finish(H, st, up, tree, declared) {
     // 申告漏れは監査した木（前の周）からの差で数える。初稿の周は監査した木が無く、全てが新しいので数えない（旧と同じ）。
     // 周をまたいで積む: retro の R5 が run 全体の申告漏れを 1 回の記録で読むため。
     undeclared: audited ? undeclaredUnion(st.undeclared, undeclaredOf(diffItems(audited, snap), said)) : st.undeclared,
-    stray: strayOf(tree.names, planKeys(up)),
     tree_digest: treeDigest(tree.wsDocs),
     resolutions_digest: up.resolutionsDigest,
   }
-  // no_progress: 改稿の周で指摘が前の周より減らない。DRAFT_STATUS の欄に無いので、自分の台帳に控えて出力で返す（読むのは段の driver）。
+  // no_progress: 改稿の周で指摘が前の周より減らない。DRAFT_STATUS の欄に無いので、自分の台帳に控えて出力で返す（値が意味を持つ run は SKILL.md の手順 5）。
   const prev = ownJson(H, OWN.progress, null)
   const noProgress = noProgressOf(prev ? prev.count : null, res.counts, out.runs)
   H.writeOwn(OWN.progress, JSON.stringify({ runs: out.runs, count: progressCount(res.counts), no_progress: noProgress }))
   H.removeOwn(OWN.declared)
   if (H.ownExists(OWN.base)) H.removeOwn(OWN.base)
   H.writeContract(FILES.status, out)
-  return { ok: true, step: null, phase: 'audit', runs: out.runs, tree_digest: out.tree_digest, checks: out.checks, undeclared: out.undeclared, stray: out.stray, integrity: out.integrity, no_progress: noProgress }
+  return { ok: true, step: null, phase: 'audit', runs: out.runs, tree_digest: out.tree_digest, checks: out.checks, undeclared: out.undeclared, integrity: out.integrity, no_progress: noProgress }
 }
 
 const fixedKeysOf = (up) => new Set(arr(up.tri.plan.docs).filter((d) => d && d.fixed).map((d) => d.key))
@@ -469,7 +433,7 @@ function cmdCheck(o) {
   const st = statusOf(o)
   if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
   const up = upstream(need(o, 'state'))
-  const tree = treeOf(H, st, up)
+  const tree = treeOf(H, up)
   const selected = uniq(arr(o.doc))
   for (const k of selected) if (!DOC_KEY.test(k)) throw fail(`文書のキー（${DOC_KEY.source}）でない: ${k}`)
   let res
@@ -495,10 +459,10 @@ function cmdTreeDigest(o) {
   const st = statusOf(o)
   if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
   const up = upstream(need(o, 'state'))
-  const tree = treeOf(H, st, up)
+  const tree = treeOf(H, up)
   const snap = snapshotOf(tree.wsDocs)
   const progress = ownJson(H, OWN.progress, null)
-  return { ok: true, tree_digest: treeDigest(tree.wsDocs), docs: Object.fromEntries(Object.keys(snap).map((k) => [k, digestOf(snap[k])])), stray: strayOf(tree.names, planKeys(up)), no_progress: Boolean(progress && progress.no_progress) }
+  return { ok: true, tree_digest: treeDigest(tree.wsDocs), docs: Object.fromEntries(Object.keys(snap).map((k) => [k, digestOf(snap[k])])), no_progress: Boolean(progress && progress.no_progress) }
 }
 
 // ---------------- 監査と差し戻し ----------------
@@ -510,8 +474,8 @@ function cmdMarkAudited(o) {
     const st = statusOf(o)
     if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
     if (st.phase !== 'audit') throw fail(`監査の段でない（phase: ${st.phase}）`)
-    rejectFixedDrift(H, st, need(o, 'state'))
-    const tree = treeOf(H, st, upstream(need(o, 'state')))
+    rejectFixedDrift(H, need(o, 'state'))
+    const tree = treeOf(H, upstream(need(o, 'state')))
     const now = treeDigest(tree.wsDocs)
     if (now !== st.tree_digest) throw fail(`木が draft の書き終わり（${st.tree_digest}）から変わった（${now}）。監査した版を控えない`)
     H.writeOwn(OWN.audited, JSON.stringify(snapshotOf(tree.wsDocs)))
@@ -564,34 +528,27 @@ function cmdRework(o) {
 // ---------------- 保存と報告 ----------------
 
 // put: 監査した版だけを保存する（I6）。phase が audit で、mark-audited が控えた版（audited_digest）が書き終わりの版（tree_digest）と今の木の
-// 両方に一致し、stray が無いときだけ書く。書くもの: 文書の隣の開いている TBD（.tbd.json。無ければ消す）・種類ごとの INDEX.md・仕様書の状態遷移図から
-// 導出した形式モデル（tests/formal/<topic>/）。作業ディレクトリの run（互換）は、固定でない文書も --repo の保存先へ写す。repo の run の文書は
-// writer が repo の path に書いたもの（ここでは写さない）。何も書かずに拒むとき、repo のファイルには触れない。
+// 両方に一致するときだけ、init の repo に書く。書くもの: 文書の隣の開いている TBD（.tbd.json。無ければ消す）・種類ごとの INDEX.md・仕様書の
+// 状態遷移図から導出した形式モデル（tests/formal/<topic>/）。文書は writer が repo の path に書いたもので、ここでは書かない。何も書かずに拒むとき、repo のファイルには触れない。
 function cmdPut(o) {
   const H = ledgerOf(o)
   const state = need(o, 'state')
   return H.withLock(() => {
     const st = statusOf(o)
     if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
-    const run = runOf(H)
+    const { repo } = runOf(H)
     if (st.phase !== 'audit') throw fail(`監査の段でない（phase: ${st.phase}）。保存するのは監査した版だけ（何も書いていない）`)
     if (!st.audited_digest) throw fail('監査した版が無い（audit の合格の後の mark-audited が先。何も書いていない）')
     const up = upstream(state)
-    rejectFixedDrift(H, st, state)
-    const tree = treeOf(H, st, up)
+    rejectFixedDrift(H, state)
+    const tree = treeOf(H, up)
     const now = treeDigest(tree.wsDocs)
     if (now !== st.audited_digest || st.tree_digest !== st.audited_digest) throw fail(`今の木（${now}）が監査した版（${st.audited_digest}）と違う（監査の後に変わった。何も書いていない）`)
-    const stray = strayOf(tree.names, planKeys(up))
-    if (stray.length) throw fail('plan.docs に無いファイルが木にある（何も書いていない）', { stray })
-    if (run.mode === 'repo' && o.repo && path.resolve(o.repo) !== run.repo) throw fail(`--repo（${path.resolve(o.repo)}）が init の repo（${run.repo}）と違う`)
-    const repo = run.mode === 'repo' ? run.repo : o.repo ? path.resolve(o.repo) : null
-    if (!repo) throw fail('作業ディレクトリの run は保存先の --repo が要る')
     rejectInside(state, [repo])
     const fixed = fixedKeysOf(up)
     const docs = deriveDocs(tree.wsDocs).map((d) => ({ ...d, fixed: fixed.has(d.key) }))
     const own = docs.filter((d) => !d.fixed)
     const writes = []
-    if (run.mode !== 'repo') for (const d of own) writes.push([repoDocOf(d.key), d.markdown])
     for (const c of carriesOf(own)) writes.push([repoCarryOf(c.key), c.text])
     // INDEX はディレクトリの全ての文書を載せる。plan の文書は監査した木の版、他は repo の現物（木と digest には入れない）。
     const dirFiles = {}
@@ -630,7 +587,7 @@ function cmdPut(o) {
       written.push({ path: rel, sha256: sha256(text) })
     }
     H.writeOwn(OWN.saved, JSON.stringify({ audited_digest: now, repo, written, removed }))
-    return { ok: true, saved_digest: now, repo, mode: run.mode, written, removed, formal_models: models }
+    return { ok: true, saved_digest: now, repo, written, removed, formal_models: models }
   })
 }
 
@@ -639,7 +596,7 @@ function cmdFormalModel(o) {
   const H = ledgerOf(o)
   const st = statusOf(o)
   if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
-  const tree = treeOf(H, st, upstream(need(o, 'state')))
+  const tree = treeOf(H, upstream(need(o, 'state')))
   const models = deriveDocs(tree.wsDocs).filter((d) => d.kind === 'specifications').map(formalModelOf).filter(Boolean)
   return { ok: true, formal_models: models.map((m) => ({ doc: m.key, model: m.model, dir: formalDirOf(m.topic), states: m.states, transitions: m.transitions, files: Object.keys(m.files) })) }
 }

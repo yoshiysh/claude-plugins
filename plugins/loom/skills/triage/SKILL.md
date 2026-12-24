@@ -34,7 +34,7 @@ disable-model-invocation: true
 
 | 引数 | 中身 |
 |---|---|
-| `--stage` | 段。`prd`（writer の単位は `requirements/` の文書だけ）か `spec`（`specifications/` の文書だけ。照らす先の要求文書を `--fixed requirements/<topic>=<ファイル>` で 1 つ以上要る）（必須） |
+| `--stage` | 段。`prd`（`requirements/` の文書だけを扱う。`--fixed`・`--existing` もほかのキーを拒む）か `spec`（writer の単位は `specifications/` の文書だけで、`--existing` の要求文書を拒む。照らす先の要求文書を `--fixed requirements/<topic>=<ファイル>` で 1 つ以上要る）（必須） |
 | `--request` | 依頼文（必須） |
 | `--fixed <文書のキー>=<ファイル>` | 改稿しない既存の文書（固定の要求文書・run の外の文書）。何度でも。sha256 を控え、どの単位にも入れさせない |
 | `--existing <文書のキー>=<ファイル>` | 改稿する既存の文書。何度でも。どれかの単位に入れさせる |
@@ -52,7 +52,7 @@ CLI は `[SKILL_DIR]/scripts/triage-cli.mjs`。出力は JSON 1 行（拒否は�
 4. `ingest --state <stateDir> --result <result のパス>`。plan を検査し、通れば契約を書く（`stop: complete`）。落ちれば契約を書かず指摘（符号ごとの件数）を返し、`next` が前回の指摘つきで 3 を返す。契約のスキーマに合わない結果（欄の欠け・値違い・余分な欄）も `PLAN_SCHEMA` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`next` が `step: null` を返すまで繰り返す。
 
-plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字と `_`・`-` だけ）・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）、`PLAN_STAGE`（段の外の文書が単位に入る）、`PLAN_SCHEMA`（契約のスキーマに合わない。理由は指摘の引数に並ぶ）。
+plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字と `_`・`-` だけ）・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）、`PLAN_STAGE`（段の外の文書が `plan.docs` か単位に入る。`spec` の段の固定の要求文書は `plan.docs` に入れてよい。`plan.docs` にその段の種類の文書が無い）、`PLAN_SCHEMA`（契約のスキーマに合わない。理由は指摘の引数に並ぶ）。
 
 ## 止まったとき
 

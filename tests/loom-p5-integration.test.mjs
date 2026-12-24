@@ -132,6 +132,19 @@ test('PRD の段: triage → settle（FLOW 無し）→ draft --repo --stage prd
   ok(settle('init', '--state', ctx.state))
 })
 
+test('PRD の段: 固定の要求文書（triage --fixed requirements/…）を持つ plan でも、settle と draft は FLOW 無しで通る', (t) => {
+  const ctx = setup(t)
+  const base = path.join(ctx.repo, 'docs/requirements/base.md')
+  mkdirSync(path.dirname(base), { recursive: true })
+  writeFileSync(base, '# 基盤の要求\n')
+  runTriage(ctx, 'prd', 'requirements/auth', ['--fixed', `requirements/base=${base}`], ['requirements/base'])
+  assert.equal(runSettle(ctx).stop, 'complete')
+  const p = runDraft(ctx, 'prd', { 'requirements/auth': { md: REQ, meta: META } })
+  assert.ok(p.saved_digest, JSON.stringify(p))
+  assert.equal(readContract(ctx.state, KIND.FLOW), null)
+  assert.equal(readFileSync(base, 'utf8'), '# 基盤の要求\n')
+})
+
 test('仕様の段の settle と draft は FLOW を要し続ける（PRD の後に spec の plan へ進むと flow が先）', (t) => {
   const ctx = setup(t)
   runTriage(ctx, 'prd', 'requirements/auth')

@@ -5,7 +5,8 @@ import path from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { run, setup, completeHand } from './helpers/loom-run.mjs'
 import { main as testCli } from '../plugins/loom/skills/test/scripts/test-cli.mjs'
-import { designSpecFindings, specIdsOf } from '../plugins/loom/skills/design/scripts/design-core.mjs'
+import { specIdsOf } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { designSpecFindings } from '../plugins/loom/skills/design/scripts/design-core.mjs'
 
 const record = (s, h, file) => run([
   'record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round),

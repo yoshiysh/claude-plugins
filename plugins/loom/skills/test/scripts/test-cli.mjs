@@ -4,11 +4,11 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd,
   testDesignAsDesign, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, casesForUnit, decide, ledgerProblems, newLedger, specIdsOf, statusOf, submitWrite, syncDesign, testDesignContract, testDesignFindings, testDesignProblems, testsTodo, unitList,
+  C, DEFAULT_CONFIG, applyRework, arr, casesForUnit, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testDesignContract, testDesignFindings, testDesignProblems, testsTodo, unitList,
 } from './test-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))

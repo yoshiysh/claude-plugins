@@ -268,24 +268,7 @@ export function ledgerProblems(L) {
 // ---------------- テストの設計（loom-playbook「テストの設計と実装を別々に検証する」の 1。変わるもの 17） ----------------
 // 仕様の ID → 分け方（境界・組み合わせ）→ ケースの ID と期待値の対応。形の正本は references/design.md「テストの設計」。
 export const TEST_DESIGN_SCHEMA = 'loom.test_design/1'
-// 仕様の ID の宣言行。形は loom の design-evidence.mjs の SPEC_ID と、design の specIdsOf と同じ（INV-1 で兄弟を読めないための写し）。
-const SPEC_ID = '[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\\d+'
-// 記号の無い行頭は、印（[状態遷移] 等）が続くときだけ宣言とする（本文の行頭の「PR-AUTH-001 を実現する」を宣言と読まない）。コードフェンスの中は読まない。
-const SPEC_ID_RE = new RegExp(`^\\s*(?:(?:[-*]|#{1,6})\\s+(${SPEC_ID})(?=[\\s:：\\[]|$)|(${SPEC_ID})\\s*\\[)`)
 const CASE_ID_RE = /^TC-[1-9]\d*$/
-export function specIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
-  const out = []
-  for (const f of files) {
-    let fence = false
-    read(f).split('\n').forEach((line, i) => {
-      if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return }
-      const m = fence ? null : SPEC_ID_RE.exec(line)
-      const id = m && (m[1] || m[2])
-      if (id && !out.some((x) => x.id === id)) out.push({ id, path: f, line: i + 1, quote: line.trim() })
-    })
-  }
-  return out
-}
 
 // テストの設計の形と仕様との対応の問題。1 つの欠けで止めず、全てを返す（改訂が全ての欠けを 1 度に扱えるように）。
 // 返り値は { claim, path, quote } の配列。path は仕様の行に帰せる問題だけ仕様の path、ほかは設計のファイル（designPath）。

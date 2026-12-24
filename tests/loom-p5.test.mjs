@@ -1,10 +1,10 @@
 // Issue #363（loom P5）: create の playbook の prd・spec の段を共通の driver で回す。期待値の正本は docs/design/loom-playbook.md の P5 の行、
 // 「生成物と照らす先」「差し戻し」と、docs/design/prd-spec-split.md の前提 22（再開の持ち越しは runlog からの導出に置き換わる）。
 // 段の合格の前に driver が本物の draft の mark-audited を流し、監査した版だけを控える（I6）。draft の前段の契約は tests/helpers/draft-seed.mjs が置き、
-// DRAFT_STATUS は draft の持ち主として「書き終えて監査の段にいる」状態を置く（writer の波を流さない）。loom の手は loom-cli の next と record-hand で縦に回す。
+// draft が書き終えて監査の段にいる状態は tests/helpers/draft-finished.mjs が作る（writer の波を流さない）。loom の手は loom-cli の next と record-hand で縦に回す。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,8 +12,7 @@ import { KIND, LOOM_CHECKS, findingsFile, openLedger, readContract, readSelfRun,
 import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
-import { loadDocs, treeDigest } from '../plugins/loom/skills/draft/scripts/draft-core.mjs'
-import { seedDraftInputs } from './helpers/draft-seed.mjs'
+import { draftFinished as finishDraft } from './helpers/draft-finished.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -25,32 +24,13 @@ const putJson = (dir, name, data) => {
   return path.join(dir, name)
 }
 
-// draft の木（作業ディレクトリの docs/）の digest。draft-cli の readTree と同じ読み方（.md と .json の通常のファイル）。
-function digestOfWork(work) {
-  const dir = path.join(work, 'docs')
-  const files = {}
-  for (const n of readdirSync(dir).sort()) if (statSync(path.join(dir, n)).isFile() && /\.(md|json)$/.test(n)) files[n] = readFileSync(path.join(dir, n), 'utf8')
-  return treeDigest(loadDocs(files))
-}
-// draft が書き終えて監査の段にいる状態（DRAFT_STATUS の phase audit と書き終わりの digest）を、draft の持ち主として置く。
-function draftFinished(s, stage) {
-  const key = DOC_KEYS[stage]
-  seedDraftInputs(s.state, { docs: [{ key }] })
-  const D = openLedger(DRAFT_CLI, s.state)
-  D.writeContract('status.json', {
-    schema: 1, cycle: 1, stopped: null, questions: [], pending: null, events: [], calls: [], agents_total: 0, unseen: [],
-    work: s.work[stage], phase: 'audit', runs: 1, waves: [], wave: 0, done: [], rework: [], docs: [], entry_digest: null, open_tbd: [], new_tbd: [], settled_written: [], revised: [],
-    checks: { findings: 0, blocking: 0, degraded: 0, fixed_findings: 0, preexisting: 0, not_checked: 0, lint: 0 },
-    undeclared: [], stray: [], tree_digest: digestOfWork(s.work[stage]), audited_digest: null, resolutions_digest: null, integrity: [],
-  })
-}
+const draftFinished = (s, stage) => finishDraft(s.state, stage, s.work[stage])
 const draftStatus = (s) => readContract(s.state, KIND.DRAFT_STATUS)
 
-const DOC_KEYS = { prd: 'requirements/a', spec: 'specifications/a' }
-const DOC_FILES = { prd: 'requirements-a.md', spec: 'specifications-a.md' }
+const DOC_FILES = { prd: 'requirements/a.md', spec: 'specifications/a.md' }
 
-// create の playbook の黒板。prd・spec は draft の作業ディレクトリの文書を層のファイルにし、test・impl は外す。
-function setup(t) {
+// create の playbook の黒板。prd・spec は draft が書く repo（段ごとに別）の文書を層のファイルにし、test・impl は外す。layers は init の --layer-files に渡す層。
+function setup(t, layers = ['prd', 'spec', 'test', 'impl']) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-p5-')))
   const runsRoot = process.env.LOOM_RUNS_ROOT
   process.env.LOOM_RUNS_ROOT = path.join(dir, 'runs')
@@ -60,7 +40,7 @@ function setup(t) {
     rmSync(dir, { recursive: true, force: true })
   })
   const s = { dir, state: path.join(dir, 'state'), repo: path.join(dir, 'repo'), docs: path.join(dir, 'docs'), work: { prd: path.join(dir, 'work-prd'), spec: path.join(dir, 'work-spec') } }
-  for (const d of [s.state, s.repo, s.docs, path.join(s.work.prd, 'docs'), path.join(s.work.spec, 'docs')]) mkdirSync(d, { recursive: true })
+  for (const d of [s.state, s.repo, s.docs, path.join(s.work.prd, 'docs/requirements'), path.join(s.work.spec, 'docs/specifications')]) mkdirSync(d, { recursive: true })
   s.request = path.join(s.docs, 'request.md')
   s.goal = path.join(s.docs, 'goal.md')
   s.files = {
@@ -77,7 +57,7 @@ function setup(t) {
   writeFileSync(s.files.impl, 'export const add = (a, b) => a + b\n')
   const init = run([
     'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
-    '--layer-files', JSON.stringify(Object.fromEntries(Object.entries(s.files).map(([k, f]) => [k, [f]]))),
+    '--layer-files', JSON.stringify(Object.fromEntries(layers.map((k) => [k, [s.files[k]]]))),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
   const out = path.join(s.state, 'out', 'goal')
@@ -105,12 +85,12 @@ function next(s) {
 }
 
 // 1 つの手を確定する。検査の手は書き手（audit）の記録を書き、loom の case_coverage は loom が計算する。
-function settle(s, h, findings = []) {
+function settle(s, h, findings = [], extra = []) {
   assert.equal(h.action, 'hand', JSON.stringify(h))
   const review = h.hand === 2 || h.hand === 4
   const args = [
     'record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand), '--subkind', h.subkind,
-    ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []),
+    ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []), ...extra,
   ]
   if (review && !LOOM_CHECKS.includes(h.check)) {
     const items = findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: s.files[f.layer], quote: f.quote }))
@@ -158,7 +138,7 @@ test('P5 2 段の合格: prd・spec が本物の draft の mark-audited で監�
   h = passStage(s, h)
   const afterSpec = draftStatus(s)
   assert.equal(afterSpec.work, s.work.spec)
-  assert.equal(afterSpec.audited_digest, digestOfWork(s.work.spec))
+  assert.equal(afterSpec.audited_digest, draftMain(['tree-digest', '--state', s.state]).output.tree_digest)
   assert.equal(h.stop, 'complete', JSON.stringify(h))
   assert.deepEqual(statesOf(s), { prd: 'passed', spec: 'passed', test: 'skipped', impl: 'skipped' })
 })
@@ -309,13 +289,17 @@ test('P5 I6: prd を控えた後の status のままでは、spec の手 3 を�
   let h = passStage(s, next(s))
   assert.equal(h.stage, 'spec')
   h = upTo(s, h, 3)
+  // init に --stage を渡さない run の status は段の印を持たず、文書の置き場だけで見分ける。
+  const { stage, ...unstaged } = draftStatus(s)
+  assert.equal(stage, 'prd')
+  openLedger(DRAFT_CLI, s.state).writeContract('status.json', unstaged)
   const r = recordRaw(s, h)
   assert.notEqual(r.code, 0, JSON.stringify(r))
-  assert.match(r.output.error, /作業ディレクトリ/)
+  assert.match(r.output.error, /docs の下に無い/)
   assert.equal(statesOf(s).spec, 'in_progress')
 })
 
-test('P5 I6: 手 4 の対象（stage_artifacts）が draft の作業ディレクトリの外なら手 3 を受けない', (t) => {
+test('P5 I6: 手 4 の対象（stage_artifacts）が draft の repo の docs/ の外なら手 3 を受けない', (t) => {
   const s = setup(t)
   const h3 = upTo(s, next(s), 3)
   draftFinished(s, 'prd')
@@ -327,12 +311,12 @@ test('P5 I6: 手 4 の対象（stage_artifacts）が draft の作業ディレク
   assert.match(r.output.error, /下に無い/)
 })
 
-test('P5 I6: 同じ作業ディレクトリの下でも、段 prd と記した draft の status では spec の手 3 を受けない（stage で古い PRD を拒む）', (t) => {
+test('P5 I6: 同じ repo の下でも、段 prd と記した draft の status では spec の手 3 を受けない（stage で古い PRD を拒む）', (t) => {
   const s = setup(t)
   let h = passStage(s, next(s))
   assert.equal(h.stage, 'spec')
   h = upTo(s, h, 3)
-  // spec の対象を含む作業ディレクトリで書き終えた、ただし段 prd の status（作業ディレクトリの照合だけでは見分けられない）。
+  // spec の対象を含む repo で書き終えた、ただし段 prd の status（repo の照合だけでは見分けられない）。
   draftFinished(s, 'spec')
   const D = openLedger(DRAFT_CLI, s.state)
   D.writeContract('status.json', { ...draftStatus(s), stage: 'prd' })
@@ -344,4 +328,20 @@ test('P5 I6: 同じ作業ディレクトリの下でも、段 prd と記した d
   D.writeContract('status.json', { ...draftStatus(s), stage: 'spec' })
   const ok = recordRaw(s, h)
   assert.equal(ok.code, 0, JSON.stringify(ok))
+})
+
+// plugins/loom/skills/loom/references/create.md「通し」の 4: init で prd・spec の層を渡さない run の手 3 の引数。
+test('P5 手 3 の引数: 対象も層も渡さない prd の手 3 は拒み、手順どおりに渡すと spec の段の照らす先に PRD が入る', (t) => {
+  const s = setup(t, ['test', 'impl'])
+  let h = upTo(s, next(s), 3)
+  draftFinished(s, 'prd')
+  const missing = recordRaw(s, h)
+  assert.equal(missing.code, 2, JSON.stringify(missing))
+  assert.match(missing.output.error, /手 4 の対象のファイルが無い/)
+  settle(s, h, [], ['--target-files', JSON.stringify([s.files.prd]), '--layer-files', JSON.stringify({ prd: [s.files.prd] })])
+  h = passStage(s, next(s))
+  assert.equal(h.stage, 'spec')
+  while (h.method !== 'llm') { settle(s, h); h = next(s) }
+  assert.equal(h.stage, 'spec')
+  assert.deepEqual(h.audit.stage_hand.basis.spec, [s.files.prd])
 })

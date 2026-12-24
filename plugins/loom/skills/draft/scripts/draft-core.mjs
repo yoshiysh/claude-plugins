@@ -1,7 +1,7 @@
 // draft の純関数（docs/design/prd-spec-split.md「スキルの一覧」の draft、「照合の連鎖」）。台帳にも node:fs にも触れない。
 // 文書の検査の写し（doc-checks.mjs）を、前段の契約（TRIAGE・TRIAGE_DECISIONS・FLOW・SETTLE_RESOLUTIONS・SETTLE_STATUS）の値で組む。
 // 持つもの: writer の波（wavesOf）、木の digest（treeDigest）、入口の基準（entryOf。旧 itemDigests・writeEntry）、引き継ぐ TBD（carriedTbd）、
-// stray（strayOf）、申告漏れ（undeclaredOf。旧 diff と undeclaredByDoc）、meta の拒否（metaProblems。旧 put の meta の拒否）、
+// 申告漏れ（undeclaredOf。旧 diff と undeclaredByDoc）、meta の拒否（metaProblems。旧 put の meta の拒否）、
 // 文書の検査（checkDocs。旧 wsDoc）。保存・INDEX の描画・formal-model は S9。
 import {
   ANY_ID_IN_TEXT,
@@ -73,8 +73,8 @@ export function wavesOf(units) {
 
 // ---------------- 文書の読み込みの形 ----------------
 
-// loadDocs: 作業ディレクトリの docs/ から読んだファイルを、写しの検査が読む形（旧 workspaceDocs）にする。
-// files は { name: 本文 } で、CLI が docs/ の直下だけを読んで渡す。meta が読めない（JSON でない）文書は meta: undefined にして、metaProblems が拒む。
+// loadDocs: CLI が読んだ文書・meta・引き継ぐ TBD を、写しの検査が読む形（旧 workspaceDocs）にする。
+// files は { name: 本文 } で、name は文書のキーから導いた名前（docFileOf・metaFileOf・carryFileOf）。meta が読めない（JSON でない）文書は meta: undefined にして、metaProblems が拒む。
 // resetMeta: init が引き継いだ TBD だけを書いたままの meta（旧 isResetMeta）。trace を未検査にする（根拠は前の run にしか無い）。
 export function loadDocs(files) {
   return Object.keys(files)
@@ -101,7 +101,7 @@ function parseOr(text) {
 export const resetMetaOf = (carry) => ({ tbd: carry.tbd, trace: [] })
 export const fixedMeta = () => ({ fixed: true, tbd: [], trace: [] })
 
-// ---------------- 木の digest・入口の基準・stray・申告漏れ ----------------
+// ---------------- 木の digest・入口の基準・申告漏れ ----------------
 
 // treeDigest: 項目ごとの hash の木（旧 snapshotOf）の digest。保存は tree_digest と audited_digest の両方に一致するときだけ（S9）。
 export const treeDigest = (wsDocs) => digestOf(snapshotOf(wsDocs))
@@ -127,13 +127,6 @@ export function entryOf(wsDocs, keys) {
 export function carriedTbd(carries) {
   const all = arr(carries).flatMap((c) => arr(c.tbd).map((t) => ({ id: String(t.id), fixed: Boolean(c.fixed) })))
   return { open_tbd: uniq(all.map((t) => t.id)), new_tbd: uniq(all.filter((t) => !t.fixed).map((t) => t.id)) }
-}
-
-// strayOf: docs/ に置いてよいのは、plan の文書のキーから導いた本文・meta・引き継ぐ TBD の名前だけ（旧 planDocFiles・strayFiles）。
-// 版名を付けた写し（requirements-auth-v2.md）は、キーに無いので stray になる。
-export function strayOf(names, planKeys) {
-  const ok = new Set(arr(planKeys).flatMap((k) => [docFileOf(k), metaFileOf(k), carryFileOf(k)]))
-  return arr(names).filter((n) => !ok.has(n)).sort()
 }
 
 // diffItems: 2 つの木の項目ごとの差（旧 wsDiff の by_doc）。変わらない文書は載せない。
@@ -377,11 +370,3 @@ export function checkDocs({ wsDocs, selected = [], plan, units, flow, ledgers, o
 }
 // 前提 8 の確かめに使う（tests）。ID の抽出が O- を拾わないこと。
 export const idPatterns = Object.freeze([ANY_ID_IN_TEXT, TBD_ID_IN_TEXT, ...Object.values(ID_IN_TEXT)])
-
-// PRD の段の plan: 書く文書が要求文書（requirements/）だけ（triage の stageProblems が段 prd の plan をこの形に限る）。
-// この段は flow を通らないので、draft は FLOW・FLOW_STATUS を読まず、要素の無い flow として扱う（settle の isPrdPlan と同じ線。INV-1 で import しない）。
-export const isPrdPlan = (plan) => {
-  const docs = Array.isArray(plan && plan.docs) ? plan.docs : []
-  return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith('requirements/'))
-}
-export const NO_FLOW = Object.freeze({ elements: Object.freeze([]), open: Object.freeze([]) })

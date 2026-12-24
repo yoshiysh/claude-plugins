@@ -1685,19 +1685,19 @@ const isInside = (dir, f) => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 // 生成の担当の status が段 stage の書き終わりとして使えない理由（使えれば null）。読むのは ledger の契約だけ（兄弟を import しない）。
-// 段の印: status に stage があれば今の段と照らす。stage を持たない旧い status は、手 4 の対象が status の work の docs/ の下にあることだけで段を確かめる。
+// 段の印: status に stage があれば今の段と照らす。stage を持たない status（init に --stage を渡さない run）は、手 4 の対象が status の work の docs/ の下にあることだけで段を確かめる。
 function generatedProblem(L, stage, st) {
   const gen = sealSpecOf(stage)
   if (!st) return `${gen.skill} の status が無い（${gen.skill} が書き終えていない）`
   if (st.phase !== 'audit') return `${gen.skill} が書き終えて監査の段にいない（phase: ${st.phase}）`
   if (typeof st.tree_digest !== 'string' || !st.tree_digest) return `${gen.skill} の書き終わりの版（tree_digest）が無い`
-  if (typeof st.work !== 'string' || !st.work) return `${gen.skill} の作業ディレクトリ（work）が無い`
+  if (typeof st.work !== 'string' || !st.work) return `${gen.skill} の文書の置き場（work）が無い`
   if (st.stage != null && st.stage !== stage) return `${gen.skill} の status は段 ${st.stage} のもの（今の段は ${stage}）`
   const targets = handTargetFiles(L, stage, 4)
   if (!targets.length) return `段 ${stage} の手 4 の対象のファイルが無い`
   const docs = path.join(st.work, 'docs')
   const outside = targets.filter((f) => !isInside(docs, f))
-  if (outside.length) return `手 4 の対象 ${outside.join('、')} が ${gen.skill} の作業ディレクトリ ${docs} の下に無い（別の段か別の作業の status）`
+  if (outside.length) return `手 4 の対象 ${outside.join('、')} が ${gen.skill} の文書の置き場 ${docs} の下に無い（別の段か別の repo の status）`
   return null
 }
 
