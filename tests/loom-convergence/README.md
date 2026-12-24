@@ -41,21 +41,21 @@ git worktree remove "$base"
 ### 採点の集計と移行手順
 
 1. 比較開始前に重みの識別子・推論設定・ホスト版を記録し、全 18 回（2 版 × 3 ケース × 3 回）で変えない。
-2. 各回の起動数（親を含め 1 以上）・反復数・秒・トークン・実費（不明は `null`）・最終状態・成果物の有無を、生成側が保存する。
-3. 版を伏せた評価者が重大件数を付け、匿名の `id` で行に結び付ける。値は推定・補完しない。成果物が無い回は採点不能として `major` を `null` にし、成果物がある回は整数にする。集計の `scored` が採点できた回数で、`major` の合計は採点できた回だけの値になる。不出力の回を重大 0 件と読まない。
+2. 生成側は各回の生の記録と成果物を残す。起動数（親を含め 1 以上）・反復数・秒・トークン・実費・参考定価は記録から数える。起動数と秒は必須、実費と参考定価は不明なら `null`、反復数とトークンの `null` は手順 5 に従う。
+3. 版を伏せた評価者が最終状態 `status`・成果物の有無 `artifact`・重大件数 `major` を付け、匿名の `id` で行に結び付ける。値は推定・補完しない。成果物が無い回は採点不能として `major` を `null` にし、成果物がある回は整数にする。集計の `scored` が採点できた回数で、`major` の合計は採点できた回だけの値になる。不出力の回を重大 0 件と読まない。
 4. 18 行の JSON 配列を `python3 tests/loom-convergence/score.py <results.json>` に渡す。欠け・重複・型違いは exit 1 で理由を返し、集計しない。
-5. 成功は `status` が `done`、起動 40 以下かつ 3600 秒以下、成果物あり、重大 0 件の回。上限超過は未完了として分母に残す。`done` でない回は反復・トークンが `null`（記録から測れない）でも分母に残る。反復・トークン・実費の合計は既知の値だけで、欠測数を併記する（`{"sum", "missing"}`）。
+5. 成功は `status` が `done`、起動 40 以下かつ 3600 秒以下、成果物あり、重大 0 件の回。上限超過は未完了として分母に残す。`done` でない回は反復・トークンが `null`（記録から測れない）でも分母に残る。反復・トークン・実費・参考定価の合計は既知の値だけで、欠測数を併記する（`{"sum", "missing"}`）。
 
 ### 再現の実行
 
-両版を別々に展開し（例: `git worktree add --detach <dir> <commit>`。各ルートに `plugins/research`・`plugins/workflow`・`plugins/loom` が要る）、空の結果dirを作って次を実行する。Claude Code CLI と認証が要り、18 回を 5 並列で回す。採点はしない。
+両版を別々に展開し（例: `git worktree add --detach <dir> <commit>`。各ルートに `plugins/research`・`plugins/workflow`・`plugins/loom` が要る）、空の結果dirを作って次を実行する。Claude Code CLI と認証が要り、18 回を 5 並列で回す。採点はしない。モデルが上の固定入力の条件と違うため、固定条件の比較ではなく、別集計にした [実測](results.md#固定条件と再現との差異) の再現になる。
 
 ```bash
 out=$(mktemp -d)
 python3 tests/loom-convergence/run_models.py "$out" <旧版のルート> <新版のルート>
 ```
 
-`$out` に回ごとの prompt（`p<i>`）、stream-json の記録（`l<i>`）、stderr（`e<i>`）、秒（`t<i>`）、作業先（`<i>/`）が残る。回 `i` の版は偶数が旧・奇数が新、ケースは `(i // 2) % 3` 番目（F-020・reversal・question の順。上の表の行順ではなくケース名で結ぶ）。起動数・トークン・実費は `l<i>` から数え、上の手順 2 の行にする。
+`$out` に実行の条件（`conditions.json`。モデル・effort・`claude --version` の出力）と、回ごとの prompt（`p<i>`）、stream-json の記録（`l<i>`）、stderr（`e<i>`）、秒（`t<i>`）、作業先（`<i>/`）が残る。回 `i` の版・ケース・試行は `score.py` の `SCHEDULE` が決める。版が取れなければ 18 回を始めずに止まる。
 
 限界: Claude Code の子の起動数の上限 40 は prompt の指示で、CLI の引数では強制できない。時間の上限 60 分は subprocess の timeout で打ち切る。起動数は記録から事後に数え、超過した回は未完了とする。Codex での実行は別途で、このスクリプトは扱わない。
 
@@ -74,9 +74,9 @@ python3 tests/loom-convergence/score.py results.json
 - 起動数: 親 1 + system メッセージの `workflow_progress` にある `workflow_agent` のうち `startedAt` を持つものを `agentId` で重複排除した数 + 親の `Task`・`Agent` の tool_use 数。
 - 反復数: 親の `result.num_turns`。通知で再開して result が複数ある回は合計する。監査パス数とは別物。
 - トークン: 最後の `result.modelUsage` の全モデルの入力・出力・キャッシュ生成・キャッシュ読込の合計（累積値のため最後だけ）。
-- 実費: `cost_usd` は常に `null`。`total_cost_usd` は `costBasis` が `list` の参考定価なので `measures.json` の `list_cost_usd` に分ける。
+- 実費: `cost_usd` は常に `null`。`total_cost_usd` は `costBasis` が `list` の参考定価なので `list_cost_usd` に分ける（`list` 以外が混ざれば `null`）。
 - 秒: `t<i>`。
 
 限界: result が無い回（打ち切り・異常終了）や、`num_turns`・`modelUsage` の値が欠ける回は反復・トークンを `null` にし、0 で埋めない。CLI が 0 のキーを省く版でも `null` になる。打ち切られた回の起動数は記録に残った分だけの下限。`l<i>`・`t<i>` が 18 件揃わなければ measure は止まる（`t<i>` が無い回は実行中とみなす）。stream-json の形は観測した CLI 版のもので、形が変わると数え漏れが起きうる。`num_turns` の再開時の意味（累積か区切りか）は記録から確かめきれていない。版を伏せるのは id までで、成果物 `<i>/` の受け渡しで回番号を伏せるのは手作業。
 
-検査は `python3 -m unittest tests/test_loom_convergence_score.py tests/test_loom_convergence_metrics.py tests/test_loom_convergence_run_models.py`（スクリプトと CLI は起動しない）。テストの値は合成で、実測ではない。
+検査は `python3 -m unittest tests/test_loom_convergence_score.py tests/test_loom_convergence_metrics.py tests/test_loom_convergence_run_models.py`（`claude` と実モデルは起動しない）。テストの値は合成で、実測ではない。

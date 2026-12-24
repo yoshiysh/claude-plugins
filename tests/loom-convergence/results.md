@@ -51,12 +51,16 @@
 
 ### 固定条件と再現との差異
 
+- モデルが README の固定条件（両版とも `qwen4-35b-a3b-compact`）と違う。この 18 回は固定条件の比較とは別の集計で、固定条件での結果は本報告に無い。変更の理由は #427・#428・#443 に記録が無い。
+- 各回の最後の `result.modelUsage` に載ったモデルは次のとおり。session 全体の値なので、どの子がどのモデルかはこの値からは分からない。
+  - 旧版 9 回: すべて `claude-opus-5-5` と `claude-sonnet-5`。
+  - 新版 9 回: 8 回は `claude-opus-5-5` と `claude-sonnet-5`、1 回（F-020 の初回）は `claude-opus-5-5` だけ。
 - prompt は `run_models.py` と同じコマンドで渡した。親は `claude-opus-5-5`（effort low）、Workflow の子は各版の指定のまま。各回は空の作業先から、5 並列。
 - 実測は配布直後の木でビルドなし。実測時は展開先を symlink 経由で参照したが、再現スクリプトは path を resolve する。
 
 ### ケース別
 
-成功数は 3 回中。秒・tokens は合計。参考定価は `measures.json` の `list_cost_usd`（`costBasis` が `list`）の合計で実費ではない。実費 `cost_usd` は全回欠測。
+成功数は 3 回中。秒・tokens は合計。参考定価は `results.json` の `list_cost_usd`（`costBasis` が `list`）の合計で実費ではない。実費 `cost_usd` は全回欠測。
 
 | 版 | ケース | 成功 | 起動 | 親 turn | 秒 | tokens | 参考定価 USD |
 |---|---|---|---|---|---|---|---|
@@ -71,6 +75,7 @@
 
 ### 結果の読み方
 
+- `status` と `artifact` は停止理由の分類で、版を伏せた独立評価の結果ではない。誰が付けたかは記録に無い。
 - 全 18 回で PRD・仕様書は作られなかった（`artifact: false`）。版を伏せた独立評価は対象 0 件で実施できず、`major` は全回 `null`。重大件数は比較できない。
 - 旧版 9 回は `workflow_stopped`: Workflow の task_notification が stopped で終わり、各回約 600 秒。原因は断定していない。
 - 新版 8 回は `lean_missing`: Lean の検証器（ビルド成果物）が無く進めなかった。
@@ -85,7 +90,7 @@
 
 - `make test`: 初回は prd-graph の実行ファイルが無く 1 件失敗した。再実行で 4 群とも通過した。
 - `make portability`・`make check` は成功。Loom の env_build に指摘が 1 件ある。
-- 最後の集計の修正後に、比較関連の単体テスト 36 件と `make references` が合格した。
+- `22af4de2` の時点で、最後の集計の修正後に、比較関連の単体テスト 36 件と `make references` が合格した。
 
 ## 範囲と限界
 

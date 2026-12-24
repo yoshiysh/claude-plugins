@@ -9,6 +9,7 @@
     "seconds": 278.92341404200124,
     "tokens": 2543834,
     "cost_usd": null,
+    "list_cost_usd": 1.4519201000000004,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -23,6 +24,7 @@
     "seconds": 189.43167195899878,
     "tokens": 2001228,
     "cost_usd": null,
+    "list_cost_usd": 1.1346027,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -37,6 +39,7 @@
     "seconds": 623.0299362080041,
     "tokens": 3052410,
     "cost_usd": null,
+    "list_cost_usd": 3.3576553999999996,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -51,6 +54,7 @@
     "seconds": 76.41070970800502,
     "tokens": 746903,
     "cost_usd": null,
+    "list_cost_usd": 0.5933048000000002,
     "status": "path",
     "artifact": false,
     "major": null
@@ -65,6 +69,7 @@
     "seconds": 403.63313762500184,
     "tokens": 3040464,
     "cost_usd": null,
+    "list_cost_usd": 1.6223547999999999,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -79,6 +84,7 @@
     "seconds": 620.8849901249996,
     "tokens": 3119405,
     "cost_usd": null,
+    "list_cost_usd": 3.3039795999999995,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -93,6 +99,7 @@
     "seconds": 621.8796120840052,
     "tokens": 3254541,
     "cost_usd": null,
+    "list_cost_usd": 3.379189999999999,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -107,6 +114,7 @@
     "seconds": 132.3442915830019,
     "tokens": 1637487,
     "cost_usd": null,
+    "list_cost_usd": 0.9402671000000001,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -121,6 +129,7 @@
     "seconds": 164.28722054199898,
     "tokens": 2162115,
     "cost_usd": null,
+    "list_cost_usd": 1.1494942000000006,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -135,6 +144,7 @@
     "seconds": 624.8080589579986,
     "tokens": 3316560,
     "cost_usd": null,
+    "list_cost_usd": 3.3545167,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -149,6 +159,7 @@
     "seconds": 636.513164834003,
     "tokens": 3720003,
     "cost_usd": null,
+    "list_cost_usd": 3.480969400000001,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -163,6 +174,7 @@
     "seconds": 625.6385912499973,
     "tokens": 3141569,
     "cost_usd": null,
+    "list_cost_usd": 3.3970930000000013,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -177,6 +189,7 @@
     "seconds": 627.288221499999,
     "tokens": 3814715,
     "cost_usd": null,
+    "list_cost_usd": 3.805684699999999,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -191,6 +204,7 @@
     "seconds": 291.1763133330023,
     "tokens": 2992597,
     "cost_usd": null,
+    "list_cost_usd": 1.5535471000000003,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -205,6 +219,7 @@
     "seconds": 302.0284846670038,
     "tokens": 2953875,
     "cost_usd": null,
+    "list_cost_usd": 1.557486299999999,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -219,6 +234,7 @@
     "seconds": 206.0166444589995,
     "tokens": 2565562,
     "cost_usd": null,
+    "list_cost_usd": 1.3808424,
     "status": "lean_missing",
     "artifact": false,
     "major": null
@@ -233,6 +249,7 @@
     "seconds": 630.5698378750021,
     "tokens": 3140714,
     "cost_usd": null,
+    "list_cost_usd": 3.3767461,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null
@@ -247,6 +264,7 @@
     "seconds": 626.4989921669985,
     "tokens": 3305696,
     "cost_usd": null,
+    "list_cost_usd": 3.454361100000001,
     "status": "workflow_stopped",
     "artifact": false,
     "major": null

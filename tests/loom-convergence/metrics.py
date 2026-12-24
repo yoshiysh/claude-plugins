@@ -16,9 +16,10 @@ from pathlib import Path
 import secrets
 import sys
 
-VERSIONS = ("old", "new")
-CASES = ("F-020", "reversal", "question")
-RUNS = 18
+# ファイル指定で読み込まれたときは、このディレクトリが sys.path に入らない。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from score import SCHEDULE
+
 TOKEN_KEYS = ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")
 GRADE_KEYS = ("status", "artifact", "major")
 
@@ -96,7 +97,7 @@ def measure(out_dir, dest):
     if not dest.is_dir() or any(dest.iterdir()):
         raise SystemExit("保存dir は既存の空ディレクトリにする")
     key, measures = {}, {}
-    for i in range(RUNS):
+    for i, (version, case, trial) in enumerate(SCHEDULE):
         log = out_dir / f"l{i}"
         if not log.exists():
             raise SystemExit(f"l{i} が無い")
@@ -105,8 +106,7 @@ def measure(out_dir, dest):
         rid = secrets.token_hex(4)
         while rid in key:
             rid = secrets.token_hex(4)
-        key[rid] = {"run": i, "version": VERSIONS[i % 2], "case": CASES[(i // 2) % 3],
-                    "trial": i // 6 + 1}
+        key[rid] = {"run": i, "version": version, "case": case, "trial": trial}
         measures[rid] = measure_log(log, out_dir / f"t{i}")
     # 回順に並ぶと版が分かるので、評価者へ渡す雛形はランダムな id の順にする。
     grades = {rid: dict.fromkeys(GRADE_KEYS) for rid in sorted(key)}
@@ -138,6 +138,7 @@ def join(key, measures, grades):
         rows.append({"id": rid, "version": k["version"], "case": k["case"], "trial": k["trial"],
                      "launches": m["launches"], "iterations": m["iterations"],
                      "seconds": m["seconds"], "tokens": m["tokens"], "cost_usd": m["cost_usd"],
+                     "list_cost_usd": m["list_cost_usd"],
                      "status": g["status"], "artifact": g["artifact"], "major": g.get("major")})
     return rows, errors
 

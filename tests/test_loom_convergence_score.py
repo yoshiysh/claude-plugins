@@ -23,7 +23,7 @@ def rows():
                 out.append({
                     "version": v, "case": c, "trial": t, "launches": 10,
                     "iterations": 2, "seconds": 600, "tokens": 1000,
-                    "cost_usd": 0.5, "status": "done", "artifact": True,
+                    "cost_usd": 0.5, "list_cost_usd": 0.25, "status": "done", "artifact": True,
                     "major": 0, "id": f"{v}-{c}-{t}",
                 })
     return out
@@ -59,6 +59,7 @@ class Validate(unittest.TestCase):
     def test_null_only_for_cost(self):
         data = rows()
         data[0]["cost_usd"] = None
+        data[0]["list_cost_usd"] = None
         self.assertEqual(score.validate(data), [])
         data[0]["tokens"] = None
         self.assert_rejected(data, "tokens")
@@ -78,6 +79,8 @@ class Validate(unittest.TestCase):
             ("trial", 4, "trial"), ("trial", True, "trial"),
             ("major", -1, "major"), ("major", 1.0, "major"),
             ("seconds", -1, "seconds"), ("cost_usd", "1", "cost_usd"),
+            ("list_cost_usd", "1", "list_cost_usd"), ("list_cost_usd", -0.1, "list_cost_usd"),
+            ("list_cost_usd", True, "list_cost_usd"), ("list_cost_usd", float("nan"), "list_cost_usd"),
             ("artifact", 1, "artifact"), ("id", "", "id"), ("status", None, "status"),
             ("launches", 0, "launches"), ("major", None, "major"),
             ("tokens", 10 ** 13, "tokens"), ("seconds", 1e300, "seconds"),
@@ -152,6 +155,18 @@ class Summarize(unittest.TestCase):
                          {"sum": None, "missing": 3})
         self.assertEqual(result["old"]["cases"]["F-020"]["cost_usd"],
                          {"sum": 1.0, "missing": 1})
+
+    def test_list_cost_missing_is_not_filled(self):
+        data = rows()
+        for r in data:
+            if r["version"] == "old" and r["case"] == "question":
+                r["list_cost_usd"] = None
+        data[0]["list_cost_usd"] = None
+        old = score.summarize(data)["old"]
+        self.assertEqual(old["cases"]["question"]["list_cost_usd"], {"sum": None, "missing": 3})
+        self.assertEqual(old["cases"]["F-020"]["list_cost_usd"], {"sum": 0.5, "missing": 1})
+        self.assertEqual(old["overall"]["list_cost_usd"], {"sum": 1.25, "missing": 4})
+        self.assertEqual(old["overall"]["cost_usd"], {"sum": 4.5, "missing": 0})
 
     def test_invalid_input_raises(self):
         with self.assertRaises(ValueError):

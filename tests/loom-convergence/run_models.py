@@ -2,18 +2,24 @@
 
 usage: run_models.py <空の結果dir> <旧版の展開済みルート> <新版の展開済みルート>
 各ルートは plugins/research・workflow・loom を含むリポジトリの展開。結果dir に回ごとの p<i>（prompt）、
-l<i>（stream-json）、e<i>（stderr）、t<i>（秒）と作業先 <i>/ を残す。
+l<i>（stream-json）、e<i>（stderr）、t<i>（秒）と作業先 <i>/ を、実行の条件を conditions.json に残す。
 子の起動数の上限 40 は prompt の指示で、CLI は強制しない。超過は l<i> から数えて未完了とする。
 """
 
 import concurrent.futures as cf
+import json
 from pathlib import Path
 import subprocess
 import sys
 import time
 
+# ファイル指定で読み込まれたときは、このディレクトリが sys.path に入らない。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from score import CASES, SCHEDULE
+
 README = Path(__file__).with_name("README.md")
-CASE_NAMES = ("F-020", "reversal", "question")
+MODEL = "claude-opus-5-5"
+EFFORT = "low"
 ROUTES = {
     "old": "prd-spec/SKILL.md の名前付きworkflow",
     "new": "loom/SKILL.md の CLI init --playbook create（prd・specまで）",
@@ -24,19 +30,19 @@ PLUGINS = ("research", "workflow", "loom")
 
 
 def inputs(text=None):
-    """README の表から依頼を読み、表の行順ではなく CASE_NAMES の順で返す（回の添字と結ぶため）。"""
+    """README の表から依頼を読み、ケース名 → 依頼で返す。"""
     text = README.read_text(encoding="utf-8") if text is None else text
     prefix = text.split("> 次の")[1].splitlines()[0]
     found = {}
     for line in text.splitlines():
-        for c in CASE_NAMES:
+        for c in CASES:
             if line.startswith(f"| {c} |"):
                 if c in found:
                     raise SystemExit(f"README の固定入力 {c} が重複")
                 found[c] = line.split(" | ")[1]
-    if set(found) != set(CASE_NAMES):
+    if set(found) != set(CASES):
         raise SystemExit("README の固定入力を 3 件読めない")
-    return prefix, [found[c] for c in CASE_NAMES]
+    return prefix, found
 
 
 def missing_plugins(root):
@@ -50,14 +56,25 @@ def prompt(plugin, version, prefix, case):
 {case}"""
 
 
+def claude_version():
+    try:
+        proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SystemExit(f"claude --version を実行できない: {e}")
+    version = proc.stdout.strip()
+    if proc.returncode or not version:
+        raise SystemExit(f"claude --version から版を取れない（exit {proc.returncode}）: {proc.stderr.strip()}")
+    return version
+
+
 def run(i, out_dir, roots, prefix, cases):
-    version = ("old", "new")[i % 2]
+    version, case, _ = SCHEDULE[i]
     plugin = roots[version] / "plugins/loom"
     work = out_dir / str(i)
     work.mkdir()
-    text = prompt(plugin, version, prefix, cases[(i // 2) % 3])
+    text = prompt(plugin, version, prefix, cases[case])
     (out_dir / f"p{i}").write_text(text, encoding="utf-8")
-    cmd = ["claude", "-p", "--model", "claude-opus-5-5", "--effort", "low",
+    cmd = ["claude", "-p", "--model", MODEL, "--effort", EFFORT,
            "--setting-sources", "project", "--strict-mcp-config",
            "--plugin-dir", str(plugin.parent / "research"),
            "--plugin-dir", str(plugin.parent / "workflow"),
@@ -90,8 +107,11 @@ def main(argv):
             print(f"{v} のルートに plugins/{missing} が無い", file=sys.stderr)
             return 2
     prefix, cases = inputs()
+    conditions = {"model": MODEL, "effort": EFFORT, "claude_version": claude_version()}
+    (out_dir / "conditions.json").write_text(
+        json.dumps(conditions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     with cf.ThreadPoolExecutor(5) as pool:
-        list(pool.map(lambda i: run(i, out_dir, roots, prefix, cases), range(18)))
+        list(pool.map(lambda i: run(i, out_dir, roots, prefix, cases), range(len(SCHEDULE))))
     return 0
 
 

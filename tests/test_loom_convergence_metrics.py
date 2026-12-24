@@ -117,7 +117,7 @@ class MeasureAndJoin(unittest.TestCase):
         self.out, self.dest = base / "out", base / "dest"
         self.out.mkdir()
         self.dest.mkdir()
-        for i in range(metrics.RUNS):
+        for i in range(len(metrics.SCHEDULE)):
             write(self.out, i, FULL)
         metrics.measure(self.out, self.dest)
         self.load = lambda n: json.loads((self.dest / f"{n}.json").read_text())
@@ -142,7 +142,10 @@ class MeasureAndJoin(unittest.TestCase):
         rows, errors = metrics.join(self.load("key"), self.load("measures"), grades)
         self.assertEqual(errors, [])
         self.assertEqual(score.validate(rows), [])
-        self.assertEqual(score.summarize(rows)["new"]["overall"]["success"], 9)
+        overall = score.summarize(rows)["new"]["overall"]
+        self.assertEqual(overall["success"], 9)
+        self.assertEqual(overall["list_cost_usd"], {"sum": 4.5, "missing": 0})
+        self.assertEqual(overall["cost_usd"], {"sum": None, "missing": 9})
 
     def test_done_on_unfinished_run_is_refused(self):
         measures = self.load("measures")
@@ -154,7 +157,7 @@ class MeasureAndJoin(unittest.TestCase):
         self.assertIn(rid, errors[0])
 
     def test_grades_order_is_by_id_not_run(self):
-        ids = iter([f"{n:08x}" for n in range(metrics.RUNS, 0, -1)])  # 回順と逆に並ぶ id
+        ids = iter([f"{n:08x}" for n in range(len(metrics.SCHEDULE), 0, -1)])  # 回順と逆に並ぶ id
         dest = Path(self.tmp.name) / "dest2"
         dest.mkdir()
         original = metrics.secrets.token_hex
@@ -166,7 +169,7 @@ class MeasureAndJoin(unittest.TestCase):
         order = list(json.loads((dest / "grades.json").read_text()))
         self.assertEqual(order, sorted(order))
         key = json.loads((dest / "key.json").read_text())
-        self.assertNotEqual([key[r]["run"] for r in order], list(range(metrics.RUNS)))
+        self.assertNotEqual([key[r]["run"] for r in order], list(range(len(metrics.SCHEDULE))))
 
     def test_refuses_missing_seconds(self):
         (self.out / "t3").unlink()

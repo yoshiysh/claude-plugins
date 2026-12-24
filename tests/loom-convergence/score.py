@@ -1,6 +1,6 @@
 """#443 の実モデル比較の採点結果を検査して集計する。
 
-入力は独立評価を済ませた 18 行の JSON 配列。値は推定しない。欠測は cost_usd の null、
+入力は採点を結んだ 18 行の JSON 配列。値は推定しない。欠測は cost_usd・list_cost_usd の null、
 done でない回の iterations・tokens の null（記録から測れない）、成果物が無い回（artifact false）の
 major の null（採点不能）だけを認める。欠測を 0 にせず、合計は既知の値と欠測数を併記する。
 """
@@ -12,12 +12,14 @@ import sys
 VERSIONS = ("old", "new")
 CASES = ("F-020", "reversal", "question")
 TRIALS = (1, 2, 3)
+# run_models.py の回の添字 i の割り当て。並びを変えると既存の記録 l<i> の版・ケースが変わる。
+SCHEDULE = tuple((v, c, t) for t in TRIALS for c in CASES for v in VERSIONS)
 MAX_LAUNCHES = 40
 MAX_SECONDS = 60 * 60
 MAX_INT = 10 ** 12
 FIELDS = (
     "version", "case", "trial", "launches", "iterations", "seconds",
-    "tokens", "cost_usd", "status", "artifact", "major", "id",
+    "tokens", "cost_usd", "list_cost_usd", "status", "artifact", "major", "id",
 )
 
 
@@ -73,9 +75,9 @@ def validate(rows):
                 errors.append(f"{where}: {f} は非負整数（done でない回だけ null 可）")
         if not _is_number(row["seconds"]) or row["seconds"] < 0:
             errors.append(f"{where}: seconds は非負の数")
-        cost = row["cost_usd"]
-        if cost is not None and (not _is_number(cost) or cost < 0):
-            errors.append(f"{where}: cost_usd は非負の数か null")
+        for f in ("cost_usd", "list_cost_usd"):
+            if row[f] is not None and (not _is_number(row[f]) or row[f] < 0):
+                errors.append(f"{where}: {f} は非負の数か null")
         if not isinstance(row["status"], str) or not row["status"]:
             errors.append(f"{where}: status は空でない文字列")
         major = row["major"]
@@ -136,6 +138,7 @@ def _totals(rows):
         "seconds": sum(r["seconds"] for r in rows),
         "tokens": _known(rows, "tokens"),
         "cost_usd": _known(rows, "cost_usd"),
+        "list_cost_usd": _known(rows, "list_cost_usd"),
     }
 
 
