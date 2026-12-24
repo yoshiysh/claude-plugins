@@ -4,19 +4,22 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd, unitInvariants, unitRepros,
+  KIND, LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, addEvent, coverIds, goalVerified, hashFiles, invariantIds, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, reproIds, submitCmd,
+  testDesignAsDesign, unitInvariants, unitRepros,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testsTodo, unitList,
+  C, DEFAULT_CONFIG, applyRework, arr, decide, ledgerProblems, newLedger, statusOf, submitWrite, syncDesign, testDesignContract, testDesignProblems, testsTodo, unitList,
 } from './test-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
+const DESIGN_FILE = 'design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  design: ['state', 'repo', 'file'],
+  init: ['state', 'repo', 'design-from', 'roles', 'max-unit-rounds', 'max-agents-total'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -120,13 +123,53 @@ function buildWave(L, inCallRows = 0) {
   return { rows, plan }
 }
 
+function repoOf(o) {
+  const repo = path.resolve(need(o, 'repo'))
+  if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
+  return repo
+}
+// 出どころの設計の契約を読む（無ければ null）。もう一方へは切り替えない。
+const readsTestDesign = (from) => from === 'test'
+const readDesign = (stateArg, from) => (readsTestDesign(from) ? testDesignAsDesign(readContract(stateArg, KIND.TEST_DESIGN)) : readContract(stateArg, KIND.DESIGN))
+
+// ---------------- design ----------------
+// テストの設計の契約（out/test/design.json）を書く。台帳は要らない。流し直しは前の版の path の履歴を引き継ぐ。
+function cmdDesign(o) {
+  const stateArg = need(o, 'state')
+  const repo = repoOf(o)
+  let input
+  try { input = JSON.parse(read(path.resolve(need(o, 'file')))) } catch (e) {
+    if (e instanceof LedgerError) throw e
+    throw fail(`--file を JSON として読めない: ${e.message}`)
+  }
+  const goal = readContract(stateArg, KIND.GOAL)
+  if (!goal || !goalVerified(goal, readContract(stateArg, KIND.GOAL_STATUS))) throw fail('目標の契約（out/goal/goal.json）が無いか照合されていない（先に goal を完了する）')
+  const statIn = (f) => (existsSync(path.join(repo, f)) ? statSync(path.join(repo, f)) : null)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const problems = testDesignProblems(input, {
+      coverIds: coverIds(goal),
+      invariants: invariantIds(goal),
+      repros: reproIds(goal, readContract(stateArg, KIND.VERIFY_STATUS) || { symptom: [] }),
+      inRepo: (f) => !!statIn(f)?.isFile(),
+      isDir: (f) => !!statIn(f)?.isDirectory(),
+    })
+    if (problems.length) throw fail(`テストの設計を受けない: ${problems.join(' / ')}`, { problems })
+    const prev = readContract(stateArg, KIND.TEST_DESIGN)
+    const contract = testDesignContract(input, { goalVersion: goal.version, files: input.units.map((u) => H.attach(`docs/${u.id}.md`, u.doc)), prev })
+    H.writeContract(DESIGN_FILE, contract)
+    return { ok: true, version: contract.version, units: contract.units.map((u) => ({ id: u.id, design_hash: u.design_hash })) }
+  })
+}
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
-  const repo = path.resolve(need(o, 'repo'))
-  if (!existsSync(repo) || !statSync(repo).isDirectory()) throw fail(`--repo がディレクトリでない: ${repo}`)
-  const design = readContract(stateArg, KIND.DESIGN)
-  if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
+  const repo = repoOf(o)
+  const from = o['design-from'] === undefined ? 'design' : o['design-from']
+  if (!TEST_DESIGN_SOURCES.includes(from)) throw fail(`--design-from は ${TEST_DESIGN_SOURCES.join(' か ')}: ${from}`)
+  const design = readDesign(stateArg, from)
+  if (!design) throw fail(readsTestDesign(from) ? 'テストの設計の契約（out/test/design.json）が無い（先に design を流す）' : '設計の契約（out/design/design.json）が無い（先に設計を完了する）')
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -134,7 +177,7 @@ function cmdInit(o) {
   }
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ design, repo, roles, config })
+    const L = newLedger({ design, designFrom: from, repo, roles, config })
     H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'test-cli.mjs')
@@ -149,7 +192,7 @@ function cmdNext(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     if (L.pending) return { step: L.pending.step, call_id: L.pending.call_id, args: L.pending.args, estimate_agents: L.pending.workers.length }
-    const design = readContract(stateArg, KIND.DESIGN)
+    const design = readDesign(stateArg, L.design_from)
     if (design) syncDesign(L, design)
 
     if (L.stopped && L.stopped.stop === 'blocked' && L.stopped.cause === 'failure') {
@@ -363,8 +406,8 @@ function cmdQuery(o) {
         const row = vst && arr(vst.symptom).find((x) => x.criterion === r.id && x.goal_version === goal.version)
         return { ...r, shown: row ? { command: row.command, summary: row.summary } : null }
       })
-      // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに out/design/ の写しを指紋と照らして path に解く。
-      const doc = (name) => readAttached(need(o, 'state'), KIND.DESIGN, name).path
+      // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに出どころの契約の添付を指紋と照らして path に解く。
+      const doc = (name) => (readsTestDesign(L.design_from) ? readAttached(need(o, 'state'), KIND.TEST_DESIGN, name) : readAttached(need(o, 'state'), KIND.DESIGN, name)).path
       return {
         ok: true,
         inputs: {
@@ -374,7 +417,7 @@ function cmdQuery(o) {
           symptoms,
           paths: u.tests,
           design: doc(u.file),
-          architecture: doc(L.arch_file),
+          architecture: L.arch_file === null ? null : doc(L.arch_file),
           causes: arr(u.causes),
           answers: arr(L.answers),
           hints: H.hints(),
@@ -518,7 +561,7 @@ function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 const COMMANDS = {
-  init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
+  design: cmdDesign, init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   rework: cmdRework, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 

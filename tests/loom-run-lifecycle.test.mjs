@@ -153,7 +153,7 @@ function toComplete(e) {
   assert.equal(next(e).skill, 'audit')
   writeChild(e, 'audit', 'status-design.json', auditContract('design'))
   assert.equal(next(e).skill, 'test')
-  writeChild(e, 'test', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
+  writeChild(e, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
   assert.equal(next(e).skill, 'implement')
   writeChild(e, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   assert.equal(next(e).skill, 'verify')

@@ -389,9 +389,33 @@ export const DESIGN_SCHEMA = obj({
   landings: list(obj({ id: text, purpose: text, depends_on: list(text), units: list(text) })),
   landings_version: text,
 })
+// テストの設計（test の `design` が書く。test の references/design.md「テストの設計の契約」）。
+export const TEST_DESIGN_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  goal_version: text,
+  version: text,
+  files: list(obj({ name: text, hash: { type: 'string', pattern: /^[0-9a-f]{16}$/ } })),
+  // これまでの版の tests に出た全ての path（今の版も含む）。verify が実装の前の写しから除く。
+  past_tests: list(text),
+  units: list(obj({
+    id: text,
+    title: text,
+    responsibility: text,
+    tests: list(text),
+    pins: list(text),
+    repros: list(text),
+    test_uses: list(text),
+    covers: list(text),
+    design_hash: text,
+    file: text,
+  })),
+})
+// test が読む設計の出どころ（テストの設計の契約か、実装の設計の契約）。
+export const TEST_DESIGN_SOURCES = ['test', 'design']
 const FILE_HASH = obj({ path: text, hash: text })
 const EVIDENCE_REF = obj({ path: text, description: text })
 export const TEST_STATUS_SCHEMA = statusSchema({
+  design_from: { type: 'string', enum: [...TEST_DESIGN_SOURCES] },
   design_version: text,
   units: list(obj({
     id: text,
@@ -887,6 +911,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: kind === 'DESIGN_STATUS' ? DESIGN_STATUS_SCHEMA : statusSchema({}), status: true })),
   { kind: 'TEST_STATUS', dir: 'test', file: 'status.json', schema: TEST_STATUS_SCHEMA, status: true },
+  { kind: 'TEST_DESIGN', dir: 'test', file: 'design.json', schema: TEST_DESIGN_SCHEMA, status: false, attached: true },
   { kind: 'IMPLEMENT_STATUS', dir: 'implement', file: 'status.json', schema: IMPLEMENT_STATUS_SCHEMA, status: true },
   { kind: 'VERIFY_STATUS', dir: 'verify', file: 'status.json', schema: VERIFY_STATUS_SCHEMA, status: true },
   { kind: 'EXPERIMENT_RESULTS', dir: 'verify', file: 'experiments.json', schema: EXPERIMENT_RESULTS_SCHEMA, status: false },

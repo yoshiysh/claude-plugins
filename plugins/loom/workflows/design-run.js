@@ -10,13 +10,15 @@ export const meta = {
   limits: { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeoutMs: 3600000, maxOutputBytes: 4000000 },
 }
 
-// <checks> ここから </checks> までは CLI（design-core.mjs）が同じ文を読み込んで使う。静的な照合の正本はここだけ。
+// <checks> ここから </checks> までは CLI（design-core.mjs）が同じ文を読み込んで使う。単位とファイルの割り当ての規則だけは ledger の unitFileProblems にあり、ここに写さない。
 const LIMITS = { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeoutMs: 3600000, maxOutputBytes: 4000000 }
 // <ledger-checks>
 // 引用の照合と層の名前。ledger/scripts/canon.mjs の <ledger-checks> 区間が正本。
 const QUOTE_MIN = 12
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 const arr = (a) => (Array.isArray(a) ? a : [])
+// repo からの相対 path で、空・.・.. の区切りを含まない。
+const isRel = (f) => isStr(f) && !f.includes('\\') && !f.split('/').some((s) => s === '' || s === '.' || s === '..')
 // 値を key の順に並べた JSON の文にする（同一性の hash の元）。
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v))
 // 行番号は外して照らす（「N| 」の形と、Read の「   N\t」の形）。
@@ -70,7 +72,7 @@ const MAX_UNIT_PATHS = 3 // 1 単位が持つファイル（成果物・テス�
 const ARCH_INVARIANTS = [
   'kind は doc か code',
   `paths は 1〜${MAX_UNIT_PATHS} 件`,
-  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件`,
+  `code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストの設計の契約が先にある run では件数を問わず、割り当てはその契約と一致する）`,
   'doc の単位は tests と test_uses を持たない',
   '1 つのファイルは 1 つの単位だけが持つ',
   'paths と tests の path は、どれも別の path の祖先（a と a/...）でない',
@@ -85,7 +87,6 @@ const isId = (kind, s) => new RegExp(`^${ID_SHAPE[kind]}$`).test(String(s))
 const LINK_PATTERN = [ID_SHAPE.row, ID_SHAPE.accept, ID_SHAPE.behavior].join('|')
 const VAGUE_WORDS = ['してよい', 'してもよい', 'しても良い', '必要に応じて', '適切に', '場合によっては', 'なるべく', '可能なら', 'できれば']
 const MAX_SPEC_LINES = 80
-const isRel = (p) => isStr(p) && !p.startsWith('/') && !p.includes('\\') && !p.split('/').some((s) => s === '..' || s === '.' || s === '')
 
 function waves(units) {
   const ids = new Set(units.map((u) => u.id))
@@ -151,40 +152,30 @@ function checkLandings(ls, byId) {
   return p
 }
 
-// 方式設計の形。
-function checkArch(a, ctx) {
+// 方式設計だけの規則。unitProblems は ledger の unitFileProblems の結果で、CLI の入口（design-core.mjs の archProblems）が渡す。
+function checkArch(a, ctx, unitProblems) {
   if (!a || typeof a !== 'object') return ['返り値が無い']
-  const p = []
-  const units = arr(a.units)
-  if (!units.length) p.push('単位が 0 件')
-  const ids = new Set()
+  const p = [...unitProblems]
+  if (!arr(a.units).length) p.push('単位が 0 件')
+  // 読めない単位（null、文字列の id が無い）は unitProblems が拒んでいる。
+  const units = arr(a.units).filter((u) => u && isStr(u.id))
+  const byId = new Map(units.map((u) => [u.id, u]))
   const owned = new Map()
   for (const u of units) {
-    if (!/^U[1-9]\d*$/.test(String(u && u.id))) { p.push(`単位の id が U<数> でない: ${u && u.id}`); continue }
-    if (ids.has(u.id)) p.push(`単位の id の重複: ${u.id}`)
-    ids.add(u.id)
     if (!['doc', 'code'].includes(u.kind)) p.push(`${u.id}: kind は doc か code`)
     if (!isStr(u.title) || !isStr(u.responsibility)) p.push(`${u.id}: title か responsibility が空`)
     const ps = arr(u.paths)
     const ts = arr(u.tests)
     if (!ps.length || ps.length > MAX_UNIT_PATHS) p.push(`${u.id}: paths は 1〜${MAX_UNIT_PATHS} 件`)
-    if (u.kind === 'code' && (!ts.length || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
+    if (u.kind === 'code' && !ctx.testsGiven && (!ts.length || ts.length > MAX_UNIT_PATHS)) p.push(`${u.id}: code の単位の tests は 1〜${MAX_UNIT_PATHS} 件（テストは別の担当が先に書く）`)
     if (u.kind === 'doc' && ts.length) p.push(`${u.id}: doc の単位は tests を持たない`)
-    for (const f of [...ps, ...ts]) {
-      if (!isRel(f)) p.push(`${u.id}: repo からの相対 path でない: ${f}`)
-      else if (owned.has(f)) p.push(`${f} を ${owned.get(f)} と ${u.id} の 2 つが持つ`)
-      else owned.set(f, u.id)
-    }
-    if (!arr(u.covers).length) p.push(`${u.id}: covers が空（どの基準・制約に効くかが無い）`)
-    for (const c of arr(u.covers)) if (!ctx.coverIds.includes(c)) p.push(`${u.id}: 実在しない基準・制約: ${c}`)
+    for (const f of [...ps, ...ts]) if (!owned.has(f)) owned.set(f, u.id)
     const levels = arr(ctx.uncertainty)
     if (!levels.includes(u.uncertainty)) p.push(`${u.id}: uncertainty が ${levels.join('・')} のどれでもない: ${u.uncertainty}`)
     else if (u.uncertainty !== levels[levels.length - 1] && !isStr(u.uncertain_about)) p.push(`${u.id}: uncertainty が ${u.uncertainty} なのに uncertain_about（何が分からないか）が空`)
   }
-  p.push(...alternativesProblems(a.alternatives, units.filter((u) => u && ids.has(u.id)).map((u) => u.id)))
-  for (const [f, o] of owned) for (const [g, q] of owned) if (g.startsWith(`${f}/`)) p.push(`${o} の ${f} は ${q} の ${g} の祖先（ファイルの下に path を置けない）`)
+  p.push(...alternativesProblems(a.alternatives, units.map((u) => u.id)))
   if (units.length && !p.length && !waves(units)) p.push('depends_on に循環か実在しない単位がある')
-  const byId = new Map(units.filter((u) => u && ids.has(u.id)).map((u) => [u.id, u]))
   const closure = (id) => {
     const out = new Set()
     const stack = [...arr(byId.get(id) && byId.get(id).depends_on)]
@@ -202,33 +193,6 @@ function checkArch(a, ctx) {
       const o = owned.get(f)
       if (o && o !== u.id && !cl.has(o)) p.push(`${u.id}: test_uses の ${f} は ${o} が持つが、${o} が依存の閉包に無い（逆向きの依存）`)
     }
-  }
-  // 固定のファイル（pins。#327 の test の references/design.md「振る舞いの固定（#327）」の design の変更）。
-  const invariantIds = arr(ctx.invariantIds)
-  for (const u of byId.values()) {
-    const pins = arr(u.pins)
-    for (const f of pins) {
-      if (!arr(u.tests).includes(f)) p.push(`${u.id}: pins が tests に無い: ${f}`)
-      for (const v of byId.values()) if (arr(v.test_uses).includes(f)) p.push(`${u.id}: pins の ${f} が ${v.id} の test_uses にある（固定のファイルは単独で流すため test_uses に置かない）`)
-    }
-    if (pins.length && !arr(u.covers).some((c) => invariantIds.includes(c))) p.push(`${u.id}: pins を持つが、振る舞い不変の基準を covers に持たない`)
-  }
-  for (const c of invariantIds) {
-    if (![...byId.values()].some((u) => u.kind === 'code' && arr(u.covers).includes(c) && arr(u.pins).length)) p.push(`振る舞い不変の基準 ${c} を固定するテストのファイル（pins）を持つ単位が無い`)
-  }
-  // 再現のファイル（repros。test の references/design.md「再現のテスト（#328）」の design の変更）。
-  const reproIds = arr(ctx.reproIds)
-  for (const u of byId.values()) {
-    const repros = arr(u.repros)
-    for (const f of repros) {
-      if (!arr(u.tests).includes(f)) p.push(`${u.id}: repros が tests に無い: ${f}`)
-      if (arr(u.pins).includes(f)) p.push(`${u.id}: repros と pins の両方に挙がっている: ${f}`)
-      for (const v of byId.values()) if (arr(v.test_uses).includes(f)) p.push(`${u.id}: repros の ${f} が ${v.id} の test_uses にある（再現のファイルは単独で流すため test_uses に置かない）`)
-    }
-    if (repros.length && !arr(u.covers).some((c) => reproIds.includes(c))) p.push(`${u.id}: repros を持つが、再現の基準を covers に持たない`)
-  }
-  for (const c of reproIds) {
-    if (![...byId.values()].some((u) => u.kind === 'code' && arr(u.covers).includes(c) && arr(u.repros).length)) p.push(`再現の基準 ${c} の症状を再現するテストのファイル（repros）を持つ単位が無い`)
   }
   p.push(...checkLandings(a.landings, byId))
   if (!Array.isArray(a.contracts)) p.push('contracts が配列でない')
@@ -504,6 +468,7 @@ const GUIDES = {
 - 単位ごとに、持つファイル（paths。repo からの相対 path）、code の単位ならテストのファイル（tests。実装とは別の担当が先に書く）、依存（depends_on）、効く基準・制約の id（covers。inputs の cover_ids から選ぶ）を決める。1 つのファイルは 1 つの単位だけが持つ。
 - 単位をまたぐ値は、約束ごとに contracts に挙げる（id は X<数>）。作る単位（producer）と使う単位（consumers。producer に depends_on で依存する）を決め、作る側が返しうる全ての値（正常・失敗・空・上限に達したとき・呼び直しで前の呼び出しが残したもの）を 1 行ずつ rows にし、行ごとに使う単位ごとの扱い（handling）を書く。片側だけの約束は、使う側の扱いが単位ごとにぶれるため。
 - copies は、同じ規則・約束の文を 2 つ以上のファイルに置くときだけ挙げ、正本（canonical）・写し・一致を照らすテスト（check）を決める。参照で済むなら写しを置かない。一致を照らす手段の無い写しは食い違うため。
+- inputs の test_design が null でなければ、テストは既に書かれている。tests・pins・repros・test_uses の割り当てはこの契約（units と、file の文書）から取り、新しいテストを足さない。契約の tests の全てのファイルをちょうど 1 つの code の単位の tests に置き、pins・repros と、契約の tests のうち test_uses にあるファイルは契約と同じにする。1 つのテストのファイルを複数の単位が揃って満たすときは、そのうち 1 つの単位に置き、残りの単位の tests は空でよい。下のテストのファイルを決める規則は、test_design が null のときに使う。
 - 単位ごとに、そのテストが前提にする自分の paths・tests の外のファイルを test_uses に挙げる。
 - tests のうちどの単位の test_uses にも無いファイルに置くのは、今回の変更で期待が変わるテスト（設計のケースのテスト）と、振る舞い不変（kind: 'invariant'）の基準を固定する新しいテスト（固定のファイル）だけで、1 つのファイルに 1 つの役割のテストだけを置く。固定のファイルは pins にも挙げる。verify はそのファイルごとに、実装の前に、固定のファイルは通り、それ以外は落ちることを求めるため。
 - 振る舞い不変の基準を covers に持つ単位は、その基準の範囲の今の振る舞いを固定するテストのファイルを 1 つ以上、tests と pins に置く。期待の変わらない既存のテスト（下の test_uses の規則）は固定のファイルの代わりにならない。既存のテストは実装と別の担当が今回書いたものでなく、固定の範囲を基準から選んでいないため。

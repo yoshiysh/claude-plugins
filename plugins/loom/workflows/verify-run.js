@@ -17,6 +17,8 @@ const LIMITS = { maxAgents: 20, concurrency: 3, timeoutMs: 7200000, agentTimeout
 const QUOTE_MIN = 12
 const isStr = (s) => typeof s === 'string' && s.trim().length > 0
 const arr = (a) => (Array.isArray(a) ? a : [])
+// repo からの相対 path で、空・.・.. の区切りを含まない。
+const isRel = (f) => isStr(f) && !f.includes('\\') && !f.split('/').some((s) => s === '' || s === '.' || s === '..')
 // 値を key の順に並べた JSON の文にする（同一性の hash の元）。
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v))
 // 行番号は外して照らす（「N| 」の形と、Read の「   N\t」の形）。

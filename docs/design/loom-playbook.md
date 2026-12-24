@@ -355,7 +355,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | 仕様の設計 | triage の plan の検査、flow の形と判定表の網羅の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が PRD に照らす（settle の裁定は probe も確かめる） |
 | 仕様 | prd-graph の文書の検査、PRD の ID への対応（新）、fm-run（状態遷移）、場合の照合（`case_coverage`） | audit（文書の観点）が PRD に照らす |
 | テストの設計 | 仕様の全ての ID にケースがあること（新）、fm-run（状態遷移・入力制約の組み合わせ・不変条件。該当 ID があるとき） | audit が仕様に照らす |
-| テスト | 受け持ちの照合、仕様の ID への対応（新）、変える振る舞いのテストが実装の前に落ちること（verify の before） | audit が仕様に照らす |
+| テスト | 受け持ちの照合、仕様の ID への対応（新）、変える振る舞いのテストが実装の前に落ちること（verify の before。黒板に 1 つの実装前の写しで流す） | audit が仕様に照らす |
 | 実装の設計 | design の形と前提の照合、仕様の全ての ID を単位が受け持つこと、単位間の境界の整合（新）、fm-run（状態遷移・入力制約の組み合わせ・不変条件。該当 ID があるとき）と仕様 → 設計単位 → 性質 → 証拠の照合（`design_trace`。設計は run の design.json と添付から読み、差し戻しは `design_trace.rework` を design の `rework --file` に渡す） | audit が仕様に照らす |
 | 実装 | 受け持ちの照合、check・テスト・変異・測定（verify の full） | audit が仕様とテスト結果に照らす |
 
