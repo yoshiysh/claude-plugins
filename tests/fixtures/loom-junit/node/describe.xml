@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="組" time="0.000580" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-24T11:11:49.808Z" hostname="host">
+		<testcase name="TC-1-aaaaaa 内" time="0.000215" classname="組" file="/w/describe.test.mjs"/>
+	</testsuite>
+	<!-- tests 1 -->
+	<!-- suites 1 -->
+	<!-- pass 1 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 56.342084 -->
+</testsuites>

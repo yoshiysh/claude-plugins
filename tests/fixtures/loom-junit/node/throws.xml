@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="TC-1-aaaaaa 素の例外" time="0.000321" classname="test" file="/w/throws.test.mjs">
+		<failure type="testCodeFailure" message="負の数で落ちる">
+[Error [ERR_TEST_FAILURE]: 負の数で落ちる] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: 負の数で落ちる
+      at TestContext.&lt;anonymous> (file:///w/throws.test.mjs:3:40)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17)
+}
+		</failure>
+	</testcase>
+	<testcase name="TC-2-bbbbbb 独自の Error" time="0.000053" classname="test" file="/w/throws.test.mjs">
+		<failure type="testCodeFailure" message="独自">
+[Error [ERR_TEST_FAILURE]: 独自] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error [MyError]: 独自
+      at TestContext.&lt;anonymous> (file:///w/throws.test.mjs:5:45)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1018:18)
+      at Test.postRun (node:internal/test_runner/test:1588:19)
+      at Test.run (node:internal/test_runner/test:1511:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:363:3)
+}
+		</failure>
+	</testcase>
+	<!-- tests 2 -->
+	<!-- suites 0 -->
+	<!-- pass 0 -->
+	<!-- fail 2 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 64.270125 -->
+</testsuites>

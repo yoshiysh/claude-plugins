@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="TC-1-aaaaaa 準備" time="0.000343" classname="test" file="/w/beforeeach.test.mjs">
+		<failure type="hookFailed" message="failed running beforeEach hook">
+[Error [ERR_TEST_FAILURE]: failed running beforeEach hook] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'hookFailed',
+  cause: Error: 準備で落ちる
+      at TestContext.&lt;anonymous> (file:///w/beforeeach.test.mjs:4:26)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at TestHook.run (node:internal/test_runner/test:1446:25)
+      at TestHook.run (node:internal/test_runner/test:1803:18)
+      at Test.runHook (node:internal/test_runner/test:1333:20)
+      at Test.run (node:internal/test_runner/test:1406:27)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17)
+}
+		</failure>
+	</testcase>
+	<!-- tests 1 -->
+	<!-- suites 0 -->
+	<!-- pass 0 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 56.919042 -->
+</testsuites>

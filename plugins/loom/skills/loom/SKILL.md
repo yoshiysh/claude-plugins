@@ -82,7 +82,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 1. 依頼から `mode`（`create` / `update` / `review` / `plan`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create`・`plan` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
    - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`plan` は受けない。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
-   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
+   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。playbook の run で段 `test` を流すなら、手 4 の `before` に渡すのと同じ、JUnit XML を stdout に出す argv にする。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
    - `plan` では `--issue-repo <owner>/<name>`（Issue を作る GitHub の repo）を利用者に確かめて必ず渡す。`plan` は `--check`・`--test`・`--no-exec` を受けない。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
    - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
@@ -119,10 +119,14 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 `test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
 
-- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。ケースの設計は test の `check-design --spec <仕様> --design <file> --out <file>` で照らす。手 3: test の `init --design-from test`（初回だけ。ケースの設計があれば `--test-design <file>` を付ける。無いとテストの担当にケースが渡らない）と `next`。設計が同じままテストだけを直すとき（2 周目も、並べ直しで入り直したときも）は、手 3 の前に test の `rework` を流す（流さないと、書き直す単位が無い）。ケースを改めたら `rework` に `--test-design <check-design を通した改訂>` を付け、ケースが変わる単位を全て `--unit` に含める。
-- 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。拒まれたら記録を手で書かず、理由を直して流し直す。
+- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。単位は値の分け方とケースを持つ。仕様に印（`[状態遷移]`・`[組み合わせ]`・`[不変条件]`）の付いた ID があれば、続けて fm-run を流して対応表を書く（下の `design_trace`）。`record-hand` の `--target-files` に、契約 `out/test/design.json`・単位の文書・対応表を渡す。
+- 手 2 の `test_design` と `design_trace` は loom が計算する（`--findings-file` を渡さない）。
+- 手 3: test の `init --design-from test`（初回だけ）と `next`。ケースを改めたら手 1 の `design` を流し直す。並べ直しで `test` に入り直したときは、仕様が変わっていることがあるので、手 1 で必ず `design` を流し直す。test の `rework` は、設計が変わらず（流し直しても同じだったときを含む）テストだけを直すときと、手 4 の指摘がテストの欠陥も含むときに、`design` を流し直すならその後、`next` の前に流す（流さないと、書き直す単位が無いか、指摘の理由が担当に届かない）。
+- 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。ケースと実行を突き合わせるので、`--test` の argv は JUnit XML を stdout に出すものにする（node は `["node","--test","--test-reporter=junit"]`、pytest は `["python3","-m","pytest","--junitxml=/dev/stdout"]`。argv は後から変えられない）。拒まれたら記録を手で書かず、理由を直して流し直す。
 
-`impl` の手 2 の `design_trace` の証拠を作るときは、fm-run に loom の stateDir を絶対 path で渡し、証拠を黒板の `out/fm-run/<run_id>` に置かせる。手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
+LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれば、audit の `init`・`reframe` の `--lenses` に渡し、`context_files` の各 path を `--context` に渡す。束が空（`{ "lenses": [] }`）でも省かない（省くと `reframe` が前の手の観点を保つ）。同じ理由で、`lenses_file` の無い手の `reframe` は `--lenses` を明示する（文書の観点か空の束）。
+
+`test`・`impl` の手 2 の `design_trace` の証拠を作るときは、fm-run に loom の stateDir を絶対 path で渡し、証拠を黒板の `out/fm-run/<run_id>` に置かせる。手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
 
 1. 根拠は次の順に集め、最初に決まった段で `CLI record-hand --state <stateDir> --judgment '<JSON>'` を流す（`{ id, question, step, chosen, grounds, ... }`）。
    - `step: "decision"`：決定の記録・goal の原文に答えがある。

@@ -147,6 +147,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `SPEC_ID` | 仕様の ID の形 `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-<数>` の正規表現の断片（文字列。捕獲の括弧を持たない）。`specIdsOf` と、loom の印（`[状態遷移]` 等）が必須の宣言行の読み取りが使う |
 | `specIdsOf(files, read?) → [{ id, path, line, quote }]` | 仕様のファイルから、ID の宣言行を順に読む（同じ ID は最初の 1 つ）。宣言は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（形は `SPEC_ID`）。本文の行頭の参照・表・コードフェンスの中は読まない。design と test の設計の照合が使う |
 | `isPrdPlan(plan) → boolean`・`NO_FLOW` | TRIAGE の plan が PRD の段のもの（`docs` が 1 つ以上あり、全て `requirements/`）か。真なら settle と draft は `FLOW`・`FLOW_STATUS` を読まず、要素の無い `NO_FLOW` を使う。仕様の段の plan がこの形にならないことは triage の `stageProblems` が縛る |
+| `caseId(case) → string` | テストの設計のケースの契約の ID `TC-<番号>-<hash>`。hash は `spec_ids`（重複を除いて並べる）・`condition`・`expect`・`property` を、空白を揃えて作る（小文字の 16 進 6 桁）。`before`・`covers`・番号・単位は入れない |
+| `caseFormProblems(units) → string[]` | テストの設計の単位の `partitions`・`cases` の形、単位の中の参照、テストのファイルの置き方と `before` の組み合わせの問題を全て返す。`id` は入力の形（`TC-<番号>`）だけを受ける。test の `design` の照合が使う |
+| `caseCoverageProblems(units, { specIds, specTexts, goalTexts, designPath }) → [{ claim, path, quote }]` | 仕様の ID にケースがあること、単位の `covers` の id が今の仕様か goal に在ること、`range.quote` が出典にあること、範囲から要る値が揃うこと、数値の値を 2 つ以上持つ分け方に `range` があること、分け方の値をケースが覆うことの欠けを全て返す。`specTexts` は path から本文、`goalTexts` は goal の項の id から本文への Map。loom の `test_design` が使う。要る値の表は test の [references/design.md](../../test/references/design.md#分け方とケース) |
 | `unitFileProblems(units, { coverIds, invariants, repros }) → string[]` | 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則。単位の `id`（`U<数>`）の形と重複、`paths`・`tests` が `isRel`・1 つのファイルに 1 つの単位・互いの祖先でないこと、`covers` が空でなく実在すること、`pins`・`repros` が自分の `tests` にあり、どの `test_uses` にも無く、両方に重ならず、持つ単位が該当の基準を `covers` に持つこと、`invariants`・`repros` の基準ごとに `pins`・`repros` を持つ単位（`doc` でない）があること。問題の文の配列を返し、壊れた形でも投げない。design の `archProblems` と test の `testDesignProblems` がこの 1 つを呼び、どちらか一方だけの規則は各スキルが持つ |
 | `numericFailed(row) → boolean`・`numericMeasureProblems(raw) → string[]`・`NUMERIC_MIN_RUNS`・`NUMERIC_MAX_RUNS` | `numericFailed` は行が失敗か（`threshold` が `failed` か `verdict` が `regressed`。loom の関門・`numericAfterState`・verify の出来事が同じ式を使う）。`numericMeasureProblems` は `--measure` の goal に依らない形の検査（空でない配列、各要素が `criterion`（文字列）・`argv`（空でない文字列の配列）・`runs`（5〜30 の整数、省略は 5）だけを持つ）で、loom の init と verify の `--measure` の読みが共有する（#329） |
 | `numericIds(goal) → id[]`・`numericPasses(row) → boolean` | goal の `kind === 'numeric'` の基準の `id`。`numericPasses` は verify の status の `numeric` の行が合格か（吟味が `sound`・`threshold` が `met`・`verdict` が `regressed` でも `inconclusive` でもない。`verdict` が null の create は閾値だけ）。loom と verify が同じ式を使う（#329） |
@@ -172,7 +175,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
-| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録の名前。下の「指摘の契約」） |
+| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`beforeFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録、`beforeFile` は `VERIFY_BEFORE` の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
@@ -303,7 +306,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（設計の出どころ `design_from` と、単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
-| `TEST_DESIGN` | `out/test/design.json` | `TEST_DESIGN_SCHEMA`（テストの設計。単位ごとの `tests`・`pins`・`repros`・`test_uses`・`covers`・`design_hash` と、これまでの版のテストの path `past_tests`。添付（`attached: true`）を持ち、`units[].file` はその名前。形は test の [references/design.md](../../test/references/design.md#テストの設計の契約)） |
+| `TEST_DESIGN` | `out/test/design.json` | `TEST_DESIGN_SCHEMA`（テストの設計。単位ごとの `tests`・`pins`・`repros`・`test_uses`・`covers`・値の分け方 `partitions`・ケース `cases`（`id` は `caseId` の形）・`design_hash` と、これまでの版のテストの path `past_tests`。添付（`attached: true`）を持ち、`units[].file` はその名前。形は test の [references/design.md](../../test/references/design.md#テストの設計の契約)） |
 | `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」。`before.pins` と実装の後の段 `after` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
@@ -332,6 +335,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `AUDIT_FOLLOWUPS` | `out/audit/stages/<stage>/followups-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FOLLOWUPS_SCHEMA`（下の「指摘の契約」の follow-up の記録。P2c で登録） |
 | `VERIFY_FOLLOWUPS` | `out/verify/stages/<stage>/followups-…-<check>.json`（`check` は `repro`） | `FOLLOWUPS_SCHEMA`（同） |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
+| `VERIFY_BEFORE` | `out/verify/stages/<stage>/before-<run>-<entry>-<round>.json` | `VERIFY_BEFORE_SCHEMA`（段の実装の前の実行で落ちたケースの行 `{ unit, id, path, name, state: fail か error, message }`。落ちたケースが無くても `rows: []` で書く。verify の `write-findings --check before` が書き、loom が手 4 の audit の参照に渡す） |
 | `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
 | `RUN_SELF` | `out/run/self-<owner>.json` | `RUN_SELF_SCHEMA`（持ち主ごとの自分の run の束縛。同） |
 
@@ -465,7 +469,7 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 |---|---|---|
 | `AUDIT_FINDINGS` | audit（LLM の検査） | `llm` |
 | `VERIFY_FINDINGS` | verify（機械の検査） | `VERIFY_CHECKS`: `before`（実装の前に落ちること）・`full`（check・テスト・変異・測定）・`repro`（振る舞いの指摘の再現） |
-| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_design`・`test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する） |
+| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`test_design`（loom がテストの設計の契約・仕様・goal から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する） |
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 
