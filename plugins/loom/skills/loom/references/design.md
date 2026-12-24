@@ -121,8 +121,8 @@
 段の data（`playbooks.mjs`）の `lenses` を持つ LLM の手（`test`・`impl` の手 2・手 4 と `check` の手 4）で、`next` は `audit` に 2 つの欄を足す。どちらも絶対 path で、観点ごとに audit を増やさず 1 回の呼び出しに載せる。
 
 - **`lenses_file`。** 観点の束 `{ lenses: [{ id, name, procedure }] }` を loom の置き場に書いたもの。空の束も渡す（audit の `reframe` は `--lenses` を省くと前の手の観点を保つため）。`review` では、対象の層を作る手の観点をつないだ束になる。
-- **`context_files`。** 束が空でない手だけが中身を持つ。
-  - `test`・`impl` の手 4: 段の設計（手 1 の `--target-files`）と、今の run の最も新しい入り・周の before の記録（ledger の `VERIFY_BEFORE`）。
+- **`context_files`。** 束が空でない手だけが中身を持つ。`impl` の手 4 は手 2 の観点を消すための空の束なので、`context_files` も空になる。
+  - `test` の手 4: 段の設計（手 1 の `--target-files`）と、今の run の最も新しい入り・周の before の記録（ledger の `VERIFY_BEFORE`）。
   - `design_trace` を流す手: 対応表の行が指す fm-run の証拠のうち、`out/inventory.json`・`out/mapping.json`・`out/result.json`・`out/models/*.json` と、`out/plan.json` の `checks`・`sanity` の `input_refs`（モデルの本体）。
   - 手の対象にあるファイルは除く。参照にも渡すと、audit が対象として読まないため。
 - **版。** 参照の中身は LLM の手の `versions.target` に、観点の中身は `versions.check` に入る。参照が変われば計画を保って読み直し、観点が変われば計画からやり直す。
