@@ -195,6 +195,7 @@ fn only_a_violation_counts_as_a_detection() {
         ("m-clean", "c1", CLEAN, "反例"),
         ("m-syntax", "c1", "syn.out\n150\n", "実行失敗"),
         ("m-deadlock", "c1", "dead.out\n11\n", "実行失敗"),
+        ("m-heap", "c1", "oom.out\n3\n", "実行失敗"),
         ("m-unread-0", "c1", "inv.out\n0\n", "実行失敗"),
         ("m-unread-12", "c1", "ok.out\n12\n", "実行失敗"),
         // 違反を返す前に、検出器の上限（1 秒）で止まる

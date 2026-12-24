@@ -17,6 +17,9 @@ use std::time::Instant;
 /// 道具の標準出力の最大保持バイト数（cli-contract.md `TOOL_OUTPUT_MAX_BYTES` = 1 MiB）。
 pub const TOOL_OUTPUT_MAX_BYTES: usize = 1_048_576;
 
+/// 1 回の実行（道具と全ての子孫）の常駐メモリの上限（4 GiB）。
+pub const MEMORY_LIMIT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 /// 常駐メモリ・CPU 時間の標本間隔（cli-contract.md `MEMORY_SAMPLE_MS` = 100ms）。
 pub const MEMORY_SAMPLE_MS: u64 = 100;
 
@@ -98,6 +101,14 @@ pub struct Witness {
     pub unfixed: Vec<String>,
 }
 
+/// メモリの上限に当たった記録。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MemoryLimitHit {
+    /// `"実行側"`（`run_process` が標本で観測した） | `"道具"`（道具が自分の上限で終わった）
+    pub detected_by: &'static str,
+    pub limit_bytes: u64,
+}
+
 /// プロセス実行の資源・時間計測値（取得できなかった値は `None` → 出力時に「取得できず」）。
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProcessStats {
@@ -105,6 +116,7 @@ pub struct ProcessStats {
     pub cpu_time_ms: Option<u64>,
     pub peak_rss_bytes: Option<u64>,
     pub sampled: bool,
+    pub memory_limit_hit: Option<MemoryLimitHit>,
 }
 
 /// 1 回の実行結果。
@@ -171,6 +183,15 @@ pub trait SolverAdapter: Send + Sync {
     /// `true` のとき、上限に達したら実行を止め、`判定できない`＋道具の時間切れとして記録する。z3 は `-T:` で自分が止まる。
     fn enforces_tool_limit(&self) -> bool {
         false
+    }
+
+    /// 道具が自分のメモリの上限を使い切って終わったなら、その記録。
+    fn own_memory_limit_hit(
+        &self,
+        _stdout: &[u8],
+        _exit_code: Option<i32>,
+    ) -> Option<MemoryLimitHit> {
+        None
     }
 
     /// 反例のとき、標準出力から契約の `counterexample` を作る（z3 は証人の再実行で別に作るので `None`）。

@@ -6,12 +6,12 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 
 | ファイル | 中身 |
 |---|---|
-| `SKILL.md` | 入口。手順（`design`・`check-design`・`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
+| `SKILL.md` | 入口。手順（`design`・`init`・`next`・`ingest`・`rework`）・Workflow 呼び出し・止まったとき・出力・役とモデル |
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `test_writer` 1 役（`sonnet` / `high` / `context_tokens: 1000000`） |
 | `test-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'test-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `test_writer` の手引き |
-| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`caseDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
-| `scripts/test-cli.mjs` | CLI（`design`・`check-design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
+| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
+| `scripts/test-cli.mjs` | CLI（`design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
@@ -23,7 +23,7 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 2. **波の開始と変更照合**: `next` で波を開くとき、全単位の所有ファイル（`paths`・`tests`・`test_uses`）の現在ハッシュを `ledger` の `hashFiles` で `P.before` に記録する。`submit` と `closeWave` では `ledger` の `outsideChanges(P.before, allowed)` で波内の担当 `tests` ファイル以外の変更を検知し、1 件でもあれば `write_outside` イベントを残して拒否（または波内の受理を無効化）する（`test_uses` は許可集合に入らないため波内で変更すると拒否される）。
 3. **共有 fixture と指紋の確定**: `submit` で受理された単位の `tests_for = u.design_hash` と `tests_hash` を記録し、`closeWave` で波終了時の最新 `tests_hash` を取り直す（同波内の別担当が共有 fixture を更新しても次段の実装で誤検知しないため）。
 4. **契約の出力**: `out/test/status.json`（`KIND.TEST_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
-5. **差し戻し（`rework`）**: 指定された単位の `tests_for` を `null` に戻し、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。`--test-design <file>`（`check-design` を通した改訂）を渡すと台帳のケースを置き換え、指定していない単位のケースが変わるなら拒む。
+5. **差し戻し（`rework`）**: 指定された単位の `tests_for` を `null` に戻し、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。ケースは設計の契約から読むので、`rework` では変えない。
 
 ## テストの設計の契約
 
@@ -35,7 +35,8 @@ loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）�
   - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
   - `tests` の path は、repo に既にあるディレクトリと、別の `tests` の path の祖先（`a` と `a/x`）を拒む。
   - 全ての基準に受け皿の単位があるかは照らさない。
-- **版。** `design_hash` は単位の欄と文書の指紋、`version` は goal の版と全ての単位の `design_hash` から決まる。`past_tests` は、これまでの版の `tests` に出た全ての path で、verify が実装の前の写しから除く。
+- **分け方とケース。** 単位の `partitions`・`cases` は必須（[分け方とケース](#分け方とケース)）。ケースの正本はこの契約だけにする。
+- **版。** `design_hash` は単位の全ての欄（分け方とケースを含む）と文書の指紋、`version` は goal の版と全ての単位の `design_hash` から決まる。`past_tests` は、これまでの版の `tests` に出た全ての path で、verify が実装の前の写しから除く。
 - **出どころは固定。** `init --design-from test|design`（既定 `design`）で決め、台帳の `design_from` に持ち、status に出す。もう一方の契約だけが在っても切り替えない。途中で切り替えると、段 `impl` の後に段 `test` へ入り直したとき、テストの単位が台帳から消えるため。
 - **実装の設計への接続。** 2 つの設計の単位の id は別のものを指すので、ledger の `assignTests` がテストのファイルの path で結ぶ。どの実装の単位にも割り当てられていないテスト、契約に無いテスト、`pins`・`repros`・`test_uses` の食い違いは問題として返す。design は提出の検査と完了の判定で、implement は `init` と `next` で同じ関数を通す。
 
@@ -139,6 +140,8 @@ loom.md「スキル test」の、振る舞いを変えない変更で今の振�
   - `inputs.unit.pins` のファイルには、`inputs.invariants` の基準の本文が言う範囲の、今の実装の振る舞いを固定するテストを書く。期待値は今の実装を読んで、今の実装が返すものにする（設計のケースから決めない）。単位の公開の入口に具体的な入力を与え、利用者が観測できるものを確かめる規則（#326）はそのまま当てる。
   - 固定のファイルは今の実装で通り、実装の後も通ることを、verify が固定した argv で確かめる。型検査と lint は固定に数えない。
   - 差し戻し（`causes`）が固定のファイルを名指さない限り、固定のファイルを書き換えない。緑の記録は実装の前にしか取れず、実装が始まった後に書き換えた固定のファイルは緑の記録を持たないので、loom が止まるため。
+  - `inputs.cases` があるとき（テストの設計から始めたとき）だけ、上の規則に例外が 2 つある。どちらも既存のテストの本文と期待値は変えない。今の本文が今のケースの条件をそのまま確かめているなら、名前の ID だけを今のケースの ID に付け替える。確かめられないなら、足りない `before: pass` のケースのテストを足す（期待値は今の実装から取る）。
+  - 例外を `cases` があるときに限るのは、段の `before` が実装前の写しで流し直して緑の記録を取り直すため。mode にはこの取り直しが無い。例外が無いと、ケースの ID が変わった固定のファイルは未収集の指摘を直せない。
 - `submitWrite` は変えない。固定のファイルは `tests` に入るので、今の「受け持ちのテストファイルが存在しない」の照合で、書かなければ拒まれる。test の役も scripts も何も実行しない（#326 のまま）。
 
 ### verify の変更
@@ -566,18 +569,47 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:<unit>` は `advice`、差し戻し上限の `rounds:*` は `noAdvice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。
 
-## テストの設計（loom-playbook の変わるもの 17）
+## 分け方とケース
 
-仕様の ID を受け持つ run では、ケースは design の詳細設計でなくテストの設計が持つ。テストの設計は JSON で、形は次のとおり（正本は `test-core.mjs` の `caseDesignProblems`）。
+テストの設計の契約の単位が持つ `partitions` と `cases`（Issue #414）。形の正本は ledger の `TEST_DESIGN_SCHEMA`、拒む条件の正本は `caseFormProblems`、仕様との照合の正本は `caseCoverageProblems`（どちらも [api.md](../../ledger/references/api.md)）。
 
 ```json
-{
-  "schema": "loom.test_design/1",
-  "partitions": [{ "spec_id": "SP-N-1", "name": "count", "values": ["0", "1", "100", "101", "non_integer"] }],
-  "cases": [{ "id": "TC-1", "spec_ids": ["SP-N-1", "SP-N-2"], "covers": ["count=0"], "condition": "件数 0", "expect": "終了状態 2" }]
-}
+{ "partitions": [
+    { "name": "size", "spec_id": "SP-N-1", "values": ["0", "1", "100", "101"],
+      "range": { "type": "count", "min": 1, "max": 100, "quote": "件数は 1〜100" } },
+    { "name": "kind", "spec_id": "SP-N-1", "values": ["新規", "更新"], "range": null }
+  ],
+  "cases": [
+    { "id": "TC-1", "spec_ids": ["SP-N-1"], "covers": ["size=0", "kind=新規"], "condition": "件数 0", "expect": "拒む", "before": "fail", "property": null },
+    { "id": "TC-2", "spec_ids": ["SP-N-1"], "covers": ["size=101", "kind=更新"], "condition": "件数 101", "expect": "拒む", "before": "fail", "property": null },
+    { "id": "TC-9", "spec_ids": ["SP-N-1"], "covers": ["size=1", "size=100"], "condition": "範囲内の任意の件数", "expect": "受ける", "before": "fail",
+      "property": { "statement": "範囲内なら常に受ける", "range": "1〜100", "runs": 100, "seed": "42" } }
+  ] }
 ```
 
-- 仕様の ID は、ledger の `specIdsOf` が読む宣言行の ID（形の正本は ledger の [api.md](../../ledger/references/api.md) の `specIdsOf`）。design の照合も同じ関数を使う。
-- `check-design` は形・仕様との対応・分け方の網羅を照らす。設計者が宣言した分け方だけを覆っても、宣言から落ちた境界（例 101）は照らせない。その抜けは独立の audit が仕様から必要なケースを導いて比べる（限界）。
-- `init --test-design` は設計を台帳に写し、`query` が単位の `covers` と `spec_ids` の交わるケースを `inputs.cases` で渡す。渡さない旧 mode の `query` は `cases` を持たない。
+- **ケースの ID。** 入力には `TC-<番号>` を書き、番号は全単位を通して重ねない。`design` が契約に `TC-<番号>-<hash>` を書き、担当への入力・判定・指摘は全てこの ID を使う。hash は `spec_ids`・`condition`・`expect`・`property` から作るので、意味を変えたケースに前のテストは数えられない。`before`・`covers`・番号・単位は hash に入らない。
+- **`before`。** 実装の前の期待。変える振る舞いは `fail`、今も成り立つ振る舞いは `pass`。
+- **`range`。** 数値の範囲を持つ分け方だけが持ち、ほかは `null`。数値の値を 2 つ以上持つ分け方が `null` なら `test_design` が指摘する。片端が無ければ `min` か `max` を `null` にする。`quote` は `spec_id` の出典（仕様のファイルか goal の項の文）からそのまま写す。範囲から要る値は次のとおり。
+
+  | `type` | 要る値 |
+  |---|---|
+  | `integer` | `min-1`・`min`・`max`・`max+1`、整数でない数値を 1 つ以上 |
+  | `count`（個数・文字数） | `min-1`（0 以上のときだけ）・`min`・`max`・`max+1` |
+  | `number` | `min`・`max`、`min` より小さい値と `max` より大きい値を 1 つ以上ずつ |
+
+  順序の無い番号は `"HTTP 200"` のように数値でない値で書く。
+- **`property`。** 性質ベースのテストだけが持つ。
+
+**手 4 で実現できない組み合わせは `design` が拒む。** 単位の `tests` から、どれかの単位の `test_uses` にあるファイルを除いた残りを T とする。全単位の T が空の設計も拒む。
+
+| 単位の T | 求めるもの |
+|---|---|
+| 空（補助だけの単位） | `cases`・`partitions` が空 |
+| 空でない | `cases` が空でない |
+| `pins` でないファイルを含む | `before: fail` が 1 つ以上 |
+| `pins` のファイルを含む | `before: pass` が 1 つ以上 |
+| 全て `pins` | `before: fail` が無い |
+
+**担当への入力。** `query` は、`design_from` が `test` のときだけ `inputs.cases`・`inputs.partitions` に単位の分を渡す。担当はケースの ID をテストの名前に入れ、verify の `before` がそれを実行結果と突き合わせる（[verify の詳細設計](../../verify/references/design.md#段の実装の前の実行)）。
+
+**限界。** 機械は、宣言した分け方と範囲だけを照らす。宣言から落ちた範囲、仕様と違う範囲の値や `type`、`"1 件"` のように数値でない値にして `range` を外した分け方、goal の ID にケースが無いことは見つけない。loom の段 `test` の手 2 の audit（観点 `case-derivation`）が仕様から必要なケースを導いて比べる。`covers` だけを変えたケースは ID が変わらず前のテストが数えられるので、手 4 の audit（観点 `test-oracle`）が見る。値は `Number()` で読むので、2^53 を超える整数の範囲は隣の境界値を区別できず、正しい設計を重複として拒むか、`max+1` の欠けを見逃す。

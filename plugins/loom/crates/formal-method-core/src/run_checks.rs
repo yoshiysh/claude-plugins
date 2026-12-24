@@ -18,8 +18,8 @@ use crate::scheduler::{ScheduledExecution, run_executions};
 use crate::schema;
 use crate::sexpr::{ClauseSpec, ablate, clause_shape_problem};
 use crate::solver::{
-    AdapterRegistry, ExecutionOutcome, ExecutionSpec, PreparedTool, ProcessStats, SolverAdapter,
-    TlcJob, ToolJob,
+    AdapterRegistry, ExecutionOutcome, ExecutionSpec, MemoryLimitHit, PreparedTool, ProcessStats,
+    SolverAdapter, TlcJob, ToolJob,
 };
 use crate::state_estimate::{self, AdvisedProperty};
 use crate::storage::{StateLock, sha256_bytes, write_checked};
@@ -945,6 +945,7 @@ fn run_counterexample_replay(
                 "witness": witness,
                 "replay_verdict": replay_verdict,
                 "replay_end": replay_out.end,
+                "replay_memory_limit_hit": replay_out.stats.memory_limit_hit,
                 "model_cut": outcome.model_cut,
             })
         }
@@ -1021,6 +1022,7 @@ fn run_static_ablation(
             "verdict": verdict,
             "end": out.end,
             "elapsed_ms": out.stats.elapsed_ms,
+            "memory_limit_hit": out.stats.memory_limit_hit,
         }));
     }
     json!({
@@ -1039,6 +1041,7 @@ fn check_performance_json(
         "elapsed_ms": ms_metric(stats.elapsed_ms),
         "cpu_time_ms": ms_metric(stats.cpu_time_ms),
         "peak_rss_bytes": bytes_metric(stats.peak_rss_bytes),
+        "memory_limit_hit": stats.memory_limit_hit,
         "build_ms": not_applicable_metric(adapter.build_not_applicable_reason()),
         "cost": unavailable_metric("費用は CLI から観測できない"),
         "retries": { "value": 0, "unit": "count" },
@@ -1129,6 +1132,24 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
             "reason": "run の中で計画を変えない",
         }));
     }
+    let memory: Vec<&str> = executed
+        .iter()
+        .filter(|x| !x["memory_limit_hit"].is_null())
+        .filter_map(|x| x["check_id"].as_str())
+        .collect();
+    if !memory.is_empty() {
+        out.push(json!({
+            "id": "finding-memory-limit",
+            "problem": "メモリの上限に達した実行がある",
+            "evidence": format!("実行: {}", memory.join(", ")),
+            "candidates": [
+                { "change": "検査の範囲を分ける", "keeps_scope_and_assurance": "分けた範囲の和が元の範囲と同じなら保つ" },
+                { "change": "force: true で流し直す（上限は固定なので、同じ入力では直りにくい）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
+            ],
+            "decision": "この run では採用しない",
+            "reason": "run の中で計画を変えない",
+        }));
+    }
     out
 }
 
@@ -1150,6 +1171,7 @@ struct PendingWrite {
     state_estimate: Option<Value>,
     not_started_reason: Option<&'static str>,
     start_failure: Option<String>,
+    memory_limit_hit: Option<MemoryLimitHit>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     contract_rel: String,
@@ -1657,6 +1679,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             state_estimate,
             not_started_reason: outcome.not_started_reason,
             start_failure: outcome.start_failure.clone(),
+            memory_limit_hit: outcome.stats.memory_limit_hit.clone(),
             stdout: outcome.stdout.clone(),
             stderr: outcome.stderr.clone(),
             contract_rel: rel_contract,
@@ -1759,6 +1782,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "proof": pw.proof,
                 "not_started_reason": pw.not_started_reason,
                 "start_failure": pw.start_failure,
+                "memory_limit_hit": pw.memory_limit_hit,
             });
             add_state_estimate(&mut row, pw.state_estimate.as_ref());
             executed.push(row);
@@ -1835,4 +1859,130 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             "findings": findings,
         },
     }))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::adapter_z3::Z3Adapter;
+    use crate::solver::{FirstLine, MemoryLimitHit, Witness, WitnessAssert};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// 終了コード 3 をメモリの枯渇として返すほかは z3 と同じ adapter。
+    struct ExhaustedZ3;
+
+    impl SolverAdapter for ExhaustedZ3 {
+        fn id(&self) -> &'static str {
+            Z3Adapter.id()
+        }
+        fn prepare(&self, path: Option<&Path>) -> Result<PreparedTool, String> {
+            Z3Adapter.prepare(path)
+        }
+        fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {
+            Z3Adapter.args_for(spec)
+        }
+        fn answer_result(&self, a: &str, e: &str) -> (&'static str, Option<&'static str>) {
+            Z3Adapter.answer_result(a, e)
+        }
+        fn first_answer_line(&self, stdout: &[u8]) -> Option<FirstLine> {
+            Z3Adapter.first_answer_line(stdout)
+        }
+        fn decode_end(&self, out: &[u8], code: Option<i32>, model: bool, expected: &str) -> End {
+            Z3Adapter.decode_end(out, code, model, expected)
+        }
+        fn split_answer(&self, text: &str) -> Option<(String, String)> {
+            Z3Adapter.split_answer(text)
+        }
+        fn read_witness(&self, model: &str, query: &str) -> Result<Witness, String> {
+            Z3Adapter.read_witness(model, query)
+        }
+        fn replay_query(&self, query: &str, asserts: &[WitnessAssert]) -> Option<String> {
+            Z3Adapter.replay_query(query, asserts)
+        }
+        fn own_memory_limit_hit(&self, _: &[u8], code: Option<i32>) -> Option<MemoryLimitHit> {
+            (code == Some(3)).then_some(MemoryLimitHit {
+                detected_by: "道具",
+                limit_bytes: 7,
+            })
+        }
+    }
+
+    /// 実行側が止めた超過も、検査の性能記録と findings に残る。当たらなかった検査は null で、findings に載らない。
+    #[test]
+    fn a_limit_hit_found_by_the_runner_reaches_the_record_and_the_findings() {
+        let performance = |hit: Option<MemoryLimitHit>| {
+            let stats = ProcessStats {
+                memory_limit_hit: hit,
+                ..ProcessStats::default()
+            };
+            check_performance_json(&stats, &Z3Adapter, None, None)
+        };
+        let over = performance(Some(MemoryLimitHit {
+            detected_by: "実行側",
+            limit_bytes: 7,
+        }));
+        let hit = json!({ "detected_by": "実行側", "limit_bytes": 7 });
+        assert_eq!(over.get("memory_limit_hit"), Some(&hit));
+        let under = performance(None);
+        assert_eq!(under.get("memory_limit_hit"), Some(&Value::Null));
+
+        let executed = [
+            json!({ "check_id": "c-over", "end": End::stopped("その他", None, false),
+                "memory_limit_hit": hit }),
+            json!({ "check_id": "c-under", "end": End::stopped("その他", None, false),
+                "memory_limit_hit": null }),
+        ];
+        let findings = build_findings(&executed);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0]["id"], json!("finding-memory-limit"));
+        assert_eq!(findings[0]["evidence"], json!("実行: c-over"));
+    }
+
+    /// 反例の再実行と節の切り取りも別の実行なので、それぞれの記録に理由を残す。
+    #[test]
+    fn a_replay_and_every_ablation_run_record_their_own_memory_limit() {
+        let dir = std::env::temp_dir().join(format!("fm-memory-records-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("exhausted.sh");
+        fs::write(&tool, "#!/bin/sh\nexit 3\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let abort_flag = Arc::new(AtomicBool::new(false));
+        let ctx = ToolExecCtx {
+            executable: &tool,
+            adapter: &ExhaustedZ3,
+            abort_flag: &abort_flag,
+            deadline: None,
+        };
+        let query = "(declare-const x Int)\n(assert (! (= x 1) :named g))\n(check-sat)\n";
+        let hit = json!({ "detected_by": "道具", "limit_bytes": 7 });
+
+        let found = ExecutionOutcome {
+            execution_id: "c1".into(),
+            end: End::not_started(),
+            stdout: b"sat\n(\n  (define-fun x () Int 1)\n)\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: Some(0),
+            model_cut: "none",
+            start_failure: None,
+            not_started_reason: None,
+            stats: ProcessStats::default(),
+            proof: None,
+        };
+        let replay = run_counterexample_replay(&ctx, query, &found, 30);
+        assert_eq!(replay["status"], json!("再現未確認"), "{replay}");
+        assert_eq!(replay["replay_memory_limit_hit"], hit, "{replay}");
+
+        let clauses = [ClauseSpec {
+            name: "g".into(),
+            role: "goal".into(),
+        }];
+        let ablation = run_static_ablation(&ctx, "c1", query, &clauses, 30);
+        let runs = ablation["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 3, "{ablation}");
+        for run in runs {
+            assert_eq!(run["verdict"], json!("実行失敗"), "{run}");
+            assert_eq!(run["memory_limit_hit"], hit, "{run}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

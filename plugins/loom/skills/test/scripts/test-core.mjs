@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, contentHash, isRel, lineOf, reworkLimitAdvice, packUnitsTo, unitFileProblems, workflowSource,
+  LedgerError, MAX_ATTEMPTS, TEST_DESIGN_SOURCES, UNIT_MAX_BYTES, addEvent, attemptsAdvice, adviceOf, caseFormProblems, caseId, contentHash, isRel, lineOf, reworkLimitAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('test-run.js', import.meta.url)
@@ -33,6 +33,9 @@ export function assertRepoRelative(repo, rel) {
 // ---------------- テストの設計の契約（references/design.md「テストの設計の契約」） ----------------
 const str = { type: 'string' }
 const strs = { type: 'array', items: str }
+const objs = (properties) => ({ type: 'array', items: { type: 'object', properties, required: Object.keys(properties) } })
+// null を許す欄（range・property）の中身は caseFormProblems が照らす。
+const any = {}
 const TEST_DESIGN_INPUT = {
   type: 'object',
   properties: {
@@ -40,14 +43,17 @@ const TEST_DESIGN_INPUT = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { id: str, title: str, responsibility: str, tests: strs, test_uses: strs, pins: strs, repros: strs, covers: strs, doc: str },
-        required: ['id', 'title', 'responsibility', 'tests', 'test_uses', 'pins', 'repros', 'covers', 'doc'],
+        properties: { id: str, title: str, responsibility: str, tests: strs, test_uses: strs, pins: strs, repros: strs, covers: strs, doc: str,
+          partitions: objs({ name: str, spec_id: str, values: strs, range: any }),
+          cases: objs({ id: str, spec_ids: strs, covers: strs, condition: str, expect: str, before: str, property: any }),
+        },
+        required: ['id', 'title', 'responsibility', 'tests', 'test_uses', 'pins', 'repros', 'covers', 'doc', 'partitions', 'cases'],
       },
     },
   },
   required: ['units'],
 }
-// 提出されたテストの設計の問題の列。実装の設計と共通の規則は ledger の unitFileProblems が持ち、ここはテストの設計だけの規則。
+// 提出されたテストの設計の問題の列。実装の設計と共通の規則は ledger の unitFileProblems、分け方とケースの規則は caseFormProblems が持ち、ここは残りの規則。
 export function testDesignProblems(input, { coverIds, invariants, repros, inRepo, isDir }) {
   const sp = C.shapeProblems(input, TEST_DESIGN_INPUT, 'テストの設計')
   if (sp.length) return sp
@@ -63,13 +69,18 @@ export function testDesignProblems(input, { coverIds, invariants, repros, inRepo
       else if (!owned.has(f) && !inRepo(f)) p.push(`${u.id}: test_uses の ${f} がどの単位の tests にも repo にも無い`)
     }
   }
-  return p
+  return [...p, ...caseFormProblems(units)]
 }
+const pick = (o, keys) => (o === null ? null : Object.fromEntries(keys.map((k) => [k, o[k]])))
 const hashOf = (v) => contentHash(Buffer.from(C.canon(v)))
 // 照合を通った設計から契約を組む。files は単位の文書の添付（{ name, hash }）で units と同じ順。prev は前の版の契約か null。
 export function testDesignContract(input, { goalVersion, files, prev }) {
   const units = input.units.map((u, i) => {
-    const fields = { id: u.id, title: u.title, responsibility: u.responsibility, tests: u.tests, pins: u.pins, repros: u.repros, test_uses: u.test_uses, covers: u.covers }
+    const fields = {
+      id: u.id, title: u.title, responsibility: u.responsibility, tests: u.tests, pins: u.pins, repros: u.repros, test_uses: u.test_uses, covers: u.covers,
+      partitions: u.partitions.map((x) => ({ ...pick(x, ['name', 'spec_id', 'values']), range: pick(x.range, ['type', 'min', 'max', 'quote']) })),
+      cases: u.cases.map((c) => ({ ...pick(c, ['spec_ids', 'covers', 'condition', 'expect', 'before']), id: caseId(c), property: pick(c.property, ['statement', 'range', 'runs', 'seed']) })),
+    }
     return { ...fields, design_hash: hashOf({ ...fields, doc: files[i].hash }), file: files[i].name }
   })
   return {
@@ -136,6 +147,8 @@ export function syncDesign(L, design) {
       test_uses: [...arr(u.test_uses)],
       depends_on: [...arr(u.depends_on)],
       covers: [...arr(u.covers)],
+      partitions: arr(u.partitions),
+      cases: arr(u.cases),
       file: u.file,
       design_hash: u.design_hash,
       tests_for: prev ? prev.tests_for : null,
@@ -264,62 +277,3 @@ export function ledgerProblems(L) {
   if (!isObj(L.roles) || !isObj(L.roles.test_writer)) p.push('roles に test_writer が無い')
   return p
 }
-
-// ---------------- テストの設計（loom-playbook「テストの設計と実装を別々に検証する」の 1。変わるもの 17） ----------------
-// 仕様の ID → 分け方（境界・組み合わせ）→ ケースの ID と期待値の対応。形の正本は references/design.md「テストの設計」。
-export const TEST_DESIGN_SCHEMA = 'loom.test_design/1'
-const CASE_ID_RE = /^TC-[1-9]\d*$/
-
-// テストの設計の形と仕様との対応の問題。1 つの欠けで止めず、全てを返す（改訂が全ての欠けを 1 度に扱えるように）。
-// 返り値は { claim, path, quote } の配列。path は仕様の行に帰せる問題だけ仕様の path、ほかは設計のファイル（designPath）。
-export function caseDesignProblems(td, specIds, designPath = null) {
-  const p = []
-  const at = (claim, s = null) => p.push({ claim, path: s ? s.path : designPath, quote: s ? s.quote : '' })
-  if (!td || typeof td !== 'object' || Array.isArray(td)) { at('テストの設計が object でない'); return p }
-  if (td.schema !== TEST_DESIGN_SCHEMA) at(`schema が ${TEST_DESIGN_SCHEMA} でない: ${JSON.stringify(td.schema)}`)
-  if (!Array.isArray(td.partitions)) at('partitions が配列でない')
-  if (!Array.isArray(td.cases)) at('cases が配列でない')
-  const known = new Map(specIds.map((s) => [s.id, s]))
-  const parts = new Map()
-  arr(td.partitions).forEach((pt, i) => {
-    const name = pt && pt.name
-    if (!C.isStr(name)) { at(`partitions[${i}]: name が空`); return }
-    if (parts.has(name)) at(`partitions の name が重複: ${name}`)
-    if (!known.has(pt.spec_id)) at(`partitions の ${name}: spec_id ${JSON.stringify(pt.spec_id)} が仕様に無い`)
-    const vs = Array.isArray(pt.values) ? pt.values : null
-    if (!vs || vs.length < 2 || vs.some((v) => !C.isStr(v))) at(`partitions の ${name}: values が 2 件未満か空の値を含む`)
-    parts.set(name, { spec_id: pt.spec_id, values: new Set(arr(vs)) })
-  })
-  const ids = new Set()
-  const covered = new Set()
-  arr(td.cases).forEach((c, i) => {
-    const cid = c && C.isStr(c.id) ? c.id : `cases[${i}]`
-    if (!c || !CASE_ID_RE.test(String(c.id))) at(`${cid}: id が TC-<数> でない`)
-    else if (ids.has(c.id)) at(`ケースの id が重複: ${c.id}`)
-    else ids.add(c.id)
-    if (!C.isStr(c && c.condition) || !C.isStr(c && c.expect)) at(`${cid}: condition か expect が空`)
-    const sids = arr(c && c.spec_ids)
-    if (!sids.length) at(`${cid}: spec_ids が空（どの仕様の ID を確かめるかが無い）`)
-    for (const s of sids) if (!known.has(s)) at(`${cid}: spec_ids の ${s} が仕様に無い`)
-    if (!Array.isArray(c && c.covers)) at(`${cid}: covers が配列でない`)
-    for (const cv of arr(c && c.covers)) {
-      const k = String(cv).indexOf('=')
-      const pt = k < 0 ? null : parts.get(String(cv).slice(0, k))
-      if (!pt || !pt.values.has(String(cv).slice(k + 1))) at(`${cid}: covers の ${cv} が partitions に無い`)
-      else {
-        covered.add(cv)
-        if (!sids.includes(pt.spec_id)) at(`${cid}: covers の ${cv} の分け方は ${pt.spec_id} のものだが、spec_ids に ${pt.spec_id} が無い`)
-      }
-    }
-  })
-  for (const [name, pt] of parts) for (const v of pt.values) if (!covered.has(`${name}=${v}`)) at(`分け方の値 ${name}=${v} をどのケースも覆わない`)
-  for (const s of specIds) if (!arr(td.cases).some((c) => arr(c && c.spec_ids).includes(s.id))) at(`仕様の ID ${s.id} にケースが無い`, s)
-  return p
-}
-
-// 機械検査 test_design の指摘（loom の --findings-file にそのまま渡せる形。層は test）。
-export const testDesignFindings = (td, specIds, designPath) =>
-  caseDesignProblems(td, specIds, designPath).map((f, i) => ({ id: `F${i + 1}`, layer: 'test', severity: 'block', ...f }))
-
-// テストの担当へ渡すケース: 単位の covers の仕様の ID を確かめるもの。
-export const casesForUnit = (td, u) => arr(td && td.cases).filter((c) => arr(c && c.spec_ids).some((s) => arr(u.covers).includes(s)))

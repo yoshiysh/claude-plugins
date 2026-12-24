@@ -10,6 +10,7 @@ import { LAYER_IDS, LOOM_CHECKS, STAGE_IDS, findingsFile, readTodo } from '../pl
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { isComputed, noFindingsFor, putTestDesign } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
 const GOAL_TEXT_REL = 'out/goal/goal.json'
@@ -79,6 +80,7 @@ function initPlaybook(t) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putTestDesign(s.state)
   const exp = run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存'])
   assert.equal(exp.code, 0, JSON.stringify(exp))
   return s
@@ -100,7 +102,8 @@ function completeHand(s, h, { findings = [], noRecord = false } = {}) {
     const data = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings }
     writeStaged(s.state, h.method === 'llm' ? 'audit' : 'verify', h.stage, findingsFile(data), data)
   }
-  const ff = checkHand && viaLoom(h) && !['case_coverage', 'design_trace'].includes(h.check) ? ['--findings-file', writeJson(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)] : []
+  if (isComputed(h.check)) noFindingsFor(h.check, findings)
+  const ff = checkHand && viaLoom(h) && !isComputed(h.check) ? ['--findings-file', writeJson(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`, findings)] : []
   const tf = h.hand === 1 ? [s.designFile] : h.hand === 3 ? [h.stage === 'test' ? s.testFile : s.implFile] : null
   const rec = run([
     'record-hand', '--state', s.state,

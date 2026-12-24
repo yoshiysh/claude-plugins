@@ -1,0 +1,145 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.11, pytest-8.4.1, pluggy-1.6.0
+benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+rootdir: /w
+plugins: html-4.1.1, asyncio-1.1.0, xdist-3.8.0, httpx-0.35.0, timeout-2.4.0, metadata-3.1.1, anyio-4.10.0, cov-6.2.1, mock-3.14.1, benchmark-5.1.0, hypothesis-6.138.14
+asyncio: mode=Mode.STRICT, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 12 items
+
+test_kinds.py FFFFFFsxE.E.F                                              [100%]<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="7" skipped="2" tests="13" time="0.040" timestamp="2026-12-24T20:11:50.614093+09:00" hostname="host"><testcase classname="test_kinds" name="test_TC_1_aaaaaa_did_not_raise" time="0.000"><failure message="Failed: DID NOT RAISE &lt;class 'ValueError'&gt;">def test_TC_1_aaaaaa_did_not_raise():
+&gt;       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE &lt;class 'ValueError'&gt;
+
+test_kinds.py:5: Failed</failure></testcase><testcase classname="test_kinds" name="test_TC_2_bbbbbb_assert" time="0.000"><failure message="assert (1 + 1) == 3">def test_TC_2_bbbbbb_assert():
+&gt;       assert 1 + 1 == 3
+E       assert (1 + 1) == 3
+
+test_kinds.py:10: AssertionError</failure></testcase><testcase classname="test_kinds" name="test_TC_3_cccccc_plain" time="0.000"><failure message="RuntimeError: 負の数で落ちる">def test_TC_3_cccccc_plain():
+&gt;       raise RuntimeError("負の数で落ちる")
+E       RuntimeError: 負の数で落ちる
+
+test_kinds.py:14: RuntimeError</failure></testcase><testcase classname="test_kinds" name="test_TC_4_dddddd_fail" time="0.000"><failure message="Failed: 届いた">def test_TC_4_dddddd_fail():
+&gt;       pytest.fail("届いた")
+E       Failed: 届いた
+
+test_kinds.py:18: Failed</failure></testcase><testcase classname="test_kinds" name="test_TC_5_eeeeee_module" time="0.000"><failure message="ModuleNotFoundError: No module named 'no_such_module_xyz'">def test_TC_5_eeeeee_module():
+&gt;       import no_such_module_xyz  # noqa
+        ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       ModuleNotFoundError: No module named 'no_such_module_xyz'
+
+test_kinds.py:22: ModuleNotFoundError</failure></testcase><testcase classname="test_kinds" name="test_TC_6_ffffff_import" time="0.000"><failure message="ImportError: cannot import name 'no_such_name_xyz' from 'os' (/py/lib/python3.12/os.py)">def test_TC_6_ffffff_import():
+&gt;       from os import no_such_name_xyz  # noqa
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       ImportError: cannot import name 'no_such_name_xyz' from 'os' (/py/lib/python3.12/os.py)
+
+test_kinds.py:26: ImportError</failure></testcase><testcase classname="test_kinds" name="test_TC_7_a1a1a1_skip" time="0.000"><skipped type="pytest.skip" message="後で">/w/test_kinds.py:29: 後で</skipped></testcase><testcase classname="test_kinds" name="test_TC_8_b2b2b2_xfail" time="0.000"><skipped type="pytest.xfail" message="" /></testcase><testcase classname="test_kinds" name="test_TC_9_c3c3c3_setup" time="0.000"><error message="failed on setup with &quot;RuntimeError: 準備で落ちる&quot;">@pytest.fixture
+    def broken_setup():
+&gt;       raise RuntimeError("準備で落ちる")
+E       RuntimeError: 準備で落ちる
+
+test_kinds.py:41: RuntimeError</error></testcase><testcase classname="test_kinds" name="test_TC_10_d4d4d4_teardown" time="0.000"><error message="failed on teardown with &quot;RuntimeError: 後始末で落ちる&quot;">@pytest.fixture
+    def broken_teardown():
+        yield 1
+&gt;       raise RuntimeError("後始末で落ちる")
+E       RuntimeError: 後始末で落ちる
+
+test_kinds.py:47: RuntimeError</error></testcase><testcase classname="test_kinds" name="test_param[TC-11-e5e5e5 a]" time="0.000" /><testcase classname="test_kinds" name="test_param[TC-11-e5e5e5 b]" time="0.000"><failure message="AssertionError: assert False&#10; +  where False = &lt;built-in method endswith of str object at 0x1097a8130&gt;('a')&#10; +    where &lt;built-in method endswith of str object at 0x1097a8130&gt; = 'TC-11-e5e5e5 b'.endswith">n = 'TC-11-e5e5e5 b'
+
+    @pytest.mark.parametrize("n", ["TC-11-e5e5e5 a", "TC-11-e5e5e5 b"])
+    def test_param(n):
+&gt;       assert n.endswith("a")
+E       AssertionError: assert False
+E        +  where False = &lt;built-in method endswith of str object at 0x1097a8130&gt;('a')
+E        +    where &lt;built-in method endswith of str object at 0x1097a8130&gt; = 'TC-11-e5e5e5 b'.endswith
+
+test_kinds.py:60: AssertionError</failure></testcase></testsuite></testsuites>
+
+==================================== ERRORS ====================================
+___________________ ERROR at setup of test_TC_9_c3c3c3_setup ___________________
+
+    @pytest.fixture
+    def broken_setup():
+>       raise RuntimeError("準備で落ちる")
+E       RuntimeError: 準備で落ちる
+
+test_kinds.py:41: RuntimeError
+_______________ ERROR at teardown of test_TC_10_d4d4d4_teardown ________________
+
+    @pytest.fixture
+    def broken_teardown():
+        yield 1
+>       raise RuntimeError("後始末で落ちる")
+E       RuntimeError: 後始末で落ちる
+
+test_kinds.py:47: RuntimeError
+=================================== FAILURES ===================================
+________________________ test_TC_1_aaaaaa_did_not_raise ________________________
+
+    def test_TC_1_aaaaaa_did_not_raise():
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+test_kinds.py:5: Failed
+___________________________ test_TC_2_bbbbbb_assert ____________________________
+
+    def test_TC_2_bbbbbb_assert():
+>       assert 1 + 1 == 3
+E       assert (1 + 1) == 3
+
+test_kinds.py:10: AssertionError
+____________________________ test_TC_3_cccccc_plain ____________________________
+
+    def test_TC_3_cccccc_plain():
+>       raise RuntimeError("負の数で落ちる")
+E       RuntimeError: 負の数で落ちる
+
+test_kinds.py:14: RuntimeError
+____________________________ test_TC_4_dddddd_fail _____________________________
+
+    def test_TC_4_dddddd_fail():
+>       pytest.fail("届いた")
+E       Failed: 届いた
+
+test_kinds.py:18: Failed
+___________________________ test_TC_5_eeeeee_module ____________________________
+
+    def test_TC_5_eeeeee_module():
+>       import no_such_module_xyz  # noqa
+        ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       ModuleNotFoundError: No module named 'no_such_module_xyz'
+
+test_kinds.py:22: ModuleNotFoundError
+___________________________ test_TC_6_ffffff_import ____________________________
+
+    def test_TC_6_ffffff_import():
+>       from os import no_such_name_xyz  # noqa
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       ImportError: cannot import name 'no_such_name_xyz' from 'os' (/py/lib/python3.12/os.py)
+
+test_kinds.py:26: ImportError
+__________________________ test_param[TC-11-e5e5e5 b] __________________________
+
+n = 'TC-11-e5e5e5 b'
+
+    @pytest.mark.parametrize("n", ["TC-11-e5e5e5 a", "TC-11-e5e5e5 b"])
+    def test_param(n):
+>       assert n.endswith("a")
+E       AssertionError: assert False
+E        +  where False = <built-in method endswith of str object at 0x1097a8130>('a')
+E        +    where <built-in method endswith of str object at 0x1097a8130> = 'TC-11-e5e5e5 b'.endswith
+
+test_kinds.py:60: AssertionError
+----------------------- generated xml file: /dev/stdout ------------------------
+=========================== short test summary info ============================
+FAILED test_kinds.py::test_TC_1_aaaaaa_did_not_raise - Failed: DID NOT RAISE ...
+FAILED test_kinds.py::test_TC_2_bbbbbb_assert - assert (1 + 1) == 3
+FAILED test_kinds.py::test_TC_3_cccccc_plain - RuntimeError: 負の数で落ちる
+FAILED test_kinds.py::test_TC_4_dddddd_fail - Failed: 届いた
+FAILED test_kinds.py::test_TC_5_eeeeee_module - ModuleNotFoundError: No modul...
+FAILED test_kinds.py::test_TC_6_ffffff_import - ImportError: cannot import na...
+FAILED test_kinds.py::test_param[TC-11-e5e5e5 b] - AssertionError: assert False
+ERROR test_kinds.py::test_TC_9_c3c3c3_setup - RuntimeError: 準備で落ちる
+ERROR test_kinds.py::test_TC_10_d4d4d4_teardown - RuntimeError: 後始末で落ちる
+========= 7 failed, 2 passed, 1 skipped, 1 xfailed, 2 errors in 0.10s ==========

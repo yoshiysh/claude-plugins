@@ -7,10 +7,10 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, decide, experimentResultsOf, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  C, CHECK_TIMEOUT_MS, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, decide, experimentResultsOf, failedCaseRows, junitCases, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
   readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
@@ -488,8 +488,10 @@ function cmdRunMeasure(o) {
 
 // ---------------- run-tests（#326。references/design.md「テストの検出力」） ----------------
 // テストの argv を写しで shell なしで流す。error か signal があれば終了コードを持たず（code: null）、終わり方（error.code、無ければ signal）を返す。
+// NODE_TEST_CONTEXT は渡さない（継ぐと、入れ子の node --test が何も流さず 0 で終わる）。
 function runTest(argv, cwd) {
-  const r = spawnSync(argv[0], argv.slice(1), { cwd, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
   const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
   const end = r.error ? String(r.error.code || r.error.message) : r.signal
   return end ? { code: null, end, out, stdout: r.stdout || '' } : { code: r.status, end: null, out, stdout: r.stdout || '' }
@@ -505,18 +507,21 @@ function restore(H, plan, rel) {
   }
 }
 
-// 比べる元（before・after の共通の前半）: T を全て除いた写しを流す。0 以外か終了コードが無ければ読めない理由を返し、0 なら null。
+// 比べる元（before・after の共通の前半）: T を全て除いた写しを流し、読めない理由（0 以外か終了コードが無い。0 なら null）と stdout を返す。
 function runBase(H, plan, exec) {
   for (const f of plan.T) H.removeOwn(`${plan.work}/${f.path}`)
   const base = exec('base')
-  return base.code !== 0 ? `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}` : null
+  return { why: base.code !== 0 ? `比べる元（T を全て除いた写し）が${base.code === null ? noCode(base.end) : ' 0 以外で終わった'}` : null, stdout: base.stdout }
 }
 
 // 実装の前の実行: T を全て除いた写しを比べる元にし、T のファイルを 1 つずつ戻して流す。
 // 期待は役割ごと（#327）: 固定のファイル（plan.pins）は 0 で、それ以外は 0 以外で ok: true。
+// 段の before（plan.stage）は、ファイルごとのケースの行（rows）も JUnit XML から読む。
 function runBefore(H, plan, exec) {
-  const why = runBase(H, plan, exec)
+  const { why, stdout } = runBase(H, plan, exec)
   if (why) return { why, results: [] }
+  const baseRows = plan.stage ? junitCases(stdout) : []
+  if (!baseRows) return { why: `比べる元の ${NO_JUNIT}`, results: [] }
   const pins = new Set(plan.pins)
   const results = plan.T.map((f, i) => {
     restore(H, plan, f.path)
@@ -524,14 +529,18 @@ function runBefore(H, plan, exec) {
     const r = exec(name)
     H.removeOwn(`${plan.work}/${f.path}`)
     const ok = r.code === null ? null : pins.has(f.path) ? r.code === 0 : r.code !== 0
-    return { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok, reason: null, end: r.end }
+    const row = { unit: f.unit, path: f.path, hash: f.hash, code: r.code, log: name, ok, reason: null, end: r.end }
+    if (!plan.stage) return row
+    const read = junitCases(r.stdout)
+    if (read) return { ...row, rows: caseRows(read, baseRows) }
+    return { ...row, ok: null, end: r.end ?? NO_JUNIT, rows: null }
   })
   return { why: null, results }
 }
 
 // 実装の後の固定のファイル（#327）: T を全て除いた写しを比べる元にし、固定のファイルだけを 1 つずつ戻して流す。0 で ok: true。
 function runAfter(H, plan, exec) {
-  const why = runBase(H, plan, exec)
+  const { why } = runBase(H, plan, exec)
   if (why) return { why, results: [] }
   // 実装の後に通ることが期待のファイル: 固定のファイル（#327）と再現のファイル（#328）。
   const afters = new Set(plan.afters)
@@ -1176,7 +1185,7 @@ function cmdStageBefore(o) {
   })
 }
 
-// 段の before の結果を段の記録に書く。確かめられない所が 1 つでもあれば、何も書かずに拒む。
+// 段の before の結果を段の記録に書く。落ちたケースの行（VERIFY_BEFORE）を先に書く。確かめられない所が 1 つでもあれば、何も書かずに拒む。
 function writeBeforeFindings(o) {
   const stateArg = need(o, 'state')
   const hand = handOf(o)
@@ -1194,7 +1203,10 @@ function writeBeforeFindings(o) {
     if (problems.length) throw fail(`実装の前の実行を確かめられないので記録しない: ${problems.join(' / ')}`)
     const data = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'before', method: 'machine', findings }
     const file = findingsFile(data)
-    openLedger(import.meta.url, stateArg, { stage: hand.stage }).writeContract(file, data)
+    const S = openLedger(import.meta.url, stateArg, { stage: hand.stage })
+    const at = { run: hand.run, entry: hand.entry, round: hand.round }
+    S.writeContract(beforeFile(at), { schema: 1, ...at, rows: failedCaseRows(L) })
+    S.writeContract(file, data)
     return { ok: true, stage: hand.stage, file, count: findings.length }
   })
 }
