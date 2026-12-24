@@ -111,6 +111,8 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
 
+PR・差分・パスを直さずに確かめる run は `CLI init --playbook review` に `--pr <番号>`・`--diff <範囲>`・`--target <path>`（繰り返せる）のどれか 1 種類を付けて始める。goal の出どころ、上の層の参照の渡し方、手ごとの流し方は、[同じ節](references/design.md#cli-オプションとコマンド) の「`review` の run」の項を読む。
+
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
 
 `prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。

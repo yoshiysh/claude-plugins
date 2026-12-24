@@ -93,6 +93,20 @@ export const STAGE_SPECS = Object.freeze({
   }),
 })
 
+// 実装の前にだけ意味を持つ検査。実装の在る対象を確かめる check には入れない。
+export const PRE_GENERATION_CHECKS = Object.freeze(['before'])
+
+// 検査ごとの、生成の手を持たない check で流すための前提（名前の判定は loom-cli.mjs の REVIEW_NEEDS）。前提が無い検査は [] と明示する。
+export const CHECK_NEEDS = Object.freeze({
+  case_coverage: Object.freeze(['cases']),
+  test_ownership: Object.freeze(['test_design']),
+  impl_ownership: Object.freeze(['design']),
+  design_spec: Object.freeze(['design', 'spec_ids']),
+  design_trace: Object.freeze(['design', 'trace']),
+  impl_tests: Object.freeze(['exec', 'argv']),
+  repro: Object.freeze(['exec']),
+})
+
 // playbook の開いた一覧（data を足せば増える）。
 export const PLAYBOOKS = Object.freeze([
   Object.freeze({ id: 'create', stages: Object.freeze(['prd', 'spec', 'test', 'impl']), when: '新しい機能を作る' }),

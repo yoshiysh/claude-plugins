@@ -669,7 +669,8 @@ export function staticFacts(L, textOf) {
 }
 
 // ---------------- 全文レビュー ----------------
-export const contextUnits = (L) => Object.values(L.assets).filter((a) => a.context).sort((a, b) => a.id.localeCompare(b.id))
+// 対象でも照らす先でもあると呼び手が示したファイル（段の手の shared）の単位は、対象のまま参照としても返す。
+export const contextUnits = (L) => Object.values(L.assets).filter((a) => a.context || C.arr(L.stage_hand?.shared_rel).includes(a.path)).sort((a, b) => a.id.localeCompare(b.id))
 const unitOrder = (L) => Object.values(L.assets).filter((a) => isTarget(a)).sort((a, b) => {
   const ai = L.targets.indexOf(a.path)
   const bi = L.targets.indexOf(b.path)

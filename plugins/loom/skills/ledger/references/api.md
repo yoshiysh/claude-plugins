@@ -325,6 +325,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `SETTLE_STATUS` | `out/settle/status.json` | `SETTLE_STATUS_SCHEMA`（共通の status に `limit`・`rounds`（settle の周）・`gates`・`bundles`・`phase`・`items`（項目の状態と連続失敗の回数）・`reflect`・`integrity` など。S6 で登録） |
 | `SETTLE_QUERY` | `out/settle/probe-query-<束>.json` | `PROBE_QUERY_SCHEMA`（settle が probe にかける問いの束。S6 で登録。`probeQueryKinds()` が引く） |
 | `LOOM_TODO` | `out/loom/todo-<run>.json` | `LOOM_TODO_SCHEMA`（run ごとの todo。下の「todo の契約」） |
+| `LOOM_REVIEW` | `out/loom/review-<run>.json` | `LOOM_REVIEW_SCHEMA`（run ごとの review の対象。下の「review の対象の契約」） |
 | `AUDIT_FINDINGS` | `out/audit/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.json`（`check` は `llm`） | `FINDINGS_SCHEMA`（下の「指摘の契約」） |
 | `VERIFY_FINDINGS` | `out/verify/stages/<stage>/findings-…-<check>.json`（`check` は `VERIFY_CHECKS`） | `FINDINGS_SCHEMA` |
 | `LOOM_FINDINGS` | `out/loom/stages/<stage>/findings-…-<check>.json`（`check` は `LOOM_CHECKS`） | `FINDINGS_SCHEMA` |
@@ -487,9 +488,25 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 `out/loom/todo-<run>.json`（`LOOM_TODO`。loom だけが書く）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持ち、同じ黒板で続ける新しい run は `todo-<n+1>.json` を書いて playbook を選び直せる。
 
-**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`check` 以外の段が `STAGE_RANK` の昇順に並ぶ（下の「導出」の「段の並び」。`check` を含む `items` の形は P4 が決め、P1 は照らさない）、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
+**`LOOM_TODO_SCHEMA`。** `schema`（1）・`playbook`（展開した playbook の id）・`run`（ファイル名の番号と同じ）・`items`（`[{ stage: STAGE_IDS, state: TODO_STATES, reason? }]`。playbook の段の順）・`reorders`（`[{ from, cause }]`。追記だけで、配列の順が起きた順）。`from` は `goal` を除く層の id（欠陥の層。playbook が同じ層からの並べ直しを層で数え、段から層は 1 つに決まらないため）、`cause` は指摘の鍵の配列。照らすもの: `items` が空でない、`stage` が重ならない、`check` 以外の段が `STAGE_RANK` の昇順に並ぶ（下の「導出」の「段の並び」）、`check` を含む `items` は `skipped` でない `check` 1 つだけ、`reason`（空でない）は `skipped` のときだけ持ち、そのときは必ず持つ、`cause` が空でなく重ならず各鍵が指摘の鍵の形、`LAYER_STAGE[from]` が `items` に在る（並べ直せない層の記録を書かせない）。`from` と `cause` が導出と合うかは `boardProblems` の B4 が照らす。
 
 **`readTodo(stateDir)`。** 全ての `todo-*.json` を `listContracts` と同じ照合（名前と中身を含む）で読み、番号が 1 から抜けなく続いていなければ `LedgerError`、番号（数として）が最大のものを返す（無ければ null）。前の run の todo は `listContracts` で読める。前の run の書き換えと番号の抜けは、書く時の `sequence` の照合が拒む。
+
+### review の対象の契約
+
+`out/loom/review-<run>.json`（`LOOM_REVIEW`。loom の `expand-todo` だけが書く）。`run` は同じ run の todo の番号で、review でない run には無いので番号は飛ぶ。path は repo からの相対、`sha` は `hashFiles` の指紋。
+
+| 欄 | 中身 |
+|---|---|
+| `schema`・`run` | `1` と run の番号 |
+| `source` | `{ kind: pr・diff・path, value, base, head }`。`value` は `path` のとき path の配列、他は文字列。`base`・`head` は commit で、`head` は `path` のときだけ null |
+| `targets` | 種類の決まった対象 `[{ path, sha, layer, rule }]`。`layer` は `goal` を除く層、`rule` は決めた規則（`explicit`・`contract`・`path`） |
+| `refs` | 対象に無い上の層の参照 `[{ path, sha, layer }]`。`layer` は `prd`・`spec` |
+| `undetermined`・`removed` | 種類を決められなかったファイルと、削除されたファイルの path |
+| `checks` | 流す機械検査と再現 `[{ check, origins: [{ stage, hand }] }]`。`origins` は検査を持つ段と手 |
+| `not_run` | 前提が欠けて流さない検査。`checks` の項に `reason` を足した形 |
+
+`REPORT_SCHEMA` の任意の欄 `review`（`REPORT_REVIEW`）は、`source`・`undetermined`・`removed`・`not_run` をこの契約から写す。
 
 ### 導出
 
@@ -578,7 +595,7 @@ B1 に当たる記録の周は `epoch` が定まらないので、`S`・`X`・B4
 2. 周の記録を全て書いた後に `boardProblems` を呼ぶ。周の後の黒板に当たらなければ止まる。当たれば `afterRound` を呼ぶ。
 3. 下の書く時点の手順で todo を書く。書いた後の黒板は 1 の条件を満たす（I9）。
 
-**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周の後に進む先が決まった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`revive` だけを先に書かない。戻した段が止まった段より前に在ると、並べ直しの前にその段が進み、I4 が崩れるため。`check` の段には当てない（P4 が決める）。
+**書く時点。** I4〜I6 は書く側（loom）が保ち、書くのは周の後に進む先が決まった時だけ。2 で得た `afterRound(todo, records, s)` の値を 1 回の todo の書き込みで書く。`revive` だけを先に書かない。戻した段が止まった段より前に在ると、並べ直しの前にその段が進み、I4 が崩れるため。`check` の段には当てない（周の後に `afterRound` を呼ばず、指摘によらず `passed` にする）。
 
 - どの返り値でも `revive` の段を `pending` にし、`reason` を消す（返して終わる run でも I6 を保つ）。
 - `unplaceable` なら、ほかは変えずに返す。
