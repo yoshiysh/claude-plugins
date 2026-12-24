@@ -274,7 +274,7 @@ function reviewResult(repo, contract, records, followups, unfinished) {
 function unfinishedLines(status, queries) {
   if (!status) return ['読み終えたかを確かめられない: audit の status が無い']
   const units = new Map(status.units.map((u) => [u.id, u]))
-  const place = (id) => { const u = units.get(id.replace(/^full_review:/, '')); return u ? `${u.path}（${u.start + 1}〜${u.end} 行）` : id }
+  const place = (id) => { const u = units.get(id.replace(/^full_review:/, '')); return u ? `${u.path}（${u.start}〜${u.end} 行）` : id }
   const question = ({ id, key }) => {
     for (const q of queries) {
       const it = q.intents.find((i) => i.id === id && i.key === key)

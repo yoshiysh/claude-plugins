@@ -455,7 +455,7 @@ test('条件 6: audit が読み終えなかったファイルと判定できな�
   const { unfinished } = stop.report.review
   assert.ok(Array.isArray(unfinished), `review.unfinished が無い: ${JSON.stringify(stop.report.review)}`)
   assert.equal(unfinished.length, 2, JSON.stringify(unfinished))
-  for (const parts of [[APP, skip[0].reason], [claim, reason]]) assert.ok(unfinished.some((x) => parts.every((p) => x.includes(p))), `${parts.join('・')}: ${JSON.stringify(unfinished)}`)
+  for (const parts of [[`${APP}（1〜`, skip[0].reason], [claim, reason]]) assert.ok(unfinished.some((x) => parts.every((p) => x.includes(p))), `${parts.join('・')}: ${JSON.stringify(unfinished)}`)
   assert.ok(stop.report.headline.split(/[。、]/).some((x) => x.includes('確かめ切れ') && x.includes('2 件')), stop.report.headline)
 })
 
