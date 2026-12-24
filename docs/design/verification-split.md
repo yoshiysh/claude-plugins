@@ -26,6 +26,7 @@
 - [手法の選定と検証器の発見（#340）](#手法の選定と検証器の発見340)
   - [TLC の実行（#383）](#tlc-の実行383)
   - [ポテンシャルの義務（#477）](#ポテンシャルの義務477)
+  - [補題の照合](#補題の照合)
   - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
@@ -102,6 +103,8 @@ flowchart TD
 - `aggregate` は、欠けた検査が当たる性質の判定に `未実行` を足し、id を `missing_checks` に返す。当たる性質は、計画の `checks[].inventory_property_ids`（`plan-skeleton` が書き、`check-plan` が同じ規則で照らす）に、その検査を `depends_on` で前提にする検査の値を（間接も）加えたもの。sanity と変異は、同じモデルの性質を確かめる検査の値を使う。
 - 当たる性質を全ては引けない欠け（欠けた検査か、それを前提にする検査に値が無い）か、欠けた検査自身の値が `aggregate` に渡された性質のどれとも合わない欠けがあれば、`aggregate` は、検査の判定で成功になる残りの性質にも `未実行` を足し、状態を `停止` にする。検査が 0 件の性質（`別手段で確認済み`）は変えない。
 - `aggregate` は同じ計画と有効な記録から、性質ごとの検出能力も導いて `properties[].detection` に返す。規則は「TLC の実行（#383）」の「検出能力の導出」に置く（検証器によらず同じ）。
+- `aggregate` は、当たる検査が計画に無い性質に渡された `成功` を数えず、その性質の id を `unchecked_properties` に返す。当たる検査は `kind: property` の検査のうち、`inventory_property_ids` にその性質があり、対象のモデルの性質（`model_id`・`target_id`）が `out/models` にあって、そのモデルの性質の `inventory_property_ids` にも同じ性質があるもの。計画だけに性質を足しても当たらず、契約・合成の検査だけでも当たらない。直すのは、計画に検査が無ければ fm-plan、モデルの性質に対応が無ければ fm-model。
+- z3 の性質・契約・合成の検査は、`expected` が `unsat`（欄が無ければ `unsat`）でなければ `run-checks` が流さず、理由を `skipped` に残す。`sat` を期待すると、性質に反する値が見つかったときに `成功` になるためである。前に流した記録も数えない。直すのは計画で、query を「前提 ∧ ¬性質」にして `unsat` を期待する。sanity と変異は `sat` を期待してよい。
 - 計画を照らせないとき（`state_dir`・計画が無い、計画が壊れている）、`aggregate` は検査の判定を受け取らない。判定が全て空なら、途中停止の結果として集約する。`missing_checks` は、計画が無ければ `[]`、ほかは `null` で、`null` なら必ず `停止` にする。
 
 ## スキルと Rust コアの責務境界
@@ -178,7 +181,7 @@ flowchart TD
 | 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | 実行体の探し方と理由を静的に固定し、黙って別手法にしない |
 
 - **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
-  1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
+  1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`（「[補題の照合](#補題の照合)」の形）、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
   2. 帰納的に定義した集合・データの性質（`inductive_property`）は `isabelle-hol`（`inductive-isabelle`。無界の証明）。z3 は帰納をしないので、素材や SMT で書けるかによらず `smt-lib` に回さない。`lean4` でも書けるので `not_chosen` に `inductive-prefers-isabelle` を残す。
   3. 証明の素材があるなら、数量の上界で素材が `potential`、かつ「[ポテンシャルの義務（#477）](#ポテンシャルの義務477)」の形で書ける（`smt_expressible` が `true`）ときだけ `smt-lib`（`certificate-smt`）、それ以外は `lean4`（`certificate-lean`）。どちらも無界の証明。
   4. 素材が無く、数量の上界は、小さく有限化できるときだけ（範囲を限った検査。最大値の二分探索と全状態の列挙での最大値探しはしない）。SMT で書けるなら `smt-lib`（`bound-small-smt`）、書けなければ `tla+`（`bound-small-tlc`）。そうでなければ選べない（`bound-needs-certificate`）。
@@ -302,7 +305,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 作業場所を用意できない・`max_checks` で飛ばした | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
-- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
+- **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
 - **空虚な仮定**: 出典に無い前提や両立しない前提を置いた定理は証明でき、`成功` になる。検査は `成功` のままで、fm-diagnose の主題にもしない。この誤りを持つのは fm-review の `fidelity` 観点で、`成り立たない` なら性質は検証済みにならず（`meaning_confirmed` が偽）、`check-det` の `meaning` が直す段 model と流し直す手順を付け、`render` が `## 確認` に示す。
 - **止め方**: Isabelle は証明のプロセスを別のプロセスグループで起こすので、時間の上限では子孫のグループも止める。
 - **限界**: 受けるのは 1 つの命題と、`by`・`apply … done` の証明だけ。Isar の構造化証明、`assumes … shows …`、対象の命題の `\<And>`・`!!`（位置を問わない）、ASCII 以外の記号は拒む。定義が意図どおりか（既存の名前と同じ名前の定義を含む）は見ない。sanity・変異は無い。
@@ -411,16 +414,49 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 - **反例にしない**: 候補が落ちたことは、上界が偽という意味ではない。候補が遷移で保たれないだけのこともあるので、`counterexample` は `null` にする。直すのは、まず候補（係数・`offset`・`non_negative`）と、出典と照らしたモデルの遷移である。
 - **`vacuous_premise` の直し方**: 起きない遷移をモデルから外すか、候補か初期条件を直す。出典にある遷移を外したら、対応表に `範囲外` と理由で残す（fm-review の `fidelity` が見る）。見つけるのは前提の矛盾だけで、初期状態から届かないだけの状態や遷移は見つけない。
-- **集約**: 証明の素材を主張する性質（モデルの性質が `potential` を持つか `facts.certificate` が `none` 以外、または計画の `selection` が素材による証明を選んだもの）は、`check_verdicts` が `成功` でも、今の入力で証明した検査の記録が無ければ `検証済み` にしない。同じ性質を主張するモデルの性質が複数あれば、その全てに証明を求める。揃わない性質は `aggregate` の出力の `unproved_certificates` に載る。これは証明が揃わないことだけを表し、z3 が無い場合や上限に達した場合も載る。
+- **集約**: 無界の証明を主張する性質は、`check_verdicts` が `成功` でも、今の入力で証明した検査の記録が無ければ `検証済み` にしない。同じ性質を主張するモデルの性質が複数あれば、その全てに証明を求める。揃わない性質は `aggregate` の出力の `unproved_certificates` に載る。これは証明が揃わないことだけを表し、z3 が無い場合や上限に達した場合も載る。主張は次のどれか 1 つで成り立つ。1 つの欄を書き換えても外れないようにするためである。
+  - モデルの性質が `potential` を持つ、`facts.certificate` が `none` 以外、または `facts.kind` が `parametric_generality`・`inductive_property`。
+  - 計画の `selection` の `facts` が同じ値を持つ、または `chosen` の理由コードか保証が無界の証明を表す。
 - **止まる計画と直し方**: `interval_composition`・`inductive_invariant`・`ranking` を `smt-lib` で流す計画、`potential` の欄か機械が作った query を持たない `potential` の計画、`quantity_bound` 以外の `potential` と、素材つきの `parametric_generality`・`inductive_property` を `smt-lib` で流す計画は、証明に数えない。
-  - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が素材を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
+  - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が無界の証明を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
   - 直し方: 計画だけを書き換えても直らないので、fm-model からやり直し、モデルの性質に `facts` を書く。数量の上界なら候補を上の形で書く。形の外とほかの素材は `lean4`、`inductive_property` は `isabelle-hol` のモデルに作り直す。
 - **残る制約**:
   - `find-potential` は、z3 が値を返さない係数と `offset` を 0 と読む。読めない形の値が一部だけ混ざった答えもこれと区別できず、`no-answer` でなく候補として返る。誤った候補は `run-checks` が落とす。
   - モデルが出典の遷移を全て写しているか、`bound` が性質の意味と合うかは機械で決まらない。fm-review の `fidelity` が見る。
-  - パラメータに対する一般性の補題（`parametric-smt-lemma`）は、query の中身を照らさない。
   - payload の最上位の `transitions` は id だけを照らす。
   - 契約の JSON の 1 つのオブジェクトに同じキーを 2 回書くと、後の値だけが残る（全ての契約に共通）。
+
+### 補題の照合
+
+パラメータに対する一般性を z3 の補題（`parametric-smt-lemma`）で示すとき、query は役が書く。`unsat` は query の中の前提が矛盾していても出るので、答えだけでは証明にならない。`run-checks` は流す前に query の形を照らし、`unsat` の後に前提が成り立ちうることを確かめる。
+
+**受ける形**: 1 つでも外れれば、`check-model` が欠陥 `lemma-form:<性質 id>` で返し、`run-checks` は流さない。
+
+- 使える命令は `set-logic`・`declare-const`・`declare-fun`・`declare-sort`・`declare-datatype`・`declare-datatypes`・`define-sort`・`define-fun`・`assert`・引数の無い `check-sat`。再帰の定義（`define-fun-rec`・`define-funs-rec`）は、持ち込んだ矛盾が前提の確かめで見つからないので使えない。
+- 全ての `assert` に名前があり、重ならず、`properties[].clauses` の名前と過不足なく一致する。
+- 節の役は `rule`・`premise`・`goal` のどれかで、`goal`（結論の否定）と、それ以外の節が 1 つ以上ずつある。
+
+`run-checks` は加えて、検査の対象と `inventory_property_ids` がモデルの性質と一致し、`input_refs` がその `query_ref` 1 つだけであることを照らす。
+
+**実行と結果**: 本体が `unsat` なら、`goal` の節を除いた query が `sat` になるかを続けて確かめる。`tool_time_limit_seconds` は 2 回の合計に使う。z3 を起動しなかったときと時間の上限に達したときは「ポテンシャルの義務（#477）」の表と同じ。
+
+| 場合 | 判定 | `proof.result` |
+|---|---|---|
+| 結論が出て、規則・前提は成り立ちうる | 成功 | `proved` |
+| 規則・前提を満たし、結論に反する値がある | 反例（証人つき） | `proof_failed` |
+| 規則・前提が矛盾する | 実行失敗 | `vacuous_premise` |
+| どちらかの query を z3 が決められない（直す段はモデル） | z3 の答えの判定 | `no_evidence` |
+| どちらかの query で z3 が異常終了した（直す段は実行） | 実行失敗 | `no_evidence` |
+
+- **止まる計画と直し方**:
+  - 形の外の query: `rule`・`premise` に前提を、`goal` に結論の否定を書き分ける。再帰の定義は、要る展開だけを `rule` に書くか、`lean4` で示す。
+  - z3 が決められない query: `∀` の規則があると、正しい補題でも前提の確かめで止まることがある。補題に要る項へ具体化して `∀` を外すか、`smt_expressible` を `false` にして `lean4` で示す。
+  - `smt-lib` のモデルのまま、`facts` から引いた手法が補題でもポテンシャルの義務でもない性質（`inductive_property` など）: `run-checks` は流さない。表の手法のモデルに作り直す。
+- **残る制約**:
+  - 規則・前提・結論が出典のものか、出典に無い前提でパラメータの範囲を狭めていないかは機械で決まらない。もっともらしい規則を添えた無関係な補題も形は通る。fm-review の `fidelity` が見る。
+  - モデルの性質に `inventory_property_ids` の欄が無ければ、当たる検査は計画の値で決める。
+  - 無界の証明を主張しない性質では、渡された判定と検査の記録の食い違いも、z3 の検査の `input_refs` に足した矛盾する入力も見つけない。
+  - sanity の `expected` が `unsat` でも拒まない。
 
 ### 実行のメモリの上限と隔離（#475）
 

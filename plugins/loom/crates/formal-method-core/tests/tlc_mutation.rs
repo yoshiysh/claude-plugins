@@ -5,7 +5,7 @@ mod common;
 
 use common::isabelle::script;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
-use common::{MANIFEST_DIR, assert_conforms, call, run_env, strs, temp_path};
+use common::{MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -626,6 +626,7 @@ fn state_of(case: &Case, adapter: &str) -> PathBuf {
         .map(|(id, detector, _)| mutation(id, detector, "Counter.tla"))
         .collect();
     write_plan(&dir, &checks, &mutations);
+    put_models_of_plan(&dir, formalism_of(adapter));
     let checked = case.checks.iter().map(|(id, _, _, v)| (id, v));
     let recorded = checked.chain(case.mutations.iter().map(|(id, _, v)| (id, v)));
     for (id, verdict) in recorded {
@@ -634,6 +635,11 @@ fn state_of(case: &Case, adapter: &str) -> PathBuf {
         }
     }
     dir
+}
+
+/// 検査の adapter に合うモデルの手法。
+fn formalism_of(adapter: &str) -> &'static str {
+    if adapter == "z3" { "smt-lib" } else { "tla+" }
 }
 
 fn mutation_ids(case: &Case) -> Vec<&'static str> {
@@ -696,6 +702,7 @@ fn a_recorded_success_of_an_unsat_mutation_is_not_a_detection() {
             let mut m1 = mutation("m1", "c1", "Counter.tla");
             m1["expected_violation"] = json!("unsat");
             write_plan(&dir, &[c1], &[m1]);
+            put_models_of_plan(&dir, formalism_of(adapter));
             write_record(&dir, "c1", adapter, "成功");
             write_record(&dir, "m1", adapter, recorded);
             let expected = (
@@ -733,6 +740,7 @@ fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
     c1["adapter"] = json!("z3");
     c1["input_refs"] = json!(["q/c1.smt2"]);
     write_plan(&dir, &[c1], &mutations);
+    put_models_of_plan(&dir, "smt-lib");
     write_record(&dir, "m-unsat", "z3", "成功");
     let path = dir.join(record_path("m-unsat"));
     let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -788,6 +796,7 @@ fn a_property_without_mutations_keeps_the_given_detection_facts() {
         covering("k3", "contract", "p3"),
     ];
     write_plan(&dir, &checks, &[mutation("m1", "c1", "Counter.tla")]);
+    put_models_of_plan(&dir, "tla+");
     for id in ["c1", "c2", "k3", "m1"] {
         write_record(&dir, id, "tlc", "成功");
     }
@@ -798,16 +807,18 @@ fn a_property_without_mutations_keeps_the_given_detection_facts() {
         ((false, false), 1, "検証済み", vec![UNCONFIRMED]),
     ] {
         let at = format!("{given:?}・未確認 {unconfirmed}");
-        let properties = ["p1", "p2", "p3"].map(|id| property(id, &["成功"], given));
+        let properties = ["p1", "p2"].map(|id| property(id, &["成功"], given));
         let out = aggregate(&dir, &properties, unconfirmed);
         let got = out["properties"].as_array().unwrap();
         assert_eq!(got[0]["detection"], detection(CONFIRMED, &["m1"]), "{at}");
         assert_eq!(got[0]["verdict"], json!(["検証済み"]), "{at}");
-        for p in &got[1..] {
-            assert_eq!(p["detection"], detection(UNCONFIRMED, &[]), "{at}: {p}");
-            assert_eq!(p["verdict"], json!([verdict]), "{at}: {p}");
-        }
+        assert_eq!(got[1]["detection"], detection(UNCONFIRMED, &[]), "{at}");
+        assert_eq!(got[1]["verdict"], json!([verdict]), "{at}");
         assert_eq!(out["unmet"], json!(unmet), "{at}");
+        // 契約だけが当たる性質の判定は unverified_success.rs が見る
+        let out = aggregate(&dir, &[property("p3", &["成功"], given)], unconfirmed);
+        let p3 = &out["properties"][0];
+        assert_eq!(p3["detection"], detection(UNCONFIRMED, &[]), "{at}: {p3}");
     }
 }
 

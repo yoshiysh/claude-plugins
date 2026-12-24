@@ -44,6 +44,7 @@ disable-model-invocation: true
   - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
+- **補題（`smt-lib`。パラメータに対する一般性を示す）**: 規則と前提を `rule`・`premise` の節に、結論の否定を `goal` の節に書く（どちらも 1 つ以上）。規則・前提は出典から取り、同時に成り立つものにする。`∀` の規則は z3 が決められないことがあるので、補題に要る項へ具体化する。受ける形・使える命令・結果の読み方は [設計の「補題の照合」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#補題の照合) が正本で、外れれば `check-model` が `lemma-form:<性質 id>` を返す。
 - **ポテンシャルの候補（`smt-lib`。数量の上界を状態の列挙なしに示す）**: 候補は `find-potential` で探すか、自分で書く。どちらの候補も、初期状態・各遷移・上界で成り立つかを確かめる query（義務）を `check-model` が作る。受ける形・対象外の形・探索の理由コードの意味・結果の読み方は [設計の「ポテンシャルの義務」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) が正本。
   - `select-method` が `bound-needs-certificate` を返した性質は、`find-potential` で候補を探す。
     1. 下の欄を足した `state_machine` を書き、モデルの payload を `model`、示したい上界を `bound`（下の `potential.bound` と同じ形）に渡す。
@@ -86,7 +87,7 @@ disable-model-invocation: true
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
-2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。証明の素材（`facts.certificate` が `none` 以外）を使う性質には、手法によらず `inventory_property_ids` を書く（無いと、どの性質の証明か決まらず `obligation-property:<性質 id>` になる）。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
+2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、集約が `停止` になる（素材を使う性質と `smt-lib` の補題は、その前に `check-model` が `obligation-property:<性質 id>` を返す）。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
 4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。

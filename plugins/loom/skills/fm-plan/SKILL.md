@@ -49,7 +49,9 @@ disable-model-invocation: true
    - sanity は `z3` の検査の性質だけ、変異は `z3` と `tlc` の検査の性質だけに置く。それ以外に置いた計画は `check-plan` が欠陥にする。ポテンシャルの候補の性質では、モデルの性質の `sanity` をそのまま `plan-skeleton` に渡し、その query の本文を `check-plan` の `smt_files` に入れる（無いと `missing-sanity`・`input-missing` になる）。
    - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`・`isabelle`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。
    - 性能比較を主張する場合だけ `performance_claim` と比較条件 `comparison_basis` を明記する。
-3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。ポテンシャルの候補の検査は義務ごとにも z3 を起こすので、上限に義務の数（1 ＋ 遷移の数 ＋ 状態の数）に比例した分（1 義務あたり約 0.1 秒）を足す。
+3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。ポテンシャルの候補の検査は義務ごとにも z3 を起こすので、上限に義務の数（1 ＋ 遷移の数 ＋ 状態の数）に比例した分（1 義務あたり約 0.1 秒）を足す。補題の検査は z3 を 2 回起こすので、2 回分を見込む。
+   - 検査の `expected`（`unsat`）・`input_refs`・`inventory_property_ids` は `plan-skeleton` の出力のまま使う。z3 の検査の `expected` を変えると `run-checks` が流さない。無界の証明を示す z3 の検査の `input_refs` は、モデルの性質の `query_ref` 1 つだけにする。
+   - `成功` を数えるのは、当たる `kind: property` の検査がある性質だけ。確かめる性質の id は、モデルの性質と検査の両方の `inventory_property_ids` に要る。
 4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。`isabelle`・`lean` の検査の性質は変異を作れないので、`unavailable` に「変異は z3 と tlc の検査でしか実行できない」旨と、検出能力が未確認になることを書く。
    - 1 つの性質を複数の検査（`kind: property`）で確かめるなら、検査ごとにそれを検出器（`detector_check_id`）とする変異を置く。変異の無い検査が残ると、その性質の検出能力は未確認になる。
    - 変異の `expected_violation` は、z3 でも tlc でも `sat`（違反が出る）にする。

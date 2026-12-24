@@ -3,7 +3,6 @@
 //! 手法・adapter・保証・理由コードは静的な表で決める。表の正本はこのファイル。docs/design/verification-split.md の「手法の選定」節は読み方の説明。
 
 use crate::error::InputError;
-use crate::obligations::claims_certificate;
 use crate::request::is_valid_id;
 use crate::schema;
 use crate::types;
@@ -202,16 +201,37 @@ pub(crate) fn advises_state_count(
         .contains(&ADVICE_STATE_COUNT)
 }
 
-/// 計画の `selection` の 1 件が、証明の素材による証明を主張するか。
-/// どれか 1 つの欄だけを書き換えても主張が消えないよう、素材・理由コード・保証のどれからも読む。
-pub fn selection_claims_certificate(selection: &Value) -> bool {
+/// 性質に残した事実（`facts`）から理由コードを引く。事実が揃っていなければ `None`。
+pub fn reason_of_facts(facts: &Value) -> Option<&'static str> {
+    let get = |k: &str| facts[k].as_str().unwrap_or("");
+    let smt_expressible = facts["smt_expressible"].as_bool()?;
+    Some(reason_for(
+        get("kind"),
+        get("state_space"),
+        get("certificate"),
+        smt_expressible,
+    ))
+}
+
+/// 無界の証明でしか示せない種類の性質か。
+/// 手法や `smt_expressible` でなく種類で見る。書き換えて照合を逃れさせないため。
+pub fn is_unbounded_kind(facts: &Value) -> bool {
+    matches!(
+        facts["kind"].as_str(),
+        Some("parametric_generality" | "inductive_property")
+    )
+}
+
+/// 計画の `selection` の 1 件が、無界の証明を主張するか。
+/// どれか 1 つの欄だけを書き換えても主張が消えないよう、素材・種類・理由コード・保証のどれからも読む。
+pub fn selection_claims_proof(selection: &Value) -> bool {
     let chosen = &selection["chosen"];
-    let reason_code = chosen["reason_code"].as_str();
-    claims_certificate(selection)
-        || matches!(reason_code, Some("certificate-smt" | "certificate-lean"))
-        || (chosen["tool"] == ADAPTER_Z3
-            && chosen["guarantee"] == GUARANTEE_UNBOUNDED
-            && reason_code != Some("parametric-smt-lemma"))
+    let guarantee_of_code = chosen["reason_code"].as_str().and_then(method_of);
+    selection
+        .get("facts")
+        .is_some_and(|f| f["certificate"] != "none" || is_unbounded_kind(f))
+        || guarantee_of_code.is_some_and(|m| m.1 == GUARANTEE_UNBOUNDED)
+        || chosen["guarantee"] == GUARANTEE_UNBOUNDED
 }
 
 pub fn run_select_method(input: Value) -> Result<Value, InputError> {

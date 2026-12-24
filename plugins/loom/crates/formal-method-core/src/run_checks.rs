@@ -11,10 +11,11 @@ use crate::checks_lean;
 use crate::checks_tla::{self, mutated_input};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
+use crate::lemma::{Lemma, is_lemma};
 use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, FORMALISM_SMT};
-use crate::obligation_run;
+use crate::obligation_run::{self, ProofTarget};
 use crate::obligations::{
-    self, Obligations, claims_certificate, inventory_property_ids, unreadable_certificate,
+    self, claims_proof, inventory_property_ids, unreadable_certificate, uses_certificate,
 };
 use crate::process::run_process;
 use crate::request::is_valid_id;
@@ -102,6 +103,13 @@ impl PlannedCheck {
     pub(crate) fn is_mutation_without_violation(&self) -> bool {
         self.kind == "mutation" && self.expected != "sat"
     }
+
+    /// `unsat` を期待しない z3 の性質・契約・合成の検査。答えが期待と合っても、成り立つことを示さない。
+    pub(crate) fn is_check_without_unsat(&self) -> bool {
+        self.adapter == DEFAULT_ADAPTER
+            && !matches!(self.kind.as_str(), "sanity" | "mutation")
+            && self.expected != "unsat"
+    }
 }
 
 /// 検査に使える時間予算（ミリ秒、`clock.mjs` の `reserveMs` と同規則）。
@@ -166,7 +174,7 @@ pub(crate) type PropertyKey = (String, String);
 /// 1 つのモデルの性質と、義務を作るのに要るそのモデルの payload。
 pub(crate) struct ModelProperty {
     pub(crate) inventory_property_ids: Option<BTreeSet<String>>,
-    pub(crate) claims_certificate: bool,
+    pub(crate) claims_proof: bool,
     formalism: String,
     property: Value,
     payload: Arc<Value>,
@@ -211,13 +219,27 @@ impl Models {
         Ok(target)
     }
 
-    /// 証明の素材を主張するモデルの性質の検査か。
+    /// 無界の証明を主張するモデルの性質の検査か。
     pub(crate) fn checks_claim(&self, item: &PlannedCheck) -> bool {
-        item.kind == "property"
-            && self
-                .properties_of(item)
-                .iter()
-                .any(|p| p.claims_certificate)
+        item.kind == "property" && self.properties_of(item).iter().any(|p| p.claims_proof)
+    }
+
+    /// 検査が当たる inventory の性質。計画だけを書き換えて増やせないよう、対象のモデルの性質にもあるものに限る。
+    /// モデルの側に欄が無ければ、計画の値を使う。
+    pub(crate) fn checked_properties(&self, item: &PlannedCheck) -> BTreeSet<String> {
+        let planned = item.inventory_property_ids.iter().flatten();
+        if item.kind != "property" {
+            return BTreeSet::new();
+        }
+        let targets = self.properties_of(item);
+        let covers = |target: &ModelProperty, id: &String| {
+            target.property.get("inventory_property_ids").is_none()
+                || (target.inventory_property_ids.as_ref()).is_some_and(|own| own.contains(id))
+        };
+        planned
+            .filter(|id| targets.iter().any(|t| covers(t, id)))
+            .cloned()
+            .collect()
     }
 }
 
@@ -243,7 +265,7 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
             .or_default()
             .push(json!({ "contract": "model", "path": rel, "digest": digest }));
         for prop in payload["properties"].as_array().into_iter().flatten() {
-            // id の無い性質も、素材の主張として残す
+            // id の無い性質も、証明の主張として残す
             let own_id = prop["id"].as_str().unwrap_or_default().to_string();
             models
                 .properties
@@ -251,7 +273,7 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
                 .or_default()
                 .push(ModelProperty {
                     inventory_property_ids: inventory_property_ids(prop),
-                    claims_certificate: claims_certificate(prop),
+                    claims_proof: claims_proof(prop),
                     formalism: payload["formalism"].as_str().unwrap_or_default().into(),
                     property: prop.clone(),
                     payload: Arc::clone(&payload),
@@ -523,7 +545,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Lean・ポテンシャルの義務）か、変異が違反を期待しない。
+    /// 入力がモデルの契約と食い違う（TLC・Lean・証明を主張する z3 の検査）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -541,7 +563,7 @@ impl Refusal {
 enum Admission {
     /// `input_refs` をそのまま使う（z3・TLC）。
     Inputs,
-    Obligations(Obligations),
+    Proof(ProofTarget),
     Lean(adapter_lean::Admitted),
     Isabelle(adapter_isabelle::Admitted),
 }
@@ -551,7 +573,7 @@ impl Admission {
     fn target_digest(&self) -> Option<String> {
         match self {
             Self::Inputs => None,
-            Self::Obligations(o) => Some(o.target_digest()),
+            Self::Proof(t) => Some(t.target_digest()),
             Self::Lean(a) => Some(a.target_digest.clone()),
             Self::Isabelle(a) => Some(a.target_digest.clone()),
         }
@@ -609,6 +631,10 @@ impl EvaluatedCheck {
             None if item.is_mutation_without_violation() => Err(Refusal::ModelContract(
                 "変異の expected_violation が sat でない".to_string(),
             )),
+            None if item.is_check_without_unsat() => Err(Refusal::ModelContract(format!(
+                "検査の expected が {:?} で unsat でない（性質に反する値があるときに成功になる）",
+                item.expected
+            ))),
             None if is_isabelle => isabelle_target(models, &item)
                 .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
                 .map(Admission::Isabelle)
@@ -620,8 +646,8 @@ impl EvaluatedCheck {
             None if item.adapter == ADAPTER_LEAN => lean_target(models, &item, &texts)
                 .map(Admission::Lean)
                 .map_err(Refusal::ModelContract),
-            None if models.checks_claim(&item) => obligations_target(models, &item, &texts)
-                .map(Admission::Obligations)
+            None if models.checks_claim(&item) => proof_target(models, &item, &texts)
+                .map(Admission::Proof)
                 .map_err(Refusal::ModelContract),
             None => Ok(Admission::Inputs),
         };
@@ -686,7 +712,7 @@ impl EvaluatedCheck {
 
 impl EvaluatedCheck {
     /// 対象のモデルの性質を証明した検査か。今の入力で流してよく、今の入力の記録が `成功` のときだけ。
-    /// 状態の列挙や、query の中身を照らさない z3 の検査は、対象の指紋を持たないので数えない。
+    /// 状態の列挙や、証明を主張しないので query を照らさない z3 の検査は、対象の指紋を持たないので数えない。
     pub(crate) fn has_proved(&self, state_dir: &Path, models: &Models) -> bool {
         self.item.kind == "property"
             && models.sole_target(&self.item).is_ok()
@@ -897,13 +923,13 @@ fn lean_target(
         .ok_or_else(|| defect_texts(&defects))
 }
 
-/// 素材を主張する性質の z3 の検査を、今のモデルから作り直した義務に照らし、流す義務を返す。
-/// `check-model` を通さない経路や、その後の書き換えで、遷移と無関係な query が証明にならないようにする。
-fn obligations_target(
+/// 無界の証明を主張する性質の z3 の検査を、今のモデルに照らし、流す対象を返す。
+/// `check-model` を通さない経路や、その後の書き換えで、モデルと無関係な query が証明にならないようにする。
+fn proof_target(
     models: &Models,
     item: &PlannedCheck,
     texts: &BTreeMap<String, String>,
-) -> Result<Obligations, String> {
+) -> Result<ProofTarget, String> {
     let mut properties = models.properties_of(item).iter();
     if let Some(problem) = properties.find_map(|p| unreadable_certificate(&p.property)) {
         return Err(problem.to_string());
@@ -911,15 +937,9 @@ fn obligations_target(
     let target = models.sole_target(item)?;
     if target.formalism != FORMALISM_SMT {
         return Err(format!(
-            "証明の素材を主張するモデルの手法が {} で、z3 の検査で証明できない",
+            "無界の証明を主張するモデルの手法が {} で、z3 の検査で証明できない",
             target.formalism
         ));
-    }
-    let made = obligations::build(&target.payload, &target.property)
-        .map_err(|problems| format!("義務を作れない: {}", problems.join("、")))?;
-    if item.expected != "unsat" {
-        // sat を期待すると、義務が破れたときに成功になる
-        return Err("義務の検査の expected が unsat でない".to_string());
     }
     let query_ref = target.property["query_ref"].as_str().unwrap_or_default();
     if item.input_refs != [query_ref] {
@@ -927,12 +947,26 @@ fn obligations_target(
             "input_refs がモデルの契約の query_ref {query_ref:?} 1 つだけでない"
         ));
     }
-    if texts.get(query_ref) != Some(&made.query) {
+    let text = texts.get(query_ref).map(String::as_str).unwrap_or_default();
+    if !uses_certificate(&target.property) {
+        if !is_lemma(&target.property) {
+            return Err(
+                "性質の事実から引いた手法が z3 の証明でない（表の手法のモデルに作り直す）"
+                    .to_string(),
+            );
+        }
+        return Lemma::read(&target.property, text)
+            .map(ProofTarget::Lemma)
+            .map_err(|problem| format!("{query_ref} を補題の証明に使えない: {problem}"));
+    }
+    let made = obligations::build(&target.payload, &target.property)
+        .map_err(|problems| format!("義務を作れない: {}", problems.join("、")))?;
+    if text != made.query {
         return Err(format!(
             "{query_ref} の本文が、今のモデルから作った query と違う（check-model の obligations から書き直す）"
         ));
     }
-    Ok(made)
+    Ok(ProofTarget::Obligations(made))
 }
 
 /// 流してよい lean の検査が要る版ごとの準備の結果と、`adapters` に出す 1 件。
@@ -1499,7 +1533,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         .as_ref()
         .map(|p| p.executable.clone())
         .unwrap_or_default();
-    let mut proofs: BTreeMap<String, Obligations> = BTreeMap::new();
+    let mut proofs: BTreeMap<String, ProofTarget> = BTreeMap::new();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for check in planned {
@@ -1590,8 +1624,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
             let prepared_job = match admission {
                 Ok(Admission::Inputs) => Ok((None, exec_path_z3.clone())),
-                Ok(Admission::Obligations(o)) => {
-                    proofs.insert(item.id.clone(), o);
+                Ok(Admission::Proof(target)) => {
+                    proofs.insert(item.id.clone(), target);
                     Ok((None, exec_path_z3.clone()))
                 }
                 Ok(Admission::Lean(a)) => leans
@@ -1622,6 +1656,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             }
         };
         let from_files = job.is_some();
+        let runs_obligations = matches!(proofs.get(&item.id), Some(ProofTarget::Obligations(_)));
         let spec = ExecutionSpec {
             execution_id: item.id.clone(),
             kind: item.kind.clone(),
@@ -1631,7 +1666,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 query.clone()
             },
             // 義務の違反は反例ではないので、証人を取らない
-            with_model: item.with_model && !from_files && !proofs.contains_key(&item.id),
+            with_model: item.with_model && !from_files && !runs_obligations,
             expected: item.expected.clone(),
             tool_time_limit_seconds: item.tool_time_limit_seconds,
             deadline,
@@ -1669,8 +1704,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         move |spec, abort| {
             let (a, exe) = &dispatch_ref[&spec.execution_id];
             match proofs.get(&spec.execution_id) {
-                // 依存する検査が確定した判定を見るよう、義務ごとの確かめまでをここで終える
-                Some(o) => obligation_run::run(exe, spec, a.as_ref(), abort, o, &z3_version),
+                // 依存する検査が確定した判定を見るよう、続きの確かめまでをここで終える
+                Some(t) => obligation_run::run(exe, spec, a.as_ref(), abort, t, &z3_version),
                 None => run_process(exe, spec, a.as_ref(), abort),
             }
         },
@@ -2156,7 +2191,7 @@ mod tests {
             "#!/bin/sh\nread -r l\n[ \"$l\" = \"; body\" ] && echo unsat && exit 0\nexit 3\n";
         fs::write(&tool, script).unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-        let obligations = Obligations {
+        let obligations = obligations::Obligations {
             query: "; body\n".into(),
             each: vec![obligations::Obligation {
                 name: "init".into(),
@@ -2175,7 +2210,8 @@ mod tests {
             job: None,
         };
         let abort_flag = Arc::new(AtomicBool::new(false));
-        let out = obligation_run::run(&tool, &spec, &ExhaustedZ3, &abort_flag, &obligations, "z3");
+        let target = ProofTarget::Obligations(obligations);
+        let out = obligation_run::run(&tool, &spec, &ExhaustedZ3, &abort_flag, &target, "z3");
         assert_ne!(out.end.tool_result, "満たす", "{:?}", out.end);
         let hit = MemoryLimitHit {
             detected_by: "道具",

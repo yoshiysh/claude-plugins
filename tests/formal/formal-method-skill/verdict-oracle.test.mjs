@@ -16,14 +16,25 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
 
-// 判定の関数だけを照らすので、aggregate には検査が 0 件の計画（記録の欠けが無い）を渡す。
+// 判定の関数だけを照らすので、aggregate には、渡す性質（p0・p1）のどれにも当たる検査と成功の記録がある状態空間を渡す。
 const stateDir = mkdtempSync(join(tmpdir(), 'fm-verdict-oracle-'));
 after(() => rmSync(stateDir, { recursive: true, force: true }));
-mkdirSync(join(stateDir, 'out'));
-writeFileSync(join(stateDir, 'out', 'plan.json'), JSON.stringify({
-  meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' },
-  payload: { selection: [], checks: [], sanity: [], mutations: [] },
+for (const d of ['models', 'checks']) mkdirSync(join(stateDir, 'out', d), { recursive: true });
+const PROPERTY_IDS = ['p0', 'p1'];
+const putContract = (rel, contract_kind, payload) => writeFileSync(join(stateDir, 'out', rel), JSON.stringify({
+  meta: { schema_version: '1', contract_kind, run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' }, payload,
 }));
+putContract('plan.json', 'plan', {
+  selection: [], sanity: [], mutations: [],
+  checks: PROPERTY_IDS.map((id) => ({ id: `prop-${id}`, kind: 'property', target_id: `m.${id}`, model_id: 'm', inventory_property_ids: [id], input_refs: [`q/${id}.smt2`], expected: 'unsat', tool_time_limit_seconds: 10, depends_on: [] })),
+});
+putContract('models/m.json', 'model', {
+  model_id: 'm', formalism: 'smt-lib', states: [], events: [], transitions: [], queries: [],
+  properties: PROPERTY_IDS.map((id) => ({ id: `m.${id}`, inventory_property_ids: [id], query_ref: `q/${id}.smt2` })),
+});
+for (const id of PROPERTY_IDS) {
+  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {} });
+}
 
 // Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
 const loadVerdict = async () => ({
