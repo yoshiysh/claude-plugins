@@ -875,7 +875,11 @@ function reviewContractOf(L, stateDir, { source, given, run }) {
   const found = resolveReview(L.repo, source, given)
   const design = readContract(stateDir, KIND.DESIGN)
   const testDesign = readContract(stateDir, KIND.TEST_DESIGN)
-  const known = { ...L.layer_files, spec: uniq([...((L.layer_files && L.layer_files.spec) || []), ...(L.sources.spec ? [L.sources.spec] : [])]), ...L.review_layer_files, goal: [] }
+  // 台帳から使うのは prd・spec だけ（前の run のほかの層は、今の対象の種類を決めない）。review に渡した層と、そこに挙げた path は渡した側が勝つ。
+  const claimed = new Set(Object.values(L.review_layer_files || {}).flat())
+  const fromBoard = (files) => uniq(files).filter((f) => !claimed.has(f))
+  const board = L.layer_files || {}
+  const known = { prd: fromBoard(board.prd || []), spec: fromBoard([...(board.spec || []), ...(L.sources.spec ? [L.sources.spec] : [])]), ...L.review_layer_files, goal: [] }
   const layerFiles = Object.fromEntries(Object.entries(known).map(([l, fs]) => [l, fs.map((f) => path.relative(L.repo, f))]))
   const { targets, undetermined } = classifyFiles({ files: found.files, layerFiles, design, testDesign })
   const names = [...undetermined, ...found.special].sort()

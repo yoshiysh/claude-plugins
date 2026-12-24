@@ -334,6 +334,17 @@ test('条件 5: 既にある黒板では、台帳の prd・spec と sources.spec
   for (const old of [OLD.test, OLD.impl]) assert.ok(!JSON.stringify(audit).includes(old), `${old} が audit に渡る: ${JSON.stringify(audit)}`)
 })
 
+test('条件 6: 既にある黒板で、対象の種類は今回の --layer-files を台帳の prd・spec より優先し、前の run のほかの層の登録では決めない', (t) => {
+  const s = board(t, { ...DOCS, 'notes.txt': 'メモ\n' })
+  ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...layerArgs(s, { prd: [PRD], spec: [SPEC], design: ['notes.txt'] })))
+  fixGoal(s)
+  ok(loom(s, 'expand-todo', ...CREATE_SKIPS))
+  cancel(s)
+  const { review } = expand(s, '--playbook', 'review', ...targetArgs(s, APP, SPEC, 'notes.txt'), ...layerArgs(s, { prd: [SPEC] }))
+  assert.deepEqual(review.targets.map((x) => [x.path, x.layer]).sort(), [[SPEC, 'prd'], [APP, 'impl']].sort())
+  assert.deepEqual([review.undetermined, review.refs], [['notes.txt'], []])
+})
+
 test('条件 5: create の後に別の仕様とテストを渡して review を流しても、create に戻ったときの台帳の層のファイルと照らす先の版は変わらない', (t) => {
   const s = created(t)
   const now = () => [JSON.parse(readFileSync(path.join(s.state, 'loom/ledger.json'), 'utf8')).layer_files, ok(loom(s, 'next')).versions.basis]

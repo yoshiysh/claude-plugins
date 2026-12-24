@@ -73,9 +73,9 @@
     | `--diff A...B` | A と B の merge-base | 基点から B までの差分 |
     | `--target <path>` | HEAD | ファイルはそのまま。ディレクトリは追跡するファイルと、無視されない未追跡のファイル |
 
-  - audit と verify は作業ツリーを読むので、差分と PR では、追跡するファイルの作業ツリーが B・head と違えば拒む。その版を checkout した worktree を `--repo` に渡す。`--repo` は git のトップに限る（下位だけを見ると、範囲の外の変更が開示なしに落ちる）。loom は checkout せず、手元に無い commit を fetch するだけ。改名は削除と追加に数え、削除したファイルは `removed` に出す。
-  - 種類は、`--layer-files` の指定、黒板の設計とテストの設計の契約、path の規則（`docs/requirements/**/*.md` は `prd`、`docs/specifications/**/*.md` は `spec`、コードの拡張子はテストの名前かディレクトリなら `test`、他は `impl`）の順に、先に当たったもので決める。どれにも当たらないファイルと、symlink・submodule は検査せず `undetermined` に出す。
-  - 上の層の参照は `--layer-files` の `prd`・`spec` で渡す。対象に無いファイルを渡せるのはこの 2 つの層だけ。review に渡した `--layer-files` は台帳の `review_layer_files` に持ち、他の playbook の run と共有する `layer_files` に書かない。同じ黒板の次の review は引き継ぎ、渡し直した層だけを置き換える。渡していない層は、台帳の `layer_files` の `prd`・`spec` と `sources.spec` を参照にする。参照が読めなければ拒むので、その層を渡し直す（空の配列なら参照から外す）。`--spec` は goal が全項目を受け止める材料になるので拒む。層を持たない参照は `--input` で渡すと、goal の固定の材料になる（照らす先にはならない）。
+  - audit と verify は作業ツリーを読むので、差分と PR では、追跡するファイルの作業ツリーが B・head と違えば拒む。その版を checkout した worktree を `--repo` に渡す。`--repo` は git のトップに限る（下位だけを見ると、範囲の外の変更が開示なしに落ちる）。loom は checkout しない。`--pr` は手元に無い base・head の commit を fetch し、`--diff` は手元で解ける版だけを受ける。改名は削除と追加に数え、削除したファイルは `removed` に出す。
+  - 種類は、review に渡した `--layer-files`、台帳の `prd`・`spec`（次の項）、黒板の設計とテストの設計の契約、path の規則（`docs/requirements/**/*.md` は `prd`、`docs/specifications/**/*.md` は `spec`、コードの拡張子はテストの名前かディレクトリなら `test`、他は `impl`）の順に、先に当たったもので決める。どれにも当たらないファイルと、symlink・submodule は検査せず `undetermined` に出す。
+  - 上の層の参照は `--layer-files` の `prd`・`spec` で渡す。対象に無いファイルを渡せるのはこの 2 つの層だけ。review に渡した `--layer-files` は台帳の `review_layer_files` に持ち、他の playbook の run と共有する `layer_files` に書かない。同じ黒板の次の review は引き継ぎ、渡し直した層だけを置き換える。渡していない層は、台帳の `layer_files` の `prd`・`spec` と `sources.spec` を参照にする（渡した層に挙げた path は、渡した層に数える）。台帳のほかの層（前の run の実装など）は使わない。参照が読めなければ拒むので、その層を渡し直す（空の配列なら参照から外す）。`--spec` は goal が全項目を受け止める材料になるので拒む。層を持たない参照は `--input` で渡すと、goal の固定の材料になる（照らす先にはならない）。
   - goal は create と同じく goal のスキルで固定する。`--request` には、goal の文書があればそれを、無ければ依頼文を渡し、`--goal` にはそこからの引用つきの項目を書く。
   - 段は `check` 1 つで、検証の手 4 だけを 1 周流す。検査は、対象の層を作る段の `checks`（層 `design` は手 2、他は手 4）から導き、同じ名前は 1 つの手にまとめる。前提（`playbooks.mjs` の `CHECK_NEEDS`）が始める前から欠けている検査は流さず、理由つきで `not_run` に出す。`next` が返した手は次のとおり流す。
 
