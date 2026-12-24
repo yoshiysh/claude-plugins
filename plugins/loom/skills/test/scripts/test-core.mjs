@@ -155,7 +155,8 @@ export function syncDesign(L, design) {
       tests_hash: prev ? { ...prev.tests_hash } : {},
       rounds: prev ? prev.rounds : 0,
       tries: prev && prev.design_hash === u.design_hash ? prev.tries : 0,
-      causes: prev ? [...arr(prev.causes)] : [],
+      // 前の版の書き直しの受理が確定していれば解消済み（比べるのは新しい design_hash でなく前の版のもの）。
+      causes: prev && prev.tests_for !== prev.design_hash ? [...arr(prev.causes)] : [],
     }
   }
   for (const id of Object.keys(L.units)) {
