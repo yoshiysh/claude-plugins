@@ -1,8 +1,8 @@
 ---
 name: router
 description: >
-  loom の入口の router。文書でもプログラムでも、目標の固定から設計・テスト先行・実装・検証・網羅検査までを
-  create（新規作成）・update（目標に合わせた修正）・review（作らずに確かめて指摘を返す）・plan（実装せず、目標と設計を固定して phase ごとの GitHub Issue にする）の 4 つの mode で通しで回し、
+  loom の入口の router。文書でもプログラムでも、通しの依頼に、作る・直す・作らずに確かめて指摘を返す・実装せず目標と設計を固定して phase ごとの GitHub Issue にする、のどれかの流れを 1 つ選び、
+  目標の固定から設計・テスト先行・実装・検証・網羅検査までを回す。
   通しでない単体の依頼は索引（playbook）の兄弟スキルの本文を出して振り分ける（振り返り retro は明示依頼時のみ単体で呼ぶ）。
   「この機能を設計からレビューまで通して作って」「このスキルや実装を目標に合わせて直して（文書とコードが混ざってよい）」
   「この実装が目標を満たすか確かめて、指摘を返して」「この作業を PR ごとの計画にして親 Issue と sub-issue に起こして」のような通しの依頼と、
@@ -15,13 +15,15 @@ description: >
 # loom
 
 目標の固定から設計・テスト・実装・検証・網羅検査までを、単一責務のスキル群で通し実行する minimal router（振り返り `retro` は自動起動せず、明示依頼時のみ単体で呼ぶ）。
-司令塔は依頼から mode か playbook を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
+司令塔は依頼から playbook か mode を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
 
 CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SKILL_DIR]/scripts/loom-cli.mjs` の略）。詳細は [references/design.md](references/design.md)。
 
 ## 振り分け
 
-1. 依頼が通しの依頼（create・update・review・plan のどれか）なら、下の「手順」に進む。
+1. 依頼が通しの依頼（目標の固定から、作る・直す・確かめる・計画にするまでを続けて求めるもの）なら、次のどちらかに進む。
+   - 実装せずに計画と Issue にする依頼（`plan`）、利用者が mode を名指しした依頼、既に mode で始めた `stateDir` の続きは、下の「手順」（mode の run）。
+   - それ以外は `CLI playbooks` を流し、出力の `when` に当たるものを 1 つ選んで、下の「playbook の run を始める」に進む。`id` と `when` の正本は CLI の出力で、ここに写さない。
 2. そうでなく、「## playbook」の行の「いつ使うか」に当たるなら、その名前の本文を「## 呼ぶ」の `body` のコマンドで出し、その手順に従う。
 3. どちらにも当たらなければ、当てはまる流れが無いと返して終える。
 
@@ -44,7 +46,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 ## playbook
 
-依頼が create・update・review・plan のどれにも当たらず、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う。
+ここに載せるのは単体の依頼の索引で、通しの依頼の playbook（`CLI playbooks`）とは別のもの。依頼が通しの依頼でなく、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う。
 
 | playbook | いつ使うか |
 |---|---|
@@ -80,6 +82,8 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 
 ## 手順
 
+mode の run の手順。1 の任意の入力（`--measure`・`--test` など）の説明と、3 の停止の扱いは、playbook の run にも当てる。
+
 1. 依頼から `mode`（`create` / `update` / `review` / `plan`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create`・`plan` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
    - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`plan` は受けない。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。playbook の run で段 `test` を流すなら、手 4 の `before` に渡すのと同じ、JUnit XML を stdout に出す argv にする。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
@@ -105,15 +109,25 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
    - `ended: true`（終わった run の後の `next` が終わりと同じ停止を返した）: 何も記録せず、行も run も増えない。答えや入力を足してから `CLI next` を流すと loom が判断し直し、終わりと違う結果なら同じ黒板の新しい run で続く。
    - `stop: "complete"` / `"blocked"`: 「報告」の形で報告して終える。`plan` の `complete` は返された `issues`（親と phase の Issue の番号）と `issue_repo` も報告する。`halted_skill` が issue の `blocked`（`gh_failed` など）なら、利用者が原因を直した後に issue の CLI の `next` を流して止まりを解き、`CLI next` に戻って続けられる。
 
-## playbook の run で決まらないこと
+## playbook の run を始める
 
-`CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない（例外は、手を担う子のスキルの上限の問いなど、下の 5 で利用者へ返すと決めたもの）。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
+1. 依頼文を利用者の言葉のまま `request.md` に置き、goal の本文を `body` で出して「入力を作る」のとおり `goal.md`・`parts.json`（依頼文の分類）などを作る。どの解釈でも成果どうしが両立しないときだけ、固定する前に利用者へ返す。
+2. `CLI init --state <stateDir> --playbook <id> --repo <repo> --request <request.md> --goal <goal.md> --parts <parts.json> [任意オプション]` を流す。`--parts` は必須で、mode の run は受けない。
+3. `CLI next` が返す `args` を全て goal の `init` に渡し、goal の本文の手順で `complete` まで回す。返り値に `judged` があれば、goal の合意に添えて利用者に伝える。`needs_input` の `O<n>` は次のとおり分ける。
+   - 背景か実行指示に分類したまとまりだけを根拠にする成果（問いの文がそう言う）は、司令塔が goal の本文の「分類への指摘」のとおり決める。
+   - ほかの `O<n>` は利用者へ返す。
+4. `CLI next` が `expand_todo` を返したら `CLI expand-todo --state <stateDir> [--skip <stage>:<理由> ...]` を流す。成果か制約のまとまりの言葉が複数の意味に読めるときは、選んだ解釈をその直後に「playbook の run で決まらないこと」の 1 の `--judgment` で記録する。
+5. 以後は `CLI next` が返す手に従う。
 
-run の始め方（`init --playbook`・`expand-todo`）と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
+`init --playbook`・`expand-todo` の引数の全体と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
 
 PR・差分・パスを直さずに確かめる run は `CLI init --playbook review` に `--pr <番号>`・`--diff <範囲>`・`--target <path>`（繰り返せる）のどれか 1 種類を付けて始める。goal の出どころ、上の層の参照の渡し方、手ごとの流し方は、[同じ節](references/design.md#cli-オプションとコマンド) の「`review` の run」の項を読む。
 
 依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
+
+## playbook の run で決まらないこと
+
+`CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない（例外は、手を担う子のスキルの上限の問いなど、下の 5 で利用者へ返すと決めたもの）。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
 
 `prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。`fix` の `analyze` の段（分析の設計と既存の分析の契約、未再現の症状の返し）は [references/fix.md](references/fix.md) を読む。
 
@@ -146,7 +160,7 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
        - `audit`：新しい stateDir で始め、出し直された質問に利用者の言葉で答える。同じ stateDir では、新しい run でも audit が前の答えを使い続ける。
      - `settle` の問い：止まっても `CLI next` は停止を返さず同じ手を返す。自律判断での答え方と、利用者へ返す周の上限の止まりは [references/create.md](references/create.md) の「手 1」に従う。
      - 上限の問い（`rounds:*`・`attempts:*`）、`audit` の計画の欠陥と、受け持てる単位が無い目標の部分、ほかの子の問い：利用者へ返し、「手順」3 の `halted_skill` の扱いに従う。
-     - goal の誤り：`CLI record-hand --state <stateDir> --cancel --reason '<誤り>'` で run を終えて利用者へ返す。利用者が goal を直したら、新しい stateDir で始める。
+     - goal の誤り（利用者が `judged` の判断を直したときを含む）：`CLI record-hand --state <stateDir> --cancel --reason '<誤り>'` で run を終えて利用者へ返す。利用者が goal を直したら（分類が変わるなら `parts.json` も）、新しい stateDir で始める。
    - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
    - 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
    - `blocked`（`cause: "insufficient_evidence"`）：`reasons` が原因と出口を示す。

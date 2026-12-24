@@ -12,6 +12,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 - [回答](#回答)
 - [契約ファイル](#契約ファイル)
 - [受け入れ基準の種類](#受け入れ基準の種類)
+- [依頼原文の分類](#依頼原文の分類)
 - [照合の正本と写し](#照合の正本と写し)
 - [目標に書くことの規則の置き場](#目標に書くことの規則の置き場)
 - [移設元の写し先](#移設元の写し先)
@@ -27,7 +28,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 |---|---|
 | `SKILL.md` | 入口。入力の作り方（目標に書くことの規則の唯一の置き場）・手順・停止と回答 |
 | Workflow source `goal-run.js`（未公開の間は `scripts/` の下、公開後は plugin の `workflows/`） | Workflow source。`meta`（`name: 'goal-run'`）、`// <checks>` 区間（`<ledger-checks>` の写し・`<goalmap>` の正本・`OUTCOMES_SCHEMA` と結果の形の照合 `shapeProblems`）、役の手引き、`promptFor`、`rowsOk`、`<wave-loop>` の写し |
-| `scripts/goal-core.mjs` | 台帳を読み書きしない処理: `<checks>` 区間の読み込み（`C`）、`framePathProblems`、`decisionItems`、版の指紋、契約と status の組み立て、台帳の固有の欄の形の照合、基準の欄と種類の照合（「受け入れ基準の種類」）。export は `C`（`parseCited`・`citeSources`・`CITE_MIN`・`CITE_RULE`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`・`OUTCOMES_SCHEMA`・`shapeProblems`）と `framePathProblems` ほか CLI が使う関数 |
+| `scripts/goal-core.mjs` | 台帳を読み書きしない処理: `<checks>` 区間の読み込み（`C`）、`framePathProblems`、`decisionItems`、版の指紋、契約と status の組み立て、台帳の固有の欄の形の照合、基準の欄と種類の照合（「受け入れ基準の種類」）、分類の照合（「依頼原文の分類」）。export は `C`（`parseCited`・`citeSources`・`CITE_MIN`・`CITE_RULE`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`・`OUTCOMES_SCHEMA`・`shapeProblems`）と `framePathProblems` ほか CLI が使う関数 |
 | `scripts/goal-cli.mjs` | CLI。export は `main`（テストと同じ process から呼ぶ）と `runMain`（stateDir の入口が呼ぶ）。引数の解析、`openLedger(import.meta.url, stateDir)` の手がかりでの台帳の読み書き、入力ファイルの読み込み、ledger の呼び出しの枠への hook |
 | `scripts/roles.json` | 役 `goal_checker` のモデル・effort・理由（今の coverage-build の値: sonnet・medium） |
 | `scripts/test-harness.mjs` | goal のテストの道具（下の「テストの置き場」） |
@@ -45,10 +46,11 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 |---|---|
 | `repo` | 絶対 path。path の照合の基準 |
 | `targets`・`contexts` | 絶対 path の配列 |
-| `texts` | `{ goal, request, decisions, spec, criteria, constraints }`。今効いている本文（`goal`・`request`・`decisions`・`spec` は前後の空白を除く。`decisions`・`spec` は無ければ null。`criteria`・`constraints` は項目から作った本文） |
+| `texts` | `{ goal, request, decisions, spec, criteria, constraints }`。今効いている本文（`goal`・`request`・`decisions`・`spec` は前後の空白を除く。`decisions`・`spec` は無ければ null。`criteria`・`constraints` は項目から作った本文）。`--parts` があるときだけ、`original`（依頼文のファイルの文字列そのまま）と `parts`（parts.json の文字列）を足す |
+| `parts` | `--parts` があるときだけ。位置を付けたまとまり `[{ id, role, start, end, quote }]` |
 | `items` | `{ goal, criteria, constraints }`。`readGoalFiles` が返した項目 `{ id, text, cites }`。基準の項目は、書かれた欄 `fields: [{ name, text, cites }]` も持つ（「受け入れ基準の種類」） |
-| `inputs` | `{ goal, request, decisions, spec, criteria, constraints }` の各値が `{ path, sha } \| null`。受け付けた時のファイルの path と生のバイトの sha256。`next` が変化を照らすのはこれだけ |
-| `match` | `{ done: bool, unmet: [{ id, outcome, quotes }], answered: ['O<n>'], kinds: [{ id, kind }] }`。照合役の提出を受理したら `done` が真。`answered` は答えた `O<n>` の id（下の「回答」）。`kinds` は照合役が基準ごとに付けた種類で、`match` を戻すと空になる |
+| `inputs` | `{ goal, request, decisions, spec, criteria, constraints }` の各値が `{ path, sha } \| null`。受け付けた時のファイルの path と生のバイトの sha256。`next` が変化を照らすのはこれだけ。`--parts` があるときだけ `parts` を足す |
+| `match` | `{ done: bool, unmet: [{ id, outcome, quotes }], answered: ['O<n>'], kinds: [{ id, kind }] }`。照合役の提出を受理したら `done` が真。`answered` は答えた `O<n>` の id（下の「回答」）。`kinds` は照合役が基準ごとに付けた種類で、`match` を戻すと空になる。`--judgment` で答えたら `judged`（「依頼原文の分類」）を足す |
 | `task` | `{ claimed: bool, done: bool }`。今の呼び出しの照合の担当 |
 | `attempts` | 照合役の提出が照合に落ちた回数（整数） |
 | `answers` | `[{ id: 'N<n>', target, path \| null }]`。受け付けた回答（判断ログの `id:` のポインタが解ける先） |
@@ -63,20 +65,20 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 | コマンド | 引数 | 成功の出力 |
 |---|---|---|
-| `init` | `--goal --request`（必須）、`--decisions --spec --criteria --constraints`、`--target`・`--context`（複数可）、`--repo`（無ければ cwd）、`--roles` | `{ ok, state }`。台帳と `status.json` を作る |
-| `next` | — | 止まるなら `{ stop, reasons, questions, cause?, problems?, missing?, version? }`、照合の呼び出しを開くなら `{ step: 'goal', call_id, args, estimate_agents: 1 }` |
+| `init` | `--goal --request`（必須）、`--parts --decisions --spec --criteria --constraints`、`--target`・`--context`（複数可）、`--repo`（無ければ cwd）、`--roles` | `{ ok, state }`。台帳と `status.json` を作る |
+| `next` | — | 止まるなら `{ stop, reasons, questions, cause?, problems?, missing?, version?, judged? }`、照合の呼び出しを開くなら `{ step: 'goal', call_id, args, estimate_agents: 1 }` |
 | `ingest` | `--call --result` | `{ ok, rejected }`（`rejected` はこの呼び出しで照合に落ちた提出の理由） |
 | `claim` | `--call --worker --wave --model --effort --stage` | 担当 `{ ok, task: { id: 'goal', query_cmd, result_path, submit_cmd } }` か `{ ok, done: true }` |
 | `query` | `--call --worker`（`--task` は受けて使わない） | `{ ok, task: 'goal', inputs }`（`inputs` は照合役の入力。下の「役と波」） |
 | `submit` | `--call --worker --task` | `{ ok, problems, dropped }` |
-| `answer` | `--id`、`--file` か `--text` | `{ ok, next: 'next を流す' }` |
+| `answer` | `--id`、`--file` か `--text` か `--judgment` | `{ ok, next: 'next を流す' }` |
 | `status` | — | `status.json` と同じ中身（書かない） |
 
 **init。** 次のどれかに当たれば、台帳を作らずに拒む。
 - `stateDir` が無い・既に台帳がある。
 - 入力・対象・参照のファイルが読めない（`stop: 'blocked'`・`cause: 'input'`・`missing`）。
-- 入力ファイル（goal・request・decisions・spec・criteria・constraints）の `path.resolve` か `realpathSync` が `path.resolve(stateDir)` の中にある（`stateDir` を `node:fs` に渡さずに照らす。INV-2 の静的な検査が `stateDir` の値を `node:fs` の引数に取ることを違反にするため。`stateDir` を symlink で渡したときに見逃す形は限界として残る）。
-- `readGoalFiles`・`framePathProblems`・`fieldProblems`（欄の照合。「受け入れ基準の種類」）の問題（`problems`）。
+- 入力ファイル（goal・request・parts・decisions・spec・criteria・constraints）の `path.resolve` か `realpathSync` が `path.resolve(stateDir)` の中にある（`stateDir` を `node:fs` に渡さずに照らす。INV-2 の静的な検査が `stateDir` の値を `node:fs` の引数に取ることを違反にするため。`stateDir` を symlink で渡したときに見逃す形は限界として残る）。
+- `readGoalFiles`・`framePathProblems`・`fieldProblems`（欄の照合。「受け入れ基準の種類」）・分類の照合（「依頼原文の分類」）の問題（`problems`）。`next` と `answer` の照らし直しも同じ照合を使う。
 
 **終了状態。** 成功 0。拒否（`LedgerError` と CLI の拒否）は 2 で `{ ok: false, error, ...extra }`（`problems`・`missing`・`stop`・`cause` は extra）。lock の待ち切れ（`busy`）は 3。それ以外の例外は 1。今の coverage-* の CLI と同じ写し方で、今のテストの `{ code: 2, problems }` の照らし方をそのまま使える。
 
@@ -100,7 +102,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
 | 4'' | `match.done` で、`kinds` の種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）がある | 契約を取り下げて書かずに `needs_input`。`questions` は `{ id: 'criteria', text: 合わない基準ごとの種類・足りない欄・余る欄と答え方 }`（推奨の 4 欄は `noAdvice`）の 1 件だけ（`unmet` は直した後の照合で出し直される）。`attempts` は増やさない（「受け入れ基準の種類」） |
 | 5 | `match.done` | 契約を取り下げ、Goal CLI が入力本文の指紋を算出し、引用と本文は既存の引用規則で正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめる。Goal CLI は入力ファイルを再読込して手順 2・3・3' の確認を行う。入力が変われば照合を開き直す。Lean が引用を拒否したら `blocked`・`cause: 'input'`、検証器が実行できないか応答が不正なら `blocked`・`cause: 'failure'`。成功したら 6 へ |
-| 6 | 5 の照合に成功 | `goal.json` を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` に推奨の 4 欄（`noAdvice`）を足した形 |
+| 6 | 5 の照合に成功 | `goal.json`（分類があれば、その直前に `request.json`）を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` に推奨の 4 欄（`noAdvice`）を足した形 |
 | 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` に推奨の 4 欄（`advice`）を足した形 |
 | 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
 
@@ -112,7 +114,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 
 - **開く。** `pending` を `{ call_id: 'C<n>', step: 'goal', wave_id: 1, workers: [行], launched: [{ id: 1, step: 'goal', workers: [行] }], next: null, claims: 0, submits: 0, accepted: 0, hints: [], args, events_at }` にする（`args` は下の args で、`next` の 1 が同じ値を返す。`events_at` は開いた時の出来事の数で、`ingest` がこの呼び出しの `rejected_output` を `rejected` に返す）。行は `{ id: 'W1', role: 'goal_checker', model, effort, stage: 'goal' }`（model と effort は台帳の `roles` から写す）。`writeLauncher(goal-cli.mjs の絶対 path, 'goal-cli.mjs')` で役の入口を書き直す。`args` は `{ state, callId, wave: { id: 1, rows: [行] }, cli: 入口の path }`（`<wave-loop>` が照らすのは `state`・`callId`・`wave` だけで、`cli` は `promptFor` が claim の命令に使う）。
 - **claim**（`Ledger.claim` の `take`）: `task.done` か `match.done` なら `{ done: true }`。それ以外は `task.claimed` を真にし、`P.claims` を 1 増やし、担当（`result_path` は `Ledger.resultPath(call, 'W1', 'goal')`、`submit_cmd` は `submitCmd(state, call, 行, 入口の path)`、`query_cmd` は `submit_cmd` と同じ形で `submit` を `query` に替えたもの、つまり `[process.execPath, 入口の path, 'query', '--state', state, '--call', call, '--worker', 'W1']` の各要素を `sq` で囲んで空白でつないだ文）を返す。次の波は作らない。`submit_cmd` は ledger の `submitCmd` のままで `--task` を持たず、役が末尾に `--task <task の id>` を足して流す（手順の文に書く）。役の prompt の claim の命令は 1 行の `node <sq(cli)> claim --state <sq(state)> --call <sq(callId)> --worker <sq(行の id)> --wave <sq(波の id)> --model <sq> --effort <sq> --stage <sq>` で、値は args と行から埋める。
-- **query**（`inputs`）: `{ goal: texts.goal, items, criteria, constraints, request, decisions, spec?, item_ids, kind_meanings }`。`items`・`criteria`・`constraints` は `{ id, text }`（`criteria` は書かれた欄 `fields: [{ name, text, cites }]` も載せる。欄が利用者の言葉に忠実かを照合役が判断するため）、`kind_meanings` は `[{ kind, means }]`（種類は ledger の `CRITERION_KINDS` の鍵、意味の文は goal-core.mjs の `KIND_MEANINGS`。提出の `kinds` と名前を分ける）、`item_ids` は目標・基準・制約の全ての id、`spec` は在るときだけ。今の build の照合役の入力（`build-cli.mjs` の `inputsOf` の `goal`）から、照合に使わない `mode`・`repo`・`writing`・`hints` を除いたもの。
+- **query**（`inputs`）: `{ goal: texts.goal, items, criteria, constraints, request, decisions, spec?, item_ids, kind_meanings, parts?, role_meanings? }`。`items`・`criteria`・`constraints` は `{ id, text }`（`criteria` は書かれた欄 `fields: [{ name, text, cites }]` も載せる。欄が利用者の言葉に忠実かを照合役が判断するため）、`kind_meanings` は `[{ kind, means }]`（種類は ledger の `CRITERION_KINDS` の鍵、意味の文は goal-core.mjs の `KIND_MEANINGS`。提出の `kinds` と名前を分ける）、`item_ids` は目標・基準・制約の全ての id、`spec` は在るときだけ。今の build の照合役の入力（`build-cli.mjs` の `inputsOf` の `goal`）から、照合に使わない `mode`・`repo`・`writing`・`hints` を除いたもの。
 - **submit**（`accept`）: 最初に、取っていない（`task.claimed` が偽）か出し終えた（`task.done` が真）担当の提出を終了状態 2 で拒む。拒んだ提出は `P.submits` に数えず、台帳を変えない。それ以外は `P.submits` を 1 増やしてから照らす（結果が無い・照合に落ちる提出も提出に数える）。結果の形を `OUTCOMES_SCHEMA` で、中身を `checkGoalMap(result, item_ids, citeSources(texts))` と種類の照合（「受け入れ基準の種類」の提出の照合）で照らす。問題があれば `attempts` を 1 増やし、出来事 `rejected_output` を足し、`attempts` が上限に達したら `task.done` を真にして `{ ok: false, problems, dropped: true }`、達しなければ `{ ok: false, problems, dropped: false }`（同じ体が直して出し直す）。通れば `match = { done: true, unmet: goalGaps(result) に O1 から id を振ったもの, answered: [], kinds: result.kinds }`（台帳の `match` の形に揃え、`answered` を空で持つ）、`task.done` を真にし、`P.accepted` を 1 増やして `{ ok: true }`。結果が無いか JSON でなければ `['結果のファイルが無いか JSON でない']` を問題として同じ扱い。
 - **ingest** の hook: `progressOf` は `'submits'`。ledger は `P.claims`・`P.submits`・`P.accepted` を自分では増やさず（`noProgress`・`recordCall` は読むだけ）、上の `take` と `accept` が増やすので、受け付けた提出（照合に落ちたものを含み、冒頭で拒んだものを除く）が 1 つでもある呼び出しは環境の失敗に数えず `fail_streak` を 0 に戻し、提出が無い呼び出しだけが `fail_streak` を増やす。照合に落ちて呼び出しを開き直す流れは、`fail_streak` でなく `attempts` で止まる（`attempts:goal` の needs_input）。`promote` は何もしない（次の波を記録しないので呼ばれない。必須の hook なので関数は渡す）。`closeWave` は `task.claimed` を偽に戻す（担当を次の呼び出しに残す）。`derive` は渡さない。
 
@@ -132,6 +134,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 |---|---|---|
 | `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file` か `--text`（どちらか 1 つ）。差し替えた本文で `readGoalFiles`・`framePathProblems`・`fieldProblems` を照らす | 本文と項目を差し替え、`--file` なら `inputs[id] = { path, sha }`、`--text` なら null。`match`・`task`・`attempts` を戻す |
 | `O<n>`（今の `unmet` にあり、まだ答えていない id だけ） | `--text` が要る | 決定の記録に `- O<n> への利用者の回答: <text>`（改行は空白に）を足し、その行の全体を引く制約（本文も引用も `O<n> への利用者の回答: <text>`）を、目標・基準・制約の id に無い最小の `A<n>` で足す（今の build の `freeAnswerId`）。足した本文を `readGoalFiles` で照らし、通らなければ（回答の文が `〔`・`〕` を含んで引用の形を崩すなど）台帳を変えずに拒む。`inputs.decisions`・`inputs.constraints` を null。`answered` に id を足す（`match` は戻さない） |
+| 除外からの成果の `O<n>` | `--judgment` が要る（「依頼原文の分類」） | その 1 件を `match.unmet` から `match.judged` へ移す。照合はやり直さない |
 | `attempts:goal` | `--text` が要る | `attempts` を 0、`task` を戻す |
 
 `request` は回答で変えない（依頼文は利用者の言葉で、変わったら `next` の変化の照合が受ける）。
@@ -303,12 +306,60 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 3. goal の `scripts/*.test.mjs`、`tests/loom-inv.test.mjs`（INV-1〜INV-3）、`tests/loom-copies.test.mjs` が通る。
 4. `make test` が通る。
 
+## 依頼原文の分類
+
+`init --parts <parts.json>`（Issue #415）で、依頼文の全体をまとまりに分けた分類を受ける。書き方と役割の見分け方は SKILL.md の「依頼文の分類」、意味の文は goal-core.mjs の `PART_ROLES` が持つ。渡さない run では、台帳・status・`query`・契約に分類の欄が無い。
+
+### 機械の照合
+
+位置（`start`・`end`。JS の文字列の添字で、`end` は含まない）は書かせず、`parseParts` が原文を先頭から走査して付ける。`id` は並びの順に `P1`、`P2`、…。
+
+| 拒むもの | 判定 |
+|---|---|
+| 形の誤り・未分類 | 閉じた形でない、`parts` が空、`role` が閉集合に無い、`quote` が空 |
+| 原文の抜け | まとまりの前か後ろに、どのまとまりにも入らない空白でない文字がある |
+| 引用のずれ | `quote`（前後の空白を除く）が原文に逐語で無いか、前のまとまりの終わりより後ろに無い |
+| 原文にない項目の追加 | 項目の `request` の引用に、成果か制約のまとまり 1 つの内側に収まらないものがある |
+| 対応漏れ | 成果のまとまりの内側を引く目標・基準が無い。制約のまとまりの内側を引く制約・基準が無い |
+
+- 内側に収まるかは、空白を全て除いて原文と比べ、原文の位置へ戻した出現で見る。同じ文が複数あれば、どれかの出現が収まればよい。
+- 追加と対応漏れは、まとまりの位置が全て決まったときだけ照らす。`decisions`・`spec` の引用と、基準の欄の引用は使わない（欄が背景を引くのは正しいことがあるため）。
+- 制約を基準でも受けるのは、振る舞い不変が基準の種類だから。
+- まとまり 1 つの全体は、`citeSources` の「引用元の 1 件の全体」に数え、`CITE_MIN` 未満でも引ける。
+
+### 照合役の指摘
+
+`query` に `parts`（`id`・`role`・`quote`）と `role_meanings` を載せる。照合役の結果の形は変えず、誤分類の指摘は `outcomes` から静的に導く。`request` の引用がまとまり（役割は問わない）1 つの内側に収まらない提出は拒む。
+
+**除外からの成果**は、引用が全て `request` で、背景か実行指示のまとまりの内側にだけ出現する成果（`excludedParts`）。照合役が `items` を付けていても `match.unmet` に入れ、`O<n>` で問う。照合役が今の項目で足りると判じても、分類の誤りは消えないため。
+
+### 指摘を採らない判断
+
+除外からの成果の `O<n>` だけが `answer --judgment` を受ける。欄は `chosen`・`rejected`・`grounds`・`assumptions`・`impact` で、loom の `--judgment` の同じ名前の欄と意味を合わせ、全て必須。
+
+- `--text` は拒む。分類が背景のままなので、照合をやり直しても同じ問いが戻る。
+- `--text` の回答（`match.answered`）の照合を待つ間は `--judgment` を拒む。やり直しで消える判断を受けないため。
+- 決定の記録・制約には入れない。利用者の決定と読まれないようにするため。
+- 照合をやり直すと `judged` は消える。今の照合の指摘への判断だから。
+- `complete` の返り値に `judged` を、理由の文に件数を載せる（1 件以上あるとき）。
+
+### 契約 `out/goal/request.json`
+
+`KIND.GOAL_REQUEST`。`{ schema: 1, goal_version, text, sha, parts: [{ id, role, start, end, quote }], judged: [{ id, outcome, quotes, parts, judgment }] }`。`text` は依頼文のファイルの文字列そのまま、`sha` は status の `verified_inputs.request.sha` と同じ値。`goal.json` の形と `version` の計算は分類の有無で変わらない。
+
+### 分類の限界
+
+- 役割が意味として正しいかは機械で判じない。照合役が指摘するのは漏れた成果・制約だけで、実行指示を成果に分類した誤りは検出しない。
+- 項目の本文が実行指示の内容を言い、引用は成果だけを引くとき、機械は拒めない。
+- 照合役が 1 つの成果に、成果のまとまりと除外したまとまりの引用を並べると、除外からの成果に数えない。
+- 依頼文の行頭に行番号（`N| `）があるとき、番号を除いて行をまたぐ引用は位置へ戻せないので拒む。
+
 ## 照合の正本と写し
 
 `<goalmap>`（`parseCited`・`citeSources`・`CITE_MIN`・`CITE_RULE`・`citeProblem`・`checkCited`・`checkGoalMap`・`goalGaps`・`readGoalFiles`）の正本は `goal-run.js` の `<checks>` 区間の中の 1 か所にする。CLI は `goal-core.mjs` で区間を `new Function` で読み込んで使い、写しを持たない（今の各 core の形。loom.md「Workflow source の写し」）。
 
 - `<goalmap>` は ledger の写しの区間（`<wave-loop>`・`<ledger-checks>`）ではない。loom のスキルで目標の照合を持つのは goal だけなので、写しは無く、一致のテストも要らない。
-- 移設のときに今の文から変えたのは 2 点だけ。`readGoalFiles` の第 2 引数 `{ checkedBy }` とその分岐を除く（照合済みの印は loom.md の結論で廃した結合で、goal は常に照らす）。区間の頭の注釈を goal の文にする。#325 では、このほかに `parseCited`・`readGoalFiles` に基準の欄の読み取りと照合を足す（「受け入れ基準の種類」）。それ以外の文（規則の文・照合の式・問題の文）は変えない。
+- 移設のときに今の文から変えたのは 2 点だけ。`readGoalFiles` の第 2 引数 `{ checkedBy }` とその分岐を除く（照合済みの印は loom.md の結論で廃した結合で、goal は常に照らす）。区間の頭の注釈を goal の文にする。#325 では、このほかに `parseCited`・`readGoalFiles` に基準の欄の読み取りと照合を足す（「受け入れ基準の種類」）。#415 では、`citeSources`・`readGoalFiles` にまとまり、`goalGaps` に除外からの成果の判定を受ける任意の引数を足す（「依頼原文の分類」）。それ以外の文（規則の文・照合の式・問題の文）は変えない。
 - `<goalmap>` が使う `norm`・`isStr`・`arr` は、同じ `<checks>` 区間に置く `<ledger-checks>` の写しの名前を使う（`tests/loom-copies.test.mjs` は、区間の外のトップレベルに正本の区間の名前を宣言する source を落とす）。
 - `framePathProblems`（`PATH_TOKEN`・`pathWords` を含む）は Workflow が使わないので `goal-core.mjs` に置く。#325 で、基準の欄の本文も照らすようにした（「受け入れ基準の種類」）。
 
@@ -350,6 +401,7 @@ ledger の契約スキーマを更新する。
 
 | テスト | 置き場 | 中身 |
 |---|---|---|
+| 依頼原文の分類 | `scripts/parts.test.mjs` | 機械の照合の拒否と境目、除外からの成果、判断の回答、契約 `request.json`、`--parts` を渡さない run が変わらないこと |
 | 照合の関数 | `scripts/goalmap.test.mjs` | `<checks>` を読み込んだ `C` の関数に、移設元のケースの入力と期待を値で写して照らす |
 | CLI | `scripts/cli.test.mjs` | init の受理と拒否、path の照合、`stateDir` の中の入力の拒否（`stateDir` の中に入力ファイルを置くのは道具の関数の中だけで行い、その道具を使うテストは、同じテストの中で `readContract` などの読み出しの口に `stateDir` を渡さない。INV-2 の検査が読み出しの口に渡した値を `stateDir` とみなし、それを `node:fs` に渡すことを違反にするため）、決定の記録の空の行と行頭の id と重ならない `K<n>`、回答、引用元の変化（`next` の 2・3）、契約ファイルの形（`readContract(stateDir, KIND.GOAL)` と `KIND.GOAL_STATUS` で読む） |
 | 流れ | `scripts/flow.test.mjs` | 本物の `goal-run.js` を native と同じ注入で流し、偽の役が claim・query・submit を CLI で流す。成果の受け止め・偽の引用・実在しない id・試行の上限・提出がある呼び出しは `fail_streak` を増やさない（照合に 1 回落ちて呼び出しを開き直しても blocked にならず、2 回落ちたら `attempts:goal` の needs_input になる）・提出の無い呼び出しが 2 回続けば blocked（failure）・仕様の受け渡し・役の prompt に載る規則の文・`CITE_MIN` を変えると prompt が変わること・`O<n>` への回答 |

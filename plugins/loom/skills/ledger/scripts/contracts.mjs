@@ -166,6 +166,19 @@ export const GOAL_SCHEMA = obj({
   version: text,
   unmet: list(obj({ id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES })),
 })
+// 依頼原文と、まとまりごとの範囲・役割（goal の --parts）。judged は、照合役の指摘を採らないと決めた判断。
+const PART_ID = { type: 'string', pattern: /^P[1-9]\d*$/ }
+const GOAL_REQUEST_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  goal_version: text,
+  text,
+  sha: { type: 'string', pattern: /^[0-9a-f]{64}$/ },
+  parts: list(obj({ id: PART_ID, role: { type: 'string', enum: ['outcome', 'constraint', 'background', 'instruction'] }, start: int0, end: int0, quote: text })),
+  judged: list(obj({
+    id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES, parts: list(PART_ID),
+    judgment: obj({ chosen: text, rejected: list(text), grounds: list(text), assumptions: list(text), impact: text }),
+  })),
+})
 
 // audit と probe の契約（audit の references/design.md「契約ファイルと ledger の変更」）。
 const bool = { type: 'bool' }
@@ -967,11 +980,13 @@ export const VERIFY_CHECKS = Object.freeze(['before', 'full', 'repro'])
 // request は goal の init が必ず受け、答えでも置き換わらないので null を受けない（goal などは --text の答えで台帳の持ち物になると null）。
 const GOAL_INPUT = obj({ path: text, sha: { type: 'string', pattern: /^[0-9a-f]{64}$/ } })
 export const GOAL_INPUT_KEYS = Object.freeze(['goal', 'request', 'decisions', 'spec', 'criteria', 'constraints'])
-const GOAL_INPUTS = obj(Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'request' ? GOAL_INPUT : orNull(GOAL_INPUT)])))
+// parts は依頼原文の分類を渡した goal だけが持つ。
+const GOAL_INPUTS = obj({ ...Object.fromEntries(GOAL_INPUT_KEYS.map((k) => [k, k === 'request' ? GOAL_INPUT : orNull(GOAL_INPUT)])), parts: GOAL_INPUT }, ['parts'])
 // 確定していない status は照合済み版も指紋も持たず、確定した status は両方を持つ（照合済み版だけの status を受けない）。
 const GOAL_STATUS_SCHEMA = { anyOf: [statusSchema({}), statusSchema({ verified_goal_version: text, verified_inputs: GOAL_INPUTS })] }
 export const REGISTRY = Object.freeze([
   { kind: 'GOAL', dir: 'goal', file: 'goal.json', schema: GOAL_SCHEMA, status: false },
+  { kind: 'GOAL_REQUEST', dir: 'goal', file: 'request.json', schema: GOAL_REQUEST_SCHEMA, status: false },
   { kind: 'GOAL_STATUS', dir: 'goal', file: 'status.json', schema: GOAL_STATUS_SCHEMA, status: true },
   { kind: 'LOOM_STATUS', dir: 'loom', file: 'status.json', schema: LOOM_STATUS_SCHEMA, status: true },
   ...Object.entries(STATUS_DIRS).map(([kind, dir]) => ({ kind, dir, file: 'status.json', schema: kind === 'DESIGN_STATUS' ? DESIGN_STATUS_SCHEMA : statusSchema({}), status: true })),

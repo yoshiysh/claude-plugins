@@ -301,8 +301,9 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
+| `GOAL_REQUEST` | `out/goal/request.json` | `GOAL_REQUEST_SCHEMA`（依頼原文 `text`・`sha`、まとまりの分類 `parts`、照合役の指摘を採らない判断 `judged`、拠った `goal_version`。`--parts` を渡した goal だけが書く。欄の意味は goal の [references/design.md](../../goal/references/design.md#依頼原文の分類)） |
 | `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode` か `playbook` のちょうど一方・`cycle_limit`・`skills`・`skipped_stages`（playbook のときの外した段）・`unverified`・`notes`。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
-| `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、確定した goal の 2 欄を加える。Lean で照合済みの契約版 `verified_goal_version` と、確定した時点の入力の指紋 `verified_inputs`（`GOAL_INPUT_KEYS` の各欄が `{ path, sha }` か null。`request` は null を受けない）。2 欄は両方あるか両方無いかで、片方だけの status はスキーマが拒む。読み手は `goalSourceChanges` で今の入力と比べる |
+| `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、確定した goal の 2 欄を加える。Lean で照合済みの契約版 `verified_goal_version` と、確定した時点の入力の指紋 `verified_inputs`（`GOAL_INPUT_KEYS` の各欄が `{ path, sha }` か null。`request` は null を受けない。分類を渡した goal だけが任意の欄 `parts` を足す）。2 欄は両方あるか両方無いかで、片方だけの status はスキーマが拒む。読み手は `goalSourceChanges` で今の入力と比べる |
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（設計の出どころ `design_from` と、単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |

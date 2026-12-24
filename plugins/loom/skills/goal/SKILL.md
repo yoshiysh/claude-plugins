@@ -40,6 +40,7 @@ disable-model-invocation: true
 | ファイル・引数 | 中身 |
 |---|---|
 | request.md | 依頼文（利用者の言葉のまま） |
+| parts.json（任意。`--parts`） | 依頼文をまとまりに分け、役割を付けた分類（下の「依頼文の分類」）。loom の playbook の run では必須で、mode と単体では渡さない |
 | decisions.md（任意） | 利用者が会話で決めたこと。利用者の言葉のまま 1 行 1 件で `- ...` |
 | spec.md（任意。`--spec`） | 監査済みの仕様の本文。項目の引用元にでき、照合で成果の出どころになる |
 | goal.md | 目標。1 行 1 件で `- G1: ...` |
@@ -65,6 +66,26 @@ goal.md・criteria.md・constraints.md の各行の末尾に、引用元から�
 
 1 つの基準に `symptom` と `fail` を並べない（不具合の解消と数値の両方を求めるなら基準を 2 つに分ける）。何を測るかは基準の本文が言い、基準値に対する相対の閾値（今より 20% 遅くしない など）は `fail` に書かない。種類（不具合の再現・振る舞い不変・数値・どれでもない）は照合役が付け、欄の名前と種類ごとの欄の閉集合は ledger の `CRITERION_KINDS` が正本。
 
+### 依頼文の分類
+
+parts.json は、依頼文を意味のまとまりに分け、原文に出てくる順に並べた `{ "parts": [{ "role": "outcome", "quote": "<原文の逐語>" }, …] }`。背景に紛れた要求の見落としと、進め方の指示を目標に入れる誤りを、機械と照合役が見つけられるようにするため。
+
+| `role` | 当たるもの | 例 |
+|---|---|---|
+| `outcome`（成果） | 作業の後に実現していてほしいこと | `router が依頼を分類できるようにする` |
+| `constraint`（制約） | 成果を実現するときに守る条件 | `既存の出力の形は変えない` |
+| `background`（背景） | 判断の文脈。現状・理由・経緯で、何も求めていないもの | `今は手で分類している` |
+| `instruction`（実行指示） | 今回の作業の進め方・経路・範囲。作業の後に残る結果を求めないもの | `router を使って試走する` |
+
+- 原文を余さず覆う。`quote` は空白と改行も原文のまま写し、要約しない。
+- 1 文に複数の役割か複数の意味があれば、その境で割る。
+- 目標・基準・制約の `request` の引用は、`outcome` か `constraint` のまとまり 1 つの内側から取る。複数のまとまりを受け止める項目は、まとまりごとに引用を分けて並べる。`background` と `instruction` は項目にしない（`symptom`・`fail` の欄が背景を引くのはよい）。
+- `outcome` は目標か基準の、`constraint` は制約か基準の 1 つ以上が引く。
+
+init は通らないものを `problems` で返す。照合の規則は [references/design.md の「依頼原文の分類」](references/design.md#依頼原文の分類) が正本。
+
+### path の照合
+
 項目の本文の path（`/` を含み拡張子で終わる語）が repo に実在するのに `--target` にも `--context` にも無ければ、init は拒む。目標が流れの見ないファイルを求めたまま固定しないため。
 
 ## 手順
@@ -74,7 +95,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
 1. 台帳を作る。既にある（続き・引用元を直した後の照らし直し）なら 2 へ。
 
    ```bash
-   CLI init --state <stateDir> --goal goal.md --request request.md [--decisions decisions.md] [--spec spec.md] \
+   CLI init --state <stateDir> --goal goal.md --request request.md [--parts parts.json] [--decisions decisions.md] [--spec spec.md] \
      [--criteria criteria.md] [--constraints constraints.md] [--target <file> ...] [--context <file> ...] [--repo <dir>] [--roles roles.json]
    ```
 
@@ -85,7 +106,7 @@ CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JS
 3. Workflow の返り値をそのまま JSON でファイルに保存し、`CLI ingest --state <stateDir> --call <next の call_id> --result <file>` を流す。native Workflow が残す `.output` は、その path をそのまま渡してよい。
 4. 2 に戻る。
 
-`next` は、引用元（request.md・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、確定した後でも照らし直してから照合をやり直す。契約を公開・再利用する前に、Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、指紋と契約の参照版が一致することを確かめる。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合する。loom の run の中で確定した goal を照らし直さないことは、loom が確定した goal を呼ばないことで保つ（loom の [references/design.md](../loom/references/design.md)）。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
+`next` は、引用元（request.md・parts.json・decisions.md・spec.md と目標のファイル）が受け付けた時から変わっていれば、確定した後でも照らし直してから照合をやり直す。契約を公開・再利用する前に、Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、指紋と契約の参照版が一致することを確かめる。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合する。loom の run の中で確定した goal を照らし直さないことは、loom が確定した goal を呼ばないことで保つ（loom の [references/design.md](../loom/references/design.md)）。設計や検査を単独で再開するときも、更新済みの Goal で `next` を実行してから契約を使う。
 
 ## Workflow を呼ぶ
 
@@ -111,7 +132,7 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 
 | stop | 返すもの | 続け方 |
 |---|---|---|
-| complete | 版の指紋（`version`。契約は `readContract(stateDir, KIND.GOAL)` で読む） | 引用元を直したら `next` |
+| complete | 版の指紋（`version`。契約は `readContract(stateDir, KIND.GOAL)` で読む）。照合役の指摘を採らなかった判断があれば `judged`（目標の合意に添えて利用者に伝える） | 引用元を直したら `next` |
 | needs_input | `reasons` と `questions`。受け止められていない成果は `O<n>`（成果と引用は問いの文と契約の `unmet`）、照合役が付けた基準の種類と書かれた欄が合わないときは `criteria` の 1 件（基準・種類・足りない欄・余る欄）、照合役の提出が試行の上限まで照合に落ちたときは `attempts:goal` | 下の回答を流して `next` |
 | blocked | `cause`（`input`: 引用元が読めない・引用元や引用が照合を通らない。`failure`: 役が提出しない呼び出しが続いたか、Lean 検証器を実行できない）と理由（読めないファイルは `missing`、照合の問題は `problems`） | 原因を直して `next` |
 
@@ -121,15 +142,25 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 |---|---|---|
 | `goal`・`criteria`・`constraints`・`decisions`・`spec` | `--file <直したファイル>` か `--text "..."` | 中身を置き換え、引用と path を照らし直して照合からやり直す。通らなければ台帳を変えずに拒む |
 | `O<n>` | `--text "<利用者の言葉>"` | 利用者の言葉として決定の記録に足し、その行を引用する制約にする。並んだ `O<n>` に続けて答えられ（同じ id に二度は答えない）、照合は次の `next` で 1 回やり直す。成果の文が基準の欄の食い違いを名指すときは、`O<n>` に答えず、その基準の欄を直して `answer --id criteria --file` で流す |
+| `O<n>`（問いの文が、背景か実行指示に分類したまとまりだけを根拠にすると言うもの） | ファイルの直しか `--judgment '<JSON>'` | 下の「分類への指摘」。`--text` は拒まれる |
 | `attempts:goal` | `--text "..."` | 試行の数を戻して照合をやり直す |
 
 問い `criteria`（種類と欄が合わない）には、問いの文の 2 つの直し方のどちらかで答える。欄を足すとき、値が依頼文・決定の記録・仕様に無ければ、先に利用者の言葉を決定の記録に足して `answer --id decisions --file` で流し、次にその行を引く欄を足した基準を `answer --id criteria --file` で流す。1 段目を受け付けた時点で照合の結果が戻り、問いは消える。2 段目が拒まれたまま `next` を流すと、照合役がもう 1 体起動し、同じ問いに戻る。欄を外すか基準の本文を直すときは、直した基準を `answer --id criteria --file` で流す。利用者の言葉をそのまま `answer --id criteria --text` で渡すと基準の全文の差し替えになる。どの回答でも、種類は次の照合で付け直される。
 
 `--text` か `O<n>` で直した本文は台帳のものになり、元のファイルを後で直しても `next` は照らさない。その本文を直すときも `answer` で流す。
 
+### 分類への指摘
+
+照合役が、背景か実行指示のまとまりから成果を挙げた `O<n>` には、次のどちらかで答える。直すと照合をやり直して前の判断が消えるので、採る指摘を先に全て直し、採らない判断は最後に答える。
+
+- **採る。** parts.json の役割と、それを引く目標・基準・制約のファイルを両方直してから `next` を流す。
+- **採らない。** `CLI answer --state <stateDir> --id O<n> --judgment '{"chosen":"…","rejected":["…"],"grounds":["…"],"assumptions":["…"],"impact":"…"}'` で、選んだ案・退けた案・根拠・置いた仮定・仮定が外れたときの影響を記録する（全て必須）。利用者が要らないと言ったなら、その言葉を `grounds` に書く。利用者の決定としては残らない。
+
+`--text` の回答の後に `--judgment` を流すときは、先に `next` で照合をやり直す。確定した後に利用者が判断を直したら、parts.json と目標のファイルを直し、新しい stateDir で始める。
+
 ## 出力
 
-`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。回答で項目を直したとき、引用元が変わったとき、Lean の検査が失敗したときは、照合が済むまで契約を消す。照合役が付けた種類と書かれた欄が合わない（問い `criteria` の needs_input）間も、契約は無い。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
+`out/goal/goal.json` に目標の契約を書く。形は ledger の `GOAL_SCHEMA`、読むときは `readContract(stateDir, KIND.GOAL)`。受け止められていない成果が残る間も契約は書き、`unmet` に載せる（読む側が 0 件であることを照らす）。回答で項目を直したとき、引用元が変わったとき、Lean の検査が失敗したときは、照合が済むまで契約を消す。照合役が付けた種類と書かれた欄が合わない（問い `criteria` の needs_input）間も、契約は無い。`--parts` を渡した goal は、依頼原文と分類、採らなかった指摘の判断を `out/goal/request.json`（`KIND.GOAL_REQUEST`）にも書き、`goal.json` と同時に消す。止まるたびに `out/goal/status.json` を書く（中身は `CLI status --state <stateDir>` と同じ）。
 
 ## 役とモデル
 
@@ -137,4 +168,4 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 
 ## 参照
 
-- [references/design.md](references/design.md): CLI と台帳、次の 1 手の決め方、役と波、回答、契約ファイル、照合の正本の置き場、テストと完了の条件。
+- [references/design.md](references/design.md): CLI と台帳、次の 1 手の決め方、役と波、回答、契約ファイル、依頼原文の分類、照合の正本の置き場、テストと完了の条件。

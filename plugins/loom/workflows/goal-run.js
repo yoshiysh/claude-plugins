@@ -113,13 +113,15 @@ function parseCited(text, prefix, fields = false) {
 }
 // 引用元の本文。sources は { request: 文字列, decisions: 文字列, spec: 文字列 }（decisions と spec は無ければ省く）。
 // 短い引用は、引用元の 1 件（依頼文・仕様の全体か、依頼文・仕様の空でない 1 行、決定の記録の 1 行）の全体を引くときだけ受け付ける（前後の空白は除く）。
-function citeSources(sources) {
+// parts は依頼文のまとまり（--parts があるときだけ）。まとまり 1 つの全体も、依頼文の 1 件に数える。
+function citeSources(sources, parts = []) {
   const out = {}
   for (const [k, t] of Object.entries(sources || {})) {
     if (typeof t !== 'string') continue
     const bullets = t.split('\n').map((l) => /^-\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].replace(/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*[:：]\s*/, ''))
     const rows = k === 'request' || k === 'spec' ? t.split('\n').filter((l) => l.trim()) : []
-    out[k] = { text: norm(t), whole: [norm(t), ...[...bullets, ...rows].map(norm)] }
+    const quotes = k === 'request' ? parts.map((p) => p.quote) : []
+    out[k] = { text: norm(t), whole: [norm(t), ...[...bullets, ...rows, ...quotes].map(norm)] }
   }
   return out
 }
@@ -159,10 +161,10 @@ function checkGoalMap(rep, ids, src) {
   })
   return p
 }
-// どの項目にも受け止められていない成果（落とした要求）。
-const goalGaps = (rep) => arr(rep && rep.outcomes).filter((o) => !arr(o.items).length).map((o) => ({ outcome: o.outcome, quotes: o.quotes }))
+// どの項目にも受け止められていない成果（落とした要求）。isGap が真の成果は、受け止める項目があっても含める。
+const goalGaps = (rep, isGap = () => false) => arr(rep && rep.outcomes).filter((o) => !arr(o.items).length || isGap(o)).map((o) => ({ outcome: o.outcome, quotes: o.quotes }))
 // 目標・基準・制約のファイルを読み、引用を照らす（init・answer と、引用元の変化を照らす next が使う。problems が空でなければ台帳を変えない）。
-function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null, spec = null }) {
+function readGoalFiles({ goal, criteria = '', constraints = '', request, decisions = null, spec = null, parts = [] }) {
   const g = parseCited(goal, 'G')
   const a = parseCited(criteria, 'AC', true)
   const d = parseCited(constraints, 'D')
@@ -175,7 +177,7 @@ function readGoalFiles({ goal, criteria = '', constraints = '', request, decisio
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`目標・基準・制約の id が重なる: ${id}`)
   if (!g.items.length) problems.push('goal.md に目標が 1 件も無い')
   const fieldItems = criteriaItems.flatMap((x) => x.fields.map((f) => ({ id: `${x.id}.${f.name}`, text: f.text, cites: f.cites })))
-  problems.push(...checkCited([...all, ...fieldItems], citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) })))
+  problems.push(...checkCited([...all, ...fieldItems], citeSources({ request, ...(decisions != null ? { decisions } : {}), ...(spec != null ? { spec } : {}) }, parts)))
   return { goal: g.items, criteria: criteriaItems, constraints: d.items, problems }
 }
 // </goalmap>
@@ -222,6 +224,10 @@ query の inputs の依頼文（request）と利用者の決定の記録（decis
 そのとき、その成果の outcome の文に、食い違う基準の id と欄の名前を書く。
 受け入れ基準（criteria）の全てに、inputs の kind_meanings の意味から種類を 1 つずつ選び、結果の kinds に { id: 基準の id, kind: kind_meanings の kind の値 } で返す（基準ごとに 1 件。目標と制約には付けない）。
 種類は基準の本文と依頼文・決定の記録・仕様から選び、書かれた欄に合わせない（種類と欄が合わないときは CLI が利用者に問う）。
+inputs に parts（依頼文を分けたまとまり。id・role・quote）があるときは、次も守る。
+- 背景（background）と実行指示（instruction）のまとまりも含めて依頼文の全体を読み、付いている role を正しいと仮定しない。role_meanings の意味に照らして、どのまとまりにあっても、成果か制約に当たるものは outcomes に挙げる。
+- 今回の作業の進め方の指示（実行指示）と、判断の文脈（背景）に当たるものは outcomes に挙げない。例: 「router を使って試走」は実行指示、「router が依頼を分類できるようにする」は成果。
+- request の引用はまとまり 1 つの内側から取り、複数のまとまりを根拠にするなら、まとまりごとに引用を分けて quotes に並べる。まとまりの全体の引用は短くても受け付ける。
 ${CITE_RULE}
 - repo のファイルを書かない・消さない。書いてよいのは担当の result_path だけ。`,
 }
