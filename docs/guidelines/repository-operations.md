@@ -124,6 +124,7 @@ fm-run の検証器の割り当てと未実行の記録の形式モデル（`tes
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
 make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
+make test-lean    # 実物の Lean のテスト（lean_run の real_）。elan に入った plugins/loom/lean/lean-toolchain の版が要り、無ければ失敗する。make test-rust（CI の Rust の検査も同じ）は、その版が無ければ real_ を飛ばして成功する
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。
