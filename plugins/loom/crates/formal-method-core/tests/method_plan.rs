@@ -373,6 +373,39 @@ fn a_tlc_mutation_replaces_exactly_one_input_of_its_detector() {
     }
 }
 
+/// z3 の変異も、違反（sat）を期待するものだけ。ほかの SMT の照合は続ける。
+#[test]
+fn a_z3_mutation_must_expect_a_violation() {
+    let unnamed = "(assert true)\n(check-sat)\n";
+    let cases: [(&str, &str, &[&str]); 3] = [
+        ("sat", SMT_OK, &[]),
+        ("unsat", SMT_OK, &["mutation-expected:mut-p1"]),
+        (
+            "unsat",
+            unnamed,
+            &[
+                "mutation-expected:mut-p1",
+                "mutation-names:mut-p1",
+                "mutation-unnamed:mut-p1",
+            ],
+        ),
+    ];
+    for (expected, text, defects) in cases {
+        let mut input = plan_input(z3_choice(), None, SMT_OK);
+        input["models"][0]["clause_names"] = json!(["c1"]);
+        let mut s = sanity();
+        s["input_refs"] = json!(["q/mp1.smt2"]);
+        input["plan"]["sanity"] = json!([s]);
+        let mut m = mutation("q/mut.smt2");
+        m["expected_violation"] = json!(expected);
+        input["plan"]["mutations"] = json!([m]);
+        input["smt_files"]["q/mut.smt2"] = json!(text);
+        let mut got = keys(&call("check-plan", &input));
+        got.sort();
+        assert_eq!(got, defects, "{expected}: {text}");
+    }
+}
+
 /// m1 の性質 mp1 は p1・p3、mp3 は p1、mp4 は p3、別のモデル m2 の性質 mp2 は p2 に対応する。
 /// 親は、契約 K1 が mp3、K2 が mp1、合成 C1 が mp4。
 fn partitioned_input() -> Value {

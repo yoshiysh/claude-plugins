@@ -2,7 +2,7 @@
 //! 作業ディレクトリ・分類・反例・時間の上限を決定的に確かめ、実物の TLC があれば同じ経路を実物でも流す。
 mod common;
 
-use common::tlc::{real_tlc_or_skip, select_java};
+use common::tlc::{fake_tlc_env, real_tlc_or_skip, select_java};
 use common::{MANIFEST_DIR, Output, assert_conforms, call, run_env};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
@@ -146,19 +146,7 @@ fn run_raw(dir: &Path, java: &Path, jar: &Path, extra: Value) -> Output {
     for (k, v) in extra.as_object().unwrap() {
         req[k] = v.clone();
     }
-    let bin = java.parent().unwrap().to_string_lossy().to_string();
-    let j = jar.to_string_lossy().to_string();
-    run_env(
-        &["run-checks"],
-        &req.to_string(),
-        &[
-            ("PATH", &bin),
-            ("HOME", &bin),
-            ("TLA2TOOLS", &j),
-            ("JAVA", ""),
-            ("ELAN_HOME", ""),
-        ],
-    )
+    run_env(&["run-checks"], &req.to_string(), &fake_tlc_env(java, jar))
 }
 
 fn run_with(dir: &Path, java: &Path, jar: &Path, extra: Value) -> Value {

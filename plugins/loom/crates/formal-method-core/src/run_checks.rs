@@ -90,6 +90,11 @@ impl PlannedCheck {
             self.target_id.clone().unwrap_or_default(),
         )
     }
+
+    /// 違反（`sat`）を期待しない変異。答えが期待と合っても検出を示さない。
+    pub(crate) fn is_mutation_without_violation(&self) -> bool {
+        self.kind == "mutation" && self.expected != "sat"
+    }
 }
 
 /// 検査に使える時間予算（ミリ秒、`clock.mjs` の `reserveMs` と同規則）。
@@ -440,7 +445,7 @@ pub(crate) fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Lean）。
+    /// 入力がモデルの契約と食い違う（TLC・Lean）か、変異が違反を期待しない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -520,6 +525,9 @@ impl EvaluatedCheck {
                 e,
             ))),
             Some(e) => Err(Refusal::Unreadable(e)),
+            None if item.is_mutation_without_violation() => Err(Refusal::ModelContract(
+                "変異の expected_violation が sat でない".to_string(),
+            )),
             None if is_isabelle => isabelle_target(models, &item)
                 .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
                 .map(Admission::Isabelle)
@@ -716,9 +724,6 @@ fn tlc_inputs_defect(
     mut texts: BTreeMap<String, String>,
 ) -> Option<String> {
     if item.kind == "mutation" {
-        if item.expected != "sat" {
-            return Some("TLC の変異の expected_violation が sat でない".to_string());
-        }
         let Some((original, mutated)) = &item.replaced_input else {
             return Some(
                 "mutation_ref と同じファイル名の .tla か .cfg が、検出器の input_refs にちょうど 1 つでない"

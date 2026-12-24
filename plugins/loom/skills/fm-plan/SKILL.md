@@ -31,7 +31,7 @@ disable-model-invocation: true
 
 1. `select-method`: 性質ごとの事実（種類・状態空間の大きさ・SMT で書けるか・証明の素材）から、手法（`formalism`）・`adapter`・保証・理由コード・助言を決定的に返す。選べない性質は `adapter: null` と選べない側の理由コードを返す。
 2. `plan-skeleton`: モデル・採択済み分割・対象ごとの時間上限から、検査（`checks`）・`sanity`・不足対象（`missing_targets`）の骨組みを決定的に組み立てる（変異は本スキルが設計する）。
-3. `check-plan`: 道具選定の網羅・選定の記録（手法・理由コード・理由）の整合と、残した事実（`facts`）から表で引き直した理由コードとの一致・検査の `adapter` と選定の一致・ID 名前空間の一意性・依存グラフの非循環・`tool_time_limit_seconds` 上限・`sanity` 網羅・`input_refs`・変異（z3 は query の構文と `:named` 節一致、tlc は本文の有無・`expected_violation`・置き換え先）を単体で機械照合する。tlc の変異の cfg・仕様の中身は `run-checks` が流す前に照らす。
+3. `check-plan`: 道具選定の網羅・選定の記録（手法・理由コード・理由）の整合と、残した事実（`facts`）から表で引き直した理由コードとの一致・検査の `adapter` と選定の一致・ID 名前空間の一意性・依存グラフの非循環・`tool_time_limit_seconds` 上限・`sanity` 網羅・`input_refs`・変異（本文の有無・`expected_violation`、z3 は query の構文と `:named` 節一致、tlc は置き換え先）を単体で機械照合する。tlc の変異の cfg・仕様の中身は `run-checks` が流す前に照らす。
 4. `validate-contract`: 組み立てた `out/plan.json` が `$defs/ContractPlan` に適合することを検証する。
 
 ## 手順
@@ -50,10 +50,11 @@ disable-model-invocation: true
 3. 検査対象（モデルの性質・部分契約・合成条件）ごとに `tool_time_limit_seconds`（1 以上 `TOOL_TIME_LIMIT_MAX_S` 以下の整数秒）・前提（`assumptions`）・範囲（`scope`）を定める。
 4. 必要な性質ごとに検出能力確認用の変異（`mutations`）または作れない理由と代替手段（`unavailable`）を設計する。`isabelle`・`lean` の検査の性質は変異を作れないので、`unavailable` に「変異は z3 と tlc の検査でしか実行できない」旨と、検出能力が未確認になることを書く。
    - 1 つの性質を複数の検査（`kind: property`）で確かめるなら、検査ごとにそれを検出器（`detector_check_id`）とする変異を置く。変異の無い検査が残ると、その性質の検出能力は未確認になる。
+   - 変異の `expected_violation` は、z3 でも tlc でも `sat`（違反が出る）にする。
    - z3 の変異 query は元の性質 query と同じ `:named` 節名集合を保ち、`role: "rule"` の節の項だけを変更する。構文を壊す変異は作らない。
-   - z3 の変異は、期待する違反（`expected_violation`: `sat` または `unsat`）を実行前に固定し、末尾に `(check-sat)` を 1 つだけ置き、禁止コマンドと並列設定を書かない。
+   - z3 の変異は、末尾に `(check-sat)` を 1 つだけ置き、禁止コマンドと並列設定を書かない。
    - tlc の変異は、検出器の検査の `input_refs` にある `.tla` か `.cfg` を 1 つ写し、規則の側（遷移・初期状態・定数など）を 1 か所だけ変える。性質の定義と cfg の性質名は変えない。定義を変えると、検査の力と関係なく違反が出て検出に数えられうるが、これを機械で見つける段は無い。
-   - tlc の変異は `out/mutations/<変異 id>/<元のファイル名>` に置いて `mutation_ref` に書く（ファイル名で置き換え先が決まる）。`expected_violation` は `sat` にし、`check-plan` の `smt_files` に `mutation_ref` の path をキーにして本文を入れる。流し方・判定の向き・残る制約は [設計の「TLC の実行」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383) の「性質の変異」以下にある。
+   - tlc の変異は `out/mutations/<変異 id>/<元のファイル名>` に置いて `mutation_ref` に書く（ファイル名で置き換え先が決まる）。`check-plan` の `smt_files` に `mutation_ref` の path をキーにして本文を入れる。流し方・判定の向き・残る制約は [設計の「TLC の実行」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#tlc-の実行383) の「性質の変異」以下にある。
    - 変異 ID は性質 ID を含めて一意にし、`confirm-` で始めない。
 5. `formal-method-core plan-skeleton`（モデルの `formalism` から各検査の `adapter` を決める）で `checks` と `sanity` の骨組みを組み立て、設計した `selection`・`mutations`・`unavailable` と合わせて `formal-method-core check-plan` で単体検証する。欠陥（`ok: false`）があればソルバ実行の前に修正して再照合する。
    - 骨組みの `checks[].inventory_property_ids`（検査が確かめる性質）は書き換えない。`aggregate` は記録の無い検査が当たる性質をこの値から引くので、違うと確かめていない性質が `検証済み` になる。`check-plan` は、`models` と `partitions` から同じ規則で引いた値と違う検査を欠陥にする。分割を採ったら、`plan-skeleton` に渡した `partitions` をそのまま `check-plan` にも渡す（無いと契約・合成の検査が欠陥になる）。

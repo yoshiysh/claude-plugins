@@ -97,10 +97,10 @@ impl PlanRecords {
             .iter()
             .filter(|c| c.kind == "property" && self.properties[&c.id].contains(property_id))
             .collect();
-        let mutations: Vec<(&str, &str)> = self
+        let mutations: Vec<(&str, &PlannedCheck)> = self
             .planned
             .iter()
-            .filter_map(|m| Some((m.detector_check_id.as_deref()?, m.id.as_str())))
+            .filter_map(|m| Some((m.detector_check_id.as_deref()?, m)))
             .filter(|(detector, _)| targets.iter().any(|c| c.id == *detector))
             .collect();
         let mut statuses = Vec::new();
@@ -109,7 +109,14 @@ impl PlanRecords {
             let verdicts: Vec<Option<&str>> = mutations
                 .iter()
                 .filter(|(detector, _)| *detector == check.id)
-                .map(|(_, id)| self.verdict(id))
+                .map(|(_, m)| {
+                    // `run-checks` を通らない再開では、流さないはずの変異の古い記録が残っている
+                    if m.is_mutation_without_violation() {
+                        None
+                    } else {
+                        self.verdict(&m.id)
+                    }
+                })
                 .collect();
             let status = if verdicts.is_empty() || self.verdict(&check.id) != Some("成功") {
                 DETECTION_UNCONFIRMED
@@ -129,7 +136,7 @@ impl PlanRecords {
             .unwrap_or(DETECTION_UNCONFIRMED);
         Detection {
             status,
-            mutation_ids: mutations.iter().map(|(_, id)| id.to_string()).collect(),
+            mutation_ids: mutations.iter().map(|(_, m)| m.id.clone()).collect(),
             confirmed,
         }
     }

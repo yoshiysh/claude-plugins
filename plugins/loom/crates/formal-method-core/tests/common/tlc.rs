@@ -1,8 +1,20 @@
-//! 実物の TLC を流すテストの補助。
+//! TLC を流すテストの補助。
 use super::run_env;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// 偽の java と jar だけを使わせる環境（手元の検証器を見つけさせない）。
+pub fn fake_tlc_env<'a>(java: &'a Path, jar: &'a Path) -> [(&'static str, &'a str); 5] {
+    let bin = java.parent().unwrap().to_str().unwrap();
+    [
+        ("PATH", bin),
+        ("HOME", bin),
+        ("TLA2TOOLS", jar.to_str().unwrap()),
+        ("JAVA", ""),
+        ("ELAN_HOME", ""),
+    ]
+}
 
 /// 実物の TLC に使う java を選ぶ。候補は `java`（JAVA）、次に `path` の各ディレクトリの java。使えるかは
 /// `probe-tools` に聞く（macOS の /usr/bin/java は Java 本体が無くても実在する）。`jar` が None なら TLA2TOOLS は継承。

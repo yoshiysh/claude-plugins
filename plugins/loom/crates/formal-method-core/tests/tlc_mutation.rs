@@ -1,10 +1,12 @@
-//! #474: TLC の性質の変異。`run-checks` が、変異の入力を検出器の検査と入れ替えて流し、違反を検出（`成功`）と
-//! 数えることと、`aggregate` が計画と記録から性質ごとの検出能力を導くことを、CLI の入出力だけで確かめる。
+//! #474: 性質の変異。`run-checks` が TLC の変異の入力を検出器の検査と入れ替えて流し、違反を検出（`成功`）と
+//! 数えることと、`aggregate` が計画と記録から性質ごとの検出能力を導くこと、`unsat` の変異を（z3 でも）根拠にしないことを、CLI の入出力だけで確かめる。
 #![cfg(unix)]
 mod common;
 
-use common::tlc::real_tlc_or_skip;
+use common::isabelle::script;
+use common::tlc::{fake_tlc_env, real_tlc_or_skip};
 use common::{MANIFEST_DIR, assert_conforms, call, run_env, strs, temp_path};
+use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -123,17 +125,9 @@ fn run_checks(dir: &Path, extra: Value, envs: &[(&str, &str)]) -> Value {
 
 fn run_fake(dir: &Path, extra: Value) -> Value {
     let java = fake_java(dir);
-    let bin = java.parent().unwrap().to_str().unwrap();
     put(dir, "tla2tools.jar", "PK");
     let jar = dir.join("tla2tools.jar");
-    let envs = [
-        ("PATH", bin),
-        ("HOME", bin),
-        ("TLA2TOOLS", jar.to_str().unwrap()),
-        ("JAVA", ""),
-        ("ELAN_HOME", ""),
-    ];
-    run_checks(dir, extra, &envs)
+    run_checks(dir, extra, &fake_tlc_env(&java, &jar))
 }
 
 fn record_path(id: &str) -> String {
@@ -687,6 +681,92 @@ fn records_are_not_evidence_of_detection_without_the_verdicts_of_this_run() {
             case.label
         );
     }
+}
+
+/// 違反を期待しない（`unsat`）変異の `成功` は「違反が出なかった」なので、記録が残っていても検出の根拠にしない。
+/// `run-checks` の掃除を通らない再開（記録だけからの集約）でも同じ。
+#[test]
+fn a_recorded_success_of_an_unsat_mutation_is_not_a_detection() {
+    for adapter in ["tlc", "z3"] {
+        for recorded in ["成功", "反例"] {
+            let dir = temp_path("unsat-record");
+            let mut c1 = check("c1");
+            c1["adapter"] = json!(adapter);
+            let mut m1 = mutation("m1", "c1", "Counter.tla");
+            m1["expected_violation"] = json!("unsat");
+            write_plan(&dir, &[c1], &[m1]);
+            write_record(&dir, "c1", adapter, "成功");
+            write_record(&dir, "m1", adapter, recorded);
+            let expected = (
+                detection(UNCONFIRMED, &["m1"]),
+                vec!["未確認".to_string()],
+                BOTH.iter().map(|s| s.to_string()).collect(),
+            );
+            assert_eq!(detection_of_p1(&dir), expected, "{adapter}: {recorded}");
+        }
+    }
+}
+
+/// z3 でも `unsat` の変異は流さず、前の版が残した今の指紋の `成功` も使わない。計画のほかの検査は流れる。
+#[test]
+fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
+    let dir = temp_path("unsat-z3");
+    let z3 = dir.join("fake-z3.sh");
+    let query = |name: &str| format!("(assert (! true :named {name}))\n(check-sat)\n");
+    put(&dir, "q/c1.smt2", &query("original"));
+    // 偽の z3 は、violated の query だけに sat を返す
+    let mutations = [("m-unsat", "missed", "unsat"), ("m-sat", "violated", "sat")].map(
+        |(id, name, expected)| {
+            put(&dir, &format!("out/mutations/{id}/c1.smt2"), &query(name));
+            let mut m = mutation(id, "c1", "c1.smt2");
+            m["expected_violation"] = json!(expected);
+            m
+        },
+    );
+    script(
+        &z3,
+        "[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n\
+         case \"$(/bin/cat)\" in *violated*) echo sat;; *) echo unsat;; esac",
+    );
+    let mut c1 = check("c1");
+    c1["adapter"] = json!("z3");
+    c1["input_refs"] = json!(["q/c1.smt2"]);
+    write_plan(&dir, &[c1], &mutations);
+    write_record(&dir, "m-unsat", "z3", "成功");
+    let path = dir.join(record_path("m-unsat"));
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old["meta"]["input_digests"] = [
+        ("plan", "out/plan.json"),
+        ("model", "out/mutations/m-unsat/c1.smt2"),
+    ]
+    .map(|(contract, rel)| {
+        let digest = sha256_bytes(&fs::read(dir.join(rel)).unwrap());
+        json!({ "contract": contract, "path": rel, "digest": digest })
+    })
+    .into();
+    fs::write(&path, old.to_string()).unwrap();
+
+    let out = run_checks(&dir, json!({ "executable_override": z3 }), &[]);
+    let executed: BTreeMap<&str, &str> = out["executed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["check_id"].as_str().unwrap(),
+                e["verdict"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let others = BTreeMap::from([("c1", "成功"), ("m-sat", "成功")]);
+    assert_eq!(executed, others, "{out}");
+    assert_eq!(out["reused"], json!([]), "{out}");
+    assert_eq!(out["skipped"][0]["check_id"], json!("m-unsat"), "{out}");
+    assert!(!out["skipped"][0]["reason"].as_str().unwrap().is_empty());
+    assert!(!path.exists(), "{out}");
+    let (status, _, unmet) = detection_of_p1(&dir);
+    assert_eq!(status, detection(UNCONFIRMED, &["m-unsat", "m-sat"]));
+    assert_eq!(unmet, BOTH);
 }
 
 /// 変異の無い性質は、役の渡した値のまま判定する。隣の性質の変異は影響しない。

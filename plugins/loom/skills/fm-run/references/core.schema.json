@@ -682,7 +682,7 @@
               "id": { "$ref": "#/$defs/Id" },
               "property_id": { "$ref": "#/$defs/Id" },
               "mutation_ref": { "$ref": "#/$defs/Ref" },
-              "expected_violation": { "enum": ["sat", "unsat"] }
+              "expected_violation": { "const": "sat" }
             },
             "additionalProperties": false
           }

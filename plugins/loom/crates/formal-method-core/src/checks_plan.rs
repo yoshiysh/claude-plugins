@@ -786,16 +786,16 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             ));
             continue;
         };
+        if m["expected_violation"] != "sat" {
+            out.push(defect(
+                "other",
+                format!("mutation-expected:{mid}"),
+                format!("変異 {mid} の expected_violation が sat でない"),
+                Some(mid),
+                None,
+            ));
+        }
         if adapter_of(det) == methods::ADAPTER_TLC {
-            if m["expected_violation"] != "sat" {
-                out.push(defect(
-                    "other",
-                    format!("mutation-expected:{mid}"),
-                    format!("TLC の変異 {mid} の expected_violation が sat でない"),
-                    Some(mid),
-                    None,
-                ));
-            }
             let det_refs = det["input_refs"].as_array().into_iter().flatten();
             if mutated_input(mref, det_refs.filter_map(Value::as_str)).is_none() {
                 out.push(defect(
