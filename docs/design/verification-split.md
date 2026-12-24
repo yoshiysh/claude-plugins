@@ -452,6 +452,8 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 形の外の query: `rule`・`premise` に前提を、`goal` に結論の否定を書き分ける。再帰の定義は、要る展開だけを `rule` に書くか、`lean4` で示す。
   - z3 が決められない query: `∀` の規則があると、正しい補題でも前提の確かめで止まることがある。補題に要る項へ具体化して `∀` を外すか、`smt_expressible` を `false` にして `lean4` で示す。
   - `smt-lib` のモデルのまま、`facts` から引いた手法が補題でもポテンシャルの義務でもない性質（`inductive_property` など）: `run-checks` は流さない。表の手法のモデルに作り直す。
+  - 無界の証明を主張するモデルの性質（`lean4`・`isabelle-hol` も）に `inventory_property_ids` が無い: どの性質の証明か決まらないので、証明できても集約で `停止` になり、`unproved_certificates` に載る。素材の無い `lean4` の一般性と `inductive_property` は `check-model` では止まらない。モデルの性質に欄を足す。
+  - 前の版で `成功` と記録した補題: 前提の確かめが無いので数えない。`run-checks` が流し直す。
 - **残る制約**:
   - 規則・前提・結論が出典のものか、出典に無い前提でパラメータの範囲を狭めていないかは機械で決まらない。もっともらしい規則を添えた無関係な補題も形は通る。fm-review の `fidelity` が見る。
   - モデルの性質に `inventory_property_ids` の欄が無ければ、当たる検査は計画の値で決める。
