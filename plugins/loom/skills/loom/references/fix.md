@@ -1,0 +1,38 @@
+# fix の analyze の段を流す
+
+`CLI init --playbook fix` で始めた run の、`analyze` の段の契約と手の流し方。`next`・`record-hand` の欄と段・手の意味は [design.md の「CLI オプションとコマンド」](design.md#cli-オプションとコマンド) が正本で、ここでは写さない。verify の流し方は verify スキルの `SKILL.md` が正本。
+
+## 通し
+
+1. `CLI init --state S --repo R --request Q --goal <goal> --playbook fix [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
+2. 手 1（`skill: { skills: ["locate"] }`）: 調べる対象と観点を下の「分析の設計」の形で `S/out/analyze/design.json` に書き、`record-hand --hand 1` で確定する。
+3. 手 2: `analysis_design` は loom が計算する（`--findings-file` を渡さない）。続く LLM の `audit` が現物に照らして調査範囲を確かめる。
+4. 手 3（`skill: { skills: ["verify"] }`）: goal の再現の基準の症状を verify で動かす。verify の `--state` には loom と同じ S を渡す（verify の台帳は `S/verify/`、証拠は `S/verify/evidence/`、status は `S/out/verify/status.json`）。
+   - 台帳が無い: `VCLI init --state S --repo R --mode symptom` → `VCLI next --state S` を `complete` まで流す（VCLI は verify の `scripts/verify-cli.mjs`）。
+   - 台帳が在る: `VCLI symptom --state S` → `VCLI next --state S`。
+   - status の `symptom` の行（`criterion`・`verdict`・`command`・`evidence[].path`。path は `evidence/…` に正規化される）を読み、分析の担当が下の「既存の分析」を `S/out/analyze/analysis.json` に書く。行ごとに、同じ `command` と、行の証拠を全て `{ base: "run", path: "verify/evidence/…", sha256 }` で持つ `runs` の要素を 1 つ置く。それから `record-hand --hand 3` で確定する。
+   - 症状が起きた（`reproduced`）・起きなかった（`not_reproduced`）・判定できない（`not_applicable`）のどれでも分析の `symptoms` は行の `verdict` を写す。どれになるかで手 4 の後が変わる（下の「未再現の症状」）。
+5. 手 4: `analysis_evidence` は loom が計算する。続く LLM の `audit` が分析の主張を現物に照らし、その後に再現の手が来る。
+6. 合格の後、続く `prd`・`spec`・`test`・`impl` の手 1 の `inputs.analysis` に既存の分析が path と指紋で載る。`prd`・`spec` は症状と食い違う既存の文書（`inputs.update_targets`）を分析に照らして更新し、`test` は再現の基準の症状を落ちるテストに、`impl` は分析の構造（`structure`）を直す場所の手掛かりに使う。照らす先（`versions.basis` と `audit.stage_hand.basis`）は段の data のままで、分析を含まない。
+
+## 契約
+
+- 分析の設計: `{ schema: 1, targets: [R からの相対 path], viewpoints: [観点], refs: [R からの相対 path] }`。対象・観点・現物の参照のどれかが空か、path が絶対か `..` を含むか、R に無ければ層 `analysis` の指摘にする。
+- 既存の分析: `{ schema: 1, behavior: [文], structure: [文], symptoms: [{ criterion, verdict }], runs: [{ command, evidence: [{ base: "repo"|"run", path, sha256 }] }] }`。`base` は R か S からの相対 path の起点。次のどれかで層 `analysis` の指摘にする。
+  - `schema` が 1 でない、`behavior`・`structure` に空でない文が無い、`symptoms` が配列でないか要素に `criterion` か `verdict`（`reproduced`・`not_reproduced`・`not_applicable`）が無い。
+  - `runs` が空、コマンドか証拠が無い、証拠の path が絶対か `..` を含む、ファイルが無いか通常のファイルでない（ディレクトリ）、symlink の実体が起点（R か S）の外にある、`sha256` がファイルと違う。
+  - goal の再現の基準について、verify の status の `symptom` に今の goal の版の行が無いか、行にコマンドか証拠が無い、証拠が S の中の通常のファイルでない（絶対 path は S の中だけ受ける）。
+  - 行と同じ `command` で、行の証拠を全て run 起点の path と合う指紋で持つ `runs` の要素が無い。関係の無い実行や証拠で goal の返しに進まないための照合。
+  - `symptoms` の `verdict` が verify の行と違う。症状の判定は verify の行が正本で、分析の申告は照らすだけ。
+
+## 未再現の症状
+
+層 `analysis` の指摘が無く、goal の再現の基準（`kind: repro`）の verify の行が `not_reproduced` のときだけ、層 `goal` の指摘にする。run は `failed`（`cause: "goal_layer_finding"`）で終わり、goal を直して新しい黒板でやり直す。`not_applicable` の行は返さず、報告の `notes` に開示する。再現の基準でない基準（`invariant`・`numeric`・`none`）では返さない。
+
+## 既知の制約
+
+- 分析が goal に合わせて PRD・仕様をどう更新するかは、`prd`・`spec` の段の担当（LLM）の仕事で、loom は入力として渡すことと、全ての手を通すことだけを確かめる。
+- 証拠の指紋は分析の担当が書く。loom は verify の行とコマンドの文字列と証拠の path・指紋で対応を照らすが、ファイルが verify の実行の後に書き換えられていないかは、verify の記録に指紋が無いので照らさない。
+- 分析の設計と既存の分析は `S/out/analyze/design.json`・`S/out/analyze/analysis.json` だけを受ける。`--target-files`・`--layer-files.analysis` で別の path を渡すと拒む。
+- 合格した `analyze` の照らし直しは、現物の参照の指紋と verify の `symptom` の行を手 2・4 の確定の時の控えで読む（後の段が仕様・実装・verify の status を正当に変えるため）。分析の設計・既存の分析・証拠のファイルは今の版で照らす。
+- mode update の現状の検査と症状（`audit(baseline)`・`verify(symptom)`）は P7 まで残る。`fix` の run はそれらを流さない。
