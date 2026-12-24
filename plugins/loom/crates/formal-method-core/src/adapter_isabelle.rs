@@ -47,6 +47,8 @@ pub enum ProofResult {
     InvalidTarget,
     UnsupportedSyntax,
     ProofFailed,
+    /// 前提が決して成り立たず、何も示していない義務がある（ポテンシャルの候補だけ）。
+    VacuousPremise,
     NoEvidence,
     Timeout,
     NotFinished,
@@ -65,7 +67,7 @@ const RAISE_REQUEST_LIMIT: ReturnTo = ReturnTo {
 };
 const FIX_MODEL: ReturnTo = ReturnTo {
     stage: "model",
-    rerun: "fm-model で証明の本文・対象定理・入力版を直して確定し、status で再開する段を確かめてから流し直す",
+    rerun: "fm-model で証明の本文・対象定理・入力版（ポテンシャルの候補の検査では、候補・遷移・初期条件）を直して確定し、status で再開する段を確かめてから流し直す",
 };
 const FIX_PLAN: ReturnTo = ReturnTo {
     stage: "plan",
@@ -73,7 +75,7 @@ const FIX_PLAN: ReturnTo = ReturnTo {
 };
 const RERUN_CHECKS: ReturnTo = ReturnTo {
     stage: "checks",
-    rerun: "検証器（Isabelle・Lean）の導入と作業場所を確かめ、run-checks を force: true で流し直す",
+    rerun: "検証器（Isabelle・Lean・z3）の導入と作業場所を確かめ、run-checks を force: true で流し直す",
 };
 
 impl ProofResult {
@@ -84,7 +86,9 @@ impl ProofResult {
         match self {
             Proved => None,
             TheoremMissing | StatementMismatch | ProofOmitted | OracleUsed | AxiomAdded
-            | StaleInput | InvalidTarget | UnsupportedSyntax | ProofFailed => Some(FIX_MODEL),
+            | StaleInput | InvalidTarget | UnsupportedSyntax | ProofFailed | VacuousPremise => {
+                Some(FIX_MODEL)
+            }
             Timeout if end.time_limit_hit.as_deref() == Some("依頼元") => {
                 Some(RAISE_REQUEST_LIMIT)
             }
@@ -110,7 +114,7 @@ impl Rejection {
     }
 }
 
-/// `$defs/ProofReport`。定理を証明する検査（Isabelle・Lean）の記録に残す、対象と結果の対応。
+/// `$defs/ProofReport`。証明する検査（Isabelle・Lean、ポテンシャルの候補の z3）の記録に残す、対象と結果の対応。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProofReport {
     pub result: ProofResult,
@@ -677,6 +681,7 @@ mod tests {
             not_started_reason: None,
             stats: ProcessStats::default(),
             proof: None,
+            static_checks: None,
         }
     }
 

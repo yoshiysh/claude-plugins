@@ -1,0 +1,181 @@
+{
+  "model_id": "passes",
+  "formalism": "smt-lib",
+  "states": [],
+  "events": [],
+  "transitions": [],
+  "queries": [
+    "q/passes.smt2"
+  ],
+  "state_machine": {
+    "states": [
+      "loop",
+      "await",
+      "stopped",
+      "done",
+      "final"
+    ],
+    "events": [
+      "ask",
+      "next",
+      "converge",
+      "stop_final",
+      "stop_await",
+      "answer_empty",
+      "answer_decided"
+    ],
+    "initial": "loop",
+    "variables": [
+      {
+        "id": "pass",
+        "sort": "Int"
+      },
+      {
+        "id": "gates",
+        "sort": "Int"
+      },
+      {
+        "id": "contN",
+        "sort": "Int"
+      }
+    ],
+    "transitions": [
+      {
+        "id": "ask",
+        "from": "loop",
+        "to": "loop",
+        "event": "ask",
+        "guard": "(< gates (+ 6 (* 2 contN)))",
+        "updates": [
+          {
+            "var": "gates",
+            "term": "(+ gates 1)"
+          }
+        ]
+      },
+      {
+        "id": "next",
+        "from": "loop",
+        "to": "loop",
+        "event": "next",
+        "guard": "(< pass (* 4 (+ 1 contN)))",
+        "updates": [
+          {
+            "var": "pass",
+            "term": "(+ pass 1)"
+          }
+        ]
+      },
+      {
+        "id": "converge",
+        "from": "loop",
+        "to": "done",
+        "event": "converge",
+        "guard": "true",
+        "updates": []
+      },
+      {
+        "id": "stop_final",
+        "from": "loop",
+        "to": "final",
+        "event": "stop_final",
+        "guard": "true",
+        "updates": []
+      },
+      {
+        "id": "stop_await",
+        "from": "loop",
+        "to": "await",
+        "event": "stop_await",
+        "guard": "true",
+        "updates": [
+          {
+            "var": "gates",
+            "term": "(+ gates 1)"
+          }
+        ]
+      },
+      {
+        "id": "answer_empty",
+        "from": "await",
+        "to": "stopped",
+        "event": "answer_empty",
+        "guard": "true",
+        "updates": []
+      },
+      {
+        "id": "answer_decided",
+        "from": "await",
+        "to": "loop",
+        "event": "answer_decided",
+        "guard": "true",
+        "updates": [
+          {
+            "var": "contN",
+            "term": "(+ contN 1)"
+          },
+          {
+            "var": "pass",
+            "term": "(+ pass 1)"
+          }
+        ]
+      }
+    ],
+    "forbidden": [],
+    "inputs": [],
+    "initial_condition": "(and (= pass 1) (= gates 0) (= contN 0))"
+  },
+  "properties": [
+    {
+      "id": "passes.p",
+      "inventory_property_ids": [
+        "p1"
+      ],
+      "query_ref": "q/passes.smt2",
+      "facts": {
+        "kind": "quantity_bound",
+        "state_space": "unbounded",
+        "certificate": "potential",
+        "smt_expressible": true
+      },
+      "potential": {
+        "bound": "(<= pass (* 4 (+ 1 contN)))",
+        "inequality": "(<= pass (* 4 (+ 1 contN)))",
+        "offsets": [
+          {
+            "state": "loop",
+            "offset": 0
+          },
+          {
+            "state": "await",
+            "offset": 0
+          },
+          {
+            "state": "stopped",
+            "offset": 0
+          },
+          {
+            "state": "done",
+            "offset": 0
+          },
+          {
+            "state": "final",
+            "offset": 0
+          }
+        ],
+        "non_negative": []
+      },
+      "clauses": [
+        {
+          "name": "obligations",
+          "role": "goal"
+        }
+      ],
+      "sanity": [
+        {
+          "query_ref": "q/passes-initial.smt2"
+        }
+      ]
+    }
+  ]
+}

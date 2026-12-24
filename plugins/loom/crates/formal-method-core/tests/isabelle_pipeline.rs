@@ -772,6 +772,7 @@ fn every_other_proof_result_keeps_its_stage_whoever_set_the_limit() {
         ("invalid_target", Some("model")),
         ("unsupported_syntax", Some("model")),
         ("proof_failed", Some("model")),
+        ("vacuous_premise", Some("model")),
         ("stale_result", Some("checks")),
         ("no_evidence", Some("checks")),
         ("not_finished", Some("checks")),
