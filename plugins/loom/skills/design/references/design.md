@@ -229,3 +229,9 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - **置き場。** `submitArch` は `L.arch.alternatives` に入れ、`renderDesign` が `_architecture.md` の「方式の対案」の表に描く。`ledgerProblems` は台帳の形を確かめる。契約（`design.json`）には載せず、`design_hash` と `version` にも入れない。
 - **不確かさ。** arch の各単位は `uncertainty`（ledger の `UNCERTAINTY`: `high`・`medium`・`low`）を必ず持ち、`high`・`medium` は `uncertain_about`（何が分からないか）が空でない。`low` は空でよい。`unitFields`・`design_hash`・契約の `version` に入れない（付け替えでテストと実装を古いと判じさせない）。契約の単位の欄としては持つ（`DESIGN_SCHEMA`）。閉集合は design の core（`submitArch`）が `checkArch` の ctx に渡し、役へは CLI が query の入力 `uncertainty_levels` で渡す（役の指示に写さない）。
 - **起動数。** 増やさない。arch の波は architect の 1 行のまま（`alternatives.test.mjs`）。
+
+## 仕様の ID を受け持つ（loom-playbook の変わるもの 17）
+
+- `init --spec <file>` で仕様の ID（`specIdsOf`）を台帳の `spec_ids` に写す。`coverIdsOf` は仕様の ID と、goal の基準のうち `kind` が `invariant`・`repro` のもの（`pins`・`repros` の規則が読む）を返す。`--spec` が無ければ今の goal の基準・制約（無ければ goal の項目）を返す（旧 mode）。
+- 仕様の run では、方式設計の query が `spec_ids`、詳細設計の query が `cases_in_test: true` を持ち、`checkSpec` は `cases`・`partitions` が空でない詳細設計を拒み、code の単位にケースを求めない。ケースは test のテストの設計が持つ。
+- 機械検査 `design_spec` は `check-spec` が出す: 受け持ちの無い仕様の ID と、ID の形をしているが仕様に無い `covers` を指摘（層 `design`）にする。

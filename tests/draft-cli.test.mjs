@@ -56,17 +56,19 @@ function drafted(t, seed) {
 
 // ---------------- init ----------------
 
-test('init は前段（triage・flow・settle）が complete でなければ何も書かずに拒む', (t) => {
+// 仕様の段（plan に仕様書がある）は flow の後。PRD の段は flow を通らない（tests/loom-p5-integration.test.mjs）。
+const SPEC_DOCS = [{ key: 'specifications/auth' }]
+test('init は前段（triage・flow・settle）が complete でなければ何も書かずに拒む（仕様の段）', (t) => {
   for (const which of ['triage', 'flow', 'settle']) {
-    const ctx = setup(t, { complete: { [which]: false } })
+    const ctx = setup(t, { docs: SPEC_DOCS, complete: { [which]: false } })
     const r = init(ctx)
     assert.equal(r.code, 2)
     assert.match(r.err, new RegExp(`${which} が complete でない`))
     assert.equal(status(ctx), null)
   }
 })
-test('init は flow が数えた裁定の台帳の版が今の SETTLE_RESOLUTIONS と違えば拒む（照合の連鎖）', (t) => {
-  const ctx = setup(t, { digest: 'rd-2', flowDigest: 'rd-1' })
+test('init は flow が数えた裁定の台帳の版が今の SETTLE_RESOLUTIONS と違えば拒む（照合の連鎖・仕様の段）', (t) => {
+  const ctx = setup(t, { docs: SPEC_DOCS, digest: 'rd-2', flowDigest: 'rd-1' })
   const r = init(ctx)
   assert.equal(r.code, 2)
   assert.match(r.err, /flow の再計数が先/)

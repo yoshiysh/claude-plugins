@@ -1,11 +1,11 @@
 // design の CLI（references/design.md）。方式設計（arch）と詳細設計（spec）の波を流し、out/design/design.json を書く。
 // 台帳・契約・描画ファイルは ledger の openLedger・readContract だけで読み書きする（INV-2・INV-3）。
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, DEFAULT_CONFIG, uncertaintyLevels, applyExperimentResults, applyRework, arr, decide, designContractOf, ledgerProblems, newLedger,
+  C, DEFAULT_CONFIG, designSpecFindings, specIdsOf, specMode, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
   ARCH_KEY, attachedDoc, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
@@ -16,7 +16,8 @@ const DESIGN_FILE = 'design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'input', 'target', 'baseline', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'input', 'target', 'spec', 'baseline', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  'check-spec': ['state', 'spec', 'out'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
@@ -30,7 +31,7 @@ const FLAGS = {
   hint: ['state', 'text'],
   status: ['state'],
 }
-const REPEAT = new Set(['input', 'target', 'unit', 'cause'])
+const REPEAT = new Set(['input', 'target', 'spec', 'unit', 'cause'])
 
 const fail = (message, extra) => new LedgerError(message, extra)
 function parse(command, argv) {
@@ -89,6 +90,8 @@ function archInputsOf(L) {
   const out = [...arr(L.inputs)]
   if (L.mode === 'update') for (const t of arr(L.targets)) if (!out.includes(t)) out.push(t)
   if (L.baseline && !out.includes(L.baseline)) out.push(L.baseline)
+  // init --spec の仕様ファイル（spec_ids の path）。--input に重ねて渡さなくても architect・unit_designer が本文を読める。
+  for (const x of arr(L.spec_ids)) if (x.path && !out.includes(x.path)) out.push(x.path)
   return out
 }
 
@@ -138,6 +141,30 @@ function loadGoalContract(stateArg) {
   return goal
 }
 
+function readableFiles(list, flag) {
+  return arr(list).map((p) => {
+    const abs = path.resolve(p)
+    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`${flag} が読めない: ${abs}`)
+    return abs
+  })
+}
+
+// ---------------- check-spec（機械検査 design_spec） ----------------
+// 完了した設計の契約（out/design/design.json）を仕様に照らす。--spec を渡さなければ init の --spec を使う（仕様が変わったら渡し直す）。
+// --out には loom の --findings-file に渡す指摘の配列を書く。
+function cmdCheckSpec(o) {
+  const stateArg = need(o, 'state')
+  const design = readContract(stateArg, KIND.DESIGN)
+  if (!design) throw fail('設計の契約（out/design/design.json）が無い（先に設計を完了する）')
+  let specIds
+  if (o.spec !== undefined) specIds = specIdsOf(readableFiles(o.spec, '--spec'))
+  else specIds = arr(ledgerOf(o).load(validate).spec_ids)
+  if (!specIds.length) throw fail('仕様の ID が無い（--spec で仕様を渡すか、init に --spec を渡す）')
+  const findings = designSpecFindings(design, specIds)
+  if (o.out !== undefined) writeFileSync(path.resolve(o.out), `${JSON.stringify(findings, null, 2)}\n`)
+  return { ok: true, check: 'design_spec', spec_ids: specIds.map((x) => x.id), findings }
+}
+
 // ---------------- init ----------------
 function cmdInit(o) {
   const stateArg = need(o, 'state')
@@ -158,6 +185,10 @@ function cmdInit(o) {
     if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--target が読めない: ${abs}`)
     return abs
   })
+  // 仕様（spec の段の生成物）。渡すと単位の covers は仕様の ID になり、ケースはテストの設計へ移る。渡さなければ旧 mode（goal の基準）。
+  const specFiles = readableFiles(o.spec, '--spec')
+  const specIds = specIdsOf(specFiles)
+  if (specFiles.length && !specIds.length) throw fail(`--spec に仕様の ID の宣言行が無い: ${specFiles.join(', ')}`)
   let baseline = null
   if (o.baseline !== undefined) {
     const abs = path.resolve(o.baseline)
@@ -172,11 +203,11 @@ function cmdInit(o) {
 
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, roles, config })
+    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, roles, config, specIds })
     H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'design-cli.mjs')
-    return { ok: true, state: path.resolve(stateArg), goal_version: goal.version }
+    return { ok: true, state: path.resolve(stateArg), goal_version: goal.version, ...(specIds.length ? { spec_ids: specIds.map((x) => x.id) } : {}) }
   })
 }
 
@@ -432,7 +463,8 @@ function cmdQuery(o) {
           inputs: {
             ...base,
             input_paths: archInputsOf(L),
-            cover_ids: coverIds(L.goal),
+            cover_ids: coverIdsOf(L),
+            ...(specMode(L) ? { spec_ids: L.spec_ids.map((x) => x.id) } : {}),
             uncertainty_levels: uncertaintyLevels(),
             repro_ids: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
             test_design: testDesignInput(stateArg),
@@ -454,6 +486,7 @@ function cmdQuery(o) {
             architecture: path.join(docsDir, ARCH_KEY),
             input_paths: archInputsOf(L),
             premise_paths: premisePathsOf(L),
+            cases_in_test: specMode(L),
             baseline: L.baseline,
             previous: u.design_hash ? path.join(docsDir, `${u.id}.md`) : null,
             causes: arr(u.causes),
@@ -503,7 +536,7 @@ function cmdSubmit(o) {
       if (P.step === 'arch') {
         const ps = result === null
           ? [NO_RESULT]
-          : submitArch(L, result, { coverIds: coverIds(L.goal), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
+          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
         if (ps.length) {
           return reject(ps, () => {
             L.arch_tries = (L.arch_tries || 0) + 1
@@ -720,7 +753,7 @@ function cmdStatus(o) {
 
 const COMMANDS = {
   init: cmdInit, next: cmdNext, ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
-  rework: cmdRework, experiment: cmdExperiment, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
+  'check-spec': cmdCheckSpec, rework: cmdRework, experiment: cmdExperiment, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
 }
 
 export function main(argv) {

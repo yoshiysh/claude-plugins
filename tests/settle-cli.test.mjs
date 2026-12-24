@@ -26,7 +26,8 @@ function setup(t, o = {}, limit = 5) {
 const put = (d, name, v) => { const p = path.join(d, name); writeFileSync(p, JSON.stringify(v)); return p }
 const internal = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'internal', value: 'v', why: '整合', cycle: 0 })
 const hold = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'hold', cycle: 0, hold: { rule: '保留', issue_draft: '', item_ids: ['I1'] } })
-const question = (id = 'RS-1', open = 'O-T1') => ({ id, about: { open }, ruling: 'question', cycle: 0, question: { header: 'h', text: 'どちら？', searched: '' }, options: [{ label: 'a', description: '', flow_effect: '', flow_refs: [] }] })
+const ADVICE = { has_recommendation: true, recommendation: 'a', evidence: 'docs/x.md:3 の既定', risk: '外れると保存先を移す手間' }
+const question = (id = 'RS-1', open = 'O-T1', advice = ADVICE) => ({ id, about: { open }, ruling: 'question', cycle: 0, question: { header: 'h', text: 'どちら？', searched: '' }, options: [{ label: 'a', description: '', flow_effect: '', flow_refs: [] }], ...(advice === null ? {} : { advice }) })
 // 結果を書き、ingest する。
 const ingest = (ctx, list) => {
   const r = run('ingest', '--state', ctx.state, '--result', put(ctx.d, 'r.json', { resolutions: list }))
@@ -146,10 +147,8 @@ test('停止規則: 検証を通った問いは回答待ちで止まる（再開
   assert.equal(status(ctx).gates, 1)
   assert.deepEqual(status(ctx).questions.map((x) => x.id), ['RS-1'])
   const q1 = status(ctx).questions[0]
-  assert.equal(q1.has_recommendation, false, '裁定の役に推奨の欄が無いので推奨なし（理由つき）')
-  assert.match(q1.recommendation, /^推奨なし（裁定の役の出力に推奨の欄が無く/)
-  assert.match(q1.evidence, /resolutions\.json の RS-1/)
-  assert.notEqual(q1.risk, '不明')
+  assert.deepEqual({ ...q1, id: undefined, text: undefined }, { ...ADVICE, id: undefined, text: undefined }, '裁定の役が出した推奨の 4 欄が status の問いに載る')
+  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS).resolutions[0].advice, undefined, '契約の裁定には推奨を書かない')
   // 上限 1: 初回の波で落ち、再試行（最後の周）で問いが通っても、回答のあとの再開に使える周が無いので問わない。
   const last = setup(t, {}, 1)
   ingest(last, [question()])
@@ -287,4 +286,118 @@ test('種類が変わった裁定は連続失敗を引き継がない（問い�
   assert.equal(item(ctx, 'RS-1').reason, 'unordered_hold')
   assert.equal(item(ctx, 'RS-1').fails, 1)
   assert.equal(status(ctx).stopped, null)
+})
+
+// ---------------- S9-2: answer で再開する ----------------
+const counters = (ctx) => {
+  const st = status(ctx)
+  return { rounds: st.rounds, gates: st.gates, bundles: st.bundles, fails: Object.fromEntries(st.items.map((x) => [`${x.kind}:${x.id}`, x.fails])) }
+}
+const answerCmd = (ctx, rows, ...extra) => run('answer', '--state', ctx.state, '--answers', put(ctx.d, 'a.json', { answers: rows }), ...extra)
+const holdStop = (t, limit = 5) => {
+  const ctx = setup(t, {}, limit)
+  ingest(ctx, [hold()])
+  answer(ctx)
+  ingest(ctx, [hold()])
+  assert.equal(answer(ctx, { 'I-resolution-RS-1': 'value_as_method' }).json.cause, 'hold_failed')
+  return ctx
+}
+
+test('推奨の 4 欄: 欠けた推奨・options に無い推奨は何も書かずに拒む。推奨なしは理由つきで通る', (t) => {
+  const ctx = setup(t)
+  assert.equal(ingest(ctx, [question('RS-1', 'O-T1', null)]).code, 2)
+  const bad = ingest(ctx, [question('RS-1', 'O-T1', { ...ADVICE, recommendation: 'z' })])
+  assert.equal(bad.code, 2)
+  assert.match(bad.err, /options のどれとも一致しない/)
+  assert.equal(status(ctx).phase, 'rule')
+  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS), null)
+  const none = { has_recommendation: false, recommendation: '推奨なし（候補の差を決める根拠が入力に無い）', evidence: 'triage の open', risk: '保存先が決まらない' }
+  assert.equal(ingest(ctx, [question('RS-1', 'O-T1', none)]).code, 0)
+  answer(ctx)
+  assert.equal(status(ctx).questions[0].recommendation, none.recommendation)
+})
+
+test('answer（問いの停止 = Resume）: 回答を問いの裁定に写し、周を 1 つ使って complete まで進む', (t) => {
+  const ctx = setup(t, {}, 3)
+  ingest(ctx, [question()])
+  answer(ctx)
+  const before = counters(ctx)
+  assert.equal(answerCmd(ctx, []).code, 2, '欠けた問いは拒む')
+  assert.equal(answerCmd(ctx, [{ id: 'RS-1', text: 'a' }, { id: 'RS-9', text: 'x' }]).code, 2, '知らない id は拒む')
+  assert.deepEqual(counters(ctx), before, '拒んだら何も書かない')
+  const a = answerCmd(ctx, [{ id: 'RS-1', text: 'a にする' }])
+  assert.equal(a.code, 0, a.err)
+  assert.equal(a.json.by, 'user')
+  const after = counters(ctx)
+  assert.deepEqual(after, { ...before, rounds: before.rounds + 1 })
+  assert.equal(readContract(ctx.state, KIND.SETTLE_RESOLUTIONS).resolutions[0].answer, 'a にする')
+  const b = run('begin', '--state', ctx.state)
+  assert.equal(b.json.stop, 'complete', JSON.stringify(b.json))
+})
+
+test('answer（hold_failed = RulingAnswer）: 落ちた項目だけ連続失敗を 0 にし、次の周の resolver に answer の指定を渡す。実際の数を前後で比べる', (t) => {
+  const ctx = holdStop(t)
+  const st = status(ctx)
+  assert.deepEqual(st.questions.map((x) => x.id), ['RS-1'])
+  assert.equal(st.questions[0].has_recommendation, false)
+  const before = counters(ctx)
+  assert.equal(before.fails['resolution:RS-1'], 2)
+  const a = answerCmd(ctx, [{ id: 'RS-1', text: '保存先は既定のまま' }])
+  assert.equal(a.code, 0, a.err)
+  const after = counters(ctx)
+  assert.deepEqual(after, { ...before, rounds: before.rounds + 1, fails: { ...before.fails, 'resolution:RS-1': 0 } })
+  assert.equal(status(ctx).stopped, null)
+  const b = run('begin', '--state', ctx.state).json
+  assert.equal(b.step, 'resolver')
+  assert.deepEqual(b.orders.map((x) => [x.id, x.order, x.answer]), [['RS-1', 'answer', '保存先は既定のまま']])
+  assert.equal(ingest(ctx, [internal()]).code, 0)
+  assert.equal(answer(ctx).json.stop, 'complete')
+})
+
+test('answer（converted_failed）も同じ形で再開できる。hold の裁定も answer の指定なら静的に落ちない', (t) => {
+  const bad = { 'I-resolution-RS-1': 'decidable' }
+  const c = setup(t, {}, 5)
+  ingest(c, [question()]); answer(c, bad)
+  ingest(c, [question()]); answer(c, bad)
+  ingest(c, [hold()])
+  assert.equal(answer(c, { 'I-resolution-RS-1': 'value_as_method' }).json.cause, 'converted_failed')
+  assert.equal(answerCmd(c, [{ id: 'RS-1', text: '次の段で決める' }]).code, 0)
+  ingest(c, [hold()])
+  assert.notEqual(item(c, 'RS-1').reason, 'unordered_hold')
+})
+
+test('周の上限に達した裁定の停止は、問いを返さず answer も拒む（SRetry）', (t) => {
+  const ctx = setup(t, {}, 1)
+  ingest(ctx, [hold()]); answer(ctx)
+  ingest(ctx, [hold()])
+  assert.equal(answer(ctx, { 'I-resolution-RS-1': 'value_as_method' }).json.cause, 'hold_failed')
+  assert.deepEqual(status(ctx).questions, [])
+  assert.match(status(ctx).stopped.reasons.join(' '), /再開に使える周が無い/)
+  assert.equal(answerCmd(ctx, [{ id: 'RS-1', text: 'x' }]).code, 2)
+})
+
+test('自律判断（--by judgment）は --ref が要り、利用者の回答と分けて記録する。cycle_limit と stateDir の中の回答は拒む', (t) => {
+  const ctx = holdStop(t)
+  assert.equal(answerCmd(ctx, [{ id: 'RS-1', text: 'x' }], '--by', 'judgment').code, 2)
+  assert.equal(answerCmd(ctx, [{ id: 'RS-1', text: 'x' }], '--by', 'user', '--ref', 'r').code, 2)
+  const inside = run('answer', '--state', ctx.state, '--answers', path.join(ctx.state, 'a.json'))
+  assert.equal(inside.code, 2)
+  const a = answerCmd(ctx, [{ id: 'RS-1', text: '既定' }], '--by', 'judgment', '--ref', 'judgment:J-1')
+  assert.equal(a.code, 0, a.err)
+  assert.deepEqual([a.json.by, a.json.ref], ['judgment', 'judgment:J-1'])
+  const lim = setup(t, {}, 2)
+  const bad = { 'I-resolution-RS-1': 'insufficient_grounds' }
+  for (let i = 0; i < 3; i++) { ingest(lim, [internal()]); answer(lim, bad) }
+  assert.equal(status(lim).stopped.cause, 'cycle_limit')
+  assert.equal(answerCmd(lim, [{ id: 'RS-1', text: 'x' }]).code, 2)
+})
+
+test('推奨の 4 欄は、後の周で書き直した問いにも載る（契約に書いた行の digest に結ぶ）', (t) => {
+  const ctx = setup(t, {}, 3)
+  ingest(ctx, [question()])
+  answer(ctx, { 'I-resolution-RS-1': 'decidable' })
+  ingest(ctx, [question()])
+  assert.equal(answer(ctx).json.cause, 'question')
+  const q = status(ctx).questions[0]
+  assert.deepEqual([q.has_recommendation, q.recommendation, q.evidence, q.risk], [ADVICE.has_recommendation, ADVICE.recommendation, ADVICE.evidence, ADVICE.risk])
 })

@@ -10,7 +10,7 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 | `references/design.md` | この文書 |
 | `scripts/roles.json` | `test_writer` 1 役（`sonnet` / `high` / `context_tokens: 1000000`） |
 | `test-run.js`（未公開の間は `scripts/`、公開後は plugin の `workflows/`） | Workflow source（`meta.name: 'test-run'`）。`<ledger-checks>`・`<wave-loop>` の正本写し、`WRITE_SCHEMA`・`shapeProblems` と `test_writer` の手引き |
-| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
+| `scripts/test-core.mjs` | 台帳を読み書きしない処理（`testDesignProblems`・`caseDesignProblems`・`testDesignContract`・`syncDesign`・`testsTodo`・`submitWrite`・`applyRework`・`questionsOf`・`decide`・`statusOf`・`ledgerProblems`） |
 | `scripts/test-cli.mjs` | CLI（`design`・`init`・`next`・`ingest`・`claim`・`query`・`submit`・`rework`・`answer`・`dismiss`・`config`・`hint`・`status`）。`openLedger`・`readContract`・`hashFiles`・`outsideChanges` を使う |
 | `scripts/test-harness.mjs`・`scripts/*.test.mjs` | 単体・通しテスト |
 
@@ -29,7 +29,7 @@ loom の S6（Issue #281）のうち、実装より先にテストを書く段�
 
 loom の playbook は、段 `test` を段 `impl`（実装の設計を作る）より先に流す。テストの設計を、実装の設計を待たずに固定するための契約（Issue #414）。
 
-- **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。
+- **書く口。** `design` が `--file` の JSON を照らし、`out/test/design.json`（`TEST_DESIGN`）と単位の文書の添付 `docs/<id>.md` を書く。照合は `testDesignProblems` の 1 か所。`--spec`（繰り返し可）を渡すと、`covers` に挙げられる id に仕様の ID（`specIdsOf`）を足す。goal の基準も残すので、振る舞い不変・再現の基準と旧い呼び出しはそのまま通る。
   - 単位とファイルの割り当て（`id`・`tests`・`covers`・`pins`・`repros`）の規則は ledger の `unitFileProblems` にあり、方式設計の照合も同じものを呼ぶ。振る舞い不変の基準には `pins` を持つ単位、再現の基準には `repros` を持つ単位が要る。
   - `repros` を求める再現の基準は、design と同じ `reproIds`（症状が起きたと確かめたもの）。確かめていない再現の基準は、`covers` に挙げられるが `repros` は持てない。
   - `test_uses` には、どの単位も持たない既存のファイルも挙げられる。どの単位の `tests` にも repo にも無いファイルは拒む。
@@ -565,3 +565,19 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 ## 問いの推奨（#379）
 
 `questions` の各項は ledger の推奨の 4 欄（`recommendation`・`has_recommendation`・`evidence`・`risk`。api.md「問いの推奨」）を持つ。`attempts:<unit>` は `advice`、差し戻し上限の `rounds:*` は `noAdvice`。状態も停止の条件も増やさない（status の `questions` の欄が増えるだけ）。欠く台帳は拒む（移行は書かない）。
+
+## テストの設計（loom-playbook の変わるもの 17）
+
+仕様の ID を受け持つ run では、ケースは design の詳細設計でなくテストの設計が持つ。テストの設計は JSON で、形は次のとおり（正本は `test-core.mjs` の `caseDesignProblems`）。
+
+```json
+{
+  "schema": "loom.test_design/1",
+  "partitions": [{ "spec_id": "SP-N-1", "name": "count", "values": ["0", "1", "100", "101", "non_integer"] }],
+  "cases": [{ "id": "TC-1", "spec_ids": ["SP-N-1", "SP-N-2"], "covers": ["count=0"], "condition": "件数 0", "expect": "終了状態 2" }]
+}
+```
+
+- 仕様の ID は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（`[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-<数>`）。本文の行頭の参照（「PR-AUTH-001 を実現する」）・表・コードフェンスの中は読まない。loom の `design-evidence.mjs` の `SPEC_ID` と design の `specIdsOf` と同じ形で、INV-1 のため各スキルに写しを置く（ledger の api.mjs が出せば寄せる）。
+- `check-design` は形・仕様との対応・分け方の網羅を照らす。設計者が宣言した分け方だけを覆っても、宣言から落ちた境界（例 101）は照らせない。その抜けは独立の audit が仕様から必要なケースを導いて比べる（限界）。
+- `init --test-design` は設計を台帳に写し、`query` が単位の `covers` と `spec_ids` の交わるケースを `inputs.cases` で渡す。渡さない旧 mode の `query` は `cases` を持たない。

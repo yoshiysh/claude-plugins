@@ -877,7 +877,9 @@ export const DRAFT_STATUS_SCHEMA = statusSchema({
   audited_digest: orNull(text),
   resolutions_digest: orNull(text),
   integrity: list(str),
-})
+  // 段の run（init --stage）の段。loom が別の段の status を拒むのに読む。段を持たない run と旧い status は欄を持たない（null も受ける）。
+  stage: orNull({ type: 'string', enum: ['prd', 'spec'] }),
+}, ['stage'])
 
 // 黒板の run の契約（ledger の references/api.md「run の記録」）。dir の run は持ち主の名前でないので、スキルの writeContract では書けない。
 // 書くのは runlog.mjs の writeRunContract だけ（runlog: true）。どちらも 2 つの形の anyOf にし、欄の組（試行の有無・束縛の有無）を形ごとに閉じる。

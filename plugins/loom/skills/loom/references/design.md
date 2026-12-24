@@ -62,8 +62,8 @@
 `impl` の手 2 で、仕様の印の付いた ID ごとに設計の単位・性質・fm-run の証拠が揃っているかを loom が照らす。
 
 1. 精緻化の要る印は仕様の書き手が付ける。行頭か、箇条書き（`-`・`*`）・見出し（`#`〜`######`）の記号の直後に ID を書き、その直後に `[状態遷移]`・`[組み合わせ]`・`[不変条件]` のどれかを置く（例 `#### SP-PAY-001 [不変条件] 返金`）。ID は大文字英数字の区画をハイフンでつなぎ、連番で終える（`RF-1`・`SP-PAY-001`）。印を含むのにこの形で読めない行（表の行・番号付きリスト・太字の ID・題の後の印・印に触れるだけの文など）は照らさず、全ての行の path と行番号を報告の notes に未検査と開示する（合否は変えない）。印の付いた ID も読めない印も無ければ fm-run を流さず指摘 0 件とし、理由を notes に残す。
-2. fm-run の対象は、仕様のファイルと、その ID を受け持つ単位の文書 `out/design/docs/<単位>.md` の 2 つにする。性質の出典（quote）は仕様のその ID の宣言行（印の付いた行）から取る。宣言が見出しなら、その項目の本文（次の見出しの形の行か次の印付きの宣言行の直前まで。コードフェンスの中の `# …` の行でも終わる）に丸ごと収まる出典でもよい。範囲より後ろの本文を使うときは、宣言行を含む span を出典にする。それ以外の、span が宣言行を含まない証拠（ID を参照するだけの別の行の証明）は通らない。
-3. 対応表は手 1 の対象の JSON（`schema: "loom.design_trace/1"`、`rows: [{ spec_id, unit, property, evidence, design_hash }]`）。`evidence` は fm-run の stateDir で、絶対パスか、対応表のファイルがあるディレクトリからの相対パスで書く（fm-run の相対の stateDir は作業ディレクトリ基準なので、そのまま写せない）。`design_hash` は run の `out/design/design.json` の単位から写す。同じ `spec_id`・`unit`・`property` の行を重ねると block にする。`rows` が配列でないか行が object でなければ block にする。設計は表に書かず、loom は run の黒板の design.json と添付（方式の文書と単位の文書の `files` の hash）だけを使う。証拠の検査の入力と結果、設計と文書が変わると検査の版が変わる。
+2. fm-run の対象は、仕様のファイルと、その ID を受け持つ単位の文書 `out/design/docs/<単位>.md` の 2 つにする。fm-run を呼ぶときは loom の stateDir を絶対 path で渡し、証拠の stateDir を黒板の `<loom の stateDir>/out/fm-run/<run_id>` に置かせる（作業ツリーの `.formal-method` に置かせない）。性質の出典（quote）は仕様のその ID の宣言行（印の付いた行）から取る。宣言が見出しなら、その項目の本文（次の見出しの形の行か次の印付きの宣言行の直前まで。コードフェンスの中の `# …` の行でも終わる）に丸ごと収まる出典でもよい。範囲より後ろの本文を使うときは、宣言行を含む span を出典にする。それ以外の、span が宣言行を含まない証拠（ID を参照するだけの別の行の証明）は通らない。
+3. 対応表は手 1 の対象の JSON（`schema: "loom.design_trace/1"`、`rows: [{ spec_id, unit, property, evidence, design_hash }]`）。`evidence` は fm-run の stateDir（fm-run が返す絶対 path の `state_dir`）で、絶対パスか、対応表のファイルがあるディレクトリからの相対パスで書く（fm-run の相対の stateDir は作業ディレクトリ基準なので、そのまま写せない）。`design_hash` は run の `out/design/design.json` の単位から写す。同じ `spec_id`・`unit`・`property` の行を重ねると block にする。`rows` が配列でないか行が object でなければ block にする。設計は表に書かず、loom は run の黒板の design.json と添付（方式の文書と単位の文書の `files` の hash）だけを使う。証拠の検査の入力と結果、設計と文書が変わると検査の版が変わる。
 4. 差し戻し: 指摘は design 層の block になる。path は問題の種類で決まり、対応表の行の問題（単位の文書を照らせないときを含む）は対応表、run の設計を照らせない問題は仕様、対応表が無い問題は方式の文書、証拠の問題は単位の文書を指す。やり直す先は path でなく `rework` で決まる。返り値の `design_trace.rework`（`{ arch, units, causes }`）をそのままファイルに書いて `design rework --state <stateDir> --file <file>` に渡すと、原因の単位と依存元だけがやり直しになる。単位に帰せない問題（表・行・設計・方式の文書の欠け）は `arch: true` にする。
 5. 未証明（反例・未完了・`検証済み` でない・sanity の失敗・古い証拠）も block として手 1 に戻す。同じ指摘が続けば、段の停滞と probe の経路（[差し戻しと周の上限](#差し戻しと周の上限)）で手段を切り替える。
 
@@ -125,7 +125,7 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 
 **既知の制約。**
 
-- 戻した `prd`・`spec` の手を実行するスキル（triage・flow・settle・draft）は P5 まで無い。`next` は手 1 を返すだけなので、呼び手は `record-hand --insufficient-evidence` で `blocked` にして報告するか、`--cancel` で終える。
+- `prd`・`spec` の手を実行する triage・flow・settle・draft は plugin loom の内部スキルとして収録した（triage は `--stage` で段ごとに分け、flow は `spec` の段だけで流す）。settle と draft は plan の文書が要求文書だけの段（`prd`）では FLOW を読まない。ただし triage・settle・draft の契約はまだ段を鍵にした置き場でなく、同じ黒板で `spec` の段の triage が `prd` の段の契約を上書きする（並べ直しで `prd` に戻るときは triage から流し直す）。
 - `test` の段の手 4 の `before` は、黒板に 1 つの実装前の写しで流す。並べ直しで入り直しても写しは変わらない。写しが無いまま実装が始まった黒板では `blocked` で止まる。残る限界は verify の [段の実装の前の実行](../../verify/references/design.md#段の実装の前の実行) が持つ。
 - 外した段を戻すとき、その段の照らす先が黒板にあるかは照らさない。照らす先の無い段では、文書の不一致の指摘が全て follow-up になり、合格を止めない。
 - 指摘の無い外した段は、上流を並べ直しても外したまま残る。直した上流に照らされないまま `complete` になり得る。外した段と理由は報告に出る。

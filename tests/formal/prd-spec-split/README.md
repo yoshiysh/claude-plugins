@@ -150,7 +150,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 | 2 | 未回答の人間判断（`openHuman`、:129）→ `needs_input` | `UserRoutes`（retro の `goal`・`human`）、Env の `cycles#` | 再開できない（`hp` = `none`）。回答の往復はモデルの外 |
 | 3 | 保留中の rework | Env の `RetroNext` の rework 辺 | 差し戻しの再 draft。`cycles` +1 |
 | 4 | 子スキルの停止（`halted_skill`）→ `answer`・`config` → `next` | `Continue`（audit の `limit`・`ni_other`、起動数の上限）、`RulingAnswer`（settle の hold・変換した問いの停止）、`Resume`（settle の問い） | 戻っても `runs`・`cycles`・`auditSteps`・`gates`・版を保つ（`StopReturnKeeps`）。`sc` は `Resume`・`RulingAnswer` だけ +1 |
-| 5 | goal・mode の並び（静的） | `Triage` → `GoalRun` → `Flow0` → `Settle` → `Probe` → `AfterProbe` → `Pose` → `Flow` → `Recount` → `Draft` → audit → retro → `Save` | 検査落ちの再起動は `MaxCheckRework` まで。前段の順は設計文書では goal → triage（決定 15）だが、モデルは `Triage` → `GoalRun` のままで食い違う（起動数の上界は順序に依らない。S9 で直す）。decide の goal の再照合 `route:`・`baseline:` はモデルの外 |
+| 5 | goal・mode の並び（静的） | `GoalRun` → `Triage` → `Flow0` → `Settle` → `Probe` → `AfterProbe` → `Pose` → `Flow` → `Recount` → `Draft` → audit → retro → `Save` | 検査落ちの再起動は `MaxCheckRework` まで。前段の順は goal → triage（設計文書の決定 15。`D_GoalFirst`）。decide の goal の再照合 `route:`・`baseline:` はモデルの外 |
 | 完了 | `complete`（loom.md:319 の受け取り） | `Save` | `complete` と、検証不能だけの `ni_upper` は進める。後者は一覧を報告に載せる。draft が repo の受け持ちファイルと INDEX に直接書く（implement と同じ） |
 
 再開できない停止（`hp` = `none`）: settle の周の上限、前段の検査落ちの上限、`Pose`・`Recount` の周の上限、表に無い符号、audit の `blocked`（`SKILL.md` の手順 3 で `blocked` は終了）、retro の `goal`・`human`、Env の loom の周の上限。
@@ -163,6 +163,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 | `I5_CyclesBounded` / `I4_GatesBounded` | loom の周の上限（`MaxCycles`）。質問の停止の数の上限は `sc` の上限から導く（`MaxGates` = `MaxSettleCycles` を置き、門の条件 `GateOpen` は無い） |
 | `RunsBounded` | `runs` ≦ `MaxRuns`。再開・裁定の後も破れない。`MaxRuns` − 1 では破れる（tightness） |
 | `StopReturnKeeps` | 止まった状態から戻る遷移は数えた値を持ち越す。`sc` は回答の再開・裁定の答えだけ +1 |
+| `D_GoalFirst` | goal は最初の起動で、triage の波は goal の 1 回と自分の検査落ちの再起動の後にだけある（`Init` の `phase` = `"goalrun"`）。変異 `triage_first`（triage → goal の旧い順）が破る |
 | `D_HaltOnlyWhenStopped` | 戻り先は停止中にだけある |
 | `AuditStopsRespected` | audit の `limit`・`ni_other`・`blocked` を飛ばして先へ進まない |
 | `D_UnverifiedReported` | 検証不能だけの版を保存したら、一覧を報告に載せる（loom.md:319） |
@@ -180,8 +181,8 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 
 | 遷移 | 文書の呼び出し点 | runs |
 |---|---|---|
-| `Triage` | 前段の `triage` の波。検査落ちの再起動は `MaxCheckRework` まで（周を使わない）。超えたら `needs_input`（再開できない） | +1 |
-| `GoalRun` | 前段の `goal` | +1 |
+| `GoalRun` | 前段の `goal`（最初の起動） | +1 |
+| `Triage` | 前段の `triage` の波（goal の後）。検査落ちの再起動は `MaxCheckRework` まで（周を使わない）。超えたら `needs_input`（再開できない） | +1 |
 | `Flow0` | 初稿の `flow` の波。`Triage` と同じ再起動 | +1 |
 | `Settle` | `settle` の波（resolver 1 体） | +1 |
 | `Probe` | probe 1 回（undecided は不合格） | +1（未検証があるとき） |
@@ -245,6 +246,6 @@ kill の判定は `check.sh` と同じ（cfg の検査対象をその性質だ�
 ### 限界
 
 - 方針・要求層の指摘への回答の往復と、loom の `cycles#` の答えによる周の延長、goal の再照合（`route:`・`baseline:`）は、モデルに無い。retro が `goal`・`human` へ返して `needs_input` で止まる。
-- 前段の順は goal → triage（設計文書の決定 15）。モデルは `Triage` → `GoalRun` → `Flow0` のままで食い違うが、前段の各段の起動数は段ごとに閉じており（goal 1、triage・初稿の flow は各 1 + 検査落ちの再起動 `R` 以下）、和は順序に依らない。S9 で直す（設計文書の「S8b で分かったこと」）。
+- 前段の順は goal → triage（設計文書の決定 15）。モデルは `GoalRun` → `Triage` → `Flow0` の並びで、`D_GoalFirst` が順序を固定する。前段の各段の起動数は段ごとに閉じており（goal 1、triage・初稿の flow は各 1 + 検査落ちの再起動 `R` 以下）、順を直しても `MaxRuns` と状態数（2,106,260 distinct）は変わらない。
 - `no_progress`、domain 評価の失敗による停止は、周の遷移と独立で、変異を置いていない。`budget` は `BudgetLimit` で上近似している。
 - 変数は Holds 2・Qs 1・Codes 3 の小さい定数。

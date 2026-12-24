@@ -2,7 +2,7 @@
 name: design
 description: >
   固定した目標の契約（out/goal/goal.json）と入力ファイルから、方式設計（arch: 単位分割・境界の約束・写し・依存・phase）と
-  単位ごとの詳細設計（spec: 仕様・受け入れ・振る舞い・分け方・ケース・前提・決めきらない語の照合）を独立した役で作り、
+  単位ごとの詳細設計（spec: 仕様・受け入れ・振る舞い・前提・決めきらない語の照合。仕様を渡さない旧 mode では分け方・ケースも）を独立した役で作り、
   設計書と契約ファイル（out/design/design.json）を返す設計専用のスキル。
   差し戻しの要求（方式設計または特定単位の詳細設計のやり直し）を rework で受け、該当単位と依存元の設計だけをやり直す。
   「この目標から方式設計と詳細設計を作って」「この単位の設計を指摘の原因に沿ってやり直して」のような設計だけの依頼と、
@@ -30,6 +30,7 @@ disable-model-invocation: true
 - 固定した目標の契約（`out/goal/goal.json`、受け止められていない成果が 0 件）を前提に、方式設計（`architect`）と詳細設計（`unit_designer`）の 2 段を流す。
 - 現状の検査の指摘は `--baseline <file>` として入力で受け、`audit` の status は直接読まない。
 - 先に書かれたテストの設計（`out/test/design.json`）が在れば、方式設計の役の入力に加える。テストの割り当てはその契約から取り、合わない提出を拒む。完了の時にも照らし、後からテストの設計が変わっていれば、方式設計からやり直す。
+- 仕様（spec の段の生成物）を `--spec <file>` で渡すと、単位の `covers` は仕様の ID（見出しか箇条書きの記号の直後、または印 `[状態遷移]` 等が続く行頭の `SP-AUTH-001` の形。コードフェンスの中と表は読まない）から選び、仕様の全ての ID をどれかの単位が受け持つ。ケースと分け方は詳細設計に置かず、テストの設計（`test` の `check-design`）が持つ。goal の不変・再現の基準（`pins`・`repros` の規則が読む）は `covers` の選択肢に残る。`--spec` を渡さない旧 mode は goal の基準・制約を受け持ち、詳細設計がケースを持つ。
 - 差し戻しの要求は `rework` で受け、自分の台帳の単位にやり直しの印を付ける。下流（`test`・`implement`）は設計の指紋（`design_hash`）が変わったことで古いと分かるため、先に固定されたテストの設計の契約を除き、`design` は下流を知らない。
 
 ## 手順
@@ -37,12 +38,13 @@ disable-model-invocation: true
 CLI は `node [SKILL_DIR]/scripts/design-cli.mjs`（以下 `CLI`）。出力は JSON。
 
 1. **目標契約の確認**: `out/goal/goal.json` があり、受け止められていない成果が 0 件で、Goal が完了し、照合済み版と契約版が一致することを確かめる。条件を満たさない場合は、先に goal の本文を出して（下の「呼ぶ」）照合を済ませる。
-2. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
+2. **初期化**: `CLI init --state <stateDir> --repo <repo>` を流す（必要に応じて `--spec <path>`（繰り返し可）・`--input <path>`・`--target <path>`・`--baseline <file>`・`--mode create|update`・`--roles <file>`・`--max-unit-rounds <n>`・`--max-agents-total <n>`）。
 3. **次の 1 手**: `CLI next --state <stateDir>` を流す。
    - `step: 'arch'` または `step: 'spec'` なら、返った `args` をそのまま渡して Workflow を呼ぶ。
    - `stop` があれば「[止まったとき](#止まったとき)」に従う。
 4. **結果の取り込み**: Workflow の返り値をファイルに書き、`CLI ingest --state <stateDir> --call <call_id> --result <file>` を流してから手順 3 に戻る。
-5. **差し戻し（必要時）**: 設計レビュー等で差し戻されたら `CLI rework --state <stateDir> --layer arch` または `--layer unit --unit <id> --cause <text>`（あるいは `--file <json>`）を流し、手順 3 に戻る。
+5. **仕様の受け持ちの検査（機械検査 `design_spec`）**: 完了の後、`CLI check-spec --state <stateDir> --out <file>`（仕様が変わったら `--spec <path>` で渡し直す）を流す。`<file>` には受け持ちの無い仕様の ID と仕様に無い `covers` の指摘の配列（層 `design`）が書かれ、loom の `--findings-file` にそのまま渡せる。
+6. **差し戻し（必要時）**: 設計レビュー等で差し戻されたら `CLI rework --state <stateDir> --layer arch` または `--layer unit --unit <id> --cause <text>`（あるいは `--file <json>`）を流し、手順 3 に戻る。
 
 ## Workflow を呼ぶ
 
