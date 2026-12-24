@@ -724,7 +724,7 @@ export const FOLLOWUPS_SCHEMA = obj({
 })
 
 // 段の before で落ちたケースの行（verify の references/design.md「段の実装の前の実行」）。
-const beforeFile = ({ run, entry, round }) => `before-${run}-${entry}-${round}.json`
+export const beforeFile = ({ run, entry, round }) => `before-${run}-${entry}-${round}.json`
 export const VERIFY_BEFORE_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   run: INT1,

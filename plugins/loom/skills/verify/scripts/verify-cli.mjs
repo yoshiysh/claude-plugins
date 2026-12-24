@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, decide, experimentResultsOf, failedCaseRows, junitCases, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
@@ -1205,7 +1205,7 @@ function writeBeforeFindings(o) {
     const file = findingsFile(data)
     const S = openLedger(import.meta.url, stateArg, { stage: hand.stage })
     const at = { run: hand.run, entry: hand.entry, round: hand.round }
-    S.writeContract(`before-${at.run}-${at.entry}-${at.round}.json`, { schema: 1, ...at, rows: failedCaseRows(L) })
+    S.writeContract(beforeFile(at), { schema: 1, ...at, rows: failedCaseRows(L) })
     S.writeContract(file, data)
     return { ok: true, stage: hand.stage, file, count: findings.length }
   })

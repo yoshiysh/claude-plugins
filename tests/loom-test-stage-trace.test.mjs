@@ -2,8 +2,6 @@
 // 欠け・反例・古い証拠があれば合格させないこと。loom の next・record-hand の経路だけで流し、証拠は本物の formal-method-core と z3 が書く。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract, readFindings, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { TRACE_SCHEMA } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
@@ -11,17 +9,11 @@ import { next, ok, put, readJson, record, start, submitTestDesign, targets, test
 import { completeHand, run, setup } from './helpers/loom-run.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 import { caseOf, putTestDesign } from './helpers/test-design.mjs'
-import { CORE_BIN } from './helpers/verification-core.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 
 const RF1 = '同じ返金要求に対して外部の返金は高々 1 回'
 const REFUND = `# 返金の仕様\n\n- RF-1 [不変条件] ${RF1}（結果の保存の前に失敗し、再試行しても）\n- RF-2 返金の受付は要求ごとに 1 件だけ記録する\n`
 const at = (h) => [h.stage, h.round, h.hand]
-
-const skipUnlessTools = (t) => {
-  if (!existsSync(CORE_BIN)) { t.skip(`formal-method-core が無い: ${CORE_BIN}`); return true }
-  try { execFileSync('z3', ['-version'], { encoding: 'utf8' }) } catch { t.skip('z3 が PATH に無い'); return true }
-  return false
-}
 
 // 手 1: テストの設計を test-cli design で固定し、対応表（rows が null なら無し）と一緒に手の対象にする。
 function hand1(s, h, { ids, doc, rows }) {

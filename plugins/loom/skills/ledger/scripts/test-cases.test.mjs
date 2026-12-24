@@ -138,28 +138,33 @@ const user = (o = {}) => bare({ test_uses: [HELP], cases: [caseAt(1)], ...o })
 const fails = caseAt(1)
 const passes = caseAt(2, { before: 'pass' })
 const T_TABLE = {
-  '補助だけの単位は、ケースも分け方も空なら受ける': [[user(), helper()], 0],
-  '補助だけの単位がケースを持つ': [[user(), helper({ cases: [passes] })], 1],
-  '補助だけの単位が分け方を持つ': [[user(), helper({ partitions: [{ name: 'k', spec_id: 'SP-N-1', values: ['a', 'b'], range: null }] })], 1],
-  '自分の test_uses だけの単位しか無い（全単位の T が空）': [[bare({ tests: [HELP], test_uses: [HELP], cases: [] })], 1],
-  '固定でないファイルは before: fail のケースが 1 つあれば受ける': [[bare({ cases: [fails] })], 0],
-  '固定でないファイルが 2 つでも、fail のケースは 1 つでよい': [[bare({ tests: [CASE_FILE, 'src/m.test.mjs'], cases: [fails] })], 0],
-  '固定でないファイルに before: pass のケースだけ': [[bare({ cases: [passes] })], 1],
-  '固定だけの単位は before: pass のケースがあれば受ける': [[bare({ tests: [PIN], pins: [PIN], cases: [passes] })], 0],
-  '固定だけの単位が before: fail のケースも持つ': [[bare({ tests: [PIN], pins: [PIN], cases: [fails, passes] })], 1],
-  '固定と固定でないファイルは、fail と pass が 1 つずつあれば受ける': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [fails, passes] })], 0],
-  '混在で before: pass が無い': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [fails] })], 1],
-  '混在で before: fail が無い': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [passes] })], 1],
+  '補助だけの単位は、ケースも分け方も空なら受ける': [[user(), helper()], null],
+  '補助だけの単位がケースを持つ': [[user(), helper({ cases: [passes] })], /^U2: .*cases・partitions を持てない/],
+  '補助だけの単位が分け方を持つ': [[user(), helper({ partitions: [{ name: 'k', spec_id: 'SP-N-1', values: ['a', 'b'], range: null }] })], /^U2: .*cases・partitions を持てない/],
+  '自分の test_uses だけの単位しか無い（全単位の T が空）': [[bare({ tests: [HELP], test_uses: [HELP], cases: [] })], /実装の前に流すテストのファイルが無い/],
+  '固定でないファイルは before: fail のケースが 1 つあれば受ける': [[bare({ cases: [fails] })], null],
+  '固定でないファイルが 2 つでも、fail のケースは 1 つでよい': [[bare({ tests: [CASE_FILE, 'src/m.test.mjs'], cases: [fails] })], null],
+  '固定でないファイルに before: pass のケースだけ': [[bare({ cases: [passes] })], /before: fail のケースが無い/],
+  '固定だけの単位は before: pass のケースがあれば受ける': [[bare({ tests: [PIN], pins: [PIN], cases: [passes] })], null],
+  '固定だけの単位が before: fail のケースも持つ': [[bare({ tests: [PIN], pins: [PIN], cases: [fails, passes] })], /全て固定（pins）なのに before: fail/],
+  '固定と固定でないファイルは、fail と pass が 1 つずつあれば受ける': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [fails, passes] })], null],
+  '混在で before: pass が無い': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [fails] })], /before: pass のケースが無い/],
+  '混在で before: fail が無い': [[bare({ tests: [CASE_FILE, PIN], pins: [PIN], cases: [passes] })], /before: fail のケースが無い/],
 }
 for (const [name, [units, want]] of Object.entries(T_TABLE)) {
   test(`caseFormProblems: T の表: ${name}`, () => {
     const p = caseFormProblems(units)
-    if (want) assert.ok(p.length > 0, '受けた')
-    else assert.deepEqual(p, [])
+    if (!want) return assert.deepEqual(p, [])
+    assert.equal(p.length, 1, JSON.stringify(p))
+    assert.match(p[0], want)
   })
 }
 test('caseFormProblems: T の表: 流すファイルのある単位の cases が空なら拒む', () => {
-  for (const o of [{}, { tests: [PIN], pins: [PIN] }]) assert.ok(caseFormProblems([bare({ cases: [], ...o })]).length > 0, JSON.stringify(o))
+  for (const o of [{}, { tests: [PIN], pins: [PIN] }]) {
+    const p = caseFormProblems([bare({ cases: [], ...o })])
+    assert.equal(p.length, 1, JSON.stringify(p))
+    assert.match(p[0], /cases が空/)
+  }
 })
 
 // ---------------- caseCoverageProblems ----------------

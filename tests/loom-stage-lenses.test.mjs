@@ -3,8 +3,7 @@
 // 手の列と LLM の手の数は tests/loom-test-stage.test.mjs の通しが見る。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { TRACE_SCHEMA } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
@@ -12,7 +11,7 @@ import { cli as auditCli, defaultFile, defaultFullReview, drive as driveAudit } 
 import { completeHand, run, setup as setupRun } from './helpers/loom-run.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 import { caseOf, putTestDesign } from './helpers/test-design.mjs'
-import { CORE_BIN } from './helpers/verification-core.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 
 const PLUGIN = path.resolve(import.meta.dirname, '../plugins/loom')
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'))
@@ -154,8 +153,7 @@ test('手 1 の対象も VERIFY_BEFORE も無ければ、参照は空で、next 
 })
 
 test('trace を持つ手の参照は、対応表の行が指す fm-run の契約とモデルの本体で、手の対象と重ならない', (t) => {
-  if (!existsSync(CORE_BIN)) return t.skip(`formal-method-core が無い: ${CORE_BIN}`)
-  try { execFileSync('z3', ['-version'], { encoding: 'utf8' }) } catch { return t.skip('z3 が PATH に無い') }
+  if (skipUnlessTools(t)) return
   const quote = '同じ返金要求に対して外部の返金は高々 1 回'
   const s = setupRun(t)
   writeFileSync(s.spec, `# 仕様\n\n- RF-1 [不変条件] ${quote}\n`)

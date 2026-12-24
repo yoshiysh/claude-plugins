@@ -581,6 +581,7 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
   ],
   "cases": [
     { "id": "TC-1", "spec_ids": ["SP-N-1"], "covers": ["size=0", "kind=新規"], "condition": "件数 0", "expect": "拒む", "before": "fail", "property": null },
+    { "id": "TC-2", "spec_ids": ["SP-N-1"], "covers": ["size=101", "kind=更新"], "condition": "件数 101", "expect": "拒む", "before": "fail", "property": null },
     { "id": "TC-9", "spec_ids": ["SP-N-1"], "covers": ["size=1", "size=100"], "condition": "範囲内の任意の件数", "expect": "受ける", "before": "fail",
       "property": { "statement": "範囲内なら常に受ける", "range": "1〜100", "runs": 100, "seed": "42" } }
   ] }
@@ -588,7 +589,7 @@ create（既存の実装が無い）は `symptom` を流さず、`reproduced` �
 
 - **ケースの ID。** 入力には `TC-<番号>` を書き、番号は全単位を通して重ねない。`design` が契約に `TC-<番号>-<hash>` を書き、担当への入力・判定・指摘は全てこの ID を使う。hash は `spec_ids`・`condition`・`expect`・`property` から作るので、意味を変えたケースに前のテストは数えられない。`before`・`covers`・番号・単位は hash に入らない。
 - **`before`。** 実装の前の期待。変える振る舞いは `fail`、今も成り立つ振る舞いは `pass`。
-- **`range`。** 数値の範囲を持つ分け方だけが持ち、ほかは `null`。片端が無ければ `min` か `max` を `null` にする。`quote` は `spec_id` の出典（仕様のファイルか goal の項の文）からそのまま写す。範囲から要る値は次のとおり。
+- **`range`。** 数値の範囲を持つ分け方だけが持ち、ほかは `null`。数値の値を 2 つ以上持つ分け方が `null` なら `test_design` が指摘する。片端が無ければ `min` か `max` を `null` にする。`quote` は `spec_id` の出典（仕様のファイルか goal の項の文）からそのまま写す。範囲から要る値は次のとおり。
 
   | `type` | 要る値 |
   |---|---|

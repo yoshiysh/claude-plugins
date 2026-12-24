@@ -14,7 +14,7 @@ import {
 } from './calls.mjs'
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
-  attachedEntry, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+  attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { AUDIT_LAYERS, FINDING_SEVERITIES, LAYER_IDS, LAYER_MAP, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
@@ -463,7 +463,7 @@ export { readContract, listContracts, readAttached, readLog, readFindings, readT
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, findingKey, boardProblems }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
 // （ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）がこの 1 つを使う。layerFiles が無ければ照らさない。
 // readText は文字列か null（読めない）を返す。読めない引用元は通さない。それ以外の値と例外は呼び手の誤りなので、握らずに投げる。
@@ -490,14 +490,19 @@ export function goalSourceChanges(goal, status) {
 }
 // 振る舞いの固定の共有の判定（#327。test の references/design.md「共有の判定（ledger の pure）」）。引数だけを読み、投げない。
 const listOf = (a) => (Array.isArray(a) ? a : [])
+// 単位から T（実装の前に流すファイル。tests から全単位の test_uses の和を除いたもの）を返す関数を作る。
+const switchedFilesOf = (units) => {
+  const uses = new Set(units.flatMap((u) => listOf(u.test_uses)))
+  return (u) => listOf(u.tests).filter((f) => !uses.has(f))
+}
 // 設計の契約の units から、固定のファイルの和（pins）と、T が空でなく全て pins にある単位の id（pin_only）。
 export function pinSets(units) {
   const us = listOf(units).filter((u) => u && typeof u === 'object')
-  const uses = new Set(us.flatMap((u) => listOf(u.test_uses)))
+  const switchedOf = switchedFilesOf(us)
   const pins = [...new Set(us.flatMap((u) => listOf(u.pins)))].sort()
   const pinSet = new Set(pins)
   const pin_only = us.filter((u) => {
-    const T = listOf(u.tests).filter((f) => !uses.has(f))
+    const T = switchedOf(u)
     return T.length > 0 && T.every((f) => pinSet.has(f))
   }).map((u) => u.id).sort()
   return { pins, pin_only }
@@ -702,8 +707,7 @@ export function caseFormProblems(units) {
   const p = []
   const us = listOf(units)
   const numbers = new Set()
-  const uses = new Set(us.flatMap((u) => listOf(u.test_uses)))
-  const switchedOf = (u) => listOf(u.tests).filter((f) => !uses.has(f))
+  const switchedOf = switchedFilesOf(us)
   for (const u of us) {
     const covers = listOf(u.covers)
     const parts = new Map()
@@ -872,7 +876,7 @@ export const SURFACE = Object.freeze({
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
-    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'findingKey', 'boardProblems',
+    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'findingKey', 'boardProblems',
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

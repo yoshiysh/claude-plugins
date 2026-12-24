@@ -3,7 +3,6 @@
 // ほかのテストは、役の代わりに audit の記録を契約の形で置く。対象の解決・種類・検査の導出の細目は loom-review-target.test.mjs が持つ。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
@@ -15,7 +14,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { completeHand } from './helpers/loom-run.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 import { putTestDesign } from './helpers/test-design.mjs'
-import { CORE_BIN } from './helpers/verification-core.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { passRepro } from './helpers/loom-test-stage.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 import { commitAll, fixtureRepo, git, put, runAudit, withPullRequests } from './helpers/loom-review.mjs'
@@ -538,11 +537,6 @@ function twoDesigns(t, { idempotent }) {
   assert.equal(r.propExec.verdict, idempotent ? '成功' : '反例')
   put(s.repo, TRACE, { schema: 'loom.design_trace/1', rows: [{ spec_id: 'RF-1', unit: id, property: 'p1', evidence: 'fm/run-1', design_hash }] })
   return s
-}
-const skipUnlessTools = (t) => {
-  if (!existsSync(CORE_BIN)) { t.skip(`formal-method-core が無い: ${CORE_BIN}`); return true }
-  try { execFileSync('z3', ['-version'], { encoding: 'utf8' }) } catch { t.skip('z3 が PATH に無い'); return true }
-  return false
 }
 // 機械検査を確定させながら LLM の手まで進める。
 function toLlm(s) {
