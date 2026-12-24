@@ -1357,7 +1357,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
-    verifiability::reject_blocked_plan(&state_dir, &plan_doc["payload"])?;
+    verifiability::require_verifiable_plan(&state_dir, &plan_doc["payload"])?;
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")

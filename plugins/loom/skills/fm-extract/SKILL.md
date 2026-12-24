@@ -21,7 +21,7 @@ disable-model-invocation: true
 | 入力 | `out/request.json` | 受付済みの依頼・目標・範囲（`$defs/ContractRequest`） |
 | 入力 | `out/manifest.json` | 対象ファイル一覧と指紋（`$defs/ContractManifest`） |
 | 入力 | 対象ファイル | `manifest.json` が指すファイル（`spans` があればその行のみ） |
-| 入力 | 前の run の `out/inventory.json` | `manifest.json` に `previous` があるときだけ。`previous.state_dir` の下にある（性質の id を引き継ぐため）。共通義務の「読んでよい範囲」の外で読んでよいのはこの 1 ファイルだけで、`meta.input_digests` には載せない（載せると鮮度を照らせない） |
+| 入力 | 前の run の `out/inventory.json` | `manifest.json` に `previous` があるときだけ。`previous.state_dir` の下にある（性質の id を引き継ぐため） |
 | 出力 | `out/inventory.json` | 確定した抽出結果契約（`$defs/ContractInventory`） |
 
 ## 使う Rust サブコマンド（`formal-method-core`）

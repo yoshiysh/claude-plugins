@@ -121,6 +121,10 @@ impl Inventory {
         entries.flat_map(|e| &e.gaps)
     }
 
+    fn is_diagnosed(&self, id: &str) -> bool {
+        self.verifiability.iter().any(|e| e.property_id == id)
+    }
+
     fn is_blocked(&self, id: &str) -> bool {
         self.gaps(id).any(|g| g.handling.kind == BLOCKED)
     }
@@ -327,29 +331,41 @@ pub(crate) fn previous_run(previous_dir: &Path, state_dir: &Path) -> Result<Valu
     })
 }
 
-/// `run-checks` の関門。計画の検査に直すまで検証しない性質があれば拒む。
+/// `run-checks` の関門。計画の検査に、直すまで検証しない性質か、診断していない性質があれば拒む。
 /// inventory が無い単独の実行では照らさない。
-pub(crate) fn reject_blocked_plan(state_dir: &Path, plan: &Value) -> Result<(), InputError> {
+pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<(), InputError> {
     let path = state_dir.join(contract_rel_path("inventory", None)?);
     if matches!(path.try_exists(), Ok(false)) {
         return Ok(());
     }
     let inventory = Inventory::load(state_dir)?;
     let checks = plan["checks"].as_array().into_iter().flatten();
-    let blocked: BTreeSet<&str> = checks
+    let checked: BTreeSet<&str> = checks
         .filter_map(|c| c["inventory_property_ids"].as_array())
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|id| inventory.is_blocked(id))
         .collect();
-    if blocked.is_empty() {
+    let named = |matches: &dyn Fn(&str) -> bool| -> String {
+        let ids: Vec<&str> = checked.iter().copied().filter(|id| matches(id)).collect();
+        ids.join(", ")
+    };
+    let blocked = named(&|id| inventory.is_blocked(id));
+    let undiagnosed = named(&|id| !inventory.contains(id) || !inventory.is_diagnosed(id));
+    let mut reasons = Vec::new();
+    if !blocked.is_empty() {
+        reasons.push(format!(
+            "診断が {BLOCKED} の性質を計画が検査する: {blocked}。段 4 で plan-skeleton の excluded_property_ids と check-plan の blocked に入れて計画を作り直す"
+        ));
+    }
+    if !undiagnosed.is_empty() {
+        reasons.push(format!(
+            "inventory か verifiability に無い性質を計画が検査する: {undiagnosed}。fm-extract で診断し直し、check-verifiability を流す"
+        ));
+    }
+    if reasons.is_empty() {
         return Ok(());
     }
-    let ids: Vec<&str> = blocked.into_iter().collect();
-    Err(InputError::new(format!(
-        "診断が {BLOCKED} の性質を計画が検査する: {}。段 4 で plan-skeleton の excluded_property_ids と check-plan の blocked に入れて計画を作り直す",
-        ids.join(", ")
-    )))
+    Err(InputError::new(reasons.join("。")))
 }
 
 /// `aggregate` に渡された性質 `given` を診断と照らす。inventory か manifest を照らせなければ `None`。

@@ -113,11 +113,11 @@ flowchart TD
 
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
-| `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
-| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `validate-contract` |
+| `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `check-verifiability`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
+| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `check-verifiability`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
-| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
+| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
 | `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問い・証明の原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
@@ -455,6 +455,7 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 - 扱いが `blocked` の妨げを 1 つでも持つ性質だけを止める。分割や手法の選び方で扱える性質は進める。
 - `state_space_bound_missing` は、性質の事実を手法の表（`methods.rs`）に当て、表が手法を返すのに `blocked` にした診断と、返さないのに `method` とした診断を欠陥にする。大きさが `unknown` の安全性は範囲を限って検査できるので止まらず、箇所と改善案だけが残る。
 - `run-checks` は、計画に止めた性質があれば、検証器を準備せず記録も消さずに拒む。`only_check_ids` で絞っても計画の全体を見る。inventory の無い、計画だけの単独実行では照らさない。
+- inventory があれば、`run-checks` は、inventory に無い性質と診断の項目が無い性質を検査する計画も拒む。診断を飛ばしたまま検証器へ進むと、見落とした妨げが成功に見える。
 - `aggregate` は、止めた性質を入力の値によらず成功にしない。検査の判定に成功でないものがあればそれを残し、無ければ `未確認` にする。渡されなかった性質も `未確認` で足す。ただし、対応表の行が全て `範囲外` の性質は、止めていなければ足さない。
 - inventory か manifest を照らせないまま検査の判定を受け取った `aggregate` は `停止` にする。
 

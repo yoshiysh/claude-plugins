@@ -637,6 +637,18 @@ mod gate {
                 assert!(stderr.contains(want), "{label}: {want}: {stderr}");
             }
         }
+        // 診断を飛ばした性質も、検証器まで進めない
+        let undiagnosed = [("p1", true), ("p2", true)];
+        for (label, properties) in [
+            ("p2 の診断が無い", &undiagnosed[..]),
+            ("p2 が inventory に無い", &undiagnosed[..1]),
+        ] {
+            write_inventory(&dir, properties, json!([entry("p1", vec![])]));
+            let stderr = assert_refused(label, &dir, None);
+            for want in ["p2", "check-verifiability"] {
+                assert!(stderr.contains(want), "{label}: {want}: {stderr}");
+            }
+        }
         for body in broken_inventories() {
             fs::write(dir.join("out/inventory.json"), &body).unwrap();
             assert_refused(&body, &dir, None);
