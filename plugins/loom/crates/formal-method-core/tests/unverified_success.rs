@@ -116,6 +116,25 @@ impl Case {
         s.run(json!({}))
     }
 
+    /// 同じ計画・モデル・入力を `check-plan` に渡した欠陥の key。
+    fn check_plan(&self) -> Vec<String> {
+        let properties = self.model["properties"].as_array().unwrap().iter();
+        let models: Vec<Value> = properties
+            .map(|p| {
+                json!({ "id": p["id"], "model_id": self.model["model_id"], "query_ref": p["query_ref"],
+                    "inventory_property_ids": p["inventory_property_ids"] })
+            })
+            .collect();
+        let files = self.files.iter().map(|(k, v)| (k.clone(), json!(v)));
+        let out = call(
+            "check-plan",
+            &json!({ "plan": self.plan, "models": models, "eligible": ["p1"],
+                "property_ids": ["p1"], "smt_files": Value::Object(files.collect()) }),
+        );
+        assert_conforms(&out, "CheckPlanOutput");
+        defect_keys(&out)
+    }
+
     fn check_model(&self) -> Value {
         let files = self.files.iter().map(|(k, v)| (k.clone(), json!(v)));
         check_model(&self.model, Value::Object(files.collect()))
@@ -1711,6 +1730,84 @@ fn checks_the_plan_may_run_succeed() {
         let out = build(&s).run(&s);
         let verdict = entry(&out, "executed", id).map(|e| e["verdict"].clone());
         found.equal(&label, id, &verdict.unwrap_or_default(), json!("成功"));
+    }
+    found.finish();
+}
+
+/// 同じ計画を `check-plan` と `run-checks` に渡すと、受ける・拒むが一致する。
+#[test]
+fn check_plan_and_run_checks_refuse_the_same_plans() {
+    const COPY: &str = "q/copy.smt2";
+    /// 欄を書かない。
+    const OMITTED: &str = "欄なし";
+    let plain = Case::plain;
+    let unbounded = || Case::lemma(LEMMA, RULE_PREMISE_GOAL);
+    // (検査, 計画, 欄, 受ける値, 拒む値)
+    type Row = (&'static str, fn() -> Case, &'static str, Value, Value);
+    let refs = "input_refs";
+    let mixed = json!([[QUERY, 5], [QUERY, null], [5], [], [QUERY, QUERY], [COPY]]);
+    let rows: [Row; 4] = [
+        ("性質", plain, refs, json!([[QUERY]]), mixed.clone()),
+        ("無界の証明", unbounded, refs, json!([[QUERY]]), mixed),
+        (
+            "性質",
+            plain,
+            "expected",
+            json!(["unsat"]),
+            json!([null, 5]),
+        ),
+        (
+            "sanity",
+            plain,
+            "expected",
+            json!([OMITTED, "sat"]),
+            json!([null, 5, "unsat"]),
+        ),
+    ];
+    let rows = rows.into_iter().flat_map(|(kind, build, field, yes, no)| {
+        let values = [(yes, true), (no, false)].into_iter();
+        values.flat_map(move |(values, accepted)| {
+            let values = values.as_array().unwrap().clone().into_iter();
+            values.map(move |value| (kind, build, field, value, accepted))
+        })
+    });
+    let mut found = Mismatches::default();
+    for (kind, build, field, value, accepted) in rows {
+        let label = format!("{kind}の {field} が {value}");
+        let (list, id) = match kind {
+            "sanity" => ("sanity", "s1"),
+            _ => ("checks", CHECK),
+        };
+        let mut case = build();
+        case.files.push((COPY.into(), LEMMA.into()));
+        // check-plan は性質ごとに sanity を求める
+        add_sanity(&mut case, SAT_QUERY, None);
+        if value != OMITTED {
+            case.plan[list][0][field] = value;
+        }
+        let s = fake("plan-parity", HOLDS);
+        case.put(&s);
+        let defects = case.check_plan();
+        let out = s.run(json!({ "only_check_ids": [id] }));
+        let launched = !s.time_limits().is_empty();
+        found.expect(launched == accepted, || {
+            format!("{label}: z3 の起動が {launched}")
+        });
+        if accepted {
+            found.equal(&label, "check-plan の欠陥", &json!(defects), json!([]));
+            let verdict = entry(&out, "executed", id).map(|e| e["verdict"].clone());
+            found.equal(&label, id, &verdict.unwrap_or_default(), json!("成功"));
+            continue;
+        }
+        let (key, words): (_, &[&str]) = match field {
+            "expected" => ("expected", &["expected"]),
+            _ => ("input-query", &["input_refs", "query_ref"]),
+        };
+        found.expect(defects.contains(&format!("{key}:{id}")), || {
+            format!("{label}: check-plan が {key} を出さない: {defects:?}")
+        });
+        found.refused(&label, &s, &out, id);
+        found.reason(&label, &out, id, words);
     }
     found.finish();
 }

@@ -570,6 +570,44 @@ fn a_z3_property_check_takes_only_the_query_of_its_property() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// z3 の性質に `extra_refs` があると、`input_refs` に足しても外しても拒まれる。直し方（query に書く）を欠陥が示す。
+#[test]
+fn extra_refs_of_a_z3_property_are_a_defect_that_says_how_to_fix_it() {
+    const EXTRA: &str = "input-extra:chk1:q/extra.smt2";
+    const INPUT_QUERY: &str = "input-query:chk1";
+    type Words = &'static [&'static str];
+    let cases: [(Words, &[(&str, Words)]); 2] = [
+        (&["q/mp1.smt2"], &[(EXTRA, &["extra_refs", "query"])]),
+        (
+            &["q/mp1.smt2", "q/extra.smt2"],
+            &[
+                (EXTRA, &["extra_refs", "query"]),
+                (INPUT_QUERY, &["query", "宣言", "前提"]),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (refs, wanted) in cases {
+        for adapter in [None, Some("z3")] {
+            let mut input = plan_input(z3_choice(), adapter, SMT_OK);
+            input["models"][0]["extra_refs"] = json!(["q/extra.smt2"]);
+            input["plan"]["checks"][0]["input_refs"] = json!(refs);
+            input["smt_files"]["q/extra.smt2"] = json!("(declare-const w Int)\n");
+            let out = call("check-plan", &input);
+            assert_conforms(&out, "CheckPlanOutput");
+            for (key, words) in wanted {
+                let mut defects = out["defects"].as_array().unwrap().iter();
+                let text = defects.find(|d| d["key"] == *key).map(|d| &d["text"]);
+                let text = text.and_then(Value::as_str).unwrap_or("（欠陥が無い）");
+                if !words.iter().all(|w| text.contains(w)) {
+                    wrong.push(format!("{refs:?}・{adapter:?}: {key}: {text}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// 契約・合成の検査と sanity の入力は、モデルの性質の query と照らさない。
 #[test]
 fn inputs_of_other_z3_checks_are_not_compared_with_the_query() {

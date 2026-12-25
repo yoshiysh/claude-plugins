@@ -7,6 +7,7 @@
 
 use crate::adapter_isabelle::{self, ModelTarget, ProofReport, ProofResult, Rejection};
 use crate::adapter_lean;
+use crate::checks_common::{expected_answer, sole_input_ref};
 use crate::checks_lean;
 use crate::checks_tla::{self, mutated_input};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
@@ -86,6 +87,8 @@ pub(crate) struct PlannedCheck {
     /// 計画に書いた、この検査が確かめる inventory の性質。読めなければ `None`。
     pub(crate) inventory_property_ids: Option<BTreeSet<String>>,
     input_refs: Vec<String>,
+    /// 計画の `checks[]` だけ、`sole_input_ref` の値。`input_refs` は文字列でない要素を除いてあり、1 つちょうどかを照らせない。
+    sole_input_ref: Option<String>,
     /// 変異のときだけ、違反を見つけるべき検査。
     pub(crate) detector_check_id: Option<String>,
     /// TLC の変異の（置き換えた検出器の入力, 変異の入力）。置き換え先が決まらなければ `None` で、流す前に拒む。
@@ -111,10 +114,11 @@ impl PlannedCheck {
         if self.adapter != DEFAULT_ADAPTER || self.kind == "mutation" {
             return None;
         }
-        let (name, wanted, harm) = if self.kind == "sanity" {
-            ("sanity", "sat", "前提が矛盾するときに成功になる")
+        let wanted = expected_answer(&self.kind);
+        let (name, harm) = if self.kind == "sanity" {
+            ("sanity", "前提が矛盾するときに成功になる")
         } else {
-            ("検査", "unsat", "性質に反する値があるときに成功になる")
+            ("検査", "性質に反する値があるときに成功になる")
         };
         (self.expected != wanted).then(|| {
             format!(
@@ -261,7 +265,7 @@ impl Models {
             .properties_of(item)
             .iter()
             .map(|p| p.property["query_ref"].as_str())
-            .find(|q| q.is_none_or(|q| item.input_refs != [q]))?;
+            .find(|q| q.is_none() || *q != item.sole_input_ref.as_deref())?;
         Some(match mismatched {
             Some(q) => format!("input_refs がモデルの契約の query_ref {q:?} 1 つだけでない"),
             None => "モデルの性質に query_ref が無く、input_refs を照らせない".to_string(),
@@ -365,6 +369,15 @@ fn load_models(state_dir: &Path) -> Result<Models, InputError> {
     Ok(models)
 }
 
+/// 計画に書いた期待。欄が無ければ `kind` の期待とみなす。文字列でない値は JSON の表記のまま持ち、`expectation_defect` が拒む。
+fn planned_expectation(check: &Value, kind: &str) -> String {
+    match check.get("expected") {
+        None => expected_answer(kind).to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
 /// `out/plan.json` の `payload` から実行対象の検査一覧（`checks` + `sanity` + `mutations`）を組み立てる。
 fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputError> {
     let mut out = Vec::new();
@@ -399,11 +412,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
             }
             let model_id = c.get("model_id").and_then(Value::as_str).map(String::from);
             let target_id = c.get("target_id").and_then(Value::as_str).map(String::from);
-            let expected = c
-                .get("expected")
-                .and_then(Value::as_str)
-                .unwrap_or("unsat")
-                .to_string();
+            let expected = planned_expectation(c, "property");
             let adapter = c
                 .get("adapter")
                 .and_then(Value::as_str)
@@ -448,6 +457,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on,
                 inventory_property_ids: inventory_property_ids(c),
                 input_refs,
+                sole_input_ref: sole_input_ref(c).map(String::from),
                 detector_check_id: None,
                 replaced_input: None,
             });
@@ -471,11 +481,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 .get("model_property_id")
                 .and_then(Value::as_str)
                 .map(String::from);
-            let expected = s
-                .get("expected")
-                .and_then(Value::as_str)
-                .unwrap_or("sat")
-                .to_string();
+            let expected = planned_expectation(s, "sanity");
             let tool_time_limit_seconds = s
                 .get("tool_time_limit_seconds")
                 .and_then(Value::as_u64)
@@ -502,6 +508,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on: Vec::new(),
                 inventory_property_ids: None,
                 input_refs,
+                sole_input_ref: None,
                 detector_check_id: None,
                 replaced_input: None,
             });
@@ -576,6 +583,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
                 depends_on: Vec::new(),
                 inventory_property_ids: None,
                 input_refs,
+                sole_input_ref: None,
                 detector_check_id: Some(det_id.to_string()),
                 replaced_input,
             });

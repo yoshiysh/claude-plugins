@@ -115,8 +115,8 @@ flowchart TD
 | 検査 | 条件 | 外れたまま流すと | `check-plan` の欠陥 |
 |---|---|---|---|
 | 性質 | `input_refs` が、対象のモデルの性質の `query_ref` 1 つちょうど（対象が `out/models` に無ければ、`run-checks` は照らさない） | 足した入力が矛盾すると、性質によらず `成功` になる | `input-query:<検査 id>` |
-| 性質・契約・合成 | `expected` が `unsat`（欄が無ければ、`run-checks` は `unsat` とみなす） | 性質に反する値があるときに `成功` になる | `expected:<検査 id>` |
-| sanity | `expected` が `sat`（欄が無ければ `sat`） | 前提が矛盾するときに `成功` になる | `expected:<sanity id>` |
+| 性質・契約・合成 | `expected` が `unsat`（欄が無ければ、`run-checks` は `unsat` とみなす。`null` など文字列でない値は外れる） | 性質に反する値があるときに `成功` になる | `expected:<検査 id>` |
+| sanity | `expected` が `sat`（欄が無ければ `sat` とみなす。文字列でない値は外れる） | 前提が矛盾するときに `成功` になる | `expected:<sanity id>` |
 
 - **止まる計画と直し方**:
   - 性質の検査に別の入力を足した計画: 要る宣言や前提はモデルの query に書き、検査の `input_refs` は `query_ref` だけにする。モデルの性質に `query_ref` が無ければ、fm-model で書く。
@@ -128,6 +128,7 @@ flowchart TD
   - 契約・合成の検査の `input_refs` は分割の契約の `query_ref` と、sanity の `input_refs` は性質の前提と照らさない。
   - 範囲を限った検査の query の節は、`check-model` だけが照らす。`run-checks` は照らし直さない。その query の中の `(include …)` は `check-model` も見つけない。
   - 計画を条件に合うよう直しただけだと、直す前の入力や期待で残った `成功` の記録を `aggregate` が数え、`status` も欠けた検査に挙げない（状態は `stale`）。条件に合い、無界の証明を主張しない検査の記録は指紋を照らさずに数えるためで、直した後は `run-checks` を流す。
+  - loom の `design-evidence.mjs` は、検査の `input_refs` に `query_ref` が含まれるかだけを見る。前の版で別の入力を足して流した証拠も受け入れる。
   - `inventory_property_ids` の無い検査の記録は、`反例` でも `aggregate` が性質の判定に足さない。`check-plan` は欄の無い計画を欠陥にする。
 
 ## スキルと Rust コアの責務境界
