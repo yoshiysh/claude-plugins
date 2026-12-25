@@ -13,7 +13,7 @@
     "Span": { "type": "string", "pattern": "^L(\\d+)-L(\\d+)$" },
     "FilePath": { "type": "string", "minLength": 1 },
     "TargetFilePath": {
-      "description": "対象の location からの相対 path で、out/manifest.json の targets[].files[].path と同じ。対象がファイル 1 つならファイル名だけ",
+      "description": "対象の location からの相対 path で、out/manifest.json の targets[].files[].path と同じ。対象がファイルそのものならファイル名だけ",
       "type": "string",
       "minLength": 1
     },
@@ -756,7 +756,7 @@
           "items": { "$ref": "#/$defs/Verifiability" }
         },
         "unread": {
-          "description": "依頼の範囲のうち、挙げない行は読んだと記録される。範囲は scope.include が挙げる対象と location（どちらも無ければ全ての対象）から、exclude を引いたもの",
+          "description": "依頼の範囲（$defs/IntakeRequest の scope）のうち、挙げない行は読んだと記録される",
           "type": "array",
           "items": { "$ref": "#/$defs/UnreadRange" }
         }
@@ -1109,7 +1109,7 @@
         "goals": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RequestStatement" } },
         "known_requirements": { "type": "array", "items": { "$ref": "#/$defs/RequestStatement" } },
         "scope": {
-          "description": "検証範囲。無ければ全ての対象と目標",
+          "description": "検証範囲。対象のうち読む範囲は、include に対象も対象の中の場所も無ければ（scope が無いときも）全ての対象、1 つでもあれば挙げたものだけで、そこから exclude を引く",
           "type": "object",
           "required": ["include", "exclude"],
           "properties": {

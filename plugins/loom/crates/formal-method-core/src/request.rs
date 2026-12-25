@@ -542,8 +542,16 @@ pub fn check_pointers(
         };
         let Some(f) = t.files.get(file) else {
             let mut why = format!("対象 {target_id} の集まりに無いファイル {file} を指す");
-            if let (1, Some(only)) = (t.files.len(), t.files.keys().next()) {
-                why.push_str(&format!("。file には {only} を書く"));
+            let targets = obj.get("targets").and_then(Value::as_array);
+            let target = targets.and_then(|ts| ts.iter().find(|x| x["id"] == target_id));
+            let location = target.and_then(|x| x["location"].as_str());
+            let name = location.and_then(|l| l.rsplit('/').next());
+            // 対象そのものがファイルなら、集まりはその名前の 1 件だけ
+            if let Some(name) = name
+                && t.files.len() == 1
+                && t.files.contains_key(name)
+            {
+                why.push_str(&format!("。file には {name} を書く"));
             }
             return Some(why);
         };

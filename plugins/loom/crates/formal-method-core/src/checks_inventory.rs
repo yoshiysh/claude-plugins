@@ -31,7 +31,20 @@ struct Draft {
     properties: Vec<Property>,
     external_dependencies: Vec<Cited>,
     questions: Vec<Cited>,
+    verifiability: Vec<Diagnosis>,
     unread: Vec<UnreadRange>,
+}
+
+#[derive(Deserialize)]
+struct Diagnosis {
+    property_id: String,
+    gaps: Vec<Gap>,
+}
+
+#[derive(Deserialize)]
+struct Gap {
+    code: String,
+    source: SourceRef,
 }
 
 /// id と出所を持つ項目。出所を省けるのは問いだけ。
@@ -93,6 +106,7 @@ pub fn run_check_inventory(input: Value) -> Result<Value, InputError> {
     let (manifest, manifest_digest) = load_contract(state_dir, "manifest")?;
     let targets: Vec<Target> = types::parse(manifest["payload"]["targets"].clone())?;
     let scope: Option<Scope> = types::parse(request["payload"]["scope"].clone())?;
+    let scope = scope.unwrap_or_default();
 
     let mut payload = input.draft;
     let malformed = validate_against_def("InventoryDraft", &payload);
@@ -103,14 +117,14 @@ pub fn run_check_inventory(input: Value) -> Result<Value, InputError> {
         return Ok(rejected(defects.collect()));
     }
     let draft: Draft = types::parse(payload.clone())?;
-    let mut defects = reference_defects(&draft, &targets, &manifest);
+    let mut defects = reference_defects(&draft, &targets, &scope, &manifest)?;
     let diagnosed = types::parse(payload.clone())?;
     defects.extend(verifiability::defects(&diagnosed, &manifest));
     if !defects.is_empty() {
         return Ok(rejected(defects));
     }
 
-    let scanned = scan(&targets, &scope.unwrap_or_default(), &draft.unread)?;
+    let scanned = scan(&targets, &scope, &draft.unread)?;
     payload["scanned"] = types::output(&scanned)?;
     if let Some(fields) = payload.as_object_mut() {
         fields.remove("unread");
@@ -150,7 +164,12 @@ fn write(
     Ok((path, digest))
 }
 
-fn reference_defects(draft: &Draft, targets: &[Target], manifest: &Value) -> Vec<Value> {
+fn reference_defects(
+    draft: &Draft,
+    targets: &[Target],
+    scope: &Scope,
+    manifest: &Value,
+) -> Result<Vec<Value>, InputError> {
     let mut out = Vec::new();
     let mut report = |kind: &str, key: String, text: String| {
         out.push(defect(kind, key, text, None, None));
@@ -176,12 +195,27 @@ fn reference_defects(draft: &Draft, targets: &[Target], manifest: &Value) -> Vec
         ("question", "問い", &draft.questions),
     ] {
         for Cited { id, source } in items {
-            if let Some(s) = source
-                && !source_exists(manifest, s)
-            {
+            let Some(s) = source else {
+                continue;
+            };
+            if !source_exists(manifest, s) {
                 let why = missing_source(targets, &s.target_id, &s.file, Some(&s.span));
                 let text = format!("{label} {id} の出所 {why}");
                 report("reference", format!("{name}-source:{id}"), text);
+            } else if let Some(why) = out_of_scope(targets, scope, s)? {
+                let text = format!("{label} {id} の出所 {why}");
+                report("reference", format!("{name}-scope:{id}"), text);
+            }
+        }
+    }
+    for Diagnosis { property_id, gaps } in &draft.verifiability {
+        for Gap { code, source } in gaps {
+            // manifest に無い行は verifiability の欠陥が報告する
+            if source_exists(manifest, source)
+                && let Some(why) = out_of_scope(targets, scope, source)?
+            {
+                let text = format!("性質 {property_id} の {code} の出所 {why}");
+                report("reference", format!("gap-scope:{property_id}:{code}"), text);
             }
         }
     }
@@ -233,7 +267,7 @@ fn reference_defects(draft: &Draft, targets: &[Target], manifest: &Value) -> Vec
         let text = format!("要素 {id} がどの性質の source_ids にも無い");
         report("other", format!("element-unbound:{id}"), text);
     }
-    out
+    Ok(out)
 }
 
 fn ids_of(items: &[Cited]) -> Vec<&str> {
@@ -258,14 +292,35 @@ fn missing_source(targets: &[Target], target_id: &str, file: &str, span: Option<
     }
 }
 
-/// 依頼の include から exclude と、担当が読めなかった箇所を引いた走査の記録。
+/// manifest にある出所が、依頼の範囲の外の行を含む理由。全て範囲の中なら `None`。
+fn out_of_scope(
+    targets: &[Target],
+    scope: &Scope,
+    source: &SourceRef,
+) -> Result<Option<String>, InputError> {
+    let SourceRef {
+        target_id,
+        file,
+        span,
+    } = source;
+    if let Some(f) = files_of(targets, target_id).find(|f| f.path == *file) {
+        let (from, to) = lines_of(Some(span), f)?;
+        let lines = requested_lines(scope, target_id, f)?.unwrap_or_default();
+        if (from..=to).all(|line| lines.contains(&line)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(format!(
+        "{file}:{span}（対象 {target_id}）が依頼の scope の範囲の外の行を含む"
+    )))
+}
+
+/// 依頼の範囲から担当が読めなかった箇所を引いた走査の記録。
 fn scan(
     targets: &[Target],
     scope: &Scope,
     unread: &[UnreadRange],
 ) -> Result<Vec<Scanned>, InputError> {
-    // 目標と既知の要求だけの include は場所を絞らない
-    let everything = !scope.include.iter().any(is_place);
     let mut out = Vec::new();
     for target in targets {
         for file in &target.files {
@@ -286,33 +341,16 @@ fn scan(
                     rows.push((from, row(u.span.clone(), Some(u.reason.clone()))));
                 }
             }
-            let excluded = spans_on(scope.exclude.iter().map(|x| &x.item), &target.id, file);
-            let mut requested = spans_on(&scope.include, &target.id, file);
-            if everything {
-                requested.push(None);
-            }
-            if excluded.contains(&None) {
-                requested.clear();
-            }
-            if !file.text {
-                if rows.is_empty() && !requested.is_empty() {
+            if let Some(lines) = requested_lines(scope, &target.id, file)? {
+                if rows.is_empty() && !file.text {
                     let reason = schema::text("unread_non_text").to_string();
                     rows.push((1, row(None, Some(reason))));
-                }
-            } else if rows.is_empty() && excluded.is_empty() && requested.contains(&None) {
-                rows.push((1, row(None, None)));
-            } else {
-                for span in excluded {
-                    let (from, to) = lines_of(span, file)?;
-                    skipped.extend(from..=to);
-                }
-                let mut lines = BTreeSet::new();
-                for span in requested {
-                    let (from, to) = lines_of(span, file)?;
-                    lines.extend(from..=to);
-                }
-                for (from, to) in runs(lines.difference(&skipped)) {
-                    rows.push((from, row(Some(format!("L{from}-L{to}")), None)));
+                } else if rows.is_empty() && lines.len() == file.lines {
+                    rows.push((1, row(None, None)));
+                } else {
+                    for (from, to) in runs(lines.difference(&skipped)) {
+                        rows.push((from, row(Some(format!("L{from}-L{to}")), None)));
+                    }
                 }
             }
             rows.sort_by_key(|(from, _)| *from);
@@ -322,8 +360,30 @@ fn scan(
     Ok(out)
 }
 
-fn is_place(p: &Pointer) -> bool {
-    p.kind == "target" || p.kind == "location"
+/// 依頼の範囲（規則は `$defs/IntakeRequest` の `scope`）に入るこのファイルの行。範囲の外のファイルは `None`。
+fn requested_lines(
+    scope: &Scope,
+    target_id: &str,
+    file: &TargetFile,
+) -> Result<Option<BTreeSet<usize>>, InputError> {
+    let is_place = |p: &Pointer| p.kind == "target" || p.kind == "location";
+    let mut included = spans_on(&scope.include, target_id, file);
+    if !scope.include.iter().any(is_place) {
+        included.push(None);
+    }
+    let excluded = spans_on(scope.exclude.iter().map(|x| &x.item), target_id, file);
+    if included.is_empty() || excluded.contains(&None) {
+        return Ok(None);
+    }
+    let lines = |spans: Vec<Option<&str>>| {
+        let mut lines = BTreeSet::new();
+        for span in spans {
+            let (from, to) = lines_of(span, file)?;
+            lines.extend(from..=to);
+        }
+        Ok(lines)
+    };
+    Ok(Some(&lines(included)? - &lines(excluded)?))
 }
 
 /// pointer がこのファイルを指す範囲（`None` はファイル全体）。指さなければ空。

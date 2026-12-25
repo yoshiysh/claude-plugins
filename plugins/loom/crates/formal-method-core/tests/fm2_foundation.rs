@@ -200,24 +200,37 @@ fn intake_rejects_invalid_requests_sp001_with_exact_codes() {
     }
 }
 
-/// 対象がファイル 1 つなら、workspace からの path を書いた依頼へ、書くべき path を示す。
+/// workspace からの path を書いた依頼へ、対象がファイルそのもののときだけ、書くべき path を示す。
 #[test]
-fn intake_shows_the_path_to_write_when_the_target_is_a_single_file() {
+fn intake_shows_the_path_to_write_only_when_the_target_is_a_file() {
     let ws = TempDir::new("fm2-ws-path");
     let state = TempDir::new("fm2-state-path");
     fs::create_dir(ws.path().join("docs")).unwrap();
     fs::write(ws.path().join("docs/spec.md"), "hello\n").unwrap();
     let wrong = "docs/spec.md";
-    let mut in_source = sample_request(wrong);
-    in_source["goals"][0]["source"] = json!({ "target_id": "t1", "file": wrong, "span": "L1-L1" });
-    let mut in_scope = sample_request(wrong);
-    in_scope["scope"] = json!({ "exclude": [],
-        "include": [{ "kind": "location", "target_id": "t1", "file": wrong }] });
-    for request in [in_source, in_scope] {
+    let in_source = |location: &str| {
+        let mut request = sample_request(location);
+        request["goals"][0]["source"] =
+            json!({ "target_id": "t1", "file": wrong, "span": "L1-L1" });
+        request
+    };
+    let in_scope = |location: &str| {
+        let mut request = sample_request(location);
+        request["scope"] = json!({ "exclude": [],
+            "include": [{ "kind": "location", "target_id": "t1", "file": wrong }] });
+        request
+    };
+    // docs はファイルを 1 つだけ持つディレクトリ
+    for (request, shown) in [
+        (in_source(wrong), true),
+        (in_scope(wrong), true),
+        (in_source("docs"), false),
+        (in_scope("docs"), false),
+    ] {
         let out = call(
             "intake",
             &json!({ "state_dir": state.path(), "run_id": "run-path", "workspace": ws.path(),
-                "request": request, "created_at": TS }),
+                "request": &request, "created_at": TS }),
         );
         assert_eq!(out["ok"], json!(false), "{out}");
         let problems = out["problems"].as_array().unwrap();
@@ -225,7 +238,7 @@ fn intake_shows_the_path_to_write_when_the_target_is_a_single_file() {
         assert_eq!(problems[0]["request_code"], json!("pointer_unresolved"));
         // 正しい path は誤った path の一部なので、誤った方を除いてから探す
         let rest = problems[0].to_string().replace(wrong, "");
-        assert!(rest.contains("spec.md"), "path を示さない: {out}");
+        assert_eq!(rest.contains("spec.md"), shown, "{request}: {out}");
     }
 }
 

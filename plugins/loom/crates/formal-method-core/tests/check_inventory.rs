@@ -761,9 +761,12 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
             vec![row("t3", "blob.bin", None, Some("読めない"))],
         ),
     ];
+    // 走査の記録だけを見る。テキストの行が範囲に無い行もあるので、出所を持たない下書きを使う
+    let no_source = json!({ "elements": [], "properties": [], "external_dependencies": [],
+        "questions": [], "verifiability": [], "unread": [] });
     let mut wrong = Vec::new();
     for (label, scope, ranges, expected) in cases {
-        let mut given = draft();
+        let mut given = no_source.clone();
         for (file, span) in ranges {
             let range = json!({ "target_id": "t3", "file": file, "span": span,
                 "reason": "読めない" });
@@ -775,6 +778,108 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 出所は、全ての行が依頼の範囲に入っていなければならない。
+#[test]
+fn every_source_lies_in_the_requested_scope() {
+    // 範囲は t1 の全体と、note.md の L2-L3・L5-L5
+    let location = |span: &str| json!({ "kind": "location", "target_id": "t3", "file": "note.md", "span": span });
+    let dir = begin(Some(json!({
+        "include": [{ "kind": "target", "id": "t1" }, location("L2-L2"), location("L3-L5")],
+        "exclude": [{ "item": location("L4-L4"), "reason": "理由" }] })));
+    // 列は（出所の場所、範囲外の key、manifest に無いときの key）
+    let places = [
+        (
+            "/elements/0/source",
+            "element-scope:e1",
+            "element-source:e1",
+        ),
+        (
+            "/external_dependencies/0/source",
+            "external-scope:x1",
+            "external-source:x1",
+        ),
+        (
+            "/questions/0/source",
+            "question-scope:q1",
+            "question-source:q1",
+        ),
+        (
+            "/verifiability/0/gaps/0/source",
+            "gap-scope:p1:shared_state",
+            "verifiability-source:p1:shared_state",
+        ),
+    ];
+    let mut inside = draft();
+    set(
+        &mut inside,
+        "/elements/1/source",
+        source("t1", "spec.md", "L1-L1"),
+    );
+    for (place, _, _) in places {
+        set(&mut inside, place, source("t1", "spec.md", "L1-L1"));
+    }
+    enum Expect {
+        Accepted,
+        OutOfScope,
+        NotInManifest,
+    }
+    use Expect::{Accepted, NotInManifest, OutOfScope};
+    let cases = [
+        ("t1", "spec.md", "L1-L3", Accepted),
+        ("t3", "note.md", "L2-L3", Accepted),
+        ("t3", "note.md", "L5-L5", Accepted),
+        // 挙げない対象とファイル
+        ("t2", "spec.md", "L1-L1", OutOfScope),
+        ("t3", "sub/deep.md", "L1-L1", OutOfScope),
+        // 除外した行
+        ("t3", "note.md", "L4-L4", OutOfScope),
+        // 一部だけ範囲に入る
+        ("t3", "note.md", "L1-L2", OutOfScope),
+        ("t3", "note.md", "L3-L4", OutOfScope),
+        ("t3", "note.md", "L2-L5", OutOfScope),
+        ("t3", "note.md", "L5-L6", OutOfScope),
+        // manifest に無い行は、範囲外でも範囲の欠陥を重ねない
+        ("t1", "spec.md", "L3-L4", NotInManifest),
+        ("t2", "spec.md", "L5-L6", NotInManifest),
+    ];
+    let before = snapshot(&dir);
+    let reject = |label: &str, given: &Value, expected: &[&str]| {
+        let out = check(&dir, given);
+        assert_eq!(out["ok"], json!(false), "{label}: {out}");
+        assert!(before == snapshot(&dir), "{label}: 状態空間が変わった");
+        let defects = out["defects"].as_array().unwrap();
+        assert_eq!(keys(defects), expected, "{label}");
+        for d in defects {
+            if d["key"].as_str().unwrap().contains("-scope:") {
+                assert_eq!(d["kind"], json!("reference"), "{label}: {d}");
+            }
+        }
+    };
+    let mut accepted = Vec::new();
+    let mut all_outside = inside.clone();
+    for (target, file, span, expect) in cases {
+        for (place, scope_key, source_key) in places {
+            let label = format!("{place} {target}:{file}:{span}");
+            let mut given = inside.clone();
+            set(&mut given, place, source(target, file, span));
+            match expect {
+                Accepted => accepted.push((label, given)),
+                OutOfScope => reject(&label, &given, &[scope_key]),
+                NotInManifest => reject(&label, &given, &[source_key]),
+            }
+        }
+    }
+    for (place, _, _) in places {
+        set(&mut all_outside, place, source("t2", "spec.md", "L1-L1"));
+    }
+    let mut all_keys = places.map(|(_, scope_key, _)| scope_key);
+    all_keys.sort_unstable();
+    reject("全て範囲外", &all_outside, &all_keys);
+    for (label, given) in accepted {
+        confirm(&label, &dir, &given);
+    }
 }
 
 #[test]
