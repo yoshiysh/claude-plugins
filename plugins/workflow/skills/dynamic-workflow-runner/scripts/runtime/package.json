@@ -6,7 +6,7 @@
   "engines": { "node": ">=22" },
   "scripts": { "test": "node --test *.test.mjs" },
   "dependencies": {
-    "@openai/codex-sdk": "0.177.4",
+    "@openai/codex-sdk": "0.179.0",
     "acorn": "8.19.2",
     "ajv": "8.20.0"
   }
