@@ -49,5 +49,5 @@ verify は `reproduced` のときだけ `command` と証拠を必ず記録し、
 - 分析の担当に当たる専用のスキルは無い。loom は子 agent の起動を確かめず、書かれた 2 つのファイルだけを照らす。
 - 証拠の指紋は分析の担当が書く。loom は verify の行とコマンドの文字列と証拠の path・指紋で対応を照らすが、ファイルが verify の実行の後に書き換えられていないかは、verify の記録に指紋が無いので照らさない。
 - 分析の設計と既存の分析は `S/out/analyze/design.json`・`S/out/analyze/analysis.json` だけを受ける。`--target-files`・`--layer-files.analysis` で別の path を渡すと拒む。
-- 合格した `analyze` の照らし直しは、現物の参照の指紋と verify の `symptom` の行を手 2・4 の確定の時の控えで読む（後の段が仕様・実装・verify の status を正当に変えるため）。分析の設計・既存の分析・`runs` に載せた証拠のファイルは今の版で照らす。手 4 の後に `runs` の証拠のファイルが書き換わると（verify の後の実行が同じ名前で上書きする、`out/verify/status.json` のように後の段が書き直すファイルを証拠に挙げる）、`analyze` が古いとされ run は完了しない。`runs` に載せていない証拠（`command` の無い行の証拠）は手 4 で path と実在を照らすだけで、書き換わっても古いとされない。
+- 合格した `analyze` の照らし直しは、現物の参照の指紋と verify の `symptom`・`numeric` の行を手 2・4 の確定の時の控えで読む（後の段が仕様・実装・verify の status を正当に変えるため）。分析の設計・既存の分析・`runs` に載せた証拠のファイルは今の版で照らす。手 4 の後に `runs` の証拠のファイルが書き換わると（verify の後の実行が同じ名前で上書きする、`out/verify/status.json` のように後の段が書き直すファイルを証拠に挙げる）、`analyze` が古いとされ run は完了しない。`runs` に載せていない証拠（`command` の無い行の証拠）は手 4 で path と実在を照らすだけで、書き換わっても古いとされない。
 - mode update の現状の検査と症状（`audit(baseline)`・`verify(symptom)`）は mode update に残る。`fix` の run はそれらを mode update の並びの段としては流さない（手 3 の verify の症状は `analyze` の手として流す）。
