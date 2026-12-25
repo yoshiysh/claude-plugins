@@ -1,11 +1,10 @@
 // implement の CLI（references/design.md）。設計契約とテスト契約に合わせ、依存順に実装して out/implement/status.json を出力する。
 // 台帳・契約・受け持ち変更照合は ledger の API だけを使う（INV-1・INV-2・INV-3）。
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, assignTests, boundaryProblems, boundaryRulesOf, boundaryTestOf, hashFiles, lineOf, mergeBoundaryRules, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, assignTests, boundaryProblems, boundaryRulesOf, boundaryTestOf, hashFiles, lineOf, mergeBoundaryRules, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, runTest, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
@@ -191,17 +190,22 @@ function boundaryOf(L) {
 // テストを書いて 1 度流す。通らなければ元に戻し、理由を返す。
 function writeBoundaryTest(L, { test, prev, rules }) {
   const abs = path.resolve(L.repo, test)
-  const undo = () => (prev === null ? rmSync(abs, { force: true }) : writeFileSync(abs, prev))
+  let made // 新しく作った一番上のディレクトリ
+  const undo = () => {
+    if (prev !== null) writeFileSync(abs, prev)
+    else rmSync(made ?? abs, { recursive: !!made, force: true })
+  }
   try {
-    mkdirSync(path.dirname(abs), { recursive: true })
+    made = mkdirSync(path.dirname(abs), { recursive: true })
     writeFileSync(abs, boundaryTestOf(rules, { path: test }))
-  } catch (e) { return `${test} を書けない: ${e.message}` }
-  // NODE_TEST_CONTEXT を継ぐと、入れ子の node --test が何も流さず 0 で終わる。
-  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
-  const r = spawnSync(process.execPath, ['--test', test], { cwd: L.repo, env, encoding: 'utf8', timeout: BOUNDARY_TEST_TIMEOUT_MS })
-  if (r.status !== 0) {
+  } catch (e) {
+    if (made) undo()
+    return `${test} を書けない: ${e.message}`
+  }
+  const r = runTest([process.execPath, '--test', test], L.repo, BOUNDARY_TEST_TIMEOUT_MS)
+  if (r.code !== 0) {
     undo()
-    return `${test} を書いて流したが通らない（元に戻した）: ${`${r.error ? r.error.message : ''}${r.stdout || ''}${r.stderr || ''}`.slice(-2000)}`
+    return `${test} を書いて流したが通らない（元に戻した）: ${r.out.slice(-2000)}`
   }
   L.boundary_test = { path: test, hash: hashFiles([abs])[abs], unchecked: rules.unchecked }
   return null

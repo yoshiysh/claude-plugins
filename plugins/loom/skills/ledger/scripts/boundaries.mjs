@@ -173,8 +173,10 @@ export function boundaryRulesOf({ units, boundaries }) {
 
 const isPaths = (x) => Array.isArray(x) && x.every((p) => typeof p === 'string')
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x)
+// loom が作ったテストの本文か（先頭行の印）。
+export const isBoundaryTest = (text) => text.split('\n', 1)[0].includes(BOUNDARY_MARK)
 function rulesIn(text) {
-  if (!text.split('\n', 1)[0].includes(BOUNDARY_MARK)) throw new LedgerError(`先頭行に生成の印（${BOUNDARY_MARK}）が無い。loom が作ったテストではないので書き換えない`)
+  if (!isBoundaryTest(text)) throw new LedgerError(`先頭行に生成の印（${BOUNDARY_MARK}）が無い。loom が作ったテストではないので書き換えない`)
   const m = /^const RULES = ([\s\S]*?)^\/\/ <\/rules>\r?$/m.exec(text)
   let rules = null
   try { rules = JSON.parse(m[1]) } catch { /* 下の形の照合で拒む */ }
@@ -200,7 +202,7 @@ export function mergeBoundaryRules(prevText, rules, exists) {
 // repo の file に置く、node:test のテストの本文。
 export function boundaryTestOf(rules, { path: file }) {
   const self = readFileSync(fileURLToPath(import.meta.url), 'utf8')
-  const check = /^\/\/ <boundary-check>\n([\s\S]*?)^\/\/ <\/boundary-check>$/m.exec(self)[1]
+  const check = /^\/\/ <boundary-check>\r?\n([\s\S]*?)^\/\/ <\/boundary-check>\r?$/m.exec(self)[1]
   const root = '../'.repeat(file.split('/').length - 1) || './'
   return `// ${BOUNDARY_MARK}: loom の implement が設計の依存と分離から作ったテスト。この行を消すと、次の設計が規則を引き継げない。
 //

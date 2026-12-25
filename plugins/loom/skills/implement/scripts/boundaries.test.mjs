@@ -216,12 +216,15 @@ test('next: 書いたテストを流して落ちれば、前の状態（無い�
       s.putDesign(designFixture(s.docsDir, { version: 'design-v2', boundaries: { ...boundariesFor(), pure: ['U1'] } }))
     }
     const before = had ? readFileSync(testFile(s), 'utf8') : null
+    const dir = existsSync(path.dirname(testFile(s)))
+    assert.equal(dir, had, 'テストが無いときは、置き場のディレクトリも無い')
     const restore = breakChild(t, s)
     const n = next(s)
     restore()
     assert.deepEqual([n.stop, n.cause], ['blocked', 'boundary_test'], JSON.stringify(n))
     assert.ok(n.reasons.some((r) => r.includes(BOUNDARY_TEST)), JSON.stringify(n.reasons))
     assert.equal(existsSync(testFile(s)) ? readFileSync(testFile(s), 'utf8') : null, before)
+    assert.equal(existsSync(path.dirname(testFile(s))), dir, '作ったディレクトリも戻す')
     assert.equal(statusOf(s).boundary_test, null)
 
     assert.equal(next(s).stop, 'complete')

@@ -43,7 +43,9 @@ const EXPECTED = {
     // 仕様の ID の形と宣言行（design と test の設計の照合が共有する）、印の付いた宣言行（loom と draft が共有する）と、PRD の段の plan の判定（settle と draft が共有する）。
     'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW',
     // 設計の依存と分離の照合（#261。design・implement と、生成するテストが共有する）。
-    'BOUNDARY_MARK', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf',
+    'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf',
+    // repo のテストを子プロセスで流す口（implement と verify が共有する）。
+    'runTest',
     // 数値の基準の共有の判定（verify の references/design.md「数値の判定（#329）」）。
     'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState',
     // GitHub の repo の形（loom の references/design.md「mode plan」）。

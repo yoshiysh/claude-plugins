@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import {
   AUDIT_LAYERS, LAYER_MAP, LedgerError, MAX_ATTEMPTS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, UNIT_MAX_BYTES,
   addEvent, canon, claimRow, closeCall, fenceMask, freshFile, hashFiles, launchMismatches, lineOf, noProgress, norm,
-  openLedger, outsideChanges, packUnitsTo, quoteProblem, recordCall, sq, submitCmd, unwrap, waveProgress, workflowSource,
+  openLedger, outsideChanges, packUnitsTo, quoteProblem, recordCall, runTest, sq, submitCmd, unwrap, waveProgress, workflowSource,
 } from './api.mjs'
 import { frame, isLedgerError, makeState, skillFile, tmpRoot } from './test-harness.mjs'
 
@@ -415,4 +415,21 @@ test('canon.mjs の <wave-loop> 区間は呼ばれない waveLoop(A, agent, para
   const s = lines.findIndex((l) => l.trim() === '// <wave-loop>')
   assert.ok(fn >= 0 && s > fn, '<wave-loop> は waveLoop の本体の中')
   assert.doesNotMatch(text, /^export const meta\b/m)
+})
+
+test('runTest: NODE_TEST_CONTEXT のある env の下でも入れ子の node --test を本当に流し、落ちれば 0 以外、終わらなければ code は null', (t) => {
+  const dir = tmpRoot(t)
+  const prev = process.env.NODE_TEST_CONTEXT
+  t.after(() => { if (prev === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = prev })
+  process.env.NODE_TEST_CONTEXT = 'child-v8'
+  const run = (body, timeout = 60_000) => {
+    writeFileSync(path.join(dir, 'x.test.mjs'), `import test from 'node:test'\ntest('印', () => { ${body} })\n`)
+    return runTest([process.execPath, '--test', 'x.test.mjs'], dir, timeout)
+  }
+  const pass = run('')
+  assert.deepEqual([pass.code, pass.end], [0, null])
+  assert.match(pass.out, /印/)
+  assert.equal(run("throw new Error('落ちる')").code, 1)
+  const late = runTest([process.execPath, '-e', 'setTimeout(() => {}, 60_000)'], dir, 200)
+  assert.deepEqual([late.code, late.end], [null, 'ETIMEDOUT'])
 })

@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  BOUNDARY_MARK, LedgerError, MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, boundaryProblems, boundaryRulesOf, coverIds, attemptsAdvice, adviceOf, canon, isRel, lineOf, mergeBoundaryRules, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
+  LedgerError, MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, boundaryProblems, boundaryRulesOf, coverIds, attemptsAdvice, adviceOf, canon, isBoundaryTest, isRel, lineOf, mergeBoundaryRules, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -213,9 +213,6 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
-// loom が作った依存と分離のテストの本文か。
-export const isMarked = (text) => text.split('\n', 1)[0].includes(BOUNDARY_MARK)
-
 // boundaries の宣言の規則（references/design.md「依存と分離の制約」）。JS/TS のファイルを持つかと依存の閉包は、照合の規則（boundaryRulesOf）から読む。
 // marked は、repo に既にある、loom が作ったテストの path。
 function boundariesProblems(rep, marked) {
@@ -259,7 +256,7 @@ function existingImportProblems(rep, { readText, isDir }) {
   if (isRel(test) && isDir(test)) p.push(`boundaries.test の path に既にディレクトリがある: ${test}`)
   else if (isRel(test)) {
     const prev = readText(test)
-    if (prev !== null && !isMarked(prev)) p.push(`boundaries.test の path に、loom が作ったのではないファイルが既にある。まだファイルの無い path にする: ${test}`)
+    if (prev !== null && !isBoundaryTest(prev)) p.push(`boundaries.test の path に、loom が作ったのではないファイルが既にある。まだファイルの無い path にする: ${test}`)
     else try { ({ files } = mergeBoundaryRules(prev, mine, exists)) } catch (e) {
       if (!(e instanceof LedgerError)) throw e
       p.push(`${test}: ${e.message}`)
@@ -282,7 +279,7 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, markedTe
   if (sp.length) return C.shapeProblems(rep, IMPORT_SCHEMA).length ? sp : [...sp, ...existingImportProblems(rep, { readText, isDir })]
   const { test } = rep.boundaries
   const here = isRel(test) ? readText(test) : null
-  const marked = [...new Set([...markedTests(), ...(here !== null && isMarked(here) ? [test] : [])])]
+  const marked = [...new Set([...markedTests(), ...(here !== null && isBoundaryTest(here) ? [test] : [])])]
   const p = [
     ...archProblems(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
     ...boundariesProblems(rep, marked),

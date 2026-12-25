@@ -383,7 +383,7 @@ export const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests
 export const afterFilesOf = (units) => [...new Set([...pinSets(units).pins, ...reproSets(units).repros])].sort()
 const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L.units).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
-// full で流す check: 利用者が固定した argv と、implement が書いた依存と分離のテスト。
+// full で流す check: 利用者が固定した argv と、implement が書いた依存と分離のテスト（argv は記録に残るので、機械ごとに違う process.execPath でなく node と書く）。
 export const checksOf = (L) => [...arr(L.checks), ...(L.mode === 'full' && L.boundary_test ? [{ id: 'B1', argv: ['node', '--test', L.boundary_test.path] }] : [])]
 export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && checksOf(L).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
 export const checksFailed = (L) => L.mode === 'full' && checksOf(L).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)

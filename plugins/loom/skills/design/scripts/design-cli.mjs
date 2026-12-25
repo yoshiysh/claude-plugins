@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BOUNDARY_MARK, KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd } from '../../ledger/scripts/api.mjs'
+import { BOUNDARY_MARK, KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, isBoundaryTest, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, designSpecFindings, specMode, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
-  ARCH_KEY, attachedDoc, isMarked, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
+  ARCH_KEY, attachedDoc, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
 } from './design-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -135,7 +135,7 @@ function markedTestsOf(L) {
     throw fail(`loom が作った既存のテストを git grep で探せない: ${String(r.stderr || r.error || '').trim()}`)
   }
   const readText = makeReader(L)
-  return (r.status === 0 ? r.stdout.split('\0') : []).filter((f) => f && isMarked(readText(f) ?? ''))
+  return (r.status === 0 ? r.stdout.split('\0') : []).filter((f) => f && isBoundaryTest(readText(f) ?? ''))
 }
 
 function makeIsDir(L) {
