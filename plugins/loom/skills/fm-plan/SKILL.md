@@ -3,7 +3,7 @@ name: fm-plan
 description: >
   fm-run の計画段（状態空間 4: plan）を担う内部スキル。確定済みの out/inventory.json・out/models/*.json・out/mapping.json・out/partitions.json から、
   性質ごとの道具選定・検査対象ごとの時間上限と範囲・検出能力確認用の変異を設計し、
-  formal-method-core（select-method / plan-skeleton / check-plan / validate-contract）で単体検証を完結させて out/plan.json を確定する。
+  formal-method-core（select-method / plan-skeleton / check-plan / check-verifiability / validate-contract）で単体検証を完結させて out/plan.json を確定する。
   確定した out/plan.json は単独で formal-method-core run-checks に渡して再現実行・再実行できる。
   対象外: 性質抽出・モデル本体作成・依存グラフ分割・ソルバ直接実行・独立確認（Use internally when authoring and standalone-verifying out/plan.json before running solver checks）.
 disable-model-invocation: true
@@ -33,6 +33,7 @@ disable-model-invocation: true
 2. `plan-skeleton`: モデル・採択済み分割・対象ごとの時間上限から、検査（`checks`）・`sanity`・不足対象（`missing_targets`）の骨組みを決定的に組み立てる（変異は本スキルが設計する）。
 3. `check-plan`: 道具選定の網羅・選定の記録（手法・理由コード・理由）の整合と、残した事実（`facts`）から表で引き直した理由コードとの一致・検査の `adapter` と選定の一致・ID 名前空間の一意性・依存グラフの非循環・`tool_time_limit_seconds` 上限・`sanity` 網羅・`input_refs`・変異（本文の有無・`expected_violation`、z3 は query の構文と `:named` 節一致、tlc は置き換え先）を単体で機械照合する。tlc の変異の cfg・仕様の中身は `run-checks` が流す前に照らす。
 4. `validate-contract`: 組み立てた `out/plan.json` が `$defs/ContractPlan` に適合することを検証する。
+5. `check-verifiability`: 直すまで検証しない性質（`blocked`）を得る。
 
 ## 手順
 
@@ -45,6 +46,7 @@ disable-model-invocation: true
    - `isabelle-hol` の性質の `isabelle`（対象定理と入力版）は、`plan-skeleton` の性質と `check-plan` の `models[]` にそのまま渡し、`check-plan` の `smt_files` に全ての入力の本文を入れる。`check-plan` は `check-model` と同じ照合（書き方の文法を含む）を計画の時点の本文でやり直し（モデルの確定後に入力が変われば `isabelle-digest` で落ちる）、検査の `input_refs` が `isabelle.files` と過不足なく一致することも照らす。
    - `lean4` の性質は、`query_ref` と同じディレクトリの `lean-toolchain` を `extra_refs` に入れて `plan-skeleton` と `check-plan` の `models[]` に渡す。`check-plan` は、検査の `input_refs` が `.lean` と `lean-toolchain` の 2 つちょうどであることを照らす。
    - 選べない性質（`adapter: null`・`chosen.tool: "none"`）は、`plan-skeleton` の入力 `excluded_property_ids` に入れて検査と sanity を作らせず、`check-plan` の入力 `blocked` にもその性質 id を入れる。モデルの性質に `query_ref` が無ければ、`plan-skeleton` と `check-plan` の `models` にその性質を渡さない（検査する query が無いため）。結果の集約では、その性質に `no_suitable_tool: true` を渡す（`未実行`。理由コードは `out/plan.json` の `selection` に残る）。
+   - `check-verifiability` の出力の `blocked` にある性質は、`selection` を作らず、`check-plan` の `eligible` にも入れず、同じく `excluded_property_ids` と `check-plan` の `blocked` に入れる。検査を残すと、`run-checks` が計画の全体を拒んで何も流さない。
    - 検証器が実行環境にあるかは計画段で調べない（検証ツールを実行しない）。無い検証器の検査も計画には残し、`run-checks` が実行時に `未実行` と理由コードで止まる。導入を試みず、別の手法へ黙って切り替えない。
    - sanity は `z3` の検査の性質だけ、変異は `z3` と `tlc` の検査の性質だけに置く。それ以外に置いた計画は `check-plan` が欠陥にする。ポテンシャルの候補の性質では、モデルの性質の `sanity` をそのまま `plan-skeleton` に渡し、その query の本文を `check-plan` の `smt_files` に入れる（無いと `missing-sanity`・`input-missing` になる）。
    - 候補には実行基盤（`role: "実行基盤"`、Rust）と検証器（`role: "検証器"`、adapter ID `z3`・`tlc`・`lean`・`isabelle`）を必ず含め、扱える性質・得られる保証・実行環境・検査範囲・見積りを書く（測れない値を `0` にしない）。

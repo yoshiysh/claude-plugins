@@ -27,6 +27,7 @@
   - [TLC の実行（#383）](#tlc-の実行383)
   - [ポテンシャルの義務（#477）](#ポテンシャルの義務477)
   - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
+- [事前診断（#409）](#事前診断409)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -112,11 +113,11 @@ flowchart TD
 
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
-| `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
-| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `validate-contract` |
+| `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `check-verifiability`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
+| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `check-verifiability`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
-| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
+| `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
 | `fm-diagnose` | `loom:fm-diagnose` | `true` | 反例・未対応組合せ・問い・証明の原因を根拠付きで分類し、`out/causes.json` を確定する | `validate-contract` |
 
@@ -474,6 +475,48 @@ OS の硬い上限は使わない。macOS では `setrlimit` で `RLIMIT_AS` を
 
 macOS と Linux で別の方針を保守するか、全ての利用者にコンテナを求めることになる。第三者の作ったモデルを受けるようになったら、この判断を見直す。
 
+## 事前診断（#409）
+
+モデル化と検証器の実行の前に、性質の検証を妨げる構造を、箇所・原因の層・改善案つきで返す。後の段で初めて分かると、モデル化と実行の費用を払った後で、直す場所の分からない「未検証」だけが残る。診断は `out/inventory.json` の `verifiability` に置き、欄と列挙は `core.schema.json` の `$defs/Verifiability` が正本。
+
+| 決めるもの | 決める側 |
+|---|---|
+| どの妨げがあるか、原因の層、改善案、分割や手法の選び方で扱えるか | `fm-extract` |
+| 診断の妥当性、前の run から性質の意味が弱まっていないか | `fm-review` の `extraction` |
+| 扱い `split` の分割が、元の性質の全体を覆って検査されたか | `fm-review` の `fidelity` |
+| 診断の欠け・重複・出典の行、手法の表との食い違い、進める性質と止める性質、前の run から抜けた性質 | `verifiability.rs`（`check-verifiability`・`run-checks`・`aggregate`） |
+
+**止める規則。**
+
+- 扱いが `blocked` の妨げを 1 つでも持つ性質だけを止める。分割や手法の選び方で扱える性質は進める。
+- `state_space_bound_missing` は、性質の事実を手法の表（`methods.rs`）に当て、表が手法を返すのに `blocked` にした診断と、返さないのに `method` とした診断を欠陥にする。大きさが `unknown` の安全性は範囲を限って検査できるので止まらず、箇所と改善案だけが残る。
+- `run-checks` は、計画に止めた性質があれば、検証器を準備せず記録も消さずに拒む。`only_check_ids` で絞っても計画の全体を見る。inventory の無い、計画だけの単独実行では照らさない。
+- どの性質の検査かは、計画の `inventory_property_ids` と、対象のモデルの性質の値の両方で見る。sanity と変異は対象のモデルの性質の値か、同じ対象の検査の値で見る。どこからも引けない検査がある計画は拒む。計画の値だけを見ると、書き漏れた検査が検証器まで進む。
+- inventory があれば、`run-checks` は、診断に欠陥がある（`check-verifiability` の `defects` が空でない）とき、inventory に無い性質を検査する計画、診断の項目が無い性質を検査する計画も拒む。診断を飛ばしたまま検証器へ進むと、見落とした妨げが成功に見える。
+- `aggregate` は、止めた性質を入力の値によらず成功にしない。検査の判定に成功でないものがあればそれを残し、検査が無く適した手法も無い性質は `未実行`、ほかは `未確認` にする。渡されなかった性質も `未確認` で足す。ただし、対応表の行が全て `範囲外` の性質は、止めておらず、前の run で形式化していなければ足さない。`範囲外` はモデル化の役が書く値なので、前の run で形式化した性質まで除くと、直す代わりに外した性質が完了に見える。形式化の可否は inventory を正本とし、inventory で形式化できる性質は、入力が形式化しないとしても `別手段で確認済み` にしない。
+- `aggregate` は、inventory か manifest を照らせないか、診断に欠陥があれば、検査の判定の有無によらず `停止` にする。
+- 進める性質も形式化しない性質も無い run でも、`extraction` の確認だけは流す。誤って止めた診断を確かめる段が他に無い。`extraction` が `成り立たない` なら、`check-det` は直す段 `inventory` を返す。
+
+判定の値と未達の理由は足さないので、外部仕様は変わらない。
+
+**前の run との照合。** 直した後の run は、新しい `state_dir` で始めて `intake` に `previous_state_dir` を渡す。`intake` は前の run の性質を manifest の `previous` に固定する。前の run が引き継いでいた性質も足し、形式化の可否はどちらかが可なら可とするので、性質が抜けたまま止まった run を挟んでも消えない。今の inventory に無いか、形式化しなくなった性質は `dropped` として返し、`aggregate` が `停止` にする。
+
+**採らない案。**
+
+| 案 | 採らない理由 |
+|---|---|
+| 新しい状態空間を足す | 診断は性質と同じ対象を同じ時に読んで決まる。分けると、性質と診断の片方だけが古くなる |
+| `fm-diagnose` に入れる | 検証器の後の原因の分類で、修正案を禁じている。実行の前には動かない |
+| `run-checks` で止めた性質の検査だけを `skipped` にする | 流し直しても同じ検査が残り続け、計画の誤りが見えない |
+| 証明の素材が無いだけで止める | 素材はモデル化の段で作れる。抽出の時点で無いことを理由にすると、証明できる性質まで止まる |
+
+**制約。**
+
+- 妨げの見落としと、同じ id のまま意味を弱めたことは、コードでは分からない。
+- 扱い `split` の分割が実際に行われたかは機械で照らさず、`fidelity` の確認に任せる。
+- 前の run の性質を対象から正当に外すときは、`previous_state_dir` を渡さずに新しく始める。
+- 要求と仕様の文書監査の観点と `formal-model` の警告（#260）、設計で決めた依存・分離の制約を継続するテスト（#261）は後の PR で扱う。
+
 ## 移行順序と並存戦略
 
 親 Issue [#291](https://github.com/yoshiysh/claude-plugins/issues/291) の Sub Issue（FM-1〜FM-8）の順に進める。FM-2〜FM-7 の間は現行の `formal-method`（Node CLI）を壊さず並存させ、FM-8 で router を切り替えて旧 Node 実装・`run-daemon` を撤去する。
@@ -503,4 +546,4 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 
 - 外部仕様 [docs/specifications/formal-method.md](../specifications/formal-method.md) の SP-FORMALMETHOD-001〜015・AC-01〜23 を緩めない。
 - `loom` plugin のスキルやスクリプトへ直接依存しない（plugin 間のコード共有禁止規約を守る）。
-- 事前診断（#262 Verifiability Triage）や新ソルバ（TLA+ / Lean 4）の実装自体は本計画（FM-1〜FM-8）に含めない。本計画はそれらを後から差し込める境界と契約だけを整える。
+- 事前診断（#262 Verifiability Triage）や新ソルバ（TLA+ / Lean 4）の実装自体は本計画（FM-1〜FM-8）に含めない。本計画はそれらを後から差し込める境界と契約だけを整える。事前診断は、その後に「[事前診断（#409）](#事前診断409)」として足した。
