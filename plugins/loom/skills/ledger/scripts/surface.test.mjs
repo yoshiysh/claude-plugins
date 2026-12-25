@@ -18,7 +18,7 @@ function exportsOfApi() {
 // api.md の表のとおりの分類。
 const EXPECTED = {
   bind: ['openLedger', 'openWorkspace', 'readLatestOwn'],
-  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf'],
+  read: ['readContract', 'listContracts', 'readLog', 'readAttached', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf'],
   kinds: ['KIND'],
   pure: [
     'goalVerified', 'probeQueryKinds', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',

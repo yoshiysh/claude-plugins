@@ -3,10 +3,10 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { makeWorkspace } from './workspace.mjs'
-import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16 } from './store.mjs'
+import { LedgerError, causeError, causeOf, checkRel, contentHash, makeStore, readLatestOwn, sha16, writeAtomic } from './store.mjs'
 import {
   RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS, appendRun, checkRunRow, failureClass, listRuns, openRun, readParentRef, readRun, readSelfRun,
-  removeRunContract, runTransition, runsParent, openHandsOf, unsettledOf, writeRunContract,
+  removeRunContract, runTransition, runsParent, scanRuns, openHandsOf, unsettledOf, writeRunContract,
 } from './runlog.mjs'
 import {
   MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, claim, claimRow, closeCall, freshFile, hashFiles, ingest, launchMismatches, lineOf, noProgress,
@@ -58,6 +58,7 @@ function checkRequirement(state, { requirement, quote }) {
   const problem = quoteProblem(quote, found.text)
   if (problem !== null) throw rowInvalid(`要求 ${requirement} の引用が合わない: ${problem}`)
 }
+const RUN_FILE_RE = /^[a-z0-9_-]+\.json$/
 const textList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
 function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
@@ -308,6 +309,15 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
     const run = mine.run
     return { run_id: run.run_id, run_dir: mine.run_dir, ended: run.ended, stopped: run.stopped, end_state: run.end ? run.end.state : null }
   }
+  // 自分の run の記録の場所に、行の記録と名前の重ならないファイルを 1 つ置く。
+  const writeRunFile = (name, text) => {
+    needOwn('writeRunFile')
+    if (typeof name !== 'string' || !RUN_FILE_RE.test(name)) throw new LedgerError(`記録の場所に書くファイルの名前が ${RUN_FILE_RE} に合わない: ${name}`)
+    if (typeof text !== 'string') throw new LedgerError('記録の場所に書く中身が文字列でない')
+    const r = ownRun()
+    if (r.ended) throw new LedgerError(`終わった run の記録の場所には書かない: ${r.run_id}`)
+    try { writeAtomic(path.join(r.run_dir, name), text) } catch (e) { throw ownFail(e) }
+  }
   // 記録できない間は次の手に進まず、復旧可能な停止として返す。
   const guard = (fn) => {
     needOwn('guard')
@@ -345,7 +355,7 @@ function makeRunBoundary(S, now, lockWaitMs, writeStatus) {
       try { appendRun(r.run_dir, { kind: 'settle', attempt: hand.attempt, stage: hand.stage, round: hand.round, subject: hand.subject, state: found.state, versions: start.versions, refs: found.refs }, appendOpts('stop')) } catch (e) { throw ownFail(e) }
     }
   }
-  return { bindRun, init, finish, record, frame, runBinding, setAttempt, unsettled, runOf, continueRun, loaded, ownRun, guard, settleOwn }
+  return { bindRun, init, finish, record, frame, runBinding, setAttempt, unsettled, runOf, continueRun, loaded, ownRun, writeRunFile, guard, settleOwn }
 }
 function readContractSafe(stateDir, kind, file) {
   return file === undefined ? readContract(stateDir, kind) : readContract(stateDir, kind, { file })
@@ -377,6 +387,7 @@ export function openLedger(metaUrl, stateDir, opts = {}) {
     runOf: (name) => R.runOf(name),
     continueRun: () => R.continueRun(),
     ownRun: () => R.ownRun(),
+    writeRunFile: (name, text) => R.writeRunFile(name, text),
     guard: (fn) => R.guard(fn),
     settleOwn: (o) => R.settleOwn(o),
     load: (validate) => R.loaded(() => S.load(validate)),
@@ -461,7 +472,7 @@ export function preventionProblems(prev) {
 
 export { readContract, listContracts, readAttached, readLog, readFindings, readTodo, readLatestOwn, KIND, probeQueryKinds }
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
-export { readRun, listRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
+export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
@@ -866,7 +877,7 @@ export {
 // export の分類。静的な検査は書き込みの口（bind）・読み出しの口（read）・種類の定数（kinds）の名前をここから取る。
 export const SURFACE = Object.freeze({
   bind: Object.freeze(['openLedger', 'openWorkspace', 'readLatestOwn']),
-  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
+  read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
     'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
