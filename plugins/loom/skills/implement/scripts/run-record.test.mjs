@@ -3,7 +3,7 @@
 // 自分のスキルだけでは作れない状態（生きた別の持ち主の親・終わった親・親の記録の障害）は、このテストで作らない（ledger のテストが照らす）。
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -229,6 +229,9 @@ test('U8C9 単独の implement で 2 担当を claim し、片方の結果だけ
   assert.equal(got.length, 2, JSON.stringify(got))
   const [wrote, left] = got
   writeResult(wrote.task.result_path, { unit_id: wrote.task.id, written: [], notes: 'ok', unresolved: [] })
+  // Linux の mtime は粗い時計で、開始の行より前に見えうるので、後に固定する。
+  const later = new Date(Date.now() + 1000)
+  utimesSync(wrote.task.result_path, later, later)
   const f = path.join(s.d, 'wf.json')
   writeFileSync(f, JSON.stringify({ agents: n.args.wave.rows.map((w) => ({ id: w.id, ok: true })) }))
   const g = cli('ingest', '--state', s.state, '--call', n.call_id, '--result', f)
