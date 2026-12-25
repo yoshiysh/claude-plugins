@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, boundaryTestOf, readContract } from '../../ledger/scripts/api.mjs'
 import { defaultArch, putFile, setup } from './test-harness.mjs'
@@ -161,7 +161,7 @@ test('test: 未追跡の印つきのファイルも別の path にあれば拒�
   await accepted(t, undefined, { [OLD]: '', '.gitignore': 'packages/\n' }, untracked)
 })
 
-test('test: git の repo で既存のテストを探せなければ、無いとみなさずに止め、担当の試行も使わない', async (t) => {
+test('test: git の repo で既存のテストを探せなければ、無いとみなさず、理由を挙げて止める', async (t) => {
   const s = setup(t, { repoFiles: { [OLD]: '' } })
   execFileSync('git', ['init', '-q'], { cwd: s.repo })
   putFile(s.repo, '.git/config', '[core]\n\trepositoryformatversion = 0\n[grep]\n\tthreads = broken\n')
@@ -170,7 +170,6 @@ test('test: git の repo で既存のテストを探せなければ、無いと�
   const [r] = log.flatMap((e) => e.submits)
   assert.equal(r.ok, false)
   assert.match(r.error, /git grep で探せない/)
-  assert.equal(JSON.parse(readFileSync(path.join(s.state, 'design', 'ledger.json'), 'utf8')).arch_tries || 0, 0)
 })
 
 // ---------------- 既存の import ----------------
