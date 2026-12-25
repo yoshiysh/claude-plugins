@@ -415,11 +415,7 @@ for (const [what, check, mutate, expected] of C_NEGATIVES) {
   })
 }
 
-// ---------- D. 通しの流れが変わらないこと ----------
-// create・update・review と #326 の関門の通しテスト（このファイルの上）、tests/loom-verify.test.mjs、tests/loom-audit-probe.test.mjs が
-// 期待を変えずに通ることが証拠になる。C の decide の skill の値と B の body の実行で、CLI が返す段から出す本文が欠けないことを照らす。
-
-// ---------- E. 入口の description と参照 ----------
+// ---------- D. 入口の description と参照 ----------
 
 test('#341 E: router の description が 1,024 字以内で 対象外: を持つ', () => {
   const ps = checkRouterDescription(PLUGIN)

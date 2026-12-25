@@ -129,5 +129,5 @@ export function reviewProblems(rev, criterion) {
   return p
 }
 
-// 合格の判定の正本は ledger の numericPasses（loom と status が同じ式を使う）。
+// 合格の判定の正本は ledger の numericPasses。
 export const passes = numericPasses

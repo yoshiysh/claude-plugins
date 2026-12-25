@@ -127,7 +127,7 @@ test('check-spec: 受け持ちの無い仕様の ID と、仕様に無い covers
   assert.deepEqual({ path: f[0].path, quote: f[0].quote }, { path: spec, quote: '- SP-AUTH-2 有効なトークンでは終了状態 0 を返す' })
 })
 
-test('check-spec: 旧 mode の run（--spec 無し）で仕様を渡さなければ拒む', async (t) => {
+test('check-spec: --spec 無しで始めた run で仕様を渡さなければ拒む', async (t) => {
   const s = setup(t)
   const r = await s.drive({ arch: ({ inputs }) => defaultArch(inputs), spec: ({ inputs }) => defaultSpec(inputs) })
   assert.equal(r.stop.stop, 'complete')

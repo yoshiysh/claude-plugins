@@ -155,14 +155,12 @@ test('limit の項は CLI が根拠から組み、推奨なしの理由を書く
   assert.match(generic.actions[0].evidence, /out\/verify\/status.json/)
 })
 
-test('開示: playbook で外した段が先頭に出て、続けて notes・未検証が出る', () => {
-  const L = L0({ notes: ['n1'] })
+test('開示: playbook で外した段が先頭に出て、続けて notes が重複なしで出る', () => {
+  const L = L0({ notes: ['n1', 'n2', 'n1'] })
   const todo = { schema: 1, playbook: 'create', run: 1, items: [{ stage: 'prd', state: 'skipped', reason: '既存の PRD を使う' }, { stage: 'spec', state: 'passed' }], reorders: [] }
-  const r = buildReport(L, snapWith({ todo }), { stop: 'complete', reasons: [], notes: ['n2'], unverified: [{ id: 'F1', phase: 'impl', claim: '主張', evidence_level: 1 }] })
-  assert.equal(r.disclosures[0], '段 prd を外した: 既存の PRD を使う')
-  assert.equal(r.disclosures[1], 'n1')
-  assert.equal(r.disclosures[2], 'n2')
-  assert.match(r.disclosures[3], /未検証 \[impl\] F1/)
+  const r = buildReport(L, snapWith({ todo }), { stop: 'complete', reasons: [] })
+  assert.deepEqual(r.disclosures.slice(0, 3), ['段 prd を外した: 既存の PRD を使う', 'n1', 'n2'])
+  assert.equal(r.disclosures.filter((x) => x === 'n1').length, 1)
 })
 
 test('開示: 実験で決めた答えが、問い・答え・観測・根拠つきで complete の報告と status に出る', (t) => {

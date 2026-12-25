@@ -140,7 +140,7 @@
 
 指摘の重さは見ない。上の層の指摘は軽くても段を止めるため。`upstream_finding` は、どこからも返さなくなるので `CAUSE_ADVICE` からも消す。
 
-**書き込み（`nextPlaybookHand`）。** `outcome: "reorder"` では次の順に行い、同じ `next` の中で判断を続ける。
+**書き込み（`nextHand`）。** `outcome: "reorder"` では次の順に行い、同じ `next` の中で判断を続ける。
 
 1. 差し戻しの出来事の行を足す（`kind: "rework"`、`stage: s`、`round` は止まった周、`subject: "e<s の入り>:<s>:reorder:round-<周>"`、`state: "reorder"`、`refs` は `from:<層>` と `cause` の鍵）。subject を `e<入り>:<段>:round-` で始めない。始めると周の数え（`currentRoundFor`）に入る。この行は履歴のためで、導出には使わない。
 2. `applyRoundEnd` の値を 1 回で todo に書く。`revive` の段と、`D` 以降の `skipped` でない段を `pending` にし、`{ from, cause }` を `reorders` の末尾に足す。

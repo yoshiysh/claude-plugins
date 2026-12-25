@@ -268,7 +268,7 @@ const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r
   + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
   + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
 
-// d は loom の停止（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, agents_total?, review_records?, review_queries? }）。
+// d は loom の停止（{ stop, reasons, cause?, halted_skill?, questions?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
@@ -282,7 +282,7 @@ export function buildReport(L, snap, d) {
   } else if (stop === 'failed') {
     actions = [failedAction(d)]
   }
-  const notes = [...new Set([...arr(L.notes), ...arr(d.notes)])]
+  const notes = [...new Set(arr(L.notes))]
   // 外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
@@ -330,7 +330,6 @@ export function buildReport(L, snap, d) {
     ...(review ? [] : followups),
     ...sourceChangeLines,
     ...notes,
-    ...arr(d.unverified).map((u) => `未検証 [${u.phase}] ${u.id}: ${u.claim}（根拠の段 ${u.evidence_level}）`),
   ]
   return {
     stop,
