@@ -653,8 +653,55 @@ mod gate {
             fs::write(dir.join("out/inventory.json"), &body).unwrap();
             assert_refused(&body, &dir, None);
         }
+        // 事実でない箇所を示す診断も、扱える妨げとして通さない
+        diagnose(
+            &dir,
+            &[("p1", sourced("t1", "no.md", "L1-L1")), ("p2", vec![])],
+        );
+        let stderr = assert_refused("箇所が manifest に無い", &dir, None);
+        for want in ["no.md", "check-verifiability"] {
+            assert!(stderr.contains(want), "{want}: {stderr}");
+        }
         diagnose(&dir, &runnable);
         assert_runs_both("直した後", &dir);
+    }
+
+    /// p2 を `inventory_property_ids` で名指ししない検査も、対象のモデルの性質から p2 のものと分かる。
+    #[test]
+    fn run_checks_finds_a_blocked_property_that_the_plan_does_not_name() {
+        let dir = runnable();
+        assert_runs_both("inventory が無い", &dir);
+        diagnose(&dir, &[("p1", vec![]), ("p2", blocked())]);
+        let text = fs::read_to_string(dir.join("out/plan.json")).unwrap();
+        let plan: Value = serde_json::from_str(&text).unwrap();
+        let checks = &plan["payload"]["checks"];
+        let mut no_ids = checks[1].clone();
+        no_ids
+            .as_object_mut()
+            .unwrap()
+            .remove("inventory_property_ids");
+        let mut other_ids = checks[1].clone();
+        other_ids["inventory_property_ids"] = json!(["p1"]);
+        let mut unknown = no_ids.clone();
+        unknown["target_id"] = json!("mp9");
+        let sanity = json!({ "id": "s2", "model_property_id": "mp2", "input_refs": ["c2.smt2"],
+            "expected": "sat" });
+        let mutation = json!({ "id": "m2", "property_id": "mp2", "detector_check_id": "c1",
+            "mutation_ref": "c2.smt2", "expected_violation": "sat" });
+        for (label, second, sanity, mutations, want) in [
+            ("ids が無い", Some(no_ids), json!([]), json!([]), "p2"),
+            ("別の ids", Some(other_ids), json!([]), json!([]), "p2"),
+            ("対象が無い", Some(unknown), json!([]), json!([]), "c2"),
+            ("sanity", None, json!([sanity]), json!([]), "p2"),
+            ("変異", None, json!([]), json!([mutation]), "p2"),
+        ] {
+            let checks: Vec<Value> = [checks[0].clone()].into_iter().chain(second).collect();
+            let payload = json!({ "selection": [], "checks": checks, "sanity": sanity,
+                "mutations": mutations });
+            write(&dir, "out/plan.json", "plan", payload);
+            let stderr = assert_refused(label, &dir, None);
+            assert!(stderr.contains(want), "{label}: {stderr}");
+        }
     }
 }
 
@@ -832,6 +879,25 @@ fn aggregate_stops_without_a_readable_inventory_or_manifest() {
             assert_eq!(out.get("verifiability"), Some(&Value::Null), "{label}");
         }
     }
+}
+
+/// 事実でない箇所を、扱えた妨げとして報告に載せたまま完了にしない。
+#[test]
+fn aggregate_stops_when_the_diagnosis_has_a_defect() {
+    let dir = state();
+    let unreal = sourced("t1", "no.md", "L1-L1");
+    diagnose(&dir, &[("p1", unreal.clone()), ("p2", vec![])]);
+    let given = [property("p1", &["成功"]), property("p2", &["成功"])];
+    let out = aggregate(&dir, &given);
+    let verified = [("p1", "検証済み"), ("p2", "検証済み")];
+    assert_verdicts("箇所が無い", &out, &verified, &[UNMET_CONFIRMATION]);
+
+    // 隣の診断に欠陥があっても、止めた性質は成功にしない
+    diagnose(&dir, &[("p1", unreal), ("p2", blocked())]);
+    let out = aggregate(&dir, &given);
+    let expected = [("p1", "検証済み"), ("p2", "未確認")];
+    let unmet = [UNMET_PROPERTY, UNMET_CONFIRMATION];
+    assert_verdicts("止めた性質もある", &out, &expected, &unmet);
 }
 
 fn previous_of(dir: &Path) -> Value {

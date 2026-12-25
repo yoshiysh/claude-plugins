@@ -24,7 +24,7 @@ disable-model-invocation: true
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
 | 入力（許可） | 対象ファイル（指定範囲 `spans` のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
-| 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。読んだら `passed_inputs` に指紋を記録する |
+| 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 
 **受け取らない・読まないもの（資料分離）**: 作成側の作業記録（`worklog.json` 等）・返り値・会話履歴・`attempts/`・`calls/`・`decisions.tsv`。`passed_inputs`（`$defs/InputDigest` 配列）には受け取った前段契約ファイル（`contract`, `path`, `digest`）のみを記録する（対象ファイルの指紋は `out/manifest.json` 契約を経由して固定される）。
@@ -50,6 +50,10 @@ disable-model-invocation: true
 
 - 診断（`inventory` の `verifiability`）の妥当性。対象にある妨げを見落としていない、`split` で性質の全体を確かめられる、`method` の手法（範囲を限った検査を含む）で扱える、`blocked` に理由がある、改善案が原因の層と箇所に合う。見落としと誤った `split` は、確かめていない性質を成功に見せる。
 - `manifest` に `previous` があれば、前の run と同じ id の性質が、前提の追加・範囲の縮小・結論の弱まりで変わっていない。変わっていれば、直したのではなく別の性質を確かめている。
+
+`fidelity` で手法によらず足す点:
+
+- 扱いが `split` の妨げを持つ性質は、分けた部分が合わせて元の性質の全体を覆い、部分ごとにモデルの性質と検査があること。一部だけを検査した成功は、元の性質の成功に見える（分割したかはコードでは照らせない）。
 
 `fidelity` で手法ごとに足す点:
 

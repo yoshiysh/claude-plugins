@@ -372,7 +372,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         confirmations_unresolved: parsed.confirmations_unresolved
             || missing.is_none()
             || unresolved
-            || diagnosed.is_none(),
+            || diagnosed.as_ref().is_none_or(|d| d.has_defects),
         uncovered_combinations: parsed.uncovered_combinations,
         pending_questions: parsed.pending_questions,
         all_records_saved: parsed.all_records_saved,
