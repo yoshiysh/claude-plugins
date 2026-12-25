@@ -4,7 +4,9 @@
 use crate::checks_common::{check_smt_query, defect as make_defect};
 use crate::error::InputError;
 use crate::lemma::{Lemma, is_lemma};
-use crate::obligations::{self, Obligations, unreadable_certificate, uses_certificate};
+use crate::obligations::{
+    self, Obligations, claims_proof, unreadable_certificate, uses_certificate,
+};
 use crate::sexpr::{parse_forms, top_assert_names};
 use crate::types;
 use serde::Deserialize;
@@ -361,16 +363,12 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                 ));
             }
             // 申告を読めない性質は、素材を使うかが決まってから照らす
-            let uses_certificate = unreadable.is_none() && uses_certificate(p);
-            let is_lemma = unreadable.is_none()
-                && !uses_certificate
-                && formalism == crate::methods::FORMALISM_SMT
-                && is_lemma(p);
-            if (uses_certificate || is_lemma) && obligations::inventory_property_ids(p).is_none() {
+            let readable = unreadable.is_none();
+            if readable && claims_proof(p) && obligations::inventory_property_ids(p).is_none() {
                 out.push(defect(
                     "reference",
                     format!("obligation-property:{pid}"),
-                    format!("証明の素材か補題で示す性質 {pid} に、どの性質の証明かを示す inventory_property_ids が無い"),
+                    format!("無界の証明で示す性質 {pid} に、どの性質の証明かを示す inventory_property_ids が無い"),
                 ));
             }
             if formalism == crate::methods::FORMALISM_TLA {
@@ -396,6 +394,8 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
             if formalism != crate::methods::FORMALISM_SMT {
                 continue;
             }
+            let uses_certificate = readable && uses_certificate(p);
+            let is_lemma = readable && !uses_certificate && is_lemma(p);
             if uses_certificate {
                 made_obligations.extend(check_obligations(
                     model,
@@ -417,6 +417,8 @@ pub fn run_check_model(input: Value) -> Result<Value, InputError> {
                     &mut smt_bad,
                     &mut out,
                 )
+                // 補題の節の名前は check_lemma が照らす
+                && !is_lemma
                 && let Some(clauses) = p.get("clauses").and_then(Value::as_array)
                 && let Ok(assert_names) = top_assert_names(text)
             {

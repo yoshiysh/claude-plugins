@@ -739,11 +739,14 @@ fn check_plan_verifies_mutations_sanity_and_empty_smt_files() {
 }
 
 #[test]
-fn check_det_gives_a_stage_only_to_a_failed_fidelity_review() {
+fn check_det_gives_a_stage_only_to_a_failed_fidelity_or_extraction_review() {
     let reviews = json!([
         { "aspect": "fidelity", "result": "成り立たない", "findings": [{ "ref": "mp1" }] },
         { "aspect": "fidelity", "result": "確認できず" },
-        { "aspect": "extraction", "result": "成り立たない", "findings": [{ "ref": "e1" }] }
+        { "aspect": "extraction", "result": "成り立たない", "findings": [{ "ref": "e1" }] },
+        { "aspect": "extraction", "result": "確認できず" },
+        { "aspect": "extraction", "result": "成り立つ" },
+        { "aspect": "composition", "result": "成り立たない" }
     ]);
     let out = call("check-det", &json!({ "reviews": reviews }));
     assert_conforms(&out, "CheckDetOutput");
@@ -755,7 +758,13 @@ fn check_det_gives_a_stage_only_to_a_failed_fidelity_review() {
                 "rerun": "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す" })
     );
     assert_eq!(m[1]["return_to"], Value::Null);
-    assert_eq!(m[2]["return_to"], Value::Null);
+    assert_eq!(m[2]["finding_refs"], json!(["e1"]));
+    assert_eq!(m[2]["return_to"]["stage"], json!("inventory"));
+    let rerun = m[2]["return_to"]["rerun"].as_str();
+    assert!(rerun.is_some_and(|r| !r.is_empty()), "{out}");
+    for other in &m[3..] {
+        assert_eq!(other["return_to"], Value::Null, "{other}");
+    }
     assert_input_error_value(
         "check-det",
         &json!({ "reviews": [{ "aspect": "fidelity", "result": "bogus" }] }),

@@ -163,6 +163,7 @@ fn property(id: &str, verdicts: &[&str], (performed, confirmed): (bool, bool)) -
 }
 
 fn aggregate(dir: &Path, properties: &[Value], detection_unconfirmed: usize) -> Value {
+    common::write_inventory(dir, properties);
     let input = json!({ "state_dir": dir, "properties": properties,
         "confirmations_unresolved": false, "uncovered_combinations": 0, "pending_questions": 0,
         "all_records_saved": true, "detection_unconfirmed": detection_unconfirmed,

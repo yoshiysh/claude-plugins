@@ -20,7 +20,7 @@ pub const SCHEMA_PATH: &str = concat!(
 );
 pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-pub const SUBCOMMANDS: [&str; 24] = [
+pub const SUBCOMMANDS: [&str; 25] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -35,6 +35,7 @@ pub const SUBCOMMANDS: [&str; 24] = [
     "ledger",
     "decision-log",
     "check-inventory",
+    "check-verifiability",
     "check-model",
     "derive-graph",
     "check-compose",
@@ -141,7 +142,7 @@ pub fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("fm-core-test-{}-{n}-{name}", std::process::id()))
 }
 
-/// 検査が 0 件の計画だけを持つ状態空間。`aggregate` に、記録を照らさない判定を渡すテストが使う。
+/// 検査が 0 件の計画と、妨げの無い性質 p1 の inventory を持つ状態空間。`aggregate` に、記録を照らさない判定を渡すテストが使う。
 pub fn state_with_empty_plan() -> std::path::PathBuf {
     let dir = temp_path("empty-plan");
     std::fs::create_dir_all(dir.join("out")).unwrap();
@@ -151,6 +152,10 @@ pub fn state_with_empty_plan() -> std::path::PathBuf {
         "payload": { "selection": [], "checks": [], "sanity": [], "mutations": [] }
     });
     std::fs::write(dir.join("out/plan.json"), plan.to_string()).unwrap();
+    write_inventory(
+        &dir,
+        &[serde_json::json!({ "id": "p1", "facts": { "formalizable": true } })],
+    );
     dir
 }
 
@@ -211,20 +216,70 @@ pub fn put_models_of_plan(dir: &std::path::Path, formalism: &str) {
     }
 }
 
-/// 性質 p1 を確かめる検査と、そのモデル・`成功` の記録を持つ状態空間。`aggregate` に `成功` を渡すテストが使う。
+/// 性質ごとに、当たる検査だけの計画と、そのモデル・`成功` の記録を置く。`aggregate` に `成功` を渡すテストが使う。
+pub fn put_successful_checks(dir: &std::path::Path, properties: &[&str]) {
+    let checks: Vec<Value> = properties
+        .iter()
+        .map(|p| {
+            serde_json::json!({ "id": format!("c-{p}"), "kind": "property",
+                "target_id": format!("m-{p}"), "model_id": "m1", "inventory_property_ids": [p],
+                "input_refs": [format!("{p}.smt2")], "expected": "unsat",
+                "tool_time_limit_seconds": 10, "depends_on": [] })
+        })
+        .collect();
+    let plan = serde_json::json!({ "selection": [], "checks": checks, "sanity": [],
+        "mutations": [] });
+    write_contract(dir, "out/plan.json", "plan", plan);
+    put_models_of_plan(dir, "smt-lib");
+    for p in properties {
+        let record = serde_json::json!({ "check_id": format!("c-{p}"), "adapter": "z3",
+            "verdict": "成功", "end": {}, "evidence_paths": [], "performance": {} });
+        write_contract(dir, &format!("out/checks/c-{p}.json"), "checks", record);
+    }
+}
+
+/// 性質 p1 に当たる検査の `成功` の記録と、妨げの無い p1 の inventory を持つ状態空間。
 pub fn state_with_checked_p1() -> std::path::PathBuf {
     let dir = temp_path("checked");
-    let check = serde_json::json!({ "id": "c1", "kind": "property", "target_id": "mp1",
-        "model_id": "m1", "inventory_property_ids": ["p1"], "input_refs": ["c1.smt2"],
-        "expected": "unsat", "tool_time_limit_seconds": 10, "depends_on": [] });
-    let plan = serde_json::json!({ "selection": [], "checks": [check], "sanity": [],
-        "mutations": [] });
-    write_contract(&dir, "out/plan.json", "plan", plan);
-    put_models_of_plan(&dir, "smt-lib");
-    let record = serde_json::json!({ "check_id": "c1", "adapter": "z3", "verdict": "成功",
-        "end": {}, "evidence_paths": [], "performance": {} });
-    write_contract(&dir, "out/checks/c1.json", "checks", record);
+    put_successful_checks(&dir, &["p1"]);
+    write_inventory(
+        &dir,
+        &[serde_json::json!({ "id": "p1", "facts": { "formalizable": true } })],
+    );
     dir
+}
+
+/// `aggregate` に渡す性質（id と facts.formalizable）だけを持ち、どれも妨げの無い inventory と、対象の無い manifest を置く。
+/// 渡さない性質が inventory にあると、集約から漏れた性質として停止になる。
+pub fn write_inventory(dir: &std::path::Path, properties: &[Value]) {
+    let kept: Vec<Value> = properties
+        .iter()
+        .map(|p| {
+            serde_json::json!({ "id": p["id"], "source_ids": [],
+                "formalizable": p["facts"]["formalizable"], "nonformal_reason": null })
+        })
+        .collect();
+    let diagnosed: Vec<Value> = properties
+        .iter()
+        .map(|p| serde_json::json!({ "property_id": p["id"], "gaps": [] }))
+        .collect();
+    let digest = format!("sha256:{}", "0".repeat(64));
+    for (kind, payload) in [
+        (
+            "manifest",
+            serde_json::json!({ "targets": [], "document_rules_digest": digest }),
+        ),
+        (
+            "inventory",
+            serde_json::json!({ "elements": [], "properties": kept, "external_dependencies": [],
+                "scanned": [], "verifiability": diagnosed }),
+        ),
+    ] {
+        let doc = serde_json::json!({ "meta": { "schema_version": "1", "contract_kind": kind,
+            "run_id": "r", "input_digests": [], "created_at": "2026-12-24T00:00:00Z" },
+            "payload": payload });
+        std::fs::write(dir.join(format!("out/{kind}.json")), doc.to_string()).unwrap();
+    }
 }
 
 /// 値が `$defs/<def_name>` に合うこと（required が全てあり、properties に無い欄が無い）。

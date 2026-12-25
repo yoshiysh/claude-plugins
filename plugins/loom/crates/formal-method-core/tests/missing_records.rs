@@ -82,6 +82,7 @@ fn assert_aggregate(
     properties: Vec<Value>,
     (status, missing, verdicts): (&str, &[&str], &[&str]),
 ) {
+    common::write_inventory(dir, &properties);
     let out = call("aggregate", &aggregate_input(dir, properties));
     assert_conforms(&out, "AggregateOutput");
     let got: Vec<String> = out["properties"]
@@ -431,6 +432,8 @@ fn a_run_whose_plan_cannot_be_compared_stops_without_verdicts() {
     assert_stops("ディレクトリが無い", &dir.join("absent"));
     for plan in broken_plans() {
         fs::write(dir.join("out/plan.json"), &plan).unwrap();
+        // 停止の理由を、計画と照らせないことだけにする
+        common::write_inventory(&dir, std::slice::from_ref(&alternative));
         assert_stops(&plan, &dir);
     }
 }

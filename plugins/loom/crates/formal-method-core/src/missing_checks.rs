@@ -102,7 +102,7 @@ impl PlanRecords {
             .collect();
         let checked = evaluated
             .iter()
-            .flat_map(|c| models.checked_properties(&c.item))
+            .flat_map(|c| models.covered_properties(&c.item))
             .collect();
         let planned: Vec<PlannedCheck> = evaluated.into_iter().map(|c| c.item).collect();
         let check_count = plan["payload"]["checks"].as_array().map_or(0, Vec::len);

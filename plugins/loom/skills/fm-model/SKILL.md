@@ -2,7 +2,7 @@
 name: fm-model
 description: >
   fm-run の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
-  formal-method-core（partition-models / mapping-rows / find-potential / check-model / validate-contract）を使って形式モデル out/models/*.json、
+  formal-method-core（partition-models / mapping-rows / find-potential / check-model / check-verifiability / validate-contract）を使って形式モデル out/models/*.json、
   query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib・tla+・isabelle-hol・lean4）は性質ごとに select-method で引き、差し替え可能な拡張境界を持つ。
   対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.
 disable-model-invocation: true
@@ -34,6 +34,7 @@ disable-model-invocation: true
 4. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
 5. `probe-tools`: `lean4` のモデルの `lean-toolchain` に書く、環境にある Lean の版を得る。
 6. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
+7. `check-verifiability`: 直すまで検証しない性質（`blocked`）を得る。
 
 ## 手法別（`formalism`）の拡張口
 
@@ -86,8 +87,8 @@ disable-model-invocation: true
 
 ## 手順
 
-1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
-2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、集約が `停止` になる（素材を使う性質と `smt-lib` の補題は、その前に `check-model` が `obligation-property:<性質 id>` を返す）。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
+1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。`formal-method-core check-verifiability` の出力の `blocked` にある性質はモデルにせず、対応表に `対応なし` の行で残す（検証を妨げる構造が残るモデルの成功は、元の性質を確かめたことにならない）。
+2. 残りの形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、`check-model` が `obligation-property:<性質 id>` を返す。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
 4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。

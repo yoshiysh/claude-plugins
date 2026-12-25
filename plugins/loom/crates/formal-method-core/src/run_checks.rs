@@ -31,6 +31,7 @@ use crate::storage::{StateLock, sha256_bytes, write_checked};
 use crate::tools::{self, AdapterStatus, UnavailableReason};
 use crate::types;
 use crate::verdict::{End, classify_check};
+use crate::verifiability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +45,7 @@ const DEFAULT_TOOL_TIME_LIMIT_S: u64 = 30;
 const REPORT_RESERVE_MS: u64 = 60_000;
 
 /// `-model` 付きで実行し、反例時に証人抽出・再実行を行う検査種別（`schemas.mjs` の `MODEL_CHECK_KINDS` 正本）。
-const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
+pub(crate) const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,6 +232,20 @@ impl Models {
         Ok(target)
     }
 
+    /// 検査が確かめる inventory の性質。計画に書いた値と、対象のモデルの性質の値の和集合。
+    /// 止める性質を検査する計画を漏らさず拒むために使う。成功を数える根拠には `covered_properties` を使う。
+    /// sanity と z3 の変異はモデルを指さないので、同じ id の性質を全てのモデルから引く。
+    pub(crate) fn mentioned_properties<'a>(&'a self, item: &'a PlannedCheck) -> BTreeSet<&'a str> {
+        let targets = self.properties.iter().filter(|((model, id), _)| {
+            item.target_id.as_ref() == Some(id) && item.model_id.as_ref().is_none_or(|m| m == model)
+        });
+        let modeled = targets
+            .flat_map(|(_, properties)| properties)
+            .filter_map(|p| p.inventory_property_ids.as_ref());
+        let ids = item.inventory_property_ids.iter().chain(modeled).flatten();
+        ids.map(String::as_str).collect()
+    }
+
     /// 無界の証明を主張するモデルの性質の検査か。
     pub(crate) fn checks_claim(&self, item: &PlannedCheck) -> bool {
         item.kind == "property" && self.properties_of(item).iter().any(|p| p.claims_proof)
@@ -253,9 +268,9 @@ impl Models {
         })
     }
 
-    /// 検査が当たる inventory の性質。計画だけを書き換えて増やせないよう、対象のモデルの性質にもあるものに限る。
+    /// 検査が当たり、`成功` を数える根拠になる inventory の性質。計画だけを書き換えて増やせないよう、対象のモデルの性質にもあるものに限る。
     /// モデルの側に欄が無ければ、計画の値を使う。
-    pub(crate) fn checked_properties(&self, item: &PlannedCheck) -> BTreeSet<String> {
+    pub(crate) fn covered_properties(&self, item: &PlannedCheck) -> BTreeSet<String> {
         let planned = item.inventory_property_ids.iter().flatten();
         if item.kind != "property" {
             return BTreeSet::new();
@@ -1434,6 +1449,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     // 3. 計画の全検査を今の入力に照らし、絞り込みの対象外も含めて古い記録を消す
     let (evaluated, models) = evaluate_plan(&state_dir, &plan_doc["payload"], &plan_digest)?;
+    verifiability::require_verifiable_plan(&state_dir, &evaluated, &models)?;
     let removed = remove_stale_records(&state_dir, &evaluated)?;
     let advised_by_check = state_estimate::advised_by_check(&plan_doc["payload"]);
     let advised = |item: &PlannedCheck| -> Option<&Vec<AdvisedProperty>> {

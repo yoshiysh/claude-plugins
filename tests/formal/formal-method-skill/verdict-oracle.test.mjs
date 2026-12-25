@@ -16,7 +16,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
 
-// 判定の関数だけを照らすので、aggregate には、渡す性質（p0・p1）のどれにも当たる検査と成功の記録がある状態空間を渡す。
+// 判定の関数だけを照らすので、aggregate には、渡す性質（p0・p1）のどれにも当たる検査と成功の記録と、渡す性質だけを持つ妨げの無い inventory がある状態空間を渡す。
 const stateDir = mkdtempSync(join(tmpdir(), 'fm-verdict-oracle-'));
 after(() => rmSync(stateDir, { recursive: true, force: true }));
 for (const d of ['models', 'checks']) mkdirSync(join(stateDir, 'out', d), { recursive: true });
@@ -35,6 +35,15 @@ putContract('models/m.json', 'model', {
 for (const id of PROPERTY_IDS) {
   putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {} });
 }
+putContract('manifest.json', 'manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
+const aggregate = (input) => {
+  putContract('inventory.json', 'inventory', {
+    elements: [], external_dependencies: [], scanned: [],
+    properties: input.properties.map((p) => ({ id: p.id, source_ids: [], formalizable: p.facts.formalizable, nonformal_reason: null })),
+    verifiability: input.properties.map((p) => ({ property_id: p.id, gaps: [] })),
+  });
+  return callCore('aggregate', input);
+};
 
 // Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
 const loadVerdict = async () => ({
@@ -50,7 +59,7 @@ const loadVerdict = async () => ({
     return v;
   },
   aggregateProperty(facts) {
-    const out = callCore('aggregate', {
+    const out = aggregate({
       state_dir: stateDir,
       properties: [{ id: 'p1', facts }],
       confirmations_unresolved: false,
@@ -64,7 +73,7 @@ const loadVerdict = async () => ({
     return out.properties[0].verdict;
   },
   decideStatus(global) {
-    const out = callCore('aggregate', {
+    const out = aggregate({
       state_dir: stateDir,
       properties: global.required_verdicts.map((vs, i) => ({
         id: `p${i}`,
