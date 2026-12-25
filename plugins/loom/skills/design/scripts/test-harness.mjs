@@ -125,6 +125,7 @@ export function defaultArch(inputs) {
       },
     ],
     copies: [],
+    boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '検証と入口はどちらも外の状態を読む', removes: [] },
     landings: [
       { id: 'L1', purpose: 'トークンの検証を入れる', depends_on: [], units: ['U1'] },
       { id: 'L2', purpose: 'CLI の入口を入れる', depends_on: ['L1'], units: ['U2'] },

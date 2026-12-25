@@ -705,7 +705,10 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 `gh issue view 260` の内容は、非決定要素の境界の分離・状態空間の有界性・不変条件の明記を、仕様書の検査項目と監査の観点へ足す案で、`doc_check.mjs formal-model` に欠落の警告を足す案も含む。対象のパス（`plugins/workflow/skills/prd-spec/`）は古く、今は `plugins/loom/skills/prd-spec/`。
 
-分割での扱い: 項目の追加先は、`quality-checklist.md`（消す）でなく `doc-principles/req-writing.md` と `doc-principles/doc-structure.md`、audit の観点（implementer 相当・cross-doc 相当の `procedure`）と、`draft` の静的な検査になる。`formal-model` の警告は `draft` の `scripts/formal-model.mjs` で行う。分割の PR は「関係する」と書き、Issue を閉じる語を使わない。閉じるかは決めない。
+分割での扱い:
+
+- 書き方は `doc-principles/doc-structure.md` の §2.5（境界と上限）と §6（不変条件）、監査は `doc-lenses.json` の `D1`（境界と上限）と `D3`（不変条件）が持つ。loom は `prd`・`spec` の手 4 と、文書を対象にした `review` で、この束を audit に渡す。
+- `draft` の `scripts/formal-model.mjs` は、図と印だけから決まる「モデルが確かめていないこと」を警告として返す。保存は止めない。欠けの指摘と差し戻しは監査が持つ。
 
 ### #268（pstack の改善提案）
 

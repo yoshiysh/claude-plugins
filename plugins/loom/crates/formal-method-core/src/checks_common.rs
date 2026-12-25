@@ -21,6 +21,19 @@ pub fn defect(
     })
 }
 
+/// 計画の検査の `input_refs` が文字列 1 つちょうどなら、その値。文字列でない要素も数える。
+pub(crate) fn sole_input_ref(check: &Value) -> Option<&str> {
+    match check["input_refs"].as_array()?.as_slice() {
+        [one] => one.as_str(),
+        _ => None,
+    }
+}
+
+/// z3 の検査が種別ごとに期待する答え。sanity は `sat`、性質・契約・合成は `unsat`。
+pub(crate) fn expected_answer(kind: &str) -> &'static str {
+    if kind == "sanity" { "sat" } else { "unsat" }
+}
+
 /// `smt_files` から `qref` を引き、欠落または SMT 違反があれば `smt_bad` と `out` に記録して `None` を返す。
 /// 違反が無ければ本文（`Some(&str)`）を返す。
 #[allow(clippy::too_many_arguments)]

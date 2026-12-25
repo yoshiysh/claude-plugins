@@ -330,8 +330,8 @@ test('#409 止まった run の証拠（計画も結果も無い）でも、対�
   const put = (kind, payload) => writeFileSync(path.join(out, `${kind}.json`), JSON.stringify({ meta: { schema_version: '1', contract_kind: kind, run_id: 'run-1', input_digests: [], created_at: '2026-12-25T00:00:00Z' }, payload }))
   put('manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` })
   const diagnose = (p1, p2) => put('inventory', {
-    elements: [], external_dependencies: [], scanned: [],
-    properties: ['p1', 'p2'].map((id) => ({ id, source_ids: [], formalizable: true, nonformal_reason: null })),
+    elements: [], external_dependencies: [], questions: [], scanned: [],
+    properties: ['p1', 'p2'].map((id) => ({ id, source_ids: ['e1'], statement: '性質', formalizable: true, nonformal_reason: null })),
     verifiability: [{ property_id: 'p2', gaps: p2 }, { property_id: 'p1', gaps: p1 }],
   })
   const blocked = gapOf('blocked')

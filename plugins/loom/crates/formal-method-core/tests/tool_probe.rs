@@ -4,6 +4,8 @@
 mod common;
 
 #[cfg(unix)]
+use common::executable::write_executable;
+#[cfg(unix)]
 use common::lean::{install_shim, install_version_only, pin, toolchain_exe};
 use common::{assert_conforms, run_env};
 use serde_json::{Value, json};
@@ -22,11 +24,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    let mut p = fs::metadata(path).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(path, p).unwrap();
+    write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 const Z3_OK: &str = "echo 'Z3 version 4.13.3 - 64 bit'";

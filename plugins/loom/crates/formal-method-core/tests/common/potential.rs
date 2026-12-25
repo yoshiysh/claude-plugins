@@ -1,8 +1,8 @@
 //! ポテンシャルの候補の検査の補助: 基本のモデル、計画、受けた query で答えを変える偽の z3、集約の入力。
+use crate::common::executable::write_executable;
 use crate::common::{MANIFEST_DIR, assert_conforms, call, run_env, strs, temp_path};
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// 遷移と無関係に `unsat` になる query。節名は生成した query と同じにし、本文の違いだけを残す。
@@ -222,8 +222,7 @@ impl Stage {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let z3 = dir.join("fake-z3.sh");
-        fs::write(&z3, FAKE_Z3.replace("$STATE", dir.to_str().unwrap())).unwrap();
-        fs::set_permissions(&z3, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&z3, &FAKE_Z3.replace("$STATE", dir.to_str().unwrap()));
         let stage = Self { dir, z3 };
         stage.auxiliary("echo sat");
         stage

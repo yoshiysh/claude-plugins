@@ -343,6 +343,8 @@ fn run_process_with_limit(
 mod tests {
     use super::*;
     use crate::adapter_z3::Z3Adapter;
+    #[cfg(unix)]
+    use crate::executable::write_executable;
     use crate::solver::MemoryLimitHit;
     use crate::verdict::classify_check;
     use std::fs;
@@ -358,15 +360,6 @@ mod tests {
             std::env::temp_dir().join(format!("fm4-proc-{prefix}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[cfg(unix)]
-    fn write_executable_script(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(path, body).unwrap();
-        let mut perms = fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms).unwrap();
     }
 
     #[test]
@@ -420,7 +413,7 @@ wait
         let dir = temp_dir("memory");
         for (answer, with_model) in [("", false), ("echo sat", true)] {
             let tool = dir.join(format!("fake-z3-{with_model}.sh"));
-            write_executable_script(&tool, &format!("#!/bin/sh\n{answer}\n{HOLD_MEMORY}"));
+            write_executable(&tool, &format!("#!/bin/sh\n{answer}\n{HOLD_MEMORY}"));
             let spec = ExecutionSpec {
                 execution_id: "memory".into(),
                 kind: "property".into(),
@@ -451,7 +444,7 @@ wait
     fn run_process_enforces_absolute_deadline_and_handles_missing_binary() {
         let dir = temp_dir("deadline");
         let sleeper = dir.join("fake-slow-z3.sh");
-        write_executable_script(&sleeper, "#!/bin/sh\n/bin/sleep 5\necho unsat\n");
+        write_executable(&sleeper, "#!/bin/sh\n/bin/sleep 5\necho unsat\n");
 
         let z3 = Z3Adapter;
         let spec = ExecutionSpec {

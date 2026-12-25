@@ -13,7 +13,7 @@
 
 ## 読んでよい範囲
 
-- 入力として渡された `stateDir` 内の前段の契約ファイル（`out/*.json`）、それらの契約が参照する補助ファイル（`.smt2` query 等）、および `out/manifest.json` が指す対象ファイル（行範囲 `spans` が指定されていればその行のみ）だけを読む。
+- 入力として渡された `stateDir` 内の前段の契約ファイル（`out/*.json`）、それらの契約が参照する補助ファイル（`.smt2` query 等）、および `out/manifest.json` が指す対象ファイル（`out/request.json` の `scope` の範囲のみ。範囲の規則は `$defs/IntakeRequest` の `scope`）だけを読む。
 - `out/manifest.json` に `previous` があれば、`previous.state_dir` の下の `out/inventory.json` も読んでよい（前の run の性質と比べるため）。`stateDir` の外なので `meta.input_digests` には載せない（載せると鮮度を照らせず、契約が古い扱いになる）。
 - 範囲外の文脈が必要な場合でも、対象ファイルの範囲外や作業ツリーの別ファイルを勝手に読まない。必要だった範囲と理由を未確認事項として記録し、判断が要る不足は問いにする。
 - 前の段の作成側の作業記録や会話履歴は読まない。契約ファイルに確定した事実だけを根拠にする。
@@ -21,7 +21,8 @@
 ## 書いてよい場所と契約の確定
 
 - 対象リポジトリや対象のファイルを変更しない。
-- 成果物は `stateDir` 配下の自分の担当する状態空間の契約ファイル（`out/*.json`）およびその補助ファイル（`.smt2` 等）のみに書き、必ず `formal-method-core validate-contract` で契約スキーマを検証してから確定する。
+- 成果物は `stateDir` 配下の自分の担当する状態空間の契約ファイル（`out/*.json`）およびその補助ファイル（`.smt2` 等）のみに書き、必ず `formal-method-core validate-contract` で契約スキーマを検証してから確定する。ただし `inventory` は `check-inventory` が照らして書くので、自分で書かない。サブコマンドへ渡す下書きは `stateDir` の直下に置いてよい（`out/` は、後の段が確定した契約として読むので使わない）。
+- `$defs/<名前>` の形は、`formal-method-core schema-defs` の標準入力に `{"names":["<名前>"]}` を渡して引く（どのサブコマンドも、入力は標準入力の JSON 1 つ）。
 - 台帳（`ledger.json`）や判断ログ（`decisions.tsv`）を直接手で書き換えない（`formal-method-core` のみが更新する）。
 - 他の状態空間の契約ファイルを書き換えない（単一所有者の原則 INV-V2）。
 

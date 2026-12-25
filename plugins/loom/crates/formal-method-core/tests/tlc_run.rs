@@ -2,6 +2,8 @@
 //! 作業ディレクトリ・分類・反例・時間の上限を決定的に確かめ、実物の TLC があれば同じ経路を実物でも流す。
 mod common;
 
+#[cfg(unix)]
+use common::executable::write_executable;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip, select_java};
 use common::{MANIFEST_DIR, Output, assert_conforms, call, run_env};
 use formal_method_core::storage::sha256_bytes;
@@ -93,14 +95,6 @@ fn write_plan(dir: &Path, refs: &[&str], limit: u64) {
     .unwrap();
 }
 
-#[cfg(unix)]
-fn make_executable(p: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perm = fs::metadata(p).unwrap().permissions();
-    perm.set_mode(0o755);
-    fs::set_permissions(p, perm).unwrap();
-}
-
 /// 偽の java。`-version` には版を返し、TLC の起動には、作業ディレクトリの `mode.txt` の指す出力と終了コードを返す。
 /// TLC の起動のたびに `java-runs` へ跡を残す（`-version` の探索では残さない）。
 /// `mode.txt` の 1 行目が出力の fixture 名、2 行目が終了コード、3 行目（任意）が待つ秒数。
@@ -122,8 +116,7 @@ fn fake_java(dir: &Path) -> PathBuf {
         dir.join("java-runs").display(),
         fixture("").display()
     );
-    fs::write(&java, script).unwrap();
-    make_executable(&java);
+    write_executable(&java, &script);
     java
 }
 
@@ -366,11 +359,10 @@ fn real_run(prefix: &str, cfg: &str) -> Option<(PathBuf, Value)> {
 #[cfg(unix)]
 fn broken_java(dir: &Path) -> PathBuf {
     let java = fake_java(dir);
-    fs::write(
+    write_executable(
         &java,
         "#!/bin/sh\necho 'Unable to locate a Java Runtime' >&2\nexit 1\n",
-    )
-    .unwrap();
+    );
     java
 }
 

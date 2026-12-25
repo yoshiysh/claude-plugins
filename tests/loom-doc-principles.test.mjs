@@ -42,8 +42,9 @@ const renameOld = (text) => {
   return out
 }
 
-// 複製のあとで足した部分。名前の置き換えのあとの本文から、この 2 つを除けば旧と一致する。
+// 複製のあとで足した部分。名前の置き換えのあとの本文から、この 4 つを除けば旧と一致する。
 const stripAdditions = (name, text) => {
+  if (name === 'doc-structure') return text.replace(/\n### 外の事情で変わる結果と上限[\s\S]*?(?=\n## 2\.6 )/, '').replace(/\n### どの遷移の後でも成り立つこと（不変条件）[\s\S]*?(?=\n### なぜ表にするか)/, '')
   if (name === 'doc-kinds') return text.replace(/\n## 節ごとの読む役[\s\S]*?(?=\n## 1\. )/, '')
   if (name === 'req-writing') return text.replace(/\n- \*\*冗長な記述の見分け\*\*[\s\S]*?(?=\n- \*\*|\n\n## )/, '')
   return text
@@ -104,7 +105,7 @@ test('front matter の検査は、欠け・形の誤り・語彙の外を 1 件�
   assert.deepEqual(parseFrontMatter('---\nuse_when: a\nreaders: [x, y]\n---\nB\n').data, { use_when: 'a', readers: ['x', 'y'] })
 })
 
-test('複製の本文は旧と同じ（名前の置き換えと、足した 2 か所を除く）', () => {
+test('複製の本文は旧と同じ（名前の置き換えと、足した 4 か所を除く）', () => {
   for (const [oldFile, { to }] of Object.entries(COPIED)) {
     const oldBody = renameOld(readFileSync(path.join(OLD_REFS, oldFile), 'utf8'))
     const raw = readFileSync(path.join(PRINCIPLES, `${to}.md`), 'utf8')

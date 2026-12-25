@@ -1,9 +1,10 @@
 // design の CLI（references/design.md）。方式設計（arch）と詳細設計（spec）の波を流し、out/design/design.json を書く。
 // 台帳・契約・描画ファイルは ledger の openLedger・readContract だけで読み書きする（INV-2・INV-3）。
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd } from '../../ledger/scripts/api.mjs'
+import { BOUNDARY_MARK, KIND, LedgerError, MAX_ATTEMPTS, addEvent, coverIds, goalVerified, invariantIds, isBoundaryTest, lineOf, openLedger, packUnitsTo, readAttached, readContract, reproIds, specIdsOf, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, designSpecFindings, specMode, uncertaintyLevels, applyExperimentResults, applyRework, arr, coverIdsOf, decide, designContractOf, ledgerProblems, newLedger,
   ARCH_KEY, attachedDoc, redoStaleAssignment, renderDesign, rowIdsOf, statusOf, submitArch, submitSpec, unitFields, unitList,
@@ -124,6 +125,17 @@ function makeReader(L) {
       return null
     }
   }
+}
+
+// repo にある、loom が作った依存と分離のテストの path。git が無視しないファイル（まだ commit していないものを含む）を探し、git の repo でなければ空。
+function markedTestsOf(L) {
+  const r = spawnSync('git', ['grep', '--untracked', '-lzIF', '-e', BOUNDARY_MARK], { cwd: L.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  // 1 は見つからない。ほかは git の repo でないときだけ、探さずに進む。
+  if (r.status !== 0 && r.status !== 1 && spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: L.repo }).status === 0) {
+    throw fail(`loom が作った既存のテストを git grep で探せない: ${String(r.stderr || r.error || '').trim()}`)
+  }
+  const readText = makeReader(L)
+  return (r.status === 0 ? r.stdout.split('\0') : []).filter((f) => f && isBoundaryTest(readText(f) ?? ''))
 }
 
 function makeIsDir(L) {
@@ -536,7 +548,7 @@ function cmdSubmit(o) {
       if (P.step === 'arch') {
         const ps = result === null
           ? [NO_RESULT]
-          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
+          : submitArch(L, result, { coverIds: coverIdsOf(L), inputs: archInputsOf(L), readText, isDir: makeIsDir(L), markedTests: () => markedTestsOf(L), invariantIds: invariantIds(L.goal), reproIds: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }), testDesign: readContract(need(o, 'state'), KIND.TEST_DESIGN) })
         if (ps.length) {
           return reject(ps, () => {
             L.arch_tries = (L.arch_tries || 0) + 1

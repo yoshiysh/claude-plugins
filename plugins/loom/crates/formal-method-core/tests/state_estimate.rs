@@ -3,11 +3,11 @@
 #![cfg(unix)]
 mod common;
 
+use common::executable::write_executable;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
 use common::{MANIFEST_DIR, assert_conforms, call, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const MISMATCH: &str = "finding-state-space-mismatch";
@@ -46,9 +46,9 @@ fn put(dir: &Path, rel: &str, body: &str) {
 }
 
 fn script(dir: &Path, rel: &str, body: &str) -> PathBuf {
-    put(dir, rel, &format!("#!/bin/sh\n{body}\n"));
     let path = dir.join(rel);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 
@@ -58,7 +58,7 @@ fn contract(dir: &Path, rel: &str, kind: &str, payload: Value) {
     put(dir, rel, &doc.to_string());
 }
 
-/// カウンタの仕様と、その性質 mp1（Inv）のモデルを置いた状態空間。
+/// カウンタの仕様の性質 mp1（Inv）のモデルと、z3 の query の性質 mp-smt のモデルを置いた状態空間。
 fn state(label: &str) -> PathBuf {
     let dir = temp_path(label);
     for file in ["Counter.tla", "Counter.cfg"] {
@@ -75,6 +75,10 @@ fn state(label: &str) -> PathBuf {
     let model = json!({ "model_id": "m1", "formalism": "tla+", "states": [], "events": [],
         "transitions": [], "queries": [], "properties": [property] });
     contract(&dir, "out/models/m1.json", "model", model);
+    let model = json!({ "model_id": "m-smt", "formalism": "smt-lib", "states": [], "events": [],
+        "transitions": [], "queries": [],
+        "properties": [{ "id": "mp-smt", "query_ref": "q/a.smt2" }] });
+    contract(&dir, "out/models/m-smt.json", "model", model);
     dir
 }
 
@@ -108,6 +112,8 @@ fn tlc_check(id: &str, properties: &[&str], limit: u64) -> Value {
 fn z3_check(id: &str, kind: &str, property: &str) -> Value {
     let mut c = tlc_check(id, &[property], 10);
     c["kind"] = json!(kind);
+    c["target_id"] = json!("mp-smt");
+    c["model_id"] = json!("m-smt");
     c["adapter"] = json!("z3");
     c["input_refs"] = json!(["q/a.smt2"]);
     c
@@ -454,7 +460,7 @@ fn fake_z3(dir: &Path) -> PathBuf {
         dir,
         "fake-z3.sh",
         "[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n\
-         /bin/cat > /dev/null\necho unsat",
+         case \"$(/bin/cat)\" in *initial*) echo sat ;; *) echo unsat ;; esac",
     )
 }
 
@@ -522,6 +528,11 @@ fn only_property_checks_of_advised_properties_have_an_estimate() {
         z3_check("c-contract", "contract", "p-smt"),
         z3_check("c-composition", "composition", "p-smt"),
     ];
+    put(
+        &dir,
+        "q/s1.smt2",
+        "(assert (! true :named initial))\n(check-sat)\n",
+    );
     let mutation = fixture("mutation/tla-detected/Counter.tla");
     put(&dir, "out/mutations/m1/Counter.tla", &mutation);
     contract(
@@ -529,8 +540,8 @@ fn only_property_checks_of_advised_properties_have_an_estimate() {
         "out/plan.json",
         "plan",
         json!({ "selection": selections, "checks": checks,
-            "sanity": [{ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/a.smt2"],
-                         "expected": "unsat", "tool_time_limit_seconds": 10 }],
+            "sanity": [{ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/s1.smt2"],
+                         "expected": "sat", "tool_time_limit_seconds": 10 }],
             "mutations": [{ "id": "m1", "property_id": "mp1", "detector_check_id": "c-large",
                             "mutation_ref": "out/mutations/m1/Counter.tla",
                             "expected_violation": "sat" }] }),

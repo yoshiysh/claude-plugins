@@ -288,6 +288,7 @@ fn compare_with_plan(
 /// `aggregate` サブコマンド: 性質ごとの判定と全体の完了/停止状態（SP-011・SP-015）を決定的に集約する。
 /// 記録の無い検査は、始めていない検査として、当たる性質の判定に `未実行` を足す。
 /// 無界の証明を主張する性質は、証明した検査が無ければ、渡された判定によらず成功にしない。
+/// 渡された判定に、計画の検査の記録のうち成功でない判定を足す（渡された判定は消さない）。
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
 /// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
@@ -326,15 +327,18 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             }
         }
         let mut unproved = Vec::new();
+        let mut recorded = Vec::new();
         if let Some(r) = records
             .as_ref()
             .filter(|_| !p.facts.check_verdicts.is_empty())
         {
             unproved = r.unproved(&p.id);
+            recorded = r.recorded_failures(&p.id);
         }
         let mut is_unproved = !unproved.is_empty();
         p.facts.check_verdicts.extend(unproved);
-        // 証明の主張の照合は渡された判定のある性質だけを見るので、その後に除く
+        p.facts.check_verdicts.extend(recorded);
+        // 証明の主張と記録の照合は渡された判定のある性質だけを見るので、その後に除く
         if records.as_ref().is_some_and(|r| !r.has_check_of(&p.id)) {
             let given = p.facts.check_verdicts.len();
             p.facts.check_verdicts.retain(|v| v != "成功");

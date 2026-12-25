@@ -145,6 +145,7 @@ test('設計書: 方式の対案の節に 2 案・選んだ案・却下の理由
   assert.match(md, /\| B \| 却下 \|/)
   assert.match(md, /却下の理由（負けた基準: caller_knows）/)
   const one = arch(); one.units = [{ ...one.units[0], covers: ['AC1', 'D1'] }]; one.contracts = []; one.landings = [one.landings[0]]
+  one.boundaries.test = '' // JS/TS の単位が 1 つなら照らすものが無い
   one.alternatives = { chosen: '', options: [], lost_on: [], rejected_reason: '' }
   assert.match(renderDesign(ledgerWith(one).L)['_architecture.md'], /なし（単位が 1 つ以下/)
 })

@@ -82,7 +82,7 @@ test('通し: テスト 1 ファイル・実装 2 単位が test の手 1 から
     'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:impl_tests', 'impl:1:4:llm', 'impl:1:4:repro',
   ])
   assert.deepEqual(Object.fromEntries(Object.entries(bundles).map(([k, v]) => [k, [...v].sort()])), {
-    'test:2': ['case-derivation', 'model-fit'], 'test:4': ['test-oracle'], 'impl:2': ['model-fit'], 'impl:4': [],
+    'test:2': ['case-derivation', 'model-fit'], 'test:4': ['test-oracle'], 'impl:2': ['boundary-fit', 'model-fit'], 'impl:4': [],
   })
 
   assert.deepEqual(seen.befores.map((r) => r.findings), [[]])

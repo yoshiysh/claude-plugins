@@ -383,8 +383,10 @@ export const beforePending = (L) => L.mode === 'before' && !!L.test && !!L.tests
 export const afterFilesOf = (units) => [...new Set([...pinSets(units).pins, ...reproSets(units).repros])].sort()
 const afterPending = (L) => L.mode === 'full' && !!L.test && afterFilesOf(L.units).length > 0 && (!L.after_run || L.after_run.key !== L.impl_key)
 const afterFailed = (L) => L.mode === 'full' && !afterPending(L) && !!L.after_run && L.after_run.key === L.impl_key && L.after_run.results.some((r) => r.ok === false)
-export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && arr(L.checks).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
-export const checksFailed = (L) => L.mode === 'full' && arr(L.checks).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
+// full で流す check: 利用者が固定した argv と、implement が書いた依存と分離のテスト（argv は記録に残るので、機械ごとに違う process.execPath でなく node と書く）。
+export const checksOf = (L) => [...arr(L.checks), ...(L.mode === 'full' && L.boundary_test ? [{ id: 'B1', argv: ['node', '--test', L.boundary_test.path] }] : [])]
+export const checksPending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && checksOf(L).length > 0 && (!L.checks_run || L.checks_run.key !== L.impl_key)
+export const checksFailed = (L) => L.mode === 'full' && checksOf(L).length > 0 && !!(L.checks_run && L.checks_run.key === L.impl_key && !L.checks_run.passed)
 // 数値の測定の段（#329）。設計の前は基準側（goal の版）、実装の後は両側（impl_key）。測定の定義が無ければ待ちにならない。
 export const basePending = (L) => L.mode === 'symptom' && arr(L.measure).some((m) => !L.numeric.base[m.criterion] || L.numeric.base[m.criterion].goal_version !== L.goal_version)
 export const measurePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L)

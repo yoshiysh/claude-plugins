@@ -3,6 +3,7 @@
 #![cfg(unix)]
 mod common;
 
+use common::executable::write_executable;
 use common::isabelle::script;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
 use common::{MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path};
@@ -10,7 +11,6 @@ use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const AUX: &str = "---- MODULE Aux ----\nHelp == TRUE\n====\n";
@@ -107,8 +107,8 @@ exit "$code"
 "#
     .replace("$STATE", dir.to_str().unwrap())
     .replace("$OUTPUTS", &format!("{MANIFEST_DIR}/tests/fixtures/tlc"));
-    put(dir, "bin/java", &script);
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    write_executable(&java, &script);
     java
 }
 
@@ -614,10 +614,9 @@ fn state_of(case: &Case, adapter: &str) -> PathBuf {
         .checks
         .iter()
         .map(|(id, kind, target, _)| {
-            let mut c = check(id);
+            let mut c = check_by(id, adapter);
             c["kind"] = json!(kind);
             c["target_id"] = json!(target);
-            c["adapter"] = json!(adapter);
             c
         })
         .collect();
@@ -636,6 +635,16 @@ fn state_of(case: &Case, adapter: &str) -> PathBuf {
         }
     }
     dir
+}
+
+/// `adapter` が流す mp1 の検査。z3 の性質の検査の入力は query 1 つだけ。
+fn check_by(id: &str, adapter: &str) -> Value {
+    let mut c = check(id);
+    c["adapter"] = json!(adapter);
+    if adapter == "z3" {
+        c["input_refs"] = json!(["q/c1.smt2"]);
+    }
+    c
 }
 
 /// 検査の adapter に合うモデルの手法。
@@ -698,8 +707,7 @@ fn a_recorded_success_of_an_unsat_mutation_is_not_a_detection() {
     for adapter in ["tlc", "z3"] {
         for recorded in ["成功", "反例"] {
             let dir = temp_path("unsat-record");
-            let mut c1 = check("c1");
-            c1["adapter"] = json!(adapter);
+            let c1 = check_by("c1", adapter);
             let mut m1 = mutation("m1", "c1", "Counter.tla");
             m1["expected_violation"] = json!("unsat");
             write_plan(&dir, &[c1], &[m1]);
@@ -737,10 +745,7 @@ fn an_unsat_z3_mutation_is_never_run_and_its_old_success_is_dropped() {
         "[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n\
          case \"$(/bin/cat)\" in *violated*) echo sat;; *) echo unsat;; esac",
     );
-    let mut c1 = check("c1");
-    c1["adapter"] = json!("z3");
-    c1["input_refs"] = json!(["q/c1.smt2"]);
-    write_plan(&dir, &[c1], &mutations);
+    write_plan(&dir, &[check_by("c1", "z3")], &mutations);
     put_models_of_plan(&dir, "smt-lib");
     write_record(&dir, "m-unsat", "z3", "成功");
     let path = dir.join(record_path("m-unsat"));

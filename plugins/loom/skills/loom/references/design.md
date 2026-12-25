@@ -86,7 +86,7 @@
     |---|---|
     | `case_coverage`・`design_trace`・`analysis_evidence` | `record-hand` だけ（loom が由来の段ごとに計算する。`analysis_evidence` は、対象の `analysis` の層が黒板の `out/analyze/analysis.json` だけのときに流す） |
     | `test_ownership`・`impl_ownership`・`design_spec` | 他の段と同じく照らし、`record-hand --findings-file` に渡す |
-    | `impl_tests` | verify の `full` を使わず、`init` に渡した `--check`・`--test` の argv を呼び手が repo で直に流し、落ちたものを `--findings-file` に渡す（全て通れば `[]`）。`full` は設計の契約から結果の鍵を作るので、契約の無い黒板では古い結果を返し得る |
+    | `impl_tests` | verify の `full` を使わず、`init` に渡した `--check`・`--test` の argv を呼び手が repo で直に流し、implement の契約に `boundary_test` があれば `node --test <path>` も流し、落ちたものを `--findings-file` に渡す（全て通れば `[]`）。`full` は設計の契約から結果の鍵を作るので、契約の無い黒板では古い結果を返し得る |
     | `llm` | audit の `init`・`reframe` に `audit.phase`・`audit.stage_hand` を渡し、`audit.target` の各 path を `--target`、`audit.context` と `audit.context_files` の各 path を `--context`、`audit.lenses_file` を `--lenses` にする。`complete` の後に `write-findings` |
     | `repro` | 他の段と同じ（`stage-repro` から `write-findings --check repro` まで） |
 
@@ -112,7 +112,7 @@
 
 段 `test` の指摘を層 `design` にすると、後の段の指摘として持ち越され、反例が残ったまま `test` が合格する。
 
-1. 精緻化の要る印は仕様の書き手が付ける。行頭か、箇条書き（`-`・`*`）・見出し（`#`〜`######`）の記号の直後に ID を書き、その直後に `[状態遷移]`・`[組み合わせ]`・`[不変条件]` のどれかを置く（例 `#### SP-PAY-001 [不変条件] 返金`）。ID は大文字英数字の区画をハイフンでつなぎ、連番で終える（`RF-1`・`SP-PAY-001`）。印を含むのにこの形で読めない行（表の行・番号付きリスト・太字の ID・題の後の印・印に触れるだけの文など）は照らさず、全ての行の path と行番号を報告の notes に未検査と開示する（合否は変えない）。印の付いた ID も読めない印も無ければ fm-run を流さず指摘 0 件とし、理由を段の名前と一緒に notes に残す。
+1. 精緻化の要る印は仕様の書き手が付ける（`[不変条件]` を付ける基準は doc-principles の `doc-structure.md` §6）。行頭か、箇条書き（`-`・`*`）・見出し（`#`〜`######`）の記号の直後に ID を書き、その直後に `[状態遷移]`・`[組み合わせ]`・`[不変条件]` のどれかを置く（例 `#### SP-PAY-001 [不変条件] 返金`）。ID は大文字英数字の区画をハイフンでつなぎ、連番で終える（`RF-1`・`SP-PAY-001`）。印を含むのにこの形で読めない行（表の行・番号付きリスト・太字の ID・題の後の印・印に触れるだけの文など）は照らさず、全ての行の path と行番号を報告の notes に未検査と開示する（合否は変えない）。印の付いた ID も読めない印も無ければ fm-run を流さず指摘 0 件とし、理由を段の名前と一緒に notes に残す。
 2. fm-run の対象は、仕様のファイルと、その ID を受け持つ単位の文書（上の表）の 2 つにする。fm-run を呼ぶときは loom の stateDir を絶対 path で渡し、証拠の stateDir を黒板の `<loom の stateDir>/out/fm-run/<run_id>` に置かせる（作業ツリーの `.formal-method` に置かせない）。性質の出典（quote）は仕様のその ID の宣言行（印の付いた行）から取る。宣言が見出しなら、その項目の本文（次の見出しの形の行か次の印付きの宣言行の直前まで。コードフェンスの中の `# …` の行でも終わる）に丸ごと収まる出典でもよい。範囲より後ろの本文を使うときは、宣言行を含む span を出典にする。それ以外の、span が宣言行を含まない証拠（ID を参照するだけの別の行の証明）は通らない。
 3. 対応表は手 1 の対象の JSON（`schema: "loom.design_trace/1"`、`rows: [{ spec_id, unit, property, evidence, design_hash }]`）。`evidence` は fm-run の stateDir（fm-run が返す絶対 path の `state_dir`）で、絶対パスか、対応表のファイルがあるディレクトリからの相対パスで書く（fm-run の相対の stateDir は作業ディレクトリ基準なので、そのまま写せない）。`design_hash` は設計の契約（上の表）の単位から写す。証拠の代わりに理由だけを書いた行は受けない。同じ `spec_id`・`unit`・`property` の行を重ねると block にする。`rows` が配列でないか行が object でなければ block にする。設計は表に書かず、loom は run の黒板の契約と添付（方式の文書と単位の文書の `files` の hash）だけを使う。証拠の検査の入力と結果、設計と文書が変わると検査の版が変わる。
 4. 差し戻し: 指摘は上の表の層の block になる。path は問題の種類で決まり、対応表の行の問題（単位の文書を照らせないときを含む）は対応表、run の設計を照らせない問題は仕様、対応表が無い問題は方式の文書（段 `test` では契約のファイル）、証拠の問題は単位の文書を指す。段 `test` では test の `design` を流し直し、新しい証拠を取る。段 `impl` では、やり直す先は path でなく `rework` で決まる。返り値の `design_trace.rework`（`{ arch, units, causes }`）をそのままファイルに書いて `design rework --state <stateDir> --file <file>` に渡すと、原因の単位と依存元だけがやり直しになる。差し戻しの後の fm-run には、前の証拠の stateDir を `previous_state_dir` で渡す（渡さないと、直す代わりに性質を消した証拠が通る）。単位に帰せない問題（表・行・設計・方式の文書の欠け）は `arch: true` にする。
@@ -120,14 +120,14 @@
 
 ## audit の観点と参照
 
-段の data（`playbooks.mjs`）の `lenses` を持つ LLM の手（`test`・`impl` の手 2・手 4 と `check` の手 4）で、`next` は `audit` に 2 つの欄を足す。どちらも絶対 path で、観点ごとに audit を増やさず 1 回の呼び出しに載せる。
+段の data（`playbooks.mjs`）の `lenses` か `docLenses` を持つ LLM の手（`prd`・`spec`・`test`・`impl` の手 2・手 4 と `check` の手 4）で、`next` は `audit` に 2 つの欄を足す。どちらも絶対 path で、観点ごとに audit を増やさず 1 回の呼び出しに載せる。
 
-- **`lenses_file`。** 観点の束 `{ lenses: [{ id, name, procedure }] }` を loom の置き場に書いたもの。空の束も渡す（audit の `reframe` は `--lenses` を省くと前の手の観点を保つため）。`review` では、対象の層を作る手の観点をつないだ束になる。
-- **`context_files`。** 束が空でない手だけが中身を持つ。`impl` の手 4 は手 2 の観点を消すための空の束なので、`context_files` も空になる。
+- **`lenses_file`。** 観点の束 `{ lenses: [{ id, name, procedure }], rules? }` を loom の置き場に書いたもの。`docLenses` の手（`prd`・`spec` の手 4）の束は、audit の `references/doc-lenses.json` の `lenses` と `rules`。空の束も渡す（audit の `reframe` は `--lenses` を省くと前の手の観点を保つため）。`review` では、対象の層を作る手の観点をつないだ束になる。`rules` は束の全ての観点の層を絞るので、対象が文書だけのときに入れる。文書以外も対象なら `rules` を入れず、文書の観点の `procedure` の前に当てる単位を文書に限る文を、後ろに `rules.text` を付ける。
+- **`context_files`。** 段の data の `lenses` が空でない手だけが中身を持つ（`docLenses` だけの手では空）。`prd`・`spec` の手 2 と `impl` の手 4 は前の手の観点を消すための空の束なので、`context_files` も空になる。
   - `test` の手 4: 段の設計（手 1 の `--target-files`）と、今の run の最も新しい入り・周の before の記録（ledger の `VERIFY_BEFORE`）。
   - `design_trace` を流す手: 対応表の行が指す fm-run の証拠のうち、`out/inventory.json`・`out/mapping.json`・`out/result.json`・`out/models/*.json` と、`out/plan.json` の `checks`・`sanity` の `input_refs`（モデルの本体）。
   - 手の対象にあるファイルは除く。参照にも渡すと、audit が対象として読まないため。
-- **版。** 参照の中身は LLM の手の `versions.target` に、観点の中身は `versions.check` に入る。参照が変われば計画を保って読み直し、観点が変われば計画からやり直す。
+- **版。** 参照の中身は LLM の手の `versions.target` に、観点と `rules` の中身は `versions.check` に入る。参照が変われば計画を保って読み直し、観点が変われば計画からやり直す。
 
 ## 差し戻しと周の上限
 

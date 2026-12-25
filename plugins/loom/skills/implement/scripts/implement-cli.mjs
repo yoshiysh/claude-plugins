@@ -1,10 +1,10 @@
 // implement の CLI（references/design.md）。設計契約とテスト契約に合わせ、依存順に実装して out/implement/status.json を出力する。
 // 台帳・契約・受け持ち変更照合は ledger の API だけを使う（INV-1・INV-2・INV-3）。
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, addEvent, assignTests, hashFiles, lineOf, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, submitCmd,
+  KIND, LedgerError, MAX_ATTEMPTS, addEvent, assignTests, boundaryProblems, boundaryRulesOf, boundaryTestOf, hashFiles, lineOf, mergeBoundaryRules, openLedger, outsideChanges, packUnitsTo, readAttached, readContract, runTest, submitCmd,
 } from '../../ledger/scripts/api.mjs'
 import {
   C, DEFAULT_CONFIG, applyRework, arr, decide, depsDone, implPending, ledgerProblems, missingTests, naturalId, newLedger,
@@ -15,6 +15,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = fileURLToPath(import.meta.url)
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
+const BOUNDARY_TEST_TIMEOUT_MS = 60_000
 
 const FLAGS = {
   init: ['state', 'repo', 'roles', 'max-unit-rounds', 'max-agents-total'],
@@ -72,7 +73,8 @@ function rolesOf(o) {
   return out
 }
 
-const watchedAbs = (L) => arr(L.all_owned).map((rel) => path.resolve(L.repo, rel))
+// 依存と分離のテストは implement が書くので、担当が変えたら受け持ち外の変更にする。
+const watchedAbs = (L) => [...arr(L.all_owned), ...(L.boundaries.test ? [L.boundaries.test] : [])].map((rel) => path.resolve(L.repo, rel))
 const toRel = (repo, abs) => path.relative(repo, abs).split(path.sep).join('/')
 function afterRelMap(L, rels) {
   const abs = rels.map((r) => path.resolve(L.repo, r))
@@ -169,6 +171,72 @@ function cmdInit(o) {
   })
 }
 
+// ---------------- 依存と分離の照合（design の references/design.md「依存と分離の制約」） ----------------
+// 今の設計の規則に、前に作ったテストの規則を引き継いだもの。テストを書かない設計なら null。引き継げなければ LedgerError。
+function boundaryOf(L) {
+  const { test } = L.boundaries
+  if (!test) return null
+  const readText = (rel) => { try { return read(path.resolve(L.repo, rel)) } catch { return null } }
+  const prev = readText(test)
+  try {
+    const rules = mergeBoundaryRules(prev, boundaryRulesOf({ units: unitList(L), boundaries: L.boundaries }), (rel) => readText(rel) !== null)
+    return { test, prev, rules, problemsOf: (only) => boundaryProblems(rules.files, readText, { only }) }
+  } catch (e) {
+    if (e instanceof LedgerError) throw fail(`${test}: ${e.message}（直すか、このファイルを退けてから再開する）`)
+    throw e
+  }
+}
+
+// テストを書いて 1 度流す。通らなければ元に戻し、理由を返す。
+function writeBoundaryTest(L, { test, prev, rules }) {
+  const abs = path.resolve(L.repo, test)
+  let made // 新しく作った一番上のディレクトリ
+  const undo = () => {
+    if (prev !== null) writeFileSync(abs, prev)
+    else rmSync(made ?? abs, { recursive: !!made, force: true })
+  }
+  try {
+    made = mkdirSync(path.dirname(abs), { recursive: true })
+    writeFileSync(abs, boundaryTestOf(rules, { path: test }))
+  } catch (e) {
+    if (made) undo()
+    return `${test} を書けない: ${e.message}`
+  }
+  const r = runTest([process.execPath, '--test', test], L.repo, BOUNDARY_TEST_TIMEOUT_MS)
+  if (r.code !== 0) {
+    undo()
+    return `${test} を書いて流したが通らない（元に戻した）: ${r.out.slice(-2000)}`
+  }
+  L.boundary_test = { path: test, hash: hashFiles([abs])[abs], unchecked: rules.unchecked }
+  return null
+}
+
+// decide の結果に、依存と分離の照合を重ねる。担当を起動する前は引き継げるかだけを見て、完了の前に全体を照らしてテストを書く。
+function boundaryStep(L, d) {
+  if (!d.step && d.stop !== 'complete') return d
+  const blocked = (reasons) => ({ stop: 'blocked', cause: 'boundary_test', reasons })
+  let b
+  try { b = boundaryOf(L) } catch (e) {
+    if (e instanceof LedgerError) return blocked([e.message])
+    throw e
+  }
+  if (d.step) return d
+  L.boundary_test = null
+  if (!b) return d
+  const causes = Object.fromEntries(unitList(L).map((u) => [u.id, b.problemsOf(u.paths)]).filter(([, ps]) => ps.length))
+  const units = Object.keys(causes)
+  if (units.length) {
+    applyRework(L, { units, causes })
+    addEvent(L, { stage: 'rework', kind: 'rework_requested', text: `設計の依存と分離に反する: ${Object.values(causes).flat().join(' / ')}` })
+    return decide(L, { tamperedTests: findTamperedTests(L) })
+  }
+  const mine = new Set(unitList(L).flatMap((u) => u.paths))
+  const kept = b.problemsOf(Object.keys(b.rules.files).filter((f) => !mine.has(f)))
+  if (kept.length) return blocked(kept.map((x) => `${b.test} に残る前の設計の規則に反している（RULES を直すか import を直してから再開する）: ${x}`))
+  const failed = writeBoundaryTest(L, b)
+  return failed ? blocked([failed]) : d
+}
+
 // ---------------- next ----------------
 function cmdNext(o) {
   const stateArg = need(o, 'state')
@@ -194,7 +262,7 @@ function cmdNext(o) {
       ? { stop: 'blocked', cause: 'input', reasons: ['設計の契約（out/design/design.json）が無い（設計を完了してから再開する）'] }
       : problems.length
       ? { stop: 'blocked', cause: 'test', reasons: [`テストの割り当てが設計と合わない: ${problems.join(' / ')}（design か test で直してから再開する）`] }
-      : decide(L, { tamperedTests: findTamperedTests(L) })
+      : boundaryStep(L, decide(L, { tamperedTests: findTamperedTests(L) }))
     if (d.stop) {
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
       persist(H, L)
@@ -203,6 +271,7 @@ function cmdNext(o) {
         reasons: d.reasons,
         ...(d.cause ? { cause: d.cause } : {}),
         ...(d.questions ? { questions: d.questions } : {}),
+        ...(d.stop === 'complete' ? { boundary_test: L.boundary_test } : {}),
       }
     }
 
@@ -436,6 +505,17 @@ function cmdQuery(o) {
 }
 
 // ---------------- submit ----------------
+// 提出した単位の、在るファイルの違反（無いファイルは submitWrite が挙げる）。
+function submittedBoundary(L, u, after) {
+  try {
+    const b = boundaryOf(L)
+    return b ? b.problemsOf(u.paths.filter((f) => after[f] != null)) : []
+  } catch (e) {
+    if (e instanceof LedgerError) return [e.message]
+    throw e
+  }
+}
+
 function cmdSubmit(o) {
   const H = ledgerOf(o)
   const taskId = need(o, 'task')
@@ -457,7 +537,7 @@ function cmdSubmit(o) {
       }
       const after = u ? afterRelMap(L, u.paths) : {}
       const testAfter = u ? afterRelMap(L, u.tests) : {}
-      const ps = result === null ? [NO_RESULT] : submitWrite(L, taskId, result, { after, testAfter, outside })
+      const ps = result === null ? [NO_RESULT] : submitWrite(L, taskId, result, { after, testAfter, outside, boundary: u ? submittedBoundary(L, u, after) : [] })
       if (ps.length) {
         addEvent(L, { stage: 'implement', kind: 'rejected_output', text: ps.join(' / '), ref: taskId, unit: taskId })
         if (u) u.tries = (u.tries || 0) + 1

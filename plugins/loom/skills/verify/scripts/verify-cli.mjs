@@ -1,16 +1,15 @@
 // verify の CLI（references/design.md）。check の shell なし実行、通しの実行と証拠照合、テストの検出力（実装の前の実行と変異）、
 // 振る舞いの指摘の再現を行い out/verify/status.json を出力する。
 // 台帳・契約・ログ・証拠の読み書きは ledger の API だけを使う（INV-1・INV-2・INV-3）。
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, runTest, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, decide, experimentResultsOf, failedCaseRows, junitCases, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  C, CHECK_TIMEOUT_MS, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, checksOf, decide, experimentResultsOf, failedCaseRows, junitCases, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
   readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
@@ -112,7 +111,7 @@ function implKeyOf(L) {
   const abs = watchedAbs(L)
   const hs = hashFiles(abs)
   const relMap = Object.fromEntries(L.all_owned.map((rel, i) => [rel, hs[abs[i]]]))
-  return createHash('sha256').update(C.canon({ design_version: L.design_version, files: relMap })).digest('hex').slice(0, 16)
+  return createHash('sha256').update(C.canon({ design_version: L.design_version, files: relMap, ...(L.boundary_test ? { boundary_test: L.boundary_test.hash } : {}) })).digest('hex').slice(0, 16)
 }
 
 // 台帳の選んだ設計と、その単位の id に結んだ test の status。単位の id は 2 つの設計で別のものを指すので、実装の設計には path で結び直す。
@@ -129,6 +128,8 @@ function syncState(L, stateArg) {
   syncDesignInfo(L, design)
   syncGoalInfo(L, readContract(stateArg, KIND.GOAL))
   syncTests(L, tests)
+  const implemented = readContract(stateArg, KIND.IMPLEMENT_STATUS)
+  L.boundary_test = implemented ? implemented.boundary_test : null
   L.impl_key = implKeyOf(L)
 }
 
@@ -266,7 +267,7 @@ function cmdInit(o) {
 }
 
 // ---------------- next ----------------
-const scriptStep = (L, step) => (step === 'checks' ? { step, checks: L.checks } : { step })
+const scriptStep = (L, step) => (step === 'checks' ? { step, checks: checksOf(L) } : { step })
 
 function cmdNext(o) {
   const stateArg = need(o, 'state')
@@ -354,20 +355,14 @@ function cmdRunChecks(o) {
       persist(H, L)
       throw fail('next の後に実装のファイルが変わった（next からやり直す）')
     }
-    return { repo: L.repo, key: L.pending.key, checks: L.checks.map((c) => ({ id: c.id, argv: [...c.argv] })) }
+    return { repo: L.repo, key: L.pending.key, checks: checksOf(L).map((c) => ({ id: c.id, argv: [...c.argv] })) }
   })
 
-  // 2) lock の外で shell なし実行（spawnSync）。ログは key 再確認を通った後にだけ書き出す（拒否時に既存ログを上書きしない）。
+  // 2) lock の外で shell なし実行（runTest）。ログは key 再確認を通った後にだけ書き出す（拒否時に既存ログを上書きしない）。
   const rawRuns = []
   for (const c of plan.checks) {
-    const r = spawnSync(c.argv[0], c.argv.slice(1), {
-      cwd: plan.repo,
-      encoding: 'utf8',
-      timeout: CHECK_TIMEOUT_MS,
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`
-    rawRuns.push({ id: c.id, argv: c.argv, code: r.status ?? -1, out })
+    const r = runTest(c.argv, plan.repo, CHECK_TIMEOUT_MS)
+    rawRuns.push({ id: c.id, argv: c.argv, code: r.code ?? -1, out: r.out })
   }
 
   // 3) 再度 lock を取って pending と impl_key を再確認し、変わっていなければログ書出と結果記録を行う。
@@ -406,7 +401,7 @@ function cmdRunChecks(o) {
 // ---------------- run-measure（#329。references/design.md「数値の判定（#329）」） ----------------
 // 測定の argv を shell なしで 1 回流し、標準出力の最後の行を 1 回の実行に読む。
 function measureOnce(argv, cwd) {
-  const { code, stdout, out } = runTest(argv, cwd)
+  const { code, stdout, out } = runTest(argv, cwd, CHECK_TIMEOUT_MS)
   return { sample: parseSample(code === null ? '' : stdout, code), out }
 }
 const measureLog = (rows) => rows.map((x) => `### ${x.side} #${x.i}: ${x.sample.failed ? `失敗（${x.sample.why}）` : JSON.stringify(x.sample)}\n${x.out.slice(-4000)}`).join('\n')
@@ -487,15 +482,6 @@ function cmdRunMeasure(o) {
 }
 
 // ---------------- run-tests（#326。references/design.md「テストの検出力」） ----------------
-// テストの argv を写しで shell なしで流す。error か signal があれば終了コードを持たず（code: null）、終わり方（error.code、無ければ signal）を返す。
-// NODE_TEST_CONTEXT は渡さない（継ぐと、入れ子の node --test が何も流さず 0 で終わる）。
-function runTest(argv, cwd) {
-  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
-  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
-  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
-  const end = r.error ? String(r.error.code || r.error.message) : r.signal
-  return end ? { code: null, end, out, stdout: r.stdout || '' } : { code: r.status, end: null, out, stdout: r.stdout || '' }
-}
 const noCode = (end) => `終了コードが無い（${end}）`
 // repo の 1 つのファイルを写しへ戻す。拒まれたら、どのファイルかを repo からの path で添える（1 つのファイルの copyIn は木の中の path を持たない）。
 function restore(H, plan, rel) {
@@ -645,7 +631,7 @@ function cmdRunTests(o) {
   const runs = []
   const cwd = H.ownPath(plan.work)
   const exec = (name) => {
-    const r = runTest(plan.argv, cwd)
+    const r = runTest(plan.argv, cwd, CHECK_TIMEOUT_MS)
     runs.push({ name, ...r })
     return r
   }

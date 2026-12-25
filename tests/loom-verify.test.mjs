@@ -108,6 +108,7 @@ function setupPowerRun(t, { units = null, criteria = null, files = {}, mode = 'c
     putContract(state, 'design', 'design.json', attachDesignDocs(path.join(state, 'out', 'design', 'docs'), {
       schema: 1, goal_version: goal.version, version: 'design-v1', link_pattern: 'U\\d+',
       units: all, contracts: [], copies: [],
+      boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
       landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: all.map((u) => u.id) }], landings_version: 'lv1',
     }))
     putContract(state, 'design', 'status.json', statusOf())
@@ -224,7 +225,7 @@ test('#326 通し 2: 実装の後、変異で落ちないテストは survived �
   const impl = path.join(s.repo, 'src', 'app.mjs')
   writeFileSync(impl, IMPL)
   putContract(s.state, 'implement', 'status.json', statusOf({
-    design_version: 'design-v1',
+    design_version: 'design-v1', boundary_test: null,
     units: [{ id: 'U1', design_hash: s.unit.design_hash, impl_for: s.unit.design_hash, impl_hash: [{ path: 'src/app.mjs', hash: hashFiles([impl])[impl] }], rounds: 0 }],
   }))
 
@@ -316,7 +317,7 @@ function putImplementation(s, text) {
   const impl = path.join(s.repo, 'src', 'app.mjs')
   writeFileSync(impl, text)
   putContract(s.state, 'implement', 'status.json', statusOf({
-    design_version: 'design-v1',
+    design_version: 'design-v1', boundary_test: null,
     units: s.units.map((u) => ({ id: u.id, design_hash: u.design_hash, impl_for: u.design_hash, impl_hash: [{ path: 'src/app.mjs', hash: hashFiles([impl])[impl] }], rounds: 0 })),
   }))
 }
@@ -621,7 +622,7 @@ test('#329 通し 3: create で --test と --measure を両方渡しても、bef
   const impl = path.join(s.repo, 'src', 'app.mjs')
   writeFileSync(impl, IMPL)
   putContract(s.state, 'implement', 'status.json', statusOf({
-    design_version: 'design-v1',
+    design_version: 'design-v1', boundary_test: null,
     units: [{ id: 'U1', design_hash: s.unit.design_hash, impl_for: s.unit.design_hash, impl_hash: [{ path: 'src/app.mjs', hash: hashFiles([impl])[impl] }], rounds: 0 }],
   }))
   n = loom('next', '--state', s.state)

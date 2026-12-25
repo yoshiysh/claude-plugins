@@ -8,6 +8,7 @@ import path from 'node:path'
 import { KIND, openLedger, readContract, readLog } from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { classifyFindings, totalAgents } from '../.agents/skills/loom/scripts/loom-core.mjs'
+import { STAGE_SPECS } from '../.agents/skills/loom/scripts/playbooks.mjs'
 import { spawnSync } from 'node:child_process'
 import { unlinkSync } from 'node:fs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
@@ -110,6 +111,7 @@ function designContract(goalVersion = 'gv1', version = 'dv1') {
     }],
     contracts: [],
     copies: [],
+    boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
     landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }],
     landings_version: 'lv1',
   }
@@ -242,6 +244,12 @@ test('create: goal → design → audit(design) → test → implement → verif
   assert.equal(n.output.repo, repo)
   assert.equal(n.output.pre_check, undefined)
   assert.ok(n.output.lenses_file.endsWith('lenses-design.json'))
+  // #261: 依存と分離の観点は、mode の設計の監査と playbook の impl の手 2 で同じ文を使う。
+  const written = JSON.parse(readFileSync(n.output.lenses_file, 'utf8')).lenses
+  assert.deepEqual(written.map((l) => l.id).sort(), ['boundary-fit', 'design-fit'])
+  const shared = STAGE_SPECS.impl.checks.hand2.lenses.find((l) => l.id === 'boundary-fit')
+  assert.ok(shared, 'playbook の impl の手 2 に boundary-fit が無い')
+  assert.deepEqual(written.find((l) => l.id === 'boundary-fit'), { ...shared })
   // loom が書いた観点の束そのものが audit の init の --lenses に通る。
   const auditInit = auditSetup(t, { phase: 'design', args: ['--lenses', n.output.lenses_file] })
   assert.equal(auditInit.r.code, 0, JSON.stringify(auditInit.r))
@@ -267,7 +275,7 @@ test('create: goal → design → audit(design) → test → implement → verif
   n = run(['next', '--state', state])
   assert.equal(n.output.skill, 'implement')
   writeChildContract(state, 'implement', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_version: 'dv1', boundary_test: null,
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }],
   }))
 
@@ -351,7 +359,7 @@ test('単体実行した retro が同じ stateDir で止まっていても、rou
   writeChildContract(state, 'design', 'status.json', baseStatus())
   writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
   writeChildContract(state, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
-  writeChildContract(state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
+  writeChildContract(state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', boundary_test: null, units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   writeChildContract(state, 'verify', 'status.json', verifyContract())
   writeChildContract(state, 'audit', 'status-impl.json', auditContract('impl', 'gv1'))
   n = run(['next', '--state', state])
@@ -430,7 +438,7 @@ test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の be
     units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }],
   }))
   writeChildContract(state, 'implement', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_version: 'dv1', boundary_test: null,
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }],
   }))
   // verify(full) で checks 失敗 → retro を呼ばず blocked（verify_failed）
@@ -443,7 +451,7 @@ test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の be
 
   // 実装を更新して next すると古い verify/status.json のままでも verify(full) を呼び直す
   writeChildContract(state, 'implement', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_version: 'dv1', boundary_test: null,
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih2' }], rounds: 1 }],
   }))
   n = run(['next', '--state', state])
@@ -474,7 +482,7 @@ test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の be
 
   // 実装を更新して verify(full) を通した後、古い status-impl.json のままでも audit(impl) を呼び直す
   writeChildContract(state, 'implement', 'status.json', baseStatus({
-    design_version: 'dv1',
+    design_version: 'dv1', boundary_test: null,
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih3' }], rounds: 2 }],
   }))
   writeChildContract(state, 'verify', 'status.json', verifyContract({ passed: true, cycle: 3 }))
@@ -482,6 +490,30 @@ test('verify(full) 失敗 → blocked（verify_failed）と、audit(impl) の be
   assert.equal(n.output.action, 'call')
   assert.equal(n.output.skill, 'audit')
   assert.equal(n.output.phase, 'impl')
+})
+
+test('#261: verify(full) の失敗の後、実装の指紋が同じで boundary_test の hash だけが変わっても verify(full) を呼び直す', (t) => {
+  const { state, repo, request, goal } = setupEnv(t)
+  run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
+  writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
+  writeChildContract(state, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', { request, goal }) }))
+  writeChildContract(state, 'design', 'design.json', designContract('gv1', 'dv1'))
+  writeChildContract(state, 'design', 'status.json', baseStatus())
+  writeChildContract(state, 'audit', 'status-design.json', auditContract('design', 'gv1'))
+  writeChildContract(state, 'test', 'status.json', baseStatus({
+    design_from: 'design', design_version: 'dv1',
+    units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }],
+  }))
+  const implemented = (hash) => writeChildContract(state, 'implement', 'status.json', baseStatus({
+    design_version: 'dv1', boundary_test: { path: 'tests/design-boundaries.test.mjs', hash, unchecked: [] },
+    units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }],
+  }))
+  implemented('b1')
+  writeChildContract(state, 'verify', 'status.json', verifyContract({ passed: false }))
+  for (let i = 0; i < 2; i++) assert.equal(run(['next', '--state', state]).output.cause, 'verify_failed', '何も変わらなければ止まったまま')
+  implemented('b2')
+  const n = run(['next', '--state', state])
+  assert.deepEqual([n.output.action, n.output.skill, n.output.mode], ['call', 'verify', 'full'], JSON.stringify(n.output))
 })
 
 test('--no-exec・config・childHalts 伝播（out/loom/status.json の questions に子スキル回答 ID が載る）', (t) => {
@@ -920,7 +952,7 @@ function testStatusDone(testsHash = TESTS_HASH, extra = {}) {
 
 function implementStatusDone() {
   return baseStatus({
-    design_version: 'dv1',
+    design_version: 'dv1', boundary_test: null,
     units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }],
   })
 }

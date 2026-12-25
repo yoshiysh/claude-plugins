@@ -10,6 +10,7 @@ import { KIND, LAYER_IDS, readContract, readFindings, readTodo } from '../plugin
 import { LOOM_TODO_SCHEMA, REPORT_SCHEMA, check as schemaProblems } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { cli as auditCli, drive as driveAudit } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { designFixture } from '../plugins/loom/skills/verify/scripts/test-harness.mjs'
+import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { completeHand } from './helpers/loom-run.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
@@ -550,7 +551,16 @@ function toLlm(s) {
   assert.fail('LLM の手に届かない')
 }
 const traceFindings = (s) => readFindings(s.state).find((x) => x.stage === 'check' && x.data.check === 'design_trace').data.findings
-const bundle = (h) => JSON.parse(readFileSync(h.audit.lenses_file, 'utf8')).lenses
+const readBundle = (h) => {
+  assert.ok(h.audit.lenses_file, 'audit に lenses_file が無い')
+  return JSON.parse(readFileSync(h.audit.lenses_file, 'utf8'))
+}
+const bundle = (h) => readBundle(h).lenses
+// 文書の観点の正本。review は写しを持たない。
+const { lenses: DOC_LENSES, rules: DOC_RULES } = JSON.parse(readFileSync(path.join(import.meta.dirname, '../plugins/loom/skills/audit/references/doc-lenses.json'), 'utf8'))
+const DOC_BUNDLE = { lenses: DOC_LENSES, rules: DOC_RULES }
+const DOC_IDS = DOC_LENSES.map((l) => l.id)
+const TEST_LENSES = STAGE_SPECS.test.checks.hand4.lenses
 
 test('#414 条件 7: review の design_trace は実装の設計を読み、観点の束は対象の層の観点、参照は対象と重ならない証拠だけになり、次の prd だけの review には残らない', async (t) => {
   if (skipUnlessTools(t)) return
@@ -564,7 +574,7 @@ test('#414 条件 7: review の design_trace は実装の設計を読み、観�
 
   assert.deepEqual(Object.keys(h.audit).sort(), ['context', 'context_files', 'lenses_file', 'phase', 'stage_hand', 'target'])
   assert.equal(path.isAbsolute(h.audit.lenses_file), true)
-  assert.deepEqual(bundle(h).map((l) => l.id).sort(), ['model-fit', 'test-oracle'])
+  assert.deepEqual(bundle(h).map((l) => l.id).sort(), ['boundary-fit', 'model-fit', 'test-oracle'])
   const under = (dir) => readdirSync(path.join(s.repo, FM, dir)).map((f) => `${FM}/${dir}/${f}`)
   const evidence = [`${FM}/out/inventory.json`, `${FM}/out/mapping.json`, ...under('out/models'), ...under('q')]
   assert.deepEqual(h.audit.context_files, abs(s, ...evidence).sort())
@@ -583,8 +593,47 @@ test('#414 条件 7: review の design_trace は実装の設計を読み、観�
   const { review } = expand(s, '--playbook', 'review', ...targetArgs(s, PRD))
   assert.deepEqual(review.targets.map((x) => x.layer), ['prd'])
   const next = toLlm(s)
-  assert.deepEqual([bundle(next), next.audit.context_files], [[], []])
+  // 前の review の観点も証拠も残らず、観点は文書の観点だけになる（#260）。
+  assert.deepEqual(readBundle(next), DOC_BUNDLE)
+  assert.deepEqual(next.audit.context_files, [])
 })
+
+// ---------------- 文書の観点（#260） ----------------
+
+for (const [label, targets, layers, lenses, rules] of [
+  ['仕様書だけ', [SPEC], ['spec'], DOC_IDS, true],
+  ['要求文書だけ', [PRD], ['prd'], DOC_IDS, true],
+  ['要求文書と仕様書', [PRD, SPEC], ['prd', 'spec'], DOC_IDS, true],
+  ['仕様書とコード', [SPEC, APP], ['impl', 'spec'], DOC_IDS, false],
+  ['仕様書とテスト', [SPEC, TEST_FILE], ['spec', 'test'], [...DOC_IDS, 'test-oracle'], false],
+  ['コードだけ', [APP], ['impl'], [], false],
+]) {
+  test(`review の対象が${label}なら、観点の束は ${lenses.join('・') || '空'} で、使える層の規則は${rules ? '束の rules で渡す' : '束の rules で渡さない'}。束は audit の init に通る`, (t) => {
+    const s = board(t, { ...DOCS, [TEST_FILE]: '// 返金のテスト\n' })
+    started(s, ...targetArgs(s, ...targets), '--no-exec')
+    assert.deepEqual([...new Set(s.expanded.review.targets.map((x) => x.layer))].sort(), layers, '前提: 対象の層')
+    const h = toLlm(s)
+    const data = readBundle(h)
+    assert.deepEqual(data.lenses.map((l) => l.id).sort(), [...lenses].sort())
+    for (const l of data.lenses) {
+      const doc = DOC_BUNDLE.lenses.find((x) => x.id === l.id)
+      if (!doc || rules) {
+        assert.deepEqual(l, doc || TEST_LENSES.find((x) => x.id === l.id))
+        continue
+      }
+      // 文書以外も対象なら、対象を文書の単位に限る前置き・元の文・規則の文を、この順に観点の側が持つ。
+      assert.deepEqual({ ...l, procedure: null }, { ...doc, procedure: null })
+      const [before, after, ...more] = l.procedure.split(doc.procedure)
+      assert.ok(after !== undefined && !more.length, `${l.id} に元の文がちょうど 1 回ない`)
+      for (const word of ['要求文書', '仕様書', '単位', '指摘しない']) assert.ok(before.includes(word), `${l.id} の前置きに「${word}」が無い: ${before}`)
+      assert.ok(after.includes(DOC_RULES.text), `${l.id} の後ろに rules.text が無い`)
+    }
+    assert.deepEqual(data.rules, rules ? DOC_BUNDLE.rules : undefined)
+    const i = auditCli('init', '--state', s.state, '--repo', s.repo, '--phase', h.audit.phase, '--stage', h.stage, '--stage-hand', JSON.stringify(h.audit.stage_hand),
+      ...h.audit.target.flatMap((f) => ['--target', f]), '--lenses', h.audit.lenses_file)
+    assert.equal(i.code, 0, JSON.stringify(i))
+  })
+}
 
 test('#414 条件 7: review の対象の証拠が反例なら、層 design の指摘として返る', async (t) => {
   if (skipUnlessTools(t)) return

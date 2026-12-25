@@ -1,6 +1,8 @@
 //! 計画にあるのに記録の無い検査は、性質を `検証済み` にせず、`status` の checks を `fresh` にしない。
 mod common;
 
+#[cfg(unix)]
+use common::executable::write_executable;
 use common::{
     assert_conforms, assert_input_error_value, call, put_models_of_plan, strs, temp_path,
 };
@@ -117,13 +119,11 @@ fn assert_status(label: &str, dir: &Path, state: &str, named: &[&str]) {
 /// `run-checks` を実際に流せる状態空間（モデルと偽の z3）。c2 の入力は置かない。
 #[cfg(unix)]
 fn runnable_state(c2_property: &str) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = state_dir();
     fs::create_dir_all(dir.join("out/models")).unwrap();
     let z3 = dir.join("fake-z3.sh");
     let script = "#!/bin/sh\n[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n/bin/cat >/dev/null\necho unsat\n";
-    fs::write(&z3, script).unwrap();
-    fs::set_permissions(&z3, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&z3, script);
     write_input(&dir, "c1");
     let model = json!({ "model_id": "m1", "formalism": "smt-lib", "states": [], "events": [],
         "transitions": [], "queries": [], "properties": [
@@ -208,9 +208,10 @@ fn repeated_runs_with_max_checks_reach_every_check() {
     let checks = json!([
         property_check("c1", "mp1", &["p1"]),
         property_check("c2", "mp2", &["p2"]),
-        property_check("c3", "mp2", &["p2"])
+        property_check("c3", "mp3", &["p2"])
     ]);
     write_plan(&dir, checks, json!([]), json!([]));
+    put_models_of_plan(&dir, "smt-lib");
     for (id, state) in [("c1", "missing"), ("c2", "missing"), ("c3", "fresh")] {
         let executed = run_checks(&dir, &z3, json!({ "max_checks": 1 }));
         assert_eq!(executed, json!([[id, "成功"]]));

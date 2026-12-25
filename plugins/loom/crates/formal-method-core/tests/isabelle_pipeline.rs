@@ -55,6 +55,10 @@ fn meta(kind: &str) -> Value {
     json!({ "schema_version": "1", "contract_kind": kind, "run_id": RUN, "input_digests": [], "created_at": NOW })
 }
 
+fn clause_source(line: usize) -> Value {
+    json!({ "target_id": "t1", "file": "spec.md", "span": format!("L{line}-L{line}") })
+}
+
 /// fm-* の段が確定する前と同じく、`validate-contract` を通してから書く。
 fn save(state: &Path, rel: &str, kind: &str, payload: Value) -> Value {
     let contract = json!({ "meta": meta(kind), "payload": payload });
@@ -167,38 +171,25 @@ impl Flow {
                                   "goals": [{ "id": "g1", "text": "予約数が定員を超えないことを証明する" }] } }),
         );
         assert_eq!(intake["ok"], json!(true), "{intake}");
-        let manifest = read(&state.join("out/manifest.json"));
-        let target = &manifest["payload"]["targets"][0];
-        let content_hash = target["content_hash"].clone();
-
-        // 段 1: fm-extract の返す inventory。条項の行と本文の指紋を出典に持つ。
+        // 段 1: fm-extract の返す下書き。条項の行と本文を要素に持つ。契約は check-inventory が書く
         let lines: Vec<&str> = spec.lines().collect();
         let elements: Vec<Value> = CLAUSES
             .iter()
             .map(|(id, line)| {
-                json!({ "id": id, "source": { "target_id": "t1", "file": "spec.md", "span": format!("L{line}-L{line}"),
-                        "quote_hash": sha256_bytes(lines[line - 1].as_bytes()) } })
+                json!({ "id": id, "kind": "requirement", "text": lines[line - 1], "source": clause_source(*line) })
             })
             .collect();
-        let properties = json!([{ "id": "p1", "source_ids": ["e1", "e2", "e3", "e4"], "formalizable": true,
-                                  "nonformal_reason": null }]);
-        let inventory = json!({ "target_id": "t1", "content_hash": content_hash, "elements": elements,
-            "properties": properties, "external_dependencies": [],
-            "scanned": [{ "file": "spec.md", "span": format!("L1-L{}", lines.len()), "status": "read", "reason": null }] });
+        let draft = json!({ "elements": elements,
+            "properties": [{ "id": "p1", "source_ids": ["e1", "e2", "e3", "e4"], "statement": "予約数は定員を超えない",
+                             "formalizable": true, "nonformal_reason": null }],
+            "external_dependencies": [], "questions": [],
+            "verifiability": [{ "property_id": "p1", "gaps": [] }], "unread": [] });
         let ci = call(
             "check-inventory",
-            &json!({ "inventory": inventory,
-                     "target": { "id": "t1", "content_hash": content_hash,
-                                 "files": [{ "path": "spec.md", "text": true, "content": spec }] } }),
+            &json!({ "state_dir": state.to_string_lossy(), "created_at": NOW, "draft": draft }),
         );
         assert_eq!(ci["ok"], json!(true), "{ci}");
-        // 契約に残すのは要素と性質。対象と指紋は manifest が持つ
-        let mut saved = inventory.clone();
-        for k in ["target_id", "content_hash"] {
-            saved.as_object_mut().unwrap().remove(k);
-        }
-        saved["verifiability"] = json!([{ "property_id": "p1", "gaps": [] }]);
-        save(&state, "out/inventory.json", "inventory", saved);
+        let inventory = read(&state.join("out/inventory.json"))["payload"].clone();
         let mut flow = Self {
             dir,
             state,
@@ -214,7 +205,6 @@ impl Flow {
     /// 段 2〜4: モデル・対応表・分割・計画を、決定的な検査を通して確定する。直した後の流し直しも同じ state_dir で呼ぶ。
     fn model(&mut self, model: &Model) {
         let (state, inventory) = (&self.state, &self.inventory);
-        let properties = &inventory["properties"];
         // 段 2: fm-model の返すモデルと theory、mapping-rows から作る対応表
         let mdir = state.join("out/models/m1");
         fs::create_dir_all(&mdir).unwrap();
@@ -245,14 +235,9 @@ impl Flow {
             json!({ "model_id": "m1", "formalism": "isabelle-hol", "states": [], "events": [], "transitions": [],
                     "queries": [], "properties": [property] }),
         );
-        // mapping-rows は出典の位置だけを受け、本文の指紋は inventory が持つ
-        let mut located = inventory["elements"].clone();
-        for e in located.as_array_mut().unwrap() {
-            e["source"].as_object_mut().unwrap().remove("quote_hash");
-        }
         let mut rows = call(
             "mapping-rows",
-            &json!({ "model_id": "m1", "properties": properties, "elements": located }),
+            &json!({ "model_id": "m1", "properties": inventory["properties"], "elements": inventory["elements"] }),
         )["rows"]
             .clone();
         for row in rows.as_array_mut().unwrap() {
@@ -549,10 +534,8 @@ fn the_proof_is_traced_from_the_clauses_to_the_result() {
     for (i, (id, line)) in CLAUSES.iter().enumerate() {
         let e = &inv["elements"][i];
         assert_eq!(e["id"], json!(id));
-        assert_eq!(
-            e["source"]["quote_hash"],
-            json!(sha256_bytes(lines[line - 1].as_bytes()))
-        );
+        assert_eq!(e["source"], clause_source(*line));
+        assert_eq!(e["text"], json!(lines[line - 1]));
     }
     assert_eq!(lines[5], "R4. 予約数は定員を超えない。");
     let rows = read(&st.join("out/mapping.json"))["payload"]["rows"].clone();
