@@ -82,6 +82,8 @@ export function syncContracts(L, design, testStatus = null) {
     const testsHash = ts ? Object.fromEntries(arr(ts.tests_hash).map((x) => [x.path, x.hash])) : {}
     // code 単位でテストが書き直された（tests_hash が変わった）場合、同じ design_hash でも再実装対象に戻す。
     const testsChanged = !!(prev && u.kind === 'code' && prev.impl_for === u.design_hash && !testsHashEqual(prev.impl_tests || {}, testsHash))
+    // 受理済みというだけでは捨てない。受理は後の波の終わり（closeWave）に無効になることがあり、その作り直しには理由が要る。
+    const remade = !!(prev && prev.impl_for === prev.design_hash && (u.design_hash !== prev.design_hash || testsChanged))
     L.units[u.id] = {
       id: u.id,
       kind: u.kind,
@@ -102,7 +104,7 @@ export function syncContracts(L, design, testStatus = null) {
       impl_tests: prev && !testsChanged ? { ...(prev.impl_tests || {}) } : {},
       rounds: prev ? prev.rounds : 0,
       tries: prev && prev.design_hash === u.design_hash && !testsChanged ? prev.tries : 0,
-      causes: prev ? [...arr(prev.causes)] : [],
+      causes: prev && !remade ? [...arr(prev.causes)] : [],
     }
   }
   for (const id of Object.keys(L.units)) {

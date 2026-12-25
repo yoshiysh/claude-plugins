@@ -13,6 +13,7 @@
 - [判断ログ](#判断ログ)
 - [description の競合解消](#description-の競合解消)
 - [入口と playbook（#341）](#入口と-playbook341)
+- [圧縮の後の規則（#342）](#圧縮の後の規則342)
 - [テストの検出力（#326）](#テストの検出力326)
 - [mode plan（S12 の 4）](#mode-plans12-の-4)
 - [報告の形（#334）](#報告の形334)
@@ -113,7 +114,7 @@
 1. 精緻化の要る印は仕様の書き手が付ける（`[不変条件]` を付ける基準は doc-principles の `doc-structure.md` §6）。行頭か、箇条書き（`-`・`*`）・見出し（`#`〜`######`）の記号の直後に ID を書き、その直後に `[状態遷移]`・`[組み合わせ]`・`[不変条件]` のどれかを置く（例 `#### SP-PAY-001 [不変条件] 返金`）。ID は大文字英数字の区画をハイフンでつなぎ、連番で終える（`RF-1`・`SP-PAY-001`）。印を含むのにこの形で読めない行（表の行・番号付きリスト・太字の ID・題の後の印・印に触れるだけの文など）は照らさず、全ての行の path と行番号を報告の notes に未検査と開示する（合否は変えない）。印の付いた ID も読めない印も無ければ fm-run を流さず指摘 0 件とし、理由を段の名前と一緒に notes に残す。
 2. fm-run の対象は、仕様のファイルと、その ID を受け持つ単位の文書（上の表）の 2 つにする。fm-run を呼ぶときは loom の stateDir を絶対 path で渡し、証拠の stateDir を黒板の `<loom の stateDir>/out/fm-run/<run_id>` に置かせる（作業ツリーの `.formal-method` に置かせない）。性質の出典（quote）は仕様のその ID の宣言行（印の付いた行）から取る。宣言が見出しなら、その項目の本文（次の見出しの形の行か次の印付きの宣言行の直前まで。コードフェンスの中の `# …` の行でも終わる）に丸ごと収まる出典でもよい。範囲より後ろの本文を使うときは、宣言行を含む span を出典にする。それ以外の、span が宣言行を含まない証拠（ID を参照するだけの別の行の証明）は通らない。
 3. 対応表は手 1 の対象の JSON（`schema: "loom.design_trace/1"`、`rows: [{ spec_id, unit, property, evidence, design_hash }]`）。`evidence` は fm-run の stateDir（fm-run が返す絶対 path の `state_dir`）で、絶対パスか、対応表のファイルがあるディレクトリからの相対パスで書く（fm-run の相対の stateDir は作業ディレクトリ基準なので、そのまま写せない）。`design_hash` は設計の契約（上の表）の単位から写す。証拠の代わりに理由だけを書いた行は受けない。同じ `spec_id`・`unit`・`property` の行を重ねると block にする。`rows` が配列でないか行が object でなければ block にする。設計は表に書かず、loom は run の黒板の契約と添付（方式の文書と単位の文書の `files` の hash）だけを使う。証拠の検査の入力と結果、設計と文書が変わると検査の版が変わる。
-4. 差し戻し: 指摘は上の表の層の block になる。path は問題の種類で決まり、対応表の行の問題（単位の文書を照らせないときを含む）は対応表、run の設計を照らせない問題は仕様、対応表が無い問題は方式の文書（段 `test` では契約のファイル）、証拠の問題は単位の文書を指す。段 `test` では test の `design` を流し直し、新しい証拠を取る。段 `impl` では、やり直す先は path でなく `rework` で決まる。返り値の `design_trace.rework`（`{ arch, units, causes }`）をそのままファイルに書いて `design rework --state <stateDir> --file <file>` に渡すと、原因の単位と依存元だけがやり直しになる。単位に帰せない問題（表・行・設計・方式の文書の欠け）は `arch: true` にする。
+4. 差し戻し: 指摘は上の表の層の block になる。path は問題の種類で決まり、対応表の行の問題（単位の文書を照らせないときを含む）は対応表、run の設計を照らせない問題は仕様、対応表が無い問題は方式の文書（段 `test` では契約のファイル）、証拠の問題は単位の文書を指す。段 `test` では test の `design` を流し直し、新しい証拠を取る。段 `impl` では、やり直す先は path でなく `rework` で決まる。返り値の `design_trace.rework`（`{ arch, units, causes }`）をそのままファイルに書いて `design rework --state <stateDir> --file <file>` に渡すと、原因の単位と依存元だけがやり直しになる。差し戻しの後の fm-run には、前の証拠の stateDir を `previous_state_dir` で渡す（渡さないと、直す代わりに性質を消した証拠が通る）。単位に帰せない問題（表・行・設計・方式の文書の欠け）は `arch: true` にする。
 5. 未証明（反例・未完了・`検証済み` でない・sanity の失敗・古い証拠）も block として手 1 に戻す。同じ指摘が続けば、段の停滞と probe の経路（[差し戻しと周の上限](#差し戻しと周の上限)）で手段を切り替える。
 
 ## audit の観点と参照
@@ -273,7 +274,7 @@ description の条件：
 
 - `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
-- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。扱いは #342 で決める。
+- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。playbook の本文は hook で戻す（[圧縮の後の規則](#圧縮の後の規則342)）。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
 
 ### テストで示す振る舞い
@@ -407,6 +408,27 @@ description の条件：
 | sandbox を有効にした環境で、`node` が install 先のファイルを読める | 仕組みの側の振る舞いで、テストにしない | 同上 |
 | Codex が plugin の中のスキルの `agents/openai.yaml` を読む（文書は plugin の中のスキルについて述べない。リポジトリの前例は notion の 1 件） | 仕組みの側の振る舞いで、テストにしない | Codex では隠れない。Claude Code の側は変わらない |
 | Codex で `allow_implicit_invocation: false` のスキルの description が文脈から外れる（文書は暗黙に呼ばないことだけを述べる） | 同上 | 呼ばれないが、description の文字は文脈に残る |
+
+## 圧縮の後の規則（#342）
+
+圧縮の後に、router の本文は Claude Code が付け直す。`body` で出した playbook の本文は Bash の結果なので消える。plugin の hook（`hooks/hooks.json` と `hooks/playbook-memory.mjs`）がこれだけを戻す。
+
+| 決めること | 判断 | 理由 |
+|---|---|---|
+| 記録 | `PostToolUse`（Bash）で、`body` が実際に出した本文の `SKILL_DIR=` の行から名前を取り、`${CLAUDE_PLUGIN_DATA}/playbooks/<session_id>` に 1 行足す。subagent（`agent_id` がある）は除く | 拒まれた・失敗した `body` を数えない。会話の transcript は形式が内部のもので版ごとに変わると文書にあるので読まない。ledger の CLI は何も書かないまま保つ |
+| 戻す時 | `SessionStart` の `compact` | 圧縮の後の文脈に足せる。`PreCompact` の出力は要約への指示になり、本文は残らない |
+| 戻すもの | 新しく読んだ順に、丸ごと入る本文。入らない名前は `body` のコマンドだけを挙げる。本文は途中で切らない。2 本は別のプロセスが出すので、片方が欠けるか組が違うときに気づけるよう、各本の見出しに組の名前と出し直し方を書く | 索引と path だけでは、読み直すまで規則が効かない |
+| 上限 | 1 つの hook の出力の字数と本数を `playbook-memory.mjs` の `PART_LIMIT` と `PARTS` で決める。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。今の本数で最長の prd-spec まで入る。path を展開しないのは、量を install 先に依らせないため |
+| router | 戻さない。最後の節まで文脈に無ければ `body loom` で出すよう 1 行で伝える | Claude Code 2.1.357 は 19,628 字の router の本文を全て付け直した。文書は各スキルの先頭の 5,000 tokens までとするので、版や本文の長さで欠けうる |
+| 失敗 | 終了状態 0 で何も出さない。記録の無いセッションにも出さない | 利用者の作業を止めない |
+
+router だけを使い `body` を流していない会話には何も出さない。fork した会話は `session_id` が変わるので、fork の前の記録は引き継がない。loom の作業が終わった会話でも、圧縮のたびに戻す（終わりを hook からは決められないので、頭の文で続きの作業に限ると伝える）。
+
+テストは `tests/loom-playbook-memory.test.mjs`。実際の圧縮では次のように確かめる。
+
+1. `claude --plugin-dir plugins/loom` で router を呼び、`body goal` を 1 回出させて `/compact` を流す。
+2. ツールを使わずに答えるよう頼み、goal の本文の後ろにだけある規則（例: 照合役の提出が試行の上限まで落ちたときの問いの id）を聞く。
+3. `hooks/` を除いた写しで同じことをすると、goal の規則は答えられない。
 
 ## テストの検出力（#326）
 

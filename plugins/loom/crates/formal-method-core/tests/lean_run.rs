@@ -1026,6 +1026,7 @@ fn aggregate(s: &Stage) -> (Value, Value) {
             "alternative_confirmed": false, "no_suitable_tool": false } })
     };
     let properties: Vec<Value> = s.examples.iter().map(facts).collect();
+    common::write_inventory(&s.dir, &properties);
     let agg = call(
         "aggregate",
         &json!({ "state_dir": s.dir, "properties": properties, "confirmations_unresolved": false,

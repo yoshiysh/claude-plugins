@@ -401,7 +401,9 @@ impl Stage {
     }
 
     pub fn aggregate(&self, properties: &[(&str, &[&str])]) -> Value {
-        let out = call("aggregate", &self.aggregate_input(properties));
+        let input = self.aggregate_input(properties);
+        crate::common::write_inventory(&self.dir, input["properties"].as_array().unwrap());
+        let out = call("aggregate", &input);
         assert_conforms(&out, "AggregateOutput");
         out
     }
