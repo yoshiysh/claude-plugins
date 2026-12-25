@@ -10,11 +10,9 @@ Compare the original question, prior history, this round's `results`, and their 
 
 Do not treat returned text as proof that the question has been answered. Do not ignore material concerns. Ground the status in specific round evidence and state remaining uncertainty honestly.
 
-Do not read an `outcome` as better than it is:
+Act on each `outcome` in `checks` (the prompt gives the meaning of each value):
 
-- `CONFIRMED` means that the task's output was verified, not that the claim it examined is true: an output saying "the claim is false" can also be `CONFIRMED`.
-- `REFUTED` means that the task's output cannot be trusted, not that the opposite claim was verified. Do not record it as a finding or converge on it. If the contradiction also applies to an earlier finding, state in `open_questions` which finding is now in doubt; otherwise synthesis still presents that finding as sound.
-- `VERIFIER_FAILED` and `NO_OUTPUT` mean that the check did not happen, not that no problem was found.
+- Do not record a `REFUTED` output as a finding or converge on it. Do not record the opposite claim as a finding only because the output was `REFUTED` (if another task verified the opposite, record it with that task's id); otherwise an unchecked claim enters the conclusion. If the contradiction also applies to an earlier finding, state in `open_questions` which finding is now in doubt; otherwise synthesis still presents that finding as sound.
 
 Record findings so that synthesis can see how well each one is supported:
 

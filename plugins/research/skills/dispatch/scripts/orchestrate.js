@@ -155,6 +155,7 @@ function buildPlanPrompt(topic, history, cap, executionProfile) {
     '# これまでのラウンド履歴',
     history.length ? JSON.stringify(history, null, 2) : '(初回ラウンド。まだ履歴なし)',
     '',
+    ...OUTCOME_MEANINGS_SECTION,
     '# このラウンドで計画すること',
     `最大 ${cap} 件の subagent を計画してください。各 subagent は互いに独立した並列タスク` +
       'として実行され、同一ラウンド内の他 subagent の出力は見えません。必要な前提情報は' +
@@ -190,6 +191,25 @@ function buildExecutePrompt(spec, executionProfile) {
   ].join('\n')
 }
 
+// checks の outcome の意味の正本。役の文に写すと、値を変えたときに片方だけが古くなる。
+const OUTCOME_MEANINGS = {
+  CONFIRMED:
+    'その調査の出力が確かめられた。調べた元の主張が正しいという意味ではない（「主張は誤り」という出力も CONFIRMED になる）。',
+  PLAUSIBLE: '誤りだと示せる根拠は無いが、確かめきれてもいない。疑いは concerns にある。',
+  REFUTED:
+    'その調査の出力に誤りか矛盾があり、信用できない。反対の主張が確かめられたという意味ではない。',
+  INSUFFICIENT: '渡された材料では確かめられなかった。',
+  NOT_REQUESTED: '計画が検証を求めず、確かめていない。',
+  VERIFIER_FAILED:
+    '検証役が結果を返さず、確かめられていない。問題が無かったという意味ではない。',
+  NO_OUTPUT: '調査が出力を返さなかった。問題が無かったという意味ではない。',
+}
+const OUTCOME_MEANINGS_SECTION = [
+  '# checks の outcome の意味',
+  JSON.stringify(OUTCOME_MEANINGS, null, 2),
+  '',
+]
+
 function checkOutcome(spec, output, verification) {
   if (!output) return 'NO_OUTPUT'
   if (!spec.needs_verification) return 'NOT_REQUESTED'
@@ -210,6 +230,7 @@ function buildEvalPrompt(topic, roundData, history, executionProfile) {
     '# これまでのラウンド履歴（今回より前）',
     history.length ? JSON.stringify(history, null, 2) : '(初回ラウンド)',
     '',
+    ...OUTCOME_MEANINGS_SECTION,
     '# 今回のラウンドのデータ',
     JSON.stringify(roundData, null, 2),
   ].join('\n')
@@ -229,6 +250,7 @@ function buildSynthesisPrompt(topic, history, terminationReason, executionProfil
     '# 終了理由',
     terminationReason,
     '',
+    ...OUTCOME_MEANINGS_SECTION,
     '# 全ラウンドの履歴',
     JSON.stringify(history, null, 2),
   ].join('\n')

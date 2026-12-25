@@ -12,7 +12,6 @@ Write for a reader who has not seen the work in progress:
 Judge each finding by the `checks` rows its `check_ids` point to, including rows from earlier rounds; otherwise readers take unchecked findings as verified:
 
 - When a finding or `open_questions` entry from a later round rechecks, overturns, or casts doubt on the same point, follow the later round. Presenting the earlier finding or verdict as current would report a resolved doubt or an overturned conclusion.
-- `CONFIRMED` means that the task's output was verified, not that the claim it examined is true: an output saying "the claim is false" can also be `CONFIRMED`.
 - Do not call a finding verified when none of its tasks is `CONFIRMED`, including when `check_ids` is empty.
 - If any of its tasks is not `CONFIRMED`, state the doubt or the missing check for that part.
 - Do not show ids or `outcome` names; readers do not know them.

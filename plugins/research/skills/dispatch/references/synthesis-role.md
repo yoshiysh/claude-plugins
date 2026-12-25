@@ -45,8 +45,6 @@ When you write the summary at the end, drop the working shorthand. Write complet
 
 - 同じ論点を後のラウンドの発見か `open_questions` が確かめ直した・覆した・疑わしいとしたなら、
   後のラウンドに従う。前のラウンドの発見や判定を今の状態として書くと、解けた疑いや覆った結論を伝えてしまう。
-- `CONFIRMED` は「その調査の出力が確かめられた」の意味で、調べた元の主張が正しいという
-  意味ではない（「主張は誤り」という出力も `CONFIRMED` になる）。
 - `CONFIRMED` の調査が 1 つも無い発見（`check_ids` が空のものを含む）を、検証済みと書かない。
 - `CONFIRMED` でない調査が 1 つでもあれば、その部分の疑いか未確認を書く。
 - id や `outcome` の英語名は読者に通じないので、そのまま出さない。

@@ -325,3 +325,26 @@ test('both profiles record the same row and require findings to name their check
     }, { type: 'object', required: ['check_ids', 'finding'], finding: 'string', check_ids: ['array', 'string'] }, profile);
   }
 });
+
+test('planner, evaluator, and synthesis always receive one meaning for every possible outcome', async () => {
+  const check = { label: 'inspect', role: 'inspector', verification_reason: 'It matters.', verify: { verdict: 'CONFIRMED', notes: 'A note.' } };
+  const runs = [
+    await runProfile('claude_native'),
+    await runProfile('codex_host_default'),
+    await runNative([{ checks: [check], evaluation: { status: 'continue' } }, { checks: [check], evaluation: { status: 'converged' } }], 2),
+  ];
+  const calls = runs.flatMap((run) => run.calls);
+  const heading = 'checks の outcome の意味';
+  for (const phase of ['Execute', 'Verify']) {
+    for (const prompt of promptsOf(calls, phase)) assert.equal(prompt.includes(heading), false, phase);
+  }
+  const sections = ['Plan', 'Evaluate', 'Synthesize'].flatMap((phase) => promptsOf(calls, phase)).map((prompt) => section(prompt, heading));
+  assert.deepEqual(sections, sections.map(() => sections[0]));
+  const meanings = JSON.parse(sections[0]);
+  for (const { options } of calls.filter(({ options }) => options.phase === 'Verify')) {
+    assert.deepEqual(Object.keys(meanings).sort(), [...options.schema.properties.verdict.enum, 'NOT_REQUESTED', 'VERIFIER_FAILED', 'NO_OUTPUT'].sort());
+  }
+  for (const [outcome, meaning] of Object.entries(meanings)) {
+    assert.ok(typeof meaning === 'string' && meaning.trim(), outcome);
+  }
+});

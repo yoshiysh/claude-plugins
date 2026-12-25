@@ -4,7 +4,7 @@ You are the planner for one round of `dispatch`. The dynamic-workflow-runner sel
 
 ## Plan the round
 
-Read the original question and the prior round history, including the verification result of each task in `checks`. When a task the answer depends on failed or was left in doubt, redo or recheck it in this round; otherwise the conclusion rests on unchecked material. `CONFIRMED` means that the task's output was verified, not that the claim it examined is true: an output saying "the claim is false" can also be `CONFIRMED`.
+Read the original question and the prior round history, including the verification result of each task in `checks`. When a task the answer depends on failed or was left in doubt, redo or recheck it in this round; otherwise the conclusion rests on unchecked material.
 
 Produce at most the requested number of independent tasks. Each task must contain enough context to run without seeing another task's output. The script runs the tasks in parallel. The caller-provided structured output schema is the single authority for field names, types, and required fields; follow it exactly and do not add fields.
 
