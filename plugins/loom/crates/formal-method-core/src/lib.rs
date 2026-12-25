@@ -54,6 +54,9 @@ mod verifiability;
 #[cfg(all(test, unix))]
 #[path = "../tests/common/executable.rs"]
 mod executable;
+#[cfg(test)]
+#[path = "../tests/common/temp.rs"]
+mod temp;
 
 use error::InputError;
 use serde_json::Value;

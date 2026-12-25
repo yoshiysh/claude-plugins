@@ -2114,6 +2114,7 @@ mod tests {
     use crate::adapter_z3::Z3Adapter;
     use crate::executable::write_executable;
     use crate::solver::{FirstLine, MemoryLimitHit, Witness, WitnessAssert};
+    use crate::temp::temp_path;
 
     /// 終了コード 3 をメモリの枯渇として返すほかは z3 と同じ adapter。
     struct ExhaustedZ3;
@@ -2188,7 +2189,7 @@ mod tests {
     /// 反例の再実行と節の切り取りも別の実行なので、それぞれの記録に理由を残す。
     #[test]
     fn a_replay_and_every_ablation_run_record_their_own_memory_limit() {
-        let dir = std::env::temp_dir().join(format!("fm-memory-records-{}", std::process::id()));
+        let dir = temp_path("memory-records");
         fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("exhausted.sh");
         write_executable(&tool, "#!/bin/sh\nexit 3\n");
@@ -2230,13 +2231,12 @@ mod tests {
             assert_eq!(run["verdict"], json!("実行失敗"), "{run}");
             assert_eq!(run["memory_limit_hit"], hit, "{run}");
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// 本体の答えが出ても、義務か補題の前提の確かめが上限に当たれば成功にせず、理由を検査の記録に残す。
     #[test]
     fn a_memory_limit_hit_while_checking_a_premise_is_recorded_on_the_check() {
-        let dir = std::env::temp_dir().join(format!("fm-memory-premise-{}", std::process::id()));
+        let dir = temp_path("memory-premise");
         fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("premise.sh");
         let script = "#!/bin/sh\ncase \"$(cat)\" in *body*) echo unsat && exit 0 ;; esac\nexit 3\n";
@@ -2281,6 +2281,5 @@ mod tests {
             };
             assert_eq!(out.stats.memory_limit_hit, Some(hit));
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

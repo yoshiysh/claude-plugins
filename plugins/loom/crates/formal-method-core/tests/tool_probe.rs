@@ -7,20 +7,10 @@ mod common;
 use common::executable::write_executable;
 #[cfg(unix)]
 use common::lean::{install_shim, install_version_only, pin, toolchain_exe};
-use common::{assert_conforms, run_env};
+use common::{assert_conforms, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static SEQ: AtomicUsize = AtomicUsize::new(0);
-
-fn temp_dir(name: &str) -> PathBuf {
-    let n = SEQ.fetch_add(1, Ordering::SeqCst);
-    let d = std::env::temp_dir().join(format!("fm-probe-{}-{n}-{name}", std::process::id()));
-    fs::create_dir_all(&d).unwrap();
-    d
-}
 
 #[cfg(unix)]
 fn script(path: &Path, body: &str) {
@@ -40,7 +30,7 @@ struct Env {
 impl Env {
     /// 何も入っていない環境（PATH は空の bin だけ、HOME は空）。
     fn empty(name: &str) -> Self {
-        let root = temp_dir(name);
+        let root = temp_path(name);
         let bin = root.join("bin");
         let home = root.join("home");
         fs::create_dir_all(&bin).unwrap();
