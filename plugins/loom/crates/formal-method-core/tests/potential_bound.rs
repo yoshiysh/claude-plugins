@@ -1531,7 +1531,11 @@ fn run_checks_refuses_a_claim_that_no_longer_matches_its_model() {
         ("検査の性質が空", |_, _, p| {
             check_mut(p, STEPS_CHECK)["inventory_property_ids"] = json!([])
         }),
-        ("検査に性質を足す", |_, _, p| {
+        ("検査に性質を足す", |s, _, p| {
+            // 診断の関門で止まらず、モデルとの照合まで届かせる
+            let known =
+                ["p1", "p9"].map(|id| json!({ "id": id, "facts": { "formalizable": true } }));
+            common::write_inventory(&s.dir, &known);
             check_mut(p, STEPS_CHECK)["inventory_property_ids"] = json!(["p1", "p9"])
         }),
         ("入力を足す", |s, _, p| {

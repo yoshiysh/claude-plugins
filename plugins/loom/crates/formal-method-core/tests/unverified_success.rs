@@ -998,6 +998,7 @@ fn aggregate_given(row: &Given) -> Value {
         let target = input["properties"][i]["facts"].as_object_mut().unwrap();
         target.extend(facts.as_object().unwrap().clone());
     }
+    common::write_inventory(&s.dir, input["properties"].as_array().unwrap());
     call("aggregate", &input)
 }
 

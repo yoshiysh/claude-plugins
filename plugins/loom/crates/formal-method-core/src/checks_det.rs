@@ -9,6 +9,7 @@ use crate::types;
 use crate::verdict::{
     End, GlobalFacts, PropertyFacts, aggregate_property, classify_check, decide_status, is_success,
 };
+use crate::verifiability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,10 +77,18 @@ const FIX_FIDELITY: ReturnTo = ReturnTo {
     rerun: "fm-model でモデルの性質（前提・結論・条件）を出典の条項に合わせて直して確定し、status で再開する段を確かめてから流し直す",
 };
 
-/// 確認が `成り立たない` としたときに直す段。
-/// いまは fidelity（モデルと出典の対応）だけを置く。検査の成否とは別の経路で、成功した検査を失敗に変えない。
+const FIX_EXTRACTION: ReturnTo = ReturnTo {
+    stage: "inventory",
+    rerun: "fm-extract で性質か診断（verifiability）を対象に合わせて直して確定し、status で再開する段を確かめてから流し直す",
+};
+
+/// 確認が `成り立たない` としたときに直す段。検査の成否とは別の経路で、成功した検査を失敗に変えない。
 fn review_return_to(aspect: &str) -> Option<ReturnTo> {
-    (aspect == "fidelity").then_some(FIX_FIDELITY)
+    match aspect {
+        "extraction" => Some(FIX_EXTRACTION),
+        "fidelity" => Some(FIX_FIDELITY),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -281,10 +290,12 @@ fn compare_with_plan(
 /// 無界の証明を主張する性質は、証明した検査が無ければ、渡された判定によらず成功にしない。
 /// 当たる検査が計画に無い性質に渡された `成功` は数えない。
 /// 変異のある性質の検出能力は、入力の値でなく計画と記録から決める。
+/// 直すまで検証しない性質と抜けた性質は、入力の値によらず成功にしない。
 pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut parsed: AggregateInput = types::parse(input)?;
     let (missing, records) = compare_with_plan(&parsed)?;
     let known: BTreeSet<String> = parsed.properties.iter().map(|p| p.id.clone()).collect();
+    let diagnosed = verifiability::diagnose_for_aggregate(Path::new(&parsed.state_dir), &known);
     let gaps = missing.as_deref().unwrap_or_default();
     // どの性質の検査か分からない欠けは、検査で得たどの成功も裏づけられない
     let unnamed_claim = records.as_ref().is_some_and(|r| r.has_unnamed_claim());
@@ -298,6 +309,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
     let mut unchecked_properties = Vec::new();
 
     for p in &mut parsed.properties {
+        verifiability::withhold_success(diagnosed.as_ref(), &p.id, &mut p.facts);
         let mut detection = records.as_ref().map(|r| r.detection(&p.id));
         // 判定を渡さない性質の記録は前の入力のものでありうるので、検出の根拠にしない
         if let Some(d) = detection.as_mut()
@@ -351,11 +363,26 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
         }));
     }
 
+    for id in verifiability::absent_from(diagnosed.as_ref(), &known) {
+        let vs = vec!["未確認".to_string()];
+        required_verdicts.push(vs.clone());
+        prop_outputs.push(json!({
+            "id": id,
+            "verdict": vs,
+            "is_success": false,
+            "detection": records.as_ref().map(|r| json!({
+                "status": DETECTION_UNCONFIRMED,
+                "mutation_ids": r.detection(id).mutation_ids,
+            })),
+        }));
+    }
+
     let global = GlobalFacts {
         required_verdicts,
         confirmations_unresolved: parsed.confirmations_unresolved
             || missing.is_none()
-            || unresolved,
+            || unresolved
+            || diagnosed.as_ref().is_none_or(|d| d.has_defects),
         uncovered_combinations: parsed.uncovered_combinations,
         pending_questions: parsed.pending_questions,
         all_records_saved: parsed.all_records_saved,
@@ -374,6 +401,7 @@ pub fn run_aggregate(input: Value) -> Result<Value, InputError> {
             .map(|ms| ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
         "unproved_certificates": missing.as_ref().map(|_| unproved_certificates),
         "unchecked_properties": missing.as_ref().map(|_| unchecked_properties),
+        "verifiability": diagnosed.map(|d| d.listed),
     }))
 }
 
@@ -450,6 +478,8 @@ pub fn run_render(input: Value) -> Result<Value, InputError> {
             "- {pid}: {verdict}（検査 {ccount} 件、検出能力 {det}）"
         ));
     }
+
+    lines.extend(verifiability::render_section(r)?);
 
     lines.push(String::new());
     lines.push("## 検査".into());

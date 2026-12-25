@@ -197,6 +197,7 @@ impl Flow {
         for k in ["target_id", "content_hash"] {
             saved.as_object_mut().unwrap().remove(k);
         }
+        saved["verifiability"] = json!([{ "property_id": "p1", "gaps": [] }]);
         save(&state, "out/inventory.json", "inventory", saved);
         let mut flow = Self {
             dir,
