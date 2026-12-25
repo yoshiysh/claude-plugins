@@ -49,7 +49,8 @@ const CASES = [
   ['印の付いた項目が無い', { items: [PLAIN] }, ['invariant_unmarked']],
   ['仕様項目が 1 つも無い', { items: [] }, ['invariant_unmarked']],
   ['ほかの種類の印だけがある', { items: ['#### SP-AUTH-001 [状態遷移] ログイン'] }, ['invariant_unmarked']],
-  ['コードフェンスの中にだけ印がある', { items: [PLAIN, FENCED] }, ['invariant_unmarked']],
+  ['コードフェンスの中の印付きの宣言行も、証拠を求める側と同じく数える', { items: [PLAIN, FENCED] }, []],
+  ['同じ ID の印の無い行が先にあっても、後の印付きの宣言行を数える', { items: ['- SP-AUTH-001 の概要', '#### SP-AUTH-001 [不変条件] 二重に認証しない'] }, []],
   ['宣言行でない本文にだけ印の語がある', { items: [PLAIN, 'この節では [不変条件] の印を使わない。SP-AUTH-001 [不変条件] とも書かない。'] }, ['invariant_unmarked']],
   ['ID の直後でなく題の後ろに印の語がある', { items: ['#### SP-AUTH-001 ログイン [不変条件]'] }, ['invariant_unmarked']],
   // initial_missing
@@ -120,8 +121,8 @@ test(`README は、不変条件の印の付いた項目の ID だけを「${NOT_
   }))
   const i = readme.indexOf(NOT_CHECKED)
   assert.ok(i >= 0, `README に「${NOT_CHECKED}」が無い`)
-  for (const id of ['SP-AUTH-001', 'SP-AUTH-002']) assert.ok(readme.slice(i).includes(id), `${id} が無い`)
-  for (const id of ['SP-AUTH-003', 'SP-AUTH-004', 'SP-AUTH-005']) assert.ok(!readme.includes(id), `${id} を挙げた`)
+  for (const id of ['SP-AUTH-001', 'SP-AUTH-002', 'SP-AUTH-005']) assert.ok(readme.slice(i).includes(id), `${id} が無い`)
+  for (const id of ['SP-AUTH-003', 'SP-AUTH-004']) assert.ok(!readme.includes(id), `${id} を挙げた`)
 })
 
 test('README は、警告の有無によらず、MaxSteps が仕様の上限でないことと、矢印のラベルがモデルに入らないことを開示する', () => {

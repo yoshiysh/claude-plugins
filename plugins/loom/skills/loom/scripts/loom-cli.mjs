@@ -7,8 +7,8 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specIdsOf, sq, stageEntry,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
+  listContracts, markedSpecIdsOf, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
@@ -16,7 +16,7 @@ import {
 } from './loom-core.mjs'
 import { CHECK_NEEDS, STAGE_SPECS, playbookById } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
-import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
+import { checkDesignEvidence } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, settlingRows, versionsMatch,
@@ -723,18 +723,7 @@ export const TRACE_SCHEMA = 'loom.design_trace/1'
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
 
 // 仕様の層の印のある ID。
-export function traceRequiredIds(specFiles) {
-  const out = []
-  for (const f of specFiles) {
-    if (!existsSync(f)) continue
-    const lines = readFileSync(f, 'utf8').split('\n')
-    lines.forEach((line, i) => {
-      const d = specDeclaration(line)
-      if (d && !out.some((x) => x.id === d.id)) out.push({ id: d.id, kind: d.kind, path: f, line: i + 1, quote: line.trim() })
-    })
-  }
-  return out
-}
+export const traceRequiredIds = (specFiles) => markedSpecIdsOf(specFiles.filter((f) => existsSync(f)))
 
 // 印を含むのに宣言行として読めない行。書き手の意図は推さず、印の説明の散文も含めて全て集める（合否を変えない開示なので多めに出す）。
 const TRACE_MARKS = TRACE_KINDS.map((k) => `[${k}]`)

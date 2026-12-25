@@ -586,7 +586,7 @@ export function coverIds(goal) {
   const cs = [...listOf(goal && goal.criteria), ...listOf(goal && goal.constraints)]
   return (cs.length ? cs : listOf(goal && goal.goal)).map((x) => x.id)
 }
-// 仕様の ID の形（正規表現の断片）。宣言行の規則は読む側が組む（下の specIdsOf と、loom の design-evidence.mjs の印が必須の宣言行）。
+// 仕様の ID の形（正規表現の断片）。宣言行の規則は下の specIdsOf と、印が必須の specDeclaration が組む。
 export const SPEC_ID = '[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\\d+'
 // 仕様の ID の宣言行（行頭か箇条書き・見出しの記号の直後の ID。例「- SP-PAY-001 [不変条件] …」「## RF-2 …」）。
 // 記号の無い行頭は、印（[状態遷移] 等）が続くときだけ宣言とする（本文の行頭の「PR-AUTH-001 を実現する」を宣言と読まない）。コードフェンスの中は読まない。
@@ -600,6 +600,25 @@ export function specIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
       const m = fence ? null : SPEC_ID_RE.exec(line)
       const id = m && (m[1] || m[2])
       if (id && !out.some((x) => x.id === id)) out.push({ id, path: f, line: i + 1, quote: line.trim() })
+    })
+  }
+  return out
+}
+// 印（精緻化の要る性質の種類）の付いた宣言行。行頭か箇条書き・見出しの記号の直後の ID に、印が続く形だけを読む。
+export const TRACE_KINDS = Object.freeze(['状態遷移', '組み合わせ', '不変条件'])
+const DECLARATION_RE = new RegExp(`^\\s*(?:([-*]|#{1,6})\\s+)?(${SPEC_ID})\\s*\\[(${TRACE_KINDS.join('|')})\\]`)
+// 印付きの宣言行なら { id, kind, heading }、そうでなければ null。
+export function specDeclaration(line) {
+  const m = line.match(DECLARATION_RE)
+  return m && { id: m[2], kind: m[3], heading: (m[1] || '').startsWith('#') }
+}
+// 印の付いた ID（同じ ID は印の付いた最初の行）。コードフェンスは解析せず、中の宣言行も数える（証拠を求める側に倒す）。
+export function markedSpecIdsOf(files, read = (f) => readFileSync(f, 'utf8')) {
+  const out = []
+  for (const f of files) {
+    read(f).split('\n').forEach((line, i) => {
+      const d = specDeclaration(line)
+      if (d && !out.some((x) => x.id === d.id)) out.push({ id: d.id, kind: d.kind, path: f, line: i + 1, quote: line.trim() })
     })
   }
   return out
@@ -869,7 +888,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',

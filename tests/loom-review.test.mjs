@@ -594,7 +594,7 @@ test('#414 条件 7: review の design_trace は実装の設計を読み、観�
   const next = toLlm(s)
   // 前の review の観点も証拠も残らず、観点は文書の観点だけになる（#260）。
   assert.deepEqual(readBundle(next), DOC_BUNDLE)
-  assert.deepEqual((next.audit.context_files ?? []).filter((f) => f.startsWith(path.join(s.repo, FM))), [])
+  assert.deepEqual(next.audit.context_files, [])
 })
 
 // ---------------- 文書の観点（#260） ----------------

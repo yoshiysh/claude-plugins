@@ -1,19 +1,19 @@
 // formal-model: 仕様書（specifications/<topic>）の mermaid stateDiagram から、TLA+ のモデル（<Model>.tla・<Model>.cfg）と README.md・
 // 有界の到達検査（check.test.mjs）を導出する（旧 prd-spec の doc_check.mjs formal-model の移植）。書く先は repo の tests/formal/<topic>/ で、
 // 書くのは draft の put（監査した版だけ）。ここは純関数で、ファイルの中身を返すだけ（node:fs を使わない）。
-import { specIdsOf } from '../../ledger/scripts/api.mjs'
+import { markedSpecIdsOf } from '../../ledger/scripts/api.mjs'
 import { sectionsOf2, stateDiagramOf } from './doc-checks.mjs'
 
 // モデルが探索する遷移の数の上限。
 export const MAX_STEPS = 10
-const INVARIANT_MARK = '[不変条件]'
+const INVARIANT_KIND = '不変条件'
+const INVARIANT_MARK = `[${INVARIANT_KIND}]`
 
 const q = (s) => JSON.stringify(s)
 export const modelNameOf = (topic) => String(topic).split(/[-_.]/).filter(Boolean).map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join('') || 'Spec'
 
-// 印は ID の直後だけを認める。
-const markedInvariants = (key, markdown) => specIdsOf([key], () => markdown)
-  .filter(({ id, quote }) => quote.slice(quote.indexOf(id) + id.length).trimStart().startsWith(INVARIANT_MARK)).map((x) => x.id)
+// loom の design_trace が証拠を求める ID と同じ読み方をする。
+const markedInvariants = (key, markdown) => markedSpecIdsOf([key], () => markdown).filter((x) => x.kind === INVARIANT_KIND).map((x) => x.id)
 
 // 初期状態から MAX_STEPS 回の遷移では着かず、それより多ければ着く状態。
 function statesBeyondBound(initial, transitions) {
