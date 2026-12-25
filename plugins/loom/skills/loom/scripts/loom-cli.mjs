@@ -7,8 +7,8 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specIdsOf, sq, stageEntry,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
+  listContracts, markedSpecIdsOf, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
@@ -16,7 +16,7 @@ import {
 } from './loom-core.mjs'
 import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
-import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
+import { checkDesignEvidence } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   settledReviewHands, settlingRows, versionsMatch,
@@ -27,6 +27,8 @@ import { itemIn, judgeCompletion } from './completion.mjs'
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
 const PROBE_CLI = path.resolve(path.dirname(CLI_PATH), '../../probe/scripts/probe-cli.mjs')
+// 文書の観点の正本（同じ plugin の audit）。
+const DOC_LENSES = path.resolve(path.dirname(CLI_PATH), '../../audit/references/doc-lenses.json')
 
 const MULTI = ['input', 'target', 'check', 'skip', 'artifact', 'skip-means']
 const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel']
@@ -724,18 +726,7 @@ export const TRACE_SCHEMA = 'loom.design_trace/1'
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
 
 // 仕様の層の印のある ID。
-export function traceRequiredIds(specFiles) {
-  const out = []
-  for (const f of specFiles) {
-    if (!existsSync(f)) continue
-    const lines = readFileSync(f, 'utf8').split('\n')
-    lines.forEach((line, i) => {
-      const d = specDeclaration(line)
-      if (d && !out.some((x) => x.id === d.id)) out.push({ id: d.id, kind: d.kind, path: f, line: i + 1, quote: line.trim() })
-    })
-  }
-  return out
-}
+export const traceRequiredIds = (specFiles) => markedSpecIdsOf(specFiles.filter((f) => existsSync(f)))
 
 // 印を含むのに宣言行として読めない行。書き手の意図は推さず、印の説明の散文も含めて全て集める（合否を変えない開示なので多めに出す）。
 const TRACE_MARKS = TRACE_KINDS.map((k) => `[${k}]`)
@@ -867,10 +858,10 @@ function sharedFiles(L, basis) {
 // LLM の手が audit に渡すもの。review の対象は loom が決めるので、ファイルの一覧も返す（goal の本文は audit が名前で読む）。
 function auditOf(H, L, snap, d) {
   const hand = { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d), ...(L.review ? reviewFilesOf(L, snap, d) : {}) }
-  const lenses = handSpecOf(L, d).lenses
-  if (!lenses) return hand
+  const bundle = lensBundleOf(L, d)
+  if (!bundle) return hand
   const rel = `lenses-${hand.phase}.json`
-  H.writeOwn(rel, JSON.stringify({ lenses }, null, 1))
+  H.writeOwn(rel, JSON.stringify(bundle, null, 1))
   return { ...hand, lenses_file: path.resolve(H.ownPath(rel)), context_files: contextFilesOf(L, snap, d) }
 }
 function reviewFilesOf(L, snap, d) {
@@ -880,6 +871,17 @@ function reviewFilesOf(L, snap, d) {
 
 // ---------------- 観点の手の参照（audit の --context。references/design.md「audit の観点と参照」） ----------------
 const handSpecOf = (L, { stage, hand }) => (L.stage_specs || STAGE_SPECS)[stage].checks[`hand${hand}`]
+const DOC_ONLY = '対象が要求文書か仕様書の単位だけに当てる。ほかの単位では指摘しない。'
+// 手の観点の束（--lenses の中身）。束を持たない手は null。rules は束の全ての観点の層を絞るので、文書以外も対象にする review には渡さず、
+// 当てる単位と規則の文を文書の観点の procedure に入れる。
+function lensBundleOf(L, d) {
+  const { lenses, docLenses } = handSpecOf(L, d)
+  if (!docLenses) return lenses ? { lenses } : null
+  const doc = JSON.parse(readFileSync(DOC_LENSES, 'utf8'))
+  const docOnly = !L.review || L.review.targets.every((t) => doc.rules.layers.includes(t.layer))
+  if (docOnly) return { lenses: [...doc.lenses, ...listOf(lenses)], rules: doc.rules }
+  return { lenses: [...doc.lenses.map((l) => ({ ...l, procedure: `${DOC_ONLY}${l.procedure}${doc.rules.text}` })), ...listOf(lenses)] }
+}
 const isFile = (f) => existsSync(f) && statSync(f).isFile()
 // fm-run の 1 つの証拠のうち、モデルと仕様の一致を読むのに要るもの: 形式化しない理由と出典、対応、結果、モデルの記録と本体。
 function evidenceFiles(dir) {
@@ -897,7 +899,7 @@ function latestBefore(snap, stage) {
     .sort((a, b) => b.data.entry - a.data.entry || b.data.round - a.data.round)
   return rows.slice(0, 1).map((x) => path.resolve(snap.stateDir, 'out/verify/stages', stage, x.file))
 }
-// 観点を持つ手だけが参照を持つ。手の対象は除く（参照にも挙げると、audit は対象として読まない）。
+// 段の data に観点を書いた手だけが参照を持つ（docLenses だけの手は持たない）。手の対象は除く（参照にも挙げると、audit は対象として読まない）。
 function contextFilesOf(L, snap, { stage, hand }) {
   const spec = handSpecOf(L, { stage, hand })
   if (!listOf(spec.lenses).length) return []
@@ -1031,7 +1033,7 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
   const llm = (hand === 2 || hand === 4) && checkNameOf(subkind) === 'llm'
   const context = llm ? contextFilesOf(L, snap, { stage, hand }) : []
   if (context.length) target = sha16(canon({ target, context: hashLayerFiles(context) }))
-  const lenses = llm ? handSpecOf(L, { stage, hand }).lenses : undefined
+  const bundle = llm ? lensBundleOf(L, { stage, hand }) : null
 
   let checkHash = null
   if (hand === 2 || hand === 4) {
@@ -1047,7 +1049,8 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
       // テストの設計の照合は契約の版を条件に持つ。
       ...((check || subkind) === 'test_design' || (check || subkind) === 'machine:test_design' ? { test_design: testDesignVersion(snap.stateDir) } : {}),
-      ...(lenses ? { lenses } : {}),
+      ...(bundle ? { lenses: bundle.lenses } : {}),
+      ...(bundle && bundle.rules ? { lens_rules: bundle.rules } : {}),
       // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
       ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, originsOf(L, stage, hand, 'design_trace')).version } : {}),
       // 同じ黒板の次の review が、前の対象の計画と検査を使い回さない。

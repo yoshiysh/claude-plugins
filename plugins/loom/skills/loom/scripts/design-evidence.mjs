@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { SPEC_ID } from '../../ledger/scripts/api.mjs'
+import { specDeclaration } from '../../ledger/scripts/api.mjs'
 
 const CHECKER_VERSION = 'design-evidence/3'
 const CORE_NAME = 'formal-method-core'
@@ -20,16 +20,6 @@ const PROOF_ADAPTERS = ['isabelle', 'lean']
 const CHAIN_FRESH = ['request', 'manifest', 'inventory', 'model', 'mapping', 'partitions', 'plan']
 
 const sha256 = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`
-
-// 印の付いた宣言行の形。行頭（箇条書き・見出しの記号）と印の定義はここに置き、ID の形は ledger の SPEC_ID を使う。
-export const TRACE_KINDS = ['状態遷移', '組み合わせ', '不変条件']
-const DECLARATION_RE = new RegExp(`^\\s*(?:([-*]|#{1,6})\\s+)?(${SPEC_ID})\\s*\\[(${TRACE_KINDS.join('|')})\\]`)
-
-// 印付きの宣言行なら { id, kind, heading }、そうでなければ null。
-export function specDeclaration(line) {
-  const m = line.match(DECLARATION_RE)
-  return m && { id: m[2], kind: m[3], heading: (m[1] || '').startsWith('#') }
-}
 
 // 宣言の見出し（1 始まりの行 line）の項目の最後の行。次の見出しの形の行か宣言行の直前まで。コードフェンスは解析せず、中の「# …」でも終える（狭い側に倒す）。
 function headingItemEnd(lines, line) {
