@@ -40,7 +40,7 @@ CLI は `node [SKILL_DIR]/scripts/runs-cli.mjs`（以下 `CLI`）。出力は JS
    - `init` は retro 自身の run の記録の場所を開く（置き場は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。失敗は終了状態 2 で終わる。run を開く前の失敗では何も残さない。開いた後の失敗では、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残る。どちらも原因を直して流し直す。
 
 2. `CLI next --state <stateDir>` を流す。
-   - `step: 'probe'` なら、同じ `<stateDir>` と返った `bundle_id` で probe の本文に従い（下の「呼ぶ」）、答えが書かれたら 2 を流し直す。
+   - `step: 'probe'` なら、同じ `<stateDir>` と返った `bundle_id` で probe の本文に従い（下の「呼ぶ」）、答えが書かれたら 2 を流し直す。probe が答えを書かずに止まったら、その停止の理由を利用者に伝えて止まる（`next` は同じ問いを返すだけなので、流し続けない）。
    - `stop: 'complete'` なら、`report` の path の JSON を読んで利用者に伝える（下の「報告の伝え方」）。
    - `stop: 'blocked'` なら、分析へ進まない。`cause` が `run_record_failed`（記録に書けない）・`run_ref_missing`（`out/run/self-retro.json` が無い）・`run_ref_broken`（束縛の先を読めない）のときは、記録の場所と `out/run/` を直して同じ命令を流し直すと、同じ run で続く。`ledger_load`（台帳を読めない）のときは、台帳を元の中身に書き戻せるなら書き戻して流し直し、できなければ新しい `<stateDir>` で 1 からやり直す。
 

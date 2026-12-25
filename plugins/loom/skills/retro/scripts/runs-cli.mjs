@@ -45,7 +45,7 @@ function findBoard(run) {
 }
 function readBoard(run) {
   const found = findBoard(run)
-  const board = { path: found.path, reasons: found.reason ? [found.reason] : [], statuses: [], unread: [], findings: [] }
+  const board = { path: found.path, reasons: found.reason ? [found.reason] : [], statuses: [], findings: [] }
   if (!found.path) return board
   const dir = found.path
   for (const owner of ownersOf(run)) {
@@ -53,7 +53,6 @@ function readBoard(run) {
       const files = listContracts(dir, KIND[`${owner.toUpperCase()}_STATUS`])
       board.statuses.push(...files.map(({ file, data }) => ({ owner, name: path.basename(file, '.json'), data })))
     } catch (e) {
-      board.unread.push(owner)
       board.reasons.push(`${owner} の status を読めない: ${e.message}`)
     }
   }

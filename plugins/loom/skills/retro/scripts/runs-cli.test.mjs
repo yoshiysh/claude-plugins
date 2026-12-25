@@ -16,7 +16,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdir
 import path from 'node:path'
 import { PREVENT_LEVELS, QUOTE_MIN, norm } from '../../ledger/scripts/api.mjs'
 import {
-  answer, appending, checkpoint, completed, crashing, dropLocks, ev, finding, initArgv, initRetro, iso, judgment, makeSingles, next, ok, on, queries, queryOf,
+  answer, appending, checkpoint, completed, crashing, dropLocks, ev, finding, initArgv, initRetro, iso, judgment, locateRun, makeSingles, next, ok, on, queries, queryOf,
   readJson, refused, reportFile, retroState, rowsFile, rowsOf, runIn, runRetro, single, stopOf, tree, world,
 } from './runs-test-harness.mjs'
 
@@ -145,6 +145,20 @@ test('同じ黒板で単体のスキルを順に流し全て失敗なしで終�
   for (const r of report.runs) assert.deepEqual([r.board.state, r.missing_seqs, r.missing_evidence, r.unsettled, r.events], ['read', [], [], [], 0])
   // 対象に入れば、その run の失敗として数える。
   assert.deepEqual(runRetro(w, 3).report.events.map((e) => e.run_id), [old.id])
+})
+
+test('status を書かない持ち主（本物の locate）の正常に終わった run は欠落と扱わず、「読めた記録の範囲では無い」とする', (t) => {
+  const w = world(t)
+  const runs = ['a', 'b'].map((name) => locateRun(w, name))
+  for (const r of runs) {
+    assert.deepEqual([rowsOf(r.dir).at(-1).kind, rowsOf(r.dir).at(-1).state], ['end', 'complete'], 'fixture の前提: 正常に終わっている')
+    assert.equal(existsSync(path.join(r.board, 'out', 'locate', 'status.json')), false, 'fixture の前提: status を書いていない')
+  }
+  const { report, asked } = runRetro(w)
+  assert.equal(asked, false)
+  assert.deepEqual(ids(report.runs).sort(), runs.map((r) => r.id).sort())
+  for (const r of report.runs) assert.deepEqual([r.run_kind, r.board.state, r.missing_seqs, r.missing_evidence], ['locate', 'read', [], []])
+  assert.ok(report.conclusion.includes(NONE), report.conclusion)
 })
 
 const GAPS = [
@@ -438,7 +452,11 @@ test('supported で確認が agree の判定だけを原因にし、基にした
   const report = completed(w, r)
   assert.deepEqual(report.causes.map((c) => [c.summary, c.basis]), [['I1 の原因の本文', [e1]], ['I2 の原因の本文', [x]]])
   assert.deepEqual(report.events.map((e) => [e.id, !!e.explained]).sort(), [[e1, true], [e2, false]].sort())
-  assert.ok(report.undecided.some((u) => u.intent_id === 'I8' && u.reason === '試行の上限に達した'))
+  // 採らなかった判定も、何が足りなかったかの理由つきで残る。
+  assert.deepEqual(report.undecided.map((u) => u.intent_id).sort(), ['I3', 'I4', 'I5', 'I6', 'I7', 'I8'])
+  const reasonOf = (intent) => report.undecided.find((u) => u.intent_id === intent).reason
+  for (const [intent, why] of [['I3', 'disagree'], ['I4', 'unverifiable'], ['I5', '確認'], ['I6', 'refuted'], ['I7', 'partial']]) assert.ok(reasonOf(intent).includes(why), `${intent}: ${reasonOf(intent)}`)
+  assert.equal(reasonOf('I8'), '試行の上限に達した')
 })
 
 test('改善案は層の順に並べ、合わない提案は提案だけを理由つきで落として原因は残す', (t) => {

@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 
 const CLI = path.join(import.meta.dirname, 'runs-cli.mjs')
 const API = pathToFileURL(realpathSync(path.join(import.meta.dirname, '..', '..', 'ledger', 'scripts', 'api.mjs'))).href
+const LOCATE = path.join(import.meta.dirname, '..', '..', 'locate', 'scripts', 'locate-cli.mjs')
 const BASE = Date.UTC(2026, 0, 2, 3, 0, 0, 0)
 export const clock = (minute) => BASE + minute * 60000
 export const iso = (minute) => new Date(clock(minute)).toISOString()
@@ -42,7 +43,7 @@ export const finding = (id, claim) => ({
 const OWN_FIELDS = {
   loom: { mode: 'create', cycle_limit: 3, skills: [], unverified: [], notes: [] },
   verify: { mode: 'full', numeric: [], impl_key: null, checks: { passed: null, key: null, results: [] }, e2e: null, repro: [], symptom: [], before: null, mutants: null, after: null },
-  implement: { design_version: 'd1', units: [] },
+  implement: { design_version: 'd1', units: [], boundary_test: null },
   test: { design_from: 'design', design_version: 'd1', units: [] },
   audit: {
     phase: 'design', goal_version: 'g1', units: [], context: [], coverage: { total: 0, seen: 0, disclosed: 0, unseen: 0, ratio: 1 }, skip: [],
@@ -144,6 +145,28 @@ export function makeSingles(w, specs) {
     assert.ok(b && b.run_id, `fixture の前提: ${owner} の run が開いている`)
     return { id: b.run_id, dir: b.run_dir, board: w.board(name) }
   })
+}
+
+// 本物の locate の CLI を、担当が「対応の候補なし」を提出する形で最後まで流した run。locate は status を書かない。
+export function locateRun(w, name) {
+  const board = w.board(name)
+  writeFileSync(path.join(w.repo, 'a.mjs'), 'export const alpha = 1\n')
+  const cli = (command, ...args) => {
+    const r = spawnSync(process.execPath, [LOCATE, command, '--state', board, ...args], { env: w.env, encoding: 'utf8' })
+    assert.equal(r.status, 0, `locate ${command}: ${r.stderr || r.stdout}`)
+    return JSON.parse(r.stdout)
+  }
+  cli('init', '--repo', w.repo, '--term', 'alpha')
+  const { call } = cli('next')
+  const who = ['--call', call, '--worker', 'w1']
+  const task = cli('claim', ...who)
+  const result = path.join(board, 'locate', 'results', `${call}-w1.json`)
+  writeFileSync(result, JSON.stringify({ terms: task.terms.map((x) => ({ term: x.term, proposals: [] })), basis_hashes: Object.fromEntries(task.files.map((f) => [f.path, f.hash])) }))
+  cli('submit', ...who)
+  cli('ingest', '--call', call)
+  assert.equal(cli('next').stop, true)
+  const self = readJson(path.join(board, 'out', 'run', 'self-locate.json'))
+  return { id: self.run_id, dir: self.run_dir, board }
 }
 
 // ---------------- retro を流す ----------------

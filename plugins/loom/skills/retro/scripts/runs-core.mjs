@@ -107,7 +107,7 @@ function reworkFindings(run, findings) {
 }
 
 // 固定した対象（新しい順）から、run ごとの開示・出来事・証拠を作る。
-// targets の項は { run（readRun の返り値）, board: { path, reasons, statuses, unread, findings }, lost（無くなったファイル） }。
+// targets の項は { run（readRun の返り値）, board: { path, reasons, statuses, findings }, lost（無くなったファイル） }。
 export function collect(targets) {
   const seen = new Set()
   const out = { runs: [], events: [], evidence: [] }
@@ -122,7 +122,6 @@ export function collect(targets) {
       ...rowEvents(run),
       ...items.filter((x) => x.counted).map((x) => ({ id: `${run.run_id}@${x.owner}/${x.name}:${x.id}`, source: 'board', run_id: run.run_id, seqs: [last_seq], kind: x.kind, stage: x.stage, round: x.round, subject: x.subject, state: null, text: x.text })),
     ]
-    const have = new Set([...board.statuses.map((s) => s.owner), ...board.unread])
     const seqs = new Set(run.rows.map((r) => r.seq))
     out.events.push(...events)
     out.evidence.push(...evidenceOf(run, [...items.filter((x) => !x.counted).map((x) => ({ ...x, seq: last_seq })), ...reworkFindings(run, board.findings)]))
@@ -132,10 +131,7 @@ export function collect(targets) {
       missing_seqs: Array.from({ length: last_seq }, (_, i) => i + 1).filter((n) => !seqs.has(n)),
       unsettled: openHandsOf(run.rows).map(({ seq, attempt, stage, round, subject }) => ({ seq, attempt, stage, round, subject })),
       board: board.reasons.length ? { state: 'missing', reason: board.reasons.join(' / ') } : { state: 'read', reason: null },
-      missing_evidence: [
-        ...(board.path ? ownersOf(run).filter((o) => !have.has(o)).map((o) => `${o} の status が無い`) : []),
-        ...lost.map((f) => `悪かった出来事の行が指すファイルが無い: ${f}`),
-      ],
+      missing_evidence: lost.map((f) => `悪かった出来事の行が指すファイルが無い: ${f}`),
     })
   }
   return out
