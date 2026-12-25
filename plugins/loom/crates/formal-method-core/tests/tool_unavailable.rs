@@ -79,7 +79,6 @@ fn run_without_tools(dir: &Path, extra: Value) -> (Value, Value) {
             ("HOME", &e),
             ("TLA2TOOLS", ""),
             ("JAVA", ""),
-            ("ELAN_HOME", ""),
             ("LOOM_CONTAINER_RUNTIME", ""),
         ],
     );

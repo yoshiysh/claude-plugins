@@ -1,5 +1,5 @@
 //! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
-//! 環境（PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
+//! 環境（PATH・HOME・TLA2TOOLS・JAVA・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
 //! Lean と Isabelle は image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
 mod common;
 
@@ -55,7 +55,6 @@ impl Env {
             // 開発機の環境変数が結果を変えないよう、探索に効く変数は明示的に空にする
             ("TLA2TOOLS", ""),
             ("JAVA", ""),
-            ("ELAN_HOME", ""),
             ("LOOM_CONTAINER_RUNTIME", ""),
         ];
         for (k, v) in &self.vars {

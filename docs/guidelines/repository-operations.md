@@ -118,7 +118,7 @@ Lean はローカルに置かず、コンテナで動かす（[検証器のコ�
 `plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版は `plugins/loom/lean/lean-toolchain` が決める。
 
 - 普段のテスト（`make test`）は偽の実行環境で流し、コンテナも Lean も要らない。
-- `plugins/loom/lean` か `plugins/loom/containers` を変えたら `make test-lean` を流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
+- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、共通の `entry.sh`・`tools.json` なら両方を流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
 - fm-run が使う版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
 
 `.codex/hooks.json` の PostToolUse hook（matcher `Edit|Write|MultiEdit`）を適用する環境では、編集のたびに `make test` が実行される。
@@ -132,6 +132,7 @@ make test         # 合否ゲート: 参照・quick_validate・unittest・汎用
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
 make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
 make test-lean    # 実物の Lean と引用の検証器のテスト（lean_run の real_ と、node の `real: `）。Docker か Apple の container が要り、image が無ければ作る。make test は実物のテストを飛ばす
+make test-isabelle # 実物の Isabelle のテスト。要るものと image の扱いは test-lean と同じ
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

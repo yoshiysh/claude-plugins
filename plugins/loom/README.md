@@ -86,7 +86,7 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 
 実行環境は、PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。plugin の更新で材料が変わると、前の image は使われないので作り直してください。
 
-検査の記録は、一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir をコンテナに見せて受け渡します。どちらも実行環境に共有されている必要があり、共有されていないと、道具は毎回「始まらなかった」になります。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
+一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir は、実行環境に共有されている必要があります。`TMPDIR` が共有されていないと、実行の記録を受け取れず、道具は毎回「始まらなかった」になります。state dir が共有されていないと、道具が検査の入力を読めません。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
 
 prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph`（draft の run では `skills/draft/scripts/prd-graph`）が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
 
