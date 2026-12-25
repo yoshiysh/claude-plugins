@@ -124,8 +124,10 @@ flowchart TD
   - 前の版が流した、条件に外れる検査の記録: 有効な記録に数えないので、計画を直すまで欠けた検査になる。始められなかった記録は `未実行` として読む。
 - **残る制約**:
   - sanity の記録が `反例` か、始められなかった `未実行` でも、`aggregate` は渡された `deterministic_confirmed: true` を信じる。
-  - 契約・合成の検査の `input_refs` は、分割の契約の `query_ref` と照らさない。
-  - 範囲を限った検査の query の節は、`check-model` だけが照らす。`run-checks` は照らし直さない。
+  - 契約・合成の検査の `input_refs` は分割の契約の `query_ref` と、sanity の `input_refs` は性質の前提と照らさない。
+  - 範囲を限った検査の query の節は、`check-model` だけが照らす。`run-checks` は照らし直さない。その query の中の `(include …)` は `check-model` も見つけない。
+  - 計画を条件に合うよう直しただけだと、直す前の入力や期待で残った `成功` の記録を `aggregate` が数え、`status` も欠けた検査に挙げない（状態は `stale`）。条件に合い、無界の証明を主張しない検査の記録は指紋を照らさずに数えるためで、直した後は `run-checks` を流す。
+  - `inventory_property_ids` の無い検査の記録は、`反例` でも `aggregate` が性質の判定に足さない。`check-plan` は欄の無い計画を欠陥にする。
 
 ## スキルと Rust コアの責務境界
 
