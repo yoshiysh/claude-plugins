@@ -420,7 +420,7 @@ jobs:
         run: make test-static-and-python portability
 
   verify-node-traceability:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       NODE_TEST_CONCURRENCY: '4'
     steps:
@@ -451,7 +451,7 @@ jobs:
           if-no-files-found: warn
 
   verify-node-other:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
