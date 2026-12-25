@@ -26,7 +26,10 @@ loom の S6（Issue #281）のうち、設計とテストに合わせて依存�
    - `submit` と `closeWave` で `ledger` の `outsideChanges(P.before, allowed)` により波内の `paths` 以外の変更を検知し、`write_outside` として拒否する。
    - さらに `submit` と `closeWave` で、`u.tests` の現在ハッシュを `KIND.TEST_STATUS` の `u.tests_hash` と照合し、1 ファイルでも異なれば拒否する（波をまたいだ改変も検知）。
 4. **契約の出力**: `out/implement/status.json`（`KIND.IMPLEMENT_STATUS`）は `init`・`next`・`ingest`・`rework`・`answer`・`dismiss`・`config` のたびに書き出す。`claim` と `submit` は書かず、`submit` で更新した結果は次の `ingest` で写る。
-5. **差し戻し（`rework`）**: 指定された単位の `impl_for` を `null` に戻し（テストは維持）、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。
+5. **差し戻し（`rework`）**: 指定された単位の `impl_for` を `null` に戻し（テストは維持）、`rounds += 1`、`max_unit_rounds` 超過時は `needs_input` で止める。理由（`causes`）は最後の `rework` のものだけを持ち、次の担当の入力に渡す。
+   - 引き継がない: 書き直しが受理された後に設計かテストが変わったら、その同期で理由は失効し、設計が元の版に戻っても復元しない。担当は `causes` があるとその原因を除くように受け持ち全体を作り直すので、残すと、前の設計・テストに対する理由のために作り直しが広がる。
+   - 残す: 失効していない理由は、受理の前に設計かテストが変わったとき、提出が拒否されたか未提出のとき、受理が波の終わりに無効になったとき（後の波でのテストの改変を含む）も次の担当に渡す。理由を渡した書き直しに、有効な受理がまだ無いため。
+   - ここでの受理は、ファイルの存在と変更範囲・テストの指紋の照合を通ったことで、欠陥が直ったことの検証ではない。直っていなければ、次の `rework` が新しい理由を渡す。
 
 ## 問いの推奨（#379）
 
