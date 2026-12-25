@@ -156,6 +156,21 @@ impl PlanRecords {
         Vec::new()
     }
 
+    /// `property_id` を自分の `inventory_property_ids` に持つ検査の、成功でない記録の判定。
+    /// sanity と変異は性質を持たないので入らない（`反例` でも、性質に反する例ではない）。
+    pub(crate) fn recorded_failures(&self, property_id: &str) -> Vec<String> {
+        self.planned
+            .iter()
+            .filter(|c| {
+                let ids = c.inventory_property_ids.as_ref();
+                ids.is_some_and(|ids| ids.contains(property_id))
+            })
+            .filter_map(|c| self.verdict(&c.id))
+            .filter(|v| *v != "成功")
+            .map(String::from)
+            .collect()
+    }
+
     /// `property_id` に当たる検査が計画にあるか。無ければ、渡された `成功` に裏づけが無い。
     pub(crate) fn has_check_of(&self, property_id: &str) -> bool {
         self.checked.contains(property_id)
@@ -257,7 +272,8 @@ fn claims_of(
 }
 
 /// 検査の有効な記録の判定。
-/// 無界の証明を主張する性質の検査と、`unsat` を期待しない検査は、今の規則で流してよい入力のものだけを有効とする。
+/// 無界の証明を主張する性質の検査は、今の入力のものだけを有効とする。
+/// 期待が種別に合わない z3 の検査と、入力がモデルの query 1 つでない z3 の性質の検査は、今の規則では流さないので、前の版が流した記録も有効としない。
 /// 始められなかった記録は、成功に数えないのでそのまま読む。
 fn recorded_verdict(
     state_dir: &Path,
@@ -270,7 +286,9 @@ fn recorded_verdict(
     let Some(record) = record.filter(|r| r["payload"]["check_id"] == **id) else {
         return Ok(None);
     };
-    let must_be_current = models.checks_claim(&check.item) || check.item.is_check_without_unsat();
+    let must_be_current = models.checks_claim(&check.item)
+        || check.item.expectation_defect().is_some()
+        || models.query_input_defect(&check.item).is_some();
     if must_be_current && record["payload"]["end"]["started"] != false {
         return Ok(check.reusable_verdict(state_dir));
     }

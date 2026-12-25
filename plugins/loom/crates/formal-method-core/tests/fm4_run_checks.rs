@@ -200,7 +200,7 @@ exit 0
                     "kind": "property",
                     "target_id": "mp-ok",
                     "model_id": "m1",
-                    "input_refs": ["q/shared.smt2", "q/ok.smt2"],
+                    "input_refs": ["q/ok.smt2"],
                     "expected": "unsat",
                     "tool_time_limit_seconds": 15,
                     "depends_on": []
@@ -230,7 +230,7 @@ exit 0
                     "kind": "composition",
                     "target_id": "comp-1",
                     "model_id": "m1",
-                    "input_refs": ["q/comp.smt2"],
+                    "input_refs": ["q/shared.smt2", "q/comp.smt2"],
                     "expected": "unsat",
                     "tool_time_limit_seconds": 10,
                     "depends_on": []
@@ -254,7 +254,7 @@ exit 0
                 {
                     "id": "mut-shared",
                     "property_id": "mp-ok",
-                    "detector_check_id": "chk-ok",
+                    "detector_check_id": "chk-comp",
                     "mutation_ref": "q/mut-shared.smt2",
                     "expected_violation": "sat"
                 }
@@ -433,7 +433,7 @@ fn a_z3_record_is_fresh_until_its_model_changes() {
                 "input_refs": ["a.smt2"], "expected": "unsat", "tool_time_limit_seconds": 10,
                 "depends_on": [] }],
             "sanity": [{ "id": "s1", "model_property_id": "mp1", "input_refs": ["a.smt2"],
-                "expected": "unsat", "tool_time_limit_seconds": 10 }],
+                "expected": "sat", "tool_time_limit_seconds": 10 }],
             "mutations": []
         }),
     );

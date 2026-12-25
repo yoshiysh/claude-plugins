@@ -104,11 +104,23 @@ impl PlannedCheck {
         self.kind == "mutation" && self.expected != "sat"
     }
 
-    /// `unsat` を期待しない z3 の性質・契約・合成の検査。答えが期待と合っても、成り立つことを示さない。
-    pub(crate) fn is_check_without_unsat(&self) -> bool {
-        self.adapter == DEFAULT_ADAPTER
-            && !matches!(self.kind.as_str(), "sanity" | "mutation")
-            && self.expected != "unsat"
+    /// z3 の検査の期待が種別に合わない理由。答えが期待と合っても、確かめたことにならない。
+    /// 変異は `is_mutation_without_violation` が見る。
+    pub(crate) fn expectation_defect(&self) -> Option<String> {
+        if self.adapter != DEFAULT_ADAPTER || self.kind == "mutation" {
+            return None;
+        }
+        let (name, wanted, harm) = if self.kind == "sanity" {
+            ("sanity", "sat", "前提が矛盾するときに成功になる")
+        } else {
+            ("検査", "unsat", "性質に反する値があるときに成功になる")
+        };
+        (self.expected != wanted).then(|| {
+            format!(
+                "{name}の expected が {:?} で {wanted} でない（{harm}）",
+                self.expected
+            )
+        })
     }
 }
 
@@ -222,6 +234,23 @@ impl Models {
     /// 無界の証明を主張するモデルの性質の検査か。
     pub(crate) fn checks_claim(&self, item: &PlannedCheck) -> bool {
         item.kind == "property" && self.properties_of(item).iter().any(|p| p.claims_proof)
+    }
+
+    /// z3 の性質の検査の `input_refs` が、対象のモデルの性質の `query_ref` 1 つちょうどでない理由。
+    /// 足した入力が矛盾すると、性質によらず `unsat` になる。対象が `out/models` に無ければ照らさない。
+    pub(crate) fn query_input_defect(&self, item: &PlannedCheck) -> Option<String> {
+        if item.adapter != DEFAULT_ADAPTER || item.kind != "property" {
+            return None;
+        }
+        let mismatched = self
+            .properties_of(item)
+            .iter()
+            .map(|p| p.property["query_ref"].as_str())
+            .find(|q| q.is_none_or(|q| item.input_refs != [q]))?;
+        Some(match mismatched {
+            Some(q) => format!("input_refs がモデルの契約の query_ref {q:?} 1 つだけでない"),
+            None => "モデルの性質に query_ref が無く、input_refs を照らせない".to_string(),
+        })
     }
 
     /// 検査が当たる inventory の性質。計画だけを書き換えて増やせないよう、対象のモデルの性質にもあるものに限る。
@@ -545,7 +574,7 @@ fn extract_planned_checks(payload: &Value) -> Result<Vec<PlannedCheck>, InputErr
 enum Refusal {
     /// 入力を読めない（Isabelle の検査では `Isabelle` の `stale_input` になる）。
     Unreadable(String),
-    /// 入力がモデルの契約と食い違う（TLC・Lean・証明を主張する z3 の検査）か、計画の期待が検査の種別に合わない。
+    /// 入力がモデルの契約と食い違う（TLC・Lean・z3 の性質の検査）か、計画の期待が検査の種別に合わない。
     ModelContract(String),
     Isabelle(Rejection),
 }
@@ -631,10 +660,6 @@ impl EvaluatedCheck {
             None if item.is_mutation_without_violation() => Err(Refusal::ModelContract(
                 "変異の expected_violation が sat でない".to_string(),
             )),
-            None if item.is_check_without_unsat() => Err(Refusal::ModelContract(format!(
-                "検査の expected が {:?} で unsat でない（性質に反する値があるときに成功になる）",
-                item.expected
-            ))),
             None if is_isabelle => isabelle_target(models, &item)
                 .and_then(|model| adapter_isabelle::admit(&item.id, model, &texts))
                 .map(Admission::Isabelle)
@@ -646,10 +671,16 @@ impl EvaluatedCheck {
             None if item.adapter == ADAPTER_LEAN => lean_target(models, &item, &texts)
                 .map(Admission::Lean)
                 .map_err(Refusal::ModelContract),
-            None if models.checks_claim(&item) => proof_target(models, &item, &texts)
-                .map(Admission::Proof)
-                .map_err(Refusal::ModelContract),
-            None => Ok(Admission::Inputs),
+            None => match item.expectation_defect() {
+                Some(reason) => Err(Refusal::ModelContract(reason)),
+                None if models.checks_claim(&item) => proof_target(models, &item, &texts)
+                    .map(Admission::Proof)
+                    .map_err(Refusal::ModelContract),
+                None => match models.query_input_defect(&item) {
+                    Some(reason) => Err(Refusal::ModelContract(reason)),
+                    None => Ok(Admission::Inputs),
+                },
+            },
         };
         Self {
             item,
@@ -712,7 +743,7 @@ impl EvaluatedCheck {
 
 impl EvaluatedCheck {
     /// 対象のモデルの性質を証明した検査か。今の入力で流してよく、今の入力の記録が `成功` のときだけ。
-    /// 状態の列挙や、証明を主張しないので query を照らさない z3 の検査は、対象の指紋を持たないので数えない。
+    /// 状態の列挙や、証明を主張しないので query の本文を照らさない z3 の検査は、対象の指紋を持たないので数えない。
     pub(crate) fn has_proved(&self, state_dir: &Path, models: &Models) -> bool {
         self.item.kind == "property"
             && models.sole_target(&self.item).is_ok()
@@ -941,12 +972,10 @@ fn proof_target(
             target.formalism
         ));
     }
-    let query_ref = target.property["query_ref"].as_str().unwrap_or_default();
-    if item.input_refs != [query_ref] {
-        return Err(format!(
-            "input_refs がモデルの契約の query_ref {query_ref:?} 1 つだけでない"
-        ));
+    if let Some(reason) = models.query_input_defect(item) {
+        return Err(reason);
     }
+    let query_ref = target.property["query_ref"].as_str().unwrap_or_default();
     let text = texts.get(query_ref).map(String::as_str).unwrap_or_default();
     if !uses_certificate(&target.property) {
         if !is_lemma(&target.property) {

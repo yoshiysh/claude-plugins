@@ -522,3 +522,92 @@ fn a_contract_or_composition_check_needs_its_partition() {
     });
     assert_eq!(no_parent, ["comp-C1"]);
 }
+
+fn input_query_defects(out: &Value) -> Vec<String> {
+    let mut found = keys(out);
+    found.retain(|k| k.starts_with("input-query:"));
+    found
+}
+
+/// z3 の性質の検査の入力は、モデルの性質の query 1 つちょうど。足したファイルの中身や adapter の省略によらない。
+#[test]
+fn a_z3_property_check_takes_only_the_query_of_its_property() {
+    const QUERY: &str = "q/mp1.smt2";
+    let cases: [(&str, &[&str], bool); 8] = [
+        ("query だけ", &[QUERY], true),
+        ("前に足す", &["q/plain.smt2", QUERY], false),
+        ("後ろに足す", &[QUERY, "q/plain.smt2"], false),
+        (
+            "(check-sat) を持つ入力を前に足す",
+            &["q/asks.smt2", QUERY],
+            false,
+        ),
+        (
+            "(check-sat) を持つ入力を後ろに足す",
+            &[QUERY, "q/asks.smt2"],
+            false,
+        ),
+        ("同じ入力を 2 回", &[QUERY, QUERY], false),
+        ("別の入力だけ", &["q/asks.smt2"], false),
+        ("入力が無い", &[], false),
+    ];
+    let mut wrong = Vec::new();
+    for (label, refs, accepted) in cases {
+        for adapter in [None, Some("z3")] {
+            let mut input = plan_input(z3_choice(), adapter, SMT_OK);
+            input["plan"]["checks"][0]["input_refs"] = json!(refs);
+            input["smt_files"]["q/plain.smt2"] = json!("(assert false)\n");
+            input["smt_files"]["q/asks.smt2"] = json!("(assert false)\n(check-sat)\n");
+            let out = call("check-plan", &input);
+            assert_conforms(&out, "CheckPlanOutput");
+            let got = input_query_defects(&out);
+            let want: &[&str] = if accepted { &[] } else { &["input-query:chk1"] };
+            if got != want {
+                wrong.push(format!("{label}・{adapter:?}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 契約・合成の検査と sanity の入力は、モデルの性質の query と照らさない。
+#[test]
+fn inputs_of_other_z3_checks_are_not_compared_with_the_query() {
+    let mut input = partitioned_input();
+    input["smt_files"]["q/declared.smt2"] = json!("(declare-const w Int)\n");
+    let refs = json!(["q/declared.smt2", "q/mp1.smt2"]);
+    let checks = input["plan"]["checks"].as_array_mut().unwrap();
+    for check in checks.iter_mut().filter(|c| c["kind"] != "property") {
+        check["input_refs"] = refs.clone();
+    }
+    input["plan"]["sanity"][0]["input_refs"] = refs;
+    let out = call("check-plan", &input);
+    assert_eq!(input_query_defects(&out), [""; 0], "{:?}", keys(&out));
+}
+
+/// 矛盾した前提を `unsat` の期待で成功にしない。
+#[test]
+fn a_sanity_must_expect_sat() {
+    let mut wrong = Vec::new();
+    for (expected, defects) in [
+        (None, &[][..]),
+        (Some("sat"), &[]),
+        (Some("unsat"), &["expected:s1"]),
+        (Some("unknown"), &["expected:s1"]),
+    ] {
+        let mut input = plan_input(z3_choice(), None, SMT_OK);
+        let mut s1 = sanity();
+        s1["input_refs"] = json!(["q/mp1.smt2"]);
+        match expected {
+            Some(e) => s1["expected"] = json!(e),
+            None => drop(s1.as_object_mut().unwrap().remove("expected")),
+        }
+        input["plan"]["sanity"] = json!([s1]);
+        let out = call("check-plan", &input);
+        assert_conforms(&out, "CheckPlanOutput");
+        if keys(&out) != defects {
+            wrong.push(format!("{expected:?}: {:?}", keys(&out)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

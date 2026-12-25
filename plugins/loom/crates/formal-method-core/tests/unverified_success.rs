@@ -1,5 +1,6 @@
-//! 確かめていない性質が `検証済み` になる 3 つの経路を、CLI の入出力で塞ぐ。
+//! 確かめていない性質が `検証済み` になる 6 つの経路を、CLI の入出力で塞ぐ。
 //! 1. z3 の補題の query がモデルの補題でない 2. `成功` を渡された性質に当たる検査が計画に無い 3. z3 の検査が `sat` を期待する
+//! 4. 渡された `成功` が記録の判定と食い違う 5. z3 の性質の検査の入力がモデルの query 1 つでない 6. sanity が `sat` を期待しない
 //!
 //! 実物の z3 のテストは z3 が無ければ `SKIP` を出して抜ける。偽の z3 で決められるものは必ず流す。
 //! 表は、最初に食い違った行で止めずに全ての行を見てから落とす。
@@ -180,6 +181,27 @@ impl Mismatches {
         self.expect(!s.has_record(id), || format!("{label}: 記録が残った"));
     }
 
+    /// 流さない理由が `words` を全て示す。
+    fn reason(&mut self, label: &str, out: &Value, id: &str, words: &[&str]) {
+        let reason = entry(out, "skipped", id).map(|e| e["reason"].to_string());
+        let reason = reason.unwrap_or_default();
+        for word in words {
+            self.expect(reason.contains(word), || {
+                format!("{label}: 理由が {word} を指さない: {reason}")
+            });
+        }
+    }
+
+    /// 検査 `id` の記録は無いものとして扱い、p1 を止める。
+    fn stopped(&mut self, label: &str, s: &Stage, id: &str) {
+        let out = s.aggregate(&[("p1", &["成功"])]);
+        let p1 = &out["properties"][0]["verdict"];
+        self.equal(label, "p1 の判定", p1, json!(["未実行"]));
+        let missing = &out["missing_checks"];
+        self.equal(label, "missing_checks", missing, json!([id]));
+        self.equal(label, "status", &out["status"], json!("停止"));
+    }
+
     /// 渡した `成功` を証明が裏づけず、p1 が検証済みにならない。
     fn unproved(&mut self, label: &str, s: &Stage) -> Value {
         let out = s.aggregate(&[("p1", &["成功"])]);
@@ -280,8 +302,8 @@ fn malformed_lemmas() -> Vec<(&'static str, Edit)> {
     ]
 }
 
-/// query の外の、計画・モデルとの食い違い。
-fn mismatched_lemmas() -> Vec<(&'static str, Edit)> {
+/// 性質の検査の `input_refs` が、モデルの性質の `query_ref` 1 つちょうどでない。
+fn mismatched_inputs() -> Vec<(&'static str, Edit)> {
     fn extra_input(c: &mut Case) -> &mut Value {
         c.files
             .push(("q/extra.smt2".into(), "(assert false)\n".into()));
@@ -301,6 +323,28 @@ fn mismatched_lemmas() -> Vec<(&'static str, Edit)> {
             c.files.push(("q/copy.smt2".into(), LEMMA.into()));
             c.check()["input_refs"] = json!(["q/copy.smt2"]);
         }),
+        ("入力が無い", |_, c| {
+            c.check()["input_refs"] = json!([])
+        }),
+        ("adapter を書かずに別の入力を足す", |_, c| {
+            *extra_input(c) = json!(["q/extra.smt2", QUERY]);
+            remove(c.check(), "adapter");
+        }),
+        ("モデルに query_ref が無い", |_, c| {
+            remove(c.property(), "query_ref")
+        }),
+        ("同じ性質の片方の query_ref が違う", |s, c| {
+            let mut other = c.model.clone();
+            other["properties"][0]["query_ref"] = json!("q/copy.smt2");
+            s.put_contract("out/models/copy.json", "model", &other);
+        }),
+    ]
+}
+
+/// query の外の、計画・モデルとの食い違い。
+fn mismatched_lemmas() -> Vec<(&'static str, Edit)> {
+    let mut rows = mismatched_inputs();
+    let others: Vec<(&str, Edit)> = vec![
         ("検査に性質を足す", |_, c| {
             c.check()["inventory_property_ids"] = json!(["p1", "p9"])
         }),
@@ -321,7 +365,9 @@ fn mismatched_lemmas() -> Vec<(&'static str, Edit)> {
             c.property()["facts"]["kind"] = json!("inductive_property");
             c.selection()["facts"]["kind"] = json!("inductive_property");
         }),
-    ]
+    ];
+    rows.extend(others);
+    rows
 }
 
 #[test]
@@ -1138,7 +1184,60 @@ fn backed() -> Vec<Given> {
             vec![("p9", &[], none())],
             vec!["未確認"],
         ),
+        row(
+            "記録は成功で、渡された判定が反例",
+            NO_EDIT,
+            vec![("p1", &["反例"], none())],
+            vec!["反例"],
+        ),
+        row(
+            "別の性質の検査の記録が反例",
+            |s, c| {
+                add_k1(c, "property", "p9");
+                s.answer(SAT_QUERY, "echo sat");
+            },
+            vec![("p1", SUCCESS, none())],
+            vec!["検証済み"],
+        ),
+        row(
+            "sanity の記録が反例",
+            |_, c| add_sanity(c, SAT_QUERY, Some("sat")),
+            vec![("p1", SUCCESS, none())],
+            vec!["検証済み"],
+        ),
+        row(
+            "変異の記録が反例",
+            |_, c| add_mutation(c),
+            vec![("p1", SUCCESS, none())],
+            vec!["未確認"],
+        ),
+        row(
+            "記録は反例で、別の手段で確認した",
+            refute_c1,
+            vec![(
+                "p1",
+                &[],
+                json!({ "formalizable": false, "alternative_confirmed": true }),
+            )],
+            vec!["別手段で確認済み"],
+        ),
+        row(
+            "記録は反例で、適した道具が無い",
+            refute_c1,
+            vec![("p1", &[], json!({ "no_suitable_tool": true }))],
+            vec!["未実行"],
+        ),
+        row(
+            "記録は反例で、判定を渡さない",
+            refute_c1,
+            vec![("p1", &[], none())],
+            vec!["未確認"],
+        ),
     ]
+}
+
+fn refute_c1(s: &Stage, _: &mut Case) {
+    s.answer(LEMMA, "echo sat");
 }
 
 #[test]
@@ -1155,7 +1254,8 @@ fn a_success_with_its_check_and_other_verdicts_stay_as_before() {
 #[test]
 fn unchecked_properties_names_the_dropped_successes() {
     let mut found = Mismatches::default();
-    for row in unbacked().into_iter().chain(backed()) {
+    let rows = unbacked().into_iter().chain(backed());
+    for row in rows.chain(recorded_failures()) {
         let out = aggregate_given(&row);
         let listed = out.get("unchecked_properties").cloned();
         found.expect(listed == Some(json!(row.unchecked)), || {
@@ -1207,25 +1307,55 @@ fn unchecked_properties_is_null_when_the_plan_cannot_be_compared() {
 const SAT_QUERY: &str = "(declare-const x Int)\n(assert (! (> x 0) :named broken))\n(check-sat)\n";
 const Z3_KINDS: [&str; 3] = ["property", "contract", "composition"];
 
+/// `property` を確かめる検査 k1 を足す。性質の検査なら、自分の query を持つモデルの性質 mp-k1 も足す。
+fn add_k1(c: &mut Case, kind: &str, property: &str) {
+    let target = if kind == "property" { "mp-k1" } else { "K1" };
+    if kind == "property" {
+        push(
+            &mut c.model["properties"],
+            json!({ "id": target, "inventory_property_ids": [property],
+                "query_ref": "q/k1.smt2", "facts": no_claim(property)["facts"] }),
+        );
+    }
+    push(
+        &mut c.plan["checks"],
+        check("k1", kind, target, &[property], "q/k1.smt2"),
+    );
+    c.files.push(("q/k1.smt2".into(), SAT_QUERY.into()));
+}
+
+/// 性質 mp1 の sanity s1。
+fn add_sanity(c: &mut Case, query: &str, expected: Option<&str>) {
+    let mut s1 = json!({ "id": "s1", "model_property_id": "mp1", "input_refs": ["q/s1.smt2"],
+        "tool_time_limit_seconds": 20 });
+    if let Some(e) = expected {
+        s1["expected"] = json!(e);
+    }
+    push(&mut c.plan["sanity"], s1);
+    c.files.push(("q/s1.smt2".into(), format!("; s1\n{query}")));
+}
+
+/// c1 の変異 x1。
+fn add_mutation(c: &mut Case) {
+    let x1 = json!({ "id": "x1", "property_id": "mp1", "detector_check_id": CHECK,
+        "mutation_ref": "q/x1.smt2", "expected_violation": "sat" });
+    push(&mut c.plan["mutations"], x1);
+    c.files
+        .push(("q/x1.smt2".into(), format!("; x1\n{SAT_QUERY}")));
+}
+
 /// 正しい検査 c1 に、`sat` と答える query の検査 k1（期待は `expected`）と、`sat` を期待してよい sanity・変異を足す。
 /// p1 に当たる検査は c1 があるので、k1 だけが p1 を止める。
 fn with_expectation(kind: &str, expected: Option<&str>) -> Case {
     let mut case = Case::plain();
-    let target = if kind == "property" { "mp1" } else { "K1" };
-    let mut k1 = check("k1", kind, target, &["p1"], "q/k1.smt2");
+    add_k1(&mut case, kind, "p1");
+    let k1 = &mut case.plan["checks"][1];
     match expected {
         Some(e) => k1["expected"] = json!(e),
-        None => remove(&mut k1, "expected"),
+        None => remove(k1, "expected"),
     }
-    push(&mut case.plan["checks"], k1);
-    case.plan["sanity"] = json!([{ "id": "s1", "model_property_id": "mp1",
-        "input_refs": ["q/s1.smt2"], "expected": "sat", "tool_time_limit_seconds": 20 }]);
-    case.plan["mutations"] = json!([{ "id": "x1", "property_id": "mp1",
-        "detector_check_id": CHECK, "mutation_ref": "q/x1.smt2", "expected_violation": "sat" }]);
-    for (id, mark) in [("k1", ""), ("s1", "; s1\n"), ("x1", "; x1\n")] {
-        case.files
-            .push((format!("q/{id}.smt2"), format!("{mark}{SAT_QUERY}")));
-    }
+    add_sanity(&mut case, SAT_QUERY, Some("sat"));
+    add_mutation(&mut case);
     case
 }
 
@@ -1238,11 +1368,7 @@ fn a_z3_check_that_does_not_expect_unsat_is_never_run() {
             let s = fake("expects-sat", HOLDS);
             let out = with_expectation(kind, Some(expected)).run(&s);
             found.refused(&label, &s, &out, "k1");
-            let reason = entry(&out, "skipped", "k1").map(|e| e["reason"].to_string());
-            let reason = reason.unwrap_or_default();
-            found.expect(reason.contains("expected"), || {
-                format!("{label}: 理由が expected を指さない: {reason}")
-            });
+            found.reason(&label, &out, "k1", &["expected"]);
             let asked = s.was_asked(SAT_QUERY);
             found.expect(!asked, || format!("{label}: z3 に渡した"));
             // 計画のほかの検査は流れる
@@ -1251,93 +1377,10 @@ fn a_z3_check_that_does_not_expect_unsat_is_never_run() {
                 let verdict = verdict.unwrap_or_default();
                 found.equal(&label, id, &verdict, json!("成功"));
             }
-            stopped_by_k1(&mut found, &label, &s);
+            found.stopped(&label, &s, "k1");
         }
     }
     found.finish();
-}
-
-/// k1 の記録は無いものとして扱い、p1 を止める。
-fn stopped_by_k1(found: &mut Mismatches, label: &str, s: &Stage) {
-    let out = s.aggregate(&[("p1", &["成功"])]);
-    let p1 = &out["properties"][0]["verdict"];
-    found.equal(label, "p1 の判定", p1, json!(["未実行"]));
-    let missing = &out["missing_checks"];
-    found.equal(label, "missing_checks", missing, json!(["k1"]));
-    found.equal(label, "status", &out["status"], json!("停止"));
-}
-
-/// 前の版の `run-checks` が、今と同じ入力で k1 に残した `成功`。
-fn put_old_success(s: &Stage) {
-    let digest = |contract: &str, rel: &str| {
-        let bytes = fs::read(s.dir.join(rel)).unwrap();
-        json!({ "contract": contract, "path": rel, "digest": sha256_bytes(&bytes) })
-    };
-    let record = json!({
-        "meta": { "schema_version": "1", "contract_kind": "checks", "run_id": "run-477",
-            "created_at": "2026-12-24T00:00:00Z", "input_digests": [
-                digest("plan", "out/plan.json"), digest("model", "out/models/m1.json"),
-                digest("model", "q/k1.smt2")] },
-        "payload": { "check_id": "k1", "adapter": "z3", "verdict": "成功",
-            "end": { "started": true, "tool_result": "満たす", "abnormal_exit": false,
-                "unreadable_output": false, "stopped_by": null, "time_limit_hit": null },
-            "evidence_paths": [], "counterexample": null, "performance": {}, "proof": null } });
-    assert_conforms(&record, "ContractChecks");
-    s.put("out/checks/k1.json", &record.to_string());
-}
-
-/// k1 のほかを流し終え、k1 に前の版の記録を置いた状態空間。
-fn with_old_success(kind: &str, expected: &str) -> Stage {
-    let s = fake("expects-sat-old", HOLDS);
-    with_expectation(kind, Some(expected)).put(&s);
-    s.run(json!({ "only_check_ids": [CHECK, "s1", "x1"] }));
-    put_old_success(&s);
-    s
-}
-
-#[test]
-fn run_checks_removes_an_old_success_of_a_check_that_expects_sat() {
-    let mut found = Mismatches::default();
-    for kind in Z3_KINDS {
-        let s = with_old_success(kind, "sat");
-        let out = s.run(json!({}));
-        let reused = strs(&out["reused"]).contains(&"k1".into());
-        found.expect(!reused, || format!("{kind}: 再利用した"));
-        found.refused(kind, &s, &out, "k1");
-        stopped_by_k1(&mut found, kind, &s);
-    }
-    found.finish();
-}
-
-#[test]
-fn aggregate_and_status_do_not_count_an_old_success_of_a_check_that_expects_sat() {
-    let mut found = Mismatches::default();
-    for kind in Z3_KINDS {
-        let s = with_old_success(kind, "sat");
-        stopped_by_k1(&mut found, kind, &s);
-        let out = call("status", &json!({ "state_dir": s.dir }));
-        let spaces = out["spaces"].as_array().unwrap();
-        let checks = spaces.iter().find(|x| x["space"] == "checks").unwrap();
-        found.equal(kind, "status の checks", &checks["state"], json!("missing"));
-    }
-    found.finish();
-}
-
-/// 上の記録の指紋が今の入力のものであること。違えば、期待によらず古い記録として消える。
-#[test]
-fn an_old_success_of_a_check_that_expects_unsat_is_reused() {
-    for kind in Z3_KINDS {
-        let s = with_old_success(kind, "unsat");
-        // 変異の無い 2 つ目の property の検査は検出能力を未確認にするので、全体の status は見ない
-        let out = s.aggregate(&[("p1", &["成功"])]);
-        let p1 = &out["properties"][0];
-        assert_eq!(p1["verdict"], json!(["検証済み"]), "{kind}: {out}");
-        assert_eq!(out["missing_checks"], json!([]), "{kind}: {out}");
-        let out = s.run(json!({}));
-        let reused = strs(&out["reused"]);
-        assert!(reused.contains(&"k1".into()), "{kind}: {out}");
-        assert!(s.has_record("k1"), "{kind}");
-    }
 }
 
 /// 期待を書かない検査は `unsat` を期待するものとして流れ、`sat` を反例にする。
@@ -1348,4 +1391,460 @@ fn a_z3_check_without_an_expectation_expects_unsat() {
         with_expectation(kind, None).run(&s);
         assert_eq!(s.record("k1")["verdict"], json!("反例"), "{kind}");
     }
+}
+
+// ---- 経路 4: 渡された判定と記録の食い違い ----
+
+/// 起動した後に、出力の量で止まる。
+const FLOOD: &str = "/usr/bin/head -c 2097152 /dev/zero | /usr/bin/tr '\\0' x";
+
+/// 検査に当てる種別ごとに、記録が成功でないのに `成功` だけを渡す。
+#[test]
+fn a_given_success_does_not_hide_a_recorded_failure() {
+    let endings = [
+        ("echo sat", "反例"),
+        ("echo unknown", "unknown"),
+        ("echo timeout", "時間切れ"),
+        ("exit 3", "実行失敗"),
+        (FLOOD, "未実行"),
+    ];
+    let mut found = Mismatches::default();
+    // 種別が無い行は、p1 の検査が c1 だけ。ほかは c1 が成功し、k1 だけが成功でない
+    for kind in [None].into_iter().chain(Z3_KINDS.map(Some)) {
+        for (reply, verdict) in endings {
+            let label = format!("{}・{verdict}", kind.unwrap_or("検査 1 つ"));
+            let s = fake("recorded", HOLDS);
+            let (case, id, query) = match kind {
+                None => (Case::plain(), CHECK, LEMMA),
+                Some(kind) => (with_expectation(kind, Some("unsat")), "k1", SAT_QUERY),
+            };
+            s.answer(query, reply);
+            case.run(&s);
+            let record = s.record(id);
+            found.equal(&label, "記録の判定", &record["verdict"], json!(verdict));
+            found.equal(&label, "started", &record["end"]["started"], json!(true));
+
+            let out = s.aggregate(&[("p1", &["成功"])]);
+            let p1 = &out["properties"][0]["verdict"];
+            found.equal(&label, "p1 の判定", p1, json!([verdict]));
+            found.equal(&label, "status", &out["status"], json!("停止"));
+            for list in [
+                "missing_checks",
+                "unproved_certificates",
+                "unchecked_properties",
+            ] {
+                found.equal(&label, list, &out[list], json!([]));
+            }
+        }
+    }
+    found.finish();
+}
+
+/// 渡された判定に、記録の成功でない判定が全て加わる行。
+fn recorded_failures() -> Vec<Given> {
+    let row = |label, edit, given, verdict, unchecked| Given {
+        label,
+        edit,
+        given: vec![given],
+        verdicts: vec![verdict],
+        unchecked,
+    };
+    vec![
+        row(
+            "2 つの検査の判定が違う",
+            |s, c| {
+                add_k1(c, "property", "p1");
+                s.answer(LEMMA, "echo unknown");
+                s.answer(SAT_QUERY, "echo sat");
+            },
+            ("p1", SUCCESS, json!({})),
+            "反例・unknown",
+            vec![],
+        ),
+        row(
+            "渡された成功でない判定も残る",
+            refute_c1,
+            ("p1", &["成功", "unknown"], json!({})),
+            "反例・unknown",
+            vec![],
+        ),
+        row(
+            "契約だけが当たる性質の契約が反例",
+            |s, c| {
+                add_k1(c, "contract", "p9");
+                s.answer(SAT_QUERY, "echo sat");
+            },
+            ("p9", SUCCESS, json!({})),
+            "反例",
+            vec!["p9"],
+        ),
+    ]
+}
+
+#[test]
+fn every_recorded_failure_joins_the_given_verdicts() {
+    compare_verdicts(recorded_failures());
+}
+
+/// 証明を主張しない性質の記録は、始められなかったものも、指紋が今の計画のものでないものも読む。
+#[test]
+fn a_recorded_failure_counts_without_a_start_or_a_current_digest() {
+    let mut found = Mismatches::default();
+    let not_started = fake("recorded-not-started", "echo unsat");
+    Case::plain().put(&not_started);
+    not_started.run(json!({ "budget_seconds": 0 }));
+    let started = &not_started.record(CHECK)["end"]["started"];
+    found.equal("始められない", "started", started, json!(false));
+
+    let other_digest = fake("recorded-digest", "echo sat");
+    Case::plain().run(&other_digest);
+    other_digest.edit_record(CHECK, |r| r["meta"]["input_digests"] = json!([]));
+
+    for (label, s, verdict) in [
+        ("始められない", not_started, "未実行"),
+        ("指紋が無い", other_digest, "反例"),
+    ] {
+        let out = s.aggregate(&[("p1", &["成功"])]);
+        let p1 = &out["properties"][0]["verdict"];
+        found.equal(label, "p1 の判定", p1, json!([verdict]));
+        found.equal(label, "missing_checks", &out["missing_checks"], json!([]));
+    }
+    found.finish();
+}
+
+/// 契約の反例は性質の判定に加わるが、証明した補題を裏づけの無い主張にはしない。
+#[test]
+fn a_refuted_contract_does_not_make_a_proved_lemma_unproved() {
+    let s = fake("recorded-proved", HOLDS);
+    let mut case = Case::lemma(LEMMA, RULE_PREMISE_GOAL);
+    add_k1(&mut case, "contract", "p1");
+    case.run(&s);
+    let got = verdict_and_proof(&s.record(CHECK));
+    assert_eq!(got, json!(["成功", "proved"]));
+    let out = s.aggregate(&[("p1", &["成功"])]);
+    assert_eq!(out["properties"][0]["verdict"], json!(["反例"]), "{out}");
+    assert_eq!(out["unproved_certificates"], json!([]), "{out}");
+}
+
+#[test]
+fn real_z3_counterexample_is_not_hidden_by_a_given_success() {
+    let Some(z3) = real_z3_or_skip("渡された成功と記録の反例") else {
+        return;
+    };
+    let s = Stage::real("recorded-real", &z3);
+    with_expectation("property", Some("unsat")).run(&s);
+    assert_eq!(s.record(CHECK)["verdict"], json!("成功"));
+    assert_eq!(s.record("k1")["verdict"], json!("反例"));
+    let out = s.aggregate(&[("p1", &["成功"])]);
+    assert_eq!(out["properties"][0]["verdict"], json!(["反例"]), "{out}");
+}
+
+// ---- 経路 5・6: 計画の入力と sanity の期待、前の版の記録 ----
+
+/// 前提が矛盾する sanity の query。`HOLDS` の偽の z3 も実物も `unsat` と答える。
+const CONTRADICTION: &str = "(declare-const x Int)
+(assert (! (and (> x 0) (not (> x 0))) :named broken))
+(check-sat)
+";
+
+/// 計画の検査 `id` を持つ状態空間の作り方。
+struct Planned {
+    label: String,
+    id: &'static str,
+    build: Box<dyn Fn(&Stage) -> Case>,
+}
+
+fn planned(label: &str, id: &'static str, build: impl Fn(&Stage) -> Case + 'static) -> Planned {
+    Planned {
+        label: label.into(),
+        id,
+        build: Box::new(build),
+    }
+}
+
+fn with_sanity(query: &'static str, expected: Option<&'static str>) -> Case {
+    let mut case = Case::plain();
+    add_sanity(&mut case, query, expected);
+    case
+}
+
+fn refused_inputs() -> Vec<Planned> {
+    let rows = mismatched_inputs().into_iter();
+    rows.map(|(label, edit)| {
+        planned(label, CHECK, move |s| {
+            let mut case = Case::plain();
+            edit(s, &mut case);
+            case
+        })
+    })
+    .collect()
+}
+
+fn refused_sanity() -> Vec<Planned> {
+    ["unsat", "unknown"]
+        .map(|expected| {
+            planned(&format!("sanity・{expected}"), "s1", move |_| {
+                with_sanity(CONTRADICTION, Some(expected))
+            })
+        })
+        .into()
+}
+
+/// 今の規則で流してよい検査。`HOLDS` の偽の z3 で成功する。
+fn accepted() -> Vec<Planned> {
+    fn holding(kind: &str) -> Case {
+        let mut case = with_expectation(kind, Some("unsat"));
+        let k1 = case.files.iter_mut().find(|(rel, _)| rel == "q/k1.smt2");
+        k1.unwrap().1 = UNRELATED.into();
+        case
+    }
+    fn declared(mut case: Case, list: &str, at: usize) -> Case {
+        let refs = &mut case.plan[list][at]["input_refs"];
+        *refs = json!(["q/declared.smt2", refs[0]]);
+        let text = "(declare-const w Int)\n";
+        case.files.push(("q/declared.smt2".into(), text.into()));
+        case
+    }
+    let mut rows: Vec<Planned> = Z3_KINDS
+        .map(|kind| planned(kind, "k1", move |_| holding(kind)))
+        .into();
+    rows.extend([
+        planned(
+            "同じ性質が 2 つあり、query_ref も同じ",
+            CHECK,
+            |s| {
+                let case = Case::plain();
+                s.put_contract("out/models/copy.json", "model", &case.model);
+                case
+            },
+        ),
+        planned(
+            "対象がモデルに無い検査の複数の入力",
+            "k1",
+            |_| {
+                let mut case = holding("property");
+                case.plan["checks"][1]["target_id"] = json!("nowhere");
+                declared(case, "checks", 1)
+            },
+        ),
+        planned("契約の複数の入力", "k1", |_| {
+            declared(holding("contract"), "checks", 1)
+        }),
+        planned("sanity の複数の入力", "s1", |_| {
+            declared(with_sanity(SAT_QUERY, Some("sat")), "sanity", 0)
+        }),
+        planned("sanity の期待を書かない", "s1", |_| {
+            with_sanity(SAT_QUERY, None)
+        }),
+    ]);
+    rows
+}
+
+fn assert_refused(rows: Vec<Planned>, words: &[&str]) {
+    let mut found = Mismatches::default();
+    for Planned { label, id, build } in rows {
+        let s = fake("plan-refused", HOLDS);
+        let out = build(&s).run(&s);
+        found.refused(&label, &s, &out, id);
+        found.reason(&label, &out, id, words);
+        found.stopped(&label, &s, id);
+        if id != CHECK {
+            let c1 = entry(&out, "executed", CHECK).map(|e| e["verdict"].clone());
+            found.equal(&label, CHECK, &c1.unwrap_or_default(), json!("成功"));
+        }
+    }
+    found.finish();
+}
+
+#[test]
+fn a_property_check_that_does_not_run_only_its_query_is_never_run() {
+    assert_refused(refused_inputs(), &["input_refs", "query_ref"]);
+}
+
+#[test]
+fn a_sanity_that_does_not_expect_sat_is_never_run() {
+    assert_refused(refused_sanity(), &["expected"]);
+}
+
+#[test]
+fn checks_the_plan_may_run_succeed() {
+    let mut found = Mismatches::default();
+    for Planned { label, id, build } in accepted() {
+        let s = fake("plan-accepted", HOLDS);
+        let out = build(&s).run(&s);
+        let verdict = entry(&out, "executed", id).map(|e| e["verdict"].clone());
+        found.equal(&label, id, &verdict.unwrap_or_default(), json!("成功"));
+    }
+    found.finish();
+}
+
+#[test]
+fn a_contradictory_premise_is_a_counterexample_of_its_sanity() {
+    for expected in [None, Some("sat")] {
+        let s = fake("sanity-contradiction", HOLDS);
+        with_sanity(CONTRADICTION, expected).run(&s);
+        assert_eq!(s.record("s1")["verdict"], json!("反例"), "{expected:?}");
+    }
+}
+
+/// 前の版の `run-checks` が、今と同じ入力で検査 `id` に残した `成功`。
+/// 指紋は、計画・検査の `model_id` のモデル（名前順。sanity には無い）・入力の順。
+fn put_old_success(s: &Stage, id: &str) {
+    let read = |rel: &str| fs::read(s.dir.join(rel)).unwrap();
+    let parse = |rel: &str| serde_json::from_slice::<Value>(&read(rel)).unwrap()["payload"].clone();
+    let plan = parse("out/plan.json");
+    let mut items = ["checks", "sanity"]
+        .into_iter()
+        .flat_map(|list| plan[list].as_array().unwrap());
+    let item = items.find(|c| c["id"] == id).unwrap();
+    let mut models: Vec<String> = fs::read_dir(s.dir.join("out/models"))
+        .unwrap()
+        .map(|e| format!("out/models/{}", e.unwrap().file_name().to_str().unwrap()))
+        .filter(|rel| parse(rel)["model_id"] == item["model_id"])
+        .collect();
+    models.sort();
+    let digest = |contract: &str, rel: &str| json!({ "contract": contract, "path": rel, "digest": sha256_bytes(&read(rel)) });
+    let mut digests = vec![digest("plan", "out/plan.json")];
+    let inputs = strs(&item["input_refs"]);
+    digests.extend(models.iter().chain(&inputs).map(|rel| digest("model", rel)));
+    let record = json!({
+        "meta": { "schema_version": "1", "contract_kind": "checks", "run_id": "run-477",
+            "created_at": "2026-12-24T00:00:00Z", "input_digests": digests },
+        "payload": { "check_id": id, "adapter": "z3", "verdict": "成功",
+            "end": { "started": true, "tool_result": "満たす", "abnormal_exit": false,
+                "unreadable_output": false, "stopped_by": null, "time_limit_hit": null },
+            "evidence_paths": [], "counterexample": null, "performance": {}, "proof": null } });
+    assert_conforms(&record, "ContractChecks");
+    s.put(&format!("out/checks/{id}.json"), &record.to_string());
+}
+
+/// 検査 `id` のほかを流し終え、`id` に前の版の記録を置いた状態空間。
+fn with_old_success(row: &Planned) -> Stage {
+    let s = fake("old-success", HOLDS);
+    let case = (row.build)(&s);
+    case.put(&s);
+    let lists = ["checks", "sanity", "mutations"].into_iter();
+    let others: Vec<&Value> = lists
+        .flat_map(|list| case.plan[list].as_array().unwrap())
+        .map(|c| &c["id"])
+        .filter(|id| **id != row.id)
+        .collect();
+    s.run(json!({ "only_check_ids": others }));
+    put_old_success(&s, row.id);
+    s
+}
+
+/// 前の版は流したが、今の規則では流さない検査。
+fn newly_refused() -> Vec<Planned> {
+    let mut rows: Vec<Planned> = Z3_KINDS
+        .map(|kind| planned(kind, "k1", move |_| with_expectation(kind, Some("sat"))))
+        .into();
+    rows.extend(refused_inputs());
+    rows.extend(refused_sanity());
+    rows
+}
+
+#[test]
+fn run_checks_removes_an_old_success_of_a_check_it_refuses() {
+    let mut found = Mismatches::default();
+    for row in newly_refused() {
+        let s = with_old_success(&row);
+        let out = s.run(json!({}));
+        let reused = strs(&out["reused"]).contains(&row.id.into());
+        found.expect(!reused, || format!("{}: 再利用した", row.label));
+        found.refused(&row.label, &s, &out, row.id);
+        found.stopped(&row.label, &s, row.id);
+    }
+    found.finish();
+}
+
+#[test]
+fn aggregate_and_status_do_not_count_an_old_success_of_a_refused_check() {
+    let mut found = Mismatches::default();
+    for row in newly_refused() {
+        let s = with_old_success(&row);
+        found.stopped(&row.label, &s, row.id);
+        let out = call("status", &json!({ "state_dir": s.dir }));
+        let spaces = out["spaces"].as_array().unwrap();
+        let checks = spaces.iter().find(|x| x["space"] == "checks").unwrap();
+        let state = &checks["state"];
+        found.equal(&row.label, "status の checks", state, json!("missing"));
+        let problems = strs(&checks["problems"]).join("\n");
+        found.expect(problems.contains(row.id), || {
+            format!("{}: status が {} を挙げない: {problems}", row.label, row.id)
+        });
+    }
+    found.finish();
+}
+
+/// 上の記録の指紋が今の入力のものであること。違えば、計画の規則によらず古い記録として消える。
+#[test]
+fn an_old_success_of_a_check_the_plan_may_run_is_reused() {
+    let mut found = Mismatches::default();
+    for row in accepted() {
+        let s = with_old_success(&row);
+        // 変異の無い 2 つ目の property の検査は検出能力を未確認にするので、全体の status は見ない
+        let out = s.aggregate(&[("p1", &["成功"])]);
+        let p1 = &out["properties"][0]["verdict"];
+        found.equal(&row.label, "p1 の判定", p1, json!(["検証済み"]));
+        let missing = &out["missing_checks"];
+        found.equal(&row.label, "missing_checks", missing, json!([]));
+        let out = s.run(json!({}));
+        let reused = strs(&out["reused"]).contains(&row.id.into());
+        found.expect(reused && s.has_record(row.id), || {
+            format!("{}: 再利用しない: {out}", row.label)
+        });
+    }
+    found.finish();
+}
+
+/// 始められなかった記録は成功に数えないので、流さない検査のものでも欠けた検査にしない。
+#[test]
+fn an_old_record_that_did_not_start_is_still_read() {
+    for row in refused_inputs() {
+        let s = with_old_success(&row);
+        s.edit_record(row.id, |r| {
+            r["payload"]["verdict"] = json!("未実行");
+            r["payload"]["end"]["started"] = json!(false);
+            r["payload"]["end"]["tool_result"] = json!("なし");
+        });
+        let out = s.aggregate(&[("p1", &["未実行"])]);
+        assert_eq!(out["missing_checks"], json!([]), "{}: {out}", row.label);
+        let p1 = &out["properties"][0]["verdict"];
+        assert_eq!(p1, &json!(["未実行"]), "{}: {out}", row.label);
+    }
+}
+
+/// 反例のある query も、矛盾する入力を前に足せば `unsat` になる。
+#[test]
+fn real_z3_does_not_verify_a_wrong_property_with_an_extra_input() {
+    let Some(z3) = real_z3_or_skip("性質の検査に足した入力") else {
+        return;
+    };
+    let s = Stage::real("inputs-real", &z3);
+    let mut case = Case::plain();
+    case.swap("(> f 0)", "(> f 1)");
+    let (label, edit) = mismatched_inputs().remove(0);
+    edit(&s, &mut case);
+    let out = case.run(&s);
+    let mut found = Mismatches::default();
+    found.refused(label, &s, &out, CHECK);
+    found.stopped(label, &s, CHECK);
+    found.finish();
+}
+
+#[test]
+fn real_z3_does_not_accept_a_contradictory_premise() {
+    let Some(z3) = real_z3_or_skip("矛盾する前提の sanity") else {
+        return;
+    };
+    let s = Stage::real("sanity-real", &z3);
+    let out = with_sanity(CONTRADICTION, Some("unsat")).run(&s);
+    let mut found = Mismatches::default();
+    found.refused("unsat を期待", &s, &out, "s1");
+    found.stopped("unsat を期待", &s, "s1");
+    with_sanity(CONTRADICTION, None).run(&s);
+    let verdict = &s.record("s1")["verdict"];
+    found.equal("期待を書かない", "記録の判定", verdict, json!("反例"));
+    found.finish();
 }

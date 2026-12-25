@@ -502,15 +502,21 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                             }
                         }
                     }
-                    if let Some(refs) = c.get("input_refs").and_then(Value::as_array)
-                        && !refs
-                            .iter()
-                            .any(|r| r.as_str() == Some(mp.query_ref.as_str()))
-                    {
+                    let refs = c.get("input_refs").and_then(Value::as_array);
+                    let is_query = |r: &Value| r.as_str() == Some(mp.query_ref.as_str());
+                    let problem = if adapter_of(c) == Z3_ID {
+                        // 足した入力が矛盾すると、性質によらず unsat になる
+                        let exact = refs.is_some_and(|r| r.len() == 1 && is_query(&r[0]));
+                        (!exact).then_some("の query 1 つちょうどでない")
+                    } else {
+                        let lacks = refs.is_some_and(|r| !r.iter().any(is_query));
+                        lacks.then_some("の query を含まない")
+                    };
+                    if let Some(problem) = problem {
                         out.push(defect(
                             "reference",
                             format!("input-query:{cid}"),
-                            format!("検査 {cid} の input_refs に性質 {tid} の query が無い"),
+                            format!("検査 {cid} の input_refs が性質 {tid} {problem}"),
                             Some(cid),
                             None,
                         ));
@@ -706,6 +712,15 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 "reference",
                 format!("sanity-target:{sid}"),
                 format!("sanity {sid} の model_property_id {mpid} がモデルの性質でない"),
+                Some(sid),
+                None,
+            ));
+        }
+        if s.get("expected").is_some_and(|e| e != "sat") {
+            out.push(defect(
+                "other",
+                format!("expected:{sid}"),
+                format!("sanity {sid} の expected が sat でない"),
                 Some(sid),
                 None,
             ));
