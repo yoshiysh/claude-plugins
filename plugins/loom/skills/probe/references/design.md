@@ -27,7 +27,7 @@ loom の S4（Issue #279）のうち、探索グラフを担うスキル `probe`
 
 ## 再発を止める提案の依頼（#332）
 
-問いに任意の欄 `prevention_guide`（文字列。呼ぶ側を示さない）を足す。あれば probe は、仮説の意図（`hypothesis`）の手引きにその文を足し、`exam` の役の結果に任意の欄 `prevention`（`{ level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }`）を許す。形は ledger の `preventionProblems` が照らし、`checkExamResult` が不正を問題として返す（その意図は再試行になる。余分な起動は足さない）。`prevention_guide` が無いとき、または仮説でない意図（`premise_check`・audit の意図）に `prevention` が付いたときは拒む。通った `prevention` は答えの契約の判定の欄 `prevention`（任意）に写す。`prevention` は提案であって判定ではないので、`verdict`・確認役（`confirm`）の扱いは変えない。
+問いに任意の欄 `prevention_guide`（文字列。呼ぶ側を示さない）を足す。あれば probe は、仮説の意図（`hypothesis`）の手引きにその文を足し、`exam` の役の結果に任意の欄 `prevention`（`{ level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }`）を許す。形は ledger の `preventionProblems` が照らし、`checkExamResult` が不正を問題として返す（その意図は再試行になる。余分な起動は足さない）。`prevention_guide` が無いとき、または仮説でない意図（loom の `premise`・audit の意図）に `prevention` が付いたときは拒む。通った `prevention` は答えの契約の判定の欄 `prevention`（任意）に写す。`prevention` は提案であって判定ではないので、`verdict`・確認役（`confirm`）の扱いは変えない。
 
 ## verdict の閉集合（prd-spec-split S5）
 

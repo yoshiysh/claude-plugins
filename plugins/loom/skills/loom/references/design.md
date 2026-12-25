@@ -664,7 +664,7 @@ loom.md「スキル loom」の並びの「verify（実装の前のテストの�
 7. follow-up（audit と verify の follow-up の記録のうち、段の今の入りの項。前の入りの項は記録にだけ残る。段・周・手と区分ごとに 1 行。再現を待つ項は、同じ入り・周の verify の記録が扱っていれば出さず、扱っていなければ「判定できなかった（再現が流れていない）」と出す。playbook の run だけ）。
 8. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
 9. `notes`。
-11. `unverified`。
+10. `unverified`。
 
 `reportNotes` に、受け入れた未再現の症状の行（`再現の基準 <id> は症状が起きないまま進めた（未再現）`。SKILL.md と上の「再現のテスト（#328）」が約束し、これまで書かれていなかった）を足す。`next` の停止の出力は、これまで complete だけが `notes` を載せたが、停止の種類によらず `report` を載せる。
 
