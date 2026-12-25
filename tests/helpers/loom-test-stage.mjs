@@ -165,11 +165,11 @@ export async function passBefore(s, h = HAND) {
   return readJson(beforeRecordPath(s, h))
 }
 
-// audit の記録と follow-up の記録（役の代わり）。awaiting は再現を待つ振る舞いの指摘、findings は確定した指摘（既定は合格）。
-export function putAudit(s, stage, { hand = 4, ...h }, awaiting = [], findings = []) {
+// audit の記録と follow-up の記録（役の代わり）。goalRows は記録に足す goal の行（helpers/goal-rows.mjs の返り値）。awaiting は再現を待つ振る舞いの指摘、findings は確定した指摘（既定は合格）。
+export function putAudit(s, stage, { hand = 4, goalRows = {}, ...h }, awaiting = [], findings = []) {
   const d = path.join(s.state, 'out/audit/stages', stage)
   const base = { schema: 1, run: h.run, entry: h.entry, round: h.round, hand, check: 'llm' }
-  const rec = { ...base, method: 'llm', findings }
+  const rec = { ...base, method: 'llm', findings, ...goalRows }
   put(path.join(d, findingsFile(rec)), rec)
   put(path.join(d, followupsFile(base)), {
     ...base, reproduced: [],

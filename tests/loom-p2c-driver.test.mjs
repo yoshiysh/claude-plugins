@@ -10,6 +10,7 @@ import { LAYER_IDS, LOOM_CHECKS, STAGE_IDS, findingsFile, readTodo } from '../pl
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 import { isComputed, noFindingsFor, putTestDesign } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -100,7 +101,7 @@ const isLlm = (h) => h.action === 'hand' && h.method === 'llm'
 function completeHand(s, h, { findings = [], noRecord = false } = {}) {
   const checkHand = h.hand === 2 || h.hand === 4
   if (checkHand && !viaLoom(h) && !noRecord) {
-    const data = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings }
+    const data = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings, ...goalRows(s.state, h) }
     writeStaged(s.state, h.method === 'llm' ? 'audit' : 'verify', h.stage, findingsFile(data), data)
   }
   if (isComputed(h.check)) noFindingsFor(h.check, findings)
@@ -280,6 +281,7 @@ test('P2c frame(loom): LLM の手は audit の phase と stage_hand を持ち、
     assert.equal(sh.frame, `${n.versions.basis}|${n.versions.check}`)
     assert.equal(sh.runnable, n.hand === 4)
     assert.equal(sh.goal_text_rel, GOAL_TEXT_REL)
+    assert.equal(sh.goal_rows, n.hand === 4 ? true : undefined, '項目ごとの判定を書かせる印は create の手 4 にだけ付く（#415）')
     assert.deepEqual(Object.keys(sh.basis).sort(), [...LAYER_IDS].sort())
     assert.deepEqual(sh.basis.analysis, [], '層 analysis は照らす先を持たない（M10）')
     assert.deepEqual(sh.basis.prd, [GOAL_TEXT_REL], '層 prd は goal の本文で照らす')

@@ -1,7 +1,7 @@
 ---
 name: design
 description: >
-  固定した目標の契約（out/goal/goal.json）と入力ファイルから、方式設計（arch: 単位分割・境界の約束・写し・依存・phase）と
+  固定した目標の契約（out/goal/goal.json）と入力ファイルから、方式設計（arch: 単位分割・境界の約束・写し・依存）と
   単位ごとの詳細設計（spec: 仕様・受け入れ・振る舞い・前提・決めきらない語の照合。仕様を渡さない旧 mode では分け方・ケースも）を独立した役で作り、
   設計書と契約ファイル（out/design/design.json）を返す設計専用のスキル。
   差し戻しの要求（方式設計または特定単位の詳細設計のやり直し）を rework で受け、該当単位と依存元の設計だけをやり直す。
@@ -78,7 +78,7 @@ Workflow({
 
 ## 出力
 
-- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・依存と分離の宣言（`boundaries`）・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・設計書の写しの名前と指紋（`files`・`arch_file`・`units[].file`）・`link_pattern`
+- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・依存と分離の宣言（`boundaries`）・各単位の `design_hash`・設計書の写しの名前と指紋（`files`・`arch_file`・`units[].file`）・`link_pattern`
 - `out/design/status.json`（`KIND.DESIGN_STATUS`）
 - `out/design/docs/_architecture.md`・`out/design/docs/<U>.md`: 完了のときに出す設計書の写し。ほかのスキルは ledger の `readAttached` で指紋を照らして読む
 - `<stateDir>/design/docs/`: 描き直しのための design 自身の置き場（契約ではなく、ほかのスキルは読まない）

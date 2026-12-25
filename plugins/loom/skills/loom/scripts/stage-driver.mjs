@@ -55,6 +55,10 @@ export function expandTodo({
     }
   }
 
+  // goal からの連鎖に入る段（照らす先を持つ段）を全て外すと、goal を満たす成果が無い。
+  const makers = pb.stages.filter((stage) => !stageSpecs[stage]?.verifyOnly && arr(stageSpecs[stage]?.basis).length)
+  if (makers.length && makers.every((stage) => skipMap.has(stage))) problems.push(`goal を満たす成果を作る段（${makers.join('・')}）を全て外すことはできない`)
+
   // 照らす先の存在検査
   const available = new Set(['goal', ...arr(existingArtifacts)])
   for (const stage of pb.stages) {
@@ -147,6 +151,15 @@ export function resolveTestFailureFinding(finding) {
 }
 
 const sealsGenerated = (spec) => Boolean(spec && spec.generator && typeof spec.generator === 'object' && spec.generator.seal)
+
+// 段の data に、最後の段（外していない段のうち並びで最後）の完了の照合を足す。最後の段は todo で変わるので、段の data には書かない。
+export function stageSpecsFor(todo, stageSpecs = STAGE_SPECS) {
+  const last = todo.items.filter((i) => i.state !== 'skipped' && stageSpecs[i.stage] && !stageSpecs[i.stage].verifyOnly).at(-1)
+  if (!last) return stageSpecs
+  const spec = stageSpecs[last.stage]
+  return { ...stageSpecs, [last.stage]: { ...spec, checks: { ...spec.checks, hand4: { ...spec.checks.hand4, goal_coverage: true } } } }
+}
+export const coversGoal = (spec) => spec?.checks?.hand4?.goal_coverage === true
 
 export function isLightOnly(findings) {
   return arr(findings).length > 0 && arr(findings).every((f) => FINDING_SEVERITIES.includes(f.severity) && !HEAVY_SEVERITIES.includes(f.severity))
@@ -311,6 +324,7 @@ export function checkHandsOf(spec) {
     ...(c.llm ? [{ hand, subkind: `llm:${c.llm}`, method: 'llm', check: 'llm', skill: c.llm, closesRound: hand === 2 }] : []),
     // 再現は LLM の指摘の有無にかかわらず流す（指摘が無くても記録を書く。docs/design/loom-playbook.md「変わるもの」20）。
     ...(hand === 4 && c.repro === true ? [{ hand, subkind: 'machine:repro', method: 'machine', check: 'repro', skill: 'verify', closesRound: false }] : []),
+    ...(hand === 4 && c.goal_coverage ? [{ hand, subkind: 'machine:goal_coverage', method: 'machine', check: 'goal_coverage', closesRound: false }] : []),
   ] : [])
   const checks = (spec && spec.checks) || {}
   return [...(spec && spec.verifyOnly ? [] : of(2, checks.hand2)), ...of(4, checks.hand4)]
@@ -378,7 +392,7 @@ export function haltedHand(d, { openHands, runRows, snap, stageSpecs = STAGE_SPE
 
 // 再現の手の鍵。段・周・手・版が違えば別の鍵になり、verify は前の再現の結果を使わない（docs/design/loom-playbook.md「共通の段」の再現）。
 const dash = (v) => (v === null || v === undefined ? '-' : v)
-const reproKey = ({ run, stage, entry, round, versions }) => `${run}:${stage}:${entry}:${round}:4:${dash(versions && versions.basis)}:${dash(versions && versions.target)}:${dash(versions && versions.check)}`
+export const reproKey = ({ run, stage, entry, round, versions }) => `${run}:${stage}:${entry}:${round}:4:${dash(versions && versions.basis)}:${dash(versions && versions.target)}:${dash(versions && versions.check)}`
 
 function resolveVersions(currentVersions, { stage, hand, subkind, check = null }) {
   if (typeof currentVersions === 'function') return currentVersions({ stage, hand, subkind, check })
@@ -732,8 +746,8 @@ export function decidePlaybook({
       if (!rec) return missingRecord({ ...at, hand, check: h.check })
       if (h.closesRound && arr(rec.data.findings).some((f) => blocksCurrentStage(todo, stage, f))) {
         const end = endRound()
-        // 生成物を控える段（generator.seal）は、上限の周で手 2 が軽い指摘のみでも合格させず手 3・4 へ進む。手 2 の指摘は手 4 の後の周の終わりで開示する。
-        if (hand === 2 && sealsGenerated(spec) && end.action === 'round_end' && end.outcome === 'pass') continue
+        // 生成物を控える段（generator.seal）と goal を照らす最後の段は、上限の周で手 2 が軽い指摘のみでも合格させず手 3・4 へ進む。手 2 の指摘は手 4 の後の周の終わりで開示する。
+        if (hand === 2 && (sealsGenerated(spec) || coversGoal(spec)) && end.action === 'round_end' && end.outcome === 'pass') continue
         return end
       }
     }

@@ -124,7 +124,6 @@ const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
   schema: 1, goal_version: goalVersion, version, link_pattern: 'U\\d+', arch_file: 'docs/_architecture.md', files: [],
   units: [{ id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['G1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0 }],
   contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
-  landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
 })
 const finding = (over = {}) => ({
   id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: '欠陥あり', quote: '引用文', layer: '設計', obligation: 'G1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,

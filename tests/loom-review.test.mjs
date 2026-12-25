@@ -155,6 +155,10 @@ for (const [label, targets, refs] of [
 
     // 直さない: 検証の手だけが 1 周流れ、追跡するファイルも作業ツリーも todo の段と並びも元のまま。
     assert.deepEqual([...new Set(hands.map((h) => `${h.stage}:${h.round}:${h.hand}`))], ['check:1:4'])
+    // #415: 完了の照合は review に当てない。
+    assert.ok(!hands.some((h) => h.check === 'goal_coverage'), JSON.stringify(hands.map((h) => h.check)))
+    assert.equal('goal_rows' in asked[0].stage_hand, false)
+    assert.deepEqual(stop.report.asked, [])
     assert.equal(git(s.repo, ['status', '--porcelain']), '')
     assert.deepEqual(todoShape(readTodo(s.state)), before)
     assert.deepEqual(before, { playbook: 'review', stages: ['check'], reorders: [] })

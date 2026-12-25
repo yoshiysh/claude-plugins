@@ -9,6 +9,7 @@ import {
 import { loadPrinciples, principleBody, principleIndex } from './principles.mjs'
 import {
   C, DEFAULT_CONFIG, FULL_REVIEW, NEEDS, PLAN_ROUNDS, READER_ROLES, STANDARD_LENSES, affectedItems, applyProbeAnswer, board, buildProbeQuery, checkFileResult,
+  dropOpenGoalJudgments,
   basisList, basisOf, contextUnits, decide, factId, factsOf, findingFieldProblems, frameSigOf, fullReviewScope, goalText, layerFilesProblems, ledgerProblems, lensRulesProblems, lensesFor,
   locationProblems, needPlan, needProblem, newLedger, obligations, phaseOf, planWanted, rangeText, readVersion, refresh, sha, splitAssets, startPhase, staticFacts,
   planAdviceProblems, restoreFrame, saveFrame, statusOf, syncFullReview, targetLenses, todoUnits, unverifiedPlanLenses, rulesFor, usableLayers,
@@ -106,13 +107,14 @@ function stageHandOf(raw, repo, goalContract) {
   if (raw === undefined) return null
   let data
   try { data = JSON.parse(raw) } catch (e) { throw fail(`--stage-hand を JSON として読めない（${e.message}）`) }
-  const SHAPE = '--stage-hand は { frame, runnable, goal_text_rel, basis: { 層: [path] }, targets: { 層: [path] }, shared?: [path] }'
+  const SHAPE = '--stage-hand は { frame, runnable, goal_text_rel, basis: { 層: [path] }, targets: { 層: [path] }, shared?: [path], goal_rows?: true }'
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(SHAPE)
-  const extra = Object.keys(data).filter((k) => !['frame', 'runnable', 'goal_text_rel', 'basis', 'targets', 'shared'].includes(k))
+  const extra = Object.keys(data).filter((k) => !['frame', 'runnable', 'goal_text_rel', 'basis', 'targets', 'shared', 'goal_rows'].includes(k))
   if (extra.length) throw fail(`${SHAPE}。知らない欄: ${extra.join('・')}`)
   if (!C.isStr(data.frame)) throw fail(`${SHAPE}。frame が空`)
   if (typeof data.runnable !== 'boolean') throw fail(`${SHAPE}。runnable が真偽値でない`)
   if (!C.isStr(data.goal_text_rel)) throw fail(`${SHAPE}。goal_text_rel が空`)
+  if (data.goal_rows !== undefined && data.goal_rows !== true) throw fail(`${SHAPE}。goal_rows は true だけ`)
   const missing = []
   const relOf = (key) => {
     const m = data[key]
@@ -130,7 +132,7 @@ function stageHandOf(raw, repo, goalContract) {
   if (missing.length) throw fail('--stage-hand に読めないファイルがある', { stop: 'blocked', cause: 'input', missing })
   return {
     frame: data.frame, runnable: data.runnable, goal_text_rel: data.goal_text_rel,
-    basis_rel: basisRel, targets_rel: targetsRel, ...(data.shared ? { shared_rel: shared } : {}), goal_text: goalText(goalContract),
+    basis_rel: basisRel, targets_rel: targetsRel, ...(data.shared ? { shared_rel: shared } : {}), ...(data.goal_rows ? { goal_rows: true } : {}), goal_text: goalText(goalContract),
   }
 }
 // 段の手の読む役に渡す照らす先の規則（Workflow の args の basisRule）。「context は引用に使わない」の例外を basis.quote だけに置く。
@@ -354,6 +356,7 @@ function cmdReframe(o) {
       if (nextLayerFiles !== undefined) L.layer_files = nextLayerFiles
       L.stage_hand = nextStageHand
       L.phase_start.reframes = (L.phase_start.reframes || 0) + 1
+      if (nextStageHand && nextStageHand.goal_rows) dropOpenGoalJudgments(L)
     } else {
       // 段の手の枠は phase ごとに写して保ち、同じ枠（sig）の phase に戻ったら計画し直さずに戻す。
       if (L.stage_hand) saveFrame(L, prevSig)
@@ -1054,7 +1057,7 @@ const severityOf = (v) => SEVERITY_NORM[v] || (FINDING_SEVERITIES.includes(v) ? 
 const SEVERITY_RANK = Object.freeze({ low: 0, medium: 1, high: 2 })
 
 // 開き直しの規則 R4（docs/design/loom-playbook.md「拒む規則」）に使う、親の run の記録。この手の版は、loom が手を始めたときの start の行
-// （同じ段・周・手で最後のもの）の versions から取る。frame（basis|check）と合わない・記録が無い・事項を記録していない・読めないときは
+// （同じ段・周・手の LLM の手で最後のもの。機械検査の行は版が違う）の versions から取る。frame（basis|check）と合わない・記録が無い・事項を記録していない・読めないときは
 // R4 を当てない（今までどおり段の記録に書く。影響する事項は版に依らないので、記録が読めれば返す）。退けるのは、記録で前の決定と同じ版・同じ文だと確かめられたときだけ。
 function reopenContextOf(stateArg, L, { stage, round, hand }) {
   let ref
@@ -1065,12 +1068,24 @@ function reopenContextOf(stateArg, L, { stage, round, hand }) {
   if (ref.state === 'absent') return { state: 'absent' }
   const run = readRun(ref.run_dir)
   if (!run.tracked) return { state: 'untracked', run_id: ref.run_id }
-  const start = [...run.rows].reverse().find((r) => r.kind === 'start' && r.stage === stage && r.round === round && C.arr(r.refs).includes(`hand:${hand}`))
+  const start = [...run.rows].reverse().find((r) => r.kind === 'start' && r.stage === stage && r.round === round && C.arr(r.refs).includes(`hand:${hand}`) && r.refs.some((x) => x.startsWith('subkind:llm:')))
   const known = { run_id: ref.run_id, tracked: run.tracked }
   if (!start) return { state: 'no_versions', ...known }
   const v = start.versions
   if (`${v.basis}|${v.check}` !== L.stage_hand.frame) return { state: 'frame_mismatch', ...known }
   return { state: 'checked', ...known, versions: { basis: v.basis, target: v.target, check: v.check }, groundOf: reopenGroundOf(run.rows) }
+}
+
+// goal の項目ごとの判定。束ねた指摘は follow-up と段の記録に現れる代表の鍵で挙げる。
+function goalRowsOf(L, b, merged) {
+  const repOf = new Map([...merged.values()].flatMap(({ f, ids }) => ids.map((id) => [id, f.id])))
+  const items = b.intents.filter((i) => i.kind === 'goal' && i.state !== 'open').map((i) => {
+    const j = i.judgment
+    if (!j) return { id: i.item, verdict: 'undecided', confirm: null, reason: i.reason || '', findings: [] }
+    const keys = C.arr(j.added).map((id) => repOf.get(id) || id)
+    return { id: i.item, verdict: j.verdict, confirm: (j.confirm && j.confirm.verdict) || null, reason: j.summary || '', findings: j.verdict === 'gap' ? [...new Set(keys)] : [] }
+  })
+  return { version: L.goal.version, items }
 }
 
 // 段の手の書き出し（docs/design/loom-playbook.md「共通の段」の合格を止める指摘、「拒む規則」の R4）。両方の引用が合う文書の不一致の反例だけを段の記録に書き、
@@ -1149,7 +1164,7 @@ function cmdWriteFindings(o) {
     const fdoc = { schema: 1, run, entry, round, hand, check: 'llm', items: followups, reproduced: [] }
     const followupsName = followupsFile(fdoc)
     HStage.writeContract(followupsName, fdoc)
-    const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings }
+    const data = { schema: 1, run, entry, round, hand, check: 'llm', method: 'llm', findings, ...(L.stage_hand.goal_rows ? { goal: goalRowsOf(L, b, merged) } : {}) }
     const file = findingsFile(data)
     HStage.writeContract(file, data)
     const reopen = { state: ctx.state, ...(ctx.run_id ? { run_id: ctx.run_id } : {}), ...(ctx.reason ? { reason: ctx.reason } : {}), ...(ctx.versions ? { versions: ctx.versions } : {}) }

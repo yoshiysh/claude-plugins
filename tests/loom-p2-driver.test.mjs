@@ -18,6 +18,7 @@ import {
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 import { setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 
@@ -133,6 +134,7 @@ function completeHand(s, h, { findings = [], targetFiles = null } = {}) {
         check: h.check,
         method: h.method,
         findings,
+        ...goalRows(s.state, h),
       })
     }
   }
@@ -289,6 +291,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
     'impl:h4:machine:impl_tests',
     'impl:h4:llm:audit',
     'impl:h4:machine:repro',
+    'impl:h4:machine:goal_coverage',
   ])
 })
 
@@ -363,6 +366,8 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     { seq: 7, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:llm:audit#1', versions: v },
     // 手 4 の LLM の後の再現の手（P2c）
     { seq: 8, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:repro#1', versions: v },
+    // 最後の段の手 4 の最後の、完了の照合（#415）
+    { seq: 9, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:goal_coverage#1', versions: v },
   ]
   // 確定した検査の手は、指摘が無くても空の記録を持つ（記録の無い手は証拠不足で止まる）。
   const empty = (hand, check, method) => ({ stage: 'impl', file: `findings-1-1-1-${hand}-${check}.json`, data: { schema: 1, run: 1, entry: 1, round: 1, hand, check, method, findings: [] } })
@@ -373,6 +378,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     empty(4, 'impl_ownership', 'machine'),
     empty(4, 'impl_tests', 'machine'),
     empty(4, 'repro', 'machine'),
+    empty(4, 'goal_coverage', 'machine'),
     {
       stage: 'impl',
       file: 'findings-1-1-1-4-llm.json',
@@ -500,7 +506,7 @@ test('完了条件 #3(b): 2 周目が medium/low の軽い指摘のみなら dis
   assert.equal(readTodo(s.state).items.find((i) => i.stage === 'test').state, 'passed')
 
   // impl を完走すると report.disclosures に 2 周目の軽い指摘が開示される
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 10; i++) {
     const h = i === 0 ? nextImpl : run(['next', '--state', s.state]).output
     completeHand(s, h)
   }

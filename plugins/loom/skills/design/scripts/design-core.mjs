@@ -101,9 +101,6 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
   }
 }
 
-// phase（着地の束）を契約の形に写す。renderDesign と designContractOf が使う。
-export const landingsOf = (L) => arr(L.arch && L.arch.landings).map((l) => ({ id: l.id, purpose: l.purpose, depends_on: [...arr(l.depends_on)], units: [...arr(l.units)] }))
-
 // 方式設計と詳細設計を Markdown に描画する。
 // 設計書の鍵（renderDesign の返す object の鍵）と、添付の名前（out/design/ からの相対）の規則。
 export const ARCH_KEY = '_architecture.md'
@@ -134,8 +131,6 @@ export function renderDesign(L) {
   const files = {
     [ARCH_KEY]: ['# 方式設計', '', '| 単位 | 種類 | 責務 | 持つファイル | テスト | 依存 | 効く基準・制約 | テストが前提にするもの |', '|---|---|---|---|---|---|---|---|',
       ...us.map((u) => `| ${u.id} ${u.title} | ${u.kind} | ${u.responsibility} | ${u.paths.join('<br>')} | ${u.tests.join('<br>') || '-'} | ${u.depends_on.join(', ') || '-'} | ${u.covers.join(', ')} | ${arr(u.test_uses).join('<br>') || '-'} |`),
-      '', '## phase（着地の束）', '', '| phase | 目的 | 依存する phase | 単位 |', '|---|---|---|---|',
-      ...landingsOf(L).map((l) => `| ${l.id} | ${l.purpose} | ${l.depends_on.join(', ') || '-'} | ${l.units.join(', ')} |`),
       '', ...altsSection(L),
       '', ...boundariesSection(L.arch.boundaries),
       '', '## 方式設計の照合が保証すること', '', ...C.ARCH_INVARIANTS.map((x) => `- ${x}`),
@@ -350,7 +345,6 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, markedTe
     contracts: rep.contracts,
     copies: rep.copies,
     boundaries: { test: rep.boundaries.test, pure: rep.boundaries.pure, reason: rep.boundaries.reason, removes: rep.boundaries.removes.map(({ from, to }) => ({ from, to })) },
-    landings: rep.landings,
     inputs_read: rep.inputs_read,
     inputs_not_read: rep.inputs_not_read,
     questions: rep.questions,
@@ -510,10 +504,9 @@ export function designContractOf(L, files) {
     file: unitDoc(u.id),
     rounds: u.rounds || 0,
   }))
-  // phase の束ね方と不確かさは version に入れない（付け替えだけの変更で test・implement を古いと判じさせない）。
+  // 不確かさは version に入れない（付け替えだけの変更で test・implement を古いと判じさせない）。
   const versioned = units.map(({ uncertainty, uncertain_about, ...rest }) => rest)
   const version = sha(canon({ goal_version: L.goal.version, units: versioned, contracts, copies, boundaries: L.arch.boundaries })).slice(0, 16)
-  const landings = landingsOf(L)
   return {
     schema: 1,
     goal_version: L.goal.version,
@@ -525,8 +518,6 @@ export function designContractOf(L, files) {
     contracts,
     copies,
     boundaries: L.arch.boundaries,
-    landings,
-    landings_version: sha(canon(landings)).slice(0, 16),
   }
 }
 
@@ -560,7 +551,6 @@ export function ledgerProblems(L) {
     else {
       if (!Array.isArray(L.arch.contracts)) p.push('arch.contracts が配列でない')
       if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
-      if (!Array.isArray(L.arch.landings)) p.push('arch.landings が配列でない')
       if (!isObj(L.arch.boundaries) || !Array.isArray(L.arch.boundaries.pure)) p.push('arch.boundaries が object でないか pure が配列でない')
       if (!isObj(L.arch.alternatives) || !Array.isArray(L.arch.alternatives.options)) p.push('arch.alternatives が object でないか options が配列でない')
     }

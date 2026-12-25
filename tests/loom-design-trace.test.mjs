@@ -39,7 +39,6 @@ function refundArch(inputs) {
       unit('U3', '結果の表示', 'U2 の返金の結果を利用者に表示する', ['U2'], ['AC1']),
     ],
     contracts: [{ id: 'X1', subject: '返金の結果', producer: 'U2', consumers: ['U3'], rows: [{ value: 'refunded', producer_does: '返金済みを返す', handling: [{ unit: 'U3', does: '返金済みと表示する' }] }] }],
-    landings: [{ id: 'L1', purpose: '受付と返金を入れる', depends_on: [], units: ['U1', 'U2'] }, { id: 'L2', purpose: '表示を入れる', depends_on: ['L1'], units: ['U3'] }],
   }
 }
 

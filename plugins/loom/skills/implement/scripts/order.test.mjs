@@ -81,7 +81,6 @@ function three(deps, ranks) {
       id, kind: 'code', title: id, responsibility: id, paths: [`src/${id}.mjs`], tests: [`src/${id}.test.mjs`], pins: [], repros: [], test_uses: [],
       depends_on: deps[i], covers: ['AC1'], uncertainty: ranks[i], uncertain_about: ranks[i] === 'low' ? '' : '分からない点', design_hash: `h-${id}`, file: '', rounds: 0,
     })),
-    landings: [{ id: 'L1', purpose: '全部', depends_on: [], units: ['U1', 'U2', 'U3'] }],
   })
 }
 const threeFiles = Object.fromEntries(['U1', 'U2', 'U3'].map((id) => [`src/${id}.test.mjs`, `// test ${id}\n`]))
@@ -128,7 +127,6 @@ function fourBig(ranks) {
       id, kind: 'code', title: id, responsibility: id, paths: [`src/${id}.mjs`], tests: [`src/${id}.test.mjs`], pins: [], repros: [], test_uses: [],
       depends_on: [], covers: ['AC1'], uncertainty: ranks[i], uncertain_about: ranks[i] === 'low' ? '' : '分からない点', design_hash: `h-${id}`, file: '', rounds: 0,
     })),
-    landings: [{ id: 'L1', purpose: '全部', depends_on: [], units: ids }],
   })
 }
 const SIZES = { U1: 299000, U2: 199000, U3: 299000, U4: 199000 }
