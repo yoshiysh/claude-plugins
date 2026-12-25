@@ -83,8 +83,20 @@ test('F3 指摘の契約（正常）: method が machine なら項の path が n
   assert.deepEqual(readContract(state, KIND.AUDIT_FINDINGS, { file: 'findings-1-1-1-4-llm.json', stage: 'spec' }), data)
 })
 
+test('F3b 指摘の契約（正常）: goal の行は、confirm が null の undecided と、findings を持つ gap を書ける', (t) => {
+  const { state, as } = board(t)
+  const row = (id, over) => ({ ...goalRow(over).goal.items[0], id })
+  const data = validFindings({ goal: { version: 'gv1', items: [row('G1'), row('G2', { verdict: 'undecided', confirm: null }), row('G3', { verdict: 'gap', findings: ['k1'] })] } })
+  as('audit', 'spec').writeContract('findings-1-1-1-4-llm.json', data)
+  assert.deepEqual(readContract(state, KIND.AUDIT_FINDINGS, { file: 'findings-1-1-1-4-llm.json', stage: 'spec' }), data)
+})
+
 const item = (extra) => ({ findings: [validFinding(extra)] })
+const goalRow = (over) => ({ goal: { version: 'gv1', items: [{ id: 'G1', verdict: 'supported', confirm: 'agree', reason: 'r', findings: [], ...over }] } })
 const BAD_FINDINGS = [
+  ['goal の undecided の行が confirm を持つ', goalRow({ verdict: 'undecided' })],
+  ['goal の supported の行が findings を持つ', goalRow({ findings: ['k1'] })],
+  ['method が machine なのに goal を持つ', { method: 'machine', ...goalRow() }],
   ['layer が旧い層 要求', item({ layer: '要求' })],
   ['layer が code', item({ layer: 'code' })],
   ['severity が HIGH', item({ severity: 'HIGH' })],

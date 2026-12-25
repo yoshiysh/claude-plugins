@@ -715,6 +715,10 @@ export const FINDINGS_SCHEMA = {
   refine: (d) => {
     const p = []
     if (d.goal && d.method !== 'llm') p.push('goal は method が llm の記録だけが持つ')
+    for (const [i, r] of (d.goal ? d.goal.items : []).entries()) {
+      if (r.verdict === 'undecided' && r.confirm !== null) p.push(`goal.items[${i}] は undecided なのに confirm を持つ`)
+      if (r.verdict !== 'gap' && r.findings.length) p.push(`goal.items[${i}] は gap でないのに findings を持つ`)
+    }
     d.findings.forEach((f, i) => {
       if (f.id !== `F${i + 1}`) p.push(`findings[${i}].id が F${i + 1} でない: ${f.id}`)
       // LLM の指摘は欠陥の箇所を引用する（引用がファイルにあるかはファイルを読む driver が照らす）。

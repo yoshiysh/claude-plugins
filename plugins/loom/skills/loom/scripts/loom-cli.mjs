@@ -22,7 +22,7 @@ import {
   coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
-import { goalItemStates, itemIn, judgeCompletion } from './completion.mjs'
+import { goalItemStates, goalItemsOf, itemIn, judgeCompletion } from './completion.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -1075,7 +1075,7 @@ function playbookReport(H, L, snap, d, { checked = false } = {}) {
   const now = { ...snap, run_rows: run ? run.rows : [] }
   const c = expanded ? goalCoverage(L, now) : null
   const done = !!c && (checked || !!latestSettledHand(now.run_rows, { ...c, hand: 4, subkind: 'machine:goal_coverage' }))
-  const items = done ? c.items : [...snap.goal.goal.map((x) => ({ ...x, kind: 'goal' })), ...snap.goal.criteria].map(({ id, kind, text }) => ({ id, kind, text, state: 'pending', detail: '最後の段の完了の照合まで進んでいない' }))
+  const items = done ? c.items : goalItemsOf(snap.goal).map(({ id, kind, text }) => ({ id, kind, text, state: 'pending', detail: '最後の段の完了の照合まで進んでいない' }))
   return buildReport(L, { ...snap, completion: { items, instructions: instructionsOf(L, snap, run_id) } }, d)
 }
 

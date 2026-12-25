@@ -24,6 +24,9 @@ export function reproHandled(followups, { stage, writer, data }, item) {
 const UNPROVABLE_KINDS = new Set(['numeric', 'none'])
 const REJECTED = new Set(['not_reproduced', 'reopen_refused'])
 
+// 完了で照らす goal の項目の集合。
+export const goalItemsOf = (goal) => [...goal.goal.map((x) => ({ ...x, kind: 'goal' })), ...goal.criteria]
+
 // goal の項目ごとの状態（references/design.md「完了の照合」の表）。record は段の手 4 の LLM の検査の記録（無ければ null）、
 // followups は同じ段・入り・周・手 4 の follow-up の記録。detail は判定の理由か、照らせない理由。
 export function goalItemStates(goal, record, followups) {
@@ -44,7 +47,7 @@ export function goalItemStates(goal, record, followups) {
     if (UNPROVABLE_KINDS.has(kind) && (verdict === 'undecided' || confirm === 'unverifiable')) return ['unverified', row.reason]
     return ['undetermined', `判定 ${verdict}・確認 ${confirm ?? '無し'}: ${row.reason}`]
   }
-  return [...goal.goal.map((x) => ({ ...x, kind: 'goal' })), ...goal.criteria].map(({ id, kind, text }) => {
+  return goalItemsOf(goal).map(({ id, kind, text }) => {
     const [state, detail] = stateOf(kind, rows.get(id))
     return { id, kind, text, state, detail }
   })
