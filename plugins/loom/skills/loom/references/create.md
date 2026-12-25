@@ -12,13 +12,13 @@
 
 1. `CLI init --state S --repo R --request Q --goal <goal> --playbook create [--cases <manifest>]` → goal を固める → `CLI expand-todo --state S [--skip <stage>:<理由> ...]`。以後は `CLI next --state S` が返す手に従う。`--skip prd` の run は、照らす先の保存済みの要求文書を `init` か `expand-todo` の `--layer-files '{"prd":["R/docs/requirements/<topic>.md"]}'` で渡す（無ければ `expand-todo` が拒む。`--artifact prd` で通しても、照らす先は空のまま）。
 2. `next` が `stage: prd|spec`・`hand: 1` を返したら、下の「手 1」を流して `CLI record-hand --state S --stage <stage> --hand 1 --subkind design` で確定する（渡す対象は未決。[既知の制約](#既知の制約)）。
-3. 手 2・4（`method: machine|llm`）は `next` の返り値どおりに流す（LLM は `audit`。`audit` の `--phase`・`--stage-hand` に返り値の `audit` を渡す）。手 2 は、手 1 の対象が無いと通せない（[既知の制約](#既知の制約)）。
+3. 手 2・4（`method: machine|llm`）は `next` の返り値どおりに流す（LLM は `audit`。返り値の `audit` を `audit` の `--phase`・`--stage-hand`・`--lenses` に渡す）。手 2 は、手 1 の対象が無いと通せない（[既知の制約](#既知の制約)）。
 4. `hand: 3` を返したら、下の「手 3」を流し、この段で draft が書いた文書を全て挙げて `CLI record-hand --state S --stage <stage> --hand 3 --subkind generate --target-files '["R/docs/<kind>/<topic>.md"]' --layer-files '{"<stage>":["R/docs/<kind>/<topic>.md"]}'` で確定する（`<kind>` は `prd` なら `requirements`、`spec` なら `specifications`）。2 つとも必須。
    - `--target-files` は手 4 が検査する対象。`R/docs` の外のファイルは拒む。
    - `--layer-files` は後の段が照らす先（`spec` の段は PRD、`test`・`impl` の段は仕様）。渡さなくても `record-hand` は拒まない。PRD を省くと、`spec` の段が照らす先の無いまま検査する。仕様を省くと、仕様の ID を `covers` に持つテストの設計が、`test` の段の `test_design` で「covers の <id> が今の仕様と goal に無い」と指摘される。この指摘は `design` を流し直しても消えないので、`record-hand` に `--layer-files '{"spec":[...]}'` を渡して直す。値は層ごとに置き換わるので、その層のファイルを全て並べる。
    - triage の `--fixed` で照らす先にする、この run が書いていない要求文書は、`prd` の段の手 3 の `--layer-files` の `prd` に、書いた文書と並べて渡す。loom は triage の契約から拾わないので、渡さないと `spec` の段の照らす先に入らない。`prd` の段の合格の後に足すと、手 1 の対象が無い今の手順では、完了の直前に `blocked`（`insufficient_evidence`）で止まる。
 5. 段が合格する前に、driver が `draft mark-audited --state S` で監査した木を控える（段の data の `generator.seal`。呼び手は流さない）。控えられなければ `blocked`（`insufficient_evidence`）で止まり、`reasons` に戻し方が載る。
-6. 段が合格したら、次の段の手 1 の前に `draft put --state S` で保存し、`draft report --state S` で事後報告を書く。`DRAFT_STATUS` は 1 つなので、`spec` の段の `draft init` は `prd` の status を置き換える。`put` の前に次の段へ進むと、`prd` の監査した版を保存できなくなる。
+6. 段が合格したら、次の段の手 1 の前に `draft put --state S` で保存し、`draft report --state S` で事後報告を書く。`put` の `formal_models[].warnings` は段を止めず、利用者への報告に載せる。`DRAFT_STATUS` は 1 つなので、`spec` の段の `draft init` は `prd` の status を置き換える。`put` の前に次の段へ進むと、`prd` の監査した版を保存できなくなる。
 7. 上の層の指摘で並べ直されたら、`next` が返す段の手 1 から同じ手順で入り直す（triage・flow・settle の `init` は前の契約を消して流し直せる）。
 
 ## 手 1: 文書の設計

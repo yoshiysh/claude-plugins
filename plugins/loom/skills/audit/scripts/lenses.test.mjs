@@ -456,14 +456,37 @@ const DOC_KEYWORDS = [
   { id: 'D3', what: '必須カテゴリの実現', all: ['必須カテゴリ'] },
   { id: 'D3', what: '別の文書が持つはずの「無いこと」を前提に回す', all: ['premises', '無い'] },
   { id: 'D3', what: '計画が context に無いときは (5)・(10) を見ない', all: ['context', '(5)', '(10)'], any: ['見ない', '見ず'] },
+  // 仕様書の形式検証の容易性（#260）。どの行も、語だけを見て言い回しを決めない。
+  { id: 'D1', what: '結果が時刻・乱数・外部の応答・到着順で変わる項目の境界', all: ['時刻', '乱数', '応答', '到着順'] },
+  { id: 'D1', what: '外から受ける値が遅い・重複するときの振る舞い', all: ['遅', '重複'] },
+  { id: 'D1', what: '溜まる・繰り返す・同時に走るものの上限', all: ['溜ま', '同時', '上限'], any: ['繰り返', '再試行'] },
+  // ほかの文にも在る語なので、1 つの文の中で照らす。
+  { id: 'D1', what: '外部との境界の事前・事後条件', all: ['外部', '境界', '前提'], any: ['事後', '返した後'], oneSentence: true },
+  { id: 'D1', what: '状態を持つか結果が外の事情で変わる仕様に限る歯止め', all: ['状態を持'] },
+  { id: 'D1', what: 'モデル化の都合や内部の分け方を求めない歯止め', any: ['モデル化', 'モジュール', '内部の分離'] },
+  { id: 'D1', what: '「上限を設けない」の明記を欠けにしない歯止め', any: ['上限を設けない', '上限なし', '上限は無い'] },
+  { id: 'D3', what: '(12) どの遷移の後でも成り立つべきことの欠け', all: ['(12)', '遷移'], any: ['成り立つ', '不変条件'] },
+  { id: 'D3', what: '状態を持つ仕様に限る歯止め', all: ['状態を持'] },
+  { id: 'D3', what: '(12) と同じ欠けが (1) か (8) にも当たるときに 1 件にする', all: ['(1)', '(8)', '1 件'], oneSentence: true },
 ]
 for (const c of DOC_KEYWORDS) {
   test(`doc-lenses.json: ${c.id} に${c.what}の文がある`, () => {
     const p = lensById(c.id)
-    for (const k of c.all) assert.ok(p.includes(k), `${c.id} の procedure に「${k}」が無い`)
+    if (c.oneSentence) {
+      const has = (s) => c.all.every((k) => s.includes(k)) && (!c.any || c.any.some((k) => s.includes(k)))
+      assert.ok(p.split('。').some(has), `${c.id} の procedure に「${c.all.join('」「')}」${c.any ? `と「${c.any.join('」か「')}」` : ''}を持つ文が無い`)
+      return
+    }
+    for (const k of c.all || []) assert.ok(p.includes(k), `${c.id} の procedure に「${k}」が無い`)
     if (c.any) assert.ok(c.any.some((k) => p.includes(k)), `${c.id} の procedure に「${c.any.join('」か「')}」が無い`)
   })
 }
+
+test('doc-lenses.json: D3 の「無いこと」を判じる項目の一覧に (12) が、既存の項目とともに入る', () => {
+  const m = /「無いこと」を判じる項目（([^）]*)）/.exec(lensById('D3'))
+  assert.ok(m, 'D3 に「無いこと」を判じる項目の一覧が無い')
+  assert.deepEqual(m[1].match(/\(\d+\)/g), ['(5)', '(6)', '(7)', '(10)', '(11)', '(12)'])
+})
 
 // ---------------- 指摘が自分の層を持つなら、その層だけで決める ----------------
 test('doc-lenses の run: goal の判定の層が goal でも、足された指摘の層が使える層の外（design）なら import-probe が拒否する', async (t) => {

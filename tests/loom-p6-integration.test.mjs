@@ -201,6 +201,8 @@ test('P6 結合: fix の run が分析を prd・spec の手 1 の入力に渡し
   for (const x of anaLlm) {
     assert.deepEqual(x.audit.stage_hand.basis.analysis, ['app.mjs', `docs/${DOC_KEYS.spec}.md`])
     assert.ok(x.audit.stage_hand.basis.goal.length > 0, 'goal の照らす先は保つ')
+    // 観点の欄を持たない手は、束も参照も返さない。
+    assert.deepEqual(Object.keys(x.audit).sort(), ['phase', 'stage_hand'])
   }
   // 現状の検査は analyze の段の機械検査として記録された。
   assert.ok(readFindings(s.state).some((r) => r.stage === 'analyze' && r.data.check === 'analysis_evidence'))

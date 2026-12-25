@@ -1,26 +1,50 @@
 // formal-model: 仕様書（specifications/<topic>）の mermaid stateDiagram から、TLA+ のモデル（<Model>.tla・<Model>.cfg）と README.md・
 // 有界の到達検査（check.test.mjs）を導出する（旧 prd-spec の doc_check.mjs formal-model の移植）。書く先は repo の tests/formal/<topic>/ で、
 // 書くのは draft の put（監査した版だけ）。ここは純関数で、ファイルの中身を返すだけ（node:fs を使わない）。
+import { specIdsOf } from '../../ledger/scripts/api.mjs'
 import { sectionsOf2, stateDiagramOf } from './doc-checks.mjs'
+
+// モデルが探索する遷移の数の上限。
+export const MAX_STEPS = 10
+const INVARIANT_MARK = '[不変条件]'
 
 const q = (s) => JSON.stringify(s)
 export const modelNameOf = (topic) => String(topic).split(/[-_.]/).filter(Boolean).map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join('') || 'Spec'
 
-// formalModelOf: 図の無い仕様書は null。files は tests/formal/<topic>/ からの相対名と中身。
+// 印は ID の直後だけを認める。
+const markedInvariants = (key, markdown) => specIdsOf([key], () => markdown)
+  .filter(({ id, quote }) => quote.slice(quote.indexOf(id) + id.length).trimStart().startsWith(INVARIANT_MARK)).map((x) => x.id)
+
+// 初期状態から MAX_STEPS 回の遷移では着かず、それより多ければ着く状態。
+function statesBeyondBound(initial, transitions) {
+  const depth = new Map([[initial, 0]])
+  for (const [s, d] of depth) for (const e of transitions) if (e.from === s && !depth.has(e.to)) depth.set(e.to, d + 1)
+  return [...depth].filter(([, d]) => d > MAX_STEPS).map(([s]) => s)
+}
+
+// 図と印だけから決まる、モデルが確かめていないこと。put を止めない開示。
+function warningsOf({ marked, initial, valid, used, skipped }) {
+  const beyond = initial ? statesBeyondBound(initial, valid) : []
+  const nameOf = (d) => `「${d.heading || '(冒頭)'}」`
+  return [
+    ...(marked.length ? [] : [{ code: 'invariant_unmarked', text: `\`${INVARIANT_MARK}\` の印の付いた仕様項目が無い。不変条件が書かれているかは判定していない。このモデルが確かめるのは \`TypeOK\`・\`DeadlockFree\`・\`ValidTerminal\` の 3 つの性質だけ。この警告を消すためだけに印を付けない（付ける基準は loom の doc-principles/doc-structure.md §6）。` }]),
+    ...(initial ? [] : [{ code: 'initial_missing', text: 'モデルにした状態遷移図に初期状態（`[*] -->`）が無いので、モデルは全ての状態から始まる。' }]),
+    ...(beyond.length ? [{ code: 'state_beyond_bound', text: `初期状態から ${MAX_STEPS} 回（\`MaxSteps\`）の遷移では着かず、モデルが確かめない状態がある: ${beyond.join('、')}` }] : []),
+    ...(skipped.length ? [{ code: 'diagram_skipped', text: `モデルに入るのは節${nameOf(used)}の状態遷移図だけで、次の節の図は入らない: ${skipped.map(nameOf).join('、')}` }] : []),
+  ]
+}
+
+// formalModelOf: 図の無い仕様書は null。files は tests/formal/<topic>/ からの相対名と中身。warnings は { code, text } の配列。
 export function formalModelOf({ key, topic, markdown }) {
-  let edges = null
-  for (const sec of sectionsOf2(markdown || '')) {
-    const diag = stateDiagramOf(sec)
-    if (diag && diag.length) {
-      edges = diag
-      break
-    }
-  }
-  if (!edges) return null
+  const [used, ...skipped] = sectionsOf2(markdown || '').map((sec) => ({ heading: sec.heading, edges: stateDiagramOf(sec) || [] })).filter((d) => d.edges.length)
+  if (!used) return null
+  const { edges } = used
   const initial = (edges.find((e) => e.from === '[*]') || {}).to || null
   const terminals = [...new Set(edges.filter((e) => e.to === '[*]').map((e) => e.from))]
   const valid = edges.filter((e) => e.from !== '[*]' && e.to !== '[*]')
   const states = [...new Set([...valid.flatMap((e) => [e.from, e.to]), ...(initial ? [initial] : []), ...terminals])].sort()
+  const marked = markedInvariants(key, markdown)
+  const warnings = warningsOf({ marked, initial, valid, used, skipped })
   const model = modelNameOf(topic)
   const termSet = `{ ${terminals.map(q).join(', ')} }`
   const actions = valid.map((e, i) => ({ name: `Trans_${i + 1}`, ...e }))
@@ -60,7 +84,7 @@ export function formalModelOf({ key, topic, markdown }) {
     '=============================================================================',
     '',
   ].join('\n')
-  const cfg = ['SPECIFICATION Spec', 'CONSTANTS', '    MaxSteps = 10', 'INVARIANTS', '    TypeOK', '    DeadlockFree', '    ValidTerminal', ''].join('\n')
+  const cfg = ['SPECIFICATION Spec', 'CONSTANTS', `    MaxSteps = ${MAX_STEPS}`, 'INVARIANTS', '    TypeOK', '    DeadlockFree', '    ValidTerminal', ''].join('\n')
   const readme = [
     `# ${topic} 仕様の形式モデル`,
     '',
@@ -83,6 +107,11 @@ export function formalModelOf({ key, topic, markdown }) {
     '| `DeadlockFree` | 終端でない状態では、ステップの上限まで次の遷移がある |',
     '| `ValidTerminal` | 終端の状態に着いた実行がステップの上限の内にある |',
     '',
+    `- \`MaxSteps\`（${MAX_STEPS}）は導出が置いた探索の範囲で、仕様の上限ではない。`,
+    '- 矢印のラベルに書いた条件はモデルに入らない。',
+    ...(marked.length ? [`- このモデルが確かめない性質（\`${INVARIANT_MARK}\` の印の付いた仕様項目）: ${marked.join('、')}`] : []),
+    '',
+    ...(warnings.length ? ['## 警告', '', ...warnings.map((w) => `- ${w.text}`), ''] : []),
     '## 実行',
     '',
     '```bash',
@@ -131,7 +160,7 @@ export function formalModelOf({ key, topic, markdown }) {
     '',
   ].join('\n')
   return {
-    key, topic, model, states: states.length, transitions: valid.length,
+    key, topic, model, states: states.length, transitions: valid.length, warnings,
     files: { [`${model}.tla`]: tla, [`${model}.cfg`]: cfg, 'README.md': readme, 'check.test.mjs': check },
   }
 }

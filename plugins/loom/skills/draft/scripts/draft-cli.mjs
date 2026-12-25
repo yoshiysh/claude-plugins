@@ -568,7 +568,7 @@ function cmdPut(o) {
     for (const d of own.filter((x) => x.kind === 'specifications')) {
       const m = formalModelOf(d)
       if (!m) continue
-      models.push({ doc: m.key, model: m.model, dir: formalDirOf(d.topic), states: m.states, transitions: m.transitions })
+      models.push({ doc: m.key, model: m.model, dir: formalDirOf(d.topic), states: m.states, transitions: m.transitions, warnings: m.warnings })
       for (const [name, text] of Object.entries(m.files)) writes.push([`${formalDirOf(d.topic)}/${name}`, text])
     }
     const written = []
@@ -598,7 +598,7 @@ function cmdFormalModel(o) {
   if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
   const tree = treeOf(H, upstream(need(o, 'state')))
   const models = deriveDocs(tree.wsDocs).filter((d) => d.kind === 'specifications').map(formalModelOf).filter(Boolean)
-  return { ok: true, formal_models: models.map((m) => ({ doc: m.key, model: m.model, dir: formalDirOf(m.topic), states: m.states, transitions: m.transitions, files: Object.keys(m.files) })) }
+  return { ok: true, formal_models: models.map((m) => ({ doc: m.key, model: m.model, dir: formalDirOf(m.topic), states: m.states, transitions: m.transitions, warnings: m.warnings, files: Object.keys(m.files) })) }
 }
 
 // report: 事後報告（旧 prd-spec の report）。SETTLE_RESOLUTIONS の method・answered_by・measured・hold・upstream_revision から導出する
