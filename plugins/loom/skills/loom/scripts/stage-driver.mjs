@@ -61,10 +61,14 @@ export function expandTodo({
 
   // 照らす先の存在検査
   const available = new Set(['goal', ...arr(existingArtifacts)])
+  const omittedBasis = []
   for (const stage of pb.stages) {
     if (skipMap.has(stage)) continue
     const spec = stageSpecs[stage]
-    const missing = arr(spec && spec.basis).filter((layer) => !available.has(layer))
+    const absent = arr(spec && spec.basis).filter((layer) => !available.has(layer))
+    const omitted = absent.filter((layer) => arr(spec.optionalBasis).includes(layer) && skipMap.has(LAYER_STAGE[layer]))
+    omittedBasis.push(...omitted)
+    const missing = absent.filter((layer) => !omitted.includes(layer))
     if (missing.length) {
       problems.push(`段 ${stage} の照らす先（${missing.join('・')}）が前の段でも黒板にも無い`)
     }
@@ -83,6 +87,7 @@ export function expandTodo({
     ok: true,
     todo: { schema: 1, playbook: playbookId, run, items, reorders: [] },
     skipped,
+    omitted_basis: omittedBasis,
   }
 }
 
@@ -642,6 +647,7 @@ export function applyRoundEnd(todo, decision) {
   return { ...todo, items, ...(reordered ? { reorders: [...todo.reorders, { from: decision.from, cause: decision.cause }] } : {}) }
 }
 
+// recordProblem({ stage, entry, round, hand, check }): 確定した検査の記録が今の定義かファイルに合わない理由（合えば null）。合わなければ、版が同じでもその手を返し直す。
 export function decidePlaybook({
   todo,
   findings = [],
@@ -653,10 +659,11 @@ export function decidePlaybook({
   openQuestions = [],
   agentsTotal = 0,
   maxAgentsTotal = Infinity,
+  recordProblem = () => null,
 }) {
   if (agentsTotal >= maxAgentsTotal) {
     // 予算切れは未完了。止まった位置（再開点）を返し、手段の履歴と周は戻さない（上限を足した後の next が同じ手から続ける）。
-    const at = decidePlaybook({ todo, findings, runRows, openHands, currentVersions, stageSpecs, maxRounds, openQuestions: [] })
+    const at = decidePlaybook({ todo, findings, runRows, openHands, currentVersions, stageSpecs, maxRounds, openQuestions: [], recordProblem })
     return {
       action: 'stop',
       stop: 'limit',
@@ -728,7 +735,7 @@ export function decidePlaybook({
     for (const h of checkHandsOf(spec).filter((x) => x.hand === hand)) {
       const s = latestSettledHand(runRows, { ...at, hand, subkind: h.subkind })
       const v = resolveVersions(currentVersions, { stage, hand, subkind: h.subkind, check: h.check })
-      if (!s || !versionsMatch(s.versions, v)) {
+      if (!s || !versionsMatch(s.versions, v) || recordProblem({ ...at, hand, check: h.check })) {
         return {
           action: 'hand',
           ...at,

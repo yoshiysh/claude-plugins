@@ -209,3 +209,15 @@ test('numeric の基準が無い run では measure 段を返さず、numeric �
   assert.deepEqual(status(s).numeric, [])
   assert.equal(r.steps.some((x) => x.step === 'measure'), false)
 })
+
+test('既にある台帳に測定の定義が無ければ、symptom の --measure で固定して基準側を測る。固定した後は違う定義を拒む', async (t) => {
+  const s = numericRun(t, { init: false })
+  assert.equal(cli('init', '--state', s.state, '--repo', s.repo, '--mode', 'symptom').code, 0)
+  const given = cli('symptom', '--state', s.state, '--measure', path.join(s.d, 'measure.json'))
+  assert.equal(given.code, 0, given.error)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(status(s).numeric.find((x) => x.phase === 'base').threshold, 'met')
+  writeFileSync(path.join(s.d, 'other.json'), JSON.stringify([{ criterion: 'AC1', argv: ['node', 'other.mjs'] }]))
+  assert.notEqual(cli('symptom', '--state', s.state, '--measure', path.join(s.d, 'other.json')).code, 0)
+})

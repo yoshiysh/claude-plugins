@@ -6,12 +6,13 @@
 
 分析の設計と既存の分析は「分析の担当」が書く。分析の担当は、司令塔が手 1 と手 3 で 1 体ずつ起動する子 agent で、渡すのは S と R の path・goal・この文書と、手 1 では locate の結果、手 3 では verify の status、2 周目からは手 1 の `open_findings`（手 1・手 3 の両方に渡す）。司令塔は自分で書かない。
 
-1. `CLI init --state S --repo R --request Q --goal <goal> --parts <parts.json> --playbook fix [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
+1. `CLI init --state S --repo R --request Q --goal <goal> --parts <parts.json> --playbook fix [--measure <file>] [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
 2. 手 1（`skill: { skills: ["locate"] }`）: locate が特定した path と根拠を受けて、分析の担当が調べる対象と観点を下の「分析の設計」の形で `S/out/analyze/design.json` に書く。`record-hand --hand 1` で確定する。
 3. 手 2: `analysis_design` は loom が計算する（`--findings-file` を渡さない）。続く LLM の `audit` が現物に照らして調査範囲を確かめる。
 4. 手 3（`skill: { skills: ["verify"] }`）: goal の再現の基準の症状を verify で動かす。verify の `--state` には loom と同じ S を渡す（verify の台帳は `S/verify/`、証拠は `S/verify/evidence/`、status は `S/out/verify/status.json`）。
-   - 台帳が無い: `VCLI init --state S --repo R --mode symptom` → `VCLI next --state S` を `complete` まで流す（VCLI は verify の `scripts/verify-cli.mjs`）。
-   - 台帳が在る: `VCLI symptom --state S` → `VCLI next --state S`。
+   - 台帳が無い: `VCLI init --state S --repo R --mode symptom [--measure <file>]` → `VCLI next --state S` を `complete` まで流す（VCLI は verify の `scripts/verify-cli.mjs`）。
+   - 台帳が在る: `VCLI symptom --state S [--measure <file>]` → `VCLI next --state S`。
+   - goal に数値の基準があれば、`--measure` に loom の `init` と同じファイルを渡す。ここで測った変更前の値を、`impl` の手 4 の `full` が実装の後と比べる。
    - status の `symptom` の行（`criterion`・`verdict`・`command`・`evidence[].path`。path は `evidence/…` に正規化される）を読み、分析の担当が下の「既存の分析」を `S/out/analyze/analysis.json` に書く。`runs` に置く要素は行の `command` と証拠の有無で決まる（下の「契約」の表）。それから `record-hand --hand 3` で確定する。
    - 行の `verdict` が `reproduced`・`not_reproduced`・`not_applicable` のどれでも、分析の `symptoms` はそれを写す。行の `verdict` と `command` で手 4 の後が変わる（下の「未再現の症状」）。
 5. 手 4: `analysis_evidence` は loom が計算する。続く LLM の `audit` が分析の主張を現物に照らし、その後に再現の手が来る。

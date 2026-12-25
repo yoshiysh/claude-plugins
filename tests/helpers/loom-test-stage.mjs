@@ -8,9 +8,10 @@ import { main as loomMain } from '../../plugins/loom/skills/loom/scripts/loom-cl
 import { cli as testCli, drive as driveTest } from '../../plugins/loom/skills/test/scripts/test-harness.mjs'
 import { cli as designCli, defaultArch, drive as driveDesign } from '../../plugins/loom/skills/design/scripts/test-harness.mjs'
 import { cli as implCli, drive as driveImpl } from '../../plugins/loom/skills/implement/scripts/test-harness.mjs'
-import { TEST_ARGV, cli as verifyCli, drive as driveVerify } from '../../plugins/loom/skills/verify/scripts/test-harness.mjs'
+import { TEST_ARGV, cli as verifyCli, drive as driveVerify, powerReport } from '../../plugins/loom/skills/verify/scripts/test-harness.mjs'
 import { findingsFile, followupsFile } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './goal-inputs.mjs'
+import { goalRows } from './goal-rows.mjs'
 import { caseOf, contractCaseId } from './test-design.mjs'
 
 export { TEST_ARGV, designCli, implCli, testCli, verifyCli }
@@ -68,7 +69,7 @@ export function board(t, { criteria = [CRITERIA.none], repoFiles = {} } = {}) {
   s.putGoal = () => {
     put(path.join(s.state, 'out/goal/goal.json'), {
       schema: 1, text: '足し算と名前を作る', version: 'gv1',
-      goal: [{ id: 'G1', text: '足し算と名前が動く', cites: cite }],
+      goal: [{ id: 'G1', text: '足し算と名前がどちらも動く', cites: cite }],
       criteria, constraints: [], decisions: [], unmet: [], sources: { request: s.request, decisions: null, spec: null },
     })
     put(path.join(s.state, 'out/goal/status.json'), {
@@ -84,28 +85,32 @@ export const inRepo = (s, rel) => path.join(s.repo, rel)
 // 道具が流れた回ごとの { cwd, files }。写しに在ったテストのファイルと、流し直したかを読む。
 export const toolRuns = (s) => (existsSync(s.runsFile) ? readFileSync(s.runsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
 
-// ---------------- loom（create の playbook） ----------------
+// ---------------- loom（create・fix の playbook） ----------------
 
 export const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r }
 export const next = (s) => ok(loomCli('next', '--state', s.state))
 // 手の番号（audit・verify の CLI に渡す run・entry・round）。
 export const numbers = (h) => ({ run: h.todo_run, entry: h.entry, round: h.round })
 export const targets = (xs) => ['--target-files', JSON.stringify(xs)]
-// goal だけが済み、prd・spec の段を外した create の run。spec は仕様の本文（既定は ID の宣言行を持たない）。
-export function start(t, { spec = null, ...o } = {}) {
+// goal だけが済み、expand-todo を待つ run。spec は仕様の本文（既定は ID の宣言行を持たない）、
+// test は loom に渡すテストの argv（null なら渡さない）、checks は --check の argv の並び、measure は数値の基準の測定の定義。
+export function begin(t, { spec = null, playbook = 'create', test = TEST_ARGV, checks = [], measure = null, ...o } = {}) {
   const s = board(t, o)
+  s.test = test
   if (spec !== null) put(s.spec, spec)
-  ok(loomCli('init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--spec', s.spec, '--test', JSON.stringify(TEST_ARGV), '--layer-files', JSON.stringify({ spec: [s.spec] })))
+  ok(loomCli('init', '--state', s.state, '--playbook', playbook, '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--spec', s.spec, '--layer-files', JSON.stringify({ spec: [s.spec] }),
+    ...(test ? ['--test', JSON.stringify(test)] : []), ...checks.flatMap((c) => ['--check', JSON.stringify(c)]), ...(measure ? ['--measure', put(path.join(s.docs, 'measure.json'), measure)] : [])))
   s.putGoal()
   assert.equal(next(s).action, 'expand_todo')
-  ok(loomCli('expand-todo', '--state', s.state, '--skip', 'prd:既存の仕様を使う', '--skip', 'spec:既存の仕様を使う'))
   s.none = put(path.join(s.docs, 'none.json'), [])
   return s
 }
-export function record(s, h, extra = []) {
-  return ok(loomCli('record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand), '--subkind', h.subkind,
-    ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []), ...extra))
-}
+export const expandTodo = (s, skips = ['prd', 'spec']) => loomCli('expand-todo', '--state', s.state, ...skips.flatMap((x) => ['--skip', `${x}:既存の仕様を使う`]))
+// skips の段（既定は prd・spec）を外して始まった run。
+export function start(t, { skips, ...o } = {}) { const s = begin(t, o); ok(expandTodo(s, skips)); return s }
+export const recordHand = (s, h, extra = []) => loomCli('record-hand', '--state', s.state, '--stage', h.stage, '--entry', String(h.entry), '--round', String(h.round), '--hand', String(h.hand), '--subkind', h.subkind,
+  ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []), ...extra)
+export const record = (s, h, extra) => ok(recordHand(s, h, extra))
 
 // ---------------- test ----------------
 
@@ -147,7 +152,7 @@ export async function testsReady(s, units, bodies, o) {
 
 // ---------------- verify ----------------
 
-export const stageBefore = (s, h = HAND, argv = TEST_ARGV) => verifyCli('stage-before', '--state', s.state, '--repo', s.repo, '--stage', 'test', ...handArgs(h), ...(argv ? ['--test', JSON.stringify(argv)] : []))
+export const stageBefore = (s, h = HAND, argv = s.test ?? TEST_ARGV) => verifyCli('stage-before', '--state', s.state, '--repo', s.repo, '--stage', 'test', ...handArgs(h), ...(argv ? ['--test', JSON.stringify(argv)] : []))
 export const recordBefore = (s, h = HAND) => verifyCli('write-findings', '--check', 'before', '--state', s.state, '--stage', 'test', ...handArgs(h))
 // 落ちたケースの行の記録（VERIFY_BEFORE）。
 export const beforeRowsPath = (s, h = HAND) => path.join(s.state, 'out/verify/stages/test', `before-${h.run}-${h.entry}-${h.round}.json`)
@@ -163,6 +168,24 @@ export async function passBefore(s, h = HAND) {
   const w = recordBefore(s, h)
   assert.equal(w.code, 0, JSON.stringify(w))
   return readJson(beforeRecordPath(s, h))
+}
+
+// 段の full を始めから complete まで流す。渡す定義（checks・test・measure）は loom の next が手に載せたもので、given で差し替える。power は実行役の提出の差し替え。
+export async function runFull(s, h, { given = {}, power } = {}) {
+  assert.equal(h.check, 'full', JSON.stringify(h))
+  const { checks, test, measure } = { ...h.verify, ...given }
+  ok(verifyCli('stage-full', '--state', s.state, '--repo', s.repo, '--stage', h.stage, ...handArgs(numbers(h)),
+    ...checks.flatMap((c) => ['--check', JSON.stringify(c)]), ...(test ? ['--test', JSON.stringify(test)] : []), ...(measure ? ['--measure', measure] : [])))
+  const r = await runVerify(s, power ? { power: () => powerReport(power) } : {})
+  assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r))
+  return r
+}
+export const recordFull = (s, h) => verifyCli('write-findings', '--check', 'full', '--state', s.state, '--stage', h.stage, ...handArgs(numbers(h)))
+// 段の full を始めから記録まで流す。手は確定しない。流した verify の段（steps）と、書いた指摘を返す。
+export async function passFull(s, h, o) {
+  const { steps } = await runFull(s, h, o)
+  const w = ok(recordFull(s, h))
+  return { steps, findings: readJson(path.join(s.state, 'out/verify/stages', h.stage, w.file)).findings }
 }
 
 // audit の記録と follow-up の記録（役の代わり）。goalRows は記録に足す goal の行（helpers/goal-rows.mjs の返り値）。awaiting は再現を待つ振る舞いの指摘、findings は確定した指摘（既定は合格）。
@@ -210,9 +233,11 @@ export async function showSymptom(s) {
 
 const implUnit = (id, o) => ({ id, kind: 'code', title: `実装 ${id}`, responsibility: `${id} を作る`, paths: [], tests: [], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '', ...o })
 // 1 つのテストのファイルを 2 つの実装の単位が満たす設計。U1・U2 の欄は o で差し替える。
-export function twoUnitArch(inputs, { U1 = {}, U2 = {} } = {}) {
+export function twoUnitArch(inputs, { U1 = {}, U2 = {}, boundaryTest } = {}) {
+  const arch = defaultArch(inputs)
   return {
-    ...defaultArch(inputs),
+    ...arch,
+    ...(boundaryTest !== undefined ? { boundaries: { ...arch.boundaries, test: boundaryTest } } : {}),
     units: [
       implUnit('U1', { paths: ['src/app.mjs'], tests: ['src/app.test.mjs'], ...U1 }),
       implUnit('U2', { paths: ['src/label.mjs'], depends_on: ['U1'], ...U2 }),
@@ -240,10 +265,10 @@ export function leaveImplementation(s) {
   })
 }
 // seen に、実装の役が受けた単位の id を積む。
-export const runImplement = (s, seen = []) => driveImpl(s.state, s.repo, {
+export const runImplement = (s, seen = [], impls = IMPLS) => driveImpl(s.state, s.repo, {
   implement: ({ task, inputs, writeRepo }) => {
     seen.push(task.id)
-    for (const rel of inputs.paths) writeRepo(rel, IMPLS[rel])
+    for (const rel of inputs.paths) writeRepo(rel, impls[rel])
     return { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
   },
 }, { out: path.join(s.dir, 'wf-implement') })
@@ -264,6 +289,53 @@ export const BODY = {
   addAgain: `// 書き直し\n${testBody([`${CASE_ID} add`, ADD(2, 2, 4)])}`,
   vacuous: '// 何も確かめない\n',
   killed: `${KILL}\n`,
+}
+
+// ---------------- create・fix の手 ----------------
+
+export const TEST_FILE = 'src/app.test.mjs'
+// 検査の手のうち、どちらの段でも同じもの（audit の記録・再現・loom が指摘を受ける機械検査）。
+export async function reviewHand(s, h, { awaiting = [], repro = [] } = {}) {
+  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, h.hand === 4 ? awaiting : [])
+  if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, repro)
+  const loomChecks = ['test_ownership', 'design_spec', 'impl_ownership']
+  record(s, h, loomChecks.includes(h.check) ? ['--findings-file', s.none] : [])
+}
+// `test` の段の 1 つの手。テストの設計は units、テストの本文は bodies（既定は TEST_FILE に body）。before の記録は befores に積む。
+export async function testHand(s, h, { units = [testUnit()], body = BODY.both, bodies = { [TEST_FILE]: body }, befores = [], writer = [], ...rest } = {}) {
+  if (h.hand === 1) {
+    if (h.round === 1) {
+      ok(submitTestDesign(s, units))
+      ok(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test'))
+    } else ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '実装の前に通った'))
+    return record(s, h, targets([testDesignPath(s)]))
+  }
+  if (h.hand === 3) {
+    await writeTests(s, bodies, { seen: writer })
+    const files = Object.keys(bodies).map((f) => inRepo(s, f))
+    return record(s, h, [...targets(files), '--layer-files', JSON.stringify({ test: files })])
+  }
+  if (h.check === 'before') { befores.push(await passBefore(s, numbers(h))); return record(s, h) }
+  return reviewHand(s, h, rest)
+}
+// `impl` の段の 1 つの手。設計の差し替えは arch、実装の本文は impls、手 3 で実装の後に repo へ置くものは after。registered が false なら手 3 の対象を登録しない。
+export async function implHand(s, h, { architect = [], arch = {}, impls = IMPLS, after = {}, registered = true, full, ...rest } = {}) {
+  if (h.hand === 1) {
+    initDesign(s)
+    const d = await runDesign(s, [arch])
+    assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d))
+    architect.push(...d.inputs)
+    return record(s, h, targets([path.join(s.state, 'out/design/design.json')]))
+  }
+  if (h.hand === 3) {
+    ok(initImplement(s))
+    const r = await runImplement(s, [], impls)
+    assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
+    for (const [rel, text] of Object.entries(after)) put(inRepo(s, rel), text)
+    return record(s, h, registered ? targets(Object.keys(impls).map((f) => inRepo(s, f))) : [])
+  }
+  if (h.check === 'full') { await passFull(s, h, full); return record(s, h) }
+  return reviewHand(s, h, rest)
 }
 
 // 機能が無いことによる「知らないコマンド・引数」を、確かめたい拒否と取り違えない。

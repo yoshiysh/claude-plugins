@@ -30,7 +30,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```bash
      CLI init --state <stateDir> --repo <repoDir> --test '["npm","test"]' [--mode before] [--check '["npm","run","lint"]' ...]
      ```
-   - 依頼の症状を設計の前に今の実装で確かめる（`--mode symptom`。#328。goal の再現の基準の症状を repro の段で流し、結果を `status.json` の `symptom` に返す。`--test` を付けて init すれば、同じ台帳で続けて `before` を頼める）。既にある台帳へは `CLI symptom --state <stateDir>`。
+   - 依頼の症状を設計の前に今の実装で確かめる（`--mode symptom`。#328。goal の再現の基準の症状を repro の段で流し、結果を `status.json` の `symptom` に返す。`--test` を付けて init すれば、同じ台帳で続けて `before` を頼める）。既にある台帳へは `CLI symptom --state <stateDir> [--measure <file>]`（測定の定義が無い台帳に固定する。違う定義は拒む）。
    - 実験で決まる問いを動かす（`--mode experiment`。#330。design の `status.json` の `experiments` の問いを、実行役 1 体が束ねて動かす。問いごとに `decided`（登録された選択肢のどれか・観測・根拠）か `undecided`（動かして決まらない）を `out/verify/experiments.json` に返す。プロトタイプは `stateDir/verify/experiment/` の下に置くよう役に指示する。repo を変えないことは機械で強制しない）。既にある台帳へは `CLI experiment --state <stateDir>`。細部は [references/design.md](references/design.md)。
    - 数値の基準（#329）は `init` に `--measure <file>`（JSON 配列 `[{"criterion":"AC1","argv":[...],"runs":5}]`。`runs` は既定 5・下限 5・上限 30）を足す。測定の argv は loom が利用者から受けて固定し、役は組み立てない。argv は最後の stdout の行に JSON `{value, unit, errors, work, config}` を出す。回数・ばらつき・エラー数・処理が走ったか・条件の一致を scripts が判定し（改善・悪化・差なし・判断不能）、`status.json` の `numeric` に返す。
    - 振る舞いの指摘の再現のみ（`--mode repro`）:
@@ -43,6 +43,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
      ```
    - loom の段の再現（手 4 の再現の手。`next` の手の `repro_key` を `--key` に渡す）は `CLI stage-repro --state <stateDir> --repo <repoDir> --stage <stage> --run <n> --entry <n> --round <n> --key <repro_key>`。audit の follow-up の記録（`out/audit/stages/<stage>/followups-<run>-<entry>-<round>-4-llm.json`）の再現を待つ指摘を積み、台帳が無ければ作る。2 の `next` が `complete` で止まったら、同じ引数（`--repo` を除く）で `CLI write-findings` を流して段の記録と follow-up の記録を書く（`complete` の前と、`--key` が段の再現の鍵と違うときは拒む）。細部は [references/design.md](references/design.md#段の再現p2c)。
    - loom の段 `test` の実装の前の実行（手 4 の `before` の手）は `CLI stage-before --state <stateDir> --repo <repoDir> --stage test --run <n> --entry <n> --round <n> --test '["node","--test","--test-reporter=junit"]'`。テストの設計（`out/test/design.json`）から始めた test の契約が `complete` のときだけ受ける。台帳が無ければ作り、在れば `--test` の argv を固定する（別の argv が固定済みなら拒む）。argv は JUnit XML を stdout に出すものにする（出さなければ記録を拒む）。2 の `next` が `complete` で止まったら、同じ手の引数で `CLI write-findings --check before --state <stateDir> --stage test --run <n> --entry <n> --round <n>` を流して段の記録を書く。結果に確かめられない所があれば、理由を返して何も書かない。細部は [references/design.md](references/design.md#段の実装の前の実行)。
+   - loom の段 `impl` の実装の後の実行（手 4 の `full` の手）は `CLI stage-full --state <stateDir> --repo <repoDir> --stage impl --run <n> --entry <n> --round <n> [--check <argv>]... [--test <argv>] [--measure <file>]`。定義は手の `verify` を全て渡す（渡し忘れた定義は無いものとして流れ、loom が手を確定しない）。2 の `next` が `complete` で止まったら、同じ手の引数で `CLI write-findings --check full --state <stateDir> --stage impl --run <n> --entry <n> --round <n>` を流す。確かめられない所があれば、理由を返して何も書かない。細部は [references/design.md](references/design.md#段の実装の後の実行)。
    - 既にある台帳へ実装の前の実行か実装の後の検証を頼む場合は `CLI before --state <stateDir>`（test の契約が `complete` でなければ拒む）か `CLI full --state <stateDir>`。中断して pending が残っていても、`mode` が同じなら何も変えずに受けるので、続けて `next` を流せば開いている段から再開する（`mode` が違えば拒む）。テストの設計から始めた黒板では、この 2 つと `init` の `--mode before`・`full` を拒む。
    - `--check` は JSON 配列（argv）で指定し、繰り返し指定できる。実行は shell を経由せず `spawnSync` で行う。`full` は、implement が書いた依存と分離のテスト（`out/implement/status.json` の `boundary_test`）があれば `node --test <path>` も自動で流す。
    - `--test` はテストの argv を 1 つだけ JSON 配列で指定する（形は `--check` と同じ）。実装の後は利用者の check の最後（`T1`）として repo のまま流れる。`--test` を渡すと、テストの argv を、実装の前に `1 + |T|` 回、実装の後に固定のファイル（設計の `pins`）を流すために `1 + |pins|` 回（`pins` があるときだけ）と、変異のために最大 `1 + 2MU` 回流す（`T` は書いたテストのファイルの数、`U` は code の単位の数、`M` は 1 単位の変異の上限 `MAX_MUTANTS_PER_UNIT`（`workflows/verify-run.js`）。1 回の時間を S とすると、それぞれ回数 × S。式の正本は [references/design.md](references/design.md#流す回数と上限)）。`run-tests` の始めに 1 回、repo の `.git` を除いた木を `stateDir` に写す。`--test` が無い run はテストの検出力を確かめず、`unseen` に開示する。
@@ -51,7 +52,7 @@ CLI の実体は `[SKILL_DIR]/scripts/verify-cli.mjs`（以下 `CLI` は `node [
    - `step: "checks"` が返ったら `CLI run-checks --state <stateDir>` を流し、再度 `CLI next --state <stateDir>` へ戻る。
    - `step: "before"`・`step: "after"`（実装の後に固定のファイルを 1 つずつ流す。落ちれば `checks` 以降を流さず `complete`）・`step: "mutants"` が返ったら `CLI run-tests --state <stateDir>` を流し、その終了を待ってから再度 `CLI next --state <stateDir>` へ戻る（役は起動しない。待たずに `next` や次の `run-tests` を流すと、流している `run-tests` は記録できずに終わる）。`run-tests` は毎回新しい写しで流れ、後から始めた `run-tests`（か pending を作り直した `next`）があると、前のものは記録せずに終了状態 2 で返る（`next` から続ける）。終了状態 1（置き場の書き込みの誤り）なら原因を直して `next` から流し直す。
    - `step: "measure"` が返ったら `CLI run-measure --state <stateDir>` を流し、終了を待ってから `next` へ戻る（役は起動しない。基準側と変更後を交互に流す）。
-   - `step: "e2e"` または `step: "repro"` が返ったら `args` をそのまま渡して下の Workflow を 1 回呼ぶ。
+   - `step: "e2e"`・`step: "power"`・`step: "repro"` が返ったら `args` をそのまま渡して下の Workflow を 1 回呼ぶ。
 3. Workflow の返り値（`{ agents, tokens }`）を JSON ファイルに書いて `CLI ingest --state <stateDir> --call <call_id> --result <file>` を流し、2 に戻る。
 
 ## Workflow の呼び出し

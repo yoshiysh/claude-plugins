@@ -84,7 +84,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 mode の run の手順。1 の任意の入力（`--measure`・`--test` など）の説明と、3 の停止の扱いは、playbook の run にも当てる。
 
 1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
-   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。verify の `init` へは `measure` のファイルを `--measure` で渡す。
+   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。playbook の `create`・`fix` では、足りなければ `expand-todo` が拒み、実装の後の未達・悪化は `impl` の指摘、判断不能は開示になる。verify の `init` へは `measure` のファイルを `--measure` で渡す。
    - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。playbook の run で段 `test` を流すなら、手 4 の `before` に渡すのと同じ、JUnit XML を stdout に出す argv にする。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
 2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
    - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
@@ -112,7 +112,7 @@ mode の run の手順。1 の任意の入力（`--measure`・`--test` など）
 3. `CLI next` が返す `args` を全て goal の `init` に渡し、goal の本文の手順で `complete` まで回す。返り値に `judged` があれば、goal の合意に添えて利用者に伝える。`needs_input` の `O<n>` は次のとおり分ける。
    - 背景か実行指示に分類したまとまりだけを根拠にする成果（問いの文がそう言う）は、司令塔が goal の本文の「分類への指摘」のとおり決める。
    - ほかの `O<n>` は利用者へ返す。
-4. `CLI next` が `expand_todo` を返したら `CLI expand-todo --state <stateDir> [--skip <stage>:<理由> ...]` を流す。成果か制約のまとまりの言葉が複数の意味に読めるときは、選んだ解釈をその直後に「playbook の run で決まらないこと」の 1 の `--judgment` で記録する。
+4. `CLI next` が `expand_todo` を返したら `CLI expand-todo --state <stateDir> [--skip <stage>:<理由> ...]` を流す。変えるものが文書だけなら `--skip test:<理由>` で `test` を外せる。成果か制約のまとまりの言葉が複数の意味に読めるときは、選んだ解釈をその直後に「playbook の run で決まらないこと」の 1 の `--judgment` で記録する。
 5. 以後は `CLI next` が返す手に従う。
 
 `init --playbook`・`expand-todo` の引数の全体と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
@@ -134,7 +134,9 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 - 手 3: test の `init --design-from test`（初回だけ）と `next`。ケースを改めたら手 1 の `design` を流し直す。並べ直しで `test` に入り直したときは、仕様が変わっていることがあるので、手 1 で必ず `design` を流し直す。test の `rework` は、設計が変わらず（流し直しても同じだったときを含む）テストだけを直すときと、手 4 の指摘がテストの欠陥も含むときに、`design` を流し直すならその後、`next` の前に流す（流さないと、書き直す単位が無いか、指摘の理由が担当に届かない）。
 - 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。ケースと実行を突き合わせるので、`--test` の argv は JUnit XML を stdout に出すものにする（node は `["node","--test","--test-reporter=junit"]`、pytest は `["python3","-m","pytest","--junitxml=/dev/stdout"]`。argv は後から変えられない）。拒まれたら記録を手で書かず、理由を直して流し直す。
 
-`impl` の手 4 の `impl_tests` では、`out/implement/status.json` の `boundary_test` があれば、その `path` を `node --test <path>` で repo でも流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないならこの命令を足すと伝える。
+`impl` の手 4 の `full` は、verify の `stage-full` に、手の `verify` の定義（`checks` の各 argv を `--check`、`test`・`measure` は `null` でなければ `--test`・`--measure`）を全て渡して流す。`next` を `complete` まで回し、`write-findings --check full` で記録する。定義か、照らした後のファイルが違うと手は確定しない。その時は同じ手の定義で `stage-full` から流し直す。
+
+依存と分離のテスト（`out/implement/status.json` の `boundary_test`）は `full` が流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないならこの命令を足すと伝える。
 
 最後の段の手 4 の最後の `goal_coverage` は、goal の項目が満たされたかを loom が計算する。次のとおり流す。
 

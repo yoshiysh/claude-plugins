@@ -11,6 +11,7 @@ import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scr
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { putAfter } from './helpers/loom-run.mjs'
 import { isComputed, noFindingsFor, putTestDesign } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -93,7 +94,7 @@ const next = (s) => {
   assert.equal(n.code, 0, JSON.stringify(n))
   return n.output
 }
-const viaLoom = (h) => LOOM_CHECKS.includes(h.check) || (h.stage === 'impl' && h.check === 'impl_tests')
+const viaLoom = (h) => LOOM_CHECKS.includes(h.check)
 const isRepro = (h) => h.action === 'hand' && h.subkind === 'machine:repro'
 const isLlm = (h) => h.action === 'hand' && h.method === 'llm'
 
@@ -101,6 +102,7 @@ const isLlm = (h) => h.action === 'hand' && h.method === 'llm'
 function completeHand(s, h, { findings = [], noRecord = false } = {}) {
   const checkHand = h.hand === 2 || h.hand === 4
   if (checkHand && !viaLoom(h) && !noRecord) {
+    putAfter(s.state, h, s.repo, [s.implFile, s.testFile])
     const data = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings, ...goalRows(s.state, h) }
     writeStaged(s.state, h.method === 'llm' ? 'audit' : 'verify', h.stage, findingsFile(data), data)
   }

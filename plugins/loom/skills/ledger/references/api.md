@@ -185,7 +185,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
 | `UNIT_ID` | 単位の ID の型（`/^[A-Za-z0-9_-]+$/`）。`TRIAGE_SCHEMA`（`plan.units`・`units`）と `TRIAGE_STATUS_SCHEMA`（`units`）の `id` と、triage の `unitsFault` が同じ定数を使う（下の「契約ファイル」の `TRIAGE`） |
-| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`beforeFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録、`beforeFile` は `VERIFY_BEFORE` の名前。下の「指摘の契約」） |
+| `stageEntry`・`stageResets`・`stageRounds`・`openFindings`・`reordersSince`・`afterRound`・`findingsFile`・`followupsFile`・`beforeFile`・`afterFile`・`findingKey`・`boardProblems` | 黒板の導出（同「導出」。`followupsFile` は follow-up の記録、`beforeFile` は `VERIFY_BEFORE`、`afterFile` は `VERIFY_AFTER` の名前。下の「指摘の契約」） |
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
@@ -344,6 +344,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `VERIFY_FOLLOWUPS` | `out/verify/stages/<stage>/followups-…-<check>.json`（`check` は `repro`） | `FOLLOWUPS_SCHEMA`（同） |
 | `DRAFT_STATUS` | `out/draft/status.json` | `DRAFT_STATUS_SCHEMA`（共通の status に `work`・`phase`（`write`・`audit`）・`runs`・`waves`・`wave`・`done`・`rework`・`docs`・`entry_digest`・`open_tbd`・`new_tbd`・`settled_written`・`revised`・`checks`・`undeclared`・`stray`・`tree_digest`・`audited_digest`・`resolutions_digest`・`integrity`。S7 で登録。draft が書く） |
 | `VERIFY_BEFORE` | `out/verify/stages/<stage>/before-<run>-<entry>-<round>.json` | `VERIFY_BEFORE_SCHEMA`（段の実装の前の実行で落ちたケースの行 `{ unit, id, path, name, state: fail か error, message }`。落ちたケースが無くても `rows: []` で書く。verify の `write-findings --check before` が書き、loom が手 4 の audit の参照に渡す） |
+| `VERIFY_AFTER` | `out/verify/stages/<stage>/after-<run>-<entry>-<round>.json` | `VERIFY_AFTER_SCHEMA`（段の実装の後の実行が照らしたもの。`impl_key`、照らしたファイルの repo からの相対 path と指紋 `files`、流した定義 `checks`（利用者の `--check` だけ）・`test`・`measure`（`runs` は既定を補った値）、変異ごとの結果 `mutants`、判断不能の測定 `inconclusive`、確かめていないもの `unseen`。verify の `write-findings --check full` が書き、loom が手を確定する前と後に今の定義・ファイルと照らす） |
 | `RUN_PARENT` | `out/run/parent.json` | `RUN_PARENT_SCHEMA`（子が結び付く親の参照。runlog.mjs だけが書く。下の「run の記録（P2）」） |
 | `RUN_SELF` | `out/run/self-<owner>.json` | `RUN_SELF_SCHEMA`（持ち主ごとの自分の run の束縛。同） |
 

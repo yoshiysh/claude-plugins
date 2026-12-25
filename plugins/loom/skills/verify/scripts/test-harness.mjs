@@ -234,6 +234,8 @@ export function fakeAgent(handlers = {}, { log = [] } = {}) {
         } else if (task.kind === 'e2e') {
           writeEvidence('e2e.log', 'exit 0: ok\n')
           rep = { outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true, evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [] }
+        } else if (task.kind === 'power') {
+          rep = powerReport()
         } else if (q.inputs.finding && q.inputs.finding.origin === 'numeric') {
           rep = { finding_id: task.id, verdict: 'sound', limiter: 'CPU', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: '制限要因は CPU。基準値は再現している', notes: '' }
         } else {
@@ -457,6 +459,9 @@ export const e2eReport = (extra = {}) => ({
   outcome: 'passed', summary: '通し実行 OK', commands: ['node src/app.mjs'], cleanup_done: true,
   evidence: [{ path: 'evidence/e2e.log', description: '通し実行ログ' }], notes: '', reasons: [], mutants: [], numeric_reviews: [], ...extra,
 })
+
+// 段の full の、変異の案と測定の吟味だけの提出（案も吟味も空）。
+export const powerReport = (extra = {}) => ({ mutants: [], numeric_reviews: [], notes: '', ...extra })
 
 // next が step を返すまで流し、その next の出力を返す（その step は流さない）。checks・before は scripts で、e2e・repro は偽の役で流す。
 export async function driveUntil(state, step, handlers = {}, { out, maxSteps = 10 } = {}) {
