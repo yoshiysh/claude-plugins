@@ -197,7 +197,7 @@ fn parametric_generality_is_a_proof_not_a_bounded_check() {
     assert_eq!(s["guarantee"], json!("無界の証明"));
 }
 
-/// #477: 種類を変えるだけで、素材の申告が中身を照らさない補題（parametric-smt-lemma）に届かない。
+/// #477: 種類を変えるだけで、素材のある性質が、素材から作る義務と照らさない補題（parametric-smt-lemma）に届かない。
 #[test]
 fn parametric_generality_with_a_certificate_goes_to_lean() {
     for cert in &CERTS[1..] {

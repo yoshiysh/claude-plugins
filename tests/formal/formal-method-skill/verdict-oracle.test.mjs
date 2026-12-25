@@ -16,18 +16,28 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
 
-// 判定の関数だけを照らすので、aggregate には検査が 0 件の計画（記録の欠けが無い）と、渡す性質だけを持つ妨げの無い inventory を渡す。
+// 判定の関数だけを照らすので、aggregate には、渡す性質（p0・p1）のどれにも当たる検査と成功の記録と、渡す性質だけを持つ妨げの無い inventory がある状態空間を渡す。
 const stateDir = mkdtempSync(join(tmpdir(), 'fm-verdict-oracle-'));
 after(() => rmSync(stateDir, { recursive: true, force: true }));
-mkdirSync(join(stateDir, 'out'));
-const putContract = (kind, payload) => writeFileSync(join(stateDir, 'out', `${kind}.json`), JSON.stringify({
-  meta: { schema_version: '1', contract_kind: kind, run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' },
-  payload,
+for (const d of ['models', 'checks']) mkdirSync(join(stateDir, 'out', d), { recursive: true });
+const PROPERTY_IDS = ['p0', 'p1'];
+const putContract = (rel, contract_kind, payload) => writeFileSync(join(stateDir, 'out', rel), JSON.stringify({
+  meta: { schema_version: '1', contract_kind, run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' }, payload,
 }));
-putContract('plan', { selection: [], checks: [], sanity: [], mutations: [] });
-putContract('manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
+putContract('plan.json', 'plan', {
+  selection: [], sanity: [], mutations: [],
+  checks: PROPERTY_IDS.map((id) => ({ id: `prop-${id}`, kind: 'property', target_id: `m.${id}`, model_id: 'm', inventory_property_ids: [id], input_refs: [`q/${id}.smt2`], expected: 'unsat', tool_time_limit_seconds: 10, depends_on: [] })),
+});
+putContract('models/m.json', 'model', {
+  model_id: 'm', formalism: 'smt-lib', states: [], events: [], transitions: [], queries: [],
+  properties: PROPERTY_IDS.map((id) => ({ id: `m.${id}`, inventory_property_ids: [id], query_ref: `q/${id}.smt2` })),
+});
+for (const id of PROPERTY_IDS) {
+  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {} });
+}
+putContract('manifest.json', 'manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
 const aggregate = (input) => {
-  putContract('inventory', {
+  putContract('inventory.json', 'inventory', {
     elements: [], external_dependencies: [], scanned: [],
     properties: input.properties.map((p) => ({ id: p.id, source_ids: [], formalizable: p.facts.formalizable, nonformal_reason: null })),
     verifiability: input.properties.map((p) => ({ property_id: p.id, gaps: [] })),

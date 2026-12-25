@@ -50,7 +50,7 @@ impl Case {
             texts[at(name)] = json!(text);
         }
         let property = json!({
-            "id": "mp1", "query_ref": at(MAIN), "facts": facts(),
+            "id": "mp1", "inventory_property_ids": ["p1"], "query_ref": at(MAIN), "facts": facts(),
             "isabelle": { "session": "Loom_Reach", "theorem": "reach_even", "statement": STATEMENT, "files": files }
         });
         Self { property, texts }
@@ -686,12 +686,57 @@ fn facts_and_formalism_must_agree() {
     }
 }
 
+/// 無界の証明を主張する性質は、素材が無くても、どの inventory の性質の証明かを書く。
+#[test]
+fn a_claiming_property_must_name_its_inventory_properties() {
+    fn remove(p: &mut Value, key: &str) {
+        p.as_object_mut().unwrap().remove(key);
+    }
+    type Edit = fn(&mut Value);
+    let rows: [(&str, Edit, &[&str]); 5] = [
+        ("欄がある", |_| {}, &[]),
+        (
+            "欄が無い",
+            |p| remove(p, "inventory_property_ids"),
+            &["obligation-property:mp1"],
+        ),
+        (
+            "欄が空",
+            |p| p["inventory_property_ids"] = json!([]),
+            &["obligation-property:mp1"],
+        ),
+        (
+            "主張せず、欄も無い",
+            |p| {
+                remove(p, "facts");
+                remove(p, "inventory_property_ids");
+            },
+            &[],
+        ),
+        // 素材の申告を直してから照らす
+        (
+            "素材を読めず、欄も無い",
+            |p| {
+                remove(&mut p["facts"], "certificate");
+                remove(p, "inventory_property_ids");
+            },
+            &["certificate-unreadable:mp1"],
+        ),
+    ];
+    for (label, edit, want) in rows {
+        let case = Case::edit(|p, _| edit(p));
+        assert_eq!(keys("check-model", &case.model_input()), want, "{label}");
+    }
+}
+
 #[test]
 fn a_duplicated_property_id_is_reported_once_in_every_formalism() {
     for formalism in ["isabelle-hol", "lean4", "smt-lib", "tla+"] {
         let mut case = Case::new();
-        // 手法との食い違いを混ぜない
-        case.property.as_object_mut().unwrap().remove("facts");
+        // 手法との食い違いを混ぜない。無界の証明を主張しないので、どの性質の証明かも要らない
+        let property = case.property.as_object_mut().unwrap();
+        property.remove("facts");
+        property.remove("inventory_property_ids");
         match formalism {
             "smt-lib" => {
                 case.property["query_ref"] = json!("q/p.smt2");

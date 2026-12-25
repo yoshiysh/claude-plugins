@@ -34,7 +34,7 @@ ALL="TypeOK NoCrossAdapter AllRecorded UnavailIsUnrun UnavailHasReason UnavailSt
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
-for w in W_Unavail W_Ran W_Stop W_Complete W_Verified W_IsabelleProved W_LeanProved W_TlcRan W_Viol W_MutationDetected W_MutationMissed W_CandidateProved W_CandidateFailed W_CandidateVacuous W_Garbled W_NoProof W_Limit W_Skip W_IsabelleSkip W_Reject W_Halted W_ExcludedDone; do
+for w in W_Unavail W_Ran W_Stop W_Complete W_Verified W_IsabelleProved W_LeanProved W_TlcRan W_Viol W_MutationDetected W_MutationMissed W_CandidateProved W_CandidateFailed W_CandidateVacuous W_LemmaVacuous W_LemmaRefuted W_Garbled W_NoProof W_Limit W_Skip W_IsabelleSkip W_Reject W_Halted W_ExcludedDone; do
   run "witness-$w" none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done

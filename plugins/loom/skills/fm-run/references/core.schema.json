@@ -1488,7 +1488,7 @@
       "description": "check-det サブコマンドの入力",
       "type": "object",
       "properties": {
-        "checks": { "description": "検査ごとに id・kind・end。証明する検査（isabelle・lean、ポテンシャルの候補の z3）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
+        "checks": { "description": "検査ごとに id・kind・end。証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）は記録の proof と evidence_paths も渡す。proof を渡した検査の出力に proof_result・return_to（直す段と流し直す手順。proved と、反例のある proof_failed では null）が、evidence_paths を渡した検査の出力に evidence_paths が付く", "type": "array", "items": {} },
         "inventories": { "type": "array", "items": {} },
         "nonformal": { "type": "array", "items": {} },
         "models": { "type": "array", "items": {} },
@@ -1540,13 +1540,14 @@
     "AggregateOutput": {
       "description": "aggregate サブコマンドの出力。properties[].detection は、変異で確かめた検出能力 {status, mutation_ids}（status は 検出を確認・検出せず・検出能力未確認、mutation_ids は計画の順）。入力の check_verdicts が空の性質は、記録によらず 検出能力未確認。計画が無いか照らせなければ null",
       "type": "object",
-      "required": ["status", "unmet", "properties", "missing_checks", "unproved_certificates", "verifiability"],
+      "required": ["status", "unmet", "properties", "missing_checks", "unproved_certificates", "unchecked_properties", "verifiability"],
       "properties": {
         "status": { "type": "string", "enum": ["完了", "停止"] },
         "unmet": { "type": "array", "items": { "type": "string" } },
         "properties": { "type": "array", "items": {} },
         "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
-        "unproved_certificates": { "description": "証明の素材を主張するのに、今の入力で証明した検査が揃わず、渡された判定によらず検証の成功にしなかった性質の id（入力の順）。検証器が無い・上限に達して流せなかったときも載る。run-checks を流し直しても残るなら、計画かモデルの直しが要る。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
+        "unproved_certificates": { "description": "無界の証明を主張するのに、今の入力で証明した検査が揃わず、渡された判定によらず検証の成功にしなかった性質の id（入力の順）。検証器が無い・上限に達して流せなかったときも載る。run-checks を流し直しても残るなら、計画かモデルの直しが要る。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
+        "unchecked_properties": { "description": "当たる検査（計画の kind: property の検査で、inventory_property_ids にその性質があり、対象のモデルの性質が out/models にあり、その性質に inventory_property_ids の欄があれば同じ性質を含むもの）が計画に無いので、渡された 成功 を数えなかった性質の id（入力の順）。直すのは計画かモデル。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
         "verifiability": { "description": "検証を妨げる構造と、抜けた性質。null は out/inventory.json か out/manifest.json を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/PropertyDiagnosis" } }] }
       },
       "additionalProperties": false
@@ -1719,7 +1720,7 @@
       "additionalProperties": false
     },
     "ProofResult": {
-      "description": "証明する検査（isabelle・lean、ポテンシャルの候補の z3）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、vacuous_premise は前提が決して成り立たず何も示していない義務があること（ポテンシャルの候補だけ）、no_evidence は証明の根拠が無いか読めないこと",
+      "description": "証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）の結果の内訳。proved だけが verdict の成功になる。stale_input は確定後に変わった入力、stale_result は今回の実行・入力のものでない結果、proof_failed は証明の失敗（補題では、反例があること）、vacuous_premise は前提が決して成り立たず何も示していないこと（z3 だけ）、no_evidence は証明の根拠が無いか読めないこと",
       "enum": [
         "proved", "theorem_missing", "statement_mismatch", "proof_omitted", "oracle_used", "axiom_added",
         "stale_input", "stale_result", "invalid_target", "unsupported_syntax", "proof_failed", "vacuous_premise",
@@ -1727,7 +1728,7 @@
       ]
     },
     "ProofReport": {
-      "description": "証明する検査（isabelle・lean、ポテンシャルの候補の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。ポテンシャルの候補の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem・statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
+      "description": "証明する検査（isabelle・lean、ポテンシャルの候補と補題の z3）が対象・入力・結果を結び付ける記録。実行のログは evidence_paths。target_digest は対象と全ての入力の digest の指紋で、検証器を起こす前に拒んだ検査では null。z3 の検査は、z3 を起動しなかったときこの記録を持たない（記録の proof が null）。session は isabelle だけ、theorem・statement は isabelle・lean だけが持つ。ポテンシャルの候補の検査では、成り立たない義務や前提の空の義務の名前を detail に書く",
       "type": "object",
       "required": ["result", "detail", "session", "theorem", "statement", "target_digest", "tool_version", "receipt"],
       "properties": {

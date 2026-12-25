@@ -348,7 +348,7 @@ pub(crate) fn require_verifiable_plan(
     let mut named_targets = BTreeSet::new();
     let mut unresolved = Vec::new();
     for EvaluatedCheck { item, .. } in checks {
-        let ids = models.checked_properties(item);
+        let ids = models.mentioned_properties(item);
         if ids.is_empty() {
             unresolved.push(item);
         } else {

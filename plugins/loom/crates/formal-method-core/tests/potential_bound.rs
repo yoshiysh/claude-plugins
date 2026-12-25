@@ -203,13 +203,35 @@ fn a_claiming_property_must_name_its_inventory_properties() {
     }
 
     let lean = LeanStage::new("potential-lean-ids", vec![Example::proved("goal")]);
-    let mut model = lean.model();
-    property(&mut model)["facts"] = lean_facts();
-    let named = check_model(&model, lean.texts());
-    assert_eq!(named["ok"], json!(true), "{named}");
-    remove(property(&mut model), "inventory_property_ids");
-    let unnamed = check_model(&model, lean.texts());
-    assert_eq!(defect_keys(&unnamed), ["obligation-property:goal"]);
+    let general = edited(lean_facts(), |f| {
+        f["kind"] = json!("parametric_generality");
+        f["certificate"] = json!("none");
+    });
+    let unreadable = edited(general.clone(), |f| remove(f, "certificate"));
+    // 素材の申告を読めない性質は、それを直してから照らす
+    for (label, facts, when_named, when_unnamed) in [
+        ("素材", lean_facts(), None, "obligation-property:goal"),
+        (
+            "素材の無い一般性",
+            general,
+            None,
+            "obligation-property:goal",
+        ),
+        (
+            "読めない素材",
+            unreadable,
+            Some("certificate-unreadable:goal"),
+            "certificate-unreadable:goal",
+        ),
+    ] {
+        let mut model = lean.model();
+        property(&mut model)["facts"] = facts;
+        let named = defect_keys(&check_model(&model, lean.texts()));
+        assert_eq!(named, Vec::from_iter(when_named), "{label}");
+        remove(property(&mut model), "inventory_property_ids");
+        let unnamed = defect_keys(&check_model(&model, lean.texts()));
+        assert_eq!(unnamed, [when_unnamed], "{label}");
+    }
 }
 
 /// `certificate` の読めない `facts`。素材の主張とみなすが、直すのは申告の書き方で、義務の形ではない。
@@ -1423,21 +1445,15 @@ fn run_checks_blames_the_unreadable_certificate() {
     }
 }
 
-/// 素材を主張しない性質と、素材の無い一般性の補題は、今までどおり検証済みになる。
+/// 証明を主張しない性質は、今までどおり検証済みになる。補題は unverified_success.rs が見る。
 #[test]
 fn a_property_without_a_claim_is_verified_as_before() {
-    let lemma = edited(no_claim("p1"), |s| {
-        s["facts"]["kind"] = json!("parametric_generality");
-        s["chosen"]["guarantee"] = json!("無界の証明");
-        s["chosen"]["reason_code"] = json!("parametric-smt-lemma");
+    let selection = no_claim("p1");
+    let model = edited(silent_model(), |m| {
+        property(m)["facts"] = selection["facts"].clone();
     });
-    for (label, selection) in [("範囲を限った検査", no_claim("p1")), ("補題", lemma)] {
-        let model = edited(silent_model(), |m| {
-            property(m)["facts"] = selection["facts"].clone();
-        });
-        let (s, _) = unchecked("potential-plain", &model, UNRELATED, selection);
-        s.assert_verified(label, &["p1"]);
-    }
+    let (s, _) = unchecked("potential-plain", &model, UNRELATED, selection);
+    s.assert_verified("範囲を限った検査", &["p1"]);
 }
 
 /// 種類を `parametric_generality` に変えるだけで、素材の申告が補題の `無界の証明` に届かない。
