@@ -201,7 +201,7 @@ audit と design の SKILL.md は、goal の契約が `stateDir` に無ければ
 - 判断：振る舞いの指摘の再現も verify が持つ。audit は対象を変えず何も生成しない仕組みのままにし、実行の権限を verify だけに置く。
 - 判断：同じ理由で、固定した argv の実行は全て verify の scripts に集める（check・テスト・測定と、変異を当てたテスト。実装の前にテストを流すのも verify の呼び出しで、今の check と同じ機械の実行）。判断を伴う実行の役も verify の実行役だけにする。argv は check・テスト・測定のどれも、利用者が run の始めに loom に固定し、loom が verify に渡す。単独で呼ぶときは利用者が直接渡す。役にコマンドを組み立てさせない（[skill-design-patterns](skill-design-patterns.md) の、人間が固定した argv だけを shell なしで流す規則）。基準の合否は、この固定した argv の実行の結果で決める。
 - 判断：update で goal に再現か数値の基準があれば、設計の前の verify で（loom-playbook.md で改めた: `analyze` の段に移す。[生成物と照らす先](loom-playbook.md#生成物と照らす先)）、実行役が症状を起こして示し、scripts が固定した測定の argv で数値の基準値を測り、実行役がそれを吟味して、verify の status（`numeric` の行）に置く（決定 6）。design への基準値の受け渡しは未実装で、後続で決める（今の design が読むのは再現の証拠だけ）。create では測る今の実装も起こす症状も無いので、設計の前の verify を置かない（#328）。数値の基準は利用者が run の始めに `--measure`（基準の id・測定の argv・回数の JSON）で固定し、goal に数値の基準があるのに `--measure` が無い（または基準の一部しか無い）ときは、loom の `expand-todo` が拒む。症状は、起こすための手を試し尽くしても起きなければ、run を終えて利用者に返し、complete にしない（決定 5）。基準値の吟味が判断不能でも止めない。今の goal の版の基準側の行が無ければ、`analyze` の指摘にする。示した症状は test の役が失敗する再現のテストに書き、verify の scripts が利用者の固定したテストの argv で修正の前と後に流す。再現の基準は、同じテストが前に落ちて後に通ることで合格にする。argv は固定したままで、scripts は argv に path を足さず、流した結果の中から再現のテストの結果を、test の契約の path つきの指紋で照らして読む。実装の前の赤の記録と実装の後の緑の記録は、段の記録として verify が書き、loom が照らす（#328。[再現のテスト](../../plugins/loom/skills/test/references/design.md#再現のテスト328)）。数値は測定と統計と判定（改善・悪化・差なし・判断不能の閉じた集合）を scripts、吟味を実行役が行い、実装の後は今の実装の指紋の行が合格（閾値に当たらない・吟味が sound・悪化でない）でなければ合格に数えない。閾値に当たる・悪化は `impl` の指摘として段の設計へ戻し、判断不能は止めずに開示する。形式モデル `tests/formal/loom-numeric/` が表すのは段の `full` の流れだけで、変更前の測定は含まない。テストの検出力の判定（落ちた理由と変異の選び方）は実装の後の実行役が行う。実装の前のテストの実行も同じく、流した結果から各テストの結果を test の契約の指紋で照らして読み、その照らし方は [#326](../../plugins/loom/skills/verify/references/design.md#テストの検出力326) で決める。細部は再現が #328、数値が [#329](../../plugins/loom/skills/verify/references/design.md#数値の判定329)、検出力が [#326](../../plugins/loom/skills/verify/references/design.md#テストの検出力326)。
-- pstack：生成物は一度通しで実行し、後片付けの後も証拠が残ることまで確かめて納品する（出典 `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md`）。これを create・update の完了の条件にする（段 `impl` の `full` は通しの実行を流さない。[loom の詳細設計](../../plugins/loom/skills/loom/references/design.md) の既知の制約）。
+- pstack：生成物は一度通しで実行し、後片付けの後も証拠が残ることまで確かめて納品する（出典 `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md`）。これは単体の `verify` で行い、loom の通しの流れでは完了の条件にしない（[loom の詳細設計](../../plugins/loom/skills/loom/references/design.md) の既知の制約）。
 
 ### スキル audit
 
@@ -484,7 +484,7 @@ loom は兄弟の台帳へ書かない（INV-1）。受け渡しは、兄弟の�
 
 | 流れ | 今 | loom | 差の理由 |
 |---|---|---|---|
-| create・update | build の照合役 1 体 ＋ 設計・テスト・実装の役 ＋ 検査（段ごとに多くて 6 体）＋ 振り返り 3 体（振り返るごと） | goal 1 体 ＋ 同じ ＋ 同じ ＋ probe 3 体 ＋ verify の実行役 2 体 | ＋2 体。通しの実行（実装の後）と、振る舞いの指摘の再現（実装の検査の後）に 1 体ずつ。照合役が goal に、振り返りの 3 役が probe に移るのは差にならない（loom-playbook.md で改めた: retro は run の中で呼ばないので probe 3 体は数えない。振り返りが要れば利用者が retro を呼び、probe の 3 体が足される。[retro](loom-playbook.md#retro)） |
+| create・update | build の照合役 1 体 ＋ 設計・テスト・実装の役 ＋ 検査（段ごとに多くて 6 体）＋ 振り返り 3 体（振り返るごと） | goal 1 体 ＋ 同じ ＋ 同じ ＋ probe 3 体 ＋ verify の実行役 2 体 | ＋2 体。通しの実行（実装の後）と、振る舞いの指摘の再現（実装の検査の後）に 1 体ずつ。照合役が goal に、振り返りの 3 役が probe に移るのは差にならない（loom-playbook.md で改めた: 通しの実行は流れの中で行わず、単体の `verify` で行う。retro は run の中で呼ばないので probe 3 体は数えない。振り返りが要れば利用者が retro を呼び、probe の 3 体が足される。[retro](loom-playbook.md#retro)） |
 | review | build の review は照合役 1 体 ＋ 検査 6 体 ＋ 振り返り 3 体 | goal 1 体 ＋ audit 6 体 ＋ verify の実行役 1 体（振る舞いの指摘があるときだけ）＋ probe 3 体 | 振る舞いの指摘があれば ＋1 体（loom-playbook.md で改めた: retro は run の中で呼ばないので probe 3 体は数えない。振り返りが要れば利用者が retro を呼び、probe の 3 体が足される。[retro](loom-playbook.md#retro)） |
 | 検査だけ | coverage-audit を単独で呼ぶと、計画役が照合を兼ねて 6 体 ＋ 振り返り 1 体 | goal 1 体 ＋ audit 6 体 | 合計は同じ。照合が計画役から goal の 1 体へ分かれ、振り返りが外れる。振り返りが要れば retro を呼び、probe の 3 体が足される |
 
@@ -519,7 +519,7 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 敵対役が変更を壊そうとし、実行で示した指摘だけが残る | audit の指摘の形、loom の受理、verify（[スキル verify](#スキル-verify)） | `skills/interrogate/SKILL.md` |
 | 判断ログ（1 判断 1 行、根拠はポインタ、追記だけ、transcript と照合） | ledger（[スキル ledger](#スキル-ledger)） | `skills/show-me-your-work/SKILL.md` |
 | 同じ前提の直しが 2 つ以上同じ関門で落ちたら、次の直しの前に前提を 1 文に書いて確かめる | run の中の手段の切り替え（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。規約の側は agent-work の [反復を収束させる](../guidelines/agent-work.md#反復を収束させる) の具体化（S11） | `skills/principle-attack-the-premise/SKILL.md` |
-| 生成した検証スキルは一度通しで実行し、後片付けの後も証拠が残ることまで確かめて渡す。出力は代理の指標でなく現物で確かめる | verify と、create・update の完了の条件 | `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md` |
+| 生成した検証スキルは一度通しで実行し、後片付けの後も証拠が残ることまで確かめて渡す。出力は代理の指標でなく現物で確かめる | verify（単体。loom の通しの流れでは完了の条件にしない） | `skills/create-verification-skill/SKILL.md` の 4 節、`skills/principle-prove-it-works/SKILL.md` |
 | スキルの編集を実験として扱う（ブラインドの比較、評価だと分かる名前を伏せる、遵守は transcript で判定、事前登録・対照群・除去比較） | skill-creator-best-practices（S11）。loom のスキルではない。別の提供元の審判モデルを使う部分は既定にしない（下の「取り込まないもの」の別の提供元のモデルの行） | `skills/poteto-mode/playbooks/eval.md` |
 | 繰り返す誤りの類を、構造 > 型（書けなければ直し方を名指す lint）> テスト > 文書の順に高い所で止め、新しい検査は過去の実際の誤りで落ちることを示す。決め手の事実に深掘りが要ったなら、最初の一目で見えたはずの安い常時信号を提案する | 正本は [配置の原則](skill-design-patterns.md#配置の原則) と [機械で確かめる](skill-design-patterns.md#機械で確かめる) で、agent-work の [設計・実装・レビューを進める](../guidelines/agent-work.md#設計実装レビューを進める) はそれを参照してスキル以外の作業に当てる（S11）。loom では [結合の禁止と不変条件](#結合の禁止と不変条件) の完了の条件と、retro の再発を止める提案（中身は probe の役、載せ方は scripts。#332） | `skills/correct/SKILL.md`、`skills/principle-encode-lessons-in-structure/SKILL.md`、`skills/principle-fix-root-causes/SKILL.md` |
 | principle は「いつ使うか」の索引を読み、当てはまる leaf の本文を読んでから使う。読んだ leaf だけを挙げ、変わった判断と対にする | audit の計画役の観点の種（原則を選ぶのは計画役、索引の組み立てと読んでいない原則の拒否は scripts。[スキル audit](#スキル-audit)、#333） | `skills/poteto-mode/SKILL.md` の Non-negotiables と Principles |
@@ -550,14 +550,14 @@ verify の実行役は、独立のための分割でなく、生成物を実行�
 | 知見 | loom の判断 | 理由 |
 |---|---|---|
 | 実行で示した指摘だけが残る | 必須の欠陥に数える条件を、振る舞いの主張に限る。文書の食い違いは引用か手順で示せば数える。実行は audit でなく verify が担う | 文書に実行の対象は無く、引用と手順が文書で取れる最も強い根拠になる。audit は対象を変えない（[スキル audit](#スキル-audit)） |
-| 生成した検証スキルを通しで実行する | 検証スキルに限らず、create・update の全ての成果物に当てる | prove-it-works が全ての出力に現物での確認を求めるため |
+| 生成した検証スキルを通しで実行する | 検証スキルに限らず、どの成果物にも当てる。行うのは単体の `verify` で、loom の通しの流れでは完了の条件にしない | prove-it-works が全ての出力に現物での確認を求めるため |
 | 判断ログ | 人の監査に加えて、retro が振り返りの事実として使う（未決 2 の決定）。retro が読むのは `log.tsv` でなく、同じ判断を載せた各スキルの status の出来事 | 司令塔の判断の誤り（mode の選び違いなど。loom-playbook.md で改めた: playbook の選び違いと外した段）を振り返りの対象にするため。`log.tsv` を読ませないのは、スキルどうしのデータを契約ファイルに限る INV-4 を保つため（[スキル ledger](#スキル-ledger)） |
 | 誤りの類を高い所で止める | retro は再発を止める先を、提案として自分の報告に載せるだけで、当てない（[retro](loom-playbook.md#retro)） | lint・型・構造の追加は依頼の目標の外の作業で、範囲を固定する規約（[目的と範囲を固定する](../guidelines/agent-work.md#目的と範囲を固定する)）により利用者が決める |
 | principle の索引 | 常に読むのでなく audit の計画役に観点の種として渡し、集合を対象の repo によらない設計の原則 11 に限る（未決 1 の決定） | loom は他の repo も対象にし、その repo の規約を種にできないため（[スキル audit](#スキル-audit)） |
 | 失敗するテストを先に流す | 安いテストの道がある不具合に限らず、test が書く全てのテストに検出力を確かめる | このリポジトリの規則（[skill-design-patterns](skill-design-patterns.md) の、新しい検査は過去の誤りか変異で落ちることを入れる前に示す）。loom のテストは設計から実装より先に書くので、道の安さで分けない |
 | 落ちた理由を直す前に確かめる | 落ちた理由が意図どおりかの判定を、実装の前でなく実装の後の verify の実行役が行う | テストを書いた役に自分のテストを判定させず（生成と検証の分離）、実装の前に役を 1 体足さない（起動数）。代わりに、理由の違う落ち方は実装の後まで見つからず、テストの欠陥（`defect`）なら、そこで初めて止まる。loom-playbook.md で改めた: 落ちた理由は `test` の段で実装の前に確かめ、欠陥はその段の設計へ戻す（[生成物と照らす先](loom-playbook.md#生成物と照らす先)、[差し戻し](loom-playbook.md#差し戻し)） |
 | 振る舞いを壊す編集で落ちるか | 想像の編集で判定するのでなく、変異を実際に当ててテストを流す | 同じリポジトリの規則（変異で落ちることを示す）に合わせ、判定を静的にするため |
-| 不具合は自分で再現する | 起こすための手を試し尽くしても再現しなければ、needs_input で止め、未再現の証拠と試したことを添えて利用者に判断を返す。complete にしない。一次は届かない具体的な理由があるときだけ利用者に頼むとし、理由を言えないうちは押し続ける | 決定 5。loom は上限の中で止まるので、押し続ける一次の形を取らず（下の「停滞は止まる理由にならない」）、止まるときは完了と宣言しない（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)） |
+| 不具合は自分で再現する | 起こすための手を試し尽くしても、実行した記録つきで再現しなければ、目標の誤りの指摘にして run を `failed` で終え、試したことを添えて利用者へ返す。complete にしない。一次は届かない具体的な理由があるときだけ利用者に頼むとし、理由を言えないうちは押し続ける | 決定 5。loom は上限の中で止まるので、押し続ける一次の形を取らず（下の「停滞は止まる理由にならない」）、止まるときは完了と宣言しない（[反復を収束させる](../guidelines/agent-work.md#反復を収束させる)） |
 | 直した後は同じ再現が同じ面で通る | 実行役が起こして示した症状を test の役が失敗する再現のテストに書き、修正より先に入れる。verify の scripts が、利用者の固定したテストの argv で修正の前と後に同じテストを流し、前に落ちて後に通ることを合格にする | 基準の合否は人が固定した argv の実行で決め、役にコマンドを組み立てさせない規則（[skill-design-patterns](skill-design-patterns.md)）と、前と後を同じ argv と同じテストの指紋で流すため。順は一次の「失敗する再現を修正より先に」（bug-fix の 5 節、tdd）と同じ。代わりに、テストが元の面（利用者の経路）まで届くかは test の役の判断に残り、その照らし方は #328 で決める |
 | unit・live・perf の全ての欄で検証する | 基準に閉集合の種類（[スキル goal](#スキル-goal)）を持たせ、数値の基準は goal にその種類の基準があるときだけ置く | 依頼の全てが性能を問うわけではなく、全ての基準に perf を求めると、測る対象の無い基準と測り方の無い基準ができる。種類を閉集合にすると、後段が何を確かめるかを機械で読める（#325） |
 | 前例の無い構造上の判断では 2〜3 の試作を並べて比べる | 同じ方式設計の役が、文書で異なる 2 案を描いて比べる形に縮め、試作は作らない | 方式設計は実行しない段で、実行は verify に置く。案ごとの試作と並走は起動を増やす |

@@ -43,7 +43,7 @@
   - `next --state <stateDir>`: 次の手か停止を返す。終わった run（`complete`・`failed`・`cancelled`）の後は `ended: true` と同じ停止を返し、何も記録しない。続けるのは `expand-todo`。
   - `config --state <stateDir> --max-agents-total <N>`: 上限を変える。終わった run の停止の記録は変えない。
   - `status --state <stateDir>`: 全体の状態を返す。台帳を読めなければ拒む。
-  - run の記録か台帳を読み書きできないと、`status` を除く命令は `blocked`（`run_record_failed`・`run_ref_missing`・`run_ref_broken`・`ledger_load`）を返す。JSON として読めるが形式が合わない台帳は、終了状態 2 で拒む。
+  - run の記録か台帳を読み書きできないと、`status` を除く命令は `blocked`（`run_record_failed`・`run_ref_missing`・`run_ref_broken`・`ledger_load`）を返す。`ledger_load` は、台帳が無い・JSON として読めない・全スキル共通の枠に合わない・mode で始めた台帳のとき。loom だけの欄の形が合わない台帳は、終了状態 2 で拒む。
 - 手の確定と子の停止（`next`。規則は stage-driver.mjs の `settlingRows`・`haltedHand`）:
   - `next` は、手を担うスキルの全てが、その手の間に `complete` で終え、今の status も `complete` のときだけ手を確定する。手を担うスキルは、goal の手では開始の行の `skill:`、段の手では段の data から決まる。別のスキルの `complete`、止まった子、やり直し中の子（status の `stopped` が null）では確定しない。loom の機械検査と `probe` の手は `record-hand` だけが確定する。
   - 開いている手を担うスキルがその手の間に `complete` 以外で止まったままなら、`next` は手を返さず停止を返す。停止の種類は、子の `needs_input`・`limit` はそのまま、ほかは `blocked`（`haltStop`）で、`halted_skill`・`questions` と手の位置（`stage`・`entry`・`round`・`hand`・`subject`）を添える。`audit` は手の `phase`（`<stage>-h<hand>`）の status だけを見る。

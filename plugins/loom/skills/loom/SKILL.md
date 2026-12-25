@@ -113,7 +113,7 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 - ほかの `cause` の `blocked`：「報告」の形で報告し、`actions` の `answer_with` のとおり続ける。
 - `blocked`（`cause` が `run_record_failed`・`run_ref_missing`・`run_ref_broken`・`ledger_load`）：run の記録か台帳を読み書きできないので、次の手に進まない。この返り値は `report` を持たない。
   - `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）：記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。
-  - `ledger_load`（台帳が無い・JSON として読めない）：元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。書き戻せなければ `reasons` の案内に従う。
+  - `ledger_load`（台帳が無い・読めない・この版では続けられない形）：壊れた台帳を元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。それ以外は `reasons` の案内に従う。
 - `complete`・`failed`・`cancelled`：その run は終わった。その後の `CLI next` は `ended: true` と同じ停止を返すだけで、何も記録しない。同じ stateDir で続けるなら `CLI expand-todo` で新しい run を始める。goal を直すなら、新しい stateDir で始める。
 
 ## playbook の run で決まらないこと

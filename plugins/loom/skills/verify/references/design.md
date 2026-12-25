@@ -150,7 +150,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | `after`（#327） | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null }] }`。実装の後に固定のファイルを 1 つずつ流した結果（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 
 - `before.tests_hash` は実行に使った test の契約の `tests_hash` の和（path の順）。今の test の契約の和と違えば、次の `before` で流し直す。
-- `before.results[].hash` は流したときのそのファイルの hash。実装が始まった後は実装の前の実行をし直さないので、test の差し戻しでファイルが変わっても古い結果が残る。読む側（段の記録、実行役の `reasons`）は、`hash` が今の test の契約のそのファイルの hash と同じ結果だけを数える。
+- `before.results[].hash` は流したときのそのファイルの hash。次に `before`（段では `stage-before`）を流すまでは、test の差し戻しでファイルが変わっても古い結果が残る。読む側（段の記録、実行役の `reasons`）は、`hash` が今の test の契約のそのファイルの hash と同じ結果だけを数える。
 - `ok` は、`before.pins` に無いファイルでは `code !== 0`、`before.pins` にある #327 の固定のファイルでは `code === 0` と同じ（どちらも `code: null` なら null）。期待を持つのは verify で、読む側が期待を導き直さないように欄で渡す。`before.pins` はその `before` を流したときの設計の `pins` の和で、行の期待と `before` の新しさを決める。
 - `mutants.key` は流したときの `impl_key`。今の `checks.key`・`e2e.key` と同じく、実装が変わったら古い。
 - 落ちた理由の判定は実装の前の結果に付ける（`before.results[].reason`）。判定するのは実装の後だが、判定の対象は実装の前のログで、そのファイルが変わらない限り実装が変わっても有効なため。
