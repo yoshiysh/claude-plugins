@@ -2,10 +2,12 @@
 //! 内部モジュールの単体テストは各 `src/*.rs` の `#[cfg(test)]` に置き、ここでは実行体のみを呼ぶ。
 mod common;
 
+#[cfg(unix)]
+use common::executable::write_executable;
 use common::{assert_conforms, assert_input_error_value, call};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -19,15 +21,6 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn write_executable_script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, body).unwrap();
-    let mut perms = fs::metadata(path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).unwrap();
-}
-
-#[cfg(unix)]
 #[test]
 fn run_checks_executes_plan_composition_mutations_ablation_and_reuses() {
     let dir = temp_dir("e2e");
@@ -38,7 +31,7 @@ fn run_checks_executes_plan_composition_mutations_ablation_and_reuses() {
     // - -version → "Z3 version 4.13.3 - 64 bit"
     // - query の内容と -model 引数に応じて unsat / sat(+model) を返す
     let fake_z3 = dir.join("fake-z3.sh");
-    write_executable_script(
+    write_executable(
         &fake_z3,
         r#"#!/bin/sh
 WITH_MODEL=0
@@ -396,7 +389,7 @@ fn a_z3_record_is_fresh_until_its_model_changes() {
     let dir = temp_dir("status");
     fs::create_dir_all(dir.join("out/models")).unwrap();
     let z3 = dir.join("fake-z3.sh");
-    write_executable_script(
+    write_executable(
         &z3,
         "#!/bin/sh\n[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\necho unsat\n",
     );
@@ -486,7 +479,7 @@ fn z3_plan(
     let dir = temp_dir(prefix);
     fs::create_dir_all(dir.join("out")).unwrap();
     let z3 = dir.join("fake-z3.sh");
-    write_executable_script(
+    write_executable(
         &z3,
         r#"#!/bin/sh
 [ "$1" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }

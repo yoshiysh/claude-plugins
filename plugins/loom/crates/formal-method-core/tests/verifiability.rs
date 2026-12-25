@@ -546,8 +546,8 @@ fn check_verifiability_rejects_a_state_it_cannot_read() {
 #[cfg(unix)]
 mod gate {
     use super::*;
+    use common::executable::write_executable;
     use common::run;
-    use std::os::unix::fs::PermissionsExt;
 
     /// c1 が p1、c2 が p2 を確かめる計画と、起動しただけで（`-version` でも）印を残す偽の z3。
     fn runnable() -> PathBuf {
@@ -558,8 +558,7 @@ mod gate {
             dir.join("z3-runs").display()
         );
         let z3 = dir.join("fake-z3.sh");
-        fs::write(&z3, script).unwrap();
-        fs::set_permissions(&z3, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&z3, &script);
         let mut properties = Vec::new();
         let mut checks = Vec::new();
         for (c, mp, p) in [("c1", "mp1", "p1"), ("c2", "mp2", "p2")] {

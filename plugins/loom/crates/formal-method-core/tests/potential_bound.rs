@@ -6,6 +6,7 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
+use common::executable::write_executable;
 use common::isabelle::{Case, fake as fake_isabelle};
 use common::lean::{Example, Stage as LeanStage};
 use common::tlc::fake_tlc_env;
@@ -16,7 +17,6 @@ use potential::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// 手数の上界の右辺と、それを 1 小さくしたもの。
@@ -1507,8 +1507,8 @@ fn a_tlc_success_does_not_prove_a_claim() {
     let reply = format!(
         "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -version ] && {{ echo 'openjdk version \"17.0.9\" 2023-10-17' >&2; exit 0; }}; done\n/bin/cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'\n"
     );
-    s.put("bin/java", &reply);
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(s.dir.join("bin")).unwrap();
+    write_executable(&java, &reply);
     s.put("tla2tools.jar", "PK");
     s.run_with(&fake_tlc_env(&java, &s.dir.join("tla2tools.jar")));
     assert_eq!(s.record("c1")["verdict"], json!("成功"));

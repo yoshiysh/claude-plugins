@@ -2075,8 +2075,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 mod tests {
     use super::*;
     use crate::adapter_z3::Z3Adapter;
+    use crate::executable::write_executable;
     use crate::solver::{FirstLine, MemoryLimitHit, Witness, WitnessAssert};
-    use std::os::unix::fs::PermissionsExt;
 
     /// 終了コード 3 をメモリの枯渇として返すほかは z3 と同じ adapter。
     struct ExhaustedZ3;
@@ -2154,8 +2154,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fm-memory-records-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("exhausted.sh");
-        fs::write(&tool, "#!/bin/sh\nexit 3\n").unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&tool, "#!/bin/sh\nexit 3\n");
         let abort_flag = Arc::new(AtomicBool::new(false));
         let ctx = ToolExecCtx {
             executable: &tool,
@@ -2204,8 +2203,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("premise.sh");
         let script = "#!/bin/sh\ncase \"$(cat)\" in *body*) echo unsat && exit 0 ;; esac\nexit 3\n";
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&tool, script);
         let obligations = obligations::Obligations {
             query: "; body\n".into(),
             each: vec![obligations::Obligation {

@@ -1,4 +1,5 @@
 //! Isabelle の検査の補助: 計画とモデルの契約、結果ファイルを書く偽の isabelle、PATH の実物の isabelle。
+use super::executable::write_executable;
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -61,9 +62,7 @@ impl Case {
 }
 
 pub fn script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// 偽の isabelle。`version` に答え、`build` では渡された環境と session を確かめてから `then` を実行する。
