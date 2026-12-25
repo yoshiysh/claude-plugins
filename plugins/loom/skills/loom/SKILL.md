@@ -136,7 +136,7 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 `impl` の手 4 の `full` は、verify の `stage-full` に、手の `verify` の定義（`checks` の各 argv を `--check`、`test`・`measure` は `null` でなければ `--test`・`--measure`）を全て渡して流す。`next` を `complete` まで回し、`write-findings --check full` で記録する。定義か、照らした後のファイルが違うと手は確定しない。その時は同じ手の定義で `stage-full` から流し直す。
 
-依存と分離のテスト（`out/implement/status.json` の `boundary_test`）は `full` が流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないならこの命令を足すと伝える。
+依存と分離のテスト（`out/implement/status.json` の `boundary_test`）は `full` が流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないなら `node --test <path>` を CI に足すと伝える。
 
 最後の段の手 4 の最後の `goal_coverage` は、goal の項目が満たされたかを loom が計算する。次のとおり流す。
 

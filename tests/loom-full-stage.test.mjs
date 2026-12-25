@@ -110,13 +110,15 @@ const FAILS = {
   '数値の基準が未達だ': { run: measured, hands: { impls: app('export const ms = 300\n') } },
 }
 for (const [name, { run, hands, says = '' }] of Object.entries(FAILS)) {
-  test(`${name}と、runner を起動せずに impl の指摘になり、周 2 の手 1 に差し戻る`, async (t) => {
+  test(`${name}と、runner を起動せずに impl の指摘になり、周 2 の手 1 に差し戻る。同じ実装で流し直しても指摘の文は変わらない`, async (t) => {
     const s = start(t, run)
     const h = await toFull(s, hands)
     const { steps, findings } = await passFull(s, h)
     assert.equal(roles(steps), 0, JSON.stringify(steps))
     assert.ok(findings.length > 0 && findings.every((f) => f.layer === 'impl' && f.severity === 'block'), JSON.stringify(findings))
     assert.ok(JSON.stringify(findings).includes(says), JSON.stringify(findings))
+    const claims = (xs) => xs.map((f) => f.claim)
+    assert.deepEqual(claims((await passFull(s, h)).findings), claims(findings))
     record(s, h)
     const back = next(s)
     assert.deepEqual([back.stage, back.round, back.hand], ['impl', 2, 1], JSON.stringify(back))

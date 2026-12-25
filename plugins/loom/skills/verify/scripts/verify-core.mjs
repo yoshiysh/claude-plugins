@@ -863,7 +863,8 @@ export function fullFindings(L, goal) {
   if (!L.impl_key) return stop('照らす実装のファイルが設計に無い')
   if (!L.test && L.units.some((u) => u.tests.length)) return stop('単位にテストがあるのにテストの argv（--test）が無い')
   if (afterPending(L)) return stop('固定・再現のファイルの、今の実装の結果が無い（next から続ける）')
-  if (afterFailed(L)) return found(L.after_run.results.filter((r) => r.ok === false).map((r) => ({ path: r.path, claim: `固定か再現のテストが実装の後に落ちた: ${r.path}（ログ: ${r.log}）` })))
+  // ログの path は実行ごとに変わるので claim に入れない（loom が claim で同じ反例かを比べる）。
+  if (afterFailed(L)) return found(L.after_run.results.filter((r) => r.ok === false).map((r) => ({ path: r.path, claim: `固定か再現のテストが実装の後に exit ${r.code} で落ちた: ${r.path}（ログの path は out/verify/status.json の after）` })))
   if (checksPending(L)) return stop('check の、今の実装の結果が無い（next から続ける）')
   const unpassed = checksFailed(L) ? L.checks_run.results.filter((r) => r.code !== 0) : []
   const bad = unpassed.filter((r) => r.code !== NO_EXIT_CODE)
@@ -893,9 +894,12 @@ export function afterRecord(L, goal) {
     unseen: powerUnseen(L),
   }
 }
+// 渡された --test が、台帳に固定した argv と違う理由（どちらかが無いか、同じなら null）。
+export const testPinProblem = (L, test) => (L.test && test && C.canon(L.test) !== C.canon(test) ? `--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）` : null)
 // stage-full に渡された定義を台帳に置く。違う定義で得た結果は捨てる。固定した基準値の測定と違う定義は理由を返す。
 export function setStageDefinitions(L, { checks, test, measure }) {
-  if (L.test && test && C.canon(L.test) !== C.canon(test)) return `--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）`
+  const pinned = testPinProblem(L, test)
+  if (pinned) return pinned
   const now = measureSpecs(L.measure)
   const specOf = (xs, c) => C.canon(xs.find((m) => m.criterion === c) ?? null)
   const fixed = now.map((m) => m.criterion).filter((c) => L.numeric.base[c] && L.numeric.base[c].goal_version === L.goal_version && specOf(now, c) !== specOf(measure, c))

@@ -10,7 +10,7 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, NO_EXIT_CODE, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, afterRecord, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, checksOf, decide, dropPlan, experimentResultsOf, failedCaseRows, fullFindings, junitCases, ledgerProblems, measureSpecs, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  dropUnpassed, powerPending, readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, setStageDefinitions, stageOutcome, statusOf, submitE2e, submitPower, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf, withTestCheck,
+  dropUnpassed, powerPending, readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, setStageDefinitions, stageOutcome, statusOf, submitE2e, submitPower, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testPinProblem, testsHashOf, withTestCheck,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -1115,12 +1115,14 @@ function cmdSymptom(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    const differs = measure.length > 0 && C.canon(measureSpecs(L.measure)) !== C.canon(measure)
     if (L.pending) {
+      if (L.mode === 'symptom' && differs) throw fail('未回収の呼び出し（pending）が開いている間は、台帳と違う --measure を受けない（呼び出しを回収し、next を complete まで回してから渡し直す）')
       if (L.mode === 'symptom') return { ok: true, mode: 'symptom', pending: L.pending.step }
       throw fail(`未回収の呼び出し（pending）が開いているため symptom を頼めない（mode が ${L.mode}）`)
     }
     if (measure.length) {
-      if (L.measure.length && C.canon(measureSpecs(L.measure)) !== C.canon(measure)) throw fail('--measure が台帳に固定した測定の定義と違う')
+      if (L.measure.length && differs) throw fail('--measure が台帳に固定した測定の定義と違う')
       L.measure = measure
     }
     readFrom(L)
@@ -1183,7 +1185,8 @@ function cmdStageBefore(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const { L, put } = openStageLedger(H, o, 'before')
-    if (L.test && C.canon(L.test) !== C.canon(test)) throw fail(`--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）`)
+    const pinned = testPinProblem(L, test)
+    if (pinned) throw fail(pinned)
     L.test = test
     // 確かめられなかった結果を使い回すと、原因を直しても記録できないままになる。実装の前なら写しも直した repo で取り直す。
     if (beforeUnconfirmed(L)) {
