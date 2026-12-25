@@ -157,7 +157,7 @@ pub fn lean_versions() -> Vec<String> {
 
 /// `adapter` をコンテナで動かすか。
 pub fn is_containerized(adapter: &str) -> bool {
-    [ADAPTER_ISABELLE, ADAPTER_LEAN, CHECK_EVIDENCE].contains(&adapter)
+    schema::check_enum("ImageTool", adapter).is_ok()
 }
 
 /// 今の材料の image の指紋。`version` は lean の版。
