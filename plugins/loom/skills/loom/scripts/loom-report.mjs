@@ -183,7 +183,12 @@ const COMPLETION_STATE = { met: 'met', unmet: 'unmet', unverified: 'unverified',
 // 頼まれたこと（create・update と、playbook の create・fix だけ）。state の根拠は、mode では symptomState・numericAfterState・設計の covers、playbook では完了の照合。
 function askedItems(L, snap, d) {
   const stop = d.stop
-  if (snap.completion) return snap.completion.items.map(({ id, kind, text, state, detail }) => ({ id, kind, text, state: COMPLETION_STATE[state], result: detail || '判定の理由の記録が無い' }))
+  if (snap.completion) {
+    const lacking = unmeasured(snap)
+    return snap.completion.items.map(({ id, kind, text, state, detail }) => (state === 'met' && lacking.has(id)
+      ? { id, kind, text, state: 'unverified', result: `測定では確かめていない（${lacking.get(id)}）。読解の判定: ${detail}` }
+      : { id, kind, text, state: COMPLETION_STATE[state], result: detail || '判定の理由の記録が無い' }))
+  }
   if (L.mode !== 'create' && L.mode !== 'update') return []
   const g = snap.goal
   if (!g) return []
@@ -223,16 +228,26 @@ function askedItems(L, snap, d) {
   return items
 }
 
+// 実装の後の測定が合格した記録の無い数値の基準と、その理由。
+function unmeasured(snap) {
+  const { failed, inconclusive, missing } = numericAfterState(snap.goal, snap.verifyStatus)
+  return new Map([
+    ...missing.map((id) => [id, '実装の後の測定の記録が無い']),
+    ...failed.map(({ id }) => [id, '実装の後の測定が閾値を満たさないか、基準側より悪化した']),
+    ...inconclusive.map(({ id }) => [id, '実装の後の測定が判断不能']),
+  ])
+}
+
 // playbook の create・fix で、満たされたと確かめていない項目と、実行指示の結果。
 function completionLines(snap) {
   if (!snap.completion) return []
-  const unmeasured = new Set(numericAfterState(snap.goal, snap.verifyStatus).missing)
+  const lacking = unmeasured(snap)
   const { items, instructions } = snap.completion
   return [
     ...items.flatMap((x) => {
       const why = [
         ...(COMPLETION_STATE[x.state] === 'unverified' ? [`確かめていない（${x.detail}）`] : []),
-        ...(unmeasured.has(x.id) ? ['実装の後の測定の記録が無い'] : []),
+        ...(lacking.has(x.id) ? [lacking.get(x.id)] : []),
       ]
       return why.length ? [`goal の項目 ${x.id}「${x.text}」: ${why.join('。')}`] : []
     }),

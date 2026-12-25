@@ -54,6 +54,15 @@ function rewrite(s, { goal, record: over = {}, audit = [], verify = null } = {})
   put('audit', followupsFile, { ...at, check: 'llm', reproduced: [], items: audit })
   if (verify) put('verify', followupsFile, { ...at, check: 'repro', reproduced: [], items: [], ...verify })
 }
+// verify の status に、実装の後の測定の行を 1 つ置く（測定した実装の鍵は k1）。
+function putVerifyNumeric(s, row) {
+  const dir = path.join(s.state, 'out', 'verify')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
+    schema: 1, cycle: 1, agents_total: 0, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, unseen: [], events: [], calls: [],
+    mode: 'full', impl_key: 'k1', checks: { passed: true, key: 'k1', results: [] }, e2e: null, repro: [], symptom: [], numeric: [row], before: null, mutants: null, after: null,
+  }))
+}
 const followup = (key, cls, extra = {}) => ({
   key, class: cls, claim: `指摘 ${key}`, layer: 'impl', severity: 'high', path: 'app.mjs', quote: 'export const add', basis: null, cause: null, command: null, ...extra,
 })
@@ -198,7 +207,7 @@ test('unmet と undetermined が混ざれば、unmet の指摘だけで確定し
   assert.equal(next(s).round, 2)
 })
 
-test('numeric・none の unverifiable と undecided は unverified として開示して complete し、測定の無い numeric は met でも開示する', (t) => {
+test('numeric・none の unverifiable と undecided は unverified として開示して complete し、合格した測定の無い numeric は met でも unverified と開示する', (t) => {
   for (const row of [{ confirm: 'unverifiable' }, UNDECIDED]) {
     const s = setup(t, { criteria: [NONE, NUMERIC] })
     ok(record(s, toCoverage(s, { goal: { impl: { rows: { AC1: row, AC2: row } } } })))
@@ -207,11 +216,17 @@ test('numeric・none の unverifiable と undecided は unverified として開�
     assert.deepEqual(askedOf(end.report), { G1: 'met', AC1: 'unverified', AC2: 'unverified' })
     for (const id of ['AC1', 'AC2']) assert.notEqual(disclosed(end.report, id), '', `${id} を開示する: ${end.report.disclosures}`)
   }
-  const s = setup(t, { criteria: [NUMERIC] })
-  ok(record(s, toCoverage(s)))
-  const { report } = next(s)
-  assert.deepEqual(askedOf(report), { G1: 'met', AC2: 'met' })
-  assert.notEqual(disclosed(report, 'AC2'), '')
+  const after = (over) => ({ criterion: 'AC2', phase: 'after', key: 'k1', verdict: 'improved', threshold: 'met', reasons: [], unit: 'ms', base: null, after: null, review: { verdict: 'sound', limiter: 'cpu', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: 's' }, ...over })
+  for (const [row, state, said] of [[null, 'unverified', /記録が無い/], [after({ threshold: 'failed' }), 'unverified', /閾値を満たさない/], [after({ verdict: 'inconclusive' }), 'unverified', /判断不能/], [after({}), 'met', null]]) {
+    const s = setup(t, { criteria: [NUMERIC] })
+    ok(record(s, toCoverage(s)))
+    if (row) putVerifyNumeric(s, row)
+    const end = next(s)
+    assert.equal(end.stop, 'complete', JSON.stringify(end))
+    assert.deepEqual(askedOf(end.report), { G1: 'met', AC2: state }, JSON.stringify(row))
+    if (said) assert.match(disclosed(end.report, 'AC2'), said)
+    else assert.equal(disclosed(end.report, 'AC2'), '')
+  }
 })
 
 // ---------------- 最後の段 ----------------

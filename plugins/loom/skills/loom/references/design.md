@@ -257,7 +257,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 
 ### 報告
 
-`create`・`fix` の報告の `asked` は、goal の項目を 1 項ずつ載せる。`met` は `met`、`unmet` は `unmet`、`unverified` と `undetermined` は `unverified`、まだ照らしていなければ `pending`。`unverified` の項目と、測定の記録が無い `numeric` の基準は開示にも出す。
+`create`・`fix` の報告の `asked` は、goal の項目を 1 項ずつ載せる。`met` は `met`、`unmet` は `unmet`、`unverified` と `undetermined` は `unverified`、まだ照らしていなければ `pending`。実装の後の測定が合格した記録の無い `numeric` の基準は、`met` でも `unverified` と出す。`unverified` の項目と、この記録の無い `numeric` の基準は開示にも出す。
 
 ### 実行指示
 
@@ -271,7 +271,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 ### 限界
 
 - 判定は audit の読みによる。goal の `constraints` は項目でないので照らさない。
-- `numeric` の基準は、playbook の run に実装の後の測定の記録が無いので、測定では確かめていない。
+- `numeric` の基準は測定の結果で完了を止めない。playbook の run には実装の後の測定の手が無く、記録が在って不合格でも報告に出すだけになる。
 - `prd`・`spec` の段の欠けは、最後の段まで進んでから並べ直しになる。
 - `impl` を外して最後の段が `test` になる todo では、テストにも上の層にも表せない項目は `unmet` になり、未達で終わる。
 
@@ -701,7 +701,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **開示（`disclosures`）。** 並びの正本はこの段落で、各行の文言は `loom-report.mjs` の `buildReport` が正本（ここに写さない）。`buildReport` はこの順に組む。
 1. 条件付きで完了した事項と、依る自律判断（条件付きの complete だけ）。
 2. 回答を待たずに決めた判断と、本人が訂正した判断（playbook の run だけ）。
-3. 確かめていない goal の項目と、実装の後の測定の記録が無い `numeric` の基準（playbook の `create`・`fix` だけ）。
+3. 確かめていない goal の項目と、実装の後の測定が合格した記録の無い `numeric` の基準（playbook の `create`・`fix` だけ）。
 4. 実行指示の原文と結果（playbook の `create`・`fix` だけ）。
 5. playbook で外した段と理由（playbook の run だけ）。
 6. 同じ手段の 2 周目の軽い指摘（`medium`・`low` だけが残って開示して合格した段の、今の入りの指摘。playbook の run だけ）。
