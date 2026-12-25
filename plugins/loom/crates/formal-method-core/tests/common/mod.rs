@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 
 #[cfg(unix)]
+pub mod executable;
+#[cfg(unix)]
 pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;

@@ -51,6 +51,10 @@ mod review_tally;
 mod state_estimate;
 mod verifiability;
 
+#[cfg(all(test, unix))]
+#[path = "../tests/common/executable.rs"]
+mod executable;
+
 use error::InputError;
 use serde_json::Value;
 

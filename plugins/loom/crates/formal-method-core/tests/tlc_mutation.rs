@@ -3,6 +3,7 @@
 #![cfg(unix)]
 mod common;
 
+use common::executable::write_executable;
 use common::isabelle::script;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
 use common::{MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path};
@@ -10,7 +11,6 @@ use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const AUX: &str = "---- MODULE Aux ----\nHelp == TRUE\n====\n";
@@ -107,8 +107,8 @@ exit "$code"
 "#
     .replace("$STATE", dir.to_str().unwrap())
     .replace("$OUTPUTS", &format!("{MANIFEST_DIR}/tests/fixtures/tlc"));
-    put(dir, "bin/java", &script);
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    write_executable(&java, &script);
     java
 }
 

@@ -7,6 +7,7 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
+use common::executable::write_executable;
 use common::{assert_conforms, assert_input_error_value, call};
 use potential::*;
 use serde_json::{Value, json};
@@ -297,8 +298,8 @@ fn a_form_outside_the_scope_is_refused_without_z3() {
     // どう起動されても印を残す z3
     let s = Stage::fake("search-form");
     let mark = s.dir.join("started");
-    s.put(
-        "fake-z3.sh",
+    write_executable(
+        &fake_z3(&s),
         &format!("#!/bin/sh\necho started > '{}'\n", mark.display()),
     );
     for (label, edit) in rows {

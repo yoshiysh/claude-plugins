@@ -3,11 +3,11 @@
 #![cfg(unix)]
 mod common;
 
+use common::executable::write_executable;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
 use common::{MANIFEST_DIR, assert_conforms, call, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const MISMATCH: &str = "finding-state-space-mismatch";
@@ -46,9 +46,9 @@ fn put(dir: &Path, rel: &str, body: &str) {
 }
 
 fn script(dir: &Path, rel: &str, body: &str) -> PathBuf {
-    put(dir, rel, &format!("#!/bin/sh\n{body}\n"));
     let path = dir.join(rel);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 
