@@ -1,5 +1,7 @@
-//! Isabelle の検査の補助: 計画とモデルの契約、結果ファイルを書く偽の isabelle、PATH の実物の isabelle。
+//! Isabelle の検査の補助: 計画とモデルの契約、偽の実行環境で動かす偽の isabelle、実物の image。
+use super::container::{Envs, Runtime, prepare_image, run_with};
 use super::executable::write_executable;
+use super::{MANIFEST_DIR, assert_conforms};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -19,7 +21,28 @@ pub struct Case {
     pub limit: u64,
 }
 
+pub const STATEMENT: &str = r#""n \<in> reach \<Longrightarrow> even n""#;
+
+pub fn fixture(name: &str) -> String {
+    let path = Path::new(MANIFEST_DIR).join("tests/fixtures/isabelle");
+    fs::read_to_string(path.join(name)).unwrap()
+}
+
 impl Case {
+    /// #431 の例（帰納的に定義した集合）。
+    pub fn reach() -> Self {
+        Self {
+            session: "Loom_Reach".into(),
+            main: "Loom_Reach".into(),
+            theorem: "reach_even".into(),
+            statement: STATEMENT.into(),
+            files: ["ROOT", "Loom_Reach_Def.thy", "Loom_Reach.thy"]
+                .map(|n| (n.to_string(), fixture(n)))
+                .into(),
+            limit: 300,
+        }
+    }
+
     pub fn write(&self, dir: &Path) {
         fs::create_dir_all(dir.join(DIR)).unwrap();
         for (name, text) in &self.files {
@@ -65,16 +88,12 @@ pub fn script(path: &Path, body: &str) {
     write_executable(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
-/// 偽の isabelle。`version` に答え、`build` では渡された環境と session を確かめてから `then` を実行する。
+/// 偽の isabelle の本文。渡された環境と session を確かめてから `then` を実行する。
 /// `$nonce`・`$target`・`$receipt` は生成された検査 theory から読む。`receipt <status>` が結果を書く。
-pub fn fake(dir: &Path, then: &str) -> String {
-    let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    script(
-        &bin.join("isabelle"),
-        &format!(
-            r#"[ "$1" = version ] && {{ echo Isabelle2026; exit 0; }}
-bad() {{ echo "*** fake: $1"; exit 9; }}
+/// 版は image の label から読むので、`version` で起こされたら誤り。
+pub fn fake_tool(dir: &Path, then: &str) -> String {
+    format!(
+        r#"bad() {{ echo "*** fake: $1"; exit 9; }}
 [ "$1" = build ] || bad command
 echo "$*" | grep -q 'quick_and_dirty=false' || bad options
 for a; do session=$a; done
@@ -91,27 +110,50 @@ receipt() {{ printf 'loom-isabelle-receipt 1\nnonce=%s\ntarget=%s\nstatus=%s\nde
 echo 'Running S ...'
 echo x >> '{}'
 {then}"#,
-            dir.join("builds").display()
-        ),
-    );
-    format!("{}:/usr/bin:/bin", bin.display())
+        dir.join("builds").display()
+    )
+}
+
+/// 偽の Docker と偽の isabelle。
+pub fn fake(dir: &Path, then: &str) -> Runtime {
+    Runtime::install(dir, "docker", &fake_tool(dir, then))
 }
 
 pub fn builds(dir: &Path) -> usize {
     fs::read_to_string(dir.join("builds")).map_or(0, |s| s.lines().count())
 }
 
-/// PATH の実物の isabelle。`LOOM_REQUIRE_ISABELLE=1` なら、無いことを失敗にする。
-pub fn real_isabelle() -> Option<(PathBuf, String)> {
+/// 実物の実行環境と、用意済みの Isabelle の image。
+pub struct RealImage {
+    pub runtime: PathBuf,
+    pub image: String,
+    pub envs: Envs,
+}
+
+/// 用意済みの image が無ければ、作らずに飛ばす。`LOOM_REQUIRE_CONTAINER=1` なら、無いことを失敗にする。
+pub fn real_isabelle() -> Option<RealImage> {
     let path = std::env::var("PATH").unwrap_or_default();
-    let exe = path
-        .split(':')
-        .map(|d| Path::new(d).join("isabelle"))
-        .find(|p| p.is_file());
-    let required = std::env::var("LOOM_REQUIRE_ISABELLE").is_ok_and(|v| v == "1");
-    assert!(exe.is_some() || !required, "PATH に isabelle が無い");
-    if exe.is_none() {
-        eprintln!("isabelle が無いので、実物のテストを飛ばす");
+    let envs: Envs = vec![("PATH", path)];
+    let out = run_with(&["probe-tools"], r#"{"adapters":["isabelle"]}"#, &envs);
+    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
+    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
+    assert_conforms(&v, "ProbeToolsOutput");
+    let status = &v["tools"][0];
+    let required = std::env::var("LOOM_REQUIRE_CONTAINER").is_ok_and(|v| v == "1");
+    if status["available"] != json!(true) {
+        assert!(!required, "実物の image を使えない: {status}");
+        eprintln!("実物の image を使えないので、実物のテストを飛ばす: {status}");
+        return None;
     }
-    exe.map(|e| (e, path))
+    let prepared = prepare_image(&envs);
+    assert_eq!(
+        prepared["built"],
+        json!(false),
+        "用意済みの image を作り直した"
+    );
+    Some(RealImage {
+        runtime: status["executable"].as_str().unwrap().into(),
+        image: prepared["image"].as_str().unwrap().into(),
+        envs,
+    })
 }

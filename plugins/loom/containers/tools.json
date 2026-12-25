@@ -1,0 +1,15 @@
+{
+  "isabelle": {
+    "version": "Isabelle2026",
+    "archives": {
+      "arm64": {
+        "url": "https://isabelle.in.tum.de/website-Isabelle2026/dist/Isabelle2026_linux_arm.tar.gz",
+        "sha256": "edfb1670d8bdfa42488829ca0379c219b874a1e7548340c9951ffd2250da5a7f"
+      },
+      "amd64": {
+        "url": "https://isabelle.in.tum.de/website-Isabelle2026/dist/Isabelle2026_linux.tar.gz",
+        "sha256": "858c995b32216b3876bf395c3be843147d1f1eee404bc6c958d7534ee335e48d"
+      }
+    }
+  }
+}

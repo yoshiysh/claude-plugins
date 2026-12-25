@@ -2,12 +2,13 @@
 //! 返す契約は固定の値で代え、決定的な段（intake・check-inventory・mapping-rows・check-model・derive-graph・
 //! partition-assemble・check-compose・select-method・plan-skeleton・check-plan・run-checks・review-tally・check-det・
 //! aggregate・render・validate-contract）を本物で流す。fm-decompose の採否も固定の値で代える。
-//! 偽の isabelle で判定と診断の行き先を確かめ、実物があれば同じ経路を実物で流す（`real_`。CI は make test-isabelle）。
+//! 偽の実行環境と偽の isabelle で判定と診断の行き先を確かめ、用意済みの image があれば同じ経路を実物で流す（`real_`）。
 #![cfg(unix)]
 mod common;
 
+use common::container::{Envs, run_with};
 use common::isabelle::{builds, fake, real_isabelle};
-use common::{MANIFEST_DIR, assert_conforms, call, run_env};
+use common::{MANIFEST_DIR, assert_conforms, call};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::fs;
@@ -328,19 +329,19 @@ impl Flow {
         self.check_plan = check_plan;
     }
 
-    /// 段 5: run-checks。`path` の先頭に isabelle を置く。
-    fn run_checks(&self, path: &str) -> Value {
-        self.run_checks_within(path, None)
+    /// 段 5: run-checks。
+    fn run_checks(&self, envs: &Envs) -> Value {
+        self.run_checks_within(envs, None)
     }
 
     /// `budget_seconds` は依頼元の時間の上限。
-    fn run_checks_within(&self, path: &str, budget_seconds: Option<u64>) -> Value {
+    fn run_checks_within(&self, envs: &Envs, budget_seconds: Option<u64>) -> Value {
         let mut req =
             json!({ "state_dir": self.state.to_string_lossy(), "now": "2026-12-22T00:00:01Z" });
         if let Some(b) = budget_seconds {
             req["budget_seconds"] = json!(b);
         }
-        let o = run_env(&["run-checks"], &req.to_string(), &[("PATH", path)]);
+        let o = run_with(&["run-checks"], &req.to_string(), envs);
         assert_eq!(o.code, Some(0), "stderr={}", o.stderr);
         let out: Value = serde_json::from_str(o.stdout.trim_end()).unwrap();
         assert_conforms(&out, "RunChecksOutput");
@@ -520,7 +521,7 @@ fn the_proof_is_traced_from_the_clauses_to_the_result() {
     let flow = Flow::prepare("ok", &Model::capacity());
     assert_eq!(flow.check_model["ok"], json!(true), "{}", flow.check_model);
     assert_eq!(flow.check_plan["ok"], json!(true), "{}", flow.check_plan);
-    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved"));
+    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved").envs());
     let r = flow.report(&rec, &OK, json!([]));
     assert_eq!(r.check["verdict"], json!("成功"));
     assert_eq!(r.check["return_to"], Value::Null);
@@ -606,10 +607,8 @@ fn a_dropped_guard_is_an_unproven_model_not_a_counterexample_and_is_rerun_after_
     let flow = Flow::prepare("guard", &Model::without_guard());
     // 字句の文法と対応の照合は、遷移条件の欠落を見ない
     assert_eq!(flow.check_model["ok"], json!(true), "{}", flow.check_model);
-    let rec = flow.run_checks(&fake(
-        &flow.dir,
-        "echo '*** Failed to finish proof'; exit 1",
-    ));
+    let rt = fake(&flow.dir, "echo '*** Failed to finish proof'; exit 1");
+    let rec = flow.run_checks(&rt.envs());
     assert!(rec["payload"]["counterexample"].is_null());
     let r = flow.report(
         &rec,
@@ -633,7 +632,7 @@ fn a_dropped_guard_is_an_unproven_model_not_a_counterexample_and_is_rerun_after_
     let mut flow = flow;
     flow.model(&Model::capacity());
     assert_eq!(flow.check_model["ok"], json!(true), "{}", flow.check_model);
-    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved"));
+    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved").envs());
     assert_eq!(builds(&flow.dir), 2, "直した対象を流し直していない");
     let r = flow.report(&rec, &OK, json!([]));
     assert!(r.verified());
@@ -643,7 +642,7 @@ fn a_dropped_guard_is_an_unproven_model_not_a_counterexample_and_is_rerun_after_
 fn a_vacuous_assumption_is_proved_but_the_fidelity_review_stops_it() {
     let flow = Flow::prepare("vacuous", &Model::vacuous());
     assert_eq!(flow.check_model["ok"], json!(true), "{}", flow.check_model);
-    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved"));
+    let rec = flow.run_checks(&fake(&flow.dir, "receipt proved").envs());
     assert_eq!(rec["payload"]["proof"]["result"], json!("proved"));
     // 定理は証明されたまま。前提 `cap < 0` に出典の条項が無いことは fidelity の指摘として別に止める
     let r = flow.report(&rec, &[("mp1", "成り立たない")], json!([]));
@@ -654,7 +653,7 @@ fn a_vacuous_assumption_is_proved_but_the_fidelity_review_stops_it() {
 fn a_syntax_error_inside_a_term_fails_the_build_and_is_sent_back_to_the_model() {
     let flow = Flow::prepare("inner", &Model::inner_syntax_error());
     assert_eq!(flow.check_model["ok"], json!(true), "{}", flow.check_model);
-    let rec = flow.run_checks(&fake(&flow.dir, "echo '*** Inner syntax error'; exit 1"));
+    let rec = flow.run_checks(&fake(&flow.dir, "echo '*** Inner syntax error'; exit 1").envs());
     let log = fs::read_to_string(flow.state.join("out/checks/prop-mp1.stdout.txt")).unwrap();
     assert!(log.contains("Inner syntax error"), "{log}");
     let r = flow.report(
@@ -685,7 +684,7 @@ fn an_outer_syntax_error_and_a_missing_proof_stop_before_isabelle_starts() {
             "{label}: {}",
             flow.check_model
         );
-        let rec = flow.run_checks(&fake(&flow.dir, "receipt proved"));
+        let rec = flow.run_checks(&fake(&flow.dir, "receipt proved").envs());
         assert_eq!(builds(&flow.dir), 0, "{label}: Isabelle を起こした");
         let r = flow.report(
             &rec,
@@ -699,7 +698,7 @@ fn an_outer_syntax_error_and_a_missing_proof_stop_before_isabelle_starts() {
 #[test]
 fn a_caller_time_limit_is_sent_back_to_the_request() {
     let flow = Flow::prepare("budget", &Model::capacity());
-    let rec = flow.run_checks_within(&fake(&flow.dir, "sleep 30"), Some(5));
+    let rec = flow.run_checks_within(&fake(&flow.dir, "sleep 30").envs(), Some(5));
     assert_eq!(builds(&flow.dir), 1, "Isabelle を起こす前に終わった");
     assert_eq!(rec["payload"]["end"]["time_limit_hit"], json!("依頼元"));
     let r = flow.report(&rec, &OK, json!([]));
@@ -844,11 +843,11 @@ fn render_writes_the_same_line_for_a_check_and_a_review() {
     assert!(markdown.contains(want), "{markdown}");
 }
 
-// ---- 実物の Isabelle ----
+// ---- 実物の image ----
 
 #[test]
 fn real_isabelle_runs_the_capacity_example_and_its_failures() {
-    let Some((_, path)) = real_isabelle() else {
+    let Some(real) = real_isabelle() else {
         return;
     };
     let cases = [
@@ -875,7 +874,7 @@ fn real_isabelle_runs_the_capacity_example_and_its_failures() {
     let mut wrong = Vec::new();
     for (label, model, want) in cases {
         let flow = Flow::prepare(label, &model);
-        let rec = flow.run_checks(&path);
+        let rec = flow.run_checks(&real.envs);
         let p = &rec["payload"];
         let got = (
             p["verdict"].as_str().unwrap(),

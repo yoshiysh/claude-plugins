@@ -1,60 +1,29 @@
-//! #432: Isabelle の実行 adapter を `run-checks` に通す。偽の isabelle で、隔離・結果の突き合わせ・理由の区別・
-//! 記録の再利用を決定的に確かめ、実物の Isabelle があれば同じ経路を実物でも流す。
-//! 実物の無い環境では実物のテストを飛ばす。`LOOM_REQUIRE_ISABELLE=1`（CI）では、無ければ失敗にする。
+//! #432: Isabelle の実行 adapter を `run-checks` に通す。偽の実行環境と偽の isabelle で、隔離・結果の突き合わせ・理由の区別・
+//! 記録の再利用を決定的に確かめ、用意済みの image があれば同じ経路を実物でも流す（`real_`）。
+//! image の無い環境では実物のテストを飛ばす。`LOOM_REQUIRE_CONTAINER=1`（CI）では、無ければ失敗にする。
+//! 起動ごとの終わり方の分類・停止・記録の有効性は `container_run.rs`。
 #![cfg(unix)]
 mod common;
 
-use common::isabelle::{Case, DIR, builds, fake, real_isabelle, script};
-use common::{MANIFEST_DIR, assert_conforms, run_env};
-use formal_method_core::adapter_isabelle::{Admitted, IsabelleAdapter, ProofResult, stage};
-use formal_method_core::process::run_process;
-use formal_method_core::solver::{ExecutionSpec, ToolJob};
+use common::container::{Envs, absent, run_with};
+use common::isabelle::{Case, DIR, RealImage, STATEMENT, builds, fake, real_isabelle, script};
+use common::{assert_conforms, temp_path};
+use formal_method_core::adapter_isabelle::{Admitted, ProofResult, stage};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-const STATEMENT: &str = r#""n \<in> reach \<Longrightarrow> even n""#;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("fm-isa-{prefix}-{}-{nanos}", std::process::id()));
+    let dir = temp_path(prefix);
     fs::create_dir_all(dir.join(DIR)).unwrap();
     dir.canonicalize().unwrap()
 }
 
-fn fixture(name: &str) -> String {
-    fs::read_to_string(
-        Path::new(MANIFEST_DIR)
-            .join("tests/fixtures/isabelle")
-            .join(name),
-    )
-    .unwrap()
-}
-
-/// 既定は #431 の例（帰納的に定義した集合）。
 impl Case {
-    fn reach() -> Self {
-        Self {
-            session: "Loom_Reach".into(),
-            main: "Loom_Reach".into(),
-            theorem: "reach_even".into(),
-            statement: STATEMENT.into(),
-            files: ["ROOT", "Loom_Reach_Def.thy", "Loom_Reach.thy"]
-                .map(|n| (n.to_string(), fixture(n)))
-                .into(),
-            limit: 300,
-        }
-    }
-
     /// 主の theory の証明を差し替える。
     fn proof(mut self, proof: &str) -> Self {
         self.edit("by (induct rule: reach.induct) auto", proof);
@@ -87,33 +56,36 @@ impl Ran {
     }
 }
 
-/// `isabelle` のある `bin` を PATH の先頭に置いて `run-checks` を流す。
-/// 呼ばれたら跡を残す偽の z3 を PATH に置き、別の検証器へ流れないことを毎回確かめる。
-/// `ISABELLE_LEAK` は、偽の isabelle が渡っていないことを確かめる変数。
-fn run_output(dir: &Path, path: &str) -> Value {
+/// `run-checks` を流す。呼ばれたら跡を残す偽の z3 とローカルの isabelle を PATH の先頭に置き、
+/// 別の検証器やローカルの道具へ流れないことを毎回確かめる。
+/// `ISABELLE_LEAK` は、client にも偽の isabelle にも渡っていないことを確かめる変数。
+fn run_output(dir: &Path, envs: &Envs) -> Value {
     let trap = dir.join("trap");
-    let called = dir.join("z3-called");
+    let called = dir.join("trap-called");
     fs::create_dir_all(&trap).unwrap();
-    script(
-        &trap.join("z3"),
-        &format!("echo x > '{}'", called.display()),
-    );
-    let path = format!("{}:{path}", trap.display());
+    for tool in ["z3", "isabelle"] {
+        let body = format!("echo {tool} >> '{}'\necho Isabelle2026", called.display());
+        script(&trap.join(tool), &body);
+    }
+    let mut envs = envs.clone();
+    for (_, path) in envs.iter_mut().filter(|(k, _)| *k == "PATH") {
+        *path = format!("{}:{path}", trap.display());
+    }
+    envs.push(("ISABELLE_LEAK", "1".into()));
     let req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-22T00:00:01Z" });
-    let env = [("PATH", path.as_str()), ("ISABELLE_LEAK", "1")];
-    let o = run_env(&["run-checks"], &req.to_string(), &env);
+    let o = run_with(&["run-checks"], &req.to_string(), &envs);
     assert_eq!(o.code, Some(0), "stderr={}", o.stderr);
     let out: Value = serde_json::from_str(o.stdout.trim_end()).unwrap();
     assert_conforms(&out, "RunChecksOutput");
-    assert!(!called.exists(), "isabelle の検査で z3 を起こした");
+    assert!(!called.exists(), "ローカルの検証器を起こした");
     let left = fs::read_dir(dir.join("work/isabelle")).map_or(0, |d| d.count());
     assert_eq!(left, 0, "作業ディレクトリが残った");
     out
 }
 
 /// `run-checks` を流し、検査の記録を読む。
-fn run(dir: &Path, path: &str) -> Ran {
-    let out = run_output(dir, path);
+fn run(dir: &Path, envs: &Envs) -> Ran {
+    let out = run_output(dir, envs);
     let rec: Value =
         serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
     assert_conforms(&rec, "ContractChecks");
@@ -161,6 +133,12 @@ fn a_proof_needs_the_checker_result_of_this_run_and_not_just_exit_zero() {
             "receipt proved; echo '*** Failed'; exit 1",
             ("実行失敗", "proof_failed"),
         ),
+        // `quick_and_dirty=false` の build が `sorry` を拒むときの誤り（実物の文は real_ のテストが確かめる）
+        (
+            "sorry-refused",
+            "echo '*** Cheating requires interactive or quick_and_dirty mode!'; exit 1",
+            ("実行失敗", "proof_omitted"),
+        ),
         (
             "killed",
             "receipt proved; kill -9 $$",
@@ -169,8 +147,10 @@ fn a_proof_needs_the_checker_result_of_this_run_and_not_just_exit_zero() {
     ] {
         let dir = temp_dir(label);
         Case::reach().write(&dir);
-        let r = run(&dir, &fake(&dir, then));
+        let rt = fake(&dir, then);
+        let r = run(&dir, &rt.envs());
         assert_eq!(r.pair(), want, "{label}: {}", r.payload);
+        rt.assert_settled(label);
         assert_eq!(builds(&dir), 1, "{label}: 1 回だけ流す");
         assert_eq!(r.out["ok"], json!(true), "{label}");
     }
@@ -180,7 +160,7 @@ fn a_proof_needs_the_checker_result_of_this_run_and_not_just_exit_zero() {
 fn the_record_ties_the_theorem_inputs_and_log_together() {
     let dir = temp_dir("record");
     Case::reach().write(&dir);
-    let r = run(&dir, &fake(&dir, "receipt proved"));
+    let r = run(&dir, &fake(&dir, "receipt proved").envs());
     let p = &r.payload["proof"];
     assert_eq!(p["session"], json!("Loom_Reach"));
     assert_eq!(p["theorem"], json!("Loom_Reach.reach_even"));
@@ -293,7 +273,7 @@ fn unsafe_or_mismatched_inputs_are_recorded_without_starting_isabelle() {
     for (label, case, want) in rejected_cases() {
         let dir = temp_dir(label);
         case.write(&dir);
-        let r = run(&dir, &fake(&dir, "receipt proved"));
+        let r = run(&dir, &fake(&dir, "receipt proved").envs());
         assert_eq!(r.pair(), ("未実行", want), "{label}: {}", r.payload);
         assert!(r.payload["unavailable_reason"].is_null(), "{label}");
         assert_eq!(
@@ -314,7 +294,7 @@ fn replace(dir: &Path, rel: &str, from: &str, to: &str) {
 fn a_state_dir_isabelle_cannot_read_leaves_no_record() {
     let dir = temp_dir("日本語");
     Case::reach().write(&dir);
-    let out = run_output(&dir, &fake(&dir, "receipt proved"));
+    let out = run_output(&dir, &fake(&dir, "receipt proved").envs());
     assert!(!dir.join("out/checks/c1.json").exists());
     let skipped = out["skipped"].as_array().unwrap();
     assert_eq!(skipped.len(), 1, "{out}");
@@ -331,7 +311,7 @@ fn a_check_that_never_started_has_a_record_without_a_proof() {
     Case::reach().write(&dir);
     let (from, to) = ("\"depends_on\": []", "\"depends_on\": [\"c0\"]");
     replace(&dir, "out/plan.json", from, to);
-    let r = run(&dir, &fake(&dir, "receipt proved"));
+    let r = run(&dir, &fake(&dir, "receipt proved").envs());
     assert_eq!(r.verdict(), "未実行");
     assert!(r.payload["proof"].is_null());
     assert!(r.payload["unavailable_reason"].is_null());
@@ -439,10 +419,10 @@ fn an_old_proof_does_not_survive_a_changed_target() {
     for (label, change, want, runs) in changes {
         let dir = temp_dir(label);
         Case::reach().write(&dir);
-        let path = fake(&dir, "receipt proved");
-        assert_eq!(run(&dir, &path).pair(), ("成功", "proved"));
+        let rt = fake(&dir, "receipt proved");
+        assert_eq!(run(&dir, &rt.envs()).pair(), ("成功", "proved"));
         change(&dir);
-        let r = run(&dir, &path);
+        let r = run(&dir, &rt.envs());
         assert_eq!(r.pair(), want, "{label}");
         assert_eq!(builds(&dir), runs, "{label}");
     }
@@ -453,24 +433,24 @@ fn without_isabelle_the_check_is_unavailable_and_a_changed_target_loses_its_proo
     let dir = temp_dir("absent");
     let mut case = Case::reach();
     case.write(&dir);
-    let r = run(&dir, "/usr/bin:/bin");
+    let r = run(&dir, &absent(&dir));
     assert_eq!(r.pair(), ("未実行", "-"));
     assert_eq!(
         r.payload["unavailable_reason"]["code"],
         json!("executable_not_found")
     );
     assert_eq!(
-        run(&dir, &fake(&dir, "receipt proved")).pair(),
+        run(&dir, &fake(&dir, "receipt proved").envs()).pair(),
         ("成功", "proved")
     );
     assert_eq!(
-        run(&dir, "/usr/bin:/bin").pair(),
+        run(&dir, &absent(&dir)).pair(),
         ("成功", "proved"),
         "同じ対象の証明は残す"
     );
     case.statement = r#""n \<in> reach \<Longrightarrow> odd n""#.into();
     case.write(&dir);
-    assert_eq!(run(&dir, "/usr/bin:/bin").pair(), ("未実行", "-"));
+    assert_eq!(run(&dir, &absent(&dir)).pair(), ("未実行", "-"));
 }
 
 /// 入力を拒んだ `未実行` の記録は再利用しない。検証器が無くなれば、その理由の記録に替わる。
@@ -480,9 +460,9 @@ fn a_refused_record_is_not_reused_when_isabelle_is_gone() {
     let mut case = Case::reach();
     case.theorem = "absent".into();
     case.write(&dir);
-    let refused = run(&dir, &fake(&dir, "receipt proved"));
+    let refused = run(&dir, &fake(&dir, "receipt proved").envs());
     assert_eq!(refused.pair(), ("未実行", "theorem_missing"));
-    let out = run_output(&dir, "/usr/bin:/bin");
+    let out = run_output(&dir, &absent(&dir));
     assert_eq!(out["reused"], json!([]), "{out}");
     let rec: Value =
         serde_json::from_slice(&fs::read(dir.join("out/checks/c1.json")).unwrap()).unwrap();
@@ -504,16 +484,15 @@ fn a_narrowed_run_keeps_the_not_run_record_of_an_isabelle_check() {
     ] {
         let dir = temp_dir(&format!("narrow-{label}"));
         case.write(&dir);
-        let path = match label {
-            "refused" => fake(&dir, "receipt proved"),
-            _ => "/usr/bin:/bin".to_string(),
+        let envs = match label {
+            "refused" => fake(&dir, "receipt proved").envs(),
+            _ => absent(&dir),
         };
-        assert_eq!(run(&dir, &path).pair(), want, "{label}");
+        assert_eq!(run(&dir, &envs).pair(), want, "{label}");
         let rec = dir.join("out/checks/c1.json");
         let before = fs::read(&rec).unwrap();
         let req = json!({ "state_dir": dir, "adapter": "z3" });
-        let env = [("PATH", "/usr/bin:/bin")];
-        let o = run_env(&["run-checks"], &req.to_string(), &env);
+        let o = run_with(&["run-checks"], &req.to_string(), &absent(&dir));
         assert_eq!(o.code, Some(0), "{label}: {}", o.stderr);
         assert_eq!(fs::read(&rec).unwrap(), before, "{label}");
     }
@@ -541,8 +520,10 @@ fn a_time_limit_stops_the_prover_even_in_its_own_process_group() {
         pid.display()
     );
     let started = Instant::now();
-    let r = run(&dir, &fake(&dir, &then));
+    let rt = fake(&dir, &then);
+    let r = run(&dir, &rt.envs());
     assert_eq!(r.pair(), ("時間切れ", "timeout"));
+    rt.assert_settled("limit");
     assert!(started.elapsed() < Duration::from_secs(10));
     let pid = fs::read_to_string(&pid).unwrap();
     let until = Instant::now() + Duration::from_secs(5);
@@ -577,7 +558,7 @@ fn the_proof_results_are_the_ones_in_the_schema() {
     assert_eq!(json!(all), schema["$defs"]["ProofResult"]["enum"]);
 }
 
-// ---- 実物の Isabelle ----
+// ---- 実物の image ----
 
 const TREE: &str = r#"theory Loom_Tree
   imports Main
@@ -610,7 +591,7 @@ end
 
 #[test]
 fn real_isabelle_separates_every_outcome() {
-    let Some((_, path)) = real_isabelle() else {
+    let Some(real) = real_isabelle() else {
         return;
     };
     let tree = Case {
@@ -647,7 +628,7 @@ fn real_isabelle_separates_every_outcome() {
         let dir = temp_dir(label);
         case.write(&dir);
         let started = Instant::now();
-        let r = run(&dir, &path);
+        let r = run(&dir, &real.envs);
         let secs = started.elapsed().as_secs_f32();
         println!("| {label} | {} | {} | {secs:.1} |", r.verdict(), r.result());
         if r.pair() != want {
@@ -656,7 +637,7 @@ fn real_isabelle_separates_every_outcome() {
         }
         if label == "inductive_set" {
             fs::write(dir.join(DIR).join("Loom_Reach.thy"), "changed").unwrap();
-            let r = run(&dir, &path);
+            let r = run(&dir, &real.envs);
             println!(
                 "| 証明後の入力の変更 | {} | {} | - |",
                 r.verdict(),
@@ -667,53 +648,122 @@ fn real_isabelle_separates_every_outcome() {
     }
     let dir = temp_dir("absent-real");
     Case::reach().write(&dir);
-    let r = run(&dir, "/usr/bin:/bin");
+    let r = run(&dir, &absent(&dir));
     let code = r.payload["unavailable_reason"]["code"].as_str();
     println!("| 未導入 | {} | {} | - |", r.verdict(), code.unwrap_or("-"));
     assert_eq!(code, Some("executable_not_found"));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// 取り決めの形で起動した、実物のコンテナの 1 回分。
+struct Launched {
+    exit: Option<i32>,
+    stdout: String,
+    stderr: String,
+    finished: BTreeMap<String, String>,
+}
+
+/// 実物の image の入口を、置き場 `<dir>/result` と作業ディレクトリ `<dir>/work` で直接起動する。
+fn launch(real: &RealImage, dir: &Path, memory: &str, limit: u32, tool: &[&str]) -> Launched {
+    let (result, work) = (dir.join("result"), dir.join("work"));
+    for d in [result.clone(), work.join("home")] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let id = |flag: &str| {
+        let out = Command::new("id").arg(flag).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let name = format!(
+        "loom-test-{}-{}",
+        std::process::id(),
+        dir.file_name().unwrap().to_str().unwrap()
+    );
+    let apple = real.runtime.file_name().is_some_and(|n| n == "container");
+    let home = work.join("home").display().to_string();
+    let mut cmd = Command::new(&real.runtime);
+    cmd.args(["run", "--rm", "-i", "--name", &name]).args([
+        "--network",
+        "none",
+        "--memory",
+        memory,
+    ]);
+    if apple {
+        cmd.args(["--progress", "none"]);
+    } else {
+        cmd.args(["--memory-swap", memory, "--pull", "never"]);
+    }
+    for d in [&result, &work] {
+        cmd.arg("--volume").arg(format!("{0}:{0}", d.display()));
+    }
+    cmd.args(["--env", &format!("HOME={home}")])
+        .args(["--env", &format!("USER_HOME={home}")])
+        .args(["--user", &format!("{}:{}", id("-u"), id("-g"))]);
+    // 入口だけを確かめる起動は、道具を sh に替える
+    if tool[0] == "-c" {
+        cmd.args(["--env", "LOOM_TOOL=/bin/sh"]);
+    }
+    cmd.args([&real.image, &limit.to_string()])
+        .arg(&result)
+        .args(tool);
+    let out = cmd.stdin(Stdio::null()).output().unwrap();
+    let read = |name: &str| fs::read_to_string(result.join(name)).unwrap_or_default();
+    assert!(read("started").starts_with("at_ms="), "{out:?}");
+    Launched {
+        exit: out.status.code(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: read("stderr"),
+        finished: read("finished")
+            .lines()
+            .map(|l| l.split_once('=').unwrap())
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    }
+}
+
+/// 上限のメモリ（4608 MiB）。Isabelle の build の最大は 2.2 GB。
+const MEMORY: &str = "4831838208b";
+
 /// 入力の文法を通さずに検査 theory だけへ渡し、文法が見逃しても成功にならないことを実物で確かめる。
 #[test]
 fn real_checker_theory_rejects_what_the_grammar_would_have_stopped() {
-    let Some((exe, _)) = real_isabelle() else {
+    let Some(real) = real_isabelle() else {
         return;
     };
     let cases = [
         (
             "true",
             r#"theorem goal: "1 + 1 = (2::nat)" by simp"#,
-            ProofResult::Proved,
+            "status=proved",
         ),
         (
             "missing",
             r#"theorem other: "1 + 1 = (2::nat)" by simp"#,
-            ProofResult::TheoremMissing,
+            "status=theorem_missing",
         ),
         (
             "other",
             r#"theorem goal: "1 + 1 = (2::int)" by simp"#,
-            ProofResult::StatementMismatch,
+            "status=statement_mismatch",
         ),
         (
             "oracle",
             r#"theorem goal: "1 + 1 = (2::nat)" by eval"#,
-            ProofResult::OracleUsed,
+            "status=oracle_used",
         ),
         (
             "axiom",
             r#"axiomatization where cheat: "False" theorem goal: "1 + 1 = (2::nat)" using cheat by simp"#,
-            ProofResult::AxiomAdded,
+            "status=axiom_added",
         ),
+        // build が拒むので、検査 theory まで進まない
         (
             "sorry",
             r#"theorem goal: "1 + 1 = (2::nat)" sorry"#,
-            ProofResult::ProofOmitted,
+            "*** Cheating requires interactive or quick_and_dirty mode!",
         ),
     ];
     let mut wrong = Vec::new();
-    println!("| 検査 theory へ直接渡した例 | 理由 | 詳細 |\n|---|---|---|");
+    println!("| 検査 theory へ直接渡した例 | 終了コード | 根拠 |\n|---|---|---|");
     for (label, body, want) in cases {
         let dir = temp_dir(label);
         let admitted = Admitted {
@@ -727,25 +777,73 @@ fn real_checker_theory_rejects_what_the_grammar_would_have_stopped() {
             )]),
             target_digest: sha256_bytes(body.as_bytes()),
         };
-        let job = stage(&dir.join("work"), admitted, "real").unwrap();
-        let spec = ExecutionSpec {
-            execution_id: label.into(),
-            kind: "property".into(),
-            query: String::new(),
-            with_model: false,
-            expected: "unsat".into(),
-            tool_time_limit_seconds: 300,
-            deadline: None,
-            job: Some(ToolJob::Isabelle(job)),
+        stage(&dir.join("work"), admitted, "real").unwrap();
+        let session = dir.join("work/session").display().to_string();
+        let args = [
+            "build",
+            "-o",
+            "quick_and_dirty=false",
+            "-o",
+            "skip_proofs=false",
+            "-D",
+        ];
+        let tool = [&args[..], &[session.as_str()]].concat();
+        let out = launch(&real, &dir, MEMORY, 300, &tool);
+        let receipt = fs::read_to_string(dir.join("work/receipt.txt")).unwrap_or_default();
+        println!("| {label} | {:?} | {want} |", out.exit);
+        let text = if label == "sorry" {
+            &out.stdout
+        } else {
+            &receipt
         };
-        let abort = Arc::new(AtomicBool::new(false));
-        let out = run_process(&exe, &spec, &IsabelleAdapter, &abort);
-        let proof = out.proof.unwrap();
-        println!("| {label} | {:?} | {} |", proof.result, proof.detail);
-        if proof.result != want {
-            let log = String::from_utf8_lossy(&out.stdout).into_owned();
-            wrong.push(format!("{label}: 期待 {want:?}、実際 {proof:?}\n{log}"));
+        let ok = out.exit == Some(0);
+        if !text.lines().any(|l| l.trim_end() == want) || ok == (label == "sorry") {
+            wrong.push(format!(
+                "{label}: 期待 {want}、終了コード {:?}\n{receipt}\n{}\n{}",
+                out.exit, out.stdout, out.stderr
+            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// 入口の契約。道具の終わり方が「終わった」記録と終了コードに出て、外のネットワークへの経路は無い。
+#[test]
+fn real_entry_records_how_the_tool_ended() {
+    let Some(real) = real_isabelle() else {
+        return;
+    };
+    let run = |label: &str, memory: &str, limit: u32, script: &str| {
+        launch(&real, &temp_dir(label), memory, limit, &["-c", script])
+    };
+    let script =
+        "echo out; echo err >&2; tail -n +2 /proc/net/route >&2; : > \"$HOME/../w\"; exit 7";
+    let exits = run("entry-exit", MEMORY, 60, script);
+    assert_eq!(exits.exit, Some(7));
+    assert_eq!((&*exits.stdout, &*exits.stderr), ("out\n", "err\n"));
+    let keys: Vec<&str> = exits.finished.keys().map(String::as_str).collect();
+    let want = [
+        "at_ms",
+        "cpu_ms",
+        "exit_code",
+        "oom_kill",
+        "peak_bytes",
+        "timed_out",
+    ];
+    assert_eq!(keys, want);
+    let value = |l: &Launched, k: &str| l.finished[k].clone();
+    assert_eq!(value(&exits, "exit_code"), "7");
+    assert_eq!(value(&exits, "timed_out"), "0");
+    // メモリ不足を見分けられない実行環境は、対応に入れない
+    assert_eq!(value(&exits, "oom_kill"), "0");
+
+    let slow = run("entry-limit", MEMORY, 1, "sleep 120");
+    assert_eq!(value(&slow, "timed_out"), "1");
+
+    // 上限を超えた道具だけが止められ、入口は記録を残す
+    let memory = run("entry-memory", "268435456b", 60, "tail /dev/zero");
+    let killed: u64 = value(&memory, "oom_kill").parse().unwrap();
+    assert!(killed >= 1, "{:?}", memory.finished);
+    assert_eq!(value(&memory, "timed_out"), "0");
+    assert_ne!(memory.exit, Some(0));
 }

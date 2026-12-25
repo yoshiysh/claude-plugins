@@ -1,10 +1,11 @@
 //! #435: 完了の安全性と条件付き停止性の Isabelle 証明を、実物の `fm run-checks` で再現する。
-//! fixture は実行時に読む。実物の Isabelle が無ければ飛ばし、`LOOM_REQUIRE_ISABELLE=1` では失敗にする。
+//! fixture は実行時に読む。用意済みの image が無ければ飛ばし、`LOOM_REQUIRE_CONTAINER=1` では失敗にする。
 #![cfg(unix)]
 mod common;
 
+use common::container::run_with;
 use common::isabelle::{Case, real_isabelle};
-use common::{MANIFEST_DIR, assert_conforms, run_env};
+use common::{MANIFEST_DIR, assert_conforms};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,7 +81,7 @@ fn theory_states_the_fixed_statement() {
 
 #[test]
 fn real_convergence_theory_is_proved_through_run_checks() {
-    let Some((_, path)) = real_isabelle() else {
+    let Some(real) = real_isabelle() else {
         return;
     };
     let case = Case {
@@ -99,11 +100,7 @@ fn real_convergence_theory_is_proved_through_run_checks() {
     let dir = fresh_dir();
     case.write(&dir);
     let req = json!({ "state_dir": dir.to_string_lossy(), "now": "2026-12-23T00:00:01Z" });
-    let o = run_env(
-        &["run-checks"],
-        &req.to_string(),
-        &[("PATH", path.as_str())],
-    );
+    let o = run_with(&["run-checks"], &req.to_string(), &real.envs);
     assert_eq!(o.code, Some(0), "stderr={}", o.stderr);
     let out: Value = serde_json::from_str(o.stdout.trim_end()).unwrap();
     assert_conforms(&out, "RunChecksOutput");

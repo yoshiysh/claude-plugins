@@ -70,6 +70,12 @@ fm-run の実行には `z3` と Rust 実行体 `formal-method-core` が必要で
 cargo install --locked --path crates/formal-method-core
 ```
 
+`isabelle` の検査は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。使う PC ごとに、先に image を作ってください（約 1.4 GB を取得し、約 10 GB の空きが要ります）。PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。
+
+```bash
+echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
+```
+
 prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph`（draft の run では `skills/draft/scripts/prd-graph`）が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
 
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router、prd-spec）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。

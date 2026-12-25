@@ -969,7 +969,7 @@
         "meta": { "$ref": "#/$defs/ContractMeta" },
         "payload": {
           "type": "object",
-          "required": ["check_id", "adapter", "verdict", "end", "evidence_paths", "performance"],
+          "required": ["check_id", "adapter", "verdict", "end", "evidence_paths", "performance", "container", "rerun"],
           "properties": {
             "check_id": { "$ref": "#/$defs/Id" },
             "adapter": { "type": "string", "minLength": 1 },
@@ -980,10 +980,35 @@
             "performance": { "type": "object" },
             "unavailable_reason": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/UnavailableReason" }] },
             "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] },
-            "state_estimate": { "$ref": "#/$defs/StateEstimate" }
+            "state_estimate": { "$ref": "#/$defs/StateEstimate" },
+            "container": {
+              "description": "コンテナで起動した検査の実行環境と image。起動しなかった検査と、ローカルの道具の検査では null",
+              "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ContainerRun" }]
+            },
+            "rerun": {
+              "description": "次の run-checks で流し直す理由。runtime_failure は実行環境の失敗、memory は入口が記録したメモリ不足。記録は有効なまま残り、集約は判定を読む",
+              "enum": ["runtime_failure", "memory", null]
+            }
           },
           "additionalProperties": false
         }
+      },
+      "additionalProperties": false
+    },
+    "ContainerRun": {
+      "description": "検証器のコンテナの 1 回の起動。fingerprint は image の材料の指紋で、今の材料と違えば記録は無効になる。leftover は、止められずに残ったコンテナの名前",
+      "type": "object",
+      "required": ["runtime", "image", "fingerprint", "digest", "startup_ms", "leftover"],
+      "properties": {
+        "runtime": { "enum": ["docker", "container"] },
+        "image": { "type": "string", "minLength": 1 },
+        "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "digest": { "type": "string", "minLength": 1 },
+        "startup_ms": {
+          "description": "起動してから道具が始まるまで（ホストの時計）。道具の時間は performance.elapsed_ms",
+          "anyOf": [{ "type": "integer", "minimum": 0 }, { "enum": ["取得できず"] }]
+        },
+        "leftover": { "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1919,7 +1944,7 @@
       "additionalProperties": false
     },
     "ProbeToolsInput": {
-      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME から検証器を探す（導入はしない）",
+      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME・LOOM_CONTAINER_RUNTIME から検証器と image を探す（導入も image の作成もしない）",
       "type": "object",
       "properties": {
         "adapters": { "type": "array", "items": { "$ref": "#/$defs/AdapterId" } },
@@ -1935,6 +1960,26 @@
       "type": "object",
       "required": ["tools"],
       "properties": { "tools": { "type": "array", "items": { "$ref": "#/$defs/AdapterStatus" } } },
+      "additionalProperties": false
+    },
+    "PrepareImageInput": {
+      "description": "prepare-image サブコマンドの入力。検証器のコンテナの image を、無ければ作る。コンテナで動かす adapter だけを受ける",
+      "type": "object",
+      "required": ["adapter"],
+      "properties": { "adapter": { "$ref": "#/$defs/AdapterId" } },
+      "additionalProperties": false
+    },
+    "PrepareImageOutput": {
+      "description": "prepare-image サブコマンドの出力。built は今回作ったか。runtime は使った実行環境の実行体",
+      "type": "object",
+      "required": ["adapter", "image", "fingerprint", "runtime", "built"],
+      "properties": {
+        "adapter": { "$ref": "#/$defs/AdapterId" },
+        "image": { "type": "string", "minLength": 1 },
+        "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "runtime": { "type": "string", "minLength": 1 },
+        "built": { "type": "boolean" }
+      },
       "additionalProperties": false
     },
     "FindPotentialInput": {

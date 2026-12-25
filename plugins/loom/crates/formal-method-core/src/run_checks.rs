@@ -10,6 +10,7 @@ use crate::adapter_lean;
 use crate::checks_common::{expected_answer, sole_input_ref};
 use crate::checks_lean;
 use crate::checks_tla::{self, mutated_input};
+use crate::container::{self, PreparedImage};
 use crate::contract::{contract_rel_path, resolve_in_state_dir, validate_against_def};
 use crate::error::InputError;
 use crate::lemma::{Lemma, is_lemma};
@@ -734,6 +735,9 @@ impl EvaluatedCheck {
         if record["meta"]["input_digests"].as_array() != Some(&self.digests) {
             return Ok(Some("前回の記録の指紋が今の入力と違う".to_string()));
         }
+        if !self.is_of_current_image(&record["payload"]) {
+            return Ok(Some("前回の記録が今の image の結果でない".to_string()));
+        }
         // 指紋は CLI の照合の規則の版を含まないので、指紋が同じでも、今の規則が拒む入力の結果がありうる
         Ok(match &self.admission {
             Err(refusal) if record["payload"]["verdict"] != "未実行" => {
@@ -743,15 +747,30 @@ impl EvaluatedCheck {
         })
     }
 
-    /// 既存の `out/checks/<id>.json` が今の入力の結果なら、その判定を返す（新 D4 再利用）。
-    pub(crate) fn reusable_verdict(&self, state_dir: &Path) -> Option<String> {
+    /// 起動した検査の記録が、今の材料の image の結果か。コンテナで動かさない道具では問わない。
+    fn is_of_current_image(&self, payload: &Value) -> bool {
+        let Some(current) = container::fingerprint(&self.item.adapter) else {
+            return true;
+        };
+        let run = &payload["container"];
+        if run.is_null() {
+            return payload["end"]["started"] == false;
+        }
+        run["fingerprint"] == current.as_str()
+    }
+
+    /// 既存の `out/checks/<id>.json` が有効（今の入力と image の結果）なら、その payload を返す。
+    fn valid_record(&self, state_dir: &Path) -> Option<Value> {
         let admitted = self.admission.as_ref().ok()?;
         let rel = contract_rel_path("checks", Some(&self.item.id)).ok()?;
-        let record = parse_record(&fs::read(state_dir.join(rel)).ok()?)?;
+        let mut record = parse_record(&fs::read(state_dir.join(rel)).ok()?)?;
         if record["meta"]["input_digests"].as_array() != Some(&self.digests) {
             return None;
         }
-        let payload = &record["payload"];
+        let payload = record["payload"].take();
+        if !self.is_of_current_image(&payload) {
+            return None;
+        }
         // 始められなかった理由（検証器・依存先・依頼元の上限など）は指紋に入らず、次の実行で消えていることがある
         if payload["verdict"] == "未実行" && payload["end"]["started"] == false {
             return None;
@@ -760,7 +779,28 @@ impl EvaluatedCheck {
         if digest.is_some() && payload["proof"]["target_digest"].as_str() != digest.as_deref() {
             return None;
         }
+        Some(payload)
+    }
+
+    /// 有効な記録の判定。流し直す印は見ない。
+    pub(crate) fn valid_verdict(&self, state_dir: &Path) -> Option<String> {
+        let payload = self.valid_record(state_dir)?;
         payload["verdict"].as_str().map(String::from)
+    }
+
+    /// 有効な記録が、始められなかったことで上書きしてはいけない本物の結果か。
+    fn has_result(&self, state_dir: &Path) -> bool {
+        self.valid_verdict(state_dir).is_some_and(|v| v != "未実行")
+    }
+
+    /// 流さずに使ってよい判定（新 D4 再利用）。実行環境の失敗とメモリ不足は入力だけでは決まらないので、流し直す。
+    fn reusable_verdict(&self, state_dir: &Path) -> Option<String> {
+        let payload = self.valid_record(state_dir)?;
+        let settled = payload["rerun"].is_null();
+        payload["verdict"]
+            .as_str()
+            .filter(|_| settled)
+            .map(String::from)
     }
 }
 
@@ -771,7 +811,7 @@ impl EvaluatedCheck {
         self.item.kind == "property"
             && models.sole_target(&self.item).is_ok()
             && matches!(&self.admission, Ok(a) if a.target_digest().is_some())
-            && self.reusable_verdict(state_dir).as_deref() == Some("成功")
+            && self.valid_verdict(state_dir).as_deref() == Some("成功")
     }
 }
 
@@ -1124,6 +1164,12 @@ fn prepare_tlc_job_inner(
         spec_file,
         config_file: config_file.clone(),
     }))
+}
+
+/// 1 検査の道具の起動の仕方。
+enum Launcher {
+    Local(PathBuf),
+    Container(PreparedImage),
 }
 
 struct ToolExecCtx<'a> {
@@ -1513,7 +1559,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut unavailable: BTreeMap<String, UnavailableReason> = BTreeMap::new();
     let mut prepared: Option<PreparedTool> = None;
     let mut tlc_tool: Option<(PathBuf, PathBuf)> = None;
-    let mut isabelle_tool: Option<(PathBuf, String)> = None;
+    let mut isabelle_image: Option<PreparedImage> = None;
     let mut leans: BTreeMap<String, AdapterStatus> = BTreeMap::new();
     for id in &used {
         let status = if *id == DEFAULT_ADAPTER {
@@ -1529,6 +1575,11 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             let (by_version, reported) = resolve_leans(&planned);
             leans = by_version;
             reported
+        } else if *id == ADAPTER_ISABELLE {
+            let found = container::find_image(id);
+            let status = tools::image_status(id, &found);
+            isabelle_image = found.ok();
+            status
         } else {
             tools::probe_for_run(id)
         };
@@ -1537,12 +1588,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             && let (Some(java), Ok(jar)) = (&status.executable, tools::tlc_jar_path())
         {
             tlc_tool = Some((PathBuf::from(java), jar));
-        }
-        if *id == ADAPTER_ISABELLE
-            && status.available
-            && let (Some(exe), Some(version)) = (&status.executable, &status.version)
-        {
-            isabelle_tool = Some((PathBuf::from(exe), version.clone()));
         }
         // lean は検査ごとに要る版が違うので、実行体そのものが無いときだけ全ての検査に当てる
         if let Some(r) = &status.unavailable_reason
@@ -1580,13 +1625,15 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut not_run: Vec<NotRun> = Vec::new();
     let mut candidates: Vec<EvaluatedCheck> = Vec::new();
     let mut to_run: Vec<ScheduledExecution> = Vec::new();
-    let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, PathBuf)> = BTreeMap::new();
+    let mut dispatch: BTreeMap<String, (Arc<dyn SolverAdapter>, Launcher)> = BTreeMap::new();
     let mut work_dirs: Vec<PathBuf> = Vec::new();
     let exec_path_z3: PathBuf = prepared
         .as_ref()
         .map(|p| p.executable.clone())
         .unwrap_or_default();
     let mut proofs: BTreeMap<String, ProofTarget> = BTreeMap::new();
+    // コンテナで流し直す検査のうち、本物の結果の記録が残っているもの
+    let mut has_result: BTreeSet<String> = BTreeSet::new();
     let mut check_meta_map: BTreeMap<String, (PlannedCheck, String, Vec<Value>)> = BTreeMap::new();
 
     for check in planned {
@@ -1618,6 +1665,9 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             precomputed_verdicts.insert(check.item.id.clone(), prev_verdict);
             reused.push(check.item.id);
             continue;
+        }
+        if container::fingerprint(&check.item.adapter).is_some() && check.has_result(&state_dir) {
+            has_result.insert(check.item.id.clone());
         }
 
         // 検証器が無い・使えない adapter の検査は、実行せず「未実行」と理由を記録する（SP-FORMALMETHOD-007）
@@ -1666,7 +1716,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             match prepare_tlc_job(&state_dir, &item.id, &item.input_refs, jar) {
                 Ok(j) => {
                     work_dirs.push(j.work_dir().to_path_buf());
-                    (Some(j), java.clone())
+                    (Some(j), Launcher::Local(java.clone()))
                 }
                 Err(reason) => {
                     skipped.push(json!({ "check_id": item.id, "reason": reason }));
@@ -1676,10 +1726,10 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         } else {
             let dir = job_work_dir(&state_dir, &item.adapter, &item.id);
             let prepared_job = match admission {
-                Ok(Admission::Inputs) => Ok((None, exec_path_z3.clone())),
+                Ok(Admission::Inputs) => Ok((None, Launcher::Local(exec_path_z3.clone()))),
                 Ok(Admission::Proof(target)) => {
                     proofs.insert(item.id.clone(), target);
-                    Ok((None, exec_path_z3.clone()))
+                    Ok((None, Launcher::Local(exec_path_z3.clone())))
                 }
                 Ok(Admission::Lean(a)) => leans
                     .get(&a.version)
@@ -1688,15 +1738,18 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                     .and_then(|exe| {
                         work_dirs.push(dir.clone());
                         let job = adapter_lean::stage(&dir, a)?;
-                        Ok((Some(ToolJob::Lean(job)), exe.into()))
+                        Ok((Some(ToolJob::Lean(job)), Launcher::Local(exe.into())))
                     }),
-                Ok(Admission::Isabelle(a)) => isabelle_tool
+                Ok(Admission::Isabelle(a)) => isabelle_image
                     .as_ref()
-                    .ok_or_else(|| "isabelle の実行体を解決できない".to_string())
-                    .and_then(|(exe, version)| {
+                    .ok_or_else(|| "isabelle の image を解決できない".to_string())
+                    .and_then(|image| {
                         work_dirs.push(dir.clone());
-                        let job = adapter_isabelle::stage(&dir, a, version)?;
-                        Ok((Some(ToolJob::Isabelle(job)), exe.clone()))
+                        let job = adapter_isabelle::stage(&dir, a, &image.version)?;
+                        Ok((
+                            Some(ToolJob::Isabelle(job)),
+                            Launcher::Container(image.clone()),
+                        ))
                     }),
                 Err(refusal) => Err(refusal.reason().to_string()),
             };
@@ -1755,7 +1808,11 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         &precomputed_verdicts,
         Arc::clone(&abort_flag),
         move |spec, abort| {
-            let (a, exe) = &dispatch_ref[&spec.execution_id];
+            let (a, launcher) = &dispatch_ref[&spec.execution_id];
+            let exe = match launcher {
+                Launcher::Local(exe) => exe,
+                Launcher::Container(image) => return image.run(spec, a.as_ref(), abort),
+            };
             match proofs.get(&spec.execution_id) {
                 // 依存する検査が確定した判定を見るよう、続きの確かめまでをここで終える
                 Some(t) => obligation_run::run(exe, spec, a.as_ref(), abort, t, &z3_version),
@@ -1787,6 +1844,19 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         let Some((planned_item, query, digests)) = check_meta_map.get(id) else {
             continue;
         };
+        if !outcome.end.started && has_result.contains(id) {
+            let why = outcome.start_failure.as_deref();
+            let why = why.or(outcome.not_started_reason).unwrap_or_default();
+            let leftover = outcome.container.as_ref().and_then(|c| c.leftover.as_ref());
+            let leftover = leftover.map_or_else(String::new, |name| {
+                format!("（止められずに残ったコンテナ: {name}）")
+            });
+            skipped.push(json!({
+                "check_id": id,
+                "reason": format!("道具が始まらなかったので、前回の結果を残した{leftover}: {why}"),
+            }));
+            continue;
+        }
         let verdict = classify_check(&outcome.end).unwrap_or("実行失敗");
         let (check_adapter, _) = &dispatch[id];
         let check_adapter = check_adapter.as_ref();
@@ -1901,6 +1971,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 "counterexample": counterexample,
                 "performance": perf_json,
                 "proof": outcome.proof,
+                "container": outcome.container,
+                "rerun": outcome.container.as_ref().and_then(|c| c.rerun),
             }
         });
         add_state_estimate(&mut contract_doc["payload"], state_estimate.as_ref());
@@ -1984,6 +2056,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 },
                 "unavailable_reason": unavailable_reason,
                 "proof": proof,
+                "container": Value::Null,
+                "rerun": Value::Null,
             }
         });
         add_state_estimate(&mut contract_doc["payload"], state_estimate.as_ref());
@@ -2038,11 +2112,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             let id = &n.check.item.id;
             let rel = contract_rel_path("checks", Some(id))?;
             // force で流し直しても、入力が同じで確定済みの本物の結果は、検証器が無いことで消さない（書かず、報告にも載せない）
-            if matches!(n.why, NotRunWhy::Unavailable(_))
-                && n.check
-                    .reusable_verdict(&state_dir)
-                    .is_some_and(|v| v != "未実行")
-            {
+            if matches!(n.why, NotRunWhy::Unavailable(_)) && n.check.has_result(&state_dir) {
                 continue;
             }
             let digest = write_checked(&state_dir.join(&rel), &bytes)
@@ -2215,6 +2285,7 @@ mod tests {
             stats: ProcessStats::default(),
             proof: None,
             static_checks: None,
+            container: None,
         };
         let replay = run_counterexample_replay(&ctx, query, &found, 30);
         assert_eq!(replay["status"], json!("再現未確認"), "{replay}");

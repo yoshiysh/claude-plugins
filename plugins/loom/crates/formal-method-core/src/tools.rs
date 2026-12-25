@@ -1,8 +1,9 @@
-//! #340: 検証器の発見（`probe-tools`）。z3・TLC（tla2tools.jar と java）・Lean・Isabelle を、いまの環境にあるものだけで探す。
-//! 導入はしない。見つからない・使えないときは閉集合の理由コードで返し、`run-checks` がその adapter の検査を未実行にする。
+//! #340: 検証器の発見（`probe-tools`）。z3・TLC（tla2tools.jar と java）・Lean と、Isabelle の image を、いまの環境にあるものだけで探す。
+//! 導入も image の作成もしない。見つからない・使えないときは閉集合の理由コードで返し、`run-checks` がその adapter の検査を未実行にする。
 
 use crate::adapter_z3::{Z3Adapter, find_executable, is_executable_file, run_probe};
 use crate::checks_lean::{TOOLCHAIN_FILE, pinned_version, version_key};
+use crate::container::{PreparedImage, find_image};
 use crate::error::InputError;
 use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
 use crate::schema;
@@ -345,39 +346,20 @@ fn probe_lean(env: &ToolEnv, lean_dir: Option<&Path>) -> AdapterStatus {
     )
 }
 
-fn probe_isabelle(env: &ToolEnv) -> AdapterStatus {
-    let Some(exe) = find_executable("isabelle", env.path.as_deref().or(Some(""))) else {
-        return AdapterStatus::unavailable(
-            ADAPTER_ISABELLE,
-            "executable_not_found",
-            "PATH に isabelle の実行体が見つからない".to_string(),
-        );
-    };
-    let mut envs: Vec<(&str, String)> = Vec::new();
-    if let Some(p) = &env.path {
-        envs.push(("PATH", p.clone()));
-    }
-    if let Some(h) = &env.home {
-        envs.push(("HOME", h.display().to_string()));
-    }
-    let version = run_version(&exe, &["version"], &envs).and_then(|(out, _)| {
-        first_line(&out)
-            .filter(|l| l.starts_with("Isabelle"))
-            .ok_or_else(|| "isabelle version の出力が版でない".to_string())
-    });
-    match version {
-        Ok(version) => AdapterStatus {
-            adapter: ADAPTER_ISABELLE,
+/// コンテナで動かす adapter の状態。`executable` は実行環境の実行体、`version` は image の label。
+pub fn image_status(
+    adapter: &'static str,
+    found: &Result<PreparedImage, UnavailableReason>,
+) -> AdapterStatus {
+    match found {
+        Ok(image) => AdapterStatus {
+            adapter,
             available: true,
-            executable: Some(exe.display().to_string()),
-            version: Some(version),
+            executable: Some(image.executable().display().to_string()),
+            version: Some(image.version.clone()),
             unavailable_reason: None,
         },
-        Err(e) => AdapterStatus::unavailable(
-            ADAPTER_ISABELLE,
-            "version_unreadable",
-            format!("isabelle の版を読めない: {e}"),
-        ),
+        Err(r) => AdapterStatus::unavailable(adapter, r.code, r.detail.clone()),
     }
 }
 
@@ -389,7 +371,7 @@ pub fn probe(adapters: Option<&[String]>, lean_dir: Option<&Path>) -> Vec<Adapte
         .map(|id| match *id {
             ADAPTER_Z3 => probe_z3(),
             ADAPTER_TLC => probe_tlc(&env),
-            ADAPTER_ISABELLE => probe_isabelle(&env),
+            ADAPTER_ISABELLE => image_status(ADAPTER_ISABELLE, &find_image(ADAPTER_ISABELLE)),
             _ => probe_lean(&env, lean_dir),
         })
         .collect()

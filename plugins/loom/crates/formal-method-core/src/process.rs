@@ -11,7 +11,6 @@ use crate::solver::{
     ExecutionOutcome, ExecutionSpec, MEMORY_LIMIT_BYTES, MEMORY_SAMPLE_MS, MemoryLimitHit,
     ProcessStats, SolverAdapter,
 };
-use crate::verdict::End;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -94,7 +93,7 @@ fn descendants(root: u32) -> Vec<u32> {
     tree(root, &pairs).split_off(1)
 }
 
-/// 実行中の道具を子孫ごと止める。Isabelle は証明のプロセスを別のグループで起こすので、
+/// 実行中の道具を子孫ごと止める。子は別のグループに移りうるので、
 /// 親を止める前に子孫を数え、それぞれのグループも止める。
 fn kill_tree(root: u32) {
     let children = descendants(root);
@@ -161,29 +160,14 @@ fn run_process_with_limit(
     abort_flag: &Arc<AtomicBool>,
     memory_limit_bytes: u64,
 ) -> ExecutionOutcome {
-    let not_started =
-        |reason: Option<&'static str>, start_failure: Option<String>| ExecutionOutcome {
-            execution_id: spec.execution_id.clone(),
-            end: End::not_started(),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            exit_code: None,
-            model_cut: "none",
-            start_failure,
-            not_started_reason: reason,
-            stats: ProcessStats::default(),
-            proof: None,
-            static_checks: None,
-        };
-
     if abort_flag.load(Ordering::Acquire) {
-        return not_started(Some("aborted"), None);
+        return ExecutionOutcome::not_started(&spec.execution_id, Some("aborted"), None);
     }
     if spec
         .deadline
         .is_some_and(|d| d.saturating_duration_since(Instant::now()).is_zero())
     {
-        return not_started(Some("deadline"), None);
+        return ExecutionOutcome::not_started(&spec.execution_id, Some("deadline"), None);
     }
 
     let args = adapter.args_for(spec);
@@ -204,7 +188,11 @@ fn run_process_with_limit(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            return not_started(None, Some(format!("道具を起動できない（{e}）")));
+            return ExecutionOutcome::not_started(
+                &spec.execution_id,
+                None,
+                Some(format!("道具を起動できない（{e}）")),
+            );
         }
     };
     let pgid = child.id();
@@ -346,7 +334,7 @@ mod tests {
     #[cfg(unix)]
     use crate::executable::write_executable;
     use crate::solver::MemoryLimitHit;
-    use crate::verdict::classify_check;
+    use crate::verdict::{End, classify_check};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};

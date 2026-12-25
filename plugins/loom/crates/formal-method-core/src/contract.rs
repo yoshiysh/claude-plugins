@@ -118,6 +118,7 @@ fn check_pattern(pattern: &str, s: &str) -> bool {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         }
         "^sha256:[0-9a-f]{64}$" => is_valid_sha256(s),
+        "^[0-9a-f]{64}$" => is_valid_sha256(&format!("sha256:{s}")),
         "^L(\\d+)-L(\\d+)$" => parse_span(s).is_some(),
         "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$" => s
             .split_once('/')

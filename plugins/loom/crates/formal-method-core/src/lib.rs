@@ -15,6 +15,7 @@ pub mod checks_lean;
 pub mod checks_model;
 pub mod checks_plan;
 pub mod checks_tla;
+pub mod container;
 pub mod contract;
 pub mod error;
 pub mod graph;
@@ -62,7 +63,7 @@ use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 26] = [
+pub const SUBCOMMANDS: [&str; 27] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -88,6 +89,7 @@ pub const SUBCOMMANDS: [&str; 26] = [
     "run-checks",
     "select-method",
     "probe-tools",
+    "prepare-image",
     "find-potential",
 ];
 
@@ -130,6 +132,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "run-checks" => run_checks::run_checks,
         "select-method" => methods::run_select_method,
         "probe-tools" => tools::run_probe_tools,
+        "prepare-image" => container::run_prepare_image,
         "find-potential" => potential_search::run,
         _ => return Err(unknown_subcommand(subcommand)),
     };

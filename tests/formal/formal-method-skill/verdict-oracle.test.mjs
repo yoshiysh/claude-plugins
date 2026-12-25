@@ -33,7 +33,7 @@ putContract('models/m.json', 'model', {
   properties: PROPERTY_IDS.map((id) => ({ id: `m.${id}`, inventory_property_ids: [id], query_ref: `q/${id}.smt2` })),
 });
 for (const id of PROPERTY_IDS) {
-  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {} });
+  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {}, container: null, rerun: null });
 }
 putContract('manifest.json', 'manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
 const aggregate = (input) => {

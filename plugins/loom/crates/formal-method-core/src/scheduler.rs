@@ -4,6 +4,7 @@
 //! - 同一実行内での自動リトライは行わない（新 D4）。
 //! - `ExecutionStateMachine` はイベント順序（`stdout` / `deadline` / `abort` / メモリの上限 / `close`）の決定的な単体検証にも使える。
 
+use crate::container::lost_end;
 use crate::solver::{
     ExecutionOutcome, ExecutionSpec, ProcessStats, SolverAdapter, TOOL_OUTPUT_MAX_BYTES,
 };
@@ -136,6 +137,11 @@ impl<'a> ExecutionStateMachine<'a> {
         must_kill
     }
 
+    /// 道具は始まったが、終わりの記録が無いなどで結果を決められない。読んだ出力は途中かもしれないので、答えにしない。
+    pub fn on_lost(&mut self) {
+        self.decided.get_or_insert_with(lost_end);
+    }
+
     /// 外部中断イベント（`abort`）。停止を要する場合 `true` を返す。
     pub fn on_abort(&mut self) -> bool {
         self.on_stop_event(false)
@@ -191,6 +197,7 @@ impl<'a> ExecutionStateMachine<'a> {
                 stats,
                 proof: None,
                 static_checks: None,
+                container: None,
             };
         }
         let end = self.decided.unwrap_or_else(|| {
@@ -213,23 +220,8 @@ impl<'a> ExecutionStateMachine<'a> {
             stats,
             proof: None,
             static_checks: None,
+            container: None,
         }
-    }
-}
-
-fn not_started_outcome(id: &str, why: &'static str) -> ExecutionOutcome {
-    ExecutionOutcome {
-        execution_id: id.to_string(),
-        end: End::not_started(),
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        exit_code: None,
-        model_cut: "none",
-        start_failure: None,
-        not_started_reason: Some(why),
-        stats: ProcessStats::default(),
-        proof: None,
-        static_checks: None,
     }
 }
 
@@ -296,7 +288,7 @@ where
                     if absent || dep_failed || aborted {
                         waiting.remove(&id);
                         let why = if aborted { "aborted" } else { "dependency" };
-                        let out = not_started_outcome(&id, why);
+                        let out = ExecutionOutcome::not_started(&id, Some(why), None);
                         let v = classify_check(&out.end).unwrap_or("実行失敗").to_string();
                         verdicts.insert(id.clone(), v);
                         outcomes.insert(id, out);
@@ -325,7 +317,7 @@ where
                     let remaining: Vec<String> = waiting.keys().cloned().collect();
                     for id in remaining {
                         waiting.remove(&id);
-                        let out = not_started_outcome(&id, "dependency");
+                        let out = ExecutionOutcome::not_started(&id, Some("dependency"), None);
                         let v = classify_check(&out.end).unwrap_or("実行失敗").to_string();
                         verdicts.insert(id.clone(), v);
                         outcomes.insert(id, out);
@@ -635,6 +627,7 @@ mod tests {
                     stats: ProcessStats::default(),
                     proof: None,
                     static_checks: None,
+                    container: None,
                 }
             },
         );

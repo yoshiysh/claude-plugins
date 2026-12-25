@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 
 #[cfg(unix)]
+pub mod container;
+#[cfg(unix)]
 pub mod executable;
 #[cfg(unix)]
 pub mod isabelle;
@@ -24,7 +26,7 @@ pub const SCHEMA_PATH: &str = concat!(
 );
 pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-pub const SUBCOMMANDS: [&str; 25] = [
+pub const SUBCOMMANDS: [&str; 26] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -50,6 +52,7 @@ pub const SUBCOMMANDS: [&str; 25] = [
     "select-method",
     "probe-tools",
     "find-potential",
+    "prepare-image",
 ];
 
 pub struct Output {
@@ -155,6 +158,13 @@ pub fn state_with_empty_plan() -> std::path::PathBuf {
     dir
 }
 
+/// 検査の記録の payload に、コンテナで起動しなかった検査の値を足す。
+pub fn without_container(mut payload: Value) -> Value {
+    payload["container"] = Value::Null;
+    payload["rerun"] = Value::Null;
+    payload
+}
+
 fn write_contract(dir: &std::path::Path, rel: &str, kind: &str, payload: Value) {
     let doc = serde_json::json!({
         "meta": { "schema_version": "1", "contract_kind": kind, "run_id": "r",
@@ -228,8 +238,8 @@ pub fn put_successful_checks(dir: &std::path::Path, properties: &[&str]) {
     write_contract(dir, "out/plan.json", "plan", plan);
     put_models_of_plan(dir, "smt-lib");
     for p in properties {
-        let record = serde_json::json!({ "check_id": format!("c-{p}"), "adapter": "z3",
-            "verdict": "成功", "end": {}, "evidence_paths": [], "performance": {} });
+        let record = without_container(serde_json::json!({ "check_id": format!("c-{p}"),
+            "adapter": "z3", "verdict": "成功", "end": {}, "evidence_paths": [], "performance": {} }));
         write_contract(dir, &format!("out/checks/c-{p}.json"), "checks", record);
     }
 }

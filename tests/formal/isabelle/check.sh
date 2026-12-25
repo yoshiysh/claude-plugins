@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
 # 配布アーカイブだけを再利用する。展開した実行体は CI のキャッシュに含めない。
 set -euo pipefail
-version=Isabelle2026
+here=$(cd "$(dirname "$0")" && pwd)
+isabelle=$(sed -n '/^  "isabelle": {/,/^  }/p' "$here/../../../plugins/loom/containers/tools.json")
+# 正本（1 行に 1 つの値）の <arch> の節（空なら全体）から <key> の値を読む。
+pinned() {
+  local value
+  value=$(sed -n "/\"$1/,/}/s/.*\"$2\": \"\(.*\)\".*/\1/p" <<< "$isabelle")
+  [[ -n $value ]] || { echo "tools.json: isabelle $1 $2 not found" >&2; return 1; }
+  echo "$value"
+}
+version=$(pinned '' version)
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
-    platform=linux
-    sha=858c995b32216b3876bf395c3be843147d1f1eee404bc6c958d7534ee335e48d ;;
+    url=$(pinned amd64 url)
+    sha=$(pinned amd64 sha256) ;;
   Darwin-arm64)
-    platform=macos_arm
+    url=https://isabelle.in.tum.de/website-$version/dist/${version}_macos_arm.tar.gz
     sha=7244e596d44ee9fbb8b988ef2990474b3385fa4a7ec1343867b224a13b6ddc28 ;;
   *) echo 'Supported hosts: Linux x86_64 and macOS arm64' >&2; exit 1 ;;
 esac
 root=${ISABELLE_CACHE:-"$HOME/.cache/loom-isabelle"}
-file=${version}_$platform.tar.gz
+file=${url##*/}
 archive=$root/downloads/$file
 dest=$root/$sha
 if [[ $1 == setup ]]; then
@@ -21,7 +30,7 @@ if [[ $1 == setup ]]; then
   trap 'rm -rf "$tmp"' EXIT
   verify() { (cd "$1" && printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -); }
   if [[ ! -f $archive ]]; then
-    curl -fLSs --retry 2 "https://isabelle.in.tum.de/website-$version/dist/$file" -o "$tmp/$file"
+    curl -fLSs --retry 2 "$url" -o "$tmp/$file"
     if ! verify "$tmp"; then
       echo "Downloaded $file does not match the pinned SHA-256; not stored." >&2
       exit 1
@@ -45,13 +54,11 @@ if [[ -z $bin ]]; then
   echo 'Isabelle not found. Run make setup-isabelle first.' >&2
   exit 1
 fi
-if [[ $1 == bin ]]; then dirname "$bin"; exit 0; fi
 actual=$("$bin" version)
 echo "$actual"
 [[ $actual == "$version" ]] || exit 1
 if [[ $1 == setup ]]; then exit 0; fi
-dir=$(cd "$(dirname "$0")" && pwd)
-time "$bin" build -c -D "$dir"
+time "$bin" build -c -D "$here"
 
 # 終了コードに加えて、偽の補題の証明箇所で失敗したことを確認する。
 tmp=$(mktemp -d)

@@ -108,9 +108,10 @@ C1 が保留になり得る構成は版の変化・反例の合計が 0 なの�
 TLC は有限の構成を探索するだけなので、完了の安全性と条件付き停止性を、事項数・版数によらず HOL で証明する。theory は `plugins/loom/crates/formal-method-core/tests/fixtures/isabelle-convergence/Loom_Convergence.thy`、証明する命題（定理 `convergence`）は同じ場所の `statement.txt` に 1 行で固定する。テストは theory の命題がこの固定値と一致することを確かめ、弱い命題へのすり替えを検出する。
 
 ```bash
-make setup-isabelle   # 初回だけ
 make test-isabelle    # fm run-checks 経由で isabelle_convergence も実物の Isabelle で流す
 ```
+
+コンテナの実行環境が要る（[詳細](../isabelle/README.md#run-checks-の検査)）。
 
 ### 状態と遷移の対応
 
