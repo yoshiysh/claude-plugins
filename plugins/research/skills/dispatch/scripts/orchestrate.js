@@ -119,7 +119,17 @@ const EVAL_SCHEMA = {
   properties: {
     status: { type: 'string', enum: ['converged', 'continue', 'stalled'] },
     round_summary: { type: 'string' },
-    new_findings: { type: 'array', items: { type: 'string' } },
+    new_findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          finding: { type: 'string' },
+          check_ids: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['finding', 'check_ids'],
+      },
+    },
     open_questions: { type: 'array', items: { type: 'string' } },
     justification: { type: 'string' },
   },
@@ -132,14 +142,6 @@ function roleReference(role, executionProfile) {
 }
 
 function buildPlanPrompt(topic, history, cap, executionProfile) {
-  const historyText = history.length
-    ? history
-        .map(
-          (h) =>
-            `Round ${h.round}: ${h.summary}\n新規発見: ${(h.findings || []).join('; ') || '(なし)'}\n未解決: ${(h.open_questions || []).join('; ') || '(なし)'}`
-        )
-        .join('\n\n')
-    : '(初回ラウンド。まだ履歴なし)'
   return [
     `Execution profile: ${executionProfile}.`,
     executionProfile === 'codex_host_default'
@@ -151,7 +153,7 @@ function buildPlanPrompt(topic, history, cap, executionProfile) {
     topic,
     '',
     '# これまでのラウンド履歴',
-    historyText,
+    history.length ? JSON.stringify(history, null, 2) : '(初回ラウンド。まだ履歴なし)',
     '',
     '# このラウンドで計画すること',
     `最大 ${cap} 件の subagent を計画してください。各 subagent は互いに独立した並列タスク` +
@@ -186,6 +188,12 @@ function buildExecutePrompt(spec, executionProfile) {
     '',
     spec.prompt,
   ].join('\n')
+}
+
+function checkOutcome(spec, output, verification) {
+  if (!output) return 'NO_OUTPUT'
+  if (!spec.needs_verification) return 'NOT_REQUESTED'
+  return verification ? verification.verdict : 'VERIFIER_FAILED'
 }
 
 function buildEvalPrompt(topic, roundData, history, executionProfile) {
@@ -282,41 +290,51 @@ while (status === 'continue' && round < maxRounds) {
   const subagentSpecs = (plan?.subagents || []).slice(0, subagentsCap)
 
   phase('Execute')
-  const executed = await parallel(
+  const outputs = await parallel(
     subagentSpecs.map((spec) => () =>
       agent(buildExecutePrompt(spec, executionProfile), {
         ...(isCodexHostDefault ? {} : { model: spec.model, effort: spec.effort }),
         phase: 'Execute',
         label: `${spec.label}-${roundLabel}`,
-      }).then((output) => ({ spec, output }))
-    )
-  )
-  const results = executed.filter((r) => r && r.output)
-
-  phase('Verify')
-  const verifications = (
-    await parallel(
-      results.map(({ spec, output }) => () => {
-        if (!spec.needs_verification) return Promise.resolve(null)
-        return agent(buildVerifyPrompt(spec, output, executionProfile), {
-          // Claude native profile では verifier_model は Plan ステップが subagent ごとに選ぶ。
-          // 未指定時のみ sonnet にフォールバックする（verifier_model が省略された場合の
-          // "solve, don't punt" 対応。既定を sonnet にする理由は SKILL.md 参照）。
-          ...(isCodexHostDefault ? {} : { model: spec.verifier_model || 'sonnet' }),
-          schema: VERIFY_SCHEMA,
-          phase: 'Verify',
-          label: `verify-${spec.label}-${roundLabel}`,
-        }).then((v) => (v ? { label: spec.label, role: spec.role, ...v } : null))
       })
     )
-  ).filter(Boolean)
+  )
+
+  phase('Verify')
+  // outputs と verdicts は subagentSpecs と同じ添字で対応させる。ここで filter すると、
+  // 1 件の失敗で後ろの判定が隣の調査にずれる。
+  const verdicts = await parallel(
+    subagentSpecs.map((spec, i) => () => {
+      if (!outputs[i] || !spec.needs_verification) return Promise.resolve(null)
+      return agent(buildVerifyPrompt(spec, outputs[i], executionProfile), {
+        // Claude native profile では verifier_model は Plan ステップが subagent ごとに選ぶ。
+        // 未指定時のみ sonnet にフォールバックする（verifier_model が省略された場合の
+        // "solve, don't punt" 対応。既定を sonnet にする理由は SKILL.md 参照）。
+        ...(isCodexHostDefault ? {} : { model: spec.verifier_model || 'sonnet' }),
+        schema: VERIFY_SCHEMA,
+        phase: 'Verify',
+        label: `verify-${spec.label}-${roundLabel}`,
+      })
+    })
+  )
+  const checks = subagentSpecs.map((spec, i) => ({
+    id: `${roundLabel}-${i + 1}`,
+    label: spec.label,
+    role: spec.role,
+    outcome: checkOutcome(spec, outputs[i], verdicts[i]),
+    verification_reason: spec.verification_reason,
+    concerns: verdicts[i]?.concerns ?? [],
+    notes: verdicts[i]?.notes ?? '',
+  }))
 
   phase('Evaluate')
   const roundData = {
     round,
     goal: plan?.round_goal || '(plan 生成失敗)',
-    results: results.map((r) => ({ label: r.spec.label, role: r.spec.role, output: r.output })),
-    verifications,
+    results: checks
+      .map(({ id, label, role }, i) => ({ id, label, role, output: outputs[i] }))
+      .filter(({ output }) => output),
+    checks,
   }
   const evaluation = await agent(buildEvalPrompt(topic, roundData, history, executionProfile), {
     ...(isCodexHostDefault ? {} : { model: 'fable', effort: 'high' }),
@@ -326,11 +344,16 @@ while (status === 'continue' && round < maxRounds) {
   })
 
   log(`Round ${round}: ${evaluation.status} — ${evaluation.round_summary}`)
+  const knownIds = new Set([...history.flatMap((h) => h.checks), ...checks].map(({ id }) => id))
   history.push({
     round,
     goal: roundData.goal,
     summary: evaluation.round_summary,
-    findings: evaluation.new_findings || [],
+    checks,
+    findings: (evaluation.new_findings || []).map(({ finding, check_ids }) => ({
+      finding,
+      check_ids: [...new Set(check_ids)].filter((id) => knownIds.has(id)),
+    })),
     open_questions: evaluation.open_questions || [],
   })
   status = evaluation.status
