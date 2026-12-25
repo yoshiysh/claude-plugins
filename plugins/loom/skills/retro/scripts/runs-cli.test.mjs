@@ -17,7 +17,7 @@ import path from 'node:path'
 import { PREVENT_LEVELS, QUOTE_MIN, norm } from '../../ledger/scripts/api.mjs'
 import {
   answer, appending, checkpoint, completed, crashing, dropLocks, ev, finding, initArgv, initRetro, iso, judgment, locateRun, makeSingles, next, ok, on, queries, queryOf,
-  readJson, refused, reportFile, retroState, rowsFile, rowsOf, runIn, runRetro, single, stopOf, tree, world,
+  readJson, refused, reportFile, retroState, rowsFile, rowsOf, runIn, runRetro, single, statusOf, stopOf, tree, world,
 } from './runs-test-harness.mjs'
 
 const ids = (list) => list.map((x) => x.run_id)
@@ -160,6 +160,36 @@ test('status を書かない持ち主（本物の locate）の正常に終わっ
   for (const r of report.runs) assert.deepEqual([r.run_kind, r.board.state, r.missing_seqs, r.missing_evidence], ['locate', 'read', [], []])
   assert.ok(report.conclusion.includes(NONE), report.conclusion)
 })
+
+// 前の版の loom が残した status（今の loom が書かない mode・cycle_limit と、報告の項目の種類を持つ）。
+const PAST_LOOM = {
+  '判断待ちで止まった mode の run': {
+    ...stopOf('needs_input', '人間が決める項目がある'),
+    fields: {
+      mode: 'update', cycle_limit: 2, experiments: [],
+      report: {
+        stop: 'needs_input', headline: '利用者の判断を待って止まっている（1 件）', asked: [], disclosures: [],
+        actions: [{
+          id: 'baseline:FG1', kind: 'baseline', blocking: true, ask: '目標の層の指摘をどう扱うか', recommendation: '推奨なし（利用者にしか決められない）', has_recommendation: false,
+          impact: '判断を反映する', evidence: 'out/loom/status.json', risk: '目標とずれる', answer_with: 'CLI answer',
+        }],
+      },
+    },
+  },
+  'playbook の run': { ...stopOf('complete'), fields: { mode: null, playbook: 'fix', cycle_limit: 2 } },
+}
+for (const [what, { fields, ...stopped }] of Object.entries(PAST_LOOM)) {
+  test(`前の版の loom の status（${what}）を、欠落と扱わずに読んで出来事を数える`, (t) => {
+    const w = world(t)
+    const [, past] = makeSingles(w, [['goal', 'a', 1], ['loom', 'b', 2, { stopped }]])
+    const { playbook: _p, cycle_limit: _c, ...base } = statusOf('loom', { stopped, events: [ev(1, 'check_failed', '検査 lint が終了コード 1 で落ちた')] })
+    writeFileSync(path.join(past.board, 'out', 'loom', 'status.json'), JSON.stringify({ ...base, ...fields }))
+    const { report } = runRetro(w)
+    const r = runIn(report, past)
+    assert.deepEqual([r.run_kind, r.board.state], ['loom', 'read'], JSON.stringify(r))
+    assert.deepEqual(report.events.map((e) => e.kind), ['check_failed'])
+  })
+}
 
 const GAPS = [
   ['連番の抜け', (w) => {

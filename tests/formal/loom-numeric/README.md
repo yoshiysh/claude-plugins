@@ -28,4 +28,4 @@ tests/formal/loom-numeric/check.sh
 ## 探索の範囲とモデルの外
 
 - 実装の鍵は 3 まで（差し戻しと、差し戻し以外の実装の変更の両方で上がる）。
-- モデルの外: `fix` の手 3 の変更前の測定、定義の照合（`tests/loom-full-stage.test.mjs`）、判断不能の理由の種類と判定の中身（`numeric.test.mjs`・`numeric-flow.test.mjs`）、判定役の吟味の中身、mode の run（判断不能を利用者が受け入れるまで止まる）。
+- モデルの外: `fix` の手 3 の変更前の測定、定義の照合（`tests/loom-full-stage.test.mjs`）、判断不能の理由の種類と判定の中身（`numeric.test.mjs`・`numeric-flow.test.mjs`）、判定役の吟味の中身。

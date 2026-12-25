@@ -57,7 +57,7 @@ export function auditStatusFixture({ phase = 'impl', cycle = 1, confirmed = [], 
 export function loomStatusFixture({ events = [], stopped = { stop: 'complete', reasons: ['ok'] }, agents_total = 0 } = {}) {
   return {
     schema: 1, cycle: 1, stopped, questions: [], pending: null, events, calls: [], agents_total, unseen: [],
-    mode: 'create', cycle_limit: 3, skills: [], unverified: [], notes: [],
+    playbook: 'create', cycle_limit: 3, skills: [], unverified: [], notes: [],
   }
 }
 

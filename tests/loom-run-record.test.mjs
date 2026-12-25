@@ -12,8 +12,7 @@ import * as api from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { main as probeMain } from '../.agents/skills/probe/scripts/probe-cli.mjs'
 import { ev, initRetro, makeSingles, next as retroNext, ok, world } from '../.agents/skills/retro/scripts/runs-test-harness.mjs'
-import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 
 // ---------------- 道具 ----------------
 
@@ -61,7 +60,7 @@ function chmodRows(runsRoot, mode) {
 }
 
 const loom = (...argv) => loomMain(argv)
-const init = (e, extra = []) => loom('init', '--state', e.state, '--mode', 'create', '--repo', e.repo, '--request', e.request, '--goal', e.goal, ...extra)
+const init = (e, extra = []) => loom('init', '--state', e.state, '--playbook', 'create', '--repo', e.repo, '--request', e.request, '--goal', e.goal, ...partsArgs(e.request), ...extra)
 const next = (e) => loom('next', '--state', e.state)
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'))
 const selfFile = (e) => path.join(e.state, 'out', 'run', 'self-loom.json')
@@ -112,36 +111,19 @@ function fakeRun(parentDir, owner, { ended = false } = {}) {
 }
 const writeRunContract = (e, file, data) => { mkdirSync(path.dirname(path.join(e.state, 'out', 'run', file)), { recursive: true }); writeFileSync(path.join(e.state, 'out', 'run', file), JSON.stringify(data, null, 1)) }
 
-// ---------------- 子の契約の fixture（loom-router.test.mjs と同じ最小の形） ----------------
+// ---------------- 子の契約の fixture ----------------
 
 function writeChild(e, owner, file, data) {
   const f = path.join(e.state, 'out', owner, file)
   mkdirSync(path.dirname(f), { recursive: true })
-  writeFileSync(f, JSON.stringify(owner === 'design' && file === 'design.json' ? attachDesignDocs(path.join(e.state, 'out', 'design', 'docs'), data) : data, null, 1))
+  writeFileSync(f, JSON.stringify(data, null, 1))
 }
 const baseStatus = (extra = {}) => ({ schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [], ...extra })
 const goalContract = (version = 'gv1') => ({
   schema: 1, text: '機能 A を実装する', goal: [{ id: 'G1', text: '機能 A が動く', cites: [{ source: 'request', quote: '機能 A を実装' }] }],
   criteria: [], constraints: [], decisions: [], sources: { request: '/req.md', decisions: null, spec: null }, version, unmet: [],
 })
-const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
-  schema: 1, goal_version: goalVersion, version, link_pattern: 'U\\d+', arch_file: 'docs/_architecture.md', files: [],
-  units: [{ id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['G1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0 }],
-  contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
-})
-const finding = () => ({
-  id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: '欠陥あり', quote: '引用文', layer: '設計', obligation: 'G1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,
-  paths: ['app.mjs'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false,
-})
-const auditContract = (phase, { confirmed = [] } = {}) => baseStatus({
-  agents_total: 2, phase, goal_version: 'gv1', units: [], context: [], coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 }, skip: [],
-  full_review: { read: [], unread: [], state: 'read', reason: null, cause: null }, findings: { verdict_counts: [], layer_counts: [], confirmed, unverifiable: [] },
-  references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null, metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
-})
 const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) })) }
-const designDone = (e) => { writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1')); writeChild(e, 'design', 'status.json', baseStatus()) }
-// audit(design) が必須の欠陥を返し、next が retro を呼ぶ手を返す黒板（loom-router.test.mjs の差し戻しの流れ）。
-const retroDue = (e) => { goalDone(e); designDone(e); writeChild(e, 'audit', 'status-design.json', auditContract('design', { confirmed: [finding()] })) }
 
 const okInit = (e, extra) => { const r = init(e, extra); assert.equal(r.code, 0, JSON.stringify(r.output)); return r }
 const okNext = (e) => { const r = next(e); assert.equal(r.code, 0, JSON.stringify(r.output)); return r.output }
@@ -185,7 +167,7 @@ test('U3C2 (U3A2): 記録の場所を作れない（LOOM_RUNS_ROOT が通常の�
 
 test('U3C3 (U3A3): 引数の照合に落ちた init（--goal が無いファイル）は終了状態 2 で記録の場所を作らず、照合を通る init は 1 つ作る', (t) => {
   const e = env(t)
-  const bad = loom('init', '--state', e.state, '--mode', 'create', '--repo', e.repo, '--request', e.request, '--goal', path.join(e.root, 'docs', 'missing.md'))
+  const bad = loom('init', '--state', e.state, '--playbook', 'create', '--repo', e.repo, '--request', e.request, ...partsArgs(e.request), '--goal', path.join(e.root, 'docs', 'missing.md'))
   assert.equal(bad.code, 2)
   assert.equal(runDirs(e).length, 0, '照合に落ちた init は run を開かない')
   assert.equal(existsSync(selfFile(e)), false)
@@ -252,15 +234,20 @@ test('U3C5 (U3A5, U3A25): goal を呼ぶ手で start の行（stage goal・round
   assert.equal(ref.attempt_id, s.attempt)
 })
 
-test('U3C5 (U3A5): goal が確定した後に design を呼ぶ手の start の行は versions.goal に goal の契約の版を持つ', (t) => {
+test('U3C5 (U3A5): goal が確定して展開した後の段の手の start の行は versions.goal に goal の契約の版を持ち、parent.json の試行がその行の attempt', (t) => {
   const e = env(t)
-  okInit(e)
+  okInit(e, ['--layer-files', JSON.stringify({ spec: [e.goal] })])
   okNext(e)
   goalDone(e)
-  assert.equal(okNext(e).skill, 'design')
-  const s = lastStart(e, 'call:design:')
-  assert.equal(s.stage, 'design')
-  assert.deepEqual(s.versions, { goal: 'gv1', basis: null, target: null, check: null })
+  putGoalRequest(e.state, e.request)
+  assert.equal(okNext(e).action, 'expand_todo')
+  const x = loom('expand-todo', '--state', e.state, ...['prd', 'spec'].flatMap((stage) => ['--skip', `${stage}:仕様書が無い`]))
+  assert.equal(x.code, 0, JSON.stringify(x.output))
+  const n = okNext(e)
+  assert.equal(n.action, 'hand')
+  const s = lastStart(e, n.subject)
+  assert.equal(s.stage, 'test')
+  assert.equal(s.versions.goal, 'gv1')
   assert.equal(parentOf(e).attempt_id, s.attempt)
 })
 
@@ -301,21 +288,11 @@ test('U3C8 (U3A8): 子の行が無いまま黒板の他の契約だけが変わ�
   okInit(e)
   okNext(e)
   assert.equal(startsOf(loomRows(e), 'call:goal:').length, 1, 'goal を呼ぶ手の start の行がある')
-  designDone(e)
+  writeChild(e, 'design', 'status.json', baseStatus())
   okNext(e)
   assert.equal(settlesFor(loomRows(e), 'call:goal:-:-#1').length, 0, '黒板全体の変化を確定の根拠にしない')
   assert.equal(typeof api.readRun, 'function', 'ledger の api.mjs が readRun を export していない')
   assert.ok(api.readRun(selfOf(e).run_dir).unsettled.some((u) => u.subject === 'call:goal:-:-#1'))
-})
-
-test('U3C9 (U3A9): audit(design) に欠陥があっても retro を自動起動せず blocked（audit_design_failed）になり、call:retro の start は足されない', (t) => {
-  const e = env(t)
-  okInit(e)
-  retroDue(e)
-  const n = okNext(e)
-  assert.equal(n.stop, 'blocked')
-  assert.equal(n.cause, 'audit_design_failed')
-  assert.equal(loomRows(e).filter((r) => r.kind === 'start' && String(r.subject).startsWith('call:retro:')).length, 0)
 })
 
 test('U3C11 (U3A10): goal の手が settle 済みで、同じ周に goal を呼ぶ手がもう一度返ると、新しい start の subject が call:goal:-:-#2', (t) => {
@@ -325,13 +302,11 @@ test('U3C11 (U3A10): goal の手が settle 済みで、同じ周に goal を呼�
   const s1 = lastStart(e, 'call:goal:')
   appendChildRow(selfOf(e).run_dir, { attempt: `${s1.attempt}/goal`, subject: 'goal:complete:0123456789abcdef', state: 'complete', parentAttempt: s1.attempt })
   goalDone(e)
-  assert.equal(okNext(e).skill, 'design')
+  assert.equal(okNext(e).action, 'expand_todo')
   assert.equal(settlesFor(loomRows(e), 'call:goal:-:-#1').length, 1)
-  designDone(e)
   writeChild(e, 'goal', 'status.json', baseStatus())
   const n = okNext(e)
   assert.equal(n.skill, 'goal', '未照合の goal を同じ周にもう一度呼ぶ')
-  assert.equal(n.cycle, 1)
   const s2 = lastStart(e, 'call:goal:')
   assert.equal(s2.subject, 'call:goal:-:-#2')
   assert.equal(s2.round, 1)
@@ -375,8 +350,8 @@ test('U3C13 (U3A12): 追記の失敗の後に記録の場所を直して next �
 
 for (const [cmd, argv] of [
   ['next', []],
-  ['answer', ['--id', 'cycles#1', '--text', '続ける']],
-  ['config', ['--max-cycles', '5']],
+  ['correct', ['--id', 'J1', '--text', '直す']],
+  ['config', ['--max-agents-total', '5']],
 ]) {
   test(`U3C14 (U3A13): self-loom.json が無い黒板の ${cmd} は stop: blocked・cause run_ref_missing を返し、run を増やさず台帳を変えない`, (t) => {
     const e = env(t)

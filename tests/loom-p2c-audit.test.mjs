@@ -1,6 +1,6 @@
 // loom P2c の audit の側のテスト（P2c の最小の実装の設計 §4・§10）。
 // 段の手の印 --stage-hand、照らす先の文 basis の受け付け、write-findings の振り分け（段の記録と follow-up）、段・手ごとの枠の保持、
-// mode の流れが今のまま動くこと（HEAD 13a0d69b で取った値との一致）を、audit の CLI と本物の audit-run.js（偽の役）で確かめる。
+// 段の手の印の無い単体の audit が今のまま動くこと（HEAD 13a0d69b で取った値との一致）を、audit の CLI と本物の audit-run.js（偽の役）で確かめる。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ import {
 } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 
 const GOAL_TEXT_REL = 'out/goal/goal.json'
-const GOLDEN = JSON.parse(readFileSync(new URL('./fixtures/loom-p2c-mode-golden.json', import.meta.url), 'utf8'))
+const GOLDEN = JSON.parse(readFileSync(new URL('./fixtures/loom-p2c-standalone-golden.json', import.meta.url), 'utf8'))
 
 // loom が手に載せる stage_hand（設計 §3）と同じ形。層の鍵は LAYER_IDS の全て、path は repo からの相対を絶対にして渡す。
 function stageHand(repo, { frame = 'b1|c1', runnable = false, basis = {}, targets = {}, ...rest } = {}) {
@@ -749,10 +749,10 @@ test('#415 R4: 出口を流し直しても、後から始まった再現と goal
   assert.deepEqual(followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json').items.filter((x) => x.class === 'reopen_refused').map((x) => x.claim), [DOUBLE])
 })
 
-// ---------------- mode-unchanged（§10）: mode の流れの prompt・probe の guide・frame_sig が HEAD と同じ ----------------
-// 期待値は tests/fixtures/loom-p2c-mode-golden.json（HEAD 13a0d69b の実装で同じ流れを流して取った値）。stateDir の path は <STATE> に置き換える。
+// ---------------- 単体の audit（§10）: prompt・probe の guide・frame_sig が HEAD と同じ ----------------
+// 期待値は tests/fixtures/loom-p2c-standalone-golden.json（HEAD 13a0d69b の実装で同じ流れを流して取った値）。stateDir の path は <STATE> に置き換える。
 
-test('P2c mode-unchanged: --stage-hand の無い mode の audit は、全ての役の prompt・probe の guide・frame_sig が HEAD と同じで、args に basisRule を持たない', async (t) => {
+test('P2c 単体の audit: --stage-hand の無い audit は、全ての役の prompt・probe の guide・frame_sig が HEAD と同じで、args に basisRule を持たない', async (t) => {
   const s = setup(t, { phase: 'impl' })
   assert.equal(s.r.code, 0)
   const handlers = {
@@ -770,7 +770,7 @@ test('P2c mode-unchanged: --stage-hand の無い mode の audit は、全ての�
     const n = cli('next', '--state', s.state)
     if (n.stop || n.code !== 0) break
     if (n.step === 'probe') { probe = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }); break }
-    assert.equal('basisRule' in n.args, false, `mode の Workflow の args に basisRule がある: ${n.step}`)
+    assert.equal('basisRule' in n.args, false, `Workflow の args に basisRule がある: ${n.step}`)
     const inner = fakeAgent(handlers)
     const res = await runWorkflow(n.args, async (prompt, opts) => { prompts.push({ phase: opts.phase, prompt: scrub(prompt) }); return inner(prompt, opts) })
     const f = path.join(s.d, `wf-${i}.json`)

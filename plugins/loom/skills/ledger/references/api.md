@@ -139,7 +139,6 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `invariantIds(goal) → id[]` | goal の契約の `kind === 'invariant'` の基準の `id`（`criteria` の順）。goal が null なら空 |
 | `unitInvariants(goal, unit) → [{ id, text }]` | goal が null か `unit.pins` が空なら空。それ以外は `kind === 'invariant'` で `id` が `unit.covers` にある基準の `id` と `text`（`criteria` の順） |
 | `reproIds(goal, verifyStatus = null) → id[]` | goal の `kind === 'repro'` の基準の `id`（`criteria` の順）。`verifyStatus` があれば、その `symptom` の行で `goal_version` が goal の版と同じかつ `verdict === 'reproduced'` の基準だけ（#328） |
-| `symptomState(goal, verifyStatus) → { reproduced, unreproduced, missing }` | 再現の基準を、症状が起きた・起きなかった（`not_reproduced`・`not_applicable`）・今の goal の版の行が無い、に分ける（#328） |
 | `reproSets(units) → { repros }` | 設計の契約の `units` の再現のファイル（`repros`）の和（重複を除き文字列の既定の順）（#328） |
 | `unitRepros(goal, unit) → [{ id, text, symptom }]` | goal が null か `unit.repros` が空なら空。それ以外は `kind === 'repro'` で `id` が `unit.covers` にある基準の `id`・`text`・`symptom.text`（#328） |
 | `testDesigned(testStatus) → boolean`・`stageReadsTestDesign(stage) → boolean`・`TEST_DESIGN_SOURCES` | test の status がテストの設計から始めたものか、段の手が読む設計がテストの設計か、出どころの閉集合（`test`・`design`）。値がスキル名と同じ綴りなので、他のスキルは自分で比べずにこの判定を使う（INV-3(c)）。test だけは自分の名前なので、`--design-from` と台帳の `design_from` の値を自分で比べる |
@@ -160,8 +159,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `caseFormProblems(units) → string[]` | テストの設計の単位の `partitions`・`cases` の形、単位の中の参照、テストのファイルの置き方と `before` の組み合わせの問題を全て返す。`id` は入力の形（`TC-<番号>`）だけを受ける。test の `design` の照合が使う |
 | `caseCoverageProblems(units, { specIds, specTexts, goalTexts, designPath }) → [{ claim, path, quote }]` | 仕様の ID にケースがあること、単位の `covers` の id が今の仕様か goal に在ること、`range.quote` が出典にあること、範囲から要る値が揃うこと、数値の値を 2 つ以上持つ分け方に `range` があること、分け方の値をケースが覆うことの欠けを全て返す。`specTexts` は path から本文、`goalTexts` は goal の項の id から本文への Map。loom の `test_design` が使う。要る値の表は test の [references/design.md](../../test/references/design.md#分け方とケース) |
 | `unitFileProblems(units, { coverIds, invariants, repros }) → string[]` | 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則。単位の `id`（`U<数>`）の形と重複、`paths`・`tests` が `isRel`・1 つのファイルに 1 つの単位・互いの祖先でないこと、`covers` が空でなく実在すること、`pins`・`repros` が自分の `tests` にあり、どの `test_uses` にも無く、両方に重ならず、持つ単位が該当の基準を `covers` に持つこと、`invariants`・`repros` の基準ごとに `pins`・`repros` を持つ単位（`doc` でない）があること。問題の文の配列を返し、壊れた形でも投げない。design の `archProblems` と test の `testDesignProblems` がこの 1 つを呼び、どちらか一方だけの規則は各スキルが持つ |
-| `numericFailed(row) → boolean`・`numericMeasureProblems(raw) → string[]`・`NUMERIC_MIN_RUNS`・`NUMERIC_MAX_RUNS` | `numericFailed` は行が失敗か（`threshold` が `failed` か `verdict` が `regressed`。loom の関門・`numericAfterState`・verify の出来事が同じ式を使う）。`numericMeasureProblems` は `--measure` の goal に依らない形の検査（空でない配列、各要素が `criterion`（文字列）・`argv`（空でない文字列の配列）・`runs`（5〜30 の整数、省略は 5）だけを持つ）で、loom の init と verify の `--measure` の読みが共有する（#329） |
-| `numericIds(goal) → id[]`・`numericPasses(row) → boolean` | goal の `kind === 'numeric'` の基準の `id`。`numericPasses` は verify の status の `numeric` の行が合格か（吟味が `sound`・`threshold` が `met`・`verdict` が `regressed` でも `inconclusive` でもない。`verdict` が null の create は閾値だけ）。loom と verify が同じ式を使う（#329） |
+| `numericFailed(row) → boolean`・`numericMeasureProblems(raw) → string[]`・`NUMERIC_MIN_RUNS`・`NUMERIC_MAX_RUNS` | `numericFailed` は行が失敗か（`threshold` が `failed` か `verdict` が `regressed`。`numericAfterState` と verify の出来事が同じ式を使う）。`numericMeasureProblems` は `--measure` の goal に依らない形の検査（空でない配列、各要素が `criterion`（文字列）・`argv`（空でない文字列の配列）・`runs`（5〜30 の整数、省略は 5）だけを持つ）で、loom の init と verify の `--measure` の読みが共有する（#329） |
+| `numericIds(goal) → id[]`・`numericPasses(row) → boolean` | goal の `kind === 'numeric'` の基準の `id`。`numericPasses` は verify の status の `numeric` の行が合格か（吟味が `sound`・`threshold` が `met`・`verdict` が `regressed` でも `inconclusive` でもない。`verdict` が null の create は閾値だけ）（#329） |
 | `numericBaseState(goal, verifyStatus) → { sound, inconclusive: [{ id, reasons, review }], missing }` | 数値の基準を、`phase: 'base'` で `key` が goal の版の行が判断不能でない・判断不能・行が無いに分ける（#329） |
 | `numericAfterState(goal, verifyStatus) → { failed: [{ id, row }], inconclusive: [{ id, reasons, row }], passed, missing }` | `phase: 'after'` で `key` が status の `impl_key` の行を、閾値を満たさない／悪化・判断不能（合格に数えない）・合格・行が無いに分ける（#329） |
 | `contentHash(buf) → string` | 中身の指紋（sha256 の 16 進の先頭 16 字）。添付の `hash` と同じ式 |
@@ -312,7 +311,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
 | `GOAL_REQUEST` | `out/goal/request.json` | `GOAL_REQUEST_SCHEMA`（依頼原文 `text`・`sha`、まとまりの分類 `parts`、照合役の指摘を採らない判断 `judged`、拠った `goal_version`。`--parts` を渡した goal だけが書く。欄の意味は goal の [references/design.md](../../goal/references/design.md#依頼原文の分類)） |
-| `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode` か `playbook` のちょうど一方・`cycle_limit`・`skills`・`skipped_stages`（playbook のときの外した段）・`unverified`・`notes`。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
+| `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`playbook`・`skills`・`skipped_stages`（外した段）・`unverified`・`notes`。`mode`・`cycle_limit` は、過去の run の status を読むためだけに受ける。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
 | `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、確定した goal の 2 欄を加える。Lean で照合済みの契約版 `verified_goal_version` と、確定した時点の入力の指紋 `verified_inputs`（`GOAL_INPUT_KEYS` の各欄が `{ path, sha }` か null。`request` は null を受けない。分類を渡した goal だけが任意の欄 `parts` を足す）。2 欄は両方あるか両方無いかで、片方だけの status はスキーマが拒む。読み手は `goalSourceChanges` で今の入力と比べる |
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
@@ -403,7 +402,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 
 **`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、3 列目が `<持ち主>` か `<持ち主>/<STAGE_IDS のどれか>` の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ持ち主かつ同じ段で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
-書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 種類・6 か所）は `decide` で書く（`tests/loom-report.test.mjs` が loom-cli に `H.log(` が無く、`H.decide(` が answer 1・dismiss 1・limit 1・mode 3 であることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+書くのは司令塔の判断（playbook と段の選択・決まらないことの判断・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 3 種類・5 か所）は `decide` で書く（`tests/loom-report.test.mjs` が loom-cli に `H.log(` が無く、`H.decide(` が answer 1・limit 1・mode 3 であることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
 
 ## 段・層・todo・指摘（P1）
 
@@ -798,7 +797,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 | `accept`（loom の入口の受付） | `open` | `append` | `ended` |
 | `init`（retro・単体スキルの init の受付） | `open` | `append` | `open` |
 | `resume`（再開・answer・再送） | `missing` | `append` | `ended` |
-| `continue`（loom の終わった run の後の判断が終わりと違う） | `missing` | `append` | `open` |
+| `continue`（loom の終わった run の後の `expand-todo`） | `missing` | `append` | `open` |
 | `end`（complete・取消・回復不能な失敗） | `missing` | `end` | `ended` |
 
 | 返り値 | 呼び手がすること |
@@ -885,7 +884,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
     - null なら `childOf({ hand, start, rows })` が返した行の全てで確定する（`refs` は行ごとの `child:<seq>`、`state` は `seq` が最後の行のもの）。`start` は最後の開始の行、`rows` は手の最初の開始より後の子の終わりか停止の行（`attempt` が `<手の attempt>/` で始まり、`subject` が `:accept` で終わらないもの）。どのスキルのどの行で終えたとみなすかは呼び手が決め、ledger はスキルの名前を持たない。
     - 見つからない手（`childOf` が `[]` を返した手を含む）は未確定のまま残す。追記の失敗は `run_record_failed` で投げる。
   - `load`・`loadOrNull` の失敗は、下の「終わりの口」の記録を試みた後、`cause: ledger_load` の `LedgerError` にして投げる。
-- **`continueRun() → { opened, run_id? }`。** loom（規則の求めが `accept` の持ち主）だけ。loom が終わった後の `next` で、判断し直した結果が終わりと同じなら何も呼ばず何も書かず、違うときにこの口で新しい run を開く（明示の続行のコマンドは置かない）。`runTransition(自分の run, continue)` が `open` なら同じ親の下に新しい run を開いて 2 つの契約を移し `{ opened: true, run_id }`、`append` なら `{ opened: false }`、`missing` と loom 以外は `LedgerError`。
+- **`continueRun() → { opened, run_id? }`。** loom（規則の求めが `accept` の持ち主）だけ。終わった run の後の `expand-todo` が、この口で新しい run を開く（終わった後の `next` は何も書かない）。`runTransition(自分の run, continue)` が `open` なら同じ親の下に新しい run を開いて 2 つの契約を移し `{ opened: true, run_id }`、`append` なら `{ opened: false }`、`missing` と loom 以外は `LedgerError`。
 
 ### 呼び出しの枠の行
 

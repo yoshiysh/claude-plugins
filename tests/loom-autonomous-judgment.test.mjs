@@ -56,11 +56,8 @@ test('#438-1: 技術的な問いは調査の証拠で、方針の指定が無い
 
   const L = ledgerOf(s)
   assert.deepEqual(L.answers, [], '判断を利用者の回答として書かない')
-  assert.deepEqual(L.human, [], '問いを開いた項目にしない')
   const premises = Object.fromEntries(trackedOf(s).premises.map((p) => [p.id, p.source]))
   assert.deepEqual(premises, { 'q:tech': 'fact', 'q:policy': 'judgment' })
-  // 判断は answer で答える項目にならない。
-  assert.equal(run(['answer', '--state', s.state, '--id', 'q:policy', '--text', 'null にする']).code, 2)
 })
 
 test('#438-2: 本人が判断を訂正すると、その判断に依る事項だけが未解決に戻り、別の判断に依る事項は解決のまま証拠も変わらない', (t) => {
@@ -160,11 +157,11 @@ test('#438-3: 承認が要る外部操作は実行せずに保留し、独立な
   assert.deepEqual(todo.items.map((i) => i.state), ['skipped', 'skipped', 'passed', 'passed'], '独立な段は全て終えてから返す')
   const token = tokenOf(stop.questions[0])
 
-  // 否認も承認の文も、answer では保留を解かない。答えの欄にも書かない。
+  // 否認も承認の文も、文を受ける correct では保留を解かない。答えの欄にも書かない。
   for (const text of ['承認しない', 'merge してよい']) {
-    const a = run(['answer', '--state', s.state, '--id', 'I:merge', '--text', text])
+    const a = run(['correct', '--state', s.state, '--id', 'I:merge', '--text', text])
     assert.equal(a.code, 2, JSON.stringify(a))
-    assert.match(a.output.error, /approve --id I:merge --hold /)
+    assert.match(a.output.error, /I:merge/)
     assert.equal(stateOf(s, 'I:merge'), 'held')
   }
   assert.deepEqual(ledgerOf(s).answers, [])
@@ -243,8 +240,8 @@ test('#438-3b: 証拠待ちの保留だけが残れば blocked で返し、needs
   const stop = driveToStop(s)
   assert.equal(stop.stop, 'blocked', JSON.stringify(stop))
   assert.match(stop.reasons[0], /I:perf が証拠待ちで保留/)
-  // 証拠待ちの保留は answer でも approve でも解かず、揃った証拠の記録の無い release も拒む。
-  assert.equal(run(['answer', '--state', s.state, '--id', 'I:perf', '--text', 'よい']).code, 2)
+  // 証拠待ちの保留は correct でも approve でも解かず、揃った証拠の記録の無い release も拒む。
+  assert.equal(run(['correct', '--state', s.state, '--id', 'I:perf', '--text', 'よい']).code, 2)
   assert.equal(run(['approve', '--state', s.state, '--id', 'I:perf', '--hold', '1']).code, 2)
   assert.equal(run(['record-hand', '--state', s.state, '--release', JSON.stringify({ id: 'I:perf', arrived: '測定の環境' })]).code, 2)
   assert.equal(stateOf(s, 'I:perf'), 'held')
@@ -263,7 +260,7 @@ test('#438-3b: 証拠待ちの保留だけが残れば blocked で返し、needs
 
 // ---- PR 453 のレビュー: 承認待ちの問いはどの出口でも承認待ちとして出る（I1）、拒まれた --hold は記録に何も足さない（I2） ----
 const holdRaw = (s, h) => run(['record-hand', '--state', s.state, '--hold', JSON.stringify({ requirement: 'G1', quote: '機能 A が動く', ...h })])
-const APPROVALS = { 'I:merge': 'PR を main に merge する', 'baseline:x': '版を公開する' } // baseline: は loom 自身の問いの接頭辞と同じ形の、任意の事項の id
+const APPROVALS = { 'I:merge': 'PR を main に merge する', 'baseline:x': '版を公開する' } // baseline: は前の版の loom の問いの接頭辞と同じ形の、任意の事項の id
 function stopOnApprovals(t) {
   const s = setup(t)
   const first = run(['next', '--state', s.state]).output

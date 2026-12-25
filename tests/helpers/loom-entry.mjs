@@ -229,9 +229,10 @@ export function checkCallGraph(pluginDir) {
   return out
 }
 
-// router の scripts/loom-core.mjs の `skill: '<名前>'` の literal の集合。
+// router の scripts/*.mjs（段の data・段を進める関数・CLI）の `skill: '<名前>'` の literal の集合。
 export function decideSkills(pluginDir) {
-  const src = readFileSync(path.join(pluginDir, 'skills', ROUTER_DIR, 'scripts', 'loom-core.mjs'), 'utf8')
+  const dir = path.join(pluginDir, 'skills', ROUTER_DIR, 'scripts')
+  const src = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')).map((f) => readFileSync(path.join(dir, f), 'utf8')).join('\n')
   return [...new Set([...src.matchAll(/\bskill:\s*'([a-z0-9-]+)'/g)].map((m) => m[1]))].sort()
 }
 

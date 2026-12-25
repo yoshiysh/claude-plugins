@@ -35,7 +35,7 @@ export const contractsOf = (L, id) => arr(L.arch && L.arch.contracts).filter((c)
 export const rowIdsOf = (L, id) => contractsOf(L, id).flatMap((c) => arr(c.rows).map((_, i) => `${c.id}-${i + 1}`))
 // 仕様の ID を受け持つ run（init --spec）か。そうなら単位の covers は仕様の ID で、ケースはテストの設計が持つ（loom-playbook の変わるもの 17）。
 export const specMode = (L) => arr(L.spec_ids).length > 0
-// covers に選べる id。仕様の run では仕様の ID と、pins・repros の規則が読む goal の不変・再現の基準。旧 mode は goal の基準・制約（無ければ goal の項目）。
+// covers に選べる id。仕様の run では仕様の ID と、pins・repros の規則が読む goal の不変・再現の基準。仕様の無い run は goal の基準・制約（無ければ goal の項目）。
 export const coverIdsOf = (L) => {
   if (specMode(L)) {
     const kept = arr(L.goal && L.goal.criteria).filter((c) => c && (c.kind === 'invariant' || c.kind === 'repro')).map((c) => c.id)
@@ -60,7 +60,7 @@ export function designHash(u, L) {
   })).slice(0, 16)
 }
 
-export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], baseline = null, roles, config = {}, specIds = [] }) {
+export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = [], roles, config = {}, specIds = [] }) {
   return {
     version: 1,
     rev: 0,
@@ -86,7 +86,6 @@ export function newLedger({ goal, repo, mode = 'create', inputs = [], targets = 
     inputs: [...inputs],
     targets: [...targets],
     spec_ids: specIds.map((x) => ({ ...x })),
-    baseline, // 現状検査の要約・ファイル path（任意）
     arch: null,
     need_arch: true,
     arch_rounds: 0,

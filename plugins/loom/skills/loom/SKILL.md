@@ -15,7 +15,7 @@ description: >
 # loom
 
 目標の固定から設計・テスト・実装・検証・網羅検査までを、単一責務のスキル群で通し実行する minimal router（振り返り `retro` は自動起動せず、明示依頼時のみ単体で呼ぶ）。
-司令塔は依頼から playbook か mode を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
+司令塔は依頼から playbook を選び、CLI の `next` が返すスキルの本文を出して順に従うだけで、成果物を自分で書かない。
 
 CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SKILL_DIR]/scripts/loom-cli.mjs` の略）。詳細は [references/design.md](references/design.md)。
 
@@ -24,9 +24,8 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、下の 1・2 のどれも当てない。最も近い playbook を選ぶと、頼まれていない実装まで進むため。その流れは無いことと、`goal`（目標の固定）と `design`（設計）を単体で使えることを利用者に伝えて終える。それ以外は次の順に当てる。
 
 1. 依頼が通しの依頼（目標の固定から、作る・直す・確かめるまでを続けて求めるもの）なら、次のどれかに進む。
-   - 利用者が mode を名指しした依頼、既に mode で始めた `stateDir` の続きは、下の「手順」（mode の run）。
-   - 既に playbook で始めた `stateDir` の続きは、`init` をせず、同じ `stateDir` の `CLI next` から続ける。
-   - それ以外は `CLI playbooks` を流し、出力の `when` に当たるものを 1 つ選んで、下の「playbook の run を始める」に進む。どの `when` にも当たらなければ最も近いものを選び、選んだ理由を利用者に伝える。`id` と `when` の正本は CLI の出力で、ここに写さない。
+   - 既に始めた `stateDir` の続きは、`init` をせず、同じ `stateDir` の `CLI next` から続ける。
+   - それ以外は `CLI playbooks` を流し、出力の `when` に当たるものを 1 つ選んで、下の「手順」に進む。どの `when` にも当たらなければ最も近いものを選び、選んだ理由を利用者に伝える。`id` と `when` の正本は CLI の出力で、ここに写さない。
 2. そうでなく、「## playbook」の行の「いつ使うか」に当たるなら、その名前の本文を「## 呼ぶ」の `body` のコマンドで出し、その手順に従う。
 3. どちらにも当たらなければ、当てはまる流れが無いと返して終える。
 
@@ -65,74 +64,72 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `prd-spec` | 要求文書（PRD・要件定義）や仕様書を作る、またはレビューするとき |
 | `fm-run` | 要求・仕様・コード・状態遷移を形式手法（SMT）で検証するとき、止まった fm-run の run を再開するか結果を見るとき |
 
-## mode と並び
-
-| mode | 並び |
-|---|---|
-| `create` | `goal` → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `update` | `goal` → `audit(baseline)` → `verify(symptom)`（goal に再現か数値の基準があるときだけ。症状が起きなければ `needs_input` で問う） → `design` → `audit(design)` → `test` → `verify(before)`（`--test` があるときだけ。設計の `pins` が変わったときも流し直す）→ `implement` → `verify(full)` → `audit(impl)` → `verify(repro)` |
-| `review` | `goal` → `audit(review)` → `verify(repro)`（実行可能な対象のとき） |
-
-- `retro` は自動起動しない（利用者が明示的に振り返りを依頼したときだけ「## playbook」から呼ぶ）。`create`・`update` で `audit(design)`・`audit(impl)` に問題があるとき、または `verify(before)`・`verify(full)` が失敗したときは、`retro` を呼ばず `blocked` で停止して報告する。
-- 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
-- 再現（`kind: "repro"`）の基準は、`update` で実行できるとき設計の前に `verify(symptom)` で今の実装の症状を確かめる。症状が起きたら、設計の再現のファイル（`repros`）が実装の前に落ち（赤）、実装の後に通る（緑）記録が無ければ `blocked`（`cause: "repro_not_red"` / `"repro_not_green"`）。`--test` が無ければ `repro_without_test`。症状が起きなかった基準は `needs_input` で問い（`answer`・`dismiss` で受け入れる）、報告の `notes` に「未再現」と開示する。
-- `update` の `audit(baseline)` は、層 `goal` の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
-- `review` は直さず、`retro` も自動起動せず、`audit(review)` と `verify(repro)` の指摘・未実証を報告して完了する。
-
 ## 手順
 
-mode の run の手順。1 の任意の入力（`--measure`・`--test` など）の説明と、3 の停止の扱いは、playbook の run にも当てる。
-
-1. 依頼から `mode`（`create` / `update` / `review`）・対象 repo・依頼文（`request.md`）・目標（`goal.md`）・対象ファイル（`--target`。`update` / `review` では必須、`create` では任意）・任意入力（`--decisions` / `--spec` / `--criteria` / `--constraints` / `--input` / `--check` / `--test`）と作業ツリー外の `stateDir` を定める。
-   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。goal に数値の基準があるのに無い（または一部の基準しか無い）と、goal の直後に `blocked`（`cause: "numeric_without_measure"`）で止まる。`update` は設計の前に `verify(symptom)` で基準側を測り、判断不能なら `needs_input`（`numeric:<基準の id>:<版>`。`answer`・`dismiss` で受け入れる）。実装の後は閾値に当たる・悪化なら `blocked`（`cause: "numeric_failed"`）、判断不能は `needs_input`、今の実装の行が無ければ `blocked`（`cause: "numeric_missing"`）。playbook の `create`・`fix` では、足りなければ `expand-todo` が拒み、実装の後の未達・悪化は `impl` の指摘、判断不能は開示になる。verify の `init` へは `measure` のファイルを `--measure` で渡す。
-   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する（任意）。playbook の run で段 `test` を流すなら、手 4 の `before` に渡すのと同じ、JUnit XML を stdout に出す argv にする。渡すと verify がテストの検出力を確かめる。流す回数と時間は verify の本文（`body verify`）の手順の `--test` の文を見て、渡すかを決める。渡すとき（`--measure` を渡すときも）`stateDir` が repo の中なら `init` が拒む。goal に振る舞い不変（`kind: "invariant"`）の基準があれば `create`・`update` では必須で、無ければ goal の直後に `blocked`（`cause: "invariant_without_test"`）で止まる。
-2. `CLI init --state <stateDir> --mode <mode> --repo <repo> --request <request.md> --goal <goal.md> [--target <file> ...] [任意オプション]` を流す（判断ログに mode 選択が記録される）。
-   - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
-   - 主な任意オプション: `--no-exec`（実行できない対象で `verify(repro)` を省き未実証として開示）、`--max-cycles <N>`、`--max-agents-total <N>`、`--max-unit-rounds <N>`、`--audit-max-cycles <N>`、`--audit-max-agents-total <N>`。一覧は [references/design.md](references/design.md)。
-3. `CLI next --state <stateDir>` を流し、`stop` が返るまで繰り返す（現在の全体状態は `CLI status --state <stateDir>` で参照できる）。
-   - `action: "call"`:
-     - 返された `max_agents_total`（`design`・`test`・`implement`・`verify`・`audit` に付与。`goal`・`retro` はこの引数を持たない）を、子スキルの `init --max-agents-total <N>`（初期化済みなら `config --max-agents-total <N>`）で反映したうえで、返された `skill` の本文を `body` で出し、その手順に従う。`verify(mode: "repro")` を終えたら `CLI mark-repro --state <stateDir> --phase <phase> --key <repro_key>` を流す。
-     - `design` の停止に、まだ答えも `undecided` も無い実験の問いがあり、他の子が止まっていないとき、mode の run の `next` は利用者へ返さず `call` を返す（#330。playbook の run では返さない。出口は「playbook の run で決まらないこと」の 5。価値の問いが混ざっていても先に実験を流し、済んだ後に残る価値の問いを `needs_input` で返す）。`skill: verify`・`mode: experiment` は verify の `command`（`init` か `experiment`）で始めて `next` を `complete` まで回し、`skill: design`・`mode: experiment` は design の CLI の `experiment --state <stateDir>` を流してから `CLI next` に戻る。goal の停止と、実験で決まらなかった問い・価値の問いは従来どおり `needs_input`。答えは loom の status の `experiments` と報告の `notes` に載る。
-     - `verify` は返された `command` で始める。`init` なら `--mode <mode>`・`--repo`・`checks` の各 `--check`・`test` があれば `--test` を渡し・`measure` があれば（返り値の `measure` はファイルの path）`--measure` を渡し、`before`・`full`・`symptom` なら verify の CLI のその名前のコマンドを流してから、verify の手順のとおり `next` を `complete` まで回す（中断の後も同じ `command` が返り、verify は開いている段から再開する）。
-   - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
-   - `stop: "needs_input"`:
-     - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る（playbook の run では、先に「playbook の run で決まらないこと」の 5 で問いを分ける）。
-     - `loom` 自身の項目では、`baseline:*`（層 `goal`）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
-   - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は「報告」の形で報告して終える。
-   - `stop: "blocked"` で `cause` が `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）・`ledger_load`（台帳を読めない）のとき（`next`・`answer`・`dismiss`・`config` が返す）: 記録できない間は次の手に進まない。この返り値は `report` を持たない。
-     - `run_record_failed`・`run_ref_missing`・`run_ref_broken`: 記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。
-     - `ledger_load`（台帳が無い・JSON として読めない・形式が合わない）: 台帳を元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。同じ stateDir の同じ run で続く。書き戻せなければ `reasons` の案内に従う（台帳が無ければ init を先に流す。壊れていれば新しい stateDir で init からやり直す）。
-   - `ended: true`（終わった run の後の `next` が終わりと同じ停止を返した）: 何も記録せず、行も run も増えない。答えや入力を足してから `CLI next` を流すと loom が判断し直し、終わりと違う結果なら同じ黒板の新しい run で続く。
-   - `stop: "complete"` / `"blocked"`: 「報告」の形で報告して終える。
-
-## playbook の run を始める
-
 1. 依頼文を利用者の言葉のまま `request.md` に置き、goal の本文を `body` で出して「入力を作る」のとおり `goal.md`・`parts.json`（依頼文の分類）などを作る。どの解釈でも成果どうしが両立しないときだけ、固定する前に利用者へ返す。
-2. `CLI init --state <stateDir> --playbook <id> --repo <repo> --request <request.md> --goal <goal.md> --parts <parts.json> [任意オプション]` を流す。`--parts` は必須で、mode の run は受けない。
+2. `CLI init --state <stateDir> --playbook <id> --repo <repo> --request <request.md> --goal <goal.md> --parts <parts.json> [任意オプション]` を流す。`stateDir` は作業ツリーの外に置く。
+   - `init` は goal を固めるより前に run の記録の場所を開き、受付と開始を記録する（置き場と共通の親の導き方は [ledger の references/api.md](../ledger/references/api.md#run-の記録p2) の「run の記録」）。記録の場所か受付の行を書けないと、`init` は台帳も記録も何も残さずに終了状態 2 で終わる。run を開いた後に status か開始の行で落ちると、台帳・status・束縛は残らず、その run の記録に受付と終了（`failed`）が残って終了状態 2 で終わる。
+   - `--test '<JSON 配列>'` はテストの argv を 1 つだけ固定する。段 `test` を流すなら要る。手 4 の `before` がケースと実行を突き合わせるので、JUnit XML を stdout に出すものにする（node は `["node","--test","--test-reporter=junit"]`、pytest は `["python3","-m","pytest","--junitxml=/dev/stdout"]`）。後から変えられない。流す回数は verify の本文（`body verify`）の `--test` の文を見る。
+   - `--measure <file>`（JSON 配列 `[{"criterion":<基準の id>,"argv":[...],"runs":<回数>}]`）は、数値の基準（`kind: "numeric"`）の測り方の argv を基準ごとに固定する。数値の基準の全てに要り、足りなければ `expand-todo` が拒む。実装の後の未達・悪化は `impl` の指摘として差し戻り、判断不能は報告で開示する。
+   - `--test`・`--measure` を渡すとき、`stateDir` が repo の中なら `init` が拒む。
+   - ほかの任意オプションは [references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。
 3. `CLI next` が返す `args` を全て goal の `init` に渡し、goal の本文の手順で `complete` まで回す。返り値に `judged` があれば、goal の合意に添えて利用者に伝える。`needs_input` の `O<n>` は次のとおり分ける。
    - 背景か実行指示に分類したまとまりだけを根拠にする成果（問いの文がそう言う）は、司令塔が goal の本文の「分類への指摘」のとおり決める。
    - ほかの `O<n>` は利用者へ返す。
-4. `CLI next` が `expand_todo` を返したら `CLI expand-todo --state <stateDir> [--skip <stage>:<理由> ...]` を流す。変えるものが文書だけなら `--skip test:<理由>` で `test` を外せる。成果か制約のまとまりの言葉が複数の意味に読めるときは、選んだ解釈をその直後に「playbook の run で決まらないこと」の 1 の `--judgment` で記録する。
-5. 以後は `CLI next` が返す手に従う。
-
-`init --playbook`・`expand-todo` の引数の全体と、`next` が返した手の返り値の渡し先・`record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項と「playbook の run だけ」の項を読む。
+4. `CLI next` が `expand_todo` を返したら `CLI expand-todo --state <stateDir> [--skip <stage>:<理由> ...] [--layer-files <JSON>]` を流す。
+   - `create`・`fix` で照らす仕様書は、次のどれかで決める。`prd`・`spec` を外した run は PRD も仕様書も作らない。
+     - 利用者が PRD か仕様書の作成・更新を求めている: その段を外さない（流し方と制約は [references/create.md](references/create.md)）。
+     - 保存済みの仕様書に合わせて作る・直す: `prd`・`spec` を `--skip` で外し、仕様書を `--layer-files '{"spec":["<仕様書>"]}'` で渡す。
+     - 保存済みの仕様書が無い: `prd`・`spec` を外し、goal の文書を `--layer-files '{"spec":["<goal.md>"]}'` で渡す。`test`・`impl` の検査は `spec` の層の文書に照らすので、空のままでは `expand-todo` が拒む。
+   - 変えるものが文書だけなら `--skip test:<理由>` で `test` を外せる。再現・数値・振る舞い不変の基準があれば外せない。
+   - 成果か制約のまとまりの言葉が複数の意味に読めるときは、選んだ解釈をその直後に「playbook の run で決まらないこと」の 1 の `--judgment` で記録する。
+5. `CLI next --state <stateDir>` が返す手を流し、`stop` が返るまで繰り返す。手の返り値の渡し先と `record-hand --stage` での確定は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) を読む。今の全体の状態は `CLI status --state <stateDir>` で読める。
+6. `stop` が返ったら「停止の扱い」に従い、続けられないか `complete` なら「報告」の形で報告して終える。
 
 PR・差分・パスを直さずに確かめる run は `CLI init --playbook review` に `--pr <番号>`・`--diff <範囲>`・`--target <path>`（繰り返せる）のどれか 1 種類を付けて始める。goal の出どころ、上の層の参照の渡し方、手ごとの流し方は、[同じ節](references/design.md#cli-オプションとコマンド) の「`review` の run」の項を読む。
 
-依頼が複数の分岐（条件と結果の組）を持つときは、`init --playbook` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
+依頼が複数の分岐（条件と結果の組）を持つときは、`init` に `--cases <manifest.json>` が要る。manifest の形と `init` が拒む条件は、[references/design.md の「CLI オプションとコマンド」](references/design.md#cli-オプションとコマンド) の `init` の項を読む。`--cases` を渡さない run の `case_coverage` は指摘 0 件でも未検査で、分岐を確かめた扱いにしない。
+
+### 停止の扱い
+
+- `limit`：利用者が上限を上げて続けるなら `CLI config --state <stateDir> --max-agents-total <N>` を流して `CLI next` に戻る。`halted_skill` があれば、その子の `config` も上げて再開する。
+- `halted_skill` がある停止：手を担う子のスキルが止まったので、その手は確定していない。`blocked` は報告して終えず、`reasons` の原因を直し、そのスキルの本文の手順で止まりを解いてから `CLI next` に戻る。利用者の判断が要る原因なら報告して待つ。`needs_input` は問いごとに分ける。
+  - `design` の実験で決まる問い（`out/design/status.json` の `experiments` にある）：利用者に聞かずに動かして決める。verify を `init --mode experiment`（台帳があれば `experiment`）で始めて `complete` まで回し、design の CLI の `experiment --state <stateDir>` で答えを取り込み、design の `next` を `complete` まで回してから `CLI next` に戻る。残る問いで止まれば次の項に従う。
+  - 価値の問い：利用者に聞かずに「playbook の run で決まらないこと」の 1 の順で決めて `--judgment` で記録し、その子の CLI の `answer --state <stateDir> --id <問いの id> --text '自律判断（利用者の回答ではない。loom の判断 <判断の id>）: <選んだ案>'` で渡す。記録だけでは子の止まりは解けない。全ての問いに答えたら、その子の `next` を `complete` まで回してから `CLI next` に戻る。当たるのは次の 2 つ。
+    - `design` の価値の問いと、実験で決まらなかった問い（`experiments` に無く、id が `rounds:`・`attempts:` で始まらない）。
+    - `audit` の計画役の質問（audit の status の `reasons` が「計画役が利用者への質問を出した」）。
+  - 渡した判断を利用者が後で直したら、渡した先で分ける。
+    - `design`：`correct` を流し、その言葉を design の `answer --replace true` で入れ直して `complete` まで回す。同じ run で直せるのは、続く検査の手（`impl` なら手 2）を始める前まで。それより後は、続けて `CLI record-hand --state <stateDir> --cancel` → `CLI expand-todo` で新しい run を始める。`complete`・`failed` で終わった run では `correct` は拒まれるので、入れ直した後に `CLI expand-todo` で始める（loom の前の判断は引き継がれない）。
+    - `audit`：新しい stateDir で始め、出し直された質問に利用者の言葉で答える。同じ stateDir では、新しい run でも audit が前の答えを使い続ける。
+  - `settle` の問い：止まっても `CLI next` は停止を返さず同じ手を返す。自律判断での答え方と、利用者へ返す周の上限の止まりは [references/create.md](references/create.md) の「手 1」に従う。
+  - 上限の問い（`rounds:*`・`attempts:*`）、`audit` の計画の欠陥と、受け持てる単位が無い目標の部分、ほかの子の問い：利用者へ返し、その回答をその子の CLI の `answer`・`dismiss` で渡してから `CLI next` に戻る。
+  - goal の誤り（利用者が `judged` の判断を直したときを含む）：`CLI record-hand --state <stateDir> --cancel --reason '<誤り>'` で run を終えて利用者へ返す。利用者が goal を直したら（分類が変わるなら `parts.json` も）、新しい stateDir で始める。
+- `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。承認しても操作は実行されず、事項が未解決に戻るだけ。
+- 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
+- `blocked`（`cause: "insufficient_evidence"`）：`reasons` が原因と出口を示す。
+  - 未解決・証拠待ち・子が全て解決した分解済みの親が残る：証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻し、確かめた事項は `--resolve` で解決する。その後の `CLI next` で同じ run が続き、全て解決すれば complete になる。
+  - 解決が R2・R5 に当たる（`reasons` に規則の番号）：新しく確かめた証拠で `--resolve` を流し直し、`CLI next` に戻る。前の解決と同じ証拠では直らない（同じ中身の再送は受理されても何も変わらず、ほかは拒まれる）。返り値の `reopened` は、これで未解決に戻った、その事項に依る事項なので、続けて解決する。未確認の前提に依る解決は、この run の記録では直せないので報告して止まる。
+  - 合格した段の版ずれか手の欠け、または全ての段の合格の後に満たされたと言えなくなった goal の項目（`resume` に照らし直す検査の位置）：`next` を流し直しても進まない。`CLI record-hand --state <stateDir> --cancel` の後、取り消す前と同じ `--skip`・`--artifact` で `CLI expand-todo` を流し、新しい run で全ての段を流し直す。事項・判断・保留は引き継がれる。承認待ちの保留は、新しい `questions` の値で `approve` する。
+- ほかの `cause` の `blocked`：「報告」の形で報告し、`actions` の `answer_with` のとおり続ける。
+- `blocked`（`cause` が `run_record_failed`・`run_ref_missing`・`run_ref_broken`・`ledger_load`）：run の記録か台帳を読み書きできないので、次の手に進まない。この返り値は `report` を持たない。
+  - `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）：記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。
+  - `ledger_load`（台帳が無い・JSON として読めない）：元の中身に書き戻せるなら、書き戻して同じ命令を流し直す。書き戻せなければ `reasons` の案内に従う。
+- `complete`・`failed`・`cancelled`：その run は終わった。その後の `CLI next` は `ended: true` と同じ停止を返すだけで、何も記録しない。同じ stateDir で続けるなら `CLI expand-todo` で新しい run を始める。goal を直すなら、新しい stateDir で始める。
 
 ## playbook の run で決まらないこと
 
-`CLI init --playbook <id>` で始めた run では、問いを利用者へ返して待たない（例外は、手を担う子のスキルの上限の問いなど、下の 5 で利用者へ返すと決めたもの）。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
+問いを利用者へ返して待たない（例外は「停止の扱い」で利用者へ返すと決めたもの）。決まらないことは自分で決めて進め、決め方と影響を記録に残す。欄の正本は [references/design.md](references/design.md) の `record-hand` の項。事項と判断の記録（下の `--judgment`・`--hold`・`--release`・`--resolve`・`correct`・`approve`）は、`expand-todo` で今の run の todo を展開した後だけ受ける。
 
 `prd`・`spec` の段の手 1（triage・flow・settle）と手 3（draft）の流し方、settle の止まりを自律判断で答えて続ける手順、監査した版の保存の時機は [references/create.md](references/create.md) を読む。`fix` の `analyze` の段（分析の設計と既存の分析の契約、未再現の症状の返し）は [references/fix.md](references/fix.md) を読む。
 
 `test` の段の手は次のとおり流す（各スキルの本文は `body` で出す）。
 
-- 手 1: test の `design`。仕様の段の生成物があれば `--spec <仕様>` を付け、単位の `covers` に仕様の ID を挙げる。単位は値の分け方とケースを持つ。仕様に印（`[状態遷移]`・`[組み合わせ]`・`[不変条件]`）の付いた ID があれば、続けて fm-run を流して対応表を書く（下の `design_trace`）。`record-hand` の `--target-files` に、契約 `out/test/design.json`・単位の文書・対応表を渡す。
+- 手 1: test の `design`。`spec` の層の文書が仕様の ID を宣言していれば `--spec <文書>` を付け、単位の `covers` に仕様の ID を挙げる。宣言が無ければ（goal の文書など）付けず、goal の基準の id を挙げる。単位は値の分け方とケースを持つ。仕様に印（`[状態遷移]`・`[組み合わせ]`・`[不変条件]`）の付いた ID があれば、続けて fm-run を流して対応表を書く（下の `design_trace`）。`record-hand` の `--target-files` に、契約 `out/test/design.json`・単位の文書・対応表を渡す。
 - 手 2 の `test_design` と `design_trace` は loom が計算する（`--findings-file` を渡さない）。
 - 手 3: test の `init --design-from test`（初回だけ）と `next`。ケースを改めたら手 1 の `design` を流し直す。並べ直しで `test` に入り直したときは、仕様が変わっていることがあるので、手 1 で必ず `design` を流し直す。test の `rework` は、設計が変わらず（流し直しても同じだったときを含む）テストだけを直すときと、手 4 の指摘がテストの欠陥も含むときに、`design` を流し直すならその後、`next` の前に流す（流さないと、書き直す単位が無いか、指摘の理由が担当に届かない）。
-- 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。ケースと実行を突き合わせるので、`--test` の argv は JUnit XML を stdout に出すものにする（node は `["node","--test","--test-reporter=junit"]`、pytest は `["python3","-m","pytest","--junitxml=/dev/stdout"]`。argv は後から変えられない）。拒まれたら記録を手で書かず、理由を直して流し直す。
+- 手 4 の `before`: verify の `stage-before` から `next` を `complete` まで回し、`write-findings --check before`。拒まれたら記録を手で書かず、理由を直して流し直す。
+
+`impl` の手 1 の design も、`--spec` と `covers` は `test` の手 1 と同じに決める。`--spec` を付けないときは、手 2 の `design_spec` の `--findings-file` に `[]` を渡す。
 
 `impl` の手 4 の `full` は、verify の `stage-full` に、手の `verify` の定義（`checks` の各 argv を `--check`、`test`・`measure` は `null` でなければ `--test`・`--measure`）を全て渡して流す。`next` を `complete` まで回し、`write-findings --check full` で記録する。定義か、照らした後のファイルが違うと手は確定しない。その時は同じ手の定義で `stage-full` から流し直す。
 
@@ -152,28 +149,10 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
    - `step: "decision"`：決定の記録・goal の原文に答えがある。
    - `step: "investigation"`・`"experiment"`：調べるか試して分かる技術の問い。`evidence` と `versions`（`basis`・`check`）が要る。
    - `step: "judgment"`：それでも決まらない、方針や価値の指定が無い問い。1 つ選び、`rejected`（退けた案）・`assumptions`（置いた仮定）・`impact`（仮定が外れたときに変わる事項）を 1 つ以上書く。`affects` に、その判断に依る事項の id を並べる。
-2. 判断は利用者の回答として記録せず、goal も変えない。loom 自身の `CLI answer` に判断を書かない（子の問いへ渡すときは 5 の文面で利用者の回答と区別する）。判断は報告の `disclosures` の先頭（条件付きの complete では、条件付きの事項の行の次）に出る。`record-hand --question` は拒まれる。
+2. 判断は利用者の回答として記録せず、goal も変えない。子の問いへ渡すときは「停止の扱い」の文面で利用者の回答と区別する。判断は報告の `disclosures` の先頭（条件付きの complete では、条件付きの事項の行の次）に出る。`record-hand --question` は拒まれる。
 3. 利用者が判断を直したときだけ、その言葉で `CLI correct --state <stateDir> --id <判断の id> --text '<本人の訂正>'` を流す。司令塔が訂正を作らない。依る事項だけが未解決に戻り（返り値の `reopened`）、同じ run で続く。
 4. 承認が要る外部操作（merge・公開・削除・外への送信）は実行しない。`CLI record-hand --state <stateDir> --hold '{"id":…,"requirement":"<goal の項か受け入れ基準の id>","quote":"<その文の逐語>","waits":"approval","action":…,"resume":…}'` で保留にし（`requirement`・`quote` は、記録に無い事項では必須）、`CLI next` で独立な手を続ける。自分では得られない証拠は `waits: "evidence"` で保留にする。
-5. 手を担う子のスキルが止まるか、未解決が残ったまま段が尽きると止まる。complete にはならない。
-   - `halted_skill` がある停止：手を担う子のスキルが止まったので、その手は確定していない。`limit` は「手順」3 の `halted_skill` の扱いに従う。`blocked` は報告して終えず、`reasons` の原因を直し、そのスキルの本文の手順で止まりを解いてから `CLI next` に戻る。利用者の判断が要る原因なら報告して待つ。`needs_input` は問いごとに分ける。
-     - `design` の実験で決まる問い（`out/design/status.json` の `experiments` にある）：利用者に聞かずに動かして決める。verify を `init --mode experiment`（台帳があれば `experiment`）で始めて `complete` まで回し、design の CLI の `experiment --state <stateDir>` で答えを取り込み、design の `next` を `complete` まで回してから `CLI next` に戻る。残る問いで止まれば次の項に従う。
-     - 価値の問い：利用者に聞かずに 1 の順で決めて `--judgment` で記録し、その子の CLI の `answer --state <stateDir> --id <問いの id> --text '自律判断（利用者の回答ではない。loom の判断 <判断の id>）: <選んだ案>'` で渡す。記録だけでは子の止まりは解けない。全ての問いに答えたら、その子の `next` を `complete` まで回してから `CLI next` に戻る。当たるのは次の 2 つ。
-       - `design` の価値の問いと、実験で決まらなかった問い（`experiments` に無く、id が `rounds:`・`attempts:` で始まらない）。
-       - `audit` の計画役の質問（audit の status の `reasons` が「計画役が利用者への質問を出した」）。
-     - 渡した判断を利用者が後で直したら、渡した先で分ける。
-       - `design`：3 の `correct` を流し、その言葉を design の `answer --replace true` で入れ直して `complete` まで回す。同じ run で直せるのは、続く検査の手（`impl` なら手 2）を始める前まで。それより後は、続けて `CLI record-hand --state <stateDir> --cancel` → `CLI expand-todo` で新しい run を始める。`complete`・`failed` で終わった run では `correct` は拒まれるので、入れ直した後に `CLI expand-todo` で始める（loom の前の判断は引き継がれない）。
-       - `audit`：新しい stateDir で始め、出し直された質問に利用者の言葉で答える。同じ stateDir では、新しい run でも audit が前の答えを使い続ける。
-     - `settle` の問い：止まっても `CLI next` は停止を返さず同じ手を返す。自律判断での答え方と、利用者へ返す周の上限の止まりは [references/create.md](references/create.md) の「手 1」に従う。
-     - 上限の問い（`rounds:*`・`attempts:*`）、`audit` の計画の欠陥と、受け持てる単位が無い目標の部分、ほかの子の問い：利用者へ返し、「手順」3 の `halted_skill` の扱いに従う。
-     - goal の誤り（利用者が `judged` の判断を直したときを含む）：`CLI record-hand --state <stateDir> --cancel --reason '<誤り>'` で run を終えて利用者へ返す。利用者が goal を直したら（分類が変わるなら `parts.json` も）、新しい stateDir で始める。
-   - `needs_input`：承認待ちと、未解決の子を待つ分解済みの親だけが残る。保留の操作を利用者に見せ、利用者が明示に承認したときだけ、`questions` の文の `CLI approve --state <stateDir> --id <事項> --hold <seq>` を流す。否認や曖昧な返事なら何も流さず、保留のまま報告する。`answer` では承認できない。承認しても操作は実行されず、事項が未解決に戻るだけ。
-   - 承認の後に操作をするのは利用者か、利用者が許した手順。司令塔は承認を自分で書かない。操作の結果を観測したら `CLI record-hand --state <stateDir> --resolve '{"id":…,"evidence":[…],"versions":{…},"refs":[…]}'` で解決を記録し、`CLI next` に戻る。
-   - `blocked`（`cause: "insufficient_evidence"`）：`reasons` が原因と出口を示す。
-     - 未解決・証拠待ち・子が全て解決した分解済みの親が残る：証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻し、確かめた事項は `--resolve` で解決する。その後の `CLI next` で同じ run が続き、全て解決すれば complete になる。
-     - 解決が R2・R5 に当たる（`reasons` に規則の番号）：新しく確かめた証拠で `--resolve` を流し直し、`CLI next` に戻る。前の解決と同じ証拠では直らない（同じ中身の再送は受理されても何も変わらず、ほかは拒まれる）。返り値の `reopened` は、これで未解決に戻った、その事項に依る事項なので、続けて解決する。未確認の前提に依る解決は、この run の記録では直せないので報告して止まる。
-     - 合格した段の版ずれか手の欠け、または全ての段の合格の後に満たされたと言えなくなった goal の項目（`resume` に照らし直す検査の位置）：`next` を流し直しても進まない。`CLI record-hand --state <stateDir> --cancel` の後、取り消す前と同じ `--skip`・`--artifact` で `CLI expand-todo` を流し、新しい run で全ての段を流し直す。事項・判断・保留は引き継がれる。承認待ちの保留は、新しい `questions` の値で `approve` する。
-6. 段が停滞すると、`next` は終わる返しでなく `hand: "probe"` の手を返す。停滞は次のどれか。同じ手段の 2 周目（段の入りごとに、版が変わっても手段ごとに数える）も重い指摘が残ったとき（`cut: "round_limit"`）、事項・手段・前提・照らす先と検査条件の版・重い指摘の反例の集合が、前に失敗した周と全て同じ周で落ちたとき（`cut: "same_state"`。指摘の id の違い、引用のある指摘の文面の違い、生成物の版だけの違いは同じ状態。引用の無い指摘は主張の文面で比べる）、同じ上の層の欠陥で、その層を作る段の今の手段のまま 3 回目の並べ直しが要るとき（`cut: "reorder_limit"`）。
+5. 段が停滞すると、`next` は終わる返しでなく `hand: "probe"` の手を返す。停滞は次のどれか。同じ手段の 2 周目（段の入りごとに、版が変わっても手段ごとに数える）も重い指摘が残ったとき（`cut: "round_limit"`）、事項・手段・前提・照らす先と検査条件の版・重い指摘の反例の集合が、前に失敗した周と全て同じ周で落ちたとき（`cut: "same_state"`。指摘の id の違い、引用のある指摘の文面の違い、生成物の版だけの違いは同じ状態。引用の無い指摘は主張の文面で比べる）、同じ上の層の欠陥で、その層を作る段の今の手段のまま 3 回目の並べ直しが要るとき（`cut: "reorder_limit"`）。
    - 段が上の層の指摘で止まると、loom はその層を作る段から後を未着手に戻し、同じ `next` でその段の手 1 を返す（2 回目までは probe を挟まない）。`reorder_limit` の probe の `stage` は止まった段でなく、欠陥の層を作る段になる。規則は [design.md の「段の並べ直し」](references/design.md#段の並べ直し)。
    - 手の `probe` は、loom が書いた問いの束（`bundle_id`・`query_file`）、答えの置き場（`answer_file`）、残りの実行予算（`max_agents_total`）、probe の子の状態（`phase`）、手順（`steps`）を持つ。`steps` のとおり、同じ stateDir で probe の CLI を流す。probe の起動数は run の合計に入る。
    - loom の予算切れ（`limit`）の後は、loom の `config` で予算を足してから `next` で同じ束の手を受け取り直す。
@@ -181,20 +160,19 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
    - record-hand が拒んだら理由を報告し、`CLI next` が返す `steps` に従う。`phase` の意味と拒む条件の全体は [design.md](references/design.md#cli-オプションとコマンド)。
    - 次の `next` は、単純化（`simplify`）→ 代替案（`alternative`）→ 再分解（`redecompose`）のうち、まだ使っておらず飛ばしてもいない手段の手 1 を返す。手 1 の `means` に今の手段と直前の probe の前提・結果が載るので、その手段で設計し直す。
    - 手段を使い切ると `failed`（`cause: "means_exhausted"`）で終わる。retro は呼ばない。予算切れの `limit` は `resume`（再開点の段・入り・周・手と手段の履歴）を返し、上限を足した後の `next` が同じ手から続ける。予算切れでは周の数と手段の履歴を戻さない。並べ直しで入り直した段は、周を 1 から数え直し、手段の履歴は続く。
-7. mode（`--mode`）の run では、価値の問いは今も `needs_input` で返る（mode を外すまで）。
 
 ## 報告
 
 `next` が停止を返すとき、出力と `out/loom/status.json` の `report`（`CLI status` も同じ）が報告の骨組みで、停止の種類（値は [ledger の references/api.md](../ledger/references/api.md#契約ファイル) の共通の欄の `stopped`）によらず同じ形になる。利用者へは次の順で、`report` を書き換えずに伝える。形の正本は [references/design.md](references/design.md#報告の形334)。
 
 1. `headline` を 1 文で。
-2. `asked`（`create`・`update` と、playbook の `create`・`fix`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
+2. `asked`（`create`・`fix`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
 3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
 4. `disclosures`: 返った並びのまま伝える（並びと各行の意味は [references/design.md](references/design.md#報告の形334) の「開示」）。
-5. `review`（playbook `review` の `complete`）: 次を落とさず 1 件ずつ伝え、件数だけで済ませない。どれも直していないことを添える。
+5. `review`（`review` の `complete`）: 次を落とさず 1 件ずつ伝え、件数だけで済ませない。どれも直していないことを添える。
    - `findings`: 層・重さ・主張・ファイル。
    - `followups`: 未実証の指摘。実証された指摘と分ける。
    - `unfinished`: 確かめ切れなかったもの。
    - `undetermined`・`removed`: 種類の決まらないファイルと、削除されたファイル。
    - `not_run`: 流せなかった検査と理由。
-6. 自分でできる作業（実験で決まる問い・`action` の返り値）は報告に含めず、流してから報告する。
+6. 自分でできる作業（実験で決まる問いなど）は報告に含めず、流してから報告する。

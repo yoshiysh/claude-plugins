@@ -6,7 +6,7 @@ description: >
   および audit が出した振る舞いの指摘の再現（repro）を行い、結果と証拠の参照を契約ファイル（out/verify/status.json）に返す検証専用のスキル。
   実行するものが無い成果物（文書だけ）は「実行の対象なし（not_applicable）」と開示する。
   「この実装に対して check と通しの実行をして証拠を残して」「audit が出した振る舞いの指摘を実際に動かして再現して」のような検証・再現の依頼と、
-  loom が実装の前のテストの検出力の確かめ（verify(before)）・実装後の検証・指摘再現の段を呼ぶときに使うこと
+  loom が、実装の前のテストの実行（before）・実装の後の検証（full）・症状と指摘の再現の手を呼ぶときに使うこと
   （Use when running fixed check commands without shell, end-to-end verification with post-cleanup evidence checks, checking test power before and after implementation, or reproducing behavior audit findings）。
   対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、テストや実装の執筆・修正（loom:test・loom:implement）、振り返り（loom:retro）。
 disable-model-invocation: true
@@ -77,7 +77,7 @@ Workflow({
 
 | stop | 返すもの | 続け方 |
 |---|---|---|
-| `complete` | `out/verify/status.json`（`checks`・`e2e`・`before`・`mutants`・`repro` の結果と証拠の参照） | 実装が変わったか `CLI repro`・`CLI before`・`CLI full` を頼んだ後で `next`（「落ちた」の読み分けは loom の [references/design.md](../loom/references/design.md#verify-が落ちたの読み分け)） |
+| `complete` | `out/verify/status.json`（`checks`・`e2e`・`before`・`mutants`・`repro` の結果と証拠の参照） | 実装が変わったか `CLI repro`・`CLI before`・`CLI full` を頼んだ後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<task>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
 | `blocked` | `cause`（`failure`、またはテストのファイルが test の契約の指紋と違うか、実装前の写しを用意できない `input`）と理由 | 原因を直して `next`（環境の失敗で増えた試行は再開時に戻る） |

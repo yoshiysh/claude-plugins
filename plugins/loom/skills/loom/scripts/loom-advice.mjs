@@ -1,51 +1,10 @@
 // loom が組む行動項目の静的な表と、欄を埋める関数（loom-core の status と loom-report の報告が同じ表から出す。ファイル I/O を持たない）。
-import { LedgerError } from '../../ledger/scripts/api.mjs'
 
 export const NONE = '推奨なし'
 export const UNKNOWN = '不明'
 
-// loom が組む行動項目の静的な表。id の接頭辞ごと。recommendation を null にした項は「推奨なし（理由）」にする。
+// loom が組む行動項目の静的な表。項の種類ごと。recommendation を null にした項は「推奨なし（理由）」にする。
 export const ACTION_ADVICE = Object.freeze({
-  cycles: {
-    kind: 'cycles',
-    ask: '周の上限に達した。保留した差し戻しを続けるか、打ち切るか',
-    recommendation: null, why_none: '続ける費用（起動数）と残る欠陥の重さの比べは利用者の判断',
-    impact: 'answer なら周の上限を 1 つ増やして保留した差し戻しを流す。dismiss なら差し戻しを打ち切り、残る欠陥を notes に開示して先へ進む',
-    risk: 'answer は追加の起動数がかかる（上限は max_agents_total）。dismiss は保留した欠陥が直らないまま残る',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  baseline: {
-    kind: 'baseline',
-    ask: '現状の検査で出た目標・方針の層の指摘をどう扱うか',
-    recommendation: null, why_none: '目標・方針の変更は依頼の意図に関わり、利用者にしか決められない',
-    impact: 'goal の入力（decisions など）に判断を反映して answer すると goal を再照合する。dismiss は受け入れて先へ進む',
-    risk: '放置すると目標が現状とずれたまま設計へ進む',
-    answer_with: 'goal の CLI で判断を反映してから CLI answer --id <id> --text <判断>',
-  },
-  symptom: {
-    kind: 'symptom',
-    ask: '依頼の症状が今の実装で起きなかった。再現できないまま進めるか',
-    recommendation: '再現の手順が分かるなら受け入れず、goal の症状を直した新しい stateDir でやり直す。分からないなら受け入れて進める',
-    impact: 'answer か dismiss で受け入れると設計へ進む。この基準の修正の再現テストは求めず、報告に「未再現」と開示する',
-    risk: '症状が本当に起きていたとしても、直ったかを再現で示せない',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  numeric: {
-    kind: 'numeric',
-    ask: '数値の基準の測定が判断不能だった。判断不能のまま進めるか',
-    recommendation: '測定の定義（--measure）を直して新しい stateDir でやり直す。測定を直せないなら受け入れて進める',
-    impact: '受け入れると進み、この基準は合格に数えず報告に判断不能と開示する',
-    risk: '修正の前後の比較が無いまま進むので、悪化に気づけない',
-    answer_with: 'CLI answer --id <id> --text <理由> / CLI dismiss --id <id> --reason <理由>',
-  },
-  mutants: {
-    kind: 'mutants',
-    ask: '固定のテストだけの単位で変異が生き残った。受け入れるか',
-    recommendation: '受け入れずに新しい stateDir でやり直す（生き残りはテストが振る舞いを固定していない印）',
-    impact: 'dismiss か answer で受け入れると先へ進む。受け入れなければ新しい stateDir でやり直す',
-    risk: '受け入れると、固定したはずの振る舞いが壊れても落ちないテストが残る',
-    answer_with: 'CLI dismiss --id <id> --reason <理由> / CLI answer --id <id> --text <理由>',
-  },
   limit: {
     kind: 'limit',
     ask: '起動数の上限に達した。上限を上げて続けるか、ここで打ち切るか',
@@ -79,13 +38,6 @@ export const ACTION_ADVICE = Object.freeze({
   },
 })
 
-export const idKind = (id) => {
-  for (const [prefix, kind] of [['cycles#', 'cycles'], ['baseline:', 'baseline'], ['symptom:', 'symptom'], ['numeric:', 'numeric'], ['mutants:', 'mutants']]) {
-    if (String(id).startsWith(prefix)) return kind
-  }
-  throw new LedgerError(`問いの id から種類が決まらない: ${id}`)
-}
-
 export const filled = (kind, p) => {
   const a = ACTION_ADVICE[kind]
   const recommendation = p.recommendation !== undefined ? p.recommendation : a.recommendation
@@ -104,24 +56,16 @@ export const filled = (kind, p) => {
   }
 }
 
-
 export const LOOM_STATUS_PATH = 'out/loom/status.json'
-// loom 自身の項目（L.human の { id, reason, text }）から報告の項を作る。報告（loom-report）と status の questions（humanQuestion）が同じ組み立てを使う。
-export function humanAction(h, statusPath) {
-  // 事項の id は任意の文字列なので、承認待ちは問いが持つ kind だけで決める。
-  if (h.kind === 'approval') {
-    const a = ACTION_ADVICE.approval
-    return filled('approval', {
-      id: h.id, ask: `${a.ask}: ${h.text}`, evidence: `run の記録の保留の行（事項 ${h.id}、seq ${h.hold}）`,
-      answer_with: a.answer_with.replace('<seq>', () => h.hold).replace('<id>', () => h.id),
-    })
-  }
-  return filled(idKind(h.id), { id: h.id, evidence: `${statusPath}: ${h.reason ? `${h.reason}: ` : ''}${h.text}` })
+// 承認待ちの保留（完了の判定が返す問い）から報告の項を作る。
+export function approvalAction(q) {
+  const a = ACTION_ADVICE.approval
+  return filled('approval', {
+    id: q.id, ask: `${a.ask}: ${q.text}`, evidence: `run の記録の保留の行（事項 ${q.id}、seq ${q.hold}）`,
+    answer_with: a.answer_with.replace('<seq>', () => q.hold).replace('<id>', () => q.id),
+  })
 }
-// loom 自身の status の questions の 1 項。報告の項（humanAction）から推奨の 4 欄を取り出す。
-export function humanQuestion(h) {
-  return questionOf(humanAction(h, LOOM_STATUS_PATH), h.reason ? `${h.reason}: ${h.text}` : h.text)
-}
+// status の questions の 1 項。報告の項から推奨の 4 欄を取り出す。
 const questionOf = (f, text) => ({ id: f.id, text, recommendation: f.recommendation, has_recommendation: f.has_recommendation, evidence: f.evidence, risk: f.risk })
-// 承認待ちの問いは L.human に無いので、停止の報告の項から作る。
+// 承認待ちの問いは台帳に持たないので、停止の報告の項から作る。
 export const approvalQuestions = (report) => report.actions.filter((a) => a.kind === 'approval').map((a) => questionOf(a, a.ask))

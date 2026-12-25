@@ -144,7 +144,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 - 欄を外すか基準の本文を直す：直した基準を `answer --id criteria --file` で流す。
 利用者の言葉をそのまま `answer --id criteria --text` で渡すと基準の全文の差し替えになる。どの回答も `match` を戻すので、種類は次の照合で付け直す。
 
-他のスキルが利用者に返した目標・方針の層の問い（audit の上の層の指摘）への回答は、goal がその問いの id を知らないので id では受けない。loom（S9）が利用者の言葉の行を足した決定の記録を作り、`answer --id decisions --file` で流す。足した行を引く項目が無ければ照合役が受け止められていない成果として返し、`O<n>` の回答か項目の直しで受ける。dismiss は持たない（goal の問いはどれも直すか答えるもので、直さずに進める先が無い）。
+他のスキルが利用者に返した目標・方針の層の問い（audit の上の層の指摘）への回答は、goal がその問いの id を知らないので id では受けない。利用者の言葉の行を足した決定の記録を作り、`answer --id decisions --file` で流す。足した行を引く項目が無ければ照合役が受け止められていない成果として返し、`O<n>` の回答か項目の直しで受ける。dismiss は持たない（goal の問いはどれも直すか答えるもので、直さずに進める先が無い）。
 
 ## 契約ファイル
 
@@ -238,13 +238,12 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 
 | 読む側 | 読む欄 | 使い方（決める Issue） |
 |---|---|---|
-| loom の scripts | `kind` | update で `repro` か `numeric` の基準があれば、設計の前の verify を並べる（loom.md「スキル loom」の update の並び。#328・#329） |
+| loom の scripts | `kind` | `repro`・`numeric`・`invariant` の基準があれば、`expand-todo` が段 `test` を外す指定を拒む。`numeric` は測定の定義も求める。`fix` の段 `analyze` は、`repro` の症状と `numeric` の変更前の測定が在るかを照らす（#327・#328・#329） |
 | design の役 | 基準の全ての欄（`kind`・`symptom`・`fail`） | 今の `design-cli.mjs` が契約の `criteria` をそのまま役の入力に渡す形を変えず、種類と欄も渡す。設計が数値の閾値や直す症状を知らずに方式を選ばないため。design の照合は種類を見ない（変えない） |
 | design の scripts | `kind: 'invariant'` | 振る舞い不変の基準ごとに、固定のファイル（`pins`）を持つ単位があるかを方式設計の提出で照らす（#327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 | test の役 | `kind: 'invariant'` と本文 | 今の振る舞いを固定するテストを書く（#327） |
-| loom の scripts | `kind: 'invariant'` | create・update で `--test` が無ければ goal の直後に止める（#327） |
 | test の役 | `kind: 'repro'`、`symptom` と本文 | 症状で落ち、本文の振る舞いで通る再現のテストを書く（#328） |
-| verify の実行役 | `symptom` | 設計の前に症状を起こして示す。試し尽くしても起きなければ needs_input（決定 5。#328） |
+| verify の実行役 | `symptom` | 設計の前に症状を起こして示す。試し尽くしても起きなければ `not_reproduced` を返し、loom が run を終えて利用者へ返す（決定 5。#328） |
 | verify の scripts | `kind: 'repro'` | 固定したテストの argv で、実装の前と後の結果を照らす（#328）。#327 の前後の照合の期待（実装の前も後も通る）は種類でなく設計の `pins` で決まる |
 | verify の scripts と実行役 | `kind: 'invariant'` と本文 | e2e の `query` が、固定のファイルを持つ単位の covers にある振る舞い不変の基準を `inputs.tests.units[].invariants` で渡し、実行役が変異を基準の範囲で選ぶ（#327） |
 | verify の scripts と実行役 | `fail` と本文 | 基準の id で対応づけた固定の測定の argv の結果を `fail` で判定し、実行役が吟味する（#329） |
@@ -255,9 +254,9 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
    - 数値の指標：基準の本文が言う（上の「閉集合と欄」）。
    - 再現の手順：一次は再現を自分で起こすことを求め（`skills/poteto-mode/playbooks/bug-fix.md` の 1 節）、起こす手を試し尽くすのは verify の実行役（決定 5）。利用者に手順を求めると、言っていない手順を問う needs_input が増える。利用者が言った手順は `symptom` の本文と引用に入る。
    - 再現の面（利用者が症状を見た経路）：`symptom` の引用が言う。別の欄にすると言っていない面を問う needs_input が増え、面に届くかは test の役の判断に残す（loom.md、#328）。
-   - 測り方の argv：goal に書かせない。loom が run の始めに利用者から受けて固定し、verify に渡す（loom.md「スキル verify」）。基準との対応は測定の argv の側が基準の id を持つ形にし、形（`--measure` の JSON 配列 `[{criterion, argv, runs}]`）と、`numeric` の基準に argv が無いときの扱い（blocked の `numeric_without_measure`）は #329 で決めた（verify の references/design.md「数値の判定（#329）」）。理由は、(a) 合否は人間が固定した argv だけで決め、役にコマンドを組み立てさせない（skill-design-patterns）が、criteria.md を書くのは利用者でなく司令塔であること、(b) argv は確かめ方で、目標には利用者の達成したいことだけを書くこと。
+   - 測り方の argv：goal に書かせない。loom が run の始めに利用者から受けて固定し、verify に渡す（loom.md「スキル verify」）。基準との対応は測定の argv の側が基準の id を持つ形にし、形（`--measure` の JSON 配列 `[{criterion, argv, runs}]`）と、`numeric` の基準に argv が無いときの扱い（loom の `expand-todo` が拒む）は #329 で決めた（verify の references/design.md「数値の判定（#329）」）。理由は、(a) 合否は人間が固定した argv だけで決め、役にコマンドを組み立てさせない（skill-design-patterns）が、criteria.md を書くのは利用者でなく司令塔であること、(b) argv は確かめ方で、目標には利用者の達成したいことだけを書くこと。
 2. **後段が種類を読んで確かめる内容。** 上の「後段が読む欄」。
-3. **基準値は測った今の値で、合否の閾値ではない。** 一次の `skills/poteto-mode/playbooks/multi-phase-plan.md` の手順 4 は、指標・測り方・先に測る基準・失敗とする値を別のものとして挙げる。loom.md 決定 6 の「基準値」はこのうち先に測る基準で、update で設計の前に verify が測って吟味し、verify の出力に置く（#329）。goal に置くのは合否の閾値 `fail` だけで、利用者の言葉から引く。
+3. **基準値は測った今の値で、合否の閾値ではない。** 一次の `skills/poteto-mode/playbooks/multi-phase-plan.md` の手順 4 は、指標・測り方・先に測る基準・失敗とする値を別のものとして挙げる。loom.md 決定 6 の「基準値」はこのうち先に測る基準で、loom の `fix` で設計の前に verify が測って吟味し、verify の出力に置く（#329）。goal に置くのは合否の閾値 `fail` だけで、利用者の言葉から引く。
    - ノイズの床（繰り返しのばらつき）も測って決まる値なので verify に置く（`skills/principle-explain-the-number/SKILL.md`）。
    - 測る最低回数も verify（#329）に置き、goal の欄にしない。一次の `skills/benchmark-checklist/SKILL.md` は各側を 5 回以上交互に測ることを測り方の規則として挙げており、利用者の達成したいことでなく、測定の argv と同じく run の始めに固定する側の事柄だから。
    - 基準値に対する相対の閾値は扱わない（#329 の決着。`fail` は絶対値のまま、基準側との比べは verify が範囲の重なりで判定する）。create には基準値が無いため。

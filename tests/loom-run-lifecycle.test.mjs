@@ -1,5 +1,5 @@
-// U3（loom の run の受付から終了までの記録）のうち、停止・再開・終了・終わった後の判断し直し・台帳の読み込みの失敗・止めない出来事の行・repo に書かないこと。
-// 正本は設計の U3 の受け入れ U3A15〜U3A22・U3A24・U3A25・U3A28〜U3A34 とケース U3C17〜U3C26・U3C28〜U3C30・U3C33〜U3C40。init と next の手の行は loom-run-record.test.mjs。
+// U3（loom の run の受付から終了までの記録）のうち、停止・再開・終了・終わった後の next・台帳の読み込みの失敗・行の形・repo に書かないこと。
+// 正本は設計の U3 の受け入れ U3A15〜U3A19・U3A21・U3A22・U3A25・U3A28〜U3A32・U3A34 とケース U3C17・U3C19〜U3C23・U3C25・U3C26・U3C30・U3C33〜U3C38・U3C40。init と next の手の行は loom-run-record.test.mjs。
 // 置き場の根は env が LOOM_RUNS_ROOT で一時ディレクトリに向け（本物のホームにも repo にも書かない）、共通の親はその下に U1 の runsParent と同じ規則で引く。
 // 記録の場所・行・束縛は U1・U2 の約束の形（rows.jsonl の 1 行 1 JSON、out/run/self-loom.json と out/run/parent.json）をファイルから直に読む。
 import test from 'node:test'
@@ -9,8 +9,9 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
-import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { completeHand } from './helpers/loom-run.mjs'
+import { putTestDesign } from './helpers/test-design.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -42,8 +43,14 @@ function env(t, { git = true } = {}) {
   const goal = path.join(docs, 'goal.md')
   writeFileSync(request, '機能 A を実装してテストを通す。\n')
   writeFileSync(goal, 'G1: 機能 A が動くこと。\n')
-  writeFileSync(path.join(repo, 'app.mjs'), 'export const a = 1\n')
-  const e = { root, repo, state, request, goal, runsRoot, runsParent: parentFor(runsRoot, repo) }
+  const e = {
+    root, repo, state, request, goal, runsRoot, runsParent: parentFor(runsRoot, repo),
+    // helpers/loom-run.mjs の completeHand が手の対象にするファイル。
+    dir: root, implFile: path.join(repo, 'app.mjs'), testFile: path.join(repo, 'app.test.mjs'), designFile: path.join(docs, 'design.md'),
+  }
+  writeFileSync(e.implFile, 'export const a = 1\n')
+  writeFileSync(e.testFile, "import './app.mjs'\n")
+  writeFileSync(e.designFile, '# Design\n')
   // 後始末で読み取り専用にした共通の親と rows.jsonl を戻す（rmSync が消せるように）。
   t.after(() => {
     try { chmodSync(e.runsParent, 0o755) } catch {}
@@ -54,12 +61,10 @@ function env(t, { git = true } = {}) {
 }
 
 const loom = (...argv) => loomMain(argv)
-const init = (e, extra = []) => loom('init', '--state', e.state, '--mode', 'create', '--repo', e.repo, '--request', e.request, '--goal', e.goal, ...extra)
+const init = (e, extra = []) => loom('init', '--state', e.state, '--playbook', 'create', '--repo', e.repo, '--request', e.request, '--goal', e.goal, ...partsArgs(e.request), '--layer-files', JSON.stringify({ spec: [e.goal] }), ...extra)
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'))
 const selfFile = (e) => path.join(e.state, 'out', 'run', 'self-loom.json')
-const parentFile = (e) => path.join(e.state, 'out', 'run', 'parent.json')
 const selfOf = (e) => { assert.ok(existsSync(selfFile(e)), 'out/run/self-loom.json が無い（loom の自分の束縛が書かれていない）'); return readJson(selfFile(e)) }
-const parentOf = (e) => { assert.ok(existsSync(parentFile(e)), 'out/run/parent.json が無い（親の参照が書かれていない）'); return readJson(parentFile(e)) }
 const runDirs = (e) => (existsSync(e.runsParent) && statSync(e.runsParent).isDirectory()
   ? readdirSync(e.runsParent).filter((d) => statSync(path.join(e.runsParent, d)).isDirectory()).sort().map((d) => path.join(e.runsParent, d))
   : [])
@@ -92,7 +97,6 @@ function snapshot(dir) {
 const ledgerFile = (e) => path.join(e.state, 'loom', 'ledger.json')
 const kinds = (rows) => rows.map((r) => r.kind)
 const ofKind = (rows, k) => rows.filter((r) => r.kind === k)
-const callStarts = (rows) => rows.filter((r) => r.kind === 'start' && typeof r.subject === 'string' && r.subject.startsWith('call:'))
 const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r.output)); return r.output }
 const next = (e) => ok(loom('next', '--state', e.state))
 
@@ -108,70 +112,52 @@ function after(rows, fromSeq, ...ks) {
   return true
 }
 
-// ---------------- 子の契約の fixture（loom-router.test.mjs と同じ最小の形） ----------------
+// ---------------- 子の契約の fixture ----------------
 
 function writeChild(e, owner, file, data) {
   const f = path.join(e.state, 'out', owner, file)
   mkdirSync(path.dirname(f), { recursive: true })
-  writeFileSync(f, JSON.stringify(owner === 'design' && file === 'design.json' ? attachDesignDocs(path.join(e.state, 'out', 'design', 'docs'), data) : data, null, 1))
+  writeFileSync(f, JSON.stringify(data, null, 1))
 }
 const baseStatus = (extra = {}) => ({ schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['完了'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [], ...extra })
 const goalContract = (version = 'gv1') => ({
   schema: 1, text: '機能 A を実装する', goal: [{ id: 'G1', text: '機能 A が動く', cites: [{ source: 'request', quote: '機能 A を実装' }] }],
   criteria: [], constraints: [], decisions: [], sources: { request: '/req.md', decisions: null, spec: null }, version, unmet: [],
 })
-const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
-  schema: 1, goal_version: goalVersion, version, link_pattern: 'U\\d+', arch_file: 'docs/_architecture.md', files: [],
-  units: [{ id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['G1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0 }],
-  contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
-})
-const finding = (over = {}) => ({
-  id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: '欠陥あり', quote: '引用文', layer: '設計', obligation: 'G1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,
-  paths: ['app.mjs'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false, ...over,
-})
-const auditContract = (phase, { confirmed = [], stop = 'complete', questions = [] } = {}) => baseStatus({
-  stopped: stop ? { stop, reasons: [stop] } : null, questions,
-  agents_total: 2, phase, goal_version: 'gv1', units: [], context: [], coverage: { total: 1, seen: 1, disclosed: 0, unseen: 0, ratio: 1 }, skip: [],
-  full_review: { read: [], unread: [], state: 'read', reason: null, cause: null }, findings: { verdict_counts: [], layer_counts: [], confirmed, unverifiable: [] },
-  references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null, metrics: { reads_new: 1, reads_carried: 0, role_agents: [] },
-})
-const verifyContract = () => baseStatus({
-  mode: 'full', impl_key: 'ik1', checks: { passed: true, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] },
-  e2e: { outcome: 'passed', key: 'ik1', summary: 'passed', evidence: [] }, repro: [], numeric: [], symptom: [], before: null, mutants: null, after: null,
-})
-const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) })) }
-const designDone = (e) => { writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1')); writeChild(e, 'design', 'status.json', baseStatus()) }
+const testStatus = (extra) => baseStatus({ design_from: 'test', design_version: 'dv1', units: [], ...extra })
+const QUESTION = { id: 'T1', text: '再現の手順を確認', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }
 
-// create の goal → design → audit(design) → test → implement → verify(full) → audit(impl) を子の契約で進め、complete を返す next の手前で止める。
-function toComplete(e) {
-  ok(init(e, ['--check', '["node","-v"]']))
+// goal を固定して todo を展開した、段 test の手 1 を next が返す直前の黒板。
+function expanded(e) {
+  ok(init(e))
   assert.equal(next(e).skill, 'goal')
-  goalDone(e)
-  assert.equal(next(e).skill, 'design')
-  designDone(e)
-  assert.equal(next(e).skill, 'audit')
-  writeChild(e, 'audit', 'status-design.json', auditContract('design'))
-  assert.equal(next(e).skill, 'test')
-  writeChild(e, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
-  assert.equal(next(e).skill, 'implement')
-  writeChild(e, 'implement', 'status.json', baseStatus({ design_version: 'dv1', boundary_test: null, units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
-  assert.equal(next(e).skill, 'verify')
-  writeChild(e, 'verify', 'status.json', verifyContract())
-  assert.equal(next(e).skill, 'audit')
-  writeChild(e, 'audit', 'status-impl.json', auditContract('impl'))
+  writeChild(e, 'goal', 'goal.json', goalContract('gv1'))
+  writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) }))
+  putGoalRequest(e.state, e.request)
+  putTestDesign(e.state)
+  ok(loom('expand-todo', '--state', e.state, '--skip', 'prd:仕様書が無い', '--skip', 'spec:仕様書が無い'))
 }
-
-// update の baseline で上層指摘（baseline:FG1）が出て needs_input で止まる黒板。
-function toNeedsInput(e) {
-  ok(loom('init', '--state', e.state, '--mode', 'update', '--repo', e.repo, '--request', e.request, '--goal', e.goal, '--target', path.join(e.repo, 'app.mjs')))
-  goalDone(e)
-  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: 'goal', claim_kind: 'doc_mismatch', evidence_level: 2 })
-  writeChild(e, 'audit', 'status-baseline.json', auditContract('baseline', {
-    confirmed: [fg],
-    stop: 'needs_input',
-    questions: [{ id: 'FG1', text: '上の層（目標）の指摘: 目標が矛盾している', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
-  }))
+// 最後の段の最後の手（完了の照合）まで確定し、complete を返す next の手前で止める。
+function toComplete(e) {
+  expanded(e)
+  for (let i = 0; i < 40; i++) {
+    const h = next(e)
+    assert.equal(h.action, 'hand', JSON.stringify(h))
+    completeHand(e, h)
+    if (h.stage === 'impl' && h.check === 'goal_coverage') return
+  }
+  assert.fail('最後の手に届かない')
 }
+// 手 1 を担う test が止まり、loom の next が同じ停止を返す手前の黒板。
+function childStops(e, stopped, questions = []) {
+  expanded(e)
+  const h = next(e)
+  assert.deepEqual([h.stage, h.hand, h.skill.skill], ['test', 1, 'test'])
+  const start = ofKind(loomRows(e), 'start').at(-1)
+  writeChild(e, 'test', 'status.json', testStatus({ stopped, questions }))
+  appendChildRow(selfOf(e).run_dir, { attempt: `${start.attempt}/test`, subject: `test:${stopped.stop}:0123456789abcdef`, state: stopped.stop, parentAttempt: start.attempt })
+}
+const toNeedsInput = (e) => childStops(e, { stop: 'needs_input', reasons: ['確認が要る'] }, [QUESTION])
 
 // 台帳・status.json・全ての rows.jsonl・置き場の根の下の run の数。
 const statusFile = (e) => path.join(e.state, 'out', 'loom', 'status.json')
@@ -179,56 +165,29 @@ function boardSnap(e) {
   const dirs = runDirs(e)
   return { ledger: readFileSync(ledgerFile(e), 'utf8'), status: readFileSync(statusFile(e), 'utf8'), runs: dirs.length, rows: dirs.map((d) => readFileSync(rowsFile(d), 'utf8')) }
 }
-// complete の後に verify の status を needs_input にし、decide の結果を変える（tests/loom-router.test.mjs の #327 と同じく verify の status を書き換える）。
-const VERIFY_Q = { id: 'V1', text: '再現の手順を確認', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }
-const verifyAsks = (e) => writeChild(e, 'verify', 'status.json', { ...verifyContract(), stopped: { stop: 'needs_input', reasons: ['確認が要る'] }, questions: [VERIFY_Q] })
-// 記録の無い今の CLI が、同じ黒板の同じ next に返す値。
-const VERIFY_ASKS_OUTPUT = {
-  ok: true, stop: 'needs_input', reasons: ['スキル verify が needs_input で止まった', '確認が要る'],
-  halted_skill: { skill: 'verify', status_path: 'out/verify/status.json', stop: 'needs_input', reasons: ['確認が要る'], cause: null, questions: [VERIFY_Q] },
-  questions: [VERIFY_Q], agents_total: 7,
-  report: {
-    stop: 'needs_input', headline: '利用者の判断を待って止まっている（1 件）',
-    asked: [{ id: 'G1', kind: 'goal', text: '機能 A が動く', state: 'pending', result: '停止のため、まだ確かめていない' }],
-    actions: [{ id: 'V1', kind: 'child', blocking: true, ask: '止まった verify の問いに答える', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, impact: '答えは止まった子スキルの台帳に入り、CLI next で続きから進む', evidence: 'out/verify/status.json: status.json', risk: '不明', answer_with: 'verify の CLI で answer --id V1 --text <回答> / dismiss --id V1 --reason <理由>' }],
-    disclosures: [],
-  },
-}
-
 // ---------------- 一時停止と再開（AC8・X2-9） ----------------
 
-test('U3C17 (U3A15): needs_input の停止で wait の行が足され、answer と続く next が同じ run に書き、手を始めるときに resume の行が 1 行足される', (t) => {
-  const e = env(t)
-  toNeedsInput(e)
-  const n = next(e)
-  assert.equal(n.stop, 'needs_input')
-  const runId = selfOf(e).run_id
-  const wait = ofKind(loomRows(e), 'wait')
-  assert.equal(wait.length, 1, JSON.stringify(kinds(loomRows(e))))
-  assert.equal(wait[0].state, 'needs_input')
-  ok(loom('answer', '--state', e.state, '--id', 'baseline:FG1', '--text', '方針を確定した'))
-  assert.equal(next(e).action, 'call')
-  const rows = loomRows(e)
-  assert.equal(selfOf(e).run_id, runId, 'self-loom.json の run_id が変わらない')
-  assert.equal(runDirs(e).length, 1, '共通の親の下の run の数が 1 のまま')
-  assert.equal(ofKind(rows, 'resume').length, 1, JSON.stringify(kinds(rows)))
-  assert.ok(after(rows, wait[0].seq, 'resume', 'start'), `wait の後に resume、その後に start: ${JSON.stringify(kinds(rows))}`)
-})
-
-test('U3C18 (U3A15): needs_input の項目に dismiss を流して next を流すと、同じ run に続きの行が足され新しい run が開かない', (t) => {
-  const e = env(t)
-  toNeedsInput(e)
-  assert.equal(next(e).stop, 'needs_input')
-  const runId = selfOf(e).run_id
-  const before = loomRows(e).length
-  ok(loom('dismiss', '--state', e.state, '--id', 'baseline:FG1', '--reason', '今回は進める'))
-  assert.equal(next(e).skill, 'design')
-  const rows = loomRows(e)
-  assert.equal(selfOf(e).run_id, runId)
-  assert.ok(rows.length > before, '続きの行が同じ rows.jsonl に足される')
-  assert.ok(after(rows, ofKind(rows, 'wait')[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows)))
-  assert.equal(runDirs(e).length, 1)
-})
+const STOPS = [
+  ['U3C17 (U3A15)', 'wait', { stop: 'needs_input', reasons: ['確認が要る'] }, [QUESTION]],
+  ['U3C20 (U3A17)', 'block', { stop: 'blocked', cause: 'failure', reasons: ['子スキルの停止'] }, []],
+]
+for (const [id, kind, stopped, questions] of STOPS) {
+  test(`${id}: ${stopped.stop} の停止で ${kind} の行が足され、子の停止を解いた後の next が同じ run に resume の行を 1 行と、続く start の行を足す`, (t) => {
+    const e = env(t)
+    childStops(e, stopped, questions)
+    assert.equal(next(e).stop, stopped.stop)
+    const runId = selfOf(e).run_id
+    const halt = ofKind(loomRows(e), kind)
+    assert.deepEqual(halt.map((r) => r.state), [stopped.stop], JSON.stringify(kinds(loomRows(e))))
+    writeChild(e, 'test', 'status.json', testStatus({ stopped: null }))
+    assert.equal(next(e).action, 'hand')
+    const rows = loomRows(e)
+    assert.equal(selfOf(e).run_id, runId, 'self-loom.json の run_id が変わらない')
+    assert.equal(runDirs(e).length, 1, '共通の親の下の run の数が 1 のまま')
+    assert.equal(ofKind(rows, 'resume').length, 1, JSON.stringify(kinds(rows)))
+    assert.ok(after(rows, halt[0].seq, 'resume', 'start'), `${kind} の後に resume、その後に start: ${JSON.stringify(kinds(rows))}`)
+  })
+}
 
 test('U3C19 (U3A16): needs_input で止まった後に答えずに next を流し直すと、rows.jsonl の行数が変わらない', (t) => {
   const e = env(t)
@@ -242,37 +201,16 @@ test('U3C19 (U3A16): needs_input で止まった後に答えずに next を流�
   assert.equal(ofKind(rows2, 'resume').length, 0)
 })
 
-test('U3C20 (U3A17): blocked で止まった後に原因を直して手を返す next を流すと、block の行の後に resume の行が 1 行あり、続く start が同じ run に入る', (t) => {
-  const e = env(t)
-  ok(init(e))
-  writeChild(e, 'goal', 'goal.json', goalContract())
-  writeChild(e, 'goal', 'status.json', baseStatus())
-  writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1'))
-  writeChild(e, 'design', 'status.json', baseStatus({ stopped: { stop: 'blocked', cause: 'failure', reasons: ['子スキルの停止'] } }))
-  assert.equal(next(e).stop, 'blocked')
-  const block = ofKind(loomRows(e), 'block')
-  assert.equal(block.length, 1, JSON.stringify(kinds(loomRows(e))))
-  assert.equal(block[0].state, 'blocked')
-  writeChild(e, 'design', 'status.json', baseStatus())
-  assert.equal(next(e).action, 'call')
-  const rows = loomRows(e)
-  assert.equal(ofKind(rows, 'resume').length, 1)
-  assert.ok(after(rows, block[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows)))
-  assert.equal(runDirs(e).length, 1)
-})
-
 test('U3C21 (U3A17): limit で止まった後に config で上限を上げて手を返す next を流すと、limit の行の後に resume の行が 1 行あり、続く start が同じ run に入る', (t) => {
   const e = env(t)
-  ok(init(e, ['--max-agents-total', '3']))
-  writeChild(e, 'goal', 'goal.json', goalContract('gv1'))
-  writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e), agents_total: 2 }))
-  writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1'))
-  writeChild(e, 'design', 'status.json', baseStatus({ agents_total: 2 }))
+  expanded(e)
+  // goal の status の起動数は 1。
+  ok(loom('config', '--state', e.state, '--max-agents-total', '1'))
   assert.equal(next(e).stop, 'limit')
   const limit = ofKind(loomRows(e), 'limit')
   assert.equal(limit.length, 1, JSON.stringify(kinds(loomRows(e))))
   ok(loom('config', '--state', e.state, '--max-agents-total', '100'))
-  assert.equal(next(e).action, 'call')
+  assert.equal(next(e).action, 'hand')
   const rows = loomRows(e)
   assert.equal(ofKind(rows, 'resume').length, 1)
   assert.ok(after(rows, limit[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows)))
@@ -281,21 +219,23 @@ test('U3C21 (U3A17): limit で止まった後に config で上限を上げて手
 
 // ---------------- 終了・終わった run への再送・continue（AC8・X2-8・X2-10） ----------------
 
-test('U3C22 (U3A18): complete で止まると status の保存の後に end・complete の行が足され、何も変えずに流した後の next は ended: true を返して台帳・status・行・run の数を変えない', (t) => {
+test('U3C22 (U3A18): complete で止まると status の保存の後に end・complete の行が足され、後の next は、子の status が変わっていても同じ停止を ended: true で返して台帳・status・行・run の数を変えない', (t) => {
   const e = env(t)
   toComplete(e)
-  assert.equal(next(e).stop, 'complete')
+  const end = next(e)
+  assert.equal(end.stop, 'complete')
   const rows = loomRows(e)
   const last = rows[rows.length - 1]
   assert.equal(last.kind, 'end')
   assert.equal(last.state, 'complete')
   assert.equal(ofKind(rows, 'end').length, 1)
   const before = boardSnap(e)
-  const r = next(e)
-  assert.equal(r.ended, true, JSON.stringify(r))
-  assert.equal(r.stop, 'complete')
-  assert.equal(r.run_id, selfOf(e).run_id)
-  assert.deepEqual(boardSnap(e), before, '台帳・status.json・rows.jsonl・置き場の根の下の run の数が変わらない')
+  for (const change of [() => {}, () => writeChild(e, 'test', 'status.json', testStatus({ stopped: { stop: 'needs_input', reasons: ['確認が要る'] }, questions: [QUESTION] }))]) {
+    change()
+    const r = next(e)
+    assert.deepEqual([r.ended, r.stop, r.reasons, r.run_id, r.report], [true, 'complete', end.reasons, selfOf(e).run_id, end.report])
+    assert.deepEqual(boardSnap(e), before, '台帳・status.json・rows.jsonl・置き場の根の下の run の数が変わらない')
+  }
 })
 
 test('U3C23 (U3A19): complete の status の後の end の行の追記が失敗すると next は blocked・run_record_failed を返し、直して流し直すと end の行がちょうど 1 件', (t) => {
@@ -313,50 +253,26 @@ test('U3C23 (U3A19): complete の status の後の end の行の追記が失敗�
   assert.equal(ofKind(rowsOf(dir), 'end').length, 1)
 })
 
-test('U3C24 (U3A20): complete で終わった後に verify の status が変わり decide が needs_input を返す next は、同じ親の下に新しい run を開いて束縛と参照を移し、accept と wait の行を書き、前の rows.jsonl を変えず、記録の無いときと同じ値を返す', (t) => {
+test('U3C25 (U3A21): 終わった run の後の expand-todo は、新しい run を開けなければ blocked で台帳・status・self-loom.json を変えず、直して流すと run がちょうど 1 つ増える', (t) => {
   const e = env(t)
   toComplete(e)
   assert.equal(next(e).stop, 'complete')
-  const old = selfOf(e)
-  const oldText = readFileSync(rowsFile(old.run_dir), 'utf8')
-  verifyAsks(e)
-  const r = next(e)
-  assert.deepEqual(r, VERIFY_ASKS_OUTPUT, '返り値が記録の無いときの同じ next と同じ')
-  const dirs = runDirs(e)
-  assert.equal(dirs.length, 2, '置き場の根の下に新しい run が 1 つ増える')
-  const self = selfOf(e)
-  assert.notEqual(self.run_id, old.run_id)
-  assert.equal(path.dirname(realpathSync(self.run_dir)), path.dirname(realpathSync(old.run_dir)), '同じ親の下')
-  assert.equal(parentOf(e).run_id, self.run_id)
-  const rows = rowsOf(self.run_dir)
-  assert.equal(rows[0].kind, 'accept')
-  assert.equal(rows[0].run_kind, 'loom')
-  assert.ok(rows.some((x) => x.kind === 'wait' && x.state === 'needs_input'), JSON.stringify(rows))
-  assert.ok(rows.every((x) => x.run === self.run_id))
-  assert.equal(readFileSync(rowsFile(old.run_dir), 'utf8'), oldText, '前の run の rows.jsonl が変わらない')
-})
-
-test('U3C25 (U3A21): 判断し直しの新しい run を開けないとき next は blocked で台帳・status・self-loom.json を変えず、直して流すと run がちょうど 1 つ増え、流し直しても増えない', (t) => {
-  const e = env(t)
-  toComplete(e)
-  assert.equal(next(e).stop, 'complete')
-  verifyAsks(e)
-  const snap = () => [readFileSync(ledgerFile(e), 'utf8'), readFileSync(statusFile(e), 'utf8'), readFileSync(selfFile(e), 'utf8')]
+  const snap = () => [ledgerFile(e), statusFile(e), selfFile(e)].map((f) => readFileSync(f, 'utf8'))
+  const expand = () => loom('expand-todo', '--state', e.state, '--skip', 'prd:仕様書が無い', '--skip', 'spec:仕様書が無い').output
   const before = snap()
   const runs = runDirs(e).length
-  assert.ok(existsSync(e.runsParent), `共通の親 ${e.runsParent} が無い（記録が置き場の根の下に無い）`)
   chmodSync(e.runsParent, 0o555)
-  const r1 = next(e)
+  const r = expand()
   chmodSync(e.runsParent, 0o755)
-  assert.equal(r1.stop, 'blocked', JSON.stringify(r1))
+  assert.equal(r.stop, 'blocked', JSON.stringify(r))
   assert.deepEqual(snap(), before, '台帳・status.json・self-loom.json が呼ぶ前と同じ')
-  assert.equal(next(e).stop, 'needs_input')
-  assert.equal(runDirs(e).length, runs + 1, '新しい run がちょうど 1 つ増える')
-  assert.equal(next(e).stop, 'needs_input')
-  assert.equal(runDirs(e).length, runs + 1, '開いた後に流し直しても run が増えない')
+  assert.equal(expand().ok, true)
+  assert.equal(runDirs(e).length, runs + 1)
+  assert.equal(next(e).action, 'hand')
+  assert.equal(runDirs(e).length, runs + 1, '続く next は run を増やさない')
 })
 
-test('U3C34 (U3A29): complete で止まった後の config は今と同じく台帳の config を変え、知らない項目の answer は今と同じ誤りで終わり、どちらも行と run の数を変えない', (t) => {
+test('U3C34 (U3A29): complete で止まった後の config は台帳の config を変え、終わった run の判断の correct は終了状態 2 で終わり、どちらも行と run の数を変えない', (t) => {
   const e = env(t)
   toComplete(e)
   assert.equal(next(e).stop, 'complete')
@@ -366,9 +282,9 @@ test('U3C34 (U3A29): complete で止まった後の config は今と同じく台
   assert.equal(c.config?.max_agents_total, 50, `config は今の返り値のまま: ${JSON.stringify(c)}`)
   assert.equal(c.ended, undefined, 'config は今の返り値のまま')
   assert.equal(readJson(ledgerFile(e)).config?.max_agents_total, 50, '台帳の config が変わる')
-  const a = loom('answer', '--state', e.state, '--id', 'nope', '--text', 'x')
+  const a = loom('correct', '--state', e.state, '--id', 'nope', '--text', 'x')
   assert.equal(a.code, 2, JSON.stringify(a.output))
-  assert.equal(a.output.error, '開いている項目に nope が無い')
+  assert.match(a.output.error, /終わった run/)
   assert.deepEqual(runDirs(e).map((d) => readFileSync(rowsFile(d), 'utf8')), rows, 'どの rows.jsonl も run の数も変わらない')
 })
 
@@ -384,56 +300,18 @@ test('U3C35 (U3A30): loom の CLI に continue は無く、init の後の contin
   assert.equal(readFileSync(rowsFile(selfOf(e).run_dir), 'utf8'), text)
 })
 
-// 終わった後の入力。answer・dismiss の項目は、complete の時に開いたまま残る変異の項目（変異が生き残らなくなった単位の項目で、decide は complete のまま）を台帳の fixture で置く。
-const MUT_ITEM = 'mutants:U1:ik0'
-const leaveOpenItem = (e) => {
-  const L = readJson(ledgerFile(e))
-  L.human.push({ id: MUT_ITEM, reason: '固定のテストで殺せない変異', text: '後から開いた項目' })
-  writeFileSync(ledgerFile(e), JSON.stringify(L))
-}
-const AFTER_END_INPUTS = [
-  ['config', () => {}, ['config', '--max-agents-total', '50']],
-  ['answer', leaveOpenItem, ['answer', '--id', MUT_ITEM, '--text', '受け入れる']],
-  ['dismiss', leaveOpenItem, ['dismiss', '--id', MUT_ITEM, '--reason', '受け入れる']],
-]
-for (const [cmd, prepare, argv] of AFTER_END_INPUTS) {
-  test(`U3C38 (U3A32): complete で終わった後に ${cmd} を流して台帳の stopped が null になった後、decide が同じ complete を返す next は台帳と status.json の stopped を complete に戻し、行と run の数を変えず ended: true を返す`, (t) => {
-    const e = env(t)
-    toComplete(e)
-    assert.equal(next(e).stop, 'complete')
-    prepare(e)
-    const rows = runDirs(e).map((d) => readFileSync(rowsFile(d), 'utf8'))
-    const runs = runDirs(e).length
-    ok(loom(argv[0], '--state', e.state, ...argv.slice(1)))
-    const r = next(e)
-    assert.equal(r.stop, 'complete', JSON.stringify(r))
-    assert.equal(r.ended, true, JSON.stringify(r))
-    assert.equal(readJson(ledgerFile(e)).stopped?.stop, 'complete', '台帳の stopped が complete に戻る')
-    assert.equal(readJson(statusFile(e)).stopped?.stop, 'complete', 'status.json の stopped が complete')
-    assert.deepEqual(runDirs(e).map((d) => readFileSync(rowsFile(d), 'utf8')), rows, 'どの rows.jsonl も変わらない')
-    assert.equal(runDirs(e).length, runs, 'run の数が変わらない')
-  })
-}
-
-test('U3C39 (U3A33): complete で終わった後に goal を同じ周に 2 回呼ぶ黒板で、新しい run の rows.jsonl に call:goal:-:-#1 と #2 の start の行が 1 件ずつ載り、2 回目の next が子を呼ぶ手を返す', (t) => {
+test('U3C38 (U3A32): complete で終わった後に config を流しても、次の next は同じ停止（reasons も）を ended: true で返し、台帳と status.json の stopped は complete で、行と run の数を変えない', (t) => {
   const e = env(t)
   toComplete(e)
-  assert.equal(next(e).stop, 'complete')
-  const old = selfOf(e)
-  writeChild(e, 'goal', 'status.json', baseStatus())
-  const n1 = next(e)
-  assert.equal(n1.skill, 'goal', JSON.stringify(n1))
-  const self = selfOf(e)
-  assert.notEqual(self.run_id, old.run_id, '新しい run が開く')
-  const s1 = rowsOf(self.run_dir).filter((r) => r.kind === 'start' && r.subject === 'call:goal:-:-#1')
-  assert.equal(s1.length, 1, JSON.stringify(rowsOf(self.run_dir)))
-  appendChildRow(self.run_dir, { attempt: `${s1[0].attempt}/goal`, subject: 'goal:complete:0123456789abcdef', state: 'complete', parentAttempt: s1[0].attempt })
-  writeChild(e, 'goal', 'status.json', { ...baseStatus(), calls: [] })
-  const n2 = next(e)
-  assert.equal(n2.action, 'call', JSON.stringify(n2))
-  assert.equal(n2.skill, 'goal')
-  const starts = rowsOf(self.run_dir).filter((r) => r.kind === 'start' && typeof r.subject === 'string' && r.subject.startsWith('call:goal:'))
-  assert.deepEqual(starts.map((r) => r.subject), ['call:goal:-:-#1', 'call:goal:-:-#2'])
+  const end = next(e)
+  assert.equal(end.stop, 'complete')
+  const rows = runDirs(e).map((d) => readFileSync(rowsFile(d), 'utf8'))
+  ok(loom('config', '--state', e.state, '--max-agents-total', '50'))
+  const r = next(e)
+  assert.deepEqual(runDirs(e).map((d) => readFileSync(rowsFile(d), 'utf8')), rows, 'どの rows.jsonl も run の数も変わらない')
+  assert.deepEqual([r.ended, r.stop, r.reasons], [true, 'complete', end.reasons])
+  assert.equal(readJson(ledgerFile(e)).stopped?.stop, 'complete', '台帳の stopped が complete')
+  assert.equal(readJson(statusFile(e)).stopped?.stop, 'complete', 'status.json の stopped が complete')
 })
 
 test('U3C40 (U3A34): loom-cli.mjs は記録の失敗の変換・束縛の確かめ・行の種類の照合・init の片付けを写さず、--repo を runRepoOf で照らす', () => {
@@ -487,51 +365,54 @@ test('U3C26 (U3A22): 台帳を壊した黒板の next は blocked・ledger_load 
   assert.ok(after(rows2, block[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows2)))
 })
 
-// ---------------- 止めない出来事（X1-20） ----------------
+// mode（create・update・review）で始めた、前の版の台帳の欄。
+const MODE_LEDGER = {
+  mode: 'update', playbook: null, targets: [], config: { max_cycles: 2, max_agents_total: 400, max_unit_rounds: 2 }, audit_config: {}, run_todos: {}, layer_files: {},
+  baseline_done: false, audit_frame_sigs: {}, stale_sigs: {}, repro_done: {}, pending_rework: [],
+  human: [{ id: 'baseline:FG1', reason: '現状の検査で目標・方針の層の指摘が出た', text: '目標が矛盾している' }], answers: [], notes: [],
+}
+const rewriteLedger = (e, change) => writeFileSync(ledgerFile(e), JSON.stringify(change(readJson(ledgerFile(e)))))
 
-test('U3C28 (U3A24): audit(design) 欠陥で blocked（audit_design_failed）になり、design を更新して next すると同じ run に resume と audit 再実行の start が足される', (t) => {
+test('mode で始めた前の版の台帳の next は、blocked・ledger_load で止まって、新しい stateDir で --playbook から始めるよう案内し、手も終わりの行も足さない', (t) => {
   const e = env(t)
   ok(init(e))
-  goalDone(e)
-  designDone(e)
-  writeChild(e, 'audit', 'status-design.json', auditContract('design', { confirmed: [finding()] }))
-  const st = next(e)
-  assert.equal(st.stop, 'blocked')
-  assert.equal(st.cause, 'audit_design_failed')
-  const block = ofKind(loomRows(e), 'block')
-  assert.equal(block.length, 1, JSON.stringify(kinds(loomRows(e))))
-  writeChild(e, 'design', 'design.json', designContract('gv1', 'dv2'))
+  rewriteLedger(e, (L) => ({ ...L, ...MODE_LEDGER }))
   const n = next(e)
-  assert.equal(n.action, 'call')
-  assert.equal(n.skill, 'audit')
-  assert.equal(n.phase, 'design')
+  assert.deepEqual([n.stop, n.cause], ['blocked', 'ledger_load'], JSON.stringify(n))
+  assert.match(n.reasons.join('\n'), /新しい stateDir/)
+  assert.match(n.reasons.join('\n'), /--playbook/)
   const rows = loomRows(e)
-  assert.equal(ofKind(rows, 'resume').length, 1, JSON.stringify(kinds(rows)))
-  assert.ok(after(rows, block[0].seq, 'resume', 'start'), JSON.stringify(kinds(rows)))
-  assert.equal(runDirs(e).length, 1)
+  assert.equal(ofKind(rows, 'end').length, 0)
+  assert.deepEqual(ofKind(rows, 'start').map((r) => r.subject), ['init'])
+})
+
+test('playbook で始めた前の版の台帳は、mode だけが使っていた欄が残っていても続けられる', (t) => {
+  const e = env(t)
+  expanded(e)
+  const { run_todos: _todos, layer_files: _layers, ...old } = MODE_LEDGER
+  rewriteLedger(e, (L) => ({ ...L, ...old, mode: null, playbook: 'create', human: [] }))
+  const h = next(e)
+  assert.deepEqual([h.action, h.stage, h.hand], ['hand', 'test', 1], JSON.stringify(h))
 })
 
 // ---------------- 行の形（X2-11） ----------------
 
-test('U3C30 (U3A25): init から complete まで流した rows.jsonl の start・settle の行は全て attempt・stage・subject が空でない文字列で、versions の basis・target・check が null', (t) => {
+test('U3C30 (U3A25): init から complete まで流した rows.jsonl の start・settle の行は全て attempt・stage・subject が空でない文字列で、versions の 4 つの欄を持ち、親を持たない', (t) => {
   const e = env(t)
   toComplete(e)
   assert.equal(next(e).stop, 'complete')
   const rows = loomRows(e).filter((r) => r.kind === 'start' || r.kind === 'settle')
-  assert.ok(callStarts(rows).length >= 7, '7 つの子を呼ぶ手の start の行')
+  assert.ok(ofKind(rows, 'start').length >= 7, 'goal を呼ぶ手と段の手の start の行')
   for (const r of rows) {
     for (const k of ['attempt', 'stage', 'subject']) assert.ok(typeof r[k] === 'string' && r[k].length > 0, `${k}: ${JSON.stringify(r)}`)
     assert.deepEqual(Object.keys(r.versions).sort(), ['basis', 'check', 'goal', 'target'])
-    assert.equal(r.versions.basis, null)
-    assert.equal(r.versions.target, null)
-    assert.equal(r.versions.check, null)
     assert.equal(r.parent, null)
   }
 })
 
 // ---------------- SKILL.md（U3A28） ----------------
 
-test('U3C33 (U3A28): loom の SKILL.md の手順に、開く前と後の init の失敗の残り方、置き場の根の値を写さず api.md の「run の記録」を指すこと、4 つの cause の blocked の後に直して流し直すこと、ended: true の後の next の再判断がある', () => {
+test('U3C33 (U3A28): loom の SKILL.md の手順に、開く前と後の init の失敗の残り方、置き場の根の値を写さず api.md の「run の記録」を指すこと、4 つの cause の blocked の後に直して流し直すこと、ended: true の後は expand-todo で続けることがある', () => {
   const md = readFileSync(path.join(ROOT, 'plugins', 'loom', 'skills', 'loom', 'SKILL.md'), 'utf8')
   const start = md.indexOf('\n## 手順')
   assert.ok(start >= 0, '## 手順 の節がある')
@@ -544,8 +425,6 @@ test('U3C33 (U3A28): loom の SKILL.md の手順に、開く前と後の init �
   assert.match(steps, /references\/api\.md#run-の記録/, '手順に ledger の references/api.md の「run の記録」へのリンクが無い')
   assert.ok(!steps.includes('LOOM_RUNS_ROOT') && !steps.includes('.claude/loom-runs'), '手順に置き場の根の値を写さない')
   for (const cause of ['run_record_failed', 'run_ref_missing', 'run_ref_broken', 'ledger_load']) assert.ok(steps.includes(cause), `手順に ${cause} が無い`)
-  assert.match(steps, /ended/, '手順に ended: true が返った後の扱いが無い')
   assert.match(steps, /流し直/, '手順に原因を直して同じ命令を流し直す旨が無い')
-  assert.match(steps, /判断し直/, '手順に ended: true の後に next が判断し直す旨が無い')
-  assert.match(steps, /新しい run/, '手順に結果が違えば新しい run で続く旨が無い')
+  assert.ok(steps.split('\n').some((l) => l.includes('ended') && l.includes('expand-todo')), '手順に ended: true が返った後は expand-todo で続ける旨が無い')
 })

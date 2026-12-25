@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { listRuns, readParentRef, readRun } from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { main as locateMain } from '../.agents/skills/locate/scripts/locate-cli.mjs'
+import { partsArgs } from './helpers/goal-inputs.mjs'
 import { checkSkills } from './helpers/loom-inv.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -34,7 +35,7 @@ function parentBoard(t) {
   writeFileSync(path.join(e.repo, 'src', 'cart.ts'), 'export function addToCart() { return 1 }\n')
   writeFileSync(path.join(e.docs, 'request.md'), '機能 A を実装してテストを通す。\n')
   writeFileSync(path.join(e.docs, 'goal.md'), 'G1: 機能 A が動くこと。\n')
-  const r = loom('init', '--state', e.state, '--mode', 'create', '--repo', e.repo, '--request', path.join(e.docs, 'request.md'), '--goal', path.join(e.docs, 'goal.md'))
+  const r = loom('init', '--state', e.state, '--playbook', 'create', '--repo', e.repo, '--request', path.join(e.docs, 'request.md'), '--goal', path.join(e.docs, 'goal.md'), ...partsArgs(path.join(e.docs, 'request.md')))
   assert.equal(r.code, 0, JSON.stringify(r))
   const ref = readParentRef(e.state)
   assert.deepEqual([ref.state, ref.owner], ['live', 'loom'], JSON.stringify(ref))

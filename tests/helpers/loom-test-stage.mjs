@@ -92,13 +92,15 @@ export const next = (s) => ok(loomCli('next', '--state', s.state))
 // 手の番号（audit・verify の CLI に渡す run・entry・round）。
 export const numbers = (h) => ({ run: h.todo_run, entry: h.entry, round: h.round })
 export const targets = (xs) => ['--target-files', JSON.stringify(xs)]
-// goal だけが済み、expand-todo を待つ run。spec は仕様の本文（既定は ID の宣言行を持たない）、
+// goal だけが済み、expand-todo を待つ run。spec は仕様の本文（既定は ID の宣言行を持たない。false なら仕様書を置かず、目標の文書を仕様の層に渡す）、
 // test は loom に渡すテストの argv（null なら渡さない）、checks は --check の argv の並び、measure は数値の基準の測定の定義。
 export function begin(t, { spec = null, playbook = 'create', test = TEST_ARGV, checks = [], measure = null, ...o } = {}) {
   const s = board(t, o)
   s.test = test
-  if (spec !== null) put(s.spec, spec)
-  ok(loomCli('init', '--state', s.state, '--playbook', playbook, '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--spec', s.spec, '--layer-files', JSON.stringify({ spec: [s.spec] }),
+  if (spec === false) rmSync(s.spec)
+  else if (spec !== null) put(s.spec, spec)
+  ok(loomCli('init', '--state', s.state, '--playbook', playbook, '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
+    ...(spec === false ? [] : ['--spec', s.spec]), '--layer-files', JSON.stringify({ spec: [spec === false ? s.goal : s.spec] }),
     ...(test ? ['--test', JSON.stringify(test)] : []), ...checks.flatMap((c) => ['--check', JSON.stringify(c)]), ...(measure ? ['--measure', put(path.join(s.docs, 'measure.json'), measure)] : [])))
   s.putGoal()
   assert.equal(next(s).action, 'expand_todo')

@@ -145,7 +145,7 @@ const judge = (units) => {
 const A = 'src/a.test.mjs'
 const B = 'src/b.test.mjs'
 const PASSED = (f) => `実装の前に通った: ${f}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`
-const PIN_FAILED = (f) => `固定のテストが今の実装で落ちた: ${f}（ログ: ${f}.log）`
+const PIN_FAILED = (f) => `固定のテストが今の実装で落ちた: ${f}（ログの path は out/verify/status.json の before）`
 const one = (cases, files) => ({ U1: { cases, files } })
 
 const TABLE = {
@@ -197,6 +197,11 @@ test('beforeFindings: 並びはファイル（path の順）、次にケース�
   assert.deepEqual(got.map((f) => f.claim), [
     PASSED(A), PASSED(B), `ケース ${ID2} が実行されていない（未収集）: 単位 U1`, `ケース ${ten} が実行されていない（未収集）: 単位 U1`, 'ケース TC-3-dddddd が実行されていない（未収集）: 単位 U2',
   ])
+})
+
+test('beforeFindings: 同じ失敗を流し直してログの番号だけが変わっても、同じ指摘を返す', () => {
+  const again = (log) => judge(one([kase(ID1, 'pass')], { [A]: { code: 1, pin: true, rows: [R(ID1, 'fail')], result: { log } } }))
+  assert.deepEqual(again('before-2/a.log'), again('before-1/a.log'))
 })
 
 const STDOUT_RULE = /--test`? は JUnit XML を stdout に出す/

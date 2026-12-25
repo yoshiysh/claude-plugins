@@ -36,7 +36,7 @@ function mutate(obj, keys, value) {
 // 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
 const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
 const statusFor = (owner) => {
-  if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
+  if (owner === 'loom') return validStatus({ playbook: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
   if (owner === 'audit') return validAuditStatus()
   if (owner === 'test') return validStatus({ design_from: 'design', design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
   if (owner === 'implement') return validStatus({ design_version: 'd1', boundary_test: null, units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
@@ -249,24 +249,35 @@ for (const [what, keys, value] of GOOD_STATUS) {
   })
 }
 
-test('LOOM_STATUS は mode と playbook のちょうど一方を受け、skipped_stages と failed/cancelled を受け、skipped_audits・両方あり・両方なしを拒む', (t) => {
-  const { state, as } = setup(t)
-  const L = as('loom')
-  const base = { cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] }
-  const pb = validStatus({ ...base, playbook: 'create', skipped_stages: [{ stage: 'prd', reason: '既存の PRD を使う' }], stopped: { stop: 'failed', reasons: ['2 周目上限'], cause: 'stage_round_limit' } })
-  L.writeContract('status.json', pb)
-  assert.deepEqual(readContract(state, KIND.LOOM_STATUS), pb)
-  const pbNullMode = validStatus({ ...base, mode: null, playbook: 'fix', stopped: { stop: 'cancelled', reasons: ['取消'] } })
-  L.writeContract('status.json', pbNullMode)
-  assert.deepEqual(readContract(state, KIND.LOOM_STATUS), pbNullMode)
-  for (const bad of [
-    validStatus({ ...base }),
-    validStatus({ ...base, mode: null, playbook: null }),
-    validStatus({ ...base, mode: 'create', playbook: 'create' }),
-    validStatus({ ...base, mode: 'create', skipped_audits: [] }),
-  ]) {
-    assert.throws(() => L.writeContract('status.json', bad), isLE)
-  }
+// 判断待ちで止まった、mode の頃の loom の status。報告の項目の種類は今の loom が書かないものを含む。
+const pastModeStatus = () => {
+  const reasons = ['人間が決める項目がある']
+  const action = (kind) => ({
+    id: `${kind}:1`, kind, blocking: true, ask: 'どう扱うか', recommendation: '推奨なし（利用者にしか決められない）', has_recommendation: false,
+    impact: '判断を反映する', evidence: 'out/loom/status.json', risk: '目標とずれる', answer_with: 'CLI answer',
+  })
+  return validStatus({
+    stopped: { stop: 'needs_input', reasons }, mode: 'update', cycle_limit: 2, skills: [], unverified: [], notes: [], experiments: [],
+    report: { stop: 'needs_input', headline: '利用者の判断を待って止まっている', asked: [], actions: ['cycles', 'baseline', 'symptom', 'numeric', 'mutants'].map(action), disclosures: [] },
+  })
+}
+const loomFields = { skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] }
+const LOOM_STATUSES = {
+  '今の形（mode・cycle_limit を持たない）': () => validStatus({ ...loomFields, playbook: 'create', skipped_stages: [{ stage: 'prd', reason: '既存の PRD を使う' }], stopped: { stop: 'failed', reasons: ['2 周目上限'], cause: 'stage_round_limit' } }),
+  '過去の playbook の run（mode は null、cycle_limit つき）': () => validStatus({ ...loomFields, mode: null, playbook: 'fix', cycle_limit: 2, stopped: { stop: 'cancelled', reasons: ['取消'] } }),
+  '過去の mode の run（判断待ちの報告つき）': pastModeStatus,
+}
+for (const [name, make] of Object.entries(LOOM_STATUSES)) {
+  test(`LOOM_STATUS は${name}を受ける`, (t) => {
+    const { state, as } = setup(t)
+    as('loom').writeContract('status.json', make())
+    assert.deepEqual(readContract(state, KIND.LOOM_STATUS), make())
+  })
+}
+
+test('LOOM_STATUS は知らない欄（skipped_audits）を拒む', (t) => {
+  const { as } = setup(t)
+  assert.throws(() => as('loom').writeContract('status.json', validStatus({ ...loomFields, playbook: 'create', cycle_limit: 2, skipped_audits: [] })), isLE)
 })
 
 test('JSON として読めない契約ファイルを readContract は LedgerError で拒む', (t) => {

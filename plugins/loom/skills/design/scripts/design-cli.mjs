@@ -17,7 +17,7 @@ const DESIGN_FILE = 'design.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 
 const FLAGS = {
-  init: ['state', 'repo', 'input', 'target', 'spec', 'baseline', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
+  init: ['state', 'repo', 'input', 'target', 'spec', 'mode', 'roles', 'max-unit-rounds', 'max-agents-total'],
   'check-spec': ['state', 'spec', 'out'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
@@ -90,7 +90,6 @@ function docsDirOf(stateArg) {
 function archInputsOf(L) {
   const out = [...arr(L.inputs)]
   if (L.mode === 'update') for (const t of arr(L.targets)) if (!out.includes(t)) out.push(t)
-  if (L.baseline && !out.includes(L.baseline)) out.push(L.baseline)
   // init --spec の仕様ファイル（spec_ids の path）。--input に重ねて渡さなくても architect・unit_designer が本文を読める。
   for (const x of arr(L.spec_ids)) if (x.path && !out.includes(x.path)) out.push(x.path)
   return out
@@ -197,16 +196,10 @@ function cmdInit(o) {
     if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--target が読めない: ${abs}`)
     return abs
   })
-  // 仕様（spec の段の生成物）。渡すと単位の covers は仕様の ID になり、ケースはテストの設計へ移る。渡さなければ旧 mode（goal の基準）。
+  // 仕様（spec の段の生成物）。渡すと単位の covers は仕様の ID になり、ケースはテストの設計へ移る。渡さなければ covers は goal の基準の ID になる。
   const specFiles = readableFiles(o.spec, '--spec')
   const specIds = specIdsOf(specFiles)
   if (specFiles.length && !specIds.length) throw fail(`--spec に仕様の ID の宣言行が無い: ${specFiles.join(', ')}`)
-  let baseline = null
-  if (o.baseline !== undefined) {
-    const abs = path.resolve(o.baseline)
-    if (!existsSync(abs) || statSync(abs).isDirectory()) throw fail(`--baseline が読めない: ${abs}`)
-    baseline = abs
-  }
   const roles = rolesOf(o)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
@@ -215,7 +208,7 @@ function cmdInit(o) {
 
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = newLedger({ goal, repo, mode, inputs, targets, baseline, roles, config, specIds })
+    const L = newLedger({ goal, repo, mode, inputs, targets, roles, config, specIds })
     H.init(L, { repo })
     writeStatus(H, L)
     H.writeLauncher(CLI_PATH, 'design-cli.mjs')
@@ -480,7 +473,6 @@ function cmdQuery(o) {
             uncertainty_levels: uncertaintyLevels(),
             repro_ids: reproIds(L.goal, readContract(need(o, 'state'), KIND.VERIFY_STATUS) || { symptom: [] }),
             test_design: testDesignInput(stateArg),
-            baseline: L.baseline,
             previous: L.arch ? path.join(docsDir, ARCH_KEY) : null,
             causes: L.arch ? arr(L.arch_causes) : [],
           },
@@ -499,7 +491,6 @@ function cmdQuery(o) {
             input_paths: archInputsOf(L),
             premise_paths: premisePathsOf(L),
             cases_in_test: specMode(L),
-            baseline: L.baseline,
             previous: u.design_hash ? path.join(docsDir, `${u.id}.md`) : null,
             causes: arr(u.causes),
           },

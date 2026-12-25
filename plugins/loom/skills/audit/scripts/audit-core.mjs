@@ -201,7 +201,7 @@ function jsGroups(lines, size, max) {
 
 // ---------------- 台帳の構築と段の切り替え ----------------
 export const goalIds = (L) => [...L.goal.items, ...L.goal.criteria, ...L.goal.constraints].map((x) => x.id)
-// frame は段の手の枠（照らす先と検査条件の版）。mode の呼び出しは持たず、鍵が落ちるので sig は段の手の無い形のまま。
+// frame は段の手の枠（照らす先と検査条件の版）。段の手でない呼び出しは持たず、鍵が落ちるので sig は段の手の無い形のまま。
 export const frameSigOf = ({ goalVersion, userLenses, rules, link, frame }) => sha(canon({ goalVersion, userLenses: userLenses || [], rules: rules || null, link: link || null, frame })).slice(0, 16)
 // goal の契約の本文（JSON の文字列値を深さ優先で改行でつなぐ）。段の手で層 prd・goal を照らす文になる。
 const stringsOf = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(stringsOf) : v && typeof v === 'object' ? Object.values(v).flatMap(stringsOf) : [])
@@ -604,7 +604,7 @@ export function factsOf(asset, readId, rep, lenses = [], keepBasis = false) {
   return out
 }
 
-// 照らす先の文と必要性（need）は段の手の事実にだけ写す（mode の事実は段の手の無い形のまま）。need は読む役の basis 付きの指摘だけが持つ。
+// 照らす先の文と必要性（need）は段の手の事実にだけ写す（段の手でない呼び出しの事実には足さない）。need は読む役の basis 付きの指摘だけが持つ。
 export const basisOf = (keep, f) => (keep && f && f.basis && typeof f.basis === 'object'
   ? { basis: { path: f.basis.path, quote: f.basis.quote }, ...(NEEDS.includes(f.need) ? { need: f.need } : {}) }
   : {})

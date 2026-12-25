@@ -7,8 +7,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
-  BODY, CASE, CRITERIA, IMPLS, TEST_ARGV, TEST_FILE, begin, expandTodo, implHand, inRepo, loomCli, next, ok, passFull, put, readJson, record, recordFull,
-  recordHand, refused, reviewHand, runFull, runVerify, start, targets, testBody, testHand, testUnit, verifyCli,
+  BODY, CASE, CRITERIA, IMPLS, TEST_ARGV, TEST_FILE, beforeRowsPath, begin, expandTodo, implHand, inRepo, loomCli, next, ok, passFull, put, readJson, record, recordFull,
+  recordHand, refused, reviewHand, runFull, runVerify, showSymptom, start, targets, testBody, testHand, testUnit, verifyCli,
 } from './helpers/loom-test-stage.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
 
@@ -53,7 +53,7 @@ async function advance(s, o = {}, until = () => false) {
   for (let i = 0; i < 40; i++) {
     const h = next(s)
     if (h.action !== 'hand' || until(h)) return h
-    await (h.stage === 'analyze' ? analyzeHand(s, h, o) : step(s, h, o))
+    await (h.stage === 'analyze' ? (o.analyze ?? analyzeHand)(s, h, o) : step(s, h, o))
   }
   throw new Error('手が終わらない')
 }
@@ -185,7 +185,7 @@ test('生き残った変異と、変異を当てていない単位は、run を�
 
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 // `fix` の analyze の 1 つの手。手 3 は verify の symptom で変更前の基準値を測り、分析の担当の 2 つの文書を置く。
-// forget なら周 1 の手 3 で --measure を渡し忘れ、周 2 の手 3 で symptom に渡す。
+// forget なら周 1 の手 3 で --measure を渡し忘れ、周 2 の手 3 で symptom に渡す。goal に再現の基準（CRITERIA.repro）がある run は reproAnalyzeHand を使う。
 async function analyzeHand(s, h, { forget = false } = {}) {
   const out = path.join(s.state, 'out/analyze')
   if (h.hand === 2 && h.check === 'analysis_design') put(path.join(out, 'design.json'), { schema: 1, targets: [APP], viewpoints: ['速さ'], refs: [APP] })
@@ -228,6 +228,65 @@ test('fix の手 3 で --measure を渡し忘れると analyze の周 2 の手 1
 
   const unsure = await advance(start(t, run('export const errors = 1\n')), {}, left)
   assert.deepEqual([unsure.stage, unsure.hand], ['test', 1], JSON.stringify(unsure))
+})
+
+// ---------------- 仕様書の無い依頼 ----------------
+
+// 目標の文書を仕様の層に渡した run を止まるまで進め、test・impl の LLM の検査が、どれも自分の層を目標の文書に照らしたことを確かめる。
+async function withoutSpec(s, o) {
+  const against = []
+  const end = completes(await advance(s, o, (h) => {
+    if (h.method === 'llm' && h.stage !== 'analyze') against.push([h.stage, h.hand, h.audit.stage_hand.basis[h.stage].includes(s.goal)])
+    return false
+  }))
+  assert.deepEqual(against, [['test', 2, true], ['test', 4, true], ['impl', 2, true], ['impl', 4, true]])
+  return end
+}
+
+test('仕様書の無い create は、prd・spec を外して目標の文書を仕様の層に渡せば、それに照らして complete になる', async (t) => {
+  const end = await withoutSpec(start(t, { spec: false }), { full: { power: { mutants: [CAUGHT] } } })
+  assert.deepEqual(asked(end), { G1: 'met', AC1: 'met' })
+})
+
+// 再現の基準を受け持つケースと、その症状（負の数を足すと落ちる）が起きる今の実装。
+const REPRO_TEST = 'src/repro.test.mjs'
+const REPRO_CASE = caseOf(2, { spec_ids: ['AC3'], condition: 'add(-1, -2)', expect: '-3 を返す' })
+const BROKEN = "export const add = (a, b) => { if (a < 0 || b < 0) throw new RangeError('負の数'); return a + b }\n"
+const REPRO = {
+  units: [testUnit({ tests: [REPRO_TEST], repros: [REPRO_TEST], covers: ['AC3'], cases: [REPRO_CASE] })],
+  bodies: { [REPRO_TEST]: testBody([`${contractCaseId(REPRO_CASE)} 負の数`, "  const { add } = await import('./app.mjs')\n  let got\n  try { got = add(-1, -2) } catch (e) { got = e.message }\n  assert.equal(got, -3, `負の数を足した結果が ${got}`)"]) },
+  arch: { U1: { tests: [REPRO_TEST], repros: [REPRO_TEST], covers: ['AC3'] }, U2: { covers: ['AC3'] } },
+}
+// analyze の手 3 で verify が症状を再現し、分析の担当がその実行を根拠に置く。
+async function reproAnalyzeHand(s, h) {
+  if (h.hand !== 3) return analyzeHand(s, h)
+  await showSymptom(s)
+  put(path.join(s.state, 'out/analyze/analysis.json'), {
+    schema: 1, behavior: ['負の数を足すと落ちる'], structure: [`${APP} が add を export する`], symptoms: [{ criterion: 'AC3', verdict: 'reproduced' }],
+    runs: [{ command: 'node tool.mjs', evidence: [{ base: 'run', path: 'verify/evidence/symptom.log', sha256: sha256(path.join(s.state, 'verify/evidence/symptom.log')) }] }],
+  })
+  return record(s, h)
+}
+
+test('再現の基準つきの fix は、仕様書が無くても、再現のテストが実装の前に落ち、実装の後に通って complete になる', async (t) => {
+  const s = start(t, { spec: false, playbook: 'fix', criteria: [CRITERIA.repro], repoFiles: { [APP]: BROKEN } })
+  const befores = []
+  const end = await withoutSpec(s, { ...REPRO, befores, analyze: reproAnalyzeHand, full: { power: { mutants: [CAUGHT] } } })
+  // 実装の前: 指摘は無く、再現のケースが落ちた行が記録にある。
+  assert.deepEqual(befores.map((x) => x.findings), [[]])
+  const { rows } = readJson(beforeRowsPath(s))
+  assert.deepEqual(rows.map((r) => [r.id, r.path, r.state]), [[contractCaseId(REPRO_CASE), REPRO_TEST, 'fail']])
+  assert.deepEqual(asked(end), { G1: 'met', AC3: 'met' })
+})
+
+test('再現のテストが実装の後も落ちる fix は complete にならず、impl の周 2 に差し戻る', async (t) => {
+  const s = start(t, { spec: false, playbook: 'fix', criteria: [CRITERIA.repro], repoFiles: { [APP]: BROKEN } })
+  const h = await toFull(s, { ...REPRO, analyze: reproAnalyzeHand, impls: { ...IMPLS, [APP]: BROKEN } })
+  const { findings } = await passFull(s, h)
+  assert.ok(findings.some((f) => f.layer === 'impl' && f.severity === 'block' && f.claim.includes(REPRO_TEST)), JSON.stringify(findings))
+  record(s, h)
+  const back = next(s)
+  assert.deepEqual([back.stage, back.round, back.hand], ['impl', 2, 1], JSON.stringify(back))
 })
 
 // ---------------- 6: 定義の渡し忘れ ----------------

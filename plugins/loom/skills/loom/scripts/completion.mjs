@@ -125,7 +125,7 @@ function resolvedProblems(t, n, { goalVersion, notJudged, resolvedAt }) {
 
 // t は ledger の trackedOf の見え方（null は事項を記録していない）。返り値:
 // - { stop: 'complete', conditional: [{ id, premises }] }（conditional が空なら無条件の完了）
-// - { stop: 'blocked' | 'needs_input', ... }（decide の stop の形。reasons に事項ごとの理由と次の手）
+// - { stop: 'blocked' | 'needs_input', ... }（停止の形。reasons に事項ごとの理由と次の手）
 export function judgeCompletion(t, { goalVersion = null, followups = [], rows = [] } = {}) {
   if (!t) return { stop: 'complete', conditional: [] }
   const notJudged = new Set(followups.flatMap((rec) => arr(rec.data.items)

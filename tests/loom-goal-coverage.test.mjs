@@ -218,7 +218,7 @@ test('numeric・none の unverifiable と undecided は unverified として開�
     for (const id of ['AC1', 'AC2']) assert.notEqual(disclosed(end.report, id), '', `${id} を開示する: ${end.report.disclosures}`)
   }
   const after = (over) => ({ criterion: 'AC2', phase: 'after', key: 'k1', verdict: 'improved', threshold: 'met', reasons: [], unit: 'ms', base: null, after: null, review: { verdict: 'sound', limiter: 'cpu', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: 's' }, ...over })
-  for (const [row, state, said] of [[null, 'unverified', /記録が無い/], [after({ threshold: 'failed' }), 'unverified', /閾値を満たさない/], [after({ verdict: 'inconclusive' }), 'unverified', /判断不能/], [after({}), 'met', null]]) {
+  for (const [row, state, said] of [[null, 'unverified', /記録が無い/], [after({ threshold: 'failed' }), 'unverified', /閾値を満たさない/], [after({ verdict: 'inconclusive' }), 'unverified', /判断不能/], [after({ review: null }), 'unverified', /AC2/], [after({}), 'met', null]]) {
     const s = setup(t, { criteria: [NUMERIC], measure: MEASURE })
     ok(record(s, toCoverage(s)))
     if (row) putVerifyNumeric(s, row)

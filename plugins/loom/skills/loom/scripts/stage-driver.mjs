@@ -5,7 +5,7 @@ import {
   FINDING_SEVERITIES, LAYER_STAGE, STAGE_LAYERS, VERIFY_CHECKS,
   afterRound, boardProblems, findingKey, openFindings, reordersSince, stageEntry, stageResets,
 } from '../../ledger/scripts/api.mjs'
-import { childHalt, childStatus, haltStop, isAuditDone } from './loom-core.mjs'
+import { childHalt, childStatus, haltStop } from './loom-core.mjs'
 import {
   HEAVY_SEVERITIES, MAX_REORDERS_PER_MEANS, MAX_STAGE_ROUNDS, PLAYBOOKS, STAGE_SPECS,
   playbookById, requiredStagesForGoal, validatePlaybooks,
@@ -349,36 +349,34 @@ function missingRecord({ stage, entry, round, hand, check }) {
 
 // ---------------- 手の確定と、子の停止 ----------------
 
-// playbook の LLM の検査の手が audit に渡す phase。
+// LLM の検査の手が audit に渡す phase。
 export const auditPhaseOf = ({ stage, hand }) => `${stage}-h${hand}`
 
-// 手を担うスキルと、その audit の phase。mode と goal の手は開始の行の skill:、playbook の手は段の data から導く。
+// 手を担うスキルと、その audit の phase。goal の手は開始の行の skill:、段の手は段の data から導く。
 // skills が空の手（loom の機械検査・probe）は record-hand だけが確定する。
 function handOwners(start, stageSpecs) {
   const called = refVals(start.refs, 'skill:')
-  if (called.length) return { skills: called, phase: start.stage, mode: true }
+  if (called.length) return { skills: called, phase: start.stage }
   const spec = stageSpecs[start.stage] || {}
   const hand = Number(refVal(start.refs, 'hand:'))
   const phase = auditPhaseOf({ stage: start.stage, hand })
   const maker = { 1: spec.designer, 3: spec.generator }[hand]
-  if (maker) return { skills: maker.skills || [maker.skill], phase, mode: false }
+  if (maker) return { skills: maker.skills || [maker.skill], phase }
   const c = checkHandsOf(spec).find((x) => x.hand === hand && x.subkind === refVal(start.refs, 'subkind:'))
   const skill = c && (VERIFY_CHECKS.includes(c.check) ? 'verify' : c.skill)
-  return { skills: skill ? [skill] : [], phase, mode: false }
+  return { skills: skill ? [skill] : [], phase }
 }
 
 // 手の確定に使う子の行（ledger の settleOwn の childOf）。担う全てのスキルが終えていなければ空。
 // 台帳は同じ遷移を再送として捨てる（complete → needs_input → complete の 2 回目の行は足されない）ので、終えたかは status で決める。
 // loom が status を読まないスキルは最後の行で決める。audit は phase の status が無ければ、その手の検査を終えていない。
 export function settlingRows({ start, rows, snap, stageSpecs = STAGE_SPECS }) {
-  const { skills, phase, mode } = handOwners(start, stageSpecs)
+  const { skills, phase } = handOwners(start, stageSpecs)
   const used = skills.map((skill) => {
     const own = rows.filter((r) => r.attempt === `${start.attempt}/${skill}`)
     const st = childStatus(snap, skill, phase)
     if (!st) return skill === 'audit' ? undefined : own.slice(-1).find((r) => r.state === 'complete')
-    const stop = st.stopped && st.stopped.stop
-    const done = stop === 'complete' || (mode && skill === 'audit' && isAuditDone(st))
-    return done ? own.filter((r) => r.state === stop).at(-1) : undefined
+    return st.stopped && st.stopped.stop === 'complete' ? own.filter((r) => r.state === 'complete').at(-1) : undefined
   })
   return used.every(Boolean) ? used : []
 }
@@ -656,14 +654,13 @@ export function decidePlaybook({
   currentVersions = null,
   stageSpecs = STAGE_SPECS,
   maxRounds = MAX_STAGE_ROUNDS,
-  openQuestions = [],
   agentsTotal = 0,
   maxAgentsTotal = Infinity,
   recordProblem = () => null,
 }) {
   if (agentsTotal >= maxAgentsTotal) {
     // 予算切れは未完了。止まった位置（再開点）を返し、手段の履歴と周は戻さない（上限を足した後の next が同じ手から続ける）。
-    const at = decidePlaybook({ todo, findings, runRows, openHands, currentVersions, stageSpecs, maxRounds, openQuestions: [], recordProblem })
+    const at = decidePlaybook({ todo, findings, runRows, openHands, currentVersions, stageSpecs, maxRounds, recordProblem })
     return {
       action: 'stop',
       stop: 'limit',
@@ -676,15 +673,6 @@ export function decidePlaybook({
           means: meansView(meansTrail({ todo, runRows, stage: at.stage })),
         },
       } : {}),
-    }
-  }
-
-  if (arr(openQuestions).length > 0) {
-    return {
-      action: 'stop',
-      stop: 'needs_input',
-      reasons: ['利用者の判断が要る問いがある'],
-      questions: openQuestions,
     }
   }
 
