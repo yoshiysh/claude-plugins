@@ -74,9 +74,15 @@ struct TargetFile {
     lines: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Scope {
     include: Vec<Pointer>,
+    exclude: Vec<Excluded>,
+}
+
+#[derive(Deserialize)]
+struct Excluded {
+    item: Pointer,
 }
 
 /// `check-inventory` サブコマンド（状態空間 1 `inventory` の唯一の書き込み口: INV-V2）。
@@ -104,8 +110,8 @@ pub fn run_check_inventory(input: Value) -> Result<Value, InputError> {
         return Ok(rejected(defects));
     }
 
-    let include = scope.map(|s| s.include).unwrap_or_default();
-    payload["scanned"] = types::output(&scan(&targets, &include, &draft.unread)?)?;
+    let scanned = scan(&targets, &scope.unwrap_or_default(), &draft.unread)?;
+    payload["scanned"] = types::output(&scanned)?;
     if let Some(fields) = payload.as_object_mut() {
         fields.remove("unread");
     }
@@ -252,12 +258,14 @@ fn missing_source(targets: &[Target], target_id: &str, file: &str, span: Option<
     }
 }
 
-/// 依頼の範囲から担当が読めなかった箇所を引いた走査の記録。
+/// 依頼の include から exclude と、担当が読めなかった箇所を引いた走査の記録。
 fn scan(
     targets: &[Target],
-    include: &[Pointer],
+    scope: &Scope,
     unread: &[UnreadRange],
 ) -> Result<Vec<Scanned>, InputError> {
+    // 目標と既知の要求だけの include は場所を絞らない
+    let everything = !scope.include.iter().any(is_place);
     let mut out = Vec::new();
     for target in targets {
         for file in &target.files {
@@ -278,15 +286,26 @@ fn scan(
                     rows.push((from, row(u.span.clone(), Some(u.reason.clone()))));
                 }
             }
-            let requested = requested_spans(include, &target.id, &file.path);
+            let excluded = spans_on(scope.exclude.iter().map(|x| &x.item), &target.id, file);
+            let mut requested = spans_on(&scope.include, &target.id, file);
+            if everything {
+                requested.push(None);
+            }
+            if excluded.contains(&None) {
+                requested.clear();
+            }
             if !file.text {
                 if rows.is_empty() && !requested.is_empty() {
                     let reason = schema::text("unread_non_text").to_string();
                     rows.push((1, row(None, Some(reason))));
                 }
-            } else if rows.is_empty() && requested.contains(&None) {
+            } else if rows.is_empty() && excluded.is_empty() && requested.contains(&None) {
                 rows.push((1, row(None, None)));
             } else {
+                for span in excluded {
+                    let (from, to) = lines_of(span, file)?;
+                    skipped.extend(from..=to);
+                }
                 let mut lines = BTreeSet::new();
                 for span in requested {
                     let (from, to) = lines_of(span, file)?;
@@ -303,24 +322,23 @@ fn scan(
     Ok(out)
 }
 
-/// 依頼がこのファイルに求める範囲（`None` はファイル全体）。範囲の外なら空。
-/// 対象を挙げたか、対象の中の場所を 1 件も挙げていなければ、対象の全てのファイルの全体。
-fn requested_spans<'a>(
-    include: &'a [Pointer],
+fn is_place(p: &Pointer) -> bool {
+    p.kind == "target" || p.kind == "location"
+}
+
+/// pointer がこのファイルを指す範囲（`None` はファイル全体）。指さなければ空。
+fn spans_on<'a>(
+    pointers: impl IntoIterator<Item = &'a Pointer>,
     target_id: &str,
-    file: &str,
+    file: &TargetFile,
 ) -> Vec<Option<&'a str>> {
-    let whole = include
-        .iter()
-        .any(|p| p.kind == "target" && p.id.as_deref() == Some(target_id));
-    let locations: Vec<&Pointer> = include
-        .iter()
-        .filter(|p| p.kind == "location" && p.target_id.as_deref() == Some(target_id))
-        .collect();
-    if whole || locations.is_empty() {
-        return vec![None];
-    }
-    let here = locations.iter().filter(|p| p.file.as_deref() == Some(file));
+    let here = pointers.into_iter().filter(|p| match p.kind.as_str() {
+        "target" => p.id.as_deref() == Some(target_id),
+        "location" => {
+            p.target_id.as_deref() == Some(target_id) && p.file.as_deref() == Some(&file.path)
+        }
+        _ => false,
+    });
     here.map(|p| p.span.as_deref()).collect()
 }
 

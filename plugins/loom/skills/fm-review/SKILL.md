@@ -23,7 +23,7 @@ disable-model-invocation: true
 | 入力（許可） | `out/models/*.smt2`, `out/partitions/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | 上記契約の `query_ref`・`isabelle.files` 等が参照する検証 query・theory（`fidelity` / `composition` 観点） |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
-| 入力（許可） | 対象ファイル（指定範囲 `spans` のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
+| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 

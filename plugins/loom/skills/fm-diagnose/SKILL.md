@@ -22,7 +22,7 @@ disable-model-invocation: true
 | 入力（許可） | `out/models/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | モデルの `query_ref`・`isabelle.files` が参照する検証 query・theory |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定 |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版 |
-| 入力（許可） | 対象ファイル（依頼の範囲の `spans` のみ） | 出所を確認するための一次資料 |
+| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | 出所を確認するための一次資料 |
 | 出力 | `out/causes.json` | 原因分類と問いの契約（`$defs/ContractCauses`） |
 
 **受け取らない・読まないもの（資料分離）**: 作成側の作業記録（`worklog.json` 等）・返り値・会話履歴・`attempts/`・`calls/`・`decisions.tsv`。

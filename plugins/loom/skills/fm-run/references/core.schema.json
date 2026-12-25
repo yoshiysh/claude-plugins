@@ -12,6 +12,11 @@
     },
     "Span": { "type": "string", "pattern": "^L(\\d+)-L(\\d+)$" },
     "FilePath": { "type": "string", "minLength": 1 },
+    "TargetFilePath": {
+      "description": "対象の location からの相対 path で、out/manifest.json の targets[].files[].path と同じ。対象がファイル 1 つならファイル名だけ",
+      "type": "string",
+      "minLength": 1
+    },
     "Ref": { "type": "string", "minLength": 1 },
     "Stage": {
       "description": "段",
@@ -43,10 +48,7 @@
       "required": ["target_id", "file", "span"],
       "properties": {
         "target_id": { "$ref": "#/$defs/Id" },
-        "file": {
-          "description": "out/manifest.json の targets[].files[].path（workspace_path ではない）",
-          "$ref": "#/$defs/FilePath"
-        },
+        "file": { "$ref": "#/$defs/TargetFilePath" },
         "span": { "$ref": "#/$defs/Span" }
       },
       "additionalProperties": false
@@ -77,7 +79,7 @@
           "properties": {
             "kind": { "const": "location" },
             "target_id": { "$ref": "#/$defs/Id" },
-            "file": { "$ref": "#/$defs/FilePath" },
+            "file": { "$ref": "#/$defs/TargetFilePath" },
             "span": { "$ref": "#/$defs/Span" }
           },
           "additionalProperties": false
@@ -715,12 +717,12 @@
       "additionalProperties": false
     },
     "UnreadRange": {
-      "description": "担当が読めなかった箇所。file は SourceRef と同じ path。span が null ならファイル全体",
+      "description": "担当が読めなかった箇所。span が null ならファイル全体。manifest の対象の unread にあるものは書かない",
       "type": "object",
       "required": ["target_id", "file", "span", "reason"],
       "properties": {
         "target_id": { "$ref": "#/$defs/Id" },
-        "file": { "$ref": "#/$defs/FilePath" },
+        "file": { "$ref": "#/$defs/TargetFilePath" },
         "span": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Span" }] },
         "reason": { "type": "string", "minLength": 1 }
       },
@@ -754,7 +756,7 @@
           "items": { "$ref": "#/$defs/Verifiability" }
         },
         "unread": {
-          "description": "依頼の範囲のうち、挙げない行は読んだと記録される。範囲は対象ごとに、scope.include が対象を挙げるか、対象の中の location を 1 件も挙げなければ全てのファイル、それ以外は挙げた location。exclude は範囲を狭めない",
+          "description": "依頼の範囲のうち、挙げない行は読んだと記録される。範囲は scope.include が挙げる対象と location（どちらも無ければ全ての対象）から、exclude を引いたもの",
           "type": "array",
           "items": { "$ref": "#/$defs/UnreadRange" }
         }
@@ -1357,7 +1359,7 @@
           "additionalProperties": false
         },
         "facts": {
-          "description": "手法の表に当てる性質の事実。state_space_bound_missing では必ず書き、ほかの code では書かない（check-verifiability が照らす）。certificate は作る見込みの素材で、見込みが無いときだけ none",
+          "description": "手法の表に当てる性質の事実。state_space_bound_missing では必ず書き、ほかの code では書かない（check-inventory と check-verifiability が照らす）。certificate は作る見込みの素材で、見込みが無いときだけ none",
           "type": "object",
           "required": ["kind", "state_space", "certificate", "smt_expressible"],
           "properties": {

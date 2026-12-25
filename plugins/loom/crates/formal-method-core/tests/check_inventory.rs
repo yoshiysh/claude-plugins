@@ -32,7 +32,8 @@ fn begin(scope: Option<Value>) -> PathBuf {
     let target = |id: &str, location: &str| json!({ "id": id, "location": location });
     let mut request = json!({
         "targets": [target("t2", "b/spec.md"), target("t1", "a/spec.md"), target("t3", "mix")],
-        "goals": [{ "id": "g1", "text": "目標" }] });
+        "goals": [{ "id": "g1", "text": "目標" }],
+        "known_requirements": [{ "id": "r1", "text": "既知の要求" }] });
     if let Some(scope) = scope {
         request["scope"] = scope;
     }
@@ -567,13 +568,21 @@ fn row(target: &str, file: &str, span: Option<&str>, reason: Option<&str>) -> Va
     json!({ "target_id": target, "file": file, "span": span, "status": status, "reason": reason })
 }
 
-/// 依頼の範囲と担当の unread を変え、t3 の走査の記録を照らす。t2 と t1 はどの行でも全体を読む。
+/// 走査の記録は、依頼の include から exclude と担当の unread を引いた範囲。範囲外の対象とファイルは載せない。
 #[test]
 fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
     let non_text = text("unread_non_text");
     let whole = |file| row("t3", file, None, None);
+    let (t2, t1) = (
+        || row("t2", "spec.md", None, None),
+        || row("t1", "spec.md", None, None),
+    );
     let blob = || row("t3", "blob.bin", None, Some(&non_text));
-    let all = || vec![blob(), whole("note.md"), whole("sub/deep.md")];
+    let deep = || whole("sub/deep.md");
+    let t3 = || vec![blob(), whole("note.md"), deep()];
+    let all = || [vec![t2(), t1()], t3()].concat();
+    // note.md の記録だけが変わる、全対象の記録
+    let around = |rows: Vec<Value>| [vec![t2(), t1(), blob()], rows, vec![deep()]].concat();
     let location = |file: &str, span: Option<&str>| {
         let mut p = json!({ "kind": "location", "target_id": "t3", "file": file });
         if let Some(span) = span {
@@ -582,21 +591,43 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
         p
     };
     let target = |id: &str| json!({ "kind": "target", "id": id });
-    let include = |items: Vec<Value>| Some(json!({ "include": items, "exclude": [] }));
+    let goal = || json!({ "kind": "goal", "id": "g1" });
+    let known = || json!({ "kind": "known_requirement", "id": "r1" });
+    let scope = |include: Vec<Value>, exclude: Vec<Value>| {
+        let exclude: Vec<Value> = exclude
+            .iter()
+            .map(|item| json!({ "item": item, "reason": "理由" }))
+            .collect();
+        Some(json!({ "include": include, "exclude": exclude }))
+    };
+    let include = |items: Vec<Value>| scope(items, vec![]);
+    // 全対象から除く
+    let exclude = |items: Vec<Value>| scope(vec![goal()], items);
     let note = |span| location("note.md", Some(span));
     let read = |span| row("t3", "note.md", Some(span), None);
     let unread = |span| row("t3", "note.md", span, Some("読めない"));
-    let around = |rows: Vec<Value>| [vec![blob()], rows, vec![whole("sub/deep.md")]].concat();
-    let excluded = json!({ "include": [target("t3")],
-        "exclude": [{ "item": target("t3"), "reason": "理由" }] });
 
-    // 行は（名前、依頼の範囲、担当が読めなかった note.md の範囲、t3 の記録）
-    type Case<'a> = (&'a str, Option<Value>, Vec<Option<&'a str>>, Vec<Value>);
+    // 行は（名前、依頼の範囲、担当が読めなかった t3 の file と span、走査の記録）
+    type Case<'a> = (
+        &'a str,
+        Option<Value>,
+        Vec<(&'a str, Option<&'a str>)>,
+        Vec<Value>,
+    );
     let cases: Vec<Case> = vec![
         ("範囲の指定が無い", None, vec![], all()),
-        ("対象", include(vec![target("t3")]), vec![], all()),
-        // location が 1 件も無い対象は、挙げていなくても全体
-        ("挙げない対象", include(vec![target("t1")]), vec![], all()),
+        (
+            "目標と既知の要求だけ",
+            include(vec![goal(), known()]),
+            vec![],
+            all(),
+        ),
+        (
+            "挙げない対象は範囲外",
+            include(vec![target("t3"), goal()]),
+            vec![],
+            t3(),
+        ),
         (
             "location の span",
             include(vec![note("L2-L3"), note("L5-L5")]),
@@ -604,10 +635,22 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
             vec![read("L2-L3"), read("L5-L5")],
         ),
         (
-            "span の無い location",
-            include(vec![location("sub/deep.md", None)]),
+            "隣り合う span",
+            include(vec![note("L4-L5"), note("L2-L3")]),
             vec![],
-            vec![whole("sub/deep.md")],
+            vec![read("L2-L5")],
+        ),
+        (
+            "部分的に重なる span",
+            include(vec![note("L2-L4"), note("L3-L5")]),
+            vec![],
+            vec![read("L2-L5")],
+        ),
+        (
+            "span の無い location と別の対象",
+            include(vec![location("sub/deep.md", None), target("t1")]),
+            vec![],
+            vec![t1(), deep()],
         ),
         (
             "同じファイルに span の有無が混ざる",
@@ -616,10 +659,10 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
             vec![whole("note.md")],
         ),
         (
-            "対象と location",
+            "同じ対象の target と location",
             include(vec![note("L2-L3"), target("t3")]),
             vec![],
-            all(),
+            t3(),
         ),
         (
             "テキストでない location",
@@ -627,23 +670,58 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
             vec![],
             vec![blob()],
         ),
-        ("exclude は狭めない", Some(excluded), vec![], all()),
+        (
+            "対象を除く",
+            exclude(vec![target("t3")]),
+            vec![],
+            vec![t2(), t1()],
+        ),
+        (
+            "ファイルを除く",
+            exclude(vec![location("note.md", None), location("blob.bin", None)]),
+            vec![],
+            vec![t2(), t1(), deep()],
+        ),
+        (
+            "行を除く",
+            exclude(vec![note("L2-L3")]),
+            vec![],
+            around(vec![read("L1-L1"), read("L4-L6")]),
+        ),
+        (
+            "location の span から行を除く",
+            scope(vec![note("L2-L5")], vec![note("L1-L2"), note("L4-L4")]),
+            vec![],
+            vec![read("L3-L3"), read("L5-L5")],
+        ),
+        (
+            "目標と既知の要求の除外は行を引かない",
+            scope(vec![target("t3")], vec![goal(), known()]),
+            vec![],
+            t3(),
+        ),
+        (
+            "除外と unread",
+            exclude(vec![note("L1-L2")]),
+            vec![("note.md", Some("L4-L4"))],
+            around(vec![read("L3-L3"), unread(Some("L4-L4")), read("L5-L6")]),
+        ),
         (
             "unread が先頭",
             None,
-            vec![Some("L1-L1")],
+            vec![("note.md", Some("L1-L1"))],
             around(vec![unread(Some("L1-L1")), read("L2-L6")]),
         ),
         (
             "unread が末尾",
             None,
-            vec![Some("L6-L6")],
+            vec![("note.md", Some("L6-L6"))],
             around(vec![read("L1-L5"), unread(Some("L6-L6"))]),
         ),
         (
             "unread が 2 つ",
             None,
-            vec![Some("L2-L2"), Some("L5-L5")],
+            vec![("note.md", Some("L2-L2")), ("note.md", Some("L5-L5"))],
             around(vec![
                 read("L1-L1"),
                 unread(Some("L2-L2")),
@@ -655,56 +733,48 @@ fn scanned_is_the_requested_scope_minus_the_unread_ranges() {
         (
             "unread が全ての行",
             None,
-            vec![Some("L1-L6")],
+            vec![("note.md", Some("L1-L6"))],
             around(vec![unread(Some("L1-L6"))]),
         ),
         (
             "unread がファイル全体",
             None,
-            vec![None],
+            vec![("note.md", None)],
             around(vec![unread(None)]),
         ),
         (
             "span の中の unread",
             include(vec![note("L2-L5")]),
-            vec![Some("L3-L3")],
+            vec![("note.md", Some("L3-L3"))],
             vec![read("L2-L2"), unread(Some("L3-L3")), read("L4-L5")],
         ),
+        (
+            "範囲外のファイルへの unread",
+            include(vec![location("sub/deep.md", None)]),
+            vec![("note.md", Some("L2-L3"))],
+            vec![unread(Some("L2-L3")), deep()],
+        ),
+        (
+            "テキストでないファイルへの unread",
+            include(vec![location("blob.bin", None)]),
+            vec![("blob.bin", None)],
+            vec![row("t3", "blob.bin", None, Some("読めない"))],
+        ),
     ];
-    let files = |rows: &[Value]| {
-        let mut files: Vec<(Value, Value)> = rows
-            .iter()
-            .map(|r| (r["target_id"].clone(), r["file"].clone()))
-            .collect();
-        files.dedup();
-        files
-    };
-    // 1 つのファイルの中の並びは決めない
-    let sorted = |rows: &[Value]| {
-        let mut rows: Vec<String> = rows.iter().map(Value::to_string).collect();
-        rows.sort();
-        rows
-    };
-    for (label, scope, ranges, t3) in cases {
+    let mut wrong = Vec::new();
+    for (label, scope, ranges, expected) in cases {
         let mut given = draft();
-        for span in ranges {
-            let range = json!({ "target_id": "t3", "file": "note.md", "span": span,
+        for (file, span) in ranges {
+            let range = json!({ "target_id": "t3", "file": file, "span": span,
                 "reason": "読めない" });
             push(&mut given, "unread", range);
         }
         let payload = confirm(label, &begin(scope), &given);
-        let got = payload["scanned"].as_array().unwrap();
-        let expected = [
-            vec![
-                row("t2", "spec.md", None, None),
-                row("t1", "spec.md", None, None),
-            ],
-            t3,
-        ]
-        .concat();
-        assert_eq!(files(got), files(&expected), "{label}: 対象とファイルの順");
-        assert_eq!(sorted(got), sorted(&expected), "{label}");
+        if payload["scanned"] != json!(expected) {
+            wrong.push(format!("{label}: {}", payload["scanned"]));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
