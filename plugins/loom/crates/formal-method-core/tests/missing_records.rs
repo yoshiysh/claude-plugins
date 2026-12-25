@@ -208,9 +208,10 @@ fn repeated_runs_with_max_checks_reach_every_check() {
     let checks = json!([
         property_check("c1", "mp1", &["p1"]),
         property_check("c2", "mp2", &["p2"]),
-        property_check("c3", "mp2", &["p2"])
+        property_check("c3", "mp3", &["p2"])
     ]);
     write_plan(&dir, checks, json!([]), json!([]));
+    put_models_of_plan(&dir, "smt-lib");
     for (id, state) in [("c1", "missing"), ("c2", "missing"), ("c3", "fresh")] {
         let executed = run_checks(&dir, &z3, json!({ "max_checks": 1 }));
         assert_eq!(executed, json!([[id, "成功"]]));

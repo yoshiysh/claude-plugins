@@ -171,21 +171,24 @@ fn write_contract(dir: &std::path::Path, rel: &str, kind: &str, payload: Value) 
 }
 
 /// `out/plan.json` の `property` の検査の対象を持つモデルを置く。
-/// 計画だけを書くテストで、検査をモデルの性質に当てる。ほかの種別の検査の対象は足さない。
+/// 計画だけを書くテストで、検査をモデルの性質に当てる。`query_ref` は検査の最初の入力。ほかの種別の検査の対象は足さない。
 pub fn put_models_of_plan(dir: &std::path::Path, formalism: &str) {
     use std::collections::{BTreeMap, BTreeSet};
     let bytes = std::fs::read(dir.join("out/plan.json")).expect("計画を読める");
     let plan: Value = serde_json::from_slice(&bytes).expect("計画は JSON");
-    // model_id → 性質の id → 確かめる inventory の性質（計画に欄が無ければ None）
-    let mut models: BTreeMap<&str, BTreeMap<&str, Option<BTreeSet<String>>>> = BTreeMap::new();
+    // model_id → 性質の id → (query_ref, 確かめる inventory の性質（計画に欄が無ければ None）)
+    type Property = (Value, Option<BTreeSet<String>>);
+    let mut models: BTreeMap<&str, BTreeMap<&str, Property>> = BTreeMap::new();
     for c in plan["payload"]["checks"].as_array().unwrap() {
         if c["kind"] != "property" {
             continue;
         }
         let properties = models.entry(c["model_id"].as_str().unwrap()).or_default();
-        let ids = properties
+        let query = &c["input_refs"][0];
+        let (query_ref, ids) = properties
             .entry(c["target_id"].as_str().unwrap())
-            .or_default();
+            .or_insert_with(|| (query.clone(), None));
+        assert_eq!(query_ref, query, "同じ性質の検査の query が違う: {c}");
         if let Some(own) = c.get("inventory_property_ids") {
             ids.get_or_insert_default().extend(strs(own));
         }
@@ -193,9 +196,12 @@ pub fn put_models_of_plan(dir: &std::path::Path, formalism: &str) {
     for (model_id, properties) in models {
         let properties: Vec<Value> = properties
             .into_iter()
-            .map(|(id, ids)| match ids {
-                Some(ids) => serde_json::json!({ "id": id, "inventory_property_ids": ids }),
-                None => serde_json::json!({ "id": id }),
+            .map(|(id, (query_ref, ids))| {
+                let mut property = serde_json::json!({ "id": id, "query_ref": query_ref });
+                if let Some(ids) = ids {
+                    property["inventory_property_ids"] = serde_json::json!(ids);
+                }
+                property
             })
             .collect();
         let payload = serde_json::json!({ "model_id": model_id, "formalism": formalism,

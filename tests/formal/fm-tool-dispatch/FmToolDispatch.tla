@@ -163,12 +163,15 @@ Unrunnable == \E c \in Checks : st[c] = "recorded" /\ reason[c]
 \* 集約が読む判定。この run で判定が付かない検査は、out/checks に残る記録を読む
 Eff(c) == IF verdict[c] = "none" /\ prev[c] THEN "ok" ELSE verdict[c]
 
-\* 性質は、全ての検査が成功のときだけ検証済み（変異 unrunverified は未実行を、norecordverified は記録の無い検査を無視する）
+\* 性質は、全ての検査が成功のときだけ検証済み（変異 unrunverified は未実行を、norecordverified は記録の無い検査を無視する。
+\* trustgiven は渡された成功を信じ、記録の成功でない判定を足さない）
 AllOk ==
   IF Mut = "unrunverified"
     THEN \A c \in Checks : Eff(c) \in {"ok", "unrun"}
     ELSE IF Mut = "norecordverified"
     THEN \A c \in Checks : Eff(c) \in {"ok", "none"}
+    ELSE IF Mut = "trustgiven"
+    THEN \A c \in Checks : Eff(c) # "none"
     ELSE \A c \in Checks : Eff(c) = "ok"
 
 Aggregate ==
