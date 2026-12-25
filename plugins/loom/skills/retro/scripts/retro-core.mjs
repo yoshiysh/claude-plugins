@@ -1,20 +1,12 @@
-// retro の台帳を読み書きしない処理（references/design.md「処理の流れ」）。
+// retro の台帳を読み書きしない処理（references/design.md「旧い経路」）。
 // 兄弟のコードは ledger/scripts/api.mjs だけを名前つきの静的な import で読む（INV-1）。
 import { createHash } from 'node:crypto'
-import { LAYER_MAP, PREVENT_LEVELS, ROUTE_LAYERS, canon, preventionProblems } from '../../ledger/scripts/api.mjs'
+import { LAYER_MAP, ROUTE_LAYERS, canon } from '../../ledger/scripts/api.mjs'
+import { DECISION_PREFIX, FAILURE_EVENT_KINDS, PREVENTION_GUIDE, PROCESS_KINDS, preventionRejections } from './runs-core.mjs'
+
+export { DECISION_PREFIX, FAILURE_EVENT_KINDS, PROCESS_KINDS }
 
 export const RANK = { 目標: 0, 設計: 1, 実装: 2 } // 上流ほど小さい
-export const PROCESS_KINDS = [
-  'agent_missing', 'rejected_output', 'not_seen', 'write_outside', 'test_modified', 'import_mismatch',
-  'input_not_read', 'unit_removed', 'audit_internal', 'launch_mismatch',
-]
-export const FAILURE_EVENT_KINDS = [
-  ...PROCESS_KINDS,
-  'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed',
-  'missing_test', 'missing_impl',
-  'missing_exam', 'missing_plan', // --events 経由で渡された探索失敗用（probe の status は再帰防止のため自動収集しない）
-]
-export const DECISION_PREFIX = 'decision_' // 司令塔の判断の出来事の種類の前置き（ledger の decide が付ける）
 export const DECISIONS_IN_QUERY = 20 // 問いに添える判断の新しい順の上限
 export const PREMISE_THRESHOLD = 2 // 同じ原因の鍵・同じ関門での差し戻しがこの回数落ちたら次は前提を確かめる
 
@@ -235,7 +227,7 @@ export function buildRetroQuery(L, due) {
       bundle_id: bundleId,
       stage_label: 'retro',
       plan_guide: `与えられた出来事（facts の type が event）から根本原因の仮説を立て、原因の層（${ROUTE_LAYERS.join('・')}）と検証意図を設計する。司令塔の判断（type が decision の事実）も原因の候補に含め、原因が判断なら層は 進め方 にして、仮説の basis にその判断の id を含める。${omitted > 0 ? `判断は新しい順に ${DECISIONS_IN_QUERY} 件まで添え、古い ${omitted} 件は添えていない。` : ''}`,
-      prevention_guide: `支持した原因ごとに、同じ誤りを構造で止める提案 prevention を 1 つ添える。層は ${PREVENT_LEVELS.join(' > ')} の順で、上で止められるなら上を選び、下を選ぶときは why_not_higher に上で止められない理由を書く。level が lint のときは、書けなければ直し方を名指すエラーにする。evidence_event は、その検査が落ちたはずの過去の出来事（facts の id）。決め手の事実を見つけるのに深掘りが要ったなら deep_dig を真にし、最初の一目で分かったはずの安くて常に出ている信号を cheap_signal に書く。形は { level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }。`,
+      prevention_guide: PREVENTION_GUIDE,
       group: { enabled: false, guide: '', schema_hint: '{}' },
       units: [],
       facts,
@@ -312,12 +304,6 @@ export function applyProbeAnswer(L, answer) {
     // 受理する判定の prevention は、形と、落ちる過去の出来事が問いの出来事・判断の中にあることを照らす。
     // 通らない prevention は提案だけを採らず（原因は取り込む）、理由を事実に残して notes に出す。答え全体は拒まない（取り込みが止まって戻る道が無くなるため）。
     const allowed = new Set([...arr(pb.event_ids), ...arr(pb.decision_ids)])
-    const rejectedOf = (j) => {
-      if (j.prevention == null) return []
-      const ms = preventionProblems(j.prevention)
-      if (j.prevention && typeof j.prevention.evidence_event === 'string' && !allowed.has(j.prevention.evidence_event)) ms.push(`prevention.evidence_event が問いの出来事・判断に無い: ${j.prevention.evidence_event}`)
-      return ms
-    }
     for (const j of arr(answer.judgments)) {
       if (j.confirm && j.confirm.verdict !== 'agree') continue
       if (j.verdict === 'refuted') continue
@@ -326,7 +312,7 @@ export function applyProbeAnswer(L, answer) {
       const fid = `F-r-${sha(canon([pb.id, j.intent_id, j.summary])).slice(0, 10)}`
       if (!L.facts.some((f) => f.id === fid)) {
         const pv = j.prevention
-        const rejected = rejectedOf(j)
+        const rejected = pv == null ? [] : preventionRejections(pv, allowed)
         L.facts.push({
           id: fid, basis: arr(j.basis).length ? j.basis : pb.event_ids, cause: j.summary, layer, intent_id: j.intent_id,
           ...(pv && !rejected.length ? { prevention: { ...pv, why_not_higher: pv.why_not_higher || null, deep_dig: pv.deep_dig === true, cheap_signal: pv.deep_dig === true ? pv.cheap_signal || null : null } } : {}),

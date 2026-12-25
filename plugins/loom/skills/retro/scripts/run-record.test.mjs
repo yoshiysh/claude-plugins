@@ -637,7 +637,7 @@ function stepsOf(md) {
   return end < 0 ? rest : rest.slice(0, end)
 }
 
-test('U4C31 (U4A20): retro の SKILL.md の手順に init の --repo、開く前と後の init の失敗の残り方、置き場の根の値を写さず api.md の「run の記録」を指すこと、終わった run の後の新しい run、4 つの cause の blocked の後に直して流し直すことが書かれている', () => {
+test('U4C31 (U4A20): retro の SKILL.md の手順に init の --repo、開く前と後の init の失敗の残り方、置き場の根の値を写さず api.md の「run の記録」を指すこと、4 つの cause の blocked の後に直して流し直すことが書かれ、案内するのは runs-cli.mjs と --count だけで旧い経路でないこと', () => {
   const steps = stepsOf(readFileSync(path.join(import.meta.dirname, '..', 'SKILL.md'), 'utf8'))
   assert.match(steps, /CLI init --state <stateDir>[^\n]*--repo/, 'init の命令の行に --repo が無い')
   assert.match(steps, /何も残さ/, '手順に run を開く前の失敗では何も残さない旨が無い')
@@ -647,7 +647,10 @@ test('U4C31 (U4A20): retro の SKILL.md の手順に init の --repo、開く前
   assert.ok(!steps.includes('LOOM_RUNS_ROOT') && !steps.includes('.claude/loom-runs'), '手順に置き場の根の値を写さない')
   for (const cause of ['run_record_failed', 'run_ref_missing', 'run_ref_broken', 'ledger_load']) assert.ok(steps.includes(cause), `手順に ${cause} が無い`)
   assert.match(steps, /流し直/, '手順に原因を直して同じ命令を流し直す旨が無い')
-  assert.match(steps, /新しい run/, '手順に終わった run の後に新しい出来事がある next が新しい run を開く旨が無い')
+  const md = readFileSync(path.join(import.meta.dirname, '..', 'SKILL.md'), 'utf8')
+  assert.ok(md.includes('runs-cli.mjs'), 'SKILL.md が runs-cli.mjs を案内しない')
+  assert.match(steps, /--count/, '手順に --count が無い')
+  for (const old of ['retro-cli.mjs', '--units', '--events', 'routes.json']) assert.ok(!md.includes(old), `SKILL.md が旧い経路の ${old} を案内する`)
 })
 
 test('U4C35 (U4A25): retro-cli.mjs は記録の失敗の変換・束縛の確かめ・init の片付け・--repo の照合を写さず、H.guard・H.ownRun・runRepoOf と H.init への status の受け渡しを呼ぶ', () => {
