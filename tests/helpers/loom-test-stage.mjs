@@ -10,7 +10,7 @@ import { cli as designCli, defaultArch, drive as driveDesign } from '../../plugi
 import { cli as implCli, drive as driveImpl } from '../../plugins/loom/skills/implement/scripts/test-harness.mjs'
 import { TEST_ARGV, cli as verifyCli, drive as driveVerify } from '../../plugins/loom/skills/verify/scripts/test-harness.mjs'
 import { findingsFile, followupsFile } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
-import { verifiedGoal } from './goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './goal-inputs.mjs'
 import { caseOf, contractCaseId } from './test-design.mjs'
 
 export { TEST_ARGV, designCli, implCli, testCli, verifyCli }
@@ -75,6 +75,7 @@ export function board(t, { criteria = [CRITERIA.none], repoFiles = {} } = {}) {
       schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
       ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
     })
+    putGoalRequest(s.state, s.request)
   }
   return s
 }
@@ -94,7 +95,7 @@ export const targets = (xs) => ['--target-files', JSON.stringify(xs)]
 export function start(t, { spec = null, ...o } = {}) {
   const s = board(t, o)
   if (spec !== null) put(s.spec, spec)
-  ok(loomCli('init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, '--test', JSON.stringify(TEST_ARGV), '--layer-files', JSON.stringify({ spec: [s.spec] })))
+  ok(loomCli('init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--spec', s.spec, '--test', JSON.stringify(TEST_ARGV), '--layer-files', JSON.stringify({ spec: [s.spec] })))
   s.putGoal()
   assert.equal(next(s).action, 'expand_todo')
   ok(loomCli('expand-todo', '--state', s.state, '--skip', 'prd:既存の仕様を使う', '--skip', 'spec:既存の仕様を使う'))

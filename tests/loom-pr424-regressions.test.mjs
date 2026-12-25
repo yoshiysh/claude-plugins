@@ -11,7 +11,7 @@ import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scr
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { cli as goalCli, drive as goalDrive, fakeAgent as goalAgent } from '../plugins/loom/skills/goal/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const { KIND, LOOM_CHECKS, findingsFile, readContract, readFindings, readTodo } = api
@@ -92,12 +92,13 @@ function initLoomWithFakeGoal(t, goalOpts) {
   const s = setupLoom(t)
   const r = run([
     'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo,
-    '--request', s.request, '--goal', s.goal, '--spec', s.spec,
+    '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(s.state, 'goal', 'goal.json', fakeGoal(goalOpts))
   writeChildContract(s.state, 'goal', 'status.json', { ...fakeGoalStatusBare(), ...verifiedGoal('gv1', s) })
+  putGoalRequest(s.state, s.request)
   putTestDesign(s.state)
   return s
 }
@@ -348,11 +349,11 @@ async function loomWithRealGoal(t) {
   writeFileSync(testFile, 'assert.equal(f(1), 2)\n')
   writeFileSync(implFile, 'export const f = (x) => x + 1\n')
   const li = run([
-    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', request, '--goal', goal,
+    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', request, '--goal', goal, ...partsArgs(request),
     '--layer-files', JSON.stringify({ test: [testFile], impl: [implFile] }),
   ])
   assert.equal(li.code, 0, JSON.stringify(li))
-  const gi = goalCli('init', '--state', state, '--repo', repo, '--request', request, '--goal', goal)
+  const gi = goalCli('init', '--state', state, '--repo', repo, '--request', request, '--goal', goal, ...partsArgs(request))
   assert.equal(gi.code, 0, JSON.stringify(gi))
   const done = await goalDrive(state, goalAgent(), { out: dir })
   assert.equal(done.stop && done.stop.stop, 'complete', `goal が確定しない（Lean の検証器が要る）: ${JSON.stringify(done.stop)}`)

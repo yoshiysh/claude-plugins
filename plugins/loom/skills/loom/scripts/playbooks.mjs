@@ -141,6 +141,9 @@ export const PLAYBOOKS = Object.freeze([
   Object.freeze({ id: 'review', stages: Object.freeze(['check']), when: '確かめるだけ' }),
 ])
 
+// router の索引。依頼を when に当てて id を選ぶ材料を data から導く。
+export const playbookIndex = (playbooks = PLAYBOOKS) => playbooks.map(({ id, when, stages }) => ({ id, when, stages: [...stages] }))
+
 const TRACE_CONTRACTS = ['DESIGN', 'TEST_DESIGN']
 const nonBlank = (v) => typeof v === 'string' && v.trim() !== ''
 function traceProblems(ch, spec) {

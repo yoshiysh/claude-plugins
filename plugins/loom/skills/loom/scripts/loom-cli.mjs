@@ -14,7 +14,7 @@ import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
   buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
-import { CHECK_NEEDS, STAGE_SPECS, playbookById } from './playbooks.mjs'
+import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { TRACE_KINDS, checkDesignEvidence, specDeclaration } from './design-evidence.mjs'
 import {
@@ -34,8 +34,9 @@ const KNOWN = {
   init: [
     'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases', 'pr', 'diff',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases', 'pr', 'diff', 'parts',
   ],
+  playbooks: [],
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files', 'pr', 'diff', 'target'],
   'record-hand': [
     'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
@@ -216,6 +217,7 @@ function callHints(H, L, d, snap, stateDir) {
         repo: L.repo,
         request: L.sources.request,
         goal: L.sources.goal,
+        ...(L.sources.parts ? { parts: L.sources.parts } : {}),
         ...(L.sources.decisions ? { decisions: L.sources.decisions } : {}),
         ...(L.sources.spec ? { spec: L.sources.spec } : {}),
         ...(L.sources.criteria ? { criteria: L.sources.criteria } : {}),
@@ -1110,11 +1112,14 @@ function cmdInit(o) {
     issueRepo = need(o, 'issue-repo')
     if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
   } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（${mode ? `mode ${mode}` : `playbook ${playbook}`}）`)
+  if (mode && o.parts !== undefined) throw new LedgerError('--parts は playbook の run だけが受ける')
+  if (playbook && !o.parts) throw new LedgerError('playbook の run は --parts（依頼原文の分類。作り方は goal の本文の「入力を作る」）が要る')
+  const parts = playbook ? resolveExistingFile(o.parts, '--parts') : null
 
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles: review ? {} : layerFiles })
+    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles: review ? {} : layerFiles, parts })
     if (review) Object.assign(L, { review_source: reviewSource, review_layer_files: layerFiles })
     // analyze の段の生成物は out/analyze/ に置く（docs/design/loom-playbook.md「黒板と run」）。手 2 は分析の設計、手 4 は既存の分析を照らす。
     applyAnalyzeDefaults(stateDir, L, playbook, L.layer_files && L.layer_files.analysis)
@@ -1403,6 +1408,12 @@ function heldItems(H, L, b) {
   return rows.some((r) => RUN_ROW_CLASSES.item.includes(r.kind))
 }
 
+// goal の照合役の指摘を採らないと決めた判断（契約 request.json の judged）の、報告の開示の 1 行。
+function judgedNote({ id, outcome, parts, judgment: j }) {
+  const line = `依頼文の ${parts.join('・')} から照合役が挙げた成果を、判断で goal に加えなかった（${id}）: ${outcome}。選んだ案: ${j.chosen}。退けた案: ${j.rejected.join('、')}。根拠: ${j.grounds.join('、')}。仮定: ${j.assumptions.join('、')}。仮定が外れたときの影響: ${j.impact}`
+  return line.replace(/\s+/g, ' ')
+}
+
 function cmdExpandTodo(o) {
   const stateDir = need(o, 'state')
   const skips = parseSkipArgs(o.skip)
@@ -1415,6 +1426,10 @@ function cmdExpandTodo(o) {
     const snap = readSnapshot(stateDir, L)
     if (!goalReady(snap.goal, snap.goalStatus)) {
       throw new LedgerError('goal が確定していないか、受け止められていない成果（unmet）が残っているため todo を展開できない（loom next で goal を進める）')
+    }
+    const request = readContract(stateDir, KIND.GOAL_REQUEST)
+    if (!request || request.goal_version !== snap.goal.version) {
+      throw new LedgerError('今の goal の版の依頼原文の分類（out/goal/request.json）が無いため todo を展開できない（goal の init に --parts を渡さずに固定した goal は、この run では使えない。新しい stateDir で init からやり直す）')
     }
     const nextPlaybook = o.playbook || L.playbook
     if (!playbookById(nextPlaybook)) throw new LedgerError(`未知の --playbook: ${nextPlaybook}`)
@@ -1462,6 +1477,7 @@ function cmdExpandTodo(o) {
     L.run_todos[cur.run_id] = nextTodoRun
     L.stopped = null
     L.disclosed_findings = []
+    for (const note of request.judged.map(judgedNote)) if (!L.notes.includes(note)) L.notes.push(note)
 
     // 対象の契約の無い review の todo を残さないよう、契約を先に書く。
     if (contract) H.writeContract(`review-${nextTodoRun}.json`, contract)
@@ -2479,6 +2495,8 @@ function cmdConfig(o) {
   }))
 }
 
+const cmdPlaybooks = () => ({ ok: true, playbooks: playbookIndex() })
+
 function cmdStatus(o) {
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
@@ -2492,6 +2510,7 @@ export function main(argv) {
     const o = parse(argv)
     const cmd = o._[0]
     const f = {
+      playbooks: cmdPlaybooks,
       init: cmdInit,
       'expand-todo': cmdExpandTodo,
       'record-hand': cmdRecordHand,
@@ -2505,7 +2524,7 @@ export function main(argv) {
       config: cmdConfig,
       status: cmdStatus,
     }[cmd]
-    if (!f) throw new LedgerError(`使い方: loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|correct|approve|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
+    if (!f) throw new LedgerError(`使い方: loom-cli.mjs playbooks、または loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|correct|approve|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof LedgerError) {

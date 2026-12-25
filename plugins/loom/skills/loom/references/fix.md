@@ -6,7 +6,7 @@
 
 分析の設計と既存の分析は「分析の担当」が書く。分析の担当は、司令塔が手 1 と手 3 で 1 体ずつ起動する子 agent で、渡すのは S と R の path・goal・この文書と、手 1 では locate の結果、手 3 では verify の status、2 周目からは手 1 の `open_findings`（手 1・手 3 の両方に渡す）。司令塔は自分で書かない。
 
-1. `CLI init --state S --repo R --request Q --goal <goal> --playbook fix [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
+1. `CLI init --state S --repo R --request Q --goal <goal> --parts <parts.json> --playbook fix [--layer-files '{"prd":[…],"spec":[…]}']` → goal を固める → `CLI expand-todo --state S`。既存の PRD・仕様は `--layer-files` で渡すと、`prd`・`spec` の手 1 の `inputs.update_targets` に更新の対象として載る。そのまま合格にはならず、全ての手を通る。
 2. 手 1（`skill: { skills: ["locate"] }`）: locate が特定した path と根拠を受けて、分析の担当が調べる対象と観点を下の「分析の設計」の形で `S/out/analyze/design.json` に書く。`record-hand --hand 1` で確定する。
 3. 手 2: `analysis_design` は loom が計算する（`--findings-file` を渡さない）。続く LLM の `audit` が現物に照らして調査範囲を確かめる。
 4. 手 3（`skill: { skills: ["verify"] }`）: goal の再現の基準の症状を verify で動かす。verify の `--state` には loom と同じ S を渡す（verify の台帳は `S/verify/`、証拠は `S/verify/evidence/`、status は `S/out/verify/status.json`）。

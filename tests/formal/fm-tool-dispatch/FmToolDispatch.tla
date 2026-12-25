@@ -3,7 +3,7 @@
 \* run-checks は、検査の adapter の検証器を準備し、準備できなければ実行せず `未実行` と理由を記録する。
 \* 別の adapter に黙って流さず、記録を落とさず、性質を `検証済み` にせず、状態を `停止` にする。
 \* 入力を 1 か所変えた変異の検査は、違反が出れば成功、出なければ反例と判定の向きを入れ替える（#474）。
-\* z3 で流す候補の検査（ポテンシャルの義務）は、候補が落ちても反例にせず、前提が空の証明を成功にしない（#477）。
+\* z3 で流す候補の検査（ポテンシャルの義務）は、候補が落ちても反例にせず、前提が空の証明を成功にしない（#477）。z3 の補題も前提が空なら成功にしないが、違反は反例にする。
 \* 流す前に、計画の全検査（絞り込みの対象外も）の古い記録を消し、消せなければ何も流さずに止まる（#391）。
 EXTENDS Naturals, FiniteSets
 
@@ -13,7 +13,7 @@ Adapters == {"z3", "tlc", "lean", "isabelle"}
 Checks   == {"c1", "c2", "c3"}
 \* found は、その検査を流せる検証器があること。tlc は java と jar の両方、lean は lean-toolchain の版の実行体が見つかったときだけ
 \* 道具が返す終わり方: 成功の根拠つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限・
-\* 終了コード 0 で今回の証明の根拠が無い（isabelle・lean。結果が無い・古い・対象の定理を証明していない）・義務は全て成り立つが、前提が空のものがある（候補の検査だけ）
+\* 終了コード 0 で今回の証明の根拠が無い（isabelle・lean。結果が無い・古い・対象の定理を証明していない）・結論は出るが、前提が空である（z3 の候補と補題の検査だけ）
 Outs     == {"clean", "viol", "garbled", "limit", "noproof", "vacuous"}
 \* 証明器の証明の失敗は反例でない
 Provers == {"isabelle", "lean"}
@@ -30,9 +30,10 @@ vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, pr
 IsMutation(c) == c = "c3" /\ c3Mutation
 IsCandidate(c) == c = "c2" /\ c2Candidate
 
+\* 補題かどうかは変数に持たず、変異でも候補でもない z3 の検査が、補題の終わり方もするとみなす
 OutsOf(c) ==
   (IF plan[c] \in Provers THEN Outs \ {"viol"} ELSE Outs \ {"noproof"})
-    \ (IF IsCandidate(c) THEN {} ELSE {"vacuous"})
+    \ (IF plan[c] = "z3" /\ ~IsMutation(c) THEN {} ELSE {"vacuous"})
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
@@ -211,7 +212,7 @@ NoProofNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "noproof"
 VerdictPolarity == \A c \in Checks : verdict[c] = "ok" => (IsMutation(c) <=> outc[c] = "viol")
 \* 候補の検査は反例にならない（候補が落ちても、上界が偽だとは言えない）
 CandidateNotCex == \A c \in Checks : IsCandidate(c) => verdict[c] # "cex"
-\* 前提が空の義務がある検査は成功にしない
+\* 前提が空の検査は成功にしない
 VacuousNotOk == \A c \in Checks : verdict[c] = "ok" => outc[c] # "vacuous"
 \* 入力を拒んだ検査は未実行
 RejectIsUnrun == \A c \in Checks : st[c] = "rejected" => verdict[c] = "unrun"
@@ -242,6 +243,9 @@ W_MutationMissed   == ~(c3Mutation /\ ranOn["c3"] = "tlc" /\ outc["c3"] = "clean
 W_CandidateProved  == ~(c2Candidate /\ outc["c2"] = "clean" /\ verdict["c2"] = "ok" /\ prop = "verified")
 W_CandidateFailed  == ~(c2Candidate /\ outc["c2"] = "viol" /\ verdict["c2"] = "failed" /\ phase = "done" /\ status = "stopped")
 W_CandidateVacuous == ~(c2Candidate /\ outc["c2"] = "vacuous" /\ verdict["c2"] = "failed" /\ phase = "done" /\ status = "stopped")
+\* 補題の前提が空で失敗になって止まる道と、補題に反する値が反例になって止まる道
+W_LemmaVacuous == ~(\E c \in Checks : ~IsCandidate(c) /\ outc[c] = "vacuous" /\ verdict[c] = "failed" /\ phase = "done" /\ status = "stopped")
+W_LemmaRefuted == ~(\E c \in Checks : ranOn[c] = "z3" /\ outc[c] = "viol" /\ verdict[c] = "cex" /\ phase = "done" /\ status = "stopped")
 W_Garbled  == ~(\E c \in Checks : verdict[c] = "failed")
 W_Limit    == ~(\E c \in Checks : verdict[c] = "timeout")
 W_Skip     == ~(\E c \in Checks : st[c] = "skipped")

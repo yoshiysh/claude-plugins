@@ -60,7 +60,7 @@ export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex')
 export function newLedger({
   mode = null, playbook = null, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
   inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, executable = true, issueRepo = null, measure = [],
-  layerFiles = {},
+  layerFiles = {}, parts = null,
 }) {
   return {
     version: 1,
@@ -77,7 +77,7 @@ export function newLedger({
     mode,
     playbook,
     repo,
-    sources: { request, goal, decisions, spec, criteria, constraints },
+    sources: { request, goal, decisions, spec, criteria, constraints, ...(parts ? { parts } : {}) },
     inputs: [...inputs],
     targets: [...targets],
     checks: checks.map((c) => [...c]),

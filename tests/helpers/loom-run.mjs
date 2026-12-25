@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LOOM_CHECKS, findingsFile } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main } from '../../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './goal-inputs.mjs'
 import { isComputed, noFindingsFor, putTestDesign } from './test-design.mjs'
 
 export const run = (argv) => main(argv)
@@ -35,7 +35,7 @@ export function setup(t, { expand = true } = {}) {
   writeFileSync(s.implFile, 'export const add = (a, b) => a + b\n')
   writeFileSync(s.designFile, '# Design\nU1 implements SPEC-1\n')
   const init = run([
-    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec,
+    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -51,6 +51,7 @@ export function setup(t, { expand = true } = {}) {
   mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
   writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify(goal, null, 1))
   writeFileSync(path.join(state, 'out', 'goal', 'status.json'), JSON.stringify(goalStatus, null, 1))
+  putGoalRequest(state, s.request)
   putTestDesign(state)
   if (expand) {
     const exp = expandTodo(s)

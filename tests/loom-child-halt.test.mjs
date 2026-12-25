@@ -12,7 +12,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import * as A from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import * as D from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as I from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const SAFE_ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-child-halt-safe-')))
 process.env.LOOM_RUNS_ROOT = SAFE_ROOT
@@ -49,9 +49,10 @@ const goalStatus = (s) => baseStatus({ agents_total: 1, ...verifiedGoal(D.validG
 // 段 impl（既定）の手 1 を next が返す直前の黒板。
 function playbook(t, { id = 'create', skip = ['prd', 'spec', 'test'] } = {}) {
   const s = board(t)
-  loom(s, 'init', '--playbook', id, '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec)
+  loom(s, 'init', '--playbook', id, '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request))
   put(s, 'goal/goal.json', D.validGoal())
   put(s, 'goal/status.json', goalStatus(s))
+  putGoalRequest(s.state, s.request)
   loom(s, 'expand-todo', ...skip.flatMap((x) => ['--skip', `${x}:既存`]), '--artifact', 'test', '--artifact', 'spec')
   return s
 }

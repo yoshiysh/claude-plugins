@@ -177,7 +177,14 @@ fn alternative(id: &str) -> Value {
     p
 }
 
+/// `成功` を渡す性質には、当たる検査と記録を置く。無いと、診断によらず `成功` が数えられない。
 fn aggregate(dir: &Path, properties: &[Value]) -> Value {
+    let succeeded: Vec<&str> = properties
+        .iter()
+        .filter(|p| strs(&p["facts"]["check_verdicts"]).contains(&"成功".to_string()))
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    common::put_successful_checks(dir, &succeeded);
     let out = call(
         "aggregate",
         &json!({ "state_dir": dir, "properties": properties, "confirmations_unresolved": false,
