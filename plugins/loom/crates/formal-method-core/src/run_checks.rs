@@ -1844,16 +1844,16 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         let Some((planned_item, query, digests)) = check_meta_map.get(id) else {
             continue;
         };
-        if let Some(failure) = &outcome.start_failure
-            && has_result.contains(id)
-        {
+        if !outcome.end.started && has_result.contains(id) {
+            let why = outcome.start_failure.as_deref();
+            let why = why.or(outcome.not_started_reason).unwrap_or_default();
             let leftover = outcome.container.as_ref().and_then(|c| c.leftover.as_ref());
             let leftover = leftover.map_or_else(String::new, |name| {
                 format!("（止められずに残ったコンテナ: {name}）")
             });
             skipped.push(json!({
                 "check_id": id,
-                "reason": format!("コンテナで始められなかったので、前回の結果を残した{leftover}: {failure}"),
+                "reason": format!("道具が始まらなかったので、前回の結果を残した{leftover}: {why}"),
             }));
             continue;
         }

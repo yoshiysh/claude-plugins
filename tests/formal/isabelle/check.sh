@@ -54,7 +54,6 @@ if [[ -z $bin ]]; then
   echo 'Isabelle not found. Run make setup-isabelle first.' >&2
   exit 1
 fi
-if [[ $1 == bin ]]; then dirname "$bin"; exit 0; fi
 actual=$("$bin" version)
 echo "$actual"
 [[ $actual == "$version" ]] || exit 1

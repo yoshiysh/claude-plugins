@@ -259,7 +259,7 @@ flowchart TD
   - 計画との照合: 列挙を終えれば `small`、検査の時間の上限で未探索が残れば `not_small`（無界と区別できないので `large` としない）とし、計画の `large` と比べる。食い違えば、`facts.state_space` を直す候補を `run-checks` の `performance.findings` に出し、router が依頼元に示す。fm-plan は後段の記録を読まない。その run の判定・計画・手法は変えない。計画を直すと指紋が変わり、記録も残らないためである。再利用した検査は `findings` に出ないので、正本は記録。
   - 見積もれないとき: `reason` に理由コード（`$defs/StateEstimateCode`）を残し、`facts` の判断のまま進む。z3 など状態を列挙しない検査は、検証器の有無によらず `not_tlc_check`。
   - 採らない案: 本番の前に短い上限で別に流す案は、run の中で計画を変えないので結果の使い先が無く、完走する仕様では同じ探索を 2 回する。計画段で流す案は、計画に書き戻すと指紋が変わって全ての記録が無効になる。TLC の `tlc2.TLC.stopAfter` は、未探索が残っても終了コード 0 と `2193` を返し、`成功` に分類されてしまう。
-  - 制約: `skipped` の検査は記録が無いので見積りも無い。`state_estimate` を持たない前の版の記録も再利用されるので、要るなら `force: true` で流し直す。打ち切った検査の下限は最後の途中経過の値で、最大 60 秒ぶん古い。
+  - 制約: `skipped` の検査は記録が無いので見積りも無い。打ち切った検査の下限は最後の途中経過の値で、最大 60 秒ぶん古い。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。性質の変異の判定の向きは不変条件 `VerdictPolarity`（変異の成功は違反が出たときだけ、変異でない検査は違反が出たら成功にしない）で確かめ、向きを入れ替えないモデルの変異 `mutclean` が落ちることも見る。検出能力の導出はモデルの外で、テストで照らす。
 - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
@@ -311,7 +311,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 `run-checks` は `isabelle` の検査を `IsabelleAdapter`（`adapter_isabelle.rs`）で流す。`.thy` は信頼しない。Isabelle の theory は `ML` などで任意のコードを実行でき、終了コード 0 は対象の定理を証明したことを示さないためである。
 
-1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、読めないかスキーマに合わないものと、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録の再利用には、[無いときの扱い](#手法の選定と検証器の発見340) の条件に加えて、`proof.target_digest` が今の対象と同じことを求める。
+1. **照らす**: `out/models` の対象と、いまの本文で上の照合をやり直す。前回の記録を消すか再利用するかを決めるより先に行う。`run-checks` は流す前に、計画の全検査（絞り込みの対象外も）の記録のうち、読めないかスキーマに合わないものと、`input_digests`（計画・モデルの契約・`input_refs`）がいまの入力と違うものと、今の image の結果でないもの（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）と、照合が拒むのに判定が `未実行` でないものを消す。1 つでも消せなければ、何も流さずに exit 2 で止まる。残った記録の再利用には、[無いときの扱い](#手法の選定と検証器の発見340) の条件に加えて、`proof.target_digest` が今の対象と同じことを求める。
 2. **書き直す**: 許した字句だけを読み（`isabelle_source.rs` が正本。上の照合と共有する）、theory を書き直して実行する。元のファイルは実行しない。引用符の外に出る語は、許したコマンド・証明 method・属性だけで、他の名前は引用符で囲む。`ML`・`sorry`・`axiomatization`・`locale`・記法の変更・antiquotation・`eval`・`tactic`・HOL 以外の親や import は受けない。
 3. **隔離する**: 実行ごとの作業ディレクトリ（`state_dir/work/isabelle/<検査 id>-<pid>`、実行後に消す）に、`HOL` を親にした `ROOT`、書き直した theory、検査用の theory を生成する。`HOME` も新しくし、利用者の設定と過去の build の記録を読ませない。コンテナの中で動かし、環境変数は `HOME`・`USER_HOME` だけを渡し、ネットワークにつながない（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。一時ファイルはコンテナの中の `/tmp` を使う。
 4. **確かめる**: 検査用の theory が、対象定理の存在、命題と `statement` の一致、oracle、定義と typedef 以外に足された公理を調べ、実行ごとの番号と対象の指紋を付けて結果ファイルに書く。入力の文字列は文字コードの列で渡すので、ML の本文に入らない。
@@ -330,7 +330,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 起動した後、他の理由で止めた | 未実行 | `not_finished` |
 | 起動の前に終わった（依存する検査が成功でない・依頼元の上限に達していた・中断・プロセスを起動できない） | 未実行 | 無し（`run-checks` の出力の `not_started_reason` か `start_failure`） |
 | 実行環境か image が無い | 未実行 | 無し（`unavailable_reason`） |
-| 作業場所を用意できない・`max_checks` で飛ばした | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
+| 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の本物の結果を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
 - **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
@@ -520,8 +520,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - `ps` を読めなければ上限は効かない。このとき `peak_rss_bytes` は `取得できず` になる。
 - プロセス間で共有するページは重ねて数えるので、実際より多く見積もる。
 - 上限は 1 実行ごとなので、合計は最大で「上限 × 並列数」になる。24 GB の機械で 8 並列なら物理メモリを超えうる。下げるには既存の `concurrency` を使う。
-- Isabelle が 4 GiB に収まるかは手元で確かめておらず、CI の実物のテストで見る。
-- Lean・Isabelle の超過は `not_finished` になり、`return_to` は流し直しを案内する。上限は固定なので同じ入力では直りにくく、モデルか計画の検査を分ける。
+- Lean の超過は `not_finished` になり、`return_to` は流し直しを案内する。上限は固定なので同じ入力では直りにくく、モデルか計画の検査を分ける。
 
 ローカルの道具の実行には、OS の硬い上限を使わない。macOS では `setrlimit` で `RLIMIT_AS` を 512 MiB に下げられず（macOS 27.3 で実測）、cgroup v2 の [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は Linux にしか無い。標本なら両方で同じに動く。コンテナは macOS でも Linux の中で動くので、切り替えた adapter ではコンテナの上限を使う。
 
@@ -540,7 +539,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### 検証器のコンテナ（2026-12-25 の利用者の決定）
 
-検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。Isabelle は切り替えた。他の道具の、切り替えるまでの挙動は、上の各節のとおりである。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を指す。Docker と x86-64 では測っていない。
+検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。Isabelle は切り替えた。他の道具の、切り替えるまでの挙動は、上の各節のとおりである。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を、「CI の実測」は、x86-64 の `ubuntu-latest` の Docker で測った値（[実行の記録](https://github.com/yoshiysh/claude-plugins/actions/runs/51825514479)）を指す。
 
 **構成**
 
@@ -576,8 +575,8 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 - **TLC の Java の module**: `tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。これを出発点にし、Java 21 で既存の TLC のテストが通る組を採る。
 - **Lean で外すもの**: `.a`・`.ilean` と clang・LLVM。macOS 版 4.36.0 の実測では、展開後 3.0 GB が 2.2 GB になり、`omega`・`simp`・`grind`・`bv_decide`、`import Lean` での `run_cmd`、独自の tactic が通った。`.ir`・`.sig` も外すと 1.9 GB になるが、`run_cmd` のコンパイルが失敗したので残す。`.olean.server`・`.olean.private` は無いと読み込めない。どれも Linux の image の大きさではない。
 - **Lean の版**: 1 つの image に 1 版だけを入れる。正本は、使える版ごとの sha256 を持つ。check-evidence をどの版でビルドするかは、今の正本の [lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
-- **Isabelle の HOL**: arm64 の配布物には HOL の heap（292 MB）が入っているので、image を作るときに build しない。
-- **Isabelle で外すもの**: vscodium・vscode_extension・stack・mlton・naproche・pdfjs・solr・opam・elm・find_facts_web、文書の書式、`doc`、jdk の `jmods`。`etc/components` からもその行を消す。証明器は、外すと正しい証明が失敗しうるので外さない。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
+- **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
+- **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
 - **Isabelle の sha256**: 正本は [tools.json](../../plugins/loom/containers/tools.json)。arm64 の値は取得した物から計算したもので、配布元が公表する値とは照らしていない。
 - **材料は `formal-method-core` に埋め込む**: Dockerfile、入口の script、版の正本、`plugins/loom/lean` のソースを、`core.schema.json` と同じく `include_str!` で持つ。`cargo install` で plugin の外に置いた実行体だけでも、image を作れる。
 - **指紋**: image ごとに、その image の材料だけから計算し、image の名前に含める。z3 の版を変えても Isabelle は作り直しにならず、plugin の更新で材料が変われば、前の image は使われない。
@@ -595,7 +594,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 標準エラー | 道具の分は入口が置き場のファイルに書く。client の警告が混ざると、Lean の証明が根拠なしになる（`adapter_lean.rs` の `judge`）。client の標準エラーは、実行環境の失敗の理由として別に残す |
 | mount | 置き場と、あれば検査の作業ディレクトリだけを、書き込み可能にする。作業ディレクトリはホストと同じ絶対パスに置き、adapter の引数を変えずに済ませる |
 | 環境変数 | client には、接続に要るもの（`PATH`・`HOME`・`DOCKER_*` など）だけを渡す。コンテナの中には adapter が決めたものだけを渡し、`PATH` は image のものを使う |
-| 利用者 | Linux ではホストの uid・gid で動かす。root で書くと、ホスト側で消せない |
+| 利用者 | Linux ではホストの uid・gid で動かす。root で書くと、ホスト側で消せない。置き場・作業ディレクトリ・`HOME` に書ける（CI の実測） |
 | ネットワーク | `--network none` でつながない（実測で、外に出られない） |
 | メモリ | 今の 4 GiB に、実行環境の分の余裕を足した定数にする。Apple の `container` の[既定は 1 GiB](https://github.com/apple/container/blob/main/docs/resource-usage.md) で TLC の heap（3 GiB）にも足りないので、必ず指定する。Isabelle の `build` の最大は 2.2 GB（実測）。swap は使わせない（`container` の VM には swap が無い。Docker では [`--memory-swap` を `--memory` と同じ値](https://docs.docker.com/engine/containers/resource_constraints/)にする） |
 
@@ -611,7 +610,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | メモリ不足で止められたかを読めず、終了コードが 0 でない | `実行失敗`（異常終了）。メモリ不足かもしれないので、証明の失敗と確定しない。`proof.result` は `no_evidence` にして理由を書き、「流し直す失敗」の印を付ける |
 | 上のどれでもない | 終了コードと出力を、今の adapter の規則で判定する |
 
-- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。TLC が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直すときに実行環境を使えなければ、前回の本物の結果を `未実行` で上書きしない。起動を試みて始められなかった場合も同じで、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
+- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。TLC が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の本物の結果を `未実行` で上書きしない。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
 - **続きの確かめ**: 義務や前提の確かめが始まらなかったときは、今の理由ごとの分け方（`obligation_run.rs` の `ask`）のままにする。依頼元の期限は `時間切れ`、他の中断は `未実行`、起動の失敗は `実行失敗`。
 - **時間**: 道具ごとの上限は「始めた」から数える。義務の確かめの残り時間からも、起動の時間は引かない。z3 の `-T:` は今のまま。起動には別の上限を置く。依頼元の上限は、起動も含めて今と同じ期限で切る。記録には、起動の時間を準備、道具の時間を検査として分けて残す（SP-FORMALMETHOD-013）。
 - **止め方**: 名前を指定してコンテナを止める。起動の途中では効かないので、効くまで繰り返す（実測では 172 回目で効いた）。停止のコマンドが戻らない場合も含めて、止めるのに掛ける時間の全体に上限を置き、過ぎたら client を終わらせて戻り、残ったコンテナの名前を記録に残す。client が終わった後に停止が失敗したときは、実行環境が image の問い合わせに答えたときだけ、コンテナはもう無いとみなす。止めた後にも置き場を読み、メモリ不足の記録があれば上の順で優先する。
@@ -620,7 +619,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 **無いときと、版の記録**
 
 - **無いとき**: `未実行` にし、今の理由コードで返す。コンテナ実行環境が無ければ `executable_not_found`、実行環境が応答しないか image が無ければ `dependency_missing`、モデルの `lean-toolchain` の版が正本に無いか、その image が無ければ `version_unreadable`。理由の文に、直すためのコマンドを入れる。別の手法やローカルの道具には切り替えない。
-- **check-evidence**: `goal-cli.mjs` は `formal-method-core` のサブコマンドを呼ぶ。返り値は、道具の答え（終了コードと出力）と、使えなかった・異常終了した理由を別の欄にする。後者は直すコマンドを添えて goal の `blocked`（`cause: failure`）にし、引用の拒否（`cause: input`）と混ぜない。
+- **check-evidence**: `goal-cli.mjs` は `formal-method-core` のサブコマンドを呼ぶ。返り値は、道具の答え（終了コードと出力）と、使えなかった・異常終了した理由を別の欄にする。後者は直すコマンドを添えて goal の `blocked`（`cause: failure`）にし、引用の拒否（`cause: input`）と混ぜない。打ち切りは今の 5 秒のままにする。最小の image の起動は `container` で 0.58〜0.66 秒（実測）、Docker で 1 回目 0.80 秒、2 回目から 0.11〜0.17 秒（CI の実測）だった。
 - **`probe-tools`**: 版は image の label から読み、コンテナは起動しない。`executable` は実行環境の実行体にする。Lean は、`lean_dir` に `lean-toolchain` があればその版、無ければ、image がある版のうち最新を返す。fm-model はこの版をモデルに書くので、流せる版だけを返す。
 - **記録**: `out/checks/<id>.json` に、image の指紋を必須の欄で足す。起動しなかった検査と、まだコンテナに切り替えていない道具の検査では `null` にする。使った実行環境と image の digest も残す。証明の検査が持つ `proof.tool_version` は、今のまま使う。
 - **記録が有効か**: 今の照合（`run_checks.rs` の `reusable_verdict`）は入力の指紋だけを見るので、道具を替えても前の結果が残る。これに、image の指紋が今の材料から計算した値と同じことを足す。起動した検査の記録で指紋が違うもの（切り替え済みの道具で `null` のものと、欄の無いものを含む）は、入力の指紋が違う記録と同じに、流す前に消す。起動しなかった検査の `null` の `未実行` は、今のまま残す。この照合を使う集約と、本物の結果を `未実行` で上書きしない規則は、有効かだけを見る。有効な記録のうち、上の「流し直す失敗」の印が無いものだけを再利用する。指紋は埋め込んだ材料だけで計算できるので、集約はコンテナを要しない。
@@ -631,7 +630,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 | 順 | 範囲 | 終わりの条件 |
 |---|---|---|
-| 1 | 起動の仕組み、記録と再利用の変更、Isabelle の切り替え。形式モデル [fm-tool-dispatch](../../tests/formal/fm-tool-dispatch/README.md) に「始めたが、終わりの記録が無い」終わり方と、その記録を再利用しないことを足す | 成功・証明の失敗・時間切れ・メモリ超過が、ローカルの実行と同じ判定になる。image が無ければ `未実行` になる。下の表の「順 1」の前提に答えが出る |
+| 1 | 起動の仕組み、記録と再利用の変更、Isabelle の切り替え。形式モデル [fm-tool-dispatch](../../tests/formal/fm-tool-dispatch/README.md) に「始めたが、終わりの記録が無い」終わり方と、その記録を再利用しないことを足す | 成功・証明の失敗・時間切れ・メモリ超過が、ローカルの実行と同じ判定になる。image が無ければ `未実行` になる |
 | 2 | Lean と check-evidence の切り替え | 既存の Lean のテストと、goal の引用の照合がコンテナで通る |
 | 3 | z3 と TLC の切り替え | 既存のテストがコンテナで通り、`tools.rs` にローカルの探索が残らない |
 | 4 | リポジトリ自身の形式モデル（`tests/formal/`）の検査を同じ image に寄せ、`make setup-formal` を無くす | `make check` が、ローカルの検証器なしで通る |
@@ -644,11 +643,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 | 前提 | 確かめる時 | 違ったときの扱い |
 |---|---|---|
-| Docker でも、メモリ不足の記録・最大メモリ・CPU 時間をコンテナの中から読める（`container` では、`/sys/fs/cgroup` から読め、道具だけが止められて入口の script は残った） | 順 1 の CI | 読めない値は `取得できず` にする。メモリ不足を見分けられない実行では、0 以外の終了コードを道具の結果にせず、上の表のとおり `実行失敗` にして流し直す |
-| Linux の Docker でも、ホストの uid のまま、置き場・作業ディレクトリ・`HOME` に書ける | 順 1 の CI | image の側の権限を直す |
-| Docker でも、最小の image の起動が check-evidence の打ち切り（5 秒）に余裕を持って収まる（`container` では 0.58〜0.66 秒） | 順 1 の CI で測り、順 2 の前に決める | 打ち切りを、測った起動の時間に合わせて延ばす |
-| x86-64 の Isabelle の配布物にも HOL の heap が入っていて、同じものを外して動く | 順 1 の CI | x86-64 だけ、image を作るときに `system_heaps` で HOL を build する |
-| 上の Isabelle の image が、偽の補題を拒む | 順 1 の終わりの条件（証明の失敗） | 外したものを戻し、原因を確かめる |
+| Docker でも、最大メモリと CPU 時間の値をコンテナの中から読める（メモリ不足の記録は読めた。テストは、この 2 つの欄の有無しか見ていない） | 順 2 の CI | 読めない値は `取得できず` にする |
 | z3 の起動の合計が、道具の実行時間の合計を超えない（再実行や切り取りで何度も起動する） | 順 3 の最初 | 1 つのコンテナを `exec` で使い回す形を検討する。「1 回の起動」が変わるので、この設計に戻る |
 | Alpine でビルドした z3 が、公式の glibc 版に比べて大きく遅くない | 順 3 の最初 | z3 も `debian:trixie-slim` と公式の実行体に替える |
 
@@ -656,7 +651,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 - Docker Desktop と `container` は VM の中で動く。Docker Desktop は、全てのコンテナで VM 1 つのメモリを分け合うので、並列に流すと、ローカルなら通った検査がメモリ不足で `未実行` か `実行失敗` になりうる。`成功` や `反例` に変わることはない。避けるには `concurrency` を下げる。
 - 指紋が同じでも、別の PC で作った image は、ビルド時に取る OS の package の版と、digest で固定していないベースの image の中身だけ違いうる。
-- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。
+- 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。
 - image は x86-64 と arm64 の Linux だけに作る。
 
 ## 事前診断（#409）

@@ -823,24 +823,60 @@ fn a_marked_record_stays_valid_while_it_cannot_be_run_again() {
     }
 }
 
-/// 流し直しを頼まれても、始められなければ前回の結果を残し、理由と、止められなかったコンテナを知らせる。
+/// 流し直しを頼まれても、理由を問わず始められなければ前回の結果を残し、理由と、止められなかったコンテナを知らせる。
 #[test]
 fn a_forced_run_that_cannot_start_keeps_the_previous_result() {
-    for (label, key, value) in [
-        ("force-fail", "fail_start", "daemon exploded"),
-        ("force-crash", "crash", "start"),
+    for (label, key, value, budget, dependent) in [
+        (
+            "force-fail",
+            "fail_start",
+            "daemon exploded",
+            json!({}),
+            false,
+        ),
+        ("force-crash", "crash", "start", json!({}), false),
+        (
+            "force-caller-limit",
+            "start_after_kill",
+            "1",
+            json!({ "budget_seconds": 3 }),
+            false,
+        ),
+        // c1 は、始められなかった c0 に依存する
+        (
+            "force-dependency",
+            "fail_start",
+            "daemon exploded",
+            json!({}),
+            true,
+        ),
     ] {
-        let dir = with_proof(label);
+        let dir = state(label, 300);
+        claim(&dir);
+        if dependent {
+            edit(&dir, "out/plan.json", |p| {
+                let mut first = p["checks"][0].clone();
+                first["id"] = json!("c0");
+                p["checks"][0]["depends_on"] = json!(["c0"]);
+                p["checks"].as_array_mut().unwrap().push(first);
+            });
+        }
+        let p = run(&dir, &fake(&dir, "receipt proved"));
+        assert_eq!(outcome(&p), proved(), "{label}: {p}");
         let before = fs::read(dir.join(RECORD)).unwrap();
         let rt = fake(&dir, "receipt proved")
             .set("start_after_kill", "1")
             .set(key, value);
-        let out = run_checks(&dir, &rt.envs(), json!({ "force": true }));
+        let past = rt.starts().len();
+        let mut extra = budget;
+        extra["force"] = json!(true);
+        let out = run_checks(&dir, &rt.envs(), extra);
         let starts = rt.starts();
-        assert_eq!(starts.len(), 2, "{label}: 起動を試みていない");
+        assert_eq!(starts.len(), past + 1, "{label}: 起動を試みていない");
         assert!(
             fs::read(dir.join(RECORD)).unwrap() == before,
-            "{label}: 上書きした"
+            "{label}: 上書きした: {}",
+            record(&dir)
         );
         let skipped = out["skipped"].as_array().unwrap();
         let of_check = skipped.iter().find(|s| s["check_id"] == "c1");
@@ -848,9 +884,25 @@ fn a_forced_run_that_cannot_start_keeps_the_previous_result() {
         assert!(!reason.is_empty(), "{label}");
         let left = key == "crash";
         assert_eq!(rt.alive().len(), usize::from(left), "{label}");
-        assert_eq!(reason.contains(&starts[1].name), left, "{label}: {reason}");
+        assert_eq!(
+            reason.contains(&starts[past].name),
+            left,
+            "{label}: {reason}"
+        );
         assert_eq!(rt.violations(), "", "{label}");
     }
+}
+
+/// 前回も `未実行` なら残す結果は無いので、始められなかった今回の理由に書き換える。
+#[test]
+fn a_run_that_cannot_start_replaces_a_record_that_never_ran() {
+    let dir = state("not-run-twice", 300);
+    run_checks(&dir, &absent(&dir), json!({}));
+    assert!(record(&dir)["container"].is_null());
+    let rt = fake(&dir, "receipt proved").set("fail_start", "daemon exploded");
+    let p = run(&dir, &rt);
+    assert_eq!(p["verdict"], json!("未実行"), "{p}");
+    assert!(p["container"].is_object(), "前回の記録のまま: {p}");
 }
 
 type Change = fn(&mut Value);
