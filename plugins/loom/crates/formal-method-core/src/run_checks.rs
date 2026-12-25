@@ -2210,14 +2210,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 本体の答えが出ても、義務の前提の確かめが上限に当たれば成功にせず、理由を検査の記録に残す。
+    /// 本体の答えが出ても、義務か補題の前提の確かめが上限に当たれば成功にせず、理由を検査の記録に残す。
     #[test]
     fn a_memory_limit_hit_while_checking_a_premise_is_recorded_on_the_check() {
         let dir = std::env::temp_dir().join(format!("fm-memory-premise-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let tool = dir.join("premise.sh");
-        let script =
-            "#!/bin/sh\nread -r l\n[ \"$l\" = \"; body\" ] && echo unsat && exit 0\nexit 3\n";
+        let script = "#!/bin/sh\ncase \"$(cat)\" in *body*) echo unsat && exit 0 ;; esac\nexit 3\n";
         fs::write(&tool, script).unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
         let obligations = obligations::Obligations {
@@ -2228,25 +2227,38 @@ mod tests {
                 violation_query: "; violation\n".into(),
             }],
         };
-        let spec = ExecutionSpec {
-            execution_id: "c1".into(),
-            kind: "property".into(),
-            query: obligations.query.clone(),
-            with_model: false,
-            expected: "unsat".into(),
-            tool_time_limit_seconds: 30,
-            deadline: None,
-            job: None,
-        };
-        let abort_flag = Arc::new(AtomicBool::new(false));
-        let target = ProofTarget::Obligations(obligations);
-        let out = obligation_run::run(&tool, &spec, &ExhaustedZ3, &abort_flag, &target, "z3");
-        assert_ne!(out.end.tool_result, "満たす", "{:?}", out.end);
-        let hit = MemoryLimitHit {
-            detected_by: "道具",
-            limit_bytes: 7,
-        };
-        assert_eq!(out.stats.memory_limit_hit, Some(hit));
+        // goal の節の名前が body なので、goal を除いた query だけが上限に当たる
+        let lemma_query = "(declare-const x Int)\n(assert (! (> x 1) :named r))\n(assert (! (< x 0) :named body))\n(check-sat)\n";
+        let lemma_property = json!({ "clauses": [
+            { "name": "r", "role": "rule" }, { "name": "body", "role": "goal" }
+        ] });
+        let lemma = Lemma::read(&lemma_property, lemma_query).unwrap();
+        for (query, target) in [
+            (
+                obligations.query.clone(),
+                ProofTarget::Obligations(obligations),
+            ),
+            (lemma_query.to_string(), ProofTarget::Lemma(lemma)),
+        ] {
+            let spec = ExecutionSpec {
+                execution_id: "c1".into(),
+                kind: "property".into(),
+                query,
+                with_model: false,
+                expected: "unsat".into(),
+                tool_time_limit_seconds: 30,
+                deadline: None,
+                job: None,
+            };
+            let abort_flag = Arc::new(AtomicBool::new(false));
+            let out = obligation_run::run(&tool, &spec, &ExhaustedZ3, &abort_flag, &target, "z3");
+            assert_ne!(out.end.tool_result, "満たす", "{:?}", out.end);
+            let hit = MemoryLimitHit {
+                detected_by: "道具",
+                limit_bytes: 7,
+            };
+            assert_eq!(out.stats.memory_limit_hit, Some(hit));
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -3,6 +3,7 @@
 //! 手法・adapter・保証・理由コードは静的な表で決める。表の正本はこのファイル。docs/design/verification-split.md の「手法の選定」節は読み方の説明。
 
 use crate::error::InputError;
+use crate::obligations::claims_proof;
 use crate::request::is_valid_id;
 use crate::schema;
 use crate::types;
@@ -227,9 +228,7 @@ pub fn is_unbounded_kind(facts: &Value) -> bool {
 pub fn selection_claims_proof(selection: &Value) -> bool {
     let chosen = &selection["chosen"];
     let guarantee_of_code = chosen["reason_code"].as_str().and_then(method_of);
-    selection
-        .get("facts")
-        .is_some_and(|f| f["certificate"] != "none" || is_unbounded_kind(f))
+    claims_proof(selection)
         || guarantee_of_code.is_some_and(|m| m.1 == GUARANTEE_UNBOUNDED)
         || chosen["guarantee"] == GUARANTEE_UNBOUNDED
 }

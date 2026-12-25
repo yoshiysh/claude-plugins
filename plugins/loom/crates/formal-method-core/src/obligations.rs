@@ -46,9 +46,9 @@ impl Obligations {
     }
 }
 
-/// モデルの性質が、無界の証明を主張するか。
-pub fn claims_proof(property: &Value) -> bool {
-    uses_certificate(property) || is_unbounded_kind(&property["facts"])
+/// モデルの性質か計画の `selection` の 1 件が、`potential` か `facts` で無界の証明を主張するか。
+pub fn claims_proof(owner: &Value) -> bool {
+    uses_certificate(owner) || is_unbounded_kind(&owner["facts"])
 }
 
 /// モデルの性質が、証明の素材を使うか。

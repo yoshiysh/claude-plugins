@@ -467,6 +467,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 規則・前提が矛盾する | 実行失敗 | `vacuous_premise` |
 | どちらかの query を z3 が決められない（直す段はモデル） | z3 の答えの判定 | `no_evidence` |
 | どちらかの query で z3 が異常終了した（直す段は実行） | 実行失敗 | `no_evidence` |
+| どちらかの query がメモリの上限を超えた（直す段は実行） | 「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」の規則 | `no_evidence`（時間の上限で止めていれば `timeout`） |
 
 - **止まる計画と直し方**:
   - 形の外の query: `rule`・`premise` に前提を、`goal` に結論の否定を書き分ける。再帰の定義は、要る展開だけを `rule` に書くか、`lean4` で示す。
@@ -504,7 +505,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
 - TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
-**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
 
 **限界**
 
