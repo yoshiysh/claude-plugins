@@ -1760,7 +1760,7 @@
           "properties": {
             "potential": { "type": "null" },
             "reason": {
-              "description": "no-candidate はこの探し方では見つからないことだけを表し、上界が偽という意味ではない。unsupported-form は対象の形の外で、z3 を起動していない",
+              "description": "no-candidate はこの探し方では見つからないことだけを表し、上界が偽という意味ではない。unsupported-form は対象の形の外か、係数が大きすぎて計算できない。z3 を起動していない",
               "enum": ["unsupported-form", "no-candidate", "time-limit", "no-answer", "tool-unavailable"]
             },
             "detail": { "description": "人向けの説明", "type": "string", "minLength": 1 }

@@ -44,7 +44,7 @@ disable-model-invocation: true
   - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
-- **ポテンシャルの候補（`smt-lib`。数量の上界を状態の列挙なしに示す）**: 候補は `find-potential` で探すか、自分で書く。どちらの候補も、初期状態・各遷移・上界で成り立つかを確かめる query（義務）を `check-model` が作る。受ける形・対象外の形・探索の理由コードと次の手・結果の読み方は [設計の「ポテンシャルの義務」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) が正本。
+- **ポテンシャルの候補（`smt-lib`。数量の上界を状態の列挙なしに示す）**: 候補は `find-potential` で探すか、自分で書く。どちらの候補も、初期状態・各遷移・上界で成り立つかを確かめる query（義務）を `check-model` が作る。受ける形・対象外の形・探索の理由コードの意味・結果の読み方は [設計の「ポテンシャルの義務」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) が正本。
   - `select-method` が `bound-needs-certificate` を返した性質は、`find-potential` で候補を探す。
     1. 下の欄を足した `state_machine` を書き、モデルの payload を `model`、示したい上界を `bound`（下の `potential.bound` と同じ形）に渡す。
     2. `potential` が返ったら、性質にそのまま写し、下のとおり `facts` を直して `select-method` を引き直す（`certificate-smt` になる）。続きは自分で書いた候補と同じ。

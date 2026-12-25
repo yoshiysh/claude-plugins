@@ -3,7 +3,7 @@
 
 use crate::adapter_z3::Z3Adapter;
 use crate::error::InputError;
-use crate::obligations::{self, StateMachine, application, parse_one};
+use crate::obligations::{self, StateMachine, application, integer, parse_one, text_of};
 use crate::process::run_process;
 use crate::sexpr::SExpr;
 use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter};
@@ -225,12 +225,7 @@ fn product(n: i128, symbol: &str) -> String {
 }
 
 fn numeral(n: i128) -> String {
-    let digits = n.unsigned_abs();
-    if n < 0 {
-        format!("(- {digits})")
-    } else {
-        digits.to_string()
-    }
+    text_of(&integer(n))
 }
 
 fn sum(terms: &[String]) -> String {

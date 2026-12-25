@@ -38,7 +38,7 @@
 | 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く（決定 2・決定 5） |
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
-| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。ソルバ実行は `formal-method-core run-checks` に一本化し、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
+| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。検査のソルバ実行は `formal-method-core run-checks` に一本化し（判定を作らない候補探しの `find-potential` は別）、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
 | D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
@@ -375,17 +375,17 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 整数だから成り立つもの（端数の切り捨てが要る） | 実数で解くため |
 | 不等式を使わないと 0 以上と示せない変数 | 0 以上であることは、`non_negative` と `guard` だけから示すため |
 
-候補が無ければ `reason` に理由が入る。
+候補が無ければ `reason` に理由が入る。理由ごとの次の手と、候補なしの性質の書き方は、[fm-model の手順](../../plugins/loom/skills/fm-model/SKILL.md#手法別formalismの拡張口) が正本。
 
-| `reason` | 意味 | 次の手 |
-|---|---|---|
-| `unsupported-form` | 受ける形の外か、係数が大きすぎて計算できない。z3 は起動していない | `detail` を読む。欄の漏れや名前の誤りなら、モデルを直して呼び直す。対象外の形なら、候補なしとして扱う |
-| `no-candidate` | この探し方では見つからない。上界が偽という意味ではない | 候補なしとして扱う |
-| `time-limit` | 時間の上限に達した | 同上 |
-| `no-answer` | z3 が答えを出さない、メモリの上限を超えた、答えを候補に直せない | 同上 |
-| `tool-unavailable` | z3 を使えない | 同上 |
+| `reason` | 意味 |
+|---|---|
+| `unsupported-form` | 受ける形の外か、係数が大きすぎて計算できない。z3 は起動していない |
+| `no-candidate` | この探し方では見つからない。上界が偽という意味ではない |
+| `time-limit` | 時間の上限に達した |
+| `no-answer` | z3 が答えを出さない、メモリの上限を超えた、答えを候補に直せない |
+| `tool-unavailable` | z3 を使えない |
 
-候補なしの性質は `facts` を変えず、`bound-needs-certificate` のまま `未実行` にする。反例にはしない。検査しない query を作らせないため、モデルの性質に `potential`・`query_ref`・`clauses`・`sanity`・`formalism` を書かない。
+候補なしの性質は `bound-needs-certificate` のまま `未実行` にし、反例にはしない。検査しない query を作らせないため、証明や query の欄も書かせない。
 
 時間の上限は 1〜60 秒で、省くと 60 秒。上限は z3 の探索に掛かり、守らなければ 2 秒の余裕の後に止める。前に行う版の確認は、別に 10 秒で打ち切る。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
 
@@ -416,6 +416,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が素材を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
   - 直し方: 計画だけを書き換えても直らないので、fm-model からやり直し、モデルの性質に `facts` を書く。数量の上界なら候補を上の形で書く。形の外とほかの素材は `lean4`、`inductive_property` は `isabelle-hol` のモデルに作り直す。
 - **残る制約**:
+  - `find-potential` は、z3 が値を返さない係数と `offset` を 0 と読む。読めない形の値が一部だけ混ざった答えもこれと区別できず、`no-answer` でなく候補として返る。誤った候補は `run-checks` が落とす。
   - モデルが出典の遷移を全て写しているか、`bound` が性質の意味と合うかは機械で決まらない。fm-review の `fidelity` が見る。
   - パラメータに対する一般性の補題（`parametric-smt-lemma`）は、query の中身を照らさない。
   - payload の最上位の `transitions` は id だけを照らす。

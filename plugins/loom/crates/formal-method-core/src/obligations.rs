@@ -122,12 +122,12 @@ fn apply(op: &str, args: impl IntoIterator<Item = SExpr>) -> SExpr {
     SExpr::List(std::iter::once(atom(op)).chain(args).collect())
 }
 
-fn integer(n: i64) -> SExpr {
+pub(crate) fn integer(n: i128) -> SExpr {
     let digits = atom(n.unsigned_abs().to_string());
     if n < 0 { apply("-", [digits]) } else { digits }
 }
 
-fn text_of(node: &SExpr) -> String {
+pub(crate) fn text_of(node: &SExpr) -> String {
     match node {
         SExpr::Atom(a) => a.clone(),
         SExpr::List(items) => {
@@ -418,7 +418,7 @@ pub fn build(payload: &Value, property: &Value) -> Result<Obligations, Vec<Strin
         .offsets
         .iter()
         .map(|o| {
-            let shifted = apply("+", [left.clone(), integer(o.offset)]);
+            let shifted = apply("+", [left.clone(), integer(i128::from(o.offset))]);
             let signs = proof
                 .non_negative
                 .iter()
