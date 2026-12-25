@@ -308,7 +308,7 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 
 ## 依頼原文の分類
 
-`init --parts <parts.json>`（Issue #415）で、依頼文の全体をまとまりに分けた分類を受ける。書き方と役割の見分け方は SKILL.md の「依頼文の分類」、意味の文は goal-core.mjs の `PART_ROLES` が持つ。渡さない run では、台帳・status・`query`・契約に分類の欄が無い。
+`init --parts <parts.json>`（Issue #415）で、依頼文の全体をまとまりに分けた分類を受ける。書き方と役割の見分け方は SKILL.md の「依頼文の分類」、役割の閉集合の正本は ledger の `REQUEST_ROLES`、意味の文は goal-core.mjs の `PART_ROLES` が持つ。渡さない run では、台帳・status・`query`・契約に分類の欄が無い。
 
 ### 機械の照合
 
@@ -335,7 +335,7 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 
 ### 指摘を採らない判断
 
-除外からの成果の `O<n>` だけが `answer --judgment` を受ける。欄は `chosen`・`rejected`・`grounds`・`assumptions`・`impact` で、loom の `--judgment` の同じ名前の欄と意味を合わせ、全て必須。
+除外からの成果の `O<n>` だけが `answer --judgment` を受ける。欄は `chosen`・`rejected`・`grounds`・`assumptions`・`impact` で、loom の `--judgment` の同じ名前の欄と意味を合わせ、全て必須。欄の正本は ledger の `GOAL_JUDGMENT_FIELDS`。
 
 - `--text` は拒む。分類が背景のままなので、照合をやり直しても同じ問いが戻る。
 - `--text` の回答（`match.answered`）の照合を待つ間は `--judgment` を拒む。やり直しで消える判断を受けないため。

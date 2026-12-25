@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, REQUEST_ROLES, readContract } from '../../ledger/scripts/api.mjs'
+import { PART_ROLES } from './goal-core.mjs'
 import { cli, fakeAgent, kindsAll, put, putInState, setup } from './test-harness.mjs'
 
 const sha = (b) => createHash('sha256').update(b).digest('hex')
@@ -532,4 +533,9 @@ test('--parts 無し: query の入力・goal.json・status の欄が今と同じ
   const st = readContract(s.state, KIND.GOAL_STATUS)
   assert.deepEqual(Object.keys(st).sort(), ['agents_total', 'calls', 'cycle', 'events', 'pending', 'questions', 'schema', 'stopped', 'unseen', 'verified_goal_version', 'verified_inputs'])
   assert.deepEqual(Object.keys(st.verified_inputs).sort(), ['constraints', 'criteria', 'decisions', 'goal', 'request', 'spec'])
+})
+
+test('PART_ROLES（goal-core.mjs）の鍵と REQUEST_ROLES（ledger の api.mjs）は同じ集合で、閉集合の 4 つ', () => {
+  assert.deepEqual(Object.keys(PART_ROLES).sort(), [...REQUEST_ROLES].sort())
+  assert.deepEqual([...REQUEST_ROLES].sort(), ['background', 'constraint', 'instruction', 'outcome'])
 })

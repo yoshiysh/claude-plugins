@@ -32,7 +32,7 @@ const EXPECTED = {
     // goal の入力の指紋と、確定した goal の引用元の変化（goal の照合と loom の報告が共有する）。
     'GOAL_INPUT_KEYS', 'snapshotFile', 'readInputs', 'goalSourceChanges',
     // 受け入れ基準の種類の閉集合（goal の references/design.md「ledger の変更」）。
-    'CRITERION_KINDS',
+    'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS',
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
     'pinSets', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。

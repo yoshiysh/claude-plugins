@@ -13,7 +13,7 @@ import {
   outsideChanges, packUnitsTo, query, readInputs, recordCall, snapshotFile, sq, submit, submitCmd, unwrap, waveProgress, workflowSource, pendingWorker,
 } from './calls.mjs'
 import {
-  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
+  advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GH_REPO_RE, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
   attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
@@ -859,7 +859,7 @@ export function numericAfterState(goal, status) {
 export {
   LedgerError, contentHash, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo, launchMismatches, unwrap, claimRow, sq, submitCmd, recordCall, closeCall,
   waveProgress, noProgress, hashFiles, outsideChanges, freshFile, snapshotFile, readInputs, workflowSource, pendingWorker,
-  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
+  canon, norm, isRel, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GH_REPO_RE, GOAL_INPUT_KEYS, TEST_DESIGN_SOURCES, UNCERTAINTY,
   advice, adviceOf, adviceProblems, attemptsAdvice, noAdvice, reworkLimitAdvice, roleAdvice,
 }
 
@@ -872,7 +872,7 @@ export const SURFACE = Object.freeze({
     'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'isPrdPlan', 'NO_FLOW', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
-    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
+    'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GH_REPO_RE', 'GOAL_INPUT_KEYS', 'UNCERTAINTY',
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',

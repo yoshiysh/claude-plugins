@@ -3,12 +3,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { CRITERION_KINDS, attemptsAdvice, canon, noAdvice, workflowSource } from '../../ledger/scripts/api.mjs'
+import { CRITERION_KINDS, GOAL_JUDGMENT_FIELDS, REQUEST_ROLES, attemptsAdvice, canon, noAdvice, workflowSource } from '../../ledger/scripts/api.mjs'
 
 // 照合の正本は Workflow source の <checks> 区間の 1 か所で、ここはそれを読み込んで使う（写しを持たない）。置き場は公開の前後で変わるので workflowSource で探す。
 const SRC = readFileSync(workflowSource('goal-run.js', import.meta.url), 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { norm, parseCited, citeSources, CITE_MIN, CITE_RULE, citeProblem, checkCited, checkGoalMap, goalGaps, readGoalFiles, OUTCOMES_SCHEMA, shapeProblems }`)()
+return { isStr, norm, parseCited, citeSources, CITE_MIN, CITE_RULE, citeProblem, checkCited, checkGoalMap, goalGaps, readGoalFiles, OUTCOMES_SCHEMA, shapeProblems }`)()
 
 export const sha = (s) => createHash('sha256').update(s).digest('hex')
 
@@ -41,17 +41,16 @@ export const allIds = (items) => [...items.goal, ...items.criteria, ...items.con
 export const sourcesOf = (texts, parts) => C.citeSources({ request: texts.request, ...(texts.decisions != null ? { decisions: texts.decisions } : {}), ...(texts.spec != null ? { spec: texts.spec } : {}) }, parts)
 
 // ---------------- 依頼原文の分類（references/design.md「依頼原文の分類」） ----------------
-// まとまりの役割の閉集合と意味の文（照合役の手がかり。query の role_meanings で渡す）。
+// まとまりの役割の名前と意味の文（照合役の手がかり。query の role_meanings で渡す）。役割の閉集合の正本は ledger の REQUEST_ROLES。
 export const PART_ROLES = Object.freeze({
   outcome: { name: '成果', means: '作業の後に実現していることを求める' },
   constraint: { name: '制約', means: '成果を実現するときに守る条件を求める' },
   background: { name: '背景', means: '判断の文脈（現状・理由・経緯）を述べるだけで、何も求めない' },
   instruction: { name: '実行指示', means: '今回の作業の進め方・経路・範囲を指示する。作業の後に残る結果は求めない' },
 })
-export const roleMeanings = () => Object.entries(PART_ROLES).map(([role, { means }]) => ({ role, means }))
+export const roleMeanings = () => REQUEST_ROLES.map((role) => ({ role, means: PART_ROLES[role].means }))
 const REQUIRED_ROLES = ['outcome', 'constraint']
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
-const filled = (v) => typeof v === 'string' && v.trim().length > 0
 const unknownKeys = (v, keys) => Object.keys(v).filter((k) => !keys.includes(k))
 
 // parts.json の形を照らし、original（依頼文のファイルの文字列）を先頭から走査して位置を付ける。まとまりの外に残る空白でない文字は抜け。
@@ -65,8 +64,8 @@ export function parseParts(raw, original) {
     const id = `P${i + 1}`
     if (!isObj(p)) { shape.push(`${id} が { role, quote } の object でない`); return }
     for (const k of unknownKeys(p, ['role', 'quote'])) shape.push(`${id} に知らない欄: ${k}`)
-    if (typeof p.role !== 'string' || !Object.hasOwn(PART_ROLES, p.role)) shape.push(`${id} の role が ${Object.keys(PART_ROLES).join('・')} のどれでもない: ${JSON.stringify(p.role)}`)
-    if (!filled(p.quote)) shape.push(`${id} の quote が空でない文字列でない`)
+    if (!REQUEST_ROLES.includes(p.role)) shape.push(`${id} の role が ${REQUEST_ROLES.join('・')} のどれでもない: ${JSON.stringify(p.role)}`)
+    if (!C.isStr(p.quote)) shape.push(`${id} の quote が空でない文字列でない`)
   })
   if (shape.length) return refuse(...shape)
 
@@ -141,17 +140,16 @@ export function excludedParts({ quotes }, locate) {
 // 台帳から partLocator を作る。分類の無い goal ではどのまとまりも返さない。
 export const locatorOf = (L) => (L.parts ? partLocator(L.texts.original, L.parts) : () => [])
 
-const JUDGMENT_TEXTS = ['chosen', 'impact']
-const JUDGMENT_LISTS = ['rejected', 'grounds', 'assumptions']
-// --judgment の形。{ judgment, problems } を返す。
+const judgmentNames = (kind) => Object.keys(GOAL_JUDGMENT_FIELDS).filter((k) => GOAL_JUDGMENT_FIELDS[k] === kind)
+// --judgment の形（欄の正本は ledger の GOAL_JUDGMENT_FIELDS）。{ judgment, problems } を返す。
 export function parseJudgment(raw) {
   let v
   try { v = JSON.parse(raw) } catch (e) { return { judgment: null, problems: [`--judgment を JSON として読めない: ${e.message}`] } }
   if (!isObj(v)) return { judgment: null, problems: ['--judgment が object でない'] }
   const problems = [
-    ...unknownKeys(v, [...JUDGMENT_TEXTS, ...JUDGMENT_LISTS]).map((k) => `--judgment に知らない欄: ${k}`),
-    ...JUDGMENT_TEXTS.filter((k) => !filled(v[k])).map((k) => `--judgment の ${k} が空でない文字列でない`),
-    ...JUDGMENT_LISTS.filter((k) => !Array.isArray(v[k]) || !v[k].length || !v[k].every(filled)).map((k) => `--judgment の ${k} が空でない文字列の 1 件以上の配列でない`),
+    ...unknownKeys(v, Object.keys(GOAL_JUDGMENT_FIELDS)).map((k) => `--judgment に知らない欄: ${k}`),
+    ...judgmentNames('text').filter((k) => !C.isStr(v[k])).map((k) => `--judgment の ${k} が空でない文字列でない`),
+    ...judgmentNames('list').filter((k) => !Array.isArray(v[k]) || !v[k].length || !v[k].every(C.isStr)).map((k) => `--judgment の ${k} が空でない文字列の 1 件以上の配列でない`),
   ]
   return { judgment: v, problems }
 }

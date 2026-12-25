@@ -166,6 +166,10 @@ export const GOAL_SCHEMA = obj({
   version: text,
   unmet: list(obj({ id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES })),
 })
+// 依頼原文のまとまりの役割の閉集合。役割の意味の文は goal のもので、ここは持たない。
+export const REQUEST_ROLES = Object.freeze(['outcome', 'constraint', 'background', 'instruction'])
+// 照合役の指摘を採らないと決めた判断の欄の閉集合。text は空でない文字列、list は空でない文字列の配列。
+export const GOAL_JUDGMENT_FIELDS = Object.freeze({ chosen: 'text', rejected: 'list', grounds: 'list', assumptions: 'list', impact: 'text' })
 // 依頼原文と、まとまりごとの範囲・役割（goal の --parts）。judged は、照合役の指摘を採らないと決めた判断。
 const PART_ID = { type: 'string', pattern: /^P[1-9]\d*$/ }
 const GOAL_REQUEST_SCHEMA = obj({
@@ -173,10 +177,10 @@ const GOAL_REQUEST_SCHEMA = obj({
   goal_version: text,
   text,
   sha: { type: 'string', pattern: /^[0-9a-f]{64}$/ },
-  parts: list(obj({ id: PART_ID, role: { type: 'string', enum: ['outcome', 'constraint', 'background', 'instruction'] }, start: int0, end: int0, quote: text })),
+  parts: list(obj({ id: PART_ID, role: { type: 'string', enum: [...REQUEST_ROLES] }, start: int0, end: int0, quote: text })),
   judged: list(obj({
     id: { type: 'string', pattern: /^O\d+$/ }, outcome: text, quotes: QUOTES, parts: list(PART_ID),
-    judgment: obj({ chosen: text, rejected: list(text), grounds: list(text), assumptions: list(text), impact: text }),
+    judgment: obj(Object.fromEntries(Object.entries(GOAL_JUDGMENT_FIELDS).map(([name, kind]) => [name, kind === 'list' ? list(text) : text]))),
   })),
 })
 
