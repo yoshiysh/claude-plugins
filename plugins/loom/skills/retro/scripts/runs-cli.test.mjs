@@ -460,7 +460,7 @@ test('supported で確認が agree の判定だけを原因にし、基にした
   assert.equal(reasonOf('I8'), '試行の上限に達した')
 })
 
-test('改善案は層の順に並べ、合わない提案は提案だけを理由つきで落として原因は残す', (t) => {
+test('改善案は層の順に並べ、安い信号は深掘りが要ったときだけ載せ、合わない提案は提案だけを理由つきで落として原因は残す', (t) => {
   const w = world(t)
   failing(w)
   const p = (level, extra = {}) => ({ level, proposal: `${level} で止める`, evidence_event: null, ...(level === 'structure' ? {} : { why_not_higher: '上の層では止められない' }), ...extra })
@@ -469,7 +469,7 @@ test('改善案は層の順に並べ、合わない提案は提案だけを理�
     const e = q.facts[0].id
     const at = (x) => ({ ...x, evidence_event: x.evidence_event ?? e })
     return [
-      ...good.map((level, i) => judgment(`G${i}`, [e], { prevention: at(p(level)) })),
+      ...good.map((level, i) => judgment(`G${i}`, [e], { prevention: at(p(level, { deep_dig: i === 0, cheap_signal: '警告の数' })) })),
       judgment('B1', [e], { prevention: at(p('doc', { evidence_event: '問いに無い出来事' })) }),
       judgment('B2', [e], { prevention: at(p('lint', { why_not_higher: null })) }),
       judgment('B3', [e], { prevention: at(p('structure', { deep_dig: true })) }),
@@ -480,6 +480,7 @@ test('改善案は層の順に並べ、合わない提案は提案だけを理�
   const causeOf = (id) => report.causes.find((c) => c.summary === `${id} の原因の本文`).id
   assert.equal(report.causes.length, good.length + 4)
   assert.deepEqual(report.improvements.map((x) => [x.level, x.proposal, x.cause, x.evidence_event]), PREVENT_LEVELS.map((l) => [l, `${l} で止める`, causeOf(`G${good.indexOf(l)}`), report.events[0].id]))
+  assert.deepEqual(report.improvements.map((x) => x.cheap_signal), PREVENT_LEVELS.map((l) => (l === good[0] ? '警告の数' : null)))
   assert.deepEqual(report.rejected_improvements.map((x) => x.cause).sort(), ['B1', 'B2', 'B3'].map(causeOf).sort())
   assert.ok(report.rejected_improvements.every((x) => [x.reasons].flat().length > 0 && [x.reasons].flat().every(Boolean)))
 })

@@ -496,7 +496,7 @@ triage・settle・flow・draft・probe・test・design・implement の検査と�
 
 **指摘の鍵。** `<stage>/<ファイル名から .json を除いたもの>#<id>`（`findingKey(stage, file, id)`。例 `spec/findings-1-1-2-4-llm#F3`）。
 
-`AUDIT_STATUS` の指摘は拡げない（書き手が複数で、INV-2 により 1 つの置き場には持ち主しか書けない。`findings.confirmed[].layer` は旧い 5 層で、今の読み手がその形で読む）。
+`AUDIT_STATUS` の指摘は拡げない（書き手が複数で、INV-2 により 1 つの置き場には持ち主しか書けない）。
 
 ### todo の契約
 

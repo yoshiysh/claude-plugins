@@ -501,7 +501,7 @@ function cmdRework(o) {
   return H.withLock(() => {
     const st = statusOf(o)
     if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
-    // 差し戻しは監査の後（retro の行き先）だけに受ける（tests/formal/prd-spec-split の Draft は phase "audit" に進み、rework は retro の後）。
+    // 差し戻しは監査の後（phase "audit"）だけに受ける。
     // 複数の単位は 1 回の rework に --unit の繰り返しか --file で渡す。
     if (st.phase !== 'audit') throw fail(`差し戻しを受ける段でない（phase: ${st.phase}。書いている途中）`)
     const up = upstream(state)
