@@ -16,7 +16,7 @@ jobs:
       ${{ github.event.pull_request.draft == false &&
           github.event.sender.type == 'User' &&
           github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: yoshiysh/github-workflows/.github/workflows/claude-review.yml@9301348c26af5e1f119ff0e83f7b2707e8416c02 # main
+    uses: yoshiysh/github-workflows/.github/workflows/claude-review.yml@284fe6e18de5e3dbf48a2d8e0304080c5ef8dade # main
     with:
       runs-on: '"ubuntu-latest"'
       doc-domains: '["developers.openai.com","learn.chatgpt.com","docs.python.org","nodejs.org"]'
