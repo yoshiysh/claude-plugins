@@ -106,6 +106,7 @@ test('引用の規則の値: CITE_MIN は 12 で、CITE_RULE は CITE_MIN から
   assert.equal(C.CITE_MIN, 12)
   assert.match(C.CITE_RULE, /12 字以上/)
   assert.match(C.CITE_RULE, /決定の記録の 1 行/)
+  assert.match(C.CITE_RULE, /まとまり 1 つの全体も 1 件/)
 })
 
 // ---------------- 受け入れ基準の欄（design.md「受け入れ基準の種類」の「書き方と照合の置き場」「負例のテスト」の goalmap.test.mjs の行） ----------------

@@ -14,7 +14,7 @@ import { MAX_REORDERS_PER_MEANS } from '../plugins/loom/skills/loom/scripts/play
 import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
@@ -50,7 +50,7 @@ function setup(t, { skips = ['prd', 'spec'] } = {}) {
   writeFileSync(s.files.test, 'import assert from "node:assert/strict"\nassert.equal(add(1, 2), 3)\n')
   writeFileSync(s.files.impl, 'export const add = (a, b) => a + b\n')
   const init = run([
-    'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     '--layer-files', JSON.stringify(Object.fromEntries(Object.entries(s.files).map(([k, f]) => [k, [f]]))),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -64,6 +64,7 @@ function setup(t, { skips = ['prd', 'spec'] } = {}) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
   putTestDesign(s.state)
   const exp = run(['expand-todo', '--state', s.state, ...skips.flatMap((x) => ['--skip', `${x}:既存を使う`])])
   assert.equal(exp.code, 0, JSON.stringify(exp))

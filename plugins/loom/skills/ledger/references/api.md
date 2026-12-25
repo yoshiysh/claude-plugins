@@ -171,6 +171,8 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
 | `canon`・`norm`・`isRel`（repo からの相対 path の形）・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE`・`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` | `canon.mjs` の `<ledger-checks>` の値の再 export |
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
+| `REQUEST_ROLES` | 依頼原文のまとまりの役割の閉集合（`outcome`・`constraint`・`background`・`instruction`）。`request.json` の `role` もここから作る。意味の文は持たない（goal の `goal-core.mjs` の `PART_ROLES`） |
+| `GOAL_JUDGMENT_FIELDS` | goal の `answer --judgment` の欄の閉集合。欄の名前から形（`text` は空でない文字列、`list` は空でない文字列の配列）への object。`request.json` の `judgment` もここから作る |
 | `UNCERTAINTY` | 単位の不確かさの段の閉集合（高い方から `['high', 'medium', 'low']`）。`DESIGN_SCHEMA.units[].uncertainty` の `enum` で、design の `checkArch` の入力と implement の並び（`implOrder`）が同じ配列を読む。意味の文は design のもの（#331） |
 | `GH_REPO_RE` | GitHub の repo の `<owner>/<name>` の形の正規表現。`ISSUE_SCHEMA.repo`、issue の `--repo`、loom の plan の `--issue-repo` がこの 1 つで照らす（S12 の 4） |
 | `STAGE_IDS`・`STAGE_RANK`・`LAYER_IDS`・`LAYER_STAGE`・`STAGE_LAYERS`・`FINDING_SEVERITIES`・`TODO_STATES`・`LOOM_CHECKS`・`VERIFY_CHECKS` | 段・段の順・層・指摘の重さ・todo の状態・指摘の check の名前の語彙（下の「段・層・todo・指摘（P1）」の「語彙」） |
@@ -301,8 +303,9 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `KIND` | 置き場 | スキーマ |
 |---|---|---|
 | `GOAL` | `out/goal/goal.json` | 下の goal の契約 |
+| `GOAL_REQUEST` | `out/goal/request.json` | `GOAL_REQUEST_SCHEMA`（依頼原文 `text`・`sha`、まとまりの分類 `parts`、照合役の指摘を採らない判断 `judged`、拠った `goal_version`。`--parts` を渡した goal だけが書く。欄の意味は goal の [references/design.md](../../goal/references/design.md#依頼原文の分類)） |
 | `LOOM_STATUS` | `out/loom/status.json` | `LOOM_STATUS_SCHEMA`（`mode` か `playbook` のちょうど一方・`cycle_limit`・`skills`・`skipped_stages`（playbook のときの外した段）・`unverified`・`notes`。S9 で登録。実験で決めた問いの `experiments`（任意。`{ id, question, answer, observed, evidence }`）を #330 で足す。#334 が機械で読む。停止しているときだけ報告 `report`（任意。形は `REPORT_SCHEMA`。loom の [references/design.md](../../loom/references/design.md#報告の形334)）を持つ） |
-| `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、確定した goal の 2 欄を加える。Lean で照合済みの契約版 `verified_goal_version` と、確定した時点の入力の指紋 `verified_inputs`（`GOAL_INPUT_KEYS` の各欄が `{ path, sha }` か null。`request` は null を受けない）。2 欄は両方あるか両方無いかで、片方だけの status はスキーマが拒む。読み手は `goalSourceChanges` で今の入力と比べる |
+| `GOAL_STATUS` | `out/goal/status.json` | 共通の status に、確定した goal の 2 欄を加える。Lean で照合済みの契約版 `verified_goal_version` と、確定した時点の入力の指紋 `verified_inputs`（`GOAL_INPUT_KEYS` の各欄が `{ path, sha }` か null。`request` は null を受けない。分類を渡した goal だけが任意の欄 `parts` を足す）。2 欄は両方あるか両方無いかで、片方だけの status はスキーマが拒む。読み手は `goalSourceChanges` で今の入力と比べる |
 | `DESIGN_STATUS` | `out/design/status.json` | `DESIGN_STATUS_SCHEMA`（共通の status に、実験で決まる問いの `experiments`（`{ id, question, observation, outcomes }`）と `experiment_answers`（`{ id, question, answer, observed, evidence }`）を任意で足す。#330） |
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（設計の出どころ `design_from` と、単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
