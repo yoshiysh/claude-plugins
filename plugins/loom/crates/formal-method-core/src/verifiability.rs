@@ -6,7 +6,7 @@ use crate::contract::{contract_def_name, contract_rel_path, validate_against_def
 use crate::error::InputError;
 use crate::methods::{method_of, reason_for};
 use crate::request::parse_span;
-use crate::run_checks::{EvaluatedCheck, Models, read_json_file};
+use crate::run_checks::{EvaluatedCheck, MODEL_CHECK_KINDS, Models, read_json_file};
 use crate::schema;
 use crate::types::{self, SourceRef};
 use crate::verdict::PropertyFacts;
@@ -345,14 +345,26 @@ pub(crate) fn require_verifiable_plan(
     let inventory = Inventory::load(state_dir)?;
     let defects = defects(&inventory, &load_contract(state_dir, "manifest")?);
     let mut checked = BTreeSet::new();
-    let mut unnamed = Vec::new();
+    let mut named_targets = BTreeSet::new();
+    let mut unresolved = Vec::new();
     for EvaluatedCheck { item, .. } in checks {
         let ids = models.checked_properties(item);
         if ids.is_empty() {
-            unnamed.push(item.id.as_str());
+            unresolved.push(item);
+        } else {
+            named_targets.insert(&item.target_id);
         }
         checked.extend(ids);
     }
+    // モデルの性質は値を省けるので、sanity と変異は、同じ対象の検査が性質を名指ししていれば足りる
+    let unnamed: Vec<&str> = unresolved
+        .iter()
+        .filter(|item| {
+            MODEL_CHECK_KINDS.contains(&item.kind.as_str())
+                || !named_targets.contains(&item.target_id)
+        })
+        .map(|item| item.id.as_str())
+        .collect();
     let named = |matches: &dyn Fn(&str) -> bool| -> String {
         let ids: Vec<&str> = checked.iter().copied().filter(|id| matches(id)).collect();
         ids.join(", ")

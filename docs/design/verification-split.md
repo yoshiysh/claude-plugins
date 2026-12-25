@@ -39,7 +39,7 @@
 | 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く（決定 2・決定 5） |
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
-| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。ソルバ実行は `formal-method-core run-checks` に一本化し、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
+| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。検査のソルバ実行は `formal-method-core run-checks` に一本化し（判定を作らない候補探しの `find-potential` は別）、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
 | D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
@@ -115,7 +115,7 @@ flowchart TD
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `check-verifiability`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `check-verifiability`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
@@ -346,7 +346,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### ポテンシャルの義務（#477）
 
-数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は役が書く。候補や係数の探索はしない。
+数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は、`find-potential` で探すか、役が書く。どちらの候補も同じ義務で確かめる。
 
 状態ごとの不変条件は、候補 `(<= L R)` にその状態の `offset` を足した `L + offset <= R` と、`non_negative` の変数が 0 以上であることの連言である。義務は次の 3 種類で、1 つの query にまとめて流し、`unsat` なら全て成り立つ。義務ごとに検査を分けると、計画から 1 つ抜けても残りの成功だけで `検証済み` になりうるためである。
 
@@ -363,6 +363,40 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 変数どうしの積（値の決まらない定数を係数にする場合を含む）、`div`・`mod`、`or`・`not`・`ite`・`let`、配列・集合 | 義務を整数の線形の比較に限るため。`smt_expressible` を `false` にして `lean4` で示す |
 | 2 本以上の不等式が要る候補（`non_negative` で足りるものを除く） | 候補は 1 本だけ受ける。同じく `lean4` で示す |
 | `interval_composition`・`inductive_invariant`・`ranking` | 義務を機械で作れず、query が証明になっているかを照らせない。`lean4` で示し、証明は Lean が検査する |
+
+**候補の探索（`find-potential`）**: `select-method` が `bound-needs-certificate` を返した性質について、fm-model がモデルと上界を渡して呼ぶ。入力も結果の書き先も fm-model のモデルであり、後の段で呼ぶと確定した契約を書き換えることになるためである。返すのは候補か、候補が無い理由だけで、合否は決めない。候補が誤っていても、`run-checks` が `proof_failed` にする。
+
+係数・状態ごとの `offset`・0 以上と主張する変数を未知数にし、3 種類の義務が成り立つ条件を実数の線形の式で書いて、z3 に 1 回で解かせる。答えの分数は、分母を払って整数にする。義務の前提に置く不変条件の不等式は、使わないか、そのまま 1 回使うかに限る。何倍して使うかも未知数にすると、係数との積になり線形でなくなるためである。
+
+受ける形は上と同じ（候補の欄は要らない）。次のものは、受ける形でも見つからない。候補を役が書けば、確かめることはできる。
+
+| 見つからないもの | 理由 |
+|---|---|
+| 不変条件の不等式を、1 倍でない正の倍率で使うもの（値を倍にする更新など） | 上の限定のため |
+| 整数だから成り立つもの（端数の切り捨てが要る） | 実数で解くため |
+| 不等式を使わないと 0 以上と示せない変数 | 0 以上であることは、`non_negative` と `guard` だけから示すため |
+
+候補が無ければ `reason` に理由が入る。理由ごとの次の手と、候補なしの性質の書き方は、[fm-model の手順](../../plugins/loom/skills/fm-model/SKILL.md#手法別formalismの拡張口) が正本。
+
+| `reason` | 意味 |
+|---|---|
+| `unsupported-form` | 受ける形の外か、係数が大きすぎて計算できない。z3 は起動していない |
+| `no-candidate` | この探し方では見つからない。上界が偽という意味ではない |
+| `time-limit` | 時間の上限に達した |
+| `no-answer` | z3 が答えを出さない、メモリの上限を超えた、答えを候補に直せない |
+| `tool-unavailable` | z3 を使えない |
+
+候補なしの性質は `bound-needs-certificate` のまま `未実行` にし、反例にはしない。検査しない query を作らせないため、証明や query の欄も書かせない。
+
+時間の上限は 1〜60 秒で、省くと 60 秒。上限は z3 の探索に掛かり、守らなければ 2 秒の余裕の後に止める。前に行う版の確認は、別に 10 秒で打ち切る。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
+
+| 変数／遷移 | 探索の時間 |
+|---|---|
+| 7／5 | 0.2 秒 |
+| 12／10 | 0.2 秒 |
+| 22／20 | 0.2 秒 |
+| 22／100 | 0.3 秒 |
+| 44／200 | 0.8 秒。上界の係数を 1 小さくすると、60 秒で時間切れ |
 
 **実行と結果**: `run-checks` は流す前に、いまのモデルから query を作り直して照らす。`unsat` なら続けて、義務ごとに前提が成り立ちうることを確かめる。前提が矛盾する義務は、何も示さずに通るためである。検査の `tool_time_limit_seconds` は、この確かめも含めた合計に使うので、要る時間は義務の数に比例する（値の決め方は fm-plan が持つ）。
 
@@ -383,6 +417,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が素材を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
   - 直し方: 計画だけを書き換えても直らないので、fm-model からやり直し、モデルの性質に `facts` を書く。数量の上界なら候補を上の形で書く。形の外とほかの素材は `lean4`、`inductive_property` は `isabelle-hol` のモデルに作り直す。
 - **残る制約**:
+  - `find-potential` は、z3 が値を返さない係数と `offset` を 0 と読む。読めない形の値が一部だけ混ざった答えもこれと区別できず、`no-answer` でなく候補として返る。誤った候補は `run-checks` が落とす。
   - モデルが出典の遷移を全て写しているか、`bound` が性質の意味と合うかは機械で決まらない。fm-review の `fidelity` が見る。
   - パラメータに対する一般性の補題（`parametric-smt-lemma`）は、query の中身を照らさない。
   - payload の最上位の `transitions` は id だけを照らす。
@@ -456,7 +491,7 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 - 扱いが `blocked` の妨げを 1 つでも持つ性質だけを止める。分割や手法の選び方で扱える性質は進める。
 - `state_space_bound_missing` は、性質の事実を手法の表（`methods.rs`）に当て、表が手法を返すのに `blocked` にした診断と、返さないのに `method` とした診断を欠陥にする。大きさが `unknown` の安全性は範囲を限って検査できるので止まらず、箇所と改善案だけが残る。
 - `run-checks` は、計画に止めた性質があれば、検証器を準備せず記録も消さずに拒む。`only_check_ids` で絞っても計画の全体を見る。inventory の無い、計画だけの単独実行では照らさない。
-- どの性質の検査かは、計画の `inventory_property_ids` と、対象のモデルの性質の値の両方で見る。sanity と変異も同じで、どちらからも引けない検査がある計画は拒む。計画の値だけを見ると、書き漏れた検査が検証器まで進む。
+- どの性質の検査かは、計画の `inventory_property_ids` と、対象のモデルの性質の値の両方で見る。sanity と変異は対象のモデルの性質の値か、同じ対象の検査の値で見る。どこからも引けない検査がある計画は拒む。計画の値だけを見ると、書き漏れた検査が検証器まで進む。
 - inventory があれば、`run-checks` は、診断に欠陥がある（`check-verifiability` の `defects` が空でない）とき、inventory に無い性質を検査する計画、診断の項目が無い性質を検査する計画も拒む。診断を飛ばしたまま検証器へ進むと、見落とした妨げが成功に見える。
 - `aggregate` は、止めた性質を入力の値によらず成功にしない。検査の判定に成功でないものがあればそれを残し、検査が無く適した手法も無い性質は `未実行`、ほかは `未確認` にする。渡されなかった性質も `未確認` で足す。ただし、対応表の行が全て `範囲外` の性質は、止めておらず、前の run で形式化していなければ足さない。`範囲外` はモデル化の役が書く値なので、前の run で形式化した性質まで除くと、直す代わりに外した性質が完了に見える。形式化の可否は inventory を正本とし、inventory で形式化できる性質は、入力が形式化しないとしても `別手段で確認済み` にしない。
 - `aggregate` は、inventory か manifest を照らせないか、診断に欠陥があれば、検査の判定の有無によらず `停止` にする。

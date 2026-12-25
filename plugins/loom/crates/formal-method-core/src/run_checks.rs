@@ -44,7 +44,7 @@ const DEFAULT_TOOL_TIME_LIMIT_S: u64 = 30;
 const REPORT_RESERVE_MS: u64 = 60_000;
 
 /// `-model` 付きで実行し、反例時に証人抽出・再実行を行う検査種別（`schemas.mjs` の `MODEL_CHECK_KINDS` 正本）。
-const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
+pub(crate) const MODEL_CHECK_KINDS: [&str; 2] = ["property", "composition"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

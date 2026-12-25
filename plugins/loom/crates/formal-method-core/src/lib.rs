@@ -46,6 +46,7 @@ mod omission_candidates;
 mod partition_assemble;
 mod partition_models;
 mod plan_skeleton;
+mod potential_search;
 mod review_tally;
 mod state_estimate;
 mod verifiability;
@@ -54,7 +55,7 @@ use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 25] = [
+pub const SUBCOMMANDS: [&str; 26] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -80,6 +81,7 @@ pub const SUBCOMMANDS: [&str; 25] = [
     "run-checks",
     "select-method",
     "probe-tools",
+    "find-potential",
 ];
 
 type Handler = fn(Value) -> Result<Value, InputError>;
@@ -121,6 +123,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "run-checks" => run_checks::run_checks,
         "select-method" => methods::run_select_method,
         "probe-tools" => tools::run_probe_tools,
+        "find-potential" => potential_search::run,
         _ => return Err(unknown_subcommand(subcommand)),
     };
     Ok(run)
