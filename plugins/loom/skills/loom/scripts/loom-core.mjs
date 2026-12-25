@@ -46,7 +46,7 @@ export function newLedger({
     layer_files: { ...layerFiles },
     stage_artifacts: {},
     stage_rules: {},
-    answers: [], // [{ id, text, dismiss }]
+    answers: [], // [{ id, text }]
     notes: [],
   }
 }

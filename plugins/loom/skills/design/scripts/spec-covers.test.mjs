@@ -1,5 +1,5 @@
 // 仕様の ID を受け持つ run（init --spec。loom-playbook の変わるもの 17）: 単位の covers は仕様の ID、ケースはテストの設計へ移る。
-// 旧 mode（--spec 無し）の振る舞いは flow.test.mjs が固定する。
+// --spec 無しの振る舞いは flow.test.mjs が固定する。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'

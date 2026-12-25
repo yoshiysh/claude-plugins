@@ -346,7 +346,7 @@ test('#341 C: 本物の段の data と loom の next が返しうる skill の�
   const rows = new Set([...t.rows.map((c) => nameCell(c[0])), ...indexRows(PLUGIN).map((r) => r.name)])
   const manual = readFileSync(path.join(PLUGIN, 'skills', 'loom', 'references', 'create.md'), 'utf8')
   const values = decideSkills(PLUGIN)
-  assert.ok(values.length >= 6, `skill の値を拾えた: ${values}`)
+  for (const v of ['goal', 'draft', 'triage']) assert.ok(values.includes(v), `skill の値を拾えた: ${values}`)
   for (const v of values) assert.ok(rows.has(v) || new RegExp(`\\b${v}\\b`).test(manual), `loom が返す skill: '${v}' の呼び方が router に無い`)
 })
 
@@ -415,7 +415,7 @@ for (const [what, check, mutate, expected] of C_NEGATIVES) {
   })
 }
 
-// ---------- D. 入口の description と参照 ----------
+// ---------- E. 入口の description と参照 ----------
 
 test('#341 E: router の description が 1,024 字以内で 対象外: を持つ', () => {
   const ps = checkRouterDescription(PLUGIN)

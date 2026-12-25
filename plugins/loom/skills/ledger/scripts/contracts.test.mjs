@@ -275,10 +275,18 @@ for (const [name, make] of Object.entries(LOOM_STATUSES)) {
   })
 }
 
-test('LOOM_STATUS は知らない欄（skipped_audits）を拒む', (t) => {
-  const { as } = setup(t)
-  assert.throws(() => as('loom').writeContract('status.json', validStatus({ ...loomFields, playbook: 'create', cycle_limit: 2, skipped_audits: [] })), isLE)
-})
+const BAD_LOOM_STATUSES = {
+  '知らない欄（skipped_audits）': { playbook: 'create', skipped_audits: [] },
+  'mode と playbook の両方なし': {},
+  'mode と playbook の両方が null': { mode: null, playbook: null },
+  'mode と playbook の両方あり': { mode: 'create', playbook: 'create' },
+}
+for (const [name, fields] of Object.entries(BAD_LOOM_STATUSES)) {
+  test(`LOOM_STATUS は${name}を拒む`, (t) => {
+    const { as } = setup(t)
+    assert.throws(() => as('loom').writeContract('status.json', validStatus({ ...loomFields, ...fields })), isLE)
+  })
+}
 
 test('JSON として読めない契約ファイルを readContract は LedgerError で拒む', (t) => {
   const { state } = setup(t)

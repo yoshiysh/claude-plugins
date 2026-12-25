@@ -592,24 +592,27 @@ export const REPORT_SCHEMA = obj({
   review: REPORT_REVIEW,
 }, ['review'])
 
-export const LOOM_STATUS_SCHEMA = statusSchema({
-  // mode と cycle_limit は、過去の run の status を読むためだけに受ける（今の loom は書かない）。
-  mode: orNull({ type: 'string', enum: ['create', 'update', 'review'] }),
-  playbook: orNull(text),
-  cycle_limit: { type: 'int', min: 1 },
-  skills: list(obj({
-    name: text,
-    status_path: text,
-    stop: orNull({ type: 'string', enum: [...STOP_KINDS] }),
-  })),
-  skipped_stages: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, reason: text })),
-  unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
-  notes: list(str),
-  // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
-  experiments: list(EXPERIMENT_ANSWER),
-  // 停止しているときの報告（組み立ては loom の scripts。#334）。
-  report: REPORT_SCHEMA,
-}, ['mode', 'playbook', 'cycle_limit', 'skipped_stages', 'experiments', 'report'])
+export const LOOM_STATUS_SCHEMA = {
+  ...statusSchema({
+    // mode と cycle_limit は、過去の run の status を読むためだけに受ける（今の loom は書かない）。
+    mode: orNull({ type: 'string', enum: ['create', 'update', 'review'] }),
+    playbook: orNull(text),
+    cycle_limit: { type: 'int', min: 1 },
+    skills: list(obj({
+      name: text,
+      status_path: text,
+      stop: orNull({ type: 'string', enum: [...STOP_KINDS] }),
+    })),
+    skipped_stages: list(obj({ stage: { type: 'string', enum: [...STAGE_IDS] }, reason: text })),
+    unverified: list(obj({ id: text, phase: text, claim: str, evidence_level: EVIDENCE_LEVEL })),
+    notes: list(str),
+    // 実験で決めた問い（design の status の experiment_answers の写し。#334 が報告の項として読む）。
+    experiments: list(EXPERIMENT_ANSWER),
+    // 停止しているときの報告（組み立ては loom の scripts。#334）。
+    report: REPORT_SCHEMA,
+  }, ['mode', 'playbook', 'cycle_limit', 'skipped_stages', 'experiments', 'report']),
+  refine: (d) => ((typeof d.mode === 'string') === (typeof d.playbook === 'string') ? ['mode と playbook のちょうど一方を持つこと'] : []),
+}
 
 const HASH16 = { type: 'string', pattern: /^[0-9a-f]{16}$/ }
 

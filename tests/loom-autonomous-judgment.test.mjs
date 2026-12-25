@@ -382,7 +382,7 @@ test('#453-J2: 訂正の返り値は ok・id・run_id・reopened だけで、回
   const c = run(['correct', '--state', s.state, '--id', 'J:error', '--text', text])
   assert.deepEqual(c, { code: 0, output: { ok: true, id: 'J:error', run_id, reopened: [] } })
   const L = ledgerOf(s)
-  assert.deepEqual(L.answers, [{ id: 'J:error', text, dismiss: false }])
+  assert.deepEqual(L.answers, [{ id: 'J:error', text }])
   assert.deepEqual(L.judgments.map((x) => [x.corrected, x.conditional]), [[text, false]])
   const head = 'correct J:error: '
   assert.deepEqual(readLog(s.state).slice(logged).map((l) => [l.kind, l.decision]), [['answer', `${head}${'あ'.repeat(199 - head.length)}…`]])

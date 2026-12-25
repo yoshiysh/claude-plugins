@@ -826,7 +826,7 @@ export function unitRepros(goal, unit) {
 // 数値の基準の共有の判定（#329。verify の references/design.md「数値の判定（#329）」）。引数だけを読み、投げない。
 const numericRows = (status) => listOf(status && status.numeric).filter((r) => r && typeof r === 'object')
 export const numericIds = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'numeric').map((c) => c.id)
-// 失敗: 閾値を満たさないか、基準側より悪化した。loom の関門・numericAfterState・verify の出来事が同じ式を使う。
+// 失敗: 閾値を満たさないか、基準側より悪化した。numericAfterState と verify が同じ式を使う。
 export const numericFailed = (row) => !!row && (row.threshold === 'failed' || row.verdict === 'regressed')
 // --measure の goal に依らない形の検査（loom の init と verify の parseMeasure が共有する）。problems を返す。
 export const NUMERIC_MIN_RUNS = 5

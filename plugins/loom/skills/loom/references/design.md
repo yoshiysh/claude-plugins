@@ -317,7 +317,7 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 |---|---|
 | frontmatter | `name: router`、description（下の条件）。`disable-model-invocation`・`user-invocable`・`allowed-tools` は置かない |
 | 手順の頭 | 求める成果が、作業の計画か、作業を分けた Issue だけの依頼には、最初に、その流れが無いことと `goal`・`design` を単体で使えることを返す。ほかは依頼を通しか単体に振り分ける。通しなら `CLI playbooks` から選び、単体の索引（`## playbook`）に当たれば `body <名前>` の出力に従う。どちらにも当たらなければ、当てはまる流れが無いと返す。続けて `body` の書き方・出力の 1 行目の読み方・出せないときの止まり方を 1 文ずつ |
-| `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 6（goal・design・test・implement・verify・audit。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目の名前で、`body` に渡す |
+| `## 呼ぶ`（見出しの文は今のまま） | 並びの段のスキル 6（goal・design・test・implement・verify・audit。`retro` は自動起動しないため含めない）の行。表の 1 列目の見出しは `呼ぶ`（2 列目の見出しは今のまま）、1 列目の値はディレクトリ名を backtick で囲んだもの（`` `goal` ``）。audit・design・retro の `## 呼ぶ` も同じ形。CLI の `next` が返す `skill` の値がこの 1 列目にあれば、その名前を `body` に渡す。ほかの値は「## playbook」の行か [create.md](create.md) の手順で流す |
 | `## playbook` | 索引。表の見出しの行は `\| playbook \| いつ使うか \|`。1 行が 1 playbook で、1 列目はディレクトリ名を backtick で囲んだもの、2 列目は 1 文。行は router と fm-run の内部スキルを除く `plugins/loom/skills/` の全てのディレクトリ（goal・design・test・implement・verify・audit・retro・probe・locate・ledger・prd-spec・fm-run の 12）。依頼が通しの依頼でなく、行の「いつ使うか」に当たるときだけ、その名前で `body` を流して従う |
 
 description の条件：
@@ -379,7 +379,7 @@ description の条件：
 | 入力 | 期待 |
 |---|---|
 | 本物の全ての SKILL.md | `## 呼ぶ` の 1 列目の名前から作ったグラフが、今の許した辺（router → 6（goal・design・test・implement・verify・audit）、audit → goal・probe、retro → probe、design → goal）に含まれ、循環が無い。router の辺はちょうど 6。`## 呼ぶ` を持つ SKILL.md は節の中に `ledger-cli.mjs body` の行を持つ |
-| 本物の router の `scripts/*.mjs` | 返しうる `skill` の値（ソースの `skill: '<名前>'` の literal の集合）が、全て router の `## 呼ぶ` の行にある |
+| 本物の router の `scripts/*.mjs` | 返しうる `skill` の値（ソースの `skill`・`skills` の literal の集合）が、全て router の `## 呼ぶ` か `## playbook` の行か [create.md](create.md) にある |
 | 本物の走査の範囲（上） | 自分以外のスキルの公開名を指す `loom:<名前>` が無い。`loom:<名前>-run` のような Workflow の名前は数えない。scripts を含めるのは CLI の止まりの文も、workflows を含めるのは役の prompt も、読み手が従うため |
 | 本物の走査の範囲 | 兄弟の `SKILL.md` を Read で読ませる path（`../<名前>/SKILL.md`）が無い |
 | 本物の全ての SKILL.md と `plugins/loom/README.md` | `ledger-cli.mjs body` を含む行のコマンドが全て `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body ` で始まる。`[SKILL_DIR]` をそのスキルのディレクトリの実体の絶対 path に置き換えたコマンドが、README に書いた allow rule（呼ぶ側ごとの 4 つ）の `<plugin の skills の絶対 path>` を `plugins/loom/skills` の実体の絶対 path に置き換えた規則のどれかに当たる（規則の `*` を任意の文字列として照らす）。どの規則も `*` を末尾の引数にだけ持つ |
@@ -397,7 +397,7 @@ description の条件：
 **D. 通しの流れが変わらないこと**
 
 - 通しの流れを照らす `tests/loom-*.test.mjs` と、audit を単体で流す `tests/loom-audit-probe.test.mjs` が通ること。
-- C の 2 行目（scripts の `skill` の値が全て `## 呼ぶ` の表にある）と B の `body` の実行で、CLI が返す段から出す本文が欠けないことを照らす。
+- C の 2 行目（scripts の `skill` の値の呼び方が全て router か create.md にある）と B の `body` の実行で、CLI が返す段から出す本文が欠けないことを照らす。
 
 **E. 入口の description と参照**
 

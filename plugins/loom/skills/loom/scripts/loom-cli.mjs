@@ -2262,7 +2262,7 @@ function sealStage(H, L, snap, stateDir, todo, d) {
 // 本人の答えを記録した後の共通の処理（approve・correct）。
 // 契約が読めないときに記録だけが残らないよう、snap は呼び手が最初の行を書く前に読んで渡す。
 function answered(H, L, snap, id, text, decision) {
-  L.answers.push({ id, text, dismiss: false })
+  L.answers.push({ id, text })
   L.stopped = null
   H.decide(L, { kind: 'answer', decision, pointers: [`path:${L.sources.request}`] })
   persist(H, L, snap)

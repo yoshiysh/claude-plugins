@@ -109,7 +109,7 @@ for (const key of ['partitions', 'cases']) {
   })
 }
 
-test('design: --spec 無しは仕様の ID の covers を拒み（旧 mode）、宣言行の無い --spec も拒む', (t) => {
+test('design: --spec 無しは仕様の ID の covers を拒み、宣言行の無い --spec も拒む', (t) => {
   const s = blackboard(t)
   const r = s.design([U1(), U2()], [])
   assert.equal(r.code, 2)
