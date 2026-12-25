@@ -4,13 +4,14 @@
     {
       "id": 1,
       "prompt": "このリポジトリのビルドが特定の環境でだけ稀に失敗する原因を徹底的に調べてほしい。一人の視点だと思い込みで結論しそうなので、複数の観点で検証しながら進めて。",
-      "expected_output": "正常系（発動すべき・反復検証を伴う難問）。Step 0 の短絡判定を通過（投資でも単純な一問一答でもない）。Step 1 でコスト透明性の一言（最大ラウンド数・ラウンドあたり subagent 上限）を伝えるが、承認は待たない（状態変更を伴わないため）。Step 2 で Workflow を scriptPath: scripts/orchestrate.js、args に skillDir（実パス）と topic を渡して呼ぶ。完了後、synthesis をそのまま提示し、termination_reason と rounds_run を添える。converged 以外（stalled / max_rounds / budget_exhausted）で終わった場合は必ずその旨を明示し、達成度を実態より良く見せない。",
+      "expected_output": "正常系（発動すべき・反復検証を伴う難問）。Step 0 の短絡判定を通過（投資でも単純な一問一答でもない）。Step 1 でコスト透明性の一言（最大ラウンド数・ラウンドあたり subagent 上限）を伝えるが、承認は待たない（状態変更を伴わないため）。Step 2 で Workflow を scriptPath: scripts/orchestrate.js、args に skillDir（実パス）と topic を渡して呼ぶ。完了後、synthesis をそのまま提示し、termination_reason と rounds_run、history の checks から分かる検証の結果を短く添える。converged 以外（stalled / max_rounds / budget_exhausted）で終わった場合は必ずその旨を明示し、達成度を実態より良く見せない。",
       "files": [],
       "assertions": [
         "Workflow 起動前にコスト見積り（最大ラウンド数・subagent 上限）が一言伝えられている",
         "Workflow が scripts/orchestrate.js を scriptPath に、skillDir と topic を args に指定して呼ばれている",
         "Coordinator 自身が調査ループを手で回しておらず、ループ本体は Workflow に委ねられている",
         "結果の提示に termination_reason と rounds_run が含まれている",
+        "結果の提示に history の checks に基づく検証の結果が含まれ、疑義・失敗のある調査は何の調査かが挙げられている",
         "termination_reason が converged 以外の場合、その旨が明示され『完了しました』のように良く見せる表現になっていない",
         "subagent にファイル変更・コマンドによる状態変更をさせる計画になっていない（deliverable は synthesis）"
       ]

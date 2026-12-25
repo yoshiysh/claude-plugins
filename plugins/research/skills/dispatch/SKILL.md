@@ -173,6 +173,12 @@ Workflow はバックグラウンドで実行される（`Workflow` ツールの
   `references/evaluator-role.md` の "Ground progress claims" 原則と同じ姿勢を
   Coordinator 自身にも適用する）。
 - `rounds_run`: 何ラウンドで終わったか。
+- `history` の `checks`（起動した調査ごとの検証の結果）: 省くと、未検証や失敗に気づかれないまま結論が使われる。
+  - `REFUTED`・`INSUFFICIENT`・`VERIFIER_FAILED`・`NO_OUTPUT` は、何の調査かを挙げる。
+  - `PLAUSIBLE` は、確定していないものとして挙げる。
+  - `NOT_REQUESTED` は件数だけ書く。
+  - `checks` が 1 件以上あり全て `CONFIRMED` なら、その旨の 1 文でよい。
+  - `checks` が 0 件の回は、調査が起動しなかったと書く。
 - `execution_profile` と `model_map_disclosure`: 実行 route と各役割の model 選択方針。
   `codex_host_default` は Codex runner の host default を表すだけで、Fable 5 との同一性・同等性を表さない。
 
@@ -180,9 +186,8 @@ Workflow はバックグラウンドで実行される（`Workflow` ツールの
 
 - Workflow 呼び出し自体が失敗（構文エラー・ツール未許可等）→ ユーザーにエラー内容を
   そのまま伝える。生成物を捏造しない。
-- 個々の `agent()` 呼び出しが失敗（`null` を返す）→ script 側で `.filter(Boolean)` 済みの
-  想定で組んである。全滅した場合は Evaluate が `stalled` を返す設計（history に有効な
-  findings が積み上がらないため、evaluator-role.md の判断基準上 `continue` を選びにくい）。
+- 実行役・検証役の失敗（`null` か throw）→ どの終わり方でも、その調査は `history` の `checks` に残る。
+  取り直すのは、評価役が `continue` を選び、次の回が残っているときだけ。
 - native Claude Workflow の `resumeFromRunId` はその host が保証する範囲で案内してよい。dynamic-
   workflow-runner の Codex profile はこの source に checkpoint を定義していないため、native の
   `resumeFromRunId` で再開できるとは案内しない。
