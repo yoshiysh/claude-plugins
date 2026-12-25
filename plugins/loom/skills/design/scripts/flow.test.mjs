@@ -71,11 +71,9 @@ test('通し: arch → spec → complete で out/design/design.json と設計書
     assert.equal(a.text, s.readDoc(f.name.slice('docs/'.length)))
     assert.ok(a.path.endsWith(path.join('out', 'design', f.name)), a.path)
   }
-  assert.deepEqual(d.landings.map((l) => [l.id, l.depends_on, l.units]), [['L1', [], ['U1']], ['L2', ['L1'], ['U2']]])
-  assert.match(d.landings_version, /^[0-9a-f]{16}$/)
+  for (const k of ['landings', 'landings_version']) assert.ok(!(k in d), k)
 
   const archMd = s.readDoc('_architecture.md')
-  assert.ok(archMd.includes('| L2 | CLI の入口を入れる | L1 | U2 |'))
   assert.ok(archMd.includes('| U1 トークン検証 | code |'))
   assert.ok(archMd.includes('## 境界の約束'))
   const u1Md = s.readDoc('U1.md')
@@ -230,19 +228,6 @@ test('architect の prompt: テストのファイルの置き方の 4 つの規�
   }
 })
 
-test('architect の prompt: phase（landings）の規則を持つ', async (t) => {
-  const s = setup(t)
-  assert.equal(s.r.code, 0, s.r.error)
-  const n = cli('next', '--state', s.state)
-  assert.equal(n.code, 0, n.error)
-  const prompts = []
-  await runWorkflow(n.args, async (p) => { prompts.push(p); return { notes: [] } })
-  assert.ok(prompts.length > 0)
-  for (const p of prompts) {
-    for (const w of ['1 つの PR として単独で着地させる束', '互いに依存しない phase は依存を付けず', '同じ phase か、依存する phase に置く', '同じ id を保つ']) assert.ok(p.includes(w), w)
-  }
-})
-
 // ---------------- 振る舞いの固定（#327。test の references/design.md「振る舞いの固定（#327）」の「テストのケース」の design の表） ----------------
 // 手引きの文は template literal に入るので、比べる前に markdown の backtick を外す。
 const plain = (s) => String(s).replace(/`/g, '')
@@ -315,7 +300,7 @@ test('設計の写し（S12）: 単位を消して完了し直すと、消えた
   const r2 = await s.drive({
     arch: ({ inputs }) => {
       const a = defaultArch(inputs)
-      return { ...a, units: [{ ...a.units[0], covers: ['AC1', 'D1'] }], contracts: [], landings: [a.landings[0]], alternatives: { chosen: '', options: [], lost_on: [], rejected_reason: '' }, boundaries: { ...a.boundaries, test: '' } }
+      return { ...a, units: [{ ...a.units[0], covers: ['AC1', 'D1'] }], contracts: [], alternatives: { chosen: '', options: [], lost_on: [], rejected_reason: '' }, boundaries: { ...a.boundaries, test: '' } }
     },
   })
   assert.equal(r2.stop.stop, 'complete', JSON.stringify(r2.stop))

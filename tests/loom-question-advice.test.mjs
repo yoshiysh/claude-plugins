@@ -4,7 +4,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { adviceOf, adviceProblems, roleAdvice } from '../.agents/skills/ledger/scripts/api.mjs'
 import { attemptsQuestion } from '../.agents/skills/goal/scripts/goal-core.mjs'
-import { ISSUE_NO, judgeRecorded, newLedger as newIssueLedger, removedQuestions, statusOf as issueStatusOf } from '../.agents/skills/issue/scripts/issue-core.mjs'
 import { planAdviceProblems } from '../.agents/skills/audit/scripts/audit-core.mjs'
 
 const ok = (q) => assert.deepEqual(adviceProblems(q), [], JSON.stringify(q))
@@ -13,23 +12,6 @@ test('goal: 試行上限の問いは推奨を持ち、契約を満たす', () =>
   const q = attemptsQuestion()
   ok(q)
   assert.equal(q.has_recommendation, true)
-})
-
-test('issue: approve・closed・edited・removed の問いは理由つきの推奨なしで契約を満たす', () => {
-  for (const k of Object.keys(ISSUE_NO)) {
-    ok({ id: k, text: 't', ...ISSUE_NO[k] })
-    assert.equal(ISSUE_NO[k].has_recommendation, false)
-  }
-  const rec = { number: 3, body_hash: 'a' }
-  const closed = judgeRecorded('k', rec, { state: 'closed', body: 'x' }, 'b', {}).question
-  const edited = judgeRecorded('k', rec, { state: 'open', body: 'x' }, 'b', {}).question
-  ok(closed); ok(edited)
-  const L = newIssueLedger({ repo: 'o/r', marker: 'm', since: 'now' })
-  L.issues = { 'phase:p': { number: 9 } }
-  const [removed] = removedQuestions(L, [])
-  ok(removed)
-  L.questions = [closed, edited, removed]
-  for (const q of issueStatusOf(L).questions) ok(q)
 })
 
 test('audit: 計画役の質問は推奨が options の 1 つか、理由つきの推奨なしでなければ拒まれる', () => {

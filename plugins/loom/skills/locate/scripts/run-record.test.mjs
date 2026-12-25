@@ -1,4 +1,4 @@
-// locate の CLI の run の記録のテスト（設計 U9。ケース U9C*。issue の分は issue の scripts/run-record.test.mjs）。
+// locate の CLI の run の記録のテスト（設計 U9。ケース U9C*）。
 // 観測は自分の CLI と、ledger の api.mjs の名前つきの静的な import だけで行う（INV-1・INV-2）。
 // 親の fixture が要るケース（U9C5・U9C10・U9C15・U9C21）は tests/loom-run-child-skills.test.mjs にある（api.mjs が親の参照を書く口を export しないため）。
 import test, { afterEach, beforeEach } from 'node:test'

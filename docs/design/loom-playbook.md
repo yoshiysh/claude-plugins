@@ -68,8 +68,8 @@ S9 の決定（2026-12-14、S9 のセッションで利用者が決めたもの�
 | S9-2 | settle の `hold_failed`・`converted_failed` を、形式モデルの `RulingAnswer` どおり利用者の answer で再開できるようにする | P5 に当てる。answer は利用者が判断を直す経路として残し、段は answer を待たずに手段を変える（[利用者へ返すとき](#利用者へ返すとき)） |
 | S9-3 | author は mode（入口）にせず、要求文書・仕様書は loom の通常の流れの段にする | `prd`・`spec` の段として採る |
 | S9-4 | 文書が要るかは静的な引数でなく判断で決める | todo の展開で要らない段を外す判断として採る |
-| S9-5 | goal の後に実行計画の段（plan）を置く。今の mode plan の Issue 化は見直す | todo として採る。Issue 化は S9-9 で外す |
-| S9-6 | SKILL.md の並びの表と plan の Issue 化の要否は別に見直す | S9-8・S9-9 で決着 |
+| S9-5 | goal の後に実行計画の段（plan）を置く。計画を Issue にする mode は見直す | todo として採る。Issue 化は S9-9 で外す |
+| S9-6 | SKILL.md の並びの表と計画の Issue 化の要否は別に見直す | S9-8・S9-9 で決着 |
 | S9-7 | 先に prd-spec-split.md を書き直し、設計レビューを通してから実装する | この文書で置き換える |
 | S9-8 | mode を pstack の形に作り直す。入口が playbook を選び、段の順は playbook が data で持つ。goal は run の中で固定する | 採る |
 | S9-9 | 1 playbook 1 run（別の stateDir）。goal は全ての run で同じ。retro は振り返りだけ。差し戻し先は loom が静的な表で決め、verify の失敗は implement へ戻す。前の段の欠陥では run は止まる。GitHub Issue 化は loom から外す。settle の周は入り直すたびに数え直す | 1 playbook 1 run、verify の失敗の戻し先、前の段の欠陥で run を止めることは改める（[変わるもの](#変わるもの) の 7・10、[goal・todo・playbook](#goaltodoplaybook) の並べ直し）。ほかは採る |
@@ -418,7 +418,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 
 | # | 今 | これから | 根拠 |
 |---|---|---|---|
-| 1 | mode が 4 つあり（create・update・review・plan）、`init --mode` で goal より前に決まる（router が playbook を選ぶ入口は実装済み。mode は `plan`・名指し・続きのために P7 まで残る） | router が data の playbook を 1 つ選び、goal の後に todo へ展開する。`--mode` を消す | `loom-core.mjs:8`、`contracts.mjs:537`、`loom-cli.mjs:20` |
+| 1 | mode が 3 つあり（create・update・review）、`init --mode` で goal より前に決まる（router が playbook を選ぶ入口は実装済み。mode は名指し・続きのために P7 が終わるまで残る） | router が data の playbook を 1 つ選び、goal の後に todo へ展開する。`--mode` を消す | `loom-core.mjs:8`、`contracts.mjs:537`、`loom-cli.mjs:20` |
 | 2 | `decide` の if の連鎖が mode ごとの並びを持ち、SKILL.md の表にも同じ並びがある | 共通の段の driver と、段・playbook の data | `loom-core.mjs:504-794`、`loom/SKILL.md:66-73` |
 | 3 | create は PRD・仕様を経ずに goal から設計する。update は現状の検査と症状の段を設計の前に持つ | `create`・`fix` は `prd`・`spec` の段で作るか更新する。現状の検査と症状は `analyze` の段にする | `loom-core.mjs:601-634` |
 | 4 | 関門ごとに retro を呼び、`routes.json` を `planFromRoutes` で当てる | 差し戻しの表を loom が当てる。retro は run の中で呼ばない | `loom-core.mjs:257-310`、`contracts.mjs:316`・`:756` |
@@ -431,7 +431,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | 11 | 受け渡しの写しがある: 現状の検査の指摘、retro へ渡す単位、draft の作業ディレクトリへ置く既存の文書 | 消す。契約を直に読み、文書は repo の path で書く。写しは読む側を直すときに一緒に消す: 現状の検査の指摘（design の `--baseline`）は update の mode を消す P7、retro へ渡す単位（retro の `--units`）は retro の単位の経路を消す P8、draft の作業ディレクトリは P5 | `loom-cli.mjs:208-217`・`:278-290`、`draft-cli.mjs:134` |
 | 12 | 1 つの triage の plan が要求文書と仕様書を一緒に分け、draft が両方を書く | `prd` と `spec` の別の段にする | `triage/SKILL.md:42` |
 | 13 | `prd-spec` は 1 つのスキルで、S9 で mode `author` を足す予定 | `prd`・`spec` の段にする。`author` は作らない | `prd-spec/SKILL.md` |
-| 14 | mode plan とスキル issue が Issue を作る | 消す（S9-9 のまま） | `loom-core.mjs:12`・`:14`・`:489-502`、`contracts.mjs:577-590`・`:759` |
+| 14 | 計画を Issue にするスキルと mode は無い（済み） | 置かない（S9-9 のまま） | `loom-core.mjs` の `MODES` |
 | 15 | 反復の上限が複数ある（loom の周と `cycles#`、単位のやり直し、audit の周、settle の周）。`--audit-phases` で検査を外せる | 1 つの手段で 2 周の規則に一本化し、届いたら手段を変える。検査は外さない | `loom-core.mjs:15`・`:17`・`:141`、`loom-cli.mjs:21`・`:65-68`、`settle/SKILL.md` の `--limit` |
 | 16 | fm-run は repo の中の `.formal-method/runs/` に自分の状態を置く | 黒板の中に置く | `fm-run/SKILL.md:50` |
 | 17 | design の単位は goal の項目を受け持ち、詳細設計がテストのケースを持つ | 単位は仕様の ID を受け持つ。ケースはテストの設計へ移す | `contracts.mjs:358`、`design/SKILL.md` の description |
@@ -457,7 +457,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | P4 | `review` の playbook と `check` の段（PR・差分・パスと参照、種類の静的な決定） | P2・P2c | 層つきで返し、直さないこと。follow-up を指摘と分けて出すこと。指摘の有無にかかわらず `complete` で終わり、`check` に周の上限・合格・完了の照合・上限と未達による返しを当てないこと |
 | P5 | `prd`・`spec` の段と `create` の playbook（旧 S9 を組み直す。S9-1 を当てる）。triage に goal の契約を読ませ、段ごとに分ける。draft は作業ディレクトリを使わず repo の path に書く。監査した版だけを保存すること（`mark-audited`、I6）は段の driver が持つ。settle の `hold_failed`・`converted_failed` を answer で再開する（S9-2）。INDEX・formal-model・no_progress。fm-run の状態を黒板に置く（変わるもの 16）。design の `covers` を仕様の ID にし、ケースをテストの設計へ移す。旧 S9 の残り: `Design.tla` の前段の順序の直し、settle の問いの推奨の 4 欄（#379）、止まった子からの戻りと数えた値の持ち越しの fixture（prd-spec-split の前提 18・22）。変わるもの 3 の create の分・12・13・17 | P3 | 2 つの段の合格と、仕様の段から PRD の段への並べ直し、`Design.tla` の前段が goal → triage の順で TLC を通ること、settle の問いが推奨の 4 欄を持つこと、止まった子からの戻りで数えた値が持ち越される fixture |
 | P6 | `analyze` の段と `fix` の playbook（変わるもの 3 の analyze の分） | P5 | 分析を入力に PRD・仕様を更新すること |
-| P7 | mode と `--mode`・mode plan・issue・Issue の契約を消す（変わるもの 1・14）。置き換える playbook（`create`・`fix`・`review`）がそろってから消すので、途中で利用者の使える経路を無くさない。現状の検査の指摘の写し（`loom-cli.mjs:208-217`。読む側は design の `--baseline`）を消す。`fix` の `analyze` は契約を直に読むので写しは要らない。design の phase と `out/design/` の写しを残すかを決め、`loom-issue.md` を消す | P2b・P4・P6 | mode と issue が無く、3 つの playbook で同じ依頼が通ること |
+| P7 | 計画を Issue にする流れ（変わるもの 14）と design の phase は消した。残りは mode create・update・review と `--mode` を消すこと（変わるもの 1）。置き換える playbook（`create`・`fix`・`review`）がそろってから消すので、途中で利用者の使える経路を無くさない。現状の検査の指摘の写し（`loom-cli.mjs:208-217`。読む側は design の `--baseline`）を消す。`fix` の `analyze` は契約を直に読むので写しは要らない。`out/design/` の設計の写しは残す（理由は design の [設計の写し](../../plugins/loom/skills/design/references/design.md#設計の写しoutdesign-と指紋s12)） | P2b・P4・P6 | mode が無く、3 つの playbook で同じ依頼が通ること |
 | P8 | 単体のスキルとしての retro を、指定時に複数 run を読み、振り返りだけを行うものにする（変わるもの 4・5・6）。retro の単位の経路と、retro へ渡す単位の写し（`loom-cli.mjs:278-290`。読む側は retro の `--units`）を消す。mode の流れが routes を使わなくなった後に行う。`skill-design-patterns.md` の振り返りの行（retro が戻す先を決める例）とその写しを直す。変わるもの 6 の残り: retro の経路（retro-core と、retro の意図の層を検証する `probe-run.js:86` の `ROUTE_LAYERS`）を直したうえで、`canon.mjs` の旧い層の語彙 `AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` と、その Workflow source の写しを消す。消す前に使い手が残っていないことを検索で確かめる | P7 | 完了・失敗・入力待ちを横断し、再開を二重に数えず、元の run を変えないこと。記録の場所と開始の永続化に失敗したら始めないこと。自動起動と routes が無いこと。旧い層の語彙と写しを使う箇所が無いこと（検索で確かめる） |
 | P9 | 起動数と時間の測定（旧 S11） | P8 | 実測 |
 | P10 | 旧 prd-spec を消し、外の参照と description を直す（旧 S12） | P9 | `make check` |

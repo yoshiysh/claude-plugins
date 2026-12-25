@@ -4,15 +4,13 @@
 import { createHash } from 'node:crypto'
 import { approvalQuestions, humanQuestion } from './loom-advice.mjs'
 import { BOUNDARY_FIT } from './playbooks.mjs'
-import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
+import { goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
-export const MODES = ['create', 'update', 'review', 'plan']
+export const MODES = ['create', 'update', 'review']
 // goal を先へ進めてよいか: 確定していて（goalVerified）、受け止められていない成果（unmet）が残っていない。
 // mode の Step 1・playbook の run の goal の呼び出し・todo の展開が同じこの判定を使う。確定だけを見る箇所は goalVerified を使う。
 export const goalReady = (goal, status) => goalVerified(goal, status) && arr(goal.unmet).length === 0
 export const PHASES = ['baseline', 'design', 'impl', 'review']
-// Issue を作る GitHub の repo（owner/name）の形。正本は ledger の GH_REPO_RE（issue の契約の repo と issue の --repo も同じ）。
-export const ISSUE_REPO_RE = GH_REPO_RE
 export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 400, max_unit_rounds: 2 }
 // 検査の上限。loom の config で受け、audit の CLI（--max-cycles・--max-agents-total）に渡す。
 export const AUDIT_LIMIT_KEYS = [['audit-max-cycles', 'max-cycles'], ['audit-max-agents-total', 'max-agents-total']]
@@ -59,7 +57,7 @@ export const sha16 = (s) => createHash('sha256').update(String(s)).digest('hex')
 
 export function newLedger({
   mode = null, playbook = null, repo, request, goal, decisions = null, spec = null, criteria = null, constraints = null,
-  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, executable = true, issueRepo = null, measure = [],
+  inputs = [], targets = [], checks = [], test = null, config = {}, auditConfig = {}, executable = true, measure = [],
   layerFiles = {}, parts = null,
 }) {
   return {
@@ -88,8 +86,6 @@ export function newLedger({
     config: { ...DEFAULT_CONFIG, ...config },
     audit_config: { ...auditConfig },
     executable: Boolean(executable),
-    // plan だけが持つ、Issue を作る repo（owner/name）。run の始めに利用者が固定する。
-    issue_repo: issueRepo,
     // playbook 経路の黒板対応表（各 run_id → todo-<n>.json の run 番号）・開示する軽い指摘・層ごとの生成物ファイル。
     run_todos: {},
     disclosed_findings: [],
@@ -128,10 +124,6 @@ export function validateLedger(L) {
   if (!Array.isArray(L.notes)) p.push('notes が配列でない')
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   if (!(L.measure === undefined || (Array.isArray(L.measure) && L.measure.every((m) => m && typeof m === 'object' && typeof m.criterion === 'string')))) p.push('measure が { criterion, ... } の配列でない')
-  // issue_repo の無い台帳（plan の前に作ったもの）は null と読む。
-  if (L.mode === 'plan' ? !(typeof L.issue_repo === 'string' && ISSUE_REPO_RE.test(L.issue_repo)) : !(L.issue_repo === undefined || L.issue_repo === null)) {
-    p.push(L.mode === 'plan' ? 'plan の issue_repo が owner/name の形でない' : 'plan でない台帳が issue_repo を持つ')
-  }
   return p
 }
 
@@ -207,7 +199,6 @@ export function totalAgents(snap) {
     snap.implementStatus,
     snap.verifyStatus,
     snap.probeStatus,
-    snap.issueStatus,
   ]
   // audit は台帳が 1 つで、status-<phase>.json の agents_total は累積なので最大値だけを数える。
   return others.reduce((sum, s) => sum + num(s), 0) + Math.max(0, ...Object.values(snap.audits || {}).map(num))
@@ -221,7 +212,6 @@ const CHILD_LIST = [
   ['implement', (s) => s.implementStatus, 'out/implement/status.json'],
   ['verify', (s) => s.verifyStatus, 'out/verify/status.json'],
   ['probe', (s) => s.probeStatus, 'out/probe/status.json'],
-  ['issue', (s) => s.issueStatus, 'out/issue/status.json'],
 ]
 
 // triage を呼ぶのは playbook の run だけ。
@@ -531,29 +521,12 @@ export function verifyHasFailure(verifyStatus, testStatus, design = null) {
   return false
 }
 
-// issue の契約が今の goal・design・phase の版に結ばれ、issue が complete で止まっている。
-// issue は plan の流れの子。plan でない run は out/issue/ を読まない。retro は単体実行専用のため、どの mode でも読まない。
-export const scopeSnap = (L, snap) => ({
-  ...snap,
-  retroStatus: null,
-  retroRoutes: null,
-  ...(L && L.mode === 'plan' ? {} : { issue: null, issueStatus: null }),
-})
-
-export function issueFresh(snap, goalVer) {
-  const I = snap.issue
-  const st = snap.issueStatus
-  return !!(I && st && st.stopped && st.stopped.stop === 'complete' && snap.design
-    && I.goal_version === goalVer && I.design_version === snap.design.version && I.landings_version === snap.design.landings_version)
-}
-
 // 次の 1 手か停止を決める。
 // 返り値:
 // - { action: 'stop', stop, reasons, cause?, stale_basis?, ... }
 // - { action: 'rework', skill, file, summary, payload }
 // - { action: 'call', skill, phase?, mode?, ... }
-export function decide(L, snap0) {
-  const snap = scopeSnap(L, snap0)
+export function decide(L, snap) {
   const stop = (kind, reasons, extra = {}) => ({ action: 'stop', stop: kind, reasons, ...extra })
 
   // 1. 全体の起動数上限
@@ -572,12 +545,6 @@ export function decide(L, snap0) {
   if (L.pending_rework.length) {
     const rw = L.pending_rework[0]
     return { action: 'rework', skill: rw.skill, file: rw.file, summary: rw.summary, payload: rw.payload }
-  }
-
-  // 3.5 mode === 'plan': issue の next は repo を受けず、issue の台帳の repo に Issue を作る。
-  // 同じ stateDir に別の repo の issue の台帳があれば、その下書きの承認を求める前に止める（--issue-repo を黙って無視しない）。
-  if (L.mode === 'plan' && snap.issue && snap.issue.repo !== L.issue_repo) {
-    return stop('blocked', [`issue の台帳の repo（${snap.issue.repo}）が --issue-repo（${L.issue_repo}）と違う。新しい stateDir でやり直す`], { cause: 'issue_repo_mismatch' })
   }
 
   // 4. 子スキルの異常停止（needs_input / blocked / limit）はそのまま上へ返して止める
@@ -624,19 +591,16 @@ export function decide(L, snap0) {
   }
 
   // 6.5 振る舞い不変の基準があるのにテストの argv が無い（#327）。design・audit・test を起動する前に止める。
-  // plan は実装しないのでテストの argv を受けず、この関門を通らない。
   const invIds = invariantIds(snap.goal)
-  if (L.mode !== 'plan' && !L.test && invIds.length) {
+  if (!L.test && invIds.length) {
     return stop('blocked', [`振る舞い不変の基準（${invIds.join('・')}）があるのにテストの argv が無い。--test つきの新しい stateDir でやり直す`], { cause: 'invariant_without_test' })
   }
 
   // 6.6 数値の基準があるのに測定の定義が無い（#329）。測り方の argv は利用者が run の始めに固定する。
   const numIds = numericIds(snap.goal)
-  if (L.mode !== 'plan') {
-    const have = new Set(arr(L.measure).map((m) => m.criterion))
-    const lack = numIds.filter((c) => !have.has(c))
-    if (lack.length) return stop('blocked', [`数値の基準（${lack.join('・')}）があるのに測定の定義（--measure）が無い。--measure つきの新しい stateDir でやり直す`], { cause: 'numeric_without_measure' })
-  }
+  const have = new Set(arr(L.measure).map((m) => m.criterion))
+  const lack = numIds.filter((c) => !have.has(c))
+  if (lack.length) return stop('blocked', [`数値の基準（${lack.join('・')}）があるのに測定の定義（--measure）が無い。--measure つきの新しい stateDir でやり直す`], { cause: 'numeric_without_measure' })
 
   // 7. mode === 'update' の現状検査（baseline）
   if (L.mode === 'update' && !L.baseline_done) {
@@ -699,16 +663,6 @@ export function decide(L, snap0) {
         stale_basis: { key: 'design_audit_basis', sig: dSig, basis: designVer },
       })
     }
-  }
-
-  // 9.5 mode === 'plan': 設計の検査の後に issue を呼び、issue が今の goal・design・phase の版で complete なら止まる。
-  // test・implement・verify を呼ばない。GitHub の側で人が変えたものは、issue を単体（playbook）で呼び直して拾う。
-  if (L.mode === 'plan') {
-    if (!issueFresh(snap, goalVer)) return { action: 'call', skill: 'issue', initialized: !!snap.issueStatus }
-    return stop('complete', ['目標と設計を固定し、設計の検査を通し、phase ごとの Issue を承認のとおりに作った（実装は始めない）'], {
-      issues: arr(snap.issue.issues).map((x) => ({ key: x.key, number: x.number, state: x.state })),
-      issue_repo: snap.issue.repo,
-    })
   }
 
   // 10. test
@@ -818,8 +772,7 @@ export function decide(L, snap0) {
   })
 }
 
-export function buildStatus(L, snap0, unverified = []) {
-  const snap = scopeSnap(L, snap0)
+export function buildStatus(L, snap, unverified = []) {
   const skills = []
   for (const [name, get, statusPath] of CHILD_LIST) {
     const st = get(snap)

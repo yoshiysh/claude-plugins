@@ -12,7 +12,6 @@ export { ACTION_ADVICE }
 const arr = (x) => (Array.isArray(x) ? x : [])
 // blocked の cause ごとの推奨と影響。decide が返す cause は全て載せる（テストがソースと照らす）。子の cause は GENERIC_BLOCKED。
 export const CAUSE_ADVICE = Object.freeze({
-  issue_repo_mismatch: { recommendation: '--issue-repo を正しい repo にして新しい stateDir でやり直す', impact: '同じ stateDir では進まない' },
   invariant_without_test: { recommendation: '--test つきの新しい stateDir でやり直す', impact: '振る舞い不変の基準にテストの argv が無いと確かめられない' },
   numeric_without_measure: { recommendation: '--measure つきの新しい stateDir でやり直す', impact: '数値の基準の測り方が無いと基準値が取れない' },
   symptom_missing: { recommendation: '新しい stateDir でやり直す', impact: '症状の段の結果が verify に残っていない' },

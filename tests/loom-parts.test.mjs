@@ -49,7 +49,7 @@ for (const { id } of playbooks.PLAYBOOKS) test(`init --playbook ${id}: --parts �
   assert.deepEqual([n.skill, n.command, n.args.parts, n.args.request], ['goal', 'init', s.parts, s.request])
 })
 
-for (const [mode, extra] of [['create', () => []], ['update', (s) => ['--target', s.target]], ['review', (s) => ['--target', s.target]], ['plan', () => ['--issue-repo', 'o/n']]]) {
+for (const [mode, extra] of [['create', () => []], ['update', (s) => ['--target', s.target]], ['review', (s) => ['--target', s.target]]]) {
   test(`条件 5: init --mode ${mode} は --parts を拒んで台帳を作らず、無ければ今と同じ引数で goal を呼ぶ`, (t) => {
     const s = board(t)
     denied(init(s, '--mode', mode, ...extra(s), '--parts', s.parts), /--parts/)

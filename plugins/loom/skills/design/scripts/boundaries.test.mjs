@@ -43,7 +43,6 @@ const withPaths = (paths) => (a) => { for (const u of a.units) { if (paths[u.id]
 const between = (over) => (a) => {
   a.units.push({ id: 'U3', kind: 'code', title: '中継', responsibility: 'U1 の結果を写す', paths: ['src/mid.mjs'], tests: ['src/mid.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: ['U1'], covers: ['AC1'], uncertainty: 'low', uncertain_about: '', ...over })
   a.units[1].depends_on = ['U3']
-  a.landings[1].units = ['U3', 'U2']
   a.alternatives.options[0].units = ['U1', 'U2', 'U3']
 }
 

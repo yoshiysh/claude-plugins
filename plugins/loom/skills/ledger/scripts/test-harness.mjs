@@ -241,8 +241,6 @@ export function validDesign(files = Object.keys(DESIGN_DOCS).map((name) => ({ na
     contracts: [],
     copies: [],
     boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
-    landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }],
-    landings_version: 'lv1',
   }
 }
 // design の手がかり W で DESIGN_DOCS を添付し、その指紋を載せた設計の契約を返す（書くのは呼ぶ側）。

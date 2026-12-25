@@ -11,7 +11,7 @@ import {
   listContracts, markedSpecIdsOf, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
-  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, ISSUE_REPO_RE, MODES,
+  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, MODES,
   buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
@@ -36,7 +36,7 @@ const KNOWN = {
   init: [
     'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
     'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'issue-repo', 'measure', 'layer-files', 'cases', 'pr', 'diff', 'parts',
+    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'measure', 'layer-files', 'cases', 'pr', 'diff', 'parts',
   ],
   playbooks: [],
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files', 'pr', 'diff', 'target'],
@@ -128,9 +128,7 @@ function parseSkipArgs(raws) {
 // 報告で開示する goal の引用元の変化。基準は goal が確定した時点の指紋で、比べは ledger の goalSourceChanges だけが持つ（run の中では照らし直さない）。
 const sourceChangesOf = (snap) => goalSourceChanges(snap.goal, snap.goalStatus)
 
-// issue は plan の子。plan でない run は out/issue/ を読まない（壊れたファイルや単体の run の止まりで create・update を止めない）。
 function readSnapshot(stateDir, L) {
-  const plan = !!(L && L.mode === 'plan')
   const todo = L && L.playbook ? readTodo(stateDir) : null
   const auditList = listContracts(stateDir, KIND.AUDIT_STATUS)
   const audits = {}
@@ -152,8 +150,6 @@ function readSnapshot(stateDir, L) {
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
     retroStatus: null,
     retroRoutes: null,
-    issue: plan ? readContract(stateDir, KIND.ISSUE) : null,
-    issueStatus: plan ? readContract(stateDir, KIND.ISSUE_STATUS) : null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
     todo,
@@ -326,12 +322,6 @@ function callHints(H, L, d, snap, stateDir) {
       ...(L.test ? { test: L.test } : {}),
       ...measureArg(H, L),
       max_agents_total: vCap,
-    }
-  }
-  if (d.skill === 'issue') {
-    return {
-      command: d.initialized ? 'next' : 'init',
-      repo: L.issue_repo,
     }
   }
   return {}
@@ -1172,20 +1162,11 @@ function cmdInit(o) {
   // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形と、goal の基準との過不足の検査（numeric_without_measure）だけ持つ。
   let measure = []
   if (o.measure !== undefined) {
-    if (mode === 'plan') throw new LedgerError('mode plan は --measure を受けない（測定は phase ごとの create・update の run で行う）')
     const mf = resolveExistingFile(o.measure, '--measure')
     try { measure = JSON.parse(readFileSync(mf, 'utf8')) } catch (e) { throw new LedgerError(`--measure を JSON として読めない: ${e.message}`) }
     const mp = numericMeasureProblems(measure)
     if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
   }
-  // plan は計画だけを成果物にする（実装・検証をしない）ので、check・テストの argv と --no-exec を受けず、Issue を作る repo を要る。
-  let issueRepo = null
-  if (mode === 'plan') {
-    const bad = [['check', checks.length], ['test', test], ['no-exec', o['no-exec']]].filter(([, v]) => v).map(([k]) => `--${k}`)
-    if (bad.length) throw new LedgerError(`mode plan は ${bad.join('・')} を受けない（実装と検証は phase ごとの create・update の run で行う）`)
-    issueRepo = need(o, 'issue-repo')
-    if (!ISSUE_REPO_RE.test(issueRepo)) throw new LedgerError(`--issue-repo は owner/name の形: ${issueRepo}`)
-  } else if (o['issue-repo'] !== undefined) throw new LedgerError(`--issue-repo は mode plan だけが受ける（${mode ? `mode ${mode}` : `playbook ${playbook}`}）`)
   if (mode && o.parts !== undefined) throw new LedgerError('--parts は playbook の run だけが受ける')
   if (playbook && !o.parts) throw new LedgerError('playbook の run は --parts（依頼原文の分類。作り方は goal の本文の「入力を作る」）が要る')
   const parts = playbook ? resolveExistingFile(o.parts, '--parts') : null
@@ -1193,7 +1174,7 @@ function cmdInit(o) {
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, issueRepo, measure, layerFiles: review ? {} : layerFiles, parts })
+    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, measure, layerFiles: review ? {} : layerFiles, parts })
     if (review) Object.assign(L, { review_source: reviewSource, review_layer_files: layerFiles })
     // analyze の段の生成物は out/analyze/ に置く（docs/design/loom-playbook.md「黒板と run」）。手 2 は分析の設計、手 4 は既存の分析を照らす。
     applyAnalyzeDefaults(stateDir, L, playbook, L.layer_files && L.layer_files.analysis)
@@ -2430,7 +2411,6 @@ function nextHand(H, L, snap, stateDir, ended) {
         ...(d.human ? { human: d.human } : {}),
         ...(d.notes ? { notes: d.notes } : {}),
         ...(d.unverified ? { unverified: d.unverified } : {}),
-        ...(d.issues ? { issues: d.issues, issue_repo: d.issue_repo } : {}),
         agents_total: totalAgents(snap),
         report: L.report,
       }
