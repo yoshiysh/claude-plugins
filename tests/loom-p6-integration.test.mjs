@@ -13,6 +13,7 @@ import { main as loomMain, staleAuditFor } from '../plugins/loom/skills/loom/scr
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
 import { seedDraftInputs } from './helpers/draft-seed.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 
 const run = (argv) => loomMain(argv)
 const ok = (r) => {
@@ -89,7 +90,7 @@ function next(s) {
 function settle(s, h) {
   assert.equal(h.action, 'hand', JSON.stringify(h))
   if ((h.hand === 2 || h.hand === 4) && !LOOM_CHECKS.includes(h.check)) {
-    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [] }
+    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [], ...goalRows(s.state, h) }
     putJson(path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage), findingsFile(doc), doc)
   }
   return ok(run([

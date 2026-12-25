@@ -253,7 +253,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 
 ### 完了の前の門
 
-全ての段が終わった後、loom は同じ判定をもう一度行う。`met`・`unverified` でない項目があれば完了にせず `insufficient_evidence` で止まる。`expand-todo` は、`create`・`fix` で、goal を満たす成果を作る段（`prd`・`spec`・`test`・`impl`）を全て外す指定を拒む。
+全ての段が終わった後、loom は同じ判定をもう一度行う。`met`・`unverified` でない項目があれば完了にせず `insufficient_evidence` で止まる。段は合格していて手を記録し直せないので、出口は合格した段の版ずれと同じ（`record-hand --cancel` の後に `expand-todo`）。`expand-todo` は、`create`・`fix` で、goal を満たす成果を作る段（`prd`・`spec`・`test`・`impl`）を全て外す指定を拒む。
 
 ### 報告
 
@@ -265,7 +265,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
 
 ### 分類の誤り
 
-- 実行指示を成果か制約に分類して項目にした場合: 案内に従う層 `goal` の指摘は、依頼文からの `basis`・`claim_kind: doc_mismatch`・`need: counterexample` を持つときに段の記録に入り、既存の `goal_layer_finding` で run を終える。実装の回し直しには使わない。
+- 実行指示を成果か制約に分類して項目にした場合: 案内に従う層 `goal` の指摘は、依頼文からの `basis` と `claim_kind: doc_mismatch` を持つときに段の記録に入り、既存の `goal_layer_finding` で run を終える。実装の回し直しには使わない。
 - 成果を実行指示に分類した場合: 完了の照合では見つからない。原文が開示に出るので、利用者が気づける。
 
 ### 限界

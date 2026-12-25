@@ -16,6 +16,8 @@ import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/s
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { caseCoverageFor, main as loomMain, parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
+import { isComputed } from './helpers/test-design.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -106,14 +108,14 @@ function completeHand(s, h, { followups = null } = {}) {
   if (review && h.method === 'llm') {
     const d = path.join(s.state, 'out', 'audit', 'stages', h.stage)
     mkdirSync(d, { recursive: true })
-    const rec = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [] }
+    const rec = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [], ...goalRows(s.state, h) }
     writeFileSync(path.join(d, findingsFile(rec)), JSON.stringify(rec, null, 1))
     if (followups) {
       writeFileSync(path.join(d, `followups-${h.todo_run}-${h.entry}-${h.round}-${h.hand}-llm.json`), JSON.stringify({
         schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: 'llm', items: followups, reproduced: [],
       }, null, 1))
     }
-  } else if (review && h.method === 'machine' && LOOM_CHECKS.includes(h.check) && h.check !== 'case_coverage') {
+  } else if (review && h.method === 'machine' && LOOM_CHECKS.includes(h.check) && !isComputed(h.check)) {
     const p = path.join(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`)
     writeFileSync(p, '[]')
     args.push('--findings-file', p)

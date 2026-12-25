@@ -8,12 +8,13 @@ import {
   ADD, BODY, CASE, CASE_ID, IMPLS, TEST_ARGV, implCli, initDesign, initImplement, inRepo, next, numbers, ok, passBefore, passRepro, putAudit, readJson, record, runDesign, runImplement,
   start, submitTestDesign, targets, testBody, testCli, testDesignPath, testUnit, writeTests,
 } from './helpers/loom-test-stage.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
 
 const TEST_FILE = 'src/app.test.mjs'
 // 検査の手のうち、どちらの段でも同じもの（audit の記録・再現・loom が指摘を受ける機械検査）。
 async function reviewHand(s, h, { awaiting = [], repro = [] }) {
-  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand }, h.hand === 4 ? awaiting : [])
+  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, h.hand === 4 ? awaiting : [])
   if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, repro)
   const loomChecks = ['test_ownership', 'design_spec', 'impl_ownership', 'impl_tests']
   record(s, h, loomChecks.includes(h.check) ? ['--findings-file', s.none] : [])
@@ -79,7 +80,7 @@ test('通し: テスト 1 ファイル・実装 2 単位が test の手 1 から
   // 検査の手の列は今の main に test の design_trace だけが増え、LLM の手は各段の手 2・手 4 に 1 つずつ。P2b の観点は全てその 1 回に載る。
   assert.deepEqual(hands, [
     'test:1:1:-', 'test:1:2:test_design', 'test:1:2:design_trace', 'test:1:2:llm', 'test:1:3:-', 'test:1:4:test_ownership', 'test:1:4:before', 'test:1:4:llm', 'test:1:4:repro',
-    'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:impl_tests', 'impl:1:4:llm', 'impl:1:4:repro',
+    'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:impl_tests', 'impl:1:4:llm', 'impl:1:4:repro', 'impl:1:4:goal_coverage',
   ])
   assert.deepEqual(Object.fromEntries(Object.entries(bundles).map(([k, v]) => [k, [...v].sort()])), {
     'test:2': ['case-derivation', 'model-fit'], 'test:4': ['test-oracle'], 'impl:2': ['model-fit'], 'impl:4': [],
@@ -144,7 +145,7 @@ test('並べ直し: impl の手 4 の層 test の指摘で test に入り直し�
       assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
       record(s, h, targets(Object.keys(IMPLS).map((f) => inRepo(s, f))))
     } else if (h.stage === 'impl' && h.entry === 1 && h.hand === 4 && h.method === 'llm') {
-      putAudit(s, 'impl', { ...numbers(h), hand: h.hand }, [], [finding])
+      putAudit(s, 'impl', { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, [], [finding])
       record(s, h)
     } else if (h.stage === 'test') await testHand(s, h, { body: BODY.both, befores: [] })
     else await implHand(s, h, { architect: [] })

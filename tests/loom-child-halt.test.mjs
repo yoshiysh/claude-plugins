@@ -13,6 +13,8 @@ import * as A from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import * as D from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as I from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
+import { isComputed } from './helpers/test-design.mjs'
 
 const SAFE_ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-child-halt-safe-')))
 process.env.LOOM_RUNS_ROOT = SAFE_ROOT
@@ -162,12 +164,12 @@ const implementStatus = () => baseStatus({ design_version: 'dv1', units: [] })
 function recordHand(s, n) {
   const args = ['--stage', n.stage, '--hand', String(n.hand), '--subkind', n.subkind]
   if (LOOM_CHECKS.includes(n.check)) {
-    if (!['case_coverage', 'design_trace'].includes(n.check)) args.push('--findings-file', D.putFile(s.dir, 'findings.json', '[]'))
+    if (!isComputed(n.check)) args.push('--findings-file', D.putFile(s.dir, 'findings.json', '[]'))
   } else if (n.check) writeFindings(s, n)
   return loom(s, 'record-hand', ...args)
 }
 function writeFindings(s, n) {
-  const doc = { schema: 1, run: n.todo_run, entry: n.entry, round: n.round, hand: n.hand, check: n.check, method: n.method, findings: [] }
+  const doc = { schema: 1, run: n.todo_run, entry: n.entry, round: n.round, hand: n.hand, check: n.check, method: n.method, findings: [], ...goalRows(s.state, n) }
   put(s, `${n.method === 'llm' ? 'audit' : 'verify'}/stages/${n.stage}/${findingsFile(doc)}`, doc)
 }
 // subject の手が返るまで、途中の手を record-hand で確定する。
