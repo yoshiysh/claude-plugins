@@ -6,13 +6,12 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
+use common::container::run_with;
 use common::executable::write_executable;
 use common::isabelle::{Case, fake as fake_isabelle};
 use common::lean::{Example, Stage as LeanStage};
 use common::tlc::fake_tlc_env;
-use common::{
-    MANIFEST_DIR, assert_conforms, assert_input_error_value, call, run_env, strs, temp_path,
-};
+use common::{MANIFEST_DIR, assert_conforms, assert_input_error_value, call, strs, temp_path};
 use potential::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -2058,20 +2057,7 @@ fn a_lean_proof_does_not_prove_a_property_its_model_does_not_claim() {
 
 #[test]
 fn an_isabelle_proof_of_a_claim_stays_verified() {
-    let fixture = |name: &str| {
-        let path = Path::new(MANIFEST_DIR).join("tests/fixtures/isabelle");
-        fs::read_to_string(path.join(name)).unwrap()
-    };
-    let case = Case {
-        session: "Loom_Reach".into(),
-        main: "Loom_Reach".into(),
-        theorem: "reach_even".into(),
-        statement: r#""n \<in> reach \<Longrightarrow> even n""#.into(),
-        files: ["ROOT", "Loom_Reach_Def.thy", "Loom_Reach.thy"]
-            .map(|n| (n.to_string(), fixture(n)))
-            .into(),
-        limit: 60,
-    };
+    let case = Case::reach();
     let dir = temp_path("potential-isabelle");
     fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
@@ -2092,11 +2078,12 @@ fn an_isabelle_proof_of_a_claim_stays_verified() {
         p["selection"] = json!([selection]);
         p["checks"][0]["inventory_property_ids"] = json!(["p1"]);
     });
-    let path = fake_isabelle(&dir, "receipt proved");
+    let rt = fake_isabelle(&dir, "receipt proved");
     let input = json!({ "state_dir": dir, "now": "2026-12-24T00:00:01Z" });
-    let out = run_env(&["run-checks"], &input.to_string(), &[("PATH", &path)]);
+    let out = run_with(&["run-checks"], &input.to_string(), &rt.envs());
     assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
     let out: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
     assert_conforms(&out, "RunChecksOutput");
+    rt.assert_settled("reach");
     assert_counts_only_the_current_proof(&Stage::of_dir(&dir), "c1");
 }

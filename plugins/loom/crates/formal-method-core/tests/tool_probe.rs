@@ -1,8 +1,10 @@
 //! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
-//! 環境（PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
+//! 環境（PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
 //! elan の shim は版の表示だけでもダウンロードしうるので、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
 mod common;
 
+#[cfg(unix)]
+use common::container::Runtime;
 #[cfg(unix)]
 use common::executable::write_executable;
 #[cfg(unix)]
@@ -55,6 +57,7 @@ impl Env {
             ("TLA2TOOLS", ""),
             ("JAVA", ""),
             ("ELAN_HOME", ""),
+            ("LOOM_CONTAINER_RUNTIME", ""),
         ];
         for (k, v) in &self.vars {
             envs.retain(|(ek, _)| ek != k);
@@ -335,29 +338,74 @@ fn a_lean_that_is_not_a_shim_must_have_the_version_of_the_lean_dir() {
     probe("version_unreadable");
 }
 
+/// `kinds` の実行環境を PATH に置いた環境で isabelle を探す。`named` は `LOOM_CONTAINER_RUNTIME`。
+#[cfg(unix)]
+fn probe_isabelle(env: &Env, kinds: &[&str], named: &str) -> Value {
+    let rts: Vec<Runtime> = kinds
+        .iter()
+        .map(|k| Runtime::install(&env.home.join(k), k, "exit 1"))
+        .collect();
+    for rt in &rts {
+        let link = env.bin.join(rt.exe.file_name().unwrap());
+        // 偽物は自分の path から置き場所を知るので、symlink でなく橋渡しを置く
+        script(&link, &format!("exec '{}' \"$@\"", rt.exe.display()));
+    }
+    let trap = env.home.join("isabelle-called");
+    script(
+        &env.bin.join("isabelle"),
+        &format!("echo x > '{}'; echo Isabelle2026", trap.display()),
+    );
+    let vars = Env {
+        bin: env.bin.clone(),
+        home: env.home.clone(),
+        vars: vec![("LOOM_CONTAINER_RUNTIME".into(), named.into())],
+    };
+    let t = tool(
+        &vars.probe(&json!({ "adapters": ["isabelle"] })),
+        "isabelle",
+    )
+    .clone();
+    assert!(!trap.exists(), "ローカルの isabelle を起こした");
+    for rt in &rts {
+        assert_eq!(rt.violations(), "");
+        assert!(rt.starts().is_empty(), "版を読むためにコンテナを起動した");
+    }
+    t
+}
+
 #[cfg(unix)]
 #[test]
-fn isabelle_is_found_on_path_and_its_version_must_be_readable() {
-    let probe = |name: &str, body: &str| {
-        let e = Env::empty(name);
-        script(&e.bin.join("isabelle"), body);
-        tool(&e.probe(&json!({ "adapters": ["isabelle"] })), "isabelle").clone()
-    };
-    let t = probe(
-        "isabelle-ok",
-        "[ \"$1\" = version ] && [ -n \"$HOME\" ] && echo Isabelle2026",
-    );
-    assert_eq!(t["available"], json!(true), "{t}");
-    assert_eq!(t["version"], json!("Isabelle2026"));
-    for (name, body) in [
-        ("isabelle-broken", "exit 1"),
-        ("isabelle-silent", "exit 0"),
-        ("isabelle-other", "echo 'Lean (version 4.12.0)'"),
+fn isabelle_is_read_from_the_image_of_the_first_container_runtime() {
+    // 環境変数で指したもの、Docker、container の順。版は image の label から読む
+    for (name, kinds, want) in [
+        ("rt-both", &["docker", "container"][..], "docker"),
+        ("rt-apple", &["container"], "container"),
     ] {
-        let t = probe(name, body);
-        assert_eq!(t["available"], json!(false), "{name}");
-        assert_eq!(code(&t), "version_unreadable", "{name}");
+        let env = Env::empty(name);
+        let t = probe_isabelle(&env, kinds, "");
+        assert_eq!(t["available"], json!(true), "{name}: {t}");
+        assert_eq!(t["version"], json!("Isabelle2026"), "{name}");
+        assert_eq!(t["executable"], json!(env.bin.join(want)), "{name}");
     }
+    // ファイル名が container でなければ Docker の引数の形
+    for kind in ["container", "podman"] {
+        let env = Env::empty("rt-named");
+        let named = Runtime::install(&env.home.join("elsewhere"), kind, "exit 1");
+        let t = probe_isabelle(&env, &["docker"], named.exe.to_str().unwrap());
+        assert_eq!(t["executable"], json!(named.exe), "{kind}: {t}");
+        assert_eq!(t["version"], json!("Isabelle2026"), "{kind}");
+        assert_eq!(named.violations(), "", "{kind}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_container_runtime_that_is_absent_is_not_replaced_by_another() {
+    let env = Env::empty("rt-named-absent");
+    let missing = env.home.join("nowhere/docker");
+    let t = probe_isabelle(&env, &["docker"], missing.to_str().unwrap());
+    assert_eq!(t["available"], json!(false));
+    assert_eq!(code(&t), "executable_not_found");
 }
 
 #[cfg(unix)]

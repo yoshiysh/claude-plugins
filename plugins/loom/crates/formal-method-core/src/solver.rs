@@ -6,6 +6,7 @@
 use crate::adapter_isabelle::{IsabelleAdapter, IsabelleJob, ProofReport};
 use crate::adapter_lean::{LeanAdapter, LeanJob};
 use crate::adapter_z3::Z3Adapter;
+use crate::container::ContainerRun;
 use crate::verdict::End;
 use serde::Serialize;
 use serde_json::Value;
@@ -104,7 +105,7 @@ pub struct Witness {
 /// メモリの上限に当たった記録。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MemoryLimitHit {
-    /// `"実行側"`（`run_process` が標本で観測した） | `"道具"`（道具が自分の上限で終わった）
+    /// `"実行側"`（`run_process` の標本か、コンテナの入口の記録で分かった） | `"道具"`（道具が自分の上限で終わった）
     pub detected_by: &'static str,
     pub limit_bytes: u64,
 }
@@ -136,6 +137,32 @@ pub struct ExecutionOutcome {
     pub proof: Option<ProofReport>,
     /// 実行の中で済ませた静的確認（ポテンシャルの義務の前提の確かめ）。
     pub static_checks: Option<Value>,
+    /// コンテナで起動した実行の記録。ローカルの道具の実行と、起動を試みなかった実行では `None`。
+    pub container: Option<ContainerRun>,
+}
+
+impl ExecutionOutcome {
+    /// 始めなかったか、始められなかった実行。
+    pub fn not_started(
+        execution_id: &str,
+        reason: Option<&'static str>,
+        start_failure: Option<String>,
+    ) -> Self {
+        Self {
+            execution_id: execution_id.to_string(),
+            end: End::not_started(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: None,
+            model_cut: "none",
+            start_failure,
+            not_started_reason: reason,
+            stats: ProcessStats::default(),
+            proof: None,
+            static_checks: None,
+            container: None,
+        }
+    }
 }
 
 /// ソルバ adapter の抽象境界。

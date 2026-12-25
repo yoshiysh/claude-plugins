@@ -6,7 +6,10 @@ mod common;
 use common::executable::write_executable;
 use common::isabelle::script;
 use common::tlc::{fake_tlc_env, real_tlc_or_skip};
-use common::{MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path};
+use common::{
+    MANIFEST_DIR, assert_conforms, call, put_models_of_plan, run_env, strs, temp_path,
+    without_container,
+};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -450,8 +453,8 @@ fn write_record(dir: &Path, id: &str, adapter: &str, verdict: &str) {
         "別の検査の記録" => ("c9", "成功"),
         v => (id, v),
     };
-    let payload = json!({ "check_id": check_id, "adapter": adapter, "verdict": verdict, "end": {},
-        "evidence_paths": [], "performance": {} });
+    let payload = without_container(json!({ "check_id": check_id, "adapter": adapter,
+        "verdict": verdict, "end": {}, "evidence_paths": [], "performance": {} }));
     contract(dir, &record_path(id), "checks", payload);
 }
 

@@ -5,6 +5,7 @@ mod common;
 use common::executable::write_executable;
 use common::{
     assert_conforms, assert_input_error_value, call, put_models_of_plan, strs, temp_path,
+    without_container,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -53,8 +54,10 @@ fn record_path(id: &str) -> String {
 }
 
 fn success(id: &str) -> Value {
-    json!({ "check_id": id, "adapter": "z3", "verdict": "成功", "end": {},
-        "evidence_paths": [], "performance": {} })
+    without_container(
+        json!({ "check_id": id, "adapter": "z3", "verdict": "成功", "end": {},
+        "evidence_paths": [], "performance": {} }),
+    )
 }
 
 fn record(dir: &Path, id: &str) {

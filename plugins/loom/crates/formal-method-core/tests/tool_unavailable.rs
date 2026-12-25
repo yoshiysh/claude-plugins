@@ -1,5 +1,5 @@
 //! #340: 検証器が無い環境での `run-checks`。実行せずに「未実行」と理由を記録し、集約が停止にする（SP-FORMALMETHOD-007）。
-//! z3・TLC・Lean・Isabelle の実行体が無い環境（PATH・HOME を空にする）で、計画の検査ごとの記録と集約までを確かめる。
+//! z3・TLC・Lean・Isabelle の実行体も、コンテナの実行環境も無い環境（PATH・HOME を空にする）で、計画の検査ごとの記録と集約までを確かめる。
 mod common;
 
 use common::{assert_conforms, call, run_env};
@@ -80,6 +80,7 @@ fn run_without_tools(dir: &Path, extra: Value) -> (Value, Value) {
             ("TLA2TOOLS", ""),
             ("JAVA", ""),
             ("ELAN_HOME", ""),
+            ("LOOM_CONTAINER_RUNTIME", ""),
         ],
     );
     assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
@@ -135,6 +136,9 @@ fn checks_of_unavailable_adapters_are_recorded_as_not_run_with_a_reason() {
             "{id}"
         );
         assert!(r["payload"]["counterexample"].is_null());
+        // 起動しなかった検査は、コンテナの記録も流し直す印も持たない
+        assert_eq!(r["payload"].get("container"), Some(&Value::Null), "{id}");
+        assert_eq!(r["payload"].get("rerun"), Some(&Value::Null), "{id}");
     }
 }
 

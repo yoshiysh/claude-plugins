@@ -75,7 +75,7 @@ const FIX_PLAN: ReturnTo = ReturnTo {
 };
 const RERUN_CHECKS: ReturnTo = ReturnTo {
     stage: "checks",
-    rerun: "検証器（Isabelle・Lean・z3）の導入と作業場所を確かめ、run-checks を force: true で流し直す",
+    rerun: "検証器（Isabelle は image と実行環境、Lean・z3 は導入）と作業場所を確かめ、run-checks を force: true で流し直す",
 };
 
 impl ProofResult {
@@ -486,7 +486,7 @@ pub(crate) fn unfinished(end: &End) -> Option<(ProofResult, String)> {
     ))
 }
 
-/// 起動した実行の結果。始まらなかった実行は `settle` に来ない（`run_process`）。
+/// 起動した実行の結果。始まらなかった実行は `settle` に来ない（`PreparedImage::run`）。
 fn judge(
     outcome: &ExecutionOutcome,
     receipt: Option<&str>,
@@ -494,6 +494,16 @@ fn judge(
 ) -> (ProofResult, String) {
     if let Some(r) = unfinished(&outcome.end) {
         return r;
+    }
+    if outcome.end.abnormal_exit {
+        let lost = outcome.container.as_ref().and_then(|c| c.lost.as_deref());
+        return (
+            ProofResult::NoEvidence,
+            lost.unwrap_or_default()
+                .chars()
+                .take(DETAIL_MAX_CHARS)
+                .collect(),
+        );
     }
     if outcome.exit_code != Some(0) {
         return failed_build(outcome);
@@ -558,15 +568,13 @@ impl SolverAdapter for IsabelleAdapter {
         .collect()
     }
 
-    /// isabelle は bash のスクリプトで、`PATH` と設定の場所が要る。
+    /// 設定の場所。`PATH` は image のものを使う。
     fn envs_for(&self, spec: &ExecutionSpec) -> Vec<(String, String)> {
         let Some(ToolJob::Isabelle(job)) = &spec.job else {
             return Vec::new();
         };
         let home = job.home().display().to_string();
-        let path = std::env::var("PATH").unwrap_or_default();
         vec![
-            ("PATH".to_string(), path),
             ("HOME".to_string(), home.clone()),
             ("USER_HOME".to_string(), home),
         ]
@@ -688,6 +696,7 @@ mod tests {
             stats: ProcessStats::default(),
             proof: None,
             static_checks: None,
+            container: None,
         }
     }
 
@@ -746,7 +755,7 @@ mod tests {
                 Some(good.clone()),
                 ProofFailed,
             ),
-            ("killed", None, Some(good), ProofFailed),
+            ("lost", None, Some(good), NoEvidence),
         ];
         for (label, exit, text, want) in cases {
             let end = IsabelleAdapter.decode_end(b"", exit, false, "unsat");

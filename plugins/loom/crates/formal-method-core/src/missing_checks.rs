@@ -290,7 +290,7 @@ fn recorded_verdict(
         || check.item.expectation_defect().is_some()
         || models.query_input_defect(&check.item).is_some();
     if must_be_current && record["payload"]["end"]["started"] != false {
-        return Ok(check.reusable_verdict(state_dir));
+        return Ok(check.valid_verdict(state_dir));
     }
     Ok(record["payload"]["verdict"].as_str().map(String::from))
 }

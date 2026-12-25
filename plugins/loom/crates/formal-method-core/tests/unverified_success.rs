@@ -10,7 +10,7 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::{assert_conforms, call, strs};
+use common::{assert_conforms, call, strs, without_container};
 use formal_method_core::storage::sha256_bytes;
 use potential::{Stage, check_model, defect_keys, entry, no_claim, push, real_z3_or_skip, remove};
 use serde_json::{Value, json};
@@ -1844,10 +1844,10 @@ fn put_old_success(s: &Stage, id: &str) {
     let record = json!({
         "meta": { "schema_version": "1", "contract_kind": "checks", "run_id": "run-477",
             "created_at": "2026-12-24T00:00:00Z", "input_digests": digests },
-        "payload": { "check_id": id, "adapter": "z3", "verdict": "成功",
+        "payload": without_container(json!({ "check_id": id, "adapter": "z3", "verdict": "成功",
             "end": { "started": true, "tool_result": "満たす", "abnormal_exit": false,
                 "unreadable_output": false, "stopped_by": null, "time_limit_hit": null },
-            "evidence_paths": [], "counterexample": null, "performance": {}, "proof": null } });
+            "evidence_paths": [], "counterexample": null, "performance": {}, "proof": null })) });
     assert_conforms(&record, "ContractChecks");
     s.put(&format!("out/checks/{id}.json"), &record.to_string());
 }
