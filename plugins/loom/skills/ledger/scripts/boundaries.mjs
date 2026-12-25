@@ -53,7 +53,10 @@ function tokensOf(source) {
     }
     const string = eat(STRING)
     if (string) { push({ str: plain(string.slice(1, -1)) }, false); continue }
-    if (regexOk && eat(REGEX)) { push({ v: '/' }, false); continue }
+    // JSX の自己終了の /> を正規表現と読まない（<A b={c} />、<A<T> />、<track default />）。=> の後の / は正規表現。
+    const before = out.at(-1)?.v
+    const selfClosing = text.startsWith('/>', at) && (before === '}' || before === 'default' || (before === '>' && out.at(-2)?.v !== '='))
+    if (regexOk && !selfClosing && eat(REGEX)) { push({ v: '/' }, false); continue }
     const c = ['...', '++', '--'].find((x) => text.startsWith(x, at)) || text[at]
     at += c.length
     if (c === '`') template(true)
@@ -115,25 +118,28 @@ function resolveFrom(from, spec, exists) {
   return null
 }
 
-// files（path → { allow, pure }）の import の違反。readText は repo からの path の本文か null を返す。files に無いファイルは、その先まで辿る。
+// files（path → { allow, pure }）の import の違反。readText は repo からの path の本文か null を返す。
+// allow は直接の import だけに当てる。pure は、files に無いファイルを介した先まで辿る。
 // only は照らす path、except は違反に数えない辺（{ from, to }。to は path か、node: を外した module の名前）。
 export function boundaryProblems(files, readText, { only = Object.keys(files), except = [] } = {}) {
   const texts = new Map()
   const read = (p) => { if (!texts.has(p)) texts.set(p, readText(p)); return texts.get(p) }
+  const specs = new Map()
+  const specsOf = (p) => { if (!specs.has(p)) specs.set(p, specifiersOf(read(p) ?? '')); return specs.get(p) }
   const owned = (p) => Object.hasOwn(files, p)
   const exists = (p) => owned(p) || read(p) !== null
   const problems = new Set()
   for (const from of only.filter(owned)) {
     if (read(from) === null) { problems.add(`${from}: ファイルが無い`); continue }
     const { allow, pure } = files[from]
-    const report = (to, why) => { if (!except.some((e) => e.from === from && e.to === to)) problems.add(`${from}: ${why}: ${to}`) }
+    const report = (to, why) => { if (!except.some((e) => e.from === from && e.to === to)) problems.add(`${from}: ${why}（型だけなら import type … from にする）: ${to}`) }
     const seen = new Set([from])
     for (const file of seen) {
-      for (const spec of specifiersOf(read(file) ?? '')) {
+      for (const spec of specsOf(file)) {
         if (/^\.\.?(?:\/|$)/.test(spec)) {
           const to = resolveFrom(file, spec, exists)
           if (to === null) continue
-          if (!owned(to)) { if (isScript(to)) seen.add(to) } else if (!allow.includes(to)) report(to, '許していないファイルに import で届く')
+          if (!owned(to)) { if (pure && isScript(to)) seen.add(to) } else if (file === from && !allow.includes(to)) report(to, '許していないファイルを import している')
           else if (pure && !files[to].pure) report(to, 'pure のファイルから pure でないファイルに import で届く')
         } else if (pure && isBuiltin(spec)) {
           const name = spec.replace(/^node:/, '')
@@ -174,18 +180,21 @@ function rulesIn(text) {
   try { rules = JSON.parse(m[1]) } catch { /* 下の形の照合で拒む */ }
   const ok = isObject(rules) && isPaths(rules.unchecked) && isObject(rules.files)
     && Object.values(rules.files).every((r) => isObject(r) && isPaths(r.allow) && typeof r.pure === 'boolean')
-  if (!ok) throw new LedgerError('RULES を読めない（JSON の { files: { path: { allow, pure } }, unchecked } でない）')
+  if (!ok) throw new LedgerError('RULES を読めない（JSON の { files: { path: { allow, pure } }, unchecked } でない）。RULES を直すか、このファイルを消す')
   return rules
 }
 
-// 前に作ったテストの本文から、今の設計に無く repo に在るファイルの規則を引き継ぐ。今の設計のファイルは、引き継いだファイルを import してよい。
+// 前に作ったテストの本文から、今の設計に無く repo に在るファイルの規則を引き継ぐ。
+// 引き継いだファイルと今の設計のファイルの間は、前の規則が決めていた向き（前の RULES にあったファイルへの allow）だけを保ち、ほかは許す。
 export function mergeBoundaryRules(prevText, rules, exists) {
   if (prevText === null) return rules
   const prev = rulesIn(prevText)
-  const kept = Object.entries(prev.files).filter(([p]) => !Object.hasOwn(rules.files, p) && exists(p))
-  const now = Object.entries(rules.files).map(([p, r]) => [p, { ...r, allow: sorted([...r.allow, ...kept.map(([k]) => k)]) }])
-  const unchecked = prev.unchecked.filter((p) => !Object.hasOwn(rules.files, p) && exists(p))
-  return { files: byPath(Object.fromEntries([...kept, ...now])), unchecked: sorted([...rules.unchecked, ...unchecked]) }
+  const left = (p) => !Object.hasOwn(rules.files, p) && exists(p)
+  const kept = Object.keys(prev.files).filter(left)
+  const added = Object.keys(rules.files).filter((p) => !Object.hasOwn(prev.files, p))
+  const widen = (r, more) => ({ ...r, allow: sorted([...r.allow, ...more]) })
+  const files = Object.fromEntries([...kept.map((p) => [p, widen(prev.files[p], added)]), ...Object.entries(rules.files).map(([p, r]) => [p, widen(r, kept)])])
+  return { files: byPath(files), unchecked: sorted([...rules.unchecked, ...prev.unchecked.filter(left)]) }
 }
 
 // repo の file に置く、node:test のテストの本文。
@@ -196,11 +205,13 @@ export function boundaryTestOf(rules, { path: file }) {
   return `// ${BOUNDARY_MARK}: loom の implement が設計の依存と分離から作ったテスト。この行を消すと、次の設計が規則を引き継げない。
 //
 // RULES は、ファイルごとに import してよいファイル（allow）と、I/O を持たないか（pure）。設計を変えたら JSON のまま直す。
-// 流すには node --test にこのファイルを渡す。vitest や jest だけを流す repo では、この命令を CI に足す。
+// 流すには node --test にこのファイルを渡す。repo のテストの命令が拾わなければ、この命令を CI に足す。
 // 照らすのは JS/TS の文字列の import・export from・import()・require() だけ。照らさないもの:
 // - RULES の unchecked（ほかの言語のファイル。skip として出る）
-// - npm の package の中身、path の別名（tsconfig の paths、package.json の imports）、文字列でない動的な import
+// - npm の package の中身、path の別名（tsconfig の paths、package.json の imports）、workspace の名前、文字列でない動的な import
+// - RULES に無いファイルを介した allow の違反（pure は介した先まで照らす）
 // - 時計・乱数・global（fetch、process など）と、共有の状態
+// 型の位置の import('./x').T と import type X = require('./x') は、型だけでも import に数える。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'

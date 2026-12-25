@@ -52,10 +52,10 @@ export function attachDesignDocs(docsDir, d) {
   return { ...d, arch_file: 'docs/_architecture.md', files, units: d.units.map((u) => ({ ...u, file: `docs/${u.id}.md` })) }
 }
 
-// 生成するテストの path。JS/TS のファイルを持つ code の単位が無い設計では空にする（design が提出で求める形）。
+// 生成するテストの path。JS/TS のファイルを持つ code の単位が 1 つ以下の設計では空にする（design が提出で求める形）。
 export const BOUNDARY_TEST = 'tests/design-boundaries.test.mjs'
 export const boundariesFor = (units = null) => ({
-  test: !units || units.some((u) => u.kind === 'code' && u.paths.some((p) => /\.[cm]?[jt]sx?$/.test(p))) ? BOUNDARY_TEST : '',
+  test: !units || units.filter((u) => u.kind === 'code' && u.paths.some((p) => /\.[cm]?[jt]sx?$/.test(p))).length > 1 ? BOUNDARY_TEST : '',
   pure: [], reason: '入出力の無い単位が無い', removes: [],
 })
 

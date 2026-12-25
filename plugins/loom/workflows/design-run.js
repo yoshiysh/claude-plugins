@@ -490,8 +490,8 @@ const GUIDES = {
 - 判定・状態の遷移を持つ単位は、I/O を持つ単位から分ける。時計・乱数・環境の値・外の応答のような非決定な値は引数で受けさせ、共有の状態は持ち主の単位を 1 つにする。判定を I/O 無しで確かめられるようにするため。
 - boundaries: 単位の依存（depends_on）と分離を、実装の後も repo のテストで照らし続けるための宣言。CLI が JS/TS の import を照らす。
   - pure: 結果が入力だけで決まり、I/O・時計・乱数・共有の可変状態を持たない code の単位の id。JS/TS のファイルを持つ単位だけを挙げる。1 つも無ければ空にし、無い理由を reason に書く（あれば reason は空でよい）。pure の単位は、JS/TS のファイルを持つ pure でない単位に依存させない。
-  - test: CLI が作るテストの置き場。repo からの相対の .mjs の path で、repo のテストの命令が拾う場所と名前にし、どの単位の paths・tests・test_uses にも挙げない。前の設計が作ったテストの path を書けば、その規則を引き継ぐ。前の規則と分けて残すなら別の path にする。JS/TS のファイルを持つ code の単位が無ければ空の文字列にする。
-  - removes: 既にあるファイルの import のうち、設計に反していて、この変更で外すもの。from は単位のファイル、to は届く先の単位のファイルか、node: を外した builtin の名前（単位の外のファイルを介すときも、途中のファイルでなく両端を書く）。外さない import は depends_on に足す。
+  - test: CLI が作るテストの置き場。repo からの相対の .mjs の path（glob の記号は使わない）で、どの単位の paths・tests・test_uses にも挙げない。repo のテストが node:test なら、その命令が拾う場所と名前にする。ほかの runner（vitest・jest など）なら、その runner が拾わない名前（例 tests/design-boundaries.mjs）にする。loom が作ったテストは repo に 1 つなので、既にあればその path にする。JS/TS のファイルを持つ code の単位が無いか、1 つだけで、pure も既存のテストも無ければ、照らすものが無いので空の文字列にする。
+  - removes: 既にあるファイルの import のうち、設計に反していて、この変更で外すもの。from は単位のファイル、to は届く先の単位のファイルか、node: を外した builtin の名前（単位の外のファイルを介すときも、途中のファイルでなく両端を書く）。外さない import は depends_on に足し、依存が循環するなら単位をまとめる。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
 - 質問（questions）は、基準・制約・入力の answers（利用者か実験が答えた問いとその答え。question に問いの文面）で答えが出ていないものだけ。answers にある問いを出し直さない（利用者が直した答えを実験が上書きしないため。CLI は文面の一致で落とす）。各質問に kind を付ける。
   - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。value には推奨の 4 欄を必ず書く。has_recommendation: true なら recommendation は options の 1 つ（逐語）、evidence は入力・基準・制約の現物への参照（パスと項目 id）、risk は推奨を採るリスク（「不明」は不可）。入力にも基準にも根拠を示せない問い（好み・予算・方針の優先）は、もっともらしい推奨を作らず has_recommendation: false にして recommendation に「なぜ推奨できないか」の理由を書く（evidence は問いの出どころの参照、risk は分からなければ「不明」）。experiment には推奨の欄を書かない。

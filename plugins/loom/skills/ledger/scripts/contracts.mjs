@@ -385,7 +385,7 @@ export const DESIGN_SCHEMA = obj({
     copies: list(text),
     check: text,
   })),
-  // 依存と分離の制約（design の references/design.md「依存と分離の制約」）。test は JS/TS を持つ code の単位が無ければ空。
+  // 依存と分離の制約（design の references/design.md「依存と分離の制約」）。test は照らすものが無ければ空。
   boundaries: obj({ test: str, pure: list(text), reason: str, removes: list(obj({ from: text, to: text })) }),
   // phase（着地の束）。version に入れず landings_version で指紋を持つ（docs/design/loom-issue.md「design の phase」）。
   landings: list(obj({ id: text, purpose: text, depends_on: list(text), units: list(text) })),

@@ -183,7 +183,7 @@ function boundaryOf(L) {
     const rules = mergeBoundaryRules(prev, boundaryRulesOf({ units: unitList(L), boundaries: L.boundaries }), (rel) => readText(rel) !== null)
     return { test, prev, rules, problemsOf: (only) => boundaryProblems(rules.files, readText, { only }) }
   } catch (e) {
-    if (e instanceof LedgerError) throw fail(`${test}: ${e.message}（退けるか元に戻してから再開する。別の path にするなら design の rework）`)
+    if (e instanceof LedgerError) throw fail(`${test}: ${e.message}（直してから再開する）`)
     throw e
   }
 }
@@ -226,8 +226,9 @@ function boundaryStep(L, d) {
     addEvent(L, { stage: 'rework', kind: 'rework_requested', text: `設計の依存と分離に反する: ${Object.values(causes).flat().join(' / ')}` })
     return decide(L, { tamperedTests: findTamperedTests(L) })
   }
-  const kept = b.problemsOf(Object.keys(b.rules.files))
-  if (kept.length) return blocked(kept.map((x) => `前の設計から ${b.test} に引き継いだ規則に反する（今の設計の単位のファイルではない。直すか ${b.test} の RULES を直してから再開する）: ${x}`))
+  const mine = new Set(unitList(L).flatMap((u) => u.paths))
+  const kept = b.problemsOf(Object.keys(b.rules.files).filter((f) => !mine.has(f)))
+  if (kept.length) return blocked(kept.map((x) => `${b.test} に残る前の設計の規則に反している（RULES を直すか import を直してから再開する）: ${x}`))
   const failed = writeBoundaryTest(L, b)
   return failed ? blocked([failed]) : d
 }

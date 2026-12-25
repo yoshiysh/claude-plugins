@@ -1,5 +1,4 @@
 // #261: 方式設計の依存と分離を import の辺で照らす純関数（ledger の boundaryRulesOf・boundaryProblems・mergeBoundaryRules・boundaryTestOf）。
-// 実装より先に書くので、口は namespace import で読む（名前つきの import だと、口が無いときにファイルごと読み込めない）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as api from '../plugins/loom/skills/ledger/scripts/api.mjs'
@@ -139,16 +138,28 @@ test('only: 挙げた path の違反だけを返す', () => {
 const ABC = { [A]: rule([A, B]), [B]: rule([B]), [C]: rule([C]) }
 const FULL = { [A]: '', [B]: '', [C]: '' }
 
-test('所有外のファイルを介した到達: 依存の外の単位に何段でも届けば違反で、依存先に届くだけなら通る', () => {
-  const via = (last) => ({ ...FULL, [A]: "import '../lib/one.mjs'\n", 'lib/one.mjs': "export * from './two.mjs'\n", 'lib/two.mjs': `import '../src/${last}'\n` })
-  assertNames(problemsOf(via('c.mjs'), ABC), A, C)
-  assert.deepEqual(problemsOf(via('b.mjs'), ABC), [])
+// 依存の規則は直接の import だけを見る。介した到達を見るのは pure の規則だけ。
+const PURE_ABC = { ...ABC, [A]: rule([A, B], true) }
+
+test('所有外のファイルを介した到達: 依存の外の単位に届いても依存の規則では違反にせず、直接の import は違反にする', () => {
+  const via = { ...FULL, [A]: "import '../lib/one.mjs'\n", 'lib/one.mjs': "export * from './two.mjs'\n", 'lib/two.mjs': "import '../src/c.mjs'\n" }
+  assert.deepEqual(problemsOf(via, ABC), [])
+  assertNames(problemsOf(via, PURE_ABC), A, C)
+  assert.deepEqual(problemsOf(via, { ...PURE_ABC, [C]: rule([C], true) }), [], 'pure どうしなら、介した先が依存の外でもよい')
+  assertNames(problemsOf({ ...via, [A]: "import '../lib/one.mjs'\nimport './c.mjs'\n" }, ABC), A, C)
+})
+
+test('所有外のファイルを介した到達: 既存の再 export（barrel）で両向きに届く 2 単位は通る', () => {
+  const files = { [A]: rule([A]), [B]: rule([A, B]) }
+  const repo = { [A]: "import { b } from './index.mjs'\n", [B]: "import { a } from './index.mjs'\n", 'src/index.mjs': "export * from './a.mjs'\nexport * from './b.mjs'\n" }
+  assert.deepEqual(problemsOf(repo, files), [])
+  assertNames(problemsOf(repo, { ...files, [A]: rule([A], true) }), A, B)
 })
 
 test('所有外のファイルを介した到達: 循環する所有外のファイルでも止まり、その先の違反を見つける', { timeout: 10_000 }, () => {
   const loop = (tail) => ({ ...FULL, [A]: "import './p.mjs'\n", 'src/p.mjs': "import './q.mjs'\n", 'src/q.mjs': `import './p.mjs'\nimport './q.mjs'\n${tail}` })
-  assert.deepEqual(problemsOf(loop(''), ABC), [])
-  assertNames(problemsOf(loop("import './c.mjs'\n"), ABC), A, C)
+  assert.deepEqual(problemsOf(loop(''), PURE_ABC), [])
+  assertNames(problemsOf(loop("import './c.mjs'\n"), PURE_ABC), A, C)
 })
 
 test('所有外のファイルを介した到達: 単位のファイルの先は辿らない（その辺はそのファイルの側で照らす）', () => {
@@ -232,6 +243,7 @@ const REAL = {
   '割り算の後': "const r = a / b; const c = import('./c.mjs'); const d = c / 2",
   'エスケープした引用符の後': "const s = 'it\\'s'\nimport './c.mjs'",
   '行末のバックスラッシュを含む文字列の後': "const s = '\\\\'\nimport './c.mjs'",
+  'JSX の自己終了の後': "const e = <A b={x} />; const c = import('./c.mjs')",
   '// を含む文字列の後': "const s = 'http://x'; import('./c.mjs')",
 }
 for (const [what, text] of Object.entries(REAL)) {
@@ -292,7 +304,7 @@ for (const [what, text, hit] of [
 
 // ---------------- 網羅 ----------------
 
-// 独立の判定: 到達の行列（Floyd–Warshall）で閉包を作り、辺ごとに 2 つの規則を当てる。
+// 独立の判定: 到達の行列（Floyd–Warshall）で閉包を作り、直接の辺には 2 つの規則を、所有外のファイルを介した辺には pure の規則だけを当てる。
 const PAIRS = [[0, 1], [0, 2], [1, 0], [1, 2], [2, 0], [2, 1]]
 const matrix = (bits) => { const m = [0, 1, 2].map(() => [false, false, false]); PAIRS.forEach(([i, j], k) => { if (bits & (1 << k)) m[i][j] = true }); return m }
 function closureOf(m) {
@@ -301,7 +313,7 @@ function closureOf(m) {
   return r
 }
 
-test('網羅: 3 単位の閉路の無い全ての依存 × 全ての import の辺 × 全ての pure が、独立の判定と一致する', () => {
+test('網羅: 3 単位の閉路の無い全ての依存 × 全ての import の辺（直接か、所有外を介するか） × 全ての pure が、独立の判定と一致する', () => {
   const FILES = ['src/first.mjs', 'src/second.mjs', 'src/third.mjs']
   let dags = 0
   let cases = 0
@@ -314,23 +326,24 @@ test('網羅: 3 単位の閉路の無い全ての依存 × 全ての import の�
       const pure = [0, 1, 2].map((i) => !!(pureBits & (1 << i)))
       const units = FILES.map((f, i) => unit(`U${i + 1}`, [f], [0, 1, 2].filter((j) => dep[i][j]).map((j) => `U${j + 1}`)))
       const { files } = api.boundaryRulesOf(designOf(units, units.map((u) => u.id).filter((_, i) => pure[i])))
-      for (let e = 0; e < 64; e++) {
+      for (const via of [false, true]) for (let e = 0; e < 64; e++) {
         const edge = matrix(e)
-        const repo = Object.fromEntries(FILES.map((f, i) => [f, [0, 1, 2].filter((j) => edge[i][j]).map((j) => `import '${FILES[j].replace('src/', './')}'\n`).join('')]))
-        const want = [0, 1, 2].map((i) => [0, 1, 2].filter((j) => edge[i][j] && (!reach[i][j] || (pure[i] && !pure[j]))))
+        const repo = Object.fromEntries(FILES.map((f, i) => [f, [0, 1, 2].filter((j) => edge[i][j]).map((j) => `import '${via ? `./mid${j}.mjs` : FILES[j].replace('src/', './')}'\n`).join('')]))
+        if (via) FILES.forEach((f, j) => { repo[`src/mid${j}.mjs`] = `export * from '${f.replace('src/', './')}'\n` })
+        const want = [0, 1, 2].map((i) => [0, 1, 2].filter((j) => edge[i][j] && ((!via && !reach[i][j]) || (pure[i] && !pure[j]))))
         // 照らす側を 1 つに絞り、違反の相手の集合を比べる（辺の向きを取り違えない）。
         const got = [0, 1, 2].map((i) => {
           const ps = api.boundaryProblems(files, (p) => repo[p] ?? null, { only: [FILES[i]] })
           return [0, 1, 2].filter((j) => j !== i && names(ps, FILES[i], FILES[j]))
         })
-        if (JSON.stringify(got) !== JSON.stringify(want)) assert.deepEqual(got, want, JSON.stringify({ dep, pure, edge }))
+        if (JSON.stringify(got) !== JSON.stringify(want)) assert.deepEqual(got, want, JSON.stringify({ via, dep, pure, edge }))
         const all = api.boundaryProblems(files, (p) => repo[p] ?? null)
-        if ((all.length > 0) !== want.some((x) => x.length > 0)) assert.fail(`全体の合否が違う: ${JSON.stringify({ dep, pure, edge, all })}`)
+        if ((all.length > 0) !== want.some((x) => x.length > 0)) assert.fail(`全体の合否が違う: ${JSON.stringify({ via, dep, pure, edge, all })}`)
         cases += 1
       }
     }
   }
-  assert.deepEqual([dags, cases], [25, 25 * 8 * 64])
+  assert.deepEqual([dags, cases], [25, 25 * 8 * 2 * 64])
 })
 
 // ---------------- 引き継ぎ ----------------
@@ -346,11 +359,11 @@ test('mergeBoundaryRules: 前のテストが無ければ（null）、今の規�
   assert.deepEqual(api.mergeBoundaryRules(null, rules, () => false), rules)
 })
 
-test('mergeBoundaryRules: 前の設計のファイルは残り（allow は変わらない）、今の設計の分は差し替わって残した path を許し、repo に無くなったファイルは落ちる', () => {
+test('mergeBoundaryRules: 前の設計のファイルは残って前の RULES に無かった今の path を許し、今の設計の分は差し替わって残した path を許し、repo に無くなったファイルは落ちる', () => {
   const prev = textOf(rulesOf({ [OLD]: rule([OLD, A], true), [GONE]: rule([GONE]), [A]: rule([A, OLD], true) }))
   const now = rulesOf({ [A]: rule([A]), [B]: rule([A, B], true) })
   const got = api.mergeBoundaryRules(prev, now, (p) => p !== GONE)
-  assert.deepEqual(got.files, { [OLD]: rule([OLD, A], true), [A]: rule([A, OLD]), [B]: rule([A, B, OLD], true) })
+  assert.deepEqual(got.files, { [OLD]: rule([OLD, A, B], true), [A]: rule([A, OLD]), [B]: rule([A, B, OLD], true) })
   assert.deepEqual(api.mergeBoundaryRules(textOf(got), now, (p) => p !== GONE), got, '引き継ぎを重ねても増えない')
 })
 
@@ -359,8 +372,19 @@ test('mergeBoundaryRules: 今の設計のファイルは引き継いだファイ
   const merged = (oldPure, pure) => api.mergeBoundaryRules(textOf(rulesOf({ [OLD]: rule([OLD], oldPure) })), rulesOf({ [A]: rule([A], pure) }), always).files
   for (const [oldPure, pure] of [[false, false], [true, false], [true, true]]) assert.deepEqual(problemsOf(repo, merged(oldPure, pure)), [], JSON.stringify({ oldPure, pure }))
   assertNames(problemsOf(repo, merged(false, true)), A, OLD)
-  // 残した側の規則は広がらない。
-  assertNames(problemsOf({ [A]: '', [OLD]: "import './a.mjs'\n" }, merged(false, false)), OLD, A)
+})
+
+test('mergeBoundaryRules: 引き継いだファイルから今の設計のファイルへは、前の RULES に無かったものだけを許す。pure の規則は変わらず効く', () => {
+  const repo = { [A]: '', [OLD]: "import './a.mjs'\n" }
+  const merged = (before, oldPure = false) => api.mergeBoundaryRules(textOf(rulesOf({ [OLD]: rule([OLD], oldPure), ...before })), rulesOf({ [A]: rule([A]) }), always)
+  const opened = merged({})
+  assert.deepEqual(problemsOf(repo, opened.files), [], '前は所有外で、制約が無かった')
+  assertNames(problemsOf(repo, merged({}, true).files), OLD, A)
+  const closed = merged({ [A]: rule([A]) })
+  assert.deepEqual(closed.files[OLD], rule([OLD]))
+  assertNames(problemsOf(repo, closed.files), OLD, A)
+  // 許した辺は、次の引き継ぎでも残る。
+  assert.deepEqual(api.mergeBoundaryRules(textOf(opened), rulesOf({ [B]: rule([B]) }), always).files[OLD], rule([A, B, OLD]))
 })
 
 test('mergeBoundaryRules: unchecked は、今の設計の分と、前のうち repo に残る分の和（整列・重複なし）', () => {
@@ -382,7 +406,7 @@ test('mergeBoundaryRules: 人が RULES を直した後（値・項目の追加�
   assert.notEqual(edited, prev)
   const got = api.mergeBoundaryRules(edited, rulesOf({ [B]: rule([B]) }), always)
   assert.equal(got.files[OLD].pure, false)
-  assert.deepEqual([...got.files[OLD].allow].sort(), [A, 'src/extra.mjs', OLD].sort())
+  assert.deepEqual([...got.files[OLD].allow].sort(), [A, B, 'src/extra.mjs', OLD].sort())
   assert.deepEqual(got.files[B], rule([B, OLD]))
 })
 

@@ -144,12 +144,12 @@ test('next: complete の後に違反へ変われば、rework に戻している�
   assert.equal(statusOf(s).boundary_test, null)
 })
 
-test('next: 所有外のファイルが変わって違反になっても、届いた単位を rework に戻す', async (t) => {
-  const s = setup(t)
+test('next: 所有外のファイルが変わって pure の単位が I/O に届いても、届いた単位を rework に戻す', async (t) => {
+  const s = setup(t, { design: withBoundaries({ pure: ['U1'] }) })
   s.writeRepo('lib/shared.mjs', 'export const x = 1\n')
   const r = await s.drive(impl({ [A]: "export * from '../lib/shared.mjs'\n" }), { maxSteps: 1 })
   assert.equal(r.stop, null, JSON.stringify(r.stop))
-  s.writeRepo('lib/shared.mjs', "export * from '../src/b.mjs'\n")
+  s.writeRepo('lib/shared.mjs', "export * from 'node:fs'\n")
   assert.equal(next(s).step, 'implement')
   assert.equal(unitOf(s, 'U1').rounds, 1)
 })
@@ -199,14 +199,48 @@ test('next: 同じ path に生成の印の無いファイルがあれば、上�
   assert.equal(next(s).stop, 'complete')
 })
 
-test('next: JS/TS のファイルを持つ code の単位が無い設計では、テストを書かず boundary_test は null', async (t) => {
-  const units = [{
-    id: 'U1', kind: 'doc', title: '文書', responsibility: '説明', paths: ['README.md'], tests: [], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '',
-    design_hash: 'h-doc', file: 'docs/U1.md', rounds: 0,
-  }]
-  const s = setup(t, { design: (docsDir) => designFixture(docsDir, { units }), testStatus: testStatusFixture({}, { units: [] }), repoFiles: {} })
-  const r = await s.drive(impl())
-  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
-  assert.equal(statusOf(s).boundary_test, null)
-  assert.equal(existsSync(testFile(s)), false)
+// 事前の照合は通り、テストを流す子プロセスだけが落ちる環境。cli は同じプロセスで動くので、NODE_OPTIONS は子にだけ効く。
+function breakChild(t, s) {
+  const before = process.env.NODE_OPTIONS
+  const restore = () => { if (before === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = before }
+  process.env.NODE_OPTIONS = `--require ${JSON.stringify(path.join(s.d, 'missing.cjs'))}`
+  t.after(restore)
+  return restore
+}
+
+test('next: 書いたテストを流して落ちれば、前の状態（無い・前の本文）に戻して blocked で止まり、直れば complete になる', async (t) => {
+  for (const had of [false, true]) {
+    const s = await accepted(t)
+    if (had) {
+      assert.equal(next(s).stop, 'complete')
+      s.putDesign(designFixture(s.docsDir, { version: 'design-v2', boundaries: { ...boundariesFor(), pure: ['U1'] } }))
+    }
+    const before = had ? readFileSync(testFile(s), 'utf8') : null
+    const restore = breakChild(t, s)
+    const n = next(s)
+    restore()
+    assert.deepEqual([n.stop, n.cause], ['blocked', 'boundary_test'], JSON.stringify(n))
+    assert.ok(n.reasons.some((r) => r.includes(BOUNDARY_TEST)), JSON.stringify(n.reasons))
+    assert.equal(existsSync(testFile(s)) ? readFileSync(testFile(s), 'utf8') : null, before)
+    assert.equal(statusOf(s).boundary_test, null)
+
+    assert.equal(next(s).stop, 'complete')
+    assert.notEqual(readFileSync(testFile(s), 'utf8'), before)
+  }
+})
+
+test('next: 照らすものが無い設計（JS/TS のファイルを持つ code の単位が 1 つ以下で pure が空）では、テストを書かず boundary_test は null', async (t) => {
+  const doc = (u) => ({ ...u, kind: 'doc', paths: ['README.md'], tests: [], test_uses: [] })
+  for (const [what, change, testStatus] of [
+    ['1 つも無い', doc, testStatusFixture({}, { units: [] })],
+    ['1 つだけ', (u) => u, testStatusFixture(undefined, { units: testStatusFixture().units.slice(0, 1) })],
+  ]) {
+    const s = setup(t, { design: (docsDir) => designFixture(docsDir, { units: [change(designFixture(docsDir).units[0])] }), testStatus })
+    assert.equal(s.r.code, 0, `${what}: ${s.r.error}`)
+    const r = await s.drive(impl())
+    assert.equal(r.stop.stop, 'complete', `${what}: ${JSON.stringify(r.stop)}`)
+    assert.equal(r.stop.boundary_test, null, what)
+    assert.equal(statusOf(s).boundary_test, null, what)
+    assert.equal(existsSync(testFile(s)), false, what)
+  }
 })

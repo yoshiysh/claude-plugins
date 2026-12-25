@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  LedgerError, MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, boundaryProblems, boundaryRulesOf, coverIds, attemptsAdvice, adviceOf, canon, isRel, lineOf, mergeBoundaryRules, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
+  BOUNDARY_MARK, LedgerError, MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, boundaryProblems, boundaryRulesOf, coverIds, attemptsAdvice, adviceOf, canon, isRel, lineOf, mergeBoundaryRules, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -120,7 +120,7 @@ function altsSection(L) {
 }
 // 依存と分離の節。
 function boundariesSection({ test, pure, reason, removes }) {
-  return ['## 依存と分離', '', `- 照らすテスト（implement が作る）: ${test || 'なし（JS/TS のファイルを持つ code の単位が無い）'}`,
+  return ['## 依存と分離', '', `- 照らすテスト（implement が作る）: ${test || 'なし（照らすものが無い）'}`,
     `- 純粋な単位（pure）: ${pure.join(', ') || 'なし'}${C.isStr(reason) ? `（${reason}）` : ''}`,
     ...removes.map((x) => `- この変更で外す import: ${x.from} → ${x.to}`),
     '- 照合済み: 純粋な単位は、JS/TS のファイルを持つ純粋でない単位に依存しない。repo に既にある JS/TS のファイルの import は、上の「外す import」を除いて単位の依存と純粋さに合う']
@@ -213,13 +213,17 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
+// loom が作った依存と分離のテストの本文か。
+export const isMarked = (text) => text.split('\n', 1)[0].includes(BOUNDARY_MARK)
+
 // boundaries の宣言の規則（references/design.md「依存と分離の制約」）。JS/TS のファイルを持つかと依存の閉包は、照合の規則（boundaryRulesOf）から読む。
-function boundariesProblems(rep) {
-  const units = arr(rep && rep.units).filter((u) => u && C.isStr(u.id)).map((u) => ({ id: u.id, kind: u.kind, paths: arr(u.paths).filter(C.isStr), depends_on: arr(u.depends_on), rest: [...arr(u.tests), ...arr(u.test_uses)] }))
+// marked は、repo に既にある、loom が作ったテストの path。
+function boundariesProblems(rep, marked) {
+  const units = rep.units
   const { test, pure, reason, removes } = rep.boundaries
-  const { files } = boundaryRulesOf({ units, boundaries: rep.boundaries })
+  const { files } = boundaryRulesOf(rep)
   const scripts = Object.keys(files)
-  const ownerOf = (f) => units.find((u) => u.paths.includes(f)).id
+  const ownerOf = (f) => units.find((u) => u.kind === 'code' && u.paths.includes(f)).id
   const p = []
   if (new Set(pure).size !== pure.length) p.push('boundaries.pure に同じ単位が重複している')
   for (const id of new Set(pure)) {
@@ -228,44 +232,67 @@ function boundariesProblems(rep) {
     for (const d of new Set(mine.flatMap((f) => files[f].allow).filter((f) => !files[f].pure).map(ownerOf))) p.push(`${id} は pure なのに、pure でない単位 ${d} に（推移的に）依存している`)
   }
   if (!pure.length && !C.isStr(reason)) p.push('boundaries.pure が空なのに reason（純粋な単位が無い理由）が空')
-  for (const x of removes) if (!C.isStr(x.from) || !C.isStr(x.to)) p.push(`boundaries.removes の from か to が空: ${JSON.stringify(x)}`)
-  if (!scripts.length) { if (test) p.push(`JS/TS のファイルを持つ code の単位が無いので、boundaries.test は空にする: ${test}`) }
-  else if (!isRel(test) || !test.endsWith('.mjs')) p.push(`boundaries.test が repo からの相対の .mjs の path でない: ${test || '（空）'}`)
-  else for (const u of units) if ([...u.paths, ...u.rest].includes(test)) p.push(`boundaries.test が ${u.id} の paths・tests・test_uses と重なる: ${test}`)
+  for (const x of removes) {
+    if (!C.isStr(x.to)) p.push(`boundaries.removes の to が空: ${JSON.stringify(x)}`)
+    if (!scripts.includes(x.from)) p.push(`boundaries.removes の from が、今の設計の code の単位の JS/TS のファイルでない: ${x.from}`)
+  }
+  const owners = new Set(scripts.map(ownerOf)).size
+  if (!owners || (owners === 1 && !pure.length && !marked.length)) {
+    if (test) p.push(`${owners ? 'JS/TS のファイルを持つ code の単位が 1 つだけで、pure の単位も loom が作った既存のテストも無い' : 'JS/TS のファイルを持つ code の単位が無い'}ので、boundaries.test は空にする: ${test}`)
+    return p
+  }
+  if (!isRel(test) || !test.endsWith('.mjs')) p.push(`boundaries.test が repo からの相対の .mjs の path でない: ${test || '（空）'}`)
+  // node --test は path を glob と読み、当たるファイルが無くても 0 で終わる。
+  if (/[*?[\]{}()!]/.test(test)) p.push(`boundaries.test に glob の記号（* ? [ ] { } ( ) !）を使えない: ${test}`)
+  for (const f of marked) if (f !== test) p.push(`loom が作ったテストが既に ${f} にある。1 つに保つため、boundaries.test をその path にする（使わないなら人がそのファイルを消す）`)
+  for (const u of units) if ([...u.paths, ...u.tests, ...u.test_uses].includes(test)) p.push(`boundaries.test が ${u.id} の paths・tests・test_uses と重なる: ${test}`)
   return p
 }
 
-// repo に既にあるファイルの import を、前に作ったテストから引き継いだ後の規則に照らす。
+// repo に既にあるファイルの import を、前に作ったテストから引き継いだ後の規則に照らす。引き継げなければ、その理由と、今の設計の規則だけの違反を返す。
 function existingImportProblems(rep, { readText, isDir }) {
   const { test, removes } = rep.boundaries
-  if (!test) return []
-  if (isDir(test)) return [`boundaries.test の path に既にディレクトリがある: ${test}`]
+  const p = []
   const exists = (f) => readText(f) !== null
-  let files
-  try { ({ files } = mergeBoundaryRules(readText(test), boundaryRulesOf(rep), exists)) } catch (e) {
-    if (!(e instanceof LedgerError)) throw e
-    return [`boundaries.test に別の path を選ぶ。${test}: ${e.message}`]
+  const mine = boundaryRulesOf(rep)
+  let { files } = mine
+  if (isRel(test) && isDir(test)) p.push(`boundaries.test の path に既にディレクトリがある: ${test}`)
+  else if (isRel(test)) {
+    const prev = readText(test)
+    if (prev !== null && !isMarked(prev)) p.push(`boundaries.test の path に、loom が作ったのではないファイルが既にある。まだファイルの無い path にする: ${test}`)
+    else try { ({ files } = mergeBoundaryRules(prev, mine, exists)) } catch (e) {
+      if (!(e instanceof LedgerError)) throw e
+      p.push(`${test}: ${e.message}`)
+    }
   }
-  return boundaryProblems(files, readText, { only: Object.keys(files).filter(exists), except: removes })
-    .map((x) => `既にある import が設計に反する（残すなら depends_on か pure を直し、この変更で外すなら boundaries.removes に挙げる）: ${x}`)
+  const check = (only) => boundaryProblems(files, readText, { only: only.filter(exists), except: removes })
+  p.push(...check(Object.keys(mine.files)).map((x) => `既にある import が設計に反する（残すなら depends_on か pure を直し、依存が循環するなら単位をまとめる。この変更で外すなら boundaries.removes に挙げる）: ${x}`))
+  p.push(...check(Object.keys(files).filter((f) => !Object.hasOwn(mine.files, f))).map((x) => `${test} に残る前の設計の規則に反している（今の設計の宣言では直せない。人がそのファイルの RULES を直すか import を直す）: ${x}`))
+  return p
 }
+
+const IMPORT_SCHEMA = { type: 'object', properties: { units: C.ARCH_SCHEMA.properties.units, boundaries: C.ARCH_SCHEMA.properties.boundaries }, required: ['units', 'boundaries'] }
 
 // 方式設計の照合の入口: 単位とファイルの割り当ての共通の規則と、方式設計だけの規則を合わせる。
 export const archProblems = (rep, ctx) => C.checkArch(rep, ctx, unitFileProblems(rep && rep.units, { coverIds: ctx.coverIds, invariants: ctx.invariantIds, repros: ctx.reproIds }))
 
-export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invariantIds = [], reproIds = [], testDesign = null }) {
+export function submitArch(L, rep, { coverIds, inputs, readText, isDir, markedTests = () => [], invariantIds = [], reproIds = [], testDesign = null }) {
   const sp = C.shapeProblems(rep, C.ARCH_SCHEMA)
-  if (sp.length) return sp
+  // ほかの欄の形が違っても、単位と boundaries を読めれば import の照合の結果も返す。
+  if (sp.length) return C.shapeProblems(rep, IMPORT_SCHEMA).length ? sp : [...sp, ...existingImportProblems(rep, { readText, isDir })]
+  const { test } = rep.boundaries
+  const here = isRel(test) ? readText(test) : null
+  const marked = [...new Set([...markedTests(), ...(here !== null && isMarked(here) ? [test] : [])])]
   const p = [
     ...archProblems(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
-    ...boundariesProblems(rep),
+    ...boundariesProblems(rep, marked),
+    ...existingImportProblems(rep, { readText, isDir }),
     ...assignTests(rep.units, testDesign).problems,
   ]
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
   }
-  p.push(...existingImportProblems(rep, { readText, isDir }))
   for (const r of rep.inputs_read) {
     const t = readText(r.path)
     if (t === null) { p.push(`入力が読めない: ${r.path}`); continue }

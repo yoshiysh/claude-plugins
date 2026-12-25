@@ -66,7 +66,7 @@ Workflow({
 | `complete` | `out/implement/status.json`（全単位の `impl_for`・`impl_hash`）と、書いて通した依存と分離のテスト `boundary_test`（`{ path, hash, unchecked }`。書くものが無ければ null） | 設計が変わったか `CLI rework` の後で `next` |
 | `needs_input` | `reasons` と `questions`（試行上限 `attempts:<unit>`・`max_unit_rounds` 超過 `rounds:<unit>#<cycle>`） | `CLI answer --state <stateDir> --id <id> --text "<回答>"`（または `CLI dismiss --state <stateDir> --id <id> --reason "<理由>"`）を流して `next` |
 | `limit` | 上限（`max_agents_total`）と理由 | `CLI config --state <stateDir> --max-agents-total <N>` の後で `next` |
-| `blocked` | `cause`（`failure`・`test`・`input`・`boundary_test`）と理由 | 設計の契約（`out/design/design.json`）が無い（`input`）なら先に design を完了させて `next`。テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。割り当ての食い違い（`reasons` に出る）なら、design で出し直すか test の設計を直してから `next`。環境失敗なら原因を直して `next`。`boundary_test` は、依存と分離のテストを引き継げないか、書いたテストが通らないとき。`reasons` が挙げるファイルを直すか退けて `next`。別の path に置くなら design を差し戻して `boundaries.test` を変える |
+| `blocked` | `cause`（`failure`・`test`・`input`・`boundary_test`）と理由 | 設計の契約（`out/design/design.json`）が無い（`input`）なら先に design を完了させて `next`。テスト未完了なら先に test を完了させ、テストファイルが `tests_hash` と食い違っているならテストを元に戻すか test で差し戻してから `next`。割り当ての食い違い（`reasons` に出る）なら、design で出し直すか test の設計を直してから `next`。環境失敗なら原因を直して `next`。`boundary_test` は、依存と分離のテストを引き継げないか、書いたテストが通らないとき。`reasons` が挙げるファイルを直して（使わないテストなら消して）`next` |
 
 ヒントは `CLI hint --state <stateDir> --text "..."` で追加でき、現在の状態は `CLI status --state <stateDir>` で参照できる。
 

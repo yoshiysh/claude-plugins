@@ -36,7 +36,8 @@ function repoWith(t, files, { at = AT, text = api.boundaryTestOf(rules(), { path
   return { root, repo, put, run: (cwd = repo) => node(['--test', '--test-reporter=tap', path.join(repo, at)], cwd) }
 }
 
-for (const at of ['boundaries.test.mjs', AT, 'packages/app/tests/arch/boundaries.test.mjs']) {
+// tests/design-boundaries.mjs は、ほかの runner に拾わせない名前。
+for (const at of ['boundaries.test.mjs', AT, 'tests/design-boundaries.mjs', 'packages/app/tests/arch/boundaries.test.mjs']) {
   test(`生成したテスト（${at}）: 設計どおりの repo で 0、依存の外の import で 0 以外。repo の外を cwd にしても同じ`, (t) => {
     const s = repoWith(t, GOOD, { at })
     for (const cwd of [s.repo, s.root]) {
