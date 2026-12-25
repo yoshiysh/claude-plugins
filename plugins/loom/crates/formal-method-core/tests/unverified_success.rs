@@ -341,20 +341,56 @@ fn a_query_that_is_not_the_lemma_of_its_model_is_never_run() {
 #[test]
 fn check_model_reports_the_same_malformed_lemmas() {
     let mut found = Mismatches::default();
+    // SMT の query 全般の規則にも反する行だけは、その欠陥も出る
+    let smt_defect = |label: &str| match label {
+        "smt の規則が禁じる命令" => Some("smt:q/lemma.smt2:push を書いている"),
+        "check-sat が 2 つ" => Some("smt:q/lemma.smt2:(check-sat) が 2 個（ちょうど 1 つ）"),
+        "S 式として読めない" => {
+            Some("smt:q/lemma.smt2:S 式として読めない（対応の無い閉じ括弧）")
+        }
+        _ => None,
+    };
     let forms = malformed_lemmas().into_iter();
-    let mut rows: Vec<_> = forms.map(|(l, e)| (l, e, "lemma-form:mp1")).collect();
-    let unnamed: Edit = |_, c| remove(c.property(), "inventory_property_ids");
-    rows.push(("モデルに性質の欄が無い", unnamed, "obligation-property:mp1"));
-    for (label, edit, key) in rows {
+    let mut rows: Vec<(&str, Edit, Vec<&str>)> = forms
+        .map(|(label, edit)| {
+            let keys = ["lemma-form:mp1"].into_iter().chain(smt_defect(label));
+            (label, edit, keys.collect())
+        })
+        .collect();
+    let others: [(&str, Edit, &str); 3] = [
+        (
+            "モデルに性質の欄が無い",
+            |_, c| remove(c.property(), "inventory_property_ids"),
+            "obligation-property:mp1",
+        ),
+        (
+            "補題でない性質の、名前の無い assert",
+            |_, c| {
+                c.property()["facts"] = no_claim("p1")["facts"].clone();
+                c.prepend("(assert false)\n");
+            },
+            "prop-unnamed-assert:mp1",
+        ),
+        (
+            "補題でない性質の、節と違う assert の名前",
+            |_, c| {
+                c.property()["facts"] = no_claim("p1")["facts"].clone();
+                c.swap(":named p)", ":named q)");
+            },
+            "prop-clause-names:mp1",
+        ),
+    ];
+    rows.extend(others.map(|(label, edit, key)| (label, edit, vec![key])));
+    for (label, edit, mut want) in rows {
         let s = fake("lemma-form", HOLDS);
         let mut case = Case::lemma(LEMMA, RULE_PREMISE_GOAL);
         edit(&s, &mut case);
         let out = case.check_model();
-        let keys = defect_keys(&out);
+        let mut keys = defect_keys(&out);
+        keys.sort();
+        want.sort();
         found.equal(label, "ok", &out["ok"], json!(false));
-        found.expect(keys.contains(&key.into()), || {
-            format!("{label}: {key} が無い: {keys:?}")
-        });
+        found.equal(label, "key", &json!(keys), json!(want));
     }
     found.finish();
 }

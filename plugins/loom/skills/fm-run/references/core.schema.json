@@ -1412,7 +1412,7 @@
         "properties": { "type": "array", "items": {} },
         "missing_checks": { "description": "計画にあるのに有効な記録の無い検査の id（計画の順）。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
         "unproved_certificates": { "description": "無界の証明を主張するのに、今の入力で証明した検査が揃わず、渡された判定によらず検証の成功にしなかった性質の id（入力の順）。検証器が無い・上限に達して流せなかったときも載る。run-checks を流し直しても残るなら、計画かモデルの直しが要る。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] },
-        "unchecked_properties": { "description": "当たる検査（計画の kind: property の検査で、対象のモデルの性質が out/models にあり、その性質に inventory_property_ids の欄があれば同じ性質を含むもの）が計画に無いので、渡された 成功 を数えなかった性質の id（入力の順）。直すのは計画かモデル。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] }
+        "unchecked_properties": { "description": "当たる検査（計画の kind: property の検査で、inventory_property_ids にその性質があり、対象のモデルの性質が out/models にあり、その性質に inventory_property_ids の欄があれば同じ性質を含むもの）が計画に無いので、渡された 成功 を数えなかった性質の id（入力の順）。直すのは計画かモデル。null は計画を照らせなかったこと", "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/Id" } }] }
       },
       "additionalProperties": false
     },

@@ -203,13 +203,35 @@ fn a_claiming_property_must_name_its_inventory_properties() {
     }
 
     let lean = LeanStage::new("potential-lean-ids", vec![Example::proved("goal")]);
-    let mut model = lean.model();
-    property(&mut model)["facts"] = lean_facts();
-    let named = check_model(&model, lean.texts());
-    assert_eq!(named["ok"], json!(true), "{named}");
-    remove(property(&mut model), "inventory_property_ids");
-    let unnamed = check_model(&model, lean.texts());
-    assert_eq!(defect_keys(&unnamed), ["obligation-property:goal"]);
+    let general = edited(lean_facts(), |f| {
+        f["kind"] = json!("parametric_generality");
+        f["certificate"] = json!("none");
+    });
+    let unreadable = edited(general.clone(), |f| remove(f, "certificate"));
+    // 素材の申告を読めない性質は、それを直してから照らす
+    for (label, facts, when_named, when_unnamed) in [
+        ("素材", lean_facts(), None, "obligation-property:goal"),
+        (
+            "素材の無い一般性",
+            general,
+            None,
+            "obligation-property:goal",
+        ),
+        (
+            "読めない素材",
+            unreadable,
+            Some("certificate-unreadable:goal"),
+            "certificate-unreadable:goal",
+        ),
+    ] {
+        let mut model = lean.model();
+        property(&mut model)["facts"] = facts;
+        let named = defect_keys(&check_model(&model, lean.texts()));
+        assert_eq!(named, Vec::from_iter(when_named), "{label}");
+        remove(property(&mut model), "inventory_property_ids");
+        let unnamed = defect_keys(&check_model(&model, lean.texts()));
+        assert_eq!(unnamed, [when_unnamed], "{label}");
+    }
 }
 
 /// `certificate` の読めない `facts`。素材の主張とみなすが、直すのは申告の書き方で、義務の形ではない。
