@@ -10,6 +10,7 @@
 - [audit の観点と参照](#audit-の観点と参照)
 - [差し戻しと周の上限](#差し戻しと周の上限)
 - [段の並べ直し](#段の並べ直し)
+- [完了の照合](#完了の照合)
 - [判断ログ](#判断ログ)
 - [description の競合解消](#description-の競合解消)
 - [入口と playbook（#341）](#入口と-playbook341)
@@ -196,6 +197,69 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 - probe の確定後に `s` の対象か検査条件の版が変わって周を流し直し、また `D` の層で止まったときは、同じ probe の結果で次の手段へ移る。
 
 形式検査（TLC）は足さない。`tests/formal` のモデルは段の並べ直しを表しておらず、上の有限性は導出の式から出る。記録の整合は `boardProblems` が照らす。`board.property.test.mjs` の生成は、同じ層の 3 回目で run を終える形から、3 回目で終える枝と、手段を移して続ける枝の両方を持つ形に直し、同じ層の 3〜11 回目の並べ直しの後も導出と `boardProblems` が合うことを照らす。
+
+## 完了の照合
+
+`create` と `fix` の run は、todo の全ての段が合格か外したになり、goal の全ての項目（`goal` と `criteria`）が、外していない段のうち最後の段の生成物で満たされたときだけ完了する。`review` と mode の run には当てない。
+
+### 判定の出どころ
+
+段の手の audit は、goal の項目ごとに `supported`・`gap` を判定し、別の確認役が `agree`・`disagree`・`unverifiable` を返す。`write-findings` は、この判定を LLM の検査の記録の `goal` に写す（形は ledger の [api.md](../../ledger/references/api.md)）。新しい役は足さない。
+
+- 1 行は項目 1 つ: `id`、`verdict`（`supported`・`gap`・`undecided`）、`confirm`（判定の無い `undecided` は null）、`reason`（判定の要約）、`quote`（判定の引用）、`findings`（`gap` に足した指摘の鍵）。記録は判定した goal の版を持つ。
+- 支えの事実を挙げない `supported` は、対象の読みが変われば無効にする（変わった対象に古い判定を残さない）。
+- 同じ枠の `reframe` は、`supported` かつ `agree` でない goal の判定を捨て、判定し直す。
+
+loom は項目ごとに、最後の段の最後の周の手 4 の記録を次の順で読む。
+
+| 記録 | 状態 |
+|---|---|
+| 記録が無い、goal の版が違う、項目の行が無い | `undetermined` |
+| `supported` かつ `agree` | `met` |
+| `gap` かつ `agree`。`findings` が 1 つ以上あり、全てが同じ手の follow-up で `not_reproduced` か `reopen_refused` | `undetermined`（反証された欠けで作り直さない） |
+| `gap` かつ `agree`（上の行以外） | `unmet` |
+| それ以外（`undecided`、確認が `disagree`・`unverifiable`） | `undetermined` |
+
+### 照らす手
+
+最後の段の手 4 の最後（`machine:repro` の後）に、loom が計算する検査 `goal_coverage` を足す。最後の段は、外していない段のうち playbook の並びで最後のもの（`verifyOnly` の段を除く）で、`next` と `record-hand` のたびに todo から導く。段の data には書かない（`review` の `check` は段の data から検査を導くので、混ざらない）。段の data を読む全ての場所が、この導いた data を使う。
+
+| 項目の状態 | `record-hand` の結果 |
+|---|---|
+| 全て `met` | 指摘 0 件で手を確定する |
+| `unmet` が 1 つ以上 | `unmet` の項目ごとに重さ `block` の指摘を書いて手を確定する |
+| `unmet` が無く `undetermined` がある | 手を確定せず `blocked`（`cause: "insufficient_evidence"`） |
+
+- 指摘は `path` が goal の本文、`quote` が項目の逐語、`claim` が項目の id と判定の理由。引用が同じなら同じ反例と数えるので、理由の言い換えで手段の上限を逃れない。
+- 指摘の後は、段の指摘と同じ規則（回し直し・並べ直し・手段の切り替え）で続く。手段を使い切れば `failed`（`means_exhausted`）で、報告の `asked` が満たされない項目を示す。この返しが未達。
+- `insufficient_evidence` の出口は、同じ手の引数で audit の `reframe` から `write-findings` までを流し直し、`goal_coverage` を記録し直すこと。
+- 検査の版は、照らした記録の `goal` と、上の表が読む follow-up の結果から作る。
+
+### 開き直す層
+
+`unmet` の項目を、外していない `prd`・`spec` の順に見て、その段の今の入りの最後の周の手 4 の記録でも同じ項目が `unmet` なら、その段の層の指摘にする（並べ直し）。どちらも `unmet` でなければ最後の段の層にする（回し直し）。上の段の `undetermined` と記録の欠けは、上の層の欠陥の証拠に数えない。`test` は、テストにできない項目が欠けになるので見ない。`analysis` は goal からの連鎖に入らないので見ない。
+
+### 完了の前の門
+
+全ての段が終わった後、loom は同じ判定をもう一度行う。`met` でない項目があれば完了にせず `insufficient_evidence` で止まる。`expand-todo` は、`verifyOnly` でない playbook で、goal を満たす成果を作る段（`prd`・`spec`・`test`・`impl`）を全て外す指定を拒む。
+
+### 報告
+
+`create`・`fix` の報告の `asked` は、goal の項目を 1 項ずつ載せる。`met` は `met`、`unmet` は `unmet`、`undetermined` は照らした後なら `unverified`、まだ照らしていなければ `pending`。
+
+### 実行指示
+
+役割が `instruction` のまとまりは goal の項目でないので、完了の条件に入らない。`next` は `goal_coverage` の手に、まだ報告していない実行指示の `id` と原文、run の記録の場所を付ける。司令塔は `record-hand --instruction '{"id":…,"met":true|false,"rows":[<seq>],"note":…}'` で、根拠にした run の記録の行を挙げる。loom は、まとまりが実行指示であることと行が今の run に在ることを照らす（`met: true` には 1 行以上）。行の中身が指示を満たすかは照らさない。報告は、実行指示ごとに原文と結果を開示に出す。記録が無ければ「確かめていない」と出し、run は止めない。
+
+### 分類の誤り
+
+- 実行指示を成果か制約に分類して項目にした場合: goal の判定の案内が、対象の中身でなく作業の進め方を言う項目は `gap` とし、依頼文を根拠に層 `goal` の指摘を足すよう求める。この指摘は既存の `goal_layer_finding` で run を終え、回し直しに使わない。
+- 成果を実行指示に分類した場合: 完了の照合では見つからない。原文が開示に出るので、利用者が気づける。
+
+### 限界
+
+- 判定は audit の読みによる。`numeric` の基準は、playbook の run に実装の後の測定の記録が無いので、測定で確かめていないことを開示に出す。
+- `impl` を外して最後の段が `test` になる todo では、テストにできない項目は `unmet` になり、未達で終わる。
 
 ## 判断ログ
 
