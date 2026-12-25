@@ -685,6 +685,17 @@ const FINDING = obj({
   path: orNull(text),
   quote: str,
 })
+// LLM の検査が書く goal の項目ごとの判定（loom の references/design.md「完了の照合」）。
+const GOAL_ROWS = obj({
+  version: text,
+  items: list(obj({
+    id: text,
+    verdict: { type: 'string', enum: ['supported', 'gap', 'undecided'] },
+    confirm: orNull({ type: 'string', enum: ['agree', 'disagree', 'unverifiable'] }),
+    reason: str,
+    findings: list(text),
+  })),
+})
 export const FINDINGS_SCHEMA = {
   ...obj({
     schema: { type: 'int', enum: [1] },
@@ -695,9 +706,11 @@ export const FINDINGS_SCHEMA = {
     check: { type: 'string', pattern: new RegExp(`^${CHECK_NAME}$`) },
     method: { type: 'string', enum: ['machine', 'llm'] },
     findings: list(FINDING),
-  }),
+    goal: GOAL_ROWS,
+  }, ['goal']),
   refine: (d) => {
     const p = []
+    if (d.goal && d.method !== 'llm') p.push('goal は method が llm の記録だけが持つ')
     d.findings.forEach((f, i) => {
       if (f.id !== `F${i + 1}`) p.push(`findings[${i}].id が F${i + 1} でない: ${f.id}`)
       // LLM の指摘は欠陥の箇所を引用する（引用がファイルにあるかはファイルを読む driver が照らす）。
@@ -978,7 +991,7 @@ export const RUN_SELF_SCHEMA = { anyOf: [
   obj({ schema: { type: 'int', enum: [1] }, owner: ownerName, run_id: nul, run_dir: nul, repo: orNull(text) }),
 ] }
 
-export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests', 'case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence'])
+export const LOOM_CHECKS = Object.freeze(['test_design', 'test_ownership', 'design_spec', 'impl_ownership', 'impl_tests', 'case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence', 'goal_coverage'])
 export const VERIFY_CHECKS = Object.freeze(['before', 'full', 'repro'])
 // goal が確定した時点の入力の指紋（goal の台帳の inputs。sha は本文のバイト列の sha256）。確定後の引用元の変化は api.mjs の goalSourceChanges がこれと比べる。
 // request は goal の init が必ず受け、答えでも置き換わらないので null を受けない（goal などは --text の答えで台帳の持ち物になると null）。

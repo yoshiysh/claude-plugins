@@ -424,19 +424,33 @@ export function refresh(L, nextUnits) {
       changed = true
     }
   }
-  if (changed) {
-    if (L.probe.pending_bundle) {
-      L.probe.discarded = (L.probe.discarded || 0) + 1
-      L.probe.pending_bundle = null
-    }
-    if (L.stopped) {
-      L.cycle += 1
-      L.round_start = L.cycle
-      L.stopped = null
-      L.questions = []
-    }
-  }
+  if (changed) reopenRound(L)
   return changed
+}
+// 前提が変わった後の後始末: 開いた束・停止・問いを消し、周の開始を進める。
+function reopenRound(L) {
+  if (L.probe.pending_bundle) {
+    L.probe.discarded = (L.probe.discarded || 0) + 1
+    L.probe.pending_bundle = null
+  }
+  if (L.stopped) {
+    L.cycle += 1
+    L.round_start = L.cycle
+    L.stopped = null
+    L.questions = []
+  }
+}
+// 確かめ終えていない goal の判定（supported かつ agree 以外）と、その判定が足した指摘と、goal の undecided を捨てる。
+export function dropOpenGoalJudgments(L) {
+  const ids = new Set([...L.goal.items, ...L.goal.criteria].map((g) => intentId(K_GOAL, [g.id])))
+  const phase = L.phase_start.cycle
+  const drop = new Set(L.facts.filter((f) => f.type === 'judgment' && f.phase === phase && ids.has(f.intent)
+    && !(f.verdict === 'supported' && f.confirm && f.confirm.verdict === 'agree')).map((f) => f.id))
+  const undecided = L.probe.undecided.filter((u) => u.kind !== K_GOAL)
+  if (!drop.size && undecided.length === L.probe.undecided.length) return
+  L.facts = L.facts.filter((f) => !drop.has(f.id) && !drop.has(f.judgment))
+  L.probe.undecided = undecided
+  reopenRound(L)
 }
 
 export const factId = (type, parts) => `F-${type[0]}-${sha(canon(parts)).slice(0, 12)}`
@@ -723,6 +737,10 @@ const BASIS_JUDGE = {
 }
 const BASIS_ADD = '文書の不一致の指摘には、任意で basis: { path, quote }（照らす先の文。path は指摘の layer の照らす先のファイル、quote はその本文からの逐語）を付けてよい。'
 export const basisList = (sh) => ` 層ごとの照らす先: ${LAYER_IDS.map((l) => `${l}=${C.arr(sh.basis_rel && sh.basis_rel[l]).join(',') || '無し'}`).join(' / ')}。`
+const GOAL_ROWS_GUIDE = [
+  '項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。',
+  '対象の中身でなく作業の進め方を言う項目は gap にし、layer が goal の指摘を足す（位置は目標の本文、claim_kind は doc_mismatch、basis は依頼文からの逐語）。',
+].join('')
 export function probeGuides(L) {
   const layerList = usableLayers(L).join('・')
   const rulesText = L.lens_rules ? ` 束の共通の規則: ${L.lens_rules.text}` : ''
@@ -734,7 +752,7 @@ export function probeGuides(L) {
     subject: `2 つ以上の単位にまたがる主語を照合する。verdict は consistent・conflict。食い違う・境界で抜ける・前提と保証が噛み合わないなら conflict にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
     finding: `指摘の 1 件を全体の文脈で残す（keep）か落とす（drop）か判定する。主張が成り立ち目標に効くなら keep、誤り・無意味・他所で解消済みなら drop。理由と決め手の逐語の引用を付ける。${QUOTE_RULE}${judge('finding')}`,
     premise: `前提が他の単位の保証で満たされているか判定する。verdict は satisfied・unsatisfied。満たす保証があれば satisfied、無ければ unsatisfied にして added_findings に指摘を足す。${add} ${QUOTE_RULE}`,
-    goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${add} ${QUOTE_RULE}`,
+    goal: `目標・受け入れ基準の項目 1 つが対象で支えられているか判定する。verdict は supported・gap。supported なら支えの事実 id を support に挙げ、gap なら added_findings に抜けの指摘を足す。${sh && sh.goal_rows ? GOAL_ROWS_GUIDE : ''}${add} ${QUOTE_RULE}`,
     confirm: `対象の指摘と判定を本文に当たって確かめる。verdict は agree・disagree・unverifiable。落とす判定ほど厳しく見る。claim_kind（${CLAIM_KIND_LIST}）と evidence_level（1〜3）が妥当かも確かめ、誤りがあれば訂正値を入れる。${QUOTE_RULE}${judge('confirm')}`,
     group: `確定した指摘の事実を根本原因で束ねる。全ての key をちょうど 1 つの群か unassigned に入れる。layer は ${layerList}。${rulesText}`,
   }
@@ -760,6 +778,7 @@ export function board(L) {
   const added = new Map(L.facts.filter((f) => f.type === 'finding' && f.judgment).map((f) => [f.id, f]))
   const undec = new Map((L.probe && L.probe.undecided ? L.probe.undecided : []).map((u) => [`${u.id}|${u.key}`, u]))
   const rs = readsSig(L)
+  const goalRows = !!(L.stage_hand && L.stage_hand.goal_rows)
   const intents = []
   const byId = new Map()
 
@@ -769,7 +788,10 @@ export function board(L) {
     const k = keyOf(basis.map((x) => { const f = facts.get(x); return `${x}@${(f && (f.read || f.judgment)) || ''}` }))
     const valid = (j) => {
       if (j.key !== k) return false
-      if (kind === K_GOAL) return j.verdict === 'supported' ? (j.support || []).every((s) => facts.has(s)) : j.reads === rs
+      if (kind === K_GOAL) {
+        const support = j.support || []
+        return j.verdict === 'supported' && (support.length || !goalRows) ? support.every((s) => facts.has(s)) : j.reads === rs
+      }
       if (kind === K_PREMISE && j.verdict === 'unsatisfied') return j.reads === rs
       return true
     }
@@ -893,7 +915,9 @@ function deriveFindings(L, facts, intents) {
     }
   }
   const ref = (f, reason = null) => ({ id: f.id, claim: f.claim, quote: f.quote, origin: f.origin, paths: f.paths || [f.path], reason })
-  const onlyContext = (f) => { const us = unitsOf(f); return us.length > 0 && us.every((u) => L.assets[u] && L.assets[u].context) }
+  // 項目が目標として誤りだという指摘は、目標の本文（参照）しか指せない。
+  const onGoalText = (f) => !!(L.stage_hand && L.stage_hand.goal_rows) && f.origin === K_GOAL && C.arr(L.stage_hand.targets_rel[f.layer]).includes(L.stage_hand.goal_text_rel)
+  const onlyContext = (f) => { if (onGoalText(f)) return false; const us = unitsOf(f); return us.length > 0 && us.every((u) => L.assets[u] && L.assets[u].context) }
   const refReason = (x, f) => {
     if (onlyContext(f)) return '参照のみ'
     if (!x.layer && x.outside_layers.out.length) {
