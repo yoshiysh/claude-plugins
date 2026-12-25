@@ -13,6 +13,7 @@
 - [判断ログ](#判断ログ)
 - [description の競合解消](#description-の競合解消)
 - [入口と playbook（#341）](#入口と-playbook341)
+- [圧縮の後の規則（#342）](#圧縮の後の規則342)
 - [テストの検出力（#326）](#テストの検出力326)
 - [mode plan（S12 の 4）](#mode-plans12-の-4)
 - [報告の形（#334）](#報告の形334)
@@ -274,7 +275,7 @@ description の条件：
 
 - `/loom:loom` と、モデルによる `loom:<兄弟>` の呼び出しが無くなる。移行の手順と別名は書かない（[agent-work](../../../../../docs/guidelines/agent-work.md#最小の成果を同じファイルで育てる)）。
 - `stateDir` の置き場・契約ファイル・台帳の形は変わらない（ディレクトリ名を変えないため）。前の版で作った `stateDir` はそのまま読める。これは互換のための作業でなく、変えないことの結果。
-- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。扱いは #342 で決める。
+- 圧縮の後の振る舞いは変わる。Skill tool で読み込んだ本文は、圧縮の後に先頭の 5,000 tokens まで（全体で 25,000 tokens まで、新しく呼んだものから）付け直される（[skills の Skill content lifecycle](https://code.claude.com/docs/en/skills)）。`body` の出力（Bash の結果）は、[context-window](https://code.claude.com/docs/en/context-window) の What survives compaction の表に行が無く、付け直されると書かれていない。Read したファイルは最大 5 つが読み直されるが、Bash の結果はこれに当たらない。今は兄弟の本文も付け直されるが、#341 の後に付け直されるのは router の本文だけになる。playbook の本文は hook で戻す（[圧縮の後の規則](#圧縮の後の規則342)）。
 - plugin の version は公開の操作（`manage-marketplace-plugin`）で上げる。
 
 ### テストで示す振る舞い
@@ -408,6 +409,27 @@ description の条件：
 | sandbox を有効にした環境で、`node` が install 先のファイルを読める | 仕組みの側の振る舞いで、テストにしない | 同上 |
 | Codex が plugin の中のスキルの `agents/openai.yaml` を読む（文書は plugin の中のスキルについて述べない。リポジトリの前例は notion の 1 件） | 仕組みの側の振る舞いで、テストにしない | Codex では隠れない。Claude Code の側は変わらない |
 | Codex で `allow_implicit_invocation: false` のスキルの description が文脈から外れる（文書は暗黙に呼ばないことだけを述べる） | 同上 | 呼ばれないが、description の文字は文脈に残る |
+
+## 圧縮の後の規則（#342）
+
+圧縮の後に、router の本文は Claude Code が付け直す。`body` で出した playbook の本文は Bash の結果なので消える。plugin の hook（`hooks/hooks.json` と `hooks/playbook-memory.mjs`）がこれだけを戻す。
+
+| 決めること | 判断 | 理由 |
+|---|---|---|
+| 記録 | `PostToolUse`（Bash）で、`body` が実際に出した本文の `SKILL_DIR=` の行から名前を取り、`${CLAUDE_PLUGIN_DATA}/playbooks/<session_id>` に 1 行足す。subagent（`agent_id` がある）は除く | 拒まれた・失敗した `body` を数えない。会話の transcript は形式が内部のもので版ごとに変わると文書にあるので読まない。ledger の CLI は何も書かないまま保つ |
+| 戻す時 | `SessionStart` の `compact` | 圧縮の後の文脈に足せる。`PreCompact` の出力は要約への指示になり、本文は残らない |
+| 戻すもの | 新しく読んだ順に、丸ごと入る本文。入らない名前は `body` のコマンドだけを挙げる。本文は途中で切らない。2 本は別のプロセスが出すので、片方が欠けるか組が違うときに気づけるよう、各本の見出しに組の名前と出し直し方を書く | 索引と path だけでは、読み直すまで規則が効かない |
+| 上限 | 1 つの hook の出力の字数と本数を `playbook-memory.mjs` の `PART_LIMIT` と `PARTS` で決める。`[SKILL_DIR]` は展開しない | Claude Code は 1 つの出力が 10,000 字を超えると本文をファイルに置く。今の本数で最長の prd-spec まで入る。path を展開しないのは、量を install 先に依らせないため |
+| router | 戻さない。最後の節まで文脈に無ければ `body loom` で出すよう 1 行で伝える | Claude Code 2.1.357 は 19,628 字の router の本文を全て付け直した。文書は各スキルの先頭の 5,000 tokens までとするので、版や本文の長さで欠けうる |
+| 失敗 | 終了状態 0 で何も出さない。記録の無いセッションにも出さない | 利用者の作業を止めない |
+
+router だけを使い `body` を流していない会話には何も出さない。fork した会話は `session_id` が変わるので、fork の前の記録は引き継がない。loom の作業が終わった会話でも、圧縮のたびに戻す（終わりを hook からは決められないので、頭の文で続きの作業に限ると伝える）。
+
+テストは `tests/loom-playbook-memory.test.mjs`。実際の圧縮では次のように確かめる。
+
+1. `claude --plugin-dir plugins/loom` で router を呼び、`body goal` を 1 回出させて `/compact` を流す。
+2. ツールを使わずに答えるよう頼み、goal の本文の後ろにだけある規則（例: 照合役の提出が試行の上限まで落ちたときの問いの id）を聞く。
+3. `hooks/` を除いた写しで同じことをすると、goal の規則は答えられない。
 
 ## テストの検出力（#326）
 

@@ -2,7 +2,7 @@
 name: fm-model
 description: >
   fm-run の上流段（状態空間 2a: model / 2b: mapping）を担う内部スキル。確定済みの out/inventory.json と out/manifest.json から、
-  formal-method-core（partition-models / mapping-rows / check-model / validate-contract）を使って形式モデル out/models/*.json、
+  formal-method-core（partition-models / mapping-rows / find-potential / check-model / validate-contract）を使って形式モデル out/models/*.json、
   query ファイル、対応表 out/mapping.json を生成・照合して確定する。手法（formalism: smt-lib・tla+・isabelle-hol・lean4）は性質ごとに select-method で引き、差し替え可能な拡張境界を持つ。
   対象外: 性質抽出・依存グラフ分割・計画・ソルバ実行・独立確認・対象ファイルの編集（Use internally when formalizing extracted properties into out/models/*.json and out/mapping.json）.
 disable-model-invocation: true
@@ -30,9 +30,10 @@ disable-model-invocation: true
 0. `select-method`: 性質の事実から手法（`formalism`）を引く（モデルを作る前に使う）。
 1. `partition-models`: `inventory` の `source_ids` の連結成分から、モデル分割（`model_id` と担当する `property_ids`）を決定的に導く。
 2. `mapping-rows`: モデルと `inventory` から対応表の骨組み行（`row_id` と出所 `location`）を決定的に導く。
-3. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
-4. `probe-tools`: `lean4` のモデルの `lean-toolchain` に書く、環境にある Lean の版を得る。
-5. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
+3. `find-potential`: 数量の上界を示すポテンシャルの候補を探す（候補か、候補が無い理由を返す。合否は決めない）。
+4. `check-model`: 状態遷移の整合性・状態×出来事の 3 区分分類・query 構文・`:named` 節一致を機械照合する。
+5. `probe-tools`: `lean4` のモデルの `lean-toolchain` に書く、環境にある Lean の版を得る。
+6. `validate-contract`: `out/models/<model_id>.json`（`$defs/ContractModel`）と `out/mapping.json`（`$defs/ContractMapping`）の契約適合を検証する。
 
 ## 手法別（`formalism`）の拡張口
 
@@ -43,8 +44,13 @@ disable-model-invocation: true
   - 各性質の query は「前提 ∧ ¬性質」（`expected: "unsat"`）とし、トップレベル `assert` はすべて `(assert (! <項> :named <name>))` として `properties[].clauses` に役（`rule` / `premise` / `goal`）を対応付ける。
   - query の末尾に `(check-sat)` をちょうど 1 つ置き、`get-model`・`set-option`・`push`・`pop`・`reset`・`exit`・並列設定を書かない。
   - 有限化した場合は `assurance` を `範囲を限った検査` とし、境界変数（`scope_variables`）を明示する。
-- **ポテンシャルの候補（`smt-lib`。数量の上界を状態の列挙なしに示す）**: 候補は自分で考えて書く。CLI は候補も係数も探さず、書いた候補が初期状態・各遷移・上界で成り立つかを確かめる query（義務）を作る。受ける形・対象外の形と理由・結果の読み方は [設計の「ポテンシャルの義務」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) が正本。
-  - `facts` は `kind: "quantity_bound"`・`certificate: "potential"` とし、`smt_expressible` は対象の形で書けるときだけ `true` にする。書けなければ `false` にする（`lean4` になる）。
+- **ポテンシャルの候補（`smt-lib`。数量の上界を状態の列挙なしに示す）**: 候補は `find-potential` で探すか、自分で書く。どちらの候補も、初期状態・各遷移・上界で成り立つかを確かめる query（義務）を `check-model` が作る。受ける形・対象外の形・探索の理由コードの意味・結果の読み方は [設計の「ポテンシャルの義務」](https://github.com/yoshiysh/claude-plugins/blob/main/docs/design/verification-split.md#ポテンシャルの義務477) が正本。
+  - `select-method` が `bound-needs-certificate` を返した性質は、`find-potential` で候補を探す。
+    1. 下の欄を足した `state_machine` を書き、モデルの payload を `model`、示したい上界を `bound`（下の `potential.bound` と同じ形）に渡す。
+    2. `potential` が返ったら、性質にそのまま写し、下のとおり `facts` を直して `select-method` を引き直す（`certificate-smt` になる）。続きは自分で書いた候補と同じ。
+    3. `reason` が `unsupported-form` なら `detail` を読み、欄の漏れや名前の誤りはモデルを直して呼び直す。
+    4. 候補が見つからず、自分でも書けなければ、`facts` を変えず、性質に `potential`・`query_ref`・`clauses`・`sanity`・`formalism` を書かない（`未実行` になる。上界が偽とは扱わない）。
+  - 候補があるとき、`facts` は `kind: "quantity_bound"`・`certificate: "potential"` とし、`smt_expressible` は対象の形で書けるときだけ `true` にする。書けなければ `false` にする（`lean4` になる）。
   - `state_machine` に次を書く。式は SMT-LIB の文字列。欄は中身が無くても省略しない（`guard` は `"true"`、`updates`・`inputs` と下の `non_negative` は `[]`）。
     - `variables[]`: `{id, sort: "Int"}`。`updates` に書かない変数は、その遷移で変わらない。どの遷移でも更新しない変数は、値の決まっていない定数として使える。
     - `inputs[]`: `{id, sort: "Int"}`。遷移ごとに任意の値を取る入力。`guard` と `updates[].term` だけで使える。
@@ -80,14 +86,14 @@ disable-model-invocation: true
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。
-2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。証明の素材（`facts.certificate` が `none` 以外）を使う性質には、手法によらず `inventory_property_ids` を書く（無いと、どの性質の証明か決まらず `obligation-property:<性質 id>` になる）。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる）。
+2. 形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。証明の素材（`facts.certificate` が `none` 以外）を使う性質には、手法によらず `inventory_property_ids` を書く（無いと、どの性質の証明か決まらず `obligation-property:<性質 id>` になる）。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
 3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
-4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。
+4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
 
 ## 禁止
 
 - 組合せを自力で「許される・禁止された・対応できていない」に分類しない（`check-model` が決定的に分類する）。
-- 検証ツールで検査を実行しない（`probe-tools` で版を見るのはよい）。自分のモデルを確認済みと書かない。
+- 検証ツールで検査を実行しない（`probe-tools` で版を見るのと、`find-potential` で候補を探すのはよい。どちらも検査の判定を作らない）。自分のモデルを確認済みと書かない。
 - 出所の量化・否定・順序が 2 通りに読める箇所を独断で決めず、問いにする。

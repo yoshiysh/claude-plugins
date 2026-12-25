@@ -1729,6 +1729,46 @@
       "properties": { "tools": { "type": "array", "items": { "$ref": "#/$defs/AdapterStatus" } } },
       "additionalProperties": false
     },
+    "FindPotentialInput": {
+      "description": "find-potential サブコマンドの入力（数量の上界を示す線形のポテンシャルの候補を z3 で探す）",
+      "type": "object",
+      "required": ["model", "bound"],
+      "properties": {
+        "model": { "description": "check-model に渡すものと同じモデルの payload。性質の potential・query_ref は無くてよい", "type": "object" },
+        "bound": { "description": "示したい上界。PotentialProof の bound と同じ形", "type": "string", "minLength": 1 },
+        "time_limit_seconds": { "description": "探索の時間の上限。無ければ 60", "type": "integer", "minimum": 1, "maximum": 60 },
+        "executable_override": { "type": ["string", "null"], "description": "z3 の実行体の指定" }
+      },
+      "additionalProperties": false
+    },
+    "FindPotentialOutput": {
+      "description": "find-potential サブコマンドの出力。候補か、候補が無い理由のちょうど一方を返す。候補は証明ではなく、合否は check-model が作る義務を run-checks が確かめて決める",
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["potential", "reason", "detail"],
+          "properties": {
+            "potential": { "$ref": "#/$defs/PotentialProof" },
+            "reason": { "type": "null" },
+            "detail": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["potential", "reason", "detail"],
+          "properties": {
+            "potential": { "type": "null" },
+            "reason": {
+              "description": "no-candidate はこの探し方では見つからないことだけを表し、上界が偽という意味ではない。unsupported-form は対象の形の外か、係数が大きすぎて計算できない。z3 を起動していない",
+              "enum": ["unsupported-form", "no-candidate", "time-limit", "no-answer", "tool-unavailable"]
+            },
+            "detail": { "description": "人向けの説明", "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "RunChecksInput": {
       "description": "run-checks サブコマンドの入力（out/plan.json と out/models/ からソルバを実行し out/checks/*.json を書く）",
       "type": "object",

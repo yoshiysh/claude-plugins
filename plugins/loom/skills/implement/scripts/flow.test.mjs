@@ -314,6 +314,135 @@ test('repo 外パス拒否、test_uses 改変検知、並列 worker の next_wav
   assert.equal(cli('next', '--state', op.state).step, 'implement')
 })
 
+// 差し戻しの理由の有効期間（references/design.md「処理の流れ」の 5）。書き直しの受理の後に設計かテストが変われば次の担当に渡さず、有効な受理が無いままなら渡す。
+const TEST_V1 = '// test U1\n'
+const TEST_V2 = '// test U1 v2\n'
+const CAUSE = { U1: 'U1 の境界値が誤り', U2: 'U2 の終了状態が誤り' }
+
+// 全単位を実装し終えてから units を差し戻した run。
+async function reworkedRun(t, { kind = 'code', units = ['U1'] } = {}) {
+  const doc = kind === 'doc'
+  const designOf = (docsDir, hash) => {
+    const d = designFixture(docsDir, { version: `design-${hash}` })
+    d.units[0].design_hash = hash
+    if (doc) d.units = [{ ...d.units[0], kind: 'doc', paths: ['README.md'], tests: [] }]
+    return d
+  }
+  const s = setup(t, { design: (docsDir) => designOf(docsDir, 'h-u1-v1'), ...(doc ? { testStatus: null, repoFiles: {} } : {}) })
+  assert.equal(s.r.code, 0, s.r.error)
+
+  // seen は担当へ渡った単位と理由の列。answer は既定の報告に代える返り値を決める。
+  const run = async ({ answer = () => undefined, maxSteps = 10 } = {}) => {
+    const seen = []
+    const { stop } = await s.drive({
+      implement: ({ task, inputs, writeRepo }) => {
+        seen.push([task.id, inputs.causes])
+        for (const rel of inputs.paths) writeRepo(rel, `// impl ${task.id}\n`)
+        return answer(seen) ?? { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+      },
+    }, { maxSteps })
+    return { ...stop, seen }
+  }
+  const rework = (id, cause = CAUSE[id]) => assert.equal(cli('rework', '--state', s.state, '--unit', id, '--cause', cause).code, 0)
+  const status = () => readContract(s.state, KIND.IMPLEMENT_STATUS)
+  const implFor = (id) => status().units.find((u) => u.id === id).impl_for
+  const hasEvent = (eventKind, text) => assert.ok(status().events.some((e) => e.kind === eventKind && e.text.includes(text)), JSON.stringify(status().events))
+  const redesign = (hash) => s.putDesign(designOf(s.docsDir, hash))
+  const retest = ({ hash = 'h-u1-v1', text = TEST_V1 }) => {
+    s.writeRepo('src/a.test.mjs', text)
+    const ts = testStatusFixture({ 'src/a.test.mjs': sha16(text), 'src/b.test.mjs': sha16('// test U2\n') }, { design_version: `design-${hash}` })
+    Object.assign(ts.units[0], { design_hash: hash, tests_for: hash })
+    s.putTestStatus(ts)
+  }
+
+  assert.equal((await run()).stop, 'complete')
+  for (const id of units) rework(id)
+  return { s, run, rework, implFor, hasEvent, redesign, retest }
+}
+
+for (const { name, kind, change } of [
+  { name: '設計とテストの契約', change: ({ redesign, retest }) => { redesign('h-u1-v2'); retest({ hash: 'h-u1-v2', text: TEST_V2 }) } },
+  {
+    name: '設計が先でテストの契約が後',
+    change: async ({ redesign, retest, run }) => {
+      redesign('h-u1-v2')
+      const b = await run()
+      assert.deepEqual([b.stop, b.cause, b.seen], ['blocked', 'test', []])
+      assert.match(b.reasons[0], /設計指紋で揃っていない.*U1/)
+      retest({ hash: 'h-u1-v2' })
+    },
+  },
+  { name: 'doc の単位の設計', kind: 'doc', change: ({ redesign }) => redesign('h-u1-v2') },
+  { name: '同じ設計のままテストの中身', change: ({ retest }) => retest({ text: TEST_V2 }) },
+]) {
+  test(`差し戻しの理由: 書き直しの受理の後に変わると次の担当に届かない（${name}）`, async (t) => {
+    const x = await reworkedRun(t, { kind })
+    assert.deepEqual((await x.run({ maxSteps: 1 })).seen, [['U1', [CAUSE.U1]]])
+    assert.equal(x.implFor('U1'), 'h-u1-v1')
+    await change(x)
+    const r = await x.run()
+    assert.equal(r.stop, 'complete')
+    assert.deepEqual(r.seen, [['U1', []]])
+  })
+
+  test(`差し戻しの理由: 書き直しの受理の前に変わると最後の差し戻しの理由だけが届く（${name}）`, async (t) => {
+    const x = await reworkedRun(t, { kind })
+    x.rework('U1', '後の差し戻し')
+    assert.equal(x.implFor('U1'), null)
+    await change(x)
+    const r = await x.run()
+    assert.equal(r.stop, 'complete')
+    assert.deepEqual(r.seen, [['U1', ['後の差し戻し']]])
+  })
+}
+
+// 拒否の後は同じ波で取り直せるので、続けて未提出で終え、次の呼び出しの同期をまたがせる。
+for (const { name, answers, event } of [
+  { name: '提出が拒まれた', answers: [{ unit_id: 'X', written: [], notes: '', unresolved: [] }, '__ABORT__'], event: ['rejected_output', 'unit_id が違う'] },
+  { name: '取ったまま提出しなかった', answers: ['__ABORT__'], event: ['missing_impl', '取ったまま提出されなかった'] },
+]) {
+  test(`差し戻しの理由: ${name}単位の次の担当に届く`, async (t) => {
+    const x = await reworkedRun(t)
+    const first = await x.run({ maxSteps: 1, answer: ({ length }) => answers[length - 1] })
+    assert.deepEqual(first.seen, answers.map(() => ['U1', [CAUSE.U1]]))
+    x.hasEvent(...event)
+    assert.equal(x.implFor('U1'), null)
+    const r = await x.run()
+    assert.equal(r.stop, 'complete')
+    assert.deepEqual(r.seen, [['U1', [CAUSE.U1]]])
+  })
+}
+
+test('差し戻しの理由: 受理が同じ波の終わりに無効になった単位の次の担当に届く', async (t) => {
+  const x = await reworkedRun(t, { units: ['U1', 'U2'] })
+  const first = await x.run({ maxSteps: 1, answer: ({ length }) => { if (length === 2) rmSync(path.join(x.s.repo, 'src/a.mjs')) } })
+  assert.deepEqual(first.seen, [['U1', [CAUSE.U1]], ['U2', [CAUSE.U2]]])
+  x.hasEvent('missing_impl', '受理済みの実装ファイルが消えた: src/a.mjs')
+  assert.deepEqual([x.implFor('U1'), x.implFor('U2')], [null, 'h-u2-v1'])
+  const r = await x.run()
+  assert.equal(r.stop, 'complete')
+  assert.deepEqual(r.seen, [['U1', [CAUSE.U1]]])
+})
+
+test('差し戻しの理由: complete の後、別の呼び出しの波でテストが改変され無効になった単位の次の担当に届く', async (t) => {
+  const x = await reworkedRun(t)
+  const done = await x.run()
+  assert.deepEqual([done.stop, done.seen], ['complete', [['U1', [CAUSE.U1]]]])
+  assert.equal(x.implFor('U1'), 'h-u1-v1')
+
+  x.rework('U2')
+  const b = await x.run({ answer: () => { x.s.writeRepo('src/a.test.mjs', '// tampered\n') } })
+  assert.deepEqual([b.stop, b.cause, b.seen], ['blocked', 'test', [['U2', [CAUSE.U2]]]])
+  assert.match(b.reasons[0], /src\/a\.test\.mjs/)
+  x.hasEvent('test_modified', 'src/a.test.mjs')
+  assert.equal(x.implFor('U1'), null)
+
+  x.s.writeRepo('src/a.test.mjs', TEST_V1)
+  const r = await x.run()
+  assert.equal(r.stop, 'complete')
+  assert.deepEqual(r.seen, [['U1', [CAUSE.U1]], ['U2', [CAUSE.U2]]])
+})
+
 // 設計の写し（design の references/design.md「設計の写し」）: 役の入力の設計書（依存先を含む）は out/design/ の写しを指し、写しが指紋と合わなければ拒む。
 test('設計の写し: 役の入力の design・architecture・depends[].design は out/design/ の写しの path で、写しを書き換えると query が拒む', async (t) => {
   const s = setup(t)
