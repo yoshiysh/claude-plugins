@@ -7,8 +7,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CRITERION_KINDS, GOAL_INPUT_KEYS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, readInputs, snapshotFile, sq, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
-  C, allIds, attemptsQuestion, contractOf, criteriaQuestion, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems, ledgerProblems, sha, sourcesOf,
-  statusOf, unmetQuestions,
+  C, allIds, attemptsQuestion, contractOf, criteriaQuestion, excludedAdvice, excludedParts, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems,
+  ledgerProblems, locatorOf, parseJudgment, parseParts, partItemProblems, partLocator, partOutcomeProblems, requestContractOf, roleMeanings, sha, sourcesOf, statusOf, unmetQuestions,
 } from './goal-core.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -17,6 +17,7 @@ const ROLE = 'goal_checker'
 const STEP = 'goal'
 const TASK_ID = 'goal'
 const GOAL_FILE = 'goal.json'
+const REQUEST_FILE = 'request.json'
 const CHECK_EVIDENCE_BIN = path.resolve(HERE, '../../../lean/.lake/build/bin/check-evidence')
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
@@ -26,13 +27,13 @@ const TRIMMED = new Set(['goal', 'request', 'decisions', 'spec'])
 const CANONICAL_PREFIX = { criteria: 'AC', constraints: 'D' }
 const REPEAT = new Set(['target', 'context'])
 const FLAGS = {
-  init: ['state', 'goal', 'request', 'decisions', 'spec', 'criteria', 'constraints', 'target', 'context', 'repo', 'roles'],
+  init: ['state', 'goal', 'request', 'parts', 'decisions', 'spec', 'criteria', 'constraints', 'target', 'context', 'repo', 'roles'],
   next: ['state'],
   ingest: ['state', 'call', 'result'],
   claim: ['state', 'call', 'worker', 'wave', 'model', 'effort', 'stage'],
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
-  answer: ['state', 'id', 'file', 'text'],
+  answer: ['state', 'id', 'file', 'text', 'judgment'],
   status: ['state'],
 }
 
@@ -64,25 +65,23 @@ const validate = (L) => ledgerProblems(L)
 const writeStatus = (H, L) => H.writeContract(STATUS_FILE, statusOf(L))
 const persist = (H, L) => { H.save(L); writeStatus(H, L) }
 
-// 台帳の本文から、readGoalFiles に渡す本文を作る（criteria・constraints は項目から戻す）。
-const checkTexts = (L) => ({ goal: L.texts.goal, request: L.texts.request, decisions: L.texts.decisions, spec: L.texts.spec, criteria: L.texts.criteria, constraints: L.texts.constraints })
 function sameStoredText(key, liveText, savedText) {
-  if (TRIMMED.has(key)) return liveText === savedText
+  if (TRIMMED.has(key) || key === 'parts') return liveText === savedText
   const { items, problems, prose } = C.parseCited(liveText, CANONICAL_PREFIX[key], key === 'criteria')
   return !problems.length && !prose.length && itemsText(items) === savedText
 }
 // 読み取った本文と指紋は同じバイト列から得る。
 function currentTexts(L) {
-  const t = checkTexts(L)
+  const t = { ...L.texts }
   const { texts, changes, missing } = readInputs(L.inputs)
   const changedKeys = new Set(changes.map((c) => c.key))
   const inconsistent = []
-  for (const k of INPUT_KEYS) {
-    if (!Object.hasOwn(texts, k)) continue
+  for (const k of Object.keys(texts)) {
     const text = textOf(k, texts[k])
     if (!changedKeys.has(k) && !sameStoredText(k, text, t[k])) inconsistent.push(L.inputs[k].path)
     t[k] = text
   }
+  if (t.parts !== undefined && Object.hasOwn(texts, 'request')) t.original = texts.request
   return { t, changed: changes, missing: missing.map((m) => m.path), inconsistent }
 }
 // 照らして通った本文の、読み直した入力の sha を台帳に入れる（except は回答が自分で inputs を決める欄）。
@@ -90,17 +89,21 @@ function takeChanged(L, changed, except = []) {
   for (const c of changed) if (!except.includes(c.key)) L.inputs[c.key].sha = c.new_sha
   if (changed.length) addEvent(L, { stage: STEP, kind: 'sources_changed', text: `引用元のファイルが変わった: ${changed.map((c) => c.key).join('・')}（目標の照合からやり直す）` })
 }
-// 本文を照らす。通れば項目、通らなければ problems つきで拒む。
+// 本文を照らす。通れば項目（分類があれば parts も）、通らなければ problems つきで拒む。
 function checkFrame(t, L, message) {
-  const g = C.readGoalFiles(t)
+  const classified = t.parts === undefined ? null : parseParts(t.parts, t.original)
+  const g = C.readGoalFiles({ ...t, parts: classified?.parts })
   const pp = [...fieldProblems(g.criteria), ...framePathProblems(g, { repo: L.repo, targets: L.targets, contexts: L.contexts })]
+  // 位置の決まらないまとまりがあれば、項目との対応は照らせない。
+  if (classified) pp.push(...(classified.problems.length ? classified.problems : partItemProblems(g, partLocator(t.original, classified.parts), classified.parts)))
   if (g.problems.length || pp.length) throw fail(message, { problems: [...g.problems, ...pp] })
-  return g
+  return { ...g, ...(classified ? { parts: classified.parts } : {}) }
 }
 // 照らし済みの本文と項目を台帳に入れ、照合をやり直す状態にする。
 function setFrame(L, t, g) {
-  L.texts = { goal: t.goal, request: t.request, decisions: t.decisions, spec: t.spec, criteria: itemsText(g.criteria), constraints: itemsText(g.constraints) }
+  L.texts = { ...t, criteria: itemsText(g.criteria), constraints: itemsText(g.constraints) }
   L.items = { goal: g.goal, criteria: g.criteria, constraints: g.constraints }
+  if (g.parts) L.parts = g.parts
 }
 function applyFrame(L, t, g) {
   setFrame(L, t, g)
@@ -141,7 +144,7 @@ function cmdInit(o) {
   need(o, 'goal')
   need(o, 'request')
   const repo = path.resolve(o.repo ?? process.cwd())
-  const files = Object.fromEntries(INPUT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, path.resolve(o[k])]))
+  const files = Object.fromEntries([...INPUT_KEYS, 'parts'].filter((k) => o[k] !== undefined).map((k) => [k, path.resolve(o[k])]))
   const targets = (o.target || []).map((p) => path.resolve(p))
   const contexts = (o.context || []).map((p) => path.resolve(p))
   const missing = [repo, ...Object.values(files), ...targets, ...contexts].filter((p) => !existsSync(p))
@@ -149,7 +152,7 @@ function cmdInit(o) {
   rejectInside(stateArg, Object.values(files))
   const inputs = {}
   const t = {}
-  for (const k of INPUT_KEYS) {
+  for (const k of files.parts ? [...INPUT_KEYS, 'parts'] : INPUT_KEYS) {
     const file = files[k]
     if (file) {
       let input
@@ -158,6 +161,8 @@ function cmdInit(o) {
       }
       inputs[k] = { path: file, sha: input.sha }
       t[k] = textOf(k, input.text)
+      // 位置と契約の原文は、前後の空白を除く前の依頼文から作る。
+      if (k === 'request' && files.parts) t.original = input.text
     } else {
       inputs[k] = null
       t[k] = TRIMMED.has(k) ? null : ''
@@ -192,6 +197,7 @@ function withdrawContract(H, L) {
     writeStatus(H, L)
   }
   H.removeContract(GOAL_FILE)
+  H.removeContract(REQUEST_FILE)
 }
 
 const INCONSISTENT_INPUT = '入力の指紋が一致する一方で、台帳の本文が入力と一致しない（新しい stateDir で init を流す）'
@@ -272,10 +278,21 @@ function cmdNext(o) {
       if (blockedAfterCheck) return blockedAfterCheck
       if (L.match.done) {
         if (failure) return stop(H, L, 'blocked', [failure.reason], { cause: failure.cause })
+        if (L.parts) H.writeContract(REQUEST_FILE, requestContractOf(L, contract.version))
         H.writeContract(GOAL_FILE, contract)
         L.verifiedGoalVersion = contract.version
-        if (!L.match.unmet.length) return stop(H, L, 'complete', ['目標・基準・制約が、依頼文・決定の記録・仕様の求める成果を全て受け止めている'], { extra: { version: contract.version } })
-        return stop(H, L, 'needs_input', ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある'], { questions: unmetQuestions(L.match.unmet), extra: { version: contract.version } })
+        const judged = L.match.judged || []
+        if (!L.match.unmet.length) {
+          const reason = '目標・基準・制約が、依頼文・決定の記録・仕様の求める成果を全て受け止めている'
+          return stop(H, L, 'complete', [judged.length ? `${reason}（照合役が背景・実行指示から挙げた ${judged.length} 件は、判断で成果に加えなかった。judged）` : reason], { extra: { version: contract.version, ...(judged.length ? { judged } : {}) } })
+        }
+        const locate = locatorOf(L)
+        const isExcluded = (u) => excludedParts(u, locate).length > 0
+        const reasons = [
+          ...(L.match.unmet.every(isExcluded) ? [] : ['依頼文・決定の記録・仕様が求める成果のうち、目標・基準・制約のどの項目も受け止めていないものがある']),
+          ...(L.match.unmet.some(isExcluded) ? ['照合役が、背景・実行指示に分類したまとまりだけを根拠に挙げた成果があり、成果に加えるかが決まっていない'] : []),
+        ]
+        return stop(H, L, 'needs_input', reasons, { questions: unmetQuestions(L.match.unmet, locate), extra: { version: contract.version } })
       }
     }
     // 7. 照合役の提出が試行の上限まで照合に落ちた。
@@ -340,6 +357,7 @@ function cmdQuery(o) {
       goal: L.texts.goal, items: L.items.goal.map(itemOf), criteria: L.items.criteria.map(criterionOf), constraints: L.items.constraints.map(itemOf),
       request: L.texts.request, decisions: L.texts.decisions, ...(L.texts.spec != null ? { spec: L.texts.spec } : {}), item_ids: allIds(L.items),
       kind_meanings: kindMeanings(),
+      ...(L.parts ? { parts: L.parts.map(({ id, role, quote }) => ({ id, role, quote })), role_meanings: roleMeanings() } : {}),
     }),
   })
   return { ok: true, task: TASK_ID, inputs }
@@ -353,10 +371,11 @@ function cmdSubmit(o) {
       if (!L.task.claimed || L.task.done) throw fail('取っていないか出し終えた担当の提出（claim から流す）')
       saved = L
       P.submits += 1
+      const locate = locatorOf(L)
       let problems = [NO_RESULT]
       if (result != null) {
         const shape = C.shapeProblems(result, C.OUTCOMES_SCHEMA)
-        problems = shape.length ? shape : [...C.checkGoalMap(result, allIds(L.items), sourcesOf(L.texts)), ...kindsProblems(result.kinds, L.items.criteria)]
+        problems = shape.length ? shape : [...C.checkGoalMap(result, allIds(L.items), sourcesOf(L.texts, L.parts)), ...(L.parts ? partOutcomeProblems(result.outcomes, locate) : []), ...kindsProblems(result.kinds, L.items.criteria)]
       }
       if (problems.length) {
         L.attempts += 1
@@ -367,7 +386,7 @@ function cmdSubmit(o) {
       }
       L.match = {
         done: true,
-        unmet: C.goalGaps(result).map((x, i) => ({ id: `O${i + 1}`, outcome: x.outcome, quotes: x.quotes.map((q) => ({ source: q.source, quote: q.quote })) })),
+        unmet: C.goalGaps(result, (x) => excludedParts(x, locate).length > 0).map((x, i) => ({ id: `O${i + 1}`, outcome: x.outcome, quotes: x.quotes.map((q) => ({ source: q.source, quote: q.quote })) })),
         answered: [],
         kinds: result.kinds.map(({ id, kind }) => ({ id, kind })),
       }
@@ -407,9 +426,14 @@ function answerFrame(L, id, o) {
 // 受け止められていない成果（O<n>）への回答: 決定の記録に行を足し、その行の全体を引く制約を足す。
 // 照合の結果（match.unmet）は捨てず、答えた id を記録する。並んだ問いに続けて答えられ、照合のやり直しは次の next が呼び出しを開くときに 1 回行う。
 function answerOutcome(L, id, o) {
-  if (!L.match.done || !L.match.unmet.some((u) => u.id === id)) throw fail(`今の受け止められていない成果に無い id: ${id}`)
+  if ((L.match.judged || []).some((x) => x.id === id)) throw fail(`${id} には既に判断で答えた（成果に加えるなら、parts と目標・基準・制約のファイルを直して next を流す。goal を確定した後なら、直したファイルで新しい stateDir から始める）`)
+  const outcome = L.match.done && L.match.unmet.find((u) => u.id === id)
+  if (!outcome) throw fail(`今の受け止められていない成果に無い id: ${id}`)
   const answered = L.match.answered || []
   if (answered.includes(id)) throw fail(`${id} には既に答えた（直すなら answer --id decisions か constraints で本文を直す）`)
+  const excluded = excludedParts(outcome, locatorOf(L))
+  if (o.judgment !== undefined) return judgeOutcome(L, outcome, excluded, o.judgment)
+  if (excluded.length) throw fail(`${id} は背景・実行指示に分類したまとまりだけを根拠にするので、--text では答えられない（分類が変わらず、同じ問いが戻る）。${excludedAdvice(id)}`)
   if (o.file !== undefined) throw fail(`${id} への回答は --text で渡す`)
   const said = `${id} への利用者の回答: ${need(o, 'text').replace(/\s*\n\s*/g, ' ').trim()}`
   const { t, changed, inconsistent } = currentTexts(L)
@@ -422,6 +446,15 @@ function answerOutcome(L, id, o) {
   L.match = { ...L.match, answered: [...answered, id] }
   L.inputs.decisions = null
   L.inputs.constraints = null
+  return null
+}
+// 除外からの成果（O<n>）を成果に加えない判断: その 1 件を unmet から judged へ移す。照合はやり直さず、利用者の回答として決定の記録に入れない。
+function judgeOutcome(L, outcome, excluded, raw) {
+  if (!excluded.length) throw fail(`${outcome.id} は背景・実行指示に分類したまとまりだけを根拠にする成果でないので、--judgment では答えられない（項目を直すか --text で答える）`)
+  if ((L.match.answered || []).length) throw fail(`--text の回答の照合がまだなので、${outcome.id} の判断を受けられない（先に next を流して照合をやり直す）`)
+  const { judgment, problems } = parseJudgment(raw)
+  if (problems.length) throw fail(`--judgment の形が違う（台帳は変えていない）: ${problems.join(' / ')}`)
+  L.match = { ...L.match, unmet: L.match.unmet.filter((u) => u !== outcome), judged: [...(L.match.judged || []), { ...outcome, parts: excluded.map((p) => p.id), judgment }] }
   return null
 }
 function answerAttempts(L, id, o) {
@@ -443,7 +476,12 @@ function cmdAnswer(o) {
   return H.withLock(() => {
     const L = H.load(validate)
     const id = need(o, 'id')
-    const file = answerOf(id)(L, id, o)
+    const answerWith = answerOf(id)
+    if (o.judgment !== undefined) {
+      if (answerWith !== answerOutcome) throw fail(`--judgment で答えられるのは O<n> だけ: ${id}`)
+      if (o.text !== undefined || o.file !== undefined) throw fail('--judgment は --text・--file と一緒に渡せない')
+    }
+    const file = answerWith(L, id, o)
     const n = `N${L.answers.length + 1}`
     L.answers.push({ id: n, target: id, path: file })
     // O<n> への回答は、残りの問いを消さない（続けて答えられる）。

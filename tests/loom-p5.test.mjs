@@ -13,7 +13,7 @@ import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
 import { draftFinished as finishDraft } from './helpers/draft-finished.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DRAFT_CLI = pathToFileURL(path.join(ROOT, 'plugins/loom/skills/draft/scripts/draft-cli.mjs')).href
@@ -56,7 +56,7 @@ function setup(t, layers = ['prd', 'spec', 'test', 'impl']) {
   writeFileSync(s.files.test, 'import assert from "node:assert/strict"\n')
   writeFileSync(s.files.impl, 'export const add = (a, b) => a + b\n')
   const init = run([
-    'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     '--layer-files', JSON.stringify(Object.fromEntries(layers.map((k) => [k, [s.files[k]]]))),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -70,6 +70,7 @@ function setup(t, layers = ['prd', 'spec', 'test', 'impl']) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
   const exp = run(['expand-todo', '--state', s.state, '--skip', 'test:既存のテストを使う', '--skip', 'impl:既存の実装を使う'])
   assert.equal(exp.code, 0, JSON.stringify(exp))
   return s

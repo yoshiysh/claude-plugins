@@ -12,7 +12,7 @@ import { KIND, LOOM_CHECKS, findingsFile, readContract, readFindings, readTodo }
 import { main as loomMain, staleAuditFor } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
 import { seedDraftInputs } from './helpers/draft-seed.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const run = (argv) => loomMain(argv)
 const ok = (r) => {
@@ -60,7 +60,7 @@ function setup(t) {
   writeFileSync(s.files.prd, OLD.prd)
   writeFileSync(s.files.spec, OLD.spec)
   ok(run([
-    'init', '--state', s.state, '--playbook', 'fix', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    'init', '--state', s.state, '--playbook', 'fix', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ prd: [s.files.prd], spec: [s.files.spec] }),
   ]))
   const out = path.join(s.state, 'out', 'goal')
@@ -73,6 +73,7 @@ function setup(t) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
   ok(run(['expand-todo', '--state', s.state]))
   s.analysis = path.join(s.state, 'out', 'analyze', 'analysis.json')
   return s
@@ -237,7 +238,7 @@ test('P6 結合: analyze の生成物は out/analyze/ の決まった path だ�
   assert.match(err([...base, '--hand', '1', '--layer-files', JSON.stringify({ analysis: [other] })]), /out\/analyze/)
   mkdirSync(path.join(s.dir, 'state2'))
   assert.match(err([
-    'init', '--state', path.join(s.dir, 'state2'), '--playbook', 'fix', '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    'init', '--state', path.join(s.dir, 'state2'), '--playbook', 'fix', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ analysis: [other] }),
   ]), /--layer-files\.analysis: .*out\/analyze/)
   assert.match(err(['expand-todo', '--state', s.state, '--layer-files', JSON.stringify({ analysis: [other] })]), /out\/analyze/)
