@@ -60,11 +60,6 @@ function quoteProblem(q, text) {
   if (headings.includes(n.replace(/^#{1,6}\s*/, '')) && n !== body) return '見出しだけの引用は読んだ証拠にならない'
   return null
 }
-// 原因の 5 つの層（AUDIT_LAYERS）と、戻す先の 4 つの層（ROUTE_LAYERS）。
-const AUDIT_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実装']
-const ROUTE_LAYERS = ['目標', '設計', '実装', '進め方']
-// 原因の層を、戻す先の層に写す。
-const LAYER_MAP = { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' }
 // 生成物の ID の層（references/api.md「段・層・todo・指摘（P1）」）。
 const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 // </ledger-checks>
@@ -87,7 +82,6 @@ function checkPlannedIntents(rep, knownFactIds) {
     if (!bs.length) p.push(`${w}: basis が空`)
     for (const id of bs) if (!knownFactIds.has(id)) p.push(`${w}: 実在しない事実 id: ${id}`)
     if (!isStr(it.hypothesis)) p.push(`${w}: hypothesis が空`)
-    if (!ROUTE_LAYERS.includes(it.layer)) p.push(`${w}: layer が ${ROUTE_LAYERS.join('・')} のどれでもない: ${it.layer}`)
   })
   return p
 }
@@ -134,7 +128,7 @@ const COMMON = `
 const GUIDES = {
   plan: `#### kind: plan（仮説と検証意図の計画）
 query の inputs の facts（出来事・根拠の事実）と plan_guide から、原因を確かめる検証意図を立てる。
-結果は { intents: [{ basis: [事実の id], hypothesis: 仮説の文, layer: ${ROUTE_LAYERS.join('|')}, look_at: [見る対象] }] }。`,
+結果は { intents: [{ basis: [事実の id], hypothesis: 仮説の文, look_at: [見る対象] }] }。`,
   exam: `#### kind: exam（意図の束の判定）
 claim は開いた意図の束を返す。各意図の inputs（query で取得）の guide・verdicts（閉集合）・basis・related・readable_files に従って判定する。
 結果は { verdict, summary, quote, support?: [事実の id], obligation?, layer?, prevention?: { level, proposal, evidence_event, why_not_higher?, deep_dig?, cheap_signal? }（guide が求めたときだけ）, added_findings?: [{ claim, quote, layer, obligation?, severity, confidence, claim_kind, evidence_level, locations: [{ unit?, quote }] }] }。

@@ -9,7 +9,7 @@ import {
 export const WORKFLOW_SOURCE = workflowSource('audit-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, LAYER_IDS, UPPER, SEVERITIES, DEFECT_ACTIONS, EVIDENCE_LEVELS, AUDIT_EVIDENCE_LEVELS, CLAIM_KINDS, isStr, arr, canon, norm, fenceMask, quoteProblem, unitKey, unitText, checkGoals, checkPlan, UNIT_QUESTIONS, ANSWERS, goalIdOf, checkUnitVerdict, unitDefects, checkGroups }`)()
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, LAYER_IDS, UPPER, SEVERITIES, DEFECT_ACTIONS, EVIDENCE_LEVELS, AUDIT_EVIDENCE_LEVELS, CLAIM_KINDS, isStr, arr, canon, norm, fenceMask, quoteProblem, unitKey, unitText, checkGoals, checkPlan, UNIT_QUESTIONS, ANSWERS, goalIdOf, checkUnitVerdict, unitDefects, checkGroups }`)()
 
 export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf, packUnitsTo }
 

@@ -1,19 +1,13 @@
-// retro のテストの道具。
+// telemetry・usage・selector のテストの道具。runs-cli のテストの道具は runs-test-harness.mjs。
 // INV-2: stateDir の作成と fixture の契約ファイル書出はこの道具の中だけで行い、readContract 等の読み出し口は呼ばない。
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { main } from './retro-cli.mjs'
 
 export function tmp(t) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'retro-test-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   return d
-}
-
-export function cli(...argv) {
-  const r = main(argv)
-  return { code: r.code, ...r.output }
 }
 
 function putContract(dir, owner, file, data) {
@@ -86,7 +80,7 @@ export function settleStatusFixture({ integrity = [] } = {}) {
   }
 }
 
-// retro の init を通さずに stateDir を作り、渡した status を契約の置き場に書く（telemetry・usage のテスト用）。
+// stateDir を作り、渡した status を契約の置き場に書く（telemetry・usage のテスト用）。
 // loom・draft・settle は status の値（null なら書かない）、audits は AUDIT_STATUS の配列。
 export function makeState(t, { loom = null, draft = null, settle = null, audits = [] } = {}) {
   const d = tmp(t)
@@ -97,35 +91,6 @@ export function makeState(t, { loom = null, draft = null, settle = null, audits 
   if (settle) putContract(state, 'settle', 'status.json', settle)
   for (const st of audits) putContract(state, 'audit', `status-${st.phase}.json`, st)
   return { d, state }
-}
-
-export function setup(t, { units = [{ id: 'U1', paths: ['src/app.mjs'], tests: ['src/app.test.mjs'] }], auditStatuses = [], loomEvents = null, events = null, init = true } = {}) {
-  const d = tmp(t)
-  const state = path.join(d, 'state')
-  mkdirSync(state, { recursive: true })
-  for (const st of auditStatuses) {
-    putContract(state, 'audit', `status-${st.phase}.json`, st)
-  }
-  if (loomEvents !== null) putContract(state, 'loom', 'status.json', loomStatusFixture({ events: loomEvents }))
-  // 参照の無い黒板の retro の init は共通の親を repo から導くので、一時の repo を渡す（U4）。
-  // 記録の置き場の根は本物のホームに書かないよう、テストの間だけ一時ディレクトリに向ける。
-  useEnv(t, 'LOOM_RUNS_ROOT', path.join(d, 'runs'))
-  const repo = path.join(d, 'repo')
-  mkdirSync(repo, { recursive: true })
-  const unitsFile = putJson(d, 'units.json', units)
-  const argv = ['init', '--state', state, '--units', unitsFile, '--repo', repo]
-  if (events !== null) {
-    const eventsFile = putJson(d, 'events.json', events)
-    argv.push('--events', eventsFile)
-  }
-  const r = init ? cli(...argv) : null
-  return {
-    d, state, repo, unitsFile, r,
-    putAuditStatus: (st) => putContract(state, 'audit', `status-${st.phase}.json`, st),
-    putLoomStatus: (evs) => putContract(state, 'loom', 'status.json', loomStatusFixture({ events: evs })),
-    putProbeAnswer: (file, ans) => putContract(state, 'probe', file, ans),
-    writeEvents: (name, list) => putJson(d, name, list),
-  }
 }
 
 // 環境変数をテストの間だけ value にし、後で元に戻す（元が無ければ消す）。

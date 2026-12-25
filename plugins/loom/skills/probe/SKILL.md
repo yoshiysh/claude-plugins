@@ -3,9 +3,9 @@ name: probe
 description: >
   問いの束（意図の一覧、または意図が未生成の問い）を受け取り、探索グラフで意図の判定（exam）・別モデルによる確認と束ね（judge）を行い、
   答えの契約（out/probe/answer-{id}.json）を返す探索専用のスキル。誰が呼んだかを知らない。
-  loom:audit の全体の段と loom:retro の振り返り・前提検証から呼ばれるほか、単独で問いの検証を行うときにも使うこと
+  loom:audit の全体の段と loom:retro の振り返りから呼ばれるほか、単独で問いの検証を行うときにも使うこと
   （Use when running an exploration graph of hypothesis planning, batched examination, independent verification, and grouping on a query bundle without knowing the caller）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、出来事の収集と層への差し戻し（loom:retro）。
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、対象ファイルの網羅検査（loom:audit）、複数の run の振り返り（loom:retro）。
 disable-model-invocation: true
 ---
 

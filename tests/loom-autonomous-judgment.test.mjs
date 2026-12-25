@@ -263,7 +263,7 @@ test('#438-3b: 証拠待ちの保留だけが残れば blocked で返し、needs
 
 // ---- PR 453 のレビュー: 承認待ちの問いはどの出口でも承認待ちとして出る（I1）、拒まれた --hold は記録に何も足さない（I2） ----
 const holdRaw = (s, h) => run(['record-hand', '--state', s.state, '--hold', JSON.stringify({ requirement: 'G1', quote: '機能 A が動く', ...h })])
-const APPROVALS = { 'I:merge': 'PR を main に merge する', 'route:x': '版を公開する' } // route: は loom 自身の問いの接頭辞と同じ形の、任意の事項の id
+const APPROVALS = { 'I:merge': 'PR を main に merge する', 'baseline:x': '版を公開する' } // baseline: は loom 自身の問いの接頭辞と同じ形の、任意の事項の id
 function stopOnApprovals(t) {
   const s = setup(t)
   const first = run(['next', '--state', s.state]).output

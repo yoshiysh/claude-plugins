@@ -415,20 +415,44 @@ export function openHandsOf(rows) {
   const same = (a) => starts.filter((b) => b.attempt === a.attempt && b.subject === a.subject).map((b) => b.seq)
   return unsettledOf(rows).filter((u) => u.seq === Math.max(...same(u))).map((u) => ({ ...u, from: Math.min(...same(u)) }))
 }
-// 親の下の記録の場所の列挙（一覧・索引のファイルは書かない）。開始時刻の新しい順、同時刻は run_id の昇順。
-export function listRuns(start, { ref = null, env = process.env } = {}) {
-  const parent = runsParent(start, { ref, env })
-  let names
-  try { names = readdirSync(parent, { withFileTypes: true }) } catch { return [] }
-  const out = []
-  for (const d of names) {
+// run ID の時刻の部分（開始時刻から作った名前）を ISO 8601 に戻す。
+const startOfId = (id) => id.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z.*$/, '$1-$2-$3T$4:$5:$6.$7Z')
+// 読めない記録の種類。1 行目がこの記録の場所の受付の行のときだけ分かる。
+function acceptedKind(dir) {
+  try { return acceptOf([JSON.parse(readFileSync(path.join(dir, ROWS), 'utf8').split('\n')[0])], dir).run_kind ?? null } catch { return null }
+}
+const newestFirst = (a, b) => (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : a.run_id < b.run_id ? -1 : a.run_id > b.run_id ? 1 : 0)
+function scanEntries(parent, entries) {
+  const runs = []
+  const unreadable = []
+  for (const d of entries) {
     if (!d.isDirectory()) continue
     const dir = path.join(parent, d.name)
     let r
-    try { r = readRun(dir) } catch { continue }
-    out.push({ run_id: r.run_id, dir, run_kind: r.run_kind, started_at: r.started_at, last_seq: r.rows.reduce((m, x) => Math.max(m, x.seq), 0), ended: r.ended, unsettled: r.unsettled })
+    try { r = readRun(dir) } catch (e) {
+      if (RUN_ID_RE.test(d.name)) unreadable.push({ run_id: d.name, dir, run_kind: acceptedKind(dir), started_at: startOfId(d.name), cause: causeOf(e) ?? 'run_ref_broken', reason: e.message })
+      continue
+    }
+    runs.push({ run_id: r.run_id, dir, run_kind: r.run_kind, started_at: r.started_at, last_seq: r.rows.reduce((m, x) => Math.max(m, x.seq), 0), ended: r.ended, unsettled: r.unsettled })
   }
-  return out.sort((a, b) => (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : a.run_id < b.run_id ? -1 : a.run_id > b.run_id ? 1 : 0))
+  return { runs: runs.sort(newestFirst), unreadable: unreadable.sort(newestFirst) }
+}
+// 親の下の記録の場所の列挙（一覧・索引のファイルは書かない）。開始時刻の新しい順、同時刻は run_id の昇順。
+export function listRuns(start, { ref = null, env = process.env } = {}) {
+  const parent = runsParent(start, { ref, env })
+  let entries
+  try { entries = readdirSync(parent, { withFileTypes: true }) } catch { return [] }
+  return scanEntries(parent, entries).runs
+}
+// 同じ一覧に、読めない記録を足して返す（欠けた記録を、無かったことにしないため）。
+export function scanRuns(start, { ref = null, env = process.env } = {}) {
+  const parent = runsParent(start, { ref, env })
+  let entries
+  try { entries = readdirSync(parent, { withFileTypes: true }) } catch (e) {
+    if (e.code === 'ENOENT') return { runs: [], unreadable: [] }
+    throw fail('run_record_failed', `共通の親を列挙できない: ${parent}（${e.message}）`)
+  }
+  return scanEntries(parent, entries)
 }
 
 // ---------------- 黒板の run の契約 ----------------

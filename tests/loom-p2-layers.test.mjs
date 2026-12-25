@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {
-  AUDIT_LAYERS, KIND, LAYER_IDS, LAYER_MAP, ROUTE_LAYERS, layerQuoteProblem, readContract, readFindings,
+  KIND, LAYER_IDS, layerQuoteProblem, readContract, readFindings,
 } from '../.agents/skills/ledger/scripts/api.mjs'
 import {
   C as PROBE_C, checkExamResult, groupTargetKeys, newLedger as newProbeLedger,
@@ -11,26 +11,29 @@ import {
 import { C as AUDIT_C } from '../.agents/skills/audit/scripts/audit-core.mjs'
 import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../.agents/skills/audit/scripts/test-harness.mjs'
 
+// 生成物の ID でない層の名前（受理されない値）。
+const OLD_LAYERS = ['方針', '要求', '方式設計', '詳細設計', '実装', '目標', '設計', '進め方']
+
 const PROBE_ROLES = {
   probe_planner: { model: 'sonnet', effort: 'medium' },
   probe_examiner: { model: 'sonnet', effort: 'medium' },
   probe_verifier: { model: 'opus', effort: 'medium' },
 }
 
-// ---------------- 完了条件 #11: probe と audit の層移行（retro 経路維持含む） ----------------
+// ---------------- 完了条件 #11: probe と audit の層移行 ----------------
 
-test('#11 probe: checkGroups は LAYER_IDS の群だけを受理し、旧 5 層（AUDIT_LAYERS）を拒否する', () => {
+test('#11 probe: checkGroups は LAYER_IDS の群だけを受理し、旧い層の名前を拒否する', () => {
   for (const layer of LAYER_IDS) {
     const ps = PROBE_C.checkGroups({ groups: [{ id: 'G1', layer, root_cause: '原因', keys: ['F1'] }], unassigned: [] }, ['F1'])
     assert.deepEqual(ps, [], `LAYER_IDS の ${layer} が拒まれた`)
   }
-  for (const old of AUDIT_LAYERS) {
+  for (const old of OLD_LAYERS) {
     const ps = PROBE_C.checkGroups({ groups: [{ id: 'G1', layer: old, root_cause: '原因', keys: ['F1'] }], unassigned: [] }, ['F1'])
-    assert.ok(ps.some((m) => m.includes('layer')), `旧 5 層 ${old} が受理された`)
+    assert.ok(ps.some((m) => m.includes('layer')), `旧い層 ${old} が受理された`)
   }
 })
 
-test('#11 probe: checkExamResult の added_findings は LAYER_IDS のみ受理し、旧 5 層を拒否する', () => {
+test('#11 probe: checkExamResult の added_findings は LAYER_IDS のみ受理し、旧い層の名前を拒否する', () => {
   const quote = 'エラー時に終了状態 1 を返す実装になっている。'
   const read = () => quote
   const it = { verdicts: ['keep', 'drop'], readable_files: [{ id: 'U1', file: 'a.mjs', start: 1, end: 5 }], prevention: false }
@@ -52,9 +55,9 @@ test('#11 probe: checkExamResult の added_findings は LAYER_IDS のみ受理�
   for (const layer of LAYER_IDS) {
     assert.deepEqual(checkExamResult(it, makeRep(layer), read), [], `LAYER_IDS の ${layer} が拒まれた`)
   }
-  for (const old of AUDIT_LAYERS) {
+  for (const old of OLD_LAYERS) {
     const ps = checkExamResult(it, makeRep(old), read)
-    assert.ok(ps.some((m) => m.includes('added_findings.layer')), `旧 5 層 ${old} が受理された`)
+    assert.ok(ps.some((m) => m.includes('added_findings.layer')), `旧い層 ${old} が受理された`)
   }
 })
 
@@ -87,18 +90,12 @@ test('#11 probe: groupTargetKeys は LAYER_IDS の確定指摘だけを選び、
   assert.deepEqual(groupTargetKeys(L), ['F-new'])
 })
 
-test('#11 probe retro 経路・canon.mjs 旧定数: ROUTE_LAYERS と AUDIT_LAYERS/LAYER_MAP が P8 まで維持される', () => {
-  assert.deepEqual(AUDIT_LAYERS, ['方針', '要求', '方式設計', '詳細設計', '実装'])
-  assert.deepEqual(ROUTE_LAYERS, ['目標', '設計', '実装', '進め方'])
-  assert.deepEqual(LAYER_MAP, { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' })
+test('#11 probe: checkPlannedIntents は層の無い計画を受理し、根拠の事実と仮説を照らす', () => {
   assert.deepEqual(AUDIT_C.UPPER, ['goal'])
-  const factIds = new Set(['E1'])
-  for (const rl of ROUTE_LAYERS) {
-    const ps = PROBE_C.checkPlannedIntents({ intents: [{ basis: ['E1'], hypothesis: '仮説', layer: rl }] }, factIds)
-    assert.deepEqual(ps, [], `retro 経路の ROUTE_LAYERS ${rl} が壊れている`)
-  }
-  const bad = PROBE_C.checkPlannedIntents({ intents: [{ basis: ['E1'], hypothesis: '仮説', layer: 'impl' }] }, factIds)
-  assert.ok(bad.some((m) => m.includes('layer')), 'retro 経路は ROUTE_LAYERS の外を拒む')
+  const check = (it) => PROBE_C.checkPlannedIntents({ intents: [it] }, new Set(['E1']))
+  assert.deepEqual(check({ basis: ['E1'], hypothesis: '仮説' }), [])
+  assert.ok(check({ basis: ['E9'], hypothesis: '仮説' }).some((m) => m.includes('E9')))
+  assert.ok(check({ basis: ['E1'], hypothesis: '' }).some((m) => m.includes('hypothesis')))
 })
 
 // ---------------- 完了条件 #12: audit の層制約と引用-層ファイル照合 ----------------

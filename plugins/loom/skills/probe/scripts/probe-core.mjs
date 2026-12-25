@@ -3,13 +3,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  LAYER_IDS, MAX_ATTEMPTS, ROUTE_LAYERS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, preventionProblems, quoteProblem, workflowSource,
+  LAYER_IDS, MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, canon, lineOf, norm, preventionProblems, quoteProblem, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('probe-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_IDS, SEVERITIES, CONFIDENCES, CLAIM_KINDS, AUDIT_EVIDENCE_LEVELS, CONFIRM_VERDICTS, isStr, arr, canon, norm, quoteProblem, checkPlannedIntents, checkGroups }`)()
+return { LIMITS, QUOTE_MIN, QUOTE_RULE, LAYER_IDS, SEVERITIES, CONFIDENCES, CLAIM_KINDS, AUDIT_EVIDENCE_LEVELS, CONFIRM_VERDICTS, isStr, arr, canon, norm, quoteProblem, checkPlannedIntents, checkGroups }`)()
 
 export { MAX_ATTEMPTS, UNIT_MAX_BYTES, addEvent, lineOf }
 
@@ -48,7 +48,6 @@ export function newLedger({ query, roles, config = {} }) {
     exam: null,
     confirm: null,
     round: 0,
-    planned_layer: null,
   }))
   return {
     version: 1,
@@ -297,7 +296,7 @@ export function answerOf(L) {
     support: C.arr(i.exam.support).filter((s) => typeof s === 'string'),
     basis: [...i.basis],
     ...(i.exam.obligation != null ? { obligation: i.exam.obligation } : {}),
-    ...((i.exam.layer ?? i.planned_layer) != null ? { layer: i.exam.layer ?? i.planned_layer } : {}),
+    ...(i.exam.layer != null ? { layer: i.exam.layer } : {}),
     ...(i.exam.prevention != null ? { prevention: i.exam.prevention } : {}),
     added_findings: C.arr(i.exam.added_findings).map((af) => ({
       claim: af.claim,

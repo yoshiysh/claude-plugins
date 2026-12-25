@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  AUDIT_LAYERS, FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_MAP, LAYER_STAGE, LedgerError, ROUTE_LAYERS, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
+  FINDING_SEVERITIES, KIND, LAYER_IDS, LAYER_STAGE, LedgerError, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, TODO_STATES,
   afterRound, boardProblems, findingKey, findingsFile, listContracts, openFindings, openLedger, readContract, readFindings, readTodo, reordersSince, stageEntry, stageRounds,
 } from './api.mjs'
 import { FINDINGS_SCHEMA, REGISTRY } from './contracts.mjs'
@@ -41,13 +41,6 @@ test('V2 語彙（正常）: LAYER_STAGE の鍵は全て LAYER_IDS で goal を�
   }
   assert.ok(!Object.hasOwn(LAYER_STAGE, 'goal'))
   assert.deepEqual(Object.keys(STAGE_LAYERS).sort(), [...STAGE_IDS].sort())
-})
-
-test('V3 語彙（境界）: 旧い語彙は今の値のままで、LAYER_IDS と旧い 2 つは重ならない', () => {
-  assert.deepEqual(AUDIT_LAYERS, ['方針', '要求', '方式設計', '詳細設計', '実装'])
-  assert.deepEqual(ROUTE_LAYERS, ['目標', '設計', '実装', '進め方'])
-  assert.deepEqual(LAYER_MAP, { 方針: '目標', 要求: '目標', 方式設計: '設計', 詳細設計: '設計', 実装: '実装' })
-  for (const old of [...AUDIT_LAYERS, ...ROUTE_LAYERS]) assert.ok(!LAYER_IDS.includes(old), old)
 })
 
 // ---------------- 指摘の契約 ----------------

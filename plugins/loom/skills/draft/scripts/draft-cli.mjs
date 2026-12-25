@@ -484,8 +484,7 @@ function cmdMarkAudited(o) {
   })
 }
 
-// rework: retro の行き先（arch・unit_design・unit_test・unit_impl）から loom が呼ぶ。単位は TRIAGE の単位の ID か、文書の単位の名前（<kind>-<topic>。
-// retro の --units に渡す id）で受け、TRIAGE の単位に引き直す。差し戻す単位とそれが依存する単位の順で波を組み直し、書く段に戻す。
+// rework: 単位は TRIAGE の単位の ID か、文書の単位の名前（<kind>-<topic>）で受け、TRIAGE の単位に引き直す。差し戻す単位とそれが依存する単位の順で波を組み直し、書く段に戻す。
 function cmdRework(o) {
   let req
   if (o.file) {
@@ -502,7 +501,7 @@ function cmdRework(o) {
   return H.withLock(() => {
     const st = statusOf(o)
     if (!st) throw fail('init が先（DRAFT_STATUS が無い）')
-    // 差し戻しは監査の後（retro の行き先）だけに受ける（tests/formal/prd-spec-split の Draft は phase "audit" に進み、rework は retro の後）。
+    // 差し戻しは監査の後（phase "audit"）だけに受ける。
     // 複数の単位は 1 回の rework に --unit の繰り返しか --file で渡す。
     if (st.phase !== 'audit') throw fail(`差し戻しを受ける段でない（phase: ${st.phase}。書いている途中）`)
     const up = upstream(state)

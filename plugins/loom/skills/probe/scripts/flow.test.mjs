@@ -63,7 +63,7 @@ test('意図なしの束: probe_planner が仮説を立て exam → confirm を�
       seenKinds.push('plan')
       assert.equal(inputs.facts[0].id, 'E1')
       return {
-        intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している', layer: '実装' }],
+        intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している' }],
       }
     },
     exam: () => {
@@ -73,7 +73,7 @@ test('意図なしの束: probe_planner が仮説を立て exam → confirm を�
         summary: 'エラー分岐の返り値が 1 になっていた',
         quote: '終了状態 2 の仕様に対して 1 を返した',
         support: ['E1'],
-        layer: '実装',
+        layer: 'impl',
         added_findings: [],
       }
     },
@@ -83,7 +83,7 @@ test('意図なしの束: probe_planner が仮説を立て exam → confirm を�
         verdict: 'agree',
         quote: '終了状態 2 の仕様に対して 1 を返した',
         reason: '根拠と一致する',
-        layer: '実装',
+        layer: 'impl',
       }
     },
   })
@@ -259,13 +259,13 @@ test('readable_files が空の意図でも確認役の引用不一致で unverif
   assert.equal(s.r.code, 0)
 
   const r = await s.drive({
-    plan: () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐ミス', layer: '実装' }] }),
+    plan: () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐ミス' }] }),
     exam: () => ({
       verdict: 'supported',
       summary: '終了状態 1 が返っている',
       quote: '終了状態 2 の仕様に対して 1 を返した',
       support: ['E1'],
-      layer: '実装',
+      layer: 'impl',
       added_findings: [],
     }),
     confirm: () => ({
@@ -283,9 +283,9 @@ test('readable_files が空の意図でも確認役の引用不一致で unverif
 // ---------------- 再発を止める提案の依頼（#332） ----------------
 
 const PREV = { level: 'lint', proposal: '終了状態の取りうる値を列挙する検査を足す', evidence_event: 'E1', why_not_higher: '型では表せない', deep_dig: false, cheap_signal: null }
-const exam = (extra = {}) => ({ verdict: 'supported', summary: 'エラー分岐の返り値が 1 だった', quote: '終了状態 2 の仕様に対して 1 を返した', support: ['E1'], layer: '実装', added_findings: [], ...extra })
-const confirmAgree = () => ({ verdict: 'agree', quote: '終了状態 2 の仕様に対して 1 を返した', reason: '根拠と一致する', layer: '実装' })
-const planOnce = () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している', layer: '実装' }] })
+const exam = (extra = {}) => ({ verdict: 'supported', summary: 'エラー分岐の返り値が 1 だった', quote: '終了状態 2 の仕様に対して 1 を返した', support: ['E1'], layer: 'impl', added_findings: [], ...extra })
+const confirmAgree = () => ({ verdict: 'agree', quote: '終了状態 2 の仕様に対して 1 を返した', reason: '根拠と一致する', layer: 'impl' })
+const planOnce = () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している' }] })
 
 test('prevention_guide を載せた問いなら、仮説の意図の guide に依頼が載り、exam の prevention が答えに入る', async (t) => {
   const s = setup(t, { owner: 'retro', query: () => unseededQuery({ prevention_guide: '層は structure > type の順' }) })

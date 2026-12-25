@@ -185,10 +185,6 @@ function verifyContract({ mode = 'full', passed = true, e2e = 'passed', repro = 
   })
 }
 
-function routesContract(routes = [], { human = [], notes = [], cycle = 1 } = {}) {
-  return { schema: 1, cycle, routes, human, notes }
-}
-
 function run(argv) {
   return loomMain(argv)
 }
@@ -337,7 +333,7 @@ test('create: 設計レビュー欠陥 → retro を自動起動せず blocked�
   assert.equal(n.output.skill, 'test')
 })
 
-test('単体実行した retro が同じ stateDir で止まっていても、routes.json に prevent があっても、loom の通し実行（create）には干渉しない', (t) => {
+test('retro が同じ stateDir で止まっていても、loom の通し実行（create）は止まらずに進む', (t) => {
   const { state, repo, request, goal } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'create', '--repo', repo, '--request', request, '--goal', goal])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
@@ -345,9 +341,6 @@ test('単体実行した retro が同じ stateDir で止まっていても、rou
   writeChildContract(state, 'retro', 'status.json', baseStatus({
     stopped: { stop: 'needs_input', reasons: ['単体実行の retro が止まっている'] },
     questions: [{ id: 'R1', text: '単体 retro の問い', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
-  }))
-  writeChildContract(state, 'retro', 'routes.json', routesContract([], {
-    prevent: [{ event_id: 'E9', basis: ['E9'], level: 'lint', proposal: '単体 retro の提案', evidence_event: 'E9', recurrences: 1, cheap_signal: null }],
   }))
   let n = run(['next', '--state', state])
   assert.equal(n.output.action, 'call')
@@ -362,8 +355,7 @@ test('単体実行した retro が同じ stateDir で止まっていても、rou
   writeChildContract(state, 'audit', 'status-impl.json', auditContract('impl', 'gv1'))
   n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'complete', JSON.stringify(n.output))
-  assert.deepEqual(n.output.report.actions, [], '単体 retro の prevent を complete の actions に混ぜない')
-  assert.ok(!n.output.notes.some((x) => x.includes('単体 retro の提案')), '単体 retro の prevent を notes に混ぜない')
+  assert.deepEqual(n.output.report.actions, [], 'retro の問いを complete の actions に混ぜない')
 })
 
 test('受理の判定: behavior 指摘は verify(repro) へ回り、reproduced/not_reproduced/not_applicable で分岐する', (t) => {
@@ -391,7 +383,7 @@ test('受理の判定: behavior 指摘は verify(repro) へ回り、reproduced/n
   assert.equal(c.unverified.length, 1)
 })
 
-test('update: baseline で上層指摘のみの needs_input を受け、answer 後に無限ループせず goal 再チェック → design(baseline_file) へ進む', (t) => {
+test('update: baseline で上層指摘のみの needs_input を受け、層 goal の指摘だけを問い、answer 後に無限ループせず goal 再チェック → design(baseline_file) へ進む', (t) => {
   const { state, repo, request, goal, target } = setupEnv(t)
   run(['init', '--state', state, '--mode', 'update', '--repo', repo, '--request', request, '--goal', goal, '--target', target])
   writeChildContract(state, 'goal', 'goal.json', goalContract('gv1'))
@@ -402,9 +394,10 @@ test('update: baseline で上層指摘のみの needs_input を受け、answer �
   assert.equal(n.output.phase, 'baseline')
 
   // 実物の audit と同様、上層指摘のみによる stop: 'needs_input'
-  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: '目標', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: 'goal', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  const others = ['impl', '目標', '方針'].map((layer, i) => finding({ id: `FO${i + 1}`, layer }))
   writeChildContract(state, 'audit', 'status-baseline.json', auditContract('baseline', 'gv1', {
-    confirmed: [fg],
+    confirmed: [fg, ...others],
     stop: 'needs_input',
     questions: [{ id: 'FG1', text: '上の層（目標）の指摘: 目標が矛盾している', recommendation: '推奨なし（テストの固定の問い）', has_recommendation: false, evidence: 'status.json', risk: '不明' }],
   }))
@@ -412,7 +405,7 @@ test('update: baseline で上層指摘のみの needs_input を受け、answer �
   // childHalts で止まらず baseline_goal_halt → baseline:FG1 で needs_input 停止
   n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'needs_input')
-  assert.equal(n.output.questions[0].id, 'baseline:FG1')
+  assert.deepEqual(n.output.questions.map((q) => q.id), ['baseline:FG1'])
 
   // answer 後、goal 再照合へ戻らず直接 design（baseline_file 絶対パス付き）へ進む
   assert.equal(run(['answer', '--state', state, '--id', 'baseline:FG1', '--text', '方針を確定した']).code, 0)
@@ -573,7 +566,6 @@ test('review: goal → audit(review) → verify(repro) → complete（retro を�
   // retro を呼ばず直さず complete で指摘・未見・未決（notes）と unverified を返す（[object Object] や重複が出ない）
   n = run(['next', '--state', state])
   assert.equal(n.output.stop, 'complete')
-  assert.deepEqual(n.output.routes, [])
   assert.ok(n.output.notes.some((x) => x.includes('FD1')), JSON.stringify(n.output.notes))
   assert.ok(n.output.notes.includes('未見 [U1]: 未検査'), JSON.stringify(n.output.notes))
   assert.ok(n.output.notes.includes('未決 [Q1]: 根拠が足りない'), JSON.stringify(n.output.notes))

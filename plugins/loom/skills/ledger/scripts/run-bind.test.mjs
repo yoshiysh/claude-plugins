@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { LedgerError, RECORD_RULES, SURFACE, failureClass, listRuns, openLedger, readParentRef, readRun, readSelfRun, runRepoOf, runTransition, runsParent, unsettledOf, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS } from './api.mjs'
+import { LedgerError, RECORD_RULES, SURFACE, failureClass, listRuns, openLedger, readParentRef, readRun, readSelfRun, runRepoOf, runTransition, runsParent, scanRuns, unsettledOf, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RUN_ROW_CLASSES, RUN_ROW_KINDS } from './api.mjs'
 import { bytesOf, frame, makeState, skillFile, tmpRoot, validStatus } from './test-harness.mjs'
 
 // 置き場の根（LOOM_RUNS_ROOT）を一時ディレクトリに向け、本物のホームにも対象の repo にも書かない。境界は process.env を読む。
@@ -695,12 +695,12 @@ for (const [what, rootOf] of [['相対の rel/runs', () => 'rel/runs'], ['repo �
 
 // ---------------- 公開の面（SURFACE） ----------------
 
-const NEW_READ = ['readRun', 'listRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']
+const NEW_READ = ['readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']
 const NEW_PURE = ['unsettledOf', 'runTransition', 'failureClass', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES']
 const WRITE_PORTS = ['openRun', 'appendRun', 'writeRunContract', 'removeRunContract']
 // 新しい名前は先頭で名前つきで静的に import する（無ければこのファイルの読み込みが落ちる）。ここでは import した値と SURFACE の類を照らす。
 // 書く口は import できないので、export の集合と一致する SURFACE（surface.test.mjs が照らす）のどの類にも無いことで照らす。
-const IMPORTED = { readRun, listRuns, readParentRef, readSelfRun, runsParent, runRepoOf, unsettledOf, runTransition, failureClass, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RECORD_RULES }
+const IMPORTED = { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, runRepoOf, unsettledOf, runTransition, failureClass, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS, RECORD_RULES }
 
 test('U2C43: api.mjs は新しい read と pure の名前を export して SURFACE のちょうど 1 つの類に入れ、書く口（openRun・appendRun・writeRunContract・removeRunContract）を SURFACE のどの類にも入れない', () => {
   const classesOf = (n) => Object.keys(SURFACE).filter((k) => SURFACE[k].includes(n))
@@ -715,11 +715,11 @@ test('U2C43: api.mjs は新しい read と pure の名前を export して SURFA
   for (const n of WRITE_PORTS) assert.deepEqual(classesOf(n), [], n)
 })
 
-test('U2A33: 新しい手がかりの口（bindRun・record・finish・runBinding・setAttempt・unsettled・runOf・continueRun）は関数で、引数の名前に skill・by・caller を使わない', (t) => {
+test('U2A33: 新しい手がかりの口（bindRun・record・finish・runBinding・setAttempt・unsettled・runOf・continueRun・writeRunFile）は関数で、引数の名前に skill・by・caller を使わない', (t) => {
   const { H } = board(t)
   const L = H('goal')
   const WHO = /(^|_)(by|caller)(_|$)/
-  for (const op of ['bindRun', 'record', 'finish', 'runBinding', 'setAttempt', 'unsettled', 'runOf', 'continueRun']) {
+  for (const op of ['bindRun', 'record', 'finish', 'runBinding', 'setAttempt', 'unsettled', 'runOf', 'continueRun', 'writeRunFile']) {
     assert.equal(typeof L[op], 'function', `Ledger.${op}`)
     const params = String(L[op]).slice(0, String(L[op]).indexOf(')') + 1)
     assert.ok(!/skill/i.test(params), `${op}: ${params}`)

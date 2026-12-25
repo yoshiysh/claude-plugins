@@ -12,7 +12,7 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, MODES,
-  buildStatus, contractSig, cycleLimit, decide, goalReady, newLedger, openHuman, reworkSummary, sha16, totalAgents, validateLedger,
+  buildStatus, cycleLimit, decide, goalReady, newLedger, openHuman, sha16, totalAgents, validateLedger,
 } from './loom-core.mjs'
 import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
@@ -148,8 +148,6 @@ function readSnapshot(stateDir, L) {
     verifyStatus: readContract(stateDir, KIND.VERIFY_STATUS),
     experimentResults: readContract(stateDir, KIND.EXPERIMENT_RESULTS),
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
-    retroStatus: null,
-    retroRoutes: null,
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
     todo,
@@ -173,26 +171,6 @@ function followupsOf(stateDir, run) {
 function persist(H, L, snap, unverified = []) {
   H.save(L)
   H.writeContract('status.json', buildStatus(L, snap, unverified))
-}
-
-// nextCycle が偽なら周を進めない（実装の前の関門の差し戻し。#326）。
-function enqueueRework(H, L, plan, snap, { nextCycle = true } = {}) {
-  const queued = []
-  for (const rw of plan.rework) {
-    const rel = `rework-${L.cycle}-${rw.skill}.json`
-    H.writeOwn(rel, JSON.stringify(rw.payload, null, 1))
-    const file = H.ownPath(rel)
-    queued.push({ skill: rw.skill, file, summary: reworkSummary({ rework: [rw] }), payload: rw.payload })
-  }
-  L.pending_rework = queued
-  L.stale_sigs = {
-    ...(L.stale_sigs || {}),
-    verify: contractSig(snap.verifyStatus),
-    impl_audit: contractSig(snap.audits && snap.audits.impl),
-    ...(plan.rework.some((r) => r.skill === 'design') ? { design_audit: contractSig(snap.audits && snap.audits.design) } : {}),
-  }
-  L.repro_done = {}
-  if (nextCycle) L.cycle += 1
 }
 
 // 数値の基準の測定の定義（#329）を verify の --measure の file として渡す。無ければ欄を足さない。
@@ -2407,8 +2385,6 @@ function nextHand(H, L, snap, stateDir, ended) {
         ...(d.cause ? { cause: d.cause } : {}),
         ...(d.halted_skill ? { halted_skill: d.halted_skill } : {}),
         ...(d.questions ? { questions: d.questions } : {}),
-        ...(d.routes ? { routes: d.routes } : {}),
-        ...(d.human ? { human: d.human } : {}),
         ...(d.notes ? { notes: d.notes } : {}),
         ...(d.unverified ? { unverified: d.unverified } : {}),
         agents_total: totalAgents(snap),
@@ -2499,15 +2475,9 @@ function cmdAnswer(o) {
 }
 
 // 回答を記録した後の共通の処理（answer・approve・correct）。
-// 判断の id は呼び手が付けるので cycles# で始まり得る。訂正は redo: false で、保留中のやり直しを動かさない。
 // 契約が読めないときに記録だけが残らないよう、snap は呼び手が最初の行を書く前に読んで渡す。
-function answered(H, L, snap, id, text, { decision = `answer ${id}: ${text}`, redo = true } = {}) {
+function answered(H, L, snap, id, text, { decision = `answer ${id}: ${text}` } = {}) {
   L.answers.push({ id, text, dismiss: false })
-  if (redo && id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
-    const plan = L.pending_redo.plan
-    L.pending_redo = null
-    enqueueRework(H, L, plan, snap)
-  }
   L.stopped = null
   H.decide(L, { kind: 'answer', decision, pointers: [`path:${L.sources.request}`] })
   persist(H, L, snap)
@@ -2546,10 +2516,6 @@ function cmdDismiss(o) {
     const opened = openHuman(L)
     if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
     L.answers.push({ id, reason, dismiss: true })
-    if (id.startsWith('cycles#') && L.pending_redo && L.pending_redo.id === id) {
-      L.notes.push(`周の上限超過で保留したやり直しを打ち切った（${id}: ${reason}。対象: ${L.pending_redo.summary}）`)
-      L.pending_redo = null
-    }
     L.stopped = null
     H.decide(L, { kind: 'dismiss', decision: `dismiss ${id}: ${reason}`, pointers: [`path:${L.sources.request}`] })
     const snap = readSnapshot(stateDir, L)
@@ -2580,7 +2546,7 @@ function cmdCorrect(o) {
     const reopened = reopenedBy(H, before, r.seq)
     j.corrected = text
     j.conditional = false
-    answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`), redo: false })
+    answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`) })
     return { ok: true, id, run_id: b.run_id, reopened }
   }))
 }

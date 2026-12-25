@@ -7,7 +7,7 @@ description: >
   「この設計・計画を観点ごとに漏れなく検査して」「この実装が固定した目標を満たすか網羅的に検査して」「前回の続きから変わったファイルだけ検査し直して」のように
   検査だけを求められたときと、loom が各段の検査を呼ぶときに使うこと
   （Use when auditing files against a fixed goal contract file by file with machine-checked evidence, without fixing them）。
-  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、修正・生成の実行、振り返りと差し戻し（loom:retro）、
+  対象外: 目標の固定から差し戻しまでの通しの依頼（loom:router）、目標の固定と照合（loom:goal）、修正・生成の実行、振り返り（loom:retro）、
   1 体で 1 回で済む小さな確認、このリポジトリの差分・PR のレビュー（repo-review）。
 disable-model-invocation: true
 ---

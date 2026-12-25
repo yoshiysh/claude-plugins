@@ -58,7 +58,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 | `implement` | 設計とテストに合わせて実装だけを依存の順にする、または原因に沿って作り直すとき |
 | `verify` | check と通しの実行で証拠を残す、テストの検出力を確かめる、振る舞いの指摘を再現するだけのとき |
 | `audit` | 目標に照らした網羅的な検査だけで、振り返りや修正が要らないとき |
-| `retro` | 検査や実行の失敗を振り返り、どの層から直すかだけを返すとき |
+| `retro` | 直近の複数の run を振り返り、悪かった出来事の原因と改善案の報告だけが要るとき |
 | `probe` | 問いの束（意図の一覧）を単独で探索グラフにかけて検証するとき |
 | `locate` | 依頼の用語（設計書・仕様書の語）が指す実装のファイルを、対応表を根拠に特定するとき |
 | `ledger` | loom の stateDir の各スキルの status と判断ログを読むとき、loom のスキルの scripts を書く・直すとき |
@@ -76,7 +76,7 @@ CLI の実体は `[SKILL_DIR]/scripts/loom-cli.mjs`（以下 `CLI` は `node [SK
 - `retro` は自動起動しない（利用者が明示的に振り返りを依頼したときだけ「## playbook」から呼ぶ）。`create`・`update` で `audit(design)`・`audit(impl)` に問題があるとき、または `verify(before)`・`verify(full)` が失敗したときは、`retro` を呼ばず `blocked` で停止して報告する。
 - 振る舞い不変（`kind: "invariant"`）の基準の固定のファイル（設計の `pins`）は、実装の前と後に今の中身の緑の記録が無ければ `blocked`（`cause: "pin_not_green"`）で止まる。固定のファイルだけの単位で変異が生き残れば、`needs_input`（項目 `mutants:<unit>:<key>`。受け入れるなら `CLI dismiss` か `CLI answer`）で利用者に返す（[test の詳細設計](../test/references/design.md#振る舞いの固定327)）。
 - 再現（`kind: "repro"`）の基準は、`update` で実行できるとき設計の前に `verify(symptom)` で今の実装の症状を確かめる。症状が起きたら、設計の再現のファイル（`repros`）が実装の前に落ち（赤）、実装の後に通る（緑）記録が無ければ `blocked`（`cause: "repro_not_red"` / `"repro_not_green"`）。`--test` が無ければ `repro_without_test`。症状が起きなかった基準は `needs_input` で問い（`answer`・`dismiss` で受け入れる）、報告の `notes` に「未再現」と開示する。
-- `update` の `audit(baseline)` は、目標・方針の層の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
+- `update` の `audit(baseline)` は、層 `goal` の指摘が出た場合は `design` に進まず `needs_input` で利用者へ返し、それ以外の指摘は `baseline_file` として `design` へ渡す。
 - `review` は直さず、`retro` も自動起動せず、`audit(review)` と `verify(repro)` の指摘・未実証を報告して完了する。
 
 ## 手順
@@ -97,7 +97,7 @@ mode の run の手順。1 の任意の入力（`--measure`・`--test` など）
    - `action: "rework"`: 返された `skill` の CLI に `rework --state <stateDir> --file <file>` を流し、成功したら `CLI mark-reworked --state <stateDir> --skill <skill>` を流す。
    - `stop: "needs_input"`:
      - `halted_skill` がある場合は、止まったスキルの CLI へ利用者の回答（`answer` / `dismiss`）を流してから `CLI next` に戻る（playbook の run では、先に「playbook の run で決まらないこと」の 5 で問いを分ける）。
-     - `loom` 自身の項目では、`baseline:*`・`route:*`（目標・方針の層）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
+     - `loom` 自身の項目では、`baseline:*`（層 `goal`）は先に goal の本文の CLI（例: `goal answer --id decisions ...`）で利用者の判断を引用元へ反映してから `CLI answer` を流し、続く `goal next` で再照合させる。`cycles#<n>` は続けるなら `CLI answer`、打ち切るなら `CLI dismiss` を流して `CLI next` に戻る。
    - `stop: "limit"`: 利用者が上限を引き上げて続ける場合は `CLI config --state <stateDir> --max-agents-total <N>`（必要に応じて `--max-cycles`・`--audit-max-*` も更新。`halted_skill` がある場合は止まった子スキルの `config` も更新して再開する）を流してから `CLI next` に戻る。続けない場合は「報告」の形で報告して終える。
    - `stop: "blocked"` で `cause` が `run_record_failed`（記録に追記できない）・`run_ref_missing`（`out/run/self-loom.json` が無い）・`run_ref_broken`（束縛の先の記録を読めない）・`ledger_load`（台帳を読めない）のとき（`next`・`answer`・`dismiss`・`config` が返す）: 記録できない間は次の手に進まない。この返り値は `report` を持たない。
      - `run_record_failed`・`run_ref_missing`・`run_ref_broken`: 記録の場所と `out/run/` を直す（消えたものは書き戻す）。同じ命令を流し直すと、同じ run の続きに記録して進む。

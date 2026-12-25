@@ -19,7 +19,7 @@
 | `verify` | `/loom:verify` | playbook（`disable-model-invocation: true`） | 固定した検査の実行と end-to-end の検証をする |
 | `audit` | `/loom:audit` | playbook（`disable-model-invocation: true`） | 対象を目標に照らして観点ごとに網羅的に検査する |
 | `probe` | `/loom:probe` | playbook（`disable-model-invocation: true`） | 問いの束を探索グラフ（仮説・検証・束ね）で調べる |
-| `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 悪かった出来事を振り返り、欠陥を原因の層へ戻す |
+| `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 直近の複数の run を振り返り、悪かった出来事の原因と改善案を 1 つの報告にする |
 | `locate` | `/loom:locate` | playbook（`disable-model-invocation: true`） | 依頼の用語から対象 repo のファイルを特定する |
 | `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
 | `prd-spec` | `/loom:prd-spec` | playbook（`disable-model-invocation: true`） | 要求文書・仕様書を日本語で作成・レビューする |
