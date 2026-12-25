@@ -119,7 +119,7 @@ Lean は `make setup-formal` では置かない。版は `plugins/loom/lean/lean
 ただし、固定するのは版の名前だけで、`versions.mk` の sha256 では照らさない。
 
 - 導入: [Goal の Lean 検証器](../../plugins/loom/README.md#goal-の-lean-検証器) に従って elan を入れ、リポジトリのルートで `elan toolchain install "$(cat plugins/loom/lean/lean-toolchain)"` を流す。固定した版が変わらない限り、マシンで一度でよい（導入済みなら何もせず成功する）。
-- 新しい worktree: toolchain の入れ直しは要らない。Goal の Lean 検証器のビルド結果は git 管理外で写らないので、worktree ごとに `make lean-bin` を流す（`make test` は前提としてこれを流す）。
+- 新しい worktree: toolchain の入れ直しは要らない。Goal の Lean 検証器のビルド結果は `.worktreeinclude` に載せておらず写らないので、worktree ごとに `make lean-bin` を流す（`make test` は前提としてこれを流す）。
 - ダウンロード: `make lean-bin` と `make test` は、ビルドが要るときに版が無ければ elan がダウンロードする。`make test-lean` と fm-run の `run-checks` はダウンロードしない。
 - fm-run が使う版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。その版が無ければ `未実行` にする。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
 
