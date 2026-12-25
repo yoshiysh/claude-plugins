@@ -267,7 +267,7 @@ function existingImportProblems(rep, { readText, isDir }) {
   }
   const check = (only) => boundaryProblems(files, readText, { only: only.filter(exists), except: removes })
   p.push(...check(Object.keys(mine.files)).map((x) => `既にある import が設計に反する（残すなら depends_on か pure を直し、依存が循環するなら単位をまとめる。この変更で外すなら boundaries.removes に挙げる）: ${x}`))
-  p.push(...check(Object.keys(files).filter((f) => !Object.hasOwn(mine.files, f))).map((x) => `${test} に残る前の設計の規則に反している（今の設計の宣言では直せない。人がそのファイルの RULES を直すか import を直す）: ${x}`))
+  p.push(...check(Object.keys(files).filter((f) => !Object.hasOwn(mine.files, f))).map((x) => `${test} に残る前の設計の規則に反している（相手が今の設計のファイルで、I/O を持たないなら、その単位を分けて pure に挙げる。ほかは、人がそのファイルの RULES を直すか import を直す）: ${x}`))
   return p
 }
 

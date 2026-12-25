@@ -183,7 +183,7 @@ function boundaryOf(L) {
     const rules = mergeBoundaryRules(prev, boundaryRulesOf({ units: unitList(L), boundaries: L.boundaries }), (rel) => readText(rel) !== null)
     return { test, prev, rules, problemsOf: (only) => boundaryProblems(rules.files, readText, { only }) }
   } catch (e) {
-    if (e instanceof LedgerError) throw fail(`${test}: ${e.message}（直してから再開する）`)
+    if (e instanceof LedgerError) throw fail(`${test}: ${e.message}（直すか、このファイルを退けてから再開する）`)
     throw e
   }
 }

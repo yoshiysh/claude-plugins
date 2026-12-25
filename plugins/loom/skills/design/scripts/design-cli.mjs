@@ -130,6 +130,10 @@ function makeReader(L) {
 // repo にある、loom が作った依存と分離のテストの path。git が無視しないファイル（まだ commit していないものを含む）を探し、git の repo でなければ空。
 function markedTestsOf(L) {
   const r = spawnSync('git', ['grep', '--untracked', '-lzIF', '-e', BOUNDARY_MARK], { cwd: L.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  // 1 は見つからない。ほかは git の repo でないときだけ、探さずに進む。
+  if (r.status !== 0 && r.status !== 1 && spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: L.repo }).status === 0) {
+    throw fail(`loom が作った既存のテストを git grep で探せない: ${String(r.stderr || r.error || '').trim()}`)
+  }
   const readText = makeReader(L)
   return (r.status === 0 ? r.stdout.split('\0') : []).filter((f) => f && isMarked(readText(f) ?? ''))
 }
