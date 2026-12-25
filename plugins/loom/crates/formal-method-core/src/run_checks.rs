@@ -212,6 +212,19 @@ impl Models {
         Ok(target)
     }
 
+    /// 検査が確かめる inventory の性質。計画に書いた値と、対象のモデルの性質の値の両方を合わせる。
+    /// sanity と z3 の変異はモデルを指さないので、同じ id の性質を全てのモデルから引く。
+    pub(crate) fn checked_properties<'a>(&'a self, item: &'a PlannedCheck) -> BTreeSet<&'a str> {
+        let targets = self.properties.iter().filter(|((model, id), _)| {
+            item.target_id.as_ref() == Some(id) && item.model_id.as_ref().is_none_or(|m| m == model)
+        });
+        let modeled = targets
+            .flat_map(|(_, properties)| properties)
+            .filter_map(|p| p.inventory_property_ids.as_ref());
+        let ids = item.inventory_property_ids.iter().chain(modeled).flatten();
+        ids.map(String::as_str).collect()
+    }
+
     /// 証明の素材を主張するモデルの性質の検査か。
     pub(crate) fn checks_claim(&self, item: &PlannedCheck) -> bool {
         item.kind == "property"
@@ -1357,7 +1370,6 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             plan_problems.join("; ")
         )));
     }
-    verifiability::require_verifiable_plan(&state_dir, &plan_doc["payload"])?;
     let run_id = plan_doc["meta"]["run_id"]
         .as_str()
         .unwrap_or("run")
@@ -1373,6 +1385,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     // 3. 計画の全検査を今の入力に照らし、絞り込みの対象外も含めて古い記録を消す
     let (evaluated, models) = evaluate_plan(&state_dir, &plan_doc["payload"], &plan_digest)?;
+    verifiability::require_verifiable_plan(&state_dir, &evaluated, &models)?;
     let removed = remove_stale_records(&state_dir, &evaluated)?;
     let advised_by_check = state_estimate::advised_by_check(&plan_doc["payload"]);
     let advised = |item: &PlannedCheck| -> Option<&Vec<AdvisedProperty>> {

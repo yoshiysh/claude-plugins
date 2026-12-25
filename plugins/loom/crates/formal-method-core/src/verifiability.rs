@@ -6,7 +6,7 @@ use crate::contract::{contract_def_name, contract_rel_path, validate_against_def
 use crate::error::InputError;
 use crate::methods::{method_of, reason_for};
 use crate::request::parse_span;
-use crate::run_checks::read_json_file;
+use crate::run_checks::{EvaluatedCheck, Models, read_json_file};
 use crate::schema;
 use crate::types::{self, SourceRef};
 use crate::verdict::PropertyFacts;
@@ -254,7 +254,7 @@ fn facts_problem(gap: &Gap) -> Option<(&'static str, String)> {
     }
 }
 
-/// 性質の扱い（inventory の順、その後に抜けた性質）。gap も前の run との差も無い性質は載せない。
+/// 性質の扱い（inventory の順、その後に抜けた性質）。`handled` で、gap も前の run との差も無い性質は載せない。
 fn diagnose(
     inventory: &Inventory,
     previous: &[PreviousProperty],
@@ -331,20 +331,28 @@ pub(crate) fn previous_run(previous_dir: &Path, state_dir: &Path) -> Result<Valu
     })
 }
 
-/// `run-checks` の関門。計画の検査に、直すまで検証しない性質か、診断していない性質があれば拒む。
-/// inventory が無い単独の実行では照らさない。
-pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<(), InputError> {
+/// `run-checks` の関門。診断に欠陥があるか、計画の検査（sanity と変異を含む）に、直すまで検証しない性質・
+/// 診断していない性質・どの性質のものか引けない検査があれば拒む。inventory が無い単独の実行では照らさない。
+pub(crate) fn require_verifiable_plan(
+    state_dir: &Path,
+    checks: &[EvaluatedCheck],
+    models: &Models,
+) -> Result<(), InputError> {
     let path = state_dir.join(contract_rel_path("inventory", None)?);
     if matches!(path.try_exists(), Ok(false)) {
         return Ok(());
     }
     let inventory = Inventory::load(state_dir)?;
-    let checks = plan["checks"].as_array().into_iter().flatten();
-    let checked: BTreeSet<&str> = checks
-        .filter_map(|c| c["inventory_property_ids"].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+    let defects = defects(&inventory, &load_contract(state_dir, "manifest")?);
+    let mut checked = BTreeSet::new();
+    let mut unnamed = Vec::new();
+    for EvaluatedCheck { item, .. } in checks {
+        let ids = models.checked_properties(item);
+        if ids.is_empty() {
+            unnamed.push(item.id.as_str());
+        }
+        checked.extend(ids);
+    }
     let named = |matches: &dyn Fn(&str) -> bool| -> String {
         let ids: Vec<&str> = checked.iter().copied().filter(|id| matches(id)).collect();
         ids.join(", ")
@@ -352,6 +360,13 @@ pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<
     let blocked = named(&|id| inventory.is_blocked(id));
     let undiagnosed = named(&|id| !inventory.contains(id) || !inventory.is_diagnosed(id));
     let mut reasons = Vec::new();
+    if !defects.is_empty() {
+        let texts: Vec<&str> = defects.iter().filter_map(|d| d["text"].as_str()).collect();
+        reasons.push(format!(
+            "診断に欠陥がある: {}。fm-extract で直し、check-verifiability を流す",
+            texts.join("; ")
+        ));
+    }
     if !blocked.is_empty() {
         reasons.push(format!(
             "診断が {BLOCKED} の性質を計画が検査する: {blocked}。段 4 で plan-skeleton の excluded_property_ids と check-plan の blocked に入れて計画を作り直す"
@@ -360,6 +375,12 @@ pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<
     if !undiagnosed.is_empty() {
         reasons.push(format!(
             "inventory か verifiability に無い性質を計画が検査する: {undiagnosed}。fm-extract で診断し直し、check-verifiability を流す"
+        ));
+    }
+    if !unnamed.is_empty() {
+        reasons.push(format!(
+            "どの inventory の性質のものか計画とモデルから引けない検査がある: {}。段 4 で check-plan を流して計画を直す",
+            unnamed.join(", ")
         ));
     }
     if reasons.is_empty() {
@@ -372,6 +393,8 @@ pub(crate) fn require_verifiable_plan(state_dir: &Path, plan: &Value) -> Result<
 pub(crate) struct AggregateDiagnosis {
     pub(crate) listed: Vec<PropertyDiagnosis>,
     formalizable: BTreeSet<String>,
+    /// 診断に `check-verifiability` の欠陥がある。箇所や扱いが事実でないので、完了の根拠にしない。
+    pub(crate) has_defects: bool,
 }
 
 /// `aggregate` に渡された性質 `given` を診断と照らす。inventory か manifest を照らせなければ `None`。
@@ -380,7 +403,9 @@ pub(crate) fn diagnose_for_aggregate(
     given: &BTreeSet<String>,
 ) -> Option<AggregateDiagnosis> {
     let inventory = Inventory::load(state_dir).ok()?;
-    let previous = previous_properties(&load_contract(state_dir, "manifest").ok()?).ok()?;
+    let manifest = load_contract(state_dir, "manifest").ok()?;
+    let has_defects = !defects(&inventory, &manifest).is_empty();
+    let previous = previous_properties(&manifest).ok()?;
     let mapping = load_contract(state_dir, "mapping").ok();
     // 前の run で形式化した性質まで範囲の外として除くと、直す代わりに外した性質が完了に見える
     let formalized_before = |id: &str| previous.iter().any(|q| q.id == id && q.state.formalizable);
@@ -395,6 +420,7 @@ pub(crate) fn diagnose_for_aggregate(
     Some(AggregateDiagnosis {
         listed,
         formalizable: formalizable.map(|p| p.id).collect(),
+        has_defects,
     })
 }
 
@@ -419,6 +445,7 @@ pub(crate) fn withhold_success(
     let Some(AggregateDiagnosis {
         listed,
         formalizable,
+        ..
     }) = diagnosed
     else {
         return;

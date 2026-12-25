@@ -1333,7 +1333,7 @@
       "additionalProperties": false
     },
     "PropertyDiagnosis": {
-      "description": "診断と前の run から導いた性質の扱い。gap も前の run との差も無い性質は載らない",
+      "description": "診断と前の run から導いた性質の扱い。status が handled で、gap も前の run との差も無い性質は載らない（ほかの status の性質は gap が無くても載る）",
       "type": "object",
       "required": ["property_id", "status", "gaps", "previous"],
       "properties": {
