@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CRITERION_KINDS, GOAL_INPUT_KEYS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, readInputs, snapshotFile, sq, submitCmd } from '../../ledger/scripts/api.mjs'
+import { CORE_INSTALL, CRITERION_KINDS, GOAL_INPUT_KEYS, LedgerError, MAX_ATTEMPTS, addEvent, openLedger, readInputs, resolveCoreBin, snapshotFile, sq, submitCmd } from '../../ledger/scripts/api.mjs'
 import {
   C, allIds, attemptsQuestion, contractOf, criteriaQuestion, excludedAdvice, excludedParts, fieldProblems, framePathProblems, freeAnswerId, itemsText, kindMeanings, kindMismatches, kindsProblems,
   ledgerProblems, locatorOf, parseJudgment, parseParts, partItemProblems, partLocator, partOutcomeProblems, requestContractOf, roleMeanings, sha, sourcesOf, statusOf, unmetQuestions,
@@ -18,7 +18,8 @@ const STEP = 'goal'
 const TASK_ID = 'goal'
 const GOAL_FILE = 'goal.json'
 const REQUEST_FILE = 'request.json'
-const CHECK_EVIDENCE_BIN = path.resolve(HERE, '../../../lean/.lake/build/bin/check-evidence')
+// core が持つ照合の期限と、image の問い合わせ・コンテナの停止に掛かる時間より長い保険（ミリ秒）。先に打ち切ると、コンテナが残りうる。
+const CHECK_EVIDENCE_TIMEOUT = 60_000
 const STATUS_FILE = 'status.json'
 const NO_RESULT = '結果のファイルが無いか JSON でない'
 // 入力の旗と台帳の texts・inputs の欄。前後の空白を除く本文（goal・request・decisions・spec）と、そのまま読む本文（criteria・constraints）。
@@ -222,8 +223,9 @@ function refreshFrame(H, L, { t, changed, missing, inconsistent } = currentTexts
 }
 
 function checkEvidence(contract, texts) {
-  const binary = process.env.LOOM_EVIDENCE_CHECKER_BIN ?? CHECK_EVIDENCE_BIN
-  if (!path.isAbsolute(binary)) return { cause: 'failure', reason: 'LOOM_EVIDENCE_CHECKER_BIN は絶対パスで指定する' }
+  const failure = (reason) => ({ cause: 'failure', reason: `${reason}（原因を直して next を流す）` })
+  let core
+  try { core = resolveCoreBin() } catch (e) { return failure(e.message) }
   const sources = Object.entries(sourcesOf(texts)).map(([id, { text }]) => ({ id, version: sha(texts[id]), text }))
   // 基準の欄の引用も、項 <基準の id>.<欄> として渡す。
   const fieldItems = contract.criteria.flatMap((c) => Object.keys(CRITERION_KINDS[c.kind]).map((name) => ({ id: `${c.id}.${name}`, cites: c[name].cites })))
@@ -231,17 +233,20 @@ function checkEvidence(contract, texts) {
     id,
     cites: cites.map(({ source, quote }) => ({ source, version: contract.sources[source] ?? '', quote: C.norm(quote) })),
   }))
-  const result = spawnSync(binary, [], { input: JSON.stringify({ sources, items }), encoding: 'utf8', timeout: 5000 })
-  if (result.error?.code === 'ENOENT') return { cause: 'failure', reason: 'Lean の検証器が無い（Loom の lean で lake build を流してから next を流す）' }
-  if (!result.error && !result.signal) {
-    let response
-    try { response = JSON.parse(result.stdout) } catch { response = null }
-    if (result.status === 0 && response?.ok === true) return null
-    if (response?.ok === false && typeof response.item === 'string' && typeof response.reason === 'string') {
-      return { cause: 'input', reason: `Lean の照合が引用を拒否した（${response.item}: ${response.reason}）` }
-    }
+  const result = spawnSync(core, ['check-evidence'], { input: JSON.stringify({ sources, items }), encoding: 'utf8', timeout: CHECK_EVIDENCE_TIMEOUT })
+  let checked
+  try { checked = result.status === 0 ? JSON.parse(result.stdout) : null } catch { checked = null }
+  if (!checked?.answer && !checked?.failure) {
+    return failure(`formal-method-core check-evidence が失敗した（実行体 ${core}。古い版なら ${CORE_INSTALL} で入れ直す）: ${result.error?.message || result.stderr.trim() || `終了コード ${result.status}`}`)
   }
-  return { cause: 'failure', reason: 'Lean の検証器が異常終了したか応答が不正（原因を直して next を流す）' }
+  if (checked.failure) return failure(`引用を照合できない: ${checked.failure.detail}`)
+  let response
+  try { response = JSON.parse(checked.answer.stdout) } catch { response = null }
+  if (checked.answer.exit_code === 0 && response?.ok === true) return null
+  if (response?.ok === false && typeof response.item === 'string' && typeof response.reason === 'string') {
+    return { cause: 'input', reason: `Lean の照合が引用を拒否した（${response.item}: ${response.reason}）` }
+  }
+  return failure('Lean の検証器が異常終了したか応答が不正')
 }
 
 function cmdNext(o) {

@@ -75,7 +75,7 @@ const FIX_PLAN: ReturnTo = ReturnTo {
 };
 const RERUN_CHECKS: ReturnTo = ReturnTo {
     stage: "checks",
-    rerun: "検証器（Isabelle は image と実行環境、Lean・z3 は導入）と作業場所を確かめ、run-checks を force: true で流し直す",
+    rerun: "検証器（Isabelle・Lean は image と実行環境、z3 は導入）と作業場所を確かめ、run-checks を force: true で流し直す",
 };
 
 impl ProofResult {

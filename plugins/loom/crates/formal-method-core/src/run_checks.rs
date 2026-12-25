@@ -735,13 +735,13 @@ impl EvaluatedCheck {
         if record["meta"]["input_digests"].as_array() != Some(&self.digests) {
             return Ok(Some("前回の記録の指紋が今の入力と違う".to_string()));
         }
-        if !self.is_of_current_image(&record["payload"]) {
-            return Ok(Some("前回の記録が今の image の結果でない".to_string()));
-        }
         // 指紋は CLI の照合の規則の版を含まないので、指紋が同じでも、今の規則が拒む入力の結果がありうる
         Ok(match &self.admission {
             Err(refusal) if record["payload"]["verdict"] != "未実行" => {
                 Some(refusal.reason().to_string())
+            }
+            _ if !self.is_of_current_image(&record["payload"]) => {
+                Some("前回の記録が今の image の結果でない".to_string())
             }
             _ => None,
         })
@@ -749,14 +749,15 @@ impl EvaluatedCheck {
 
     /// 起動した検査の記録が、今の材料の image の結果か。コンテナで動かさない道具では問わない。
     fn is_of_current_image(&self, payload: &Value) -> bool {
-        let Some(current) = container::fingerprint(&self.item.adapter) else {
+        if !container::is_containerized(&self.item.adapter) {
             return true;
-        };
+        }
         let run = &payload["container"];
         if run.is_null() {
             return payload["end"]["started"] == false;
         }
-        run["fingerprint"] == current.as_str()
+        container::fingerprint(&self.item.adapter, self.lean_version())
+            .is_some_and(|current| run["fingerprint"] == current)
     }
 
     /// 既存の `out/checks/<id>.json` が有効（今の入力と image の結果）なら、その payload を返す。
@@ -1061,23 +1062,25 @@ fn proof_target(
     Ok(ProofTarget::Obligations(made))
 }
 
-/// 流してよい lean の検査が要る版ごとの準備の結果と、`adapters` に出す 1 件。
+type FoundImage = Result<PreparedImage, UnavailableReason>;
+
+/// 流してよい lean の検査が要る版ごとの image と、`adapters` に出す 1 件。
 /// 出すのは使えない版があれば最初のもの、無ければ最初に解決した版。
-fn resolve_leans(planned: &[EvaluatedCheck]) -> (BTreeMap<String, AdapterStatus>, AdapterStatus) {
-    let mut by_version: BTreeMap<String, AdapterStatus> = BTreeMap::new();
+fn resolve_leans(planned: &[EvaluatedCheck]) -> (BTreeMap<String, FoundImage>, AdapterStatus) {
+    let mut by_version: BTreeMap<String, FoundImage> = BTreeMap::new();
     let mut reported: Option<AdapterStatus> = None;
     for version in planned.iter().filter_map(EvaluatedCheck::lean_version) {
         if by_version.contains_key(version) {
             continue;
         }
-        let status = tools::probe_lean_version(version);
+        let found = container::find_image(ADAPTER_LEAN, Some(version));
         if reported
             .as_ref()
-            .is_none_or(|r| r.available && !status.available)
+            .is_none_or(|r| r.available && found.is_err())
         {
-            reported = Some(status.clone());
+            reported = Some(tools::image_status(ADAPTER_LEAN, &found));
         }
-        by_version.insert(version.to_string(), status);
+        by_version.insert(version.to_string(), found);
     }
     let reported = reported.unwrap_or_else(|| tools::probe_for_run(ADAPTER_LEAN));
     (by_version, reported)
@@ -1424,7 +1427,8 @@ fn build_findings(executed: &[Value]) -> Vec<Value> {
             "evidence": format!("実行: {}", memory.join(", ")),
             "candidates": [
                 { "change": "検査の範囲を分ける", "keeps_scope_and_assurance": "分けた範囲の和が元の範囲と同じなら保つ" },
-                { "change": "force: true で流し直す（上限は固定なので、同じ入力では直りにくい）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
+                { "change": "lean・isabelle の検査は、次の run-checks が force なしで流し直す（入力が原因なら同じ結果になる）", "keeps_scope_and_assurance": "範囲と保証は変わらない" },
+                { "change": "z3・tlc の検査は、force: true で流し直す（上限は固定なので、同じ入力では直りにくい）", "keeps_scope_and_assurance": "範囲と保証は変わらない" }
             ],
             "decision": "この run では採用しない",
             "reason": "run の中で計画を変えない",
@@ -1560,7 +1564,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
     let mut prepared: Option<PreparedTool> = None;
     let mut tlc_tool: Option<(PathBuf, PathBuf)> = None;
     let mut isabelle_image: Option<PreparedImage> = None;
-    let mut leans: BTreeMap<String, AdapterStatus> = BTreeMap::new();
+    let mut leans: BTreeMap<String, FoundImage> = BTreeMap::new();
     for id in &used {
         let status = if *id == DEFAULT_ADAPTER {
             match adapter.prepare(override_path) {
@@ -1576,7 +1580,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             leans = by_version;
             reported
         } else if *id == ADAPTER_ISABELLE {
-            let found = container::find_image(id);
+            let found = container::find_image(id, None);
             let status = tools::image_status(id, &found);
             isabelle_image = found.ok();
             status
@@ -1589,7 +1593,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
         {
             tlc_tool = Some((PathBuf::from(java), jar));
         }
-        // lean は検査ごとに要る版が違うので、実行体そのものが無いときだけ全ての検査に当てる
+        // lean は検査ごとに要る版が違うので、実行環境そのものが無いときだけ全ての検査に当てる
         if let Some(r) = &status.unavailable_reason
             && (*id != ADAPTER_LEAN || r.code == "executable_not_found")
         {
@@ -1638,8 +1642,8 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
 
     for check in planned {
         let unavailable_reason = unavailable.get(&check.item.adapter).or_else(|| {
-            let status = leans.get(check.lean_version()?)?;
-            status.unavailable_reason.as_ref()
+            let found = leans.get(check.lean_version()?)?;
+            found.as_ref().err()
         });
         match &check.admission {
             Err(Refusal::Isabelle(r)) if unavailable_reason.is_none() => {
@@ -1666,7 +1670,7 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
             reused.push(check.item.id);
             continue;
         }
-        if container::fingerprint(&check.item.adapter).is_some() && check.has_result(&state_dir) {
+        if container::is_containerized(&check.item.adapter) && check.has_result(&state_dir) {
             has_result.insert(check.item.id.clone());
         }
 
@@ -1733,12 +1737,12 @@ pub fn run_checks(input: Value) -> Result<Value, InputError> {
                 }
                 Ok(Admission::Lean(a)) => leans
                     .get(&a.version)
-                    .and_then(|st| st.executable.clone())
-                    .ok_or_else(|| "lean の実行体を解決できない".to_string())
-                    .and_then(|exe| {
+                    .and_then(|found| found.clone().ok())
+                    .ok_or_else(|| "lean の image を解決できない".to_string())
+                    .and_then(|image| {
                         work_dirs.push(dir.clone());
                         let job = adapter_lean::stage(&dir, a)?;
-                        Ok((Some(ToolJob::Lean(job)), Launcher::Local(exe.into())))
+                        Ok((Some(ToolJob::Lean(job)), Launcher::Container(image)))
                     }),
                 Ok(Admission::Isabelle(a)) => isabelle_image
                     .as_ref()

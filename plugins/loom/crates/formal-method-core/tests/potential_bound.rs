@@ -2037,7 +2037,7 @@ fn proved_lean(label: &str, checked: &[&str]) -> Stage {
         p["selection"] = json!(selection);
         p["checks"][0]["inventory_property_ids"] = json!(checked);
     });
-    lean.run(&lean.direct(common::lean::VERSION));
+    lean.run(&lean.container().envs());
     Stage::of_dir(&lean.dir)
 }
 

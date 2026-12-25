@@ -357,7 +357,7 @@ async function loomWithRealGoal(t) {
   const gi = goalCli('init', '--state', state, '--repo', repo, '--request', request, '--goal', goal, ...partsArgs(request))
   assert.equal(gi.code, 0, JSON.stringify(gi))
   const done = await goalDrive(state, goalAgent(), { out: dir })
-  assert.equal(done.stop && done.stop.stop, 'complete', `goal が確定しない（Lean の検証器が要る）: ${JSON.stringify(done.stop)}`)
+  assert.equal(done.stop && done.stop.stop, 'complete', `goal が確定しない: ${JSON.stringify(done.stop)}`)
   return { dir, state, request }
 }
 

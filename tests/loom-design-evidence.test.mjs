@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -235,7 +235,8 @@ async function coreSandbox(t) {
   mkdirSync(scripts, { recursive: true })
   const copy = path.join(scripts, 'design-evidence.mjs')
   copyFileSync(new URL('../plugins/loom/skills/loom/scripts/design-evidence.mjs', import.meta.url), copy)
-  symlinkSync(fileURLToPath(new URL('../plugins/loom/skills/ledger', import.meta.url)), path.join(d, 'loom', 'skills', 'ledger'))
+  // symlink では、ledger の module が自分の場所を作業ツリーと読み、作業ツリーの crate を候補にする
+  cpSync(new URL('../plugins/loom/skills/ledger', import.meta.url), path.join(d, 'loom', 'skills', 'ledger'), { recursive: true })
   const saved = { FORMAL_METHOD_CORE_BIN: process.env.FORMAL_METHOD_CORE_BIN, PATH: process.env.PATH }
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {

@@ -64,17 +64,29 @@ Bash(node <plugin の skills の絶対 path>/retro/../ledger/scripts/ledger-cli.
 
 Codex も plugin の `hooks/hooks.json` を読み、hook は信頼を承認するまで流れない。Codex は文脈に載せる量の上限が Claude Code より小さく、長い本文は途中が欠けうる。loom の hook が Codex で働くかは確かめていない。hook の無い環境、承認していない環境、本文が戻らないか途中で欠けたときは、圧縮の後に router を呼び直し、続きの playbook の本文を `body` で出し直す。
 
-fm-run の実行には `z3` と Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
+fm-run と goal（goal を使う router を含む）の実行には、Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。fm-run の `smt-lib` の検査には `z3` も要ります。
 
 ```bash
 cargo install --locked --path crates/formal-method-core
 ```
 
-`isabelle` の検査は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。使う PC ごとに、先に image を作ってください（約 1.4 GB を取得し、約 10 GB の空きが要ります）。PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。
+`isabelle`・`lean` の検査と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルの Isabelle・Lean・elan は使いません。使う PC ごとに、先に使うものの image を作ってください。
 
 ```bash
+echo '{"adapter":"check-evidence"}' | formal-method-core prepare-image
+echo '{"adapter":"lean"}' | formal-method-core prepare-image
 echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 ```
+
+| image | 使うとき | 取得 | 要る空き |
+|---|---|---|---|
+| `check-evidence` | goal | 約 0.6 GB | 約 6 GB |
+| `lean` | fm-run の `lean4` のモデル | 約 0.6 GB（`check-evidence` を作った後は、builder のキャッシュを使う） | 約 13 GB |
+| `isabelle` | fm-run の `isabelle-hol` のモデル | 約 1.4 GB | 約 10 GB |
+
+実行環境は、PATH の `docker`、`container` の順に使います。`LOOM_CONTAINER_RUNTIME` に実行体の絶対パスを入れると、それだけを使います。plugin の更新で材料が変わると、前の image は使われないので作り直してください。
+
+検査の記録は、一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir をコンテナに見せて受け渡します。どちらも実行環境に共有されている必要があり、共有されていないと、道具は毎回「始まらなかった」になります。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
 
 prd-spec の run には、doc_check が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/prd-spec/scripts/prd-graph`（draft の run では `skills/draft/scripts/prd-graph`）が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します（`skills/prd-spec/SKILL.md` の「実行環境」）。
 
@@ -84,21 +96,17 @@ Workflow を呼ぶスキル（loom の流れの goal・design・test・implement
 
 ### Goal の Lean 検証器
 
-Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡します。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめます。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合します。`goal` または Goal を使う router を実行する前に、[Elan](https://lean-lang.org/install/manual/) を導入し、リポジトリの `plugins/loom` またはインストール済み Loom プラグインのルートから次を実行してください。
+Goal CLI は入力本文の指紋を計算し、引用と本文は正規化して Lean に渡します。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめます。Goal CLI は公開直前に入力ファイルを読み直して指紋を照合します。`goal` または Goal を使う router を実行する前に、上の手順で `formal-method-core` を導入し、`check-evidence` の image を作ってください。どちらかが無ければ、goal は直し方を示して `blocked` で止まります。インストール先が読み取り専用の場合は、`cargo install` に `--target-dir <書き込める場所>` を付けてください。image の作成は plugin のディレクトリに書き込みません。
+
+検証器を単独で使うときは、次のように標準入力へ JSON を渡します。
 
 ```sh
-(cd lean && elan run --install "$(cat lean-toolchain)" lake build)
-```
-
-リポジトリのルートでは `make lean-bin` でもビルドできます。固定版は `lean/lean-toolchain` から読みます。検証器は `lean/.lake/build/bin/check-evidence` に生成されます。インストール先が読み取り専用の場合は、同じ版の `lean/` を書き込み可能な場所でビルドし、検証器の絶対パスを `LOOM_EVIDENCE_CHECKER_BIN` に設定してください。
-
-検証器を単独で使うときは、次のように標準入力へ JSON を渡します。成功時は終了コード 0 と `{"ok":true}`、引用の拒否時は終了コード 1 と項目 ID・理由を含む JSON、不正な入力形式では終了コード 2 と標準エラーを返します。
-
-```sh
-lean/.lake/build/bin/check-evidence <<'JSON'
+formal-method-core check-evidence <<'JSON'
 {"sources":[{"id":"request","version":"v1","text":"結果を保存する"}],"items":[{"id":"item-1","cites":[{"source":"request","version":"v1","quote":"結果を保存する"}]}]}
 JSON
 ```
+
+検証器が答えれば `answer` に終了コードと出力が入ります。引用を受ければ `exit_code` は 0、`stdout` は `{"ok":true}`、拒めば 1 と、項目 ID・理由を含む JSON です。検証器を使えないか、起動を含めて 5 秒で終わらなければ、`failure` に理由が入ります。
 
 設計や検査を単独で再開するときは、更新済みの Goal で `next` を実行し、契約の照合を済ませてから使ってください。router は設計・検査に進む前にこの確認を行います。
 
@@ -110,4 +118,4 @@ JSON
 - `workflows/`: 名前付き workflow。`<name>-run.js` は各スキルが `loom:<name>-run` で、`prd-spec.js` は `prd-spec` が `/loom:prd-spec-run` で呼ぶ段の制御の script
 - `crates/prd-graph/`: `prd-spec` の doc_check が静的な検査と、既存の文書を改訂する run の影響の範囲に使う Rust の CLI
 - `crates/formal-method-core/`: 受付・契約検証・照合・依存グラフ・Z3 並列実行（`run-checks`）・判定集約・報告生成を担う Rust クレート
-- `lean/`: 引用元と版を照合する Lean の証明と単独で実行できる検証 CLI
+- `lean/`: 引用元と版を照合する Lean の証明と検証 CLI（`check-evidence` の image の材料）

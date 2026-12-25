@@ -219,13 +219,16 @@ fn adapter_filter_and_unknown_adapters() {
     );
     assert_eq!(o.code, Some(2));
     // 計画の検査の adapter が閉集合の外なら入力の誤り
-    write_plan(&dir, json!([check("c-x", Some("coq"), "q/m.tla")]));
-    let o = run_env(
-        &["run-checks"],
-        &json!({ "state_dir": dir.to_string_lossy() }).to_string(),
-        &[],
-    );
-    assert_eq!(o.code, Some(2));
+    // check-evidence は image を持つが、計画の検査の道具ではない
+    for adapter in ["coq", "check-evidence"] {
+        write_plan(&dir, json!([check("c-x", Some(adapter), "q/m.tla")]));
+        let o = run_env(
+            &["run-checks"],
+            &json!({ "state_dir": dir.to_string_lossy() }).to_string(),
+            &[],
+        );
+        assert_eq!(o.code, Some(2), "{adapter}");
+    }
 }
 
 #[cfg(unix)]

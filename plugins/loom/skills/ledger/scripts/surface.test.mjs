@@ -50,6 +50,8 @@ const EXPECTED = {
     'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState',
     // 単位の不確かさの段（design の references/design.md「方式設計の対案と不確かな単位（#331）」）。
     'UNCERTAINTY',
+    // formal-method-core の実行体の探し方（goal の引用の照合と loom の証拠の照合が共有する）。
+    'CORE_INSTALL', 'resolveCoreBin',
     // 再発を止める提案の層の順と形の照合（retro の references/design.md「再発を止める提案（#332）」）。
     'PREVENT_LEVELS', 'preventionProblems',
     // 子スキルの問いの推奨の 4 欄（ledger の references/api.md「問いの推奨（#379）」）。

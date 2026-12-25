@@ -40,6 +40,7 @@ pub mod tools;
 pub mod types;
 pub mod verdict;
 
+mod check_evidence;
 mod complete_return;
 mod mapping_rows;
 mod missing_checks;
@@ -63,7 +64,7 @@ use error::InputError;
 use serde_json::Value;
 
 /// サブコマンドの名前（SP-264-005 + FM-2 #293 + FM-3 #294 + FM-4 #295）。
-pub const SUBCOMMANDS: [&str; 27] = [
+pub const SUBCOMMANDS: [&str; 28] = [
     "partition-models",
     "plan-skeleton",
     "partition-assemble",
@@ -90,6 +91,7 @@ pub const SUBCOMMANDS: [&str; 27] = [
     "select-method",
     "probe-tools",
     "prepare-image",
+    "check-evidence",
     "find-potential",
 ];
 
@@ -133,6 +135,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "select-method" => methods::run_select_method,
         "probe-tools" => tools::run_probe_tools,
         "prepare-image" => container::run_prepare_image,
+        "check-evidence" => check_evidence::run,
         "find-potential" => potential_search::run,
         _ => return Err(unknown_subcommand(subcommand)),
     };

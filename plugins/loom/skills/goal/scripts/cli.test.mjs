@@ -10,7 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CRITERION_KINDS, KIND, canon, readContract, readLog } from '../../ledger/scripts/api.mjs'
 import { C, KIND_MEANINGS, framePathProblems } from './goal-core.mjs'
-import { DEFAULT_FILES, REQUEST, cli, defaultResult, fakeAgent, kindsAll, linkIntoState, newState, put, putInState, setup } from './test-harness.mjs'
+import { DEFAULT_FILES, REAL, REQUEST, checkerInput, cli, defaultResult, fakeAgent, fakeChecker, kindsAll, linkIntoState, newState, put, putInState, setEnv, setup, useRealRuntime } from './test-harness.mjs'
 
 const sha = (s) => createHash('sha256').update(s).digest('hex')
 const gapAgent = (outcomes) => fakeAgent((q) => ({ outcomes, kinds: kindsAll(q) }))
@@ -518,82 +518,97 @@ test('answer --id O<n>: 今の unmet に無い id と、--text の無い回答�
 
 // ---------------- Lean の受理検査 ----------------
 
-const CHECKER_OVERRIDE = 'LOOM_EVIDENCE_CHECKER_BIN'
-const checkBinary = () => process.env[CHECKER_OVERRIDE] ?? fileURLToPath(new URL('../../../lean/.lake/build/bin/check-evidence', import.meta.url))
-
-function overrideChecker(t, binary) {
-  const old = process.env[CHECKER_OVERRIDE]
-  process.env[CHECKER_OVERRIDE] = binary
-  t.after(() => {
-    if (old === undefined) delete process.env[CHECKER_OVERRIDE]
-    else process.env[CHECKER_OVERRIDE] = old
-  })
-}
+// 既定の偽の検証器は照合をしない。ここでは、検証器に何を渡し、答えをどう読むかを見る。照合の正しさは `real: ` と plugins/loom/lean が確かめる。
 
 function executable(s, name, body) {
-  const binary = put(s.dir, name, `#!/usr/bin/env node
-${body}
-`)
+  const binary = put(s.dir, name, `#!${process.execPath}\n${body}\n`)
   chmodSync(binary, 0o755)
   return binary
 }
 
-test('next: 複数行の引用元と既存の規則で正規化した日本語の引用を Lean が照合できる', async (t) => {
-  const s = setup(t, { files: {
-    'request.md': '1| 多言語の資料を読み取る\r\n2| 結果を日本語で返す',
-    'goal.md': '- G1: 多言語の資料から日本語で結果を返す 〔request: 多言語の資料を読み取る 結果を日本語で返す〕',
-  } })
-  assert.equal(s.r.code, 0, JSON.stringify(s.r))
-  const result = await s.drive(fakeAgent())
-  assert.equal(result.stop.stop, 'complete', JSON.stringify(result.stop))
-  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, result.stop.version)
+const MULTILINE = {
+  'request.md': '1| 多言語の資料を読み取る\r\n2| 結果を日本語で返す',
+  'goal.md': '- G1: 多言語の資料から日本語で結果を返す 〔request: 多言語の資料を読み取る 結果を日本語で返す〕',
+}
+
+test('next: 全ての項目の引用を、正規化した本文と、本文から計算した版と一緒に検証器へ渡す', async (t) => {
+  const s = setup(t, { files: MULTILINE })
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, stop.version)
+  const { sources, items } = checkerInput()
+  const goal = readContract(s.state, KIND.GOAL)
+  assert.deepEqual(items.map((i) => i.id), ['G1', 'AC1', 'D1'])
+  const quote = '多言語の資料を読み取る 結果を日本語で返す'
+  assert.deepEqual(items[0].cites, [{ source: 'request', version: goal.sources.request, quote }])
+  for (const { id, version, text } of sources) {
+    assert.equal(version, goal.sources[id], `${id} の版は契約の版と同じ`)
+    for (const c of items.flatMap((i) => i.cites).filter((x) => x.source === id)) assert.ok(text.includes(c.quote), `${id}: ${c.quote}`)
+  }
+  assert.ok(sources.some((x) => x.id === 'request'))
 })
 
-test('next: 完了済みの Goal も Lean で再検査し、拒否や実行障害時は契約と検査済みの版を消す', async (t) => {
-  const check = checkBinary()
+test('next: 完了済みの Goal も検証器で再検査し、拒否や実行障害時は契約と検査済みの版を消す。直せば同じ版で完了に戻る', async (t) => {
+  const answer = (a) => (child) => fakeChecker(child, a)
+  const core = (body) => (child, s) => setEnv(child, 'FORMAL_METHOD_CORE_BIN', executable(s, 'core', body))
   const cases = [
-    { name: 'missing-checker', binary: (s) => s.p('missing-checker'), cause: 'failure', reason: /検証器が無い/ },
-    { name: 'failed-checker', binary: (s) => executable(s, 'failed-checker', 'console.log(JSON.stringify({ ok: true })); process.exit(70)'), cause: 'failure', reason: /異常終了/ },
-    { name: 'bad-result-checker', binary: (s) => executable(s, 'bad-result-checker', "console.log('not JSON')"), cause: 'failure', reason: /応答が不正/ },
-    {
-      name: 'wrong-source-version',
-      binary: (s) => executable(s, 'wrong-source-version', `
-        const { spawnSync } = require('node:child_process')
-        const { readFileSync } = require('node:fs')
-        const input = JSON.parse(readFileSync(0, 'utf8'))
-        input.sources.find(({ id }) => id === 'request').version = 'wrong version'
-        const result = spawnSync(${JSON.stringify(check)}, [], { input: JSON.stringify(input) })
-        if (result.error || result.signal) process.exit(70)
-        process.stdout.write(result.stdout)
-        process.exit(result.status)
-      `),
-      cause: 'input',
-      reason: /G1: source version mismatch/,
-    },
+    ['拒否', answer({ stdout: '{"ok":false,"item":"G1","reason":"source version mismatch"}', code: 1 }), 'input', [/G1: source version mismatch/]],
+    ['ok でも終了コードが 0 でない', answer({ code: 70 }), 'failure', [/異常終了/]],
+    ['JSON でない答え', answer({ stdout: 'not JSON' }), 'failure', [/応答が不正/]],
+    ['項目の無い拒否', answer({ stdout: '{"ok":false}', code: 1 }), 'failure', [/応答が不正/]],
+    ['image が無い', answer({ image: false }), 'failure', [/prepare-image/, /check-evidence/]],
+    ['コンテナの実行環境が無い', (child, s) => setEnv(child, 'LOOM_CONTAINER_RUNTIME', s.p('no-runtime')), 'failure', [/LOOM_CONTAINER_RUNTIME/]],
+    ['formal-method-core が無い', (child, s) => setEnv(child, 'FORMAL_METHOD_CORE_BIN', s.p('no-core')), 'failure', [/formal-method-core/, /cargo install/]],
+    ['formal-method-core の異常終了', core('process.stderr.write("core exploded"); process.exit(3)'), 'failure', [/core exploded/, /cargo install --locked --path \S*formal-method-core/]],
   ]
-  for (const { name, binary, cause, reason } of cases) {
+  for (const [name, broken, cause, reasons] of cases) {
     await t.test(name, async (child) => {
       const s = setup(child)
       const first = await s.drive(fakeAgent())
       assert.equal(first.stop.stop, 'complete', JSON.stringify(first.stop))
       assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, first.stop.version, '対照: 引用元の変わっていない確定済みの goal から始める')
-      const broken = binary(s)
-      await child.test('broken checker', (grandchild) => {
-        overrideChecker(grandchild, broken)
+      await child.test('使えない検証器', (grandchild) => {
+        broken(grandchild, s)
         const result = cli('next', '--state', s.state)
         assert.equal(result.stop, 'blocked', JSON.stringify(result))
-        assert.equal(result.cause, cause)
-        assert.match(result.reasons.join(' '), reason)
+        assert.equal(result.cause, cause, JSON.stringify(result))
+        for (const re of reasons) assert.match(result.reasons.join(' '), re)
         assert.equal(readContract(s.state, KIND.GOAL), null)
         assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, undefined)
       })
-      assert.equal(checkBinary(), check)
       const retry = cli('next', '--state', s.state)
       assert.equal(retry.stop, 'complete', JSON.stringify(retry))
       assert.equal(retry.version, first.stop.version)
       assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, first.stop.version)
     })
   }
+})
+
+test('real: 複数行の引用元と既存の規則で正規化した日本語の引用を Lean が受ける', REAL, async (t) => {
+  useRealRuntime(t)
+  const s = setup(t, { files: MULTILINE })
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  assert.equal(readContract(s.state, KIND.GOAL_STATUS).verified_goal_version, stop.version)
+})
+
+// 引用の食い違いは init と next の照合が先に見つけるので、Lean に届くところで引用元の版を書き換える。
+test('real: 引用元の版が違えば Lean が拒み、契約を書かない', REAL, async (t) => {
+  useRealRuntime(t)
+  const s = setup(t)
+  const core = process.env.FORMAL_METHOD_CORE_BIN || fileURLToPath(new URL('../../../crates/formal-method-core/target/release/formal-method-core', import.meta.url))
+  setEnv(t, 'FORMAL_METHOD_CORE_BIN', executable(s, 'core', `
+    const { spawnSync } = require('node:child_process')
+    const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+    input.sources.find(({ id }) => id === 'request').version = 'wrong version'
+    const r = spawnSync(${JSON.stringify(core)}, process.argv.slice(2), { input: JSON.stringify(input), stdio: ['pipe', 'inherit', 'inherit'] })
+    process.exit(r.status ?? 70)
+  `))
+  const { stop } = await s.drive(fakeAgent())
+  assert.equal(stop.stop, 'blocked', JSON.stringify(stop))
+  assert.equal(stop.cause, 'input', JSON.stringify(stop))
+  assert.match(stop.reasons.join(' '), /G1: source version mismatch/)
+  assert.equal(readContract(s.state, KIND.GOAL), null)
 })
 
 // 確定後に引用元が変わったとき、照らし直さずに開示するのは loom の run の中だけ（loom が goal を呼ばない。docs/design/loom-playbook.md の「版」）。
@@ -618,25 +633,15 @@ test('next: 確定後に引用元が変わり照合を通れば、complete を�
   assert.deepEqual(readContract(s.state, KIND.GOAL).criteria.map((c) => c.id), ['AC1', 'AC2'], '本文と項目を差し替える')
 })
 
-test('next: Lean が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {
+test('next: 検証器が検査した直後に引用元が変わった場合は契約を公開せず照合を開き直す', async (t) => {
   const s = setup(t)
   const firstCall = cli('next', '--state', s.state)
   assert.equal(firstCall.step, 'goal', JSON.stringify(firstCall))
   await s.drive(fakeAgent(), { maxSteps: 1 })
-  // まだ Lean 検査前（match.done の直後、verifiedGoalVersion 未設定）の状態で Lean 検査中に入力が変わる場合を再現する
-  const updatedRequest = `${REQUEST}
-
-新しい条件も決める`
-  const changingChecker = executable(s, 'changing-checker', `
-    const { spawnSync } = require('node:child_process')
-    const { readFileSync, writeFileSync } = require('node:fs')
-    const result = spawnSync(${JSON.stringify(checkBinary())}, [], { input: readFileSync(0) })
-    if (result.status !== 0) process.exit(1)
-    writeFileSync(${JSON.stringify(s.p('request.md'))}, ${JSON.stringify(updatedRequest)})
-    process.stdout.write(result.stdout)
-  `)
+  // まだ検査の前（match.done の直後、verifiedGoalVersion 未設定）の状態で、検査中に入力が変わる場合を再現する
+  const changed = put(s.dir, 'request-changed.md', `${REQUEST}\n\n新しい条件も決める`)
   await t.test('検査中に入力が変更される', (child) => {
-    overrideChecker(child, changingChecker)
+    fakeChecker(child, { during: `/bin/cp '${changed}' '${s.p('request.md')}'` })
     const next = cli('next', '--state', s.state)
     assert.equal(next.step, 'goal', JSON.stringify(next))
     assert.equal(readContract(s.state, KIND.GOAL), null)
@@ -1091,28 +1096,26 @@ test('種類の付け直し: answer での更新の後に、照合役が別の�
   assert.equal(readContract(s.state, KIND.GOAL).criteria[0].kind, 'none')
 })
 
-test('欄の引用は Lean に渡す: 検証器の偽物（LOOM_EVIDENCE_CHECKER_BIN）が欄の項 AC<n>.symptom・AC<n>.fail を拒むと blocked（cause: input）で契約を書かない', async (t) => {
+test('欄の引用も、項 AC<n>.symptom・AC<n>.fail として検証器に渡し、拒まれると blocked（cause: input）で契約を書かない', async (t) => {
   for (const [field, kind] of [['symptom', 'repro'], ['fail', 'numeric']]) {
     await t.test(field, async (child) => {
       const s = kSetup(child, criteriaWith([field]))
       assert.equal(s.r.code, 0, JSON.stringify(s.r))
-      const re = `^AC\\d+\\.${field}$`
-      overrideChecker(child, executable(s, `reject-${field}`, `
-        const { spawnSync } = require('node:child_process')
-        const { readFileSync } = require('node:fs')
-        const raw = readFileSync(0)
-        const hit = JSON.parse(raw).items.find(({ id }) => new RegExp(${JSON.stringify(re)}).test(id))
-        if (hit) { process.stdout.write(JSON.stringify({ ok: false, item: hit.id, reason: '欄の引用を拒む' })); process.exit(1) }
-        const result = spawnSync(${JSON.stringify(checkBinary())}, [], { input: raw })
-        if (result.error || result.signal) process.exit(70)
-        process.stdout.write(result.stdout)
-        process.exit(result.status)
-      `))
+      const id = `AC1.${field}`
+      fakeChecker(child, { stdout: JSON.stringify({ ok: false, item: id, reason: '欄の引用を拒む' }), code: 1 })
       const { stop } = await s.drive(kindAgent(kind))
       assert.equal(stop.stop, 'blocked', JSON.stringify(stop))
       assert.equal(stop.cause, 'input')
-      assert.match(stop.reasons.join(' '), new RegExp(`AC1\\.${field}`))
+      assert.ok(stop.reasons.join(' ').includes(id), JSON.stringify(stop))
       assert.equal(readContract(s.state, KIND.GOAL), null)
+      const { sources, items } = checkerInput()
+      const cites = items.find((i) => i.id === id)?.cites ?? []
+      assert.ok(cites.length > 0, `${id} の引用を渡す: ${JSON.stringify(items)}`)
+      for (const c of cites) {
+        const source = sources.find((x) => x.id === c.source)
+        assert.equal(c.version, source.version)
+        assert.ok(source.text.includes(c.quote), c.quote)
+      }
     })
   }
 })

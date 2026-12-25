@@ -1713,6 +1713,10 @@
       "additionalProperties": false
     },
     "AdapterId": { "enum": ["z3", "tlc", "lean", "isabelle"] },
+    "ImageTool": {
+      "description": "コンテナの image で動かす道具。check-evidence は goal の引用の検証器で、計画の検査の adapter ではない",
+      "enum": ["lean", "isabelle", "check-evidence"]
+    },
     "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
     "PropertyKind": {
       "description": "parametric_generality は任意の定数・構成での一般性、inductive_property は帰納的に定義した集合・データの全要素で成り立つ性質",
@@ -1944,14 +1948,14 @@
       "additionalProperties": false
     },
     "ProbeToolsInput": {
-      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME・LOOM_CONTAINER_RUNTIME から検証器と image を探す（導入も image の作成もしない）",
+      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・LOOM_CONTAINER_RUNTIME から検証器と image を探す（導入も image の作成もしない）",
       "type": "object",
       "properties": {
         "adapters": { "type": "array", "items": { "$ref": "#/$defs/AdapterId" } },
         "lean_dir": {
           "type": "string",
           "minLength": 1,
-          "description": "lean-toolchain のあるディレクトリ。その版の lean だけを使えるとする。lean-toolchain が無ければ版を問わず、elan では入っている最新の正式版を返す"
+          "description": "lean-toolchain のあるディレクトリ。その版の image だけを使えるとする。lean-toolchain が無ければ、image がある版のうち最新を返す"
         }
       },
       "additionalProperties": false
@@ -1963,10 +1967,10 @@
       "additionalProperties": false
     },
     "PrepareImageInput": {
-      "description": "prepare-image サブコマンドの入力。検証器のコンテナの image を、無ければ作る。コンテナで動かす adapter だけを受ける",
+      "description": "prepare-image サブコマンドの入力。検証器のコンテナの image を、無ければ作る。version は lean だけが受け、省けば plugins/loom/lean/lean-toolchain の版になる",
       "type": "object",
       "required": ["adapter"],
-      "properties": { "adapter": { "$ref": "#/$defs/AdapterId" } },
+      "properties": { "adapter": { "$ref": "#/$defs/ImageTool" }, "version": { "type": "string", "minLength": 1 } },
       "additionalProperties": false
     },
     "PrepareImageOutput": {
@@ -1974,11 +1978,84 @@
       "type": "object",
       "required": ["adapter", "image", "fingerprint", "runtime", "built"],
       "properties": {
-        "adapter": { "$ref": "#/$defs/AdapterId" },
+        "adapter": { "$ref": "#/$defs/ImageTool" },
         "image": { "type": "string", "minLength": 1 },
         "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "runtime": { "type": "string", "minLength": 1 },
         "built": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "CheckEvidenceInput": {
+      "description": "check-evidence サブコマンドの入力。goal の項目の引用が、渡した版の引用元の本文にあるかを、Lean で証明した検証器で照合する",
+      "type": "object",
+      "required": ["sources", "items"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "version", "text"],
+            "properties": { "id": { "type": "string" }, "version": { "type": "string" }, "text": { "type": "string" } },
+            "additionalProperties": false
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "cites"],
+            "properties": {
+              "id": { "type": "string" },
+              "cites": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["source", "version", "quote"],
+                  "properties": { "source": { "type": "string" }, "version": { "type": "string" }, "quote": { "type": "string" } },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CheckEvidenceOutput": {
+      "description": "check-evidence サブコマンドの出力。検証器が自分で終われば、終了コードによらず answer にその出力を、終わらなければ failure に理由を入れ、もう片方は null にする",
+      "type": "object",
+      "required": ["answer", "failure"],
+      "properties": {
+        "answer": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["exit_code", "stdout", "stderr"],
+              "properties": { "exit_code": { "type": "integer" }, "stdout": { "type": "string" }, "stderr": { "type": "string" } },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "failure": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["code", "detail"],
+              "properties": {
+                "code": {
+                  "description": "runtime_failure は、始まらない・終わりの記録が無い・メモリ不足を見分けられない・出力が上限を超えた",
+                  "enum": ["executable_not_found", "dependency_missing", "time_limit", "runtime_failure", "memory"]
+                },
+                "detail": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
       },
       "additionalProperties": false
     },

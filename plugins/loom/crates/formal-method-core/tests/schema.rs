@@ -60,6 +60,16 @@ fn enums_equal_the_current_values() {
     assert_eq!(enum_of(&s, "MappingRelation"), MAPPING_RELATION);
 }
 
+/// image を作れる道具の集合は、計画の検査が使う道具の集合と別に持つ。
+#[test]
+fn check_evidence_has_an_image_but_is_not_an_adapter() {
+    let s = schema();
+    assert_eq!(enum_of(&s, "AdapterId"), ["z3", "tlc", "lean", "isabelle"]);
+    let mut tools = enum_of(&s, "ImageTool");
+    tools.sort();
+    assert_eq!(tools, ["check-evidence", "isabelle", "lean"]);
+}
+
 #[test]
 fn x_core_has_the_fixed_fields() {
     // start と callCore が読む上限と名前

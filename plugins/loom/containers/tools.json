@@ -11,5 +11,19 @@
         "sha256": "858c995b32216b3876bf395c3be843147d1f1eee404bc6c958d7534ee335e48d"
       }
     }
+  },
+  "lean": {
+    "4.36.0": {
+      "archives": {
+        "arm64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux_aarch64.tar.zst",
+          "sha256": "35471998152191ef809418ce5bf61f8fc5f209e5e3be05b48bdc4949fdb3e726"
+        },
+        "amd64": {
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst",
+          "sha256": "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+        }
+      }
+    }
   }
 }
