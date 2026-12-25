@@ -707,7 +707,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 
 分割での扱い:
 
-- 書き方は `doc-principles/doc-structure.md` §6、監査は `doc-lenses.json` の `D1`（境界と上限）と `D3`（不変条件）が持つ。loom は `prd`・`spec` の手 4 と、文書を対象にした `review` で、この束を audit に渡す。
+- 書き方は `doc-principles/doc-structure.md` の §2.5（境界と上限）と §6（不変条件）、監査は `doc-lenses.json` の `D1`（境界と上限）と `D3`（不変条件）が持つ。loom は `prd`・`spec` の手 4 と、文書を対象にした `review` で、この束を audit に渡す。
 - `draft` の `scripts/formal-model.mjs` は、図と印だけから決まる「モデルが確かめていないこと」を警告として返す。保存は止めない。欠けの指摘と差し戻しは監査が持つ。
 
 ### #268（pstack の改善提案）
