@@ -81,12 +81,12 @@ fn inventory_payload(properties: &[(&str, bool)], verifiability: Value) -> Value
     let properties: Vec<Value> = properties
         .iter()
         .map(|(id, formalizable)| {
-            json!({ "id": id, "source_ids": ["e1"], "formalizable": formalizable,
+            json!({ "id": id, "source_ids": ["e1"], "statement": "性質", "formalizable": formalizable,
                     "nonformal_reason": (!formalizable).then_some("人が確かめる") })
         })
         .collect();
-    json!({ "elements": [], "properties": properties, "external_dependencies": [], "scanned": [],
-            "verifiability": verifiability })
+    json!({ "elements": [], "properties": properties, "external_dependencies": [], "questions": [],
+            "scanned": [], "verifiability": verifiability })
 }
 
 fn write_inventory(dir: &Path, properties: &[(&str, bool)], verifiability: Value) {

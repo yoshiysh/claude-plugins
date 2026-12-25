@@ -28,8 +28,8 @@ putContract('plan', { selection: [], checks: [], sanity: [], mutations: [] });
 putContract('manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
 const aggregate = (input) => {
   putContract('inventory', {
-    elements: [], external_dependencies: [], scanned: [],
-    properties: input.properties.map((p) => ({ id: p.id, source_ids: [], formalizable: p.facts.formalizable, nonformal_reason: null })),
+    elements: [], external_dependencies: [], questions: [], scanned: [],
+    properties: input.properties.map((p) => ({ id: p.id, source_ids: ['e1'], statement: '性質', formalizable: p.facts.formalizable, nonformal_reason: null })),
     verifiability: input.properties.map((p) => ({ property_id: p.id, gaps: [] })),
   });
   return callCore('aggregate', input);

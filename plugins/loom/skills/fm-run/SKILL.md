@@ -26,11 +26,11 @@ disable-model-invocation: true
 |---|---|---|---|
 | router（司令塔） | このスキルを読む session | 依頼の受付・状態空間 0〜8 の順次実行・再開判定・別モデル割り当て・束詰めと上限半減・結果提示 | 判定の書き換え・台帳の手編集・対象の変更・担当役の代行 |
 | Rust コア CLI | `formal-method-core` | 受付（`intake`）・鮮度判定（`status`）・台帳/判断ログ・各種決定的照合・ソルバ並列実行（`run-checks`）・判定集約（`check-det`/`aggregate`/`render`） | 意味の判断 |
-| 内部スキル群 | `fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose` | 各状態空間の判断作業を行い、契約ファイルを `validate-contract` で検証して確定する | 自己確認・ソルバ直接実行・他スキル参照・呼ぶ側依存分岐 |
+| 内部スキル群 | `fm-extract`・`fm-model`・`fm-decompose`・`fm-plan`・`fm-review`・`fm-diagnose` | 各状態空間の判断作業を行い、契約ファイルを `validate-contract` で検証して確定する（`inventory` は `check-inventory` が書く） | 自己確認・ソルバ直接実行・他スキル参照・呼ぶ側依存分岐 |
 
 ## 依頼の受け方（SP-FORMALMETHOD-001）
 
-依頼の項目は 5 つ（対象 `targets`・目標 `goals`・既知の要求 `known_requirements`・検証範囲 `scope`・時間の上限 `time_limit_seconds`）とする。
+依頼の項目は 5 つ（対象 `targets`・目標 `goals`・既知の要求 `known_requirements`・検証範囲 `scope`・時間の上限 `time_limit_seconds`）とする。形は `$defs/IntakeRequest` に従う。
 
 1. **別のスキルが依頼 JSON を渡したとき**: 依頼 JSON を書き換えずに `intake` 入力の `request` 欄へ入れて呼ぶ。
 2. **人が自然文で頼んだとき**: 文に書かれた値だけで依頼の下書きを作り、依頼元に確認を得てから `intake` を呼ぶ。文に無い任意の項目・時間上限・範囲を推測で補わない。

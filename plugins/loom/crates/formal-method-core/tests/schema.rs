@@ -137,10 +137,6 @@ fn texts_hold_the_fixed_sentences() {
     // 実行体が出す日本語の文は schema が持つ（SP-264-026）
     let t = &schema()["x-core"]["texts"];
     assert_eq!(t["unread_non_text"], json!("テキストでないファイル"));
-    assert_eq!(
-        t["external_reference_template"],
-        json!("本文が参照する外部の ID {id}（{file}:L{line}）")
-    );
     assert_eq!(t["worklog_schema"], json!("formal-method.worklog/1"));
 }
 

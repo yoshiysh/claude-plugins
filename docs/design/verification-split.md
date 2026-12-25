@@ -77,7 +77,7 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 0a | `request` | `out/request.json` | `ContractRequest` | Rust `intake` | 依頼 JSON | 外部契約 SP-001 固定 |
 | 0b | `manifest` | `out/manifest.json` | `ContractManifest` | Rust `intake` | `request`、対象ファイル群 | 対象取得・指紋固定 |
-| 1 | `inventory` | `out/inventory.json` | `ContractInventory` | `fm-extract` | `request`, `manifest` | 対象種別ごとの抽出規則 |
+| 1 | `inventory` | `out/inventory.json` | `ContractInventory` | Rust `check-inventory`（下書きは `fm-extract`） | `request`, `manifest` | 対象種別ごとの抽出規則 |
 | 2a | `model` | `out/models/<model_id>.json` | `ContractModel` | `fm-model` | `inventory`, `manifest` | 手法別モデル化（SMT-LIB / TLA+ / Alloy 等） |
 | 2b | `mapping` | `out/mapping.json` | `ContractMapping` | `fm-model` | `inventory`, `model` | 要求・性質・モデルの対応表 |
 | 3 | `partitions` | `out/partitions.json` | `ContractPartitions` | `fm-decompose` | `model`, `mapping`, `request` | 分割戦略・合成規則 |
@@ -114,7 +114,7 @@ flowchart TD
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `check-verifiability`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
-| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `check-verifiability`, `validate-contract` |
+| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部依存を洗い出し、`out/inventory.json` を確定する | `schema-defs`, `check-inventory`, `check-verifiability` |
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
@@ -126,13 +126,14 @@ flowchart TD
 
 ### Rust コア（`plugins/loom/crates/formal-method-core`）
 
-既存 8 サブコマンド（`partition-models`, `plan-skeleton`, `partition-assemble`, `mapping-rows`, `extract-skeleton`, `omission-candidates`, `review-tally`, `complete-return`）を維持しつつ、FM-2〜FM-4 で次のサブコマンド群を追加する。
+既存 7 サブコマンド（`partition-models`, `plan-skeleton`, `partition-assemble`, `mapping-rows`, `omission-candidates`, `review-tally`, `complete-return`）を維持しつつ、次のサブコマンド群を追加する。
 
 | 追加段 | サブコマンド | 責務（旧 Node 実装からの移行元） |
 |---|---|---|
 | FM-2 | `intake`, `validate-contract`, `status`, `ledger`, `decision-log` | `intake.mjs`, `request.mjs`, `target-refs.mjs`, `secrets.mjs`, `storage.mjs`, `worklog.mjs` |
 | FM-3 | `check-inventory`, `check-model`, `derive-graph`, `check-compose`, `check-plan`, `check-det`, `aggregate`, `render` | `sexpr.mjs`, `checks/*.mjs`, `verdict.mjs`, `result.mjs`, `stop-report.mjs`, `performance.mjs`, `render.mjs`, `schemas.mjs`, `assemble.mjs` |
 | FM-4 | `run-checks` | `scheduler.mjs`, `process.mjs`, `clock.mjs`, `adapters/z3.mjs`（`SolverAdapter` トレイト境界を導入） |
+| - | `schema-defs` | 移行元は無い。INV-V1 で `core.schema.json` を読めない内部スキルに `$defs` を渡す |
 
 ## 結合の禁止と不変条件
 
@@ -448,7 +449,7 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 |---|---|
 | どの妨げがあるか、原因の層、改善案、分割や手法の選び方で扱えるか | `fm-extract` |
 | 診断の妥当性、前の run から性質の意味が弱まっていないか | `fm-review` の `extraction` |
-| 診断の欠け・重複・出典の行、手法の表との食い違い、進める性質と止める性質、前の run から抜けた性質 | `verifiability.rs`（`check-verifiability`・`run-checks`・`aggregate`） |
+| 診断の欠け・重複・出典の行、手法の表との食い違い、進める性質と止める性質、前の run から抜けた性質 | `verifiability.rs`（`check-inventory`・`check-verifiability`・`run-checks`・`aggregate`） |
 
 **止める規則。**
 

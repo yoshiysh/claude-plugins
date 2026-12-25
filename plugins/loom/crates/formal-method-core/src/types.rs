@@ -402,61 +402,16 @@ pub struct MappingRow {
     pub reason: Option<String>,
 }
 
-// ---- extract-skeleton（SP-264-026） ----
+// ---- check-inventory ----
 
-/// `$defs/ExtractSkeletonInput`。
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExtractSkeletonInput {
-    pub target_id: String,
-    pub files: Vec<TargetFile>,
-    pub scope: Vec<ScopeEntry>,
-    pub references: Vec<ExternalReference>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TargetFile {
-    pub path: String,
-    pub text: bool,
-    pub lines: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScopeEntry {
-    pub file: String,
-    pub spans: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExternalReference {
-    pub id: String,
-    pub file: String,
-    pub line: u64,
-}
-
-/// `$defs/ExtractSkeletonOutput`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExtractSkeletonOutput {
-    pub scanned: Vec<Scanned>,
-    pub external_dependencies: Vec<ExternalDependency>,
-}
-
+/// `$defs/Scanned`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Scanned {
+    pub target_id: String,
     pub file: String,
     pub span: Option<String>,
     pub status: String,
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExternalDependency {
-    pub id: String,
-    pub text: String,
-    pub source: SourceRef,
 }
 
 // ---- omission-candidates（SP-264-027） ----

@@ -63,7 +63,7 @@ struct Property {
 
 /// `out/inventory.json` の payload から読む欄。
 #[derive(Debug, Deserialize)]
-struct Inventory {
+pub(crate) struct Inventory {
     properties: Vec<Property>,
     verifiability: Vec<Entry>,
 }
@@ -106,7 +106,7 @@ struct CheckVerifiabilityInput {
 
 impl Inventory {
     fn load(state_dir: &Path) -> Result<Self, InputError> {
-        types::parse(load_contract(state_dir, "inventory")?["payload"].take())
+        types::parse(load_contract(state_dir, "inventory")?.0["payload"].take())
     }
 
     fn contains(&self, id: &str) -> bool {
@@ -130,12 +130,13 @@ impl Inventory {
     }
 }
 
-fn load_contract(state_dir: &Path, space: &str) -> Result<Value, InputError> {
+/// 契約スキーマに合う契約と、そのファイルの指紋。
+pub(crate) fn load_contract(state_dir: &Path, space: &str) -> Result<(Value, String), InputError> {
     let rel = contract_rel_path(space, None)?;
-    let (contract, _) = read_json_file(&state_dir.join(&rel), &rel)?;
+    let (contract, digest) = read_json_file(&state_dir.join(&rel), &rel)?;
     let problems = validate_against_def(&contract_def_name(space), &contract);
     if problems.is_empty() {
-        return Ok(contract);
+        return Ok((contract, digest));
     }
     Err(InputError::new(format!(
         "{rel} が契約スキーマに合わない: {}",
@@ -155,7 +156,7 @@ fn previous_properties(manifest: &Value) -> Result<Vec<PreviousProperty>, InputE
 pub(crate) fn run_check_verifiability(input: Value) -> Result<Value, InputError> {
     let input: CheckVerifiabilityInput = types::parse(input)?;
     let state_dir = Path::new(&input.state_dir);
-    let manifest = load_contract(state_dir, "manifest")?;
+    let (manifest, _) = load_contract(state_dir, "manifest")?;
     let inventory = Inventory::load(state_dir)?;
     let previous = previous_properties(&manifest)?;
     let defects = defects(&inventory, &manifest);
@@ -173,7 +174,7 @@ pub(crate) fn run_check_verifiability(input: Value) -> Result<Value, InputError>
     }))
 }
 
-fn defects(inventory: &Inventory, manifest: &Value) -> Vec<Value> {
+pub(crate) fn defects(inventory: &Inventory, manifest: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     let mut report = |kind: &str, key: String, id: &str, text: String| {
         let key = format!("verifiability-{key}");
@@ -215,7 +216,7 @@ fn defects(inventory: &Inventory, manifest: &Value) -> Vec<Value> {
     out
 }
 
-fn source_exists(manifest: &Value, source: &SourceRef) -> bool {
+pub(crate) fn source_exists(manifest: &Value, source: &SourceRef) -> bool {
     fn named<'a>(items: &'a Value, key: &str, name: &str) -> Option<&'a Value> {
         items.as_array()?.iter().find(|i| i[key] == name)
     }
@@ -305,7 +306,7 @@ pub(crate) fn previous_run(previous_dir: &Path, state_dir: &Path) -> Result<Valu
             "previous_state_dir が今の state_dir と同じ。直した後の run は新しい state_dir で始める",
         ));
     }
-    let manifest = load_contract(&real, "manifest")?;
+    let (manifest, _) = load_contract(&real, "manifest")?;
     let inventory = Inventory::load(&real)?;
     let mut inherited = previous_properties(&manifest)?;
     let mut properties = Vec::new();
@@ -380,11 +381,11 @@ pub(crate) fn diagnose_for_aggregate(
     given: &BTreeSet<String>,
 ) -> Option<AggregateDiagnosis> {
     let inventory = Inventory::load(state_dir).ok()?;
-    let previous = previous_properties(&load_contract(state_dir, "manifest").ok()?).ok()?;
+    let previous = previous_properties(&load_contract(state_dir, "manifest").ok()?.0).ok()?;
     let mapping = load_contract(state_dir, "mapping").ok();
     // 前の run で形式化した性質まで範囲の外として除くと、直す代わりに外した性質が完了に見える
     let formalized_before = |id: &str| previous.iter().any(|q| q.id == id && q.state.formalizable);
-    let excluded = |id: &str| mapping.as_ref().is_some_and(|m| is_excluded(m, id));
+    let excluded = |id: &str| mapping.as_ref().is_some_and(|(m, _)| is_excluded(m, id));
     let ids = inventory.properties.iter().map(|p| p.id.as_str());
     let omitted = ids
         .filter(|id| !given.contains(*id))

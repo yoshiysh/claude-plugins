@@ -25,7 +25,6 @@ pub const SUBCOMMANDS: [&str; 24] = [
     "plan-skeleton",
     "partition-assemble",
     "mapping-rows",
-    "extract-skeleton",
     "omission-candidates",
     "review-tally",
     "complete-return",
@@ -34,6 +33,7 @@ pub const SUBCOMMANDS: [&str; 24] = [
     "status",
     "ledger",
     "decision-log",
+    "schema-defs",
     "check-inventory",
     "check-verifiability",
     "check-model",
@@ -164,7 +164,7 @@ pub fn write_inventory(dir: &std::path::Path, properties: &[Value]) {
     let kept: Vec<Value> = properties
         .iter()
         .map(|p| {
-            serde_json::json!({ "id": p["id"], "source_ids": [],
+            serde_json::json!({ "id": p["id"], "source_ids": ["e1"], "statement": "性質",
                 "formalizable": p["facts"]["formalizable"], "nonformal_reason": null })
         })
         .collect();
@@ -181,7 +181,7 @@ pub fn write_inventory(dir: &std::path::Path, properties: &[Value]) {
         (
             "inventory",
             serde_json::json!({ "elements": [], "properties": kept, "external_dependencies": [],
-                "scanned": [], "verifiability": diagnosed }),
+                "questions": [], "scanned": [], "verifiability": diagnosed }),
         ),
     ] {
         let doc = serde_json::json!({ "meta": { "schema_version": "1", "contract_kind": kind,

@@ -295,6 +295,25 @@ test('FM-5: 静的検査器が INV-V1（他スキル・crates 外リンク）・
   );
 });
 
+// 段 1 を流す: spec.md の行ごとの要素 e1.. と、その全てに結ぶ性質 p1 の下書きを check-inventory に渡し、CLI が書いた契約を返す。
+function confirmInventory(stateDir, { created_at, elements, statement }) {
+  const draft = {
+    elements: elements.map((text, i) => ({ id: `e${i + 1}`, kind: 'requirement', text, source: { target_id: 't1', file: 'spec.md', span: `L${i + 1}-L${i + 1}` } })),
+    properties: [{ id: 'p1', source_ids: elements.map((_, i) => `e${i + 1}`), statement, formalizable: true, nonformal_reason: null }],
+    external_dependencies: [], questions: [], verifiability: [{ property_id: 'p1', gaps: [] }], unread: [],
+  };
+  const out = callCore('check-inventory', { state_dir: stateDir, created_at, draft });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  const file = path.join(stateDir, out.contract.path);
+  const valid = callCore('validate-contract', { expected_space: 'inventory', path: file });
+  assert.equal(valid.ok, true, JSON.stringify(valid));
+  assert.equal(valid.digest, out.contract.digest);
+  return { contract: JSON.parse(readFileSync(file, 'utf8')), digest: out.contract.digest };
+}
+
+const mappingProperties = (inventory) => inventory.payload.properties
+  .map(({ id, source_ids, formalizable, nonformal_reason }) => ({ id, source_ids, formalizable, nonformal_reason }));
+
 // ---------------- 3. 上流 3 スキルの契約パイプライン通しテスト ----------------
 
 test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_digests で繋がり独立完結する', (t) => {
@@ -303,60 +322,29 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
     return;
   }
 
-  // --- 3a. fm-extract: extract-skeleton → check-inventory → validate-contract(inventory) ---
-  const specText = 'state idle -> run on start\nstate run forbids start\n';
-  const targetHash = sha256(specText);
-  const reqDigest = sha256('{"meta":{"contract_kind":"request"}}');
-  const manDigest = sha256('{"meta":{"contract_kind":"manifest"}}');
-
-  const skel = callCore('extract-skeleton', {
-    target_id: 't1',
-    files: [{ path: 'spec.md', text: true, lines: 2 }],
-    scope: [{ file: 'spec.md', spans: null }],
-    references: [],
+  // --- 3a. intake → fm-extract: check-inventory（契約を書く）→ validate-contract(inventory) ---
+  const tmp = mkdtempSync(path.join(tmpdir(), 'fm5-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const targetDir = path.join(tmp, 'target');
+  const stateDir = path.join(tmp, 'state');
+  mkdirSync(targetDir);
+  writeFileSync(path.join(targetDir, 'spec.md'), 'state idle -> run on start\nstate run forbids start\n');
+  const intakeOut = callCore('intake', {
+    request: { targets: [{ id: 't1', location: 'spec.md' }], goals: [{ id: 'g1', text: '遷移が仕様どおり' }] },
+    workspace: targetDir,
+    state_dir: stateDir,
+    run_id: 'run-fm5',
+    created_at: '2026-12-06T00:00:00Z',
   });
-  assert.equal(skel.scanned.length, 1);
+  assert.equal(intakeOut.ok, true, JSON.stringify(intakeOut));
+  const manDigest = sha256(readFileSync(path.join(stateDir, 'out', 'manifest.json')));
 
-  const invDraft = {
-    target_id: 't1',
-    content_hash: targetHash,
-    scanned: skel.scanned,
-    elements: [
-      { id: 'e1', source: { target_id: 't1', file: 'spec.md', span: 'L1-L1', quote_hash: sha256('state idle -> run on start') } },
-      { id: 'e2', source: { target_id: 't1', file: 'spec.md', span: 'L2-L2', quote_hash: sha256('state run forbids start') } },
-    ],
-    properties: [
-      { id: 'p1', source_ids: ['e1', 'e2'], formalizable: true, nonformal_reason: null },
-    ],
-    external_dependencies: skel.external_dependencies,
-  };
-  const invCheck = callCore('check-inventory', {
-    inventory: invDraft,
-    target: { id: 't1', content_hash: targetHash, files: [{ path: 'spec.md', text: true, content: specText }] },
+  const { contract: invContract, digest: invDigest } = confirmInventory(stateDir, {
+    created_at: '2026-12-06T00:00:00Z',
+    elements: ['state idle -> run on start', 'state run forbids start'],
+    statement: '遷移が仕様どおり',
   });
-  assert.equal(invCheck.ok, true, JSON.stringify(invCheck));
-
-  const invContract = {
-    meta: {
-      schema_version: '1',
-      contract_kind: 'inventory',
-      run_id: 'run-fm5',
-      input_digests: [
-        { contract: 'request', path: 'out/request.json', digest: reqDigest },
-        { contract: 'manifest', path: 'out/manifest.json', digest: manDigest },
-      ],
-      created_at: '2026-12-06T00:00:00Z',
-    },
-    payload: {
-      elements: invDraft.elements,
-      properties: invDraft.properties,
-      external_dependencies: invDraft.external_dependencies,
-      scanned: invDraft.scanned,
-      verifiability: [{ property_id: 'p1', gaps: [] }],
-    },
-  };
-  assert.equal(callCore('validate-contract', { expected_space: 'inventory', contract: invContract }).ok, true);
-  const invDigest = sha256(JSON.stringify(invContract));
+  assert.equal(invContract.payload.scanned.length, 1);
 
   // --- 3b. fm-model: partition-models → mapping-rows → check-model → validate-contract(model & mapping) ---
   const partModels = callCore('partition-models', {
@@ -374,7 +362,7 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
 
   const mapRows = callCore('mapping-rows', {
     model_id: modelId,
-    properties: invContract.payload.properties.filter((p) => assignedModel.property_ids.includes(p.id)),
+    properties: mappingProperties(invContract).filter((p) => assignedModel.property_ids.includes(p.id)),
     elements: invContract.payload.elements.map((e) => ({
       id: e.id,
       source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span },
@@ -949,7 +937,6 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
   const specText = 'x must be non-negative\n';
   const specPath = path.join(targetDir, 'spec.md');
   writeFileSync(specPath, specText);
-  const targetHash = sha256(specText);
 
   // 段 0: intake → status → decision-log
   const intakeOut = callCore('intake', {
@@ -963,8 +950,6 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     created_at: '2026-12-06T00:00:00Z',
   });
   assert.equal(intakeOut.ok, true, JSON.stringify(intakeOut));
-  const reqDigest = sha256(readFileSync(path.join(stateDir, 'out', 'request.json'), 'utf8'));
-  const manDigest = sha256(readFileSync(path.join(stateDir, 'out', 'manifest.json'), 'utf8'));
 
   const st = callCore('status', { state_dir: stateDir });
   assert.ok(Array.isArray(st.spaces));
@@ -981,47 +966,12 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     },
   }).ok, true);
 
-  // 段 1: extract-skeleton → check-inventory → validate-contract(inventory)
-  const skel1 = callCore('extract-skeleton', {
-    target_id: 't1',
-    files: [{ path: 'spec.md', text: true, lines: 1 }],
-    scope: [{ file: 'spec.md', spans: null }],
-    references: [],
+  // 段 1: check-inventory（契約を書く）→ validate-contract(inventory)
+  const { contract: invContract, digest: invDigest } = confirmInventory(stateDir, {
+    created_at: '2026-12-06T00:00:02Z',
+    elements: ['x must be non-negative'],
+    statement: 'x >= 0',
   });
-  const invDraft = {
-    target_id: 't1',
-    content_hash: targetHash,
-    scanned: skel1.scanned,
-    elements: [{ id: 'e1', source: { target_id: 't1', file: 'spec.md', span: 'L1-L1', quote_hash: sha256('x must be non-negative') } }],
-    properties: [{ id: 'p1', source_ids: ['e1'], formalizable: true, nonformal_reason: null }],
-    external_dependencies: skel1.external_dependencies,
-  };
-  assert.equal(callCore('check-inventory', {
-    inventory: invDraft,
-    target: { id: 't1', content_hash: targetHash, files: [{ path: 'spec.md', text: true, content: specText }] },
-  }).ok, true);
-  const invContract = {
-    meta: {
-      schema_version: '1',
-      contract_kind: 'inventory',
-      run_id: 'run-fm8-e2e',
-      input_digests: [
-        { contract: 'request', path: 'out/request.json', digest: reqDigest },
-        { contract: 'manifest', path: 'out/manifest.json', digest: manDigest },
-      ],
-      created_at: '2026-12-06T00:00:02Z',
-    },
-    payload: {
-      elements: invDraft.elements,
-      properties: invDraft.properties,
-      external_dependencies: invDraft.external_dependencies,
-      scanned: invDraft.scanned,
-      verifiability: [{ property_id: 'p1', gaps: [] }],
-    },
-  };
-  assert.equal(callCore('validate-contract', { expected_space: 'inventory', contract: invContract }).ok, true);
-  writeFileSync(path.join(stateDir, 'out', 'inventory.json'), JSON.stringify(invContract));
-  const invDigest = sha256(JSON.stringify(invContract));
 
   // 段 2: partition-models → mapping-rows → check-model → validate-contract(model & mapping)
   const pm = callCore('partition-models', {
@@ -1032,7 +982,7 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
   const mpId = `${modelId}.p1`;
   const mr = callCore('mapping-rows', {
     model_id: modelId,
-    properties: invContract.payload.properties,
+    properties: mappingProperties(invContract),
     elements: invContract.payload.elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })),
   });
   const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
