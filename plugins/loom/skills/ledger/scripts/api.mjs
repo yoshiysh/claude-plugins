@@ -14,7 +14,7 @@ import {
 } from './calls.mjs'
 import {
   advice, adviceOf, attemptsAdvice, adviceProblems, noAdvice, reworkLimitAdvice, roleAdvice, CRITERION_KINDS, REQUEST_ROLES, GOAL_JUDGMENT_FIELDS, GOAL_INPUT_KEYS, LOOM_CHECKS, PREVENTION_FIELDS, TEST_DESIGN_SOURCES, UNCERTAINTY, KIND, TODO_STATES, UNIT_ID, VERIFY_CHECKS,
-  attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
+  afterFile, attachedEntry, beforeFile, checkContract, checkName, checkSequence, entryFor, followupsFile, listContracts, placement, probeQueryKinds, readAttached, readContract, readFindings, readTodo,
 } from './contracts.mjs'
 import { decide, readLog, retractLog, writeLog } from './log.mjs'
 import { FINDING_SEVERITIES, LAYER_IDS, LAYER_STAGE, PREVENT_LEVELS, QUOTE_MIN, QUOTE_RULE, STAGE_IDS, STAGE_LAYERS, STAGE_RANK, canon, fenceMask, isRel, norm, quoteProblem } from './canon.mjs'
@@ -475,7 +475,7 @@ export { readContract, listContracts, readAttached, readLog, readFindings, readT
 // run の記録の読む口と語彙（references/api.md「run の記録」）。書く口（openRun・appendRun・writeRunContract・removeRunContract）は出さない。
 export { readRun, listRuns, scanRuns, readParentRef, readSelfRun, runsParent, checkRunRow, unsettledOf, openHandsOf, runTransition, failureClass, reopenGroundOf, RUN_ROW_KINDS, RUN_ROW_CLASSES, RUN_END_STATES, RUN_POLICIES, RUN_REQUESTS }
 // 段・層・todo・指摘の語彙と導出（references/api.md「段・層・todo・指摘（P1）」）。
-export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, findingKey, boardProblems }
+export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES, TODO_STATES, UNIT_ID, LOOM_CHECKS, VERIFY_CHECKS, stageEntry, stageResets, stageRounds, openFindings, reordersSince, afterRound, findingsFile, followupsFile, beforeFile, afterFile, findingKey, boardProblems }
 // 指摘の引用が、その層の生成物のファイルに逐語であるかの照合。照らすのは書き出す組（引用元の 1 つのファイルと引用）で、audit の指摘の全ての入口
 // （ファイルの段・全文レビュー・probe の足した指摘の取り込みと write-findings）がこの 1 つを使う。layerFiles が無ければ照らさない。
 // readText は文字列か null（読めない）を返す。読めない引用元は通さない。それ以外の値と例外は呼び手の誤りなので、握らずに投げる。
@@ -908,7 +908,7 @@ export const SURFACE = Object.freeze({
     'PREVENT_LEVELS', 'preventionProblems',
     'advice', 'noAdvice', 'adviceProblems', 'adviceOf', 'attemptsAdvice', 'reworkLimitAdvice', 'roleAdvice',
     'STAGE_IDS', 'STAGE_RANK', 'LAYER_IDS', 'LAYER_STAGE', 'STAGE_LAYERS', 'FINDING_SEVERITIES', 'TODO_STATES', 'UNIT_ID', 'LOOM_CHECKS', 'VERIFY_CHECKS',
-    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'findingKey', 'boardProblems',
+    'stageEntry', 'stageResets', 'stageRounds', 'openFindings', 'reordersSince', 'afterRound', 'findingsFile', 'followupsFile', 'beforeFile', 'afterFile', 'findingKey', 'boardProblems',
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ]),
 })

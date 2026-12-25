@@ -3,14 +3,14 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, contentHash, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
+  LedgerError, MAX_ATTEMPTS, addEvent, attemptsAdvice, contentHash, numericAfterState, numericFailed, numericPasses, pinSets, reproSets, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 import { baselineProblems, judge, reviewProblems, summarize } from './numeric.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('verify-run.js', import.meta.url)
 const SRC = readFileSync(WORKFLOW_SOURCE, 'utf8')
 export const C = new Function(`${SRC.slice(SRC.indexOf('// <checks>'), SRC.indexOf('// </checks>'))}
-return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, REPRO_SCHEMA, EXPERIMENT_SCHEMA, NUMERIC_REVIEW_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
+return { LIMITS, isStr, arr, canon, norm, quoteProblem, E2E_SCHEMA, POWER_SCHEMA, REPRO_SCHEMA, EXPERIMENT_SCHEMA, NUMERIC_REVIEW_SCHEMA, MAX_MUTANTS_PER_UNIT, shapeProblems }`)()
 
 export { MAX_ATTEMPTS, addEvent }
 
@@ -41,6 +41,11 @@ export function parseArgv(raw, flag) {
   return parsed
 }
 export const parseCheckArgv = (raw, idx = 0) => ({ id: `C${idx + 1}`, argv: parseArgv(raw, '--check') })
+// テストの argv は check の最後（T1）として実装の後に repo のまま流す。
+const TEST_CHECK_ID = 'T1'
+export const withTestCheck = (checks, test) => [...checks, ...(test ? [{ id: TEST_CHECK_ID, argv: test }] : [])]
+// 終了コードの無い check の結果に置く値。
+export const NO_EXIT_CODE = -1
 
 // 証拠パスを verify 置き場相対（evidence/...）へ正規化する。evidence_dir 外・.. 抜けは null。
 export function normalizeEvidencePath(rawPath, evidenceDir) {
@@ -118,8 +123,8 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     test_seq: 0,
     // 契約の同期と役への入力が読む設計: テストの設計（段 test の手）か、実装の設計。手の入口（readFrom）だけが置く。
     reads_test_design: false,
-    // stage-before の手（{ stage, run, entry, round }）。write-findings --check before が同じ手だけを受ける。
-    before_hand: null,
+    // stage-before・stage-full の手（{ stage, run, entry, round }）。write-findings が同じ手だけを受ける。null なら段の手でない（full は e2e を流す）。
+    stage_hand: null,
     // 実装前の写し（pre-impl）の識別子。写し終えたときだけ置くので、null なら写しは無いか作りかけ。
     pre_impl: null,
     impl_key: null,
@@ -130,6 +135,9 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
     checks_run: null,
     e2e_run: null,
     e2e_tries: 0,
+    // 実行役（段 e2e か power）が出した変異の案 { key, mutants } と、段 power の試行の数。
+    mutant_plan: null,
+    power_tries: 0,
     // 数値の基準（#329）: 固定した測定（goal の fail を写す）、goal の版、基準側・変更後の実行と吟味。
     measure,
     goal_version: null,
@@ -146,10 +154,10 @@ export function newLedger({ mode = 'full', repo, checks = [], test = null, roles
   }
 }
 
-// 読む設計を選ぶ。stage-before の手はその入口だけが渡し、他の入口は消す（別の設計で流した結果を段の記録にしないため）。
+// 読む設計を選ぶ。段の手は stage-before・stage-full だけが渡し、他の入口は消す（別の設計で流した結果を段の記録にしないため）。
 export function readFrom(L, { testDesign = false, hand = null } = {}) {
   L.reads_test_design = testDesign
-  L.before_hand = hand
+  L.stage_hand = hand
 }
 
 export function syncDesignInfo(L, design) {
@@ -391,8 +399,28 @@ export const checksFailed = (L) => L.mode === 'full' && checksOf(L).length > 0 &
 export const basePending = (L) => L.mode === 'symptom' && arr(L.measure).some((m) => !L.numeric.base[m.criterion] || L.numeric.base[m.criterion].goal_version !== L.goal_version)
 export const measurePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L)
   && arr(L.measure).some((m) => !L.numeric.after[m.criterion] || L.numeric.after[m.criterion].key !== L.impl_key)
-export const e2ePending = (L) => L.mode === 'full' && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !measurePending(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
-const mutantsPending = (L) => L.mode === 'full' && !!L.test && !!L.e2e_run && L.e2e_run.key === L.impl_key
+// 段の full（stage-full の手）。通しの実行（e2e）の代わりに、変異の案と測定の吟味だけの段（power）を流す。
+const stageFull = (L) => L.mode === 'full' && L.stage_hand !== null
+const measuredNow = (L) => arr(L.measure).map((m) => m.criterion).filter((c) => L.numeric.after[c] && L.numeric.after[c].key === L.impl_key)
+const reviewOf = (L, c) => (L.numeric.reviews[c] && L.numeric.reviews[c].key === L.impl_key ? L.numeric.reviews[c].review : null)
+const measureFailed = (L) => measuredNow(L).some((c) => numericFailed(L.numeric.after[c].result))
+const planCurrent = (L) => !!L.mutant_plan && L.mutant_plan.key === L.impl_key
+const endCodeProblem = (what, log) => `${what} に終了コードが無い（ログ: ${log}）`
+// 段の full で、固定・再現のファイルの結果を確かめられない理由（比べる元が落ちた、終了コードか結果が無い）。
+const afterProblems = (L) => {
+  const files = afterFilesOf(L.units)
+  const A = L.after_run
+  if (!files.length || !A || A.key !== L.impl_key) return []
+  if (!A.readable) return [A.why]
+  return files.flatMap((f) => {
+    const r = A.results.find((x) => x.path === f)
+    return !r ? [`${f} の結果が無い`] : r.ok === null ? [endCodeProblem(f, r.log)] : []
+  })
+}
+export const powerPending = (L) => stageFull(L) && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !afterProblems(L).length && !measurePending(L) && !measureFailed(L)
+  && ((!!L.test && switchedTests(L).length > 0 && !planCurrent(L)) || measuredNow(L).some((c) => !reviewOf(L, c)))
+export const e2ePending = (L) => L.mode === 'full' && !stageFull(L) && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !measurePending(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
+const mutantsPending = (L) => L.mode === 'full' && !!L.test && planCurrent(L)
   && (!L.mutants_run || L.mutants_run.key !== L.impl_key)
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
 // 結果の鍵。症状の項目（#328）は goal の版、それ以外の指摘は実装の指紋。症状は実装が無い・変わる前の事実で、実装の指紋に結ばない。
@@ -520,6 +548,7 @@ export function recordBase(L, byCriterion) {
     syncNumericItem(L, m, L.numeric.base[m.criterion])
   }
 }
+const numericFailText = (m, { result, log }) => `数値の基準 ${m.criterion} を満たさない（${result.threshold === 'failed' ? `全ての実行が失敗とする値 ${m.fail.op} ${m.fail.value} ${m.fail.unit} に当たる` : '基準側より悪化した'}。ログ: ${log}）`
 // 実装の後の両側の測定の記録。判定は judge。閾値を満たさない・悪化は出来事 verify_failed。
 export function recordAfter(L, byCriterion) {
   for (const m of arr(L.measure)) {
@@ -529,7 +558,7 @@ export function recordAfter(L, byCriterion) {
     L.numeric.after[m.criterion] = { key: L.impl_key, result: res, log: b.log }
     delete L.numeric.reviews[m.criterion]
     if (numericFailed(res)) {
-      addEvent(L, { stage: 'numeric', kind: 'verify_failed', text: `数値の基準 ${m.criterion} を満たさない（${res.threshold === 'failed' ? `全ての実行が失敗とする値 ${m.fail.op} ${m.fail.value} ${m.fail.unit} に当たる` : '基準側より悪化した'}。ログ: ${b.log}）`, ref: m.criterion })
+      addEvent(L, { stage: 'numeric', kind: 'verify_failed', text: numericFailText(m, L.numeric.after[m.criterion]), ref: m.criterion })
     }
   }
 }
@@ -546,9 +575,9 @@ export function submitNumericReview(L, target, rep) {
   if (L.env_tries) delete L.env_tries[target.id]
   return []
 }
-// e2e の提出の numeric_reviews: 実装の後に測った基準とちょうど 1 件ずつ対応する。
+// e2e・power の提出の numeric_reviews: 実装の後に測った基準とちょうど 1 件ずつ対応する。
 function numericReviewProblems(L, reviews) {
-  const want = arr(L.measure).map((m) => m.criterion).filter((c) => L.numeric.after[c] && L.numeric.after[c].key === L.impl_key)
+  const want = measuredNow(L)
   const p = []
   const seen = new Set()
   arr(reviews).forEach((x, i) => {
@@ -593,8 +622,7 @@ function numericRows(L) {
     }
     const a = L.numeric.after[m.criterion]
     if (a && L.impl_key && a.key === L.impl_key) {
-      const rv = L.numeric.reviews[m.criterion]
-      const review = L.e2e_run && L.e2e_run.key === L.impl_key && rv && rv.key === L.impl_key ? rv.review : null
+      const review = reviewOf(L, m.criterion)
       // 吟味が無いか sound でない行は、judge の理由が空でも判断不能に数える（numericPasses）ので、その理由を添える（基準側の行と同じ語）。
       const reasons = numericFailed(a.result) || (review && review.verdict === 'sound') ? a.result.reasons : [...a.result.reasons, 'review_inconclusive']
       rows.push({ criterion: m.criterion, phase: 'after', key: L.impl_key, verdict: a.result.verdict, threshold: a.result.threshold, reasons, unit: m.fail.unit, base: a.result.base, after: a.result.after, review })
@@ -653,6 +681,29 @@ function mutantProblems(L, mutants, readRepo) {
   return p
 }
 
+// 変異の案と測定の吟味を置く。同じ実装で案を作り直したときに、前の案の変異の結果を残さない。
+function placePlan(L, rep) {
+  for (const x of rep.numeric_reviews) L.numeric.reviews[x.criterion] = { key: L.impl_key, review: { verdict: x.verdict, limiter: x.limiter.trim(), checks: x.checks, summary: x.summary.trim() } }
+  L.mutant_plan = { key: L.impl_key, mutants: rep.mutants.map(({ unit, path: p, find, replace, why }) => ({ unit, path: p, find, replace, why })) }
+  if (L.mutants_run && L.mutants_run.key === L.impl_key) L.mutants_run = null
+}
+// 担当が repo を変えた波の案と吟味を捨てる。
+export function dropPlan(L) {
+  L.mutant_plan = null
+  L.numeric.reviews = {}
+}
+
+export function submitPower(L, rep, { readRepo }) {
+  const sp = C.shapeProblems(rep, C.POWER_SCHEMA)
+  if (sp.length) return sp
+  const p = [...mutantProblems(L, rep.mutants, readRepo), ...numericReviewProblems(L, rep.numeric_reviews)]
+  if (p.length) return p
+  placePlan(L, rep)
+  L.power_tries = 0
+  if (L.env_tries) delete L.env_tries.power
+  return []
+}
+
 export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRepo }) {
   const sp = C.shapeProblems(rep, C.E2E_SCHEMA)
   if (sp.length) return sp
@@ -667,7 +718,7 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRep
   p.push(...numericReviewProblems(L, rep.numeric_reviews))
   if (p.length) return p
 
-  for (const x of rep.numeric_reviews) L.numeric.reviews[x.criterion] = { key: L.impl_key, review: { verdict: x.verdict, limiter: x.limiter.trim(), checks: x.checks, summary: x.summary.trim() } }
+  placePlan(L, rep)
   const rows = new Map(reasonsTodo(L).map((r) => [r.path, r]))
   for (const x of rep.reasons) {
     const row = rows.get(x.path)
@@ -680,7 +731,6 @@ export function submitE2e(L, rep, { evidenceDir, checkEvidence, readLog, readRep
     key: L.impl_key,
     summary: rep.summary.trim(),
     evidence: ev.normalized,
-    mutants: rep.mutants.map(({ unit, path: p2, find, replace, why }) => ({ unit, path: p2, find, replace, why })),
   }
   L.e2e_tries = 0
   if (L.env_tries) delete L.env_tries.e2e
@@ -766,6 +816,9 @@ export function questionsOf(L) {
   if (e2ePending(L) && (L.e2e_tries || 0) >= MAX_ATTEMPTS) {
     qs.push({ id: 'attempts:e2e', text: '通しの実行が試行上限に達した。answer で補足して再開する', ...attemptsAdvice('通しの実行の手順', 'out/verify/status.json') })
   }
+  if (powerPending(L) && L.power_tries >= MAX_ATTEMPTS) {
+    qs.push({ id: 'attempts:power', text: '変異の案と測定の吟味が試行上限に達した。answer で補足して再開する', ...attemptsAdvice('変異の案と測定の吟味の手順', 'out/verify/status.json') })
+  }
   for (const f of reproTodo(L)) {
     if ((L.repro_tries[f.id] || 0) >= MAX_ATTEMPTS) {
       qs.push({ id: `attempts:${f.id}`, text: `指摘 ${f.id} の再現が試行上限に達した。answer で補足して再開する`, ...attemptsAdvice('指摘の再現の手順', 'out/verify/status.json') })
@@ -791,11 +844,85 @@ export function decide(L) {
   if (afterFailed(L)) return { stop: 'complete', reasons: ['固定のテストが実装の後に落ちたため check 以降へ進まず完了した'] }
   if (checksPending(L)) return { step: 'checks' }
   if (checksFailed(L)) return { stop: 'complete', reasons: ['check が失敗したため通しの実行へ進まず完了した'] }
+  if (stageFull(L) && afterProblems(L).length) return { stop: 'complete', reasons: ['固定・再現のファイルの結果を確かめられないため測定以降へ進まず完了した'] }
   if (measurePending(L)) return { step: 'measure' }
+  if (stageFull(L) && measureFailed(L)) return { stop: 'complete', reasons: ['数値の基準を満たさないため変異へ進まず完了した'] }
+  if (powerPending(L)) return { step: 'power' }
   if (e2ePending(L)) return { step: 'e2e' }
   if (mutantsPending(L)) return { step: 'mutants' }
   if (reproTodo(L).length) return { step: 'repro' }
   return { stop: 'complete', reasons: ['検証が完了した'] }
+}
+
+const currentMutants = (L) => (L.mutants_run && L.mutants_run.key === L.impl_key ? L.mutants_run : null)
+// 段の full の記録の指摘: 固定・再現のファイル、check、測定のうち、最初に落ちたもの。固定・再現のファイルか check に確かめられない所があっても、
+// 落ちたものがあればその指摘を先に返す。落ちたものが無ければ problems に返し、指摘 0 件として扱わせない。
+export function fullFindings(L, goal) {
+  const stop = (...problems) => ({ problems })
+  const found = (rows) => ({ problems: [], findings: rows.map(({ path: p, claim }, i) => ({ id: `F${i + 1}`, layer: 'impl', severity: 'block', path: p, quote: '', claim })) })
+  if (!L.impl_key) return stop('照らす実装のファイルが設計に無い')
+  if (!L.test && L.units.some((u) => u.tests.length)) return stop('単位にテストがあるのにテストの argv（--test）が無い')
+  if (afterPending(L)) return stop('固定・再現のファイルの、今の実装の結果が無い（next から続ける）')
+  // ログの path は実行ごとに変わるので claim に入れない（loom が claim で同じ反例かを比べる）。
+  if (afterFailed(L)) return found(L.after_run.results.filter((r) => r.ok === false).map((r) => ({ path: r.path, claim: `固定か再現のテストが実装の後に exit ${r.code} で落ちた: ${r.path}（ログの path は out/verify/status.json の after）` })))
+  if (checksPending(L)) return stop('check の、今の実装の結果が無い（next から続ける）')
+  const unpassed = checksFailed(L) ? L.checks_run.results.filter((r) => r.code !== 0) : []
+  const bad = unpassed.filter((r) => r.code !== NO_EXIT_CODE)
+  if (bad.length) return found(bad.map((r) => ({ path: r.id === 'B1' ? L.boundary_test.path : null, claim: `check ${r.id} ${JSON.stringify(r.argv)} が exit ${r.code} で失敗した（ログ: ${r.log}）` })))
+  const unconfirmed = [...afterProblems(L), ...unpassed.map((r) => endCodeProblem(`check ${r.id}`, r.log))]
+  if (unconfirmed.length) return stop(...unconfirmed)
+  const N = numericAfterState(goal, { impl_key: L.impl_key, numeric: numericRows(L) })
+  if (N.missing.length) return stop(`数値の基準に、今の実装の測定の行が無い: ${N.missing.join('・')}（--measure の定義を渡して流し直す）`)
+  if (N.failed.length) return found(N.failed.map(({ id }) => ({ path: null, claim: numericFailText(L.measure.find((m) => m.criterion === id), L.numeric.after[id]) })))
+  if (powerPending(L)) return stop('変異の案と測定の吟味の、今の実装の結果が無い（next から続ける）')
+  if (mutantsPending(L)) return stop('変異の、今の実装の結果が無い（next から続ける）')
+  return found([])
+}
+// 測定の定義のうち、利用者が渡した欄（goal から写した fail を除く）。
+export const measureSpecs = (measure) => arr(measure).map(({ criterion, argv, runs }) => ({ criterion, argv, runs }))
+export const userChecks = (L) => arr(L.checks).filter((c) => c.id !== TEST_CHECK_ID)
+// 段の full の記録（VERIFY_AFTER）のうち、台帳から決まる欄。変異の結果は案と同じ並び。
+export function afterRecord(L, goal) {
+  const M = planCurrent(L) ? currentMutants(L) : null
+  return {
+    impl_key: L.impl_key,
+    checks: userChecks(L).map((c) => c.argv),
+    test: L.test,
+    measure: measureSpecs(L.measure),
+    mutants: M ? M.results.map((r, i) => ({ ...L.mutant_plan.mutants[i], verdict: r.verdict })) : [],
+    inconclusive: numericAfterState(goal, { impl_key: L.impl_key, numeric: numericRows(L) }).inconclusive.map(({ id, reasons }) => ({ criterion: id, reasons })),
+    unseen: powerUnseen(L),
+  }
+}
+// 渡された --test が、台帳に固定した argv と違う理由（どちらかが無いか、同じなら null）。
+export const testPinProblem = (L, test) => (L.test && test && C.canon(L.test) !== C.canon(test) ? `--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）` : null)
+// stage-full に渡された定義を台帳に置く。違う定義で得た結果は捨てる。固定した基準値の測定と違う定義は理由を返す。
+export function setStageDefinitions(L, { checks, test, measure }) {
+  const pinned = testPinProblem(L, test)
+  if (pinned) return pinned
+  const now = measureSpecs(L.measure)
+  const specOf = (xs, c) => C.canon(xs.find((m) => m.criterion === c) ?? null)
+  const fixed = now.map((m) => m.criterion).filter((c) => L.numeric.base[c] && L.numeric.base[c].goal_version === L.goal_version && specOf(now, c) !== specOf(measure, c))
+  if (fixed.length) return `今の goal の版の基準値を、違う測定の定義で測ってある: ${fixed.join('・')}（--measure は基準値を測った定義と同じにする）`
+  L.test = L.test ?? test
+  const next = withTestCheck(checks, L.test)
+  if (C.canon(L.checks) !== C.canon(next)) {
+    L.checks = next
+    L.checks_run = null
+  }
+  if (C.canon(now) !== C.canon(measure)) {
+    L.measure = measure
+    L.numeric.after = {}
+    dropPlan(L)
+  }
+  return null
+}
+// stage-full は今もう一度流す依頼なので、落ちた結果と確かめられなかった結果を捨てる。使い回すと、実装の外の原因を直しても同じ指摘を返し続ける。
+// 通った結果と判断不能の測定は残す。
+export function dropUnpassed(L) {
+  if (afterFailed(L) || afterProblems(L).length) L.after_run = null
+  if (checksFailed(L)) L.checks_run = null
+  for (const c of measuredNow(L)) if (numericFailed(L.numeric.after[c].result)) delete L.numeric.after[c]
 }
 
 // テストの検出力で確かめていないもの（references/design.md「限界」の、run ごとに分かるもの）。
@@ -821,11 +948,12 @@ function powerUnseen(L) {
   if (A && !A.readable) u.push({ what: 'after', why: A.why })
   if (A) for (const r of A.results) if (r.ok === null) u.push({ what: r.path, why: `実装の後の固定のテストに終了コードが無い（${r.end}）: ${r.path}` })
   if (mutantsPending(L)) u.push({ what: 'mutants', why: '変異の実行が未完了' })
-  if (L.e2e_run && L.e2e_run.key === L.impl_key) {
-    const hit = new Set(arr(L.e2e_run.mutants).map((m) => m.unit))
+  if (planCurrent(L)) {
+    const hit = new Set(L.mutant_plan.mutants.map((m) => m.unit))
     for (const id of new Set(switchedTests(L).map((f) => f.unit))) if (!hit.has(id)) u.push({ what: id, why: `単位 ${id} に変異を当てていない` })
   }
-  const M = L.mutants_run
+  // 段の full は 1〜3 で落ちた周も記録を書くので、前の実装の変異の結果を混ぜない。
+  const M = stageFull(L) ? currentMutants(L) : L.mutants_run
   if (M && !M.readable) u.push({ what: 'mutants', why: M.why })
   if (M) for (const r of M.results) if (r.verdict === 'unattributed') u.push({ what: r.unit, why: `どのテストが落としたか決められない変異（${r.end ? `終了コードが無い（${r.end}）` : '他のテストか、全てを落とす変異'}）: ${r.why}` })
   return u
@@ -835,6 +963,7 @@ export function statusOf(L) {
   const unseen = []
   if (checksPending(L)) unseen.push({ what: 'checks', why: 'check が未実行' })
   if (e2ePending(L)) unseen.push({ what: 'e2e', why: '通しの実行が未完了' })
+  if (powerPending(L)) unseen.push({ what: 'power', why: '変異の案と測定の吟味が未完了' })
   for (const f of reproTodo(L)) unseen.push(f.origin === 'experiment' ? { what: f.id, why: '実験が未完了' } : f.origin === 'symptom' ? { what: f.id, why: '症状の再現が未完了' } : f.origin === 'numeric' ? { what: f.id, why: '数値の基準値の吟味が未完了' } : { what: f.id, why: '振る舞いの指摘が未再現' })
   if (basePending(L) || measurePending(L)) unseen.push({ what: 'numeric', why: '数値の基準の測定が未完了' })
   const numeric = numericRows(L)
@@ -898,7 +1027,8 @@ export function ledgerProblems(L) {
   if (!['before', 'full', 'repro', 'symptom', 'experiment'].includes(L.mode)) p.push(`mode が before・full・repro・symptom・experiment でない: ${L.mode}`)
   if (!(L.test === null || Array.isArray(L.test))) p.push('test が null か配列でない')
   if (typeof L.reads_test_design !== 'boolean') p.push('reads_test_design が真偽値でない')
-  if (!(L.before_hand === null || isObj(L.before_hand))) p.push('before_hand が null か object でない')
+  if (!(L.stage_hand === null || isObj(L.stage_hand))) p.push('stage_hand が null か object でない')
+  if (!(L.mutant_plan === null || (isObj(L.mutant_plan) && Array.isArray(L.mutant_plan.mutants)))) p.push('mutant_plan が null か { key, mutants } でない')
   if (!(L.pre_impl === null || Number.isInteger(L.pre_impl))) p.push('pre_impl が null か整数でない')
   if (!C.isStr(L.repo)) p.push('repo が空')
   for (const k of ['checks', 'units', 'all_owned', 'repro_queue', 'answers', 'before_reported']) if (!Array.isArray(L[k])) p.push(`${k} が配列でない`)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 数値の基準の流れの形式モデル（LoomNumeric.tla）を TLC で検査する（plugins/loom/skills/verify/references/design.md「数値の判定（#329）」）。
+# 数値の基準の流れの形式モデル（LoomNumeric.tla）を TLC で検査する（plugins/loom/skills/verify/references/design.md「段の実装の後の実行」）。
 # 合否は次の 3 つだけで決まる。
 #   normal    正しいモデルが、全ての不変条件と行き止まりの無さを満たす。
 #   witness   正しいモデルで、証人（W_*）がそれぞれ破れる（その状態に届く道がある）。
@@ -30,16 +30,16 @@ run() {
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }
 
-ALL="TypeOK BaseKeyFresh BaseSoundOrDismissed DoneAfterFresh DoneNotFailed DoneNotUnjudged"
+ALL="TypeOK SettledRowFresh DoneNotFailed DoneDisclosed DoneSettledCurrent"
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
-for w in W_Improved W_DismissedDone W_ReworkDone W_BaseDismissed W_GoalBumped W_Blocked; do
+for w in W_Improved W_InconclusiveDone W_ReworkDone W_SettledStale W_Blocked; do
   run "witness-$w" none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
 
-for pair in nobasekey:BaseKeyFresh nobasehalt:BaseSoundOrDismissed noafterkey:DoneAfterFresh noverdictcheck:DoneNotFailed noafterhalt:DoneNotUnjudged; do
+for pair in norowkey:SettledRowFresh noverdictcheck:DoneNotFailed nodisclose:DoneDisclosed nosettledcheck:DoneSettledCurrent; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant ${mut}（${inv} で落ちない）" "mutant-$mut"; fi

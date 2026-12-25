@@ -6,11 +6,11 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, runTest, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
+  KIND, LedgerError, MAX_ATTEMPTS, STAGE_IDS, addEvent, afterFile, assignTests, beforeFile, findingsFile, followupsFile, hashFiles, listContracts, openLedger, outsideChanges, pinSets, readAttached, readContract, runTest, stageReadsTestDesign, submitCmd, testDesignAsDesign, testDesigned, unitInvariants,
 } from '../../ledger/scripts/api.mjs'
 import {
-  C, CHECK_TIMEOUT_MS, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, checksOf, decide, experimentResultsOf, failedCaseRows, junitCases, ledgerProblems, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, stageOutcome, statusOf, submitE2e, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf,
+  C, CHECK_TIMEOUT_MS, NO_EXIT_CODE, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, afterRecord, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, checksOf, decide, dropPlan, experimentResultsOf, failedCaseRows, fullFindings, junitCases, ledgerProblems, measureSpecs, newLedger, numericInputs, parseArgv, parseCheckArgv,
+  dropUnpassed, powerPending, readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, setStageDefinitions, stageOutcome, statusOf, submitE2e, submitPower, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testPinProblem, testsHashOf, withTestCheck,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -38,7 +38,7 @@ const FLAGS = {
   query: ['state', 'call', 'worker', 'task'],
   submit: ['state', 'call', 'worker', 'task'],
   repro: ['state', 'phase', 'file'],
-  symptom: ['state'],
+  symptom: ['state', 'measure'],
   experiment: ['state'],
   answer: ['state', 'id', 'text'],
   dismiss: ['state', 'id', 'reason'],
@@ -47,10 +47,11 @@ const FLAGS = {
   status: ['state'],
   'stage-repro': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'key'],
   'stage-before': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'test'],
+  'stage-full': ['state', 'repo', 'stage', 'run', 'entry', 'round', 'check', 'test', 'measure'],
   'write-findings': ['state', 'check', 'stage', 'run', 'entry', 'round', 'key'],
 }
 // 繰り返せる引数。write-findings の --check は 1 つだけ受ける。
-const REPEAT = { init: ['check'] }
+const REPEAT = { init: ['check'], 'stage-full': ['check'] }
 
 const fail = (message, extra) => new LedgerError(message, extra)
 function parse(command, argv) {
@@ -148,10 +149,10 @@ function requireStageTests(stateArg) {
   if (st.design_version !== design.version) throw fail('テストの設計が test の契約より新しい（test の next を complete まで回してから流す）')
 }
 
-// テストの設計から始めた黒板では、実装の設計を読む before・full を拒む。before は実装前の写しで流す stage-before だけが受け、full は段の手に無い。
+// テストの設計から始めた黒板では、実装の設計を読む before・full を拒む。段の手は stage-before（実装前の写しで流す）と stage-full だけが受ける。
 function refuseTestDesigned(stateArg, mode) {
   if (!testDesigned(readContract(stateArg, KIND.TEST_STATUS))) return
-  throw fail(`テストの設計（out/test/design.json）から始めた黒板では ${mode} を流せない（実装の前の実行は stage-before。実装の後の検出力の確認は対応していない）`)
+  throw fail(`テストの設計（out/test/design.json）から始めた黒板では ${mode} を流せない（実装の前の実行は stage-before、実装の後の実行は stage-full）`)
 }
 
 // 印はあるのに消された写しを、在るものとして扱わない。
@@ -207,9 +208,9 @@ function buildWave(L, step, inCallRows = 0) {
   const left = Math.max(0, L.config.max_agents_total - (L.agents.length + inCallRows))
   if (left < 1 || C.LIMITS.maxAgents - inCallRows < 1) return { rows: [], plan: {} }
   const r = L.roles.runner
-  if (step === 'e2e') {
+  if (step === 'e2e' || step === 'power') {
     const wid = 'r1'
-    return { rows: [{ id: wid, role: 'runner', model: r.model, effort: r.effort, stage: 'e2e' }], plan: { [wid]: ['e2e'] } }
+    return { rows: [{ id: wid, role: 'runner', model: r.model, effort: r.effort, stage: step }], plan: { [wid]: [step] } }
   }
   if (step === 'repro') {
     const todo = reproTodo(L)
@@ -218,6 +219,18 @@ function buildWave(L, step, inCallRows = 0) {
     return { rows: [{ id: wid, role: 'runner', model: r.model, effort: r.effort, stage: 'repro' }], plan: { [wid]: todo.map((f) => f.id) } }
   }
   return { rows: [], plan: {} }
+}
+
+// --measure の JSON を goal の基準と照らして読む。無ければ空。
+function readMeasure(o, stateArg) {
+  if (o.measure === undefined) return []
+  let raw
+  try { raw = JSON.parse(read(path.resolve(o.measure))) } catch (e) { throw fail(`--measure を JSON として読めない: ${e.message}`) }
+  const goal = readContract(stateArg, KIND.GOAL)
+  if (!goal) throw fail('--measure は goal の契約（out/goal/goal.json）が要る（基準の id と結ぶ）')
+  const pm = parseMeasure(raw, goal)
+  if (pm.problems.length) throw fail(`--measure が不正: ${pm.problems.join(' / ')}`)
+  return pm.specs
 }
 
 // ---------------- init ----------------
@@ -237,19 +250,9 @@ function cmdInit(o) {
   if (mode === 'before' || mode === 'full') refuseTestDesigned(stateArg, mode)
   if (mode === 'before') requireTestsDone(stateArg)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
-  // テストの argv は check の最後（T1）として実装の後に repo のまま流す。
-  const checks = [...arr(o.check).map((raw, i) => parseCheckArgv(raw, i)), ...(test ? [{ id: 'T1', argv: test }] : [])]
+  const checks = withTestCheck(arr(o.check).map(parseCheckArgv), test)
   const roles = rolesOf(o)
-  let measure = []
-  if (o.measure !== undefined) {
-    let raw
-    try { raw = JSON.parse(read(path.resolve(o.measure))) } catch (e) { throw fail(`--measure を JSON として読めない: ${e.message}`) }
-    const goal = readContract(stateArg, KIND.GOAL)
-    if (!goal) throw fail('--measure は goal の契約（out/goal/goal.json）が要る（基準の id と結ぶ）')
-    const pm = parseMeasure(raw, goal)
-    if (pm.problems.length) throw fail(`--measure が不正: ${pm.problems.join(' / ')}`)
-    measure = pm.specs
-  }
+  const measure = readMeasure(o, stateArg)
   const config = {
     max_agents_total: o['max-agents-total'] !== undefined ? posInt(o['max-agents-total'], 'max-agents-total') : DEFAULT_CONFIG.max_agents_total,
   }
@@ -291,6 +294,7 @@ function cmdNext(o) {
       L.fail_streak = 0
       for (const [tid, n] of Object.entries(L.env_tries || {})) {
         if (tid === 'e2e') L.e2e_tries = Math.max(0, (L.e2e_tries || 0) - n)
+        else if (tid === 'power') L.power_tries = Math.max(0, L.power_tries - n)
         else if (L.repro_tries[tid] !== undefined) L.repro_tries[tid] = Math.max(0, (L.repro_tries[tid] || 0) - n)
       }
       L.env_tries = {}
@@ -362,7 +366,7 @@ function cmdRunChecks(o) {
   const rawRuns = []
   for (const c of plan.checks) {
     const r = runTest(c.argv, plan.repo, CHECK_TIMEOUT_MS)
-    rawRuns.push({ id: c.id, argv: c.argv, code: r.code ?? -1, out: r.out })
+    rawRuns.push({ id: c.id, argv: c.argv, code: r.code ?? NO_EXIT_CODE, out: r.out })
   }
 
   // 3) 再度 lock を取って pending と impl_key を再確認し、変わっていなければログ書出と結果記録を行う。
@@ -623,7 +627,7 @@ function cmdRunTests(o) {
     P.run = L.test_seq
     if (L.reads_test_design) takePreImpl(H, L, stateArg)
     persist(H, L)
-    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, source: beforeSource(L), stage: stageFilesOf(L, stateArg), argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.e2e_run.mutants : [] }
+    return { step: P.step, key: P.key, run: P.run, work: `${WORK}/${P.run}`, repo: L.repo, source: beforeSource(L), stage: stageFilesOf(L, stateArg), argv: L.test, tests_hash: testsHashOf(L), T: switchedTests(L), pins: pinSets(L.units).pins, afters: afterFilesOf(L.units), mutants: P.step === 'mutants' ? L.mutant_plan.mutants : [] }
   })
 
   // 2) lock の外で、自分より前の番号の写しだけを消し（消せなくても止めない）、.git を除いた repo を新しい番号の写しへ写して流す。
@@ -729,7 +733,11 @@ function closeWave(L, info = {}) {
     for (const tid of arr(P.accepted_tasks)) {
       if (P.step === 'e2e' && tid === 'e2e') {
         L.e2e_run = null
+        dropPlan(L)
         L.e2e_tries = (L.e2e_tries || 0) + 1
+      } else if (P.step === 'power') {
+        dropPlan(L)
+        L.power_tries += 1
       } else if (P.step === 'repro' && L.repro_results[tid]) {
         delete L.repro_results[tid]
         L.repro_tries[tid] = (L.repro_tries[tid] || 0) + 1
@@ -749,6 +757,10 @@ function closeWave(L, info = {}) {
           if (env) L.env_tries.e2e = (L.env_tries.e2e || 0) + 1
           addEvent(L, { stage: 'e2e', kind: 'verify_failed', text: '通しの実行が取ったまま提出されなかった' })
         }
+      } else if (P.step === 'power') {
+        L.power_tries += 1
+        if (env) L.env_tries.power = (L.env_tries.power || 0) + 1
+        addEvent(L, { stage: 'power', kind: 'verify_failed', text: '変異の案と測定の吟味が取ったまま提出されなかった' })
       } else if (P.step === 'repro' && reproStale(L, tid)) {
         L.repro_tries[tid] = (L.repro_tries[tid] || 0) + 1
         if (env) L.env_tries[tid] = (L.env_tries[tid] || 0) + 1
@@ -832,6 +844,7 @@ function cmdClaim(o) {
       const planned = arr((P.plan || {})[w.id]).filter((id) => {
         if (done.has(id)) return false
         if (P.step === 'e2e') return !L.e2e_run || L.e2e_run.key !== L.impl_key
+        if (P.step === 'power') return powerPending(L)
         if (P.step === 'repro') return reproStale(L, id)
         return false
       })
@@ -871,8 +884,8 @@ function cmdQuery(o) {
     validate,
     inputs: (L) => {
       const P = L.pending
-      if (P && P.step === 'e2e') {
-        if (taskId !== 'e2e') throw fail(`e2e 段の task は e2e のみ: ${taskId}`)
+      if (P && (P.step === 'e2e' || P.step === 'power')) {
+        if (taskId !== P.step) throw fail(`${P.step} 段の task は ${P.step} のみ: ${taskId}`)
         syncTests(L, readDesigns(L, stateArg).tests)
         const T = switchedTests(L)
         // 固定のファイルを持つ単位の振る舞い不変の基準（#327。ledger の unitInvariants）。goal の契約が無ければ null を渡し、空の配列になる。
@@ -881,7 +894,7 @@ function cmdQuery(o) {
           ok: true,
           inputs: {
             repo: L.repo,
-            evidence_dir: evidenceDir,
+            ...(P.step === 'e2e' ? { evidence_dir: evidenceDir } : {}),
             design: designInputs(L),
             checks: L.checks_run,
             // 落ちた理由の要るファイルと、変異を当てる単位（#326）。
@@ -963,6 +976,8 @@ function cmdSubmit(o) {
       } else if (P.step === 'e2e') {
         syncTests(L, readDesigns(L, stateArg).tests)
         ps = submitE2e(L, result, { evidenceDir, checkEvidence, readLog: (rel) => H.readOwn(rel), readRepo: (rel) => readRepoText(L.repo, rel) })
+      } else if (P.step === 'power') {
+        ps = submitPower(L, result, { readRepo: (rel) => readRepoText(L.repo, rel) })
       } else if (P.step === 'repro') {
         ps = submitRepro(L, taskId, result, { evidenceDir, checkEvidence })
       } else {
@@ -975,6 +990,9 @@ function cmdSubmit(o) {
         if (P.step === 'e2e') {
           L.e2e_tries = (L.e2e_tries || 0) + 1
           tries = L.e2e_tries
+        } else if (P.step === 'power') {
+          L.power_tries += 1
+          tries = L.power_tries
         } else {
           L.repro_tries[taskId] = (L.repro_tries[taskId] || 0) + 1
           tries = L.repro_tries[taskId]
@@ -1040,6 +1058,8 @@ function applyResolution(H, L, { id, kind, text }) {
   const tid = id.slice('attempts:'.length)
   if (tid === 'e2e') {
     L.e2e_tries = 0
+  } else if (tid === 'power') {
+    L.power_tries = 0
   } else if (arr(L.repro_queue).some((f) => f.id === tid)) {
     L.repro_tries[tid] = 0
   } else {
@@ -1088,14 +1108,22 @@ function cmdHint(o) { return { ok: true, id: ledgerOf(o).addHint(need(o, 'text')
 function cmdStatus(o) { return statusOf(ledgerOf(o).load(validate)) }
 
 // 既にある台帳に、設計の前の症状の再現（#328）を頼む。goal の再現の基準を再現キューへ足し、mode を symptom にする。
+// 測定の定義が台帳に無ければ --measure で固定する。
 function cmdSymptom(o) {
   const stateArg = need(o, 'state')
+  const measure = readMeasure(o, stateArg)
   const H = ledgerOf(o)
   return H.withLock(() => {
     const L = H.load(validate)
+    const differs = measure.length > 0 && C.canon(measureSpecs(L.measure)) !== C.canon(measure)
     if (L.pending) {
+      if (L.mode === 'symptom' && differs) throw fail('未回収の呼び出し（pending）が開いている間は、台帳と違う --measure を受けない（呼び出しを回収し、next を complete まで回してから渡し直す）')
       if (L.mode === 'symptom') return { ok: true, mode: 'symptom', pending: L.pending.step }
       throw fail(`未回収の呼び出し（pending）が開いているため symptom を頼めない（mode が ${L.mode}）`)
+    }
+    if (measure.length) {
+      if (L.measure.length && differs) throw fail('--measure が台帳に固定した測定の定義と違う')
+      L.measure = measure
     }
     readFrom(L)
     syncState(L, stateArg)
@@ -1157,7 +1185,8 @@ function cmdStageBefore(o) {
   const H = ledgerOf(o)
   return H.withLock(() => {
     const { L, put } = openStageLedger(H, o, 'before')
-    if (L.test && C.canon(L.test) !== C.canon(test)) throw fail(`--test が台帳に固定した argv と違う（固定: ${JSON.stringify(L.test)}）`)
+    const pinned = testPinProblem(L, test)
+    if (pinned) throw fail(pinned)
     L.test = test
     // 確かめられなかった結果を使い回すと、原因を直しても記録できないままになる。実装の前なら写しも直した repo で取り直す。
     if (beforeUnconfirmed(L)) {
@@ -1171,6 +1200,46 @@ function cmdStageBefore(o) {
   })
 }
 
+// 段の実装の後の実行が読む、実装の設計と test の契約が揃っていること。テストの無い文書だけの設計では test の契約が無くてよい。
+function requireFullInputs(stateArg) {
+  const design = readContract(stateArg, KIND.DESIGN)
+  if (!design) throw fail('設計の契約（out/design/design.json）が無い（design を終えてから流す）')
+  const { problems } = assignTests(design.units, readContract(stateArg, KIND.TEST_DESIGN), readContract(stateArg, KIND.TEST_STATUS))
+  if (problems.length) throw fail(`テストの契約を設計の単位に結べない: ${problems.join(' / ')}`)
+}
+
+// 段の実装の後の実行（loom の `impl` の手 4 の full の手。references/design.md「段の実装の後の実行」）を頼む。続きは next・run-tests・run-checks・run-measure。
+function cmdStageFull(o) {
+  const stateArg = need(o, 'state')
+  const hand = handOf(o)
+  if (hand.stage !== 'impl') throw fail(`stage-full を流せない段: ${hand.stage}（実装の段 impl だけ）`)
+  const given = { checks: arr(o.check).map(parseCheckArgv), test: o.test === undefined ? null : parseArgv(o.test, '--test'), measure: readMeasure(o, stateArg) }
+  requireFullInputs(stateArg)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const { L, put } = openStageLedger(H, o, 'full')
+    readFrom(L, { hand })
+    syncGoalInfo(L, readContract(stateArg, KIND.GOAL))
+    const problem = setStageDefinitions(L, given)
+    if (problem) throw fail(problem)
+    syncState(L, stateArg)
+    dropUnpassed(L)
+    put()
+    return { ok: true, mode: 'full', ...hand }
+  })
+}
+
+// 段の手（before・full）の結果を記録する前の照合: 同じ手を complete まで流し、テストのファイルが test の契約と同じであること。
+function loadStageHand(H, stateArg, hand, mode) {
+  const L = H.load(validate)
+  if (L.mode !== mode || C.canon(L.stage_hand) !== C.canon(hand)) throw fail(`段の手が stage-${mode} の手と違う（台帳の手: ${L.stage_hand === null ? '無し' : JSON.stringify(L.stage_hand)}）`)
+  if (!L.stopped || L.stopped.stop !== 'complete') throw fail(`write-findings は stage-${mode} の後の next が stop: "complete" を返した後でだけ流す`)
+  syncState(L, stateArg)
+  const drift = testsDrift(L)
+  if (drift.length) throw fail(`テストのファイルが test の契約の指紋と違う: ${drift.join(', ')}`)
+  return L
+}
+
 // 段の before の結果を段の記録に書く。落ちたケースの行（VERIFY_BEFORE）を先に書く。確かめられない所が 1 つでもあれば、何も書かずに拒む。
 function writeBeforeFindings(o) {
   const stateArg = need(o, 'state')
@@ -1178,13 +1247,8 @@ function writeBeforeFindings(o) {
   requireStageTests(stateArg)
   const H = ledgerOf(o)
   return H.withLock(() => {
-    const L = H.load(validate)
-    if (L.mode !== 'before' || C.canon(L.before_hand) !== C.canon(hand)) throw fail(`段の手が stage-before の手と違う（台帳の手: ${L.before_hand === null ? '無し' : JSON.stringify(L.before_hand)}）`)
-    if (!L.stopped || L.stopped.stop !== 'complete') throw fail('write-findings は stage-before の後の next が stop: "complete" を返した後でだけ流す')
-    syncState(L, stateArg)
+    const L = loadStageHand(H, stateArg, hand, 'before')
     syncPreImpl(H, L)
-    const drift = testsDrift(L)
-    if (drift.length) throw fail(`テストのファイルが test の契約の指紋と違う: ${drift.join(', ')}`)
     const { problems, findings } = beforeFindings(L)
     if (problems.length) throw fail(`実装の前の実行を確かめられないので記録しない: ${problems.join(' / ')}`)
     const data = { schema: 1, run: hand.run, entry: hand.entry, round: hand.round, hand: 4, check: 'before', method: 'machine', findings }
@@ -1194,6 +1258,32 @@ function writeBeforeFindings(o) {
     S.writeContract(beforeFile(at), { schema: 1, ...at, rows: failedCaseRows(L) })
     S.writeContract(file, data)
     return { ok: true, stage: hand.stage, file, count: findings.length }
+  })
+}
+
+// 段の full の結果を段の記録に書く。確かめられない所が 1 つでもあれば、何も書かずに拒む。
+// loom は VERIFY_AFTER を照らして手を確定するので、指摘より先に書かない（間で落ちると、新しい照合の記録と前の指摘が組になる）。
+function writeFullFindings(o) {
+  const stateArg = need(o, 'state')
+  const { stage, ...at } = handOf(o)
+  requireFullInputs(stateArg)
+  const H = ledgerOf(o)
+  return H.withLock(() => {
+    const L = loadStageHand(H, stateArg, { stage, ...at }, 'full')
+    const B = L.boundary_test
+    const paths = [...new Set([...L.all_owned, ...testsHashOf(L).map((x) => x.path), ...(B ? [B.path] : [])])].sort()
+    const hashes = hashFiles(paths.map((p) => path.resolve(L.repo, p)))
+    const files = paths.map((p) => ({ path: p, hash: hashes[path.resolve(L.repo, p)] }))
+    if (B && files.find((f) => f.path === B.path).hash !== B.hash) throw fail(`依存と分離のテスト ${B.path} が implement の契約の指紋と違う（implement の next を complete まで回してから流し直す）`)
+    const goal = readContract(stateArg, KIND.GOAL)
+    const { problems, findings } = fullFindings(L, goal)
+    if (problems.length) throw fail(`実装の後の実行を確かめられないので記録しない: ${problems.join(' / ')}`)
+    const data = { schema: 1, ...at, hand: 4, check: 'full', method: 'machine', findings }
+    const file = findingsFile(data)
+    const S = openLedger(import.meta.url, stateArg, { stage })
+    S.writeContract(file, data)
+    S.writeContract(afterFile(at), { schema: 1, ...at, files, ...afterRecord(L, goal) })
+    return { ok: true, stage, file, count: findings.length }
   })
 }
 
@@ -1260,7 +1350,7 @@ function writeReproFindings(o) {
   })
 }
 
-const FINDINGS_WRITERS = { repro: writeReproFindings, before: writeBeforeFindings }
+const FINDINGS_WRITERS = { repro: writeReproFindings, before: writeBeforeFindings, full: writeFullFindings }
 function cmdWriteFindings(o) {
   const check = o.check === undefined ? 'repro' : o.check
   if (!Object.hasOwn(FINDINGS_WRITERS, check)) throw fail(`--check は ${Object.keys(FINDINGS_WRITERS).join(' か ')}: ${check}`)
@@ -1271,7 +1361,7 @@ const COMMANDS = {
   init: cmdInit, next: cmdNext, 'run-checks': cmdRunChecks, 'run-tests': cmdRunTests, 'run-measure': cmdRunMeasure, before: (o) => cmdSetMode(o, 'before'), full: (o) => cmdSetMode(o, 'full'), symptom: cmdSymptom, experiment: cmdExperiment,
   ingest: cmdIngest, claim: cmdClaim, query: cmdQuery, submit: cmdSubmit,
   repro: cmdRepro, answer: cmdAnswer, dismiss: cmdDismiss, config: cmdConfig, hint: cmdHint, status: cmdStatus,
-  'stage-repro': cmdStageRepro, 'stage-before': cmdStageBefore, 'write-findings': cmdWriteFindings,
+  'stage-repro': cmdStageRepro, 'stage-before': cmdStageBefore, 'stage-full': cmdStageFull, 'write-findings': cmdWriteFindings,
 }
 
 export function main(argv) {
