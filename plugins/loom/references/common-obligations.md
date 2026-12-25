@@ -21,7 +21,7 @@
 ## 書いてよい場所と契約の確定
 
 - 対象リポジトリや対象のファイルを変更しない。
-- 成果物は `stateDir` 配下の自分の担当する状態空間の契約ファイル（`out/*.json`）およびその補助ファイル（`.smt2` 等）のみに書き、必ず `formal-method-core validate-contract` で契約スキーマを検証してから確定する。ただし `inventory` は `check-inventory` が照らして書くので、自分で書かない。
+- 成果物は `stateDir` 配下の自分の担当する状態空間の契約ファイル（`out/*.json`）およびその補助ファイル（`.smt2` 等）のみに書き、必ず `formal-method-core validate-contract` で契約スキーマを検証してから確定する。ただし `inventory` は `check-inventory` が照らして書くので、自分で書かない。サブコマンドへ渡す下書きは `stateDir` の直下に置いてよい（`out/` は、後の段が確定した契約として読むので使わない）。
 - `$defs/<名前>` の形は、`formal-method-core schema-defs` の標準入力に `{"names":["<名前>"]}` を渡して引く（どのサブコマンドも、入力は標準入力の JSON 1 つ）。
 - 台帳（`ledger.json`）や判断ログ（`decisions.tsv`）を直接手で書き換えない（`formal-method-core` のみが更新する）。
 - 他の状態空間の契約ファイルを書き換えない（単一所有者の原則 INV-V2）。

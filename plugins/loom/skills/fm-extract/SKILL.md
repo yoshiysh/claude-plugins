@@ -48,7 +48,7 @@ disable-model-invocation: true
      - `state_space_bound_missing` には `facts` を付ける。大きさが分からないだけなら `state_space` は `unknown` にし、`unbounded` は有限化できないと分かるときだけ書く。`unbounded` にすると、範囲を限って検査できる性質まで止まる。`certificate` は、証明の素材が今は無くても、モデル化で作る見込みがあればその素材を書き（数量の上界のポテンシャルの候補は fm-model が探せる）、見込みが無いときだけ `none` にする。素材が無いことだけを理由に止めると、証明できる性質まで止まる。
    - **読めなかった箇所（`unread`）**: 依頼の範囲で読めなかった行を理由付きで記録する。
    - **前の run の性質**: `manifest.json` に `previous` があれば、前の `out/inventory.json` と読み比べ、同じ意味の性質には同じ id を使う。違う id にすると、残っている性質が抜けたと判定される。意味を弱めて同じ id を使わない。
-4. `formal-method-core check-inventory` に下書きを渡す。`ok: false` なら `defects` を全て直して流し直す。`ok: true` なら契約は確定している。下書きは `stateDir` の `out/` の外に JSON ファイルで置き、標準入力へ流してよい。
+4. `formal-method-core check-inventory` に下書きを渡す。`ok: false` なら `defects` を全て直して流し直す。`ok: true` なら契約は確定している。下書きをファイルに置くなら `stateDir` の直下に置き、標準入力へ流す。
 5. `formal-method-core check-verifiability` に `state_dir` を渡す。`defects` があれば直して手順 4 からやり直す。`properties` に `status: "dropped"` があれば、その性質を元の id と `formalizable: true` で戻す（前の run で `formalizable: false` だった性質は、そのままの値で戻す）。対象から無くなっていて戻せなければ、そのまま返す（結果は `停止` になり、抜けたことが依頼元に見える）。
 
 ## 禁止
