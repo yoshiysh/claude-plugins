@@ -206,14 +206,14 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 
 ### 判定の出どころ
 
-段の手の audit は、goal の項目ごとに `supported`・`gap` を判定し、別の確認役が `agree`・`disagree`・`unverifiable` を返す。新しい役は足さず、`write-findings` がこの判定を LLM の検査の記録の `goal` に写す（形は ledger の [api.md](../../ledger/references/api.md)）。
+段の手の audit は、goal の項目ごとに `supported`・`gap` を判定し、別の確認役が `agree`・`disagree`・`unverifiable` を返す。新しい役は足さず、`write-findings` がこの判定を LLM の検査の記録の `goal` に写す（形は ledger の [指摘の契約](../../ledger/references/api.md#指摘の契約)）。
 
-- 記録は判定した goal の版と、項目ごとの 1 行を持つ: `id`、`verdict`（`supported`・`gap`・`undecided`）、`confirm`（判定の無い `undecided` は null）、`reason`（判定の要約）、`findings`（`gap` に足した指摘の鍵。束ねた指摘は follow-up に書く代表の鍵）。
-- loom は `create`・`fix` の段の手 4 の `stage_hand` にだけ印 `goal_rows: true` を付ける。次の 4 つと `goal` の書き出しは、この印があるときだけ働く。印の無い手 2・`review`・mode の audit は変わらない。
-  - 案内: 項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。
-  - 案内: 対象の中身でなく作業の進め方を言う項目は `gap` とし、層 `goal` の指摘を足す（[分類の誤り](#分類の誤り)）。項目は正しいが対象に足りない欠けは、対象の層の指摘にする（層 `goal` にすると run が終わる）。この層の指摘は、位置が goal の本文だけでも「参照のみ」に落とさない。
-  - 支えの事実を挙げない `supported` は、対象の読みが変われば無効にする。
-  - 同じ枠の `reframe` は、`supported` かつ `agree` でない goal の判定と、goal の `undecided` を捨てる。1 件でも捨てたら、対象が変わったときの `refresh` と同じ後始末（開いた束・停止・問いを消し、周の開始を進める）をする。
+loom は `create`・`fix` の段の手 4 の `stage_hand` にだけ印 `goal_rows: true` を付ける。次の 4 つと `goal` の書き出しは、この印があるときだけ働く。印の無い手 2・`review`・mode の audit は変わらない。
+
+- 案内: 項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。
+- 案内: 対象の中身でなく作業の進め方を言う項目は `gap` とし、層 `goal` の指摘を足す（[分類の誤り](#分類の誤り)）。項目は正しいが対象に足りない欠けは、対象の層の指摘にする（層 `goal` にすると run が終わる）。層 `goal` の指摘は、位置が goal の本文だけでも「参照のみ」に落とさない。
+- 支えの事実を挙げない `supported` は、対象の読みが変われば無効にする。
+- 同じ枠の `reframe` は、`supported` かつ `agree` でない goal の判定と、goal の `undecided` を捨てる。1 件でも捨てたら、対象が変わったときの `refresh` と同じ後始末（開いた束・停止・問いを消し、周の開始を進める）をする。
 
 loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を、上から順に当てて読む。
 
@@ -244,7 +244,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
   1. audit の `reframe` から `write-findings` まで。
   2. 段に再現の手があれば、同じ `repro_key` で verify の `stage-repro` から `write-findings` まで。
   3. `goal_coverage` の `record-hand`。
-- 流し直した `write-findings` も、根拠の無い開き直しの拒否（R4）を LLM の手の版で当てる。版は、同じ手の開始の行のうち `subkind:` が `llm:` で始まるものから取る（後から始まった `goal_coverage` や再現の手の行を使わない）。
+- 流し直した `write-findings` も、根拠の無い開き直しの拒否（R4）を LLM の手の版で当てる。後から始まった `goal_coverage` や再現の手の版は使わない。版の取り方の正本は audit の [段の手（P2c）](../../audit/references/design.md#段の手p2c)の「開き直しの規則 R4」。
 - 検査の版は、照らした入りと周の項目ごとの状態と goal の版から作る。
 
 ### 開き直す層
