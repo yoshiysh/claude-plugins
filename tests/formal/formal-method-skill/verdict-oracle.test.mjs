@@ -16,14 +16,24 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ORACLE = join(HERE, '..', 'formal-method-spec');
 
-// 判定の関数だけを照らすので、aggregate には検査が 0 件の計画（記録の欠けが無い）を渡す。
+// 判定の関数だけを照らすので、aggregate には検査が 0 件の計画（記録の欠けが無い）と、渡す性質だけを持つ妨げの無い inventory を渡す。
 const stateDir = mkdtempSync(join(tmpdir(), 'fm-verdict-oracle-'));
 after(() => rmSync(stateDir, { recursive: true, force: true }));
 mkdirSync(join(stateDir, 'out'));
-writeFileSync(join(stateDir, 'out', 'plan.json'), JSON.stringify({
-  meta: { schema_version: '1', contract_kind: 'plan', run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' },
-  payload: { selection: [], checks: [], sanity: [], mutations: [] },
+const putContract = (kind, payload) => writeFileSync(join(stateDir, 'out', `${kind}.json`), JSON.stringify({
+  meta: { schema_version: '1', contract_kind: kind, run_id: 'run-oracle', input_digests: [], created_at: '2026-12-24T00:00:00Z' },
+  payload,
 }));
+putContract('plan', { selection: [], checks: [], sanity: [], mutations: [] });
+putContract('manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
+const aggregate = (input) => {
+  putContract('inventory', {
+    elements: [], external_dependencies: [], scanned: [],
+    properties: input.properties.map((p) => ({ id: p.id, source_ids: [], formalizable: p.facts.formalizable, nonformal_reason: null })),
+    verifiability: input.properties.map((p) => ({ property_id: p.id, gaps: [] })),
+  });
+  return callCore('aggregate', input);
+};
 
 // Rust 正本（formal-method-core の check-det / aggregate）への薄いアダプタ
 const loadVerdict = async () => ({
@@ -39,7 +49,7 @@ const loadVerdict = async () => ({
     return v;
   },
   aggregateProperty(facts) {
-    const out = callCore('aggregate', {
+    const out = aggregate({
       state_dir: stateDir,
       properties: [{ id: 'p1', facts }],
       confirmations_unresolved: false,
@@ -53,7 +63,7 @@ const loadVerdict = async () => ({
     return out.properties[0].verdict;
   },
   decideStatus(global) {
-    const out = callCore('aggregate', {
+    const out = aggregate({
       state_dir: stateDir,
       properties: global.required_verdicts.map((vs, i) => ({
         id: `p${i}`,

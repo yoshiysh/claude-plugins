@@ -9,6 +9,7 @@ use crate::request::{
 };
 use crate::storage::{StateLock, StorageError, sha256_bytes};
 use crate::types;
+use crate::verifiability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -717,6 +718,7 @@ struct IntakeInput {
     workspace: String,
     request: Value,
     document_rules_path: Option<String>,
+    previous_state_dir: Option<String>,
     created_at: String,
 }
 
@@ -813,6 +815,12 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
         sha256_bytes(b"")
     };
 
+    let previous = parsed
+        .previous_state_dir
+        .as_deref()
+        .map(|dir| verifiability::previous_run(Path::new(dir), Path::new(state_dir_str)))
+        .transpose()?;
+
     let normalized_req = normalize_request(req, &fixed_by_id);
     let schema_ver = crate::schema::version().to_string();
 
@@ -862,7 +870,7 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
         })
         .collect();
 
-    let manifest_contract = json!({
+    let mut manifest_contract = json!({
         "meta": {
             "schema_version": schema_ver,
             "contract_kind": "manifest",
@@ -879,6 +887,9 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
             "document_rules_digest": doc_rules_digest,
         },
     });
+    if let Some(p) = previous {
+        manifest_contract["payload"]["previous"] = p;
+    }
 
     let state_dir = PathBuf::from(state_dir_str);
     let lock = match StateLock::acquire(&state_dir) {
