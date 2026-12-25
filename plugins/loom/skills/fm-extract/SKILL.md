@@ -33,7 +33,7 @@ disable-model-invocation: true
 ## 手順
 
 1. `out/request.json` と `out/manifest.json` を読み、依頼の範囲（`scope` の `include` / `exclude`）を確認する。
-2. `formal-method-core schema-defs` に `{"names":["CheckInventoryInput"]}` を渡し、下書きの形を得る。欄の意味は返った `description` に従う。
+2. `formal-method-core schema-defs` に `{"names":["CheckInventoryInput","IntakeRequest"]}` を渡し、下書きの形を得る。欄の意味は返った `description` に従う。
 3. 対象ファイルの依頼された範囲を読み、以下を抽出して下書き（`draft`）にする。
    - **要素（`elements`）**: 要求・目標・状態・入力・出力・制約・出来事・結果を出所付きで列挙する。要求か説明か区別できない箇所は捨てずに要素として残す。
    - **性質（`properties`）**: 要素から検証すべき性質を作り、`source_ids` で 1 つ以上の要素に結び付ける。どの性質にも結ばれない要素を残さない。
