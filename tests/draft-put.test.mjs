@@ -153,6 +153,57 @@ test('仕様書の状態遷移図から put が tests/formal/<topic>/ に形式�
   assert.ok(existsSync(repoFile(ctx, 'docs/specifications/INDEX.md')))
 })
 
+// ---------------- 形式モデルの警告（#260） ----------------
+
+const specRun = (t, md) => drafted(t, { seed: { docs: [{ key: 'specifications/auth' }] }, texts: { 'specifications/auth': { md, meta: { tbd: [], trace: [] } } } })
+const MARKED = SPEC.replace('#### SP-AUTH-001 ログイン', '#### SP-AUTH-001 [不変条件] ログイン')
+for (const [name, md, want] of [
+  ['警告のある仕様書', `${SPEC.replace('    [*] --> 待機\n', '')}\n## 別の状態\n\n\`\`\`mermaid\nstateDiagram-v2\n    [*] --> 停止\n    停止 --> [*]\n\`\`\`\n`, ['diagram_skipped', 'initial_missing', 'invariant_unmarked']],
+  ['警告の無い仕様書', MARKED, []],
+]) {
+  test(`formal-model と put は同じ warnings を返し、put は止まらずに全て書き終える: ${name}`, (t) => {
+    const ctx = specRun(t, md)
+    assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
+    const f = run('formal-model', '--state', ctx.state)
+    assert.equal(f.code, 0, f.err)
+    const p = run('put', '--state', ctx.state)
+    assert.equal(p.code, 0, p.err)
+    for (const rel of ['docs/specifications/INDEX.md', ...['Auth.tla', 'Auth.cfg', 'README.md', 'check.test.mjs'].map((n) => `tests/formal/auth/${n}`)]) {
+      assert.ok(existsSync(repoFile(ctx, rel)), rel)
+      assert.ok(p.json.written.some((w) => w.path === rel), `written に無い: ${rel}`)
+    }
+    for (const [cmd, r] of [['formal-model', f], ['put', p]]) {
+      assert.equal(r.json.formal_models.length, 1, cmd)
+      assert.ok(Array.isArray(r.json.formal_models[0].warnings), `${cmd} の formal_models[] に warnings が無い`)
+      assert.deepEqual(r.json.formal_models[0].warnings.map((w) => w.code).sort(), want, cmd)
+    }
+    assert.deepEqual(p.json.formal_models[0].warnings, f.json.formal_models[0].warnings)
+    const readme = readFileSync(repoFile(ctx, 'tests/formal/auth/README.md'), 'utf8')
+    assert.equal(/^## 警告$/m.test(readme), want.length > 0)
+    for (const w of p.json.formal_models[0].warnings) assert.ok(readme.includes(w.text), w.code)
+  })
+}
+
+test('図の無い仕様書は、形式モデルも警告も返さずに put が通る', (t) => {
+  const ctx = specRun(t, SPEC.replace(/```mermaid[\s\S]*?```/, '状態は持たない。'))
+  assert.equal(run('mark-audited', '--state', ctx.state).code, 0)
+  for (const c of ['formal-model', 'put']) {
+    const r = run(c, '--state', ctx.state)
+    assert.equal(r.code, 0, r.err)
+    assert.deepEqual(r.json.formal_models, [], c)
+  }
+})
+
+test('仕様項目の見出しに [不変条件] の印を付けても、draft の検査の指摘と meta の誤りは増えない', (t) => {
+  const [plain, marked] = [SPEC, MARKED].map((md) => {
+    const r = run('check', '--state', specRun(t, md).state)
+    assert.equal(r.code, 0, r.err)
+    return { ids: r.json.findings.map((f) => f.id).sort(), meta: r.json.meta_problems }
+  })
+  assert.notEqual(MARKED, SPEC)
+  assert.deepEqual(marked, plain)
+})
+
 test('段の run（--stage prd）は要求文書を持つ単位だけを書き、仕様書は読むだけの入力にする', (t) => {
   const ctx = setup(t, {
     docs: [{ key: 'requirements/auth' }, { key: 'specifications/auth' }],

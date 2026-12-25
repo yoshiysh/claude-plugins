@@ -144,7 +144,9 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `testDesignAsDesign(testDesign) → object \| null` | テストの設計の契約を実装の設計の契約の形（`kind: 'code'`、`paths`・`depends_on` が空、`arch_file: null`）で返す |
 | `assignTests(units, testDesign, testStatus = null) → { status, problems }` | テストの設計と test の status を、実装の設計の `units` に path で結ぶ。`status` は実装の単位の id の test の status（`tests` が全て完了した単位だけ `tests_for` が `design_hash`）、`problems` は割り当ての食い違い。出どころが実装の設計の status はそのまま返す。`testStatus` が null なら割り当てだけを照らす。意味の正本は test の [references/design.md](../../test/references/design.md#テストの設計の契約) |
 | `coverIds(goal) → id[]` | 単位の `covers` に挙げられる id。基準と制約、どちらも無ければ目標の項。design の `cover_ids` と提出の照合、test の `design` の照合が使う |
-| `SPEC_ID` | 仕様の ID の形 `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-<数>` の正規表現の断片（文字列。捕獲の括弧を持たない）。`specIdsOf` と、loom の印（`[状態遷移]` 等）が必須の宣言行の読み取りが使う |
+| `SPEC_ID` | 仕様の ID の形 `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-<数>` の正規表現の断片（文字列。捕獲の括弧を持たない）。`specIdsOf` と `specDeclaration` が使う |
+| `TRACE_KINDS`・`specDeclaration(line) → { id, kind, heading } \| null` | 印の種類（`状態遷移`・`組み合わせ`・`不変条件`）と、印付きの宣言行の読み取り。行頭か箇条書き・見出しの記号の直後の ID に印が続く形だけを読む |
+| `markedSpecIdsOf(files, read?) → [{ id, kind, path, line, quote }]` | 印の付いた ID（同じ ID は印の付いた最初の行）。コードフェンスは解析せず、中の宣言行も数える。loom の design_trace と draft の `formal-model` が使う |
 | `specIdsOf(files, read?) → [{ id, path, line, quote }]` | 仕様のファイルから、ID の宣言行を順に読む（同じ ID は最初の 1 つ）。宣言は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（形は `SPEC_ID`）。本文の行頭の参照・表・コードフェンスの中は読まない。design と test の設計の照合が使う |
 | `isPrdPlan(plan) → boolean`・`NO_FLOW` | TRIAGE の plan が PRD の段のもの（`docs` が 1 つ以上あり、全て `requirements/`）か。真なら settle と draft は `FLOW`・`FLOW_STATUS` を読まず、要素の無い `NO_FLOW` を使う。仕様の段の plan がこの形にならないことは triage の `stageProblems` が縛る |
 | `caseId(case) → string` | テストの設計のケースの契約の ID `TC-<番号>-<hash>`。hash は `spec_ids`（重複を除いて並べる）・`condition`・`expect`・`property` を、空白を揃えて作る（小文字の 16 進 6 桁）。`before`・`covers`・番号・単位は入れない |

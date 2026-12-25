@@ -13,6 +13,7 @@ import { cli as designCli, defaultArch, defaultSpec, setup as setupDesign } from
 import * as loomCli from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
+import { formalModelOf } from '../plugins/loom/skills/draft/scripts/formal-model.mjs'
 
 const { TRACE_SCHEMA, designTraceFor, traceRequiredIds } = loomCli
 const RF1 = '同じ返金要求に対して外部の返金は高々 1 回'
@@ -68,6 +69,18 @@ function writeTrace(dir, rows) {
   writeFileSync(f, JSON.stringify({ schema: TRACE_SCHEMA, rows }))
   return f
 }
+
+test('formal-model が挙げる不変条件の ID は、design_trace が証拠を求める ID と一致する', (t) => {
+  const f = path.join(realpathSync('/tmp'), `loom-marks-${process.pid}.md`)
+  t.after(() => rmSync(f, { force: true }))
+  const items = ['- SP-A-1 の概要', '#### SP-A-1 [不変条件] 二重にしない', '```', '#### SP-A-2 [不変条件] 例', '```', '#### SP-A-3 [状態遷移] 移る', '#### SP-A-4 題 [不変条件]', '- SP-A-5 [不変条件] 残高']
+  const markdown = ['# 仕様', '## 状態', '```mermaid', 'stateDiagram-v2', '[*] --> A', 'A --> [*]', '```', '## 機能仕様', ...items, ''].join('\n')
+  writeFileSync(f, markdown)
+  const required = traceRequiredIds([f]).filter((x) => x.kind === '不変条件').map((x) => x.id)
+  assert.deepEqual(required, ['SP-A-1', 'SP-A-2', 'SP-A-5'])
+  const readme = formalModelOf({ key: 'specifications/a', topic: 'a', markdown }).files['README.md']
+  assert.deepEqual([...new Set(readme.match(/SP-A-\d/g))], required)
+})
 
 const hashOf = (r, id) => r.design().units.find((u) => u.id === id).design_hash
 
