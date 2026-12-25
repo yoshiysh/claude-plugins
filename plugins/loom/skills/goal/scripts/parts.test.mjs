@@ -539,3 +539,9 @@ test('PART_ROLES（goal-core.mjs）の鍵と REQUEST_ROLES（ledger の api.mjs�
   assert.deepEqual(Object.keys(PART_ROLES).sort(), [...REQUEST_ROLES].sort())
   assert.deepEqual([...REQUEST_ROLES].sort(), ['background', 'constraint', 'instruction', 'outcome'])
 })
+
+test('SKILL.md の役割の表の名前と意味は PART_ROLES と同じ文', () => {
+  const skill = readFileSync(path.join(import.meta.dirname, '..', 'SKILL.md'), 'utf8')
+  const rows = [...skill.matchAll(/^\| `([a-z]+)`（([^）]+)） \| ([^|]+) \|/gm)].filter((m) => REQUEST_ROLES.includes(m[1]))
+  assert.deepEqual(rows.map(([, role, name, means]) => [role, { name, means }]), REQUEST_ROLES.map((role) => [role, PART_ROLES[role]]))
+})
