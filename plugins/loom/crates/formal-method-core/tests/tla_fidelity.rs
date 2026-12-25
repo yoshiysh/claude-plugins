@@ -108,7 +108,7 @@ fn judge(end: &Value, item_result: &str, findings: &Value) -> (Value, Value) {
     let agg = call(
         "aggregate",
         &json!({
-            "state_dir": common::state_with_empty_plan(),
+            "state_dir": common::state_with_checked_p1(),
             "properties": [{ "id": "p1", "facts": {
                 "check_verdicts": [det["checks"][0]["verdict"]], "formalizable": true,
                 "depends_on_question": false, "correspondence": true,

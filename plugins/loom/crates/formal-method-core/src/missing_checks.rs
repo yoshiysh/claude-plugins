@@ -3,7 +3,7 @@
 use crate::checks_det::UNRUN;
 use crate::contract::{contract_rel_path, validate_against_def};
 use crate::error::InputError;
-use crate::methods::selection_claims_certificate;
+use crate::methods::selection_claims_proof;
 use crate::run_checks::{
     EvaluatedCheck, Models, PlannedCheck, evaluate_plan, parse_record, read_json_file,
 };
@@ -34,7 +34,7 @@ const DETECTED: &str = "検出を確認";
 const UNDETECTED: &str = "検出せず";
 pub(crate) const DETECTION_UNCONFIRMED: &str = "検出能力未確認";
 
-/// 証明の素材を主張するモデルの性質。
+/// 無界の証明を主張するモデルの性質。
 struct Claim {
     /// どの inventory の性質の主張か。モデルに書かれていなければ `None`。
     properties: Option<BTreeSet<String>>,
@@ -50,10 +50,12 @@ pub(crate) struct PlanRecords {
     /// 有効な記録のある検査の判定。
     verdicts: BTreeMap<String, String>,
     claims: Vec<Claim>,
-    /// 計画の `selection` が、証明の素材による証明を選んだ性質。
+    /// 計画の `selection` が、無界の証明を選んだ性質。
     selected: BTreeSet<String>,
     /// 証明した検査が確かめた性質。
     proved: BTreeSet<String>,
+    /// 当たる検査が計画にある性質。
+    checked: BTreeSet<String>,
 }
 
 impl PlanRecords {
@@ -95,8 +97,12 @@ impl PlanRecords {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|s| selection_claims_certificate(s))
+            .filter(|s| selection_claims_proof(s))
             .filter_map(|s| s["property_id"].as_str().map(String::from))
+            .collect();
+        let checked = evaluated
+            .iter()
+            .flat_map(|c| models.covered_properties(&c.item))
             .collect();
         let planned: Vec<PlannedCheck> = evaluated.into_iter().map(|c| c.item).collect();
         let check_count = plan["payload"]["checks"].as_array().map_or(0, Vec::len);
@@ -108,6 +114,7 @@ impl PlanRecords {
             claims,
             selected,
             proved,
+            checked,
         }))
     }
 
@@ -147,6 +154,11 @@ impl PlanRecords {
             return vec![UNRUN.to_string()];
         }
         Vec::new()
+    }
+
+    /// `property_id` に当たる検査が計画にあるか。無ければ、渡された `成功` に裏づけが無い。
+    pub(crate) fn has_check_of(&self, property_id: &str) -> bool {
+        self.checked.contains(property_id)
     }
 
     /// どの性質の証明か分からない主張があるか。
@@ -234,7 +246,7 @@ fn claims_of(
                 failed
             }
         };
-        for p in properties.iter().filter(|p| p.claims_certificate) {
+        for p in properties.iter().filter(|p| p.claims_proof) {
             claims.push(Claim {
                 properties: p.inventory_property_ids.clone(),
                 gap: gap.clone(),
@@ -245,7 +257,8 @@ fn claims_of(
 }
 
 /// 検査の有効な記録の判定。
-/// 証明の素材を主張する性質の検査は、今の入力のものだけを有効とする。始められなかった記録は、証明に数えないのでそのまま読む。
+/// 無界の証明を主張する性質の検査と、`unsat` を期待しない検査は、今の規則で流してよい入力のものだけを有効とする。
+/// 始められなかった記録は、成功に数えないのでそのまま読む。
 fn recorded_verdict(
     state_dir: &Path,
     check: &EvaluatedCheck,
@@ -257,7 +270,8 @@ fn recorded_verdict(
     let Some(record) = record.filter(|r| r["payload"]["check_id"] == **id) else {
         return Ok(None);
     };
-    if models.checks_claim(&check.item) && record["payload"]["end"]["started"] != false {
+    let must_be_current = models.checks_claim(&check.item) || check.item.is_check_without_unsat();
+    if must_be_current && record["payload"]["end"]["started"] != false {
         return Ok(check.reusable_verdict(state_dir));
     }
     Ok(record["payload"]["verdict"].as_str().map(String::from))
