@@ -2,7 +2,9 @@
 //! 値を src に書き写さない。列挙の中の特定の値は `x-core.roles` の名前で引き、列挙の中の位置で引かない。
 
 use crate::error::InputError;
-use serde_json::Value;
+use crate::types;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -27,11 +29,7 @@ const ROLE_NAMES: [&str; 9] = [
 ];
 
 /// 実行体が出す固定の文（`x-core.texts` の鍵）。起動の時に全てを確かめる。
-const TEXT_NAMES: [&str; 3] = [
-    "unread_non_text",
-    "external_reference_template",
-    "worklog_schema",
-];
+const TEXT_NAMES: [&str; 2] = ["unread_non_text", "worklog_schema"];
 
 /// schema から取り出した値。
 #[derive(Debug)]
@@ -84,6 +82,45 @@ pub fn check_enum(name: &str, value: &str) -> Result<(), InputError> {
     }
     let message = format!("{value} は $defs/{name} の列挙の値でない");
     Err(InputError::new(message))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SchemaDefsInput {
+    names: Vec<String>,
+}
+
+/// `schema-defs` サブコマンド。指定した `$defs` と、`$ref` で辿れる先を全て返す。
+pub fn run_schema_defs(input: Value) -> Result<Value, InputError> {
+    let SchemaDefsInput { names: mut pending } = types::parse(input)?;
+    if pending.is_empty() {
+        return Err(InputError::new("names が空"));
+    }
+    let mut defs = Map::new();
+    while let Some(name) = pending.pop() {
+        if defs.contains_key(&name) {
+            continue;
+        }
+        let Some(def) = root()["$defs"].get(&name) else {
+            return Err(InputError::new(format!("$defs/{name} が無い")));
+        };
+        collect_refs(def, &mut pending);
+        defs.insert(name, def.clone());
+    }
+    Ok(json!({ "defs": defs }))
+}
+
+fn collect_refs(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(fields) => {
+            let target = fields.get("$ref").and_then(Value::as_str);
+            let name = target.and_then(|r| r.strip_prefix("#/$defs/"));
+            out.extend(name.map(String::from));
+            fields.values().for_each(|v| collect_refs(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_refs(v, out)),
+        _ => {}
+    }
 }
 
 fn checked() -> &'static Core {

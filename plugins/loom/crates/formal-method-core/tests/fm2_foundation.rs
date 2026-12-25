@@ -200,6 +200,51 @@ fn intake_rejects_invalid_requests_sp001_with_exact_codes() {
     }
 }
 
+/// workspace からの path を書いた依頼へ、対象がファイルでもディレクトリでも、書くべき path を示す。
+#[test]
+fn intake_shows_the_path_to_write_for_a_workspace_path() {
+    let ws = TempDir::new("fm2-ws-path");
+    let state = TempDir::new("fm2-state-path");
+    fs::create_dir(ws.path().join("docs")).unwrap();
+    fs::write(ws.path().join("docs/spec.md"), "hello\n").unwrap();
+    std::os::unix::fs::symlink("docs/spec.md", ws.path().join("link.md")).unwrap();
+    let in_source = |location: &str, wrong: &str| {
+        let mut request = sample_request(location);
+        request["goals"][0]["source"] =
+            json!({ "target_id": "t1", "file": wrong, "span": "L1-L1" });
+        request
+    };
+    let in_scope = |location: &str, wrong: &str| {
+        let mut request = sample_request(location);
+        request["scope"] = json!({ "exclude": [],
+            "include": [{ "kind": "location", "target_id": "t1", "file": wrong }] });
+        request
+    };
+    // 列は（対象の location、書いた path、示すか）。最後の 2 つは対象に無いファイルを指す
+    for (location, wrong, shown) in [
+        ("docs/spec.md", "docs/spec.md", true),
+        ("docs", "docs/spec.md", true),
+        ("link.md", "docs/spec.md", true),
+        ("docs", "docs/none.md", false),
+        ("docs/spec.md", "none.md", false),
+    ] {
+        for request in [in_source(location, wrong), in_scope(location, wrong)] {
+            let out = call(
+                "intake",
+                &json!({ "state_dir": state.path(), "run_id": "run-path", "workspace": ws.path(),
+                "request": &request, "created_at": TS }),
+            );
+            assert_eq!(out["ok"], json!(false), "{out}");
+            let problems = out["problems"].as_array().unwrap();
+            assert_eq!(problems.len(), 1, "{out}");
+            assert_eq!(problems[0]["request_code"], json!("pointer_unresolved"));
+            // 正しい path は誤った path の一部なので、誤った方を除いてから探す
+            let rest = problems[0].to_string().replace(wrong, "");
+            assert_eq!(rest.contains("spec.md"), shown, "{request}: {out}");
+        }
+    }
+}
+
 #[test]
 fn intake_ac13_unwritable_state_dir_returns_canonical_stop_result() {
     let ws = TempDir::new("fm2-ws-ac13");

@@ -161,9 +161,8 @@ pub struct ReviewItem {
     pub result: String,
 }
 
-/// 出所を持つ inventory の要素（mapping-rows・omission-candidates の入力と出力）。
+/// 出所を持つ inventory の要素（mapping-rows・omission-candidates の入力と出力）。inventory のまま渡せるよう、ほかの欄は読み飛ばす。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SourcedElement {
     pub id: String,
     pub source: SourceRef,
@@ -377,8 +376,8 @@ pub struct MappingRowsInput {
     pub elements: Vec<SourcedElement>,
 }
 
+/// inventory の性質。inventory のまま渡せるよう、ほかの欄は読み飛ばす。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MappingProperty {
     pub id: String,
     pub source_ids: Vec<String>,
@@ -402,61 +401,16 @@ pub struct MappingRow {
     pub reason: Option<String>,
 }
 
-// ---- extract-skeleton（SP-264-026） ----
+// ---- check-inventory ----
 
-/// `$defs/ExtractSkeletonInput`。
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExtractSkeletonInput {
-    pub target_id: String,
-    pub files: Vec<TargetFile>,
-    pub scope: Vec<ScopeEntry>,
-    pub references: Vec<ExternalReference>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TargetFile {
-    pub path: String,
-    pub text: bool,
-    pub lines: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScopeEntry {
-    pub file: String,
-    pub spans: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExternalReference {
-    pub id: String,
-    pub file: String,
-    pub line: u64,
-}
-
-/// `$defs/ExtractSkeletonOutput`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExtractSkeletonOutput {
-    pub scanned: Vec<Scanned>,
-    pub external_dependencies: Vec<ExternalDependency>,
-}
-
+/// `$defs/Scanned`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Scanned {
+    pub target_id: String,
     pub file: String,
     pub span: Option<String>,
     pub status: String,
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ExternalDependency {
-    pub id: String,
-    pub text: String,
-    pub source: SourceRef,
 }
 
 // ---- omission-candidates（SP-264-027） ----

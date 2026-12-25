@@ -4,8 +4,8 @@
 //! location の行は同じ対象・同じファイルで span が重なるか span が無いもの。他の行は触れない。
 
 use crate::error::InputError;
-use crate::extract_skeleton::parse_span;
 use crate::order::cmp_ids;
+use crate::request::parse_span;
 use crate::types::{
     self, OmissionCandidatesInput, OmissionCandidatesOutput, Pointer, SourceRef, SourcedElement,
 };
@@ -46,7 +46,7 @@ fn error(message: String) -> InputError {
 }
 
 /// どれかの行が要素に触れるか。
-fn touched(rows: &[&Pointer], src: &SourceRef, span: (u64, u64)) -> Result<bool, InputError> {
+fn touched(rows: &[&Pointer], src: &SourceRef, span: (usize, usize)) -> Result<bool, InputError> {
     for row in rows {
         if touches(row, src, span)? {
             return Ok(true);
@@ -55,7 +55,7 @@ fn touched(rows: &[&Pointer], src: &SourceRef, span: (u64, u64)) -> Result<bool,
     Ok(false)
 }
 
-fn touches(row: &Pointer, src: &SourceRef, span: (u64, u64)) -> Result<bool, InputError> {
+fn touches(row: &Pointer, src: &SourceRef, span: (usize, usize)) -> Result<bool, InputError> {
     match row.kind.as_str() {
         TARGET => Ok(row.id.as_deref() == Some(src.target_id.as_str())),
         LOCATION => {

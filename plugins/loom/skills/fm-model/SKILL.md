@@ -88,8 +88,8 @@ disable-model-invocation: true
 ## 手順
 
 1. `out/inventory.json`・`out/request.json`・`out/manifest.json` を読む（前段の作業記録は読まない）。`formal-method-core check-verifiability` の出力の `blocked` にある性質はモデルにせず、対応表に `対応なし` の行で残す（検証を妨げる構造が残るモデルの成功は、元の性質を確かめたことにならない）。
-2. 残りの形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、`check-model` が `obligation-property:<性質 id>` を返す。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ `properties[].formalism` を渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
-3. モデルごとに `formal-method-core mapping-rows` で対応表の骨組みを得る。
+2. 残りの形式化する性質ごとに `formal-method-core select-method` へ事実を渡して手法を引き、性質の `facts` と `formalism` に残す。無界の証明で示す性質（証明の素材を使う、またはパラメータに対する一般性・`inductive_property`）には、手法によらず `inventory_property_ids` を書く。無いと、どの性質の証明か決まらず、`check-model` が `obligation-property:<性質 id>` を返す。素材が無ければ `certificate` を `none` と書く（欄を落とすと `certificate-unreadable:<性質 id>` になる）。続けて `formal-method-core partition-models` へ性質ごとに `id`・`source_ids`・`formalizable`・`formalism` だけを渡し、対象 `model_id` と担当 `property_ids` を決定する（手法が違う性質は別のモデルになる。`bound-needs-certificate` の性質は `formalism` を渡さず、既定の `smt-lib` のモデルに入れる）。
+3. モデルごとに `formal-method-core mapping-rows` へ `out/inventory.json` の要素と、そのモデルが担当する性質をそのまま渡し、対応表の骨組みを得る。
 4. モデルの `formalism` に従い（`smt-lib` は SMT-LIB の query（ポテンシャルの候補では `check-model` が作る query）、`tla+` は `.tla` と `.cfg`、`isabelle-hol` は `.thy` と `ROOT`、`lean4` は `.lean` と `lean-toolchain`）、モデル本体・query ファイル・`properties[].clauses`・対応表の下書き（形式化できない性質は `形式検証でない確認`、対応を作れないものは `対応なし`、扱わないものは `範囲外` として残す）を作成する。`bound-needs-certificate` の性質は、上の「ポテンシャルの候補」に従って候補を探す。
 5. `formal-method-core check-model` で照合し、欠陥（`ok: false`）があれば修正して再照合する。
 6. `meta.input_digests` に参照した前段契約の指紋を載せ、`formal-method-core validate-contract` で `ContractModel` と `ContractMapping` の適合を検証してから `out/models/<model_id>.json` と `out/mapping.json` を確定する。
