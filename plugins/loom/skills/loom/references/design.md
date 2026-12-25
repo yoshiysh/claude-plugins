@@ -210,7 +210,7 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 
 - 記録は判定した goal の版と、項目ごとの 1 行を持つ: `id`、`verdict`（`supported`・`gap`・`undecided`）、`confirm`（判定の無い `undecided` は null）、`reason`（判定の要約）、`findings`（`gap` に足した指摘の鍵。束ねた指摘は follow-up に書く代表の鍵）。
 - loom は `create`・`fix` の段の手 4 の `stage_hand` にだけ印 `goal_rows: true` を付ける。次の 4 つと `goal` の書き出しは、この印があるときだけ働く。印の無い手 2・`review`・mode の audit は変わらない。
-  - 案内: 項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査（テストの実行を含む）は通っているので、実行の結果が見えないことだけを理由に判定を避けない。
+  - 案内: 項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。
   - 案内: 対象の中身でなく作業の進め方を言う項目は `gap` とし、層 `goal` の指摘を足す（[分類の誤り](#分類の誤り)）。この層の指摘は、位置が goal の本文だけでも「参照のみ」に落とさない。
   - 支えの事実を挙げない `supported` は、対象の読みが変われば無効にする。
   - 同じ枠の `reframe` は、`supported` かつ `agree` でない goal の判定と、goal の `undecided` を捨てる。1 件でも捨てたら、対象が変わったときの `refresh` と同じ後始末（開いた束・停止・問いを消し、周の開始を進める）をする。
@@ -244,6 +244,7 @@ loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を
   1. audit の `reframe` から `write-findings` まで。
   2. 段に再現の手があれば、同じ `repro_key` で verify の `stage-repro` から `write-findings` まで。
   3. `goal_coverage` の `record-hand`。
+- 流し直した `write-findings` も、根拠の無い開き直しの拒否（R4）を LLM の手の版で当てる。版は、同じ手の開始の行のうち `subkind:` が `llm:` で始まるものから取る（後から始まった `goal_coverage` や再現の手の行を使わない）。
 - 検査の版は、照らした入りと周の項目ごとの状態と goal の版から作る。
 
 ### 開き直す層
