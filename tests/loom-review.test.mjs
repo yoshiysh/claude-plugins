@@ -17,7 +17,7 @@ import { runRefundFm } from './helpers/refund-fm.mjs'
 import { putTestDesign } from './helpers/test-design.mjs'
 import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { passRepro } from './helpers/loom-test-stage.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { commitAll, fixtureRepo, git, put, runAudit, withPullRequests } from './helpers/loom-review.mjs'
 
 // ---------------- 黒板と CLI ----------------
@@ -55,7 +55,7 @@ function board(t, files = DOCS) {
   s.goal = put(s.dir, 'docs/goal.md', 'G1: 注文の返金が仕様どおりに動く。\n')
   return s
 }
-const init = (s, ...args) => loom(s, 'init', '--playbook', 'review', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...args)
+const init = (s, ...args) => loom(s, 'init', '--playbook', 'review', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), ...args)
 function fixGoal(s) {
   put(s.state, GOAL_REL, {
     schema: 1, text: '注文の返金が仕様どおりかを確かめる', version: 'gv1', criteria: [], constraints: [], decisions: [], unmet: [],
@@ -66,6 +66,7 @@ function fixGoal(s) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
 }
 // goal を固定し終えて expand-todo を待つ黒板。
 function goalFixed(s, ...args) {
@@ -306,7 +307,7 @@ const NEW = { test: 'tests/new.test.mjs', impl: 'src/new.mjs', design: 'design/n
 function created(t) {
   const s = board(t, { ...DOCS, [SOURCE_SPEC]: '- RF-1 [不変条件] 返金の合計は支払いの額を超えない\n', [NEW.design]: JSON.stringify({ schema: 'loom.design_trace/1', rows: [] }), ...Object.fromEntries([OLD.test, OLD.impl, NEW.test, NEW.impl].map((f) => [f, `// ${f}\n`])) })
   Object.assign(s, { designFile: put(s.dir, 'docs/design.md', '# 設計\n'), testFile: path.join(s.repo, OLD.test), implFile: path.join(s.repo, OLD.impl) })
-  ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', path.join(s.repo, SOURCE_SPEC),
+  ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--spec', path.join(s.repo, SOURCE_SPEC),
     ...layerArgs(s, Object.fromEntries(Object.entries(OLD).map(([k, v]) => [k, [v]])))))
   fixGoal(s)
   putTestDesign(s.state)
@@ -341,7 +342,7 @@ test('条件 5: 既にある黒板では、台帳の prd・spec と sources.spec
 
 test('条件 6: 既にある黒板で、対象の種類は今回の --layer-files を台帳の prd・spec より優先し、前の run のほかの層の登録では決めない', (t) => {
   const s = board(t, { ...DOCS, 'notes.txt': 'メモ\n' })
-  ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...layerArgs(s, { prd: [PRD], spec: [SPEC], design: ['notes.txt'] })))
+  ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), ...layerArgs(s, { prd: [PRD], spec: [SPEC], design: ['notes.txt'] })))
   fixGoal(s)
   ok(loom(s, 'expand-todo', ...CREATE_SKIPS))
   cancel(s)

@@ -10,7 +10,7 @@
 
 ## 通し
 
-1. `CLI init --state S --repo R --request Q --goal <goal> --playbook create [--cases <manifest>]` → goal を固める → `CLI expand-todo --state S [--skip <stage>:<理由> ...]`。以後は `CLI next --state S` が返す手に従う。`--skip prd` の run は、照らす先の保存済みの要求文書を `init` か `expand-todo` の `--layer-files '{"prd":["R/docs/requirements/<topic>.md"]}'` で渡す（無ければ `expand-todo` が拒む。`--artifact prd` で通しても、照らす先は空のまま）。
+1. `CLI init --state S --repo R --request Q --goal <goal> --parts <parts.json> --playbook create [--cases <manifest>]` → goal を固める → `CLI expand-todo --state S [--skip <stage>:<理由> ...]`。以後は `CLI next --state S` が返す手に従う。`--skip prd` の run は、照らす先の保存済みの要求文書を `init` か `expand-todo` の `--layer-files '{"prd":["R/docs/requirements/<topic>.md"]}'` で渡す（無ければ `expand-todo` が拒む。`--artifact prd` で通しても、照らす先は空のまま）。
 2. `next` が `stage: prd|spec`・`hand: 1` を返したら、下の「手 1」を流して `CLI record-hand --state S --stage <stage> --hand 1 --subkind design` で確定する（渡す対象は未決。[既知の制約](#既知の制約)）。
 3. 手 2・4（`method: machine|llm`）は `next` の返り値どおりに流す（LLM は `audit`。返り値の `audit` を `audit` の `--phase`・`--stage-hand`・`--lenses` に渡す）。手 2 は、手 1 の対象が無いと通せない（[既知の制約](#既知の制約)）。
 4. `hand: 3` を返したら、下の「手 3」を流し、この段で draft が書いた文書を全て挙げて `CLI record-hand --state S --stage <stage> --hand 3 --subkind generate --target-files '["R/docs/<kind>/<topic>.md"]' --layer-files '{"<stage>":["R/docs/<kind>/<topic>.md"]}'` で確定する（`<kind>` は `prd` なら `requirements`、`spec` なら `specifications`）。2 つとも必須。

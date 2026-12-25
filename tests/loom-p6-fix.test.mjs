@@ -11,7 +11,7 @@ import { LOOM_CHECKS, findingsFile, readFindings, readTodo } from '../plugins/lo
 import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { settlingRows } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 
 const run = (argv) => loomMain(argv)
 const putJson = (dir, name, data) => {
@@ -47,7 +47,7 @@ function setup(t, { criteria = [REPRO], initPlaybook = 'fix' } = {}) {
   writeFileSync(s.files.prd, '# PRD\n\n## PRD-1 twice\n\ntwice は x の 2 倍に 1 を足す。\n')
   writeFileSync(s.files.spec, '# Spec\n\n## SPEC-1 twice\n\ntwice(2) は 5 を返す。\n')
   const init = run([
-    'init', '--state', s.state, '--playbook', initPlaybook, '--repo', s.repo, '--request', s.request, '--goal', s.goal,
+    'init', '--state', s.state, '--playbook', initPlaybook, '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ prd: [s.files.prd], spec: [s.files.spec] }),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -61,6 +61,7 @@ function setup(t, { criteria = [REPRO], initPlaybook = 'fix' } = {}) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
   const exp = run(['expand-todo', '--state', s.state, ...(initPlaybook === 'fix' ? [] : ['--playbook', 'fix'])])
   assert.equal(exp.code, 0, JSON.stringify(exp))
   s.analyze = { design: path.join(s.state, 'out', 'analyze', 'design.json'), analysis: path.join(s.state, 'out', 'analyze', 'analysis.json') }
