@@ -33,6 +33,7 @@ loom の S1（Issue #276）の詳細設計。上位の判断は `docs/design/loo
 | `scripts/log.mjs` | 判断ログの追記・打ち消し・読み出しとポインタの照合 | いけない |
 | `scripts/runlog.mjs` | run の記録の核（共通の親・run ID・行・排他・未確定・生存期間・黒板の run の契約。下の「run の記録（P2）」） | いけない |
 | `scripts/items.mjs` | 未解決事項の行の中身の照合と、行から今の関係を導く純関数（下の「未解決事項の行」） | いけない |
+| `scripts/boundaries.mjs` | 設計の依存と分離を import の辺で照らす純関数と、対象の repo に残すテストの本文（design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約)） | いけない |
 | `scripts/board.mjs` | 黒板の導出の純関数（入りの番号・周の数・開いている指摘・並べ直しの回数・周の後に書くこと・鍵の整合。下の「段・層・todo・指摘（P1）」） | いけない |
 | `scripts/canon.mjs` | `<ledger-checks>` と `<wave-loop>` の正本（下の「写しの正本」） | いけない（api.mjs が `<ledger-checks>` の値を再 export する） |
 | `scripts/ledger-cli.mjs` | 人が読むだけの CLI（`status`・`log`）と兄弟の本文を出す `body`（下の「人が読む CLI」） | いけない |
@@ -149,6 +150,11 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `markedSpecIdsOf(files, read?) → [{ id, kind, path, line, quote }]` | 印の付いた ID（同じ ID は印の付いた最初の行）。コードフェンスは解析せず、中の宣言行も数える。loom の design_trace と draft の `formal-model` が使う |
 | `specIdsOf(files, read?) → [{ id, path, line, quote }]` | 仕様のファイルから、ID の宣言行を順に読む（同じ ID は最初の 1 つ）。宣言は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（形は `SPEC_ID`）。本文の行頭の参照・表・コードフェンスの中は読まない。design と test の設計の照合が使う |
 | `isPrdPlan(plan) → boolean`・`NO_FLOW` | TRIAGE の plan が PRD の段のもの（`docs` が 1 つ以上あり、全て `requirements/`）か。真なら settle と draft は `FLOW`・`FLOW_STATUS` を読まず、要素の無い `NO_FLOW` を使う。仕様の段の plan がこの形にならないことは triage の `stageProblems` が縛る |
+| `boundaryRulesOf(design) → { files, unchecked }` | 設計の契約の `units`・`boundaries` から、JS/TS のファイルごとの規則 `files`（path → `{ allow, pure }`。`allow` は import してよい単位のファイル）と、照らせない言語の path `unchecked` を導く。`code` の単位だけを読む |
+| `boundaryProblems(files, readText, { only?, except? }) → string[]` | `files` の規則に反する import と、無いファイルを、違反した相手の path か module の名前とともに返す。`readText(path)` は本文か null。`only` は照らす path、`except`（`[{ from, to }]`）は違反に数えない辺 |
+| `mergeBoundaryRules(prevText, rules, exists) → { files, unchecked }` | 前に作ったテストの本文から、今の設計に無く `exists(path)` が真のファイルの規則を引き継ぐ。`prevText` が null なら `rules` のまま。生成の印が無いか規則を読めなければ `LedgerError` |
+| `runTest(argv, cwd, timeout) → { code, end, out, stdout }` | repo のテストを shell なしの子プロセスで流す。`NODE_TEST_CONTEXT` は渡さない。`error` か signal で終われば `code` は null で、`end` が終わり方。verify と implement が使う |
+| `boundaryTestOf(rules, { path }) → string`・`BOUNDARY_MARK`・`isBoundaryTest(text) → boolean` | repo の `path` に置くテストの本文と、その先頭行の印、印があるかの判定。同じ規則からは同じ本文になる。照合の規則と限界の正本は design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約) |
 | `caseId(case) → string` | テストの設計のケースの契約の ID `TC-<番号>-<hash>`。hash は `spec_ids`（重複を除いて並べる）・`condition`・`expect`・`property` を、空白を揃えて作る（小文字の 16 進 6 桁）。`before`・`covers`・番号・単位は入れない |
 | `caseFormProblems(units) → string[]` | テストの設計の単位の `partitions`・`cases` の形、単位の中の参照、テストのファイルの置き方と `before` の組み合わせの問題を全て返す。`id` は入力の形（`TC-<番号>`）だけを受ける。test の `design` の照合が使う |
 | `caseCoverageProblems(units, { specIds, specTexts, goalTexts, designPath }) → [{ claim, path, quote }]` | 仕様の ID にケースがあること、単位の `covers` の id が今の仕様か goal に在ること、`range.quote` が出典にあること、範囲から要る値が揃うこと、数値の値を 2 つ以上持つ分け方に `range` があること、分け方の値をケースが覆うことの欠けを全て返す。`specTexts` は path から本文、`goalTexts` は goal の項の id から本文への Map。loom の `test_design` が使う。要る値の表は test の [references/design.md](../../test/references/design.md#分け方とケース) |
@@ -312,7 +318,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `PROBE_STATUS`・`RETRO_STATUS`・`LOCATE_STATUS`・`ISSUE_STATUS` | `out/<skill>/status.json` | `statusSchema({})`（固有の欄は各段で足す） |
 | `TEST_STATUS` | `out/test/status.json` | `TEST_STATUS_SCHEMA`（設計の出どころ `design_from` と、単位ごとの `design_hash`・`tests_for`・`tests_hash`。S6 で登録） |
 | `TEST_DESIGN` | `out/test/design.json` | `TEST_DESIGN_SCHEMA`（テストの設計。単位ごとの `tests`・`pins`・`repros`・`test_uses`・`covers`・値の分け方 `partitions`・ケース `cases`（`id` は `caseId` の形）・`design_hash` と、これまでの版のテストの path `past_tests`。添付（`attached: true`）を持ち、`units[].file` はその名前。形は test の [references/design.md](../../test/references/design.md#テストの設計の契約)） |
-| `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録） |
+| `IMPLEMENT_STATUS` | `out/implement/status.json` | `IMPLEMENT_STATUS_SCHEMA`（単位ごとの `design_hash`・`impl_for`・`impl_hash`。S6 で登録。`boundary_test` は書いて通した依存と分離のテストの `{ path, hash, unchecked }` か null） |
 | `VERIFY_STATUS` | `out/verify/status.json` | `VERIFY_STATUS_SCHEMA`（`mode`・`impl_key`・`checks`・`e2e`・`repro`。S7 で登録。実装の前の実行の `before` と変異の `mutants` を #326 で足し、`mode` に `before` を足す。形は verify の [references/design.md](../../verify/references/design.md#テストの検出力326) の「契約」。`before.pins` と実装の後の段 `after` を #327 で足す。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `EXPERIMENT_RESULTS` | `out/verify/experiments.json` | `EXPERIMENT_RESULTS_SCHEMA`（`results: [{ id, status: decided / undecided, option, observed, summary, evidence }]`。#330。verify が書き、design の `experiment` が読む） |
 | `AUDIT_STATUS` | `out/audit/status-<label>.json`（`label` は `^[a-z0-9_-]+$`） | `AUDIT_STATUS_SCHEMA`（audit 固有の欄を含む。S3 で登録。確定・検証不能の各指摘は任意の `principles`（`{ principle, changed }` の列）を持つ。#333） |
@@ -321,7 +327,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録。`added_findings` の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。probe は形だけを照らして写し、層の照らす先との照合は audit が取り込みで行う。P2c） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
 | `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
-| `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
+| `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。phase の `landings` と、`version` に入れない指紋 `landings_version` を S12 で足す。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。`boundaries` は design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約)。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `ISSUE` | `out/issue/issue.json` | `ISSUE_SCHEMA`（repo・目印・最後に complete まで同期した版・承認の指紋・鍵ごとの Issue の番号と本文の指紋（採った本文が描画と違えば null）と結び・並び・状態。S12 で登録。形は issue の [references/design.md](../../issue/references/design.md#契約ファイル) の「契約ファイル」） |
 | `ISSUE_DRAFT` | `out/issue/draft.json` | `ISSUE_DRAFT_SCHEMA`（承認を求める下書き。指紋・拠った版・鍵ごとの題・本文・操作と、親に結ぶか・並びで動かすか。S12 で登録） |
 | `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |

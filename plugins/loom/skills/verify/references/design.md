@@ -20,10 +20,10 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 
 ## 処理の流れ
 
-1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`after`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュから `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`after`・`mutants`・`repro` は自動で再実行対象になる（`after` は #327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
-2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を lock の外で `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` により **shell なし** で流す。実行前後に `impl_key` が変わった場合はログを上書きせず `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。再確認を通ったログだけを `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
+1. **実装指紋の同期**: `init`・`repro`、および `pending` が無いか scripts の段（`checks`・`before`・`after`・`mutants`）の待ちのときの `next` 冒頭で `KIND.DESIGN` を読み、全所有ファイルの現在ハッシュと、implement の契約の `boundary_test` の `hash`（あれば）から `impl_key` を算出する（設計契約が無い単独利用時は `null`）。`e2e` / `repro` の呼び出しが開いている間の `next` は同期せず同じ呼び出しを返し、再同期は `ingest` で閉じた後の `next` で行う。`impl_key` が前回実行時から変わると `checks`・`e2e`・`after`・`mutants`・`repro` は自動で再実行対象になる（`after` は #327。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の前の実行（`before`）は `impl_key` でなくテストの指紋で古さを決める（「[テストの検出力（#326）](#テストの検出力326)」）。
+2. **check の実行（`run-checks`）**: `--check` で固定された argv 配列（空でない文字列配列）を lock の外で `spawnSync(argv[0], argv.slice(1), { cwd: repo, timeout: CHECK_TIMEOUT_MS, maxBuffer: 64MB })` により **shell なし** で流す（環境変数 `NODE_TEST_CONTEXT` は渡さない）。implement の契約に `boundary_test` があれば、`full` の check の最後に `node --test <path>`（id `B1`）を足す（[依存と分離の制約](../../design/references/design.md#依存と分離の制約)）。実行前後に `impl_key` が変わった場合はログを上書きせず `pending` を破棄して記録を拒否する（次の `next` で新しい `impl_key` から再開できる）。再確認を通ったログだけを `H.writeOwn('checks/<id>.log', out)` に保存し、終了コード非 0 があれば `check_failed` イベントを残す。`checks` が落ちた場合は `e2e` へ進まず `complete`（`checks.passed: false`）として返し、上流の `retro` に渡す。
 3. **通しの実行（`e2e`）と後片付け後の証拠照合・repo 改変拒否**:
-   - `checks` が全通過（または `--check` 未指定）なら `step: 'e2e'` を返し、実行役（`runner`）が成果物を利用者と同じ経路で通し実行して `stateDir/verify/evidence/` に証拠を残し、作業用一時資源を後片付けして `submit` する。
+   - `checks` が全通過（または流す check が無い）なら `step: 'e2e'` を返し、実行役（`runner`）が成果物を利用者と同じ経路で通し実行して `stateDir/verify/evidence/` に証拠を残し、作業用一時資源を後片付けして `submit` する。
    - 波の開始時に `hashFiles` で全所有ファイルのハッシュを `P.before` に記録し、`submit` と `closeWave` で `outsideChanges(P.before, new Set())` により検証中の repo 改変を拒否する。
    - `outcome` が `passed` または `failed` のときは、`cleanup_done: true` と 1 件以上の証拠が必須で、CLI が各証拠パスを `evidence/` 配下の相対パスへ正規化して `H.readOwn(rel, { noFollow: true })` で**後片付け後も実在し空でない通常ファイルであること**を照合する。消えていれば受理しない。
    - 実行するものが無い成果物（文書だけ等）は `outcome: 'not_applicable'` として理由を添えて開示する。
@@ -41,7 +41,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 - 利用者は run の始めにテストの argv を 1 つだけ固定する。loom の `init --test '<JSON 配列>'` で受け、loom が verify の `init --test` に渡す。形は `--check` と同じ（空でない文字列の配列、shell なし）。scripts は argv に path も旗も足さず、変えるのは `cwd` だけ。
 - テストの argv が無い run では、この節の実行（実装の前の実行と変異）をせず、status の `unseen` に「テストの argv が無いので、テストの検出力を確かめていない」を載せる。
-- 実装の後は、テストの argv を check の最後（id `T1`）として `run-checks` で repo のまま流す。落ちたら今の `check_failed` の経路に乗り、新しい失敗の経路を作らない。
+- 実装の後は、テストの argv を利用者の check の最後（id `T1`）として `run-checks` で repo のまま流す。落ちたら今の `check_failed` の経路に乗り、新しい失敗の経路を作らない。
 - `stateDir` が repo の中にあると写しが自分を写すので、loom の `init --test`・`init --measure` が `openLedger(import.meta.url, stateDir, { outsideOf: repo })` で先に拒む（測定も repo を `numeric/base`・`numeric/after` へ写す）。verify は照らさず、単独で呼んで `stateDir` が repo の中なら `copyIn` の「置き場が `srcAbs` の中にあれば拒む」で `readable: false` になる（照らす所を増やさない）。
 
 **利用者が `--test` を渡すかを決めるための文。** verify の SKILL.md の `--test` の項に、流す回数と時間（式は下の「流す回数と上限」）と、`run-tests` ごとに repo を写すことを書く。loom の SKILL.md はその項を指す。

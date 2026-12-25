@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, readContract } from '../../ledger/scripts/api.mjs'
-import { cli, designFixture, setup, sha16, testStatusFixture, writeResult } from './test-harness.mjs'
+import { boundariesFor, cli, designFixture, setup, sha16, testStatusFixture, writeResult } from './test-harness.mjs'
 
 test('init: DESIGN 契約が無い、または code 単位の TEST_STATUS が未完了なら拒否する', (t) => {
   assert.equal(setup(t, { design: null }).r.code, 2)
@@ -325,7 +325,10 @@ async function reworkedRun(t, { kind = 'code', units = ['U1'] } = {}) {
   const designOf = (docsDir, hash) => {
     const d = designFixture(docsDir, { version: `design-${hash}` })
     d.units[0].design_hash = hash
-    if (doc) d.units = [{ ...d.units[0], kind: 'doc', paths: ['README.md'], tests: [] }]
+    if (doc) {
+      d.units = [{ ...d.units[0], kind: 'doc', paths: ['README.md'], tests: [] }]
+      d.boundaries = boundariesFor(d.units)
+    }
     return d
   }
   const s = setup(t, { design: (docsDir) => designOf(docsDir, 'h-u1-v1'), ...(doc ? { testStatus: null, repoFiles: {} } : {}) })

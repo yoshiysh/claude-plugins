@@ -39,7 +39,7 @@ const statusFor = (owner) => {
   if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
   if (owner === 'audit') return validAuditStatus()
   if (owner === 'test') return validStatus({ design_from: 'design', design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', tests_for: 'h1', tests_hash: [{ path: 'src/a.test.mjs', hash: 't1' }], rounds: 0 }] })
-  if (owner === 'implement') return validStatus({ design_version: 'd1', units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
+  if (owner === 'implement') return validStatus({ design_version: 'd1', boundary_test: null, units: [{ id: 'U1', design_hash: 'h1', impl_for: 'h1', impl_hash: [{ path: 'src/a.mjs', hash: 'i1' }], rounds: 0 }] })
   if (owner === 'verify') return validVerifyStatus()
   return validStatus()
 }
@@ -595,6 +595,61 @@ for (const [what, keys, value] of BAD_VERIFY_327) {
     assert.throws(() => readContract(state, KIND.VERIFY_STATUS), isLE)
   })
 }
+
+// ---------------- 依存と分離の制約（#261） ----------------
+// 設計の契約の boundaries と、implement の status の boundary_test。どちらも必須の欄。
+const REMOVE = { from: 'src/a.mjs', to: 'src/b.mjs' }
+const BOUNDARY_TEST = { path: 'tests/design-boundaries.test.mjs', hash: 'b1', unchecked: ['src/x.py'] }
+for (const [what, make] of [
+  ['pure と removes を持つ', (d) => ({ ...d, boundaries: { test: 'tests/b.test.mjs', pure: ['U1'], reason: '', removes: [REMOVE] } })],
+  ['test が空（JS/TS を持つ code の単位が無い）', (d) => ({ ...d, boundaries: { test: '', pure: [], reason: '純粋な単位が無い', removes: [] } })],
+]) {
+  test(`#261 ledger: 設計の契約の boundaries（${what}）は書けて同じ値で読める`, (t) => {
+    const { state, as } = setup(t)
+    const W = as('design')
+    const good = make(attachDesign(W))
+    W.writeContract('design.json', good)
+    assert.deepEqual(readContract(state, KIND.DESIGN), good)
+  })
+}
+for (const [what, keys, value] of [
+  ['boundaries の欠け', ['boundaries'], undefined],
+  ['boundaries が null', ['boundaries'], null],
+  ['test の欠け', ['boundaries', 'test'], undefined],
+  ['pure の欠け', ['boundaries', 'pure'], undefined],
+  ['pure が配列でない', ['boundaries', 'pure'], 'U1'],
+  ['reason の欠け', ['boundaries', 'reason'], undefined],
+  ['removes の欠け', ['boundaries', 'removes'], undefined],
+  ['removes の行の to の欠け', ['boundaries', 'removes'], [{ from: 'src/a.mjs' }]],
+]) {
+  test(`#261 ledger: 設計の契約のスキーマに合わない（${what}）と writeContract も readContract も拒む`, (t) => {
+    const { state, as } = setup(t)
+    const W = as('design')
+    const good = attachDesign(W)
+    W.writeContract('design.json', good)
+    const bad = mutate(clone(good), keys, value)
+    assert.throws(() => W.writeContract('design.json', bad), isLE)
+    assert.deepEqual(readContract(state, KIND.DESIGN), good, '拒んだ書き込みは前の file を変えない')
+    handWrite(state, 'design', 'design.json', bad)
+    assert.throws(() => readContract(state, KIND.DESIGN), isLE)
+  })
+}
+test('#261 ledger: implement の status の boundary_test は null か { path, hash, unchecked } で、欠けと崩れを拒む', (t) => {
+  const { state, as } = setup(t)
+  const W = as('implement')
+  for (const boundary_test of [null, BOUNDARY_TEST, { ...BOUNDARY_TEST, unchecked: [] }]) {
+    const good = { ...statusFor('implement'), boundary_test }
+    W.writeContract('status.json', good)
+    assert.deepEqual(readContract(state, KIND.IMPLEMENT_STATUS), good)
+  }
+  const good = { ...statusFor('implement'), boundary_test: BOUNDARY_TEST }
+  for (const [keys, value] of [[['boundary_test'], undefined], [['boundary_test', 'path'], undefined], [['boundary_test', 'hash'], undefined], [['boundary_test', 'unchecked'], undefined], [['boundary_test', 'unchecked'], 'src/x.py']]) {
+    const bad = mutate(good, keys, value)
+    assert.throws(() => W.writeContract('status.json', bad), isLE, keys.join('.'))
+    handWrite(state, 'implement', 'status.json', bad)
+    assert.throws(() => readContract(state, KIND.IMPLEMENT_STATUS), isLE, keys.join('.'))
+  }
+})
 
 // issue の契約（S12 の 3。issue の references/design.md「契約ファイル」）: 鍵・目印・指紋の形を外れたものを拒む。
 test('ISSUE・ISSUE_DRAFT のスキーマは鍵・目印・指紋・repo の形を照らす', async () => {

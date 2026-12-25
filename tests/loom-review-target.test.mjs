@@ -174,7 +174,7 @@ test('条件 6: 段の data に検査と配列の欄を足すと、check の側�
 
 test('#414 条件 7: check の手 4 の観点は対象の層を作る手の観点をつないだ束になり、観点の無い層だけなら空の束になる', async () => {
   const { deriveCheckSpec } = await load()
-  for (const [layers, ids] of [[['test', 'design'], ['model-fit', 'test-oracle']], [['prd'], []], [['impl'], []]]) {
+  for (const [layers, ids] of [[['test', 'design'], ['boundary-fit', 'model-fit', 'test-oracle']], [['prd'], []], [['impl'], []]]) {
     const { spec, checks, not_run: notRun } = deriveCheckSpec({ layers, stageSpecs: STAGE_SPECS, lacking: runAll })
     const { lenses, machine, trace } = spec.checks.hand4
     assert.deepEqual(lenses?.map((l) => l.id).sort(), ids, layers.join('・'))

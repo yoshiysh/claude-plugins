@@ -97,6 +97,7 @@ function designBase(docsDir, extra = {}) {
     ],
     contracts: [],
     copies: [],
+    boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
     landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1'] }],
     landings_version: 'landings-v1',
     ...extra,

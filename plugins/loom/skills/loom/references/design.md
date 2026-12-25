@@ -86,7 +86,7 @@
     |---|---|
     | `case_coverage`・`design_trace`・`analysis_evidence` | `record-hand` だけ（loom が由来の段ごとに計算する。`analysis_evidence` は、対象の `analysis` の層が黒板の `out/analyze/analysis.json` だけのときに流す） |
     | `test_ownership`・`impl_ownership`・`design_spec` | 他の段と同じく照らし、`record-hand --findings-file` に渡す |
-    | `impl_tests` | verify の `full` を使わず、`init` に渡した `--check`・`--test` の argv を呼び手が repo で直に流し、落ちたものを `--findings-file` に渡す（全て通れば `[]`）。`full` は設計の契約から結果の鍵を作るので、契約の無い黒板では古い結果を返し得る |
+    | `impl_tests` | verify の `full` を使わず、`init` に渡した `--check`・`--test` の argv を呼び手が repo で直に流し、implement の契約に `boundary_test` があれば `node --test <path>` も流し、落ちたものを `--findings-file` に渡す（全て通れば `[]`）。`full` は設計の契約から結果の鍵を作るので、契約の無い黒板では古い結果を返し得る |
     | `llm` | audit の `init`・`reframe` に `audit.phase`・`audit.stage_hand` を渡し、`audit.target` の各 path を `--target`、`audit.context` と `audit.context_files` の各 path を `--context`、`audit.lenses_file` を `--lenses` にする。`complete` の後に `write-findings` |
     | `repro` | 他の段と同じ（`stage-repro` から `write-findings --check repro` まで） |
 

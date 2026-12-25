@@ -1,5 +1,6 @@
 // 呼び出しの会計と担当の口の枠（ingest・claim・query・submit）、出来事、詰め合わせの線、書き込みの受け持ちの照合
 // （references/api.md「pure」「出来事の形」「呼び出しの枠」）。領域の判断（段の名前・担当の取り方・受理）は hook で受け、ここに持たない。
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -244,4 +245,14 @@ export function submit(S, argv, hooks, record = null) {
     S.save(L)
     return out
   })
+}
+
+// 固定した argv を cwd で shell なしで流す。error か signal があれば終了コードを持たず（code: null）、終わり方（error.code、無ければ signal）を返す。
+// NODE_TEST_CONTEXT は渡さない（継ぐと、入れ子の node --test が何も流さず 0 で終わる）。
+export function runTest(argv, cwd, timeout) {
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024 })
+  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}${r.signal ? `\nsignal: ${r.signal}` : ''}`
+  const end = r.error ? String(r.error.code || r.error.message) : r.signal
+  return end ? { code: null, end, out, stdout: r.stdout || '' } : { code: r.status, end: null, out, stdout: r.stdout || '' }
 }

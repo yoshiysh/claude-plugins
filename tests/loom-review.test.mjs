@@ -574,7 +574,7 @@ test('#414 条件 7: review の design_trace は実装の設計を読み、観�
 
   assert.deepEqual(Object.keys(h.audit).sort(), ['context', 'context_files', 'lenses_file', 'phase', 'stage_hand', 'target'])
   assert.equal(path.isAbsolute(h.audit.lenses_file), true)
-  assert.deepEqual(bundle(h).map((l) => l.id).sort(), ['model-fit', 'test-oracle'])
+  assert.deepEqual(bundle(h).map((l) => l.id).sort(), ['boundary-fit', 'model-fit', 'test-oracle'])
   const under = (dir) => readdirSync(path.join(s.repo, FM, dir)).map((f) => `${FM}/${dir}/${f}`)
   const evidence = [`${FM}/out/inventory.json`, `${FM}/out/mapping.json`, ...under('out/models'), ...under('q')]
   assert.deepEqual(h.audit.context_files, abs(s, ...evidence).sort())

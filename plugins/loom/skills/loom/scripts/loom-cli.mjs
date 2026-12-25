@@ -232,7 +232,8 @@ function callHints(H, L, d, snap, stateDir) {
   if (d.skill === 'audit') {
     const frame = AUDIT_FRAMES[d.phase]
     const lensRel = `lenses-${d.phase}.json`
-    H.writeOwn(lensRel, JSON.stringify({ lenses: [frame.lens] }, null, 1))
+    const lenses = [frame.lens, ...(frame.extra_lenses || [])]
+    H.writeOwn(lensRel, JSON.stringify({ lenses }, null, 1))
     const lensesFile = H.ownPath(lensRel)
     let targets = L.targets
     // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを、契約の指紋と照らしてから指す。
@@ -242,7 +243,7 @@ function callHints(H, L, d, snap, stateDir) {
     }
     const contexts = [...new Set([...L.inputs, ...(d.phase === 'design' && L.mode === 'update' ? L.targets : [])])].filter((p) => !targets.includes(p))
     const link = d.phase === 'design' && snap.design && snap.design.link_pattern ? snap.design.link_pattern : null
-    const curFrameSig = sha16(JSON.stringify({ phase: d.phase, targets, contexts, lens: frame.lens, link, goal: snap.goal && snap.goal.version }))
+    const curFrameSig = sha16(JSON.stringify({ phase: d.phase, targets, contexts, lenses, link, goal: snap.goal && snap.goal.version }))
     const samePhaseFrame = snap.auditPhase && snap.auditPhase.phase === d.phase && L.audit_frame_sigs && L.audit_frame_sigs[d.phase] === curFrameSig
     if (!L.audit_frame_sigs) L.audit_frame_sigs = {}
     L.audit_frame_sigs[d.phase] = curFrameSig
