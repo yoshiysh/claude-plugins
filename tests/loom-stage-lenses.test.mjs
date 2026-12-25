@@ -263,6 +263,14 @@ test('audit の CLI は loom の束と参照を受け、観点と参照を読む
   assert.equal(a.agents, b.agents)
 })
 
+test('#261: impl の手 2 の束に依存と分離の観点（boundary-fit）が入り、audit の読む役に届く', async (t) => {
+  const { s, design } = withDesign(t)
+  const h = toLlm(s, 'impl', 2, [design])
+  assert.deepEqual(readJson(h.audit.lenses_file).lenses.map((l) => l.id).sort(), ['boundary-fit', 'model-fit'])
+  assert.equal(auditCli('init', ...auditArgs(s, h)).code, 0)
+  assert.equal((await runAudit(s)).lenses.has('boundary-fit'), true)
+})
+
 test('impl の手 2 の束から手 4 の空の束へ reframe すると、前の観点は読む役に渡らない', async (t) => {
   const { s, design } = withDesign(t)
   const h2 = toLlm(s, 'impl', 2, [design])

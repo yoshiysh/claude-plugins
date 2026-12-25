@@ -413,8 +413,9 @@ const ARCH_SCHEMA = {
     contracts: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, subject: { type: 'string' }, producer: { type: 'string' }, consumers: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, producer_does: { type: 'string' }, handling: { type: 'array', items: { type: 'object', properties: { unit: { type: 'string' }, does: { type: 'string' } }, required: ['unit', 'does'] } } }, required: ['value', 'producer_does', 'handling'] } } }, required: ['id', 'subject', 'producer', 'consumers', 'rows'] } },
     copies: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, rule: { type: 'string' }, canonical: { type: 'string' }, copies: { type: 'array', items: { type: 'string' } }, check: { type: 'string' } }, required: ['id', 'rule', 'canonical', 'copies', 'check'] } },
     landings: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, purpose: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } }, units: { type: 'array', items: { type: 'string' } } }, required: ['id', 'purpose', 'depends_on', 'units'] } },
+    boundaries: { type: 'object', properties: { test: { type: 'string' }, pure: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' }, removes: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] } } }, required: ['test', 'pure', 'reason', 'removes'] },
   },
-  required: ['units', 'alternatives', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies', 'landings'],
+  required: ['units', 'alternatives', 'inputs_read', 'inputs_not_read', 'questions', 'contracts', 'copies', 'landings', 'boundaries'],
 }
 const SPEC_SCHEMA = {
   type: 'object',
@@ -486,6 +487,11 @@ const GUIDES = {
 - 全ての基準と制約に受け皿の単位を付ける。
 - 方式の対案（alternatives）: 単位が 2 つ以上のとき、単位の切り方（境界・型・署名・モジュール）が異なる 2 つの案を描いて選ぶ。options は A・B の 2 件で、各案に summary（1 文）、units（その案の単位の id）、split（切り方）、state_owner（各状態の持ち主が誰か）、ways（各作業のやり方が 1 つか）、caller_knows（呼び出し側が知るべきこと）を書く。chosen は選んだ案の id で、その案の units は今回提出する単位の id の集合と同じにする（却下した案の units は比べるための名前でよい）。lost_on は、選ばなかった案が負けた基準を state_owner（状態の持ち主が複数になる）・ways（同じ作業のやり方が複数になる）・caller_knows（呼び出し側が知るべきことが多い）から 1 つ以上選び、rejected_reason に却下の理由を 1 文以上書く。2 案は言い換えにしない（CLI が落とすのは summary か split が空白と行番号の接頭辞を除いて同じ場合だけで、言い換えは通る。読む人がその 2 案から選べるかで書く）。単位が 1 つ以下のときは options を空にし、chosen・lost_on・rejected_reason は空の文字列・空の配列にしてよい（分ける案が無いため）。
 - 単位ごとの不確かさ（uncertainty。query の inputs の uncertainty_levels から選ぶ）: 実装して初めて分かること（外の部品の振る舞い・性能・互換・前例の無い構造）が多い単位ほど高くする。最も低い段以外の単位は、何が分からないかを uncertain_about に 1 文で書く（最も低い段は空でよい。段の名前と意味は uncertainty_levels が正本）。implement はこの段が高い単位とその前提を先に実装する（依存の順は破らない）ので、確かめたいことが残る単位を後に回さないために付ける。全ての単位に同じ段を付けても害は無いが、順の手がかりにならない。
+- 判定・状態の遷移を持つ単位は、I/O を持つ単位から分ける。時計・乱数・環境の値・外の応答のような非決定な値は引数で受けさせ、共有の状態は持ち主の単位を 1 つにする。判定を I/O 無しで確かめられるようにするため。
+- boundaries: 単位の依存（depends_on）と分離を、実装の後も repo のテストで照らし続けるための宣言。CLI が JS/TS の import を照らす。
+  - pure: 結果が入力だけで決まり、I/O・時計・乱数・共有の可変状態を持たない code の単位の id。JS/TS のファイルを持つ単位だけを挙げる。1 つも無ければ空にし、無い理由を reason に書く（あれば reason は空でよい）。pure の単位は、JS/TS のファイルを持つ pure でない単位に依存させない。
+  - test: CLI が作るテストの置き場。repo からの相対の .mjs の path で、repo のテストの命令が拾う場所と名前にし、どの単位の paths・tests・test_uses にも挙げない。前の設計が作ったテストの path を書けば、その規則を引き継ぐ。前の規則と分けて残すなら別の path にする。JS/TS のファイルを持つ code の単位が無ければ空の文字列にする。
+  - removes: 既にあるファイルの import のうち、設計に反していて、この変更で外すもの。from は単位のファイル、to は届く先の単位のファイルか、node: を外した builtin の名前（単位の外のファイルを介すときも、途中のファイルでなく両端を書く）。外さない import は depends_on に足す。
 - input_paths の入力は全て、読んだなら逐語の引用（inputs_read）、読まないなら理由（inputs_not_read）を返す。引用は CLI が照らす。
 - 質問（questions）は、基準・制約・入力の answers（利用者か実験が答えた問いとその答え。question に問いの文面）で答えが出ていないものだけ。answers にある問いを出し直さない（利用者が直した答えを実験が上書きしないため。CLI は文面の一致で落とす）。各質問に kind を付ける。
   - kind: "value" は価値判断が要る問い（why_value_judgment に理由）。利用者に返る。目標・方針の層の問いは必ず value にする。value には推奨の 4 欄を必ず書く。has_recommendation: true なら recommendation は options の 1 つ（逐語）、evidence は入力・基準・制約の現物への参照（パスと項目 id）、risk は推奨を採るリスク（「不明」は不可）。入力にも基準にも根拠を示せない問い（好み・予算・方針の優先）は、もっともらしい推奨を作らず has_recommendation: false にして recommendation に「なぜ推奨できないか」の理由を書く（evidence は問いの出どころの参照、risk は分からなければ「不明」）。experiment には推奨の欄を書かない。
@@ -494,6 +500,7 @@ ${READ_ONLY}`,
   spec: `## あなたの役: 詳細設計の役（unit_designer、担当ごとに単位 1 つ）
 query の inputs の unit（方式設計が決めた受け持ちの単位）と architecture（方式設計の写し）を読み、受け持ちの単位の振る舞い・入出力・境界の条件を spec に書く（${MAX_SPEC_LINES} 行まで）。前の詳細設計（previous）と戻ってきた原因（causes）があれば、原因を除くように設計し直す。受け入れの条件（acceptance）は外から確かめられる文で 1 行 1 件。query の inputs の cases_in_test が true なら、ケースと分け方はテストの設計が持つので cases と partitions は空の配列にする（下の partitions と cases の項は当てない）。そうでなければ、code の単位なら、テストの担当が書くケース（cases: 条件と期待）を、条件ごとに漏れなく挙げる。ケースの期待値は実装から取らず、基準と spec から決める。受け持ちの外の単位は決め直さない。
 - behaviors: 振る舞いを 1 件ずつ挙げ、確かめる受け入れの位置（accepts。acceptance の 1 から数えた位置）と、受ける境界の行 id（rows。inputs の rows の X<n>-<行の位置>）を付ける。受け持ちの単位が作るか使う境界の行は、全てどれかの振る舞いで受ける。spec の文だけの振る舞いは受け入れから落ちるため。
+- 状態を持つ単位では、状態の数や大きさの上限・非決定な値の入口・不変条件を、behaviors か premises に書く。
 - partitions と cases: 件数の 0・1・上限ちょうど・上限 + 1、未設定、mode や引数の組を分け方（partitions）に挙げ、ケースの covers（<name>=<value>）で全ての値を覆う。ケースには確かめる受け入れの位置（accepts）を付ける。期待は、比べる対象を持つ観測できる文にする。
 - premises と unverified: 既存のファイルや外の部品の振る舞いを前提にするときは、入力の逐語の引用（premises: 主張・path・引用）で書く。確かめていない前提は、崩れたときの扱いと共に unverified に書く。「要らない」と判断した入力に頼る前提も同じ。
 - premises の path は、inputs の premise_paths の一覧の path をそのまま書く。CLI はこの一覧と文字列で照らすので、同じファイルでも別の path では落ちる。

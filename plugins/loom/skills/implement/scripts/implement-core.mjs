@@ -53,6 +53,8 @@ export function newLedger({ design, testStatus = null, repo, roles, config = {} 
     repo,
     design_version: design.version,
     arch_file: design.arch_file,
+    boundaries: design.boundaries,
+    boundary_test: null,
     units: {},
     all_owned: [],
     env_tries: {},
@@ -69,6 +71,7 @@ export function newLedger({ design, testStatus = null, repo, roles, config = {} 
 export function syncContracts(L, design, testStatus = null) {
   L.design_version = design.version
   L.arch_file = design.arch_file
+  L.boundaries = design.boundaries
   const testMap = new Map(arr(testStatus && testStatus.units).map((t) => [t.id, t]))
   const allOwned = new Set()
   const nextIds = new Set()
@@ -159,7 +162,7 @@ export const implPending = (L) => implOrder(unitList(L).filter((u) => u.design_h
 export const depsDone = (L, u) => arr(u && u.depends_on).every((d) => L.units[d] && L.units[d].impl_for === L.units[d].design_hash)
 export const implTodo = (L) => implPending(L).filter((u) => depsDone(L, u))
 
-export function submitWrite(L, unitId, rep, { after, testAfter, outside }) {
+export function submitWrite(L, unitId, rep, { after, testAfter, outside, boundary = [] }) {
   const u = L.units[unitId]
   if (!u) return [`存在しない単位: ${unitId}`]
   const sp = C.shapeProblems(rep, C.WRITE_SCHEMA)
@@ -175,6 +178,7 @@ export function submitWrite(L, unitId, rep, { after, testAfter, outside }) {
     }
   }
   if (arr(outside).length) p.push(`受け持ち外のファイルを変更した: ${outside.join(', ')}`)
+  p.push(...boundary.map((x) => `設計の依存と分離に反する（実装で直す。設計の依存の誤りなら design の rework で直す）: ${x}`))
   if (p.length) return p
 
   u.impl_for = u.design_hash
@@ -264,6 +268,7 @@ export function statusOf(L) {
     agents_total: L.agents.length,
     unseen,
     design_version: L.design_version,
+    boundary_test: L.stopped && L.stopped.stop === 'complete' ? L.boundary_test : null,
     units: us.map((u) => ({
       id: u.id,
       design_hash: u.design_hash,

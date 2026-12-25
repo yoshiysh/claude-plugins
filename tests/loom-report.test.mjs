@@ -53,7 +53,8 @@ const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
     id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [],
     covers: ['G1', 'C1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0,
   }],
-  contracts: [], copies: [], landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
+  contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
+  landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
 })
 const verifyContract = () => baseStatus({
   mode: 'full', impl_key: 'ik1', checks: { passed: true, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] },
@@ -393,7 +394,7 @@ test('complete: 頼まれたことの一覧が next の出力と status.json に
   })
   writeChild(s.state, 'audit', 'status-design.json', okAudit('design'))
   writeChild(s.state, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
-  writeChild(s.state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
+  writeChild(s.state, 'implement', 'status.json', baseStatus({ design_version: 'dv1', boundary_test: null, units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   writeChild(s.state, 'verify', 'status.json', verifyContract())
   writeChild(s.state, 'audit', 'status-impl.json', okAudit('impl'))
   const n = run(['next', '--state', s.state])

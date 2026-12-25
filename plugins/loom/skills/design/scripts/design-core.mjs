@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, coverIds, attemptsAdvice, adviceOf, canon, lineOf, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
+  LedgerError, MAX_ATTEMPTS, UNCERTAINTY, UNIT_MAX_BYTES, addEvent, assignTests, boundaryProblems, boundaryRulesOf, coverIds, attemptsAdvice, adviceOf, canon, isRel, lineOf, mergeBoundaryRules, noAdvice, reworkLimitAdvice, roleAdvice, packUnitsTo, unitFileProblems, workflowSource,
 } from '../../ledger/scripts/api.mjs'
 
 export const WORKFLOW_SOURCE = workflowSource('design-run.js', import.meta.url)
@@ -56,6 +56,7 @@ export function designHash(u, L) {
     unverified: arr(u.unverified),
     allowed_optional: arr(u.allowed_optional),
     contracts: contractsOf(L, u.id),
+    pure: arr(L.arch && L.arch.boundaries && L.arch.boundaries.pure).includes(u.id),
   })).slice(0, 16)
 }
 
@@ -117,6 +118,13 @@ function altsSection(L) {
     ...opts.map((o) => `| ${o.id} | ${o.id === alt.chosen ? '選んだ' : '却下'} | ${o.summary} | ${arr(o.units).join(', ')} | ${o.split} | ${o.state_owner} | ${o.ways} | ${o.caller_knows} |`),
     '', `却下の理由（負けた基準: ${arr(alt.lost_on).join('・')}）: ${alt.rejected_reason}`]
 }
+// 依存と分離の節。
+function boundariesSection({ test, pure, reason, removes }) {
+  return ['## 依存と分離', '', `- 照らすテスト（implement が作る）: ${test || 'なし（JS/TS のファイルを持つ code の単位が無い）'}`,
+    `- 純粋な単位（pure）: ${pure.join(', ') || 'なし'}${C.isStr(reason) ? `（${reason}）` : ''}`,
+    ...removes.map((x) => `- この変更で外す import: ${x.from} → ${x.to}`),
+    '- 照合済み: 純粋な単位は、JS/TS のファイルを持つ純粋でない単位に依存しない。repo に既にある JS/TS のファイルの import は、上の「外す import」を除いて単位の依存と純粋さに合う']
+}
 export function renderDesign(L) {
   if (!L.arch) return {}
   const us = unitList(L)
@@ -129,6 +137,7 @@ export function renderDesign(L) {
       '', '## phase（着地の束）', '', '| phase | 目的 | 依存する phase | 単位 |', '|---|---|---|---|',
       ...landingsOf(L).map((l) => `| ${l.id} | ${l.purpose} | ${l.depends_on.join(', ') || '-'} | ${l.units.join(', ')} |`),
       '', ...altsSection(L),
+      '', ...boundariesSection(L.arch.boundaries),
       '', '## 方式設計の照合が保証すること', '', ...C.ARCH_INVARIANTS.map((x) => `- ${x}`),
       '', '## 境界の約束（作る側の値 × 使う単位ごとの扱い）', ...(contracts.length ? contracts : ['', '- なし']),
       '', '## 写し（同じ規則を置く 2 つ以上のファイル）', '', ...(copies.length ? ['| id | 規則 | 正本 | 写し | 一致を照らすテスト |', '|---|---|---|---|---|', ...copies.map((c) => `| ${c.id} | ${c.rule} | ${c.canonical} | ${arr(c.copies).join('<br>')} | ${c.check} |`)] : ['- なし'])].join('\n') + '\n',
@@ -204,6 +213,43 @@ export function applyRework(L, { arch = false, units = [], causes = {} } = {}) {
 // コードが積む問い（差し戻しの上限）の推奨。続ける費用と残る欠陥の重さの比べは利用者の判断なので、推奨を作らない。
 const REWORK_LIMIT_ADVICE = reworkLimitAdvice('out/design/status.json')
 
+// boundaries の宣言の規則（references/design.md「依存と分離の制約」）。JS/TS のファイルを持つかと依存の閉包は、照合の規則（boundaryRulesOf）から読む。
+function boundariesProblems(rep) {
+  const units = arr(rep && rep.units).filter((u) => u && C.isStr(u.id)).map((u) => ({ id: u.id, kind: u.kind, paths: arr(u.paths).filter(C.isStr), depends_on: arr(u.depends_on), rest: [...arr(u.tests), ...arr(u.test_uses)] }))
+  const { test, pure, reason, removes } = rep.boundaries
+  const { files } = boundaryRulesOf({ units, boundaries: rep.boundaries })
+  const scripts = Object.keys(files)
+  const ownerOf = (f) => units.find((u) => u.paths.includes(f)).id
+  const p = []
+  if (new Set(pure).size !== pure.length) p.push('boundaries.pure に同じ単位が重複している')
+  for (const id of new Set(pure)) {
+    const mine = scripts.filter((f) => ownerOf(f) === id)
+    if (!mine.length) { p.push(`boundaries.pure の ${id} は、JS/TS のファイルを持つ code の単位でない`); continue }
+    for (const d of new Set(mine.flatMap((f) => files[f].allow).filter((f) => !files[f].pure).map(ownerOf))) p.push(`${id} は pure なのに、pure でない単位 ${d} に（推移的に）依存している`)
+  }
+  if (!pure.length && !C.isStr(reason)) p.push('boundaries.pure が空なのに reason（純粋な単位が無い理由）が空')
+  for (const x of removes) if (!C.isStr(x.from) || !C.isStr(x.to)) p.push(`boundaries.removes の from か to が空: ${JSON.stringify(x)}`)
+  if (!scripts.length) { if (test) p.push(`JS/TS のファイルを持つ code の単位が無いので、boundaries.test は空にする: ${test}`) }
+  else if (!isRel(test) || !test.endsWith('.mjs')) p.push(`boundaries.test が repo からの相対の .mjs の path でない: ${test || '（空）'}`)
+  else for (const u of units) if ([...u.paths, ...u.rest].includes(test)) p.push(`boundaries.test が ${u.id} の paths・tests・test_uses と重なる: ${test}`)
+  return p
+}
+
+// repo に既にあるファイルの import を、前に作ったテストから引き継いだ後の規則に照らす。
+function existingImportProblems(rep, { readText, isDir }) {
+  const { test, removes } = rep.boundaries
+  if (!test) return []
+  if (isDir(test)) return [`boundaries.test の path に既にディレクトリがある: ${test}`]
+  const exists = (f) => readText(f) !== null
+  let files
+  try { ({ files } = mergeBoundaryRules(readText(test), boundaryRulesOf(rep), exists)) } catch (e) {
+    if (!(e instanceof LedgerError)) throw e
+    return [`boundaries.test に別の path を選ぶ。${test}: ${e.message}`]
+  }
+  return boundaryProblems(files, readText, { only: Object.keys(files).filter(exists), except: removes })
+    .map((x) => `既にある import が設計に反する（残すなら depends_on か pure を直し、この変更で外すなら boundaries.removes に挙げる）: ${x}`)
+}
+
 // 方式設計の照合の入口: 単位とファイルの割り当ての共通の規則と、方式設計だけの規則を合わせる。
 export const archProblems = (rep, ctx) => C.checkArch(rep, ctx, unitFileProblems(rep && rep.units, { coverIds: ctx.coverIds, invariants: ctx.invariantIds, repros: ctx.reproIds }))
 
@@ -212,12 +258,14 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
   if (sp.length) return sp
   const p = [
     ...archProblems(rep, { coverIds, inputs, invariantIds, reproIds, uncertainty: [...UNCERTAINTY], testsGiven: !!testDesign }),
+    ...boundariesProblems(rep),
     ...assignTests(rep.units, testDesign).problems,
   ]
   if (p.length) return p
   for (const u of rep.units) {
     for (const f of [...u.paths, ...u.tests]) if (isDir(f)) p.push(`${u.id}: repo 上に既にディレクトリがある: ${f}`)
   }
+  p.push(...existingImportProblems(rep, { readText, isDir }))
   for (const r of rep.inputs_read) {
     const t = readText(r.path)
     if (t === null) { p.push(`入力が読めない: ${r.path}`); continue }
@@ -277,6 +325,7 @@ export function submitArch(L, rep, { coverIds, inputs, readText, isDir, invarian
     alternatives: rep.alternatives,
     contracts: rep.contracts,
     copies: rep.copies,
+    boundaries: { test: rep.boundaries.test, pure: rep.boundaries.pure, reason: rep.boundaries.reason, removes: rep.boundaries.removes.map(({ from, to }) => ({ from, to })) },
     landings: rep.landings,
     inputs_read: rep.inputs_read,
     inputs_not_read: rep.inputs_not_read,
@@ -439,7 +488,7 @@ export function designContractOf(L, files) {
   }))
   // phase の束ね方と不確かさは version に入れない（付け替えだけの変更で test・implement を古いと判じさせない）。
   const versioned = units.map(({ uncertainty, uncertain_about, ...rest }) => rest)
-  const version = sha(canon({ goal_version: L.goal.version, units: versioned, contracts, copies })).slice(0, 16)
+  const version = sha(canon({ goal_version: L.goal.version, units: versioned, contracts, copies, boundaries: L.arch.boundaries })).slice(0, 16)
   const landings = landingsOf(L)
   return {
     schema: 1,
@@ -451,6 +500,7 @@ export function designContractOf(L, files) {
     units,
     contracts,
     copies,
+    boundaries: L.arch.boundaries,
     landings,
     landings_version: sha(canon(landings)).slice(0, 16),
   }
@@ -487,6 +537,7 @@ export function ledgerProblems(L) {
       if (!Array.isArray(L.arch.contracts)) p.push('arch.contracts が配列でない')
       if (!Array.isArray(L.arch.copies)) p.push('arch.copies が配列でない')
       if (!Array.isArray(L.arch.landings)) p.push('arch.landings が配列でない')
+      if (!isObj(L.arch.boundaries) || !Array.isArray(L.arch.boundaries.pure)) p.push('arch.boundaries が object でないか pure が配列でない')
       if (!isObj(L.arch.alternatives) || !Array.isArray(L.arch.alternatives.options)) p.push('arch.alternatives が object でないか options が配列でない')
     }
   }

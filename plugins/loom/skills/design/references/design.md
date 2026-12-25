@@ -21,7 +21,7 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 ## 処理の流れ
 
 1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
-2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `archProblems(rep, ctx)`（テストの設計と共通の割り当ての規則 `unitFileProblems`（ledger）と、方式設計だけの規則 `checkArch`）→ repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。テストの設計の契約（`out/test/design.json`）が在れば、役の入力の `test_design` に渡し、ledger の `assignTests` で割り当ての食い違いを拒む。このときだけ `code` の単位の `tests` の件数を問わない（1 つのテストのファイルを複数の単位が揃って満たすことも、1 つの単位が多くのテストを満たすこともあり、分け方はテストの設計が先に決めているため。[test の詳細設計](../../test/references/design.md#テストの設計の契約)）。
+2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・phase（`landings`）・依存と分離の宣言（`boundaries`。[依存と分離の制約](#依存と分離の制約)）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `archProblems(rep, ctx)`（テストの設計と共通の割り当ての規則 `unitFileProblems`（ledger）と、方式設計だけの規則 `checkArch`）→ repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。テストの設計の契約（`out/test/design.json`）が在れば、役の入力の `test_design` に渡し、ledger の `assignTests` で割り当ての食い違いを拒む。このときだけ `code` の単位の `tests` の件数を問わない（1 つのテストのファイルを複数の単位が揃って満たすことも、1 つの単位が多くのテストを満たすこともあり、分け方はテストの設計が先に決めているため。[test の詳細設計](../../test/references/design.md#テストの設計の契約)）。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable, casesInTest })`（`casesInTest` は `--spec` を渡した run で真。ケースはテストの設計が持つので、`cases`・`partitions` が空でなければ拒む） → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
    - 完了の条件には、割り当てが今のテストの設計の契約と合うことも入る。提出の後に loom の並べ直しでテストの設計が変わることがあるので、`next` は `complete` を返す前に手順 2 と同じ `assignTests` で照らす。合わなければ、食い違いを理由（`arch_causes`）にして手順 5 の `--layer arch` と同じ差し戻しをし、続けて `arch` の波を返す（上限を超えれば `needs_input`）。`blocked` にしないのは、設計だけで直せるため。
@@ -229,6 +229,46 @@ ledger と、`invariants` に `INV-4` を含まない呼び出しには当てな
 - **置き場。** `submitArch` は `L.arch.alternatives` に入れ、`renderDesign` が `_architecture.md` の「方式の対案」の表に描く。`ledgerProblems` は台帳の形を確かめる。契約（`design.json`）には載せず、`design_hash` と `version` にも入れない。
 - **不確かさ。** arch の各単位は `uncertainty`（ledger の `UNCERTAINTY`: `high`・`medium`・`low`）を必ず持ち、`high`・`medium` は `uncertain_about`（何が分からないか）が空でない。`low` は空でよい。`unitFields`・`design_hash`・契約の `version` に入れない（付け替えでテストと実装を古いと判じさせない）。契約の単位の欄としては持つ（`DESIGN_SCHEMA`）。閉集合は design の core（`submitArch`）が `checkArch` の ctx に渡し、役へは CLI が query の入力 `uncertainty_levels` で渡す（役の指示に写さない）。
 - **起動数。** 増やさない。arch の波は architect の 1 行のまま（`alternatives.test.mjs`）。
+
+## 依存と分離の制約
+
+方式設計が決めた「単位の依存の向き」と「純粋な単位と I/O の分離」を、JS/TS の import の辺で照らす。照合の本体は ledger の `boundaries.mjs` の 1 か所で、対象の repo に残すテストにも同じ文を埋める（対象の repo は plugin を持たないため）。テストは `test` の役でなく implement のコードが作る。テストは設計より先に書かれるので役には書けず、規則は契約から決まるため。
+
+**宣言。** 方式設計の提出と `DESIGN` の契約は `boundaries: { test, pure, reason, removes }` を持つ。
+
+| 欄 | 中身 | 提出で拒むもの |
+|---|---|---|
+| `pure` | 結果が入力だけで決まり、I/O・時計・乱数・共有の可変状態を持たない `code` の単位の id | 重複、JS/TS のファイルを持つ `code` でない単位、JS/TS を持つ `pure` でない単位への推移的な依存 |
+| `reason` | `pure` が空の理由 | `pure` が空なのに空 |
+| `test` | 作るテストの path（repo からの相対の `.mjs`）。JS/TS を持つ `code` の単位が無ければ空 | 形の違い、単位の `paths`・`tests`・`test_uses` との重なり、同じ path のディレクトリか、loom が作ったと読めないファイル |
+| `removes` | この変更で外す既存の import `{ from, to }`。`from` は単位のファイル、`to` は届く先の単位のファイルか `node:` を外した module の名前 | 無し（対応する辺が無くてもよい。差し戻しの後は既に消えていることがある） |
+
+`pure` か否かは単位の `design_hash` に、`boundaries` の全体は契約の `version` に入る。
+
+**規則。** ファイルごとに `allow`（同じ単位と、推移的な依存先の単位の JS/TS のファイル）と `pure` を持つ。
+
+1. 単位のファイルから、`allow` に無い単位のファイルに届く import は違反。
+2. `pure` のファイルから、`pure` でない単位のファイルか、許していない node の builtin に届く import は違反。許す builtin は `boundaries.mjs` の `PURE_BUILTINS`。
+3. 規則を持つファイルが無ければ違反。
+
+どの単位も持たない repo のファイルは、その先まで辿る。単位のファイルの先は、そのファイルの側で照らすので辿らない。`import type`・`export type` は数えず、`import { type X }` は設定によって実行時に残るので数える。
+
+**引き継ぎ。** `test` の path に前の設計のテストがあれば、今の設計に無く repo に残るファイルの規則を残す。今の設計はそのファイルを依存に書けないので、今の全てのファイルからの import を許す（`pure` の規則は効く）。照らす規則は、下のどの時点でも引き継いだ後のもの。
+
+**照らす時点。**
+
+- 方式設計の提出: repo に既にあるファイルだけを照らし、`removes` の辺を除く。`depends_on` の漏れを、実装の前に見つける。
+- 実装の提出と完了、書いたテストの実行: [implement の詳細設計](../../implement/references/design.md#依存と分離の照合)。
+- 実装の後: verify の `full` が check として流す。以後は repo のテストとして残る。
+
+**限界。**
+
+- JS/TS だけ。ほかの言語の path は、テストが skip として毎回出す。
+- npm の package の中身、path の別名、文字列でない動的な import は見ない。
+- 時計・乱数・global（`fetch`・`process` など）と共有の状態は、字句では正しく判定できない。loom の観点 `boundary-fit` が設計を読んで見る。
+- テストは `node:test` で流れる。vitest や jest だけを流す repo では、流す命令を足す。
+- phase を別々の PR で着地させるとき、後の phase のファイルが無い間は規則 3 で落ちる。テストは最後の phase に入れる。
+- mode `plan` の Issue の本文には載らない。
 
 ## 仕様の ID を受け持つ（loom-playbook の変わるもの 17）
 

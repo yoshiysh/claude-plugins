@@ -153,7 +153,7 @@ const verifyStatus = () => baseStatus({
   repro: [], numeric: [], symptom: [], before: null, mutants: null, after: null,
 })
 const triageStatus = (extra) => baseStatus({ units: [], covers: [], plan_sha256: null, fixed_sha: [], entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0, ...extra })
-const implementStatus = () => baseStatus({ design_version: 'dv1', units: [] })
+const implementStatus = () => baseStatus({ design_version: 'dv1', boundary_test: null, units: [] })
 
 // ---------------- 手を進める ----------------
 
