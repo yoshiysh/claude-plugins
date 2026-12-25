@@ -20,6 +20,39 @@ export function reproHandled(followups, { stage, writer, data }, item) {
   return !!v && (arr(v.data.reproduced).includes(item.key) || arr(v.data.items).some((x) => x.key === item.key))
 }
 
+// この run に確かめる手段が無いことのある基準の種類。
+const UNPROVABLE_KINDS = new Set(['numeric', 'none'])
+const REJECTED = new Set(['not_reproduced', 'reopen_refused'])
+
+// 完了で照らす goal の項目の集合。
+export const goalItemsOf = (goal) => [...goal.goal.map((x) => ({ ...x, kind: 'goal' })), ...goal.criteria]
+
+// goal の項目ごとの状態（references/design.md「完了の照合」の表）。record は段の手 4 の LLM の検査の記録（無ければ null）、
+// followups は同じ段・入り・周・手 4 の follow-up の記録。detail は判定の理由か、照らせない理由。
+export function goalItemStates(goal, record, followups) {
+  const judged = record && record.data.goal
+  const rows = new Map(judged && judged.version === goal.version ? judged.items.map((i) => [i.id, i]) : [])
+  const missing = !judged ? 'LLM の検査の記録に goal の判定が無い' : judged.version !== goal.version ? `判定した goal の版 ${judged.version} が今の版 ${goal.version} と違う` : '判定の行が無い'
+  const noted = followups.flatMap((rec) => arr(rec.data.items).map((item) => ({ rec, item })))
+  const stateOf = (kind, row) => {
+    if (!row) return ['undetermined', missing]
+    const { verdict, confirm, findings } = row
+    if (verdict === 'supported' && confirm === 'agree') return ['met', row.reason]
+    if (verdict === 'gap' && confirm === 'agree') {
+      const waiting = noted.filter(({ rec, item }) => findings.includes(item.key) && item.class === 'awaiting_repro' && !reproHandled(followups, rec, item))
+      if (waiting.length) return ['undetermined', `再現を待つ指摘が残る（${waiting.map(({ item }) => item.key).join('・')}）`]
+      if (findings.length && findings.every((k) => noted.some(({ item }) => item.key === k && REJECTED.has(item.class)))) return ['undetermined', `欠けの指摘が全て反証された（${findings.join('・')}）`]
+      return ['unmet', row.reason]
+    }
+    if (UNPROVABLE_KINDS.has(kind) && (verdict === 'undecided' || confirm === 'unverifiable')) return ['unverified', row.reason]
+    return ['undetermined', `判定 ${verdict}・確認 ${confirm ?? '無し'}: ${row.reason}`]
+  }
+  return goalItemsOf(goal).map(({ id, kind, text }) => {
+    const [state, detail] = stateOf(kind, rows.get(id))
+    return { id, kind, text, state, detail }
+  })
+}
+
 // 事項・前提から needs を辿って届く前提（推移）。循環は ledger が拒むが、念のため訪れた id で止める。
 function premisesOf(t, start) {
   const byId = new Map([...t.items, ...t.premises].map((n) => [n.id, n]))

@@ -7,7 +7,7 @@ import path from 'node:path'
 import { canon, contentHash } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 
 // loom が対象と証拠から計算し、--findings-file を拒む検査。
-export const COMPUTED_CHECKS = Object.freeze(['analysis_design', 'analysis_evidence', 'case_coverage', 'design_trace', 'test_design'])
+export const COMPUTED_CHECKS = Object.freeze(['analysis_design', 'analysis_evidence', 'case_coverage', 'design_trace', 'goal_coverage', 'test_design'])
 export const isComputed = (check) => COMPUTED_CHECKS.includes(check)
 // 計算する検査に指摘を渡すテストの誤りを、黙って捨てずに落とす。
 export function noFindingsFor(check, findings) {

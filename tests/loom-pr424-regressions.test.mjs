@@ -12,6 +12,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { cli as auditCli, defaultFile, putFile as putAuditFile, setup as auditSetup } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { cli as goalCli, drive as goalDrive, fakeAgent as goalAgent } from '../plugins/loom/skills/goal/scripts/test-harness.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 import { isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const { KIND, LOOM_CHECKS, findingsFile, readContract, readFindings, readTodo } = api
@@ -111,7 +112,7 @@ const viaLoom = (h) => LOOM_CHECKS.includes(h.check)
 function completeHand(s, h, { findings = [], withRound = true } = {}) {
   if ((h.hand === 2 || h.hand === 4) && !viaLoom(h)) {
     writeStageFindings(s.state, h.method === 'llm' ? 'audit' : 'verify', h.stage, {
-      schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings,
+      schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings, ...goalRows(s.state, h),
     })
   }
   if (isComputed(h.check)) noFindingsFor(h.check, findings)
@@ -464,7 +465,7 @@ for (const c of N2_CASES) {
     assert.equal(n.run_id, h.run_id, '一時停止で run を終えない')
     // 対照: 書き手の置き場に記録を置くと、同じ run で先へ進む（門で止まり続けない）。
     writeStageFindings(s.state, c.owner, h.stage, {
-      schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [],
+      schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [], ...goalRows(s.state, h),
     })
     const after = next(s)
     assert.ok(after.action === 'hand' || after.stop === 'complete', JSON.stringify(after))

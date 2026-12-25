@@ -8,7 +8,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
-  KIND, LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readContract, readFindings, readSelfRun, readTodo, reordersSince, stageResets,
+  LOOM_CHECKS, boardProblems, findingKey, findingsFile, followupsFile, readFindings, readSelfRun, readTodo, reordersSince, stageResets,
 } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { MAX_REORDERS_PER_MEANS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
@@ -16,6 +16,8 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
+import { confirmProbe, probeStatus, recordProbe } from './helpers/probe-child.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -116,7 +118,7 @@ function settle(s, h, { findings = [], followups = null } = {}) {
   beforeDraftGenerate(s.state, h, s.dir)
   const items = shaped(s, h.method, findings)
   if (review && !viaLoom) {
-    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items }
+    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items, ...goalRows(s.state, h) }
     const owner = h.method === 'llm' ? 'audit' : 'verify'
     putJson(path.join(s.state, 'out', owner, 'stages', h.stage), findingsFile(doc), doc)
     if (followups) writeFollowups(s, owner, h.stage, followupDoc(h, {}, followups))
@@ -153,34 +155,6 @@ function reorderAndPass(s, h, finding) {
   const d = endRound(s, h, [finding])
   assert.equal(d.hand, 1, `並べ直しは自動で続く: ${JSON.stringify(d)}`)
   return pass(s, d)
-}
-
-// probe の子を模す: 束を出した時点から周と起動数を進めた complete の status（probeStatus）と、束の答え（probeAnswer）。
-function probeStatus(s) {
-  const prev = readContract(s.state, KIND.PROBE_STATUS)
-  putJson(path.join(s.state, 'out', 'probe'), 'status.json', {
-    schema: 1, cycle: (prev ? prev.cycle : 0) + 1, stopped: { stop: 'complete', reasons: ['r'] }, questions: [], pending: null, events: [], calls: [],
-    agents_total: (prev ? prev.agents_total : 0) + 2, unseen: [],
-  })
-}
-function probeAnswer(s, p, { summary = '前提 P', verdict = 'held' } = {}) {
-  const q = JSON.parse(readFileSync(p.probe.query_file, 'utf8'))
-  probeStatus(s)
-  putJson(path.join(s.state, 'out', 'probe'), `answer-${p.probe.bundle_id}.json`, {
-    schema: 1, bundle_id: p.probe.bundle_id, undecided: [], groups: null,
-    judgments: [{
-      intent_id: 'I1', key: q.intents[0].key, verdict, summary, quote: q.facts[0].claim, support: [], basis: q.intents[0].basis, added_findings: [],
-      confirm: { verdict: 'agree', quote: '', reason: '確かめた' },
-    }],
-  })
-}
-const recordProbe = (s, p, skip = []) => run(['record-hand', '--state', s.state, '--stage', p.stage, '--hand', 'probe', ...skip.flatMap((x) => ['--skip-means', x])])
-function confirmProbe(s, p, { skip = [], ...answer } = {}) {
-  assert.equal(p.hand, 'probe', JSON.stringify(p))
-  probeAnswer(s, p, answer)
-  const rec = recordProbe(s, p, skip)
-  assert.equal(rec.code, 0, JSON.stringify(rec))
-  return rec.output
 }
 
 // 黒板と記録から driver の判断だけを読む（書き込まない）。版は、その手の最後の確定の版（ファイルを変えていない間は今の版と同じ）。
@@ -240,7 +214,7 @@ test('#415 条件 1: impl の spec の層の指摘で、外した spec が戻っ
   assert.deepEqual(seen, [
     ...['h1:design', 'h2:machine:case_coverage', 'h2:llm:audit', 'h3:generate', 'h4:machine:case_coverage', 'h4:llm:audit'].map((k) => `spec:e2:r1:${k}`),
     ...['h1:design', 'h2:machine:test_design', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:test_ownership', 'h4:machine:before', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `test:e2:r1:${k}`),
-    ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `impl:e2:r1:${k}`),
+    ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro', 'h4:machine:goal_coverage'].map((k) => `impl:e2:r1:${k}`),
   ])
   assert.deepEqual(statesOf(s), { prd: 'skipped', spec: 'passed', test: 'passed', impl: 'passed' })
 })

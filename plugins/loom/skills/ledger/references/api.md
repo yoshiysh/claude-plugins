@@ -474,13 +474,15 @@ out/<書き手>/stages/<stage>/findings-<run>-<entry>-<round>-<hand>-<check>.jso
 
 **`FINDINGS_SCHEMA`。** `schema`（1）・`run`・`entry`・`round`（1 以上の整数。todo の run、段への入りの番号、入りの中の周）・`hand`（2 は設計レビュー、4 は検証）・`check`（`/^[a-z0-9][a-z0-9_]*$/`。スキル名でなく検査の名前）・`method`（`machine`・`llm`）・`findings`（空でよい）。項は閉じた `{ id: /^F[1-9]\d*$/, layer: LAYER_IDS, severity: FINDING_SEVERITIES, claim: 空でない, path: 空でない文字列か null, quote: 文字列 }`。各項の `id` は `F<添字+1>`、`method: 'llm'` の項は `path` が null でなく `quote` が空でない（LLM の指摘は欠陥の箇所を引用する。引用が層のファイルにあるかの照合はファイルを読む書き手（audit の `write-findings`）が `layerQuoteProblem` で持つ）。
 
+任意の欄 `goal` は goal の項目ごとの判定で、`method: 'llm'` の記録だけが持つ（`machine` の記録が持てば拒む）。形は `{ version, items: [{ id, verdict, confirm, reason, findings }] }`。`version` は判定した goal の版、`verdict` は `supported`・`gap`・`undecided`、`confirm` は `agree`・`disagree`・`unverifiable` か null（判定の無い `undecided`）、`reason` は判定の要約（文字列）、`findings` は `gap` に足した指摘の鍵の配列（束ねた指摘は代表の鍵。follow-up の `key` と同じ値）。書く条件と読み方は loom の [完了の照合](../../loom/references/design.md#完了の照合)。
+
 **書き手の登録。** 書き手は「検査を流した CLI」で、ledger を開くスキルでなければ契約を書けない。書き手の種類と `check` の名前は、その検査を書き始める P が検査の設計と一緒に登録する（登録の無い検査は記録を書けないので、その検査を使う段は登録するまで流せない）。今の登録:
 
 | 種類 | 書き手 | `check` |
 |---|---|---|
 | `AUDIT_FINDINGS` | audit（LLM の検査） | `llm` |
 | `VERIFY_FINDINGS` | verify（機械の検査） | `VERIFY_CHECKS`: `before`（実装の前に落ちること）・`full`（check・テスト・変異・測定）・`repro`（振る舞いの指摘の再現） |
-| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`test_design`（loom がテストの設計の契約・仕様・goal から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する） |
+| `LOOM_FINDINGS` | loom（段 driver の機械の検査。`record-hand` が書く） | `LOOM_CHECKS`: `test_ownership`・`design_spec`・`impl_ownership`・`impl_tests`・`case_coverage`（loom が場合から計算する）・`test_design`（loom がテストの設計の契約・仕様・goal から計算する）・`design_trace`（loom が仕様・trace・fm-run の証拠から計算する）・`analysis_design`・`analysis_evidence`（loom が分析の契約と証拠から計算する）・`goal_coverage`（loom が LLM の検査の記録の `goal` から計算する） |
 
 triage・settle・flow・draft・probe・test・design・implement の検査と、流す CLI が未定の検査（fm-run を含む）は、書き始める P が登録する。
 

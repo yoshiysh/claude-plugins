@@ -14,6 +14,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
 import { draftFinished as finishDraft } from './helpers/draft-finished.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DRAFT_CLI = pathToFileURL(path.join(ROOT, 'plugins/loom/skills/draft/scripts/draft-cli.mjs')).href
@@ -95,7 +96,7 @@ function settle(s, h, findings = [], extra = []) {
   ]
   if (review && !LOOM_CHECKS.includes(h.check)) {
     const items = findings.map((f, i) => ({ id: `F${i + 1}`, layer: f.layer, severity: 'block', claim: f.claim, path: s.files[f.layer], quote: f.quote }))
-    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items }
+    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items, ...goalRows(s.state, h) }
     putJson(path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage), findingsFile(doc), doc)
   }
   const rec = run(args)

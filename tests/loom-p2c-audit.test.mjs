@@ -16,9 +16,9 @@ const GOAL_TEXT_REL = 'out/goal/goal.json'
 const GOLDEN = JSON.parse(readFileSync(new URL('./fixtures/loom-p2c-mode-golden.json', import.meta.url), 'utf8'))
 
 // loom が手に載せる stage_hand（設計 §3）と同じ形。層の鍵は LAYER_IDS の全て、path は repo からの相対を絶対にして渡す。
-function stageHand(repo, { frame = 'b1|c1', runnable = false, basis = {}, targets = {} } = {}) {
+function stageHand(repo, { frame = 'b1|c1', runnable = false, basis = {}, targets = {}, ...rest } = {}) {
   const abs = (o) => Object.fromEntries(LAYER_IDS.map((l) => [l, (o[l] || []).map((p) => (p === GOAL_TEXT_REL ? p : path.join(repo, p)))]))
-  return JSON.stringify({ frame, runnable, goal_text_rel: GOAL_TEXT_REL, basis: abs(basis), targets: abs(targets) })
+  return JSON.stringify({ frame, runnable, goal_text_rel: GOAL_TEXT_REL, basis: abs(basis), targets: abs(targets), ...rest })
 }
 
 // 段の手の audit を用意する。照らす先のファイル（basisFiles）は init の前に repo へ置く（読めなければ blocked）。
@@ -39,11 +39,14 @@ const reframe = (s, { phase, target, stage = 'test', hand }) => {
 
 // probe の答えを意図の種類から組む。finding は keep・agree（confirmOf で上書き）、goal は supported。群は agree の指摘だけを 1 群に束ねる。
 // grouping(q, keys) を渡せば群の答えをそれで組む（同じ引用の組の反例を別の群に分ける場合）。
-function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = [], grouping = null } = {}) {
+// goalOf は goal の項目の id ごとの判定の欄の差し替えで、{ undecided: 理由 } なら判定しない。
+function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = [], grouping = null, goalOf = {} } = {}) {
   const firstGoal = q.intents.find((it) => it.kind === 'goal')
   const factOf = (it) => q.facts.find((f) => f.id === it.basis[0]) || {}
   const confirmed = []
-  const judgments = q.intents.map((it) => {
+  const over = (it) => (it.kind === 'goal' && goalOf[it.obligation]) || {}
+  const adds = added.length > 0 || q.intents.some((it) => (over(it).added_findings || []).length)
+  const judgments = q.intents.filter((it) => !over(it).undecided).map((it) => {
     if (it.kind === 'finding') {
       const fq = factOf(it).quote || quote
       const c = confirmOf(factOf(it)) || { verdict: 'agree', quote: fq, reason: '本文と一致' }
@@ -53,15 +56,15 @@ function answerOf(q, { quote, confirmOf = () => null, layer = 'test', added = []
     const verdict = { goal: 'supported', subject: 'consistent', premise: 'satisfied', alias: 'yes' }[it.kind]
     return { intent_id: it.id, key: it.key, verdict, summary: '確認', quote, support: it.kind === 'goal' ? it.related : [], added_findings: it === firstGoal ? added : [],
       // 足した指摘は confirm の agree が付いた判定でだけ確定する（実際の probe は足した指摘を持つ判定に confirm を流す。probe-core.mjs:102）
-      confirm: it === firstGoal && added.length ? { verdict: 'agree', quote, reason: '足した指摘を確かめた' } : null }
+      confirm: it === firstGoal && added.length ? { verdict: 'agree', quote, reason: '足した指摘を確かめた' } : null, ...over(it) }
   })
   return {
     schema: 1,
     bundle_id: q.bundle_id,
     judgments,
-    undecided: [],
+    undecided: q.intents.filter((it) => over(it).undecided).map((it) => ({ intent_id: it.id, key: it.key, reason: over(it).undecided })),
     // 足した指摘の事実の key は取り込みで決まるので、同じ答えでは束ねない（次の群の問いが key を挙げる）
-    groups: q.group.enabled && !added.length ? (grouping ? grouping(q, q.group.keys || confirmed) : groupsOf(q.group.keys || confirmed, layer)) : null,
+    groups: q.group.enabled && !adds ? (grouping ? grouping(q, q.group.keys || confirmed) : groupsOf(q.group.keys || confirmed, layer)) : null,
   }
 }
 const groupsOf = (keys, layer) => ({ groups: keys.length ? [{ id: '1', layer, root_cause: '原因', keys }] : [], unassigned: [] })
@@ -182,12 +185,12 @@ const finding = (quote, claim, claimKind, basis, need = 'counterexample') => ({
   claim, quote, obligation: 'AC1', confidence: 'high', severity: 'HIGH', layer: 'test', claim_kind: claimKind, evidence_level: 2, ...(basis ? { basis, need } : {}),
 })
 
-async function routeRun(t, { runnable, findings, confirmOf, added = [], files = { 'app.test.mjs': ROUTE_TEST }, basisFiles = routeBasis, hand = routeHand(runnable), goal, before, quote = Q.match, grouping = null }) {
+async function routeRun(t, { runnable, findings, confirmOf, added = [], files = { 'app.test.mjs': ROUTE_TEST }, basisFiles = routeBasis, hand = routeHand(runnable), goal, before, quote = Q.match, grouping = null, goalOf, file = ({ task }) => defaultFile(task) }) {
   const s = setupStage(t, { files, basisFiles, phase: 'test-h4', hand, goal, before })
   const log = []
   const r = await s.drive({
     file: ({ task }) => {
-      const base = defaultFile(task)
+      const base = file({ task })
       const fs = findings(task)
       if (fs.length) base.seen[0].answer = 'found'
       base.findings.push(...fs.map((f) => ({ lens: base.seen[0].lens, ...f })))
@@ -196,20 +199,20 @@ async function routeRun(t, { runnable, findings, confirmOf, added = [], files = 
   }, { maxSteps: 8, log, onProbe: () => null })
   assert.equal(r.probe && r.probe.step, 'probe', JSON.stringify(r.stop))
   const q = readContract(s.state, KIND.PROBE_QUERY, { file: r.probe.query_file })
-  s.putAnswer(r.probe.answer_file, answerOf(q, { quote, confirmOf, added, grouping }))
+  s.putAnswer(r.probe.answer_file, answerOf(q, { quote, confirmOf, added, grouping, goalOf }))
   const imp = cli('import-probe', '--state', s.state, '--bundle', q.bundle_id)
   assert.equal(imp.code, 0, JSON.stringify(imp))
   return { s, q, log }
 }
 
 // next が complete を返すまで流す（probe が続けば同じ規則で答える）。write-findings は complete の後でだけ受けるため。
-function toComplete(s, { confirmOf, quote = Q.match, grouping = null } = {}) {
+function toComplete(s, { confirmOf, quote = Q.match, grouping = null, goalOf } = {}) {
   for (let i = 0; i < 6; i++) {
     const n = cli('next', '--state', s.state)
     if (n.stop) return n
     assert.equal(n.step, 'probe', JSON.stringify(n))
     const q = readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file })
-    s.putAnswer(n.answer_file, answerOf(q, { quote, confirmOf, grouping }))
+    s.putAnswer(n.answer_file, answerOf(q, { quote, confirmOf, grouping, goalOf }))
     assert.equal(cli('import-probe', '--state', s.state, '--bundle', q.bundle_id).code, 0)
   }
   throw new Error('complete に届かない')
@@ -368,7 +371,7 @@ function refundParent(t, { history = () => {}, start = V1 } = {}) { // start: nu
     const put = (kind, subject, item, o = {}) => loom().record({ kind, stage: 'test', round: 1, subject, item, ...o })
     put('item', 'I1', { requirement: 'AC1', quote: RF.ac1 })
     history(put)
-    if (start) loom().record({ kind: 'start', stage: 'test', round: 1, subject: 'test-1-h4', state: 'started', versions: start, refs: ['hand:4', 'subkind:llm'] })
+    if (start) loom().record({ kind: 'start', stage: 'test', round: 1, subject: 'test-1-h4', state: 'started', versions: start, refs: ['hand:4', 'subkind:llm:audit'] })
     s.loom = loom
     s.put = put
   }
@@ -634,6 +637,116 @@ test('#437 必要性: 段の手で basis を付けた指摘に need が無けれ
   assert.equal(submits[0].ok, false, JSON.stringify(submits[0]))
   assert.match(JSON.stringify(submits[0]), /need/)
   assert.equal(submits.at(-1).ok, true, JSON.stringify(submits.at(-1)))
+})
+
+// ---------------- goal の項目ごとの判定（#415。loom の references/design.md「完了の照合」の goal_rows） ----------------
+
+const QB = '返す値の型を確かめるテスト。'
+const REQ = 'main へ push しないで進める。'
+const goalHand = (mark) => ({
+  ...routeHand(true), ...(mark ? { goal_rows: true } : {}),
+  basis: { test: ['spec.md', 'spec2.md'], impl: ['design.md'], goal: ['request.md'] }, targets: { test: ['app.test.mjs', 'b.test.mjs'], goal: [GOAL_TEXT_REL] },
+})
+const goalFiles = { 'app.test.mjs': ROUTE_TEST, 'b.test.mjs': `// ${QB}\n` }
+const goalBasis = { ...routeBasis, 'request.md': `${REQ}\n` }
+const agreed = (o = {}) => ({ confirm: { verdict: 'agree', quote: Q.match, reason: '確かめた' }, ...o })
+const confirmedBy = (verdict, o = {}) => agreed({ confirm: { verdict, quote: Q.match, reason: '確かめた' }, ...o })
+const goalRun = (t, mark, goalOf, o = {}) => routeRun(t, { runnable: true, findings: () => [], files: goalFiles, basisFiles: goalBasis, hand: goalHand(mark), goalOf, ...o })
+// 対象と枠を変えずに reframe を流す。
+function reframeGoal(s, mark) {
+  const r = cli('reframe', '--state', s.state, '--repo', s.repo, '--phase', 'test-h4', ...Object.keys(goalFiles).flatMap((f) => ['--target', path.join(s.repo, f)]), '--stage', 'test', '--stage-hand', stageHand(s.repo, goalHand(mark)))
+  assert.equal(r.code, 0, JSON.stringify(r))
+  assert.equal(r.kept, true)
+}
+// 次の手が問う goal の項目（complete なら空）。
+const askedGoals = (s) => {
+  const n = cli('next', '--state', s.state)
+  if (n.stop) { assert.equal(n.stop, 'complete', JSON.stringify(n)); return [] }
+  assert.equal(n.step, 'probe', JSON.stringify(n))
+  return readContract(s.state, KIND.PROBE_QUERY, { file: n.query_file }).intents.filter((i) => i.kind === 'goal').map((i) => i.obligation).sort()
+}
+
+for (const mark of [true, false]) {
+  test(`#415 goal の行: 印 goal_rows の${mark ? 'ある手は、項目ごとの判定・確認・理由・代表の指摘の鍵を記録に書く' : '無い手は、記録に goal を書かない'}`, async (t) => {
+    const basis = { path: 'spec.md', quote: B.spec }
+    const goalOf = {
+      G1: agreed({ verdict: 'gap', summary: '期待値が違う', added_findings: [addedFinding(Q.match, '期待値の食い違い', basis), addedFinding(Q.match, '期待値の食い違いの言い換え', basis)] }),
+      AC1: { undecided: '読む所が足りない' },
+    }
+    const { s } = await goalRun(t, mark, goalOf)
+    assert.equal(toComplete(s, { goalOf }).stop, 'complete')
+    const wf = writeH4(s)
+    assert.equal(wf.code, 0, JSON.stringify(wf))
+    const { goal, findings } = stageRecord(s.state, 'test').data
+    assert.equal(findings.length, 1)
+    assert.equal(wf.mapped[0].merged.length, 2, '前提: 言い換えは 1 つに束なる')
+    assert.deepEqual(goal, mark ? {
+      version: 'goal-v1',
+      items: [
+        { id: 'G1', verdict: 'gap', confirm: 'agree', reason: '期待値が違う', findings: [wf.mapped[0].key] },
+        { id: 'AC1', verdict: 'undecided', confirm: null, reason: '読む所が足りない', findings: [] },
+      ],
+    } : undefined)
+  })
+
+  test(`#415 層 goal の指摘: 位置が goal の本文だけの指摘は、印 goal_rows の${mark ? 'ある手では段の記録に入る' : '無い手では「参照のみ」に落ちる'}`, async (t) => {
+    const text = validGoalContract().goal[0].text
+    const added = { ...addedFinding(text, '作業の進め方を成果に数えている', { path: 'request.md', quote: REQ }), layer: 'goal', locations: [{ unit: GOAL_TEXT_REL, quote: text }] }
+    const goalOf = { G1: agreed({ verdict: 'gap', added_findings: [added] }), AC1: agreed() }
+    const { s } = await goalRun(t, mark, goalOf)
+    assert.equal(toComplete(s, { goalOf }).stop, 'complete')
+    const wf = writeH4(s)
+    assert.equal(wf.code, 0, JSON.stringify(wf))
+    assert.deepEqual(stageRecord(s.state, 'test').data.findings.map((f) => [f.layer, f.path, f.quote]), mark ? [['goal', GOAL_TEXT_REL, text]] : [])
+  })
+
+  test(`#415 問い直し: 同じ枠の reframe は、印 goal_rows の${mark ? 'ある手でだけ、supported かつ agree でない goal の判定と undecided を捨てて問い直す' : '無い手では goal の判定を捨てない'}`, async (t) => {
+    for (const [name, first] of [
+      ['supported に disagree', confirmedBy('disagree')], ['supported に unverifiable', confirmedBy('unverifiable')],
+      ['gap に agree', agreed({ verdict: 'gap' })], ['gap に disagree', confirmedBy('disagree', { verdict: 'gap' })], ['undecided', { undecided: '読む所が足りない' }],
+    ]) {
+      const { s } = await goalRun(t, mark, { G1: agreed(), AC1: first })
+      assert.equal(toComplete(s).stop, 'complete', name)
+      reframeGoal(s, mark)
+      assert.deepEqual(askedGoals(s), mark ? ['AC1'] : [], name)
+      if (!mark) continue
+      assert.equal(toComplete(s, { goalOf: { AC1: agreed() } }).stop, 'complete', name)
+      assert.equal(writeH4(s).code, 0, name)
+      assert.deepEqual(stageRecord(s.state, 'test').data.goal.items.map((i) => [i.id, i.verdict, i.confirm]), [['G1', 'supported', 'agree'], ['AC1', 'supported', 'agree']], name)
+    }
+  })
+
+  test(`#415 支えの無い supported: 対象が変われば、印 goal_rows の${mark ? 'ある手では問い直し、変わらない事実に支えられた supported は残す' : '無い手では今までどおり残す'}`, async (t) => {
+    const file = ({ task }) => {
+      const base = defaultFile(task)
+      if (task.unit.path === 'b.test.mjs') base.guarantees.push({ subject: '型の確認', quote: QB, confidence: 'high', obligation: 'AC1' })
+      return base
+    }
+    const goalOf = { G1: agreed({ support: [] }), AC1: agreed() }
+    const { s, q } = await goalRun(t, mark, goalOf, { file })
+    assert.equal(q.intents.find((i) => i.obligation === 'AC1').related.length, 1, '前提: AC1 は b.test.mjs の事実に支えられる')
+    assert.equal(toComplete(s, { goalOf }).stop, 'complete')
+    writeFileSync(path.join(s.repo, 'app.test.mjs'), `${ROUTE_TEST}export const u = 2\n`)
+    reframeGoal(s, mark)
+    const r = await s.drive({ file }, { maxSteps: 4, onProbe: () => null })
+    assert.ok(r.probe || (r.stop && r.stop.stop === 'complete'), JSON.stringify(r.stop))
+    assert.deepEqual(askedGoals(s), mark ? ['G1'] : [])
+  })
+}
+
+test('#415 R4: 出口を流し直しても、後から始まった再現と goal_coverage の手の版でなく LLM の手の版で照らし、退けた指摘はまた reopen_refused になる', async (t) => {
+  const { s, wf } = await refundRun(t, refundParent(t, { history: (put) => put('resolve', 'I1', { evidence: [specQuote(RF.once)] }, { versions: V1 }) }))
+  assert.equal(wf.reopen.state, 'checked')
+  for (const check of ['repro', 'goal_coverage']) {
+    s.loom().record({ kind: 'start', stage: 'test', round: 1, subject: `test-1-h4-${check}`, state: 'started', versions: { ...V1, target: `t-${check}`, check: `c-${check}` }, refs: ['hand:4', `subkind:machine:${check}`] })
+  }
+  reframe(s, { phase: 'test-h4', target: 'refund.md', hand: refundHand })
+  assert.equal(toComplete(s, { quote: RF.twice }).stop, 'complete')
+  const again = writeH4(s)
+  assert.equal(again.code, 0, JSON.stringify(again))
+  assert.deepEqual(again.reopen, wf.reopen)
+  assert.deepEqual(stageRecord(s.state, 'test').data.findings, [])
+  assert.deepEqual(followupsOf(s.state, 'test', 'followups-1-1-1-4-llm.json').items.filter((x) => x.class === 'reopen_refused').map((x) => x.claim), [DOUBLE])
 })
 
 // ---------------- mode-unchanged（§10）: mode の流れの prompt・probe の guide・frame_sig が HEAD と同じ ----------------

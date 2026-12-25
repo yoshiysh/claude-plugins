@@ -141,6 +141,12 @@ PR・差分・パスを直さずに確かめる run は `CLI init --playbook rev
 
 `impl` の手 4 の `impl_tests` では、`out/implement/status.json` の `boundary_test` があれば、その `path` を `node --test <path>` で repo でも流す。このファイルは implement のコードが書くので、`impl_ownership` で受け持ち外の変更に数えない。repo の CI が拾うかは loom には分からないので、報告に `path` を載せ、拾わないならこの命令を足すと伝える。
 
+最後の段の手 4 の最後の `goal_coverage` は、goal の項目が満たされたかを loom が計算する。次のとおり流す。
+
+1. 手の `instructions`（まだ報告していない実行指示）ごとに、`run_dir` の記録から根拠の行を探し、`CLI record-hand --state <stateDir> --instruction '{"id":…,"met":true|false,"rows":[<seq>],"note":"<結果>"}'` を流す。根拠の行が無ければ `met: true` にしない。申告しなかった指示は「確かめていない」と報告に出る。
+2. `CLI record-hand` で手を確定する（`--findings-file` を渡さない）。
+3. `blocked`（`cause: "insufficient_evidence"`）なら手は確定していない。`reasons` の手順（audit、在れば再現、`goal_coverage` の順）で流し直す。流し直しても同じ項目が判定できなければ、繰り返さず報告して止まる。
+
 LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれば、audit の `init`・`reframe` の `--lenses` に渡し、`context_files` の各 path を `--context` に渡す。束が空（`{ "lenses": [] }`）でも省かない（省くと `reframe` が前の手の観点を保つ）。同じ理由で、`lenses_file` の無い手の `reframe` は `--lenses` に空の束を明示する。
 
 `test`・`impl` の手 2 の `design_trace` の証拠を作るときは、fm-run に loom の stateDir を絶対 path で渡し、証拠を黒板の `out/fm-run/<run_id>` に置かせる。手順は、[references/design.md の「設計と証拠の対応」](references/design.md#設計と証拠の対応design_trace) を読む。
@@ -169,7 +175,7 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
    - `blocked`（`cause: "insufficient_evidence"`）：`reasons` が原因と出口を示す。
      - 未解決・証拠待ち・子が全て解決した分解済みの親が残る：証拠が揃った保留は `CLI record-hand --state <stateDir> --release '{"id":…,"arrived":…,"refs":[…]}'` で未解決に戻し、確かめた事項は `--resolve` で解決する。その後の `CLI next` で同じ run が続き、全て解決すれば complete になる。
      - 解決が R2・R5 に当たる（`reasons` に規則の番号）：新しく確かめた証拠で `--resolve` を流し直し、`CLI next` に戻る。前の解決と同じ証拠では直らない（同じ中身の再送は受理されても何も変わらず、ほかは拒まれる）。返り値の `reopened` は、これで未解決に戻った、その事項に依る事項なので、続けて解決する。未確認の前提に依る解決は、この run の記録では直せないので報告して止まる。
-     - 合格した段の版ずれか手の欠け（`resume` に古い検査の位置）：`next` を流し直しても進まない。`CLI record-hand --state <stateDir> --cancel` の後、取り消す前と同じ `--skip`・`--artifact` で `CLI expand-todo` を流し、新しい run で全ての段を流し直す。事項・判断・保留は引き継がれる。承認待ちの保留は、新しい `questions` の値で `approve` する。
+     - 合格した段の版ずれか手の欠け、または全ての段の合格の後に満たされたと言えなくなった goal の項目（`resume` に照らし直す検査の位置）：`next` を流し直しても進まない。`CLI record-hand --state <stateDir> --cancel` の後、取り消す前と同じ `--skip`・`--artifact` で `CLI expand-todo` を流し、新しい run で全ての段を流し直す。事項・判断・保留は引き継がれる。承認待ちの保留は、新しい `questions` の値で `approve` する。
 6. 段が停滞すると、`next` は終わる返しでなく `hand: "probe"` の手を返す。停滞は次のどれか。同じ手段の 2 周目（段の入りごとに、版が変わっても手段ごとに数える）も重い指摘が残ったとき（`cut: "round_limit"`）、事項・手段・前提・照らす先と検査条件の版・重い指摘の反例の集合が、前に失敗した周と全て同じ周で落ちたとき（`cut: "same_state"`。指摘の id の違い、引用のある指摘の文面の違い、生成物の版だけの違いは同じ状態。引用の無い指摘は主張の文面で比べる）、同じ上の層の欠陥で、その層を作る段の今の手段のまま 3 回目の並べ直しが要るとき（`cut: "reorder_limit"`）。
    - 段が上の層の指摘で止まると、loom はその層を作る段から後を未着手に戻し、同じ `next` でその段の手 1 を返す（2 回目までは probe を挟まない）。`reorder_limit` の probe の `stage` は止まった段でなく、欠陥の層を作る段になる。規則は [design.md の「段の並べ直し」](references/design.md#段の並べ直し)。
    - 手の `probe` は、loom が書いた問いの束（`bundle_id`・`query_file`）、答えの置き場（`answer_file`）、残りの実行予算（`max_agents_total`）、probe の子の状態（`phase`）、手順（`steps`）を持つ。`steps` のとおり、同じ stateDir で probe の CLI を流す。probe の起動数は run の合計に入る。
@@ -185,7 +191,7 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
 `next` が停止を返すとき、出力と `out/loom/status.json` の `report`（`CLI status` も同じ）が報告の骨組みで、停止の種類（値は [ledger の references/api.md](../ledger/references/api.md#契約ファイル) の共通の欄の `stopped`）によらず同じ形になる。利用者へは次の順で、`report` を書き換えずに伝える。形の正本は [references/design.md](references/design.md#報告の形334)。
 
 1. `headline` を 1 文で。
-2. `asked`（`create`・`update`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
+2. `asked`（`create`・`update` と、playbook の `create`・`fix`）: 頼まれたことごとに 1 行。`id`・`text`・`state`（`met`・`unmet`・`unverified`・`pending`）と `result`。`met` 以外を `met` のように言い換えない。
 3. `actions`: 利用者にしか決められない判断だけ。各項で、`ask`・`recommendation`・`impact`・`evidence`・`risk`・`answer_with` を省かずに伝える。`recommendation` が「推奨なし」の項に推奨を作らない。子スキルの問い（`kind: "child"`）の推奨・根拠・リスクは問いを出した子が書いたものをそのまま伝え、loom は作らない。子が `推奨なし（理由）` を書いた項だけを推奨なしとして伝える。
 4. `disclosures`: 返った並びのまま伝える（並びと各行の意味は [references/design.md](references/design.md#報告の形334) の「開示」）。
 5. `review`（playbook `review` の `complete`）: 次を落とさず 1 件ずつ伝え、件数だけで済ませない。どれも直していないことを添える。

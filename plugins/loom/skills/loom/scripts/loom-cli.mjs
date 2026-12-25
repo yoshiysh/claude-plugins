@@ -19,10 +19,10 @@ import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget 
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
   MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
-  settledReviewHands, settlingRows, versionsMatch,
+  coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
-import { itemIn, judgeCompletion } from './completion.mjs'
+import { goalItemStates, goalItemsOf, itemIn, judgeCompletion } from './completion.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
 // probe の手が起動する子のスキルの CLI（同じ plugin の probe）。
@@ -42,7 +42,7 @@ const KNOWN = {
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files', 'pr', 'diff', 'target'],
   'record-hand': [
     'state', 'stage', 'entry', 'round', 'hand', 'subkind', 'check', 'method',
-    'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel',
+    'findings-file', 'insufficient-evidence', 'reason', 'layer-files', 'target-files', 'question', 'judgment', 'hold', 'release', 'resolve', 'cancel', 'instruction',
     'probe-result', 'skip-means',
   ],
   next: ['state'],
@@ -157,6 +157,7 @@ function readSnapshot(stateDir, L) {
     auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
     todo,
+    request: todo ? readContract(stateDir, KIND.GOAL_REQUEST) : null,
     review: todo ? readContract(stateDir, KIND.LOOM_REVIEW, { file: `review-${todo.run}.json` }) : null,
     followups: todo ? followupsOf(stateDir, todo.run) : [],
   }
@@ -656,7 +657,7 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
 }
 
 // loom が対象と証拠から自分で計算する機械検査（呼び手の指摘を受けない）。
-const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'test_design', 'design_trace', 'analysis_design', 'analysis_evidence'])
+const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'test_design', 'design_trace', 'analysis_design', 'analysis_evidence', 'goal_coverage'])
 
 // テストの設計の契約（分け方とケース）を仕様と goal に照らす。契約が無い・壊れていれば、指摘 0 件と読まずに投げる。
 const TEST_DESIGN_REL = 'out/test/design.json'
@@ -847,7 +848,7 @@ function stageHandOf(L, snap, d) {
     goal_text_rel: GOAL_TEXT_REL,
     basis,
     targets: Object.fromEntries(LAYER_IDS.map((l) => [l, targetOfLayer(l)])),
-    ...(L.review ? { shared: sharedFiles(L, basis) } : {}),
+    ...(L.review ? { shared: sharedFiles(L, basis) } : d.hand === 4 ? { goal_rows: true } : {}),
   }
 }
 // 対象であり、対象を持つ別の層の照らす先でもあるファイル。audit は path の重なりから推さず、この印だけで参照としても渡す。
@@ -980,10 +981,11 @@ function reviewContractOf(L, stateDir, { source, given, run }) {
   return { schema: 1, run, source: found.source, ...stamped, undetermined: names, removed: found.removed, checks, not_run }
 }
 
-// review の間、検査の計算に渡す台帳の読み取り用の写し。層のファイルを契約の対象と参照だけにし、前の run の生成物を混ぜない。
-// 保存するのは元の台帳だけ。review でない run では台帳をそのまま返す。
+// 検査の計算に渡す台帳の読み取り用の写し。todo から導いた段の data を持つ。review の間は層のファイルを契約の対象と参照だけにし、
+// 前の run の生成物を混ぜない。保存するのは元の台帳だけなので、todo か台帳を変えた後は作り直す。
 function reviewView(L, snap) {
-  if (!snap.todo || !snap.todo.items.some((i) => i.stage === 'check')) return L
+  if (!snap.todo) return L
+  if (!snap.todo.items.some((i) => i.stage === 'check')) return { ...L, stage_specs: stageSpecsFor(snap.todo) }
   const review = snap.review
   if (!review) throw new LedgerError(`review の対象の契約（out/loom/review-${snap.todo.run}.json）が無い（record-hand --cancel で run を取り消し、expand-todo からやり直す）`)
   const files = [...review.targets, ...review.refs]
@@ -1009,6 +1011,73 @@ function originsOf(L, stage, hand, check) {
 // 契約の後に変わった対象と参照。途中で変わった物の結果を、前の結果と混ぜない。
 const changedReviewFiles = (L) => (L.review ? [...L.review.targets, ...L.review.refs].filter((f) => hashOf(absIn(L, f)) !== f.sha).map((f) => f.path) : [])
 const changedReviewStop = (H, L, snap, b, files) => evidenceStop(H, L, snap, b, [`review の対象か参照が、expand-todo の後に変わった: ${files.join('、')}`, CHANGED_REVIEW_ADVICE.answer_with], { changed_review: true })
+
+// ---------------- 完了の照合（references/design.md「完了の照合」） ----------------
+
+// 段の今の入りの最後の周の手 4 で判定した、goal の項目ごとの状態。run_rows は今の run の行。
+function goalStatesAt(snap, stage) {
+  const entry = stageEntry(snap.todo, stage)
+  const round = currentRoundFor(snap.run_rows, stage, entry)
+  const at = { run: snap.todo.run, entry, round, hand: 4 }
+  const record = findCheckRecord(readFindings(snap.stateDir), { ...at, stage, check: 'llm' })
+  const followups = snap.followups.filter((r) => r.stage === stage && Object.entries(at).every(([k, v]) => r.data[k] === v))
+  return { stage, entry, round, items: goalItemStates(snap.goal, record, followups) }
+}
+const isOpenState = (x) => x.state !== 'met' && x.state !== 'unverified'
+
+// 今の run の todo の最後の段での状態。review と、todo を展開していない run では null。
+function goalCoverage(L, snap) {
+  if (!snap.goal || !snap.todo) return null
+  const last = Object.values(stageSpecsFor(snap.todo)).find(coversGoal)
+  return last ? goalStatesAt(snap, last.id) : null
+}
+
+// unmet の項目の指摘。上の層でも満たされていなければ、その層の欠陥にする。
+function goalCoverageFindings(snap, { stage, items }) {
+  const uppers = ['prd', 'spec'].filter((s) => snap.todo.items.some((i) => i.stage === s && i.state !== 'skipped')).map((s) => goalStatesAt(snap, s))
+  return items.filter((x) => x.state === 'unmet').map((x, i) => ({
+    id: `F${i + 1}`,
+    layer: uppers.find((u) => u.items.some((y) => y.id === x.id && y.state === 'unmet'))?.stage ?? stage,
+    severity: 'block',
+    claim: `goal の項目 ${x.id} が満たされていない: ${x.detail}`,
+    path: GOAL_TEXT_REL,
+    quote: x.text,
+  }))
+}
+
+// unmet が無く undetermined が残るときの、項目ごとの理由と流し直す手順。無ければ null。
+function goalUndetermined(snap, { stage, entry, round, items }) {
+  const left = items.filter((x) => x.state === 'undetermined')
+  if (!left.length || items.some((x) => x.state === 'unmet')) return null
+  const at = { stage, entry, round, hand: 4 }
+  const own = `--stage ${stage} --entry ${entry} --round ${round}`
+  const child = `${own} --run ${snap.todo.run}`
+  const repro = latestSettledHand(snap.run_rows, { ...at, subkind: 'machine:repro' })
+  return [
+    ...left.map((x) => `goal の項目 ${x.id} を判定できない: ${x.detail}`),
+    '次を順に、段の手 4 の前と同じ引数で流し直す',
+    `audit の reframe から next の complete を経て write-findings（${child} --hand 4）まで`,
+    ...(repro ? [`verify の stage-repro から next の complete を経て write-findings（どちらも ${child} --key ${reproKey({ run: snap.todo.run, ...at, versions: repro.versions })}）まで`] : []),
+    `record-hand ${own} --hand 4 --subkind machine:goal_coverage`,
+  ]
+}
+
+// 実行指示（依頼原文のまとまりのうち role が instruction）と、今の run での申告。
+const instructionsOf = (L, snap, runId) => listOf(snap.request && snap.request.parts).filter((p) => p.role === 'instruction')
+  .map(({ id, quote }) => ({ id, quote, reported: listOf(L.instructions).find((r) => r.id === id && r.run_id === runId) || null }))
+
+// playbook の停止の報告。checked は、今の入りと周で完了の照合をまだ確定していない停止が、判定の結果を持つとき。
+function playbookReport(H, L, snap, d, { checked = false } = {}) {
+  const { run_id } = H.ownRun()
+  const expanded = !!snap.todo && !!L.run_todos && L.run_todos[run_id] === snap.todo.run
+  if (isReview(L.playbook) || !snap.goal) return buildReport(L, snap, d)
+  const run = H.runOf('loom')
+  const now = { ...snap, run_rows: run ? run.rows : [] }
+  const c = expanded ? goalCoverage(L, now) : null
+  const done = !!c && (checked || !!latestSettledHand(now.run_rows, { ...c, hand: 4, subkind: 'machine:goal_coverage' }))
+  const items = done ? c.items : goalItemsOf(snap.goal).map(({ id, kind, text }) => ({ id, kind, text, state: 'pending', detail: '最後の段の完了の照合まで進んでいない' }))
+  return buildReport(L, { ...snap, completion: { items, instructions: instructionsOf(L, snap, run_id) } }, d)
+}
 
 function computeVersions(L, snap, { stage, hand, subkind, check = null, historical = false }) {
   const spec = STAGE_SPECS[stage]
@@ -1049,6 +1118,8 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
       // テストの設計の照合は契約の版を条件に持つ。
       ...((check || subkind) === 'test_design' || (check || subkind) === 'machine:test_design' ? { test_design: testDesignVersion(snap.stateDir) } : {}),
+      // 完了の照合は、照らした項目ごとの状態を条件に持つ（反例の判定と同じく、理由の文面は入れない）。
+      ...(check === 'goal_coverage' ? { goal: goalVer, goal_states: goalStatesAt(snap, stage).items.map((x) => [x.id, x.state]) } : {}),
       ...(bundle ? { lenses: bundle.lenses } : {}),
       ...(bundle && bundle.rules ? { lens_rules: bundle.rules } : {}),
       // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
@@ -1150,8 +1221,9 @@ const JUDGMENT_FIELDS = ['id', 'question', 'step', 'chosen', 'rejected', 'ground
 const HOLD_FIELDS = ['id', 'requirement', 'quote', 'case', 'waits', 'action', 'resume']
 const RELEASE_FIELDS = ['id', 'arrived', 'refs']
 const RESOLVE_FIELDS = ['id', 'evidence', 'versions', 'refs']
+const INSTRUCTION_FIELDS = ['id', 'met', 'rows', 'note']
 // record-hand で事項を動かす口。1 回の呼び出しで 1 つだけ受ける。
-const ITEM_OPS = Object.freeze(['judgment', 'hold', 'release', 'resolve'])
+const ITEM_OPS = Object.freeze(['judgment', 'hold', 'release', 'resolve', 'instruction'])
 const ITEM_STAGE = 'loom'
 const isText = (v) => typeof v === 'string' && v.length > 0
 const textsOf = (v, what, { min = 0 } = {}) => {
@@ -1294,6 +1366,22 @@ function recordResolve(H, raw) {
   return { id: r.id, state: 'resolved', reopened: opened ? reopenedBy(H, before, opened.seq) : [] }
 }
 
+// 実行指示の申告。行が今の run に在ることだけを照らし、行の中身が指示を満たすかは照らさない。
+function recordInstruction(H, L, snap, runId, raw) {
+  if (isReview(L.playbook)) throw new LedgerError('--instruction は playbook の create・fix の run だけが受ける')
+  const r = jsonArg(raw, 'instruction', INSTRUCTION_FIELDS)
+  if (!instructionsOf(L, snap, runId).some((x) => x.id === r.id)) throw new LedgerError(`--instruction の id が実行指示のまとまりでない: ${r.id}`)
+  if (typeof r.met !== 'boolean') throw new LedgerError('--instruction の met が真偽値でない')
+  if (!isText(r.note)) throw new LedgerError('--instruction の note が空でない文字列でない')
+  if (!Array.isArray(r.rows)) throw new LedgerError('--instruction の rows が、run の記録の行の seq の配列でない')
+  const seqs = new Set(H.runOf('loom').rows.map((x) => x.seq))
+  const unknown = r.rows.filter((n) => !seqs.has(n))
+  if (unknown.length) throw new LedgerError(`--instruction の rows の行が今の run に無い: ${unknown.join(', ')}`)
+  if (r.met && !r.rows.length) throw new LedgerError('--instruction の met: true には、根拠にした行（rows）が 1 つ以上要る')
+  L.instructions = [...listOf(L.instructions).filter((x) => x.id !== r.id || x.run_id !== runId), { run_id: runId, ...r }]
+  return r.id
+}
+
 // 完了の手前で、要求から届く事項を照らし直す（docs/design/loom-playbook.md「未解決事項と完了」）。判定は completion.mjs の純関数。
 // 未解決・保留・子待ちが残るか R2・R5 に当たれば blocked か needs_input、自律判断に依る事項があれば条件付きの complete。
 function completionStop(H, L, snap) {
@@ -1305,9 +1393,11 @@ function completionStop(H, L, snap) {
 
 // 合格した段の検査（手 2・手 4）を、段の今の入りの最後の周で確定した手について今の版（basis・target・check）と照らし直す。
 // decidePlaybook は合格した段を見直さないので、合格の後に照らした成果物や依る層が変われば、古い検査のまま complete になってしまう。
-// 周を閉じた手から後は流していない（その周の終わりの判定が合格を出した）ので見ない。
+// 周を閉じた手から後は流していない（その周の終わりの判定が合格を出した）ので見ない。最後の段は手 2 の軽い指摘で周を閉じないので、手 4 まで見る。
 // 段は戻さない: 戻した段の周は下流の段より後に起き、board の導出が使う「入り・段・周の順 = 起きた順」を崩す。
 function staleAuditStop(L, snap, todo, runRows, findings = []) {
+  const specs = stageSpecsFor(todo)
+  const now = { ...snap, todo, run_rows: runRows }
   const reasons = []
   let resume = null
   const stale = (at, why) => {
@@ -1316,7 +1406,7 @@ function staleAuditStop(L, snap, todo, runRows, findings = []) {
   }
   for (const { stage, state } of todo.items) {
     if (state !== 'passed') continue
-    const hands = checkHandsOf(STAGE_SPECS[stage])
+    const hands = checkHandsOf(specs[stage])
     if (!hands.length) continue
     const entry = stageEntry(todo, stage)
     const round = currentRoundFor(runRows, stage, entry)
@@ -1329,19 +1419,31 @@ function staleAuditStop(L, snap, todo, runRows, findings = []) {
         break
       }
       seen++
-      const v = computeVersions(L, snap, { stage, hand, subkind, check, historical: true })
+      const v = computeVersions(L, now, { stage, hand, subkind, check, historical: true })
       if (!versionsMatch(s.versions, v)) {
         const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
         stale(at, `の手 ${hand} ${subkind} は合格の後に ${what.join('・')} の版が変わった`)
         break
       }
-      const rec = closesRound ? findCheckRecord(findings, { run: todo.run, stage, entry, round, hand, check }) : null
+      const rec = closesRound && !(hand === 2 && coversGoal(specs[stage])) ? findCheckRecord(findings, { run: todo.run, stage, entry, round, hand, check }) : null
       if (rec && rec.data.findings.some((f) => blocksCurrentStage(todo, stage, f))) break
     }
     if (!seen) stale({ stage, entry, round, hand: null, subkind: null }, 'は合格したが、確定した検査の手が無い')
   }
   if (!reasons.length) return null
   return { stop: 'blocked', cause: 'insufficient_evidence', stale_audit: true, reasons: [...reasons, STALE_AUDIT_ADVICE.answer_with], resume }
+}
+
+// 全ての段が終わった後の goal の照合（references/design.md「完了の照合」の「完了の前の門」）。
+function goalCoverageStop(L, snap) {
+  const c = goalCoverage(L, snap)
+  const open = c.items.filter(isOpenState)
+  if (!open.length) return null
+  return {
+    stop: 'blocked', cause: 'insufficient_evidence', stale_audit: true,
+    reasons: [...open.map((x) => `goal の項目 ${x.id} が満たされたと言えない: ${x.detail}`), STALE_AUDIT_ADVICE.answer_with],
+    resume: { stage: c.stage, entry: c.entry, round: c.round, hand: 4, subkind: 'machine:goal_coverage' },
+  }
 }
 
 // テスト用: stateDir の今の記録に対し、run の行を keep で絞って staleAuditStop を照らす（追記専用の ledger では手の欠けを作れないため）。
@@ -1502,10 +1604,10 @@ function entryOf(o, todo, stage) {
 }
 
 // 証拠不足の一時停止。未確定の手は確定させず、run も終えない。
-function evidenceStop(H, L, snap, b, reasons, extra = {}) {
+function evidenceStop(H, L, snap, b, reasons, extra = {}, view = {}) {
   const d = { stop: 'blocked', cause: 'insufficient_evidence', ...extra, reasons, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
   L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons: d.reasons }
-  L.report = buildReport(L, snap, d)
+  L.report = playbookReport(H, L, snap, d, view)
   persist(H, L, snap)
   return { ok: true, stop: 'blocked', cause: 'insufficient_evidence', run_id: b.run_id, reasons: d.reasons, report: L.report }
 }
@@ -1524,7 +1626,7 @@ function cmdRecordHand(o) {
     if (o.cancel) {
       const reason = o.reason || '明示的な取消により run を終了した'
       L.stopped = { stop: 'cancelled', reasons: [reason] }
-      L.report = buildReport(L, { ...snap, todo }, { stop: 'cancelled', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) })
+      L.report = playbookReport(H, L, { ...snap, todo }, { stop: 'cancelled', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) })
       persist(H, L, { ...snap, todo })
       return { ok: true, stop: 'cancelled', reasons: [reason], report: L.report }
     }
@@ -1547,6 +1649,8 @@ function cmdRecordHand(o) {
         out = { held: recordHold(H, o.hold) }
       } else if (o.release !== undefined) {
         out = { released: recordEvidenceRelease(H, o.release) }
+      } else if (o.instruction !== undefined) {
+        out = { instruction: recordInstruction(H, L, snap, b.run_id, o.instruction) }
       } else {
         out = { resolved: recordResolve(H, o.resolve) }
       }
@@ -1563,7 +1667,7 @@ function cmdRecordHand(o) {
     if (!todo) throw new LedgerError('todo が展開されていない（先に expand-todo を流す）')
     const stage = need(o, 'stage')
     if (o.hand === 'probe') return recordProbe(H, L, snap, b, o, stage, stateDir)
-    const V = reviewView(L, snap)
+    let V = reviewView(L, snap)
     const changed = changedReviewFiles(V)
     if (changed.length) return changedReviewStop(H, L, snap, b, changed)
     if (V.review && (o['layer-files'] !== undefined || o['target-files'] !== undefined)) throw new LedgerError('review の対象と参照は expand-todo で決まる（record-hand は --layer-files・--target-files を受けない）')
@@ -1609,6 +1713,15 @@ function cmdRecordHand(o) {
       if (problem) throw new LedgerError(`段 ${stage} の手 3 を確定できない: ${problem}`)
       L.generated = { ...(L.generated || {}), [stage]: { entry, round, tree_digest: st.tree_digest, work: st.work } }
     }
+    V = reviewView(L, snap)
+    const now = { ...snap, run_rows: runRows }
+    let coverage = null
+    if (checkName === 'goal_coverage') {
+      coverage = goalCoverage(L, now)
+      if (hand !== 4 || !coverage || coverage.stage !== stage || coverage.entry !== entry || coverage.round !== round) throw new LedgerError('goal_coverage は最後の段の今の入りと周の手 4 だけが受ける（next が返した手をそのまま記録する）')
+      const undetermined = goalUndetermined(now, coverage)
+      if (undetermined) return evidenceStop(H, L, snap, b, undetermined, {}, { checked: true })
+    }
 
     const refs = [`hand:${hand}`, `subkind:${subkind}`]
 
@@ -1645,6 +1758,8 @@ function cmdRecordHand(o) {
         const a = analysisFindings(V, snap, origins[0])
         rawFindings = a.findings
         for (const note of a.notes) if (!L.notes.includes(note)) L.notes.push(note)
+      } else if (coverage) {
+        rawFindings = goalCoverageFindings(now, coverage)
       } else if (computed) {
         rawFindings = caseCoverageFindings(V, origins)
         caseCount = rawFindings.length
@@ -1673,7 +1788,7 @@ function cmdRecordHand(o) {
     }
 
     const subject = handSubject(runRows, openHandsOf(runRows), { stage, entry, round, hand, subkind })
-    const versions = computeVersions(V, snap, { stage, hand, subkind, check: checkName })
+    const versions = computeVersions(V, now, { stage, hand, subkind, check: checkName })
     if (stage === 'analyze' && (hand === 2 || hand === 4)) freezeAnalyze(L, snap, hand)
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
@@ -1760,7 +1875,7 @@ function probeQueryOf(L, d, bundle) {
 // （check 名は driver と同じ checkNameOf）。発行後に検査条件が変われば束が変わり、古い束の結果を拒める。
 function currentRoundChecks(L, snap, runRows, { stage, entry, round }) {
   return uniq(settledReviewHands(runRows, { stage, entry, round })
-    .map(({ hand, subkind }) => computeVersions(L, snap, { stage, hand, subkind, check: checkNameOf(subkind) }).check)
+    .map(({ hand, subkind }) => computeVersions(L, { ...snap, run_rows: runRows }, { stage, hand, subkind, check: checkNameOf(subkind) }).check)
     .filter(Boolean)).sort()
 }
 
@@ -1985,23 +2100,24 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     const reason = `今の run（${b.run_id}）の todo-${expectedTodoRun}.json が黒板と一致しない（読めた todo: ${todo ? todo.run : '無し'}）`
     const d = { stop: 'blocked', cause: 'board_inconsistent', reasons: [reason], agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
     L.stopped = { stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons }
-    L.report = buildReport(L, { ...snap, todo }, d)
+    L.report = playbookReport(H, L, { ...snap, todo }, d)
     persist(H, L, { ...snap, todo })
     return { ok: true, stop: 'blocked', cause: 'board_inconsistent', reasons: d.reasons, report: L.report }
   }
 
-  const V = reviewView(L, snap)
   for (;;) {
     const findings = readFindings(stateDir)
     const run = H.runOf('loom')
     const runRows = run ? run.rows : []
+    const now = { ...snap, todo, run_rows: runRows }
+    const V = reviewView(L, now)
     const openHands = openHandsOf(runRows)
     const decided = decidePlaybook({
       todo,
       findings,
       runRows,
       openHands,
-      currentVersions: (ctx) => computeVersions(V, snap, ctx),
+      currentVersions: (ctx) => computeVersions(V, now, ctx),
       stageSpecs: V.stage_specs,
       openQuestions: openHuman(L),
       agentsTotal: totalAgents(snap),
@@ -2063,7 +2179,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         goal_source_changes: sourceChangesOf(snap),
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-      L.report = buildReport(L, { ...snap, todo }, stopDoc)
+      L.report = playbookReport(H, L, { ...snap, todo }, stopDoc)
       persist(H, L, { ...snap, todo })
       return {
         ok: true,
@@ -2084,7 +2200,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       d.review_queries = listContracts(stateDir, KIND.PROBE_QUERY).map((q) => q.data)
     } else if (d.action === 'stop' && d.stop === 'complete') {
       const stale = staleAuditStop(L, snap, todo, runRows, findings)
-      const j = stale || completionStop(H, L, snap)
+      const j = stale || goalCoverageStop(L, now) || completionStop(H, L, snap)
       if (j.stop === 'complete') d.conditional = j.conditional
       else Object.assign(d, j)
     }
@@ -2096,7 +2212,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         goal_source_changes: sourceChangesOf(snap),
       }
       L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-      L.report = buildReport(L, { ...snap, todo }, stopDoc)
+      L.report = playbookReport(H, L, { ...snap, todo }, stopDoc)
       persist(H, L, { ...snap, todo })
       return {
         ok: true,
@@ -2160,6 +2276,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       versions: d.versions,
       ...(d.method === 'llm' ? { audit: auditOf(H, V, snap, d) } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
+      ...(d.check === 'goal_coverage' ? goalCoverageHand(H, L, now) : {}),
       ...(d.means ? { means: d.means } : {}),
       // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。
       ...(d.hand === 1 ? { inputs: hand1Inputs(L, d.stage) } : {}),
@@ -2171,6 +2288,17 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
         ask: `${trialFailure(d)}ので、段 ${d.stage} の手段 ${d.trial.means} を打ち切った。probe.steps のとおり probe を流し、失敗した試行が共に依る前提の反証を試みる。結果は probe の答えから record-hand --hand probe が取り込む`,
       } : {}),
     }
+  }
+}
+
+// 完了の照合の手に載せるもの: まだ報告していない実行指示、run の記録の場所、判定できない項目が残るときの流し直しの手順。
+function goalCoverageHand(H, L, snap) {
+  const { run_id, run_dir } = H.ownRun()
+  const steps = goalUndetermined(snap, goalCoverage(L, snap))
+  return {
+    instructions: instructionsOf(L, snap, run_id).filter((x) => !x.reported).map(({ id, quote }) => ({ id, quote })),
+    run_dir,
+    ...(steps ? { undetermined: steps } : {}),
   }
 }
 
@@ -2245,7 +2373,7 @@ function sealStage(H, L, snap, stateDir, todo, d) {
   const resume = { stage: d.stage, entry: d.entry, round: d.round, hand: 4 }
   const doc = { stop: 'blocked', cause: 'insufficient_evidence', reasons, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) }
   L.stopped = { stop: 'blocked', cause: 'insufficient_evidence', reasons }
-  L.report = buildReport(L, { ...snap, todo }, doc)
+  L.report = playbookReport(H, L, { ...snap, todo }, doc)
   persist(H, L, { ...snap, todo })
   return { ok: true, action: 'stop', todo_run: todo.run, stop: 'blocked', cause: 'insufficient_evidence', seal: { skill: gen.skill, command: gen.seal, stage: d.stage }, reasons, resume, agents_total: totalAgents(snap), report: L.report }
 }

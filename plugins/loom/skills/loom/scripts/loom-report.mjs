@@ -177,9 +177,18 @@ function preventActions(snap) {
 
 const covered = (snap) => new Set(arr(snap.design && snap.design.units).flatMap((u) => arr(u && u.covers)))
 
-// 頼まれたこと（create・update だけ）。state の根拠は symptomState・numericAfterState・設計の covers。
+// 完了の照合の状態から報告の state へ（references/design.md「完了の照合」の「報告」）。
+const COMPLETION_STATE = { met: 'met', unmet: 'unmet', unverified: 'unverified', undetermined: 'unverified', pending: 'pending' }
+
+// 頼まれたこと（create・update と、playbook の create・fix だけ）。state の根拠は、mode では symptomState・numericAfterState・設計の covers、playbook では完了の照合。
 function askedItems(L, snap, d) {
   const stop = d.stop
+  if (snap.completion) {
+    const lacking = unmeasured(snap)
+    return snap.completion.items.map(({ id, kind, text, state, detail }) => (state === 'met' && lacking.has(id)
+      ? { id, kind, text, state: 'unverified', result: `測定では確かめていない（${lacking.get(id)}）。読解の判定: ${detail}` }
+      : { id, kind, text, state: COMPLETION_STATE[state], result: detail || '判定の理由の記録が無い' }))
+  }
   if (L.mode !== 'create' && L.mode !== 'update') return []
   const g = snap.goal
   if (!g) return []
@@ -217,6 +226,33 @@ function askedItems(L, snap, d) {
     items.push({ id: c.id, kind: c.kind, text: c.text, state, result })
   }
   return items
+}
+
+// 実装の後の測定が合格した記録の無い数値の基準と、その理由。
+function unmeasured(snap) {
+  const { failed, inconclusive, missing } = numericAfterState(snap.goal, snap.verifyStatus)
+  return new Map([
+    ...missing.map((id) => [id, '実装の後の測定の記録が無い']),
+    ...failed.map(({ id }) => [id, '実装の後の測定が閾値を満たさないか、基準側より悪化した']),
+    ...inconclusive.map(({ id }) => [id, '実装の後の測定が判断不能']),
+  ])
+}
+
+// playbook の create・fix で、満たされたと確かめていない項目と、実行指示の結果。
+function completionLines(snap) {
+  if (!snap.completion) return []
+  const lacking = unmeasured(snap)
+  const { items, instructions } = snap.completion
+  return [
+    ...items.flatMap((x) => {
+      const why = [
+        ...(COMPLETION_STATE[x.state] === 'unverified' ? [`確かめていない（${x.detail}）`] : []),
+        ...(lacking.has(x.id) ? [lacking.get(x.id)] : []),
+      ]
+      return why.length ? [`goal の項目 ${x.id}「${x.text}」: ${why.join('。')}`] : []
+    }),
+    ...instructions.map(({ id, quote, reported: r }) => `実行指示 ${id}「${quote}」: ${r ? `司令塔の申告では${r.met ? '満たした' : '満たしていない'}（${r.note}）` : '確かめていない'}`),
+  ]
 }
 
 const HEADLINE = {
@@ -363,6 +399,7 @@ export function buildReport(L, snap, d) {
   const disclosures = [
     ...conditionalLines,
     ...judgmentLines,
+    ...completionLines(snap),
     ...skippedLines,
     ...lightLines,
     ...(review ? [] : followups),

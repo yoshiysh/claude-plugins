@@ -12,6 +12,7 @@ import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { settlingRows } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { goalRows } from './helpers/goal-rows.mjs'
 
 const run = (argv) => loomMain(argv)
 const putJson = (dir, name, data) => {
@@ -86,7 +87,7 @@ function recordArgs(s, h, extra = []) {
 function settle(s, h) {
   assert.equal(h.action, 'hand', JSON.stringify(h))
   if ((h.hand === 2 || h.hand === 4) && !LOOM_CHECKS.includes(h.check)) {
-    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [] }
+    const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [], ...goalRows(s.state, h) }
     putJson(path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage), findingsFile(doc), doc)
   }
   const rec = run(recordArgs(s, h))

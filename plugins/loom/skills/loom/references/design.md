@@ -10,6 +10,7 @@
 - [audit の観点と参照](#audit-の観点と参照)
 - [差し戻しと周の上限](#差し戻しと周の上限)
 - [段の並べ直し](#段の並べ直し)
+- [完了の照合](#完了の照合)
 - [判断ログ](#判断ログ)
 - [description の競合解消](#description-の競合解消)
 - [入口と playbook（#341）](#入口と-playbook341)
@@ -65,7 +66,7 @@
   - 既知の制約: `design` が実験で決まる問い（status の `experiments`）で止まっても、playbook の `next` は mode の決定 4.5（[実験で決まる問い](#実験で決まる問い330)）の `call` を返さず、`needs_input`（`halted_skill` は `design`）を返す。報告の行動項目にもその問いは出ない。出口は、呼び手が verify の `experiment`・design の `experiment`・design の `next` を順に流すこと（手順は SKILL.md の「playbook の run で決まらないこと」の 5）。
   - 既知の制約: design と audit の台帳には自律判断を区別する欄が無く、司令塔が渡した自律判断も利用者の回答と同じ形で残る（design の出来事は `human_answer`、audit は枠の決定と制約）。答えの文面（「自律判断（利用者の回答ではない。loom の判断 <判断の id>）: <選んだ案>」）で区別する。
   - 既知の制約: design へ渡した判断を同じ run で直せるのは、続く検査の手を始める前まで。その後に手 1 の成果物が変わっても、`next` は生成の手へ戻らず（手 3 は照らす先の版だけを見る）、成果物を `--target-files` で登録していなければ確定済みの検査も流し直さない。audit の台帳は同じ `phase` の答えを run をまたいで保ち、入れ直す口も無いので、audit の判断は新しい stateDir でしか直せない（手順は SKILL.md の「playbook の run で決まらないこと」の 5）。
-- playbook の run だけ（`--playbook` で初期化した台帳）: `expand-todo --state <stateDir> [--playbook <id>] [--skip <stage>:<理由> ...] [--artifact <層> ...] [--layer-files <JSON>] [--pr <番号> | --diff <範囲> | --target <path> ...]`（対象の 3 つは `review` の展開だけ。goal が確定して `unmet` が空のとき、今の run の todo を展開する。goal の契約 `request.json` が無いか、その `goal_version` が今の goal と違えば、分類せずに固定した goal なので拒む（新しい stateDir で始める）。`request.json` の `judged`（照合役の指摘を採らない判断）は 1 件 1 行で台帳の `notes` に足し、報告の開示に出す。終わった run の後なら同じ黒板に新しい run を開く。todo を展開した直前の run が取り消しで終わっていれば、todo の展開より前に、その run の未解決事項の行を同じ中身・同じ順で新しい run へ記録し直す。途中で終われば次の `expand-todo` が残りだけを足し、新しい run の行が写し元の先頭と違えば拒む。`complete`・`failed` の後は引き継がない）、`record-hand --state <stateDir> --stage <stage> --hand <1-4> --subkind <subkind> [--entry <n>] [--round <n>] [--check <name>] [--method machine|llm] [--findings-file <file>] [--target-files <JSON>] [--layer-files <JSON>]`（`next` が返した手を確定する。`--round` を省くと driver と同じ数え方で今の周を使う。`--target-files` は検査の手の対象（手 1 は手 2、手 3 は手 4 の対象。渡さなければ段の層のファイル）、`--layer-files` は後の段の照らす先になる層のファイル（`--target-files` だけでは入らない）。段の data が `generator.seal` を持つ段（`prd`・`spec`）の手 3 は、手 4 の対象が 1 つも無いか、draft の `work` の `docs/` の外にあれば拒む。`--findings-file` を受けるのは loom の機械検査（ledger の `LOOM_CHECKS`）の手 2・4 だけで、その手では要る（指摘の JSON 配列を書いたファイルの path。指摘が無ければ中身を `[]` にする）。ただし `case_coverage`（`prd`・`spec` の手 2・4）は loom が `init` の `--cases` で固定した場合（形と拒む条件は `init` の項）と手の対象のファイルから指摘を計算するので `--findings-file` を拒み、返り値に `case_coverage: { findings, checked }` を載せる（`--cases` が無ければ `checked: false` の 0 件で、報告に未検査と開示する）。場合の行は id・条件・結果・完全な ID の根拠を同じ行に持ち、別の場合の条件か別の結果を持たないこと（同じ結果は許す）を照らす。照らす先の層（`spec` なら PRD）にある問題はその層の path・quote で層をそこへ帰し、段だけの問題は段の層に残す。`test_design`（`test` の手 2）は、テストの設計の契約の分け方とケースを仕様と goal に照らして loom が計算し、`--findings-file` を拒み、返り値に `test_design: { findings, spec_ids }` を載せる（指摘は層 `test`・`block`）。契約が無いか壊れていれば拒む。単位の `covers` に今の仕様にも goal にも無い id があれば指摘にし、仕様から消えた要求のケースを残したまま合格させない。仕様に ID の宣言行が無ければ、仕様の ID ごとのケースの有無のほかを照らし、notes に未検査と開示する。`design_trace`（`test`・`impl` の手 2）も loom が計算して `--findings-file` を拒み、返り値に `design_trace: { findings, required, rework }` を載せる。手順は [設計と証拠の対応](#設計と証拠の対応design_trace) に置く。`analysis_design`（`analyze` の手 2）と `analysis_evidence`（`analyze` の手 4）も loom が `out/analyze/` の契約・verify の症状の行・証拠のファイルから計算して `--findings-file` を拒む。契約の形と判定は [fix.md](fix.md) に置く。それ以外の check の指摘は audit の `write-findings` か verify が書くので拒む。確定した検査の手の記録が黒板に無ければ、次の `next` は指摘 0 件と読まずに `blocked`（`cause: "insufficient_evidence"`）で止まり、書き手が記録を書いた後の `next` が同じ run で先へ進む。手 1 の返り値は `inputs: { analysis, update_targets }` を持つ。`analysis` は既存の分析（照らす先にしない）、`update_targets` は段の層の既存の生成物（更新の対象）で、どちらも `{ path, sha256 }` の配列。手 2・4 の LLM の手の返り値は `audit: { phase, stage_hand }` を持ち、呼び手はそれを audit の `init`・`reframe` の `--phase`・`--stage-hand` に渡す。段の data が観点を持つ手では `lenses_file`・`context_files` も持つ（[audit の観点と参照](#audit-の観点と参照)）。`phase` は `<stage>-h<hand>`、`stage_hand` は枠 `frame`（照らす先と検査条件の版）・動かせる物があるか `runnable`・goal の本文の名前 `goal_text_rel`・層ごとの照らす先 `basis` と対象 `targets`。段の data が再現を持つ手 4 では LLM の後に `check: "repro"` の手が来て、返り値の `repro_key`（`<run>:<stage>:<entry>:<round>:4:<basis>:<target>:<check>`）を verify の `stage-repro`・`write-findings` の `--key` に渡す。audit と verify の follow-up の記録は報告の開示に出る）、`record-hand --judgment <JSON>`（問いで止まらずに進む。`{ id, question, step, chosen, grounds, rejected?, assumptions?, impact?, affects?, evidence?, versions? }`。`step` は根拠を集めた段で、既存の決定 `decision`・調査 `investigation`・実験 `experiment`・どれでも決まらず選んだ `judgment` の順に試す。`decision` は前提の `source: decision`、調査と実験は `fact`（ledger の規則で `evidence` と `versions` の `basis`・`check` が要る）、`judgment` は `judgment` で記録し、`judgment` は退けた案・仮定・外れたときの影響 `impact` を 1 つ以上要る。`affects` の未解決の事項をその前提に依らせる。判断は台帳の `judgments` に置き、利用者の回答 `answers` には書かず、報告の `disclosures` に出す（位置は「開示」）。`--judgment`・`--hold`・`--release`・`--resolve` と `correct`・`approve` は、今の run の todo を展開する前は何も書かずに拒む。取り消した run の事項は todo を展開した直前の run から引き継ぐので、展開前の run に足した事項は消えてしまうため。`--cancel`・`--insufficient-evidence` は展開前も受ける）、`record-hand --hold <JSON>`（明示の承認が要る外部操作（merge・公開・削除・外部への送信）か足りない証拠を、実行せずに事項の保留にする。`{ id, waits: approval|evidence, action, resume, requirement?, quote?, case? }`。記録に無い事項は `requirement`・`quote` を渡すとここで足す。既に在る事項に `requirement`・`quote`・`case` のどれかを渡すと、渡した欄だけを記録と照らし、違えば拒む。分解で足した子は照らす要求の記録を持たないので、どれかを渡せば拒む。どれも渡さなければ照らさない。保留しても run は止まらず、`next` は独立な手を返し続ける。全ての段が終わっても `tracked` の `remaining` が空でなければ complete にしない。残りが承認待ちの保留と、未解決の子を待つ分解済みの親だけなら `needs_input`（`questions` に保留の事項と承認の token）、未解決・証拠待ちの保留・子が全て解決した分解済みの親が 1 つでも残れば `blocked`（`cause: "insufficient_evidence"`、`reasons` に事項ごとの次の手）で返す）、`approve --state <stateDir> --id <事項> --hold <seq>`（本人の明示の承認だけを記録する。`<seq>` は `questions` の文に載る保留の行の seq で、今の保留と違えば拒む。保留を未解決に戻すだけで外部操作は実行しない（返り値 `executed: false`）。`answer` は保留の事項を拒み、否認も承認の文も保留を解かない。承認しないときは何も流さず保留のまま）、`record-hand --release <JSON>`（証拠待ちの保留だけを解く。`{ id, arrived, refs }`。`refs` は揃った証拠の記録で 1 件以上要る。承認待ちには使えない）、`record-hand --resolve <JSON>`（未解決か分解済みの事項を今の版を確かめた証拠で解決する。`{ id, evidence, versions, refs }`。`versions` の鍵は `goal`・`basis`・`target`・`check` のちょうど 4 つで、`basis`・`target`・`check` は空でない文字列、`goal` は null でもよい。ledger の T5 の検査をそのまま通す。R2・R5 は全ての段を終えた後の最終確認が照らす（照らした記録（`refs`）が自律判断か未確認の前提の id だけ、照らした検査が流れていないか判定できなかった（follow-up の `undetermined`・`awaiting_repro`・`cause: not_run`。再現を待つ項は、下の「開示」と同じ規則で verify の記録が扱っていれば数えない。引き継いだ解決は、取り消した run の follow-up とも照らす）、証拠の goal の版が今の版と違う、未確認か失効した前提に依る、子が解決する前に親を解決にした（親の resolve の行が子の行より前）、のどれかで complete にせず `blocked`（`cause: "insufficient_evidence"`）。全て通り、依る前提に自律判断があれば、条件付きの complete で、見出しと `disclosures` の先頭に事項と判断を出す。最終確認は事項より先に、合格した段の今の入りの最後の周の検査（手 2・手 4）を今の `basis`・`target`・`check` の版と照らし直し、版が変わったか、後ろの手が確定していなければ同じ `cause` の `blocked` で止まる。`resume` は古い検査の位置を示すだけで、`next` は読まない。段は戻さず、`next` を流し直しても同じ停止になる。出口は `--cancel` の後の `expand-todo`）。解決済みの事項に渡すと、ledger の `reopenGroundOf` が根拠（前の解決で照らしていない証拠か、`basis`・`target`・`check` の版の変化）を認めたときだけ、`reopen` の行を足してから解決し直す。根拠が無ければ拒み、同じ中身の再送は行を足さずに通す。返り値 `resolved` の `reopened` に、開き直しで未解決に戻った他の事項を並べる。R2・R5 の `blocked` はこれで直す。失効した前提に依るときは、先に同じ id の `--judgment` で確かめ直す。未確認の前提は CLI の口から置き換えられないので、この run の記録では直せない。外部操作の後の観測もこれで記録する）、`record-hand --stage <stage> --hand probe [--entry <n>] [--round <n>] [--probe-result refuted|held] [--skip-means <手段>:<理由> ...]`（`next` が返した probe の手を確定する。`next` の probe の手は `cut`（`round_limit`・`same_state`・`reorder_limit`）・`trial`（打ち切った手段・前提・周・重い指摘の反例。`reorder_limit` での形は「[段の並べ直し](#段の並べ直し)」）・`means` と、`probe: { bundle_id, query_file, answer_file, max_agents_total, phase, steps }` を持つ。束は loom の置き場の `probe-query-<bundle>.json` で、意図 `I1` 1 つ（判定は `refuted`・`held`、確認は別モデルが全て行う）、読む物は段の照らす先と設計・生成物のファイル、事実は反例。束の id は段・入り・周・最初の開始の行・照らす先と検査条件の今の版（周の手 2・4 ごとに computeVersions で計算し直した版。確定した行に残った版ではない）・run_id に結び、発行と取り込みが同じ式で計算する。`phase` は束を出した時点の probe の周と今の status から導く probe の子の状態で、`fresh`（未 init。init から）・`running`（init 済みの途中。init せず next から）・`limit`（probe の config で上限を足して next から）・`complete`（record-hand だけ）・`retry`（complete だが record-hand が受けない答え。理由を `steps` に載せ、init から流し直すか `--insufficient-evidence`）・`stopped`・`other_pending`（別の束の未回収の呼び出し。報告して止まる）。`complete` と `retry` は、record-hand が答えの採否に使うのと同じ判定で分ける。probe の status は束の id を持たないので、init 済みかは束を出した後に probe の周が進んだかで判じる。probe の手は子の停止の行では確定せず（`settleOwn` の対象から外す）、record-hand だけが確定する。`max_agents_total` は probe の今の起動数に run の残りの予算を足した値で、probe の起動数は run の合計に入る。確定は呼び手の申告でなく、同じ stateDir の probe の status と `out/probe/answer-<bundle>.json` から取り込む。拒むのは、手段を打ち切った周の probe の手が始まっていないとき、束を出した後に照らす先か検査条件の版が変わったとき（古い版の束の結果は使わない）、status が complete でないとき、束を出した後に probe の周が増えていないとき（前の probe の流用）、起動数が増えていないとき（役を起動していない）、この束の答え（`bundle_id` が束の id と同じもの）が無いとき、`I1` が undecided か判定が無いか `refuted`・`held` でないとき、確認が `agree` でないとき、前提（summary）か引用（quote）が空のとき、引用が束の読む物・反例のどれにも逐語で無いとき（照合は ledger の `quoteProblem` で、probe が引用を受理するときと同じ正規化）、`--probe-result` が答えの判定と違うとき。確定の行の refs は `probe:<判定>`・`premise:<1 文>`・`bundle:<束>`・`evidence:<答えの path>#<指紋>`・`confirm:agree`・`skip:<手段>:<理由>`。次の `next` はまだ使っておらず飛ばしてもいない手段（`simplify`→`alternative`→`redecompose`）の手 1 を返し、段の中で移った手段は差し戻しの行の `means:<手段>` に載る（並べ直しで移った手段は「[段の並べ直し](#段の並べ直し)」のとおり導く）。使った手段と `initial` は飛ばせない。残りが無ければ `failed`（`cause: "means_exhausted"`）。予算切れの `limit` は `resume`（段・入り・周・手と手段の履歴）を返す）、`record-hand --question` は受けない（根拠と選んだ案の無い問いでは止まらない）、`correct --state <stateDir> --id <判断の id> --text <訂正>`（本人の訂正。判断の前提を `reason: correction` で置き換え、その前提に依る事項だけを未解決に戻して返り値の `reopened` に並べる。終わった run の判断は訂正できない。取り消した run から引き継いだ判断は、新しい run で訂正できる）、`record-hand --insufficient-evidence [--reason <文>]`・`--cancel [--reason <文>]`（証拠不足・取消で run を止める）。
+- playbook の run だけ（`--playbook` で初期化した台帳）: `expand-todo --state <stateDir> [--playbook <id>] [--skip <stage>:<理由> ...] [--artifact <層> ...] [--layer-files <JSON>] [--pr <番号> | --diff <範囲> | --target <path> ...]`（対象の 3 つは `review` の展開だけ。goal が確定して `unmet` が空のとき、今の run の todo を展開する。goal の契約 `request.json` が無いか、その `goal_version` が今の goal と違えば、分類せずに固定した goal なので拒む（新しい stateDir で始める）。`request.json` の `judged`（照合役の指摘を採らない判断）は 1 件 1 行で台帳の `notes` に足し、報告の開示に出す。終わった run の後なら同じ黒板に新しい run を開く。todo を展開した直前の run が取り消しで終わっていれば、todo の展開より前に、その run の未解決事項の行を同じ中身・同じ順で新しい run へ記録し直す。途中で終われば次の `expand-todo` が残りだけを足し、新しい run の行が写し元の先頭と違えば拒む。`complete`・`failed` の後は引き継がない）、`record-hand --state <stateDir> --stage <stage> --hand <1-4> --subkind <subkind> [--entry <n>] [--round <n>] [--check <name>] [--method machine|llm] [--findings-file <file>] [--target-files <JSON>] [--layer-files <JSON>]`（`next` が返した手を確定する。`--round` を省くと driver と同じ数え方で今の周を使う。`--target-files` は検査の手の対象（手 1 は手 2、手 3 は手 4 の対象。渡さなければ段の層のファイル）、`--layer-files` は後の段の照らす先になる層のファイル（`--target-files` だけでは入らない）。段の data が `generator.seal` を持つ段（`prd`・`spec`）の手 3 は、手 4 の対象が 1 つも無いか、draft の `work` の `docs/` の外にあれば拒む。`--findings-file` を受けるのは loom の機械検査（ledger の `LOOM_CHECKS`）の手 2・4 だけで、その手では要る（指摘の JSON 配列を書いたファイルの path。指摘が無ければ中身を `[]` にする）。ただし `case_coverage`（`prd`・`spec` の手 2・4）は loom が `init` の `--cases` で固定した場合（形と拒む条件は `init` の項）と手の対象のファイルから指摘を計算するので `--findings-file` を拒み、返り値に `case_coverage: { findings, checked }` を載せる（`--cases` が無ければ `checked: false` の 0 件で、報告に未検査と開示する）。場合の行は id・条件・結果・完全な ID の根拠を同じ行に持ち、別の場合の条件か別の結果を持たないこと（同じ結果は許す）を照らす。照らす先の層（`spec` なら PRD）にある問題はその層の path・quote で層をそこへ帰し、段だけの問題は段の層に残す。`test_design`（`test` の手 2）は、テストの設計の契約の分け方とケースを仕様と goal に照らして loom が計算し、`--findings-file` を拒み、返り値に `test_design: { findings, spec_ids }` を載せる（指摘は層 `test`・`block`）。契約が無いか壊れていれば拒む。単位の `covers` に今の仕様にも goal にも無い id があれば指摘にし、仕様から消えた要求のケースを残したまま合格させない。仕様に ID の宣言行が無ければ、仕様の ID ごとのケースの有無のほかを照らし、notes に未検査と開示する。`design_trace`（`test`・`impl` の手 2）も loom が計算して `--findings-file` を拒み、返り値に `design_trace: { findings, required, rework }` を載せる。手順は [設計と証拠の対応](#設計と証拠の対応design_trace) に置く。`analysis_design`（`analyze` の手 2）と `analysis_evidence`（`analyze` の手 4）も loom が `out/analyze/` の契約・verify の症状の行・証拠のファイルから計算して `--findings-file` を拒む。契約の形と判定は [fix.md](fix.md) に置く。`goal_coverage`（最後の段の手 4 の最後）も loom が計算して `--findings-file` を拒む。`next` の手は `instructions`（まだ報告していない実行指示の `[{ id, quote }]`）と `run_dir`、判定できない項目が残るときは `undetermined`（理由と流し直しの手順の文の配列）を持つ。判定と出口は [完了の照合](#完了の照合) に置く。それ以外の check の指摘は audit の `write-findings` か verify が書くので拒む。確定した検査の手の記録が黒板に無ければ、次の `next` は指摘 0 件と読まずに `blocked`（`cause: "insufficient_evidence"`）で止まり、書き手が記録を書いた後の `next` が同じ run で先へ進む。手 1 の返り値は `inputs: { analysis, update_targets }` を持つ。`analysis` は既存の分析（照らす先にしない）、`update_targets` は段の層の既存の生成物（更新の対象）で、どちらも `{ path, sha256 }` の配列。手 2・4 の LLM の手の返り値は `audit: { phase, stage_hand }` を持ち、呼び手はそれを audit の `init`・`reframe` の `--phase`・`--stage-hand` に渡す。段の data が観点を持つ手では `lenses_file`・`context_files` も持つ（[audit の観点と参照](#audit-の観点と参照)）。`phase` は `<stage>-h<hand>`、`stage_hand` は枠 `frame`（照らす先と検査条件の版）・動かせる物があるか `runnable`・goal の本文の名前 `goal_text_rel`・層ごとの照らす先 `basis` と対象 `targets`・印 `goal_rows`（[判定の出どころ](#判定の出どころ)）。段の data が再現を持つ手 4 では LLM の後に `check: "repro"` の手が来て、返り値の `repro_key`（`<run>:<stage>:<entry>:<round>:4:<basis>:<target>:<check>`）を verify の `stage-repro`・`write-findings` の `--key` に渡す。audit と verify の follow-up の記録は報告の開示に出る）、`record-hand --judgment <JSON>`（問いで止まらずに進む。`{ id, question, step, chosen, grounds, rejected?, assumptions?, impact?, affects?, evidence?, versions? }`。`step` は根拠を集めた段で、既存の決定 `decision`・調査 `investigation`・実験 `experiment`・どれでも決まらず選んだ `judgment` の順に試す。`decision` は前提の `source: decision`、調査と実験は `fact`（ledger の規則で `evidence` と `versions` の `basis`・`check` が要る）、`judgment` は `judgment` で記録し、`judgment` は退けた案・仮定・外れたときの影響 `impact` を 1 つ以上要る。`affects` の未解決の事項をその前提に依らせる。判断は台帳の `judgments` に置き、利用者の回答 `answers` には書かず、報告の `disclosures` に出す（位置は「開示」）。`--judgment`・`--hold`・`--release`・`--resolve` と `correct`・`approve` は、今の run の todo を展開する前は何も書かずに拒む。取り消した run の事項は todo を展開した直前の run から引き継ぐので、展開前の run に足した事項は消えてしまうため。`--cancel`・`--insufficient-evidence` は展開前も受ける）、`record-hand --hold <JSON>`（明示の承認が要る外部操作（merge・公開・削除・外部への送信）か足りない証拠を、実行せずに事項の保留にする。`{ id, waits: approval|evidence, action, resume, requirement?, quote?, case? }`。記録に無い事項は `requirement`・`quote` を渡すとここで足す。既に在る事項に `requirement`・`quote`・`case` のどれかを渡すと、渡した欄だけを記録と照らし、違えば拒む。分解で足した子は照らす要求の記録を持たないので、どれかを渡せば拒む。どれも渡さなければ照らさない。保留しても run は止まらず、`next` は独立な手を返し続ける。全ての段が終わっても `tracked` の `remaining` が空でなければ complete にしない。残りが承認待ちの保留と、未解決の子を待つ分解済みの親だけなら `needs_input`（`questions` に保留の事項と承認の token）、未解決・証拠待ちの保留・子が全て解決した分解済みの親が 1 つでも残れば `blocked`（`cause: "insufficient_evidence"`、`reasons` に事項ごとの次の手）で返す）、`approve --state <stateDir> --id <事項> --hold <seq>`（本人の明示の承認だけを記録する。`<seq>` は `questions` の文に載る保留の行の seq で、今の保留と違えば拒む。保留を未解決に戻すだけで外部操作は実行しない（返り値 `executed: false`）。`answer` は保留の事項を拒み、否認も承認の文も保留を解かない。承認しないときは何も流さず保留のまま）、`record-hand --release <JSON>`（証拠待ちの保留だけを解く。`{ id, arrived, refs }`。`refs` は揃った証拠の記録で 1 件以上要る。承認待ちには使えない）、`record-hand --resolve <JSON>`（未解決か分解済みの事項を今の版を確かめた証拠で解決する。`{ id, evidence, versions, refs }`。`versions` の鍵は `goal`・`basis`・`target`・`check` のちょうど 4 つで、`basis`・`target`・`check` は空でない文字列、`goal` は null でもよい。ledger の T5 の検査をそのまま通す。R2・R5 は全ての段を終えた後の最終確認が照らす（照らした記録（`refs`）が自律判断か未確認の前提の id だけ、照らした検査が流れていないか判定できなかった（follow-up の `undetermined`・`awaiting_repro`・`cause: not_run`。再現を待つ項は、下の「開示」と同じ規則で verify の記録が扱っていれば数えない。引き継いだ解決は、取り消した run の follow-up とも照らす）、証拠の goal の版が今の版と違う、未確認か失効した前提に依る、子が解決する前に親を解決にした（親の resolve の行が子の行より前）、のどれかで complete にせず `blocked`（`cause: "insufficient_evidence"`）。全て通り、依る前提に自律判断があれば、条件付きの complete で、見出しと `disclosures` の先頭に事項と判断を出す。最終確認は事項より先に、合格した段の今の入りの最後の周の検査（手 2・手 4）を今の `basis`・`target`・`check` の版と照らし直し、版が変わったか、後ろの手が確定していなければ同じ `cause` の `blocked` で止まる。続けて goal の項目を照らし直す（[完了の前の門](#完了の前の門)）。`resume` は古い検査の位置を示すだけで、`next` は読まない。段は戻さず、`next` を流し直しても同じ停止になる。出口は `--cancel` の後の `expand-todo`）。解決済みの事項に渡すと、ledger の `reopenGroundOf` が根拠（前の解決で照らしていない証拠か、`basis`・`target`・`check` の版の変化）を認めたときだけ、`reopen` の行を足してから解決し直す。根拠が無ければ拒み、同じ中身の再送は行を足さずに通す。返り値 `resolved` の `reopened` に、開き直しで未解決に戻った他の事項を並べる。R2・R5 の `blocked` はこれで直す。失効した前提に依るときは、先に同じ id の `--judgment` で確かめ直す。未確認の前提は CLI の口から置き換えられないので、この run の記録では直せない。外部操作の後の観測もこれで記録する）、`record-hand --instruction <JSON>`（実行指示を満たしたかの申告。`{ id, met, rows, note }`。`rows` は今の run の記録の行の `seq` で、`met: true` には 1 つ以上要る。`note` は結果の 1 文。同じ `id` は後の申告で置き換わる。返り値は `instruction: <id>`。todo の展開前と `review` では拒む。照らす範囲は [実行指示](#実行指示)）、`record-hand --stage <stage> --hand probe [--entry <n>] [--round <n>] [--probe-result refuted|held] [--skip-means <手段>:<理由> ...]`（`next` が返した probe の手を確定する。`next` の probe の手は `cut`（`round_limit`・`same_state`・`reorder_limit`）・`trial`（打ち切った手段・前提・周・重い指摘の反例。`reorder_limit` での形は「[段の並べ直し](#段の並べ直し)」）・`means` と、`probe: { bundle_id, query_file, answer_file, max_agents_total, phase, steps }` を持つ。束は loom の置き場の `probe-query-<bundle>.json` で、意図 `I1` 1 つ（判定は `refuted`・`held`、確認は別モデルが全て行う）、読む物は段の照らす先と設計・生成物のファイル、事実は反例。束の id は段・入り・周・最初の開始の行・照らす先と検査条件の今の版（周の手 2・4 ごとに computeVersions で計算し直した版。確定した行に残った版ではない）・run_id に結び、発行と取り込みが同じ式で計算する。`phase` は束を出した時点の probe の周と今の status から導く probe の子の状態で、`fresh`（未 init。init から）・`running`（init 済みの途中。init せず next から）・`limit`（probe の config で上限を足して next から）・`complete`（record-hand だけ）・`retry`（complete だが record-hand が受けない答え。理由を `steps` に載せ、init から流し直すか `--insufficient-evidence`）・`stopped`・`other_pending`（別の束の未回収の呼び出し。報告して止まる）。`complete` と `retry` は、record-hand が答えの採否に使うのと同じ判定で分ける。probe の status は束の id を持たないので、init 済みかは束を出した後に probe の周が進んだかで判じる。probe の手は子の停止の行では確定せず（`settleOwn` の対象から外す）、record-hand だけが確定する。`max_agents_total` は probe の今の起動数に run の残りの予算を足した値で、probe の起動数は run の合計に入る。確定は呼び手の申告でなく、同じ stateDir の probe の status と `out/probe/answer-<bundle>.json` から取り込む。拒むのは、手段を打ち切った周の probe の手が始まっていないとき、束を出した後に照らす先か検査条件の版が変わったとき（古い版の束の結果は使わない）、status が complete でないとき、束を出した後に probe の周が増えていないとき（前の probe の流用）、起動数が増えていないとき（役を起動していない）、この束の答え（`bundle_id` が束の id と同じもの）が無いとき、`I1` が undecided か判定が無いか `refuted`・`held` でないとき、確認が `agree` でないとき、前提（summary）か引用（quote）が空のとき、引用が束の読む物・反例のどれにも逐語で無いとき（照合は ledger の `quoteProblem` で、probe が引用を受理するときと同じ正規化）、`--probe-result` が答えの判定と違うとき。確定の行の refs は `probe:<判定>`・`premise:<1 文>`・`bundle:<束>`・`evidence:<答えの path>#<指紋>`・`confirm:agree`・`skip:<手段>:<理由>`。次の `next` はまだ使っておらず飛ばしてもいない手段（`simplify`→`alternative`→`redecompose`）の手 1 を返し、段の中で移った手段は差し戻しの行の `means:<手段>` に載る（並べ直しで移った手段は「[段の並べ直し](#段の並べ直し)」のとおり導く）。使った手段と `initial` は飛ばせない。残りが無ければ `failed`（`cause: "means_exhausted"`）。予算切れの `limit` は `resume`（段・入り・周・手と手段の履歴）を返す）、`record-hand --question` は受けない（根拠と選んだ案の無い問いでは止まらない）、`correct --state <stateDir> --id <判断の id> --text <訂正>`（本人の訂正。判断の前提を `reason: correction` で置き換え、その前提に依る事項だけを未解決に戻して返り値の `reopened` に並べる。終わった run の判断は訂正できない。取り消した run から引き継いだ判断は、新しい run で訂正できる）、`record-hand --insufficient-evidence [--reason <文>]`・`--cancel [--reason <文>]`（証拠不足・取消で run を止める）。
 - `review` の run（`--playbook review`。対象を直さずに確かめ、欠陥を層つきで返す）:
   - 対象は次のちょうど 1 種類を `init` に渡す。`init` は黒板を作る前に 1 度解いて、解けなければ拒む。`expand-todo` が解き直し、契約 `out/loom/review-<run>.json`（形は ledger の [review の対象の契約](../../ledger/references/api.md#review-の対象の契約)）に書いて、返り値の `review` に載せる。終わった run の後に別の対象を確かめるときは、`expand-todo --playbook review` に新しい対象を渡す（省けば台帳の対象）。
 
@@ -196,6 +197,86 @@ playbook の run だけに当てる。規則の正本は `docs/design/loom-playb
 - probe の確定後に `s` の対象か検査条件の版が変わって周を流し直し、また `D` の層で止まったときは、同じ probe の結果で次の手段へ移る。
 
 形式検査（TLC）は足さない。`tests/formal` のモデルは段の並べ直しを表しておらず、上の有限性は導出の式から出る。記録の整合は `boardProblems` が照らす。`board.property.test.mjs` の生成は、同じ層の 3 回目で run を終える形から、3 回目で終える枝と、手段を移して続ける枝の両方を持つ形に直し、同じ層の 3〜11 回目の並べ直しの後も導出と `boardProblems` が合うことを照らす。
+
+## 完了の照合
+
+`create` と `fix` の run は、todo の全ての段が合格か外したになり、goal の全ての項目（`goal` と `criteria`）が、外していない段のうち最後の段までで満たされたときだけ完了する。`review` と mode の run には当てない。
+
+対応の連鎖（goal → PRD → 仕様 → テスト → 実装）のうち、段の間の対応とテストが実装で通ることは、各段の合格が持つ（`test_design`・`before`・`impl_tests`・`repro` などの検査が通らなければ合格しない）。それだけでは決まらない「goal の項目が満たされたか」を、最後の段の audit の項目ごとの判定で照らす。
+
+### 判定の出どころ
+
+段の手の audit は、goal の項目ごとに `supported`・`gap` を判定し、別の確認役が `agree`・`disagree`・`unverifiable` を返す。新しい役は足さず、`write-findings` がこの判定を LLM の検査の記録の `goal` に写す（形は ledger の [指摘の契約](../../ledger/references/api.md#指摘の契約)）。
+
+loom は `create`・`fix` の段の手 4 の `stage_hand` にだけ印 `goal_rows: true` を付ける。次の 4 つと `goal` の書き出しは、この印があるときだけ働く。印の無い手 2・`review`・mode の audit は変わらない。
+
+- 案内: 項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。
+- 案内: 対象の中身でなく作業の進め方を言う項目は `gap` とし、層 `goal` の指摘を足す（[分類の誤り](#分類の誤り)）。項目は正しいが対象に足りない欠けは、対象の層の指摘にする（層 `goal` にすると run が終わる）。層 `goal` の指摘は、位置が goal の本文だけでも「参照のみ」に落とさない。
+- 支えの事実を挙げない `supported` は、対象の読みが変われば無効にする。
+- 同じ枠の `reframe` は、`supported` かつ `agree` でない goal の判定と、goal の `undecided` を捨てる。1 件でも捨てたら、対象が変わったときの `refresh` と同じ後始末（開いた束・停止・問いを消し、周の開始を進める）をする。
+
+loom は項目ごとに、段の今の入りの最後の周の手 4 の記録を、上から順に当てて読む。
+
+| 記録 | 状態 |
+|---|---|
+| 記録が無い、goal の版が違う、項目の行が無い | `undetermined` |
+| `supported` かつ `agree` | `met` |
+| `gap` かつ `agree` で、`findings` に再現をまだ扱っていない `awaiting_repro` がある（`reproHandled` が偽） | `undetermined` |
+| `gap` かつ `agree` で、`findings` が 1 つ以上あり、全てが `not_reproduced` か `reopen_refused` | `undetermined`（反証された欠けで作り直さない） |
+| 残りの `gap` かつ `agree` | `unmet` |
+| 基準の種類が `numeric`・`none` で、`undecided` か確認が `unverifiable` | `unverified`（この run に確かめる手段が無い。完了を止めず開示する） |
+| それ以外 | `undetermined` |
+
+### 照らす手
+
+最後の段の手 4 の最後（`machine:repro` の後）に、loom が計算する検査 `goal_coverage` を足す。最後の段は、外していない段のうち playbook の並びで最後のもの（`verifyOnly` の段を除く）で、`next` と `record-hand` のたびに todo から導く。段の data には書かない（`review` の `check` は段の data から検査を導くので、混ざらない）。段の data を読む判断は、全てこの導いた data を使う。
+
+| 項目の状態 | `record-hand` の結果 |
+|---|---|
+| `unmet` が 1 つ以上 | `unmet` の項目ごとに重さ `block` の指摘を書いて手を確定する |
+| `unmet` が無く `undetermined` がある | 手を確定せず `blocked`（`cause: "insufficient_evidence"`） |
+| 全て `met` か `unverified` | 指摘 0 件で手を確定する |
+
+- 指摘は `path` が goal の本文、`quote` が項目の逐語、`claim` が項目の id と判定の理由。引用が同じなら同じ反例と数えるので、理由の言い換えで手段の上限を逃れない。
+- 指摘の後は、段の指摘と同じ規則（回し直し・並べ直し・手段の切り替え）で続く。手段を使い切れば `failed`（`means_exhausted`）で、報告の `asked` が満たされない項目を示す。この返しが未達。
+- 最後の段は、上限の周で手 2 が軽い指摘だけのときも、そこで合格させず手 3・4 へ進む（生成物を控える段と同じ扱い）。合格した段の照らし直し（`staleAuditStop`）も、最後の段では手 4 まで見る。
+- `insufficient_evidence` の出口は、同じ手の引数で次を順に流し直すこと。`next` と停止の `reasons` がこの手順を示す。
+  1. audit の `reframe` から `write-findings` まで。
+  2. 段に再現の手があれば、同じ `repro_key` で verify の `stage-repro` から `write-findings` まで。
+  3. `goal_coverage` の `record-hand`。
+- 流し直した `write-findings` も、根拠の無い開き直しの拒否（R4）を LLM の手の版で当てる。後から始まった `goal_coverage` や再現の手の版は使わない。版の取り方の正本は audit の [段の手（P2c）](../../audit/references/design.md#段の手p2c)の「開き直しの規則 R4」。
+- 検査の版は、照らした入りと周の項目ごとの状態と goal の版から作る。
+
+### 開き直す層
+
+`unmet` の項目を、外していない `prd`・`spec` の順に見て、その段でも同じ項目が `unmet` なら、その段の層の指摘にする（並べ直し）。どちらも `unmet` でなければ最後の段の層（`impl` の段は `impl`）にする（回し直し）。上の段の `undetermined`・`unverified` は、上の層の欠陥の証拠に数えない。`test` は、テストにできない項目が欠けになるので見ない。`analysis` は goal からの連鎖に入らないので見ない。
+
+### 完了の前の門
+
+全ての段が終わった後、loom は同じ判定をもう一度行う。`met`・`unverified` でない項目があれば完了にせず `insufficient_evidence` で止まる。段は合格していて手を記録し直せないので、出口は合格した段の版ずれと同じ（`record-hand --cancel` の後に `expand-todo`）。`expand-todo` は、`create`・`fix` で、goal を満たす成果を作る段（`prd`・`spec`・`test`・`impl`）を全て外す指定を拒む。
+
+### 報告
+
+`create`・`fix` の報告の `asked` は、goal の項目を 1 項ずつ載せる。`met` は `met`、`unmet` は `unmet`、`unverified` と `undetermined` は `unverified`、まだ照らしていなければ `pending`。実装の後の測定が合格した記録の無い `numeric` の基準は、`met` でも `unverified` と出す。`unverified` の項目と、この記録の無い `numeric` の基準は開示にも出す。
+
+### 実行指示
+
+役割が `instruction` のまとまりは goal の項目でないので、完了の条件に入らない。`next` は `goal_coverage` の手に、まだ報告していない実行指示の `id` と原文、run の記録の場所を付ける。司令塔は `record-hand --instruction '{"id":…,"met":true|false,"rows":[<seq>],"note":…}'` で、根拠にした run の記録の行を挙げる。loom は、まとまりが実行指示であることと行が今の run に在ることを照らす（`met: true` には 1 行以上）。行の中身が指示を満たすかは照らさない。報告は、実行指示ごとに原文と結果を開示に出す。記録が無ければ「確かめていない」と出し、run は止めない。
+
+### 分類の誤り
+
+- 実行指示を成果か制約に分類して項目にした場合: 案内に従う層 `goal` の指摘は、依頼文からの `basis` と `claim_kind: doc_mismatch` を持つときに段の記録に入り、既存の `goal_layer_finding` で run を終える。この形にならない場合は[限界](#限界)のとおり。
+- 成果を実行指示に分類した場合: 完了の照合では見つからない。原文が開示に出るので、利用者が気づける。
+
+### 限界
+
+- 判定は audit の読みによる。goal の `constraints` は項目でないので照らさない。
+- 作業の進め方を誤って項目にしても、`goal_layer_finding` で終わらないことがある。
+  - 確認役が層 `goal` の指摘に `agree` しなければ、項目は `undetermined` になり `insufficient_evidence` で止まる（確認役は 2 つの文が食い違うかで判じるので、起こりうる）。種類が `numeric`・`none` の基準で確認が `unverifiable` なら `unverified` で、開示して完了を止めない。
+  - `agree` しても、指摘が段の記録に入らなければ（`basis` が無い、引用が合わない、`claim_kind` が `doc_mismatch` でない）、項目は普通の欠けと同じに扱う。`unmet` なら[開き直す層](#開き直す層)の規則で、上の段の並べ直しか最後の段の回し直しに流れる。
+- `numeric` の基準は測定の結果で完了を止めない。playbook の run には実装の後の測定の手が無く、記録が在って不合格でも報告に出すだけになる。
+- `prd`・`spec` の段の欠けは、最後の段まで進んでから並べ直しになる。
+- `impl` を外して最後の段が `test` になる todo では、テストにも上の層にも表せない項目は `unmet` になり、未達で終わる。
 
 ## 判断ログ
 
@@ -583,7 +664,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 |---|---|
 | `stop` | 停止の種類。値は ledger の [references/api.md](../../ledger/references/api.md#契約ファイル) の共通の欄の `stopped` と同じ（`REPORT_SCHEMA.stop`） |
 | `headline` | 1 文。何が止まって何を待つか（待つものが無ければそう書く） |
-| `asked` | 頼まれたことごとに 1 項: `{ id, kind, text, state, result }`。`create`・`update` だけ。`review` と `plan` は `[]` |
+| `asked` | 頼まれたことごとに 1 項: `{ id, kind, text, state, result }`。`create`・`update` と、playbook の `create`・`fix` だけ。`review` と `plan` は `[]` |
 | `actions` | 利用者にしかできない判断だけ。止めている項（`needs_input`・`limit`・`blocked`）と止めない項（`complete` の review の human と `prevent`）は同じ報告に混ざらないので、出た順のまま並べる（並べ替えは持たない） |
 | `disclosures` | 判断を求めないが利用者が知るべき事実。中身と並びは下の「開示」 |
 | `review` | playbook `review` の `complete` だけ。下の「確かめた結果」 |
@@ -599,7 +680,7 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 | `not_run` | 流せなかった検査と、由来の段・手、理由。指摘が 0 件でも、ここに在る検査は確かめていない |
 | `unfinished` | 始めた LLM の検査が確かめ切れなかったものの文。読み終えなかった単位（ファイルと行、または全文レビュー）と、判定を決められなかった問い（主張とファイル）に、理由を付ける |
 
-**頼まれたこと（`asked`）。** 単位は goal の項（`goal`）と受け入れ基準（`criteria`）。`state` は閉集合 `met`・`unmet`・`unverified`・`pending`。
+**頼まれたこと（`asked`）。** 単位は goal の項（`goal`）と受け入れ基準（`criteria`）。`state` は閉集合 `met`・`unmet`・`unverified`・`pending`。playbook の run の決め方は「完了の照合」の [報告](#報告) に置き、下の決め方は mode の run のもの。
 - `met`: 完了のときだけ。基準の種類に応じた確かめを通した。`repro` は症状が起きて実装の後の緑の記録がある（`symptomState`）。`numeric` は `numericAfterState` の `passed`。`invariant` は complete まで進んだ（固定のテストの緑の記録は complete の前提）。
 - `unmet`: `numeric` で閾値を満たさない・悪化（完了のとき、または `numeric_failed` で止まったときだけ。完了前の停止では今の実装の測定と言えない（rework の後の古い行かもしれない）ので `pending`）。
 - `unverified`: 確かめていない。`repro` で症状が起きないまま受け入れた、`numeric` が判断不能、`kind: none`（確かめる手段を持たない基準。`none` は常にここ）、goal の項で設計のどの単位の `covers` にも無いもの、`repro` の症状の段を流していない run が完了したとき（`create` と `--no-exec` の `update` は症状の段を流さないので、`repro` の基準を含む run の complete は必ずここになる）。goal の項・`invariant` の `met` の根拠は、設計の `covers` と complete まで進んだこと（設計の関門が `pins` の無い設計を拒み、complete が `pin_not_green` でないことを求める）。
@@ -623,13 +704,15 @@ loom.md の「verify が落ちた後に retro を呼ぶ」の「落ちた」は�
 **開示（`disclosures`）。** 並びの正本はこの段落で、各行の文言は `loom-report.mjs` の `buildReport` が正本（ここに写さない）。`buildReport` はこの順に組む。
 1. 条件付きで完了した事項と、依る自律判断（条件付きの complete だけ）。
 2. 回答を待たずに決めた判断と、本人が訂正した判断（playbook の run だけ）。
-3. playbook で外した段と理由（playbook の run だけ）。
-4. 同じ手段の 2 周目の軽い指摘（`medium`・`low` だけが残って開示して合格した段の、今の入りの指摘。playbook の run だけ）。
-5. follow-up（audit と verify の follow-up の記録のうち、段の今の入りの項。前の入りの項は記録にだけ残る。段・周・手と区分ごとに 1 行。再現を待つ項は、同じ入り・周の verify の記録が扱っていれば出さず、扱っていなければ「判定できなかった（再現が流れていない）」と出す。playbook の run だけ）。
-6. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
-7. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
-8. `notes`（`prevent` の行を除く）。
-9. `unverified`。
+3. 確かめていない goal の項目と、実装の後の測定が合格した記録の無い `numeric` の基準（playbook の `create`・`fix` だけ）。
+4. 実行指示の原文と結果（playbook の `create`・`fix` だけ）。
+5. playbook で外した段と理由（playbook の run だけ）。
+6. 同じ手段の 2 周目の軽い指摘（`medium`・`low` だけが残って開示して合格した段の、今の入りの指摘。playbook の run だけ）。
+7. follow-up（audit と verify の follow-up の記録のうち、段の今の入りの項。前の入りの項は記録にだけ残る。段・周・手と区分ごとに 1 行。再現を待つ項は、同じ入り・周の verify の記録が扱っていれば出さず、扱っていなければ「判定できなかった（再現が流れていない）」と出す。playbook の run だけ）。
+8. goal の引用元の変化（goal が確定した時点の指紋から変わった入力と、読めなくなった入力。比べは ledger の `goalSourceChanges`。mode の run にも出る）。
+9. review の戻す先（`routes` の各項。`human`・`goal`・`notes` への戻しは行動項目か `notes` の行に出るので重ねない。`asked` を持たない review の成果そのもの）。
+10. `notes`（`prevent` の行を除く）。
+11. `unverified`。
 
 `reportNotes` に、受け入れた未再現の症状の行（`再現の基準 <id> は症状が起きないまま進めた（未再現）`。SKILL.md と上の「再現のテスト（#328）」が約束し、これまで書かれていなかった）を足す。`next` の停止の出力は、これまで complete だけが `notes` を載せたが、停止の種類によらず `report` を載せる。
 
