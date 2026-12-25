@@ -346,11 +346,12 @@ pub fn run_validate_contract(input: Value) -> Result<Value, InputError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::temp::temp_path;
 
     #[test]
     fn write_fixed_contract_rejects_inv_v2_mismatch_and_inv_v4_invalid() {
-        let dir = std::env::temp_dir().join(format!("fm-contract-unit-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
+        let dir = temp_path("contract-unit");
+        fs::create_dir_all(&dir).unwrap();
 
         // INV-V2: request 専用口に plan を渡すと拒む
         let wrong_kind = json!({
@@ -381,7 +382,5 @@ mod tests {
         let err_v4 =
             write_fixed_contract(&dir, "plan", None, &bad_payload).expect_err("INV-V4 違反は拒む");
         assert!(err_v4.message().contains("INV-V4"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

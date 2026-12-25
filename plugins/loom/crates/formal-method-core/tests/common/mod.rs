@@ -8,12 +8,14 @@ pub mod executable;
 pub mod isabelle;
 #[cfg(unix)]
 pub mod lean;
+pub mod temp;
 pub mod tlc;
+
+pub use temp::temp_path;
 
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_formal-method-core");
 pub const SCHEMA_PATH: &str = concat!(
@@ -134,14 +136,6 @@ pub fn text(name: &str) -> String {
         .as_str()
         .unwrap_or_else(|| panic!("x-core.texts.{name} が無い"))
         .to_string()
-}
-
-static SEQ: AtomicUsize = AtomicUsize::new(0);
-
-/// 一時ファイルの path（pid と連番で重ならない）。
-pub fn temp_path(name: &str) -> std::path::PathBuf {
-    let n = SEQ.fetch_add(1, Ordering::SeqCst);
-    std::env::temp_dir().join(format!("fm-core-test-{}-{n}-{name}", std::process::id()))
 }
 
 /// 検査が 0 件の計画と、妨げの無い性質 p1 の inventory を持つ状態空間。`aggregate` に、記録を照らさない判定を渡すテストが使う。
