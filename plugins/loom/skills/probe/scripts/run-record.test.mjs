@@ -4,7 +4,7 @@
 import test, { afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -294,6 +294,9 @@ test('U10C12 --run-repo R の単独の probe で 2 担当を claim し、片方�
   assert.equal(c.tasks.length, 2, JSON.stringify(c))
   const [wrote, left] = c.tasks
   writeFileSync(wrote.result_path, JSON.stringify(ANSWERS.exam()))
+  // Linux の mtime は粗い時計で、開始の行より前に見えうるので、後に固定する。
+  const later = new Date(Date.now() + 1000)
+  utimesSync(wrote.result_path, later, later)
   const f = path.join(s.d, 'wf.json')
   writeFileSync(f, JSON.stringify({ agents: [{ id: worker, ok: true }] }))
   const g = cli('ingest', '--state', s.state, '--call', n.call_id, '--result', f)

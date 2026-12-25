@@ -142,6 +142,9 @@ test('U2C22: ingest は、start の行の後に結果のファイルが書かれ
   const { root, H, rows } = boardOf(t, 'design')
   const out = H.claim(ARGV, { validate: noIssues, take: takeOf(H, ['t1', 't2']) })
   const f = writeResult(H, 't1')
+  // Linux の mtime は粗い時計で、開始の行より前に見えうるので、後に固定する。
+  const later = new Date(Date.now() + 1000)
+  utimesSync(f, later, later)
   H.ingest({ call: 'c1', resultFile: callResult(root) }, INGEST_HOOKS)
   const rec = rows().filter((r) => r.kind === 'settle' && r.state === 'recovered')
   assert.equal(rec.length, 1)
