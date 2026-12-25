@@ -35,6 +35,7 @@ const baseArch = () => ({
   copies: [
     { id: 'C1', rule: '共有定数', canonical: 'src/a.mjs', copies: ['src/b.mjs'], check: 'src/b.test.mjs' },
   ],
+  boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
   landings: [
     { id: 'L1', purpose: '土台を入れる', depends_on: [], units: ['U1'] },
     { id: 'L2', purpose: '入口を入れる', depends_on: ['L1'], units: ['U2'] },
@@ -197,7 +198,7 @@ test('designContractOf: landings と landings_version を載せ、version に束
     repo: '/tmp/repo', roles: ROLES,
   })
   const a = baseArch()
-  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, boundaries: a.boundaries, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
   for (const u of a.units) {
     L.units[u.id] = { ...u, spec: '仕様', acceptance: [{ id: `${u.id}A1`, text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], need_design: false, rounds: 0, causes: [], tries: 0 }
     L.units[u.id].design_hash = designHash(L.units[u.id], L)
@@ -260,7 +261,7 @@ test('designHash・renderDesign・dependents・applyRework の振る舞い', () 
     repo: '/tmp/repo', roles: ROLES,
   })
   const a = baseArch()
-  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, boundaries: a.boundaries, landings: a.landings, inputs_read: [], inputs_not_read: [], questions: [] }
   for (const u of a.units) {
     L.units[u.id] = { ...u, spec: '仕様', acceptance: [{ id: `${u.id}A1`, text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [], need_design: false, rounds: 0, causes: [], tries: 0 }
     L.units[u.id].design_hash = designHash(L.units[u.id], L)
@@ -366,7 +367,7 @@ test('#327 design: units[].pins が無い提出 → 形の照合で拒む', () =
 test('#327 design: 同じ単位で pins だけを変える → design_hash が変わる', () => {
   const L = newLedger({ goal: goalWith([INV_AC1]), repo: '/tmp/repo', roles: ROLES })
   const a = baseArch()
-  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, boundaries: a.boundaries, inputs_read: [], inputs_not_read: [], questions: [] }
   const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
   const h0 = designHash({ ...u, pins: [] }, L)
   const h1 = designHash({ ...u, pins: ['src/a.test.mjs'] }, L)
@@ -432,7 +433,7 @@ test('#328 design: units[].repros が無い提出 → 形の照合で拒む。�
 test('#328 design: 同じ単位で repros だけを変える → design_hash が変わる', () => {
   const L = newLedger({ goal: goalWith([REPRO_AC1]), repo: '/tmp/repo', roles: ROLES })
   const a = baseArch()
-  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, inputs_read: [], inputs_not_read: [], questions: [] }
+  L.arch = { alternatives: a.alternatives, contracts: a.contracts, copies: a.copies, boundaries: a.boundaries, inputs_read: [], inputs_not_read: [], questions: [] }
   const u = { ...a.units[0], spec: '仕様', acceptance: [{ id: 'U1A1', text: 'ok' }], behaviors: [], partitions: [], cases: [], premises: [], unverified: [], allowed_optional: [] }
   assert.notEqual(designHash({ ...u, repros: ['src/a.test.mjs'] }, L), designHash({ ...u, repros: [] }, L))
 })

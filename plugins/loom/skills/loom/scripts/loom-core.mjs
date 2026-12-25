@@ -3,6 +3,7 @@
 // ファイル I/O は持たない（loom-cli.mjs が ledger API で読み書きしてここへ渡す）。
 import { createHash } from 'node:crypto'
 import { approvalQuestions, humanQuestion } from './loom-advice.mjs'
+import { BOUNDARY_FIT } from './playbooks.mjs'
 import { GH_REPO_RE, goalVerified, invariantIds, numericAfterState, numericBaseState, numericFailed, numericIds, pinSets, reproIds, reproSets, symptomState } from '../../ledger/scripts/api.mjs'
 
 export const MODES = ['create', 'update', 'review', 'plan']
@@ -16,7 +17,7 @@ export const DEFAULT_CONFIG = { max_cycles: 2, max_agents_total: 400, max_unit_r
 // 検査の上限。loom の config で受け、audit の CLI（--max-cycles・--max-agents-total）に渡す。
 export const AUDIT_LIMIT_KEYS = [['audit-max-cycles', 'max-cycles'], ['audit-max-agents-total', 'max-agents-total']]
 
-// 検査の段ごとの枠（説明）と、audit に渡す観点の正本。
+// 検査の段ごとの枠（説明）と、audit に渡す観点の正本。extra_lenses は lens と一緒に束に入れる観点（任意）。
 export const AUDIT_FRAMES = Object.freeze({
   baseline: Object.freeze({
     frame: '既存の対象を、次の固定した目標に照らして検査する。目標を果たすのに影響を受ける範囲、足りないもの、既存の欠陥を確かめる。',
@@ -41,6 +42,7 @@ export const AUDIT_FRAMES = Object.freeze({
       name: '設計の充足と実装への足り',
       procedure: '設計の決定（単位の分け方・依存・受け入れ・ケース）を列挙し、今の本文（参照）と固定した目標・受け入れ基準・制約に照らして、満たしていないものを探す。変更後の文面の存在を求めない（設計は変更を決めるもので、変更後の文面はまだ無い）。次に、各決定が実装とテストに足りるか（境界の表の行 id で単位をまたぐ扱いが決まっているか）を照らす',
     }),
+    extra_lenses: Object.freeze([BOUNDARY_FIT]),
   }),
   impl: Object.freeze({
     frame: '実装（各単位のファイルとテスト）が、次の固定した目標・受け入れ基準・制約と、単位ごとの受け入れ（基準の U<n>A<m>）を満たすかを確かめる。',
@@ -748,7 +750,7 @@ export function decide(L, snap0) {
     return { action: 'call', skill: 'implement', initialized: !!snap.implementStatus }
   }
 
-  const implKey = sha16(JSON.stringify({ designVer, units: arr(snap.implementStatus.units).map((u) => [u.id, u.impl_for, u.impl_hash]) }))
+  const implKey = sha16(JSON.stringify({ designVer, units: arr(snap.implementStatus.units).map((u) => [u.id, u.impl_for, u.impl_hash]), boundary_test: snap.implementStatus.boundary_test && snap.implementStatus.boundary_test.hash }))
 
   // 12. verify (mode: 'full')（失敗時は retro を自動起動せず停止する）
   const vSig = contractSig(snap.verifyStatus)

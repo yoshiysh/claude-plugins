@@ -123,7 +123,8 @@ const goalContract = (version = 'gv1') => ({
 const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
   schema: 1, goal_version: goalVersion, version, link_pattern: 'U\\d+', arch_file: 'docs/_architecture.md', files: [],
   units: [{ id: 'U1', kind: 'code', title: '機能 A', responsibility: '機能 A の処理', paths: ['app.mjs'], tests: ['app.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['G1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0 }],
-  contracts: [], copies: [], landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
+  contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
+  landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
 })
 const finding = (over = {}) => ({
   id: 'F1', ids: ['F1'], verdict: 'confirmed', claim: '欠陥あり', quote: '引用文', layer: '設計', obligation: 'G1', severity: 'HIGH', confidence: 'high', origin: 'file', provenance: null,
@@ -155,7 +156,7 @@ function toComplete(e) {
   assert.equal(next(e).skill, 'test')
   writeChild(e, 'test', 'status.json', baseStatus({ design_from: 'design', design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', tests_for: 'dh-dv1', tests_hash: [{ path: 'app.test.mjs', hash: 'th1' }], rounds: 0 }] }))
   assert.equal(next(e).skill, 'implement')
-  writeChild(e, 'implement', 'status.json', baseStatus({ design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
+  writeChild(e, 'implement', 'status.json', baseStatus({ design_version: 'dv1', boundary_test: null, units: [{ id: 'U1', design_hash: 'dh-dv1', impl_for: 'dh-dv1', impl_hash: [{ path: 'app.mjs', hash: 'ih1' }], rounds: 0 }] }))
   assert.equal(next(e).skill, 'verify')
   writeChild(e, 'verify', 'status.json', verifyContract())
   assert.equal(next(e).skill, 'audit')

@@ -236,7 +236,7 @@ export function leaveImplementation(s) {
   for (const [rel, text] of Object.entries(IMPLS)) put(inRepo(s, rel), text)
   put(path.join(s.state, 'out/implement/status.json'), {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
-    design_version: 'dv1', units: [{ id: 'U1', design_hash: 'dh1', impl_for: 'dh1', impl_hash: [], rounds: 0 }],
+    design_version: 'dv1', boundary_test: null, units: [{ id: 'U1', design_hash: 'dh1', impl_for: 'dh1', impl_hash: [], rounds: 0 }],
   })
 }
 // seen に、実装の役が受けた単位の id を積む。

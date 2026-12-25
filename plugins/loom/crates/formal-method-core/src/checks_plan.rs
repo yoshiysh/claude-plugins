@@ -1,6 +1,6 @@
 //! 計画の単体照合（`scripts/lib/checks/plan.mjs` の Rust 移植、`check-plan` サブコマンド）。
 
-use crate::checks_common::{cycle_nodes, defect};
+use crate::checks_common::{cycle_nodes, defect, expected_answer, sole_input_ref};
 use crate::checks_tla::mutated_input;
 use crate::error::InputError;
 use crate::methods;
@@ -488,29 +488,43 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                                 ));
                             }
                         }
-                        for x in &mp.extra_refs {
-                            if !refs.iter().any(|r| r.as_str() == Some(x.as_str())) {
-                                out.push(defect(
-                                    "reference",
-                                    format!("input-extra:{cid}:{x}"),
-                                    format!(
-                                        "検査 {cid} の input_refs に性質 {tid} の入力 {x} が無い"
-                                    ),
-                                    Some(cid),
-                                    None,
-                                ));
-                            }
-                        }
                     }
-                    if let Some(refs) = c.get("input_refs").and_then(Value::as_array)
-                        && !refs
-                            .iter()
-                            .any(|r| r.as_str() == Some(mp.query_ref.as_str()))
-                    {
+                    let is_z3 = adapter_of(c) == Z3_ID;
+                    let refs = c.get("input_refs").and_then(Value::as_array);
+                    let lacks = |x: &str| {
+                        refs.is_some_and(|refs| !refs.iter().any(|r| r.as_str() == Some(x)))
+                    };
+                    for x in &mp.extra_refs {
+                        let text = if is_z3 {
+                            format!(
+                                "z3 で検査する性質 {tid} に extra_refs の {x} を渡さない（要る宣言や前提は query に書く）"
+                            )
+                        } else if lacks(x) {
+                            format!("検査 {cid} の input_refs に性質 {tid} の入力 {x} が無い")
+                        } else {
+                            continue;
+                        };
+                        out.push(defect(
+                            "reference",
+                            format!("input-extra:{cid}:{x}"),
+                            text,
+                            Some(cid),
+                            None,
+                        ));
+                    }
+                    let problem = if is_z3 {
+                        // 足した入力が矛盾すると、性質によらず unsat になる
+                        (sole_input_ref(c) != Some(mp.query_ref.as_str())).then_some(
+                            "の query 1 つちょうどでない（要る宣言や前提は query に書く）",
+                        )
+                    } else {
+                        lacks(&mp.query_ref).then_some("の query を含まない")
+                    };
+                    if let Some(problem) = problem {
                         out.push(defect(
                             "reference",
                             format!("input-query:{cid}"),
-                            format!("検査 {cid} の input_refs に性質 {tid} の query が無い"),
+                            format!("検査 {cid} の input_refs が性質 {tid} {problem}"),
                             Some(cid),
                             None,
                         ));
@@ -523,11 +537,13 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
             &mps,
             parsed.partitions.as_ref(),
         ));
-        if c.get("expected").and_then(Value::as_str) != Some("unsat") {
+        // `checks[]` には性質・契約・合成だけを置くので、`kind` の値によらず性質と同じ答えを求める
+        let wanted = expected_answer("property");
+        if c["expected"] != wanted {
             out.push(defect(
                 "other",
                 format!("expected:{cid}"),
-                format!("検査 {cid} の expected が unsat でない"),
+                format!("検査 {cid} の expected が {wanted} でない"),
                 Some(cid),
                 None,
             ));
@@ -706,6 +722,16 @@ pub fn run_check_plan(input: Value) -> Result<Value, InputError> {
                 "reference",
                 format!("sanity-target:{sid}"),
                 format!("sanity {sid} の model_property_id {mpid} がモデルの性質でない"),
+                Some(sid),
+                None,
+            ));
+        }
+        let wanted = expected_answer("sanity");
+        if s.get("expected").is_some_and(|e| e != wanted) {
+            out.push(defect(
+                "other",
+                format!("expected:{sid}"),
+                format!("sanity {sid} の expected が {wanted} でない"),
                 Some(sid),
                 None,
             ));

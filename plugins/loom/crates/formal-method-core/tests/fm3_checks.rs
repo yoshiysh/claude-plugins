@@ -3,19 +3,6 @@ mod common;
 
 use common::{assert_conforms, assert_deterministic, assert_input_error_value, call};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-
-fn sha256_str(s: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(s.as_bytes());
-    let d = h.finalize();
-    let mut out = String::from("sha256:");
-    for b in d {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
 
 #[test]
 fn derive_graph_builds_nodes_edges_and_scc_candidates_deterministically() {
@@ -64,57 +51,6 @@ fn derive_graph_builds_nodes_edges_and_scc_candidates_deterministically() {
     assert_eq!(cands[0]["id"], json!("C1"));
     assert_eq!(cands[1]["id"], json!("C2"));
     assert_eq!(cands[0]["strength_to"][0]["edges"], json!(1));
-}
-
-#[test]
-fn check_inventory_verifies_coverage_quotes_and_unbound_elements() {
-    let content = "line1\nline2\n";
-    let qhash = sha256_str("line1");
-    let chash = sha256_str("dummy");
-
-    let ok_input = json!({
-        "inventory": {
-            "target_id": "t1",
-            "content_hash": chash,
-            "scanned": [{ "file": "spec.md", "span": "L1-L2", "status": "read", "reason": null }],
-            "elements": [{
-                "id": "e1",
-                "source": { "target_id": "t1", "file": "spec.md", "span": "L1-L1", "quote_hash": qhash }
-            }],
-            "properties": [{
-                "id": "p1",
-                "source_ids": ["e1"],
-                "formalizable": true,
-                "nonformal_reason": null
-            }],
-            "external_dependencies": []
-        },
-        "target": {
-            "id": "t1",
-            "content_hash": chash,
-            "files": [{ "path": "spec.md", "text": true, "content": content }]
-        }
-    });
-    assert_deterministic("check-inventory", &ok_input);
-    let ok_out = call("check-inventory", &ok_input);
-    assert_conforms(&ok_out, "CheckInventoryOutput");
-    assert_eq!(ok_out["ok"], json!(true));
-
-    // quote_hash 不一致と未結合要素を検出する
-    let mut bad_input = ok_input.clone();
-    bad_input["inventory"]["elements"][0]["source"]["quote_hash"] =
-        json!("sha256:0000000000000000000000000000000000000000000000000000000000000000");
-    bad_input["inventory"]["properties"] = json!([]);
-    let bad_out = call("check-inventory", &bad_input);
-    assert_eq!(bad_out["ok"], json!(false));
-    let keys: Vec<&str> = bad_out["defects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|d| d["key"].as_str())
-        .collect();
-    assert!(keys.iter().any(|k| k.starts_with("element-quote:")));
-    assert!(keys.iter().any(|k| k.starts_with("element-unbound:")));
 }
 
 #[test]

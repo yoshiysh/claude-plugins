@@ -764,6 +764,7 @@ pub fn run_intake(input: Value) -> Result<Value, InputError> {
                         idx_files.insert(
                             f.path.clone(),
                             TargetFileMeta {
+                                workspace_path: workspace_rel_path(&workspace, &f.abs_path),
                                 text: f.text,
                                 lines: f.lines,
                             },

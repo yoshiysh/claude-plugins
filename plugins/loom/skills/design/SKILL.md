@@ -78,7 +78,7 @@ Workflow({
 
 ## 出力
 
-- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・設計書の写しの名前と指紋（`files`・`arch_file`・`units[].file`）・`link_pattern`
+- `out/design/design.json`（`KIND.DESIGN`）: 単位一覧（各単位の振る舞い不変の基準を固定するテストのファイル `pins` を含む）・境界の約束・写し・依存と分離の宣言（`boundaries`）・phase（`landings` と、`version` に入れない指紋 `landings_version`）・各単位の `design_hash`・設計書の写しの名前と指紋（`files`・`arch_file`・`units[].file`）・`link_pattern`
 - `out/design/status.json`（`KIND.DESIGN_STATUS`）
 - `out/design/docs/_architecture.md`・`out/design/docs/<U>.md`: 完了のときに出す設計書の写し。ほかのスキルは ledger の `readAttached` で指紋を照らして読む
 - `<stateDir>/design/docs/`: 描き直しのための design 自身の置き場（契約ではなく、ほかのスキルは読まない）

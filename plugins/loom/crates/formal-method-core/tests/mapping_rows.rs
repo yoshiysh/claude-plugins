@@ -63,6 +63,22 @@ fn nonformal_rows_get_the_nonformal_relation_and_reason() {
     }
 }
 
+/// 担当は inventory の要素と性質を、欄を選ばずに渡せる。
+#[test]
+fn inventory_items_are_accepted_as_they_are() {
+    let mut inp = sample();
+    for p in inp["properties"].as_array_mut().unwrap() {
+        p["statement"] = json!("成り立つこと");
+        p["nonformal_method"] = json!("レビュー");
+        p["blocked_by_question"] = json!(["Q1"]);
+    }
+    for e in inp["elements"].as_array_mut().unwrap() {
+        e["kind"] = json!("requirement");
+        e["text"] = json!("本文");
+    }
+    assert_eq!(call(SUB, &inp), call(SUB, &sample()));
+}
+
 #[test]
 fn unknown_source_element_is_an_input_error() {
     // 要素の無い出所は CLI が渡した入力の不備で、推定で補わない

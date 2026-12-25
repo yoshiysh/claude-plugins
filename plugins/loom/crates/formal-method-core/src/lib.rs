@@ -40,7 +40,6 @@ pub mod types;
 pub mod verdict;
 
 mod complete_return;
-mod extract_skeleton;
 mod mapping_rows;
 mod missing_checks;
 mod omission_candidates;
@@ -52,6 +51,10 @@ mod review_tally;
 mod state_estimate;
 mod verifiability;
 
+#[cfg(all(test, unix))]
+#[path = "../tests/common/executable.rs"]
+mod executable;
+
 use error::InputError;
 use serde_json::Value;
 
@@ -61,7 +64,6 @@ pub const SUBCOMMANDS: [&str; 26] = [
     "plan-skeleton",
     "partition-assemble",
     "mapping-rows",
-    "extract-skeleton",
     "omission-candidates",
     "review-tally",
     "complete-return",
@@ -70,6 +72,7 @@ pub const SUBCOMMANDS: [&str; 26] = [
     "status",
     "ledger",
     "decision-log",
+    "schema-defs",
     "check-inventory",
     "check-verifiability",
     "check-model",
@@ -103,7 +106,6 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "plan-skeleton" => plan_skeleton::run,
         "partition-assemble" => partition_assemble::run,
         "mapping-rows" => mapping_rows::run,
-        "extract-skeleton" => extract_skeleton::run,
         "omission-candidates" => omission_candidates::run,
         "review-tally" => review_tally::run,
         "complete-return" => complete_return::run,
@@ -112,6 +114,7 @@ fn handler(subcommand: &str) -> Result<Handler, InputError> {
         "status" => ledger::run_status,
         "ledger" => ledger::run_ledger,
         "decision-log" => ledger::run_decision_log,
+        "schema-defs" => schema::run_schema_defs,
         "check-inventory" => checks_inventory::run_check_inventory,
         "check-verifiability" => verifiability::run_check_verifiability,
         "check-model" => checks_model::run_check_model,

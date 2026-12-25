@@ -48,8 +48,6 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
     workspace, state_dir: stateDir, run_id: runId, created_at: '2026-12-23T00:00:00Z',
   });
   if (!intake.ok) throw new Error(`intake: ${JSON.stringify(intake)}`);
-  const reqDigest = sha256(readFileSync(path.join(stateDir, 'out', 'request.json'), 'utf8'));
-  const manDigest = sha256(readFileSync(path.join(stateDir, 'out', 'manifest.json'), 'utf8'));
   const meta = (kind, input_digests, at) => ({ schema_version: '1', contract_kind: kind, run_id: runId, input_digests, created_at: `2026-12-23T00:00:0${at}Z` });
   const ok = (sub, input) => { const r = callCore(sub, input); if (r.ok === false) throw new Error(`${sub}: ${JSON.stringify(r)}`); return r; };
 
@@ -58,21 +56,24 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const lines = specText.split('\n');
   const lineNo = lines.findIndex((l) => l.includes(quote)) + 1;
   if (lineNo < 1) throw new Error(`仕様に ${quote} が無い`);
-  const skel = callCore('extract-skeleton', { target_id: 't1', files: [{ path: specRel, text: true, lines: lines.length }], scope: [{ file: specRel, spans: null }], references: [] });
-  const elements = [{ id: 'e1', source: { target_id: 't1', file: specRel, span: `L${lineNo}-L${lineNo}`, quote_hash: sha256(quote) } }];
-  const properties = [{ id: 'p1', source_ids: ['e1'], formalizable: true, nonformal_reason: null }];
-  const invContract = { meta: meta('inventory', [{ contract: 'request', path: 'out/request.json', digest: reqDigest }, { contract: 'manifest', path: 'out/manifest.json', digest: manDigest }], 2),
-    payload: { elements, properties, external_dependencies: skel.external_dependencies, scanned: skel.scanned,
-      verifiability: properties.map((p) => ({ property_id: p.id, gaps: [] })) } };
-  ok('validate-contract', { expected_space: 'inventory', contract: invContract });
-  writeFileSync(path.join(stateDir, 'out', 'inventory.json'), JSON.stringify(invContract));
-  const invDigest = sha256(JSON.stringify(invContract));
+  const [specFile] = JSON.parse(readFileSync(path.join(stateDir, 'out', 'manifest.json'), 'utf8')).payload.targets[0].files;
+  const inv = ok('check-inventory', { state_dir: stateDir, created_at: '2026-12-23T00:00:02Z', draft: {
+    elements: [{ id: 'e1', kind: 'requirement', text: quote, source: { target_id: 't1', file: specFile.path, span: `L${lineNo}-L${lineNo}` } }],
+    properties: [{ id: 'p1', source_ids: ['e1'], statement: quote, formalizable: true, nonformal_reason: null }],
+    external_dependencies: [], questions: [], verifiability: [{ property_id: 'p1', gaps: [] }], unread: [],
+  } });
+  const invDigest = inv.contract.digest;
+  const { elements, properties } = JSON.parse(readFileSync(path.join(stateDir, inv.contract.path), 'utf8')).payload;
 
   // 段 2: モデル。
   const pm = callCore('partition-models', { properties: properties.map((p) => ({ id: p.id, source_ids: p.source_ids, formalizable: p.formalizable })), previous: [] });
   const modelId = pm.models[0].model_id;
   const mpId = `${modelId}.p1`;
-  const mr = callCore('mapping-rows', { model_id: modelId, properties, elements: elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })) });
+  const mr = callCore('mapping-rows', {
+    model_id: modelId,
+    properties,
+    elements,
+  });
   const propQuery = refundQuery({ idempotent, vacuous });
   const sanQuery = refundSanity({ idempotent, vacuous });
   writeFileSync(path.join(stateDir, 'q', `${mpId}.smt2`), propQuery);

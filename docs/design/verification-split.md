@@ -78,7 +78,7 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 0a | `request` | `out/request.json` | `ContractRequest` | Rust `intake` | 依頼 JSON | 外部契約 SP-001 固定 |
 | 0b | `manifest` | `out/manifest.json` | `ContractManifest` | Rust `intake` | `request`、対象ファイル群 | 対象取得・指紋固定 |
-| 1 | `inventory` | `out/inventory.json` | `ContractInventory` | `fm-extract` | `request`, `manifest` | 対象種別ごとの抽出規則 |
+| 1 | `inventory` | `out/inventory.json` | `ContractInventory` | Rust `check-inventory`（下書きは `fm-extract`） | `request`, `manifest` | 対象種別ごとの抽出規則 |
 | 2a | `model` | `out/models/<model_id>.json` | `ContractModel` | `fm-model` | `inventory`, `manifest` | 手法別モデル化（SMT-LIB / TLA+ / Alloy 等） |
 | 2b | `mapping` | `out/mapping.json` | `ContractMapping` | `fm-model` | `inventory`, `model` | 要求・性質・モデルの対応表 |
 | 3 | `partitions` | `out/partitions.json` | `ContractPartitions` | `fm-decompose` | `model`, `mapping`, `request` | 分割戦略・合成規則 |
@@ -105,8 +105,31 @@ flowchart TD
 - 当たる性質を全ては引けない欠け（欠けた検査か、それを前提にする検査に値が無い）か、欠けた検査自身の値が `aggregate` に渡された性質のどれとも合わない欠けがあれば、`aggregate` は、検査の判定で成功になる残りの性質にも `未実行` を足し、状態を `停止` にする。検査が 0 件の性質（`別手段で確認済み`）は変えない。
 - `aggregate` は同じ計画と有効な記録から、性質ごとの検出能力も導いて `properties[].detection` に返す。規則は「TLC の実行（#383）」の「検出能力の導出」に置く（検証器によらず同じ）。
 - `aggregate` は、当たる検査が計画に無い性質に渡された `成功` を数えず、その性質の id を `unchecked_properties` に返す。当たる検査は `kind: property` の検査のうち、`inventory_property_ids` にその性質があり、対象のモデルの性質（`model_id`・`target_id`）が `out/models` にあるもの。モデルの性質に `inventory_property_ids` の欄があれば、そこにも同じ性質が要るので、計画だけに性質を足しても当たらない。この欄は無界の証明を主張しない性質では省けるので、無ければ計画の値で決め、計画だけに足した性質も当たる。契約・合成の検査だけでは当たらない。直すのは、計画に検査が無ければ fm-plan、モデルの性質に対応が無ければ fm-model。
-- z3 の性質・契約・合成の検査は、`expected` が `unsat`（欄が無ければ `unsat`）でなければ `run-checks` が流さず、理由を `skipped` に残す。`sat` を期待すると、性質に反する値が見つかったときに `成功` になるためである。前に流した記録も数えない。直すのは計画で、query を「前提 ∧ ¬性質」にして `unsat` を期待する。sanity と変異は `sat` を期待してよい。
+- `aggregate` は、判定を渡された性質に、記録の判定のうち `成功` でないものを全て足す。呼び出し側が写し間違えても、反例や失敗が隠れないようにするためである。読むのは、計画の `checks[]` のうち自分の `inventory_property_ids` にその性質を持つ検査の、有効な記録。渡された判定は消さない。
+  - 足さないもの: sanity と変異の記録の判定（`反例` でも、性質に反する例ではない）、`depends_on` でつながるだけの検査の記録の判定。
+  - `check_verdicts` が空の性質には足さない。
 - 計画を照らせないとき（`state_dir`・計画が無い、計画が壊れている）、`aggregate` は検査の判定を受け取らない。判定が全て空なら、途中停止の結果として集約する。`missing_checks` は、計画が無ければ `[]`、ほかは `null` で、`null` なら必ず `停止` にする。
+
+**z3 の検査を流す条件**: 外れた検査は `run-checks` が流さず、理由を `skipped` に残す（z3 が無ければ `未実行` の記録を書く）。`check-plan` も欠陥にする。
+
+| 検査 | 条件 | 外れたまま流すと | `check-plan` の欠陥 |
+|---|---|---|---|
+| 性質 | `input_refs` が、対象のモデルの性質の `query_ref` 1 つちょうど（対象が `out/models` に無ければ、`run-checks` は照らさない） | 足した入力が矛盾すると、性質によらず `成功` になる | `input-query:<検査 id>` |
+| 性質・契約・合成 | `expected` が `unsat`（欄が無ければ、`run-checks` は `unsat` とみなす。`null` など文字列でない値は外れる） | 性質に反する値があるときに `成功` になる | `expected:<検査 id>` |
+| sanity | `expected` が `sat`（欄が無ければ `sat` とみなす。文字列でない値は外れる） | 前提が矛盾するときに `成功` になる | `expected:<sanity id>` |
+
+- **止まる計画と直し方**:
+  - 性質の検査に別の入力を足した計画: 要る宣言や前提はモデルの query に書き、検査の `input_refs` は `query_ref` だけにする。モデルの性質に `query_ref` が無ければ、fm-model で書く。
+  - `unsat` を期待しない検査: query を「前提 ∧ ¬性質」にして `unsat` を期待する。
+  - `sat` を期待しない sanity: query を前提だけにして `sat` を期待する。
+  - 前の版が流した、条件に外れる検査の記録: 有効な記録に数えないので、計画を直すまで欠けた検査になる。始められなかった記録は `未実行` として読む。
+- **残る制約**:
+  - sanity の記録が `反例` か、始められなかった `未実行` でも、`aggregate` は渡された `deterministic_confirmed: true` を信じる。
+  - 契約・合成の検査の `input_refs` は分割の契約の `query_ref` と、sanity の `input_refs` は性質の前提と照らさない。
+  - 範囲を限った検査の query の節は、`check-model` だけが照らす。`run-checks` は照らし直さない。その query の中の `(include …)` は `check-model` も見つけない。
+  - 計画を条件に合うよう直しただけだと、直す前の入力や期待で残った `成功` の記録を `aggregate` が数え、`status` も欠けた検査に挙げない（状態は `stale`）。条件に合い、無界の証明を主張しない検査の記録は指紋を照らさずに数えるためで、直した後は `run-checks` を流す。
+  - loom の `design-evidence.mjs` は、検査の `input_refs` に `query_ref` が含まれるかだけを見る。前の版で別の入力を足して流した証拠も受け入れる。
+  - `inventory_property_ids` の無い検査の記録は、`反例` でも `aggregate` が性質の判定に足さない。`check-plan` は欄の無い計画を欠陥にする。
 
 ## スキルと Rust コアの責務境界
 
@@ -117,7 +140,7 @@ flowchart TD
 | スキル | 公開名 | `disable-model-invocation` | 責務（1 文） | 使う Rust サブコマンド |
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `check-verifiability`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
-| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `check-verifiability`, `validate-contract` |
+| `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部依存を洗い出し、`out/inventory.json` を確定する | `schema-defs`, `check-inventory`, `check-verifiability` |
 | `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `check-verifiability`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `check-verifiability`, `validate-contract` |
@@ -129,13 +152,14 @@ flowchart TD
 
 ### Rust コア（`plugins/loom/crates/formal-method-core`）
 
-既存 8 サブコマンド（`partition-models`, `plan-skeleton`, `partition-assemble`, `mapping-rows`, `extract-skeleton`, `omission-candidates`, `review-tally`, `complete-return`）を維持しつつ、FM-2〜FM-4 で次のサブコマンド群を追加する。
+既存 7 サブコマンド（`partition-models`, `plan-skeleton`, `partition-assemble`, `mapping-rows`, `omission-candidates`, `review-tally`, `complete-return`）を維持しつつ、次のサブコマンド群を追加する。
 
 | 追加段 | サブコマンド | 責務（旧 Node 実装からの移行元） |
 |---|---|---|
 | FM-2 | `intake`, `validate-contract`, `status`, `ledger`, `decision-log` | `intake.mjs`, `request.mjs`, `target-refs.mjs`, `secrets.mjs`, `storage.mjs`, `worklog.mjs` |
 | FM-3 | `check-inventory`, `check-model`, `derive-graph`, `check-compose`, `check-plan`, `check-det`, `aggregate`, `render` | `sexpr.mjs`, `checks/*.mjs`, `verdict.mjs`, `result.mjs`, `stop-report.mjs`, `performance.mjs`, `render.mjs`, `schemas.mjs`, `assemble.mjs` |
 | FM-4 | `run-checks` | `scheduler.mjs`, `process.mjs`, `clock.mjs`, `adapters/z3.mjs`（`SolverAdapter` トレイト境界を導入） |
+| - | `schema-defs` | 移行元は無い。INV-V1 で `core.schema.json` を読めない内部スキルに `$defs` を渡す |
 
 ## 結合の禁止と不変条件
 
@@ -437,7 +461,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - 全ての `assert` に名前があり、重ならず、`properties[].clauses` の名前と過不足なく一致する。
 - 節の役は `rule`・`premise`・`goal` のどれかで、`goal`（結論の否定）と、それ以外の節が 1 つ以上ずつある。
 
-`run-checks` は加えて、検査の対象と `inventory_property_ids` がモデルの性質と一致し、`input_refs` がその `query_ref` 1 つだけであることを照らす。
+`run-checks` は加えて、検査の対象と `inventory_property_ids` がモデルの性質と一致することを照らす。`input_refs` と `expected` の条件は「[指紋による鮮度判定](#指紋による鮮度判定)」の「z3 の検査を流す条件」にある。
 
 **実行と結果**: 本体が `unsat` なら、`goal` の節を除いた query が `sat` になるかを続けて確かめる。`tool_time_limit_seconds` は 2 回の合計に使う。z3 を起動しなかったときと時間の上限に達したときは「ポテンシャルの義務（#477）」の表と同じ。
 
@@ -458,8 +482,6 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 前の版で `成功` と記録した補題: 前提の確かめが無いので数えない。`run-checks` が流し直す。
 - **残る制約**:
   - 規則・前提・結論が出典のものか、出典に無い前提でパラメータの範囲を狭めていないかは機械で決まらない。もっともらしい規則を添えた無関係な補題も形は通る。fm-review の `fidelity` が見る。
-  - 無界の証明を主張しない性質では、渡された判定と検査の記録の食い違いも、z3 の検査の `input_refs` に足した矛盾する入力も見つけない。
-  - sanity の `expected` が `unsat` でも拒まない。
 
 ### 実行のメモリの上限と隔離（#475）
 
@@ -522,7 +544,7 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 | どの妨げがあるか、原因の層、改善案、分割や手法の選び方で扱えるか | `fm-extract` |
 | 診断の妥当性、前の run から性質の意味が弱まっていないか | `fm-review` の `extraction` |
 | 扱い `split` の分割が、元の性質の全体を覆って検査されたか | `fm-review` の `fidelity` |
-| 診断の欠け・重複・出典の行、手法の表との食い違い、進める性質と止める性質、前の run から抜けた性質 | `verifiability.rs`（`check-verifiability`・`run-checks`・`aggregate`） |
+| 診断の欠け・重複・出典の行、手法の表との食い違い、進める性質と止める性質、前の run から抜けた性質 | `verifiability.rs`（`check-inventory`・`check-verifiability`・`run-checks`・`aggregate`） |
 
 **止める規則。**
 
@@ -553,7 +575,7 @@ macOS と Linux で別の方針を保守するか、全ての利用者にコン�
 - 妨げの見落としと、同じ id のまま意味を弱めたことは、コードでは分からない。
 - 扱い `split` の分割が実際に行われたかは機械で照らさず、`fidelity` の確認に任せる。
 - 前の run の性質を対象から正当に外すときは、`previous_state_dir` を渡さずに新しく始める。
-- 要求と仕様の文書監査の観点と `formal-model` の警告（#260）、設計で決めた依存・分離の制約を継続するテスト（#261）は後の PR で扱う。
+- 要求と仕様の文書監査の観点と `formal-model` の警告（#260）、設計で決めた依存・分離の制約を継続するテスト（#261）は、fm-run の外の経路なのでここでは扱わない。
 
 ## 移行順序と並存戦略
 

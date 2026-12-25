@@ -740,6 +740,7 @@ export const basisList = (sh) => ` 層ごとの照らす先: ${LAYER_IDS.map((l)
 const GOAL_ROWS_GUIDE = [
   '項目が、対象と、照らす先として読む上の層までで満たされるかを判定する。この手の前の機械検査は通っているので、その結果が見えないことだけを理由に判定を避けない。',
   '対象の中身でなく作業の進め方を言う項目は gap にし、layer が goal の指摘を足す（位置は目標の本文、claim_kind は doc_mismatch、basis は依頼文からの逐語）。',
+  '項目は正しいが対象に足りない欠けには、束の規則にかかわらず layer に goal を付けず、対象の層を付ける。',
 ].join('')
 export function probeGuides(L) {
   const layerList = usableLayers(L).join('・')

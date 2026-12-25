@@ -23,7 +23,7 @@ disable-model-invocation: true
 | 入力（許可） | `out/models/*.smt2`, `out/partitions/*.smt2`, `out/models/<model_id>/` の `ROOT`・`.thy` | 上記契約の `query_ref`・`isabelle.files` 等が参照する検証 query・theory（`fidelity` / `composition` 観点） |
 | 入力（許可） | tla+ の `.tla`・`.cfg`（`out/plan.json` の検査の `input_refs` が参照するもの。補助の `.tla` を含む） | TLC が読む仕様と設定（`fidelity` 観点） |
 | 入力（許可） | lean4 の `.lean`・`lean-toolchain`（`out/plan.json` の検査の `input_refs` が参照するもの） | Lean が読む定理と版（`fidelity` 観点） |
-| 入力（許可） | 対象ファイル（指定範囲 `spans` のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
+| 入力（許可） | 対象ファイル（`out/request.json` の `scope` の範囲のみ） | `out/manifest.json` で指紋固定された出所照合用の一次資料 |
 | 入力（許可） | 前の run の `out/inventory.json`（`out/manifest.json` の `previous.state_dir` の下。`previous` があるときだけ） | 前の run からの性質の弱まりを見る（`extraction` 観点）。`stateDir` の外なので `passed_inputs` には記録しない |
 | 出力 | `out/reviews/<aspect>.json` | 観点ごとの独立確認契約（`$defs/ContractReviews`） |
 
@@ -41,10 +41,10 @@ disable-model-invocation: true
 
 | `aspect` | 主な入力契約 | 確認する点 |
 |---|---|---|
-| `extraction` | `manifest`, `inventory`, 対象ファイル | 要求・目標・状態・制約の洗い出し漏れ（`omission`）・過剰追加（`addition`）・行範囲不一致・`formalizable: false` の妥当性・書かれている遷移や条件を問いに変えた箇所。下の診断と前の run の点 |
-| `fidelity` | `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`ROOT`・`.thy`、`.lean`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
+| `extraction` | `request`, `manifest`, `inventory`, 対象ファイル | 要求・目標・状態・制約の洗い出し漏れ（`omission`）・過剰追加（`addition`）・行範囲不一致・`formalizable: false` の妥当性・書かれている遷移や条件を問いに変えた箇所。下の診断と前の run の点 |
+| `fidelity` | `request`, `manifest`, `inventory`, `models`, `mapping`, `plan`, `checks`, 手法ごとの入力（`.smt2`、`.tla`・`.cfg`、`ROOT`・`.thy`、`.lean`）, 対象ファイル | 出所とモデルの量化・否定・条件・順序・単位・例外の一致、`forbidden` / `uncovered` の出所整合、`:named` 節の役（`rule`/`premise`/`goal` と参照 `define-fun` 本体）、保証範囲と公平性前提、`omission-candidates` の確認、静的確認の判断項目（`judgments`）。下の手法ごとの点 |
 | `composition` | `request`, `models`, `partitions`, `checks`, query（`.smt2`） | 跨ぐ辺の前提・保証の意味の一致、前提の出どころの妥当性、合成条件 query の妥当性 |
-| `nonformal` | `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
+| `nonformal` | `request`, `manifest`, `inventory`, 対象ファイル（モデルは読まない） | 形式化できない性質に対する `nonformal_method` の適用と妥当性 |
 
 `extraction` で足す点（`check-verifiability` が照らすのは形・行の範囲・手法の表・id の有無だけで、意味は見ない）:
 

@@ -39,7 +39,7 @@ for w in W_Unavail W_Ran W_Stop W_Complete W_Verified W_IsabelleProved W_LeanPro
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
 
-for pair in fallback:NoCrossAdapter droprecord:AllRecorded asfailure:UnavailIsUnrun noreason:UnavailHasReason nounrunnable:UnavailStops unrunverified:UnavailNotVerified garbledok:GarbledNotOk limitok:LimitNotOk nofailstop:NotOkStops skipok:SkipNoVerdict exitok:NoProofNotOk mutclean:VerdictPolarity flipall:VerdictPolarity candcex:CandidateNotCex vacuousok:VacuousNotOk rejectok:RejectIsUnrun sweeptarget:StaleNotVerified norecordverified:StaleNotVerified sweepcontinue:SweepFailHalts; do
+for pair in fallback:NoCrossAdapter droprecord:AllRecorded asfailure:UnavailIsUnrun noreason:UnavailHasReason nounrunnable:UnavailStops unrunverified:UnavailNotVerified garbledok:GarbledNotOk limitok:LimitNotOk nofailstop:NotOkStops skipok:SkipNoVerdict exitok:NoProofNotOk mutclean:VerdictPolarity flipall:VerdictPolarity candcex:CandidateNotCex vacuousok:VacuousNotOk rejectok:RejectIsUnrun sweeptarget:StaleNotVerified norecordverified:StaleNotVerified trustgiven:StaleNotVerified sweepcontinue:SweepFailHalts; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant ${mut}（${inv} で落ちない）" "mutant-$mut"; fi

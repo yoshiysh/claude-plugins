@@ -179,9 +179,10 @@ export function deriveCheckSpec({ layers, stageSpecs, lacking }) {
   for (const layer of LAYER_IDS.filter((l) => layers.includes(l) && LAYER_STAGE[l])) {
     const stage = LAYER_STAGE[layer]
     const hand = layer === 'design' ? 2 : 4
-    const { machine, llm, repro, ...lists } = stageSpecs[stage].checks[`hand${hand}`]
+    const { machine, llm, repro, docLenses, ...lists } = stageSpecs[stage].checks[`hand${hand}`]
     for (const check of machine) if (!PRE_GENERATION_CHECKS.includes(check)) add(check, { stage, hand })
     if (repro) add('repro', { stage, hand })
+    if (docLenses) extra.docLenses = true
     for (const [k, v] of Object.entries(lists)) if (Array.isArray(v)) extra[k] = [...(extra[k] || []), ...v]
   }
   const checks = []

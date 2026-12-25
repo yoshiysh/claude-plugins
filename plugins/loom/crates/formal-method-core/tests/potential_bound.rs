@@ -6,6 +6,7 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
+use common::executable::write_executable;
 use common::isabelle::{Case, fake as fake_isabelle};
 use common::lean::{Example, Stage as LeanStage};
 use common::tlc::fake_tlc_env;
@@ -16,7 +17,6 @@ use potential::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// 手数の上界の右辺と、それを 1 小さくしたもの。
@@ -1507,8 +1507,8 @@ fn a_tlc_success_does_not_prove_a_claim() {
     let reply = format!(
         "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -version ] && {{ echo 'openjdk version \"17.0.9\" 2023-10-17' >&2; exit 0; }}; done\n/bin/cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'\n"
     );
-    s.put("bin/java", &reply);
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(s.dir.join("bin")).unwrap();
+    write_executable(&java, &reply);
     s.put("tla2tools.jar", "PK");
     s.run_with(&fake_tlc_env(&java, &s.dir.join("tla2tools.jar")));
     assert_eq!(s.record("c1")["verdict"], json!("成功"));
@@ -1838,11 +1838,12 @@ fn a_claim_not_run_without_z3_is_recorded_and_not_missing() {
     s.place_generated(&model, "echo unsat");
     s.put_plan(&plan(&[&model], vec![claim("p1")]));
     let out = s.without_z3().run(json!({}));
-    assert_not_started("z3 が無い", &s, &out);
+    assert_not_started("z3 が無い", &s, &out, &["未実行"]);
 }
 
 /// 始められなかった候補の検査は、検証器が動いたしるしの `proof` を持たず、理由を残し、証明に数えない。
-fn assert_not_started(label: &str, s: &Stage, out: &Value) {
+/// `verdicts` は p1 の判定。
+fn assert_not_started(label: &str, s: &Stage, out: &Value, verdicts: &[&str]) {
     let executed = entry(out, "executed", STEPS_CHECK).unwrap_or_else(|| panic!("{label}: {out}"));
     assert!(executed["not_started_reason"].is_string(), "{label}: {out}");
     assert_eq!(executed["proof"], Value::Null, "{label}: {out}");
@@ -1853,7 +1854,7 @@ fn assert_not_started(label: &str, s: &Stage, out: &Value) {
     let out = s.assert_unproved(label, &["p1"]);
     assert_eq!(out["missing_checks"], json!([]), "{label}: {out}");
     let verdict = &out["properties"][0]["verdict"];
-    assert_eq!(*verdict, json!(["未実行"]), "{label}: {out}");
+    assert_eq!(*verdict, json!(verdicts), "{label}: {out}");
 }
 
 /// 始められなかった候補の検査を、force なしの次の実行が流して証明する。
@@ -1878,7 +1879,7 @@ fn a_claim_not_started_for_the_budget_has_no_proof_and_runs_next_time() {
     s.place_generated(&model, "echo unsat");
     s.put_plan(&plan(&[&model], vec![claim("p1")]));
     let out = s.run(json!({ "budget_seconds": 0 }));
-    assert_not_started("依頼元の期限", &s, &out);
+    assert_not_started("依頼元の期限", &s, &out, &["未実行"]);
     assert_proved_next("依頼元の期限", &s);
 }
 
@@ -1901,7 +1902,8 @@ fn a_claim_not_started_for_its_dependency_has_no_proof_and_runs_next_time() {
     };
     depend_on("; broken\n(check-sat)\n", "echo sat");
     let out = s.run(json!({}));
-    assert_not_started("依存先の失敗", &s, &out);
+    // 依存先の契約も p1 に当たるので、その反例も加わる
+    assert_not_started("依存先の失敗", &s, &out, &["反例", "未実行"]);
     depend_on("; fixed\n(check-sat)\n", "echo unsat");
     assert_proved_next("依存先の失敗", &s);
 }
