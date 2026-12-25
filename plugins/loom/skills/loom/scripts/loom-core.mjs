@@ -389,7 +389,6 @@ function pinMutantItems(snap) {
   return [...byUnit].map(([unit, xs]) => ({ id: `mutants:${unit}:${M.key}`, reason: PIN_MUTANTS_REASON, text: `単位 ${unit}: ${xs.join('; ')}` }))
 }
 
-// complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
 // 症状の段を流さない run（create と --no-exec の update）の、再現の基準の開示。
 function skippedSymptomNotes(L, snap) {
   const ids = reproIds(snap.goal)

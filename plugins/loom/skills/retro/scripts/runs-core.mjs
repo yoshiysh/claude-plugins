@@ -3,17 +3,14 @@
 import path from 'node:path'
 import { PREVENT_LEVELS, findingKey, openHandsOf, preventionProblems } from '../../ledger/scripts/api.mjs'
 
-export const PROCESS_KINDS = [
+const FAILURE_EVENT_KINDS = [
   'agent_missing', 'rejected_output', 'not_seen', 'write_outside', 'test_modified', 'import_mismatch',
   'input_not_read', 'unit_removed', 'audit_internal', 'launch_mismatch',
-]
-export const FAILURE_EVENT_KINDS = [
-  ...PROCESS_KINDS,
   'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed',
   'missing_test', 'missing_impl',
   'missing_exam', 'missing_plan', // probe の探索の失敗
 ]
-export const DECISION_PREFIX = 'decision_' // 司令塔の判断の出来事の種類の前置き（ledger の decide が付ける）
+const DECISION_PREFIX = 'decision_' // 司令塔の判断の出来事の種類の前置き（ledger の decide が付ける）
 const PREVENTION_GUIDE = `支持した原因ごとに、同じ誤りを構造で止める提案 prevention を 1 つ添える。層は ${PREVENT_LEVELS.join(' > ')} の順で、上で止められるなら上を選び、下を選ぶときは why_not_higher に上で止められない理由を書く。level が lint のときは、書けなければ直し方を名指すエラーにする。evidence_event は、その検査が落ちたはずの過去の出来事（facts の id）。決め手の事実を見つけるのに深掘りが要ったなら deep_dig を真にし、最初の一目で分かったはずの安くて常に出ている信号を cheap_signal に書く。形は { level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }。`
 
 const DEFAULT_COUNT = 2

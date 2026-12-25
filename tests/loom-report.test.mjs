@@ -281,7 +281,7 @@ test('loom の CLI は判断を H.log で直に書かず decide で出来事と�
   assert.deepEqual(count, { answer: 1, dismiss: 1, limit: 1, mode: 3 })
 })
 
-// 戻す先を決めた旧い振り返りの経路（#419 で消した）。prd-spec の routes.json は別の契約なので除く。
+// prd-spec の routes.json は別の契約なので、prd-spec は照らさない。
 test('旧い振り返りの経路と旧い層の定数の名前が、loom の scripts・workflows・契約の表に無い', () => {
   const plugin = path.join(ROOT, 'plugins', 'loom')
   const under = (dir) => readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f))

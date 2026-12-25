@@ -256,7 +256,7 @@ test('status の出来事のうち今の失敗の種類だけを数え、rejecte
     'agent_missing', 'not_seen', 'write_outside', 'test_modified', 'import_mismatch', 'input_not_read', 'unit_removed', 'audit_internal', 'launch_mismatch',
     'check_failed', 'test_failed', 'verify_failed', 'build_failed', 'full_review_failed', 'missing_test', 'missing_impl', 'missing_exam', 'missing_plan',
   ]
-  const other = ['rejected_output', 'decision_limit', 'missing_file', 'answered']
+  const other = ['rejected_output', 'decision_limit', 'missing_file', 'missing_arch', 'missing_spec', 'missing_full_review', 'answered']
   makeSingles(w, [['goal', 'a', 1], ['verify', 'b', 2, { events: [...counted, ...other].map((k, i) => ev(i + 1, k, `${k} の出来事の本文`)) }]])
   assert.deepEqual(runRetro(w).report.events.map((e) => e.kind).sort(), [...counted].sort())
 })
