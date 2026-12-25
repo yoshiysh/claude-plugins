@@ -38,8 +38,9 @@ Init ==
 Inconc(r) == r.v = "inconclusive" \/ r.rev = "unsound"
 Failed(r) == r.thr = "failed" \/ r.v = "regressed"
 
+\* 未達・悪化の行は、同じ実装のまま測り直せる。
 RunAfter ==
-  /\ phase = "impl" /\ row.key # impl
+  /\ phase = "impl" /\ (row.key # impl \/ Failed(row))
   /\ \E v \in Verdicts, th \in {"met", "failed"}, r \in {"sound", "unsound"} :
        row' = [key |-> impl, v |-> v, thr |-> th, rev |-> r]
   /\ UNCHANGED <<phase, impl, settled, disc>>

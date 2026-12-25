@@ -10,7 +10,7 @@ import {
 } from '../../ledger/scripts/api.mjs'
 import {
   C, CHECK_TIMEOUT_MS, NO_EXIT_CODE, NO_JUNIT, DEFAULT_CONFIG, addExperimentItems, addReproFindings, addStageItems, addSymptomItems, afterFilesOf, afterRecord, arr, beforeFindings, beforeSource, beforeUnconfirmed, caseRows, checksOf, decide, dropPlan, experimentResultsOf, failedCaseRows, fullFindings, junitCases, ledgerProblems, measureSpecs, newLedger, numericInputs, parseArgv, parseCheckArgv,
-  powerPending, readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, setStageDefinitions, stageOutcome, statusOf, submitE2e, submitPower, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf, withTestCheck,
+  dropUnpassed, powerPending, readFrom, reasonsTodo, recordAfter, recordBase, reproKeyOf, reproTodo, setStageDefinitions, stageOutcome, statusOf, submitE2e, submitPower, submitRepro, switchedTests, syncDesignInfo, syncGoalInfo, syncTests, testsHashOf, withTestCheck,
 } from './verify-core.mjs'
 import { parseMeasure, parseSample } from './numeric.mjs'
 
@@ -1220,6 +1220,7 @@ function cmdStageFull(o) {
     const problem = setStageDefinitions(L, given)
     if (problem) throw fail(problem)
     syncState(L, stateArg)
+    dropUnpassed(L)
     put()
     return { ok: true, mode: 'full', ...hand }
   })

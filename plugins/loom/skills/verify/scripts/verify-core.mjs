@@ -405,9 +405,19 @@ const measuredNow = (L) => arr(L.measure).map((m) => m.criterion).filter((c) => 
 const reviewOf = (L, c) => (L.numeric.reviews[c] && L.numeric.reviews[c].key === L.impl_key ? L.numeric.reviews[c].review : null)
 const measureFailed = (L) => measuredNow(L).some((c) => numericFailed(L.numeric.after[c].result))
 const planCurrent = (L) => !!L.mutant_plan && L.mutant_plan.key === L.impl_key
-// 段の full で、比べる元か終了コードが無く、結果を確かめられない固定・再現のファイルの実行。
-const afterUnconfirmed = (L) => !!L.after_run && (!L.after_run.readable || L.after_run.results.some((r) => r.ok === null))
-export const powerPending = (L) => stageFull(L) && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !measurePending(L) && !measureFailed(L)
+const endCodeProblem = (what, log) => `${what} に終了コードが無い（ログ: ${log}）`
+// 段の full で、固定・再現のファイルの結果を確かめられない理由（比べる元が落ちた、終了コードか結果が無い）。
+const afterProblems = (L) => {
+  const files = afterFilesOf(L.units)
+  const A = L.after_run
+  if (!files.length || !A || A.key !== L.impl_key) return []
+  if (!A.readable) return [A.why]
+  return files.flatMap((f) => {
+    const r = A.results.find((x) => x.path === f)
+    return !r ? [`${f} の結果が無い`] : r.ok === null ? [endCodeProblem(f, r.log)] : []
+  })
+}
+export const powerPending = (L) => stageFull(L) && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !afterProblems(L).length && !measurePending(L) && !measureFailed(L)
   && ((!!L.test && switchedTests(L).length > 0 && !planCurrent(L)) || measuredNow(L).some((c) => !reviewOf(L, c)))
 export const e2ePending = (L) => L.mode === 'full' && !stageFull(L) && !afterPending(L) && !afterFailed(L) && !checksPending(L) && !checksFailed(L) && !measurePending(L) && (!L.e2e_run || L.e2e_run.key !== L.impl_key)
 const mutantsPending = (L) => L.mode === 'full' && !!L.test && planCurrent(L)
@@ -832,9 +842,9 @@ export function decide(L) {
   if (beforePending(L)) return { step: 'before' }
   if (afterPending(L)) return { step: 'after' }
   if (afterFailed(L)) return { stop: 'complete', reasons: ['固定のテストが実装の後に落ちたため check 以降へ進まず完了した'] }
-  if (stageFull(L) && afterUnconfirmed(L)) return { stop: 'complete', reasons: ['固定・再現のファイルの結果を確かめられないため check 以降へ進まず完了した'] }
   if (checksPending(L)) return { step: 'checks' }
   if (checksFailed(L)) return { stop: 'complete', reasons: ['check が失敗したため通しの実行へ進まず完了した'] }
+  if (stageFull(L) && afterProblems(L).length) return { stop: 'complete', reasons: ['固定・再現のファイルの結果を確かめられないため測定以降へ進まず完了した'] }
   if (measurePending(L)) return { step: 'measure' }
   if (stageFull(L) && measureFailed(L)) return { stop: 'complete', reasons: ['数値の基準を満たさないため変異へ進まず完了した'] }
   if (powerPending(L)) return { step: 'power' }
@@ -845,32 +855,21 @@ export function decide(L) {
 }
 
 const currentMutants = (L) => (L.mutants_run && L.mutants_run.key === L.impl_key ? L.mutants_run : null)
-const endCodeProblem = (what, log) => `${what} に終了コードが無い（ログ: ${log}）`
-// 段の full の記録の指摘: 固定・再現のファイル、check、測定のうち、最初に落ちたもの。確かめられない所があれば problems に返し、指摘 0 件として扱わせない。
+// 段の full の記録の指摘: 固定・再現のファイル、check、測定のうち、最初に落ちたもの。固定・再現のファイルか check に確かめられない所があっても、
+// 落ちたものがあればその指摘を先に返す。落ちたものが無ければ problems に返し、指摘 0 件として扱わせない。
 export function fullFindings(L, goal) {
   const stop = (...problems) => ({ problems })
   const found = (rows) => ({ problems: [], findings: rows.map(({ path: p, claim }, i) => ({ id: `F${i + 1}`, layer: 'impl', severity: 'block', path: p, quote: '', claim })) })
   if (!L.impl_key) return stop('照らす実装のファイルが設計に無い')
   if (!L.test && L.units.some((u) => u.tests.length)) return stop('単位にテストがあるのにテストの argv（--test）が無い')
   if (afterPending(L)) return stop('固定・再現のファイルの、今の実装の結果が無い（next から続ける）')
-  const afters = afterFilesOf(L.units)
-  if (afters.length) {
-    const A = L.after_run
-    if (!A.readable) return stop(A.why)
-    const rows = afters.map((f) => ({ f, r: A.results.find((x) => x.path === f) }))
-    const missing = rows.filter(({ r }) => !r || r.ok === null)
-    if (missing.length) return stop(...missing.map(({ f, r }) => (r ? endCodeProblem(f, r.log) : `${f} の結果が無い`)))
-    const bad = rows.filter(({ r }) => !r.ok)
-    if (bad.length) return found(bad.map(({ f, r }) => ({ path: f, claim: `固定か再現のテストが実装の後に落ちた: ${f}（ログ: ${r.log}）` })))
-  }
+  if (afterFailed(L)) return found(L.after_run.results.filter((r) => r.ok === false).map((r) => ({ path: r.path, claim: `固定か再現のテストが実装の後に落ちた: ${r.path}（ログ: ${r.log}）` })))
   if (checksPending(L)) return stop('check の、今の実装の結果が無い（next から続ける）')
-  if (checksOf(L).length) {
-    const rows = L.checks_run.results
-    const lost = rows.filter((r) => r.code === NO_EXIT_CODE)
-    if (lost.length) return stop(...lost.map((r) => endCodeProblem(`check ${r.id}`, r.log)))
-    const bad = rows.filter((r) => r.code !== 0)
-    if (bad.length) return found(bad.map((r) => ({ path: r.id === 'B1' ? L.boundary_test.path : null, claim: `check ${r.id} ${JSON.stringify(r.argv)} が exit ${r.code} で失敗した（ログ: ${r.log}）` })))
-  }
+  const unpassed = checksFailed(L) ? L.checks_run.results.filter((r) => r.code !== 0) : []
+  const bad = unpassed.filter((r) => r.code !== NO_EXIT_CODE)
+  if (bad.length) return found(bad.map((r) => ({ path: r.id === 'B1' ? L.boundary_test.path : null, claim: `check ${r.id} ${JSON.stringify(r.argv)} が exit ${r.code} で失敗した（ログ: ${r.log}）` })))
+  const unconfirmed = [...afterProblems(L), ...unpassed.map((r) => endCodeProblem(`check ${r.id}`, r.log))]
+  if (unconfirmed.length) return stop(...unconfirmed)
   const N = numericAfterState(goal, { impl_key: L.impl_key, numeric: numericRows(L) })
   if (N.missing.length) return stop(`数値の基準に、今の実装の測定の行が無い: ${N.missing.join('・')}（--measure の定義を渡して流し直す）`)
   if (N.failed.length) return found(N.failed.map(({ id }) => ({ path: null, claim: numericFailText(L.measure.find((m) => m.criterion === id), L.numeric.after[id]) })))
@@ -912,10 +911,14 @@ export function setStageDefinitions(L, { checks, test, measure }) {
     L.numeric.after = {}
     dropPlan(L)
   }
-  // 確かめられなかった結果を使い回すと、原因を直しても記録できないままになる。
-  if (afterUnconfirmed(L)) L.after_run = null
-  if (L.checks_run && L.checks_run.results.some((r) => r.code === NO_EXIT_CODE)) L.checks_run = null
   return null
+}
+// stage-full は今もう一度流す依頼なので、落ちた結果と確かめられなかった結果を捨てる。使い回すと、実装の外の原因を直しても同じ指摘を返し続ける。
+// 通った結果と判断不能の測定は残す。
+export function dropUnpassed(L) {
+  if (afterFailed(L) || afterProblems(L).length) L.after_run = null
+  if (checksFailed(L)) L.checks_run = null
+  for (const c of measuredNow(L)) if (numericFailed(L.numeric.after[c].result)) delete L.numeric.after[c]
 }
 
 // テストの検出力で確かめていないもの（references/design.md「限界」の、run ごとに分かるもの）。

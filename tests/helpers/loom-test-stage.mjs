@@ -318,20 +318,24 @@ export async function testHand(s, h, { units = [testUnit()], body = BODY.both, b
   if (h.check === 'before') { befores.push(await passBefore(s, numbers(h))); return record(s, h) }
   return reviewHand(s, h, rest)
 }
-// `impl` の段の 1 つの手。設計の差し替えは arch、実装の本文は impls、手 3 で実装の後に repo へ置くものは after。registered が false なら手 3 の対象を登録しない。
+// `impl` の段の 1 つの手。差し戻った周（2 以降）の手 1・手 3 は、設計も実装も変えずに記録だけする。設計の差し替えは arch、実装の本文は impls、手 3 で実装の後に repo へ置くものは after。registered が false なら手 3 の対象を登録しない。
 export async function implHand(s, h, { architect = [], arch = {}, impls = IMPLS, after = {}, registered = true, full, ...rest } = {}) {
   if (h.hand === 1) {
+    const design = targets([path.join(s.state, 'out/design/design.json')])
+    if (h.round > 1) return record(s, h, design)
     initDesign(s)
     const d = await runDesign(s, [arch])
     assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d))
     architect.push(...d.inputs)
-    return record(s, h, targets([path.join(s.state, 'out/design/design.json')]))
+    return record(s, h, design)
   }
   if (h.hand === 3) {
-    ok(initImplement(s))
-    const r = await runImplement(s, [], impls)
-    assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
-    for (const [rel, text] of Object.entries(after)) put(inRepo(s, rel), text)
+    if (h.round === 1) {
+      ok(initImplement(s))
+      const r = await runImplement(s, [], impls)
+      assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
+      for (const [rel, text] of Object.entries(after)) put(inRepo(s, rel), text)
+    }
     return record(s, h, registered ? targets(Object.keys(impls).map((f) => inRepo(s, f))) : [])
   }
   if (h.check === 'full') { await passFull(s, h, full); return record(s, h) }

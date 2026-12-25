@@ -3,7 +3,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   BODY, CASE, CRITERIA, IMPLS, TEST_ARGV, TEST_FILE, begin, expandTodo, implHand, inRepo, loomCli, next, ok, passFull, put, readJson, record, recordFull,
@@ -52,7 +53,7 @@ async function advance(s, o = {}, until = () => false) {
   for (let i = 0; i < 40; i++) {
     const h = next(s)
     if (h.action !== 'hand' || until(h)) return h
-    await (h.stage === 'analyze' ? analyzeHand(s, h) : step(s, h, o))
+    await (h.stage === 'analyze' ? analyzeHand(s, h, o) : step(s, h, o))
   }
   throw new Error('手が終わらない')
 }
@@ -93,11 +94,19 @@ test('全て通る create は、check・テスト・固定のファイル・測�
 
 // boundary_test だけが落ちるよう、テストの argv は src の下だけを流す。
 const SRC_ONLY = ['node', '--test', '--test-reporter=junit', 'src/**/*.test.mjs']
+// 単位に属さない、実装の前から在るテスト。実装が keep を変えると落ちる。
+const OLD_TEST = "import test from 'node:test'\nimport assert from 'node:assert/strict'\ntest('既存', async () => { assert.equal((await import('../src/app.mjs')).keep, 1) })\n"
+const PIN_RUN = { criteria: [CRITERIA.none, CRITERIA.invariant], repoFiles: { [APP]: ROUND } }
 const FAILS = {
-  '固定のファイルが落ちる': { run: { criteria: [CRITERIA.none, CRITERIA.invariant], repoFiles: { [APP]: ROUND } }, hands: PINNED, says: PIN },
+  '固定のファイルが落ちる': { run: PIN_RUN, hands: PINNED, says: PIN },
   '--check が落ちる': { run: { checks: [['node', '-e', 'process.exit(1)']] } },
   'テストが落ちる': { hands: { impls: { ...IMPLS, [APP]: 'export const add = (a, b) => a - b\n' } } },
   'boundary_test が落ちる': { run: { test: SRC_ONLY }, hands: { after: { [APP]: `import './label.mjs'\n${IMPLS[APP]}` } } },
+  // 比べる元（書いたテストを除いた写し）も落ちるので、固定のファイルの結果は確かめられない。
+  '固定のファイルがある run で、既存のテストを実装が壊す': {
+    run: { ...PIN_RUN, repoFiles: { [APP]: `${ROUND}export const keep = 1\n`, 'tests/old.test.mjs': OLD_TEST } }, hands: { ...PINNED, impls: app(`${ROUND}export const keep = 2\n`) }, says: 'check T1',
+  },
+  '固定のファイルがある run で、boundary_test が落ちる': { run: PIN_RUN, hands: { ...PINNED, impls: app(ROUND), after: { [APP]: `import './label.mjs'\n${app(ROUND)[APP]}` } }, says: BOUNDARY },
   '数値の基準が未達だ': { run: measured, hands: { impls: app('export const ms = 300\n') } },
 }
 for (const [name, { run, hands, says = '' }] of Object.entries(FAILS)) {
@@ -113,6 +122,39 @@ for (const [name, { run, hands, says = '' }] of Object.entries(FAILS)) {
     assert.deepEqual([back.stage, back.round, back.hand], ['impl', 2, 1], JSON.stringify(back))
   })
 }
+
+// repo の外に在れば環境が整っていることにするファイル。まだ無い path を返す。
+function outside(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loom-full-env-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return path.join(dir, 'ready')
+}
+
+test('環境のせいで落ちた check は、環境だけを直して実装を変えずに周 2 の full まで進むと流し直され、complete まで進む', async (t) => {
+  const env = outside(t)
+  const s = start(t, { checks: [['node', '-e', `process.exit(require('node:fs').existsSync(${JSON.stringify(env)}) ? 0 : 1)`]] })
+  const h = await toFull(s)
+  assert.ok((await passFull(s, h)).findings.length > 0)
+  record(s, h)
+  put(env, 'ok')
+  const again = await toFull(s)
+  assert.equal(again.round, 2)
+  assert.deepEqual((await passFull(s, again, { power: { mutants: [CAUGHT] } })).findings, [])
+  record(s, again)
+  completes(await advance(s))
+})
+
+test('落ちた測定は、同じ手で stage-full からやり直すと測り直され、直っていれば指摘 0 件で確定する', async (t) => {
+  const env = outside(t)
+  const bench = `import { existsSync } from 'node:fs'\nconsole.log(JSON.stringify({ value: existsSync(${JSON.stringify(env)}) ? 100 : 300, unit: 'ms', errors: 0, work: 10, config: 'c1' }))\n`
+  const s = start(t, { ...measured, repoFiles: { 'bench.mjs': bench } })
+  const h = await toFull(s)
+  assert.ok((await passFull(s, h)).findings.length > 0)
+  put(env, 'ok')
+  assert.deepEqual((await passFull(s, h, { power: { mutants: [CAUGHT], numeric_reviews: [SOUND] } })).findings, [])
+  record(s, h)
+  assert.equal(next(s).method, 'llm')
+})
 
 // ---------------- 3・8: 開示 ----------------
 
@@ -141,11 +183,13 @@ test('生き残った変異と、変異を当てていない単位は、run を�
 
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 // `fix` の analyze の 1 つの手。手 3 は verify の symptom で変更前の基準値を測り、分析の担当の 2 つの文書を置く。
-async function analyzeHand(s, h) {
+// forget なら周 1 の手 3 で --measure を渡し忘れ、周 2 の手 3 で symptom に渡す。
+async function analyzeHand(s, h, { forget = false } = {}) {
   const out = path.join(s.state, 'out/analyze')
   if (h.hand === 2 && h.check === 'analysis_design') put(path.join(out, 'design.json'), { schema: 1, targets: [APP], viewpoints: ['速さ'], refs: [APP] })
   if (h.hand !== 3) return reviewHand(s, h)
-  ok(verifyCli('init', '--state', s.state, '--repo', s.repo, '--mode', 'symptom', '--measure', path.join(s.docs, 'measure.json')))
+  const measure = forget && h.round === 1 ? [] : ['--measure', path.join(s.docs, 'measure.json')]
+  ok(h.round === 1 ? verifyCli('init', '--state', s.state, '--repo', s.repo, '--mode', 'symptom', ...measure) : verifyCli('symptom', '--state', s.state, ...measure))
   const r = await runVerify(s)
   assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r))
   const log = put(path.join(s.state, 'verify/evidence/analysis.log'), '100 ms\n')
@@ -168,6 +212,20 @@ test('fix は手 3 で測った変更前の値と実装の後を比べる: 速�
   record(slower, h)
   const back = next(slower)
   assert.deepEqual([back.stage, back.round, back.hand], ['impl', 2, 1], JSON.stringify(back))
+})
+
+test('fix の手 3 で --measure を渡し忘れると analyze の周 2 の手 1 に差し戻り、symptom に渡せば先へ進む。測って判断不能なら差し戻らない', async (t) => {
+  const left = (h) => h.stage !== 'analyze' || h.round === 2
+  const run = (ms) => ({ ...measured, playbook: 'fix', repoFiles: { ...measured.repoFiles, [APP]: ms } })
+  const s = start(t, run('export const ms = 100\n'))
+  const back = await advance(s, { forget: true }, left)
+  assert.deepEqual([back.stage, back.round, back.hand], ['analyze', 2, 1], JSON.stringify(back))
+  assert.ok(back.open_findings.some((f) => f.layer === 'analysis' && JSON.stringify(f).includes('AC1')), JSON.stringify(back.open_findings))
+  const on = await advance(s, { forget: true }, (h) => h.stage !== 'analyze' || h.round === 3)
+  assert.deepEqual([on.stage, on.hand], ['test', 1], JSON.stringify(on))
+
+  const unsure = await advance(start(t, run('export const errors = 1\n')), {}, left)
+  assert.deepEqual([unsure.stage, unsure.hand], ['test', 1], JSON.stringify(unsure))
 })
 
 // ---------------- 6: 定義の渡し忘れ ----------------

@@ -15,7 +15,7 @@
    - goal に数値の基準があれば、`--measure` に loom の `init` と同じファイルを渡す。ここで測った変更前の値を、`impl` の手 4 の `full` が実装の後と比べる。
    - status の `symptom` の行（`criterion`・`verdict`・`command`・`evidence[].path`。path は `evidence/…` に正規化される）を読み、分析の担当が下の「既存の分析」を `S/out/analyze/analysis.json` に書く。`runs` に置く要素は行の `command` と証拠の有無で決まる（下の「契約」の表）。それから `record-hand --hand 3` で確定する。
    - 行の `verdict` が `reproduced`・`not_reproduced`・`not_applicable` のどれでも、分析の `symptoms` はそれを写す。行の `verdict` と `command` で手 4 の後が変わる（下の「未再現の症状」）。
-5. 手 4: `analysis_evidence` は loom が計算する。続く LLM の `audit` が分析の主張を現物に照らし、その後に再現の手が来る。
+5. 手 4: `analysis_evidence` は loom が計算する。数値の基準に変更前の測定の行が無ければ、層 `analysis` の指摘になって手 1 へ戻る（判断不能の行があれば戻らない）。続く LLM の `audit` が分析の主張を現物に照らし、その後に再現の手が来る。
 6. 合格の後、続く `prd`・`spec`・`test`・`impl` の手 1 の `inputs.analysis` に既存の分析が path と指紋で載る。`prd`・`spec` は症状と食い違う既存の文書（`inputs.update_targets`）を分析に照らして更新し、`test` は再現の基準の症状を落ちるテストに、`impl` は分析の構造（`structure`）を直す場所の手掛かりに使う。照らす先（`versions.basis` と `audit.stage_hand.basis`）は段の data のままで、分析を含まない。
 
 ## 契約

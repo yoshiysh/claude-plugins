@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
-  listContracts, markedSpecIdsOf, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
+  listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
   AUDIT_FRAMES, AUDIT_LIMIT_KEYS, MODES,
@@ -559,8 +559,9 @@ function analysisRefsOf(L) {
   return out
 }
 
-// 既存の分析の照合。findings は層 analysis の欠け（形・動かした記録・証拠・verify の症状の行との対応）か、欠けが無いときだけ層 goal の未再現。
-export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
+// 既存の分析の照合。findings は層 analysis の欠け（形・動かした記録・証拠・verify の症状の行との対応・数値の基準値の行）か、欠けが無いときだけ層 goal の未再現。
+// baseline が偽なら数値の基準値を照らさない（変更前を測る手の無い review）。
+export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus, baseline = true }) {
   const doc = file && existsSync(file) ? readJson(file) : null
   const p = []
   const hashes = []
@@ -615,7 +616,10 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
       if (said.get(id) !== row.verdict) p.push(`再現の基準 ${id} の分析の症状（${said.get(id) ?? '無し'}）が verify の記録（${row.verdict}）と違う`)
     }
   }
-  const version = sha16(canon({ rows: rows.map((r) => [r.criterion, r.verdict, r.command, listOf(r.evidence).map((e) => e && e.path)]), hashes }))
+  // 変更前の値は実装の前にしか測れない。行があって判断不能のものは差し戻さない。
+  const unmeasured = baseline ? numericBaseState(goal, verifyStatus).missing : []
+  for (const id of unmeasured) p.push(`数値の基準 ${id} の変更前の測定が verify に無い（今の goal の版。verify の symptom に --measure を渡して測る）`)
+  const version = sha16(canon({ unmeasured, rows: rows.map((r) => [r.criterion, r.verdict, r.command, listOf(r.evidence).map((e) => e && e.path)]), hashes }))
   if (p.length) return { findings: p.map(asFinding('analysis', file)), notes: [], version }
   // 欠けが無いときだけ、再現の基準の症状が確かに起きなかった（command のある not_reproduced）ことを goal の誤りとして返す。判定できない行は返さない。
   const goalClaims = reproRows.filter((r) => r.verdict === 'not_reproduced' && isNonBlank(r.command))
@@ -652,17 +656,17 @@ function testDesignVersion(stateDir) {
 function analysisFindings(L, snap, { stage, hand }, frozen = null) {
   const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
   if (hand === 2) return { findings: analysisDesignFor({ repo: L.repo, file }), notes: [], version: sha16(canon(hashLayerFiles(file ? [file] : []))) }
-  const verifyStatus = frozen ? { symptom: frozen.symptom } : snap.verifyStatus
-  return analysisEvidenceFor({ stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus })
+  const verifyStatus = frozen || snap.verifyStatus
+  return analysisEvidenceFor({ stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus, baseline: !L.review })
 }
 
-// analyze の手 2・4 を確定した時の照らす先（現物の参照の path と指紋）と verify の症状の行。合格の後の照らし直し（staleAuditStop）は、
+// analyze の手 2・4 を確定した時の照らす先（現物の参照の path と指紋）と verify の症状・数値の行。合格の後の照らし直し（staleAuditStop）は、
 // 下流の段が正当に変える現物の参照と verify の status をこの控えで読み、分析の設計・既存の分析と runs に載せた証拠のファイルは今の版で照らす。
 const analyzeFrozenOf = (L, hand) => (L.analyze_frozen && L.analyze_frozen[hand]) || null
 function freezeAnalyze(L, snap, hand) {
   L.analyze_frozen = {
     ...(L.analyze_frozen || {}),
-    [hand]: { refs: analysisRefsOf(L).map((x) => [x.rel, sha256Of(x.file)]), symptom: listOf(snap.verifyStatus && snap.verifyStatus.symptom) },
+    [hand]: { refs: analysisRefsOf(L).map((x) => [x.rel, sha256Of(x.file)]), symptom: listOf(snap.verifyStatus && snap.verifyStatus.symptom), numeric: listOf(snap.verifyStatus && snap.verifyStatus.numeric) },
   }
 }
 // analyze を持つ playbook に渡す --layer-files の analysis（path の配列）が既定の path と違えば拒む。
