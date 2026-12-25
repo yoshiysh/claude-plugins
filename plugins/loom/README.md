@@ -22,7 +22,6 @@
 | `retro` | `/loom:retro` | playbook（`disable-model-invocation: true`） | 悪かった出来事を振り返り、欠陥を原因の層へ戻す |
 | `locate` | `/loom:locate` | playbook（`disable-model-invocation: true`） | 依頼の用語から対象 repo のファイルを特定する |
 | `ledger` | `/loom:ledger` | playbook（`disable-model-invocation: true`） | 各スキルの scripts が import する台帳の土台。stateDir の status と判断ログ、兄弟の本文を読む |
-| `issue` | `/loom:issue` | playbook（`disable-model-invocation: true`） | 固定した目標と設計から親の Issue と phase ごとの sub-issue を承認の後に作り、設計の変更を同期する |
 | `prd-spec` | `/loom:prd-spec` | playbook（`disable-model-invocation: true`） | 要求文書・仕様書を日本語で作成・レビューする |
 | `triage` | 内部スキル | `disable-model-invocation: true` | create の `prd`・`spec` の段で、goal の契約と依頼文から段の論点を仕分け、文書の分割と writer の単位を決める |
 | `flow` | 内部スキル | `disable-model-invocation: true` | `spec` の段で、対象システムの工程の流れを描き、出典と判定表の網羅を検査する |

@@ -404,9 +404,6 @@ export const DESIGN_SCHEMA = obj({
   })),
   // 依存と分離の制約（design の references/design.md「依存と分離の制約」）。test は照らすものが無ければ空。
   boundaries: obj({ test: str, pure: list(text), reason: str, removes: list(obj({ from: text, to: text })) }),
-  // phase（着地の束）。version に入れず landings_version で指紋を持つ（docs/design/loom-issue.md「design の phase」）。
-  landings: list(obj({ id: text, purpose: text, depends_on: list(text), units: list(text) })),
-  landings_version: text,
 })
 // テストのケースの契約の ID（番号と、ケースの意味の hash。api.mjs の caseId が作る）。
 const CASE_ID = { type: 'string', pattern: /^TC-[1-9]\d*-[0-9a-f]{6}$/ }
@@ -619,7 +616,7 @@ export const REPORT_SCHEMA = obj({
 
 export const LOOM_STATUS_SCHEMA = {
   ...statusSchema({
-    mode: orNull({ type: 'string', enum: ['create', 'update', 'review', 'plan'] }),
+    mode: orNull({ type: 'string', enum: ['create', 'update', 'review'] }),
     playbook: orNull(text),
     cycle_limit: { type: 'int', min: 1 },
     skills: list(obj({
@@ -638,41 +635,7 @@ export const LOOM_STATUS_SCHEMA = {
   refine: (d) => ((typeof d.mode === 'string') === (typeof d.playbook === 'string') ? ['mode と playbook のちょうど一方を持つこと'] : []),
 }
 
-// GitHub の repo の <owner>/<name> の形。issue の契約の repo、issue の --repo、loom の plan の --issue-repo はこの 1 つで照らす（S12 の 4）。
-export const GH_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-
-// issue の契約（issue の references/design.md「契約ファイル」。S12 の 3）。鍵は 'parent' か 'phase:<id>'。
 const HASH16 = { type: 'string', pattern: /^[0-9a-f]{16}$/ }
-const ISSUE_KEY = { type: 'string', pattern: /^(parent|phase:.+)$/ }
-export const ISSUE_SCHEMA = obj({
-  schema: { type: 'int', enum: [1] },
-  repo: { type: 'string', pattern: GH_REPO_RE },
-  marker: { type: 'string', pattern: /^[0-9a-f]{12}$/ },
-  goal_version: text,
-  design_version: text,
-  landings_version: text,
-  approved: orNull(HASH16),
-  issues: list(obj({
-    key: ISSUE_KEY,
-    number: { type: 'int', min: 1 },
-    id: { type: 'int', min: 1 },
-    body_hash: orNull(HASH16),
-    linked: bool,
-    ordered: bool,
-    state: { type: 'string', enum: ['open', 'closed'] },
-  })),
-})
-export const ISSUE_DRAFT_SCHEMA = obj({
-  schema: { type: 'int', enum: [1] },
-  hash: HASH16,
-  goal_version: text,
-  design_version: text,
-  landings_version: text,
-  items: list(obj({
-    key: ISSUE_KEY, title: text, body: text, op: { type: 'string', enum: ['create', 'update', 'keep'] }, number: orNull({ type: 'int', min: 1 }),
-    link: bool, reorder: bool, // 親に結ぶ・sub-issue の並びで動かす
-  })),
-})
 
 // 指摘の契約（references/api.md「段・層・todo・指摘（P1）」の「指摘の契約」）。1 つの検査を 1 回流した結果を 1 ファイルにし、指摘が 0 件でも書く。
 // 段の鍵は置き場が持ち、データには持たない。名前は findingsFile(data) で、書き手の種類ごとに check の名前を重ねない（名前の型が書き手を分ける）。
@@ -826,7 +789,7 @@ export const LOOM_REVIEW_SCHEMA = obj({
 // place: 欄なしは平らな置き場（out/<dir>/）、'staged' は段の置き場（out/<dir>/stages/<stage>/）だけ（placement）。
 // nameOf: 中身から決まるファイル名（書く時と読む時に名前と照らす）。sequence: ファイル名から run の番号を取る正規表現（書く時に番号の飛びと前の run の書き換えを拒む）。
 // runlog: runlog.mjs の writeRunContract だけが書く種類（entryFor が引かない）。
-const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate', ISSUE_STATUS: 'issue' }
+const STATUS_DIRS = { DESIGN_STATUS: 'design', PROBE_STATUS: 'probe', RETRO_STATUS: 'retro', LOCATE_STATUS: 'locate' }
 // triage の契約（docs/design/prd-spec-split.md「スキルの一覧」の triage、「契約ファイルと照合の連鎖」）。
 // 旧 prd-spec の decisions 台帳・open 台帳（triage 分）・plan.json・checks/plan.json・precedent.json の移し先。
 const TRIAGE_DECISION = obj({
@@ -1027,8 +990,6 @@ export const REGISTRY = Object.freeze([
   { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
   { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false, attached: true },
-  { kind: 'ISSUE', dir: 'issue', file: 'issue.json', schema: ISSUE_SCHEMA, status: false },
-  { kind: 'ISSUE_DRAFT', dir: 'issue', file: 'draft.json', schema: ISSUE_DRAFT_SCHEMA, status: false },
   { kind: 'TRIAGE', dir: 'triage', file: 'triage.json', schema: TRIAGE_SCHEMA, status: false },
   { kind: 'TRIAGE_DECISIONS', dir: 'triage', file: 'decisions.json', schema: TRIAGE_DECISIONS_SCHEMA, status: false },
   { kind: 'TRIAGE_STATUS', dir: 'triage', file: 'status.json', schema: TRIAGE_STATUS_SCHEMA, status: true },

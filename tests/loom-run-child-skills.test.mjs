@@ -1,4 +1,4 @@
-// locate と issue を loom の run の子として呼んだときの記録のテスト（設計 U9。ケース U9C5・U9C10・U9C15・U9C21・U9C24）。
+// locate を loom の run の子として呼んだときの記録のテスト（設計 U9。ケース U9C5・U9C10・U9C15・U9C21・U9C24）。
 // 親は loom の CLI の init で開いた run で作り、親の参照を直に書かない（api.mjs は書く口を export せず、skill のテストで stateDir を書けば INV-2 に反するため、ここに置く）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -6,11 +6,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, ren
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, listRuns, readContract, readParentRef, readRun } from '../.agents/skills/ledger/scripts/api.mjs'
+import { listRuns, readParentRef, readRun } from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { main as locateMain } from '../.agents/skills/locate/scripts/locate-cli.mjs'
-import { main as issueMain } from '../.agents/skills/issue/scripts/issue-cli.mjs'
-import { fakeGh, putInputs } from '../.agents/skills/issue/scripts/test-harness.mjs'
 import { checkSkills } from './helpers/loom-inv.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,7 +16,6 @@ const SKILLS_ROOT = path.join(ROOT, '.agents', 'skills')
 const out = (main) => (...argv) => { const r = main(argv); return { code: r.code, ...r.output } }
 const loom = out(loomMain)
 const locate = out(locateMain)
-const issue = out(issueMain)
 const HEX16 = /^[0-9a-f]{16}$/
 
 function useEnv(t, name, value) {
@@ -47,11 +44,6 @@ function parentBoard(t) {
 const rowsOfParent = (e) => readRun(e.parent.dir).rows
 const runsOf = (e) => listRuns(e.repo)
 const locateInit = (e) => locate('init', '--state', e.state, '--repo', e.repo, '--term', 'カート')
-function issueBoard(t, e) {
-  putInputs(e.state)
-  e.gh = fakeGh(t, e.root)
-  return issue('init', '--state', e.state, '--repo', 'o/n')
-}
 // locate の propose の 1 回分（結果は next が返した担当の結果の path に書く）と、その後の next。
 function locateRound(e) {
   const nx = locate('next', '--state', e.state)
@@ -84,7 +76,7 @@ function endParent(e) {
   appendFileSync(path.join(e.parent.dir, 'rows.jsonl'), `${JSON.stringify(row)}\n`)
 }
 
-test('U9C5 loom の init で開いた run P を親にした locate の init と issue の init（--run-repo を省く）: run が増えず、P に kind child・subject locate:accept と issue:accept・state accepted の行が 1 行ずつ足される', (t) => {
+test('U9C5 loom の init で開いた run P を親にした locate の init（--run-repo を省く）: run が増えず、P に kind child・subject locate:accept・state accepted の行が 1 行足される', (t) => {
   const s = parentBoard(t)
   const n = runsOf(s).length
   const before = rowsOfParent(s).length
@@ -94,39 +86,20 @@ test('U9C5 loom の init で開いた run P を親にした locate の init と 
   const rows = rowsOfParent(s)
   assert.equal(rows.length, before + 1)
   assert.deepEqual([rows.at(-1).kind, rows.at(-1).subject, rows.at(-1).state], ['child', 'locate:accept', 'accepted'])
-
-  const s2 = parentBoard(t)
-  const n2 = runsOf(s2).length
-  const before2 = rowsOfParent(s2).length
-  const ii = issueBoard(t, s2)
-  assert.equal(ii.code, 0, JSON.stringify(ii))
-  assert.equal(runsOf(s2).length, n2)
-  const rows2 = rowsOfParent(s2)
-  assert.equal(rows2.length, before2 + 1)
-  assert.deepEqual([rows2.at(-1).kind, rows2.at(-1).subject, rows2.at(-1).state], ['child', 'issue:accept', 'accepted'])
 })
 
-test('U9C10 P を親にした locate を stop: true まで、issue を approve の後の complete まで流すと、P に subject locate:complete:<16 桁> と issue:complete:<16 桁>・state complete の行があり、kind end の行が 0 件', (t) => {
+test('U9C10 P を親にした locate を stop: true まで流すと、P に subject locate:complete:<16 桁>・state complete の行があり、kind end の行が 0 件', (t) => {
   const s = parentBoard(t)
   assert.equal(locateInit(s).code, 0)
   const done = locateRound(s)
   assert.equal(done.stop, true, JSON.stringify(done))
-  const s2 = parentBoard(t)
-  assert.equal(issueBoard(t, s2).code, 0)
-  const a = issue('next', '--state', s2.state)
-  assert.equal(a.stop, 'needs_input', JSON.stringify(a))
-  assert.equal(issue('answer', '--state', s2.state, '--id', 'approve', '--text', a.draft_hash).code, 0)
-  const c = issue('next', '--state', s2.state)
-  assert.equal(c.stop, 'complete', JSON.stringify(c))
-  for (const [e, owner] of [[s, 'locate'], [s2, 'issue']]) {
-    const rows = rowsOfParent(e)
-    const ends = rows.filter((r) => r.kind === 'child' && typeof r.subject === 'string' && r.subject.startsWith(`${owner}:complete:`) && HEX16.test(r.subject.slice(`${owner}:complete:`.length)))
-    assert.deepEqual(ends.map((r) => r.state), ['complete'], `${owner}: ${JSON.stringify(rows)}`)
-    assert.equal(rows.filter((r) => r.kind === 'end').length, 0, owner)
-  }
+  const rows = rowsOfParent(s)
+  const ends = rows.filter((r) => r.kind === 'child' && typeof r.subject === 'string' && r.subject.startsWith('locate:complete:') && HEX16.test(r.subject.slice('locate:complete:'.length)))
+  assert.deepEqual(ends.map((r) => r.state), ['complete'], JSON.stringify(rows))
+  assert.equal(rows.filter((r) => r.kind === 'end').length, 0)
 })
 
-test('U9C15 子の init の後に P の rows.jsonl を書けなくして locate の next と issue の next: どちらも終了状態 2・cause run_record_failed で、locate の status の出力と issue の status の契約が next の前と等しい', (t) => {
+test('U9C15 子の init の後に P の rows.jsonl を書けなくして locate の next: 終了状態 2・cause run_record_failed で、locate の status の出力が next の前と等しい', (t) => {
   const s = parentBoard(t)
   assert.equal(locateInit(s).code, 0)
   const st = locate('status', '--state', s.state)
@@ -135,42 +108,29 @@ test('U9C15 子の init の後に P の rows.jsonl を書けなくして locate 
   restore()
   assert.deepEqual([r.code, r.cause], [2, 'run_record_failed'], JSON.stringify(r))
   assert.deepEqual(locate('status', '--state', s.state), st)
-
-  const s2 = parentBoard(t)
-  assert.equal(issueBoard(t, s2).code, 0)
-  const st2 = readContract(s2.state, KIND.ISSUE_STATUS)
-  const restore2 = breakParentRows(t, s2)
-  const r2 = issue('next', '--state', s2.state)
-  restore2()
-  assert.deepEqual([r2.code, r2.cause], [2, 'run_record_failed'], JSON.stringify(r2))
-  assert.deepEqual(readContract(s2.state, KIND.ISSUE_STATUS), st2)
 })
 
-test('U9C21 終わった loom の run P を指す黒板で locate の init と issue の init（--run-repo を省く）: P の rows.jsonl が変わらず、P と同じ共通の親の下にそれぞれ run が 1 つ増える', (t) => {
-  for (const [owner, run] of [['locate', (e) => locateInit(e)], ['issue', (e) => issueBoard(t, e)]]) {
-    const e = parentBoard(t)
-    endParent(e)
-    const rows = rowsOfParent(e)
-    const n = runsOf(e).length
-    const r = run(e)
-    assert.equal(r.code, 0, `${owner}: ${JSON.stringify(r)}`)
-    assert.deepEqual(rowsOfParent(e), rows, `${owner}: 終わった親の記録は変わらない`)
-    const rs = runsOf(e)
-    assert.equal(rs.length, n + 1, owner)
-    const added = rs.find((x) => x.dir !== e.parent.dir)
-    assert.equal(path.dirname(added.dir), path.dirname(e.parent.dir), owner)
-    assert.equal(added.run_kind, owner)
-  }
+test('U9C21 終わった loom の run P を指す黒板で locate の init（--run-repo を省く）: P の rows.jsonl が変わらず、P と同じ共通の親の下に run が 1 つ増える', (t) => {
+  const e = parentBoard(t)
+  endParent(e)
+  const rows = rowsOfParent(e)
+  const n = runsOf(e).length
+  const r = locateInit(e)
+  assert.equal(r.code, 0, JSON.stringify(r))
+  assert.deepEqual(rowsOfParent(e), rows, '終わった親の記録は変わらない')
+  const rs = runsOf(e)
+  assert.equal(rs.length, n + 1)
+  const added = rs.find((x) => x.dir !== e.parent.dir)
+  assert.equal(path.dirname(added.dir), path.dirname(e.parent.dir))
+  assert.equal(added.run_kind, 'locate')
 })
 
-test('U9C24 locate と issue に INV-1・INV-2 の違反が無く、2 つの run-record.test.mjs に子プロセスの文字列の実行・記録の核・require の生成の文字列が無く、このファイルに親の参照を書く呼び出しが無い', () => {
-  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: ['locate', 'issue'], ledger: 'ledger', invariants: ['INV-1', 'INV-2'] })
+test('U9C24 locate に INV-1・INV-2 の違反が無く、run-record.test.mjs に子プロセスの文字列の実行・記録の核・require の生成の文字列が無く、このファイルに親の参照を書く呼び出しが無い', () => {
+  const found = checkSkills({ skillsRoot: SKILLS_ROOT, skills: ['locate'], ledger: 'ledger', invariants: ['INV-1', 'INV-2'] })
   assert.deepEqual(found, [])
   const banned = [['node', ' -e'].join(''), ['runlog', '.mjs'].join(''), ['create', 'Require'].join('')]
-  for (const skill of ['locate', 'issue']) {
-    const src = readFileSync(path.join(SKILLS_ROOT, skill, 'scripts', 'run-record.test.mjs'), 'utf8')
-    for (const b of banned) assert.ok(!src.includes(b), `${skill} の run-record.test.mjs に ${b}`)
-  }
+  const src = readFileSync(path.join(SKILLS_ROOT, 'locate', 'scripts', 'run-record.test.mjs'), 'utf8')
+  for (const b of banned) assert.ok(!src.includes(b), `locate の run-record.test.mjs に ${b}`)
   const self = readFileSync(fileURLToPath(import.meta.url), 'utf8')
   const parentJson = ['parent', '.json'].join('')
   assert.ok(!self.split('\n').some((l) => l.includes(parentJson) && /write|append|put/i.test(l)), `このファイルに ${parentJson} を書く呼び出しがある`)

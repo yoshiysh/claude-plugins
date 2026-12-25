@@ -118,7 +118,6 @@ const twoUnits = (docsDir) => designFixture(docsDir, {
     { id: 'U1', kind: 'code', title: '土台', responsibility: 'コア', paths: ['src/a.mjs'], tests: ['src/a.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '', design_hash: 'h-u1-v1', file: 'docs/U1.md', rounds: 0 },
     { id: 'U3', kind: 'code', title: '別の土台', responsibility: '別のコア', paths: ['src/b.mjs'], tests: ['src/b.test.mjs'], pins: [], repros: [], test_uses: [], depends_on: [], covers: ['AC1'], uncertainty: 'low', uncertain_about: '', design_hash: 'h-u3-v1', file: 'docs/U3.md', rounds: 0 },
   ],
-  landings: [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U3'] }],
 })
 // 提出の無い呼び出しを閉じる（進みの無い呼び出しを数える）。結果のファイルは黒板の外（一時ディレクトリ d）に置く。
 function emptyIngest(s, n, name) {

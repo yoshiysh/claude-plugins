@@ -54,7 +54,6 @@ const designContract = (goalVersion = 'gv1', version = 'dv1') => ({
     covers: ['G1', 'C1'], uncertainty: 'low', uncertain_about: '', design_hash: `dh-${version}`, file: 'docs/U1.md', rounds: 0,
   }],
   contracts: [], copies: [], boundaries: { test: 'tests/design-boundaries.test.mjs', pure: [], reason: '入出力の無い単位が無い', removes: [] },
-  landings: [{ id: 'L1', purpose: '機能 A を入れる', depends_on: [], units: ['U1'] }], landings_version: 'lv1',
 })
 const verifyContract = () => baseStatus({
   mode: 'full', impl_key: 'ik1', checks: { passed: true, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] },
@@ -207,18 +206,16 @@ test('停止中は完了とみなさない（pending）。閾値を満たさな�
   }
 })
 
-test('review と plan は頼まれたことの一覧を持たない', () => {
-  for (const mode of ['review', 'plan']) {
-    const r = buildReport(L0({ mode, issue_repo: mode === 'plan' ? 'o/r' : null }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: [] })
-    assert.deepEqual(r.asked, [])
-  }
+test('review は頼まれたことの一覧を持たない', () => {
+  const r = buildReport(L0({ mode: 'review' }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: [] })
+  assert.deepEqual(r.asked, [])
 })
 
 test('prevent は止めない行動項目になり、notes の行と重ねない。review の complete にも出る', () => {
   const retroRoutes = { prevent: [{ event_id: 'E3', basis: ['E3'], level: 'lint', proposal: '未使用変数の lint を足す', evidence_event: 'E3', recurrences: 2, cheap_signal: 'lint の警告数' }] }
   const line = preventNotes(retroRoutes)[0]
   for (const mode of ['create', 'review']) {
-    const L = L0({ mode, issue_repo: null, notes: [line, '別の開示'] })
+    const L = L0({ mode, notes: [line, '別の開示'] })
     const r = buildReport(L, snapWith({ retroRoutes }), { stop: 'complete', reasons: [], notes: [], unverified: [], human: [] })
     const p = r.actions.filter((a) => a.kind === 'prevent')
     assert.equal(p.length, 1, mode)
@@ -235,7 +232,7 @@ test('retro の human の項（接頭辞の無い id）は retro で、子スキ
   const needs = buildReport(L0(), snapWith(), { stop: 'needs_input', reasons: [], questions: q })
   assert.equal(needs.actions[0].kind, 'retro')
   assert.match(needs.actions[0].answer_with, /CLI answer/)
-  const rev = buildReport(L0({ mode: 'review', issue_repo: null }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: q })
+  const rev = buildReport(L0({ mode: 'review' }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: q })
   assert.equal(rev.actions[0].kind, 'retro')
   assert.doesNotMatch(rev.actions[0].impact, /再照合する/)
   assert.equal(rev.actions[0].blocking, false)
@@ -244,13 +241,13 @@ test('retro の human の項（接頭辞の無い id）は retro で、子スキ
 
 test('review の complete は、振り返りの戻す先（routes）を開示の先頭に載せる', () => {
   const routes = [{ event_id: 'E1', target: 'unit_impl', unit: 'U2', cause: '境界値を落としている' }, { event_id: 'E2', target: 'arch', cause: '単位の分け方が違う' }, { event_id: 'E4', target: 'human', cause: '重ねない' }, { event_id: 'E5', target: 'notes', cause: '重ねない' }]
-  const r = buildReport(L0({ mode: 'review', issue_repo: null, notes: ['n'] }), snapWith(), { stop: 'complete', reasons: [], routes, notes: [], unverified: [], human: [] })
+  const r = buildReport(L0({ mode: 'review', notes: ['n'] }), snapWith(), { stop: 'complete', reasons: [], routes, notes: [], unverified: [], human: [] })
   assert.deepEqual(r.disclosures, ['戻す先 unit_impl（単位 U2）: 境界値を落としている（出来事 E1）', '戻す先 arch: 単位の分け方が違う（出来事 E2）', 'n'])
 })
 
 test('止めている項目だけの停止と、止めない項目だけの complete は混ざらない（出た順のまま）', () => {
   const retroRoutes = { prevent: [{ event_id: 'E3', basis: [], level: 'lint', proposal: '提案', evidence_event: 'E3', recurrences: 1 }] }
-  const r = buildReport(L0({ mode: 'review', issue_repo: null }), snapWith({ retroRoutes }), { stop: 'complete', reasons: [], human: [{ id: 'audit:design:c1:F3', reason: '人間が決める欠陥', text: '原因' }], notes: [], unverified: [] })
+  const r = buildReport(L0({ mode: 'review' }), snapWith({ retroRoutes }), { stop: 'complete', reasons: [], human: [{ id: 'audit:design:c1:F3', reason: '人間が決める欠陥', text: '原因' }], notes: [], unverified: [] })
   assert.deepEqual(r.actions.map((a) => a.kind), ['retro', 'prevent'])
   assert.ok(r.actions.every((a) => a.blocking === false))
 })
@@ -268,9 +265,9 @@ test('limit の項は CLI が根拠から組み、推奨なしの理由を書く
     assert.equal(b.actions[0].recommendation, CAUSE_ADVICE[cause].recommendation)
     assert.deepEqual(check(REPORT_ACTION, b.actions[0]), [])
   }
-  const generic = buildReport(L, snapWith(), { stop: 'blocked', reasons: ['gh が失敗した'], cause: 'gh_failed', halted_skill: { skill: 'issue', status_path: 'out/issue/status.json', stop: 'blocked', reasons: [], questions: [] } })
+  const generic = buildReport(L, snapWith(), { stop: 'blocked', reasons: ['子が失敗した'], cause: 'unlisted_cause', halted_skill: { skill: 'verify', status_path: 'out/verify/status.json', stop: 'blocked', reasons: [], questions: [] } })
   assert.match(generic.actions[0].recommendation, /子スキル/)
-  assert.match(generic.actions[0].evidence, /out\/issue\/status.json/)
+  assert.match(generic.actions[0].evidence, /out\/verify\/status.json/)
 })
 
 test('開示: playbook で外した段が先頭に出て、続けて notes・未検証が出る', () => {

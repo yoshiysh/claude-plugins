@@ -30,7 +30,7 @@ test('対案の拒否（受け入れ基準 a）: 単位が 2 つ以上で altern
 
 test('対案の拒否: 単位が 1 つのとき案を持つと拒み、案が無ければ通す', () => {
   const a = arch()
-  a.units = [{ ...a.units[0], covers: ['AC1', 'D1'] }]; a.contracts = []; a.landings = [a.landings[0]]
+  a.units = [{ ...a.units[0], covers: ['AC1', 'D1'] }]; a.contracts = []
   assert.ok(has(a, '0 件'))
   a.alternatives = { chosen: '', options: [], lost_on: [], rejected_reason: '' }
   assert.deepEqual(problems(a), [])
@@ -144,7 +144,7 @@ test('設計書: 方式の対案の節に 2 案・選んだ案・却下の理由
   assert.match(md, /\| A \| 選んだ \|/)
   assert.match(md, /\| B \| 却下 \|/)
   assert.match(md, /却下の理由（負けた基準: caller_knows）/)
-  const one = arch(); one.units = [{ ...one.units[0], covers: ['AC1', 'D1'] }]; one.contracts = []; one.landings = [one.landings[0]]
+  const one = arch(); one.units = [{ ...one.units[0], covers: ['AC1', 'D1'] }]; one.contracts = []
   one.boundaries.test = '' // JS/TS の単位が 1 つなら照らすものが無い
   one.alternatives = { chosen: '', options: [], lost_on: [], rejected_reason: '' }
   assert.match(renderDesign(ledgerWith(one).L)['_architecture.md'], /なし（単位が 1 つ以下/)

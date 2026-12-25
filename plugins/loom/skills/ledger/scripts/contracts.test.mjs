@@ -34,7 +34,7 @@ function mutate(obj, keys, value) {
 }
 
 // 登録簿（api.md「登録する種類」）: 持ち主・file・種類。
-const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS', issue: 'ISSUE_STATUS' }
+const STATUS_OWNERS = { loom: 'LOOM_STATUS', goal: 'GOAL_STATUS', design: 'DESIGN_STATUS', test: 'TEST_STATUS', implement: 'IMPLEMENT_STATUS', verify: 'VERIFY_STATUS', probe: 'PROBE_STATUS', retro: 'RETRO_STATUS', locate: 'LOCATE_STATUS' }
 const statusFor = (owner) => {
   if (owner === 'loom') return validStatus({ mode: 'create', cycle_limit: 2, skills: [{ name: 'goal', status_path: 'out/goal/status.json', stop: 'complete' }], unverified: [], notes: [] })
   if (owner === 'audit') return validAuditStatus()
@@ -621,8 +621,10 @@ for (const [what, keys, value] of [
   ['reason の欠け', ['boundaries', 'reason'], undefined],
   ['removes の欠け', ['boundaries', 'removes'], undefined],
   ['removes の行の to の欠け', ['boundaries', 'removes'], [{ from: 'src/a.mjs' }]],
+  ['知らない欄 landings', ['landings'], [{ id: 'L1', purpose: '全部を入れる', depends_on: [], units: ['U1', 'U2'] }]],
+  ['知らない欄 landings_version', ['landings_version'], 'lv1'],
 ]) {
-  test(`#261 ledger: 設計の契約のスキーマに合わない（${what}）と writeContract も readContract も拒む`, (t) => {
+  test(`ledger: 設計の契約のスキーマに合わない（${what}）と writeContract も readContract も拒む`, (t) => {
     const { state, as } = setup(t)
     const W = as('design')
     const good = attachDesign(W)
@@ -649,24 +651,6 @@ test('#261 ledger: implement の status の boundary_test は null か { path, h
     handWrite(state, 'implement', 'status.json', bad)
     assert.throws(() => readContract(state, KIND.IMPLEMENT_STATUS), isLE, keys.join('.'))
   }
-})
-
-// issue の契約（S12 の 3。issue の references/design.md「契約ファイル」）: 鍵・目印・指紋の形を外れたものを拒む。
-test('ISSUE・ISSUE_DRAFT のスキーマは鍵・目印・指紋・repo の形を照らす', async () => {
-  const { check, ISSUE_SCHEMA, ISSUE_DRAFT_SCHEMA } = await import('./contracts.mjs')
-  const issue = {
-    schema: 1, repo: 'o/r', marker: '0123456789ab', goal_version: 'g1', design_version: 'd1', landings_version: 'l1', approved: '0123456789abcdef',
-    issues: [{ key: 'parent', number: 1, id: 10, body_hash: '0123456789abcdef', linked: false, ordered: false, state: 'open' },
-      { key: 'phase:P1', number: 2, id: 11, body_hash: null, linked: true, ordered: true, state: 'closed' }],
-  }
-  assert.deepEqual(check(ISSUE_SCHEMA, issue), [])
-  for (const [k, v] of [['repo', 'no-slash'], ['marker', 'XYZ'], ['approved', 'short']]) {
-    assert.ok(check(ISSUE_SCHEMA, { ...issue, [k]: v }).length, k)
-  }
-  assert.ok(check(ISSUE_SCHEMA, { ...issue, issues: [{ ...issue.issues[0], key: 'U1' }] }).length, '鍵の形')
-  const draft = { schema: 1, hash: '0123456789abcdef', goal_version: 'g1', design_version: 'd1', landings_version: 'l1', items: [{ key: 'parent', title: 't', body: 'b', op: 'create', number: null, link: false, reorder: false }] }
-  assert.deepEqual(check(ISSUE_DRAFT_SCHEMA, draft), [])
-  assert.ok(check(ISSUE_DRAFT_SCHEMA, { ...draft, items: [{ ...draft.items[0], op: 'close' }] }).length, '閉じる操作は無い')
 })
 
 test('audit の status の指摘は任意の principles（{ principle, changed } の列）を持て、対の欠け・余りと空の文字列は拒む', (t) => {
