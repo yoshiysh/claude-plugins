@@ -19,6 +19,7 @@ import {
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { putAfter } from './helpers/loom-run.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 import { setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 
@@ -119,11 +120,12 @@ function initPlaybookWithGoal(t, { playbook = 'create', criteria = [], extraInit
 }
 
 // 1 つの手を実行・確定させる helper（verify / audit の staged findings 書き込みも含む）。
-const viaLoom = (h) => LOOM_CHECKS.includes(h.check) || (h.stage === 'impl' && h.check === 'impl_tests')
+const viaLoom = (h) => LOOM_CHECKS.includes(h.check)
 
 function completeHand(s, h, { findings = [], targetFiles = null } = {}) {
   if (h.hand === 2 || h.hand === 4) {
     if (!viaLoom(h)) {
+      putAfter(s.state, h, s.repo, [s.implFile, s.testFile])
       const owner = h.method === 'llm' ? 'audit' : 'verify'
       writeStageFindings(s.state, owner, h.stage, {
         schema: 1,
@@ -288,7 +290,7 @@ test('完了条件 #1 & 縦通し fixture: 正本 create playbook で spec あ�
     'impl:h2:llm:audit',
     'impl:h3:generate',
     'impl:h4:machine:impl_ownership',
-    'impl:h4:machine:impl_tests',
+    'impl:h4:machine:full',
     'impl:h4:llm:audit',
     'impl:h4:machine:repro',
     'impl:h4:machine:goal_coverage',
@@ -362,7 +364,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     { seq: 3, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand2:llm:audit#1', versions: v },
     { seq: 4, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand3:generate#1', versions: v },
     { seq: 5, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_ownership#1', versions: v },
-    { seq: 6, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:impl_tests#1', versions: v },
+    { seq: 6, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:full#1', versions: v },
     { seq: 7, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:llm:audit#1', versions: v },
     // 手 4 の LLM の後の再現の手（P2c）
     { seq: 8, kind: 'settle', stage: 'impl', round: 1, subject: 'e1:hand4:machine:repro#1', versions: v },
@@ -376,7 +378,7 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
     empty(2, 'design_trace', 'machine'),
     empty(2, 'llm', 'llm'),
     empty(4, 'impl_ownership', 'machine'),
-    empty(4, 'impl_tests', 'machine'),
+    empty(4, 'full', 'machine'),
     empty(4, 'repro', 'machine'),
     empty(4, 'goal_coverage', 'machine'),
     {
@@ -390,37 +392,6 @@ test('完了条件 #2(c): 実装後にテストが落ちたときの層規則 �
   assert.equal(d.outcome, 'reorder')
   assert.equal(d.from, 'test')
   assert.deepEqual(d.cause, ['impl/findings-1-1-1-4-llm#F3'])
-})
-
-// ---------------- 完了条件 #2(c) CLI 経路: impl の full 失敗は層 impl に固定される ----------------
-
-function driveToImplHand4Full(s) {
-  assert.equal(run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
-  for (let i = 0; i < 40; i++) {
-    const n = run(['next', '--state', s.state]).output
-    if (n.stage === 'impl' && n.hand === 4 && n.check === 'impl_tests') return n
-    const tf = n.hand === 1 ? [s.designFile] : (n.hand === 3 ? [n.stage === 'test' ? s.testFile : s.implFile] : null)
-    completeHand(s, n, { targetFiles: tf })
-  }
-  throw new Error('impl の full に到達しない')
-}
-
-test('完了条件 #2(c) CLI: record-hand が impl の full の指摘を旧層・test 層で渡されても impl/block に固定し、next が手 1 に戻す', (t) => {
-  const s = initPlaybookWithGoal(t)
-  const h = driveToImplHand4Full(s)
-  completeHand(s, h, {
-    findings: [{ id: 'F1', layer: 'test', severity: 'low', claim: 'add のテストが落ちた', path: null, quote: '' }],
-  })
-  const rec = readFindings(s.state).filter((r) => r.stage === 'impl' && r.data.check === 'impl_tests')
-  assert.equal(rec.length, 1)
-  assert.equal(rec[0].data.findings[0].layer, 'impl')
-  assert.equal(rec[0].data.findings[0].severity, 'block')
-  const n = run(['next', '--state', s.state]).output
-  assert.equal(n.action, 'hand')
-  assert.equal(n.stage, 'impl')
-  assert.equal(n.hand, 1)
-  assert.equal(n.round, 2)
-  assert.ok(n.open_findings.some((f) => f.layer === 'impl'))
 })
 
 // ---------------- 完了条件 #3: 2 周目で返す（heavy なら failed、軽い指摘だけなら開示して合格） ----------------

@@ -47,6 +47,12 @@ export const CAUSE_ADVICE = Object.freeze({
     risk: '実装の指摘を解消しないまま終えると目標や設計との食い違いが残る',
     answer_with: 'implement の CLI で実装を修正した後に CLI next を流す（audit(impl) が再検査される）',
   },
+  code_without_test: {
+    recommendation: 'テストの段を外さずに todo を展開し直す',
+    impact: 'テストを外した run の設計にコードの単位があるため、実装へ進まない',
+    risk: 'テストの無いまま進めると、コードの振る舞いを確かめずに完了する',
+    answer_with: 'CLI record-hand --state <stateDir> --cancel で run を終え、--skip test を付けずに CLI expand-todo --state <stateDir> で新しい run を開く',
+  },
   board_inconsistent: {
     recommendation: '黒板の todo と指摘の記録の不整合を解消してから CLI next を流す',
     impact: '黒板の整合が回復するまで次の手に進まない',
@@ -283,6 +289,18 @@ function followupLines(followups) {
   return lines
 }
 
+// 段の full の記録（VERIFY_AFTER）の開示: 今の入りの最後の周の、生き残った変異と確かめていないもの。判断不能の測定は completionLines が出す。
+function afterLines(snap) {
+  const latest = new Map()
+  for (const { stage, data } of arr(snap.after)) {
+    if (stageEntry(snap.todo, stage) === data.entry && !(latest.get(stage)?.round >= data.round)) latest.set(stage, data)
+  }
+  return [...latest.values()].flatMap(({ mutants, unseen }) => [
+    ...mutants.filter((m) => m.verdict === 'survived').map((m) => `変異が生き残った [単位 ${m.unit}・${m.path}]: ${m.why}（テストがこの変更を見つけない）`),
+    ...unseen.map((u) => `検証で確かめていない: ${u.why}`),
+  ])
+}
+
 // 直さずに確かめた結果（playbook review の complete だけ。references/design.md「報告の形」）。層の付いた指摘と未実証の指摘は欄を分ける。
 function reviewResult(repo, contract, records, followups, unfinished) {
   const rel = (p) => (p !== null && path.isAbsolute(p) ? path.relative(repo, p) : p)
@@ -381,6 +399,7 @@ export function buildReport(L, snap, d) {
     ...conditionalLines,
     ...judgmentLines,
     ...completionLines(snap),
+    ...afterLines(snap),
     ...skippedLines,
     ...lightLines,
     ...(review ? [] : followups),

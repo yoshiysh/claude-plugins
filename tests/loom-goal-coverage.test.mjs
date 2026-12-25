@@ -16,6 +16,7 @@ const GAP = { verdict: 'gap', confirm: 'agree', reason: 'G1 を満たす所が�
 const cites = [{ source: 'request', quote: '機能 A を実装' }]
 const NONE = { id: 'AC1', text: '読みやすい', cites, kind: 'none' }
 const NUMERIC = { id: 'AC2', text: '応答が 10 ms 以下', cites, kind: 'numeric', fail: { op: '>', value: 10, unit: 'ms', cites } }
+const MEASURE = [{ criterion: 'AC2', argv: ['node', 'bench.mjs'] }]
 
 const ok = (r) => { assert.equal(r.code, 0, JSON.stringify(r)); return r.output }
 const next = (s) => ok(run(['next', '--state', s.state]))
@@ -166,7 +167,7 @@ for (const [name, broken] of [
   ...Object.entries(REJECTED).map(([k, v]) => [`gap の指摘の${k}`, v]),
 ]) {
   test(`undetermined（${name}）は手を確定せず insufficient_evidence で止まり、記録を直せば進む`, (t) => {
-    const s = setup(t, { criteria: [NUMERIC] })
+    const s = setup(t, { criteria: [NUMERIC], measure: MEASURE })
     const h = toCoverage(s)
     const rounds = () => readSelfRun(s.state, 'loom').run.rows.filter((r) => ['settle', 'rework'].includes(r.kind)).length
     const before = rounds()
@@ -201,7 +202,7 @@ test('gap かつ agree は、反証されていない指摘が 1 つでも残れ
 })
 
 test('unmet と undetermined が混ざれば、unmet の指摘だけで確定して続ける', (t) => {
-  const s = setup(t, { criteria: [NUMERIC] })
+  const s = setup(t, { criteria: [NUMERIC], measure: MEASURE })
   ok(record(s, toCoverage(s, { goal: { impl: { rows: { G1: { confirm: 'disagree' }, AC2: GAP } } } })))
   assert.deepEqual(coverageRecords(s)[0].data.findings.map((f) => f.quote), [NUMERIC.text])
   assert.equal(next(s).round, 2)
@@ -209,7 +210,7 @@ test('unmet と undetermined が混ざれば、unmet の指摘だけで確定し
 
 test('numeric・none の unverifiable と undecided は unverified として開示して complete し、合格した測定の無い numeric は met でも unverified と開示する', (t) => {
   for (const row of [{ confirm: 'unverifiable' }, UNDECIDED]) {
-    const s = setup(t, { criteria: [NONE, NUMERIC] })
+    const s = setup(t, { criteria: [NONE, NUMERIC], measure: MEASURE })
     ok(record(s, toCoverage(s, { goal: { impl: { rows: { AC1: row, AC2: row } } } })))
     const end = next(s)
     assert.equal(end.stop, 'complete', JSON.stringify(end))
@@ -218,7 +219,7 @@ test('numeric・none の unverifiable と undecided は unverified として開�
   }
   const after = (over) => ({ criterion: 'AC2', phase: 'after', key: 'k1', verdict: 'improved', threshold: 'met', reasons: [], unit: 'ms', base: null, after: null, review: { verdict: 'sound', limiter: 'cpu', checks: { both_sides_tuned: true, within_limits: true, reproducible: true, matters: true }, summary: 's' }, ...over })
   for (const [row, state, said] of [[null, 'unverified', /記録が無い/], [after({ threshold: 'failed' }), 'unverified', /閾値を満たさない/], [after({ verdict: 'inconclusive' }), 'unverified', /判断不能/], [after({}), 'met', null]]) {
-    const s = setup(t, { criteria: [NUMERIC] })
+    const s = setup(t, { criteria: [NUMERIC], measure: MEASURE })
     ok(record(s, toCoverage(s)))
     if (row) putVerifyNumeric(s, row)
     const end = next(s)

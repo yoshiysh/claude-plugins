@@ -1,9 +1,9 @@
 // create の playbook（既定は prd・spec を外す）の run を loom-cli の main で始め、next の手を指摘 0 件か渡した指摘で確定させる共通の補助。
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { LOOM_CHECKS, findingsFile } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
+import { LOOM_CHECKS, NUMERIC_MIN_RUNS, findingsFile, hashFiles } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main } from '../../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { beforeDraftGenerate } from './draft-finished.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './goal-inputs.mjs'
@@ -18,8 +18,8 @@ export const OBS = (at, text = '確かめた') => [{ kind: 'observation', at, te
 export const expandTodo = (s, skips = ['prd', 'spec']) => run(['expand-todo', '--state', s.state, ...skips.flatMap((x) => ['--skip', `${x}:既存の仕様を使う`])])
 
 // expand: false なら todo を展開する前（goal は確定済み）で返す。
-// request・parts は依頼文とその分類、criteria は goal の基準。
-export function setup(t, { expand = true, playbook = 'create', skips, request = '機能 A を実装する。\n', parts, criteria = [] } = {}) {
+// request・parts は依頼文とその分類、criteria は goal の基準、measure は数値の基準の測定の定義。
+export function setup(t, { expand = true, playbook = 'create', skips, request = '機能 A を実装する。\n', parts, criteria = [], measure = null } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-run-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = path.join(dir, 'state')
@@ -38,9 +38,11 @@ export function setup(t, { expand = true, playbook = 'create', skips, request = 
   writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(add(1, 2), 3)\n')
   writeFileSync(s.implFile, 'export const add = (a, b) => a + b\n')
   writeFileSync(s.designFile, '# Design\nU1 implements SPEC-1\n')
+  if (measure) writeFileSync(path.join(docs, 'measure.json'), JSON.stringify(measure))
   const init = run([
     'init', '--state', state, '--playbook', playbook, '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request, parts),
     '--layer-files', JSON.stringify({ prd: [s.prd], spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
+    ...(measure ? ['--measure', path.join(docs, 'measure.json')] : []),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
   const goal = {
@@ -70,10 +72,25 @@ export const handArgs = (s, h) => [
   '--hand', String(h.hand), '--subkind', h.subkind, ...(h.check ? ['--check', h.check] : []), ...(h.method ? ['--method', h.method] : []),
 ]
 
+// 手 h が `impl` の手 4 の `full` のとき、verify が書く照らしたものの記録（VERIFY_AFTER）を、next が載せた定義と今の repo の指紋で置く。
+export function putAfter(state, h, repo, files) {
+  if (h.check !== 'full') return
+  const { checks, test, measure } = h.verify
+  const at = { run: h.todo_run, entry: h.entry, round: h.round }
+  const hashes = hashFiles(files)
+  const dir = path.join(state, 'out', 'verify', 'stages', h.stage)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, `after-${at.run}-${at.entry}-${at.round}.json`), JSON.stringify({
+    schema: 1, ...at, impl_key: 'k1', files: files.map((f) => ({ path: path.relative(repo, f), hash: hashes[f] })),
+    checks, test, measure: measure ? JSON.parse(readFileSync(measure, 'utf8')).map(({ criterion, argv, runs = NUMERIC_MIN_RUNS }) => ({ criterion, argv, runs })) : [],
+    mutants: [], inconclusive: [], unseen: [],
+  }, null, 1))
+}
+
 // goal は LLM の記録の goal の行の差し替え（goalRows の引数）。
 export function completeHand(s, h, { findings = [], goal } = {}) {
   beforeDraftGenerate(s.state, h, s.dir)
-  const viaLoom = LOOM_CHECKS.includes(h.check) || (h.stage === 'impl' && h.check === 'impl_tests')
+  const viaLoom = LOOM_CHECKS.includes(h.check)
   const review = h.hand === 2 || h.hand === 4
   if (review && !viaLoom) {
     const d = path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage)
@@ -81,6 +98,7 @@ export function completeHand(s, h, { findings = [], goal } = {}) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings, ...goalRows(s.state, h, goal) }
     writeFileSync(path.join(d, findingsFile(doc)), JSON.stringify(doc, null, 1))
   }
+  putAfter(s.state, h, s.repo, [s.implFile, s.testFile])
   if (isComputed(h.check)) noFindingsFor(h.check, findings)
   const ff = review && viaLoom && !isComputed(h.check) ? ['--findings-file', (() => {
     const p = path.join(s.dir, `f-${h.stage}-${h.round}-${h.hand}-${h.check}.json`)

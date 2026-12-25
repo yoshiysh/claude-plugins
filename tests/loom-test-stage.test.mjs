@@ -2,63 +2,13 @@
 // 代置するのは、始める前の goal の契約、audit の記録、loom の機械検査に渡す指摘 0 件、役が書くファイル・提出だけ。`before` の記録・テストの契約・design と implement の契約は CLI が書く。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import {
-  ADD, BODY, CASE, CASE_ID, IMPLS, TEST_ARGV, implCli, initDesign, initImplement, inRepo, next, numbers, ok, passBefore, passRepro, putAudit, readJson, record, runDesign, runImplement,
-  start, submitTestDesign, targets, testBody, testCli, testDesignPath, testUnit, writeTests,
+  ADD, BODY, CASE, CASE_ID, IMPLS, TEST_FILE, implCli, implHand, inRepo, next, numbers, ok, putAudit, readJson, record, runDesign, runImplement,
+  start, submitTestDesign, targets, testBody, testDesignPath, testHand, testUnit, writeTests,
 } from './helpers/loom-test-stage.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { caseOf, contractCaseId } from './helpers/test-design.mjs'
-
-const TEST_FILE = 'src/app.test.mjs'
-// 検査の手のうち、どちらの段でも同じもの（audit の記録・再現・loom が指摘を受ける機械検査）。
-async function reviewHand(s, h, { awaiting = [], repro = [] }) {
-  if (h.method === 'llm') putAudit(s, h.stage, { ...numbers(h), hand: h.hand, goalRows: goalRows(s.state, h) }, h.hand === 4 ? awaiting : [])
-  if (h.check === 'repro') await passRepro(s, h.stage, numbers(h), h.repro_key, repro)
-  const loomChecks = ['test_ownership', 'design_spec', 'impl_ownership', 'impl_tests']
-  record(s, h, loomChecks.includes(h.check) ? ['--findings-file', s.none] : [])
-}
-// `test` の段の 1 つの手。before の記録は befores に積む。
-async function testHand(s, h, { body, befores, writer = [], ...rest }) {
-  if (h.hand === 1) {
-    if (h.round === 1) {
-      ok(submitTestDesign(s, [testUnit()]))
-      ok(testCli('init', '--state', s.state, '--repo', s.repo, '--design-from', 'test'))
-    } else ok(testCli('rework', '--state', s.state, '--unit', 'U9', '--cause', '実装の前に通った'))
-    return record(s, h, targets([testDesignPath(s)]))
-  }
-  if (h.hand === 3) {
-    await writeTests(s, { [TEST_FILE]: body }, { seen: writer })
-    return record(s, h, [...targets([inRepo(s, TEST_FILE)]), '--layer-files', JSON.stringify({ test: [inRepo(s, TEST_FILE)] })])
-  }
-  if (h.check === 'before') { befores.push(await passBefore(s, numbers(h))); return record(s, h) }
-  return reviewHand(s, h, rest)
-}
-async function implHand(s, h, { architect, ...rest }) {
-  if (h.hand === 1) {
-    initDesign(s)
-    const d = await runDesign(s, [{}])
-    assert.equal(d.stop && d.stop.stop, 'complete', JSON.stringify(d.stop))
-    architect.push(...d.inputs)
-    return record(s, h, targets([path.join(s.state, 'out/design/design.json')]))
-  }
-  if (h.hand === 3) {
-    ok(initImplement(s))
-    const r = await runImplement(s)
-    assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop))
-    return record(s, h, targets(Object.keys(IMPLS).map((f) => inRepo(s, f))))
-  }
-  // 指摘 0 件を渡す前に、固定した argv が実装の後の repo で本当に通ることを確かめる。
-  // 入れ子の node --test は、外の node --test の NODE_TEST_CONTEXT を継ぐと何も流さず 0 で終わる。
-  if (h.check === 'impl_tests') {
-    const { NODE_TEST_CONTEXT: _c, ...env } = process.env
-    const r = spawnSync(TEST_ARGV[0], TEST_ARGV.slice(1), { cwd: s.repo, env, encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stdout)
-    assert.ok(r.stdout.includes(CASE_ID), r.stdout)
-  }
-  return reviewHand(s, h, rest)
-}
 
 test('通し: テスト 1 ファイル・実装 2 単位が test の手 1 から impl の手 4 まで進み、両方の段の再現がその段の設計を読み、run が complete になる', async (t) => {
   const s = start(t)
@@ -80,7 +30,7 @@ test('通し: テスト 1 ファイル・実装 2 単位が test の手 1 から
   // 検査の手の列は今の main に test の design_trace だけが増え、LLM の手は各段の手 2・手 4 に 1 つずつ。P2b の観点は全てその 1 回に載る。
   assert.deepEqual(hands, [
     'test:1:1:-', 'test:1:2:test_design', 'test:1:2:design_trace', 'test:1:2:llm', 'test:1:3:-', 'test:1:4:test_ownership', 'test:1:4:before', 'test:1:4:llm', 'test:1:4:repro',
-    'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:impl_tests', 'impl:1:4:llm', 'impl:1:4:repro', 'impl:1:4:goal_coverage',
+    'impl:1:1:-', 'impl:1:2:design_spec', 'impl:1:2:design_trace', 'impl:1:2:llm', 'impl:1:3:-', 'impl:1:4:impl_ownership', 'impl:1:4:full', 'impl:1:4:llm', 'impl:1:4:repro', 'impl:1:4:goal_coverage',
   ])
   assert.deepEqual(Object.fromEntries(Object.entries(bundles).map(([k, v]) => [k, [...v].sort()])), {
     'test:2': ['case-derivation', 'model-fit'], 'test:4': ['test-oracle'], 'impl:2': ['boundary-fit', 'model-fit'], 'impl:4': [],

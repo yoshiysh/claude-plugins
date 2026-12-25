@@ -109,12 +109,14 @@ export const STAGE_SPECS = Object.freeze({
     id: 'impl',
     artifact: STAGE_LAYERS.impl,
     basis: Object.freeze(['spec', 'test']),
+    // その層を作る段を外したら無くてよい照らす先（文書だけの依頼）。
+    optionalBasis: Object.freeze(['test']),
     designer: Object.freeze({ skill: 'design' }),
     generator: Object.freeze({ skill: 'implement' }),
     checks: Object.freeze({
       hand2: Object.freeze({ machine: Object.freeze(['design_spec', 'design_trace']), llm: 'audit', trace: Object.freeze({ contract: 'DESIGN', layer: 'design' }), lenses: Object.freeze([MODEL_FIT, BOUNDARY_FIT]) }),
       // 空の束を明示する（audit の reframe は --lenses を省くと前の手の観点を保つ。prd・spec の手 2 も同じ）。
-      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'impl_tests']), llm: 'audit', repro: true, lenses: Object.freeze([]) }),
+      hand4: Object.freeze({ machine: Object.freeze(['impl_ownership', 'full']), llm: 'audit', repro: true, lenses: Object.freeze([]) }),
     }),
     requiredForCriteria: Object.freeze(['repro', 'numeric', 'invariant']),
     verifyOnly: false,
@@ -123,6 +125,9 @@ export const STAGE_SPECS = Object.freeze({
 
 // 実装の前にだけ意味を持つ検査。実装の在る対象を確かめる check には入れない。
 export const PRE_GENERATION_CHECKS = Object.freeze(['before'])
+
+// 設計の契約が要る検査の代わりに、対象を確かめるだけの check（review）が流す検査。
+export const REVIEW_CHECKS = Object.freeze({ full: 'impl_tests' })
 
 // 検査ごとの、生成の手を持たない check で流すための前提（名前の判定は loom-cli.mjs の REVIEW_NEEDS）。前提が無い検査は [] と明示する。
 export const CHECK_NEEDS = Object.freeze({
@@ -181,6 +186,7 @@ export function validateStageSpecs(specs) {
     if (s.id !== id) p.push(`STAGE_SPECS.${id}.id が鍵と一致しない: ${s.id}`)
     if (!Array.isArray(s.basis)) p.push(`STAGE_SPECS.${id}.basis が配列でない`)
     else for (const b of s.basis) if (!LAYER_IDS.includes(b)) p.push(`STAGE_SPECS.${id}.basis に未知の層: ${b}`)
+    for (const b of s.optionalBasis ?? []) if (!s.basis?.includes(b)) p.push(`STAGE_SPECS.${id}.optionalBasis が basis に無い層を持つ: ${b}`)
     if (!Array.isArray(s.requiredForCriteria)) p.push(`STAGE_SPECS.${id}.requiredForCriteria が配列でない`)
     else for (const c of s.requiredForCriteria) if (!CRITERION_KIND_KEYS.has(c)) p.push(`STAGE_SPECS.${id}.requiredForCriteria に未知の基準の種類: ${c}`)
     if (!s.checks || typeof s.checks !== 'object') {

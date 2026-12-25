@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { KIND, numericAfterState, numericBaseState, readContract } from '../../ledger/scripts/api.mjs'
 import { cli, goalFixture, putFile, setup } from './test-harness.mjs'
@@ -17,8 +17,8 @@ console.log(JSON.stringify({ value: v, unit: cfg.unit ?? 'ms', errors: cfg.error
 const CRIT = [{ id: 'AC1', text: 'p95 が 200ms 以下', cites: [{ source: 'request', quote: 'app が値を返すこと' }], kind: 'numeric', fail: { op: '>', value: 200, unit: 'ms', cites: [{ source: 'request', quote: 'app が値を返すこと' }] } }]
 const cfg = (o) => JSON.stringify({ values: [100, 101, 99, 100, 102], ...o })
 
-function numericRun(t, { mode = 'full', base = cfg({}), measure = [{ criterion: 'AC1', argv: ['node', 'bench.mjs'], runs: 5 }], init = true } = {}) {
-  const s = setup(t, { goal: goalFixture({ criteria: CRIT }), repoFiles: { 'src/app.mjs': 'console.log("ok")\n', 'src/app.test.mjs': '// test\n', 'bench.mjs': BENCH, 'cfg.json': base }, init: false })
+function numericRun(t, { criteria = CRIT, mode = 'full', base = cfg({}), measure = [{ criterion: 'AC1', argv: ['node', 'bench.mjs'], runs: 5 }], init = true } = {}) {
+  const s = setup(t, { goal: goalFixture({ criteria }), repoFiles: { 'src/app.mjs': 'console.log("ok")\n', 'src/app.test.mjs': '// test\n', 'bench.mjs': BENCH, 'cfg.json': base }, init: false })
   const mf = path.join(s.d, 'measure.json')
   writeFileSync(mf, JSON.stringify(measure))
   s.initArgs = ['init', '--state', s.state, '--repo', s.repo, '--mode', mode, '--measure', mf]
@@ -208,4 +208,52 @@ test('numeric の基準が無い run では measure 段を返さず、numeric �
   assert.equal(r.stop.stop, 'complete')
   assert.deepEqual(status(s).numeric, [])
   assert.equal(r.steps.some((x) => x.step === 'measure'), false)
+})
+
+test('既にある台帳に測定の定義が無ければ、symptom の --measure で固定して基準側を測る。固定した後は違う定義を拒む', async (t) => {
+  const s = numericRun(t, { init: false })
+  assert.equal(cli('init', '--state', s.state, '--repo', s.repo, '--mode', 'symptom').code, 0)
+  const given = cli('symptom', '--state', s.state, '--measure', path.join(s.d, 'measure.json'))
+  assert.equal(given.code, 0, given.error)
+  const r = await s.drive({})
+  assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+  assert.equal(status(s).numeric.find((x) => x.phase === 'base').threshold, 'met')
+  writeFileSync(path.join(s.d, 'other.json'), JSON.stringify([{ criterion: 'AC1', argv: ['node', 'other.mjs'] }]))
+  assert.notEqual(cli('symptom', '--state', s.state, '--measure', path.join(s.d, 'other.json')).code, 0)
+})
+
+test('未回収の呼び出しが開いている間、symptom の --measure は未固定の定義も固定と違う定義も拒んで台帳を変えず、同じ定義と --measure なしの再開は通る。回収した後に渡し直せば固定される', async (t) => {
+  const cites = CRIT[0].cites
+  const repro = { id: 'AC2', text: 'app が落ちない', cites, kind: 'repro', symptom: { text: 'app が落ちる', cites } }
+  const s = numericRun(t, { criteria: [...CRIT, repro], init: false })
+  const measure = path.join(s.d, 'measure.json')
+  const other = path.join(s.d, 'other.json')
+  writeFileSync(other, JSON.stringify([{ criterion: 'AC1', argv: ['node', 'other.mjs'] }]))
+  const ledger = () => readFileSync(path.join(s.state, 'verify', 'ledger.json'), 'utf8')
+  const symptom = (...args) => cli('symptom', '--state', s.state, ...args)
+  const rejects = (file) => {
+    const before = ledger()
+    assert.notEqual(symptom('--measure', file).code, 0, '拒まずに受けた')
+    assert.equal(ledger(), before)
+  }
+  // 役の呼び出しを開いたまま回収しない。
+  const open = () => {
+    let n = cli('next', '--state', s.state)
+    if (n.step === 'measure') { cli('run-measure', '--state', s.state); n = cli('next', '--state', s.state) }
+    assert.ok(n.call_id, JSON.stringify(n))
+  }
+  const resumes = (...args) => { const r = symptom(...args); assert.equal(r.code, 0, r.error) }
+  const drains = async () => { const r = await s.drive({}); assert.equal(r.stop && r.stop.stop, 'complete', JSON.stringify(r.stop)) }
+
+  assert.equal(cli('init', '--state', s.state, '--repo', s.repo, '--mode', 'symptom').code, 0)
+  open()
+  rejects(measure)
+  resumes()
+  await drains()
+  resumes('--measure', measure)
+  open()
+  rejects(other)
+  resumes('--measure', measure)
+  await drains()
+  assert.equal(status(s).numeric.find((x) => x.phase === 'base').threshold, 'met')
 })

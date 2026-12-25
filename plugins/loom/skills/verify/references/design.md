@@ -343,6 +343,8 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 
 ### 流れ
 
+「実装の後」の並び・吟味の担当・止まり方は、この節（#329）のどこでも mode の run のもの。playbook の run は「[段の実装の後の実行](#段の実装の後の実行)」に従う。
+
 - **設計の前（update だけ。mode `symptom` の段を使う）**: goal に `numeric` の基準があれば、`measure` 段（scripts だけ。`run-measure`）が repo を `numeric/base`（`copyIn`、`.git` を除く）へ写し、各基準の `runs` 回を流して基準側として記録する。scripts の `baselineProblems`（`numeric.mjs`）が基準側だけで判断不能（上の表の `straddles` を除く理由）なら、役を起動せず `base` の行を `verdict: 'inconclusive'` で記録する。判断不能でなければ、再現キューに `numeric:<基準>` の項目（鍵は `n:<goal の版>`）を足し、**症状の段と同じ 1 体の実行役**が吟味する（増分は loom.md の表のとおり、両方の基準があっても 1 体。数値だけのときも 1 体）。吟味は `{ finding_id, verdict: 'sound'|'inconclusive', limiter, checks: { both_sides_tuned, within_limits, reproducible, matters }, summary }`。制限要因（`limiter`）を名指せない（空）か、`checks` に偽があれば、役は `inconclusive` で提出する（`sound` で出した提出は scripts が拒み、試行の上限で `needs_input` にする）。基準値の吟味が判断不能なら、再現できない症状（決定 5）と同じく loom が `needs_input` で利用者へ返す（`answer` か `dismiss` で受け入れて進める。進めた場合は報告の notes に残す）。
 - **実装の後（full）**: 並びは `after → checks → measure → e2e → mutants → repro`。`measure` 段は、`numeric` の基準ごとに `numeric/base`（あれば）と `numeric/after`（今の repo の写し）を**交互に**（基準側・変更後・基準側…）`runs` 回ずつ流す（時間の偏りを両側に均す）。create は基準側が無く、変更後だけを流す。結果は `impl_key` で古くなる。通しの実行役が `e2e` の提出に `numeric_reviews`（基準ごとに 1 件。形は設計の前の吟味と同じ）を足す。`numeric_reviews` の件数が測った基準と一致しなければ提出を拒む。
 - **loom**: 実装の後に `threshold` が `failed` か `verdict` が `regressed` なら出来事 `verify_failed` を残し、`blocked`（`numeric_failed`）で止まる。`inconclusive`（役の吟味の `inconclusive` を含む）は合格に数えず、`numeric_halt` で `needs_input`（`answer` か `dismiss`。`dismiss` した判断不能は報告の notes に「合格に数えていない」と残す）。基準側が `inconclusive` のまま進めた基準は比べの意味が無いので、実装の後も判断不能（理由 `base_inconclusive`）として扱い、また `numeric_halt` で問う（ledger の `numericAfterState`）。
@@ -418,8 +420,33 @@ loom の段 `test` の手 4 の `before`。流し方と判定は「[実装の前
   | ケース | `error` の行がある |
   | ケース | `before: fail` のケースに `pass` の行がある |
   | ケース | `before: pass` のケースに `fail` の行がある |
-- **拒む入口。** テストの設計から始めた黒板では、実装の設計を読む `before`・`full`（`init` の `--mode` も）を拒む。前者は実装前の写しを使わず、後者は playbook の手に無く、単位の変異と理由の判定がテストの設計に対応していないため。
+- **拒む入口。** テストの設計から始めた黒板では、実装の設計を読む `before`・`full`（`init` の `--mode` も）を拒む。前者は実装前の写しを使わず、後者は落ちた理由の判定がテストの設計に対応していないため。実装の後は `stage-full` で流す。
 - **限界。** 写しは repo 全体の容量を使う。落ちた理由がケースの意図したものかは決めない。無関係な例外、上の 4 つの文で始まらない読み込みの失敗、node の `before`・`beforeEach`・`afterEach` の失敗も `fail` と読み、手 4 の audit（観点 `test-oracle`）が見る。本文に `AssertionError` を含む読み込みの失敗も `fail` になる。テストが stdout に JUnit の形の文を直に書くと、結果を偽れる。`--test` の argv は後から変えられないので、JUnit XML を出さない argv で始めた黒板はやり直しになる。確かめた道具は node と pytest だけ。完了の後に同じ黒板で目標を足した run では、写しが前の実装より古いので、新しいテストが前の実装の欠けで落ちても期待した失敗に数える。テストが 0 件だと 0 以外で終わる道具では、既存のテストの無い repo で比べる元が落ち、記録できずに止まる。前の版の `tests` に在り、今は `test_uses` にだけ在るファイルは、写しの版でなく repo の版を重ねるので、実装がそのファイルを直していると、テストが実装の前に通ったと誤って指摘して止まることがある。
+
+## 段の実装の後の実行
+
+loom の段 `impl` の手 4 の `full`（`stage-full`。Issue #518）。`mode` は `full` のまま、台帳の `stage_hand` に手があることで段の `full` を見分ける。設計は実装の設計を読み、test の結果は `assignTests` で結ぶ。
+
+| 順 | 流すもの | 担当 | 落ちたとき |
+|---|---|---|---|
+| 1 | 固定・再現のファイル（`after`） | scripts | 指摘を書いて終わる |
+| 2 | `--check`、テストの argv（`T1`）、`boundary_test`（`B1`） | scripts | 同上（1 を確かめられない時も流す） |
+| 3 | 測定 | scripts | 未達・悪化なら指摘を書いて終わる |
+| 4 | 変異の案と測定の吟味（`power`） | 実行役 1 体 | — |
+| 5 | 変異 | scripts | 記録に残し、loom が開示する |
+
+- **通しの実行（`e2e`）は流さない。** 周ごとの起動を増やさないため。`power` は、変異を当てる単位も測定も無ければ起動しない。
+- **変異の案。** `e2e` と `power` のどちらの提出も台帳の `mutant_plan`（`{ key, mutants }`）に置き、変異の実行はこれだけを見る。`power` の担当が repo を変えたら、案と吟味を捨てる。
+- **定義。** 渡された `--check`・`--measure` が台帳と違えば置き換え、前の定義で得た結果を捨てる。固定済みの `--test` と違うときと、今の goal の版の基準値を違う測定の定義で測ってあるときは拒む。渡し忘れは verify には分からないので、loom が記録と自分の台帳を照らす。
+- **流し直し。** `stage-full` を呼ぶたびに、1〜3 のうち落ちた結果と確かめられなかった結果を捨てる。実装の外の原因を直した後に、同じ実装のまま確かめ直せるようにするため。通った結果は `impl_key` が同じ間は使い、判断不能の測定も残す。
+- **1 を確かめられない時。** 比べる元は、実装が既存のテストか `boundary_test` を壊しても落ちる。そこで 2 まで流し、落ちればその指摘を書く。2 が全て通れば、3 以降へ進まずに記録を拒む。
+- **記録（`write-findings --check full`）。** 1〜3 で落ちたものを層 `impl`・重さ `block` の指摘にし、流した定義・照らしたファイルの指紋・変異の結果・判断不能の測定・確かめていないものを `VERIFY_AFTER`（`after-<run>-<entry>-<round>.json`。形は ledger の [api.md](../../ledger/references/api.md)）に書く。今の実装の結果が無い、終了コードが無い、固定・再現のファイルを比べる元が読めない、数値の基準に測定の行が無い、テストのある単位にテストの argv が無い、のどれかなら何も書かずに拒む。
+- **限界。**
+  - 成果物を通しで動かして確かめない。手 4 の `repro` が動かすのは、audit が再現待ちで残した振る舞いの指摘だけで、指摘が無ければ何も動かさない。
+  - 変異の強さは実行役の案による。0 件の単位は「変異を当てていない」と開示する。
+  - `power` が試行の上限に達すると、問い `attempts:power` として利用者に返る。
+  - check と測定の argv は run の途中で変えられない。
+  - テストの argv が無いか、JUnit XML を出せないコードの依頼は、playbook では止まる。
 
 ## 問いの推奨（#379）
 

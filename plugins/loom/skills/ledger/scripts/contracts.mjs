@@ -710,6 +710,22 @@ export const VERIFY_BEFORE_SCHEMA = obj({
   round: INT1,
   rows: list(obj({ unit: text, id: CASE_ID, path: text, name: text, state: { type: 'string', enum: ['fail', 'error'] }, message: str })),
 })
+// 段の full が照らしたもの: 流した定義、ファイルの指紋、変異ごとの結果、判断不能の測定、確かめていないもの（verify の references/design.md「段の実装の後の実行」）。
+export const afterFile = ({ run, entry, round }) => `after-${run}-${entry}-${round}.json`
+export const VERIFY_AFTER_SCHEMA = obj({
+  schema: { type: 'int', enum: [1] },
+  run: INT1,
+  entry: INT1,
+  round: INT1,
+  impl_key: text,
+  files: list(obj({ path: text, hash: orNull(text) })),
+  checks: list(list(text)),
+  test: orNull(list(text)),
+  measure: list(obj({ criterion: text, argv: list(text), runs: INT1 })),
+  mutants: list(obj({ unit: text, path: text, find: text, replace: str, why: text, verdict: { type: 'string', enum: ['killed', 'survived', 'unattributed'] } })),
+  inconclusive: list(obj({ criterion: text, reasons: list(text) })),
+  unseen: list(obj({ what: text, why: text })),
+})
 
 // run ごとの todo の契約（同「todo の契約」）。1 つのファイルが 1 つの run の項目と並べ直しの記録を持つ。
 export const TODO_STATES = Object.freeze(['pending', 'in_progress', 'passed', 'skipped'])
@@ -984,6 +1000,7 @@ export const REGISTRY = Object.freeze([
   { kind: 'AUDIT_FOLLOWUPS', dir: 'audit', file: followupsName('llm'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
   { kind: 'VERIFY_FOLLOWUPS', dir: 'verify', file: followupsName('repro'), schema: FOLLOWUPS_SCHEMA, status: false, place: 'staged', nameOf: followupsFile },
   { kind: 'VERIFY_BEFORE', dir: 'verify', file: /^before-[1-9]\d*-[1-9]\d*-[1-9]\d*\.json$/, schema: VERIFY_BEFORE_SCHEMA, status: false, place: 'staged', nameOf: beforeFile },
+  { kind: 'VERIFY_AFTER', dir: 'verify', file: /^after-[1-9]\d*-[1-9]\d*-[1-9]\d*\.json$/, schema: VERIFY_AFTER_SCHEMA, status: false, place: 'staged', nameOf: afterFile },
   { kind: 'RUN_PARENT', dir: 'run', file: 'parent.json', schema: RUN_PARENT_SCHEMA, status: false, runlog: true },
   { kind: 'RUN_SELF', dir: 'run', file: new RegExp(`^self-${OWNER_RE.source.slice(1, -1)}\\.json$`), schema: RUN_SELF_SCHEMA, status: false, runlog: true, nameOf: (d) => `self-${d.owner}.json` },
 ].map((e) => Object.freeze(e)))

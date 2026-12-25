@@ -17,6 +17,7 @@ import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/tes
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { putAfter } from './helpers/loom-run.mjs'
 import { confirmProbe, probeStatus, recordProbe } from './helpers/probe-child.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
@@ -118,6 +119,7 @@ function settle(s, h, { findings = [], followups = null } = {}) {
   beforeDraftGenerate(s.state, h, s.dir)
   const items = shaped(s, h.method, findings)
   if (review && !viaLoom) {
+    putAfter(s.state, h, s.repo, [s.files.impl, s.files.test])
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items, ...goalRows(s.state, h) }
     const owner = h.method === 'llm' ? 'audit' : 'verify'
     putJson(path.join(s.state, 'out', owner, 'stages', h.stage), findingsFile(doc), doc)
@@ -214,7 +216,7 @@ test('#415 条件 1: impl の spec の層の指摘で、外した spec が戻っ
   assert.deepEqual(seen, [
     ...['h1:design', 'h2:machine:case_coverage', 'h2:llm:audit', 'h3:generate', 'h4:machine:case_coverage', 'h4:llm:audit'].map((k) => `spec:e2:r1:${k}`),
     ...['h1:design', 'h2:machine:test_design', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:test_ownership', 'h4:machine:before', 'h4:llm:audit', 'h4:machine:repro'].map((k) => `test:e2:r1:${k}`),
-    ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:impl_tests', 'h4:llm:audit', 'h4:machine:repro', 'h4:machine:goal_coverage'].map((k) => `impl:e2:r1:${k}`),
+    ...['h1:design', 'h2:machine:design_spec', 'h2:machine:design_trace', 'h2:llm:audit', 'h3:generate', 'h4:machine:impl_ownership', 'h4:machine:full', 'h4:llm:audit', 'h4:machine:repro', 'h4:machine:goal_coverage'].map((k) => `impl:e2:r1:${k}`),
   ])
   assert.deepEqual(statesOf(s), { prd: 'skipped', spec: 'passed', test: 'passed', impl: 'passed' })
 })

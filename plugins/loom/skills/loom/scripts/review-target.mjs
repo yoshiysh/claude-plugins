@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { LAYER_IDS, LAYER_STAGE, LedgerError } from '../../ledger/scripts/api.mjs'
-import { PRE_GENERATION_CHECKS } from './playbooks.mjs'
+import { PRE_GENERATION_CHECKS, REVIEW_CHECKS } from './playbooks.mjs'
 
 const uniq = (xs) => [...new Set(xs)]
 
@@ -180,7 +180,7 @@ export function deriveCheckSpec({ layers, stageSpecs, lacking }) {
     const stage = LAYER_STAGE[layer]
     const hand = layer === 'design' ? 2 : 4
     const { machine, llm, repro, docLenses, ...lists } = stageSpecs[stage].checks[`hand${hand}`]
-    for (const check of machine) if (!PRE_GENERATION_CHECKS.includes(check)) add(check, { stage, hand })
+    for (const check of machine) if (!PRE_GENERATION_CHECKS.includes(check)) add(REVIEW_CHECKS[check] ?? check, { stage, hand })
     if (repro) add('repro', { stage, hand })
     if (docLenses) extra.docLenses = true
     for (const [k, v] of Object.entries(lists)) if (Array.isArray(v)) extra[k] = [...(extra[k] || []), ...v]

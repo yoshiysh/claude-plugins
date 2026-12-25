@@ -14,6 +14,7 @@ import * as D from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as I from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
+import { putAfter } from './helpers/loom-run.mjs'
 import { isComputed } from './helpers/test-design.mjs'
 
 const SAFE_ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-child-halt-safe-')))
@@ -169,6 +170,7 @@ function recordHand(s, n) {
   return loom(s, 'record-hand', ...args)
 }
 function writeFindings(s, n) {
+  putAfter(s.state, n, s.repo, [])
   const doc = { schema: 1, run: n.todo_run, entry: n.entry, round: n.round, hand: n.hand, check: n.check, method: n.method, findings: [], ...goalRows(s.state, n) }
   put(s, `${n.method === 'llm' ? 'audit' : 'verify'}/stages/${n.stage}/${findingsFile(doc)}`, doc)
 }
