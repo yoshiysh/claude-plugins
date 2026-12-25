@@ -7,7 +7,6 @@ use crate::methods::selection_claims_proof;
 use crate::run_checks::{
     EvaluatedCheck, Models, PlannedCheck, evaluate_plan, parse_record, read_json_file,
 };
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -106,7 +105,8 @@ impl PlanRecords {
             .flat_map(|c| models.checked_properties(&c.item))
             .collect();
         let planned: Vec<PlannedCheck> = evaluated.into_iter().map(|c| c.item).collect();
-        let properties = properties_by_check(&plan["payload"], &planned);
+        let check_count = plan["payload"]["checks"].as_array().map_or(0, Vec::len);
+        let properties = properties_by_check(&planned, check_count);
         Ok(Some(Self {
             planned,
             properties,
@@ -279,28 +279,24 @@ fn recorded_verdict(
 
 /// 検査の id から、その検査が確かめる性質を引く。
 /// sanity と変異は値を持たないので、同じモデルの性質を確かめる `property` の検査の値を使う。
+/// `planned` の先頭 `check_count` 件が計画の `checks[]`。
 fn properties_by_check(
-    payload: &Value,
     planned: &[PlannedCheck],
+    check_count: usize,
 ) -> BTreeMap<String, BTreeSet<String>> {
-    let mut declared: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for c in payload["checks"].as_array().into_iter().flatten() {
-        let values = c["inventory_property_ids"].as_array().into_iter().flatten();
-        let values = values.filter_map(Value::as_str).map(String::from).collect();
-        declared.insert(c["id"].as_str().unwrap_or_default(), values);
-    }
-    let of = |check: &PlannedCheck| match declared.get(check.id.as_str()) {
-        Some(values) => values.clone(),
-        None => planned
+    let (checks, derived) = planned.split_at(check_count);
+    let own = |c: &PlannedCheck| c.inventory_property_ids.clone().unwrap_or_default();
+    let of_target = |check: &PlannedCheck| {
+        checks
             .iter()
             .filter(|p| p.kind == "property" && p.target_id.is_some())
             .filter(|p| p.target_id == check.target_id)
-            .filter_map(|p| declared.get(p.id.as_str()))
-            .flatten()
-            .cloned()
-            .collect(),
+            .flat_map(own)
+            .collect()
     };
-    planned.iter().map(|c| (c.id.clone(), of(c))).collect()
+    let checks = checks.iter().map(|c| (c.id.clone(), own(c)));
+    let derived = derived.iter().map(|c| (c.id.clone(), of_target(c)));
+    checks.chain(derived).collect()
 }
 
 /// `id` と、`depends_on` を逆に（間接も）辿って届く検査の id。

@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -165,6 +166,37 @@ test('#441 検査の取り違え（plan の model_id・記録の check_id/adapte
   assert.ok(has(isa, /adapter.*取り違え/), isa.problems.join('\n'))
   assert.ok(has(isa, /proved でない/), isa.problems.join('\n'))
 })
+
+// 計画と記録を、定理を証明する道具の検査の形（core.schema.json の ProofReport。sanity は持たない）へ揃えて書き換える。
+// end と verdict は成功のままなので、証明の内訳を見なければ拒めない。
+function asProof(e, adapter, result) {
+  const plan = path.join(e.st, 'out', 'plan.json')
+  editJson(plan, ({ payload: P }) => {
+    P.selection[0].chosen.tool = adapter
+    P.selection[0].chosen.formalism = { lean: 'lean4', isabelle: 'isabelle-hol' }[adapter]
+    for (const c of P.checks) c.adapter = adapter
+    P.sanity = []
+  })
+  editJson(path.join(e.st, e.r.propExec.path), ({ meta, payload: p }) => {
+    meta.input_digests.find((d) => d.path === 'out/plan.json').digest = `sha256:${createHash('sha256').update(readFileSync(plan)).digest('hex')}`
+    p.adapter = adapter
+    p.proof = result && { result, detail: '', session: null, theorem: 'goal', statement: 'goal : 1 = 1', target_digest: `sha256:${'0'.repeat(64)}`, tool_version: '4.36.0', receipt: "'Loom_Check_Target' does not depend on any axioms" }
+  })
+}
+for (const adapter of ['lean', 'isabelle']) {
+  test(`証明の内訳: ${adapter} の検査は proved の記録だけを通す`, (t) => {
+    const skip = tools(); if (skip) return t.skip(skip)
+    const e = make(t)
+    asProof(e, adapter, 'proved')
+    assert.deepEqual(e.check().problems, [])
+    for (const result of ['proof_omitted', 'axiom_added', 'proof_failed', 'no_evidence', null]) {
+      asProof(e, adapter, result)
+      const { problems } = e.check()
+      assert.equal(problems.length, 1, `${result}: ${problems.join('\n')}`)
+      assert.match(problems[0], new RegExp(`${e.r.propExec.check_id} の証明が proved でない（${result ?? '証明無し'}）`))
+    }
+  })
+}
 
 test('#441 未実行の検査と verified_scope.property_ids に無い性質は成功にしない', (t) => {
   const skip = tools(); if (skip) return t.skip(skip)

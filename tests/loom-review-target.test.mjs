@@ -172,6 +172,18 @@ test('条件 6: 段の data に検査と配列の欄を足すと、check の側�
   assert.deepEqual([...spec.checks.hand4.lenses].sort(), ['s1', 't1', 't2'])
 })
 
+test('#414 条件 7: check の手 4 の観点は対象の層を作る手の観点をつないだ束になり、観点の無い層だけなら空の束になる', async () => {
+  const { deriveCheckSpec } = await load()
+  for (const [layers, ids] of [[['test', 'design'], ['model-fit', 'test-oracle']], [['prd'], []], [['impl'], []]]) {
+    const { spec, checks, not_run: notRun } = deriveCheckSpec({ layers, stageSpecs: STAGE_SPECS, lacking: runAll })
+    const { lenses, machine, trace } = spec.checks.hand4
+    assert.deepEqual(lenses?.map((l) => l.id).sort(), ids, layers.join('・'))
+    assert.equal(trace, undefined)
+    assert.ok(![...machine, ...[...checks, ...notRun].map((c) => c.check)].includes('test_design'), 'テストの設計の照合は、テストを対象にした review に入らない')
+    assert.deepEqual(validateStageSpecs({ ...STAGE_SPECS, check: spec }), [])
+  }
+})
+
 test('条件 6: 導かれ得る全ての検査に前提の行があり、実装の前にだけ意味を持つ検査は段の表に在る', async () => {
   const { deriveCheckSpec } = await load()
   const { CHECK_NEEDS, PRE_GENERATION_CHECKS } = playbooks

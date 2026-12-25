@@ -6,9 +6,10 @@ use crate::adapter_isabelle::{ProofReport, ProofResult, ended};
 use crate::lemma::Lemma;
 use crate::obligations::Obligations;
 use crate::process::run_process;
-use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter};
+use crate::solver::{ExecutionOutcome, ExecutionSpec, MemoryLimitHit, SolverAdapter};
 use crate::verdict::{End, classify_check};
 use serde_json::json;
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -52,6 +53,8 @@ struct FollowUp<'a> {
     adapter: &'a dyn SolverAdapter,
     abort_flag: &'a Arc<AtomicBool>,
     started: Instant,
+    /// 最初にメモリの上限に当たった確かめの記録。
+    memory_limit_hit: RefCell<Option<MemoryLimitHit>>,
 }
 
 impl FollowUp<'_> {
@@ -79,6 +82,9 @@ impl FollowUp<'_> {
             job: None,
         };
         let out = run_process(self.executable, &spec, self.adapter, self.abort_flag);
+        if let Some(hit) = out.stats.memory_limit_hit {
+            self.memory_limit_hit.borrow_mut().get_or_insert(hit);
+        }
         let end = match out.not_started_reason {
             _ if out.end.started => out.end,
             Some("deadline") => End::stopped("時間", Some("依頼元"), false),
@@ -105,6 +111,7 @@ pub(crate) fn run(
         adapter,
         abort_flag,
         started: Instant::now(),
+        memory_limit_hit: RefCell::new(None),
     };
     let mut outcome = run_process(executable, spec, adapter, abort_flag);
     if !outcome.end.started {
@@ -114,7 +121,10 @@ pub(crate) fn run(
         ProofTarget::Obligations(o) => settle_obligations(&follow_up, o, &mut outcome),
         ProofTarget::Lemma(l) => settle_lemma(&follow_up, l, &mut outcome),
     };
-    // 上限と同じく、本体と続きの確かめの合計で測る
+    // 続きの確かめも検査の本体に数える（時間は合計、メモリの超過は最初の 1 件）
+    if outcome.stats.memory_limit_hit.is_none() {
+        outcome.stats.memory_limit_hit = follow_up.memory_limit_hit.take();
+    }
     outcome.stats.elapsed_ms = Some(follow_up.started.elapsed().as_millis() as u64);
     outcome.proof = Some(ProofReport {
         result,

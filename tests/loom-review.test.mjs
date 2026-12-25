@@ -4,14 +4,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, symlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
-import { KIND, LAYER_IDS, readContract, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
+import { KIND, LAYER_IDS, readContract, readFindings, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { LOOM_TODO_SCHEMA, REPORT_SCHEMA, check as schemaProblems } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { cli as auditCli, drive as driveAudit } from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import { designFixture } from '../plugins/loom/skills/verify/scripts/test-harness.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { completeHand } from './helpers/loom-run.mjs'
+import { runRefundFm } from './helpers/refund-fm.mjs'
+import { putTestDesign } from './helpers/test-design.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { passRepro } from './helpers/loom-test-stage.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 import { commitAll, fixtureRepo, git, put, runAudit, withPullRequests } from './helpers/loom-review.mjs'
@@ -305,6 +308,7 @@ function created(t) {
   ok(loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', path.join(s.repo, SOURCE_SPEC),
     ...layerArgs(s, Object.fromEntries(Object.entries(OLD).map(([k, v]) => [k, [v]])))))
   fixGoal(s)
+  putTestDesign(s.state)
   ok(loom(s, 'expand-todo', ...CREATE_SKIPS))
   return s
 }
@@ -478,7 +482,7 @@ test('条件 6: 前提がそろえば、同じ対象で流せなかった検査�
   put(s.state, 'out/design/design.json', designFixture(path.join(s.state, 'out/design/docs')))
   put(s.state, 'out/test/design.json', {
     schema: 1, goal_version: 'gv1', version: 'tv1', files: [], past_tests: [],
-    units: [{ id: 'U9', title: 'テスト', responsibility: '返金', tests: ['src/refund.test.mjs'], pins: [], repros: [], test_uses: [], covers: ['G1'], design_hash: 'h9', file: 'docs/U9.md' }],
+    units: [{ id: 'U9', title: 'テスト', responsibility: '返金', tests: ['src/refund.test.mjs'], pins: [], repros: [], test_uses: [], covers: ['G1'], partitions: [], cases: [], design_hash: 'h9', file: 'docs/U9.md' }],
   })
   const { review } = expand(s)
   assert.deepEqual([review.not_run, names(review.checks)], [[], EVERY_CHECK])
@@ -513,6 +517,82 @@ test('条件 6: 種類の決まった対象が 1 つも無ければ、expand-tod
   assert.notEqual(r.code, 0, `受けた: ${JSON.stringify(r)}`)
   assert.match(r.error, /notes\.txt/)
   assert.match(r.error, /--layer-files/)
+})
+
+// ---------------- 観点と証拠（Issue #414 の条件 7） ----------------
+
+const RF1 = '同じ返金要求に対して外部の返金は高々 1 回'
+const TEST_FILE = 'src/refund.test.mjs'
+const FM = 'design/fm/run-1'
+// 実装の設計とテストの設計に同じ id の単位（U1。design_hash と文書は違う）を持つ黒板と、実装の設計の対応表・本物の fm-run の証拠（repo の中）。
+function twoDesigns(t, { idempotent }) {
+  const s = board(t, { ...DOCS, [SPEC]: `# 仕様\n\n- RF-1 [不変条件] ${RF1}\n`, [TEST_FILE]: '// 返金のテスト\n' })
+  const design = designFixture(path.join(s.state, 'out/design/docs'))
+  put(s.state, 'out/design/design.json', design)
+  const { data: testDesign } = putTestDesign(s.state, { units: [{ doc: '# U1 のテスト\n' }] })
+  const [{ id, design_hash }] = design.units
+  assert.deepEqual([testDesign.units[0].id === id, testDesign.units[0].design_hash === design_hash], [true, false], '前段: 同じ id で版の違う単位')
+  const evidence = path.join(s.repo, FM)
+  const r = runRefundFm({ workspace: s.dir, stateDir: evidence, specRel: path.relative(s.dir, path.join(s.repo, SPEC)), unitRels: [path.relative(s.dir, path.join(s.state, 'out/design/docs/U1.md'))], quote: RF1, idempotent, runId: 'run-1' })
+  assert.equal(r.propExec.verdict, idempotent ? '成功' : '反例')
+  put(s.repo, TRACE, { schema: 'loom.design_trace/1', rows: [{ spec_id: 'RF-1', unit: id, property: 'p1', evidence: 'fm/run-1', design_hash }] })
+  return s
+}
+// 機械検査を確定させながら LLM の手まで進める。
+function toLlm(s) {
+  for (let i = 0; i < 12; i++) {
+    const h = ok(loom(s, 'next'))
+    assert.equal(h.action, 'hand', JSON.stringify(h))
+    if (h.method === 'llm') return h
+    completeHand(s, h)
+  }
+  assert.fail('LLM の手に届かない')
+}
+const traceFindings = (s) => readFindings(s.state).find((x) => x.stage === 'check' && x.data.check === 'design_trace').data.findings
+const bundle = (h) => JSON.parse(readFileSync(h.audit.lenses_file, 'utf8')).lenses
+
+test('#414 条件 7: review の design_trace は実装の設計を読み、観点の束は対象の層の観点、参照は対象と重ならない証拠だけになり、次の prd だけの review には残らない', async (t) => {
+  if (skipUnlessTools(t)) return
+  const s = twoDesigns(t, { idempotent: true })
+  // 証拠の 1 つを対象にもして、対象が参照に重ならないことを照らす。
+  const RESULT = `${FM}/out/result.json`
+  started(s, ...targetArgs(s, TEST_FILE, TRACE, RESULT), ...layerArgs(s, { spec: [SPEC], design: [TRACE, RESULT] }), '--no-exec')
+  assert.equal(names(s.expanded.review.checks).includes('design_trace'), true, JSON.stringify(s.expanded.review))
+  const h = toLlm(s)
+  assert.deepEqual(traceFindings(s), [])
+
+  assert.deepEqual(Object.keys(h.audit).sort(), ['context', 'context_files', 'lenses_file', 'phase', 'stage_hand', 'target'])
+  assert.equal(path.isAbsolute(h.audit.lenses_file), true)
+  assert.deepEqual(bundle(h).map((l) => l.id).sort(), ['model-fit', 'test-oracle'])
+  const under = (dir) => readdirSync(path.join(s.repo, FM, dir)).map((f) => `${FM}/${dir}/${f}`)
+  const evidence = [`${FM}/out/inventory.json`, `${FM}/out/mapping.json`, ...under('out/models'), ...under('q')]
+  assert.deepEqual(h.audit.context_files, abs(s, ...evidence).sort())
+  assert.equal(h.audit.target.includes(path.join(s.repo, RESULT)), true)
+  assert.deepEqual(h.audit.context_files.filter((f) => [...h.audit.target, ...h.audit.context].includes(f)), [])
+
+  // 証拠は契約に載らないので、変わっても run は止まらず、LLM の手の対象の版だけが変わる。
+  appendFileSync(path.join(s.repo, FM, 'q/san1.smt2'), '; 注\n')
+  const changed = toLlm(s)
+  assert.notEqual(changed.versions.target, h.versions.target)
+  assert.deepEqual({ ...changed.versions, target: null }, { ...h.versions, target: null })
+  assert.equal(changed.audit.stage_hand.frame, h.audit.stage_hand.frame)
+
+  const { stop } = await drive(s, (x) => completeHand(s, x))
+  assert.equal(stop.stop, 'complete', JSON.stringify(stop))
+  const { review } = expand(s, '--playbook', 'review', ...targetArgs(s, PRD))
+  assert.deepEqual(review.targets.map((x) => x.layer), ['prd'])
+  const next = toLlm(s)
+  assert.deepEqual([bundle(next), next.audit.context_files], [[], []])
+})
+
+test('#414 条件 7: review の対象の証拠が反例なら、層 design の指摘として返る', async (t) => {
+  if (skipUnlessTools(t)) return
+  const s = twoDesigns(t, { idempotent: false })
+  started(s, ...targetArgs(s, TEST_FILE, TRACE), ...layerArgs(s, { spec: [SPEC], design: [TRACE] }), '--no-exec')
+  toLlm(s)
+  const found = traceFindings(s)
+  assert.ok(found.length > 0 && found.every((f) => f.layer === 'design' && f.severity === 'block'), JSON.stringify(found))
+  assert.match(found.map((f) => f.claim).join('\n'), /反例がある/)
 })
 
 // ---------------- 条件 7: 実行障害 ----------------

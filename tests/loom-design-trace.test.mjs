@@ -5,14 +5,13 @@
 // RF-2（受付件数）は精緻化の印を持たない無関係な要求で、受け持つ U1 は証拠を要さず、差し戻しでも再生成されない。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { cli as designCli, defaultArch, defaultSpec, setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as loomCli from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { CORE_BIN } from './helpers/verification-core.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 
 const { TRACE_SCHEMA, designTraceFor, traceRequiredIds } = loomCli
@@ -25,15 +24,6 @@ const SPEC = [
   '- RF-3 返金の結果を利用者に表示する',
   '',
 ].join('\n')
-
-function z3Available() {
-  try { execFileSync('z3', ['-version'], { encoding: 'utf8' }); return true } catch { return false }
-}
-const skipUnlessTools = (t) => {
-  if (!existsSync(CORE_BIN)) { t.skip(`formal-method-core が無い: ${CORE_BIN}`); return true }
-  if (!z3Available()) { t.skip('z3 が PATH に無い'); return true }
-  return false
-}
 
 // U1 は受付の記録（RF-2）、U2 は外部の返金の呼び出しと再試行（RF-1）、U3 は U2 の結果の表示（U2 に依る）。
 function refundArch(inputs) {

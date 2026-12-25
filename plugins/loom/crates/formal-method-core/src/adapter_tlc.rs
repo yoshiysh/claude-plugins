@@ -8,20 +8,23 @@
 //! - 終了コード 12 かつ `2110`・`2107`（不変条件の違反）、13 かつ `2116`（時相の違反）・`2112`（action property の違反）: `反する`
 //! - 上の終了コードでも対応する message が無い、終了コード 0 でも `2193` が無い: `読めない出力`
 //! - 他の非 0 で error（class 1）の message がある（前提の偽 2104・行き止まり 2114・仕様の誤り 3002・設定の誤り 2229・例外 1000 ほか）: `判定以外のエラー`
-//! - 他の非 0 で error の message が無い: `異常終了`
+//! - 他の非 0 で error の message が無い: `異常終了`（heap を使い切った終了コード 3 を含む。`own_memory_limit_hit` が記録する）
 //!
 //! 行き止まり（`2114`）は宣言した性質の反例でないので違反として扱わない。cfg に `CHECK_DEADLOCK FALSE` を書く。
 //! TLC には状態数の上限の flag が無いので、上限は検査ごとの時間の上限（`enforces_tool_limit`）で掛ける。
 
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, ToolJob, Witness,
-    WitnessAssert,
+    ExecutionOutcome, ExecutionSpec, FirstLine, MEMORY_LIMIT_BYTES, MemoryLimitHit, PreparedTool,
+    SolverAdapter, ToolJob, Witness, WitnessAssert,
 };
 use crate::verdict::End;
 use serde_json::{Value, json};
 use std::path::Path;
 
 pub const TLC_ID: &str = "tlc";
+
+/// JVM の heap の上限。残りの 1/4 は heap の外の分に空ける。
+const HEAP_LIMIT_BYTES: u64 = MEMORY_LIMIT_BYTES / 4 * 3;
 
 pub struct TlcAdapter;
 
@@ -121,6 +124,41 @@ fn number_after(text: &str, marker: &str) -> Option<u64> {
     rest[..end].replace(',', "").parse().ok()
 }
 
+/// `marker` の直前の語の数を読む。途中経過の桁区切りは JVM のロケールに従う（`,`・`.`・U+202F など）ので、数字だけを拾う。
+fn number_before(text: &str, marker: &str) -> Option<u64> {
+    let head = &text[..text.find(marker)?];
+    let word = head.rsplit(|c: char| c.is_ascii_whitespace()).next()?;
+    let digits: String = word.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// TLC が最後に出した状態数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StateCounts {
+    pub(crate) generated: u64,
+    pub(crate) distinct: u64,
+    pub(crate) left: u64,
+    /// 状態の列挙を終えてからの時相の検査（2192）を始めた。
+    pub(crate) complete: bool,
+    /// 途中経過（2200）でなく、終わりの要約（2199）の値。
+    pub(crate) summarized: bool,
+}
+
+/// 最後の要約（2199）か途中経過（2200）の状態数。
+pub(crate) fn state_counts(stdout: &[u8]) -> Option<StateCounts> {
+    let msgs = parse_messages(stdout);
+    let last = msgs.iter().rfind(|m| matches!(m.code, 2199 | 2200))?;
+    Some(StateCounts {
+        generated: number_before(&last.body, " states generated")?,
+        distinct: number_before(&last.body, " distinct states found")?,
+        left: number_before(&last.body, " states left on queue")?,
+        complete: msgs
+            .iter()
+            .any(|m| m.code == 2192 && m.body.contains("complete state space")),
+        summarized: last.code == 2199,
+    })
+}
+
 impl SolverAdapter for TlcAdapter {
     fn id(&self) -> &'static str {
         TLC_ID
@@ -138,6 +176,8 @@ impl SolverAdapter for TlcAdapter {
         let wd = &job.work_dir;
         vec![
             "-XX:+UseParallelGC".to_string(),
+            format!("-Xmx{HEAP_LIMIT_BYTES}"),
+            "-XX:+ExitOnOutOfMemoryError".to_string(),
             format!("-Djava.io.tmpdir={}", wd.join("tmp").display()),
             "-cp".to_string(),
             job.jar.display().to_string(),
@@ -205,6 +245,22 @@ impl SolverAdapter for TlcAdapter {
         true
     }
 
+    /// `-XX:+ExitOnOutOfMemoryError` の JVM は、終了コード 3 とこの行で終わる。
+    fn own_memory_limit_hit(
+        &self,
+        stdout: &[u8],
+        exit_code: Option<i32>,
+    ) -> Option<MemoryLimitHit> {
+        let exhausted = exit_code == Some(3)
+            && String::from_utf8_lossy(stdout)
+                .lines()
+                .any(|l| l.starts_with("Terminating due to java.lang.OutOfMemoryError"));
+        exhausted.then_some(MemoryLimitHit {
+            detected_by: "道具",
+            limit_bytes: HEAP_LIMIT_BYTES,
+        })
+    }
+
     fn no_static_check_reason(&self, mutation_ids: &[&str]) -> Option<String> {
         let detection = if mutation_ids.is_empty() {
             "検出能力は未確認".to_string()
@@ -267,15 +323,14 @@ impl SolverAdapter for TlcAdapter {
 
     /// 状態数と深さ（2199・2194 の message）。
     fn extra_performance(&self, stdout: &[u8]) -> Option<Value> {
-        let msgs = parse_messages(stdout);
-        let summary = msgs.iter().find(|m| m.code == 2199)?;
-        let depth = msgs
+        let counts = state_counts(stdout).filter(|c| c.summarized)?;
+        let depth = parse_messages(stdout)
             .iter()
             .find(|m| m.code == 2194)
             .and_then(|m| number_after(&m.body, "is "));
         Some(json!({
-            "states_generated": number_after(&summary.body, ""),
-            "distinct_states": number_after(&summary.body, "generated, "),
+            "states_generated": counts.generated,
+            "distinct_states": counts.distinct,
             "depth": depth,
         }))
     }
@@ -395,6 +450,45 @@ mod tests {
     }
 
     #[test]
+    fn state_counts_are_read_from_the_last_progress_or_summary() {
+        let progress = "@!@!@STARTMSG 2200:0 @!@!@\nProgress(152) at 2026-12-24 23:03:32: 1,751,271 states generated (1,751,271 s/min), 595,374 distinct states found (595,374 ds/min), 11,617 states left on queue.\n@!@!@ENDMSG 2200 @!@!@\n";
+        // 書きかけの message は読まない
+        let cut = format!("{progress}@!@!@STARTMSG 2200:0 @!@!@\nProgress(153) at");
+        let want = StateCounts {
+            generated: 1_751_271,
+            distinct: 595_374,
+            left: 11_617,
+            complete: false,
+            summarized: false,
+        };
+        assert_eq!(state_counts(cut.as_bytes()), Some(want));
+        assert!(TlcAdapter.extra_performance(cut.as_bytes()).is_none());
+        let live = state_counts(fixture("live")).unwrap();
+        assert_eq!((live.generated, live.distinct, live.left), (4, 4, 0));
+        assert!(live.complete && live.summarized);
+        assert_eq!(state_counts(fixture("syn")), None);
+    }
+
+    #[test]
+    fn progress_counts_are_read_with_the_digit_separators_of_any_locale() {
+        let bodies = [
+            "Progress(138) at 2026-12-24 23:28:20: 1,311,583 states generated (20,397,869 s/min), 446,780 distinct states found (6,948,367 ds/min), 9,586 states left on queue.",
+            "Progress(138) at 2026-12-24 23:28:20: 1.311.583 states generated (20.397.869 s/min), 446.780 distinct states found (6.948.367 ds/min), 9.586 states left on queue.",
+            "Progress(138) at 2026-12-24 23:28:20: 1\u{202f}311\u{202f}583 states generated (20\u{202f}397\u{202f}869 s/min), 446\u{202f}780 distinct states found (6\u{202f}948\u{202f}367 ds/min), 9\u{202f}586 states left on queue.",
+        ];
+        for body in bodies {
+            let out = format!("@!@!@STARTMSG 2200:0 @!@!@\n{body}\n@!@!@ENDMSG 2200 @!@!@\n");
+            let c = state_counts(out.as_bytes()).unwrap();
+            let got = (c.generated, c.distinct, c.left);
+            assert_eq!(got, (1_311_583, 446_780, 9_586), "{body}");
+        }
+        assert_eq!(
+            number_before("no states generated", " states generated"),
+            None
+        );
+    }
+
+    #[test]
     fn the_command_line_uses_tool_mode_one_worker_and_a_work_directory_without_continue() {
         let spec = ExecutionSpec {
             execution_id: "c".into(),
@@ -424,6 +518,15 @@ mod tests {
         }
         let at = args.iter().position(|a| a == "-workers").unwrap();
         assert_eq!(args[at + 1], "1");
+        // JVM の引数はクラス名より前に置く。heap は上限 4 GiB の 3/4（単位の書き方は問わない）
+        let class = args.iter().position(|a| a == "tlc2.TLC").unwrap();
+        let jvm = &args[..class];
+        let heap = jvm.iter().find_map(|a| a.strip_prefix("-Xmx")).unwrap();
+        assert!(
+            ["3221225472", "3145728k", "3072m", "3g"].contains(&heap),
+            "{heap}"
+        );
+        assert!(jvm.iter().any(|a| a == "-XX:+ExitOnOutOfMemoryError"));
         // 最初の違反で止める（違反を全部出すと標準出力の上限に当たる）。行き止まりを違反にしない
         assert!(!args.iter().any(|a| a == "-continue"));
         assert!(!args.iter().any(|a| a == "-deadlock"));

@@ -3,14 +3,16 @@
 //! - 道具は絶対パス・空環境（`env_clear()`。要る変数は adapter の `envs_for`）・新しいプロセスグループ（`process_group(0)`）で起動する。
 //! - タイムアウトは `std::time::Instant` の絶対期限で監視し、終了・停止時はプロセスグループごと停止する。
 //! - 終わり方の決定は `scheduler::ExecutionStateMachine` に一本化する。
-//! - 常駐メモリと CPU 時間は `ps -o rss=,time=` で標本を取る（記録のためだけで、標本では止めない）。
+//! - 常駐メモリ（道具と全ての子孫の合計）と CPU 時間（道具だけ）は `ps` で標本を取り、メモリが上限を超えたら止める。
 
 use crate::adapter_z3::find_executable;
 use crate::scheduler::ExecutionStateMachine;
 use crate::solver::{
-    ExecutionOutcome, ExecutionSpec, MEMORY_SAMPLE_MS, ProcessStats, SolverAdapter,
+    ExecutionOutcome, ExecutionSpec, MEMORY_LIMIT_BYTES, MEMORY_SAMPLE_MS, MemoryLimitHit,
+    ProcessStats, SolverAdapter,
 };
 use crate::verdict::End;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -41,40 +43,55 @@ pub fn kill_group(pgid: u32) -> bool {
     }
 }
 
-/// `root` の子孫の pid。`ps` を読めなければ空。
-fn descendants(root: u32) -> Vec<u32> {
-    let listing = find_executable("ps", None).and_then(|ps| {
-        Command::new(ps)
-            .args(["-A", "-o", "pid=,ppid="])
-            .env_clear()
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-    });
-    let text = listing.map_or_else(String::new, |o| {
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    });
-    let pairs: Vec<(u32, u32)> = text
-        .lines()
-        .filter_map(|l| {
-            let mut it = l.split_whitespace().map(str::parse::<u32>);
-            Some((it.next()?.ok()?, it.next()?.ok()?))
-        })
-        .collect();
+/// 全プロセスの `columns` の一覧。`ps` を読めなければ `None`。
+fn ps_all(columns: &str) -> Option<String> {
+    let output = Command::new(find_executable("ps", None)?)
+        .args(["-A", "-o", columns])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `(pid, ppid)` の一覧から、`root` とその全ての子孫の pid を `root` を先頭にして返す。
+fn tree(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
     let mut found = vec![root];
     let mut at = 0;
     while at < found.len() {
         let parent = found[at];
-        for (pid, ppid) in &pairs {
+        for (pid, ppid) in pairs {
             if *ppid == parent && !found.contains(pid) {
                 found.push(*pid);
             }
         }
         at += 1;
     }
-    found.split_off(1)
+    found
+}
+
+/// 行の先頭の `pid ppid` と、残り。
+fn split_pid_ppid(line: &str) -> Option<(u32, u32, &str)> {
+    let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let (ppid, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    Some((pid.parse().ok()?, ppid.parse().ok()?, rest))
+}
+
+/// `root` の子孫の pid。`ps` を読めなければ空。
+fn descendants(root: u32) -> Vec<u32> {
+    let listing = ps_all("pid=,ppid=").unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = listing
+        .lines()
+        .filter_map(split_pid_ppid)
+        .map(|(pid, ppid, _)| (pid, ppid))
+        .collect();
+    tree(root, &pairs).split_off(1)
 }
 
 /// 実行中の道具を子孫ごと止める。Isabelle は証明のプロセスを別のグループで起こすので、
@@ -87,23 +104,20 @@ fn kill_tree(root: u32) {
     }
 }
 
-/// `ps -o rss=,time=` の 1 回の標本（`process.mjs` の `sample` 相当）。読めなければ `None`。
-pub fn sample_ps(pid: u32) -> Option<(u64, u64)> {
-    let ps = find_executable("ps", None)?;
-    let output = Command::new(ps)
-        .args(["-o", "rss=,time=", "-p", &pid.to_string()])
-        .env_clear()
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+/// `ps -A -o pid=,ppid=,rss=,time=` の一覧から、`root` と子孫の常駐メモリの合計と、`root` の CPU 時間を
+/// `(rss_bytes, cpu_ms)` で返す。`root` の行が無ければ `None`。
+fn parse_ps_tree(listing: &str, root: u32) -> Option<(u64, u64)> {
+    let mut pairs = Vec::new();
+    let mut usage = BTreeMap::new();
+    for (pid, ppid, rest) in listing.lines().filter_map(split_pid_ppid) {
+        if let Some(u) = parse_ps_rss_time(rest) {
+            pairs.push((pid, ppid));
+            usage.insert(pid, u);
+        }
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_ps_rss_time(text.trim())
+    let (_, cpu_ms) = *usage.get(&root)?;
+    let rss = tree(root, &pairs).iter().map(|pid| usage[pid].0).sum();
+    Some((rss, cpu_ms))
 }
 
 /// `ps -o rss=,time=` の 1 行（例: `12345 00:01.23` や `12345 1-02:03:04`）を `(rss_bytes, cpu_ms)` にパースする。
@@ -130,11 +144,22 @@ pub fn parse_ps_rss_time(line: &str) -> Option<(u64, u64)> {
 }
 
 /// 1 回のソルバ実行を OS プロセスとして起動し、単調時計の絶対期限・出力上限・プロセスグループ停止を適用して完了まで待つ。
+/// 道具と子孫の常駐メモリの合計が `MEMORY_LIMIT_BYTES` を超えたら止める。
 pub fn run_process(
     executable: &Path,
     spec: &ExecutionSpec,
     adapter: &dyn SolverAdapter,
     abort_flag: &Arc<AtomicBool>,
+) -> ExecutionOutcome {
+    run_process_with_limit(executable, spec, adapter, abort_flag, MEMORY_LIMIT_BYTES)
+}
+
+fn run_process_with_limit(
+    executable: &Path,
+    spec: &ExecutionSpec,
+    adapter: &dyn SolverAdapter,
+    abort_flag: &Arc<AtomicBool>,
+    memory_limit_bytes: u64,
 ) -> ExecutionOutcome {
     let not_started =
         |reason: Option<&'static str>, start_failure: Option<String>| ExecutionOutcome {
@@ -193,25 +218,8 @@ pub fn run_process(
         });
     }
 
-    let stop_sampling = Arc::new(AtomicBool::new(false));
-    let stats_arc = Arc::new(Mutex::new(ProcessStats::default()));
-    let stats_sampler = Arc::clone(&stats_arc);
-    let stop_sampler = Arc::clone(&stop_sampling);
-    let sampler_handle = thread::spawn(move || {
-        while !stop_sampler.load(Ordering::Acquire) {
-            if let Some((rss, cpu_ms)) = sample_ps(pgid) {
-                if stop_sampler.load(Ordering::Acquire) {
-                    break;
-                }
-                if let Ok(mut st) = stats_sampler.lock() {
-                    st.sampled = true;
-                    st.peak_rss_bytes = Some(st.peak_rss_bytes.map_or(rss, |cur| cur.max(rss)));
-                    st.cpu_time_ms = Some(cpu_ms);
-                }
-            }
-            thread::sleep(Duration::from_millis(MEMORY_SAMPLE_MS));
-        }
-    });
+    let stop_sampling = AtomicBool::new(false);
+    let stats_shared = Mutex::new(ProcessStats::default());
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -245,6 +253,32 @@ pub fn run_process(
                 if should_kill {
                     kill_tree(pgid);
                 }
+            }
+        });
+
+        // 観測した超過は、道具が同時に終わっていても `finish` の前に必ず伝わる（scope がこのスレッドを待つ）
+        scope.spawn(|| {
+            while !stop_sampling.load(Ordering::Acquire) {
+                let sample = ps_all("pid=,ppid=,rss=,time=").and_then(|l| parse_ps_tree(&l, pgid));
+                if let Some((rss, cpu_ms)) = sample {
+                    let over = rss > memory_limit_bytes;
+                    {
+                        let mut st = stats_shared.lock().unwrap();
+                        st.sampled = true;
+                        st.peak_rss_bytes = Some(st.peak_rss_bytes.map_or(rss, |cur| cur.max(rss)));
+                        st.cpu_time_ms = Some(cpu_ms);
+                        if over {
+                            st.memory_limit_hit = Some(MemoryLimitHit {
+                                detected_by: "実行側",
+                                limit_bytes: memory_limit_bytes,
+                            });
+                        }
+                    }
+                    if over && sm_ref.lock().unwrap().on_memory_limit() {
+                        kill_tree(pgid);
+                    }
+                }
+                thread::sleep(Duration::from_millis(MEMORY_SAMPLE_MS));
             }
         });
 
@@ -286,18 +320,21 @@ pub fn run_process(
         }
         // 終了後は残存する子孫プロセスも確実に止める
         kill_group(pgid);
+        stop_sampling.store(true, Ordering::Release);
     });
 
-    stop_sampling.store(true, Ordering::Release);
-    let _ = sampler_handle.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
-    let mut stats = stats_arc.lock().unwrap().clone();
+    let mut stats = stats_shared.into_inner().unwrap();
     stats.elapsed_ms = Some(started.elapsed().as_millis() as u64);
 
     let mut sm_owned = sm.into_inner().unwrap();
     sm_owned.on_stderr(&stderr);
     let mut outcome = sm_owned.finish(exit_code, None, stats);
+    if outcome.stats.memory_limit_hit.is_none() {
+        outcome.stats.memory_limit_hit =
+            adapter.own_memory_limit_hit(&outcome.stdout, outcome.exit_code);
+    }
     adapter.settle(spec, &mut outcome);
     outcome
 }
@@ -306,6 +343,7 @@ pub fn run_process(
 mod tests {
     use super::*;
     use crate::adapter_z3::Z3Adapter;
+    use crate::solver::MemoryLimitHit;
     use crate::verdict::classify_check;
     use std::fs;
     use std::path::PathBuf;
@@ -346,6 +384,66 @@ mod tests {
             Some((512 * 1024, (86400 + 10) * 1000))
         );
         assert_eq!(parse_ps_rss_time("invalid"), None);
+    }
+
+    #[test]
+    fn parse_ps_tree_adds_up_every_descendant_and_reads_the_cpu_of_the_root() {
+        // 孫が親より先の行にあり、無関係な pid（400 とその子）が混ざる
+        let listing = [
+            "    1     0  9000   9:00.00",
+            "  300   200  4000   0:30.00",
+            "  100     1  1000   0:01.50",
+            "  400     1 70000   5:00.00",
+            "  401   400 80000   5:00.00",
+            "  200   100  2000   0:20.00",
+            "  201   100   500   0:10.00",
+        ]
+        .join("\n");
+        assert_eq!(parse_ps_tree(&listing, 100), Some((7500 * 1024, 1500)));
+        // 根の行が無い（子だけ残っている、出力が空）
+        assert_eq!(parse_ps_tree("200 100 2000 0:20.00\n", 100), None);
+        assert_eq!(parse_ps_tree("", 100), None);
+    }
+
+    /// 起動した sh でなく、その子の awk がメモリを持つ道具。根だけを測ると 20 秒後に自分で終わる。
+    #[cfg(unix)]
+    #[test]
+    fn a_child_over_the_memory_limit_stops_the_run_and_its_answer_is_not_taken() {
+        // awk の文字列は 64 MiB 以上、sh の常駐メモリは数 MiB
+        const LIMIT: u64 = 48 * 1024 * 1024;
+        const HOLD_MEMORY: &str = r#"/usr/bin/awk 'BEGIN {
+  s = "x"; while (length(s) < 67108864) s = s s
+  system("/bin/sleep 20"); print length(s)
+}' > /dev/null &
+wait
+"#;
+        let dir = temp_dir("memory");
+        for (answer, with_model) in [("", false), ("echo sat", true)] {
+            let tool = dir.join(format!("fake-z3-{with_model}.sh"));
+            write_executable_script(&tool, &format!("#!/bin/sh\n{answer}\n{HOLD_MEMORY}"));
+            let spec = ExecutionSpec {
+                execution_id: "memory".into(),
+                kind: "property".into(),
+                query: "(check-sat)\n".into(),
+                with_model,
+                expected: "unsat".into(),
+                tool_time_limit_seconds: 60,
+                deadline: Some(Instant::now() + Duration::from_secs(60)),
+                job: None,
+            };
+            let abort = Arc::new(AtomicBool::new(false));
+            let out = run_process_with_limit(&tool, &spec, &Z3Adapter, &abort, LIMIT);
+            assert_eq!(out.end, End::stopped("その他", None, false), "{answer:?}");
+            assert_eq!(classify_check(&out.end).unwrap(), "未実行", "{answer:?}");
+            let hit = MemoryLimitHit {
+                detected_by: "実行側",
+                limit_bytes: LIMIT,
+            };
+            assert_eq!(out.stats.memory_limit_hit, Some(hit), "{answer:?}");
+            assert!(out.stats.peak_rss_bytes.unwrap() > LIMIT, "{answer:?}");
+            assert!(out.stats.elapsed_ms.unwrap() < 10_000, "{answer:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

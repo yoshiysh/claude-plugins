@@ -46,9 +46,9 @@ impl Obligations {
     }
 }
 
-/// モデルの性質が、無界の証明を主張するか。
-pub fn claims_proof(property: &Value) -> bool {
-    uses_certificate(property) || is_unbounded_kind(&property["facts"])
+/// モデルの性質か計画の `selection` の 1 件が、`potential` か `facts` で無界の証明を主張するか。
+pub fn claims_proof(owner: &Value) -> bool {
+    uses_certificate(owner) || is_unbounded_kind(&owner["facts"])
 }
 
 /// モデルの性質が、証明の素材を使うか。
@@ -84,40 +84,40 @@ const OTHER_MACHINE_FIELDS: [&str; 3] = ["events", "forbidden", "uncovered"];
 const OTHER_TRANSITION_FIELDS: [&str; 1] = ["event"];
 
 #[derive(Deserialize)]
-struct StateMachine {
-    states: Vec<String>,
-    initial: String,
-    variables: Vec<Symbol>,
-    inputs: Vec<Symbol>,
-    initial_condition: String,
-    transitions: Vec<Transition>,
+pub(crate) struct StateMachine {
+    pub(crate) states: Vec<String>,
+    pub(crate) initial: String,
+    pub(crate) variables: Vec<Symbol>,
+    pub(crate) inputs: Vec<Symbol>,
+    pub(crate) initial_condition: String,
+    pub(crate) transitions: Vec<Transition>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Symbol {
-    id: String,
+pub(crate) struct Symbol {
+    pub(crate) id: String,
     sort: String,
 }
 
 #[derive(Deserialize)]
-struct Transition {
+pub(crate) struct Transition {
     id: String,
-    from: String,
-    to: String,
-    guard: String,
-    updates: Vec<Update>,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) guard: String,
+    pub(crate) updates: Vec<Update>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Update {
-    var: String,
-    term: String,
+pub(crate) struct Update {
+    pub(crate) var: String,
+    pub(crate) term: String,
 }
 
 fn atom(text: impl Into<String>) -> SExpr {
@@ -128,12 +128,12 @@ fn apply(op: &str, args: impl IntoIterator<Item = SExpr>) -> SExpr {
     SExpr::List(std::iter::once(atom(op)).chain(args).collect())
 }
 
-fn integer(n: i64) -> SExpr {
+pub(crate) fn integer(n: i128) -> SExpr {
     let digits = atom(n.unsigned_abs().to_string());
     if n < 0 { apply("-", [digits]) } else { digits }
 }
 
-fn text_of(node: &SExpr) -> String {
+pub(crate) fn text_of(node: &SExpr) -> String {
     match node {
         SExpr::Atom(a) => a.clone(),
         SExpr::List(items) => {
@@ -151,7 +151,7 @@ fn substitute(node: &SExpr, updates: &BTreeMap<&str, SExpr>) -> SExpr {
     }
 }
 
-fn parse_one(text: &str) -> Result<SExpr, String> {
+pub(crate) fn parse_one(text: &str) -> Result<SExpr, String> {
     // `|5|` は記号だが、解析した木では整数の 5 と区別できない
     if strip_comments(text).contains('|') {
         return Err("|…| の名前は使えない".to_string());
@@ -164,7 +164,7 @@ fn parse_one(text: &str) -> Result<SExpr, String> {
 }
 
 /// 演算子と引数。
-fn application(node: &SExpr) -> Option<(&str, &[SExpr])> {
+pub(crate) fn application(node: &SExpr) -> Option<(&str, &[SExpr])> {
     match node {
         SExpr::List(items) => match items.split_first()? {
             (SExpr::Atom(op), args) => Some((op, args)),
@@ -424,7 +424,7 @@ pub fn build(payload: &Value, property: &Value) -> Result<Obligations, Vec<Strin
         .offsets
         .iter()
         .map(|o| {
-            let shifted = apply("+", [left.clone(), integer(o.offset)]);
+            let shifted = apply("+", [left.clone(), integer(i128::from(o.offset))]);
             let signs = proof
                 .non_negative
                 .iter()

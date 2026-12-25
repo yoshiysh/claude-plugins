@@ -27,6 +27,7 @@
   - [TLC の実行（#383）](#tlc-の実行383)
   - [ポテンシャルの義務（#477）](#ポテンシャルの義務477)
   - [補題の照合](#補題の照合)
+  - [実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)
 - [移行順序と並存戦略](#移行順序と並存戦略)
 - [未確認の前提とやらないこと](#未確認の前提とやらないこと)
 
@@ -38,7 +39,7 @@
 | 境界の基準 | 内容を読む判断（agent の役）が要る状態空間はスキル、入力から決定的に決まる処理とソルバ実行（`run-checks`）は Rust（`formal-method-core`）に置く（決定 2・決定 5） |
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
-| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。ソルバ実行は `formal-method-core run-checks` に一本化し、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
+| 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。検査のソルバ実行は `formal-method-core run-checks` に一本化し（判定を作らない候補探しの `find-potential` は別）、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
 | D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
@@ -116,7 +117,7 @@ flowchart TD
 |---|---|---|---|---|
 | `fm-run` | `loom:fm-run` | `true`（`loom:router` の playbook） | 依頼を受け、状態空間 0〜8 を順に実行（再開判定含む）して結果と報告を返す薄い router | `intake`, `status`, `probe-tools`, `run-checks`, `check-det`, `aggregate`, `render`, `ledger`, `decision-log` |
 | `fm-extract` | `loom:fm-extract` | `true` | 対象から性質・要素・外部参照を洗い出し、`out/inventory.json` を確定する | `extract-skeleton`, `check-inventory`, `validate-contract` |
-| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `partition-models`, `mapping-rows`, `check-model`, `probe-tools`, `validate-contract` |
+| `fm-model` | `loom:fm-model` | `true` | 性質を形式モデルと対応表へ写し、`out/models/*.json` と `out/mapping.json` を確定する | `select-method`, `partition-models`, `mapping-rows`, `find-potential`, `check-model`, `probe-tools`, `validate-contract` |
 | `fm-decompose` | `loom:fm-decompose` | `true` | 依存グラフの分割候補の採否・境界契約・合成条件を決め、`out/partitions.json` を確定する | `derive-graph`, `partition-assemble`, `check-compose`, `validate-contract` |
 | `fm-plan` | `loom:fm-plan` | `true` | 検査項目・道具選定・変異設計を決め、`out/plan.json` を単体検証可能な契約として確定する | `select-method`, `plan-skeleton`, `check-plan`, `validate-contract` |
 | `fm-review` | `loom:fm-review` | `true` | 作成側と分離した別モデルで、抽出・忠実さ・合成・非形式の観点確認を行い `out/reviews/*.json` を確定する | `omission-candidates`, `review-tally`, `validate-contract` |
@@ -203,7 +204,7 @@ flowchart TD
 `run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
 
 - **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
-- **コマンド**: `java -XX:+UseParallelGC -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間だけで、状態数は `performance.tlc` に残す。
+- **コマンド**: `java -XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
 - **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする。契約に性質が無い場合も食い違いに数え、前回の記録の扱いは「Isabelle の実行（#432）」の手順 1 の、流す前の掃除に従う。検証器があれば `skipped`、無ければ `未実行` の記録を書く。
 - **性質との対応**: 性質は cfg に書く名前を `tla_property` に 1 つ持つ。`check-model` は、cfg の `INVARIANT`・`PROPERTY` の名前がそれとちょうど一致し、cfg の `CONSTANT` で置き換えられていないことを照らす（正本は `checks_tla.rs`）。名前が落ちたり置き換わったりすると性質を検査しないまま `成功` になり、余分な名前があるとその違反がこの性質の反例になるためである。cfg は確実に読める書き方だけを受け、外れれば欠陥（`tla-cfg-text`）にする。TLC は読めない文字があると黙って読むのをやめ、後ろの性質を検査せずに成功するためである。式の意味が出典と合うかは機械で決まらないので、fm-review の `fidelity` が、補助を含む `.tla` と `.cfg`（検査の `input_refs`）を読んで見る。`not_chosen` の `chosen.reason` への写しは照合しない（理由コードは facts から引き直して照らし済みで、モデルの忠実さと関係しない）。
 - **実行前のやり直し**: `run-checks` は、`check-model` と同じ照合（`checks_tla.rs`）を今の `.tla`・`.cfg` の本文でやり直し、欠陥があれば上の「入力の一致」の食い違いと同じに扱う。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるためである。
@@ -226,6 +227,12 @@ flowchart TD
   - 性質の `status` は、対象の検査のうち悪い方（`検出せず`、`検出能力未確認`、`検出を確認` の順に悪い）。対象の検査が無ければ `検出能力未確認`。
   - 集約への効かせ方: 変異が 1 つ以上ある性質では、入力の `detection_performed`・`detection_confirmed` を使わず、確認を行ったものとし、変異を持つ検査が全て `検出を確認` のときだけ確認できたとする。変異の無い検査はこれを偽にしないが、残れば `status` は `検出を確認` にならない。`aggregate` は、変異があって `status` が `検出能力未確認` の性質の数を、入力の `detection_unconfirmed` に足し、`完了` にしない。変異の無い性質は入力の値のまま使う。
 - **変異の残る制約**: 確かめられるのは、流した変異の違反を検査が見つけることだけで、他の誤りも見つけるとは言えない。「1 か所だけ変えた」「性質の定義を変えていない」は機械で照らさない。性質の定義を `Inv == FALSE` に変えた変異は、必ず検出になる。fm-plan には規則の側を変えるよう指示するが、守られたかを確かめる段は無い（fm-review は変異のファイルを受け取らない）。SP-FORMALMETHOD-012 の、変異が出所の規則の制約を変えるかも、tlc では機械で照らさない。
+- **状態数の見積り**（#473）: 助言 `check-state-count-first` の付いた性質を確かめる `kind: property` の検査の記録に、`state_estimate`（`$defs/StateEstimate`）を残す。
+  - 読み方: 見積りのための実行は足さず、流した TLC の検査の出力から、最後の要約（`2199`）か途中経過（`2200`）の状態数を読む。列挙を終えたとするのは、時相の検査が `complete state space` に対して始まった（`2192`）か、判定が `成功` で未探索が 0 のときだけ。`2199` は違反で止まっても出るので根拠にしない。
+  - 計画との照合: 列挙を終えれば `small`、検査の時間の上限で未探索が残れば `not_small`（無界と区別できないので `large` としない）とし、計画の `large` と比べる。食い違えば、`facts.state_space` を直す候補を `run-checks` の `performance.findings` に出し、router が依頼元に示す。fm-plan は後段の記録を読まない。その run の判定・計画・手法は変えない。計画を直すと指紋が変わり、記録も残らないためである。再利用した検査は `findings` に出ないので、正本は記録。
+  - 見積もれないとき: `reason` に理由コード（`$defs/StateEstimateCode`）を残し、`facts` の判断のまま進む。z3 など状態を列挙しない検査は、検証器の有無によらず `not_tlc_check`。
+  - 採らない案: 本番の前に短い上限で別に流す案は、run の中で計画を変えないので結果の使い先が無く、完走する仕様では同じ探索を 2 回する。計画段で流す案は、計画に書き戻すと指紋が変わって全ての記録が無効になる。TLC の `tlc2.TLC.stopAfter` は、未探索が残っても終了コード 0 と `2193` を返し、`成功` に分類されてしまう。
+  - 制約: `skipped` の検査は記録が無いので見積りも無い。`state_estimate` を持たない前の版の記録も再利用されるので、要るなら `force: true` で流し直す。打ち切った検査の下限は最後の途中経過の値で、最大 60 秒ぶん古い。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。性質の変異の判定の向きは不変条件 `VerdictPolarity`（変異の成功は違反が出たときだけ、変異でない検査は違反が出たら成功にしない）で確かめ、向きを入れ替えないモデルの変異 `mutclean` が落ちることも見る。検出能力の導出はモデルの外で、テストで照らす。
 - **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
@@ -332,7 +339,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - 証明の失敗を反例にしないことと、直す段（`return_to`）は Isabelle と同じに扱う。
 - **限界**:
   - 1 ファイルで、使えるのは Lean 本体の `Init`・`Std` だけ（Mathlib や補助ファイルは使えない）。
-  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離の要否は #475 で決める。
+  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離しない理由は「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」にある。
   - `module` で始まるファイルは、証明が正しくても `invalid_target` になる。
   - 本文が `pp.all`・`pp.universes` を開いたままにすると、標準の公理も宇宙の引数つきで表示され、正しい証明が `axiom_added` になる。標準の公理と同じ短い名前の宣言（`My.propext` など）を持つ名前空間を開いたまま終わる本文でも、`_root_.propext` のように表示され、同じことが起きる。
   - 本文に `#exit` があると、足した行が読まれず `no_evidence` になる。直す段は実行（`checks`）と出るが、流し直しでは直らないので本文から除く。
@@ -341,7 +348,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### ポテンシャルの義務（#477）
 
-数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は役が書く。候補や係数の探索はしない。
+数量の上界は、ポテンシャルの候補をモデルに書けば、状態を列挙せずに z3 で示せる。候補が証明になっているかを役の申告に任せると、遷移と無関係な query でも `無界の証明` になる。そこで、確かめる義務は全てモデルから機械が作り、`check-model`・`run-checks`・`aggregate` が照らす。候補は、`find-potential` で探すか、役が書く。どちらの候補も同じ義務で確かめる。
 
 状態ごとの不変条件は、候補 `(<= L R)` にその状態の `offset` を足した `L + offset <= R` と、`non_negative` の変数が 0 以上であることの連言である。義務は次の 3 種類で、1 つの query にまとめて流し、`unsat` なら全て成り立つ。義務ごとに検査を分けると、計画から 1 つ抜けても残りの成功だけで `検証済み` になりうるためである。
 
@@ -358,6 +365,40 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 変数どうしの積（値の決まらない定数を係数にする場合を含む）、`div`・`mod`、`or`・`not`・`ite`・`let`、配列・集合 | 義務を整数の線形の比較に限るため。`smt_expressible` を `false` にして `lean4` で示す |
 | 2 本以上の不等式が要る候補（`non_negative` で足りるものを除く） | 候補は 1 本だけ受ける。同じく `lean4` で示す |
 | `interval_composition`・`inductive_invariant`・`ranking` | 義務を機械で作れず、query が証明になっているかを照らせない。`lean4` で示し、証明は Lean が検査する |
+
+**候補の探索（`find-potential`）**: `select-method` が `bound-needs-certificate` を返した性質について、fm-model がモデルと上界を渡して呼ぶ。入力も結果の書き先も fm-model のモデルであり、後の段で呼ぶと確定した契約を書き換えることになるためである。返すのは候補か、候補が無い理由だけで、合否は決めない。候補が誤っていても、`run-checks` が `proof_failed` にする。
+
+係数・状態ごとの `offset`・0 以上と主張する変数を未知数にし、3 種類の義務が成り立つ条件を実数の線形の式で書いて、z3 に 1 回で解かせる。答えの分数は、分母を払って整数にする。義務の前提に置く不変条件の不等式は、使わないか、そのまま 1 回使うかに限る。何倍して使うかも未知数にすると、係数との積になり線形でなくなるためである。
+
+受ける形は上と同じ（候補の欄は要らない）。次のものは、受ける形でも見つからない。候補を役が書けば、確かめることはできる。
+
+| 見つからないもの | 理由 |
+|---|---|
+| 不変条件の不等式を、1 倍でない正の倍率で使うもの（値を倍にする更新など） | 上の限定のため |
+| 整数だから成り立つもの（端数の切り捨てが要る） | 実数で解くため |
+| 不等式を使わないと 0 以上と示せない変数 | 0 以上であることは、`non_negative` と `guard` だけから示すため |
+
+候補が無ければ `reason` に理由が入る。理由ごとの次の手と、候補なしの性質の書き方は、[fm-model の手順](../../plugins/loom/skills/fm-model/SKILL.md#手法別formalismの拡張口) が正本。
+
+| `reason` | 意味 |
+|---|---|
+| `unsupported-form` | 受ける形の外か、係数が大きすぎて計算できない。z3 は起動していない |
+| `no-candidate` | この探し方では見つからない。上界が偽という意味ではない |
+| `time-limit` | 時間の上限に達した |
+| `no-answer` | z3 が答えを出さない、メモリの上限を超えた、答えを候補に直せない |
+| `tool-unavailable` | z3 を使えない |
+
+候補なしの性質は `bound-needs-certificate` のまま `未実行` にし、反例にはしない。検査しない query を作らせないため、証明や query の欄も書かせない。
+
+時間の上限は 1〜60 秒で、省くと 60 秒。上限は z3 の探索に掛かり、守らなければ 2 秒の余裕の後に止める。前に行う版の確認は、別に 10 秒で打ち切る。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
+
+| 変数／遷移 | 探索の時間 |
+|---|---|
+| 7／5 | 0.2 秒 |
+| 12／10 | 0.2 秒 |
+| 22／20 | 0.2 秒 |
+| 22／100 | 0.3 秒 |
+| 44／200 | 0.8 秒。上界の係数を 1 小さくすると、60 秒で時間切れ |
 
 **実行と結果**: `run-checks` は流す前に、いまのモデルから query を作り直して照らす。`unsat` なら続けて、義務ごとに前提が成り立ちうることを確かめる。前提が矛盾する義務は、何も示さずに通るためである。検査の `tool_time_limit_seconds` は、この確かめも含めた合計に使うので、要る時間は義務の数に比例する（値の決め方は fm-plan が持つ）。
 
@@ -380,6 +421,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - 止まる場所: 手法の違いは `check-model` の `formalism-mismatch` と `check-plan` の `selection-facts-mismatch` に出る。`run-checks` が流さないのは、モデルの性質が無界の証明を主張するとき。計画の `selection` だけが主張するときは流れるが、`aggregate` が `検証済み` にしない。
   - 直し方: 計画だけを書き換えても直らないので、fm-model からやり直し、モデルの性質に `facts` を書く。数量の上界なら候補を上の形で書く。形の外とほかの素材は `lean4`、`inductive_property` は `isabelle-hol` のモデルに作り直す。
 - **残る制約**:
+  - `find-potential` は、z3 が値を返さない係数と `offset` を 0 と読む。読めない形の値が一部だけ混ざった答えもこれと区別できず、`no-answer` でなく候補として返る。誤った候補は `run-checks` が落とす。
   - モデルが出典の遷移を全て写しているか、`bound` が性質の意味と合うかは機械で決まらない。fm-review の `fidelity` が見る。
   - payload の最上位の `transitions` は id だけを照らす。
   - 契約の JSON の 1 つのオブジェクトに同じキーを 2 回書くと、後の値だけが残る（全ての契約に共通）。
@@ -405,6 +447,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 規則・前提が矛盾する | 実行失敗 | `vacuous_premise` |
 | どちらかの query を z3 が決められない（直す段はモデル） | z3 の答えの判定 | `no_evidence` |
 | どちらかの query で z3 が異常終了した（直す段は実行） | 実行失敗 | `no_evidence` |
+| どちらかの query がメモリの上限を超えた（直す段は実行） | 「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」の規則 | `no_evidence`（時間の上限で止めていれば `timeout`） |
 
 - **止まる計画と直し方**:
   - 形の外の query: `rule`・`premise` に前提を、`goal` に結論の否定を書き分ける。再帰の定義は、要る展開だけを `rule` に書くか、`lean4` で示す。
@@ -417,6 +460,58 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
   - モデルの性質に `inventory_property_ids` の欄が無ければ、当たる検査は計画の値で決める。
   - 無界の証明を主張しない性質では、渡された判定と検査の記録の食い違いも、z3 の検査の `input_refs` に足した矛盾する入力も見つけない。
   - sanity の `expected` が `unsat` でも拒まない。
+
+### 実行のメモリの上限と隔離（#475）
+
+防ぐのは、自分たちが作ったモデルの状態爆発などで、検証器が機械のメモリを使い切ること。OS の権限からの隔離が要るような、第三者のモデルの実行は対象にしない。検証器の入力は、利用者の権限で動く agent か利用者が作るためである。Isabelle の節の「`.thy` は信頼しない」は、証明していないものを成功にしないための話で、これとは別である。
+
+**上限**
+
+- **値**: 1 実行ごとに 4 GiB で固定する（正本は `solver.rs` の `MEMORY_LIMIT_BYTES`）。標準出力の上限と同じく定数にし、入力の口は足さない。
+- **測り方**: 100 ms ごとに `ps` を 1 回呼び、起動した道具と全ての子孫の常駐メモリを足す。Isabelle は証明を別のプロセスで動かすので、起動した道具だけでは足りない。上限を超えたら子孫ごと止める。CPU 時間は起動した道具だけを測る。
+- **TLC の heap**: `-Xmx` を上限の 3/4（3 GiB）にする。指定しなければ JVM の既定は物理メモリの 1/4 で、機械によって変わる。残りの 1/4 は heap の外の分に空ける。heap の外は、heap 256 MiB の実測で約 110 MiB だった。3 GiB では測っていない。
+
+**超えたときの分類**
+
+| 場合 | 判定 | `detected_by` |
+|---|---|---|
+| `run-checks` が超過を観測した | 答えが無かったときと同じ（下の規則） | `実行側` |
+| TLC が heap を使い切って自分で終わった | 実行失敗 | `道具` |
+
+- 上限を超えた実行の出力は、道具の結果として受け取らない。`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても捨て、答えが無かったときと同じ終わり方にする。結果を得る前に止めた実行になるので、判定は SP-FORMALMETHOD-011 の今の文のまま決まる。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
+  - 先に別の理由で止めていれば、その理由の終わり方にする。依頼元の期限と道具の時間の上限なら `時間切れ`、中断と出力の上限なら `未実行`。
+  - まだ止めていなければ `未実行`（`stopped_by: その他`）にする。
+  - `memory_limit_hit` はどちらでも残す。
+- 上限は環境に依存する内部の選択なので、仕様には書かない（PR-CONSUMER-033）。
+- 上限を超えた検査の終わり方は、どれも判定のオラクル（`tests/formal/formal-method-spec/enum_table.txt`）に既にある状態で、判定も一致するので、足す状態は無い。
+- `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
+- TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
+
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す。
+
+**限界**
+
+- 標本の間に急に増えると、一時的に上限を超える。
+- `ps` を読めなければ上限は効かない。このとき `peak_rss_bytes` は `取得できず` になる。
+- プロセス間で共有するページは重ねて数えるので、実際より多く見積もる。
+- 上限は 1 実行ごとなので、合計は最大で「上限 × 並列数」になる。24 GB の機械で 8 並列なら物理メモリを超えうる。下げるには既存の `concurrency` を使う。
+- Isabelle が 4 GiB に収まるかは手元で確かめておらず、CI の実物のテストで見る。
+- Lean・Isabelle の超過は `not_finished` になり、`return_to` は流し直しを案内する。上限は固定なので同じ入力では直りにくく、モデルか計画の検査を分ける。
+
+OS の硬い上限は使わない。macOS では `setrlimit` で `RLIMIT_AS` を 512 MiB に下げられず（macOS 27.3 で実測）、cgroup v2 の [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は Linux にしか無い。標本なら両方で同じに動く。
+
+**sandbox は入れない**
+
+道具がファイルを書いたりコードを動かしたりする経路は実際にある。z3 は query の `(set-option :regular-output-channel "<ファイル>")` でファイルを書け（実測）、Lean は `#eval` からファイルを書ける（実測）。それでも、入力を作る側が既に同じ権限を持つので、隔離で防げるものは少ない。一方、両方の OS で使える手段は、どれも費用が大きい。
+
+| 手段 | OS | 費用と制約 |
+|---|---|---|
+| `sandbox-exec` | macOS | 追加の導入は要らないが、man に DEPRECATED とある |
+| [bubblewrap](https://github.com/containers/bubblewrap) | Linux | 導入が要る。完成した方針は無く、守りは渡す引数で決まる。[Ubuntu 24.04](https://documentation.ubuntu.com/release-notes/24.04/) は非特権の user namespace を制限する |
+| [Landlock](https://docs.kernel.org/userspace-api/landlock.html) | Linux | 使える制限が kernel の ABI で変わる（TCP は ABI 4 から、UDP は ABI 10 から） |
+| コンテナ | 両方 | 実行環境と、検証器を入れた image が要る。[Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-permission-requirements/) は macOS では Linux の VM の中で動かす |
+
+macOS と Linux で別の方針を保守するか、全ての利用者にコンテナを求めることになる。第三者の作ったモデルを受けるようになったら、この判断を見直す。
 
 ## 移行順序と並存戦略
 

@@ -385,6 +385,34 @@ test('#327 test: test_writer の prompt に GUIDES.tests の 3 つの文があ�
   }
 })
 
+// ケースを持つ設計（#414）の手引き。文の全体でなく、規則ごとに要る語だけを照らす。語の意味どおりの文かはレビューが見る。
+const CASE_RULES = {
+  'ケースの ID を hash まで含めてテストの名前に入れる': ['inputs.cases', 'hash', '名前', '末端'],
+  '関数名では - を _ に替える': [/`?-`? を `?_`? に/],
+  '今の設計と期待が食い違うテストは、ケースに同じ条件が無くても直すか置き換えるか消す': ['partitions', '食い違うテスト', '同じ条件が無くても', '置き換え', '消す'],
+  '食い違わないテストと、設計が触れていない振る舞いのテストは残す': ['食い違わないテスト', '触れていない振る舞い', '残す'],
+  '固定のファイルの例外 1: 名前の ID だけを付け替える': ['ID だけ', '付け替え'],
+  '固定のファイルの例外 2: 足りない before: pass のケースのテストを足す': [/before`?: `?pass/, '足す', '本文と期待値は変えない'],
+  '全てのファイルに単位のケースの行を置く': [/before`?: `?fail/, '複数のファイル'],
+  'まだ無い実装はケースの中で import し、assertion で確かめる': ['ケースの中で import', 'assertion'],
+  '性質は範囲・実行数・seed を固定し、落ちた文に seed と反例を入れる': ['property', '実行数', 'seed', '反例'],
+}
+test('#414 test: test_writer の prompt に、設計のケース（inputs.cases）をテストに書く規則と、固定のファイルの 2 つの例外がある', async (t) => {
+  const s = setup(t)
+  assert.equal(s.r.code, 0, s.r.error)
+  const n = cli('next', '--state', s.state)
+  assert.equal(n.code, 0, n.error)
+  const prompts = []
+  await runWorkflow(n.args, async (p) => { prompts.push(plain(p)); return { notes: [] } })
+  assert.ok(prompts.length > 0)
+  for (const p of prompts) {
+    const lacking = Object.entries(CASE_RULES).flatMap(([rule, words]) => words.filter((w) => !(w instanceof RegExp ? w.test(p) : p.includes(w))).map((w) => `${rule}: ${w}`))
+    assert.deepEqual(lacking, [])
+    // 数えるのは名前だけなので、本文に書けばよいと読める文を残さない。
+    assert.doesNotMatch(p, /名前か本文/)
+  }
+})
+
 test('#327 test: 固定のファイルを書かずに submit → 拒む（受け持ちのテストファイルが存在しない）', (t) => {
   const s = setup(t, { goal: PIN_GOAL, design: pinDesign })
   assert.equal(s.r.code, 0, s.r.error)
@@ -399,6 +427,58 @@ test('#327 test: 固定のファイルを書かずに submit → 拒む（受け
   const sub = cli('submit', '--state', s.state, '--call', n.call_id, '--worker', w.id, '--task', 'U1')
   assert.equal(sub.ok, false, JSON.stringify(sub))
   assert.ok(sub.problems.some((p) => p.includes('受け持ちのテストファイルが存在しない') && p.includes('src/a.pin.test.mjs')), JSON.stringify(sub.problems))
+})
+
+// 差し戻しの理由の有効期間（references/design.md「処理の流れ」の 5）。理由が固定のファイルを名指すと担当はそれを書き換えてよいので、解消した理由を渡さない。
+const PIN_CAUSE = 'src/a.pin.test.mjs の期待値が誤り'
+async function pinnedRun(t) {
+  const s = setup(t, { goal: PIN_GOAL, design: pinDesign })
+  assert.equal(s.r.code, 0, s.r.error)
+  // answer は受けた単位の列（今の 1 件を含む）から、既定の報告に代える返り値を決める。maxSteps: 1 は受理の後の next を流さずに返る。
+  const run = async ({ answer = () => undefined, maxSteps = 10 } = {}) => {
+    const seen = []
+    const r = await s.drive({
+      tests: ({ task, inputs, writeRepo }) => {
+        seen.push([task.id, inputs.causes])
+        for (const rel of inputs.paths) writeRepo(rel, `// test for ${task.id}\n`)
+        return answer(seen) ?? { unit_id: task.id, written: inputs.paths, notes: 'ok', unresolved: [] }
+      },
+    }, { maxSteps })
+    if (maxSteps > 1) assert.equal(r.stop.stop, 'complete', JSON.stringify(r.stop))
+    return seen
+  }
+  const redesign = (hash) => {
+    const d = pinDesign(s.docsDir)
+    d.units[0].design_hash = hash
+    s.putDesign({ ...d, version: `design-${hash}` })
+  }
+  await run()
+  return { s, run, redesign }
+}
+
+test('差し戻しの理由: 書き直しが受理された後に設計が変わっても、固定のファイルを名指した前の理由は次の担当に届かない', async (t) => {
+  const { s, run, redesign } = await pinnedRun(t)
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--cause', PIN_CAUSE).code, 0)
+  assert.deepEqual(await run({ maxSteps: 1 }), [['U1', [PIN_CAUSE]]])
+  redesign('h-u1-v2')
+  assert.deepEqual(await run(), [['U1', []]])
+})
+
+test('差し戻しの理由: 書き直しの前に設計が変わったときと、受理が波の終わりに無効になったときは、次の担当に届く', async (t) => {
+  const { s, run, redesign } = await pinnedRun(t)
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--unit', 'U2', '--cause', PIN_CAUSE).code, 0)
+  redesign('h-u1-v2')
+  // U1 の受理の後、同じ波の U2 が U1 の固定のファイルを消す。
+  const seen = await run({ answer: ({ length }) => { if (length === 2) rmSync(path.join(s.repo, 'src/a.pin.test.mjs')) } })
+  assert.deepEqual(seen, ['U1', 'U2', 'U1'].map((id) => [id, [PIN_CAUSE]]))
+})
+
+test('差し戻しの理由: 提出が拒まれた単位と提出されなかった単位は、次の担当に届く', async (t) => {
+  const { s, run } = await pinnedRun(t)
+  assert.equal(cli('rework', '--state', s.state, '--unit', 'U1', '--unit', 'U2', '--cause', PIN_CAUSE).code, 0)
+  // U1 は unit_id の違う報告で拒まれ、U2 は取ったまま提出せずに終わる。
+  const seen = await run({ answer: ({ length }) => [{ unit_id: 'X', written: [], notes: '', unresolved: [] }, '__ABORT__'][length - 1] })
+  assert.deepEqual(seen, ['U1', 'U2', 'U1', 'U2'].map((id) => [id, [PIN_CAUSE]]))
 })
 
 // 設計の写し（design の references/design.md「設計の写し」）: 役の入力の設計書は out/design/ の写しを指し、写しが契約の指紋と合わなければ入力を組まずに拒む。

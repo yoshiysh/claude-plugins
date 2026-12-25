@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // loom router の CLI。mode / playbook の並び・共通の段 driver・受理の判定・起動数の合計・判断ログを担い、
 // 契約ファイル（out/loom/status.json・out/loom/todo-<n>.json・out/loom/stages/<stage>/findings-*.json）を書き出す。
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
   listContracts, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import {
@@ -651,7 +651,28 @@ export function analysisEvidenceFor({ stateDir, file, goal, verifyStatus }) {
 }
 
 // loom が対象と証拠から自分で計算する機械検査（呼び手の指摘を受けない）。
-const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'design_trace', 'analysis_design', 'analysis_evidence'])
+const COMPUTED_CHECKS = Object.freeze(['case_coverage', 'test_design', 'design_trace', 'analysis_design', 'analysis_evidence'])
+
+// テストの設計の契約（分け方とケース）を仕様と goal に照らす。契約が無い・壊れていれば、指摘 0 件と読まずに投げる。
+const TEST_DESIGN_REL = 'out/test/design.json'
+function testDesignFindings(L, snap) {
+  const design = readContract(snap.stateDir, KIND.TEST_DESIGN)
+  if (!design) throw new LedgerError(`テストの設計の契約（${TEST_DESIGN_REL}）が無い（先に test の design を流す）`)
+  const specs = basisLayerFiles(L, 'spec').filter((f) => existsSync(f))
+  const specIds = specIdsOf(specs)
+  const goal = snap.goal || {}
+  const problems = caseCoverageProblems(design.units, {
+    specIds,
+    specTexts: new Map(specs.map((f) => [f, readFileSync(f, 'utf8')])),
+    goalTexts: new Map([...listOf(goal.criteria), ...listOf(goal.constraints), ...listOf(goal.goal)].map((x) => [x.id, x.text])),
+    designPath: path.resolve(snap.stateDir, TEST_DESIGN_REL),
+  })
+  return { findings: problems.map((x, i) => ({ id: `F${i + 1}`, layer: 'test', severity: 'block', ...x })), spec_ids: specIds.map((x) => x.id) }
+}
+// 検査の版に入れる契約の版。next は契約が無くても壊れていても落とさず、記録の時に拒む。
+function testDesignVersion(stateDir) {
+  try { return readContract(stateDir, KIND.TEST_DESIGN)?.version ?? null } catch (e) { return `error:${e.message}` }
+}
 
 function analysisFindings(L, snap, { stage, hand }, frozen = null) {
   const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
@@ -726,11 +747,14 @@ export function traceUnreadableMarks(specFiles) {
   return out
 }
 
-// 対象（手 1 の対象）の中の trace（schema が TRACE_SCHEMA の JSON）を、run の設計（out/design/design.json。readContract が形を照らす）と仕様の層に照らす。
-// 設計は trace が名指す物でなく run の黒板の design.json だけを使い（無関係な設計へのすり替えを受けない）、方式の文書（arch_file）と単位の文書（units[].file）は
+const DESIGN_REL = Object.freeze({ DESIGN: 'out/design/design.json', TEST_DESIGN: TEST_DESIGN_REL })
+// 対象（手 1 の対象）の中の trace（schema が TRACE_SCHEMA の JSON）を、run の設計（contract の種類。readContract が形を照らす）と仕様の層に照らす。layer は指摘の層。
+// 設計は trace が名指す物でなく run の黒板の契約だけを使い（無関係な設計へのすり替えを受けない）、方式の文書（arch_file。無い契約では契約のファイル）と単位の文書（units[].file）は
 // readAttached で files の hash と今の中身を照らしてから使う。各行の証拠は checkDesignEvidence が照らす。
 // 返り値の rework は design の rework --file にそのまま渡せる形。単位に帰せる問題はその単位、帰せない問題（trace・行・単位・設計の欠け）は方式（arch）に帰す。
-export function designTraceFor({ required, traceFiles, stateDir }) {
+export function designTraceFor({ required, traceFiles, stateDir, contract = 'DESIGN', layer = 'design' }) {
+  const kind = KIND[contract]
+  const rel = DESIGN_REL[contract]
   const findings = []
   const rework = { arch: false, units: [], causes: {} }
   const versions = {}
@@ -739,16 +763,16 @@ export function designTraceFor({ required, traceFiles, stateDir }) {
     if (unitId) { if (!rework.units.includes(unitId)) rework.units.push(unitId) } else rework.arch = true
     ;(rework.causes[k] = rework.causes[k] || []).push(claim)
   }
-  const push = (claim, p, quote, unitId = null) => { findings.push({ id: `F${findings.length + 1}`, layer: 'design', severity: 'block', claim, path: p, quote }); blame(unitId, claim) }
+  const push = (claim, p, quote, unitId = null) => { findings.push({ id: `F${findings.length + 1}`, layer, severity: 'block', claim, path: p, quote }); blame(unitId, claim) }
   const done = () => ({ findings, required, rework, version: sha16(canon(versions)) })
   if (!required.length) return done()
   let design = null
   let archDoc = null
   try {
-    design = stateDir ? readContract(stateDir, KIND.DESIGN) : null
-    if (design) archDoc = readAttached(stateDir, KIND.DESIGN, design.arch_file).path
-  } catch (e) { design = null; versions.design = `error:${e.message}`; for (const r of required) push(`run の設計（out/design/design.json）と方式の文書を照らせない: ${e.message}`, r.path, r.quote); return done() }
-  if (!design) { for (const r of required) push('run の設計（out/design/design.json）が無い', r.path, r.quote); return done() }
+    design = stateDir ? readContract(stateDir, kind) : null
+    if (design) archDoc = design.arch_file ? readAttached(stateDir, kind, design.arch_file).path : path.resolve(stateDir, rel)
+  } catch (e) { design = null; versions.design = `error:${e.message}`; for (const r of required) push(`run の設計（${rel}）${contract === 'DESIGN' ? 'と方式の文書' : ''}を照らせない: ${e.message}`, r.path, r.quote); return done() }
+  if (!design) { for (const r of required) push(`run の設計（${rel}）が無い`, r.path, r.quote); return done() }
   versions.design = design.version
   versions.files = design.files
   const traces = traceFiles.map((f) => ({ f, j: readJson(f) })).filter((x) => x.j && x.j.schema === TRACE_SCHEMA)
@@ -773,7 +797,7 @@ export function designTraceFor({ required, traceFiles, stateDir }) {
         const unit = (design.units || []).find((u) => u.id === row.unit)
         if (!unit) { push(`仕様 ${r.id} の行の単位 ${row.unit} が run の設計に無い`, f, r.quote); continue }
         let unitDoc
-        try { unitDoc = readAttached(stateDir, KIND.DESIGN, unit.file).path } catch (e) { push(`仕様 ${r.id} → 単位 ${unit.id}: 単位の文書を照らせない: ${e.message}`, f, r.quote, unit.id); continue }
+        try { unitDoc = readAttached(stateDir, kind, unit.file).path } catch (e) { push(`仕様 ${r.id} → 単位 ${unit.id}: 単位の文書を照らせない: ${e.message}`, f, r.quote, unit.id); continue }
         const ev = checkDesignEvidence({ dir: path.resolve(path.dirname(f), String(row.evidence || '')), property: row.property, unitFile: unitDoc, specFile: r.path, specId: r.id, specLine: r.line })
         versions[`${f}:${r.id}:${unit.id}:${row.property}`] = ev.version
         const probs = [...ev.problems]
@@ -785,18 +809,20 @@ export function designTraceFor({ required, traceFiles, stateDir }) {
   return done()
 }
 
+const traceFilesOf = (L, origins) => origins.flatMap((at) => handTargetFiles(L, at.stage, at.hand)).filter((f) => f.endsWith('.json'))
+// 照らす契約と層は、検査の由来の手の trace が決める（由来は常に 1 つ）。
 function designTraceFindings(L, stateDir, origins) {
   const required = traceRequiredIds(basisLayerFiles(L, 'spec'))
-  return designTraceFor({ required, traceFiles: origins.flatMap((at) => handTargetFiles(L, at.stage, at.hand)).filter((f) => f.endsWith('.json')), stateDir })
+  const [at] = origins
+  return designTraceFor({ required, traceFiles: traceFilesOf(L, origins), stateDir, ...STAGE_SPECS[at.stage].checks[`hand${at.hand}`].trace })
 }
 
 // goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
 const GOAL_TEXT_REL = 'out/goal/goal.json'
 const uniq = (xs) => [...new Set(xs)]
 
-// LLM の手に載せる段の手の印（audit の --stage-hand）。層・段の literal を扱うのは loom だけで、audit はこの値を不透明な data として運ぶ。
-// 枠（frame）は照らす先と検査条件の版だけで、対象の版を入れない（対象が変わっても計画を保つ）。
-function stageHandOf(L, snap, d) {
+// 層ごとの、段の手が照らす先のファイル。
+function basisFilesOf(L, snap, d) {
   const request = snap.goalStatus && snap.goalStatus.verified_inputs && snap.goalStatus.verified_inputs.request
   const basisOfLayer = (layer) => {
     if (layer === 'goal') return request ? [request.path] : []
@@ -809,13 +835,18 @@ function stageHandOf(L, snap, d) {
       return L.review && !files.length ? basisOfLayer(b) : files
     }))
   }
+  return Object.fromEntries(LAYER_IDS.map((l) => [l, basisOfLayer(l)]))
+}
+// LLM の手に載せる段の手の印（audit の --stage-hand）。層・段の literal を扱うのは loom だけで、audit はこの値を不透明な data として運ぶ。
+// 枠（frame）は照らす先と検査条件の版だけで、対象の版を入れない（対象が変わっても計画を保つ）。
+function stageHandOf(L, snap, d) {
   const own = STAGE_LAYERS[d.stage] || []
   const targetOfLayer = (layer) => {
     if (layer === 'goal') return [GOAL_TEXT_REL]
     if (own.includes(layer)) return uniq(handTargetFiles(L, d.stage, d.hand))
     return (L.layer_files && L.layer_files[layer]) || []
   }
-  const basis = Object.fromEntries(LAYER_IDS.map((l) => [l, basisOfLayer(l)]))
+  const basis = basisFilesOf(L, snap, d)
   return {
     frame: `${d.versions.basis}|${d.versions.check}`,
     runnable: d.hand === 4 && (L.stage_specs || STAGE_SPECS)[d.stage]?.checks?.hand4?.repro === true,
@@ -831,11 +862,54 @@ function sharedFiles(L, basis) {
   return L.stage_artifacts['check:generate'].filter((f) => used.has(f))
 }
 // LLM の手が audit に渡すもの。review の対象は loom が決めるので、ファイルの一覧も返す（goal の本文は audit が名前で読む）。
-function auditOf(L, snap, d) {
-  const hand = { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d) }
-  if (!L.review) return hand
+function auditOf(H, L, snap, d) {
+  const hand = { phase: auditPhaseOf(d), stage_hand: stageHandOf(L, snap, d), ...(L.review ? reviewFilesOf(L, snap, d) : {}) }
+  const lenses = handSpecOf(L, d).lenses
+  if (!lenses) return hand
+  const rel = `lenses-${hand.phase}.json`
+  H.writeOwn(rel, JSON.stringify({ lenses }, null, 1))
+  return { ...hand, lenses_file: path.resolve(H.ownPath(rel)), context_files: contextFilesOf(L, snap, d) }
+}
+function reviewFilesOf(L, snap, d) {
   const target = L.stage_artifacts['check:generate']
-  return { ...hand, target, context: uniq(Object.values(hand.stage_hand.basis).flat()).filter((f) => f !== GOAL_TEXT_REL && !target.includes(f)) }
+  return { target, context: uniq(Object.values(basisFilesOf(L, snap, d)).flat()).filter((f) => f !== GOAL_TEXT_REL && !target.includes(f)) }
+}
+
+// ---------------- 観点の手の参照（audit の --context。references/design.md「audit の観点と参照」） ----------------
+const handSpecOf = (L, { stage, hand }) => (L.stage_specs || STAGE_SPECS)[stage].checks[`hand${hand}`]
+const isFile = (f) => existsSync(f) && statSync(f).isFile()
+// fm-run の 1 つの証拠のうち、モデルと仕様の一致を読むのに要るもの: 形式化しない理由と出典、対応、結果、モデルの記録と本体。
+function evidenceFiles(dir) {
+  const models = path.join(dir, 'out/models')
+  const plan = (readJson(path.join(dir, 'out/plan.json')) || {}).payload || {}
+  return [
+    ...['out/inventory.json', 'out/mapping.json', 'out/result.json'].map((f) => path.join(dir, f)),
+    ...(existsSync(models) ? readdirSync(models).filter((f) => f.endsWith('.json')).map((f) => path.join(models, f)) : []),
+    ...[...listOf(plan.checks), ...listOf(plan.sanity)].flatMap((c) => listOf(c && c.input_refs)).filter(isNonBlank).map((f) => path.join(dir, f)),
+  ]
+}
+// 今の run の最も新しい入り・周の、段の before の記録（VERIFY_BEFORE）。
+function latestBefore(snap, stage) {
+  const rows = listContracts(snap.stateDir, KIND.VERIFY_BEFORE, { stage }).filter((x) => snap.todo && x.data.run === snap.todo.run)
+    .sort((a, b) => b.data.entry - a.data.entry || b.data.round - a.data.round)
+  return rows.slice(0, 1).map((x) => path.resolve(snap.stateDir, 'out/verify/stages', stage, x.file))
+}
+// 観点を持つ手だけが参照を持つ。手の対象は除く（参照にも挙げると、audit は対象として読まない）。
+function contextFilesOf(L, snap, { stage, hand }) {
+  const spec = handSpecOf(L, { stage, hand })
+  if (!listOf(spec.lenses).length) return []
+  const files = hand === 4 ? [...listOf(L.stage_artifacts && L.stage_artifacts[`${stage}:design`]), ...latestBefore(snap, stage)] : []
+  if (spec.machine.includes('design_trace')) {
+    for (const f of traceFilesOf(L, originsOf(L, stage, hand, 'design_trace'))) {
+      const j = readJson(f)
+      if (!j || j.schema !== TRACE_SCHEMA) continue
+      for (const row of listOf(j.rows)) if (row && isNonBlank(row.evidence)) files.push(...evidenceFiles(path.resolve(path.dirname(f), row.evidence)))
+    }
+  }
+  const own = L.review ? Object.values(reviewFilesOf(L, snap, { stage, hand })).flat() : handTargetFiles(L, stage, hand)
+  const real = (f) => (existsSync(f) ? realpathSync(f) : path.resolve(f))
+  const seen = new Set(own.map(real))
+  return files.filter((f) => isFile(f) && !seen.has(real(f)) && seen.add(real(f))).sort()
 }
 
 // ---------------- review の対象の契約（LOOM_REVIEW） ----------------
@@ -951,6 +1025,10 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
     const files = handTargetFiles(L, stage, hand)
     if (files.length) target = sha16(canon(hashLayerFiles(files)))
   }
+  const llm = (hand === 2 || hand === 4) && checkNameOf(subkind) === 'llm'
+  const context = llm ? contextFilesOf(L, snap, { stage, hand }) : []
+  if (context.length) target = sha16(canon({ target, context: hashLayerFiles(context) }))
+  const lenses = llm ? handSpecOf(L, { stage, hand }).lenses : undefined
 
   let checkHash = null
   if (hand === 2 || hand === 4) {
@@ -964,6 +1042,9 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
       rules: (L.stage_rules && L.stage_rules[stage]) || null,
       // 場合の照合だけが場合の固定を条件に持つ（他の検査の指紋は変えない）。
       ...((check || subkind) === 'case_coverage' || (check || subkind) === 'machine:case_coverage' ? { cases: (L.cases && L.cases.items) || [], cases_excluded: (L.cases && L.cases.excluded) || [] } : {}),
+      // テストの設計の照合は契約の版を条件に持つ。
+      ...((check || subkind) === 'test_design' || (check || subkind) === 'machine:test_design' ? { test_design: testDesignVersion(snap.stateDir) } : {}),
+      ...(lenses ? { lenses } : {}),
       // 仕様→設計→性質→証拠の照合は証拠（trace の行が指す fm-run の結果）の版を条件に持つ。
       ...((check || subkind) === 'design_trace' || (check || subkind) === 'machine:design_trace' ? { trace_evidence: designTraceFindings(L, snap.stateDir, originsOf(L, stage, hand, 'design_trace')).version } : {}),
       // 同じ黒板の次の review が、前の対象の計画と検査を使い回さない。
@@ -1513,6 +1594,7 @@ function cmdRecordHand(o) {
 
     let caseCount = null
     let traceInfo = null
+    let testDesignInfo = null
     if (loomWrites) {
       let rawFindings
       const origins = originsOf(V, stage, hand, checkName)
@@ -1523,12 +1605,20 @@ function cmdRecordHand(o) {
         // 読めない印は照合していない。指摘 0 件を検査済みとして扱わず、報告に未検査と開示する。
         const unreadable = traceUnreadableMarks(basisLayerFiles(V, 'spec'))
         if (unreadable.length) {
-          const note = `仕様→設計→性質→証拠の照合（design_trace）は次の行の印を読めず未検査: ${unreadable.map((u) => `${u.path}:${u.line}`).join('、')}。受ける形は、行頭か箇条書き（-・*）か見出し（#〜######）の記号の直後の ID（例 SP-PAY-001）と、その直後の [${TRACE_KINDS.join('|')}]`
+          const note = `段 ${stage} の仕様→設計→性質→証拠の照合（design_trace）は次の行の印を読めず未検査: ${unreadable.map((u) => `${u.path}:${u.line}`).join('、')}。受ける形は、行頭か箇条書き（-・*）か見出し（#〜######）の記号の直後の ID（例 SP-PAY-001）と、その直後の [${TRACE_KINDS.join('|')}]`
           if (!L.notes.includes(note)) L.notes.push(note)
         }
         // 精緻化の要る仕様の ID（状態遷移・組み合わせ・不変条件の印）が無ければ形式検証を流さない。理由を記録し、止めない。
         if (!t.required.length && !unreadable.length) {
-          const note = '仕様→設計→性質→証拠の照合（design_trace）は対象無し: 仕様の層に状態遷移・組み合わせ・不変条件の印の付いた ID が無いので fm-run を流していない'
+          const note = `段 ${stage} の仕様→設計→性質→証拠の照合（design_trace）は対象無し: 仕様の層に状態遷移・組み合わせ・不変条件の印の付いた ID が無いので fm-run を流していない`
+          if (!L.notes.includes(note)) L.notes.push(note)
+        }
+      } else if (computed && checkName === 'test_design') {
+        const t = testDesignFindings(V, snap)
+        rawFindings = t.findings
+        testDesignInfo = { findings: t.findings.length, spec_ids: t.spec_ids }
+        if (!t.spec_ids.length) {
+          const note = 'テストの設計の照合（test_design）は仕様の ID との対応が未検査: 仕様に ID の宣言行が無い'
           if (!L.notes.includes(note)) L.notes.push(note)
         }
       } else if (computed && (checkName === 'analysis_design' || checkName === 'analysis_evidence')) {
@@ -1568,7 +1658,7 @@ function cmdRecordHand(o) {
     H.record({ kind: 'settle', stage, round, subject, state: 'settled', versions, refs })
     L.stopped = null
     persist(H, L, { ...snap, todo })
-    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }), ...(traceInfo ? { design_trace: traceInfo } : {}) }
+    return { ok: true, run_id: b.run_id, stage, entry, round, hand, subkind, subject, versions, ...(caseCount === null ? {} : { case_coverage: { findings: caseCount, checked: !!(L.cases && L.cases.items && L.cases.items.length) } }), ...(testDesignInfo ? { test_design: testDesignInfo } : {}), ...(traceInfo ? { design_trace: traceInfo } : {}) }
   }))
 }
 
@@ -2048,7 +2138,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.skill ? { skill: d.skill } : {}),
       ...(d.open_findings ? { open_findings: d.open_findings } : {}),
       versions: d.versions,
-      ...(d.method === 'llm' ? { audit: auditOf(V, snap, d) } : {}),
+      ...(d.method === 'llm' ? { audit: auditOf(H, V, snap, d) } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
       ...(d.means ? { means: d.means } : {}),
       // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。

@@ -536,21 +536,27 @@ function failFullReview(L, reason, cause) {
   addEvent(L, { stage: FULL_REVIEW, kind: 'full_review_failed', text: reason })
 }
 
+// 試行は、担当を取った起動だけでなく、取らずに返った起動も数える。数えないと同じ段が max_agents_total まで起動し直される。
+// 環境の失敗（波の全体に進みが無い env と、返らなかった役）で取られなかった担当は試行に足さない。env は fail_streak が数え、
+// 他の役が提出した波は、その提出で残りの単位が減るので止まる。
 function closeWave(L, { env = false, lost = false } = {}) {
   const P = L.pending
   if (!P) return
   if (P.step === FULL_REVIEW && L.full_review && L.full_review.state === 'open') {
     if (lost) {
       failFullReview(L, '全文レビューの役が返らなかった', 'lost')
-    } else if (P.claims > 0 && P.accepted === 0) {
+    } else if (P.accepted === 0) {
       L.full_review.attempts = (L.full_review.attempts || 0) + 1
-      addEvent(L, { stage: FULL_REVIEW, kind: 'missing_full_review', text: '全文レビューの担当が提出されなかった' })
+      addEvent(L, { stage: FULL_REVIEW, kind: 'missing_full_review', text: '全文レビューの結果が提出されなかった' })
       if (L.full_review.attempts >= MAX_ATTEMPTS) {
         failFullReview(L, '全文レビューが提出されないまま試行上限に達した', 'unsubmitted')
       }
     }
   } else if (P.step === 'file') {
-    for (const [wid, taskIds] of Object.entries(P.taken || {})) {
+    const lostLabels = new Set(L.agents.filter((a) => a.call_id === P.call_id && String(a.wave) === String(P.wave_id) && !a.ok).map((a) => a.label))
+    const roleOf = Object.fromEntries(P.workers.map((w) => [w.id, w.role]))
+    for (const [wid, bundle] of Object.entries(P.bundles || {})) {
+      const taskIds = (P.taken || {})[wid] || (env || lostLabels.has(`${roleOf[wid]}-${wid}`) ? [] : bundle)
       const done = new Set(P.done_tasks[wid] || [])
       for (const id of taskIds) {
         if (done.has(id)) continue
@@ -558,14 +564,14 @@ function closeWave(L, { env = false, lost = false } = {}) {
         if (!a || a.state !== 'unseen') continue
         a.attempts = (a.attempts || 0) + 1
         if (env) a.env_attempts = (a.env_attempts || 0) + 1
-        addEvent(L, { stage: 'file', kind: 'missing_file', text: `単位 ${id} が取ったまま提出されなかった`, unit: id })
-        if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = '取ったまま提出されず試行上限に達した' }
+        addEvent(L, { stage: 'file', kind: 'missing_file', text: `単位 ${id} の結果が提出されなかった`, unit: id })
+        if (a.attempts >= MAX_ATTEMPTS) { a.state = 'disclosed'; a.reason = '提出されないまま試行上限に達した' }
       }
     }
   } else if (P.step === 'plan' || P.step === 'unit_verify') {
-    if (P.claims > 0 && P.accepted === 0) {
+    if (P.accepted === 0 && (P.claims > 0 || !env)) {
       L.plan_attempts[P.step] = (L.plan_attempts[P.step] || 0) + 1
-      addEvent(L, { stage: P.step, kind: `missing_${P.step}`, text: `${P.step} の担当が取ったまま提出されなかった` })
+      addEvent(L, { stage: P.step, kind: `missing_${P.step}`, text: `${P.step} の結果が受け付けられないまま波が閉じた` })
     }
   }
 }
