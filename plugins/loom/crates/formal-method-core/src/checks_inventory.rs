@@ -4,7 +4,7 @@ use crate::checks_common::defect;
 use crate::contract::{validate_against_def, write_fixed_contract};
 use crate::error::InputError;
 use crate::ledger::register_contracts_in_ledger;
-use crate::request::parse_span;
+use crate::request::{parse_span, path_hint};
 use crate::schema;
 use crate::storage::{StateLock, StorageError};
 use crate::types::{self, Pointer, Scanned, SourceRef};
@@ -283,13 +283,15 @@ fn files_of<'a>(targets: &'a [Target], id: &str) -> impl Iterator<Item = &'a Tar
 fn missing_source(targets: &[Target], target_id: &str, file: &str, span: Option<&str>) -> String {
     let at = span.map_or_else(|| file.to_string(), |span| format!("{file}:{span}"));
     let missing = format!("{at} が manifest の対象 {target_id} のテキストの行に無い");
-    let known = files_of(targets, target_id).any(|f| f.path == file);
-    let meant =
-        files_of(targets, target_id).find(|f| !known && f.workspace_path.as_deref() == Some(file));
-    match meant {
-        Some(f) => format!("{missing}。file には path の {} を書く", f.path),
-        None => missing,
+    if files_of(targets, target_id).any(|f| f.path == file) {
+        return missing;
     }
+    let files = files_of(targets, target_id);
+    let hint = path_hint(
+        files.map(|f| (f.path.as_str(), f.workspace_path.as_deref())),
+        file,
+    );
+    missing + &hint
 }
 
 /// manifest にある出所が、依頼の範囲の外の行を含む理由。全て範囲の中なら `None`。

@@ -161,9 +161,8 @@ pub struct ReviewItem {
     pub result: String,
 }
 
-/// 出所を持つ inventory の要素（mapping-rows・omission-candidates の入力と出力）。
+/// 出所を持つ inventory の要素（mapping-rows・omission-candidates の入力と出力）。inventory のまま渡せるよう、ほかの欄は読み飛ばす。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SourcedElement {
     pub id: String,
     pub source: SourceRef,
@@ -377,8 +376,8 @@ pub struct MappingRowsInput {
     pub elements: Vec<SourcedElement>,
 }
 
+/// inventory の性質。inventory のまま渡せるよう、ほかの欄は読み飛ばす。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MappingProperty {
     pub id: String,
     pub source_ids: Vec<String>,

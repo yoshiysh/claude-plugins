@@ -913,59 +913,66 @@ fn a_state_without_a_readable_request_and_manifest_is_an_input_error() {
     confirm("戻した後", &dir, &draft());
 }
 
-/// `node` の中の `$ref` が指す `$defs` の名前。
-fn refs(node: &Value, out: &mut Vec<String>) {
-    match node {
-        Value::Object(fields) => {
-            if let Some(r) = fields.get("$ref").and_then(Value::as_str) {
-                out.push(r.strip_prefix("#/$defs/").unwrap().to_string());
-            }
-            fields.values().for_each(|v| refs(v, out));
-        }
-        Value::Array(items) => items.iter().for_each(|v| refs(v, out)),
-        _ => {}
-    }
-}
-
 /// 担当は schema のファイルを読めないので、出力だけで下書きの形が全て分かること。
 #[test]
 fn schema_defs_returns_the_definitions_and_everything_they_refer_to() {
     let all = schema()["$defs"].clone();
-    // 列は（引く名前、直接か間接に指すので必ず返る定義）
-    let cases: [(&[&str], &[&str]); 4] = [
+    // 列は（引く名前、その定義から `$ref` で辿り着く定義の全件）
+    let cases: [(&[&str], &[&str]); 5] = [
         (&["Span"], &[]),
+        // 配列（anyOf）の中の参照
+        (&["Pointer"], &["Id", "Span", "TargetFilePath"]),
         (
             &["CheckInventoryInput"],
-            &["InventoryDraft", "InventoryElement", "SourceRef", "Span"],
-        ),
-        (
-            &["IntakeInput"],
             &[
-                "IntakeRequest",
-                "RequestTarget",
-                "RequestStatement",
-                "Pointer",
+                "Certificate",
+                "ExternalDependency",
+                "FilePath",
+                "Id",
+                "InventoryDraft",
+                "InventoryElement",
+                "InventoryProperty",
+                "PropertyKind",
+                "Question",
+                "SourceRef",
+                "Span",
+                "StateSpaceSize",
+                "TargetFilePath",
+                "UnreadRange",
+                "Verifiability",
+                "VerifiabilityGap",
+                "VerifiabilityGapCode",
             ],
         ),
-        (&["ReviewItem", "ContractInventory"], &["Scanned"]),
+        (
+            &["IntakeRequest"],
+            &[
+                "Digest",
+                "Id",
+                "Pointer",
+                "RequestStatement",
+                "RequestTarget",
+                "SourceRef",
+                "Span",
+                "TargetFilePath",
+            ],
+        ),
+        // 引いた名前どうしが参照し合い、同じ定義へ重ねて届く
+        (
+            &["SourceRef", "RequestStatement", "Span"],
+            &["Id", "TargetFilePath"],
+        ),
     ];
     for (names, reached) in cases {
         let input = json!({ "names": names });
         let out = call("schema-defs", &input);
         assert_conforms(&out, "SchemaDefsOutput");
-        let mut expected = Map::new();
-        let mut pending: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-        while let Some(name) = pending.pop() {
-            if !expected.contains_key(&name) {
-                assert!(all[&name].is_object(), "$defs/{name} が無い");
-                refs(&all[&name], &mut pending);
-                expected.insert(name.clone(), all[&name].clone());
-            }
-        }
+        let expected: Map<String, Value> = names
+            .iter()
+            .chain(reached)
+            .map(|name| (name.to_string(), all[name].clone()))
+            .collect();
         assert_eq!(out["defs"], Value::Object(expected), "{names:?}");
-        for name in reached {
-            assert!(out["defs"][name].is_object(), "{names:?} から {name}");
-        }
         assert_deterministic("schema-defs", &input);
     }
     for names in [

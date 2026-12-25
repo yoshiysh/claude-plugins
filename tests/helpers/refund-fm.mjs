@@ -71,8 +71,8 @@ export function runRefundFm({ workspace, stateDir, specRel, unitRels = [], quote
   const mpId = `${modelId}.p1`;
   const mr = callCore('mapping-rows', {
     model_id: modelId,
-    properties: properties.map(({ id, source_ids, formalizable, nonformal_reason }) => ({ id, source_ids, formalizable, nonformal_reason })),
-    elements: elements.map(({ id, source }) => ({ id, source })),
+    properties,
+    elements,
   });
   const propQuery = refundQuery({ idempotent, vacuous });
   const sanQuery = refundSanity({ idempotent, vacuous });

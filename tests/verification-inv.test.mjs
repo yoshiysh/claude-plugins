@@ -311,9 +311,6 @@ function confirmInventory(stateDir, { created_at, elements, statement }) {
   return { contract: JSON.parse(readFileSync(file, 'utf8')), digest: out.contract.digest };
 }
 
-const mappingProperties = (inventory) => inventory.payload.properties
-  .map(({ id, source_ids, formalizable, nonformal_reason }) => ({ id, source_ids, formalizable, nonformal_reason }));
-
 // ---------------- 3. 上流 3 スキルの契約パイプライン通しテスト ----------------
 
 test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_digests で繋がり独立完結する', (t) => {
@@ -362,11 +359,8 @@ test('FM-5: fm-extract → fm-model → fm-decompose が前段出力と input_di
 
   const mapRows = callCore('mapping-rows', {
     model_id: modelId,
-    properties: mappingProperties(invContract).filter((p) => assignedModel.property_ids.includes(p.id)),
-    elements: invContract.payload.elements.map((e) => ({
-      id: e.id,
-      source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span },
-    })),
+    properties: invContract.payload.properties.filter((p) => assignedModel.property_ids.includes(p.id)),
+    elements: invContract.payload.elements,
   });
   assert.ok(mapRows.rows.length >= 1);
 
@@ -982,8 +976,8 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
   const mpId = `${modelId}.p1`;
   const mr = callCore('mapping-rows', {
     model_id: modelId,
-    properties: mappingProperties(invContract),
-    elements: invContract.payload.elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })),
+    properties: invContract.payload.properties,
+    elements: invContract.payload.elements,
   });
   const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
   writeFileSync(path.join(stateDir, 'q', `${mpId}.smt2`), propQuery);
@@ -1141,7 +1135,7 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
 
   // 段 6: omission-candidates → review-tally → validate-contract(reviews)
   const om = callCore('omission-candidates', {
-    elements: invContract.payload.elements.map((e) => ({ id: e.id, source: { target_id: e.source.target_id, file: e.source.file, span: e.source.span } })),
+    elements: invContract.payload.elements,
     cited_ids: ['e1'],
     rows: [],
   });

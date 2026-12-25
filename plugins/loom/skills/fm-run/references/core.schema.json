@@ -411,7 +411,7 @@
       "additionalProperties": false
     },
     "MappingRowsInput": {
-      "description": "SP-264-025",
+      "description": "SP-264-025。properties と elements は out/inventory.json のものをそのまま渡してよい",
       "type": "object",
       "required": ["model_id", "properties", "elements"],
       "properties": {
@@ -426,8 +426,7 @@
               "source_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Id" } },
               "formalizable": { "type": "boolean" },
               "nonformal_reason": { "type": ["string", "null"] }
-            },
-            "additionalProperties": false
+            }
           }
         },
         "elements": {
@@ -435,8 +434,7 @@
           "items": {
             "type": "object",
             "required": ["id", "source"],
-            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } },
-            "additionalProperties": false
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } }
           }
         }
       },
@@ -471,7 +469,7 @@
       "additionalProperties": false
     },
     "OmissionCandidatesInput": {
-      "description": "SP-264-027",
+      "description": "SP-264-027。elements は out/inventory.json のものをそのまま渡してよい",
       "type": "object",
       "required": ["elements", "cited_ids", "rows"],
       "properties": {
@@ -480,8 +478,7 @@
           "items": {
             "type": "object",
             "required": ["id", "source"],
-            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } },
-            "additionalProperties": false
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "source": { "$ref": "#/$defs/SourceRef" } }
           }
         },
         "cited_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" } },
@@ -734,7 +731,7 @@
       "required": ["target_id", "file", "span", "status", "reason"],
       "properties": {
         "target_id": { "$ref": "#/$defs/Id" },
-        "file": { "$ref": "#/$defs/FilePath" },
+        "file": { "$ref": "#/$defs/TargetFilePath" },
         "span": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/Span" }] },
         "status": { "enum": ["read", "unread"] },
         "reason": { "type": ["string", "null"] }

@@ -59,15 +59,6 @@ fn clause_source(line: usize) -> Value {
     json!({ "target_id": "t1", "file": "spec.md", "span": format!("L{line}-L{line}") })
 }
 
-/// 配列の各要素から `fields` だけを取り出す。
-fn pick(items: &Value, fields: &[&str]) -> Value {
-    let only = |item: &Value| -> Value {
-        let kept = fields.iter().map(|f| (f.to_string(), item[f].clone()));
-        Value::Object(kept.collect())
-    };
-    items.as_array().unwrap().iter().map(only).collect()
-}
-
 /// fm-* の段が確定する前と同じく、`validate-contract` を通してから書く。
 fn save(state: &Path, rel: &str, kind: &str, payload: Value) -> Value {
     let contract = json!({ "meta": meta(kind), "payload": payload });
@@ -244,15 +235,9 @@ impl Flow {
             json!({ "model_id": "m1", "formalism": "isabelle-hol", "states": [], "events": [], "transitions": [],
                     "queries": [], "properties": [property] }),
         );
-        // mapping-rows は対応の行を決める欄だけを受ける
-        let properties = pick(
-            &inventory["properties"],
-            &["id", "source_ids", "formalizable", "nonformal_reason"],
-        );
-        let located = pick(&inventory["elements"], &["id", "source"]);
         let mut rows = call(
             "mapping-rows",
-            &json!({ "model_id": "m1", "properties": properties, "elements": located }),
+            &json!({ "model_id": "m1", "properties": inventory["properties"], "elements": inventory["elements"] }),
         )["rows"]
             .clone();
         for row in rows.as_array_mut().unwrap() {

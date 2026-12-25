@@ -14,6 +14,7 @@ pub struct RequestProblem {
 
 #[derive(Debug, Clone)]
 pub struct TargetFileMeta {
+    pub workspace_path: Option<String>,
     pub text: bool,
     pub lines: usize,
 }
@@ -514,6 +515,17 @@ pub fn check_request_shape(req: &Value) -> (Vec<RequestProblem>, Vec<String>) {
     (problems, unknown_keys)
 }
 
+/// workspace からの path を書いた `file` に対し、書くべき `path` を示す文。当たるファイルが無ければ空。
+pub fn path_hint<'a>(
+    mut files: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    file: &str,
+) -> String {
+    files
+        .find(|(_, workspace_path)| *workspace_path == Some(file))
+        .map(|(path, _)| format!("。file には path の {path} を書く"))
+        .unwrap_or_default()
+}
+
 pub fn check_pointers(
     req: &Value,
     targets: &BTreeMap<String, Option<TargetFilesIndex>>,
@@ -541,19 +553,14 @@ pub fn check_pointers(
             return None;
         };
         let Some(f) = t.files.get(file) else {
-            let mut why = format!("対象 {target_id} の集まりに無いファイル {file} を指す");
-            let targets = obj.get("targets").and_then(Value::as_array);
-            let target = targets.and_then(|ts| ts.iter().find(|x| x["id"] == target_id));
-            let location = target.and_then(|x| x["location"].as_str());
-            let name = location.and_then(|l| l.rsplit('/').next());
-            // 対象そのものがファイルなら、集まりはその名前の 1 件だけ
-            if let Some(name) = name
-                && t.files.len() == 1
-                && t.files.contains_key(name)
-            {
-                why.push_str(&format!("。file には {name} を書く"));
-            }
-            return Some(why);
+            let files = t.files.iter();
+            let hint = path_hint(
+                files.map(|(path, f)| (path.as_str(), f.workspace_path.as_deref())),
+                file,
+            );
+            return Some(format!(
+                "対象 {target_id} の集まりに無いファイル {file} を指す{hint}"
+            ));
         };
         let sp = span?;
         if !f.text {
