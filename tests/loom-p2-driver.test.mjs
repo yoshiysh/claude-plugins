@@ -17,7 +17,7 @@ import {
   MEANS, applyRoundEnd, counterexampleKey, decidePlaybook, trialState, expandTodo, handSubject, resolveTestFailureFinding, versionsMatch,
 } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { caseOf, isComputed, noFindingsFor, putTestDesign, throughComputed } from './helpers/test-design.mjs'
 import { setup as setupDesign } from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 
@@ -104,7 +104,7 @@ function initPlaybookWithGoal(t, { playbook = 'create', criteria = [], extraInit
   }
   const r = run([
     'init', '--state', s.state, '--playbook', playbook, '--repo', s.repo,
-    '--request', s.request, '--goal', s.goal,
+    '--request', s.request, '--goal', s.goal, ...partsArgs(s.request),
     ...(skipSpec ? [] : ['--spec', s.spec]),
     '--layer-files', JSON.stringify(layerFiles),
     ...extraInit,
@@ -112,6 +112,7 @@ function initPlaybookWithGoal(t, { playbook = 'create', criteria = [], extraInit
   assert.equal(r.code, 0, JSON.stringify(r))
   writeChildContract(s.state, 'goal', 'goal.json', goalContract('gv1', criteria))
   writeChildContract(s.state, 'goal', 'status.json', goalStatusContract('gv1', { request: s.request, goal: s.goal }))
+  putGoalRequest(s.state, s.request)
   putTestDesign(s.state)
   return s
 }
@@ -629,11 +630,11 @@ test('完了条件 #6: 手 2 確定後に target・basis・check の版が変わ
 
 test('完了条件 #7: --audit-phases は init（mode/playbook）・config のすべてで終了コード 2 で拒否される', (t) => {
   const s = setupEnv(t)
-  const r1 = run(['init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--audit-phases', 'impl'])
+  const r1 = run(['init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), '--audit-phases', 'impl'])
   assert.equal(r1.code, 2)
   const r2 = run(['init', '--state', s.state, '--mode', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--audit-phases', 'impl'])
   assert.equal(r2.code, 2)
-  const okInit = run(['init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal])
+  const okInit = run(['init', '--state', s.state, '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request)])
   assert.equal(okInit.code, 0)
   const r3 = run(['config', '--state', s.state, '--audit-phases', 'design'])
   assert.equal(r3.code, 2)

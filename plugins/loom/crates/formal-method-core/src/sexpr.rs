@@ -749,12 +749,30 @@ pub fn clause_shape_problem(query_text: &str, clauses: &[ClauseSpec]) -> Option<
     if !clauses.iter().any(|c| c.role == "goal") {
         return Some("節に性質の否定（role goal）が無い".to_string());
     }
-    let asserts = match top_assert_names(query_text) {
-        Ok(a) => a,
-        Err(e) => return Some(format!("検査の入力を S 式として読めない（{e}）")),
-    };
+    if let Some(problem) = clause_names_problem(query_text, clauses) {
+        return Some(problem);
+    }
     let shared = match shared_definitions(query_text, clauses) {
         Ok(s) => s,
+        Err(e) => return Some(format!("検査の入力を S 式として読めない（{e}）")),
+    };
+    if !shared.is_empty() {
+        let list: Vec<String> = shared
+            .into_iter()
+            .map(|(n, rs)| format!("{n}: {}", rs.join("・")))
+            .collect();
+        return Some(format!(
+            "宣言した記号を本体に含む define-fun（{}）を役の違う節が参照するので、節を役ごとに切り取れない",
+            list.join("、")
+        ));
+    }
+    None
+}
+
+/// トップレベルの全ての `assert` に名前があり、重ならず、節の名前と一致することを確かめる。
+pub fn clause_names_problem(query_text: &str, clauses: &[ClauseSpec]) -> Option<String> {
+    let asserts = match top_assert_names(query_text) {
+        Ok(a) => a,
         Err(e) => return Some(format!("検査の入力を S 式として読めない（{e}）")),
     };
     if asserts.iter().any(Option::is_none) {
@@ -770,16 +788,6 @@ pub fn clause_shape_problem(query_text: &str, clauses: &[ClauseSpec]) -> Option<
             "検査の入力の assert の名前（{}）が節の名前（{}）と一致しない",
             got.join(", "),
             want.join(", ")
-        ));
-    }
-    if !shared.is_empty() {
-        let list: Vec<String> = shared
-            .into_iter()
-            .map(|(n, rs)| format!("{n}: {}", rs.join("・")))
-            .collect();
-        return Some(format!(
-            "宣言した記号を本体に含む define-fun（{}）を役の違う節が参照するので、節を役ごとに切り取れない",
-            list.join("、")
         ));
     }
     None

@@ -987,11 +987,14 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
   });
   const propQuery = '(declare-const x Int)\n(assert (! (>= x 0) :named p_prem))\n(assert (! (>= x 0) :named p_rule))\n(assert (! (< x 0) :named p_goal))\n(check-sat)\n';
   writeFileSync(path.join(stateDir, 'q', `${mpId}.smt2`), propQuery);
+  const facts = { kind: 'parametric_generality', state_space: 'unbounded', certificate: 'none', smt_expressible: true };
   const modelObj = {
     model_id: modelId,
     properties: [{
       id: mpId,
+      inventory_property_ids: ['p1'],
       query_ref: `q/${mpId}.smt2`,
+      facts,
       clauses: [
         { name: 'p_prem', role: 'premise' },
         { name: 'p_rule', role: 'rule' },
@@ -1094,7 +1097,7 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
     targets: [{ target_id: mpId, tool_time_limit_seconds: 10, assumptions: [], scope: 'all' }],
   });
   const sel = [{ property_id: 'p1', candidates: [{ role: '実行基盤', name: 'rust' }, { role: '検証器', name: 'z3' }], chosen: { tool: 'z3', formalism: 'smt-lib', guarantee: '無界の証明', reason_code: 'parametric-smt-lemma', reason: '全ての整数について 1 つの不等式で足りる' },
-    facts: { kind: 'parametric_generality', state_space: 'unbounded', certificate: 'none', smt_expressible: true } }];
+    facts }];
   assert.equal(callCore('check-plan', {
     plan: { selection: sel, checks: pSkel.checks, sanity: pSkel.sanity },
     models: [{ id: mpId, model_id: modelId, inventory_property_ids: ['p1'], query_ref: `q/${mpId}.smt2`, clause_names: ['p_prem', 'p_rule', 'p_goal'] }],
@@ -1118,7 +1121,8 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
       'for a in "$@"; do if [ "$a" = "-version" ]; then echo "Z3 version 4.13.3 - 64 bit"; exit 0; fi; done',
       'INPUT=$(/bin/cat)',
       'case "$INPUT" in',
-      '  *"p_rule"*) echo "unsat" ;;',
+      // 規則と結論の否定が揃ったときだけ矛盾する
+      '  *"p_rule"*"p_goal"*) echo "unsat" ;;',
       '  *) echo "sat" ;;',
       'esac',
       'exit 0',

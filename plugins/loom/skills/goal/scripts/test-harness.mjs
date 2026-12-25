@@ -37,7 +37,7 @@ export const DEFAULT_FILES = {
   'constraints.md': '- D1: 依存を足さない 〔decisions: 依存を足さない〕\n',
   'material.md': '# 材料\n\n材料の本文の行。値は入力に 1 を足して返す。\n',
 }
-const FLAG_OF = { 'goal.md': '--goal', 'request.md': '--request', 'decisions.md': '--decisions', 'spec.md': '--spec', 'criteria.md': '--criteria', 'constraints.md': '--constraints' }
+const FLAG_OF = { 'goal.md': '--goal', 'request.md': '--request', 'decisions.md': '--decisions', 'spec.md': '--spec', 'criteria.md': '--criteria', 'constraints.md': '--constraints', 'parts.json': '--parts' }
 
 // d/state（stateDir。init の前に作る）・d/in（入力ファイル。stateDir の外の兄弟）・d/repo（path の照合の基準。src/old.mjs が実在する）を作る。
 // files: 既定の入力に重ねる { 名前: 本文 | null }（null はそのファイルを置かず、旗も渡さない）。material.md は --context で渡す。

@@ -32,7 +32,7 @@ const EXPECTED = {
     // goal の入力の指紋と、確定した goal の引用元の変化（goal の照合と loom の報告が共有する）。
     'GOAL_INPUT_KEYS', 'snapshotFile', 'readInputs', 'goalSourceChanges',
     // 受け入れ基準の種類の閉集合（goal の references/design.md「ledger の変更」）。
-    'CRITERION_KINDS',
+    'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS',
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
     'pinSets', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
@@ -59,7 +59,7 @@ const EXPECTED = {
     'checkRunRow', 'unsettledOf', 'openHandsOf', 'runTransition', 'failureClass', 'reopenGroundOf', 'RUN_ROW_KINDS', 'RUN_ROW_CLASSES', 'RUN_END_STATES', 'RUN_POLICIES', 'RUN_REQUESTS', 'RECORD_RULES',
   ],
 }
-const KIND_KEYS = ['GOAL', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'TEST_DESIGN', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'LOOM_REVIEW', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'LOOM_FINDINGS', 'AUDIT_FOLLOWUPS', 'VERIFY_FOLLOWUPS', 'VERIFY_BEFORE', 'RUN_PARENT', 'RUN_SELF']
+const KIND_KEYS = ['GOAL', 'GOAL_REQUEST', 'LOOM_STATUS', 'GOAL_STATUS', 'DESIGN_STATUS', 'TEST_STATUS', 'TEST_DESIGN', 'IMPLEMENT_STATUS', 'VERIFY_STATUS', 'EXPERIMENT_RESULTS', 'PROBE_STATUS', 'RETRO_STATUS', 'LOCATE_STATUS', 'ISSUE_STATUS', 'AUDIT_STATUS', 'AUDIT_PHASE', 'PROBE_QUERY', 'PROBE_ANSWER', 'RETRO_QUERY', 'RETRO_ROUTES', 'DESIGN', 'ISSUE', 'ISSUE_DRAFT', 'TRIAGE', 'TRIAGE_DECISIONS', 'TRIAGE_STATUS', 'FLOW', 'FLOW_STATUS', 'SETTLE_RESOLUTIONS', 'SETTLE_STATUS', 'SETTLE_QUERY', 'DRAFT_STATUS', 'LOOM_TODO', 'LOOM_REVIEW', 'AUDIT_FINDINGS', 'VERIFY_FINDINGS', 'LOOM_FINDINGS', 'AUDIT_FOLLOWUPS', 'VERIFY_FOLLOWUPS', 'VERIFY_BEFORE', 'RUN_PARENT', 'RUN_SELF']
 const LEDGER_OPS = [
   'withLock', 'init', 'load', 'loadOrNull', 'save', 'writeSnap', 'ownPath', 'ownExists', 'readOwn', 'writeOwn', 'linkOwn', 'copyIn', 'removeOwn', 'appendOwn', 'ownDir', 'writeLauncher', 'resultPath',
   'addHint', 'hints', 'ingest', 'claim', 'query', 'submit', 'attach', 'writeContract', 'removeContract', 'log', 'decide', 'retract',

@@ -9,7 +9,7 @@ import path from 'node:path'
 import { LAYER_IDS, LOOM_CHECKS, STAGE_IDS, findingsFile, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { STAGE_SPECS, validateStageSpecs } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { isComputed, noFindingsFor, putTestDesign } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -71,7 +71,7 @@ function initPlaybook(t) {
   const s = setupEnv(t)
   const r = run([
     'init', '--state', s.state, '--playbook', 'create', '--repo', s.repo,
-    '--request', s.request, '--goal', s.goal, '--spec', s.spec,
+    '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(r.code, 0, JSON.stringify(r))
@@ -80,6 +80,7 @@ function initPlaybook(t) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(s.state, s.request)
   putTestDesign(s.state)
   const exp = run(['expand-todo', '--state', s.state, '--skip', 'prd:既存', '--skip', 'spec:既存'])
   assert.equal(exp.code, 0, JSON.stringify(exp))

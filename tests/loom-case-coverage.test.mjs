@@ -15,7 +15,7 @@ import path from 'node:path'
 import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { caseCoverageFor, main as loomMain, parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -68,7 +68,7 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
   writeFileSync(s.implFile, 'export const restart = () => true\n')
   writeFileSync(s.designFile, '# Design\nU1 implements F-020\n')
   const init = run([
-    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, ...(noCases ? [] : ['--cases', s.cases]),
+    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request), ...(noCases ? [] : ['--cases', s.cases]),
     '--layer-files', JSON.stringify({ prd: [s.prd], spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -84,6 +84,7 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
   mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
   writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify(goal, null, 1))
   writeFileSync(path.join(state, 'out', 'goal', 'status.json'), JSON.stringify(goalStatus, null, 1))
+  putGoalRequest(state, s.request)
   // 既定では prd・spec を外さない（create の 4 段を全て通す）。
   // 対象は prd・spec の段。test・impl の段は既存の作りを使い、この検査の外に置く。
   const exp = run(['expand-todo', '--state', state, ...(skipPrd ? ['--skip', 'prd:既存の PRD を使う'] : []), '--skip', 'test:既存のテストを使う', '--skip', 'impl:既存の実装を使う'])
@@ -321,7 +322,7 @@ const initWith = (t, manifest) => {
   writeFileSync(path.join(dir, 'cases.json'), JSON.stringify(manifest))
   return run([
     'init', '--state', path.join(dir, 'state'), '--playbook', 'create', '--repo', path.join(dir, 'repo'),
-    '--request', path.join(dir, 'request.md'), '--goal', path.join(dir, 'goal.md'), '--cases', path.join(dir, 'cases.json'),
+    '--request', path.join(dir, 'request.md'), '--goal', path.join(dir, 'goal.md'), ...partsArgs(path.join(dir, 'request.md')), '--cases', path.join(dir, 'cases.json'),
   ])
 }
 

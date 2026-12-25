@@ -9,7 +9,7 @@ import path from 'node:path'
 import { KIND, findingsFile, readContract, readSelfRun } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive, words } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
-import { verifiedGoal } from './helpers/goal-inputs.mjs'
+import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { putTestDesign, throughComputed } from './helpers/test-design.mjs'
 
 const run = (argv) => loomMain(argv)
@@ -36,7 +36,7 @@ function setup(t, { stateName = 'state' } = {}) {
   writeFileSync(s.testFile, `import assert from "node:assert/strict"\n${TEST_LINE}\n`)
   writeFileSync(s.implFile, 'export const add = (a, b) => a + b\n')
   const init = run([
-    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec,
+    'init', '--state', state, '--playbook', 'create', '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request),
     '--layer-files', JSON.stringify({ spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -54,6 +54,7 @@ function setup(t, { stateName = 'state' } = {}) {
     schema: 1, cycle: 1, stopped: { stop: 'complete', reasons: ['ok'] }, questions: [], pending: null, events: [], calls: [], agents_total: 1, unseen: [],
     ...verifiedGoal('gv1', { request: s.request, goal: s.goal }),
   })
+  putGoalRequest(state, s.request)
   putTestDesign(state)
   assert.equal(run(['expand-todo', '--state', state, '--skip', 'prd:既存', '--skip', 'spec:既存']).code, 0)
   s.put = put
