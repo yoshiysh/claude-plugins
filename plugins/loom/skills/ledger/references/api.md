@@ -178,7 +178,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `waveProgress(P, progressOf)`・`noProgress(P, agents, progressOf)` | 段の名前を ledger が持たないよう、`progressOf(step)` が `'always'`・`'claims'`・`'submits'`・`'accepted'` のどれを進みとするかを返す（今の `FULL_REVIEW`・`'global'`・`READ_STEPS` の分岐を audit が渡す） |
 | `hashFiles(files) → { [abs]: hash \| null }`・`outsideChanges(before, allowed)`・`freshFile(before, startedMs, file)` | 書き込みの受け持ちの照合（今の `build-cli.mjs:141`・`:631-643`）。repo のファイルだけを見る |
 | `workflowSource(file, metaUrl)` | 今のまま（`ledger-core.mjs:11`）。自分の隣、なければ plugin の `workflows/` |
-| `canon`・`norm`・`isRel`（repo からの相対 path の形）・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE`・`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP` | `canon.mjs` の `<ledger-checks>` の値の再 export |
+| `canon`・`norm`・`isRel`（repo からの相対 path の形）・`fenceMask`・`quoteProblem`・`QUOTE_MIN`・`QUOTE_RULE` | `canon.mjs` の `<ledger-checks>` の値の再 export |
 | `CRITERION_KINDS` | 受け入れ基準の種類の閉集合（`repro`・`invariant`・`numeric`・`none`）。種類ごとに、持つ欄の名前から欄の決まりへの object（欄 `fail` の決まりは op の閉集合 `ops`）。`GOAL_SCHEMA.criteria` もここから作る。種類の意味の文は持たない（goal の `goal-core.mjs` の `KIND_MEANINGS`） |
 | `REQUEST_ROLES` | 依頼原文のまとまりの役割の閉集合（`outcome`・`constraint`・`background`・`instruction`）。`request.json` の `role` もここから作る。意味の文は持たない（goal の `goal-core.mjs` の `PART_ROLES`） |
 | `GOAL_JUDGMENT_FIELDS` | goal の `answer --judgment` の欄の閉集合。欄の名前から形（`text` は空でない文字列、`list` は空でない文字列の配列）への object。`request.json` の `judgment` もここから作る |
@@ -189,7 +189,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `reopenGroundOf(rows) → (id, { evidence, versions }) → 'evidence' \| 'version' \| null` | 事項を開き直す根拠を、行を書かずに R4 と同じ判定で答える（下の「未解決事項の行」の「拒む行」） |
 | `checkRunRow(row)`・`unsettledOf`・`openHandsOf`・`runTransition`・`failureClass`・`RUN_ROW_KINDS`・`RUN_ROW_CLASSES`・`RUN_END_STATES`・`RUN_POLICIES`・`RUN_REQUESTS`・`RECORD_RULES` | run の記録の行の形の照合（書かない。合わない行は `run_row_invalid` で投げる。履歴との照合はしない）・未確定・開いている手・生存期間・失敗の分類と語彙・持ち主ごとの記録の規則（下の「run の記録（P2）」） |
 
-**出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は retro の台帳が持つ（loom.md「差し戻しの流れ」）ので、出来事の側に置くと retro の欄を他のスキルが書くことになる。
+**出来事の形。** `{ id, cycle, stage, kind, text, ref, unit }`。`id` は `E<n>`（その台帳の通し番号。今の build の形）。今の audit の `E<周>-<n>` と build の `retro`・`test`・`layer` の欄は採らない。振り返った印と層は出来事に持たない。
 
 **呼び出しの枠。** 今の `cmdIngest`・`cmdClaim`・`cmdQuery`・`cmdSubmit`（`ledger-cli.mjs:931`・`:1013`・`:1094`・`:1168`）のうち、どのスキルでも同じ手順だけを ledger に置き、領域の判断は hook で受ける。
 
@@ -326,7 +326,6 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 | `PROBE_QUERY` | `out/audit/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（audit が出す問いの束。S3 で登録。facts の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。audit が段の手で付けたときだけ出す。P2c） |
 | `PROBE_ANSWER` | `out/probe/answer-<id>.json` | `PROBE_ANSWER_SCHEMA`（probe が返す答え。S3 で登録。`added_findings` の項は任意の `basis`（`{ path, quote }`。照らす先の文）を持てる。probe は形だけを照らして写し、層の照らす先との照合は audit が取り込みで行う。P2c） |
 | `RETRO_QUERY` | `out/retro/probe-query-<id>.json` | `PROBE_QUERY_SCHEMA`（retro が出す問いの束。S4 で登録） |
-| `RETRO_ROUTES` | `out/retro/routes.json` | `RETRO_ROUTES_SCHEMA`（retro が決めた戻す先と人間への問い。S4 で登録） |
 | `DESIGN` | `out/design/design.json` | `DESIGN_SCHEMA`（方式設計・詳細設計・単位・境界の約束・写し・指紋。S5 で登録。添付（`attached: true`）を持ち、`files` は `out/design/` の写しの `[{ name, hash }]`、`arch_file`・`units[].file` はその名前（S12。[設計の写し](../../design/references/design.md#設計の写しoutdesign-と指紋s12)）。単位の固定のファイル `pins` を #327 で足す。単位の `uncertainty`（`UNCERTAINTY` のどれか）と `uncertain_about`（文字列）を #331 で足す（`version` に入れない）。`boundaries` は design の [依存と分離の制約](../../design/references/design.md#依存と分離の制約)。形は test の [references/design.md](../../test/references/design.md#振る舞いの固定327) の「契約の変更」） |
 | `TRIAGE` | `out/triage/triage.json` | `TRIAGE_SCHEMA`（`plan`・`open`（ID は `O-T<数字>`）・`precedent`・`units`・`covers`・`plan_sha256`。S3 で登録。triage が書く。`plan.units` と `units` の `id` は `UNIT_ID`（`^[A-Za-z0-9_-]+$`）で、draft が置き場のファイル名 `result-<id>.json` に使うので名前の照合の文字の集合の部分集合に閉じる。`depends_on` は型で縛らず、triage が `units` の id に解けることを照らす） |
 | `TRIAGE_DECISIONS` | `out/triage/decisions.json` | `TRIAGE_DECISIONS_SCHEMA`（決定の一覧。S3 で登録） |
@@ -403,7 +402,7 @@ stateDir の外に書くのは、最後の行の共通の親の下（親のデ�
 
 **`readLog` の行の照合。** 読むときに各行を照らし、1 つでも合わなければ行の番号つきの `LedgerError` で拒む: 列が 7 つ、`seq` が 1 から欠けずに増える、`at` が ISO 8601、3 列目が `<持ち主>` か `<持ち主>/<STAGE_IDS のどれか>` の形、`kind` が 5 つのどれか、`decision` が空でない、`pointers` が 1 つ以上で各要素が 4 つの形のどれか、`retracts` が `retract` の行だけにあって前の在る行を指し、その行と同じ持ち主かつ同じ段で、二重に打ち消していない。ポインタが今も解けるかは読むときには照らさない（path は後で消えうるため。書くときに照らした）。この照合で見つかるのは形の崩れた書き換えだけで、形の合う手での書き換えは見つけない（指紋や署名は置かない。判断ログは人が辿るための記録で、改ざんを防ぐ層ではないため）。
 
-書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 か所）は `decide` で書く（`tests/loom-retro-prevent.test.mjs` が loom-cli に `H.log(` が無く `H.decide(` が 4 つあることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
+書くのは司令塔の判断（mode の選択・回答・上限の変更・dismiss）だけで、役の提出は台帳にあるので写さない。司令塔の判断（loom の `loom-cli.mjs` の 4 種類・6 か所）は `decide` で書く（`tests/loom-report.test.mjs` が loom-cli に `H.log(` が無く、`H.decide(` が answer 1・dismiss 1・limit 1・mode 3 であることを静的に確かめる）。design・goal・implement・test・verify・audit・probe の各 CLI が書く行は今も `log` を直に呼ぶ（`log` 自体は出来事を作らない。design・implement・test・verify・audit・probe は `human_*`・`config_updated` の出来事を別に残して行から指し、goal と audit の answer は `L.answers` の項を指す。`decision_<kind>` の出来事を作るのは `decide` だけで、retro が集めるのはこの種類だけ。移すかは各段が決める）。移すかは各段が決める）。`decide` の entry は `{ kind, decision, ref?, pointers?, repo? }`。transcript との照合は loom.md「未確認の前提」のまま S1 の外。
 
 ## 段・層・todo・指摘（P1）
 
@@ -425,7 +424,7 @@ loom の playbook（`docs/design/loom-playbook.md`）の土台。段を鍵にし
 | `UNIT_ID`（`contracts.mjs`） | `/^[A-Za-z0-9_-]+$/` | triage の単位の ID の型（上の「契約ファイル」の `TRIAGE`） |
 | `LOOM_CHECKS`・`VERIFY_CHECKS`（`contracts.mjs`） | 下の「書き手の登録」の表の `check` | loom・verify が書く指摘の `check` の名前。登録簿の名前の型と、loom の段の表が受ける機械検査（`playbooks.mjs`）が同じ値を使う |
 
-旧い層の語彙（`AUDIT_LAYERS`・`ROUTE_LAYERS`・`LAYER_MAP`）と旧い重さ（audit の `HIGH` など）は値も置き場も変えない。旧い 5 層から新しい層へは 1 つに決まらないので、写す表は作らない。
+旧い重さ（audit の `HIGH` など）は値も置き場も変えない。
 
 ### 段の置き場
 
@@ -938,7 +937,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 **正本の置き場。** `scripts/canon.mjs` に 2 つの区間を置く。
 
-- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`isRel`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`・`AUDIT_LAYERS`（原因の 5 つの層）・`ROUTE_LAYERS`（戻す先の 4 つの層）・`LAYER_MAP`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。
+- `// <ledger-checks>` 〜 `// </ledger-checks>`: `isStr`・`arr`・`isRel`・`canon`・`stripNums`・`norm`・`wholeLine`・`fenceMask`・`QUOTE_MIN`・`QUOTE_RULE`・`quoteProblem`。区間はモジュールの実行される文で、区間の後の `export { ... }` から api.mjs が再 export する（ledger の中に写しを 2 つ持たない）。
 - `// <wave-loop>` 〜 `// </wave-loop>`: 呼ばれない `async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {` の本体に字下げなしで置く（構文は import で確かめ、実行はしない）。`rowsOk` は区間に宣言せず、loom.md のとおり引数にする。
 
 `canon.mjs` は `export const meta` を持たず `.js` でもないので、公開の操作（`register_plugin.py` の `inspect_workflow_scripts` は `scripts/*.js` の `export const meta` だけを移す）と quick_validate（`scripts/*.js` を Workflow script として照らす）の対象にならない。

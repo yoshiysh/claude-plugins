@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as api from '../.agents/skills/ledger/scripts/api.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
-import { main as retroMain } from '../.agents/skills/retro/scripts/retro-cli.mjs'
 import { main as probeMain } from '../.agents/skills/probe/scripts/probe-cli.mjs'
+import { ev, initRetro, makeSingles, next as retroNext, ok, world } from '../.agents/skills/retro/scripts/runs-test-harness.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
@@ -423,26 +423,18 @@ test('U3C16 (U3A14): retro が parent.json を自分の run に書き換えた�
 
 // ---------------- retro から呼ばれた probe（U4。複数のスキルを跨ぐ） ----------------
 
-test('U4C12 (U4A8): loom の run がある黒板で retro が問いを返した後に probe の init を流すと、retro の rows.jsonl に問いの手の試行の子の受付の行が載り、loom の rows.jsonl には載らない', (t) => {
-  const e = env(t)
-  okInit(e)
-  const events = path.join(e.root, 'events.json')
-  writeFileSync(events, JSON.stringify([{ id: 'E1', gate: 'audit:impl', kind: 'finding', text: '終了状態 2 を返すべき箇所で 1 を返す', layer: '実装', unit: 'U1' }]))
-  const ri = retroMain(['init', '--state', e.state, '--events', events])
-  assert.equal(ri.code, 0, JSON.stringify(ri.output))
-  const q = retroMain(['next', '--state', e.state])
-  assert.equal(q.code, 0, JSON.stringify(q.output))
-  assert.equal(q.output.step, 'probe')
-  const retroSelfFile = path.join(e.state, 'out', 'run', 'self-retro.json')
-  assert.ok(existsSync(retroSelfFile), 'out/run/self-retro.json が無い（retro の自分の束縛が書かれていない）')
-  const retroDir = readJson(retroSelfFile).run_dir
-  const ask = rowsOf(retroDir).find((r) => r.kind === 'start' && r.subject === `probe:${q.output.bundle_id}`)
+test('U4C12 (U4A8): 専用の stateDir で retro が問いを返した後に probe の init を流すと、retro の rows.jsonl に問いの手の試行の子の受付の行が載る', (t) => {
+  const w = world(t)
+  makeSingles(w, [['goal', 'a', 1], ['verify', 'b', 2, { events: [ev(1, 'check_failed', '検査 lint が終了コード 1 で落ちた')] }]])
+  const r = initRetro(w)
+  const q = ok(retroNext(w, r))
+  assert.equal(q.step, 'probe')
+  const ask = rowsOf(r.dir).find((x) => x.kind === 'start' && x.subject === `probe:${q.bundle_id}`)
   assert.ok(ask, 'retro の問いの手の start の行がある')
-  const loomText = readFileSync(rowsFile(selfOf(e).run_dir), 'utf8')
-  const pi = probeMain(['init', '--state', e.state, '--bundle', q.output.bundle_id])
+  useEnv(t, 'LOOM_RUNS_ROOT', w.runs)
+  const pi = probeMain(['init', '--state', r.board, '--bundle', q.bundle_id])
   assert.equal(pi.code, 0, JSON.stringify(pi.output))
-  const child = rowsOf(retroDir).filter((r) => r.kind === 'child' && r.subject === 'probe:accept')
-  assert.equal(child.length, 1, JSON.stringify(rowsOf(retroDir).map((r) => r.kind)))
+  const child = rowsOf(r.dir).filter((x) => x.kind === 'child' && x.subject === 'probe:accept')
+  assert.equal(child.length, 1, JSON.stringify(rowsOf(r.dir).map((x) => x.kind)))
   assert.ok(child[0].attempt.startsWith(`${ask.attempt}/probe`), child[0].attempt)
-  assert.equal(readFileSync(rowsFile(selfOf(e).run_dir), 'utf8'), loomText, 'loom の rows.jsonl に probe の行が載らない')
 })

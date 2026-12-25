@@ -139,7 +139,6 @@ const verifyContract = () => baseStatus({
   mode: 'full', impl_key: 'ik1', checks: { passed: true, key: 'ik1', results: [{ id: 'C1', argv: ['node', '-v'], code: 0, log: 'checks/C1.log' }] },
   e2e: { outcome: 'passed', key: 'ik1', summary: 'passed', evidence: [] }, repro: [], numeric: [], symptom: [], before: null, mutants: null, after: null,
 })
-const routesContract = (routes) => ({ schema: 1, cycle: 1, routes, human: [], notes: [] })
 const goalDone = (e) => { writeChild(e, 'goal', 'goal.json', goalContract('gv1')); writeChild(e, 'goal', 'status.json', baseStatus({ ...verifiedGoal('gv1', e) })) }
 const designDone = (e) => { writeChild(e, 'design', 'design.json', designContract('gv1', 'dv1')); writeChild(e, 'design', 'status.json', baseStatus()) }
 
@@ -166,7 +165,7 @@ function toComplete(e) {
 function toNeedsInput(e) {
   ok(loom('init', '--state', e.state, '--mode', 'update', '--repo', e.repo, '--request', e.request, '--goal', e.goal, '--target', path.join(e.repo, 'app.mjs')))
   goalDone(e)
-  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: '目標', claim_kind: 'doc_mismatch', evidence_level: 2 })
+  const fg = finding({ id: 'FG1', claim: '目標が矛盾している', layer: 'goal', claim_kind: 'doc_mismatch', evidence_level: 2 })
   writeChild(e, 'audit', 'status-baseline.json', auditContract('baseline', {
     confirmed: [fg],
     stop: 'needs_input',

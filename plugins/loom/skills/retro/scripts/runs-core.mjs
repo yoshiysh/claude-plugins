@@ -14,7 +14,7 @@ export const FAILURE_EVENT_KINDS = [
   'missing_exam', 'missing_plan', // probe の探索の失敗
 ]
 export const DECISION_PREFIX = 'decision_' // 司令塔の判断の出来事の種類の前置き（ledger の decide が付ける）
-export const PREVENTION_GUIDE = `支持した原因ごとに、同じ誤りを構造で止める提案 prevention を 1 つ添える。層は ${PREVENT_LEVELS.join(' > ')} の順で、上で止められるなら上を選び、下を選ぶときは why_not_higher に上で止められない理由を書く。level が lint のときは、書けなければ直し方を名指すエラーにする。evidence_event は、その検査が落ちたはずの過去の出来事（facts の id）。決め手の事実を見つけるのに深掘りが要ったなら deep_dig を真にし、最初の一目で分かったはずの安くて常に出ている信号を cheap_signal に書く。形は { level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }。`
+const PREVENTION_GUIDE = `支持した原因ごとに、同じ誤りを構造で止める提案 prevention を 1 つ添える。層は ${PREVENT_LEVELS.join(' > ')} の順で、上で止められるなら上を選び、下を選ぶときは why_not_higher に上で止められない理由を書く。level が lint のときは、書けなければ直し方を名指すエラーにする。evidence_event は、その検査が落ちたはずの過去の出来事（facts の id）。決め手の事実を見つけるのに深掘りが要ったなら deep_dig を真にし、最初の一目で分かったはずの安くて常に出ている信号を cheap_signal に書く。形は { level, proposal, evidence_event, why_not_higher, deep_dig, cheap_signal }。`
 
 const DEFAULT_COUNT = 2
 const MIN_RUNS = 2 // 比べるのに要る、読めた run の数
@@ -166,7 +166,7 @@ export function buildQuery(T) {
     schema: 1,
     bundle_id: BUNDLE,
     stage_label: 'retro',
-    plan_guide: '同じ repo の直近の複数の run で起きた悪かった出来事（facts の type が event）から、根本原因の仮説を立てる。run ごとに閉じず、複数の run に共通する原因を先に探す。type が evidence の事実（拒んだ提出・止まった理由・司令塔の判断・差し戻しの指摘）は、件数に数えない手がかりで、原因の根拠にしてよい。仮説の basis には、その原因が説明する出来事の id を全て入れる。結果の形が求める layer は埋めるだけでよい（この振り返りは戻す先を決めないので、layer を使わない）。',
+    plan_guide: '同じ repo の直近の複数の run で起きた悪かった出来事（facts の type が event）から、根本原因の仮説を立てる。run ごとに閉じず、複数の run に共通する原因を先に探す。type が evidence の事実（拒んだ提出・止まった理由・司令塔の判断・差し戻しの指摘）は、件数に数えない手がかりで、原因の根拠にしてよい。仮説の basis には、その原因が説明する出来事の id を全て入れる。',
     prevention_guide: PREVENTION_GUIDE,
     group: { enabled: false, guide: '', schema_hint: '{}' },
     units: [],
@@ -180,7 +180,7 @@ export function buildQuery(T) {
 export const answerProblems = (answer) => (answer.bundle_id === BUNDLE ? [] : [`bundle_id が違う: 期待 ${BUNDLE}、実際 ${answer.bundle_id}`])
 
 // 提案を採らない理由。形と、落ちるはずの過去の出来事が問いの事実（ids）の中にあることを照らす。
-export function preventionRejections(prevention, ids) {
+function preventionRejections(prevention, ids) {
   const out = preventionProblems(prevention)
   if (typeof prevention.evidence_event === 'string' && !ids.has(prevention.evidence_event)) out.push(`prevention.evidence_event が問いの出来事・判断に無い: ${prevention.evidence_event}`)
   return out

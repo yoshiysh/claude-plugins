@@ -70,7 +70,7 @@ test('audit: claim の後に何も書かずに提出したときは、従来ど�
 // ---------------- probe ----------------
 const PROBE_QUOTE = 'エラー時に終了状態 1 を返す実装になっている。'
 const probeResults = {
-  plan: () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している', layer: '実装' }] }),
+  plan: () => ({ intents: [{ basis: ['E1'], hypothesis: '終了状態の分岐で 1 を返している' }] }),
   exam: () => ({ verdict: 'keep', summary: '確認した', quote: PROBE_QUOTE, support: ['F1'], added_findings: [] }),
   confirm: () => ({ verdict: 'agree', quote: PROBE_QUOTE, reason: '一致する' }),
   group: () => ({ groups: [], unassigned: [] }),

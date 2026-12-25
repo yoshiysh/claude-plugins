@@ -115,7 +115,7 @@ test('audit の phase.json・probe-query と probe の answer を書けて同じ
   const ans = validProbeAnswer({
     judgments: [{
       intent_id: 'I-f-1', key: 'k1', verdict: 'keep', summary: '確認', quote: '引用本文の文字列', support: [],
-      added_findings: [{ claim: '欠陥', quote: '引用本文の文字列', layer: '実装', obligation: 'G1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ quote: '引用本文の文字列' }] }],
+      added_findings: [{ claim: '欠陥', quote: '引用本文の文字列', layer: 'impl', obligation: 'G1', severity: 'HIGH', confidence: 'high', claim_kind: 'doc_mismatch', evidence_level: 2, locations: [{ quote: '引用本文の文字列' }] }],
       confirm: { verdict: 'agree', quote: '引用本文の文字列', reason: '一致' },
     }],
   })

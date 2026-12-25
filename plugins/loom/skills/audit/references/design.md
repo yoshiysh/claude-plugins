@@ -95,7 +95,7 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 `--lenses` のファイルは `{ lenses: [{ id, name, procedure }], rules?: { layers, text } }` の 1 つの形。観点の配列だけの旧い形は `init`・`reframe` が拒む。`lenses: []` と `rules` だけの束も受ける。
 
-- `rules.layers`: `AUDIT_LAYERS` の空でない、重複の無い部分集合。指摘に付けてよい層。
+- `rules.layers`: `LAYER_IDS` の空でない、重複の無い部分集合。指摘に付けてよい層。
 - `rules.text`: 空でない文字列。束の全ての読み手に共通の規則（層の付け方、指摘しないもの）。
 - 台帳は `lens_rules`（`{ layers, text } | null`）に持つ。`init` と、`--lenses` を渡した `reframe` が差し替え、`--lenses` を省いた `reframe` は観点と一緒に保つ。`frame_sig` と観点の指紋（`lensSetVersion`）に入れるので、規則が変われば段を始め直し、単位を読み直す。
 
@@ -109,13 +109,13 @@ loom の S3（Issue #278）の詳細設計。上位の判断は `docs/design/loo
 
 単位の読みの版（`read.lens_version`）は、観点の指紋に `context` の単位の hash を足したもの（`readVersion`）。`context` か規則が変われば対象の単位を読み直す。全文レビューの `sig` にも規則と `context` の hash を入れる。
 
-**使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `AUDIT_LAYERS`）に限る（`usableLayers`）。
+**使える層の静的な検査。** 指摘の `layer` は `lens_rules.layers`（無ければ `LAYER_IDS`）に限る（`usableLayers`）。
 
 - ファイルの段と全文レビューの `submit` は、外れた指摘を拒む（読み手が直して出し直す）。
 - probe の答えは層を理由に拒まない。probe は答えを出し直す経路を持たず、拒むと `next` が同じ答えを取り込もうとして落ち続ける。代わりに、使える層の外の値を使わない。
   - 指摘（`added_findings` を含む）が自分の層を持てば、その層だけで決める。判定の `layer`・`confirm.layer` に下りるのは、指摘の層が無い（`--link` の静的な指摘）ときだけ。層が外なら層を決めず、確定にも検証不能にもせず参照に理由「使える層の外（…）」で開示する（層を書いていないときの「義務または層が未指定」と分ける）。判定の層が使える層でも、指摘の外の層をそれに置き換えない（置き換えると、上の層の判定のような別の層で確定しうる）。置き換えなかったことは参照の理由に残す。
   - 群の層が外なら、その群は取り込まずに出来事（`group_dropped`）に残し、鍵は束ねない扱いにする（群の問いは出し直さない）。上の層の判定には使える層の群だけが効く。群の形は `<checks>` の `checkGroups` が今までどおり照らす。
-  - `rules` の無い run も同じで、層が `AUDIT_LAYERS` の外なら使わない。S8 の前は、`added_findings` の層が `AUDIT_LAYERS` の外なら答え全体を拒んでいた（判定の層は照らさずに受けていた）。今はどちらも拒まず、その指摘を参照に回す。
+  - `rules` の無い run も同じで、層が `LAYER_IDS` の外なら使わず、その指摘を参照に回す。
 
 ## 文書の観点
 

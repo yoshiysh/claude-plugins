@@ -5,7 +5,7 @@ import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, s
 import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
 import { reproHandled } from './completion.mjs'
 import { auditPhaseOf } from './stage-driver.mjs'
-import { acceptedUnreproduced, cycleLimit, preventNotes } from './loom-core.mjs'
+import { acceptedUnreproduced, cycleLimit } from './loom-core.mjs'
 
 export { ACTION_ADVICE }
 
@@ -164,16 +164,6 @@ function failedAction(d) {
   })
 }
 
-function preventActions(snap) {
-  return arr(snap.retroRoutes && snap.retroRoutes.prevent).map((p) => filled('prevent', {
-    id: `prevent:${p.event_id}`,
-    blocking: false,
-    recommendation: p.proposal,
-    impact: `${p.level} の変更の提案。loom は当てず、採るなら利用者が別の変更として入れる`,
-    evidence: `out/retro/routes.json の prevent: 出来事 ${p.event_id}、同じ原因の過去の差し戻し ${p.recurrences} 回${p.cheap_signal ? `。安く常に出す信号: ${p.cheap_signal}` : ''}`,
-  }))
-}
-
 const covered = (snap) => new Set(arr(snap.design && snap.design.units).flatMap((u) => arr(u && u.covers)))
 
 // 完了の照合の状態から報告の state へ（references/design.md「完了の照合」の「報告」）。
@@ -255,7 +245,7 @@ function completionLines(snap) {
 }
 
 const HEADLINE = {
-  complete: (n) => (n ? `完了した。利用者の判断が要る項目が ${n} 件ある（止めてはいない）` : '完了した。利用者の判断が要る項目は無い'),
+  complete: () => '完了した。利用者の判断が要る項目は無い',
   needs_input: (n) => `利用者の判断を待って止まっている（${n} 件）`,
   blocked: () => '続けられず止まった。原因への対処を決める',
   limit: () => '上限に達して止まった。上げて続けるか打ち切るか決める',
@@ -335,7 +325,7 @@ const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r
   + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
   + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
 
-// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, human?, agents_total?, review_records?, review_queries? }）。
+// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
   const statusPath = LOOM_STATUS_PATH
@@ -349,16 +339,8 @@ export function buildReport(L, snap, d) {
     actions = [blockedAction(d)]
   } else if (stop === 'failed') {
     actions = [failedAction(d)]
-  } else if (stop === 'complete') {
-    // review の complete が返す human があれば止めない項目として並べる（retro 自動起動の廃止により既定は空）。
-    actions = arr(d.human).map((h) => humanAction(h, 'out/retro/routes.json', { blocking: false, impact: '判断は利用者に返すだけで、review は直さず loom の台帳にも積まない', answer_with: '利用者の判断として返す（loom の CLI では答えない。直すなら update の run を始める）' }))
-    actions.push(...preventActions(snap))
   }
-  const preventLines = new Set(preventNotes(snap.retroRoutes))
-  const notes = [...new Set([...arr(L.notes), ...arr(d.notes)])].filter((n) => !preventLines.has(n))
-  // review の成果（振り返りが決めた戻す先）。asked を持たない review の報告の本体。
-  // human・goal・notes への戻しは、行動項目か notes の行に同じ出来事が出るので重ねない。
-  const routeLines = arr(d.routes).filter((r) => !['human', 'goal', 'notes'].includes(r.target)).map((r) => `戻す先 ${r.target}${r.unit ? `（単位 ${r.unit}）` : ''}: ${r.cause}（出来事 ${r.event_id}）`)
+  const notes = [...new Set([...arr(L.notes), ...arr(d.notes)])]
   // playbook で外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
@@ -403,7 +385,6 @@ export function buildReport(L, snap, d) {
     ...lightLines,
     ...(review ? [] : followups),
     ...sourceChangeLines,
-    ...routeLines,
     ...notes,
     ...arr(d.unverified).map((u) => `未検証 [${u.phase}] ${u.id}: ${u.claim}（根拠の段 ${u.evidence_level}）`),
   ]

@@ -44,7 +44,7 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 | `tests` のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く | verify は argv を変えず、写しに置くファイルを変えて結果を読む。拾われないファイルは実装の前に通り、空振りとして見つかる |
 
 - #326 では照合（`checkArch`）は変えない。どのテストの期待が変わるかは判断で、静的に照らせないため（#327 の固定のファイルの拒否は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
-- 手引きが守られなかったとき（期待の変わらないテストを `tests` に置いた、拾われない所に置いた）は、verify の実装の前の実行が `ok: false` の出来事を残し、retro の probe が設計の層と判じて `unit_design`・`arch` の差し戻しで直る。
+- 手引きが守られなかったとき（期待の変わらないテストを `tests` に置いた、拾われない所に置いた）は、verify の実装の前の実行が `ok: false` の出来事を残し、loom が `blocked`（`verify_before_failed`）で止まる。design の `rework` で直す。
 
 **実装で変えるもの。** `workflows/design-run.js` の `GUIDES.arch`。`scripts/flow.test.mjs` に、`architect` の prompt が上の 4 つの規則の文を持ち、置き換えた前の行を持たないことを照らすケースを足す。
 

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from '
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  AUDIT_LAYERS, LAYER_MAP, LedgerError, MAX_ATTEMPTS, QUOTE_MIN, QUOTE_RULE, ROUTE_LAYERS, UNIT_MAX_BYTES,
+  LAYER_IDS, LedgerError, MAX_ATTEMPTS, QUOTE_MIN, QUOTE_RULE, UNIT_MAX_BYTES,
   addEvent, canon, claimRow, closeCall, fenceMask, freshFile, hashFiles, launchMismatches, lineOf, noProgress, norm,
   openLedger, outsideChanges, packUnitsTo, quoteProblem, recordCall, runTest, sq, submitCmd, unwrap, waveProgress, workflowSource,
 } from './api.mjs'
@@ -394,16 +394,13 @@ test('canon.mjs の <ledger-checks> 区間の値を api.mjs が再 export する
   const e = lines.findIndex((l) => l.trim() === '// </ledger-checks>')
   assert.ok(s >= 0 && e > s, 'canon.mjs に <ledger-checks> 区間がある')
   const block = lines.slice(s + 1, e).join('\n')
-  const names = ['canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'AUDIT_LAYERS', 'ROUTE_LAYERS', 'LAYER_MAP']
+  const names = ['canon', 'norm', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'LAYER_IDS']
   const R = new Function(`${block}\nreturn { ${names.join(', ')} }`)()
-  const api = { canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, AUDIT_LAYERS, ROUTE_LAYERS, LAYER_MAP }
+  const api = { canon, norm, fenceMask, quoteProblem, QUOTE_MIN, QUOTE_RULE, LAYER_IDS }
   for (const n of names) {
     if (typeof R[n] === 'function') assert.equal(String(api[n]), String(R[n]), n)
     else assert.deepEqual(api[n], R[n], n)
   }
-  assert.equal(AUDIT_LAYERS.length, 5)
-  assert.equal(ROUTE_LAYERS.length, 4)
-  for (const l of AUDIT_LAYERS) assert.ok(ROUTE_LAYERS.includes(LAYER_MAP[l]), `${l} は戻す先の層に写る`)
   assert.ok(QUOTE_RULE.includes(String(QUOTE_MIN)))
 })
 

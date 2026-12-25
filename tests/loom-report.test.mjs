@@ -1,16 +1,16 @@
 // 停止の報告の形（#334。loom の references/design.md「報告の形（#334）」）。
 // 報告は decide の純粋な射影なので、(1) buildReport を手で組んだ入力に当てて形と並びと除外を示し、
 // (2) loomMain の next で停止の種類ごとに status.json と next の出力に載ることを示し、
-// (3) ソースを読んで、decide の cause と human の id の接頭辞の全てに表の項があることを示す。
+// (3) ソースを読んで、decide の cause と human の id の接頭辞の全てに表の項があること・判断の書き方・消した名前が残らないことを示す。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
 import { ASKED_STATES, LOOM_STATUS_SCHEMA, REPORT_ACTION, REPORT_ACTION_KINDS, REPORT_SCHEMA, check } from '../.agents/skills/ledger/scripts/contracts.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
-import { newLedger, preventNotes, reportNotes } from '../.agents/skills/loom/scripts/loom-core.mjs'
+import { newLedger, reportNotes } from '../.agents/skills/loom/scripts/loom-core.mjs'
 import { ACTION_ADVICE, CAUSE_ADVICE, buildReport } from '../.agents/skills/loom/scripts/loom-report.mjs'
 import { attachDesignDocs } from '../.agents/skills/verify/scripts/test-harness.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
@@ -73,21 +73,19 @@ const GOAL = {
     { id: 'C4', kind: 'none', text: '読みやすい' },
   ],
 }
-const snapWith = (over = {}) => ({ goal: GOAL, design: { units: [{ id: 'U1', covers: ['G1', 'C1', 'C2', 'C3'] }] }, verifyStatus: null, retroRoutes: null, designStatus: null, ...over })
+const snapWith = (over = {}) => ({ goal: GOAL, design: { units: [{ id: 'U1', covers: ['G1', 'C1', 'C2', 'C3'] }] }, verifyStatus: null, designStatus: null, ...over })
 
 test('どの種類の行動項目も、欠けなく全ての欄を持ち、スキーマを通る', () => {
   const L = L0({ human: [], stopped: { stop: 'needs_input', reasons: [] } })
   const qs = [
     { id: 'cycles#1', reason: '周の上限', text: '差し戻し' },
     { id: 'baseline:F1', reason: '層', text: '指摘' },
-    { id: 'route:E1', reason: '人間が決める', text: '原因' },
     { id: 'symptom:C1:gv1', reason: 'r', text: '基準 C1: 症状' },
     { id: 'numeric:C2:gv1', reason: 'r', text: '基準 C2' },
     { id: 'mutants:U1:k', reason: 'r', text: '単位 U1' },
-    { id: 'audit:design:c1:F3', reason: '目標・方針の層の欠陥', text: '原因' },
   ]
   const r = buildReport(L, snapWith(), { stop: 'needs_input', reasons: ['x'], questions: qs })
-  assert.deepEqual(r.actions.map((a) => a.kind), ['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'retro'])
+  assert.deepEqual(r.actions.map((a) => a.kind), ['cycles', 'baseline', 'symptom', 'numeric', 'mutants'])
   for (const a of r.actions) {
     assert.deepEqual(check(REPORT_ACTION, a), [], a.id)
     for (const k of ['recommendation', 'impact', 'evidence', 'risk', 'answer_with', 'ask']) assert.ok(a[k].length > 0, `${a.id}.${k}`)
@@ -106,7 +104,7 @@ test('欄を欠いた行動項目と、知らない種類・状態は、スキ�
     assert.notDeepEqual(check(REPORT_ACTION, rest), [], `${k} を欠いても通った`)
   }
   assert.notDeepEqual(check(REPORT_ACTION, { ...full, kind: 'experiment' }), [])
-  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['approval', 'baseline', 'blocked', 'child', 'cycles', 'failed', 'limit', 'mutants', 'numeric', 'prevent', 'retro', 'route', 'symptom'])
+  assert.deepEqual([...REPORT_ACTION_KINDS].sort(), ['approval', 'baseline', 'blocked', 'child', 'cycles', 'failed', 'limit', 'mutants', 'numeric', 'symptom'])
   assert.deepEqual([...ASKED_STATES], ['met', 'unmet', 'unverified', 'pending'])
 })
 
@@ -207,49 +205,14 @@ test('停止中は完了とみなさない（pending）。閾値を満たさな�
 })
 
 test('review は頼まれたことの一覧を持たない', () => {
-  const r = buildReport(L0({ mode: 'review' }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: [] })
+  const r = buildReport(L0({ mode: 'review' }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [] })
   assert.deepEqual(r.asked, [])
 })
 
-test('prevent は止めない行動項目になり、notes の行と重ねない。review の complete にも出る', () => {
-  const retroRoutes = { prevent: [{ event_id: 'E3', basis: ['E3'], level: 'lint', proposal: '未使用変数の lint を足す', evidence_event: 'E3', recurrences: 2, cheap_signal: 'lint の警告数' }] }
-  const line = preventNotes(retroRoutes)[0]
-  for (const mode of ['create', 'review']) {
-    const L = L0({ mode, notes: [line, '別の開示'] })
-    const r = buildReport(L, snapWith({ retroRoutes }), { stop: 'complete', reasons: [], notes: [], unverified: [], human: [] })
-    const p = r.actions.filter((a) => a.kind === 'prevent')
-    assert.equal(p.length, 1, mode)
-    assert.equal(p[0].blocking, false)
-    assert.equal(p[0].recommendation, '未使用変数の lint を足す')
-    assert.match(p[0].evidence, /E3/)
-    assert.match(p[0].evidence, /2 回/)
-    assert.deepEqual(r.disclosures, ['別の開示'], 'prevent の行は disclosures に重ねない')
+test('種類の決まらない id の問いは、別の種類にせず LedgerError で止める', () => {
+  for (const id of ['audit:design:c1:F3', 'route:E1']) {
+    assert.throws(() => buildReport(L0(), snapWith(), { stop: 'needs_input', reasons: [], questions: [{ id, reason: 'r', text: 't' }] }), (e) => e.name === 'LedgerError' && e.message.includes(id), id)
   }
-})
-
-test('retro の human の項（接頭辞の無い id）は retro で、子スキルの問いにしない。review では CLI answer で答えないと書く', () => {
-  const q = [{ id: 'audit:design:c1:F3', reason: '目標・方針の層の欠陥', text: '原因' }]
-  const needs = buildReport(L0(), snapWith(), { stop: 'needs_input', reasons: [], questions: q })
-  assert.equal(needs.actions[0].kind, 'retro')
-  assert.match(needs.actions[0].answer_with, /CLI answer/)
-  const rev = buildReport(L0({ mode: 'review' }), snapWith(), { stop: 'complete', reasons: [], notes: [], unverified: [], human: q })
-  assert.equal(rev.actions[0].kind, 'retro')
-  assert.doesNotMatch(rev.actions[0].impact, /再照合する/)
-  assert.equal(rev.actions[0].blocking, false)
-  assert.doesNotMatch(rev.actions[0].answer_with, /CLI answer --id/)
-})
-
-test('review の complete は、振り返りの戻す先（routes）を開示の先頭に載せる', () => {
-  const routes = [{ event_id: 'E1', target: 'unit_impl', unit: 'U2', cause: '境界値を落としている' }, { event_id: 'E2', target: 'arch', cause: '単位の分け方が違う' }, { event_id: 'E4', target: 'human', cause: '重ねない' }, { event_id: 'E5', target: 'notes', cause: '重ねない' }]
-  const r = buildReport(L0({ mode: 'review', notes: ['n'] }), snapWith(), { stop: 'complete', reasons: [], routes, notes: [], unverified: [], human: [] })
-  assert.deepEqual(r.disclosures, ['戻す先 unit_impl（単位 U2）: 境界値を落としている（出来事 E1）', '戻す先 arch: 単位の分け方が違う（出来事 E2）', 'n'])
-})
-
-test('止めている項目だけの停止と、止めない項目だけの complete は混ざらない（出た順のまま）', () => {
-  const retroRoutes = { prevent: [{ event_id: 'E3', basis: [], level: 'lint', proposal: '提案', evidence_event: 'E3', recurrences: 1 }] }
-  const r = buildReport(L0({ mode: 'review' }), snapWith({ retroRoutes }), { stop: 'complete', reasons: [], human: [{ id: 'audit:design:c1:F3', reason: '人間が決める欠陥', text: '原因' }], notes: [], unverified: [] })
-  assert.deepEqual(r.actions.map((a) => a.kind), ['retro', 'prevent'])
-  assert.ok(r.actions.every((a) => a.blocking === false))
 })
 
 test('limit の項は CLI が根拠から組み、推奨なしの理由を書く。blocked は cause ごとの推奨を持つ', () => {
@@ -299,10 +262,35 @@ test('decide が返す cause の全てと human の id の接頭辞の全てに�
   assert.ok(causes.length >= 12, `cause を ${causes.length} 個しか拾えない（正規表現が古い）`)
   assert.deepEqual(causes.filter((c) => !CAUSE_ADVICE[c]), [], '表に無い cause がある')
   assert.deepEqual(Object.keys(CAUSE_ADVICE).filter((c) => !causes.includes(c)), [], 'ソースに無い cause が表にある')
-  const prefixes = [...new Set([...src.matchAll(/`(cycles#|baseline:|route:|symptom:|numeric:|mutants:)\$\{/g)].map((m) => m[1].replace(/[:#]$/, '')))]
-  assert.ok(prefixes.length >= 5, `human の id の接頭辞を ${prefixes.length} 個しか拾えない`)
+  const prefixes = [...new Set([...src.matchAll(/`(cycles#|baseline:|symptom:|numeric:|mutants:)\$\{/g)].map((m) => m[1].replace(/[:#]$/, '')))]
+  assert.deepEqual([...prefixes].sort(), ['baseline', 'mutants', 'numeric', 'symptom'], 'human の id の接頭辞を拾えない')
   assert.deepEqual(prefixes.filter((p) => !ACTION_ADVICE[p]), [])
   for (const k of REPORT_ACTION_KINDS) assert.ok(ACTION_ADVICE[k] || k === 'blocked', `${k} の表が無い`)
+})
+
+test('loom の CLI は判断を H.log で直に書かず decide で出来事と行を対にして書く（出来事の源を取り零さない）', () => {
+  const src = readFileSync(path.join(SCRIPTS, 'loom-cli.mjs'), 'utf8')
+  assert.equal(/\bH\.log\(/.test(src), false)
+  // 用途ごとの内訳を数え、判断の源が増減したら気づけるようにする。
+  // mode: mode の選択・段を外す・自律判断と根拠での決定（recordJudgment, #438）
+  // answer: answered() の 1 か所。本人の回答・承認・後からの訂正（cmdAnswer・cmdApprove・cmdCorrect, #438）が通る
+  // dismiss: 問いの取り下げ、limit: config の更新
+  const kinds = [...src.matchAll(/\bH\.decide\(L,\s*\{\s*kind:\s*'([a-z_]+)'/g)].map((m) => m[1])
+  assert.equal(kinds.length, (src.match(/\bH\.decide\(/g) || []).length, 'kind を直に書かない decide 呼び出しがある')
+  const count = Object.fromEntries([...new Set(kinds)].sort().map((k) => [k, kinds.filter((x) => x === k).length]))
+  assert.deepEqual(count, { answer: 1, dismiss: 1, limit: 1, mode: 3 })
+})
+
+// 戻す先を決めた旧い振り返りの経路（#419 で消した）。prd-spec の routes.json は別の契約なので除く。
+test('旧い振り返りの経路と旧い層の定数の名前が、loom の scripts・workflows・契約の表に無い', () => {
+  const plugin = path.join(ROOT, 'plugins', 'loom')
+  const under = (dir) => readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f))
+  const files = [...readdirSync(path.join(plugin, 'skills')).filter((s) => s !== 'prd-spec').map((s) => path.join(plugin, 'skills', s, 'scripts')).filter((d) => existsSync(d)), path.join(plugin, 'workflows')]
+    .flatMap(under).filter((f) => /\.m?js$/.test(f) && !/(\.test|test-harness)\.mjs$/.test(f) && path.basename(f) !== 'prd-spec.js')
+  assert.ok(files.length >= 40, `照らすファイルが ${files.length} 個しか無い`)
+  const old = /planFromRoutes|routes\.json|RETRO_ROUTES|AUDIT_LAYERS|ROUTE_LAYERS|LAYER_MAP|retro-c(?:li|ore)/g
+  const hits = [...files, path.join(plugin, 'skills', 'ledger', 'references', 'api.md')].flatMap((f) => [...new Set(readFileSync(f, 'utf8').match(old))].map((m) => `${path.relative(plugin, f)}: ${m}`))
+  assert.deepEqual(hits, [])
 })
 
 // ---- (2) loomMain の next と status.json ----

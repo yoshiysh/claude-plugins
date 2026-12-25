@@ -9,7 +9,6 @@
 | `scripts/runs-cli.mjs` | CLI（`init`・`next`）。対象の run と黒板を読み、報告を書く |
 | `scripts/runs-core.mjs` | 対象の選択・出来事と証拠の集計・問い・答えの取り込み・報告の組み立て（ファイルを読まない） |
 | `scripts/telemetry.mjs`・`scripts/selector.mjs`・`scripts/usage.mjs` | 実測の記録・改善候補の選別・費用と時間（[telemetry.md](telemetry.md)） |
-| `scripts/retro-cli.mjs`・`scripts/retro-core.mjs` | 旧い経路（下の「旧い経路」） |
 
 判断の役（Workflow）は持たず、原因の判断は probe に委ねる。
 
@@ -39,7 +38,7 @@
 2. 悪かった出来事が 0 件なら、probe を呼ばずに報告する。「読めた記録の範囲では無い」と書くのは、対象の全てが読めて記録と証拠の欠落が無いときだけで、欠落があれば「確かめられない」とする。欠落と言うのは、在ったはずだと記録が示すもの（連番の抜け、特定できないか読めない黒板、悪かった出来事の行が指すのに無いファイル）だけ。持ち主の status のファイルが無いことは含めない。locate のように status を書かない持ち主では、無いことが正常なため。
 3. それ以外は問い（`KIND.RETRO_QUERY`）を 1 つ書いて probe を待ち、答えを取り込んで報告する。
 
-- **原因にするのは、判定が `supported` で確認が `agree` のものだけ。** ほかは理由つきで `undecided` に出す。probe の返す層は、戻す先を決めないので読まない。
+- **原因にするのは、判定が `supported` で確認が `agree` のものだけ。** ほかは理由つきで `undecided` に出す。
 - **途中の状態を台帳に持たない。** 固定した対象と答えから毎回作り直し、報告 → 確定の行 → 台帳 → status（終わりの行）の順に書く。どこで落ちても流し直しで同じ行と同じ報告になり、終わりの行があれば報告がある。報告に時刻を入れないのも同じ理由。
 - 報告の欄の正本は `runs-core.mjs` の `buildReport` と `collect`。
 
@@ -63,7 +62,3 @@
 - status の出来事は run を持たない。同じ黒板・同じ持ち主を続けて使うと、前の run の出来事が後の run に数えられうる（二重にはならない）。
 - 改行で終わらない末尾の書きかけの行は ledger が読み飛ばし、開示されない。
 - retro 以外を種類で絞らないので、短い単体の run も枠を使う。
-
-## 旧い経路
-
-`retro-cli.mjs`・`retro-core.mjs` は、1 つの黒板の出来事から戻す先の層を決めて `routes.json` を書く、前の形の retro。SKILL.md からは案内しない。`tests/` の loom の結合テスト（`loom-verify`・`loom-audit-probe`・`loom-retro-prevent`・`loom-run-record`）がまだこの CLI を通すので残している。mode の流れが `routes.json` を使わなくなったら（`docs/design/loom-playbook.md` の P7 の後）、2 つのファイルとそのテスト（`core`・`flow`・`run-record` と、`runs-core.test.mjs` の旧い側の照合）をまとめて消す。両方の経路が使う種類の一覧と提案の照合は `runs-core.mjs` が持つ。

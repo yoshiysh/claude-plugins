@@ -284,7 +284,7 @@ export const PROBE_QUERY_SCHEMA = obj({
   })),
 }, ['plan_guide', 'prevention_guide'])
 // 再発を止める提案（形の照合は api.mjs の preventionProblems）。
-// 鍵の集合の正本。preventionProblems の「知らない鍵」・routes の prevent・retro の取り込みがここから導く。
+// 鍵の集合の正本。preventionProblems の「知らない鍵」・答えの契約の prevention がここから導く。
 export const PREVENTION_FIELDS = {
   level: { type: 'string', enum: [...PREVENT_LEVELS] },
   proposal: text,
@@ -333,29 +333,6 @@ export const PROBE_ANSWER_SCHEMA = obj({
   undecided: list(obj({ intent_id: text, key: text, reason: str })),
   groups: orNull(obj({ groups: list(obj({ id: text, layer: text, root_cause: str, keys: list(text) })), unassigned: list(text) })),
 })
-export const RETRO_ROUTES_SCHEMA = obj({
-  schema: { type: 'int', enum: [1] },
-  cycle: { type: 'int', min: 1 },
-  routes: list(obj({
-    event_id: text,
-    layer: orNull(str),
-    target: { type: 'string', enum: ['arch', 'unit_design', 'unit_test', 'unit_impl', 'goal', 'notes', 'human'] },
-    unit: orNull(str),
-    cause: str,
-    basis: list(text),
-    premise_refuted: bool,
-    decisions: list(text), // 根拠に含まれる司令塔の判断の出来事の id（無ければ空。#332）
-  }, ['decisions'])),
-  human: list(obj({ id: text, reason: str, text: str })),
-  notes: list(str),
-  // 再発を止める提案。target に足さず別の配列に置く（loom は当てずに報告に載せる。#332）。
-  prevent: list(obj({
-    event_id: text,
-    basis: list(text),
-    ...PREVENTION_FIELDS,
-    recurrences: int0,
-  })),
-}, ['prevent'])
 export const DESIGN_SCHEMA = obj({
   schema: { type: 'int', enum: [1] },
   goal_version: text,
@@ -572,7 +549,7 @@ export const EXPERIMENT_RESULTS_SCHEMA = obj({
 })
 
 // loom の報告の形（loom の references/design.md「報告の形（#334）」）。項の種類・状態の閉集合と必須の欄をここに置く。
-export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'route', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'retro', 'prevent', 'failed', 'approval'])
+export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'failed', 'approval'])
 export const ASKED_STATES = Object.freeze(['met', 'unmet', 'unverified', 'pending'])
 export const REPORT_ASKED = obj({ id: text, kind: { type: 'string', enum: ['goal', ...Object.keys(CRITERION_KINDS)] }, text, state: { type: 'string', enum: [...ASKED_STATES] }, result: text })
 export const REPORT_ACTION = obj({
@@ -927,7 +904,7 @@ export const DRAFT_STATUS_SCHEMA = statusSchema({
   waves: list(list(text)), // 依存の順の単位の波（TRIAGE の units から）
   wave: int0, // 次に流す波の番号
   done: list(text), // この周で書き終えた単位
-  rework: list(obj({ unit: text, causes: list(str) })), // 差し戻された単位と原因の記述（retro の行き先の記述をそのまま）
+  rework: list(obj({ unit: text, causes: list(str) })), // 差し戻された単位と原因の記述（`rework` で受けたまま）
   docs: list(obj({ key: text, fixed: bool, digest: orNull(text) })),
   entry_digest: orNull(text),
   open_tbd: list(text),
@@ -988,7 +965,6 @@ export const REGISTRY = Object.freeze([
   { kind: 'PROBE_QUERY', dir: 'audit', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
   { kind: 'PROBE_ANSWER', dir: 'probe', file: /^answer-[a-z0-9_-]+\.json$/, schema: PROBE_ANSWER_SCHEMA, status: false },
   { kind: 'RETRO_QUERY', dir: 'retro', file: /^probe-query-[a-z0-9_-]+\.json$/, schema: PROBE_QUERY_SCHEMA, status: false },
-  { kind: 'RETRO_ROUTES', dir: 'retro', file: 'routes.json', schema: RETRO_ROUTES_SCHEMA, status: false },
   { kind: 'DESIGN', dir: 'design', file: 'design.json', schema: DESIGN_SCHEMA, status: false, attached: true },
   { kind: 'TRIAGE', dir: 'triage', file: 'triage.json', schema: TRIAGE_SCHEMA, status: false },
   { kind: 'TRIAGE_DECISIONS', dir: 'triage', file: 'decisions.json', schema: TRIAGE_DECISIONS_SCHEMA, status: false },

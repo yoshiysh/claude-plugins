@@ -25,7 +25,7 @@ disable-model-invocation: true
 - 静的に決まること（波の順・入口の基準・引き継ぐ TBD・meta の形と逐語の引用・文書の検査・木の digest・申告漏れ・裁定の台帳の版の照合）は CLI が決める。
 - 書くことは writer が行う。司令塔（この SKILL.md を読む session）は CLI と役を流し、出力に手を加えない。
 - **loom の `next` はこの CLI を呼ばない。** `next` は `prd`・`spec` の段の手 3 を返し、司令塔が下の手順で CLI を呼ぶ（loom の scripts が import するのは ledger だけ）。
-- draft は他のスキルを呼ばない。前段（`TRIAGE`・`TRIAGE_STATUS`・`TRIAGE_DECISIONS`・`FLOW`・`FLOW_STATUS`（仕様の段だけ。PRD の段は読まない）・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`）は `readContract` で読む。監査は loom が audit を流し、差し戻しは retro の行き先から `rework` で受ける。
+- draft は他のスキルを呼ばない。前段（`TRIAGE`・`TRIAGE_STATUS`・`TRIAGE_DECISIONS`・`FLOW`・`FLOW_STATUS`（仕様の段だけ。PRD の段は読まない）・`SETTLE_RESOLUTIONS`・`SETTLE_STATUS`）は `readContract` で読む。監査は loom が audit を流し、差し戻しは `rework` で受ける。
 
 ## 手順
 
@@ -46,7 +46,7 @@ CLI は `[SKILL_DIR]/scripts/draft-cli.mjs`。出力は JSON 1 行（拒否は�
 7. 控えた後に `put --state <stateDir>` で保存する。`phase` が `audit` で、`audited_digest` があり、それが `tree_digest` と今の木の digest の両方に一致するときだけ、`init` の repo に書く（違えば何も書かずに終了コード 2）。書くのは文書の隣の `.tbd.json`（開いている TBD。無ければ消す）・`docs/<kind>/INDEX.md`・仕様書の状態遷移図から導出した形式モデル（`tests/formal/<topic>/` の `<Model>.tla`・`.cfg`・`README.md`・`check.test.mjs`）。モデルが確かめていないことは、出力の `formal_models[].warnings` と形式モデルの `README.md` に出る（保存は止めない）。文書は writer が書いたままで、put は書き換えない。put の出力は木に入らないので、続けて流しても監査した版は変わらない。
 8. `report --state <stateDir>` で事後報告（裁定の台帳の method・answered_by・measured・hold・upstream_revision）を自分の台帳の `report.md` に書き、その path を返す。
 
-retro が文書の層へ差し戻したら（6 の後、7 の前）`rework --state <stateDir> --unit <単位>… [--cause <原因>]…`（または `--file <{ units, causes }>`）で受け、2 に戻る。差し戻しは `phase` が `audit` のときだけ受け、1 回の `rework` に全ての単位を渡す（単位は TRIAGE の単位の ID か、retro の `--units` に渡す文書の単位の名前 `<kind>-<topic>`）。
+文書の層へ差し戻されたら（6 の後、7 の前）`rework --state <stateDir> --unit <単位>… [--cause <原因>]…`（または `--file <{ units, causes }>`）で受け、2 に戻る。差し戻しは `phase` が `audit` のときだけ受け、1 回の `rework` に全ての単位を渡す（単位は TRIAGE の単位の ID か、文書の単位の名前 `<kind>-<topic>`）。
 
 読むだけのコマンド: `check --state <stateDir> [--doc <キー>]…`（文書の検査。writer の内部ループと司令塔が使う）、`tree-digest --state <stateDir>`（木と文書ごとの digest と no_progress）、`formal-model --state <stateDir>`（形式モデルの導出。書くのは put）。
 

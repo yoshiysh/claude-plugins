@@ -9,7 +9,6 @@ import { setup as setupDesign, validGoal } from '../.agents/skills/design/script
 import { cli as testCli, drive as driveTest } from '../.agents/skills/test/scripts/test-harness.mjs'
 import { cli as implCli, drive as driveImpl } from '../.agents/skills/implement/scripts/test-harness.mjs'
 import { IMPL, TESTS, TEST_ARGV, attachDesignDocs, auditStatusFixture, cli as verifyCli, drive as driveVerify, e2eReport, putContract, toolText } from '../.agents/skills/verify/scripts/test-harness.mjs'
-import { cli as retroCli } from '../.agents/skills/retro/scripts/test-harness.mjs'
 import { main as loomMain } from '../.agents/skills/loom/scripts/loom-cli.mjs'
 import { verifiedGoal } from './helpers/goal-inputs.mjs'
 
@@ -51,7 +50,7 @@ test('design → test → implement → verify（check + e2e + repro）結合: �
 })
 
 // ---------------- テストの検出力（#326）の通しのテスト（verify の references/design.md「通しのテスト」） ----------------
-// loom の next から本物の test・verify・retro・loom の CLI を通す。goal と design の契約は手で置き、役（test_writer・runner・probe）は偽物。
+// loom の next から本物の test・verify・loom の CLI を通す。goal と design の契約は手で置き、役（test_writer・runner）は偽物。
 
 const loom = (...argv) => {
   const r = loomMain(argv)
@@ -139,29 +138,6 @@ async function callVerify(s, n, handlers = {}) {
   assert.equal(r.code, 0, JSON.stringify(r))
   const v = await driveVerify(s.state, handlers, { out: s.d })
   assert.equal(v.stop.stop, 'complete', JSON.stringify(v.stop))
-}
-
-// loom の retro の呼び出しを retro の CLI に渡し、偽の probe が全ての出来事を「実装の層（テスト）」と判じる。
-function callRetro(s, n) {
-  const r = n.command === 'init' ? retroCli('init', '--state', s.state, '--units', n.units_file) : null
-  if (r) assert.equal(r.code, 0, JSON.stringify(r))
-  let q = retroCli('next', '--state', s.state)
-  assert.equal(q.step, 'probe', JSON.stringify(q))
-  const query = readContract(s.state, KIND.RETRO_QUERY, { file: q.query_file })
-  putContract(s.state, 'probe', q.answer_file, {
-    schema: 1,
-    bundle_id: q.bundle_id,
-    judgments: query.facts.map((f, i) => ({
-      intent_id: `I-p-${i + 1}`, key: `k${i + 1}`, verdict: 'supported',
-      summary: 'テストが振る舞いを確かめていない', quote: f.quote, support: [f.id], basis: [f.id], obligation: null,
-      layer: '実装', added_findings: [], confirm: { verdict: 'agree', quote: f.quote, reason: '妥当' },
-    })),
-    undecided: [],
-    groups: null,
-  })
-  q = retroCli('next', '--state', s.state)
-  assert.equal(q.stop, 'complete', JSON.stringify(q))
-  return { ...readContract(s.state, KIND.RETRO_ROUTES), facts: query.facts }
 }
 
 async function untilVerifyBefore(s, testText) {
@@ -252,14 +228,11 @@ test('#326 通し 2: 実装の後、変異で落ちないテストは survived �
   assert.notEqual(n.skill, 'retro')
 })
 
-// ---------------- 明示的に呼んだ本物の retro（loom からは自動起動しない） ----------------
-
 const A_TEST = 'src/a.test.mjs'
 const B_TEST = 'src/b.test.mjs'
 const TWO_UNITS = [{ id: 'U1', paths: ['src/a.mjs'], tests: [A_TEST] }, { id: 'U2', paths: ['src/b.mjs'], tests: [B_TEST] }]
-const unitTestRoutes = (routes, unit) => routes.routes.filter((r) => r.target === 'unit_test' && r.unit === unit)
 
-test('#326 本物の retro（明示実行）: loom は blocked で止まり retro を自動起動しないが、明示的に retro を実行すれば出来事を取り込んで routes.json を返せる', async (t) => {
+test('#326 複数の単位のテストが実装の前に通ると、loom は retro を呼ばず blocked で止まり、単位ごとの出来事が verify の status に残る', async (t) => {
   const s = setupPowerRun(t, { units: TWO_UNITS })
   let n = loom('next', '--state', s.state)
   assert.equal(n.skill, 'test', JSON.stringify(n))
@@ -268,19 +241,13 @@ test('#326 本物の retro（明示実行）: loom は blocked で止まり retr
   n = loom('next', '--state', s.state)
   assert.equal(n.mode, 'before', JSON.stringify(n))
   await callVerify(s, n)
-  const vst = readContract(s.state, KIND.VERIFY_STATUS)
-  assert.deepEqual(vst.events.filter((e) => e.stage === 'before').map((e) => e.ref).sort(), [A_TEST, B_TEST])
 
   n = loom('next', '--state', s.state)
   assert.equal(n.stop, 'blocked', JSON.stringify(n))
   assert.equal(n.cause, 'verify_before_failed')
   assert.notEqual(n.skill, 'retro')
-
-  // 利用者が明示的に retro を実行した場合は U1・U2 の出来事を取り込める
-  const unitsFile = path.join(s.d, 'retro-units.json')
-  writeFileSync(unitsFile, JSON.stringify(s.units))
-  const routes = callRetro(s, { command: 'init', units_file: unitsFile })
-  for (const u of ['U1', 'U2']) assert.ok(unitTestRoutes(routes, u).length > 0, JSON.stringify(routes))
+  const { events } = readContract(s.state, KIND.VERIFY_STATUS)
+  assert.deepEqual(events.filter((e) => e.stage === 'before').map((e) => [e.kind, e.unit, e.ref]).sort(), [['test_failed', 'U1', A_TEST], ['test_failed', 'U2', B_TEST]])
 })
 
 // ---------------- 振る舞いの固定（#327）の通しのテスト（test の references/design.md「振る舞いの固定（#327）」の「通しのテスト」） ----------------

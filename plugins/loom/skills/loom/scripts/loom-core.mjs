@@ -95,14 +95,10 @@ export function newLedger({
     // 各段の消化印（直前の周の契約指紋を stale_sigs に記録し、子スキルの cycle 番号に依存せず再実行を判別する）。
     baseline_done: false,
     audit_frame_sigs: {}, // { [phase]: sig }
-    stale_sigs: {}, // { design_audit?, impl_audit?, verify?, retro_status? }
+    stale_sigs: {}, // { design_audit_basis?, impl_audit_basis?, verify_basis?: { sig, basis } }
     repro_done: {}, // { [phase]: key }
-    retro_done: {}, // { [gate]: key }
-    applied_routes_sig: null,
     // 差し戻し待ち（mark-reworked で消化する）。
     pending_rework: [], // [{ skill: 'design'|'test'|'implement', file, summary, payload }]
-    // 周の上限超過で保留した差し戻し。
-    pending_redo: null, // { id: 'cycles#<n>', plan, summary }
     human: [], // [{ id, reason, text }]
     answers: [], // [{ id, text?, reason?, dismiss?: bool }]
     notes: [],
@@ -131,7 +127,7 @@ export function validateLedger(L) {
 export const cycleLimit = (L) => L.config.max_cycles + new Set(arr(L.answers).filter((a) => a.id.startsWith('cycles#') && !a.dismiss).map((a) => a.id)).size
 
 const answered = (L, id) => arr(L.answers).some((a) => a.id === id)
-export const openHuman = (L) => arr(L.human).filter((h) => (h.id.startsWith('cycles#') ? !!L.pending_redo && L.pending_redo.id === h.id : !answered(L, h.id)))
+export const openHuman = (L) => arr(L.human).filter((h) => !h.id.startsWith('cycles#') && !answered(L, h.id))
 
 // 受理の判定（docs/design/loom.md「スキル audit」「スキル loom」）。
 // - doc_mismatch: evidence_level >= 2 で必須の欠陥。
@@ -167,9 +163,8 @@ export function classifyFindings(auditStatus, verifyStatus = null) {
   return { required, needsRepro, unverified, refuted }
 }
 
-// 目標・方針の層（利用者に返す層）か。
-const GOAL_LAYERS = new Set(['目標', '方針', '目標・方針', 'goal'])
-export const isGoalLayerFinding = (f) => GOAL_LAYERS.has(f && f.layer)
+// 層 goal（利用者に返す層）の指摘か。
+export const isGoalLayerFinding = (f) => !!f && f.layer === 'goal'
 
 // audit の停止が「完了」または「上の層の指摘・群・検証不能だけの needs_input」（docs/design/loom.md:305）か。
 export function isAuditDone(st) {
@@ -265,65 +260,9 @@ export function experimentsOpen(snap, halts = childHalts(snap)) {
 // 実験で決めた問い（design の status の写し。loom は保存しない）を報告の notes に 1 行ずつ。
 const experimentNotes = (snap) => arr(snap.designStatus && snap.designStatus.experiment_answers).map((e) => `実験で決めた問い: ${e.question}（${e.id}）→ ${e.answer}。観測: ${e.observed}。根拠: ${arr(e.evidence).map((x) => x.path).join(', ')}`)
 
-// retro の routes.json から差し戻し計画を作る。
-export function planFromRoutes(routesDoc) {
-  const routes = arr(routesDoc && routesDoc.routes)
-  const designArch = []
-  const designUnits = {} // { [unit]: causes[] }
-  const testUnits = {}
-  const implUnits = {}
-  const human = [...arr(routesDoc && routesDoc.human)]
-  const notes = [...arr(routesDoc && routesDoc.notes)]
-  for (const r of routes) {
-    if (r.target === 'arch') designArch.push(r.cause)
-    else if (r.target === 'unit_design' && r.unit) (designUnits[r.unit] ||= []).push(r.cause)
-    else if (r.target === 'unit_test' && r.unit) (testUnits[r.unit] ||= []).push(r.cause)
-    else if (r.target === 'unit_impl' && r.unit) (implUnits[r.unit] ||= []).push(r.cause)
-    else if (r.target === 'goal' || r.target === 'human') {
-      human.push({ id: `route:${r.event_id}`, reason: r.target === 'goal' ? '目標・方針の層への差し戻し' : '人間が決める欠陥', text: r.cause })
-    } else if (r.target === 'notes') {
-      if (r.cause) notes.push(r.cause)
-    }
-  }
-  const hasDesign = designArch.length > 0 || Object.keys(designUnits).length > 0
-  const hasTest = Object.keys(testUnits).length > 0
-  const hasImpl = Object.keys(implUnits).length > 0
-  const rework = []
-  if (hasDesign) {
-    const causes = { ...(designArch.length ? { arch: designArch } : {}), ...designUnits }
-    rework.push({
-      skill: 'design',
-      payload: { ...(designArch.length ? { arch: true } : {}), ...(Object.keys(designUnits).length ? { units: Object.keys(designUnits) } : {}), causes },
-    })
-  }
-  if (hasTest) {
-    rework.push({ skill: 'test', payload: { units: Object.keys(testUnits), causes: testUnits } })
-  }
-  if (hasImpl) {
-    rework.push({ skill: 'implement', payload: { units: Object.keys(implUnits), causes: implUnits } })
-  }
-  return { rework, human, notes, hasRework: rework.length > 0 }
-}
-
-export function reworkSummary(plan) {
-  const parts = []
-  for (const rw of arr(plan && plan.rework)) {
-    if (rw.skill === 'design') {
-      if (rw.payload.arch) parts.push(`方式設計のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes.arch).join(' / ')}）`)
-      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} の設計のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
-    } else if (rw.skill === 'test') {
-      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} のテストのやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
-    } else if (rw.skill === 'implement') {
-      for (const u of arr(rw.payload.units)) parts.push(`単位 ${u} の実装のやり直し（原因: ${arr(rw.payload.causes && rw.payload.causes[u]).join(' / ')}）`)
-    }
-  }
-  return parts.join('; ')
-}
-
 // 今の周で audit・verify の結果が新しいかを測る指紋。
 export const auditKey = (cycle, phase, basis) => `${cycle}:${phase}:${basis}`
-export const contractSig = (doc) => (doc ? sha16(JSON.stringify(doc)) : null)
-export const routesSig = contractSig
+const contractSig = (doc) => (doc ? sha16(JSON.stringify(doc)) : null)
 
 function auditProblems(auditStatus, verifyStatus = null) {
   if (!auditStatus) return { required: [], unseen: [], undecided: [] }
@@ -366,10 +305,8 @@ const testsUnion = (testStatus) => arr(testStatus && testStatus.units).flatMap((
   .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 const hashKey = (xs) => JSON.stringify(xs.map((x) => [x.path, x.hash]))
 const currentTestHash = (testStatus) => new Map(testsUnion(testStatus).map((x) => [x.path, x.hash]))
-// 実装の前の関門の鍵: verify の実装の前の出来事（stage: 'before'）の id の集合の指紋。verify は通ったファイルの出来事を
-// 中身ごとに 1 回だけ残すので、鍵が変わることと retro がまだ取り込んでいない出来事があることが同じになる。
+// verify の実装の前の出来事（stage: 'before'）の id。
 const beforeEventIds = (snap) => arr(snap.verifyStatus && snap.verifyStatus.events).filter((e) => e && e.stage === 'before').map((e) => e.id).sort()
-const beforeGateKey = (snap) => `verify:before:${sha16(JSON.stringify(beforeEventIds(snap)))}`
 // 実装の前に通った（ok: false）ファイルのうち、hash が今の test の契約と同じもの。
 function stayedBefore(snap) {
   const B = snap.verifyStatus && snap.verifyStatus.before
@@ -452,14 +389,6 @@ function pinMutantItems(snap) {
   return [...byUnit].map(([unit, xs]) => ({ id: `mutants:${unit}:${M.key}`, reason: PIN_MUTANTS_REASON, text: `単位 ${unit}: ${xs.join('; ')}` }))
 }
 
-// 関門の retro を経ても同じ中身のまま実装へ進んだファイル。固定のファイルは赤のまま進まないので開示しない（#327）。
-const passedBefore = (L, snap) => {
-  if (!L.test || L.retro_done['verify:before'] !== beforeGateKey(snap)) return []
-  const pins = new Set(pinSets(snap.design && snap.design.units).pins)
-  const repros = new Set(reproSets(snap.design && snap.design.units).repros)
-  return stayedBefore(snap).filter((p) => !pins.has(p) && !repros.has(p))
-}
-const PASSED_BEFORE = '実装の前に落ちなかったまま進んだ'
 // complete の報告の notes に足す行: 関門を通したファイルと、verify の unseen。
 // 症状の段を流さない run（create と --no-exec の update）の、再現の基準の開示。
 function skippedSymptomNotes(L, snap) {
@@ -480,9 +409,6 @@ function numericNotes(L, snap) {
   for (const x of numericAfterState(snap.goal, v).inconclusive) notes.push(`数値の基準 ${x.id} が実装の後に判断不能（${reasonText(x.reasons)}）。合格に数えていない`)
   return notes
 }
-// retro の再発を止める提案（routes.json の prevent）。当てず、報告に載せるだけ（利用者が採るか決める。#332）。
-export const preventNotes = (routesDoc) => arr(routesDoc && routesDoc.prevent).map((p) =>
-  `再発を止める提案（${p.level}。出来事 ${p.event_id}、同じ原因の過去の差し戻し ${p.recurrences} 回）: ${p.proposal}${p.cheap_signal ? `。安く常に出す信号: ${p.cheap_signal}` : ''}`)
 // 症状が起きないまま受け入れた再現の基準（受け入れは answer・dismiss のどちらも数える）。notes と報告の asked の正本。
 export function acceptedUnreproduced(L, snap) {
   if (L.mode !== 'update') return []
@@ -493,12 +419,10 @@ function unreproducedNotes(L, snap) {
   return acceptedUnreproduced(L, snap).map((c) => `再現の基準 ${c} は症状が起きないまま進めた（未再現）`)
 }
 export const reportNotes = (L, snap) => [
-  ...passedBefore(L, snap).map((p) => `${PASSED_BEFORE}: ${p}`),
   ...skippedSymptomNotes(L, snap),
   ...unreproducedNotes(L, snap),
   ...numericNotes(L, snap),
   ...experimentNotes(snap),
-  ...preventNotes(snap.retroRoutes),
   ...arr(snap.verifyStatus && snap.verifyStatus.unseen).map((u) => `verify の確かめていないもの: ${u.what}: ${u.why}`),
 ]
 
@@ -583,8 +507,6 @@ export function decide(L, snap) {
     }
     const finalClass = classifyFindings(reviewAudit, snap.verifyStatus)
     return stop('complete', ['対象を検査した（確かめるだけで直さない。振り返りが必要な場合は retro を明示的に実行する）'], {
-      routes: [],
-      human: [],
       notes: reviewNotes(reviewAudit, snap.verifyStatus),
       unverified: finalClass.unverified.map((f) => ({ id: f.id, phase: 'review', claim: f.claim, evidence_level: f.evidence_level })),
     })
@@ -652,7 +574,6 @@ export function decide(L, snap) {
     const dKey = auditKey(L.cycle, 'design', designVer)
     const dSig = contractSig(dAudit)
     const dFresh = isAuditDone(dAudit) && dAudit.goal_version === goalVer
-      && dSig !== (L.stale_sigs && L.stale_sigs.design_audit)
       && !isStaleOn(L.stale_sigs && L.stale_sigs.design_audit_basis, dSig, designVer)
     if (!dFresh) {
       return { action: 'call', skill: 'audit', phase: 'design', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: dKey }
@@ -710,7 +631,6 @@ export function decide(L, snap) {
   const vSig = contractSig(snap.verifyStatus)
   const vFullDone = snap.verifyStatus && snap.verifyStatus.stopped && snap.verifyStatus.stopped.stop === 'complete'
     && (snap.verifyStatus.checks.key !== null || (snap.verifyStatus.e2e && snap.verifyStatus.e2e.key !== null) || (snap.verifyStatus.after && snap.verifyStatus.after.key !== null))
-    && vSig !== (L.stale_sigs && L.stale_sigs.verify)
     && !isStaleOn(L.stale_sigs && L.stale_sigs.verify_basis, vSig, implKey)
   if (!vFullDone) {
     return { action: 'call', skill: 'verify', mode: 'full', initialized: !!snap.verifyStatus }
@@ -746,7 +666,6 @@ export function decide(L, snap) {
     const iKey = auditKey(L.cycle, 'impl', implKey)
     const iSig = contractSig(iAudit)
     const iFresh = isAuditDone(iAudit) && iAudit.goal_version === goalVer
-      && iSig !== (L.stale_sigs && L.stale_sigs.impl_audit)
       && !isStaleOn(L.stale_sigs && L.stale_sigs.impl_audit_basis, iSig, implKey)
     if (!iFresh) {
       return { action: 'call', skill: 'audit', phase: 'impl', initialized: Object.keys(snap.audits || {}).length > 0, audit_key: iKey }
@@ -801,7 +720,7 @@ export function buildStatus(L, snap, unverified = []) {
     events: L.events,
     calls: L.calls,
     agents_total: totalAgents(snap),
-    unseen: passedBefore(L, snap).map((p) => ({ what: p, why: PASSED_BEFORE })),
+    unseen: [],
     ...(L.mode ? { mode: L.mode } : {}),
     ...(L.playbook ? { playbook: L.playbook } : {}),
     ...(L.playbook ? { skipped_stages: skippedStages } : {}),

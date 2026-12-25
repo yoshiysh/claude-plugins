@@ -432,6 +432,7 @@ test('証拠は件数に入れず、同じ本文を回数つきで 1 件に畳�
   assert.deepEqual(q.facts.filter((f) => f.type !== 'evidence').map((f) => f.id).sort(), report.events.map((e) => e.id).sort())
   for (const f of q.facts) assert.ok(f.claim === f.quote && norm(f.quote).length >= QUOTE_MIN, `引用の照合に足りる同じ文: ${JSON.stringify(f)}`)
   assert.match(q.plan_guide, /basis/)
+  assert.ok(q.prevention_guide.includes(PREVENT_LEVELS.join(' > ')), '提案の依頼に層の順が載る')
 })
 
 // ---------------- 原因と改善案 ----------------
@@ -445,7 +446,7 @@ test('supported で確認が agree の判定だけを原因にし、基にした
   const id = (part) => facts.find((f) => f.claim.includes(part)).id
   const [e1, e2, x] = [id('検査 lint'), id('単体テスト'), id('提出の引用')]
   answer(w, r, [
-    judgment('I1', [e1], { layer: '進め方' }), judgment('I2', [x]),
+    judgment('I1', [e1], { layer: 'impl' }), judgment('I2', [x]),
     judgment('I3', [e2], { confirm: 'disagree' }), judgment('I4', [e2], { confirm: 'unverifiable' }), judgment('I5', [e2], { confirm: null }),
     judgment('I6', [e2], { verdict: 'refuted' }), judgment('I7', [e2], { verdict: 'partial' }),
   ], [{ intent_id: 'I8', key: 'k8', reason: '試行の上限に達した' }])
@@ -573,6 +574,36 @@ test('問いの手を記録できない next は blocked を返して問いを�
   assert.equal(ok(next(w, r)).step, 'probe')
   answer(w, r)
   assert.equal(completed(w, r).run_id, r.id)
+})
+
+for (const [what, breakIt, cause] of [
+  ['記録の場所が無い', (r) => rmSync(r.dir, { recursive: true }), 'run_ref_broken'],
+  ['台帳が壊れた', (r) => writeFileSync(path.join(r.board, 'retro', 'ledger.json'), '{'), 'ledger_load'],
+]) {
+  test(`${what}黒板の next は blocked（${cause}）を返し、問いを書かず新しい run も開かない`, (t) => {
+    const w = world(t)
+    failing(w)
+    const r = initRetro(w)
+    breakIt(r)
+    const runs = readdirSync(parentDir(r))
+    const out = ok(next(w, r))
+    assert.deepEqual([out.stop, out.cause, out.step], ['blocked', cause, undefined])
+    assert.deepEqual([queries(r), readdirSync(parentDir(r))], [[], runs])
+  })
+}
+
+test('問いの手は、束の違う答えの next（終了状態 2）では確定せず、合う答えの next で 1 度だけ確定する', (t) => {
+  const w = world(t)
+  failing(w)
+  const r = initRetro(w)
+  const { bundle_id, answer_file } = ok(next(w, r))
+  const hand = () => rowsOf(r.dir).filter((x) => x.subject === `probe:${bundle_id}`).map((x) => [x.kind, x.state])
+  w.drive([on('probe', r.board, 0).contract(answer_file, { schema: 1, bundle_id: 'other', judgments: [], undecided: [], groups: null })])
+  refused(next(w, r))
+  assert.deepEqual(hand(), [['start', 'asked']])
+  answer(w, r)
+  completed(w, r)
+  assert.deepEqual(hand(), [['start', 'asked'], ['settle', 'imported']])
 })
 
 // ---------------- 流し直し ----------------

@@ -78,7 +78,7 @@ export function unseededQuery(extra = {}) {
         id: 'E1', type: 'event', origin: 'audit:impl', unit: 'U1',
         claim: '終了状態 2 の仕様に対して 1 を返した',
         quote: '終了状態 2 の仕様に対して 1 を返した',
-        subject: null, obligation: null, layer: '実装',
+        subject: null, obligation: null, layer: 'impl',
         severity: null, confidence: null, claim_kind: null, evidence_level: null, locations: [],
       },
     ],

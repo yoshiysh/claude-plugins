@@ -30,16 +30,16 @@ run() {
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }
 
-ALL="TypeOK RowHasEvent NoDecisionInFailures PreventOnlyAccepted PreventHasEvidence PreventHasWhy PreventHasSignal PreventKeepsRoute DecisionToNotes HistMatches RecBeforeOwn"
+ALL="TypeOK RowHasEvent NoDecisionInFailures PreventOnlyAccepted PreventHasEvidence PreventHasWhy PreventHasSignal"
 run normal none $ALL
 if grep -q 'No error has been found' "$work/normal.log"; then ok "normal"; else ng "normal" normal; fi
 
-for w in W_Prevented W_DeepDig W_LowerLevel W_DecisionNotes W_Rework W_RowWritten W_PreventAfterRework; do
+for w in W_Prevented W_DeepDig W_LowerLevel W_RowWritten; do
   run "witness-$w" none "$w"
   if grep -q "Invariant $w is violated" "$work/witness-$w.log"; then ok "witness $w"; else ng "witness ${w}（届かない）" "witness-$w"; fi
 done
 
-for pair in rowfirst:RowHasEvent decisionasfailure:NoDecisionInFailures preventunaccepted:PreventOnlyAccepted noevidencecheck:PreventHasEvidence nowhy:PreventHasWhy nosignal:PreventHasSignal preventasrework:PreventKeepsRoute decisiontorework:DecisionToNotes notescounts:HistMatches recafter:RecBeforeOwn; do
+for pair in rowfirst:RowHasEvent decisionasfailure:NoDecisionInFailures preventunaccepted:PreventOnlyAccepted noevidencecheck:PreventHasEvidence nowhy:PreventHasWhy nosignal:PreventHasSignal; do
   mut=${pair%%:*}; inv=${pair#*:}
   run "mutant-$mut" "$mut" "$inv"
   if grep -q "Invariant $inv is violated" "$work/mutant-$mut.log"; then ok "mutant $mut killed by $inv"; else ng "mutant ${mut}（${inv} で落ちない）" "mutant-$mut"; fi

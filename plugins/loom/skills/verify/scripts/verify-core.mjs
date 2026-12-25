@@ -520,7 +520,7 @@ export function recordBase(L, byCriterion) {
     syncNumericItem(L, m, L.numeric.base[m.criterion])
   }
 }
-// 実装の後の両側の測定の記録。判定は judge。閾値を満たさない・悪化は出来事 verify_failed（loom が retro へ回す）。
+// 実装の後の両側の測定の記録。判定は judge。閾値を満たさない・悪化は出来事 verify_failed。
 export function recordAfter(L, byCriterion) {
   for (const m of arr(L.measure)) {
     const b = byCriterion[m.criterion]
