@@ -430,7 +430,7 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 | 10 | S9-9: 1 playbook 1 run（別の stateDir）。goal と文書を次の run へ渡す | 1 goal に 1 黒板。run はその上の 1 つの playbook の実行で、並べ直しと一時停止では同じ run が続く。終わる返しの後に同じ黒板で続けるのは新しい run（[黒板と run](#黒板と-run)） | — |
 | 11 | 現状の検査の指摘の写しも、draft の作業ディレクトリも無い（済み） | 契約を直に読み、文書は repo の path で書く | `design-cli.mjs`、`draft-cli.mjs` |
 | 12 | 1 つの triage の plan が要求文書と仕様書を一緒に分け、draft が両方を書く | `prd` と `spec` の別の段にする | `triage/SKILL.md:42` |
-| 13 | `prd-spec` は 1 つのスキルで、S9 で mode `author` を足す予定 | `prd`・`spec` の段にする。`author` は作らない | `prd-spec/SKILL.md` |
+| 13 | 要求文書と仕様書は `prd`・`spec` の段で作り、1 つのスキルだった旧 `prd-spec` は無い（済み） | `prd`・`spec` の段にする。`author` は作らない | `playbooks.mjs` |
 | 14 | 計画を Issue にするスキルと mode は無い（済み） | 置かない（S9-9 のまま） | `playbooks.mjs` |
 | 15 | loom の周の上限は 1 つの手段で 2 周の規則だけで、検査を外す口は無い（済み）。単位のやり直し、audit の周、settle の周の上限は、それぞれのスキルに残る | 1 つの手段で 2 周の規則に一本化し、届いたら手段を変える。検査は外さない | `stage-driver.mjs`、`audit-cli.mjs` の `--max-cycles`、`settle/SKILL.md` の `--limit` |
 | 16 | fm-run は repo の中の `.formal-method/runs/` に自分の状態を置く | 黒板の中に置く | `fm-run/SKILL.md:50` |

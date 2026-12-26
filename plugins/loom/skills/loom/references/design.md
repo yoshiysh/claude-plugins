@@ -278,9 +278,9 @@ loom.md の [入口と playbook（#341）](../../../../../docs/design/loom.md#�
 - `body` の出力（静的に決まるので CLI が組む）：
   - 1 行目は `SKILL_DIR=<兄弟のディレクトリの実体の絶対 path>`。
   - 続けて兄弟の SKILL.md の frontmatter を除いた本文。本文の中の `[SKILL_DIR]` は 1 行目の path に置き換えて出す。相対のリンク（`references/design.md` など）は 1 行目の path から解く（router の手順の頭に 1 文で書く）。
-  - 出力は Bash の結果に全文が載る大きさに収める。Bash の結果に載るのは既定で約 30,000 字までで、超えた分はセッションのディレクトリのファイルに置かれ、モデルは Read で読み直す（[tools-reference](https://code.claude.com/docs/en/tools-reference) の Output limits）。そうなると作業ディレクトリの外の Read の経路に戻るので、`body` の出力の上限を 30,000 字とし、超える本文は出さずに終了コード 0 以外で返す（止まる）。今の最大は router の SKILL.md の 17,072 字（2026-12-26 に `wc -m` で測った）で、`[SKILL_DIR]` の置き換えで増える分を足しても 6 割ほど。上限はテスト F で照らし、超えたら本文を references に分ける（best-practices の段階的開示）。
+  - 出力は Bash の結果に全文が載る大きさに収める。Bash の結果に載るのは既定で約 30,000 字までで、超えた分はセッションのディレクトリのファイルに置かれ、モデルは Read で読み直す（[tools-reference](https://code.claude.com/docs/en/tools-reference) の Output limits）。そうなると作業ディレクトリの外の Read の経路に戻るので、`body` の出力の上限を 30,000 字とし、超える本文は出さずに終了コード 0 以外で返す（止まる）。今の最大は router の SKILL.md の 17,375 字（2026-12-26 に `wc -m` で測った）で、`[SKILL_DIR]` の置き換えで増える分を足しても 6 割ほど。上限はテスト F で照らし、超えたら本文を references に分ける（best-practices の段階的開示）。
   - 引数は `^[a-z0-9-]+$` に合い、ledger の隣（`../`）にそのディレクトリと `SKILL.md` があるときだけ受ける。それ以外は終了コード 0 以外で、理由を 1 行で返す。名前を固定の一覧と比べない（ディレクトリを読んで決める）。
-- 使う所：router の並びの 6（goal・design・test・implement・verify・audit）と playbook の 12、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
+- 使う所：router の並びの 6（goal・design・test・implement・verify・audit）と playbook の 11、audit・design → goal、audit・retro → probe。どの SKILL.md も「呼ぶ」の節の頭に上のコマンドを 1 回書き、表には名前だけを書く。
 - 名前つき Workflow の呼び出し（`Workflow({ name: "loom:<name>-run" })`）と、Workflow の役に渡す `skillDir` は変えない。Skill tool を通らないため。
 
 ### 許可
@@ -412,11 +412,11 @@ description の条件：
 |---|---|
 | `body audit` | 終了コード 0。1 行目が `SKILL_DIR=` と audit のディレクトリの実体の絶対 path。続く本文が audit の SKILL.md の frontmatter の後と、`[SKILL_DIR]` を置き換えたことを除いて一致し、`[SKILL_DIR]` が残らない。frontmatter の行（`name:`・`description:`）を含まない |
 | `body` を `.agents/skills/ledger` の symlink 越しの path と `plugins/loom/skills/ledger` の path の両方から流す | 1 行目の path が同じ実体を指す |
-| 12 の playbook と `loom` の全ての名前 | どれも終了コード 0 |
+| 11 の playbook と `loom` の全ての名前 | どれも終了コード 0 |
 | `body foo`（無いディレクトリ） | 終了コード 0 以外、理由の 1 行、本文を出さない |
 | `body ../x`・`body /etc`・`body audit/..`・`body Audit`・引数なし | 終了コード 0 以外、本文を出さない |
 | fixture：`SKILL.md` の無いディレクトリ | 終了コード 0 以外 |
-| 12 の playbook と `loom` の全ての名前 | 出力が 30,000 字以下 |
+| 11 の playbook と `loom` の全ての名前 | 出力が 30,000 字以下 |
 | fixture：frontmatter の後が 30,001 字の `SKILL.md` | 終了コード 0 以外、本文を出さない |
 
 **G. 名前つき Workflow の meta**
