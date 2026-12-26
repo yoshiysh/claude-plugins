@@ -1,6 +1,6 @@
 // flow の静的な検査（旧 prd-spec の doc_check flow の移し先）・符号ごとの行き先（旧 prd-spec.js の FIXERS_BY_CODE）・書き換えた要素の検出。
 // 台帳にも node:fs にも触れない純関数だけを持つ。入力は flowFramer の結果（flow と open）と、前段の決定・未決の ID。
-// 旧 doc_check は S12 まで凍結なので、写しはここが持つ（旧とは照合しない）。文書の flow_refs を見る符号（FLOW_UNKNOWN_REF・FLOW_UNATTACHED）は draft の側。
+// 文書の flow_refs を見る符号（FLOW_UNKNOWN_REF・FLOW_UNATTACHED）は draft の側。
 import { createHash } from 'node:crypto'
 
 // 前段の波の、波の外の検査落ちの上限（旧 prd-spec.js の MAX_CHECK_REWORK）。超えたら needs_input（check_rework）。

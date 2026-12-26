@@ -132,14 +132,6 @@ test('every name-form Workflow caller resolves source metadata and documents its
   }
 })
 
-test('prd-spec caller owns workspace scope and next_args continuation', () => {
-  const source = readFileSync(join(pluginsRoot, 'loom/skills/prd-spec/SKILL.md'), 'utf8')
-  for (const field of ['modelMap', 'cwd', 'workspace.mode']) assert.ok(source.includes(`\`${field}`))
-  assert.match(source, /workspace-write/)
-  assert.match(source, /Codex runner は毎回 `next_args` で起動する/)
-  assert.match(source, /native `resumeFromRunId` と runner checkpoint は使わない/)
-})
-
 test('Workflow caller plugins declare Claude dependency without leaking it to Codex manifests', () => {
   const pluginNames = new Set([...workflowCallers(), ...namedWorkflowCallers()].map((caller) => caller.pluginName))
   for (const pluginName of pluginNames) {
@@ -197,13 +189,10 @@ test('every name-form Workflow callsite has an explicit semantic portability cla
     ['loom:probe-run', 'workspace-write'],
     ['loom:locate-run', 'workspace-write'],
   ])
-  // prd-spec は classification 行を持たず、Codex 経路は tests/test_prd_spec_codex_runner.py が実行で検証する。
-  const exempt = new Set(['loom:prd-spec-run'])
   const observed = new Set()
 
   for (const caller of namedWorkflowCallers()) {
     for (const name of caller.names) {
-      if (exempt.has(name)) continue
       const classification = expected.get(name)
       assert.ok(classification, `${name}: add an explicit portability classification`)
       observed.add(name)

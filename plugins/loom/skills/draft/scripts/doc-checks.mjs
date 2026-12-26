@@ -1,5 +1,5 @@
-// draft の静的な検査の写し（旧 prd-spec の plugins/loom/skills/prd-spec/scripts/doc_check.mjs の純粋な部分。docs/design/prd-spec-split.md「静的な処理の置き場」）。
-// 旧は S12 まで凍結なので、写しはここが持ち、旧とは照合しない。台帳にも node:fs にも触れず、文書の本文と meta と前段の契約の値だけを受ける。
+// draft の静的な検査（旧 prd-spec の scripts/doc_check.mjs の純粋な部分の移し先。docs/design/prd-spec-split.md「静的な処理の置き場」）。
+// 台帳にも node:fs にも触れず、文書の本文と meta と前段の契約の値だけを受ける。
 // 旧から変えた所: (1) formalCompact は flow の要素だけで決まる ST-FLOW-*（flowGraphCompact）を数えない（flow の持ち物。S4）。
 // (2) passedResolutions は旧の検証の台帳（verifications の verdict）でなく、settle の契約の SETTLE_STATUS.items（resolution が verified）を読む。
 // (3) 文面の表（WORKSPACE_TEXT・LINT_TEXT）から、flow（ST-FLOW-* の流れの要素の検査）と triage（ST-PLAN-*）が持つ符号を外した。
@@ -114,7 +114,6 @@ function changedLineRanges(prevMarkdown, nextMarkdown) {
 
 // CLI は指摘を { c: 種別, d: 文書キー, a: 引数 } の短い形で出し、文面はこの表から組み立てる。agent は CLI の出力を
 // 書き写して返すので、指摘ごとに同じ説明文を載せると出力が数百 KB に膨らみ、写すトークンと写し間違いの機会が増える。
-// この写しには golden の照合が無い（golden が照合するのは旧 prd-spec の scripts/doc_check.mjs だけ）。
 // FINDING_TEXT_BEGIN
 const KIND_LABEL = { R: '要求', S: '仕様項目' }
 
@@ -868,8 +867,7 @@ function formalCompact(docs, flow, writesSpec = writesSpecOf(writtenKeys(docs)),
   return { findings: out, not_checked: notChecked }
 }
 
-// writesSpecOf: 「仕様書を書くラン」の述語。run では plan.json の units（planUnitDocs）に当てる。prd-spec.js の writesSpec はこの写しで、
-// 同じ units（doc_check plan の stdout から入る state.units）に当てるので、flow-framer への指示と振り先が同じ材料で決まる。
+// writesSpecOf: 「仕様書を書くラン」の述語。run では plan.json の units（planUnitDocs）に当てる。
 function writesSpecOf(keys) {
   return keys.some((k) => String(k).startsWith('specifications/'))
 }
@@ -916,7 +914,7 @@ function originJudge(ledgers, flow, plan) {
   return { element: (id) => element(id), item: (itemId, traces) => traces.some((t) => trace(t, itemId)) }
 }
 
-// draft の構造検査はこの写しが持ち、draft の CLI（draft-cli.mjs の check・ingest）が呼ぶ。旧 doc_check.mjs にも同じ検査が S12 まで残る。
+// draft の構造検査はここが持ち、draft の CLI（draft-cli.mjs の check・ingest）が呼ぶ。
 // not_checked は「材料が無くて実行できなかった検査」で、失格ではない。これを返さないと、片側の文書が対象外のランで
 // 「検査して 0 件」と「そもそも検査していない」が区別できず、後者が合格として提示される。
 // ledgers（decisions・resolutions・items）が undefined なら発生源の検査を行わない（flow の undefined と同じ扱い）。

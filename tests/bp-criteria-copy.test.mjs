@@ -45,7 +45,7 @@ function sortDeep(v) {
   return v;
 }
 
-// TBD の text は bp-conformance の一部なので、本文と同じく写しも同じに変え、prd-spec の書式のまま書き直す。
+// TBD の text は bp-conformance の一部なので、本文と同じく写しも同じに変え、draft の書式のまま書き直す。
 // 正本の bp-conformance は TBD を持たないので、隣の .tbd.json を読む経路は一時 root の正本と写しの両方に置いてから試す。
 async function addConformanceTbd(root) {
   for (const base of ['docs', COPY]) await fs.writeFile(path.join(root, base, CONFORMANCE_TBD), CONFORMANCE_TBD_STUB);

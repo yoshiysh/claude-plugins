@@ -17,8 +17,8 @@ export const ALLOWED_EDGES = {
   design: ['goal'],
 }
 export const BODY_PREFIX = 'node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body '
-// 名前つき Workflow の meta.name の集合（設計の値: workflow-callers.test.mjs の 8 と prd-spec-run）。
-export const WORKFLOW_NAMES = ['audit-run', 'design-run', 'goal-run', 'implement-run', 'locate-run', 'prd-spec-run', 'probe-run', 'test-run', 'verify-run']
+// 名前つき Workflow の meta.name の集合（設計の値: workflow-callers.test.mjs の 8）。
+export const WORKFLOW_NAMES = ['audit-run', 'design-run', 'goal-run', 'implement-run', 'locate-run', 'probe-run', 'test-run', 'verify-run']
 
 const problem = (kind, skill, detail = '') => ({ kind, skill, detail })
 

@@ -80,8 +80,7 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 必要 capability・source 構文・host 権限と各 caller の互換性分類は引き続き検証する。
 実行条件は `plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/README.md`、
 旧 receipt 経路の分類は同 skill の `references/claude-workflow-compatibility.md` と各 caller の契約を正とする。
-名前付き source の返り値は変えずに返す。prd-spec のゲート後の再起動は caller の next_args 契約に従う
-（設定は `plugins/loom/skills/prd-spec/SKILL.md` の「## 実行環境」）。
+名前付き source の返り値は変えずに返す。返り値をどう続けるかは caller の契約に従う。
 
 `performance` plugin は install しただけでは何も収集しない（opt-in）。有効化・境界・保存先は
 `plugins/performance/references/native-hooks.md` を正とする。
@@ -104,7 +103,6 @@ loom の方式設計の対案の関門と単位の並びの形式モデル（`te
 loom の実験で決まる問いの形式モデル（`tests/formal/loom-experiment/`）も同じく `make formal-loom-experiment`（`make check` に含む）と CI の `formal-loom-experiment` job が落とす。
 loom/retro の再発を止める提案と判断の出来事の形式モデル（`tests/formal/loom-retro/`）も同じく `make formal-loom-retro`（`make check` に含む）と CI の `formal-loom-retro` job が落とす。
 loom/audit の原則の索引と観点の種の読んだ記録の形式モデル（`tests/formal/loom-audit-principles/`）も同じく `make formal-loom-audit-principles`（`make check` に含む）と CI の `formal-loom-audit-principles` job が落とす。
-prd-spec の監査の台帳・続きの経路・組の裁定の形式モデル（`tests/formal/prd-spec-ledger/`）も同じく `make formal-prd-spec-ledger`（`make check` に含む）と CI の `formal-prd-spec-ledger` job が落とす。
 fm-run の検証器の割り当てと未実行の記録の形式モデル（`tests/formal/fm-tool-dispatch/`）も同じく `make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job が落とす。
 
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
@@ -129,7 +127,7 @@ fm-run と goal が使う検証器（z3・TLC・Lean・Isabelle・引用の検�
 ```bash
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
-make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
+make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
 make test-lean    # 実物の Lean と引用の検証器のテスト（lean_run の real_ と、node の `real: `）。Docker か Apple の container が要り、image が無ければ作る。make test は実物のテストを飛ばす
 make test-isabelle # 実物の Isabelle のテスト。要るものと image の扱いは test-lean と同じ
 make test-z3      # 実物の z3 のテスト（crate の real_z3 と、本物の z3 を使う node のテスト）。同上

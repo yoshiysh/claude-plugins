@@ -81,7 +81,7 @@ function copyProblems(srcText, canonText, where) {
 }
 
 // loom の Workflow source（未公開は scripts/*.js の export const meta を持つもの、公開後は plugins/loom/workflows/<loom の名前>-run.js）と、役を持つスキル。
-// plugin loom には台帳を使わないスキル（prd-spec など）の Workflow source も同居するので、workflows/ からは loom の名前のものだけを拾う。
+// plugin loom には台帳を使わないスキルも同居するので、workflows/ からは loom の名前のものだけを拾う。
 function loomSkills() {
   return LOOM_NAMES.filter((n) => n !== 'ledger' && existsSync(path.join(ROOT, '.agents', 'skills', n)))
 }
@@ -210,10 +210,10 @@ test('照合の道具: 一時ディレクトリの source のファイルを読�
   assert.deepEqual(copyProblems(readFileSync(path.join(d, 'scripts', 'goal.js'), 'utf8'), canon, 'goal.js'), [])
 })
 
-test('選別: workflows/ からは loom の名前の <name>-run.js だけを拾い、同居する prd-spec.js・ledger-run.js・他のファイルを拾わない', (t) => {
+test('選別: workflows/ からは loom の名前の <name>-run.js だけを拾い、同居する foreign.js・ledger-run.js・他のファイルを拾わない', (t) => {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-copies-wf-')))
   t.after(() => rmSync(d, { recursive: true, force: true }))
-  for (const f of ['prd-spec.js', 'goal-run.js', 'ledger-run.js', 'other.js', 'audit-run.mjs']) writeFileSync(path.join(d, f), '')
+  for (const f of ['foreign.js', 'goal-run.js', 'ledger-run.js', 'other.js', 'audit-run.mjs']) writeFileSync(path.join(d, f), '')
   assert.deepEqual(ownWorkflowSources(d), [path.join(d, 'goal-run.js')])
   assert.deepEqual(ownWorkflowSources(path.join(d, 'missing')), [])
 })

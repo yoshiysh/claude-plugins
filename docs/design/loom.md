@@ -14,7 +14,7 @@ mode・並び・差し戻し・retro の役割・反復の上限・Issue 化は 
 5. 不具合の症状は、起こすための手を試し尽くしても起きなければ、未再現の証拠と試したことを添えて利用者に判断を返す（試し尽くして利用者へ返す）。complete にしない（loom-playbook.md で改めた: 層 goal の指摘として利用者へ返し、run を終える。[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
 6. update で、数値の基準値は、一次どおり設計の前に吟味してから design に渡す（設計の前に吟味する）。loom-playbook.md で改めた: update の前置き（現状の検査・症状・基準値）は `analyze` の段にする（[生成物と照らす先](loom-playbook.md#生成物と照らす先)）。
 7. 止まるときの問いは、方式設計の役が付けた種類で振り分ける。実験で決まる問い（種類 `experiment`）だけは利用者に聞かず、verify の実行役が動かして確かめ、答えを止まったスキルへ入れて呼び直す。目標・方針の層の問いと、動かしても決まらなかった問いは、今まで通り利用者に返す。答えは判断ログと報告に残し、利用者は止まったスキルの CLI に入れ直して直す（[実験で決まる問い（#330）](#実験で決まる問い330)）。loom-playbook.md で改めた: goal で決まらない問いと、動かしても決まらなかった問いも、回答を待たずに自律判断で決めて進む。返すのは goal 自体の誤りだけ（[利用者へ返すとき](loom-playbook.md#利用者へ返すとき)）。
-8. loom の入口は 1 つにし、名前は `loom:router` にする（#341。決定 2 の router のスキル名を置き換える）。ほかの loom のスキルは全てモデルの呼び出し候補から隠す。単体でも使いたい流れ（audit だけ、locate だけ、probe、prd-spec、形式検証など）は、router の中の playbook として登録し、router から辿れるようにする。範囲は loom だけで、圧縮の後に本文を戻すことは対象外（#342）。loom-playbook.md で改めた: router は依頼に合う段の並び（playbook の data）を 1 つ選ぶ。ここでの「playbook」（兄弟の本文を出す単体の依頼）は、単体の索引のまま残る（[goal・todo・playbook](loom-playbook.md#goaltodoplaybook)）。
+8. loom の入口は 1 つにし、名前は `loom:router` にする（#341。決定 2 の router のスキル名を置き換える）。ほかの loom のスキルは全てモデルの呼び出し候補から隠す。単体でも使いたい流れ（audit だけ、locate だけ、probe、prd-spec、形式検証など）は、router の中の playbook として登録し、router から辿れるようにする。範囲は loom だけで、圧縮の後に本文を戻すことは対象外（#342）。loom-playbook.md で改めた: router は依頼に合う段の並び（playbook の data）を 1 つ選ぶ。ここでの「playbook」（兄弟の本文を出す単体の依頼）は、単体の索引のまま残る（[goal・todo・playbook](loom-playbook.md#goaltodoplaybook)）。旧 prd-spec は #366 で消し、要求文書・仕様書の依頼は `create`・`fix`・`review` の playbook が受ける。
 9. 計画を Issue にするスキルと mode は置かない（[loom-playbook](loom-playbook.md) の S9-9）。
 
 ## 目次
@@ -73,7 +73,7 @@ coverage-build と coverage-audit は、どちらも複数の責務を抱えて�
 **判断。**
 - plugin 名とプロジェクトコードは `loom`（決定 2）。全てのスキルを同じ plugin の兄弟にする。兄弟なら ledger の scripts を相対 path で import でき、実体は 1 か所のまま、install 先でも同じサブツリーに並ぶ（[リポジトリの運用](../guidelines/repository-operations.md#plugin-間でスキルは共有できない) の例外の 3 条件）。
 - スキル名に prefix を付けない（決定 2）。公開の後は `loom:goal` のように plugin の名前空間で呼ぶ。公開の前は `.agents/skills/<name>` に名前空間が無いので、リポジトリに既にあるスキル名（`search` など）と重なる名前を使わない。このため検索のスキルは `locate` にする（決定 3）。
-- plugin `loom` には、台帳を使わない fm-run（旧 formal-method）と内部スキル fm-*、prd-spec も同居させる（2026-12-08）。loom の流れからこれらを同じ plugin の兄弟として ledger の CLI で本文を出して使え（[入口と playbook](#入口と-playbook341)）、loom からこれらを呼ぶための別 plugin への依存が要らないため。Workflow を呼ぶスキル（loom の流れの各スキルと prd-spec）が Codex で使う runner のための `dependencies: ["workflow"]` は残り、Codex では plugin `workflow` を別に install する（fm-run と fm-* だけを使う場合も同じ手順になる）。台帳の規則（ledger の import・契約ファイル）はこれらに課さない。
+- plugin `loom` には、台帳を使わない fm-run（旧 formal-method）と内部スキル fm-* も同居させる（2026-12-08。同居していた旧 prd-spec は #366 で消した）。loom の流れからこれらを同じ plugin の兄弟として ledger の CLI で本文を出して使え（[入口と playbook](#入口と-playbook341)）、loom からこれらを呼ぶための別 plugin への依存が要らないため。Workflow を呼ぶスキル（loom の流れの各スキル）が Codex で使う runner のための `dependencies: ["workflow"]` は残り、Codex では plugin `workflow` を別に install する（fm-run と fm-* だけを使う場合も同じ手順になる）。台帳の規則（ledger の import・契約ファイル）はこれらに課さない。
 - 公開（`manage-marketplace-plugin` での登録）はこの文書の外にする。11 のスキルは 2026-12-08 に plugin `loom` へ公開した（Workflow source は `workflows/<name>-run.js`、呼び出しは `loom:<name>-run`）。公開の前でも兄弟の import と Workflow source の探し方（自分の隣、公開後は `workflows/`）は今の coverage-* と同じ形で成り立つ。
 
 **退けた案。**

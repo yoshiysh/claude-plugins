@@ -5,6 +5,8 @@ plugin `loom` の `prd-spec` を、判断を要する責務ごとのスキルに
 境界は段の名前でなく、コードから読んだ事実の地図（[付録](#付録-事実の地図)）から引く。制御の周は TLA+ のモデル（`tests/formal/prd-spec-split/Design.tla`）で検査する。
 この文書が引く repo のファイルの `file:line` は、commit 9592381 の行を指す。その後の main（#341 の router と playbook など）とのずれは、各 S の始めに関数名・定数名で引き直す。
 
+P10（#366）で旧 `prd-spec` を削除した。本文の旧 `prd-spec` への `file:line` と「S12 まで残す」の記述は、当時の記録として残す。
+
 入口 `author`・差し戻し・周の上限・S9 以降は [loom-playbook](loom-playbook.md) で改めた。author は作らず、`prd` と `spec` の段にする。S1〜S8b・S10 は済んだ記録としてそのまま残し、S9・S11・S12 は loom-playbook の P5・P9・P10 に移した（[実装の順序](#実装の順序)）。下の本文で author の並び・retro の行き先・loom の周を前提にした所は、改めた所に短く注記する。
 
 ## 依頼者の決定

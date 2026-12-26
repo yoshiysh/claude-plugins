@@ -1,8 +1,8 @@
-//! prd-spec の静的な層（探索グラフ）。
+//! loom の draft の検査の静的な層（探索グラフ）。
 //!
-//! doc_check.mjs が本文を解析して作った事実（項目・項目の本文の digest・本文中の ID 参照・
-//! トレーサビリティ表の紐付け）と、段 1 の入口で残した項目の digest を受け取り、
-//! 変わった項目と影響の範囲を決定的に返す。本文の解析はしない（解析の正本は doc_check に 1 つだけ置く）。
+//! draft の scripts（doc-checks.mjs・draft-core.mjs）が本文を解析して作った事実（項目・項目の本文の digest・本文中の ID 参照・
+//! トレーサビリティ表の紐付け）と、draft の init が残した項目の digest を受け取り、
+//! 変わった項目と影響の範囲を決定的に返す。本文の解析はしない（解析の正本は doc-checks.mjs に 1 つだけ置く）。
 
 pub mod checks;
 
@@ -33,7 +33,7 @@ pub struct Doc {
 #[derive(Debug, Deserialize)]
 pub struct Item {
     pub id: String,
-    /// 項目の digest（doc_check が本文の区間と項目自身の trace から取る。この run で付けた trace も項目の変更に数えるため）。
+    /// 項目の digest（draft の scripts が本文の区間と項目自身の trace から取る。この run で付けた trace も項目の変更に数えるため）。
     pub digest: String,
     /// 区間の本文に現れる、自分以外の項目の ID。
     #[serde(default)]

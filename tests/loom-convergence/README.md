@@ -2,7 +2,11 @@
 
 ## 再生
 
-リポジトリのルートで Python 3.12 と Node を使う。基準版の実際の prd-spec.js と同版の test_prd_stages の agent 応答スタブを使う。作業ツリーのコードを比較するには `python3 -m unittest discover -s tests -p test_loom_convergence.py` を実行する。旧版削除時（#366）はこの unittest を移行先の比較に置き換え、以下の再生用ファイルは残す。
+リポジトリのルートで Python 3.12 と Node を使う。基準版の実際の prd-spec.js と同版の test_prd_stages の agent 応答スタブを使う。旧 prd-spec は #366 で消したので、再生できるのは下の固定の commit だけで、作業ツリーのコードは比べられない。移行先を同じ入力で比べるテストは無い。3 件が突いた振る舞いに近いものを今守るのは次のテストで、入力も経路も違う。
+
+- F-020: `tests/loom-case-coverage.test.mjs` の `#440-1`（条件・結果・根拠の欠けと矛盾を 1 回でまとめて返し、直した版で完了する）
+- reversal: `tests/loom-p2-driver.test.mjs` の `#439 A→B→A` と `#439 R3 の組`（指摘が行き来しても同じ状態で手段を打ち切る）
+- question: `tests/settle-cli.test.mjs` の `停止規則: 検証を通った問いは回答待ちで止まる` と、`tests/loom-autonomous-judgment.test.mjs` の `#438-1`
 
 ```bash
 base=$(mktemp -d)
@@ -18,7 +22,7 @@ git worktree remove "$base"
 - reversal は合成対照。別項目の必須指摘で改稿しつつ、同一項目に強化と緩和を順に要求する。逆向きの指摘が裁定に送られるかも記録する。スタブの裁定後に完了できる。
 - question は別の run の questions.json の質問 2 件を匿名化し、段 3 に移した合成例。元の最終状態は未確認。質問本文は使わない。
 
-各入力を初期状態から 1 回、回答と再開なしで実行。基準版の監査上限 4 パス、settle 上限 3 周、unittest での全体のテスト制限 60 秒（直接実行時は制限なし）。例外・時間切れは測定失敗とし集計し直す。calls は検査を含むスタブ呼出数。passes は監査パス数。baseline.json に終端、再開段、理由、質問 ID と経路を保存する。done の件数を全 3 件で割った制御上の完了率は 1/3。モデルの品質、実費、推論時間はこの再生では測れない。
+各入力を初期状態から 1 回、回答と再開なしで実行。基準版の監査上限 4 パス、settle 上限 3 周、時間の制限なし。例外・時間切れは測定失敗とし集計し直す。calls は検査を含むスタブ呼出数。passes は監査パス数。baseline.json に終端、再開段、理由、質問 ID と経路を保存する。done の件数を全 3 件で割った制御上の完了率は 1/3。モデルの品質、実費、推論時間はこの再生では測れない。
 
 ## #443 の独立評価
 
