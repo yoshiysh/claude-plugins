@@ -91,25 +91,21 @@ install 手順は `README.md` の「インストール」を参照。plugin の�
 Codex Desktop の Worktree を使う場合は、ローカル環境のセットアップスクリプトに
 `scripts/worktree-setup.sh` を指定する。依存関係が未導入の Worktree だけが `npm ci` を実行し、runtime の
 リポジトリ root の `.npmrc` の release age 設定で新しい package version を拒否する。`.worktreeinclude` には Worktree
-へコピーするローカル設定（`.env` / `.env.local`）と、形式検証の道具（`tools/formal/`）を列挙する。`.env` は秘密情報を含むため、追加するパスは
+へコピーするローカル設定（`.env` / `.env.local`）を列挙する。`.env` は秘密情報を含むため、追加するパスは
 必要最小限に保つ。
 
-リポジトリ自身の形式モデル（`tests/formal/`）を検査する道具（TLA+ の `tla2tools.jar` と Z3）の版は root の `versions.mk` を正本とする。`make setup-formal` が
-その版を sha256 で照らしてから、git 管理外の `tools/formal/` に置く（合わなければ置かずに止まり、置いた z3 が動かなければ止まる。
-流し直してよい）。`tests/formal/*/check.sh` も jar の sha256 を `versions.mk` から読む。CI は job ごとに同じ版を取り、
-CI の値と `versions.mk` の一致は `tests/formal-tools-versions.test.mjs` が照らす。
-loom の数値の基準の形式モデル（`tests/formal/loom-numeric/`）は `make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job が、正常・証人・変異のどれかが合わなければ落とす。
-loom の方式設計の対案の関門と単位の並びの形式モデル（`tests/formal/loom-order/`）も同じく `make formal-loom-order`（`make check` に含む）と CI の `formal-loom-order` job が落とす。
-loom の実験で決まる問いの形式モデル（`tests/formal/loom-experiment/`）も同じく `make formal-loom-experiment`（`make check` に含む）と CI の `formal-loom-experiment` job が落とす。
-loom/retro の再発を止める提案と判断の出来事の形式モデル（`tests/formal/loom-retro/`）も同じく `make formal-loom-retro`（`make check` に含む）と CI の `formal-loom-retro` job が落とす。
-loom/audit の原則の索引と観点の種の読んだ記録の形式モデル（`tests/formal/loom-audit-principles/`）も同じく `make formal-loom-audit-principles`（`make check` に含む）と CI の `formal-loom-audit-principles` job が落とす。
-fm-run の検証器の割り当てと未実行の記録の形式モデル（`tests/formal/fm-tool-dispatch/`）も同じく `make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job が落とす。
+### リポジトリ自身の形式モデルの検査
 
-- main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
-  手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
-- 道具を渡すときは絶対パスで書く（TLC の入口は作業ディレクトリを移ってから jar を読むので、相対パスでは見つからない）。
-  - TLC を使う検査: `TLA2TOOLS="$PWD/tools/formal/tla2tools.jar"`
-  - `tests/formal/formal-method-*` の Z3 の検査: `Z3="$PWD/tools/formal/z3/bin/z3"`
+`tests/formal/` の検査は、下の検証器と同じ image の中で TLC と z3 を動かす。ローカルに要るのは、コンテナの実行環境（Docker か Apple の `container`）と Rust の toolchain で、z3 の検査は `python3` も使う。image が無ければ最初の検査が作る。
+
+- 起動口は `tests/formal/in-image.sh` の 1 つ。リポジトリは読むだけで見せ、コンテナのメモリの上限は `FORMAL_MEMORY` で変える。
+- `Makefile` の `FORMAL_CHECKS`・`bp-prd`・`loom-unresolved` は、`make formal-<名前>` か `tests/formal/<名前>/check.sh` で流す。正常・証人・変異のどれかが合わなければ落ちる。要求と z3 の出力の検査は `make formal-method-z3` で流す。
+- `make check` が流すのは `FORMAL_CHECKS`、CI が流すのはそれに `bp-prd` と `method-z3` を足したもの。
+- `loom-unresolved`・`prd-spec-split`・`develop`・`formal-method-spec` は、`make check` にも CI にも載せない。流し方は各ディレクトリにある。
+- `make` を使わずに script を直接流すときは、先に `make core-bin` で `formal-method-core` を作る。
+- CI の検査の一覧が `Makefile` と合うことと、検査の script が image の java と jar で TLC を起動することは、`tests/formal-tools-versions.test.mjs` が照らす。
+
+### 検証器のコンテナ
 
 fm-run と goal が使う検証器（z3・TLC・Lean・Isabelle・引用の検証器）はローカルに置かず、コンテナで動かす（[検証器のコンテナ](../design/verification-split.md#検証器のコンテナ2026-12-25-の利用者の決定)）。版・取得元・sha256 の正本は
 `plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版は `plugins/loom/lean/lean-toolchain` が決める。
@@ -127,7 +123,7 @@ fm-run と goal が使う検証器（z3・TLC・Lean・Isabelle・引用の検�
 ```bash
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
-make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
+make check        # 上記 2 つと、リポジトリ自身の形式モデルの検査をまとめて。コンテナの実行環境が要る
 make test-lean    # 実物の Lean と引用の検証器のテスト（lean_run の real_ と、node の `real: `）。Docker か Apple の container が要り、image が無ければ作る。make test は実物のテストを飛ばす
 make test-isabelle # 実物の Isabelle のテスト。要るものと image の扱いは test-lean と同じ
 make test-z3      # 実物の z3 のテスト（crate の real_z3 と、本物の z3 を使う node のテスト）。同上

@@ -9,10 +9,10 @@ loom/retro の再発を止める提案（報告の改善案）と、司令塔の
 | `check.sh` | 正しいモデル・証人・変異を TLC で流し、合否を返す |
 
 ```bash
-TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/loom-retro/check.sh
+tests/formal/loom-retro/check.sh
 ```
 
-`make formal-loom-retro`（`make check` に含む）と CI の `formal-loom-retro` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make formal-loom-retro`（`make check` に含む）と CI の `formal-loom-retro` job も同じ検査を流す。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。
 
 ## 不変条件と変異
 

@@ -1,5 +1,5 @@
 # Formal checks of docs/requirements/formal-method.md (the requirements, not the specification).
-# Run from the repository root:  Z3=/absolute/path/to/z3 python3 -I tests/formal/formal-method-requirements/check.py
+# Run:  python3 -I tests/formal/formal-method-requirements/check.py  (z3 runs in its container image, see ../in-image.sh)
 # One requirement sentence -> one named assert; the name carries the PR id and the sentence (PRnnn_<bullet><letter>).
 # Readings that the text does not state literally are prefixed I_ and listed in README.md.
 # Per query: A = inputs + WF sat (the inputs are possible), B = + requirement rules sat (no contradiction),
@@ -11,13 +11,12 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 REQ = "docs/requirements/formal-method.md"
 SPEC = "docs/specifications/formal-method.md"
-Z3 = os.environ.get("Z3")
+Z3 = [os.path.join(ROOT, "tests/formal/in-image.sh"), "z3", "/opt/z3/z3"]
 
 P = ["p1", "p2"]          # two required properties
 C = ["c1", "c2"]          # two state x event combinations of a closed set
@@ -180,11 +179,10 @@ def smt(rules, inputs, target):
     return "\n".join(lines) + "\n"
 
 
-def solve(text, tmpdir, name):
-    path = os.path.join(tmpdir, name + ".smt2")
-    with open(path, "w") as fh:
-        fh.write(text)
-    p = subprocess.run([Z3, "-T:20", "-smt2", path], capture_output=True, text=True)
+def solve(text):
+    p = subprocess.run(Z3 + ["-T:20", "-in"], input=text, capture_output=True, text=True, cwd=ROOT)
+    if p.stderr:
+        print(p.stderr, file=sys.stderr, end="")
     first = (p.stdout.strip().split("\n") or [""])[0].strip()
     core = p.stdout.strip().split("\n")[1].strip() if first == "unsat" and len(p.stdout.strip().split("\n")) > 1 else None
     return first, p.returncode, core
@@ -246,9 +244,7 @@ def traceability():
 
 def main():
     results, mismatched = [], 0
-    if not Z3 or not os.path.isabs(Z3) or not os.access(Z3, os.X_OK):
-        print(json.dumps({"id": "env", "match": False, "reason": "Set Z3 to the absolute path of the z3 executable"}, ensure_ascii=False))
-        return 1
+    subprocess.run(Z3 + ["-version"], stdout=subprocess.DEVNULL, cwd=HERE, check=True)  # 起動できなければここで止める
     for path, want, got in pins():
         ok = want == got
         mismatched += 0 if ok else 1
@@ -262,34 +258,33 @@ def main():
     mismatched += 0 if ok else 1
     print(json.dumps({"id": "traceability", "kind": "deterministic", "match": ok, **tr}, ensure_ascii=False))
     total = 2
-    with tempfile.TemporaryDirectory() as tmp:
-        for qd in Q:
-            total += 1
-            a = solve(smt([], qd["inputs"], None), tmp, qd["id"] + "_A")
-            b = solve(smt(RULES, qd["inputs"], None), tmp, qd["id"] + "_B")
-            c = solve(smt(RULES, qd["inputs"], qd["target"]), tmp, qd["id"] + "_C")
-            rec = dict(id=qd["id"], kind="query", prs=qd["prs"], note=qd["note"], expect=qd["expect"],
-                       A=a[0], B=b[0], C=c[0], core=c[2])
-            if c[0] == "unsat" and c[2] is not None:
-                # 要求の文（PR の規則）を 1 つも使わずに導けた結論は、解釈（I_）と定義だけに依る
-                rec["rests_on_interpretation_only"] = not re.search(r"\bPR\d{3}_", c[2])
-            ok = a[0] == "sat" and b[0] == "sat" and c[0] == qd["expect"]
-            if qd["load"]:
-                rules = [r for r in RULES if r[0] not in qd["load"]]
-                m = solve(smt(rules, qd["inputs"], qd["target"]), tmp, qd["id"] + "_M")
-                flipped = {"sat": "unsat", "unsat": "sat"}[qd["expect"]]
-                rec["mutation"] = dict(removed=qd["load"], observed=m[0], detected=m[0] == flipped)
-                ok = ok and m[0] == flipped
-            elif qd["expect"] == "unsat":
-                rec["mutation"] = dict(removed=[], observed=None, detected=None, reason="外す規則が無い（定義だけから成る）")
-            if qd["spec"]:
-                rec.update(kind="spec_decides", match=None, reason=qd["spec"])
-                rec.pop("mutation", None)
-            else:
-                rec["match"] = ok
-                mismatched += 0 if ok else 1
-            results.append(rec)
-            print(json.dumps(rec, ensure_ascii=False))
+    for qd in Q:
+        total += 1
+        a = solve(smt([], qd["inputs"], None))
+        b = solve(smt(RULES, qd["inputs"], None))
+        c = solve(smt(RULES, qd["inputs"], qd["target"]))
+        rec = dict(id=qd["id"], kind="query", prs=qd["prs"], note=qd["note"], expect=qd["expect"],
+                   A=a[0], B=b[0], C=c[0], core=c[2])
+        if c[0] == "unsat" and c[2] is not None:
+            # 要求の文（PR の規則）を 1 つも使わずに導けた結論は、解釈（I_）と定義だけに依る
+            rec["rests_on_interpretation_only"] = not re.search(r"\bPR\d{3}_", c[2])
+        ok = a[0] == "sat" and b[0] == "sat" and c[0] == qd["expect"]
+        if qd["load"]:
+            rules = [r for r in RULES if r[0] not in qd["load"]]
+            m = solve(smt(rules, qd["inputs"], qd["target"]))
+            flipped = {"sat": "unsat", "unsat": "sat"}[qd["expect"]]
+            rec["mutation"] = dict(removed=qd["load"], observed=m[0], detected=m[0] == flipped)
+            ok = ok and m[0] == flipped
+        elif qd["expect"] == "unsat":
+            rec["mutation"] = dict(removed=[], observed=None, detected=None, reason="外す規則が無い（定義だけから成る）")
+        if qd["spec"]:
+            rec.update(kind="spec_decides", match=None, reason=qd["spec"])
+            rec.pop("mutation", None)
+        else:
+            rec["match"] = ok
+            mismatched += 0 if ok else 1
+        results.append(rec)
+        print(json.dumps(rec, ensure_ascii=False))
     print(json.dumps({"summary": True, "total": total, "mismatched": mismatched}, ensure_ascii=False))
     return 1 if mismatched else 0
 

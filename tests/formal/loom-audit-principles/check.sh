@@ -6,13 +6,7 @@
 #   mutant    規則を 1 つ外した変異（Mut）が、それぞれ対応する不変条件 1 つで落ちる。
 set -u
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$here/../../.." && pwd)
-jar=${TLA2TOOLS:?TLA2TOOLS に版を固定した tla2tools.jar の絶対パスを渡す（make setup-formal が tools/formal/ に置く）}
-[ -f "$jar" ] || { echo "check.sh: tla2tools.jar が無い: $jar" >&2; exit 1; }
-expected_jar=$(sed -n 's/^TLA2TOOLS_SHA256 := //p' "$root/versions.mk")
-[ -n "$expected_jar" ] || { echo 'check.sh: versions.mk に TLA2TOOLS_SHA256 が無い' >&2; exit 1; }
-actual_jar=$(shasum -a 256 "$jar" | cut -d ' ' -f 1)
-[ "$actual_jar" = "$expected_jar" ] || { echo "check.sh: tla2tools.jar の sha256 が versions.mk と違う" >&2; exit 1; }
+[ -f /opt/loom/entry.sh ] || { cd "$here" && exec ../in-image.sh tlc ./check.sh; } # image の外なら入り直す
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 cp "$here/LoomAuditPrinciples.tla" "$here/MC.tla" "$work/"
@@ -25,7 +19,7 @@ run() {
     for i in "$@"; do printf ' %s' "$i"; done
     printf '\n'
   } > "$work/$name.cfg"
-  (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -metadir "$work/meta-$name" -config "$name.cfg" MC.tla) > "$work/$name.log" 2>&1
+  (cd "$work" && /opt/java/bin/java -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers auto -metadir "$work/meta-$name" -config "$name.cfg" MC.tla) > "$work/$name.log" 2>&1
 }
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1" >&2; tail -20 "$work/$2.log" >&2; fails=$((fails + 1)); }

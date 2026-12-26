@@ -231,7 +231,7 @@ flowchart TD
 `run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
 
 - **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
-- **コマンド**: image の `java` を `-XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -cp /opt/tla/tla2tools.jar tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>` で起動する。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
+- **コマンド**: image の `java` を `-XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -Djdk.net.hosts.file=/etc/hosts -cp /opt/tla/tla2tools.jar tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>` で起動する。`jdk.net.hosts.file` が無いと、ネットワークの無いコンテナでホスト名を引くのに起動ごとに約 5 秒待つ（実測で 5.92 秒が 0.67 秒になった）。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
 - **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする。契約に性質が無い場合も食い違いに数え、前回の記録の扱いは「Isabelle の実行（#432）」の手順 1 の、流す前の掃除に従う。検証器があれば `skipped`、無ければ `未実行` の記録を書く。
 - **性質との対応**: 性質は cfg に書く名前を `tla_property` に 1 つ持つ。`check-model` は、cfg の `INVARIANT`・`PROPERTY` の名前がそれとちょうど一致し、cfg の `CONSTANT` で置き換えられていないことを照らす（正本は `checks_tla.rs`）。名前が落ちたり置き換わったりすると性質を検査しないまま `成功` になり、余分な名前があるとその違反がこの性質の反例になるためである。cfg は確実に読める書き方だけを受け、外れれば欠陥（`tla-cfg-text`）にする。TLC は読めない文字があると黙って読むのをやめ、後ろの性質を検査せずに成功するためである。式の意味が出典と合うかは機械で決まらないので、fm-review の `fidelity` が、補助を含む `.tla` と `.cfg`（検査の `input_refs`）を読んで見る。`not_chosen` の `chosen.reason` への写しは照合しない（理由コードは facts から引き直して照らし済みで、モデルの忠実さと関係しない）。
 - **実行前のやり直し**: `run-checks` は、`check-model` と同じ照合（`checks_tla.rs`）を今の `.tla`・`.cfg` の本文でやり直し、欠陥があれば上の「入力の一致」の食い違いと同じに扱う。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるためである。
@@ -271,7 +271,7 @@ flowchart TD
 - **今の道具で扱えない実例が見つからない**: 一部の構成を検査していなかった 2 つのモデルを、fm-run を通さず TLC だけで扱えるかの点で調べた。
   - [loom-unresolved](../../tests/formal/loom-unresolved/README.md) の、子 2 つで保留と版の変化が重なる安全性（版の変化・反例の合計 1、予算切れ 1）は、写しを個別に流して完走した。子 2 つで版の変化が起きる進行（同 1、予算切れ 0、保留なし）も完走した。どちらも `check.sh` の構成には入れていない。保留も起きる進行は確かめていないが、公平性（`WF`・`SF`）を使うので Apalache でもそのままでは検査できない。
   - [prd-spec-split](../../tests/formal/prd-spec-split/README.md) の、全項を同時に動かす起動数の上界は流していない。同じモデルの約 1,150 万状態の構成が数分で終わるので、TLC で足りると見込む。fm-run の表が大きい数量の上界を `bound-needs-certificate` にするのは選定の方針で、検査器を足しても変わらない。
-- **足す費用が大きい**: 既存の TLA+ モデルはそのままでは流せない。定数・変数と一部の演算子に型注釈が要り、型が合わない値はモデルの側を書き換える。公平性（`WF`・`SF`）と `ENABLED` は手で書き下す必要があり、再帰演算子は 0.23.1 以降は使えない（[公式の対応表](https://apalache-mc.org/docs/apalache/features.html)、2026-12-24 に確認。試したのは `WF` だけ）。Java は 21 以上が要るが、CI は 11 である。
+- **足す費用が大きい**: 既存の TLA+ モデルはそのままでは流せない。定数・変数と一部の演算子に型注釈が要り、型が合わない値はモデルの側を書き換える。公平性（`WF`・`SF`）と `ENABLED` は手で書き下す必要があり、再帰演算子は 0.23.1 以降は使えない（[公式の対応表](https://apalache-mc.org/docs/apalache/features.html)、2026-12-24 に確認。試したのは `WF` だけ）。
 
 試した例は、上の loom-unresolved の安全性の構成（TLC で約 212 万状態）に型注釈を足し、record と組の形をそろえ、公平性などを外した写しである。TLC では元のモデルと状態数・深さが一致した。`WF` の行だけは、変数 1 つの別の小さなモデルで試した。Apalache は v0.63.0 を既定の設定で使った。
 
@@ -556,7 +556,7 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 
 **image**
 
-`plugins/loom/containers/<道具>/Dockerfile` に置く。loom の利用者に届くのは、この plugin のファイルだけだからである。版・取得元・sha256 は `plugins/loom/containers/` の 1 ファイルを正本とし、`make` と shell からも読める、1 行に 1 つの値の形にする。リポジトリ自身の形式モデルの検査（`tests/formal/`）は、[versions.mk](../../versions.mk) と [Isabelle の検査](../../tests/formal/isabelle/check.sh) の値でローカルの道具を使う。「実装の順」の 4 で正本を読む形に替え、二重に持たない。
+`plugins/loom/containers/<道具>/Dockerfile` に置く。loom の利用者に届くのは、この plugin のファイルだけだからである。版・取得元・sha256 は `plugins/loom/containers/tools.json` を正本とする。リポジトリ自身の形式モデルの検査（`tests/formal/`）も、`prepare-image` が用意する同じ image を使い（起動口は [in-image.sh](../../tests/formal/in-image.sh)）、版を二重に持たない。
 
 | image | 実行時のベース | 中身と作り方 | ベースの理由 |
 |---|---|---|---|
@@ -631,7 +631,7 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 1 | 起動の仕組み、記録と再利用の変更、Isabelle の切り替え。形式モデル [fm-tool-dispatch](../../tests/formal/fm-tool-dispatch/README.md) に「始めたが、終わりの記録が無い」終わり方と、その記録を再利用しないことを足す | 成功・証明の失敗・時間切れ・メモリ超過が、ローカルの実行と同じ判定になる。image が無ければ `未実行` になる |
 | 2 | Lean と check-evidence の切り替え | 既存の Lean のテストと、goal の引用の照合がコンテナで通る |
 | 3 | z3 と TLC の切り替え | 既存のテストがコンテナで通り、`tools.rs` にローカルの探索が残らない |
-| 4 | リポジトリ自身の形式モデル（`tests/formal/`）の検査を同じ image に寄せ、`make setup-formal` を無くす | `make check` が、ローカルの検証器なしで通る |
+| 4 | リポジトリ自身の形式モデル（`tests/formal/`）の検査を同じ image に寄せ、ローカルへの道具の導入を無くす | `make check` が、ローカルの検証器なしで通る |
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | Alloy・Prolog 系など（利用者の依頼。Prolog 系の処理系は未定） | 道具ごとに、選ぶ理由と扱う性質を決めてから足す |
 

@@ -31,7 +31,7 @@ REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 
 NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES) $(wildcard $(LEAN_DIR)/*.test.mjs)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-loom-unresolved formal-fm-tool-dispatch runtime-deps core-bin traceability traceability-complete setup-formal
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check runtime-deps core-bin traceability traceability-complete
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -130,64 +130,25 @@ portability:
 		"import json,sys; d=json.load(sys.stdin); print(('BLOCKER ' if d['has_blockers'] else 'ok      ') + d['skill'] + ('  ' + json.dumps(d['summary'], ensure_ascii=False) if d['summary'] else ''))"; \
 	done
 
+# リポジトリ自身の形式モデルの検査。TLC も z3 も image の中で動かす（tests/formal/in-image.sh）ので、要るのはコンテナの実行環境と
+# Rust の toolchain（z3 の検査は python3 も）。正常・証人・変異のどれかが合わなければ落ちる。CI は、この FORMAL_CHECKS・bp-prd・method-z3 を流す。
+FORMAL_CHECKS := loom-numeric loom-order loom-experiment loom-retro loom-audit-principles fm-tool-dispatch
+# loom-unresolved は check にも CI にも載せない（#434 の範囲は個別の入口まで）。
+FORMAL_TLC := $(addprefix formal-,$(FORMAL_CHECKS) loom-unresolved bp-prd)
+.PHONY: $(FORMAL_TLC) formal-method-z3
+$(FORMAL_TLC): formal-%: core-bin
+	@$(CORE_ENV) tests/formal/$*/check.sh
+
+# 要求の検査と、z3 の出力の流れ・終了コードの実測。片方が落ちても、もう片方の結果を出す。
+formal-method-z3: core-bin
+	@status=0; for s in formal-method-requirements/check.py formal-method-skill/z3_streams.py; do \
+		$(CORE_ENV) $(PYTHON) -I tests/formal/$$s || status=1; \
+	done; exit $$status
+
 # 公開前にまとめて見たいときの入口。
-check: test portability formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-fm-tool-dispatch
+check: test portability $(addprefix formal-,$(FORMAL_CHECKS))
 
-# loom の数値の基準の流れの形式モデル（TLC。正常・証人・変異のどれかが合わなければ落ちる）。jar は make setup-formal が置く。
-TLA2TOOLS ?= $(CURDIR)/tools/formal/tla2tools.jar
-formal-loom-numeric:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-numeric: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-numeric: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-numeric/check.sh
-
-# loom の方式設計の対案の関門と単位の並びの形式モデル（同上）。
-formal-loom-order:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-order: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-order: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-order/check.sh
-
-# loom の実験で決まる問いの流れの形式モデル（同上）。
-formal-loom-experiment:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-experiment: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-experiment: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-experiment/check.sh
-
-# loom/retro の再発を止める提案と判断の出来事の形式モデル（同上）。
-formal-loom-retro:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-retro: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-retro: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-retro/check.sh
-
-# loom/audit の原則の索引と観点の種の読んだ記録の形式モデル（同上）。
-formal-loom-audit-principles:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-audit-principles: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-audit-principles: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-audit-principles/check.sh
-
-# loom の未解決事項の遷移と停滞の形式モデル（同上）。#434 の範囲は個別の入口までなので、check にも CI にも載せない。
-formal-loom-unresolved:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-loom-unresolved: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-loom-unresolved: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/loom-unresolved/check.sh
-
-# fm-run の検証器の割り当てと未実行の記録の形式モデル（同上）。
-formal-fm-tool-dispatch:
-	@[ -f "$(TLA2TOOLS)" ] || { echo 'formal-fm-tool-dispatch: tla2tools.jar が無い。make setup-formal を流すか TLA2TOOLS で指す' >&2; exit 1; }
-	@command -v java >/dev/null || { echo 'formal-fm-tool-dispatch: java が無い（TLC に要る）' >&2; exit 1; }
-	@TLA2TOOLS="$(TLA2TOOLS)" tests/formal/fm-tool-dispatch/check.sh
-
-# 形式検証の道具（TLA+・Z3）を versions.mk の版で tools/formal/ に置く。合否ゲートには入れない（CI は job ごとに同じ版を取る）。
-# 引数なしの make が外部から道具を取りに行かないよう、既定のターゲット（最初のターゲット）にしない。
-setup-formal:
-	@sh scripts/setup_formal.sh
-
-.PHONY: setup-isabelle formal-isabelle test-isabelle
-setup-isabelle:
-	@bash tests/formal/isabelle/check.sh setup
-
-formal-isabelle:
-	@bash tests/formal/isabelle/check.sh check
-
+.PHONY: test-isabelle
 # 実物の Isabelle のコンテナで run-checks の判定を確かめ、結果の表を出す。image が無ければ作る。コンテナの実行環境が無ければ飛ばさずに失敗する。
 test-isabelle:
 	@echo '{"adapter":"isabelle"}' | $(CARGO) run --quiet --manifest-path $(CORE_CRATE)/Cargo.toml --locked -- prepare-image

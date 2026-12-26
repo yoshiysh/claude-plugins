@@ -9,10 +9,10 @@ fm-run の `run-checks` が、検査ごとに検証器（adapter）を割り当�
 | `check.sh` | 正しいモデル・証人・変異を TLC で流し、合否を返す |
 
 ```bash
-TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/fm-tool-dispatch/check.sh
+tests/formal/fm-tool-dispatch/check.sh
 ```
 
-`make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job も同じ検査を流す。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。TLA+ の文字列は ASCII しか書けないので、判定は `ok`・`unrun`・`failed`・`cex`・`timeout`、状態は `complete`・`stopped`、性質は `verified`・`unconfirmed` と書く。
+`make formal-fm-tool-dispatch`（`make check` に含む）と CI の `formal-fm-tool-dispatch` job も同じ検査を流す。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。TLA+ の文字列は ASCII しか書けないので、判定は `ok`・`unrun`・`failed`・`cex`・`timeout`、状態は `complete`・`stopped`、性質は `verified`・`unconfirmed` と書く。
 
 ## 不変条件と変異
 

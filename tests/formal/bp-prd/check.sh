@@ -9,20 +9,14 @@ fi
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$base/../../.." && pwd)
 cases="$base/tlc_cases.sh"
-sh "$cases" jobs > /dev/null
-jar=${TLA2TOOLS:?Set TLA2TOOLS to the pinned tla2tools.jar}
-JAVA=${JAVA:-java}
-export JAVA TLA2TOOLS
+jobs=$(sh "$cases" jobs)
 rustc=${RUSTC:-rustc}
-# jar の sha256 の正本は root の versions.mk（make setup-formal と CI も同じ値を使う）。
-expected_jar=$(sed -n 's/^TLA2TOOLS_SHA256 := //p' "$root/versions.mk")
-[ -n "$expected_jar" ] || { echo 'versions.mk has no TLA2TOOLS_SHA256' >&2; exit 1; }
-actual_jar=$(shasum -a 256 "$jar" | cut -d ' ' -f 1)
-[ "$actual_jar" = "$expected_jar" ] || { echo "Unexpected TLC jar SHA-256" >&2; exit 1; }
 sh "$base/prd_sections.sh" check "$root" "$base/PRD.sections"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/bp-prd-tlc.XXXXXX")
-rustc_pid=
+tmp=$(CDPATH= cd -- "$tmp" && pwd -P) # the image sees only the physical path
+rustc_pid= tlc_pid=
 cleanup() {
+  if [ -n "$tlc_pid" ]; then kill "$tlc_pid" 2> /dev/null || true; wait "$tlc_pid" 2> /dev/null || true; fi
   if [ -n "$rustc_pid" ]; then kill "$rustc_pid" 2> /dev/null || true; wait "$rustc_pid" 2> /dev/null || true; fi
   # An interrupted pool can leave TLC workers writing into $tmp while it is being removed.
   attempt=0
@@ -151,7 +145,12 @@ add_case cases.list no_fairness BP "$temporal_violation" 'Temporal properties we
 cat baseline.list three.list cases.list > all.list
 "$rustc" "$base/project_graph.rs" -o "$tmp/project-graph" > "$tmp/rustc.log" 2>&1 &
 rustc_pid=$!
-sh "$cases" run "$tmp" "$tmp/all.list"
+# In the background: a trap does not run until a foreground child ends, which would leave the container running.
+"$base/../in-image.sh" tlc JAVA=/opt/java/bin/java TLA2TOOLS=/opt/tla/tla2tools.jar TLC_JOBS="$jobs" \
+  sh "$(CDPATH= cd -- "$base" && pwd -P)/tlc_cases.sh" run "$tmp" "$tmp/all.list" &
+tlc_pid=$!
+wait "$tlc_pid"
+tlc_pid=
 if ! wait "$rustc_pid"; then rustc_pid=; cat "$tmp/rustc.log" >&2; exit 1; fi
 rustc_pid=
 sh "$cases" verify "$tmp" "$tmp/baseline.list"

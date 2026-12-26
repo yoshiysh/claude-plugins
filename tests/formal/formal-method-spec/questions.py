@@ -3,7 +3,7 @@
 # C = + 'output != expected' unsat (unique), E = + 'output == expected' sat (expected is allowed).
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen import Model, run, verdict, trues, VALS, CHK_INPUTS, PROP_INPUTS
+from gen import Model, check_z3, run, verdict, trues, VALS, CHK_INPUTS, PROP_INPUTS
 
 T, F = "true", "false"
 
@@ -86,6 +86,7 @@ q("Q27_unread_own", {"P": ["c1"]}, chk("c1", started=1, unread=1) + prop("P") + 
 q("Q28_tool_error", {"P": ["c1"]}, chk("c1", started=1, err=1) + prop("P") + glob(), {"P": {"FAIL"}}, False)
 
 if __name__ == "__main__":
+    check_z3()
     for qid, m, ins, e, note in Q:
         res = run(qid, m, ins, e)
         line = f"{qid}: A={res['A']} B={res['B']} C={res['C']} E={res['E']} -> {verdict(res)}"

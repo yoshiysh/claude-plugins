@@ -19,5 +19,5 @@ __pycache__/
 target/
 **/target/
 
-# 形式検証の道具の実体（make setup-formal が versions.mk の版で置く。.worktreeinclude で worktree へ写す）
+# 以前の検査がローカルに置いた形式検証の道具（jar と z3）。残っている worktree で誤って commit しないため
 /tools/formal/

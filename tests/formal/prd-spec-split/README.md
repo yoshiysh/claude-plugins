@@ -15,10 +15,10 @@ prd-spec を単一責務のスキル群へ分ける設計が満たす不変条�
 ## 実行
 
 ```bash
-TLA2TOOLS=~/.local/share/tla/tla2tools.jar JAVA=java sh tests/formal/prd-spec-split/check.sh
+tests/formal/prd-spec-split/check.sh
 ```
 
-`TLA2TOOLS` は必須、`JAVA` は既定が `java`。`PASS`/`KILLED` の行が並び、最後に `ALL OK`。生き残った変異や到達できない witness があれば `FAILED`（exit 1）。
+TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。`PASS`/`KILLED` の行が並び、最後に `ALL OK`。生き残った変異や到達できない witness があれば `FAILED`（exit 1）。
 
 ## 不変条件と定義の対応
 
@@ -123,7 +123,7 @@ witness（反例が出る = 到達できる）: `WDone`、`WNeedsInput`、`WGate
 
 ## Design（設計のモデル）
 
-`Design.tla` は `EXTENDS Env` で、Acceptance の 25 変数に設計固有の内部変数 10 個（`fails`・`form`・`und`・`chk`・`up`・`rc`・`sc`・`rep`・`hp`・`rs`）を足す。`Design.cfg` が定数と検査対象、`check-design.sh` が全検査（`TLA2TOOLS=... sh check-design.sh`。sandbox が `sh` を拒む環境では、同じ cfg を java で 1 性質ずつ流してよい）。
+`Design.tla` は `EXTENDS Env` で、Acceptance の 25 変数に設計固有の内部変数 10 個（`fails`・`form`・`und`・`chk`・`up`・`rc`・`sc`・`rep`・`hp`・`rs`）を足す。`Design.cfg` が定数と検査対象、`check-design.sh` が全検査。
 
 ### 全体設計（先に固定した表。Design.tla はこの表を写す）
 
