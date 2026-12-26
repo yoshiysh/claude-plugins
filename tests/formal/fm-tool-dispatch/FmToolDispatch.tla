@@ -4,7 +4,7 @@
 \* 別の adapter に黙って流さず、記録を落とさず、性質を `検証済み` にせず、状態を `停止` にする。
 \* 入力を 1 か所変えた変異の検査は、違反が出れば成功、出なければ反例と判定の向きを入れ替える（#474）。
 \* z3 で流す候補の検査（ポテンシャルの義務）は、候補が落ちても反例にせず、前提が空の証明を成功にしない（#477）。z3 の補題も前提が空なら成功にしないが、違反は反例にする。
-\* コンテナで動かす道具は、始めたのに終わりの記録が無いことがある。答えにせず、その記録は有効なまま残すが再利用しない。
+\* 道具はコンテナで動かすので、始めたのに終わりの記録が無いことがある。答えにせず、その記録は有効なまま残すが再利用しない。
 \* 流す前に、計画の全検査（絞り込みの対象外も）の古い記録を消し、消せなければ何も流さずに止まる（#391）。
 EXTENDS Naturals, FiniteSets
 
@@ -12,22 +12,20 @@ CONSTANT Mut
 
 Adapters == {"z3", "tlc", "lean", "isabelle"}
 Checks   == {"c1", "c2", "c3"}
-\* found は、その検査を流せる検証器があること。tlc は java と jar の両方、lean は実行環境と lean-toolchain の版の image が見つかったときだけ
+\* found は、その検査を流せる検証器があること。コンテナの実行環境と、その道具の image（lean は lean-toolchain の版）が見つかったときだけ
 \* 道具が返す終わり方: 成功の根拠つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限・
 \* 終了コード 0 で今回の証明の根拠が無い（isabelle・lean。結果が無い・古い・対象の定理を証明していない）・結論は出るが、前提が空である（z3 の候補と補題の検査だけ）・
-\* 始めたのに終わりの記録が無い（コンテナで動かす道具だけ）
+\* 始めたのに終わりの記録が無い
 Outs     == {"clean", "viol", "garbled", "limit", "noproof", "vacuous", "lost"}
 \* 証明器の証明の失敗は反例でない
 Provers == {"isabelle", "lean"}
-\* コンテナで動かす道具
-Containers == {"isabelle", "lean"}
 \* 変異の検査になりうるのは c3 だけ（状態数を抑える）。変異を流せる adapter は z3 と tlc
 MutationAdapters == {"z3", "tlc"}
 
 \* prev: 残してはいけない成功の記録（いまの入力と違うか、契約と食い違う）が out/checks にある。sweepFailed: 掃除に失敗したことの履歴
 \* c3Mutation: c3 が、入力を 1 か所変えた変異の検査（計画の mutations[]）であること。規則外しの定数 Mut とは別
 \* c2Candidate: c2 が候補の検査であること（z3 だけ。状態数を抑えるため c2 だけがなりうる）
-\* c1Kept: c1 に、いまの入力と image の結果である前回の記録があるときの、その終わり方（コンテナで動かす道具だけ。状態数を抑えるため c1 だけがもつ）
+\* c1Kept: c1 に、いまの入力と image の結果である前回の記録があるときの、その終わり方（状態数を抑えるため c1 だけがもつ）
 VARIABLES found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation, c2Candidate, c1Kept
 
 vars == <<found, plan, st, ranOn, verdict, reason, phase, status, prop, outc, prev, sweepFailed, c3Mutation, c2Candidate, c1Kept>>
@@ -38,8 +36,7 @@ IsCandidate(c) == c = "c2" /\ c2Candidate
 \* 補題かどうかは変数に持たず、変異でも候補でもない z3 の検査が、補題の終わり方もするとみなす
 OutsOf(c) ==
   (IF plan[c] \in Provers THEN Outs \ {"viol"} ELSE Outs \ {"noproof"})
-    \ ((IF plan[c] = "z3" /\ ~IsMutation(c) THEN {} ELSE {"vacuous"})
-        \cup (IF plan[c] \in Containers THEN {} ELSE {"lost"}))
+    \ (IF plan[c] = "z3" /\ ~IsMutation(c) THEN {} ELSE {"vacuous"})
 
 TypeOK ==
   /\ found \in [Adapters -> BOOLEAN]
@@ -73,7 +70,7 @@ Init ==
   /\ c2Candidate \in BOOLEAN
   /\ c2Candidate => plan["c2"] = "z3"
   /\ c1Kept \in {"none", "clean", "lost"}
-  /\ c1Kept # "none" => plan["c1"] \in Containers /\ st["c1"] = "pending" /\ ~prev["c1"]
+  /\ c1Kept # "none" => st["c1"] = "pending" /\ ~prev["c1"]
   /\ ranOn = [c \in Checks |-> "none"]
   /\ verdict = [c \in Checks |-> "none"]
   /\ outc = [c \in Checks |-> "none"]

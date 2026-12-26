@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callCore } from '../../helpers/verification-core.mjs';
+import { containerRecord, fakeContainer } from '../../helpers/fake-container.mjs';
 import {
   allEnds, invalidReason, specCheckVerdict, specAggregate, specDecide, globalFrom,
   DEFAULT_FACTS, NOT_STARTED, isInvalidEndError,
@@ -32,8 +33,9 @@ putContract('models/m.json', 'model', {
   model_id: 'm', formalism: 'smt-lib', states: [], events: [], transitions: [], queries: [],
   properties: PROPERTY_IDS.map((id) => ({ id: `m.${id}`, inventory_property_ids: [id], query_ref: `q/${id}.smt2` })),
 });
+const container = containerRecord('z3', fakeContainer(stateDir, {}));
 for (const id of PROPERTY_IDS) {
-  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {}, container: null, rerun: null });
+  putContract(`checks/prop-${id}.json`, 'checks', { check_id: `prop-${id}`, adapter: 'z3', verdict: '成功', end: {}, evidence_paths: [], performance: {}, container, rerun: null });
 }
 putContract('manifest.json', 'manifest', { targets: [], document_rules_digest: `sha256:${'0'.repeat(64)}` });
 const aggregate = (input) => {

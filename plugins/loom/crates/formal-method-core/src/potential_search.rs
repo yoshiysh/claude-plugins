@@ -2,23 +2,20 @@
 //! 返すのは候補か、候補が無い理由だけで、合否は決めない。
 
 use crate::adapter_z3::Z3Adapter;
+use crate::container::find_image;
 use crate::error::InputError;
+use crate::methods::ADAPTER_Z3;
 use crate::obligations::{self, StateMachine, application, integer, parse_one, text_of};
-use crate::process::run_process;
 use crate::sexpr::SExpr;
 use crate::solver::{ExecutionOutcome, ExecutionSpec, SolverAdapter};
 use crate::types;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
 
 const TIME_LIMIT_MAX_S: u64 = 60;
-/// z3 が自分の上限（`-T:`）で止まるのを待つ余裕。
-const STOP_MARGIN: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,8 +24,6 @@ struct FindPotentialInput {
     bound: String,
     #[serde(default)]
     time_limit_seconds: Option<u64>,
-    #[serde(default)]
-    executable_override: Option<String>,
 }
 
 /// 候補が無い理由。
@@ -56,9 +51,8 @@ pub fn run(input: Value) -> Result<Value, InputError> {
             "time_limit_seconds が 1〜{TIME_LIMIT_MAX_S} でない: {limit}"
         )));
     }
-    let executable = input.executable_override.as_deref().map(Path::new);
     let model = Value::Object(input.model);
-    Ok(match search(&model, &input.bound, limit, executable) {
+    Ok(match search(&model, &input.bound, limit) {
         Ok(potential) => json!({
             "potential": potential,
             "reason": null,
@@ -68,12 +62,7 @@ pub fn run(input: Value) -> Result<Value, InputError> {
     })
 }
 
-fn search(
-    model: &Value,
-    bound: &str,
-    limit: u64,
-    executable: Option<&Path>,
-) -> Result<Value, NotFound> {
+fn search(model: &Value, bound: &str, limit: u64) -> Result<Value, NotFound> {
     let machine = supported_machine(model, bound)?;
     let query = search_query(&machine, bound).ok_or_else(|| {
         not_found(
@@ -81,9 +70,8 @@ fn search(
             "モデルか上界の係数が大きすぎて計算できない",
         )
     })?;
-    let tool = Z3Adapter
-        .prepare(executable)
-        .map_err(|e| not_found("tool-unavailable", e))?;
+    let image =
+        find_image(ADAPTER_Z3, None).map_err(|r| not_found("tool-unavailable", r.detail))?;
     let spec = ExecutionSpec {
         execution_id: "find-potential".to_string(),
         kind: "potential".to_string(),
@@ -91,11 +79,11 @@ fn search(
         with_model: true,
         expected: "sat".to_string(),
         tool_time_limit_seconds: limit,
-        deadline: Some(Instant::now() + Duration::from_secs(limit) + STOP_MARGIN),
+        deadline: None,
         job: None,
     };
     let abort = Arc::new(AtomicBool::new(false));
-    let outcome = run_process(&tool.executable, &spec, &Z3Adapter, &abort);
+    let outcome = image.run(&spec, &Z3Adapter, &abort);
     let values = model_values(&outcome, &spec.query)?;
     let potential = candidate(&machine, bound, &values)
         .ok_or_else(|| no_answer("z3 の返した係数を整数の候補に直せない"))?;
@@ -413,7 +401,6 @@ fn model_values(
     outcome: &ExecutionOutcome,
     query: &str,
 ) -> Result<BTreeMap<String, String>, NotFound> {
-    let time_limit = || not_found("time-limit", "時間の上限までに答えが出なかった");
     // メモリの超過で止めた実行にも時間切れの印が付きうるので、先に見る
     if outcome.stats.memory_limit_hit.is_some() {
         return Err(no_answer("z3 がメモリの上限を超えた"));
@@ -421,8 +408,8 @@ fn model_values(
     if let Some(e) = &outcome.start_failure {
         return Err(not_found("tool-unavailable", e));
     }
-    if outcome.end.time_limit_hit.is_some() || outcome.not_started_reason == Some("deadline") {
-        return Err(time_limit());
+    if outcome.end.time_limit_hit.is_some() {
+        return Err(not_found("time-limit", "時間の上限までに答えが出なかった"));
     }
     match outcome.end.tool_result.as_str() {
         "満たす" => {}
@@ -433,11 +420,15 @@ fn model_values(
             ));
         }
         "判定できない" => return Err(no_answer("z3 が unknown と答えた")),
-        _ => return Err(no_answer("z3 が答えを出さずに終わったか、出力を読めない")),
-    }
-    // sat の後、モデルを書き終える前に止めた
-    if outcome.model_cut == "stopped_after_answer" {
-        return Err(time_limit());
+        _ => {
+            let why = outcome
+                .container
+                .as_ref()
+                .and_then(|c| c.failure.as_deref());
+            return Err(no_answer(
+                why.unwrap_or("z3 が答えを出さずに終わったか、出力を読めない"),
+            ));
+        }
     }
     let stdout = String::from_utf8_lossy(&outcome.stdout);
     let (_, model) = Z3Adapter

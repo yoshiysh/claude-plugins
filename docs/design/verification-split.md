@@ -42,7 +42,7 @@
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
 | 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。検査のソルバ実行は `formal-method-core run-checks` に一本化し（判定を作らない候補探しの `find-potential` は別）、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
-| 検証器の実行環境 | 検証器は道具ごとの image に入れ、`formal-method-core` がコンテナで起動する。adapter ごとに切り替え、済んだものからローカルの道具を探さなくする（Isabelle・Lean・check-evidence は済み。[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)） |
+| 検証器の実行環境 | 検証器は道具ごとの image に入れ、`formal-method-core` がコンテナで起動する。ローカルの道具は探さない（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)） |
 | D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
@@ -205,7 +205,7 @@ flowchart TD
 | 手法（`formalism`）の閉集合 `smt-lib`・`tla+`・`lean4`・`isabelle-hol` | `core.schema.json` の `$defs/Formalism` | 字面は役の判断で変えさせない |
 | 手法から adapter（`z3`・`tlc`・`lean`・`isabelle`）への写像と選定の表 | `formal-method-core` の `methods.rs` | 写像は役の判断で変えさせない。schema の閉集合の全ての値に写像があることを `method_select.rs` が照らす |
 | 性質の事実から手法を選ぶ表（`select-method`） | 同上 | 同じ事実なら同じ手法・保証・理由コードを返す。役は事実（種類・状態空間の大きさ・有限化・証明の素材）の判断だけをする |
-| 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | 実行体の探し方と理由を静的に固定し、黙って別手法にしない |
+| 検証器の発見（`probe-tools`）と無いときの理由コード | `tools.rs` | image の探し方と理由を静的に固定し、黙って別手法にしない |
 
 - **選定の表**: 性質の種類は `safety`・`liveness`・`quantity_bound`・`parametric_generality`・`inductive_property`。状態空間の大きさは `small`・`large`・`unbounded`・`unknown`。証明の素材は `none`・`inductive_invariant`・`ranking`・`potential`・`interval_composition`。
   1. パラメータに対する一般性は、素材が無く、SMT の補題で書けるなら `smt-lib`（「[補題の照合](#補題の照合)」の形）、書けなければ `lean4`（どちらも無界の証明）。素材があれば 3 に従う。
@@ -222,8 +222,8 @@ flowchart TD
   `lean4` のモデルの作成・照合は「Lean の実行（#384）」の「入力」に従う。
 - **sanity・変異**: sanity は z3 の SMT だけ、変異は z3 と tlc で走る。それ以外の adapter の性質に置いた計画は `check-plan` が欠陥にする。tlc の変異の流し方と、検出能力の導き方は「TLC の実行（#383）」に置く。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
-- **検証器の発見**: `isabelle` と `lean` は image を探す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。`z3` と `tlc` は、コンテナに切り替えるまで、次のローカルの道具を探す。`z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
-- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。コンテナに切り替えた adapter では、image の指紋が違う記録は流す前に消し、実行環境の失敗かメモリ不足の印がある記録は残したまま流し直す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。検証器が無いときも、指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
+- **検証器の発見**: どの検証器も、コンテナの実行環境と image を探す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。image は作らない。使えない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
+- **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。image の指紋が違う記録は流す前に消し、実行環境の失敗かメモリ不足の印がある記録は残したまま流し直す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。検証器が無いときも、指紋が同じで判定が `未実行` でない記録は上書きしない。起動した後に `未実行` になった記録は、始められなかった理由の `未実行` に置き換わりうる（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
 ### TLC の実行（#383）
@@ -231,7 +231,7 @@ flowchart TD
 `run-checks` は `tlc` の検査を `TlcAdapter` で流す（z3 と同じ `ExecutionOutcome`・`classify_check`・`aggregate` に載る）。
 
 - **入力**: 検査の `input_refs` は `.tla`（EXTENDS 先を含む）と `.cfg` を 1 つ。実行ごとの作業ディレクトリに元のファイル名のまま写し、`.cfg` と同じ名前の `.tla` を仕様にする。`state_dir` の外は参照できない。作業ディレクトリは `state_dir/work/tlc/<検査 id>-<pid>` で、実行後に消す。
-- **コマンド**: `java -XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -cp <jar> tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>`。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
+- **コマンド**: image の `java` を `-XX:+UseParallelGC -Xmx<上限の 3/4> -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=<作業>/tmp -cp /opt/tla/tla2tools.jar tlc2.TLC -tool -workers 1 -metadir <作業>/states -config <cfg> <仕様>` で起動する。`-tool` は出力を番号つきの message に構造化し、`-workers 1` は反例を決定的にする。`-continue` は渡さない（最初の違反で止める。違反を全部出すと標準出力の上限（1 MiB）に当たり、どの不変条件の反例かも定まらない）。状態数の上限の flag は TLC に無い。上限は検査ごとの `tool_time_limit_seconds`（adapter が強制し、当たれば `判定できない`・道具＝`時間切れ`）と依頼元の時間、1 実行ごとのメモリ（[#475](#実行のメモリの上限と隔離475)）で掛け、状態数は `performance.tlc` に残す。
 - **入力の一致**: 検査の `.cfg` は、`check-model` が照らしたモデルの性質の `config_ref` と同じ値を `plan-skeleton` の `config_ref`（補助の `.tla` は `extra_refs`）で受けて `input_refs` に写し、`check-plan` が `models[].config_ref` と `input_refs` の一致、cfg と `query_ref` の同名（`tlc-main`）、`.cfg` がちょうど 1 つ（`tlc-input`）、`models[].config_ref` の欠落（`tlc-config-missing`）を照らす。`check-model` は cfg と `query_ref` の同名（`tla-config-name`）を照らす。fm-plan が手で写す値だけに頼らないよう、`run-checks` も `out/models` の tla+ モデルの `query_ref`・`config_ref` を正本として `input_refs` との一致を照らし、違えば TLC を走らせず `skipped` にする。契約に性質が無い場合も食い違いに数え、前回の記録の扱いは「Isabelle の実行（#432）」の手順 1 の、流す前の掃除に従う。検証器があれば `skipped`、無ければ `未実行` の記録を書く。
 - **性質との対応**: 性質は cfg に書く名前を `tla_property` に 1 つ持つ。`check-model` は、cfg の `INVARIANT`・`PROPERTY` の名前がそれとちょうど一致し、cfg の `CONSTANT` で置き換えられていないことを照らす（正本は `checks_tla.rs`）。名前が落ちたり置き換わったりすると性質を検査しないまま `成功` になり、余分な名前があるとその違反がこの性質の反例になるためである。cfg は確実に読める書き方だけを受け、外れれば欠陥（`tla-cfg-text`）にする。TLC は読めない文字があると黙って読むのをやめ、後ろの性質を検査せずに成功するためである。式の意味が出典と合うかは機械で決まらないので、fm-review の `fidelity` が、補助を含む `.tla` と `.cfg`（検査の `input_refs`）を読んで見る。`not_chosen` の `chosen.reason` への写しは照合しない（理由コードは facts から引き直して照らし済みで、モデルの忠実さと関係しない）。
 - **実行前のやり直し**: `run-checks` は、`check-model` と同じ照合（`checks_tla.rs`）を今の `.tla`・`.cfg` の本文でやり直し、欠陥があれば上の「入力の一致」の食い違いと同じに扱う。`check-model` の後で cfg が変わると、性質を検査しないまま `成功` になるためである。
@@ -261,7 +261,7 @@ flowchart TD
   - 採らない案: 本番の前に短い上限で別に流す案は、run の中で計画を変えないので結果の使い先が無く、完走する仕様では同じ探索を 2 回する。計画段で流す案は、計画に書き戻すと指紋が変わって全ての記録が無効になる。TLC の `tlc2.TLC.stopAfter` は、未探索が残っても終了コード 0 と `2193` を返し、`成功` に分類されてしまう。
   - 制約: `skipped` の検査は記録が無いので見積りも無い。打ち切った検査の下限は最後の途中経過の値で、最大 60 秒ぶん古い。
 - **形式モデル**: 検証器の割り当てと終わり方の分類（`tests/formal/fm-tool-dispatch`）に、tlc の実行・違反・読めない出力・時間切れを足し、読めない出力と時間切れを成功にする変異（`garbledok`・`limitok`）が落ちることを `make check` と CI で確かめる。性質の変異の判定の向きは不変条件 `VerdictPolarity`（変異の成功は違反が出たときだけ、変異でない検査は違反が出たら成功にしない）で確かめ、向きを入れ替えないモデルの変異 `mutclean` が落ちることも見る。検出能力の導出はモデルの外で、テストで照らす。
-- **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`・`version_unreadable`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
+- **TLC が無い環境**: `未実行`＋理由コード（`executable_not_found`・`dependency_missing`）。`smt-lib` に切り替えない。SMT で書ける素材なしの安全性は表が先に `smt-lib` を選ぶので、検証器が z3 だけの環境でも止まらない。
 
 ### Apalache を足さない（#478）
 
@@ -330,7 +330,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 起動した後、他の理由で止めた | 未実行 | `not_finished` |
 | 起動の前に終わった（依存する検査が成功でない・依頼元の上限に達していた・中断・プロセスを起動できない） | 未実行 | 無し（`run-checks` の出力の `not_started_reason` か `start_failure`） |
 | 実行環境か image が無い | 未実行 | 無し（`unavailable_reason`） |
-| 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の本物の結果を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
+| 作業場所を用意できない・`max_checks` で飛ばした・道具が始まらず前回の、判定が `未実行` でない記録を残した | 記録を書かない（`run-checks` の `skipped` に理由） | 無し。`out/checks` に残る前回の記録は、いまの入力と指紋が同じ結果 |
 
 - **反例にしない**: 証明の失敗は、命題が偽であることを示さない。
 - **直す段**: `proof` を持つ `成功` でない検査は、`proof.result` ごとに直す段と流し直す手順を `check-det` の出力の `return_to` に持ち、`render` がログの場所と並べて示す（表は `adapter_isabelle.rs` の `ProofResult::return_to`）。対象の theory が原因になりうる理由はモデル、`timeout` は依頼元の上限なら依頼、検査の上限なら計画、今回の実行の根拠が無い理由は実行へ戻す。z3 が決められないと答えた `no_evidence` は、流し直しても変わらないのでモデルへ戻す。補題の `反例` は、対象が性質を満たさないこともあるので段を付けず、fm-diagnose が原因を決める。`proof` の無い検査には付かず、理由は上の表の場所から読む。遷移条件の落としと証明の不足はどちらも `proof_failed` で、区別は fm-diagnose が出典とモデルの照合で行う。
@@ -418,7 +418,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 候補なしの性質は `bound-needs-certificate` のまま `未実行` にし、反例にはしない。検査しない query を作らせないため、証明や query の欄も書かせない。
 
-時間の上限は 1〜60 秒で、省くと 60 秒。上限は z3 の探索に掛かり、守らなければ 2 秒の余裕の後に止める。前に行う版の確認は、別に 10 秒で打ち切る。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
+時間の上限は 1〜60 秒で、省くと 60 秒。上限は z3 の探索に掛かり、コンテナの起動の時間は含まない。z3 が守らなければ、入口が止める。60 秒にしたのは、下の実測で、終わるものは 1 秒足らずで済み、終わらないものは長くしても終わる保証が無かったためである。測ったのは、カウンタを減らしながら次のカウンタを増やす合成モデルで、z3 5.5.0、手元で 1 回ずつ、起動の時間を含む。
 
 | 変数／遷移 | 探索の時間 |
 |---|---|
@@ -492,15 +492,15 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 **上限**
 
-- **値**: 1 実行ごとに 4 GiB で固定する（コンテナでの値は [検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。値は定数にする（正本は `solver.rs` の `MEMORY_LIMIT_BYTES`）。標準出力の上限と同じく、入力の口は足さない。
-- **測り方**（コンテナに切り替えていない道具。切り替えた道具では、ホストの `ps` を使わない。[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）: 100 ms ごとに `ps` を 1 回呼び、起動した道具と全ての子孫の常駐メモリを足す。道具が別のプロセスを起こすと、起動した道具だけでは足りない。上限を超えたら子孫ごと止める。CPU 時間は起動した道具だけを測る。
-- **TLC の heap**: `-Xmx` を上限の 3/4（3 GiB）にする。指定しなければ JVM の既定は物理メモリの 1/4 で、機械によって変わる。残りの 1/4 は heap の外の分に空ける。heap の外は、heap 256 MiB の実測で約 110 MiB だった。3 GiB では測っていない。
+- **値**: 1 実行ごとに 4 GiB で固定し、コンテナのメモリの上限として、実行環境の分の余裕を足して渡す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。値は定数にする（正本は `solver.rs` の `MEMORY_LIMIT_BYTES`）。標準出力の上限と同じく、入力の口は足さない。
+- **測り方**: 上限の超過、最大メモリ、CPU 時間は、入口がコンテナの cgroup から読んで記録に残す。道具の全ての子孫を含む。
+- **TLC の heap**: `-Xmx` を上限の 3/4（3 GiB）にする。指定しなければ、Java 21 の既定の最大 heap は、通常、コンテナのメモリの上限の [25%](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)（4.5 GiB なら約 1.1 GiB）で、上限の多くを使えないまま heap を使い切る。残りの 1/4 は heap の外の分に空ける。heap の外は、heap 256 MiB の実測で約 110 MiB だった。3 GiB では測っていない。
 
 **超えたときの分類**
 
 | 場合 | 判定 | `detected_by` |
 |---|---|---|
-| `run-checks` が超過を観測した | 答えが無かったときと同じ（下の規則） | `実行側` |
+| 入口がメモリ不足での停止を記録した | 答えが無かったときと同じ（下の規則） | `実行側` |
 | TLC が heap を使い切って自分で終わった | 実行失敗 | `道具` |
 
 - 上限を超えた実行の出力は、道具の結果として受け取らない。`sat`・`unsat` を既に読んでいても、道具が同時に終わっていても捨て、答えが無かったときと同じ終わり方にする。結果を得る前に止めた実行になるので、判定は SP-FORMALMETHOD-011 の今の文のまま決まる。上限を超えた検査を `成功` にも `反例` にもしないことが、#475 の完了の条件だからである。
@@ -512,16 +512,12 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - `run-checks` が止めていない道具の失敗は、SP-FORMALMETHOD-011 のとおり `実行失敗` にする。
 - TLC には `-XX:+ExitOnOutOfMemoryError` を渡す。使い切ると終了コード 3 で終わり、標準出力に `Terminating due to java.lang.OutOfMemoryError` の行が残る。渡さないと、heap 64 MiB の実測で 120 秒たっても終わらず、`時間切れ` になって理由が失われる（渡すと 13 秒。TLC 2.19・Java 11）。
 
-**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。この記録は次の `run-checks` で再利用されるので、流し直すには `force: true` を渡す（コンテナに切り替えた adapter では、入口が記録したメモリ不足を含む記録は再利用されない）。
+**記録**: 理由は検査の記録の `performance.memory_limit_hit` に残す。当たらなければ `null`、当たれば `detected_by` と `limit_bytes` を持つ。反例の再実行の記録では `replay_memory_limit_hit`、節の切り取りの記録では各実行の `memory_limit_hit` に残す。ポテンシャルの義務ごとの確かめと、補題の前提の確かめは検査の本体に数え、超過を `performance.memory_limit_hit` に残す。`run-checks` の `performance.findings` の `finding-memory-limit` は検査の本体の超過だけを数え、再実行と切り取りの超過はそれぞれの記録だけに残る。入口が記録したメモリ不足を含む記録は再利用されず、次の `run-checks` が流し直す。TLC が自分の heap を使い切った記録は再利用されるので、流し直すには `force: true` を渡す。
 
-**限界**（ローカルの道具の実行。コンテナの限界は [既知の制約](#検証器のコンテナ2026-12-25-の利用者の決定)）
+**限界**
 
-- 標本の間に急に増えると、一時的に上限を超える。
-- `ps` を読めなければ上限は効かない。このとき `peak_rss_bytes` は `取得できず` になる。
-- プロセス間で共有するページは重ねて数えるので、実際より多く見積もる。
 - 上限は 1 実行ごとなので、合計は最大で「上限 × 並列数」になる。24 GB の機械で 8 並列なら物理メモリを超えうる。下げるには既存の `concurrency` を使う。
-
-ローカルの道具の実行には、OS の硬い上限を使わない。macOS では `setrlimit` で `RLIMIT_AS` を 512 MiB に下げられず（macOS 27.3 で実測）、cgroup v2 の [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は Linux にしか無い。標本なら両方で同じに動く。コンテナは macOS でも Linux の中で動くので、切り替えた adapter ではコンテナの上限を使う。
+- コンテナに固有の限界は、「検証器のコンテナ」の「既知の制約」にある。
 
 **隔離を目的にした sandbox は入れない**
 
@@ -538,7 +534,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### 検証器のコンテナ（2026-12-25 の利用者の決定）
 
-検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。Isabelle・Lean・check-evidence は切り替えた。z3 と TLC の、切り替えるまでの挙動は、上の各節のとおりである。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を、「CI の実測」は、x86-64 の `ubuntu-latest` の Docker で測った値（実行の記録は [Isabelle](https://github.com/yoshiysh/claude-plugins/actions/runs/51825514479) と [Lean・check-evidence](https://github.com/yoshiysh/claude-plugins/actions/runs/51841695221)）を指す。
+検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を、「CI の実測」は、x86-64 の `ubuntu-latest` の Docker で測った値（実行の記録は [Isabelle](https://github.com/yoshiysh/claude-plugins/actions/runs/51825514479) と [Lean・check-evidence](https://github.com/yoshiysh/claude-plugins/actions/runs/51841695221)）を指す。
 
 **構成**
 
@@ -555,28 +551,29 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 - **コンテナ同士は通信しない**: 検証器は互いを呼ばず、起動と結果の集約は今と同じく `formal-method-core` が持つ。常駐するサービスも置かない。
 - **起動の知識は `formal-method-core` に 1 つだけ置く**: `run-checks`（再実行・切り取り・義務の確かめを含む）・`find-potential`・check-evidence が、下の「1 回の起動」の同じ関数を使う。
 - **コンテナ実行環境**: Docker と、Apple の [`container`](https://github.com/apple/container) に対応する。後者は、利用者の Mac にあるのがこれで、Docker は無いため。環境変数で実行体を指せばそれを、無ければ Docker、`container` の順に見つかったものを使い、使ったものを記録に残す。引数の形は、実行体のファイル名が `container` なら `container`、他は Docker とする。
-- **テストの差し替え口は、この環境変数だけ**: 偽の実行環境を指せば、全ての道具を偽物にできる。`executable_override`・`LOOM_EVIDENCE_CHECKER_BIN`・`PATH` などへの差し込みは、その道具を切り替える PR で消す。
+- **テストの差し替え口は、この環境変数だけ**: 偽の実行環境を指せば、全ての道具を偽物にできる。入力や他の環境変数で、道具の実行体を差し替える口は置かない。
 - **ホストに残る前提**: コンテナ実行環境、Node、`formal-method-core`、`prd-graph`。後の 2 つのビルドには今と同じく Rust の toolchain が要り、別の PC でもこの手間は残る。ビルド済みの実行体の配布は、公開を伴い、検証器のコンテナ化とは別に決められるので、この設計に含めない。
 
 **image**
 
-`plugins/loom/containers/<道具>/Dockerfile` に置く。loom の利用者に届くのは、この plugin のファイルだけだからである。版・取得元・sha256 は `plugins/loom/containers/` の 1 ファイルを正本とし、`make` と shell からも読める、1 行に 1 つの値の形にする。[versions.mk](../../versions.mk) と [Isabelle の検査](../../tests/formal/isabelle/check.sh) に残る macOS 用の sha256 は、移す PR で正本を読む形に替え、二重に持たない。
+`plugins/loom/containers/<道具>/Dockerfile` に置く。loom の利用者に届くのは、この plugin のファイルだけだからである。版・取得元・sha256 は `plugins/loom/containers/` の 1 ファイルを正本とし、`make` と shell からも読める、1 行に 1 つの値の形にする。リポジトリ自身の形式モデルの検査（`tests/formal/`）は、[versions.mk](../../versions.mk) と [Isabelle の検査](../../tests/formal/isabelle/check.sh) の値でローカルの道具を使う。「実装の順」の 4 で正本を読む形に替え、二重に持たない。
 
 | image | 実行時のベース | 中身と作り方 | ベースの理由 |
 |---|---|---|---|
-| z3 | Alpine | 5.3.3 の公式ソースを builder 段でビルドし、実行体だけを写す | [Alpine 3.25 の package](https://pkgs.alpinelinux.org/packages?name=z3&branch=v3.25) は 5.4.1 で、固定した版と違う。[公式の実行体](https://github.com/Z3Prover/z3/releases/tag/z3-5.3.3) は glibc 向け |
+| z3 | Alpine | 公式の glibc 版の実行体と、それが要る共有ライブラリだけを、`debian:trixie-slim` の builder 段から写す | [Alpine 3.25 の package](https://pkgs.alpinelinux.org/packages?name=z3&branch=v3.25) は 5.4.1 で、固定した版と違う。glibc のライブラリを一緒に写せば、[公式の実行体](https://github.com/Z3Prover/z3/releases/tag/z3-5.3.3) が Alpine でも動く |
 | TLC | Alpine | `jlink` で要る module に絞った Java 21 と `tla2tools.jar` | [公式の Java 21 の Alpine 版](https://hub.docker.com/_/eclipse-temurin/tags?name=21-jre-alpine) は amd64・arm64 の両方がある。17 の Alpine 版には arm64 が見当たらない |
 | Lean | `debian:trixie-slim` | 公式の Linux の配布物から、証明の確認に要らないものを外す | 公式の対応環境は [glibc 2.26 以上（x86-64）・2.27 以上（aarch64）](https://lean-lang.org/doc/reference/latest/platforms/)。musl 版は [提供しない判断](https://github.com/leanprover/lean4/issues/2931)。`debian:trixie-slim` の glibc は 2.41（実測） |
 | check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
 
 - **ベースより中身を削る**: `debian:trixie-slim` は圧縮後で約 29 MB（amd64）。Lean と Isabelle は展開後に GB の単位になるので、ベースを Alpine に替えても差は小さい。
-- **TLC の Java の module**: `tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。これを出発点にし、Java 21 で既存の TLC のテストが通る組を採る。
+- **TLC の Java の module**: image は 44.8 MB になった（圧縮された layer の合計。実測）。`tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。この組を入れる。
 - **Lean で外すもの**: `.a`・`.ilean`・clang・LLVM など、証明の確認に要らないもの。実測では、4.36.0 の配布物（圧縮 609 MB、展開後 3.2 GB）が、圧縮された layer の合計で 732 MB の image になった。`.ir`・`.sig` は、外すと `run_cmd` のコンパイルが失敗し、`.olean.server`・`.olean.private` は、無いと読み込めないので残す（どちらも macOS 版で確認）。
 - **Lean の速さとメモリ**: 起動込みの実測で、`omega`・`simp` は 1.4 秒・最大 0.62 GB、`import Lean` での `run_cmd` と `grind` は 3.8 秒・2.4 GB、`bv_decide` は 1.7 秒・0.87 GB。どれもメモリの上限に収まる。`bv_decide` は動くが、許す公理の外に依存するので、`run-checks` では `axiom_added` になる。
 - **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をどの版でビルドするかは、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
 - **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
 - **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
+- **z3 で写すもの**: 実行体と、`ldd` が挙げる共有ライブラリだけ。image は 22.6 MB になった（圧縮された layer の合計。実測）。
 - **sha256**: 正本は [tools.json](../../plugins/loom/containers/tools.json)。Lean の値は GitHub の release が公表する digest で、arm64 は取得した物と一致した。Isabelle の arm64 の値は取得した物から計算したもので、配布元が公表する値とは照らしていない。
 - **材料は `formal-method-core` に埋め込む**: Dockerfile、入口の script、版の正本、`plugins/loom/lean` のソースを、`core.schema.json` と同じく `include_str!` で持つ。`cargo install` で plugin の外に置いた実行体だけでも、image を作れる。
 - **指紋**: image ごとに、その image の材料だけから計算し、image の名前に含める。z3 の版を変えても Isabelle は作り直しにならず、plugin の更新で材料が変われば、前の image は使われない。
@@ -610,10 +607,11 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | メモリ不足で止められたかを読めず、終了コードが 0 でない | `実行失敗`（異常終了）。メモリ不足かもしれないので、証明の失敗と確定しない。`proof.result` は `no_evidence` にして理由を書き、「流し直す失敗」の印を付ける |
 | 上のどれでもない | 終了コードと出力を、今の adapter の規則で判定する |
 
-- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。TLC が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の本物の結果を `未実行` で上書きしない。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
-- **続きの確かめ**: 義務や前提の確かめが始まらなかったときは、今の理由ごとの分け方（`obligation_run.rs` の `ask`）のままにする。依頼元の期限は `時間切れ`、他の中断は `未実行`、起動の失敗は `実行失敗`。
-- **時間**: 道具ごとの上限は「始めた」から数える。義務の確かめの残り時間からも、起動の時間は引かない。z3 の `-T:` は今のまま。起動には別の上限を置く。依頼元の上限は、起動も含めて今と同じ期限で切る。記録には、起動の時間を準備、道具の時間を検査として分けて残す（SP-FORMALMETHOD-013）。
+- **流し直す失敗**: 検査の記録に関わる起動（本体・義務と前提の確かめ・反例の再実行・節の切り取り）のどれか 1 つでも、実行環境の失敗（依頼元の期限・中断で止めていないのに「始めた」が無いか、止めていないのに「終わった」が無いか、メモリ不足を見分けられずに 0 以外で終わった）か、入口が記録したメモリ不足で終わったら、その検査の記録に印を付け、次の `run-checks` で流し直す。どちらも入力だけでは決まらず、流し直せば通りうる。cgroup の [`oom_kill`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は VM 全体の不足で止められた場合も数えるので、自分の上限を超えたのかは見分けられない。依頼元の期限・中断で止めた起動には、始まる前でも後でも印を付けない。TLC が自分の heap を使い切った場合は入力で決まるので、印を付けない。印は流し直すかだけを決め、記録は有効なまま残る。集約は印を見ずに判定を読み、流し直しで道具が始まらなければ、理由（実行環境か image が無い・起動の失敗・期限・中断・依存する検査）を問わず、前回の、判定が `未実行` でない記録を `未実行` で上書きしない。起動した後に `未実行` になった記録（メモリ不足など）は、その理由の `未実行` に置き換えてよい。判定は同じで、環境が戻れば流し直されるためである。流す対象に入った後に始まらなかったときは、理由と、止められずに残ったコンテナがあればその名前を `run-checks` の `skipped` に出す。
+- **続きの確かめ**: 義務や前提の確かめが始まらなかったときは、理由で分ける（`obligation_run.rs` の `ask`）。依頼元の期限は `時間切れ`、他の中断は `未実行`、起動の失敗は `実行失敗`（異常終了）。実行環境の失敗で答えが出なかったときは、`proof.result` を `no_evidence` にし、`proof.detail` にその理由を書いて、モデルの直しを案内しない。
+- **時間**: 道具ごとの上限は「始めた」から数える。義務の確かめの残り時間と `elapsed_ms` も、道具の時間の合計で数える。起動には別の上限を置く。依頼元の上限は、起動も含めて今と同じ期限で切る。記録には、起動の時間を準備、道具の時間を検査として分けて残す（SP-FORMALMETHOD-013）。
 - **止め方**: 名前を指定してコンテナを止める。起動の途中では効かないので、効くまで繰り返す（実測では 172 回目で効いた）。停止のコマンドが戻らない場合も含めて、止めるのに掛ける時間の全体に上限を置き、過ぎたら client を終わらせて戻り、残ったコンテナの名前を記録に残す。client が終わった後に停止が失敗したときは、実行環境が image の問い合わせに答えたときだけ、コンテナはもう無いとみなす。止めた後にも置き場を読み、メモリ不足の記録があれば上の順で優先する。
+- **使い回さない**: 1 回の起動ごとに 1 つのコンテナを作る。起動は約 0.63 秒、動いているコンテナへの `exec` は 0.06 秒、z3 自体は多くの問題で約 10 ms（実測）なので、z3 では起動が時間のほとんどを占める。それでも使い回さないのは、入口が PID 1 である前提、起動ごとのメモリ不足の印と最大メモリ、並列でのメモリの上限、名前を指定した停止が崩れるためである。費用は起動の回数で見積もれる。成功した性質は 4 回（本体と節の切り取り 3）、反例は 2 回（本体と再実行）、義務の検査は 1 ＋ 義務の数。
 - **入口の時間の上限**: `formal-method-core` が異常終了してもコンテナが残り続けないよう、入口も、道具の上限より少し長い上限で道具を止める。
 
 **無いときと、版の記録**
@@ -621,8 +619,8 @@ image の入口の script は、道具を始める直前に「始めた」記録
 - **無いとき**: `未実行` にし、今の理由コードで返す。コンテナ実行環境が無ければ `executable_not_found`、実行環境が応答しないか image が無ければ `dependency_missing`、モデルの `lean-toolchain` の版が正本に無いときだけ `version_unreadable`。応答しないことと image が無いことは版の問題ではなく、直し方（実行環境の起動か image の用意）も違うので、Lean でも `version_unreadable` にしない。理由の文に、直し方を入れる。別の手法やローカルの道具には切り替えない。
 - **check-evidence**: `goal-cli.mjs` は `formal-method-core` のサブコマンドを呼ぶ。返り値は、道具の答え（終了コードと出力）と、使えなかった・異常終了した理由を別の欄にする。後者は goal の `blocked`（`cause: failure`）にし、用意の不足なら直し方も、それ以外は原因だけを理由に出す。引用の拒否（`cause: input`）とは混ぜない。5 秒の期限は、コンテナの起動も含めた全体に掛け、`formal-method-core` が持つ。node が先に打ち切ると、コンテナを止める処理も、原因と直し方の案内も失われるためである。node の側には、期限に停止と image の問い合わせの時間を足したより長い、保険の時間切れだけを置く。照合は起動込みで 0.74〜0.84 秒、最大 106 MB だった（実測）。Docker では、テスト 1 件あたり起動込みで 0.25〜0.38 秒だった（CI の実測）。
 - **`probe-tools`**: 版は image の label から読み、コンテナは起動しない。`executable` は実行環境の実行体にする。Lean は、`lean_dir` に `lean-toolchain` があればその版、無ければ、image がある版のうち最新を返す。fm-model はこの版をモデルに書くので、流せる版だけを返す。
-- **記録**: `out/checks/<id>.json` に、image の指紋を必須の欄で足す。起動しなかった検査と、まだコンテナに切り替えていない道具の検査では `null` にする。使った実行環境と image の digest も残す。証明の検査が持つ `proof.tool_version` は、今のまま使う。
-- **記録が有効か**: 今の照合（`run_checks.rs` の `reusable_verdict`）は入力の指紋だけを見るので、道具を替えても前の結果が残る。これに、image の指紋が今の材料から計算した値と同じことを足す。起動した検査の記録で指紋が違うもの（切り替え済みの道具で `null` のものと、欄の無いものを含む）は、入力の指紋が違う記録と同じに、流す前に消す。起動しなかった検査の `null` の `未実行` は、今のまま残す。この照合を使う集約と、本物の結果を `未実行` で上書きしない規則は、有効かだけを見る。有効な記録のうち、上の「流し直す失敗」の印が無いものだけを再利用する。指紋は埋め込んだ材料だけで計算できるので、集約はコンテナを要しない。
+- **記録**: `out/checks/<id>.json` に、image の指紋を必須の欄で足す。起動しなかった検査では `null` にする。1 つの検査で何度も起動したときは本体の起動を記録し、残ったコンテナの名前だけは、本体に無ければ続きの起動の最初の 1 つを残す。実行環境の失敗で道具の結果が無い理由も、どの道具でも `container.failure` に同じ決め方で残す。使った実行環境と image の digest も残す。証明の検査が持つ `proof.tool_version` は、今のまま使う。
+- **記録が有効か**: 今の照合（`run_checks.rs` の `reusable_verdict`）は入力の指紋だけを見るので、道具を替えても前の結果が残る。これに、image の指紋が今の材料から計算した値と同じことを足す。起動した検査の記録で指紋が違うもの（`null` のものと、欄の無いものを含む）は、入力の指紋が違う記録と同じに、流す前に消す。起動しなかった検査の `null` の `未実行` は、今のまま残す。この照合を使う集約と、判定が `未実行` でない記録を `未実行` で上書きしない規則は、有効かだけを見る。有効な記録のうち、上の「流し直す失敗」の印が無いものだけを再利用する。指紋は埋め込んだ材料だけで計算できるので、集約はコンテナを要しない。
 
 **実装の順**
 
@@ -637,19 +635,14 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | Alloy・Prolog 系など（利用者の依頼。Prolog 系の処理系は未定） | 道具ごとに、選ぶ理由と扱う性質を決めてから足す |
 
-Lean と check-evidence のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも Lean も要らない。実物は `make test-lean` と、`verification.yml` の集約の job が合格を待つ job で確かめる。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、この job の合格を merge の条件にする。
+検証器のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも検証器も要らない。実物は `make test-lean`・`make test-z3`・`make test-tlc` と、`verification.yml` の集約の job が合格を待つ job で確かめる（Isabelle は `make test-isabelle`）。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、これらの job の合格を merge の条件にする。
 
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 
-**未確認の前提**
-
-| 前提 | 確かめる時 | 違ったときの扱い |
-|---|---|---|
-| z3 の起動の合計が、道具の実行時間の合計を超えない（再実行や切り取りで何度も起動する） | 順 3 の最初 | 1 つのコンテナを `exec` で使い回す形を検討する。「1 回の起動」が変わるので、この設計に戻る |
-| Alpine でビルドした z3 が、公式の glibc 版に比べて大きく遅くない | 順 3 の最初 | z3 も `debian:trixie-slim` と公式の実行体に替える |
-
 **既知の制約**
 
+- コンテナの起動の時間が、z3 の時間より長い。性質 10 個の検査で 30 秒ほど、起動だけに掛かる。`concurrency` を上げても、Apple の `container` では縮まない（実測）。`budget_seconds` は起動も含めて切るので、その分を見込む。
+- 検査の途中で実行環境が失われると、続きの起動ごとに、止めるのに掛ける時間の上限まで待つ。
 - Docker Desktop と `container` は VM の中で動く。Docker Desktop は、全てのコンテナで VM 1 つのメモリを分け合うので、並列に流すと、ローカルなら通った検査がメモリ不足で `未実行` か `実行失敗` になりうる。`成功` や `反例` に変わることはない。避けるには `concurrency` を下げる。
 - 一時ディレクトリ（`TMPDIR`）と検査の state dir は、実行環境に共有されている必要がある。`TMPDIR` が共有されていないと、記録がホストから見えず、道具は毎回「始まらなかった」になる。state dir が共有されていないと、道具が検査の入力を読めない。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下に向ける（実機では確かめていない）。
 - 4.36.0 以外の版に固定した既存の Lean のモデルは、`未実行` になる。流すには、モデルの `lean-toolchain` を対応する版に書き換える。

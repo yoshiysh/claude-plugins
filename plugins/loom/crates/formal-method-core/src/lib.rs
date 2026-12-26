@@ -27,7 +27,6 @@ pub mod methods;
 pub mod obligation_run;
 pub mod obligations;
 pub mod order;
-pub mod process;
 pub mod request;
 pub mod run_checks;
 pub mod scheduler;
@@ -53,9 +52,6 @@ mod review_tally;
 mod state_estimate;
 mod verifiability;
 
-#[cfg(all(test, unix))]
-#[path = "../tests/common/executable.rs"]
-mod executable;
 #[cfg(test)]
 #[path = "../tests/common/temp.rs"]
 mod temp;

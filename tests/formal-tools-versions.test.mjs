@@ -80,3 +80,11 @@ test('goal の引用の検証器を作る Lean の版（lean-toolchain）は、i
     assert.notEqual(archives.amd64.sha256, archives.arm64.sha256);
   }
 });
+
+test('z3 と tlc の image の材料（tools.json）は versions.mk の版・Linux の配布物・sha256 と同じ', () => {
+  const { z3, tlc } = JSON.parse(readFileSync(path.join(ROOT, 'plugins/loom/containers/tools.json'), 'utf8'));
+  const z3Archive = (key) => ({ url: `${versions.Z3_URL_BASE}/${versions[`Z3_ASSET_${key}`]}`, sha256: versions[`Z3_SHA256_${key}`] });
+  assert.deepEqual(z3, { version: versions.Z3_VERSION, archives: { arm64: z3Archive('LINUX_ARM64'), amd64: z3Archive('LINUX_X64') } });
+  const jar = { url: versions.TLA2TOOLS_URL, sha256: versions.TLA2TOOLS_SHA256 };
+  assert.deepEqual(tlc, { version: versions.TLA2TOOLS_VERSION, archives: { arm64: jar, amd64: jar } });
+});

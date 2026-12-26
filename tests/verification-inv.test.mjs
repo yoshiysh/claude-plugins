@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CORE_BIN, PLUGIN_ROOT, callCore } from './helpers/verification-core.mjs';
+import { fakeContainer } from './helpers/fake-container.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SKILLS_DIR = path.join(PLUGIN_ROOT, 'skills');
@@ -645,28 +646,21 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
     }, null, 2),
   );
 
-  const fakeZ3 = path.join(tmp, 'fake-z3.sh');
-  writeFileSync(
-    fakeZ3,
-    [
-      '#!/bin/sh',
-      'for a in "$@"; do if [ "$a" = "-version" ]; then echo "Z3 version 4.13.3 - 64 bit"; exit 0; fi; done',
+  const z3Env = fakeContainer(tmp, {
+    z3: [
       'INPUT=$(/bin/cat)',
       'case "$INPUT" in',
       '  *"(>= x 0) :named p_rule"*) echo "unsat" ;;',
       '  *) echo "sat" ;;',
       'esac',
-      'exit 0',
     ].join('\n'),
-  );
-  chmodSync(fakeZ3, 0o755);
+  });
 
   // 4a. 初回単独実行（checks 1 + sanity 1 + mutations 1 = 3 件すべて成功）
   const run1 = callCore('run-checks', {
     state_dir: tmp,
-    executable_override: fakeZ3,
     now: '2026-12-06T00:00:01Z',
-  });
+  }, z3Env);
   assert.equal(run1.ok, true);
   assert.equal(run1.executed.length, 3);
   assert.equal(run1.reused.length, 0);
@@ -677,9 +671,8 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
   // 4b. 同一 plan.json と同一 query で再実行（!force）→ 3 件すべて reused
   const run2 = callCore('run-checks', {
     state_dir: tmp,
-    executable_override: fakeZ3,
     now: '2026-12-06T00:00:02Z',
-  });
+  }, z3Env);
   assert.equal(run2.ok, true);
   assert.equal(run2.executed.length, 0);
   assert.equal(run2.reused.length, 3);
@@ -688,9 +681,8 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
   writeFileSync(path.join(tmp, 'out', 'mutations', 'mu1.smt2'), `${mutQuery}; changed\n`);
   const run2b = callCore('run-checks', {
     state_dir: tmp,
-    executable_override: fakeZ3,
     now: '2026-12-06T00:00:03Z',
-  });
+  }, z3Env);
   assert.equal(run2b.ok, true);
   assert.deepEqual(run2b.executed.map((r) => r.check_id), ['MU-m1.p1']);
   assert.equal(run2b.reused.length, 2);
@@ -698,10 +690,9 @@ test('FM-6: fm-plan 単体で plan-skeleton → check-plan → validate-contract
   // 4d. force: true で再現再実行 → 再び 3 件すべて成功
   const run3 = callCore('run-checks', {
     state_dir: tmp,
-    executable_override: fakeZ3,
     force: true,
     now: '2026-12-06T00:00:04Z',
-  });
+  }, z3Env);
   assert.equal(run3.ok, true);
   assert.equal(run3.executed.length, 3);
   for (const row of run3.executed) {
@@ -1107,28 +1098,21 @@ test('FM-8: 状態空間 0〜8 の全段が前段出力と契約ファイルで�
   writeFileSync(path.join(stateDir, 'out', 'plan.json'), JSON.stringify(planContract));
 
   // 段 5: run-checks（偽 z3）
-  const fakeZ3 = path.join(tmp, 'fake-z3.sh');
-  writeFileSync(
-    fakeZ3,
-    [
-      '#!/bin/sh',
-      'for a in "$@"; do if [ "$a" = "-version" ]; then echo "Z3 version 4.13.3 - 64 bit"; exit 0; fi; done',
+  const z3Env = fakeContainer(tmp, {
+    z3: [
       'INPUT=$(/bin/cat)',
       'case "$INPUT" in',
       // 規則と結論の否定が揃ったときだけ矛盾する
       '  *"p_rule"*"p_goal"*) echo "unsat" ;;',
       '  *) echo "sat" ;;',
       'esac',
-      'exit 0',
     ].join('\n'),
-  );
-  chmodSync(fakeZ3, 0o755);
+  });
 
   const runOut = callCore('run-checks', {
     state_dir: stateDir,
-    executable_override: fakeZ3,
     now: '2026-12-06T00:00:06Z',
-  });
+  }, z3Env);
   assert.equal(runOut.ok, true);
   const propExec = runOut.executed.find((e) => e.kind === 'property');
   assert.equal(propExec.verdict, '成功');

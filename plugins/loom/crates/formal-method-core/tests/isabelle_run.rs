@@ -1,12 +1,11 @@
 //! #432: Isabelle の実行 adapter を `run-checks` に通す。偽の実行環境と偽の isabelle で、隔離・結果の突き合わせ・理由の区別・
-//! 記録の再利用を決定的に確かめ、用意済みの image があれば同じ経路を実物でも流す（`real_`）。
-//! image の無い環境では実物のテストを飛ばす。`LOOM_REQUIRE_CONTAINER=1`（CI）では、無ければ失敗にする。
+//! 記録の再利用を決定的に確かめ、`LOOM_REQUIRE_CONTAINER=1` なら同じ経路を実物の image でも流す（`real_`）。
 //! 起動ごとの終わり方の分類・停止・記録の有効性は `container_run.rs`。
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, absent, run_with};
-use common::isabelle::{Case, DIR, RealImage, STATEMENT, builds, fake, real_isabelle, script};
+use common::container::{Envs, Launched, RealImage, absent, real_image, run_with, version_of};
+use common::isabelle::{Case, DIR, STATEMENT, builds, fake, script};
 use common::{assert_conforms, temp_path};
 use formal_method_core::adapter_isabelle::{Admitted, ProofResult, stage};
 use formal_method_core::storage::sha256_bytes;
@@ -14,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn temp_dir(prefix: &str) -> PathBuf {
@@ -64,7 +63,11 @@ fn run_output(dir: &Path, envs: &Envs) -> Value {
     let called = dir.join("trap-called");
     fs::create_dir_all(&trap).unwrap();
     for tool in ["z3", "isabelle"] {
-        let body = format!("echo {tool} >> '{}'\necho Isabelle2026", called.display());
+        let body = format!(
+            "echo {tool} >> '{}'\necho {}",
+            called.display(),
+            version_of("isabelle")
+        );
         script(&trap.join(tool), &body);
     }
     let mut envs = envs.clone();
@@ -165,7 +168,7 @@ fn the_record_ties_the_theorem_inputs_and_log_together() {
     assert_eq!(p["session"], json!("Loom_Reach"));
     assert_eq!(p["theorem"], json!("Loom_Reach.reach_even"));
     assert_eq!(p["statement"], json!(STATEMENT.trim_matches('"')));
-    assert_eq!(p["tool_version"], json!("Isabelle2026"));
+    assert_eq!(p["tool_version"], json!(version_of("isabelle")));
     let target = p["target_digest"].as_str().unwrap();
     assert!(p["receipt"].as_str().unwrap().contains(target));
     assert_eq!(
@@ -591,7 +594,7 @@ end
 
 #[test]
 fn real_isabelle_separates_every_outcome() {
-    let Some(real) = real_isabelle() else {
+    let Some(real) = real_image("isabelle") else {
         return;
     };
     let tree = Case {
@@ -655,69 +658,17 @@ fn real_isabelle_separates_every_outcome() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// 取り決めの形で起動した、実物のコンテナの 1 回分。
-struct Launched {
-    exit: Option<i32>,
-    stdout: String,
-    stderr: String,
-    finished: BTreeMap<String, String>,
-}
-
-/// 実物の image の入口を、置き場 `<dir>/result` と作業ディレクトリ `<dir>/work` で直接起動する。
+/// 入口を直接起動する。`$HOME` は作業ディレクトリの `home`。
 fn launch(real: &RealImage, dir: &Path, memory: &str, limit: u32, tool: &[&str]) -> Launched {
-    let (result, work) = (dir.join("result"), dir.join("work"));
-    for d in [result.clone(), work.join("home")] {
-        fs::create_dir_all(d).unwrap();
-    }
-    let id = |flag: &str| {
-        let out = Command::new("id").arg(flag).output().unwrap();
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    };
-    let name = format!(
-        "loom-test-{}-{}",
-        std::process::id(),
-        dir.file_name().unwrap().to_str().unwrap()
-    );
-    let apple = real.runtime.file_name().is_some_and(|n| n == "container");
-    let home = work.join("home").display().to_string();
-    let mut cmd = Command::new(&real.runtime);
-    cmd.args(["run", "--rm", "-i", "--name", &name]).args([
-        "--network",
-        "none",
-        "--memory",
-        memory,
-    ]);
-    if apple {
-        cmd.args(["--progress", "none"]);
-    } else {
-        cmd.args(["--memory-swap", memory, "--pull", "never"]);
-    }
-    for d in [&result, &work] {
-        cmd.arg("--volume").arg(format!("{0}:{0}", d.display()));
-    }
-    cmd.args(["--env", &format!("HOME={home}")])
-        .args(["--env", &format!("USER_HOME={home}")])
-        .args(["--user", &format!("{}:{}", id("-u"), id("-g"))]);
+    let home = dir.join("work/home");
+    fs::create_dir_all(&home).unwrap();
+    let home = home.to_str().unwrap();
+    let mut env = vec![("HOME", home), ("USER_HOME", home)];
     // 入口だけを確かめる起動は、道具を sh に替える
     if tool[0] == "-c" {
-        cmd.args(["--env", "LOOM_TOOL=/bin/sh"]);
+        env.push(("LOOM_TOOL", "/bin/sh"));
     }
-    cmd.args([&real.image, &limit.to_string()])
-        .arg(&result)
-        .args(tool);
-    let out = cmd.stdin(Stdio::null()).output().unwrap();
-    let read = |name: &str| fs::read_to_string(result.join(name)).unwrap_or_default();
-    assert!(read("started").starts_with("at_ms="), "{out:?}");
-    Launched {
-        exit: out.status.code(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: read("stderr"),
-        finished: read("finished")
-            .lines()
-            .map(|l| l.split_once('=').unwrap())
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-    }
+    real.launch(dir, memory, limit, &env, tool)
 }
 
 /// 上限のメモリ（4608 MiB）。Isabelle の build の最大は 2.2 GB。
@@ -726,7 +677,7 @@ const MEMORY: &str = "4831838208b";
 /// 入力の文法を通さずに検査 theory だけへ渡し、文法が見逃しても成功にならないことを実物で確かめる。
 #[test]
 fn real_checker_theory_rejects_what_the_grammar_would_have_stopped() {
-    let Some(real) = real_isabelle() else {
+    let Some(real) = real_image("isabelle") else {
         return;
     };
     let cases = [
@@ -810,7 +761,7 @@ fn real_checker_theory_rejects_what_the_grammar_would_have_stopped() {
 /// 入口の契約。道具の終わり方が「終わった」記録と終了コードに出て、外のネットワークへの経路は無い。
 #[test]
 fn real_entry_records_how_the_tool_ended() {
-    let Some(real) = real_isabelle() else {
+    let Some(real) = real_image("isabelle") else {
         return;
     };
     let run = |label: &str, memory: &str, limit: u32, script: &str| {

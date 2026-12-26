@@ -1,11 +1,9 @@
 //! 計画にあるのに記録の無い検査は、性質を `検証済み` にせず、`status` の checks を `fresh` にしない。
 mod common;
 
-#[cfg(unix)]
-use common::executable::write_executable;
+use common::container::{Runtime, call_with, with_container};
 use common::{
     assert_conforms, assert_input_error_value, call, put_models_of_plan, strs, temp_path,
-    without_container,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -54,7 +52,7 @@ fn record_path(id: &str) -> String {
 }
 
 fn success(id: &str) -> Value {
-    without_container(
+    with_container(
         json!({ "check_id": id, "adapter": "z3", "verdict": "成功", "end": {},
         "evidence_paths": [], "performance": {} }),
     )
@@ -121,12 +119,10 @@ fn assert_status(label: &str, dir: &Path, state: &str, named: &[&str]) {
 
 /// `run-checks` を実際に流せる状態空間（モデルと偽の z3）。c2 の入力は置かない。
 #[cfg(unix)]
-fn runnable_state(c2_property: &str) -> (PathBuf, PathBuf) {
+fn runnable_state(c2_property: &str) -> (PathBuf, Runtime) {
     let dir = state_dir();
     fs::create_dir_all(dir.join("out/models")).unwrap();
-    let z3 = dir.join("fake-z3.sh");
-    let script = "#!/bin/sh\n[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n/bin/cat >/dev/null\necho unsat\n";
-    write_executable(&z3, script);
+    let z3 = Runtime::of(&dir, &[("z3", "cat >/dev/null; echo unsat")]);
     write_input(&dir, "c1");
     let model = json!({ "model_id": "m1", "formalism": "smt-lib", "states": [], "events": [],
         "transitions": [], "queries": [], "properties": [
@@ -149,11 +145,11 @@ fn write_input(dir: &Path, id: &str) {
 
 /// 流した検査の (id, 判定)。
 #[cfg(unix)]
-fn run_checks(dir: &Path, z3: &Path, limit: Value) -> Value {
-    let mut input = json!({ "state_dir": dir, "executable_override": z3 });
+fn run_checks(dir: &Path, z3: &Runtime, limit: Value) -> Value {
+    let mut input = json!({ "state_dir": dir });
     let limit = limit.as_object().unwrap().clone();
     input.as_object_mut().unwrap().extend(limit);
-    let out = call("run-checks", &input);
+    let out = call_with("run-checks", &input, &z3.envs(), "RunChecksOutput");
     let executed = out["executed"].as_array().unwrap().iter();
     executed
         .map(|e| json!([e["check_id"], e["verdict"]]))

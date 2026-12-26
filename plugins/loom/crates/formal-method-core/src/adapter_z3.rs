@@ -1,152 +1,18 @@
 //! Z3 ソルバの adapter（`scripts/lib/adapters/z3.mjs` の Rust 移植、FM-4 #295）。
-//! option は `-in`・`-T:<秒>`・`-model`・`-version` のみを使う。
+//! option は `-in`・`-T:<秒>`・`-model` のみを使う。
 
 use crate::sexpr::{
     SExpr, SpannedKind, SpannedNode, collapse_whitespace, parse_forms, parse_with_spans,
     strip_comments,
 };
-use crate::solver::{
-    ExecutionSpec, FirstLine, PreparedTool, SolverAdapter, Witness, WitnessAssert,
-};
+use crate::solver::{ExecutionSpec, FirstLine, SolverAdapter, Witness, WitnessAssert};
 use crate::verdict::End;
 use std::collections::BTreeSet;
-use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 pub const Z3_ID: &str = "z3";
 pub const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];
 
 pub struct Z3Adapter;
-
-/// 現在の `PATH`（または指定の `path_value`）から絶対パスの実行可能ファイルを探す。
-pub fn find_executable(name: &str, path_value: Option<&str>) -> Option<PathBuf> {
-    let owned;
-    let path_str = match path_value {
-        Some(p) => p,
-        None => {
-            owned = env::var("PATH").unwrap_or_default();
-            &owned
-        }
-    };
-    for dir in env::split_paths(path_str) {
-        if dir.as_os_str().is_empty() || !dir.is_absolute() {
-            continue;
-        }
-        let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-pub(crate) fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-/// `Z3 version X.Y.Z...` から `X.Y.Z` を取り出す。
-fn parse_z3_version(stdout: &str) -> Option<String> {
-    let trimmed = stdout.trim();
-    let rest = trimmed.strip_prefix("Z3 version ")?;
-    let ver = rest.split_whitespace().next()?;
-    let parts: Vec<&str> = ver.split('.').collect();
-    if parts.len() >= 3
-        && parts[..3]
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    {
-        Some(format!("{}.{}.{}", parts[0], parts[1], parts[2]))
-    } else {
-        None
-    }
-}
-
-/// 検証器の版確認の実行結果。
-pub(crate) struct ProbeOutput {
-    pub success: bool,
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-/// 検証器の版確認（`-version` など）を、空環境（`envs` だけ）・stdin なし・タイムアウト付きで実行する。
-/// `name` は失敗文言の頭に付ける（z3 は "z3 "、他は空）。起動・待機・時間切れだけが Err で、終了コードは呼び出し側が見る。
-pub(crate) fn run_probe(
-    executable: &Path,
-    args: &[&str],
-    envs: &[(&str, String)],
-    timeout: Duration,
-    name: &str,
-) -> Result<ProbeOutput, String> {
-    let mut cmd = Command::new(executable);
-    cmd.args(args)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("{name}を起動できない（{e}）"))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = child
-                    .wait_with_output()
-                    .map_err(|e| format!("{name}の出力を読めない（{e}）"))?;
-                return Ok(ProbeOutput {
-                    success: status.success(),
-                    code: status.code(),
-                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-                });
-            }
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{name}の版確認が時間切れになった"));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(format!("{name}の終了を待てない（{e}）")),
-        }
-    }
-}
-
-/// `-version` を空環境・タイムアウト付きで実行して標準出力を返す。
-fn run_version_probe(executable: &Path, timeout: Duration) -> Result<String, String> {
-    let out = run_probe(executable, &["-version"], &[], timeout, "z3 ")?;
-    if !out.success {
-        return Err("z3 の版を読めない".to_string());
-    }
-    Ok(out.stdout)
-}
 
 fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -231,32 +97,6 @@ pub fn declared_symbols(query_text: &str) -> Vec<(String, bool)> {
 impl SolverAdapter for Z3Adapter {
     fn id(&self) -> &'static str {
         Z3_ID
-    }
-
-    fn prepare(&self, executable_override: Option<&Path>) -> Result<PreparedTool, String> {
-        let started = Instant::now();
-        let executable = match executable_override {
-            Some(p) => {
-                if is_executable_file(p) {
-                    p.to_path_buf()
-                } else {
-                    return Err(format!(
-                        "指定された z3 実行体が見つからない: {}",
-                        p.display()
-                    ));
-                }
-            }
-            None => find_executable("z3", None)
-                .ok_or_else(|| "PATH に z3 の実行体が見つからない".to_string())?,
-        };
-        let stdout = run_version_probe(&executable, Duration::from_secs(10))?;
-        let version = parse_z3_version(&stdout).ok_or_else(|| "z3 の版を読めない".to_string())?;
-        Ok(PreparedTool {
-            adapter_id: Z3_ID.to_string(),
-            executable,
-            version,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-        })
     }
 
     fn args_for(&self, spec: &ExecutionSpec) -> Vec<String> {

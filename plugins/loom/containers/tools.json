@@ -25,5 +25,31 @@
         }
       }
     }
+  },
+  "z3": {
+    "version": "5.3.3",
+    "archives": {
+      "arm64": {
+        "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.3/z3-5.3.3-arm64-glibc-2.38.zip",
+        "sha256": "d4586e12af2609499e07d615ac578256125b19f396f0d6ca358fe7b22988bcec"
+      },
+      "amd64": {
+        "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.3/z3-5.3.3-x64-glibc-2.39.zip",
+        "sha256": "d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880"
+      }
+    }
+  },
+  "tlc": {
+    "version": "1.7.4",
+    "archives": {
+      "arm64": {
+        "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+        "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+      },
+      "amd64": {
+        "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar",
+        "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+      }
+    }
   }
 }

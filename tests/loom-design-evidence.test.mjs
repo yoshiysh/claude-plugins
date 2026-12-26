@@ -1,24 +1,17 @@
 // #441: checkDesignEvidence を、本物の formal-method-core と z3 が作る二重返金防止の証拠で照らす。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { checkDesignEvidence, sanityRequired, stdoutConsistent } from '../plugins/loom/skills/loom/scripts/design-evidence.mjs'
-import { CORE_BIN } from './helpers/verification-core.mjs'
+import { skipUnlessTools } from './helpers/verification-core.mjs'
 import { runRefundFm } from './helpers/refund-fm.mjs'
 
 const RF1 = '同じ返金要求に対して外部の返金は高々 1 回'
 const SPEC = `# 返金の仕様\n\n- RF-1 [不変条件] ${RF1}\n- RF-2 [不変条件] 返金の受付は要求ごとに 1 件だけ記録する\n`
-
-const tools = () => {
-  if (!existsSync(CORE_BIN)) return `formal-method-core が無い: ${CORE_BIN}`
-  try { execFileSync('z3', ['-version']) } catch { return 'z3 が PATH に無い' }
-  return null
-}
 
 function make(t, { spec = SPEC, ...opts } = {}) {
   const d = mkdtempSync(path.join(tmpdir(), 'loom-ev-'))
@@ -37,7 +30,7 @@ const has = (res, re) => res.problems.some((p) => re.test(p))
 const editJson = (f, fn) => { const j = JSON.parse(readFileSync(f, 'utf8')); fn(j); writeFileSync(f, JSON.stringify(j)) }
 
 test('#441 修正版（冪等）の証拠は問題 0 件、version は 2 回で同じ', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   const a = e.check(); const b = e.check()
   assert.deepEqual(a.problems, [])
@@ -45,19 +38,19 @@ test('#441 修正版（冪等）の証拠は問題 0 件、version は 2 回で�
 })
 
 test('#441 前提を落とした版（冪等でない）は反例で戻る', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const res = make(t, { idempotent: false }).check()
   assert.ok(has(res, /反例/), res.problems.join('\n'))
 })
 
 test('#441 前提が矛盾する版は sanity で落ちる（空虚な成功を通さない）', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const res = make(t, { vacuous: true }).check()
   assert.ok(has(res, /sanity.*成功でない/), res.problems.join('\n'))
 })
 
 test('#441 検査の後に query を変えると digest の不一致', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   const v0 = e.check().version
   appendFileSync(path.join(e.st, 'q', `${e.r.propExec.check_id.replace(/^prop-/, '')}.smt2`), '; edit\n')
@@ -67,7 +60,7 @@ test('#441 検査の後に query を変えると digest の不一致', (t) => {
 })
 
 test('#441 仕様や単位を変えると古い証拠になり version も変わる。無関係な単位の変更は version に効かない', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   const v0 = e.check().version
   appendFileSync(path.join(e.ws, 'U1.md'), '変更\n')
@@ -81,7 +74,7 @@ test('#441 仕様や単位を変えると古い証拠になり version も変わ
 })
 
 test('#441 検証の対象に無い単位・別の仕様 ID・別の性質は通らない', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   assert.ok(has(e.check({ unitFile: path.join(e.ws, 'U1.md') }), /manifest の対象に無い/))
   assert.ok(has(e.check({ specId: 'RF-2', specLine: 4 }), /出典が仕様 RF-2 の行でない/))
@@ -89,14 +82,14 @@ test('#441 検証の対象に無い単位・別の仕様 ID・別の性質は通
 })
 
 test('#441 別 run の検査の混入を拒む', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   editJson(path.join(e.st, e.r.propExec.path), (j) => { j.meta.run_id = 'run-other' })
   assert.ok(has(e.check(), /別 run の混入/))
 })
 
 test('#441 反例の run の result を検証済みに書き換えても偽の結果として拒む', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t, { idempotent: false })
   editJson(path.join(e.st, 'out', 'result.json'), (j) => {
     j.payload.status = '完了'; j.payload.counterexamples = []
@@ -108,7 +101,7 @@ test('#441 反例の run の result を検証済みに書き換えても偽の�
 })
 
 test('#441 検査の記録の判定だけ書き換えても、出力と終わり方から拒む', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t, { idempotent: false })
   const f = path.join(e.st, e.r.propExec.path)
   editJson(f, (j) => { j.payload.end.tool_result = '満たす'; j.payload.verdict = '成功' })
@@ -117,14 +110,14 @@ test('#441 検査の記録の判定だけ書き換えても、出力と終わり
 })
 
 test('#441 sanity の記録を消すと問題（z3 は sanity を要する）', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   unlinkSync(path.join(e.st, e.r.sanExec.path))
   assert.ok(has(e.check(), /sanity/))
 })
 
 test('#441 壊れた JSON・無い dir・欠けた引数でも例外で止まらず問題にする', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   const f = path.join(e.st, 'out', 'result.json')
   writeFileSync(f, readFileSync(f, 'utf8').slice(0, 40))
@@ -148,7 +141,7 @@ test('#441 sanity を要するのは Z3 だけ（TLC・Isabelle は求めない�
 })
 
 test('#441 検査の取り違え（plan の model_id・記録の check_id/adapter）を拒み、version も変わる', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   const v0 = e.check().version
   const plan = path.join(e.st, 'out', 'plan.json')
@@ -185,7 +178,7 @@ function asProof(e, adapter, result) {
 }
 for (const adapter of ['lean', 'isabelle']) {
   test(`証明の内訳: ${adapter} の検査は proved の記録だけを通す`, (t) => {
-    const skip = tools(); if (skip) return t.skip(skip)
+    if (skipUnlessTools(t)) return
     const e = make(t)
     asProof(e, adapter, 'proved')
     assert.deepEqual(e.check().problems, [])
@@ -199,7 +192,7 @@ for (const adapter of ['lean', 'isabelle']) {
 }
 
 test('#441 未実行の検査と verified_scope.property_ids に無い性質は成功にしない', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   editJson(path.join(e.st, 'out', 'result.json'), (j) => { j.payload.verified_scope.property_ids = [] })
   assert.ok(has(e.check(), /verified_scope.property_ids に無い/))
@@ -208,7 +201,7 @@ test('#441 未実行の検査と verified_scope.property_ids に無い性質は�
 })
 
 test('#441 RF-1 を参照するだけの別行（RF-2 の宣言行）の証明を RF-1 に流用させない・宣言行の指定が要る', (t) => {
-  const why = tools(); if (why) { t.skip(why); return }
+  if (skipUnlessTools(t)) return
   const d = mkdtempSync(path.join(tmpdir(), 'loom-ev-ref-'))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   const ws = path.join(d, 'ws'); const st = path.join(d, 'st')
@@ -349,7 +342,7 @@ test('#409 止まった run の証拠（計画も結果も無い）でも、対�
 })
 
 test('#409 最後まで揃った証拠でも、対象の性質が blocked なら層・箇所・改善案が出る', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   assert.deepEqual(e.check().problems, [])
   const blocked = gapOf('blocked')
@@ -370,7 +363,7 @@ const PLAN_CASES = [
 ]
 for (const c of PLAN_CASES) {
   test(`#460 計画の規則: ${c.name}`, (t) => {
-    const skip = tools(); if (skip) return t.skip(skip)
+    if (skipUnlessTools(t)) return
     const e = make(t)
     editJson(path.join(e.st, 'out', 'plan.json'), (j) => c.edit(j.payload))
     const res = e.check()
@@ -384,7 +377,7 @@ for (const c of PLAN_CASES) {
 }
 
 test('#460 計画の規則: 検査が z3 以外で selection と一致すれば、sanity が無くても sanity と selection の問題を出さない', (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t)
   editJson(path.join(e.st, 'out', 'plan.json'), ({ payload: P }) => { P.selection[0].chosen.tool = 'tlc'; for (const c of P.checks) c.adapter = 'tlc'; P.sanity = [] })
   const own = e.check().problems.filter((p) => !p.startsWith('契約 '))
@@ -394,7 +387,7 @@ test('#460 計画の規則: 検査が z3 以外で selection と一致すれば�
 })
 
 test("#460 計画の規則: expected を 'sat' にして反例を成功と記録させた証拠と、expected の省略を拒む", (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t, { idempotent: false, expected: 'sat' })
   // 二重返金の反例（sat）が、検査の記録・result まで成功として揃っている。
   assert.match(e.r.rawOutput, /^sat\b/m)
@@ -417,7 +410,7 @@ const lineOf = (spec, text) => spec.split('\n').findIndex((l) => l.includes(text
 const cite = (id) => new RegExp(`出典が仕様 ${id} の行でない`)
 
 for (const [name, HEADED] of [['LF', HEADED_LF], ['CRLF', HEADED_LF.replaceAll('\n', '\r\n')]]) test(`#460 出典: 見出しの項目は本文だけを出典にした証拠で通り、隣の項目の本文では通らない（${name}）`, (t) => {
-  const skip = tools(); if (skip) return t.skip(skip)
+  if (skipUnlessTools(t)) return
   const e = make(t, { spec: HEADED, quote: B1 })
   const first = { specId: 'SP-PAY-001', specLine: lineOf(HEADED, 'SP-PAY-001') }
   const second = { specId: 'SP-PAY-002', specLine: lineOf(HEADED, 'SP-PAY-002') }
@@ -442,7 +435,7 @@ const OUTSIDE = [
 ]
 for (const c of OUTSIDE) {
   test(`#460 出典: 項目の範囲の外を拒む（${c.name}）`, (t) => {
-    const skip = tools(); if (skip) return t.skip(skip)
+    if (skipUnlessTools(t)) return
     const res = make(t, { spec: c.spec, quote: c.quote }).check({ specLine: 1 })
     assert.deepEqual(res.problems, ['性質 p1 の出典が仕様 RF-1 の行でない'])
   })

@@ -95,7 +95,7 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 へコピーするローカル設定（`.env` / `.env.local`）と、形式検証の道具（`tools/formal/`）を列挙する。`.env` は秘密情報を含むため、追加するパスは
 必要最小限に保つ。
 
-形式検証の道具（TLA+ の `tla2tools.jar` と Z3）の版は root の `versions.mk` を正本とする。`make setup-formal` が
+リポジトリ自身の形式モデル（`tests/formal/`）を検査する道具（TLA+ の `tla2tools.jar` と Z3）の版は root の `versions.mk` を正本とする。`make setup-formal` が
 その版を sha256 で照らしてから、git 管理外の `tools/formal/` に置く（合わなければ置かずに止まり、置いた z3 が動かなければ止まる。
 流し直してよい）。`tests/formal/*/check.sh` も jar の sha256 を `versions.mk` から読む。CI は job ごとに同じ版を取り、
 CI の値と `versions.mk` の一致は `tests/formal-tools-versions.test.mjs` が照らす。
@@ -110,15 +110,14 @@ fm-run の検証器の割り当てと未実行の記録の形式モデル（`tes
 - main の作業ツリーで一度流しておくと、`.worktreeinclude` で、Claude Code が作る worktree（`--worktree`・subagent・desktop app）へ写る。
   手で `git worktree add` した worktree や WorktreeCreate hook の worktree には写らないので、その worktree で `make setup-formal` を流す。
 - 道具を渡すときは絶対パスで書く（TLC の入口は作業ディレクトリを移ってから jar を読むので、相対パスでは見つからない）。
-  - fm-run は `PATH` から `z3` を探す: `PATH="$PWD/tools/formal/z3/bin:$PATH"`
   - TLC を使う検査: `TLA2TOOLS="$PWD/tools/formal/tla2tools.jar"`
   - `tests/formal/formal-method-*` の Z3 の検査: `Z3="$PWD/tools/formal/z3/bin/z3"`
 
-Lean はローカルに置かず、コンテナで動かす（[検証器のコンテナ](../design/verification-split.md#検証器のコンテナ2026-12-25-の利用者の決定)）。版・取得元・sha256 の正本は
+fm-run と goal が使う検証器（z3・TLC・Lean・Isabelle・引用の検証器）はローカルに置かず、コンテナで動かす（[検証器のコンテナ](../design/verification-split.md#検証器のコンテナ2026-12-25-の利用者の決定)）。版・取得元・sha256 の正本は
 `plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版は `plugins/loom/lean/lean-toolchain` が決める。
 
-- 普段のテスト（`make test`）は偽の実行環境で流し、コンテナも Lean も要らない。
-- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、共通の `entry.sh`・`tools.json` なら両方を流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
+- 普段のテスト（`make test`）は偽の実行環境で流し、コンテナも検証器も要らない。
+- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、`containers/z3` なら `make test-z3`、`containers/tlc` なら `make test-tlc`、共通の `entry.sh`・`tools.json` なら全てを流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
 - fm-run が使う版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
 
 `.codex/hooks.json` の PostToolUse hook（matcher `Edit|Write|MultiEdit`）を適用する環境では、編集のたびに `make test` が実行される。
@@ -133,6 +132,8 @@ make portability  # 配布 portability の一覧（install 先で壊れる「書
 make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
 make test-lean    # 実物の Lean と引用の検証器のテスト（lean_run の real_ と、node の `real: `）。Docker か Apple の container が要り、image が無ければ作る。make test は実物のテストを飛ばす
 make test-isabelle # 実物の Isabelle のテスト。要るものと image の扱いは test-lean と同じ
+make test-z3      # 実物の z3 のテスト（crate の real_z3 と、本物の z3 を使う node のテスト）。同上
+make test-tlc     # 実物の TLC のテスト（crate の real_tlc）。同上
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

@@ -1,17 +1,16 @@
 //! #477: `find-potential` は線形のポテンシャルの候補か、候補が無い理由を返す。
 //! 候補の合否は決めない。誤った候補が `検証済み` にならないことは、`run-checks` と `aggregate` まで通して確かめる。
-//! 実物の z3 のテストは z3 が無ければ `SKIP` を出して抜ける。
+//! 実物の z3 のテストは `LOOM_REQUIRE_CONTAINER=1` のときだけ流す。
 #![cfg(unix)]
 mod common;
 #[allow(dead_code)]
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::executable::write_executable;
+use common::container::{Envs, absent, call_with, real_image};
 use common::{assert_conforms, assert_input_error_value, call};
 use potential::*;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const PASSES_LOW: &str = "(<= pass (- (* 4 (+ 1 contN)) 1))";
@@ -36,28 +35,25 @@ fn before_search(model: &Value) -> Value {
     })
 }
 
-fn search_input(model: &Value, bound: &str, z3: &Path) -> Value {
-    json!({ "model": before_search(model), "bound": bound, "time_limit_seconds": LIMIT,
-        "executable_override": z3 })
+fn search_input(model: &Value, bound: &str) -> Value {
+    json!({ "model": before_search(model), "bound": bound, "time_limit_seconds": LIMIT })
 }
 
-fn search(input: &Value) -> Value {
-    let out = call("find-potential", input);
-    assert_conforms(&out, "FindPotentialOutput");
-    out
+fn search(input: &Value, envs: &Envs) -> Value {
+    call_with("find-potential", input, envs, "FindPotentialOutput")
 }
 
 /// 見つかった候補。
-fn found(input: &Value) -> Value {
-    let out = search(input);
+fn found(input: &Value, envs: &Envs) -> Value {
+    let out = search(input, envs);
     assert_eq!(out["reason"], Value::Null, "{out}");
     assert_conforms(&out["potential"], "PotentialProof");
     assert_eq!(out["potential"]["bound"], input["bound"], "{out}");
     out["potential"].clone()
 }
 
-fn assert_not_found(label: &str, input: &Value, reason: &str) {
-    let out = search(input);
+fn assert_not_found(label: &str, input: &Value, envs: &Envs, reason: &str) {
+    let out = search(input, envs);
     assert_eq!(out["reason"], json!(reason), "{label}: {out}");
     assert_eq!(out["potential"], Value::Null, "{label}: {out}");
     let detail = out["detail"].as_str().unwrap();
@@ -66,10 +62,6 @@ fn assert_not_found(label: &str, input: &Value, reason: &str) {
 
 fn with_candidate(model: &Value, candidate: Value) -> Value {
     edited(model.clone(), |m| *potential(m) = candidate)
-}
-
-fn fake_z3(s: &Stage) -> PathBuf {
-    s.dir.join("fake-z3.sh")
 }
 
 /// 宣言された実数の全てに `value` を答える、偽の z3 の返答。
@@ -85,7 +77,7 @@ fn every_real_is(value: &str) -> String {
 fn found_with_every_real(model: &Value, value: &str) -> Value {
     let s = Stage::fake("search-reals");
     s.auxiliary(&every_real_is(value));
-    found(&search_input(model, &bound(model), &fake_z3(&s)))
+    found(&search_input(model, &bound(model)), &s.envs)
 }
 
 fn offsets(candidate: &Value) -> Vec<(&str, i64)> {
@@ -153,8 +145,8 @@ fn two_inequalities() -> Value {
 // ---- 見つかる・見つからない（実物の z3） ----
 
 #[test]
-fn a_found_candidate_is_verified_from_the_selection_to_the_aggregate() {
-    let Some(z3) = real_z3_or_skip("find-potential: 見つかる候補") else {
+fn real_z3_verifies_a_found_candidate_from_the_selection_to_the_aggregate() {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     for (label, model) in [
@@ -166,7 +158,7 @@ fn a_found_candidate_is_verified_from_the_selection_to_the_aggregate() {
     ] {
         let reason = selected_reason(&before_search(&model));
         assert_eq!(reason, json!("bound-needs-certificate"), "{label}");
-        let candidate = found(&search_input(&model, &bound(&model), &z3));
+        let candidate = found(&search_input(&model, &bound(&model)), &z3.envs);
         let model = with_candidate(&model, candidate);
         assert_eq!(selected_reason(&model), json!("certificate-smt"), "{label}");
 
@@ -190,8 +182,8 @@ fn a_found_candidate_is_verified_from_the_selection_to_the_aggregate() {
 }
 
 #[test]
-fn a_bound_this_search_cannot_show_has_no_candidate() {
-    let Some(z3) = real_z3_or_skip("find-potential: 見つからない候補") else {
+fn real_z3_finds_no_candidate_for_a_bound_this_search_cannot_show() {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let two = two_inequalities();
@@ -200,7 +192,12 @@ fn a_bound_this_search_cannot_show_has_no_candidate() {
         ("パス数の上界が 1 小さい", passes(), PASSES_LOW.to_string()),
         ("2 本の不等式が要る", two.clone(), bound(&two)),
     ] {
-        assert_not_found(label, &search_input(&model, &bound, &z3), "no-candidate");
+        assert_not_found(
+            label,
+            &search_input(&model, &bound),
+            &z3.envs,
+            "no-candidate",
+        );
     }
 }
 
@@ -225,29 +222,62 @@ fn an_answer_without_a_candidate_becomes_its_reason() {
         let s = Stage::fake("search-reason");
         s.auxiliary(reply);
         let model = steps();
-        let input = search_input(&model, &bound(&model), &fake_z3(&s));
-        assert_not_found(label, &input, reason);
+        let input = search_input(&model, &bound(&model));
+        assert_not_found(label, &input, &s.envs, reason);
     }
 }
 
 #[test]
 fn a_silent_z3_is_stopped_at_the_time_limit() {
-    let s = Stage::fake("search-silent");
+    let mut s = Stage::fake("search-silent");
     s.auxiliary("/bin/sleep 60");
+    s.tune(|rt| rt.set("entry_limit", "1"));
     let model = steps();
-    let mut input = search_input(&model, &bound(&model), &fake_z3(&s));
+    let mut input = search_input(&model, &bound(&model));
     input["time_limit_seconds"] = json!(1);
     let started = Instant::now();
-    assert_not_found("応答しない z3", &input, "time-limit");
+    assert_not_found("応答しない z3", &input, &s.envs, "time-limit");
     let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
+    s.runtime().assert_settled("応答しない z3");
+}
+
+/// 探索の上限は道具の時間だけに掛かる。コンテナの起動が上限より長くても、答えを待つ。
+#[test]
+fn a_slow_start_is_not_charged_to_the_search() {
+    let mut s = Stage::fake("search-slow-start");
+    s.auxiliary("echo unsat");
+    s.tune(|rt| rt.set("start_delay_ms", "4500"));
+    let model = steps();
+    let mut input = search_input(&model, &bound(&model));
+    input["time_limit_seconds"] = json!(1);
+    assert_not_found("起動が遅い", &input, &s.envs, "no-candidate");
+    s.runtime().assert_settled("起動が遅い");
+}
+
+/// 実行環境の失敗とメモリ不足では、書かれた答えを受け取らない。
+#[test]
+fn an_answer_of_a_broken_start_is_not_used() {
+    let oom = "at_ms={now}\nexit_code=0\noom_kill=1\ntimed_out=0\npeak_bytes=1\ncpu_ms=1\n";
+    for (label, finished) in [("終わりの記録が無い", "none"), ("メモリ不足", oom)] {
+        let mut s = Stage::fake("search-broken");
+        s.auxiliary("echo unsat");
+        s.tune(|rt| rt.set("finished", finished));
+        let model = steps();
+        let input = search_input(&model, &bound(&model));
+        assert_not_found(label, &input, &s.envs, "no-answer");
+    }
 }
 
 #[test]
 fn a_missing_z3_is_reported() {
     let model = steps();
-    let input = search_input(&model, &bound(&model), Path::new("/nonexistent/z3"));
-    assert_not_found("z3 が無い", &input, "tool-unavailable");
+    let input = search_input(&model, &bound(&model));
+    let mut s = Stage::fake("search-missing");
+    s.tune(|rt| rt.set("image", "missing"));
+    assert_not_found("z3 の image が無い", &input, &s.envs, "tool-unavailable");
+    let none = absent(&s.dir);
+    assert_not_found("実行環境が無い", &input, &none, "tool-unavailable");
 }
 
 /// z3 が答える分数は、比を保った整数にする。どの答えも同じ値なので、直した後の offset も全て等しい。
@@ -295,18 +325,12 @@ fn a_form_outside_the_scope_is_refused_without_z3() {
             potential(m)["bound"] = json!("(<= k zz)")
         }),
     ];
-    // どう起動されても印を残す z3
     let s = Stage::fake("search-form");
-    let mark = s.dir.join("started");
-    write_executable(
-        &fake_z3(&s),
-        &format!("#!/bin/sh\necho started > '{}'\n", mark.display()),
-    );
     for (label, edit) in rows {
         let model = edited(steps(), edit);
-        let input = search_input(&model, &bound(&model), &fake_z3(&s));
-        assert_not_found(label, &input, "unsupported-form");
-        assert!(!mark.exists(), "{label}: z3 を起動した");
+        let input = search_input(&model, &bound(&model));
+        assert_not_found(label, &input, &s.envs, "unsupported-form");
+        assert!(s.runtime().starts().is_empty(), "{label}: z3 を起動した");
     }
 }
 
@@ -316,7 +340,7 @@ fn the_time_limit_is_one_to_sixty_seconds() {
     s.auxiliary("echo unsat");
     let model = steps();
     let with_limit = |limit: Option<u64>| {
-        let mut input = search_input(&model, &bound(&model), &fake_z3(&s));
+        let mut input = search_input(&model, &bound(&model));
         match limit {
             Some(n) => input["time_limit_seconds"] = json!(n),
             None => remove(&mut input, "time_limit_seconds"),
@@ -325,7 +349,7 @@ fn the_time_limit_is_one_to_sixty_seconds() {
     };
     for (limit, given) in [(Some(1), 1), (Some(60), 60), (None, 60)] {
         s.forget();
-        assert_not_found("範囲の中", &with_limit(limit), "no-candidate");
+        assert_not_found("範囲の中", &with_limit(limit), &s.envs, "no-candidate");
         assert_eq!(s.time_limits(), [given], "{limit:?}");
     }
     for limit in [0, 61] {
@@ -364,7 +388,7 @@ fn a_wrong_candidate_is_returned_but_never_verified() {
 
 #[test]
 fn real_z3_rejects_a_wrong_candidate() {
-    let Some(z3) = real_z3_or_skip("find-potential: 誤った候補") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let model = wrong_steps();
@@ -388,8 +412,8 @@ fn a_property_without_a_candidate_does_not_block_its_neighbour() {
     });
     let s = Stage::fake("search-neighbour");
     s.auxiliary("echo unsat");
-    let input = json!({ "model": model, "bound": STEPS_LOW, "executable_override": fake_z3(&s) });
-    assert_not_found("上界が 1 小さい", &input, "no-candidate");
+    let input = json!({ "model": model, "bound": STEPS_LOW });
+    assert_not_found("上界が 1 小さい", &input, &s.envs, "no-candidate");
     s.auxiliary("echo sat");
 
     let initial = "q/steps-initial.smt2";

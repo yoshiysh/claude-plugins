@@ -1,17 +1,16 @@
 //! #477: ポテンシャルの候補の義務をモデルから作り、z3 で全て確かめたものだけを上界の証明にする。
 //! 確かめていないものが `検証済み` になる経路を、`check-model`・`run-checks`・`aggregate` の入出力で塞ぐ。
-//! 実物の z3 のテストは z3 が無ければ `SKIP` を出して抜ける。経路を塞ぐテストは偽の z3 で必ず流す。
+//! 実物の z3 のテストは `LOOM_REQUIRE_CONTAINER=1` のときだけ流す。経路を塞ぐテストは偽の z3 で必ず流す。
 #![cfg(unix)]
 mod common;
+#[allow(dead_code)]
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::container::run_with;
-use common::executable::write_executable;
+use common::container::{RealImage, Runtime, call_with, real_image};
 use common::isabelle::{Case, fake as fake_isabelle};
 use common::lean::{Example, Stage as LeanStage};
-use common::tlc::fake_tlc_env;
-use common::{MANIFEST_DIR, assert_conforms, assert_input_error_value, call, strs, temp_path};
+use common::{MANIFEST_DIR, assert_input_error_value, call, strs, temp_path};
 use potential::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -895,7 +894,7 @@ fn a_correct_candidate_is_verified_from_the_selection_to_the_aggregate() {
 
 #[test]
 fn real_z3_verifies_the_correct_candidates() {
-    let Some(z3) = real_z3_or_skip("potential: 正しい候補") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     for model in [steps(), passes(), shifted_offsets(), swapping()] {
@@ -929,7 +928,7 @@ fn lower_passes_bound(m: &mut Value) {
     swap(&mut potential(m)["bound"], PASSES_LIMIT, PASSES_LOW);
 }
 
-fn assert_real_failure(label: &str, z3: &Path, model: &Value, want: (&str, &[&str])) {
+fn assert_real_failure(label: &str, z3: &RealImage, model: &Value, want: (&str, &[&str])) {
     let s = Stage::real("potential-real-failed", z3);
     s.place(model, &obligation_query(model));
     s.put_plan(&plan(&[model], vec![claim("p1")]));
@@ -949,7 +948,7 @@ fn assert_real_failure(label: &str, z3: &Path, model: &Value, want: (&str, &[&st
 
 #[test]
 fn real_z3_names_the_obligations_a_wrong_candidate_breaks() {
-    let Some(z3) = real_z3_or_skip("potential: 誤った候補") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let rows: [(&str, Value, &[&str]); 8] = [
@@ -1036,7 +1035,7 @@ fn dead_transition(m: &mut Value) {
 
 #[test]
 fn real_z3_does_not_accept_an_empty_premise() {
-    let Some(z3) = real_z3_or_skip("potential: 空の前提") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let contradictory = edited(steps(), |m| {
@@ -1502,14 +1501,9 @@ fn a_tlc_success_does_not_prove_a_claim() {
             "input_refs": ["q/Counter.tla", "q/Counter.cfg"], "expected": "unsat",
             "tool_time_limit_seconds": 30, "depends_on": [] }] }),
     );
-    let java = s.dir.join("bin/java");
-    let reply = format!(
-        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -version ] && {{ echo 'openjdk version \"17.0.9\" 2023-10-17' >&2; exit 0; }}; done\n/bin/cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'\n"
-    );
-    fs::create_dir_all(s.dir.join("bin")).unwrap();
-    write_executable(&java, &reply);
-    s.put("tla2tools.jar", "PK");
-    s.run_with(&fake_tlc_env(&java, &s.dir.join("tla2tools.jar")));
+    let reply = format!("cat '{MANIFEST_DIR}/tests/fixtures/tlc/ok.out'");
+    let tlc = Runtime::of(&s.dir, &[("tlc", &reply)]);
+    s.run_with(json!({}), &tlc.envs());
     assert_eq!(s.record("c1")["verdict"], json!("成功"));
     s.assert_unproved("tlc", &["p1"]);
 }
@@ -1983,7 +1977,7 @@ fn a_mutated_transition_confirms_the_detection() {
 
 #[test]
 fn real_z3_detects_a_mutated_transition() {
-    if let Some(z3) = real_z3_or_skip("potential: 変異") {
+    if let Some(z3) = real_image("z3") {
         assert_mutation_is_detected(&Stage::real("potential-real-mutation", &z3));
     }
 }
@@ -2080,10 +2074,7 @@ fn an_isabelle_proof_of_a_claim_stays_verified() {
     });
     let rt = fake_isabelle(&dir, "receipt proved");
     let input = json!({ "state_dir": dir, "now": "2026-12-24T00:00:01Z" });
-    let out = run_with(&["run-checks"], &input.to_string(), &rt.envs());
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let out: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&out, "RunChecksOutput");
+    call_with("run-checks", &input, &rt.envs(), "RunChecksOutput");
     rt.assert_settled("reach");
     assert_counts_only_the_current_proof(&Stage::of_dir(&dir), "c1");
 }

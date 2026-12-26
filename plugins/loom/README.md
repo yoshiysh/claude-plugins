@@ -64,15 +64,17 @@ Bash(node <plugin の skills の絶対 path>/retro/../ledger/scripts/ledger-cli.
 
 Codex も plugin の `hooks/hooks.json` を読み、hook は信頼を承認するまで流れない。Codex は文脈に載せる量の上限が Claude Code より小さく、長い本文は途中が欠けうる。loom の hook が Codex で働くかは確かめていない。hook の無い環境、承認していない環境、本文が戻らないか途中で欠けたときは、圧縮の後に router を呼び直し、続きの playbook の本文を `body` で出し直す。
 
-fm-run と goal（goal を使う router を含む）の実行には、Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。fm-run の `smt-lib` の検査には `z3` も要ります。
+fm-run と goal（goal を使う router を含む）の実行には、Rust 実行体 `formal-method-core` が必要です（plugin ルート基準で導入できます）。
 
 ```bash
 cargo install --locked --path crates/formal-method-core
 ```
 
-`isabelle`・`lean` の検査と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルの Isabelle・Lean・elan は使いません。使う PC ごとに、先に使うものの image を作ってください。
+fm-run の検査（`z3`・`tlc`・`lean`・`isabelle`）と、goal の引用の照合（`check-evidence`）は、Docker か Apple の [`container`](https://github.com/apple/container) の中で流します。ローカルに入れた検証器は使いません。使う PC ごとに、先に使うものの image を作ってください。
 
 ```bash
+echo '{"adapter":"z3"}' | formal-method-core prepare-image
+echo '{"adapter":"tlc"}' | formal-method-core prepare-image
 echo '{"adapter":"check-evidence"}' | formal-method-core prepare-image
 echo '{"adapter":"lean"}' | formal-method-core prepare-image
 echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
@@ -80,6 +82,8 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 
 | image | 使うとき | 取得 | 要る空き |
 |---|---|---|---|
+| `z3` | fm-run の `smt-lib` のモデル | 測っていない（image は 22.6 MB） | 約 2 GB |
+| `tlc` | fm-run の `tla+` のモデル | 測っていない（image は 44.8 MB） | 約 3 GB |
 | `check-evidence` | goal | 約 0.6 GB | 約 6 GB |
 | `lean` | fm-run の `lean4` のモデル | 約 0.6 GB（`check-evidence` を作った後は、builder のキャッシュを使う） | 約 13 GB |
 | `isabelle` | fm-run の `isabelle-hol` のモデル | 約 1.4 GB | 約 10 GB |

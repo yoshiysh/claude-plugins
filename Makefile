@@ -212,3 +212,13 @@ test-lean: core-bin
 	@LOOM_REQUIRE_CONTAINER=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
 		--test lean_run -- --nocapture --test-threads=1 real_
 	@LOOM_REQUIRE_CONTAINER=1 $(TEST_ENV) $(NODE) --test --test-name-pattern='^real: ' $(LEAN_NODE_TESTS)
+
+# 実物の z3・TLC のコンテナで流すテスト。image が無ければ作る。コンテナの実行環境が無ければ飛ばさずに失敗する。
+# crate の実物のテストは、名前の頭が `real_z3`・`real_tlc`。node は、本物の z3 を使うファイルの全体を流す。
+Z3_NODE_TESTS = $(shell grep -l skipUnlessTools $(REPO_NODE_TEST_FILES))
+.PHONY: test-z3 test-tlc
+test-z3 test-tlc: test-%: core-bin
+	@echo '{"adapter":"$*"}' | $(CORE_CRATE)/target/release/formal-method-core prepare-image
+	@LOOM_REQUIRE_CONTAINER=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
+		--tests -- --nocapture --test-threads=1 real_$*
+	$(if $(filter z3,$*),@LOOM_REQUIRE_CONTAINER=1 $(TEST_ENV) $(NODE) --test $(Z3_NODE_TESTS))

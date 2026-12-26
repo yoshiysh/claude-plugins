@@ -982,11 +982,11 @@
             "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ProofReport" }] },
             "state_estimate": { "$ref": "#/$defs/StateEstimate" },
             "container": {
-              "description": "コンテナで起動した検査の実行環境と image。起動しなかった検査と、ローカルの道具の検査では null",
+              "description": "コンテナで起動した検査の実行環境と image。起動しなかった検査では null",
               "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/ContainerRun" }]
             },
             "rerun": {
-              "description": "次の run-checks で流し直す理由。runtime_failure は実行環境の失敗、memory は入口が記録したメモリ不足。記録は有効なまま残り、集約は判定を読む",
+              "description": "次の run-checks で流し直す理由。runtime_failure は実行環境の失敗（理由は container.failure。依頼元の期限・中断で止めた起動は含まない）、memory は入口が記録したメモリ不足。記録は有効なまま残り、集約は判定を読む",
               "enum": ["runtime_failure", "memory", null]
             }
           },
@@ -996,9 +996,9 @@
       "additionalProperties": false
     },
     "ContainerRun": {
-      "description": "検証器のコンテナの 1 回の起動。fingerprint は image の材料の指紋で、今の材料と違えば記録は無効になる。leftover は、止められずに残ったコンテナの名前",
+      "description": "検証器のコンテナの 1 回の起動。fingerprint は image の材料の指紋で、今の材料と違えば記録は無効になる。leftover は、止められずに残ったコンテナの名前。failure は、実行環境の失敗で道具の結果が無い理由（始まらなかったか、結果を決められない）。leftover と failure は、本体に無ければ、同じ検査の続きの起動の最初の 1 つ",
       "type": "object",
-      "required": ["runtime", "image", "fingerprint", "digest", "startup_ms", "leftover"],
+      "required": ["runtime", "image", "fingerprint", "digest", "startup_ms", "leftover", "failure"],
       "properties": {
         "runtime": { "enum": ["docker", "container"] },
         "image": { "type": "string", "minLength": 1 },
@@ -1008,7 +1008,8 @@
           "description": "起動してから道具が始まるまで（ホストの時計）。道具の時間は performance.elapsed_ms",
           "anyOf": [{ "type": "integer", "minimum": 0 }, { "enum": ["取得できず"] }]
         },
-        "leftover": { "type": ["string", "null"] }
+        "leftover": { "type": ["string", "null"] },
+        "failure": { "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1715,7 +1716,7 @@
     "AdapterId": { "enum": ["z3", "tlc", "lean", "isabelle"] },
     "ImageTool": {
       "description": "コンテナの image で動かす道具。check-evidence は goal の引用の検証器で、計画の検査の adapter ではない",
-      "enum": ["lean", "isabelle", "check-evidence"]
+      "enum": ["z3", "tlc", "lean", "isabelle", "check-evidence"]
     },
     "Guarantee": { "enum": ["範囲を限った検査", "無界の証明"] },
     "PropertyKind": {
@@ -1948,7 +1949,7 @@
       "additionalProperties": false
     },
     "ProbeToolsInput": {
-      "description": "probe-tools サブコマンドの入力。環境変数 PATH・HOME・TLA2TOOLS・JAVA・LOOM_CONTAINER_RUNTIME から検証器と image を探す（導入も image の作成もしない）",
+      "description": "probe-tools サブコマンドの入力。環境変数 LOOM_CONTAINER_RUNTIME と PATH からコンテナの実行環境を探し、検証器の image の有無を見る（image は作らない）",
       "type": "object",
       "properties": {
         "adapters": { "type": "array", "items": { "$ref": "#/$defs/AdapterId" } },
@@ -2066,8 +2067,7 @@
       "properties": {
         "model": { "description": "check-model に渡すものと同じモデルの payload。性質の potential・query_ref は無くてよい", "type": "object" },
         "bound": { "description": "示したい上界。PotentialProof の bound と同じ形", "type": "string", "minLength": 1 },
-        "time_limit_seconds": { "description": "探索の時間の上限。無ければ 60", "type": "integer", "minimum": 1, "maximum": 60 },
-        "executable_override": { "type": ["string", "null"], "description": "z3 の実行体の指定" }
+        "time_limit_seconds": { "description": "探索の時間の上限。無ければ 60", "type": "integer", "minimum": 1, "maximum": 60 }
       },
       "additionalProperties": false
     },
@@ -2109,10 +2109,6 @@
           "type": "string",
           "minLength": 1,
           "description": "指すとその adapter の検査だけを流す。無ければ計画の各検査の adapter（無ければ z3）"
-        },
-        "executable_override": {
-          "type": ["string", "null"],
-          "description": "z3 の実行体の指定（z3 の検査だけに効く。他の adapter は検証器の発見の順で探す）"
         },
         "concurrency": { "type": "integer", "minimum": 1 },
         "budget_seconds": { "type": "integer", "minimum": 1 },

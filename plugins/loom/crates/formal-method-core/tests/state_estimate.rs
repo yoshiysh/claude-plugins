@@ -3,9 +3,9 @@
 #![cfg(unix)]
 mod common;
 
-use common::executable::write_executable;
-use common::tlc::{fake_tlc_env, real_tlc_or_skip};
-use common::{MANIFEST_DIR, assert_conforms, call, run_env, temp_path};
+use common::container::{Envs, Runtime, absent, call_with, real_image};
+use common::tlc::fake_java;
+use common::{MANIFEST_DIR, assert_conforms, call, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,13 +43,6 @@ fn put(dir: &Path, rel: &str, body: &str) {
     let path = dir.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
-}
-
-fn script(dir: &Path, rel: &str, body: &str) -> PathBuf {
-    let path = dir.join(rel);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
-    path
 }
 
 fn contract(dir: &Path, rel: &str, kind: &str, payload: Value) {
@@ -131,40 +124,26 @@ fn tlc_returns(dir: &Path, id: &str, output: &str, code: i32, wait: u64) {
     put(dir, &format!("modes/{id}"), &format!("{code}\n{wait}\n"));
 }
 
-/// 偽の java。作業ディレクトリ名（<検査 id>-<pid>）で出力を分け、出力してから待つ。
-/// 待つ sleep も同じプロセスグループに居るので、上限で止めると残らない。
-fn fake_java(dir: &Path) -> PathBuf {
-    let body = r#"for a in "$@"; do
-  [ "$a" = -version ] && { echo 'openjdk version "17.0.9" 2023-10-17' >&2; exit 0; }
-done
-while [ $# -gt 0 ]; do [ "$1" = -config ] && cfg="$2"; shift; done
-work="${cfg%/*}"; name="${work##*/}"; id="${name%-*}"
-{ read code; read wait; } < "$STATE/modes/$id"
-/bin/cat "$STATE/modes/$id.out"
-[ "$wait" = 0 ] || exec /bin/sleep "$wait"
-exit "$code""#;
-    script(
-        dir,
-        "bin/java",
-        &body.replace("$STATE", dir.to_str().unwrap()),
-    )
+/// 偽の TLC と z3。TLC は検査の id で出力を分け、出力してから待つ。
+fn tools(dir: &Path) -> Runtime {
+    let java = r#"{ read code; read wait; } < "$STATE/modes/$id"
+cat "$STATE/modes/$id.out"
+[ "$wait" = 0 ] || exec sleep "$wait"
+exit "$code""#
+        .replace("$STATE", dir.to_str().unwrap());
+    let z3 = "case \"$(cat)\" in *initial*) echo sat ;; *) echo unsat ;; esac";
+    Runtime::of(dir, &[("tlc", &fake_java(&java)), ("z3", z3)])
 }
 
-fn run_checks(dir: &Path, extra: Value, envs: &[(&str, &str)]) -> Value {
+fn run_checks(dir: &Path, extra: Value, envs: &Envs) -> Value {
     let mut input = json!({ "state_dir": dir, "now": "2026-12-24T00:00:01Z", "concurrency": 8 });
     let extra = extra.as_object().unwrap().clone();
     input.as_object_mut().unwrap().extend(extra);
-    let out = run_env(&["run-checks"], &input.to_string(), envs);
-    assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
-    let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
-    assert_conforms(&v, "RunChecksOutput");
-    v
+    call_with("run-checks", &input, envs, "RunChecksOutput")
 }
 
 fn run_fake(dir: &Path, extra: Value) -> Value {
-    let java = fake_java(dir);
-    put(dir, "tla2tools.jar", "PK");
-    run_checks(dir, extra, &fake_tlc_env(&java, &dir.join("tla2tools.jar")))
+    run_checks(dir, extra, &tools(dir).envs())
 }
 
 fn payload(dir: &Path, id: &str) -> Value {
@@ -443,7 +422,7 @@ fn a_check_without_a_state_count_records_why() {
     let selections = [selection("p1", "large", "none"), smt_selection("p-smt")];
     write_plan(&dir, &selections, &checks);
     tlc_returns(&dir, "c-syntax", &fixture("syn.out"), 150, 0);
-    let out = run_fake(&dir, json!({ "executable_override": fake_z3(&dir) }));
+    let out = run_fake(&dir, json!({}));
     for (id, verdict, code) in [
         ("c-syntax", "実行失敗", "count_not_found"),
         ("c-after", "未実行", "not_started"),
@@ -455,22 +434,12 @@ fn a_check_without_a_state_count_records_why() {
     assert_eq!(mismatches(&out), Vec::<Value>::new());
 }
 
-fn fake_z3(dir: &Path) -> PathBuf {
-    script(
-        dir,
-        "fake-z3.sh",
-        "[ \"$1\" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }\n\
-         case \"$(/bin/cat)\" in *initial*) echo sat ;; *) echo unsat ;; esac",
-    )
-}
-
 /// 検証器の無い環境でも、TLC の検査には検証器の無い理由のコードが、z3 の検査には数えない検査であることが残る。
 #[test]
 fn without_a_verifier_the_estimate_carries_the_unavailable_code_and_nothing_is_verified() {
-    for (label, has_java, has_jar) in [
-        ("java なし", false, true),
-        ("jar なし", true, false),
-        ("どちらも無い", false, false),
+    for (label, has_runtime, expected) in [
+        ("image なし", true, "dependency_missing"),
+        ("実行環境なし", false, "executable_not_found"),
     ] {
         let dir = state("unavailable");
         let checks = [
@@ -479,19 +448,9 @@ fn without_a_verifier_the_estimate_carries_the_unavailable_code_and_nothing_is_v
         ];
         let selections = [selection("p1", "unknown", "none"), smt_selection("p-smt")];
         write_plan(&dir, &selections, &checks);
-        let java = if has_java {
-            fake_java(&dir)
-        } else {
-            fs::create_dir_all(dir.join("bin")).unwrap();
-            dir.join("bin/java")
-        };
-        let jar = dir.join("tla2tools.jar");
-        if has_jar {
-            fs::write(&jar, "PK").unwrap();
-        }
-        let z3 = dir.join("absent-z3");
-        let extra = json!({ "executable_override": z3 });
-        let out = run_checks(&dir, extra, &fake_tlc_env(&java, &jar));
+        let rt = tools(&dir).set("image", "missing");
+        let envs = if has_runtime { rt.envs() } else { absent(&dir) };
+        let out = run_checks(&dir, json!({}), &envs);
 
         for (id, property) in [("c-tlc", "p1"), ("c-z3", "p-smt")] {
             assert_eq!(payload(&dir, id)["verdict"], json!("未実行"), "{label}");
@@ -499,11 +458,6 @@ fn without_a_verifier_the_estimate_carries_the_unavailable_code_and_nothing_is_v
             assert!(!verdict.contains(&"検証済み".to_string()), "{label} {id}");
         }
         let code = payload(&dir, "c-tlc")["unavailable_reason"]["code"].clone();
-        let expected = if has_jar {
-            "dependency_missing"
-        } else {
-            "executable_not_found"
-        };
         assert_eq!(code, json!(expected), "{label}");
         assert_not_estimated(&dir, "c-tlc", expected);
         assert_not_estimated(&dir, "c-z3", "not_tlc_check");
@@ -550,7 +504,7 @@ fn only_property_checks_of_advised_properties_have_an_estimate() {
         tlc_returns(&dir, id, &fixture("ok.out"), 0, 0);
     }
     tlc_returns(&dir, "m1", &fixture("inv.out"), 12, 0);
-    run_fake(&dir, json!({ "executable_override": fake_z3(&dir) }));
+    run_fake(&dir, json!({}));
 
     assert_eq!(estimate(&dir, "c-large")["size"], json!("small"));
     for id in [
@@ -570,13 +524,13 @@ fn only_property_checks_of_advised_properties_have_an_estimate() {
 /// 実物の TLC の出力からも読める。カウンタは 0〜3 の 4 状態で、生成は初期状態 1 と遷移 4。
 #[test]
 fn real_tlc_counts_the_states_of_the_counter() {
-    let Some(java) = real_tlc_or_skip("real-state-estimate") else {
+    let Some(real) = real_image("tlc") else {
         return;
     };
-    let dir = state("real-estimate");
+    let dir = state("real-estimate").canonicalize().unwrap();
     let checks = [tlc_check("c1", &["p1"], 60)];
     write_plan(&dir, &[selection("p1", "large", "none")], &checks);
-    let out = run_checks(&dir, json!({}), &[("JAVA", java.to_str().unwrap())]);
+    let out = run_checks(&dir, json!({}), &real.envs);
     assert_eq!(payload(&dir, "c1")["verdict"], json!("成功"));
     let properties = json!([planned("p1", "large", json!(false))]);
     let expected = counted((5, 4, 0), true, json!("small"), properties);

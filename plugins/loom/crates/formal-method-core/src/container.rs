@@ -2,10 +2,9 @@
 //!
 //! 道具の終わり方は、client の終了コードではなく、image の入口（`entry.sh`）が結果の置き場に書く記録で決める。
 
-use crate::adapter_z3::{find_executable, is_executable_file};
 use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
-use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN};
+use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN, ADAPTER_TLC, ADAPTER_Z3};
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
 use crate::solver::{
@@ -33,6 +32,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TOOLS: &str = include_str!("../../../containers/tools.json");
 const ENTRY: &str = include_str!("../../../containers/entry.sh");
 const ISABELLE_DOCKERFILE: &str = include_str!("../../../containers/isabelle/Dockerfile");
+const Z3_DOCKERFILE: &str = include_str!("../../../containers/z3/Dockerfile");
+const TLC_DOCKERFILE: &str = include_str!("../../../containers/tlc/Dockerfile");
 const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
 const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
 const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
@@ -62,6 +63,7 @@ const GIB: u64 = 1024 * 1024 * 1024;
 unsafe extern "C" {
     fn getuid() -> u32;
     fn getgid() -> u32;
+    fn kill(pid: i32, sig: i32) -> i32;
 }
 
 // ---- 材料 ----
@@ -95,18 +97,21 @@ impl Materials {
             let source = tools()[ADAPTER_LEAN][version].take();
             (!source.is_null()).then_some(source)
         };
+        let single = |tool: &'static str, dockerfile, free_gib: u64| {
+            let source = tools()[tool].take();
+            Some(Self {
+                tool,
+                version: source["version"].as_str()?.to_string(),
+                dockerfile,
+                source,
+                files: &[],
+                build_free_bytes: free_gib * GIB,
+            })
+        };
         match tool {
-            ADAPTER_ISABELLE => {
-                let source = tools()[ADAPTER_ISABELLE].take();
-                Some(Self {
-                    tool: ADAPTER_ISABELLE,
-                    version: source["version"].as_str()?.to_string(),
-                    dockerfile: ISABELLE_DOCKERFILE,
-                    source,
-                    files: &[],
-                    build_free_bytes: 10 * GIB,
-                })
-            }
+            ADAPTER_Z3 => single(ADAPTER_Z3, Z3_DOCKERFILE, 2),
+            ADAPTER_TLC => single(ADAPTER_TLC, TLC_DOCKERFILE, 3),
+            ADAPTER_ISABELLE => single(ADAPTER_ISABELLE, ISABELLE_DOCKERFILE, 10),
             ADAPTER_LEAN => Some(Self {
                 tool: ADAPTER_LEAN,
                 version: version?.to_string(),
@@ -153,11 +158,6 @@ pub fn lean_versions() -> Vec<String> {
         .collect();
     versions.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
     versions
-}
-
-/// `adapter` をコンテナで動かすか。
-pub fn is_containerized(adapter: &str) -> bool {
-    schema::check_enum("ImageTool", adapter).is_ok()
 }
 
 /// 今の材料の image の指紋。`version` は lean の版。
@@ -208,6 +208,28 @@ struct Runtime {
     kind: Kind,
 }
 
+/// PATH の絶対パスのディレクトリから、実行できるファイルを探す。
+fn find_executable(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|p| is_executable_file(p))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
 struct Reply {
     success: bool,
     stdout: String,
@@ -239,7 +261,7 @@ impl Runtime {
             }
             None => [Kind::Docker, Kind::Container]
                 .iter()
-                .find_map(|k| find_executable(k.name(), None))
+                .find_map(|k| find_executable(k.name()))
                 .ok_or_else(|| {
                     format!(
                         "コンテナの実行環境が見つからない（PATH に docker か container を入れるか、{RUNTIME_ENV} で指す）"
@@ -512,9 +534,6 @@ struct PrepareImageInput {
 /// `prepare-image`。今の材料の image が無ければ作る。
 pub fn run_prepare_image(input: Value) -> Result<Value, InputError> {
     let PrepareImageInput { adapter, version } = types::parse(input)?;
-    if schema::check_enum("AdapterId", &adapter).is_ok() && !is_containerized(&adapter) {
-        return Err(InputError::new(format!("{adapter} はコンテナで動かさない")));
-    }
     schema::check_enum("ImageTool", &adapter)?;
     let version = match version {
         Some(_) if adapter != ADAPTER_LEAN => {
@@ -575,9 +594,22 @@ pub struct ContainerRun {
     /// 次の `run-checks` で流し直す理由。
     #[serde(skip)]
     pub rerun: Option<&'static str>,
-    /// 道具の結果を決められない理由。
-    #[serde(skip)]
-    pub lost: Option<String>,
+    /// 実行環境の失敗で、道具の結果が無い理由（始まらなかったか、結果を決められない）。
+    pub failure: Option<String>,
+}
+
+impl ContainerRun {
+    /// 同じ検査の続きの起動の、流し直す理由・失敗の理由・残ったコンテナを、まだ無ければ引き継ぐ。
+    pub fn absorb(&mut self, next: Option<&ContainerRun>) {
+        let Some(next) = next else { return };
+        self.rerun = self.rerun.or(next.rerun);
+        if self.failure.is_none() {
+            self.failure.clone_from(&next.failure);
+        }
+        if self.leftover.is_none() {
+            self.leftover.clone_from(&next.leftover);
+        }
+    }
 }
 
 /// 入口が書いた「終わった」記録。
@@ -668,7 +700,10 @@ fn own_group(cmd: &mut Command) {
 
 /// client を子ごと終わらせる。コンテナは止まらない。
 fn end_client(child: &mut Child) {
-    crate::process::kill_group(child.id());
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        unsafe { kill(-group, 9) };
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -782,18 +817,19 @@ impl PreparedImage {
             }
             Err(failure) => {
                 let mut outcome =
-                    ExecutionOutcome::not_started(&spec.execution_id, None, Some(failure));
-                outcome.container = Some(self.record(None, None, Some("runtime_failure")));
+                    ExecutionOutcome::not_started(&spec.execution_id, None, Some(failure.clone()));
+                outcome.container = Some(self.record(None, None, Some(failure)));
                 outcome
             }
         }
     }
 
+    /// 起動の記録。`failure` があるときだけ、実行環境の失敗として流し直す印を付ける。
     fn record(
         &self,
         startup: Option<Duration>,
         leftover: Option<String>,
-        rerun: Option<&'static str>,
+        failure: Option<String>,
     ) -> ContainerRun {
         ContainerRun {
             runtime: self.runtime.kind.name(),
@@ -802,8 +838,8 @@ impl PreparedImage {
             digest: self.digest.clone(),
             startup_ms: startup.map_or_else(|| json!("取得できず"), |d| json!(millis(d))),
             leftover,
-            rerun,
-            lost: None,
+            rerun: failure.as_ref().map(|_| "runtime_failure"),
+            failure,
         }
     }
 
@@ -888,8 +924,8 @@ impl PreparedImage {
                         match interrupted(spec, abort_flag) {
                             Some("deadline") => machine.on_deadline(),
                             Some(_) => machine.on_abort(),
-                            None => false,
-                        };
+                            None => {}
+                        }
                         machine.kill_requested()
                     }
                 };
@@ -915,8 +951,9 @@ impl PreparedImage {
                     .then(|| "コンテナで道具が始まらなかった".to_string())
             });
             let failure = failure.map(|f| format!("{f}: {client_error}"));
-            let mut outcome = ExecutionOutcome::not_started(&spec.execution_id, reason, failure);
-            outcome.container = Some(self.record(None, leftover, Some("runtime_failure")));
+            let mut outcome =
+                ExecutionOutcome::not_started(&spec.execution_id, reason, failure.clone());
+            outcome.container = Some(self.record(None, leftover, failure));
             return outcome;
         };
 
@@ -932,8 +969,8 @@ impl PreparedImage {
             elapsed_ms: seen.map(|at| millis(at.elapsed())),
             ..ProcessStats::default()
         };
-        let mut rerun = None;
-        let mut lost = None;
+        let mut out_of_memory = false;
+        let mut failure = None;
         match &finished {
             Some(f) => {
                 stats.elapsed_ms = f.at_ms.checked_sub(started_ms);
@@ -945,34 +982,33 @@ impl PreparedImage {
                         detected_by: "実行側",
                         limit_bytes: MEMORY_BYTES,
                     });
-                    rerun = Some("memory");
+                    out_of_memory = true;
                 } else if f.timed_out {
                     machine.on_tool_limit();
                 } else if f.oom_kill.is_none() && f.exit_code != 0 && !machine.kill_requested() {
                     machine.on_lost();
-                    lost = Some(format!(
+                    failure = Some(format!(
                         "メモリ不足を見分けられないので、終了コード {} を道具の結果にしない",
                         f.exit_code
                     ));
-                    rerun = Some("runtime_failure");
                 }
             }
             None if !machine.kill_requested() => {
                 machine.on_lost();
-                lost = Some(format!("終わりの記録が無い: {client_error}"));
-                rerun = Some("runtime_failure");
+                failure = Some(format!("終わりの記録が無い: {client_error}"));
             }
             None => {}
         }
-        let mut outcome = machine.finish(finished.map(|f| f.exit_code), None, stats);
+        let mut outcome = machine.finish(finished.map(|f| f.exit_code), stats);
         if outcome.stats.memory_limit_hit.is_none() {
             outcome.stats.memory_limit_hit =
                 adapter.own_memory_limit_hit(&outcome.stdout, outcome.exit_code);
         }
-        outcome.container = Some(ContainerRun {
-            lost,
-            ..self.record(Some(startup), leftover, rerun)
-        });
+        let mut run = self.record(Some(startup), leftover, failure);
+        if out_of_memory {
+            run.rerun = Some("memory");
+        }
+        outcome.container = Some(run);
         adapter.settle(spec, &mut outcome);
         outcome
     }
@@ -1005,7 +1041,8 @@ mod tests {
 
     #[test]
     fn every_supported_arch_has_an_archive_with_a_digest() {
-        let own = [ADAPTER_ISABELLE, CHECK_EVIDENCE].map(|tool| Materials::of(tool, None));
+        let own = [ADAPTER_Z3, ADAPTER_TLC, ADAPTER_ISABELLE, CHECK_EVIDENCE]
+            .map(|tool| Materials::of(tool, None));
         let leans = lean_versions();
         let leans = leans
             .iter()

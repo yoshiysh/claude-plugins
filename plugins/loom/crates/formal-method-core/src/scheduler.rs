@@ -64,10 +64,10 @@ impl<'a> ExecutionStateMachine<'a> {
         self.kill_requested = true;
     }
 
-    /// 標準出力チャンクを受理する。上限超過で停止を要する場合 `true` を返す。
-    pub fn on_stdout(&mut self, bytes: &[u8]) -> bool {
+    /// 標準出力チャンクを受理する。上限を超えたら停止を求める。
+    pub fn on_stdout(&mut self, bytes: &[u8]) {
         if self.decided.is_some() {
-            return false;
+            return;
         }
         let room = TOOL_OUTPUT_MAX_BYTES.saturating_sub(self.stdout.len());
         let keep = bytes.len().min(room);
@@ -91,26 +91,24 @@ impl<'a> ExecutionStateMachine<'a> {
                 self.model_cut = "truncated";
             } else {
                 self.stop(End::stopped("その他", None, true), None);
-                return true;
             }
         }
-        false
     }
 
     pub fn on_stderr(&mut self, bytes: &[u8]) {
         self.stderr.extend_from_slice(bytes);
     }
 
-    /// 期限到達イベント（`deadline`）。停止を要する場合 `true` を返す。
-    pub fn on_deadline(&mut self) -> bool {
-        self.on_stop_event(true)
+    /// 期限到達イベント（`deadline`）。
+    pub fn on_deadline(&mut self) {
+        self.on_stop_event(true);
     }
 
     /// 道具自身の時間の上限（`tool_time_limit_seconds`）に達したイベント。道具が上限を持たない adapter だけ呼ばれる。
     /// 判定できないまま止めた実行として確定する（`時間切れ`）。
-    pub fn on_tool_limit(&mut self) -> bool {
+    pub fn on_tool_limit(&mut self) {
         if self.decided.is_some() {
-            return false;
+            return;
         }
         let end = End {
             started: true,
@@ -121,20 +119,16 @@ impl<'a> ExecutionStateMachine<'a> {
             time_limit_hit: Some("道具".to_string()),
         };
         self.stop(end, None);
-        true
     }
 
-    /// 常駐メモリが上限を超えたと観測したイベント。読んだ答えを捨て、答えが無かったときの終わり方で確定する。
-    /// 停止を要する場合 `true` を返す（他の理由で既に止めていれば `false`）。
-    pub fn on_memory_limit(&mut self) -> bool {
-        let must_kill = !self.kill_requested;
+    /// メモリの上限を超えたイベント。読んだ答えを捨て、答えが無かったときの終わり方で確定する。
+    pub fn on_memory_limit(&mut self) {
         let end = self
             .end_without_answer
             .take()
             .unwrap_or_else(|| End::stopped("その他", None, false));
         self.model_cut = "none";
         self.stop(end, None);
-        must_kill
     }
 
     /// 道具は始まったが、終わりの記録が無いなどで結果を決められない。読んだ出力は途中かもしれないので、答えにしない。
@@ -142,14 +136,14 @@ impl<'a> ExecutionStateMachine<'a> {
         self.decided.get_or_insert_with(lost_end);
     }
 
-    /// 外部中断イベント（`abort`）。停止を要する場合 `true` を返す。
-    pub fn on_abort(&mut self) -> bool {
-        self.on_stop_event(false)
+    /// 外部中断イベント（`abort`）。
+    pub fn on_abort(&mut self) {
+        self.on_stop_event(false);
     }
 
-    fn on_stop_event(&mut self, is_deadline: bool) -> bool {
+    fn on_stop_event(&mut self, is_deadline: bool) {
         if self.decided.is_some() {
-            return false;
+            return;
         }
         let without_answer = if is_deadline {
             End::stopped("時間", Some("依頼元"), false)
@@ -174,32 +168,10 @@ impl<'a> ExecutionStateMachine<'a> {
             });
         }
         self.stop(without_answer, answered);
-        true
     }
 
     /// プロセス終了イベントで最終 `ExecutionOutcome` を確定する。
-    pub fn finish(
-        self,
-        exit_code: Option<i32>,
-        start_failure: Option<String>,
-        stats: ProcessStats,
-    ) -> ExecutionOutcome {
-        if let Some(failure) = start_failure {
-            return ExecutionOutcome {
-                execution_id: self.spec.execution_id.clone(),
-                end: End::not_started(),
-                stdout: self.stdout,
-                stderr: self.stderr,
-                exit_code,
-                model_cut: "none",
-                start_failure: Some(failure),
-                not_started_reason: None,
-                stats,
-                proof: None,
-                static_checks: None,
-                container: None,
-            };
-        }
+    pub fn finish(self, exit_code: Option<i32>, stats: ProcessStats) -> ExecutionOutcome {
         let end = self.decided.unwrap_or_else(|| {
             self.adapter.decode_end(
                 &self.stdout,
@@ -345,8 +317,7 @@ where
 mod tests {
     use super::*;
     use crate::adapter_z3::Z3Adapter;
-    use crate::solver::{AdapterRegistry, FirstLine, PreparedTool, Witness, WitnessAssert};
-    use std::path::{Path, PathBuf};
+    use crate::solver::{AdapterRegistry, FirstLine, Witness, WitnessAssert};
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
@@ -370,16 +341,16 @@ mod tests {
         // close → unsat / expected unsat → 満たす
         let spec = make_spec("c1", false, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
-        assert!(!sm.on_stdout(b"unsat\n"));
-        let out = sm.finish(Some(0), None, ProcessStats::default());
+        sm.on_stdout(b"unsat\n");
+        let out = sm.finish(Some(0), ProcessStats::default());
         assert_eq!(out.end.tool_result, "満たす");
         assert_eq!(classify_check(&out.end).unwrap(), "成功");
 
         // close → timeout → 判定できない・道具
         let spec = make_spec("c2", false, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
-        assert!(!sm.on_stdout(b"timeout\n"));
-        let out = sm.finish(Some(0), None, ProcessStats::default());
+        sm.on_stdout(b"timeout\n");
+        let out = sm.finish(Some(0), ProcessStats::default());
         assert_eq!(out.end.tool_result, "判定できない");
         assert_eq!(out.end.time_limit_hit.as_deref(), Some("道具"));
         assert_eq!(classify_check(&out.end).unwrap(), "時間切れ");
@@ -387,8 +358,8 @@ mod tests {
         // close → (error と exit 1 → 判定以外のエラー
         let spec = make_spec("c3", false, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
-        assert!(!sm.on_stdout(b"(error \"unknown constant\")\n"));
-        let out = sm.finish(Some(1), None, ProcessStats::default());
+        sm.on_stdout(b"(error \"unknown constant\")\n");
+        let out = sm.finish(Some(1), ProcessStats::default());
         assert_eq!(out.end.tool_result, "判定以外のエラー");
         assert!(!out.end.abnormal_exit);
         assert_eq!(classify_check(&out.end).unwrap(), "実行失敗");
@@ -396,9 +367,9 @@ mod tests {
         // deadline が答え行より先 → 時間・依頼元
         let spec = make_spec("c4", true, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
-        assert!(sm.on_deadline());
+        sm.on_deadline();
         assert!(sm.kill_requested());
-        let out = sm.finish(None, None, ProcessStats::default());
+        let out = sm.finish(None, ProcessStats::default());
         assert_eq!(out.end.stopped_by.as_deref(), Some("時間"));
         assert_eq!(out.end.time_limit_hit.as_deref(), Some("依頼元"));
         assert_eq!(classify_check(&out.end).unwrap(), "時間切れ");
@@ -406,9 +377,9 @@ mod tests {
         // with_model で答え行の後に deadline → 答え確定 & stopped_after_answer
         let spec = make_spec("c5", true, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
-        assert!(!sm.on_stdout(b"sat\n(define-fun x () Int "));
-        assert!(sm.on_deadline());
-        let out = sm.finish(None, None, ProcessStats::default());
+        sm.on_stdout(b"sat\n(define-fun x () Int ");
+        sm.on_deadline();
+        let out = sm.finish(None, ProcessStats::default());
         assert_eq!(out.end.tool_result, "反する");
         assert_eq!(out.end.stopped_by, None);
         assert_eq!(out.model_cut, "stopped_after_answer");
@@ -419,8 +390,8 @@ mod tests {
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
         let mut huge = b"sat\n".to_vec();
         huge.resize(TOOL_OUTPUT_MAX_BYTES + 128, b'a');
-        assert!(!sm.on_stdout(&huge));
-        let out = sm.finish(Some(0), None, ProcessStats::default());
+        sm.on_stdout(&huge);
+        let out = sm.finish(Some(0), ProcessStats::default());
         assert_eq!(out.model_cut, "truncated");
         assert_eq!(out.stdout.len(), TOOL_OUTPUT_MAX_BYTES);
         assert_eq!(classify_check(&out.end).unwrap(), "反例");
@@ -429,19 +400,11 @@ mod tests {
         let spec = make_spec("c7", false, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, &z3);
         let huge = vec![b'x'; TOOL_OUTPUT_MAX_BYTES + 10];
-        assert!(sm.on_stdout(&huge));
+        sm.on_stdout(&huge);
         assert!(sm.kill_requested());
-        let out = sm.finish(None, None, ProcessStats::default());
+        let out = sm.finish(None, ProcessStats::default());
         assert!(out.end.unreadable_output);
         assert_eq!(out.end.stopped_by.as_deref(), Some("その他"));
-        assert_eq!(classify_check(&out.end).unwrap(), "未実行");
-
-        // start_failure は始めていない実行
-        let spec = make_spec("c8", false, "unsat");
-        let sm = ExecutionStateMachine::new(&spec, &z3);
-        let out = sm.finish(None, Some("ENOENT".into()), ProcessStats::default());
-        assert!(!out.end.started);
-        assert_eq!(out.start_failure.as_deref(), Some("ENOENT"));
         assert_eq!(classify_check(&out.end).unwrap(), "未実行");
     }
 
@@ -468,21 +431,21 @@ mod tests {
             (
                 "sat を読んだ",
                 true,
-                |sm| assert!(!sm.on_stdout(SAT)),
+                |sm| sm.on_stdout(SAT),
                 &not_run,
                 "未実行",
             ),
             (
                 "unsat を読んだ",
                 true,
-                |sm| assert!(!sm.on_stdout(UNSAT)),
+                |sm| sm.on_stdout(UNSAT),
                 &not_run,
                 "未実行",
             ),
             (
                 "モデルを求めない実行で unsat を読んだ",
                 false,
-                |sm| assert!(!sm.on_stdout(UNSAT)),
+                |sm| sm.on_stdout(UNSAT),
                 &not_run,
                 "未実行",
             ),
@@ -491,7 +454,7 @@ mod tests {
                 true,
                 |sm| {
                     sm.on_stdout(SAT);
-                    assert!(sm.on_deadline());
+                    sm.on_deadline();
                 },
                 &timeout,
                 "時間切れ",
@@ -501,7 +464,7 @@ mod tests {
                 true,
                 |sm| {
                     sm.on_stdout(UNSAT);
-                    assert!(sm.on_deadline());
+                    sm.on_deadline();
                 },
                 &timeout,
                 "時間切れ",
@@ -511,7 +474,7 @@ mod tests {
                 true,
                 |sm| {
                     sm.on_stdout(SAT);
-                    assert!(sm.on_abort());
+                    sm.on_abort();
                 },
                 &not_run,
                 "未実行",
@@ -519,21 +482,21 @@ mod tests {
             (
                 "答えの無いまま期限で止めた",
                 true,
-                |sm| assert!(sm.on_deadline()),
+                |sm| sm.on_deadline(),
                 &timeout,
                 "時間切れ",
             ),
             (
                 "道具の時間の上限で止めた",
                 false,
-                |sm| assert!(sm.on_tool_limit()),
+                |sm| sm.on_tool_limit(),
                 &tool_timeout,
                 "時間切れ",
             ),
             (
                 "出力の上限で止めた",
                 false,
-                |sm| assert!(sm.on_stdout(&vec![b'x'; TOOL_OUTPUT_MAX_BYTES + 1])),
+                |sm| sm.on_stdout(&vec![b'x'; TOOL_OUTPUT_MAX_BYTES + 1]),
                 &overflow,
                 "未実行",
             ),
@@ -543,13 +506,12 @@ mod tests {
             let spec = make_spec("mem", with_model, "unsat");
             let mut sm = ExecutionStateMachine::new(&spec, &z3);
             before(&mut sm);
-            let already_stopped = sm.kill_requested();
-            let must_stop = sm.on_memory_limit();
-            assert!(must_stop || already_stopped, "{name}: 止めていない");
+            sm.on_memory_limit();
+            assert!(sm.kill_requested(), "{name}: 止めていない");
             // 超過の後に届いた答え・期限と、道具が同時に正常終了していたことは、終わり方を変えない
             sm.on_stdout(UNSAT);
             sm.on_deadline();
-            let out = sm.finish(Some(0), None, ProcessStats::default());
+            let out = sm.finish(Some(0), ProcessStats::default());
             assert_eq!(&out.end, end, "{name}");
             assert_eq!(classify_check(&out.end).unwrap(), verdict, "{name}");
         }
@@ -652,14 +614,6 @@ mod tests {
         fn id(&self) -> &'static str {
             "cvc5-dummy"
         }
-        fn prepare(&self, _: Option<&Path>) -> Result<PreparedTool, String> {
-            Ok(PreparedTool {
-                adapter_id: "cvc5-dummy".into(),
-                executable: PathBuf::from("/usr/bin/true"),
-                version: "1.2.0".into(),
-                elapsed_ms: 1,
-            })
-        }
         fn args_for(&self, _: &ExecutionSpec) -> Vec<String> {
             vec!["--lang=smt2".into()]
         }
@@ -734,8 +688,8 @@ mod tests {
         let custom = reg.get("cvc5-dummy").unwrap();
         let spec = make_spec("custom-1", false, "unsat");
         let mut sm = ExecutionStateMachine::new(&spec, custom.as_ref());
-        assert!(!sm.on_stdout(b"unsat\n"));
-        let out = sm.finish(Some(0), None, ProcessStats::default());
+        sm.on_stdout(b"unsat\n");
+        let out = sm.finish(Some(0), ProcessStats::default());
         assert_eq!(classify_check(&out.end).unwrap(), "成功");
     }
 }

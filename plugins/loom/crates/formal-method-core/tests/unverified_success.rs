@@ -2,7 +2,7 @@
 //! 1. z3 の補題の query がモデルの補題でない 2. `成功` を渡された性質に当たる検査が計画に無い 3. z3 の検査が `sat` を期待する
 //! 4. 渡された `成功` が記録の判定と食い違う 5. z3 の性質の検査の入力がモデルの query 1 つでない 6. sanity が `sat` を期待しない
 //!
-//! 実物の z3 のテストは z3 が無ければ `SKIP` を出して抜ける。偽の z3 で決められるものは必ず流す。
+//! 実物の z3 のテストは `LOOM_REQUIRE_CONTAINER=1` のときだけ流す。偽の z3 で決められるものは必ず流す。
 //! 表は、最初に食い違った行で止めずに全ての行を見てから落とす。
 #![cfg(unix)]
 mod common;
@@ -10,9 +10,12 @@ mod common;
 #[path = "common/potential.rs"]
 mod potential;
 
-use common::{assert_conforms, call, strs, without_container};
+use common::container::{BROKEN, assert_container_memory, failure_of, real_image, with_container};
+use common::{assert_conforms, call, strs};
 use formal_method_core::storage::sha256_bytes;
-use potential::{Stage, check_model, defect_keys, entry, no_claim, push, real_z3_or_skip, remove};
+use potential::{
+    Stage, assert_lost_answer, check_model, defect_keys, entry, no_claim, push, remove,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -690,14 +693,14 @@ fn a_correct_lemma_leaves_a_proof_of_its_target() {
 
 #[test]
 fn real_z3_keeps_correct_lemmas_verified() {
-    if let Some(z3) = real_z3_or_skip("補題: 正しい補題") {
+    if let Some(z3) = real_image("z3") {
         assert_correct_lemmas_are_verified(|| Stage::real("lemma-real-correct", &z3));
     }
 }
 
 #[test]
 fn real_z3_leaves_a_proof_of_a_correct_lemma() {
-    if let Some(z3) = real_z3_or_skip("補題: 正しい補題の proof") {
+    if let Some(z3) = real_image("z3") {
         assert_correct_lemmas_are_proved(|| Stage::real("lemma-real-proved", &z3));
     }
 }
@@ -860,10 +863,32 @@ fn the_satisfiability_check_shares_the_time_limit_of_the_lemma() {
     assert_eq!(record["end"]["time_limit_hit"], json!("道具"), "{record}");
 }
 
+/// 前提の確かめだけが実行環境の失敗かメモリ不足で終わった補題は、証明にならず、流し直しの印が付く。
+#[test]
+fn a_broken_satisfiability_check_marks_the_lemma() {
+    for (rerun, key, value) in BROKEN {
+        let mut s = fake("lemma-broken", HOLDS);
+        s.tune(|rt| rt.set_nth(2, key, value));
+        Case::lemma(LEMMA, RULE_PREMISE_GOAL).run(&s);
+        let record = s.record(CHECK);
+        assert_eq!(record["rerun"], json!(rerun), "{record}");
+        assert_ne!(record["proof"]["result"], json!("proved"), "{record}");
+        if let Some(failure) = failure_of(&record) {
+            assert_lost_answer(&record, failure);
+        } else {
+            assert_container_memory(&record, "/performance/memory_limit_hit", CHECK);
+        }
+        s.run(json!({}));
+        let record = s.record(CHECK);
+        assert_eq!(record["rerun"], Value::Null, "{record}");
+        assert_eq!(verdict_and_proof(&record), json!(["成功", "proved"]));
+    }
+}
+
 /// 実物の z3 が、本体だけなら `unsat` と答える、証明でない補題。
 #[test]
 fn real_z3_does_not_verify_a_query_that_shows_nothing() {
-    let Some(z3) = real_z3_or_skip("補題: 何も示さない query") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let mut found = Mismatches::default();
@@ -974,14 +999,14 @@ fn a_refuted_lemma_keeps_its_counterexample_through_the_aggregate() {
 
 #[test]
 fn real_z3_refutes_a_wrong_lemma_with_a_witness() {
-    if let Some(z3) = real_z3_or_skip("補題: 反例") {
+    if let Some(z3) = real_image("z3") {
         assert_refuted_with_a_witness(&Stage::real("lemma-real-refuted", &z3));
     }
 }
 
 #[test]
 fn real_z3_keeps_the_counterexample_through_the_aggregate() {
-    if let Some(z3) = real_z3_or_skip("補題: 反例の記録") {
+    if let Some(z3) = real_image("z3") {
         assert_refutation_is_kept(&Stage::real("lemma-real-refuted-kept", &z3));
     }
 }
@@ -1584,7 +1609,7 @@ fn a_refuted_contract_does_not_make_a_proved_lemma_unproved() {
 
 #[test]
 fn real_z3_counterexample_is_not_hidden_by_a_given_success() {
-    let Some(z3) = real_z3_or_skip("渡された成功と記録の反例") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let s = Stage::real("recorded-real", &z3);
@@ -1844,7 +1869,7 @@ fn put_old_success(s: &Stage, id: &str) {
     let record = json!({
         "meta": { "schema_version": "1", "contract_kind": "checks", "run_id": "run-477",
             "created_at": "2026-12-24T00:00:00Z", "input_digests": digests },
-        "payload": without_container(json!({ "check_id": id, "adapter": "z3", "verdict": "成功",
+        "payload": with_container(json!({ "check_id": id, "adapter": "z3", "verdict": "成功",
             "end": { "started": true, "tool_result": "満たす", "abnormal_exit": false,
                 "unreadable_output": false, "stopped_by": null, "time_limit_hit": null },
             "evidence_paths": [], "counterexample": null, "performance": {}, "proof": null })) });
@@ -1952,7 +1977,7 @@ fn an_old_record_that_did_not_start_is_still_read() {
 /// 反例のある query も、矛盾する入力を前に足せば `unsat` になる。
 #[test]
 fn real_z3_does_not_verify_a_wrong_property_with_an_extra_input() {
-    let Some(z3) = real_z3_or_skip("性質の検査に足した入力") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let s = Stage::real("inputs-real", &z3);
@@ -1969,7 +1994,7 @@ fn real_z3_does_not_verify_a_wrong_property_with_an_extra_input() {
 
 #[test]
 fn real_z3_does_not_accept_a_contradictory_premise() {
-    let Some(z3) = real_z3_or_skip("矛盾する前提の sanity") else {
+    let Some(z3) = real_image("z3") else {
         return;
     };
     let s = Stage::real("sanity-real", &z3);

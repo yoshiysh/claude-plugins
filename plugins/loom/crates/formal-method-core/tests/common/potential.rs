@@ -1,6 +1,6 @@
 //! ポテンシャルの候補の検査の補助: 基本のモデル、計画、受けた query で答えを変える偽の z3、集約の入力。
-use crate::common::executable::write_executable;
-use crate::common::{MANIFEST_DIR, assert_conforms, call, run_env, strs, temp_path};
+use crate::common::container::{Envs, RealImage, Runtime, absent, call_with};
+use crate::common::{MANIFEST_DIR, assert_conforms, call, strs, temp_path};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,18 @@ pub fn defect_keys(out: &Value) -> Vec<String> {
         .collect()
 }
 
+/// 答えが実行環境の失敗で出なかった証明の検査。道具の異常終了と読み、理由を書き、モデルの直しは案内しない。
+pub fn assert_lost_answer(record: &Value, failure: &str) {
+    assert_eq!(record["verdict"], json!("実行失敗"), "{record}");
+    assert_eq!(record["end"]["abnormal_exit"], json!(true), "{record}");
+    assert_eq!(record["proof"]["result"], json!("no_evidence"), "{record}");
+    let detail = record["proof"]["detail"].as_str().unwrap();
+    assert!(detail.contains(failure), "{detail}\n理由: {failure}");
+    for advice in ["具体化", "lean4"] {
+        assert!(!detail.contains(advice), "{detail}");
+    }
+}
+
 /// `check-model` がモデルの性質に作った義務（`{property_id, query_ref, query, names}`）。
 pub fn obligation(model: &Value) -> Value {
     let out = call("check-model", &json!({ "model": model, "smt_files": {} }));
@@ -178,25 +190,9 @@ pub fn drop_check(plan: &mut Value, id: &str) {
     assert_eq!(checks.len() + 1, before, "検査 {id} が無い");
 }
 
-/// PATH の実物の z3。無ければ理由を `SKIP` として標準エラーへ出す。
-pub fn real_z3_or_skip(label: &str) -> Option<PathBuf> {
-    use std::io::Write;
-    let path = std::env::var("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&path)
-        .map(|d| d.join("z3"))
-        .find(|p| p.is_absolute() && p.is_file());
-    if found.is_none() {
-        // 成功したテストの eprintln! は libtest が捕まえるので、直接書く
-        let _ = writeln!(std::io::stderr(), "SKIP {label}: PATH に z3 が無い");
-    }
-    found
-}
-
 /// 本文が登録した query と同じならその返答、違えば補助の返答をする偽の z3。
 /// 本体・変異の query は登録し、義務ごとの確かめ（書き方は設計が決めていない）は補助で受ける。
-const FAKE_Z3: &str = r#"#!/bin/sh
-[ "$1" = -version ] && { echo 'Z3 version 4.13.3 - 64 bit'; exit 0; }
-INPUT=$(/bin/cat)
+const FAKE_Z3: &str = r#"INPUT=$(/bin/cat)
 printf '%s\n' "$INPUT" > "$STATE/asked/$$"
 printf '%s\n' "$*" > "$STATE/args/$$"
 for q in "$STATE"/answers/*.query; do
@@ -205,13 +201,13 @@ for q in "$STATE"/answers/*.query; do
   . "${q%.query}.reply"
   exit $?
 done
-. "$STATE/auxiliary"
-"#;
+. "$STATE/auxiliary""#;
 
-/// 状態空間と、そこで使う z3。
+/// 状態空間と、そこで使う z3 の実行環境。
 pub struct Stage {
     pub dir: PathBuf,
-    z3: PathBuf,
+    pub envs: Envs,
+    fake: Option<Runtime>,
 }
 
 impl Stage {
@@ -221,29 +217,47 @@ impl Stage {
         for sub in ["asked", "args", "answers"] {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let z3 = dir.join("fake-z3.sh");
-        write_executable(&z3, &FAKE_Z3.replace("$STATE", dir.to_str().unwrap()));
-        let stage = Self { dir, z3 };
+        let z3 = FAKE_Z3.replace("$STATE", dir.to_str().unwrap());
+        let rt = Runtime::of(&dir, &[("z3", &z3)]);
+        let stage = Self {
+            dir,
+            envs: rt.envs(),
+            fake: Some(rt),
+        };
         stage.auxiliary("echo sat");
         stage
     }
 
-    pub fn real(label: &str, z3: &Path) -> Self {
+    pub fn real(label: &str, z3: &RealImage) -> Self {
         let dir = temp_path(label);
         fs::create_dir_all(&dir).unwrap();
-        Self { dir, z3: z3.into() }
+        Self {
+            dir,
+            envs: z3.envs.clone(),
+            fake: None,
+        }
+    }
+
+    /// 偽の実行環境の挙動を変える。
+    pub fn tune(&mut self, change: impl FnOnce(Runtime) -> Runtime) {
+        self.fake = self.fake.take().map(change);
+    }
+
+    pub fn runtime(&self) -> &Runtime {
+        self.fake.as_ref().unwrap()
     }
 
     /// z3 を使わない検査を流し終えた状態空間を読む。
     pub fn of_dir(dir: &Path) -> Self {
         Self {
             dir: dir.into(),
-            z3: dir.join("absent-z3"),
+            envs: absent(dir),
+            fake: None,
         }
     }
 
     pub fn is_fake(&self) -> bool {
-        self.dir.join("answers").is_dir()
+        self.fake.is_some()
     }
 
     pub fn without_z3(&self) -> Self {
@@ -270,6 +284,16 @@ impl Stage {
 
     pub fn put_plan(&self, plan: &Value) {
         self.put_contract("out/plan.json", "plan", plan);
+    }
+
+    /// 計画の全ての検査の道具の上限を替える。
+    pub fn limit_checks(&self, seconds: u64) {
+        let path = self.dir.join("out/plan.json");
+        let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for check in doc["payload"]["checks"].as_array_mut().unwrap() {
+            check["tool_time_limit_seconds"] = json!(seconds);
+        }
+        fs::write(path, doc.to_string()).unwrap();
     }
 
     /// モデルと、その query・sanity を置く。
@@ -341,20 +365,15 @@ impl Stage {
     }
 
     pub fn run(&self, extra: Value) -> Value {
-        let mut input = json!({ "state_dir": self.dir, "executable_override": self.z3,
-            "now": "2026-12-24T00:00:01Z" });
-        let extra = extra.as_object().unwrap().clone();
-        input.as_object_mut().unwrap().extend(extra);
-        let out = call("run-checks", &input);
-        assert_conforms(&out, "RunChecksOutput");
-        out
+        self.run_with(extra, &self.envs)
     }
 
-    /// `envs` で別の検証器を見つけさせて流す。
-    pub fn run_with(&self, envs: &[(&str, &str)]) {
-        let input = json!({ "state_dir": self.dir, "now": "2026-12-24T00:00:01Z" });
-        let out = run_env(&["run-checks"], &input.to_string(), envs);
-        assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
+    /// 別の実行環境で流す。
+    pub fn run_with(&self, extra: Value, envs: &Envs) -> Value {
+        let mut input = json!({ "state_dir": self.dir, "now": "2026-12-24T00:00:01Z" });
+        let extra = extra.as_object().unwrap().clone();
+        input.as_object_mut().unwrap().extend(extra);
+        call_with("run-checks", &input, envs, "RunChecksOutput")
     }
 
     fn record_path(&self, id: &str) -> PathBuf {

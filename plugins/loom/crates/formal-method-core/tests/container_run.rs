@@ -5,11 +5,13 @@
 mod common;
 
 use common::container::{
-    Envs, Runtime, absent, fingerprint, fingerprint_of, prepare, prepare_image, run_with,
+    Envs, Runtime, STALE, absent, failure_of, fingerprint, fingerprint_of, is_selected, prepare,
+    prepare_image, run_with, version_of,
 };
 use common::isabelle::{Case, DIR, builds, fake, fake_tool, script};
 use common::{assert_conforms, assert_input_error, temp_path, write_inventory};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -70,6 +72,7 @@ struct Outcome {
 fn outcome(p: &Value) -> Outcome {
     let hit = &p["performance"]["memory_limit_hit"];
     assert!(hit.is_null() || hit["detected_by"] == "実行側", "{hit}");
+    failure_of(p);
     Outcome {
         verdict: p["verdict"].as_str().unwrap().into(),
         proof: p["proof"]["result"].as_str().unwrap_or("-").into(),
@@ -392,6 +395,9 @@ fn a_start_interrupted_by_the_caller_has_not_started() {
     assert_eq!(p["verdict"], json!("未実行"), "{p}");
     assert_eq!(p["end"]["started"], json!(false), "{p}");
     assert!(p["proof"].is_null(), "{p}");
+    // 依頼元の期限は、実行環境の失敗ではない。道具の実行中の期限（`caller-limit`）と同じ
+    assert_eq!(p["rerun"], Value::Null, "{p}");
+    assert_eq!(failure_of(&p), None);
     rt.assert_settled("late-caller");
 }
 
@@ -423,7 +429,7 @@ fn the_record_names_the_runtime_and_the_image() {
         assert_eq!(c["image"], json!(image));
         assert_eq!(c["digest"], json!(format!("sha256:{}", "d".repeat(64))));
         assert_eq!(c["leftover"], Value::Null);
-        assert_eq!(p["proof"]["tool_version"], json!("Isabelle2026"));
+        assert_eq!(p["proof"]["tool_version"], json!(version_of("isabelle")));
         rt.assert_settled(kind);
     }
 }
@@ -618,7 +624,11 @@ fn a_missing_runtime_or_image_is_recorded_with_the_command_that_fixes_it() {
         };
         let (local, called) = (dir.join("local"), dir.join("local-called"));
         fs::create_dir_all(&local).unwrap();
-        let body = format!("echo x > '{}'; echo Isabelle2026", called.display());
+        let body = format!(
+            "echo x > '{}'; echo {}",
+            called.display(),
+            version_of("isabelle")
+        );
         script(&local.join("isabelle"), &body);
         envs[1].1 = local.display().to_string();
 
@@ -691,20 +701,31 @@ fn an_image_is_built_only_when_it_is_absent() {
 
 /// 道具ごとに別の image を作る。Lean の版は、省けば対応する版になる。
 #[test]
-fn lean_and_check_evidence_have_their_own_images() {
+fn every_tool_has_its_own_image() {
     let lean = json!({ "adapter": "lean" });
-    let pinned = json!({ "adapter": "lean", "version": "4.36.0" });
+    let (z3, tlc) = (json!({ "adapter": "z3" }), json!({ "adapter": "tlc" }));
+    let pinned = json!({ "adapter": "lean", "version": version_of("lean") });
     let evidence = json!({ "adapter": "check-evidence" });
     assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
-    assert_ne!(fingerprint_of(&lean), fingerprint_of(&evidence));
-    assert_ne!(fingerprint_of(&lean), fingerprint());
+    let prints: BTreeSet<String> = [&lean, &evidence, &z3, &tlc]
+        .map(fingerprint_of)
+        .into_iter()
+        .chain([fingerprint().to_string()])
+        .collect();
+    assert_eq!(prints.len(), 5, "{prints:?}");
 
-    let dir = temp_path("prepare-lean");
+    let dir = temp_path("prepare-each");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "")
         .unset("images")
         .set("image", "missing");
     let mut made = Vec::new();
-    for (input, first) in [(&lean, true), (&pinned, false), (&evidence, true)] {
+    for (input, first) in [
+        (&lean, true),
+        (&pinned, false),
+        (&evidence, true),
+        (&z3, true),
+        (&tlc, true),
+    ] {
         for built in [first, false] {
             let out = prepare(input, &rt.envs());
             let (adapter, print) = (input["adapter"].as_str().unwrap(), fingerprint_of(input));
@@ -731,21 +752,21 @@ fn lean_and_check_evidence_have_their_own_images() {
 
 /// 作れない組は、実行環境に触る前に入力の誤りにする。
 #[test]
-fn prepare_image_refuses_a_version_or_a_tool_it_has_no_image_for() {
+fn prepare_image_refuses_a_version_it_has_no_image_for() {
     let dir = temp_path("prepare-refused");
     let rt = Runtime::with_images(&dir, "docker", "exit 1", "");
-    for (input, says) in [
-        (
-            r#"{"adapter":"lean","version":"4.35.0"}"#,
-            &["4.35.0", "4.36.0"][..],
-        ),
-        (r#"{"adapter":"lean","version":"v4.36.0"}"#, &[]),
-        (r#"{"adapter":"isabelle","version":"Isabelle2026"}"#, &[]),
-        (r#"{"adapter":"check-evidence","version":"4.36.0"}"#, &[]),
-        (r#"{"adapter":"z3"}"#, &["コンテナで動かさない"]),
-        (r#"{"adapter":"tlc"}"#, &["コンテナで動かさない"]),
+    let lean = version_of("lean");
+    let prefixed = format!("v{lean}");
+    for (adapter, version, says) in [
+        ("lean", "4.35.0", &["4.35.0", lean][..]),
+        ("lean", &prefixed, &[]),
+        ("isabelle", version_of("isabelle"), &[]),
+        ("check-evidence", version_of("check-evidence"), &[]),
+        ("z3", version_of("z3"), &[]),
+        ("tlc", version_of("tlc"), &[]),
     ] {
-        let o = run_with(&["prepare-image"], input, &rt.envs());
+        let input = json!({ "adapter": adapter, "version": version }).to_string();
+        let o = run_with(&["prepare-image"], &input, &rt.envs());
         assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);
         for word in says {
             assert!(o.stderr.contains(word), "{input}: {}", o.stderr);
@@ -970,25 +991,8 @@ fn a_run_that_cannot_start_replaces_a_record_that_never_ran() {
     let p = run(&dir, &rt);
     assert_eq!(p["verdict"], json!("未実行"), "{p}");
     assert!(p["container"].is_object(), "前回の記録のまま: {p}");
+    assert!(failure_of(&p).unwrap().contains("daemon exploded"), "{p}");
 }
-
-type Change = fn(&mut Value);
-
-/// 証明した記録を変えたもの。どれも、切り替え済みの道具の今の image の結果ではない。
-const STALE: [(&str, Change); 4] = [
-    ("指紋が違う", |p| {
-        p["container"]["fingerprint"] = json!("0".repeat(64))
-    }),
-    ("ローカルの道具の記録", |p| {
-        p["container"] = Value::Null
-    }),
-    ("container の欄が無い", |p| {
-        p.as_object_mut().unwrap().remove("container").unwrap();
-    }),
-    ("rerun の欄が無い", |p| {
-        p.as_object_mut().unwrap().remove("rerun").unwrap();
-    }),
-];
 
 fn with_proof(label: &str) -> PathBuf {
     let dir = state(label, 300);
@@ -1086,7 +1090,7 @@ impl Direct {
             "isabelle" => {
                 format!("--volume {w}:{w} --env HOME={w}/home --env USER_HOME={w}/home")
             }
-            "lean" => format!("--volume {w}:{w}"),
+            "lean" | "tlc" => format!("--volume {w}:{w}"),
             _ => String::new(),
         };
         format!(
@@ -1148,7 +1152,7 @@ fn the_fake_runtime_follows_the_agreed_launch() {
 /// client の標準入力がそのまま道具に届き、道具ごとの mount と環境変数で動く。
 #[test]
 fn the_fake_runtime_gives_the_input_to_the_tool() {
-    for image in ["lean", "check-evidence"] {
+    for image in ["lean", "tlc", "z3", "check-evidence"] {
         let d = Direct::new("docker", image, "cat; env >&2");
         let args = d.args("n1");
         let input = "{\"text\":\"引用\\r\\n\"}\n\n末尾";
@@ -1189,6 +1193,63 @@ fn the_fake_runtime_refuses_a_launch_that_breaks_the_agreement() {
         assert_ne!(d.rt.violations(), "", "{label}");
         assert!(d.rt.starts().is_empty(), "{label}");
     }
+}
+
+/// 実物の image を使うテストは、`make test-<道具>` が選ぶ名前でなければ、普段の実行で失敗する。
+#[test]
+fn a_test_of_a_real_image_must_have_a_name_that_is_selected() {
+    for (adapter, thread, want) in [
+        ("z3", "real_z3_proves", true),
+        ("z3", "gate::real_z3_proves", true),
+        ("z3", "main", true),
+        ("z3", "a_found_candidate_is_verified", false),
+        ("z3", "real_tlc_proves", false),
+        ("z3", "a_real_z3_proves", false),
+        ("lean", "real_proves", false),
+        ("isabelle", "real_proves", true),
+        ("isabelle", "a_theory_is_proved", false),
+    ] {
+        assert_eq!(is_selected(adapter, thread), want, "{adapter} {thread}");
+    }
+    // 入口が照合を通す。このテストの名前は選ばれない
+    let entered = std::thread::Builder::new()
+        .name("a_found_candidate_is_verified".into())
+        .spawn(|| common::container::real_image("z3").is_some())
+        .unwrap();
+    assert!(entered.join().is_err(), "名前を照らしていない");
+}
+
+/// 起動の番号を付けた挙動は、その起動だけに効く。上限の指定があれば、入口が道具を止める。
+#[test]
+fn the_fake_runtime_can_change_one_start_only() {
+    let mut d = Direct::new("docker", "z3", "sleep 1; exit 3");
+    d.rt =
+        d.rt.set_nth(2, "finished", "none")
+            .set_nth(3, "entry_limit", "1");
+    let mut endings = Vec::new();
+    for name in ["n1", "n2", "n3"] {
+        let mut args = d.args(name);
+        let at = args.iter().position(|a| a == "30").unwrap();
+        args[at] = if name == "n3" { "1" } else { "30" }.into();
+        if name == "n3" {
+            let tool = d.dir.join("runtime/image/tool");
+            common::executable::write_executable(&tool, "#!/bin/sh\nsleep 60\n");
+        }
+        d.call(&args);
+        let finished = d.result("finished");
+        let line = |key: &str| {
+            let found = finished.lines().find(|l| l.starts_with(key));
+            found.unwrap_or("-").to_string()
+        };
+        endings.push([line("exit_code"), line("timed_out")]);
+    }
+    let want = [
+        ["exit_code=3", "timed_out=0"],
+        ["-", "-"],
+        ["exit_code=137", "timed_out=1"],
+    ];
+    assert_eq!(endings, want.map(|e| e.map(String::from)));
+    assert_eq!(d.rt.violations(), "");
 }
 
 /// client を殺してもコンテナは残り、`kill` は道具が始まってから、別のセッションの子ごと止める。

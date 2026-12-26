@@ -2,12 +2,13 @@
 //! 返す契約は固定の値で代え、決定的な段（intake・check-inventory・mapping-rows・check-model・derive-graph・
 //! partition-assemble・check-compose・select-method・plan-skeleton・check-plan・run-checks・review-tally・check-det・
 //! aggregate・render・validate-contract）を本物で流す。fm-decompose の採否も固定の値で代える。
-//! 偽の実行環境と偽の isabelle で判定と診断の行き先を確かめ、用意済みの image があれば同じ経路を実物で流す（`real_`）。
+//! 偽の実行環境と偽の isabelle で判定と診断の行き先を確かめ、`LOOM_REQUIRE_CONTAINER=1` なら同じ経路を実物で流す（`real_`）。
 #![cfg(unix)]
 mod common;
 
+use common::container::real_image;
 use common::container::{Envs, run_with};
-use common::isabelle::{builds, fake, real_isabelle};
+use common::isabelle::{builds, fake};
 use common::{MANIFEST_DIR, assert_conforms, call};
 use formal_method_core::storage::sha256_bytes;
 use serde_json::{Value, json};
@@ -847,7 +848,7 @@ fn render_writes_the_same_line_for_a_check_and_a_review() {
 
 #[test]
 fn real_isabelle_runs_the_capacity_example_and_its_failures() {
-    let Some(real) = real_isabelle() else {
+    let Some(real) = real_image("isabelle") else {
         return;
     };
     let cases = [

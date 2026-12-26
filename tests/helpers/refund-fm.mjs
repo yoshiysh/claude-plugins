@@ -1,5 +1,5 @@
 // 二重返金防止の例を fm-run の契約の並び（段 0〜8）で流すテスト用の駆動（#441）。
-// 判定は本物の formal-method-core と本物の z3 が出す（run-checks に executable_override を渡さない）。
+// 判定は本物の formal-method-core と本物の z3 の image が出す。
 // LLM が担う段（抽出・モデル化・意味の確認）は固定の契約で代える。合否の値（verdict・status）は決め打ちせず、core の出力から取る。
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

@@ -67,7 +67,7 @@ fn check_evidence_has_an_image_but_is_not_an_adapter() {
     assert_eq!(enum_of(&s, "AdapterId"), ["z3", "tlc", "lean", "isabelle"]);
     let mut tools = enum_of(&s, "ImageTool");
     tools.sort();
-    assert_eq!(tools, ["check-evidence", "isabelle", "lean"]);
+    assert_eq!(tools, ["check-evidence", "isabelle", "lean", "tlc", "z3"]);
 }
 
 #[test]

@@ -5,10 +5,10 @@
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, Runtime, fingerprint_of};
+use common::container::{Envs, RealImage, Runtime, fingerprint_of, real_image};
 use common::lean::{
     Example, NO_AXIOMS, OLDER, Reply, Stage, VERSION, axioms, error, fixture, info, message, pin,
-    real_lean, tail,
+    tail,
 };
 use common::{assert_conforms, call};
 use serde_json::{Value, json};
@@ -682,7 +682,7 @@ fn not_ready(label: &str, s: &Stage, rt: &Runtime) -> (String, String) {
 /// 版が正本に無いことと、image を使えないことは、直し方が違うので理由を分ける。
 #[test]
 fn an_unsupported_version_and_an_unusable_image_have_different_reasons() {
-    const PREPARE: &str = r#"{"adapter":"lean","version":"4.36.0"}"#;
+    let prepare = format!(r#"{{"adapter":"lean","version":"{VERSION}"}}"#);
     // 正本に無い版: 要る版、対応する版、書き換えるファイルを示し、作れない image を作らせない
     let s = Stage::new("unsupported", vec![pinned("goal", OLDER)]);
     let (code, detail) = not_ready("unsupported", &s, &s.container());
@@ -699,7 +699,7 @@ fn an_unsupported_version_and_an_unusable_image_have_different_reasons() {
             let rt = s.container_as(kind).set("image", mode);
             let (code, detail) = not_ready(&label, &s, &rt);
             assert_eq!(code, "dependency_missing", "{label}: {detail}");
-            for want in [PREPARE, "prepare-image", kind] {
+            for want in [prepare.as_str(), "prepare-image", kind] {
                 assert!(detail.contains(want), "{label}: {want} が無い: {detail}");
             }
         }
@@ -1107,7 +1107,7 @@ fn one_failed_proof_stops_the_aggregate_without_a_counterexample() {
 
 #[test]
 fn real_lean_verifies_the_three_lemmas_from_the_selection_to_the_aggregate() {
-    let Some(envs) = real_lean() else {
+    let Some(RealImage { envs, .. }) = real_image("lean") else {
         return;
     };
     let s = Stage::new("real-pipeline", lemma_examples());
@@ -1133,7 +1133,7 @@ fn my_propext(expose: &str) -> String {
 
 #[test]
 fn real_lean_never_accepts_a_wrong_or_incomplete_proof() {
-    let Some(envs) = real_lean() else {
+    let Some(RealImage { envs, .. }) = real_image("lean") else {
         return;
     };
     let sorry = "theorem goal (n : Nat) : n + 0 = n := by\n  sorry\n";
