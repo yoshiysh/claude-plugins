@@ -29,7 +29,7 @@ readers: [draft, audit:implementer]
 | 禁止 | 〜してはならない | shall not / MUST NOT |
 ```
 
-要求文はこの 4 語尾以外で終わらせない。
+要求文はこの 4 語尾以外で終わらせない。例外は固定した場合の行だけである（`doc-structure.md` §4）。
 
 **英語で出力する場合は `shall` を軸にし、`must` を避ける。** `must` は「緊急性」や「物理的
 制約」の意味に流れやすく、契約上の義務を指す語としては `shall` の方が一意である
@@ -166,7 +166,7 @@ EARS（Easy Approach to Requirements Syntax）。2009 年に Alistair Mavin と 
 ## 4. 根拠の申告
 
 各要求文には、それがどこから来たかの根拠が要る。**根拠は本文に書かず、writer が返す `trace`
-に申告する**（本文に置いてよいものの一覧は `doc-structure.md` §4 が正）。
+に申告する**（本文に置いてよいものの一覧と、固定した場合の行の例外は `doc-structure.md` §4 が正）。
 
 ```markdown
 #### PR-APPROVAL-001 承認完了の通知

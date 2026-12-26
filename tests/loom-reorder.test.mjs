@@ -15,6 +15,7 @@ import { applyRoundEnd, decidePlaybook, meansTrail } from '../plugins/loom/skill
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { cli as probeCli, drive } from '../plugins/loom/skills/probe/scripts/test-harness.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
+import { beforeDocDesign, putDocDesign } from './helpers/doc-design.mjs'
 import { beforeDraftGenerate } from './helpers/draft-finished.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { putAfter } from './helpers/loom-run.mjs'
@@ -117,6 +118,7 @@ function settle(s, h, { findings = [], followups = null } = {}) {
   ]
   // 手 3 の前に draft が書き終えた状態を置く（段の合格の前の mark-audited は本物の draft が流す）。docs/ は s.dir の下。
   beforeDraftGenerate(s.state, h, s.dir)
+  beforeDocDesign(s.state, h)
   const items = shaped(s, h.method, findings)
   if (review && !viaLoom) {
     putAfter(s.state, h, s.repo, [s.files.impl, s.files.test])
@@ -559,8 +561,8 @@ test('#415 probe の取り違え: 周の途中で対象の版が変わって同�
   const inStage = endRound(s, endRound(s, spec3, [F('spec', '段の中 1', 'high')]), [F('spec', '段の中 2', 'high')])
   assert.equal(inStage.subject, 'e3:spec:probe:round-2')
   confirmProbe(s, inStage, { summary: '段の中の前提' })
-  // 確定の後に対象の版が変わる: 周 2 の検査をやり直し、指摘 0 件で合格する（手段は移らない）。
-  writeFileSync(s.files.spec, '# Spec v2\nSPEC-1: add(1, 2) === 3\nSPEC-2: add(0, 0) === 0\n')
+  // 確定の後に手 2 の対象（設計の契約）の版が変わる: 周 2 の検査をやり直し、指摘 0 件で合格する（手段は移らない）。
+  putDocDesign(s.state, 'spec', { values: ['add(0, 0) === 0 も決める'] })
   const redo = next(s)
   assert.deepEqual([redo.stage, redo.entry, redo.round, redo.hand], ['spec', 3, 2, 2])
   const test3 = pass(s, redo)

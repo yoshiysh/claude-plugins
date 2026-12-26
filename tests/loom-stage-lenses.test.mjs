@@ -321,7 +321,7 @@ function docRun(t) {
 // 手を 1 つ確定する。prd・spec の手 3 の前には、draft が書き終えた状態を置く（段の合格は本物の mark-audited を通る）。
 function settleDoc(s, h) {
   const doc = s.docs[h.stage]
-  if (h.hand === 1) return makeHand(s, h, [h.stage === 'test' ? path.join(s.state, 'out/test/design.json') : s.designFile])
+  if (h.hand === 1 && !doc) return makeHand(s, h, [h.stage === 'test' ? path.join(s.state, 'out/test/design.json') : s.designFile])
   if (h.hand === 3 && doc) {
     draftFinished(s.state, h.stage, path.join(s.dir, `work-${h.stage}`))
     return makeHand(s, h, [doc])

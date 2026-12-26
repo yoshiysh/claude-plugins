@@ -1,4 +1,4 @@
-// loom の prd・spec の段の手 3 の前に、draft が書き終えて監査の段にいる状態を作る補助。前段の契約を置いて本物の draft の init を流し、
+// loom の prd・spec の段の手 3 の前に、draft が書き終えて監査の段にいる状態を作る補助。手 1 が置いた前段の契約（doc-design.mjs か本物の CLI）で本物の draft の init を流し、
 // writer の波は流さずに、DRAFT_STATUS を draft の持ち主として書き終わり（phase audit と今の木の digest）へ進める。
 // 段の合格の前に loom-cli が流す draft の mark-audited は迂回しない。
 import assert from 'node:assert/strict'
@@ -7,19 +7,17 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { KIND, openLedger, readContract } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as draft } from '../../plugins/loom/skills/draft/scripts/draft-cli.mjs'
-import { seedDraftInputs } from './draft-seed.mjs'
+import { DOC_KEYS } from './doc-design.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DRAFT_CLI = pathToFileURL(path.join(ROOT, 'plugins/loom/skills/draft/scripts/draft-cli.mjs')).href
-const DOC_KEYS = { prd: 'requirements/a', spec: 'specifications/a' }
 const ok = (r) => {
   assert.equal(r.code, 0, JSON.stringify(r.output))
   return r.output
 }
 
-// stage の draft が repo の docs/<kind>/a.md を書き終えて監査の段にいる。repo は stateDir の外。
+// stage の draft が repo の docs/<kind>/a.md を書き終えて監査の段にいる。repo は stateDir の外。契約は手 2 の対象なので、ここでは書き換えない。
 export function draftFinished(state, stage, repo) {
-  seedDraftInputs(state, { docs: [{ key: DOC_KEYS[stage] }] })
   const request = path.join(repo, 'draft-request.md')
   writeFileSync(request, '依頼\n')
   ok(draft(['init', '--state', state, '--repo', repo, '--request', request, '--stage', stage]))

@@ -1,5 +1,5 @@
 // Issue #417（loom P6）の結合: fix の run が analyze の分析を prd・spec の手 1 の入力に渡し、症状と食い違う既存の PRD・仕様を
-// 本物の draft の CLI（init → begin → writer → ingest）で goal に合わせて更新し、spec の合格を経て test の手 1 まで進むこと。
+// 本物の triage・flow・settle・draft の CLI（役の応答は固定）で goal に合わせて更新し、spec の合格を経て test の手 1 まで進むこと。
 // 期待値の正本は #417 の完了の条件の 1・2 と docs/design/loom-playbook.md「生成物と照らす先」（既存の分析は手 1 の入力で、照らす先にならない）。
 // writer の応答（更新した本文と meta）と audit・verify の記録は固定の値を置く。loom の手は loom-cli の next と record-hand で縦に回す。
 import test from 'node:test'
@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, LOOM_CHECKS, findingsFile, readContract, readFindings, readTodo } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main as loomMain, staleAuditFor } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
-import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
-import { seedDraftInputs } from './helpers/draft-seed.mjs'
+import { DOC_KEYS, designFilesOf } from './helpers/doc-design.mjs'
+import { runDesign, runDraft as writeDraft } from './helpers/doc-stage-cli.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 
@@ -28,7 +28,6 @@ const putJson = (dir, name, data) => {
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const cite = [{ source: 'request', quote: 'twice を直す' }]
 const REPRO = { id: 'AC1', text: 'twice(2) が 4 を返す', cites: cite, kind: 'repro', symptom: { text: 'twice(2) が 5 を返す', cites: cite } }
-const DOC_KEYS = { prd: 'requirements/a', spec: 'specifications/a' }
 const OLD = {
   prd: '# PRD\n\n## 要求一覧\n\n#### PR-A-001 twice\n\ntwice は x の 2 倍に 1 を足す。\n',
   spec: '# Spec\n\n## 仕様項目\n\n#### SP-A-001 twice\n\ntwice(2) は 5 を返す。\n',
@@ -38,7 +37,7 @@ const NEW = {
   prd: '# PRD\n\n## 要求一覧\n\n#### PR-A-001 twice\n\ntwice は x の 2 倍を返さなければならない。\n',
   spec: '# Spec\n\n## 仕様項目\n\n#### SP-A-001 twice\n\ntwice(2) は 4 を返す。\n',
 }
-const META = { prd: { tbd: [], trace: [{ item_id: 'PR-A-001', kind: 'input', quote: '依頼' }] }, spec: { tbd: [], trace: [{ item_id: 'SP-A-001', kind: 'input', quote: '依頼' }] } }
+const META = { prd: { tbd: [], trace: [{ item_id: 'PR-A-001', kind: 'input', quote: 'twice を直す' }] }, spec: { tbd: [], trace: [{ item_id: 'SP-A-001', kind: 'input', quote: 'twice を直す' }] } }
 
 // 既存の対象（twice が誤った値を返す）と、症状と食い違う既存の PRD・仕様（draft の書く repo の docs/ の下）を持つ fix の黒板。
 function setup(t) {
@@ -115,30 +114,12 @@ function writeAnalyze(s, hand) {
   })
 }
 
+// 本物の CLI で段の設計を流す。既存の文書は triage に更新の対象（--existing）として渡し、仕様の段は更新した PRD に照らす（--fixed）。
+const design = (s, stage) => runDesign(s, stage, {
+  existing: { [DOC_KEYS[stage]]: s.files[stage] }, ...(stage === 'spec' ? { fixed: { [DOC_KEYS.prd]: s.files.prd } } : {}),
+})
 // 本物の draft の CLI で既存の文書を更新する（writer の応答は固定の本文）。mark-audited は段の合格の前に loom が流す。
-function runDraft(s, stage) {
-  seedDraftInputs(s.state, { docs: [{ key: DOC_KEYS[stage] }] })
-  const req = path.join(s.dir, `draft-request-${stage}.md`)
-  writeFileSync(req, '依頼\n')
-  ok(draftMain(['init', '--state', s.state, '--repo', s.repo, '--request', req, '--stage', stage]))
-  let writers = 0
-  for (let i = 0; i < 5; i += 1) {
-    const b = ok(draftMain(['begin', '--state', s.state]))
-    if (b.step !== 'writer') break
-    for (const u of b.units) {
-      for (const doc of u.docs) {
-        assert.equal(doc.path, s.files[stage], 'writer は既存の文書の path に書く')
-        writeFileSync(doc.path, NEW[stage])
-        mkdirSync(path.dirname(doc.meta), { recursive: true })
-        writeFileSync(doc.meta, JSON.stringify(META[stage]))
-        writers += 1
-      }
-      const result = putJson(s.dir, `result-${stage}-${u.unit}.json`, { unit: u.unit, changed_items: [], resolutions_digest: u.resolutions_digest })
-      ok(draftMain(['ingest', '--state', s.state, '--unit', u.unit, '--result', result]))
-    }
-  }
-  assert.ok(writers > 0, 'draft の writer が流れた')
-}
+const runDraft = (s, stage) => assert.deepEqual(writeDraft(s, stage, { md: NEW[stage], meta: META[stage] }), [s.files[stage]], 'writer は既存の文書の path に書く')
 
 // 段の今の入りの手を全て指摘 0 件で確定し、段を離れた next を返す。各段の手 1 を控える。
 function passStage(s, h, first) {
@@ -147,6 +128,7 @@ function passStage(s, h, first) {
   while (x.action === 'hand' && x.stage === stage && x.entry === entry) {
     if (x.hand === 1) first[stage] = x
     if (stage === 'analyze') writeAnalyze(s, x.hand)
+    else if (x.hand === 1 && DOC_KEYS[stage]) design(s, stage)
     else if (x.hand === 3) runDraft(s, stage)
     settle(s, x)
     x = next(s)
@@ -174,8 +156,7 @@ test('P6 結合: fix の run が分析を prd・spec の手 1 の入力に渡し
   // 分析は analyze 以外の段の手 1 の入力になり、既存の PRD・仕様は更新前の指紋で更新の対象として渡る。
   assert.deepEqual(first.analyze.inputs.analysis, [])
   assert.deepEqual(first.prd.inputs, { analysis: analysisRef, update_targets: [{ path: s.files.prd, sha256: oldSha.prd }] })
-  assert.deepEqual(first.spec.inputs.analysis, analysisRef)
-  assert.deepEqual(first.spec.inputs.update_targets, [{ path: s.files.spec, sha256: oldSha.spec }])
+  assert.deepEqual(first.spec.inputs, { analysis: analysisRef, update_targets: [{ path: s.files.spec, sha256: oldSha.spec }] })
   assert.deepEqual(h.inputs.analysis, analysisRef)
 
   // 既存の PRD・仕様はそのまま合格にならず、全ての手を通って goal に合わせた本文に更新された。
@@ -184,6 +165,16 @@ test('P6 結合: fix の run が分析を prd・spec の手 1 の入力に渡し
   for (const stage of ['prd', 'spec']) {
     assert.deepEqual(s.hands.filter((x) => x.action === 'hand' && x.stage === stage).map((x) => x.hand).filter((v, i, a) => a.indexOf(v) === i), [1, 2, 3, 4])
   }
+  // 手 2 の LLM の対象は段の設計の契約だけで、既存の文書と生成物を含まない。同じ手は 1 度ずつで、手 3 の後に手 2 が返り直さない。
+  for (const stage of ['prd', 'spec']) {
+    const hands = s.hands.filter((x) => x.action === 'hand' && x.stage === stage)
+    const llm2 = hands.find((x) => x.hand === 2 && x.method === 'llm')
+    assert.deepEqual(llm2.audit.stage_hand.targets[stage].map((f) => path.resolve(s.state, f)).sort(), designFilesOf(s.state, stage).sort())
+    const subjects = hands.map((x) => `${x.entry}:${x.round}:${x.hand}:${x.subkind}`)
+    assert.deepEqual(subjects, [...new Set(subjects)], stage)
+  }
+  // spec の段が同じ置き場の契約を書き換えても、合格した prd・spec の検査は古くならない。
+  assert.deepEqual((staleAuditFor(s.state)?.reasons || []).filter((r) => /段 (prd|spec)/.test(r)), [])
   // 段の合格の前に loom が流した mark-audited が、spec の書いた版を監査した版として控えた。
   const ds = readContract(s.state, KIND.DRAFT_STATUS)
   assert.equal(ds.stage, 'spec')
@@ -191,7 +182,6 @@ test('P6 結合: fix の run が分析を prd・spec の手 1 の入力に渡し
 
   // prd の手 2・手 4 の LLM の手の照らす先は goal のままで、分析を含まない（照らす先にならない）。
   const prdLlm = s.hands.filter((x) => x.action === 'hand' && x.stage === 'prd' && x.method === 'llm')
-  // 手 3 で対象が変わると手 2 の検査は流し直すので、手 2 の LLM の手は 2 度来うる。どの回も照らす先を確かめる。
   assert.deepEqual([...new Set(prdLlm.map((x) => x.hand))], [2, 4])
   for (const x of prdLlm) {
     assert.deepEqual(x.audit.stage_hand.basis.prd, ['out/goal/goal.json'])

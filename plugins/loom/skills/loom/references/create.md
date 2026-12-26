@@ -1,6 +1,6 @@
-# create の prd・spec の段を流す
+# create・fix の prd・spec の段を流す
 
-`CLI init --playbook create` で始めた run の、`prd`・`spec` の段の手 1（文書の設計）と手 3（文書の生成）の流し方。段の並び・手の意味・合格は [docs/design/loom-playbook.md](../../../../../docs/design/loom-playbook.md) の「共通の段」と「生成物と照らす先」、`next`・`record-hand` の欄は [design.md の「CLI オプションとコマンド」](design.md#cli-オプションとコマンド) が正本で、ここでは写さない。
+`create` か `fix` の playbook で始めた run の、`prd`・`spec` の段の手 1（文書の設計）と手 3（文書の生成）の流し方。段の並び・手の意味・合格は [docs/design/loom-playbook.md](../../../../../docs/design/loom-playbook.md) の「共通の段」と「生成物と照らす先」、`next`・`record-hand` の欄は [design.md の「CLI オプションとコマンド」](design.md#cli-オプションとコマンド) が正本で、ここでは写さない。`fix` の `init` と `analyze` の段は [fix.md](fix.md) を読む。
 
 ## 前提
 
@@ -11,19 +11,29 @@
 ## 通し
 
 1. `CLI init --state S --repo R --request Q --goal <goal> --parts <parts.json> --playbook create [--cases <manifest>] [--measure <file>]` → goal を固める → `CLI expand-todo --state S [--skip <stage>:<理由> ...]`。以後は `CLI next --state S` が返す手に従う。`prd` だけを外す run（`--skip prd`）は、照らす先の保存済みの要求文書を `init` か `expand-todo` の `--layer-files '{"prd":["R/docs/requirements/<topic>.md"]}'` で渡す（無ければ `expand-todo` が拒む。`--artifact prd` で通しても、照らす先は空のまま）。`prd`・`spec` を両方外す run は [SKILL.md の手順 4](../SKILL.md#手順) に従う。
-2. `next` が `stage: prd|spec`・`hand: 1` を返したら、下の「手 1」を流して `CLI record-hand --state S --stage <stage> --hand 1 --subkind design` で確定する（渡す対象は未決。[既知の制約](#既知の制約)）。
-3. 手 2・4（`method: machine|llm`）は `next` の返り値どおりに流す（LLM は `audit`。返り値の `audit` を `audit` の `--phase`・`--stage-hand`・`--lenses` に渡す）。手 2 は、手 1 の対象が無いと通せない（[既知の制約](#既知の制約)）。
+2. `next` が `stage: prd|spec`・`hand: 1` を返したら、下の「手 1」を流して `CLI record-hand --state S --stage <stage> --hand 1 --subkind design` で確定する（次の `next` に任せてもよい。条件は同じ）。手 2 の対象は、この手で作った契約（`triage.json`・`decisions.json`・`resolutions.json`、`spec` は `flow.json` も）に決まっているので、手 1・手 2 の `--target-files` は拒む。
+3. 手 2・4（`method: machine|llm`）は `next` の返り値どおりに流す（LLM は `audit`。返り値の `audit` を `audit` の `--phase`・`--stage-hand`・`--lenses` に渡す）。段が開いている間に契約を書き換えると、手 2 が返り直す。
 4. `hand: 3` を返したら、下の「手 3」を流し、この段で draft が書いた文書を全て挙げて `CLI record-hand --state S --stage <stage> --hand 3 --subkind generate --target-files '["R/docs/<kind>/<topic>.md"]' --layer-files '{"<stage>":["R/docs/<kind>/<topic>.md"]}'` で確定する（`<kind>` は `prd` なら `requirements`、`spec` なら `specifications`）。2 つとも必須。
    - `--target-files` は手 4 が検査する対象。`R/docs` の外のファイルは拒む。
    - `--layer-files` は後の段が照らす先（`spec` の段は PRD、`test`・`impl` の段は仕様）。渡さなくても `record-hand` は拒まない。PRD を省くと、`spec` の段が照らす先の無いまま検査する。仕様を省くと、仕様の ID を `covers` に持つテストの設計が、`test` の段の `test_design` で「covers の <id> が今の仕様と goal に無い」と指摘される。この指摘は `design` を流し直しても消えないので、`record-hand` に `--layer-files '{"spec":[...]}'` を渡して直す。値は層ごとに置き換わるので、その層のファイルを全て並べる。
-   - triage の `--fixed` で照らす先にする、この run が書いていない要求文書は、`prd` の段の手 3 の `--layer-files` の `prd` に、書いた文書と並べて渡す。loom は triage の契約から拾わないので、渡さないと `spec` の段の照らす先に入らない。`prd` の段の合格の後に足すと、手 1 の対象が無い今の手順では、完了の直前に `blocked`（`insufficient_evidence`）で止まる。
+   - triage の `--fixed` で照らす先にする、この run が書いていない要求文書は、`prd` の段の手 3 の `--layer-files` の `prd` に、書いた文書と並べて渡す。loom は triage の契約から拾わないので、渡さないと `spec` の段の照らす先に入らない。
 5. 段が合格する前に、driver が `draft mark-audited --state S` で監査した木を控える（段の data の `generator.seal`。呼び手は流さない）。控えられなければ `blocked`（`insufficient_evidence`）で止まり、`reasons` に戻し方が載る。
 6. 段が合格したら、次の段の手 1 の前に `draft put --state S` で保存し、`draft report --state S` で事後報告を書く。`put` の `formal_models[].warnings` は段を止めず、利用者への報告に載せる。`DRAFT_STATUS` は 1 つなので、`spec` の段の `draft init` は `prd` の status を置き換える。`put` の前に次の段へ進むと、`prd` の監査した版を保存できなくなる。
-7. 上の層の指摘で並べ直されたら、`next` が返す段の手 1 から同じ手順で入り直す（triage・flow・settle の `init` は前の契約を消して流し直せる）。
+7. 上の層の指摘で並べ直されたら、`next` が返す段の手 1 から同じ手順で入り直す（triage・flow・settle の `init` は前の契約を消して流し直せる）。前の周・入り・run の契約が残っていても、流し直さなければ手 1 は確定しない。
 
 ## 手 1: 文書の設計
 
 段の data の `designer.skills` の順（`prd` は triage → settle、`spec` は triage → flow → settle）に、それぞれ `step: null` まで回す。
+
+手 1 の返り値のうち次の欄を、intake の起動 prompt に渡す（triage の CLI は受けない）。空の欄は渡さなくてよい。渡さないと、場合の行が決定に載らず、前の周の指摘も直らない。
+
+| 欄 | 中身 |
+|---|---|
+| `inputs.cases` | `--cases` で固定した場合（`id`・`when`・`then`・`grounds`）。intake が決定の `value` に 1 行ずつ書き、手 2 の `case_coverage` がその `value` だけを行ごとに照らす |
+| `open_findings` | 前の周か、後の段から戻された指摘 |
+| `inputs.analysis` | `fix` の既存の分析（path と指紋） |
+
+`inputs.update_targets` の既存の文書は、triage の `init` に `--existing <文書のキー>=<path>` で渡す。ただし、この run が書かない固定の要求文書は、ここに載っても `--existing` に入れず `--fixed` で渡す（`--existing` の文書は writer の単位に入れることが必須になり、両方に渡すと `init` が拒む）。
 
 | スキル | コマンド |
 |---|---|
@@ -32,6 +42,8 @@
 | settle | `init --state S [--limit <周の上限>]` → `begin` で分かれる。`resolver` は resolver → `ingest --result <result>`、`probe` は probe の本文（`body probe`）で `query` の束を `S` で流し → `absorb`、`null` は `stop` を読む |
 
 `spec` の段は settle が `step: null` になった後、draft の前に `flow begin --state S` をもう一度流す。flow は今の settle の裁定で静的に再計数し、`step: null` なら draft へ、`flowFramer`（裁定の反映の波）なら上の flow の手順で `check` を `step: null` まで回してから draft へ進む。flow が読む settle は flow の `init` の後に始まった run だけで、前の段や前の run の裁定は出典にも再計数にも使わない。
+
+手 1 は、段の data の `designer.skills` の全てがこの手の間に `complete` になって今も `complete` で、triage の plan がこの段のもので、settle（`spec` は flow も）が今の決定を、flow が今の裁定を読んでいるときだけ確定する。`record-hand` が拒んだら、理由の挙げたスキルとその後のスキルを流し直す。理由が flow の再計数なら、settle の後に flow を `init` からやり直していなければ `flow begin` だけを、やり直していれば settle を `init` から流し直してから `flow begin` を流す。
 
 settle の `needs_input` は、playbook の run では利用者へ返さない（[loom-playbook.md の「利用者へ返すとき」](../../../../../docs/design/loom-playbook.md#利用者へ返すとき)）。
 
@@ -49,10 +61,10 @@ settle の `needs_input` は、playbook の run では利用者へ返さない�
 
 ## 既知の制約
 
-- 手 1 で段ごとに固定した設計の文書がまだ決まっていないので、`record-hand --hand 1` に渡す対象が無い。対象の決め方は未決。
-  - `prd`・`spec` の手 2 の LLM の `audit` は対象が空で始められず、この手順だけでは段を最後まで流せない。`--cases` を付けた run では、その前の機械検査 `case_coverage` が対象 0 件のため全ての場合を欠けとし、LLM の手に届かない。
-  - triage・settle の契約を対象に渡すと、`spec` の段がそれを書き換えるので、完了の直前に `blocked`（`insufficient_evidence`）で止まる。
-  - 手 1 の対象が無いまま手 3 で `--layer-files` を渡すと、手 2 が生成済みの文書を対象に返り直す。
+- `prd`・`spec` の合格の後に設計の契約が変わっても、run は気づかない（契約の置き場は段で分かれず、`spec` の段が `prd` の契約を置き換えるため）。`spec` の段から `prd` の手段を打ち切ったときの probe も、`prd` の設計として `spec` の契約を読む。合格した文書の変化は手 4 の照合が見る。
+- 同じ手 1 の中で triage だけを流し直し、決定が同じまま未決（`open`）か plan だけが変わったときは、古い flow・settle のまま手 1 が確定する。triage を流し直したら、後のスキルも流し直す。
+- intake に入力が届いたかは確かめない。`--cases` の run で場合が届かなければ、手 2 が欠けとして返す。
+- 場合の行に、曖昧語（「など」「等」）・どの文書にも無い項目の形の ID（`PR-…`・`SP-…`）・開いている TBD の ID があると、draft の機械の検査が指摘する。指摘どおりに言い換えると、手 4 の `case_coverage` が欠けとして返す。回り続けはしない。逐語の行に戻せば draft の指摘が残っても段は合格し、毎周言い換えれば 8 周で `failed`（`means_exhausted`）で止まる（固定の応答で確認）。条件・結果の語は、`--cases` を書くときに `when`・`then` へ依頼文のその語を含まないひと続きの部分を選べば避けられる（語を抜いてつなげた文は `init` が拒む）。
 - 内部スキルの CLI は router の「## 呼ぶ」の辺に無く、`body` の allow rule にも当たらない。許可の規則で絞っている環境では、それぞれの CLI の実行に確認が要る。
 - settle の周の余りが無い止まり（手 1 の 2 つ目の項）は、playbook の run でも利用者の判断を待つ（周の上限を自律判断で上げない）。
 - draft の `no_progress`・`undeclared` は create の経路では働かない（[draft の手順 5](../../draft/SKILL.md#手順)）。

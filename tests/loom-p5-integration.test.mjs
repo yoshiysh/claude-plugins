@@ -10,13 +10,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { KIND, openLedger, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
-import { domainAspects } from '../plugins/loom/skills/triage/scripts/triage-core.mjs'
-import { seedProbeAnswer } from './helpers/settle-seed.mjs'
+import { flowResult, intakeResult, passProbe, writeUnit } from './helpers/doc-stage-cli.mjs'
 import { baseFlow } from '../plugins/loom/skills/flow/scripts/flow-fixture.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = (s) => path.join(ROOT, `plugins/loom/skills/${s}/scripts/${s}-cli.mjs`)
-const ASPECTS = domainAspects(readFileSync(path.join(ROOT, 'plugins/loom/references/doc-principles/domain-check.md'), 'utf8'))
 const cli = (skill) => (...args) => {
   const r = spawnSync(process.execPath, [CLI(skill), ...args], { encoding: 'utf8' })
   return { code: r.status, err: r.stderr + r.stdout, json: r.stdout.trim().startsWith('{') ? JSON.parse(r.stdout) : null }
@@ -36,16 +34,6 @@ const GOAL = {
 }
 const REQ = '# 認証の要求\n\n## 要求一覧\n\n#### PR-AUTH-001 ログイン\n\nシステムは利用者を認証しなければならない。\n'
 const META = { tbd: [], trace: [{ item_id: 'PR-AUTH-001', kind: 'input', quote: 'ログイン' }] }
-const decisions = [{ id: 'D-001', topic: 'docs', value: '要求文書を 1 つ', why: '小さい案件', source: 'input', quote: '依頼' }]
-// fixedKeys: 照らす先の固定の文書（intake の規約どおり plan.docs に fixed: true で入れ、単位には入れない）。
-const planOf = (key, fixedKeys = []) => ({
-  targets: [key.split('/')[0]],
-  docs: [{ key, concern: '認証', covers: [], fixed: false }, ...fixedKeys.map((k) => ({ key: k, concern: '認証', covers: [], fixed: true }))],
-  units: [{ id: 'U-1', docs: [key], depends_on: [] }],
-  domain: ASPECTS.map((aspect) => ({ aspect, verdict: '非該当', decision: 'D-001' })),
-  required_categories: [],
-  self_containment: { inline: ['本文'], reference: [] },
-})
 
 function setup(t) {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-p5-int-')))
@@ -66,7 +54,7 @@ const file = (ctx, name, v) => {
 function runTriage(ctx, stage, key, extra = [], fixedKeys = []) {
   ok(triage('init', '--state', ctx.state, '--request', ctx.request, '--stage', stage, ...extra))
   assert.equal(ok(triage('next', '--state', ctx.state)).step, 'intake')
-  const g = ok(triage('ingest', '--state', ctx.state, '--result', file(ctx, `intake-${stage}.json`, { plan: planOf(key, fixedKeys), decisions, open: [] })))
+  const g = ok(triage('ingest', '--state', ctx.state, '--result', file(ctx, `intake-${stage}.json`, intakeResult(key, { fixedKeys }))))
   assert.equal(g.stop, 'complete', JSON.stringify(g))
 }
 // 本物の settle CLI を init から complete まで流す（裁定する物が無いので resolver は起きず、probe の束だけを答える）。
@@ -76,9 +64,7 @@ function runSettle(ctx) {
     const b = ok(settle('begin', '--state', ctx.state))
     if (b.step === null) return b
     assert.equal(b.step, 'probe', JSON.stringify(b))
-    const st = readContract(ctx.state, KIND.SETTLE_STATUS)
-    const q = readContract(ctx.state, KIND.SETTLE_QUERY, { file: `probe-query-${st.bundle.id}.json` })
-    seedProbeAnswer(ctx.state, st.bundle.id, Object.fromEntries(q.intents.map((x) => [x.id, 'pass'])), { keys: Object.fromEntries(q.intents.map((x) => [x.id, x.key])) })
+    passProbe(ctx.state)
     ok(settle('absorb', '--state', ctx.state))
   }
   throw new Error('settle が 5 周で止まらない')
@@ -89,15 +75,7 @@ function runDraft(ctx, stage, texts) {
   for (let i = 0; i < 5; i += 1) {
     const b = ok(draft('begin', '--state', ctx.state))
     if (b.step !== 'writer') break
-    for (const u of b.units) {
-      for (const doc of u.docs) {
-        mkdirSync(path.dirname(doc.path), { recursive: true })
-        writeFileSync(doc.path, texts[doc.key].md)
-        mkdirSync(path.dirname(doc.meta), { recursive: true })
-        writeFileSync(doc.meta, JSON.stringify(texts[doc.key].meta))
-      }
-      ok(draft('ingest', '--state', ctx.state, '--unit', u.unit, '--result', file(ctx, `result-${u.unit}.json`, { unit: u.unit, changed_items: [], resolutions_digest: u.resolutions_digest })))
-    }
+    for (const u of b.units) ok(draft('ingest', '--state', ctx.state, '--unit', u.unit, '--result', writeUnit(ctx.d, u, (doc) => texts[doc.key])))
   }
   ok(draft('mark-audited', '--state', ctx.state))
   return ok(draft('put', '--state', ctx.state))
@@ -192,9 +170,7 @@ function runFlow(ctx) {
   ok(flow('init', '--state', ctx.state))
   const b = ok(flow('begin', '--state', ctx.state))
   assert.equal(b.step, 'flowFramer', JSON.stringify(b))
-  // fixture の決定の出典（D-1）を、この run の triage が記録した決定の ID に合わせる。
-  const f = JSON.parse(JSON.stringify(baseFlow()).replaceAll('"D-1"', '"D-001"'))
-  writeFileSync(b.result, JSON.stringify({ kinds: f.kinds, closure: f.closure, elements: f.elements, open: f.open }))
+  writeFileSync(b.result, JSON.stringify(flowResult()))
   const c = ok(flow('check', '--state', ctx.state, '--result', b.result))
   assert.equal(c.stop, 'complete', JSON.stringify(c))
 }

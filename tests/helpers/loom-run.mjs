@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LOOM_CHECKS, NUMERIC_MIN_RUNS, findingsFile, hashFiles } from '../../plugins/loom/skills/ledger/scripts/api.mjs'
 import { main } from '../../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import { beforeDocDesign } from './doc-design.mjs'
 import { beforeDraftGenerate } from './draft-finished.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './goal-inputs.mjs'
 import { goalRows } from './goal-rows.mjs'
@@ -19,7 +20,8 @@ export const expandTodo = (s, skips = ['prd', 'spec']) => run(['expand-todo', '-
 
 // expand: false なら todo を展開する前（goal は確定済み）で返す。
 // request・parts は依頼文とその分類、criteria は goal の基準、measure は数値の基準の測定の定義。
-export function setup(t, { expand = true, playbook = 'create', skips, request = '機能 A を実装する。\n', parts, criteria = [], measure = null } = {}) {
+// cases は --cases の manifest。layers: false は既存の生成物を渡さない（--layer-files・--spec を省く）。
+export function setup(t, { expand = true, playbook = 'create', skips, request = '機能 A を実装する。\n', parts, criteria = [], measure = null, cases = null, layers = true } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'loom-run-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = path.join(dir, 'state')
@@ -39,9 +41,11 @@ export function setup(t, { expand = true, playbook = 'create', skips, request = 
   writeFileSync(s.implFile, 'export const add = (a, b) => a + b\n')
   writeFileSync(s.designFile, '# Design\nU1 implements SPEC-1\n')
   if (measure) writeFileSync(path.join(docs, 'measure.json'), JSON.stringify(measure))
+  if (cases) writeFileSync(path.join(docs, 'cases.json'), JSON.stringify(cases))
   const init = run([
-    'init', '--state', state, '--playbook', playbook, '--repo', repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request, parts),
-    '--layer-files', JSON.stringify({ prd: [s.prd], spec: [s.spec], test: [s.testFile], impl: [s.implFile] }),
+    'init', '--state', state, '--playbook', playbook, '--repo', repo, '--request', s.request, '--goal', s.goal, ...partsArgs(s.request, parts),
+    ...(layers ? ['--spec', s.spec, '--layer-files', JSON.stringify({ prd: [s.prd], spec: [s.spec], test: [s.testFile], impl: [s.implFile] })] : []),
+    ...(cases ? ['--cases', path.join(docs, 'cases.json')] : []),
     ...(measure ? ['--measure', path.join(docs, 'measure.json')] : []),
   ])
   assert.equal(init.code, 0, JSON.stringify(init))
@@ -89,6 +93,7 @@ export function putAfter(state, h, repo, files) {
 
 // goal は LLM の記録の goal の行の差し替え（goalRows の引数）。
 export function completeHand(s, h, { findings = [], goal } = {}) {
+  const designed = beforeDocDesign(s.state, h)
   beforeDraftGenerate(s.state, h, s.dir)
   const viaLoom = LOOM_CHECKS.includes(h.check)
   const review = h.hand === 2 || h.hand === 4
@@ -105,9 +110,10 @@ export function completeHand(s, h, { findings = [], goal } = {}) {
     writeFileSync(p, JSON.stringify(findings))
     return p
   })()] : []
-  const tf = h.hand === 1 ? [s.designFile] : h.hand === 3 ? [{ prd: s.prd, spec: s.spec, test: s.testFile, impl: s.implFile }[h.stage]] : null
+  const tf = designed ? null : h.hand === 1 ? [s.designFile] : h.hand === 3 ? [{ prd: s.prd, spec: s.spec, test: s.testFile, impl: s.implFile }[h.stage]] : null
   const rec = run([...handArgs(s, h), ...ff, ...(tf ? ['--target-files', JSON.stringify(tf)] : [])])
   assert.equal(rec.code, 0, JSON.stringify(rec))
+  return rec.output
 }
 
 // 停止が来るまで手を進める。before は手を確定する直前に呼び、返した指摘でその手を確定する。

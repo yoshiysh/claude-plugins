@@ -42,13 +42,25 @@ const renameOld = (text) => {
   return out
 }
 
-// 複製のあとで足した部分。名前の置き換えのあとの本文から、この 4 つを除けば旧と一致する。
-const stripAdditions = (name, text) => {
-  if (name === 'doc-structure') return text.replace(/\n### 外の事情で変わる結果と上限[\s\S]*?(?=\n## 2\.6 )/, '').replace(/\n### どの遷移の後でも成り立つこと（不変条件）[\s\S]*?(?=\n### なぜ表にするか)/, '')
-  if (name === 'doc-kinds') return text.replace(/\n## 節ごとの読む役[\s\S]*?(?=\n## 1\. )/, '')
-  if (name === 'req-writing') return text.replace(/\n- \*\*冗長な記述の見分け\*\*[\s\S]*?(?=\n- \*\*|\n\n## )/, '')
-  return text
+// 複製のあとで足した部分。名前の置き換えのあとの本文から、この 9 つを除けば旧と一致する。
+// 節の追加は見出しから次の見出しの前まで、文の途中と表の行の追加は足した文字列だけを、[足した部分, 旧の文字列] で 1 つずつ戻す。
+const ADDITIONS = {
+  'doc-structure': [
+    [/\n### 外の事情で変わる結果と上限[\s\S]*?(?=\n## 2\.6 )/, ''],
+    [/\n### どの遷移の後でも成り立つこと（不変条件）[\s\S]*?(?=\n### なぜ表にするか)/, ''],
+    // 固定した場合の行の例外（3 つ。req-writing に 2 つ）。
+    ['当たらない例外である。例外はほかに §4「固定した場合の行」だけがある）', '当たらない唯一の例外である）'],
+    ['| 固定した場合の行（下記） | 「C-1: 鍵が無ければ → 拒む（根拠 RS-1）」 |\n', ''],
+    [/\n### 固定した場合の行\n[\s\S]*?(?=\n### 決まっていないことは保持規則として書く\n)/, ''],
+  ],
+  'doc-kinds': [[/\n## 節ごとの読む役[\s\S]*?(?=\n## 1\. )/, '']],
+  'req-writing': [
+    [/\n- \*\*冗長な記述の見分け\*\*[\s\S]*?(?=\n- \*\*|\n\n## )/, ''],
+    ['例外は固定した場合の行だけである（`doc-structure.md` §4）。', ''],
+    ['本文に置いてよいものの一覧と、固定した場合の行の例外は', '本文に置いてよいものの一覧は'],
+  ],
 }
+const stripAdditions = (name, text) => (ADDITIONS[name] || []).reduce((out, [added, old]) => out.replace(added, old), text)
 
 test('旧 references の 14 ファイルは、複製か担当の S のどちらかに全て振られている', () => {
   const old = readdirSync(OLD_REFS).filter((f) => f.endsWith('.md')).sort()
@@ -105,7 +117,7 @@ test('front matter の検査は、欠け・形の誤り・語彙の外を 1 件�
   assert.deepEqual(parseFrontMatter('---\nuse_when: a\nreaders: [x, y]\n---\nB\n').data, { use_when: 'a', readers: ['x', 'y'] })
 })
 
-test('複製の本文は旧と同じ（名前の置き換えと、足した 4 か所を除く）', () => {
+test('複製の本文は旧と同じ（名前の置き換えと、足した 9 か所を除く）', () => {
   for (const [oldFile, { to }] of Object.entries(COPIED)) {
     const oldBody = renameOld(readFileSync(path.join(OLD_REFS, oldFile), 'utf8'))
     const raw = readFileSync(path.join(PRINCIPLES, `${to}.md`), 'utf8')

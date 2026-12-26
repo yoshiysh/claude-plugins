@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
@@ -15,7 +15,7 @@ import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playboo
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
 import {
-  MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
+  MEANS, applyRoundEnd, auditPhaseOf, blocksCurrentStage, checkHandsOf, checkNameOf, completedRows, currentRoundFor, decidePlaybook, expandTodo, findCheckRecord, firstStartSeq, handSubject, haltedHand, isProbeSubject, latestSettledHand, meansTrail, probeBundleId, probeSubject, reorderSubject, resolveTestFailureFinding, reworkSubject,
   coversGoal, reproKey, settledReviewHands, settlingRows, stageSpecsFor, versionsMatch,
 } from './stage-driver.mjs'
 import { CHANGED_REVIEW_ADVICE, STALE_AUDIT_ADVICE, buildReport } from './loom-report.mjs'
@@ -193,8 +193,10 @@ function hashLayerFiles(files) {
 const basisLayerFiles = (L, layer) => (L.layer_files && L.layer_files[layer]) || (layer === 'spec' && L.sources && L.sources.spec ? [L.sources.spec] : [])
 
 // 検査の手（2・4）の対象のファイル。手 2 は段の設計、手 4 は生成物で、record-hand が渡したものが無ければ段の層の生成物にする。
-function handTargetFiles(L, stage, hand) {
+// 設計の契約を data に持つ段（designContracts）の手 2 は、その契約だけにする（手 1 の抜けた run が、生成物を設計として通さないため）。
+function handTargetFiles(L, stateDir, stage, hand) {
   const spec = STAGE_SPECS[stage]
+  if (hand === 2 && spec && spec.designContracts) return spec.designContracts.map((f) => path.resolve(stateDir, f))
   const explicit = L.stage_artifacts && L.stage_artifacts[hand === 2 ? `${stage}:design` : `${stage}:generate`]
   if (Array.isArray(explicit) && explicit.length) return explicit
   return spec ? (spec.artifact || []).flatMap((layer) => (L.layer_files && L.layer_files[layer]) || []) : []
@@ -291,12 +293,13 @@ function hasCaseId(line, id) {
   return false
 }
 
+const fileLines = (f) => readFileSync(f, 'utf8').split('\n')
 // 1 つの場合の問題の列。各問題は種別の鍵（missing・when・then・conflict:<id>・ground:<id>）を持ち、層の帰属はこの鍵で照らす。
-export function caseProblems(c, cases, files) {
+export function caseProblems(c, cases, files, linesOf = fileLines) {
   const rows = []
   for (const f of files) {
     if (!existsSync(f)) continue
-    for (const line of readFileSync(f, 'utf8').split('\n')) if (hasCaseId(line, c.id)) rows.push({ path: f, quote: line.trim() })
+    for (const line of linesOf(f)) if (hasCaseId(line, c.id)) rows.push({ path: f, quote: line.trim() })
   }
   if (!rows.length) return [{ key: 'missing', claim: `場合 ${c.id}（${c.when} → ${c.then}）の行が無い`, path: files.find((f) => existsSync(f)) ?? files[0] ?? null, quote: '' }]
   const out = []
@@ -325,10 +328,10 @@ export function caseProblems(c, cases, files) {
 
 // case_coverage の指摘。問題の鍵ごとに層を決める: 照らす先（PRD 等の上流の層）にある問題はその層（path・quote も上流のもの）、
 // 対象の段だけの問題は段の層。上流と同じ鍵の段の問題は上流の指摘で表す（原因は上流）。段が正しくても上流の欠けは上流の指摘にする。
-export function caseCoverageFor(cases, ownFiles, ownLayer, upstream) {
+export function caseCoverageFor(cases, ownFiles, ownLayer, upstream, ownLines = fileLines) {
   const findings = []
   for (const c of cases) {
-    const own = caseProblems(c, cases, ownFiles)
+    const own = caseProblems(c, cases, ownFiles, ownLines)
     const up = []
     for (const { layer, files } of upstream) {
       if (!files.length) continue
@@ -341,17 +344,21 @@ export function caseCoverageFor(cases, ownFiles, ownLayer, upstream) {
 }
 
 // 同じ指摘は由来の段が違っても 1 つにする（PRD の欠けは、prd の対象としても spec の照らす先としても見つかる）。
-function caseCoverageFindings(L, origins) {
-  const all = origins.flatMap((at) => stageCaseFindings(L, at.stage, at.hand))
+function caseCoverageFindings(L, stateDir, origins) {
+  const all = origins.flatMap((at) => stageCaseFindings(L, stateDir, at.stage, at.hand))
   const seen = new Map(all.map(({ id, ...f }) => [canon(f), f]))
   return [...seen.values()].map((f, i) => ({ id: `F${i + 1}`, ...f }))
 }
-function stageCaseFindings(L, stage, hand) {
+function stageCaseFindings(L, stateDir, stage, hand) {
   const cases = (L.cases && L.cases.items) || []
   if (!cases.length) return []
   const ownLayer = (STAGE_SPECS[stage].artifact || [])[0] || stage
   const upstream = (STAGE_SPECS[stage].basis || []).filter((l) => l !== 'goal').map((l) => ({ layer: l, files: basisLayerFiles(L, l) }))
-  return caseCoverageFor(cases, handTargetFiles(L, stage, hand), ownLayer, upstream)
+  if (hand === 4) return caseCoverageFor(cases, handTargetFiles(L, stateDir, stage, hand), ownLayer, upstream)
+  // 手 2 は今の決定の value だけを行に分けて読む（JSON の文面では " が \" になり、triage.json には過去の決定の同じ id が写っている）。
+  const decisions = listOf(readContract(stateDir, KIND.TRIAGE_DECISIONS)?.decisions)
+  const file = handTargetFiles(L, stateDir, stage, hand).filter((f) => path.basename(f) === 'decisions.json')
+  return caseCoverageFor(cases, file, ownLayer, upstream, () => decisions.flatMap((d) => d.value.split('\n')))
 }
 
 // ---------------- 分析の設計と既存の分析の照合（analysis_design・analysis_evidence。#417） ----------------
@@ -529,7 +536,7 @@ function testDesignVersion(stateDir) {
 }
 
 function analysisFindings(L, snap, { stage, hand }, frozen = null) {
-  const file = handTargetFiles(L, stage, hand).find((f) => f.endsWith('.json')) || null
+  const file = handTargetFiles(L, snap.stateDir, stage, hand).find((f) => f.endsWith('.json')) || null
   if (hand === 2) return { findings: analysisDesignFor({ repo: L.repo, file }), notes: [], version: sha16(canon(hashLayerFiles(file ? [file] : []))) }
   const verifyStatus = frozen || snap.verifyStatus
   return analysisEvidenceFor({ stateDir: snap.stateDir, file, goal: snap.goal, verifyStatus, baseline: !L.review })
@@ -652,12 +659,12 @@ export function designTraceFor({ required, traceFiles, stateDir, contract = 'DES
   return done()
 }
 
-const traceFilesOf = (L, origins) => origins.flatMap((at) => handTargetFiles(L, at.stage, at.hand)).filter((f) => f.endsWith('.json'))
+const traceFilesOf = (L, stateDir, origins) => origins.flatMap((at) => handTargetFiles(L, stateDir, at.stage, at.hand)).filter((f) => f.endsWith('.json'))
 // 照らす契約と層は、検査の由来の手の trace が決める（由来は常に 1 つ）。
 function designTraceFindings(L, stateDir, origins) {
   const required = traceRequiredIds(basisLayerFiles(L, 'spec'))
   const [at] = origins
-  return designTraceFor({ required, traceFiles: traceFilesOf(L, origins), stateDir, ...STAGE_SPECS[at.stage].checks[`hand${at.hand}`].trace })
+  return designTraceFor({ required, traceFiles: traceFilesOf(L, stateDir, origins), stateDir, ...STAGE_SPECS[at.stage].checks[`hand${at.hand}`].trace })
 }
 
 // goal の本文（JSON の文字列値の復元）を指す名前。audit はこの値とだけ比べ、層や段の literal を持たない（INV-3(c)）。
@@ -686,7 +693,7 @@ function stageHandOf(L, snap, d) {
   const own = STAGE_LAYERS[d.stage] || []
   const targetOfLayer = (layer) => {
     if (layer === 'goal') return [GOAL_TEXT_REL]
-    if (own.includes(layer)) return uniq(handTargetFiles(L, d.stage, d.hand))
+    if (own.includes(layer)) return uniq(handTargetFiles(L, snap.stateDir, d.stage, d.hand))
     return (L.layer_files && L.layer_files[layer]) || []
   }
   const basis = basisFilesOf(L, snap, d)
@@ -754,13 +761,13 @@ function contextFilesOf(L, snap, { stage, hand }) {
   if (!listOf(spec.lenses).length) return []
   const files = hand === 4 ? [...listOf(L.stage_artifacts && L.stage_artifacts[`${stage}:design`]), ...latestBefore(snap, stage)] : []
   if (spec.machine.includes('design_trace')) {
-    for (const f of traceFilesOf(L, originsOf(L, stage, hand, 'design_trace'))) {
+    for (const f of traceFilesOf(L, snap.stateDir, originsOf(L, stage, hand, 'design_trace'))) {
       const j = readJson(f)
       if (!j || j.schema !== TRACE_SCHEMA) continue
       for (const row of listOf(j.rows)) if (row && isNonBlank(row.evidence)) files.push(...evidenceFiles(path.resolve(path.dirname(f), row.evidence)))
     }
   }
-  const own = L.review ? Object.values(reviewFilesOf(L, snap, { stage, hand })).flat() : handTargetFiles(L, stage, hand)
+  const own = L.review ? Object.values(reviewFilesOf(L, snap, { stage, hand })).flat() : handTargetFiles(L, snap.stateDir, stage, hand)
   const real = (f) => (existsSync(f) ? realpathSync(f) : path.resolve(f))
   const seen = new Set(own.map(real))
   return files.filter((f) => isFile(f) && !seen.has(real(f)) && seen.add(real(f))).sort()
@@ -983,7 +990,7 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
 
   let target = null
   if (hand === 2 || hand === 4) {
-    const files = handTargetFiles(L, stage, hand)
+    const files = handTargetFiles(L, snap.stateDir, stage, hand)
     if (files.length) target = sha16(canon(hashLayerFiles(files)))
   }
   const llm = (hand === 2 || hand === 4) && checkNameOf(subkind) === 'llm'
@@ -1292,6 +1299,8 @@ function staleAuditStop(L, snap, todo, runRows, findings = []) {
       }
       seen++
       const v = computeVersions(L, now, { stage, hand, subkind, check, historical: true })
+      // 設計の契約の置き場は段ごとに分かれず、次の段が正当に上書きする。
+      if (hand === 2 && specs[stage].designContracts) v.target = s.versions && s.versions.target
       if (!versionsMatch(s.versions, v)) {
         const what = ['basis', 'target', 'check'].filter((k) => !s.versions || s.versions[k] !== v[k])
         stale(at, `の手 ${hand} ${subkind} は合格の後に ${what.join('・')} の版が変わった`)
@@ -1347,10 +1356,31 @@ function loadLedger(H) {
 // probe の手（段の中の打ち切りと並べ直しの打ち切り）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
 // （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
 const peerOf = (u) => (isProbeSubject(u.subject) ? 'probe' : null)
-const childOf = (L, snap, stageSpecs) => ({ start, rows }) => {
+const childOf = (L, snap, stageSpecs) => ({ hand, start, rows }) => {
+  if (STAGE_SPECS[start.stage]?.designContracts && start.refs.includes('hand:1')) return docDesignOf(snap.stateDir, start.stage, hand, rows).used
   const [, entry, check] = /^e(\d+):hand4:machine:(full)#/.exec(start.subject) || []
   if (check && fullRecordProblem(L, snap, { stage: start.stage, entry: Number(entry), round: start.round, check })) return []
   return settlingRows({ start, rows, snap, stageSpecs })
+}
+// 設計の契約を data に持つ段（prd・spec）の手 1 を確定できるか。record-hand と next の自動確定が同じこの条件を使う。
+// 台帳は 2 回目の complete の行を再送として捨てるので、行の順では決めず、この手の間の complete の行と今の status で決める。
+// used は確定に使う子の行（確定できなければ空）、problem は確定できない理由。
+function docDesignOf(stateDir, stage, open, rows) {
+  const { skills } = STAGE_SPECS[stage].designer
+  const no = (problem) => ({ used: [], problem })
+  const used = completedRows({ open, rows, skills })
+  if (!used.length) return no(`この手の間に ${skills.join('・')} の全てが complete になっていない`)
+  const kinds = { triage: KIND.TRIAGE_STATUS, flow: KIND.FLOW_STATUS, settle: KIND.SETTLE_STATUS }
+  const status = Object.fromEntries(skills.map((k) => [k, readContract(stateDir, kinds[k])]))
+  const running = skills.filter((k) => status[k]?.stopped?.stop !== 'complete')
+  if (running.length) return no(`${running.join('・')} の今の status が complete でない`)
+  if (isPrdPlan(readContract(stateDir, KIND.TRIAGE)?.plan) !== (stage === 'prd')) return no(`triage の plan が段 ${stage} のものでない`)
+  const decisions = decisionsDigest(listOf(readContract(stateDir, KIND.TRIAGE_DECISIONS)?.decisions))
+  const old = skills.filter((k) => k !== 'triage' && status[k].decisions_digest !== decisions)
+  if (old.length) return no(`${old.join('・')} が今の決定（out/triage/decisions.json）を読んでいない`)
+  const resolutions = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)?.resolutions_digest ?? null
+  if (status.flow && status.flow.resolutions_digest !== resolutions) return no('settle の後の flow の再計数（flow begin）が無い')
+  return { used, problem: null }
 }
 // goal を呼ぶ手の同一性: 同じ前半の手が開いていればその subject、無ければ確定した subject の種類の数 + 1 の番号。
 function goalSubject(H) {
@@ -1579,6 +1609,16 @@ function cmdRecordHand(o) {
     const runRows = run ? run.rows : []
     const round = o.round !== undefined ? Number(o.round) : currentRoundFor(runRows, stage, entry)
 
+    if (hand <= 2 && STAGE_SPECS[stage]?.designContracts) {
+      if (o['target-files'] !== undefined) throw new LedgerError(`段 ${stage} の手 ${hand} は --target-files を受けない（手 2 の対象は手 1 の契約に決まっている）`)
+      if (hand === 1) {
+        const openHands = openHandsOf(runRows)
+        const subject = handSubject(runRows, openHands, { stage, entry, round, hand, subkind })
+        const open = openHands.find((h) => h.stage === stage && h.round === round && h.subject === subject)
+        const problem = open ? docDesignOf(stateDir, stage, open, runRows).problem : 'next が返した手 1 が開いていない'
+        if (problem) throw new LedgerError(`段 ${stage} の手 1 を確定できない: ${problem}（references/create.md の「手 1」の順に流し直す）`)
+      }
+    }
     const extraLayerFiles = parseLayerFiles(o['layer-files'])
     assertAnalysisLayerFiles(stateDir, L.playbook, extraLayerFiles && extraLayerFiles.analysis)
     if (extraLayerFiles) L.layer_files = { ...(L.layer_files || {}), ...extraLayerFiles }
@@ -1594,7 +1634,7 @@ function cmdRecordHand(o) {
     // 控える段の手 3: 生成の担当が書き終えた版（DRAFT_STATUS の tree_digest）をこの入り・周に結ぶ。結べなければ手を受けない（I6）。
     if (hand === 3 && sealSpecOf(stage)) {
       const st = readContract(stateDir, KIND.DRAFT_STATUS)
-      const problem = generatedProblem(L, stage, st)
+      const problem = generatedProblem(L, stateDir, stage, st)
       if (problem) throw new LedgerError(`段 ${stage} の手 3 を確定できない: ${problem}`)
       L.generated = { ...(L.generated || {}), [stage]: { entry, round, tree_digest: st.tree_digest, work: st.work } }
     }
@@ -1648,7 +1688,7 @@ function cmdRecordHand(o) {
       } else if (coverage) {
         rawFindings = goalCoverageFindings(now, coverage)
       } else if (computed) {
-        rawFindings = caseCoverageFindings(V, origins)
+        rawFindings = caseCoverageFindings(V, stateDir, origins)
         caseCount = rawFindings.length
         // --cases の無い run では場合を照らしていない。指摘 0 件を場合の検査済みとして扱わず、報告に未検査と開示する。
         if (!(L.cases && L.cases.items && L.cases.items.length)) {
@@ -1694,10 +1734,10 @@ const squash = (t) => String(t ?? '').replace(/\s+/g, ' ').trim()
 const lineCount = (f) => { try { return Math.max(1, readFileSync(f, 'utf8').split('\n').length) } catch { return 1 } }
 
 // probe の手の照らす先（段の照らす先の層のファイル）と対象（段の設計・生成物のファイル）。
-function probeFiles(L, stage) {
+function probeFiles(L, stateDir, stage) {
   const spec = STAGE_SPECS[stage] || {}
   const basis = uniq((spec.basis || []).filter((l) => l !== 'goal').flatMap((l) => basisLayerFiles(L, l))).filter((f) => existsSync(f))
-  const target = uniq([...handTargetFiles(L, stage, 2), ...handTargetFiles(L, stage, 4)]).filter((f) => existsSync(f) && !basis.includes(f))
+  const target = uniq([...handTargetFiles(L, stateDir, stage, 2), ...handTargetFiles(L, stateDir, stage, 4)]).filter((f) => existsSync(f) && !basis.includes(f))
   return { basis, target }
 }
 
@@ -1707,8 +1747,8 @@ const trialFailure = (d) => (d.cut === 'reorder_limit'
   : `段 ${d.stage} の手段 ${d.trial.means} は周 ${d.trial.rounds.join('・')} で失敗した`)
 
 // 問いの束（PROBE_QUERY_SCHEMA）。意図は 1 つで、閉集合 refuted・held、確認は別モデルが全て行う（verify.mode = all）。
-function probeQueryOf(L, d, bundle) {
-  const { basis, target } = probeFiles(L, d.stage)
+function probeQueryOf(L, stateDir, d, bundle) {
+  const { basis, target } = probeFiles(L, stateDir, d.stage)
   const readable = [...basis, ...target].map((file, i) => ({ id: `U${i + 1}`, file, start: 1, end: lineCount(file) }))
   const facts = d.trial.counterexamples.map((c, i) => ({
     id: `X${i + 1}`,
@@ -1820,7 +1860,7 @@ function probePhase(snap, issued, query, stateDir) {
 function issueProbe(H, L, snap, stateDir, d, runRows, startSeq, runId) {
   const bundle = probeBundleOf(L, snap, runRows, runId, { stage: d.stage, entry: d.entry, round: d.round, startSeq })
   const queryRel = `probe-query-${bundle}.json`
-  const query = probeQueryOf(L, d, bundle)
+  const query = probeQueryOf(L, stateDir, d, bundle)
   H.writeOwn(queryRel, JSON.stringify(query, null, 1))
   const queryFile = H.ownPath(queryRel)
   if (!L.probe_issued) L.probe_issued = {}
@@ -2159,7 +2199,7 @@ function nextHand(H, L, snap, stateDir, b) {
       ...(d.check === 'full' ? { verify: { checks: L.checks, test: L.test, measure: measureFile(H, L) } } : {}),
       ...(d.check === 'goal_coverage' ? goalCoverageHand(H, L, now) : {}),
       ...(d.means ? { means: d.means } : {}),
-      // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。
+      // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。prd・spec には固定した場合も渡す。
       ...(d.hand === 1 ? { inputs: hand1Inputs(L, d.stage) } : {}),
       // probe の手: 打ち切った試行、起動する probe の問いと手順（docs/design/loom-playbook.md「手段を変える」）。
       ...(d.hand === 'probe' ? {
@@ -2189,6 +2229,7 @@ function hand1Inputs(L, stage) {
   return {
     analysis: stage === 'analyze' ? [] : fileRefs(lf.analysis),
     update_targets: fileRefs((STAGE_LAYERS[stage] || []).flatMap((layer) => lf[layer] || [])),
+    ...(STAGE_SPECS[stage].designContracts && L.cases ? { cases: L.cases.items.map(({ id, when, then, grounds }) => ({ id, when, then, grounds })) } : {}),
   }
 }
 
@@ -2202,14 +2243,14 @@ const isInside = (dir, f) => {
 }
 // 生成の担当の status が段 stage の書き終わりとして使えない理由（使えれば null）。読むのは ledger の契約だけ（兄弟を import しない）。
 // 段の印: status に stage があれば今の段と照らす。stage を持たない status（init に --stage を渡さない run）は、手 4 の対象が status の work の docs/ の下にあることだけで段を確かめる。
-function generatedProblem(L, stage, st) {
+function generatedProblem(L, stateDir, stage, st) {
   const gen = sealSpecOf(stage)
   if (!st) return `${gen.skill} の status が無い（${gen.skill} が書き終えていない）`
   if (st.phase !== 'audit') return `${gen.skill} が書き終えて監査の段にいない（phase: ${st.phase}）`
   if (typeof st.tree_digest !== 'string' || !st.tree_digest) return `${gen.skill} の書き終わりの版（tree_digest）が無い`
   if (typeof st.work !== 'string' || !st.work) return `${gen.skill} の文書の置き場（work）が無い`
   if (st.stage != null && st.stage !== stage) return `${gen.skill} の status は段 ${st.stage} のもの（今の段は ${stage}）`
-  const targets = handTargetFiles(L, stage, 4)
+  const targets = handTargetFiles(L, stateDir, stage, 4)
   if (!targets.length) return `段 ${stage} の手 4 の対象のファイルが無い`
   const docs = path.join(st.work, 'docs')
   const outside = targets.filter((f) => !isInside(docs, f))
@@ -2226,7 +2267,7 @@ function sealStage(H, L, snap, stateDir, todo, d) {
   if (!gen) return null
   const bound = L.generated && L.generated[d.stage]
   const st = readContract(stateDir, KIND.DRAFT_STATUS)
-  let problem = generatedProblem(L, d.stage, st)
+  let problem = generatedProblem(L, stateDir, d.stage, st)
   if (!problem && (!bound || bound.entry !== d.entry || bound.round !== d.round)) problem = `手 3 でこの入り ${d.entry}・周 ${d.round} の書き終わりの版を結んでいない`
   if (!problem && (st.tree_digest !== bound.tree_digest || st.work !== bound.work)) {
     problem = `${gen.skill} の status が手 3 で結んだ版（${bound.tree_digest}・${bound.work}）から変わった（${st.tree_digest}・${st.work}）。監査した版でない`

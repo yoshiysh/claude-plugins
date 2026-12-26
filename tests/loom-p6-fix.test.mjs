@@ -11,6 +11,7 @@ import { LOOM_CHECKS, findingsFile, readFindings, readTodo } from '../plugins/lo
 import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { settlingRows } from '../plugins/loom/skills/loom/scripts/stage-driver.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import { beforeDocDesign } from './helpers/doc-design.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 
@@ -89,6 +90,7 @@ function settle(s, h) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: [], ...goalRows(s.state, h) }
     putJson(path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage), findingsFile(doc), doc)
   }
+  beforeDocDesign(s.state, h)
   const rec = run(recordArgs(s, h))
   assert.equal(rec.code, 0, JSON.stringify(rec))
   return rec.output

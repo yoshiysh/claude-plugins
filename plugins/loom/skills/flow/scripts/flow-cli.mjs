@@ -6,7 +6,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, decisionsDigest, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import { canonicalJson, checkFlow, invariantsOf, lintScope, reflectFindings, reflectionOf, rewrittenIds, routeOf, sha256, stopOf, usableOf } from './flow-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -108,7 +108,7 @@ function cmdInit(o) {
     const prev = readContract(need(o, 'state'), KIND.SETTLE_STATUS)
     H.writeOwn(STALE, JSON.stringify({ run: prev ? prev.run : null }))
     for (const f of [FINDINGS, DRAFT, LINT, RESULT, WAVE]) if (H.ownExists(f)) H.removeOwn(f)
-    H.writeContract(FILES.status, { ...statusBase(), decisions_digest: sha256(canonicalJson(up.decisions)) })
+    H.writeContract(FILES.status, { ...statusBase(), decisions_digest: decisionsDigest(up.decisions) })
     return { ok: true, decisions: up.decisions.length }
   })
 }
