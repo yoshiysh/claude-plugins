@@ -40,8 +40,8 @@ const EXPECTED = {
     'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests',
     // 実装の設計とテストの設計に共通の、効く先の id と、単位とファイルの割り当ての規則。
     'coverIds', 'unitFileProblems',
-    // 仕様の ID の形と宣言行（design と test の設計の照合が共有する）、印の付いた宣言行（loom と draft が共有する）と、PRD の段の plan の判定（settle と draft が共有する）。
-    'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW',
+    // 仕様の ID の形と宣言行（design と test の設計の照合が共有する）、印の付いた宣言行（loom と draft が共有する）と、PRD の段の plan の判定（settle と draft と loom が共有する）、決定の版（flow と settle と loom が共有する）。
+    'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest',
     // 設計の依存と分離の照合（#261。design・implement と、生成するテストが共有する）。
     'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf',
     // repo のテストを子プロセスで流す口（implement と verify が共有する）。

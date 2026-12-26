@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
+  KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, decisionsDigest, findingsFile, goalSourceChanges, hashFiles, isPrdPlan,
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
 import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
@@ -1375,8 +1375,7 @@ function docDesignOf(stateDir, stage, open, rows) {
   const running = skills.filter((k) => status[k]?.stopped?.stop !== 'complete')
   if (running.length) return no(`${running.join('・')} の今の status が complete でない`)
   if (isPrdPlan(readContract(stateDir, KIND.TRIAGE)?.plan) !== (stage === 'prd')) return no(`triage の plan が段 ${stage} のものでない`)
-  // settle・flow の decisions_digest と同じ式。
-  const decisions = createHash('sha256').update(canon(listOf(readContract(stateDir, KIND.TRIAGE_DECISIONS)?.decisions))).digest('hex')
+  const decisions = decisionsDigest(listOf(readContract(stateDir, KIND.TRIAGE_DECISIONS)?.decisions))
   const old = skills.filter((k) => k !== 'triage' && status[k].decisions_digest !== decisions)
   if (old.length) return no(`${old.join('・')} が今の決定（out/triage/decisions.json）を読んでいない`)
   const resolutions = readContract(stateDir, KIND.SETTLE_RESOLUTIONS)?.resolutions_digest ?? null

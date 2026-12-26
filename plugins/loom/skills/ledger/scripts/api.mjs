@@ -1,5 +1,6 @@
 // ledger の公開 API（references/api.md「公開 API」）。兄弟のスキルが import してよいのはこの file だけで、名前つきの静的な import で読む。
 // export は SURFACE の 4 つの類（bind・read・kinds・pure）のどれか 1 つに入る。
+import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { makeWorkspace } from './workspace.mjs'
@@ -632,6 +633,8 @@ export const isPrdPlan = (plan) => {
   return docs.length > 0 && docs.every((d) => d && typeof d.key === 'string' && d.key.startsWith('requirements/'))
 }
 export const NO_FLOW = Object.freeze({ elements: Object.freeze([]), open: Object.freeze([]) })
+// 決定の版（FLOW_STATUS・SETTLE_STATUS の decisions_digest）。
+export const decisionsDigest = (decisions) => createHash('sha256').update(canon(decisions)).digest('hex')
 // 実装の設計とテストの設計に共通の、単位とファイルの割り当ての規則（references/api.md「pure」）。引数だけを読み、壊れた形でも投げない。
 // invariants・repros は pins・repros を求める基準の id。id の壊れた単位は、id だけを拒んで中身を見ない。
 const DESIGN_UNIT_ID = /^U[1-9]\d*$/
@@ -891,7 +894,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'decisionsDigest', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'resolveCoreBin',

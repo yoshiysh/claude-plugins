@@ -33,7 +33,7 @@
 | `open_findings` | 前の周か、後の段から戻された指摘 |
 | `inputs.analysis` | `fix` の既存の分析（path と指紋） |
 
-`inputs.update_targets` の既存の文書は、triage の `init` に `--existing <文書のキー>=<path>` で渡す。
+`inputs.update_targets` の既存の文書は、triage の `init` に `--existing <文書のキー>=<path>` で渡す。ただし、この run が書かない固定の要求文書は、ここに載っても `--existing` に入れず `--fixed` で渡す（`--existing` の文書は writer の単位に入れることが必須になり、両方に渡すと `init` が拒む）。
 
 | スキル | コマンド |
 |---|---|
@@ -64,6 +64,7 @@ settle の `needs_input` は、playbook の run では利用者へ返さない�
 - `prd`・`spec` の合格の後に設計の契約が変わっても、run は気づかない（契約の置き場は段で分かれず、`spec` の段が `prd` の契約を置き換えるため）。`spec` の段から `prd` の手段を打ち切ったときの probe も、`prd` の設計として `spec` の契約を読む。合格した文書の変化は手 4 の照合が見る。
 - 同じ手 1 の中で triage だけを流し直し、決定が同じまま未決（`open`）か plan だけが変わったときは、古い flow・settle のまま手 1 が確定する。triage を流し直したら、後のスキルも流し直す。
 - intake に入力が届いたかは確かめない。`--cases` の run で場合が届かなければ、手 2 が欠けとして返す。
+- 場合の行に、曖昧語（「など」「等」）・どの文書にも無い項目の形の ID（`PR-…`・`SP-…`）・開いている TBD の ID があると、draft の機械の検査が指摘する。指摘どおりに言い換えると、手 4 の `case_coverage` が欠けとして返す。回り続けはしない。逐語の行に戻せば draft の指摘が残っても段は合格し、毎周言い換えれば 8 周で `failed`（`means_exhausted`）で止まる（固定の応答で確認）。条件・結果の語は、`--cases` を書くときに `when`・`then` へ依頼文のその語を含まないひと続きの部分を選べば避けられる（語を抜いてつなげた文は `init` が拒む）。
 - 内部スキルの CLI は router の「## 呼ぶ」の辺に無く、`body` の allow rule にも当たらない。許可の規則で絞っている環境では、それぞれの CLI の実行に確認が要る。
 - settle の周の余りが無い止まり（手 1 の 2 つ目の項）は、playbook の run でも利用者の判断を待つ（周の上限を自律判断で上げない）。
 - draft の `no_progress`・`undeclared` は create の経路では働かない（[draft の手順 5](../../draft/SKILL.md#手順)）。

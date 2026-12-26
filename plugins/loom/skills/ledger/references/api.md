@@ -150,6 +150,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `markedSpecIdsOf(files, read?) → [{ id, kind, path, line, quote }]` | 印の付いた ID（同じ ID は印の付いた最初の行）。コードフェンスは解析せず、中の宣言行も数える。loom の design_trace と draft の `formal-model` が使う |
 | `specIdsOf(files, read?) → [{ id, path, line, quote }]` | 仕様のファイルから、ID の宣言行を順に読む（同じ ID は最初の 1 つ）。宣言は、見出し・箇条書きの記号の直後の ID か、印（`[状態遷移]` 等）が続く行頭の ID（形は `SPEC_ID`）。本文の行頭の参照・表・コードフェンスの中は読まない。design と test の設計の照合が使う |
 | `isPrdPlan(plan) → boolean`・`NO_FLOW` | TRIAGE の plan が PRD の段のもの（`docs` が 1 つ以上あり、全て `requirements/`）か。真なら settle と draft は `FLOW`・`FLOW_STATUS` を読まず、要素の無い `NO_FLOW` を使う。仕様の段の plan がこの形にならないことは triage の `stageProblems` が縛る |
+| `decisionsDigest(decisions) → string` | `TRIAGE_DECISIONS` の `decisions` の版。flow と settle が status の `decisions_digest` に書き、settle と loom が今の決定と照らす |
 | `boundaryRulesOf(design) → { files, unchecked }` | 設計の契約の `units`・`boundaries` から、JS/TS のファイルごとの規則 `files`（path → `{ allow, pure }`。`allow` は import してよい単位のファイル）と、照らせない言語の path `unchecked` を導く。`code` の単位だけを読む |
 | `boundaryProblems(files, readText, { only?, except? }) → string[]` | `files` の規則に反する import と、無いファイルを、違反した相手の path か module の名前とともに返す。`readText(path)` は本文か null。`only` は照らす path、`except`（`[{ from, to }]`）は違反に数えない辺 |
 | `mergeBoundaryRules(prevText, rules, exists) → { files, unchecked }` | 前に作ったテストの本文から、今の設計に無く `exists(path)` が真のファイルの規則を引き継ぐ。`prevText` が null なら `rules` のまま。生成の印が無いか規則を読めなければ `LedgerError` |

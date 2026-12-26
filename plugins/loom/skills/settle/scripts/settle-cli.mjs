@@ -8,7 +8,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, NO_FLOW, isPrdPlan, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, NO_FLOW, decisionsDigest, isPrdPlan, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
   ANSWER_BY, CAUSES, DEFAULT_LIMIT, answerProblems, applyAnswer, applyRulings, afterRound, canResume, resolutionAdvice, buildQuery, canonicalJson, coverKeys, digestOf, evidenceProblem, formOf, holdAllowed, itemBody, itemKey, listProblems,
   newItem, openTopics, ordersOf, renderSnapshot, sha256, supersededIds, syncItems, fail as failItem,
@@ -106,7 +106,7 @@ function cmdInit(o) {
     for (const q of listContracts(state, KIND.SETTLE_QUERY)) H.removeContract(q.file)
     for (const f of [RESULT, ADVICE, ANSWERS]) if (H.ownExists(f)) H.removeOwn(f)
     const items = syncItems([], { decisions: up.decisions, flow: up.flow })
-    H.writeContract(FILES.status, { ...statusBase(limit), run: randomBytes(4).toString('hex'), items, decisions_digest: sha256(canonicalJson(up.decisions)) })
+    H.writeContract(FILES.status, { ...statusBase(limit), run: randomBytes(4).toString('hex'), items, decisions_digest: decisionsDigest(up.decisions) })
     return { ok: true, items: items.length, limit }
   })
 }
@@ -210,7 +210,7 @@ function ingestList(o, H, st, submitted) {
   // 推奨は契約に書いた行（cycle の印を付けたあと）の digest に結ぶ。
   const stored = Object.fromEntries(Object.entries(advised).map(([id, adv]) => [id, { digest: digestOf(merged.find((x) => x.id === id)), advice: adv }]))
   if (Object.keys(stored).length) H.writeOwn(ADVICE, JSON.stringify({ ...readOwnJson(H, ADVICE, {}), ...stored }))
-  const base = { ...st, items, resolutions_digest: sha256(canonicalJson(merged)), decisions_digest: sha256(canonicalJson(w.up.decisions)) }
+  const base = { ...st, items, resolutions_digest: sha256(canonicalJson(merged)), decisions_digest: decisionsDigest(w.up.decisions) }
   if (bundleItems.length === 0) {
     // 検証に出す物が無い（静的な落ちだけ、または全て検証済み）: 取り込みの終わりと同じ遷移に進める。
     return settle(H, base, items, merged, failedNow, null)
@@ -253,7 +253,7 @@ function cmdAbsorb(o) {
     const resolutions = resolutionsOf(o)
     // 束を作ったあとに台帳や入力が変わっていたら、取り込まない（照合の連鎖）。
     if (sha256(canonicalJson(resolutions)) !== st.bundle.resolutions_digest) throw failErr('問いの束を作ったあとに SETTLE_RESOLUTIONS が変わった（取り込まない。ingest からやり直す）')
-    if (sha256(canonicalJson(up.decisions)) !== st.bundle.decisions_digest) throw failErr('問いの束を作ったあとに triage の決定が変わった（取り込まない。init からやり直す）')
+    if (decisionsDigest(up.decisions) !== st.bundle.decisions_digest) throw failErr('問いの束を作ったあとに triage の決定が変わった（取り込まない。init からやり直す）')
     const file = `answer-${st.bundle.id}.json`
     const answer = readContract(state, KIND.PROBE_ANSWER, { file })
     if (!answer && o.missing !== 'true') throw failErr(`probe の答えが無い（${file}）。probe を流すか、答え無しの不合格として数えるなら --missing true`)
