@@ -30,6 +30,7 @@ jobs:
           all=(bp-prd method-z3 loom-numeric loom-order loom-experiment loom-retro loom-audit-principles prd-spec-ledger fm-tool-dispatch)
           # どの検査も使うもの。起動口・image を用意する crate・image の材料が漏れると、それを変えても検査が黙って飛ぶ
           common=(.github/workflows/verification.yml Makefile tests/formal/in-image.sh plugins/loom/crates/formal-method-core/
+            plugins/loom/skills/fm-run/references/core.schema.json
             plugins/loom/containers/tools.json plugins/loom/containers/entry.sh)
           tlc=plugins/loom/containers/tlc/
           changed="$RUNNER_TEMP/changed-files"

@@ -1,9 +1,11 @@
 # Enumerate the end-states of one check and decide whether the check verdict (L148-152, L157, L138) is unique.
 # Run: python3 -I endstates.py  (writes enum_table.txt)
-import itertools, os, subprocess
+import itertools, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-Z3 = [os.path.join(HERE, "..", "in-image.sh"), "z3", "/opt/z3/z3"]
+sys.path.insert(0, HERE)
+from gen import Z3, check_z3
+
 D = os.path.join(HERE, "out", "enum")
 RET = ["Ok", "Cex", "Undec", "Err", "Crash", "Unread", "NotStarted", "NoReturn"]  # what the tool returned
 STOP = ["Time", "Abort", "NoStop"]                                                # how formal-method stopped it
@@ -64,7 +66,7 @@ def z(text, fn):
 
 
 def main():
-    subprocess.run(Z3 + ["-version"], stdout=subprocess.DEVNULL, cwd=HERE, check=True)  # 起動できなければここで止める
+    check_z3()
     os.makedirs(D, exist_ok=True)
     rows = []
     for ret, stop, tl in itertools.product(RET, STOP, TL):
