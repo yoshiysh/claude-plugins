@@ -11,7 +11,7 @@
 ## 実行
 
 ```bash
-python3 -I tests/formal/formal-method-skill/z3_streams.py
 make core-bin
+python3 -I tests/formal/formal-method-skill/z3_streams.py
 node --test tests/formal/formal-method-skill/verdict-oracle.test.mjs
 ```

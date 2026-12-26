@@ -53,7 +53,7 @@ TLC で手動のモデル検査を行う場合（TLC はコンテナの中で動
 
 ```bash
 make core-bin
-spec="$PWD/tests/formal/prd-spec"
+spec="$(pwd -P)/tests/formal/prd-spec"   # コンテナに見えるのは、symlink を解いた path だけ
 cd "$(mktemp -d)"   # TLC はここへ状態を書く。リポジトリは読むだけ
 "$spec/../in-image.sh" tlc /opt/java/bin/java -cp /opt/tla/tla2tools.jar tlc2.TLC -deadlock -metadir states -config "$spec/PrdSpec.cfg" "$spec/PrdSpec.tla"
 ```

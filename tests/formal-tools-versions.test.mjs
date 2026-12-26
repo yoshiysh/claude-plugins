@@ -49,7 +49,8 @@ test('形式モデルの検査と CI は、ローカルの検証器を指さな�
   for (const rel of [...files, '.github/workflows/verification.yml', '.github/workflows/isabelle.yml']) {
     assert.equal(local.exec(text(rel))?.[0], undefined, rel);
   }
-  // TLC を起動する行は image の java と jar を使う。tlc_cases.sh だけは、テストが偽の java を渡せるように受け取る
+  // TLC を起動する行は image の java と jar を使う。tlc_cases.sh だけは、テストが偽の java を渡せるように check.sh から受け取る
+  assert.match(text('tests/formal/bp-prd/check.sh'), /in-image\.sh" tlc JAVA=\/opt\/java\/bin\/java TLA2TOOLS=\/opt\/tla\/tla2tools\.jar /);
   const launches = files.filter((rel) => rel.endsWith('.sh') && !rel.endsWith('bp-prd/tlc_cases.sh'))
     .flatMap((rel) => text(rel).split('\n').filter((line) => line.includes('tlc2.TLC')).map((line) => [rel, line]));
   assert.ok(launches.length > 10, String(launches.length));

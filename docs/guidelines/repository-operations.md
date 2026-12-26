@@ -100,8 +100,10 @@ Codex Desktop の Worktree を使う場合は、ローカル環境のセット�
 `tests/formal/` の検査は、下の検証器と同じ image の中で TLC と z3 を動かす。ローカルに要るのは、コンテナの実行環境（Docker か Apple の `container`）と Rust の toolchain で、z3 の検査は `python3` も使う。image が無ければ最初の検査が作る。
 
 - 起動口は `tests/formal/in-image.sh` の 1 つ。リポジトリは読むだけで見せ、コンテナのメモリの上限は `FORMAL_MEMORY` で変える。
-- 各検査は `make formal-<名前>` で流し、正常・証人・変異のどれかが合わなければ落ちる。`make check` が流すのは `Makefile` の `FORMAL_CHECKS`、CI が流すのはそれに `bp-prd` と `method-z3` を足したもの。`tests/formal/<名前>/check.sh` を直接流してもよい（`formal-method-core` が無ければ `make core-bin` で作る）。
+- `Makefile` の `FORMAL_CHECKS`・`bp-prd`・`loom-unresolved` は、`make formal-<名前>` か `tests/formal/<名前>/check.sh` で流す。正常・証人・変異のどれかが合わなければ落ちる。要求と z3 の出力の検査は `make formal-method-z3` で流す。
+- `make check` が流すのは `FORMAL_CHECKS`、CI が流すのはそれに `bp-prd` と `method-z3` を足したもの。
 - `loom-unresolved`・`prd-spec-split`・`develop`・`formal-method-spec` と、`prd-spec` の TLC の検査は、`make check` にも CI にも載せない。流し方は各ディレクトリにある。
+- `make` を使わずに script を直接流すときは、先に `make core-bin` で `formal-method-core` を作る。
 - CI の検査の一覧が `Makefile` と合うことと、検査の script が image の java と jar で TLC を起動することは、`tests/formal-tools-versions.test.mjs` が照らす。
 
 ### 検証器のコンテナ

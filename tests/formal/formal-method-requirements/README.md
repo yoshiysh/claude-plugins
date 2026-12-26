@@ -7,6 +7,7 @@
 z3 はコンテナの中で、問い 1 つごとに起動する（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。CI と同じ入口は `make formal-method-z3`。
 
 ```bash
+make core-bin
 python3 -I tests/formal/formal-method-requirements/check.py
 ```
 
