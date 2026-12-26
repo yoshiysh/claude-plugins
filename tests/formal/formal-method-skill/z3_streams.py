@@ -2,22 +2,19 @@
 # a wrong form after (check-sat), and memory exhaustion:
 # which stream carries what, and the exit code. Compares with the Z3 adapter contract
 # (args_for / decode_end) in plugins/loom/crates/formal-method-core/src/adapter_z3.rs.
-# Usage: Z3=/absolute/path/to/z3 python3 -I tests/formal/formal-method-skill/z3_streams.py
+# z3 runs in its container image (../in-image.sh), which passes the streams and the exit code through.
+# Usage: python3 -I tests/formal/formal-method-skill/z3_streams.py
 # Prints one JSON line per case and a summary line; exit 1 if a case differs from the contract table.
 # The adapter itself uses only -in, -T and -model (-model only for property and composition checks).
 # -memory is used here only to make memory exhaustion reproducible; set-option appears only in measurement queries
 # (agent .smt2 files may not contain it).
-import hashlib
 import json
 import os
-import platform
 import subprocess
 import sys
 
-Z3 = os.environ.get("Z3")
-if not Z3 or not os.path.isabs(Z3):
-    print(json.dumps({"error": "Set Z3 to the absolute path of the z3 executable"}))
-    sys.exit(1)
+HERE = os.path.dirname(os.path.abspath(__file__))
+Z3 = [os.path.join(HERE, "..", "in-image.sh"), "z3", "/opt/z3/z3"]
 
 
 def hard(n=40):
@@ -95,12 +92,11 @@ CASES = [
      "構文の誤り", lambda o: o[:1] == ["unsat"] and any(line.startswith("(error") for line in o[1:]), lambda e: e == "", 1),
 ]
 
-version = subprocess.run([Z3, "-version"], capture_output=True, text=True).stdout.strip()
-digest = hashlib.sha256(open(Z3, "rb").read()).hexdigest()
-print(json.dumps({"z3": Z3, "version": version, "sha256": digest, "platform": platform.platform(), "machine": platform.machine()}, ensure_ascii=False))
+version = subprocess.run(Z3 + ["-version"], stdout=subprocess.PIPE, text=True, cwd=HERE, check=True).stdout.strip()
+print(json.dumps({"version": version}))
 bad = 0
 for cid, args, query, row, out_ok, err_ok, code in CASES:
-    p = subprocess.run([Z3] + args, input=query, capture_output=True, text=True, timeout=120)
+    p = subprocess.run(Z3 + args, input=query, capture_output=True, text=True, timeout=120, cwd=HERE)
     out = [line for line in p.stdout.split("\n") if line.strip()]
     match = out_ok(out) and err_ok(p.stderr.strip()) and p.returncode == code
     bad += 0 if match else 1

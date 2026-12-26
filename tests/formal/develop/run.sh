@@ -10,10 +10,10 @@
 # if the correct model reaches it, so the correct model must reach every one.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-jar="${TLA2TOOLS:-$HOME/.local/share/tla/tla2tools.jar}"
-tlc=(java -Xmx8g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto)
+export FORMAL_MEMORY="${FORMAL_MEMORY:-10g}" # 8 GB heap plus the rest of the JVM
+tlc=("$here/../in-image.sh" tlc /opt/java/bin/java -Xmx8g -XX:+UseParallelGC -cp /opt/tla/tla2tools.jar tlc2.TLC -workers auto)
 if command -v timeout >/dev/null 2>&1; then limit=(timeout 1200); elif command -v gtimeout >/dev/null 2>&1; then limit=(gtimeout 1200); else limit=(); fi
-work="$(mktemp -d)"
+work="$(cd "$(mktemp -d)" && pwd -P)" # the image sees only the physical path
 echo "work dir (logs kept): $work"
 mode="${1:-all}"
 only="${2:-.}"
@@ -21,6 +21,16 @@ modules=(DevelopCommon DevelopSkill DevelopEnv DevelopProps Develop MC)
 normal_cfgs=(Develop.cfg DevelopImpl.cfg DevelopImplClaims.cfg DevelopImplWide.cfg mutants/Impl.cfg)
 invariants=" NoDeadEnd ImplGoal ReviewGoal AddressGoal W_FixBeyond W_PlanBeyond W_DecideEffect W_WaitBeyond W_EditDone "
 witnesses=("mutants/Impl.cfg W_FixBeyond" "mutants/Impl.cfg W_PlanBeyond" "mutants/Impl.cfg W_DecideEffect" "mutants/Impl.cfg W_EditDone" "Develop.cfg W_WaitBeyond")
+
+# run_tlc <dir> <log> <command...>: in the background, because a trap does not run until a foreground child ends,
+# which would leave the container running.
+child=
+trap '[[ -z "$child" ]] || { kill "$child"; wait "$child"; }; exit 143' HUP INT TERM
+run_tlc() {
+  local dir=$1 log=$2; shift 2
+  (cd "$dir" && exec "$@") < /dev/null > "$log" 2>&1 &
+  child=$!; wait "$child"; child=
+}
 
 copy_src() { mkdir -p "$1"; for m in "${modules[@]}"; do cp "$here/$m.tla" "$1/"; done; }
 
@@ -44,7 +54,7 @@ run_normal() {
   : > "$work/fired"; : > "$work/acts"
   for cfg in "${normal_cfgs[@]}"; do
     tag="$(tr '/' '_' <<<"$cfg")"; d="$work/normal-$tag"; copy_src "$d"; cp "$here/$cfg" "$d/MC.cfg"
-    (cd "$d" && "${tlc[@]}" -coverage 1 -metadir "$d/meta" MC) > "$d.log" 2>&1
+    run_tlc "$d" "$d.log" "${tlc[@]}" -coverage 1 -metadir "$d/meta" MC
     echo "NORMAL $cfg: $(grep -m1 -E '^[0-9]+ states generated' "$d.log")"
     if grep -q 'Model checking completed. No error has been found.' "$d.log"; then echo "NORMAL $cfg: PASS"
     else echo "NORMAL $cfg: FAIL ($(grep -m1 -E '^Error' "$d.log"))"; rc=1; fi
@@ -66,7 +76,7 @@ run_witness() {
   for line in "${witnesses[@]}"; do
     read -r cfg w <<<"$line"; d="$work/witness-$w"; copy_src "$d"
     cfg_for "$here/$cfg" - "$w" > "$d/MC.cfg"
-    (cd "$d" && "${tlc[@]}" -deadlock -metadir "$d/meta" MC) > "$d.log" 2>&1
+    run_tlc "$d" "$d.log" "${tlc[@]}" -deadlock -metadir "$d/meta" MC
     if grep -q "Invariant $w is violated" "$d.log"; then echo "WITNESS $w: reached"
     else echo "WITNESS $w: NOT REACHED ($(grep -m1 '^Error' "$d.log" || echo 'no violation'))"; rc=1; fi
   done
@@ -87,7 +97,7 @@ run_mutants() {
     esac
     local flags=(-metadir "$d/meta")
     case "$exp" in deadlock) ;; NOTFIRED:*) flags+=(-deadlock -coverage 1) ;; *) flags+=(-deadlock) ;; esac
-    (cd "$d" && ${limit[@]+"${limit[@]}"} "${tlc[@]}" "${flags[@]}" MC) > "$d.log" 2>&1 || true
+    run_tlc "$d" "$d.log" ${limit[@]+"${limit[@]}"} "${tlc[@]}" "${flags[@]}" MC
     verdict="survived"
     case "$exp" in
       SANY) grep -qE 'Semantic errors|Parse Error|Unknown operator|Substitution missing|Multiple declarations' "$d.log" && verdict=killed ;;

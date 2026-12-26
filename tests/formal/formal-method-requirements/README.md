@@ -4,16 +4,17 @@
 
 ## 実行
 
-リポジトリの根で実行する。Z3 の実行体は環境変数 `Z3`（絶対 path）だけから読み、既定値は持たない。
+z3 はコンテナの中で、問い 1 つごとに起動する（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。CI と同じ入口は `make formal-method-z3`。
 
 ```bash
-Z3=/absolute/path/to/z3 python3 -I tests/formal/formal-method-requirements/check.py
+make core-bin
+python3 -I tests/formal/formal-method-requirements/check.py
 ```
 
 - 1 ケースごとに JSON を 1 行、標準出力に出し、最後に集計の行を出す。期待と違うケースが 1 つでもあれば exit 1（仕様で決める点のケースは数えない）。
 - 最初に `PRD.sha256` の指紋と、要求文書・仕様書の今の指紋を照合する。違えば、どの query も回さずに exit 1。
   - 指紋は、模型・性質・対応を確かめた上でだけ更新する。新しい要求に古い結果を流用しないためである。
-- CI では `verification.yml` の `formal-method-z3` job が、版と SHA-256 を固定した Linux の Z3 で走らせる。
+- CI では `verification.yml` の `formal-method-z3` job が走らせる。
 
 ## 何をどう確かめるか
 

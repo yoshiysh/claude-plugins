@@ -47,7 +47,7 @@ PROPERTIES ReopenOK LocalOK DependOK HistoryOK' ;;
   rm -rf "$WORK/tmp-$name" && mkdir "$WORK/tmp-$name" || exit 1
   printf 'CONSTANTS\n  Mut = "%s"\n  Kids = %s\n  TwoMeans = %s\n  HoldItems = %s\n  MaxChg = %s\n  MaxPause = %s\nSPECIFICATION %s\n%s\n' \
     "$mut" "$kids" "$two" "$hold" "$chg" "$pause" "$spec" "$check" > "$WORK/$name.cfg" || exit 1
-  (cd "$WORK" && java -Djava.io.tmpdir="$WORK/tmp-$name" -Xmx1g -XX:+UseParallelGC -XX:ParallelGCThreads=2 -cp "$TLA2TOOLS" tlc2.TLC -workers "$workers" -metadir "$WORK/meta-$name" -config "$name.cfg" MC.tla) > "$WORK/$name.log" 2>&1
+  (cd "$WORK" && /opt/java/bin/java -Djava.io.tmpdir="$WORK/tmp-$name" -Xmx1g -XX:+UseParallelGC -XX:ParallelGCThreads=2 -cp /opt/tla/tla2tools.jar tlc2.TLC -workers "$workers" -metadir "$WORK/meta-$name" -config "$name.cfg" MC.tla) > "$WORK/$name.log" 2>&1
   if grep -q "$want" "$WORK/$name.log"; then
     states=$(sed -n 's/.* generated, \([0-9]*\) distinct.*/\1/p' "$WORK/$name.log" | tail -1)
     echo "ok   $kind $prof mut=$mut spec=$spec $prop distinct=$states"
@@ -58,23 +58,26 @@ PROPERTIES ReopenOK LocalOK DependOK HistoryOK' ;;
   exit 0
 fi
 
-root=$(CDPATH= cd -- "$here/../../.." && pwd)
-jar=${TLA2TOOLS:?TLA2TOOLS に版を固定した tla2tools.jar の絶対パスを渡す（make setup-formal が tools/formal/ に置く）}
-[ -f "$jar" ] || { echo "check.sh: tla2tools.jar が無い: $jar" >&2; exit 1; }
-expected_jar=$(sed -n 's/^TLA2TOOLS_SHA256 := //p' "$root/versions.mk")
-[ -n "$expected_jar" ] || { echo 'check.sh: versions.mk に TLA2TOOLS_SHA256 が無い' >&2; exit 1; }
-actual_jar=$(shasum -a 256 "$jar" | cut -d ' ' -f 1)
-[ "$actual_jar" = "$expected_jar" ] || { echo "check.sh: tla2tools.jar の sha256 が versions.mk と違う" >&2; exit 1; }
+if [ ! -f /opt/loom/entry.sh ]; then # image の外なら入り直す
+  cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  JOBS=${JOBS:-$(( cpus > 3 ? cpus / 2 : 1 ))}
+  export FORMAL_MEMORY="${FORMAL_MEMORY:-$(( JOBS * 3 / 2 + 1 ))g}" # 1 本の heap は 1 GB
+  if [ -n "${KEEP_WORK:-}" ]; then
+    # in-image.sh は、今のディレクトリだけを書ける形で見せる
+    mkdir -p "$KEEP_WORK" && cd "$KEEP_WORK" && KEEP_WORK=$(pwd -P) || exit 1
+  else
+    cd "$here" || exit 1
+  fi
+  exec "$here/../in-image.sh" tlc JOBS="$JOBS" KEEP_WORK="${KEEP_WORK:-}" "$(cd "$here" && pwd -P)/check.sh"
+fi
 if [ -n "${KEEP_WORK:-}" ]; then
-  mkdir -p "$KEEP_WORK" && WORK=$(CDPATH= cd -- "$KEEP_WORK" && pwd) || exit 1
+  WORK=$KEEP_WORK
 else
   WORK=$(mktemp -d) || exit 1
   trap 'rm -rf "$WORK"' EXIT INT TERM
 fi
-export WORK TLA2TOOLS
+export WORK
 cp "$here/LoomUnresolved.tla" "$here/MC.tla" "$WORK/" || exit 1
-cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
-JOBS=${JOBS:-$(( cpus > 3 ? cpus / 2 : 1 ))}
 
 # 重いものを先に並べる。
 cat > "$WORK/runs" <<'RUNS' || exit 1
@@ -124,7 +127,7 @@ witness kids none Base W_ParentCheckFails
 witness wait none Base W_Polled
 witness change none Base W_Refuted
 RUNS
-if xargs -P "$JOBS" -L 1 "$here/check.sh" --one < "$WORK/runs"; then
+if xargs -P "$JOBS" -n 5 "$here/check.sh" --one < "$WORK/runs"; then
   echo "check.sh: all passed ($(wc -l < "$WORK/runs" | tr -d ' ') runs)"
 else
   echo 'check.sh: 合わない実行がある' >&2; exit 1

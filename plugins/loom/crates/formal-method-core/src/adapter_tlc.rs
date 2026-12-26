@@ -176,6 +176,8 @@ impl SolverAdapter for TlcAdapter {
             format!("-Xmx{HEAP_LIMIT_BYTES}"),
             "-XX:+ExitOnOutOfMemoryError".to_string(),
             format!("-Djava.io.tmpdir={}", wd.join("tmp").display()),
+            // コンテナはホスト名を引けず、TLC が起動ごとに約 5 秒待つ
+            "-Djdk.net.hosts.file=/etc/hosts".to_string(),
             "-cp".to_string(),
             JAR.to_string(),
             "tlc2.TLC".to_string(),
@@ -523,6 +525,7 @@ mod tests {
             "{heap}"
         );
         assert!(jvm.iter().any(|a| a == "-XX:+ExitOnOutOfMemoryError"));
+        assert!(jvm.iter().any(|a| a == "-Djdk.net.hosts.file=/etc/hosts"));
         // 最初の違反で止める（違反を全部出すと標準出力の上限に当たる）。行き止まりを違反にしない
         assert!(!args.iter().any(|a| a == "-continue"));
         assert!(!args.iter().any(|a| a == "-deadlock"));

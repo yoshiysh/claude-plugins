@@ -12,7 +12,7 @@ loom の方式設計の対案の関門（#331）と、implement の単位の並�
 tests/formal/loom-order/check.sh
 ```
 
-`make formal-loom-order`（`make check` に含む）と CI の `formal-loom-order` job も同じ検査を流す。`TLA2TOOLS` で `tla2tools.jar` の絶対パスを指す（`make setup-formal` が `tools/formal/` に置く）。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make formal-loom-order`（`make check` に含む）と CI の `formal-loom-order` job も同じ検査を流す。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。
 
 ## 不変条件と変異
 

@@ -47,22 +47,21 @@ stateDiagram-v2
 
 ## 実行
 
-TLC の `tla2tools.jar`、Java 11 以降、Rust (`rustc`)、`shasum` が必要。jar の版と SHA-256 は root の `versions.mk` を正とし、`check.sh` もそこから読む。`make setup-formal` が同じ版を `tools/formal/` に置く。
+TLC だけをコンテナの中で動かす（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。ホストには Rust (`rustc`) と `shasum` も要る。
 
 ```bash
-make setup-formal
-TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" JAVA=/path/to/java RUSTC=/path/to/rustc tests/formal/bp-prd/check.sh
+tests/formal/bp-prd/check.sh   # CI と同じ入口は make formal-bp-prd
 ```
 
-`JAVA` と `RUSTC` は省略すれば PATH の `java` と `rustc`。指定した jar の SHA-256 が違えば停止する。各検査の TLC 作業ディレクトリは repo 外の一時領域に置く。終了時と中断時に削除する。図の投影元である状態全体の DOT を保存するには、出力先の**絶対パス**を指定する。
+`rustc` は PATH から探し、`RUSTC` で替えられる。各検査の TLC 作業ディレクトリは repo 外の一時領域に置く。終了時と中断時に削除する。図の投影元である状態全体の DOT を保存するには、出力先の**絶対パス**を指定する。
 
 ```bash
-TLC_DOT=/path/to/state-graph.dot TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tests/formal/bp-prd/check.sh
+TLC_DOT=/path/to/state-graph.dot tests/formal/bp-prd/check.sh
 ```
 
 `TLC_DOT` の図は到達した状態変数の組を含むため大きい。Graphviz の `dot -Tsvg state-graph.dot -o state-graph.svg` で描画できる。README の射影は `project_graph.rs` の出力を囲みの内側に置き、`check.sh` の比較を通す。図だけを編集しても検査は通らない。
 
-各検査は互いに独立した TLC の起動であり、`tlc_cases.sh` が並列に走らせる。同時に走らせる数は `TLC_JOBS` で指定し、既定は CPU 数（`getconf _NPROCESSORS_ONLN`）。正の整数以外（0 を含む）を指定すると jar を読む前に停止する。先頭の 0 は落として渡す。各 TLC は `-workers 1` で走る。TLC は標準 module を `java.io.tmpdir` に展開してそこから読み、終了時に消すので、各検査は spec と cfg の写し・`java.io.tmpdir`・metadir を自分だけの作業ディレクトリに持ち、並列の検査とファイルを共有しない。判定は全ての起動が終わってから宣言順に行い、出力の順序は並列数によらない。期待した終了コードと出力のメッセージが一致しない最初の検査で、その検査のラベルと TLC のログを出して非 0 で止まる。
+各検査は互いに独立した TLC の起動であり、`tlc_cases.sh` が並列に走らせる。同時に走らせる数は `TLC_JOBS` で指定し、既定は CPU 数（`getconf _NPROCESSORS_ONLN`）。正の整数以外（0 を含む）を指定すると、コンテナを起動する前に停止する。先頭の 0 は落として渡す。各 TLC は `-workers 1` で走る。TLC は標準 module を `java.io.tmpdir` に展開してそこから読み、終了時に消すので、各検査は spec と cfg の写し・`java.io.tmpdir`・metadir を自分だけの作業ディレクトリに持ち、並列の検査とファイルを共有しない。判定は全ての起動が終わってから宣言順に行い、出力の順序は並列数によらない。期待した終了コードと出力のメッセージが一致しない最初の検査で、その検査のラベルと TLC のログを出して非 0 で止まる。
 
 `check.sh` は、`MaxRuns` が記録の型に反映されることも、3 run で記録を残す限定経路を使って検査する。主モデルの範囲は後述のとおりである。
 
@@ -76,7 +75,7 @@ TLC_DOT=/path/to/state-graph.dot TLA2TOOLS="$PWD/tools/formal/tla2tools.jar" tes
 
 対応する節を増やすときは、`PRD.sections` に SHA-256 を 64 桁の `0` にした行を足す。照合はその行で落ちるので、出た手順に従って固定する。
 
-`.github/workflows/verification.yml` の `formal-bp-prd` ジョブは、pull request では `PRD.sections` に載る文書、`tests/formal/bp-prd/` 配下、`verification.yml` のいずれかが変わったときだけ走る。変更ファイルとの照合は `prd_sections.sh affected` が行うので、文書の一覧は `PRD.sections` だけに書く。main への push と `workflow_dispatch` では常に走る。
+`.github/workflows/verification.yml` の `formal-bp-prd` ジョブは、pull request では `PRD.sections` に載る文書、`tests/formal/bp-prd/` 配下、TLC の image の材料と、それを用意する `formal-method-core`、検査の起動口、`Makefile`、`verification.yml` のいずれかが変わったときだけ走る。変更ファイルとの照合は `prd_sections.sh affected` が行うので、文書の一覧は `PRD.sections` だけに書く。main への push と `workflow_dispatch` では常に走る。
 
 ## 性質と要求
 

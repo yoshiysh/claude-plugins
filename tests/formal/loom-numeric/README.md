@@ -12,7 +12,7 @@ loom の playbook の数値の基準の流れ（`impl` の手 4 の `full` の�
 tests/formal/loom-numeric/check.sh
 ```
 
-`make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job も同じ検査を流す。`TLA2TOOLS` で `tla2tools.jar` の絶対パスを指す（`make setup-formal` が `tools/formal/` に置く）。jar の sha256 は `versions.mk` の `TLA2TOOLS_SHA256` と照らし、違えば止まる。
+`make formal-loom-numeric`（`make check` に含む）と CI の `formal-loom-numeric` job も同じ検査を流す。TLC はコンテナの中で動く（[要るものと仕組み](../../../docs/guidelines/repository-operations.md#リポジトリ自身の形式モデルの検査)）。
 
 ## 不変条件と変異
 
