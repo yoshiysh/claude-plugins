@@ -242,7 +242,7 @@ ledger の scripts が import するのは node の組込みと自分の scripts
 | `<stateDir>/<owner>/stages/<stage>/`・`<stateDir>/out/<owner>/stages/<stage>/` | 段に結んだ手がかり（`opts.stage`）の、上の 2 行と同じ操作（下の「段・層・todo・指摘（P1）」の「段の置き場」） |
 | `<stateDir>/log.tsv`・`<stateDir>/log.lock` | `log`・`retract`・`decide` だけ |
 | `<stateDir>/out/run/parent.json`・`<stateDir>/out/run/self-<owner>.json` | 手がかりの run の記録の口（`init`・`bindRun`・`setAttempt`・`continueRun`）だけ |
-| `<根>/<名前>-<識別の元の sha256 の先頭 16 桁>/<run ID>/` の `rows.jsonl`・`run.lock`・`run.lock.<印の 16 進>`・`writeRunFile` の名前のファイル（根は `LOOM_RUNS_ROOT` か `<homedir>/.claude/loom-runs`） | 手がかりの run の記録の口と呼び出しの枠（`init`・`bindRun`・`record`・`finish`・`settleOwn`・`continueRun`・`writeRunFile`・status の `writeContract`・`load`・`loadOrNull`・`ingest`・`claim`・`submit`）だけ |
+| `<根>/<名前>-<識別の元の sha256 の先頭 16 桁>/<run ID>/` の `rows.jsonl`・`run.lock`・`run.lock.<印の 16 進>`・`writeRunFile` の名前のファイル（根は下の「共通の親」の 3） | 手がかりの run の記録の口と呼び出しの枠（`init`・`bindRun`・`record`・`finish`・`settleOwn`・`continueRun`・`writeRunFile`・status の `writeContract`・`load`・`loadOrNull`・`ingest`・`claim`・`submit`）だけ |
 
 stateDir の外に書くのは、最後の行の共通の親の下（親のディレクトリの作成を含む。下の「run の記録（P2）」）だけで、対象の repo の中には書かない。
 
@@ -633,11 +633,11 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 1. `ref`（`readParentRef` の返り値で `state` が `absent` でないもの）があれば `ref.parent`（参照の `run_dir` の親）。このときは置き場の根を照らさない。
 2. `start` が null か空なら `LedgerError`（`cause: run_parent_unknown`）。
-3. 置き場の根は、`env.LOOM_RUNS_ROOT` が空でない文字列ならその値（絶対 path でなければ `cause: run_record_failed`）、それ以外は `<os.homedir()>/.claude/loom-runs`。テストは `LOOM_RUNS_ROOT` を一時ディレクトリに向け、本物のホームに書かない。
+3. 置き場の根は、`env.LOOM_RUNS_ROOT` が空でない文字列ならその値（絶対 path でなければ `cause: run_record_failed`）、`env.NODE_TEST_CONTEXT`（`node --test` がテストの process に立て、子プロセスも継ぐ）が空でなければ `<os.tmpdir()>/loom-runs-node-test-<uid>`（uid の無い OS では `user`）、それ以外は `<os.homedir()>/.claude/loom-runs`。2 つ目は、`LOOM_RUNS_ROOT` を向けずに `node --test <ファイル>` を直接流しても本物のホームに書かないため。Node がこの変数を立てない流し方（`--test` の無い `node <ファイル>`・`--test-isolation=none`）と、変数を落として起動した子プロセスには効かないので、そこでは `LOOM_RUNS_ROOT` を一時ディレクトリに向ける。
 4. 識別の元 `c` は、`realpath(start)` から祖先へ辿った最初の `.git` から導く共通の git ディレクトリの realpath。`.git` がディレクトリならそれ、ファイルなら 1 行目の `gitdir: <p>` の先 `g` の `commondir`（無ければ `g`）。根まで `.git` が無ければ `realpath(start)`。
 5. 親は `<根>/<名前>-<sha256(c) の 16 進の先頭 16 桁>`。名前は `basename(c)`（それが `.git` ならその親の basename）の `[A-Za-z0-9._-]` 以外の字を `-` にしたもの（空なら `repo`）。
 
-`start`・`.git`・`commondir`・共通の git ディレクトリ・置き場の根が読めない、`.git` ファイルの 1 行目が `gitdir:` でないときは `cause: run_record_failed`。親は stateDir の場所に依らず、対象の repo の外（利用者のホームの下）に置く。根（在る最も近い祖先の realpath で、symlink も解く）が、`.git` を見つけた作業ツリー・共通の git ディレクトリ・（共通の git ディレクトリが `.git` なら）本体の作業ツリーのどれかの中にあれば、`cause: run_record_failed` で拒み、repo の中（作業ツリーにも `.git` の下にも）には書かない。記録が対象のファイルとして読まれず、repo の中身を変えないため。本体と worktree は同じ共通の git ディレクトリに解くので同じ親に並び、別の repo は名前が同じでも別の親になる。
+`start`・`.git`・`commondir`・共通の git ディレクトリ・置き場の根が読めない、`.git` ファイルの 1 行目が `gitdir:` でないときは `cause: run_record_failed`。親は stateDir の場所に依らず、対象の repo の外（既定は利用者のホームの下）に置く。根（在る最も近い祖先の realpath で、symlink も解く）が、`.git` を見つけた作業ツリー・共通の git ディレクトリ・（共通の git ディレクトリが `.git` なら）本体の作業ツリーのどれかの中にあれば、`cause: run_record_failed` で拒み、repo の中（作業ツリーにも `.git` の下にも）には書かない。記録が対象のファイルとして読まれず、repo の中身を変えないため。本体と worktree は同じ共通の git ディレクトリに解くので同じ親に並び、別の repo は名前が同じでも別の親になる。
 
 ### 記録の場所と run ID
 
