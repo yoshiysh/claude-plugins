@@ -90,7 +90,11 @@ echo '{"adapter":"isabelle"}' | formal-method-core prepare-image
 
 一時ディレクトリ（`TMPDIR`。macOS の既定は `/var/folders` の下）と検査の state dir は、実行環境に共有されている必要があります。`TMPDIR` が共有されていないと、実行の記録を受け取れず、道具は毎回「始まらなかった」になります。state dir が共有されていないと、道具が検査の入力を読めません。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下の既存のディレクトリに向けてください（実機では確かめていません）。
 
-要求文書・仕様書を書く run には、draft の検査が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/draft/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。Codex の runner の worker はネットワークが無いので、host が事前に build します。
+要求文書・仕様書を書く run には、draft の検査が使う Rust の CLI `crates/prd-graph` が要ります。初回に `skills/draft/scripts/prd-graph` が cargo で作るので、Rust の toolchain（`crates/prd-graph/Cargo.toml` の `rust-version` 以上）と、初回の依存の取得に使う crates.io への接続が要ります。`prd-graph` を流すのは draft の CLI です。CLI を流す環境にネットワークが無いか、plugin root に書けないときは、どちらもできる環境で run の前に次を流してください。binary が crate の source より新しければ、run の中では build しません。
+
+```sh
+cargo build --release --locked --manifest-path <plugin root>/crates/prd-graph/Cargo.toml
+```
 
 Workflow を呼ぶスキル（loom の流れの goal・design・test・implement・verify・audit・probe・locate と、それらを使う router）は、native の Workflow が無い Codex では plugin `workflow` の runner を使います。Codex の manifest は依存を宣言できないので、Codex では plugin `workflow` も手で install します（Claude Code は `dependencies` から導入されます）。
 

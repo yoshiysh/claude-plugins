@@ -13,10 +13,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KIND, LedgerError, NO_FLOW, isPrdPlan, openLedger, readContract } from '../../ledger/scripts/api.mjs'
 import {
-  CARRY_SUFFIX, DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
+  DOC_KEY, answerTextsOf, canonicalJson, carriedTbd, carryFileOf, carryShapeOk, checkDocs, diffItems, digestOf, docFileOf, entryOf,
   fixedMismatch, ledgersOf, loadDocs, metaFileOf, metaProblems, openIdsOf, settledOf, standingOf, treeDigest, undeclaredOf, undeclaredUnion, wavesOf,
 } from './draft-core.mjs'
-import { deriveDocs, snapshotOf } from './doc-checks.mjs'
+import { carryPathOf, deriveDocs, snapshotOf } from './doc-checks.mjs'
 import { formalModelOf } from './formal-model.mjs'
 import { DIR_DOC, REPO_DIRS, carriesOf, formalDirOf, indexTextsOf, noProgressOf, progressCount, repoCarryOf, repoDocOf, repoIndexOf } from './put-core.mjs'
 import { createHash } from 'node:crypto'
@@ -218,7 +218,7 @@ function cmdInit(o) {
   if (shaBad.length || shaMissing.length) throw fail(`固定の文書が triage の控え（fixed_sha）と合わない（何も書いていない）: ${[...shaBad.map((f) => `${f.key}（${fixedSha.has(f.key) ? '中身が控えと違う' : '控えに無い'}）`), ...shaMissing.map((k) => `${k}（${missingReason(k)}）`)].join(', ')}`)
   // 何かを消す前に全部読む（読めない入力で止まったとき、前の run の台帳と status を半端に残さない）。
   const carries = given.map((f) => {
-    const src = f.file.replace(/\.md$/, CARRY_SUFFIX)
+    const src = carryPathOf(f.file)
     if (!existsSync(src)) return { ...f, carry: null }
     const carry = readJson(src, '引き継ぐ TBD')
     if (!carryShapeOk(carry)) throw fail(`引き継ぐ TBD の形が違う（{ tbd: [...] }。何も書いていない）: ${src}`)
@@ -557,7 +557,7 @@ function cmdPut(o) {
       for (const n of readdirSync(dir).filter((x) => DIR_DOC.test(x) && x !== 'INDEX.md')) {
         const key = `${kind}/${n.slice(0, -3)}`
         dirFiles[docFileOf(key)] = readFileSync(path.join(dir, n), 'utf8')
-        const carry = path.join(dir, n.replace(/\.md$/, CARRY_SUFFIX))
+        const carry = path.join(dir, carryPathOf(n))
         if (existsSync(carry)) dirFiles[metaFileOf(key)] = JSON.stringify({ tbd: arr(readJson(carry, '保存済みの TBD').tbd), trace: [] })
       }
     }

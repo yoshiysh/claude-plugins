@@ -175,5 +175,6 @@ LLM の手（手 2・手 4）の返り値の `audit` に `lenses_file` があれ
    - `unfinished`: 確かめ切れなかったもの。
    - `undetermined`・`removed`: 種類の決まらないファイルと、削除されたファイル。
    - `not_run`: 流せなかった検査と理由。
-6. 開いている TBD（`prd`・`spec` の段を流した run）: [references/create.md](references/create.md#通し) の 6 で控えた件数と ID を伝える。1 件でも残れば、run が `complete` でも文書を完成と言わない。
-7. 自分でできる作業（実験で決まる問いなど）は報告に含めず、流してから報告する。
+6. 開いている TBD（`prd`・`spec` の段を流した run）: [references/create.md](references/create.md#通し) の 6 で控えた ID と件数を伝える。`spec` の段の控えは要求文書の TBD も含むので、段をまたいで同じ ID は 1 件に数える。1 件でも残れば、run が `complete` でも文書を完成と言わない。
+7. 文書の事後報告（`prd`・`spec` の段が合格した run）: 同じ 6 で段ごとに控えた `report.md` の内容を、要約も書き換えもせずにそのまま見せ、`formal_models[].warnings` の控えを添える。「Issue の文案」があれば、起票してよいかを聞き、利用者が承認した文案だけを起票する。
+8. 自分でできる作業（実験で決まる問いなど）は報告に含めず、流してから報告する。

@@ -100,7 +100,7 @@ jobs:
           path: plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/node_modules
           key: runtime-deps-${{ runner.os }}-${{ hashFiles('plugins/workflow/skills/dynamic-workflow-runner/scripts/runtime/package-lock.json') }}
       # plugin が同梱する Rust の crate（plugins/*/crates/*。formal-method-core・prd-graph など）を make test-rust で検査する。
-      # loom の draft の検査は prd-graph を呼ぶので、テストの前に toolchain を置く。
+      # make test-rust と、make test-static-and-python の前提の core-bin が cargo を使うので、その前に toolchain を置く。
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: '1.100.1'

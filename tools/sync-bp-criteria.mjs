@@ -4,13 +4,12 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CRITERIA_DIR, CRITERIA_FILES } from '../plugins/skill-creator/skills/skill-creator-best-practices/scripts/bp/constants.mjs';
-import { CARRY_SUFFIX, carryShapeOk } from '../plugins/loom/skills/draft/scripts/doc-checks.mjs';
+import { CARRY_SUFFIX, carryPathOf, carryShapeOk } from '../plugins/loom/skills/draft/scripts/doc-checks.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = path.join('plugins', 'skill-creator', 'skills', 'skill-creator-best-practices');
 const DOCS = 'docs';
 const ROOT_DOC = 'specifications/bp-conformance.md';
-const carryPathOf = (docPath) => docPath.replace(/\.md$/, CARRY_SUFFIX);
 // 文書規約が委譲するコードコメントと変更経緯の規則を配布先でも読めるようにする。
 // agent-work は参照先の節のためにファイルごと写し、他の全節を BP の判定基準へ追加しない。
 const REQUIRED_CRITERIA = ['guidelines/documentation.md', 'guidelines/agent-work.md'];

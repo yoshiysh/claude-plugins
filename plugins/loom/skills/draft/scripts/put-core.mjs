@@ -1,6 +1,6 @@
 // put の純関数（node:fs を使わない）: 保存する文書の INDEX と、文書の隣に置く開いている TBD（.tbd.json）を導出する（旧 prd-spec の
 // doc_check.mjs index の移植）。INDEX は本体の写しなので手で書くと drift する。導出だけにし、put が逐語で書く。
-import { headingWalk, idRanges, itemSections } from './doc-checks.mjs'
+import { carryPathOf, headingWalk, idRanges, itemSections } from './doc-checks.mjs'
 
 export const REPO_DIRS = Object.freeze({ requirements: 'docs/requirements', specifications: 'docs/specifications' })
 // repo の中の保存先（文書・TBD・INDEX）。キーは <kind>/<topic>。
@@ -8,7 +8,7 @@ export const repoDocOf = (key) => {
   const [kind, topic] = String(key).split('/')
   return `${REPO_DIRS[kind]}/${topic}.md`
 }
-export const repoCarryOf = (key) => repoDocOf(key).replace(/\.md$/, '.tbd.json')
+export const repoCarryOf = (key) => carryPathOf(repoDocOf(key))
 export const repoIndexOf = (kind) => `${REPO_DIRS[kind]}/INDEX.md`
 export const formalDirOf = (topic) => `tests/formal/${topic}`
 

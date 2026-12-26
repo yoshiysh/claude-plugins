@@ -28,7 +28,7 @@ description: 担当する単位の要求文書・仕様書を、依頼文・決�
 
 ## 根拠にしてよいもの
 
-- `request`（依頼文）と、`resolutions` の `question` の裁定の `answer`（依頼者の回答）
+- `request`（依頼文）と、`resolutions` の `question` の裁定の `answer`（問いへの答え。loom の自律判断の答えも同じ欄に入り、ここでは見分けられない）
 - `decisions` のうち、`invalid_decisions` に無いもの
 - `resolutions` のうち、`settled` に挙がった ID
 - `flow`（各要素は出典を持つ）

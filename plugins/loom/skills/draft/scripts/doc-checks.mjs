@@ -1043,16 +1043,16 @@ function structuralCompact(docs, flow, writesSpec = writesSpecOf(writtenKeys(doc
       out.push({ c: 'UNDECLARED', d: d.key, a: [kindCode, id] })
     }
     // (3b) 本文が引く TBD ID と、申告された tbd_items の突き合わせ。(3) と同じ理屈だが、
-    //      壊れる先が違う。申告に載らない TBD は blocking の集計から外れるため、
-    //      本文に「まだ決まっていない」と書いてあるのに **未提示の blocking が 0 件**という
-    //      完成判定を素通りする。決まっていないことを決まった風に提示する状態そのものであり、
+    //      壊れる先が違う。申告に載らない TBD は開いている TBD の件数から外れるため、
+    //      本文に「まだ決まっていない」と書いてあるのに、利用者への報告にも次の run への
+    //      引き継ぎにも出ない。決まっていないことを決まった風に提示する状態そのものであり、
     //      このスキルが防ぐと宣言した失敗に該当する。だから agent の判断に委ねず算術で押さえる。
     const tbdInText = new Set(d.markdown.match(TBD_ID_IN_TEXT) || [])
     for (const id of d.fixed ? [] : tbdInText) {
       // 申告は文書を跨いで有効。仕様書が要求文書の TBD を引くのは、ID が文書を跨いで一意で
       // あることの帰結であり正しい参照である。ここを文書ローカルで突き合わせると、その参照が
       // すべて「申告漏れ」に化け、writer が直せない指摘を抱えて改稿枠を空回りさせる。守りたいのは「どの文書にも申告されていない
-      // TBD が blocking の集計から外れること」なので、全文書の申告の和で判定する。
+      // TBD が開いている TBD の件数から外れること」なので、全文書の申告の和で判定する。
       if (tbdDeclaredAll.has(id)) continue
       out.push({ c: 'UNDECLARED_TBD', d: d.key, a: [id] })
     }
@@ -1359,6 +1359,7 @@ const LINT_TEXT = {
 // CARRY_FILE: 保存した文書の開いている TBD の正本（保存先では文書の .md を .tbd.json に替えたファイル）を place が W に置いた写し。
 // 正本を置く理由は doc-principles/trace-ids.md §4。
 const CARRY_SUFFIX = '.tbd.json'
+const carryPathOf = (docPath) => docPath.replace(/\.md$/, CARRY_SUFFIX)
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
@@ -1769,6 +1770,7 @@ export {
   headingIndex,
   indexName,
   CARRY_SUFFIX,
+  carryPathOf,
   ITEM_LOCAL,
   NEVER_PREEXISTING,
   GRAPH_CODES,

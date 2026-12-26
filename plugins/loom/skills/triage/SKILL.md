@@ -38,7 +38,7 @@ disable-model-invocation: true
 | `--request` | 依頼文（必須） |
 | `--fixed <文書のキー>=<ファイル>` | 改稿しない既存の文書（固定の要求文書・run の外の文書）。何度でも。sha256 を控え、どの単位にも入れさせない |
 | `--existing <文書のキー>=<ファイル>` | 改稿する既存の文書。何度でも。どれかの単位に入れさせる |
-| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）と裁定（`SETTLE_RESOLUTIONS`。検証の合否は見ない）を全部並べる（選ばない）。裁定の行は `kind: resolution`、利用者の回答に由来するものだけ `source: input` |
+| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）と裁定（`SETTLE_RESOLUTIONS`。検証の合否は見ない）を全部並べる（選ばない）。裁定の行は `kind: resolution`、`answer` を持つ問い（loom の自律判断の答えも含む）と `answered_by` だけ `source: input` |
 
 文書のキーは `requirements/<topic>`・`specifications/<topic>`（topic は英数字始まりで `.`・`_`・`-` を含められる）。分割前の run（旧 prd-spec の W）は先例として読まない。
 
