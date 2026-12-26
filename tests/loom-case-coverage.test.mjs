@@ -1,6 +1,7 @@
 // Issue #440（loom C13）: create の prd・spec の段で、F-020（#396）のような場合分けの多い要求を回答待ちなしに解く。
 // docs/design/loom-playbook.md「生成物と照らす先」の case の照合（case_coverage）を、loom-cli の init → expand-todo → next → record-hand の
 // 4 手で通す。役（設計・生成・audit）の応答は固定の fixture で、case の照合は loom が対象のファイルから計算する（呼び手は指摘を渡さない）。
+// prd・spec の設計（手 1）は決定の value に場合の行を持つ契約で、手 2 は decisions.json の value だけを照らす。
 // 1. 原文から固定した全ての case の欠け・矛盾を 1 回の検査でまとめて返し、全件を次の周の設計（手 1）へ渡す。
 // 2. 改訂案（設計）を手 2 で照らしてから生成し、監査した版で合格する。仮定（自律判断）と残件（追加の提案）は報告に出て、合格を止めない。
 // 3. 必須の case を 1 つ落とした改訂案は手 2 で落ち、生成へ進まない。手 4 の照合の後に生成物を変えると、前の結果で合格しない。
@@ -15,6 +16,7 @@ import path from 'node:path'
 import { KIND, LOOM_CHECKS, findingsFile, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
 import { LOOM_STATUS_SCHEMA, REPORT_SCHEMA, check } from '../plugins/loom/skills/ledger/scripts/contracts.mjs'
 import { caseCoverageFor, main as loomMain, parseCaseManifest } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
+import { beforeDocDesign, designFilesOf } from './helpers/doc-design.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { isComputed } from './helpers/test-design.mjs'
@@ -55,16 +57,15 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
   const s = {
     dir, state, repo,
     request: path.join(docs, 'request.md'), goal: path.join(docs, 'goal.md'), cases: path.join(docs, 'cases.json'),
-    prd: path.join(docs, 'prd.md'), prdDesign: path.join(docs, 'prd-design.md'),
-    spec: path.join(docs, 'spec.md'), specDesign: path.join(docs, 'spec-design.md'),
+    prd: path.join(docs, 'prd.md'), spec: path.join(docs, 'spec.md'),
+    // 段の設計の決定の value（手 1 の契約に置く行）。
+    design: { prd: GOOD, spec: GOOD },
     testFile: path.join(repo, 'app.test.mjs'), implFile: path.join(repo, 'app.mjs'), designFile: path.join(docs, 'design.md'),
   }
   writeFileSync(s.request, REQUEST)
   writeFileSync(s.goal, 'G1: 処理の再起動判定が全ての分岐で根拠を持つ。\n')
   writeFileSync(s.cases, JSON.stringify(cases, null, 1))
-  writeFileSync(s.prdDesign, doc('PRD の設計', GOOD))
   writeFileSync(s.prd, doc('PRD', prd))
-  writeFileSync(s.specDesign, doc('仕様の設計', GOOD))
   writeFileSync(s.spec, doc('仕様', GOOD))
   writeFileSync(s.testFile, 'import assert from "node:assert/strict"\nassert.equal(1, 1)\n')
   writeFileSync(s.implFile, 'export const restart = () => true\n')
@@ -97,7 +98,7 @@ function setup(t, { prd = GOOD, cases = CASES, skipPrd = false, noCases = false 
 const next = (s) => { const n = run(['next', '--state', s.state]); assert.equal(n.code, 0, JSON.stringify(n)); return n.output }
 const isCase = (h) => h.action === 'hand' && h.check === 'case_coverage'
 
-// 役の固定応答。手 1・3 は対象のファイルを渡し、LLM の手は指摘 0 件（と、任意の follow-up）を書く。
+// 役の固定応答。prd・spec の手 1 は s.design の決定の契約を置き、ほかの手 1・3 は対象のファイルを渡し、LLM の手は指摘 0 件（と、任意の follow-up）を書く。
 // loom の機械検査のうち case_coverage は loom が計算するので指摘を渡さず、ほかは指摘 0 件を渡す。
 function completeHand(s, h, { followups = null } = {}) {
   const review = h.hand === 2 || h.hand === 4
@@ -120,11 +121,10 @@ function completeHand(s, h, { followups = null } = {}) {
     writeFileSync(p, '[]')
     args.push('--findings-file', p)
   }
-  if (h.hand === 1 || h.hand === 3) {
-    const files = {
-      prd: [s.prdDesign, s.prd], spec: [s.specDesign, s.spec], test: [s.designFile, s.testFile], impl: [s.designFile, s.implFile],
-    }[h.stage]
-    args.push('--target-files', JSON.stringify([files[h.hand === 1 ? 0 : 1]]))
+  const designed = beforeDocDesign(s.state, h, { values: s.design[h.stage] })
+  if (!designed && (h.hand === 1 || h.hand === 3)) {
+    const file = h.hand === 1 ? s.designFile : { prd: s.prd, spec: s.spec, test: s.testFile, impl: s.implFile }[h.stage]
+    args.push('--target-files', JSON.stringify([file]))
   }
   // 手 3 の前に draft が書き終えた状態を置く（段の合格の前の mark-audited は本物の draft が流す）。docs/ は s.dir の下。
   beforeDraftGenerate(s.state, h, s.dir)
@@ -190,7 +190,7 @@ test('#440-1: F-020 の全ての case の欠けと矛盾を 1 回の照合でま
   assert.equal(d2.open_findings.length, 4, JSON.stringify(d2.open_findings))
 
   // 改訂案は返った全ての指摘を 1 度に扱い、直す所だけを挙げる。
-  writeFileSync(s.specDesign, doc('仕様の改訂案', [...GOOD, '- 直す所: 稼働中と確認不能の 2 行を置き換え、停止を確認した場合の行を足す。他の行は変えない']))
+  s.design.spec = [...GOOD, '- 直す所: 稼働中と確認不能の 2 行を置き換え、停止を確認した場合の行を足す。他の行は変えない']
   completeHand(s, d2)
   const h2 = next(s)
   assert.ok(isCase(h2) && h2.hand === 2 && h2.round === 2, JSON.stringify(h2))
@@ -243,7 +243,7 @@ test('#440-1: F-020 の全ての case の欠けと矛盾を 1 回の照合でま
 test('#440-2: 必須の case を 1 つ落とした改訂案は手 2 で落ちて生成へ進まず、手 4 の照合の後に生成物を変えると前の結果で合格しない', (t) => {
   const s = setup(t)
   // 仕様の設計が F-020/stopped を落とす（LLM の役は 0 件を返すが、機械の照合で落ちる）。
-  writeFileSync(s.specDesign, doc('仕様の設計', GOOD.slice(0, 2)))
+  s.design.spec = GOOD.slice(0, 2)
   const h2 = driveUntil(s, (n) => n.stage === 'spec' && isCase(n) && n.hand === 2)
   const out = completeHand(s, h2)
   assert.equal(out.case_coverage.findings, 1, JSON.stringify(out))
@@ -254,7 +254,7 @@ test('#440-2: 必須の case を 1 つ落とした改訂案は手 2 で落ちて
   assert.ok(after.open_findings.some((f) => f.claim.includes('F-020/stopped')), JSON.stringify(after.open_findings))
 
   // 設計を直して手 4 の照合を通した後、LLM の検証の前に生成物から case を消すと、照合をやり直して落ちる。
-  writeFileSync(s.specDesign, doc('仕様の設計', GOOD))
+  s.design.spec = GOOD
   const h4 = driveUntil(s, (n) => n.stage === 'spec' && isCase(n) && n.hand === 4)
   assert.equal(completeHand(s, h4).case_coverage.findings, 0)
   const llm = next(s)
@@ -274,7 +274,7 @@ const badPrd = [GOOD[0], BAD_PRD_UNKNOWN, GOOD[2]]
 // 既存の PRD を使って PRD の段を外した run で、仕様の設計（手 2）の照合を流す。
 function specHand2(t, spec) {
   const s = setup(t, { prd: badPrd, skipPrd: true })
-  writeFileSync(s.specDesign, doc('仕様の設計', spec))
+  s.design.spec = spec
   const h = driveUntil(s, (n) => n.stage === 'spec' && isCase(n) && n.hand === 2)
   completeHand(s, h)
   return { s, rec: stageRecords(s, 'spec').find((r) => r.hand === 2) }
@@ -293,7 +293,7 @@ test('#440-3: 問題の種別ごとに層を決め、PRD の欠けは PRD の pa
   const a = specHand2(t, [GOOD[0], BAD_PRD_UNKNOWN])
   assert.deepEqual(a.rec.findings.map((f) => [f.layer, f.path, f.quote, f.claim.match(/F-020\/\w+/)[0]]), [
     ['prd', a.s.prd, BAD_PRD_UNKNOWN, 'F-020/unknown'],
-    ['spec', a.s.specDesign, '', 'F-020/stopped'],
+    ['spec', designFilesOf(a.s.state, 'spec').find((f) => f.endsWith('decisions.json')), '', 'F-020/stopped'],
   ], JSON.stringify(a.rec.findings))
   // 層 prd の指摘で PRD の段から並べ直し、外していた PRD の段が原因の指摘を持って手 1 から入る（#415）。
   const back = next(a.s)

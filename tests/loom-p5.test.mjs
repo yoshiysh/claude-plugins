@@ -1,6 +1,6 @@
 // Issue #363（loom P5）: create の playbook の prd・spec の段を共通の driver で回す。期待値の正本は docs/design/loom-playbook.md の P5 の行、
 // 「生成物と照らす先」「差し戻し」と、docs/design/prd-spec-split.md の前提 22（再開の持ち越しは runlog からの導出に置き換わる）。
-// 段の合格の前に driver が本物の draft の mark-audited を流し、監査した版だけを控える（I6）。draft の前段の契約は tests/helpers/draft-seed.mjs が置き、
+// 段の合格の前に driver が本物の draft の mark-audited を流し、監査した版だけを控える（I6）。手 1 の契約は tests/helpers/doc-design.mjs が置き、
 // draft が書き終えて監査の段にいる状態は tests/helpers/draft-finished.mjs が作る（writer の波を流さない）。loom の手は loom-cli の next と record-hand で縦に回す。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,6 +12,7 @@ import { KIND, LOOM_CHECKS, findingsFile, openLedger, readContract, readSelfRun,
 import { STAGE_SPECS } from '../plugins/loom/skills/loom/scripts/playbooks.mjs'
 import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.mjs'
 import { main as draftMain } from '../plugins/loom/skills/draft/scripts/draft-cli.mjs'
+import { beforeDocDesign } from './helpers/doc-design.mjs'
 import { draftFinished as finishDraft } from './helpers/draft-finished.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
@@ -99,6 +100,7 @@ function settle(s, h, findings = [], extra = []) {
     const doc = { schema: 1, run: h.todo_run, entry: h.entry, round: h.round, hand: h.hand, check: h.check, method: h.method, findings: items, ...goalRows(s.state, h) }
     putJson(path.join(s.state, 'out', h.method === 'llm' ? 'audit' : 'verify', 'stages', h.stage), findingsFile(doc), doc)
   }
+  beforeDocDesign(s.state, h)
   const rec = run(args)
   assert.equal(rec.code, 0, JSON.stringify(rec))
   return rec.output
@@ -171,10 +173,10 @@ test('P5 I6: draft の書き終わりの後に木が変わると、検査を通�
   const again = next(s)
   assert.equal(again.stop, 'blocked')
   assert.equal(rowsOf(s).length, rows)
-  // 木を draft の書いた版に戻すと、対象の版が変わった最初の検査の手（手 2）から同じ入り・周で流し直して合格する（周を数え直さない）。
+  // 木を draft の書いた版に戻すと、対象の版が変わった最初の検査の手（手 4。手 2 の対象は設計の契約で、文書では変わらない）から同じ入り・周で流し直して合格する（周を数え直さない）。
   writeFileSync(s.files.prd, original)
   h = next(s)
-  assert.deepEqual(at(h), { stage: 'prd', entry: 1, round: 1, hand: 2 })
+  assert.deepEqual(at(h), { stage: 'prd', entry: 1, round: 1, hand: 4 })
   const after = passStage(s, h)
   assert.equal(statesOf(s).prd, 'passed')
   assert.equal(draftStatus(s).audited_digest, draftStatus(s).tree_digest)
@@ -281,7 +283,7 @@ test('P5 I6: 手 4 の後に draft の status が手 3 で結んだ版から変�
   draftFinished(s, 'prd')
   const again = next(s)
   assert.equal(again.action, 'hand', JSON.stringify(again))
-  assert.equal(again.hand, 2)
+  assert.equal(again.hand, 4)
   assert.equal(draftStatus(s).audited_digest, null)
   assert.equal(statesOf(s).prd, 'in_progress')
 })

@@ -32,6 +32,9 @@ const TEST_ORACLE = lens('test-oracle', 'テストが欠陥を見逃さないか
   + '参照にテストの設計があれば、次も見る。今の設計（単位の文書、partitions の範囲と quote、cases）と期待が食い違うテストが、ケースに同じ条件が無いものも含めて、固定でないファイルに残っていないか（設計が触れていない振る舞いのテストは数えない）。'
   + 'ケースの covers の値ごとにテストの行が足りているか（covers だけを変えても ID は変わらず、前のテストが数えられる）。')
 
+// prd・spec の手 1 が作る契約（stateDir からの相対 path）。この data を持つ段は、手 2 の対象をこれだけにし、手 1 をこの手で作った契約でだけ確定する。
+const DOC_CONTRACTS = Object.freeze(['out/triage/triage.json', 'out/triage/decisions.json', 'out/settle/resolutions.json'])
+
 // 段の表（data 正本）。段を進める driver はこの表だけを駆動し、段ごとの分岐を持たない。
 export const STAGE_SPECS = Object.freeze({
   check: Object.freeze({
@@ -67,6 +70,7 @@ export const STAGE_SPECS = Object.freeze({
     artifact: STAGE_LAYERS.prd,
     basis: Object.freeze(['goal']),
     designer: Object.freeze({ skills: Object.freeze(['triage', 'settle']) }),
+    designContracts: DOC_CONTRACTS,
     // seal: 段の合格の前に driver が draft の mark-audited を流し、監査した木だけを控える（I6）。木が書き終わりから変われば合格させない。
     generator: Object.freeze({ skill: 'draft', seal: 'mark-audited' }),
     checks: Object.freeze({
@@ -81,6 +85,7 @@ export const STAGE_SPECS = Object.freeze({
     artifact: STAGE_LAYERS.spec,
     basis: Object.freeze(['prd']),
     designer: Object.freeze({ skills: Object.freeze(['triage', 'flow', 'settle']) }),
+    designContracts: Object.freeze([...DOC_CONTRACTS, 'out/flow/flow.json']),
     // seal: 段の合格の前に driver が draft の mark-audited を流し、監査した木だけを控える（I6）。木が書き終わりから変われば合格させない。
     generator: Object.freeze({ skill: 'draft', seal: 'mark-audited' }),
     checks: Object.freeze({

@@ -12,6 +12,7 @@ import { main as loomMain } from '../plugins/loom/skills/loom/scripts/loom-cli.m
 import * as A from '../plugins/loom/skills/audit/scripts/test-harness.mjs'
 import * as D from '../plugins/loom/skills/design/scripts/test-harness.mjs'
 import * as I from '../plugins/loom/skills/implement/scripts/test-harness.mjs'
+import { putDocDesign } from './helpers/doc-design.mjs'
 import { partsArgs, putGoalRequest, verifiedGoal } from './helpers/goal-inputs.mjs'
 import { goalRows } from './helpers/goal-rows.mjs'
 import { putAfter } from './helpers/loom-run.mjs'
@@ -426,11 +427,11 @@ for (const reopened of [false, true]) {
     const s = playbook(t, { skip: ['spec', 'test'] })
     const n = expectHand(next(s), HAND1)
     assert.deepEqual([n.stage, n.skill.skills], ['prd', ['triage', 'settle']])
-    finish(s, 'triage', 'complete')
+    putDocDesign(s.state, 'prd', { complete: { settle: false } })
     if (reopened) haltLoomItself(s)
     expectHand(next(s), HAND1)
     expectOpen(s, HAND1)
-    finish(s, 'settle', 'complete')
+    report(s, 'settle', { ...readContract(s.state, KIND.SETTLE_STATUS), stopped: { stop: 'complete', reasons: ['完了'] } })
     expectHand(next(s), handSubject(2, 'machine:case_coverage'))
     expectSettled(s, HAND1, ['triage', 'settle'].flatMap((x) => childRows(s, HAND1, x)))
   })

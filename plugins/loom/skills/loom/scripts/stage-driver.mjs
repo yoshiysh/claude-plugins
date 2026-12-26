@@ -381,6 +381,13 @@ export function settlingRows({ start, rows, snap, stageSpecs = STAGE_SPECS }) {
   return used.every(Boolean) ? used : []
 }
 
+// 開いている手 open の間に、skills のそれぞれが complete になった最後の子の行。1 つでも無ければ空。
+export function completedRows({ open, rows, skills }) {
+  const used = skills.map((skill) => rows.filter((r) => r.kind === 'child' && r.seq > open.from
+    && r.attempt === `${open.attempt}/${skill}` && r.state === 'complete').at(-1))
+  return used.every(Boolean) ? used : []
+}
+
 // decidePlaybook が返した手が既に開いていて、その手の間に担うスキルが止まったままなら、手の代わりに返す停止。無ければ null。
 export function haltedHand(d, { openHands, runRows, snap, stageSpecs = STAGE_SPECS }) {
   if (d.action !== 'hand') return null

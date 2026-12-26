@@ -48,7 +48,7 @@ CLI は `[SKILL_DIR]/scripts/triage-cli.mjs`。出力は JSON 1 行（拒否は�
 
 1. `init --state <stateDir> --stage prd|spec --request <依頼文> [--fixed …] [--existing …] [--past …]`。goal の契約を読み、本文の項目と版を入力に控える。前の run の契約（`TRIAGE`・`TRIAGE_DECISIONS`）を消し、`TRIAGE_STATUS` を作る。流し直せる。
 2. `next --state <stateDir>`。`step` が `intake` なら 3 へ。`null` なら `stop`（`complete` か止まり）を読んで終わる。
-3. intake を 1 体起動する（[agents/intake.md](agents/intake.md)）。プロンプトに、`next` の `stage`・`goal`（goal の版・本文・目標・基準・制約・決定）・`request`・`existing`・`precedent`（先例の行そのもの。`from`・`id`・`kind`・`topic`・`value`・`source`）・`principles`・`rework`・`findings` と、結果を書く `result` のパスを渡す。intake は `result` に JSON を 1 つ書いて返る。intake を起動し直すときは、先に `next` を流す（起動数は `next` が開いた起動だけを数える）。
+3. intake を 1 体起動する（[agents/intake.md](agents/intake.md)）。プロンプトに、`next` の `stage`・`goal`（goal の版・本文・目標・基準・制約・決定）・`request`・`existing`・`precedent`（先例の行そのもの。`from`・`id`・`kind`・`topic`・`value`・`source`）・`principles`・`rework`・`findings` と、結果を書く `result` のパスを渡す。loom の段の手 1 では、呼び手が loom の `next` から受けた `inputs.cases`・`open_findings`・`inputs.analysis` も渡す（CLI は受けない。`findings` は plan の検査の指摘、`open_findings` は loom の段の検査の指摘で別のもの）。intake は `result` に JSON を 1 つ書いて返る。intake を起動し直すときは、先に `next` を流す（起動数は `next` が開いた起動だけを数える）。
 4. `ingest --state <stateDir> --result <result のパス>`。plan を検査し、通れば契約を書く（`stop: complete`）。落ちれば契約を書かず指摘（符号ごとの件数）を返し、`next` が前回の指摘つきで 3 を返す。契約のスキーマに合わない結果（欄の欠け・値違い・余分な欄）も `PLAN_SCHEMA` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`next` が `step: null` を返すまで繰り返す。
 
