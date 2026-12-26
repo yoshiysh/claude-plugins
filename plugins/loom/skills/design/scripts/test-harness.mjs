@@ -71,7 +71,7 @@ function putGoal(state, goal, verified) {
   })
 }
 
-export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs': 'export const EXISTING = true\n' }, inputs = {}, baseline = null, mode = 'create', verified = true, init = true, args = [] } = {}) {
+export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs': 'export const EXISTING = true\n' }, inputs = {}, mode = 'create', verified = true, init = true, args = [] } = {}) {
   const d = tmp(t)
   const repo = path.join(d, 'repo')
   const state = path.join(d, 'state')
@@ -80,14 +80,12 @@ export function setup(t, { goal = validGoal(), repoFiles = { 'src/existing.mjs':
   if (goal !== null) putGoal(state, goal, verified)
   for (const [rel, text] of Object.entries(repoFiles)) putFile(repo, rel, text)
   const inputPaths = Object.entries(inputs).map(([rel, text]) => putFile(d, `inputs/${rel}`, text))
-  const baselinePath = baseline ? putFile(d, 'baseline.json', JSON.stringify(baseline)) : null
   const initArgv = ['init', '--state', state, '--repo', repo, '--mode', mode]
   for (const p of inputPaths) initArgv.push('--input', p)
-  if (baselinePath) initArgv.push('--baseline', baselinePath)
   initArgv.push(...args)
   const r = init ? cli(...initArgv) : null
   return {
-    d, repo, state, inputPaths, baselinePath, r, initArgv,
+    d, repo, state, inputPaths, r, initArgv,
     putGoal: (g, verified = true) => putGoal(state, g, verified),
     readDoc: (name) => readFileSync(path.join(state, 'design', 'docs', name), 'utf8'),
     drive: (handlers, opts = {}) => drive(state, handlers, { ...opts, out: d }),

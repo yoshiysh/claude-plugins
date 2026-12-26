@@ -35,7 +35,7 @@ loom の S7（Issue #282）の検証スキル `verify` の詳細設計。上位�
 
 ## テストの検出力（#326）
 
-loom.md「スキル verify」の、実装の前のテストの実行とテストの検出力の細部（Issue #326）。test が実装より先に書いたテストが、実装の前に落ちること、実装の後に振る舞いを壊す変異で落ちることを確かめる。流す・記録する・照らすのは scripts、落ちた理由の判定と変異の選び方は実装の後の実行役（`runner`）で、役は足さない（loom.md「起動数への影響」の 0）。loom の並びと関門は [loom の詳細設計](../../loom/references/design.md#テストの検出力326)、テストのファイルの置き方（`tests` と `test_uses` の分け方）は [design の詳細設計](../../design/references/design.md#テストのファイルの置き方326) が持つ。
+loom.md「スキル verify」の、実装の前のテストの実行とテストの検出力の細部（Issue #326）。test が実装より先に書いたテストが、実装の前に落ちること、実装の後に振る舞いを壊す変異で落ちることを確かめる。流す・記録する・照らすのは scripts、落ちた理由の判定と変異の選び方は実装の後の実行役（`runner`）で、役は足さない（loom.md「起動数への影響」の 0）。loom での扱いは [loom の詳細設計](../../loom/references/design.md#テストの検出力326)、テストのファイルの置き方（`tests` と `test_uses` の分け方）は [design の詳細設計](../../design/references/design.md#テストのファイルの置き方326) が持つ。
 
 ### 固定するテストの argv
 
@@ -103,9 +103,9 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - **規則。** 固定のファイルでない `T` のファイルは、今回の変更で期待が変わる設計のケースのテストで、実装の前に落ちる（0 以外）ことを求める。#327 の固定のファイル（設計の `pins`）は逆に、実装の前に通る（0）ことを求める（期待・出来事の本文・`before.pins` は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。以下この項は固定のファイルでないファイルの規則。合うものは `ok: true`。0 で通ったものは `ok: false` で、出来事 `test_failed`（`unit`・`ref: f`、本文「実装の前に通った: `<f>`」）を残す。
 - **出来事はファイルの中身ごとに 1 回。** `ok: false` の出来事は、その `{ path, hash }` で初めて通ったときだけ残す。残した `{ path, hash }` は verify の台帳の `before_reported` に記録の lock の中で足し（記録しなかった `run-tests` は何も足さない）、同じ中身で次の `before` でも通ったときは出来事を残さない。流し直すたびに残すと、振り返りが 1 つの失敗を何度も数えるため。書き直して中身が変わったファイルが通れば、新しい `{ path, hash }` で同じ本文の出来事を残す。前の中身に戻したファイルは出来事を残さない。
   - #327 の固定のテストは、役割を test の契約でなく設計の契約の `pins` で受け、この表の 2 の行に期待（固定は通る）を足して同じ仕組みに載る（役割を設計の契約に置く理由は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。#328 の再現のテストは設計の契約の `repros` で受け、`after` が `pins ∪ repros` を流す（[test の詳細設計](../../test/references/design.md#再現のテスト328)）。
-- **差し戻しの経路。** test は何も実行しないので、提出の時に検出力を照らして拒むことはできない（test の submit で拒む案はこのため退けた）。verify は出来事を残して `complete` で止まり、loom が実装の前の関門で `blocked` にする（[loom の詳細設計](../../loom/references/design.md#テストの検出力326)）。テストの欠陥か、ケースが今の実装で既に満たされているか、期待の変わらない既存のテストを `tests` に置いた（design の手引きに反した）かは、verify は決めない。後の 2 つは設計の層で、design の差し戻しで直る。
+- **差し戻しの経路。** test は何も実行しないので、提出の時に検出力を照らして拒むことはできない（test の submit で拒む案はこのため退けた）。verify は出来事を残して `complete` で止まり、loom の段 `test` では層 `test` の指摘になって手 1 へ戻る（「[段の実装の前の実行](#段の実装の前の実行)」）。テストの欠陥か、ケースが今の実装で既に満たされているか、期待の変わらない既存のテストを `tests` に置いた（design の手引きに反した）かは、verify は決めない。後の 2 つは設計の層で、design の差し戻しで直る。
 - **create。** 実装のファイルがまだ無い（`hashFiles` は null を返し、`impl_key` は計算できる）ので、設計のケースのテストは import の失敗などで落ちるのが普通で、この実行は落ちた理由を確かめない。それでも、実装が無いのに通るファイル（固定した argv に拾われない、実装に触れない、何も確かめない）を空振りとして見つける。落ちた理由は実装の後に実行役が、このときのログを読んで判定する。
-- **一度だけ。** loom は実装が始まる前（implement の status が無い間）だけこの実行を呼ぶ。#327 の固定のファイルがある run でも同じで、実装の後に書き直した固定のファイルは緑の記録を持たないので loom が `pin_not_green` で止める（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。実装の後に書き直したテストは実装の前の結果を持たず、変異だけで確かめる（「限界」）。
+- **実装の後に書き直したテスト。** 単体の `before` は、実装が始まった後に流すと今の実装で流れるので、実装の前の結果にならない。実装の前の結果を持たないテストは変異だけで確かめる（「限界」）。段の `before` は実装前の写しで流し直す（「[段の実装の前の実行](#段の実装の前の実行)」）。
 
 ### 実装の後（`full`）の変異と落ちた理由
 
@@ -116,14 +116,14 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | `verdict` | 意味 | 扱い |
 |---|---|---|
 | `intended` | 設計のケースの振る舞いが無いことで落ちた。create では、設計がその単位の `paths` に置く実装のモジュールや関数がまだ無いことによる import の失敗を含む | 記録だけ |
-| `defect` | テストの欠陥で落ちた（構文の誤り、設計に無い path の import、テスト自身の fixture の誤り、期待値の誤り） | 出来事 `test_failed`（`unit`・`ref: path`、本文「実装の前にテストの欠陥で落ちた: `<path>`」）。loom が `verify_failed` で止まる |
+| `defect` | テストの欠陥で落ちた（構文の誤り、設計に無い path の import、テスト自身の fixture の誤り、期待値の誤り） | 出来事 `test_failed`（`unit`・`ref: path`、本文「実装の前にテストの欠陥で落ちた: `<path>`」） |
 | `environment` | テストの外の環境で落ちた（依存の欠け、権限、外部の資源、写しの環境） | `unseen` に載せ、出来事を残さない |
 
 - create の import の失敗を `intended` に数えるのは、実装より先に書いたテストは、実装が置かれるモジュールを import して落ちるのが設計どおりの落ち方で、それを数えないと create の設計のケースのテストは全て「落ちていない」になるため。実装が置かれない path の import は `defect`。
 - `environment` を差し戻さないのは、テストを書き直しても直らず、正しい run が test の `max_unit_rounds` を使い切るため。終了コードが無い実行は scripts が `code: null` で先に分けるので、実行役は判定しない。
 - `quote` はそのファイルの実装の前のログに逐語であること（`<ledger-checks>` の `quoteProblem`）を CLI が照らす。
 
-**変異（`mutants`）。** `T` のファイルを持つ単位ごとに 0 件以上 `MAX_MUTANTS_PER_UNIT`（値の正本は `workflows/verify-run.js`）件以下の `{ unit, path, find, replace, why }` を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、`why` に壊すケースと振る舞いを書く。#327 の固定のファイルを持つ単位では、その単位の振る舞い不変の基準（e2e の `query` の `invariants`）の範囲の観測できる振る舞いを壊す編集も選び、その単位の変異は 1 件以上要る（0 件の提出を拒む）。`T` が全て固定のファイルの単位の `survived` は出来事を残さず、loom が利用者に問う（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。CLI が提出のときに照らすもの：`unit` が `T` のファイルを持つ単位である（`T` を持たない単位の変異は、2 を流せず `unattributed` か、差し戻しても書き直すテストの無い `survived` にしかならないため。拒む）。`path` がその単位の `paths` にある（1 つのファイルは 1 つの単位だけが持ち、`tests` と重ならないので、テストのファイルには当たらない。依存先の単位の実装のファイルが `test_uses` に入っていても、持ち主の単位の変異として当てられる）。repo のそのファイルが通常のファイル（symlink でない）で、`find` が空でなく、そのファイルにちょうど 1 回現れる（重なる出現も数える。本文 `aaa` に `find` が `aa` なら 2 回で、拒む。当てる所が 1 つに決まらないため）。`replace` が `find` と違う。テストの argv が無いか実装の前の結果が読めないときは `reasons` が空、テストの argv が無いときは `mutants` が空。`T` のファイルを持つのに変異が 0 件の単位は、`unseen` に「単位 `<id>` に変異を当てていない」を載せる（当てる先が無い単位を拒むと、実行役の提出が `MAX_ATTEMPTS` まで拒まれ続けるため）。
+**変異（`mutants`）。** `T` のファイルを持つ単位ごとに 0 件以上 `MAX_MUTANTS_PER_UNIT`（値の正本は `workflows/verify-run.js`）件以下の `{ unit, path, find, replace, why }` を出す。変異は、設計のケースの観測できる振る舞いを壊す最小の編集（誤った値、効果の抜けか重なり）で、`why` に壊すケースと振る舞いを書く。#327 の固定のファイルを持つ単位では、その単位の振る舞い不変の基準（e2e の `query` の `invariants`）の範囲の観測できる振る舞いを壊す編集も選び、その単位の変異は 1 件以上要る（0 件の提出を拒む）。`T` が全て固定のファイルの単位の `survived` は出来事を残さず、結果に残す（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。CLI が提出のときに照らすもの：`unit` が `T` のファイルを持つ単位である（`T` を持たない単位の変異は、2 を流せず `unattributed` か、差し戻しても書き直すテストの無い `survived` にしかならないため。拒む）。`path` がその単位の `paths` にある（1 つのファイルは 1 つの単位だけが持ち、`tests` と重ならないので、テストのファイルには当たらない。依存先の単位の実装のファイルが `test_uses` に入っていても、持ち主の単位の変異として当てられる）。repo のそのファイルが通常のファイル（symlink でない）で、`find` が空でなく、そのファイルにちょうど 1 回現れる（重なる出現も数える。本文 `aaa` に `find` が `aa` なら 2 回で、拒む。当てる所が 1 つに決まらないため）。`replace` が `find` と違う。テストの argv が無いか実装の前の結果が読めないときは `reasons` が空、テストの argv が無いときは `mutants` が空。`T` のファイルを持つのに変異が 0 件の単位は、`unseen` に「単位 `<id>` に変異を当てていない」を載せる（当てる先が無い単位を拒むと、実行役の提出が `MAX_ATTEMPTS` まで拒まれ続けるため）。
 
 **流し方（変異ごと）。** 先に変異を当てない写しで流し、0 以外か終了コードが無ければ `mutants.readable: false`（写しが元と同じに動かない）として `unseen` に載せ、変異を流さない。
 
@@ -149,13 +149,13 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | `mutants` | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, why, verdict: 'killed' \| 'survived' \| 'unattributed', logs: [log] }] }` |
 | `after`（#327） | null か `{ key, readable: bool, baseline: { code: int \| null, log }, results: [{ unit, path, hash, code: int \| null, log, ok: bool \| null }] }`。実装の後に固定のファイルを 1 つずつ流した結果（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)） |
 
-- `before.tests_hash` は実行に使った test の契約の `tests_hash` の和（path の順）。loom はこれと test の契約を比べて、実装の前の実行をもう一度呼ぶかを決める（同じ hash の関数を 2 つのスキルに書かない）。
-- `before.results[].hash` は流したときのそのファイルの hash。実装が始まった後は実装の前の実行をし直さないので、test の差し戻しでファイルが変わっても古い結果が残る。読む側（loom の「落ちた」、実行役の `reasons`）は、`hash` が今の test の契約のそのファイルの hash と同じ結果だけを数える。
-- `ok` は、`before.pins` に無いファイルでは `code !== 0`、`before.pins` にある #327 の固定のファイルでは `code === 0` と同じ（どちらも `code: null` なら null）。期待を持つのは verify で、loom が期待を導き直さないように欄で渡す。`before.pins` はその `before` を流したときの設計の `pins` の和で、行の期待と `before` の新しさを決める。
+- `before.tests_hash` は実行に使った test の契約の `tests_hash` の和（path の順）。今の test の契約の和と違えば、次の `before` で流し直す。
+- `before.results[].hash` は流したときのそのファイルの hash。次に `before`（段では `stage-before`）を流すまでは、test の差し戻しでファイルが変わっても古い結果が残る。読む側（段の記録、実行役の `reasons`）は、`hash` が今の test の契約のそのファイルの hash と同じ結果だけを数える。
+- `ok` は、`before.pins` に無いファイルでは `code !== 0`、`before.pins` にある #327 の固定のファイルでは `code === 0` と同じ（どちらも `code: null` なら null）。期待を持つのは verify で、読む側が期待を導き直さないように欄で渡す。`before.pins` はその `before` を流したときの設計の `pins` の和で、行の期待と `before` の新しさを決める。
 - `mutants.key` は流したときの `impl_key`。今の `checks.key`・`e2e.key` と同じく、実装が変わったら古い。
 - 落ちた理由の判定は実装の前の結果に付ける（`before.results[].reason`）。判定するのは実装の後だが、判定の対象は実装の前のログで、そのファイルが変わらない限り実装が変わっても有効なため。
 - 欄の名前 `before`・`mutants` は goal の基準の種類（`repro`・`invariant`・`numeric`・`none`）と重ならない。verify の今の `repro`（audit の振る舞いの指摘の再現）は #325 より前からの名前で、ここでは変えない。
-- 実装の前の結果を `checks` に入れない。loom の `verifyHasFailure` と `vFullDone` が `checks` を実装の後の結果として読むので、期待どおりの失敗で loom が止まり、実装の前に full が済んだと読まれる。
+- 実装の前の結果を `checks` に入れない。`checks` は実装の後の結果なので、期待どおりの失敗が実装の後の失敗と読まれる。
 
 ### CLI
 
@@ -171,7 +171,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 ### 出来事
 
-**出来事の `stage`。** `stage: 'before'` を持つのは、`run-tests` が実装の前の実行で残す `test_failed`（「実装の前に通った」と、#327 の「固定のテストが今の実装で落ちた」）だけ（loom の関門がこの集合を読む）。#327 の実装の後の段 `after` が残す `verify_failed` は `stage: 'after'`（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。変異の `survived` は `stage: 'mutants'`、`reasons` の `defect` は `stage: 'e2e'`（e2e の提出で残すため）。今の出来事は変えない（`check_failed` は `stage: 'checks'`、`verify_failed` は `stage: 'e2e'`、`write_outside` は開いていた波の `step`（`e2e` か `repro`））。
+**出来事の `stage`。** `stage: 'before'` を持つのは、`run-tests` が実装の前の実行で残す `test_failed`（「実装の前に通った」と、#327 の「固定のテストが今の実装で落ちた」）だけ。#327 の実装の後の段 `after` が残す `verify_failed` は `stage: 'after'`（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。変異の `survived` は `stage: 'mutants'`、`reasons` の `defect` は `stage: 'e2e'`（e2e の提出で残すため）。今の出来事は変えない（`check_failed` は `stage: 'checks'`、`verify_failed` は `stage: 'e2e'`、`write_outside` は開いていた波の `step`（`e2e` か `repro`））。
 
 #326 で残す出来事の種類は `test_failed` だけを使い、`unit` を必ず付ける（1 つのファイルに結べるときは `ref` にその path）。例外は #327 の `after` が残す `verify_failed`（`stage: 'after'`。`unit` と `ref` を同じに付ける。[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。本文は run ごとに変わる値（ログの path・変異の中身）を含めない固定の文にする。ログと変異の中身は status の `results` に置く。
 
@@ -189,7 +189,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 - **同時に流すこと。** 後から始めた `run-tests` が勝ち、前のものは流し終えても記録しない（流した時間は無駄になる）。中断された `run-tests` の子プロセスは止めず、前の番号の写しの中で動き続けうる。前の写しを消せなければ置き場に残る。
 - **終わり方の見分け。** 終了コードが無い実行は `error.code` か `signal` をそのまま載せ、時間切れを名指して見分けない。
 - **内部だけの変更で通ること。** テストを書く役の判断で、実行では確かめない。
-- **実装の後に書き直したテスト。** 実装の前の結果を持たず（`hash` が合わず）、落ちた理由を判定しない。`before` は流し直さない（固定のファイルがある run も同じ）。変異だけで確かめ、`unseen` に載せる。#327 の固定のファイルは、緑の記録が無いので loom が `pin_not_green` で止める（[test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
+- **実装の後に書き直したテスト。** 実装の前の結果を持たず（`hash` が合わず）、落ちた理由を判定しない。変異だけで確かめ、`unseen` に載せる（段の `before` は実装前の写しで流し直す）。
 - **symlink のテストのファイル。** `T` のファイルが symlink の repo は、除いた後に戻せず `readable: false` になる。symlink の実装のファイルには変異を当てない。
 - **実装のファイルは文字列として置き換えられること。** 当てる先の無い単位は変異 0 件として `unseen` に載る。
 
@@ -197,13 +197,12 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 | 論点 | 答え |
 |---|---|
-| 実装の前の規則と差し戻しの経路 | 「実装の前の実行」の規則。提出は拒まず、出来事を残し、loom の実装の前の関門が `blocked` で止める。test か design の `rework` で直す |
+| 実装の前の規則と差し戻しの経路 | 「実装の前の実行」の規則。提出は拒まず、出来事を残す。loom の段 `test` では指摘になり、手 1 へ戻る |
 | 変異を当てる先と INV-2 | 「写しの置き場と INV-2」 |
 | 内部だけの変更で通る側 | 「実装の後（`full`）の変異と落ちた理由」の最後の段落。実行では確かめない |
-| update で既に満たされているケース | verify は出来事を残すだけで、loom が `blocked` で止まる。design の `rework` でケースを直す。期待の変わらない既存のテストは、そもそも `test_uses` に置いて `T` に入れない（design） |
+| 今の実装で既に満たされているケース | verify は出来事を残すだけで、直すのは設計（ケースを直す）。期待の変わらない既存のテストは、そもそも `test_uses` に置いて `T` に入れない（design） |
 | create で照合が何も確かめないこと | 空振り（実装が無いのに通る）は見つける。落ちた理由は実装の後に判定する（「実装の前の実行」の create） |
 | 実行の権限と test の scripts | test の役も scripts も何も実行しない（loom.md「スキル test」、`test-cli.mjs` に子プロセスを起こす呼び出しは無い）。loom.md「スキル verify」の「実行の権限を verify だけに置く」は audit との対比の文で、固定した argv の実行を全て verify の scripts に集める次の文と合わせて、この節の実行も verify の scripts が持つ |
-| 「verify が落ちた」の「落ちた」 | [loom の詳細設計](../../loom/references/design.md#verify-が落ちたの読み分け) で定義する |
 | 固定した argv の結果から各テストの結果を指紋で読む方法 | 「各テストの結果の読み方」。道具ごとの出力の違いは扱わず、終了コードだけを読む |
 
 **Issue 本文の「やること」と「完了の条件」。** ずれのある行は、設計の合格の後に Issue 本文を直す。
@@ -213,9 +212,9 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 | やること：実装より前に書いたテストを流し、意図した理由で落ちることを単位ごとに記録する | 「実装の前の実行」（流す・`ok`）と「落ちた理由」（`reasons`）。記録は `out/verify/status.json` の `before.results` | 落ちた理由を判定するのは実装の後の実行役（loom.md の決定）。Issue 本文を直す |
 | やること：構文エラー・import の失敗・環境の不備は「落ちた」に数えない | 構文の誤りと設計に無い path の import は `defect`、環境は `environment`、終了コードが無い実行（時間切れ・signal・起動の誤り）は `code: null`。どれも `intended` に数えない | create で、設計が置く実装のモジュールが無いことによる import の失敗は `intended` に数える（「落ちた理由」の 1 つ目の理由）。Issue 本文を直す |
 | やること：実装の後に、振る舞いを壊す変異でテストが落ちることを確かめる | 「実装の後（`full`）の変異と落ちた理由」 | なし |
-| やること：実装の前に落ちないテストと、変異で落ちないテストは差し戻す | 出来事 `test_failed` を残し、loom が `blocked` で止まる（実装の前は `verify_before_failed`、実装の後は `verify_failed`）。test の `rework` で直す | 提出の時に拒むのでなく、loom が止めてから差し戻す（test は何も実行しない。loom.md の決定）。Issue 本文を直す |
-| 完了：実装の前に落ちないテストが受理されないことを、通しのテストで示す | 下の「通しのテスト」の 1。loom が implement へ進まず `blocked` で止まることで示す | 「受理されない」を「implement へ進まず止まる」と読む（loom の詳細設計の「関門」）。Issue 本文を直す |
-| 完了：変異で落ちないテストが検出されることを示す | 下の「通しのテスト」の 2 と、下の負例の `survived` | なし |
+| やること：実装の前に落ちないテストと、変異で落ちないテストは差し戻す | 出来事 `test_failed` を残す。実装の前に落ちないテストは、loom の段 `test` の指摘になって戻る | 変異で落ちないテストは差し戻さず、loom の報告で開示する |
+| 完了：実装の前に落ちないテストが受理されないことを、通しのテストで示す | 下の「通しのテスト」。指摘が残り、段 `impl` へ進まないことで示す | 「受理されない」を「段 `impl` へ進まない」と読む |
+| 完了：変異で落ちないテストが検出されることを示す | 下の負例の `survived` | なし |
 | 完了：落ちた理由の記録が `out/test/status.json` にある | `out/verify/status.json` の `before.results[].reason` | test は何も実行せず、流して判定するのは verify なので、記録は verify の契約に置く（loom.md の決定）。test の契約に置くと、verify が test の契約を書くことになり INV-2 に反する。Issue 本文を直す |
 
 ### 負例のテスト
@@ -292,9 +291,7 @@ loom.md「スキル verify」の、実装の前のテストの実行とテスト
 
 **ledger（`ledger/scripts/contracts.test.mjs`・`place.test.mjs`）。** `before`・`mutants` の欠け、`before.results` の `hash` の欠け、閉集合の外の `verdict`、`mode` の閉集合の外を読み出しが拒む。`copyIn` が木の中を指す symlink を link のまま写し、実行の権限を保ち、`exclude` を写さない。外を指す symlink・壊れた symlink があれば何も写さずに `outside_link` で拒む。`..`・絶対 path・置き場の中の外向きの symlink・置き場が `srcAbs` の中にある場合を拒む。`removeOwn` が置き場の外を消さず、無いものを消しても失敗しない。写しの link の中身は、link の親から実体への相対 path で、写しの中で解くと写しの中の同じ実体に着く（相対で余分な `..` がルートで止まる形、`../<元の名前>/x` の形、絶対 path の形の 3 つで、元の木も写しの外も指さない）。壊れた symlink と輪の symlink は `outside_link`。自分の親を指す link（`self -> .`）は、相対 path が空になるので中身を `.` にして写す（空の target は symlink(2) が拒む）。元の読めないファイルは `LedgerError`（`unreadable` と相対 path）。写しのファイルは元の mode に所有者の読み書きを足しただけで、実行の bit と group・other の bit は元のまま（`0o444` の元は `0o644`、`0o600` は `0o600`、`0o755` は `0o755`）。1 つのファイルを写す `copyIn` で `srcAbs` が symlink なら `outside_link`。既にある読み出し専用の写しのファイルへの `copyIn` は置き換わる。`removeOwn` が読み出し専用のディレクトリを含む木を消す。消す木の中に置き場の外のディレクトリを指す symlink があっても、外のディレクトリの mode は変わらず、中身も消えない。socket か FIFO は写さず、他は写す（作れる環境のときだけ）。INV-2 の実行のテストに `copyIn`・`removeOwn` を足し、増えたファイルが自分の置き場の中だけであることを照らす。
 
-**通しのテスト（`tests/loom-verify.test.mjs`）。** Issue の完了の条件を示す。偽のテストの道具（上と同じ）、偽の役（test_writer・runner）で、loom の `next` から本物の test・verify・loom の CLI を通す。
-1. 実装の前に通るテスト：test_writer が、実装に触れず何も確かめないテストのファイルを書く。loom が verify の実装の前の実行を呼び、`ok: false` と出来事 `test_failed` が残り、loom が implement を呼ばずに `blocked`（`verify_before_failed`）で止まる。test_writer が落ちるテストに書き直すと、実装の前の実行がもう一度流れ、`ok: true` で implement に進む。
-2. 変異で落ちないテスト：実装の後、runner の変異で全てのテストが通る（`survived`）。verify の status に `survived` と出来事 `test_failed` が残り、loom が `blocked`（`verify_failed`）で止まる。
+**通しのテスト。** 単体の CLI の通しは `tests/loom-verify.test.mjs`、段の手での通しは `tests/loom-before-cases.test.mjs` と `tests/loom-full-stage.test.mjs`。
 
 ### 実装で変えるもの
 
@@ -318,7 +315,7 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 
 ### 測定の定義（`--measure`）
 
-`init --measure <file>` は JSON の配列 `[{ "criterion": "C3", "argv": ["node", "bench.mjs"], "runs": 5 }]` を受ける。`criterion` は goal の `numeric` の基準の id、`argv` は空でない文字列の配列（`--check` と同じ文法、shell なし）、`runs` は省略時 5、最小 5（benchmark-checklist）、最大 30。`criterion` が goal の `numeric` の基準でない、同じ基準が 2 つある、`runs` が範囲外のものは init で拒む（結び付けは基準の id の 1 本で、指標と失敗とする値は goal の基準が持ち、測定の側は持たない）。`numeric` の基準に測定が無いときは、loom が goal の直後に `blocked`・`cause: 'numeric_without_measure'` で止める（`invariant_without_test` と同じ形）。
+`init --measure <file>` は JSON の配列 `[{ "criterion": "C3", "argv": ["node", "bench.mjs"], "runs": 5 }]` を受ける。`criterion` は goal の `numeric` の基準の id、`argv` は空でない文字列の配列（`--check` と同じ文法、shell なし）、`runs` は省略時 5、最小 5（benchmark-checklist）、最大 30。`criterion` が goal の `numeric` の基準でない、同じ基準が 2 つある、`runs` が範囲外のものは init で拒む（結び付けは基準の id の 1 本で、指標と失敗とする値は goal の基準が持ち、測定の側は持たない）。`numeric` の基準に測定が無いときは、loom の `expand-todo` が拒む。
 
 測定の argv は、**標準出力の最後の行**に次の JSON を 1 つ出す約束を持つ。`{ "value": 数, "unit": "ms", "errors": 0以上の整数, "work": 0以上の整数, "config": "条件を表す文字列" }`。`value` が測った値、`errors` が計測区間のエラーの数、`work` が計測区間で実際に処理した件数（0 は処理が走っていない）、`config` は測った側が使った条件（ビルド種別・並列度・データの規模など。両側で同じ文字列になるように測定の argv が出す）。読めない・欄が足りない・型が違う・終了コードが 0 以外・時間切れの 1 回は「失敗した実行」として数え、他の回の結果を捨てない。
 
@@ -343,11 +340,11 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 
 ### 流れ
 
-「実装の後」の並び・吟味の担当・止まり方は、この節（#329）のどこでも mode の run のもの。playbook の run は「[段の実装の後の実行](#段の実装の後の実行)」に従う。
+「実装の後」の並びと吟味の担当は、単体の CLI のもの。loom の段 `impl` は「[段の実装の後の実行](#段の実装の後の実行)」に従う。
 
-- **設計の前（update だけ。mode `symptom` の段を使う）**: goal に `numeric` の基準があれば、`measure` 段（scripts だけ。`run-measure`）が repo を `numeric/base`（`copyIn`、`.git` を除く）へ写し、各基準の `runs` 回を流して基準側として記録する。scripts の `baselineProblems`（`numeric.mjs`）が基準側だけで判断不能（上の表の `straddles` を除く理由）なら、役を起動せず `base` の行を `verdict: 'inconclusive'` で記録する。判断不能でなければ、再現キューに `numeric:<基準>` の項目（鍵は `n:<goal の版>`）を足し、**症状の段と同じ 1 体の実行役**が吟味する（増分は loom.md の表のとおり、両方の基準があっても 1 体。数値だけのときも 1 体）。吟味は `{ finding_id, verdict: 'sound'|'inconclusive', limiter, checks: { both_sides_tuned, within_limits, reproducible, matters }, summary }`。制限要因（`limiter`）を名指せない（空）か、`checks` に偽があれば、役は `inconclusive` で提出する（`sound` で出した提出は scripts が拒み、試行の上限で `needs_input` にする）。基準値の吟味が判断不能なら、再現できない症状（決定 5）と同じく loom が `needs_input` で利用者へ返す（`answer` か `dismiss` で受け入れて進める。進めた場合は報告の notes に残す）。
+- **設計の前（mode `symptom` の段を使う。loom では `fix` の段 `analyze`）**: goal に `numeric` の基準があれば、`measure` 段（scripts だけ。`run-measure`）が repo を `numeric/base`（`copyIn`、`.git` を除く）へ写し、各基準の `runs` 回を流して基準側として記録する。scripts の `baselineProblems`（`numeric.mjs`）が基準側だけで判断不能（上の表の `straddles` を除く理由）なら、役を起動せず `base` の行を `verdict: 'inconclusive'` で記録する。判断不能でなければ、再現キューに `numeric:<基準>` の項目（鍵は `n:<goal の版>`）を足し、**症状の段と同じ 1 体の実行役**が吟味する（増分は loom.md の表のとおり、両方の基準があっても 1 体。数値だけのときも 1 体）。吟味は `{ finding_id, verdict: 'sound'|'inconclusive', limiter, checks: { both_sides_tuned, within_limits, reproducible, matters }, summary }`。制限要因（`limiter`）を名指せない（空）か、`checks` に偽があれば、役は `inconclusive` で提出する（`sound` で出した提出は scripts が拒み、試行の上限で `needs_input` にする）。基準値の吟味が判断不能でも verify は止まらず、`base` の行に残す。
 - **実装の後（full）**: 並びは `after → checks → measure → e2e → mutants → repro`。`measure` 段は、`numeric` の基準ごとに `numeric/base`（あれば）と `numeric/after`（今の repo の写し）を**交互に**（基準側・変更後・基準側…）`runs` 回ずつ流す（時間の偏りを両側に均す）。create は基準側が無く、変更後だけを流す。結果は `impl_key` で古くなる。通しの実行役が `e2e` の提出に `numeric_reviews`（基準ごとに 1 件。形は設計の前の吟味と同じ）を足す。`numeric_reviews` の件数が測った基準と一致しなければ提出を拒む。
-- **loom**: 実装の後に `threshold` が `failed` か `verdict` が `regressed` なら出来事 `verify_failed` を残し、`blocked`（`numeric_failed`）で止まる。`inconclusive`（役の吟味の `inconclusive` を含む）は合格に数えず、`numeric_halt` で `needs_input`（`answer` か `dismiss`。`dismiss` した判断不能は報告の notes に「合格に数えていない」と残す）。基準側が `inconclusive` のまま進めた基準は比べの意味が無いので、実装の後も判断不能（理由 `base_inconclusive`）として扱い、また `numeric_halt` で問う（ledger の `numericAfterState`）。
+- **判定の後**: `threshold` が `failed` か `verdict` が `regressed` なら出来事 `verify_failed` を残し、loom の段 `impl` では指摘になって差し戻る。`inconclusive`（役の吟味の `inconclusive` を含む）は合格に数えず、差し戻さずに報告で開示する。基準側が `inconclusive` の基準は比べの意味が無いので、実装の後も判断不能（理由 `base_inconclusive`）として扱う（ledger の `numericAfterState`）。
 
 ### 契約（`out/verify/status.json` の `numeric`）
 
@@ -355,7 +352,7 @@ loom.md「スキル verify」の、goal の `numeric` の基準（goal の [受�
 
 ### 負例のテストと限界
 
-テストは `scripts/numeric.test.mjs`（純関数の全数）、`scripts/numeric-flow.test.mjs`（CLI の流れ）、`tests/loom-router.test.mjs`（loom の門と init の拒否）、`tests/loom-verify.test.mjs`（loom の通し）。負例: 回数不足・失敗した実行・エラーあり・処理なし・単位違い・片側だけ条件違いが `inconclusive`、基準側と変更後の差がばらつきより小さい（範囲が重なる）と `no_difference`、基準側が判断不能なら `needs_input`、`numeric` の基準に測定が無いと init 前に止まる、測定の `criterion` が基準と合わない init の拒否、`sound` の提出に制限要因が無い・`checks` に偽があると拒否（役が `inconclusive` で出せば判断不能）。
+テストは `scripts/numeric.test.mjs`（純関数の全数）、`scripts/numeric-flow.test.mjs`（CLI の流れ）、`tests/loom-router.test.mjs`（loom の `init` の拒否）、`tests/loom-full-stage.test.mjs`（loom の `expand-todo` の拒否と通し）。負例: 回数不足・失敗した実行・エラーあり・処理なし・単位違い・片側だけ条件違いが `inconclusive`、基準側と変更後の差がばらつきより小さい（範囲が重なる）と `no_difference`、`numeric` の基準に測定が無い `expand-todo` の拒否、測定の `criterion` が基準と合わない init の拒否、`sound` の提出に制限要因が無い・`checks` に偽があると拒否（役が `inconclusive` で出せば判断不能）。
 
 限界（ここ 1 か所）。(1) 測定の argv が出す `config` が実際の条件を表すかは測定の argv の責任で、scripts は一致しか見ない。(2) 範囲の重なりは検定でなく実行ごとの min・max の比べで、回数が少ないほど甘い（最小 5 は一次の値）。(3) 相対の閾値（今より 20% 遅くしない）は扱わず、goal の `fail` は絶対値のまま（goal の「限界」。利用者に絶対値を問う）。(4) 単位は文字列の一致だけで、`ms` と `s` の換算をしない。(5) 吟味の中身（制限要因が正しいか）は役の判断で、機械は空でないことと `checks` の真偽だけを見る。
 

@@ -538,17 +538,6 @@ export function reproIds(goal, verifyStatus = null) {
   const ok = new Set(symptomRows(goal, verifyStatus).filter((r) => r.verdict === 'reproduced').map((r) => r.criterion))
   return ids.filter((id) => ok.has(id))
 }
-// 再現の基準を、症状が起きた・起きなかった・今の goal の版の行が無いに分ける。
-export function symptomState(goal, verifyStatus) {
-  const rows = new Map(symptomRows(goal, verifyStatus).map((r) => [r.criterion, r.verdict]))
-  const out = { reproduced: [], unreproduced: [], missing: [] }
-  for (const c of reproCriteria(goal)) {
-    const v = rows.get(c.id)
-    if (v === undefined) out.missing.push(c.id)
-    else (v === 'reproduced' ? out.reproduced : out.unreproduced).push(c.id)
-  }
-  return out
-}
 // 設計の契約の units の、再現のファイル（repros）の和。
 export const reproSets = (units) => ({ repros: [...new Set(listOf(units).filter((u) => u && typeof u === 'object').flatMap((u) => listOf(u.repros)))].sort() })
 // テストの設計から始めた run の共有の判定（test の references/design.md「テストの設計の契約」）。
@@ -838,7 +827,7 @@ export function unitRepros(goal, unit) {
 // 数値の基準の共有の判定（#329。verify の references/design.md「数値の判定（#329）」）。引数だけを読み、投げない。
 const numericRows = (status) => listOf(status && status.numeric).filter((r) => r && typeof r === 'object')
 export const numericIds = (goal) => listOf(goal && goal.criteria).filter((c) => c && c.kind === 'numeric').map((c) => c.id)
-// 失敗: 閾値を満たさないか、基準側より悪化した。loom の関門・numericAfterState・verify の出来事が同じ式を使う。
+// 失敗: 閾値を満たさないか、基準側より悪化した。numericAfterState と verify が同じ式を使う。
 export const numericFailed = (row) => !!row && (row.threshold === 'failed' || row.verdict === 'regressed')
 // --measure の goal に依らない形の検査（loom の init と verify の parseMeasure が共有する）。problems を返す。
 export const NUMERIC_MIN_RUNS = 5
@@ -902,7 +891,7 @@ export const SURFACE = Object.freeze({
   read: Object.freeze(['readContract', 'listContracts', 'readAttached', 'readLog', 'readFindings', 'readTodo', 'readRun', 'listRuns', 'scanRuns', 'readParentRef', 'readSelfRun', 'runsParent', 'runRepoOf']),
   kinds: Object.freeze(['KIND']),
   pure: Object.freeze([
-    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'symptomState', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
+    'goalVerified', 'goalSourceChanges', 'layerQuoteProblem', 'probeQueryKinds', 'pinSets', 'invariantIds', 'unitInvariants', 'reproIds', 'numericIds', 'numericPasses', 'numericFailed', 'numericMeasureProblems', 'NUMERIC_MIN_RUNS', 'NUMERIC_MAX_RUNS', 'numericBaseState', 'numericAfterState', 'reproSets', 'unitRepros', 'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests', 'coverIds', 'SPEC_ID', 'specIdsOf', 'TRACE_KINDS', 'specDeclaration', 'markedSpecIdsOf', 'isPrdPlan', 'NO_FLOW', 'BOUNDARY_MARK', 'isBoundaryTest', 'boundaryRulesOf', 'boundaryProblems', 'mergeBoundaryRules', 'boundaryTestOf', 'runTest', 'unitFileProblems', 'caseId', 'caseFormProblems', 'caseCoverageProblems', 'LedgerError', 'contentHash', 'MAX_ATTEMPTS', 'UNIT_MAX_BYTES', 'addEvent', 'lineOf', 'packUnitsTo',
     'launchMismatches', 'unwrap', 'claimRow', 'sq', 'submitCmd', 'recordCall', 'closeCall', 'waveProgress', 'noProgress',
     'hashFiles', 'outsideChanges', 'freshFile', 'snapshotFile', 'readInputs', 'workflowSource', 'pendingWorker',
     'canon', 'norm', 'isRel', 'fenceMask', 'quoteProblem', 'QUOTE_MIN', 'QUOTE_RULE', 'CRITERION_KINDS', 'REQUEST_ROLES', 'GOAL_JUDGMENT_FIELDS', 'GOAL_INPUT_KEYS', 'UNCERTAINTY', 'CORE_INSTALL', 'resolveCoreBin',

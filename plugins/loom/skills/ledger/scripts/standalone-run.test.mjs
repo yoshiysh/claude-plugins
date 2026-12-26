@@ -442,7 +442,7 @@ test('U2A27: status の書き込みの停止の行は、同じ status の書き�
   assert.equal(rows().filter((r) => r.kind === 'block').length, 1)
 })
 
-const loomStatus = (stopped) => validStatus({ stopped, mode: 'create', cycle_limit: 2, skills: [], unverified: [], notes: [] })
+const loomStatus = (stopped) => validStatus({ stopped, playbook: 'create', cycle_limit: 2, skills: [], unverified: [], notes: [] })
 test('U2C38: loom の run の rows.jsonl に追記できないとき stopped が complete の status.json の書き込みは保存したまま run_record_failed で投げ、直して同じ status を書き直すと end の行がちょうど 1 件', (t) => {
   const { state, H, rows, dir } = boardOf(t, 'loom')
   const restore = breakRows(dir)

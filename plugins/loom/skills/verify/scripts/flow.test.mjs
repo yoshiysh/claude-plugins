@@ -1670,7 +1670,7 @@ test('設計の写し: e2e の入力の設計書は out/design/ の写しの pat
   assert.match(seen2[0].error, /指紋/)
 })
 
-// 設計の契約の無い run（loom の review mode の repro・単独の verify）は、設計の入力を解かずに null と空のまま渡す。
+// 設計の契約の無い run（loom の review の repro・単独の verify）は、設計の入力を解かずに null と空のまま渡す。
 test('設計の写し: 設計の契約が無い repro の run でも query は通り、入力の design は arch_file: null・units: [] のまま', async (t) => {
   const audit = auditStatusFixture([
     { id: 'F1', claim: '空入力で落ちる', layer: '実装', severity: 'high', evidence_level: 2, claim_kind: 'behavior', paths: ['src/app.mjs'], groups: [] },

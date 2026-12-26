@@ -871,7 +871,7 @@ function cmdClaim(o) {
 function cmdQuery(o) {
   const stateArg = need(o, 'state')
   // 設計の写し（design の references/design.md「設計の写し」）: 台帳は契約の名前だけを持ち、役の入力を組むたびに、台帳の選んだ設計の添付を指紋と照らして path に解く。
-  // 設計の契約の無い run（loom の review mode の repro など）は arch_file が null で units が空なので、解かずにそのまま渡す。
+  // 設計の契約の無い run（playbook review の再現など）は arch_file が null で units が空なので、解かずにそのまま渡す。
   const designInputs = (L) => {
     const doc = (name) => (L.reads_test_design ? readAttached(stateArg, KIND.TEST_DESIGN, name) : readAttached(stateArg, KIND.DESIGN, name)).path
     return { version: L.design_version, arch_file: L.arch_file === null ? null : doc(L.arch_file), units: L.units.map((u) => ({ ...u, file: doc(u.file) })) }

@@ -41,7 +41,7 @@ export const finding = (id, claim) => ({
   paths: ['docs/spec.md'], groups: [], claim_kind: 'doc_mismatch', evidence_level: 2, unverified: false, restored: false, dropped: false,
 })
 const OWN_FIELDS = {
-  loom: { mode: 'create', cycle_limit: 3, skills: [], unverified: [], notes: [] },
+  loom: { playbook: 'create', cycle_limit: 3, skills: [], unverified: [], notes: [] },
   verify: { mode: 'full', numeric: [], impl_key: null, checks: { passed: null, key: null, results: [] }, e2e: null, repro: [], symptom: [], before: null, mutants: null, after: null },
   implement: { design_version: 'd1', units: [], boundary_test: null },
   test: { design_from: 'design', design_version: 'd1', units: [] },

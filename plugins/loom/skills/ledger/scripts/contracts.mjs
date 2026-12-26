@@ -549,6 +549,7 @@ export const EXPERIMENT_RESULTS_SCHEMA = obj({
 })
 
 // loom の報告の形（loom の references/design.md「報告の形（#334）」）。項の種類・状態の閉集合と必須の欄をここに置く。
+// 種類の cycles・baseline・symptom・numeric・mutants は、過去の run の status を読むためだけに受ける（今の loom は書かない）。
 export const REPORT_ACTION_KINDS = Object.freeze(['cycles', 'baseline', 'symptom', 'numeric', 'mutants', 'limit', 'blocked', 'child', 'failed', 'approval'])
 export const ASKED_STATES = Object.freeze(['met', 'unmet', 'unverified', 'pending'])
 export const REPORT_ASKED = obj({ id: text, kind: { type: 'string', enum: ['goal', ...Object.keys(CRITERION_KINDS)] }, text, state: { type: 'string', enum: [...ASKED_STATES] }, result: text })
@@ -593,6 +594,7 @@ export const REPORT_SCHEMA = obj({
 
 export const LOOM_STATUS_SCHEMA = {
   ...statusSchema({
+    // mode と cycle_limit は、過去の run の status を読むためだけに受ける（今の loom は書かない）。
     mode: orNull({ type: 'string', enum: ['create', 'update', 'review'] }),
     playbook: orNull(text),
     cycle_limit: { type: 'int', min: 1 },
@@ -608,7 +610,7 @@ export const LOOM_STATUS_SCHEMA = {
     experiments: list(EXPERIMENT_ANSWER),
     // 停止しているときの報告（組み立ては loom の scripts。#334）。
     report: REPORT_SCHEMA,
-  }, ['mode', 'playbook', 'skipped_stages', 'experiments', 'report']),
+  }, ['mode', 'playbook', 'cycle_limit', 'skipped_stages', 'experiments', 'report']),
   refine: (d) => ((typeof d.mode === 'string') === (typeof d.playbook === 'string') ? ['mode と playbook のちょうど一方を持つこと'] : []),
 }
 

@@ -1,52 +1,14 @@
-// loom の停止の報告の形（references/design.md「報告の形（#334）」）。decide の結果と契約ファイルからの純粋な射影で、
+// loom の停止の報告の形（references/design.md「報告の形（#334）」）。停止の判定と契約ファイルからの純粋な射影で、
 // 状態も遷移も停止の条件も持たない。ファイル I/O もしない（loom-cli.mjs が next の停止で組んで台帳と status に載せる）。
 import path from 'node:path'
-import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry, symptomState } from '../../ledger/scripts/api.mjs'
-import { ACTION_ADVICE, LOOM_STATUS_PATH, filled, humanAction } from './loom-advice.mjs'
+import { LedgerError, adviceOf, adviceProblems, numericAfterState, stageEntry } from '../../ledger/scripts/api.mjs'
+import { ACTION_ADVICE, LOOM_STATUS_PATH, approvalAction, filled } from './loom-advice.mjs'
 import { reproHandled } from './completion.mjs'
 import { auditPhaseOf } from './stage-driver.mjs'
-import { acceptedUnreproduced, cycleLimit } from './loom-core.mjs'
-
-export { ACTION_ADVICE }
 
 const arr = (x) => (Array.isArray(x) ? x : [])
-// blocked の cause ごとの推奨と影響。decide が返す cause は全て載せる（テストがソースと照らす）。子の cause は GENERIC_BLOCKED。
+// blocked の cause ごとの推奨と影響。loom が返す cause は全て載せる（テストがソースと照らす）。子の cause は GENERIC_BLOCKED。
 export const CAUSE_ADVICE = Object.freeze({
-  invariant_without_test: { recommendation: '--test つきの新しい stateDir でやり直す', impact: '振る舞い不変の基準にテストの argv が無いと確かめられない' },
-  numeric_without_measure: { recommendation: '--measure つきの新しい stateDir でやり直す', impact: '数値の基準の測り方が無いと基準値が取れない' },
-  symptom_missing: { recommendation: '新しい stateDir でやり直す', impact: '症状の段の結果が verify に残っていない' },
-  numeric_missing: { recommendation: '新しい stateDir でやり直す', impact: '数値の基準の測定の行が verify に残っていない' },
-  repro_without_test: { recommendation: '--test つきの新しい stateDir でやり直す', impact: '症状が起きたのに再現のテストを実行できない' },
-  goal_changed: { recommendation: '新しい stateDir でやり直す', impact: 'design は既存の台帳で目標の版を差し替えられない' },
-  verify_without_test: { recommendation: 'テストの argv を渡した新しい stateDir でやり直す', impact: 'verify の台帳にテストの argv が無い' },
-  pin_not_green: { recommendation: '新しい stateDir でやり直す', impact: '固定のテストに今の中身の緑の記録が無い' },
-  repro_not_red: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに今の中身の赤の記録が無い' },
-  numeric_failed: { recommendation: '新しい stateDir でやり直す', impact: '数値の基準が閾値を満たさないか悪化のまま' },
-  repro_not_green: { recommendation: '新しい stateDir でやり直す', impact: '再現のテストに実装の後の緑の記録が無い' },
-  audit_design_failed: {
-    recommendation: 'out/audit/status-design.json の指摘を確認して設計を修正する（振り返りが必要な場合は retro を明示的に実行する）',
-    impact: '設計の検査で問題が見つかったため先へ進まない',
-    risk: '設計の指摘を解消しないまま進めると下流のテスト・実装で手戻りが広がる',
-    answer_with: 'design の CLI で設計を修正して更新した後に CLI next を流す（再検査される）',
-  },
-  verify_before_failed: {
-    recommendation: '実装の前に通ったテストを書き直す（振り返りが必要な場合は retro を明示的に実行する）',
-    impact: '実装の前に通るテストがあるため実装へ進まない',
-    risk: '検出力のないテストのまま実装へ進むと欠陥を検出できない',
-    answer_with: 'test の CLI でテストを書き直した後に CLI next を流す（verify(before) が再実行される）',
-  },
-  verify_failed: {
-    recommendation: 'out/verify/status.json の失敗内容を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）',
-    impact: '検証が失敗したため完了しない',
-    risk: '失敗を解消しないまま進めると受け入れ基準を満たさない実装が残る',
-    answer_with: 'implement の CLI（または test の CLI）で修正した後に CLI next を流す（verify(full) が再実行される）',
-  },
-  audit_impl_failed: {
-    recommendation: 'out/audit/status-impl.json の指摘を確認して修正する（振り返りが必要な場合は retro を明示的に実行する）',
-    impact: '実装の検査で問題が見つかったため完了しない',
-    risk: '実装の指摘を解消しないまま終えると目標や設計との食い違いが残る',
-    answer_with: 'implement の CLI で実装を修正した後に CLI next を流す（audit(impl) が再検査される）',
-  },
   code_without_test: {
     recommendation: 'テストの段を外さずに todo を展開し直す',
     impact: 'テストを外した run の設計にコードの単位があるため、実装へ進まない',
@@ -104,11 +66,12 @@ export const CHANGED_REVIEW_ADVICE = Object.freeze({
   risk: '取り消した run の指摘は、新しい run の報告に載らない',
   answer_with: 'CLI record-hand --state <stateDir> --cancel で run を終え、CLI expand-todo --state <stateDir> で新しい run を開く',
 })
-export const GENERIC_BLOCKED = Object.freeze({
+const GENERIC_BLOCKED = Object.freeze({
   recommendation: '止まった子スキルの原因を直してから CLI next に戻る（直せないときは新しい stateDir でやり直す）',
   impact: '子スキルの止まりが解けるまで進まない',
+  risk: 'やり直すと、この stateDir の成果は引き継がれない',
+  answer_with: '新しい stateDir で CLI init からやり直す（子スキルの原因なら子の CLI で解いて CLI next）',
 })
-const BLOCKED_COMMON = { risk: 'やり直すと、この stateDir の成果は引き継がれない', answer_with: '新しい stateDir で CLI init からやり直す（子スキルの原因なら子の CLI で解いて CLI next）' }
 
 // 子スキルの問い。推奨・根拠・リスクは問いを出した役かスキルが書いたものをそのまま写す（作らない）。欠いた問いは契約違反なので止める
 // （子の status は ledger のスキーマが先に拒むので、ここへ来るのは契約を飛ばして呼んだときだけ）。
@@ -132,13 +95,13 @@ function childAction(q, h) {
   }
 }
 
-function limitAction(d, L, snap) {
+function limitAction(d, L) {
   const used = d.agents_total
   const h = d.halted_skill
   return filled('limit', {
     id: 'limit',
     ask: h ? `スキル ${h.skill} の上限に達した。上限を上げて続けるか、ここで打ち切るか` : undefined,
-    evidence: h ? `${h.status_path}: ${arr(h.reasons).join('。')}` : `${LOOM_STATUS_PATH}: agents_total ${used} / max_agents_total ${L.config.max_agents_total}（周 ${L.cycle} / ${cycleLimit(L)}）`,
+    evidence: h ? `${h.status_path}: ${arr(h.reasons).join('。')}` : `${LOOM_STATUS_PATH}: agents_total ${used} / max_agents_total ${L.config.max_agents_total}`,
   })
 }
 
@@ -154,8 +117,8 @@ function blockedAction(d) {
     has_recommendation: true,
     impact: adv.impact,
     evidence: `${arr(d.reasons).join('。')}${d.halted_skill ? `（${d.halted_skill.status_path}）` : ''}`,
-    risk: adv.risk || BLOCKED_COMMON.risk,
-    answer_with: adv.answer_with || BLOCKED_COMMON.answer_with,
+    risk: adv.risk,
+    answer_with: adv.answer_with,
   }
 }
 
@@ -170,57 +133,16 @@ function failedAction(d) {
   })
 }
 
-const covered = (snap) => new Set(arr(snap.design && snap.design.units).flatMap((u) => arr(u && u.covers)))
-
 // 完了の照合の状態から報告の state へ（references/design.md「完了の照合」の「報告」）。
 const COMPLETION_STATE = { met: 'met', unmet: 'unmet', unverified: 'unverified', undetermined: 'unverified', pending: 'pending' }
 
-// 頼まれたこと（create・update と、playbook の create・fix だけ）。state の根拠は、mode では symptomState・numericAfterState・設計の covers、playbook では完了の照合。
-function askedItems(L, snap, d) {
-  const stop = d.stop
-  if (snap.completion) {
-    const lacking = unmeasured(snap)
-    return snap.completion.items.map(({ id, kind, text, state, detail }) => (state === 'met' && lacking.has(id)
-      ? { id, kind, text, state: 'unverified', result: `測定では確かめていない（${lacking.get(id)}）。読解の判定: ${detail}` }
-      : { id, kind, text, state: COMPLETION_STATE[state], result: detail || '判定の理由の記録が無い' }))
-  }
-  if (L.mode !== 'create' && L.mode !== 'update') return []
-  const g = snap.goal
-  if (!g) return []
-  const done = stop === 'complete'
-  const cov = covered(snap)
-  const sym = symptomState(g, snap.verifyStatus)
-  const num = numericAfterState(g, snap.verifyStatus)
-  const accepted = new Set(acceptedUnreproduced(L, snap))
-  const items = arr(g.goal).map((x) => {
-    if (!done) return { id: x.id, kind: 'goal', text: x.text, state: 'pending', result: '停止のため、まだ確かめていない' }
-    return cov.has(x.id)
-      ? { id: x.id, kind: 'goal', text: x.text, state: 'met', result: '設計の単位が受け持ち、完了まで進んだ' }
-      : { id: x.id, kind: 'goal', text: x.text, state: 'unverified', result: 'どの単位の covers にも無く、確かめていない' }
-  })
-  for (const c of arr(g.criteria)) {
-    let state = 'pending'
-    let result = '停止のため、まだ確かめていない'
-    if (c.kind === 'none') {
-      state = 'unverified'; result = '確かめる手段を持たない種類（kind: none）'
-    } else if (c.kind === 'repro') {
-      if (sym.unreproduced.includes(c.id)) { state = accepted.has(c.id) ? 'unverified' : 'pending'; result = accepted.has(c.id) ? '症状が起きないまま受け入れた（未再現）' : '症状が起きなかった。利用者の判断待ち' }
-      else if (done && sym.reproduced.includes(c.id)) { state = 'met'; result = '症状が起き、実装の後の再現テストが緑' }
-      else if (done) { state = 'unverified'; result = '症状の段を流していない（create か --no-exec）' }
-    } else if (c.kind === 'numeric') {
-      const failed = num.failed.find((x) => x.id === c.id)
-      // 完了前の停止では、今の実装の測定だと言えない（rework で実装が変わった後の古い行かもしれない）。不合格だと止まった blocked だけ unmet を言う。
-      if (failed && (done || d.cause === 'numeric_failed')) { state = 'unmet'; result = '閾値を満たさない、または基準側より悪化した' }
-      else if (done && num.passed.includes(c.id)) { state = 'met'; result = '実装の後の測定が合格' }
-      else if (num.inconclusive.some((x) => x.id === c.id)) { state = done ? 'unverified' : 'pending'; result = done ? '判断不能のまま進めた（合格に数えない）' : '判断不能。利用者の判断待ち' }
-      else if (done) { state = 'unverified'; result = '実装の後の測定が無い' }
-    } else if (done) {
-      state = cov.has(c.id) ? 'met' : 'unverified'
-      result = cov.has(c.id) ? '設計の単位が受け持ち、固定のテストの記録を満たして完了まで進んだ' : 'どの単位の covers にも無く、確かめていない'
-    }
-    items.push({ id: c.id, kind: c.kind, text: c.text, state, result })
-  }
-  return items
+// 頼まれたこと（create・fix だけ）。state の根拠は完了の照合。
+function askedItems(snap) {
+  if (!snap.completion) return []
+  const lacking = unmeasured(snap)
+  return snap.completion.items.map(({ id, kind, text, state, detail }) => (state === 'met' && lacking.has(id)
+    ? { id, kind, text, state: 'unverified', result: `測定では確かめていない（${lacking.get(id)}）。読解の判定: ${detail}` }
+    : { id, kind, text, state: COMPLETION_STATE[state], result: detail || '判定の理由の記録が無い' }))
 }
 
 // 実装の後の測定が合格した記録の無い数値の基準と、その理由。
@@ -233,7 +155,7 @@ function unmeasured(snap) {
   ])
 }
 
-// playbook の create・fix で、満たされたと確かめていない項目と、実行指示の結果。
+// create・fix で、満たされたと確かめていない項目と、実行指示の結果。
 function completionLines(snap) {
   if (!snap.completion) return []
   const lacking = unmeasured(snap)
@@ -301,6 +223,9 @@ function afterLines(snap) {
   ])
 }
 
+// 実験で決めた問い（design の status の写し。loom は保存しない）の開示。
+const experimentLines = (snap) => arr(snap.designStatus && snap.designStatus.experiment_answers).map((e) => `実験で決めた問い: ${e.question}（${e.id}）→ ${e.answer}。観測: ${e.observed}。根拠: ${arr(e.evidence).map((x) => x.path).join(', ')}`)
+
 // 直さずに確かめた結果（playbook review の complete だけ。references/design.md「報告の形」）。層の付いた指摘と未実証の指摘は欄を分ける。
 function reviewResult(repo, contract, records, followups, unfinished) {
   const rel = (p) => (p !== null && path.isAbsolute(p) ? path.relative(repo, p) : p)
@@ -343,23 +268,22 @@ const reviewHeadline = (r) => `確かめ終えた。層の付いた指摘は ${r
   + (r.unfinished.length ? `。確かめ切れなかった単位と問いが ${r.unfinished.length} 件ある` : '')
   + (r.not_run.length || r.undetermined.length ? `。流せなかった検査が ${r.not_run.length} 件、種類を決められず確かめていないファイルが ${r.undetermined.length} 件ある` : '')
 
-// d は decide の stop（{ stop, reasons, cause?, halted_skill?, questions?, notes?, unverified?, agents_total?, review_records?, review_queries? }）。
+// d は loom の停止（{ stop, reasons, cause?, halted_skill?, questions?, agents_total?, review_records?, review_queries? }）。
 export function buildReport(L, snap, d) {
   const stop = d.stop
-  const statusPath = LOOM_STATUS_PATH
   const experimentIds = new Set(arr(snap.designStatus && snap.designStatus.experiments).map((e) => e.id))
   let actions = []
   if (stop === 'needs_input') {
-    actions = arr(d.questions).filter((q) => q.kind === 'approval' || !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : humanAction(q, statusPath)))
+    actions = arr(d.questions).filter((q) => q.kind === 'approval' || !experimentIds.has(q.id)).map((q) => (d.halted_skill ? childAction(q, d.halted_skill) : approvalAction(q)))
   } else if (stop === 'limit') {
-    actions = [limitAction({ ...d, agents_total: d.agents_total }, L, snap)]
+    actions = [limitAction(d, L)]
   } else if (stop === 'blocked') {
     actions = [blockedAction(d)]
   } else if (stop === 'failed') {
     actions = [failedAction(d)]
   }
-  const notes = [...new Set([...arr(L.notes), ...arr(d.notes)])]
-  // playbook で外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
+  const notes = [...new Set(arr(L.notes))]
+  // 外した段と理由。disclosures の並びの正本は references/design.md の「開示」。
   const skippedStages = arr(d.skipped_stages || (snap.todo && arr(snap.todo.items).filter((i) => i && i.state === 'skipped')))
   const skippedLines = skippedStages.map((s) => `段 ${s.stage} を外した: ${s.reason}`)
   // 並べ直した段の前の入りの結果は、もう今の結果でないので開示しない。
@@ -400,19 +324,19 @@ export function buildReport(L, snap, d) {
     ...judgmentLines,
     ...completionLines(snap),
     ...afterLines(snap),
+    ...(stop === 'complete' && !review ? experimentLines(snap) : []),
     ...skippedLines,
     ...lightLines,
     ...(review ? [] : followups),
     ...sourceChangeLines,
     ...notes,
-    ...arr(d.unverified).map((u) => `未検証 [${u.phase}] ${u.id}: ${u.claim}（根拠の段 ${u.evidence_level}）`),
   ]
   return {
     stop,
     headline: conditional.length
       ? `条件付きで完了した。事項 ${conditional.map((c) => c.id).join('・')} は自律判断に依り、判断が外れれば満たさない（開示の先頭を確かめる）`
       : review ? reviewHeadline(review) : HEADLINE[stop](actions.length),
-    asked: askedItems(L, snap, d),
+    asked: askedItems(snap),
     actions,
     disclosures,
     ...(review ? { review } : {}),

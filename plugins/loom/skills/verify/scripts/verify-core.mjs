@@ -326,7 +326,7 @@ export function beforeFindings(L) {
   const cases = L.reads_test_design ? casesRun(L) : []
   const bound = new Set(cases.flatMap((c) => c.files.filter((x) => x.rows.length).map((x) => x.path)))
   const fileClaim = ({ f, r }) => {
-    if (r.ok === false) return pins.has(f.path) ? `固定のテストが今の実装で落ちた: ${f.path}（ログ: ${r.log}）` : `実装の前に通った: ${f.path}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`
+    if (r.ok === false) return pins.has(f.path) ? `固定のテストが今の実装で落ちた: ${f.path}（ログの path は out/verify/status.json の before）` : `実装の前に通った: ${f.path}（変える振る舞いが無くても通るので、その振る舞いを確かめていない）`
     return L.reads_test_design && !bound.has(f.path) ? `ケースに結び付かないテストのファイル: ${f.path}` : null
   }
   const found = [...rows.map((x) => ({ path: x.f.path, claim: fileClaim(x) })).filter((x) => x.claim), ...caseFindings(cases)]

@@ -36,7 +36,7 @@ const EXPECTED = {
     // 振る舞いの固定の共有の判定（test の references/design.md「共有の判定（ledger の pure）」）。
     'pinSets', 'invariantIds', 'unitInvariants',
     // 再現のテストの共有の判定（test の references/design.md「再現のテスト（#328）」の「共有の判定」）。
-    'reproIds', 'symptomState', 'reproSets', 'unitRepros',
+    'reproIds', 'reproSets', 'unitRepros',
     'TEST_DESIGN_SOURCES', 'testDesigned', 'stageReadsTestDesign', 'testDesignAsDesign', 'assignTests',
     // 実装の設計とテストの設計に共通の、効く先の id と、単位とファイルの割り当ての規則。
     'coverIds', 'unitFileProblems',
@@ -340,17 +340,6 @@ test('#328 ledger reproIds: verifyStatus があれば、今の goal の版の行
   const goal = rgoal([rcrit('AC1'), rcrit('AC2'), rcrit('AC3')])
   const st = { symptom: [srow('AC1', 'reproduced'), srow('AC2', 'not_reproduced'), srow('AC3', 'reproduced', 'old')] }
   assert.deepEqual(callPure('reproIds', [[goal, st]]), [['AC1']])
-})
-
-test('#328 ledger symptomState: reproduced・unreproduced・missing に分け、古い goal の版の行は missing', () => {
-  const goal = rgoal([rcrit('AC1'), rcrit('AC2'), rcrit('AC3'), rcrit('AC4'), rcrit('AC5', 'none')])
-  const st = { symptom: [srow('AC1', 'reproduced'), srow('AC2', 'not_reproduced'), srow('AC3', 'not_applicable'), srow('AC4', 'reproduced', 'old')] }
-  assert.deepEqual(callPure('symptomState', [[goal, st]]), [{ reproduced: ['AC1'], unreproduced: ['AC2', 'AC3'], missing: ['AC4'] }])
-})
-
-test('#328 ledger symptomState: verifyStatus が null なら全て missing。goal が null なら全て空', () => {
-  const goal = rgoal([rcrit('AC1')])
-  assert.deepEqual(callPure('symptomState', [[goal, null], [null, null]]), [{ reproduced: [], unreproduced: [], missing: ['AC1'] }, { reproduced: [], unreproduced: [], missing: [] }])
 })
 
 test('#328 ledger reproSets: 全ての単位の repros の和（重複を除き既定の順）。無い欄・null は空', () => {

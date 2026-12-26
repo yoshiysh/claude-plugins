@@ -16,11 +16,11 @@ loom の S5（Issue #280）のうち、方式設計・詳細設計とその照�
 
 - 兄弟のコードは `../../ledger/scripts/api.mjs` のみを名前つき静的 import（INV-1）。
 - 台帳と契約ファイル・描画ファイルは `openLedger` の口（`writeOwn`・`writeContract` 等）と `readContract` のみを使う（INV-2）。
-- 現状検査の指摘は `--baseline <file>` で入力として受け、`audit` の status は読まない。先に固定されたテストの設計の契約を除き、下流（`test`・`implement`）を知らず、設計の指紋（`design_hash`）だけを公開する（INV-3）。
+- `audit` の status は読まない。先に固定されたテストの設計の契約を除き、下流（`test`・`implement`）を知らず、設計の指紋（`design_hash`）だけを公開する（INV-3）。
 
 ## 処理の流れ
 
-1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイル・任意の `--baseline <file>` を台帳に記録する。
+1. **初期化（`init`）**: `readContract(stateDir, KIND.GOAL)` で目標契約を読み、存在しない場合、`unmet` が残る場合、Goal が完了していない場合、または Lean の照合済み版と契約版が違う場合は拒否する。`next` でも照合し、初期化時の目標の版と一致することを確かめる。目標・基準・制約・決定・入力ファイル・対象ファイルを台帳に記録する。
 2. **方式設計（`arch`）**: `architect` 1 体が単位一覧（`units`）・境界の約束（`contracts`）・写し（`copies`）・依存と分離の宣言（`boundaries`。[依存と分離の制約](#依存と分離の制約)）・方式の対案（`alternatives`。単位が 2 つ以上なら 2 案と選択。[方式設計の対案と不確かな単位（#331）](#方式設計の対案と不確かな単位331)）・入力読了申告（`inputs_read`/`inputs_not_read`）・方式設計の質問（`questions`。種類 `value`＝価値判断、`experiment`＝動かして決まる問い）を提出する。`shapeProblems(rep, ARCH_SCHEMA)` → `archProblems(rep, ctx)`（テストの設計と共通の割り当ての規則 `unitFileProblems`（ledger）と、方式設計だけの規則 `checkArch`）→ repo 上の既存ディレクトリ衝突・`inputs_read` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理する。テストの設計の契約（`out/test/design.json`）が在れば、役の入力の `test_design` に渡し、ledger の `assignTests` で割り当ての食い違いを拒む。このときだけ `code` の単位の `tests` の件数を問わない（1 つのテストのファイルを複数の単位が揃って満たすことも、1 つの単位が多くのテストを満たすこともあり、分け方はテストの設計が先に決めているため。[test の詳細設計](../../test/references/design.md#テストの設計の契約)）。
 3. **詳細設計（`spec`）**: `need_design: true` の単位を `lineOf(roles, ['unit_designer'])` と `packUnitsTo` で束ね、`unit_designer` が担当ごとに 1 単位の詳細設計を提出する。`shapeProblems(rep, SPEC_SCHEMA)` → `checkSpec(rep, unit, { rowIds, readable, casesInTest })`（`casesInTest` は `--spec` を渡した run で真。ケースはテストの設計が持つので、`cases`・`partitions` が空でなければ拒む） → `premises` の逐語引用照合（`quoteProblem`）を全て通ったときのみ受理し、`design_hash` を更新する。
 4. **描画と契約書出**: 方式設計・詳細設計の更新後、`renderDesign(L)` で `_architecture.md` と各 `<U>.md` を `H.writeOwn('docs/<file>', md)` へ書き出す。`out/design/status.json`（`KIND.DESIGN_STATUS`）は `init`・`ingest` と台帳を保存する各コマンドのたびに書き、`out/design/design.json`（`KIND.DESIGN`）は全単位の設計が完了した `complete` のときだけ、設計書を `H.attach` で `out/design/docs/` へ写した後に書く（[設計の写し](#設計の写しoutdesign-と指紋s12)）。再設計や `rework` に戻ったときは古い `out/design/design.json` を `H.removeContract` で削除する。下流はディレクトリ走査も `design/docs/` も読まず、`out/design/design.json` の `files` に挙がった写しを ledger の `readAttached` で指紋と照らして読む。
@@ -44,7 +44,7 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 | `tests` のファイルは、repo の既存のテストの置き場所と名前の慣習（固定したテストの argv がファイルの置き場所と名前だけで拾う所）に置く | verify は argv を変えず、写しに置くファイルを変えて結果を読む。拾われないファイルは実装の前に通り、空振りとして見つかる |
 
 - #326 では照合（`checkArch`）は変えない。どのテストの期待が変わるかは判断で、静的に照らせないため（#327 の固定のファイルの拒否は [test の詳細設計](../../test/references/design.md#振る舞いの固定327)）。
-- 手引きが守られなかったとき（期待の変わらないテストを `tests` に置いた、拾われない所に置いた）は、verify の実装の前の実行が `ok: false` の出来事を残し、loom が `blocked`（`verify_before_failed`）で止まる。design の `rework` で直す。
+- 手引きが守られなかったとき（期待の変わらないテストを `tests` に置いた、拾われない所に置いた）は、verify の実装の前の実行が `ok: false` の出来事を残す。loom では段 `test` の指摘になる（[段の実装の前の実行](../../verify/references/design.md#段の実装の前の実行)）。
 
 **実装で変えるもの。** `workflows/design-run.js` の `GUIDES.arch`。`scripts/flow.test.mjs` に、`architect` の prompt が上の 4 つの規則の文を持ち、置き換えた前の行を持たないことを照らすケースを足す。
 
@@ -64,7 +64,7 @@ verify が、実装の前と変異の実行で、test の契約の `tests` の�
 - 契約の `version` に写しの指紋を足さない。写しの中身は `design_hash` と境界の約束が決めるため。
 - 消えた単位の古い写し（`out/design/docs/U3.md`）は消さない。契約の `files` に挙がらないので `readAttached` が拒み、読まれない。
 
-**読む側。** 役の入力を組むたびに `readAttached(state, KIND.DESIGN, <名前>)` を呼び、返った path を渡す。台帳には契約の名前（`docs/U1.md`）だけを覚える。path を覚えると、design が完了し直したときに照らしていない写しを役に渡すため。設計の契約の無い run（loom の review mode の repro など）では、verify は `arch_file: null`・`units: []` を渡す。
+**読む側。** 役の入力を組むたびに `readAttached(state, KIND.DESIGN, <名前>)` を呼び、返った path を渡す。台帳には契約の名前（`docs/U1.md`）だけを覚える。path を覚えると、design が完了し直したときに照らしていない写しを役に渡すため。設計の契約の無い run（loom の playbook `review` の再現など）では、verify は `arch_file: null`・`units: []` を渡す。
 
 design の外の scripts が `design/docs` を指すことは INV-4 の静的な検査が違反にする。規則・理由・直し方・拾わない形の正本は ledger の [references/api.md の「INV-4 契約」](../../ledger/references/api.md#inv-4-契約)。
 
@@ -143,6 +143,6 @@ loom が作ったテスト（先頭行に印がある）は repo に 1 つだけ
 
 ## 仕様の ID を受け持つ（loom-playbook の変わるもの 17）
 
-- `init --spec <file>` で仕様の ID（ledger の `specIdsOf`）を台帳の `spec_ids` に写す。`coverIdsOf` は仕様の ID と、goal の基準のうち `kind` が `invariant`・`repro` のもの（`pins`・`repros` の規則が読む）を返す。`--spec` が無ければ今の goal の基準・制約（無ければ goal の項目）を返す（旧 mode）。
+- `init --spec <file>` で仕様の ID（ledger の `specIdsOf`）を台帳の `spec_ids` に写す。`coverIdsOf` は仕様の ID と、goal の基準のうち `kind` が `invariant`・`repro` のもの（`pins`・`repros` の規則が読む）を返す。`--spec` が無ければ goal の基準・制約（無ければ goal の項目）を返す。
 - 仕様の run では、方式設計の query が `spec_ids`、詳細設計の query が `cases_in_test: true` を持ち、`checkSpec` は `cases`・`partitions` が空でない詳細設計を拒み、code の単位にケースを求めない。ケースは test のテストの設計が持つ。
 - 機械検査 `design_spec` は `check-spec` が出す: 受け持ちの無い仕様の ID と、ID の形をしているが仕様に無い `covers` を指摘（層 `design`）にする。

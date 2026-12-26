@@ -49,17 +49,6 @@ for (const { id } of playbooks.PLAYBOOKS) test(`init --playbook ${id}: --parts �
   assert.deepEqual([n.skill, n.command, n.args.parts, n.args.request], ['goal', 'init', s.parts, s.request])
 })
 
-for (const [mode, extra] of [['create', () => []], ['update', (s) => ['--target', s.target]], ['review', (s) => ['--target', s.target]]]) {
-  test(`条件 5: init --mode ${mode} は --parts を拒んで台帳を作らず、無ければ今と同じ引数で goal を呼ぶ`, (t) => {
-    const s = board(t)
-    denied(init(s, '--mode', mode, ...extra(s), '--parts', s.parts), /--parts/)
-    assert.equal(readContract(s.state, KIND.LOOM_STATUS), null)
-    ok(init(s, '--mode', mode, ...extra(s)))
-    const n = ok(loom('next', '--state', s.state))
-    assert.deepEqual([n.skill, n.command, Object.keys(n.args).sort()], ['goal', 'init', ['goal', 'repo', 'request', ...(extra(s).includes('--target') ? ['targets'] : [])]])
-  })
-}
-
 // ---------------- expand-todo ----------------
 
 test('expand-todo: request.json が無いか goal_version が今の goal と違えば、新しい stateDir で始めるよう返して todo を作らず、合えば展開する', (t) => {

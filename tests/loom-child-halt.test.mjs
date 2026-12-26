@@ -59,9 +59,10 @@ function playbook(t, { id = 'create', skip = ['prd', 'spec', 'test'] } = {}) {
   loom(s, 'expand-todo', ...skip.flatMap((x) => ['--skip', `${x}:既存`]), '--artifact', 'test', '--artifact', 'spec')
   return s
 }
-function modeRun(t) {
+// goal が確定する前の run。
+function beforeGoal(t) {
   const s = board(t)
-  loom(s, 'init', '--mode', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal)
+  loom(s, 'init', '--playbook', 'create', '--repo', s.repo, '--request', s.request, '--goal', s.goal, '--spec', s.spec, ...partsArgs(s.request))
   return s
 }
 
@@ -81,10 +82,10 @@ function expectHand(n, subject, what = '') {
   assert.deepEqual([n.action, n.subject], ['hand', subject], `${what} ${JSON.stringify({ action: n.action, stop: n.stop, cause: n.cause, subject: n.subject, reasons: n.reasons })}`)
   return n
 }
-// 確定の行は 1 行で、状態は complete（mode の audit だけ needs_input が在り得る）、refs は確定に使った子の行を全て指す。
-function expectSettled(s, subject, used, state = 'complete') {
+// 確定の行は 1 行で、状態は complete、refs は確定に使った子の行を全て指す。
+function expectSettled(s, subject, used) {
   const got = ofHand(s, 'settle', subject)
-  assert.deepEqual(got.map((r) => [r.state, [...r.refs].sort()]), [[state, used.map((r) => `child:${r.seq}`).sort()]], `${subject} の確定の行`)
+  assert.deepEqual(got.map((r) => [r.state, [...r.refs].sort()]), [['complete', used.map((r) => `child:${r.seq}`).sort()]], `${subject} の確定の行`)
 }
 const expectOpen = (s, subject) => assert.deepEqual(ofHand(s, 'settle', subject), [], `${subject} は確定しない`)
 function expectHalt(s, n, { stop, skill, hand, subject, cause = undefined }) {
@@ -146,7 +147,7 @@ const auditStatus = (phase, extra = {}) => baseStatus({
   full_review: { read: [], unread: [], state: 'read', reason: null, cause: null }, findings: { verdict_counts: [], layer_counts: [], confirmed: [], unverifiable: [] },
   references: [], groups: [], intents: [], undecided: [], phases: [], saturation: [], calibration: null, metrics: { reads_new: 1, reads_carried: 0, role_agents: [] }, ...extra,
 })
-// 問いが全て確定した指摘を指す needs_input（loom-core の isAuditDone が真）と、台帳に無い問いで止まった needs_input（偽）。
+// 問いが全て確定した指摘を指す needs_input（done）と、台帳に無い問いで止まった needs_input。
 const auditAsks = (phase, { done }) => auditStatus(phase, {
   stopped: { stop: 'needs_input', reasons: ['判断が要る'] }, questions: [ask(done ? 'F1' : 'Q9')],
   findings: { verdict_counts: [], layer_counts: [], confirmed: [finding], unverifiable: [] },
@@ -275,6 +276,9 @@ test('needs_input: triage が担う手で triage が問いで止まれば、loom
   const n = next(s)
   expectHalt(s, n, { stop: 'needs_input', skill: 'triage', hand: 1, subject: HAND1 })
   assert.deepEqual(n.questions.map((q) => q.id), ['T1'])
+  // 報告の行動項目は、子が書いた推奨の欄をそのまま運ぶ。
+  assert.deepEqual(n.report.actions.map((a) => [a.kind, a.id, a.has_recommendation, a.recommendation]), [['child', 'T1', false, ask('T1').recommendation]])
+  assert.match(n.report.actions[0].evidence, /out\/triage\/status\.json/)
 })
 
 const EXPERIMENT = {
@@ -495,26 +499,24 @@ for (const [what, halt] of [
   })
 }
 
-const callOf = (skill, n = 1, phase = '-') => `call:${skill}:${phase}:-#${n}`
-const lastCall = (s) => rows(s).filter((r) => r.kind === 'start' && r.subject.startsWith('call:')).at(-1).subject
+const callOf = (n) => `call:goal:-:-#${n}`
 const goalDone = (s) => { put(s, 'goal/goal.json', D.validGoal()); report(s, 'goal', goalStatus(s)) }
 
-test('mode で再開の後に確定した goal の手は閉じていて、もう一度 goal を呼ぶと subject が #2 になり、#2 も goal の complete で確定する', (t) => {
-  const s = modeRun(t)
+test('goal の手: goal の complete で確定した手は閉じていて、もう一度 goal を呼ぶと subject が #2 になり、#2 も goal の complete で確定する', (t) => {
+  const s = beforeGoal(t)
   assert.equal(next(s).skill, 'goal')
   put(s, 'goal/status.json', baseStatus({ stopped: null, agents_total: 1 }))
-  haltLoomItself(s)
-  assert.equal(next(s).skill, 'goal')
-  assert.equal(ofHand(s, 'start', callOf('goal')).length, 2, '前提: 再開の前の start が残る')
+  assert.equal(next(s).skill, 'goal', '終わっていない goal の手を返し直す')
+  assert.equal(ofHand(s, 'start', callOf(1)).length, 1, '開いている手の start は足さない')
   goalDone(s)
-  assert.equal(next(s).skill, 'design')
-  expectSettled(s, callOf('goal'), childRows(s, callOf('goal'), 'goal'))
+  assert.equal(next(s).action, 'expand_todo')
+  expectSettled(s, callOf(1), childRows(s, callOf(1), 'goal'))
   put(s, 'goal/status.json', baseStatus())
   assert.equal(next(s).skill, 'goal', '未照合の goal をもう一度呼ぶ')
-  assert.equal(lastCall(s), callOf('goal', 2))
+  assert.equal(ofHand(s, 'start', callOf(2)).length, 1)
   goalDone(s)
-  assert.equal(next(s).skill, 'design')
-  expectSettled(s, callOf('goal', 2), childRows(s, callOf('goal', 2), 'goal'))
+  assert.equal(next(s).action, 'expand_todo')
+  expectSettled(s, callOf(2), childRows(s, callOf(2), 'goal'))
 })
 
 // ---------------- 7. limit ----------------
@@ -545,41 +547,7 @@ test('playbook の正常な経路: design と implement の complete で、手 1
   expectSettled(s, HAND3, childRows(s, HAND3, 'implement').filter((r) => r.state === 'complete'))
 })
 
-// mode の run で audit(design) を呼ぶ手まで進める（goal と design の complete を通る）。
-function atModeAudit(t) {
-  const s = modeRun(t)
-  assert.equal(next(s).skill, 'goal')
-  goalDone(s)
-  assert.equal(next(s).skill, 'design')
-  const docs = path.join(s.state, 'out/design/docs')
-  put(s, 'design/design.json', I.designFixture(docs, { goal_version: D.validGoal().version }))
-  report(s, 'design', baseStatus())
-  assert.equal(next(s).skill, 'audit')
-  return s
-}
-
-test('mode の正常な経路: goal と design の complete で、それぞれの手が complete で確定して次のスキルへ進む', (t) => {
-  const s = atModeAudit(t)
-  for (const skill of ['goal', 'design']) expectSettled(s, callOf(skill), childRows(s, callOf(skill), skill))
-})
-
-test('mode の audit: 上の層の指摘だけを問う needs_input（isAuditDone）で終わった手は、state needs_input のまま確定する', (t) => {
-  const s = atModeAudit(t)
-  reportAudit(s, auditAsks('design', { done: true }))
-  next(s)
-  const subject = callOf('audit', 1, 'design')
-  expectSettled(s, subject, childRows(s, subject, 'audit'), 'needs_input')
-})
-
-test('mode の audit: isAuditDone でない needs_input は手を確定せず、loom は needs_input（halted_skill audit）で止まる', (t) => {
-  const s = atModeAudit(t)
-  reportAudit(s, auditAsks('design', { done: false }))
-  const n = next(s)
-  assert.deepEqual([n.stop, n.halted_skill.skill], ['needs_input', 'audit'])
-  expectOpen(s, callOf('audit', 1, 'design'))
-})
-
-test('playbook の audit: isAuditDone の形でも needs_input では LLM の手を確定せず、loom は needs_input（halted_skill audit）で止まる', (t) => {
+test('playbook の audit: 問いが全て確定した指摘を指す needs_input でも、 LLM の手を確定せず、loom は needs_input（halted_skill audit）で止まる', (t) => {
   const s = atHand1(t)
   assert.equal(recordTo(s, LLM2).audit.phase, 'impl-h2')
   reportAudit(s, auditAsks('impl-h2', { done: true }))

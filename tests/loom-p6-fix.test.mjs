@@ -36,7 +36,7 @@ function setup(t, { criteria = [REPRO], initPlaybook = 'fix' } = {}) {
     else process.env.LOOM_RUNS_ROOT = runsRoot
     rmSync(dir, { recursive: true, force: true })
   })
-  const s = { dir, state: path.join(dir, 'state'), repo: path.join(dir, 'repo'), docs: path.join(dir, 'docs'), outputs: [] }
+  const s = { dir, state: path.join(dir, 'state'), repo: path.join(dir, 'repo'), docs: path.join(dir, 'docs') }
   for (const d of [s.state, path.join(s.repo, 'docs'), s.docs]) mkdirSync(d, { recursive: true })
   s.request = path.join(s.docs, 'request.md')
   s.goal = path.join(s.docs, 'goal.md')
@@ -74,7 +74,6 @@ const statesOf = (s) => Object.fromEntries(readTodo(s.state).items.map((i) => [i
 function next(s) {
   const n = run(['next', '--state', s.state])
   assert.equal(n.code, 0, JSON.stringify(n))
-  s.outputs.push(n.output)
   return n.output
 }
 function recordArgs(s, h, extra = []) {
@@ -295,17 +294,6 @@ test('P6 未再現の返しは再現の基準で判定できた行だけ: not_ap
   writeAnalysis(s2, { symptoms: [] })
   assert.deepEqual(recordEvidence(s2, g4), [])
   assert.equal(next(s2).method, 'llm')
-})
-
-test('P6 現状の検査と症状は analyze の段の生成物で、mode update の設計の前の段（baseline の audit・verify の symptom）は走らない', (t) => {
-  const s = setup(t)
-  passAnalyze(s)
-  for (const o of s.outputs) {
-    assert.notEqual(o.phase, 'baseline', JSON.stringify(o))
-    assert.notEqual(o.mode, 'symptom', JSON.stringify(o))
-    assert.ok(!['baseline_goal_halt', 'symptom_halt'].includes(o.action))
-  }
-  assert.ok(s.outputs.every((o) => o.action !== 'hand' || ['analyze', 'prd'].includes(o.stage)))
 })
 
 test('P6 analyze の手 3 は verify の complete でだけ確定し、verify が止まっている間や別のスキルの complete では確定しない（#472）', () => {

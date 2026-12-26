@@ -229,10 +229,13 @@ export function checkCallGraph(pluginDir) {
   return out
 }
 
-// router の scripts/loom-core.mjs の `skill: '<名前>'` の literal の集合。
+// router の scripts/*.mjs（段の data・段を進める関数・CLI）の `skill: '<名前>'` と `skills: Object.freeze([...])` の literal の集合。
 export function decideSkills(pluginDir) {
-  const src = readFileSync(path.join(pluginDir, 'skills', ROUTER_DIR, 'scripts', 'loom-core.mjs'), 'utf8')
-  return [...new Set([...src.matchAll(/\bskill:\s*'([a-z0-9-]+)'/g)].map((m) => m[1]))].sort()
+  const dir = path.join(pluginDir, 'skills', ROUTER_DIR, 'scripts')
+  const src = readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')).map((f) => readFileSync(path.join(dir, f), 'utf8')).join('\n')
+  const single = [...src.matchAll(/\bskill:\s*'([a-z0-9-]+)'/g)].map((m) => m[1])
+  const listed = [...src.matchAll(/\bskills:\s*Object\.freeze\(\[([^\]]*)\]\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z0-9-]+)'/g)].map((x) => x[1]))
+  return [...new Set([...single, ...listed])].sort()
 }
 
 // 走査の範囲（C）: 全ての SKILL.md の本文（frontmatter の後）、skills/*/scripts/*.mjs（*.test.mjs を除く）、workflows/*.js。

@@ -1,5 +1,5 @@
 {
- "note": "HEAD 13a0d69b（P2c の実装の前）の mode の audit の流れで取った値。P2c の後も同じであること（mode-unchanged）。",
+ "note": "HEAD 13a0d69b（P2c の実装の前）の、--stage-hand の無い audit の流れで取った値。P2c の後も同じであること。",
  "frame_sig": "bb221f23ee9eff9e",
  "prompts": [
   {

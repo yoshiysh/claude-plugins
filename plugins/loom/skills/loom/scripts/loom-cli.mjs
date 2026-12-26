@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// loom router の CLI。mode / playbook の並び・共通の段 driver・受理の判定・起動数の合計・判断ログを担い、
+// loom router の CLI。playbook の並び・共通の段 driver・完了の判定・起動数の合計・判断ログを担い、
 // 契約ファイル（out/loom/status.json・out/loom/todo-<n>.json・out/loom/stages/<stage>/findings-*.json）を書き出す。
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -10,10 +10,7 @@ import {
   KIND, LAYER_IDS, LAYER_STAGE, LOOM_CHECKS, LedgerError, NUMERIC_MIN_RUNS, RUN_ROW_CLASSES, STAGE_IDS, STAGE_LAYERS, TRACE_KINDS, afterFile, canon, caseCoverageProblems, checkRunRow, findingsFile, goalSourceChanges, hashFiles,
   listContracts, markedSpecIdsOf, numericBaseState, numericIds, numericMeasureProblems, openHandsOf, openLedger, quoteProblem, readAttached, readContract, readFindings, readRun, readTodo, reopenGroundOf, runRepoOf, specDeclaration, specIdsOf, sq, stageEntry,
 } from '../../ledger/scripts/api.mjs'
-import {
-  AUDIT_FRAMES, AUDIT_LIMIT_KEYS, MODES,
-  buildStatus, cycleLimit, decide, goalReady, newLedger, openHuman, sha16, totalAgents, validateLedger,
-} from './loom-core.mjs'
+import { buildStatus, goalReady, newLedger, sha16, totalAgents, validateLedger } from './loom-core.mjs'
 import { CHECK_NEEDS, STAGE_SPECS, playbookById, playbookIndex } from './playbooks.mjs'
 import { classifyFiles, deriveCheckSpec, parseReviewSource, resolveReviewTarget } from './review-target.mjs'
 import { checkDesignEvidence } from './design-evidence.mjs'
@@ -34,9 +31,8 @@ const MULTI = ['input', 'target', 'check', 'skip', 'artifact', 'skip-means']
 const FLAGS = ['no-exec', 'insufficient-evidence', 'cancel']
 const KNOWN = {
   init: [
-    'state', 'mode', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
-    'input', 'target', 'check', 'max-cycles', 'max-agents-total', 'max-unit-rounds',
-    'audit-max-cycles', 'audit-max-agents-total', 'no-exec', 'test', 'measure', 'layer-files', 'cases', 'pr', 'diff', 'parts',
+    'state', 'playbook', 'repo', 'request', 'goal', 'decisions', 'spec', 'criteria', 'constraints',
+    'input', 'target', 'check', 'max-agents-total', 'no-exec', 'test', 'measure', 'layer-files', 'cases', 'pr', 'diff', 'parts',
   ],
   playbooks: [],
   'expand-todo': ['state', 'playbook', 'skip', 'artifact', 'layer-files', 'pr', 'diff', 'target'],
@@ -46,13 +42,9 @@ const KNOWN = {
     'probe-result', 'skip-means',
   ],
   next: ['state'],
-  'mark-reworked': ['state', 'skill'],
-  'mark-repro': ['state', 'phase', 'key'],
-  answer: ['state', 'id', 'text'],
-  dismiss: ['state', 'id', 'reason'],
   correct: ['state', 'id', 'text'],
   approve: ['state', 'id', 'hold'],
-  config: ['state', 'max-cycles', 'max-agents-total', 'max-unit-rounds', 'audit-max-cycles', 'audit-max-agents-total'],
+  config: ['state', 'max-agents-total'],
   status: ['state'],
 }
 
@@ -70,21 +62,17 @@ function parse(argv) {
     else o[k] = v
   }
   const known = KNOWN[o._[0]]
-  if (known) for (const k of Object.keys(o)) if (k !== '_' && !known.includes(k)) throw new LedgerError(`${o._[0]} が受け付けない引数: --${k}`)
+  if (known) for (const k of Object.keys(o)) if (k !== '_' && !known.includes(k)) throw new LedgerError(`${o._[0]} が受け付けない引数: --${k}${o._[0] === 'init' ? '（流れは --playbook で選ぶ。一覧は CLI playbooks）' : ''}`)
   return o
 }
 
 const need = (o, k) => { if (!o[k]) throw new LedgerError(`--${k} が要る`); return o[k] }
-const LIMIT_KEYS = [['max-cycles', 'max_cycles'], ['max-agents-total', 'max_agents_total'], ['max-unit-rounds', 'max_unit_rounds']]
 
-function parseLimits(o, keys) {
-  const out = {}
-  for (const [k, ck] of keys) {
-    if (o[k] === undefined) continue
-    if (!/^[1-9]\d*$/.test(o[k]) || !Number.isSafeInteger(Number(o[k]))) throw new LedgerError(`--${k} は正の整数: ${o[k]}`)
-    out[ck] = Number(o[k])
-  }
-  return out
+function parseLimits(o) {
+  const raw = o['max-agents-total']
+  if (raw === undefined) return {}
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new LedgerError(`--max-agents-total は正の整数: ${raw}`)
+  return { max_agents_total: Number(raw) }
 }
 
 function parseArgv(raw, flag) {
@@ -128,8 +116,8 @@ function parseSkipArgs(raws) {
 // 報告で開示する goal の引用元の変化。基準は goal が確定した時点の指紋で、比べは ledger の goalSourceChanges だけが持つ（run の中では照らし直さない）。
 const sourceChangesOf = (snap) => goalSourceChanges(snap.goal, snap.goalStatus)
 
-function readSnapshot(stateDir, L) {
-  const todo = L && L.playbook ? readTodo(stateDir) : null
+function readSnapshot(stateDir) {
+  const todo = readTodo(stateDir)
   const auditList = listContracts(stateDir, KIND.AUDIT_STATUS)
   const audits = {}
   for (const { file, data } of auditList) {
@@ -146,9 +134,7 @@ function readSnapshot(stateDir, L) {
     testStatus: readContract(stateDir, KIND.TEST_STATUS),
     implementStatus: readContract(stateDir, KIND.IMPLEMENT_STATUS),
     verifyStatus: readContract(stateDir, KIND.VERIFY_STATUS),
-    experimentResults: readContract(stateDir, KIND.EXPERIMENT_RESULTS),
     probeStatus: readContract(stateDir, KIND.PROBE_STATUS),
-    auditPhase: readContract(stateDir, KIND.AUDIT_PHASE),
     audits,
     todo,
     request: todo ? readContract(stateDir, KIND.GOAL_REQUEST) : null,
@@ -169,144 +155,33 @@ function followupsOf(stateDir, run) {
   return out
 }
 
-function persist(H, L, snap, unverified = []) {
+function persist(H, L, snap) {
   H.save(L)
-  H.writeContract('status.json', buildStatus(L, snap, unverified))
+  H.writeContract('status.json', buildStatus(L, snap))
 }
 
-// 数値の基準の測定の定義（#329）を verify の --measure の file として渡す。無ければ欄を足さない。
-function measureArg(H, L) {
-  if (!Array.isArray(L.measure) || !L.measure.length) return {}
+// 数値の基準の測定の定義（#329）を verify の --measure の file として書き、その path を返す。無ければ null。
+function measureFile(H, L) {
+  if (!listOf(L.measure).length) return null
   H.writeOwn('measure.json', JSON.stringify(L.measure))
-  return { measure: H.ownPath('measure.json') }
+  return H.ownPath('measure.json')
 }
 
-function callHints(H, L, d, snap, stateDir) {
-  const num = (s) => (s && Number.isInteger(s.agents_total) ? s.agents_total : 0)
-  const remaining = Math.max(0, L.config.max_agents_total - totalAgents(snap))
-  const capFor = (childUsed, explicitCap = null) => {
-    const budgetCap = childUsed + remaining
-    return explicitCap !== null ? Math.min(budgetCap, explicitCap) : budgetCap
-  }
-  if (d.skill === 'goal') {
-    return {
-      command: d.initialized ? 'next' : 'init',
-      args: d.initialized ? {} : {
-        repo: L.repo,
-        request: L.sources.request,
-        goal: L.sources.goal,
-        ...(L.sources.parts ? { parts: L.sources.parts } : {}),
-        ...(L.sources.decisions ? { decisions: L.sources.decisions } : {}),
-        ...(L.sources.spec ? { spec: L.sources.spec } : {}),
-        ...(L.sources.criteria ? { criteria: L.sources.criteria } : {}),
-        ...(L.sources.constraints ? { constraints: L.sources.constraints } : {}),
-        ...(L.targets.length ? { targets: L.targets } : {}),
-        ...(L.inputs.length ? { contexts: L.inputs } : {}),
-      },
-    }
-  }
-  if (d.skill === 'audit') {
-    const frame = AUDIT_FRAMES[d.phase]
-    const lensRel = `lenses-${d.phase}.json`
-    const lenses = [frame.lens, ...(frame.extra_lenses || [])]
-    H.writeOwn(lensRel, JSON.stringify({ lenses }, null, 1))
-    const lensesFile = H.ownPath(lensRel)
-    let targets = L.targets
-    // 設計の写し（design の references/design.md「設計の写し」）: 検査の対象は out/design/ の写しを、契約の指紋と照らしてから指す。
-    if (d.phase === 'design' && snap.design) targets = snap.design.files.map((f) => readAttached(stateDir, KIND.DESIGN, f.name).path)
-    else if (d.phase === 'impl' && snap.design) {
-      targets = [...new Set(snap.design.units.flatMap((u) => [...u.paths, ...u.tests]).map((p) => path.resolve(L.repo, p)))]
-    }
-    const contexts = [...new Set([...L.inputs, ...(d.phase === 'design' && L.mode === 'update' ? L.targets : [])])].filter((p) => !targets.includes(p))
-    const link = d.phase === 'design' && snap.design && snap.design.link_pattern ? snap.design.link_pattern : null
-    const curFrameSig = sha16(JSON.stringify({ phase: d.phase, targets, contexts, lenses, link, goal: snap.goal && snap.goal.version }))
-    const samePhaseFrame = snap.auditPhase && snap.auditPhase.phase === d.phase && L.audit_frame_sigs && L.audit_frame_sigs[d.phase] === curFrameSig
-    if (!L.audit_frame_sigs) L.audit_frame_sigs = {}
-    L.audit_frame_sigs[d.phase] = curFrameSig
-    const auditUsed = Math.max(0, ...Object.values(snap.audits || {}).map(num))
-    const auditExplicit = L.audit_config && Number.isInteger(L.audit_config['max-agents-total']) ? L.audit_config['max-agents-total'] : null
-    return {
-      command: samePhaseFrame ? 'next' : (d.initialized ? 'reframe' : 'init'),
-      repo: L.repo,
-      phase: d.phase,
-      frame: frame.frame,
-      lenses_file: lensesFile,
-      targets,
-      contexts,
-      max_agents_total: capFor(auditUsed, auditExplicit),
-      ...(link ? { link } : {}),
-      ...(Object.keys(L.audit_config || {}).length ? { audit_config: L.audit_config } : {}),
-    }
-  }
-  // 実験で決まる問い（#330）: design へ verify の結果を入れる。
-  if (d.skill === 'design' && d.mode === 'experiment') return { command: 'experiment' }
-  if (d.skill === 'design') {
-    let baselineFile = null
-    if (d.baseline && snap.audits && snap.audits.baseline) {
-      const bRel = 'baseline-findings.json'
-      H.writeOwn(bRel, JSON.stringify({
-        phase: 'baseline',
-        findings: snap.audits.baseline.findings,
-        groups: snap.audits.baseline.groups,
-        unseen: snap.audits.baseline.unseen,
-      }, null, 1))
-      baselineFile = H.ownPath(bRel)
-    }
-    return {
-      command: d.initialized ? 'next' : 'init',
-      mode: L.mode === 'update' ? 'update' : 'create',
-      repo: L.repo,
-      inputs: L.inputs,
-      ...(L.mode === 'update' ? { targets: L.targets } : {}),
-      ...(baselineFile ? { baseline_file: baselineFile } : {}),
-      max_unit_rounds: L.config.max_unit_rounds,
-      max_agents_total: capFor(num(snap.designStatus)),
-    }
-  }
-  if (d.skill === 'test' || d.skill === 'implement') {
-    const used = d.skill === 'test' ? num(snap.testStatus) : num(snap.implementStatus)
-    return {
-      command: d.initialized ? 'next' : 'init',
-      repo: L.repo,
-      max_unit_rounds: L.config.max_unit_rounds,
-      max_agents_total: capFor(used),
-    }
-  }
-  if (d.skill === 'verify') {
-    const vCap = capFor(num(snap.verifyStatus))
-    if (d.mode === 'experiment') {
-      return { command: d.initialized ? 'experiment' : 'init', mode: 'experiment', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
-    }
-    if (d.mode === 'symptom') {
-      return { command: d.initialized ? 'symptom' : 'init', mode: 'symptom', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
-    }
-    if (d.mode === 'before') {
-      return { command: d.initialized ? 'before' : 'init', mode: 'before', repo: L.repo, test: L.test, checks: L.checks, ...measureArg(H, L), max_agents_total: vCap }
-    }
-    if (d.mode === 'repro') {
-      return {
-        command: d.initialized ? 'repro' : 'init',
-        mode: 'repro',
-        phase: d.phase,
-        repo: L.repo,
-        repro_key: d.repro_key,
-        max_agents_total: vCap,
-      }
-    }
-    return {
-      command: d.initialized ? 'full' : 'init',
-      mode: 'full',
-      repo: L.repo,
-      checks: L.checks,
-      ...(L.test ? { test: L.test } : {}),
-      ...measureArg(H, L),
-      max_agents_total: vCap,
-    }
-  }
-  return {}
-}
+// goal の init に渡す材料。
+const goalArgs = (L) => ({
+  repo: L.repo,
+  request: L.sources.request,
+  goal: L.sources.goal,
+  ...(L.sources.parts ? { parts: L.sources.parts } : {}),
+  ...(L.sources.decisions ? { decisions: L.sources.decisions } : {}),
+  ...(L.sources.spec ? { spec: L.sources.spec } : {}),
+  ...(L.sources.criteria ? { criteria: L.sources.criteria } : {}),
+  ...(L.sources.constraints ? { constraints: L.sources.constraints } : {}),
+  ...(L.targets.length ? { targets: L.targets } : {}),
+  ...(L.inputs.length ? { contexts: L.inputs } : {}),
+})
 
-// ---------------- 版の指紋計算（playbook 経路） ----------------
+// ---------------- 版の指紋計算 ----------------
 
 function hashLayerFiles(files) {
   const existing = (files || []).filter((f) => existsSync(f))
@@ -1078,7 +953,7 @@ function goalUndetermined(snap, { stage, entry, round, items }) {
 const instructionsOf = (L, snap, runId) => listOf(snap.request && snap.request.parts).filter((p) => p.role === 'instruction')
   .map(({ id, quote }) => ({ id, quote, reported: listOf(L.instructions).find((r) => r.id === id && r.run_id === runId) || null }))
 
-// playbook の停止の報告。checked は、今の入りと周で完了の照合をまだ確定していない停止が、判定の結果を持つとき。
+// 停止の報告。checked は、今の入りと周で完了の照合をまだ確定していない停止が、判定の結果を持つとき。
 function playbookReport(H, L, snap, d, { checked = false } = {}) {
   const { run_id } = H.ownRun()
   const expanded = !!snap.todo && !!L.run_todos && L.run_todos[run_id] === snap.todo.run
@@ -1147,11 +1022,9 @@ function computeVersions(L, snap, { stage, hand, subkind, check = null, historic
 
 function cmdInit(o) {
   const stateDir = need(o, 'state')
-  const mode = o.mode || null
-  const playbook = o.playbook || null
-  if (Boolean(mode) === Boolean(playbook)) throw new LedgerError('--mode と --playbook のちょうど一方を指定する')
-  if (mode && !MODES.includes(mode)) throw new LedgerError(`--mode は ${MODES.join('・')} のどれか: ${mode}`)
-  if (playbook && !playbookById(playbook)) throw new LedgerError(`未知の --playbook: ${playbook}`)
+  const playbook = o.playbook
+  if (!playbook) throw new LedgerError('--playbook が要る（一覧は CLI playbooks）')
+  if (!playbookById(playbook)) throw new LedgerError(`未知の --playbook: ${playbook}（一覧は CLI playbooks）`)
   const repo = runRepoOf(need(o, 'repo'), { flag: '--repo' })
   const request = resolveExistingFile(need(o, 'request'), '--request')
   const goal = resolveExistingFile(need(o, 'goal'), '--goal')
@@ -1160,28 +1033,26 @@ function cmdInit(o) {
   const criteria = o.criteria ? resolveExistingFile(o.criteria, '--criteria') : null
   const constraints = o.constraints ? resolveExistingFile(o.constraints, '--constraints') : null
   const inputs = (o.input || []).map((p) => resolveExistingFile(p, '--input'))
-  const review = playbook !== null && isReview(playbook)
+  const review = isReview(playbook)
   if (!review && (o.pr !== undefined || o.diff !== undefined)) throw new LedgerError('--pr・--diff は playbook review だけが受ける')
   if (review && spec) throw new LedgerError('playbook review は --spec を受けない（照らす先の仕様は --layer-files の spec に渡す。--spec は goal が全項目を受け止める材料になる）')
   const reviewSource = review ? reviewSourceOf(o) : null
   const targets = review ? [] : (o.target || []).map((p) => resolveExistingFile(p, '--target'))
-  if ((mode === 'update' || mode === 'review') && !targets.length) throw new LedgerError(`mode ${mode} には --target が 1 件以上要る`)
   const checks = parseChecks(o.check)
   const test = o.test === undefined ? null : parseArgv(o.test, '--test')
-  const config = parseLimits(o, LIMIT_KEYS)
-  const auditConfig = parseLimits(o, AUDIT_LIMIT_KEYS)
+  const config = parseLimits(o)
   const executable = !o['no-exec']
+  if (!review && !executable) throw new LedgerError(`--no-exec は playbook review だけが受ける（${playbook} はテストと検証を実行する）`)
   const layerFiles = parseLayerFiles(o['layer-files']) || {}
   // 契約は goal を固定した後の expand-todo が書く。ここでは解けない対象を、黒板を作る前に拒む。
   if (review) resolveReview(repo, reviewSource, layerFiles)
   let cases = null
   if (o.cases !== undefined) {
-    if (!playbook) throw new LedgerError('--cases は playbook の run だけが受ける')
     const cf = resolveExistingFile(o.cases, '--cases')
     cases = { path: cf, ...parseCases(cf, request) }
   }
   if (spec && !layerFiles.spec) layerFiles.spec = [spec]
-  // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形と、goal の基準との過不足の検査（numeric_without_measure）だけ持つ。
+  // 数値の基準の測定の定義（#329）。中身は verify が goal の基準と照らす。loom は形をここで、goal の基準との過不足を expand-todo で確かめる。
   let measure = []
   if (o.measure !== undefined) {
     const mf = resolveExistingFile(o.measure, '--measure')
@@ -1189,14 +1060,13 @@ function cmdInit(o) {
     const mp = numericMeasureProblems(measure)
     if (mp.length) throw new LedgerError(`--measure が誤り: ${mp.join(' / ')}`)
   }
-  if (mode && o.parts !== undefined) throw new LedgerError('--parts は playbook の run だけが受ける')
-  if (playbook && !o.parts) throw new LedgerError('playbook の run は --parts（依頼原文の分類。作り方は goal の本文の「入力を作る」）が要る')
-  const parts = playbook ? resolveExistingFile(o.parts, '--parts') : null
+  if (!o.parts) throw new LedgerError('--parts（依頼原文の分類。作り方は goal の本文の「入力を作る」）が要る')
+  const parts = resolveExistingFile(o.parts, '--parts')
 
   // テストの argv か測定の argv があれば verify が repo を写すので、stateDir が repo の中なら拒む（写しが自分を写す）。
   const H = openLedger(import.meta.url, stateDir, { outsideOf: test || measure.length ? repo : null })
   return H.withLock(() => {
-    const L = newLedger({ mode, playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, auditConfig, executable, measure, layerFiles: review ? {} : layerFiles, parts })
+    const L = newLedger({ playbook, repo, request, goal, decisions, spec, criteria, constraints, inputs, targets, checks, test, config, executable, measure, layerFiles: review ? {} : layerFiles, parts })
     if (review) Object.assign(L, { review_source: reviewSource, review_layer_files: layerFiles })
     // analyze の段の生成物は out/analyze/ に置く（docs/design/loom-playbook.md「黒板と run」）。手 2 は分析の設計、手 4 は既存の分析を照らす。
     applyAnalyzeDefaults(stateDir, L, playbook, L.layer_files && L.layer_files.analysis)
@@ -1206,13 +1076,12 @@ function cmdInit(o) {
       for (const x of cases.excluded) L.notes.push(`場合の照合の対象外の節（意味は独立のレビューで確かめる）: 「${x.source}」 理由: ${x.reason}`)
     }
     // 受付の行・束縛・参照は H.init が台帳より先に書き、after の後に status と初期化の手の行を書く（途中の失敗の片付けも H.init）。
-    const label = mode ? `mode=${mode}` : `playbook=${playbook}`
     H.init(L, {
       repo,
-      after: () => { H.decide(L, { kind: 'mode', decision: `${label} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] }) },
-      status: { file: 'status.json', data: (x) => buildStatus(x, readSnapshot(stateDir, x)) },
+      after: () => { H.decide(L, { kind: 'mode', decision: `playbook=${playbook} を選んだ`, pointers: [`path:${request}`, `path:${goal}`] }) },
+      status: { file: 'status.json', data: (x) => buildStatus(x, readSnapshot(stateDir)) },
     })
-    return { ok: true, ...(mode ? { mode } : { playbook }), cycle: L.cycle, cycle_limit: cycleLimit(L) }
+    return { ok: true, playbook, cycle: L.cycle }
   })
 }
 
@@ -1458,32 +1327,34 @@ function goalCoverageStop(L, snap) {
 export function staleAuditFor(stateDir, keep = () => true) {
   const H = openLedger(import.meta.url, stateDir)
   const L = loadLedger(H)
-  const snap = readSnapshot(stateDir, L)
+  const snap = readSnapshot(stateDir)
   const run = H.runOf('loom')
   return staleAuditStop(L, snap, snap.todo, (run ? run.rows : []).filter(keep), readFindings(stateDir))
 }
 
 // ---------------- run の記録（ledger の references/api.md「run の記録」） ----------------
 
-// 台帳の読み込み: 読めない・JSON でない台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
-// 中身の照合（validateLedger）の失敗は今のまま投げる。
+// mode と playbook はどちらも流れの名前で、playbook を持たない台帳は続けられない。
+const retiredFlow = (L) => (typeof L.mode === 'string' && !L.playbook ? [`mode（${L.mode}）は無くなった。新しい stateDir で --playbook から始める。一覧は CLI playbooks`] : [])
+// 台帳の読み込み: 読めない・JSON でない・mode で始めた台帳は境界が停止の行を足して ledger_load で投げる（H.guard が blocked にする）。
+// 中身の照合（validateLedger）の失敗はそのまま投げる。
 function loadLedger(H) {
-  const L = H.load(() => [])
+  const L = H.load(retiredFlow)
   const p = validateLedger(L)
   if (p.length) throw new LedgerError(`台帳の形式が合わない: ${H.ownPath('ledger.json')}（${p.join(' / ')}）。新しい stateDir で init からやり直す`)
   return L
 }
 // probe の手（段の中の打ち切りと並べ直しの打ち切り）は子の停止の行で確定させない。前提・判定・確認を答えから取り込む record-hand だけが確定する
 // （probe は loom の run の子で自分の run を持たないので、peer に probe を返すと settleOwn は確定を見つけず未確定に残す）。
-const peerOf = (u) => (u.subject.startsWith('call:retro:') ? 'retro' : isProbeSubject(u.subject) ? 'probe' : null)
+const peerOf = (u) => (isProbeSubject(u.subject) ? 'probe' : null)
 const childOf = (L, snap, stageSpecs) => ({ start, rows }) => {
   const [, entry, check] = /^e(\d+):hand4:machine:(full)#/.exec(start.subject) || []
   if (check && fullRecordProblem(L, snap, { stage: start.stage, entry: Number(entry), round: start.round, check })) return []
   return settlingRows({ start, rows, snap, stageSpecs })
 }
-// 手の同一性: 同じ前半の手が開いていればその subject、無ければ確定した subject の種類の数 + 1 の番号。
-function callSubject(H, d) {
-  const base = `call:${d.skill}:${d.phase || '-'}:${d.mode || '-'}#`
+// goal を呼ぶ手の同一性: 同じ前半の手が開いていればその subject、無ければ確定した subject の種類の数 + 1 の番号。
+function goalSubject(H) {
+  const base = 'call:goal:-:-#'
   const { rows } = H.runOf('loom')
   const open = openHandsOf(rows).find((h) => h.subject.startsWith(base))
   if (open) return open.subject
@@ -1539,8 +1410,7 @@ function cmdExpandTodo(o) {
   return H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
-    if (!L.playbook) throw new LedgerError('expand-todo は --playbook で初期化した台帳だけで使える')
-    const snap = readSnapshot(stateDir, L)
+    const snap = readSnapshot(stateDir)
     if (!goalReady(snap.goal, snap.goalStatus)) {
       throw new LedgerError('goal が確定していないか、受け止められていない成果（unmet）が残っているため todo を展開できない（loom next で goal を進める）')
     }
@@ -1555,6 +1425,7 @@ function cmdExpandTodo(o) {
       throw new LedgerError(`今の run（${b.run_id}）には既に todo-${L.run_todos[b.run_id]}.json が展開されている`)
     }
     const review = isReview(nextPlaybook)
+    if (!review && !L.executable) throw new LedgerError(`--no-exec で始めた台帳は playbook ${nextPlaybook} を展開できない（テストと検証を実行する）。--no-exec を付けずに新しい stateDir で init からやり直す`)
     const unmeasurable = review ? [] : numericIds(snap.goal).filter((id) => !L.measure.some((m) => m.criterion === id))
     if (unmeasurable.length) throw new LedgerError(`数値の基準（${unmeasurable.join('・')}）の測定の定義（--measure）が無い。--measure つきの新しい stateDir で init からやり直す`)
     const givenSource = ['pr', 'diff', 'target'].some((k) => o[k] !== undefined)
@@ -1633,9 +1504,8 @@ function cmdRecordHand(o) {
   return H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
-    if (!L.playbook) throw new LedgerError('record-hand は --playbook で初期化した台帳だけで使える')
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）には手を記録できない（続けるには expand-todo を流す）`)
-    const snap = readSnapshot(stateDir, L)
+    const snap = readSnapshot(stateDir)
     const todo = snap.todo
 
     if (o.cancel) {
@@ -2063,25 +1933,19 @@ function cmdNext(o) {
   return H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
-    const snap = readSnapshot(stateDir, L)
-    if (L.playbook) {
-      if (!b.ended) {
-        // 今の run の todo が黒板に在るときだけ照らす（前の review の対象は、終わった後に直されていてよい）。
-        const V = snap.todo && L.run_todos && L.run_todos[b.run_id] === snap.todo.run ? reviewView(L, snap) : L
-        const changed = changedReviewFiles(V)
-        if (changed.length) return changedReviewStop(H, L, snap, b, changed)
-        H.settleOwn({ peerOf, childOf: childOf(L, snap, V.stage_specs) })
-      }
-      return nextPlaybookHand(H, L, snap, stateDir, b)
+    const snap = readSnapshot(stateDir)
+    if (!b.ended) {
+      // 今の run の todo が黒板に在るときだけ照らす（前の review の対象は、終わった後に直されていてよい）。
+      const V = snap.todo && L.run_todos && L.run_todos[b.run_id] === snap.todo.run ? reviewView(L, snap) : L
+      const changed = changedReviewFiles(V)
+      if (changed.length) return changedReviewStop(H, L, snap, b, changed)
+      H.settleOwn({ peerOf, childOf: childOf(L, snap, V.stage_specs) })
     }
-    // 終わった run の後は判断し直す。終わりと同じ停止なら行を足さず、違えば最初の書き込みの前に同じ親の下へ新しい run を開く。
-    const ended = b.ended ? { state: b.end_state, run_id: b.run_id, opened: false } : null
-    if (!ended) H.settleOwn({ peerOf, childOf: childOf(L, snap) })
-    return nextHand(H, L, snap, stateDir, ended)
+    return nextHand(H, L, snap, stateDir, b)
   }))
 }
 
-function nextPlaybookHand(H, L, snap, stateDir, b) {
+function nextHand(H, L, snap, stateDir, b) {
   if (b.ended) {
     return {
       ended: true,
@@ -2095,16 +1959,14 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
     }
   }
 
-  // goal が進めてよい状態でなければ goal を先に呼ぶ（mode の Step 1 と同じ判定）。
+  // goal が進めてよい状態でなければ goal を先に呼ぶ。
   if (!goalReady(snap.goal, snap.goalStatus)) {
-    const d = { action: 'call', skill: 'goal', initialized: !!snap.goalStatus }
     const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
-    const r = H.record({ kind: 'start', stage: 'goal', round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: ['skill:goal'] })
+    const r = H.record({ kind: 'start', stage: 'goal', round: L.cycle, subject: goalSubject(H), state: 'started', versions, refs: ['skill:goal'] })
     H.setAttempt(r.attempt)
     L.stopped = null
-    const hints = callHints(H, L, d, snap, stateDir)
     persist(H, L, snap)
-    return { ok: true, action: 'call', skill: 'goal', run_id: b.run_id, ...hints }
+    return { ok: true, action: 'call', skill: 'goal', run_id: b.run_id, ...(snap.goalStatus ? { command: 'next', args: {} } : { command: 'init', args: goalArgs(L) }) }
   }
 
   const expectedTodoRun = L.run_todos && L.run_todos[b.run_id]
@@ -2136,7 +1998,6 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       openHands,
       currentVersions: (ctx) => computeVersions(V, now, ctx),
       stageSpecs: V.stage_specs,
-      openQuestions: openHuman(L),
       agentsTotal: totalAgents(snap),
       maxAgentsTotal: L.config.max_agents_total,
       recordProblem: (at) => fullRecordProblem(L, now, at),
@@ -2295,7 +2156,7 @@ function nextPlaybookHand(H, L, snap, stateDir, b) {
       ...(d.method === 'llm' ? { audit: auditOf(H, V, snap, d) } : {}),
       ...(d.repro_key ? { repro_key: d.repro_key } : {}),
       // verify の stage-full に渡す定義。
-      ...(d.check === 'full' ? { verify: { checks: L.checks, test: L.test, measure: measureArg(H, L).measure ?? null } } : {}),
+      ...(d.check === 'full' ? { verify: { checks: L.checks, test: L.test, measure: measureFile(H, L) } } : {}),
       ...(d.check === 'goal_coverage' ? goalCoverageHand(H, L, now) : {}),
       ...(d.means ? { means: d.means } : {}),
       // 手 1 の入力（docs/design/loom-playbook.md「共通の段」）: 既存の分析（照らす先にしない）と、更新の対象としての既存の生成物を path と指紋で渡す。
@@ -2398,151 +2259,14 @@ function sealStage(H, L, snap, stateDir, todo, d) {
   return { ok: true, action: 'stop', todo_run: todo.run, stop: 'blocked', cause: 'insufficient_evidence', seal: { skill: gen.skill, command: gen.seal, stage: d.stage }, reasons, resume, agents_total: totalAgents(snap), report: L.report }
 }
 
-function openAfterEnd(H, ended) {
-  if (!ended || ended.opened) return
-  H.continueRun()
-  ended.opened = true
-}
-
-function nextHand(H, L, snap, stateDir, ended) {
-  const rec = (row) => { openAfterEnd(H, ended); return H.record(row) }
-  const save = (unverified) => { openAfterEnd(H, ended); persist(H, L, snap, unverified) }
-  for (;;) {
-    const d = decide(L, snap)
-    if (d.action === 'mark_baseline_done') {
-      L.baseline_done = true
-      continue
-    }
-    if (d.action === 'baseline_goal_halt') {
-      for (const f of d.findings) {
-        const id = `baseline:${f.id}`
-        if (!L.human.some((h) => h.id === id)) {
-          L.human.push({ id, reason: '現状の検査で目標・方針の層の指摘が出た', text: f.claim })
-        }
-      }
-      continue
-    }
-    // T が全て固定のファイルの単位の変異の生き残り（#327）を、baseline_goal_halt と同じ形で利用者への項目に積む。
-    if (d.action === 'pin_mutants_halt' || d.action === 'symptom_halt' || d.action === 'numeric_halt') {
-      for (const h of d.items) if (!L.human.some((x) => x.id === h.id)) L.human.push(h)
-      continue
-    }
-    if (d.action === 'stop') {
-      const before = JSON.stringify(L.stopped)
-      if (d.stale_basis) {
-        L.stale_sigs = { ...(L.stale_sigs || {}), [d.stale_basis.key]: { sig: d.stale_basis.sig, basis: d.stale_basis.basis } }
-      }
-      L.stopped = { stop: d.stop, reasons: d.reasons, ...(d.cause ? { cause: d.cause } : {}) }
-      L.report = buildReport(L, snap, { ...d, agents_total: totalAgents(snap), goal_source_changes: sourceChangesOf(snap) })
-      const same = !!ended && !ended.opened && d.stop === ended.state
-      // 終わった後の config・answer・dismiss が stopped を null にしたときだけ書き直す（終わった run に行は足されない）。
-      if (!same) save(d.unverified || [])
-      else if (before !== JSON.stringify(L.stopped)) persist(H, L, snap, d.unverified || [])
-      return {
-        ...(same ? { ended: true, run_id: ended.run_id } : {}),
-        ok: true,
-        stop: d.stop,
-        reasons: d.reasons,
-        ...(d.cause ? { cause: d.cause } : {}),
-        ...(d.halted_skill ? { halted_skill: d.halted_skill } : {}),
-        ...(d.questions ? { questions: d.questions } : {}),
-        ...(d.notes ? { notes: d.notes } : {}),
-        ...(d.unverified ? { unverified: d.unverified } : {}),
-        agents_total: totalAgents(snap),
-        report: L.report,
-      }
-    }
-    if (d.action === 'rework') {
-      rec({ kind: 'rework', stage: d.skill, round: L.cycle, subject: `${d.skill}:${d.file}`, state: 'queued' })
-      L.stopped = null
-      save()
-      return {
-        ok: true,
-        action: 'rework',
-        skill: d.skill,
-        file: d.file,
-        summary: d.summary,
-        cycle: L.cycle,
-      }
-    }
-    // action === 'call'
-    // 子を呼ぶ前に開始の行を足し、その試行を親の参照の今の試行にする（子はこの試行に結び付く）。
-    const versions = { goal: snap.goal ? snap.goal.version : null, basis: null, target: null, check: null }
-    // 終わった run の後は、手の番号を数える前に新しい run を開く（番号は run ごとに数える）。
-    openAfterEnd(H, ended)
-    const r = rec({ kind: 'start', stage: d.phase || d.skill, round: L.cycle, subject: callSubject(H, d), state: 'started', versions, refs: [`skill:${d.skill}`] })
-    H.setAttempt(r.attempt)
-    L.stopped = null
-    const hints = callHints(H, L, d, snap, stateDir)
-    save()
-    return {
-      ok: true,
-      action: 'call',
-      skill: d.skill,
-      ...(d.phase ? { phase: d.phase } : {}),
-      ...(d.mode ? { mode: d.mode } : {}),
-      cycle: L.cycle,
-      ...hints,
-    }
-  }
-}
-
-function cmdMarkReworked(o) {
-  const stateDir = need(o, 'state')
-  const skill = need(o, 'skill')
-  const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
-    const idx = L.pending_rework.findIndex((r) => r.skill === skill)
-    if (idx < 0) throw new LedgerError(`保留中の rework に ${skill} が無い`)
-    L.pending_rework.splice(idx, 1)
-    const snap = readSnapshot(stateDir, L)
-    persist(H, L, snap)
-    return { ok: true, skill, remaining: L.pending_rework.map((r) => r.skill) }
-  })
-}
-
-function cmdMarkRepro(o) {
-  const stateDir = need(o, 'state')
-  const phase = need(o, 'phase')
-  const key = need(o, 'key')
-  const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => {
-    const L = H.load(validateLedger)
-    L.repro_done[phase] = key
-    const snap = readSnapshot(stateDir, L)
-    persist(H, L, snap)
-    return { ok: true, phase, key }
-  })
-}
-
-function cmdAnswer(o) {
-  const stateDir = need(o, 'state')
-  const id = need(o, 'id')
-  const text = need(o, 'text')
-  const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => H.guard(() => {
-    H.ownRun()
-    const L = loadLedger(H)
-    const opened = openHuman(L)
-    if (!opened.some((h) => h.id === id)) {
-      // 保留は文の回答で解かない。承認しない旨の文も承認の文も同じに読めてしまうため、承認は approve の構造化した操作だけが返す。
-      const held = L.playbook ? itemIn(trackedNow(H), id) : null
-      if (held && held.state === 'held') throw wrongExit(held, 'answer')
-      throw new LedgerError(`開いている項目に ${id} が無い`)
-    }
-    return answered(H, L, readSnapshot(stateDir, L), id, text)
-  }))
-}
-
-// 回答を記録した後の共通の処理（answer・approve・correct）。
+// 本人の答えを記録した後の共通の処理（approve・correct）。
 // 契約が読めないときに記録だけが残らないよう、snap は呼び手が最初の行を書く前に読んで渡す。
-function answered(H, L, snap, id, text, { decision = `answer ${id}: ${text}` } = {}) {
-  L.answers.push({ id, text, dismiss: false })
+function answered(H, L, snap, id, text, decision) {
+  L.answers.push({ id, text })
   L.stopped = null
   H.decide(L, { kind: 'answer', decision, pointers: [`path:${L.sources.request}`] })
   persist(H, L, snap)
-  return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
+  return { ok: true, id, cycle: L.cycle }
 }
 
 // T8（承認待ち）: 本人の明示の承認で保留を未解決に戻す。--hold は見せた保留の行の seq で、別の保留や後から置き直した保留への承認を拒む。
@@ -2555,33 +2279,14 @@ function cmdApprove(o) {
   return H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
-    if (!L.playbook) throw new LedgerError('approve は --playbook で初期化した台帳だけで使える')
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の保留は承認できない`)
     needExpanded(L, b.run_id)
     const n = heldItem(H, id, 'approval')
     if (String(n.hold.seq) !== token) throw new LedgerError(`${id} の保留は seq ${n.hold.seq} で、承認の --hold ${token} と合わない（今の保留を本人に見せ直す）`)
-    const snap = readSnapshot(stateDir, L)
+    const snap = readSnapshot(stateDir)
+    const answer = `approve ${id} hold ${n.hold.seq}`
     recordItem(H, { kind: 'release', subject: id, refs: [`approval:${id}:${n.hold.seq}`], item: { arrived: `本人の承認: ${n.hold.action}` } })
-    return { ...answered(H, L, snap, id, `approve ${id} hold ${n.hold.seq}`), state: 'open', executed: false }
-  }))
-}
-
-function cmdDismiss(o) {
-  const stateDir = need(o, 'state')
-  const id = need(o, 'id')
-  const reason = need(o, 'reason')
-  const H = openLedger(import.meta.url, stateDir)
-  return H.withLock(() => H.guard(() => {
-    H.ownRun()
-    const L = loadLedger(H)
-    const opened = openHuman(L)
-    if (!opened.some((h) => h.id === id)) throw new LedgerError(`開いている項目に ${id} が無い`)
-    L.answers.push({ id, reason, dismiss: true })
-    L.stopped = null
-    H.decide(L, { kind: 'dismiss', decision: `dismiss ${id}: ${reason}`, pointers: [`path:${L.sources.request}`] })
-    const snap = readSnapshot(stateDir, L)
-    persist(H, L, snap)
-    return { ok: true, id, cycle: L.cycle, cycle_limit: cycleLimit(L) }
+    return { ...answered(H, L, snap, id, answer, `answer ${id}: ${answer}`), state: 'open', executed: false }
   }))
 }
 
@@ -2594,42 +2299,37 @@ function cmdCorrect(o) {
   return H.withLock(() => H.guard(() => {
     const b = H.ownRun()
     const L = loadLedger(H)
-    if (!L.playbook) throw new LedgerError('correct は --playbook で初期化した台帳だけで使える')
     if (b.ended) throw new LedgerError(`終わった run（${b.run_id}）の判断は訂正できない（既知の制約: 未解決事項の関係は run ごとに記録される）`)
     needExpanded(L, b.run_id)
     const j = (L.judgments || []).find((x) => x.id === id)
     const premise = trackedNow(H).premises.find((p) => p.id === id)
     if (!j || !premise) throw new LedgerError(`訂正できる判断に ${id} が無い`)
-    const snap = readSnapshot(stateDir, L)
+    const snap = readSnapshot(stateDir)
     const before = itemStates(H)
     const n = L.answers.length + 1
     const r = recordItem(H, { kind: 'premise', subject: id, refs: [`correction:${id}:${n}`], item: { source: 'decision', text: clip(`${j.question} → ${text}`, 2000), reason: 'correction' } })
     const reopened = reopenedBy(H, before, r.seq)
     j.corrected = text
     j.conditional = false
-    answered(H, L, snap, id, text, { decision: clip(`correct ${id}: ${text}`) })
+    answered(H, L, snap, id, text, clip(`correct ${id}: ${text}`))
     return { ok: true, id, run_id: b.run_id, reopened }
   }))
 }
 
 function cmdConfig(o) {
   const stateDir = need(o, 'state')
-  const limits = parseLimits(o, LIMIT_KEYS)
-  const auditLimits = parseLimits(o, AUDIT_LIMIT_KEYS)
-  if (!Object.keys(limits).length && !Object.keys(auditLimits).length) {
-    throw new LedgerError('変更する設定を 1 つ以上渡す')
-  }
+  need(o, 'max-agents-total')
+  const limits = parseLimits(o)
   const H = openLedger(import.meta.url, stateDir)
   return H.withLock(() => H.guard(() => {
-    H.ownRun()
+    const b = H.ownRun()
     const L = loadLedger(H)
     Object.assign(L.config, limits)
-    Object.assign(L.audit_config, auditLimits)
-    L.stopped = null
+    // 終わった run の next は台帳の停止をそのまま返すので、停止の記録を保つ。
+    if (!b.ended) L.stopped = null
     H.decide(L, { kind: 'limit', decision: `config を更新した`, pointers: [`path:${L.sources.request}`] })
-    const snap = readSnapshot(stateDir, L)
-    persist(H, L, snap)
-    return { ok: true, config: L.config, audit_config: L.audit_config, cycle_limit: cycleLimit(L) }
+    persist(H, L, readSnapshot(stateDir))
+    return { ok: true, config: L.config }
   }))
 }
 
@@ -2638,9 +2338,8 @@ const cmdPlaybooks = () => ({ ok: true, playbooks: playbookIndex() })
 function cmdStatus(o) {
   const stateDir = need(o, 'state')
   const H = openLedger(import.meta.url, stateDir)
-  const L = H.load(validateLedger)
-  const snap = readSnapshot(stateDir, L)
-  return { ok: true, ...buildStatus(L, snap), config: L.config, audit_config: L.audit_config, pending_rework: L.pending_rework.map((r) => r.skill) }
+  const L = H.load((x) => [...retiredFlow(x), ...validateLedger(x)])
+  return { ok: true, ...buildStatus(L, readSnapshot(stateDir)), config: L.config }
 }
 
 export function main(argv) {
@@ -2653,16 +2352,12 @@ export function main(argv) {
       'expand-todo': cmdExpandTodo,
       'record-hand': cmdRecordHand,
       next: cmdNext,
-      'mark-reworked': cmdMarkReworked,
-      'mark-repro': cmdMarkRepro,
-      answer: cmdAnswer,
-      dismiss: cmdDismiss,
       correct: cmdCorrect,
       approve: cmdApprove,
       config: cmdConfig,
       status: cmdStatus,
     }[cmd]
-    if (!f) throw new LedgerError(`使い方: loom-cli.mjs playbooks、または loom-cli.mjs <init|expand-todo|record-hand|next|mark-reworked|mark-repro|answer|dismiss|correct|approve|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
+    if (!f) throw new LedgerError(`使い方: loom-cli.mjs playbooks、または loom-cli.mjs <init|expand-todo|record-hand|next|correct|approve|config|status> --state DIR ...（未知のコマンド: ${cmd}）`)
     return { code: 0, output: f(o) }
   } catch (e) {
     if (e instanceof LedgerError) {
