@@ -5,14 +5,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// 偽の java と jar だけを使わせる環境（手元の検証器を見つけさせない）。
-pub fn fake_tlc_env<'a>(java: &'a Path, jar: &'a Path) -> [(&'static str, &'a str); 5] {
+pub fn fake_tlc_env<'a>(java: &'a Path, jar: &'a Path) -> [(&'static str, &'a str); 4] {
     let bin = java.parent().unwrap().to_str().unwrap();
     [
         ("PATH", bin),
         ("HOME", bin),
         ("TLA2TOOLS", jar.to_str().unwrap()),
         ("JAVA", ""),
-        ("ELAN_HOME", ""),
     ]
 }
 

@@ -92,7 +92,7 @@ init は通らないものを `problems` で返す。照合の規則は [referen
 
 ## 手順
 
-CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JSON。契約の公開には、Loom に同梱する Lean 検証器が必要。実行前に [Loom の導入手順](../../README.md#goal-の-lean-検証器) に従ってビルドする。
+CLI は `node [SKILL_DIR]/scripts/goal-cli.mjs`（以下 `CLI`）。出力は JSON。契約の公開には、Rust 実行体 `formal-method-core` と、引用を照合する Lean の検証器の image（Docker か Apple の `container`）が必要。実行前に [Loom の導入手順](../../README.md#goal-の-lean-検証器) に従って用意する。
 
 1. 台帳を作る。既にある（続き・引用元を直した後の照らし直し）なら 2 へ。
 
@@ -136,7 +136,7 @@ args を書き換えない。役は args の入口で `claim`・`query`・`submi
 |---|---|---|
 | complete | 版の指紋（`version`。契約は `readContract(stateDir, KIND.GOAL)` で読む）。照合役の指摘を採らなかった判断があれば `judged`（目標の合意に添えて利用者に伝える） | 引用元を直したら `next` |
 | needs_input | `reasons` と `questions`。受け止められていない成果は `O<n>`（成果と引用は問いの文と契約の `unmet`）、照合役が付けた基準の種類と書かれた欄が合わないときは `criteria` の 1 件（基準・種類・足りない欄・余る欄）、照合役の提出が試行の上限まで照合に落ちたときは `attempts:goal` | 下の回答を流して `next` |
-| blocked | `cause`（`input`: 引用元が読めない・引用元や引用が照合を通らない。`failure`: 役が提出しない呼び出しが続いたか、Lean 検証器を実行できない）と理由（読めないファイルは `missing`、照合の問題は `problems`） | 原因を直して `next` |
+| blocked | `cause`（`input`: 引用元が読めない・引用元や引用が照合を通らない。`failure`: 役が提出しない呼び出しが続いたか、Lean の検証器で照合できない。用意の不足なら直し方も理由に出る。それ以外は原因だけ）と理由（読めないファイルは `missing`、照合の問題は `problems`） | 原因を直して `next` |
 
 回答は `CLI answer --state <stateDir> --id <id> ...` で流す。
 

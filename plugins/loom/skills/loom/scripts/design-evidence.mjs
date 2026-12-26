@@ -6,13 +6,11 @@
 // モデルが仕様を正しく表すかは意味の確認の範囲で、ここでは見ない。
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { specDeclaration } from '../../ledger/scripts/api.mjs'
+import { resolveCoreBin, specDeclaration } from '../../ledger/scripts/api.mjs'
 
 const CHECKER_VERSION = 'design-evidence/3'
-const CORE_NAME = 'formal-method-core'
-const CORE_CRATE = path.resolve(import.meta.dirname, '..', '..', '..', 'crates', CORE_NAME)
 // core の check-plan（checks_plan.rs）と同じ、adapter を省いた検査の既定。
 const DEFAULT_ADAPTER = 'z3'
 // 定理を証明する道具。記録の proof.result を core の check-det は判定に使わないため、proved であることをここで照らす。
@@ -25,23 +23,6 @@ const sha256 = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`
 function headingItemEnd(lines, line) {
   const next = lines.findIndex((l, i) => i >= line && (/^\s*#{1,6}(?:\s|$)/.test(l) || specDeclaration(l)))
   return next < 0 ? lines.length : next
-}
-
-const executable = (p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile() } catch { return false } }
-
-// fm-run と同じ順（環境変数 → PATH）で探し、最後に checkout の crate の build を使う。
-function resolveCoreBin() {
-  const install = `cargo install --locked --path ${CORE_CRATE}`
-  const env = process.env.FORMAL_METHOD_CORE_BIN
-  if (env) {
-    if (executable(env)) return env
-    throw new Error(`${CORE_NAME} が無い: FORMAL_METHOD_CORE_BIN の ${env} が実行できるファイルでない。値を直すか外す（導入は ${install}）`)
-  }
-  const built = path.join(CORE_CRATE, 'target', 'release', CORE_NAME)
-  const onPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, CORE_NAME))
-  const found = [...onPath, built].find(executable)
-  if (!found) throw new Error(`${CORE_NAME} が無い: FORMAL_METHOD_CORE_BIN（未設定）・PATH・${built} を探した。${install} で導入する`)
-  return found
 }
 
 function callCore(sub, input) {

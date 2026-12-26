@@ -65,3 +65,18 @@ test('CI の formal-scope が宣言する output と、job の if が参照す�
   for (const name of referenced) assert.ok(declared.has(name), `${name} を参照しているが formal-scope の outputs に無い`);
   for (const name of declared) assert.ok(referenced.has(name), `${name} は宣言だけで、どの job も使わない`);
 });
+
+test('goal の引用の検証器を作る Lean の版（lean-toolchain）は、image の正本（tools.json）にあり、両方の arch の配布物を持つ', () => {
+  const read = (rel) => readFileSync(path.join(ROOT, 'plugins/loom', rel), 'utf8');
+  const [, version] = /^leanprover\/lean4:v(\S+)\n$/.exec(read('lean/lean-toolchain'));
+  const lean = JSON.parse(read('containers/tools.json')).lean;
+  assert.ok(lean?.[version], `tools.json の lean に ${version} が無い`);
+  for (const [listed, { archives }] of Object.entries(lean)) {
+    assert.deepEqual(Object.keys(archives).sort(), ['amd64', 'arm64'], listed);
+    for (const { url, sha256 } of Object.values(archives)) {
+      assert.ok(url.includes(`/v${listed}/lean-${listed}-linux`), `${listed}: ${url}`);
+      assert.match(sha256, HEX64);
+    }
+    assert.notEqual(archives.amd64.sha256, archives.arm64.sha256);
+  }
+});

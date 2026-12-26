@@ -1,14 +1,16 @@
-//! Lean の検査の補助: 計画とモデルの契約、記録した実物の JSON を返す偽の lean、呼ばれたら跡を残す elan の shim、
-//! elan に入っている実物の toolchain。shim は版の表示だけでもダウンロードしうるので、どのテストでも呼ばせない。
+//! Lean の検査の補助: 計画とモデルの契約、記録した実物の JSON を返す偽の lean（偽のコンテナで動く）、実物の image。
+//! ローカルの lean と elan は、どのテストでも、呼ばれたら跡を残す偽物を置いて、起こさないことを確かめる。
+use super::container::{Envs, Runtime, absent, fingerprint_of, run_with};
 use super::isabelle::script;
-use super::{MANIFEST_DIR, assert_conforms, run_env};
+use super::{MANIFEST_DIR, assert_conforms};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 偽の toolchain の版。
+/// 対応する版（`tools.json` にある版）。
 pub const VERSION: &str = "4.36.0";
+/// 対応しない版。
 pub const OLDER: &str = "4.35.0";
 /// `@1@`〜`@4@` は足した 4 行、`@5@` はファイルの最終行の次、数字は本文の行。
 const TAIL: usize = 4;
@@ -160,40 +162,30 @@ pub fn install_trap(exe: &Path, trap: &Path) {
     );
 }
 
-/// elan の shim。隣の `elan` が見分けになる。
-pub fn install_shim(bin: &Path, trap: &Path) {
-    for name in ["elan", "lean", "lake"] {
-        install_trap(&bin.join(name), trap);
+/// ローカルの Lean を探しうる場所の全てに、罠を置く。値は PATH の先頭と、HOME・ELAN_HOME の組。
+pub fn install_local_lean(dir: &Path, trap: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let (path, home, elan) = (dir.join("path"), dir.join("home"), dir.join("elan"));
+    let toolchain = format!("toolchains/leanprover--lean4---v{VERSION}/bin");
+    for bin in [
+        path.clone(),
+        home.join(".elan/bin"),
+        home.join(".elan").join(&toolchain),
+        elan.join("bin"),
+        elan.join(&toolchain),
+    ] {
+        for name in ["elan", "lean", "lake"] {
+            install_trap(&bin.join(name), trap);
+        }
     }
+    (path, home, elan)
 }
 
-/// elan が toolchain を置く場所の lean。
-pub fn toolchain_exe(elan_home: &Path, version: &str) -> PathBuf {
-    elan_home.join(format!(
-        "toolchains/leanprover--lean4---v{version}/bin/lean"
-    ))
-}
-
-/// 版だけに答える lean。
-pub fn install_version_only(exe: &Path, version: &str) {
-    fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    script(
-        exe,
-        &format!("[ \"$*\" = --version ] || exit 9\n{}", say_version(version)),
-    );
-}
-
-fn say_version(version: &str) -> String {
+/// 偽の実行環境に置く、Lean の image の表。
+pub fn images() -> String {
     format!(
-        "echo 'Lean (version {version}, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)'"
+        "lean {} {VERSION}",
+        fingerprint_of(&json!({ "adapter": "lean", "version": VERSION }))
     )
-}
-
-/// 検証器を探す環境。`path` に無いものは見つからない。
-pub struct Machine {
-    pub path: Vec<PathBuf>,
-    pub home: PathBuf,
-    pub elan_home: Option<PathBuf>,
 }
 
 /// 1 つのモデル m1 と計画を持つ state_dir。偽の lean の返答と跡も同じ場所に置く。
@@ -275,19 +267,15 @@ impl Stage {
         self.dir.join("trap")
     }
 
-    /// 偽の lean。渡されたファイル（置き場所・元の本文・足した 4 行）を確かめてから、検査ごとの返答を出す。
-    /// 食い違いは `bad` に残し、返答の失敗とは別に `run` が見つける。
-    pub fn install_lean(&self, exe: &Path, version: &str) {
-        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    /// 偽の lean の本文。渡されたファイル（置き場所・元の本文・足した 4 行）を確かめてから、検査ごとの返答を出す。
+    /// 食い違いは `bad` に残し、返答の失敗とは別に `call` が見つける。
+    pub fn fake_lean(&self) -> String {
         let dir = self.dir.display();
         let subst: String = (1..=TAIL + 1)
             .map(|i| format!(" -e \"s|@{i}@|$((n - {TAIL} + {i}))|g\""))
             .collect();
-        script(
-            exe,
-            &format!(
-                r#"PATH=/usr/bin:/bin
-[ "$*" = --version ] && {{ echo {version} >> '{dir}/versions'; {say}; exit 0; }}
+        format!(
+            r#"PATH=/usr/bin:/bin
 bad() {{ echo "$1" >> '{dir}/bad'; exit 9; }}
 [ $# = 2 ] && [ "$1" = --json ] || bad "引数: $*"
 file=$2
@@ -301,84 +289,49 @@ r='{dir}'/fake/${{id%-*}}
 n=$(awk 'END {{ print NR }}' "$file")
 [ "$(tail -n {TAIL} "$file")" = "$(cat "$r/tail")" ] || bad "足した行: $(tail -n {TAIL} "$file")"
 [ "$(head -n $((n - {TAIL})) "$file")" = "$(cat "$r/body")" ] || bad "本文: $id"
-echo {version} >> "$r/runs"
+echo x >> "$r/runs"
 sed{subst} -e "s|@FILE@|$file|g" "$r/out"
 cat "$r/err" >&2
-. "$r/then""#,
-                say = say_version(version),
-            ),
-        );
+. "$r/then""#
+        )
     }
 
-    /// shim でない lean が PATH にある環境。
-    pub fn direct(&self, version: &str) -> Machine {
-        let bin = self.dir.join("bin");
-        self.install_lean(&bin.join("lean"), version);
-        Machine {
-            path: vec![bin],
-            ..self.nothing()
-        }
+    /// 対応する版の image を持つ偽の実行環境。
+    pub fn container(&self) -> Runtime {
+        self.container_as("docker")
     }
 
-    /// PATH に elan の shim があり、`versions` の toolchain が入っている環境。
-    pub fn shim(&self, versions: &[&str]) -> Machine {
-        let elan_home = self.dir.join("elan");
-        install_shim(&elan_home.join("bin"), &self.trap());
-        fs::create_dir_all(elan_home.join("toolchains")).unwrap();
-        for v in versions {
-            self.install_lean(&toolchain_exe(&elan_home, v), v);
-        }
-        Machine {
-            path: vec![elan_home.join("bin")],
-            elan_home: Some(elan_home),
-            ..self.nothing()
-        }
+    pub fn container_as(&self, kind: &str) -> Runtime {
+        Runtime::with_images(&self.dir, kind, &self.fake_lean(), &images())
     }
 
-    /// 実物の toolchain だけが入った環境。PATH の shim は偽物で、呼ばれたら落ちる。
-    pub fn real(&self, elan_home: &Path) -> Machine {
-        Machine {
-            elan_home: Some(elan_home.to_path_buf()),
-            ..self.shim(&[])
-        }
+    /// 実行環境の無い環境。
+    pub fn nothing(&self) -> Envs {
+        absent(&self.dir)
     }
 
-    /// lean の無い環境。
-    pub fn nothing(&self) -> Machine {
-        let home = self.dir.join("home");
-        fs::create_dir_all(&home).unwrap();
-        Machine {
-            path: vec![],
-            home,
-            elan_home: None,
+    pub fn call(&self, sub: &str, input: &Value, envs: &Envs) -> Value {
+        let (path, home, elan) = install_local_lean(&self.dir.join("local"), &self.trap());
+        // 別の検証器へ流れないことも、呼ばれたら跡を残す z3 で確かめる
+        install_trap(&path.join("z3"), &self.trap());
+        let mut envs = envs.clone();
+        let old = envs.iter_mut().find(|(k, _)| *k == "PATH").unwrap();
+        old.1 = format!("{}:{}", path.display(), old.1);
+        // 実物の実行環境は、利用者の HOME の設定で接続する
+        if envs.iter().any(|(k, _)| *k == "LOOM_CONTAINER_RUNTIME") {
+            envs.push(("HOME", home.display().to_string()));
         }
-    }
-
-    pub fn call(&self, sub: &str, input: &Value, machine: &Machine) -> Value {
-        // 別の検証器へ流れないことを、呼ばれたら跡を残す z3 で確かめる
-        let traps = self.dir.join("traps");
-        install_trap(&traps.join("z3"), &self.trap());
-        let path: Vec<String> = std::iter::once(&traps)
-            .chain(&machine.path)
-            .map(|p| p.display().to_string())
-            .chain(["/usr/bin".into(), "/bin".into()])
-            .collect();
-        let elan_home = machine.elan_home.as_ref();
-        let env = [
-            ("PATH", path.join(":")),
-            ("HOME", machine.home.display().to_string()),
-            (
-                "ELAN_HOME",
-                elan_home.map_or_else(String::new, |p| p.display().to_string()),
-            ),
-            ("LEAN_LEAK", "1".into()),
-            ("LEAN_PATH", "/nonexistent".into()),
-        ];
-        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let o = run_env(&[sub], &input.to_string(), &env);
+        envs.push(("ELAN_HOME", elan.display().to_string()));
+        envs.push(("LEAN_LEAK", "1".into()));
+        envs.push(("LEAN_PATH", "/nonexistent".into()));
+        let o = run_with(&[sub], &input.to_string(), &envs);
         for (name, what) in [
-            ("trap", "elan の shim か z3 を起こした"),
+            ("trap", "ローカルの lean・elan・z3 を起こした"),
             ("bad", "lean への渡し方が設計と違う"),
+            (
+                "runtime/state/violations",
+                "実行環境の呼び方が取り決めと違う",
+            ),
         ] {
             let trace = fs::read_to_string(self.dir.join(name)).unwrap_or_default();
             assert!(trace.is_empty(), "{what}: {trace}");
@@ -387,9 +340,9 @@ cat "$r/err" >&2
         serde_json::from_str(o.stdout.trim_end()).unwrap()
     }
 
-    pub fn run(&self, machine: &Machine) -> Value {
+    pub fn run(&self, envs: &Envs) -> Value {
         let input = json!({ "state_dir": self.dir, "now": "2026-12-24T00:00:01Z" });
-        let out = self.call("run-checks", &input, machine);
+        let out = self.call("run-checks", &input, envs);
         assert_conforms(&out, "RunChecksOutput");
         let left = fs::read_dir(self.dir.join("work/lean")).map_or(0, |d| d.count());
         assert_eq!(left, 0, "作業ディレクトリが残った");
@@ -419,40 +372,29 @@ cat "$r/err" >&2
         )
     }
 
-    /// その検査を流した lean の版（流した順）。
-    pub fn runs(&self, id: &str) -> Vec<String> {
-        lines(&self.dir.join(format!("fake/prop-{id}/runs")))
-    }
-
-    /// `--version` に答えた lean の版（答えた順）。
-    pub fn version_calls(&self) -> Vec<String> {
-        lines(&self.dir.join("versions"))
+    /// その検査で lean を流した回数。
+    pub fn runs(&self, id: &str) -> usize {
+        let path = self.dir.join(format!("fake/prop-{id}/runs"));
+        fs::read_to_string(path).map_or(0, |t| t.lines().count())
     }
 }
 
-fn lines(path: &Path) -> Vec<String> {
-    let text = fs::read_to_string(path).unwrap_or_default();
-    text.lines().map(String::from).collect()
-}
-
-/// `plugins/loom/lean/lean-toolchain` の版と、それが入っている elan の場所。
-/// `LOOM_REQUIRE_LEAN=1` なら、無いことを失敗にする。
-pub fn real_lean() -> Option<(String, PathBuf)> {
-    let file = Path::new(MANIFEST_DIR).join("../../lean/lean-toolchain");
-    let text = fs::read_to_string(file).unwrap();
-    let version = text.trim().strip_prefix("leanprover/lean4:v").unwrap();
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let elan_home = var("ELAN_HOME")
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|h| Path::new(&h).join(".elan")));
-    let found = elan_home.filter(|h| toolchain_exe(h, version).is_file());
-    let required = var("LOOM_REQUIRE_LEAN").is_some_and(|v| v == "1");
-    assert!(
-        found.is_some() || !required,
-        "elan に Lean v{version} が入っていない"
-    );
-    if found.is_none() {
-        eprintln!("elan に Lean v{version} が無いので、実物のテストを飛ばす");
+/// 実物の実行環境。`LOOM_REQUIRE_CONTAINER=1` のときだけ流し、用意済みの image が無ければ失敗にする。
+pub fn real_lean() -> Option<Envs> {
+    if std::env::var("LOOM_REQUIRE_CONTAINER").is_ok_and(|v| v == "1") {
+        let envs: Envs = vec![("PATH", std::env::var("PATH").unwrap_or_default())];
+        // prepare-image は無い image を作ってしまうので、有無は probe-tools で見る
+        let out = run_with(&["probe-tools"], r#"{"adapters":["lean"]}"#, &envs);
+        assert_eq!(out.code, Some(0), "stderr={}", out.stderr);
+        let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
+        let status = &v["tools"][0];
+        assert_eq!(
+            status["version"],
+            json!(VERSION),
+            "実物の image を使えない: {status}"
+        );
+        return Some(envs);
     }
-    found.map(|h| (version.to_string(), h))
+    eprintln!("LOOM_REQUIRE_CONTAINER=1 でないので、実物のテストを飛ばす");
+    None
 }

@@ -2,7 +2,7 @@
 // main を呼ぶ cli、本物の Workflow source（goal-run.js）を native と同じ注入で流す drive と、claim・query・submit を CLI で流す偽の照合役。
 // INV-2: stateDir を作る mkdirSync と、stateDir の中に入力ファイルを置く putInState はこの道具の中だけで行い、この道具は読み出しの口（readContract など）を呼ばない。
 // テストの file は stateDir を CLI の引数と読み出しの口にだけ渡す。台帳の中は開かない。
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { openLedger, workflowSource } from '../../ledger/scripts/api.mjs'
@@ -26,6 +26,65 @@ export function cli(...argv) {
   const r = main(argv)
   return { code: r.code, ...r.output }
 }
+
+// ---------------- 引用の検証器（コンテナ）の偽物 ----------------
+
+// goal は引用の照合を formal-method-core の check-evidence に頼み、それが LOOM_CONTAINER_RUNTIME の実行環境でコンテナを起動する。
+// この道具を読み込むと、その実行環境を小さな偽物に替えるので、Lean もコンテナも無い環境で next が流れる（formal-method-core の実行体は要る）。
+// 偽物は照合をしない。決めた答えを返し、渡された標準入力を残すだけ。client には環境変数が渡らないので、挙動は隣のファイルで決める。
+const REAL_RUNTIME = process.env.LOOM_CONTAINER_RUNTIME
+const CHECKER = realpathSync(mkdtempSync(path.join(tmpdir(), 'goal-checker-')))
+process.on('exit', () => rmSync(CHECKER, { recursive: true, force: true }))
+const FAKE_RUNTIME = path.join(CHECKER, 'fake-docker')
+writeFileSync(FAKE_RUNTIME, `#!/bin/sh
+d=\${0%/*}
+case $1 in
+image)
+  [ ! -e "$d/no-image" ] || { echo "Error: No such image: $3" >&2; exit 1; }
+  echo '[{"Id":"sha256:0","Config":{"Labels":{"loom.tool.version":"4.36.0","loom.image.fingerprint":"0"}}}]' ;;
+run)
+  while [ $# -gt 0 ]; do case $1 in loom-check-evidence:*) break ;; esac; shift; done
+  [ $# -ge 3 ] || exit 125
+  echo "at_ms=$(/bin/date +%s)000" > "$3/started"
+  : > "$3/stderr"
+  /bin/cat > "$d/input"
+  . "$d/during"
+  /bin/cat "$d/stdout"
+  code=$(/bin/cat "$d/code")
+  printf 'at_ms=%s000\\nexit_code=%s\\noom_kill=0\\ntimed_out=0\\npeak_bytes=1\\ncpu_ms=1\\n' "$(/bin/date +%s)" "$code" > "$3/finished"
+  exit "$code" ;;
+*) exit 1 ;;
+esac
+`)
+chmodSync(FAKE_RUNTIME, 0o755)
+process.env.LOOM_CONTAINER_RUNTIME = FAKE_RUNTIME
+
+// 偽物の挙動。stdout と code は答え、image は image があるか、during は答える前に流す shell。省いた分は、全ての引用を受ける既定に戻す。
+function setChecker({ stdout = '{"ok":true}', code = 0, image = true, during = '' } = {}) {
+  writeFileSync(path.join(CHECKER, 'stdout'), `${stdout}\n`)
+  writeFileSync(path.join(CHECKER, 'code'), `${code}\n`)
+  writeFileSync(path.join(CHECKER, 'during'), `${during}\n`)
+  if (image) rmSync(path.join(CHECKER, 'no-image'), { force: true })
+  else writeFileSync(path.join(CHECKER, 'no-image'), '')
+}
+setChecker()
+export function fakeChecker(t, answer) {
+  setChecker(answer)
+  t.after(() => setChecker())
+}
+// 直前の照合で、検証器に渡った標準入力。
+export const checkerInput = () => JSON.parse(readFileSync(path.join(CHECKER, 'input'), 'utf8'))
+
+// このテストの間だけ環境変数を替える（undefined は消す）。
+export function setEnv(t, name, value) {
+  const old = process.env[name]
+  const put = (v) => { if (v === undefined) delete process.env[name]; else process.env[name] = v }
+  put(value)
+  t.after(() => put(old))
+}
+// 実物の image を使うテスト（名前の頭は `real: `）の skip の指定と、このテストの間だけ実物の実行環境に戻す口。
+export const REAL = { skip: process.env.LOOM_REQUIRE_CONTAINER === '1' ? false : 'LOOM_REQUIRE_CONTAINER=1 のときだけ流す' }
+export const useRealRuntime = (t) => setEnv(t, 'LOOM_CONTAINER_RUNTIME', REAL_RUNTIME)
 
 // 既定のテスト入力。
 export const REQUEST = '値を計算する関数を作り、使い方を書いてほしい'

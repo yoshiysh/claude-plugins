@@ -114,14 +114,12 @@ fm-run の検証器の割り当てと未実行の記録の形式モデル（`tes
   - TLC を使う検査: `TLA2TOOLS="$PWD/tools/formal/tla2tools.jar"`
   - `tests/formal/formal-method-*` の Z3 の検査: `Z3="$PWD/tools/formal/z3/bin/z3"`
 
-Lean は `make setup-formal` では置かない。版は `plugins/loom/lean/lean-toolchain` が既に固定している。toolchain は 1 版で約 3 GB あり、
-`tools/formal/` に置くと worktree ごとに写るが、elan（Lean の版の管理ツール）で入れれば全 worktree で共有できる。
-ただし、固定するのは版の名前だけで、`versions.mk` の sha256 では照らさない。
+Lean はローカルに置かず、コンテナで動かす（[検証器のコンテナ](../design/verification-split.md#検証器のコンテナ2026-12-25-の利用者の決定)）。版・取得元・sha256 の正本は
+`plugins/loom/containers/tools.json` で、goal の引用の検証器をビルドする版は `plugins/loom/lean/lean-toolchain` が決める。
 
-- 導入: [Goal の Lean 検証器](../../plugins/loom/README.md#goal-の-lean-検証器) に従って elan を入れ、リポジトリのルートで `elan toolchain install "$(cat plugins/loom/lean/lean-toolchain)"` を流す。固定した版が変わらない限り、マシンで一度でよい（導入済みなら何もせず成功する）。
-- 新しい worktree: toolchain の入れ直しは要らない。Goal の Lean 検証器のビルド結果は `.worktreeinclude` に載せておらず写らないので、worktree ごとに `make lean-bin` を流す（`make test` は前提としてこれを流す）。
-- ダウンロード: `make lean-bin` と `make test` は、ビルドが要るときに版が無ければ elan がダウンロードする。`make test-lean` と fm-run の `run-checks` はダウンロードしない。
-- fm-run が使う版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。その版が無ければ `未実行` にする。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
+- 普段のテスト（`make test`）は偽の実行環境で流し、コンテナも Lean も要らない。
+- 実物での確認: `plugins/loom/lean` か `plugins/loom/containers/{lean,check-evidence}` を変えたら `make test-lean`、`containers/isabelle` なら `make test-isabelle`、共通の `entry.sh`・`tools.json` なら両方を流す。照合の正しさの証明（`Evidence.lean`）は、image を作るときの `lake build` だけが検査する。
+- fm-run が使う版: 検査するモデルの `.lean` と同じディレクトリの `lean-toolchain` が決める（`plugins/loom/lean/lean-toolchain` ではない）。詳細は [Lean の実行（#384）](../design/verification-split.md#lean-の実行384) を読む。
 
 `.codex/hooks.json` の PostToolUse hook（matcher `Edit|Write|MultiEdit`）を適用する環境では、編集のたびに `make test` が実行される。
 
@@ -133,7 +131,8 @@ Lean は `make setup-formal` では置かない。版は `plugins/loom/lean/lean
 make test         # 合否ゲート: 参照・quick_validate・unittest・汎用 Node test・各 eval preflight
 make portability  # 配布 portability の一覧（install 先で壊れる「書き方」の検出）
 make check        # 上記 2 つと formal-loom-numeric・formal-loom-order・formal-loom-experiment・formal-loom-retro・formal-loom-audit-principles・formal-prd-spec-ledger・formal-fm-tool-dispatch（TLC。java と tla2tools.jar が要る）をまとめて
-make test-lean    # 実物の Lean のテスト（lean_run の real_）。elan に入った plugins/loom/lean/lean-toolchain の版が要り、無ければ失敗する。make test-rust（CI の Rust の検査も同じ）は、その版が無ければ real_ を飛ばして成功する
+make test-lean    # 実物の Lean と引用の検証器のテスト（lean_run の real_ と、node の `real: `）。Docker か Apple の container が要り、image が無ければ作る。make test は実物のテストを飛ばす
+make test-isabelle # 実物の Isabelle のテスト。要るものと image の扱いは test-lean と同じ
 ```
 
 `make test` は `check_references.py`（参照先の実在チェック）を含み、存在しない参照先があれば exit 1 で落ちる。

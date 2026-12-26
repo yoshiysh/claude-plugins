@@ -8,6 +8,7 @@
 # - 道具に渡る環境は image のものと `--env` だけで、標準エラーは置き場のファイルに出る
 #
 # 置き場所: <root>/bin/<自分>・<root>/image/tool（道具）・<root>/conf/<鍵>（挙動）・<root>/state（跡）。
+# conf/images は、ある image の表（1 行に「道具 指紋 版」）。表が無ければ、どの指紋の image もある。
 # conf/crash で実行環境ごと落ちる（`start` は道具が始まる前、`run` は後）。その後は全ての命令が失敗し、コンテナの行方は分からない。
 # 取り決めと違う呼び方は state/violations に残して 125 で終わる。
 use strict;
@@ -66,7 +67,7 @@ sub tree {
 sub slurp { open(my $f, '<', $_[0]) or return undef; local $/; scalar <$f> }
 
 add("$root/state/calls", "@call");
-bad("利用者の環境変数が client に渡った") if defined $ENV{ISABELLE_LEAK};
+bad("利用者の環境変数が client に渡った") if grep { defined $ENV{$_} } qw(ISABELLE_LEAK LEAN_LEAK);
 
 my $command = shift @ARGV // '';
 my $down = $apple ? 'Error: XPC connection error: Connection invalid' : 'Cannot connect to the Docker daemon';
@@ -98,24 +99,37 @@ sub build {
         bad("今の builder と同じ CPU とメモリでない")
             unless ($cpus // 0) == 3 && ($size // 0) * $scale{ lc($unit // '') } == 5368709120;
     }
-    put("$root/state/built", "1");
+    my ($tag) = "@ARGV" =~ /--tag[ =](\S+)/ or bad("image の名前を付けない build");
+    add("$root/state/built", $tag);
     exit 0;
+}
+
+# image の（道具, 指紋, 版）。無ければ空。
+sub image_of {
+    my ($name) = @_;
+    my ($tool, $tag) = $name =~ /^loom-(isabelle|lean|check-evidence):([0-9a-f]{16})$/ or bad("image の名前");
+    my $table = conf('images');
+    return ($tool, $tag . '0' x 48, $tool eq 'isabelle' ? 'Isabelle2026' : '4.36.0') unless defined $table;
+    for (split /\n/, $table) {
+        my @row = split ' ';
+        return @row if $row[0] eq $tool && substr($row[1], 0, 16) eq $tag;
+    }
+    return;
 }
 
 sub image_inspect {
     bad("image inspect <名前> でない") unless @ARGV == 2 && $ARGV[0] eq 'inspect';
-    my ($tag) = $ARGV[1] =~ /^loom-isabelle:([0-9a-f]{16})$/ or bad("image の名前");
+    my ($tool, $full, $version) = image_of($ARGV[1]);
     my $mode = conf('image', 'ok');
     fail(1, $down) if $mode eq 'down';
     if ($mode eq 'hang') { sleep 600; exit 1 }
-    my $full = conf('fingerprint', $tag . '0' x 48);
-    my $exists = $mode eq 'ok' ? substr($full, 0, 16) eq $tag : -e "$root/state/built";
-    unless ($exists) {
+    my $built = grep { $_ eq $ARGV[1] } split /\n/, slurp("$root/state/built") // '';
+    unless ($tool && ($mode eq 'ok' || $built)) {
         syswrite STDOUT, "[]\n" unless $apple;
         fail(1, $apple ? "Error: image not found: $ARGV[1]" : "Error: No such image: $ARGV[1]");
     }
     my $labels = sub { qq({"loom.tool.version":"$_[0]","loom.image.fingerprint":"$_[1]"}) };
-    my $own = $labels->('Isabelle2026', $full);
+    my $own = $labels->($version, $full);
     my $digest = 'sha256:' . 'd' x 64;
     unless ($apple) {
         syswrite STDOUT, qq([{"Id":"$digest","RepoTags":["$ARGV[1]"],"Config":{"Labels":$own}}]\n);
@@ -128,7 +142,7 @@ sub image_inspect {
         qq({"config":{"architecture":"$a","os":"linux","config":$config},"platform":{"architecture":"$a","os":"linux"},"digest":"sha256:) . 'e' x 64 . '"}';
     };
     my $variants = join ',',
-        $variant->($other, '{"Labels":' . $labels->('IsabelleOtherArch', 'f' x 64) . '}'),
+        $variant->($other, '{"Labels":' . $labels->('OtherArch', 'f' x 64) . '}'),
         $variant->('unknown', '{}'), $variant->($arch, qq({"Labels":$own}));
     syswrite STDOUT, qq([{"configuration":{"name":"$ARGV[1]","descriptor":{"digest":"$digest"}},"variants":[$variants]}]\n);
     exit 0;
@@ -167,19 +181,21 @@ sub run {
     my $user = $one{'--user'};
     bad("--user が無い") if !defined $user && $^O eq 'linux';
     bad("--user がホストの uid:gid でない") if defined $user && $user ne getuid() . ':' . getgid();
-    bad("image の名前") unless ($image // '') eq 'loom-isabelle:' . substr(conf('fingerprint', ''), 0, 16);
+    my ($tool) = image_of($image // '') or bad("無い image");
     bad("上限秒が正の整数でない") unless ($limit // '') =~ /^[1-9]\d*$/;
     my @work = grep { $_ ne ($box // '') } @mounts;
-    bad("mount が置き場と作業ディレクトリの 2 つでない") unless @mounts == 2 && @work == 1;
-    bad("置き場が作業ディレクトリの中にある") if index("$box/", "$work[0]/") == 0;
+    # check-evidence は標準入力だけを読むので、作業ディレクトリを持たない
+    my $works = $tool eq 'check-evidence' ? 0 : 1;
+    bad("mount が置き場と、作業ディレクトリ $works つでない") unless @mounts == 1 + $works && @work == $works;
+    bad("置き場が作業ディレクトリの中にある") if $works && index("$box/", "$work[0]/") == 0;
     bad("置き場が空でない") if glob("'$box'/*");
-    bad("コンテナに渡す環境変数") unless join(' ', sort keys %env) eq 'HOME USER_HOME';
+    bad("コンテナに渡す環境変数") unless join(' ', sort keys %env) eq ($tool eq 'isabelle' ? 'HOME USER_HOME' : '');
 
     my $name = $one{'--name'} // '';
     bad("コンテナの名前") unless $name =~ /^[A-Za-z0-9][A-Za-z0-9_.-]+$/;
     my $c = "$root/state/containers/$name";
     mkdir $c or bad("コンテナの名前が重なる");
-    add("$root/state/runs", join("\t", $name, $box, $limit, $memory, $ENV{DOCKER_HOST} // ''));
+    add("$root/state/runs", join("\t", $name, $box, $limit, $memory, $ENV{DOCKER_HOST} // '', $image));
     if (defined(my $message = conf('fail_start'))) {
         put("$c/done", "1");
         fail(125, $message);

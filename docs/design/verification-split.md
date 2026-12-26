@@ -42,7 +42,7 @@
 | つなぎ方 | スキル間は `stateDir` 内の契約ファイル（`out/*.json`）と `formal-method-core` CLI だけでつなぐ。契約ファイルは全て `core.schema.json` の `$defs` で機械検証する |
 | 結合の禁止 | 他スキルのファイル直接参照・呼ぶ側の名前に依存する分岐を禁じ、不変条件 INV-V1〜INV-V5 を静的検査とテストで照らす（[loom](loom.md#結合の禁止と不変条件) と同じ原則） |
 | 計画とソルバ | `out/plan.json` を独立した状態空間として固定し、Rust `check-plan` で単体検証する（決定 3）。検査のソルバ実行は `formal-method-core run-checks` に一本化し（判定を作らない候補探しの `find-potential` は別）、`SolverAdapter` トレイトで将来ソルバを追加可能にする（決定 2・決定 5） |
-| 検証器の実行環境 | 検証器は道具ごとの image に入れ、`formal-method-core` がコンテナで起動する。adapter ごとに切り替え、済んだものからローカルの道具を探さなくする（Isabelle は済み。[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)） |
+| 検証器の実行環境 | 検証器は道具ごとの image に入れ、`formal-method-core` がコンテナで起動する。adapter ごとに切り替え、済んだものからローカルの道具を探さなくする（Isabelle・Lean・check-evidence は済み。[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)） |
 | D4 と実行基盤 | 確定済み状態空間の指紋が一致する限り再開・再利用・ソルバ再実行を許容し、常駐 `run-daemon`・ファイル IPC・`salvage` を廃止する（決定 6） |
 | 移行 | FM-2〜FM-7 は現行の Node 実装と並存させ、FM-8 で router を切り替えて旧実装を撤去する |
 
@@ -222,7 +222,7 @@ flowchart TD
   `lean4` のモデルの作成・照合は「Lean の実行（#384）」の「入力」に従う。
 - **sanity・変異**: sanity は z3 の SMT だけ、変異は z3 と tlc で走る。それ以外の adapter の性質に置いた計画は `check-plan` が欠陥にする。tlc の変異の流し方と、検出能力の導き方は「TLC の実行（#383）」に置く。
 - **adapter の割り当て**: `plan-skeleton` はモデルの `formalism` から各検査の `adapter` を決める。`check-plan` は `selection[].chosen` の `tool`・`formalism`・`reason_code` の整合（写像と表）、`reason` の記録、検査の `adapter` と選定の一致を照らす。`z3` を候補に含める既存の検査（SP-FORMALMETHOD-007）は残す。
-- **検証器の発見**: `isabelle` は image を探す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。他は、コンテナに切り替えるまで、次のローカルの道具を探す。`z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。`lean` は `PATH`、無ければ `ELAN_HOME/bin`、`~/.elan/bin` で、使う版は「Lean の実行（#384）」に従う。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
+- **検証器の発見**: `isabelle` と `lean` は image を探す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。`z3` と `tlc` は、コンテナに切り替えるまで、次のローカルの道具を探す。`z3` は `PATH`。`tlc` は `TLA2TOOLS`（無ければ `~/.local/share/tla/tla2tools.jar`）の jar と `JAVA`（無ければ `PATH` の `java`）。導入はしない。見つからない理由は `executable_not_found`・`dependency_missing`・`version_unreadable` のどれかで返す。
 - **無いときの扱い**: `run-checks` は検査の `adapter` ごとに道具を準備する。準備できない検査は、実行せず `未実行` の `ContractChecks`（`unavailable_reason` に理由コードと詳細）を書く。始められなかった `未実行` の記録は再利用しない。始められなかった理由（検証器・依存する検査・依頼元の上限など）は指紋に入らず、再利用すると理由が消えた後も流れないためである。起動した後に止めた `未実行`（出力の超過など）は、入力が同じならまた起きるので再利用する。コンテナに切り替えた adapter では、image の指紋が違う記録は流す前に消し、実行環境の失敗かメモリ不足の印がある記録は残したまま流し直す（[検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定)）。検証器が無いときも、指紋が同じで確定済みの本物の結果は上書きしない（古い記録は、「Isabelle の実行（#432）」の手順 1 の、流す前の掃除で消す）。別の adapter での代わりの実行はしない。`未実行` の検査は既存の集約（`check-det` → `aggregate`）で、性質が成功にならず、状態が `停止` になる。
 - **形式モデル**: 検査ごとの adapter の割り当てと準備の成否から記録までの流れは `tests/formal/fm-tool-dispatch/` の TLA+ モデル（TLC、変異つき）で確かめ、`make check` と CI に入れる。
 
@@ -345,7 +345,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 `run-checks` は `lean` の検査を `LeanAdapter`（`adapter_lean.rs`）で流す。終了コード 0 は、対象の定理を公理の追加や `sorry` なしに証明したことを示さないので、Lean に対象の命題と公理を出させて確かめる。
 
 - **入力**（正本は `checks_lean.rs`）: 性質は `query_ref`（`.lean` 1 つ）と `lean_theorem`（対象定理の完全修飾名）を持ち、`query_ref` と同じディレクトリの `lean-toolchain` が Lean の版を固定する。検査の `input_refs` はこの 2 つちょうどで、`check-plan` が照らす。`check-model` と、流す前の `run-checks` は、いまの本文で契約を照らし、食い違えば流さず `skipped` にする（TLC の「入力の一致」と同じ扱い）。構文・定理の有無・証明の成否は静的に見ず、Lean が決める。
-- **発見**（正本は `tools.rs`。コンテナに切り替えるまで。切り替え後は [検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定) に従い、`lean-toolchain` の版の image を使う）: 検査ごとに `lean-toolchain` の版の実行体を使う。elan の shim は版の表示だけでも通信・導入をしうるので実行せず、導入済みの toolchain の実行体を直接使う。その版が無いか、版が違えば `version_unreadable`、`lean` 自体が無ければ `executable_not_found` で `未実行` にする。`probe-tools` は、`lean_dir` に `lean-toolchain` があればその版を、無くて shim なら導入済みの正式版のうち最新を返す。
+- **発見**（正本は `tools.rs`）: 検査ごとに、`lean-toolchain` の版の image を使う。ローカルの Lean と elan は探さない。無いときの理由と `probe-tools` が返す版は [検証器のコンテナ](#検証器のコンテナ2026-12-25-の利用者の決定) に従う。
 - **コマンド**: `lean --json <作業>/<ファイル>`。`lake` は依存を取りに行くので使わない。環境変数は渡さない。作業ディレクトリは `state_dir/work/lean/<検査 id>-<pid>`。
 - **確かめる**: `.lean` の本文の末尾に検査用の行を足し、対象が証明された命題であること、Lean が読んだ命題、依存する公理を出させる。許す公理は `propext`・`Classical.choice`・`Quot.sound` だけ。
 
@@ -363,11 +363,11 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 | 時間の上限に達した | 時間切れ | `timeout` |
 | 起動した後、他の理由で止めた | 未実行 | `not_finished` |
 
-- **`proof` が無い場合**: 入力が契約と食い違えば記録を書かず、`run-checks` の `skipped` に理由が残る（要る版が無いだけなら、こちらが先に決まる）。`lean` の実行体か要る版が無ければ `未実行` の記録の `unavailable_reason` に残る。起動の前に終わった場合と作業場所を用意できない場合は、Isabelle の表と同じ。
+- **`proof` が無い場合**: 入力が契約と食い違えば記録を書かず、`run-checks` の `skipped` に理由が残る（要る版が無いだけなら、こちらが先に決まる）。コンテナ実行環境か、要る版の image が無ければ `未実行` の記録の `unavailable_reason` に残る。起動の前に終わった場合と作業場所を用意できない場合は、Isabelle の表と同じ。
 - 証明の失敗を反例にしないことと、直す段（`return_to`）は Isabelle と同じに扱う。
 - **限界**:
   - 1 ファイルで、使えるのは Lean 本体の `Init`・`Std` だけ（Mathlib や補助ファイルは使えない）。
-  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。隔離しない理由は「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」にある。
+  - 入力は信頼するコードとして扱う。`#eval` や macro で出力を偽る入力は防がない。コンテナで動かしても、この扱いは変わらない（「[実行のメモリの上限と隔離（#475）](#実行のメモリの上限と隔離475)」）。
   - `module` で始まるファイルは、証明が正しくても `invalid_target` になる。
   - 本文が `pp.all`・`pp.universes` を開いたままにすると、標準の公理も宇宙の引数つきで表示され、正しい証明が `axiom_added` になる。標準の公理と同じ短い名前の宣言（`My.propext` など）を持つ名前空間を開いたまま終わる本文でも、`_root_.propext` のように表示され、同じことが起きる。
   - 本文に `#exit` があると、足した行が読まれず `no_evidence` になる。直す段は実行（`checks`）と出るが、流し直しでは直らないので本文から除く。
@@ -520,7 +520,6 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 - `ps` を読めなければ上限は効かない。このとき `peak_rss_bytes` は `取得できず` になる。
 - プロセス間で共有するページは重ねて数えるので、実際より多く見積もる。
 - 上限は 1 実行ごとなので、合計は最大で「上限 × 並列数」になる。24 GB の機械で 8 並列なら物理メモリを超えうる。下げるには既存の `concurrency` を使う。
-- Lean の超過は `not_finished` になり、`return_to` は流し直しを案内する。上限は固定なので同じ入力では直りにくく、モデルか計画の検査を分ける。
 
 ローカルの道具の実行には、OS の硬い上限を使わない。macOS では `setrlimit` で `RLIMIT_AS` を 512 MiB に下げられず（macOS 27.3 で実測）、cgroup v2 の [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html) は Linux にしか無い。標本なら両方で同じに動く。コンテナは macOS でも Linux の中で動くので、切り替えた adapter ではコンテナの上限を使う。
 
@@ -539,7 +538,7 @@ TLC と Apalache は別の機械で流し、Apalache の 7 手と 10 手は並�
 
 ### 検証器のコンテナ（2026-12-25 の利用者の決定）
 
-検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。Isabelle は切り替えた。他の道具の、切り替えるまでの挙動は、上の各節のとおりである。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を、「CI の実測」は、x86-64 の `ubuntu-latest` の Docker で測った値（[実行の記録](https://github.com/yoshiysh/claude-plugins/actions/runs/51825514479)）を指す。
+検証器をローカルに導入しておく前提をやめ、道具ごとのコンテナで動かす。別の PC でも、同じ版の検証器を同じ手順で使えるようにするためである。利用者は、全ての検証器をコンテナにすること、道具ごとに分けること、Alpine などの軽量な image を基本にすることを決めた。Isabelle・Lean・check-evidence は切り替えた。z3 と TLC の、切り替えるまでの挙動は、上の各節のとおりである。「実測」は、2026-12-26 に arm64 の Mac（macOS 27.3）の `container` 1.8.0 で測った値を、「CI の実測」は、x86-64 の `ubuntu-latest` の Docker で測った値（実行の記録は [Isabelle](https://github.com/yoshiysh/claude-plugins/actions/runs/51825514479) と [Lean・check-evidence](https://github.com/yoshiysh/claude-plugins/actions/runs/51841695221)）を指す。
 
 **構成**
 
@@ -568,16 +567,17 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 | z3 | Alpine | 5.3.3 の公式ソースを builder 段でビルドし、実行体だけを写す | [Alpine 3.25 の package](https://pkgs.alpinelinux.org/packages?name=z3&branch=v3.25) は 5.4.1 で、固定した版と違う。[公式の実行体](https://github.com/Z3Prover/z3/releases/tag/z3-5.3.3) は glibc 向け |
 | TLC | Alpine | `jlink` で要る module に絞った Java 21 と `tla2tools.jar` | [公式の Java 21 の Alpine 版](https://hub.docker.com/_/eclipse-temurin/tags?name=21-jre-alpine) は amd64・arm64 の両方がある。17 の Alpine 版には arm64 が見当たらない |
 | Lean | `debian:trixie-slim` | 公式の Linux の配布物から、証明の確認に要らないものを外す | 公式の対応環境は [glibc 2.26 以上（x86-64）・2.27 以上（aarch64）](https://lean-lang.org/doc/reference/latest/platforms/)。musl 版は [提供しない判断](https://github.com/leanprover/lean4/issues/2931)。`debian:trixie-slim` の glibc は 2.41（実測） |
-| check-evidence | glibc の小さな image | Lean の builder 段で `lake build` し、実行体と、要る共有ライブラリだけを写す | Lean でビルドするので glibc が要る |
+| check-evidence | `debian:trixie-slim` | Lean の builder 段で `lake build` し、実行体だけを写す | Lean でビルドするので glibc が要る。Lean の image と層を共有でき、要る共有ライブラリを全て持つ。より小さい busybox の glibc 版（39 MB。`debian:trixie-slim` では 67 MB）は、ビルドした時と別の版の glibc で動かすことになるので採らない |
 | Isabelle | `debian:trixie-slim` と `libfontconfig1` | 公式の [`linux`・`linux_arm` のアーカイブ](https://isabelle.in.tum.de/website-Isabelle2026/dist/) から、`build` に要らないものを外す | musl への対応を確認できない。[公式の image](https://isabelle.in.tum.de/website-Isabelle2026/installation.html) も Ubuntu を使う |
 
 - **ベースより中身を削る**: `debian:trixie-slim` は圧縮後で約 29 MB（amd64）。Lean と Isabelle は展開後に GB の単位になるので、ベースを Alpine に替えても差は小さい。
 - **TLC の Java の module**: `tla2tools.jar` に Java 11 の `jdeps` を掛けると `java.base`・`java.desktop`・`java.logging`・`java.management`・`java.naming`・`java.rmi`・`java.security.sasl`・`jdk.attach`・`jdk.jfr`・`jdk.unsupported` が挙がった。これを出発点にし、Java 21 で既存の TLC のテストが通る組を採る。
-- **Lean で外すもの**: `.a`・`.ilean` と clang・LLVM。macOS 版 4.36.0 の実測では、展開後 3.0 GB が 2.2 GB になり、`omega`・`simp`・`grind`・`bv_decide`、`import Lean` での `run_cmd`、独自の tactic が通った。`.ir`・`.sig` も外すと 1.9 GB になるが、`run_cmd` のコンパイルが失敗したので残す。`.olean.server`・`.olean.private` は無いと読み込めない。どれも Linux の image の大きさではない。
-- **Lean の版**: 1 つの image に 1 版だけを入れる。正本は、使える版ごとの sha256 を持つ。check-evidence をどの版でビルドするかは、今の正本の [lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
+- **Lean で外すもの**: `.a`・`.ilean`・clang・LLVM など、証明の確認に要らないもの。実測では、4.36.0 の配布物（圧縮 609 MB、展開後 3.2 GB）が、圧縮された layer の合計で 732 MB の image になった。`.ir`・`.sig` は、外すと `run_cmd` のコンパイルが失敗し、`.olean.server`・`.olean.private` は、無いと読み込めないので残す（どちらも macOS 版で確認）。
+- **Lean の速さとメモリ**: 起動込みの実測で、`omega`・`simp` は 1.4 秒・最大 0.62 GB、`import Lean` での `run_cmd` と `grind` は 3.8 秒・2.4 GB、`bv_decide` は 1.7 秒・0.87 GB。どれもメモリの上限に収まる。`bv_decide` は動くが、許す公理の外に依存するので、`run-checks` では `axiom_added` になる。
+- **Lean の版**: 1 つの image に 1 版だけを入れる。対応する版は 4.36.0 の 1 つにする。版ごとに image の作成と実物での確認が要るので、要る版が出てから足す。正本は最初から版をキーにし、行を足すだけで増やせる。check-evidence をどの版でビルドするかは、[lean-toolchain](../../plugins/loom/lean/lean-toolchain) が決め、その版が正本にあることをテストで照らす。
 - **Isabelle の HOL**: 配布物に入っている HOL の heap（arm64 で 292 MB）を使い、image を作るときに build しない。x86-64 でも、build せずに動いた（CI の実測）。
 - **Isabelle で外すもの**: 証明の build に要らないものを外す。一覧の正本は [Dockerfile](../../plugins/loom/containers/isabelle/Dockerfile)。証明器は、外すと正しい証明が失敗しうるので残す。実測では、展開後 2.73 GB の配布物が 1.6 GB の image（snapshot）になり、ネットワークなし・4608 MiB・ホストの uid で正しい証明の build が通った。arm64 と x86-64 の image は、どちらも実物のテストで、正しい証明を通し、偽の補題・`sorry`・公理の追加を拒んだ。`libfontconfig1` が無いと `isabelle build` が `Fontconfig head is null` で失敗する。`curl` と `perl` は要らない。
-- **Isabelle の sha256**: 正本は [tools.json](../../plugins/loom/containers/tools.json)。arm64 の値は取得した物から計算したもので、配布元が公表する値とは照らしていない。
+- **sha256**: 正本は [tools.json](../../plugins/loom/containers/tools.json)。Lean の値は GitHub の release が公表する digest で、arm64 は取得した物と一致した。Isabelle の arm64 の値は取得した物から計算したもので、配布元が公表する値とは照らしていない。
 - **材料は `formal-method-core` に埋め込む**: Dockerfile、入口の script、版の正本、`plugins/loom/lean` のソースを、`core.schema.json` と同じく `include_str!` で持つ。`cargo install` で plugin の外に置いた実行体だけでも、image を作れる。
 - **指紋**: image ごとに、その image の材料だけから計算し、image の名前に含める。z3 の版を変えても Isabelle は作り直しにならず、plugin の更新で材料が変われば、前の image は使われない。
 - **image の用意**: 各 PC で、`formal-method-core` の準備のコマンドを明示して作る。検査の途中で通信や長い build が始まるのを防ぐため、`run-checks` は取得も作成もしない。registry への公開は利用者の承認が要るので、後で判断する。
@@ -586,7 +586,7 @@ goal-cli.mjs ─→ 同上 ─────────┴─→ check-evidence
 
 `formal-method-core` は起動ごとに、新しい一時ディレクトリ（結果の置き場）と、重ならないコンテナの名前を作る。コンテナも置き場も終われば消す。検査の作業ディレクトリと分けるのは、作業ディレクトリの名前が `<検査 id>-<pid>` で起動ごとに分かれず、作業ディレクトリを持たない起動もあるためである。
 
-image の入口の script は、道具を始める直前に「始めた」記録を、終わった後に「終わった」記録（終了コード・メモリ不足で止められたか・入口が時間の上限で止めたか・最大メモリ・CPU 時間）を、時刻つきで置き場に書く。
+image の入口の script は、道具を始める直前に「始めた」記録を、終わった後に「終わった」記録（終了コード・メモリ不足で止められたか・入口が時間の上限で止めたか・最大メモリ・CPU 時間）を、時刻つきで置き場に書く。最大メモリと CPU 時間は、Docker でもコンテナの中から読める（CI の実測）。読めない値は `取得できず` にする。
 
 | 項目 | 決め方 |
 |---|---|
@@ -618,8 +618,8 @@ image の入口の script は、道具を始める直前に「始めた」記録
 
 **無いときと、版の記録**
 
-- **無いとき**: `未実行` にし、今の理由コードで返す。コンテナ実行環境が無ければ `executable_not_found`、実行環境が応答しないか image が無ければ `dependency_missing`、モデルの `lean-toolchain` の版が正本に無いか、その image が無ければ `version_unreadable`。理由の文に、直すためのコマンドを入れる。別の手法やローカルの道具には切り替えない。
-- **check-evidence**: `goal-cli.mjs` は `formal-method-core` のサブコマンドを呼ぶ。返り値は、道具の答え（終了コードと出力）と、使えなかった・異常終了した理由を別の欄にする。後者は直すコマンドを添えて goal の `blocked`（`cause: failure`）にし、引用の拒否（`cause: input`）と混ぜない。打ち切りは今の 5 秒のままにする。最小の image の起動は `container` で 0.58〜0.66 秒（実測）、Docker で 1 回目 0.80 秒、2 回目から 0.11〜0.17 秒（CI の実測）だった。
+- **無いとき**: `未実行` にし、今の理由コードで返す。コンテナ実行環境が無ければ `executable_not_found`、実行環境が応答しないか image が無ければ `dependency_missing`、モデルの `lean-toolchain` の版が正本に無いときだけ `version_unreadable`。応答しないことと image が無いことは版の問題ではなく、直し方（実行環境の起動か image の用意）も違うので、Lean でも `version_unreadable` にしない。理由の文に、直し方を入れる。別の手法やローカルの道具には切り替えない。
+- **check-evidence**: `goal-cli.mjs` は `formal-method-core` のサブコマンドを呼ぶ。返り値は、道具の答え（終了コードと出力）と、使えなかった・異常終了した理由を別の欄にする。後者は goal の `blocked`（`cause: failure`）にし、用意の不足なら直し方も、それ以外は原因だけを理由に出す。引用の拒否（`cause: input`）とは混ぜない。5 秒の期限は、コンテナの起動も含めた全体に掛け、`formal-method-core` が持つ。node が先に打ち切ると、コンテナを止める処理も、原因と直し方の案内も失われるためである。node の側には、期限に停止と image の問い合わせの時間を足したより長い、保険の時間切れだけを置く。照合は起動込みで 0.74〜0.84 秒、最大 106 MB だった（実測）。Docker では、テスト 1 件あたり起動込みで 0.25〜0.38 秒だった（CI の実測）。
 - **`probe-tools`**: 版は image の label から読み、コンテナは起動しない。`executable` は実行環境の実行体にする。Lean は、`lean_dir` に `lean-toolchain` があればその版、無ければ、image がある版のうち最新を返す。fm-model はこの版をモデルに書くので、流せる版だけを返す。
 - **記録**: `out/checks/<id>.json` に、image の指紋を必須の欄で足す。起動しなかった検査と、まだコンテナに切り替えていない道具の検査では `null` にする。使った実行環境と image の digest も残す。証明の検査が持つ `proof.tool_version` は、今のまま使う。
 - **記録が有効か**: 今の照合（`run_checks.rs` の `reusable_verdict`）は入力の指紋だけを見るので、道具を替えても前の結果が残る。これに、image の指紋が今の材料から計算した値と同じことを足す。起動した検査の記録で指紋が違うもの（切り替え済みの道具で `null` のものと、欄の無いものを含む）は、入力の指紋が違う記録と同じに、流す前に消す。起動しなかった検査の `null` の `未実行` は、今のまま残す。この照合を使う集約と、本物の結果を `未実行` で上書きしない規則は、有効かだけを見る。有効な記録のうち、上の「流し直す失敗」の印が無いものだけを再利用する。指紋は埋め込んだ材料だけで計算できるので、集約はコンテナを要しない。
@@ -637,19 +637,25 @@ image の入口の script は、道具を始める直前に「始めた」記録
 | 5 | 仕様策定の F-020 のケースを実モデルで流す（[#427](https://github.com/yoshiysh/claude-plugins/issues/427)） | 道具の不足で止まらない |
 | 6 | Alloy・Prolog 系など（利用者の依頼。Prolog 系の処理系は未定） | 道具ごとに、選ぶ理由と扱う性質を決めてから足す |
 
+Lean と check-evidence のテストは、偽物と実物に分ける。普段の `make test` は偽の実行環境で流し、コンテナも Lean も要らない。実物は `make test-lean` と、`verification.yml` の集約の job が合格を待つ job で確かめる。照合の正しさの証明（[Evidence.lean](../../plugins/loom/lean/Evidence.lean)）は image を作るときの `lake build` が検査するので、普段のテストだけでは、証明が壊れても気付けない。そのため、この job の合格を merge の条件にする。
+
 道具を足すときに変えるのは、Dockerfile、版の正本、`$defs/AdapterId` と `tools.rs` の `ALL`、`SolverAdapter` の実装、`run_checks.rs` の入力の照合、手法から adapter への写像（`methods.rs` と `$defs/Formalism`）。「1 回の起動」は変えない。
 
 **未確認の前提**
 
 | 前提 | 確かめる時 | 違ったときの扱い |
 |---|---|---|
-| Docker でも、最大メモリと CPU 時間の値をコンテナの中から読める（メモリ不足の記録は読めた。テストは、この 2 つの欄の有無しか見ていない） | 順 2 の CI | 読めない値は `取得できず` にする |
 | z3 の起動の合計が、道具の実行時間の合計を超えない（再実行や切り取りで何度も起動する） | 順 3 の最初 | 1 つのコンテナを `exec` で使い回す形を検討する。「1 回の起動」が変わるので、この設計に戻る |
 | Alpine でビルドした z3 が、公式の glibc 版に比べて大きく遅くない | 順 3 の最初 | z3 も `debian:trixie-slim` と公式の実行体に替える |
 
 **既知の制約**
 
 - Docker Desktop と `container` は VM の中で動く。Docker Desktop は、全てのコンテナで VM 1 つのメモリを分け合うので、並列に流すと、ローカルなら通った検査がメモリ不足で `未実行` か `実行失敗` になりうる。`成功` や `反例` に変わることはない。避けるには `concurrency` を下げる。
+- 一時ディレクトリ（`TMPDIR`）と検査の state dir は、実行環境に共有されている必要がある。`TMPDIR` が共有されていないと、記録がホストから見えず、道具は毎回「始まらなかった」になる。state dir が共有されていないと、道具が検査の入力を読めない。Colima は、[公式の設定](https://github.com/abiosoft/colima/blob/main/embedded/defaults/colima.yaml)によると既定でホームの下を共有するので、`TMPDIR` をホームの下に向ける（実機では確かめていない）。
+- 4.36.0 以外の版に固定した既存の Lean のモデルは、`未実行` になる。流すには、モデルの `lean-toolchain` を対応する版に書き換える。
+- goal だけを使う PC にも、`formal-method-core`（Rust でのビルドが要る）とコンテナ実行環境が要る。無ければ、goal は引用を照合できずに `blocked` で止まる。
+- Lean がメモリの上限を超えた検査は、次の `run-checks` で流し直される。入力が原因なら同じ結果になるので、モデルか計画の検査を分ける。
+- GitHub の `main` には、必須の検査の設定が無い（2026-12-26 に確認）。設定するまでは、CI の job が落ちても、GitHub は merge を止めない。
 - 指紋が同じでも、別の PC で作った image は、ビルド時に取る OS の package の版と、digest で固定していないベースの image の中身だけ違いうる。
 - 最初の image の作成には時間と空き容量が要る。Isabelle では、公式アーカイブが約 1.4 GB あり、builder のキャッシュは build 1 回で約 5.5 GB 増えた（実測）。CI では、image の作成からテストまでの `make test-isabelle` が 4 分 16 秒で、disk は約 8 GB 増えた（CI の実測）。
 - image は x86-64 と arm64 の Linux だけに作る。

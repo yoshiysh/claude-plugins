@@ -1,18 +1,18 @@
-//! #384: Lean の実行 adapter を `run-checks` に通す。記録した実物の JSON を返す偽の lean で、発見・分類・記録の再利用と
-//! 集約までの通しを決定的に確かめ、実物の Lean が elan に入っていれば同じ経路を実物でも流す（`real_`）。
-//! 実物の無い環境では実物のテストを飛ばす。`LOOM_REQUIRE_LEAN=1` では、無ければ失敗にする。
-//! elan の shim・z3 が呼ばれないこと、lean に渡したファイルが設計どおりであることは、`Stage::call` が毎回確かめる。
+//! #384: Lean の実行 adapter を `run-checks` に通す。記録した実物の JSON を返す偽の lean を偽のコンテナで動かし、分類・記録の再利用と
+//! 集約までの通しを決定的に確かめる。`LOOM_REQUIRE_CONTAINER=1` では、同じ経路を実物の image でも流す（`real_`）。
+//! ローカルの lean・elan・z3 が呼ばれないこと、lean に渡したファイルが設計どおりであることは、`Stage::call` が毎回確かめる。
+//! 起動・停止・メモリの扱いは `container_run` が Isabelle で見ているので、重ねない。
 #![cfg(unix)]
 mod common;
 
+use common::container::{Envs, Runtime, fingerprint_of};
 use common::lean::{
     Example, NO_AXIOMS, OLDER, Reply, Stage, VERSION, axioms, error, fixture, info, message, pin,
-    real_lean, tail, toolchain_exe,
+    real_lean, tail,
 };
 use common::{assert_conforms, call};
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::process::Command;
 
 fn pair(verdict: &str, result: &str) -> (String, String) {
@@ -43,7 +43,8 @@ fn skip_reason<'a>(out: &'a Value, id: &str) -> &'a str {
 fn the_fake_lean_answers_only_for_the_designed_file() {
     let source = "-- 1\n-- 2\ntheorem goal : 1 = 1 := rfl"; // 末尾に改行が無い
     let s = Stage::new("fake", vec![Example::new("a", source, "goal")]);
-    let exe = s.direct(VERSION).path[0].join("lean");
+    let exe = s.dir.join("lean");
+    common::isabelle::script(&exe, &s.fake_lean());
     let work = s.dir.join("work/lean/prop-a-1");
     fs::create_dir_all(&work).unwrap();
     let file = work.join("Check.lean");
@@ -451,7 +452,7 @@ fn every_output_is_classified_and_only_a_checked_proof_succeeds() {
         })
         .collect();
     let s = Stage::new("classify", examples);
-    let out = s.run(&s.direct(VERSION));
+    let out = s.run(&s.container().envs());
     assert_eq!(out["ok"], json!(true), "{out}");
     let executed = out["executed"].as_array().unwrap();
     assert_eq!(executed.len(), rows.len(), "{out}");
@@ -463,7 +464,7 @@ fn every_output_is_classified_and_only_a_checked_proof_succeeds() {
             wrong.push(format!("{id}: 期待 {verdict}・{result}、実際 {got:?}"));
             continue;
         }
-        assert_eq!(s.runs(id), [VERSION], "{id}: 1 回だけ流す");
+        assert_eq!(s.runs(id), 1, "{id}: 1 回だけ流す");
         assert_eq!(checked["verdict"], json!(verdict), "{id}");
         assert_eq!(checked["proof_result"], json!(result), "{id}");
         let back = &checked["return_to"];
@@ -487,7 +488,7 @@ fn an_error_on_the_first_added_line_is_not_a_success() {
         e
     });
     let s = Stage::new("first-line", examples.into());
-    s.run(&s.direct(VERSION));
+    s.run(&s.container().envs());
     for id in ["exit-0", "exit-1"] {
         assert_eq!(s.outcome(id).0, "実行失敗", "{id}");
     }
@@ -507,7 +508,7 @@ fn the_tail_is_added_on_its_own_lines() {
     ];
     let examples = sources.map(|(id, source)| Example::new(id, source, "goal"));
     let s = Stage::new("tail", examples.into());
-    s.run(&s.direct(VERSION));
+    s.run(&s.container().envs());
     for (id, _) in sources {
         assert_eq!(s.outcome(id), pair("成功", "proved"), "{id}");
     }
@@ -520,11 +521,17 @@ fn the_record_ties_the_theorem_the_statement_and_the_receipt_together() {
     let mut e = Example::new("queue", &fixture("Queue.lean"), "Loom.steps_bounded");
     e.reply = Reply::checked(statement, &receipt);
     let s = Stage::new("record", vec![e.clone()]);
-    let out = s.run(&s.direct(VERSION));
+    let out = s.run(&s.container().envs());
     assert_eq!(lean_status(&out)["version"], json!(VERSION));
     let rec = s.record("queue");
     let p = &rec["payload"];
     assert_eq!(p["adapter"], json!("lean"));
+    let print = fingerprint_of(&json!({ "adapter": "lean", "version": VERSION }));
+    assert_eq!(p["container"]["fingerprint"], json!(print));
+    assert_eq!(
+        p["container"]["image"],
+        json!(format!("loom-lean:{}", &print[..16]))
+    );
     let proof = &p["proof"];
     assert_eq!(proof["result"], json!("proved"));
     assert_eq!(proof["theorem"], json!("Loom.steps_bounded"));
@@ -596,23 +603,29 @@ fn an_input_that_breaks_the_contract_is_skipped_without_starting_lean() {
     s.write_inputs();
     s.write_plan(json!([]), json!(checks));
 
-    let machine = s.shim(&[OLDER, VERSION]);
-    let out = s.run(&machine);
+    let rt = s.container();
+    let out = s.run(&rt.envs());
     assert_eq!(out["executed"], json!([]), "{out}");
+    assert!(rt.starts().is_empty(), "コンテナを起動した");
     let ids = s.examples.iter().map(|e| e.id.as_str());
     for id in ids.chain(["no-property"]) {
         assert!(!skip_reason(&out, id).is_empty(), "{id}");
         assert!(!s.has_record(id), "{id}");
-        assert_eq!(s.runs(id), [""; 0], "{id}: lean を起こした");
     }
     // 版を 1 つも解決していないので、lean_dir の無い probe-tools と同じ結果を出す
-    let probed = s.call("probe-tools", &json!({ "adapters": ["lean"] }), &machine);
+    let probed = s.call("probe-tools", &json!({ "adapters": ["lean"] }), &rt.envs());
     assert_eq!(lean_status(&out), probed["tools"][0]);
     assert_eq!(lean_status(&out)["version"], json!(VERSION));
     assert_eq!(out["ok"], json!(true));
 }
 
 // ---- 検証器の発見 ----
+
+fn pinned(id: &str, version: &str) -> Example {
+    let mut e = Example::proved(id);
+    e.toolchain = pin(version);
+    e
+}
 
 fn reason<'a>(rec: &'a Value, field: &str) -> &'a str {
     let reason = &rec["payload"]["unavailable_reason"][field];
@@ -622,9 +635,10 @@ fn reason<'a>(rec: &'a Value, field: &str) -> &'a str {
 }
 
 #[test]
-fn without_a_lean_every_check_is_not_run_whatever_its_contract_says() {
+fn without_a_container_runtime_every_check_is_not_run_whatever_its_contract_says() {
     let mut examples = refused();
     examples.push(Example::proved("good"));
+    examples.push(pinned("unsupported", OLDER));
     examples.push(Example::proved("unreadable"));
     let s = Stage::new("nothing", examples);
     fs::remove_file(s.dir.join(s.examples.last().unwrap().query_ref())).unwrap();
@@ -644,135 +658,88 @@ fn without_a_lean_every_check_is_not_run_whatever_its_contract_says() {
     assert!(!s.has_record("unreadable"));
 }
 
-#[test]
-fn an_elan_shim_is_replaced_by_the_pinned_toolchain_without_running_it() {
-    let new = |label: &str| Stage::new(label, vec![Example::proved("goal")]);
-    let elan = |s: &Stage| s.dir.join("elan");
-    let mut stages = Vec::new();
-
-    let s = new("shim-path");
-    let machine = s.shim(&[OLDER, VERSION]);
-    stages.push((s, machine));
-
-    // PATH の lean は別のディレクトリの shim への symlink で、隣に elan が無い
-    let s = new("shim-symlink");
-    let mut machine = s.shim(&[VERSION]);
-    let bin = s.dir.join("links");
-    fs::create_dir_all(&bin).unwrap();
-    symlink(elan(&s).join("bin/lean"), bin.join("lean")).unwrap();
-    machine.path = vec![bin];
-    stages.push((s, machine));
-
-    // PATH に無く、ELAN_HOME/bin にある
-    let s = new("shim-elan-home");
-    let mut machine = s.shim(&[VERSION]);
-    machine.path = vec![];
-    stages.push((s, machine));
-
-    // ELAN_HOME が無ければ ~/.elan
-    let s = new("shim-home");
-    let mut machine = s.shim(&[VERSION]);
-    fs::rename(elan(&s), machine.home.join(".elan")).unwrap();
-    machine.path = vec![machine.home.join(".elan/bin")];
-    machine.elan_home = None;
-    stages.push((s, machine));
-
-    for (s, machine) in stages {
-        let label = s.dir.display();
-        let out = s.run(&machine);
-        assert_eq!(out["ok"], json!(true), "{label}: {out}");
-        let home = machine.elan_home.unwrap_or(machine.home.join(".elan"));
-        let status = lean_status(&out);
-        let exe = toolchain_exe(&home, VERSION);
-        assert_eq!(status["executable"], json!(exe), "{label}");
-        assert_eq!(status["version"], json!(VERSION), "{label}");
-        assert_eq!(s.outcome("goal"), pair("成功", "proved"), "{label}");
-        assert_eq!(s.runs("goal"), [VERSION], "{label}");
-    }
+/// 用意されていない検査の理由（コードと文）。image を作らず、コンテナも起動しない。
+fn not_ready(label: &str, s: &Stage, rt: &Runtime) -> (String, String) {
+    let out = s.run(&rt.envs());
+    assert_eq!(out["ok"], json!(false), "{label}");
+    assert_eq!(s.outcome("goal"), pair("未実行", "-"), "{label}");
+    assert!(rt.starts().is_empty(), "{label}: 起動した");
+    let built = rt.calls().iter().any(|c| c.starts_with("build "));
+    assert!(!built, "{label}: 検査の途中で image を作った");
+    let rec = s.record("goal");
+    let status = lean_status(&out);
+    assert_eq!(status["available"], json!(false), "{label}");
+    assert_eq!(
+        status["unavailable_reason"], rec["payload"]["unavailable_reason"],
+        "{label}"
+    );
+    (
+        reason(&rec, "code").into(),
+        reason(&rec, "detail").to_string(),
+    )
 }
 
+/// 版が正本に無いことと、image を使えないことは、直し方が違うので理由を分ける。
 #[test]
-fn a_version_that_is_not_there_is_unreadable_and_never_downloaded() {
-    let unreadable = |label: &str, s: &Stage, machine| {
-        let out = s.run(&machine);
-        assert_eq!(out["ok"], json!(false), "{label}");
-        assert_eq!(s.outcome("goal"), pair("未実行", "-"), "{label}");
-        assert_eq!(s.runs("goal"), [""; 0], "{label}: lean を起こした");
-        let rec = s.record("goal");
-        assert_eq!(reason(&rec, "code"), "version_unreadable", "{label}");
-        let status = lean_status(&out);
-        assert_eq!(status["available"], json!(false), "{label}");
-        assert_eq!(
-            status["unavailable_reason"], rec["payload"]["unavailable_reason"],
-            "{label}"
-        );
-        reason(&rec, "detail").to_string()
-    };
-    let new = |label: &str| Stage::new(label, vec![Example::proved("goal")]);
-
-    let s = new("shim-only");
-    let detail = unreadable("shim だけ", &s, s.shim(&[]));
-    assert!(detail.contains(VERSION), "{detail}");
-
-    let s = new("shim-other");
-    let detail = unreadable("別の版だけ", &s, s.shim(&[OLDER, "4.9.0"]));
-    for want in [VERSION, OLDER, "4.9.0", "ダウンロード"] {
+fn an_unsupported_version_and_an_unusable_image_have_different_reasons() {
+    const PREPARE: &str = r#"{"adapter":"lean","version":"4.36.0"}"#;
+    // 正本に無い版: 要る版、対応する版、書き換えるファイルを示し、作れない image を作らせない
+    let s = Stage::new("unsupported", vec![pinned("goal", OLDER)]);
+    let (code, detail) = not_ready("unsupported", &s, &s.container());
+    assert_eq!(code, "version_unreadable", "{detail}");
+    for want in [OLDER, VERSION, "lean-toolchain"] {
         assert!(detail.contains(want), "{want}: {detail}");
     }
+    assert!(!detail.contains(r#""version":"4.35.0""#), "{detail}");
 
-    let s = new("direct-other");
-    unreadable("shim でない lean の版が違う", &s, s.direct(OLDER));
-
-    // toolchain の名前と、その lean が答える版が違う
-    let s = new("lying");
-    let machine = s.shim(&[]);
-    s.install_lean(&toolchain_exe(&s.dir.join("elan"), VERSION), OLDER);
-    unreadable("toolchain の lean の版が違う", &s, machine);
+    for kind in ["docker", "container"] {
+        for mode in ["missing", "down"] {
+            let label = format!("{mode}-{kind}");
+            let s = Stage::new(&label, vec![Example::proved("goal")]);
+            let rt = s.container_as(kind).set("image", mode);
+            let (code, detail) = not_ready(&label, &s, &rt);
+            assert_eq!(code, "dependency_missing", "{label}: {detail}");
+            for want in [PREPARE, "prepare-image", kind] {
+                assert!(detail.contains(want), "{label}: {want} が無い: {detail}");
+            }
+        }
+    }
 }
 
+/// 検査ごとに自分の `lean-toolchain` の版で決める。対応しない版があっても、ほかの検査は流れる。
 #[test]
 fn each_check_uses_the_version_of_its_own_toolchain_file() {
-    let example = |id: &str, version: &str| {
-        let mut e = Example::proved(id);
-        e.toolchain = pin(version);
-        e
-    };
     let rc = "4.37.0-rc1";
-    let examples = vec![
-        example("a", VERSION),
-        example("b", VERSION),
-        example("c", OLDER),
-        example("d", rc),
-    ];
-    let s = Stage::new("versions", examples.clone());
-    let out = s.run(&s.shim(&[OLDER, VERSION, rc]));
-    assert_eq!(out["ok"], json!(true), "{out}");
-    // 出すのは最初に解決した版の 1 件
-    assert_eq!(lean_status(&out)["version"], json!(VERSION));
-    for (id, version) in [("a", VERSION), ("b", VERSION), ("c", OLDER), ("d", rc)] {
+    let s = Stage::new(
+        "versions",
+        vec![
+            pinned("a", VERSION),
+            pinned("b", OLDER),
+            pinned("c", VERSION),
+            pinned("d", rc),
+        ],
+    );
+    let rt = s.container();
+    let out = s.run(&rt.envs());
+    assert_eq!(out["ok"], json!(false), "{out}");
+    for id in ["a", "c"] {
         assert_eq!(s.outcome(id), pair("成功", "proved"), "{id}");
-        assert_eq!(s.runs(id), [version], "{id}");
         let proof = s.record(id)["payload"]["proof"].clone();
-        assert_eq!(proof["tool_version"], json!(version), "{id}");
+        assert_eq!(proof["tool_version"], json!(VERSION), "{id}");
     }
-    // 同じ版は 1 回だけ解決する
-    let mut calls = s.version_calls();
-    calls.sort();
-    assert_eq!(calls, [OLDER, VERSION, rc]);
-
-    // 1 つの版が無くても、ほかの版の検査は流れる
-    let s = Stage::new("one-version-missing", examples);
-    let out = s.run(&s.shim(&[VERSION, rc]));
-    assert_eq!(out["ok"], json!(false));
-    for id in ["a", "b", "d"] {
-        assert_eq!(s.outcome(id), pair("成功", "proved"), "{id}");
+    for (id, version) in [("b", OLDER), ("d", rc)] {
+        assert_eq!(s.outcome(id), pair("未実行", "-"), "{id}");
+        let rec = s.record(id);
+        assert_eq!(reason(&rec, "code"), "version_unreadable", "{id}");
+        assert!(reason(&rec, "detail").contains(version), "{id}");
     }
-    assert_eq!(s.outcome("c"), pair("未実行", "-"));
+    assert_eq!(rt.starts().len(), 2);
     let status = lean_status(&out);
     assert_eq!(status["available"], json!(false));
-    let missing = &s.record("c")["payload"]["unavailable_reason"];
-    assert_eq!(missing["code"], json!("version_unreadable"));
-    assert_eq!(&status["unavailable_reason"], missing);
+    assert_eq!(
+        status["unavailable_reason"]["code"],
+        json!("version_unreadable")
+    );
 }
 
 // ---- 記録 ----
@@ -788,44 +755,101 @@ fn checks_status(s: &Stage) -> (String, String) {
     )
 }
 
-/// 証明した後の state_dir と、2 つの版が入った環境。
-fn proved_stage(label: &str) -> (Stage, common::lean::Machine) {
+/// 証明した後の state_dir と、その実行環境。
+fn proved_stage(label: &str) -> (Stage, Runtime) {
     let s = Stage::new(label, vec![Example::proved("goal")]);
-    let machine = s.shim(&[OLDER, VERSION]);
-    s.run(&machine);
+    let rt = s.container();
+    s.run(&rt.envs());
     assert_eq!(s.outcome("goal"), pair("成功", "proved"));
     let (state, problems) = checks_status(&s);
     assert_eq!(state, "fresh", "{problems}");
-    (s, machine)
+    (s, rt)
 }
 
+/// 指紋は埋め込んだ材料から計算できるので、実行環境や image が無くても再利用できる。
 #[test]
-fn the_same_input_reuses_the_proof_even_without_lean() {
-    let (s, machine) = proved_stage("same");
-    for m in [machine, s.nothing()] {
-        let out = s.run(&m);
+fn the_same_input_reuses_the_proof_even_without_a_container_runtime() {
+    let (s, rt) = proved_stage("same");
+    let (with, without) = (rt.envs(), s.nothing());
+    let rt = rt.set("image", "missing");
+    for envs in [with, without] {
+        let out = s.run(&envs);
         assert_eq!(out["reused"], json!(["prop-goal"]), "{out}");
         assert_eq!(s.outcome("goal"), pair("成功", "proved"));
-        assert_eq!(s.runs("goal"), [VERSION]);
+    }
+    assert_eq!(rt.starts().len(), 1);
+}
+
+fn edit_record(s: &Stage, change: impl FnOnce(&mut Value)) {
+    let mut rec = s.record("goal");
+    change(&mut rec["payload"]);
+    let path = s.dir.join("out/checks/prop-goal.json");
+    fs::write(path, rec.to_string()).unwrap();
+}
+
+/// 切り替え前のローカルの lean の成功（`container: null`）と、別の image の成功は、入力が同じでも使わない。
+#[test]
+fn a_success_of_a_local_lean_or_of_another_image_is_not_reused() {
+    type Change = fn(&mut Value);
+    let changes: [(&str, Change); 2] = [
+        ("local", |p| p["container"] = Value::Null),
+        ("other-image", |p| {
+            p["container"]["fingerprint"] = json!("0".repeat(64))
+        }),
+    ];
+    for (label, change) in changes {
+        let (s, rt) = proved_stage(label);
+        edit_record(&s, change);
+        s.run(&s.nothing());
+        assert_eq!(s.outcome("goal"), pair("未実行", "-"), "{label}");
+        s.run(&rt.envs());
+        assert_eq!(s.outcome("goal"), pair("成功", "proved"), "{label}");
+        assert_eq!(s.runs("goal"), 2, "{label}");
+    }
+}
+
+/// 正本に無い版には今の指紋が無い。入力の指紋が合っていても、起動した記録は使わない。
+#[test]
+fn a_success_of_an_unsupported_version_is_not_reused() {
+    let (proved, _rt) = proved_stage("supported");
+    let launched = proved.record("goal")["payload"].clone();
+    for (label, container) in [
+        ("local", Value::Null),
+        ("container", launched["container"].clone()),
+    ] {
+        let s = Stage::new(label, vec![pinned("goal", OLDER)]);
+        s.run(&s.nothing());
+        edit_record(&s, |p| {
+            *p = launched.clone();
+            p["container"] = container;
+            p["proof"]["tool_version"] = json!(OLDER);
+        });
+        assert_eq!(s.outcome("goal"), pair("成功", "proved"), "{label}: 対照");
+        let rt = s.container();
+        let out = s.run(&rt.envs());
+        assert_eq!(out["reused"], json!([]), "{label}: {out}");
+        assert_eq!(s.outcome("goal"), pair("未実行", "-"), "{label}");
+        assert_eq!(reason(&s.record("goal"), "code"), "version_unreadable");
+        assert!(rt.starts().is_empty(), "{label}");
     }
 }
 
 #[test]
 fn an_old_proof_does_not_survive_a_changed_input() {
     type Change = fn(&mut Example);
-    // 変えた入力と、流し直した lean の版。None は照合が拒む入力
-    let changes: [(&str, Change, &str, Option<&str>); 5] = [
+    // 変えた入力と、変えた後の判定。`-` は照合が拒む入力
+    let changes: [(&str, Change, &str, &str); 5] = [
         (
             "source",
             |e| e.source.push_str("-- 追記\n"),
             "Goal.lean",
-            Some(VERSION),
+            "成功",
         ),
         (
             "toolchain",
             |e| e.toolchain = pin(OLDER),
             "lean-toolchain",
-            Some(OLDER),
+            "未実行",
         ),
         (
             "theorem",
@@ -834,52 +858,49 @@ fn an_old_proof_does_not_survive_a_changed_input() {
                 e.theorem = "second".into();
             },
             "m1.json",
-            Some(VERSION),
+            "成功",
         ),
         (
             "bad-source",
             |e| e.source.insert_str(0, "import Mathlib\n"),
             "Goal.lean",
-            None,
+            "-",
         ),
         (
             "bad-toolchain",
             |e| e.toolchain = "stable\n".into(),
             "lean-toolchain",
-            None,
+            "-",
         ),
     ];
-    for (label, change, file, version) in changes {
-        let (mut s, machine) = proved_stage(label);
+    for (label, change, file, verdict) in changes {
+        let (mut s, rt) = proved_stage(label);
         change(&mut s.examples[0]);
         s.write_inputs();
         let (state, problems) = checks_status(&s);
         assert_eq!(state, "stale", "{label}");
         assert!(problems.contains(file), "{label}: {problems}");
-        // lean が無くても、古い成功は残らない
+        // 実行環境が無くても、古い成功は残らない
         s.run(&s.nothing());
         assert_eq!(s.outcome("goal"), pair("未実行", "-"), "{label}");
-        let out = s.run(&machine);
+        let out = s.run(&rt.envs());
         assert_eq!(out["reused"], json!([]), "{label}");
-        match version {
-            Some(v) => {
-                assert_eq!(s.outcome("goal"), pair("成功", "proved"), "{label}");
-                assert_eq!(s.runs("goal"), [VERSION, v], "{label}");
-            }
-            None => {
-                assert!(!skip_reason(&out, "goal").is_empty(), "{label}");
-                assert_eq!(s.runs("goal"), [VERSION], "{label}: lean を起こした");
-            }
+        if verdict == "-" {
+            assert!(!skip_reason(&out, "goal").is_empty(), "{label}");
+        } else {
+            assert_eq!(s.outcome("goal").0, verdict, "{label}");
         }
+        let runs = if verdict == "成功" { 2 } else { 1 };
+        assert_eq!(s.runs("goal"), runs, "{label}");
     }
 }
 
 #[test]
 fn a_success_is_deleted_when_the_changed_input_is_refused() {
-    let (mut s, machine) = proved_stage("deleted");
+    let (mut s, rt) = proved_stage("deleted");
     s.examples[0].source.insert_str(0, "import Mathlib\n");
     s.write_inputs();
-    let out = s.run(&machine);
+    let out = s.run(&rt.envs());
     assert!(!skip_reason(&out, "goal").is_empty());
     assert!(!s.has_record("goal"), "古い成功が残った");
 }
@@ -927,10 +948,9 @@ fn lemmas() -> [Lemma; 3] {
     ]
 }
 
-fn lemma_examples(version: &str) -> Vec<Example> {
+fn lemma_examples() -> Vec<Example> {
     let example = |l: &Lemma| {
         let mut e = Example::new(l.id, &fixture(l.file), l.theorem);
-        e.toolchain = pin(version);
         e.reply = Reply::checked(l.statement, &l.receipt);
         e
     };
@@ -1037,9 +1057,9 @@ fn aggregate(s: &Stage) -> (Value, Value) {
 }
 
 /// 3 つの補題を選定から集約まで通し、全て検証済みで終わる。
-fn assert_lemmas_are_verified(s: &Stage, machine: &common::lean::Machine) {
+fn assert_lemmas_are_verified(s: &Stage, envs: &Envs) {
     plan_lemmas(s);
-    let out = s.run(machine);
+    let out = s.run(envs);
     assert_eq!(out["ok"], json!(true), "{out}");
     for l in lemmas() {
         let proof = s.record(l.id)["payload"]["proof"].clone();
@@ -1059,17 +1079,17 @@ fn assert_lemmas_are_verified(s: &Stage, machine: &common::lean::Machine) {
 
 #[test]
 fn the_three_lemmas_are_verified_from_the_selection_to_the_aggregate() {
-    let s = Stage::new("pipeline", lemma_examples(VERSION));
-    assert_lemmas_are_verified(&s, &s.shim(&[VERSION]));
+    let s = Stage::new("pipeline", lemma_examples());
+    assert_lemmas_are_verified(&s, &s.container().envs());
 }
 
 #[test]
 fn one_failed_proof_stops_the_aggregate_without_a_counterexample() {
-    let mut examples = lemma_examples(VERSION);
+    let mut examples = lemma_examples();
     examples[1].reply = after(vec![error("23", "unsolved goals")], 1);
     let s = Stage::new("pipeline-failed", examples);
     plan_lemmas(&s);
-    s.run(&s.shim(&[VERSION]));
+    s.run(&s.container().envs());
     assert_eq!(s.outcome("potential"), pair("実行失敗", "proof_failed"));
     let (det, agg) = aggregate(&s);
     assert_eq!(det["checks"][1]["return_to"]["stage"], json!("model"));
@@ -1087,13 +1107,19 @@ fn one_failed_proof_stops_the_aggregate_without_a_counterexample() {
 
 #[test]
 fn real_lean_verifies_the_three_lemmas_from_the_selection_to_the_aggregate() {
-    let Some((version, elan_home)) = real_lean() else {
+    let Some(envs) = real_lean() else {
         return;
     };
-    let s = Stage::new("real-pipeline", lemma_examples(&version));
-    assert_lemmas_are_verified(&s, &s.real(&elan_home));
+    let s = Stage::new("real-pipeline", lemma_examples());
+    assert_lemmas_are_verified(&s, &envs);
     for l in lemmas() {
-        let statement = s.record(l.id)["payload"]["proof"]["statement"].clone();
+        let payload = s.record(l.id)["payload"].clone();
+        // 入口がコンテナの中から読んだ値が、数値で届く
+        for key in ["peak_rss_bytes", "cpu_time_ms"] {
+            let value = payload["performance"][key]["value"].as_u64();
+            assert!(value.is_some_and(|v| v > 0), "{key}: {payload}");
+        }
+        let statement = payload["proof"]["statement"].clone();
         println!("| {} | {statement} |", l.id);
     }
 }
@@ -1107,7 +1133,7 @@ fn my_propext(expose: &str) -> String {
 
 #[test]
 fn real_lean_never_accepts_a_wrong_or_incomplete_proof() {
-    let Some((version, elan_home)) = real_lean() else {
+    let Some(envs) = real_lean() else {
         return;
     };
     let sorry = "theorem goal (n : Nat) : n + 0 = n := by\n  sorry\n";
@@ -1179,14 +1205,10 @@ fn real_lean_never_accepts_a_wrong_or_incomplete_proof() {
     let rows = [rows, proved].concat();
     let examples: Vec<Example> = rows
         .iter()
-        .map(|(id, source, theorem, _)| {
-            let mut e = Example::new(id, source, theorem);
-            e.toolchain = pin(&version);
-            e
-        })
+        .map(|(id, source, theorem, _)| Example::new(id, source, theorem))
         .collect();
     let s = Stage::new("real-outcomes", examples);
-    let out = s.run(&s.real(&elan_home));
+    let out = s.run(&envs);
     assert_eq!(out["ok"], json!(true), "{out}");
     println!("| 例 | 判定 | 理由 |\n|---|---|---|");
     let mut wrong = Vec::new();

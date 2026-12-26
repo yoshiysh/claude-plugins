@@ -73,7 +73,7 @@ disable-model-invocation: true
 
 - **初回実行**: `state_dir` を指定して `formal-method-core run-checks` を呼ぶと、`out/plan.json`・`out/models/` および計画が参照する query / 変異ファイル（`input_refs`・`mutation_ref`）から全検査・`sanity`・変異を実行し、`out/checks/*.json` を確定する。
 - **再利用と再開**: 同じ `out/plan.json` と入力指紋で再度 `run-checks` を呼ぶと確定済み検査は自動再利用され、残りの検査を進められる（`max_checks` / `budget_seconds` 指定可）。入力か image が変わった検査、記録が無い検査、始められずに `未実行` になった検査、記録の `rerun` が null でない検査は流し直す。それ以外は、起動した後に止めた `未実行` も再利用される。
-- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（`lean` の検査は、`lean-toolchain` が固定する版の Lean が環境にあるときだけ走る。`tlc` の検査と変異は、java と tla2tools.jar（`TLA2TOOLS` か `~/.local/share/tla/tla2tools.jar`）の両方が見つかったときだけ走る）。
+- **再実行**: `force: true` を指定して `run-checks` を呼ぶことで、同一計画を再現性を持って再実行できる（`lean` の検査は、`lean-toolchain` が固定する版の Lean の image があるときだけ走る。`tlc` の検査と変異は、java と tla2tools.jar（`TLA2TOOLS` か `~/.local/share/tla/tla2tools.jar`）の両方が見つかったときだけ走る）。
 - **検証器が無い環境**: 検査の `adapter` ごとに道具を準備し、準備できない検査は実行せず `未実行` の記録（`unavailable_reason` に理由コードと詳細）を書く。道具を用意して再度 `run-checks` を呼べば走る。
 
 ## 禁止

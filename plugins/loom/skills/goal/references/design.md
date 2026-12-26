@@ -101,7 +101,7 @@ loom の S2（Issue #277）の詳細設計。上位の判断は `docs/design/loo
 | 4 | `fail_streak` が 2 以上 | `blocked`・`cause: 'failure'`。止めるときに `fail_streak` を 0 に戻す（原因を直した次の `next` が呼び出しを開き直す） |
 | 4' | `match.done` で `answered` がある | `match`・`task`・`attempts` を戻して 7・8 へ（答えた全ての回答を 1 回の照合で受ける） |
 | 4'' | `match.done` で、`kinds` の種類と書かれた欄が合わない基準（種類に要る欄が無い・種類に無い欄がある）がある | 契約を取り下げて書かずに `needs_input`。`questions` は `{ id: 'criteria', text: 合わない基準ごとの種類・足りない欄・余る欄と答え方 }`（推奨の 4 欄は `noAdvice`）の 1 件だけ（`unmet` は直した後の照合で出し直される）。`attempts` は増やさない（「受け入れ基準の種類」） |
-| 5 | `match.done` | 契約を取り下げ、Goal CLI が入力本文の指紋を算出し、引用と本文は既存の引用規則で正規化して Lean に渡す。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめる。Goal CLI は入力ファイルを再読込して手順 2・3・3' の確認を行う。入力が変われば照合を開き直す。Lean が引用を拒否したら `blocked`・`cause: 'input'`、検証器が実行できないか応答が不正なら `blocked`・`cause: 'failure'`。成功したら 6 へ |
+| 5 | `match.done` | 契約を取り下げ、Goal CLI が入力本文の指紋を算出し、引用と本文は既存の引用規則で正規化して、`formal-method-core check-evidence` を通して Lean の検証器のコンテナに渡す。Lean は正規化した本文に引用が含まれ、渡された指紋と契約の参照版が一致することを確かめる。Goal CLI は入力ファイルを再読込して手順 2・3・3' の確認を行う。入力が変われば照合を開き直す。Lean が引用を拒否したら `blocked`・`cause: 'input'`、実行体か検証器を使えない、期限までに終わらない、または応答が不正なら `blocked`・`cause: 'failure'`。成功したら 6 へ |
 | 6 | 5 の照合に成功 | `goal.json`（分類があれば、その直前に `request.json`）を書き、照合済み版を status に記録する。`unmet` が 0 件なら `complete`、残るなら `needs_input`。`questions` は `unmet` の各件 `{ id: 'O<n>', text: 成果と引用 }` に推奨の 4 欄（`noAdvice`）を足した形 |
 | 7 | `attempts` が `MAX_ATTEMPTS`（ledger の 2）以上 | `needs_input`。`questions` は `{ id: 'attempts:goal', text }` に推奨の 4 欄（`advice`）を足した形 |
 | 8 | それ以外 | 照合の呼び出しを開く（下の「役と波」） |
@@ -289,7 +289,7 @@ criteria.md では、基準の行の直後に欄の行を足す。欄の行は�
 | `scripts/cli.test.mjs` | 上の `O<n>` の問いの文が、`outcome` に書かれた基準の id と欄の名前を含む。続けて、その基準の `fail` を直して `answer --id criteria --file` で流し、次の照合で偽の照合役が成果をその基準で受け止めて返す | 問いの文に基準と欄が載り、直した後は `complete` に進み、`A<n>` の制約が増えない |
 | `scripts/cli.test.mjs` | 4'' の後に欄を直して `answer --id criteria --file` し、照合役が同じ種類を返す。受理の後の `answer --id O<n>`・引用元の変化の後に、照合役が別の種類を返す | 次の照合で付けた種類が契約の `criteria` に出る |
 | `scripts/cli.test.mjs` | `fail` の値が `{ op, value, unit }` に解かれて契約に出る | `contractOf` の写し |
-| `scripts/cli.test.mjs` | Lean の検証器の偽物（`LOOM_EVIDENCE_CHECKER_BIN`）が欄の項 `AC<n>.fail`・`AC<n>.symptom` を拒む | `blocked`・`cause: 'input'`、契約を書かない |
+| `scripts/cli.test.mjs` | Lean の検証器の偽物（`LOOM_CONTAINER_RUNTIME` の偽の実行環境）が欄の項 `AC<n>.fail`・`AC<n>.symptom` を拒む | `blocked`・`cause: 'input'`、契約を書かない |
 | `scripts/cli.test.mjs` | 種類だけが違う 2 つの照合 | 契約の `version` が違う |
 | `scripts/cli.test.mjs` | `KIND_MEANINGS` の鍵と `CRITERION_KINDS` の鍵 | 同じ集合 |
 | `scripts/flow.test.mjs` | 役の prompt と `query` の `inputs` | prompt に種類の値の写しが無く、`kind_meanings` が `inputs` で届き、基準に `fields` が載る。手引きに、欄の食い違いで `items` を空にして `outcome` に基準と欄を書く文、「判定しない」が項目の本文に限られ基準の欄は例外とする文、種類を欄に合わせない文がある |

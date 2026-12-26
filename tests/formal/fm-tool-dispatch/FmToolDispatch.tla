@@ -12,7 +12,7 @@ CONSTANT Mut
 
 Adapters == {"z3", "tlc", "lean", "isabelle"}
 Checks   == {"c1", "c2", "c3"}
-\* found は、その検査を流せる検証器があること。tlc は java と jar の両方、lean は lean-toolchain の版の実行体が見つかったときだけ
+\* found は、その検査を流せる検証器があること。tlc は java と jar の両方、lean は実行環境と lean-toolchain の版の image が見つかったときだけ
 \* 道具が返す終わり方: 成功の根拠つきの正常終了・違反（反例）・読めない出力（終了コードと message が合わない）・検査ごとの時間の上限・
 \* 終了コード 0 で今回の証明の根拠が無い（isabelle・lean。結果が無い・古い・対象の定理を証明していない）・結論は出るが、前提が空である（z3 の候補と補題の検査だけ）・
 \* 始めたのに終わりの記録が無い（コンテナで動かす道具だけ）
@@ -20,7 +20,7 @@ Outs     == {"clean", "viol", "garbled", "limit", "noproof", "vacuous", "lost"}
 \* 証明器の証明の失敗は反例でない
 Provers == {"isabelle", "lean"}
 \* コンテナで動かす道具
-Containers == {"isabelle"}
+Containers == {"isabelle", "lean"}
 \* 変異の検査になりうるのは c3 だけ（状態数を抑える）。変異を流せる adapter は z3 と tlc
 MutationAdapters == {"z3", "tlc"}
 

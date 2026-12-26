@@ -31,7 +31,7 @@ REPO_NODE_TEST_FILES := $(shell $(FIND) tests -type f -name '*.test.mjs' -print 
 NODE_TEST_FILES := $(SKILL_NODE_TEST_FILES) $(PLUGIN_NODE_TEST_FILES) $(REPO_NODE_TEST_FILES) $(wildcard $(LEAN_DIR)/*.test.mjs)
 EVAL_RUNNERS := $(shell $(FIND) -L $(SKILLS_DIR) -type f -path '*/evals/run-fixtures.mjs' -print 2>/dev/null)
 
-.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-loom-unresolved formal-prd-spec-ledger formal-fm-tool-dispatch runtime-deps core-bin lean-bin traceability traceability-complete setup-formal
+.PHONY: test test-static-and-python test-node-traceability test-node-other test-rust portability references check formal-loom-numeric formal-loom-order formal-loom-experiment formal-loom-retro formal-loom-audit-principles formal-loom-unresolved formal-prd-spec-ledger formal-fm-tool-dispatch runtime-deps core-bin traceability traceability-complete setup-formal
 
 # plugin が同梱する Rust の crate（plugins/<plugin>/crates/<name>）。一覧は毎回導出する。
 PLUGIN_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(PLUGINS_DIR)/*/crates/*/Cargo.toml))
@@ -48,24 +48,14 @@ runtime-deps: $(RUNTIME_STAMP)
 # stamp は crate の src・Cargo.toml・Cargo.lock と、実行体が include_str! で読む core.schema.json・image の材料に依る。
 CORE_CRATE := plugins/loom/crates/formal-method-core
 CORE_SCHEMA_JSON := plugins/loom/skills/fm-run/references/core.schema.json
-CORE_CONTAINERS := $(shell $(FIND) plugins/loom/containers -type f -print)
+CORE_IMAGES := $(shell $(FIND) plugins/loom/containers -type f -print) $(LEAN_DIR)/lean-toolchain $(LEAN_DIR)/lakefile.toml $(wildcard $(LEAN_DIR)/*.lean)
 CORE_STAMP := $(CORE_CRATE)/target/release/.core-bin.stamp
 CORE_ENV := FORMAL_METHOD_CORE_BIN=$(abspath plugins/loom/crates/formal-method-core/target/release/formal-method-core)
-$(CORE_STAMP): $(CORE_CRATE)/Cargo.toml $(CORE_CRATE)/Cargo.lock $(CORE_CRATE)/src/ $(wildcard $(CORE_CRATE)/src/*.rs) $(CORE_SCHEMA_JSON) $(CORE_CONTAINERS)
+$(CORE_STAMP): $(CORE_CRATE)/Cargo.toml $(CORE_CRATE)/Cargo.lock $(CORE_CRATE)/src/ $(wildcard $(CORE_CRATE)/src/*.rs) $(CORE_SCHEMA_JSON) $(CORE_IMAGES)
 	@$(CARGO) build --release --locked --manifest-path $(CORE_CRATE)/Cargo.toml --target-dir $(CORE_CRATE)/target
 	@mkdir -p $(dir $@) && touch $@
 
 core-bin: $(CORE_STAMP)
-
-# Goal のテストが使う Loom 同梱の Lean 検証器。版は lean-toolchain から読む。
-LEAN_BIN := $(LEAN_DIR)/.lake/build/bin/check-evidence
-LEAN_SOURCES := $(shell $(FIND) $(LEAN_DIR) -name .lake -prune -o -type f -name '*.lean' -print 2>/dev/null)
-$(LEAN_BIN): $(LEAN_DIR)/lean-toolchain $(LEAN_DIR)/lakefile.toml $(LEAN_SOURCES)
-	@cd $(LEAN_DIR) && elan run --install "$$(cat lean-toolchain)" lake build
-	@test -x "$@"
-	@touch "$@"
-
-lean-bin: $(LEAN_BIN)
 
 test-static-and-python: runtime-deps references core-bin
 	@set -e; for s in $(SKILLS); do \
@@ -104,7 +94,7 @@ test-rust:
 		$(CARGO) test --manifest-path $$c/Cargo.toml --locked -q; \
 	done
 
-test-node-other: runtime-deps core-bin lean-bin
+test-node-other: runtime-deps core-bin
 	@if [ -n "$(NODE_TEST_FILES)" ]; then \
 		echo "── Node tests (other)"; \
 		$(NODE_FOR_TESTS) scripts/run_node_tests.mjs --config $(TRACEABILITY_CONFIG) -- $(NODE_TEST_FILES); \
@@ -114,7 +104,7 @@ test-node-other: runtime-deps core-bin lean-bin
 # 共有の依存導入とビルドを先に済ませ、サブ make が同じディレクトリへ並列に書き込むのを防ぐ。
 # レシピに $(MAKE) を字句どおり書くのは、make -n test でもこの行を実行してサブ make に -n を渡すため。
 TEST_TARGETS := test-static-and-python test-node-traceability test-node-other test-rust
-test: runtime-deps core-bin lean-bin
+test: runtime-deps core-bin
 	@$(SHELL) scripts/run_make_targets.sh '$(MAKE)' $(TEST_TARGETS)
 
 traceability: runtime-deps core-bin
@@ -210,8 +200,15 @@ test-isabelle:
 	@LOOM_REQUIRE_CONTAINER=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
 		--test isabelle_run --test isabelle_pipeline --test isabelle_convergence -- --nocapture --test-threads=1 real_
 
-# 実物の Lean で run-checks の判定を確かめ、結果の表を出す。plugins/loom/lean/lean-toolchain の版が elan に無ければ、導入も飛ばしもせずに失敗する。
+# 実物の Lean と引用の検証器のコンテナで、run-checks の判定・引用の照合・goal の next を確かめ、結果の表を出す。
+# image が無ければ作る。コンテナの実行環境が無ければ飛ばさずに失敗する。
+# node の実物のテストは、名前の頭が `real: `。
+LEAN_NODE_TESTS := $(LEAN_DIR)/check-evidence.test.mjs plugins/loom/skills/goal/scripts/cli.test.mjs
 .PHONY: test-lean
-test-lean:
-	@LOOM_REQUIRE_LEAN=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
+test-lean: core-bin
+	@set -e; for tool in lean check-evidence; do \
+		echo "{\"adapter\":\"$$tool\"}" | $(CORE_ENV) $(CORE_CRATE)/target/release/formal-method-core prepare-image; \
+	done
+	@LOOM_REQUIRE_CONTAINER=1 $(CARGO) test --manifest-path $(CORE_CRATE)/Cargo.toml --locked \
 		--test lean_run -- --nocapture --test-threads=1 real_
+	@LOOM_REQUIRE_CONTAINER=1 $(TEST_ENV) $(NODE) --test --test-name-pattern='^real: ' $(LEAN_NODE_TESTS)

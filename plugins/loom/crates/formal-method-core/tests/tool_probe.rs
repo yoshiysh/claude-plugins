@@ -1,6 +1,6 @@
 //! #340: `probe-tools`。検証器（z3・TLC・Lean・Isabelle）の発見。導入はせず、見つからない・使えない理由を閉集合の理由コードで返す。
-//! 環境（PATH・HOME・TLA2TOOLS・JAVA・ELAN_HOME・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
-//! elan の shim は版の表示だけでもダウンロードしうるので、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
+//! 環境（PATH・HOME・TLA2TOOLS・JAVA・LOOM_CONTAINER_RUNTIME）は黒箱の実行体へ環境変数で渡し、偽の実行体で全経路を確かめる。
+//! Lean と Isabelle は image だけを見る。ローカルの実行体は、呼ばれたら跡を残す偽物で、起こさないことを確かめる。
 mod common;
 
 #[cfg(unix)]
@@ -8,7 +8,7 @@ use common::container::Runtime;
 #[cfg(unix)]
 use common::executable::write_executable;
 #[cfg(unix)]
-use common::lean::{install_shim, install_version_only, pin, toolchain_exe};
+use common::lean::{OLDER, VERSION, images, install_local_lean, pin};
 use common::{assert_conforms, run_env, temp_path};
 use serde_json::{Value, json};
 use std::fs;
@@ -21,7 +21,6 @@ fn script(path: &Path, body: &str) {
 
 const Z3_OK: &str = "echo 'Z3 version 4.13.3 - 64 bit'";
 const JAVA_OK: &str = "echo 'openjdk version \"17.0.9\" 2023-10-17' >&2";
-const LEAN_OK: &str = "echo 'Lean (version 4.12.0, arm64-apple-darwin, commit abc, Release)'";
 
 struct Env {
     bin: PathBuf,
@@ -56,7 +55,6 @@ impl Env {
             // 開発機の環境変数が結果を変えないよう、探索に効く変数は明示的に空にする
             ("TLA2TOOLS", ""),
             ("JAVA", ""),
-            ("ELAN_HOME", ""),
             ("LOOM_CONTAINER_RUNTIME", ""),
         ];
         for (k, v) in &self.vars {
@@ -207,135 +205,82 @@ fn tlc_jar_is_found_in_the_default_location_under_home() {
     assert_eq!(code(&t), "executable_not_found");
 }
 
+/// ローカルの lean と elan の罠を置いて lean を探す。`toolchain` は `lean_dir` に置く `lean-toolchain` の本文
+/// （`None` なら `lean_dir` を渡さず、空なら file の無い `lean_dir` を渡す）。
 #[cfg(unix)]
-#[test]
-fn lean_is_found_on_path_then_under_elan_home() {
-    let e = Env::empty("lean-path");
-    script(&e.bin.join("lean"), LEAN_OK);
-    let t = tool(&e.probe(&json!({ "adapters": ["lean"] })), "lean").clone();
-    assert_eq!(t["available"], json!(true), "{t}");
-    assert_eq!(t["version"], json!("4.12.0"));
-    // PATH に無く ELAN_HOME/bin にある
-    let e = Env::empty("lean-elan");
-    let elan = e.home.join("elanhome");
-    fs::create_dir_all(elan.join("bin")).unwrap();
-    script(&elan.join("bin/lean"), LEAN_OK);
-    let ev = elan.to_string_lossy().to_string();
-    let t = tool(
-        &e.set("ELAN_HOME", &ev)
-            .probe(&json!({ "adapters": ["lean"] })),
-        "lean",
-    )
-    .clone();
-    assert_eq!(t["available"], json!(true), "{t}");
-    // PATH に無く ~/.elan/bin にある
-    let e = Env::empty("lean-home");
-    fs::create_dir_all(e.home.join(".elan/bin")).unwrap();
-    script(&e.home.join(".elan/bin/lean"), LEAN_OK);
-    let t = tool(&e.probe(&json!({ "adapters": ["lean"] })), "lean").clone();
-    assert_eq!(t["available"], json!(true), "{t}");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_lean_that_cannot_tell_its_version_is_unreadable_with_its_message() {
-    // shim でない（隣に elan の無い）lean が失敗する。見つかっても使えない理由を、そのままの 1 行で返す
-    let e = Env::empty("lean-broken");
-    script(
-        &e.bin.join("lean"),
-        "echo 'error: broken installation.' >&2; exit 1",
-    );
-    let t = tool(&e.probe(&json!({ "adapters": ["lean"] })), "lean").clone();
-    assert_eq!(t["available"], json!(false));
-    assert_eq!(code(&t), "version_unreadable");
-    assert!(
-        t["unavailable_reason"]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("broken installation")
-    );
-}
-
-/// PATH に elan の shim があり、`versions` の toolchain が入った環境で lean を探す。
-#[cfg(unix)]
-fn probe_shim(name: &str, versions: &[&str], pinned: Option<&str>) -> (PathBuf, Value) {
-    let e = Env::empty(name);
-    let (elan, trap) = (e.home.join("elanhome"), e.home.join("shim-called"));
-    install_shim(&e.bin, &trap);
-    fs::create_dir_all(elan.join("toolchains/leanprover--lean4---stable/bin")).unwrap();
-    fs::write(elan.join("toolchains/.DS_Store"), "").unwrap();
-    for v in versions {
-        install_version_only(&toolchain_exe(&elan, v), v);
-    }
+fn probe_lean(rt: Option<&Runtime>, toolchain: Option<&str>) -> Value {
+    let e = Env::empty("lean");
+    let trap = e.home.join("lean-called");
+    let (path, home, elan) = install_local_lean(&e.home.join("local"), &trap);
     let mut input = json!({ "adapters": ["lean"] });
-    if let Some(v) = pinned {
-        fs::write(e.home.join("lean-toolchain"), pin(v)).unwrap();
-        input["lean_dir"] = json!(e.home);
+    if let Some(text) = toolchain {
+        input["lean_dir"] = json!(e.bin);
+        if !text.is_empty() {
+            fs::write(e.bin.join("lean-toolchain"), text).unwrap();
+        }
     }
-    let elan_home = elan.to_string_lossy().to_string();
-    let t = tool(&e.set("ELAN_HOME", &elan_home).probe(&input), "lean").clone();
-    let called = fs::read_to_string(trap).unwrap_or_default();
-    assert!(called.is_empty(), "{name}: shim を起こした: {called}");
-    (elan, t)
+    let named = rt.map_or_else(String::new, |rt| rt.exe.display().to_string());
+    let out = e
+        .set("PATH", path.to_str().unwrap())
+        .set("HOME", home.to_str().unwrap())
+        .set("ELAN_HOME", elan.to_str().unwrap())
+        .set("LOOM_CONTAINER_RUNTIME", &named)
+        .probe(&input);
+    assert!(!trap.exists(), "ローカルの lean を起こした");
+    if let Some(rt) = rt {
+        assert_eq!(rt.violations(), "");
+        assert!(rt.starts().is_empty(), "版を読むためにコンテナを起動した");
+    }
+    tool(&out, "lean").clone()
+}
+
+/// image の label の版を返す。`lean_dir` に版が無ければ、image がある版のうち最新（対応する版は 1 つ）。
+#[cfg(unix)]
+#[test]
+fn lean_is_read_from_the_image_of_the_pinned_version() {
+    let pinned = pin(VERSION);
+    for kind in ["docker", "container"] {
+        let rt = Runtime::with_images(&temp_path(kind), kind, "exit 1", &images());
+        for toolchain in [None, Some(""), Some(pinned.as_str())] {
+            let t = probe_lean(Some(&rt), toolchain);
+            assert_eq!(t["available"], json!(true), "{kind} {toolchain:?}: {t}");
+            assert_eq!(t["version"], json!(VERSION), "{kind} {toolchain:?}");
+            assert_eq!(t["executable"], json!(rt.exe), "{kind} {toolchain:?}");
+            assert_eq!(t["unavailable_reason"], Value::Null);
+        }
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn an_elan_shim_without_a_pin_gives_the_latest_installed_release() {
-    // 版は数として比べ、正式版でない rc は選ばない
-    let versions = ["4.9.0", "4.36.0", "4.35.2", "4.37.0-rc1"];
-    let (elan, t) = probe_shim("lean-latest", &versions, None);
-    assert_eq!(t["available"], json!(true), "{t}");
-    assert_eq!(t["version"], json!("4.36.0"));
-    assert_eq!(t["executable"], json!(toolchain_exe(&elan, "4.36.0")));
-
-    let installed: [&[&str]; 2] = [&[], &["4.37.0-rc1"]];
-    for versions in installed {
-        let (_, t) = probe_shim("lean-no-release", versions, None);
-        assert_eq!(t["available"], json!(false), "{versions:?}");
-        assert_eq!(code(&t), "version_unreadable", "{versions:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn an_elan_shim_with_a_lean_dir_gives_only_the_pinned_version() {
-    let versions = ["4.35.0", "4.36.0", "4.37.0-rc1"];
-    for pinned in ["4.35.0", "4.37.0-rc1"] {
-        let (elan, t) = probe_shim("lean-pinned", &versions, Some(pinned));
-        assert_eq!(t["available"], json!(true), "{t}");
-        assert_eq!(t["version"], json!(pinned));
-        assert_eq!(t["executable"], json!(toolchain_exe(&elan, pinned)));
-    }
-    // 入っていない版は、ほかの版で代えず、入れもしない
-    let (_, t) = probe_shim("lean-pinned-absent", &versions, Some("4.34.0"));
+fn a_lean_that_cannot_run_is_reported_with_the_way_to_fix_it() {
+    let (pinned, older) = (pin(VERSION), pin(OLDER));
+    let install = |mode: &str| {
+        Runtime::with_images(&temp_path(mode), "docker", "exit 1", &images()).set("image", mode)
+    };
+    // 正本に無い版は、ほかの版の image で代えない
+    let t = probe_lean(Some(&install("ok")), Some(&older));
     assert_eq!(t["available"], json!(false));
     assert_eq!(code(&t), "version_unreadable");
     let detail = t["unavailable_reason"]["detail"].as_str().unwrap();
-    for want in ["4.34.0", "4.35.0", "4.36.0", "ダウンロード"] {
+    for want in [OLDER, VERSION, "lean-toolchain"] {
         assert!(detail.contains(want), "{want}: {detail}");
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_lean_that_is_not_a_shim_must_have_the_version_of_the_lean_dir() {
-    let e = Env::empty("lean-direct");
-    install_version_only(&e.bin.join("lean"), "4.36.0");
-    let dir = e.home.join("proj");
-    fs::create_dir_all(&dir).unwrap();
-    let input = json!({ "adapters": ["lean"], "lean_dir": dir });
-    let probe = |want: &str| {
-        let t = tool(&e.probe(&input), "lean").clone();
-        assert_eq!(code(&t), want, "{t}");
-        assert_eq!(t["available"], json!(want.is_empty()), "{t}");
-    };
-    // lean-toolchain が無ければ、版を問わない
-    probe("");
-    fs::write(dir.join("lean-toolchain"), pin("4.36.0")).unwrap();
-    probe("");
-    fs::write(dir.join("lean-toolchain"), pin("4.35.0")).unwrap();
-    probe("version_unreadable");
+    for toolchain in [None, Some(pinned.as_str())] {
+        for mode in ["missing", "down"] {
+            let t = probe_lean(Some(&install(mode)), toolchain);
+            assert_eq!(t["available"], json!(false), "{mode} {toolchain:?}");
+            assert_eq!(code(&t), "dependency_missing", "{mode} {toolchain:?}");
+            let detail = t["unavailable_reason"]["detail"].as_str().unwrap();
+            let fix = r#"{"adapter":"lean","version":"4.36.0"}"#;
+            assert!(detail.contains(fix), "{mode} {toolchain:?}: {detail}");
+        }
+    }
+    // ローカルに lean があっても、実行環境の代わりにしない
+    for toolchain in [None, Some(pinned.as_str()), Some(older.as_str())] {
+        let t = probe_lean(None, toolchain);
+        assert_eq!(code(&t), "executable_not_found", "{toolchain:?}");
+    }
 }
 
 /// `kinds` の実行環境を PATH に置いた環境で isabelle を探す。`named` は `LOOM_CONTAINER_RUNTIME`。

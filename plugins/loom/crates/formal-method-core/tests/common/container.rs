@@ -3,10 +3,11 @@
 use super::executable::write_executable;
 use super::{assert_conforms, run_env, temp_path};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// 実行体に渡す環境変数。
 pub type Envs = Vec<(&'static str, String)>;
@@ -33,6 +34,7 @@ pub struct Started {
     pub limit: u64,
     pub memory: u64,
     pub docker_host: String,
+    pub image: String,
 }
 
 /// `<dir>/runtime` に置いた偽の実行環境。捨てるときに、残ったコンテナを止める。
@@ -44,10 +46,12 @@ pub struct Runtime {
 impl Runtime {
     /// `kind` は実行体のファイル名。`tool` は道具の本文（sh）。前の挙動の指定は消し、跡は残す。
     pub fn install(dir: &Path, kind: &str, tool: &str) -> Self {
-        Self::with_fingerprint(dir, kind, tool, fingerprint())
+        let images = format!("isabelle {} Isabelle2026", fingerprint());
+        Self::with_images(dir, kind, tool, &images)
     }
 
-    pub fn with_fingerprint(dir: &Path, kind: &str, tool: &str, fingerprint: &str) -> Self {
+    /// `images` は、ある image の表（1 行に「道具 指紋 版」）。
+    pub fn with_images(dir: &Path, kind: &str, tool: &str, images: &str) -> Self {
         let root = dir.join("runtime");
         let _ = fs::remove_dir_all(root.join("conf"));
         for d in ["bin", "conf", "image", "state/containers"] {
@@ -57,7 +61,7 @@ impl Runtime {
         write_executable(&exe, include_str!("fake-runtime.pl"));
         write_executable(&root.join("image/tool"), &format!("#!/bin/sh\n{tool}\n"));
         let rt = Self { root, exe };
-        rt.set("fingerprint", fingerprint)
+        rt.set("images", images)
     }
 
     /// 挙動を指定する。鍵は `fake-runtime.pl` の `conf`。
@@ -97,6 +101,7 @@ impl Runtime {
                     limit: f[2].parse().unwrap(),
                     memory: f[3].parse().unwrap(),
                     docker_host: f[4].into(),
+                    image: f[5].into(),
                 }
             })
             .collect()
@@ -140,24 +145,39 @@ impl Drop for Runtime {
     }
 }
 
-/// `prepare-image` の出力。
+/// Isabelle の `prepare-image` の出力。
 pub fn prepare_image(envs: &Envs) -> Value {
-    let input = json!({ "adapter": "isabelle" }).to_string();
-    let out = run_with(&["prepare-image"], &input, envs);
-    assert_eq!(out.code, Some(0), "prepare-image が失敗: {}", out.stderr);
+    prepare(&json!({ "adapter": "isabelle" }), envs)
+}
+
+/// `prepare-image` の出力。
+pub fn prepare(input: &Value, envs: &Envs) -> Value {
+    let out = run_with(&["prepare-image"], &input.to_string(), envs);
+    assert_eq!(out.code, Some(0), "{input} が失敗: {}", out.stderr);
     let v: Value = serde_json::from_str(out.stdout.trim_end()).unwrap();
     assert_conforms(&v, "PrepareImageOutput");
     v
 }
 
-/// 今の材料の指紋（全桁）。どの指紋の image もある実行環境で `prepare-image` を流して読む。
-/// build させないのは、空き容量の確認で止まらないようにするため。
+/// Isabelle の、今の材料の指紋（全桁）。
 pub fn fingerprint() -> &'static str {
     static FINGERPRINT: OnceLock<String> = OnceLock::new();
-    FINGERPRINT.get_or_init(|| {
-        let dir = temp_path("fingerprint");
-        let rt = Runtime::with_fingerprint(&dir, "docker", "exit 1", "").unset("fingerprint");
-        let out = prepare_image(&rt.envs());
-        out["fingerprint"].as_str().unwrap().to_string()
-    })
+    FINGERPRINT.get_or_init(|| fingerprint_of(&json!({ "adapter": "isabelle" })))
+}
+
+/// `prepare-image` の入力ごとの、今の材料の指紋（全桁）。どの指紋の image もある実行環境で流して読む。
+/// build させないのは、空き容量の確認で止まらないようにするため。
+pub fn fingerprint_of(input: &Value) -> String {
+    static KNOWN: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let key = input.to_string();
+    if let Some(known) = KNOWN.lock().unwrap().get(&key) {
+        return known.clone();
+    }
+    // 求める間は鍵を持たない。1 つの道具の失敗を、他の道具のテストに広げない
+    let dir = temp_path("fingerprint");
+    let rt = Runtime::with_images(&dir, "docker", "exit 1", "").unset("images");
+    let out = prepare(input, &rt.envs());
+    let print = out["fingerprint"].as_str().unwrap().to_string();
+    KNOWN.lock().unwrap().insert(key, print.clone());
+    print
 }

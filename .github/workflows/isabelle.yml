@@ -39,11 +39,6 @@ jobs:
         run: |
           docker ps --all --filter name=loom-isabelle
           test -z "$(docker ps --all --quiet --filter name=loom-isabelle)"
-      # check-evidence の打ち切り（5 秒）に、起動だけで収まるかを見る（設計「検証器のコンテナ」の未確認の前提）
-      - name: Measure how long a small container takes to start
-        run: |
-          docker pull --quiet alpine:3.24
-          for _ in 1 2 3 4 5; do time docker run --rm --network none alpine:3.24 true; done
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/loom-isabelle/downloads

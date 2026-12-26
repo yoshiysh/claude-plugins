@@ -3,8 +3,9 @@
 //! 道具の終わり方は、client の終了コードではなく、image の入口（`entry.sh`）が結果の置き場に書く記録で決める。
 
 use crate::adapter_z3::{find_executable, is_executable_file};
+use crate::checks_lean::{pinned_version, version_key};
 use crate::error::InputError;
-use crate::methods::ADAPTER_ISABELLE;
+use crate::methods::{ADAPTER_ISABELLE, ADAPTER_LEAN};
 use crate::scheduler::ExecutionStateMachine;
 use crate::schema;
 use crate::solver::{
@@ -32,6 +33,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TOOLS: &str = include_str!("../../../containers/tools.json");
 const ENTRY: &str = include_str!("../../../containers/entry.sh");
 const ISABELLE_DOCKERFILE: &str = include_str!("../../../containers/isabelle/Dockerfile");
+const LEAN_DOCKERFILE: &str = include_str!("../../../containers/lean/Dockerfile");
+const EVIDENCE_DOCKERFILE: &str = include_str!("../../../containers/check-evidence/Dockerfile");
+const LEAN_TOOLCHAIN: &str = include_str!("../../../lean/lean-toolchain");
+/// check-evidence のソース。build の context の `check-evidence/src` に置く。
+/// `lake-manifest.json` は git の管理外で、依存 package も無いので入れない。
+const EVIDENCE_SOURCES: [(&str, &str); 4] = [
+    ("Evidence.lean", include_str!("../../../lean/Evidence.lean")),
+    ("Main.lean", include_str!("../../../lean/Main.lean")),
+    ("lakefile.toml", include_str!("../../../lean/lakefile.toml")),
+    ("lean-toolchain", LEAN_TOOLCHAIN),
+];
+
+/// goal の引用を照合する道具。計画の検査の adapter ではない。
+pub const CHECK_EVIDENCE: &str = "check-evidence";
 
 const RUNTIME_ENV: &str = "LOOM_CONTAINER_RUNTIME";
 const VERSION_LABEL: &str = "loom.tool.version";
@@ -41,8 +56,7 @@ const QUERY_LIMIT: Duration = Duration::from_secs(10);
 const STARTUP_LIMIT: Duration = Duration::from_secs(30);
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(5);
-/// image の作成に要る空き容量（Isabelle の公式アーカイブ・builder のキャッシュ・image の実測から）。
-const BUILD_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
 
 #[cfg(unix)]
 unsafe extern "C" {
@@ -58,27 +72,104 @@ struct Archive {
     sha256: String,
 }
 
-#[derive(Deserialize)]
-struct ToolSource {
+/// 1 つの image の材料。
+struct Materials {
+    tool: &'static str,
     version: String,
-    archives: BTreeMap<String, Archive>,
+    dockerfile: &'static str,
+    /// tools.json の、その道具（版を選べる道具ではその版）の値。
+    source: Value,
+    files: &'static [(&'static str, &'static str)],
+    /// 作成に要る空き容量。キャッシュの無い build での、公式アーカイブ・builder のキャッシュ・image の合計から。
+    build_free_bytes: u64,
 }
 
-fn dockerfile(adapter: &str) -> Option<&'static str> {
-    (adapter == ADAPTER_ISABELLE).then_some(ISABELLE_DOCKERFILE)
+fn tools() -> Value {
+    serde_json::from_str(TOOLS).expect("tools.json は JSON")
 }
 
-fn source(adapter: &str) -> Value {
-    let mut tools: Value = serde_json::from_str(TOOLS).expect("tools.json は JSON");
-    tools[adapter].take()
+impl Materials {
+    /// `version` は、版を選べる道具（lean）でだけ使う。image を持たない道具と、正本に無い版では `None`。
+    fn of(tool: &str, version: Option<&str>) -> Option<Self> {
+        let lean = |version: &str| {
+            let source = tools()[ADAPTER_LEAN][version].take();
+            (!source.is_null()).then_some(source)
+        };
+        match tool {
+            ADAPTER_ISABELLE => {
+                let source = tools()[ADAPTER_ISABELLE].take();
+                Some(Self {
+                    tool: ADAPTER_ISABELLE,
+                    version: source["version"].as_str()?.to_string(),
+                    dockerfile: ISABELLE_DOCKERFILE,
+                    source,
+                    files: &[],
+                    build_free_bytes: 10 * GIB,
+                })
+            }
+            ADAPTER_LEAN => Some(Self {
+                tool: ADAPTER_LEAN,
+                version: version?.to_string(),
+                dockerfile: LEAN_DOCKERFILE,
+                source: lean(version?)?,
+                files: &[],
+                build_free_bytes: 13 * GIB,
+            }),
+            CHECK_EVIDENCE => Some(Self {
+                tool: CHECK_EVIDENCE,
+                version: own_lean_version().to_string(),
+                dockerfile: EVIDENCE_DOCKERFILE,
+                source: lean(own_lean_version())?,
+                files: &EVIDENCE_SOURCES,
+                build_free_bytes: 6 * GIB,
+            }),
+            _ => None,
+        }
+    }
+
+    fn fingerprint(&self) -> String {
+        let mut materials = vec![json!(self.dockerfile), json!(ENTRY), self.source.clone()];
+        if !self.files.is_empty() {
+            materials.push(json!(self.files));
+        }
+        let digest = sha256_bytes(json!(materials).to_string().as_bytes());
+        // image の名前に使うので、`sha256:` を付けない
+        digest.trim_start_matches("sha256:").to_string()
+    }
 }
 
-/// `adapter` の image の材料の指紋。コンテナで動かさない adapter では `None`。
-pub fn fingerprint(adapter: &str) -> Option<String> {
-    let materials = json!([dockerfile(adapter)?, ENTRY, source(adapter)]);
-    let digest = sha256_bytes(materials.to_string().as_bytes());
-    // image の名前に使うので、`sha256:` を付けない
-    Some(digest.trim_start_matches("sha256:").to_string())
+/// check-evidence をビルドする Lean の版。
+fn own_lean_version() -> &'static str {
+    pinned_version(LEAN_TOOLCHAIN).expect("plugins/loom/lean/lean-toolchain は版を固定する")
+}
+
+/// 対応する Lean の版。新しい順。
+pub fn lean_versions() -> Vec<String> {
+    let known = tools();
+    let mut versions: Vec<String> = known[ADAPTER_LEAN]
+        .as_object()
+        .into_iter()
+        .flat_map(|by_version| by_version.keys().cloned())
+        .collect();
+    versions.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
+    versions
+}
+
+/// `adapter` をコンテナで動かすか。
+pub fn is_containerized(adapter: &str) -> bool {
+    schema::check_enum("ImageTool", adapter).is_ok()
+}
+
+/// 今の材料の image の指紋。`version` は lean の版。
+pub fn fingerprint(adapter: &str, version: Option<&str>) -> Option<String> {
+    Materials::of(adapter, version).map(|m| m.fingerprint())
+}
+
+fn unsupported_lean(version: &str) -> String {
+    format!(
+        "Lean {version} には対応していない（対応する版: {}）",
+        lean_versions().join("、")
+    )
 }
 
 fn image_name(adapter: &str, fingerprint: &str) -> String {
@@ -279,23 +370,26 @@ impl Runtime {
     }
 
     /// 材料を一時ディレクトリに書き出して image を作る。作成の経過は標準エラーに出す。
-    fn build(&self, adapter: &str, image: &str, fingerprint: &str) -> Result<(), String> {
-        let tool: ToolSource =
-            serde_json::from_value(source(adapter)).map_err(|e| format!("tools.json: {e}"))?;
-        let archive = (tool.archives.get(arch()))
-            .ok_or_else(|| format!("{} の配布物が tools.json に無い", arch()))?;
+    fn build(&self, made_of: &Materials, image: &str, fingerprint: &str) -> Result<(), String> {
+        let archive: Archive =
+            serde_json::from_value(made_of.source["archives"][arch()].clone())
+                .map_err(|e| format!("tools.json の {} の配布物を読めない: {e}", arch()))?;
         let fail = |e: std::io::Error| format!("image の材料を書き出せない: {e}");
         let context = TempDir::create("loom-image").map_err(fail)?;
-        let file = context.0.join(adapter).join("Dockerfile");
-        fs::create_dir(context.0.join(adapter)).map_err(fail)?;
-        fs::write(&file, dockerfile(adapter).unwrap_or_default()).map_err(fail)?;
+        let own = context.0.join(made_of.tool);
+        let file = own.join("Dockerfile");
+        fs::create_dir_all(own.join("src")).map_err(fail)?;
+        fs::write(&file, made_of.dockerfile).map_err(fail)?;
+        for (name, text) in made_of.files {
+            fs::write(own.join("src").join(name), text).map_err(fail)?;
+        }
         fs::write(context.0.join("entry.sh"), ENTRY).map_err(fail)?;
 
         let mut cmd = self.client();
         cmd.arg("build").args(self.builder_size()?);
         cmd.args(["--platform", &format!("linux/{}", arch())]);
         for (key, value) in [
-            ("VERSION", tool.version.as_str()),
+            ("VERSION", made_of.version.as_str()),
             ("URL", &archive.url),
             ("SHA256", &archive.sha256),
             ("FINGERPRINT", fingerprint),
@@ -364,12 +458,26 @@ impl PreparedImage {
     }
 }
 
-/// 今の材料の image を探す。作らない。
-pub fn find_image(adapter: &str) -> Result<PreparedImage, UnavailableReason> {
+/// 今の材料の image を探す。作らない。`version` は lean の版。
+pub fn find_image(
+    adapter: &str,
+    version: Option<&str>,
+) -> Result<PreparedImage, UnavailableReason> {
     let missing = |code, detail| UnavailableReason { code, detail };
     let runtime = Runtime::find().map_err(|e| missing("executable_not_found", e))?;
-    let fingerprint = fingerprint(adapter)
-        .ok_or_else(|| missing("dependency_missing", format!("{adapter} の image は無い")))?;
+    let Some(made_of) = Materials::of(adapter, version) else {
+        return Err(match version {
+            Some(v) if adapter == ADAPTER_LEAN => missing(
+                "version_unreadable",
+                format!(
+                    "{}。モデルの lean-toolchain を対応する版に書き換える",
+                    unsupported_lean(v)
+                ),
+            ),
+            _ => missing("dependency_missing", format!("{adapter} の image は無い")),
+        });
+    };
+    let fingerprint = made_of.fingerprint();
     let image = image_name(adapter, &fingerprint);
     let why = match runtime.inspect(&image, QUERY_LIMIT) {
         Ok(Inspected::Found { version, digest }) => {
@@ -384,10 +492,11 @@ pub fn find_image(adapter: &str) -> Result<PreparedImage, UnavailableReason> {
         Ok(Inspected::Absent(why)) | Err(why) => why,
     };
     let exe = runtime.exe.display();
+    let wanted = version.map_or_else(String::new, |v| format!(",\"version\":\"{v}\""));
     Err(missing(
         "dependency_missing",
         format!(
-            "{exe} から image {image} を使えない: {why}。{} が動いていることを確かめ、image が無ければ echo '{{\"adapter\":\"{adapter}\"}}' | formal-method-core prepare-image で作る",
+            "{exe} から image {image} を使えない: {why}。{} が動いていることを確かめ、image が無ければ echo '{{\"adapter\":\"{adapter}\"{wanted}}}' | formal-method-core prepare-image で作る",
             runtime.kind.name()
         ),
     ))
@@ -397,14 +506,26 @@ pub fn find_image(adapter: &str) -> Result<PreparedImage, UnavailableReason> {
 #[serde(deny_unknown_fields)]
 struct PrepareImageInput {
     adapter: String,
+    version: Option<String>,
 }
 
 /// `prepare-image`。今の材料の image が無ければ作る。
 pub fn run_prepare_image(input: Value) -> Result<Value, InputError> {
-    let PrepareImageInput { adapter } = types::parse(input)?;
-    schema::check_enum("AdapterId", &adapter)?;
-    let fingerprint = fingerprint(&adapter)
-        .ok_or_else(|| InputError::new(format!("{adapter} はコンテナで動かさない")))?;
+    let PrepareImageInput { adapter, version } = types::parse(input)?;
+    if schema::check_enum("AdapterId", &adapter).is_ok() && !is_containerized(&adapter) {
+        return Err(InputError::new(format!("{adapter} はコンテナで動かさない")));
+    }
+    schema::check_enum("ImageTool", &adapter)?;
+    let version = match version {
+        Some(_) if adapter != ADAPTER_LEAN => {
+            return Err(InputError::new(format!("{adapter} の版は選べない")));
+        }
+        Some(v) => v,
+        None => own_lean_version().to_string(),
+    };
+    let made_of = Materials::of(&adapter, Some(&version))
+        .ok_or_else(|| InputError::new(unsupported_lean(&version)))?;
+    let fingerprint = made_of.fingerprint();
     let runtime = Runtime::find().map_err(InputError::new)?;
     let image = image_name(&adapter, &fingerprint);
     let present = |r| matches!(r, Inspected::Found { .. });
@@ -414,15 +535,15 @@ pub fn run_prepare_image(input: Value) -> Result<Value, InputError> {
             .map_err(InputError::new)?,
     );
     if built {
-        if let Some(free) = free_bytes(runtime.kind).filter(|f| *f < BUILD_FREE_BYTES) {
-            let gib = |b: u64| b as f64 / f64::from(1 << 30);
+        if let Some(free) = free_bytes(runtime.kind).filter(|f| *f < made_of.build_free_bytes) {
+            let gib = |b: u64| b as f64 / GIB as f64;
             return Err(InputError::new(format!(
                 "空き容量が足りないので {image} を作らない（空き {:.1} GiB、要るのは約 {:.0} GiB）",
                 gib(free),
-                gib(BUILD_FREE_BYTES)
+                gib(made_of.build_free_bytes)
             )));
         }
-        let made = runtime.build(&adapter, &image, &fingerprint);
+        let made = runtime.build(&made_of, &image, &fingerprint);
         made.map_err(InputError::new)?;
         if let Inspected::Absent(why) = runtime
             .inspect(&image, QUERY_LIMIT)
@@ -884,12 +1005,20 @@ mod tests {
 
     #[test]
     fn every_supported_arch_has_an_archive_with_a_digest() {
-        let tool: ToolSource = serde_json::from_value(source(ADAPTER_ISABELLE)).unwrap();
-        for arch in ["arm64", "amd64"] {
-            let archive = &tool.archives[arch];
-            assert!(archive.url.starts_with("https://"), "{arch}");
-            assert!(archive.url.contains(&tool.version), "{arch}");
-            assert_eq!(archive.sha256.len(), 64, "{arch}");
+        let own = [ADAPTER_ISABELLE, CHECK_EVIDENCE].map(|tool| Materials::of(tool, None));
+        let leans = lean_versions();
+        let leans = leans
+            .iter()
+            .map(|v| Materials::of(ADAPTER_LEAN, Some(v.as_str())));
+        for made_of in own.into_iter().chain(leans).map(Option::unwrap) {
+            for arch in ["arm64", "amd64"] {
+                let label = format!("{} {} {arch}", made_of.tool, made_of.version);
+                let archive = made_of.source["archives"][arch].clone();
+                let archive: Archive = serde_json::from_value(archive).expect(&label);
+                assert!(archive.url.starts_with("https://"), "{label}");
+                assert!(archive.url.contains(&made_of.version), "{label}");
+                assert_eq!(archive.sha256.len(), 64, "{label}");
+            }
         }
     }
 

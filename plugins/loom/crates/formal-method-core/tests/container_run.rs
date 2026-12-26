@@ -4,7 +4,9 @@
 #![cfg(unix)]
 mod common;
 
-use common::container::{Envs, Runtime, absent, fingerprint, prepare_image, run_with};
+use common::container::{
+    Envs, Runtime, absent, fingerprint, fingerprint_of, prepare, prepare_image, run_with,
+};
 use common::isabelle::{Case, DIR, builds, fake, fake_tool, script};
 use common::{assert_conforms, assert_input_error, temp_path, write_inventory};
 use serde_json::{Value, json};
@@ -687,6 +689,71 @@ fn an_image_is_built_only_when_it_is_absent() {
     assert_input_error("prepare-image", r#"{"adapter":"coq"}"#);
 }
 
+/// 道具ごとに別の image を作る。Lean の版は、省けば対応する版になる。
+#[test]
+fn lean_and_check_evidence_have_their_own_images() {
+    let lean = json!({ "adapter": "lean" });
+    let pinned = json!({ "adapter": "lean", "version": "4.36.0" });
+    let evidence = json!({ "adapter": "check-evidence" });
+    assert_eq!(fingerprint_of(&lean), fingerprint_of(&pinned));
+    assert_ne!(fingerprint_of(&lean), fingerprint_of(&evidence));
+    assert_ne!(fingerprint_of(&lean), fingerprint());
+
+    let dir = temp_path("prepare-lean");
+    let rt = Runtime::with_images(&dir, "docker", "exit 1", "")
+        .unset("images")
+        .set("image", "missing");
+    let mut made = Vec::new();
+    for (input, first) in [(&lean, true), (&pinned, false), (&evidence, true)] {
+        for built in [first, false] {
+            let out = prepare(input, &rt.envs());
+            let (adapter, print) = (input["adapter"].as_str().unwrap(), fingerprint_of(input));
+            assert_eq!(out["adapter"], json!(adapter));
+            assert_eq!(out["fingerprint"], json!(print));
+            assert_eq!(
+                out["image"],
+                json!(format!("loom-{adapter}:{}", &print[..16]))
+            );
+            assert_eq!(out["built"], json!(built), "{out}");
+            if built {
+                made.push(out["image"].as_str().unwrap().to_string());
+            }
+        }
+    }
+    let builds: Vec<String> = rt.calls();
+    let builds: Vec<&String> = builds.iter().filter(|c| c.starts_with("build ")).collect();
+    assert_eq!(builds.len(), made.len(), "{builds:?}");
+    for (call, image) in builds.iter().zip(&made) {
+        assert!(call.contains(image.as_str()), "{image}: {call}");
+    }
+    assert_eq!(rt.violations(), "");
+}
+
+/// 作れない組は、実行環境に触る前に入力の誤りにする。
+#[test]
+fn prepare_image_refuses_a_version_or_a_tool_it_has_no_image_for() {
+    let dir = temp_path("prepare-refused");
+    let rt = Runtime::with_images(&dir, "docker", "exit 1", "");
+    for (input, says) in [
+        (
+            r#"{"adapter":"lean","version":"4.35.0"}"#,
+            &["4.35.0", "4.36.0"][..],
+        ),
+        (r#"{"adapter":"lean","version":"v4.36.0"}"#, &[]),
+        (r#"{"adapter":"isabelle","version":"Isabelle2026"}"#, &[]),
+        (r#"{"adapter":"check-evidence","version":"4.36.0"}"#, &[]),
+        (r#"{"adapter":"z3"}"#, &["コンテナで動かさない"]),
+        (r#"{"adapter":"tlc"}"#, &["コンテナで動かさない"]),
+    ] {
+        let o = run_with(&["prepare-image"], input, &rt.envs());
+        assert_eq!(o.code, Some(2), "{input}: {}{}", o.stdout, o.stderr);
+        for word in says {
+            assert!(o.stderr.contains(word), "{input}: {}", o.stderr);
+        }
+        assert_eq!(rt.calls(), [""; 0], "{input}");
+    }
+}
+
 // ---- 流し直しと、記録の有効性 ----
 
 /// 印の付いた記録（理由、道具、挙動）。
@@ -988,15 +1055,16 @@ const FAKE_PRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef012345
 struct Direct {
     dir: PathBuf,
     rt: Runtime,
+    image: &'static str,
 }
 
 impl Direct {
-    fn new(kind: &str, tool: &str) -> Self {
+    fn new(kind: &str, image: &'static str, tool: &str) -> Self {
         let dir = temp_path("direct");
         fs::create_dir_all(dir.join("work")).unwrap();
         let dir = dir.canonicalize().unwrap();
-        let rt = Runtime::with_fingerprint(&dir, kind, tool, FAKE_PRINT);
-        Self { dir, rt }
+        let rt = Runtime::with_images(&dir, kind, tool, &format!("{image} {FAKE_PRINT} 1.2.3"));
+        Self { dir, rt, image }
     }
 
     /// 取り決めの `run` の引数。
@@ -1014,12 +1082,19 @@ impl Direct {
             "--memory-swap 4831838208b --pull never"
         };
         let (w, r) = (work.display(), result.display());
+        let own_mounts = match self.image {
+            "isabelle" => {
+                format!("--volume {w}:{w} --env HOME={w}/home --env USER_HOME={w}/home")
+            }
+            "lean" => format!("--volume {w}:{w}"),
+            _ => String::new(),
+        };
         format!(
             "run --rm -i --name {name} --network none --memory 4831838208b {own} \
-             --volume {r}:{r} --volume {w}:{w} --env HOME={w}/home --env USER_HOME={w}/home \
-             --user {}:{} loom-isabelle:{} 30 {r} build x",
+             --volume {r}:{r} {own_mounts} --user {}:{} loom-{}:{} 30 {r} build x",
             id("-u"),
             id("-g"),
+            self.image,
             &FAKE_PRINT[..16],
         )
         .split_whitespace()
@@ -1040,7 +1115,11 @@ impl Direct {
 #[test]
 fn the_fake_runtime_follows_the_agreed_launch() {
     for kind in ["docker", "container"] {
-        let d = Direct::new(kind, "echo \"$@\"; echo err >&2; env >&2; exit 7");
+        let d = Direct::new(
+            kind,
+            "isabelle",
+            "echo \"$@\"; echo err >&2; env >&2; exit 7",
+        );
         let out = d.call(&d.args("n1"));
         assert_eq!(d.rt.violations(), "", "{kind}");
         assert_eq!(out.status.code(), Some(7), "{kind}: {out:?}");
@@ -1060,8 +1139,27 @@ fn the_fake_runtime_follows_the_agreed_launch() {
             v[0]["variants"][2]["config"]["config"]["Labels"].clone()
         };
         assert_eq!(labels["loom.image.fingerprint"], json!(FAKE_PRINT), "{v}");
+        assert_eq!(labels["loom.tool.version"], json!("1.2.3"), "{v}");
         let other = ["image", "inspect", "loom-isabelle:ffffffffffffffff"].map(String::from);
         assert_eq!(d.call(&other).status.code(), Some(1));
+    }
+}
+
+/// client の標準入力がそのまま道具に届き、道具ごとの mount と環境変数で動く。
+#[test]
+fn the_fake_runtime_gives_the_input_to_the_tool() {
+    for image in ["lean", "check-evidence"] {
+        let d = Direct::new("docker", image, "cat; env >&2");
+        let args = d.args("n1");
+        let input = "{\"text\":\"引用\\r\\n\"}\n\n末尾";
+        fs::write(d.dir.join("input"), input).unwrap();
+        let stdin = fs::File::open(d.dir.join("input")).unwrap();
+        let out = Command::new(&d.rt.exe).args(&args).stdin(stdin).output();
+        assert_eq!(d.rt.violations(), "", "{image}");
+        assert_eq!(String::from_utf8(out.unwrap().stdout).unwrap(), input);
+        assert!(!d.result("stderr").contains("HOME="), "{image}");
+        let started = &d.rt.starts()[0];
+        assert_eq!(started.image, format!("loom-{image}:{}", &FAKE_PRINT[..16]));
     }
 }
 
@@ -1079,7 +1177,7 @@ fn the_fake_runtime_refuses_a_launch_that_breaks_the_agreement() {
         ("unknown", "--rm ", "--rm --privileged "),
     ];
     for (label, from, to) in changes {
-        let d = Direct::new("docker", "exit 0");
+        let d = Direct::new("docker", "isabelle", "exit 0");
         let line = d.args("n1").join(" ");
         assert!(line.contains(from), "{label}");
         let args: Vec<String> = line
@@ -1097,7 +1195,7 @@ fn the_fake_runtime_refuses_a_launch_that_breaks_the_agreement() {
 #[test]
 fn only_the_kill_command_stops_a_fake_container() {
     let tool = "perl -MPOSIX -e 'POSIX::setsid(); sleep 60' &\necho $! > \"$HOME/../child\"\nwait";
-    let d = Direct::new("docker", tool);
+    let d = Direct::new("docker", "isabelle", tool);
     let rt = &d.rt;
     fs::write(d.dir.join("runtime/conf/start_delay_ms"), "700").unwrap();
     fs::create_dir_all(d.dir.join("work/home")).unwrap();
