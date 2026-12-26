@@ -8,10 +8,10 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KIND, LedgerError, NO_FLOW, decisionsDigest, isPrdPlan, listContracts, openLedger, readContract } from '../../ledger/scripts/api.mjs'
+import { KIND, LedgerError, NO_FLOW, decisionsDigest, goalQuotes, inputTexts, isPrdPlan, listContracts, openLedger, quoteFound, readContract } from '../../ledger/scripts/api.mjs'
 import {
-  ANSWER_BY, CAUSES, DEFAULT_LIMIT, answerProblems, applyAnswer, applyRulings, afterRound, canResume, resolutionAdvice, buildQuery, canonicalJson, coverKeys, digestOf, evidenceProblem, formOf, holdAllowed, itemBody, itemKey, listProblems,
-  newItem, openTopics, ordersOf, renderSnapshot, sha256, supersededIds, syncItems, fail as failItem,
+  ANSWER_BY, CAUSES, DEFAULT_LIMIT, answerProblems, applyAnswer, applyReplies, applyRulings, afterRound, canResume, resolutionAdvice, buildQuery, canonicalJson, coverKeys, digestOf, evidenceProblem, formOf, holdAllowed, itemBody, itemKey, listProblems,
+  newItem, openTopics, ordersOf, relatedOf, renderSnapshot, sha256, supersededIds, syncItems, targetsOf, verifiedOf, fail as failItem,
 } from './settle-core.mjs'
 
 const CLI_PATH = fileURLToPath(import.meta.url)
@@ -86,8 +86,9 @@ const adviceOf = (H) => {
   const rec = readOwnJson(H, ADVICE, {})
   return (r) => (rec[r.id] && rec[r.id].digest === digestOf(r) ? rec[r.id].advice : null)
 }
-// answer で受けた裁定の文（id → text）。次の周の orders の answer に載せる。
-const answerTexts = (H) => Object.fromEntries(readOwnJson(H, ANSWERS, []).filter((a) => a.kind === 'ruling').map((a) => [a.id, a.text]))
+// answer で受けた、裁定に写していない回答（id → 回答の文と、問いへの自由記述なら元の問い・候補。同じ ID は最後の行）。次の周の orders と、書き直した裁定・その写しに載せる。
+const repliesOf = (H) => Object.fromEntries(readOwnJson(H, ANSWERS, []).filter((a) => a.kind === 'ruling')
+  .map((a) => [a.id, { answer: a.text, ...(a.question ? { question: a.question, options: a.options } : {}) }]))
 
 function cmdInit(o) {
   const H = ledgerOf(o)
@@ -107,7 +108,8 @@ function cmdInit(o) {
     for (const f of [RESULT, ADVICE, ANSWERS]) if (H.ownExists(f)) H.removeOwn(f)
     const items = syncItems([], { decisions: up.decisions, flow: up.flow })
     H.writeContract(FILES.status, { ...statusBase(limit), run: randomBytes(4).toString('hex'), items, decisions_digest: decisionsDigest(up.decisions) })
-    return { ok: true, items: items.length, limit }
+    // targets の無い決定は組を作れない。矛盾を見ていないことを返す。
+    return { ok: true, items: items.length, limit, untargeted: up.decisions.filter((d) => targetsOf(d).length === 0).map((d) => d.id) }
   })
 }
 
@@ -116,8 +118,9 @@ function workOf(o, st, H) {
   const up = upstream(o)
   const resolutions = resolutionsOf(o)
   const topics = openTopics({ triageOpen: up.tri.open, flowOpen: up.flow.open, resolutions })
-  const orders = ordersOf(st.items, resolutions, H ? answerTexts(H) : {})
-  return { up, resolutions, topics, orders }
+  const replies = repliesOf(H)
+  const orders = ordersOf(st.items, resolutions, replies)
+  return { up, resolutions, topics, orders, replies }
 }
 
 function cmdBegin(o) {
@@ -131,10 +134,23 @@ function cmdBegin(o) {
     // 裁定する物が無い周は、resolver を起こさず検証に進める。
     return H.withLock(() => ingestList(o, H, statusOf(o), []))
   }
+  const goal = readContract(o.state, KIND.GOAL)
   return {
     step: 'resolver', result: H.ownPath(RESULT), round: st.rounds, limit: st.limit,
     topics: w.topics, orders: w.orders, resolutions: w.resolutions, decisions: w.up.decisions, plan: w.up.tri.plan, flow: w.up.flow,
+    sources: w.up.tri.sources, goal_quotes: goalQuotes(goal), goal_file: goal ? path.resolve(o.state, 'out', 'goal', 'goal.json') : null, answers_file: H.ownPath(ANSWERS),
   }
+}
+
+// answered_by の裁定が、照合元（渡された入力・goal の引用・これまでの回答の文）に逐語で在る引用を 1 件も持たない誤り。
+// 検証の不合格に数えないのは、写し間違い 1 つで周を使わせないため。
+function quoteProblems(o, H, list) {
+  const claims = list.filter((r) => r && r.ruling === 'answered_by')
+  if (!claims.length) return []
+  const texts = [...inputTexts(o.state), ...readOwnJson(H, ANSWERS, []).map((a) => a.text)]
+  const quotes = (r) => (Array.isArray(r.evidence) ? r.evidence : []).map((e) => e && e.quote)
+  return claims.filter((r) => !quotes(r).some((q) => quoteFound(q, texts)))
+    .map((r) => `裁定 ${r.id}: answered_by の evidence の引用が、依頼文にも渡した文書にも回答にも逐語で無い（${quotes(r).map((q) => `「${q ?? ''}」`).join('') || '引用が無い'}）`)
 }
 
 // ingest: resolver の結果（resolutions の配列）を検査し、台帳と問いの束を書く。形の誤りは何も書かずに拒む（検証落ちに数えない）。
@@ -168,20 +184,31 @@ function ingestList(o, H, st, submitted) {
     if (got.advice) advised[body.id] = got.advice
     return body
   })
-  const problems = [...adviceProblems, ...listProblems(written, { known, orderedIds, topics: [], existing: w.resolutions })]
+  const problems = [...adviceProblems, ...listProblems(written, { known, orderedIds, topics: [], existing: w.resolutions }), ...quoteProblems(o, H, written)]
+  // 候補が覆せるのは今ある決定だけ（裁定を覆すと、その裁定が閉じていた未決が誰にも閉じられずに残る）。
+  const decisionIds = new Set(w.up.decisions.map((d) => d.id))
+  for (const r of written) for (const opt of Array.isArray(r && r.options) ? r.options : []) {
+    const bad = [].concat((opt && opt.supersedes) ?? []).filter((id) => !decisionIds.has(id))
+    if (bad.length) problems.push(`裁定 ${r.id}: 候補「${opt.label}」の supersedes が今ある決定の ID でない: ${bad.join(', ')}`)
+  }
+  for (const x of w.orders) if (x.answer !== undefined && written.some((r) => r && r.id === x.id && r.ruling === 'question')) problems.push(`裁定 ${x.id}: 回答を受けた問いを、もう一度問いにしている（回答の文どおりの値か保持規則にする）`)
   // 指された論点の裁定が揃っているかは、既存の裁定と合わせて見る（直しだけの周は topics が空）。
   for (const t of w.topics) if (!written.some((x) => x.about && x.about.open === t.id)) problems.push(`裁定が無い open: ${t.id}`)
   for (const id of orderedIds) if (!written.some((x) => x.id === id)) problems.push(`直しの指定された裁定 ${id} が結果に無い`)
-  // 落ちた決定・要素の出典は、書き直さず裁定で覆す（supersedes か about）。覆う裁定が無ければ、同じ項目が検証に出ないまま残る。
-  const covered = coverKeys(written)
+  // 落ちた決定・要素の出典・組は、書き直さず裁定で覆す（supersedes か about）。覆う裁定が無ければ、同じ項目が検証に出ないまま残る。
+  // 組は、前の周に合格した裁定と今回の裁定を合わせて覆うことがある。
+  const rewritten = new Set(written.map((x) => x && x.id))
+  const covered = coverKeys([...verifiedOf(st.items, w.resolutions).filter((x) => !rewritten.has(x.id)), ...written.filter(Boolean)], st.items)
   for (const o of w.orders) if (o.kind !== 'resolution' && !covered.has(`${o.kind}:${o.id}`)) problems.push(`落ちた ${o.kind} ${o.id} を覆す裁定が無い（supersedes か about.${o.kind} で指す）`)
   if (problems.length) throw failErr(`resolver の結果の形が違う（何も書いていない）: ${problems.join(' / ')}`, { problems })
   const readLines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n') : null)
   const orderOf = (id) => w.orders.find((x) => x.kind === 'resolution' && x.id === id)
   let items = st.items.map((x) => ({ ...x }))
   const failedNow = []
-  const merged = [...w.resolutions.filter((x) => !written.some((y) => y.id === x.id)), ...written.map((x) => ({ ...x, cycle: st.rounds }))]
-  for (const res of written) {
+  // 回答を当てはめた裁定に、回答の文を残す（flow はこの answer を回答として組み直しに使う）。値を決めない保持規則には載せない。
+  const stamped = written.map((x) => (w.replies[x.id] && x.ruling !== 'hold' ? { ...x, answer: w.replies[x.id].answer } : x))
+  const merged = [...w.resolutions.filter((x) => !written.some((y) => y.id === x.id)), ...stamped.map((x) => ({ ...x, cycle: st.rounds }))]
+  for (const res of stamped) {
     const k = `resolution:${res.id}`
     const prior = items.find((x) => itemKey(x) === k)
     const ord = orderOf(res.id)
@@ -215,7 +242,13 @@ function ingestList(o, H, st, submitted) {
     // 検証に出す物が無い（静的な落ちだけ、または全て検証済み）: 取り込みの終わりと同じ遷移に進める。
     return settle(H, base, items, merged, failedNow, null)
   }
-  const bodies = Object.fromEntries(bundleItems.map((x) => [itemKey(x), itemBody(x, { resolutions: merged, decisions: w.up.decisions, flow: w.up.flow })]))
+  const inputs = { resolutions: merged, decisions: w.up.decisions, flow: w.up.flow, open: [...w.up.tri.open, ...w.up.flow.open] }
+  const bodies = Object.fromEntries(bundleItems.map((x) => {
+    const body = itemBody(x, inputs)
+    const reply = (x.kind === 'resolution' && w.replies[x.id]) || null
+    const related = relatedOf(x, body, { ...inputs, reply })
+    return [itemKey(x), { ...body, ...(reply ? { reply } : {}), ...(related ? { related } : {}) }]
+  }))
   const snap = renderSnapshot(bundleItems, bodies)
   const bundleId = `${st.run}r${st.rounds}b${st.bundles + 1}`
   const snapName = `snapshot-${bundleId}.md`
@@ -290,18 +323,21 @@ function cmdAnswer(o) {
     const source = by === 'judgment' ? { by, ref: o.ref } : { by }
     let resolutions = resolutionsOf(o)
     let items = st.items
+    let freed = new Map()
     if (cause === 'question') {
-      // Resume: 問いの裁定に回答を写す（flow は SETTLE_RESOLUTIONS の question の answer を読む）。
-      const text = Object.fromEntries(rows.map((r) => [r.id, r.text]))
-      resolutions = resolutions.map((r) => (Object.hasOwn(text, r.id) ? { ...r, answer: text[r.id] } : r))
+      ({ items, resolutions, freed } = applyReplies(items, resolutions, rows))
       H.writeContract(FILES.resolutions, { schema: 1, resolutions, resolutions_digest: sha256(canonicalJson(resolutions)) })
     } else {
       // RulingAnswer: 落ちていた項目の連続失敗を 0 に戻し、裁定を受けた項目を次の周の answer の指定にする。
       items = applyRulings(st.items, want)
     }
-    const kind = cause === 'question' ? 'question' : 'ruling'
+    // 自由記述は元の問いと候補も控える（書き直すと裁定からは消える）。
+    const record = (r) => {
+      const asked = freed.get(r.id)
+      return { id: r.id, text: r.text, kind: cause === 'question' && !asked ? 'question' : 'ruling', cause, round: st.rounds, ...source, ...(asked ? { question: asked.question, options: asked.options } : {}) }
+    }
     const prev = readOwnJson(H, ANSWERS, [])
-    H.writeOwn(ANSWERS, JSON.stringify([...prev, ...rows.map((r) => ({ id: r.id, text: r.text, kind, cause, round: st.rounds, ...source }))]))
+    H.writeOwn(ANSWERS, JSON.stringify([...prev, ...rows.map(record)]))
     H.writeContract(FILES.status, {
       ...st, items, rounds: st.rounds + 1, phase: 'rule', stopped: null, questions: [], bundle: null,
       resolutions_digest: sha256(canonicalJson(resolutions)),

@@ -2,13 +2,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { KIND, readContract } from '../.agents/skills/ledger/scripts/api.mjs'
 import { CAUSES, MAX_CHECK_REWORK, elementDigests, routeOf, stopOf } from '../.agents/skills/flow/scripts/flow-core.mjs'
 import { baseFlow } from '../.agents/skills/flow/scripts/flow-fixture.mjs'
-import { internalRs, questionRs, seedSettleContracts } from './helpers/settle-seed.mjs'
+import { answeredByRs, internalRs, questionRs, seedSettleContracts } from './helpers/settle-seed.mjs'
 import { seedTriageContracts } from './helpers/flow-triage-seed.mjs'
 
 const CLI = path.resolve(import.meta.dirname, '../.agents/skills/flow/scripts/flow-cli.mjs')
@@ -421,4 +422,78 @@ test('CLI: init の前から残る SETTLE_* は読まない。init の後に始�
   S.writeContract('status.json', { ...readContract(s2, KIND.SETTLE_STATUS), run: 'fresh' })
   const fresh = run('begin', '--state', s2)
   assert.equal(fresh.json.purpose, 'reflect', JSON.stringify(fresh.json))
+})
+
+// ---------------- 引用の照合（loom-p10-366 の設計 §1） ----------------
+
+test('CLI check: 依頼文に無い { input } は FLOW_INPUT_QUOTE（framer_only）で差し戻し、直せば complete', async (t) => {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  await seedTriage(state)
+  run('init', '--state', state)
+  const bad = clone(baseFlow())
+  el(bad, 'S1').source = [{ input: '依頼に無い文' }]
+  const c = run('check', '--state', state, '--result', put(d, 'r.json', resultOf(bad)))
+  assert.equal(c.code, 0, c.err)
+  assert.deepEqual(c.json.routes, [{ code: 'FLOW_INPUT_QUOTE', route: 'framer_only', ids: ['S1'] }])
+  assert.equal(readContract(state, KIND.FLOW), null)
+  assert.match(JSON.stringify(run('begin', '--state', state).json.findings), /依頼に無い文/)
+  assert.equal(run('check', '--state', state, '--result', put(d, 'r2.json', resultOf(baseFlow()))).json.stop, 'complete')
+})
+
+test('CLI begin: flowFramer に、照合元の一覧（依頼文の path を含む）と、goal から引ける文を渡す', async (t) => {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  await seedTriage(state)
+  mkdirSync(path.join(state, 'out', 'goal'), { recursive: true })
+  writeFileSync(path.join(state, 'out', 'goal', 'goal.json'), JSON.stringify({
+    schema: 1, text: '目標', version: 'gv1', criteria: [], constraints: [], unmet: [], sources: { request: '/r.md', decisions: null, spec: null },
+    goal: [{ id: 'G1', text: '成果の言い換え', cites: [{ source: 'request', quote: '引用した文' }] }], decisions: [{ id: 'D1', text: '会話で決めた文', cites: [] }],
+  }))
+  run('init', '--state', state)
+  const b = run('begin', '--state', state).json
+  assert.ok(b.sources?.some((x) => x.kind === 'request' && x.path === `${state}.request.md`), JSON.stringify(b.sources))
+  assert.deepEqual([...b.goal_quotes].sort(), ['会話で決めた文', '引用した文'].sort())
+})
+
+test('CLI check: triage の後に固定の文書が変わっていれば拒み（2）、直しの回数に数えない。元に戻せば閉じる', async (t) => {
+  const d = tmp(t)
+  const state = path.join(d, 'state')
+  const base = path.join(d, 'base.md')
+  writeFileSync(base, '固定の文書')
+  await seedTriage(state, { sources: [{ kind: 'fixed', key: 'requirements/base', path: base, sha256: createHash('sha256').update('固定の文書').digest('hex') }] })
+  run('init', '--state', state)
+  writeFileSync(base, '書き換えた文書')
+  const f = put(d, 'r.json', resultOf(baseFlow()))
+  const c = run('check', '--state', state, '--result', f)
+  assert.equal(c.code, 2, '固定の文書の変化を拒まない')
+  assert.ok(c.err.includes(base), c.err)
+  assert.equal(readContract(state, KIND.FLOW_STATUS).check_rework, 0)
+  assert.equal(readContract(state, KIND.FLOW), null)
+  writeFileSync(base, '固定の文書')
+  assert.equal(run('check', '--state', state, '--result', f).json.stop, 'complete')
+})
+
+// 正しい引用の flow の再計数が今と同じことは、上の「CLI 再計数」が照らす。ここは、再計数も照合元を読むことを見る。
+test('CLI 再計数: settle の後に入力の文書が変わっていれば、begin は拒む（2）', async (t) => {
+  const { state } = await completeRun(t, baseFlow())
+  seedSettleContracts(state, { resolutions: [rs('RS-1', { open: 'O-T9' })], items: [rsItem('RS-1')], digest: 'rd-1' })
+  writeFileSync(`${state}.request.md`, '書き換えた依頼文')
+  assert.equal(run('begin', '--state', state).code, 2)
+})
+
+// ---------------- 回答を持つ裁定の反映（loom-p10-366 の設計 §3 の条件 5） ----------------
+
+test('CLI reframe: 自由記述の回答を当てはめた裁定も、その未決を引く要素が無くても 1 度だけ組み直しの波になる', async (t) => {
+  const { d, state } = await completeRun(t, baseFlow())
+  const answered = { ...answeredByRs('RS-1', { open: 'O-T1' }, '30 日'), answer: '30 日。ただし管理職は 60 日' }
+  seedSettleContracts(state, { resolutions: [answered], items: [rsItem('RS-1')], digest: 'rd-1' })
+  const b = run('begin', '--state', state).json
+  assert.equal(b.purpose, 'reframe', JSON.stringify(b))
+  assert.deepEqual(b.reflect.answers.map((x) => [x.id, x.value, x.answer]), [['RS-1', '30 日', '30 日。ただし管理職は 60 日']])
+  const after = clone(baseFlow())
+  el(after, 'S1').source = [{ decision: 'RS-1' }]
+  assert.equal(run('check', '--state', state, '--result', put(d, 'r.json', resultOf(after))).json.stop, 'complete')
+  assert.deepEqual(readContract(state, KIND.FLOW_STATUS).reflected, ['RS-1'])
+  assert.equal(run('begin', '--state', state).json.step, null)
 })

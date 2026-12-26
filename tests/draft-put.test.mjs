@@ -249,6 +249,18 @@ test('report は裁定の台帳から事後報告を導出し、自分の台帳�
   assert.match(md, /### RS-2/)
 })
 
+test('report の出典は、行のある引用にだけ行番号を付ける（依頼文と回答の引用は行を持たないことがある）', (t) => {
+  const answered = (n, evidence) => ({ id: `RS-${n}`, about: { open: `O-${n}` }, cycle: 0, ruling: 'answered_by', value: `値${n}`, why: '理由', evidence })
+  const resolutions = [answered(1, [{ file: 'request.md', quote: '行なし' }]), answered(2, [{ file: 'request.md', line: 3, quote: '行あり' }])]
+  const ctx = drafted(t, { seed: { resolutions, digest: 'd1' } })
+  const r = run('report', '--state', ctx.state)
+  assert.equal(r.code, 0, r.err)
+  const line = (id) => readFileSync(r.json.path, 'utf8').split('\n').find((l) => l.includes(`${id}:`))
+  assert.ok(line('RS-2').includes('request.md#L3') && line('RS-2').includes('行あり'), line('RS-2'))
+  assert.ok(line('RS-1').includes('request.md') && line('RS-1').includes('行なし'), line('RS-1'))
+  assert.ok(!line('RS-1').includes('#L'), line('RS-1'))
+})
+
 test('put は meta だけが監査の後に変わっても拒む（meta も監査した版の digest に入る）', (t) => {
   const ctx = drafted(t)
   assert.equal(run('mark-audited', '--state', ctx.state).code, 0)

@@ -17,7 +17,10 @@ test('基準の flow は指摘 0 件', () => {
   assert.equal(r.findings.length, 0)
 })
 
-// 符号 → [壊し方, 期待する行き先]。指摘が連鎖するものは、狙った符号が含まれることだけを見る。
+// 引用の照合元（loom-p10-366 の設計 §1）。渡したときだけ checkFlow が { input } を照らす。
+const INPUTS = ['依頼の第 1 文。']
+
+// 符号 → [壊し方, 期待する行き先, 検査に足す引数]。指摘が連鎖するものは、狙った符号が含まれることだけを見る。
 const MUTATIONS = {
   FLOW_SHAPE: [(f) => { f.closure = '' }, 'either'],
   FLOW_BRANCH_OPEN: [(f) => { delete el(f, 'D1').branches[1].next }, 'either'],
@@ -55,13 +58,14 @@ const MUTATIONS = {
     d.cases = [{ when: [], else: true, branch: 'a', source: src }, { when: [], else: true, branch: 'b', source: src }]
   }, 'either'],
   FLOW_SAME_NEXT: [(f) => { el(f, 'D1').branches[1].next = 'S1' }, 'either'],
+  FLOW_INPUT_QUOTE: [(f) => { el(f, 'S1').source = [{ input: '無い文' }] }, 'framer_only', { inputs: INPUTS }],
 }
 
-for (const [code, [mutate, route]] of Object.entries(MUTATIONS)) {
+for (const [code, [mutate, route, over]] of Object.entries(MUTATIONS)) {
   test(`変異 ${code}: 1 か所壊すと出て、行き先は ${route}`, () => {
     const f = baseFlow()
     mutate(f)
-    const r = checkFlow(ctx(f))
+    const r = checkFlow(ctx(f, over))
     assert.ok(code in r.codes, `${code} が出ない: ${JSON.stringify(r.codes)}`)
     assert.equal(routeOf(code), route)
   })
@@ -76,7 +80,7 @@ test('行き先の表と文面の表は互いに閉じている（どの符号�
   assert.deepEqual([...text].filter((c) => !fix.has(c)), [])
   assert.deepEqual(Object.keys(MUTATIONS).filter((c) => !fix.has(c)), [])
   assert.deepEqual([...fix].filter((c) => !(c in MUTATIONS) && c !== REFLECT_CODE), [], 'checkFlow の変異で出す符号は MUTATIONS に、reflectFindings の符号は別に固定する')
-  assert.deepEqual(Object.keys(FIXERS).filter((c) => FIXERS[c] === 'framer_only').sort(), ['FLOW_CASE_NOSOURCE', 'FLOW_DESTRUCTIVE_UNCONSTRAINED', 'FLOW_NOSOURCE', 'FLOW_REFLECT_LEFT'])
+  assert.deepEqual(Object.keys(FIXERS).filter((c) => FIXERS[c] === 'framer_only').sort(), ['FLOW_CASE_NOSOURCE', 'FLOW_DESTRUCTIVE_UNCONSTRAINED', 'FLOW_INPUT_QUOTE', 'FLOW_NOSOURCE', 'FLOW_REFLECT_LEFT'])
   for (const c of Object.keys(FLOW_TEXT)) {
     const t = FLOW_TEXT[c]('x', 'y', 'z', 'w')
     assert.ok(t.id && t.issue && t.fix, c)
@@ -356,3 +360,53 @@ test('usableOf: 回答待ちの問い・保持規則は検証に通っても使�
   const answered = usableOf({ resolutions: [{ ...waiting, answer: 'c' }], items })
   assert.deepEqual(answered.usable.map((x) => x.id), ['RS-2'])
 })
+
+// ---------------- 引用の照合（loom-p10-366 の設計 §1） ----------------
+
+const WRONG = [{ input: '無い文' }]
+const mayFail = (f, onFail) => { el(f, 'I1').obtain = 'may_fail'; if (onFail) el(f, 'I1').on_fail = onFail }
+for (const [what, edit, want] of [
+  ['source', (f) => { el(f, 'S1').source = WRONG }, ['S1']],
+  ['obtain_source', (f) => { el(f, 'S1').obtain_source = WRONG }, ['S1']],
+  ['on_fail.source', (f) => mayFail(f, { as: 'a', source: WRONG }), ['I1']],
+  ['cases の source', (f) => { el(f, 'D1').cases[0].source = WRONG }, ['D1']],
+  ['正しい引用と誤った引用が並ぶ source', (f) => { el(f, 'S1').source = [...src, ...WRONG] }, ['S1']],
+  ['全ての引用が正しい', () => {}, []],
+  ['空白の違う引用', (f) => { el(f, 'S1').source = [{ input: '依頼の　第1文' }] }, []],
+  ['決定だけの出典', (f) => { el(f, 'S1').source = [{ decision: 'D-1' }] }, []],
+  ['未決だけの出典', (f) => { el(f, 'S1').source = [{ open: 'O-T1' }] }, []],
+  // on_fail の引用が見つからないときの直し先: 直後の判断の unknown と、{ open } を出典にした case で失敗を受ける。
+  ['失敗を直後の判断の unknown と { open } の case で受ける', (f) => {
+    mayFail(f)
+    const d = el(f, 'D1')
+    d.inputs[0] = { ...d.inputs[0], values: ['a', 'b', '不明'], unknown: '不明' }
+    d.cases.push({ when: [{ name: 'n', value: '不明' }], branch: 'b', source: [{ open: 'O-T1' }] })
+  }, []],
+]) {
+  test(`引用の照合（${what}）: 指摘 ${want.length} 件`, () => {
+    const f = clone(baseFlow())
+    edit(f)
+    const over = { triageOpen: ['O-T1'] }
+    assert.deepEqual(checkFlow(ctx(f, over)).codes, {}, '照合元を渡さなければ、どれも出ない')
+    const r = checkFlow(ctx(f, { ...over, inputs: INPUTS }))
+    assert.deepEqual(r.codes, want.length ? { FLOW_INPUT_QUOTE: want } : {})
+    assert.equal(r.findings.length, want.length)
+    if (want.length) assert.match(JSON.stringify(r.findings), /無い文/)
+  })
+}
+
+// ---------------- 回答を持つ裁定の反映（loom-p10-366 の設計 §3） ----------------
+
+for (const [what, r, state, want] of [
+  ['answer を持つ合格した answered_by', rs('RS-1', { open: 'O-T1' }, { ruling: 'answered_by', value: '30 日', why: undefined, answer: '30 日。ただし管理職は 60 日' }), 'verified', { value: '30 日', answer: '30 日。ただし管理職は 60 日' }],
+  ['answer を持つ合格した internal', rs('RS-1', { open: 'O-T1' }, { value: '既定', answer: '既定のまま' }), 'verified', { value: '既定', answer: '既定のまま' }],
+  ['answer の無い answered_by', rs('RS-1', { open: 'O-T1' }, { ruling: 'answered_by' }), 'verified', null],
+  ['検証に落ちた裁定', rs('RS-1', { open: 'O-T1' }, { ruling: 'answered_by', answer: 'x' }), 'failed', null],
+  ['保持規則', { id: 'RS-1', about: { open: 'O-T1' }, ruling: 'hold', cycle: 0, hold: { rule: '保留', issue_draft: '', item_ids: ['I1'] } }, 'verified', null],
+]) {
+  test(`reflectionOf の answers（${what}）: ${want ? '1 行（value と answer を持ち、無い問い・候補は欄ごと省く）' : '0 行'}`, () => {
+    const { answers, needed } = reflectionOf({ flow: baseFlow(), resolutions: [r], items: [item('RS-1', state)] })
+    assert.deepEqual(answers, want ? [{ id: 'RS-1', about: { open: 'O-T1' }, ...want }] : [])
+    assert.equal(needed, Boolean(want))
+  })
+}

@@ -447,7 +447,7 @@ description の条件：
 | router を除く 18 のスキル | `agents/openai.yaml` を足す（`policy:` の下に `allow_implicit_invocation: false` だけ） |
 | `plugins/loom/workflows/*.js`（9 本） | `meta.description` を `'<呼ぶスキル> の波を流す'` に、`whenToUse` を `'<呼ぶスキル> から呼ぶ。直接は起動しない'` にする（prd-spec.js は置き換え、ほかの 8 本は足す） |
 | `prd-spec/evals/trigger-evals.json` | router の `evals/trigger-evals.json` に移し、全ての行のラベルを router の立場で判じ直し、索引の 12 と通しの依頼の流れに選ばれるべき依頼を足す |
-| `locate/evals/evals.json`・`fm-run/evals/evals.json`・`prd-spec/evals/evals.json` | 「<スキル> が発動し」の期待を「router が <playbook> に振り分け」に直す。手順と出力の期待は変えない |
+| `locate/evals/evals.json`・`fm-run/evals/evals.json`・`prd-spec/evals/evals.json` | 「<スキル> が発動し」の期待を「router が <playbook> に振り分け」に直す。手順と出力の期待は変えない。`prd-spec` の分は loom の `evals/evals.json` に移し、問いで止まる期待を、settle の問いと自律判断の開示に改めた |
 | `docs/design/verification-split.md:103` | fm-run の `disable-model-invocation` の欄を `true`（`loom:router` の playbook）に |
 | `plugins/loom/README.md` | 収録スキルの表（router だけを通常入口、ほかは playbook として `disable-model-invocation: true` と書く）、使い方を `/loom:router` に。`body` の allow rule（「許可」の「allow rule の形」の 1 つ）を書く |
 | `plugins/loom/.claude-plugin/plugin.json`・`plugins/loom/.codex-plugin/plugin.json`・`README.md`（直下） | 「router loom」を「router（`loom:router`）」に（2 つの plugin.json の共通欄は L2 が一致を照らす） |

@@ -51,6 +51,19 @@ function quoteProblem(q, text) {
 // 生成物の ID の層（references/api.md「段・層・todo・指摘（P1）」）。
 const LAYER_IDS = Object.freeze(['goal', 'analysis', 'prd', 'spec', 'test', 'design', 'impl'])
 // </ledger-checks>
+// 引用が照合元のどれか 1 つに逐語で在るか（triage・flow・settle が共有する）。行番号と全ての空白を外して比べる: 空白を 1 つに畳む norm では、
+// 日本語の文の途中の折り返しで正しい引用を拒む。quoteProblem の字数の下限は掛けない（「社員が予約する」のような短い正しい引用を拒む）。
+const squash = (s) => stripNums(s).replace(/\s+/g, '')
+function quoteFound(quote, texts) {
+  const q = typeof quote === 'string' ? squash(quote) : ''
+  return q !== '' && arr(texts).some((t) => squash(t).includes(q))
+}
+// GOAL のうち照合元に入る文: 会話で決めたこと（decisions の text。cites は空のことがある）と、goal が原文と照らした全ての引用。ほかの text は言い換えを含むので入れない。
+function goalQuotes(goal) {
+  if (!goal) return []
+  const cited = [...goal.goal, ...goal.criteria, ...goal.constraints, ...goal.decisions, ...goal.criteria.flatMap((c) => [c.symptom, c.fail])]
+  return [...goal.decisions.map((d) => d.text), ...cited.flatMap((x) => arr(x && x.cites).map((c) => c.quote))]
+}
 // 再発を止める提案の層の順（上ほど強い）。この配列が正本（retro の references/design.md「再発を止める提案（#332）」はこの定数を指す）。
 const PREVENT_LEVELS = Object.freeze(['structure', 'type', 'lint', 'test', 'doc'])
 // 段・層・指摘の重さ（references/api.md「段・層・todo・指摘（P1）」）。
@@ -65,7 +78,7 @@ const STAGE_RANK = Object.freeze(Object.fromEntries(STAGE_IDS.filter((s) => STAG
 const FINDING_SEVERITIES = Object.freeze(['block', 'high', 'medium', 'low'])
 
 export { STAGE_IDS, STAGE_RANK, LAYER_IDS, LAYER_STAGE, STAGE_LAYERS, FINDING_SEVERITIES }
-export { PREVENT_LEVELS, isStr, arr, isRel, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem }
+export { PREVENT_LEVELS, isStr, arr, isRel, canon, stripNums, norm, wholeLine, fenceMask, QUOTE_MIN, QUOTE_RULE, quoteProblem, quoteFound, goalQuotes }
 
 // 波のループの正本。呼ばない関数の本体に置き、構文だけを import で確かめる（実行しない）。rowsOk は引数で受ける（各 source が自分の段の名前で宣言する）。
 async function waveLoop(A, agent, parallel, phase, log, promptFor, agents, rowsOk) {

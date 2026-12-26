@@ -6,7 +6,7 @@
 
 - `S` は loom の stateDir（絶対 path）、`R` は repo、`Q` は依頼文のファイル（どちらも `S` の外）。triage・flow・settle・draft・probe は全て同じ `S` に書き、互いの契約を ledger の `readContract` で読む。別の stateDir を使うと、loom の照合と draft の `mark-audited` が契約を見つけられない。
 - 内部スキルの CLI は `node [SKILL_DIR]/../<名前>/scripts/<名前>-cli.mjs`（`[SKILL_DIR]` は loom のディレクトリ）。役（intake・flowFramer・resolver・writer）の起動の仕方と結果の形は、各スキルの本文を `node [SKILL_DIR]/../ledger/scripts/ledger-cli.mjs body <名前>` で出して従う。本文の手順を言い換えない。
-- 出力は JSON 1 行、拒否は終了コード 2 と stderr の理由。拒否は数えず、理由を直して同じコマンドを流す。
+- 出力は JSON 1 行、拒否は終了コード 2 と stderr の理由。拒否は数えず、理由を直して同じコマンドを流す（例外は settle の引用の拒否。[手 1](#手-1-文書の設計)）。
 
 ## 通し
 
@@ -52,8 +52,9 @@
 
 settle の `needs_input` は、playbook の run では利用者へ返さない（[loom-playbook.md の「利用者へ返すとき」](../../../../../docs/design/loom-playbook.md#利用者へ返すとき)）。
 
-- `hold_failed`・`converted_failed`・`question` で `SETTLE_STATUS.questions` に問いがある: 問いごとに、既存の決定 → 調査 → 実験 → 自分で選ぶの順に根拠を集め、`CLI record-hand --state S --judgment '<JSON>'` で記録する（欄は design.md の `record-hand --judgment`）。全ての問いの答えを `{ "answers": [{ "id", "text" }] }` で `S` の外に書き、`settle answer --state S --answers <file> --by judgment --ref judgment:<判断の id>` を流して `begin` に戻る。周の数（`rounds`）は持ち越し、答えた項目の連続失敗だけが 0 に戻る。
+- `hold_failed`・`converted_failed`・`question` で `SETTLE_STATUS.questions` に問いがある: 問いごとに、既存の決定 → 調査 → 実験 → 自分で選ぶの順に根拠を集め、`CLI record-hand --state S --judgment '<JSON>'` で記録する（欄は design.md の `record-hand --judgment`）。`question` で候補を選ぶなら、`S/out/settle/resolutions.json` の同じ `id` の `options` の `label` をそのまま `text` に書き、理由は `--judgment` の記録に書く（`label` 以外の文は自由記述になり、書き直しと検証の周が増える）。同時に答える問いは、答えが互いに両立するように選ぶ。全ての問いの答えを `{ "answers": [{ "id", "text" }] }` で `S` の外に書き、`settle answer --state S --answers <file> --by judgment --ref judgment:<判断の id>` を流して `begin` に戻る。周の数（`rounds`）は持ち越し、答えた項目の連続失敗だけが 0 に戻る。
 - `cycle_limit` と、周の余りが無い `hold_failed`・`converted_failed`（`questions` が空）: 答えでは再開できない（`answer` は拒む）。手 1 を確定せずに止まりを報告し、上限を上げた `settle init` からやり直すかを利用者が決める。
+- 同じ裁定が、`answered_by` の引用が照合元に無いことで `settle ingest` に 2 回続けて拒まれた（引用の文が違っても数える）: 3 回目を流さず、手 1 を確定せずに報告する。
 - 利用者が後から直すときは、止まっている間なら `settle answer --by user`（`--ref` は付けない）、判断を記録した後なら `CLI correct --state S --id <判断の id> --text <訂正>` で、その判断に依る事項だけを開き直す。
 
 ## 手 3: 文書の生成
@@ -72,4 +73,9 @@ settle の `needs_input` は、playbook の run では利用者へ返さない�
 - 場合の行に、曖昧語（「など」「等」）・どの文書にも無い項目の形の ID（`PR-…`・`SP-…`）・開いている TBD の ID があると、draft の機械の検査が指摘する。指摘どおりに言い換えると、手 4 の `case_coverage` が欠けとして返す。回り続けはしない。逐語の行に戻せば draft の指摘が残っても段は合格し、毎周言い換えれば 8 周で `failed`（`means_exhausted`）で止まる（固定の応答で確認）。条件・結果の語は、`--cases` を書くときに `when`・`then` へ依頼文のその語を含まないひと続きの部分を選べば避けられる（語を抜いてつなげた文は `init` が拒む）。
 - 内部スキルの CLI は router の「## 呼ぶ」の辺に無く、`body` の allow rule にも当たらない。許可の規則で絞っている環境では、それぞれの CLI の実行に確認が要る。
 - settle の周の余りが無い止まり（手 1 の 2 つ目の項）は、playbook の run でも利用者の判断を待つ（周の上限を自律判断で上げない）。
+- 引用の照合が確かめるのは、引用が原文に在ることだけ。引用が決定を支えるかは見ないので、短い引用は別の文脈の語でも通る。`--existing` の文書はこの run が書き換えるので、手 1 に戻ると、run が書いた文も引用できる。先例の `ref` と、`measured`・`answered_by` 以外の裁定の evidence は、実在を静的に見ない。
+- 決定どうしの矛盾は、`targets` の言葉が同じ組だけを見る（違う言葉で書いたものは組にならない。`targets` の無い決定は settle の `init` の `untargeted` に出るだけ）。裁定どうし・裁定と決定・問いどうし・回答どうしと、settle の後に flow が反映した要素は、組として見ない。
+- 裁定が別の裁定を `supersedes` で覆うと、覆された側が閉じていた未決も閉じた扱いのまま残る。
+- settle の `cycle_limit` は、周の上限が既定の 2 のとき、組の矛盾を問いにしてその問いが 1 度落ちた、組の裁定が 2 度続けて落ちた、自由記述の書き直しが最後の周で落ちた、のどれでも起こる。候補の `label` で答えれば、最後のものには入らない。
+- 引用の拒否が 2 回続いたら報告する規則は、コードは数えない。
 - draft の `no_progress`・`undeclared` は create の経路では働かない（[draft の手順 5](../../draft/SKILL.md#手順)）。

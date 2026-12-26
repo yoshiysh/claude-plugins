@@ -296,7 +296,7 @@ loom-playbook.md で改めた: mode `author`・retro の行き先・loom の周�
 | `entryState.holds`（1241）、`cycleKinds`（1309） | 裁定に周の印（`cycle`）を持たせ、今の周で増えた hold を導く |
 | `wasQuestion`（1522）、`before`（1493） | 項目に前の周の種類（`prev_kind`）を持たせる |
 | `entryDigest`（1516）、`framed.ledger`（1517） | 要らない。`FLOW_STATUS` の digest が持つ |
-| `claimedIssues`（1792）・`ruleIssues`（1818）・`ruleUnruled`（1810） | flow の静的な指摘（`conflicts`・`stale_refs`）は `FLOW_STATUS` に載り、次の周の `settle` の入力の未決になる。状態は持たない |
+| `claimedIssues`（1792）・`ruleIssues`（1818）・`ruleUnruled`（1810） | 裁定の反映が要る箇所（`stale_refs`）は flow が契約から数える。矛盾しうる決定の組（`conflicts`）は `settle` が決定の `targets` から数え、項目 `pair` として持つ（PRD の段は flow を通らないため、flow に置かない） |
 | `reflectFc`・`reflectLater`（1980） | flow の `reflectionOf`（`SETTLE_STATUS.reflect` は S6b でも空。反映が要る箇所は flow が契約から数える） |
 | `gatePassed`（2202） | `SETTLE_STATUS.gates`（`settle` が質問の停止を数える） |
 | `skipped`（1556） | 捨てる（probe が全件を検証する） |
@@ -359,7 +359,8 @@ loom-playbook.md で改めた: mode `author`、`modes/author.mjs`、`playbooks/a
 | `<kind>-<topic>.tbd.json`（司令塔の `place`） | `draft` の `init` の入力 | `draft` の `init` の引数 | |
 | `findings/r<n>-<役>-<文書>.json`（各監査役） | audit | audit の台帳と `status-<phase>.json`（`AUDIT_STATUS`） | `usage.py:185` の glob をやめる（[retro への結合](#retro-への結合)） |
 | `checks/plan.json` | `triage` | `TRIAGE_STATUS` | |
-| `checks/flow.json`・`conflicts.json` | `flow` | `FLOW_STATUS` | |
+| `checks/flow.json` | `flow` | `FLOW_STATUS` | |
+| `conflicts.json` | `settle` | `SETTLE_STATUS`（`items` の `pair`） | |
 | `checks/doc.json`・`doc` の lint | `draft` | `DRAFT_STATUS.checks` | |
 | `checks/audited-<n>.snapshot.json`（監査役だけが保存） | audit の単位の hash | `AUDIT_STATUS.units[].hash` | [契約ファイルと照合の連鎖](#契約ファイルと照合の連鎖) |
 | `checks/diff-audited-<n>.json` | `draft` | `DRAFT_STATUS.undeclared` | 改稿前後の項目ごとの diff と writer の申告の静的な比較 |
@@ -494,7 +495,9 @@ INV-1〜5 は `loom.md` の「結合の禁止と不変条件」 が正本。こ�
 
 ## probe への結合
 
-resolver-verifier の検証の対象は 4 種類（`agents/resolver-verifier.md:16-53`）。resolutions の裁定、decisions（intake の既定・先例・不変条件）、flow の要素の出典、自由記述の回答の対応づけ。これを `settle` が 1 つの問いの束にまとめて probe にかける。flow の要素と decisions の検証も `settle` の束に入れる理由は、確認の合否（旧 `verifications.json`）の持ち主を 1 つにするため。生成した `triage`・`flow` が自分の出力を判定しない。
+resolver-verifier の検証の対象は 4 種類（`agents/resolver-verifier.md:16-53`）。resolutions の裁定、decisions（intake の既定・先例・不変条件）、flow の要素の出典、自由記述の回答の対応づけ。これを `settle` が 1 つの問いの束にまとめて probe にかける。flow の要素と decisions の検証も `settle` の束に入れる理由は、確認の合否（旧 `verifications.json`）の持ち主を 1 つにするため。生成した `triage`・`flow` が自分の出力を判定しない。これに、`targets` を共有する決定の組（`pair`）を足す。別々の文から起こした決定どうしの矛盾は、1 件ずつ見ても見つからないため。
+
+自由記述の回答は、候補の `label` と一致しない回答を指す。`answer` は裁定に写さず、次の周で resolver が当てはめ、書き直した裁定を束に入れる（「保留」のような文が、検証なしに決まった値にならない）。回答と決定の矛盾は、答えた後に組を増やすと最後の周で直せなくなるので、問う前に、候補と関係する決定を写しに並べて見る。
 
 verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_grounds`・`value_as_method`・`not_reproduced`・`decidable`・`mapping`。`agents/resolver-verifier.md:16-53`）と合格を覆う。probe は問いごとの verdict の閉集合を問いが持つ（`probe-core.mjs:226` の `it.verdicts.includes(rep.verdict)`）ので、`settle` が次の集合を問いに載せる。
 
@@ -505,6 +508,7 @@ verdict の閉集合は、旧 verifier の fail の 5 種（`insufficient_ground
 | `value_as_method` | 価値の判断を方法論で決めた | `value_as_method` |
 | `decidable` | 決まるのに問いか保持規則にした（出典を `source` に 1 つ） | `decidable` |
 | `mapping` | 回答の当てはめが問いの範囲を超える | `mapping` |
+| `conflict` | 同じ条件で両立しない（決定の組、候補か書き直した裁定と関係する決定） | `conflicts` の契約と resolver の裁定 |
 
 `not_reproduced`（`measured` の evidence の file・line に同じ文字列があるか）は、命令の実行を要さず、ファイルの行を開いて文字列を照らすだけの静的な検査である。probe の `not_reproduced`（`contracts.mjs:339・349` の verify 側の verdict。コマンドを実行して再現するもの）とは別物で、同じ名前を使うと混ざる。行き先は `settle` の CLI の静的な検査（`measured` の evidence を取り込みの前に開いて照らす）にし、probe の verdict には入れない。この検査は旧名のまま `not_reproduced` と呼ばず、`evidence_not_found` に改める。
 
@@ -634,7 +638,8 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 |---|---|
 | `put`・`del`・`backup`・`restore`・`stash`・`unstash`・`reset`・`sha`・`get`・`view`・`describe`（`wsPut` 3047、`wsDel` 3103、`wsBackup` 2281、`wsStash` 2304、`wsRestore` 2328、`wsReset` 2372、`wsSha` 2893、`wsView` 2911、`wsGet` 2933） | ledger の workspace API（`openWorkspace`）。持ち主は `import.meta.url` から導く |
 | `plan`（3987）、`place`（2515）の取り込み | `triage` の `scripts/`。`place` の本文の配置は `draft` の `init` |
-| `flow`（3837）、`conflicts`（3950） | `flow` の `scripts/` |
+| `flow`（3837） | `flow` の `scripts/` |
+| `conflicts`（3950） | `settle` の `scripts/`（`conflictGroups`） |
 | `questions`（3165）、`answers`（3141） | `settle` の `scripts/`（質問の静的な導出と回答の行の計数。`answer` の取り込み） |
 | `doc`（4036）、`snapshot`（4279）、`diff`（4302）、`runChecks`（1442）、`lintResult`（3723） | `draft` の `scripts/` |
 | `index`（4406）、`report`（3216） | `draft` の `scripts/`（保存と INDEX を `draft` が持つ。`report` の md の描画の持ち主は未確認の前提の 24） |
@@ -676,7 +681,7 @@ S12 で旧 prd-spec を消す前に、`doc-principles/` に `schemas/`・`script
 | `scripts/goal_selector.py`・`skill_telemetry.py`・`usage.py` | retro の `scripts/` | `test_goal_selector.py`・`test_skill_telemetry.py`・`test_usage_and_precedent.py` の usage 部を移す |
 | `scripts/check_unlinked_prose.py` | 消す（依頼者の決定 13） | `tests/prose.py` と共に消す |
 | `references/*`（14） | [原則の単位](#原則の単位) | `tests/prd-spec-request-words.test.mjs`（`doc-split` を読む） |
-| `evals/evals.json` | loom の `evals/`（mode `author`（loom-playbook.md で改めた: author は作らず、P5 の段と playbook に当て直す） の項。loom の `evals/` には今 `trigger-evals.json` だけがある） | loom の evals |
+| `evals/evals.json` | loom の `evals/`（mode `author`（loom-playbook.md で改めた: author は作らず、P5 の段と playbook に当て直す） の項。`evals.json` へ移し、期待を今の流れに合わせた） | loom の evals |
 | （`evals/trigger-evals.json`） | #341 で router の `loom/evals/trigger-evals.json` へ移り、prd-spec には無い。router の trigger-evals に mode `author`（loom-playbook.md で改めた: author は作らず、P5 の段と playbook に当て直す） の trigger を足す。内部スキルの 4 つは trigger を持たない | trigger-evals の実行 |
 | `agents/openai.yaml`（`allow_implicit_invocation: false`） | 消す。新しい 4 スキルにも同じ `agents/openai.yaml` を置く（無いと `tests/loom-router.test.mjs` が `openai-missing` で落とす） | `tests/loom-router.test.mjs` |
 | `tests/prd_script.py`（`PRD_PATH` が `workflows/prd-spec.js`） | 各 Workflow source の node の harness（audit の `test-harness.mjs` と同じ型）に置き換える | 各スキルの `*-run` の純粋関数のテスト |
@@ -948,7 +953,7 @@ loom-playbook.md で改めた: S9・S11・S12 は作らず、[loom-playbook の�
 - **purpose は 2 つ。** `reflect`（裁定を写す）と `reframe`（`reflect` に加えて、回答で組み直す）。`reframe` は未反映の回答（`FLOW_STATUS.reflected` に無い問いの裁定）があるときだけ。波の中の検査落ちは `rework`。`FLOW_STATUS` に任意の `reflected` を足し、`phase` に `reflect`・`reframe` を足した（flow の契約。settle の契約は変えていない）。
 - **lint の範囲。** 検証に通った要素（item が `verified` で、検証した版の digest が今の版と同じ）を外す。flow が書き換えた要素は settle が同期するまで古い digest を持つので範囲に戻る。`elementDigests`（flow）と `digestOf`（settle）は同じ値（`tests/flow-cli.test.mjs` で固定）。
 - **`rewritten` は波の中で積む。** 波の中で検査落ちを挟んでも、書き換えた要素の記録が消えないよう、前の記録との和集合にする（lint の差し戻しが閉じなかったときは前の記録を残す）。
-- **先例。** triage の先例の読み出しに過去の `SETTLE_RESOLUTIONS` を足した（`kind: resolution`）。検証の合否は見ずに全部並べる（旧 `precedent.py` と同じ。選ぶのは intake）。利用者の回答に由来する裁定（回答つきの問い・`answered_by`）だけ `source: input`、ほかは `source` を付けない。intake は `source: input` の行だけを先例に使う。`topicOf` は settle から import せず（INV-1）、同じ意味を写した。
+- **先例。** triage の先例の読み出しに過去の `SETTLE_RESOLUTIONS` を足した（`kind: resolution`）。検証の合否は見ずに全部並べる（旧 `precedent.py` と同じ。選ぶのは intake）。利用者の回答に由来する裁定（回答を持つ裁定・`answered_by`）だけ `source: input`、ほかは `source` を付けない。intake は `source: input` の行だけを先例に使う。`topicOf` は settle から import せず（INV-1）、同じ意味を写した。
 
 ### S7 で分かったこと（draft）
 

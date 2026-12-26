@@ -294,6 +294,26 @@ test('check は読むだけで、知らない文書のキーを拒む', (t) => {
   assert.equal(JSON.stringify(status(ctx)), before)
 })
 
+// 決定の適用と ID の略記は、draft が作る事実を本物の prd-graph に渡して見る（検出の規則は crates/prd-graph/tests/checks.rs が持つ）。
+const checkedIds = (t, { md = REQ, meta = META, decisions } = {}) => {
+  const ctx = setup(t, { decisions })
+  assert.equal(init(ctx).code, 0)
+  write(ctx, md, meta)
+  const c = run('check', '--state', ctx.state)
+  assert.equal(c.code, 0, c.err)
+  return c.json.findings.map((f) => f.id)
+}
+test('決定が名指した項目に、その決定の根拠の申告が無ければ DECISION_UNAPPLIED を出し、申告があれば出さない', (t) => {
+  const decisions = [{ id: 'D-1', topic: 't', value: 'PR-AUTH-001 は 5 回で止める', why: 'w', source: 'input', quote: 'q' }]
+  const applied = { ...META, trace: [...META.trace, { item_id: 'PR-AUTH-001', kind: 'decision', ref: 'D-1' }] }
+  const hits = (o) => checkedIds(t, { decisions, ...o }).filter((id) => id.startsWith('ST-DECISION-UNAPPLIED-'))
+  assert.deepEqual([hits({}), hits({ meta: applied })], [['ST-DECISION-UNAPPLIED-D-1'], []])
+})
+test('本文の略記が 1 つの項目 ID に当たれば ABBREV_ID を出し、当たる ID が無ければ出さない', (t) => {
+  const hits = (word) => checkedIds(t, { md: REQ.replace('失敗を記録', `${word} の失敗を記録`) }).filter((id) => id.startsWith('ST-ABBREV-ID-'))
+  assert.deepEqual([hits('AUTH001'), hits('AUTH099')], [['ST-ABBREV-ID-PR-AUTH-002-AUTH001'], []])
+})
+
 test('ingest は固定でない文書の meta に fixed: true を書いた結果を拒み、check も食い違いを返す', (t) => {
   const ctx = setup(t)
   init(ctx)

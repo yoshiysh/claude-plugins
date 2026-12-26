@@ -690,12 +690,31 @@ test('audit の status の指摘は任意の principles（{ principle, changed }
 // ---------------- 単位の ID の型（P1 の設計「段の置き場」の「単位の ID の型」、UI1・UI2・UI4） ----------------
 
 const triageUnit = (id) => ({ id, docs: ['requirements/a'], depends_on: [] })
+// 照合元の入力（loom-p10-366 の設計 §1）。
+const SOURCES = [{ kind: 'request', path: '/r/request.md', sha256: 'a'.repeat(64) }]
 const validTriage = (planId = 'U-1', id = 'U-1') => ({
+  sources: SOURCES,
   schema: 1,
   plan: { targets: ['requirements/a'], docs: [], units: [triageUnit(planId)], domain: [], required_categories: [], self_containment: { decision: '', inline: [], reference: [] } },
   open: [], precedent: [], units: [triageUnit(id)], covers: [], plan_sha256: '0000',
 })
 const validTriageStatus = (id = 'U-1') => validStatus({ units: [triageUnit(id)], covers: [], plan_sha256: null, fixed_sha: [], entry_digest: null, open_tbd: [], new_tbd: [], check_rework: 0, check_findings: 0 })
+
+test('TRIAGE の sources: 依頼文と、キーを持つ固定・既存の文書の行を受ける。欄の欠け・知らない kind・行の欠けと余りは拒む', (t) => {
+  const { state, as } = setup(t)
+  const T = as('triage')
+  const row = (kind, key) => ({ kind, ...(key ? { key } : {}), path: `/r/${kind}.md`, sha256: 'b'.repeat(64) })
+  const good = { ...validTriage(), sources: [...SOURCES, row('fixed', 'requirements/a'), row('existing', 'requirements/b')] }
+  T.writeContract('triage.json', good)
+  assert.deepEqual(readContract(state, KIND.TRIAGE), good)
+  const { sources, ...without } = good
+  assert.throws(() => T.writeContract('triage.json', without), isLE, '無い')
+  for (const bad of [{ ...SOURCES[0], kind: 'past' }, { ...SOURCES[0], extra: 1 }, { ...SOURCES[0], path: '' }, { kind: 'request', path: '/r' }, { kind: 'request', sha256: 'a' }]) {
+    assert.throws(() => T.writeContract('triage.json', { ...good, sources: [bad] }), isLE, JSON.stringify(bad))
+  }
+  assert.deepEqual(readContract(state, KIND.TRIAGE), good, '拒んだら前の契約のまま')
+})
+
 const UNIT_IDS_GOOD = ['U-1', 'U1', 'unit_2', 'A-b-9']
 const UNIT_IDS_BAD = [['日本語', '単位1'], ['空白', 'U 1'], ['点', 'U.1'], ['区切り', 'U/1'], ['空', ''], ['ſ（U+017F）', 'ſ1'], ['全角', 'Ｕ1']]
 // 単位の ID は 3 か所（TRIAGE の plan.units と units、TRIAGE_STATUS の units）が同じ型を使う。

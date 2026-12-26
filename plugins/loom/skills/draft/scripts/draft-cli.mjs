@@ -608,7 +608,7 @@ function cmdReport(o) {
   const up = upstream(need(o, 'state'))
   const rs = arr(up.resolutions).filter((r) => r && typeof r === 'object')
   const by = (ruling) => rs.filter((r) => r.ruling === ruling)
-  const cited = (r) => arr(r.evidence).map((e) => `${(e && e.file) || ''}#L${e && e.line}「${(e && e.quote) ?? ''}」`).join('、')
+  const cited = (r) => arr(r.evidence).map((e) => `${(e && e.file) || ''}${e && e.line ? `#L${e.line}` : ''}「${(e && e.quote) ?? ''}」`).join('、')
   const block = (label, text) => {
     const fence = fenceOf(text)
     return [`**${label}**:`, '', `${fence}markdown`, String(text ?? ''), fence, '']

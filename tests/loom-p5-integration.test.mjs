@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { KIND, openLedger, readContract } from '../plugins/loom/skills/ledger/scripts/api.mjs'
-import { flowResult, intakeResult, passProbe, writeUnit } from './helpers/doc-stage-cli.mjs'
+import { flowResult, intakeResult, passProbe, requestQuote, writeUnit } from './helpers/doc-stage-cli.mjs'
 import { baseFlow } from '../plugins/loom/skills/flow/scripts/flow-fixture.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -54,7 +54,7 @@ const file = (ctx, name, v) => {
 function runTriage(ctx, stage, key, extra = [], fixedKeys = []) {
   ok(triage('init', '--state', ctx.state, '--request', ctx.request, '--stage', stage, ...extra))
   assert.equal(ok(triage('next', '--state', ctx.state)).step, 'intake')
-  const g = ok(triage('ingest', '--state', ctx.state, '--result', file(ctx, `intake-${stage}.json`, intakeResult(key, { fixedKeys }))))
+  const g = ok(triage('ingest', '--state', ctx.state, '--result', file(ctx, `intake-${stage}.json`, intakeResult(key, { fixedKeys, quote: requestQuote(ctx.request) }))))
   assert.equal(g.stop, 'complete', JSON.stringify(g))
 }
 // 本物の settle CLI を init から complete まで流す（裁定する物が無いので resolver は起きず、probe の束だけを答える）。
@@ -170,7 +170,7 @@ function runFlow(ctx) {
   ok(flow('init', '--state', ctx.state))
   const b = ok(flow('begin', '--state', ctx.state))
   assert.equal(b.step, 'flowFramer', JSON.stringify(b))
-  writeFileSync(b.result, JSON.stringify(flowResult()))
+  writeFileSync(b.result, JSON.stringify(flowResult(requestQuote(ctx.request))))
   const c = ok(flow('check', '--state', ctx.state, '--result', b.result))
   assert.equal(c.stop, 'complete', JSON.stringify(c))
 }

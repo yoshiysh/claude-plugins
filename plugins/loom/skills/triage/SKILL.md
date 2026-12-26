@@ -38,7 +38,7 @@ disable-model-invocation: true
 | `--request` | 依頼文（必須） |
 | `--fixed <文書のキー>=<ファイル>` | 改稿しない既存の文書（固定の要求文書・run の外の文書）。何度でも。sha256 を控え、どの単位にも入れさせない |
 | `--existing <文書のキー>=<ファイル>` | 改稿する既存の文書。何度でも。どれかの単位に入れさせる |
-| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）と裁定（`SETTLE_RESOLUTIONS`。検証の合否は見ない）を全部並べる（選ばない）。裁定の行は `kind: resolution`、`answer` を持つ問い（loom の自律判断の答えも含む）と `answered_by` だけ `source: input` |
+| `--past <stateDir>` | 先例にする過去の run の stateDir。何度でも。決定（`TRIAGE_DECISIONS`）と裁定（`SETTLE_RESOLUTIONS`。検証の合否は見ない）を全部並べる（選ばない）。裁定の行は `kind: resolution`、`answer` を持つ裁定（`ruling` を問わない。loom の自律判断の答えも含む）と `answered_by` だけ `source: input` |
 
 文書のキーは `requirements/<topic>`・`specifications/<topic>`（topic は英数字始まりで `.`・`_`・`-` を含められる）。分割前の run（旧 prd-spec の W）は先例として読まない。
 
@@ -52,7 +52,7 @@ CLI は `[SKILL_DIR]/scripts/triage-cli.mjs`。出力は JSON 1 行（拒否は�
 4. `ingest --state <stateDir> --result <result のパス>`。plan を検査し、通れば契約を書く（`stop: complete`）。落ちれば契約を書かず指摘（符号ごとの件数）を返し、`next` が前回の指摘つきで 3 を返す。契約のスキーマに合わない結果（欄の欠け・値違い・余分な欄）も `PLAN_SCHEMA` の指摘として同じ経路で差し戻し、回数に数える。
 5. 2〜4 を、`next` が `step: null` を返すまで繰り返す。
 
-plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字と `_`・`-` だけ）・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）、`PLAN_STAGE`（段の外の文書が `plan.docs` か単位に入る。`spec` の段の固定の要求文書は `plan.docs` に入れてよい。`plan.docs` にその段の種類の文書が無い）、`PLAN_SCHEMA`（契約のスキーマに合わない。理由は指摘の引数に並ぶ）。
+plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字と `_`・`-` だけ）・依存の循環・未知の依存）、`PLAN_ASPECT_UNKNOWN`・`PLAN_ASPECT_MISSING`・`PLAN_ASPECT_DUP`（10 観点の判定の欠け・重複・未知）、`PLAN_VERDICT`（三値以外）、`PLAN_UNASSESSED`（未評価の形）、`PLAN_REF`（該当・非該当が指す決定が無い）、`PLAN_INVARIANT_MISSING`（不可逆な操作があるのに不変条件が無い）、`PLAN_DOCS`（文書のキーの形・固定の文書が単位に入る・既存文書が単位に入らない）、`PLAN_STAGE`（段の外の文書が `plan.docs` か単位に入る。`spec` の段の固定の要求文書は `plan.docs` に入れてよい。`plan.docs` にその段の種類の文書が無い）、`PLAN_QUOTE`（`source: input` の決定か、先例から引いたのでない不変条件の `quote` が、依頼文にも渡した文書にも goal の決定・引用にも逐語で無い）、`PLAN_SCHEMA`（契約のスキーマに合わない。理由は指摘の引数に並ぶ）。
 
 ## 止まったとき
 
@@ -60,7 +60,7 @@ plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字�
 |---|---|---|
 | `needs_input`（`check_rework`） | plan の検査落ちが 3 回の直しでも通らない | 利用者に依頼文や既存文書を見直してもらい、`init` からやり直す。モデルは再開できない停止として扱う |
 | `init` の拒否（終了コード 2） | 前の `status.json` がスキーマに合わず読めない（起動数を引き継げない） | 何も書き換えない。新しい `stateDir` でやり直す |
-| 拒否（終了コード 2） | 結果が JSON でない・`decisions`/`open`/`plan` が無い・ID の重複や `O-T` の形違い・入力が `stateDir` の中・文書のキーの形 | 理由は stderr に出る。呼ぶ側が直して同じコマンドを流す（intake の直しではないので、差し戻しの回数に数えない）。`next` が開いた intake の起動は、この拒否でも 1 つ数える。`init` が無い・止まっている triage への `ingest` も拒み、何も書かず数えない |
+| 拒否（終了コード 2） | 結果が JSON でない・`decisions`/`open`/`plan` が無い・ID の重複や `O-T` の形違い・入力が `stateDir` の中・文書のキーの形・`init` の後に依頼文か渡した文書が変わった（`init` からやり直す） | 理由は stderr に出る。呼ぶ側が直して同じコマンドを流す（intake の直しではないので、差し戻しの回数に数えない）。`next` が開いた intake の起動は、この拒否でも 1 つ数える。`init` が無い・止まっている triage への `ingest` も拒み、何も書かず数えない |
 
 ## 出力
 
@@ -68,7 +68,7 @@ plan の検査が落ちる符号: `PLAN_UNITS`（units の形（id は英数字�
 
 | 種類 | ファイル | 中身 |
 |---|---|---|
-| `TRIAGE` | `triage.json` | `plan`（観点・分割・単位・自己完結の方針）、`open`（未決。ID は `O-T<n>`）、`precedent`（集めた先例）、`units`・`covers`・`plan_sha256` |
+| `TRIAGE` | `triage.json` | `plan`（観点・分割・単位・自己完結の方針）、`open`（未決。ID は `O-T<n>`）、`precedent`（集めた先例）、`units`・`covers`・`plan_sha256`、`sources`（依頼文と渡した文書の path と sha256。後の段の引用の照合元） |
 | `TRIAGE_DECISIONS` | `decisions.json` | 決定（`D-<n>`。`source` は input・default・precedent） |
 | `TRIAGE_STATUS` | `status.json` | 停止の状態、`units`・`covers`・`plan_sha256`、固定の文書の `fixed_sha`、`open_tbd`・`new_tbd`・`entry_digest`、`check_rework`（差し戻しの回数）・`check_findings`、`agents_total`（`next` が開いた intake の起動を `ingest` ごとに 1 つ数える。拒否でも数え、直した結果の流し直しは数えない。`init` は引き継ぐ） |
 

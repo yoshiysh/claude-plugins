@@ -409,10 +409,6 @@ const FINDING_TEXT = {
     id: `ST-NOTCHECKED-TRACE-${key}`,
     issue: `${key} が trace を申告していないため、項目 ID と根拠の対応を検査していない。「根拠あり」ではなく「未検査」である。`,
   }),
-  NC_BODY: (key, p) => ({
-    id: `ST-NOTCHECKED-BODY-${key}`,
-    issue: `${key} の本文 ${p} を読めなかったため、本文を使う検査（申告と本文の突き合わせ・禁止語・語尾）を実行していない。「指摘 0 件」ではなく「未検査」である。`,
-  }),
 }
 
 // expandStructural: 未知の種別は例外にする（黙って落とすと、指摘が「0 件」に化ける）。

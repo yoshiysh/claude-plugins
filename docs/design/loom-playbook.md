@@ -352,9 +352,9 @@ driver と CLI の手順と既知の制約は、loom の design.md の [段の�
 |---|---|---|
 | 分析の設計 | 対象・観点・現物参照の存在 | audit が現物に照らして調査範囲を確かめる |
 | 既存の分析 | verify の症状の行に在るコマンドに対応する動かした記録と、行に在る証拠のファイルがあること | audit が分析の主張を現物に照らす |
-| PRD の設計 | triage の plan の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が goal に照らす（settle の裁定は probe も確かめる） |
+| PRD の設計 | triage の plan の検査と決定の引用の照合、settle の静的な検査、場合の照合（`case_coverage`） | audit が goal に照らす（settle の裁定は probe も確かめる） |
 | PRD | prd-graph の文書の検査、引用の逐語の照合、goal の全ての項目への対応（新）、fm-run（要求）、場合の照合（`case_coverage`） | audit（文書の観点）が goal に照らす |
-| 仕様の設計 | triage の plan の検査、flow の形と判定表の網羅の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が PRD に照らす（settle の裁定は probe も確かめる） |
+| 仕様の設計 | triage の plan の検査と決定の引用の照合、flow の形・引用・判定表の網羅の検査、settle の静的な検査、場合の照合（`case_coverage`） | audit が PRD に照らす（settle の裁定は probe も確かめる） |
 | 仕様 | prd-graph の文書の検査、PRD の ID への対応（新）、fm-run（状態遷移）、場合の照合（`case_coverage`） | audit（文書の観点）が PRD に照らす |
 | テストの設計 | 仕様の全ての ID にケースがあること（新）、fm-run（状態遷移・入力制約の組み合わせ・不変条件。該当 ID があるとき） | audit が仕様に照らす |
 | テスト | 受け持ちの照合、仕様の ID への対応（新）、変える振る舞いのテストが実装の前に落ちること（verify の before。黒板に 1 つの実装前の写しで流す） | audit が仕様に照らす |
