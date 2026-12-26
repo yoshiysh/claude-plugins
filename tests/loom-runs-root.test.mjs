@@ -33,7 +33,7 @@ test('run を開く', () => { open(); execFileSync(process.execPath, [${JSON.str
     assert.equal(r.status, 0, r.stdout + r.stderr)
   }
   const runsIn = (root) => (existsSync(root) ? readdirSync(root).flatMap((d) => readdirSync(path.join(root, d))).length : 0)
-  return { at, node, runsIn, home: at('home', '.claude', 'loom-runs'), temp: at('tmp', 'loom-runs-node-test') }
+  return { at, node, runsIn, home: at('home', '.claude', 'loom-runs'), temp: at('tmp', `loom-runs-node-test-${process.getuid?.() ?? 'user'}`) }
 }
 
 test('node --test を直接流すと、同じ process も子の CLI も一時ディレクトリの同じ根に書き、ホームに置き場を作らない', (t) => {

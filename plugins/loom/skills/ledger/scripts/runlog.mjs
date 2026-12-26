@@ -66,14 +66,14 @@ function gitCommonDir(dir, dotGit, st) {
 }
 // 置き場の根: env.LOOM_RUNS_ROOT（空でなければ。絶対 path だけ）か <ホーム>/.claude/loom-runs。向け変える口は env の 1 つで、cwd で解かない。
 // node --test の下（Node がテストの process に NODE_TEST_CONTEXT を立て、子の CLI も継ぐ）では、既定をホームでなく一時ディレクトリの下にする。
-// テストを make を通さず直接流しても本物のホームに書かないため。親と子が同じ根を導くよう、乱数を含まない固定の名前にする。
+// テストを make を通さず直接流しても本物のホームに書かないため。親と子が同じ根を導くよう、乱数を含まない名前にし、/tmp を共有する別の利用者とぶつからないよう uid を足す。
 function runsBase(env) {
   const v = env && typeof env === 'object' ? env.LOOM_RUNS_ROOT : undefined
   if (typeof v === 'string' && v) {
     if (!path.isAbsolute(v)) throw fail('run_record_failed', `LOOM_RUNS_ROOT は絶対 path で渡す: ${v}`)
     return path.resolve(v)
   }
-  if (env && env.NODE_TEST_CONTEXT) return path.resolve(os.tmpdir(), 'loom-runs-node-test')
+  if (env && env.NODE_TEST_CONTEXT) return path.resolve(os.tmpdir(), `loom-runs-node-test-${process.getuid?.() ?? 'user'}`)
   return path.join(os.homedir(), '.claude', 'loom-runs')
 }
 // 識別の元 c（共通の git ディレクトリ。本体と worktree で同じ。.git が無ければ start の realpath）と、.git を見つけた作業ツリーの頂。

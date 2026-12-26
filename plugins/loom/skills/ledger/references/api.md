@@ -633,7 +633,7 @@ loom・retro・単体スキルの全ての実行を、run ごとの追記だけ�
 
 1. `ref`（`readParentRef` の返り値で `state` が `absent` でないもの）があれば `ref.parent`（参照の `run_dir` の親）。このときは置き場の根を照らさない。
 2. `start` が null か空なら `LedgerError`（`cause: run_parent_unknown`）。
-3. 置き場の根は、`env.LOOM_RUNS_ROOT` が空でない文字列ならその値（絶対 path でなければ `cause: run_record_failed`）、`env.NODE_TEST_CONTEXT`（`node --test` がテストの process に立て、子プロセスも継ぐ）が空でなければ `<os.tmpdir()>/loom-runs-node-test`、それ以外は `<os.homedir()>/.claude/loom-runs`。2 つ目は、`LOOM_RUNS_ROOT` を向けずに `node --test <ファイル>` を直接流しても本物のホームに書かないため。Node がこの変数を立てない流し方（`--test` の無い `node <ファイル>`・`--test-isolation=none`）と、変数を落として起動した子プロセスには効かないので、そこでは `LOOM_RUNS_ROOT` を一時ディレクトリに向ける。
+3. 置き場の根は、`env.LOOM_RUNS_ROOT` が空でない文字列ならその値（絶対 path でなければ `cause: run_record_failed`）、`env.NODE_TEST_CONTEXT`（`node --test` がテストの process に立て、子プロセスも継ぐ）が空でなければ `<os.tmpdir()>/loom-runs-node-test-<uid>`（uid の無い OS では `user`）、それ以外は `<os.homedir()>/.claude/loom-runs`。2 つ目は、`LOOM_RUNS_ROOT` を向けずに `node --test <ファイル>` を直接流しても本物のホームに書かないため。Node がこの変数を立てない流し方（`--test` の無い `node <ファイル>`・`--test-isolation=none`）と、変数を落として起動した子プロセスには効かないので、そこでは `LOOM_RUNS_ROOT` を一時ディレクトリに向ける。
 4. 識別の元 `c` は、`realpath(start)` から祖先へ辿った最初の `.git` から導く共通の git ディレクトリの realpath。`.git` がディレクトリならそれ、ファイルなら 1 行目の `gitdir: <p>` の先 `g` の `commondir`（無ければ `g`）。根まで `.git` が無ければ `realpath(start)`。
 5. 親は `<根>/<名前>-<sha256(c) の 16 進の先頭 16 桁>`。名前は `basename(c)`（それが `.git` ならその親の basename）の `[A-Za-z0-9._-]` 以外の字を `-` にしたもの（空なら `repo`）。
 
